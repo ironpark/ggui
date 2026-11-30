@@ -22,7 +22,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/gem"
+	"github.com/ironpark/ggui/ui/internal/controlkit"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 )
 
@@ -39,13 +39,11 @@ func sprint[T any](v T) string {
 	return fmt.Sprint(v)
 }
 
-// pick, bounded and clamp come from gem, shared with ggui, so the two
-// agree on clamp's contradicting bounds: see gem.Clamp.
-func pick[T any](cond bool, a, b T) T { return gem.Pick(cond, a, b) }
+func pick[T any](cond bool, a, b T) T { return controlkit.Pick(cond, a, b) }
 
-func bounded(v, fallback float64) float64 { return gem.Bounded(v, fallback) }
+func bounded(v, fallback float64) float64 { return controlkit.Bounded(v, fallback) }
 
-func clamp[T cmp.Ordered](v, lo, hi T) T { return gem.Clamp(v, lo, hi) }
+func clamp[T cmp.Ordered](v, lo, hi T) T { return controlkit.Clamp(v, lo, hi) }
 
 // fade and mix are theme.Fade and theme.Mix, short for the many controls
 // that draw with them.

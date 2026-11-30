@@ -1,6 +1,6 @@
 # Windows and the desktop
 
-[Documentation](README.md) · [Getting started](getting-started.md) · [Windows example](examples/windows)
+[Documentation](README.md) · [Getting started](getting-started.md) · [Windows example](../examples/windows)
 
 An `App` is the process's GUI: one event loop, one UI thread, one reactive
 graph, and any number of windows. This page covers the windows and what an

@@ -609,7 +609,7 @@ and silent background checks, skipping and clearing versions, a simulated live
 `Applier`, and `updater.Dialog(ctrl)` without touching your system:
 
 ```sh
-go run ./docs/examples/updater
+go run ./examples/updater
 ```
 
-Source: [docs/examples/updater](examples/updater) · [Examples catalog](examples/README.md).
+Source: [examples/updater](../examples/updater) · [Examples catalog](../examples/README.md).

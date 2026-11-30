@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ironpark/ggui/gem"
+	"github.com/ironpark/ggui/internal/gem"
 )
 
 // palette is what the editor fuzz target types: scripts and sequences whose

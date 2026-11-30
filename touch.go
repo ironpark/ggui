@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ironpark/ggui/kinetics"
+	"github.com/ironpark/ggui/internal/kinetics"
 	"github.com/ironpark/ggwd"
 )
 

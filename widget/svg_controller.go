@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/gem"
+	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/svgx"
 )

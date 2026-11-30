@@ -188,7 +188,7 @@ goroutine other than the one running the frames of the app or probe it was
 made for, from that app's or probe's first frame until it closes. Run tests
 with the tag to catch a worker that writes state instead of posting it; see
 [Testing](testing.md#writes-from-the-wrong-goroutine). The
-[settings example](examples/settings) saves on a worker this way.
+[settings example](../examples/settings) saves on a worker this way.
 
 `TextOf` and `Textf` borrow their inputs and read during layout; constructing them
 creates no effect or derived value and requires no owner. `Textf` copies its
@@ -257,7 +257,7 @@ field := ui.TextField(name)
 
 `Field` copies the struct, not the nested objects it points to. Use `Lens`
 with explicit copy logic for nested mutable containers. The
-[settings example](examples/settings) binds a whole form this way. Tweens and springs
+[settings example](../examples/settings) binds a whole form this way. Tweens and springs
 implement `Binding`, not `Writable`; use `Target()` when updating a motion's
 destination rather than its current animated value.
 

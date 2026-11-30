@@ -8,9 +8,9 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/vector"
-	"github.com/ironpark/ggui/gem"
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/textlayout"

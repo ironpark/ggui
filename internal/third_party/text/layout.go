@@ -21,7 +21,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/vector"
-	"github.com/ironpark/ggui/gem"
+	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/third_party/text/internal/textutil"
 )
 

@@ -1,6 +1,6 @@
 # shadcn/ui defaults
 
-[Documentation](README.md) · [Gallery](examples/gallery)
+[Documentation](README.md) · [Gallery](../examples/gallery)
 
 The default visual reference is **Base UI / base-nova / Neutral**, inspected on
 2026-11-13 through the [current component docs](https://ui.shadcn.com/docs/components)
@@ -77,9 +77,9 @@ Visual captures render the gallery in both themes, Nova and Rhea styles, and
 ```sh
 go test ./...
 go vet ./...
-go run ./docs/examples/gallery -render-dir /tmp/ggui-gallery-renders \
+go run ./examples/gallery -render-dir /tmp/ggui-gallery-renders \
   -render-examples 'Buttons,Text,Choices,Accordion,Dialog,Sheets and drawers,Tabs,Control states,Notices and empty states,Progress,Profile and media'
-go run ./docs/examples/gallery -render-dir /tmp/ggui-gallery-renders \
+go run ./examples/gallery -render-dir /tmp/ggui-gallery-renders \
   -render-examples 'Theme presets,Buttons,Groups and addons,Card,Form layout,Validation states,Dropdown menu,Input group,Tooltip,Alert dialog,Sidebar,Toast,Table,Date picker,Calendar modes'
 ```
 

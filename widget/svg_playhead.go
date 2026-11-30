@@ -4,7 +4,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/ironpark/ggui/gem"
+	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/svgx"
 )
 

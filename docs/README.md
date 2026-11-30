@@ -1,6 +1,6 @@
 # GGUI documentation
 
-[Project README](../README.md) · [Runnable counter](../README.md#quick-start) · [Examples](examples/README.md) · [Component gallery](examples/gallery) · [Theme playground](examples/create)
+[Project README](../README.md) · [Runnable counter](../README.md#quick-start) · [Examples](../examples/README.md) · [Component gallery](../examples/gallery) · [Theme playground](../examples/create)
 
 Build a Go UI by composing widgets, binding controls to state, and styling the
 result with a theme. These guides explain the current repository API and require
@@ -36,7 +36,7 @@ from the repository root unless a guide says otherwise.
 | I want to… | Read |
 | --- | --- |
 | Configure a window and app lifecycle | [Getting started](getting-started.md) |
-| Browse runnable applications | [Examples](examples/README.md) |
+| Browse runnable applications | [Examples](../examples/README.md) |
 | Understand signals, derived values, ownership, and cleanup | [State and components](reactivity.md) |
 | Update the UI from background work | [Threads](reactivity.md#threads) · [Resources](reactivity.md#resources-and-await-blocks) |
 | Render changing or large collections | [Keyed lists](reactivity.md#keyed-lists) · [Tables](data-and-navigation.md#tables) |
@@ -98,7 +98,7 @@ Package-specific READMEs remain beside their code and assets:
 - [Optional Go fonts, with bold, for every platform](../fonts/gofont/README.md)
 - [Optional Inter font](../fonts/inter/README.md)
 - [Optional Geist and Geist Mono fonts](../fonts/geist/README.md)
-- [Gallery chat assets and licenses](examples/gallery/assets/chat/README.md)
+- [Gallery chat assets and licenses](../examples/gallery/assets/chat/README.md)
 - [Charts subpackage](../ui/chart/README.md)
 - [Chat subpackage](../ui/chat/README.md)
 - [Theme package](../ui/theme/README.md)

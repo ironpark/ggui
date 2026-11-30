@@ -5,7 +5,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/ironpark/ggui/geom"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/layout"
 )
@@ -418,7 +417,7 @@ type (
 	// is the identity, and each method returns the transform followed by
 	// one more step: Affine{}.Scale(2, 2).Translate(10, 0) scales a point
 	// and then moves it.
-	Affine = geom.Affine
+	Affine = layout.Affine
 )
 
 // Pt returns the Point at (x, y), whatever numeric type they are.

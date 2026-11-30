@@ -156,7 +156,7 @@ tolerance. For whole catalogs of charts and controls, see the
 [chart](charts.md#complete-reference-catalog-and-visual-validation) and
 [control](carousel-and-otp.md#examples-and-validation) render catalogs.
 
-See the [counter tests](examples/counter/main_test.go) for a full app
-example, the [todo tests](examples/todo/main_test.go) for keyed rows and a
-dialog, and the [settings tests](examples/settings/main_test.go) for
+See the [counter tests](../examples/counter/main_test.go) for a full app
+example, the [todo tests](../examples/todo/main_test.go) for keyed rows and a
+dialog, and the [settings tests](../examples/settings/main_test.go) for
 waiting on work posted from a worker.

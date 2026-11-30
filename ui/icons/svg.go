@@ -14,7 +14,6 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/gem"
 	"github.com/ironpark/svgx"
 )
 
@@ -147,7 +146,7 @@ func (l *rasterList) trim() {
 }
 
 // scratch is the CPU images upload draws into.
-var scratch = gem.Pool[*image.RGBA]{New: func() *image.RGBA { return new(image.RGBA) }}
+var scratch = sync.Pool{New: func() any { return new(image.RGBA) }}
 
 // mostScratch is the largest buffer, in bytes, scratch keeps: an icon 256
 // pixels square. A larger one is let go, not pinned for every small one after.
@@ -155,7 +154,7 @@ const mostScratch = 256 << 10
 
 // scratchRGBA returns a clear size×size image from scratch.
 func scratchRGBA(size int) *image.RGBA {
-	img := scratch.Get()
+	img := scratch.Get().(*image.RGBA)
 	n := 4 * size * size
 	if cap(img.Pix) < n {
 		img.Pix = make([]byte, n)

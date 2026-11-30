@@ -5,7 +5,7 @@ package panel
 import (
 	"fmt"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/gem"
+	"github.com/ironpark/ggui/internal/gem"
 	"slices"
 	"strings"
 	"unicode/utf8"

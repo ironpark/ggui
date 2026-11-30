@@ -180,9 +180,9 @@ go test ./ui/chart -run '^$' -bench BenchmarkChart -benchmem
 Run from the repository root:
 
 ```sh
-go run ./docs/examples/charts
-go run ./docs/examples/charts -dark -chart chart-pie-donut-text
-go run ./docs/examples/charts -render-dir /tmp/ggui-chart-renders
+go run ./examples/charts
+go run ./examples/charts -dark -chart chart-pie-donut-text
+go run ./examples/charts -render-dir /tmp/ggui-chart-renders
 ```
 
 The catalog includes all 70 examples from the inspected shadcn source, using its

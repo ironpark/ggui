@@ -160,27 +160,27 @@ and launch macOS app bundles.
 
 | Example | Explore | Run on macOS |
 | --- | --- | --- |
-| [Counter](docs/examples/counter) | Reactive state, buttons, shortcuts, and theme switching. | `task run` |
-| [Todo](docs/examples/todo) | IME text input, validation, keyed lists with inline editing, transitions, an empty state and an AlertDialog. | `task run-todo` |
-| [Settings](docs/examples/settings) | One struct in one signal, Field lenses, a derived dirty flag, Styled text and a worker that posts its result back. | `go run ./docs/examples/settings` |
-| [Router](docs/examples/router) | Nested persistent layouts, path parameters, redirects, scoped not-found screens, and history navigation. | `go run ./docs/examples/router` |
-| [Custom widgets](docs/examples/custom) | A dial built on Interactive with a Spring, a disclosure that calls Invalidate, and a 5,000-row virtualized list. | `go run ./docs/examples/custom` |
-| [Charts](docs/examples/charts) | All 70 shadcn chart examples, interactive tooltips, themes and animation replay. | `go run ./docs/examples/charts` |
-| [Carousel & Input OTP](docs/examples/controls) | Swipeable carousels and segmented code inputs, all shadcn variants and state previews. | `go run ./docs/examples/controls` |
-| [Windows](docs/examples/windows) | Several windows over one signal, window state as signals, native menus and a tray icon that follow the system's dark mode. | `go run ./docs/examples/windows` |
-| [Files](docs/examples/files) | Files dropped from the desktop and the native Open, Save and folder dialogs reached through `Host.Dialogs`. | `go run ./docs/examples/files` |
-| [Workspace](docs/examples/workspace) | A project dashboard combining searchable tables, form lenses, live options, dialogs, charts, animated progress, toasts, and theme switching. | `task run-workspace` |
-| [SQLite](docs/examples/sqlite) | A SQLite client with table browsing, filters, paging, typed edits, row creation/deletion, cancellable SQL, and CSV export. | `go run ./docs/examples/sqlite` |
-| [Gallery](docs/examples/gallery) | Searchable previews across Inputs, Navigation, Feedback, Layout, and Data, with a theme customizer for style, radius, menu colors and light, dark or system mode. | `task run-gallery` |
-| [Create](docs/examples/create) | Live theme editor with interactive card previews, independent palettes, typography, radius, preset import/export and Go code. | `task run-create` |
+| [Counter](examples/counter) | Reactive state, buttons, shortcuts, and theme switching. | `task run` |
+| [Todo](examples/todo) | IME text input, validation, keyed lists with inline editing, transitions, an empty state and an AlertDialog. | `task run-todo` |
+| [Settings](examples/settings) | One struct in one signal, Field lenses, a derived dirty flag, Styled text and a worker that posts its result back. | `go run ./examples/settings` |
+| [Router](examples/router) | Nested persistent layouts, path parameters, redirects, scoped not-found screens, and history navigation. | `go run ./examples/router` |
+| [Custom widgets](examples/custom) | A dial built on Interactive with a Spring, a disclosure that calls Invalidate, and a 5,000-row virtualized list. | `go run ./examples/custom` |
+| [Charts](examples/charts) | All 70 shadcn chart examples, interactive tooltips, themes and animation replay. | `go run ./examples/charts` |
+| [Carousel & Input OTP](examples/controls) | Swipeable carousels and segmented code inputs, all shadcn variants and state previews. | `go run ./examples/controls` |
+| [Windows](examples/windows) | Several windows over one signal, window state as signals, native menus and a tray icon that follow the system's dark mode. | `go run ./examples/windows` |
+| [Files](examples/files) | Files dropped from the desktop and the native Open, Save and folder dialogs reached through `Host.Dialogs`. | `go run ./examples/files` |
+| [Workspace](examples/workspace) | A project dashboard combining searchable tables, form lenses, live options, dialogs, charts, animated progress, toasts, and theme switching. | `task run-workspace` |
+| [SQLite](examples/sqlite) | A SQLite client with table browsing, filters, paging, typed edits, row creation/deletion, cancellable SQL, and CSV export. | `go run ./examples/sqlite` |
+| [Gallery](examples/gallery) | Searchable previews across Inputs, Navigation, Feedback, Layout, and Data, with a theme customizer for style, radius, menu colors and light, dark or system mode. | `task run-gallery` |
+| [Create](examples/create) | Live theme editor with interactive card previews, independent palettes, typography, radius, preset import/export and Go code. | `task run-create` |
 
-Browse [All examples](docs/examples/README.md) for the complete catalog and
-headless test commands. On other platforms, use `go run ./docs/examples/counter`,
-`go run ./docs/examples/todo`, or `go run ./docs/examples/gallery`. The gallery
+Browse [All examples](examples/README.md) for the complete catalog and
+headless test commands. On other platforms, use `go run ./examples/counter`,
+`go run ./examples/todo`, or `go run ./examples/gallery`. The gallery
 adapts from two columns to one in narrow windows and keeps search, theme
 controls, and the command launcher visible while scrolling.
 
-The [counter tests](docs/examples/counter/main_test.go) show how to drive the same UI
+The [counter tests](examples/counter/main_test.go) show how to drive the same UI
 headlessly with a `Probe`.
 
 ## How it fits together
@@ -266,7 +266,7 @@ build `bin/ggui-<example>.app` with [`ggui build`](docs/cli.md#ggui-build),
 then launch it with `open -n`. Each launch starts a new instance using the rebuilt
 binary. The bundles are local development builds; they are not distribution-signed
 or notarized. `task build`, `task test`, and the other Go maintenance tasks also
-work on other platforms; run examples there with `go run ./docs/examples/<example>`.
+work on other platforms; run examples there with `go run ./examples/<example>`.
 Override the Go executable with `task build GO=/path/to/go` when needed.
 
 See [Development](docs/development.md) for all commands, browser/WASM examples,

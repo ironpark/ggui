@@ -1,6 +1,6 @@
 # Routing
 
-[Documentation](README.md) · [Project README](../README.md) · [Router example](examples/router)
+[Documentation](README.md) · [Project README](../README.md) · [Router example](../examples/router)
 
 Package `router` (`github.com/ironpark/ggui/router`) maps application URLs to
 pages rendered inside persistent layouts. Describe the whole route tree with
@@ -136,8 +136,8 @@ func main() {
 }
 ```
 
-See [docs/examples/router/main.go](examples/router/main.go) for the full
-runnable example (`go run ./docs/examples/router`).
+See [examples/router/main.go](../examples/router/main.go) for the full
+runnable example (`go run ./examples/router`).
 
 ## Defining routes
 
@@ -502,7 +502,7 @@ Because a page reload or pasted link asks the web host for `/app/settings`:
    [`ggui build --target web`](cli.md#the-web-bundle):
 
 ```sh
-ggui dev --web --base /app/ ./docs/examples/router
+ggui dev --web --base /app/ ./examples/router
 ```
 
 Or persist it in `ggui.toml`:
@@ -543,7 +543,7 @@ func TestRouter(t *testing.T) {
 }
 ```
 
-See [docs/examples/router/main_test.go](examples/router/main_test.go) for a
+See [examples/router/main_test.go](../examples/router/main_test.go) for a
 complete headless test of the router example.
 
 ## API reference and limitations

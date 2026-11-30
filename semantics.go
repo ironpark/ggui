@@ -4,7 +4,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui/a11y"
-	"github.com/ironpark/ggui/gem"
+	"github.com/ironpark/ggui/internal/gem"
 )
 
 // The description types live in the a11y package, which cannot import

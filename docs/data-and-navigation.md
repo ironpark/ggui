@@ -209,7 +209,7 @@ motion. This model processes a local slice; server-side paging and multi-column
 sorting are outside this API. For a custom toolbar or server-driven table,
 compose the existing `Table`, fields and navigation controls directly.
 
-See `docs/examples/gallery/datatable.go` for a payment table with row actions.
+See `examples/gallery/datatable.go` for a payment table with row actions.
 
 ## Select and menu
 
@@ -409,7 +409,7 @@ buttons; for a whole app in another language provide
 [`ui.Strings`](accessibility.md#localization) instead. Data slicing or fetching
 stays with the application.
 
-Explore these controls in the [component gallery](examples/gallery).
+Explore these controls in the [component gallery](../examples/gallery).
 
 ## Accordions and search
 

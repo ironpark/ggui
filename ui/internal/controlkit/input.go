@@ -4,7 +4,6 @@ import (
 	"maps"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/gem"
 )
 
 // WithKey returns a copy of the set m with k in it when on and out of it
@@ -27,7 +26,7 @@ func StepIndex(cur, dir, n int, enabled func(int) bool) int {
 	i := cur
 	for range n {
 		if i < 0 {
-			i = gem.Pick(dir < 0, n-1, 0)
+			i = Pick(dir < 0, n-1, 0)
 		} else {
 			i = (i + dir + n) % n
 		}

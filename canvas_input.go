@@ -1,6 +1,6 @@
 package ggui
 
-import "github.com/ironpark/ggui/gem"
+import "github.com/ironpark/ggui/internal/gem"
 
 // paintedInput is what a paint registers for input to take when it ends:
 // the hit regions, with the last frame's for Adopter handoff, and the

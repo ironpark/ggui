@@ -141,9 +141,9 @@ password-manager integration are outside this native component's scope.
 Run from the repository root:
 
 ```sh
-go run ./docs/examples/controls
-go run ./docs/examples/controls -dark -example input-otp-separator
-go run ./docs/examples/controls -render-dir /tmp/ggui-controls-renders
+go run ./examples/controls
+go run ./examples/controls -dark -example input-otp-separator
+go run ./examples/controls -render-dir /tmp/ggui-controls-renders
 ```
 
 The catalog contains all 18 examples from the inspected shadcn Base UI docs and

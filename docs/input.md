@@ -321,7 +321,7 @@ browsers a zone learns of a drag when it lands, and `OnDrop` still runs.
 In a test, `Probe.Drop(pos, fsys)` drops the root entries of any `fs.FS`, a
 `testing/fstest.MapFS` being the easiest, and `Probe.DropPaths(pos,
 paths...)` drops real files with their paths; see
-[docs/examples/files](examples/files) for both. `Probe.DragOver(pos)` drags
+[examples/files](../examples/files) for both. `Probe.DragOver(pos)` drags
 files over the window without dropping them, and `Probe.DragEnd()` abandons
 the drag; either drop ends it too.
 

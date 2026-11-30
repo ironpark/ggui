@@ -42,14 +42,14 @@ runtime errors:
 
 ```sh
 go test -tags ggui_debug ./...
-go run -tags ggui_debug ./docs/examples/counter
+go run -tags ggui_debug ./examples/counter
 ```
 
 The [widget inspector](inspector.md) is behind its own tag, so that a
 release binary carries none of it:
 
 ```sh
-go run -tags ggui_inspector ./docs/examples/gallery
+go run -tags ggui_inspector ./examples/gallery
 ```
 
 `task test`, `task build` and `task vet` each run both configurations, and
@@ -62,17 +62,16 @@ for diagnosing effects that fail to settle.
 
 `.github/workflows/ci.yml` runs on pushes to `main` and pull requests (plus
 nightly `schedule` and manual `workflow_dispatch` runs). `paths-ignore` skips
-Markdown-only edits and `assets/demos/**` recordings (Go code under
-`docs/examples/` still runs CI), and a `changes` job filters library versus
+Markdown-only edits and `assets/demos/**` recordings, and a `changes` job filters library versus
 command and packaging jobs; CI/tooling changes, nightly runs, and manual runs
 execute everything:
 
 - **test**, on Linux, macOS, and Windows: builds a `go.work` workspace over
-  `.`, `docs/examples/sqlite`, `fonts/notoemoji`, `icons/*`, and `cmd/ggui`,
-  runs `go test` across `./...`, `docs/examples/sqlite`,
+  `.`, `examples/sqlite`, `fonts/notoemoji`, `icons/*`, and `cmd/ggui`,
+  runs `go test` across `./...`, `examples/sqlite`,
   `fonts/notoemoji`, and `icons/*`, and re-runs tests with `-tags ggui_inspector`,
   `-tags ggui_debug`, and `-tags ggwd_remote` (including building
-  `docs/examples/counter` with `ggwd_remote,ggui_inspector,ggui_debug`).
+  `examples/counter` with `ggwd_remote,ggui_inspector,ggui_debug`).
 - **command**, on Linux, macOS, and Windows: tests `cmd/ggui`
   against the checkout in a workspace (including building the app `ggui init`
   writes), re-tests the watcher with `GGUI_WATCH=poll` and `CGO_ENABLED=0`, and
@@ -81,7 +80,7 @@ execute everything:
 - **race**, on Ubuntu (`ubuntu-latest`): runs `go test -race` for the library
   (`./...`) and for `cmd/ggui`.
 - **remote**, on Linux, macOS, and Windows: runs `cmd/ggviewer`'s
-  `TestEndToEnd` (`GGUI_E2E=1`) against `docs/examples/counter` with the remote
+  `TestEndToEnd` (`GGUI_E2E=1`) against `examples/counter` with the remote
   backend end to end on the runner's window system and GPU — attaching and
   showing the first frame, taking input, overlaying build errors, resizing,
   restarting into the same window, and rendering while hidden or minimized.
@@ -116,14 +115,14 @@ Linux and Windows jobs press Ctrl.
 ## Run native examples
 
 ```sh
-go run ./docs/examples/counter
-go run ./docs/examples/todo
-go run ./docs/examples/gallery
-go run ./docs/examples/charts
-go run ./docs/examples/controls
-go run ./docs/examples/settings
-go run ./docs/examples/router
-go run ./docs/examples/custom
+go run ./examples/counter
+go run ./examples/todo
+go run ./examples/gallery
+go run ./examples/charts
+go run ./examples/controls
+go run ./examples/settings
+go run ./examples/router
+go run ./examples/custom
 ```
 
 The [ggui command](cli.md) in [cmd/ggui](../cmd/ggui) runs any of them
@@ -131,8 +130,8 @@ with live rebuilds, restarting the app on every change:
 
 ```sh
 go build -C cmd/ggui -o ../../bin/ggui .
-bin/ggui dev ./docs/examples/gallery
-bin/ggui dev --web ./docs/examples/gallery
+bin/ggui dev ./examples/gallery
+bin/ggui dev --web ./examples/gallery
 ```
 
 It is a module of its own, so it is built from its directory and run from
@@ -237,20 +236,20 @@ those guides as historical measurements; rerun them on your target hardware.
 | --- | --- |
 | Application, windows, and desktop | [app.go](../app.go), [loop.go](../loop.go), [window.go](../window.go), [window_config.go](../window_config.go) (`Config` and `WindowState`), [window_draw.go](../window_draw.go) (a window's frame), [screen.go](../screen.go), [placement.go](../placement.go), [menu.go](../menu.go), [notify.go](../notify.go), [appid.go](../appid.go) |
 | Reactivity and component ownership | [reactivity.go](../reactivity.go), [internal/reactive/](../internal/reactive/) (`signal.go`, `derived.go`, `owner.go`, `scheduler.go`, `lens.go`, `store.go`, `keep.go`, `scope.go`), [widget.go](../widget.go), [interactive.go](../interactive.go) (`Interactive`, `Control` and `FocusRef`), [widget/for.go](../widget/for.go) (`Each` and `EachKeyed`), [internal/virtual/](../internal/virtual/) (which rows a virtual list lays out, and where) |
-| Layout, geometry, and drawing | [boundary.go](../boundary.go) (`LayoutBoundary`), [widget/layout.go](../widget/layout.go) (boxes, rows, stacks, grids and `Responsive`), [widget/scroll.go](../widget/scroll.go), [widget/scroll_physics.go](../widget/scroll_physics.go) (`Overscroll` and the scroll physics), [widget/scroll_controller.go](../widget/scroll_controller.go), [widget/sticky.go](../widget/sticky.go), [widget/for_sticky.go](../widget/for_sticky.go), [canvas.go](../canvas.go) (the frame state, clips and hit-region registration), [canvas_retain.go](../canvas_retain.go) (retained values), [canvas_input.go](../canvas_input.go) (the input handlers a frame painted), [paint.go](../paint.go) (shapes and layers), [paint_path.go](../paint_path.go) (paths), [paint_gradient.go](../paint_gradient.go) (gradients), [texture.go](../texture.go), [damage.go](../damage.go) and [internal/region/](../internal/region/) (the regions a partial frame repaints), [layout/](../layout/) (box layout and rectangles), [geom/](../geom/) (affine transforms and path outlines), [gem/](../gem/) (the small generic helpers the packages share), [internal/render/](../internal/render/) (the shaders behind the Canvas, and the layer images it lends) |
+| Layout, geometry, and drawing | [boundary.go](../boundary.go) (`LayoutBoundary`), [widget/layout.go](../widget/layout.go) (boxes, rows, stacks, grids and `Responsive`), [widget/scroll.go](../widget/scroll.go), [widget/scroll_physics.go](../widget/scroll_physics.go) (`Overscroll` and the scroll physics), [widget/scroll_controller.go](../widget/scroll_controller.go), [widget/sticky.go](../widget/sticky.go), [widget/for_sticky.go](../widget/for_sticky.go), [canvas.go](../canvas.go) (the frame state, clips and hit-region registration), [canvas_retain.go](../canvas_retain.go) (retained values), [canvas_input.go](../canvas_input.go) (the input handlers a frame painted), [paint.go](../paint.go) (shapes and layers), [paint_path.go](../paint_path.go) (paths), [paint_gradient.go](../paint_gradient.go) (gradients), [texture.go](../texture.go), [damage.go](../damage.go) and [internal/region/](../internal/region/) (the regions a partial frame repaints), [layout/](../layout/) (box layout, rectangles, and affine transforms), [internal/geom/](../internal/geom/) (path outlines), [internal/gem/](../internal/gem/) (the small generic helpers the packages share), [internal/render/](../internal/render/) (the shaders behind the Canvas, and the layer images it lends) |
 | Unstyled widgets | [widget/](../widget/): layout, text, scrolling, lists, popups, transitions, compositing, pointer and drag and drop, the text input, images and Reveal, written on ggui's public API and the internal packages and importing nothing of `ui`, its theme, icons or fonts |
 | UI controls, themes, icons, and fonts | [ui/](../ui/) (themed components, built on `ggui` and `widget`), [ui/theme/](../ui/theme/) (palettes, style presets, and color modes), [ui/icons/](../ui/icons/) (bundled icons and semantic roles), [icons/](../icons/) (standalone full icon modules), [fonts/](../fonts/) (optional font packages), [ui/chart/](../ui/chart/) (native charts), [ui/chat/](../ui/chat/) (attachments, bubbles, messages, transcript scroller, questionnaires, and execution traces), [ui/internal/controlkit/](../ui/internal/controlkit/) (the look and input helpers `ui`, `ui/chart` and `ui/chat` share), [ui/internal/markdown/](../ui/internal/markdown/) (the Markdown parser `ui.Markdown` renders), [ui/internal/hangul/](../ui/internal/hangul/) (Hangul syllable and chosung search helpers) |
 | Text editing and fonts | [widget/textinput.go](../widget/textinput.go) (with [textinput_paint.go](../widget/textinput_paint.go), [textinput_input.go](../widget/textinput_input.go), [textinput_ime.go](../widget/textinput_ime.go), [textinput_a11y.go](../widget/textinput_a11y.go)), [font.go](../font.go), [widget/text.go](../widget/text.go) and [widget/richtext.go](../widget/richtext.go), [internal/fontsys/](../internal/fontsys/) (fonts, fallback chains and emoji), [internal/textlayout/](../internal/textlayout/) (measuring and wrapping), [internal/paragraph/](../internal/paragraph/) (bidi lines, styled paragraphs and CPU rendering), [internal/textedit/](../internal/textedit/) (the buffer, selection, undo, click selection and case-blind find), [internal/editlayout/](../internal/editlayout/) (TextInput's wrap and bidi lines, cached by hard line), [ime.go](../ime.go) (`IME`, `NewIME`, `SetIME`: the IME session a text widget is given), [internal/platform/textinput/](../internal/platform/textinput/) (the platform IME) |
-| Input and shortcuts | [input.go](../input.go), [hitregion.go](../hitregion.go), [focus.go](../focus.go), [touch.go](../touch.go), [ime.go](../ime.go), [routing.go](../routing.go), [widget/interact.go](../widget/interact.go) (`Pointer`, `Tap` and `Focus`), [drag.go](../drag.go) (the drag session: a drag inside the app, and files dropped from the desktop), [widget/dragdrop.go](../widget/dragdrop.go) (`DragSource`, `DropZone` and `Reorderable`), [keys.go](../keys.go) (keys, chords and the shortcuts taken before and after the focused widget), [kinetics/](../kinetics/) (a touch's pan, velocity and fling) |
+| Input and shortcuts | [input.go](../input.go), [hitregion.go](../hitregion.go), [focus.go](../focus.go), [touch.go](../touch.go), [ime.go](../ime.go), [routing.go](../routing.go), [widget/interact.go](../widget/interact.go) (`Pointer`, `Tap` and `Focus`), [drag.go](../drag.go) (the drag session: a drag inside the app, and files dropped from the desktop), [widget/dragdrop.go](../widget/dragdrop.go) (`DragSource`, `DropZone` and `Reorderable`), [keys.go](../keys.go) (keys, chords and the shortcuts taken before and after the focused widget), [internal/kinetics/](../internal/kinetics/) (a touch's pan, velocity and fling) |
 | Optional app packages | [router/](../router/) (page and layout routing), [i18n/](../i18n/) (application localization) |
 | Shipping and distribution | [ship/installer/](../ship/installer/) (Go-authored Windows and macOS installers), [ship/updater/](../ship/updater/) (Sparkle 2-compatible auto-updater and UI) |
 | Developer and recording tools | [dev/record/](../dev/record/) (scripted offscreen GIF and PNG recording), [dev/uitest/](../dev/uitest/) (offscreen GPU pixel rendering for tests) |
 | Platform services | [runtime/](../runtime/) (file and message dialogs, clipboard, `OpenURL`, `Reveal`, `ClaimInstance`, `SystemLanguages`, `SetOpenAtLogin`/`OpenAtLogin`, and `BundleID`) |
 | Accessibility and semantics | [a11y/](../a11y/) (the vocabulary), [internal/platform/a11ybridge/](../internal/platform/a11ybridge/) (the platform bridges), [semantics.go](../semantics.go) |
-| Styling and animation | [environment.go](../environment.go) (styles), [anim.go](../anim.go) (easing curves and the animator), [timeline.go](../timeline.go) (`Timeline`), [widget/transition.go](../widget/transition.go), [effects.go](../effects.go) (the Canvas's blurs, shadows, edge fades and transforms), [widget/composite.go](../widget/composite.go) (`Opacity`, `Blur`, `BackdropBlur`, `Transform` and `ClipPath` on them), [kinetics/](../kinetics/) (easing curves, springs, and scroll and touch physics) — see [Styling and themes](styling.md) |
+| Styling and animation | [environment.go](../environment.go) (styles), [anim.go](../anim.go) (easing curves and the animator), [timeline.go](../timeline.go) (`Timeline`), [widget/transition.go](../widget/transition.go), [effects.go](../effects.go) (the Canvas's blurs, shadows, edge fades and transforms), [widget/composite.go](../widget/composite.go) (`Opacity`, `Blur`, `BackdropBlur`, `Transform` and `ClipPath` on them), [internal/kinetics/](../internal/kinetics/) (easing curves, springs, and scroll and touch physics) — see [Styling and themes](styling.md) |
 | Overlays and images | [widget/popup.go](../widget/popup.go) (`Popup`), [overlay.go](../overlay.go) (the window's `Overlay`), [paint_image.go](../paint_image.go) (`Canvas.DrawImage`), [widget/image.go](../widget/image.go), [internal/imgcache/](../internal/imgcache/) (the cache `widget.AsyncImage` loads into) |
 | Testing and diagnostics | [probe.go](../probe.go), [inspect/panel/](../inspect/panel) (the panel, build tag `ggui_inspector`), [inspector.go](../inspector.go) (its registration, and the frame built from the trace), [inspect/](../inspect) (the frame model the panel and `App.OnInspect` share, and `ReadFrameStats` and `ReadMotionReport`), [internal/framestats/](../internal/framestats/) (the process's frame counters those read), [overlay.go](../overlay.go) (the Overlay the panel draws as), [widget.go](../widget.go) (Cached) |
-| Runnable applications | [docs/examples/](examples/README.md) |
+| Runnable applications | [examples/](../examples/README.md) |
 | The ggui command | [cmd/ggui/](../cmd/ggui/): `init`, `dev`, `build`, `release`, `record`, `i18n`, and `doctor`, a module of its own that drives the go command and imports nothing of ggui, and signs, notarizes and packages macOS builds with the packages of [zapp](https://github.com/ironpark/zapp); its [internal/](../cmd/ggui/internal/) packages keep what the watcher knows of Go, the process runner, the builders, the viewer's launcher and the bundle writers apart |
 | Watching files | [github.com/ironpark/fswatch](https://github.com/ironpark/fswatch): the file watcher `ggui dev` is built on, a repository of its own that any Go program can use: a scan of every path is the truth, FSEvents, inotify and ReadDirectoryChangesW only wake it, and a content hook lets the caller say which edits matter |
 | The dev viewer | [cmd/ggviewer/](../cmd/ggviewer/) (`viewer.go`, `conn.go`, `replay.go`, `menu.go`, `overlay.go`, `control.go`): the window `ggui dev` shows an app in while it restarts, replaying the app's command stream; [internal/platform/remotedisplay/](../internal/platform/remotedisplay/) is what the app gives up in it |

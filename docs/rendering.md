@@ -141,7 +141,7 @@ func (g *Gauge) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 ```
 
 Paint children through `dst.Paint(child, r)` so the inspector can see them.
-The [custom example](examples/custom) builds a dial on `Interactive`, a
+The [custom example](../examples/custom) builds a dial on `Interactive`, a
 disclosure that calls `Invalidate`, and a virtualized list. For small
 widgets, `FromFuncs` wraps the two methods as closures:
 

@@ -204,13 +204,13 @@ styles, light and dark themes, and 320/640px widths, run from the repository
 root:
 
 ```sh
-go run ./docs/examples/gallery -render-dir /tmp/ggui-gallery-renders \
+go run ./examples/gallery -render-dir /tmp/ggui-gallery-renders \
   -render-examples 'Popover,Navigation menu,Code block,Trace,Range slider,Toggle and label,Native select,Drawer snapping,RTL controls,Tabs modes,Calendar modes,Multiple combobox'
 
-go run ./docs/examples/gallery -render-dir /tmp/ggui-gallery-renders \
+go run ./examples/gallery -render-dir /tmp/ggui-gallery-renders \
   -render-examples 'Theme presets,Buttons,Groups and addons,Card,Form layout,Validation states,Dropdown menu,Context menu,Input group,Tooltip,Alert dialog,Dialog,Sheets and drawers,Notices and empty states,Loading and shortcuts,Progress,Toast,Profile and media,Table,Calendar,Date picker,Calendar modes,Popover,Drawer snapping,Sidebar'
 ```
 
 Each example is rendered at rest, opened by the control listed in `actionNames`
-in `docs/examples/gallery/render.go` (or hovered, for `hoverNames`), settled,
+in `examples/gallery/render.go` (or hovered, for `hoverNames`), settled,
 and dismissed with Escape.

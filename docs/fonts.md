@@ -198,7 +198,7 @@ when the contents change. Initial total transfer still includes the font, but
 the browser can cache it independently of the WASM binary.
 
 The gallery uses this path on the web and the system emoji font on native
-platforms. Its `docs/examples/gallery/assets/NotoColorEmoji.ttf` is a symlink
+platforms. Its `examples/gallery/assets/NotoColorEmoji.ttf` is a symlink
 to the font in `fonts/notoemoji`. The development server serves it directly.
 For static deployment, copy the symlink's contents as a regular file to the
 same asset URL (for example with `cp -L`), and include the OFL and Unicode
