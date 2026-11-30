@@ -35,6 +35,7 @@ coverage.*
 
 # Local tool state (contains keys)
 /identity.json
+.gvx_*
 
 # Local Go workspace, for developing against a ggfx checkout beside this one
 go.work
