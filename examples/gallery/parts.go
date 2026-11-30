@@ -65,7 +65,7 @@ func newPartPreviews(toasts *ui.ToasterWidget) func() []ggui.Widget {
 					})).Justify(widget.SpaceBetween),
 				),
 				ui.Card(
-					ui.CardMedia(ui.AspectRatio(3, widget.Box(widget.Center(widget.Text("Cover").Color(color.White))).Fill(color.NRGBA{R: 37, G: 99, B: 235, A: 255}))),
+					ui.CardMedia(widget.AspectRatio(3, widget.Box(widget.Center(widget.Text("Cover").Color(color.White))).Fill(color.NRGBA{R: 37, G: 99, B: 235, A: 255}))),
 					ui.CardHeader("Leading media", "Flush with the card's top and sides, under its rounded corners."),
 				),
 				ui.Card(

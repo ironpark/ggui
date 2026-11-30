@@ -337,7 +337,7 @@ func (t *TooltipWidget) paintTip(dst *ggui.Canvas, anchor ggui.Rect) {
 	// arrow. Which side that is takes the body's size to settle, and the
 	// opposite side is along the same axis, so the size holds either way.
 	rtl := t.env.Direction() == ggui.DirRTL
-	_, t.placed, _ = floatBeside(ggui.Size{}, floatSpec{anchor: anchor, side: t.side, align: t.align, rtl: rtl})
+	_, t.placed, _ = widget.PlacePopup(ggui.Size{}, widget.PopupPlacement{Anchor: anchor, Side: t.side, Align: t.align, RTL: rtl})
 	size := t.effect.Layout(ggui.Loose(ggui.Sz(maxW, maxH)), t.env)
 	body := size
 	if t.arrow {
@@ -347,7 +347,15 @@ func (t *TooltipWidget) paintTip(dst *ggui.Canvas, anchor ggui.Rect) {
 			body.H -= tooltipGap
 		}
 	}
-	at, placed, _ := floatBeside(screen, floatSpec{anchor: anchor, size: body, side: t.side, align: t.align, offset: t.alignOffset, gap: tooltipGap, rtl: rtl})
+	at, placed, _ := widget.PlacePopup(screen, widget.PopupPlacement{
+		Anchor:      anchor,
+		Size:        body,
+		Side:        t.side,
+		Align:       t.align,
+		AlignOffset: t.alignOffset,
+		Gap:         tooltipGap,
+		RTL:         rtl,
+	})
 	t.placed = placed
 	// Keep the arrow pointed at the anchor when collision shifts the body,
 	// without letting it emerge from one of the rounded corners.

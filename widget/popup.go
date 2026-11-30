@@ -446,13 +446,7 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 		anchor = ggui.Rct(ggui.Pt(gem.Clamp(p.point.X, 0, screen.W), gem.Clamp(p.point.Y, 0, screen.H)), ggui.Size{})
 	}
 	rtl := p.env.Direction() == ggui.DirRTL
-	side := p.side
-	switch side {
-	case PopupInlineStart:
-		side = gem.Pick(rtl, PopupRight, PopupLeft)
-	case PopupInlineEnd:
-		side = gem.Pick(rtl, PopupLeft, PopupRight)
-	}
+	side := resolvePopupSide(p.side, rtl)
 	var size ggui.Size
 	var at ggui.Point
 	var along float64
@@ -524,14 +518,9 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 	}
 	maxW := max(screen.W-2*edge, minW)
 	natural := p.effect.Layout(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: ggui.Unbounded}, p.env)
-	below := screen.H - edge - (anchor.Origin.Y + anchor.Size.H + p.gap)
-	above := anchor.Origin.Y - p.gap - edge
-	room, other := below, above
-	if side == PopupTop {
-		room, other = above, below
-	}
+	room, other := popupRoom(screen, anchor, side, p.gap, edge)
 	if natural.H > room && other > room {
-		room, side = other, gem.Pick(side == PopupTop, PopupBottom, PopupTop)
+		room, side = other, popupOppositeSide(side)
 	}
 	size := natural
 	if size.H > room {
@@ -539,21 +528,10 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 	}
 	y := anchor.Origin.Y + anchor.Size.H + p.gap
 	if side == PopupTop {
+		above := anchor.Origin.Y - p.gap - edge
 		y = max(anchor.Origin.Y-p.gap-min(size.H, max(above, 0)), edge)
 	}
-	along := 0.0
-	// The alignment is logical: its start is the right edge under RTL.
-	x := anchor.Origin.X
-	switch {
-	case p.align == PopupCenter:
-		x += (anchor.Size.W-size.W)/2 + gem.Pick(rtl, -p.alignOffset, p.alignOffset)
-		along = .5
-	case (p.align == PopupEnd) != rtl:
-		x += anchor.Size.W - size.W - p.alignOffset
-		along = 1
-	default:
-		x += p.alignOffset
-	}
+	x, along := alignPopupTopBottom(anchor, size, p.align, p.alignOffset, rtl)
 	if screen.W != ggui.Unbounded {
 		x = gem.Clamp(x, edge, max(screen.W-edge-size.W, edge))
 	}
@@ -564,14 +542,9 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side PopupSide) (ggui.Size, ggui.Point, float64, PopupSide) {
 	edge := p.edge
 	natural := p.effect.Layout(ggui.Constraints{MaxW: max(screen.W-2*edge, 0), MaxH: ggui.Unbounded}, p.env)
-	left := anchor.Origin.X - p.gap - edge
-	right := screen.W - edge - (anchor.Origin.X + anchor.Size.W + p.gap)
-	room, other := right, left
-	if side == PopupLeft {
-		room, other = left, right
-	}
+	room, other := popupRoom(screen, anchor, side, p.gap, edge)
 	if natural.W > room && other > room {
-		room, side = other, gem.Pick(side == PopupLeft, PopupRight, PopupLeft)
+		room, side = other, popupOppositeSide(side)
 	}
 	// A height is given only to content that has to be held to one: a
 	// scrolling panel takes all of the height it is offered.
@@ -587,17 +560,7 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 	if side == PopupLeft {
 		x = max(anchor.Origin.X-p.gap-size.W, edge)
 	}
-	y, along := anchor.Origin.Y, 0.0
-	switch p.align {
-	case PopupCenter:
-		y += (anchor.Size.H-size.H)/2 + p.alignOffset
-		along = .5
-	case PopupEnd:
-		y += anchor.Size.H - size.H - p.alignOffset
-		along = 1
-	default:
-		y += p.alignOffset
-	}
+	y, along := alignPopupLeftRight(anchor, size, p.align, p.alignOffset)
 	if screen.H != ggui.Unbounded {
 		y = gem.Clamp(y, edge, max(screen.H-edge-size.H, edge))
 	}

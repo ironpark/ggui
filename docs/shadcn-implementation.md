@@ -18,7 +18,7 @@ optional web prop.
 | [Accordion](https://ui.shadcn.com/docs/components/base/accordion) | `Accordion` | Native |
 | [Alert](https://ui.shadcn.com/docs/components/base/alert) | `Alert` | Native; supports leading icon and top-right action |
 | [Alert Dialog](https://ui.shadcn.com/docs/components/base/alert-dialog) | `AlertDialog` | Native; supports `Small` and `Media` |
-| [Aspect Ratio](https://ui.shadcn.com/docs/components/base/aspect-ratio) | `AspectRatio` | Native |
+| [Aspect Ratio](https://ui.shadcn.com/docs/components/base/aspect-ratio) | `widget.AspectRatio` | Native |
 | [Attachment](https://ui.shadcn.com/docs/components/base/attachment) | `chat.Attachment / chat.AttachmentGroup` (`ui/chat`) | Native |
 | [Avatar](https://ui.shadcn.com/docs/components/base/avatar) | `Avatar / AvatarGroup` | Native; sizes, badges and groups |
 | [Badge](https://ui.shadcn.com/docs/components/base/badge) | `Badge` | Native; ghost/link variants, icons and `OnTap` |

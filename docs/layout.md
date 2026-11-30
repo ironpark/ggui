@@ -76,6 +76,7 @@ Widget mutation belongs on the UI goroutine; workers use `App.Post`.
 | Equal-width columns | `Grid` |
 | Overlap children | `Stack` |
 | Position one child | `Align`, `Center` |
+| Keep a fixed width-to-height ratio | `AspectRatio` |
 | Decorate, inset or cap content | `Box`, `Padding`, `Box.MaxWidth` |
 | Show overflowing content | `Scroll`, `Sticky` section headers |
 

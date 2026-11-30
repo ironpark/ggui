@@ -539,7 +539,7 @@ func (p *previewModel) transferCard() ggui.Widget {
 }
 
 func (p *previewModel) coverCard() ggui.Widget {
-	frame := ui.AspectRatio(1, widget.Box(widget.Center(glyph("image").Size(32).Color(uitheme.MutedFg))).Border(1, uitheme.Border).Radius(8))
+	frame := widget.AspectRatio(1, widget.Box(widget.Center(glyph("image").Size(32).Color(uitheme.MutedFg))).Border(1, uitheme.Border).Radius(8))
 	return previewFooterCard(ui.Caption("COVER ART").Size(12), frame, widget.Column(
 		ui.Button("Upload Artwork", func() { p.say("File uploads are not connected in this preview.") }).Secondary().Key(p.key("upload-artwork")),
 		ui.Caption("Minimum 3000 × 3000px\nJPEG or PNG only").Size(12).Align(.5),
