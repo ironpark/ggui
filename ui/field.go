@@ -59,7 +59,7 @@ type Named interface {
 //		Help("We never share it").BindError(emailError)
 func Field(label string, input ggui.Widget) *FieldWidget {
 	f := &FieldWidget{label: label, input: input}
-	if n, ok := input.(Named); ok {
+	if n, ok := unwrapControl(input).(Named); ok {
 		if !n.HasName() {
 			n.SetName(label)
 		}

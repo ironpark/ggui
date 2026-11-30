@@ -103,7 +103,7 @@ func taskList(m *model) ggui.Widget {
 
 	compactList := widget.EachKeyed(m.Visible, func(item task) int { return item.ID },
 		func(row widget.EachItem[task]) ggui.Widget {
-			id := row.Item.ID
+			id := row.Initial().ID
 			label := ggui.Map(row.Value, func(item task) string { return item.Title })
 			detail := ggui.Map(row.Value, func(item task) string { return item.Assignee + " · " + item.Status })
 			return ui.ButtonOf(widget.Column(

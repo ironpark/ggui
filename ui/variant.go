@@ -53,5 +53,28 @@ func (v *Variant[S]) Restyle(t *uitheme.Theme, style func(*uitheme.Theme) S) *ui
 	return t.Set(v.key, style)
 }
 
+// Patch returns t with v adjusted in place from its current look under t
+// (preserving any earlier Restyle or Patch on t, and evaluating lazily against
+// the effective theme so later color overrides still take effect). S is copied
+// shallowly before patch runs.
+//
+//	t = ui.ButtonPrimary.Patch(t, func(th *theme.Theme, s *ui.ButtonStyle) {
+//		s.Shadow = false
+//	})
+func (v *Variant[S]) Patch(t *uitheme.Theme, patch func(*uitheme.Theme, *S)) *uitheme.Theme {
+	if patch == nil {
+		return t
+	}
+	prev, ok := t.Get(v.key)
+	if !ok {
+		prev = v.base
+	}
+	return t.Set(v.key, func(th *uitheme.Theme) S {
+		s := prev(th)
+		patch(th, &s)
+		return s
+	})
+}
+
 // String returns the variant's name.
 func (v *Variant[S]) String() string { return v.name }

@@ -164,8 +164,14 @@ func (w *IfWidget) Else(other func() Widget) *IfWidget {
 }
 func (w *IfWidget) current() Widget { return blockChild(w.comp) }
 
-// Vacant implements Vacant: the branch it is on builds nothing.
-func (w *IfWidget) Vacant() bool { return w.current() == nil }
+// Vacant implements Vacant: the branch it is on builds nothing or a vacant widget.
+func (w *IfWidget) Vacant() bool { return isEmptyChild(w.comp) }
+
+// isEmptyChild reports whether w unwraps to nil or a Vacant widget.
+func isEmptyChild(w Widget) bool {
+	c := blockChild(w)
+	return c == nil || IsVacant(c)
+}
 
 // blockChild unwraps component boundaries, including an empty branch.
 func blockChild(w Widget) Widget {
@@ -220,7 +226,7 @@ func Follow[K comparable](key Readable[K], fn func(K)) (stop func()) {
 			return
 		}
 		previous, initialized = v, true
-		Untrack(func() struct{} { fn(v); return struct{}{} })
+		UntrackDo(func() { fn(v) })
 	})
 }
 
@@ -393,8 +399,20 @@ func FromFuncs(layout func(Constraints, Env) Size, paint func(*Canvas, Rect)) Wi
 	return widgetFunc{layout: layout, paint: paint}
 }
 
-// Vacant implements Vacant: it, or a component it mounted, mounted nothing.
-func (c *ComponentWidget) Vacant() bool { return blockChild(c) == nil }
+// Empty returns a zero-sized, Vacant widget that paints nothing and adds no
+// gap in a Row, Column or Wrap. Use it for required non-nil Widget slots or
+// where a typed builder needs a vacant value; its signature also matches Builder.
+func Empty() Widget { return emptyWidget{} }
+
+type emptyWidget struct{}
+
+func (emptyWidget) Layout(Constraints, Env) Size { return Size{} }
+func (emptyWidget) Paint(*Canvas, Rect)          {}
+func (emptyWidget) Vacant() bool                 { return true }
+
+// Vacant implements Vacant: it, or a component it mounted, mounted nothing or a
+// vacant widget.
+func (c *ComponentWidget) Vacant() bool { return isEmptyChild(c) }
 
 // Baseliner is a widget that knows where its first line of text sits: the
 // distance from the top of the Rect it was laid out for to that line's

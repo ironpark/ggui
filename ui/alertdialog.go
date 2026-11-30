@@ -47,6 +47,8 @@ type AlertDialogWidget struct {
 	beside          *widget.RowWidget    // the media beside the lines
 	stacked         *widget.ColumnWidget // the media over the lines, in a Small dialog
 	answered        bool
+	autoID          any
+	key             any
 }
 
 // AlertDialog creates a confirmation shown while open is true. Confirm
@@ -57,7 +59,17 @@ type AlertDialogWidget struct {
 //	ui.AlertDialog(del, "Delete the file?", "This cannot be undone.").
 //		Confirm("Delete", remove).Destructive()
 func AlertDialog(open ggui.Binding[bool], title, description string) *AlertDialogWidget {
-	return &AlertDialogWidget{open: open, title: title, description: description}
+	return &AlertDialogWidget{open: open, title: title, description: description, autoID: autoKey()}
+}
+
+// Key gives the alert dialog an explicit identity so its open/close animation
+// and focus trap survive rebuilds even when sibling order changes conditionally.
+func (a *AlertDialogWidget) Key(k any) *AlertDialogWidget {
+	a.key = k
+	if a.dialog != nil {
+		a.dialog.Key(k)
+	}
+	return a
 }
 
 // Confirm names the confirming button and what it does. The dialog closes
@@ -183,6 +195,11 @@ func (a *AlertDialogWidget) build() {
 					a.onCancel()
 				}
 			})
+		a.dialog.autoID = a.autoID
+		a.dialog.kind = "alertdialog"
+		if a.key != nil {
+			a.dialog.Key(a.key)
+		}
 	}
 	a.dialog.evenActions = a.small
 	a.dialog.Footer(a.cancel, a.confirm)

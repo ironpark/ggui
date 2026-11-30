@@ -255,9 +255,6 @@ func Sidebar(selected ggui.Binding[string], entries ...SidebarEntry) *SidebarWid
 	s := &SidebarWidget{selected: selected, width: 256, active: -1, hover: -1, cur: -1, laidCur: -1}
 	s.Role = ggui.RoleTabs
 	s.AutoKey()
-	if s.HitID() == nil {
-		s.Key(s)
-	}
 	for i := range s.lists {
 		s.lists[i] = &sidebarList{s: s}
 	}
@@ -623,11 +620,26 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(outer, bounded(c.MaxH, fixed+s.lists[1].height)))
 }
 
+var sidebarHiddenSlot = ggui.NewSlot[*SidebarWidget]("sidebar hidden")
+
 // Paint implements ggui.Widget. The column is one node holding a
 // destination each, which the hit regions alone could not say.
 func (s *SidebarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if s.chorded && !s.IsInert() && s.mode != SidebarCollapseNone {
 		dst.Shortcut(s.chord, s.Toggle)
+	}
+	if id := s.HitID(); id != nil && dst != nil {
+		at := ggui.Anchor{ID: id}
+		if prev, ok := dst.Retained(at, sidebarHiddenSlot); ok && prev != s {
+			s.Adopt(prev)
+			if s.collapsed.Current() && s.mode == SidebarCollapseOffcanvas && s.expand.Value(ggui.FrameTime()) <= 0 {
+				s.hidden = true
+			}
+		}
+		if s.hidden {
+			dst.Retain(at, sidebarHiddenSlot, s)
+			return
+		}
 	}
 	if s.hidden {
 		return
@@ -830,6 +842,7 @@ func (s *SidebarWidget) Adopt(prev any) {
 	}
 	if relaid {
 		s.props.Changed()
+		ggui.Invalidate(s.env)
 	}
 }
 

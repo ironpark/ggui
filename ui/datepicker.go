@@ -24,7 +24,16 @@ type DatePickerWidget struct {
 	placeholder    string                 // as Placeholder set it
 	placeholderSet bool                   // Placeholder was called; otherwise the Strings give it
 	words          *Strings               // the Strings of the last layout
+	key            any
+	adoptedMonth   bool
 }
+
+type calendarViewState struct {
+	location            *time.Location
+	active, last, first time.Time
+}
+
+var datePickerCalendarSlot = ggui.NewSlot[calendarViewState]("datepicker calendar")
 
 // DatePicker selects a single date and closes once one is picked. Zero
 // displays the Strings' ChooseDate, "Choose date".
@@ -64,6 +73,9 @@ func newDatePicker(calendar *CalendarWidget) *DatePickerWidget {
 	d.panel = widget.Box(calendar)
 	d.popup = widget.Popup(d.button, d.panel).Owner(d.button).MatchAnchorWidth(false)
 	d.button.Expands(d.popup.IsOpen).Opens(d)
+	if id := autoKey(); id != nil {
+		d.Key(id)
+	}
 	return d
 }
 
@@ -113,6 +125,7 @@ func (d *DatePickerWidget) Popup() *widget.PopupWidget { return d.popup }
 
 // Key preserves trigger focus, popup state and the browsed month across rebuilds.
 func (d *DatePickerWidget) Key(key any) *DatePickerWidget {
+	d.key = key
 	d.button.Key(datePickerKey{"trigger", key})
 	d.calendar.Key(datePickerKey{"calendar", key})
 	d.popup.Key(datePickerKey{"popup", key})
@@ -212,7 +225,25 @@ func (d *DatePickerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 // Paint implements ggui.Widget.
-func (d *DatePickerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(d.popup, r) }
+func (d *DatePickerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	at := ggui.Anchor{Rect: r, ID: d.key}
+	if !d.adoptedMonth && dst != nil {
+		if prev, ok := dst.Retained(at, datePickerCalendarSlot); ok && prev.location == d.calendar.location && !prev.first.IsZero() {
+			d.calendar.active, d.calendar.last, d.calendar.first = prev.active, prev.last, prev.first
+			d.calendar.syncDate()
+		}
+		d.adoptedMonth = true
+	}
+	dst.Paint(d.popup, r)
+	if dst != nil {
+		dst.Retain(at, datePickerCalendarSlot, calendarViewState{
+			location: d.calendar.location,
+			active:   d.calendar.active,
+			last:     d.calendar.last,
+			first:    d.calendar.first,
+		})
+	}
+}
 
 // SetName names the trigger for Field.
 func (d *DatePickerWidget) SetName(s string) { d.Name(s) }

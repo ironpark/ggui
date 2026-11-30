@@ -88,6 +88,17 @@ type SheetWidget struct {
 	dragStart, dragExtent, visibleExtent, viewportHeight float64
 }
 
+type sheetMotionState struct {
+	slide      ggui.Motion
+	scrim      ggui.Motion
+	snapMotion ggui.Motion
+	visible    float64
+}
+
+type drawerGripKey struct{ id any }
+
+var sheetStateSlot = ggui.NewSlot[*sheetMotionState]("sheet motion")
+
 // Sheet creates a panel that shows content along the window's right edge
 // while open is true.
 //
@@ -96,6 +107,17 @@ type SheetWidget struct {
 func Sheet(open ggui.Binding[bool], content ggui.Widget) *SheetWidget {
 	s := &SheetWidget{}
 	s.open, s.content, s.dismissible = open, content, true
+	s.autoID, s.kind = autoKey(), "sheet"
+	return s
+}
+
+// Key gives the sheet or drawer an explicit identity so its slide animation
+// and focus trap survive rebuilds even when sibling order changes conditionally.
+func (s *SheetWidget) Key(k any) *SheetWidget {
+	s.userKey = k
+	if s.grip != nil && k != nil {
+		s.grip.SetKey(drawerGripKey{id: k})
+	}
 	return s
 }
 
@@ -110,6 +132,7 @@ func Sheet(open ggui.Binding[bool], content ggui.Widget) *SheetWidget {
 func Drawer(open ggui.Binding[bool], content ggui.Widget) *SheetWidget {
 	s := Sheet(open, content).Bottom()
 	s.drawer, s.draggable, s.hideClose = true, true, true
+	s.kind = "drawer"
 	return s
 }
 
@@ -257,7 +280,11 @@ func (s *SheetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if s.grip == nil {
 		s.grip = &drawerHandle{owner: s}
 		s.grip.Role = ggui.RoleSlider
-		s.grip.SetKey(s.grip)
+		if k := s.stateKey(); k != nil {
+			s.grip.SetKey(drawerGripKey{id: k})
+		} else {
+			s.grip.SetKey(s.grip)
+		}
 	}
 	words := stringsOf(env)
 	s.grip.SetName(pick(s.name == "", words.DrawerSize, fmt.Sprintf(words.DrawerSizeFormat, s.name)))
@@ -279,23 +306,49 @@ func (s *SheetWidget) Paint(dst *ggui.Canvas, _ ggui.Rect) {
 	if !open {
 		s.dragging = false
 	}
+	var retained *sheetMotionState
+	slide, scrim := &s.slide, &s.scrim
+	if k := s.stateKey(); k != nil && dst != nil {
+		at := ggui.Anchor{ID: k}
+		if kept, ok := dst.Retained(at, sheetStateSlot); ok {
+			retained = kept
+			s.snapMotion, s.visibleExtent = kept.snapMotion, kept.visible
+		} else {
+			retained = &sheetMotionState{
+				slide: s.slide, scrim: s.scrim,
+				snapMotion: s.snapMotion, visible: s.visibleExtent,
+			}
+		}
+		dst.Retain(at, sheetStateSlot, retained)
+		slide, scrim = &retained.slide, &retained.scrim
+	}
 	// A sheet's ease-in-out is Tailwind's, the curve of its transitions.
 	ease, duration := s.theme.Ease.Easing(), s.theme.MotionSlow
 	if s.isDrawer() {
 		ease, duration = drawerEase, s.theme.MotionDrawer
 	}
-	v := clamp(s.slide.Easing(ease).Toggle(open, now, s.env.Motion(duration)), 0, 1)
+	v := clamp(slide.Easing(ease).Toggle(open, now, s.env.Motion(duration)), 0, 1)
 	scrimEase, scrimFor := sheetScrimEase, s.theme.MotionFast
 	if s.isDrawer() {
 		scrimEase, scrimFor = drawerScrimEase, s.theme.MotionDrawer
 	}
-	s.dim = clamp(s.scrim.Easing(scrimEase).Toggle(open, now, s.env.Motion(scrimFor)), 0, 1)
+	s.dim = clamp(scrim.Easing(scrimEase).Toggle(open, now, s.env.Motion(scrimFor)), 0, 1)
+	s.slide, s.scrim = *slide, *scrim
 	if !open && v <= 0.001 {
 		s.rect = ggui.Rect{}
 		s.snapMotion = ggui.Motion{}
+		if retained != nil {
+			retained.snapMotion = ggui.Motion{}
+			retained.visible = 0
+		}
 		return
 	}
-	dst.Overlay(func(dst *ggui.Canvas) { s.paintPanel(dst, v, open) })
+	dst.Overlay(func(dst *ggui.Canvas) {
+		s.paintPanel(dst, v, open)
+		if retained != nil {
+			retained.snapMotion, retained.visible = s.snapMotion, s.visibleExtent
+		}
+	})
 }
 
 func (s *SheetWidget) paintPanel(dst *ggui.Canvas, v float64, open bool) {

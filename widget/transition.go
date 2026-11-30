@@ -242,11 +242,10 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 	}
 	return ggui.Component(func() ggui.Widget {
 		var initial float64
-		ggui.Untrack(func() struct{} {
+		ggui.UntrackDo(func() {
 			if show.Get() {
 				initial = 1
 			}
-			return struct{}{}
 		})
 		var reduced bool
 		// The tween is linear: the Transition applies its easing to the

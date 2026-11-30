@@ -302,6 +302,13 @@ func (rt *Runtime) Root(fn func()) (dispose func()) {
 	return rootIn(rt, nil, "", true, fn)
 }
 
+// RootWith is (rt *Runtime).Root with a root identity so AutoID produces
+// stable positional keys for top-level builders and reactive blocks directly
+// under this runtime's root owner.
+func (rt *Runtime) RootWith(identity any, fn func()) (dispose func()) {
+	return rootIn(rt, identity, "", true, fn)
+}
+
 // rootIn is RootWith with the root's runtime chosen: rt, or when nil the
 // owner's, or the goroutine's Base. A persistent root is Root's.
 func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) (dispose func()) {
@@ -378,8 +385,9 @@ func (e *Computation) Derived() bool { return e.cell != nil }
 
 // Loop and SetLoop carry the frame loop an effect belongs to. It is opaque
 // here: the reactive core only ever compares one against another.
-func (e *Computation) Loop() any     { return e.loop }
-func (e *Computation) SetLoop(v any) { e.loop = v }
+func (e *Computation) Loop() any         { return e.loop }
+func (e *Computation) SetLoop(v any)     { e.loop = v }
+func (e *Computation) Runtime() *Runtime { return e.rt }
 
 // Children lists this computation's live children, oldest first. The
 // ownership tree is private; this is for a caller that only needs to see

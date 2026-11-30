@@ -17,22 +17,18 @@ func shortcuts(host ggui.Host, m *model) {
 }
 
 func run() error {
-	var app *ggui.App
-	dispose := ggui.Root(func() {
+	return ggui.Run(ggui.Config{
+		Title:     "ggui · workspace",
+		Width:     1040,
+		Height:    800,
+		Resizable: true,
+		Inspector: "f1",
+	}, ggui.WithHost(func(h ggui.Host) ggui.Widget {
 		m := newModel()
-		app = ggui.New(ggui.Config{
-			Title:     "ggui · workspace",
-			Width:     1040,
-			Height:    800,
-			Resizable: true,
-			Inspector: "f1",
-		}, func() ggui.Widget { return build(m) })
-		app.Setup(func() { bindTheme(m) })
-		shortcuts(app, m)
-	})
-	defer dispose()
-	defer app.Close()
-	return app.Run()
+		bindTheme(m)
+		shortcuts(h, m)
+		return build(m)
+	}))
 }
 
 func main() {

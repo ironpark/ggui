@@ -27,6 +27,8 @@ type DialogWidget struct {
 // sm:max-w-sm.
 const dialogWidth = 384
 
+var dialogRevealSlot = ggui.NewSlot[*ggui.Motion]("dialog reveal")
+
 // Dialog creates a dialog that shows content while open is true.
 //
 //	confirm := ggui.State(false)
@@ -37,8 +39,13 @@ const dialogWidth = 384
 func Dialog(open ggui.Binding[bool], content ggui.Widget) *DialogWidget {
 	d := &DialogWidget{width: dialogWidth}
 	d.open, d.content, d.dismissible = open, content, true
+	d.autoID, d.kind = autoKey(), "dialog"
 	return d
 }
+
+// Key gives the dialog an explicit identity so its open/close animation and
+// focus trap survive rebuilds even when sibling order changes conditionally.
+func (d *DialogWidget) Key(k any) *DialogWidget { d.userKey = k; return d }
 
 // Title puts a heading above the content, which also names the dialog for
 // Probe.Find.
@@ -151,7 +158,15 @@ func (d *DialogWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (d *DialogWidget) Paint(dst *ggui.Canvas, _ ggui.Rect) {
 	open := ggui.Untrack(d.open.Get)
 	now := ggui.FrameTime()
-	v := d.reveal.Toggle(open, now, d.env.Motion(d.theme.MotionOverlay))
+	reveal := &d.reveal
+	if k := d.stateKey(); k != nil && dst != nil {
+		at := ggui.Anchor{ID: k}
+		if kept, ok := dst.Retained(at, dialogRevealSlot); ok {
+			reveal = kept
+		}
+		dst.Retain(at, dialogRevealSlot, reveal)
+	}
+	v := reveal.Toggle(open, now, d.env.Motion(d.theme.MotionOverlay))
 	if !open && v <= 0 {
 		d.rect = ggui.Rect{}
 		return

@@ -28,11 +28,41 @@ func Label(text string) *LabelWidget {
 	return l
 }
 
+// unwrapControl walks single-child layout wrappers (such as widget.Box,
+// widget.Align, or widget.Flex) to reach the underlying control, so wrapping
+// an input for sizing inside ui.Field or ui.Label.For preserves auto-naming,
+// click-to-focus, and disabled label dimming.
+func unwrapControl(w ggui.Widget) ggui.Widget {
+	for w != nil {
+		if _, ok := w.(Named); ok {
+			return w
+		}
+		if _, ok := w.(ggui.KeyHandler); ok {
+			return w
+		}
+		switch w.(type) {
+		case *TextFieldWidget, *NumberInputWidget, *InputGroupWidget:
+			return w
+		}
+		wrapper, ok := w.(interface{ Child() ggui.Widget })
+		if !ok {
+			return w
+		}
+		next := wrapper.Child()
+		if next == nil {
+			return w
+		}
+		w = next
+	}
+	return nil
+}
+
 // For associates the label with a control without adding another Tab stop.
 // The target should be painted in the same frame as this label.
 func (l *LabelWidget) For(target ggui.Widget) *LabelWidget {
-	l.target = target
-	if n, ok := target.(Named); ok && !n.HasName() {
+	resolved := unwrapControl(target)
+	l.target = resolved
+	if n, ok := resolved.(Named); ok && !n.HasName() {
 		n.SetName(l.content)
 	}
 	l.props.Changed()

@@ -136,12 +136,11 @@ func Install(l *Localizer) {
 	}
 	ggui.Observe(func() {
 		lang := l.Lang()
-		ggui.Untrack(func() struct{} {
+		ggui.UntrackDo(func() {
 			env := ggui.UseEnv()
 			if From(env) != l || env.Language() != lang || env.Direction() != Direction(lang) {
 				ggui.SetEnv(with(env, l, lang))
 			}
-			return struct{}{}
 		})
 	})
 }
@@ -157,7 +156,7 @@ func Install(l *Localizer) {
 func Watch(l *Localizer, fn func(*Localizer)) (dispose func()) {
 	return ggui.Observe(func() {
 		l.Lang()
-		ggui.Untrack(func() struct{} { fn(l); return struct{}{} })
+		ggui.UntrackDo(func() { fn(l) })
 	})
 }
 

@@ -298,6 +298,11 @@ func loopPost(owner *reactive.Computation) func(func()) {
 	if l := loopOf(owner); l != nil {
 		return l.post
 	}
+	if owner != nil && owner.Runtime() != nil {
+		if w := worldOf(owner.Runtime()); w.appPost != nil {
+			return w.appPost
+		}
+	}
 	return nil
 }
 
@@ -349,7 +354,7 @@ func (l *frameLoop) start() {
 	}
 	prev := runningLoop()
 	setRunning(l)
-	l.dispose = l.runtime().Root(func() {
+	l.dispose = l.runtime().RootWith(l, func() {
 		reactive.CurrentOwner().SetLoop(l)
 		l.owner = reactive.CurrentOwner()
 		for _, fn := range l.setup {
@@ -680,7 +685,8 @@ func (l *frameLoop) settle(size Size) (err error) {
 // before any App or Probe runs, a setting reaches every one made there;
 // set during their frames, it is theirs alone.
 type world struct {
-	parent *world // nil for a Base's own
+	parent  *world       // nil for a Base's own
+	appPost func(func()) // posts to an open window of the App owning this runtime, if any
 
 	anims  animator
 	frame  frameClock

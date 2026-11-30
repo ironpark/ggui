@@ -137,6 +137,9 @@ func newWindow(app *App, rt *reactive.Runtime, cfg Config, build Builder) *Windo
 // open builds the tree and creates the native window. It runs on the UI
 // thread while the engine runs, from inside an event.
 func (w *Window) open() error {
+	if w.app != nil {
+		w.app.startSetup()
+	}
 	w.start()
 	w.ax.Start(w.PerformAction, w.cfg.Accessibility)
 	placements := w.restorePlacement(Screens())

@@ -41,6 +41,12 @@ type App struct {
 
 	releaseInstance func() // gives up SingleInstance's claim
 
+	// App-lifetime setup functions and their root owner, outliving individual
+	// windows and disposed by App.Close after all windows close.
+	setup   []func()
+	dispose func()
+	owner   *reactive.Computation
+
 	// instanceID is the id SingleInstance claimed and title the main
 	// window's title as New was given it: what the app is known by where
 	// its windows keep their placements (see identity). placements is that
@@ -73,12 +79,15 @@ func New(cfg Config, build Builder) *App {
 	a := &App{title: cfg.Title}
 	a.Window = newWindow(a, rt, cfg, build)
 	a.windows = []*Window{a.Window}
+	worldOf(rt).appPost = a.postApp
 	return a
 }
 
-// Setup registers fn to run under the main window's root owner before the
-// first build, so derived values and watchers have an owner and are
-// disposed by Close. Call it before Run.
+// Setup registers fn to run under the app's own root owner before the first
+// window opens, so app-wide derived values, theme bindings, and watchers
+// outlive individual windows and are disposed by App.Close after the last
+// window closes. For per-window setup tied to one window's lifetime, use
+// Window.Setup. Call it before Run.
 //
 //	app.Setup(func() {
 //	    ggui.Watch(background, func(c color.Color) {
@@ -86,8 +95,39 @@ func New(cfg Config, build Builder) *App {
 //	    })
 //	})
 func (a *App) Setup(fn func()) *App {
-	a.Window.Setup(fn)
+	a.setup = append(a.setup, fn)
 	return a
+}
+
+// startSetup runs App.Setup functions once under an app-lifetime root owner
+// that is not tied to any single window's frame loop, so its effects continue
+// flushing on any open window even after the main window closes.
+func (a *App) startSetup() {
+	if a.dispose != nil || len(a.setup) == 0 || a.quit.Load() {
+		return
+	}
+	prev := runningLoop()
+	setRunning(&a.Window.frameLoop)
+	a.dispose = a.runtime().RootWith(a, func() {
+		a.owner = reactive.CurrentOwner()
+		for _, fn := range a.setup {
+			fn()
+		}
+	})
+	a.setup = nil
+	if prev != nil {
+		setRunning(prev)
+	}
+}
+
+// postApp dispatches fn onto the first open window of a (or the main window
+// before open), used by app-level computations created in App.Setup.
+func (a *App) postApp(fn func()) {
+	if ws := a.Windows(); len(ws) > 0 {
+		ws[0].Post(fn)
+		return
+	}
+	a.Window.Post(fn)
 }
 
 // SetDialogs replaces the main window's file dialogs; see Window.SetDialogs.
@@ -149,6 +189,11 @@ func (a *App) Close() {
 	for _, w := range a.Windows() {
 		w.Close()
 	}
+	if a.dispose != nil {
+		a.dispose()
+		a.dispose, a.owner = nil, nil
+	}
+	a.setup = nil
 	a.release(a.menu)
 	a.menu = nil
 	for _, t := range slices.Clone(a.trays) {
@@ -247,6 +292,7 @@ func (a *App) handleEvent(ev ggwd.Event) error {
 // notification to go.
 func (a *App) onStart() error {
 	a.running = true
+	a.startSetup()
 	if Appearance(appearance.Load()) != AppearanceSystem {
 		applyAppearance()
 	}
@@ -764,6 +810,20 @@ var (
 	_ Host = (*Window)(nil)
 	_ Host = (*Probe)(nil)
 )
+
+// WithHost adapts a builder that takes the active Host directly into a Builder
+// for New, Run, OpenWindow or ProbeBuilder. It passes UseHost() when the
+// window or probe builds its root tree, avoiding forward declarations for
+// Post, Dialogs or Shortcut registration.
+//
+//	ggui.Run(cfg, ggui.WithHost(func(h ggui.Host) ggui.Widget {
+//		m := newModel(h.Post, h.Dialogs())
+//		h.Shortcut("cmd+k", m.openSearch)
+//		return view(m)
+//	}))
+func WithHost(build func(Host) Widget) Builder {
+	return func() Widget { return build(UseHost()) }
+}
 
 // UseHost returns the Host whose tree is running: the Window a component
 // was built in or a handler was called from, or the Probe under a test.

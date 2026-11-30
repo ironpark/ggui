@@ -310,7 +310,8 @@ type reorderToken struct{ owner any }
 // focus. Every move writes items with Move and then calls OnReorder.
 //
 //	widget.Reorderable(tasks, func(t Task) int { return t.ID }, func(it widget.EachItem[Task]) ggui.Widget {
-//		return widget.Row(widget.ReorderHandle(ui.Icon(icons.Grip)), widget.Text(it.Item.Title)).Gap(8)
+//		title := ggui.Map(it.Value, func(t Task) string { return t.Title })
+//		return widget.Row(widget.ReorderHandle(ui.Icon(icons.Grip)), widget.TextOf(title)).Gap(8)
 //	}).Handles().Gap(4)
 //
 // Rows lay out vertically and are all laid out, as EachKeyed's are
@@ -322,7 +323,7 @@ func Reorderable[T any, K comparable](items ggui.Binding[[]T], key func(T) K, bu
 	}}
 	l.st.owner = l
 	l.list = EachKeyed(items, key, func(it EachItem[T]) ggui.Widget {
-		return &reorderRow[T, K]{list: l, key: key(it.Item), child: build(it)}
+		return &reorderRow[T, K]{list: l, key: key(it.Initial()), child: build(it)}
 	}).Unlisted()
 	return l
 }

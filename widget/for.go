@@ -96,8 +96,17 @@ type EachItem[T any] struct {
 	// Item is the item the row was built for, read once: what a row keeps
 	// for life, such as the ID EachKeyed matched it by, is read from it.
 	// Value follows the item as it changes.
+	//
+	// Deprecated: Use Initial() for the immutable mount-time snapshot (such as
+	// an ID), and Value for any field that can change over the row's lifetime.
 	Item T
 }
+
+// Initial returns the mount-time snapshot of the item the row was first built
+// for. It does not update when the list changes (and in positional Each, stays
+// the value from when that slot was first mounted): use it for immutable keys
+// such as an ID, and bind reactive UI fields to Value instead.
+func (i EachItem[T]) Initial() T { return i.Item }
 
 // EachKeyed reuses rows by a unique key and preserves their local state while
 // values and indices change. Factories run untracked once per row instance.

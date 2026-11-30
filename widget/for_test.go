@@ -1147,3 +1147,30 @@ func TestEachGapClearsSpaceAndPinnedKeepsCrossAlign(t *testing.T) {
 		t.Fatalf("pinned header cross origin = %v, want centered at 30", pinRect.Origin.X)
 	}
 }
+
+func TestEachItemInitialReturnsMountSnapshot(t *testing.T) {
+	t.Parallel()
+	items := ggui.State([]todo{{1, "initial"}})
+	var initialName, reactiveName string
+	var f ggui.Widget
+	dispose := reactive.Observe(func() {
+		f = EachKeyed(items, func(v todo) int { return v.ID }, func(it EachItem[todo]) ggui.Widget {
+			initialName = it.Initial().Name
+			return ggui.Reactive(func() ggui.Widget {
+				reactiveName = it.Value.Get().Name
+				return Box().Size(10, 10)
+			})
+		})
+	})
+	defer dispose()
+	layoutFor(f)
+	if initialName != "initial" || reactiveName != "initial" {
+		t.Fatalf("before update: initial=%q reactive=%q", initialName, reactiveName)
+	}
+	items.Set([]todo{{1, "updated"}})
+	reactive.Flush()
+	layoutFor(f)
+	if initialName != "initial" || reactiveName != "updated" {
+		t.Fatalf("after update: initial=%q reactive=%q, want initial/updated", initialName, reactiveName)
+	}
+}

@@ -1,8 +1,10 @@
 package widget
 
 import (
+	"fmt"
 	"image/color"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/ggfx"
@@ -843,5 +845,36 @@ func TestGapClearsSpaceAndWrapGridLayoutDoesNotMutateGap(t *testing.T) {
 	grid.Gap(5)
 	if grid.space != 0 {
 		t.Fatalf("Grid.Gap did not clear space=%v", grid.space)
+	}
+}
+
+func TestMultiChildContainersPanicOnNilChild(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		fn   func()
+		want string
+	}{
+		{"Column", func() { Column(Box(), nil) }, "widget.Column: child #2 is nil"},
+		{"Row", func() { Row(nil) }, "widget.Row: child #1 is nil"},
+		{"Stack", func() { Stack(Box(), Box(), nil) }, "widget.Stack: child #3 is nil"},
+		{"Wrap", func() { Wrap(nil, Box()) }, "widget.Wrap: child #1 is nil"},
+		{"Grid", func() { Grid(2, Box(), nil) }, "widget.Grid: child #2 is nil"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			defer func() {
+				r := recover()
+				if r == nil {
+					t.Fatalf("%s did not panic on nil child", tc.name)
+				}
+				msg := fmt.Sprint(r)
+				if !strings.Contains(msg, tc.want) || !strings.Contains(msg, "ggui.Empty()") {
+					t.Fatalf("panic = %q, want %q and ggui.Empty() hint", msg, tc.want)
+				}
+			}()
+			tc.fn()
+		})
 	}
 }

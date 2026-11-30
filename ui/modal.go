@@ -51,6 +51,48 @@ type modal struct {
 	theme *uitheme.Theme
 	env   ggui.Env
 	rect  ggui.Rect
+
+	userKey any    // explicit key set by .Key(k)
+	autoID  any    // positional AutoKey captured at construction
+	kind    string // "dialog", "alertdialog", "sheet", or "drawer"
+}
+
+type (
+	modalAutoKey struct {
+		auto any
+		kind string
+	}
+	modalTrapKey struct{ id any }
+)
+
+// autoKey returns the current reactive owner's positional AutoID, or nil
+// outside any keyed root.
+func autoKey() any {
+	var i ggui.Interactive
+	i.AutoKey()
+	return i.HitID()
+}
+
+// stateKey returns the stable identity used to retain modal animation state
+// and FocusTrap ownership across rebuilds, or nil when neither Key nor an
+// active builder AutoID is available (in which case instance fields are used).
+func (m *modal) stateKey() any {
+	if m.userKey != nil {
+		return m.userKey
+	}
+	if m.autoID != nil {
+		return modalAutoKey{auto: m.autoID, kind: m.kind}
+	}
+	return nil
+}
+
+// trapOwner returns a stable FocusTrap scope owner across rebuilds while
+// keeping fallback for unkeyed hoisted modals.
+func (m *modal) trapOwner(fallback any) any {
+	if k := m.stateKey(); k != nil {
+		return modalTrapKey{id: k}
+	}
+	return fallback
 }
 
 // modalParts is what a panel was assembled from.
@@ -306,7 +348,7 @@ func (m *modal) paintContent(dst *ggui.Canvas, screen ggui.Size, rect ggui.Rect,
 	// The panel is the node; the scrim is a way of taking clicks, not an
 	// element, so it describes nothing.
 	dst.DescribeNode(rect, owner, func(dst *ggui.Canvas) {
-		dst.FocusTrap(owner, m.Close, func(dst *ggui.Canvas) {
+		dst.FocusTrap(m.trapOwner(owner), m.Close, func(dst *ggui.Canvas) {
 			dst.HitPointer(rect, modalSink{owner})
 			dst.Paint(content, rect)
 		})

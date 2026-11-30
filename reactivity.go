@@ -86,6 +86,15 @@ func OnCleanup(fn func()) { reactive.OnCleanup(fn) }
 // Untrack runs fn without subscribing the running Effect to what it reads.
 func Untrack[T any](fn func() T) T { return reactive.Untrack(fn) }
 
+// UntrackDo runs fn without subscribing the running Effect to what it reads,
+// for side effects that return no value.
+func UntrackDo(fn func()) {
+	reactive.Untrack(func() struct{} {
+		fn()
+		return struct{}{}
+	})
+}
+
 // Peek returns r's current value without subscribing anything to it, as
 // Untrack(r.Get) does: for an action reading state it does not show, or a
 // builder taking a snapshot on purpose.
@@ -655,7 +664,9 @@ func (w *AwaitWidget[T]) Layout(c Constraints, env Env) Size { return w.comp.Lay
 func (w *AwaitWidget[T]) Paint(dst *Canvas, r Rect)          { w.comp.Paint(dst, r) }
 
 // Vacant implements Vacant: the state it is in builds nothing.
-func (w *AwaitWidget[T]) Vacant() bool { return blockChild(w.comp) == nil }
+// Vacant implements Vacant: the current state's builder returned nothing or a
+// vacant widget.
+func (w *AwaitWidget[T]) Vacant() bool { return isEmptyChild(w.comp) }
 
 // Async runs work on a goroutine and hands what it returns to done on the
 // UI thread, before the next frame of the window or probe that called it.

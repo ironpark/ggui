@@ -89,7 +89,7 @@ func buildClient(m *model) ggui.Widget {
 func errorBanner(m *model) ggui.Widget {
 	return ggui.View(m.Error, func(message string) ggui.Widget {
 		if message == "" {
-			return widget.Column()
+			return nil
 		}
 		alert := ui.Alert("Operation failed", message).Destructive()
 		dismiss := ui.Button("Dismiss", func() { m.Error.Set("") }).Ghost()

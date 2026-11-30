@@ -53,7 +53,7 @@ func composer(m *model) ggui.Widget {
 func list(m *model) ggui.Widget {
 	return widget.EachKeyed(m.Visible,
 		func(td *Todo) int { return td.ID },
-		func(item widget.EachItem[*Todo]) ggui.Widget { return row(m, item.Item) },
+		func(item widget.EachItem[*Todo]) ggui.Widget { return row(m, item.Initial()) },
 	).Space(0.5).
 		Transition(func(w ggui.Widget) *widget.TransitionWidget { return widget.Transition(w).Fade().Slide(-16, 0) }).
 		Else(func() ggui.Widget { return ui.Empty("Nothing here", "Add an item above, or pick another filter.") })
@@ -104,27 +104,21 @@ func shortcuts(h ggui.Host, m *model) {
 	h.Shortcut("cmd+k", m.askClearDone)
 }
 
-// run builds the model under a Root so its derived values and tween have
-// an owner, and disposes that owner after the app closes.
+// run starts the app; WithHost builds the model, shortcuts, and theme binding
+// once under the window's root owner so everything is disposed on close.
 func run() error {
-	var app *ggui.App
-	dispose := ggui.Root(func() {
+	return ggui.Run(ggui.Config{
+		Title:     "ggui · todo",
+		Width:     520,
+		Height:    600,
+		Resizable: true,
+		Inspector: "f1",
+	}, ggui.WithHost(func(h ggui.Host) ggui.Widget {
 		m := newModel()
-		app = ggui.New(ggui.Config{
-			Title:     "ggui · todo",
-			Width:     520,
-			Height:    600,
-			Resizable: true,
-			Inspector: "f1",
-		}, func() ggui.Widget { return build(m) })
-		shortcuts(app, m)
-		// Setup runs under the app's root owner, so the theme binding is
-		// disposed with the app.
-		app.Setup(func() { uitheme.Bind(m.Dark, uitheme.Dark(), uitheme.Default()) })
-	})
-	defer dispose()
-	defer app.Close()
-	return app.Run()
+		shortcuts(h, m)
+		uitheme.Bind(m.Dark, uitheme.Dark(), uitheme.Default())
+		return build(m)
+	}))
 }
 
 func main() {

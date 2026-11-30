@@ -141,16 +141,16 @@ func persistSlowly(p Profile) error {
 
 func main() {
 	m := newModel(persistSlowly)
-	var app *ggui.App
-	app = ggui.New(ggui.Config{
+	if err := ggui.Run(ggui.Config{
 		Title:     "ggui · settings",
 		Width:     520,
 		Height:    480,
 		Resizable: true,
 		Inspector: "f1",
-	}, func() ggui.Widget { return m.build(app.Post) })
-	app.Shortcut("cmd+s", func() { m.save(app.Post) })
-	if err := app.Run(); err != nil {
+	}, ggui.WithHost(func(h ggui.Host) ggui.Widget {
+		h.Shortcut("cmd+s", func() { m.save(h.Post) })
+		return m.build(h.Post)
+	})); err != nil {
 		log.Fatal(err)
 	}
 }

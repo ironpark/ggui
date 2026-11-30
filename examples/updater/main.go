@@ -457,7 +457,7 @@ func (d *demoApp) buildUI() ggui.Widget {
 
 	updateDialog := ggui.View(d.ctrl, func(ctrl *updater.Controller) ggui.Widget {
 		if ctrl == nil {
-			return widget.Box()
+			return nil
 		}
 		return updater.Dialog(ctrl)
 	})

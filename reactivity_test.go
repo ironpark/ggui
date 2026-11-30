@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // The reactive tests here read what only the package sees: the rows an
@@ -350,5 +352,106 @@ func TestViewTypedNilReturnNormalizesToVacant(t *testing.T) {
 	p.Frame()
 	if IsVacant(v) {
 		t.Fatal("View returning non-nil *typedNilBox should not be Vacant")
+	}
+}
+
+func TestEmptyIsVacantAndPropagatesThroughViewAndIf(t *testing.T) {
+	t.Parallel()
+	if !IsVacant(Empty()) {
+		t.Fatal("Empty() must report Vacant() == true")
+	}
+	if sz := Empty().Layout(Loose(Sz(100, 100)), Env{}); sz != (Size{}) {
+		t.Fatalf("Empty().Layout = %v, want zero Size", sz)
+	}
+
+	show := State(false)
+	v := View(show, func(on bool) Widget {
+		if !on {
+			return Empty()
+		}
+		return sized(12, 8)
+	})
+	iv := If(show, func() Widget { return sized(12, 8) }).Else(func() Widget { return Empty() })
+
+	p := NewProbe(column(v, iv), Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	if !IsVacant(v) {
+		t.Fatal("View returning Empty() must propagate Vacant() == true")
+	}
+	if !IsVacant(iv) {
+		t.Fatal("If whose active branch returns Empty() must propagate Vacant() == true")
+	}
+	show.Set(true)
+	p.Frame()
+	if IsVacant(v) || IsVacant(iv) {
+		t.Fatalf("after show=true: View vacant=%v If vacant=%v, want false", IsVacant(v), IsVacant(iv))
+	}
+}
+
+func TestUntrackDoRunsWithoutSubscribing(t *testing.T) {
+	t.Parallel()
+	a, b := State(0), State(0)
+	runs := 0
+	var seen int
+	dispose := reactive.Observe(func() {
+		runs++
+		_ = a.Get()
+		UntrackDo(func() {
+			seen = b.Get()
+		})
+	})
+	defer dispose()
+	if runs != 1 || seen != 0 {
+		t.Fatalf("initial runs=%d seen=%d, want 1, 0", runs, seen)
+	}
+	b.Set(42)
+	reactive.Flush()
+	if runs != 1 {
+		t.Fatalf("b.Set triggered %d runs, want 1 (UntrackDo must not subscribe)", runs)
+	}
+	a.Set(1)
+	reactive.Flush()
+	if runs != 2 || seen != 42 {
+		t.Fatalf("after a.Set: runs=%d seen=%d, want 2, 42", runs, seen)
+	}
+}
+
+func TestWithHostInjectsActiveHost(t *testing.T) {
+	t.Parallel()
+	var got Host
+	p := ProbeBuilder(WithHost(func(h Host) Widget {
+		got = h
+		return sized(10, 10)
+	}), Sz(40, 40))
+	defer p.Close()
+	p.Frame()
+	if got != Host(p) {
+		t.Fatalf("WithHost passed %v, want active Probe %v", got, p)
+	}
+}
+
+func TestTopLevelViewHasNonNilAutoKey(t *testing.T) {
+	t.Parallel()
+	var got any
+	tick := State(0)
+	p := ProbeBuilder(func() Widget {
+		return View(tick, func(int) Widget {
+			var i Interactive
+			i.AutoKey()
+			got = i.HitID()
+			return sized(10, 10)
+		})
+	}, Sz(40, 40))
+	defer p.Close()
+	p.Frame()
+	first := got
+	if first == nil {
+		t.Fatal("AutoKey inside top-level View returned nil HitID (root frameLoop keyRoot missing)")
+	}
+	tick.Set(1)
+	p.Frame()
+	if got != first {
+		t.Fatalf("AutoKey changed across top-level View rebuild: %v -> %v", first, got)
 	}
 }

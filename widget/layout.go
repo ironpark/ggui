@@ -257,8 +257,19 @@ type ColumnWidget struct {
 	flow
 }
 
+// checkChildren panics immediately if any child is nil so callers get a clear
+// stack trace at construction instead of a nil dereference inside Layout.
+func checkChildren(container string, children []ggui.Widget) {
+	for i, child := range children {
+		if child == nil {
+			panic(fmt.Sprintf("widget.%s: child #%d is nil — return nil from View/If or use ggui.Empty()", container, i+1))
+		}
+	}
+}
+
 // Column stacks children top to bottom.
 func Column(children ...ggui.Widget) *ColumnWidget {
+	checkChildren("Column", children)
 	return &ColumnWidget{children: children}
 }
 
@@ -321,6 +332,7 @@ type RowWidget struct {
 // Row lines children up left to right, centered on the row's height; a
 // Column starts its children at the left.
 func Row(children ...ggui.Widget) *RowWidget {
+	checkChildren("Row", children)
 	return &RowWidget{horizontal: true, align: AlignCenter, children: children}
 }
 
@@ -404,6 +416,9 @@ func Flexible(child ggui.Widget) *FlexWidget {
 // Spacer is an empty Expanded: it pushes its neighbours apart.
 func Spacer() *FlexWidget { return Expanded(Box()) }
 
+// Child returns the wrapped child widget.
+func (f *FlexWidget) Child() ggui.Widget { return f.child }
+
 // Layout implements Widget.
 func (f *FlexWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if reactive.Debug && !f.measuredByFlex && f.flex > 0 {
@@ -445,6 +460,7 @@ type StackWidget struct {
 // as large as its largest child unless Expand is set. Wrap a child in Align
 // to place it elsewhere.
 func Stack(children ...ggui.Widget) *StackWidget {
+	checkChildren("Stack", children)
 	return &StackWidget{children: children}
 }
 
@@ -485,6 +501,9 @@ func Align(child ggui.Widget) *AlignWidget { return &AlignWidget{x: 0.5, y: 0.5,
 
 // Center is Align with the child in the middle.
 func Center(child ggui.Widget) *AlignWidget { return Align(child) }
+
+// Child returns the aligned child widget.
+func (a *AlignWidget) Child() ggui.Widget { return a.child }
 
 // At places the child at a fraction of the free space on each axis: (0, 0)
 // is the top-left corner, (1, 1) the bottom-right, (0.5, 0.5) the center.
@@ -566,7 +585,10 @@ type WrapWidget struct {
 
 // Wrap flows children left to right, wrapping onto new lines at the width
 // it is given, the way words fill a paragraph; tags and toolbars want it.
-func Wrap(children ...ggui.Widget) *WrapWidget { return &WrapWidget{children: children} }
+func Wrap(children ...ggui.Widget) *WrapWidget {
+	checkChildren("Wrap", children)
+	return &WrapWidget{children: children}
+}
 
 // Gap sets the space between children on a line and between lines.
 func (w *WrapWidget) Gap(v float64) *WrapWidget {
@@ -643,6 +665,7 @@ type GridWidget struct {
 // tall as its tallest cell, and children are given the cell width tight, so
 // text and boxes align down the columns.
 func Grid(cols int, children ...ggui.Widget) *GridWidget {
+	checkChildren("Grid", children)
 	return &GridWidget{cols: max(cols, 1), children: children}
 }
 

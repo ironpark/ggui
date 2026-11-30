@@ -453,3 +453,51 @@ func TestSetSizeAndSetSizeLimitsRoundFractionalSizes(t *testing.T) {
 			a.cfg.MinWidth, a.cfg.MinHeight, a.cfg.MaxWidth, a.cfg.MaxHeight)
 	}
 }
+
+func TestAppSetupOutlivesMainWindowUntilAppClose(t *testing.T) {
+	t.Parallel()
+	src := State(1)
+	seen := 0
+	cleaned := false
+	var post func(func())
+
+	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
+	a.Setup(func() {
+		post = UIThread()
+		Watch(src, func(v int) { seen = v })
+		OnCleanup(func() { cleaned = true })
+	})
+	w2, err := a.OpenWindow(Config{Title: "second", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.startSetup()
+	a.Window.start()
+	w2.start()
+
+	// Closing the main window must NOT dispose App.Setup effects or cleanups.
+	a.Window.Close()
+	if cleaned {
+		t.Fatal("App.Setup cleanup ran when main window closed while a second window stayed open")
+	}
+
+	// Signals written after the main window closed must still flush on w2,
+	// and UIThread captured in App.Setup must route onto the surviving window.
+	postRan := false
+	post(func() { postRan = true })
+	src.Set(7)
+	w2.runPosted()
+	w2.settle(Sz(80, 60))
+	if !postRan {
+		t.Fatal("UIThread from App.Setup did not deliver work to surviving second window")
+	}
+	if seen != 7 {
+		t.Fatalf("App.Setup Watch saw %d after main window closed, want 7", seen)
+	}
+
+	// Disposing the App runs the App.Setup cleanup after all windows close.
+	a.Close()
+	if !cleaned {
+		t.Fatal("App.Setup cleanup did not run on App.Close")
+	}
+}
