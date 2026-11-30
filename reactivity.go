@@ -541,7 +541,8 @@ type ResourceValue[T any] struct {
 func Resource[I, T any](input func() I, load func(context.Context, I) (T, error), options ...ResourceOption[I]) *ResourceValue[T] {
 	reactive.CheckUIThread("Resource")
 	owner := reactive.CurrentOwner()
-	if owner == nil || owner.Loop() == nil {
+	post := loopPost(owner)
+	if post == nil {
 		panic("ggui: Resource requires an app or mounted component owner")
 	}
 	opts := resourceOptions[I]{equal: reactive.ComparableEqual[I]()}
@@ -564,7 +565,7 @@ func Resource[I, T any](input func() I, load func(context.Context, I) (T, error)
 		Effect(func() Cleanup {
 			go func() {
 				value, err := load(ctx, value)
-				loopPost(owner)(func() {
+				post(func() {
 					if r.disposed || runner.Disposed() {
 						return
 					}
@@ -726,11 +727,17 @@ func Async[T any](work func() (T, error), done func(T, error)) {
 // pending.
 func Debounced[T any](r Readable[T], d time.Duration) *DebouncedValue[T] {
 	reactive.CheckUIThread("Debounced")
-	l := loopOf(reactive.CurrentOwner())
-	if l == nil {
+	owner := reactive.CurrentOwner()
+	post := loopPost(owner)
+	if post == nil {
 		panic("ggui: Debounced requires an app or mounted component owner")
 	}
-	w := l.world()
+	var w *world
+	if l := loopOf(owner); l != nil {
+		w = l.world()
+	} else {
+		w = worldOf(owner.Runtime())
+	}
 	dv := &DebouncedValue[T]{value: State(Untrack(r.Get)), pending: State(false)}
 	var (
 		next     T
@@ -747,7 +754,7 @@ func Debounced[T any](r Readable[T], d time.Duration) *DebouncedValue[T] {
 			real.Stop()
 		}
 		real = time.AfterFunc(wait, func() {
-			l.post(func() {
+			post(func() {
 				if disposed {
 					return
 				}

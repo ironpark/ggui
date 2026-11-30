@@ -158,15 +158,23 @@ func (d *DialogWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (d *DialogWidget) Paint(dst *ggui.Canvas, _ ggui.Rect) {
 	open := ggui.Untrack(d.open.Get)
 	now := ggui.FrameTime()
-	reveal := &d.reveal
+	var reveal *ggui.Motion
 	if k := d.stateKey(); k != nil && dst != nil {
 		at := ggui.Anchor{ID: k}
 		if kept, ok := dst.Retained(at, dialogRevealSlot); ok {
 			reveal = kept
+		} else {
+			// Allocate a standalone Motion so retaining it in Canvas.Slot
+			// never pins the first DialogWidget and its content/closures.
+			m := d.reveal
+			reveal = &m
 		}
 		dst.Retain(at, dialogRevealSlot, reveal)
+	} else {
+		reveal = &d.reveal
 	}
 	v := reveal.Toggle(open, now, d.env.Motion(d.theme.MotionOverlay))
+	d.reveal = *reveal
 	if !open && v <= 0 {
 		d.rect = ggui.Rect{}
 		return

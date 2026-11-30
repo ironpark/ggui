@@ -63,6 +63,10 @@ type (
 		kind string
 	}
 	modalTrapKey struct{ id any }
+	modalPartKey struct {
+		id   any
+		part string
+	}
 )
 
 // autoKey returns the current reactive owner's positional AutoID, or nil
@@ -93,6 +97,15 @@ func (m *modal) trapOwner(fallback any) any {
 		return modalTrapKey{id: k}
 	}
 	return fallback
+}
+
+// partKey returns a stable hit/focus key for an internal chrome button
+// (such as close, confirm, or cancel) scoped to this modal's identity.
+func (m *modal) partKey(part string) any {
+	if k := m.stateKey(); k != nil {
+		return modalPartKey{id: k, part: part}
+	}
+	return nil
 }
 
 // modalParts is what a panel was assembled from.
@@ -190,6 +203,9 @@ func (m *modal) build(env ggui.Env, shape modalShape) {
 	m.theme, m.env, m.shape = t, env, shape
 	if m.closeButton == nil {
 		m.closeButton = ButtonOf(Icon(icons.Close), m.Close).Ghost().Size(ButtonIconSmall)
+	}
+	if pk := m.partKey("close"); pk != nil {
+		m.closeButton.Key(pk)
 	}
 	m.words = stringsOf(env)
 	m.closeButton.Name(m.words.Close)

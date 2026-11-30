@@ -1151,11 +1151,12 @@ func TestEachGapClearsSpaceAndPinnedKeepsCrossAlign(t *testing.T) {
 func TestEachItemInitialReturnsMountSnapshot(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]todo{{1, "initial"}})
-	var initialName, reactiveName string
+	var captured EachItem[todo]
+	var reactiveName string
 	var f ggui.Widget
 	dispose := reactive.Observe(func() {
 		f = EachKeyed(items, func(v todo) int { return v.ID }, func(it EachItem[todo]) ggui.Widget {
-			initialName = it.Initial().Name
+			captured = it
 			return ggui.Reactive(func() ggui.Widget {
 				reactiveName = it.Value.Get().Name
 				return Box().Size(10, 10)
@@ -1164,13 +1165,14 @@ func TestEachItemInitialReturnsMountSnapshot(t *testing.T) {
 	})
 	defer dispose()
 	layoutFor(f)
-	if initialName != "initial" || reactiveName != "initial" {
-		t.Fatalf("before update: initial=%q reactive=%q", initialName, reactiveName)
+	if captured.Initial().Name != "initial" || reactiveName != "initial" {
+		t.Fatalf("before update: initial=%q reactive=%q", captured.Initial().Name, reactiveName)
 	}
 	items.Set([]todo{{1, "updated"}})
 	reactive.Flush()
 	layoutFor(f)
-	if initialName != "initial" || reactiveName != "updated" {
-		t.Fatalf("after update: initial=%q reactive=%q, want initial/updated", initialName, reactiveName)
+	// Calling Initial() AFTER the item signal updated must still return the mount snapshot.
+	if got := captured.Initial().Name; got != "initial" || reactiveName != "updated" {
+		t.Fatalf("after update: initial=%q reactive=%q, want initial/updated", got, reactiveName)
 	}
 }

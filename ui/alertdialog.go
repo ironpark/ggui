@@ -68,8 +68,25 @@ func (a *AlertDialogWidget) Key(k any) *AlertDialogWidget {
 	a.key = k
 	if a.dialog != nil {
 		a.dialog.Key(k)
+		a.keyButtons()
 	}
 	return a
+}
+
+func (a *AlertDialogWidget) keyButtons() {
+	if a.dialog == nil {
+		return
+	}
+	if a.confirm != nil {
+		if pk := a.dialog.partKey("confirm"); pk != nil {
+			a.confirm.Key(pk)
+		}
+	}
+	if a.cancel != nil {
+		if pk := a.dialog.partKey("cancel"); pk != nil {
+			a.cancel.Key(pk)
+		}
+	}
 }
 
 // Confirm names the confirming button and what it does. The dialog closes
@@ -201,6 +218,7 @@ func (a *AlertDialogWidget) build() {
 			a.dialog.Key(a.key)
 		}
 	}
+	a.keyButtons()
 	a.dialog.evenActions = a.small
 	a.dialog.Footer(a.cancel, a.confirm)
 	if a.small {

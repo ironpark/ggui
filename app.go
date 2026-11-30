@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -43,9 +44,16 @@ type App struct {
 
 	// App-lifetime setup functions and their root owner, outliving individual
 	// windows and disposed by App.Close after all windows close.
-	setup   []func()
-	dispose func()
-	owner   *reactive.Computation
+	setup        []func()
+	setupStarted bool
+	dispose      func()
+	owner        *reactive.Computation
+
+	// App-level posted work (from UIThread/Resource/Debounced captured in
+	// App.Setup), kept outside any single window so closing the main window
+	// never drops work before a surviving window can run it.
+	appPostMu sync.Mutex
+	appPosted []func()
 
 	// instanceID is the id SingleInstance claimed and title the main
 	// window's title as New was given it: what the app is known by where
@@ -95,6 +103,12 @@ func New(cfg Config, build Builder) *App {
 //	    })
 //	})
 func (a *App) Setup(fn func()) *App {
+	if a.setupStarted || a.quit.Load() {
+		panic("ggui: App.Setup must be called before Run")
+	}
+	if fn == nil {
+		return a
+	}
 	a.setup = append(a.setup, fn)
 	return a
 }
@@ -103,31 +117,82 @@ func (a *App) Setup(fn func()) *App {
 // that is not tied to any single window's frame loop, so its effects continue
 // flushing on any open window even after the main window closes.
 func (a *App) startSetup() {
-	if a.dispose != nil || len(a.setup) == 0 || a.quit.Load() {
+	if a.setupStarted || a.quit.Load() {
+		return
+	}
+	a.setupStarted = true
+	fns := a.setup
+	a.setup = nil
+	if len(fns) == 0 {
 		return
 	}
 	prev := runningLoop()
 	setRunning(&a.Window.frameLoop)
+	defer restoreRunning(prev, &a.Window.frameLoop)
+	// Pre-create and store the root owner + disposer before invoking callbacks
+	// so OpenWindow inside Setup cannot re-enter startSetup and Close inside
+	// Setup disposes cleanups registered so far immediately.
 	a.dispose = a.runtime().RootWith(a, func() {
 		a.owner = reactive.CurrentOwner()
-		for _, fn := range a.setup {
+	})
+	reactive.WithOwner(a.owner, func() {
+		for _, fn := range fns {
+			if a.quit.Load() || a.owner == nil || a.owner.Disposed() {
+				break
+			}
 			fn()
 		}
 	})
-	a.setup = nil
-	if prev != nil {
-		setRunning(prev)
-	}
 }
 
-// postApp dispatches fn onto the first open window of a (or the main window
-// before open), used by app-level computations created in App.Setup.
+// postApp queues fn on the app's own post queue and wakes open windows, used
+// by app-level computations created in App.Setup so closing the main window
+// never drops already-enqueued work.
 func (a *App) postApp(fn func()) {
-	if ws := a.Windows(); len(ws) > 0 {
-		ws[0].Post(fn)
+	if fn == nil {
 		return
 	}
-	a.Window.Post(fn)
+	a.appPostMu.Lock()
+	queued := !a.quit.Load()
+	if queued {
+		a.appPosted = append(a.appPosted, fn)
+	}
+	a.appPostMu.Unlock()
+	if !queued {
+		return
+	}
+	for _, w := range a.Windows() {
+		w.wakeFrame()
+	}
+	a.wakeUp()
+}
+
+func (a *App) hasAppPosted() bool {
+	a.appPostMu.Lock()
+	defer a.appPostMu.Unlock()
+	return len(a.appPosted) > 0
+}
+
+func (a *App) runAppPosted() {
+	a.appPostMu.Lock()
+	list := a.appPosted
+	a.appPosted = nil
+	a.appPostMu.Unlock()
+	for _, fn := range list {
+		if a.quit.Load() {
+			return
+		}
+		if cur := runningLoop(); cur != nil && cur.closed {
+			if ws := a.Windows(); len(ws) > 0 {
+				setRunning(&ws[0].frameLoop)
+			}
+		}
+		before := reactive.StateGen()
+		fn()
+		if reactive.StateGen() != before {
+			noteDirtier(dirtySignal, reflect.ValueOf(fn).Pointer())
+		}
+	}
 }
 
 // SetDialogs replaces the main window's file dialogs; see Window.SetDialogs.
@@ -186,12 +251,21 @@ func (a *App) Windows() []*Window {
 // Call it from the UI thread; from a goroutine, call Quit.
 func (a *App) Close() {
 	a.quit.Store(true)
+	a.appPostMu.Lock()
+	a.appPosted = nil
+	a.appPostMu.Unlock()
 	for _, w := range a.Windows() {
 		w.Close()
 	}
 	if a.dispose != nil {
-		a.dispose()
+		dispose := a.dispose
 		a.dispose, a.owner = nil, nil
+		func() {
+			prev := runningLoop()
+			setRunning(&a.Window.frameLoop)
+			defer restoreRunning(prev, &a.Window.frameLoop)
+			dispose()
+		}()
 	}
 	a.setup = nil
 	a.release(a.menu)
@@ -293,10 +367,21 @@ func (a *App) handleEvent(ev ggwd.Event) error {
 func (a *App) onStart() error {
 	a.running = true
 	a.startSetup()
+	if a.quit.Load() {
+		a.Close()
+		return ggwd.Termination
+	}
 	if Appearance(appearance.Load()) != AppearanceSystem {
 		applyAppearance()
 	}
 	for i, w := range a.Windows() {
+		if a.quit.Load() {
+			a.Close()
+			return ggwd.Termination
+		}
+		if w.window.Load() != nil || w.Closed() {
+			continue
+		}
 		if err := w.open(); err != nil {
 			if i > 0 && remotedisplay.On() {
 				// The viewer shows the first; the app runs on without
@@ -306,6 +391,10 @@ func (a *App) onStart() error {
 			}
 			return err
 		}
+	}
+	if a.quit.Load() {
+		a.Close()
+		return ggwd.Termination
 	}
 	// The menu bar and the status bar exist once the engine has a
 	// window. Rebuild a pre-Run menu set so signal changes made before
@@ -354,7 +443,7 @@ func (a *App) drain() error {
 	a.draining.Store(true)
 	defer a.draining.Store(false)
 	for _, w := range a.Windows() {
-		if !w.hasPosted() {
+		if !w.hasPosted() && !a.hasAppPosted() {
 			continue
 		}
 		setRunning(&w.frameLoop)

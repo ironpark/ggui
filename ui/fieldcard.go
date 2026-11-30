@@ -25,6 +25,7 @@ type FieldCardWidget struct {
 	ggui.Interactive
 	props        property.Owner
 	control      ggui.Widget
+	target       ggui.Widget // control unwrapped through single-child layout wrappers
 	content      ggui.Widget
 	controlFirst bool
 	pending      bool // a click that has yet to move focus to the control
@@ -52,9 +53,10 @@ type FieldCardWidget struct {
 // A control without a name takes the content's FieldTitle for one.
 // Field(...).Card() builds the same from a label and a description.
 func FieldCard(control, content ggui.Widget) *FieldCardWidget {
-	c := &FieldCardWidget{control: control, content: content}
+	target := unwrapControl(control)
+	c := &FieldCardWidget{control: control, target: target, content: content}
 	c.AutoKey()
-	if n, ok := control.(Named); ok && !n.HasName() {
+	if n, ok := target.(Named); ok && !n.HasName() {
 		if title := fieldTitleOf(content); title != "" {
 			n.SetName(title)
 		}
@@ -90,13 +92,13 @@ func (c *FieldCardWidget) Key(key any) *FieldCardWidget { c.SetKey(key); return 
 
 // disabled reports whether the card's control takes no input.
 func (c *FieldCardWidget) disabled() bool {
-	n, ok := c.control.(interface{ IsInert() bool })
+	n, ok := c.target.(interface{ IsInert() bool })
 	return ok && n.IsInert()
 }
 
 // checked reports whether the card's control is on.
 func (c *FieldCardWidget) checked() bool {
-	d, ok := c.control.(ggui.Describer)
+	d, ok := c.target.(ggui.Describer)
 	if !ok {
 		return false
 	}
@@ -170,7 +172,7 @@ func (c *FieldCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(c.row, ggui.Rct(r.Origin.Add(ggui.Pt(c.pad.Left, c.pad.Top)), ggui.Sz(max(r.Size.W-c.pad.Horizontal(), 0), max(r.Size.H-c.pad.Vertical(), 0))))
 	if c.pending {
 		c.pending = false
-		if h := labelFocusTarget(c.control); h != nil && !inert {
+		if h := labelFocusTarget(c.target); h != nil && !inert {
 			dst.RequestFocus(h)
 		}
 	}
@@ -184,7 +186,7 @@ func (c *FieldCardWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	}
 	return c.Pointer(ev, func() {
 		c.pending = true
-		pressLabelTarget(c.control)
+		pressLabelTarget(c.target)
 	})
 }
 

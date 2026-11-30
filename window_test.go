@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"context"
 	"image"
 	"math"
 	"testing"
@@ -500,4 +501,176 @@ func TestAppSetupOutlivesMainWindowUntilAppClose(t *testing.T) {
 	if !cleaned {
 		t.Fatal("App.Setup cleanup did not run on App.Close")
 	}
+}
+
+func TestAppSetupQueuedWorkBeforeMainWindowCloseRunsOnSurvivingWindow(t *testing.T) {
+	t.Parallel()
+	var post func(func())
+	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
+	a.Setup(func() { post = UIThread() })
+	w2, err := a.OpenWindow(Config{Title: "second", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	a.startSetup()
+	a.Window.start()
+	w2.start()
+
+	ran := false
+	post(func() { ran = true }) // enqueued BEFORE main window closes
+	a.Window.Close()
+	w2.runPosted()
+	if !ran {
+		t.Fatal("app-level work posted before main window closed was dropped")
+	}
+}
+
+func TestAppSetupDoesNotReenterAndShortCircuitsOnCloseOrQuit(t *testing.T) {
+	t.Parallel()
+	// Re-entering startSetup (as OpenWindow -> w.open does) must not recurse.
+	runs := 0
+	a := New(Config{Title: "main"}, func() Widget { return sized(10, 10) })
+	a.Setup(func() {
+		runs++
+		if runs > 1 {
+			t.Fatal("App.Setup re-entered recursively")
+		}
+		if _, err := a.OpenWindow(Config{Title: "extra"}, func() Widget { return sized(10, 10) }); err != nil {
+			t.Fatal(err)
+		}
+		a.startSetup()
+	})
+	a.startSetup()
+	a.Close()
+	if runs != 1 {
+		t.Fatalf("setup ran %d times, want 1", runs)
+	}
+
+	// Close inside first setup callback must dispose registered cleanup immediately
+	// and skip subsequent setup callbacks.
+	cleaned, secondRan := false, false
+	b := New(Config{Title: "close-in-setup"}, func() Widget { return sized(10, 10) })
+	b.Setup(func() {
+		OnCleanup(func() { cleaned = true })
+		b.Close()
+		if !cleaned {
+			t.Error("App.Close inside Setup did not run already-registered OnCleanup before returning")
+		}
+	})
+	b.Setup(func() { secondRan = true })
+	b.startSetup()
+	if secondRan {
+		t.Fatal("second App.Setup callback ran after App.Close")
+	}
+
+	// Quit inside Setup must stop onStart before building any window.
+	built := false
+	c := New(Config{Title: "quit-in-setup"}, func() Widget { built = true; return sized(10, 10) })
+	c.Setup(func() { c.Quit() })
+	if err := c.onStart(); err != ggwd.Termination {
+		t.Fatalf("onStart after Quit in Setup = %v, want ggwd.Termination", err)
+	}
+	if built {
+		t.Fatal("window builder ran after Quit in App.Setup")
+	}
+}
+
+func TestAppSetupSupportsResourceAndDebounced(t *testing.T) {
+	t.Parallel()
+	query := State("a")
+	var (
+		deb *DebouncedValue[string]
+		res *ResourceValue[string]
+	)
+	loaded := make(chan struct{}, 4)
+
+	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
+	a.Setup(func() {
+		deb = Debounced(query, 20*time.Millisecond)
+		res = Resource(deb.Get, func(_ context.Context, q string) (string, error) {
+			loaded <- struct{}{}
+			return "res:" + q, nil
+		})
+	})
+	w2, err := a.OpenWindow(Config{Title: "second", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	a.startSetup()
+	a.Window.start()
+	w2.start()
+
+	// Settle initial Resource load on main window, then close main window.
+	a.Window.settle(Sz(80, 60))
+	select {
+	case <-loaded:
+	case <-time.After(2 * time.Second):
+		t.Fatal("initial App.Setup Resource load did not start")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for Untrack(res.Get).Status != Ready && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+		a.Window.runPosted()
+		a.Window.settle(Sz(80, 60))
+	}
+	if got := Untrack(res.Get); got.Status != Ready || got.Value != "res:a" {
+		t.Fatalf("initial Resource = %+v, want Ready res:a", got)
+	}
+
+	// Close main window and trigger Debounced -> Resource on surviving window.
+	a.Window.Close()
+	query.Set("b")
+	w2.settle(Sz(80, 60))
+	if !Untrack(deb.Pending) {
+		t.Fatal("Debounced should be pending after query change")
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for Untrack(res.Get).Value != "res:b" && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+		w2.runPosted()
+		w2.settle(Sz(80, 60))
+	}
+	if got := Untrack(res.Get); got.Status != Ready || got.Value != "res:b" {
+		t.Fatalf("after main window closed, Resource = %+v, want Ready res:b", got)
+	}
+}
+
+func TestAppCloseCleanupRunsInAppWorldAndRestoresRunningLoop(t *testing.T) {
+	t.Parallel()
+	key := NewEnvKey[int]("app-cleanup-env-test")
+	var seenInCleanup int
+
+	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
+	a.Setup(func() {
+		SetEnv(Untrack(UseEnv).With(key, 7))
+		OnCleanup(func() {
+			seenInCleanup, _ = Untrack(UseEnv).Get(key)
+			SetEnv(Untrack(UseEnv).With(key, 8))
+		})
+	})
+	a.startSetup()
+	a.Window.start()
+	a.Close()
+
+	if seenInCleanup != 7 {
+		t.Fatalf("cleanup read env key = %d, want 7 (app world)", seenInCleanup)
+	}
+	if got, _ := Untrack(UseEnv).Get(key); got != 0 {
+		t.Fatalf("app cleanup leaked env key = %d into Base world, want 0", got)
+	}
+}
+
+func TestAppSetupAfterStartPanics(t *testing.T) {
+	t.Parallel()
+	a := New(Config{Title: "main"}, func() Widget { return sized(10, 10) })
+	defer a.Close()
+	a.startSetup()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("App.Setup after startSetup did not panic")
+		}
+	}()
+	a.Setup(func() {})
 }

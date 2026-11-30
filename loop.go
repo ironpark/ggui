@@ -278,6 +278,16 @@ func runningLoop() *frameLoop {
 // setRunning makes l the running goroutine's loop.
 func setRunning(l *frameLoop) { reactive.SetRunningLoop(l) }
 
+// restoreRunning puts prev back as the running goroutine's loop, or clears cur
+// when no loop was active before.
+func restoreRunning(prev, cur *frameLoop) {
+	if prev != nil {
+		setRunning(prev)
+		return
+	}
+	reactive.ClearRunningLoop(cur)
+}
+
 // UIThread returns the current owner's dispatcher. Capture it during app or
 // component setup, then call it from a worker to deliver immutable results.
 // App closure drops queued work; use Resource for component-scoped cancellation.
@@ -437,6 +447,12 @@ func (l *frameLoop) beginFrame() {
 // Work posted by a callback waits for the next frame so input and rendering
 // cannot be starved by a callback that posts itself again.
 func (l *frameLoop) runPosted() {
+	if w, ok := l.host.(*Window); ok && w.app != nil {
+		w.app.runAppPosted()
+		if l.closed {
+			return
+		}
+	}
 	l.postMu.Lock()
 	list := l.posted
 	l.posted = nil

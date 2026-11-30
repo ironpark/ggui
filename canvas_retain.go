@@ -109,7 +109,7 @@ func (a Anchor) key(slot *byte) retainKey {
 // timer, a Transition's start time. A slot nobody retains again is
 // dropped, so state goes away with the widget.
 func (c *Canvas) Retain[T any](at Anchor, s Slot[T], v T) {
-	if c == nil {
+	if c == nil || (at.ID != nil && !isHashable(at.ID)) {
 		return
 	}
 	f := c.fs()
@@ -133,7 +133,7 @@ func (c *Canvas) Retain[T any](at Anchor, s Slot[T], v T) {
 
 // Retained returns what Retain stored under at and s last frame.
 func (c *Canvas) Retained[T any](at Anchor, s Slot[T]) (T, bool) {
-	if c == nil {
+	if c == nil || (at.ID != nil && !isHashable(at.ID)) {
 		var zero T
 		return zero, false
 	}

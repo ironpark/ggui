@@ -850,6 +850,7 @@ func TestGapClearsSpaceAndWrapGridLayoutDoesNotMutateGap(t *testing.T) {
 
 func TestMultiChildContainersPanicOnNilChild(t *testing.T) {
 	t.Parallel()
+	var typedNil *BoxWidget
 	cases := []struct {
 		name string
 		fn   func()
@@ -860,6 +861,11 @@ func TestMultiChildContainersPanicOnNilChild(t *testing.T) {
 		{"Stack", func() { Stack(Box(), Box(), nil) }, "widget.Stack: child #3 is nil"},
 		{"Wrap", func() { Wrap(nil, Box()) }, "widget.Wrap: child #1 is nil"},
 		{"Grid", func() { Grid(2, Box(), nil) }, "widget.Grid: child #2 is nil"},
+		{"ColumnTypedNil", func() { Column(Box(), typedNil) }, "widget.Column: child #2 is typed nil"},
+		{"RowTypedNil", func() { Row(typedNil) }, "widget.Row: child #1 is typed nil"},
+		{"StackTypedNil", func() { Stack(Box(), Box(), typedNil) }, "widget.Stack: child #3 is typed nil"},
+		{"WrapTypedNil", func() { Wrap(typedNil, Box()) }, "widget.Wrap: child #1 is typed nil"},
+		{"GridTypedNil", func() { Grid(2, Box(), typedNil) }, "widget.Grid: child #2 is typed nil"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

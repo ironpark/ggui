@@ -319,10 +319,16 @@ type inputState struct {
 	drops     []func(DropEvent)     // Host.OnDrop handlers, for drops no region took
 
 	// A focus trap: while regions of a scope exist, Tab cycles within them
-	// and an unconsumed Escape goes to the scope. trapReturn is where focus
-	// was when the scope appeared, restored when it goes.
-	trap       any
-	trapReturn *hitRegion
+	// and an unconsumed Escape goes to the scope. trapStack remembers each
+	// active scope and where focus was when it appeared, so nested modals
+	// restore focus to the outer modal's opener on Escape.
+	trap      any
+	trapStack []trapEntry
+}
+
+type trapEntry struct {
+	owner any
+	ret   *hitRegion
 }
 
 // dispatch turns one frame's raw input into handler calls, in the order the

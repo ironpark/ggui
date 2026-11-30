@@ -240,6 +240,7 @@ type SidebarWidget struct {
 	headerH, footerH       float64
 	listH                  [3]float64
 	hidden                 bool
+	adopted                bool
 	tip                    sidebarTip
 }
 
@@ -255,6 +256,12 @@ func Sidebar(selected ggui.Binding[string], entries ...SidebarEntry) *SidebarWid
 	s := &SidebarWidget{selected: selected, width: 256, active: -1, hover: -1, cur: -1, laidCur: -1}
 	s.Role = ggui.RoleTabs
 	s.AutoKey()
+	if s.HitID() == nil {
+		// Outside any keyed builder owner, keep distinct Sidebar instances
+		// isolated so swapping unrelated sidebars in the same Rect never
+		// transfers hover, focus, or fold state.
+		s.Key(s)
+	}
 	for i := range s.lists {
 		s.lists[i] = &sidebarList{s: s}
 	}
@@ -620,7 +627,7 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(outer, bounded(c.MaxH, fixed+s.lists[1].height)))
 }
 
-var sidebarHiddenSlot = ggui.NewSlot[*SidebarWidget]("sidebar hidden")
+var sidebarStateSlot = ggui.NewSlot[*SidebarWidget]("sidebar state")
 
 // Paint implements ggui.Widget. The column is one node holding a
 // destination each, which the hit regions alone could not say.
@@ -630,16 +637,13 @@ func (s *SidebarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	if id := s.HitID(); id != nil && dst != nil {
 		at := ggui.Anchor{ID: id}
-		if prev, ok := dst.Retained(at, sidebarHiddenSlot); ok && prev != s {
+		if prev, ok := dst.Retained(at, sidebarStateSlot); ok && prev != s {
 			s.Adopt(prev)
-			if s.collapsed.Current() && s.mode == SidebarCollapseOffcanvas && s.expand.Value(ggui.FrameTime()) <= 0 {
+			if !s.hidden && s.collapsed.Current() && s.mode == SidebarCollapseOffcanvas && s.expand.Value(ggui.FrameTime()) <= 0 {
 				s.hidden = true
 			}
 		}
-		if s.hidden {
-			dst.Retain(at, sidebarHiddenSlot, s)
-			return
-		}
+		dst.Retain(at, sidebarStateSlot, s)
 	}
 	if s.hidden {
 		return
@@ -808,11 +812,15 @@ func (s *SidebarWidget) ConsumesKey(ev ggui.KeyEvent) bool {
 // item they were on, by key, across a rebuild, a row folded open or shut
 // stays so, and a sidebar Toggle collapsed stays collapsed.
 func (s *SidebarWidget) Adopt(prev any) {
+	if s.adopted {
+		return
+	}
 	s.Interactive.Adopt(prev)
 	p, ok := prev.(*SidebarWidget)
 	if !ok || p == s {
 		return
 	}
+	s.adopted = true
 	byID := make(map[string]int, len(s.rows))
 	for i, n := range s.rows {
 		byID[n.id()] = i

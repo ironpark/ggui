@@ -10,9 +10,20 @@ func (in *inputState) activeScope() *focusScope {
 	return nil
 }
 
+// hasScope reports whether owner still has at least one painted region this frame.
+func (in *inputState) hasScope(owner any) bool {
+	for i := range in.regions {
+		if s := in.regions[i].scope; s != nil && gem.Same(s.owner, owner) {
+			return true
+		}
+	}
+	return false
+}
+
 // updateTrap notices a focus scope appearing or going. When one appears,
 // focus that is outside it moves to its first key region and where focus
-// was is remembered; when it goes, focus that went with it returns there.
+// was is remembered on trapStack; when it goes, focus returns to where it
+// was before that scope appeared (including inside an outer modal).
 func (in *inputState) updateTrap() {
 	var owner any
 	if s := in.activeScope(); s != nil {
@@ -22,22 +33,57 @@ func (in *inputState) updateTrap() {
 		return
 	}
 	if owner == nil {
+		var ret *hitRegion
+		if len(in.trapStack) > 0 {
+			ret = in.trapStack[0].ret
+			clear(in.trapStack)
+			in.trapStack = in.trapStack[:0]
+		}
 		in.trap = nil
 		if in.focused == nil || in.findKeyRegion(in.focused) == nil {
-			if r := in.trapReturn; r != nil {
-				in.focus(in.findKeyRegion(r), false)
+			if ret != nil {
+				in.focus(in.findKeyRegion(ret), false)
 			}
 		}
-		in.trapReturn = nil
 		return
 	}
-	if in.trap == nil {
-		in.trapReturn = keep(in.focused)
+
+	var restore *hitRegion
+	found := -1
+	for i := len(in.trapStack) - 1; i >= 0; i-- {
+		if gem.Same(in.trapStack[i].owner, owner) {
+			found = i
+			break
+		}
 	}
+	if found >= 0 {
+		if found+1 < len(in.trapStack) {
+			restore = in.trapStack[found+1].ret
+		}
+		clear(in.trapStack[found+1:])
+		in.trapStack = in.trapStack[:found+1]
+	} else {
+		ret := keep(in.focused)
+		// If a prior top scope vanished in the same frame that this scope
+		// replaced it, inherit its return target instead of leaking dead entries.
+		for len(in.trapStack) > 0 && !in.hasScope(in.trapStack[len(in.trapStack)-1].owner) {
+			ret = in.trapStack[len(in.trapStack)-1].ret
+			in.trapStack[len(in.trapStack)-1] = trapEntry{}
+			in.trapStack = in.trapStack[:len(in.trapStack)-1]
+		}
+		in.trapStack = append(in.trapStack, trapEntry{owner: owner, ret: ret})
+	}
+
 	in.trap = owner
 	inside := func(r *hitRegion) bool { return r.scope != nil && gem.Same(r.scope.owner, owner) }
 	if in.focused != nil {
 		if cur := in.findKeyRegion(in.focused); cur != nil && inside(cur) {
+			return
+		}
+	}
+	if restore != nil {
+		if r := in.findKeyRegion(restore); r != nil && inside(r) {
+			in.focus(r, false)
 			return
 		}
 	}

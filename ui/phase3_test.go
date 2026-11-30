@@ -284,3 +284,297 @@ func TestInlineOffcanvasSidebarPreservesCollapsedToggleAcrossRebuilds(t *testing
 		t.Fatal("inline offcanvas Sidebar lost manual collapsed state across rebuild while hidden")
 	}
 }
+
+func TestInlineSidebarPreservesManualExpandFromCollapsedTrueAcrossRebuilds(t *testing.T) {
+	t.Parallel()
+	page := ggui.State("inbox")
+	rev := ggui.State(0)
+	var latest *ui.SidebarWidget
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = rev.Get()
+			latest = ui.Sidebar(page,
+				ui.SidebarItem("inbox", "Inbox"),
+				ui.SidebarItem("sent", "Sent"),
+			).Collapsible(ui.SidebarCollapseOffcanvas).Collapsed(true)
+			return widget.Row(latest, widget.Expanded(widget.Text("main"))).Stretch()
+		})
+	}, ggui.Sz(500, 300))
+	defer p.Close()
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); ok {
+		t.Fatal("sidebar configured Collapsed(true) should start hidden")
+	}
+
+	// Manually expand via Toggle, let it settle, then rebuild.
+	latest.Toggle()
+	p.Frame()
+	p.Advance(time.Second)
+	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); !ok {
+		t.Fatal("sidebar should be visible after Toggle()")
+	}
+
+	rev.Set(1)
+	p.Frame()
+	p.Frame()
+	p.Advance(time.Second)
+	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); !ok {
+		t.Fatal("inline Sidebar lost manual expanded state across rebuild when configured Collapsed(true)")
+	}
+}
+
+func TestUnownedDistinctSidebarsAtSameRectDoNotAdoptEachOther(t *testing.T) {
+	t.Parallel()
+	page := ggui.State("a")
+	// Built outside any keyed builder owner: distinct instances must stay isolated.
+	bar1 := ui.Sidebar(page, ui.SidebarItem("a", "Alpha"), ui.SidebarItem("b", "Beta"))
+	bar2 := ui.Sidebar(page, ui.SidebarItem("a", "Alpha"), ui.SidebarItem("b", "Beta"))
+	which := ggui.State(1)
+
+	p := ggui.NewProbe(ggui.View(which, func(n int) ggui.Widget {
+		if n == 1 {
+			return bar1
+		}
+		return bar2
+	}), ggui.Sz(300, 200))
+	defer p.Close()
+	p.Frame()
+	alpha, ok := p.FindRole(ggui.RoleTab, "Alpha")
+	if !ok {
+		t.Fatal("Alpha tab not found")
+	}
+	p.Click(alpha.Center())
+	p.Type(ggui.Mods{}, ggui.KeyEnd)
+	p.Frame()
+
+	// Swap to completely separate unowned bar2 at the same Rect.
+	which.Set(2)
+	p.Frame()
+	// Pressing Enter should not activate Beta on bar2 because bar2 should not have
+	// inherited bar1's focus or End highlight.
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if got := ggui.Untrack(page.Get); got != "a" {
+		t.Fatalf("unrelated Sidebar inherited focus/highlight and selected %q, want %q", got, "a")
+	}
+}
+
+func TestKeyedDrawerReleaseWithoutDragFrameKeepsReleaseHeight(t *testing.T) {
+	t.Parallel()
+	open := ggui.State(true)
+	var drawer *ui.SheetWidget
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		drawer = ui.Drawer(open, widget.Box().Size(300, 200)).Size(200).HandleBar(true).Key("d")
+		return widget.Column(widget.Text("page"), drawer)
+	}, ggui.Sz(400, 400))
+	defer p.Close()
+	p.Advance(0)
+	p.Advance(time.Second)
+
+	grip, ok := p.Semantics().Find(ggui.RoleSlider, "")
+	if !ok {
+		t.Fatal("drawer grip not found")
+	}
+	start := grip.Rect.Center()
+	// Press then release 140px down (leaving 60px visible, below dismiss half=100)
+	// with NO intermediate PointerDrag frame.
+	p.Press(start)
+	p.Release(ggui.Pt(start.X, start.Y+140))
+	if ggui.Untrack(open.Get) {
+		t.Fatal("drawer should close when released 140px below 200px top")
+	}
+	// First exit frame must start near y = 400 - 60 = 340, NOT jump back to y = 200.
+	p.Advance(10 * time.Millisecond)
+	if top := drawer.Rect().Origin.Y; top < 330 {
+		t.Fatalf("drawer jumped back to y=%v on close after release without drag frame, want >= 330", top)
+	}
+}
+
+func TestInlineDrawerPreservesActiveDragAndUncontrolledSnapAcrossRebuilds(t *testing.T) {
+	t.Parallel()
+	open := ggui.State(true)
+	rev := ggui.State(0)
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = rev.Get()
+			return widget.Column(
+				widget.Text("page"),
+				ui.Drawer(open, widget.Text("body")).SnapPoints(80, 160).HandleBar(true),
+			)
+		})
+	}, ggui.Sz(400, 400))
+	defer p.Close()
+	p.Advance(0)
+	p.Advance(time.Second)
+
+	// 1. Keyboard snap selection (80 -> 160) must survive parent rebuild.
+	grip, ok := p.Semantics().Find(ggui.RoleSlider, "")
+	if !ok {
+		t.Fatal("drawer grip not found")
+	}
+	p.Click(grip.Rect.Center())
+	p.Type(ggui.Mods{}, ggui.KeyArrowUp)
+	p.Advance(time.Second)
+	if n, _ := p.Semantics().Find(ggui.RoleSlider, ""); n.Now != 1 {
+		t.Fatalf("snap index = %v before rebuild, want 1", n.Now)
+	}
+	rev.Set(1)
+	p.Frame()
+	p.Advance(time.Second)
+	if n, _ := p.Semantics().Find(ggui.RoleSlider, ""); n.Now != 1 {
+		t.Fatalf("uncontrolled drawer snap index reset to %v after rebuild, want 1", n.Now)
+	}
+
+	// 2. Active drag across rebuild must still honor release to dismiss.
+	grip, _ = p.Semantics().Find(ggui.RoleSlider, "")
+	start := grip.Rect.Center()
+	p.Press(start)
+	rev.Set(2)
+	p.Frame()
+	p.Release(ggui.Pt(start.X, start.Y+140))
+	if ggui.Untrack(open.Get) {
+		t.Fatal("drawer release after mid-drag rebuild was ignored")
+	}
+}
+
+func TestInlineAlertDialogPreservesButtonFocusAcrossRebuilds(t *testing.T) {
+	t.Parallel()
+	open := ggui.State(true)
+	rev := ggui.State(0)
+	confirmed := false
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = rev.Get()
+			return widget.Column(
+				widget.Text("page"),
+				ui.AlertDialog(open, "Delete?", "Cannot be undone.").
+					Confirm("Delete", func() { confirmed = true }).
+					Destructive(),
+			)
+		})
+	}, ggui.Sz(480, 320))
+	defer p.Close()
+	p.Frame()
+	p.Advance(time.Second)
+
+	// Focus starts on Cancel (first button); Tab moves focus to Delete.
+	p.Type(ggui.Mods{}, ggui.KeyTab)
+	p.Frame()
+	// Rebuild while Delete is focused, then press Enter.
+	rev.Set(1)
+	p.Frame()
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if !confirmed {
+		t.Fatal("inline AlertDialog lost focus on Delete button across rebuild")
+	}
+}
+
+func TestFieldCardUnwrapsBoxWrappedCheckbox(t *testing.T) {
+	t.Parallel()
+	accepted := ggui.State(false)
+	card := ui.Field("Accept terms", widget.Box(ui.Checkbox(accepted, "")).Pad(2)).
+		Help("Required to continue.").
+		Card()
+
+	p := ggui.NewProbe(card, ggui.Sz(320, 120))
+	defer p.Close()
+	p.Frame()
+
+	title, ok := p.Semantics().Find(ggui.RoleText, "Accept terms")
+	if !ok {
+		t.Fatalf("FieldCard title not found; tree:\n%s", p.Semantics())
+	}
+	p.Click(title.Rect.Center())
+	if !ggui.Untrack(accepted.Get) {
+		t.Fatal("clicking FieldCard title did not toggle Box-wrapped Checkbox")
+	}
+}
+
+func TestUnhashableKeyOnModalsAndControlsDoesNotPanic(t *testing.T) {
+	t.Parallel()
+	open := ggui.State(false)
+	page := ggui.State("a")
+	day := ggui.State(time.Date(2026, time.March, 15, 0, 0, 0, 0, time.UTC))
+	badKey := []int{1}
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(
+			ui.Dialog(open, widget.Text("d")).Key(badKey),
+			ui.Sheet(open, widget.Text("s")).Key(badKey),
+			ui.Sidebar(page, ui.SidebarItem("a", "A")).Key(badKey),
+			ui.DatePicker(day).Key(badKey),
+		)
+	}, ggui.Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+	open.Set(true)
+	p.Frame()
+}
+
+func TestNestedModalEscapeRestoresOuterOpenerFocus(t *testing.T) {
+	t.Parallel()
+	outerOpen := ggui.State(false)
+	innerOpen := ggui.State(false)
+	var clicks []string
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(
+			ui.Button("Open Outer", func() {
+				clicks = append(clicks, "page")
+				outerOpen.Set(true)
+			}),
+			ui.Dialog(outerOpen, widget.Column(
+				ui.Button("First", func() { clicks = append(clicks, "first") }),
+				ui.Button("Open Inner", func() {
+					clicks = append(clicks, "opener")
+					innerOpen.Set(true)
+				}),
+			)).Name("Outer").CloseButton(false).Key("outer"),
+			ui.Dialog(innerOpen, ui.Button("Inner Action", func() {
+				clicks = append(clicks, "inner")
+			})).Name("Inner").CloseButton(false).Key("inner"),
+		)
+	}, ggui.Sz(480, 320))
+	defer p.Close()
+	p.Advance(0)
+
+	// Open outer modal from page button.
+	openOuter, ok := p.Find("Open Outer")
+	if !ok {
+		t.Fatal("Open Outer button not found")
+	}
+	p.Click(openOuter.Center())
+	p.Advance(time.Second)
+
+	// Move focus inside outer modal to "Open Inner" (second button) and activate it.
+	openInner, ok := p.Find("Open Inner")
+	if !ok {
+		t.Fatal("Open Inner button not found")
+	}
+	p.Click(openInner.Center())
+	p.Advance(time.Second)
+
+	// Escape closes inner modal: focus must return to "Open Inner", NOT "First".
+	p.Type(ggui.Mods{}, ggui.KeyEscape)
+	p.Advance(time.Second)
+	clicks = nil
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if len(clicks) != 1 || clicks[0] != "opener" {
+		t.Fatalf("after closing inner modal, Enter triggered %v, want [opener]", clicks)
+	}
+
+	// Closing inner again (reopened by Enter above), then closing outer must return focus to page button.
+	p.Advance(time.Second)
+	p.Type(ggui.Mods{}, ggui.KeyEscape)
+	p.Advance(time.Second)
+	p.Type(ggui.Mods{}, ggui.KeyEscape)
+	p.Advance(time.Second)
+	clicks = nil
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if len(clicks) != 1 || clicks[0] != "page" {
+		t.Fatalf("after closing outer modal, Enter triggered %v, want [page]", clicks)
+	}
+}

@@ -3,6 +3,7 @@ package widget
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strconv"
 
@@ -257,12 +258,20 @@ type ColumnWidget struct {
 	flow
 }
 
-// checkChildren panics immediately if any child is nil so callers get a clear
-// stack trace at construction instead of a nil dereference inside Layout.
+// checkChildren panics immediately if any child is nil (including typed-nil
+// pointers/interfaces) so callers get a clear stack trace at construction
+// instead of a nil dereference inside Layout.
 func checkChildren(container string, children []ggui.Widget) {
 	for i, child := range children {
 		if child == nil {
 			panic(fmt.Sprintf("widget.%s: child #%d is nil — return nil from View/If or use ggui.Empty()", container, i+1))
+		}
+		v := reflect.ValueOf(child)
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+			if v.IsNil() {
+				panic(fmt.Sprintf("widget.%s: child #%d is typed nil (%T) — return nil from View/If or use ggui.Empty()", container, i+1, child))
+			}
 		}
 	}
 }

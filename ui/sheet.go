@@ -77,27 +77,43 @@ type SheetWidget struct {
 	dim    float64     // how far in the scrim was last painted, before a drawer's height scales it
 	effect *widget.TransitionWidget
 
-	draggable                                            bool
-	snapPoints                                           []float64
-	snapIndex                                            int
-	snapBinding                                          ggui.Binding[int]
-	onSnapChange                                         func(int)
-	grip                                                 *drawerHandle
-	snapMotion                                           ggui.Motion
-	dragging                                             bool
-	dragStart, dragExtent, visibleExtent, viewportHeight float64
+	draggable      bool
+	snapPoints     []float64
+	snapIndex      int // caller-configured initial/explicit snap index
+	snapBinding    ggui.Binding[int]
+	onSnapChange   func(int)
+	grip           *drawerHandle
+	state          *sheetState
+	viewportHeight float64
 }
 
-type sheetMotionState struct {
-	slide      ggui.Motion
-	scrim      ggui.Motion
-	snapMotion ggui.Motion
-	visible    float64
+type sheetState struct {
+	slide         ggui.Motion
+	scrim         ggui.Motion
+	snapMotion    ggui.Motion
+	visibleExtent float64
+	dragging      bool
+	dragStart     float64
+	dragExtent    float64
+	snapPicked    bool
+	snapIndex     int
+	configured    int
 }
 
 type drawerGripKey struct{ id any }
 
-var sheetStateSlot = ggui.NewSlot[*sheetMotionState]("sheet motion")
+var sheetStateSlot = ggui.NewSlot[*sheetState]("sheet motion")
+
+func (s *SheetWidget) st() *sheetState {
+	if s.state == nil {
+		s.state = &sheetState{
+			slide:      s.slide,
+			scrim:      s.scrim,
+			configured: s.snapIndex,
+		}
+	}
+	return s.state
+}
 
 // Sheet creates a panel that shows content along the window's right edge
 // while open is true.
@@ -274,8 +290,8 @@ func (s *SheetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if s.snapBinding != nil {
 		s.snapBinding.Get()
 	}
-	if !ggui.Untrack(s.open.Get) || !s.draggable {
-		s.dragging = false
+	if s.state != nil && (!ggui.Untrack(s.open.Get) || !s.draggable) {
+		s.state.dragging = false
 	}
 	if s.grip == nil {
 		s.grip = &drawerHandle{owner: s}
@@ -285,6 +301,8 @@ func (s *SheetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		} else {
 			s.grip.SetKey(s.grip)
 		}
+	} else if k := s.stateKey(); k != nil {
+		s.grip.SetKey(drawerGripKey{id: k})
 	}
 	words := stringsOf(env)
 	s.grip.SetName(pick(s.name == "", words.DrawerSize, fmt.Sprintf(words.DrawerSizeFormat, s.name)))
@@ -303,56 +321,46 @@ func (*SheetWidget) Vacant() bool { return true }
 func (s *SheetWidget) Paint(dst *ggui.Canvas, _ ggui.Rect) {
 	open := ggui.Untrack(s.open.Get)
 	now := ggui.FrameTime()
-	if !open {
-		s.dragging = false
-	}
-	var retained *sheetMotionState
-	slide, scrim := &s.slide, &s.scrim
+	st := s.st()
 	if k := s.stateKey(); k != nil && dst != nil {
 		at := ggui.Anchor{ID: k}
 		if kept, ok := dst.Retained(at, sheetStateSlot); ok {
-			retained = kept
-			s.snapMotion, s.visibleExtent = kept.snapMotion, kept.visible
-		} else {
-			retained = &sheetMotionState{
-				slide: s.slide, scrim: s.scrim,
-				snapMotion: s.snapMotion, visible: s.visibleExtent,
-			}
+			st = kept
+			s.state = kept
 		}
-		dst.Retain(at, sheetStateSlot, retained)
-		slide, scrim = &retained.slide, &retained.scrim
+		dst.Retain(at, sheetStateSlot, st)
+	}
+	if !open || !s.draggable {
+		st.dragging = false
+	}
+	if s.snapBinding != nil || s.snapIndex != st.configured {
+		st.snapPicked = false
+		st.configured = s.snapIndex
 	}
 	// A sheet's ease-in-out is Tailwind's, the curve of its transitions.
 	ease, duration := s.theme.Ease.Easing(), s.theme.MotionSlow
 	if s.isDrawer() {
 		ease, duration = drawerEase, s.theme.MotionDrawer
 	}
-	v := clamp(slide.Easing(ease).Toggle(open, now, s.env.Motion(duration)), 0, 1)
+	v := clamp(st.slide.Easing(ease).Toggle(open, now, s.env.Motion(duration)), 0, 1)
 	scrimEase, scrimFor := sheetScrimEase, s.theme.MotionFast
 	if s.isDrawer() {
 		scrimEase, scrimFor = drawerScrimEase, s.theme.MotionDrawer
 	}
-	s.dim = clamp(scrim.Easing(scrimEase).Toggle(open, now, s.env.Motion(scrimFor)), 0, 1)
-	s.slide, s.scrim = *slide, *scrim
+	s.dim = clamp(st.scrim.Easing(scrimEase).Toggle(open, now, s.env.Motion(scrimFor)), 0, 1)
+	s.slide, s.scrim = st.slide, st.scrim
 	if !open && v <= 0.001 {
 		s.rect = ggui.Rect{}
-		s.snapMotion = ggui.Motion{}
-		if retained != nil {
-			retained.snapMotion = ggui.Motion{}
-			retained.visible = 0
-		}
+		st.snapMotion = ggui.Motion{}
+		st.visibleExtent = 0
 		return
 	}
-	dst.Overlay(func(dst *ggui.Canvas) {
-		s.paintPanel(dst, v, open)
-		if retained != nil {
-			retained.snapMotion, retained.visible = s.snapMotion, s.visibleExtent
-		}
-	})
+	dst.Overlay(func(dst *ggui.Canvas) { s.paintPanel(dst, v, open) })
 }
 
 func (s *SheetWidget) paintPanel(dst *ggui.Canvas, v float64, open bool) {
 	t := s.theme
+	st := s.st()
 	screen := dst.Size()
 	if screen == (ggui.Size{}) {
 		screen = ggui.Sz(s.extent, s.extent)
@@ -365,19 +373,19 @@ func (s *SheetWidget) paintPanel(dst *ggui.Canvas, v float64, open bool) {
 		if len(s.snapPoints) > 0 {
 			target = min(s.snapPoints[s.selectedSnap()], size.H)
 		}
-		if s.dragging {
-			target = clamp(s.dragExtent, 0, size.H)
+		if st.dragging {
+			target = clamp(st.dragExtent, 0, size.H)
 		}
 		if !open {
-			target = s.visibleExtent
+			target = st.visibleExtent
 		}
 		duration := s.env.Motion(s.theme.MotionDrawer)
-		if s.dragging {
+		if st.dragging {
 			duration = 0
 		}
-		s.snapMotion.Easing(drawerEase).MoveTo(target, ggui.FrameTime(), duration)
-		visible = s.snapMotion.Value(ggui.FrameTime())
-		s.visibleExtent = visible
+		st.snapMotion.Easing(drawerEase).MoveTo(target, ggui.FrameTime(), duration)
+		visible = st.snapMotion.Value(ggui.FrameTime())
+		st.visibleExtent = visible
 	}
 	distance := float64(sheetSlide)
 	var at ggui.Point
@@ -459,8 +467,8 @@ func (s *SheetWidget) CloseButton(show bool) *SheetWidget {
 func (s *SheetWidget) Draggable(v bool) *SheetWidget {
 	defer property.Watch(&s.props, &s.draggable)()
 	s.draggable = v
-	if !v {
-		s.dragging = false
+	if !v && s.state != nil {
+		s.state.dragging = false
 	}
 	return s
 }
@@ -491,6 +499,10 @@ func (s *SheetWidget) SnapPoint(index int) *SheetWidget {
 		s.snapBinding = nil
 		s.props.Changed()
 	}
+	if s.state != nil {
+		s.state.snapPicked = false
+		s.state.configured = index
+	}
 	defer property.Watch(&s.props, &s.snapIndex)()
 	s.snapIndex = index
 	return s
@@ -514,9 +526,12 @@ func (s *SheetWidget) OnSnapChange(fn func(int)) *SheetWidget { s.onSnapChange =
 
 func (s *SheetWidget) isDrawer() bool { return s.drawer && s.side == sheetBottom }
 func (s *SheetWidget) selectedSnap() int {
-	i := s.snapIndex
 	if s.snapBinding != nil {
-		i = ggui.Untrack(s.snapBinding.Get)
+		return max(0, min(ggui.Untrack(s.snapBinding.Get), len(s.snapPoints)-1))
+	}
+	i := s.snapIndex
+	if s.state != nil && s.state.snapPicked && s.snapIndex == s.state.configured {
+		i = s.state.snapIndex
 	}
 	return max(0, min(i, len(s.snapPoints)-1))
 }
@@ -528,7 +543,10 @@ func (s *SheetWidget) selectSnap(index int) {
 	if s.snapBinding != nil {
 		s.snapBinding.Set(index)
 	} else {
-		s.snapIndex = index
+		st := s.st()
+		st.snapPicked = true
+		st.snapIndex = index
+		st.configured = s.snapIndex
 	}
 	ggui.Invalidate(s.env)
 	if s.onSnapChange != nil {
@@ -635,8 +653,9 @@ func (h *drawerHandle) Act(a ggui.Action) bool {
 }
 func (h *drawerHandle) HandlePointer(ev ggui.PointerEvent) bool {
 	s := h.owner
+	st := s.st()
 	if !s.draggable || !ggui.Untrack(s.open.Get) {
-		s.dragging = false
+		st.dragging = false
 		h.Pressed = false
 		return false
 	}
@@ -645,16 +664,16 @@ func (h *drawerHandle) HandlePointer(ev ggui.PointerEvent) bool {
 		if ev.Button != ggui.MouseButtonLeft {
 			return false
 		}
-		s.dragging = true
-		s.dragStart = ev.Pos.Y
-		s.dragExtent = s.visibleExtent
+		st.dragging = true
+		st.dragStart = ev.Pos.Y
+		st.dragExtent = st.visibleExtent
 	case ggui.PointerDrag:
-		if s.dragging {
-			s.dragExtent = clamp(s.dragExtent+s.dragStart-ev.Pos.Y, 0, s.rect.Size.H)
-			s.dragStart = ev.Pos.Y
+		if st.dragging {
+			st.dragExtent = clamp(st.dragExtent+st.dragStart-ev.Pos.Y, 0, s.rect.Size.H)
+			st.dragStart = ev.Pos.Y
 		}
 	case ggui.PointerUp:
-		if s.dragging {
+		if st.dragging {
 			s.endDrag(ev.Pos.Y)
 		}
 	}
@@ -665,17 +684,18 @@ func (h *drawerHandle) HandlePointer(ev ggui.PointerEvent) bool {
 // its lowest height closes, and one with snap points otherwise settles on
 // the snap point nearest where it was let go.
 func (s *SheetWidget) endDrag(y float64) {
-	s.dragExtent = clamp(s.dragExtent+s.dragStart-y, 0, s.rect.Size.H)
-	s.dragging = false
+	st := s.st()
+	st.dragExtent = clamp(st.dragExtent+st.dragStart-y, 0, s.rect.Size.H)
+	st.dragging = false
 	// Seed the settling animation at the release position, including a
 	// release that came without an intervening drag frame.
-	s.snapMotion.MoveTo(s.dragExtent, ggui.FrameTime(), 0)
-	s.visibleExtent = s.dragExtent
+	st.snapMotion.MoveTo(st.dragExtent, ggui.FrameTime(), 0)
+	st.visibleExtent = st.dragExtent
 	lowest := min(s.rect.Size.H, s.viewportHeight)
 	if len(s.snapPoints) > 0 {
 		lowest = min(s.snapPoints[0], s.viewportHeight)
 	}
-	if s.dismissible && s.dragExtent < lowest*.5 {
+	if s.dismissible && st.dragExtent < lowest*.5 {
 		s.Close()
 		return
 	}
@@ -684,7 +704,7 @@ func (s *SheetWidget) endDrag(y float64) {
 	}
 	best := s.selectedSnap()
 	for i, p := range s.snapPoints {
-		if math.Abs(min(p, s.viewportHeight)-s.dragExtent) < math.Abs(min(s.snapPoints[best], s.viewportHeight)-s.dragExtent) {
+		if math.Abs(min(p, s.viewportHeight)-st.dragExtent) < math.Abs(min(s.snapPoints[best], s.viewportHeight)-st.dragExtent) {
 			best = i
 		}
 	}
