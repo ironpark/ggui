@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [The ggui command](cli.md) · [Releasing an app](releasing.md)
 
-Package `github.com/ironpark/ggui/installer` lets you write your application's
+Package `github.com/ironpark/ggui/ship/installer` lets you write your application's
 installer as normal Go code instead of configuring TOML tables or external
 script languages (Inno Setup, NSIS, WiX).
 
@@ -31,7 +31,7 @@ import (
 	_ "embed"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/installer"
+	"github.com/ironpark/ggui/ship/installer"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )

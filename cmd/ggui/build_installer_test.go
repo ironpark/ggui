@@ -130,7 +130,7 @@ func TestBuildGoCodeInstallersEndToEnd(t *testing.T) {
 
 import (
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/installer"
+	"github.com/ironpark/ggui/ship/installer"
 	"github.com/ironpark/ggui/ui"
 )
 

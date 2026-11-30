@@ -27,7 +27,7 @@ var (
 // process, since the renderer initializes once; each frame of the tour is
 // then a frame of its own. A renderer something else brought up is
 // already inside a frame wherever a tour can be drawn, as a test run by
-// ggtest.Main is: the tour draws in that one.
+// uitest.Main is: the tour draws in that one.
 func openDevice() (device, error) {
 	deviceMu.Lock()
 	defer deviceMu.Unlock()

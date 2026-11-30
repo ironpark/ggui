@@ -28,7 +28,7 @@ type Spec struct {
 	OutDir       string            // directory where the installer file is written
 
 	// Package is the user's Go main package defining the installer with
-	// github.com/ironpark/ggui/installer, or nil for the built-in default.
+	// github.com/ironpark/ggui/ship/installer, or nil for the built-in default.
 	Package *Package
 
 	Description string // short description

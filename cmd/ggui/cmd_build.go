@@ -102,7 +102,7 @@ func newBuildFlags(fs *flag.FlagSet) *buildFlags {
 	f.universal = fs.Bool("universal", false, "with --target macos, build for Apple silicon and Intel and join them into one universal program")
 	f.console = fs.Bool("console", false, "with --target windows, link for the console, which Windows opens a window of, replacing windows.console")
 	f.installer = fs.Bool("installer", false, "also make a platform installer (Name.pkg on macOS, Name-Setup.exe on Windows); --installer=false skips any Go installer package or [macos.pkg]")
-	f.installerPkg = fs.String("installer-pkg", "", "Go main `package` defining the installer with github.com/ironpark/ggui/installer, replacing build.installer and auto-discovery")
+	f.installerPkg = fs.String("installer-pkg", "", "Go main `package` defining the installer with github.com/ironpark/ggui/ship/installer, replacing build.installer and auto-discovery")
 	f.installerExtraDir = fs.String("installer-extra-dir", "", "with --target windows, `directory` of extra files (preserving subdirectories) to embed into Name-Setup.exe")
 	f.format = fs.String("format", "", "with --target linux, what to make of the install tree: `formats` from tar, deb and rpm, comma-separated, replacing linux.formats")
 	f.tags = fs.String("tags", "", "build `tags`, comma-separated, replacing build.tags")

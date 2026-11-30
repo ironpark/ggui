@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [The ggui command](cli.md) · [Releasing an app](releasing.md) · [Writing an installer in Go](installer.md)
 
-Package `github.com/ironpark/ggui/updater` adds **Sparkle 2-compatible**
+Package `github.com/ironpark/ggui/ship/updater` adds **Sparkle 2-compatible**
 automatic updates to any GGUI application in pure Go with **zero cgo** — no
 Cocoa `Sparkle.framework`, WinSparkle DLL, or platform-specific C toolchains.
 
@@ -104,8 +104,8 @@ import (
 	"log"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ship/updater"
 	"github.com/ironpark/ggui/ui"
-	"github.com/ironpark/ggui/updater"
 	"github.com/ironpark/ggui/widget"
 )
 

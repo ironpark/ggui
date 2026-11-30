@@ -33,3 +33,50 @@ func TestEnginePackagesStayBelowTheUI(t *testing.T) {
 		}
 	}
 }
+
+// TestCoreDoesNotImportShipOrDev keeps the UI framework, its kernel
+// foundations, and its optional app packages independent of shipping
+// (ship/...) and developer tooling (dev/...). Those layers sit above the
+// framework; keeping the edge one-way ensures apps that do not import them
+// pull in none of them.
+func TestCoreDoesNotImportShipOrDev(t *testing.T) {
+	if testing.Short() {
+		t.Skip("lists the module's packages")
+	}
+	t.Parallel()
+	pkgs := []string{
+		".",
+		"./widget/...",
+		"./ui/...",
+		"./a11y",
+		"./gem",
+		"./geom",
+		"./inspect/...",
+		"./kinetics",
+		"./layout",
+		"./property",
+		"./runtime",
+		"./router",
+		"./i18n",
+	}
+	args := append([]string{"list", "-f", `{{.ImportPath}} {{join .Deps " "}}`}, pkgs...)
+	out, err := exec.Command("go", args...).Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		pkg := fields[0]
+		for _, dep := range fields[1:] {
+			if dep == "github.com/ironpark/ggui/ship" ||
+				strings.HasPrefix(dep, "github.com/ironpark/ggui/ship/") ||
+				dep == "github.com/ironpark/ggui/dev" ||
+				strings.HasPrefix(dep, "github.com/ironpark/ggui/dev/") {
+				t.Errorf("%s depends on %s", pkg, dep)
+			}
+		}
+	}
+}

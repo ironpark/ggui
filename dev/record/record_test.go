@@ -14,13 +14,13 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ggtest"
+	"github.com/ironpark/ggui/dev/uitest"
 	"github.com/ironpark/ggui/widget"
 )
 
-// The tests that draw run in ggtest.Main's frame: a tour draws in it, as
+// The tests that draw run in uitest.Main's frame: a tour draws in it, as
 // it does in any test that a renderer runs already.
-func TestMain(m *testing.M) { ggtest.Main(m) }
+func TestMain(m *testing.M) { uitest.Main(m) }
 
 func fill(w, h int, c color.RGBA) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))

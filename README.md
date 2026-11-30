@@ -200,9 +200,10 @@ unstyled building blocks written on it: text, rows, columns, stacks,
 scrolling, lists, popups, and transitions. The `ui` package adds themed
 controls built on both public APIs (alongside its focused subpackages
 `ui/theme`, `ui/icons`, `ui/chart`, and `ui/chat`), which you can also use to
-build your own controls. Optional top-level packages add page and layout
-routing (`router`), application localization (`i18n`), and scripted offscreen
-recording (`record`).
+build your own controls. Optional packages add page and layout
+routing (`router`), application localization (`i18n`), app shipping tools
+(`ship/installer`, `ship/updater`), and developer tooling (`dev/record`,
+`dev/uitest`).
 
 ## Accessibility
 

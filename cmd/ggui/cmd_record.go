@@ -27,7 +27,7 @@ var recordCmd = &command{
 	args:    "[name]",
 	summary: "draw a tour of the application into an animated GIF",
 	help: `Record draws a tour the application registered with package record
-(github.com/ironpark/ggui/record) into an animated GIF, or into numbered
+(github.com/ironpark/ggui/dev/record) into an animated GIF, or into numbered
 PNG frames with --frames. The tour is a script in the app: what it
 shows, the steps it takes and how long each is held. Nothing is
 captured from the screen and no window opens: the app draws each frame

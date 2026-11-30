@@ -224,7 +224,7 @@ max_items = 20
    `build/release/VERSION/`, includes it in `SHA256SUMS`, and uploads it
    to the GitHub release.
 
-Apps using `github.com/ironpark/ggui/updater` can then point `FeedURL`
+Apps using `github.com/ironpark/ggui/ship/updater` can then point `FeedURL`
 directly at GitHub's stable redirect URL:
 
 ```text

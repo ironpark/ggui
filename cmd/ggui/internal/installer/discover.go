@@ -20,7 +20,7 @@ var DefaultCandidates = []string{
 }
 
 // Package describes a resolved Go main package that defines an installer using
-// github.com/ironpark/ggui/installer.
+// github.com/ironpark/ggui/ship/installer.
 type Package struct {
 	// Arg is the package argument passed to the go command.
 	Arg string

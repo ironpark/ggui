@@ -18,12 +18,12 @@ import (
 const (
 	// DescribeEnv is the environment variable passed to a user's Go installer
 	// binary so it serializes its build-time Description JSON and exits.
-	// Mirrors github.com/ironpark/ggui/installer.DescribeEnv.
+	// Mirrors github.com/ironpark/ggui/ship/installer.DescribeEnv.
 	DescribeEnv      = "GGUI_INSTALLER_DESCRIBE"
 	describeProtocol = 1
 )
 
-// Description mirrors github.com/ironpark/ggui/installer.Description so
+// Description mirrors github.com/ironpark/ggui/ship/installer.Description so
 // cmd/ggui remains decoupled from the root ggui module.
 type Description struct {
 	V           int                `json:"v"`
@@ -40,7 +40,7 @@ type Description struct {
 	MacOS       MacOSDescription   `json:"macos"`
 }
 
-// WindowsDescription mirrors github.com/ironpark/ggui/installer.WindowsDescription.
+// WindowsDescription mirrors github.com/ironpark/ggui/ship/installer.WindowsDescription.
 type WindowsDescription struct {
 	Enabled           bool   `json:"enabled"`
 	Scope             string `json:"scope"`
@@ -54,7 +54,7 @@ type WindowsDescription struct {
 	LaunchAfter       bool   `json:"launch_after"`
 }
 
-// MacOSDescription mirrors github.com/ironpark/ggui/installer.MacOSDescription.
+// MacOSDescription mirrors github.com/ironpark/ggui/ship/installer.MacOSDescription.
 type MacOSDescription struct {
 	Enabled         bool   `json:"enabled"`
 	SigningIdentity string `json:"signing_identity,omitempty"`
@@ -140,7 +140,7 @@ func Describe(ctx context.Context, projectRoot string, pkg *Package, logf func(s
 
 	raw, err := os.ReadFile(reportPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("installer package %s exited without describing itself: main must call installer.Main or installer.Run (github.com/ironpark/ggui/installer)", pkg.Arg)
+		return nil, fmt.Errorf("installer package %s exited without describing itself: main must call installer.Main or installer.Run (github.com/ironpark/ggui/ship/installer)", pkg.Arg)
 	}
 	if err != nil {
 		return nil, err

@@ -1,4 +1,4 @@
-// Package ggtest lets an application's tests see what its widgets paint.
+// Package uitest lets an application's tests see what its widgets paint.
 //
 // A Probe lays a tree out, runs its input and reads its semantics with no
 // renderer at all; what it paints is drawn only inside a frame of the
@@ -8,19 +8,19 @@
 // (macOS), or a surfaceless EGL one on Linux. Render then paints a probe's
 // frame and reads it back.
 //
-//	func TestMain(m *testing.M) { ggtest.Main(m) }
+//	func TestMain(m *testing.M) { uitest.Main(m) }
 //
 //	func TestTheBadgeIsRed(t *testing.T) {
 //		p := ggui.NewProbe(badge(), ggui.Sz(80, 24))
 //		defer p.Close()
-//		img := ggtest.Render(p, ggui.Sz(80, 24), 1)
+//		img := uitest.Render(p, ggui.Sz(80, 24), 1)
 //		// img.RGBAAt(40, 12) ...
 //	}
 //
 // The tests then all run in that one frame, on the main thread: a test
 // under Main does not call t.Parallel. A pixel can differ very slightly
 // from one GPU to another; compare with a tolerance, not byte for byte.
-package ggtest
+package uitest
 
 import (
 	"image"

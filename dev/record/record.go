@@ -26,7 +26,7 @@
 // the main thread: call WriteGIF, WritePNGs and Main from the main
 // goroutine, as ggui.Run is called, before any app runs. The renderer
 // stays up for the rest of the process, which then cannot run an app; a
-// process that records exits when it is done. A test run by ggtest.Main
+// process that records exits when it is done. A test run by uitest.Main
 // is already inside a frame of the renderer, and a tour draws in it.
 package record
 

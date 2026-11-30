@@ -22,7 +22,7 @@ func recordIfAsked() {
 	}
 	if kernel.Record == nil {
 		fmt.Fprintf(os.Stderr, "ggui: %s is set, but this program has no tours to record: "+
-			"it does not import github.com/ironpark/ggui/record; "+
+			"it does not import github.com/ironpark/ggui/dev/record; "+
 			"register one with record.Register (see docs/recording.md)\n", recordEnv)
 		os.Exit(2)
 	}

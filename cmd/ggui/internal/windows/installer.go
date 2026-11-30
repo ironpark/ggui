@@ -22,7 +22,7 @@ import (
 
 const (
 	gguiModule       = "github.com/ironpark/ggui"
-	installerPackage = gguiModule + "/installer"
+	installerPackage = gguiModule + "/ship/installer"
 )
 
 // SetupBuilder implements installer.Builder for self-contained Windows
@@ -267,7 +267,7 @@ func (b SetupBuilder) buildCustomPackage(ctx context.Context, spec installer.Spe
 func (b SetupBuilder) buildDefaultPackage(ctx context.Context, spec installer.Spec, gguiMod gotool.Module, payloadZip, obj []byte, warnings []string, out string) (installer.Result, error) {
 	// Go reads .syso files strictly from the package's directory on disk.
 	// Create a short-lived dot-prefixed package directory inside the project
-	// module so Go resolves github.com/ironpark/ggui/installer from go.mod
+	// module so Go resolves github.com/ironpark/ggui/ship/installer from go.mod
 	// while ignoring the directory in ./... pattern walks.
 	pkgDir, err := os.MkdirTemp(spec.ProjectDir, ".ggui_winsetup_")
 	if err != nil {
@@ -327,7 +327,7 @@ package main
 import (
 	_ "embed"
 
-	"github.com/ironpark/ggui/installer"
+	"github.com/ironpark/ggui/ship/installer"
 )
 
 //go:embed payload.zip
@@ -345,7 +345,7 @@ package main
 import (
 	_ "embed"
 
-	"github.com/ironpark/ggui/installer"
+	"github.com/ironpark/ggui/ship/installer"
 )
 
 //go:embed ggui_payload_gen.zip
@@ -356,7 +356,7 @@ func init() {
 }
 `
 
-// payloadMetadata mirrors github.com/ironpark/ggui/installer.Metadata so
+// payloadMetadata mirrors github.com/ironpark/ggui/ship/installer.Metadata so
 // cmd/ggui stays decoupled from the root ggui module.
 type payloadMetadata struct {
 	Name              string `json:"name"`

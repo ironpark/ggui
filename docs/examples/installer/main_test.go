@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/installer"
+	"github.com/ironpark/ggui/ship/installer"
 )
 
 func TestInstallerExampleFlow(t *testing.T) {

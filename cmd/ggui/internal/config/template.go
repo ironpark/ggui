@@ -50,7 +50,7 @@ version = {{.Version}}
 # native and record builds embed it. Same as --renderer.
 # renderer = "go"
 # Go main package defining the application's installer with
-# github.com/ironpark/ggui/installer (for example "./cmd/installer").
+# github.com/ironpark/ggui/ship/installer (for example "./cmd/installer").
 # Empty auto-discovers ./cmd/installer or ./installer when present as a
 # main package. Same as --installer-pkg.
 # installer = ""

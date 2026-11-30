@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ggtest"
+	"github.com/ironpark/ggui/dev/uitest"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -19,7 +19,7 @@ func TestFadedEdgesEaseOutAlikeDownTheirHeight(t *testing.T) {
 		content := widget.Box().Size(1000, 30).Fill(color.NRGBA{0xff, 0xff, 0xff, 0x52})
 		s := widget.Scroll(content).Horizontal().FadeEdges(28)
 		p := ggui.NewProbe(widget.Box(s).Fill(color.NRGBA{25, 25, 25, 255}), size)
-		img := ggtest.Render(p, size, scale)
+		img := uitest.Render(p, size, scale)
 		p.Close()
 		b := img.Bounds()
 		fade := int(28 * scale)

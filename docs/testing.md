@@ -133,22 +133,23 @@ The release build carries none of this.
 ## Pixels
 
 A probe on its own paints with no renderer, so a test cannot read what it
-drew. The `ggtest` package gives a package's tests a frame of the renderer
-with no window: a headless OpenGL context on macOS, a surfaceless EGL one on
-Linux. `Render` then paints a probe's frame and reads it back.
+drew. The `dev/uitest` package (`github.com/ironpark/ggui/dev/uitest`) gives
+a package's tests a frame of the renderer with no window: a headless OpenGL
+context on macOS, a surfaceless EGL one on Linux. `Render` then paints a
+probe's frame and reads it back.
 
 ```go
-func TestMain(m *testing.M) { ggtest.Main(m) }
+func TestMain(m *testing.M) { uitest.Main(m) }
 
 func TestTheBadgeIsRed(t *testing.T) {
 	p := ggui.NewProbe(badge(), ggui.Sz(80, 24))
 	defer p.Close()
-	img := ggtest.Render(p, ggui.Sz(80, 24), 2) // 160×48 device pixels
+	img := uitest.Render(p, ggui.Sz(80, 24), 2) // 160×48 device pixels
 	_ = img.RGBAAt(80, 24)
 }
 ```
 
-Every test under `ggtest.Main` runs in that one frame on the main thread, so
+Every test under `uitest.Main` runs in that one frame on the main thread, so
 none of them calls `t.Parallel`. `RenderWindow` reads a `WindowProbe`'s
 screen the same way. Pixels can differ slightly between GPUs: compare with a
 tolerance. For whole catalogs of charts and controls, see the

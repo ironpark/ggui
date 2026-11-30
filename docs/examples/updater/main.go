@@ -28,10 +28,10 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ship/updater"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	uitheme "github.com/ironpark/ggui/ui/theme"
-	"github.com/ironpark/ggui/updater"
 	"github.com/ironpark/ggui/widget"
 )
 

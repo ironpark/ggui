@@ -152,7 +152,7 @@ type Build struct {
 	// Direct3D 12 on Windows, Vulkan on Linux).
 	Renderer string `toml:"renderer"`
 	// Installer names the Go main package that defines the application's
-	// installer using github.com/ironpark/ggui/installer (for example
+	// installer using github.com/ironpark/ggui/ship/installer (for example
 	// "./cmd/installer"). Empty auto-discovers ./cmd/installer or
 	// ./installer when present as a main package.
 	Installer string `toml:"installer"`

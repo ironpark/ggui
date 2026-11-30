@@ -484,7 +484,7 @@ on standard output, for scripts.
 | `--notary-profile name`, `--api-key-file file`, `--apple-id id`, `--team-id id` | Notarize with these credentials, replacing those in `[macos.notary]`. |
 | `--dmg`, `--pkg` | Also make the macOS disk image or installer; `--dmg=false` and `--pkg=false` skip the one `[macos.dmg]`, `[macos.pkg]` or a Go installer package asks for. |
 | `--installer` | Also make a platform installer (`Name.pkg` on macOS, `Name-Setup.exe` on Windows); `--installer=false` skips any Go installer package or `[macos.pkg]`. |
-| `--installer-pkg pkg` | Go main package defining the installer with `github.com/ironpark/ggui/installer`, replacing `build.installer` and auto-discovery (`./cmd/installer` or `./installer`). |
+| `--installer-pkg pkg` | Go main package defining the installer with `github.com/ironpark/ggui/ship/installer`, replacing `build.installer` and auto-discovery (`./cmd/installer` or `./installer`). |
 | `--tags a,b` | Build tags, replacing `build.tags`. |
 | `--renderer go\|zig` | Graphics driver implementation: `go` (default pure-Go driver) or `zig` (native Metal/Direct3D 12/Vulkan driver), replacing `build.renderer`. For `macos`, `windows` and `linux` targets, `ggui` builds with `ggfxzig,ggfxnoembed` and bundles the platform's prebuilt shared library from `github.com/ironpark/ggfx` (`Contents/Frameworks/libggfx_driver.dylib`, `ggfx_driver.dll` beside `Name.exe`, or `usr/lib/<pkg>/libggfx_driver.so`); for `native` it embeds the library with `ggfxzig`. |
 | `--ldflags flags` | Linker flags after `-s -w`, replacing `build.ldflags`. |
@@ -1162,7 +1162,7 @@ ggui record --frame mac-unified
 ```
 
 `ggui record` draws a tour, a scripted walk through the app that the app
-registers with package `github.com/ironpark/ggui/record`, into an animated
+registers with package `github.com/ironpark/ggui/dev/record`, into an animated
 GIF. Nothing is captured from the screen and no window opens: the app draws
 each frame offscreen on a clock of its own. [Recording a tour](recording.md)
 shows how to write one.
@@ -1267,7 +1267,7 @@ base = "/hello/"
 | `ldflags` | `""` | Linker flags added after `-s -w`. |
 | `output` | `"build"` | The directory `ggui build` writes to. |
 | `renderer` | `"go"` | Graphics driver implementation: `"go"` (default pure-Go driver) or `"zig"` (native Zig driver: Metal on macOS, Direct3D 12 on Windows, Vulkan on Linux; requires `ggfx v0.1.0` or later). Release builds bundle the shared library with `ggfxzig,ggfxnoembed` (macOS `Contents/Frameworks/libggfx_driver.dylib`, Windows `ggfx_driver.dll` beside `Name.exe`, Linux `usr/lib/<pkg>/libggfx_driver.so` plus `libvulkan1`/`vulkan-loader` in default package deps); `dev`, `record` and `native` builds embed it with `ggfxzig`, and `ggui dev` builds `ggviewer` with `ggfxzig` too. Same as `--renderer`. |
-| `installer` | auto (`./cmd/installer` or `./installer`) | Go main package defining the application's installer with `github.com/ironpark/ggui/installer`. Leave empty to auto-discover `./cmd/installer` or `./installer` when present as a main package. Same as `--installer-pkg`. See [Writing an installer in Go](installer.md). |
+| `installer` | auto (`./cmd/installer` or `./installer`) | Go main package defining the application's installer with `github.com/ironpark/ggui/ship/installer`. Leave empty to auto-discover `./cmd/installer` or `./installer` when present as a main package. Same as `--installer-pkg`. See [Writing an installer in Go](installer.md). |
 
 ### [dev]
 

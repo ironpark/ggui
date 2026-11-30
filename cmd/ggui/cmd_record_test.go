@@ -130,7 +130,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/record"
+	"github.com/ironpark/ggui/dev/record"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -208,7 +208,7 @@ func TestRecordApp(t *testing.T) {
 	t.Run("plain", func(t *testing.T) {
 		dir := tourApp(t, root, plainMain)
 		code, _, said := recordIn(t, dir)
-		if code == 0 || !strings.Contains(said, "does not import github.com/ironpark/ggui/record") {
+		if code == 0 || !strings.Contains(said, "does not import github.com/ironpark/ggui/dev/record") {
 			t.Fatalf("exit %d:\n%s", code, said)
 		}
 	})

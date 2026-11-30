@@ -1,5 +1,5 @@
 // Package headless brings the renderer up with no window: what a test
-// that reads pixels runs in (see ggtest.Main), and what package record
+// that reads pixels runs in (see uitest.Main), and what package record
 // draws a tour with. The renderer then draws to images alone, which are
 // read back inside a frame begun with host.BeginFrame.
 package headless

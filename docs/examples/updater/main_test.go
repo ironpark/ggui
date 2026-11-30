@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/updater"
+	"github.com/ironpark/ggui/ship/updater"
 )
 
 func waitUntil(t *testing.T, probe *ggui.Probe, timeout time.Duration, desc string, cond func() bool) {

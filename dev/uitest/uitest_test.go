@@ -1,15 +1,15 @@
-package ggtest_test
+package uitest_test
 
 import (
 	"image/color"
 	"testing"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ggtest"
+	"github.com/ironpark/ggui/dev/uitest"
 	"github.com/ironpark/ggui/widget"
 )
 
-func TestMain(m *testing.M) { ggtest.Main(m) }
+func TestMain(m *testing.M) { uitest.Main(m) }
 
 // What a probe paints is read back where it painted it, at the scale it
 // painted at.
@@ -21,7 +21,7 @@ func TestRenderReadsWhatAProbePainted(t *testing.T) {
 	)
 	p := ggui.NewProbe(tree, ggui.Sz(40, 10))
 	defer p.Close()
-	img := ggtest.Render(p, ggui.Sz(40, 10), 2)
+	img := uitest.Render(p, ggui.Sz(40, 10), 2)
 	if b := img.Bounds(); b.Dx() != 80 || b.Dy() != 20 {
 		t.Fatalf("rendered %v", b)
 	}

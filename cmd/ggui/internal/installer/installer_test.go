@@ -61,7 +61,7 @@ func TestDiscoverAndIsMainPackageDir(t *testing.T) {
 }
 
 func TestDescriptionValidationAndWireFormat(t *testing.T) {
-	// Golden JSON matching github.com/ironpark/ggui/installer.Description.
+	// Golden JSON matching github.com/ironpark/ggui/ship/installer.Description.
 	golden := `{
 		"v": 1,
 		"name": "Acme",

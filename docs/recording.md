@@ -3,7 +3,7 @@
 [Documentation](README.md) · [Project README](../README.md)
 
 A README reads better with the app moving in it. Package
-`github.com/ironpark/ggui/record` draws a *tour*, a scripted walk through an
+`github.com/ironpark/ggui/dev/record` draws a *tour*, a scripted walk through an
 app, into an animated GIF, or into numbered PNG frames for a video. Nothing
 is captured from the screen: the tour's tree runs in a
 [`Probe`](testing.md) on a clock of its own, and each frame is painted
@@ -30,7 +30,7 @@ A tour lives in the app, beside what it shows. Register it before
 
 ```go
 import (
-	"github.com/ironpark/ggui/record"
+	"github.com/ironpark/ggui/dev/record"
 	"github.com/ironpark/ggui/ui/theme"
 )
 
@@ -306,9 +306,9 @@ Drawing needs the renderer, which the package brings up with no window:
 call them from the main goroutine, as `ggui.Run` is called, before any app
 runs. The renderer stays up for the rest of the process, so a process that
 records does not go on to run the app; `ggui.Run` and `record.Main` exit
-when they are done. In a test run by `ggtest.Main` the renderer is already
+when they are done. In a test run by `uitest.Main` the renderer is already
 running, inside a frame, and a tour draws in that frame, so a test can
-record a tour and check the frames. A test under `ggtest.MainHeadless` has
+record a tour and check the frames. A test under `uitest.MainHeadless` has
 no renderer to draw with.
 
 ## The GIF

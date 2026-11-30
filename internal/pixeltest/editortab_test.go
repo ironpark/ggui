@@ -1,5 +1,5 @@
 // Package pixeltest holds tests that read what widgets paint, under
-// ggtest.Main.
+// uitest.Main.
 package pixeltest
 
 import (
@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ggtest"
+	"github.com/ironpark/ggui/dev/uitest"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
-func TestMain(m *testing.M) { ggtest.Main(m) }
+func TestMain(m *testing.M) { uitest.Main(m) }
 
 // An editor tab's close button shows only while the pointer is over the
 // tab, which it tints; the selected tab is raised all the while.
@@ -27,16 +27,16 @@ func TestEditorTabShowsItsCloseButtonOnHover(t *testing.T) {
 		ui.EditorTab("go.mod", func() {}).Selected(true),
 	), size)
 	defer p.Close()
-	away := ggtest.Render(p, size, 1)
+	away := uitest.Render(p, size, 1)
 	closeAt, ok := p.Find("Close main.go")
 	if !ok {
 		t.Fatal("no close button")
 	}
 	tabAt, _ := p.Find("main.go")
 	p.Move(tabAt.Center())
-	ggtest.Render(p, size, 1) // the tint sets out from the first paint under the pointer
+	uitest.Render(p, size, 1) // the tint sets out from the first paint under the pointer
 	p.Advance(time.Second)
-	over := ggtest.Render(p, size, 1)
+	over := uitest.Render(p, size, 1)
 	icon := closeAt.Rect.Grow(-3) // the icon, inside the button's padding
 	if !plain(away, icon) {
 		t.Fatal("the close button shows with the pointer away")
@@ -50,7 +50,7 @@ func TestEditorTabShowsItsCloseButtonOnHover(t *testing.T) {
 	empty := ggui.NewProbe(widget.Box(), size)
 	defer empty.Close()
 	selected, _ := p.Find("go.mod")
-	if !changed(over, ggtest.Render(empty, size, 1), ggui.Rct(selected.Rect.Origin, ggui.Sz(6, selected.Rect.Size.H))) {
+	if !changed(over, uitest.Render(empty, size, 1), ggui.Rct(selected.Rect.Origin, ggui.Sz(6, selected.Rect.Size.H))) {
 		t.Fatal("the selected tab is not raised")
 	}
 }
@@ -67,7 +67,7 @@ func TestEditorTabTintEasesAndHoldsOverItsCloseButton(t *testing.T) {
 	tab, _ := p.Find("main.go")
 	closeAt, _ := p.Find("Close main.go")
 	at := func() int {
-		c := ggtest.Render(p, size, 1).RGBAAt(int(tab.Rect.Origin.X)+6, int(tab.Rect.Origin.Y)+3)
+		c := uitest.Render(p, size, 1).RGBAAt(int(tab.Rect.Origin.X)+6, int(tab.Rect.Origin.Y)+3)
 		return int(c.R) + int(c.G) + int(c.B)
 	}
 	rest := at()
@@ -159,7 +159,7 @@ func TestTabGroupLabelKeepsToTheWindowInAFramePaintedInPart(t *testing.T) {
 	part := ggui.Rct(ggui.Pt(250, 0), ggui.Sz(150, 40))
 	clipped := ggui.NewProbe(theme.With(theme.Dark(), &clipTo{child: bar(), clip: part}), size)
 	defer clipped.Close()
-	if changed(ggtest.Render(whole, size, 1), ggtest.Render(clipped, size, 1), part) {
+	if changed(uitest.Render(whole, size, 1), uitest.Render(clipped, size, 1), part) {
 		t.Fatal("the part painted differs from the whole frame's: the label followed the clip")
 	}
 }
