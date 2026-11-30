@@ -1,4 +1,4 @@
-package ggui
+package runtime
 
 import "syscall/js"
 

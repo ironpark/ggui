@@ -1,4 +1,4 @@
-package ggui
+package runtime
 
 import (
 	"encoding/xml"
@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 
 	"github.com/ironpark/ggui/internal/robustio"
 )
@@ -17,27 +16,24 @@ import (
 // from the installed app, and again after the app moves. It may be called
 // from any goroutine, before Run too.
 //
+// id names the registration, typically ggui.AppID() (a reverse-DNS id such
+// as "com.example.editor"). Keep it the same from one release to the next,
+// so that a later version finds what an earlier one registered. Characters
+// not valid in a file or registry name are replaced with underscores; an
+// empty id is rejected.
+//
 // args are passed to the app when the system opens it, each as one
 // argument, whatever spaces, quotes or percent signs it holds, and
 // registering again replaces them. With them, an app the system opens can
 // tell it was not opened by the user, and start in its tray rather than in
 // a window:
 //
-//	ggui.SetOpenAtLogin(true, "--hidden")
+//	runtime.SetOpenAtLogin(ggui.AppID(), true, "--hidden")
 //
 //	// and in main, before Run:
 //	if slices.Contains(os.Args[1:], "--hidden") {
 //		app.Setup(app.HideToTray)
 //	}
-//
-// HideToTray belongs on the UI thread, and the app can leave the Dock only
-// while it runs; Setup runs it on the UI thread as the app starts, before
-// its windows are shown, so they open hidden and the app leaves the Dock.
-// ShowFromTray,
-// from the tray's menu or OnReopen, brings them out. Only macOS has a tray
-// icon: elsewhere an app started hidden needs another way back, such as
-// a SingleInstance handler that calls ShowFromTray when the user opens
-// the app again.
 //
 // macOS is given a LaunchAgent, ~/Library/LaunchAgents/<id>.plist, run at
 // load; from the next login it lists the app under Login Items in System
@@ -45,36 +41,27 @@ import (
 // user's HKCU\Software\Microsoft\Windows\CurrentVersion\Run key, which
 // Task Manager's Startup apps list shows. Linux and the BSDs are given an
 // XDG autostart entry, $XDG_CONFIG_HOME/autostart/<id>.desktop. The browser
-// has nothing of the kind, and there it returns an error that wraps
-// errors.ErrUnsupported.
-//
-// The registration is named for the app's id, as AppID gives it: the
-// bundle identifier on macOS when the app runs from a bundle, else the id
-// ggui build linked in, else the id given to App.SingleInstance, else the
-// executable's name. Keep it the same from one release to the next, so
-// that a later version finds what an earlier one registered.
-func SetOpenAtLogin(enabled bool, args ...string) error {
-	exe, err := loginExecutable()
+// has nothing of the kind, and there it returns an error wrapping
+// ErrUnsupported (and errors.ErrUnsupported).
+func SetOpenAtLogin(id string, enabled bool, args ...string) error {
+	safeID, err := sanitizeLoginID(id)
 	if err != nil {
 		return err
 	}
-	return setOpenAtLogin(loginID(exe), exe, args, enabled)
+	return setOpenAtLogin(safeID, enabled, args)
 }
 
-// OpenAtLogin reports whether the app is registered to open at login, as
-// SetOpenAtLogin registers it, with whatever arguments. On Windows an entry
-// the user turned off in Task Manager counts as not registered.
-func OpenAtLogin() (bool, error) {
-	exe, err := loginExecutable()
+// OpenAtLogin reports whether the app named id is registered to open at
+// login, as SetOpenAtLogin registers it, with whatever arguments. On
+// Windows an entry the user turned off in Task Manager counts as not
+// registered.
+func OpenAtLogin(id string) (bool, error) {
+	safeID, err := sanitizeLoginID(id)
 	if err != nil {
 		return false, err
 	}
-	return openAtLogin(loginID(exe))
+	return openAtLogin(safeID)
 }
-
-// instanceName is the id App.SingleInstance last claimed: the app's id
-// where neither a bundle identifier nor a linked one is.
-var instanceName atomic.Pointer[string]
 
 // loginExecutable is the path of the running executable, links resolved:
 // inside an app bundle, its Contents/MacOS/<name>.
@@ -89,11 +76,23 @@ func loginExecutable() (string, error) {
 	return exe, nil
 }
 
-// loginID is the name the login item of the app running exe is kept under:
-// the app's id, made a single file name.
-func loginID(exe string) string {
-	id, _ := appIDOf(exe)
-	return placementDirName(id)
+// sanitizeLoginID makes id a single file and registry value name: control
+// characters and path/registry separators become underscores, and leading
+// or trailing dots and spaces are trimmed. An empty result is rejected so a
+// blank or punctuation-only id never touches a shared name.
+func sanitizeLoginID(id string) (string, error) {
+	name := strings.Map(func(r rune) rune {
+		switch {
+		case r < ' ', strings.ContainsRune(`/\:*?"<>|`, r):
+			return '_'
+		}
+		return r
+	}, id)
+	name = strings.Trim(name, ". ")
+	if name == "" {
+		return "", errors.New("runtime: login item id is empty")
+	}
+	return name, nil
 }
 
 // launchAgentPath is where the LaunchAgent named id lives in dir, the
@@ -278,7 +277,7 @@ func setLoginFile(path string, data []byte, enabled bool) error {
 		}
 		return nil
 	}
-	return replaceFile(path, data, 0o644)
+	return robustio.ReplaceFile(path, data, 0o644)
 }
 
 // loginFileExists reports whether the login item at path is there.

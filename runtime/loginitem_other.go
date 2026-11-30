@@ -1,15 +1,12 @@
 //go:build !(darwin && !ios) && !windows && !js
 
-package ggui
+package runtime
 
 import (
 	"os"
 	"path/filepath"
 	"strings"
 )
-
-// bundleID is "": only macOS runs an app from a bundle.
-func bundleID() string { return "" }
 
 // userAutostartDir is the user's XDG autostart directory.
 func userAutostartDir() (string, error) {
@@ -20,13 +17,21 @@ func userAutostartDir() (string, error) {
 	return autostartDir(os.Getenv, home), nil
 }
 
-func setOpenAtLogin(id, exe string, args []string, enabled bool) error {
+func setOpenAtLogin(id string, enabled bool, args []string) error {
 	dir, err := userAutostartDir()
 	if err != nil {
 		return err
 	}
-	name := strings.TrimSuffix(filepath.Base(exe), filepath.Ext(exe))
-	return setLoginFile(autostartPath(dir, id), autostartEntry(name, exe, args...), enabled)
+	var data []byte
+	if enabled {
+		exe, err := loginExecutable()
+		if err != nil {
+			return err
+		}
+		name := strings.TrimSuffix(filepath.Base(exe), filepath.Ext(exe))
+		data = autostartEntry(name, exe, args...)
+	}
+	return setLoginFile(autostartPath(dir, id), data, enabled)
 }
 
 func openAtLogin(id string) (bool, error) {

@@ -1,4 +1,4 @@
-package ggui
+package runtime
 
 import (
 	"errors"
@@ -14,11 +14,12 @@ const (
 	approvedKey = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
 )
 
-// bundleID is "": only macOS runs an app from a bundle.
-func bundleID() string { return "" }
-
-func setOpenAtLogin(id, exe string, args []string, enabled bool) error {
+func setOpenAtLogin(id string, enabled bool, args []string) error {
 	if enabled {
+		exe, err := loginExecutable()
+		if err != nil {
+			return err
+		}
 		k, _, err := registry.CreateKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
 		if err != nil {
 			return err

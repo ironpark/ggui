@@ -1,11 +1,19 @@
 package ggui
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/ironpark/ggwd"
+
+	"github.com/ironpark/ggui/runtime"
 )
+
+// instanceName is the id App.SingleInstance last claimed: the app's id
+// where neither a bundle identifier nor a linked one is.
+var instanceName atomic.Pointer[string]
 
 // buildID is the app's reverse-DNS id, "com.example.editor", which ggui
 // build links into every app it builds with
@@ -50,8 +58,8 @@ const (
 //
 // The id is returned as it was given. A reverse-DNS id is a valid file
 // name everywhere; an id of the app's own making may need its slashes and
-// colons replaced before it names a file. It names the app's login item
-// (SetOpenAtLogin), the directory its windows remember their placements in,
+// colons replaced before it names a file. Pass it to runtime.SetOpenAtLogin,
+// and it names the directory its windows remember their placements in,
 // and on X11 its windows' class, which a desktop file's StartupWMClass is
 // matched against. It may be called from any goroutine.
 func AppID() string {
@@ -61,11 +69,23 @@ func AppID() string {
 
 // appID is the app's id and where it came from.
 func appID() (string, idSource) {
-	exe, err := loginExecutable()
+	exe, err := resolvedExecutable()
 	if err != nil {
 		exe = ""
 	}
 	return appIDOf(exe)
+}
+
+// resolvedExecutable is the path of the running executable, symlinks resolved.
+func resolvedExecutable() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return exe, nil
 }
 
 // appIDOf is the app's id, should it be running exe.
@@ -74,7 +94,7 @@ func appIDOf(exe string) (string, idSource) {
 	if p := instanceName.Load(); p != nil {
 		instance = *p
 	}
-	return chooseAppID(bundleID(), buildID, instance, exe)
+	return chooseAppID(runtime.BundleID(), buildID, instance, exe)
 }
 
 // chooseAppID is the first set of the bundle identifier, the linked build

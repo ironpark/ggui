@@ -1,4 +1,4 @@
-package ggui
+package runtime
 
 import (
 	"strings"
@@ -8,7 +8,7 @@ import (
 // first, as BCP 47 tags such as "ko-KR" and "en-US", for an app choosing
 // which of its translations to show:
 //
-//	lang := i18n.Match([]string{"en", "ko", "ja"}, ggui.SystemLanguages())
+//	lang := i18n.Match([]string{"en", "ko", "ja"}, runtime.SystemLanguages())
 //
 // It asks the platform on every call, so a change the user made in the
 // system's settings shows in the next one, and it may be called from any

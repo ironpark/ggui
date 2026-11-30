@@ -421,12 +421,12 @@ when no desktop file matches the window.
 
 ## System languages
 
-`ggui.SystemLanguages()` returns the languages the user prefers, most preferred
+`runtime.SystemLanguages()` returns the languages the user prefers, most preferred
 first, as BCP 47 tags: `["ko-KR", "en-US"]`. An app picks its translation from
 them:
 
 ```go
-lang := i18n.Match([]string{"en", "ko", "ja"}, ggui.SystemLanguages())
+lang := i18n.Match([]string{"en", "ko", "ja"}, runtime.SystemLanguages())
 ```
 
 It asks the platform on every call, from any goroutine, so a change in the
@@ -442,32 +442,34 @@ each tag appears once.
 
 ## Open at login
 
-`ggui.SetOpenAtLogin(true)` has the system start the app when the user logs in,
-and `SetOpenAtLogin(false)` stops it; `ggui.OpenAtLogin()` reports whether it
-will. Call them from a setting the user changes, not on every launch, and show
+`runtime.SetOpenAtLogin(id, true)` has the system start the app when the user
+logs in, and `runtime.SetOpenAtLogin(id, false)` stops it;
+`runtime.OpenAtLogin(id)` reports whether it will. Pass `ggui.AppID()` as `id`,
+call them from a setting the user changes (not on every launch), and show
 `OpenAtLogin` as that setting's state:
 
 ```go
-on, err := ggui.OpenAtLogin()
+id := ggui.AppID()
+on, err := runtime.OpenAtLogin(id)
 if err == nil {
     openAtLogin.Set(on)
 }
 ...
 ui.Switch(ggui.Bind(openAtLogin.Get, func(v bool) {
-    if err := ggui.SetOpenAtLogin(v); err == nil {
+    if err := runtime.SetOpenAtLogin(id, v); err == nil {
         openAtLogin.Set(v)
     }
 }), "Open at login")
 ```
 
-Arguments after the first are passed to the app when the system opens it, each
+Arguments after `enabled` are passed to the app when the system opens it, each
 as one argument whatever spaces, quotes or percent signs it holds;
 registering again replaces them, and `OpenAtLogin` reports a registration
 whatever its arguments. They let an app tell that the system opened it, not
 the user, and start in its tray instead of in a window:
 
 ```go
-ggui.SetOpenAtLogin(v, "--hidden")
+runtime.SetOpenAtLogin(ggui.AppID(), v, "--hidden")
 
 // in main, before app.Run():
 if slices.Contains(os.Args[1:], "--hidden") {
@@ -486,18 +488,16 @@ opens the app again.
 
 What is registered is the executable running now, links resolved, so call it
 from the installed app; an app inside a bundle registers its
-`Contents/MacOS/<name>`. The registration is named for the
-[app's id](#the-apps-id): the bundle identifier on macOS when the app runs
-from a bundle, else the id `ggui build` linked in, else the id given to
-`app.SingleInstance`, else the executable's name. Keep it the same between
-releases, so a new version finds what an old one registered.
+`Contents/MacOS/<name>`. Pass the [app's id](#the-apps-id) (`ggui.AppID()`) and
+keep it the same between releases, so a new version finds what an old one
+registered.
 
 | Platform | Registration |
 | --- | --- |
 | macOS | A LaunchAgent, `~/Library/LaunchAgents/<id>.plist`, with `RunAtLoad` and the path and arguments in `ProgramArguments`. It takes effect from the next login, and System Settings lists it under Login Items. |
 | Windows | A value named `<id>` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, holding the quoted path followed by the arguments, quoted as `syscall.EscapeArg` quotes them. An entry the user turned off in Task Manager counts as off, and `SetOpenAtLogin` turns it back on. |
 | Linux and BSD | An XDG autostart entry, `$XDG_CONFIG_HOME/autostart/<id>.desktop` (`~/.config/autostart` by default), whose `Exec` quotes the path and each argument as the Desktop Entry specification says, a `%` doubled. |
-| Browser | Unsupported: both return an error wrapping `errors.ErrUnsupported`. |
+| Browser | Unsupported: both return an error wrapping `runtime.ErrUnsupported` (and `errors.ErrUnsupported`). |
 
 The files are written whole through a temporary file renamed over the old one.
 
@@ -633,8 +633,8 @@ p.ClickNotification("chat-42", "read") // the handlers run in a frame
 | Clipboard | Pasteboard API | Clipboard API | X11 `CLIPBOARD` selection | Paste events and `navigator.clipboard` |
 | `SystemDark` | Yes | Yes | Yes | Yes |
 | `SingleInstance` | Yes | Yes | Yes | Every tab is one |
-| `SystemLanguages` | Yes | Yes | Environment | `navigator.languages` |
-| `SetOpenAtLogin` | LaunchAgent | `Run` key | XDG autostart | No |
+| `runtime.SystemLanguages` | Yes | Yes | Environment | `navigator.languages` |
+| `runtime.SetOpenAtLogin` | LaunchAgent | `Run` key | XDG autostart | No |
 | `Notify` | UserNotifications in a bundle, else `osascript` | Toasts | freedesktop service over D-Bus | Notification API |
 | `runtime.OpenURL` | `open` | Default handler | `xdg-open` | New tab |
 | `runtime.Reveal` | Selected in Finder | Selected in Explorer | FileManager1 over D-Bus, else the folder | No |

@@ -567,8 +567,8 @@ func (a *App) ShowFromTray() {
 // calling Run. Where the app has no id of its own, from a bundle or
 // linked in by ggui build, this id becomes AppID: it names the directory
 // where windows keep the placements Config.Remember asks for, which is
-// otherwise named for the main window's title, the login item
-// SetOpenAtLogin registers, and on X11 the windows' class. Give it the
+// otherwise named for the main window's title, the login item passed to
+// runtime.SetOpenAtLogin, and on X11 the windows' class. Give it the
 // app's project id, so that a dev run and a built app agree.
 //
 // In the process that runs, fn receives every later launch on the UI

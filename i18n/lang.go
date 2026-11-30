@@ -48,7 +48,7 @@ func fallbacks(tag string) []string {
 // when no preference is served, and "" when supported is empty. Tags
 // compare without regard to case or to "_" and "-".
 //
-//	lang := ggui.State(i18n.Match([]string{"en", "ko", "ja"}, ggui.SystemLanguages()))
+//	lang := ggui.State(i18n.Match([]string{"en", "ko", "ja"}, runtime.SystemLanguages()))
 func Match(supported, preferred []string) string {
 	if len(supported) == 0 {
 		return ""

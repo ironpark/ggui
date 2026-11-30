@@ -1,6 +1,6 @@
 //go:build !(darwin && !ios) && !windows && !js
 
-package ggui
+package runtime
 
 import "os"
 

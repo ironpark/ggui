@@ -29,3 +29,20 @@ func TestRenameReplacesAndRemoveRemoves(t *testing.T) {
 		t.Errorf("removing a missing file: %v, want not exist", err)
 	}
 }
+
+func TestReplaceFileCreatesAndOverwritesAtomically(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nested", "state.json")
+	if err := ReplaceFile(path, []byte("v1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplaceFile(path, []byte("v2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "v2" {
+		t.Fatalf("read = %q, %v; want v2", got, err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("dir holds %v, %v; want only state.json", entries, err)
+	}
+}

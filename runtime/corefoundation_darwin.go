@@ -1,6 +1,6 @@
 //go:build darwin && !ios
 
-package ggui
+package runtime
 
 import (
 	"sync"
@@ -8,8 +8,8 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-// coreFoundation is the little of CoreFoundation SystemLanguages and the
-// login item call, reached through purego as the rest of the platform code
+// coreFoundation is the little of CoreFoundation SystemLanguages and
+// BundleID call, reached through purego as the rest of the platform code
 // is. Each of its functions may be called from any thread.
 type coreFoundation struct {
 	copyPreferredLanguages func() uintptr
@@ -77,9 +77,10 @@ func systemLanguages() []string {
 	return out
 }
 
-// bundleID is the identifier in the Info.plist of the bundle the app runs
-// from, or "" for an executable run outside one.
-func bundleID() string {
+// BundleID returns the bundle identifier from the Info.plist of the macOS
+// application bundle the process runs from, or "" outside a bundle and on
+// other platforms.
+func BundleID() string {
 	cf := loadCoreFoundation()
 	if cf == nil {
 		return ""

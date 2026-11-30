@@ -8,13 +8,14 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 	"sync"
 
 	"github.com/ironpark/ggui/internal/devstate"
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 	"github.com/ironpark/ggui/internal/robustio"
+	"github.com/ironpark/ggui/runtime"
 )
 
 // A window whose Config names a Remember key reopens where it was last
@@ -225,7 +226,7 @@ func (a *App) placementFile() *placementStore {
 // placementPath is where the placements of the app named id are kept, or ""
 // where there is nowhere to keep them.
 func placementPath(id string) string {
-	if runtime.GOOS == "js" {
+	if goruntime.GOOS == "js" {
 		return ""
 	}
 	dir, err := os.UserConfigDir()
@@ -259,7 +260,7 @@ func placementDirName(id string) string {
 // else the main window's title as New was given it, or else the
 // executable's name.
 func (a *App) identity() string {
-	if id, src := chooseAppID(bundleID(), buildID, a.instanceID, ""); src > idExecutable {
+	if id, src := chooseAppID(runtime.BundleID(), buildID, a.instanceID, ""); src > idExecutable {
 		return id
 	}
 	if a.title != "" {
@@ -307,41 +308,11 @@ func (s *placementStore) save(name string, p placement) {
 	all[name] = p
 	data, err := json.MarshalIndent(all, "", "\t")
 	if err == nil {
-		err = replaceFile(s.path, data, 0o600)
+		err = robustio.ReplaceFile(s.path, data, 0o600)
 	}
 	if err != nil {
 		placementTrouble(err)
 	}
-}
-
-// replaceFile writes data to path through a file beside it, renamed over
-// path once complete, so that a reader never sees half of it, and gives it
-// mode. It makes the directory if it is missing.
-func replaceFile(path string, data []byte, mode fs.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*")
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Chmod(f.Name(), mode)
-	}
-	if err == nil {
-		err = robustio.Rename(f.Name(), path)
-	}
-	if err != nil {
-		if rerr := os.Remove(f.Name()); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
-			err = errors.Join(err, rerr)
-		}
-	}
-	return err
 }
 
 // placementTroubled says the first trouble with the placements file once.

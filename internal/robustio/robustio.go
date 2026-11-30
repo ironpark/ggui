@@ -3,7 +3,10 @@
 package robustio
 
 import (
+	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -26,6 +29,36 @@ func Rename(oldpath, newpath string) error {
 // as Rename does.
 func Remove(name string) error {
 	return retry(func() error { return os.Remove(name) })
+}
+
+// ReplaceFile writes data to path through a temporary file beside it, renamed
+// over path once complete, so that a reader never sees half of it, and gives
+// it mode. It makes the parent directory if it is missing.
+func ReplaceFile(path string, data []byte, mode fs.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(f.Name(), mode)
+	}
+	if err == nil {
+		err = Rename(f.Name(), path)
+	}
+	if err != nil {
+		if rerr := os.Remove(f.Name()); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			err = errors.Join(err, rerr)
+		}
+	}
+	return err
 }
 
 // retryFor is how long a refused operation is tried again: long past what

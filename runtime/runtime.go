@@ -1,7 +1,8 @@
 // Package runtime is the platform beneath a ggui app: the services an
 // application asks of the desktop it runs on rather than of its own
-// window: the native file and message dialogs, the clipboard, OpenURL and
-// ClaimInstance; what belongs here is anything whose answer comes from the
+// window: the native file and message dialogs, the clipboard, OpenURL,
+// Reveal, ClaimInstance, SystemLanguages, SetOpenAtLogin, OpenAtLogin,
+// and BundleID; what belongs here is anything whose answer comes from the
 // operating system.
 //
 // Every dialog is modal and blocks until the user picks or cancels. On
@@ -22,6 +23,7 @@ package runtime
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -67,8 +69,9 @@ var ErrCanceled = errors.New("runtime: canceled")
 // it sets up exists.
 var ErrNotRunning = errors.New("runtime: no running app to show the dialog")
 
-// ErrUnsupported is returned where the platform offers no dialog.
-var ErrUnsupported = errors.New("runtime: not supported on this platform")
+// ErrUnsupported is returned where the platform does not support the
+// requested service. It wraps errors.ErrUnsupported.
+var ErrUnsupported = fmt.Errorf("runtime: not supported on this platform: %w", errors.ErrUnsupported)
 
 // FilePicker opens the file dialogs. NativeFilePicker is the platform's;
 // StubFilePicker answers from fixed paths, for tests.
