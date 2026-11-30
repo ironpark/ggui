@@ -65,8 +65,9 @@ func Accordion(open ggui.Binding[[]string], items ...AccordionSection) *Accordio
 	a := &AccordionWidget{open: open, items: append([]AccordionSection(nil), items...), active: -1}
 	a.Role = ggui.RoleAccordion
 	a.AutoKey()
-	if a.HitID() == nil {
-		a.Key(a)
+	auto := a.HitID()
+	if auto == nil {
+		a.Interactive.SetKey(a)
 	}
 	seen := map[string]bool{}
 	for i, item := range items {
@@ -83,12 +84,34 @@ func Accordion(open ggui.Binding[[]string], items ...AccordionSection) *Accordio
 		h.SetName(item.title)
 		h.SetInert(item.disabled)
 		h.AutoKey()
+		h.reveal = new(ggui.Motion)
 		a.headers = append(a.headers, h)
 		if a.active < 0 && !item.disabled {
 			a.active = i
 		}
 	}
+	a.remember(auto)
 	return a
+}
+
+// accordionMemo keys a section's motion in ggui.Remember: the accordion's
+// identity and the section's key.
+type accordionMemo struct {
+	id  any
+	key string
+}
+
+// remember takes each section's motion kept across builds for the
+// accordion's identity k, so that a section rebuilt while it folds folds
+// on from where it had got.
+func (a *AccordionWidget) remember(k any) {
+	if k == nil || !comparableKey(k) {
+		return
+	}
+	for i, h := range a.headers {
+		key := a.items[i].key
+		h.reveal = ggui.Remember(accordionMemo{k, key}, func() *ggui.Motion { return new(ggui.Motion) })
+	}
 }
 
 // Multiple allows more than one open section.
@@ -304,7 +327,7 @@ type accordionHeader struct {
 	// text's place under the pointer.
 	lined     *widget.RichTextWidget
 	linedSize ggui.Size
-	reveal    ggui.Motion
+	reveal    *ggui.Motion // remembered by the accordion's identity and the section's key
 	progress  float64
 	open      bool // as laid out
 }

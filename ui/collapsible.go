@@ -18,7 +18,7 @@ type CollapsibleWidget struct {
 	title    *widget.TextWidget
 	trigger  ggui.Widget // CollapsibleOf's header, in place of the title
 	content  ggui.Widget
-	reveal   ggui.Motion
+	reveal   *ggui.Motion // remembered by the section's identity, if it has one
 	progress float64
 	laidOpen bool // open, as the last layout read it
 	ggui.Interactive
@@ -40,6 +40,7 @@ func Collapsible(open ggui.Binding[bool], title string, content ggui.Widget) *Co
 	c.Role = ggui.RoleDisclosure
 	c.SetName(title)
 	c.AutoKey()
+	c.remember(c.HitID())
 	return c
 }
 
@@ -54,7 +55,24 @@ func CollapsibleOf(open ggui.Binding[bool], trigger, content ggui.Widget) *Colla
 	c := &CollapsibleWidget{open: open, trigger: trigger, content: content}
 	c.Role = ggui.RoleDisclosure
 	c.AutoKey()
+	c.remember(c.HitID())
 	return c
+}
+
+// collapsibleMemo keys a section's motion in ggui.Remember.
+type collapsibleMemo struct{ id any }
+
+// remember takes the motion kept for the identity k across builds, so
+// that a section rebuilt while it folds, in a keyed builder or with the
+// same Key, folds on from where it had got instead of starting over.
+func (c *CollapsibleWidget) remember(k any) {
+	if k == nil || !comparableKey(k) {
+		if c.reveal == nil {
+			c.reveal = new(ggui.Motion)
+		}
+		return
+	}
+	c.reveal = ggui.Remember(collapsibleMemo{k}, func() *ggui.Motion { return new(ggui.Motion) })
 }
 
 // Progress returns how far open the last layout left the content, from

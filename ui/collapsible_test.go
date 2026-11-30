@@ -59,3 +59,62 @@ func TestACollapsiblesHeaderIsNotHoveredOverItsBody(t *testing.T) {
 		t.Fatalf("over the body's button: header hovered %v, button hovered %v; want the button alone", c.Hovered, apply.Hovered)
 	}
 }
+
+// A section, or an accordion's, rebuilt while it opens, as a builder
+// rebuilds what it made a moment after the click that opened it, folds on
+// from where it had got instead of jumping open.
+func TestASectionRebuiltWhileItOpensFoldsOn(t *testing.T) {
+	type section struct {
+		name  string
+		build func(open ggui.Binding[bool]) ggui.Widget
+	}
+	body := func() ggui.Widget { return widget.Box().Size(80, 120) }
+	for _, s := range []section{
+		{"Collapsible", func(open ggui.Binding[bool]) ggui.Widget { return ui.Collapsible(open, "Details", body()) }},
+		{"Collapsible with a Key", func(open ggui.Binding[bool]) ggui.Widget {
+			return ui.Collapsible(open, "Details", body()).Key("details")
+		}},
+		{"Accordion", func(open ggui.Binding[bool]) ggui.Widget {
+			keys := ggui.Bind(func() []string {
+				if open.Get() {
+					return []string{"details"}
+				}
+				return nil
+			}, func(ks []string) { open.Set(len(ks) > 0) })
+			return ui.Accordion(keys, ui.AccordionItem("details", "Details", body()))
+		}},
+	} {
+		open := ggui.State(false)
+		gen := ggui.State(0)
+		var h float64
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			return ggui.Reactive(func() ggui.Widget {
+				gen.Get()
+				w := s.build(open)
+				return widget.Align(ggui.FromFuncs(func(c ggui.Constraints, e ggui.Env) ggui.Size {
+					size := w.Layout(c, e)
+					h = size.H
+					return size
+				}, func(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w, r) })).At(0, 0)
+			})
+		}, ggui.Sz(300, 400))
+		p.Run(16*time.Millisecond, 10)
+		closed := h
+		open.Set(true)
+		p.Step(16 * time.Millisecond)
+		p.Step(16 * time.Millisecond)
+		was := h
+		gen.Set(1)
+		p.Step(16 * time.Millisecond)
+		now := h
+		p.Run(16*time.Millisecond, 60)
+		full := h
+		p.Close()
+		if !(closed < was && was < full) {
+			t.Fatalf("%s: %v closed, %v two frames on, %v open: not on its way", s.name, closed, was, full)
+		}
+		if now < was || now >= full {
+			t.Fatalf("%s: %v after the rebuild, from %v, open at %v: it started over or jumped open", s.name, now, was, full)
+		}
+	}
+}

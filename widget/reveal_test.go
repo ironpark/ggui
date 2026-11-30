@@ -188,3 +188,48 @@ func TestARevealEasingInAScrollPaintsWithinItsViewport(t *testing.T) {
 		}
 	}
 }
+
+// A Reveal rebuilt while it opens, as a builder rebuilds what it made when
+// what it reads changes a moment after the click that opened it, eases on
+// from where it had got: by its place in the builder, or by its Key when
+// the rebuild moves it.
+func TestARevealRebuiltWhileItOpensEasesOn(t *testing.T) {
+	for _, keyed := range []bool{false, true} {
+		open := ggui.State(false)
+		gen := ggui.State(0)
+		var k counted
+		var h float64
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			return ggui.Reactive(func() ggui.Widget {
+				var above ggui.Widget = Box().Size(80, 0)
+				if rebuilt := gen.Get() > 0; keyed && rebuilt {
+					// The rebuild puts another widget first, before
+					// the Reveal is made.
+					above = Column(Box().Size(80, 0), Box().Size(80, 0))
+				}
+				r := Reveal(open, k.widget())
+				if keyed {
+					r = r.Key("details")
+				}
+				return atTopLeft(Column(above, heightOf(r, &h)))
+			})
+		}, ggui.Sz(200, 200))
+		p.Run(16*time.Millisecond, 10)
+		open.Set(true)
+		p.Step(16 * time.Millisecond)
+		p.Step(16 * time.Millisecond)
+		was := h
+		if was <= 0 || was >= 40 {
+			p.Close()
+			t.Fatalf("keyed %v: %v tall two frames after opening, want on its way", keyed, was)
+		}
+		gen.Set(1)
+		p.Step(16 * time.Millisecond)
+		if h < was || h >= 40 {
+			p.Close()
+			t.Fatalf("keyed %v: %v tall after the rebuild, from %v: it started over or jumped open", keyed, h, was)
+		}
+		revealing(t, p, &h, h, 40)
+		p.Close()
+	}
+}

@@ -30,7 +30,11 @@ func ownerOf(i *ggui.Interactive, self any) any {
 }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *AccordionWidget) Key(k any) *AccordionWidget { w.Interactive.SetKey(k); return w }
+func (w *AccordionWidget) Key(k any) *AccordionWidget {
+	w.Interactive.SetKey(k)
+	w.remember(k)
+	return w
+}
 
 // Key assigns this control an input identity. Configure it before mount.
 func (w *BadgeWidget) Key(k any) *BadgeWidget { w.Interactive.SetKey(k); return w }
@@ -57,7 +61,11 @@ func (w *CarouselNavigationWidget) Key(k any) *CarouselNavigationWidget {
 func (w *CheckboxWidget) Key(k any) *CheckboxWidget { w.Interactive.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *CollapsibleWidget) Key(k any) *CollapsibleWidget { w.Interactive.SetKey(k); return w }
+func (w *CollapsibleWidget) Key(k any) *CollapsibleWidget {
+	w.Interactive.SetKey(k)
+	w.remember(k)
+	return w
+}
 
 // Key assigns this control an input identity. Configure it before mount.
 func (w *ContextMenuWidget) Key(k any) *ContextMenuWidget { w.Interactive.SetKey(k); return w }

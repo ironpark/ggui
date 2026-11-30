@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -17,6 +18,10 @@ import (
 // once it is gone it is neither laid out nor painted, so it registers no
 // hit region, focus or semantics node. Under reduced motion it opens and
 // closes at once.
+//
+// Rebuilt in a keyed builder, or given the same Key, a Reveal carries on
+// from where the one it replaces had got: a click that opens it and a
+// rebuild that follows it a moment later make one motion, not two.
 type RevealWidget struct {
 	props      property.Owner
 	open       ggui.Readable[bool]
@@ -25,10 +30,10 @@ type RevealWidget struct {
 	ease       ggui.Easing
 	horizontal bool
 
-	motion   ggui.Motion
-	shown    bool      // open, as the last layout read it
-	progress float64   // how far open the last layout left it
-	size     ggui.Size // the child's own, as laid out; zero while it is gone
+	motion   *ggui.Motion // remembered by the Reveal's identity, if it has one
+	shown    bool         // open, as the last layout read it
+	progress float64      // how far open the last layout left it
+	size     ggui.Size    // the child's own, as laid out; zero while it is gone
 }
 
 // Reveal shows child while open is true, easing it open and closed over
@@ -42,7 +47,30 @@ type RevealWidget struct {
 //		widget.Reveal(more, details),
 //	)
 func Reveal(open ggui.Readable[bool], child ggui.Widget) *RevealWidget {
-	return &RevealWidget{open: open, child: child, duration: 200 * time.Millisecond, ease: ggui.EaseOut}
+	r := &RevealWidget{open: open, child: child, duration: 200 * time.Millisecond, ease: ggui.EaseOut, motion: new(ggui.Motion)}
+	r.remember(reactive.AutoID())
+	return r
+}
+
+// revealMemo keys a Reveal's motion in ggui.Remember.
+type revealMemo struct{ id any }
+
+// Key gives the Reveal an identity of its own, for one whose place among
+// what its builder makes changes from one build to the next: rebuilt with
+// the same key, it eases on from where the one it replaces had got. Give
+// two Reveals of one build different keys. Configure it before mount.
+func (r *RevealWidget) Key(k any) *RevealWidget {
+	r.remember(k)
+	return r
+}
+
+// remember takes the motion kept for the identity k across builds, when
+// k is one a map can hold.
+func (r *RevealWidget) remember(k any) {
+	if k == nil || !reactive.ComparableKey(k) {
+		return
+	}
+	r.motion = ggui.Remember(revealMemo{k}, func() *ggui.Motion { return new(ggui.Motion) })
 }
 
 // Duration sets how long opening or closing all the way takes.
