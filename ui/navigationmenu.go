@@ -83,7 +83,7 @@ func NavigationMenuItem(label string, content ggui.Widget) *NavigationMenuItemWi
 	item := &NavigationMenuItemWidget{content: content, width: 320}
 	item.ButtonWidget = Button(label, item.activate).Ghost().Size(ButtonLarge)
 	item.box = widget.Box(&buttonContent{child: &navigationMenuFace{item: item}})
-	item.panel = widget.Box(widget.Scroll(content))
+	item.panel = widget.Box(widget.Scroll(content).Shrink())
 	item.Expands(item.isOpen).Opens(item)
 	return item
 }

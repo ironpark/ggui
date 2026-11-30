@@ -51,7 +51,7 @@ func PopoverOf(face, content ggui.Widget) *PopoverWidget {
 
 func (p *PopoverWidget) init(content ggui.Widget) {
 	p.content = content
-	p.panel = widget.Box(widget.Scroll(popoverBody{p}))
+	p.panel = widget.Box(widget.Scroll(popoverBody{p}).Shrink())
 	p.popup = widget.Popup(p.button, popoverPanel{p}).Owner(p.button).Modal(false).Align(widget.PopupCenter)
 	p.button.Expands(p.popup.IsOpen).Opens(p)
 }

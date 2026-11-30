@@ -142,7 +142,18 @@ func EnterLayout() func() {
 
 // leaveLayout undoes EnterLayout. It is a function of its own rather than a
 // closure over the scope, so that entering layout allocates nothing.
-func leaveLayout() { current().layoutDepth-- }
+func leaveLayout() {
+	s := current()
+	if s.layoutDepth <= 0 {
+		if Debug {
+			ReportOnce("layout-depth-underflow",
+				"ggui: LeaveLayout/EndLayout called with layout depth %d (mismatched with EnterLayout/Layout)", s.layoutDepth)
+		}
+		s.layoutDepth = 0
+		return
+	}
+	s.layoutDepth--
+}
 
 // LeaveLayout undoes EnterLayout, for a caller that does not keep the
 // function EnterLayout returns.
@@ -150,6 +161,14 @@ func LeaveLayout() { leaveLayout() }
 
 // InLayout reports whether the running goroutine is inside layout.
 func InLayout() bool { return current().layoutDepth > 0 }
+
+// LayoutDepth returns the current goroutine's nested layout depth, for debug
+// leak detection across a frame's layout pass.
+func LayoutDepth() int { return current().layoutDepth }
+
+// SetLayoutDepth resets the current goroutine's layout depth after recovering
+// from a detected layout-depth leak.
+func SetLayoutDepth(n int) { current().layoutDepth = max(n, 0) }
 
 // SwapMemory makes m what the running goroutine's builders remember values
 // in and returns what it replaces. The reactive package only keeps it.

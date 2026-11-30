@@ -325,3 +325,30 @@ func TestRememberHandlesNilInterfaceAndTypedNilPointer(t *testing.T) {
 		t.Fatalf("after rebuild got (%v, %v, %v), want all nil", gotWidget, gotAny, gotPtr)
 	}
 }
+
+type typedNilBox struct{}
+
+func (*typedNilBox) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(10, 10)) }
+func (*typedNilBox) Paint(*Canvas, Rect)              {}
+
+func TestViewTypedNilReturnNormalizesToVacant(t *testing.T) {
+	t.Parallel()
+	show := State(false)
+	v := View(show, func(on bool) *typedNilBox {
+		if !on {
+			return nil
+		}
+		return &typedNilBox{}
+	})
+	p := NewProbe(v, Sz(20, 20))
+	defer p.Close()
+	p.Frame()
+	if !IsVacant(v) {
+		t.Fatal("View returning typed-nil *typedNilBox should be Vacant")
+	}
+	show.Set(true)
+	p.Frame()
+	if IsVacant(v) {
+		t.Fatal("View returning non-nil *typedNilBox should not be Vacant")
+	}
+}

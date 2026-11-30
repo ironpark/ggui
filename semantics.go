@@ -1,10 +1,12 @@
 package ggui
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/ironpark/ggui/a11y"
 	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // The description types live in the a11y package, which cannot import
@@ -243,6 +245,16 @@ func (c *Canvas) addSem(r Rect, n Node, h any) SemRef {
 	}
 	e := semNode{node: n, parent: root.semParent, rect: r, full: r, handler: h, id: idOf(h)}
 	e.scope, e.group, e.space = c.scope, c.group, c.space
+	if reactive.Debug && h != nil {
+		const defaultActions = ActionPress | ActionFocus | ActionScrollIntoView
+		if custom := n.Actions &^ defaultActions; custom != 0 {
+			if _, ok := h.(Actor); !ok {
+				reactive.ReportOnce(fmt.Sprintf("a11y-no-actor:%T:%v", h, custom),
+					"ggui: %T advertises accessibility action(s) %s in Describe().Actions but does not implement ggui.Actor",
+					h, custom)
+			}
+		}
+	}
 	if c.clipped {
 		e.rect = r.Intersect(c.clip)
 	}
@@ -527,6 +539,12 @@ func perform(c *Canvas, in *inputState, id NodeID, act Action) {
 		focusNode(in, e)
 	case ActionScrollIntoView:
 		in.reveal(e.full)
+	default:
+		if reactive.Debug && e.node.Actions&act.Kind != 0 {
+			reactive.ReportOnce(fmt.Sprintf("a11y-unhandled:%T:%v", e.handler, act.Kind),
+				"ggui: %T advertises accessibility action %s in Describe().Actions but did not handle it in Actor.Act",
+				e.handler, act.Kind)
+		}
 	}
 }
 

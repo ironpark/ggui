@@ -39,6 +39,12 @@ func TestActionSetHasRequiresEveryBit(t *testing.T) {
 			t.Errorf("(%b).Has(%b) = %v, want %v", s, c.b, got, c.want)
 		}
 	}
+	if got := ActionSet(0).String(); got != "none" {
+		t.Errorf("ActionSet(0).String() = %q, want %q", got, "none")
+	}
+	if got := (ActionPress | ActionIncrement | ActionSelect).String(); got != "press|increment|select" {
+		t.Errorf("ActionSet.String() = %q, want %q", got, "press|increment|select")
+	}
 }
 
 func TestTextRunAtClampsAndSnapsToRuneStarts(t *testing.T) {

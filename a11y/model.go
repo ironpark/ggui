@@ -19,6 +19,7 @@ package a11y
 
 import (
 	"reflect"
+	"strings"
 
 	"github.com/ironpark/ggui/layout"
 )
@@ -158,6 +159,38 @@ const (
 
 // Has reports whether every action in b is in a.
 func (a ActionSet) Has(b ActionSet) bool { return a&b == b }
+
+// String returns a human-readable list of the actions in a.
+func (a ActionSet) String() string {
+	if a == 0 {
+		return "none"
+	}
+	names := []struct {
+		bit  ActionSet
+		name string
+	}{
+		{ActionPress, "press"},
+		{ActionIncrement, "increment"},
+		{ActionDecrement, "decrement"},
+		{ActionSetValue, "set-value"},
+		{ActionExpand, "expand"},
+		{ActionCollapse, "collapse"},
+		{ActionSelect, "select"},
+		{ActionFocus, "focus"},
+		{ActionScrollIntoView, "scroll-into-view"},
+		{ActionSetSelection, "set-selection"},
+	}
+	var out []string
+	for _, n := range names {
+		if a&n.bit != 0 {
+			out = append(out, n.name)
+		}
+	}
+	if len(out) == 0 {
+		return "unknown"
+	}
+	return strings.Join(out, "|")
+}
 
 // Node describes one element of the accessibility tree: what it is, what it
 // is called, and what may be done to it. A widget fills in only the fields

@@ -1,12 +1,14 @@
 package ggui
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"reflect"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
 )
 
@@ -290,6 +292,12 @@ func (c *Canvas) root() *Canvas {
 // than calling w.Paint directly, so the inspector can show every widget's
 // Rect. A nil Canvas paints w with a nil Canvas.
 func (c *Canvas) Paint(w Widget, r Rect) {
+	if reactive.Debug {
+		if math.IsNaN(r.Origin.X) || math.IsNaN(r.Origin.Y) || math.IsNaN(r.Size.W) || math.IsNaN(r.Size.H) {
+			reactive.ReportOnce(fmt.Sprintf("nan-paint:%T", w),
+				"ggui: Canvas.Paint received NaN rect %+v for %T", r, w)
+		}
+	}
 	if c == nil {
 		w.Paint(nil, r)
 		return

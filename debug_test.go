@@ -5,8 +5,11 @@ package ggui
 import (
 	"bytes"
 	"log"
+	"math"
 	"strings"
 	"testing"
+
+	"github.com/ironpark/ggui/property"
 )
 
 // A debug build reports a Bind getter that reads no signal, once per call
@@ -69,5 +72,130 @@ func TestBuildersReportASnapshotRead(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "debug_test.go") {
 		t.Errorf("the report does not name the read:\n%s", out.String())
+	}
+}
+
+func TestDebugReportsLayoutDepthLeakAndRecovers(t *testing.T) {
+	var out bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&out)
+	defer log.SetOutput(prev)
+
+	var props property.Owner
+	leaky := FromFuncs(
+		func(c Constraints, _ Env) Size {
+			_ = props.Layout() // missing defer EndLayout()
+			return c.Constrain(Sz(10, 10))
+		},
+		func(*Canvas, Rect) {},
+	)
+	p := NewProbe(leaky, Sz(40, 40))
+	defer p.Close()
+	p.Frame()
+
+	if !strings.Contains(out.String(), "layout depth changed") {
+		t.Fatalf("expected layout depth leak diagnostic, got:\n%s", out.String())
+	}
+	// Layout depth must have been restored so a subsequent frame still runs cleanly.
+	p.Frame()
+}
+
+func TestDebugReportsNaNLayoutAndPaint(t *testing.T) {
+	var out bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&out)
+	defer log.SetOutput(prev)
+
+	nanWidget := FromFuncs(
+		func(Constraints, Env) Size { return Sz(math.NaN(), 10) },
+		func(dst *Canvas, _ Rect) {
+			dst.Paint(sized(5, 5), Rct(Pt(math.NaN(), 0), Sz(5, 5)))
+		},
+	)
+	p := NewProbe(nanWidget, Sz(40, 40))
+	defer p.Close()
+	p.Frame()
+
+	if !strings.Contains(out.String(), "returned NaN size") {
+		t.Fatalf("expected NaN size diagnostic, got:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "received NaN rect") {
+		t.Fatalf("expected NaN paint rect diagnostic, got:\n%s", out.String())
+	}
+}
+
+type noActorStepper struct{}
+
+func (*noActorStepper) Describe() Node {
+	return Node{Role: RoleSlider, Name: "NoActor", Actions: ActionIncrement | ActionFocus}
+}
+
+type silentActorStepper struct{}
+
+func (*silentActorStepper) Describe() Node {
+	return Node{Role: RoleSlider, Name: "SilentActor", Actions: ActionDecrement | ActionFocus}
+}
+func (*silentActorStepper) Act(Action) bool { return false }
+
+func TestDebugReportsUnhandledAdvertisedA11yActions(t *testing.T) {
+	var out bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&out)
+	defer log.SetOutput(prev)
+
+	h1 := &noActorStepper{}
+	h2 := &silentActorStepper{}
+	w := FromFuncs(
+		func(c Constraints, _ Env) Size { return c.Constrain(Sz(60, 40)) },
+		func(dst *Canvas, r Rect) {
+			dst.Describe(Rct(r.Origin, Sz(30, 20)), h1)
+			dst.Describe(Rct(Pt(r.Origin.X, r.Origin.Y+20), Sz(30, 20)), h2)
+		},
+	)
+	p := NewProbe(w, Sz(60, 40))
+	defer p.Close()
+	p.Frame()
+
+	if !strings.Contains(out.String(), "does not implement ggui.Actor") || !strings.Contains(out.String(), "increment") {
+		t.Fatalf("expected missing Actor diagnostic for increment, got:\n%s", out.String())
+	}
+
+	node, ok := p.Semantics().Find(RoleSlider, "SilentActor")
+	if !ok {
+		t.Fatal("SilentActor node not found")
+	}
+	p.PerformAction(node.ID, Action{Kind: ActionDecrement})
+	if !strings.Contains(out.String(), "did not handle it in Actor.Act") || !strings.Contains(out.String(), "decrement") {
+		t.Fatalf("expected unhandled Actor.Act diagnostic for decrement, got:\n%s", out.String())
+	}
+}
+
+type debugTypedNilBox struct{}
+
+func (*debugTypedNilBox) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(10, 10)) }
+func (*debugTypedNilBox) Paint(*Canvas, Rect)              {}
+
+func TestDebugReportsTypedNilWidgetAndTreatsItAsVacant(t *testing.T) {
+	var out bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&out)
+	defer log.SetOutput(prev)
+
+	show := State(false)
+	v := View(show, func(on bool) *debugTypedNilBox {
+		if !on {
+			return nil
+		}
+		return &debugTypedNilBox{}
+	})
+	p := NewProbe(v, Sz(40, 40))
+	defer p.Close()
+	p.Frame()
+
+	if !IsVacant(v) {
+		t.Fatal("typed-nil View child was not treated as Vacant")
+	}
+	if !strings.Contains(out.String(), "returned a typed nil") {
+		t.Fatalf("expected typed nil diagnostic, got:\n%s", out.String())
 	}
 }

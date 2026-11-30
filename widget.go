@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"math"
+	"reflect"
 	"slices"
 	"sync"
 
@@ -76,7 +77,7 @@ func Reactive[W Widget](build func() W) *ComponentWidget {
 	b := newBoundary()
 	reactive.Observe(func() {
 		c.builds++
-		c.child = b.build(func() Widget { return build() })
+		c.child = normalizeChild(b.build(func() Widget { return build() }), c.origin)
 		c.cw.child = c.child
 		c.cw.invalidate()
 	})
@@ -275,10 +276,35 @@ func (s Scope) Mount(build func() Widget) (Widget, Cleanup) {
 func (s Scope) MountAs(id any, name string, build func() Widget) (child Widget, dispose Cleanup) {
 	reactive.WithOwner(s.owner, func() {
 		dispose = reactive.RootWith(id, name, func() {
-			child = remembering(build)
+			child = normalizeChild(remembering(build), "")
 		})
 	})
 	return child, dispose
+}
+
+// normalizeChild turns a typed-nil Widget (such as (*widget.BoxWidget)(nil)
+// returned from View[T, *widget.BoxWidget]) into an untyped nil Widget so
+// ComponentWidget.Vacant treats it as empty instead of panicking in Layout.
+func normalizeChild(w Widget, origin string) Widget {
+	if w == nil {
+		return nil
+	}
+	v := reflect.ValueOf(w)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		if v.IsNil() {
+			if reactive.Debug {
+				if origin == "" {
+					origin = reactive.Origin()
+				}
+				reactive.ReportOnce("typed-nil "+origin,
+					"ggui: %s returned a typed nil (%T) as a Widget; treating it as empty — return ggui.Widget(nil) or type the builder func(...) ggui.Widget",
+					origin, w)
+			}
+			return nil
+		}
+	}
+	return w
 }
 
 // Invalidate marks the component's own layout cache stale, and every one

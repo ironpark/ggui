@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -640,7 +641,20 @@ func (l *frameLoop) settle(size Size) (err error) {
 		}
 		before := reactive.StateGen()
 		if l.root != nil && l.needsLayout(size) {
+			depthBefore := reactive.LayoutDepth()
 			reactive.WithOwner(l.owner, func() { defer reactive.EnterLayout()(); l.rootSize = l.root.Layout(Tight(size), rootEnv()) })
+			if reactive.Debug {
+				if depthAfter := reactive.LayoutDepth(); depthAfter != depthBefore {
+					reactive.ReportOnce("layout-depth-leak",
+						"ggui: layout depth changed from %d to %d during Layout; a widget called property.Owner.Layout() or reactive.EnterLayout() without deferring EndLayout()",
+						depthBefore, depthAfter)
+					reactive.SetLayoutDepth(depthBefore)
+				}
+				if math.IsNaN(l.rootSize.W) || math.IsNaN(l.rootSize.H) {
+					reactive.ReportOnce(fmt.Sprintf("nan-size:%T", l.root),
+						"ggui: %T.Layout returned NaN size %+v", l.root, l.rootSize)
+				}
+			}
 		}
 		if !rt.Settled() || reactive.StateGen() != before {
 			continue

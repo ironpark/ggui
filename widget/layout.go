@@ -1,12 +1,15 @@
 package widget
 
 import (
+	"fmt"
+	"math"
 	"slices"
 	"strconv"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/property"
 )
@@ -170,11 +173,26 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 	}
 	byBaseline := f.horizontal && f.align == AlignBaseline
+	mainMax := c.MaxH
+	if f.horizontal {
+		mainMax = c.MaxW
+	}
+	flexible := !math.IsInf(mainMax, 1)
 	result := f.engine.Flow(c, layout.FlowStyle{
 		Axis: f.axis(), Gap: f.gapFor(env), Justify: f.justify, Align: f.align,
 		Direction: env.Direction(),
 	}, f.items, func(i int, c ggui.Constraints) layout.Measurement {
+		var fw *FlexWidget
+		if reactive.Debug && flexible && f.items[i].Weight > 0 {
+			fw, _ = f.children[i].(*FlexWidget)
+			if fw != nil {
+				fw.measuredByFlex = true
+			}
+		}
 		m := measureWidget(f.children[i], c, env)
+		if fw != nil {
+			fw.measuredByFlex = false
+		}
 		if byBaseline {
 			m.Baseline, m.HasBaseline = ggui.BaselineOf(f.children[i])
 		}
@@ -186,7 +204,19 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // measureWidget is the boundary between widget state and geometry calculation.
 func measureWidget(w ggui.Widget, c ggui.Constraints, env ggui.Env) layout.Measurement {
+	if reactive.Debug {
+		if math.IsNaN(c.MinW) || math.IsNaN(c.MinH) || math.IsNaN(c.MaxW) || math.IsNaN(c.MaxH) {
+			reactive.ReportOnce(fmt.Sprintf("nan-constraints:%T", w),
+				"ggui: %T.Layout received NaN constraints %+v", w, c)
+		}
+	}
 	size := w.Layout(c, env)
+	if reactive.Debug {
+		if math.IsNaN(size.W) || math.IsNaN(size.H) {
+			reactive.ReportOnce(fmt.Sprintf("nan-size:%T", w),
+				"ggui: %T.Layout returned NaN size %+v", w, size)
+		}
+	}
 	return layout.Measurement{Size: size, Absent: ggui.IsVacant(w)}
 }
 
@@ -348,15 +378,17 @@ func (row *RowWidget) InspectKind() string { return "flex" }
 // the leftover main-axis space. Anywhere else it is transparent. Build one
 // with Flex, Expanded or Spacer.
 type FlexWidget struct {
-	flex  float64
-	child ggui.Widget
-	loose bool // the share is the most it takes, not what it must
+	flex           float64
+	child          ggui.Widget
+	loose          bool // the share is the most it takes, not what it must
+	origin         string
+	measuredByFlex bool
 }
 
 // Flex gives child weight shares of the space its Row or Column has left
 // after the rigid children are placed.
 func Flex(child ggui.Widget, weight float64) *FlexWidget {
-	return &FlexWidget{flex: weight, child: child}
+	return &FlexWidget{flex: weight, child: child, origin: reactive.Origin()}
 }
 
 // Expanded is Flex with weight 1.
@@ -365,13 +397,24 @@ func Expanded(child ggui.Widget) *FlexWidget { return Flex(child, 1) }
 // Flexible is Flex with weight 1 that takes up to its share, and no more
 // than it needs: a Scroll of tabs as wide as its tabs until they fill the
 // row, so what follows them follows them until it is pushed to the end.
-func Flexible(child ggui.Widget) *FlexWidget { return &FlexWidget{flex: 1, child: child, loose: true} }
+func Flexible(child ggui.Widget) *FlexWidget {
+	return &FlexWidget{flex: 1, child: child, loose: true, origin: reactive.Origin()}
+}
 
 // Spacer is an empty Expanded: it pushes its neighbours apart.
 func Spacer() *FlexWidget { return Expanded(Box()) }
 
 // Layout implements Widget.
 func (f *FlexWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	if reactive.Debug && !f.measuredByFlex && f.flex > 0 {
+		reason := ""
+		if math.IsInf(c.MaxW, 1) || math.IsInf(c.MaxH, 1) {
+			reason = " (received an unbounded constraint, such as inside a Scroll)"
+		}
+		reactive.ReportOnce("flex-misplaced "+f.origin,
+			"ggui: %s Flex/Expanded/Spacer was laid out outside a bounded Row or Column%s, so its flex weight had no effect; place it directly inside a bounded Row or Column",
+			f.origin, reason)
+	}
 	return f.child.Layout(c, env)
 }
 

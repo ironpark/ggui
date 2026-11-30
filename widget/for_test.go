@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,8 +136,13 @@ func TestForDoesNotRebuildOnParentSignals(t *testing.T) {
 func TestForRejectsDuplicateKeys(t *testing.T) {
 	t.Parallel()
 	defer func() {
-		if recover() == nil {
+		r := recover()
+		if r == nil {
 			t.Fatal("duplicate keys did not panic")
+		}
+		msg := fmt.Sprint(r)
+		if !strings.Contains(msg, "duplicate key 1 at index 0 and 1") {
+			t.Fatalf("panic = %q, want duplicate key and both indices", msg)
 		}
 	}()
 	EachKeyed(ggui.State([]todo{{1, "a"}, {1, "b"}}), func(t todo) int { return t.ID }, func(EachItem[todo]) ggui.Widget { return Box() }).Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})

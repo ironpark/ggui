@@ -92,6 +92,9 @@ type ScrollWidget struct {
 	// FadeEnds. fadeApart says they are set.
 	fadeStart, fadeEnd float64
 	fadeApart          bool
+
+	origin        string // where Scroll was created, in a ggui_debug build
+	unboundedAxis string // non-empty when the last layout received Unbounded on the scroll axis
 }
 
 // Key gives the scroll an identity, so a rebuilt one that also moved keeps
@@ -128,7 +131,7 @@ func (s *ScrollWidget) Adopt(prev any) {
 // is given. The offset lives in the widget and carries across a rebuild;
 // bind it to a StateValue with Offset to read or set it.
 func Scroll(child ggui.Widget) *ScrollWidget {
-	return &ScrollWidget{child: child, id: reactive.AutoID()}
+	return &ScrollWidget{child: child, id: reactive.AutoID(), origin: reactive.Origin()}
 }
 
 // Horizontal scrolls along the x axis instead of the y axis.
@@ -319,9 +322,16 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 		s.bar = env.ScrollStyle().Color
 	}
 	inner := c.Max()
+	s.unboundedAxis = ""
 	if s.horizontal {
+		if reactive.Debug && !s.shrink && math.IsInf(c.MaxW, 1) {
+			s.unboundedAxis = "width"
+		}
 		inner.W = ggui.Unbounded
 	} else {
+		if reactive.Debug && !s.shrink && math.IsInf(c.MaxH, 1) {
+			s.unboundedAxis = "height"
+		}
 		inner.H = ggui.Unbounded
 	}
 	// Judged against the last layout, before the content can grow.
@@ -381,6 +391,15 @@ func (s *ScrollWidget) atEnd() bool { return s.position() >= s.maxOffset()-0.5 }
 
 // Paint implements Widget.
 func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if reactive.Debug && s.unboundedAxis != "" {
+		dir, parent := "vertical", "Column"
+		if s.horizontal {
+			dir, parent = "horizontal", "Row"
+		}
+		reactive.ReportOnce("scroll-unbounded "+s.origin,
+			"ggui: %s %s Scroll received an unbounded %s constraint, so it will expand to its content instead of scrolling; wrap it in widget.Expanded inside a %s, bound it with widget.Box, or call .Shrink()",
+			s.origin, dir, s.unboundedAxis, parent)
+	}
 	if s.position() != s.laidAt && !s.movedSinceLayout {
 		// Written through the bound signal since the layout: a virtualized
 		// child must be laid out again for the new window. A contained move

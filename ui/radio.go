@@ -71,6 +71,16 @@ func (r *RadioWidget[T]) Describe() ggui.Node {
 	}
 }
 
+// Act implements ggui.Actor: assistive technology can select the option through
+// ActionSelect in addition to ActionPress.
+func (r *RadioWidget[T]) Act(act ggui.Action) bool {
+	if act.Kind == ggui.ActionSelect && !r.IsInert() {
+		r.onTap()
+		return true
+	}
+	return false
+}
+
 // Layout implements Widget.
 func (r *RadioWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return r.layout(c, env, controlkit.SquareGlyph(uitheme.Of(env)))

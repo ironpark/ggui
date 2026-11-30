@@ -179,7 +179,8 @@ func (f *EachWidget[T, K]) keysOf(list []T, seen map[K]bool) []K {
 	for i, value := range list {
 		k := f.key(i, value)
 		if seen[k] {
-			panic("ggui: EachKeyed saw the same key twice")
+			prev := slices.Index(keys[:i], k)
+			panic(fmt.Sprintf("ggui: EachKeyed saw duplicate key %v at index %d and %d", k, prev, i))
 		}
 		seen[k], keys[i] = true, k
 	}

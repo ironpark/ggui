@@ -181,3 +181,22 @@ func TestOverlayHostsAreVacantAndAddNoFlowGap(t *testing.T) {
 		t.Fatal("vacant Dialog did not paint its overlay when opened")
 	}
 }
+
+func TestRadioHandlesActionSelect(t *testing.T) {
+	t.Parallel()
+	choice := ggui.State("a")
+	p := ggui.NewProbe(widget.Row(
+		ui.Radio(choice, "a", "Alpha"),
+		ui.Radio(choice, "b", "Beta"),
+	), ggui.Sz(200, 40))
+	defer p.Close()
+	p.Frame()
+	beta, ok := p.Semantics().Find(ggui.RoleRadio, "Beta")
+	if !ok {
+		t.Fatal("Beta radio not found")
+	}
+	p.PerformAction(beta.ID, ggui.Action{Kind: ggui.ActionSelect})
+	if got := ggui.Untrack(choice.Get); got != "b" {
+		t.Fatalf("choice = %q after ActionSelect, want %q", got, "b")
+	}
+}
