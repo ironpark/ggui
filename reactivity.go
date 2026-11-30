@@ -664,7 +664,6 @@ func (w *AwaitWidget[T]) Catch(build func(Readable[error]) Widget) *AwaitWidget[
 func (w *AwaitWidget[T]) Layout(c Constraints, env Env) Size { return w.comp.Layout(c, env) }
 func (w *AwaitWidget[T]) Paint(dst *Canvas, r Rect)          { w.comp.Paint(dst, r) }
 
-// Vacant implements Vacant: the state it is in builds nothing.
 // Vacant implements Vacant: the current state's builder returned nothing or a
 // vacant widget.
 func (w *AwaitWidget[T]) Vacant() bool { return isEmptyChild(w.comp) }

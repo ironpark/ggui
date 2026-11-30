@@ -106,7 +106,12 @@ func Box(child ...ggui.Widget) *BoxWidget {
 }
 
 // Child returns the single child wrapped by the box, or nil when empty.
-func (b *BoxWidget) Child() ggui.Widget { return b.child }
+func (b *BoxWidget) Child() ggui.Widget {
+	if b == nil {
+		return nil
+	}
+	return b.child
+}
 
 // Fill sets the background color. Nil paints nothing.
 func (b *BoxWidget) Fill(c color.Color) *BoxWidget {

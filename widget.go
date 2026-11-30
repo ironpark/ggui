@@ -406,9 +406,9 @@ func Empty() Widget { return emptyWidget{} }
 
 type emptyWidget struct{}
 
-func (emptyWidget) Layout(Constraints, Env) Size { return Size{} }
-func (emptyWidget) Paint(*Canvas, Rect)          {}
-func (emptyWidget) Vacant() bool                 { return true }
+func (emptyWidget) Layout(c Constraints, _ Env) Size { return c.Constrain(Size{}) }
+func (emptyWidget) Paint(*Canvas, Rect)              {}
+func (emptyWidget) Vacant() bool                     { return true }
 
 // Vacant implements Vacant: it, or a component it mounted, mounted nothing or a
 // vacant widget.

@@ -361,7 +361,10 @@ func TestEmptyIsVacantAndPropagatesThroughViewAndIf(t *testing.T) {
 		t.Fatal("Empty() must report Vacant() == true")
 	}
 	if sz := Empty().Layout(Loose(Sz(100, 100)), Env{}); sz != (Size{}) {
-		t.Fatalf("Empty().Layout = %v, want zero Size", sz)
+		t.Fatalf("Empty().Layout(Loose) = %v, want zero Size", sz)
+	}
+	if sz := Empty().Layout(Tight(Sz(80, 60)), Env{}); sz != Sz(80, 60) {
+		t.Fatalf("Empty().Layout(Tight(80x60)) = %v, want 80x60", sz)
 	}
 
 	show := State(false)

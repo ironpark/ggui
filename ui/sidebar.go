@@ -240,8 +240,33 @@ type SidebarWidget struct {
 	headerH, footerH       float64
 	listH                  [3]float64
 	hidden                 bool
-	adopted                bool
+	token                  *byte
+	rem                    *sidebarState
+	adoptedThisFrame       bool
 	tip                    sidebarTip
+}
+
+type sidebarMemoKey struct{ id any }
+
+type sidebarFoldState struct {
+	open   bool
+	reveal ggui.Motion
+}
+
+type sidebarState struct {
+	owner      *byte
+	activeID   string
+	hoverID    string
+	railHover  bool
+	tip        sidebarTip
+	folds      map[string]sidebarFoldState
+	expand     ggui.Motion
+	laidSet    bool
+	laidColl   bool
+	toggled    bool
+	collapsed  bool
+	configured bool
+	bound      bool
 }
 
 // Sidebar creates a navigation column bound to the key of the chosen item.
@@ -253,14 +278,16 @@ type SidebarWidget struct {
 //		ui.SidebarItem("sent", "Sent"),
 //	).Header(Title("Acme")).BindCollapsed(narrow)
 func Sidebar(selected ggui.Binding[string], entries ...SidebarEntry) *SidebarWidget {
-	s := &SidebarWidget{selected: selected, width: 256, active: -1, hover: -1, cur: -1, laidCur: -1}
+	s := &SidebarWidget{selected: selected, width: 256, active: -1, hover: -1, cur: -1, laidCur: -1, token: new(byte)}
 	s.Role = ggui.RoleTabs
 	s.AutoKey()
-	if s.HitID() == nil {
+	if id := s.HitID(); id != nil {
+		s.rem = ggui.Remember(sidebarMemoKey{id: id}, func() *sidebarState { return &sidebarState{} })
+	} else {
 		// Outside any keyed builder owner, keep distinct Sidebar instances
 		// isolated so swapping unrelated sidebars in the same Rect never
 		// transfers hover, focus, or fold state.
-		s.Key(s)
+		s.Interactive.SetKey(s)
 	}
 	for i := range s.lists {
 		s.lists[i] = &sidebarList{s: s}
@@ -269,6 +296,15 @@ func Sidebar(selected ggui.Binding[string], entries ...SidebarEntry) *SidebarWid
 	s.parts[1] = entries
 	s.build()
 	return s
+}
+
+func (s *SidebarWidget) setKey(k any) {
+	s.Interactive.SetKey(k)
+	if k != nil && comparableKey(k) {
+		s.rem = ggui.Remember(sidebarMemoKey{id: k}, func() *sidebarState { return &sidebarState{} })
+	} else {
+		s.rem = nil
+	}
 }
 
 // build makes the rows of the three lists anew and numbers them in the
@@ -459,6 +495,7 @@ func (s *SidebarWidget) Toggle() {
 		if s.collapsed.Set(next) {
 			s.toggled = true
 			s.props.Changed()
+			s.syncRem()
 		}
 	}
 }
@@ -526,6 +563,7 @@ func (s *SidebarWidget) setOpen(n *sidebarNode, open bool) {
 	}
 	n.open = open
 	s.props.Changed()
+	s.syncRem()
 }
 
 // current returns the row the binding names, or -1.
@@ -575,11 +613,16 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.env = env
 	s.rtl = env.Direction() == ggui.DirRTL
 	th := s.theme
+	if s.rem != nil && s.rem.owner != nil && s.rem.owner != s.token {
+		s.adoptState(s.rem, false)
+		s.adoptedThisFrame = true
+	}
 	collapsed := s.collapsed.Get() && s.mode != SidebarCollapseNone
 	s.laidCollapsed = collapsed
 	s.progress = s.expand.Easing(pick(s.ease != nil, s.ease, ggui.EaseLinear)).LayoutToggle(env, !collapsed, th.MotionSlow)
 	s.labelProgress = pick(s.mode == SidebarCollapseIcon, s.progress, 1)
 	s.hidden = collapsed && s.mode == SidebarCollapseOffcanvas && s.progress <= 0
+	s.syncRem()
 	if s.hidden {
 		return c.Constrain(ggui.Size{})
 	}
@@ -627,23 +670,26 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(outer, bounded(c.MaxH, fixed+s.lists[1].height)))
 }
 
-var sidebarStateSlot = ggui.NewSlot[*SidebarWidget]("sidebar state")
+var sidebarStateSlot = ggui.NewSlot[*sidebarState]("sidebar state")
 
 // Paint implements ggui.Widget. The column is one node holding a
 // destination each, which the hit regions alone could not say.
 func (s *SidebarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	defer func() { s.adoptedThisFrame = false }()
 	if s.chorded && !s.IsInert() && s.mode != SidebarCollapseNone {
 		dst.Shortcut(s.chord, s.Toggle)
 	}
 	if id := s.HitID(); id != nil && dst != nil {
 		at := ggui.Anchor{ID: id}
-		if prev, ok := dst.Retained(at, sidebarStateSlot); ok && prev != s {
-			s.Adopt(prev)
+		if prev, ok := dst.Retained(at, sidebarStateSlot); ok && prev != nil && prev.owner != s.token && !s.adoptedThisFrame {
+			s.adoptState(prev, true)
+			s.adoptedThisFrame = true
 			if !s.hidden && s.collapsed.Current() && s.mode == SidebarCollapseOffcanvas && s.expand.Value(ggui.FrameTime()) <= 0 {
 				s.hidden = true
 			}
 		}
-		dst.Retain(at, sidebarStateSlot, s)
+		dst.Retain(at, sidebarStateSlot, s.snapshotState())
+		s.syncRem()
 	}
 	if s.hidden {
 		return
@@ -808,65 +854,109 @@ func (s *SidebarWidget) ConsumesKey(ev ggui.KeyEvent) bool {
 	return s.Interactive.ConsumesKey(ev)
 }
 
-// Adopt implements ggui.Adopter: the highlight and the hover follow the
-// item they were on, by key, across a rebuild, a row folded open or shut
-// stays so, and a sidebar Toggle collapsed stays collapsed.
-func (s *SidebarWidget) Adopt(prev any) {
-	if s.adopted {
+func (s *SidebarWidget) saveState(st *sidebarState) {
+	st.owner = s.token
+	st.activeID = ""
+	if s.active >= 0 && s.active < len(s.rows) {
+		st.activeID = s.rows[s.active].id()
+	}
+	st.hoverID = ""
+	if s.hover >= 0 && s.hover < len(s.rows) {
+		st.hoverID = s.rows[s.hover].id()
+	}
+	st.railHover, st.tip = s.railHover, s.tip
+	st.expand = s.expand
+	st.laidSet, st.laidColl = true, s.laidCollapsed
+	st.toggled = s.toggled
+	st.collapsed = s.collapsed.Current()
+	st.configured = s.configured
+	st.bound = s.collapsed.Bound()
+	if st.folds != nil {
+		clear(st.folds)
+	}
+	for _, n := range s.rows {
+		if n.e.collapsible {
+			if st.folds == nil {
+				st.folds = map[string]sidebarFoldState{}
+			}
+			st.folds[n.id()] = sidebarFoldState{open: n.open, reveal: n.reveal}
+		}
+	}
+}
+
+func (s *SidebarWidget) snapshotState() *sidebarState {
+	st := &sidebarState{}
+	s.saveState(st)
+	return st
+}
+
+func (s *SidebarWidget) syncRem() {
+	if s.rem != nil {
+		s.saveState(s.rem)
+	}
+}
+
+func (s *SidebarWidget) adoptState(st *sidebarState, invalidate bool) {
+	if st == nil || st.owner == nil || st.owner == s.token {
 		return
 	}
-	s.Interactive.Adopt(prev)
-	p, ok := prev.(*SidebarWidget)
-	if !ok || p == s {
-		return
-	}
-	s.adopted = true
 	byID := make(map[string]int, len(s.rows))
 	for i, n := range s.rows {
 		byID[n.id()] = i
 	}
-	find := func(i int) int {
-		if i < 0 || i >= len(p.rows) {
-			return -1
+	if st.activeID != "" {
+		if i, ok := byID[st.activeID]; ok && s.enabled(i) {
+			s.active = i
 		}
-		if j, ok := byID[p.rows[i].id()]; ok {
-			return j
+	}
+	if st.hoverID != "" {
+		if i, ok := byID[st.hoverID]; ok {
+			s.hover = i
+		} else {
+			s.hover = -1
 		}
-		return -1
+	} else {
+		s.hover = -1
 	}
-	if i := find(p.active); i >= 0 && s.enabled(i) {
-		s.active = i
+	s.railHover, s.tip = st.railHover, st.tip
+	relaid := false
+	for id, f := range st.folds {
+		if j, ok := byID[id]; ok && s.rows[j].e.collapsible {
+			n := s.rows[j]
+			relaid = relaid || (n.e.openBind == nil && n.open != f.open)
+			n.open, n.reveal = f.open, f.reveal
+		}
 	}
-	s.hover = find(p.hover)
-	s.railHover, s.tip = p.railHover, p.tip
-	relaid := s.adoptFolds(p, byID)
 	// The collapse carries on from where it was, and a sidebar toggled by
 	// hand keeps that over the same configured state.
-	s.expand = p.expand
-	relaid = relaid || p.laidCollapsed != s.laidCollapsed
-	if p.toggled && !s.collapsed.Bound() && !p.collapsed.Bound() && s.configured == p.configured {
-		s.toggled = true
-		relaid = s.collapsed.Set(p.collapsed.Current()) || relaid
+	s.expand = st.expand
+	if st.laidSet {
+		relaid = relaid || st.laidColl != s.laidCollapsed
 	}
-	if relaid {
+	if st.toggled && !s.collapsed.Bound() && !st.bound && s.configured == st.configured {
+		s.toggled = true
+		relaid = s.collapsed.Set(st.collapsed) || relaid
+	}
+	if invalidate && relaid {
 		s.props.Changed()
 		ggui.Invalidate(s.env)
 	}
 }
 
-// adoptFolds keeps each collapsible row of p, by id, folded open or shut
-// as it was, and reports whether a row whose fold no binding sets has
-// changed it, so that the sidebar must be laid out again.
-func (s *SidebarWidget) adoptFolds(p *SidebarWidget, byID map[string]int) bool {
-	relaid := false
-	for _, old := range p.rows {
-		if j, ok := byID[old.id()]; ok && old.e.collapsible {
-			n := s.rows[j]
-			relaid = relaid || (n.e.openBind == nil && n.open != old.open)
-			n.open, n.reveal = old.open, old.reveal
-		}
+// Adopt implements ggui.Adopter: the highlight and the hover follow the
+// item they were on, by key, across a rebuild, a row folded open or shut
+// stays so, and a sidebar Toggle collapsed stays collapsed.
+func (s *SidebarWidget) Adopt(prev any) {
+	s.Interactive.Adopt(prev)
+	if s.adoptedThisFrame {
+		return
 	}
-	return relaid
+	p, ok := prev.(*SidebarWidget)
+	if !ok || p == s {
+		return
+	}
+	s.adoptedThisFrame = true
+	s.adoptState(p.snapshotState(), true)
 }
 
 // BindDisabled follows r for Disabled without rebuilding the control.

@@ -364,19 +364,27 @@ func (l *frameLoop) start() {
 	}
 	prev := runningLoop()
 	setRunning(l)
-	l.dispose = l.runtime().RootWith(l, func() {
+	defer func() {
+		if prev != nil {
+			setRunning(prev)
+		}
+	}()
+	// Keep l.owner unkeyed so widgets constructed lazily during root Layout
+	// (under WithOwner(l.owner, ...)) receive nil AutoID instead of drifting
+	// positional keys on every rebuild, while setup and build run inside a
+	// keyed child root so top-level View/Reactive blocks get stable AutoIDs.
+	l.dispose = l.runtime().Root(func() {
 		reactive.CurrentOwner().SetLoop(l)
 		l.owner = reactive.CurrentOwner()
-		for _, fn := range l.setup {
-			fn()
-		}
-		// Root setup runs once. Reactive blocks own subsequent updates.
-		l.root = remembering(l.build)
+		reactive.RootWith(l, "", func() {
+			for _, fn := range l.setup {
+				fn()
+			}
+			// Root setup runs once. Reactive blocks own subsequent updates.
+			l.root = remembering(l.build)
+		})
 	})
 	l.setup = nil
-	if prev != nil {
-		setRunning(prev)
-	}
 }
 
 // close disposes the root owner, and with it every effect, memo and

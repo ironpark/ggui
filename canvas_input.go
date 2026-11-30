@@ -195,7 +195,11 @@ func (c *Canvas) FocusTrap(owner any, onEscape func(), fn func(dst *Canvas)) {
 		return
 	}
 	prev := c.scope
-	c.scope = &focusScope{owner: owner, escape: onEscape}
+	s := &focusScope{owner: owner, escape: onEscape}
+	if owner == nil || !isHashable(owner) {
+		s.owner = s
+	}
+	c.scope = s
 	defer func() { c.scope = prev }()
 	fn(c)
 }

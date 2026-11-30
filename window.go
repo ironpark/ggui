@@ -676,7 +676,7 @@ func (w *Window) wantsFrame(f frameInput) bool {
 		framestats.For(framestats.Time)
 	case wants.callback:
 		framestats.For(framestats.Callback)
-	case w.hasPosted():
+	case w.hasPosted() || (w.app != nil && w.app.hasAppPosted()):
 		framestats.For(framestats.Posted)
 	case wants.input:
 		framestats.For(framestats.Input)

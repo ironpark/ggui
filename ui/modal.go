@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"reflect"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
@@ -62,12 +63,50 @@ type (
 		auto any
 		kind string
 	}
-	modalTrapKey struct{ id any }
+	modalTrapKey struct {
+		id   any
+		kind string
+	}
 	modalPartKey struct {
 		id   any
 		part string
 	}
 )
+
+// comparableKey reports whether v can be compared with == without panicking,
+// including structs/arrays that contain non-comparable interface payloads.
+func comparableKey(v any) bool {
+	if v == nil {
+		return true
+	}
+	return comparableValue(reflect.ValueOf(v))
+}
+
+func comparableValue(v reflect.Value) bool {
+	if !v.IsValid() {
+		return true
+	}
+	if !v.Type().Comparable() {
+		return false
+	}
+	switch v.Kind() {
+	case reflect.Interface:
+		return v.IsNil() || comparableValue(v.Elem())
+	case reflect.Array:
+		for i := range v.Len() {
+			if !comparableValue(v.Index(i)) {
+				return false
+			}
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if !comparableValue(v.Field(i)) {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 // autoKey returns the current reactive owner's positional AutoID, or nil
 // outside any keyed root.
@@ -91,10 +130,10 @@ func (m *modal) stateKey() any {
 }
 
 // trapOwner returns a stable FocusTrap scope owner across rebuilds while
-// keeping fallback for unkeyed hoisted modals.
+// keeping fallback for unkeyed hoisted modals or uncomparable user keys.
 func (m *modal) trapOwner(fallback any) any {
-	if k := m.stateKey(); k != nil {
-		return modalTrapKey{id: k}
+	if k := m.stateKey(); k != nil && comparableKey(k) {
+		return modalTrapKey{id: k, kind: m.kind}
 	}
 	return fallback
 }

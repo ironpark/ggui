@@ -309,13 +309,25 @@ func (rt *Runtime) RootWith(identity any, fn func()) (dispose func()) {
 	return rootIn(rt, identity, "", true, fn)
 }
 
+func hasKeyRoot(o *Computation) bool {
+	for r := o; r != nil; r = r.owner {
+		if r.keyRoot != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // rootIn is RootWith with the root's runtime chosen: rt, or when nil the
 // owner's, or the goroutine's Base. A persistent root is Root's.
+// When rt is non-nil (an independent top-level runtime root such as a window
+// or app root), it is never attached to prevOwner so closing another window or
+// unmounting a component cannot dispose an independent window.
 func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) (dispose func()) {
 	r := &Computation{keyRoot: identity, origin: effectOrigin(), persistent: persistent}
 	sc, prevListener, prevOwner := enter(nil, r)
 	r.region = sc.region
-	if prevOwner != nil {
+	if rt == nil && prevOwner != nil {
 		r.loop, r.rt = prevOwner.loop, prevOwner.rt
 		if r.region == nil {
 			r.region = prevOwner.region
@@ -324,7 +336,14 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 			r.disposed = true
 		} else {
 			r.attach(prevOwner)
-			r.place(prevOwner, elem)
+			if persistent && identity == nil && hasKeyRoot(prevOwner) {
+				// Each persistent Root under a keyed ancestor gets its own
+				// mount token so independent controls created across Observe
+				// re-runs never collide on the same positional AutoID path.
+				r.keyRoot = r
+			} else {
+				r.place(prevOwner, elem)
+			}
 		}
 	}
 	switch {

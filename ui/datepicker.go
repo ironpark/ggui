@@ -25,12 +25,17 @@ type DatePickerWidget struct {
 	placeholderSet bool                   // Placeholder was called; otherwise the Strings give it
 	words          *Strings               // the Strings of the last layout
 	key            any
-	adoptedMonth   bool
+	token          *byte
 }
 
 type calendarViewState struct {
+	owner               *byte
 	location            *time.Location
 	active, last, first time.Time
+}
+
+func sameLocation(a, b *time.Location) bool {
+	return a == b || (a != nil && b != nil && a.String() == b.String())
 }
 
 var datePickerCalendarSlot = ggui.NewSlot[calendarViewState]("datepicker calendar")
@@ -65,7 +70,7 @@ func DateRangePicker(value ggui.Binding[DateRange]) *DatePickerWidget {
 // trigger's name while it has none, and how a date shows come from the
 // Strings at layout, unless Placeholder, Name and Format gave them.
 func newDatePicker(calendar *CalendarWidget) *DatePickerWidget {
-	d := &DatePickerWidget{calendar: calendar}
+	d := &DatePickerWidget{calendar: calendar, token: new(byte)}
 	d.button = Button("", func() { d.popup.Toggle() }).Outline()
 	d.button.value = func() string { return ggui.Untrack(d.text) }
 	// The panel is as wide as its calendar, as shadcn's w-auto popover is,
@@ -227,16 +232,16 @@ func (d *DatePickerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Paint implements ggui.Widget.
 func (d *DatePickerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	at := ggui.Anchor{Rect: r, ID: d.key}
-	if !d.adoptedMonth && dst != nil {
-		if prev, ok := dst.Retained(at, datePickerCalendarSlot); ok && prev.location == d.calendar.location && !prev.first.IsZero() {
+	if dst != nil {
+		if prev, ok := dst.Retained(at, datePickerCalendarSlot); ok && prev.owner != d.token && sameLocation(prev.location, d.calendar.location) && !prev.first.IsZero() {
 			d.calendar.active, d.calendar.last, d.calendar.first = prev.active, prev.last, prev.first
 			d.calendar.syncDate()
 		}
-		d.adoptedMonth = true
 	}
 	dst.Paint(d.popup, r)
 	if dst != nil {
 		dst.Retain(at, datePickerCalendarSlot, calendarViewState{
+			owner:    d.token,
 			location: d.calendar.location,
 			active:   d.calendar.active,
 			last:     d.calendar.last,

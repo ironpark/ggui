@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/runtime"
 	"github.com/ironpark/ggwd"
 )
@@ -673,4 +674,196 @@ func TestAppSetupAfterStartPanics(t *testing.T) {
 		}
 	}()
 	a.Setup(func() {})
+}
+
+func TestAppPostedClosingCurrentWindowRebindsSurvivingHostAndWorld(t *testing.T) {
+	t.Parallel()
+	envKey := NewEnvKey[int]("app-posted-rebind-env")
+	var (
+		post    func(func())
+		gotHost Host
+		gotEnv  int
+	)
+	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
+	a.Setup(func() {
+		SetEnv(Untrack(UseEnv).With(envKey, 9))
+		post = UIThread()
+	})
+	w2, err := a.OpenWindow(Config{Title: "second", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	a.startSetup()
+	a.Window.start()
+	w2.start()
+
+	post(func() { a.Window.Close() })
+	post(func() {
+		gotHost = UseHost()
+		gotEnv, _ = Untrack(UseEnv).Get(envKey)
+		SetEnv(Untrack(UseEnv).With(envKey, 11))
+	})
+	setRunning(&a.Window.frameLoop)
+	a.Window.runPosted()
+
+	if gotHost != Host(w2) {
+		t.Fatalf("UseHost after closing current window = %v, want surviving window %v", gotHost, w2)
+	}
+	if gotEnv != 9 {
+		t.Fatalf("UseEnv after closing current window = %d, want 9 (app world)", gotEnv)
+	}
+	if baseEnv, _ := Untrack(UseEnv).Get(envKey); baseEnv != 0 && runningLoop() == nil {
+		t.Fatalf("Base world polluted with %d", baseEnv)
+	}
+
+	// Closing the last surviving window inside runAppPosted must stop remaining callbacks cleanly.
+	afterLast := false
+	post(func() { w2.Close() })
+	post(func() { afterLast = true })
+	w2.runPosted()
+	if afterLast {
+		t.Fatal("subsequent app-posted callback ran after last window closed")
+	}
+}
+
+func TestAppDrainUpdatesAllSurvivingWindowsAndWantsFrame(t *testing.T) {
+	t.Parallel()
+	sig := State(0)
+	var post func(func())
+	appSeen, w1Seen, w2Seen := 0, 0, 0
+
+	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
+	a.Setup(func() {
+		post = UIThread()
+		Watch(sig, func(v int) { appSeen = v })
+	})
+	a.Window.Setup(func() {
+		Watch(sig, func(v int) { w1Seen = v })
+	})
+	w2, err := a.OpenWindow(Config{Title: "second", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2.Setup(func() {
+		Watch(sig, func(v int) { w2Seen = v })
+	})
+	defer a.Close()
+
+	a.startSetup()
+	a.running = true
+	a.Window.start()
+	w2.start()
+	a.Window.settle(Sz(80, 60))
+	w2.settle(Sz(80, 60))
+
+	// App-posted signal change must mark wantsFrame true and catchUp BOTH windows on drain.
+	post(func() { sig.Set(42) })
+	if !a.Window.wantsFrame(frameInput{}) {
+		t.Fatal("wantsFrame ignored pending app-posted work")
+	}
+	if err := a.drain(); err != nil {
+		t.Fatal(err)
+	}
+	if appSeen != 42 || w1Seen != 42 || w2Seen != 42 {
+		t.Fatalf("after drain(42): app=%d w1=%d w2=%d, want all 42", appSeen, w1Seen, w2Seen)
+	}
+
+	// App-posted callback that closes w1 AND mutates sig must still flush App.Setup & w2.
+	post(func() {
+		a.Window.Close()
+		sig.Set(77)
+	})
+	if err := a.drain(); err != nil {
+		t.Fatal(err)
+	}
+	if appSeen != 77 || w2Seen != 77 {
+		t.Fatalf("after drain(close w1 + 77): app=%d w2=%d, want 77, 77", appSeen, w2Seen)
+	}
+}
+
+func TestAppCloseDisposesDebouncedAfterForeignUIGoroutineStops(t *testing.T) {
+	t.Parallel()
+	src := State(0)
+	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
+	a.Setup(func() {
+		_ = Debounced(src, time.Hour)
+	})
+	a.startSetup()
+	a.Window.start()
+
+	// Simulate another goroutine having run frames (as ggwd_remote's UI goroutine does).
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.Window.beginFrame()
+		src.Set(1)
+		_ = a.Window.settle(Sz(80, 60))
+	}()
+	<-done
+
+	// Once the event loop goroutine exits, claiming UI thread ownership before
+	// Close (as App.Run's defer does) must dispose Debounced without panicking under ggui_debug.
+	reactive.MarkUIThread(a.runtime())
+	a.Close()
+}
+
+func TestTrapStackPrunesDeadMiddleEntriesWithoutLeaking(t *testing.T) {
+	t.Parallel()
+	outerOpen := State(false)
+	innerOpen := State(false)
+	var pagePressed int
+	pageBtn := onKey(sized(40, 20), func(ev KeyEvent) {
+		if ev.Kind == KeyPress && ev.Key == KeyEnter {
+			pagePressed++
+		}
+	})
+	outerBtn := onKey(sized(40, 20), func(KeyEvent) {})
+	innerBtn := onKey(sized(40, 20), func(KeyEvent) {})
+
+	tree := FromFuncs(
+		func(c Constraints, _ Env) Size { return c.Constrain(Sz(200, 120)) },
+		func(dst *Canvas, r Rect) {
+			dst.Paint(pageBtn, Rct(Pt(0, 0), Sz(40, 20)))
+			if Untrack(outerOpen.Get) {
+				dst.Overlay(func(dst *Canvas) {
+					dst.FocusTrap("outer", func() { outerOpen.Set(false) }, func(dst *Canvas) {
+						dst.Paint(outerBtn, Rct(Pt(20, 20), Sz(40, 20)))
+					})
+				})
+			}
+			if Untrack(innerOpen.Get) {
+				dst.Overlay(func(dst *Canvas) {
+					dst.FocusTrap("inner", func() { innerOpen.Set(false) }, func(dst *Canvas) {
+						dst.Paint(innerBtn, Rct(Pt(40, 40), Sz(40, 20)))
+					})
+				})
+			}
+		},
+	)
+	p := NewProbe(tree, Sz(200, 120))
+	defer p.Close()
+	p.Click(Pt(10, 10)) // focus pageBtn
+	p.Frame()
+
+	for range 20 {
+		outerOpen.Set(true)
+		p.Move(Pt(0, 0)) // dispatch runs updateTrap
+		innerOpen.Set(true)
+		p.Move(Pt(0, 0))
+		// Close outer while inner stays open.
+		outerOpen.Set(false)
+		p.Move(Pt(0, 0))
+		if got := len(p.input.trapStack); got != 1 {
+			t.Fatalf("trapStack leaked dead outer entry: len=%d, want 1", got)
+		}
+		// Close inner: focus must return to pageBtn.
+		innerOpen.Set(false)
+		p.Move(Pt(0, 0))
+	}
+	pagePressed = 0
+	p.Type(Mods{}, KeyEnter)
+	if pagePressed != 1 {
+		t.Fatalf("pagePressed = %d after closing inner modal, want 1", pagePressed)
+	}
 }

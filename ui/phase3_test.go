@@ -36,6 +36,14 @@ func TestVariantPatchComposesLazilyAndFollowsDerivedThemes(t *testing.T) {
 	if ui.ButtonPrimary.Style(recolored).Fill != recolored.Primary {
 		t.Fatal("Patch froze colors at registration instead of evaluating against effective theme")
 	}
+	// Patch after Restyle(t, nil) must fall back to Base instead of panicking.
+	nilRestyled := ui.ButtonPrimary.Restyle(base, nil)
+	afterNil := ui.ButtonPrimary.Patch(nilRestyled, func(_ *uitheme.Theme, s *ui.ButtonStyle) {
+		s.Shadow = true
+	})
+	if !ui.ButtonPrimary.Style(afterNil).Shadow {
+		t.Fatal("Patch after Restyle(t, nil) did not fall back to Base")
+	}
 }
 
 func TestFieldAndLabelUnwrapBoxSizedInput(t *testing.T) {
@@ -276,12 +284,12 @@ func TestInlineOffcanvasSidebarPreservesCollapsedToggleAcrossRebuilds(t *testing
 		t.Fatal("sidebar should be hidden after collapsing offcanvas")
 	}
 
-	// Rebuild while completely hidden: the new instance must adopt the collapsed state.
+	// Rebuild while completely hidden: the new instance must adopt the collapsed state
+	// on the VERY FIRST frame (no 1-frame flash).
 	rev.Set(1)
 	p.Frame()
-	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); ok {
-		t.Fatal("inline offcanvas Sidebar lost manual collapsed state across rebuild while hidden")
+		t.Fatal("inline offcanvas Sidebar flashed expanded or lost collapsed state on rebuild")
 	}
 }
 
@@ -311,14 +319,17 @@ func TestInlineSidebarPreservesManualExpandFromCollapsedTrueAcrossRebuilds(t *te
 	latest.Toggle()
 	p.Frame()
 	p.Advance(time.Second)
-	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); !ok {
-		t.Fatal("sidebar should be visible after Toggle()")
+	mainBefore, _ := p.Semantics().Find(ggui.RoleText, "main")
+	if mainBefore.Rect.Origin.X < 200 {
+		t.Fatalf("main text X = %v after Toggle(), want >= 200 (expanded sidebar)", mainBefore.Rect.Origin.X)
 	}
 
+	// Single frame after rebuild must NOT flash back to collapsed width!
 	rev.Set(1)
-	p.Frame()
-	p.Frame()
-	p.Advance(time.Second)
+	mainAfter, _ := p.Semantics().Find(ggui.RoleText, "main")
+	if mainAfter.Rect.Origin.X != mainBefore.Rect.Origin.X {
+		t.Fatalf("inline Sidebar flashed width on first rebuild frame: main X %v -> %v", mainBefore.Rect.Origin.X, mainAfter.Rect.Origin.X)
+	}
 	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); !ok {
 		t.Fatal("inline Sidebar lost manual expanded state across rebuild when configured Collapsed(true)")
 	}
@@ -499,19 +510,216 @@ func TestUnhashableKeyOnModalsAndControlsDoesNotPanic(t *testing.T) {
 	page := ggui.State("a")
 	day := ggui.State(time.Date(2026, time.March, 15, 0, 0, 0, 0, time.UTC))
 	badKey := []int{1}
+	bgClicks, modalClicks := 0, 0
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Column(
-			ui.Dialog(open, widget.Text("d")).Key(badKey),
-			ui.Sheet(open, widget.Text("s")).Key(badKey),
+			ui.Button("Open BadKey", func() { bgClicks++; open.Set(true) }),
+			ui.Dialog(open, ui.Button("Modal Confirm", func() { modalClicks++ })).CloseButton(false).Key(badKey),
+			ui.Sheet(ggui.State(false), widget.Text("s")).Key(badKey),
 			ui.Sidebar(page, ui.SidebarItem("a", "A")).Key(badKey),
 			ui.DatePicker(day).Key(badKey),
 		)
 	}, ggui.Sz(400, 300))
 	defer p.Close()
 	p.Frame()
-	open.Set(true)
+	btn, ok := p.Find("Open BadKey")
+	if !ok {
+		t.Fatal("Open BadKey button not found")
+	}
+	p.Click(btn.Center())
+	p.Advance(time.Second)
+	// Even with an unhashable user key, FocusTrap must still contain focus inside the dialog.
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if modalClicks != 1 || bgClicks != 1 {
+		t.Fatalf("unhashable-key modal FocusTrap leaked: modalClicks=%d bgClicks=%d, want 1, 1", modalClicks, bgClicks)
+	}
+}
+
+func TestInlineFieldCardPressRebuildReleasePreservesClick(t *testing.T) {
+	t.Parallel()
+	on := ggui.State(false)
+	rev := ggui.State(0)
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = rev.Get()
+			return ui.Field("Agree", ui.Switch(on, "")).Help("Terms").Card()
+		})
+	}, ggui.Sz(320, 120))
+	defer p.Close()
 	p.Frame()
+	title, ok := p.Semantics().Find(ggui.RoleText, "Agree")
+	if !ok {
+		t.Fatal("FieldCard title not found")
+	}
+	p.Press(title.Rect.Center())
+	rev.Set(1)
+	p.Frame()
+	p.Release(title.Rect.Center())
+	if !ggui.Untrack(on.Get) {
+		t.Fatal("Field.Card lost Press -> rebuild -> Release click (Layout AutoID drift)")
+	}
+}
+
+func TestSidebarAndDatePickerExplicitKeyAlternatingInstancesAdoptEveryTime(t *testing.T) {
+	t.Parallel()
+	// 1. Alternating pre-built Sidebar instances A -> B -> A with shared explicit Key.
+	page := ggui.State("inbox")
+	which := ggui.State(0)
+	barA := ui.Sidebar(page, ui.SidebarItem("inbox", "Inbox")).Key("shared-nav")
+	barB := ui.Sidebar(page, ui.SidebarItem("inbox", "Inbox")).Key("shared-nav")
+
+	p := ggui.NewProbe(ggui.View(which, func(n int) ggui.Widget {
+		if n%2 == 0 {
+			return barA
+		}
+		return barB
+	}), ggui.Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+	barA.Toggle()
+	p.Frame()
+	p.Advance(time.Second)
+	// Switch A -> B: B adopts collapsed state from A.
+	which.Set(1)
+	p.Frame()
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); ok {
+		t.Fatal("barB did not adopt collapsed state from barA")
+	}
+	// Expand barB, then switch B -> A: A must adopt expanded state back from B.
+	barB.Toggle()
+	p.Frame()
+	p.Advance(time.Second)
+	which.Set(2)
+	p.Frame()
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); !ok {
+		t.Fatal("barA did not re-adopt expanded state from barB on second switch")
+	}
+
+	// 2. Alternating pre-built DatePicker instances A -> B -> A with shared explicit Key.
+	sel := ggui.State(time.Date(2026, time.March, 15, 0, 0, 0, 0, time.UTC))
+	whichDP := ggui.State(0)
+	dpA := ui.DatePicker(sel).Name("Pick").Key("shared-dp")
+	dpB := ui.DatePicker(sel).Name("Pick").Key("shared-dp")
+	p2 := ggui.NewProbe(widget.Padding(ggui.View(whichDP, func(n int) ggui.Widget {
+		if n%2 == 0 {
+			return widget.Align(dpA).At(0, 0)
+		}
+		return widget.Align(dpB).At(0, 0)
+	}), 16), ggui.Sz(480, 420))
+	defer p2.Close()
+	p2.Frame()
+	// Browse A to April, close, switch to B, browse B to May, close, switch back to A.
+	trig, _ := p2.Semantics().Find(ggui.RoleButton, "Pick")
+	p2.Click(trig.Rect.Center())
+	p2.Advance(time.Second)
+	nextBtn, _ := p2.Semantics().Find(ggui.RoleButton, "Next month")
+	p2.Click(nextBtn.Rect.Center())
+	p2.Type(ggui.Mods{}, ggui.KeyEscape)
+	p2.Advance(time.Second)
+
+	whichDP.Set(1)
+	p2.Frame()
+	trig, _ = p2.Semantics().Find(ggui.RoleButton, "Pick")
+	p2.Click(trig.Rect.Center())
+	p2.Advance(time.Second)
+	nextBtn, _ = p2.Semantics().Find(ggui.RoleButton, "Next month")
+	p2.Click(nextBtn.Rect.Center())
+	p2.Type(ggui.Mods{}, ggui.KeyEscape)
+	p2.Advance(time.Second)
+
+	whichDP.Set(2)
+	p2.Frame()
+	trig, _ = p2.Semantics().Find(ggui.RoleButton, "Pick")
+	p2.Click(trig.Rect.Center())
+	p2.Advance(time.Second)
+	if _, ok := p2.Semantics().Find(ggui.RoleText, "May 2026"); !ok {
+		t.Fatalf("dpA did not re-adopt May 2026 from dpB; tree:\n%s", p2.Semantics())
+	}
+}
+
+func TestDrawerSnapPointResetInvalidatesAndWindowProbeAnimatesOverlayMotion(t *testing.T) {
+	t.Parallel()
+	// 1. Normal motion WindowProbe: Drawer overlay snapMotion must not be skipped.
+	open := ggui.State(true)
+	var d *ui.SheetWidget
+	wp := ggui.NewWindowProbe(func() ggui.Widget {
+		d = ui.Drawer(open, widget.Text("body")).SnapPoints(80, 160).HandleBar(true)
+		return widget.Column(widget.Text("page"), d)
+	}, ggui.Sz(400, 400))
+	defer wp.Close()
+	wp.Step(0)
+	// Request semantics once so WindowProbe publishes its accessibility tree.
+	_ = wp.Window().Semantics()
+	for range 40 {
+		wp.Step(25 * time.Millisecond)
+	}
+	grip, ok := wp.Window().Semantics().Find(ggui.RoleSlider, "")
+	if !ok {
+		t.Fatal("drawer grip not found in WindowProbe")
+	}
+	wp.Window().PerformAction(grip.ID, ggui.Action{Kind: ggui.ActionIncrement})
+	for range 60 {
+		wp.Step(16 * time.Millisecond)
+	}
+	if top := d.Rect().Origin.Y; top > 245 {
+		t.Fatalf("WindowProbe drawer stuck at y=%v after ActionIncrement, want ~240 (400-160)", top)
+	}
+
+	// 2. ReducedMotion: explicit SnapPoint(0) after user picked 1 must invalidate and return to 80.
+	open2 := ggui.State(true)
+	var d2 *ui.SheetWidget
+	wp2 := ggui.NewWindowProbe(func() ggui.Widget {
+		d2 = ui.Drawer(open2, widget.Text("body")).SnapPoints(80, 160).HandleBar(true)
+		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Text("page"), d2))
+	}, ggui.Sz(400, 400))
+	defer wp2.Close()
+	wp2.Step(0)
+	_ = wp2.Window().Semantics()
+	wp2.Step(16 * time.Millisecond)
+	grip2, ok := wp2.Window().Semantics().Find(ggui.RoleSlider, "")
+	if !ok {
+		t.Fatal("drawer2 grip not found in WindowProbe")
+	}
+	wp2.Window().PerformAction(grip2.ID, ggui.Action{Kind: ggui.ActionIncrement})
+	wp2.Step(16 * time.Millisecond)
+	wp2.Step(16 * time.Millisecond)
+	if top := d2.Rect().Origin.Y; top != 240 {
+		t.Fatalf("before SnapPoint(0), y=%v, want 240", top)
+	}
+	wp2.Window().Post(func() { d2.SnapPoint(0) })
+	wp2.Step(16 * time.Millisecond)
+	wp2.Step(16 * time.Millisecond)
+	if top := d2.Rect().Origin.Y; top != 320 {
+		t.Fatalf("after SnapPoint(0), y=%v, want 320 (400-80)", top)
+	}
+}
+
+func TestDialogAndSheetWithSameExplicitKeyKeepSeparateFocusTraps(t *testing.T) {
+	t.Parallel()
+	dlgOpen := ggui.State(true)
+	sheetOpen := ggui.State(true)
+	dlgClicks, sheetClicks := 0, 0
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(
+			ui.Dialog(dlgOpen, ui.Button("DlgBtn", func() { dlgClicks++ })).CloseButton(false).Key("same"),
+			ui.Sheet(sheetOpen, ui.Button("SheetBtn", func() { sheetClicks++ })).CloseButton(false).Key("same"),
+		)
+	}, ggui.Sz(480, 320))
+	defer p.Close()
+	p.Advance(0)
+	p.Advance(time.Second)
+
+	// Sheet painted second is on top: Tab must stay inside Sheet, Enter activates SheetBtn only.
+	p.Type(ggui.Mods{}, ggui.KeyTab)
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if sheetClicks != 1 || dlgClicks != 0 {
+		t.Fatalf("same-key Dialog and Sheet shared FocusTrap: sheet=%d dlg=%d, want 1, 0", sheetClicks, dlgClicks)
+	}
 }
 
 func TestNestedModalEscapeRestoresOuterOpenerFocus(t *testing.T) {

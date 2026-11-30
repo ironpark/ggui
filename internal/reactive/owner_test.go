@@ -403,3 +403,47 @@ func TestDisposedChildrenLeaveOwnerInCreationOrder(t *testing.T) {
 		t.Fatal("closed owner retains children")
 	}
 }
+
+func TestRuntimeRootDetachesFromEnclosingOwner(t *testing.T) {
+	t.Parallel()
+	rt := NewRuntime()
+	disposedInner := false
+	var disposeInner func()
+
+	disposeOuter := rt.Root(func() {
+		disposeInner = rt.Root(func() {
+			OnCleanup(func() { disposedInner = true })
+		})
+	})
+	defer disposeInner()
+
+	disposeOuter()
+	if disposedInner {
+		t.Fatal("independent (rt *Runtime).Root was disposed when enclosing owner disposed")
+	}
+	disposeInner()
+	if !disposedInner {
+		t.Fatal("independent root did not run its own cleanup on dispose")
+	}
+}
+
+func TestPersistentRootsUnderKeyedAncestorGetDistinctAutoIDs(t *testing.T) {
+	t.Parallel()
+	rt := NewRuntime()
+	tick := State(0)
+	var ids []any
+	dispose := rt.RootWith("root", func() {
+		Observe(func() {
+			_ = tick.Get()
+			Root(func() {
+				ids = append(ids, AutoID())
+			})
+		})
+	})
+	defer dispose()
+	tick.Set(1)
+	rt.Flush()
+	if len(ids) != 2 || ids[0] == nil || ids[1] == nil || ids[0] == ids[1] {
+		t.Fatalf("persistent Roots across Observe re-runs produced colliding AutoIDs: %#v", ids)
+	}
+}

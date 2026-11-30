@@ -96,7 +96,7 @@ func (w *ResizableWidget) Key(k any) *ResizableWidget { w.Interactive.SetKey(k);
 func (w *SelectWidget[T]) Key(k any) *SelectWidget[T] { w.Interactive.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *SidebarWidget) Key(k any) *SidebarWidget { w.Interactive.SetKey(k); return w }
+func (w *SidebarWidget) Key(k any) *SidebarWidget { w.setKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
 func (w *SliderWidget) Key(k any) *SliderWidget { w.Interactive.SetKey(k); return w }

@@ -31,7 +31,7 @@ func NewVariant[S any](name string, style func(*uitheme.Theme) S) *Variant[S] {
 
 // Style is v's look under t: the one Restyle gave it there, or its own.
 func (v *Variant[S]) Style(t *uitheme.Theme) S {
-	if style, ok := t.Get(v.key); ok {
+	if style, ok := t.Get(v.key); ok && style != nil {
 		return style(t)
 	}
 	return v.base(t)
@@ -66,7 +66,7 @@ func (v *Variant[S]) Patch(t *uitheme.Theme, patch func(*uitheme.Theme, *S)) *ui
 		return t
 	}
 	prev, ok := t.Get(v.key)
-	if !ok {
+	if !ok || prev == nil {
 		prev = v.base
 	}
 	return t.Set(v.key, func(th *uitheme.Theme) S {

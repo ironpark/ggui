@@ -20,11 +20,47 @@ func (in *inputState) hasScope(owner any) bool {
 	return false
 }
 
+// pruneTraps drops entries below the top of trapStack whose scope is no longer
+// painted, carrying each dropped entry's return target upward to the next
+// surviving entry so closing an outer modal while an inner stays open neither
+// leaks dead entries nor loses the outer return target.
+func (in *inputState) pruneTraps() {
+	if len(in.trapStack) <= 1 {
+		return
+	}
+	w := 0
+	var carry *hitRegion
+	for i := 0; i < len(in.trapStack)-1; i++ {
+		e := in.trapStack[i]
+		if !in.hasScope(e.owner) {
+			if carry == nil {
+				carry = e.ret
+			}
+			continue
+		}
+		if carry != nil {
+			e.ret = carry
+			carry = nil
+		}
+		in.trapStack[w] = e
+		w++
+	}
+	top := in.trapStack[len(in.trapStack)-1]
+	if carry != nil {
+		top.ret = carry
+	}
+	in.trapStack[w] = top
+	w++
+	clear(in.trapStack[w:])
+	in.trapStack = in.trapStack[:w]
+}
+
 // updateTrap notices a focus scope appearing or going. When one appears,
 // focus that is outside it moves to its first key region and where focus
 // was is remembered on trapStack; when it goes, focus returns to where it
 // was before that scope appeared (including inside an outer modal).
 func (in *inputState) updateTrap() {
+	in.pruneTraps()
 	var owner any
 	if s := in.activeScope(); s != nil {
 		owner = s.owner

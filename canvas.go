@@ -520,11 +520,22 @@ func (c *Canvas) Size() Size {
 func (c *Canvas) paintOverlays() {
 	f := c.fs()
 	f.overlaid = f.overlaid || len(f.overlays) > 0
+	clock := f.clock
+	if clock == nil {
+		clock = &activeWorld().frame
+	}
 	saved := f.cur
 	for i := 0; i < len(f.overlays); i++ {
 		o := f.overlays[i]
 		f.cur = regionCursor{}
+		before := clock.marks.Load()
 		paintOverlay(c, o)
+		if clock.marks.Load() != before {
+			// Overlay callbacks paint outside any widget paintScope, so an
+			// active Motion or clock read inside one (such as Drawer snapMotion)
+			// must mark motionLost so the next frame is not skipped.
+			f.motionLost = true
+		}
 	}
 	f.cur = saved
 	clear(f.overlays)

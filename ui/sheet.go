@@ -495,16 +495,29 @@ func (s *SheetWidget) SnapPoints(points ...float64) *SheetWidget {
 // SnapPoint selects a zero-based snap index and detaches any controlled binding.
 // Out-of-range indices are clamped when used.
 func (s *SheetWidget) SnapPoint(index int) *SheetWidget {
+	before := -1
+	if len(s.snapPoints) > 0 {
+		before = s.selectedSnap()
+	}
+	changed := false
 	if s.snapBinding != nil {
 		s.snapBinding = nil
-		s.props.Changed()
+		changed = true
 	}
 	if s.state != nil {
 		s.state.snapPicked = false
 		s.state.configured = index
 	}
-	defer property.Watch(&s.props, &s.snapIndex)()
-	s.snapIndex = index
+	if s.snapIndex != index {
+		s.snapIndex = index
+		changed = true
+	}
+	if len(s.snapPoints) > 0 && s.selectedSnap() != before {
+		changed = true
+	}
+	if changed {
+		s.props.Changed()
+	}
 	return s
 }
 

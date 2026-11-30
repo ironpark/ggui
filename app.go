@@ -91,11 +91,14 @@ func New(cfg Config, build Builder) *App {
 	return a
 }
 
-// Setup registers fn to run under the app's own root owner before the first
-// window opens, so app-wide derived values, theme bindings, and watchers
-// outlive individual windows and are disposed by App.Close after the last
-// window closes. For per-window setup tied to one window's lifetime, use
-// Window.Setup. Call it before Run.
+// Setup registers fn to run under the app's own root owner before any
+// Window.Setup and before the first window opens, so app-wide derived values,
+// theme bindings, watchers, Resource, Debounced, and UIThread outlive
+// individual windows and are disposed by App.Close after the last window
+// closes. Inside fn, UseHost returns the main window (so methods tied to that
+// window, like Host.Post or Shortcut, end when the main window closes); for
+// per-window setup tied to one window's lifetime, use Window.Setup. Call it
+// before Run.
 //
 //	app.Setup(func() {
 //	    ggui.Watch(background, func(c color.Color) {
@@ -103,7 +106,10 @@ func New(cfg Config, build Builder) *App {
 //	    })
 //	})
 func (a *App) Setup(fn func()) *App {
-	if a.setupStarted || a.quit.Load() {
+	if a.quit.Load() {
+		panic("ggui: App.Setup called on a closed App")
+	}
+	if a.setupStarted {
 		panic("ggui: App.Setup must be called before Run")
 	}
 	if fn == nil {
@@ -135,6 +141,14 @@ func (a *App) startSetup() {
 	a.dispose = a.runtime().RootWith(a, func() {
 		a.owner = reactive.CurrentOwner()
 	})
+	ok := false
+	defer func() {
+		if !ok && a.dispose != nil {
+			dispose := a.dispose
+			a.dispose, a.owner = nil, nil
+			dispose()
+		}
+	}()
 	reactive.WithOwner(a.owner, func() {
 		for _, fn := range fns {
 			if a.quit.Load() || a.owner == nil || a.owner.Disposed() {
@@ -143,6 +157,7 @@ func (a *App) startSetup() {
 			fn()
 		}
 	})
+	ok = true
 }
 
 // postApp queues fn on the app's own post queue and wakes open windows, used
@@ -182,10 +197,12 @@ func (a *App) runAppPosted() {
 		if a.quit.Load() {
 			return
 		}
-		if cur := runningLoop(); cur != nil && cur.closed {
-			if ws := a.Windows(); len(ws) > 0 {
-				setRunning(&ws[0].frameLoop)
+		if cur := runningLoop(); cur == nil || cur.closed {
+			ws := a.Windows()
+			if len(ws) == 0 {
+				return
 			}
+			setRunning(&ws[0].frameLoop)
 		}
 		before := reactive.StateGen()
 		fn()
@@ -307,6 +324,9 @@ func (a *App) Run() error {
 	recordIfAsked()
 	defer func() {
 		a.running = false
+		// ggwd.Run has stopped its event loop, so this goroutine safely claims
+		// UI-thread ownership for any remaining teardown (e.g. engine error).
+		reactive.MarkUIThread(a.runtime())
 		a.Close()
 		appRunning.Store(false)
 		runningApp.CompareAndSwap(a, nil)
@@ -354,7 +374,7 @@ func (a *App) handleEvent(ev ggwd.Event) error {
 		}
 	}
 	a.forgetClosed()
-	if a.quit.Load() {
+	if a.quit.Load() || (a.running && len(a.Windows()) == 0) {
 		a.Close()
 		return ggwd.Termination
 	}
@@ -365,7 +385,6 @@ func (a *App) handleEvent(ev ggwd.Event) error {
 // exist first: the menu bar, the status bar and somewhere for a click on a
 // notification to go.
 func (a *App) onStart() error {
-	a.running = true
 	a.startSetup()
 	if a.quit.Load() {
 		a.Close()
@@ -374,6 +393,7 @@ func (a *App) onStart() error {
 	if Appearance(appearance.Load()) != AppearanceSystem {
 		applyAppearance()
 	}
+	a.running = true
 	for i, w := range a.Windows() {
 		if a.quit.Load() {
 			a.Close()
@@ -442,8 +462,18 @@ func (a *App) drain() error {
 	}
 	a.draining.Store(true)
 	defer a.draining.Store(false)
+	appStateChanged, appLayoutChanged := false, false
+	if a.hasAppPosted() {
+		if ws := a.Windows(); len(ws) > 0 {
+			setRunning(&ws[0].frameLoop)
+			state, layout := reactive.StateGen(), layoutGen()
+			a.runAppPosted()
+			appStateChanged = reactive.StateGen() != state
+			appLayoutChanged = layoutGen() != layout
+		}
+	}
 	for _, w := range a.Windows() {
-		if !w.hasPosted() && !a.hasAppPosted() {
+		if !w.hasPosted() && !appStateChanged && !appLayoutChanged {
 			continue
 		}
 		setRunning(&w.frameLoop)
@@ -455,8 +485,8 @@ func (a *App) drain() error {
 		// catchUp settles the layout, so the frame cannot tell it changed:
 		// work that changed it is painted whole. Work that changed nothing
 		// leaves the frame free to be painted in part.
-		stateChanged := reactive.StateGen() != state
-		layoutChanged := layoutGen() != layout
+		stateChanged := appStateChanged || reactive.StateGen() != state
+		layoutChanged := appLayoutChanged || layoutGen() != layout
 		if stateChanged || layoutChanged {
 			var reason dirtyReason
 			if stateChanged {
@@ -471,7 +501,7 @@ func (a *App) drain() error {
 		}
 	}
 	a.forgetClosed()
-	if a.quit.Load() {
+	if a.quit.Load() || (a.running && len(a.Windows()) == 0) {
 		a.Close()
 		return ggwd.Termination
 	}

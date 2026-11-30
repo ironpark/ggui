@@ -426,7 +426,12 @@ func Flexible(child ggui.Widget) *FlexWidget {
 func Spacer() *FlexWidget { return Expanded(Box()) }
 
 // Child returns the wrapped child widget.
-func (f *FlexWidget) Child() ggui.Widget { return f.child }
+func (f *FlexWidget) Child() ggui.Widget {
+	if f == nil {
+		return nil
+	}
+	return f.child
+}
 
 // Layout implements Widget.
 func (f *FlexWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -512,7 +517,12 @@ func Align(child ggui.Widget) *AlignWidget { return &AlignWidget{x: 0.5, y: 0.5,
 func Center(child ggui.Widget) *AlignWidget { return Align(child) }
 
 // Child returns the aligned child widget.
-func (a *AlignWidget) Child() ggui.Widget { return a.child }
+func (a *AlignWidget) Child() ggui.Widget {
+	if a == nil {
+		return nil
+	}
+	return a.child
+}
 
 // At places the child at a fraction of the free space on each axis: (0, 0)
 // is the top-left corner, (1, 1) the bottom-right, (0.5, 0.5) the center.
