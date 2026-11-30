@@ -8,8 +8,8 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/geom"
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggui/internal/region"
 	"github.com/ironpark/ggwd"
 )
 
@@ -143,7 +143,7 @@ func TestRepaintRectQueuesRegionsForTheNextFrame(t *testing.T) {
 	if len(got) > mostRepaints {
 		t.Fatalf("%d regions kept apart; want at most %d", len(got), mostRepaints)
 	}
-	all := region.CoverAll(got)
+	all := geom.CoverRegions(got)
 	if all.Origin.X != 0 || all.Origin.X+all.Size.W != float64(mostRepaints)*10+5 {
 		t.Fatalf("regions %v lost some of what was asked", got)
 	}

@@ -1,8 +1,4 @@
-// Package frametest_test checks what a window's frames show, pixel by
-// pixel, against what they would show painted whole. It runs inside a frame
-// of the renderer, which reading an image needs, and so is a package of its
-// own: the ggui package's tests run with none.
-package frametest_test
+package pixeltest_test
 
 import (
 	"bytes"
@@ -13,12 +9,9 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gfxtest"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
-
-func TestMain(m *testing.M) { gfxtest.MainInFrame(m) }
 
 // refresh is a display's, the time between frames.
 const refresh = 16 * time.Millisecond

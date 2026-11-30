@@ -1,15 +1,8 @@
-// Package region is how a frame picks the parts of a window it paints
-// again: rectangles grown by what is drawn around them, merged where they
-// meet, and folded into one when there are too many to keep apart. An
-// empty rectangle is no region and drops out of every union.
-package region
+package geom
 
-import "github.com/ironpark/ggui/layout"
-
-type Rect = layout.Rect
-
-// CoverAll is the Rect around every Rect of sets that is not empty.
-func CoverAll(sets ...[]Rect) Rect {
+// CoverRegions is the Rect around every Rect of sets that is not empty.
+// An empty rectangle is no region and drops out of every union.
+func CoverRegions(sets ...[]Rect) Rect {
 	var all Rect
 	for _, rs := range sets {
 		for _, r := range rs {
@@ -19,11 +12,11 @@ func CoverAll(sets ...[]Rect) Rect {
 	return all
 }
 
-// Merge returns rs as a frame paints them: each grown by slack and cut to
-// window, those that come within slack of one another merged, and, when
-// more than most are left, the one Rect around them all. rs is not
+// MergeRegions returns rs as a frame paints them: each grown by slack and
+// cut to window, those that come within slack of one another merged, and,
+// when more than most are left, the one Rect around them all. rs is not
 // changed.
-func Merge(rs []Rect, window Rect, slack float64, most int) []Rect {
+func MergeRegions(rs []Rect, window Rect, slack float64, most int) []Rect {
 	out := make([]Rect, 0, len(rs))
 	for _, r := range rs {
 		if r = r.Grow(slack).Intersect(window); !r.Empty() {
@@ -52,7 +45,7 @@ func Merge(rs []Rect, window Rect, slack float64, most int) []Rect {
 		}
 	}
 	if len(out) > most {
-		out = append(out[:0], CoverAll(out))
+		out = append(out[:0], CoverRegions(out))
 	}
 	return out
 }

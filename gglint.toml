@@ -32,7 +32,7 @@ text = "^G602: "
 
 # The cancel func is kept in the Entry and called when the entry goes.
 [[exclude]]
-paths = ["^internal/imgcache/imgcache\\.go$"]
+paths = ["^widget/internal/imgcache/imgcache\\.go$"]
 rules = ["gosec"]
 text = "^G118: "
 

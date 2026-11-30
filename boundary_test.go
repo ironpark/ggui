@@ -18,7 +18,7 @@ func TestEnginePackagesStayBelowTheUI(t *testing.T) {
 	t.Parallel()
 	// The Taskfile's bench default, ENGINES, is these with reactive, less
 	// gem, which has nothing to measure.
-	engines := []string{"internal/fontsys", "internal/textlayout", "internal/paragraph", "internal/imgcache", "internal/render", "internal/region", "internal/framestats", "internal/textedit", "internal/editlayout", "internal/kinetics", "internal/virtual", "internal/geom", "internal/gem", "layout", "ui/internal/markdown"}
+	engines := []string{"internal/fontsys", "internal/textlayout", "internal/paragraph", "widget/internal/imgcache", "internal/render", "internal/framestats", "internal/textedit", "widget/internal/editlayout", "internal/kinetics", "widget/internal/virtual", "internal/geom", "internal/gem", "layout", "ui/internal/markdown"}
 	forbidden := []string{"github.com/ironpark/ggui", "github.com/ironpark/ggui/internal/reactive", "github.com/ironpark/ggui/property"}
 	for _, pkg := range engines {
 		out, err := exec.Command("go", "list", "-deps", "./"+pkg).Output()

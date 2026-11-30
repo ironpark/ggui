@@ -1,5 +1,6 @@
-// Package geom holds path outlines of lines and Bézier curves that answer
-// whether they contain a point and what bounds they cover.
+// Package geom holds pure 2D geometry helpers built on layout's primitives:
+// path outlines of lines and Bézier curves (point containment and bounds)
+// and repaint-region merging for partial-frame rendering.
 package geom
 
 import "github.com/ironpark/ggui/layout"

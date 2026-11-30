@@ -1,6 +1,7 @@
-// Package pixeltest holds tests that read what widgets paint, under
-// uitest.Main.
-package pixeltest
+// Package pixeltest_test holds tests that read rendered pixels inside a
+// single renderer frame under uitest.Main: both widget pixel assertions and
+// partial-repaint frame comparisons against full-frame renders.
+package pixeltest_test
 
 import (
 	"image"

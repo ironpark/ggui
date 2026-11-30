@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/gem"
-	"github.com/ironpark/ggui/internal/virtual"
+	"github.com/ironpark/ggui/widget/internal/virtual"
 )
 
 // The parts of EachWidget that work with an enclosing Scroll: section

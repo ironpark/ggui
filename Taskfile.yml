@@ -5,7 +5,7 @@ vars:
   # The packages bench:save and bench:compare measure by default. Those
   # among them below the UI are also listed in boundary_test.go, which
   # keeps them from importing it.
-  ENGINES: ./internal/reactive ./internal/fontsys ./internal/textlayout ./internal/paragraph ./internal/imgcache ./internal/render ./internal/region ./internal/framestats ./internal/textedit ./internal/editlayout ./internal/kinetics ./internal/virtual ./internal/geom ./layout ./ui/internal/markdown
+  ENGINES: ./internal/reactive ./internal/fontsys ./internal/textlayout ./internal/paragraph ./widget/internal/imgcache ./internal/render ./internal/framestats ./internal/textedit ./widget/internal/editlayout ./internal/kinetics ./widget/internal/virtual ./internal/geom ./layout ./ui/internal/markdown
 
 tasks:
   default:

@@ -1,4 +1,4 @@
-package pixeltest
+package pixeltest_test
 
 import (
 	"image/color"

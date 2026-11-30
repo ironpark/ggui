@@ -21,8 +21,8 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/framestats"
-	"github.com/ironpark/ggui/internal/imgcache"
 	"github.com/ironpark/ggui/internal/reactive/goid"
+	"github.com/ironpark/ggui/widget/internal/imgcache"
 )
 
 func TestImageLayoutKeepsAspect(t *testing.T) {

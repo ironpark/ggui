@@ -3,8 +3,8 @@ package widget
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/a11y"
-	"github.com/ironpark/ggui/internal/editlayout"
 	"github.com/ironpark/ggui/internal/textedit"
+	"github.com/ironpark/ggui/widget/internal/editlayout"
 )
 
 // Semantics implements Semantic.

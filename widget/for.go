@@ -9,8 +9,8 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggui/internal/virtual"
 	"github.com/ironpark/ggui/property"
+	"github.com/ironpark/ggui/widget/internal/virtual"
 )
 
 // EachWidget is a keyed, reactive list: it watches a Readable of items, keeps one

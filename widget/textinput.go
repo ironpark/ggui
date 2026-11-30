@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/editlayout"
 	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/paragraph"
 	"github.com/ironpark/ggui/internal/reactive"
@@ -17,6 +16,7 @@ import (
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/property"
+	"github.com/ironpark/ggui/widget/internal/editlayout"
 )
 
 // TextInputWidget is a text editor bound to a StateValue[string]: typing writes

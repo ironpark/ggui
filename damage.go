@@ -9,8 +9,8 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/geom"
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggui/internal/region"
 )
 
 // A frame that only time asks for, because a widget read the clock, eased
@@ -117,7 +117,7 @@ func (f *frameState) notePointer(s *paintScope) {
 	case len(f.pointerAt) >= mostRepaints:
 		// Past so many, one that moves as it is painted in part, they are
 		// the one region around them all.
-		f.pointerAt = append(f.pointerAt[:0], region.CoverAll(f.pointerAt).Cover(s.bounds))
+		f.pointerAt = append(f.pointerAt[:0], geom.CoverRegions(f.pointerAt).Cover(s.bounds))
 	default:
 		f.pointerAt = append(f.pointerAt, s.bounds)
 	}
@@ -170,7 +170,7 @@ func (f *frameState) skips(c *Canvas, r Rect) bool {
 // them: grown by motionSlack, cut to the window, and merged where they
 // overlap, or into one when there are many.
 func motionRegions(motion []Rect, window Rect) []Rect {
-	return region.Merge(motion, window, motionSlack, mostMotionRegions)
+	return geom.MergeRegions(motion, window, motionSlack, mostMotionRegions)
 }
 
 // motionState is what a frame that only time asks for repaints. scopes
@@ -349,7 +349,7 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 		return image.Rectangle{}
 	}
 	window := Rct(Point{}, w.logicalSize(target))
-	all := region.CoverAll(contained, w.motion, asked)
+	all := geom.CoverRegions(contained, w.motion, asked)
 	all = all.Intersect(window)
 	if all.Empty() || all.Size.W*all.Size.H > mostContained*window.Size.W*window.Size.H {
 		framestats.Refuse("too much changed")
@@ -652,7 +652,7 @@ func (w *Window) addRepaints(rs []Rect) {
 // them, they become the one region around them all.
 func (w *Window) addRepaintLocked(r Rect) {
 	if len(w.repaints) >= mostRepaints {
-		r = r.Cover(region.CoverAll(w.repaints))
+		r = r.Cover(geom.CoverRegions(w.repaints))
 		w.repaints = w.repaints[:0]
 	}
 	w.repaints = append(w.repaints, r)
