@@ -71,8 +71,8 @@ github.com/goreleaser/nfpm/v2 v2.48.0 h1:Yvd07lX8YqDD+rtTwVqyeQiDX+7cnun/jFbZD50
 github.com/goreleaser/nfpm/v2 v2.48.0/go.mod h1:6fjcqbb3diRwI2Za+/s1QSc9QoeWGbYvV2GQZ2yVdEo=
 github.com/huandu/xstrings v1.5.0 h1:2ag3IFq9ZDANvthTwTiqSSZLjDc+BedvHPAp5tJy2TI=
 github.com/huandu/xstrings v1.5.0/go.mod h1:y5/lhBue+AyNmUVz9RLU9xbLR0o4KIIExikq4ovT0aE=
-github.com/ironpark/fswatch v0.4.0 h1:IdZ2Ao1AvDqqUVmq3tiAswb/afLzq7NsgcKcrunqkL8=
-github.com/ironpark/fswatch v0.4.0/go.mod h1:ZvQtBMrayclPX0tlZ8rj6tBCORd8Zx5MvS9fZrN6mHo=
+github.com/ironpark/fswatch v0.4.1 h1:vuVlK3vczmeE2PsjRBmOUu66xcQCCtcPwv1Q6p2wAYo=
+github.com/ironpark/fswatch v0.4.1/go.mod h1:ZvQtBMrayclPX0tlZ8rj6tBCORd8Zx5MvS9fZrN6mHo=
 github.com/ironpark/zapp v1.7.1 h1:X1ErLTnm6j2FQKyGGznsAP5UDXTB/8dHzU6q8zMIhag=
 github.com/ironpark/zapp v1.7.1/go.mod h1:hMchPx9AbI2ZxyBscXjjG9N0ICBi9hiY9tb7UZ/GHxg=
 github.com/ironpark/zapp/pkg/signing/rcodesign/lib v1.0.1 h1:pqIolpkwjzaBdqnj2Bu1K94YSz31jhzfS9mAlO82+1c=
@@ -161,8 +161,8 @@ golang.org/x/sys v0.0.0-20210124154548-22da62e12c0c/go.mod h1:h1NjWce9XRLGQEsW7w
 golang.org/x/sys v0.0.0-20210423082822-04245dca01da/go.mod h1:h1NjWce9XRLGQEsW7wpKNCjG9DtNlClVuFLEZdDNbEs=
 golang.org/x/sys v0.0.0-20210615035016-665e8c7367d1/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
 golang.org/x/sys v0.0.0-20220715151400-c0bba94af5f8/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
-golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
-golang.org/x/sys v0.49.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
+golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
+golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
 golang.org/x/term v0.0.0-20201126162022-7de9c90e9dd1/go.mod h1:bj7SfCRtBDWHUb9snDiAeCFNEtKQo2Wmx5Cou7ajbmo=
 golang.org/x/term v0.47.0 h1:cpyOwQkr2Nzxe2p6KnrTG7Ei2wtzjsuSjhpXXepZ/BM=
 golang.org/x/term v0.47.0/go.mod h1:efAfAuG6RKABvg1ArGebRkvX6LXul14SM67o2e4mUCY=

@@ -5,9 +5,9 @@ go 1.27.0
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/goreleaser/nfpm/v2 v2.48.0
-	github.com/ironpark/fswatch v0.4.0
+	github.com/ironpark/fswatch v0.4.1
 	github.com/ironpark/zapp v1.7.1
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.50.0
 )
 
 require (
