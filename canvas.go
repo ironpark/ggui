@@ -217,6 +217,8 @@ type overlay struct {
 // clears the current slots, ready for a paint.
 func (c *Canvas) nextFrame() {
 	f := c.fs()
+	clear(f.keys)
+	f.keys = f.keys[:0]
 	clear(f.inputObservers)
 	f.inputObservers = f.inputObservers[:0]
 	clear(f.shortcuts)
@@ -725,6 +727,9 @@ func (c *Canvas) addWithin(h hitRegion, within any) {
 	f := c.fs()
 	f.adopt(&h)
 	f.claimKeyFocus(&h)
+	if h.key != nil {
+		f.keys = append(f.keys, h.key)
+	}
 	i := f.mergeOrAppend(&h)
 	f.cur.at = int32(i + 1)
 	if within != nil {

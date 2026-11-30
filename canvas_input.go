@@ -8,6 +8,10 @@ import "github.com/ironpark/ggui/internal/gem"
 type paintedInput struct {
 	hits []hitRegion
 	prev []hitRegion // last frame's regions, for Adopter handoff
+	// keys records every KeyHandler registered during this paint, in order,
+	// even when its region merged into an earlier hitRegion, so HitMark and
+	// KeysSince never miss a key handler that shares a Rect with its container.
+	keys []KeyHandler
 	// withins are the handlers of the hits registered with HitWithin, and
 	// prevWithins last frame's, which input routes to until this paint
 	// ends.
@@ -154,13 +158,13 @@ type inputObserver struct {
 	notify func()
 }
 
-// HitMark marks where the hit regions registered from now on begin, for
+// HitMark marks where the key handlers registered from now on begin, for
 // KeysSince to read what they hold.
 func (c *Canvas) HitMark() HitMark {
 	if c == nil {
 		return HitMark{}
 	}
-	return HitMark{n: len(c.fs().hits)}
+	return HitMark{n: len(c.fs().keys)}
 }
 
 // KeysSince appends to keys the key handler of every region registered
@@ -169,22 +173,14 @@ func (c *Canvas) HitMark() HitMark {
 // whether focus is inside, by HasFocus on each, and what to focus first.
 // Pass the slice it returned last frame, emptied, so painting allocates
 // nothing once it is large enough. A handler registered in several regions
-// is there as often. One registered at the Rect of the region just before
-// m, with nothing there to conflict, is merged into that region and so is
-// not there: a container that registers a region of its own at its
-// content's Rect before marking, as a popup's surface does, leaves a
-// content control of the same Rect out.
+// is there as often, including when a region merged into an earlier one
+// sharing the same Rect.
 func (c *Canvas) KeysSince(m HitMark, keys []KeyHandler) []KeyHandler {
 	if c == nil {
 		return keys
 	}
-	hits := c.fs().hits
-	for i := min(m.n, len(hits)); i < len(hits); i++ {
-		if k := hits[i].key; k != nil {
-			keys = append(keys, k)
-		}
-	}
-	return keys
+	all := c.fs().keys
+	return append(keys, all[min(m.n, len(all)):]...)
 }
 
 // FocusTrap paints through fn as a focus scope, which is what a dialog or

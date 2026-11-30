@@ -61,10 +61,11 @@ func (r *hitRegion) merge(o hitRegion) bool {
 	return true
 }
 
-// samePlace reports whether o was registered for r's Rect, reach and
-// space, and for r's identity when both have one.
+// samePlace reports whether o was registered for r's Rect, reach, space and
+// focus scope, and for r's identity when both have one.
 func (r *hitRegion) samePlace(o *hitRegion) bool {
 	return r.rect == o.rect && r.reach == o.reach && r.space == o.space &&
+		r.scope == o.scope &&
 		(o.id == nil || r.id == nil || gem.Same(o.id, r.id))
 }
 

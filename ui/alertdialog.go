@@ -226,5 +226,9 @@ func (a *AlertDialogWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return a.dialog.Layout(c, env)
 }
 
+// Vacant reports true: an alert dialog renders in an overlay and takes no
+// layout space or flow gap in its parent container.
+func (*AlertDialogWidget) Vacant() bool { return true }
+
 // Paint implements ggui.Widget.
 func (a *AlertDialogWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(a.dialog, r) }

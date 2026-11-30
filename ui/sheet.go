@@ -267,6 +267,10 @@ func (s *SheetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Size{})
 }
 
+// Vacant reports true: a sheet or drawer renders in an overlay and takes no
+// layout space or flow gap in its parent container.
+func (*SheetWidget) Vacant() bool { return true }
+
 // Paint implements ggui.Widget: the panel paints through Canvas.Overlay
 // while it is open, and while it is still on its way out.
 func (s *SheetWidget) Paint(dst *ggui.Canvas, _ ggui.Rect) {

@@ -274,15 +274,19 @@ func (in *inputState) shortcut(k KeyboardKey, mods Mods) bool {
 
 // afterFocused runs what comes after the focused widget saw the keys: the
 // within handlers around it, the bare-key shortcuts and the trap's Escape,
-// for keys the widget did not consume.
-func (in *inputState) afterFocused(f frameInput, h KeyHandler) {
+// for keys the widget neither claimed (via ChordClaimer) nor consumed (via
+// KeyConsumer).
+func (in *inputState) afterFocused(f frameInput, h KeyHandler, claimedMask uint64, claimedExtra []bool) {
 	within := !modified(f.mods) && in.keysWithin()
-	for _, k := range f.keys {
+	for i, k := range f.keys {
+		if (i < 64 && claimedMask&(1<<i) != 0) || (i < len(claimedExtra) && claimedExtra[i]) {
+			continue
+		}
 		ev := KeyEvent{Kind: KeyPress, Key: k, Mods: f.mods}
 		if h != nil && consumes(h, ev) {
 			continue
 		}
-		if within && k != KeyTab && in.claimedBy(ev) == nil && in.offerKeyWithin(ev) {
+		if within && k != KeyTab && in.offerKeyWithin(ev) {
 			continue
 		}
 		if k == KeyEscape && f.mods == (Mods{}) {

@@ -284,3 +284,44 @@ func TestRememberSupportsMultipleLiveHoldersAndPanicDrop(t *testing.T) {
 		t.Fatal("stale Remember entry was not dropped when boundary.build panicked")
 	}
 }
+
+func TestRememberHandlesNilInterfaceAndTypedNilPointer(t *testing.T) {
+	t.Parallel()
+	tick := State(0)
+	widgetInits, anyInits, ptrInits := 0, 0, 0
+	var gotWidget Widget
+	var gotAny any
+	var gotPtr *int
+
+	p := ProbeBuilder(func() Widget {
+		return View(tick, func(int) Widget {
+			gotWidget = Remember("nil-widget", func() Widget {
+				widgetInits++
+				return nil
+			})
+			gotAny = Remember("nil-any", func() any {
+				anyInits++
+				return nil
+			})
+			gotPtr = Remember("nil-ptr", func() *int {
+				ptrInits++
+				return nil
+			})
+			return sized(10, 10)
+		})
+	}, Sz(20, 20))
+	defer p.Close()
+
+	p.Frame()
+	if gotWidget != nil || gotAny != nil || gotPtr != nil {
+		t.Fatalf("got (%v, %v, %v), want all nil", gotWidget, gotAny, gotPtr)
+	}
+	tick.Set(1)
+	p.Frame()
+	if widgetInits != 1 || anyInits != 1 || ptrInits != 1 {
+		t.Fatalf("inits = (%d, %d, %d), want (1, 1, 1)", widgetInits, anyInits, ptrInits)
+	}
+	if gotWidget != nil || gotAny != nil || gotPtr != nil {
+		t.Fatalf("after rebuild got (%v, %v, %v), want all nil", gotWidget, gotAny, gotPtr)
+	}
+}

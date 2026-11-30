@@ -398,3 +398,45 @@ func TestPhysicalGuardsEmptyAndNonFiniteAndHashableIDRejectsUncomparableInterfac
 		t.Fatal("isHashable rejected struct containing string inside interface")
 	}
 }
+
+func TestHitRegionDoesNotMergeAcrossFocusScopesAndKeysSinceIncludesMergedKey(t *testing.T) {
+	t.Parallel()
+	r := Rct(Pt(10, 10), Sz(80, 40))
+
+	// A FocusTrap key region sharing the exact Rect of an outer HitPointer must
+	// not merge into the outer unscoped region, or the focus trap loses its scope.
+	var c Canvas
+	var escaped int
+	kh := &shortcutKeeper{}
+	c.HitPointer(r, takesPointer{})
+	c.FocusTrap("trap", func() { escaped++ }, func(dst *Canvas) {
+		dst.HitKey(r, kh)
+	})
+	if len(c.hits) != 2 {
+		t.Fatalf("hits = %d, want 2 (must not merge across focus scopes)", len(c.hits))
+	}
+	if c.hits[0].scope != nil || c.hits[1].scope == nil {
+		t.Fatalf("scopes = (%v, %v), want (nil, non-nil)", c.hits[0].scope, c.hits[1].scope)
+	}
+	var in inputState
+	in.setRegions(c.hits, c.withins, c.found)
+	if in.activeScope() == nil {
+		t.Fatal("activeScope() = nil, want active focus trap")
+	}
+	in.dispatch(frameInput{keys: []KeyboardKey{KeyEscape}})
+	if escaped != 1 {
+		t.Fatalf("trap escape count = %d, want 1", escaped)
+	}
+
+	// Within the same scope, a child HitKey merging into a container's HitPointer
+	// at the exact same Rect must still be returned by KeysSince(mark).
+	c.nextFrame()
+	c.hits = c.hits[:0]
+	c.HitPointer(r, takesPointer{})
+	mark := c.HitMark()
+	c.HitKey(r, kh)
+	got := c.KeysSince(mark, nil)
+	if len(got) != 1 || got[0] != kh {
+		t.Fatalf("KeysSince(mark) = %v, want [%v]", got, kh)
+	}
+}

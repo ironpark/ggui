@@ -1524,3 +1524,59 @@ func TestConsumeBindingsAvoidsCloningWhenUnmatched(t *testing.T) {
 		t.Fatal("consumeBindings cloned keys even though no shortcut matched")
 	}
 }
+
+type bareChordClaimer struct {
+	claim  bool
+	events []KeyboardKey
+	onKey  func(KeyEvent)
+}
+
+func (b *bareChordClaimer) HandleKey(ev KeyEvent) {
+	if ev.Kind == KeyPress {
+		b.events = append(b.events, ev.Key)
+		if b.onKey != nil {
+			b.onKey(ev)
+		}
+	}
+}
+
+func (b *bareChordClaimer) ClaimsChord(ev KeyEvent) bool {
+	return b.claim && (ev.Key == KeyA || ev.Key == KeyEscape)
+}
+
+func TestChordClaimerPreventsBareShortcutAndTrapEscapeDoubleExecution(t *testing.T) {
+	t.Parallel()
+	r := Rct(Pt(0, 0), Sz(100, 40))
+	claimer := &bareChordClaimer{claim: true}
+	var bareShortcuts, trapEscapes int
+	scope := &focusScope{owner: "modal", escape: func() { trapEscapes++ }}
+
+	var in inputState
+	in.addShortcut("a", func() { bareShortcuts++ })
+	in.setRegions([]hitRegion{{rect: r, full: r, key: claimer, scope: scope}}, nil, regionIndex{scopeAt: 0})
+	in.setFocus(&in.regions[0])
+
+	// Even if HandleKey flips claim=false while handling the key, the claim
+	// evaluated before delivery must suppress post-focused bindings.
+	claimer.onKey = func(ev KeyEvent) {
+		if ev.Key == KeyEscape {
+			claimer.claim = false
+		}
+	}
+
+	in.dispatch(frameInput{keys: []KeyboardKey{KeyA}})
+	if !slices.Equal(claimer.events, []KeyboardKey{KeyA}) {
+		t.Fatalf("claimer events = %v, want [A]", claimer.events)
+	}
+	if bareShortcuts != 0 {
+		t.Fatalf("bare shortcut ran %d times for claimed key A, want 0", bareShortcuts)
+	}
+
+	in.dispatch(frameInput{keys: []KeyboardKey{KeyEscape}})
+	if !slices.Equal(claimer.events, []KeyboardKey{KeyA, KeyEscape}) {
+		t.Fatalf("claimer events = %v, want [A Escape]", claimer.events)
+	}
+	if trapEscapes != 0 {
+		t.Fatalf("focus trap escape ran %d times for claimed Escape, want 0", trapEscapes)
+	}
+}

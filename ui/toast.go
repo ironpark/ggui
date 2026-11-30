@@ -336,6 +336,10 @@ func (t *ToasterWidget) Close() {
 	ggui.Invalidate(t.env)
 }
 
+// Vacant reports true: a toaster renders in an overlay and takes no layout
+// space or flow gap in its parent container.
+func (*ToasterWidget) Vacant() bool { return true }
+
 // Layout implements ggui.Widget; put the host anywhere in the root tree.
 func (t *ToasterWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()

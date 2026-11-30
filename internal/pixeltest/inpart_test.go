@@ -3,6 +3,7 @@ package pixeltest_test
 import (
 	"image/color"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -65,5 +66,53 @@ func TestARowLeavingEasesOut(t *testing.T) {
 	})
 	if len(frames) < 4 {
 		t.Fatalf("%d frames, want an easing over several", len(frames))
+	}
+}
+
+// Text drawn past a widget's own Rect via DrawText, DrawTextStyle, or
+// DrawTextCells must contribute its glyph ink bounds to partial-frame damage
+// so a timed color change repaints every pixel identically to a whole frame.
+func TestDrawTextOverflowRepaintsCleanlyInPart(t *testing.T) {
+	for _, mode := range []string{"DrawText", "DrawTextStyle", "DrawTextCells"} {
+		t.Run(mode, func(t *testing.T) {
+			frames := sameAsWhole(t, ggui.Sz(220, 60), func() (ggui.Builder, func(*ggui.WindowProbe)) {
+				active := ggui.State(false)
+				var m ggui.Motion
+				return func() ggui.Widget {
+						w := ggui.FromFuncs(
+							func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(12, 12)) },
+							func(dst *ggui.Canvas, r ggui.Rect) {
+								v := m.Toggle(active.Get(), ggui.FrameTime(), 48*time.Millisecond)
+								col := color.Color(red)
+								if v >= 0.5 {
+									col = blue
+								}
+								at := ggui.Pt(r.Origin.X+2, r.Origin.Y+4)
+								st := ggui.TextStyle{Size: 18, Color: col}
+								switch mode {
+								case "DrawText":
+									dst.DrawText("OVERFLOW TEXT", nil, 18, at, col)
+								case "DrawTextStyle":
+									dst.DrawTextStyle("OVERFLOW TEXT", st, at)
+								case "DrawTextCells":
+									dst.DrawTextCells("OVERFLOW TEXT", st, at, 11)
+								}
+							},
+						)
+						return topLeft(widget.Padding(w, 8))
+					}, func(*ggui.WindowProbe) {
+						active.Set(true)
+					}
+			})
+			partial := 0
+			for _, fr := range frames {
+				if fr.Painted == ggui.FramePartial {
+					partial++
+				}
+			}
+			if partial == 0 {
+				t.Fatalf("%s: frames = %v, want at least one FramePartial", mode, frames)
+			}
+		})
 	}
 }

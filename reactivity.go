@@ -65,7 +65,10 @@ func Combine[A, B, C any](a Readable[A], b Readable[B], fn func(A, B) C) *Derive
 // Watch runs fn whenever src changes, and returns a function to stop.
 func Watch[T any](src Readable[T], fn func(T)) (dispose func()) { return reactive.Watch(src, fn) }
 
-// Effect runs fn now and again whenever what it read changes.
+// Effect schedules fn to run after layout and again whenever what it read
+// changes. It belongs to the current owner (Component or Root) and panics if
+// there is none; its returned cleanup runs untracked before each re-run and on
+// disposal.
 func Effect(fn func() Cleanup) Cleanup { return reactive.Effect(fn) }
 
 // Observe runs fn now and again as soon as what it read changes, before the
@@ -250,6 +253,10 @@ func Remember[K comparable, T any](key K, init func() T) T {
 	}
 	if e.hold(b) {
 		b.asked = append(b.asked, k)
+	}
+	if e.value == nil {
+		var zero T
+		return zero
 	}
 	return e.value.(T)
 }

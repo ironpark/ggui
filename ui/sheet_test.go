@@ -140,3 +140,44 @@ func TestSheetFooterStaysBelowFlexingContent(t *testing.T) {
 		t.Fatalf("Done ends at %v, far above the panel's foot at %v", bottom, foot)
 	}
 }
+
+func TestOverlayHostsAreVacantAndAddNoFlowGap(t *testing.T) {
+	t.Parallel()
+	openDialog := ggui.State(false)
+	dialog := ui.Dialog(openDialog, widget.Text("body")).Name("Dlg")
+	alert := ui.AlertDialog(ggui.State(false), "Confirm", "Sure?")
+	sheet := ui.Sheet(ggui.State(false), widget.Text("sheet")).Name("Sh")
+	toaster := ui.NewToaster()
+
+	for _, w := range []ggui.Widget{dialog, alert, sheet, toaster} {
+		if !ggui.IsVacant(w) {
+			t.Fatalf("%T is not Vacant", w)
+		}
+	}
+
+	var topRect, bottomRect ggui.Rect
+	track := func(dst *ggui.Rect) ggui.Widget {
+		return ggui.FromFuncs(
+			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(40, 20)) },
+			func(_ *ggui.Canvas, r ggui.Rect) { *dst = r },
+		)
+	}
+	col := widget.Column(track(&topRect), dialog, alert, sheet, toaster, track(&bottomRect)).Gap(16)
+	p := ggui.NewProbe(col, ggui.Sz(200, 200))
+	defer p.Close()
+	p.Frame()
+
+	// Exactly one 16px gap between top (y=0..20) and bottom (y=36..56),
+	// none for the four overlay hosts in between.
+	if bottomRect.Origin.Y != 36 {
+		t.Fatalf("bottom Y = %v (top = %v), want 36 (single gap without phantom overlay gaps)", bottomRect.Origin.Y, topRect)
+	}
+
+	// Opening the dialog while vacant still paints its overlay normally.
+	openDialog.Set(true)
+	p.Frame()
+	p.Advance(time.Second)
+	if _, ok := p.Semantics().Find(ggui.RoleDialog, "Dlg"); !ok {
+		t.Fatal("vacant Dialog did not paint its overlay when opened")
+	}
+}

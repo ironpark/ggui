@@ -417,16 +417,13 @@ func (c *Canvas) freeLayers() {
 // that wraps, selects or is read by a screen reader is a Text painted with
 // Canvas.Paint.
 func (c *Canvas) DrawText(s string, font *Font, size float64, at Point, col color.Color) {
-	if c == nil || c.Image == nil || col == nil {
+	if c == nil || c.Image == nil || col == nil || s == "" {
 		return
 	}
 	if font == nil {
 		font = fallbackFont()
 	}
-	op := &text.DrawOptions{}
-	op.ColorScale.ScaleWithColor(col)
-	op.GeoM.Translate(c.px(at.X), c.px(at.Y))
-	fontsys.DrawText(c.Image, s, font.face(c.px(size), 0), op)
+	c.drawTextFace(s, font.face(c.px(size), 0), at, col)
 }
 
 // TextWidth measures s as DrawText would draw it, in logical pixels.
@@ -442,14 +439,77 @@ func (c *Canvas) TextWidth(s string, font *Font, size float64) float64 {
 // along the weight axis of a variable font. A label kept from Env.ResolveText keeps its
 // weight this way; zero fields fall back as a Text's would.
 func (c *Canvas) DrawTextStyle(s string, st TextStyle, at Point) {
-	if c == nil || c.Image == nil {
+	if c == nil || c.Image == nil || s == "" {
 		return
 	}
 	st = st.resolved()
-	op := &text.DrawOptions{}
-	op.ColorScale.ScaleWithColor(st.Color)
-	op.GeoM.Translate(c.px(at.X), c.px(at.Y))
-	fontsys.DrawText(c.Image, s, st.face(c.Scale()), op)
+	c.drawTextFace(s, st.face(c.Scale()), at, st.Color)
+}
+
+var theTextGlyphsPool = gem.Pool[*[]text.LazyGlyph]{
+	New: func() *[]text.LazyGlyph { return new([]text.LazyGlyph) },
+}
+
+// glyphInk returns the logical bounding box of glyphs translated by (tx, ty)
+// in device pixels, or false when no glyph has a non-empty image.
+func (c *Canvas) glyphInk(glyphs []text.LazyGlyph, tx, ty float64) (Rect, bool) {
+	var px image.Rectangle
+	for _, g := range glyphs {
+		if !g.ImageBounds.Empty() {
+			px = px.Union(g.ImageBounds)
+		}
+	}
+	if px.Empty() {
+		return Rect{}, false
+	}
+	return Rct(
+		Pt(c.dp(tx+float64(px.Min.X)), c.dp(ty+float64(px.Min.Y))),
+		Sz(c.dp(float64(px.Dx())), c.dp(float64(px.Dy()))),
+	), true
+}
+
+// drawTextFace shapes s once, records its glyph ink bounds for partial-frame
+// damage tracking, culls offscreen runs, and draws the shaped glyphs.
+func (c *Canvas) drawTextFace(s string, face text.Face, at Point, col color.Color) {
+	if col == nil || s == "" {
+		return
+	}
+	op := text.DrawOptions{}
+	op.ColorScale.ScaleWithColor(col)
+	tx, ty := c.px(at.X), c.px(at.Y)
+	op.GeoM.Translate(tx, ty)
+
+	gp := theTextGlyphsPool.Get()
+	defer func() {
+		clear(*gp)
+		*gp = (*gp)[:0]
+		theTextGlyphsPool.Put(gp)
+	}()
+
+	if pf := fontsys.PlainFace(face, s); pf != nil {
+		*gp = text.AppendLazyGlyphs((*gp)[:0], s, pf, nil)
+		ink, ok := c.glyphInk(*gp, tx, ty)
+		if !ok || !c.visiblePaintBounds(ink, 0) {
+			return
+		}
+		text.DrawLazyGlyphs(c.Image, *gp, &op)
+		return
+	}
+	x := 0.0
+	baseline := face.Metrics().HAscent
+	for run, f := range fontsys.TextRuns(s, face) {
+		dy := baseline - f.Metrics().HAscent
+		*gp = text.AppendLazyGlyphs((*gp)[:0], run, f, nil)
+		if ink, ok := c.glyphInk(*gp, tx+x, ty+dy); ok && c.visiblePaintBounds(ink, 0) {
+			runOp := op
+			var local ggfx.GeoM
+			local.Translate(x, dy)
+			local.Concat(runOp.GeoM)
+			runOp.GeoM = local
+			text.DrawLazyGlyphs(c.Image, *gp, &runOp)
+		}
+		x += text.AdvanceAt(run, len(run), f)
+	}
 }
 
 // DrawTextCells draws s as DrawTextStyle does, but with each grapheme at
@@ -462,7 +522,7 @@ func (c *Canvas) DrawTextStyle(s string, st TextStyle, at Point) {
 // half a pixel instead of growing with the column. The run is shaped
 // once, so it costs what DrawTextStyle does rather than a draw per cell.
 func (c *Canvas) DrawTextCells(s string, st TextStyle, at Point, cellW float64) {
-	if c == nil || c.Image == nil || c.Image.Bounds().Empty() || s == "" {
+	if c == nil || c.Image == nil || s == "" {
 		return
 	}
 	st = st.resolved()
@@ -498,6 +558,25 @@ func (c *Canvas) DrawTextCells(s string, st TextStyle, at Point, cellW float64) 
 
 	buf.glyphs = text.AppendLazyGlyphs(buf.glyphs[:0], s, face, nil)
 	buf.shifts = cellShifts(buf.shifts, buf.bounds, buf.glyphs, x0, cell)
+	var minX, minY, maxX, maxY float64
+	hasInk := false
+	for i, g := range buf.glyphs {
+		if g.ImageBounds.Empty() {
+			continue
+		}
+		gx := x0 + (float64(g.ImageBounds.Min.X) + buf.shifts[i])
+		gy := y0 + float64(g.ImageBounds.Min.Y)
+		gx1, gy1 := gx+float64(g.ImageBounds.Dx()), gy+float64(g.ImageBounds.Dy())
+		if !hasInk {
+			minX, minY, maxX, maxY, hasInk = gx, gy, gx1, gy1, true
+		} else {
+			minX, minY = min(minX, gx), min(minY, gy)
+			maxX, maxY = max(maxX, gx1), max(maxY, gy1)
+		}
+	}
+	if !hasInk || !c.visiblePaintBounds(Rct(Pt(c.dp(minX), c.dp(minY)), Sz(c.dp(maxX-minX), c.dp(maxY-minY))), 0) {
+		return
+	}
 	// Realize every image before drawing any, as text.Draw does, so the
 	// atlas is written in one batch, then draw those on one atlas page as
 	// one.

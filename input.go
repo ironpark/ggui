@@ -530,13 +530,13 @@ func (in *inputState) sendScroll(ev PointerEvent) {
 // tick handled the input this frame keeps the keys to itself.
 func (in *inputState) dispatchKeys(f frameInput) {
 	if in.focused == nil {
-		in.afterFocused(f, nil)
+		in.afterFocused(f, nil, 0, nil)
 		return
 	}
 	cur := in.findKeyRegion(in.focused)
 	if cur == nil {
 		in.setFocus(nil)
-		in.afterFocused(f, nil)
+		in.afterFocused(f, nil, 0, nil)
 		return
 	}
 	if prev := in.focused.key; !gem.Same(prev, cur.key) {
@@ -555,6 +555,25 @@ func (in *inputState) dispatchKeys(f frameInput) {
 		releaseKeys(cur.key, f)
 		return
 	}
+	// Snapshot which keys the focused ChordClaimer claims before HandleKey
+	// runs, so a claimed bare key or Escape never fires a post-focused
+	// shortcut, KeyWithin handler, or focus-trap escape as well.
+	var claimedMask uint64
+	var claimedExtra []bool
+	if c, ok := cur.key.(ChordClaimer); ok {
+		for i, k := range f.keys {
+			if c.ClaimsChord(KeyEvent{Kind: KeyPress, Key: k, Mods: f.mods}) {
+				if i < 64 {
+					claimedMask |= 1 << i
+				} else {
+					if claimedExtra == nil {
+						claimedExtra = make([]bool, len(f.keys))
+					}
+					claimedExtra[i] = true
+				}
+			}
+		}
+	}
 	for _, k := range f.keys {
 		cur.key.HandleKey(KeyEvent{Kind: KeyPress, Key: k, Mods: f.mods})
 	}
@@ -562,7 +581,7 @@ func (in *inputState) dispatchKeys(f frameInput) {
 		cur.key.HandleKey(KeyEvent{Kind: KeyText, Text: f.text})
 	}
 	releaseKeys(cur.key, f)
-	in.afterFocused(f, cur.key)
+	in.afterFocused(f, cur.key, claimedMask, claimedExtra)
 }
 
 // releaseKeys tells h of the keys let go of this frame, after the frame's
