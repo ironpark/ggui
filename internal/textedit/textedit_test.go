@@ -275,6 +275,73 @@ func TestBackspaceAndDeleteAtTextEdgesKeepText(t *testing.T) {
 	}
 }
 
+func TestDeleteTo(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	e := Editor{Now: func() time.Time { return now }}
+	e.SetText("abcdef")
+
+	// Backward delete without selection: Undo restores caret without creating a selection.
+	e.MoveTo(3, false)
+	if !e.DeleteTo(0) {
+		t.Fatal("DeleteTo(0) reported no change")
+	}
+	if e.Text != "def" || e.Caret != 0 || e.HasSelection() {
+		t.Fatalf("after DeleteTo(0): text=%q caret=%d sel=%v", e.Text, e.Caret, e.HasSelection())
+	}
+	if !e.Undo() || e.Text != "abcdef" || e.Anchor != 3 || e.Caret != 3 {
+		t.Fatalf("after Undo of DeleteTo(0): text=%q anchor=%d caret=%d, want \"abcdef\" 3/3", e.Text, e.Anchor, e.Caret)
+	}
+
+	// Forward delete without selection: Undo restores caret without creating a selection.
+	if !e.DeleteTo(len(e.Text)) {
+		t.Fatal("DeleteTo(end) reported no change")
+	}
+	if e.Text != "abc" || e.Caret != 3 || e.HasSelection() {
+		t.Fatalf("after DeleteTo(end): text=%q caret=%d sel=%v", e.Text, e.Caret, e.HasSelection())
+	}
+	if !e.Undo() || e.Text != "abcdef" || e.Anchor != 3 || e.Caret != 3 {
+		t.Fatalf("after Undo of DeleteTo(end): text=%q anchor=%d caret=%d, want \"abcdef\" 3/3", e.Text, e.Anchor, e.Caret)
+	}
+
+	// No-op DeleteTo returns false, does not push an undo step, and keeps redo intact.
+	if e.DeleteTo(3) {
+		t.Fatal("no-op DeleteTo(3) reported change")
+	}
+	if !e.Redo() || e.Text != "abc" {
+		t.Fatalf("no-op DeleteTo wiped redo: text=%q", e.Text)
+	}
+	e.Undo() // back to "abcdef"
+
+	// Selection takes priority over pos, and Undo restores that original selection.
+	e.Anchor, e.Caret = 1, 4
+	if !e.DeleteTo(0) {
+		t.Fatal("DeleteTo over selection reported no change")
+	}
+	if e.Text != "aef" || e.Caret != 1 || e.HasSelection() {
+		t.Fatalf("after DeleteTo over selection: text=%q caret=%d sel=%v", e.Text, e.Caret, e.HasSelection())
+	}
+	if !e.Undo() || e.Text != "abcdef" || e.Anchor != 1 || e.Caret != 4 {
+		t.Fatalf("after Undo of selection DeleteTo: text=%q anchor=%d caret=%d, want \"abcdef\" 1/4", e.Text, e.Anchor, e.Caret)
+	}
+
+	// Clamps out-of-range and snaps mid-rune byte offsets safely.
+	e.SetText("a한b")
+	e.MoveTo(len(e.Text), false)
+	if !e.DeleteTo(2) { // byte 2 is inside 3-byte '한' [1,4), snaps to 1
+		t.Fatal("DeleteTo mid-rune reported no change")
+	}
+	if e.Text != "a" || e.Caret != 1 {
+		t.Fatalf("DeleteTo mid-rune gave %q caret %d, want \"a\" 1", e.Text, e.Caret)
+	}
+	if e.DeleteTo(999) {
+		t.Fatal("DeleteTo past end at end reported change")
+	}
+	if !e.DeleteTo(-5) || e.Text != "" {
+		t.Fatalf("DeleteTo(-5) gave %q, want \"\"", e.Text)
+	}
+}
+
 func TestSetTextResetsLastInsert(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	e := Editor{Now: func() time.Time { return now }}

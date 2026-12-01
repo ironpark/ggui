@@ -1324,25 +1324,139 @@ func TestTextInputMetaDeletesKeepToTheLine(t *testing.T) {
 	if got := ggui.Untrack(value.Get); got != "one\nthree\nfour" {
 		t.Fatalf("undo left %q, want the line back in one step", got)
 	}
+	if sel, c := selection(w); sel != "" || c != len("one\n") {
+		t.Fatalf("undo after Meta+Delete left selection %q at caret %d, want empty selection at %d", sel, c, len("one\n"))
+	}
 	w.Select(len("one\nth"), len("one\nthre"))
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
 	if got := ggui.Untrack(value.Get); got != "one\nthe\nfour" {
 		t.Fatalf("Meta+Backspace over a selection left %q, want only the selection gone", got)
 	}
+	w.Select(len("one\nt"), len("one\nthe"))
+	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
+	if got := ggui.Untrack(value.Get); got != "one\nt\nfour" {
+		t.Fatalf("Meta+Delete over a selection left %q, want only the selection gone", got)
+	}
 }
 
-// In a single-line field the line is the whole text.
+// In a single-line field the line is the whole text, and undoing a Meta delete
+// restores the caret without leaving the restored text selected.
 func TestTextInputMetaDeletesInASingleLine(t *testing.T) {
 	t.Parallel()
-	w, p, value := editorProbe(t, "hello big world")
+	value := ggui.State("hello big world")
+	w := TextInput(value)
+	p := ggui.NewProbe(Column(w, Box().Size(300, 100)), ggui.Sz(300, 140))
+	defer p.Close()
+	p.Frame()
+	p.Click(ggui.Pt(4, 4))
 	w.Select(len("hello big "), len("hello big "))
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
 	if got := ggui.Untrack(value.Get); got != "world" {
 		t.Fatalf("Meta+Backspace left %q, want the text before the caret gone", got)
 	}
+	p.Key("cmd+z")
+	if sel, c := selection(w); sel != "" || c != len("hello big ") {
+		t.Fatalf("undo after Meta+Backspace left selection %q at caret %d, want empty at %d", sel, c, len("hello big "))
+	}
+	p.Text("X")
+	if got := ggui.Untrack(value.Get); got != "hello big Xworld" {
+		t.Fatalf("typing after undo of Meta+Backspace gave %q, want \"hello big Xworld\"", got)
+	}
+	w.Select(len("hello big "), len("hello big "))
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
-	if got := ggui.Untrack(value.Get); got != "" {
+	if got := ggui.Untrack(value.Get); got != "hello big " {
 		t.Fatalf("Meta+Delete left %q, want the text after the caret gone", got)
+	}
+	p.Key("cmd+z")
+	if sel, c := selection(w); sel != "" || c != len("hello big ") {
+		t.Fatalf("undo after Meta+Delete left selection %q at caret %d, want empty at %d", sel, c, len("hello big "))
+	}
+	p.Text("Y")
+	if got := ggui.Untrack(value.Get); got != "hello big YXworld" {
+		t.Fatalf("typing after undo of Meta+Delete gave %q, want \"hello big YXworld\"", got)
+	}
+}
+
+// Soft-wrapped lines trim trailing spaces from Span.End, so the caret can sit
+// past sp.End on a trailing space. Meta+Delete must never delete backward there,
+// and still deletes an active selection when one spans past sp.End.
+func TestTextInputMetaDeleteDoesNotDeleteBackwardOnWrappedSpaces(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		text  string
+		width float64
+		caret int
+	}{
+		{
+			name:  "eof_trailing_space",
+			text:  "the quick brown fox jumps over the lazy dog ",
+			width: 120,
+			caret: len("the quick brown fox jumps over the lazy dog "),
+		},
+		{
+			name:  "spaces_before_newline",
+			text:  "the quick brown fox   \nnext",
+			width: 100,
+			caret: len("the quick brown fox  "),
+		},
+		{
+			name:  "spaces_between_soft_lines",
+			text:  "one   two",
+			width: 32,
+			caret: len("one "),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			value := ggui.State(tc.text)
+			w := TextInput(value).Multiline()
+			p := ggui.NewProbe(Box(w).Width(tc.width), ggui.Sz(tc.width, 200))
+			t.Cleanup(p.Close)
+			p.Frame()
+			p.Click(ggui.Pt(4, 4))
+			w.Select(tc.caret, tc.caret)
+			p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
+			if got := ggui.Untrack(value.Get); got != tc.text {
+				t.Fatalf("Meta+Delete at wrapped trailing space %d mutated %q -> %q", tc.caret, tc.text, got)
+			}
+			if _, caret := selection(w); caret != tc.caret {
+				t.Fatalf("Meta+Delete moved caret %d -> %d", tc.caret, caret)
+			}
+		})
+	}
+
+	// Selection extending into trailing spaces past sp.End must still be deleted.
+	text := "the quick brown fox jumps over the lazy dog "
+	value := ggui.State(text)
+	w := TextInput(value).Multiline()
+	p := ggui.NewProbe(Box(w).Width(120), ggui.Sz(120, 200))
+	defer p.Close()
+	p.Frame()
+	p.Click(ggui.Pt(4, 4))
+	w.Select(len(text)-4, len(text)) // "dog "
+	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
+	if got := ggui.Untrack(value.Get); got != text[:len(text)-4] {
+		t.Fatalf("Meta+Delete over trailing-space selection gave %q, want %q", got, text[:len(text)-4])
+	}
+}
+
+// A no-op Meta+Backspace or Meta+Delete must not run commit() or its Filter on
+// unrelated lines.
+func TestTextInputMetaDeleteNoOpSkipsFilter(t *testing.T) {
+	t.Parallel()
+	w, p, value := editorProbe(t, "one!\ntwo", func(w *TextInputWidget) {
+		w.Multiline().Filter(func(s string) string { return strings.ReplaceAll(s, "!", "") })
+	})
+	w.Select(len("one!\n"), len("one!\n"))
+	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
+	if got := ggui.Untrack(value.Get); got != "one!\ntwo" {
+		t.Fatalf("no-op Meta+Backspace ran filter: got %q, want \"one!\\ntwo\"", got)
+	}
+	w.Select(len("one!"), len("one!"))
+	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
+	if got := ggui.Untrack(value.Get); got != "one!\ntwo" {
+		t.Fatalf("no-op Meta+Delete ran filter: got %q, want \"one!\\ntwo\"", got)
 	}
 }
 

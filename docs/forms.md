@@ -154,7 +154,7 @@ Use `.Input().Focused()` on a `ui.TextField` to inspect focus.
 | Alt or Ctrl with arrows | Move by word. |
 | Home / End | Move to line boundaries; macOS also supports ⌘ navigation. |
 | Alt or Ctrl with Backspace / Delete | Delete by word. |
-| ⌘+Backspace / ⌘+Delete | Delete to the start / end of the line. |
+| ⌘+Backspace / ⌘+Delete (⌘+Fn+Backspace on compact Mac keyboards) | Delete to the start / end of the line. |
 | ⌘/Ctrl+A, C, X, V | Select all, copy, cut, paste. |
 | ⌘/Ctrl+Z | Undo; consecutive typing is grouped. |
 | ⌘+Shift+Z / Ctrl+Y | Redo. |

@@ -208,22 +208,18 @@ func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 		t.blink = ggui.Now()
 	case ggui.KeyBackspace:
 		t.ime.Confirm()
-		if m.Meta {
+		if m.Meta && !t.ed.HasSelection() {
 			lo, _ := t.metaLine()
-			t.ed.DeleteTo(lo)
-		} else {
-			t.ed.Backspace(wordWise(m))
+			return t.ed.DeleteTo(min(lo, t.ed.Caret))
 		}
-		return true
+		return t.ed.Backspace(wordWise(m))
 	case ggui.KeyDelete:
 		t.ime.Confirm()
-		if m.Meta {
+		if m.Meta && !t.ed.HasSelection() {
 			_, hi := t.metaLine()
-			t.ed.DeleteTo(hi)
-		} else {
-			t.ed.DeleteForward(wordWise(m))
+			return t.ed.DeleteTo(max(hi, t.ed.Caret))
 		}
-		return true
+		return t.ed.DeleteForward(wordWise(m))
 	}
 	return false
 }
