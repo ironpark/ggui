@@ -1,6 +1,7 @@
 # Binaries
 /bin/
 *.exe
+!ship/updater/testdata/cli_appcast/artifacts/*.exe
 *.dll
 *.so
 *.dylib
