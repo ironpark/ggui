@@ -16,7 +16,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // Kind selects a native chart renderer. All kinds share config, tooltips,
@@ -71,7 +71,7 @@ const (
 type Series struct {
 	// ColorIndex is a 1-based Theme.Chart token; zero uses the series order.
 	ColorIndex int
-	ThemeColor func(*uitheme.Theme) color.Color
+	ThemeColor func(*theme.Theme) color.Color
 	// Optional per-series polar radii are fractions of the chart radius.
 	InnerRadius, OuterRadius float64
 	FillOpacity              *float64
@@ -169,7 +169,7 @@ type Widget struct {
 	duration                                                       time.Duration
 	delay                                                          time.Duration
 	env                                                            ggui.Env
-	theme                                                          *uitheme.Theme
+	theme                                                          *theme.Theme
 	reduced                                                        bool
 	gridLine                                                       color.Color // the cartesian grid, resolved each layout
 	active, selected                                               int
@@ -445,7 +445,7 @@ func (c *Widget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
 	c.env = env
 	c.words = ui.StringsOf(env)
-	c.theme = uitheme.Of(env)
+	c.theme = theme.Of(env)
 	c.reduced = env.ReducedMotion()
 	c.gridLine = fade(c.theme.Border, .5) // shadcn strokes the grid at border/50
 	c.textLayout++                        // cached labels re-measure under env as they are next used

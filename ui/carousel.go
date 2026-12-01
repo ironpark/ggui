@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -83,7 +83,7 @@ type CarouselWidget struct {
 	paused                                     bool // autoplay was paused when last painted
 	onChange                                   func(int)
 	env                                        ggui.Env
-	theme                                      *uitheme.Theme
+	theme                                      *theme.Theme
 	reduced, canLoop                           bool
 	viewport                                   ggui.Rect
 	starts, extents, snaps                     []float64
@@ -302,7 +302,7 @@ func (c *CarouselWidget) position() float64 {
 func (c *CarouselWidget) Layout(con ggui.Constraints, e ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
 	c.Sync()
-	c.env, c.theme, c.reduced = e, uitheme.Of(e), e.ReducedMotion()
+	c.env, c.theme, c.reduced = e, theme.Of(e), e.ReducedMotion()
 	c.words = stringsOf(e)
 	if !c.rtlSet {
 		c.rtl = e.Direction() == ggui.DirRTL
@@ -708,14 +708,14 @@ type CarouselNavigationWidget struct {
 	carousel *CarouselWidget
 	previous bool
 	env      ggui.Env
-	theme    *uitheme.Theme
+	theme    *theme.Theme
 	style    ButtonStyle
 	motion   time.Duration
 }
 
 // carouselButtonSide is the side of a previous or next button: shadcn's
 // icon-sm.
-func carouselButtonSide(t *uitheme.Theme) float64 { return ButtonIconSmall.Style(t).Height }
+func carouselButtonSide(t *theme.Theme) float64 { return ButtonIconSmall.Style(t).Height }
 
 var carouselHoverSlot = ggui.NewSlot[*ggui.Motion]("carousel button hover")
 
@@ -741,7 +741,7 @@ func (b *CarouselNavigationWidget) name() string {
 // Semantics implements ggui.Semantic, including the built-in fallback name.
 func (b *CarouselNavigationWidget) Semantics() (ggui.Role, string) { return b.Role, b.name() }
 func (b *CarouselNavigationWidget) Layout(c ggui.Constraints, e ggui.Env) ggui.Size {
-	b.env, b.theme = e, uitheme.Of(e)
+	b.env, b.theme = e, theme.Of(e)
 	b.style, b.motion = ButtonOutline.Style(b.theme), e.Motion(b.theme.MotionFast)
 	side := carouselButtonSide(b.theme)
 	return c.Constrain(ggui.Sz(side, side))

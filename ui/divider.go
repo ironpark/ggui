@@ -2,7 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // DividerWidget is a line of the theme's BorderWidth in its Border color.
@@ -10,7 +10,7 @@ import (
 type DividerWidget struct {
 	vertical bool
 	margin   float64 // room on either side of the line, in the theme's Space
-	theme    *uitheme.Theme
+	theme    *theme.Theme
 }
 
 // Divider creates a horizontal rule that fills the width it is given.
@@ -21,7 +21,7 @@ func (d *DividerWidget) Vertical() *DividerWidget { d.vertical = true; return d 
 
 // Layout implements Widget.
 func (d *DividerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	d.theme = uitheme.Of(env)
+	d.theme = theme.Of(env)
 	across := d.theme.BorderWidth + 2*d.margin*d.theme.Space
 	if d.vertical {
 		return c.Constrain(ggui.Sz(across, bounded(c.MaxH, 0)))

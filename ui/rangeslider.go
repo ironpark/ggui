@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // RangeSliderWidget edits an ordered slice of values. Each thumb has its own
@@ -25,7 +25,7 @@ type RangeSliderWidget struct {
 	active              int
 	focusThumb          bool
 	onChange, onCommit  func([]float64)
-	theme               *uitheme.Theme
+	theme               *theme.Theme
 	env                 ggui.Env
 	rect                ggui.Rect
 }
@@ -202,7 +202,7 @@ func (s *RangeSliderWidget) keyStep() float64 {
 func (s *RangeSliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
 	s.Sync()
-	s.env, s.theme = env, uitheme.Of(env)
+	s.env, s.theme = env, theme.Of(env)
 	s.rtl = env.Direction() == ggui.DirRTL
 	n := len(s.value.Get())
 	for len(s.thumbs) < n {

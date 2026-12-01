@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 func galleryProbe(size ggui.Size) *ggui.Probe {
@@ -337,7 +337,7 @@ func TestGalleryChatComponentFlows(t *testing.T) {
 	revealGallery(p, "More bubble variants")
 	p.Tap("More bubble variants")
 	p.Frame()
-	p.Advance(uitheme.Default().MotionFast)
+	p.Advance(theme.Default().MotionFast)
 	revealGallery(p, "Choose suggestion")
 	p.Tap("Choose suggestion")
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Suggestion selected."); !ok {
@@ -390,22 +390,22 @@ func TestGalleryEmojiEditingAndThemePresets(t *testing.T) {
 	p.Tap("Theme base")
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
 	p.Frame()
-	want := uitheme.Preset{Base: uitheme.BaseStone, Accent: uitheme.AccentBase, Style: uitheme.StyleNova}.Light()
-	if uitheme.Use().Bg != want.Bg || uitheme.Use().Muted != want.Muted {
+	want := theme.Preset{Base: theme.BaseStone, Accent: theme.AccentBase, Style: theme.StyleNova}.Light()
+	if theme.Use().Bg != want.Bg || theme.Use().Muted != want.Muted {
 		t.Fatal("base palette not applied")
 	}
 	p.Tap("Theme style")
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
 	p.Frame()
 	// The style after Nova in the list, whichever it is.
-	next := uitheme.Styles()[1]
-	if got, want := uitheme.Use(), (uitheme.Preset{Base: uitheme.BaseStone, Style: next}).Light(); got.ButtonPad != want.ButtonPad || got.Radius != want.Radius || got.Chat != want.Chat {
+	next := theme.Styles()[1]
+	if got, want := theme.Use(), (theme.Preset{Base: theme.BaseStone, Style: next}).Light(); got.ButtonPad != want.ButtonPad || got.Radius != want.Radius || got.Chat != want.Chat {
 		t.Fatalf("%s geometry not applied", next)
 	}
 	p.Tap("Dark mode")
 	p.Frame()
-	want = uitheme.Preset{Base: uitheme.BaseStone, Accent: uitheme.AccentBase, Style: next}.Dark()
-	if uitheme.Use().Bg != want.Bg || uitheme.Use().Primary != want.Primary {
+	want = theme.Preset{Base: theme.BaseStone, Accent: theme.AccentBase, Style: next}.Dark()
+	if theme.Use().Bg != want.Bg || theme.Use().Primary != want.Primary {
 		t.Fatal("preset was lost during dark mode switch")
 	}
 }

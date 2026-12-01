@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // TestEveryThemeTokenIsDrawn guards against a token a palette sets that no
@@ -47,7 +47,7 @@ func TestEveryThemeTokenIsDrawn(t *testing.T) {
 			return true
 		})
 	}
-	typ := reflect.TypeFor[uitheme.Theme]()
+	typ := reflect.TypeFor[theme.Theme]()
 	for f := range typ.Fields() {
 		if f.IsExported() && !read[f.Name] {
 			t.Errorf("Theme.%s is never read by a control", f.Name)

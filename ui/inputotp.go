@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -62,7 +62,7 @@ type InputOTPWidget struct {
 	anchorOwner          any
 	placeholder          []rune
 	onChange, onComplete func(string)
-	theme                *uitheme.Theme
+	theme                *theme.Theme
 	env                  ggui.Env
 	cells                []otpCell
 	groups               []otpGroup
@@ -203,7 +203,7 @@ func (o *InputOTPWidget) Input() *widget.TextInputWidget { return o.input }
 func (o *InputOTPWidget) Layout(c ggui.Constraints, e ggui.Env) ggui.Size {
 	defer o.props.Layout().EndLayout()
 	o.Sync()
-	o.env, o.theme, o.reduced = e, uitheme.Of(e), e.ReducedMotion()
+	o.env, o.theme, o.reduced = e, theme.Of(e), e.ReducedMotion()
 	inherited, _ := e.Get(ggui.InputDisabledKey)
 	o.disabled = o.IsInert() || inherited
 	if o.invalidWhen != nil {

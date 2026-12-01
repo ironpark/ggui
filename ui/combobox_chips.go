@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -324,7 +324,7 @@ func (c *ComboboxMultipleWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) gg
 	if inert {
 		c.popup.Hide()
 	}
-	c.popup.Gap(uitheme.Of(env).Space * .75)
+	c.popup.Gap(theme.Of(env).Space * .75)
 	size := c.popup.Layout(cs, env)
 	c.content.Width(size.W)
 	return size
@@ -341,7 +341,7 @@ type comboboxChips[T comparable] struct {
 	c                *ComboboxMultipleWidget[T]
 	rects            []ggui.Rect // each chip's, from the field's origin
 	open             ggui.Rect   // the input's
-	theme            *uitheme.Theme
+	theme            *theme.Theme
 	motion           time.Duration
 	invalid          bool
 }
@@ -349,7 +349,7 @@ type comboboxChips[T comparable] struct {
 // comboboxChipHeight is a chip's height: 21, as shadcn's.
 const comboboxChipHeight = 21
 
-func (f *comboboxChips[T]) pad(t *uitheme.Theme) ggui.EdgeInsets {
+func (f *comboboxChips[T]) pad(t *theme.Theme) ggui.EdgeInsets {
 	// The field is narrower at the sides once a chip is in it.
 	side := pick(len(f.c.chips) > 0, t.Space/2, t.FieldPad.Left)
 	return ggui.Insets(t.Space/2, side)
@@ -357,7 +357,7 @@ func (f *comboboxChips[T]) pad(t *uitheme.Theme) ggui.EdgeInsets {
 
 func (f *comboboxChips[T]) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	f.Sync()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	f.theme = t
 	f.motion = env.Motion(t.MotionFast)
 	f.invalid, _ = env.Get(fieldInvalid)
@@ -442,12 +442,12 @@ type comboboxChip struct {
 	text     *widget.TextWidget
 	remove   *ButtonWidget
 	textSize ggui.Size
-	theme    *uitheme.Theme
+	theme    *theme.Theme
 	env      ggui.Env
 }
 
 func (ch *comboboxChip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	ch.theme, ch.env = t, env
 	ink := pick(ch.remove.IsInert(), t.Disabled(t.Fg), t.Fg)
 	ch.textSize = ch.text.Color(ink).Layout(ggui.Loose(ggui.Sz(max(0, c.MaxW-comboboxChipHeight-t.Space*.75), c.MaxH)), env)

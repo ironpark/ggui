@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/release"
 	"github.com/ironpark/ggui/cmd/ggui/internal/release/appcast"
 	"github.com/ironpark/ggui/cmd/ggui/internal/release/github"
+	"github.com/ironpark/ggui/cmd/ggui/internal/release/pipeline"
 	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
@@ -32,10 +33,10 @@ func quiet(t *testing.T) *bytes.Buffer {
 
 func TestReleaseBuilds(t *testing.T) {
 	quiet(t)
-	p := &releasePlan{targets: []string{"macos", "windows", "linux"}, arches: []string{"amd64", "arm64", "386", "riscv64"}}
+	p := &pipeline.Plan{Targets: []string{"macos", "windows", "linux"}, Arches: []string{"amd64", "arm64", "386", "riscv64"}}
 	var got []string
-	for _, b := range p.builds() {
-		got = append(got, b.target+"/"+b.arch)
+	for _, b := range p.Builds() {
+		got = append(got, b.Target+"/"+b.Arch)
 	}
 	want := []string{"macos/universal", "windows/amd64", "windows/arm64", "windows/386", "linux/amd64", "linux/arm64", "linux/riscv64"}
 	if !slices.Equal(got, want) {
@@ -44,17 +45,17 @@ func TestReleaseBuilds(t *testing.T) {
 }
 
 // fakePlan is a release of fake build outputs in a temporary directory.
-func fakePlan(t *testing.T, cfg config.Config, files map[string][2]string) *releasePlan {
+func fakePlan(t *testing.T, cfg config.Config, files map[string][2]string) *pipeline.Plan {
 	t.Helper()
 	root := t.TempDir()
-	p := &releasePlan{
-		proj: &project.Project{Root: root, Config: cfg}, version: "1.2.0", tag: "v1.2.0",
-		repo: "alice/hello", api: "https://api.github.com", web: "https://github.com",
-		dir:  filepath.Join(root, "release"),
-		main: &project.Main{Name: "Hello World", ID: "com.example.hello", Executable: "hello"},
-		slug: "hello-world", publish: cfg.Release.Publish,
+	p := &pipeline.Plan{
+		Proj: &project.Project{Root: root, Config: cfg}, Version: "1.2.0", Tag: "v1.2.0",
+		Repo: "alice/hello", API: "https://api.github.com", Web: "https://github.com",
+		Dir:  filepath.Join(root, "release"),
+		Main: &project.Main{Name: "Hello World", ID: "com.example.hello", Executable: "hello"},
+		Slug: "hello-world", Publish: cfg.Release.Publish,
 	}
-	if err := os.MkdirAll(p.dir, 0o755); err != nil {
+	if err := os.MkdirAll(p.Dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	work := t.TempDir()
@@ -69,12 +70,12 @@ func fakePlan(t *testing.T, cfg config.Config, files map[string][2]string) *rele
 			t.Fatal(err)
 		}
 		ta := files[name]
-		if err := p.add(src, name, ta[0], ta[1]); err != nil {
+		if err := p.AddAsset(src, name, ta[0], ta[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for i := range p.assets {
-		if err := p.assets[i].Hash(); err != nil {
+	for i := range p.Assets {
+		if err := p.Assets[i].Hash(); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -97,22 +98,22 @@ func TestReleaseCollectCaskAndChoco(t *testing.T) {
 		"hello-world-1.2.0-linux-amd64.tar.gz":                  {"linux", "amd64"},
 		"hello-world_1.2.0_amd64.deb":                           {"linux", "amd64"},
 	})
-	sums, err := release.WriteSums(p.dir, p.assets)
+	sums, err := release.WriteSums(p.Dir, p.Assets)
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries, err := os.ReadDir(p.dir)
+	entries, err := os.ReadDir(p.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != len(p.assets)+1 || sums.Name != "SHA256SUMS" {
-		t.Errorf("release directory has %d files for %d assets", len(entries), len(p.assets))
+	if len(entries) != len(p.Assets)+1 || sums.Name != "SHA256SUMS" {
+		t.Errorf("release directory has %d files for %d assets", len(entries), len(p.Assets))
 	}
 
-	if err := p.writeCask(); err != nil {
+	if err := p.WriteCask(); err != nil {
 		t.Fatal(err)
 	}
-	cask, err := os.ReadFile(p.cask)
+	cask, err := os.ReadFile(p.Cask)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,14 +134,14 @@ func TestReleaseCollectCaskAndChoco(t *testing.T) {
 	if strings.Contains(string(cask), ".pkg") {
 		t.Errorf("cask downloads the installer:\n%s", cask)
 	}
-	if filepath.Base(filepath.Dir(p.cask)) != "Casks" || filepath.Base(p.cask) != "hello-world.rb" {
-		t.Errorf("cask at %s", p.cask)
+	if filepath.Base(filepath.Dir(p.Cask)) != "Casks" || filepath.Base(p.Cask) != "hello-world.rb" {
+		t.Errorf("cask at %s", p.Cask)
 	}
 
-	if err := p.writeChoco(); err != nil {
+	if err := p.WriteChoco(); err != nil {
 		t.Fatal(err)
 	}
-	zr, err := zip.OpenReader(p.nupkg)
+	zr, err := zip.OpenReader(p.Nupkg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,8 +160,8 @@ func TestReleaseCollectCaskAndChoco(t *testing.T) {
 		!strings.Contains(install, "'Hello World.exe'") {
 		t.Errorf("install script:\n%s", install)
 	}
-	if filepath.Base(p.nupkg) != "hello-world.1.2.0.nupkg" {
-		t.Errorf("nupkg %s", p.nupkg)
+	if filepath.Base(p.Nupkg) != "hello-world.1.2.0.nupkg" {
+		t.Errorf("nupkg %s", p.Nupkg)
 	}
 }
 
@@ -176,8 +177,8 @@ func TestReleaseChannelChecks(t *testing.T) {
 		{[]string{"choco"}, []string{"linux"}, false, "needs the windows target"},
 		{[]string{"github", "choco"}, []string{"windows"}, true, "--draft"},
 	} {
-		p := &releasePlan{proj: &project.Project{Config: cfg}, publish: c.publish, targets: c.targets, arches: []string{"amd64"}}
-		err := p.checkChannels(releaseOptions{draft: c.draft})
+		p := &pipeline.Plan{Proj: &project.Project{Config: cfg}, Publish: c.publish, Targets: c.targets, Arches: []string{"amd64"}}
+		err := p.CheckChannels(pipeline.Options{Draft: c.draft})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%v %v: err = %v, want %q", c.publish, c.targets, err, c.want)
 		}
@@ -214,26 +215,26 @@ func TestReleaseGitChecks(t *testing.T) {
 	git(t, dir, "remote", "add", "origin", "git@github.com:alice/hello.git")
 	git(t, dir, "remote", "set-url", "--push", "origin", remote)
 
-	github := ""
-	plan := func() *releasePlan {
+	githubRepo := ""
+	plan := func() *pipeline.Plan {
 		cfg := config.Defaults()
-		cfg.Release.GitHub = github
-		return &releasePlan{proj: &project.Project{Root: dir, Config: cfg}, tag: "v1.0.0", publish: []string{"github"}}
+		cfg.Release.GitHub = githubRepo
+		return &pipeline.Plan{Proj: &project.Project{Root: dir, Config: cfg}, Tag: "v1.0.0", Publish: []string{"github"}}
 	}
 
 	// The repository is read from origin's URL. ls-remote reads origin,
 	// so then point origin at the bare repository, and name the GitHub
 	// repository in the configuration.
 	p := plan()
-	if err := p.checkGit(t.Context(), releaseOptions{dryRun: true}); err != nil {
+	if err := p.CheckGit(t.Context(), pipeline.Options{DryRun: true}); err != nil {
 		t.Fatal(err)
 	}
-	if p.repo != "alice/hello" || p.head != first {
-		t.Errorf("repo %q head %q", p.repo, p.head)
+	if p.Repo != "alice/hello" || p.Head != first {
+		t.Errorf("repo %q head %q", p.Repo, p.Head)
 	}
 	git(t, dir, "remote", "set-url", "origin", remote)
-	github = "alice/hello"
-	if err := plan().checkGit(t.Context(), releaseOptions{}); err != nil {
+	githubRepo = "alice/hello"
+	if err := plan().CheckGit(t.Context(), pipeline.Options{}); err != nil {
 		t.Fatalf("clean tree, no tag: %v", err)
 	}
 
@@ -241,14 +242,14 @@ func TestReleaseGitChecks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := plan().checkGit(t.Context(), releaseOptions{})
+	err := plan().CheckGit(t.Context(), pipeline.Options{})
 	if err == nil || !strings.Contains(err.Error(), "b.txt") || !strings.Contains(err.Error(), "--allow-dirty") {
 		t.Errorf("dirty: %v", err)
 	}
-	if err := plan().checkGit(t.Context(), releaseOptions{allowDirty: true}); err != nil {
+	if err := plan().CheckGit(t.Context(), pipeline.Options{AllowDirty: true}); err != nil {
 		t.Errorf("--allow-dirty: %v", err)
 	}
-	if err := plan().checkGit(t.Context(), releaseOptions{dryRun: true}); err != nil {
+	if err := plan().CheckGit(t.Context(), pipeline.Options{DryRun: true}); err != nil {
 		t.Errorf("a dry run stopped at a dirty tree: %v", err)
 	}
 	git(t, dir, "add", ".")
@@ -258,19 +259,19 @@ func TestReleaseGitChecks(t *testing.T) {
 	git(t, dir, "tag", "-a", "-m", "v1.0.0", "v1.0.0", first)
 	git(t, dir, "push", "-q", "origin", "v1.0.0")
 	git(t, dir, "tag", "-d", "v1.0.0")
-	err = plan().checkGit(t.Context(), releaseOptions{})
+	err = plan().CheckGit(t.Context(), pipeline.Options{})
 	if err == nil || !strings.Contains(err.Error(), "on origin") || !strings.Contains(err.Error(), first[:12]) {
 		t.Errorf("remote tag elsewhere: %v", err)
 	}
 	git(t, dir, "push", "-q", "origin", ":refs/tags/v1.0.0")
 	git(t, dir, "tag", "v1.0.0")
 	git(t, dir, "push", "-q", "origin", "v1.0.0")
-	if err := plan().checkGit(t.Context(), releaseOptions{}); err != nil {
+	if err := plan().CheckGit(t.Context(), pipeline.Options{}); err != nil {
 		t.Errorf("tag at HEAD: %v", err)
 	}
 	// A local tag elsewhere too.
 	git(t, dir, "tag", "-f", "v1.0.0", first)
-	if err := plan().checkGit(t.Context(), releaseOptions{}); err == nil || !strings.Contains(err.Error(), "here") {
+	if err := plan().CheckGit(t.Context(), pipeline.Options{}); err == nil || !strings.Contains(err.Error(), "here") {
 		t.Errorf("local tag elsewhere: %v", err)
 	}
 }
@@ -426,28 +427,28 @@ func TestReleaseWithAppcast(t *testing.T) {
 		said := quiet(t)
 		cfg := config.Defaults()
 		cfg.Release.Appcast.Make = true
-		p := &releasePlan{proj: &project.Project{Config: cfg}}
+		p := &pipeline.Plan{Proj: &project.Project{Config: cfg}}
 		emptyEnv := func(string) string { return "" }
-		if err := p.checkAppcastKey(releaseOptions{dryRun: false}, emptyEnv); err == nil || !strings.Contains(err.Error(), "GGUI_UPDATE_PRIVATE_KEY") {
+		if err := p.CheckAppcastKey(pipeline.Options{DryRun: false}, emptyEnv); err == nil || !strings.Contains(err.Error(), "GGUI_UPDATE_PRIVATE_KEY") {
 			t.Errorf("missing key real run = %v", err)
 		}
-		if err := p.checkAppcastKey(releaseOptions{dryRun: true}, emptyEnv); err != nil {
+		if err := p.CheckAppcastKey(pipeline.Options{DryRun: true}, emptyEnv); err != nil {
 			t.Errorf("missing key dry-run failed: %v", err)
 		}
 		if !strings.Contains(said.String(), "unsigned preview") {
 			t.Errorf("dry-run missing key warning absent:\n%s", said.String())
 		}
 		badSecret := "TOP_SECRET_INVALID_KEY_VALUE"
-		if err := p.checkAppcastKey(releaseOptions{dryRun: false}, func(string) string { return badSecret }); err == nil {
+		if err := p.CheckAppcastKey(pipeline.Options{DryRun: false}, func(string) string { return badSecret }); err == nil {
 			t.Error("invalid key accepted")
 		} else if strings.Contains(err.Error(), badSecret) {
 			t.Errorf("invalid key error leaked secret: %v", err)
 		}
-		if err := p.checkAppcastKey(releaseOptions{dryRun: false}, func(string) string { return priv }); err != nil {
+		if err := p.CheckAppcastKey(pipeline.Options{DryRun: false}, func(string) string { return priv }); err != nil {
 			t.Fatalf("valid key rejected: %v", err)
 		}
-		if strings.Contains(p.appcastKey.String(), priv) || strings.Contains(p.appcastKey.GoString(), priv) {
-			t.Error("releasePlan.appcastKey printed secret")
+		if strings.Contains(p.AppcastKey.String(), priv) || strings.Contains(p.AppcastKey.GoString(), priv) {
+			t.Error("Plan.AppcastKey printed secret")
 		}
 	}
 
@@ -469,7 +470,7 @@ func TestReleaseWithAppcast(t *testing.T) {
 		"hello-world-1.2.0-linux-amd64.tar.gz":                      {"linux", "amd64"},
 		"hello-world_1.2.0_amd64.deb":                               {"linux", "amd64"},
 	})
-	if err := p.checkAppcastKey(releaseOptions{}, func(k string) string {
+	if err := p.CheckAppcastKey(pipeline.Options{}, func(k string) string {
 		if k == "GGUI_UPDATE_PRIVATE_KEY" {
 			return priv
 		}
@@ -479,13 +480,13 @@ func TestReleaseWithAppcast(t *testing.T) {
 	}
 
 	var stdout bytes.Buffer
-	all, _, err := p.collect(t.Context(), &stdout)
+	all, _, err := p.Collect(t.Context(), &stdout)
 	if err != nil {
 		t.Fatalf("collect: %v", err)
 	}
 
 	// appcast.xml must be generated, included in returned assets, and listed in SHA256SUMS.
-	appcastPath := filepath.Join(p.dir, "appcast.xml")
+	appcastPath := filepath.Join(p.Dir, "appcast.xml")
 	xmlBytes, err := os.ReadFile(appcastPath)
 	if err != nil {
 		t.Fatalf("appcast.xml not written: %v", err)
@@ -499,7 +500,7 @@ func TestReleaseWithAppcast(t *testing.T) {
 	if !sawAppcastAsset {
 		t.Errorf("appcast.xml missing or unhashed in collect assets: %+v", all)
 	}
-	sumsData, err := os.ReadFile(filepath.Join(p.dir, release.SumsName))
+	sumsData, err := os.ReadFile(filepath.Join(p.Dir, release.SumsName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +523,7 @@ func TestReleaseWithAppcast(t *testing.T) {
 		}
 		count120++
 		base := filepath.Base(it.Enclosure.URL)
-		if err := appcast.VerifyFile(pub, filepath.Join(p.dir, base), it.Enclosure.EdSignature); err != nil {
+		if err := appcast.VerifyFile(pub, filepath.Join(p.Dir, base), it.Enclosure.EdSignature); err != nil {
 			t.Errorf("VerifyFile(%s) failed: %v", base, err)
 		}
 		if it.PhasedRolloutInterval != 86400 || !it.CriticalUpdate || it.ReleaseNotesLink != cfg.Release.Appcast.ReleaseNotesLink {
@@ -551,18 +552,18 @@ func TestReleaseWithAppcast(t *testing.T) {
 	p2 := fakePlan(t, cfg2, map[string][2]string{
 		release.MacName("hello-world", "1.2.0", "universal", "zip"): {"macos", "universal"},
 	})
-	p2.dryRun = true
-	if err := p2.checkAppcastKey(releaseOptions{dryRun: true}, func(string) string { return "" }); err != nil {
+	p2.DryRun = true
+	if err := p2.CheckAppcastKey(pipeline.Options{DryRun: true}, func(string) string { return "" }); err != nil {
 		t.Fatal(err)
 	}
 	stdout.Reset()
-	if _, _, err := p2.collect(t.Context(), &stdout); err != nil {
+	if _, _, err := p2.Collect(t.Context(), &stdout); err != nil {
 		t.Fatalf("dry-run unsigned collect: %v", err)
 	}
 	if !strings.Contains(said.String(), "was not found") {
 		t.Errorf("expected 404 merge warning:\n%s", said.String())
 	}
-	unsignedData, err := os.ReadFile(filepath.Join(p2.dir, "appcast.xml"))
+	unsignedData, err := os.ReadFile(filepath.Join(p2.Dir, "appcast.xml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -574,28 +575,28 @@ func TestReleaseWithAppcast(t *testing.T) {
 		t.Errorf("unsigned dry-run feed = %+v", unsignedFeed.Items)
 	}
 
-	// writeAppcast returns a clear error when there are 0 eligible updatable artifacts.
+	// WriteAppcast returns a clear error when there are 0 eligible updatable artifacts.
 	cfgNoItems := config.Defaults()
 	cfgNoItems.Release.Appcast.Make = true
 	pNoItems := fakePlan(t, cfgNoItems, map[string][2]string{
 		release.MacName("hello-world", "1.2.0", "universal", "pkg"): {"macos", "universal"},
 		"hello-world_1.2.0_amd64.deb":                               {"linux", "amd64"},
 	})
-	pNoItems.dryRun = true
-	if err := pNoItems.writeAppcast(t.Context()); err == nil || !strings.Contains(err.Error(), "no updatable release artifacts") {
-		t.Errorf("writeAppcast with 0 eligible items = %v, want clear error", err)
+	pNoItems.DryRun = true
+	if err := pNoItems.WriteAppcast(t.Context()); err == nil || !strings.Contains(err.Error(), "no updatable release artifacts") {
+		t.Errorf("WriteAppcast with 0 eligible items = %v, want clear error", err)
 	}
 
-	// writeAppcast rejects sub-second phased_rollout durations.
+	// WriteAppcast rejects sub-second phased_rollout durations.
 	cfgSubSec := config.Defaults()
 	cfgSubSec.Release.Appcast.Make = true
 	cfgSubSec.Release.Appcast.PhasedRollout = "500ms"
 	pSubSec := fakePlan(t, cfgSubSec, map[string][2]string{
 		release.MacName("hello-world", "1.2.0", "universal", "zip"): {"macos", "universal"},
 	})
-	pSubSec.dryRun = true
-	if err := pSubSec.writeAppcast(t.Context()); err == nil || !strings.Contains(err.Error(), "at least 1s") {
-		t.Errorf("writeAppcast with 500ms rollout = %v, want duration error", err)
+	pSubSec.DryRun = true
+	if err := pSubSec.WriteAppcast(t.Context()); err == nil || !strings.Contains(err.Error(), "at least 1s") {
+		t.Errorf("WriteAppcast with 500ms rollout = %v, want duration error", err)
 	}
 
 	// releaseCmd.help documents [release.appcast] and appcast.xml.

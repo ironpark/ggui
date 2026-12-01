@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -162,7 +162,7 @@ func galleryPage(dark ggui.Binding[bool], search, category *ggui.StateValue[stri
 		ui.Caption("Explore the building blocks. Try an interaction, adjust the theme, make it yours."),
 		widget.Row(widget.Expanded(field), ui.Button("Commands", commands).Outline()).Gap(12),
 		filters,
-	).Gap(14).Stretch()).Pad(24, 28).Fill(uitheme.Card)
+	).Gap(14).Stretch()).Pad(24, 28).Fill(theme.Card)
 	content := ggui.View(shown, func(cards []ggui.Widget) ggui.Widget {
 		if len(cards) == 0 {
 			return ui.EmptyState("No matching components", "Try a different search or explore another category.").Action(ui.Button("Clear filters", reset))

@@ -7,7 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -20,7 +20,7 @@ type toggle struct {
 
 	labelSize ggui.Size
 	glyph     ggui.Size
-	theme     *uitheme.Theme
+	theme     *theme.Theme
 	env       ggui.Env
 	motion    time.Duration // MotionFast, or zero under reduced motion
 
@@ -61,7 +61,7 @@ func (g *toggle) stateRing(dst *ggui.Canvas, box ggui.Rect, radius, invalid floa
 // checkbox and a radio are square control glyphs, a switch is a track.
 func (g *toggle) layout(c ggui.Constraints, env ggui.Env, glyph ggui.Size) ggui.Size {
 	g.Sync()
-	g.theme = uitheme.Of(env)
+	g.theme = theme.Of(env)
 	g.env = env
 	g.motion = env.Motion(g.theme.MotionFast)
 	g.glyph = glyph

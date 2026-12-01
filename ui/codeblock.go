@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -59,7 +59,7 @@ type CodeBlockWidget struct {
 	copy                     *ButtonWidget
 	xScroll, yScroll         *widget.ScrollWidget
 	body                     *codeBlockBody
-	theme                    *uitheme.Theme
+	theme                    *theme.Theme
 	motion                   time.Duration
 	codeStyle                ggui.TextStyle
 	// The header row, the code's padding and the footer, as last laid out.
@@ -251,7 +251,7 @@ func (c *CodeBlockWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.rtl = env.Direction() == ggui.DirRTL
 	c.words = stringsOf(env)
 	c.copy.Name(c.words.CopyCode)
-	c.theme = uitheme.Of(env)
+	c.theme = theme.Of(env)
 	t := c.theme
 	c.motion = env.Motion(t.MotionFast)
 	code := c.code.Get()
@@ -497,7 +497,7 @@ type codeCopyGlyph struct {
 
 func (g *codeCopyGlyph) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	g.env = env
-	side := uitheme.Of(env).IconSize * .75
+	side := theme.Of(env).IconSize * .75
 	return cs.Constrain(ggui.Sz(side, side))
 }
 
@@ -528,7 +528,7 @@ type codeBlockBody struct {
 type codeBlockGutter struct {
 	code                string
 	style               ggui.TextStyle // the code's, with its size and line height
-	theme               *uitheme.Theme
+	theme               *theme.Theme
 	wrapW               float64 // the viewport's width when lines wrap, else 0
 	pad                 float64 // the code's side padding, which a wrapped line's width leaves out
 	lineNumbers         bool

@@ -7,7 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -106,7 +106,7 @@ func TestBadgeWithAnActionIsALink(t *testing.T) {
 	if taps != 2 {
 		t.Fatalf("a click and Enter ran the action %d times", taps)
 	}
-	st := BadgeOutline.Style(uitheme.Default())
+	st := BadgeOutline.Style(theme.Default())
 	if st.LinkFill == nil || st.HoverFill != nil {
 		t.Fatalf("the outline badge's muted surface is for a link only: %+v", st)
 	}
@@ -116,7 +116,7 @@ func TestBadgeWithAnActionIsALink(t *testing.T) {
 // has between rows too.
 func TestCardHeaderActionIsAGridGapFromTheText(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
+	th := theme.Default()
 	action := &placed{Widget: widget.Box().Size(40, 20)}
 	h := CardHeader("Team", "Invite people to the project and give each of them a role in it.").Action(action)
 	p := ggui.NewProbe(h, ggui.Sz(260, 200))
@@ -131,7 +131,7 @@ func TestCardHeaderActionIsAGridGapFromTheText(t *testing.T) {
 	if title.Name != "Team" {
 		t.Fatal("the header has no title")
 	}
-	if got, want := action.at.Origin.X+40, 260-theme.CardPad.Right; got != want {
+	if got, want := action.at.Origin.X+40, 260-th.CardPad.Right; got != want {
 		t.Fatalf("the action ends at %v, want the header's padded right edge %v", got, want)
 	}
 	if gap := action.at.Origin.X - (title.Rect.Origin.X + title.Rect.Size.W); gap != 4 {
@@ -144,25 +144,25 @@ func TestCardHeaderActionIsAGridGapFromTheText(t *testing.T) {
 // with no px; anywhere else it keeps the spacing above it.
 func TestCardMediaInFirstPlaceIsFlushWithTheTopAndSides(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
+	th := theme.Default()
 	media := &placed{Widget: widget.Box().Height(90)}
 	lead := CardMedia(media)
 	card := Card(lead, CardHeader("Lisbon", ""))
 	p := ggui.NewProbe(widget.Column(card).Align(widget.AlignStretch), ggui.Sz(300, 400))
 	defer p.Close()
 	p.Frame()
-	b := theme.BorderWidth
+	b := th.BorderWidth
 	if want := ggui.Rct(ggui.Pt(b, b), ggui.Sz(300-2*b, 90)); media.at != want {
 		t.Fatalf("leading media is painted at %v, want %v", media.at, want)
 	}
-	if lead.top != theme.RadiusLg-b || lead.bottom != 0 {
+	if lead.top != th.RadiusLg-b || lead.bottom != 0 {
 		t.Fatalf("leading media rounds its top by %v and its bottom by %v, want the card's inner radius and 0", lead.top, lead.bottom)
 	}
-	env := theme.Apply(ggui.Env{})
+	env := th.Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(300, 400))
 	first := Card(CardMedia(widget.Box().Height(90)), CardContent(widget.Box().Height(20))).Layout(cs, env)
 	second := Card(CardContent(widget.Box().Height(20)), CardMedia(widget.Box().Height(90))).Layout(cs, env)
-	if got := second.H - first.H; got != theme.CardPad.Top-b {
+	if got := second.H - first.H; got != th.CardPad.Top-b {
 		t.Fatalf("media in last place makes the card %v taller than media in first place, want the top padding it does not replace", got)
 	}
 }
@@ -172,8 +172,8 @@ func TestCardMediaInFirstPlaceIsFlushWithTheTopAndSides(t *testing.T) {
 // small size: text-sm whatever the avatars beside it.
 func TestAvatarGroupCountHasNoHairlineAndKeepsTheBodyText(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
-	env := theme.Apply(ggui.Env{})
+	th := theme.Default()
+	env := th.Apply(ggui.Env{})
 	g := AvatarGroup(Avatar("Ada").Small(), Avatar("Bea").Small(), Avatar("Cy").Small()).Max(1)
 	g.Layout(ggui.Loose(ggui.Sz(300, 100)), env)
 	if g.count == nil || !g.count.counts || g.avatars[0].counts {
@@ -182,7 +182,7 @@ func TestAvatarGroupCountHasNoHairlineAndKeepsTheBodyText(t *testing.T) {
 	if got := g.sizes[len(g.sizes)-1]; got != ggui.Sz(24, 24) {
 		t.Fatalf("the bubble beside small avatars is %v, want 24 across", got)
 	}
-	body := widget.Text("+2").NoWrap().Style(theme.Text).Layout(ggui.Loose(ggui.Sz(100, 100)), env)
+	body := widget.Text("+2").NoWrap().Style(th.Text).Layout(ggui.Loose(ggui.Sz(100, 100)), env)
 	if g.count.textSize != body {
 		t.Fatalf("the count is set %v, want the body text's %v", g.count.textSize, body)
 	}
@@ -274,15 +274,15 @@ func TestItemWithAnActionIsALinkAndOneWithoutTakesNoInput(t *testing.T) {
 // row's 20px line where a dropdown's is the caption's 16.
 func TestMenuLabelInAMenubarIsTheSizeOfARow(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
-	env := theme.Apply(ggui.Env{})
+	th := theme.Default()
+	env := th.Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(400, 400))
 	inMenu, inBar := MenuLabel("Appearance"), MenuLabel("Appearance")
 	Menu("View", inMenu, MenuItem("Zoom", nil))
 	Menubar(Menu("View", inBar, MenuItem("Zoom", nil)))
 	small, large := inMenu.Layout(c, env), inBar.Layout(c, env)
-	rows := theme.ItemPad.Top + theme.ItemPad.Bottom
-	body := widget.Text("Appearance").Style(theme.Text).Layout(c, env).H
+	rows := th.ItemPad.Top + th.ItemPad.Bottom
+	body := widget.Text("Appearance").Style(th.Text).Layout(c, env).H
 	caption := Caption("Appearance").Layout(c, env).H
 	if small.H != caption+rows || large.H != body+rows || large.H <= small.H {
 		t.Fatalf("a dropdown's label is %v tall and a menubar's %v, want %v and %v", small.H, large.H, caption+rows, body+rows)
@@ -419,12 +419,12 @@ func TestNavigationMenuPanelScalesDownAsItLeaves(t *testing.T) {
 // where a palette gives the sidebar a foreground of its own.
 func TestSidebarTipIsFilledWithThePagesForeground(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
-	theme.SidebarFg = color.NRGBA{R: 200, G: 30, B: 30, A: 255}
+	th := theme.Default()
+	th.SidebarFg = color.NRGBA{R: 200, G: 30, B: 30, A: 255}
 	collapsed := ggui.State(true)
 	bar := Sidebar(ggui.State("a"), SidebarItem("a", "Alpha").Icon(icons.File).Tooltip("Alpha tip")).
 		Collapsible(SidebarCollapseIcon).BindCollapsed(collapsed)
-	p := ggui.NewProbe(ggui.WithEnv(theme.Apply, widget.Row(bar, widget.Expanded(widget.Box()))), ggui.Sz(600, 400))
+	p := ggui.NewProbe(ggui.WithEnv(th.Apply, widget.Row(bar, widget.Expanded(widget.Box()))), ggui.Sz(600, 400))
 	defer p.Close()
 	p.Frame()
 	p.Advance(time.Second)
@@ -438,8 +438,8 @@ func TestSidebarTipIsFilledWithThePagesForeground(t *testing.T) {
 	if bar.tip.surface == nil {
 		t.Fatal("no tip over the rail's row")
 	}
-	if got := bar.tip.surface.fill; !sameColor(got, theme.Fg) || sameColor(got, bar.theme.Fg) {
-		t.Fatalf("the tip is filled with %v, want the page's %v and not the sidebar's %v", got, theme.Fg, bar.theme.Fg)
+	if got := bar.tip.surface.fill; !sameColor(got, th.Fg) || sameColor(got, bar.theme.Fg) {
+		t.Fatalf("the tip is filled with %v, want the page's %v and not the sidebar's %v", got, th.Fg, bar.theme.Fg)
 	}
 }
 
@@ -449,7 +449,7 @@ func TestSidebarTipIsFilledWithThePagesForeground(t *testing.T) {
 // scroll down and shows no bar as long as itself.
 func TestCodeBlockAtItsOwnHeightHasNothingToScroll(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	c := CodeBlock("go build ./...\n").Language("shell")
 	size := c.Layout(ggui.Loose(ggui.Sz(300, ggui.Unbounded)), env)
 	p := ggui.NewProbe(widget.Column(c), ggui.Sz(300, size.H))

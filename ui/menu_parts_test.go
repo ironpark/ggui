@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -157,7 +157,7 @@ func TestMenuCheckboxAndRadioRowsKeepTheMenuOpen(t *testing.T) {
 
 func TestMenuPanelsFitTheirEntriesAndTheDividerBleeds(t *testing.T) {
 	t.Parallel()
-	th := uitheme.Default()
+	th := theme.Default()
 	menu := ui.ContextMenu(ui.Button("Target", nil), ui.MenuItem("Go", nil), ui.MenuSeparator(), ui.MenuItem("Stop", nil))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(menu)), ggui.Sz(600, 400))
 	defer p.Close()

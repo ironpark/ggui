@@ -6,13 +6,13 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
 func TestBubbleVariantsPickTheirThemeColors(t *testing.T) {
 	t.Parallel()
-	th := uitheme.Default()
+	th := theme.Default()
 	for _, tc := range []struct {
 		name             string
 		set              func(*BubbleWidget) *BubbleWidget

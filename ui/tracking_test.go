@@ -5,14 +5,14 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
 // shadcn sets a row's shortcut hint in tracking-widest (0.1em of its 12px)
 // and an EmptyState's title in tracking-tight (-0.025em of its 14px).
 func TestShortcutHintsAndTheEmptyTitleAreTracked(t *testing.T) {
-	th := uitheme.Default()
+	th := theme.Default()
 	env := th.Apply(ggui.Env{})
 	room := ggui.Loose(ggui.Sz(400, 300))
 

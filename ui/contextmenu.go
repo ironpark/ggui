@@ -2,7 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -14,7 +14,7 @@ type ContextMenuWidget struct {
 	menu    *MenuWidget
 	rect    ggui.Rect
 	at      *ggui.Point
-	theme   *uitheme.Theme
+	theme   *theme.Theme
 	words   *Strings // the Strings of the last layout
 
 	// entries makes a ContextMenuFunc's entries into lazy as the menu opens.
@@ -183,7 +183,7 @@ func (c *ContextMenuWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	if c.Popup().IsOpen() {
 		c.build()
 	}
-	c.theme = uitheme.Of(env)
+	c.theme = theme.Of(env)
 	c.words = stringsOf(env)
 	t := c.theme
 	c.menu.chrome(t)

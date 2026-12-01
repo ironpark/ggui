@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -103,7 +103,7 @@ type CommandWidget struct {
 	loop          bool                     // the arrows wrap past the ends of the list
 	bare          bool                     // no search pill: a combobox's input above the list filters it
 	onKey         func(ggui.KeyEvent) bool // sees a key before the list does, set by its owner
-	theme         *uitheme.Theme
+	theme         *theme.Theme
 	env           ggui.Env
 	rects         []ggui.Rect
 	revealPending bool
@@ -420,7 +420,7 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.env = env
 	c.localize(env)
 	c.filter()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	c.theme = t
 	// The rows sit a panel's padding inside their group, which sits another
 	// inside the panel; the search pill is inset as far. The padding is
@@ -551,7 +551,7 @@ type commandResults struct {
 
 // heading is the kept heading of group: small, medium and muted, in a
 // row's own padding.
-func (r *commandResults) heading(group string, t *uitheme.Theme) *widget.BoxWidget {
+func (r *commandResults) heading(group string, t *theme.Theme) *widget.BoxWidget {
 	h := r.headings[group]
 	if h == nil {
 		if r.headings == nil {
@@ -565,7 +565,7 @@ func (r *commandResults) heading(group string, t *uitheme.Theme) *widget.BoxWidg
 
 func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c := r.owner
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	r.rows = r.rows[:0]
 	actions := 0
 	for _, i := range c.matched {
@@ -614,7 +614,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 // layoutEmpty lays out what shows when nothing matched: a line of body
 // text 24 below the search, and as far above the panel's own padding, with
 // no group around it; a combobox's is muted and 8 from either side.
-func (r *commandResults) layoutEmpty(cs ggui.Constraints, env ggui.Env, t *uitheme.Theme) ggui.Size {
+func (r *commandResults) layoutEmpty(cs ggui.Constraints, env ggui.Env, t *theme.Theme) ggui.Size {
 	c := r.owner
 	if r.empty == nil {
 		r.empty = widget.Text("")
@@ -683,7 +683,7 @@ type commandSearchRow struct {
 }
 
 func (w *commandSearchRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	w.rtl = env.Direction() == ggui.DirRTL
 	lead := t.IconSize + t.Space*.75
 	inner := cs

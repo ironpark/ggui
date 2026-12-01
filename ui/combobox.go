@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -377,7 +377,7 @@ func (c *ComboboxWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	if c.clearable && chosen {
 		c.field.addon = c.clear
 	}
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	c.popup.Gap(t.Space * .75)
 	size := c.popup.Layout(cs, env)
 	// The list is three and a half of the theme's Space wider than the
@@ -427,7 +427,7 @@ type comboboxField struct {
 	open             func() // a press in the input opens the list
 	inputRect        ggui.Rect
 	addonRect        ggui.Rect
-	theme            *uitheme.Theme
+	theme            *theme.Theme
 	motion           time.Duration
 	sides            JoinedSides
 	invalid          bool
@@ -435,7 +435,7 @@ type comboboxField struct {
 
 func (f *comboboxField) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	f.Sync()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	f.theme = t
 	f.motion = env.Motion(t.MotionFast)
 	f.sides, env = takeJoinedSides(env)
@@ -531,13 +531,13 @@ type comboboxAddon struct {
 	expands func() bool
 	onTap   func()
 	inert   bool
-	theme   *uitheme.Theme
+	theme   *theme.Theme
 	env     ggui.Env
 }
 
 func (a *comboboxAddon) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	a.Sync()
-	a.theme, a.env = uitheme.Of(env), env
+	a.theme, a.env = theme.Of(env), env
 	disabled, _ := env.Get(ggui.InputDisabledKey)
 	a.inert = a.IsInert() || disabled
 	return cs.Constrain(ggui.Sz(cs.MaxW, cs.MaxH))

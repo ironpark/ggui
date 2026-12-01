@@ -181,8 +181,8 @@ func BindMode(mode ggui.Readable[Mode], dark, light *Theme) func() {
 	return Bind(ggui.Combine(mode, ggui.SystemDark(), Mode.Dark), dark, light)
 }
 
-// With applies a theme to a subtree at layout time.
-func With(t *Theme, child ggui.Widget) *ggui.EnvWidget {
+// Provide applies a theme to a subtree at layout time.
+func Provide(t *Theme, child ggui.Widget) *ggui.EnvWidget {
 	return ggui.WithEnv(t.Apply, child)
 }
 

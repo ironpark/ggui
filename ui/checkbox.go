@@ -5,7 +5,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -88,7 +88,7 @@ func (c *CheckboxWidget) Describe() ggui.SemanticsNode {
 // Layout implements Widget.
 func (c *CheckboxWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
-	return c.layout(cs, env, controlkit.SquareGlyph(uitheme.Of(env)))
+	return c.layout(cs, env, controlkit.SquareGlyph(theme.Of(env)))
 }
 
 // checkSlot eases a checkbox's fill between unticked and ticked.

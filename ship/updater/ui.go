@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -152,7 +152,7 @@ func ShowWindow(app *ggui.App, ctrl *Controller) (*ggui.Window, error) {
 			ctrl.Dismiss()
 			return true
 		})
-		return widget.Box(widget.Scroll(Panel(ctrl))).Fill(uitheme.Bg)
+		return widget.Box(widget.Scroll(Panel(ctrl))).Fill(theme.Bg)
 	})
 	if err != nil {
 		return nil, err
@@ -178,7 +178,7 @@ func iconTile(icon ggui.Widget) ggui.Widget {
 	return widget.Box(widget.Center(icon)).
 		Size(40, 40).
 		Radius(10).
-		Fill(uitheme.Muted)
+		Fill(theme.Muted)
 }
 
 func appDisplayName(ctrl *Controller) string {
@@ -239,7 +239,7 @@ func buildUpToDatePanel(ctrl *Controller) ggui.Widget {
 	}
 
 	body := widget.Row(
-		iconTile(ui.Icon(icons.Check).Size(20).Color(uitheme.Primary)),
+		iconTile(ui.Icon(icons.Check).Size(20).Color(theme.Primary)),
 		widget.Expanded(widget.Column(
 			ui.Heading(ctrl.tr("You're up to date!")),
 			ui.Caption(desc),
@@ -280,7 +280,7 @@ func buildAvailablePanel(ctrl *Controller, rel *Release) ggui.Widget {
 	}
 
 	header := widget.Box(widget.Row(
-		iconTile(ui.Icon(icons.Download).Size(20).Color(uitheme.Primary)),
+		iconTile(ui.Icon(icons.Download).Size(20).Color(theme.Primary)),
 		widget.Expanded(widget.Column(
 			widget.Row(titleParts...).Space(1).Align(widget.AlignCenter),
 			ui.Caption(subtitle),
@@ -294,11 +294,11 @@ func buildAvailablePanel(ctrl *Controller, rel *Release) ggui.Widget {
 		md := ui.Markdown(notes).OnLink(openLink)
 		notesWidget = widget.Box(
 			widget.Scroll(widget.Box(md).Pad(12)),
-		).Height(180).Border(1, uitheme.Border).Radius(6).Fill(uitheme.Bg).Clip()
+		).Height(180).Border(1, theme.Border).Radius(6).Fill(theme.Bg).Clip()
 	} else {
 		notesWidget = widget.Box(
 			ui.Caption(ctrl.tr("No release notes were provided for this version.")),
-		).Pad(12).Border(1, uitheme.Border).Radius(6).Fill(uitheme.Muted)
+		).Pad(12).Border(1, theme.Border).Radius(6).Fill(theme.Muted)
 	}
 
 	bodyItems := []ggui.Widget{
@@ -415,7 +415,7 @@ func buildReadyPanel(ctrl *Controller, rel *Release, upd *DownloadedUpdate) ggui
 	}
 
 	body := widget.Row(
-		iconTile(ui.Icon(icons.Check).Size(20).Color(uitheme.Primary)),
+		iconTile(ui.Icon(icons.Check).Size(20).Color(theme.Primary)),
 		widget.Expanded(widget.Column(
 			widget.Row(titleParts...).Space(1).Align(widget.AlignCenter),
 			ui.Caption(desc),

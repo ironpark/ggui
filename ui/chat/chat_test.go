@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chat"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -101,7 +101,7 @@ func TestAttachmentSizesLongNamesAndGroup(t *testing.T) {
 // description: media alone is a square card with nothing kept under it.
 func TestVerticalAttachmentIsNarrowerWithNoText(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(400, 400))
 	icon := func() ggui.Widget { return ui.Icon(icons.File) }
 	named := chat.Attachment("report.pdf", "2 MB").Media(icon()).Vertical().Layout(c, env)

@@ -17,7 +17,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chart"
 	"github.com/ironpark/ggui/ui/chat"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -142,7 +142,7 @@ var localized = []struct {
 	}, want: []string{tr("Conversation")}},
 	{name: "theme switch", build: func() ggui.Widget { return ui.ThemeSwitch(ggui.State(false)) },
 		want: []string{tr("Dark mode")}},
-	{name: "theme mode", build: func() ggui.Widget { return ui.ThemeMode(ggui.State(uitheme.ModeSystem)) },
+	{name: "theme mode", build: func() ggui.Widget { return ui.ThemeMode(ggui.State(theme.ModeSystem)) },
 		want: []string{tr("Theme"), tr("Light"), tr("Dark"), tr("System")}},
 	{name: "spinner", build: func() ggui.Widget { return ui.Spinner() }, want: []string{tr("Loading")}},
 	{name: "sidebar trigger", build: func() ggui.Widget { return ui.SidebarTrigger(ggui.State(false)) },
@@ -303,7 +303,7 @@ func TestStringsLoseToSetters(t *testing.T) {
 		{"spinner", func() ggui.Widget { return ui.Spinner().Name("Saving") },
 			[]string{"Saving"}, []string{tr("Loading")}},
 		{"theme mode", func() ggui.Widget {
-			return ui.ThemeMode(ggui.State(uitheme.ModeLight)).Name("Look").Format(func(m uitheme.Mode) string { return "M:" + string(m) })
+			return ui.ThemeMode(ggui.State(theme.ModeLight)).Name("Look").Format(func(m theme.Mode) string { return "M:" + string(m) })
 		}, []string{"Look", "M:light"}, []string{tr("Theme"), tr("Light")}},
 		{"groups", func() ggui.Widget {
 			return widget.Column(ui.ButtonGroup(ui.Button("A", nil)).Name("Tools"), ui.Breadcrumb(ui.Crumb("Home", nil)).Name("Path"),

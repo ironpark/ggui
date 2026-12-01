@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -225,7 +225,7 @@ func (c *Context) defaultHeader() ggui.Widget {
 	if tex := c.Icon(); tex != nil {
 		headerParts = append(headerParts, widget.Image(tex).Size(40, 40).Fit(ggui.FitContain))
 	} else {
-		headerParts = append(headerParts, widget.Box(widget.Center(ui.Icon(icons.Download).Size(22))).Size(40, 40).Radius(8).Fill(uitheme.Muted))
+		headerParts = append(headerParts, widget.Box(widget.Center(ui.Icon(icons.Download).Size(22))).Size(40, 40).Radius(8).Fill(theme.Muted))
 	}
 	headerParts = append(headerParts, widget.Column(
 		ui.Title(meta.Name),
@@ -322,14 +322,14 @@ func runGUI(c *Context) error {
 
 	light := c.app.Theme
 	if light == nil {
-		light = uitheme.Default()
+		light = theme.Default()
 	}
 	dark := c.app.DarkTheme
 	if dark == nil {
 		if c.app.Theme != nil {
 			dark = c.app.Theme
 		} else {
-			dark = uitheme.Dark()
+			dark = theme.Dark()
 		}
 	}
 
@@ -344,7 +344,7 @@ func runGUI(c *Context) error {
 		return c.BuildWidget(app.Post, app.Dialogs(), app.Close)
 	})
 	app.Setup(func() {
-		uitheme.Bind(ggui.SystemDark(), dark, light)
+		theme.Bind(ggui.SystemDark(), dark, light)
 	})
 	return app.Run()
 }

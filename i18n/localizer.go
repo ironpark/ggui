@@ -9,7 +9,7 @@ import (
 )
 
 // Localizer translates into the language a reactive value names, from the
-// catalogs it was made with. Provide hands it to a subtree and Install to
+// catalogs it was made with. Provide hands it to a subtree and Set to
 // the application, where the Messages of T and N find it; S and N
 // translate with it directly, for text off the tree.
 type Localizer struct {
@@ -77,7 +77,7 @@ func (l *Localizer) N(n int, one, other string, args ...any) string {
 	return l.message(N(n, one, other, args...))
 }
 
-// localizerKey holds the Localizer Provide or Install gave a subtree.
+// localizerKey holds the Localizer Provide or Set gave a subtree.
 var localizerKey = ggui.NewEnvKey[*Localizer]("i18n localizer")
 
 // Of returns the Localizer provided to the tree under env, or one
@@ -111,7 +111,7 @@ func with(env ggui.Env, l *Localizer, lang string) ggui.Env {
 //
 // A subtree under it can Provide another Localizer, a preview of the app
 // in another language say. Text read off the tree, in a menu or a window
-// title, finds the application's Localizer instead: see Install.
+// title, finds the application's Localizer instead: see Set.
 func Provide(l *Localizer, child ggui.Widget) *ggui.EnvWidget {
 	if l == nil {
 		panic("i18n: Provide requires a non-nil Localizer")
@@ -119,7 +119,7 @@ func Provide(l *Localizer, child ggui.Widget) *ggui.EnvWidget {
 	return ggui.WithEnv(func(env ggui.Env) ggui.Env { return with(env, l, l.Lang()) }, child)
 }
 
-// Install makes l the application's Localizer: it puts l, its language and
+// Set makes l the application's Localizer: it puts l, its language and
 // that language's direction in the application environment (ggui.SetEnv),
 // and puts them there again whenever l's language changes. A Message read
 // off the tree, by a menu, a tray, a toast or a window title, is translated
@@ -129,10 +129,10 @@ func Provide(l *Localizer, child ggui.Widget) *ggui.EnvWidget {
 // as what is being built, or before the app runs, where it lasts as long
 // as the program.
 //
-//	app.Setup(func() { i18n.Install(loc) })
-func Install(l *Localizer) {
+//	app.Setup(func() { i18n.Set(loc) })
+func Set(l *Localizer) {
 	if l == nil {
-		panic("i18n: Install requires a non-nil Localizer")
+		panic("i18n: Set requires a non-nil Localizer")
 	}
 	ggui.Observe(func() {
 		lang := l.Lang()

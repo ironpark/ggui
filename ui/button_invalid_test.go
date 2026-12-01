@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -24,7 +24,7 @@ func TestButtonAndToggleInvalid(t *testing.T) {
 	).Gap(12).Align(widget.AlignStart)
 	p := ggui.NewProbe(root, ggui.Sz(240, 120))
 	defer p.Close()
-	th := uitheme.Default()
+	th := theme.Default()
 	p.Advance(0)
 	p.Advance(time.Second)
 	p.Advance(0)

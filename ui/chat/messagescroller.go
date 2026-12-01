@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // MessageEntry is a stable transcript row. Content can be a Message, Marker,
@@ -67,7 +67,7 @@ type MessageScrollerWidget struct {
 	opened, auto, following                                       bool
 	anchor                                                        string
 	rect                                                          ggui.Rect
-	theme                                                         *uitheme.Theme
+	theme                                                         *theme.Theme
 	env                                                           ggui.Env
 	duration                                                      time.Duration
 	animFrom, animTo                                              float64
@@ -113,7 +113,7 @@ func MessageScroller(items ggui.Readable[[]MessageEntry]) *MessageScrollerWidget
 
 // scrollEdgeButton is the look of a transcript's scroll-to-edge button: the
 // page's background inside a border, and the muted surface under the pointer.
-var scrollEdgeButton = ui.NewVariant("message-scroller", func(t *uitheme.Theme) ui.ButtonStyle {
+var scrollEdgeButton = ui.NewVariant("message-scroller", func(t *theme.Theme) ui.ButtonStyle {
 	return ui.ButtonStyle{Fill: t.Bg, Hover: t.Muted, Label: t.Fg, HoverLabel: t.Fg, Border: t.Border}
 })
 
@@ -132,7 +132,7 @@ type scrollEdgeGlyph struct {
 }
 
 func (g *scrollEdgeGlyph) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	g.env, g.ink = env, controlkit.ColorOr(env.Text().Color, t.Fg)
 	return cs.Constrain(ggui.Sz(t.IconSize, t.IconSize))
 }
@@ -292,7 +292,7 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 	defer s.props.Layout().EndLayout()
 	saved := s.Save()
 	oldRows := s.rows
-	s.theme, s.env, s.reduced = uitheme.Of(env), env, env.ReducedMotion()
+	s.theme, s.env, s.reduced = theme.Of(env), env, env.ReducedMotion()
 	s.words = ui.StringsOf(env)
 	s.startButton.Name(s.words.ScrollToStart)
 	s.endButton.Name(s.words.ScrollToEnd)

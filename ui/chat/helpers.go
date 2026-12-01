@@ -14,7 +14,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // loopStep is how often an endless ambient animation (such as text shimmer)
@@ -28,9 +28,9 @@ func bounded(v, fallback float64) float64 { return controlkit.Bounded(v, fallbac
 
 func clamp[T cmp.Ordered](v, lo, hi T) T { return controlkit.Clamp(v, lo, hi) }
 
-func fade(c color.Color, f float64) color.Color { return uitheme.Fade(c, f) }
+func fade(c color.Color, f float64) color.Color { return theme.Fade(c, f) }
 
-func mix(a, b color.Color, amount float64) color.Color { return uitheme.Mix(a, b, amount) }
+func mix(a, b color.Color, amount float64) color.Color { return theme.Mix(a, b, amount) }
 
 // childKey identifies a control a composite builds for itself by the
 // composite's identity and the part it plays.

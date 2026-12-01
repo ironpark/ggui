@@ -7,7 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -157,7 +157,7 @@ func LicenseStep() Step {
 				widget.Expanded(
 					widget.Box(
 						widget.Scroll(widget.Box(ui.Mono(meta.License)).Pad(12)),
-					).Border(1, uitheme.Border).Radius(6),
+					).Border(1, theme.Border).Radius(6),
 				),
 				ui.Checkbox(ctx.LicenseAccepted, "I accept the terms in the License Agreement"),
 			).Space(1).Align(widget.AlignStretch)

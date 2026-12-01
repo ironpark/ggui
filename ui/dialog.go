@@ -3,7 +3,7 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -152,7 +152,7 @@ func (d *DialogWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if d.named {
 		d.modal.name = d.name.Get()
 	}
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	d.build(env, modalShape{
 		headerGap: t.Space, titleLeading: 1, closeInset: t.Space, band: true, fillColor: t.Popover,
 		borderWidth: t.BorderWidth, border: fade(t.Fg, .1), radius: t.RadiusLg,

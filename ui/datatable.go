@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -66,12 +66,12 @@ type sortMark struct {
 	sort  ggui.Readable[TableSort]
 	id    string
 	state TableSort
-	theme *uitheme.Theme
+	theme *theme.Theme
 	env   ggui.Env
 }
 
 func (m *sortMark) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	m.theme, m.env, m.state = uitheme.Of(env), env, m.sort.Get()
+	m.theme, m.env, m.state = theme.Of(env), env, m.sort.Get()
 	return c.Constrain(ggui.Sz(m.theme.IconSize, m.theme.IconSize))
 }
 
@@ -90,7 +90,7 @@ func (m *sortMark) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // withMutedText draws the text widgets under child in the theme's muted
 // foreground, as shadcn's text-muted-foreground does.
 func withMutedText(child ggui.Widget) ggui.Widget {
-	return ggui.WithEnv(func(e ggui.Env) ggui.Env { return e.WithText(ggui.TextStyle{Color: uitheme.Of(e).MutedFg}) }, child)
+	return ggui.WithEnv(func(e ggui.Env) ggui.Env { return e.WithText(ggui.TextStyle{Color: theme.Of(e).MutedFg}) }, child)
 }
 
 // TableModel owns client-side DataTable operations independently of presentation.
@@ -436,7 +436,7 @@ type dataTableFrame struct {
 }
 
 func (f *dataTableFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	width := c.MaxW
 	if width == ggui.Unbounded {
 		width = f.minWidth

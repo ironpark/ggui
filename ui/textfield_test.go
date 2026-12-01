@@ -7,7 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -93,7 +93,7 @@ func TestTextFieldMinWidthStyleAndBaselineShapeTheBox(t *testing.T) {
 	b, _ := p.FindRole(ggui.RoleTextField, "Wide")
 	c, _ := p.FindRole(ggui.RoleTextField, "Big")
 	// Left to choose its width, a field asks for its MinWidth.
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	free := ggui.Loose(ggui.Sz(ggui.Unbounded, 100))
 	if got, plainW := wide.Layout(free, env).W, plain.Layout(free, env).W; got < 260 || got <= plainW {
 		t.Fatalf("MinWidth(260) field asks for %v (plain %v)", got, plainW)

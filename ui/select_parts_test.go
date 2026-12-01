@@ -5,7 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -44,7 +44,7 @@ func TestSelectDisabledOptionsAreSkippedAndCannotBeChosen(t *testing.T) {
 
 func TestSelectGroupsAddHeadingsAndSeparatorsAndKeepAlignment(t *testing.T) {
 	t.Parallel()
-	th := uitheme.Default()
+	th := theme.Default()
 	options := []string{"Apple", "Banana", "Carrot", "Daikon"}
 	kind := func(v string) string {
 		if v == "Apple" || v == "Banana" {
@@ -83,7 +83,7 @@ func TestSelectGroupsAddHeadingsAndSeparatorsAndKeepAlignment(t *testing.T) {
 
 func TestSelectSmallPlaceholderAndInvalid(t *testing.T) {
 	t.Parallel()
-	th := uitheme.Default()
+	th := theme.Default()
 	env := th.Apply(ggui.Env{})
 	loose := ggui.Loose(ggui.Sz(500, 300))
 	options := []string{"One", "Two"}

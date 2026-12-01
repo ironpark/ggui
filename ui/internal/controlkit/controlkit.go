@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/icons/lucideset"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // ColorOr is value, or fallback when value is nil.
@@ -27,13 +27,13 @@ func IsDark(c color.Color) bool {
 }
 
 // SquareGlyph is the box a checkbox or radio draws itself in.
-func SquareGlyph(t *uitheme.Theme) ggui.Size { return ggui.Sz(t.ControlSize, t.ControlSize) }
+func SquareGlyph(t *theme.Theme) ggui.Size { return ggui.Sz(t.ControlSize, t.ControlSize) }
 
 // Ease is Canvas.Ease along the theme's Ease, the curve of a Tailwind
 // transition: what a control's hover, focus, checked and invalid states
 // move on. A nil t is the default theme's.
-func Ease(dst *ggui.Canvas, t *uitheme.Theme, at ggui.Anchor, s ggui.Slot[*ggui.Motion], target float64, d time.Duration) float64 {
-	var c uitheme.Curve
+func Ease(dst *ggui.Canvas, t *theme.Theme, at ggui.Anchor, s ggui.Slot[*ggui.Motion], target float64, d time.Duration) float64 {
+	var c theme.Curve
 	if t != nil {
 		c = t.Ease
 	}
@@ -47,7 +47,7 @@ func HaloStroke(dst *ggui.Canvas, r ggui.Rect, radius float64, col color.Color) 
 
 // FieldHalo draws the focus ring just outside a text field, at the theme's
 // halo opacity.
-func FieldHalo(dst *ggui.Canvas, t *uitheme.Theme, r ggui.Rect, radius float64, ring color.Color) {
+func FieldHalo(dst *ggui.Canvas, t *theme.Theme, r ggui.Rect, radius float64, ring color.Color) {
 	HaloStroke(dst, r, radius, t.Halo(ring))
 }
 

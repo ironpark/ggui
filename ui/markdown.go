@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/internal/markdown"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -135,7 +135,7 @@ func (m *MarkdownWidget) Selectable(on bool) *MarkdownWidget {
 // Layout implements Widget.
 func (m *MarkdownWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer m.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	base := m.size
 	if base == 0 {
 		base = pick(env.Text().Size > 0, env.Text().Size, t.Text.Size)
@@ -306,10 +306,10 @@ func (m *MarkdownWidget) span(text string, st mdInline, size float64) widget.Tex
 		sp = sp.Strike()
 	}
 	if st.code {
-		sp = sp.Font(m.style.mono).Size(size * .875).Background(uitheme.Muted)
+		sp = sp.Font(m.style.mono).Size(size * .875).Background(theme.Muted)
 	}
 	if st.link {
-		sp = sp.Color(uitheme.Primary).Underline()
+		sp = sp.Color(theme.Primary).Underline()
 		// A link still streaming in has no destination yet.
 		if u := st.url; u != "" {
 			sp = sp.OnTap(func() { m.openLink(u) }).Name(st.name)
@@ -491,7 +491,7 @@ func (t *mdText) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	if t.level > 0 {
 		t.text.Size(t.m.style.base * headingScale(t.level)).Weight(ggui.WeightSemibold).LineHeight(1.25).
-			Color(pick[color.Color](t.level == 6, uitheme.MutedFg, nil))
+			Color(pick[color.Color](t.level == 6, theme.MutedFg, nil))
 	}
 	return t.text.Layout(c, env)
 }
@@ -532,7 +532,7 @@ type mdQuote struct {
 	m     *MarkdownWidget
 	props property.Owner
 	body  *mdStack
-	theme *uitheme.Theme
+	theme *theme.Theme
 	bar   float64
 	inset float64
 	rtl   bool
@@ -546,12 +546,12 @@ func (q *mdQuote) update(b markdown.Block) bool {
 
 func (q *mdQuote) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer q.props.Layout().EndLayout()
-	q.theme = uitheme.Of(env)
+	q.theme = theme.Of(env)
 	q.rtl = env.Direction() == ggui.DirRTL
 	q.words = stringsOf(env)
 	q.bar = max(2, 2*q.theme.BorderWidth)
 	q.inset = q.bar + q.m.style.base*.85
-	sz := q.body.Layout(inset(c, q.inset), env.WithText(ggui.TextStyle{Color: uitheme.MutedFg}))
+	sz := q.body.Layout(inset(c, q.inset), env.WithText(ggui.TextStyle{Color: theme.MutedFg}))
 	return c.Constrain(ggui.Sz(sz.W+q.inset, sz.H))
 }
 
@@ -583,7 +583,7 @@ type mdList struct {
 	tight   bool
 	items   []*mdItem
 
-	theme *uitheme.Theme
+	theme *theme.Theme
 	env   ggui.Env
 	ink   color.Color // the bullets'
 	markW float64
@@ -637,7 +637,7 @@ func (l *mdList) checkSide() float64 { return min(l.theme.ControlSize, l.m.style
 
 func (l *mdList) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	l.theme, l.env = t, env
 	l.rtl = env.Direction() == ggui.DirRTL
 	base := l.m.style.base
@@ -748,7 +748,7 @@ type mdTable struct {
 	align []markdown.Align
 	cells [][]*widget.RichTextWidget // the heading row first
 	names [][]string
-	theme *uitheme.Theme
+	theme *theme.Theme
 	colW  []float64
 	rowH  []float64
 	padX  float64
@@ -810,7 +810,7 @@ func (t *mdTable) newRow(r int, align []markdown.Align) []*widget.RichTextWidget
 
 func (t *mdTable) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
-	th := uitheme.Of(env)
+	th := theme.Of(env)
 	t.theme = th
 	t.rtl = env.Direction() == ggui.DirRTL
 	base := t.m.style.base

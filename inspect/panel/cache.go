@@ -9,7 +9,6 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
-	"github.com/ironpark/ggui/internal/xutil"
 )
 
 type inspectVisibility struct {
@@ -18,8 +17,8 @@ type inspectVisibility struct {
 }
 
 func inspectRowRange(count int, scroll, height float64) (int, int) {
-	first := xutil.Clamp(int(math.Floor(scroll/inspectRowHeight)), 0, count)
-	end := xutil.Clamp(int(math.Ceil((scroll+max(height, 0))/inspectRowHeight)), first, count)
+	first := clamp(int(math.Floor(scroll/inspectRowHeight)), 0, count)
+	end := clamp(int(math.Ceil((scroll+max(height, 0))/inspectRowHeight)), first, count)
 	return first, end
 }
 

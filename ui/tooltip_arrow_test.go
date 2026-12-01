@@ -4,13 +4,13 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
 func TestTooltipArrowReservesGapAndFollowsCollision(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	tip := Tooltip(widget.Box().Size(20, 20), "Tooltip content")
 	tip.Layout(ggui.Loose(ggui.Sz(300, 300)), env)
 	with := tip.effect.Layout(ggui.Loose(ggui.Sz(320, 300)), env)
@@ -125,7 +125,7 @@ func TestTooltipSideMovesTheBodyAndTheArrow(t *testing.T) {
 
 func TestTooltipShortcutSitsCloserThanAWord(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	tip := Tooltip(widget.Box().Size(20, 20), "Save").Shortcut("mod+s")
 	tip.Layout(ggui.Loose(ggui.Sz(300, 300)), env)
 	if tip.pad.Right != 6 || tip.pad.Left != 12 {

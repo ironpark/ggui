@@ -17,7 +17,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -99,7 +99,7 @@ func main() {
 	app := ggui.New(ggui.Config{Title: "ggui · windows", Width: 480, Height: 320, Resizable: true}, m.main)
 	// Every window follows the desktop's light or dark setting, title bars
 	// included.
-	app.Setup(func() { uitheme.Bind(ggui.SystemDark(), uitheme.Dark(), uitheme.Default()) })
+	app.Setup(func() { theme.Bind(ggui.SystemDark(), theme.Dark(), theme.Default()) })
 	// On macOS the menus go in the menu bar; elsewhere ui.AppMenubar in
 	// the main window draws them. Their chords work in every window.
 	onTop := ggui.State(false)

@@ -7,7 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -15,16 +15,16 @@ import (
 // menus, the menubar, select lists and the date picker panel.
 // menuSurface lays content out under the theme its theme draws menus in,
 // for the popup of a menu, a select or a combobox; see Theme.Menu.
-func menuSurface(content ggui.Widget) ggui.Widget { return ggui.WithEnv(uitheme.MenuEnv, content) }
+func menuSurface(content ggui.Widget) ggui.Widget { return ggui.WithEnv(theme.MenuEnv, content) }
 
-func panelBox(b *widget.BoxWidget, t *uitheme.Theme) *widget.BoxWidget {
+func panelBox(b *widget.BoxWidget, t *theme.Theme) *widget.BoxWidget {
 	return panelShadow(b, t).Fill(t.Popover).Border(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius).Padding(t.PanelPad)
 }
 
 // panelShadow gives b the shadow of a popup, shadcn's shadow-md: a select
 // list, a combobox list, a menu, a popover, a hover card. It is the theme's
 // PanelShadow over its PanelContact, the two layers Tailwind draws.
-func panelShadow(b *widget.BoxWidget, t *uitheme.Theme) *widget.BoxWidget {
+func panelShadow(b *widget.BoxWidget, t *theme.Theme) *widget.BoxWidget {
 	layers := [2]ggui.ShadowStyle{t.PanelShadow, t.PanelContact}
 	return b.Shadow(layers[:]...)
 }
@@ -42,13 +42,13 @@ func paintedBaseline(top, ascent, scale float64) float64 {
 
 // fieldBoxShape gives a field's box what its size depends on, the padding
 // and the radius, and leaves its colors to fieldChromeJoined.
-func fieldBoxShape(b *widget.BoxWidget, t *uitheme.Theme, pad ggui.EdgeInsets) {
+func fieldBoxShape(b *widget.BoxWidget, t *theme.Theme, pad ggui.EdgeInsets) {
 	b.Padding(pad).Radius(t.Radius)
 }
 
 // invalidBorder is the border of a control that failed validation: the
 // Destructive color, at half strength on a dark page as shadcn draws it.
-func invalidBorder(t *uitheme.Theme) color.Color {
+func invalidBorder(t *theme.Theme) color.Color {
 	if controlkit.IsDark(t.Bg) {
 		return fade(t.Destructive, .5)
 	}
@@ -66,7 +66,7 @@ var (
 // field shows, the motion it eases between states over, and the sides it
 // is joined on. Its corners are the theme's Radius.
 type fieldLook struct {
-	theme                   *uitheme.Theme
+	theme                   *theme.Theme
 	focused, invalid, inert bool
 	motion                  time.Duration
 	sides                   JoinedSides
@@ -144,7 +144,7 @@ func fieldToneParts(dst *ggui.Canvas, at ggui.Anchor, look fieldLook) (fill, bor
 
 // fieldRing is the focus ring for a field: the theme's, or the destructive
 // one while the field is invalid.
-func fieldRing(t *uitheme.Theme, invalid bool) color.Color {
+func fieldRing(t *theme.Theme, invalid bool) color.Color {
 	if invalid {
 		return destructiveRing(t)
 	}
@@ -153,7 +153,7 @@ func fieldRing(t *uitheme.Theme, invalid bool) color.Color {
 
 // destructiveRing is the focus ring of anything that warns: destructive
 // buttons and invalid fields.
-func destructiveRing(t *uitheme.Theme) color.Color {
+func destructiveRing(t *theme.Theme) color.Color {
 	return fade(t.Destructive, pick(controlkit.IsDark(t.Bg), .8, .4))
 }
 
@@ -166,7 +166,7 @@ var disclosureHoverSlot = ggui.NewSlot[*ggui.Motion]("disclosure hover")
 // which lands at once under reduced motion); zero switches at once. Theme
 // is required: the ring takes its border width and halo from it.
 type Ring struct {
-	Theme  *uitheme.Theme
+	Theme  *theme.Theme
 	Rect   ggui.Rect
 	Radius float64
 	Color  color.Color

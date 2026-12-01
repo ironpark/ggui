@@ -7,7 +7,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -226,7 +226,7 @@ type SidebarWidget struct {
 	pageFg           color.Color // the page's text color, which the palette here replaces
 	reveal           bool        // the highlight moved by key: bring it into view
 
-	theme                  *uitheme.Theme
+	theme                  *theme.Theme
 	env                    ggui.Env
 	rtl                    bool
 	expand                 ggui.Motion
@@ -585,7 +585,7 @@ func (s *SidebarWidget) onRight() bool {
 // chrome is how much of the column's width the variant keeps around the
 // panel: none, a unit on both sides of a floating one, a unit on the outer
 // side of an inset one.
-func (s *SidebarWidget) chrome(t *uitheme.Theme) float64 {
+func (s *SidebarWidget) chrome(t *theme.Theme) float64 {
 	switch s.variant {
 	case SidebarVariantFloating:
 		return 2 * t.Space
@@ -602,14 +602,14 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// Children see the sidebar palette in place of the page's, so a button
 	// or badge inside an item paints against the sidebar surface, and the
 	// tokens that follow these follow them here too.
-	t := *uitheme.Of(env)
+	t := *theme.Of(env)
 	s.pageFg = t.Fg // what a Tooltip is filled with, on the page and here
 	t.Card, t.Fg = t.Sidebar, t.SidebarFg
 	t.Primary, t.PrimaryFg = t.SidebarPrimary, t.SidebarPrimaryFg
 	t.Accent, t.AccentFg = t.SidebarAccent, t.SidebarAccentFg
 	t.Border, t.Ring = t.SidebarBorder, t.SidebarRing
 	env = t.Apply(env)
-	s.theme = uitheme.Of(env) // t, resolved, shared with the children
+	s.theme = theme.Of(env) // t, resolved, shared with the children
 	s.env = env
 	s.rtl = env.Direction() == ggui.DirRTL
 	th := s.theme

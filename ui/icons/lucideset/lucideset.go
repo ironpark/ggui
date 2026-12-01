@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 //go:embed svg/*.svg
@@ -50,7 +50,7 @@ func Set() icons.Set { return library{} }
 
 // Linking the package makes it a choice of theme.Config's Icons, under
 // theme.IconsLucide.
-func init() { uitheme.RegisterIcons(uitheme.IconsLucide, icons.SetKey, Set()) }
+func init() { theme.RegisterIcons(theme.IconsLucide, icons.SetKey, Set()) }
 func (library) Resolve(role icons.Role) *icons.SVG {
 	name, ok := roles[role]
 	if !ok {

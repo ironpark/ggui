@@ -4,7 +4,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -244,7 +244,7 @@ func (a *AlertDialogWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	words := stringsOf(env)
 	a.confirm.relabel(pick(a.confirmLabel != "", a.confirmLabel, words.AlertContinue))
 	a.cancel.relabel(pick(a.cancelLabel != "", a.cancelLabel, words.AlertCancel))
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	a.text.Style(mutedText(t))
 	a.lines.Gap(t.Space * .75)
 	if a.tile != nil {

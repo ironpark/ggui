@@ -3,7 +3,7 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -69,7 +69,7 @@ func (s *SwitchWidget) Describe() ggui.SemanticsNode {
 func (s *SwitchWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// The track is a thumb tall plus its inset, in shadcn's proportions,
 	// scaled with the theme's control glyph.
-	scale := uitheme.Of(env).ControlSize / 16
+	scale := theme.Of(env).ControlSize / 16
 	if s.small {
 		return s.layout(c, env, ggui.Sz(24*scale, 14*scale))
 	}

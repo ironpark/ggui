@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -122,7 +122,7 @@ type TableWidget[T any, K comparable] struct {
 	toolSz  ggui.Size
 	scroll  *widget.ScrollWidget
 	column  *widget.ColumnWidget
-	theme   *uitheme.Theme
+	theme   *theme.Theme
 	headH   float64
 	footH   float64
 	footBg  color.Color // the footer surface, resolved each layout
@@ -132,11 +132,11 @@ type TableWidget[T any, K comparable] struct {
 
 // tableLabelText gives a table's headings and footer the theme's medium
 // label weight, whatever text widgets they hold.
-func tableLabelText(e ggui.Env) ggui.Env { return e.WithText(uitheme.Of(e).Label) }
+func tableLabelText(e ggui.Env) ggui.Env { return e.WithText(theme.Of(e).Label) }
 
 // tableRowHeight is the height of a row of text under t: a line inside the
 // cell padding, and the line below the row.
-func tableRowHeight(t *uitheme.Theme) float64 {
+func tableRowHeight(t *theme.Theme) float64 {
 	return t.Text.Size*t.Text.LineHeight + 2*t.Space + t.BorderWidth
 }
 
@@ -492,7 +492,7 @@ func (t *TableWidget[T, K]) row(row widget.EachItem[T]) ggui.Widget {
 // Layout implements Widget.
 func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
-	th := uitheme.Of(env)
+	th := theme.Of(env)
 	t.theme = th
 	t.head.Gap(0)
 	if !t.rowSet {
@@ -591,11 +591,11 @@ type tableRow[T any, K comparable] struct {
 	motion time.Duration
 	cells  *widget.RowWidget
 	box    *widget.BoxWidget
-	theme  *uitheme.Theme
+	theme  *theme.Theme
 }
 
 func (r *tableRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	th := uitheme.Of(env)
+	th := theme.Of(env)
 	r.theme = th
 	r.Sync()
 	r.SetName(r.table.label(r.item.Get()))
@@ -825,7 +825,7 @@ type tableCell struct {
 
 func (c *tableCell) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	// shadcn's p-2; the row's height decides the vertical room.
-	return c.box.Pad(uitheme.Of(env).Space).Layout(cs, env)
+	return c.box.Pad(theme.Of(env).Space).Layout(cs, env)
 }
 func (c *tableCell) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Node(r, ggui.SemanticsNode{Role: c.role}, func(dst *ggui.Canvas) { dst.Clip(r).Paint(c.box, r) })

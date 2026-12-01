@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chart"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -124,7 +124,7 @@ func previewHeader(title, description string) ggui.Widget {
 }
 
 func previewDescription(text string) *widget.TextWidget {
-	return widget.Text(text).Size(14).LineHeight(1.5).Color(uitheme.MutedFg)
+	return widget.Text(text).Size(14).LineHeight(1.5).Color(theme.MutedFg)
 }
 
 // previewHeaderAction is a header with a control at its top right corner.
@@ -164,7 +164,7 @@ func previewValue(label, value string) ggui.Widget {
 }
 
 // Both colors stay live when the surrounding theme changes.
-var previewMuted = uitheme.Mix(uitheme.Card, uitheme.Muted, .6)
+var previewMuted = theme.Mix(theme.Card, theme.Muted, .6)
 
 func previewFooterCard(header, body, footer ggui.Widget) ggui.Widget {
 	var sections []ggui.Widget
@@ -173,13 +173,13 @@ func previewFooterCard(header, body, footer ggui.Widget) ggui.Widget {
 			sections = append(sections, section)
 		}
 	}
-	content := widget.Box(widget.Column(sections...).Gap(16).Stretch()).Pad(16).Fill(uitheme.Card)
+	content := widget.Box(widget.Column(sections...).Gap(16).Stretch()).Pad(16).Fill(theme.Card)
 	card := ui.Card(widget.Column(content, ui.Divider(), widget.Padding(widget.Column(footer).Stretch(), 16)).Gap(0).Stretch()).Fill(previewMuted).Pad(0)
 	var radius, borderWidth float64
 	var border color.Color
 	clippedCard := ggui.FromFuncs(func(cs ggui.Constraints, env ggui.Env) ggui.Size {
-		t := uitheme.Of(env)
-		radius, borderWidth, border = t.RadiusLg, t.BorderWidth, uitheme.Fade(t.Fg, .1)
+		t := theme.Of(env)
+		radius, borderWidth, border = t.RadiusLg, t.BorderWidth, theme.Fade(t.Fg, .1)
 		return card.Layout(cs, env)
 	}, func(dst *ggui.Canvas, r ggui.Rect) {
 		dst.ClipRoundRect(r, radius, func(clipped *ggui.Canvas) {
@@ -285,7 +285,7 @@ func (p *previewModel) savingsCard() ggui.Widget {
 				return "You have met your targets for this year."
 			}
 			return "You have not met your targets for this year."
-		})).Size(14).LineHeight(1.5).Color(uitheme.MutedFg))
+		})).Size(14).LineHeight(1.5).Color(theme.MutedFg))
 }
 
 func (p *previewModel) savingsDialog() ggui.Widget {
@@ -353,9 +353,9 @@ func (p *previewModel) releaseDialog() ggui.Widget {
 
 func (p *previewModel) balanceCard() ggui.Widget {
 	return previewFooterCard(widget.Column(
-		ui.Heading("Claimable Balance").Size(14).Weight(ggui.WeightMedium).Color(uitheme.MutedFg),
+		ui.Heading("Claimable Balance").Size(14).Weight(ggui.WeightMedium).Color(theme.MutedFg),
 		widget.TextOf(ggui.Map(p.balance, func(v float64) string { return previewMoney("USD", v) })).Size(36).Weight(ggui.WeightSemibold),
-		widget.Row(widget.Box(widget.Row(widget.Box().Size(7, 7).Fill(color.NRGBA{R: 234, G: 179, B: 8, A: 255}).Radius(4), widget.Text("Pending Setup").Size(12)).Gap(5).Align(widget.AlignCenter)).Pad(2, 7).Border(1, uitheme.Border).Radius(20)),
+		widget.Row(widget.Box(widget.Row(widget.Box().Size(7, 7).Fill(color.NRGBA{R: 234, G: 179, B: 8, A: 255}).Radius(4), widget.Text("Pending Setup").Size(12)).Gap(5).Align(widget.AlignCenter)).Pad(2, 7).Border(1, theme.Border).Radius(20)),
 	).Gap(12).Stretch(), previewTile(widget.Column(previewValue("Net Royalties", "$0.00"), previewValue("Processing Fee", "−$0.00"), ui.Divider(), previewValue("Total Ready to Claim", "$0.00 USD")).Gap(16).Stretch()),
 		previewDescription("Once your bank is connected, balances over $10.00 are automatically eligible for monthly distribution on the 15th of each month."))
 }

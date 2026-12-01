@@ -72,7 +72,7 @@ func TestLocalThemeMapsCoreStylesAndPreservesPreferences(t *testing.T) {
 		seen = env
 		return c.Constrain(ggui.Sz(10, 10))
 	}, func(*ggui.Canvas, ggui.Rect) {})
-	tree := theme.With(local, child)
+	tree := theme.Provide(local, child)
 	tree.Layout(ggui.Loose(ggui.Sz(100, 100)), parent)
 	if theme.From(seen).Bg != local.Bg || seen.Background() != local.Bg || seen.Spacing() != 13 {
 		t.Fatal("subtree did not receive local theme and core settings")
@@ -118,7 +118,7 @@ func TestLocalThemeKeepsCacheAcrossFrames(t *testing.T) {
 		layouts++
 		return c.Constrain(ggui.Sz(10, 10))
 	}, func(*ggui.Canvas, ggui.Rect) {}))
-	p := ggui.NewProbe(theme.With(theme.Dark(), child), ggui.Sz(20, 20))
+	p := ggui.NewProbe(theme.Provide(theme.Dark(), child), ggui.Sz(20, 20))
 	defer p.Close()
 	p.Frame()
 	// Force an unrelated layout without changing the environment.

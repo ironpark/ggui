@@ -6,7 +6,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -166,12 +166,12 @@ type listRow[T any, K comparable] struct {
 	index  ggui.Readable[int]
 	key    K
 	box    *widget.BoxWidget
-	theme  *uitheme.Theme
+	theme  *theme.Theme
 	motion time.Duration
 }
 
 func (r *listRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	r.theme = uitheme.Of(env)
+	r.theme = theme.Of(env)
 	r.Sync()
 	r.SetName(r.list.label(r.item.Get()))
 	r.motion = env.Motion(r.theme.MotionFast)

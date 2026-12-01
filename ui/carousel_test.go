@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -214,7 +214,7 @@ func TestCarouselDragCaptureAndAutoplayPause(t *testing.T) {
 
 func BenchmarkCarouselVisiblePaint10000(b *testing.B) {
 	c := Carousel(ggui.State(5000), carouselSlides(10000, 1)...).Loop(true)
-	c.Layout(ggui.Tight(ggui.Sz(416, 240)), uitheme.Default().Apply(ggui.Env{}))
+	c.Layout(ggui.Tight(ggui.Sz(416, 240)), theme.Default().Apply(ggui.Env{}))
 	r := ggui.Rct(ggui.Point{}, ggui.Sz(416, 240))
 	c.Paint(nil, r)
 	b.ReportAllocs()

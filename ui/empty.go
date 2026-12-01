@@ -4,7 +4,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -18,7 +18,7 @@ type EmptyWidget struct {
 	title, description *widget.TextWidget
 	media, action      ggui.Widget
 	outline            bool
-	theme              *uitheme.Theme
+	theme              *theme.Theme
 	box                *widget.BoxWidget
 	stale              bool // Media or Action changed what box should hold
 	row                *widget.RowWidget
@@ -71,7 +71,7 @@ func (e *EmptyWidget) Outline() *EmptyWidget {
 // Layout implements ggui.Widget.
 func (e *EmptyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer e.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	e.theme = t
 	e.title.Style(t.Text.Merge(t.Label)).Color(t.Fg)
 	if e.description != nil {
@@ -129,12 +129,12 @@ func (e *EmptyWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // emptyIcon is an empty state's media drawn as an icon on a muted tile.
 type emptyIcon struct {
 	icon  *icons.Widget
-	theme *uitheme.Theme
+	theme *theme.Theme
 	size  ggui.Size
 }
 
 func (m *emptyIcon) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	m.theme = t
 	m.icon.Size(t.IconSize).Color(t.Fg)
 	m.size = m.icon.Layout(ggui.Loose(ggui.Sz(t.Space*4, t.Space*4)), env)

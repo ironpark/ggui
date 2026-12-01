@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -295,7 +295,7 @@ type treeRow[T any, K comparable] struct {
 	box    *widget.BoxWidget
 	toggle treeToggle[T, K]
 	env    ggui.Env
-	theme  *uitheme.Theme
+	theme  *theme.Theme
 	motion time.Duration
 	clip   ggui.Canvas // the Canvas its content paints through, made anew each frame
 }
@@ -324,7 +324,7 @@ func (r *treeRow[T, K]) inset(e treeEntry[T, K]) float64 {
 }
 
 func (r *treeRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	r.env, r.theme = env, uitheme.Of(env)
+	r.env, r.theme = env, theme.Of(env)
 	r.Sync()
 	e := r.entry.Get()
 	r.SetName(r.tree.label(e.item))

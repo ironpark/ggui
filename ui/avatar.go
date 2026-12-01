@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -35,7 +35,7 @@ type AvatarWidget struct {
 	side     float64 // negative is the default size
 	square   bool
 	counts   bool // a group's count bubble: no hairline, and the body text at any size
-	theme    *uitheme.Theme
+	theme    *theme.Theme
 	env      ggui.Env
 	textSize ggui.Size
 
@@ -123,7 +123,7 @@ func (a *AvatarWidget) diameter() float64 { return pick(a.side >= 0, a.side, ava
 func (a *AvatarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
 	a.name.Get()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	a.theme, a.env = t, env
 	size := c.Constrain(ggui.Sz(a.diameter(), a.diameter()))
 	// The body text's size, the caption's in a small avatar, and in step
@@ -199,7 +199,7 @@ type AvatarGroupWidget struct {
 	extra   int // more people than there are avatars, added to the count
 	count   *AvatarWidget
 	counted int // what count says
-	theme   *uitheme.Theme
+	theme   *theme.Theme
 	shown   []*AvatarWidget // the avatars and the count bubble, as laid out
 	sizes   []ggui.Size
 	step    float64 // how far each overlaps the one before
@@ -232,7 +232,7 @@ func (g *AvatarGroupWidget) Count(n int) *AvatarGroupWidget {
 // Layout implements ggui.Widget.
 func (g *AvatarGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer g.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	g.theme, g.step = t, t.Space
 	visible := g.avatars
 	if g.most > 0 && len(visible) > g.most {

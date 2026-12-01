@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -65,7 +65,7 @@ type ToggleGroupWidget[T comparable] struct {
 	formatted     bool     // Format was called
 	words         *Strings // the Strings of the last layout
 
-	theme *uitheme.Theme
+	theme *theme.Theme
 	style ButtonStyle
 	sizes []ggui.Size    // each segment's content
 	parts []segmentParts // and what is in it
@@ -349,7 +349,7 @@ func (g *ToggleGroupWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 		}
 	}
 	g.Sync()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	size := g.size.Style(t)
 	g.theme, g.style = t, g.variant.Style(t)
 	g.motion = env.Motion(t.MotionFast)

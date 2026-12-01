@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/examples/internal/offscreen"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 type controlsRender struct {
@@ -26,8 +26,8 @@ func (g *controlsRender) step() (done bool, err error) {
 	if g.index/(2*n) == 1 {
 		width = 320
 	}
-	preset := uitheme.Preset{Base: uitheme.BaseNeutral, Accent: uitheme.AccentBlue}
-	theme := preset.For(dark)
+	preset := theme.Preset{Base: theme.BaseNeutral, Accent: theme.AccentBlue}
+	th := preset.For(dark)
 	mode := "light"
 	if dark {
 		mode = "dark"
@@ -38,11 +38,11 @@ func (g *controlsRender) step() (done bool, err error) {
 	var demo controlDemo
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		demo = buildControl(name)
-		return uitheme.With(theme, demo.Widget)
+		return theme.Provide(th, demo.Widget)
 	}, ggui.Sz(float64(width), 520))
 	defer p.Close()
 	p.Frame()
-	env := theme.Apply(ggui.Env{}).WithText(theme.Text)
+	env := th.Apply(ggui.Env{}).WithText(th.Text)
 	size := demo.Widget.Layout(ggui.Loose(ggui.Sz(float64(width), 800)), env)
 	img := ggfx.NewImage(width, int(size.H))
 	defer img.Deallocate()
@@ -73,7 +73,7 @@ func (g *controlsRender) step() (done bool, err error) {
 		now = time.Unix(100, 0).Add(delay)
 		ggui.SetClock(func() time.Time { return now })
 		p.Frame()
-		img.Fill(theme.Bg)
+		img.Fill(th.Bg)
 		demo.Widget.Paint(&ggui.Canvas{Image: img}, ggui.Rct(ggui.Point{}, size))
 		name := filepath.Join(g.directory, fmt.Sprintf("%s-%s-%d-%s.png", name, mode, width, state))
 		if err := offscreen.SavePNG(name, img); err != nil {

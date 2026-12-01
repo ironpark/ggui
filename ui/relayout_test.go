@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -72,7 +72,7 @@ func TestFieldKeptColumnFollowsTheNote(t *testing.T) {
 
 func TestAlertAndEmptyRebuildForALaterAction(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(300, 400))
 	// The action hangs at the top right and the text keeps clear of it,
 	// so a description that just fit beside nothing wraps beside it.
@@ -90,7 +90,7 @@ func TestAlertAndEmptyRebuildForALaterAction(t *testing.T) {
 
 func TestCommandKeptPanelFollowsItsOptions(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(400, 600))
 	c := Command(ggui.State(""), CommandItem("Open", nil), CommandItem("Save", nil))
 	bare := c.Layout(cs, env)
@@ -124,7 +124,7 @@ func BenchmarkRelayoutSelects(b *testing.B) {
 	for range 20 {
 		widgets = append(widgets, Select(ggui.State("alpha")).Options([]string{"alpha", "beta", "gamma"}))
 	}
-	p := ggui.NewProbe(uitheme.With(uitheme.Default(), widget.Column(widgets...)), ggui.Sz(800, 2000))
+	p := ggui.NewProbe(theme.Provide(theme.Default(), widget.Column(widgets...)), ggui.Sz(800, 2000))
 	defer p.Close()
 	p.Frame()
 	b.ReportAllocs()
@@ -143,24 +143,24 @@ func TestKeptThemeFollowsAThemeSwitch(t *testing.T) {
 	dark := ggui.State(false)
 	b := Button("Go", nil)
 	p := ggui.NewProbe(ggui.Reactive(func() ggui.Widget {
-		return uitheme.With(pick(dark.Get(), uitheme.Dark(), uitheme.Default()), ggui.Widget(b))
+		return theme.Provide(pick(dark.Get(), theme.Dark(), theme.Default()), ggui.Widget(b))
 	}), ggui.Sz(200, 60))
 	defer p.Close()
 	p.Frame()
 	light := b.theme
-	if light.Bg != uitheme.Default().Bg {
+	if light.Bg != theme.Default().Bg {
 		t.Fatal("button not laid out under the light theme")
 	}
 	dark.Set(true)
 	p.Frame()
-	if b.theme.Bg != uitheme.Dark().Bg || light.Bg != uitheme.Default().Bg {
+	if b.theme.Bg != theme.Dark().Bg || light.Bg != theme.Default().Bg {
 		t.Fatalf("button theme %v after the switch, light %v", b.theme.Bg, light.Bg)
 	}
 }
 
 func TestIconResolvedAtLayoutFollowsItsFallback(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	w := Icon("search")
 	w.Layout(ggui.Loose(ggui.Sz(16, 16)), env)
 	w.Fallback(nil)

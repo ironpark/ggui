@@ -5,14 +5,14 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
 func TestBaseNovaControlGeometry(t *testing.T) {
 	t.Parallel()
-	for _, theme := range []*uitheme.Theme{uitheme.Default(), uitheme.Dark(), (uitheme.Preset{}).Light(), (uitheme.Preset{}).Dark()} {
-		env := theme.Apply(ggui.Env{})
+	for _, th := range []*theme.Theme{theme.Default(), theme.Dark(), (theme.Preset{}).Light(), (theme.Preset{}).Dark()} {
+		env := th.Apply(ggui.Env{})
 		c := ggui.Loose(ggui.Sz(500, 200))
 		for _, tc := range []struct {
 			text, icon *ButtonSizeVariant

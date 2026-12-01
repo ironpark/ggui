@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -289,7 +289,7 @@ func TestCommandHoverAndStableHeight(t *testing.T) {
 	if picked != "two" {
 		t.Fatal("hover did not update keyboard selection", picked)
 	}
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	before := c.Layout(ggui.Loose(ggui.Sz(360, 500)), env)
 	q.Set("no results")
 	after := c.Layout(ggui.Loose(ggui.Sz(360, 500)), env)

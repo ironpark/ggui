@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -36,7 +36,7 @@ type NumberInputWidget struct {
 	dec, inc *numberStepper
 	row      *widget.RowWidget
 	box      *widget.BoxWidget
-	theme    *uitheme.Theme
+	theme    *theme.Theme
 	disabled bool // own or inherited, as of the last Layout
 	invalid  bool // inside a Field showing an error
 	motion   time.Duration
@@ -300,7 +300,7 @@ func (n *NumberInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			n.text.Set(formatted)
 		}
 	}
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	n.theme = t
 	inherited, _ := env.Get(ggui.InputDisabledKey)
 	n.disabled = n.IsInert() || inherited
@@ -352,7 +352,7 @@ func (s *numberStepper) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.env = env
 	words := stringsOf(env)
 	s.SetName(pick(s.dir < 0, words.NumberDecrement, words.NumberIncrement))
-	side := uitheme.Of(env).IconSize * 1.25
+	side := theme.Of(env).IconSize * 1.25
 	return c.Constrain(ggui.Sz(side, side))
 }
 

@@ -5,7 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -18,7 +18,7 @@ func TestCarouselTakesItsDirectionAndGapFromTheEnv(t *testing.T) {
 	if !c.rtl {
 		t.Fatal("a carousel under a right-to-left Env runs left to right")
 	}
-	if want := 2 * uitheme.Default().Space; c.gap != want {
+	if want := 2 * theme.Default().Space; c.gap != want {
 		t.Fatalf("slides are %v apart, want two spacing units, %v", c.gap, want)
 	}
 	prev, _ := p.Semantics().Find(ggui.RoleButton, "Previous slide")

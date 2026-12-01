@@ -779,7 +779,7 @@ const (
 var appearance atomic.Uint32
 
 // SetAppearance sets the look of the chrome the platform draws around the
-// app's windows. It does not change the app's own theme: uitheme.Set does
+// app's windows. It does not change the app's own theme: theme.Set does
 // that, and calls this to match. It may be called from any goroutine, and
 // before Run.
 func SetAppearance(a Appearance) {
@@ -816,7 +816,7 @@ const systemDarkPoll = time.Second
 // SystemDark follows whether the desktop is set to a dark appearance, for
 // an app that follows it:
 //
-//	uitheme.Bind(ggui.SystemDark(), uitheme.Dark(), uitheme.Default())
+//	theme.Bind(ggui.SystemDark(), theme.Dark(), theme.Default())
 //
 // It is read while an App runs, about once a second, so a change shows
 // within a second. Before Run, under a Probe and where the platform cannot

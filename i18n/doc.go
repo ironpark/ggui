@@ -2,7 +2,7 @@
 // words the controls' own.
 //
 // A Localizer holds an app's catalogs and follows a reactive language.
-// Provide puts it in the Env of a subtree, Install in the application's.
+// Provide puts it in the Env of a subtree, Set in the application's.
 // What T and N return is a Message: a value, not a string, resolved when it
 // is read. Read as a widget lays out it takes the language of the subtree
 // it is shown in, so a language change lays the text out again and rebuilds

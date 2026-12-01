@@ -31,7 +31,7 @@ import (
 	"github.com/ironpark/ggui/ship/updater"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -406,8 +406,8 @@ func (d *demoApp) buildUI() ggui.Widget {
 	})
 
 	header := widget.Row(
-		widget.Box(widget.Center(ui.Icon(icons.Download).Size(20).Color(uitheme.Primary))).
-			Size(40, 40).Radius(10).Fill(uitheme.Muted),
+		widget.Box(widget.Center(ui.Icon(icons.Download).Size(20).Color(theme.Primary))).
+			Size(40, 40).Radius(10).Fill(theme.Muted),
 		widget.Expanded(widget.Column(
 			widget.Row(
 				ui.Title("Acme Notes"),
@@ -451,7 +451,7 @@ func (d *demoApp) buildUI() ggui.Widget {
 		ui.CardContent(
 			widget.Box(
 				widget.Scroll(widget.Box(logView).Pad(10)).FollowEnd(),
-			).Height(190).Border(1, uitheme.Border).Radius(6).Fill(uitheme.Bg).Clip(),
+			).Height(190).Border(1, theme.Border).Radius(6).Fill(theme.Bg).Clip(),
 		),
 	)
 
@@ -469,7 +469,7 @@ func (d *demoApp) buildUI() ggui.Widget {
 			activityCard,
 			updateDialog,
 		).Space(1.5).Align(widget.AlignStretch),
-	).Pad(24).Fill(uitheme.Bg)
+	).Pad(24).Fill(theme.Bg)
 }
 
 func main() {
@@ -486,7 +486,7 @@ func main() {
 		Resizable: true,
 	}, demo.buildUI)
 	app.Setup(func() {
-		uitheme.Bind(ggui.SystemDark(), uitheme.Dark(), uitheme.Default())
+		theme.Bind(ggui.SystemDark(), theme.Dark(), theme.Default())
 	})
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

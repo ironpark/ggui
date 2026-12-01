@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/gfxtest"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -230,7 +230,7 @@ func BenchmarkChartCachedPaint100K(b *testing.B) {
 func TestChartTooltipFormatsTotalAndLegendWrap(t *testing.T) {
 	t.Parallel()
 	c := Bar(chartTestData(), chartTestConfig).Tooltip(TooltipOptions{ShowTotal: true, Label: "Total visits in the selected month", FormatValue: func(v float64, _ Series, _ Datum) string { return fmt.Sprintf("%.0f visitors", v) }})
-	c.Layout(ggui.Loose(ggui.Sz(400, 240)), uitheme.Default().Apply(ggui.Env{}))
+	c.Layout(ggui.Loose(ggui.Sz(400, 240)), theme.Default().Apply(ggui.Env{}))
 	rows, size := c.tooltipRows(0)
 	if len(rows) != 2 || rows[0].value != "10 visitors" || size.H != 88 || size.W < 128 {
 		t.Fatalf("tooltip rows/size %v %v", rows, size)
@@ -239,7 +239,7 @@ func TestChartTooltipFormatsTotalAndLegendWrap(t *testing.T) {
 		t.Fatal("legend did not wrap")
 	}
 	standalone := TooltipContent(c, 0)
-	dark := uitheme.Dark()
+	dark := theme.Dark()
 	standalone.Layout(ggui.Loose(ggui.Sz(400, 240)), dark.Apply(ggui.Env{}))
 	if c.theme.Bg == dark.Bg {
 		t.Fatal("standalone content changed chart's theme")
@@ -973,7 +973,7 @@ func TestChartPieHitTestAcceptsAnyStartAngle(t *testing.T) {
 func TestChartTooltipAndLegendUseShadcnMetrics(t *testing.T) {
 	t.Parallel()
 	c := Bar(chartTestData(), chartTestConfig)
-	c.Layout(ggui.Loose(ggui.Sz(400, 240)), uitheme.Default().Apply(ggui.Env{}))
+	c.Layout(ggui.Loose(ggui.Sz(400, 240)), theme.Default().Apply(ggui.Env{}))
 	// A 16px heading and two 12px rows, 6px apart, inside 6px of padding.
 	if rows, size := c.tooltipRows(0); len(rows) != 2 || size.H != 6+16+6+12+6+12+6 || size.W < 128 {
 		t.Fatalf("tooltip %v for %d rows, want 64 tall and at least 128 wide", size, len(rows))
@@ -996,7 +996,7 @@ func TestChartCachedLabelsRemeasureUnderANewEnv(t *testing.T) {
 	t.Parallel()
 	c := Line(chartTestData(), chartTestConfig)
 	cs := ggui.Loose(ggui.Sz(400, 240))
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	c.Layout(cs, env)
 	first := c.measuredText("Jan", 12, c.theme.Fg)
 	small := first.size
@@ -1008,7 +1008,7 @@ func TestChartCachedLabelsRemeasureUnderANewEnv(t *testing.T) {
 	if got := c.measuredText("Jan", 12, c.theme.Fg).size; got.W < small.W*1.5 || got.H < small.H*1.5 {
 		t.Fatalf("label kept its measurement under a larger text scale: %v, was %v", got, small)
 	}
-	dark := uitheme.Dark().Apply(ggui.Env{})
+	dark := theme.Dark().Apply(ggui.Env{})
 	c.Layout(cs, dark)
 	if got := c.measuredText("Jan", 12, c.theme.Fg).size; got != small {
 		t.Fatalf("label after a theme switch measured %v, want %v", got, small)
@@ -1018,7 +1018,7 @@ func TestChartCachedLabelsRemeasureUnderANewEnv(t *testing.T) {
 func TestChartTooltipContentRemeasuresUnderANewEnv(t *testing.T) {
 	t.Parallel()
 	w := TooltipContent(Line(chartTestData(), chartTestConfig), 0)
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(1000, 1000))
 	small := w.Layout(cs, env)
 	if big := w.Layout(cs, env.With(ggui.TextScaleKey, 2.)); big.W <= small.W {
@@ -1052,7 +1052,7 @@ func TestChartStringsLocalization(t *testing.T) {
 // A chart laid out again at a width one pixel apart, as a window resize does:
 // what keeping its labels across layouts saves.
 func BenchmarkRelayoutChart(b *testing.B) {
-	p := ggui.NewProbe(uitheme.With(uitheme.Default(), Line(chartTestData(), chartTestConfig).Animation(0)), ggui.Sz(800, 240))
+	p := ggui.NewProbe(theme.Provide(theme.Default(), Line(chartTestData(), chartTestConfig).Animation(0)), ggui.Sz(800, 240))
 	defer p.Close()
 	p.Frame()
 	b.ReportAllocs()

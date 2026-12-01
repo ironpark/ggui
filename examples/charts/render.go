@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/examples/internal/offscreen"
 	"github.com/ironpark/ggui/ui/chart"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // renderGame exercises the real GPU renderer, independently of desktop capture.
@@ -25,8 +25,8 @@ type renderGame struct {
 func (g *renderGame) step() (done bool, err error) {
 	e := chartExamples[g.index%len(chartExamples)]
 	dark := g.index >= len(chartExamples)
-	preset := uitheme.Preset{Base: uitheme.BaseNeutral, Accent: uitheme.AccentBlue}
-	theme := preset.For(dark)
+	preset := theme.Preset{Base: theme.BaseNeutral, Accent: theme.AccentBlue}
+	th := preset.For(dark)
 	mode := "light"
 	if dark {
 		mode = "dark"
@@ -38,18 +38,18 @@ func (g *renderGame) step() (done bool, err error) {
 	var w ggui.Widget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		w = chartCard(e)
-		return uitheme.With(theme, w)
+		return theme.Provide(th, w)
 	}, ggui.Sz(480, 420))
 	p.Frame()
 	defer p.Close()
-	env := theme.Apply(ggui.Env{}).WithText(theme.Text)
+	env := th.Apply(ggui.Env{}).WithText(th.Text)
 	size := w.Layout(ggui.Loose(ggui.Sz(480, 600)), env)
 	img := ggfx.NewImage(480, int(size.H))
 	defer img.Deallocate()
 	for _, ms := range []int{0, 150, 750, 2000} {
 		now = time.Unix(100, 0).Add(time.Duration(ms) * time.Millisecond)
 		ggui.SetClock(func() time.Time { return now })
-		img.Fill(theme.Bg)
+		img.Fill(th.Bg)
 		dst := &ggui.Canvas{Image: img}
 		w.Paint(dst, ggui.Rct(ggui.Point{}, size))
 		if strings.Contains(e.Name, "tooltip") {

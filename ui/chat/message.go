@@ -3,7 +3,7 @@ package chat
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -57,7 +57,7 @@ func MessageGroup(messages ...ggui.Widget) *widget.ColumnWidget {
 // Layout implements Widget.
 func (m *MessageWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer m.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	m.gap, m.avatarGap = t.Space*1.25, t.Space
 	width := bounded(c.MaxW, 400)
 	m.avatarSize = ggui.Size{}

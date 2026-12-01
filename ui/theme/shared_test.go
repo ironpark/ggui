@@ -74,7 +74,7 @@ func BenchmarkFromWithoutATheme(b *testing.B) {
 	}
 }
 
-// Applying a theme already applied, as a theme.With subtree does at every
+// Applying a theme already applied, as a theme.Provide subtree does at every
 // layout.
 func BenchmarkApply(b *testing.B) {
 	t := theme.Default()

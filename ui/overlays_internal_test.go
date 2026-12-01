@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -35,7 +35,7 @@ func TestCommandSearchIconLeadsTheField(t *testing.T) {
 
 func TestSheetCastsTheOverlayShadowAndADrawerNone(t *testing.T) {
 	t.Parallel()
-	th := uitheme.Default()
+	th := theme.Default()
 	// shadcn's SheetContent is shadow-lg: the token and its tight layer.
 	if got, want := Sheet(ggui.State(true), widget.Text("Body")).shape(th).shadow, ([2]ggui.ShadowStyle{th.OverlayShadow, th.OverlayContact}); got != want {
 		t.Fatalf("a sheet casts %+v, want the theme's OverlayShadow over its OverlayContact %+v", got, want)

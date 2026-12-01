@@ -14,7 +14,7 @@ import (
 	"github.com/ironpark/ggui"
 	_ "github.com/ironpark/ggui/inspect/panel"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -89,7 +89,7 @@ func main() {
 
 	// Setup runs under the app's root owner, so the theme binding is
 	// disposed with the app.
-	app.Setup(func() { uitheme.Bind(m.Dark, uitheme.Dark(), uitheme.Default()) })
+	app.Setup(func() { theme.Bind(m.Dark, theme.Dark(), theme.Default()) })
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

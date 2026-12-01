@@ -3,6 +3,7 @@
 package panel
 
 import (
+	"cmp"
 	"image/color"
 	"slices"
 	"strings"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
-	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // inspectKey prefers the widget's explicit identity, then its instance and
@@ -271,6 +271,25 @@ func resize[T any](s []T, n int) []T {
 	return s
 }
 
+// clamp keeps v within [lo, hi]; lo wins when lo > hi.
+func clamp[T cmp.Ordered](v, lo, hi T) T {
+	if v > hi {
+		v = hi
+	}
+	if v < lo {
+		v = lo
+	}
+	return v
+}
+
+// pick returns a when cond holds, else b.
+func pick[T any](cond bool, a, b T) T {
+	if cond {
+		return a
+	}
+	return b
+}
+
 // num formats a measurement, as inspect.Num does.
 func num(v float64) string { return inspect.Num(v) }
 
@@ -417,9 +436,9 @@ func (in *View) selection(dst *ggui.Canvas, fr *inspect.Frame) (int, []int) {
 	if in.move != 0 && len(shown) > 0 {
 		at := slices.Index(shown, sel)
 		if at < 0 {
-			at = xutil.Pick(in.move < 0, len(shown), -1)
+			at = pick(in.move < 0, len(shown), -1)
 		}
-		sel = shown[xutil.Clamp(at+in.move, 0, len(shown)-1)]
+		sel = shown[clamp(at+in.move, 0, len(shown)-1)]
 		in.selectEntry(fr, sel)
 	}
 	in.move = 0

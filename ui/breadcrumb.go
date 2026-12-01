@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -141,7 +141,7 @@ func (b *BreadcrumbWidget) build() {
 		last := i == len(crumbs)-1
 		switch {
 		case c.elided:
-			parts = append(parts, &moreIcon{icon: Icon(icons.MoreHorizontal), alt: func(s *Strings) string { return s.BreadcrumbMore }, muted: true, side: func(t *uitheme.Theme) float64 { return t.IconSize + 4 }})
+			parts = append(parts, &moreIcon{icon: Icon(icons.MoreHorizontal), alt: func(s *Strings) string { return s.BreadcrumbMore }, muted: true, side: func(t *theme.Theme) float64 { return t.IconSize + 4 }})
 		case last:
 			b.current = widget.Text(c.label).NoWrap()
 			parts = append(parts, b.current)
@@ -185,7 +185,7 @@ func (b *BreadcrumbWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.row == nil {
 		b.build()
 	}
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	for _, w := range b.muted {
 		w.Style(t.Text).Color(t.MutedFg)
 	}
@@ -219,7 +219,7 @@ type breadcrumbLink struct {
 	ggui.Interactive
 	label  *widget.TextWidget
 	onTap  func()
-	theme  *uitheme.Theme
+	theme  *theme.Theme
 	motion time.Duration
 	ink    color.Color // what Paint last drew the label in
 }
@@ -235,7 +235,7 @@ func newBreadcrumbLink(label string, onTap func()) *breadcrumbLink {
 // Layout implements ggui.Widget.
 func (l *breadcrumbLink) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	l.Sync()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	l.theme, l.motion = t, env.Motion(t.MotionFast)
 	// Paint recolors the label as the pointer crosses it; here it keeps
 	// the color it was last drawn in, so a layout does not undo a hover.
@@ -291,7 +291,7 @@ func (l *breadcrumbLink) HandlePointer(ev ggui.PointerEvent) bool { return l.Poi
 type breadcrumbSeparatorOf struct{ child ggui.Widget }
 
 func (s *breadcrumbSeparatorOf) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	return s.child.Layout(c.Loosen(), env.WithText(t.Text.Merge(ggui.TextStyle{Color: t.MutedFg})))
 }
 
@@ -303,13 +303,13 @@ func (s *breadcrumbSeparatorOf) Paint(dst *ggui.Canvas, r ggui.Rect) { s.child.P
 type moreIcon struct {
 	icon  *icons.Widget
 	alt   func(*Strings) string // what a screen reader calls it, in the Strings it is laid out under
-	side  func(*uitheme.Theme) float64
+	side  func(*theme.Theme) float64
 	muted bool // drawn in the muted color rather than the text color
 	size  ggui.Size
 }
 
 func (m *moreIcon) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	m.icon.Alt(m.alt(stringsOf(env))).Size(t.IconSize).Color(pick(m.muted, t.MutedFg, t.Fg))
 	m.size = m.icon.Layout(c.Loosen(), env)
 	side := m.side(t)

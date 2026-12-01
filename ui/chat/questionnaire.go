@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -467,7 +467,7 @@ func (q *QuestionnaireWidget) build() ggui.Widget {
 	// the muted color, and the progress a medium-weight caption.
 	heading := []ggui.Widget{ui.Heading(item.Title)}
 	if item.Description != "" {
-		heading = append(heading, widget.Text(item.Description).Color(uitheme.MutedFg))
+		heading = append(heading, widget.Text(item.Description).Color(theme.MutedFg))
 	}
 	// shadcn's Questionnaire is flex-col gap-4 around the progress, the
 	// item and the actions, and its item a fieldset, flex-col gap-4 too,
@@ -731,7 +731,7 @@ type questionChoice struct {
 	index    int
 	shortcut string
 	body     *widget.BoxWidget
-	theme    *uitheme.Theme
+	theme    *theme.Theme
 
 	// The parts of body, kept to restyle across layouts.
 	label, description, key *widget.TextWidget
@@ -746,7 +746,7 @@ func (c *questionChoice) selected() bool {
 	return slices.Contains(c.q.answer(c.item).Values, c.option.Value)
 }
 func (c *questionChoice) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	c.theme = uitheme.Of(env)
+	c.theme = theme.Of(env)
 	c.env = env
 	t := c.theme
 	tokens := t.Chat
@@ -952,7 +952,7 @@ func (a *questionActions) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(a.bod
 type questionInput struct{ *ui.TextFieldWidget }
 
 func (f *questionInput) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := *uitheme.Of(env)
+	t := *theme.Of(env)
 	t.FieldPad = ggui.Insets(5, 10)
 	t.Radius = t.Chat.QuestionInputRadius
 	c.MinH = min(c.MaxH, max(c.MinH, 32))
@@ -964,14 +964,14 @@ func (f *questionInput) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 type questionStack struct{ *widget.ColumnWidget }
 
 func (s *questionStack) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	s.Gap(uitheme.Of(env).Chat.QuestionGap)
+	s.Gap(theme.Of(env).Chat.QuestionGap)
 	return s.ColumnWidget.Layout(c, env)
 }
 
 type questionError struct{ *widget.TextWidget }
 
 func (e *questionError) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	e.Color(uitheme.Of(env).Destructive)
+	e.Color(theme.Of(env).Destructive)
 	return e.TextWidget.Layout(c, env)
 }
 

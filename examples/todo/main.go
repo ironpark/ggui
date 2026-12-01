@@ -16,7 +16,7 @@ import (
 	"github.com/ironpark/ggui"
 	_ "github.com/ironpark/ggui/inspect/panel"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -116,7 +116,7 @@ func run() error {
 	}, ggui.WithHost(func(h ggui.Host) ggui.Widget {
 		m := newModel()
 		shortcuts(h, m)
-		uitheme.Bind(m.Dark, uitheme.Dark(), uitheme.Default())
+		theme.Bind(m.Dark, theme.Dark(), theme.Default())
 		return build(m)
 	}))
 }

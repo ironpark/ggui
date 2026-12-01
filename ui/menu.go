@@ -6,7 +6,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -27,7 +27,7 @@ type MenuWidget struct {
 	current  int // the item the keyboard is on while open, or -1
 	width    float64
 	widthSet bool
-	theme    *uitheme.Theme
+	theme    *theme.Theme
 
 	// fit sizes the panel to its entries, as a context menu, a menubar's
 	// menu and a submenu are; a dropdown takes the theme's MenuWidth
@@ -239,7 +239,7 @@ func (m *MenuWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if m.button.IsInert() {
 		m.hide()
 	}
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	m.theme = t
 	m.chrome(t)
 	return m.popup.Layout(c, env)
@@ -311,7 +311,7 @@ func (m *MenuWidget) keyActivate(ev ggui.KeyEvent) {
 
 // chrome dresses the panel. A menubar and a context menu paint the panel
 // through their own popup, so the width lives here rather than in Layout.
-func (m *MenuWidget) chrome(t *uitheme.Theme) *widget.BoxWidget {
+func (m *MenuWidget) chrome(t *theme.Theme) *widget.BoxWidget {
 	m.theme = t
 	t = t.Menu()
 	panelBox(m.panel, t)
@@ -568,7 +568,7 @@ func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if m.fit && !m.widthSet {
 		// A context menu or a menubar's menu is at least 144 wide, and a
 		// submenu 96.
-		t := uitheme.Of(env)
+		t := theme.Of(env)
 		least := t.Space * pick(m.parent != nil, 12.0, 18.0)
 		c.MinW = max(c.MinW, min(least-t.PanelPad.Horizontal(), c.MaxW))
 	} else if c.MaxW < ggui.Unbounded {
@@ -593,14 +593,14 @@ func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // menuGap is the space between the parts of a row: an icon and its label.
-func menuGap(t *uitheme.Theme) float64 { return t.Space * .75 }
+func menuGap(t *theme.Theme) float64 { return t.Space * .75 }
 
 // menuInset is where the label of an inset row starts: past the room an
 // icon takes in the rows around it.
-func menuInset(t *uitheme.Theme) float64 { return t.ItemPad.Left + t.IconSize + menuGap(t) }
+func menuInset(t *theme.Theme) float64 { return t.ItemPad.Left + t.IconSize + menuGap(t) }
 
 // menuMarkRoom is the right padding of a row that can carry a check mark.
-func menuMarkRoom(t *uitheme.Theme) float64 { return t.IconSize + 2*t.Space }
+func menuMarkRoom(t *theme.Theme) float64 { return t.IconSize + 2*t.Space }
 
 // MenuSeparator is a line between groups of items, from one edge of the
 // panel to the other.
@@ -608,10 +608,10 @@ func MenuSeparator() ggui.Widget { return &menuDivider{} }
 
 // menuDivider is MenuSeparator's line. The panel's padding is around the
 // rows, so the line paints across it to reach the panel's edges.
-type menuDivider struct{ theme *uitheme.Theme }
+type menuDivider struct{ theme *theme.Theme }
 
 func (d *menuDivider) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	d.theme = uitheme.Of(env)
+	d.theme = theme.Of(env)
 	t := d.theme
 	return c.Constrain(ggui.Sz(c.MinW, t.PanelPad.Vertical()+t.BorderWidth))
 }
@@ -651,7 +651,7 @@ func (l *MenuLabelWidget) Inset() *MenuLabelWidget {
 // Layout implements Widget.
 func (l *MenuLabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	l.pad = t.ItemPad
 	if l.inset {
 		l.pad.Left = menuInset(t)

@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -423,11 +423,11 @@ func TestTooltipTextIsAskedWhileShown(t *testing.T) {
 // tip the cursor runs on to from another just open opens without it.
 func TestTooltipWaitsForTheThemesDelay(t *testing.T) {
 	t.Parallel()
-	th := uitheme.Default()
+	th := theme.Default()
 	th.TooltipDelay = 500 * time.Millisecond
 	a := ui.Tooltip(widget.Box().Size(50, 50), "first")
 	b := ui.Tooltip(widget.Box().Size(50, 50), "second")
-	p := ggui.NewProbe(uitheme.With(th, widget.Column(a, b, widget.Spacer())), ggui.Sz(100, 200))
+	p := ggui.NewProbe(theme.Provide(th, widget.Column(a, b, widget.Spacer())), ggui.Sz(100, 200))
 	defer p.Close()
 	shown := func(s string) bool {
 		_, ok := p.Semantics().Find(ggui.RoleText, s)

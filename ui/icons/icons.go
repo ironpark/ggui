@@ -7,7 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // Role identifies what an icon means, independently of its library's filename.
@@ -68,7 +68,7 @@ var SetKey = ggui.NewEnvKey[Set]("icons")
 // Resolve looks in the local Env, the theme, and finally fallback.
 func Resolve(env ggui.Env, fallback Set, role Role) *SVG {
 	local, _ := env.Get(SetKey)
-	themed, _ := uitheme.Of(env).Get(SetKey)
+	themed, _ := theme.Of(env).Get(SetKey)
 	for _, set := range []Set{local, themed, fallback} {
 		if set != nil {
 			if asset := set.Resolve(role); asset != nil {
@@ -163,7 +163,7 @@ func (w *Widget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	w.inherit = env.Text().Color
 	if w.inherit == nil {
-		w.inherit = uitheme.Of(env).Fg
+		w.inherit = theme.Of(env).Fg
 	}
 	w.inherit = ggui.ResolveColor(w.inherit, env)
 	w.resolveInk()
@@ -182,7 +182,7 @@ func (w *Widget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	col := w.ink
 	if col == nil { // painted before any Layout
-		col = ggui.ResolveColor(colorOr(w.color, uitheme.Of(w.env).Fg), w.env)
+		col = ggui.ResolveColor(colorOr(w.color, theme.Of(w.env).Fg), w.env)
 	}
 	side := min(w.size, r.Size.W, r.Size.H)
 	at := ggui.Rct(r.Origin.Add(ggui.Pt((r.Size.W-side)/2, (r.Size.H-side)/2)), ggui.Sz(side, side))

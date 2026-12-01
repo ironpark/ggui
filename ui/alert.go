@@ -4,7 +4,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -64,7 +64,7 @@ func (a *AlertWidget) Action(w ggui.Widget) *AlertWidget {
 // Layout implements ggui.Widget.
 func (a *AlertWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	fg := t.CardFg
 	if a.destructive {
 		fg = t.Destructive

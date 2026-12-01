@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -54,7 +54,7 @@ func Pagination(page ggui.Binding[int], pages ggui.Readable[int]) *PaginationWid
 		p.numbers[i] = Button("", func() { p.selectPage(p.targets[i]) }).Size(ButtonIcon)
 	}
 	for i := range p.gaps {
-		p.gaps[i] = &moreIcon{icon: Icon(icons.MoreHorizontal), alt: func(s *Strings) string { return s.MorePages }, side: func(t *uitheme.Theme) float64 { return ButtonIcon.Style(t).Height }}
+		p.gaps[i] = &moreIcon{icon: Icon(icons.MoreHorizontal), alt: func(s *Strings) string { return s.MorePages }, side: func(t *theme.Theme) float64 { return ButtonIcon.Style(t).Height }}
 	}
 	return p
 }
@@ -109,7 +109,7 @@ func (p *PaginationWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	p.Sync()
 	p.words = stringsOf(env)
 	p.word()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	// Previous and Next are default-size buttons with less padding on the
 	// side their chevron is on.
 	pad, near := t.ButtonPad, t.ButtonPad.Left*.6

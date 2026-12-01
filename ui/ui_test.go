@@ -7,7 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -52,7 +52,7 @@ func TestButtonTapsAndDisables(t *testing.T) {
 func TestButtonSizesFromThemePadding(t *testing.T) {
 	t.Parallel()
 	got := ui.Button("go", nil).Layout(ggui.Loose(ggui.Sz(300, 300)), ggui.Env{})
-	th := uitheme.Default()
+	th := theme.Default()
 	// The label is drawn in the theme's Label style, a medium weight.
 	text := widget.Text("go").Style(th.Text.Merge(th.Label)).Layout(ggui.Loose(ggui.Sz(300, 300)), ggui.Env{})
 	if got.W != text.W+th.ButtonPad.Left+th.ButtonPad.Right || got.H != max(32, text.H+th.ButtonPad.Top+th.ButtonPad.Bottom) {
@@ -79,7 +79,7 @@ func TestCheckboxTogglesSignal(t *testing.T) {
 	}
 	size := c.Layout(ggui.Loose(ggui.Sz(200, 30)), ggui.Env{})
 	label := widget.Text("label").Layout(ggui.Loose(ggui.Sz(200, 30)), ggui.Env{})
-	th := uitheme.Default()
+	th := theme.Default()
 	if size.W != th.ControlSize+th.ControlGap+label.W {
 		t.Fatalf("checkbox width %v, want glyph + gap + label %v", size.W, label.W)
 	}
@@ -405,7 +405,7 @@ func TestCollapsibleTogglesAndHidesContent(t *testing.T) {
 		t.Fatal("click on the header did not open")
 	}
 	p.Frame()
-	p.Advance(uitheme.Default().MotionSlow)
+	p.Advance(theme.Default().MotionSlow)
 	opened := c.Layout(ggui.Loose(ggui.Sz(300, 200)), ggui.Env{})
 	if body == (ggui.Rect{}) || opened.H < closed.H+40 {
 		t.Fatalf("content %+v, height %v -> %v; want content shown below the header", body, closed.H, opened.H)

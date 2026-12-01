@@ -3,7 +3,7 @@ package chat
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -16,7 +16,7 @@ type MarkerWidget struct {
 	view                  *widget.StyledWidget
 	variant               string
 	contentSize, iconSize ggui.Size
-	theme                 *uitheme.Theme
+	theme                 *theme.Theme
 }
 
 func Marker(content ggui.Widget) *MarkerWidget {
@@ -35,7 +35,7 @@ func (m *MarkerWidget) Border() *MarkerWidget {
 }
 func (m *MarkerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer m.props.Layout().EndLayout()
-	m.theme = uitheme.Of(env)
+	m.theme = theme.Of(env)
 	m.view.Color(m.theme.MutedFg).Size(m.theme.Text.Size)
 	width := c.MaxW
 	m.iconSize = ggui.Size{}

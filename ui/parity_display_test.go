@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -72,7 +72,7 @@ func TestAccordionSectionsHaveTheTriggerBorderAndRuleInTheirHeight(t *testing.T)
 	t.Parallel()
 	one := Accordion(ggui.State([]string(nil)), AccordionItem("a", "A", widget.Text("a")))
 	three := Accordion(ggui.State([]string(nil)), AccordionItem("a", "A", widget.Text("a")), AccordionItem("b", "B", widget.Text("b")), AccordionItem("c", "C", widget.Text("c")))
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(320, 400))
 	h1, h3 := one.Layout(c, env).H, three.Layout(c, env).H
 	if h1 != 42 || h3 != 3*42+2 {
@@ -176,7 +176,7 @@ func TestAlertIsAStatusAroundItsTextAndAction(t *testing.T) {
 // Divider does not.
 func TestItemSeparatorKeepsASpaceAboveAndBelowItsLine(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(200, 100))
 	if got := Divider().Layout(c, env); got != ggui.Sz(200, 1) {
 		t.Fatalf("a divider is %v, want 200x1", got)

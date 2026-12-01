@@ -10,12 +10,12 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons/lucideset"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
-func clientTheme(dark bool) *uitheme.Theme {
-	preset := uitheme.Preset{Base: uitheme.BaseNeutral, Accent: uitheme.AccentEmerald}
+func clientTheme(dark bool) *theme.Theme {
+	preset := theme.Preset{Base: theme.BaseNeutral, Accent: theme.AccentEmerald}
 	t := preset.For(dark)
 	t.Radius, t.RadiusSm, t.RadiusLg = 5, 3, 8
 	t.Text.Size = 13
@@ -41,7 +41,7 @@ func build(m *model) ggui.Widget {
 func buildClient(m *model) ggui.Widget {
 	unavailable := ggui.Combine(m.Busy, m.Connected, func(b, c bool) bool { return b || !c })
 	header := widget.Padding(widget.Row(
-		widget.Box(widget.Text("S").Color(uitheme.PrimaryFg)).Fill(uitheme.Primary).Radius(4).Pad(4, 8),
+		widget.Box(widget.Text("S").Color(theme.PrimaryFg)).Fill(theme.Primary).Radius(4).Pad(4, 8),
 		widget.Text("SQLite Studio"),
 		widget.Expanded(ggui.If(m.Connected, func() ggui.Widget {
 			return widget.Row(ui.Caption("/"), widget.TextOf(m.Path.Map(filepath.Base)).NoWrap()).Gap(10)
@@ -102,12 +102,12 @@ func statusBar(m *model) ggui.Widget {
 	action := ggui.If(m.Busy, func() ggui.Widget {
 		return ui.Button("Cancel operation", m.stop).Ghost()
 	}).ElseIf(m.DropHover, func() ggui.Widget {
-		return ui.Caption("Release to open the database").Color(uitheme.Primary)
+		return ui.Caption("Release to open the database").Color(theme.Primary)
 	}).Else(func() ggui.Widget {
 		return ui.Caption("Drop a database anywhere  ·  ⌘/Ctrl O to open")
 	})
 	return widget.Row(
-		widget.Text("●").Color(uitheme.Primary),
+		widget.Text("●").Color(theme.Primary),
 		widget.Expanded(ui.CaptionOf(m.Status).NoWrap()),
 		action,
 	).Gap(8).Align(widget.AlignCenter)
@@ -138,13 +138,13 @@ func sidebarView(m *model) ggui.Widget {
 					continue
 				}
 				name := o.Name
-				label := widget.Row(widget.Text(mark).Color(uitheme.MutedFg), widget.Expanded(widget.Text(name).NoWrap())).Gap(10)
+				label := widget.Row(widget.Text(mark).Color(theme.MutedFg), widget.Expanded(widget.Text(name).NoWrap())).Gap(10)
 				// Only the rows whose selection changes rebuild.
 				selected := m.Table.Map(func(s string) bool { return s == name })
 				group = append(group, ggui.View(selected, func(selected bool) ggui.Widget {
 					b := ui.ButtonWith(label, func() { m.selectTable(name) }).Name(name).BindDisabled(m.Busy).Pad(6, 8)
 					if selected {
-						return widget.Box(widget.Row(widget.Box().Width(2).Fill(uitheme.Primary), widget.Expanded(b.Secondary())).Stretch())
+						return widget.Box(widget.Row(widget.Box().Width(2).Fill(theme.Primary), widget.Expanded(b.Secondary())).Stretch())
 					}
 					return b.Ghost()
 				}))
@@ -162,7 +162,7 @@ func sidebarView(m *model) ggui.Widget {
 		widget.Expanded(widget.Scroll(list)), ui.Divider(),
 		ui.Checkbox(m.ReadOnly, "Open read-only"), ui.Caption("Applies to the next database."),
 		ui.Caption(".db · .sqlite · .sqlite3"),
-	).Gap(12).Stretch()).Width(240).Pad(12, 12).Fill(uitheme.Sidebar)
+	).Gap(12).Stretch()).Width(240).Pad(12, 12).Fill(theme.Sidebar)
 }
 
 func welcomeView(m *model) ggui.Widget {
@@ -172,12 +172,12 @@ func welcomeView(m *model) ggui.Widget {
 			ui.Caption("Choose a SQLite file to get started."),
 		).Gap(8).Align(widget.AlignStart),
 		ggui.View(m.DropHover, func(over bool) ggui.Widget {
-			border, fill, title := uitheme.Border, uitheme.Sidebar, "Drop your database here"
+			border, fill, title := theme.Border, theme.Sidebar, "Drop your database here"
 			if over {
-				border, fill, title = uitheme.Primary, uitheme.Accent, "Release to open"
+				border, fill, title = theme.Primary, theme.Accent, "Release to open"
 			}
 			return widget.Box(widget.Row(widget.Column(
-				lucideset.Icon("file").Size(28).Color(uitheme.MutedFg),
+				lucideset.Icon("file").Size(28).Color(theme.MutedFg),
 				widget.Text(title),
 				ui.Caption(".db · .sqlite · .sqlite3"),
 				ui.Button("Open database", m.choose).BindDisabled(m.Busy),
@@ -391,7 +391,7 @@ func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
 			heading := widget.TextOf(ggui.Derived(func() string { return name + sort.Get().Mark(name) })).NoWrap()
 			label := widget.Row(heading, ui.Caption(strings.ToLower(meta.Type))).Gap(8).Align(widget.AlignCenter)
 			if meta.PK > 0 {
-				label = widget.Row(widget.Text("◆").Color(uitheme.Primary), label).Gap(6)
+				label = widget.Row(widget.Text("◆").Color(theme.Primary), label).Gap(6)
 			}
 			cols[i].Header = ui.ButtonWith(label, func() { m.sortColumn(name) }).Name("Sort by "+name).Ghost().Pad(0, 0).BindDisabled(m.Busy)
 		}
@@ -409,7 +409,7 @@ func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
 			BindSelectedRows(m.Selections).
 			OnSelect(func(row record) { m.selectRow(row.ID, !m.Selections.Get()[row.ID]) }).
 			RowHeight(34)
-		border := uitheme.Border
+		border := theme.Border
 		grid := ggui.FromFuncs(table.Layout, func(dst *ggui.Canvas, rc ggui.Rect) {
 			dst.Paint(table, rc)
 			x := rc.Origin.X + 32

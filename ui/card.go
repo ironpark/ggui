@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -69,7 +69,7 @@ type CardWidget struct {
 	onTap       func()
 	motion      time.Duration
 	hover       float64 // how far toward Muted the card was painted under the pointer
-	theme       *uitheme.Theme
+	theme       *theme.Theme
 	rest        color.Color // the fill, resolved, that hover tints; only for a card with OnTap
 	shownRadius float64     // the corners' radius from the last Layout
 	box         *widget.BoxWidget
@@ -101,7 +101,7 @@ var cardContextKey = ggui.NewEnvKey[cardContext]("card sections")
 
 // cardContextOf is the context of the card around a section, or the
 // theme's own spacing for a section used outside one.
-func cardContextOf(env ggui.Env, t *uitheme.Theme) cardContext {
+func cardContextOf(env ggui.Env, t *theme.Theme) cardContext {
 	if ctx, ok := env.Get(cardContextKey); ok {
 		return ctx
 	}
@@ -110,7 +110,7 @@ func cardContextOf(env ggui.Env, t *uitheme.Theme) cardContext {
 
 // cardSpacing is the padding of a card and the gap between its sections:
 // the theme's CardPad, or three quarters of it for a small card.
-func cardSpacing(t *uitheme.Theme, small bool) ggui.EdgeInsets {
+func cardSpacing(t *theme.Theme, small bool) ggui.EdgeInsets {
 	p := t.CardPad
 	if small {
 		p = ggui.EdgeInsets{Top: p.Top * .75, Right: p.Right * .75, Bottom: p.Bottom * .75, Left: p.Left * .75}
@@ -194,7 +194,7 @@ func (c *CardWidget) Pad(sides ...float64) *CardWidget {
 // Layout implements Widget.
 func (c *CardWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	if !c.shadowSet {
 		c.box.Shadow()
 	}
@@ -324,7 +324,7 @@ func (h *CardHeaderWidget) Action(w ggui.Widget) *CardHeaderWidget {
 
 // Layout implements ggui.Widget.
 func (h *CardHeaderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	ctx := cardContextOf(env, t)
 	if h.box == nil || h.stale {
 		text := []ggui.Widget{h.title}
@@ -373,7 +373,7 @@ func (c *CardContentWidget) cardSection() {}
 
 // Layout implements ggui.Widget.
 func (c *CardContentWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	ctx := cardContextOf(env, uitheme.Of(env))
+	ctx := cardContextOf(env, theme.Of(env))
 	c.box.Padding(ggui.EdgeInsets{Left: ctx.pad.Left, Right: ctx.pad.Right})
 	return c.box.Layout(cs, env)
 }
@@ -432,7 +432,7 @@ func (m *CardMediaWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 type CardFooterWidget struct {
 	box    *widget.BoxWidget
 	row    *widget.RowWidget
-	theme  *uitheme.Theme
+	theme  *theme.Theme
 	radius float64
 }
 
@@ -454,7 +454,7 @@ func (f *CardFooterWidget) Justify(j widget.Justify) *CardFooterWidget {
 
 // Layout implements ggui.Widget.
 func (f *CardFooterWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	ctx := cardContextOf(env, t)
 	f.theme, f.radius = t, ctx.radius
 	f.row.Gap(t.Space)
@@ -496,26 +496,26 @@ type BadgeVariant = Variant[BadgeStyle]
 // The badge variants of shadcn/ui. Restyle one to change every badge drawn
 // with it under a theme, or make more with NewVariant.
 var (
-	BadgePrimary = NewVariant("primary", func(t *uitheme.Theme) BadgeStyle {
+	BadgePrimary = NewVariant("primary", func(t *theme.Theme) BadgeStyle {
 		return BadgeStyle{Fill: t.Primary, Label: t.PrimaryFg, LinkFill: fade(t.Primary, .8)}
 	})
-	BadgeSecondary = NewVariant("secondary", func(t *uitheme.Theme) BadgeStyle {
+	BadgeSecondary = NewVariant("secondary", func(t *theme.Theme) BadgeStyle {
 		return BadgeStyle{Fill: t.Secondary, Label: t.SecondaryFg, LinkFill: fade(t.Secondary, .8)}
 	})
-	BadgeOutline = NewVariant("outline", func(t *uitheme.Theme) BadgeStyle {
+	BadgeOutline = NewVariant("outline", func(t *theme.Theme) BadgeStyle {
 		return BadgeStyle{Label: t.Fg, Border: t.Border, LinkFill: t.Muted, LinkLabel: t.MutedFg}
 	})
-	BadgeDestructive = NewVariant("destructive", func(t *uitheme.Theme) BadgeStyle {
+	BadgeDestructive = NewVariant("destructive", func(t *theme.Theme) BadgeStyle {
 		return BadgeStyle{Fill: fade(t.Destructive, pick(controlkit.IsDark(t.Bg), .2, .1)), Label: t.Destructive, LinkFill: fade(t.Destructive, .2)}
 	})
 	// BadgeGhost is a bare label in the page's text color, on the Muted
 	// surface under the pointer.
-	BadgeGhost = NewVariant("ghost", func(t *uitheme.Theme) BadgeStyle {
+	BadgeGhost = NewVariant("ghost", func(t *theme.Theme) BadgeStyle {
 		return BadgeStyle{Label: t.Fg, HoverFill: fade(t.Muted, pick(controlkit.IsDark(t.Bg), .5, 1)), HoverLabel: t.MutedFg}
 	})
 	// BadgeLink is a bare label in the Primary color, underlined under
 	// the pointer.
-	BadgeLink = NewVariant("link", func(t *uitheme.Theme) BadgeStyle {
+	BadgeLink = NewVariant("link", func(t *theme.Theme) BadgeStyle {
 		return BadgeStyle{Label: t.Primary, Underline: true}
 	})
 )
@@ -540,7 +540,7 @@ type BadgeWidget struct {
 	size           ggui.Size
 	iconSide, gap  float64
 	leads, trails  bool
-	theme          *uitheme.Theme
+	theme          *theme.Theme
 	env            ggui.Env
 	leadAt, textAt float64 // where the leading icon and the label start, from the left edge
 	trailAt        float64
@@ -619,7 +619,7 @@ func (b *BadgeWidget) Radius(r float64) *BadgeWidget {
 // Layout implements Widget.
 func (b *BadgeWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer b.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	b.theme, b.env = t, env
 	b.motion = env.Motion(t.MotionFast)
 	b.style = b.variant.Style(t)
@@ -757,7 +757,7 @@ type ProgressWidget struct {
 	props  property.Owner
 	value  ggui.Readable[float64]
 	height float64
-	theme  *uitheme.Theme
+	theme  *theme.Theme
 	env    ggui.Env
 	motion time.Duration
 
@@ -825,7 +825,7 @@ func (p *ProgressWidget) FormatValue(format func(fraction float64) string) *Prog
 // Layout implements Widget.
 func (p *ProgressWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer p.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	p.theme, p.env = t, env
 	p.motion = env.Motion(t.MotionFast)
 	width := bounded(c.MaxW, defaultStripe)
@@ -913,7 +913,7 @@ type ProgressRingWidget struct {
 	value        ggui.Readable[float64]
 	size, stroke float64
 	fill, track  color.Color
-	theme        *uitheme.Theme
+	theme        *theme.Theme
 	motion       time.Duration
 
 	arc       ggui.Path // the filled part, kept while the ring and value hold
@@ -960,7 +960,7 @@ func (p *ProgressRingWidget) Track(c color.Color) *ProgressRingWidget {
 // Layout implements Widget.
 func (p *ProgressRingWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer p.props.Layout().EndLayout()
-	p.theme = uitheme.Of(env)
+	p.theme = theme.Of(env)
 	p.motion = env.Motion(p.theme.MotionFast)
 	return c.Constrain(ggui.Sz(p.size, p.size))
 }

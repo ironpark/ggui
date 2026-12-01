@@ -89,7 +89,7 @@ func renderCollage(dir string, dark bool) error {
 	restore := ggui.SetClock(func() time.Time { return now })
 	defer restore()
 	size, selected := ggui.Sz(previewWidth, 2340), defaults().Theme.For(dark)
-	p := ggui.ProbeBuilder(func() ggui.Widget { return theme.With(selected, newPreview().build()) }, size).Setup(func() { gofont.Enable() })
+	p := ggui.ProbeBuilder(func() ggui.Widget { return theme.Provide(selected, newPreview().build()) }, size).Setup(func() { gofont.Enable() })
 	defer p.Close()
 	img := ggfx.NewImage(int(size.W), int(size.H))
 	defer img.Deallocate()

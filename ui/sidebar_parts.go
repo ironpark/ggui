@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -41,7 +41,7 @@ func SidebarTrigger(collapsed ggui.Binding[bool]) *ButtonWidget {
 // with SidebarInset.
 type SidebarInsetWidget struct {
 	child ggui.Widget
-	theme *uitheme.Theme
+	theme *theme.Theme
 	size  ggui.Size
 }
 
@@ -60,7 +60,7 @@ func SidebarInset(child ggui.Widget) *SidebarInsetWidget {
 
 // Layout implements ggui.Widget.
 func (w *SidebarInsetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	w.theme = uitheme.Of(env)
+	w.theme = theme.Of(env)
 	pad := 2 * w.theme.Space
 	inner := ggui.Constraints{
 		MinW: max(c.MinW-pad, 0), MaxW: max(c.MaxW-pad, 0),

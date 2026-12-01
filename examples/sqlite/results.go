@@ -10,7 +10,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -21,7 +21,7 @@ func resultColumn(index int, name string) ui.TableColumn[record] {
 		return ggui.View(ggui.Map(row, func(r record) any { return r.Values[index] }), func(value any) ggui.Widget {
 			text := widget.Text(cellText(value)).NoWrap()
 			if value == nil {
-				text.StyleKey(uitheme.CaptionKey, uitheme.Default().Caption)
+				text.StyleKey(theme.CaptionKey, theme.Default().Caption)
 			}
 			return text
 		})

@@ -6,7 +6,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -33,7 +33,7 @@ type FieldCardWidget struct {
 	row    *widget.RowWidget
 	first  bool // what row was built for
 	pad    ggui.EdgeInsets
-	theme  *uitheme.Theme
+	theme  *theme.Theme
 	size   ggui.Size // the row's
 	rowEnv ggui.Env
 }
@@ -109,7 +109,7 @@ func (c *FieldCardWidget) checked() bool {
 // Layout implements ggui.Widget.
 func (c *FieldCardWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	c.theme = t
 	if c.row == nil || c.first != c.controlFirst {
 		c.first = c.controlFirst
@@ -206,7 +206,7 @@ func FieldContent(children ...ggui.Widget) *FieldContentWidget {
 
 // Layout implements ggui.Widget.
 func (f *FieldContentWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return f.column.Gap(uitheme.Of(env).Space/4).Layout(c, env)
+	return f.column.Gap(theme.Of(env).Space/4).Layout(c, env)
 }
 
 // Paint implements ggui.Widget.
@@ -235,7 +235,7 @@ func FieldTitle(text string) *FieldTitleWidget {
 
 // Layout implements ggui.Widget.
 func (f *FieldTitleWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	style := t.Text.Merge(t.Label)
 	style.LineHeight = fieldSnug
 	col := t.Fg
@@ -269,7 +269,7 @@ func FieldDescription(text string) *FieldDescriptionWidget {
 
 // Layout implements ggui.Widget.
 func (f *FieldDescriptionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	style := t.Text
 	style.LineHeight = fieldNormal
 	return f.text.Style(style).Color(t.MutedFg).Layout(c, env)
@@ -284,7 +284,7 @@ type fieldErrorList struct {
 	messages []string
 	rows     []*widget.TextWidget
 	sizes    []ggui.Size
-	theme    *uitheme.Theme
+	theme    *theme.Theme
 }
 
 // set replaces the messages, keeping the rows of the ones that stay.
@@ -299,7 +299,7 @@ func (l *fieldErrorList) set(messages []string) {
 
 // Layout implements ggui.Widget: shadcn's ml-4 list-disc gap-1.
 func (l *fieldErrorList) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	l.theme = t
 	indent, gap := 2*t.Space, t.Space/2
 	size := ggui.Size{}

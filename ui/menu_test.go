@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -20,7 +20,7 @@ func TestMenuItemCheckMarksFollowTheirBinding(t *testing.T) {
 	t.Parallel()
 	// A checkable item keeps room for the mark at its right edge whether or
 	// not it is checked, so its label never moves.
-	th := uitheme.Default()
+	th := theme.Default()
 	env := th.Apply(ggui.Env{})
 	width := func(it *ui.MenuItemWidget) float64 {
 		return it.Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, 100)), env).W

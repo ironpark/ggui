@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // SpinnerWidget is an indeterminate loading indicator; reduced motion freezes it.
@@ -53,7 +53,7 @@ func (s *SpinnerWidget) Color(c color.Color) *SpinnerWidget {
 // Layout implements ggui.Widget.
 func (s *SpinnerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	s.env, s.reduced = env, env.ReducedMotion()
 	if !s.named {
 		s.name = stringsOf(env).Loading

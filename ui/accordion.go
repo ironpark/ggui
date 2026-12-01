@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -52,7 +52,7 @@ type AccordionWidget struct {
 	active      int
 	focusHeader *accordionHeader
 	onChange    func([]string)
-	theme       *uitheme.Theme
+	theme       *theme.Theme
 	sizes       []ggui.Size
 	heights     []float64
 	env         ggui.Env
@@ -179,7 +179,7 @@ func (a *AccordionWidget) Adopt(prev any) {
 // Layout implements ggui.Widget.
 func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	a.env, a.theme = env, uitheme.Of(env)
+	a.env, a.theme = env, theme.Of(env)
 	a.laidOpen = append(a.laidOpen[:0], a.open.Get()...)
 	a.sizes = slices.Grow(a.sizes[:0], len(a.items))[:len(a.items)]
 	clear(a.sizes)
@@ -215,7 +215,7 @@ func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		height += a.heights[i]
 		h.open = a.isOpen(i)
 		// animate-accordion-down and -up run on CSS's ease-out.
-		h.progress = h.reveal.Easing(uitheme.EaseOutCSS.Easing()).LayoutToggle(env, h.open, t.MotionSlow)
+		h.progress = h.reveal.Easing(theme.EaseOutCSS.Easing()).LayoutToggle(env, h.open, t.MotionSlow)
 		if h.open || h.progress > 0 {
 			a.sizes[i] = item.content.Layout(ggui.Loose(ggui.Sz(c.MaxW, ggui.Unbounded)), env)
 			width = max(width, a.sizes[i].W)

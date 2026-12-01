@@ -3,14 +3,14 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // SkeletonWidget reserves space while content loads. It pulses unless motion is reduced.
 type SkeletonWidget struct {
 	props           property.Owner
 	width, height   float64
-	theme           *uitheme.Theme
+	theme           *theme.Theme
 	reduced, circle bool
 }
 
@@ -29,7 +29,7 @@ func (s *SkeletonWidget) Circle() *SkeletonWidget {
 // Layout implements ggui.Widget.
 func (s *SkeletonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
-	s.theme, s.reduced = uitheme.Of(env), env.ReducedMotion()
+	s.theme, s.reduced = theme.Of(env), env.ReducedMotion()
 	return c.Constrain(ggui.Sz(s.width, s.height))
 }
 

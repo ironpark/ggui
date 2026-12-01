@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // SliderWidget picks a number in a range by dragging a knob. Build one with
@@ -23,7 +23,7 @@ type SliderWidget struct {
 	onChange        func(float64)
 	onCommit        func(float64)
 
-	theme   *uitheme.Theme
+	theme   *theme.Theme
 	rect    ggui.Rect
 	motion  time.Duration // MotionFast, or zero under reduced motion
 	pointer ggui.Point    // where the pointer last was while over the slider
@@ -156,7 +156,7 @@ func (s *SliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if s.IsInert() {
 		s.Pressed = false
 	}
-	s.theme = uitheme.Of(env)
+	s.theme = theme.Of(env)
 	s.motion = env.Motion(s.theme.MotionFast)
 	s.rtl = env.Direction() == ggui.DirRTL
 	if s.vertical {
@@ -357,7 +357,7 @@ func (g sliderGeometry) track(from, to float64) ggui.Rect {
 
 // paintThumb draws the knob at fraction f with its halo at strength halo,
 // from 0 for none to 1.
-func (g sliderGeometry) paintThumb(dst *ggui.Canvas, t *uitheme.Theme, f float64, inert bool, halo float64) {
+func (g sliderGeometry) paintThumb(dst *ggui.Canvas, t *theme.Theme, f float64, inert bool, halo float64) {
 	center, radius := g.point(f), g.knob
 	if halo > 0 && !inert {
 		controlkit.HaloStroke(dst, ggui.Rct(center.Add(ggui.Pt(-radius, -radius)), ggui.Sz(2*radius, 2*radius)), radius, fade(t.Halo(t.Ring), halo))
@@ -371,7 +371,7 @@ func (g sliderGeometry) paintThumb(dst *ggui.Canvas, t *uitheme.Theme, f float64
 }
 
 // sliderTone is c, dimmed for an inert slider.
-func sliderTone(t *uitheme.Theme, c color.Color, inert bool) color.Color {
+func sliderTone(t *theme.Theme, c color.Color, inert bool) color.Color {
 	if inert {
 		return t.Disabled(c)
 	}

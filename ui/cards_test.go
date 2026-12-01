@@ -6,31 +6,31 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
 func TestCardSectionsStackAndAFooterRunsToTheBottom(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
-	env := theme.Apply(ggui.Env{})
+	th := theme.Default()
+	env := th.Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(360, 600))
 	block := func() ggui.Widget { return widget.Box().Height(20) }
 
 	// One child keeps the old look: CardPad on every side.
 	single := Card(block()).Layout(cs, env)
-	if want := 20 + theme.CardPad.Top + theme.CardPad.Bottom; single.H != want {
+	if want := 20 + th.CardPad.Top + th.CardPad.Bottom; single.H != want {
 		t.Fatalf("a single-child card is %v tall, want %v", single.H, want)
 	}
 
 	plain := Card(CardContent(block()), CardContent(block())).Layout(cs, env)
-	if want := 40 + theme.CardPad.Top*2 + theme.CardPad.Bottom; plain.H != want {
+	if want := 40 + th.CardPad.Top*2 + th.CardPad.Bottom; plain.H != want {
 		t.Fatalf("two sections are %v tall, want %v: padding above and below and a CardPad between", plain.H, want)
 	}
 	footed := Card(CardContent(block()), CardFooter(block())).Layout(cs, env)
 	// The footer pads itself and takes the place of the card's bottom
 	// padding, leaving only the border under it.
-	if want := 40 + theme.CardPad.Top*3 + theme.CardPad.Bottom + theme.BorderWidth; footed.H != want {
+	if want := 40 + th.CardPad.Top*3 + th.CardPad.Bottom + th.BorderWidth; footed.H != want {
 		t.Fatalf("a card with a footer is %v tall, want %v", footed.H, want)
 	}
 	small := Card(CardContent(block()), CardContent(block())).Small().Layout(cs, env)
@@ -45,8 +45,8 @@ func TestCardSectionsStackAndAFooterRunsToTheBottom(t *testing.T) {
 
 func TestCardHeaderTitleIsMediumAndShrinksInASmallCard(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
-	env := theme.Apply(ggui.Env{})
+	th := theme.Default()
+	env := th.Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(360, 600))
 	h := CardHeader("Team", "Invite people")
 	Card(h).Layout(cs, env)
@@ -64,8 +64,8 @@ func TestCardHeaderTitleIsMediumAndShrinksInASmallCard(t *testing.T) {
 
 func TestAvatarSizesAndGroupOverlap(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
-	env := theme.Apply(ggui.Env{})
+	th := theme.Default()
+	env := th.Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(400, 400))
 	for _, c := range []struct {
 		a    *AvatarWidget
@@ -78,20 +78,20 @@ func TestAvatarSizesAndGroupOverlap(t *testing.T) {
 	g := AvatarGroup(Avatar("A"), Avatar("B"), Avatar("C"), Avatar("D")).Max(2)
 	// Two avatars and a "+2" bubble, each overlapping the one before by a
 	// Space.
-	if got, want := g.Layout(cs, env).W, 3*32-2*theme.Space; got != want {
+	if got, want := g.Layout(cs, env).W, 3*32-2*th.Space; got != want {
 		t.Fatalf("group is %v wide, want %v", got, want)
 	}
 	if len(g.shown) != 3 || g.counted != 2 {
 		t.Fatalf("group shows %d with a count of %d, want 3 and 2", len(g.shown), g.counted)
 	}
-	if got := AvatarGroup(Avatar("A"), Avatar("B")).Count(5).Layout(cs, env).W; got != 3*32-2*theme.Space {
+	if got := AvatarGroup(Avatar("A"), Avatar("B")).Count(5).Layout(cs, env).W; got != 3*32-2*th.Space {
 		t.Fatalf("Count did not add a bubble: %v", got)
 	}
 }
 
 func TestItemLooksLineUpAndExtraSmallIsTighter(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(360, 400))
 	bare := Item("Title", "Description").Layout(cs, env)
 	if got := Item("Title", "Description").Outline().Layout(cs, env); got != bare {
@@ -111,7 +111,7 @@ func TestItemLooksLineUpAndExtraSmallIsTighter(t *testing.T) {
 
 func TestEmptyHasNoBorderUntilOutlineAndHoldsItsMeasure(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(900, 600))
 	e := EmptyState("Nothing here", "A description long enough to run past the measure of an empty state when nothing holds it back from the panel's edges.")
 	e.Layout(cs, env)
@@ -128,8 +128,8 @@ func TestEmptyHasNoBorderUntilOutlineAndHoldsItsMeasure(t *testing.T) {
 
 func TestAlertIconLeadsAndActionHangsTopRight(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
-	env := theme.Apply(ggui.Env{})
+	th := theme.Default()
+	env := th.Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(400, 400))
 	a := Alert("Saved", "").Icon(icons.Check)
 	a.Layout(cs, env)
@@ -151,8 +151,8 @@ func TestAlertIconLeadsAndActionHangsTopRight(t *testing.T) {
 
 func TestBadgeIconsWidenItAndGhostHasNoSurface(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
-	env := theme.Apply(ggui.Env{})
+	th := theme.Default()
+	env := th.Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(400, 100))
 	bare := Badge("New").Layout(cs, env)
 	lead := Badge("New").Icon(icons.Check).Layout(cs, env)
@@ -163,7 +163,7 @@ func TestBadgeIconsWidenItAndGhostHasNoSurface(t *testing.T) {
 		t.Fatalf("a trailing icon did not widen the badge: %v <= %v", both.W, lead.W)
 	}
 	for _, v := range []*BadgeVariant{BadgeGhost, BadgeLink} {
-		if s := v.Style(theme); s.Fill != nil || s.Border != nil {
+		if s := v.Style(th); s.Fill != nil || s.Border != nil {
 			t.Fatalf("%v draws a surface: %+v", v, s)
 		}
 	}
@@ -171,7 +171,7 @@ func TestBadgeIconsWidenItAndGhostHasNoSurface(t *testing.T) {
 
 func TestProgressLabelAndValueSitAboveTheBar(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(300, 100))
 	value := ggui.State(.42)
 	bar := Progress(value).Layout(cs, env)
@@ -182,9 +182,9 @@ func TestProgressLabelAndValueSitAboveTheBar(t *testing.T) {
 	if got := p.Layout(cs, env); got.H <= bar.H+p.gap || p.gap <= 0 {
 		t.Fatalf("label and value took no room: %v", got)
 	}
-	theme := uitheme.Of(env)
+	th := theme.Of(env)
 	reads := func(s string) ggui.Size {
-		return widget.Text(s).NoWrap().Style(theme.Text).Layout(ggui.Loose(ggui.Sz(300, 100)), env)
+		return widget.Text(s).NoWrap().Style(th.Text).Layout(ggui.Loose(ggui.Sz(300, 100)), env)
 	}
 	if got, want := p.readSize, reads("42%"); got != want {
 		t.Fatalf("value is %v, want the size of 42%%, %v", got, want)
@@ -287,11 +287,11 @@ func TestCardClipKeepsContentInsideTheBorder(t *testing.T) {
 
 func TestSpinnerIsIconSizedInTheTextColor(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
-	env := theme.Apply(ggui.Env{})
+	th := theme.Default()
+	env := th.Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(100, 100))
 	s := Spinner()
-	if got := s.Layout(cs, env); got != ggui.Sz(theme.IconSize, theme.IconSize) {
+	if got := s.Layout(cs, env); got != ggui.Sz(th.IconSize, th.IconSize) {
 		t.Fatalf("spinner is %v, want the icon size", got)
 	}
 	red := color.NRGBA{R: 200, A: 255}
@@ -299,8 +299,8 @@ func TestSpinnerIsIconSizedInTheTextColor(t *testing.T) {
 	if s.ink != color.Color(red) {
 		t.Fatalf("spinner is %v, not the text color around it", s.ink)
 	}
-	s.Color(theme.Destructive).Layout(cs, env)
-	if s.ink != ggui.ResolveColor(theme.Destructive, env) {
+	s.Color(th.Destructive).Layout(cs, env)
+	if s.ink != ggui.ResolveColor(th.Destructive, env) {
 		t.Fatalf("Color did not apply: %v", s.ink)
 	}
 }

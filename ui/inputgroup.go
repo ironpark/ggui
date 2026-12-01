@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -31,7 +31,7 @@ type InputGroupWidget struct {
 	top, bottom       ggui.Widget
 	multiline         bool
 	row               *widget.RowWidget
-	theme             *uitheme.Theme
+	theme             *theme.Theme
 	addonEnv          ggui.Env        // what the addons are laid out under
 	styled            []*ButtonWidget // the addon buttons given the group's defaults
 	rowRect           ggui.Rect       // the editor's row, from the group's origin
@@ -190,7 +190,7 @@ func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	g.Sync()
 	inherited, _ := env.Get(ggui.InputDisabledKey)
 	g.effectiveDisabled = g.IsInert() || inherited
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	g.theme = t
 	g.motion = env.Motion(t.MotionFast)
 	g.sides, env = takeJoinedSides(env)
@@ -224,7 +224,7 @@ func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // styleAddons rounds the addon buttons the group styles and sets the text
 // the addons are laid out under.
-func (g *InputGroupWidget) styleAddons(t *uitheme.Theme, env ggui.Env) {
+func (g *InputGroupWidget) styleAddons(t *theme.Theme, env ggui.Env) {
 	// shadcn's rounded-[calc(var(--radius)-3px)], so that a button's corner
 	// runs alongside the group's.
 	for _, b := range g.styled {
@@ -251,7 +251,7 @@ type groupPadding struct {
 
 // addonPad is the padding on a side of an InputGroup that holds addon w,
 // or none when w is nil.
-func addonPad(t *uitheme.Theme, w ggui.Widget) float64 {
+func addonPad(t *theme.Theme, w ggui.Widget) float64 {
 	switch w.(type) {
 	case nil:
 		return t.FieldPad.Left
@@ -263,7 +263,7 @@ func addonPad(t *uitheme.Theme, w ggui.Widget) float64 {
 
 // padding is the room around the editor's row and the rows of addons, and
 // the band the editor's row is at least as tall as.
-func (g *InputGroupWidget) padding(t *uitheme.Theme, env ggui.Env) groupPadding {
+func (g *InputGroupWidget) padding(t *theme.Theme, env ggui.Env) groupPadding {
 	p := groupPadding{left: addonPad(t, g.leading), right: addonPad(t, g.trailing), block: t.FieldPad.Left}
 	if env.Direction() == ggui.DirRTL {
 		p.left, p.right = p.right, p.left

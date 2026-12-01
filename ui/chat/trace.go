@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -197,7 +197,7 @@ type traceList struct {
 }
 
 func (l *traceList) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	l.gap = uitheme.Of(env).Space
+	l.gap = theme.Of(env).Space
 	l.sizes = l.sizes[:0]
 	var width, height float64
 	for i, row := range l.rows {
@@ -236,7 +236,7 @@ type traceRow struct {
 	reveal                ggui.Motion
 	progress              float64
 	laidOpen              bool // open, as the last layout read it
-	theme                 *uitheme.Theme
+	theme                 *theme.Theme
 	env                   ggui.Env
 	reduced               bool
 	gap, chevron          float64 // between the title and the run, and the chevron's box with its gap
@@ -343,7 +343,7 @@ func (r *traceRow) HandlePointer(ev ggui.PointerEvent) bool {
 
 func (r *traceRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	r.Sync()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	r.theme, r.env, r.reduced = t, env, env.ReducedMotion()
 	expandable := r.expandable()
 	r.gap, r.chevron = t.Space, 0
@@ -472,7 +472,7 @@ type traceBody struct {
 }
 
 func (b *traceBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	// The rule sits under the middle of a line's icon, and the content two
 	// spaces past it.
 	b.rail = max(0, t.IconSize/2-t.BorderWidth)

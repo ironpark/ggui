@@ -7,7 +7,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -51,7 +51,7 @@ type MenuItemWidget struct {
 	pad      ggui.EdgeInsets
 	textSize ggui.Size
 	textX    float64 // where the label starts, from the row's left edge
-	theme    *uitheme.Theme
+	theme    *theme.Theme
 	env      ggui.Env
 	popup    *widget.PopupWidget
 }
@@ -283,7 +283,7 @@ func (f menuItemFace) Paint(dst *ggui.Canvas, r ggui.Rect) { f.it.paintRow(dst, 
 func (it *MenuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer it.props.Layout().EndLayout()
 	it.Sync()
-	it.theme = uitheme.Of(env)
+	it.theme = theme.Of(env)
 	it.env = env
 	it.popup, _ = widget.PopupOf(env)
 	if it.sub == nil {

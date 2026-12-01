@@ -210,15 +210,16 @@ func TestCoreDoesNotImportShipOrDev(t *testing.T) {
 	}
 }
 
-// TestOptionalAndShipPackagesUsePublicAPI keeps the optional app, font, and
-// shipping packages on what a module outside ggui can import: anything they
-// need and cannot reach belongs on the public API rather than borrowed from
-// internal/. Tests are exempt.
+// TestOptionalAndShipPackagesUsePublicAPI keeps the optional app, inspector,
+// font, and shipping packages on what a module outside ggui can import:
+// anything they need and cannot reach belongs on the public API rather than
+// borrowed from internal/. Tests are exempt.
 func TestOptionalAndShipPackagesUsePublicAPI(t *testing.T) {
 	t.Parallel()
 	roots := []string{
 		"router",
 		"i18n",
+		"inspect/panel",
 		"ship/installer",
 		"ship/updater",
 		"fonts/geist",

@@ -3,7 +3,7 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -30,7 +30,7 @@ type ButtonGroupWidget struct {
 	named        bool   // Name was called; otherwise the Strings name the strip
 	resolvedName string // accessible name resolved at the last Layout
 
-	theme *uitheme.Theme
+	theme *theme.Theme
 	sizes []ggui.Size
 	gap   float64       // between children, for a group of groups
 	rings []joinedFocus // the children's rings of this paint, drawn over them all
@@ -110,7 +110,7 @@ func (g *ButtonGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	} else {
 		g.resolvedName = stringsOf(env).ButtonGroupName
 	}
-	g.theme = uitheme.Of(env)
+	g.theme = theme.Of(env)
 	g.rtl = env.Direction() == ggui.DirRTL
 	nested := g.nested()
 	g.gap = pick(nested, g.theme.Space, 0)
@@ -227,7 +227,7 @@ func (g *ButtonGroupWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 // ButtonGroupSeparatorWidget is a line between two children of a
 // ButtonGroup. Build one with ButtonGroupSeparator.
 type ButtonGroupSeparatorWidget struct {
-	theme *uitheme.Theme
+	theme *theme.Theme
 	flat  bool // a horizontal line, in a vertical group
 }
 
@@ -245,7 +245,7 @@ func ButtonGroupSeparator() *ButtonGroupSeparatorWidget { return &ButtonGroupSep
 
 // Layout implements ggui.Widget.
 func (s *ButtonGroupSeparatorWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	s.theme = uitheme.Of(env)
+	s.theme = theme.Of(env)
 	sides := joinedSidesOf(env)
 	s.flat = sides.Top || sides.Bottom
 	w := s.theme.BorderWidth
@@ -269,7 +269,7 @@ func (s *ButtonGroupSeparatorWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // controls beside it are. Build one with ButtonGroupText.
 type ButtonGroupTextWidget struct {
 	child ggui.Widget
-	theme *uitheme.Theme
+	theme *theme.Theme
 	sides JoinedSides
 	size  ggui.Size // the child's
 	pad   float64
@@ -290,7 +290,7 @@ func ButtonGroupTextWith(child ggui.Widget) *ButtonGroupTextWidget {
 
 // Layout implements ggui.Widget.
 func (x *ButtonGroupTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	x.theme, x.pad = t, t.ButtonPad.Left
 	x.sides, env = takeJoinedSides(env)
 	inner := ggui.Loose(ggui.Sz(max(c.MaxW-2*x.pad, 0), max(c.MaxH-2*t.BorderWidth, 0)))

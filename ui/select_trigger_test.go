@@ -38,7 +38,7 @@ func TestSelectTriggerContentMeasuresFaceWithoutChevronSpace(t *testing.T) {
 	if got := control.Layout(ggui.Tight(ggui.Sz(120, 30)), env); got != ggui.Sz(120, 30) {
 		t.Fatalf("tight constraints ignored: %v", got)
 	}
-	p := ggui.NewProbe(theme.With(th, widget.Column(control)), ggui.Sz(500, 300))
+	p := ggui.NewProbe(theme.Provide(th, widget.Column(control)), ggui.Sz(500, 300))
 	defer p.Close()
 	field := find(t, p, ggui.RoleSelect, "Custom").Rect
 	if face.painted.Origin.X != field.Origin.X+th.FieldPad.Left || face.painted.Origin.Y != field.Origin.Y+th.FieldPad.Top ||

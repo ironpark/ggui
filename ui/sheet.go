@@ -7,7 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -277,7 +277,7 @@ func (s *SheetWidget) fitsContent() bool {
 // sheet is flush with the edge it came from, so the box has no border or
 // radius: the line along its inner edge, and a drawer's rounded top, are
 // painted over it.
-func (s *SheetWidget) shape(t *uitheme.Theme) modalShape {
+func (s *SheetWidget) shape(t *theme.Theme) modalShape {
 	shape := modalShape{
 		headerGap: t.Space / 4, titleLeading: 1.5, closeInset: t.Space * 1.5,
 		fill: !s.fitsContent(), shadow: [2]ggui.ShadowStyle{t.OverlayShadow, t.OverlayContact}, fillColor: t.Popover,
@@ -298,7 +298,7 @@ func (s *SheetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if s.named {
 		s.modal.name = s.name.Get()
 	}
-	s.build(env, s.shape(uitheme.Of(env)))
+	s.build(env, s.shape(theme.Of(env)))
 	if s.snapBinding != nil {
 		s.snapBinding.Get()
 	}

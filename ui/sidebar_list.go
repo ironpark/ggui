@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -33,7 +33,7 @@ type sidebarMetrics struct {
 	line      float64
 }
 
-func sidebarMetricsOf(t *uitheme.Theme) sidebarMetrics {
+func sidebarMetricsOf(t *theme.Theme) sidebarMetrics {
 	u := t.Space
 	return sidebarMetrics{
 		pad: u, row: 4 * u, rowSm: 3.5 * u, rowLg: 6 * u, icon: t.IconSize, gap: u, edge: u / 2, badge: 2.5 * u,
@@ -210,7 +210,7 @@ func (l *sidebarList) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // weights are the label weights of a row at rest and of the current one.
-func sidebarWeights(t *uitheme.Theme) (regular, medium ggui.FontWeight) {
+func sidebarWeights(t *theme.Theme) (regular, medium ggui.FontWeight) {
 	regular, medium = t.Text.Weight, t.Label.Weight
 	if regular == 0 {
 		regular = ggui.WeightRegular

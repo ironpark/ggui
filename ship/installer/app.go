@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 const (
@@ -80,12 +80,12 @@ type App struct {
 	MacOS   MacOSConfig
 
 	// UI customization for the ggui setup wizard.
-	Title     string         // window title override (default "<Name> Setup")
-	Width     int            // logical window width (default 540)
-	Height    int            // logical window height (default 390)
-	Resizable bool           // whether the setup window is resizable
-	Theme     *uitheme.Theme // light theme (nil uses uitheme.Default())
-	DarkTheme *uitheme.Theme // dark theme (nil follows Theme if set, else uitheme.Dark())
+	Title     string       // window title override (default "<Name> Setup")
+	Width     int          // logical window width (default 540)
+	Height    int          // logical window height (default 390)
+	Resizable bool         // whether the setup window is resizable
+	Theme     *theme.Theme // light theme (nil uses theme.Default())
+	DarkTheme *theme.Theme // dark theme (nil follows Theme if set, else theme.Dark())
 
 	// Header optionally replaces the default icon + title banner at the top
 	// of the wizard window.

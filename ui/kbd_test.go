@@ -4,12 +4,12 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 func TestKbdIsAtLeastSquare(t *testing.T) {
 	t.Parallel()
-	th := uitheme.Default()
+	th := theme.Default()
 	env := th.Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(400, 200))
 	one := Kbd("K").Layout(c, env)

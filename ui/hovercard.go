@@ -5,7 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -31,7 +31,7 @@ type HoverCardWidget struct {
 	panel  *widget.BoxWidget
 	effect *widget.TransitionWidget
 	env    ggui.Env
-	theme  *uitheme.Theme
+	theme  *theme.Theme
 	size   ggui.Size
 }
 
@@ -119,7 +119,7 @@ func (h *HoverCardWidget) Name(s string) *HoverCardWidget {
 func (h *HoverCardWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer h.props.Layout().EndLayout()
 	h.name.Get()
-	h.env, h.theme = env, uitheme.Of(env)
+	h.env, h.theme = env, theme.Of(env)
 	if h.panel == nil {
 		h.panel = widget.Box(h.content)
 		h.effect = widget.PopIn(h.panel)

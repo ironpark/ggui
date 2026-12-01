@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -34,7 +34,7 @@ type BubbleWidget struct {
 	reactionBox                *widget.BoxWidget
 	reactionTop, reactionStart bool
 	bodySize, reactionSize     ggui.Size
-	theme                      *uitheme.Theme
+	theme                      *theme.Theme
 	motion                     time.Duration
 	action                     func()
 }
@@ -232,7 +232,7 @@ func (b *BubbleWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b.Sync()
 	inheritedEnd, _ := env.Get(messageEndKey)
 	b.alignedEnd = b.end || inheritedEnd
-	b.theme = uitheme.Of(env)
+	b.theme = theme.Of(env)
 	b.motion = env.Motion(b.theme.MotionFast)
 	_, fg, _ := b.colors()
 	if b.IsInert() {

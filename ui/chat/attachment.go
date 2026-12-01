@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -55,7 +55,7 @@ type AttachmentWidget struct {
 	size                                 AttachmentSize
 	vertical                             bool
 	width                                float64
-	theme                                *uitheme.Theme
+	theme                                *theme.Theme
 	reduced                              bool
 	motion                               time.Duration
 	current                              AttachmentState
@@ -172,7 +172,7 @@ type attachmentMeasure struct {
 
 func (a *AttachmentWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	a.theme, a.reduced, a.current = uitheme.Of(env), env.ReducedMotion(), a.uploadState()
+	a.theme, a.reduced, a.current = theme.Of(env), env.ReducedMotion(), a.uploadState()
 	a.words = ui.StringsOf(env)
 	a.motion = env.Motion(a.theme.MotionFast)
 	fontSize := a.layoutMetrics()

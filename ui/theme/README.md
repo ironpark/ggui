@@ -17,7 +17,7 @@ app.Setup(func() { theme.Bind(dark, preset.Dark(), preset.Light()) })
 // In the widget tree:
 ui.ThemeSwitch(dark)
 ui.Title("Settings")
-theme.With(preset.Dark(), preview)
+theme.Provide(preset.Dark(), preview)
 ```
 
 Importing `ui/theme`, including through `ui`, installs `theme.Default()` in the
@@ -34,7 +34,7 @@ reads it reactively as a shared read-only `*Theme`; during layout,
 returns a mutable clone. Use `a.Equal(b)` to compare two `*Theme` values by
 their tokens, extension tokens, and menu theme rather than `==` (which compares
 pointers). `t.Apply(env)` returns an environment with the theme and its core
-styles, and `theme.With(t, child)` applies it to a subtree. Changes apply to
+styles, and `theme.Provide(t, child)` applies it to a subtree. Changes apply to
 already-built widgets on layout.
 
 The core consumes only the settings it needs:
@@ -53,7 +53,7 @@ The core consumes only the settings it needs:
 keys through the generic `TextWidget.StyleKey` API; a heading's accessibility
 role is set separately with `Role(ggui.RoleHeading)`.
 
-`Apply`, `Set` and `With` resolve the theme first: tokens that follow others,
+`Apply`, `Set` and `Provide` resolve the theme first: tokens that follow others,
 such as `PrimaryHover` following `Primary`, take their source's value unless
 set, and `theme.Override(fn, child)` changes tokens for a subtree with the
 followers following there too. `theme.FromCSS` reads a shadcn/ui stylesheet.
@@ -172,7 +172,7 @@ var AppTheme = theme.Config{
 theme.Set(AppTheme.Light())
 stop := theme.Bind(dark, AppTheme.Dark(), AppTheme.Light())
 defer stop()
-preview := theme.With(AppTheme.For(true), content)
+preview := theme.Provide(AppTheme.For(true), content)
 
 // A formatted Go expression suitable for a code preview or clipboard:
 source := AppTheme.GoCode(true)

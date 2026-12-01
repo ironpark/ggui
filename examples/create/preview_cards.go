@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chart"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -107,8 +107,8 @@ func previewSpark(values ...float64) ggui.Widget {
 	const width, height, bar, gap = 92.0, 34.0, 17.0, 5.0
 	var fill, line color.Color
 	return ggui.FromFuncs(func(cs ggui.Constraints, env ggui.Env) ggui.Size {
-		t := uitheme.Of(env)
-		fill, line = uitheme.Fade(t.Fg, .42), uitheme.Fade(t.Fg, .08)
+		t := theme.Of(env)
+		fill, line = theme.Fade(t.Fg, .42), theme.Fade(t.Fg, .08)
 		return cs.Constrain(ggui.Sz(width, height))
 	}, func(dst *ggui.Canvas, r ggui.Rect) {
 		for i := range 4 {
@@ -128,7 +128,7 @@ func previewSpark(values ...float64) ggui.Widget {
 func (p *previewModel) averagingCard() ggui.Widget {
 	return previewCard("Dollar-Cost Averaging", "A strategy for building wealth over time.",
 		widget.Text("Over time, this smooths out the average cost of your investments. When prices drop, your fixed amount buys more shares. When prices rise, you buy fewer. The result is a lower average cost per share compared to lump-sum investing during volatile periods.").
-			Size(14).LineHeight(1.65).Color(uitheme.MutedFg))
+			Size(14).LineHeight(1.65).Color(theme.MutedFg))
 }
 
 func (p *previewModel) syncingCard() ggui.Widget {
@@ -185,7 +185,7 @@ func (p *previewModel) kitchenCard() ggui.Widget {
 	level := func(icon, name string, value float64) ggui.Widget {
 		slider := ui.Slider(ggui.State(value), 0, 100).Step(5).Name(name).Key(p.key("kitchen-" + name)).BindDisabled(ggui.Map(on, func(on bool) bool { return !on }))
 		return widget.Box(widget.Row(glyph(icon), widget.Box(previewLabel(name)).Width(112), widget.Expanded(slider)).Gap(10).Align(widget.AlignCenter)).
-			Pad(10, 12).Border(1, uitheme.Border).Radius(8)
+			Pad(10, 12).Border(1, theme.Border).Radius(8)
 	}
 	return previewPlainCard(
 		previewHeaderAction("Kitchen Island", "Hue Color Ambient", power),
@@ -200,7 +200,7 @@ func (p *previewModel) kitchenCard() ggui.Widget {
 // previewAmount is a money field, its currency sign leading the digits.
 func (p *previewModel) previewAmount(value *ggui.StateValue[string], name string) ggui.Widget {
 	return ui.InputGroup(widget.TextInput(value).MinWidth(0).Key(p.key(name))).
-		Leading(widget.Text("$").Size(14).Color(uitheme.MutedFg)).Name(name)
+		Leading(widget.Text("$").Size(14).Color(theme.MutedFg)).Name(name)
 }
 
 // previewNumber reads an amount as it is typed, with its thousands commas.
@@ -224,7 +224,7 @@ func (p *previewModel) buyCard() ggui.Widget {
 		ui.Field("Amount to Invest", p.previewAmount(amount, "Amount to invest")),
 		widget.Column(
 			ui.Field("Order Type", ui.Select(order).Options([]string{"Market Order", "Limit Order", "Stop Order"}).Name("Order type").Key(p.key("order-type"))),
-			widget.TextOf(ggui.Map(order, func(o string) string { return help[o] })).Size(14).LineHeight(1.5).Color(uitheme.MutedFg),
+			widget.TextOf(ggui.Map(order, func(o string) string { return help[o] })).Size(14).LineHeight(1.5).Color(theme.MutedFg),
 		).Gap(8).Stretch(),
 		widget.Column(
 			value("Estimated Shares", widget.TextOf(shares).Size(14).Weight(ggui.WeightMedium)),
@@ -330,9 +330,9 @@ func previewNavItem(current *ggui.StateValue[string], icon, label string) *ui.Bu
 	var fill color.Color
 	var radius float64
 	chosen := ggui.FromFuncs(func(cs ggui.Constraints, env ggui.Env) ggui.Size {
-		fill, radius = nil, uitheme.Of(env).RadiusSm
+		fill, radius = nil, theme.Of(env).RadiusSm
 		if current.Get() == label {
-			fill = ggui.ResolveColor(uitheme.Accent, env)
+			fill = ggui.ResolveColor(theme.Accent, env)
 		}
 		return face.Layout(cs, env)
 	}, func(dst *ggui.Canvas, r ggui.Rect) {
@@ -396,7 +396,7 @@ func (p *previewModel) shortcutsCard() ggui.Widget {
 }
 
 func (p *previewModel) doorCard() ggui.Widget {
-	status := widget.Row(widget.Text("Locked").Size(14).Color(uitheme.MutedFg), glyph("lock").Color(uitheme.MutedFg)).Gap(6).Align(widget.AlignCenter)
+	status := widget.Row(widget.Text("Locked").Size(14).Color(theme.MutedFg), glyph("lock").Color(theme.MutedFg)).Gap(6).Align(widget.AlignCenter)
 	feed := widget.Stack(previewStripes(156), widget.Align(widget.Padding(ui.Badge("Live").Destructive(), 8)).Right().Top())
 	return previewPlainCard(previewHeaderAction("Front Door", "Smart Lock Pro", status), feed)
 }
@@ -407,8 +407,8 @@ func previewStripes(height float64) ggui.Widget {
 	var fill, line color.Color
 	var radius float64
 	return ggui.FromFuncs(func(cs ggui.Constraints, env ggui.Env) ggui.Size {
-		t := uitheme.Of(env)
-		fill, line, radius = ggui.ResolveColor(previewMuted, env), uitheme.Fade(t.Fg, .07), t.RadiusSm
+		t := theme.Of(env)
+		fill, line, radius = ggui.ResolveColor(previewMuted, env), theme.Fade(t.Fg, .07), t.RadiusSm
 		w := cs.MaxW
 		if math.IsInf(w, 1) {
 			w = 2 * height
@@ -435,7 +435,7 @@ func (p *previewModel) holdingsCard() ggui.Widget {
 	var items []ggui.Widget
 	for _, row := range rows {
 		item := previewTile(widget.Row(
-			widget.Box(widget.Center(widget.Text(row.ticker).Size(13).Weight(ggui.WeightSemibold).NoWrap())).Size(48, 48).Border(1, uitheme.Border).Radius(8),
+			widget.Box(widget.Center(widget.Text(row.ticker).Size(13).Weight(ggui.WeightSemibold).NoWrap())).Size(48, 48).Border(1, theme.Border).Radius(8),
 			widget.Expanded(widget.Column(previewLabel(row.name).NoWrap().Ellipsis(), ui.Caption(row.detail).Size(12).NoWrap().Ellipsis()).Gap(4)),
 			ui.Badge(row.kind).Outline(),
 			widget.Column(ui.Caption("VALUE").Size(12).Align(1), widget.Text(row.value).Size(14).Weight(ggui.WeightSemibold).NoWrap().Align(1)).Gap(2).Align(widget.AlignEnd),
@@ -448,7 +448,7 @@ func (p *previewModel) holdingsCard() ggui.Widget {
 		items = append(items, ggui.If(shown, func() ggui.Widget { return widget.Padding(item, 0, 0, 12, 0) }))
 	}
 	search := ui.InputGroup(widget.TextInput(query).MinWidth(0).Placeholder("Search holdings or tickers…").Key(p.key("holdings-search"))).
-		Leading(ui.Icon(icons.Search).Color(uitheme.MutedFg)).Name("Search holdings")
+		Leading(ui.Icon(icons.Search).Color(theme.MutedFg)).Name("Search holdings")
 	filter := ui.ToggleGroupMultiple(kinds).Options([]string{"Stocks", "ETFs", "REITs"}).Outline().Name("Holding kinds").Key(p.key("holdings-kinds"))
 	none := ggui.Derived(func() bool {
 		q, k := strings.ToLower(strings.TrimSpace(query.Get())), kinds.Get()
@@ -472,7 +472,7 @@ func (p *previewModel) accessCard() ggui.Widget {
 	forgot := ui.Button("FORGOT?", func() { p.say("A reset link would be sent to " + ggui.Peek(email) + ".") }).
 		Link().Size(ui.ButtonExtraSmall).Name("Forgot password").Key(p.key("forgot-password"))
 	danger := previewTile(widget.Row(
-		widget.Padding(glyph("circle-alert").Color(uitheme.Destructive), 2, 0, 0, 0),
+		widget.Padding(glyph("circle-alert").Color(theme.Destructive), 2, 0, 0, 0),
 		widget.Expanded(widget.Column(previewLabel("Danger Zone"), previewDescription("Archive account and remove catalog")).Gap(2)),
 		ui.ButtonWith(glyph("arrow-right"), func() { p.say("Nothing was archived: this account is a sample.") }).
 			Ghost().Size(ui.ButtonIconSmall).Name("Danger Zone").Key(p.key("danger-zone")),
@@ -493,7 +493,7 @@ func (p *previewModel) accessCard() ggui.Widget {
 func (p *previewModel) summaryCards() ggui.Widget {
 	figure := func(label, value string, rest ...ggui.Widget) ggui.Widget {
 		return ui.Card(widget.Column(append([]ggui.Widget{
-			widget.Text(label).Size(14).Color(uitheme.MutedFg), widget.Text(value).Size(24).Weight(ggui.WeightMedium).NoWrap(),
+			widget.Text(label).Size(14).Color(theme.MutedFg), widget.Text(value).Size(24).Weight(ggui.WeightMedium).NoWrap(),
 		}, rest...)...).Gap(6).Stretch()).Pad(16)
 	}
 	months := []string{"J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"}
@@ -506,7 +506,7 @@ func (p *previewModel) summaryCards() ggui.Widget {
 			}).Outline().Size(ui.ButtonSmall).Key(p.key("pay-early")))),
 		).Gap(12).Stretch(),
 		ui.Card(widget.Column(
-			widget.Row(widget.Expanded(widget.Text("Yearly Activity").Size(14).Color(uitheme.MutedFg)), ui.Badge("+US$0.25 Daily Cash").Secondary()).Gap(8).Align(widget.AlignCenter),
+			widget.Row(widget.Expanded(widget.Text("Yearly Activity").Size(14).Color(theme.MutedFg)), ui.Badge("+US$0.25 Daily Cash").Secondary()).Gap(8).Align(widget.AlignCenter),
 			p.previewBars("Yearly activity", 64, months, spend),
 		).Gap(10).Stretch()).Pad(16),
 	).Gap(12).Stretch()
@@ -539,7 +539,7 @@ func (p *previewModel) transferCard() ggui.Widget {
 }
 
 func (p *previewModel) coverCard() ggui.Widget {
-	frame := widget.AspectRatio(1, widget.Box(widget.Center(glyph("image").Size(32).Color(uitheme.MutedFg))).Border(1, uitheme.Border).Radius(8))
+	frame := widget.AspectRatio(1, widget.Box(widget.Center(glyph("image").Size(32).Color(theme.MutedFg))).Border(1, theme.Border).Radius(8))
 	return previewFooterCard(ui.Caption("COVER ART").Size(12), frame, widget.Column(
 		ui.Button("Upload Artwork", func() { p.say("File uploads are not connected in this preview.") }).Secondary().Key(p.key("upload-artwork")),
 		ui.Caption("Minimum 3000 × 3000px\nJPEG or PNG only").Size(12).Align(.5),
@@ -565,10 +565,10 @@ func (p *previewModel) methodCard() ggui.Widget {
 		return widget.Box(widget.Column(
 			ui.Radio(method, value, title).Key(p.key("method-"+value)),
 			widget.Padding(ui.Caption(description).Size(14), 0, 0, 0, 24),
-		).Gap(4)).Pad(10, 12).Border(1, uitheme.Border).Radius(8)
+		).Gap(4)).Pad(10, 12).Border(1, theme.Border).Radius(8)
 	}
 	header := widget.Row(widget.Expanded(widget.Column(
-		widget.Text("Payout Preferences").Size(14).Color(uitheme.MutedFg),
+		widget.Text("Payout Preferences").Size(14).Color(theme.MutedFg),
 		ui.Heading("Receiving Method").Size(16).Weight(ggui.WeightMedium),
 	).Gap(4)), p.dismiss("Payout Preferences")).Gap(8).Align(widget.AlignStart)
 	return previewFooterCard(header, widget.Column(
@@ -589,14 +589,14 @@ func (p *previewModel) powerCard() ggui.Widget {
 	hours := []string{"6a", "8a", "10a", "12p", "2p", "4p", "6p", "8p"}
 	load := []float64{1.6, 3.8, 4.2, 3.2, 4.6, 3.9, 5.1, 4.3}
 	figure := func(label, value string) ggui.Widget {
-		return widget.Expanded(widget.Column(widget.Text(label).Size(14).Color(uitheme.MutedFg), widget.Text(value).Size(20).Weight(ggui.WeightSemibold)).Gap(4))
+		return widget.Expanded(widget.Column(widget.Text(label).Size(14).Color(theme.MutedFg), widget.Text(value).Size(20).Weight(ggui.WeightSemibold)).Gap(4))
 	}
 	return previewFooterCard(previewHeader("Power Usage", "Whole Home"), widget.Column(
 		p.previewBars("Power usage", 150, hours, load),
 		ui.Divider(),
 		widget.Row(figure("Currently Using", "3.4 kW"), figure("Solar Gen", "+1.2 kW")).Gap(12),
 	).Gap(16).Stretch(), widget.Column(
-		widget.Text("Battery Level").Size(14).Color(uitheme.MutedFg),
+		widget.Text("Battery Level").Size(14).Color(theme.MutedFg),
 		widget.Row(widget.Expanded(ui.Progress(ggui.State(.85)).Height(4)), previewLabel("85%")).Gap(12).Align(widget.AlignCenter),
 	).Gap(8).Stretch())
 }
@@ -618,7 +618,7 @@ func (p *previewModel) upcomingCard() ggui.Widget {
 	}
 	calendar := ui.Calendar(p.selectedDate).Name("Payout calendar").Key(p.key("payout-calendar"))
 	return previewCard("Upcoming Payments", "Select a date to view scheduled payments.", widget.Column(
-		widget.Box(widget.Center(calendar)).Pad(8).Border(1, uitheme.Border).Radius(8),
+		widget.Box(widget.Center(calendar)).Pad(8).Border(1, theme.Border).Radius(8),
 		payment("Netflix Subscription", "Apr 15, 2024", "$19.99"),
 		payment("Rent Payment", "Apr 1, 2024", "$2,400.00"),
 		payment("Auto Insurance", "Apr 22, 2024", "$186.00"),
@@ -630,8 +630,8 @@ func (p *previewModel) shadesCard() ggui.Widget {
 	var shade, sill, border color.Color
 	var radius, fraction float64
 	window := ggui.FromFuncs(func(cs ggui.Constraints, env ggui.Env) ggui.Size {
-		t := uitheme.Of(env)
-		shade, sill, border = uitheme.Fade(t.Fg, .62), ggui.ResolveColor(uitheme.Muted, env), ggui.ResolveColor(uitheme.Border, env)
+		t := theme.Of(env)
+		shade, sill, border = theme.Fade(t.Fg, .62), ggui.ResolveColor(theme.Muted, env), ggui.ResolveColor(theme.Border, env)
 		radius, fraction = t.RadiusSm, closed.Get()/100
 		return cs.Constrain(ggui.Sz(cs.MaxW, 128))
 	}, func(dst *ggui.Canvas, r ggui.Rect) {
@@ -718,7 +718,7 @@ func (p *previewModel) socialCard() ggui.Widget {
 		l := &links[i]
 		l.value = ggui.State(l.seed)
 		fields[i] = ui.Field(l.label, ui.InputGroup(widget.TextInput(l.value).MinWidth(0).Placeholder(l.hint).Key(p.key("social-"+l.label))).
-			Leading(glyph(l.icon).Color(uitheme.MutedFg)).Name(l.label))
+			Leading(glyph(l.icon).Color(theme.MutedFg)).Name(l.label))
 	}
 	return previewFooterCard(ui.Heading("Social Links").Size(16).Weight(ggui.WeightMedium), widget.Column(fields...).Gap(16).Stretch(),
 		widget.Row(widget.Spacer(),

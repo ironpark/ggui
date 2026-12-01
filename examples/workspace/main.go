@@ -9,7 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	_ "github.com/ironpark/ggui/inspect/panel"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 func shortcuts(host ggui.Host, m *model) {
@@ -46,6 +46,6 @@ func main() {
 }
 
 func bindTheme(m *model) {
-	preset := uitheme.Preset{Base: uitheme.BaseNeutral, Accent: uitheme.AccentBlue}
-	uitheme.Bind(m.Dark, preset.Dark(), preset.Light())
+	preset := theme.Preset{Base: theme.BaseNeutral, Accent: theme.AccentBlue}
+	theme.Bind(m.Dark, preset.Dark(), preset.Light())
 }

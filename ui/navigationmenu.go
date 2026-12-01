@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -245,7 +245,7 @@ func (i *NavigationMenuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui
 	i.inContent = i.owner == nil && i.popup != nil
 	i.menu, _ = env.Get(navigationMenuOwnerKey)
 	if i.inContent {
-		t := uitheme.Of(env)
+		t := theme.Of(env)
 		i.ButtonWidget.Pad(t.Space).Radius(t.RadiusSm)
 	}
 	return i.ButtonWidget.Layout(c, env)
@@ -377,7 +377,7 @@ type NavigationMenuWidget struct {
 	rtl     bool
 
 	chrome   *widget.BoxWidget // the panel's surface, around whichever content shows
-	theme    *uitheme.Theme
+	theme    *theme.Theme
 	env      ggui.Env
 	motion   time.Duration // navigationMenuMotion, or zero under reduced motion
 	shown    bool          // the panel was open when last painted
@@ -519,7 +519,7 @@ func (n *NavigationMenuWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 	n.Sync()
 	n.words = stringsOf(env)
 	n.rtl = env.Direction() == ggui.DirRTL
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	n.theme, n.env, n.motion = t, env, env.Motion(navigationMenuMotion)
 	for _, item := range n.items {
 		item.Sync()
@@ -663,7 +663,7 @@ func (p navigationMenuPanel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 	if item == nil || item.panel == nil {
 		return ggui.Size{}
 	}
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	// shadcn's ring-1 ring-foreground/10, as every floating panel's.
 	panelShadow(n.chrome, t).Fill(t.Popover).Border(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius)
 	// What is inside the panel opens its own popups in the theme's time.
@@ -716,7 +716,7 @@ func (v *navigationMenuViewport) Layout(c ggui.Constraints, env ggui.Env) ggui.S
 	if item == nil || item.panel == nil {
 		return ggui.Size{}
 	}
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	item.panelSize = item.panel.Padding(t.PanelPad).Width(item.width).Layout(c, env)
 	if n.leaving >= 0 {
 		left := n.items[n.leaving]

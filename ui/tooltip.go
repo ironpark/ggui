@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -39,7 +39,7 @@ type TooltipWidget struct {
 	box    *widget.BoxWidget
 	effect *widget.TransitionWidget
 	env    ggui.Env
-	theme  *uitheme.Theme
+	theme  *theme.Theme
 }
 
 // tooltipHover is the hover timer, retained on the Canvas by Rect so a
@@ -207,7 +207,7 @@ func (t *TooltipWidget) Delay(d time.Duration) *TooltipWidget {
 func (t *TooltipWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	t.disabled = t.disabledProp.Get()
-	t.theme = uitheme.Of(env)
+	t.theme = theme.Of(env)
 	t.env = env
 	t.pad = ggui.Insets(t.theme.Space*.75, t.theme.Space*1.5)
 	t.tip.Style(t.theme.Caption).Color(t.theme.Bg)

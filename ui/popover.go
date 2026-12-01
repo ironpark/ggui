@@ -3,7 +3,7 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -193,7 +193,7 @@ func (p *PopoverWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if p.button.IsInert() {
 		p.Hide()
 	}
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	pad := ggui.Insets(t.Space * 1.25)
 	if p.padded {
 		pad = p.pad
@@ -229,7 +229,7 @@ type popoverBody struct{ p *PopoverWidget }
 
 func (b popoverBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	p := b.p
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	if p.body == nil || p.builtTitle != p.title || p.builtDescription != p.description {
 		// The title and the description are one block, closer to each
 		// other than the block is to the content.

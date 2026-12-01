@@ -5,7 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // ThemeMode shows Light, Dark and System as one segmented control bound to
@@ -21,14 +21,14 @@ import (
 // its options read as their ThemeLight, ThemeDark and ThemeSystem. It is a
 // ToggleGroup, so its options, format and icons can be changed as one's
 // are.
-func ThemeMode(mode ggui.Binding[uitheme.Mode]) *ToggleGroupWidget[uitheme.Mode] {
-	g := ToggleGroup(mode).Options(uitheme.Modes())
+func ThemeMode(mode ggui.Binding[theme.Mode]) *ToggleGroupWidget[theme.Mode] {
+	g := ToggleGroup(mode).Options(theme.Modes())
 	g.defaultName = func(s *Strings) string { return s.ThemeModeName }
-	g.defaultFormat = func(s *Strings, m uitheme.Mode) string {
+	g.defaultFormat = func(s *Strings, m theme.Mode) string {
 		switch m {
-		case uitheme.ModeLight:
+		case theme.ModeLight:
 			return s.ThemeLight
-		case uitheme.ModeDark:
+		case theme.ModeDark:
 			return s.ThemeDark
 		}
 		return s.ThemeSystem

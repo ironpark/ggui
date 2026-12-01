@@ -62,7 +62,7 @@ func TestEditorTabShowsItsCloseButtonOnHover(t *testing.T) {
 func TestEditorTabTintEasesAndHoldsOverItsCloseButton(t *testing.T) {
 	size := ggui.Sz(200, 40)
 	// Dark, as the tab's wash of the foreground shows best on it.
-	p := ggui.NewProbe(theme.With(theme.Dark(), widget.Box(widget.Row(ui.EditorTab("main.go", func() {}).OnClose(func() {}))).Fill(color.NRGBA{25, 25, 25, 255})), size)
+	p := ggui.NewProbe(theme.Provide(theme.Dark(), widget.Box(widget.Row(ui.EditorTab("main.go", func() {}).OnClose(func() {}))).Fill(color.NRGBA{25, 25, 25, 255})), size)
 	defer p.Close()
 	p.Advance(0)
 	tab, _ := p.Find("main.go")
@@ -155,10 +155,10 @@ func TestTabGroupLabelKeepsToTheWindowInAFramePaintedInPart(t *testing.T) {
 		g := ui.TabGroup(tabs...).Label(widget.Text("group")).Tint(color.NRGBA{0x6a, 0xa7, 0xff, 0xff})
 		return widget.Box(widget.Scroll(widget.Row(g)).Horizontal().Bar(color.Transparent)).Fill(color.NRGBA{25, 25, 25, 255})
 	}
-	whole := ggui.NewProbe(theme.With(theme.Dark(), bar()), size)
+	whole := ggui.NewProbe(theme.Provide(theme.Dark(), bar()), size)
 	defer whole.Close()
 	part := ggui.Rct(ggui.Pt(250, 0), ggui.Sz(150, 40))
-	clipped := ggui.NewProbe(theme.With(theme.Dark(), &clipTo{child: bar(), clip: part}), size)
+	clipped := ggui.NewProbe(theme.Provide(theme.Dark(), &clipTo{child: bar(), clip: part}), size)
 	defer clipped.Close()
 	if changed(uitest.Render(whole, size, 1), uitest.Render(clipped, size, 1), part) {
 		t.Fatal("the part painted differs from the whole frame's: the label followed the clip")

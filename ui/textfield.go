@@ -5,7 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -18,7 +18,7 @@ type TextFieldWidget struct {
 	ggui.Interactive // only disabled is used; the editor tracks its own focus
 	input            *widget.TextInputWidget
 	box              *widget.BoxWidget
-	theme            *uitheme.Theme
+	theme            *theme.Theme
 	plain            bool
 	invalid          bool
 	motion           time.Duration // MotionFast, or zero under reduced motion
@@ -160,7 +160,7 @@ func (f *TextFieldWidget) Input() *widget.TextInputWidget { return f.input }
 func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer f.props.Layout().EndLayout()
 	f.Sync()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	f.theme = t
 	f.motion = env.Motion(t.MotionFast)
 	f.sides, env = takeJoinedSides(env)

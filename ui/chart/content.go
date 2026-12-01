@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // TooltipContent is reusable tooltip content configured for a chart. It
@@ -55,7 +55,7 @@ func (w *chartContent) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		active:         c.active,
 		words:          ui.StringsOf(env),
 		env:            env,
-		theme:          uitheme.Of(env),
+		theme:          theme.Of(env),
 		// The labels measured at the last layout carry over, to re-measure
 		// under this one as Layout has them do on the chart itself.
 		textCache:  w.context.textCache,

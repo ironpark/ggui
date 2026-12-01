@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -54,7 +54,7 @@ type SelectWidget[T comparable] struct {
 	selectedIndex  int         // cached index of value in options for the current Layout/Paint
 	sides          JoinedSides // the sides a ButtonGroup joins the field on
 	search         typeahead   // the search by typing under way
-	theme          *uitheme.Theme
+	theme          *theme.Theme
 	env            ggui.Env
 }
 
@@ -250,7 +250,7 @@ func (s *SelectWidget[T]) rowSpan(i int) (top, height float64) {
 }
 
 // radius is the field's corner radius.
-func (s *SelectWidget[T]) radius(t *uitheme.Theme) float64 {
+func (s *SelectWidget[T]) radius(t *theme.Theme) float64 {
 	if s.small {
 		return min(t.RadiusSm, 10)
 	}
@@ -374,7 +374,7 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if inert {
 		s.popup.Hide()
 	}
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	s.theme = t
 	// The sides a ButtonGroup joins the field on are the field's own: the
 	// list it opens is laid out without them.
@@ -443,7 +443,7 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // chevronRoom is the width the field keeps right of its label: a gap, the
 // chevron and the padding beside it.
-func (s *SelectWidget[T]) chevronRoom(t *uitheme.Theme) float64 {
+func (s *SelectWidget[T]) chevronRoom(t *theme.Theme) float64 {
 	return menuGap(t) + t.IconSize + s.pad.Right
 }
 
@@ -573,7 +573,7 @@ func (s *SelectWidget[T]) positionList(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	s.placedAnchor, s.placedScreen = r, screen
 	s.list.MaxHeight(0)
-	natural := s.list.Layout(ggui.Loose(ggui.Sz(screen.W, ggui.Unbounded)), uitheme.MenuEnv(s.env))
+	natural := s.list.Layout(ggui.Loose(ggui.Sz(screen.W, ggui.Unbounded)), theme.MenuEnv(s.env))
 	top, rowHeight := s.rowSpan(index)
 	center := s.theme.PanelPad.Top + top + rowHeight/2
 	wantedY := r.Center().Y - center

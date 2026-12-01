@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -54,7 +54,7 @@ type CalendarWidget struct {
 	panes                                          []*calendarPane
 	previous, next                                 *ButtonWidget
 	previousIcon, nextIcon                         *icons.Widget
-	theme                                          *uitheme.Theme
+	theme                                          *theme.Theme
 	env                                            ggui.Env
 	hover                                          color.Color // the fill under the pointer, resolved each layout
 	motion                                         time.Duration
@@ -408,7 +408,7 @@ func (c *CalendarWidget) layoutDropdown(p *calendarPane, index int, cs ggui.Cons
 	}
 	// shadcn's caption dropdown is a bordered label six units high, shorter
 	// than a field, so that the caption stays a cell high.
-	t := *uitheme.Of(env)
+	t := *theme.Of(env)
 	t.FieldPad = ggui.Insets(t.Space*.625, t.Space*.625)
 	env = t.Apply(env)
 	if from, to := c.years[0], c.years[len(c.years)-1]; p.yearFrom != from || p.yearTo != to {
@@ -433,7 +433,7 @@ type calendarCaptionFace struct {
 }
 
 func (f *calendarCaptionFace) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	if f.text == nil {
 		f.text = widget.Text("").NoWrap()
 	}
@@ -443,7 +443,7 @@ func (f *calendarCaptionFace) Layout(cs ggui.Constraints, env ggui.Env) ggui.Siz
 }
 
 func (f *calendarCaptionFace) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := uitheme.Of(f.env)
+	t := theme.Of(f.env)
 	rtl := f.env.Direction() == ggui.DirRTL
 	textRect := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X+t.Space/4, r.Origin.Y+(r.Size.H-f.size.H)/2), f.size), r, rtl)
 	dst.Paint(f.text, textRect)
@@ -482,7 +482,7 @@ func (c *CalendarWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	angle := pick(env.Direction() == ggui.DirRTL, math.Pi, 0.0)
 	c.previousIcon.Rotate(angle)
 	c.nextIcon.Rotate(angle)
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	c.theme = t
 	c.syncDate()
 	c.syncView()
@@ -635,7 +635,7 @@ func (c *CalendarWidget) caption(t time.Time) string {
 }
 
 // calendarDropdownGap separates the month select from the year select.
-func calendarDropdownGap(t *uitheme.Theme) float64 { return t.Space * .75 }
+func calendarDropdownGap(t *theme.Theme) float64 { return t.Space * .75 }
 
 // paneRect is where the pane at index sits in r, before mirroring.
 func (m *calendarMetrics) paneRect(index int, r ggui.Rect) ggui.Rect {

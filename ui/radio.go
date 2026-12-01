@@ -3,7 +3,7 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -83,7 +83,7 @@ func (r *RadioWidget[T]) Act(act ggui.Action) bool {
 
 // Layout implements Widget.
 func (r *RadioWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return r.layout(c, env, controlkit.SquareGlyph(uitheme.Of(env)))
+	return r.layout(c, env, controlkit.SquareGlyph(theme.Of(env)))
 }
 
 // Paint implements Widget.

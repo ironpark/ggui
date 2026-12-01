@@ -17,7 +17,7 @@ import (
 	"github.com/ironpark/ggui"
 	_ "github.com/ironpark/ggui/inspect/panel"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -124,7 +124,7 @@ func (m *model) build(post func(func())) ggui.Widget {
 		widget.Styled(widget.Column(
 			widget.Textf("Draft: %s <%s>, notify=%t, volume=%.2f", name, email, notify, volume),
 			widget.Textf("Saved: %s <%s>", savedName, savedEmail),
-		).Space(0.5)).Size(12).Color(uitheme.MutedFg),
+		).Space(0.5)).Size(12).Color(theme.MutedFg),
 	).Space(1.5).Stretch()
 	return widget.Center(widget.Box(ui.Card(form).Pad(24)).Width(440))
 }

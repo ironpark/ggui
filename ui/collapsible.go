@@ -6,7 +6,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -23,7 +23,7 @@ type CollapsibleWidget struct {
 	laidOpen bool // open, as the last layout read it
 	ggui.Interactive
 
-	theme     *uitheme.Theme
+	theme     *theme.Theme
 	env       ggui.Env
 	pad       ggui.EdgeInsets
 	titleSize ggui.Size
@@ -124,7 +124,7 @@ func (c *CollapsibleWidget) Act(a ggui.Action) bool {
 // Layout implements Widget.
 func (c *CollapsibleWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.Sync()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	c.theme = t
 	c.env = env
 	open := c.open.Get()

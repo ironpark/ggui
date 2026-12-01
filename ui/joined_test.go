@@ -7,7 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -41,7 +41,7 @@ func TestJoinedPartsSplitOnlyWhereCornersDiffer(t *testing.T) {
 
 func TestButtonSizeRadiusGivesWayInAGroup(t *testing.T) {
 	t.Parallel()
-	th := uitheme.Default()
+	th := theme.Default()
 	env := th.Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(400, 200))
 	for _, tc := range []struct {
@@ -69,7 +69,7 @@ func TestButtonSizeRadiusGivesWayInAGroup(t *testing.T) {
 
 func TestButtonInlineIconsTakeTheSizesGapAndPadding(t *testing.T) {
 	t.Parallel()
-	th := uitheme.Default()
+	th := theme.Default()
 	env := th.Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(400, 200))
 	for _, tc := range []struct {
@@ -104,7 +104,7 @@ func TestButtonInlineIconsTakeTheSizesGapAndPadding(t *testing.T) {
 func TestToggleIsAtLeastSquareAndHasItsOwnVariants(t *testing.T) {
 	t.Parallel()
 	c := ggui.Loose(ggui.Sz(400, 200))
-	for _, th := range []*uitheme.Theme{uitheme.Default(), uitheme.Dark()} {
+	for _, th := range []*theme.Theme{theme.Default(), theme.Dark()} {
 		env := th.Apply(ggui.Env{})
 		for _, tc := range []struct {
 			size *ButtonSizeVariant
@@ -131,7 +131,7 @@ func TestToggleIsAtLeastSquareAndHasItsOwnVariants(t *testing.T) {
 
 func TestDestructiveButtonFocusBorderIsTheSameInBothModes(t *testing.T) {
 	t.Parallel()
-	for _, th := range []*uitheme.Theme{uitheme.Default(), uitheme.Dark()} {
+	for _, th := range []*theme.Theme{theme.Default(), theme.Dark()} {
 		if got, want := ButtonDestructive.Style(th).FocusBorder, fade(th.Destructive, .4); got != want {
 			t.Errorf("focus border %v, want %v", got, want)
 		}
@@ -183,7 +183,7 @@ func TestButtonGroupDrawsTheFocusedChildsRingItself(t *testing.T) {
 	// probe's own clock: two frames of the wall clock can read the same
 	// time where the timer is coarse, and the ring is then not begun.
 	p.Advance(0)
-	p.Advance(uitheme.Default().MotionFast / 2)
+	p.Advance(theme.Default().MotionFast / 2)
 	two, ok := p.FindRole(ggui.RoleButton, "Two")
 	if !ok {
 		t.Fatal("no Two")
@@ -214,7 +214,7 @@ func TestButtonGroupRingEasesOut(t *testing.T) {
 	g := ButtonGroup(Button("One", nil).Outline(), Button("Two", nil).Outline())
 	p := ggui.NewProbe(widget.Column(g).Align(widget.AlignStart), ggui.Sz(400, 120))
 	defer p.Close()
-	th := uitheme.Default()
+	th := theme.Default()
 	alpha := func(c color.Color) uint32 { _, _, _, a := c.RGBA(); return a }
 	p.Key("tab")
 	p.Advance(0)

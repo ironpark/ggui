@@ -6,7 +6,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -35,12 +35,12 @@ type selectItem[T comparable] struct {
 
 	pad      ggui.EdgeInsets
 	textSize ggui.Size
-	theme    *uitheme.Theme // the list's, which may be the menus' own
+	theme    *theme.Theme // the list's, which may be the menus' own
 }
 
 func (it *selectItem[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	it.Sync()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	it.theme = t
 	// The label starts at the row's padding, and the room at the right is
 	// the check mark's.
@@ -126,7 +126,7 @@ func (v *selectViewport[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (v *selectViewport[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := uitheme.Of(v.env)
+	t := theme.Of(v.env)
 	// What a scroll arrow covers of the viewport: its strip starts at the
 	// panel's edge, in the padding around the list.
 	coverTop, coverBottom := selectArrowHeight(t)-t.PanelPad.Top, selectArrowHeight(t)-t.PanelPad.Bottom
@@ -162,7 +162,7 @@ func (v *selectViewport[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // selectArrowHeight is the height of a scroll arrow: shadcn's py-1 around
 // a size-4 icon.
-func selectArrowHeight(t *uitheme.Theme) float64 { return t.IconSize + t.Space }
+func selectArrowHeight(t *theme.Theme) float64 { return t.IconSize + t.Space }
 
 // selectArrowPace is how often a list scrolls a row while the pointer is on
 // one of its arrows, as Base UI's SelectScrollArrow has it.
@@ -259,7 +259,7 @@ func (a *selectScrollArrow[T]) step(offset, limit, height, cover float64) float6
 
 // paint draws the arrow over its edge of the viewport r and takes the
 // pointer there, while shown.
-func (a *selectScrollArrow[T]) paint(dst *ggui.Canvas, t *uitheme.Theme, r ggui.Rect, shown bool) {
+func (a *selectScrollArrow[T]) paint(dst *ggui.Canvas, t *theme.Theme, r ggui.Rect, shown bool) {
 	if a.shown = shown; !shown {
 		a.seen, a.next = false, time.Time{}
 		return

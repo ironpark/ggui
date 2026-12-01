@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 func previewTestNode(t *testing.T, p *ggui.Probe, role ggui.Role, name string) ggui.SemNode {
@@ -188,11 +188,11 @@ func TestCreatePreviewFollowsInheritedThemeAndScrolls(t *testing.T) {
 	dark := ggui.State(false)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			theme := uitheme.Default()
+			th := theme.Default()
 			if dark.Get() {
-				theme = uitheme.Dark()
+				th = theme.Dark()
 			}
-			return uitheme.With(theme, m.build())
+			return theme.Provide(th, m.build())
 		})
 	}, ggui.Sz(680, 420))
 	defer p.Close()

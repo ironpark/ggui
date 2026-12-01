@@ -6,21 +6,21 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
 // ThemeMode offers the three modes by name and writes the one tapped.
 func TestThemeModeChoosesLightDarkOrSystem(t *testing.T) {
 	t.Parallel()
-	mode := ggui.State(uitheme.ModeSystem)
+	mode := ggui.State(theme.ModeSystem)
 	p := ggui.NewProbe(widget.Row(ui.ThemeMode(mode)), ggui.Sz(320, 80))
 	defer p.Close()
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleGroup, "Theme"); !ok {
 		t.Fatalf("no group named Theme:\n%s", p.Semantics())
 	}
-	for _, want := range []uitheme.Mode{uitheme.ModeDark, uitheme.ModeLight, uitheme.ModeSystem} {
+	for _, want := range []theme.Mode{theme.ModeDark, theme.ModeLight, theme.ModeSystem} {
 		p.Tap(want.String())
 		p.Frame()
 		if got := ggui.Untrack(mode.Get); got != want {

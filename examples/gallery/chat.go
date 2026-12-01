@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chat"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -101,7 +101,7 @@ func newChatPreviews() func() []ggui.Widget {
 	})
 
 	return func() []ggui.Widget {
-		t := uitheme.Use()
+		t := theme.Use()
 		return []ggui.Widget{
 			preview("Attachment", widget.Column(
 				chatSurface(widget.Column(

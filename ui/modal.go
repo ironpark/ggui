@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -49,7 +49,7 @@ type modal struct {
 	footer *modalFooter
 
 	panel *widget.BoxWidget
-	theme *uitheme.Theme
+	theme *theme.Theme
 	env   ggui.Env
 	rect  ggui.Rect
 
@@ -183,7 +183,7 @@ type modalShape struct {
 
 // mutedText is the style of a description: the theme's body text in its
 // muted color.
-func mutedText(t *uitheme.Theme) ggui.TextStyle {
+func mutedText(t *theme.Theme) ggui.TextStyle {
 	s := t.Text
 	s.Color = t.MutedFg
 	return s
@@ -238,7 +238,7 @@ func (m *modal) Semantics() (ggui.Role, string) {
 // the footer, on the surface every floating thing uses and in the shape its
 // owner asks for. The caller lays it out when it knows the room.
 func (m *modal) build(env ggui.Env, shape modalShape) {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	m.theme, m.env, m.shape = t, env, shape
 	if m.closeButton == nil {
 		m.closeButton = ButtonWith(Icon(icons.Close), m.Close).Ghost().Size(ButtonIconSmall)

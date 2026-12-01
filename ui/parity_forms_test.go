@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -44,7 +44,7 @@ func TestFocusRingEasesIn(t *testing.T) {
 		}
 		p.Key("tab")
 		p.Advance(0) // the frame the ring starts in
-		p.Advance(uitheme.Default().MotionFast / 2)
+		p.Advance(theme.Default().MotionFast / 2)
 		if reduced {
 			if ring != 1 {
 				t.Fatalf("under reduced motion the ring is at %v half way, want 1", ring)
@@ -76,7 +76,7 @@ func TestButtonFocusRingEasesIn(t *testing.T) {
 		}
 		p.Key("tab")
 		p.Advance(0)
-		p.Advance(uitheme.Default().MotionFast / 2)
+		p.Advance(theme.Default().MotionFast / 2)
 		if reduced {
 			if ring != 1 {
 				t.Fatalf("under reduced motion the ring is at %v half way, want 1", ring)
@@ -106,7 +106,7 @@ func TestToggleGroupFocusRingEasesIn(t *testing.T) {
 	}
 	p.Key("tab")
 	p.Advance(0)
-	p.Advance(uitheme.Default().MotionFast / 2)
+	p.Advance(theme.Default().MotionFast / 2)
 	if ring <= 0 || ring >= 1 {
 		t.Fatalf("the ring is at %v half way through MotionFast, want between 0 and 1", ring)
 	}
@@ -127,7 +127,7 @@ func TestCheckboxFillEases(t *testing.T) {
 	p.Advance(0)
 	on.Set(true)
 	p.Advance(0)
-	p.Advance(uitheme.Default().MotionFast / 2)
+	p.Advance(theme.Default().MotionFast / 2)
 	if fill <= 0 || fill >= 1 {
 		t.Fatalf("the fill is at %v half way through MotionFast, want between 0 and 1", fill)
 	}
@@ -177,7 +177,7 @@ func TestTogglesReadTheFieldsError(t *testing.T) {
 
 func TestSwitchSmall(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	if size := Switch(ggui.State(false), "").Small().Layout(ggui.Loose(ggui.Sz(200, 200)), env); size != ggui.Sz(24, 14) {
 		t.Fatalf("a small switch is %v, want 24 by 14", size)
 	}
@@ -187,12 +187,12 @@ func TestSwitchSmall(t *testing.T) {
 // asked to.
 func TestRadiosStackUnlessHorizontal(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(600, 600))
 	options := []string{"One", "Two", "Three"}
 	one := Radio(ggui.State(""), "One", "One").Layout(c, env)
 	column := Radios(ggui.State("")).Options(options).Layout(c, env)
-	if want := 3*one.H + 2*uitheme.Default().Space; math.Abs(column.H-want) > 1e-9 {
+	if want := 3*one.H + 2*theme.Default().Space; math.Abs(column.H-want) > 1e-9 {
 		t.Fatalf("three options are %v tall, want a column of %v", column.H, want)
 	}
 	if again := Radios(ggui.State("")).Options(options).Horizontal().Vertical().Layout(c, env); again != column {
@@ -207,8 +207,8 @@ func TestRadiosStackUnlessHorizontal(t *testing.T) {
 // button given as one becomes the ghost, extra small button of shadcn's.
 func TestInputGroupKeepsAFieldsHeight(t *testing.T) {
 	t.Parallel()
-	for _, theme := range []*uitheme.Theme{uitheme.Default(), uitheme.Dark()} {
-		env := theme.Apply(ggui.Env{})
+	for _, th := range []*theme.Theme{theme.Default(), theme.Dark()} {
+		env := th.Apply(ggui.Env{})
 		c := ggui.Loose(ggui.Sz(400, 400))
 		field := TextField(ggui.State("")).Layout(c, env)
 		plain := Button("Go", nil)
@@ -222,8 +222,8 @@ func TestInputGroupKeepsAFieldsHeight(t *testing.T) {
 				t.Errorf("%s: the group is %v, want a field's height %v across 400", name, size, field.H)
 			}
 		}
-		if plain.variant != ButtonGhost || plain.size != ButtonExtraSmall || plain.radius != theme.Radius-3 {
-			t.Errorf("a default button addon is %s %s with radius %v, want ghost xs with radius %v", plain.variant, plain.size, plain.radius, theme.Radius-3)
+		if plain.variant != ButtonGhost || plain.size != ButtonExtraSmall || plain.radius != th.Radius-3 {
+			t.Errorf("a default button addon is %s %s with radius %v, want ghost xs with radius %v", plain.variant, plain.size, plain.radius, th.Radius-3)
 		}
 		InputGroup(widget.TextInput(ggui.State(""))).Trailing(kept).Layout(c, env)
 		if kept.variant != ButtonOutline || kept.size != ButtonSmall {
@@ -236,7 +236,7 @@ func TestInputGroupKeepsAFieldsHeight(t *testing.T) {
 // grows with its editor.
 func TestInputGroupBlockAddons(t *testing.T) {
 	t.Parallel()
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(400, 600))
 	area := InputGroup(widget.TextInput(ggui.State(""))).Multiline()
 	plain := area.Layout(c, env)
@@ -301,8 +301,8 @@ func TestInputGroupBlockAddons(t *testing.T) {
 // destructive, and lays out as a row when Horizontal.
 func TestFieldPartsAndOrientation(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
-	env := theme.Apply(ggui.Env{})
+	th := theme.Default()
+	env := th.Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(300, 600))
 	f := Field("Email", TextField(ggui.State(""))).Help("Work address").Error("Required")
 	f.Layout(c, env)
@@ -310,7 +310,7 @@ func TestFieldPartsAndOrientation(t *testing.T) {
 		t.Fatal("the description and the error are not both shown, in the same text")
 	}
 	valid := Field("Email", TextField(ggui.State(""))).Help("Work address")
-	if with, without := f.Layout(c, env).H, valid.Layout(c, env).H; with != without+f.alert.Layout(c, env).H+theme.Space {
+	if with, without := f.Layout(c, env).H, valid.Layout(c, env).H; with != without+f.alert.Layout(c, env).H+th.Space {
 		t.Fatalf("with an error the field is %v tall, without %v: want the error's line and a Space more", with, without)
 	}
 
@@ -335,16 +335,16 @@ func TestFieldPartsAndOrientation(t *testing.T) {
 // FieldGroup, FieldSet and FieldSeparator space a form as shadcn's do.
 func TestFieldGroupAndSet(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
-	env := theme.Apply(ggui.Env{})
+	th := theme.Default()
+	env := th.Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(300, 900))
 	one := Field("Name", TextField(ggui.State(""))).Layout(c, env)
 	group := FieldGroup(Field("Name", TextField(ggui.State(""))), FieldSeparator().Label("Or"), Field("Email", TextField(ggui.State("")))).Layout(c, env)
-	if want := 2*one.H + theme.Space/2 + 2*theme.Space*2.5; group.H != want || group.W != 300 {
+	if want := 2*one.H + th.Space/2 + 2*th.Space*2.5; group.H != want || group.W != 300 {
 		t.Fatalf("the group is %v, want 300 by %v", group, want)
 	}
 	bare := FieldSet(Field("Name", TextField(ggui.State(""))), Field("Email", TextField(ggui.State("")))).Layout(c, env)
-	if want := 2*one.H + theme.Space*2; bare.H != want {
+	if want := 2*one.H + th.Space*2; bare.H != want {
 		t.Fatalf("a set of two fields is %v tall, want %v", bare.H, want)
 	}
 	set := FieldSet(Field("Name", TextField(ggui.State("")))).Legend("Profile").Description("How others see you.")
@@ -396,17 +396,17 @@ func TestSliderTrackAndThumbHalo(t *testing.T) {
 // otherwise.
 func TestInputOTPSlotFollowsTheTheme(t *testing.T) {
 	t.Parallel()
-	theme := uitheme.Default()
+	th := theme.Default()
 	c := ggui.Loose(ggui.Sz(600, 200))
-	field := TextField(ggui.State("")).Layout(c, theme.Apply(ggui.Env{}))
-	if size := InputOTP(ggui.State(""), 4).Layout(c, theme.Apply(ggui.Env{})); size != ggui.Sz(4*field.H, field.H) {
+	field := TextField(ggui.State("")).Layout(c, th.Apply(ggui.Env{}))
+	if size := InputOTP(ggui.State(""), 4).Layout(c, th.Apply(ggui.Env{})); size != ggui.Sz(4*field.H, field.H) {
 		t.Fatalf("four slots are %v, want %v square each", size, field.H)
 	}
-	theme.FieldPad = ggui.Insets(10, 12)
-	if size := InputOTP(ggui.State(""), 4).Layout(c, theme.Apply(ggui.Env{})); size != ggui.Sz(160, 40) {
+	th.FieldPad = ggui.Insets(10, 12)
+	if size := InputOTP(ggui.State(""), 4).Layout(c, th.Apply(ggui.Env{})); size != ggui.Sz(160, 40) {
 		t.Fatalf("with a taller field padding four slots are %v, want 160 by 40", size)
 	}
-	if size := InputOTP(ggui.State(""), 4).SlotSize(24).Layout(c, theme.Apply(ggui.Env{})); size != ggui.Sz(96, 24) {
+	if size := InputOTP(ggui.State(""), 4).SlotSize(24).Layout(c, th.Apply(ggui.Env{})); size != ggui.Sz(96, 24) {
 		t.Fatalf("SlotSize(24) gave %v", size)
 	}
 }

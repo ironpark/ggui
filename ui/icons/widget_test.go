@@ -9,7 +9,7 @@ import (
 	"testing/fstest"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -97,17 +97,17 @@ func TestLoadReadsFromAFilesystem(t *testing.T) {
 }
 
 func TestIconInkFollowsColorBeforeAndAfterLayout(t *testing.T) {
-	env := uitheme.Default().Apply(ggui.Env{})
+	env := theme.Default().Apply(ggui.Env{})
 	w := Placeholder("x")
 	w.Layout(ggui.Loose(ggui.Sz(16, 16)), env)
-	if w.ink != uitheme.Default().Fg {
+	if w.ink != theme.Default().Fg {
 		t.Fatalf("an unset color draws in %v, want the theme's Fg", w.ink)
 	}
 	red := color.RGBA{255, 0, 0, 255}
 	if w.Color(red); w.ink != red {
 		t.Fatal("Color after Layout is not what Paint draws in")
 	}
-	if w.Color(nil); w.ink != uitheme.Default().Fg {
+	if w.Color(nil); w.ink != theme.Default().Fg {
 		t.Fatal("clearing Color does not go back to the inherited color")
 	}
 }

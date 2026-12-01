@@ -9,7 +9,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -43,13 +43,13 @@ func chatImage(name string) *ggfx.Image {
 
 // Reference scenes inherit the selected preset, whose fonts main.go installs.
 func chatSurface(content ggui.Widget, maxWidth ...float64) ggui.Widget {
-	t := uitheme.Use().Clone()
+	t := theme.Use().Clone()
 	t.Card = t.Bg // reaction rings cut out against the actual conversation surface
 	width := 384.0
 	if len(maxWidth) > 0 {
 		width = maxWidth[0]
 	}
-	scene := widget.Row(widget.Spacer(), widget.Box(uitheme.With(t, content)).Width(width), widget.Spacer())
+	scene := widget.Row(widget.Spacer(), widget.Box(theme.Provide(t, content)).Width(width), widget.Spacer())
 	return widget.Box(widget.Padding(scene, 24, 20, 32, 20)).Fill(t.Bg).Radius(12)
 }
 

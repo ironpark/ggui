@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 func TestSVGCurrentColorAndViewBox(t *testing.T) {
@@ -34,8 +34,8 @@ func TestSVGCurrentColorAndViewBox(t *testing.T) {
 func TestSetResolutionPrecedenceAndFallback(t *testing.T) {
 	t.Parallel()
 	a, b, c := &SVG{}, &SVG{}, &SVG{}
-	theme := uitheme.Default().Set(SetKey, Set(Map{Check: b, Close: b}))
-	env := theme.Apply(ggui.Env{}).With(SetKey, Set(Map{Check: a}))
+	th := theme.Default().Set(SetKey, Set(Map{Check: b, Close: b}))
+	env := th.Apply(ggui.Env{}).With(SetKey, Set(Map{Check: a}))
 	fallback := Map{Check: c, Close: c, Search: c}
 	for role, want := range map[Role]*SVG{Check: a, Close: b, Search: c, Role("missing"): nil} {
 		if got := Resolve(env, fallback, role); got != want {

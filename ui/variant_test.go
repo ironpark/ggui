@@ -6,14 +6,14 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 var testBrand = color.NRGBA{0x25, 0x63, 0xeb, 0xff}
 
 func TestRestyleChangesAVariantUnderItsTheme(t *testing.T) {
 	t.Parallel()
-	th := ButtonPrimary.Restyle(uitheme.Default(), func(t *uitheme.Theme) ButtonStyle {
+	th := ButtonPrimary.Restyle(theme.Default(), func(t *theme.Theme) ButtonStyle {
 		s := ButtonPrimary.Base(t)
 		s.Fill, s.Shadow = testBrand, false
 		return s
@@ -36,7 +36,7 @@ func TestRestyleChangesAVariantUnderItsTheme(t *testing.T) {
 
 func TestACustomVariantDrawsAButton(t *testing.T) {
 	t.Parallel()
-	brand := NewVariant("brand", func(t *uitheme.Theme) ButtonStyle {
+	brand := NewVariant("brand", func(t *theme.Theme) ButtonStyle {
 		return ButtonStyle{Fill: testBrand, Hover: t.Hovered(testBrand), Label: t.PrimaryFg}
 	})
 	b := Button("go", nil).Variant(brand)
@@ -69,7 +69,7 @@ func TestButtonSizes(t *testing.T) {
 
 func TestButtonVariantsReadTheirTokens(t *testing.T) {
 	t.Parallel()
-	th := uitheme.Default()
+	th := theme.Default()
 	if s := ButtonDestructive.Style(th); s.Fill != fade(th.Destructive, .1) || s.Label != th.Destructive {
 		t.Errorf("destructive = %+v, want the Destructive surface with a DestructiveFg label", s)
 	}
@@ -85,7 +85,7 @@ func TestButtonVariantsReadTheirTokens(t *testing.T) {
 
 func TestBadgeVariants(t *testing.T) {
 	t.Parallel()
-	th := uitheme.Default()
+	th := theme.Default()
 	for _, tc := range []struct {
 		badge       *BadgeWidget
 		fill, label color.Color
@@ -123,11 +123,11 @@ func TestIconSizeVariantsAndPaddingOverride(t *testing.T) {
 
 func TestVariantPatchComposesLazilyAndFollowsDerivedThemes(t *testing.T) {
 	t.Parallel()
-	base := uitheme.Default()
-	patched := ButtonPrimary.Patch(base, func(_ *uitheme.Theme, s *ButtonStyle) {
+	base := theme.Default()
+	patched := ButtonPrimary.Patch(base, func(_ *theme.Theme, s *ButtonStyle) {
 		s.Shadow = true
 	})
-	patched = ButtonPrimary.Patch(patched, func(_ *uitheme.Theme, s *ButtonStyle) {
+	patched = ButtonPrimary.Patch(patched, func(_ *theme.Theme, s *ButtonStyle) {
 		s.Underline = true
 	})
 	got := ButtonPrimary.Style(patched)
@@ -143,13 +143,13 @@ func TestVariantPatchComposesLazilyAndFollowsDerivedThemes(t *testing.T) {
 	}
 	// Overriding theme colors after Patch must still flow into the patched style.
 	recolored := patched.Clone()
-	recolored.Primary = uitheme.Dark().Destructive
+	recolored.Primary = theme.Dark().Destructive
 	if ButtonPrimary.Style(recolored).Fill != recolored.Primary {
 		t.Fatal("Patch froze colors at registration instead of evaluating against effective theme")
 	}
 	// Patch after Restyle(t, nil) must fall back to Base instead of panicking.
 	nilRestyled := ButtonPrimary.Restyle(base, nil)
-	afterNil := ButtonPrimary.Patch(nilRestyled, func(_ *uitheme.Theme, s *ButtonStyle) {
+	afterNil := ButtonPrimary.Patch(nilRestyled, func(_ *theme.Theme, s *ButtonStyle) {
 		s.Shadow = true
 	})
 	if !ButtonPrimary.Style(afterNil).Shadow {

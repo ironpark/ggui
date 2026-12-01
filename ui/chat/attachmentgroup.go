@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // AttachmentGroupWidget is a horizontal attachment strip. Wheel movement snaps
@@ -21,7 +21,7 @@ type AttachmentGroupWidget struct {
 	offset, content, viewport float64
 	rect                      ggui.Rect
 	settle                    time.Time
-	theme                     *uitheme.Theme
+	theme                     *theme.Theme
 	gap, padY, fadeLen        float64 // between cards, above and below them, and a faded end's length
 	paintCardsFn              func(*ggui.Canvas)
 }
@@ -57,7 +57,7 @@ func (g *AttachmentGroupWidget) scrollTo(v float64) { g.offset = max(0, min(v, g
 
 // Layout implements Widget.
 func (g *AttachmentGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	g.theme = uitheme.Of(env)
+	g.theme = theme.Of(env)
 	g.words = ui.StringsOf(env)
 	g.gap, g.padY, g.fadeLen = g.theme.Space*1.5, g.theme.Space/2, g.theme.Space*2
 	g.sizes, g.starts = g.sizes[:0], g.starts[:0]

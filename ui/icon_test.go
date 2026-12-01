@@ -7,7 +7,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/icons/lucideset"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -55,11 +55,11 @@ func TestIconButtonInheritsForeground(t *testing.T) {
 	b := ui.ButtonWith(content, nil)
 	env := ggui.Env{}
 	b.Layout(ggui.Loose(ggui.Sz(100, 50)), env)
-	if content.env.Text().Color != uitheme.Of(env).PrimaryFg {
+	if content.env.Text().Color != theme.Of(env).PrimaryFg {
 		t.Fatal("icon button did not inherit primary foreground")
 	}
 	b.Disabled(true).Layout(ggui.Loose(ggui.Sz(100, 50)), env)
-	if content.env.Text().Color == uitheme.Of(env).PrimaryFg {
+	if content.env.Text().Color == theme.Of(env).PrimaryFg {
 		t.Fatal("disabled icon did not inherit muted foreground")
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -20,7 +20,7 @@ type MenubarWidget struct {
 	popup        *widget.PopupWidget
 	sizes        []ggui.Size
 	rects        []ggui.Rect
-	theme        *uitheme.Theme
+	theme        *theme.Theme
 	motion       controlkit.PointerMotion
 	compact      bool
 	naturalWidth float64
@@ -114,7 +114,7 @@ func (b *MenubarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	for _, m := range b.menus {
 		m.button.Sync()
 	}
-	b.theme, b.env = uitheme.Of(env), env
+	b.theme, b.env = theme.Of(env), env
 	t := b.theme
 	b.popup.Gap(t.Space)
 	for _, m := range b.menus {
@@ -333,7 +333,7 @@ func (p menubarPanel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.active < 0 || b.active >= len(b.menus) {
 		return ggui.Size{}
 	}
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	return b.menus[b.active].chrome(t).Layout(c, env)
 }
 func (p menubarPanel) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -357,7 +357,7 @@ func (g menubarGhost) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.left < 0 || b.left >= len(b.menus) {
 		return ggui.Size{}
 	}
-	return b.menus[b.left].chrome(uitheme.Of(env)).Layout(c, env)
+	return b.menus[b.left].chrome(theme.Of(env)).Layout(c, env)
 }
 
 func (g menubarGhost) Paint(dst *ggui.Canvas, r ggui.Rect) {

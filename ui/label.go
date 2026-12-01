@@ -3,7 +3,7 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -16,7 +16,7 @@ type LabelWidget struct {
 	content string
 	target  ggui.Widget
 	pending bool
-	theme   *uitheme.Theme
+	theme   *theme.Theme
 }
 
 // Label creates a medium-weight form label. For associates it with a control.
@@ -89,7 +89,7 @@ func (l *LabelWidget) disabled() bool {
 func (l *LabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
 	l.Sync()
-	l.theme = uitheme.Of(env)
+	l.theme = theme.Of(env)
 	// A disabled label is the foreground at half strength, as shadcn's
 	// opacity-50, and the label of an invalid Field turns destructive.
 	col := l.theme.Fg

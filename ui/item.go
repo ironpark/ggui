@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -48,7 +48,7 @@ type ItemWidget struct {
 	header, footer     ggui.Widget
 	look               itemLook
 	size               itemSize
-	theme              *uitheme.Theme
+	theme              *theme.Theme
 
 	// Where the parts sit inside the row, from the last Layout.
 	mediaAt, textAt, actionAt, headerAt, footerAt ggui.Rect
@@ -151,7 +151,7 @@ func (i *ItemWidget) ExtraSmall() *ItemWidget {
 // Layout implements ggui.Widget.
 func (i *ItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer i.props.Layout().EndLayout()
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	i.theme = t
 	// shadcn's transition-colors duration-100, two thirds of the 150ms
 	// the theme's MotionFast stands for.
@@ -224,7 +224,7 @@ func (i *ItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // style sets the text styles of the title and the description for the
 // row's size, and returns the row's padding and the gap between its parts.
-func (i *ItemWidget) style(t *uitheme.Theme) (pad ggui.EdgeInsets, gap float64) {
+func (i *ItemWidget) style(t *theme.Theme) (pad ggui.EdgeInsets, gap float64) {
 	// The padding counts the border every item keeps room for, drawn or
 	// not, so the three looks line up in one list.
 	pad, gap = ggui.Insets(t.Space*1.25+t.BorderWidth, t.Space*1.5+t.BorderWidth), t.Space*1.25
@@ -324,7 +324,7 @@ func (i *ItemWidget) Act(a ggui.Action) bool {
 type itemIcon struct{ icon *icons.Widget }
 
 func (m *itemIcon) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	m.icon.Size(uitheme.Of(env).IconSize)
+	m.icon.Size(theme.Of(env).IconSize)
 	return m.icon.Layout(c, env)
 }
 
@@ -350,7 +350,7 @@ func ItemGroup(items ...ggui.Widget) *ItemGroupWidget {
 
 // Layout implements ggui.Widget.
 func (g *ItemGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+	t := theme.Of(env)
 	// The densest item sets the gap for the list.
 	size := itemDefault
 	for _, w := range g.items {

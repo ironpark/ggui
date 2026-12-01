@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/ggui/examples/internal/offscreen"
 	"github.com/ironpark/ggui/fonts/gofont"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -52,17 +52,17 @@ func (g *galleryAudit) step() (bool, error) {
 	now := time.Unix(100, 0)
 	restore := ggui.SetClock(func() time.Time { return now })
 	defer restore()
-	style := uitheme.StyleNova
+	style := theme.StyleNova
 	if g.index/(len(g.names)*4) == 1 {
-		style = uitheme.StyleRhea
+		style = theme.StyleRhea
 	}
-	preset := uitheme.Preset{Base: uitheme.BaseNeutral, Accent: uitheme.AccentBase, Style: style}
-	theme := preset.For(dark)
+	preset := theme.Preset{Base: theme.BaseNeutral, Accent: theme.AccentBase, Style: style}
+	th := preset.For(dark)
 	mode := "light"
 	if dark {
 		mode = "dark"
 	}
-	uitheme.Set(theme)
+	theme.Set(th)
 	app := ggui.ProbeBuilder(func() ggui.Widget {
 		build, _, _ := newGalleryPreview(func(entries []ggui.Widget) ggui.Widget {
 			var widgets []ggui.Widget
@@ -86,7 +86,7 @@ func (g *galleryAudit) step() (bool, error) {
 	img := ggfx.NewImage(width, 1200)
 	defer img.Deallocate()
 	draw := func() {
-		img.Fill(theme.Bg)
+		img.Fill(th.Bg)
 		app.Draw(img)
 	}
 	for range 3 {

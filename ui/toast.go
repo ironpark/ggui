@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/icons/lucideset"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -293,7 +293,7 @@ func (t *ToasterWidget) fill(e *toastEntry, message ToastMessage) {
 
 // toastClose is the close button of a notice: a ghost button whose mark
 // is muted.
-var toastClose = NewVariant("toast-close", func(t *uitheme.Theme) ButtonStyle {
+var toastClose = NewVariant("toast-close", func(t *theme.Theme) ButtonStyle {
 	s := ButtonGhost.Style(t)
 	s.Label = t.MutedFg
 	return s
@@ -415,8 +415,8 @@ func (t *ToasterWidget) paintNotices(dst *ggui.Canvas) {
 	// The motions ask for frames themselves while they move.
 	now := ggui.FrameTime()
 	screen := dst.Size()
-	theme := uitheme.Of(t.env)
-	margin := theme.Space * 2
+	th := theme.Of(t.env)
+	margin := th.Space * 2
 	if screen.W <= 0 || screen.H <= 0 {
 		return
 	}
@@ -424,8 +424,8 @@ func (t *ToasterWidget) paintNotices(dst *ggui.Canvas) {
 	left := margin + (screen.W-margin*2-width)*t.position.alignX()
 	// The older notices peek out by, and spread out with a gap of, the
 	// same step.
-	step := theme.Space * 1.5
-	slide, resize, fadeIn := t.env.Motion(toastSlide), t.env.Motion(theme.MotionFast), t.env.Motion(toastSlide/2)
+	step := th.Space * 1.5
+	slide, resize, fadeIn := t.env.Motion(toastSlide), t.env.Motion(th.MotionFast), t.env.Motion(toastSlide/2)
 	cs := ggui.Constraints{MinW: width, MaxW: width, MaxH: max(0, screen.H-margin*2)}
 	front, stacked, index := -1.0, 0.0, 0
 	for _, e := range slices.Backward(t.entries) {
@@ -460,7 +460,7 @@ func (t *ToasterWidget) paintNotices(dst *ggui.Canvas) {
 		index++
 	}
 	clip := dst.Clip(ggui.Rct(ggui.Pt(0, 0), screen))
-	spec := noticeSpec{theme: theme, now: now, left: left, width: width, gap: step}
+	spec := noticeSpec{theme: th, now: now, left: left, width: width, gap: step}
 	for _, e := range t.entries {
 		t.paintNotice(clip, e, spec)
 	}
@@ -470,7 +470,7 @@ func (t *ToasterWidget) paintNotices(dst *ggui.Canvas) {
 // the frame's time, the left edge and the width of the stack, and the gap
 // between two notices spread out.
 type noticeSpec struct {
-	theme            *uitheme.Theme
+	theme            *theme.Theme
 	now              time.Time
 	left, width, gap float64
 }
@@ -479,9 +479,9 @@ type noticeSpec struct {
 // scaled about the middle of its near edge, and the content, when it shows
 // at all, scaled and faded with it.
 func (t *ToasterWidget) paintNotice(dst *ggui.Canvas, e *toastEntry, spec noticeSpec) {
-	theme, now := spec.theme, spec.now
+	th, now := spec.theme, spec.now
 	screen := dst.Size()
-	margin := theme.Space * 2
+	margin := th.Space * 2
 	scale, height := e.scale.Value(now), e.height.Value(now)
 	// Off the edge by one and a half of its height until it has come in.
 	near := e.near.Value(now) - (1-e.enter.Value(now))*1.5*height
@@ -498,10 +498,10 @@ func (t *ToasterWidget) paintNotice(dst *ggui.Canvas, e *toastEntry, spec notice
 	if scale <= 0 {
 		return
 	}
-	radius := theme.RadiusXl * scale
-	controlkit.PaintShadows(dst, shown, radius, theme.OverlayShadow, theme.OverlayContact)
-	dst.FillRoundRect(shown, radius, theme.Popover)
-	dst.StrokeRoundRect(shown, radius, theme.BorderWidth, theme.Border)
+	radius := th.RadiusXl * scale
+	controlkit.PaintShadows(dst, shown, radius, th.OverlayShadow, th.OverlayContact)
+	dst.FillRoundRect(shown, radius, th.Popover)
+	dst.StrokeRoundRect(shown, radius, th.BorderWidth, th.Border)
 	e.hit = ggui.Rect{}
 	if !e.leaving {
 		// Spread out, a notice also takes the pointer over the gap on
@@ -554,7 +554,7 @@ type toastPanel struct {
 	closeIcon          *icons.Widget
 	kind               ToastType
 	countdown          bool
-	theme              *uitheme.Theme
+	theme              *theme.Theme
 
 	// The panel's parts, built once at the first layout (the entry's action
 	// and mark never change), so their layout caches survive a relayout.
@@ -565,7 +565,7 @@ type toastPanel struct {
 }
 
 func (p *toastPanel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	p.theme = uitheme.Of(env)
+	p.theme = theme.Of(env)
 	p.entry.dismiss.Name(fmt.Sprintf(stringsOf(env).DismissFormat, p.entry.title))
 	t := p.theme
 	if p.body == nil {
@@ -615,12 +615,12 @@ type toastMark struct {
 	kind    ToastType
 	role    icons.Role
 	env     ggui.Env
-	theme   *uitheme.Theme
+	theme   *theme.Theme
 	reduced bool
 }
 
 func (m *toastMark) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	m.env, m.theme, m.reduced = env, uitheme.Of(env), env.ReducedMotion()
+	m.env, m.theme, m.reduced = env, theme.Of(env), env.ReducedMotion()
 	want, fallback := icons.Info, icons.Info
 	switch m.kind {
 	case ToastSuccess:

@@ -23,7 +23,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 const (
@@ -47,9 +47,9 @@ func clamp[T cmp.Ordered](v, lo, hi T) T { return controlkit.Clamp(v, lo, hi) }
 
 // fade and mix are theme.Fade and theme.Mix, short for the many controls
 // that draw with them.
-func fade(c color.Color, f float64) color.Color { return uitheme.Fade(c, f) }
+func fade(c color.Color, f float64) color.Color { return theme.Fade(c, f) }
 
-func mix(a, b color.Color, amount float64) color.Color { return uitheme.Mix(a, b, amount) }
+func mix(a, b color.Color, amount float64) color.Color { return theme.Mix(a, b, amount) }
 
 // setChanged stores v in s if it differs and then reports it to fn, which
 // may be nil. It is the shape every control's OnChange follows.

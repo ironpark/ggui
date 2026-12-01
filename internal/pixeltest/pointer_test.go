@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/ui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -247,7 +247,7 @@ func TestAThemeChangeAsThePointerMovesPaintsWhole(t *testing.T) {
 		return topLeft(widget.Column(ui.Tooltip(ui.Button("Themed", nil), "tip"), follower(ggui.Sz(100, 60), red)).Gap(8))
 	}, path(ggui.Pt(10, 60), ggui.Pt(90, 100), 6), func(p *ggui.WindowProbe, i int) {
 		if i == 2 {
-			uitheme.Set(uitheme.Dark())
+			theme.Set(theme.Dark())
 		}
 	}))
 	if frames[2].Painted != ggui.FrameWhole {

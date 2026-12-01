@@ -17,7 +17,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chat"
 	"github.com/ironpark/ggui/ui/icons"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -36,27 +36,27 @@ func newGallery() (ggui.Builder, func(), func()) { return newGalleryPreview(nil)
 func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, func(), func()) {
 	// The mode is the theme's source of truth; dark reads it, and the
 	// header's day/night switch writes a fixed light or dark mode back.
-	mode := ggui.State(uitheme.ModeLight)
+	mode := ggui.State(theme.ModeLight)
 	dark := ggui.Bind(func() bool {
-		if m := mode.Get(); m != uitheme.ModeSystem {
-			return m == uitheme.ModeDark
+		if m := mode.Get(); m != theme.ModeSystem {
+			return m == theme.ModeDark
 		}
 		return ggui.SystemDark().Get()
 	}, func(v bool) {
 		if v {
-			mode.Set(uitheme.ModeDark)
+			mode.Set(theme.ModeDark)
 		} else {
-			mode.Set(uitheme.ModeLight)
+			mode.Set(theme.ModeLight)
 		}
 	})
-	baseColor := ggui.State(uitheme.BaseNeutral)
-	accentColor := ggui.State(uitheme.AccentBase)
-	themeStyle := ggui.State(uitheme.StyleNova)
-	themeRadius := ggui.State(uitheme.RadiusDefault)
-	menuAccent := ggui.State(uitheme.MenuAccentSubtle)
-	menuColor := ggui.State(uitheme.MenuColorDefault)
-	chartColor := ggui.State(uitheme.AccentBase)
-	iconLibrary := ggui.State(uitheme.IconsDefault)
+	baseColor := ggui.State(theme.BaseNeutral)
+	accentColor := ggui.State(theme.AccentBase)
+	themeStyle := ggui.State(theme.StyleNova)
+	themeRadius := ggui.State(theme.RadiusDefault)
+	menuAccent := ggui.State(theme.MenuAccentSubtle)
+	menuColor := ggui.State(theme.MenuColorDefault)
+	chartColor := ggui.State(theme.AccentBase)
+	iconLibrary := ggui.State(theme.IconsDefault)
 	themeAction := ggui.State("Change a token preset or try the actions.")
 	emojiText := ggui.State("Hello 👋🏽  🇰🇷  👩🏽‍💻  1️⃣")
 	chatPreviews := newChatPreviews()
@@ -175,7 +175,7 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 
 	iconDemo := iconPreview()
 	build := func() ggui.Widget {
-		t := uitheme.Use()
+		t := theme.Use()
 		// A swatch paints its colour over the page background, as a
 		// control does: Input is translucent, a tint of whatever is
 		// behind a field, so on its own it would show nothing.
@@ -189,35 +189,35 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 			preview("Theme presets", widget.Column(
 				widget.Text("Choose surfaces, accent and geometry independently. The whole gallery updates."),
 				widget.Grid(2,
-					ui.Field("Base color", ui.Select(baseColor).Options(uitheme.BaseColors()).Name("Theme base")),
-					ui.Field("Accent color", ui.Select(accentColor).Options(uitheme.AccentColors()).Name("Theme accent").Format(func(v uitheme.AccentColor) string {
+					ui.Field("Base color", ui.Select(baseColor).Options(theme.BaseColors()).Name("Theme base")),
+					ui.Field("Accent color", ui.Select(accentColor).Options(theme.AccentColors()).Name("Theme accent").Format(func(v theme.AccentColor) string {
 						if v == "" {
 							return "base"
 						}
 						return string(v)
 					})),
-					ui.Field("Style", ui.Select(themeStyle).Options(uitheme.Styles()).Name("Theme style")),
-					ui.Field("Radius", ui.Select(themeRadius).Options(uitheme.RadiusOptions()).Name("Theme radius").Format(radiusLabel)),
-					ui.Field("Menu accent", ui.Select(menuAccent).Options(uitheme.MenuAccents()).Name("Menu accent").Format(func(v uitheme.MenuAccent) string {
-						if v == uitheme.MenuAccentSubtle {
+					ui.Field("Style", ui.Select(themeStyle).Options(theme.Styles()).Name("Theme style")),
+					ui.Field("Radius", ui.Select(themeRadius).Options(theme.RadiusOptions()).Name("Theme radius").Format(radiusLabel)),
+					ui.Field("Menu accent", ui.Select(menuAccent).Options(theme.MenuAccents()).Name("Menu accent").Format(func(v theme.MenuAccent) string {
+						if v == theme.MenuAccentSubtle {
 							return "subtle"
 						}
 						return string(v)
 					})),
-					ui.Field("Menu color", ui.Select(menuColor).Options(uitheme.MenuColors()).Name("Menu color").Format(func(v uitheme.MenuColor) string {
-						if v == uitheme.MenuColorDefault {
+					ui.Field("Menu color", ui.Select(menuColor).Options(theme.MenuColors()).Name("Menu color").Format(func(v theme.MenuColor) string {
+						if v == theme.MenuColorDefault {
 							return "default"
 						}
 						return string(v)
 					})),
-					ui.Field("Chart color", ui.Select(chartColor).Options(uitheme.ChartColors()).Name("Chart color").Format(func(v uitheme.AccentColor) string {
-						if v == uitheme.AccentBase {
+					ui.Field("Chart color", ui.Select(chartColor).Options(theme.ChartColors()).Name("Chart color").Format(func(v theme.AccentColor) string {
+						if v == theme.AccentBase {
 							return "follow accent"
 						}
 						return string(v)
 					})),
-					ui.Field("Icon library", ui.Select(iconLibrary).Options(uitheme.IconLibraries()).Name("Theme icons").Format(func(v uitheme.IconLibrary) string {
-						if v == uitheme.IconsDefault {
+					ui.Field("Icon library", ui.Select(iconLibrary).Options(theme.IconLibraries()).Name("Theme icons").Format(func(v theme.IconLibrary) string {
+						if v == theme.IconsDefault {
 							return "default"
 						}
 						return string(v)
@@ -666,8 +666,8 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 	setup := func() {
 		setupEmojiFont()
 		ggui.Effect(func() ggui.Cleanup {
-			recipe := uitheme.Config{
-				Preset:     uitheme.Preset{Base: baseColor.Get(), Accent: accentColor.Get(), Style: themeStyle.Get()},
+			recipe := theme.Config{
+				Preset:     theme.Preset{Base: baseColor.Get(), Accent: accentColor.Get(), Style: themeStyle.Get()},
 				Radius:     themeRadius.Get(),
 				MenuAccent: menuAccent.Get(),
 				MenuColor:  menuColor.Get(),
@@ -676,7 +676,7 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 			}
 			t := recipe.For(dark.Get())
 			t.Text.Font = chatFont()
-			uitheme.Set(t)
+			theme.Set(t)
 			return nil
 		})
 		ggui.Effect(func() ggui.Cleanup {
@@ -723,15 +723,15 @@ func main() {
 }
 
 // radiusLabel names a radius choice with its --radius.
-func radiusLabel(r uitheme.Radius) string {
+func radiusLabel(r theme.Radius) string {
 	switch r {
-	case uitheme.RadiusDefault:
+	case theme.RadiusDefault:
 		return "default (style)"
-	case uitheme.RadiusNone:
+	case theme.RadiusNone:
 		return "none (0)"
-	case uitheme.RadiusSmall:
+	case theme.RadiusSmall:
 		return "small (7.2px)"
-	case uitheme.RadiusMedium:
+	case theme.RadiusMedium:
 		return "medium (10px)"
 	}
 	return "large (14px)"

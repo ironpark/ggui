@@ -7,7 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -19,14 +19,14 @@ var easingTestSlot = ggui.NewSlot[*ggui.Motion]("easing test")
 func TestControlTransitionsMoveOnTheThemesCurve(t *testing.T) {
 	for _, c := range []struct {
 		name  string
-		theme *uitheme.Theme
+		theme *theme.Theme
 		curve ggui.Easing
 	}{
-		{"default", uitheme.Default(), ggui.CubicBezier(0.4, 0, 0.2, 1)},
-		{"unset", func() *uitheme.Theme { th := uitheme.Default(); th.Ease = uitheme.Curve{}; return th }(), ggui.CubicBezier(0.4, 0, 0.2, 1)},
-		{"custom", func() *uitheme.Theme {
-			th := uitheme.Default()
-			th.Ease = uitheme.Curve{X1: 0, Y1: 0, X2: 1, Y2: 1}
+		{"default", theme.Default(), ggui.CubicBezier(0.4, 0, 0.2, 1)},
+		{"unset", func() *theme.Theme { th := theme.Default(); th.Ease = theme.Curve{}; return th }(), ggui.CubicBezier(0.4, 0, 0.2, 1)},
+		{"custom", func() *theme.Theme {
+			th := theme.Default()
+			th.Ease = theme.Curve{X1: 0, Y1: 0, X2: 1, Y2: 1}
 			return th
 		}(), ggui.EaseLinear},
 	} {
@@ -71,7 +71,7 @@ func TestAnAccordionPanelOpensOnCSSEaseOut(t *testing.T) {
 }
 
 func TestThemeCurvesAreMadeOnce(t *testing.T) {
-	c := uitheme.Curve{X1: 0.3, Y1: 0.1, X2: 0.7, Y2: 0.9}
+	c := theme.Curve{X1: 0.3, Y1: 0.1, X2: 0.7, Y2: 0.9}
 	c.Easing()
 	if n := testing.AllocsPerRun(100, func() { c.Easing() }); n != 0 {
 		t.Fatalf("asking a Curve for its Easing allocates %v times", n)

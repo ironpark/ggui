@@ -13,7 +13,7 @@ Choose the scope of a change before setting a style:
 | Layer | What it is | Set with | Read by |
 | --- | --- | --- | --- |
 | Local style | one widget's own font, size, color | `Text(s).Size(18).Color(c)` | that widget |
-| Inherited style | what a subtree starts from | `Styled(child)`, `theme.With(t, child)`, `Provide(key, v, child)` | every widget below, at layout |
+| Inherited style | what a subtree starts from | `Styled(child)`, `theme.Provide(t, child)`, `Provide(key, v, child)` | every widget below, at layout |
 | Theme | the app's tokens: colors, spacing, named text styles | `theme.Set(t)`, `theme.Bind(sig, on, off)` | the tree at layout: controls, and colors given as tokens such as `theme.Primary` |
 
 A widget's own setters win over what it inherited, and what it inherited wins
@@ -117,7 +117,7 @@ Importing `ui/theme` (also imported by `ui`) installs the default UI environment
 `theme.Set` and `theme.Bind` supply `Theme.Text` to the root `Env`, so a bare
 `widget.Text(s)` inherits it. The core has no dependency on the theme package.
 
-`theme.With(t, child)` gives a subtree a theme of its own — a preview pane showing
+`theme.Provide(t, child)` gives a subtree a theme of its own — a preview pane showing
 the dark theme inside a light window, say. `.Space(n)` on `Column`, `Row`,
 `Wrap`, `Grid` and `EachKeyed` is n times `ggui.SpacingKey`, resolved at layout.
 The theme maps its `Space` token to this key, so gaps track the theme without
@@ -161,7 +161,7 @@ Tokens marked *follows* take their value from another token unless set; see
 Give a widget a theme color by name, not by value. `theme.Primary`,
 `theme.MutedFg` and the rest, one for every color field of `Theme`, are
 `theme.Color` tokens: a widget resolves one against the `Env` it is laid out
-in, so it follows a theme switch, or a subtree's own `theme.With`, without
+in, so it follows a theme switch, or a subtree's own `theme.Provide`, without
 anything being rebuilt.
 
 ```go
@@ -415,7 +415,7 @@ subtree, like a form's disabled state.
 | `theme.Use()` | Read the global theme as a shared read-only `*theme.Theme`; inside a tracked computation such as `Reactive`, subscribe it to changes. Call `Clone()` before modifying fields. To color a widget, use a token such as `theme.Primary` instead. |
 | `theme.Set(t)` | Replace the global theme, invalidate inherited layout, and notify tracked readers. |
 | `theme.Bind(sig, on, off)` | follows a `Readable[bool]`, swapping between two themes |
-| `theme.With(t, child)` | gives one subtree a theme without touching the app's |
+| `theme.Provide(t, child)` | gives one subtree a theme without touching the app's |
 | `theme.Override(fn, child)` | changes some tokens of the inherited theme for a subtree, as a CSS variable set on an element does |
 | `theme.Of(env)` | the shared read-only `*theme.Theme` at layout time, for a widget (no copy; call `Clone()` to customize) |
 | `theme.From(env)` | a fresh `*theme.Theme` copy of the theme at layout time, safe to customize |
@@ -447,7 +447,7 @@ func (w *MyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 ```
 
 `theme.Use` reads the theme from the reactive root environment; it does not create an effect.
-Use `theme.Of(env)` in a widget to read the inherited `*theme.Theme` without copying while respecting local `theme.With` overrides (or `theme.From(env)` when you need a copy to customize).
+Use `theme.Of(env)` in a widget to read the inherited `*theme.Theme` without copying while respecting local `theme.Provide` overrides (or `theme.From(env)` when you need a copy to customize).
 Use `theme.Use()` inside `Reactive` when constructing a subtree from the global
 theme's values; for colors, a token does it with no rebuild. Reads in app root
 setup or `Component` setup do not make setup rerun.
@@ -696,7 +696,7 @@ theme.Set(t)
 
 `Base` is the variant's own look under a theme, whatever `Restyle` did; a
 restyle that starts from it changes the original rather than replacing it.
-The restyle travels with the theme, so `theme.With` and `theme.Bind` carry it
+The restyle travels with the theme, so `theme.Provide` and `theme.Bind` carry it
 too.
 
 `ui.NewVariant` makes a variant of your own, used with `.Variant(v)`:

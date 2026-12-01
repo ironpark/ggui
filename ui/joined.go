@@ -5,7 +5,7 @@ import (
 	"math"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // JoinedSides are the sides on which a control meets a neighbour it is
@@ -189,7 +189,7 @@ func (f *joinedFocus) paint(dst *ggui.Canvas) {
 // ring, at the theme's halo opacity, around it. Inside a ButtonGroup the
 // ring is handed to the group, which draws it over the children painted
 // after this one; they would otherwise cover the half of it on their side.
-func joinedFocusRing(dst *ggui.Canvas, t *uitheme.Theme, box joinedBox, line, ring color.Color) {
+func joinedFocusRing(dst *ggui.Canvas, t *theme.Theme, box joinedBox, line, ring color.Color) {
 	f := joinedFocus{joinedBox: box, on: true, width: t.BorderWidth, line: line, halo: t.Halo(ring)}
 	if g, ok := dst.Enclosing().(*ButtonGroupWidget); ok && box.sides.Any() {
 		g.ring(f)

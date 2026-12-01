@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -43,7 +43,7 @@ type TabsWidget struct {
 	labelSize        []ggui.Size          // padding included
 	hover            int                  // the label under the pointer, or -1
 
-	theme     *uitheme.Theme
+	theme     *theme.Theme
 	motion    time.Duration
 	headerH   float64
 	stripW    float64   // the strip's natural width, inset included
@@ -182,7 +182,7 @@ func (t *TabsWidget) pick(i int) {
 func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	t.Sync()
-	th := uitheme.Of(env)
+	th := theme.Of(env)
 	t.theme, t.rtl = th, env.Direction() == ggui.DirRTL
 	t.motion, t.pad = env.Motion(th.MotionFast), th.TabPad
 	t.labelSize, t.labelX = t.labelSize[:0], t.labelX[:0]

@@ -96,7 +96,7 @@ var rtl = map[string]bool{
 // Direction returns the direction text in the language tag reads in:
 // DirRTL for Arabic, Hebrew, Persian, Urdu and the other languages written
 // right to left, or for a tag naming a right-to-left script ("az-Arab"),
-// and DirLTR for the rest, the empty tag included. Provide and Install set
+// and DirLTR for the rest, the empty tag included. Provide and Set set
 // it for the language they follow.
 func Direction(tag string) ggui.TextDirection {
 	t := normalize(tag)

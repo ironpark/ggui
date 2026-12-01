@@ -181,7 +181,7 @@ func IconLibraries() []IconLibrary {
 // RegisterIcons registered.
 //
 // Config does not apply a theme globally. Use For/Light/Dark with Set, Bind,
-// BindMode or With; the returned Theme is an ordinary copy for further
+// BindMode or Provide; the returned Theme is an ordinary copy for further
 // customization.
 type Config struct {
 	Preset     Preset

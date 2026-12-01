@@ -6,7 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -14,7 +14,7 @@ import (
 // color, the muted surface, a deeper wash of the destructive color.
 func TestBubbleVariantsHoverOnTheirOwnSurfaces(t *testing.T) {
 	t.Parallel()
-	for _, th := range []*uitheme.Theme{uitheme.Default(), uitheme.Dark()} {
+	for _, th := range []*theme.Theme{theme.Default(), theme.Dark()} {
 		dark := controlkit.IsDark(th.Bg)
 		for _, tc := range []struct {
 			name string
@@ -27,7 +27,7 @@ func TestBubbleVariantsHoverOnTheirOwnSurfaces(t *testing.T) {
 			{"destructive", (*BubbleWidget).Destructive, fade(th.Destructive, pick(dark, .3, .2))},
 		} {
 			b := tc.set(Bubble(widget.Text("hi")).Action("Reply", func() {}))
-			p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, uitheme.With(th, b)), ggui.Sz(300, 80))
+			p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, theme.Provide(th, b)), ggui.Sz(300, 80))
 			p.Frame()
 			p.Move(ggui.Pt(8, 8))
 			p.Frame()
