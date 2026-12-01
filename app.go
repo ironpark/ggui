@@ -247,7 +247,7 @@ func (a *App) OpenWindow(cfg Config, build Builder) (*Window, error) {
 	}
 	if a.running {
 		if err := w.open(); err != nil {
-			return nil, errOneWindow(err)
+			return nil, remotedisplay.ErrOneWindow(err)
 		}
 	}
 	a.mu.Lock()
@@ -406,7 +406,7 @@ func (a *App) onStart() error {
 			if i > 0 && remotedisplay.On() {
 				// The viewer shows the first; the app runs on without
 				// the others rather than not at all.
-				remoteNotice(fmt.Sprintf("window %q does not open", w.Title()))
+				remotedisplay.Notice(fmt.Sprintf("window %q does not open", w.Title()))
 				continue
 			}
 			return err

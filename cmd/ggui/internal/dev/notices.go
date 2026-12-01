@@ -8,7 +8,7 @@ import (
 )
 
 // An app shown by the viewer says once on its stderr what does not show
-// there, in a line ggui's remote_display.go writes:
+// there, in a line internal/platform/remotedisplay writes:
 //
 //	ggui: the tray icon does not show while ggui dev's viewer shows the app; ggui dev --display=window or a release build does
 //

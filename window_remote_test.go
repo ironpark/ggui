@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/ggui/a11y"
 	"github.com/ironpark/ggui/internal/platform/a11ybridge"
+	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 )
 
 // An app ggui dev shows in its viewer supports the native menu bar on macOS
@@ -38,9 +39,9 @@ func TestRemoteDisplay(t *testing.T) {
 		t.Error("the accessibility bridge listens in a remote app, which has no native window")
 	}
 	base := errors.New("ui: an app shown by a remote viewer has one window")
-	err := errOneWindow(base)
+	err := remotedisplay.ErrOneWindow(base)
 	if !errors.Is(err, base) || !strings.Contains(err.Error(), "--display=window") {
-		t.Errorf("errOneWindow = %v; want it to wrap the cause and name ggui dev --display=window", err)
+		t.Errorf("ErrOneWindow = %v; want it to wrap the cause and name ggui dev --display=window", err)
 	}
 }
 

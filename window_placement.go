@@ -339,7 +339,7 @@ func (w *Window) restorePlacement(screens []Screen) *placementStore {
 		return nil
 	}
 	if remotedisplay.On() {
-		remoteNotice("a window's remembered placement is not kept")
+		remotedisplay.Notice("a window's remembered placement is not kept")
 		return nil
 	}
 	store := w.app.placementFile()
