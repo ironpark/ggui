@@ -181,7 +181,7 @@ func TestCoreDoesNotImportShipOrDev(t *testing.T) {
 		"./inspect/...",
 		"./layout",
 		"./property",
-		"./runtime",
+		"./platform",
 		"./router",
 		"./i18n",
 	}
@@ -221,7 +221,7 @@ func TestOptionalAndShipPackagesUsePublicAPI(t *testing.T) {
 		"fonts/geist",
 		"fonts/gofont",
 		"fonts/inter",
-		"fonts/remote",
+		"fonts/webfont",
 	}
 	fset := token.NewFileSet()
 	for _, root := range roots {

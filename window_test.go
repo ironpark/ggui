@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
 )
 
@@ -58,26 +58,26 @@ func TestOpenWindowBeforeRunWaits(t *testing.T) {
 	}
 }
 
-func TestUseHostFindsTheProbe(t *testing.T) {
+func TestCurrentHostFindsTheProbe(t *testing.T) {
 	t.Parallel()
 	var built, clicked Host
 	p := ProbeBuilder(func() Widget {
-		built = UseHost()
-		return tapped(sized(20, 20), func() { clicked = UseHost() })
+		built = CurrentHost()
+		return tapped(sized(20, 20), func() { clicked = CurrentHost() })
 	}, Sz(100, 100))
 	defer p.Close()
 	p.Click(Pt(5, 5))
 	if built != Host(p) || clicked != Host(p) {
-		t.Fatalf("UseHost = %v, %v; want the probe", built, clicked)
+		t.Fatalf("CurrentHost = %v, %v; want the probe", built, clicked)
 	}
-	if useWindowIn(p) != nil {
-		t.Fatal("UseWindow under a probe is not nil")
+	if currentWindowIn(p) != nil {
+		t.Fatal("CurrentWindow under a probe is not nil")
 	}
 }
 
-// useWindowIn runs UseWindow inside p's tree.
-func useWindowIn(p *Probe) (w *Window) {
-	p.Post(func() { w = UseWindow() })
+// currentWindowIn runs CurrentWindow inside p's tree.
+func currentWindowIn(p *Probe) (w *Window) {
+	p.Post(func() { w = CurrentWindow() })
 	p.Frame()
 	return w
 }
@@ -160,8 +160,8 @@ func TestAppSetClipboardAndDialogsFallBackToThePlatform(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
 	defer a.Close()
-	clip := &runtime.MemoryClipboard{}
-	dialogs := &runtime.StubFilePicker{}
+	clip := &platform.MemoryClipboard{}
+	dialogs := &platform.StubFilePicker{}
 	if a.SetClipboard(clip).SetDialogs(dialogs) != a {
 		t.Fatal("the setters do not chain")
 	}
@@ -169,7 +169,7 @@ func TestAppSetClipboardAndDialogsFallBackToThePlatform(t *testing.T) {
 		t.Fatal("the main window did not take the clipboard and dialogs")
 	}
 	a.SetClipboard(nil).SetDialogs(nil)
-	if a.clipboard == nil || a.clipboard == runtime.Clipboard(clip) || a.dialogs == nil || a.dialogs == runtime.Dialogs(dialogs) {
+	if a.clipboard == nil || a.clipboard == platform.Clipboard(clip) || a.dialogs == nil || a.dialogs == platform.Dialogs(dialogs) {
 		t.Fatal("nil did not restore the platform clipboard and dialogs")
 	}
 }
@@ -700,7 +700,7 @@ func TestAppPostedClosingCurrentWindowRebindsSurvivingHostAndWorld(t *testing.T)
 
 	post(func() { a.Window.Close() })
 	post(func() {
-		gotHost = UseHost()
+		gotHost = CurrentHost()
 		gotEnv, _ = Untrack(UseEnv).Get(envKey)
 		SetEnv(Untrack(UseEnv).With(envKey, 11))
 	})
@@ -708,7 +708,7 @@ func TestAppPostedClosingCurrentWindowRebindsSurvivingHostAndWorld(t *testing.T)
 	a.Window.runPosted()
 
 	if gotHost != Host(w2) {
-		t.Fatalf("UseHost after closing current window = %v, want surviving window %v", gotHost, w2)
+		t.Fatalf("CurrentHost after closing current window = %v, want surviving window %v", gotHost, w2)
 	}
 	if gotEnv != 9 {
 		t.Fatalf("UseEnv after closing current window = %d, want 9 (app world)", gotEnv)

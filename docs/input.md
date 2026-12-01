@@ -406,18 +406,18 @@ In a test, `Probe.Press`, `Move` and `Release` drive a drag.
 
 `Host.Dialogs` opens the platform's own file chooser, the one with the
 user's favourites and recent places, rather than a browser drawn by ggui.
-It returns a `runtime.Dialogs`, which also shows
+It returns a `platform.Dialogs`, which also shows
 [message dialogs](windows-and-platform.md#message-dialogs), and whose `OpenFile`, `OpenFiles`,
-`PickFolder` and `SaveFile` each take a `runtime.FileDialog` of title,
+`PickFolder` and `SaveFile` each take a `platform.FileDialog` of title,
 starting directory, proposed file name and type `Filters`, and return the
-chosen path or `runtime.ErrCanceled`.
+chosen path or `platform.ErrCanceled`.
 
 ```go
-path, err := app.Dialogs().OpenFile(runtime.FileDialog{
+path, err := app.Dialogs().OpenFile(platform.FileDialog{
 	Title:   "Open a file",
-	Filters: []runtime.FileFilter{{Name: "Images", Extensions: []string{"png", "jpg"}}},
+	Filters: []platform.FileFilter{{Name: "Images", Extensions: []string{"png", "jpg"}}},
 })
-if errors.Is(err, runtime.ErrCanceled) {
+if errors.Is(err, platform.ErrCanceled) {
 	return
 }
 ```
@@ -430,14 +430,14 @@ elsewhere the panel is the `zenity` or `kdialog` program found on `PATH`,
 and where neither is, or in a browser, every call is `ErrUnsupported`. A
 dialog needs an open window: ask for one from a handler, a shortcut or
 posted work. Asked before `Run`, or from `Setup`, which runs before the
-window exists, it returns `runtime.ErrNotRunning`. Call it through
+window exists, it returns `platform.ErrNotRunning`. Call it through
 [`ggui.Async`](windows-and-platform.md#slow-calls-from-a-handler) to keep the
 handler from waiting on it.
 
-A `Probe` answers every dialog with a `runtime.StubFilePicker`, which
+A `Probe` answers every dialog with a `platform.StubFilePicker`, which
 returns fixed `Paths` and `Button` and records what was asked, so a test sets
 the answers and taps the button. `App.SetDialogs` installs any other
-`runtime.Dialogs`, for an app that draws its own.
+`platform.Dialogs`, for an app that draws its own.
 
 ## Focus scopes
 
@@ -464,7 +464,7 @@ is, focuses the opener again, or the handler painted since with its
 ## Roles and labels
 
 Every control carries a `Role` and a name: a button's text, a
-checkbox's label, a field's `Name` or placeholder; `ButtonOf`, `Slider`
+checkbox's label, a field's `Name` or placeholder; `ButtonWith`, `Slider`
 and `Select` take one through `.Name`. `.BindName(sig)` on a button or
 field, or `BindName` on any control built on `Interactive`, binds the name
 to a signal, so a row named after an editable title stays current without
@@ -515,7 +515,7 @@ or an animation in flight: the built-in controls, `widget.TextInput`, `Scroll` a
 subtree still slides the knob. The region is matched by the handler's
 identity when it implements `Identified`, else by `Rect`; `.Key(k)` on a
 control, `widget.TextInput`, `Scroll` or `Popup` sets one, so a widget rebuilt and
-moved in the same frame keeps its state. Inside a `Component`, keyed row, or `Key` branch every one of those gets an identity for free, the component's
+moved in the same frame keeps its state. Inside a `Component`, keyed row, or `Keyed` branch every one of those gets an identity for free, the component's
 mount instance plus its place in construction order, so a keyed form keeps focus and
 carets through its own rebuilds with no keys on the fields.
 

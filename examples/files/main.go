@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -23,7 +23,7 @@ import (
 // model is the list of files the app has been handed and a line about the
 // last thing that happened.
 type model struct {
-	dialogs runtime.FilePicker // the host's, set once it exists; see main
+	dialogs platform.FilePicker // the host's, set once it exists; see main
 	Files   *ggui.StateValue[[]string]
 	Status  *ggui.StateValue[string]
 }
@@ -51,28 +51,28 @@ func (m *model) accept(ev ggui.DropEvent) {
 	m.Status.Set(fmt.Sprintf("Dropped %d item(s).", len(ev.Files)))
 }
 
-var images = []runtime.FileFilter{
+var images = []platform.FileFilter{
 	{Name: "Images", Extensions: []string{"png", "jpg", "jpeg", "gif"}},
 	{Name: "All files", Extensions: nil},
 }
 
 func (m *model) open() {
-	path, err := m.dialogs.OpenFile(runtime.FileDialog{Title: "Open a file", Filters: images})
+	path, err := m.dialogs.OpenFile(platform.FileDialog{Title: "Open a file", Filters: images})
 	m.report(err, path)
 }
 
 func (m *model) openMany() {
-	paths, err := m.dialogs.OpenFiles(runtime.FileDialog{Title: "Open files"})
+	paths, err := m.dialogs.OpenFiles(platform.FileDialog{Title: "Open files"})
 	m.report(err, paths...)
 }
 
 func (m *model) folder() {
-	path, err := m.dialogs.PickFolder(runtime.FileDialog{Title: "Choose a folder"})
+	path, err := m.dialogs.PickFolder(platform.FileDialog{Title: "Choose a folder"})
 	m.report(err, path)
 }
 
 func (m *model) save() {
-	path, err := m.dialogs.SaveFile(runtime.FileDialog{Title: "Save as", FileName: "untitled.png", Filters: images})
+	path, err := m.dialogs.SaveFile(platform.FileDialog{Title: "Save as", FileName: "untitled.png", Filters: images})
 	m.report(err, path)
 }
 
@@ -80,9 +80,9 @@ func (m *model) save() {
 // cancel is not an error to the user, only nothing to do.
 func (m *model) report(err error, paths ...string) {
 	switch {
-	case errors.Is(err, runtime.ErrCanceled):
+	case errors.Is(err, platform.ErrCanceled):
 		m.Status.Set("Canceled.")
-	case errors.Is(err, runtime.ErrUnsupported):
+	case errors.Is(err, platform.ErrUnsupported):
 		m.Status.Set("No file dialog on this platform.")
 	case err != nil:
 		m.Status.Set("Dialog failed: " + err.Error())

@@ -28,18 +28,25 @@ type EmptyWidget struct {
 	text, content      *widget.BoxWidget    // the header and the action, held to the measure
 }
 
-// emptyTitleTracking is the letter spacing of an Empty's title: shadcn's
+// emptyTitleTracking is the letter spacing of an EmptyState's title: shadcn's
 // tracking-tight.
 const emptyTitleTracking = -0.025
 
-// Empty creates a centered empty-state panel. An empty description is
+// EmptyState creates a centered empty-state panel. An empty description is
 // left out.
-func Empty(title, description string) *EmptyWidget {
+func EmptyState(title, description string) *EmptyWidget {
 	e := &EmptyWidget{title: widget.Text(title).Align(.5).Tracking(emptyTitleTracking)}
 	if description != "" {
 		e.description = widget.Text(description).Align(.5)
 	}
 	return e
+}
+
+// Empty creates a centered empty-state panel.
+//
+// Deprecated: use EmptyState.
+func Empty(title, description string) *EmptyWidget {
+	return EmptyState(title, description)
 }
 
 // Media places an illustration, icon or other widget above the title.

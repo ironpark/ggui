@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/third_party/text"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -156,15 +156,15 @@ func TestProbeDialogsAreAStub(t *testing.T) {
 	p := ggui.NewProbe(widget.Text("x"), ggui.Sz(10, 10))
 	defer p.Close()
 	var h ggui.Host = p
-	if _, err := h.Dialogs().OpenFile(runtime.FileDialog{Title: "one"}); !errors.Is(err, runtime.ErrCanceled) {
+	if _, err := h.Dialogs().OpenFile(platform.FileDialog{Title: "one"}); !errors.Is(err, platform.ErrCanceled) {
 		t.Fatalf("default stub err = %v, want ErrCanceled", err)
 	}
-	stub := p.Dialogs().(*runtime.StubFilePicker)
+	stub := p.Dialogs().(*platform.StubFilePicker)
 	if len(stub.Asked) != 1 || stub.Asked[0].Title != "one" {
 		t.Fatalf("Asked = %+v", stub.Asked)
 	}
 	stub.Paths = []string{"/a"}
-	if got, err := h.Dialogs().SaveFile(runtime.FileDialog{}); err != nil || got != "/a" {
+	if got, err := h.Dialogs().SaveFile(platform.FileDialog{}); err != nil || got != "/a" {
 		t.Fatalf("SaveFile = %q, %v", got, err)
 	}
 	if len(stub.Asked) != 2 {
@@ -265,7 +265,7 @@ func TestAdvanceMovesOnlyItsOwnProbesClock(t *testing.T) {
 // not step it.
 func TestAnAnimationStepsOnlyInItsOwnProbe(t *testing.T) {
 	t.Parallel()
-	var tw *ggui.Tweened[float64]
+	var tw *ggui.TweenValue[float64]
 	a := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(10, 10)).Setup(func() {
 		tw = ggui.Tween(0.0, time.Second).Easing(ggui.EaseLinear)
 	})

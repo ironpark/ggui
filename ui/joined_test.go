@@ -114,7 +114,7 @@ func TestToggleIsAtLeastSquareAndHasItsOwnVariants(t *testing.T) {
 				t.Errorf("%s toggle with a short label: %v, want %v square", tc.size, got, tc.side)
 			}
 		}
-		if got := ToggleOf(ggui.State(false), Icon(icons.Search)).Name("Search").Layout(c, env); got != ggui.Sz(36, 32) {
+		if got := ToggleWith(ggui.State(false), Icon(icons.Search)).Name("Search").Layout(c, env); got != ggui.Sz(36, 32) {
 			t.Errorf("icon toggle: %v, want shadcn's px-2.5 around a 16px icon", got)
 		}
 		plain, outline := Toggle(ggui.State(false), "Bold"), Toggle(ggui.State(false), "Bold").Outline()

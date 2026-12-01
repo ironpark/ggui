@@ -108,7 +108,7 @@ execute everything:
   `codesign`.
 - **wasm**, on Ubuntu: builds everything for `js/wasm` and runs the packages
   that do not start ggfx under Node (`internal/reactive/goid`,
-  `internal/reactive`, `internal/textedit`, `a11y`, `inspect`, and `runtime`).
+  `internal/reactive`, `internal/textedit`, `a11y`, `inspect`, and `platform`).
 - **lint**, on Ubuntu across `linux/amd64`, `darwin/arm64`, `windows/amd64`,
   and `windows/arm64`: checks `gofmt`, `go vet` (with `-unsafeptr=false` for
   the Windows accessibility bridge), `staticcheck` across all modules, and a
@@ -180,7 +180,7 @@ clipboard goes through the viewer's (`ClipboardRequest` and
 works in bring a window to the front, so its viewer allows the app's
 process to with each click and key press, for the app's dialogs; and
 macOS turns the app into an accessory application while a dialog is up
-(`runtime/remote_darwin.go`).
+(`platform/remote_darwin.go`).
 
 The point is a restart that keeps the window: a code change rebuilds and
 restarts only the app, while the window stays where it was, keeps the
@@ -254,7 +254,7 @@ those guides as historical measurements; rerun them on your target hardware.
 | Optional app packages | [router/](../router/) (page and layout routing), [i18n/](../i18n/) (application localization) |
 | Shipping and distribution | [ship/installer/](../ship/installer/) (Go-authored Windows and macOS installers), [ship/updater/](../ship/updater/) (Sparkle 2-compatible auto-updater and UI) |
 | Developer and recording tools | [dev/record/](../dev/record/) (scripted offscreen GIF and PNG recording), [dev/uitest/](../dev/uitest/) (offscreen GPU pixel rendering for tests) |
-| Platform services | [runtime/](../runtime/) (file and message dialogs, clipboard, `OpenURL`, `Reveal`, `ClaimInstance`, `SystemLanguages`, `SetOpenAtLogin`/`OpenAtLogin`, and `BundleID`) |
+| Platform services | [platform/](../platform/) (file and message dialogs, clipboard, `OpenURL`, `Reveal`, `ClaimInstance`, `SystemLanguages`, `SetOpenAtLogin`/`OpenAtLogin`, and `BundleID`) |
 | Accessibility and semantics | [a11y/](../a11y/) (the vocabulary), [internal/platform/a11ybridge/](../internal/platform/a11ybridge/) (the platform bridges), [semantics.go](../semantics.go) |
 | Styling and animation | [environment.go](../environment.go) (styles), [anim.go](../anim.go) (easing curves and the animator), [timeline.go](../timeline.go) (`Timeline`), [widget/transition.go](../widget/transition.go), [paint_effects.go](../paint_effects.go) (the Canvas's blurs, shadows, edge fades and transforms), [widget/composite.go](../widget/composite.go) (`Opacity`, `Blur`, `BackdropBlur`, `Transform` and `ClipPath` on them), [internal/kinetics/](../internal/kinetics/) (easing curves, springs, and scroll and touch physics) — see [Styling and themes](styling.md) |
 | Overlays and images | [widget/popup.go](../widget/popup.go) (`Popup`), [overlay.go](../overlay.go) (the window's `Overlay`), [paint_image.go](../paint_image.go) (`Canvas.DrawImage`), [widget/image.go](../widget/image.go), [widget/internal/imgcache/](../widget/internal/imgcache/) (the cache `widget.AsyncImage` loads into) |

@@ -9,7 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	"github.com/ironpark/ggui/ui/icons/lucide"
+	"github.com/ironpark/ggui/ui/icons/lucideset"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -142,7 +142,7 @@ func sidebarView(m *model) ggui.Widget {
 				// Only the rows whose selection changes rebuild.
 				selected := m.Table.Map(func(s string) bool { return s == name })
 				group = append(group, ggui.View(selected, func(selected bool) ggui.Widget {
-					b := ui.ButtonOf(label, func() { m.selectTable(name) }).Name(name).BindDisabled(m.Busy).Pad(6, 8)
+					b := ui.ButtonWith(label, func() { m.selectTable(name) }).Name(name).BindDisabled(m.Busy).Pad(6, 8)
 					if selected {
 						return widget.Box(widget.Row(widget.Box().Width(2).Fill(uitheme.Primary), widget.Expanded(b.Secondary())).Stretch())
 					}
@@ -177,7 +177,7 @@ func welcomeView(m *model) ggui.Widget {
 				border, fill, title = uitheme.Primary, uitheme.Accent, "Release to open"
 			}
 			return widget.Box(widget.Row(widget.Column(
-				lucide.Icon("file").Size(28).Color(uitheme.MutedFg),
+				lucideset.Icon("file").Size(28).Color(uitheme.MutedFg),
 				widget.Text(title),
 				ui.Caption(".db · .sqlite · .sqlite3"),
 				ui.Button("Open database", m.choose).BindDisabled(m.Busy),
@@ -190,7 +190,7 @@ func welcomeView(m *model) ggui.Widget {
 func dataView(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 	loaded := m.Loaded.Map(func(s string) bool { return s != "" })
 	grid := ggui.If(loaded, func() ggui.Widget { return resultGrid(m.Data, m) }).Else(func() ggui.Widget {
-		return widget.Center(ui.Empty("No table selected", "Choose a table, or use SQL to create your first one."))
+		return widget.Center(ui.EmptyState("No table selected", "Choose a table, or use SQL to create your first one."))
 	})
 	return widget.Column(
 		widget.Padding(dataToolbar(m, unavailable), 8, 10),
@@ -358,7 +358,7 @@ func sqlView(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 func historyDialog(m *model) ggui.Widget {
 	return ui.Dialog(m.HistoryOpen, widget.Box(widget.Scroll(ggui.View(m.History, func(history []string) ggui.Widget {
 		if len(history) == 0 {
-			return ui.Empty("No queries yet", "Your last 20 successful statements appear here.")
+			return ui.EmptyState("No queries yet", "Your last 20 successful statements appear here.")
 		}
 		rows := []ggui.Widget{}
 		for _, text := range history {
@@ -372,9 +372,9 @@ func historyDialog(m *model) ggui.Widget {
 func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
 	return ggui.View(source, func(r result) ggui.Widget {
 		if len(r.Columns) == 0 {
-			return widget.Center(ui.Empty("Ready when you are", "Run a query to see its results here."))
+			return widget.Center(ui.EmptyState("Ready when you are", "Run a query to see its results here."))
 		}
-		cols := make([]ui.Column[record], len(r.Columns))
+		cols := make([]ui.TableColumn[record], len(r.Columns))
 		total := 0.0
 		sort := m.tableSort()
 		for i, name := range r.Columns {
@@ -393,7 +393,7 @@ func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
 			if meta.PK > 0 {
 				label = widget.Row(widget.Text("◆").Color(uitheme.Primary), label).Gap(6)
 			}
-			cols[i].Header = ui.ButtonOf(label, func() { m.sortColumn(name) }).Name("Sort by "+name).Ghost().Pad(0, 0).BindDisabled(m.Busy)
+			cols[i].Header = ui.ButtonWith(label, func() { m.sortColumn(name) }).Name("Sort by "+name).Ghost().Pad(0, 0).BindDisabled(m.Busy)
 		}
 		selectRow := ui.Col("", func(row ggui.Readable[record]) ggui.Widget {
 			id := ggui.Peek(row).ID
@@ -404,7 +404,7 @@ func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
 		some := ggui.Derived(func() bool { n := len(m.Selections.Get()); return n > 0 && n < len(m.Data.Get().Rows) })
 		selectRow.Header = ui.Checkbox(ggui.Bind(m.pageSelected, m.selectPage), "").Name("Select page").
 			BindDisabled(cannotSelect).BindIndeterminate(some)
-		cols = append([]ui.Column[record]{selectRow}, cols...)
+		cols = append([]ui.TableColumn[record]{selectRow}, cols...)
 		table := ui.Table(ggui.State(r.Rows), func(row record) int { return row.ID }, cols...).
 			BindSelectedRows(m.Selections).
 			OnSelect(func(row record) { m.selectRow(row.ID, !m.Selections.Get()[row.ID]) }).
@@ -420,7 +420,7 @@ func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
 			}
 		})
 		box := widget.Box(grid)
-		empty := widget.Center(ui.Empty("No matching rows", "Clear the filter or choose another table."))
+		empty := widget.Center(ui.EmptyState("No matching rows", "Clear the filter or choose another table."))
 		scroll := widget.Scroll(box).Horizontal()
 		// Size the viewport from the workspace, keeping the column headings and
 		// pagination visible while only the table body scrolls vertically.

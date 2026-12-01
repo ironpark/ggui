@@ -165,7 +165,7 @@ var AppTheme = theme.Config{
     Heading:    theme.FontGeistMono, // registered via theme.RegisterFont("Geist Mono", geist.Mono)
     MenuAccent: theme.MenuAccentBold,
     MenuColor:  theme.MenuColorInverted,
-    Icons:      theme.IconsLucide, // registered by linking ui/icons/lucide
+    Icons:      theme.IconsLucide, // registered by linking ui/icons/lucideset
 }
 
 // Apply globally, bind appearance, or scope a preview:
@@ -213,11 +213,17 @@ them, which a ggui popup does not, so they are not offered.
 
 `Icons` names an icon library for the recipe's themes to carry. `ui/theme`
 cannot import the icon packages, which import it, so a library is a choice once
-it is registered. The bundled sets register themselves when linked; another set
-registers with `theme.RegisterIcons`:
+it is registered. The bundled sets (`ui/icons/lucideset`, `ui/icons/tablerset`,
+`ui/icons/heroiconsset`) register themselves when linked, and their `*set`
+package names do not collide with the full glyph modules (`icons/lucide`,
+`icons/tabler`, `icons/heroicons`). Another set registers with
+`theme.RegisterIcons`:
 
 ```go
-import _ "github.com/ironpark/ggui/ui/icons/tabler"
+import (
+    "github.com/ironpark/ggui/icons/tabler"         // optional full glyph module
+    _ "github.com/ironpark/ggui/ui/icons/tablerset" // registers theme.IconsTabler
+)
 
 recipe := theme.Config{Icons: theme.IconsTabler}
 ```

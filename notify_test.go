@@ -59,7 +59,7 @@ func TestProbeClickNotificationRunsHandlersOnTheUIThread(t *testing.T) {
 	read := State("")
 	var got []NotificationResponse
 	p := ProbeBuilder(func() Widget {
-		UseHost().OnNotification(func(r NotificationResponse) {
+		CurrentHost().OnNotification(func(r NotificationResponse) {
 			got = append(got, r)
 			read.Set(r.Data) // a write a handler off the UI thread could not make
 		})

@@ -6,9 +6,8 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
-
-	"github.com/ironpark/ggui/runtime"
 )
 
 // instanceName is the id App.SingleInstance last claimed: the app's id
@@ -58,7 +57,7 @@ const (
 //
 // The id is returned as it was given. A reverse-DNS id is a valid file
 // name everywhere; an id of the app's own making may need its slashes and
-// colons replaced before it names a file. Pass it to runtime.SetOpenAtLogin,
+// colons replaced before it names a file. Pass it to platform.SetOpenAtLogin,
 // and it names the directory its windows remember their placements in,
 // and on X11 its windows' class, which a desktop file's StartupWMClass is
 // matched against. It may be called from any goroutine.
@@ -94,7 +93,7 @@ func appIDOf(exe string) (string, idSource) {
 	if p := instanceName.Load(); p != nil {
 		instance = *p
 	}
-	return chooseAppID(runtime.BundleID(), buildID, instance, exe)
+	return chooseAppID(platform.BundleID(), buildID, instance, exe)
 }
 
 // chooseAppID is the first set of the bundle identifier, the linked build

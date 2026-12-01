@@ -8,14 +8,14 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	goruntime "runtime"
+	"runtime"
 	"strings"
 	"sync"
 
 	"github.com/ironpark/ggui/internal/devstate"
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 	"github.com/ironpark/ggui/internal/robustio"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 )
 
 // A window whose Config names a Remember key reopens where it was last
@@ -226,7 +226,7 @@ func (a *App) placementFile() *placementStore {
 // placementPath is where the placements of the app named id are kept, or ""
 // where there is nowhere to keep them.
 func placementPath(id string) string {
-	if goruntime.GOOS == "js" {
+	if runtime.GOOS == "js" {
 		return ""
 	}
 	dir, err := os.UserConfigDir()
@@ -260,7 +260,7 @@ func placementDirName(id string) string {
 // else the main window's title as New was given it, or else the
 // executable's name.
 func (a *App) identity() string {
-	if id, src := chooseAppID(runtime.BundleID(), buildID, a.instanceID, ""); src > idExecutable {
+	if id, src := chooseAppID(platform.BundleID(), buildID, a.instanceID, ""); src > idExecutable {
 		return id
 	}
 	if a.title != "" {

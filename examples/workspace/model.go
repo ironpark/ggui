@@ -40,7 +40,7 @@ type model struct {
 	Team       *ggui.DerivedValue[[]string]
 	Summary    *ggui.DerivedValue[summary]
 	Validation *ggui.DerivedValue[string]
-	Progress   *ggui.Tweened[float64]
+	Progress   *ggui.TweenValue[float64]
 	nextID     int
 	pendingID  int
 }

@@ -38,7 +38,7 @@ Choose the smallest reactive boundary that expresses the change:
 | Keep state through those replacements | `Remember` |
 | Hold unvalidated input edits until they commit | `Draft` (see [Text input and validation](forms.md#text-input-and-validation)) |
 | Keep state through `ggui dev`'s restart after a save | `State(v).Keep(key)` |
-| Switch branches or reset an identity | `If` or `Key` |
+| Switch branches or reset an identity | `If` or `Keyed` |
 | Animate a branch out before removing it | `widget.Presence` |
 | Build rows once from a plain slice | `widget.List`, or `ggui.Children` for another container |
 | Follow a list whose rows have no identity | `widget.Each` (rows reused by position) |
@@ -280,7 +280,7 @@ func Counter() ggui.Widget {
 ```
 
 Every builder runs untracked: app and `Component` setup, and the callbacks of
-`View`, `If`, `Key` and `Each`. A snapshot expression such as
+`View`, `If`, `Keyed` and `Each`. A snapshot expression such as
 `Text(fmt.Sprint(count.Get()))` in one shows the value once and never again.
 `TextOf`, `Textf` and reactive control bindings follow the value instead. A
 `ggui_debug` build reports every place a builder reads a signal, once; read it
@@ -331,7 +331,7 @@ ggui.View(fields, func(fs []FieldSpec) ggui.Widget {
 A value lasts as long as builds keep asking for it. One that a View's build
 stops asking for is let go when that build ends, and so is one asked for by a
 View its parent rebuilt without; asking again later makes a fresh one. Keys
-belong to the nearest `Component`, `If` or `Key` branch, or `Each` row,
+belong to the nearest `Component`, `If` or `Keyed` branch, or `Each` row,
 together with the value's type, and everything remembered there goes when
 it does. `init` runs untracked under an owner of its own, so a `Derived` or
 `Effect` it makes lasts exactly as long as the value. Outside every builder,
@@ -406,7 +406,7 @@ ggui.If(signedIn, func() ggui.Widget {
     return LoginScreen()
 })
 
-ggui.Key(documentID, func(id string) ggui.Widget {
+ggui.Keyed(documentID, func(id string) ggui.Widget {
     return Editor(id)
 })
 ```
@@ -414,11 +414,11 @@ ggui.Key(documentID, func(id string) ggui.Widget {
 `If` creates only the active branch; `.ElseIf` and `.Else` add branches.
 Leaving a branch disposes its state, effects and resources. Returning creates
 a fresh instance. Branch factories are builders, untracked like the rest; use
-bindings or `View` inside them. `Key` recreates its subtree when its comparable key changes.
+bindings or `View` inside them. `Keyed` recreates its subtree when its comparable key changes.
 Configure fluent blocks before mount; later configuration panics.
 
-A widget of your own mounts subtrees the way `Key`, `Switcher` and the rows
-of `EachKeyed` do with a `Scope`, the place a builder runs: `UseScope()` in
+A widget of your own mounts subtrees the way `Keyed`, `Switcher` and the rows
+of `EachKeyed` do with a `Scope`, the place a builder runs: `CurrentScope()` in
 a component's setup takes it, and `scope.Mount(build)` builds a subtree there
 as a branch is built, untracked, with a `Remember` memory and an identity of
 its own, returning it with the `Cleanup` that disposes it. What is mounted
@@ -434,7 +434,7 @@ does when a key mounts, calls `Invalidate()` on itself:
 
 ```go
 comp = ggui.Component(func() ggui.Widget {
-    scope := ggui.UseScope()
+    scope := ggui.CurrentScope()
     ggui.Follow(page, func(p Page) {
         if dispose != nil {
             dispose()
@@ -447,8 +447,8 @@ comp = ggui.Component(func() ggui.Widget {
 ```
 
 The keyboard key type is `KeyboardKey`; constants such as `KeyEnter` and the
-`KeyEvent.Key` field retain their names. Widget `.Key(id)` setters still assign
-input identity and are distinct from the `Key` control-flow block.
+`KeyEvent.Key` field retain their names. Widget `.Key(id)` setters assign
+input identity and are distinct from the `Keyed` control-flow block.
 
 ## Keyed lists
 

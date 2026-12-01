@@ -119,7 +119,7 @@ jobs:
       - name: Test the remote display build
         shell: bash
         run: |
-          go test -tags ggwd_remote . ./internal/platform/... ./runtime
+          go test -tags ggwd_remote . ./internal/platform/... ./platform
           go build -tags ggwd_remote,ggui_inspector,ggui_debug -o "$RUNNER_TEMP/counter-remote" ./examples/counter
 
   # The ggui command and its watcher, beside the library's tests rather than
@@ -459,7 +459,7 @@ jobs:
           GOOS=js GOARCH=wasm go test
           -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
           ./internal/reactive/goid ./internal/reactive ./internal/textedit
-          ./a11y ./inspect ./runtime
+          ./a11y ./inspect ./platform
 
   # Each fuzz target's seeds already run in test; this explores a little
   # beyond them, nightly and by hand, as it takes five minutes and finds

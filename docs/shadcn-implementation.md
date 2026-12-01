@@ -24,7 +24,7 @@ optional web prop.
 | [Badge](https://ui.shadcn.com/docs/components/base/badge) | `Badge` | Native; ghost/link variants, icons and `OnTap` |
 | [Breadcrumb](https://ui.shadcn.com/docs/components/base/breadcrumb) | `Breadcrumb / Crumb` | Native; chevron separator and `SeparatorOf` |
 | [Bubble](https://ui.shadcn.com/docs/components/base/bubble) | `chat.Bubble` (`ui/chat`) | Native |
-| [Button](https://ui.shadcn.com/docs/components/base/button) | `Button / ButtonOf` | Native; leading and trailing icons |
+| [Button](https://ui.shadcn.com/docs/components/base/button) | `Button / ButtonWith` | Native; leading and trailing icons |
 | [Button Group](https://ui.shadcn.com/docs/components/base/button-group) | `ButtonGroup / ButtonGroupText / ButtonGroupSeparator` | Native; joined children, text and separators |
 | [Calendar](https://ui.shadcn.com/docs/components/base/calendar) | `Calendar / CalendarRange / CalendarMultiple` | Native; selection modes, `Months(n)` and caption dropdowns |
 | [Card](https://ui.shadcn.com/docs/components/base/card) | `Card / CardMedia / CardHeader / CardContent / CardFooter` | Native; sections, `CardMedia`, small size and `OnTap` |
@@ -32,7 +32,7 @@ optional web prop.
 | [Chart](https://ui.shadcn.com/docs/components/base/chart) | `chart.Area / chart.Bar / chart.Line / chart.Pie / chart.Radar / chart.Radial` (`ui/chart`) | Native |
 | [Checkbox](https://ui.shadcn.com/docs/components/base/checkbox) | `Checkbox` | Native |
 | [Code Block](https://ui.shadcn.com/docs/components/base/code-block) | `CodeBlock / CodeBlockOf` | Native |
-| [Collapsible](https://ui.shadcn.com/docs/components/base/collapsible) | `Collapsible / CollapsibleOf` | Native; supports custom trigger |
+| [Collapsible](https://ui.shadcn.com/docs/components/base/collapsible) | `Collapsible / CollapsibleWith` | Native; supports custom trigger |
 | [Combobox](https://ui.shadcn.com/docs/components/base/combobox) | `Combobox / ComboboxMultiple` | Native; multiple selection, editable input trigger and clear button |
 | [Command](https://ui.shadcn.com/docs/components/base/command) | `Command / CommandDialog` | Native; groups, separators and icons |
 | [Context Menu](https://ui.shadcn.com/docs/components/base/context-menu) | `ContextMenu / NativeContextMenu` | Native |
@@ -42,7 +42,7 @@ optional web prop.
 | [Direction](https://ui.shadcn.com/docs/components/base/direction) | `ggui.Directionality` | Native; honored by core layout/text and UI controls |
 | [Drawer](https://ui.shadcn.com/docs/components/base/drawer) | `Drawer` | Native; handle drag, snap points and opt-in handle bar |
 | [Dropdown Menu](https://ui.shadcn.com/docs/components/base/dropdown-menu) | `Menu / MenuLabel / MenuCheckbox / MenuRadioGroup / MenuSub` | Native; labels, icons, check/radio rows, destructive rows and submenus |
-| [Empty](https://ui.shadcn.com/docs/components/base/empty) | `Empty` | Native; media icon and outline |
+| [Empty](https://ui.shadcn.com/docs/components/base/empty) | `EmptyState` | Native; media icon and outline |
 | [Field](https://ui.shadcn.com/docs/components/base/field) | `Field / FieldGroup / FieldSet / FieldSeparator / FieldCard / FieldContent / FieldTitle / FieldDescription` | Native; associated label, horizontal layout, field sets, choice cards and error lists |
 | [Hover Card](https://ui.shadcn.com/docs/components/base/hover-card) | `HoverCard` | Native; side, alignment and delays |
 | [Input](https://ui.shadcn.com/docs/components/base/input) | `TextField` | Native |
@@ -58,7 +58,7 @@ optional web prop.
 | [Native Select](https://ui.shadcn.com/docs/components/base/native-select) | `NativeSelect` | Native; platform menu with themed fallback |
 | [Navigation Menu](https://ui.shadcn.com/docs/components/base/navigation-menu) | `NavigationMenu` | Native; links, dropdowns and hover-open |
 | [Pagination](https://ui.shadcn.com/docs/components/base/pagination) | `Pagination` | Native |
-| [Popover](https://ui.shadcn.com/docs/components/base/popover) | `Popover / PopoverOf` | Native; sides, alignment and controlled open state |
+| [Popover](https://ui.shadcn.com/docs/components/base/popover) | `Popover / PopoverWith` | Native; sides, alignment and controlled open state |
 | [Progress](https://ui.shadcn.com/docs/components/base/progress) | `Progress / ProgressRing` | Native; label, value and ring variants |
 | [Questionnaire](https://ui.shadcn.com/docs/components/base/questionnaire) | `chat.Questionnaire` (`ui/chat`) | Native |
 | [Radio Group](https://ui.shadcn.com/docs/components/base/radio-group) | `Radios / Radio` | Native; vertical default, horizontal option and invalid state |
@@ -76,7 +76,7 @@ optional web prop.
 | [Tabs](https://ui.shadcn.com/docs/components/base/tabs) | `Tabs` | Native; vertical/horizontal, manual/auto activation, disabled tabs and RTL |
 | [Textarea](https://ui.shadcn.com/docs/components/base/textarea) | `TextField(...).Multiline()` | Native |
 | [Toast](https://ui.shadcn.com/docs/components/base/toast) | `NewToaster / Toast` | Native; typed notices, loading updates and six positions |
-| [Toggle](https://ui.shadcn.com/docs/components/base/toggle) | `Toggle / ToggleOf` | Native; label and custom/icon content |
+| [Toggle](https://ui.shadcn.com/docs/components/base/toggle) | `Toggle / ToggleWith` | Native; label and custom/icon content |
 | [Toggle Group](https://ui.shadcn.com/docs/components/base/toggle-group) | `ToggleGroup / ToggleGroupMultiple` | Native; single/multiple selection, outline and joined spacing |
 | [Tooltip](https://ui.shadcn.com/docs/components/base/tooltip) | `Tooltip` | Native; arrow, sides and shortcut hints |
 | [Trace](https://ui.shadcn.com/docs/components/base/trace) | `chat.Trace` (`ui/chat`) | Native |
@@ -86,8 +86,8 @@ optional web prop.
 
 | Area | Public API and behavior |
 | --- | --- |
-| Anchored content | `Popover` / `PopoverOf`, controlled `BindOpen`, `Trigger`, `Title` / `Description`, logical `Align`, 288px default panel, outside/Escape dismissal and focus restoration, including nested and text-only panels. Nonmodal by default; `Modal(true)` opts into trapping. |
-| Navigation | `NavigationMenu`, `NavigationMenuItem`, `NavigationMenuLink` / `NavigationMenuLinkOf`; real link semantics, active destinations, shared rich panel, keyboard navigation and RTL order. |
+| Anchored content | `Popover` / `PopoverWith`, controlled `BindOpen`, `Trigger`, `Title` / `Description`, logical `Align`, 288px default panel, outside/Escape dismissal and focus restoration, including nested and text-only panels. Nonmodal by default; `Modal(true)` opts into trapping. |
+| Navigation | `NavigationMenu`, `NavigationMenuItem`, `NavigationMenuLink` / `NavigationMenuLinkWith`; real link semantics, active destinations, shared rich panel, keyboard navigation and RTL order. |
 | Tooltip | Matching arrow with collision-side placement; `Arrow(false)` opt-out, Escape dismissal, `Disabled` / `BindDisabled` independent from the trigger. |
 | Select | Selected-item alignment by default; `AlignItemWithTrigger(false)` restores edge placement. Arrows open the closed list, Home/End reach its ends and typed letters search the options. `NativeSelect` / `Native(true)` attempts a platform menu and falls back to the themed popup. |
 | Sliders | `RangeSlider` accepts any number of values with independent focus/accessible ranges, `MinGap`, named thumbs and copied callbacks; scalar/range sliders support `Vertical`, RTL, `Step`, `LargeStep` and commits. |
@@ -99,11 +99,11 @@ optional web prop.
 | Combobox | An editable input as the trigger that filters as it is typed in, with focus kept there; `ClearButton`, `Empty`; `ComboboxMultiple` with its search inline after removable chips, checked rows, keyboard toggles/backspace, live options and copied selection callbacks. |
 | Calendars | `CalendarRange` / `CalendarMultiple`, inclusive civil dates, required/count/night limits, disabled-interior policy, controlled rejection, copied/sorted selection callbacks. |
 | Direction | Tabs, button/toggle groups, toggle glyph/label placement, sliders, calendar, pagination icons, sidebar labels/border and resizable panes honor `Directionality`. Code content deliberately stays LTR. |
-| Buttons and groups | `Button.Icon` / `TrailingIcon`; `ToggleOf`; `ButtonGroup` joins its children with squared inner corners and shared borders and takes `ButtonGroupText` / `ButtonGroupTextOf` and `ButtonGroupSeparator`, while text fields and input groups in it take the spare width and a `Select` joins as a button does; `ToggleGroup.Outline` / `Size` / `Spacing(0)`; `KbdGroup`. |
+| Buttons and groups | `Button.Icon` / `TrailingIcon`; `ToggleWith`; `ButtonGroup` joins its children with squared inner corners and shared borders and takes `ButtonGroupText` / `ButtonGroupTextWith` and `ButtonGroupSeparator`, while text fields and input groups in it take the spare width and a `Select` joins as a button does; `ToggleGroup.Outline` / `Size` / `Spacing(0)`; `KbdGroup`. |
 | Fields | `Checkbox` / `Radio` / `Radios` / `Switch` / `Select` / `Button` / `Toggle` / `InputOTP` `.Invalid(v)` (all except `Select` also support `.BindInvalid(reader)`); `Switch.Small`; `Field.Horizontal` / `ControlFirst` / `Card` / `Errors` / `BindErrors`; `FieldCard(control, content).ControlFirst`, `FieldContent`, `FieldTitle`, `FieldDescription`; `FieldGroup`, `FieldSet(...).Legend / Description`, `FieldSeparator().Label`; `InputGroup.Top` / `Bottom` / `Multiline`; `Select.Placeholder` / `GroupBy` / `DisabledOption` / `Small`. |
 | Overlays | `PopupWidget.Side` / `AlignOffset` / `MatchAnchorWidth` / `FocusOnOpen`; `Dialog.Description` / `Footer` / `TopAt`; `Sheet.Description` / `Footer` / `HandleBar`; `AlertDialog.Small` / `Media`; `Popover`, `HoverCard` and `Tooltip` `.Side` / `Align` / `AlignOffset` over `widget.PopupSide`. |
 | Menus | `MenuLabel`, `MenuSub`, `MenuCheckbox`, `MenuRadioGroup`; `MenuItem.Icon` / `Inset` / `Destructive`; `CommandSeparator`, `CommandEntry.Icon`; menus draw in `Theme.Menu()`. |
-| Cards and feedback | `Card` sections (`CardMedia`, `CardHeader(...).Action`, `CardContent`, `CardFooter(...).Justify`), `Card.Small` / `OnTap`; toast types, `ToastMessage.Loading` / `Countdown`, `Toaster.Position` / `Update`; `AvatarGroup`, `Avatar.Small` / `Large` / `Badge` / `BadgeIcon`; `ItemGroup`, `ItemSeparator`, `Item.MediaIcon` / `Header` / `Footer` / `Muted` / `Small` / `OnTap`; `Empty.MediaIcon` / `Outline`; `Alert.Icon`; `Badge.Ghost` / `Link` / `Icon` / `OnTap`; `Progress.Label` / `ShowValue` / `FormatValue`; `Spinner.Color`. |
+| Cards and feedback | `Card` sections (`CardMedia`, `CardHeader(...).Action`, `CardContent`, `CardFooter(...).Justify`), `Card.Small` / `OnTap`; toast types, `ToastMessage.Loading` / `Countdown`, `Toaster.Position` / `Update`; `AvatarGroup`, `Avatar.Small` / `Large` / `Badge` / `BadgeIcon`; `ItemGroup`, `ItemSeparator`, `Item.MediaIcon` / `Header` / `Footer` / `Muted` / `Small` / `OnTap`; `EmptyState.MediaIcon` / `Outline`; `Alert.Icon`; `Badge.Ghost` / `Link` / `Icon` / `OnTap`; `Progress.Label` / `ShowValue` / `FormatValue`; `Spinner.Color`. |
 | Data | `Calendar.Months(n)`, `CaptionDropdown`, `DropdownYears`, `MonthNames`; `DateRangePicker` with `FormatRange` / `OnRangeChange`; `Table.Footer` / `Caption`. |
 | Sidebar | `SidebarEntry.Icon` / `Badge` / `Action` / `Sub` / `Collapsible` / `Tooltip` and the rest; `SidebarSeparator`, `SidebarSkeleton`, `SidebarCustom`; `Sidebar.Collapsible(SidebarCollapseIcon)`, `Variant`, `Side`, `Rail`, `Shortcut`, `HeaderItems` / `FooterItems`; `SidebarTrigger`, `SidebarInset`. |
 | Theme | `theme.Config` with `Radius`, `MenuAccent`, `MenuColor`, `Chart`, fonts and `Icons`; `theme.Mode`, `BindMode` and `ui.ThemeMode`; the Vega, Maia, Lyra, Mira and Luma styles beside Nova and Rhea. |
@@ -142,7 +142,7 @@ See [forms](forms.md), [navigation](data-and-navigation.md), and
   `.HandleBar(true)` draws the handle bar and `.CloseButton(true)` adds a close
   button.
 - `Avatar` defaults to 32px, `Spinner` uses the theme's 16px `IconSize` in the
-  inherited text color, and `Empty` has no border until `.Outline()`.
+  inherited text color, and `EmptyState` has no border until `.Outline()`.
 - Toasts stack with 500ms motion and show no countdown bar unless `.Countdown()`
   is set.
 - `Sidebar` defaults to 256px wide.
@@ -181,7 +181,7 @@ composition.
   supplied. Disabled entries are skipped during keyboard traversal. Links stay
   open unless `CloseOnClick(true)` is set.
 - Menus draw opaque: shadcn's translucent, blurred menu color is not offered.
-  The bundled `ui/icons/{lucide,tabler,heroicons}` packages hold the 23 semantic
+  The bundled `ui/icons/{lucideset,tablerset,heroiconsset}` packages hold the 23 semantic
   control roles; for the complete libraries, use the standalone tree-shaken
   `icons/{lucide,tabler,heroicons}` modules (see [Icons](fonts.md#icons)).
 - RTL support applies to the controls named above and existing core layout/text.

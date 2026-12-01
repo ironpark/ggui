@@ -12,7 +12,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 )
 
 // Context holds the live reactive state, metadata, navigation controls, and
@@ -45,7 +45,7 @@ type Context struct {
 	iconTex     *ggfx.Image
 
 	post     func(func())
-	dialogs  runtime.Dialogs
+	dialogs  platform.Dialogs
 	closeWin func()
 
 	optMu      sync.Mutex
@@ -328,7 +328,7 @@ func (c *Context) BrowseFolder() {
 	}
 	cur := ggui.Peek(c.InstallDir)
 	go func() {
-		picked, err := c.dialogs.PickFolder(runtime.FileDialog{
+		picked, err := c.dialogs.PickFolder(platform.FileDialog{
 			Title:     "Choose install folder",
 			Directory: cur,
 		})

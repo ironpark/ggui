@@ -9,7 +9,7 @@ import (
 	"testing/fstest"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 )
 
 func newProbe(t *testing.T) (*model, *ggui.Probe) {
@@ -26,7 +26,7 @@ func newProbe(t *testing.T) (*model, *ggui.Probe) {
 func TestDialogsFillTheList(t *testing.T) {
 	t.Parallel()
 	m, p := newProbe(t)
-	stub := p.Dialogs().(*runtime.StubFilePicker)
+	stub := p.Dialogs().(*platform.StubFilePicker)
 	stub.Paths = []string{"/pictures/a.png", "/pictures/b.png"}
 
 	p.Tap("Open…")

@@ -56,16 +56,21 @@ func (a Axis) Constraints(mainMin, mainMax, crossMin, crossMax float64) Constrai
 	return Constraints{MinH: mainMin, MaxH: mainMax, MinW: crossMin, MaxW: crossMax}
 }
 
-// Direction is a flow's reading direction. It mirrors horizontal positions.
-type Direction uint8
+// TextDirection is a flow's reading direction. It mirrors horizontal positions.
+type TextDirection uint8
+
+// Direction is a deprecated alias for TextDirection.
+//
+// Deprecated: use TextDirection.
+type Direction = TextDirection
 
 const (
-	LTR Direction = iota
+	LTR TextDirection = iota
 	RTL
 )
 
 // String returns "ltr" or "rtl".
-func (d Direction) String() string {
+func (d TextDirection) String() string {
 	if d == RTL {
 		return "rtl"
 	}

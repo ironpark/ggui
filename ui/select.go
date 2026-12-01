@@ -105,7 +105,7 @@ func (s *SelectWidget[T]) show() {
 				entries[j] = entries[j].BindEnabled(ggui.Const(false))
 			}
 		}
-		if w := ggui.UseWindow(); w != nil && w.ShowContextMenu(s.anchorRect.Origin.Add(ggui.Pt(0, s.anchorRect.Size.H)), entries...) {
+		if w := ggui.CurrentWindow(); w != nil && w.ShowContextMenu(s.anchorRect.Origin.Add(ggui.Pt(0, s.anchorRect.Size.H)), entries...) {
 			return
 		}
 	}
@@ -155,7 +155,7 @@ func (s *SelectWidget[T]) build() {
 		if s.group != nil {
 			group := s.group(value)
 			if i > 0 && group != previous {
-				rows = append(rows, MenuDivider())
+				rows = append(rows, MenuSeparator())
 			}
 			if group != "" && (i == 0 || group != previous) {
 				rows = append(rows, &MenuLabelWidget{text: Caption(group).NoWrap()})

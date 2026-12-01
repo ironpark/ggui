@@ -10,7 +10,7 @@
 // this one.
 //
 // The ui package draws its controls with a small Lucide set of its own,
-// github.com/ironpark/ggui/ui/icons/lucide; Set here is the same roles from
+// github.com/ironpark/ggui/ui/icons/lucideset; Set here is the same roles from
 // this package's icons.
 package lucide
 

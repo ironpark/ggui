@@ -4,13 +4,13 @@ import (
 	"log"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/fonts/remote"
+	"github.com/ironpark/ggui/fonts/webfont"
 )
 
 func setupEmojiFont() {
 	font := ggui.Resource(func() string {
 		return "assets/NotoColorEmoji.ttf?v=15671215ab76"
-	}, remote.Load)
+	}, webfont.Load)
 	ggui.Effect(func() ggui.Cleanup {
 		state := font.Get()
 		switch state.Status {

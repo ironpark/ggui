@@ -46,8 +46,8 @@ func State[T any](v T) *StateValue[T] { return reactive.State(v) }
 func Derived[T any](fn func() T) *DerivedValue[T] { return reactive.Derived(fn) }
 
 // Sprintf formats like fmt.Sprintf, reading arguments that implement
-// GetAny() any on each computation. StateValue, DerivedValue, Lens, Tweened
-// and Sprung implement that method. Other arguments pass through unchanged;
+// GetAny() any on each computation. StateValue, DerivedValue, Lens, TweenValue
+// and SpringValue implement that method. Other arguments pass through unchanged;
 // Readable's Get() alone is not enough. Adapt a custom Readable with
 // Derived(reader.Get), or format its Get() inside a Derived callback.
 func Sprintf(format string, args ...any) *DerivedValue[string] {
@@ -640,7 +640,7 @@ func Await[T any](source Readable[AsyncState[T]]) *AwaitWidget[T] {
 			status  AsyncStatus
 		}
 		selected := Derived(func() branch { s := source.Get(); return branch{s.RequestID, s.Status} })
-		return Key(selected, func(b branch) Widget {
+		return Keyed(selected, func(b branch) Widget {
 			switch b.status {
 			case Pending:
 				if w.pending != nil {
@@ -696,9 +696,9 @@ func (w *AwaitWidget[T]) Vacant() bool { return isEmptyChild(w.comp) }
 // closes first, done never runs.
 //
 //	ui.Button("Open…", func() {
-//		host := ggui.UseHost()
+//		host := ggui.CurrentHost()
 //		ggui.Async(func() (string, error) {
-//			return host.Dialogs().OpenFile(runtime.FileDialog{})
+//			return host.Dialogs().OpenFile(platform.FileDialog{})
 //		}, func(path string, err error) {
 //			if err == nil {
 //				m.Path.Set(path)
@@ -709,7 +709,7 @@ func (w *AwaitWidget[T]) Vacant() bool { return isEmptyChild(w.comp) }
 // Resource is the form for a value that follows a signal and is cancelled
 // when it changes; Async is for a one-off action.
 func Async[T any](work func() (T, error), done func(T, error)) {
-	post := UseHost().Post
+	post := CurrentHost().Post
 	go func() {
 		v, err := work()
 		post(func() { done(v, err) })

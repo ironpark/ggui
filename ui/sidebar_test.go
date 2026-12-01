@@ -369,7 +369,7 @@ func TestSidebarActionOnHover(t *testing.T) {
 	t.Parallel()
 	pressed := 0
 	bar := ui.Sidebar(ggui.State("a"),
-		ui.SidebarItem("a", "Alpha").Action(ui.ButtonOf(ui.Icon(icons.Plus), func() { pressed++ }).Name("More")).ActionOnHover(),
+		ui.SidebarItem("a", "Alpha").Action(ui.ButtonWith(ui.Icon(icons.Plus), func() { pressed++ }).Name("More")).ActionOnHover(),
 		ui.SidebarItem("b", "Beta"),
 	)
 	p := ggui.NewProbe(bar, ggui.Sz(300, 300))
@@ -432,7 +432,7 @@ func TestSidebarCustomDoesNotHoverPrecedingItem(t *testing.T) {
 		ui.SidebarItem("a", "Alpha"),
 		ui.SidebarItem("b", "Beta").
 			OnTap(func() { itemClicks++ }).
-			Action(ui.ButtonOf(ui.Icon(icons.Plus), nil).Name("BetaAction")).ActionOnHover(),
+			Action(ui.ButtonWith(ui.Icon(icons.Plus), nil).Name("BetaAction")).ActionOnHover(),
 		ui.SidebarSeparator(),
 		ui.SidebarCustom(ui.Button("CustomRow", func() { customClicks++ })),
 		ui.SidebarSection("Foldable").Collapsible().Open(true),

@@ -89,7 +89,7 @@ func CodeBlock(code string) *CodeBlockWidget {
 	c.title = widget.Text("").NoWrap().Ellipsis()
 	c.lang = widget.Text("").NoWrap().Ellipsis()
 	c.glyph = &codeCopyGlyph{owner: c}
-	c.copy = ButtonOf(c.glyph, c.copyCode).Ghost().Size(ButtonIconExtraSmall)
+	c.copy = ButtonWith(c.glyph, c.copyCode).Ghost().Size(ButtonIconExtraSmall)
 	c.body = &codeBlockBody{owner: c, measure: widget.RichText()}
 	c.xScroll = widget.Scroll(c.body).Horizontal().Controller(&c.xController)
 	c.yScroll = widget.Scroll(c.xScroll).Shrink().Controller(&c.yController)

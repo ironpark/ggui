@@ -141,29 +141,34 @@ func Align(c Constraints, x, y float64, measure MeasureFunc) SingleResult {
 	return singleResult(size, child, m)
 }
 
-// Insets is padding on the four sides of a box.
-type Insets struct{ Top, Right, Bottom, Left float64 }
+// EdgeInsets is padding on the four sides of a box.
+type EdgeInsets struct{ Top, Right, Bottom, Left float64 }
+
+// Insets is a deprecated alias for EdgeInsets.
+//
+// Deprecated: use EdgeInsets.
+type Insets = EdgeInsets
 
 // Horizontal returns the left and right padding together.
-func (e Insets) Horizontal() float64 { return e.Left + e.Right }
+func (e EdgeInsets) Horizontal() float64 { return e.Left + e.Right }
 
 // Vertical returns the top and bottom padding together.
-func (e Insets) Vertical() float64 { return e.Top + e.Bottom }
+func (e EdgeInsets) Vertical() float64 { return e.Top + e.Bottom }
 
 // Shrink removes padding from the constraint bounds, flooring at zero.
-func (e Insets) Shrink(c Constraints) Constraints {
+func (e EdgeInsets) Shrink(c Constraints) Constraints {
 	return Constraints{MinW: max(c.MinW-e.Horizontal(), 0), MinH: max(c.MinH-e.Vertical(), 0), MaxW: max(c.MaxW-e.Horizontal(), 0), MaxH: max(c.MaxH-e.Vertical(), 0)}
 }
 
 // Inflate grows size by the padding.
-func (e Insets) Inflate(size Size) Size {
+func (e EdgeInsets) Inflate(size Size) Size {
 	return Size{W: size.W + e.Horizontal(), H: size.H + e.Vertical()}
 }
 
 // BoxStyle sets padding and optional fixed dimensions or maximums, including
 // padding. Zero dimensions/caps are unset. Parent minimums take precedence.
 type BoxStyle struct {
-	Padding                            Insets
+	Padding                            EdgeInsets
 	Width, Height, MaxWidth, MaxHeight float64
 }
 

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 )
 
@@ -22,7 +22,7 @@ type draftField struct {
 	Kind, Value  *ggui.StateValue[string]
 }
 type model struct {
-	dialogs runtime.FilePicker // the host's; see main
+	dialogs platform.FilePicker // the host's; see main
 	db      *sql.DB
 	opened  []*sql.DB // Workers append; adopting removes on the UI thread; close reads after Wait.
 	post    func(func())
@@ -251,11 +251,11 @@ func (m *model) choose() {
 	if m.Busy.Get() {
 		return
 	}
-	path, err := m.dialogs.OpenFile(runtime.FileDialog{Title: "Open SQLite database", Filters: []runtime.FileFilter{
+	path, err := m.dialogs.OpenFile(platform.FileDialog{Title: "Open SQLite database", Filters: []platform.FileFilter{
 		{Name: "SQLite databases", Extensions: []string{"db", "sqlite", "sqlite3", "db3"}},
 		{Name: "All files"},
 	}})
-	if errors.Is(err, runtime.ErrCanceled) {
+	if errors.Is(err, platform.ErrCanceled) {
 		return
 	}
 	if err != nil {
@@ -494,8 +494,8 @@ func (m *model) export(query bool) {
 	if len(r.Columns) == 0 || m.Busy.Get() {
 		return
 	}
-	path, err := m.dialogs.SaveFile(runtime.FileDialog{Title: "Export displayed rows", FileName: "results.csv"})
-	if errors.Is(err, runtime.ErrCanceled) {
+	path, err := m.dialogs.SaveFile(platform.FileDialog{Title: "Export displayed rows", FileName: "results.csv"})
+	if errors.Is(err, platform.ErrCanceled) {
 		return
 	}
 	if err != nil {

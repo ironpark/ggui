@@ -229,12 +229,12 @@ is missing:
   and a window made before `Run` other than the first does not open, with
   a warning. `ggui dev --display=window` opens them all.
 - **Menus and tray icons.** On macOS, `App.SetMenu`'s native menu bar
-  runs in the viewer (`NativeMenu` is true), and on macOS and Windows
+  runs in the viewer (`NativeMenuSupported` is true), and on macOS and Windows
   `App.AddTray`'s system tray icons run in the viewer (`TraySupported`
   is true): icons, titles, tooltips, menus, click handlers, and reactive
   enabled/checked states stay in sync, and both the menu bar and tray
   icons clear cleanly when the app detaches or restarts.
-  `NativeContextMenu` remains false while the viewer shows the app
+  `NativeContextMenuSupported` remains false while the viewer shows the app
   (`Window.ShowContextMenu` returns false; `--display=window` shows
   native popup menus).
 - **Dialogs** open, from the app's process, standing alone in front of

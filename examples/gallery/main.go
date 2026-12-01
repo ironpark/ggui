@@ -161,7 +161,7 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 		ui.SidebarItem("spam", "Spam").Icon(icons.Alert).Disabled(true),
 		ui.SidebarSection("Workspace"),
 		ui.SidebarItem("projects", "Projects").Icon(icons.File).Tooltip("Projects").Collapsible().Open(true).
-			Action(ui.ButtonOf(ui.Icon(icons.Plus), func() { nav.Set("projects/new") }).Name("New project").Ghost().Size(ui.ButtonIconExtraSmall)).ActionOnHover().
+			Action(ui.ButtonWith(ui.Icon(icons.Plus), func() { nav.Set("projects/new") }).Name("New project").Ghost().Size(ui.ButtonIconExtraSmall)).ActionOnHover().
 			Sub(ui.SidebarItem("projects/design", "Design"), ui.SidebarItem("projects/research", "Research")),
 		ui.SidebarItem("settings", "Settings").Icon(icons.Info).Tooltip("Settings"),
 	).Name("Mail navigation").Width(180).Collapsible(ui.SidebarCollapseIcon).BindCollapsed(sidebarCollapsed).Rail(true).Shortcut("cmd+b")
@@ -272,10 +272,10 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 					ui.Button("Large", nil).Size(ui.ButtonLarge).Outline(),
 				).Gap(8),
 				widget.Wrap(
-					ui.ButtonOf(ui.Icon(icons.Plus), nil).Name("Extra small icon").Size(ui.ButtonIconExtraSmall).Outline(),
-					ui.ButtonOf(ui.Icon(icons.Plus), nil).Name("Small icon").Size(ui.ButtonIconSmall).Outline(),
-					ui.ButtonOf(ui.Icon(icons.Plus), nil).Name("Default icon").Size(ui.ButtonIcon).Outline(),
-					ui.ButtonOf(ui.Icon(icons.Plus), nil).Name("Large icon").Size(ui.ButtonIconLarge).Outline(),
+					ui.ButtonWith(ui.Icon(icons.Plus), nil).Name("Extra small icon").Size(ui.ButtonIconExtraSmall).Outline(),
+					ui.ButtonWith(ui.Icon(icons.Plus), nil).Name("Small icon").Size(ui.ButtonIconSmall).Outline(),
+					ui.ButtonWith(ui.Icon(icons.Plus), nil).Name("Default icon").Size(ui.ButtonIcon).Outline(),
+					ui.ButtonWith(ui.Icon(icons.Plus), nil).Name("Large icon").Size(ui.ButtonIconLarge).Outline(),
 					ui.Button("Link", nil).Link(),
 				).Gap(8),
 				widget.Wrap(
@@ -327,7 +327,7 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 						ui.MenuLabel("Text"),
 						ui.MenuItem("Reset text size", func() { size.Set(16) }).Icon(ui.Icon(icons.Undo)),
 						ui.MenuItem("Clear name", func() { name.Set("") }).Icon(ui.Icon(icons.Close)),
-						ui.MenuDivider(),
+						ui.MenuSeparator(),
 						ui.MenuCheckbox("Dark theme", dark),
 					),
 					ui.Captionf("picked %s", fruit),
@@ -357,7 +357,7 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 					ui.MenuItem("Markdown", func() { toasts.Push(ui.Toast("Exported", "Saved as Markdown.").Success()) }),
 					ui.MenuItem("PDF", func() { toasts.Push(ui.Toast("Exported", "Saved as PDF.").Success()) }),
 				).Icon(ui.Icon(icons.Download)),
-				ui.MenuDivider(),
+				ui.MenuSeparator(),
 				ui.MenuItem("Delete notes", func() { toasts.Push(ui.Toast("Notes deleted", "Your project notes have been deleted.").Error()) }).Destructive().Shortcut("cmd+backspace"),
 			).Name("Project notes actions")),
 
@@ -365,7 +365,7 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 				ui.Alert("Changes saved", "Your settings are up to date.").Icon(icons.Check),
 				ui.Alert("Connection interrupted", "You can retry without losing your work.").Destructive().Icon(icons.Alert).
 					Action(ui.Button("Retry", func() { progress.Set(0) }).Size(ui.ButtonExtraSmall).Outline()),
-				ui.Empty("No attachments", "Add a file to get started.").
+				ui.EmptyState("No attachments", "Add a file to get started.").
 					MediaIcon(icons.File).Action(ui.Button("Add sample", func() { progress.Set(1) })).Outline(),
 			).Space(1).Stretch()),
 
@@ -539,9 +539,9 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 				widget.Wrap(
 					ui.ButtonGroup(
 						ui.ButtonGroupText("Zoom"),
-						ui.ButtonOf(ui.Icon(icons.Minus), func() { zoom.Set(max(25, ggui.Peek(zoom)-25)) }).Name("Zoom out").Size(ui.ButtonIcon).Outline(),
-						ui.ButtonGroupTextOf(widget.Textf("%d%%", zoom)),
-						ui.ButtonOf(ui.Icon(icons.Plus), func() { zoom.Set(min(400, ggui.Peek(zoom)+25)) }).Name("Zoom in").Size(ui.ButtonIcon).Outline(),
+						ui.ButtonWith(ui.Icon(icons.Minus), func() { zoom.Set(max(25, ggui.Peek(zoom)-25)) }).Name("Zoom out").Size(ui.ButtonIcon).Outline(),
+						ui.ButtonGroupTextWith(widget.Textf("%d%%", zoom)),
+						ui.ButtonWith(ui.Icon(icons.Plus), func() { zoom.Set(min(400, ggui.Peek(zoom)+25)) }).Name("Zoom in").Size(ui.ButtonIcon).Outline(),
 					),
 					ui.ButtonGroup(
 						ui.Button("Undo", func() { groupAction.Set("Undo selected") }).Icon(ui.Icon(icons.Undo)).Secondary(),
@@ -551,7 +551,7 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 				).Gap(8),
 				ui.ButtonGroup(
 					ui.TextField(searchQuery).Placeholder("Search the docs…").Name("Search query"),
-					ui.ButtonOf(ui.Icon(icons.Search), func() { groupAction.Set("Searched for " + ggui.Peek(searchQuery)) }).Name("Run search").Size(ui.ButtonIcon).Outline(),
+					ui.ButtonWith(ui.Icon(icons.Search), func() { groupAction.Set("Searched for " + ggui.Peek(searchQuery)) }).Name("Run search").Size(ui.ButtonIcon).Outline(),
 				),
 				ui.ButtonGroup(
 					ui.Select(ggui.State("USD")).Options([]string{"USD", "EUR", "GBP"}).Name("Currency"),
@@ -589,7 +589,7 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 						).Side(widget.PopupLeft)),
 					ui.ItemSeparator(),
 					ui.Item("Quarterly report", "Shared with you yesterday").MediaIcon(icons.File).
-						Action(ui.ButtonOf(ui.Icon(icons.Download), nil).Name("Download report").Size(ui.ButtonIconSmall).Ghost()),
+						Action(ui.ButtonWith(ui.Icon(icons.Download), nil).Name("Download report").Size(ui.ButtonIconSmall).Ghost()),
 				),
 				ui.Item("Two-factor sign-in is on", "").MediaIcon(icons.Check).Small().Muted(),
 				ui.Item("Read the changelog", "The whole row is a link.").MediaIcon(icons.File).Outline().

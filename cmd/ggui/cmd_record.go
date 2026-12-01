@@ -296,7 +296,7 @@ func (f *recordFlags) record(ctx context.Context, proj *project.Project, exe str
 }
 
 // recordEnv is the variable the app reads its request from, which
-// package record names Env.
+// package record names EnvVar.
 const recordEnv = "GGUI_RECORD"
 
 // recordProtocol is the version of the request and the report.

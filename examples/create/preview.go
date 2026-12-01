@@ -214,7 +214,7 @@ func (p *previewModel) say(message string) {
 // dismiss is the close button at a card's corner. The collage keeps its
 // cards, so it only says so.
 func (p *previewModel) dismiss(card string) ggui.Widget {
-	return ui.ButtonOf(ui.Icon(icons.Close), func() { p.say(card + " stays open in this preview.") }).
+	return ui.ButtonWith(ui.Icon(icons.Close), func() { p.say(card + " stays open in this preview.") }).
 		Secondary().Size(ui.ButtonIconSmall).Name("Dismiss " + card).Key(p.key("dismiss-" + card))
 }
 

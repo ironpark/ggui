@@ -465,7 +465,7 @@ func TestAssertUIThread(t *testing.T) {
 	t.Parallel()
 	var s Scope
 	p := ProbeBuilder(func() Widget {
-		s = UseScope()
+		s = CurrentScope()
 		return sized(10, 10)
 	}, Sz(20, 20))
 	defer p.Close()

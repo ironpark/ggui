@@ -35,7 +35,7 @@ type Readable[T any] interface {
 }
 
 // Binding is a reactive value that can be written as well as read: what a
-// control binds to. *StateValue, *Lens, *Tweened and *Sprung satisfy it.
+// control binds to. *StateValue, *Lens, *TweenValue and *SpringValue satisfy it.
 type Binding[T any] interface {
 	Readable[T]
 	Set(T)

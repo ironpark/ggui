@@ -9,7 +9,7 @@ import (
 
 // PopoverWidget opens a themed, focusable panel from a button. The content can
 // contain any widgets. Tab can leave the panel; Escape and outside presses close
-// it, and focus returns to its trigger. Build one with Popover or PopoverOf.
+// it, and focus returns to its trigger. Build one with Popover or PopoverWith.
 type PopoverWidget struct {
 	props                        property.Owner
 	button                       *ButtonWidget
@@ -39,14 +39,21 @@ func Popover(label string, content ggui.Widget) *PopoverWidget {
 	return p
 }
 
-// PopoverOf uses arbitrary content as the trigger's face. Name supplies its
+// PopoverWith uses arbitrary content as the trigger's face. Name supplies its
 // accessible label. The face is rendered inside a button; it is not a second
 // interactive trigger.
-func PopoverOf(face, content ggui.Widget) *PopoverWidget {
+func PopoverWith(face, content ggui.Widget) *PopoverWidget {
 	p := &PopoverWidget{width: popoverWidth}
-	p.button = ButtonOf(face, p.Toggle).Outline()
+	p.button = ButtonWith(face, p.Toggle).Outline()
 	p.init(content)
 	return p
+}
+
+// PopoverOf uses arbitrary content as the trigger's face.
+//
+// Deprecated: use PopoverWith.
+func PopoverOf(face, content ggui.Widget) *PopoverWidget {
+	return PopoverWith(face, content)
 }
 
 func (p *PopoverWidget) init(content ggui.Widget) {

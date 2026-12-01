@@ -21,8 +21,8 @@ import (
 	_ "github.com/ironpark/ggui/inspect/panel"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
-	"github.com/ironpark/ggui/ui/icons/lucide"
-	_ "github.com/ironpark/ggui/ui/icons/tabler" // offered as a library; linking registers it
+	"github.com/ironpark/ggui/ui/icons/lucideset"
+	_ "github.com/ironpark/ggui/ui/icons/tablerset" // offered as a library; linking registers it
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -185,13 +185,13 @@ func (m *model) customizer() ggui.Widget {
 			}),
 		),
 	).Gap(0).Stretch()
-	menu := ui.MenuOf(widget.Row(widget.Text("Menu"), widget.Spacer(), menuMark()).Gap(12),
+	menu := ui.MenuWith(widget.Row(widget.Text("Menu"), widget.Spacer(), menuMark()).Gap(12),
 		ui.MenuItem("Reset", m.reset),
 		ui.MenuItem("Shuffle", m.shuffle),
 		ui.MenuItem("Light", func() { m.setMode(theme.ModeLight) }),
 		ui.MenuItem("Dark", func() { m.setMode(theme.ModeDark) }),
 		ui.MenuItem("System", func() { m.setMode(theme.ModeSystem) }),
-		ui.MenuDivider(),
+		ui.MenuSeparator(),
 		ui.MenuItem("Open preset", m.openPreset),
 		ui.MenuItem("Copy preset", m.copyPreset),
 		ui.MenuItem("Get Code", func() { m.codeOpen.Set(true) }),
@@ -210,7 +210,7 @@ func (m *model) customizer() ggui.Widget {
 }
 
 func icon(role icons.Role) *icons.Widget {
-	return icons.Placeholder(role).Fallback(lucide.Set()).Size(16)
+	return icons.Placeholder(role).Fallback(lucideset.Set()).Size(16)
 }
 
 func (m *model) reset() {
@@ -366,7 +366,7 @@ func sourceCode(s customization) string {
 		fmt.Fprintf(&imports, " %q\n", pkg)
 	}
 	if library != "" {
-		fmt.Fprintf(&imports, " _ \"github.com/ironpark/ggui/ui/icons/%s\"\n", library)
+		fmt.Fprintf(&imports, " _ \"github.com/ironpark/ggui/ui/icons/%sset\"\n", library)
 	}
 	imports.WriteString(` "github.com/ironpark/ggui/ui/theme"` + "\n")
 	var registers strings.Builder
@@ -410,7 +410,7 @@ func (m *model) build() ggui.Widget {
 	if !dark {
 		modeRole = icons.Moon
 	}
-	mode := ui.ButtonOf(icon(modeRole), m.toggleAppearance).Ghost().Name("Toggle appearance").Key("toggle-appearance")
+	mode := ui.ButtonWith(icon(modeRole), m.toggleAppearance).Ghost().Name("Toggle appearance").Key("toggle-appearance")
 	brand := widget.Row(widget.Text("//").Size(24).Weight(ggui.WeightSemibold), widget.Text("ggui").Weight(ggui.WeightSemibold), ui.Caption("/"), widget.Text("Create")).Gap(12)
 	getCode := ui.Button("Get Code", func() { m.codeOpen.Set(true) })
 	wideHeader := widget.Row(brand, widget.Spacer(), ui.CaptionOf(m.status), mode, getCode).Gap(16)

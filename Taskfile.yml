@@ -45,7 +45,7 @@ tasks:
     cmds:
       - '"{{.GO}}" test ./...'
       - '"{{.GO}}" test -tags ggui_inspector . ./widget ./internal/apitest'
-      - '"{{.GO}}" test -tags ggwd_remote . ./internal/platform/... ./runtime'
+      - '"{{.GO}}" test -tags ggwd_remote . ./internal/platform/... ./platform'
       - '"{{.GO}}" test -C examples/sqlite ./...'
       - '"{{.GO}}" test -C fonts/notoemoji ./...'
       - '"{{.GO}}" test -C icons/heroicons ./...'
@@ -77,7 +77,7 @@ tasks:
         "{{.GO}}" test ./... ./examples/sqlite/... ./fonts/notoemoji/... ./icons/heroicons/... ./icons/lucide/... ./icons/tabler/... ./cmd/ggui/...
         "{{.GO}}" test -tags ggui_inspector . ./widget ./internal/apitest
         "{{.GO}}" test -tags ggui_debug . ./widget ./internal/reactive
-        "{{.GO}}" test -tags ggwd_remote . ./internal/platform/... ./runtime
+        "{{.GO}}" test -tags ggwd_remote . ./internal/platform/... ./platform
 
   bench:
     desc: Run benchmarks (COUNT=6 by default, for benchstat)

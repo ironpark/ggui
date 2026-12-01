@@ -15,7 +15,7 @@ import (
 )
 
 // NavigationMenuItemWidget is a navigation link or dropdown trigger. Build it
-// with NavigationMenuLink, NavigationMenuLinkOf, or NavigationMenuItem.
+// with NavigationMenuLink, NavigationMenuLinkWith, or NavigationMenuItem.
 // Links can also be used inside arbitrary dropdown layouts.
 type NavigationMenuItemWidget struct {
 	*ButtonWidget
@@ -67,14 +67,21 @@ func NavigationMenuLink(label string, onNavigate func()) *NavigationMenuItemWidg
 	return item
 }
 
-// NavigationMenuLinkOf uses custom link content, such as a title and description.
+// NavigationMenuLinkWith uses custom link content, such as a title and description.
 // Supply its accessible label with Name.
-func NavigationMenuLinkOf(content ggui.Widget, onNavigate func()) *NavigationMenuItemWidget {
+func NavigationMenuLinkWith(content ggui.Widget, onNavigate func()) *NavigationMenuItemWidget {
 	item := &NavigationMenuItemWidget{onNavigate: onNavigate}
-	item.ButtonWidget = ButtonOf(content, item.activate).Ghost().Size(ButtonLarge)
+	item.ButtonWidget = ButtonWith(content, item.activate).Ghost().Size(ButtonLarge)
 	item.box = widget.Box(&navigationMenuLinkFace{item: item, child: content})
 	item.Role = ggui.RoleLink
 	return item
+}
+
+// NavigationMenuLinkOf uses custom link content, such as a title and description.
+//
+// Deprecated: use NavigationMenuLinkWith.
+func NavigationMenuLinkOf(content ggui.Widget, onNavigate func()) *NavigationMenuItemWidget {
+	return NavigationMenuLinkWith(content, onNavigate)
 }
 
 // NavigationMenuItem creates a dropdown with arbitrary content. Compose its

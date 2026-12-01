@@ -10,7 +10,7 @@
 // this one.
 //
 // The ui package draws its controls with a small Heroicons set of its own,
-// github.com/ironpark/ggui/ui/icons/heroicons; Set here is the same roles from
+// github.com/ironpark/ggui/ui/icons/heroiconsset; Set here is the same roles from
 // this package's icons.
 package heroicons
 

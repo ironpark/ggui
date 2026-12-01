@@ -46,7 +46,7 @@ func TestFlowAllocationAndMeasurementOrder(t *testing.T) {
 }
 
 func TestFlowBaselineAndDirection(t *testing.T) {
-	for _, dir := range []layout.Direction{layout.LTR, layout.RTL} {
+	for _, dir := range []layout.TextDirection{layout.LTR, layout.RTL} {
 		var scratch layout.Scratch
 		got := scratch.Flow(layout.Loose(layout.Sz(100, 100)), layout.FlowStyle{Axis: layout.Horizontal, Align: layout.AlignBaseline, Direction: dir}, make([]layout.Item, 3), func(i int, c layout.Constraints) layout.Measurement {
 			return []layout.Measurement{
@@ -220,7 +220,7 @@ func TestBoxConstraintsAndParentMinimum(t *testing.T) {
 		{layout.Tight(layout.Sz(500, 100)), 300, 500, 480},
 		{layout.Loose(layout.Sz(500, 100)), 0, 70, 80},
 	} {
-		got := layout.Box(tc.c, layout.BoxStyle{Width: tc.width, MaxWidth: 100, Padding: layout.Insets{Top: 10, Right: 10, Bottom: 10, Left: 10}}, func(_ int, c layout.Constraints) layout.Measurement {
+		got := layout.Box(tc.c, layout.BoxStyle{Width: tc.width, MaxWidth: 100, Padding: layout.EdgeInsets{Top: 10, Right: 10, Bottom: 10, Left: 10}}, func(_ int, c layout.Constraints) layout.Measurement {
 			if c.MaxW != tc.innerW {
 				t.Fatalf("inner %+v", c)
 			}

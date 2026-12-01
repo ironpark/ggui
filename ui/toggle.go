@@ -41,15 +41,22 @@ func Toggle(pressed ggui.Binding[bool], label string) *ToggleWidget {
 	return t.init()
 }
 
-// ToggleOf creates a Toggle around any content instead of a text label,
+// ToggleWith creates a Toggle around any content instead of a text label,
 // most often one icon. Give it a name with Name, since nothing on it says
 // what it is.
 //
-//	ui.ToggleOf(bold, ui.Icon(icons.Bold)).Name("Bold")
-func ToggleOf(pressed ggui.Binding[bool], child ggui.Widget) *ToggleWidget {
+//	ui.ToggleWith(bold, ui.Icon(icons.Bold)).Name("Bold")
+func ToggleWith(pressed ggui.Binding[bool], child ggui.Widget) *ToggleWidget {
 	t := &ToggleWidget{pressed: pressed}
-	t.ButtonWidget = ButtonOf(child, t.flip)
+	t.ButtonWidget = ButtonWith(child, t.flip)
 	return t.init()
+}
+
+// ToggleOf creates a Toggle around any content instead of a text label.
+//
+// Deprecated: use ToggleWith.
+func ToggleOf(pressed ggui.Binding[bool], child ggui.Widget) *ToggleWidget {
+	return ToggleWith(pressed, child)
 }
 
 func (t *ToggleWidget) init() *ToggleWidget {

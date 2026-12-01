@@ -17,10 +17,10 @@ import (
 )
 
 const (
-	// DescribeEnv is the environment variable passed to a user's Go installer
+	// DescribeEnvVar is the environment variable passed to a user's Go installer
 	// binary so it serializes its build-time Description JSON and exits.
-	// Mirrors github.com/ironpark/ggui/ship/installer.DescribeEnv.
-	DescribeEnv      = "GGUI_INSTALLER_DESCRIBE"
+	// Mirrors github.com/ironpark/ggui/ship/installer.DescribeEnvVar.
+	DescribeEnvVar   = "GGUI_INSTALLER_DESCRIBE"
 	describeProtocol = 1
 )
 
@@ -130,7 +130,7 @@ func Describe(ctx context.Context, projectRoot string, pkg *Package, logf func(s
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, exe)
 	cmd.Dir = projectRoot
-	cmd.Env = append(os.Environ(), DescribeEnv+"="+reportPath)
+	cmd.Env = append(os.Environ(), DescribeEnvVar+"="+reportPath)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

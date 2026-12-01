@@ -165,7 +165,7 @@ func newChatPreviews() func() []ggui.Widget {
 					chat.Bubble(widget.Text("Choose this suggestion")).Outline().Action("Choose suggestion", func() { bubbleAction.Set("Suggestion selected.") }),
 					chat.Bubble(widget.Text("Upload failed. Please retry.")).Destructive(),
 					chat.Bubble(widget.Text("Ghost content uses the full width.")).Ghost(),
-					chat.Bubble(ui.Collapsible(expanded, "Show more", widget.Text("Long content keeps its state."))).Secondary().Reactions(ui.ButtonOf(widget.Textf("Like · %d", reaction), func() { ggui.Add(reaction, 1) }).Name("Like bubble").Ghost().Pad(2, 6)),
+					chat.Bubble(ui.Collapsible(expanded, "Show more", widget.Text("Long content keeps its state."))).Secondary().Reactions(ui.ButtonWith(widget.Textf("Like · %d", reaction), func() { ggui.Add(reaction, 1) }).Name("Like bubble").Ghost().Pad(2, 6)),
 					widget.Padding(ui.CaptionOf(bubbleAction), 16, 0, 0, 0),
 				).Gap(16).Stretch()),
 			).Gap(16).Stretch()),

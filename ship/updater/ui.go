@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	uitheme "github.com/ironpark/ggui/ui/theme"
@@ -106,7 +106,7 @@ func Dialog(ctrl *Controller) *ui.DialogWidget {
 		dlg.CloseButton(canDismiss)
 	}
 
-	if ggui.UseScope() != (ggui.Scope{}) {
+	if ggui.CurrentScope() != (ggui.Scope{}) {
 		ggui.Observe(func() {
 			syncDismissible(ctrl.Phase.Get())
 		})
@@ -139,7 +139,7 @@ func ShowWindow(app *ggui.App, ctrl *Controller) (*ggui.Window, error) {
 		Height:    420,
 		Resizable: false,
 	}, func() ggui.Widget {
-		w := ggui.UseWindow()
+		w := ggui.CurrentWindow()
 		ggui.Watch(ctrl.Open, func(open bool) {
 			if !open && !w.Closed() {
 				w.Close()
@@ -501,6 +501,6 @@ func makeSafeLinkHandler(onLink func(string), allowInsecureHTTP bool) func(strin
 			onLink(safe)
 			return
 		}
-		_ = runtime.OpenURL(safe)
+		_ = platform.OpenURL(safe)
 	}
 }

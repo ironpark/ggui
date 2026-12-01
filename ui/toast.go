@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
-	"github.com/ironpark/ggui/ui/icons/lucide"
+	"github.com/ironpark/ggui/ui/icons/lucideset"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -268,7 +268,7 @@ func (t *ToasterWidget) fill(e *toastEntry, message ToastMessage) {
 	e.last, e.held = ggui.Now(), false
 	closeIcon := Icon(icons.Close)
 	// The close button is named at layout, in the Strings around the toaster.
-	e.dismiss = ButtonOf(closeIcon, func() { t.Dismiss(e.id) }).Variant(toastClose).Size(ButtonIconSmall)
+	e.dismiss = ButtonWith(closeIcon, func() { t.Dismiss(e.id) }).Variant(toastClose).Size(ButtonIconSmall)
 	e.dismiss.Key(e)
 	e.action = nil
 	if message.actionLabel != "" {
@@ -631,7 +631,7 @@ func (m *toastMark) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		want, fallback = icons.Loader, icons.Loader
 	}
 	m.role = want
-	if want != fallback && icons.Resolve(env, lucide.Set(), want) == nil {
+	if want != fallback && icons.Resolve(env, lucideset.Set(), want) == nil {
 		m.role = fallback
 	}
 	return c.Constrain(ggui.Sz(m.theme.IconSize, m.theme.IconSize))

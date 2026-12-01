@@ -15,7 +15,7 @@ import (
 // need not, the instant a widget asked to be painted again at, or zero.
 // The cursor the frame leaves is w.cursor.
 func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle)) (next bool, wake time.Time, err error) {
-	// Handlers dispatched below reach this window through UseHost.
+	// Handlers dispatched below reach this window through CurrentHost.
 	w.beginFrame()
 	f := w.takeInput()
 	cf := w.canvas.fs()

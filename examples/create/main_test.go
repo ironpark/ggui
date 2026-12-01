@@ -59,6 +59,9 @@ func TestThemeEditorAndExport(t *testing.T) {
 	if !strings.Contains(code, "violet") && !strings.Contains(code, "AccentViolet") {
 		t.Fatalf("export omits selected accent: %s", code)
 	}
+	if !strings.Contains(code, `_ "github.com/ironpark/ggui/ui/icons/lucideset"`) {
+		t.Fatalf("export omits lucideset blank import: %s", code)
+	}
 	if _, err := parser.ParseFile(token.NewFileSet(), "theme.go", code, parser.AllErrors); err != nil {
 		t.Fatalf("invalid Go export: %v", err)
 	}

@@ -61,9 +61,9 @@ func TestContract(t *testing.T) {
 			{
 				name:      "GGUI_INSTALLER_DESCRIBE",
 				rootFile:  filepath.Join(root, "ship", "installer", "app.go"),
-				rootConst: "DescribeEnv",
+				rootConst: "DescribeEnvVar",
 				cliFile:   filepath.Join("internal", "installer", "describe.go"),
-				cliConst:  "DescribeEnv",
+				cliConst:  "DescribeEnvVar",
 			},
 			{
 				name:      "installer_describe_protocol",
@@ -100,10 +100,10 @@ func TestContract(t *testing.T) {
 			})
 		}
 
-		t.Run("record_Env_uses_bridge_RecordEnv", func(t *testing.T) {
-			got := parseConstExpr(t, filepath.Join(root, "dev", "record", "request.go"), "Env")
+		t.Run("record_EnvVar_uses_bridge_RecordEnv", func(t *testing.T) {
+			got := parseConstExpr(t, filepath.Join(root, "dev", "record", "request.go"), "EnvVar")
 			if got != "bridge.RecordEnv" {
-				t.Errorf("dev/record/request.go const Env = %q, want %q", got, "bridge.RecordEnv")
+				t.Errorf("dev/record/request.go const EnvVar = %q, want %q", got, "bridge.RecordEnv")
 			}
 		})
 	})

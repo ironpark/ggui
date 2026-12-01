@@ -21,7 +21,7 @@ func TestBaseNovaControlGeometry(t *testing.T) {
 			{ButtonExtraSmall, ButtonIconExtraSmall, 24}, {ButtonSmall, ButtonIconSmall, 28}, {ButtonDefault, ButtonIcon, 32}, {ButtonLarge, ButtonIconLarge, 36},
 		} {
 			text := Button("Action", nil).Size(tc.text).Layout(c, env)
-			icon := ButtonOf(Icon(icons.Plus), nil).Size(tc.icon).Layout(c, env)
+			icon := ButtonWith(Icon(icons.Plus), nil).Size(tc.icon).Layout(c, env)
 			if text.H != tc.height || icon != ggui.Sz(tc.height, tc.height) {
 				t.Errorf("%s: text=%v icon=%v, want height %v", tc.text, text, icon, tc.height)
 			}

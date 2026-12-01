@@ -106,8 +106,8 @@ func MessageScroller(items ggui.Readable[[]MessageEntry]) *MessageScrollerWidget
 	s.AutoKey()
 	s.pause = s.Pause
 	s.paintRowsFn = s.paintRows
-	s.startButton = ui.ButtonOf(&scrollEdgeGlyph{up: true}, func() { s.ScrollToStart() }).Variant(scrollEdgeButton).Size(ui.ButtonIconSmall)
-	s.endButton = ui.ButtonOf(&scrollEdgeGlyph{}, func() { s.ScrollToEnd() }).Variant(scrollEdgeButton).Size(ui.ButtonIconSmall)
+	s.startButton = ui.ButtonWith(&scrollEdgeGlyph{up: true}, func() { s.ScrollToStart() }).Variant(scrollEdgeButton).Size(ui.ButtonIconSmall)
+	s.endButton = ui.ButtonWith(&scrollEdgeGlyph{}, func() { s.ScrollToEnd() }).Variant(scrollEdgeButton).Size(ui.ButtonIconSmall)
 	return s
 }
 

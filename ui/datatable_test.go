@@ -217,7 +217,7 @@ func TestDataTableEmptyMessageStaysInsideNarrowViewport(t *testing.T) {
 
 func TestDataTableWideColumnsRemainReachable(t *testing.T) {
 	t.Parallel()
-	cols := make([]ui.Column[person], 6)
+	cols := make([]ui.TableColumn[person], 6)
 	for i := range cols {
 		cols[i] = ui.TextCol("Column "+strconv.Itoa(i), func(p person) string { return p.Name }).W(180).Sortable(func(a, b person) int { return cmp.Compare(a.Name, b.Name) })
 	}

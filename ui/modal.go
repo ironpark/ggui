@@ -241,7 +241,7 @@ func (m *modal) build(env ggui.Env, shape modalShape) {
 	t := uitheme.Of(env)
 	m.theme, m.env, m.shape = t, env, shape
 	if m.closeButton == nil {
-		m.closeButton = ButtonOf(Icon(icons.Close), m.Close).Ghost().Size(ButtonIconSmall)
+		m.closeButton = ButtonWith(Icon(icons.Close), m.Close).Ghost().Size(ButtonIconSmall)
 	}
 	if pk := m.partKey("close"); pk != nil {
 		m.closeButton.Key(pk)

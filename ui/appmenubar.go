@@ -15,7 +15,7 @@ import (
 //
 // A submenu opens beside its row, as MenuSub's does.
 func AppMenubar(menus []ggui.MenuItem) ggui.Widget {
-	if ggui.NativeMenu() || len(menus) == 0 {
+	if ggui.NativeMenuSupported() || len(menus) == 0 {
 		return widget.Box()
 	}
 	var bar []*MenuWidget
@@ -37,7 +37,7 @@ func menuEntries(items []ggui.MenuItem) []ggui.Widget {
 	for _, m := range items {
 		switch {
 		case m.Separator:
-			out = append(out, MenuDivider())
+			out = append(out, MenuSeparator())
 		case len(m.Items) > 0:
 			sub := MenuSub(m.Label, menuEntries(m.Items)...)
 			if m.Enabled != nil {

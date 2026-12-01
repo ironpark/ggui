@@ -98,7 +98,7 @@ func TestMenuStaysOpenAcrossARebuild(t *testing.T) {
 func TestMenuBindNameRenamesTheTrigger(t *testing.T) {
 	t.Parallel()
 	name := ggui.State("Actions")
-	m := ui.MenuOf(ui.Icon("more"), ui.MenuItem("Open", nil)).BindName(name)
+	m := ui.MenuWith(ui.Icon("more"), ui.MenuItem("Open", nil)).BindName(name)
 	p := ggui.NewProbe(m, ggui.Sz(300, 300))
 	defer p.Close()
 	if !m.HasName() {

@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggui/internal/platform/nativemenu"
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
 )
 
@@ -95,7 +95,7 @@ func New(cfg Config, build Builder) *App {
 // Window.Setup and before the first window opens, so app-wide derived values,
 // theme bindings, watchers, Resource, Debounced, and UIThread outlive
 // individual windows and are disposed by App.Close after the last window
-// closes. Inside fn, UseHost returns the main window (so methods tied to that
+// closes. Inside fn, CurrentHost returns the main window (so methods tied to that
 // window, like Host.Post or Shortcut, end when the main window closes); for
 // per-window setup tied to one window's lifetime, use Window.Setup. Call it
 // before Run.
@@ -213,14 +213,14 @@ func (a *App) runAppPosted() {
 }
 
 // SetDialogs replaces the main window's file dialogs; see Window.SetDialogs.
-func (a *App) SetDialogs(p runtime.Dialogs) *App {
+func (a *App) SetDialogs(p platform.Dialogs) *App {
 	a.Window.SetDialogs(p)
 	return a
 }
 
 // SetClipboard replaces the main window's clipboard; see
 // Window.SetClipboard.
-func (a *App) SetClipboard(c runtime.Clipboard) *App {
+func (a *App) SetClipboard(c platform.Clipboard) *App {
 	a.Window.SetClipboard(c)
 	return a
 }
@@ -239,10 +239,10 @@ func (a *App) SetClipboard(c runtime.Clipboard) *App {
 // returns an error while Run runs, and a window made before Run other than
 // the first does not open, which the app says once on stderr.
 //
-//	ggui.UseWindow().App().OpenWindow(ggui.Config{Title: "Preferences"}, prefs)
+//	ggui.CurrentWindow().App().OpenWindow(ggui.Config{Title: "Preferences"}, prefs)
 func (a *App) OpenWindow(cfg Config, build Builder) (*Window, error) {
 	w := newWindow(a, a.rt, cfg, build)
-	if !NativeMenu() {
+	if !NativeMenuSupported() {
 		a.addMenuShortcuts(w)
 	}
 	if a.running {
@@ -728,27 +728,27 @@ func (a *App) ShowFromTray() {
 // user, where id is reverse-DNS by convention: "com.example.editor". Call
 // it before Run. When another process already runs the app, that process
 // is handed this launch's arguments and working directory, and
-// SingleInstance returns runtime.ErrRunning: return from main without
+// SingleInstance returns platform.ErrRunning: return from main without
 // calling Run. Where the app has no id of its own, from a bundle or
 // linked in by ggui build, this id becomes AppID: it names the directory
 // where windows keep the placements Config.Remember asks for, which is
 // otherwise named for the main window's title, the login item passed to
-// runtime.SetOpenAtLogin, and on X11 the windows' class. Give it the
+// platform.SetOpenAtLogin, and on X11 the windows' class. Give it the
 // app's project id, so that a dev run and a built app agree.
 //
 // In the process that runs, fn receives every later launch on the UI
-// thread, where UseWindow is the window that last had the focus. It is
+// thread, where CurrentWindow is the window that last had the focus. It is
 // where the app brings a window forward and opens the files it was given:
 //
-//	err := app.SingleInstance("com.example.editor", func(l runtime.Launch) {
+//	err := app.SingleInstance("com.example.editor", func(l platform.Launch) {
 //		app.Focus()
 //		m.open(l.Args...)
 //	})
-//	if errors.Is(err, runtime.ErrRunning) {
+//	if errors.Is(err, platform.ErrRunning) {
 //		return
 //	}
-func (a *App) SingleInstance(id string, fn func(runtime.Launch)) error {
-	release, err := runtime.ClaimInstance(id, func(l runtime.Launch) {
+func (a *App) SingleInstance(id string, fn func(platform.Launch)) error {
+	release, err := platform.ClaimInstance(id, func(l platform.Launch) {
 		if w := a.activeWindow(); w != nil {
 			w.post(func() { fn(l) })
 		}
@@ -849,7 +849,7 @@ func watchSystemDark() {
 // CurrentClipboard is the clipboard of the App or Probe whose frame is
 // running, for a widget that cuts, copies or pastes: text fields use it.
 // Replace an app's with App.SetClipboard; a Probe has one of its own.
-func CurrentClipboard() runtime.Clipboard {
+func CurrentClipboard() platform.Clipboard {
 	if l := runningLoop(); l != nil && l.clipboard != nil {
 		return l.clipboard
 	}
@@ -857,7 +857,7 @@ func CurrentClipboard() runtime.Clipboard {
 }
 
 // systemClipboard serves a clipboard use with no frame loop running.
-var systemClipboard = runtime.NativeClipboard()
+var systemClipboard = platform.NativeClipboard()
 
 // SemanticsHost is the part of Host that reads and drives the accessibility
 // tree.
@@ -912,14 +912,14 @@ type Host interface {
 	// drop zone under the cursor took.
 	OnDrop(fn func(DropEvent))
 	// Dialogs opens the file and message dialogs: the platform's under an
-	// App, a runtime.StubFilePicker under a Probe.
-	Dialogs() runtime.Dialogs
+	// App, a platform.StubFilePicker under a Probe.
+	Dialogs() platform.Dialogs
 	// OnCloseRequest registers fn to decide whether the window closes when
 	// the user asks to close it; see App.OnCloseRequest.
 	OnCloseRequest(fn func() bool)
 	// Clipboard holds the text cut, copy and paste move: the system's under
-	// an App, a runtime.MemoryClipboard of the probe's own under a Probe.
-	Clipboard() runtime.Clipboard
+	// an App, a platform.MemoryClipboard of the probe's own under a Probe.
+	Clipboard() platform.Clipboard
 	// Close disposes everything the host built.
 	Close()
 }
@@ -931,7 +931,7 @@ var (
 )
 
 // WithHost adapts a builder that takes the active Host directly into a Builder
-// for New, Run, OpenWindow or ProbeBuilder. It passes UseHost() when the
+// for New, Run, OpenWindow or ProbeBuilder. It passes CurrentHost() when the
 // window or probe builds its root tree, avoiding forward declarations for
 // Post, Dialogs or Shortcut registration.
 //
@@ -941,29 +941,34 @@ var (
 //		return view(m)
 //	}))
 func WithHost(build func(Host) Widget) Builder {
-	return func() Widget { return build(UseHost()) }
+	return func() Widget { return build(CurrentHost()) }
 }
 
-// UseHost returns the Host whose tree is running: the Window a component
+// CurrentHost returns the Host whose tree is running: the Window a component
 // was built in or a handler was called from, or the Probe under a test.
 // It is how a widget reaches the dialogs, the clipboard or Post without
 // the model carrying them:
 //
 //	ui.Button("Open…", func() {
-//		path, err := ggui.UseHost().Dialogs().OpenFile(runtime.FileDialog{})
+//		path, err := ggui.CurrentHost().Dialogs().OpenFile(platform.FileDialog{})
 //		...
 //	})
 //
 // A component captures it while it is built to use it later from a
 // goroutine. It panics outside any window or probe.
-func UseHost() Host {
+func CurrentHost() Host {
 	if h, ok := LookupHost(); ok {
 		return h
 	}
-	panic("ggui: UseHost outside a window or probe")
+	panic("ggui: CurrentHost outside a window or probe")
 }
 
-// LookupHost returns the Host UseHost would, and false where UseHost
+// UseHost is a deprecated alias for CurrentHost.
+//
+// Deprecated: use CurrentHost.
+func UseHost() Host { return CurrentHost() }
+
+// LookupHost returns the Host CurrentHost would, and false where CurrentHost
 // panics: outside any window or probe. It is for a widget that may also be
 // laid out on its own, as a test or a measurement does, and can do without
 // the host there, such as one that asks the host to Post the end of a load
@@ -978,12 +983,12 @@ func LookupHost() (Host, bool) {
 	return nil, false
 }
 
-// UseScale returns the device pixels per logical pixel of the window or
+// CurrentScale returns the device pixels per logical pixel of the window or
 // probe LookupHost finds, as its Canvas.Scale says, and 1 outside any. It is
 // for Layout, which has no Canvas to ask: a widget that sizes what it
 // rasterizes or decodes for the screen it is shown on can know it in its
 // first layout, before Paint is given a Canvas.
-func UseScale() float64 {
+func CurrentScale() float64 {
 	h, _ := LookupHost()
 	switch h := h.(type) {
 	case *Window:
@@ -994,9 +999,19 @@ func UseScale() float64 {
 	return 1
 }
 
-// UseWindow returns the Window UseHost would, or nil under a Probe, which
+// UseScale is a deprecated alias for CurrentScale.
+//
+// Deprecated: use CurrentScale.
+func UseScale() float64 { return CurrentScale() }
+
+// CurrentWindow returns the Window CurrentHost would, or nil under a Probe, which
 // has no native window to move or retitle.
-func UseWindow() *Window {
-	w, _ := UseHost().(*Window)
+func CurrentWindow() *Window {
+	w, _ := CurrentHost().(*Window)
 	return w
 }
+
+// UseWindow is a deprecated alias for CurrentWindow.
+//
+// Deprecated: use CurrentWindow.
+func UseWindow() *Window { return CurrentWindow() }

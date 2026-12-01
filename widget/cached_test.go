@@ -126,7 +126,7 @@ func TestADeepReadReachesTheRootThroughEveryCache(t *testing.T) {
 		tree = ggui.Cached(Column(
 			ggui.View(other, func(int) ggui.Widget { return Box().Size(5, 5) }),
 			ggui.If(show, func() ggui.Widget {
-				return ggui.Key(key, func(int) ggui.Widget {
+				return ggui.Keyed(key, func(int) ggui.Widget {
 					return ggui.Cached(Column(EachKeyed(rows, func(t todo) int { return t.ID }, func(EachItem[todo]) ggui.Widget {
 						return ggui.View(rows, func([]todo) ggui.Widget { return ggui.Cached(Row(leaf)) })
 					})))

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -302,7 +302,7 @@ func TestAfterInstallErrorRollsBack(t *testing.T) {
 
 func TestDescribeProtocol(t *testing.T) {
 	outPath := filepath.Join(t.TempDir(), "describe.json")
-	t.Setenv(DescribeEnv, outPath)
+	t.Setenv(DescribeEnvVar, outPath)
 
 	app := &App{
 		Name:      "Acme",
@@ -323,7 +323,7 @@ func TestDescribeProtocol(t *testing.T) {
 		},
 	}
 	if err := Run(app, nil); err != nil {
-		t.Fatalf("Run with DescribeEnv failed: %v", err)
+		t.Fatalf("Run with DescribeEnvVar failed: %v", err)
 	}
 	raw, err := os.ReadFile(outPath)
 	if err != nil {
@@ -412,7 +412,7 @@ func TestWizardUIInstallAndUninstallFlow(t *testing.T) {
 
 	// Step 2: Location — browse folder via StubFilePicker, then click Next (to custom options step).
 	pickedParent := t.TempDir()
-	stub := probe.Dialogs().(*runtime.StubFilePicker)
+	stub := probe.Dialogs().(*platform.StubFilePicker)
 	stub.Paths = []string{pickedParent}
 	clickRole(probe, ggui.RoleButton, "Browse…")
 	wantDir := filepath.Join(pickedParent, "Hello")

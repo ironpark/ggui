@@ -12,10 +12,15 @@ import (
 )
 
 const (
-	// DescribeEnv, when set to a file path by `ggui build` or `ggui release`,
+	// DescribeEnvVar, when set to a file path by `ggui build` or `ggui release`,
 	// instructs Main/Run to write the App's build-time Description JSON to
 	// that file and return immediately without opening a window.
-	DescribeEnv = "GGUI_INSTALLER_DESCRIBE"
+	DescribeEnvVar = "GGUI_INSTALLER_DESCRIBE"
+
+	// DescribeEnv is a deprecated alias for DescribeEnvVar.
+	//
+	// Deprecated: use DescribeEnvVar.
+	DescribeEnv = DescribeEnvVar
 
 	describeProtocol = 1
 )
@@ -168,7 +173,7 @@ type MacOSConfig struct {
 	LicenseFile string
 }
 
-// Description is the versioned JSON payload written to DescribeEnv so
+// Description is the versioned JSON payload written to DescribeEnvVar so
 // `ggui build` and `ggui release` read build-time installer configuration
 // directly from Go code without duplicating settings in ggui.toml.
 type Description struct {

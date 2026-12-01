@@ -52,10 +52,10 @@ widget.Column(
 shadcn/ui variants, `.Size(...)` with `ui.ButtonDefault`, `ui.ButtonExtraSmall`,
 `ui.ButtonSmall`, `ui.ButtonLarge`, `ui.ButtonIcon`, `ui.ButtonIconExtraSmall`,
 `ui.ButtonIconSmall` or `ui.ButtonIconLarge` for the sizes, and
-`ui.ButtonOf(child, onTap)` for custom content. `.Icon(ui.Icon(role))` puts an
+`ui.ButtonWith(child, onTap)` for custom content. `.Icon(ui.Icon(role))` puts an
 icon before the label and `.TrailingIcon(...)` one after it, at the size's icon
 size and gap; a button holding nothing but an icon is
-`ui.ButtonOf(ui.Icon(role), onTap)` with one of the `ui.ButtonIcon` sizes and a
+`ui.ButtonWith(ui.Icon(role), onTap)` with one of the `ui.ButtonIcon` sizes and a
 `.Name`.
 [Component variants](styling.md#component-variants) covers variants
 of your own and restyling the built-in ones.
@@ -63,7 +63,7 @@ of your own and restyling the built-in ones.
 ```go
 ui.Button("New branch", create).Outline().Icon(ui.Icon(icons.Plus))
 ui.Button("Next", next).TrailingIcon(ui.Icon(icons.ChevronRight))
-ui.ButtonOf(ui.Icon(icons.Search), search).Name("Search").Size(ui.ButtonIconSmall).Ghost()
+ui.ButtonWith(ui.Icon(icons.Search), search).Name("Search").Size(ui.ButtonIconSmall).Ghost()
 ```
 
 `ui.Radio(plan, value, label)` creates one radio option; `ui.Radios` builds a
@@ -268,7 +268,7 @@ For font fallbacks, IME-related text coverage, and emoji, see
 
 `ui.Toggle(pressed, "Bold")` is a two-state button with `.Outline()`, button size
 variants, `.Icon(...)` and `.TrailingIcon(...)`, and `.OnChange(fn)`.
-`ui.ToggleOf(pressed, ui.Icon(role)).Name("Bold")` holds an icon or other
+`ui.ToggleWith(pressed, ui.Icon(role)).Name("Bold")` holds an icon or other
 content instead of a label. `ui.ToggleGroupMultiple(values).Options(options)`
 binds a slice of independent selections. Its arrows move focus without changing
 the selection; Space and Enter toggle the focused option. `.OnValuesChange(fn)`

@@ -291,7 +291,7 @@ func (c *Controller) tr(key string, args ...any) string {
 	if fn != nil {
 		return fn(key, args...)
 	}
-	return i18n.From(ggui.CurrentEnv()).S(key, args...)
+	return i18n.Of(ggui.CurrentEnv()).S(key, args...)
 }
 
 func (c *Controller) externalUpdate(rel *Release) *ExternalUpdate {

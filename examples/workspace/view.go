@@ -106,7 +106,7 @@ func taskList(m *model) ggui.Widget {
 			id := row.Initial().ID
 			label := ggui.Map(row.Value, func(item task) string { return item.Title })
 			detail := ggui.Map(row.Value, func(item task) string { return item.Assignee + " · " + item.Status })
-			return ui.ButtonOf(widget.Column(
+			return ui.ButtonWith(widget.Column(
 				widget.TextOf(label),
 				ui.CaptionOf(detail),
 			).Gap(4).Stretch(), func() { m.Selected.Set(id) }).
@@ -142,7 +142,7 @@ func taskList(m *model) ggui.Widget {
 		ggui.If(m.Visible.Map(func(tasks []task) bool { return len(tasks) != 0 }),
 			func() ggui.Widget { return rows },
 		).Else(func() ggui.Widget {
-			return ui.Empty("No matching tasks", "Try another search or create a task.").
+			return ui.EmptyState("No matching tasks", "Try another search or create a task.").
 				Action(ui.Button("Clear filters", func() {
 					m.Query.Set("")
 					m.Filter.Set("All")

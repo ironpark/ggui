@@ -8,13 +8,32 @@ for the upstream MIT license. `tabler.Version` is the release the icons are from
 import "github.com/ironpark/ggui/icons/tabler"
 
 tabler.Download.Icon().Size(20)                           // a widget
-ui.ButtonOf(tabler.Download.Icon(), save).Name("Save")   // in a control
-icons.Map{icons.Download: tabler.Download.SVG()}        // in a custom set
-ggui.Provide(icons.SetKey, tabler.Set(), content)          // the controls' roles
+ui.ButtonWith(tabler.Download.Icon(), save).Name("Save")  // in a control
+icons.Map{icons.Download: tabler.Download.SVG()}          // in a custom set
+ggui.Provide(icons.SetKey, tabler.Set(), content)         // the controls' roles
 ```
 
 The outline icons are named as Tabler names them, `tabler.Download`, and the filled ones have Filled after the name, `tabler.DownloadFilled` (`"download-filled"` by name). A name that starts with a digit has
 Icon before it.
+
+## Full catalog vs. bundled control set
+
+This module (`github.com/ironpark/ggui/icons/tabler`, package `tabler`) is the
+standalone full catalog for picking any Tabler icon your app needs.
+
+For the built-in controls' semantic roles, `ui` ships a separate curated bundle,
+`github.com/ironpark/ggui/ui/icons/tablerset` (package `tablerset`), which embeds
+only the 23 control-role SVGs and registers `theme.IconsTabler` in `init()`.
+Because the bundled package uses the `*set` suffix, both can be imported together
+without aliasing—for example, blank-importing the bundled set for theme
+registration alongside the full catalog for app icons:
+
+```go
+import (
+    "github.com/ironpark/ggui/icons/tabler"            // full catalog (package tabler)
+    _ "github.com/ironpark/ggui/ui/icons/tablerset"    // registers theme.IconsTabler
+)
+```
 
 ## Only what is named is linked
 

@@ -2,19 +2,19 @@ package widget
 
 import (
 	"math"
-	goruntime "runtime"
+	"runtime"
 	"strings"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/xutil"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/widget/internal/editlayout"
 )
 
 // isDarwin reports macOS, whose redo is Shift+Cmd+Z rather than Ctrl+Y.
-const isDarwin = goruntime.GOOS == "darwin"
+const isDarwin = runtime.GOOS == "darwin"
 
 // ConsumesKey implements KeyConsumer: editing keys stay with the editor.
 // Escape passes through unless it cancelled composition or OnKey consumed it.
@@ -289,7 +289,7 @@ func (t *TextInputWidget) paste() bool {
 	t.ime.Confirm()
 	clip := ggui.CurrentClipboard().Read()
 	if clip == "" && t.onPasteImage != nil {
-		if png, ok := runtime.ReadImage(ggui.CurrentClipboard()); ok && t.onPasteImage(png) {
+		if png, ok := platform.ReadImage(ggui.CurrentClipboard()); ok && t.onPasteImage(png) {
 			return false
 		}
 	}

@@ -253,7 +253,7 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 		p := ggui.Tween(initial, t.duration).Easing(ggui.EaseLinear)
 		// Read the duration at the toggle rather than at setup, so a
 		// Duration set from Layout — a theme token, say — is not frozen to
-		// whatever it was on the first frame. Tweened.Set reads it here too,
+		// whatever it was on the first frame. TweenValue.Set reads it here too,
 		// so nothing changes under a run already in flight.
 		ggui.Watch(show, func(v bool) {
 			target := xutil.Pick(v, 1.0, 0.0)
@@ -368,7 +368,7 @@ func (e *switchEntry) progress(now time.Time) float64 {
 func Switcher[K comparable](key ggui.Readable[K], build func(K) ggui.Widget) *SwitcherWidget[K] {
 	s := &SwitcherWidget[K]{key: key, build: build, leave: 200 * time.Millisecond, enter: 200 * time.Millisecond, ease: ggui.EaseOut}
 	s.comp = ggui.Component(func() ggui.Widget {
-		scope := ggui.UseScope()
+		scope := ggui.CurrentScope()
 		ggui.OnCleanup(func() {
 			for _, e := range s.entries {
 				e.dispose()

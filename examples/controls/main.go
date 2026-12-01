@@ -39,9 +39,9 @@ func (m model) build() ggui.Widget {
 			ui.Switch(m.Dark, "Dark theme"),
 		).Gap(12),
 		ui.Select(m.Selected).Options(controlNames).Name("Component example"),
-		// Key recreates the demo when the selection changes; the Select and
+		// Keyed recreates the demo when the selection changes; the Select and
 		// the switch above stay as they are.
-		ggui.Key(m.Selected, func(name string) ggui.Widget { return buildControl(name).Widget }),
+		ggui.Keyed(m.Selected, func(name string) ggui.Widget { return buildControl(name).Widget }),
 		ui.Caption("Drag slides or use arrow keys · Paste a code or edit individual slots"),
 	).Gap(20).Stretch()).Pad(24)
 }

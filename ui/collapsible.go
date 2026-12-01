@@ -12,11 +12,11 @@ import (
 
 // CollapsibleWidget is a section that folds its content away under a
 // header: a title with a chevron, or a trigger of the caller's own. Build
-// one with Collapsible or CollapsibleOf.
+// one with Collapsible or CollapsibleWith.
 type CollapsibleWidget struct {
 	open     ggui.Binding[bool]
 	title    *widget.TextWidget
-	trigger  ggui.Widget // CollapsibleOf's header, in place of the title
+	trigger  ggui.Widget // CollapsibleWith's header, in place of the title
 	content  ggui.Widget
 	reveal   *ggui.Motion // remembered by the section's identity, if it has one
 	progress float64
@@ -44,19 +44,26 @@ func Collapsible(open ggui.Binding[bool], title string, content ggui.Widget) *Co
 	return c
 }
 
-// CollapsibleOf is Collapsible with a header of the caller's own: trigger
+// CollapsibleWith is Collapsible with a header of the caller's own: trigger
 // is painted as it is, with no chevron, padding or hover surface, and all
 // of it toggles the content on click, Space or Enter. The content folds in
 // and out as Collapsible's does. It is the unstyled pair a custom
 // disclosure is made of; Progress turns a chevron drawn in the trigger.
 //
-//	ui.CollapsibleOf(open, widget.Row(widget.Text("Filters"), widget.Spacer(), chevron), filters).Name("Filters")
-func CollapsibleOf(open ggui.Binding[bool], trigger, content ggui.Widget) *CollapsibleWidget {
+//	ui.CollapsibleWith(open, widget.Row(widget.Text("Filters"), widget.Spacer(), chevron), filters).Name("Filters")
+func CollapsibleWith(open ggui.Binding[bool], trigger, content ggui.Widget) *CollapsibleWidget {
 	c := &CollapsibleWidget{open: open, trigger: trigger, content: content}
 	c.Role = ggui.RoleDisclosure
 	c.AutoKey()
 	c.remember(c.HitID())
 	return c
+}
+
+// CollapsibleOf is Collapsible with a header of the caller's own.
+//
+// Deprecated: use CollapsibleWith.
+func CollapsibleOf(open ggui.Binding[bool], trigger, content ggui.Widget) *CollapsibleWidget {
+	return CollapsibleWith(open, trigger, content)
 }
 
 // collapsibleMemo keys a section's motion in ggui.Remember.
@@ -145,7 +152,7 @@ func (c *CollapsibleWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	return cs.Constrain(ggui.Sz(max(c.titleSize.W+c.pad.Left+c.pad.Right+t.ControlSize+t.ControlGap, c.bodySize.W), c.headerH+c.bodySize.H*c.progress))
 }
 
-// layoutTrigger is Layout for CollapsibleOf: the trigger at its own height
+// layoutTrigger is Layout for CollapsibleWith: the trigger at its own height
 // across the width, and the content under it.
 func (c *CollapsibleWidget) layoutTrigger(cs ggui.Constraints, env ggui.Env, open bool) ggui.Size {
 	c.titleSize = c.trigger.Layout(ggui.Constraints{MinW: cs.MinW, MaxW: cs.MaxW, MaxH: cs.MaxH}, env)

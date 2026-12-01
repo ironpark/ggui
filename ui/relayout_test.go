@@ -81,7 +81,7 @@ func TestAlertAndEmptyRebuildForALaterAction(t *testing.T) {
 	if got := a.Action(Button("Undo", nil)).Layout(cs, env); got.H <= bare.H {
 		t.Fatalf("alert ignored its action: %v <= %v", got.H, bare.H)
 	}
-	e := Empty("Nothing here", "Add an item")
+	e := EmptyState("Nothing here", "Add an item")
 	bare = e.Layout(cs, env)
 	if got := e.Media(Icon("search")).Action(Button("Add", nil)).Layout(cs, env); got.H <= bare.H {
 		t.Fatalf("empty ignored its media and action: %v <= %v", got.H, bare.H)

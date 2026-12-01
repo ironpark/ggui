@@ -310,7 +310,7 @@ func (c *ComboboxMultipleWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) gg
 		c.chips = c.chips[:0]
 		for j, v := range values {
 			label := c.label(v)
-			remove := ButtonOf(widget.Box(), func() { c.selectValue(v, false) }).Ghost().Size(ButtonIconExtraSmall)
+			remove := ButtonWith(widget.Box(), func() { c.selectValue(v, false) }).Ghost().Size(ButtonIconExtraSmall)
 			if c.key != nil {
 				remove.Key(childKey{owner: c.key, part: j})
 			}

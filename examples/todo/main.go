@@ -56,7 +56,7 @@ func list(m *model) ggui.Widget {
 		func(item widget.EachItem[*Todo]) ggui.Widget { return row(m, item.Initial()) },
 	).Space(0.5).
 		Transition(func(w ggui.Widget) *widget.TransitionWidget { return widget.Transition(w).Fade().Slide(-16, 0) }).
-		Else(func() ggui.Widget { return ui.Empty("Nothing here", "Add an item above, or pick another filter.") })
+		Else(func() ggui.Widget { return ui.EmptyState("Nothing here", "Add an item above, or pick another filter.") })
 }
 
 // row builds one keyed row once; the checkbox and text follow the row's

@@ -8,7 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
-	"github.com/ironpark/ggui/ui/icons/lucide"
+	"github.com/ironpark/ggui/ui/icons/lucideset"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 )
 
@@ -65,7 +65,7 @@ type IconMark struct {
 // PaintIconAt paints mark's icon centered on its Center.
 func PaintIconAt(dst *ggui.Canvas, env ggui.Env, mark IconMark) {
 	rect := ggui.Rct(mark.Center.Add(ggui.Pt(-mark.Size/2, -mark.Size/2)), ggui.Sz(mark.Size, mark.Size))
-	icons.Resolve(env, lucide.Set(), mark.Role).Draw(dst, rect, mark.Color, mark.Rotation)
+	icons.Resolve(env, lucideset.Set(), mark.Role).Draw(dst, rect, mark.Color, mark.Rotation)
 }
 
 // Disclosure is a body folding open below At: laid out at Size, shown

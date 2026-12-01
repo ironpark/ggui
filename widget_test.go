@@ -66,7 +66,7 @@ func TestKeyDisposesAndRecreates(t *testing.T) {
 	key := State(1)
 	setups, cleanups := 0, 0
 	p := ProbeBuilder(func() Widget {
-		return Key(key, func(int) Widget {
+		return Keyed(key, func(int) Widget {
 			setups++
 			OnCleanup(func() { cleanups++ })
 			return sized(0, 0)
@@ -547,7 +547,7 @@ func TestInsetsShorthand(t *testing.T) {
 func TestScopeLetsGoOfWhatItsCleanupDisposed(t *testing.T) {
 	t.Parallel()
 	var s Scope
-	dispose := Root(func() { s = UseScope() })
+	dispose := Root(func() { s = CurrentScope() })
 	defer dispose()
 	var kept []Cleanup
 	mounted, cleaned := 0, 0
@@ -577,14 +577,14 @@ func TestScopeLetsGoOfWhatItsCleanupDisposed(t *testing.T) {
 
 func TestScopeRunAttachesAndDisposesDerived(t *testing.T) {
 	t.Parallel()
-	if !(Scope{}).IsZero() || !UseScope().IsZero() {
-		t.Fatal("zero Scope and UseScope outside an owner must report IsZero")
+	if !(Scope{}).IsZero() || !CurrentScope().IsZero() {
+		t.Fatal("zero Scope and CurrentScope outside an owner must report IsZero")
 	}
 
 	var s Scope
-	dispose := Root(func() { s = UseScope() })
+	dispose := Root(func() { s = CurrentScope() })
 	if s.IsZero() {
-		t.Fatal("UseScope inside Root reported IsZero")
+		t.Fatal("CurrentScope inside Root reported IsZero")
 	}
 
 	src := State(1)
@@ -640,7 +640,7 @@ func TestScopeRunAttachesAndDisposesDerived(t *testing.T) {
 	var zeroScopeInside Scope
 	var unowned *DerivedValue[int]
 	(Scope{}).Run(func() {
-		zeroScopeInside = UseScope()
+		zeroScopeInside = CurrentScope()
 		unowned = Derived(func() int { return src.Get() + 1 })
 	})
 	defer unowned.Dispose()

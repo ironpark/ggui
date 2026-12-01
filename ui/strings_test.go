@@ -382,7 +382,7 @@ func TestNoBuiltInWordOutsideTheStrings(t *testing.T) {
 	t.Parallel()
 	// The calls whose first argument is shown or said, and the fields of a
 	// node that are.
-	says := []string{"Name", "SetName", "Placeholder", "Alt", "Empty", "Labels", "HintLabels", "SubmitLabel",
+	says := []string{"Name", "SetName", "Placeholder", "Alt", "Empty", "EmptyState", "Labels", "HintLabels", "SubmitLabel",
 		"Content", "Text", "Caption", "Heading", "Button", "MenuItem", "Menu", "Checkbox", "Switch", "Tooltip", "Toast", "Relabel", "relabel"}
 	fields := []string{"Name", "Description", "Value"}
 	hasLetter := func(lit *ast.BasicLit) bool {

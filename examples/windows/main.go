@@ -29,7 +29,7 @@ type model struct {
 // main is the main window's tree: the count, a button that opens another
 // window and the main window's own state.
 func (m *model) main() ggui.Widget {
-	w := ggui.UseWindow()
+	w := ggui.CurrentWindow()
 	ggui.Watch(m.Count, func(n int) { w.SetTitle(fmt.Sprintf("ggui · windows (%d)", n)) })
 	return widget.Column(ui.AppMenubar(w.App().Menu()), widget.Expanded(widget.Center(ui.Card(widget.Column(
 		ui.NativeContextMenu(ui.Titlef("count: %d", m.Count),
@@ -72,7 +72,7 @@ func (m *model) open(app *ggui.App) *ggui.Window {
 // inspector is an extra window's tree: the shared count and a way to close
 // just this window.
 func (m *model) inspector() ggui.Widget {
-	w := ggui.UseWindow()
+	w := ggui.CurrentWindow()
 	return widget.Center(widget.Column(
 		widget.Textf("shared count: %d", m.Count),
 		widget.Row(

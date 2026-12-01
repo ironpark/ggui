@@ -80,17 +80,22 @@ func (l *Localizer) N(n int, one, other string, args ...any) string {
 // localizerKey holds the Localizer Provide or Install gave a subtree.
 var localizerKey = ggui.NewEnvKey[*Localizer]("i18n localizer")
 
-// From returns the Localizer provided to the tree under env, or one
+// Of returns the Localizer provided to the tree under env, or one
 // showing every message in the source language when none was. A widget of
 // your own that is handed an Env translates with it in Layout:
 //
-//	label := i18n.From(env).S("Untitled")
-func From(env ggui.Env) *Localizer {
+//	label := i18n.Of(env).S("Untitled")
+func Of(env ggui.Env) *Localizer {
 	if l, ok := env.Get(localizerKey); ok && l != nil {
 		return l
 	}
 	return source
 }
+
+// From is a deprecated alias for Of.
+//
+// Deprecated: use Of.
+func From(env ggui.Env) *Localizer { return Of(env) }
 
 // with returns env with l and the language lang provided: the Localizer,
 // ggui.LanguageKey and ggui.DirectionKey.
@@ -138,7 +143,7 @@ func Install(l *Localizer) {
 		lang := l.Lang()
 		ggui.UntrackDo(func() {
 			env := ggui.UseEnv()
-			if From(env) != l || env.Language() != lang || env.Direction() != Direction(lang) {
+			if Of(env) != l || env.Language() != lang || env.Direction() != Direction(lang) {
 				ggui.SetEnv(with(env, l, lang))
 			}
 		})

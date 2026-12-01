@@ -239,7 +239,7 @@ type ButtonGroupSeparatorWidget struct {
 //	ui.ButtonGroup(
 //		ui.Button("Merge", merge).Secondary(),
 //		ui.ButtonGroupSeparator(),
-//		ui.ButtonOf(ui.Icon(icons.ChevronDown), more).Secondary().Size(ui.ButtonIcon).Name("More"),
+//		ui.ButtonWith(ui.Icon(icons.ChevronDown), more).Secondary().Size(ui.ButtonIcon).Name("More"),
 //	)
 func ButtonGroupSeparator() *ButtonGroupSeparatorWidget { return &ButtonGroupSeparatorWidget{} }
 
@@ -279,13 +279,21 @@ type ButtonGroupTextWidget struct {
 //
 //	ui.ButtonGroup(ui.ButtonGroupText("https://"), ui.TextField(host))
 func ButtonGroupText(label string) *ButtonGroupTextWidget {
-	return ButtonGroupTextOf(widget.Text(label).NoWrap())
+	return ButtonGroupTextWith(widget.Text(label).NoWrap())
+}
+
+// ButtonGroupTextWith is ButtonGroupText around any content, such as an icon
+// beside a label.
+func ButtonGroupTextWith(child ggui.Widget) *ButtonGroupTextWidget {
+	return &ButtonGroupTextWidget{child: child}
 }
 
 // ButtonGroupTextOf is ButtonGroupText around any content, such as an icon
 // beside a label.
+//
+// Deprecated: use ButtonGroupTextWith.
 func ButtonGroupTextOf(child ggui.Widget) *ButtonGroupTextWidget {
-	return &ButtonGroupTextWidget{child: child}
+	return ButtonGroupTextWith(child)
 }
 
 // Layout implements ggui.Widget.

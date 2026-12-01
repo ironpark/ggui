@@ -56,7 +56,7 @@ func TestButtonSizes(t *testing.T) {
 	if !(extraSmall.W < small.W && extraSmall.H < small.H && small.W < normal.W && small.H < normal.H && large.W >= normal.W && large.H > normal.H) {
 		t.Fatalf("sizes small %v, default %v, large %v: want them in order", small, normal, large)
 	}
-	icon := ButtonOf(Icon("x"), nil).Name("x").Size(ButtonIcon).Layout(loose, ggui.Env{})
+	icon := ButtonWith(Icon("x"), nil).Name("x").Size(ButtonIcon).Layout(loose, ggui.Env{})
 	if icon.W != icon.H {
 		t.Fatalf("an icon button is %v, want a square", icon)
 	}
@@ -108,7 +108,7 @@ func TestIconSizeVariantsAndPaddingOverride(t *testing.T) {
 	loose := ggui.Loose(ggui.Sz(300, 300))
 	previous := 0.0
 	for _, variant := range []*ButtonSizeVariant{ButtonIconExtraSmall, ButtonIconSmall, ButtonIcon, ButtonIconLarge} {
-		size := ButtonOf(Icon(icons.Plus), nil).Size(variant).Layout(loose, ggui.Env{})
+		size := ButtonWith(Icon(icons.Plus), nil).Size(variant).Layout(loose, ggui.Env{})
 		if size.W != size.H || size.H <= previous {
 			t.Fatalf("%s: %v after height %v", variant, size, previous)
 		}

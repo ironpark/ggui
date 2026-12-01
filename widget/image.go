@@ -506,7 +506,7 @@ func (a *AsyncImageWidget) sync(c ggui.Constraints) {
 	if !fixed {
 		scale := a.scale
 		if scale == 0 {
-			scale = ggui.UseScale()
+			scale = ggui.CurrentScale()
 		}
 		want = displayKey(src, a.box, scale)
 	}

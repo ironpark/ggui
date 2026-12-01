@@ -130,7 +130,7 @@ far either way.
 
 `OnLink(fn)` receives the destination of a tapped link, whatever its
 scheme. Without it, http, https and mailto links open with
-`runtime.OpenURL` and every other scheme is ignored, so a `javascript:` or
+`platform.OpenURL` and every other scheme is ignored, so a `javascript:` or
 `file:` link in a message does nothing. `Size(px)` sets the body text size
 (headings and code scale with it), `Color(c)` the body text color, and
 `Selectable(false)` turns off selection, which otherwise runs across the

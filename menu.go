@@ -21,7 +21,7 @@ import (
 //			ggui.MenuAction("New", "cmd+n", m.create),
 //			ggui.MenuAction("Save", "cmd+s", m.save).BindEnabled(m.Dirty),
 //			ggui.MenuSeparator(),
-//			ggui.MenuAction("Close Window", "cmd+w", func() { ggui.UseWindow().Close() }),
+//			ggui.MenuAction("Close Window", "cmd+w", func() { ggui.CurrentWindow().Close() }),
 //		),
 //		ggui.Menu("View",
 //			ggui.MenuAction("Dark Mode", "", func() { ggui.Toggle(m.Dark) }).BindChecked(m.Dark),
@@ -87,12 +87,17 @@ func (m MenuItem) BindEnabled(r Readable[bool]) MenuItem { m.Enabled = r; return
 // BindChecked puts a check mark by the entry while r is true.
 func (m MenuItem) BindChecked(r Readable[bool]) MenuItem { m.Checked = r; return m }
 
-// NativeMenu reports whether App.SetMenu's menus appear in the platform's
-// menu bar, which is so on macOS (including when ggui dev shows the app in
-// its viewer, which installs them in the viewer's menu bar). Elsewhere an
-// app draws them itself, with ui.AppMenubar, and their chords work either
+// NativeMenuSupported reports whether App.SetMenu's menus appear in the
+// platform's menu bar, which is so on macOS (including when ggui dev shows the
+// app in its viewer, which installs them in the viewer's menu bar). Elsewhere
+// an app draws them itself, with ui.AppMenubar, and their chords work either
 // way.
-func NativeMenu() bool { return nativemenu.Supported() }
+func NativeMenuSupported() bool { return nativemenu.Supported() }
+
+// NativeMenu is a deprecated alias for NativeMenuSupported.
+//
+// Deprecated: use NativeMenuSupported.
+func NativeMenu() bool { return NativeMenuSupported() }
 
 // menuSet is one group of menus the app installed: the menu bar's, or a
 // tray's. It owns the actions it numbered and the watchers that follow
@@ -140,7 +145,7 @@ func (a *App) release(s *menuSet) {
 // between the application menu and the Window menu, and their chords are
 // the menu's key equivalents. Elsewhere every window runs the chords as
 // shortcuts, and ui.AppMenubar draws the menus inside a window. An action
-// runs on the UI thread, where UseWindow is the window that had the focus.
+// runs on the UI thread, where CurrentWindow is the window that had the focus.
 // Call SetMenu from the UI thread or before Run.
 func (a *App) SetMenu(menus ...MenuItem) {
 	a.release(a.menu)
@@ -312,9 +317,14 @@ var keyEquivalents = map[KeyboardKey]string{
 	KeyBackquote:    "`",
 }
 
-// NativeContextMenu reports whether the platform supports native context
-// menus: not in an app ggui dev shows in its viewer.
-func NativeContextMenu() bool { return nativemenu.ContextSupported() }
+// NativeContextMenuSupported reports whether the platform supports native
+// context menus: not in an app ggui dev shows in its viewer.
+func NativeContextMenuSupported() bool { return nativemenu.ContextSupported() }
+
+// NativeContextMenu is a deprecated alias for NativeContextMenuSupported.
+//
+// Deprecated: use NativeContextMenuSupported.
+func NativeContextMenu() bool { return NativeContextMenuSupported() }
 
 // ShowContextMenu opens a native menu at a position in window content coordinates
 // (logical points, measured from the top left). It waits until dismissal and runs
@@ -322,7 +332,7 @@ func NativeContextMenu() bool { return nativemenu.ContextSupported() }
 // It returns false if the platform is unsupported, the window is not open, or
 // there are no entries; dismissal without selecting an action still returns true.
 func (w *Window) ShowContextMenu(at Point, items ...MenuItem) bool {
-	if w == nil || w.app == nil || w.Closed() || !NativeContextMenu() || len(items) == 0 {
+	if w == nil || w.app == nil || w.Closed() || !NativeContextMenuSupported() || len(items) == 0 {
 		return false
 	}
 	nw := w.window.Load()

@@ -22,15 +22,15 @@ func TestRemoteDisplay(t *testing.T) {
 	// remotedisplay.
 	t.Setenv("GGWD_REMOTE_SOCKET", filepath.Join(t.TempDir(), "viewer.sock"))
 	wantNativeMenu := runtime.GOOS == "darwin"
-	if NativeMenu() != wantNativeMenu {
-		t.Errorf("NativeMenu() = %v in a remote app on %s; want %v", NativeMenu(), runtime.GOOS, wantNativeMenu)
+	if NativeMenuSupported() != wantNativeMenu {
+		t.Errorf("NativeMenuSupported() = %v in a remote app on %s; want %v", NativeMenuSupported(), runtime.GOOS, wantNativeMenu)
 	}
 	wantTray := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 	if TraySupported() != wantTray {
 		t.Errorf("TraySupported() = %v in a remote app on %s; want %v", TraySupported(), runtime.GOOS, wantTray)
 	}
-	if NativeContextMenu() {
-		t.Error("NativeContextMenu() = true in a remote app; want false")
+	if NativeContextMenuSupported() {
+		t.Error("NativeContextMenuSupported() = true in a remote app; want false")
 	}
 	var b a11ybridge.Bridge
 	b.Start(func(a11y.NodeID, a11y.Action) {}, a11y.Always)

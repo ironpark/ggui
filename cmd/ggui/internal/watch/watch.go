@@ -52,11 +52,11 @@ func union(a, b []string) []string {
 	return slices.Compact(out)
 }
 
-// PollEnv names the environment variable that, set to "poll", makes the
+// PollEnvVar names the environment variable that, set to "poll", makes the
 // watcher poll instead of asking the operating system, for a file system
 // whose notifications cannot be trusted, such as a network mount, and for
 // tests.
-const PollEnv = "GGUI_WATCH"
+const PollEnvVar = "GGUI_WATCH"
 
 // Ignore says which paths are not worth listing the sources again for:
 // .git, the directories given, such as ggui build's output, and what git
@@ -157,9 +157,9 @@ type Watcher struct {
 // New returns a watcher for paths, stamped as they are now.
 func New(paths []string, o Options) *Watcher {
 	w := &Watcher{o: o, syncs: make(chan chan Change), relists: make(chan struct{}, 1)}
-	poll := os.Getenv(PollEnv) == "poll"
+	poll := os.Getenv(PollEnvVar) == "poll"
 	if poll {
-		w.tracef("polling, as %s asks", PollEnv)
+		w.tracef("polling, as %s asks", PollEnvVar)
 	}
 	w.fs = fswatch.New(fswatch.Options{
 		Ignore: fswatch.IgnoreFunc(o.Ignore.entry),

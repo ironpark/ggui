@@ -428,7 +428,7 @@ func (q *QuestionnaireWidget) Progress() (current, total int) {
 	return slices.Index(indices, q.current()) + 1, len(indices)
 }
 
-// questionEmpty shows a localized ui.Empty when no questions are enabled,
+// questionEmpty shows a localized ui.EmptyState when no questions are enabled,
 // rebuilding the EmptyWidget only when the Strings' no-questions words change.
 type questionEmpty struct {
 	title, detail string
@@ -439,7 +439,7 @@ func (e *questionEmpty) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s := ui.StringsOf(env)
 	if e.empty == nil || e.title != s.NoQuestions || e.detail != s.NoQuestionsDetail {
 		e.title, e.detail = s.NoQuestions, s.NoQuestionsDetail
-		e.empty = ui.Empty(e.title, e.detail)
+		e.empty = ui.EmptyState(e.title, e.detail)
 	}
 	return e.empty.Layout(c, env)
 }

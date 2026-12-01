@@ -114,8 +114,8 @@ func newCalendar() *CalendarWidget {
 	c.Role = ggui.RoleGroup
 	c.AutoKey()
 	c.previousIcon, c.nextIcon = Icon(icons.ChevronLeft), Icon(icons.ChevronRight)
-	c.previous = ButtonOf(c.previousIcon, func() { c.moveMonth(-1) }).Ghost().Size(ButtonIconSmall)
-	c.next = ButtonOf(c.nextIcon, func() { c.moveMonth(1) }).Ghost().Size(ButtonIconSmall)
+	c.previous = ButtonWith(c.previousIcon, func() { c.moveMonth(-1) }).Ghost().Size(ButtonIconSmall)
+	c.next = ButtonWith(c.nextIcon, func() { c.moveMonth(1) }).Ghost().Size(ButtonIconSmall)
 	c.setPanes(1)
 	return c
 }

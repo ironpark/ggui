@@ -181,7 +181,7 @@ func TestDividerFillsItsAxis(t *testing.T) {
 func TestControlsPaintOnNilCanvas(t *testing.T) {
 	t.Parallel()
 	widgets := []ggui.Widget{
-		ui.Button("b", nil), ui.Button("b", nil).Outline(), ui.ButtonOf(widget.Box().Size(4, 4), nil),
+		ui.Button("b", nil), ui.Button("b", nil).Outline(), ui.ButtonWith(widget.Box().Size(4, 4), nil),
 		ui.Checkbox(ggui.State(true), "c"), ui.Radio(ggui.State(1), 1, "r"), ui.Switch(ggui.State(true), "s"),
 		ui.Slider(ggui.State(0.5), 0, 1), ui.TextField(ggui.State("x")), ui.Divider(),
 		ui.Dialog(ggui.State(true), widget.Text("d")).Title("t"),
@@ -332,7 +332,7 @@ func TestSelectOpensPicksAndClosesWithPointerAndKeys(t *testing.T) {
 func TestMenuRunsItemsAndClosesOnEscape(t *testing.T) {
 	t.Parallel()
 	ran := ""
-	m := ui.Menu("File", ui.MenuItem("New", func() { ran = "new" }), ui.MenuDivider(), ui.MenuItem("Quit", func() { ran = "quit" }))
+	m := ui.Menu("File", ui.MenuItem("New", func() { ran = "new" }), ui.MenuSeparator(), ui.MenuItem("Quit", func() { ran = "quit" }))
 	p := ggui.NewProbe(widget.Column(m), ggui.Sz(300, 300))
 	defer p.Close()
 	button := find(t, p, ggui.RoleMenu, "File")

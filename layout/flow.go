@@ -41,7 +41,7 @@ type FlowStyle struct {
 	Gap       float64
 	Justify   Justify
 	Align     CrossAlign
-	Direction Direction
+	Direction TextDirection
 }
 
 func (f FlowStyle) main(s Size) float64  { return f.Axis.Main(s) }

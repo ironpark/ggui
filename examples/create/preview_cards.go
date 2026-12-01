@@ -260,7 +260,7 @@ func (p *previewModel) transactionsCard() ggui.Widget {
 		}
 		media := widget.Box(glyph(row.icon).Size(18)).Pad(11).Fill(previewMuted).Radius(8)
 		title := widget.Column(previewLabel(row.name).NoWrap().Ellipsis(), ui.Caption(row.note).Size(14)).Gap(2)
-		more := ui.ButtonOf(ui.Icon(icons.MoreHorizontal), func() {
+		more := ui.ButtonWith(ui.Icon(icons.MoreHorizontal), func() {
 			p.say(row.name + " · " + row.note + " · " + row.when + " · " + row.amount)
 		}).Ghost().Size(ui.ButtonIconSmall).Name("More about " + row.name).Key(p.key("more-" + row.name))
 		// A wide card is a table with a date column and a menu; a narrow one
@@ -279,7 +279,7 @@ func (p *previewModel) transactionsCard() ggui.Widget {
 		}
 		return "View all transactions"
 	})
-	toggle := ui.ButtonOf(widget.TextOf(ggui.Map(p.showAllTransactions, func(all bool) string {
+	toggle := ui.ButtonWith(widget.TextOf(ggui.Map(p.showAllTransactions, func(all bool) string {
 		if all {
 			return "Show Less"
 		}
@@ -341,7 +341,7 @@ func previewNavItem(current *ggui.StateValue[string], icon, label string) *ui.Bu
 		}
 		dst.Paint(face, r)
 	})
-	return ui.ButtonOf(chosen, func() { current.Set(label) }).Ghost().Size(ui.ButtonSmall).Name(label)
+	return ui.ButtonWith(chosen, func() { current.Set(label) }).Ghost().Size(ui.ButtonSmall).Name(label)
 }
 
 func (p *previewModel) faqCard() ggui.Widget {
@@ -373,7 +373,7 @@ func (p *previewModel) faqCard() ggui.Widget {
 
 func (p *previewModel) shortcutsCard() ggui.Widget {
 	shortcut := func(icon, title, description string) ggui.Widget {
-		open := ui.ButtonOf(ui.Icon(icons.ChevronRight), func() { p.say(title + ": " + description) }).
+		open := ui.ButtonWith(ui.Icon(icons.ChevronRight), func() { p.say(title + ": " + description) }).
 			Ghost().Size(ui.ButtonIconSmall).Name(title).Key(p.key("shortcut-" + title))
 		return previewTile(widget.Row(
 			widget.Padding(glyph(icon), 2, 0, 0, 0),
@@ -474,7 +474,7 @@ func (p *previewModel) accessCard() ggui.Widget {
 	danger := previewTile(widget.Row(
 		widget.Padding(glyph("circle-alert").Color(uitheme.Destructive), 2, 0, 0, 0),
 		widget.Expanded(widget.Column(previewLabel("Danger Zone"), previewDescription("Archive account and remove catalog")).Gap(2)),
-		ui.ButtonOf(glyph("arrow-right"), func() { p.say("Nothing was archived: this account is a sample.") }).
+		ui.ButtonWith(glyph("arrow-right"), func() { p.say("Nothing was archived: this account is a sample.") }).
 			Ghost().Size(ui.ButtonIconSmall).Name("Danger Zone").Key(p.key("danger-zone")),
 	).Gap(10).Align(widget.AlignCenter))
 	return previewFooterCard(previewHeader("Account Access", "Update your credentials or re-authenticate."), widget.Column(

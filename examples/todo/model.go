@@ -58,7 +58,7 @@ type model struct {
 	Left       *ggui.DerivedValue[int]     // how many are not done
 	NoneDone   *ggui.DerivedValue[bool]
 	DraftError *ggui.DerivedValue[string]
-	Progress   *ggui.Tweened[float64] // eases toward the done fraction
+	Progress   *ggui.TweenValue[float64] // eases toward the done fraction
 
 	nextID int
 }

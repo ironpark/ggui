@@ -13,7 +13,7 @@ import (
 type dial struct {
 	ggui.Interactive
 	value  *ggui.StateValue[float64]
-	needle *ggui.Sprung[float64] // eases toward value; Paint reads it
+	needle *ggui.SpringValue[float64] // eases toward value; Paint reads it
 	theme  *uitheme.Theme
 	rect   ggui.Rect
 }

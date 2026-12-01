@@ -90,9 +90,9 @@ func (p *pkg) list(context.Context) ([]string, error) {
 func (p *pkg) run(poll bool) <-chan Change {
 	t := p.t
 	if poll {
-		t.Setenv(PollEnv, "poll")
+		t.Setenv(PollEnvVar, "poll")
 	} else {
-		t.Setenv(PollEnv, "")
+		t.Setenv(PollEnvVar, "")
 	}
 	set, _ := p.list(context.Background())
 	o := Options{
@@ -304,7 +304,7 @@ func writeRetry(path string, data []byte) error {
 // it sees an empty file. The edit is judged by what the save writes: one
 // to a comment is not a real change because the file was empty in passing.
 func TestClassifyWaitsOutATruncatedSave(t *testing.T) {
-	t.Setenv(PollEnv, "poll")
+	t.Setenv(PollEnvVar, "poll")
 	path := filepath.Join(t.TempDir(), "main.go")
 	const src = "package main\n\nfunc main() {}\n"
 	touch(t, path, src)

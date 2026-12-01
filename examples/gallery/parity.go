@@ -53,7 +53,7 @@ func newParityPreviews() func() []ggui.Widget {
 			preview("Code block", code),
 			preview("Trace", trace),
 			preview("Range slider", widget.Column(ui.RangeSlider(budget, 0, 100).Step(5).MinGap(10).ThumbNames("Minimum budget", "Maximum budget"), ui.Captionf("Budget: %v", budget)).Gap(12)),
-			preview("Toggle and label", widget.Column(widget.Wrap(ui.Toggle(bold, "Bold").Outline(), ui.Toggle(starred, "Starred").Icon(ui.Icon(icons.Check)), ui.ToggleOf(pinned, ui.Icon(icons.Plus)).Name("Pin").Outline()).Gap(8), ui.ToggleGroupMultiple(formats).Options([]string{"Bold", "Italic", "Underline"}).Name("Formatting"), ui.Field("Associated label", ui.TextField(ggui.State("Click the label to focus")))).Gap(12)),
+			preview("Toggle and label", widget.Column(widget.Wrap(ui.Toggle(bold, "Bold").Outline(), ui.Toggle(starred, "Starred").Icon(ui.Icon(icons.Check)), ui.ToggleWith(pinned, ui.Icon(icons.Plus)).Name("Pin").Outline()).Gap(8), ui.ToggleGroupMultiple(formats).Options([]string{"Bold", "Italic", "Underline"}).Name("Formatting"), ui.Field("Associated label", ui.TextField(ggui.State("Click the label to focus")))).Gap(12)),
 			preview("Multiple combobox", ui.ComboboxMultiple(languages).Options([]string{"Go", "TypeScript", "Rust", "Python", "Swift"}).Name("Languages")),
 			preview("Native select", ui.NativeSelect(nativeValue).Options([]string{"Standard", "Express", "Overnight"}).Name("Delivery speed")),
 			preview("Drawer snapping", widget.Column(ui.Button("Try drawer snapping", func() { drawerOpen.Set(true) }).Outline(), ui.Caption("Three snap points; keyboard and touch handle support.")).Gap(8)),

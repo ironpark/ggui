@@ -146,16 +146,16 @@ defaults.
 
 ## Reaching the host from a widget
 
-`ggui.UseHost()` returns the `Host` a component was built in or a handler was
+`ggui.CurrentHost()` returns the `Host` a component was built in or a handler was
 called from: the `Window` under an app, the `Probe` under a test. It reaches
 dialogs, the clipboard and `Post` without the model carrying them.
-`ggui.UseWindow()` returns the `Window`, or nil under a probe. Outside any
-window or probe `UseHost` panics; `ggui.LookupHost()` reports false there
+`ggui.CurrentWindow()` returns the `Window`, or nil under a probe. Outside any
+window or probe `CurrentHost` panics; `ggui.LookupHost()` reports false there
 instead, for a widget that may also be laid out on its own and can do
 without the host.
 
 ```go
-ui.Button("Close", func() { ggui.UseWindow().Close() })
+ui.Button("Close", func() { ggui.CurrentWindow().Close() })
 ```
 
 A component captures the host while it is built to use it later from a
@@ -169,9 +169,9 @@ dialog, a request, a query. `done` may write signals; `work` must not.
 
 ```go
 ui.Button("Open…", func() {
-    host := ggui.UseHost()
+    host := ggui.CurrentHost()
     ggui.Async(func() (string, error) {
-        return host.Dialogs().OpenFile(runtime.FileDialog{Title: "Open"})
+        return host.Dialogs().OpenFile(platform.FileDialog{Title: "Open"})
     }, func(path string, err error) {
         if err == nil {
             m.Path.Set(path)
@@ -225,8 +225,8 @@ app.SetMenu(fileMenu, ggui.EditMenu(ggui.EditActions{Undo: m.undo, Redo: m.redo}
 A widget of your own keeps chords the same way by implementing
 `ggui.ChordClaimer`.
 
-An action runs on the UI thread, where `UseWindow` is the window that last had
-the focus. `ggui.NativeMenu()` reports whether the menu bar shows the menus.
+An action runs on the UI thread, where `CurrentWindow` is the window that last had
+the focus. `ggui.NativeMenuSupported()` reports whether the menu bar shows the menus.
 `Chord.Label` writes a chord the way the platform shows it: `⇧⌘S` on macOS,
 `Ctrl+Shift+S` elsewhere.
 
@@ -256,7 +256,7 @@ For custom controls, `window.ShowContextMenu(position, items...)` opens the
 native menu directly. Positions are logical content coordinates from the
 window's top-left corner. Call it on the UI thread; it waits for dismissal,
 runs the selected action, and releases the temporary entries. It returns
-false when unavailable; `ggui.NativeContextMenu()` reports platform support.
+false when unavailable; `ggui.NativeContextMenuSupported()` reports platform support.
 
 ## Tray icons
 
@@ -278,8 +278,8 @@ ggui.Watch(pending, func(n int) { tray.SetTitle(fmt.Sprint(n)) })
 A `Template` icon is drawn from its alpha alone in the menu bar's own color,
 which suits a monochrome glyph. `SetTitle`, `SetTooltip`, `SetIcon` and
 `SetMenu` change a tray, and `Remove` takes it away. `ggui.TraySupported()`
-reports whether the platform supports tray icons, like `ggui.NativeMenu()` and
-`ggui.NativeContextMenu()`.
+reports whether the platform supports tray icons, like `ggui.NativeMenuSupported()` and
+`ggui.NativeContextMenuSupported()`.
 
 On Windows the icon goes in the taskbar's notification area. A `Template` icon
 is drawn white on a dark taskbar and black on a light one, following the
@@ -318,10 +318,10 @@ hidden window, like a tray action, still runs.
 returns the index of the button pressed, the default first:
 
 ```go
-host := ggui.UseHost()
+host := ggui.CurrentHost()
 ggui.Async(func() (int, error) {
-    return host.Dialogs().Message(runtime.Message{
-        Kind:    runtime.MessageWarning,
+    return host.Dialogs().Message(platform.Message{
+        Kind:    platform.MessageWarning,
         Title:   "Discard changes?",
         Detail:  "Your edits will be lost.",
         Buttons: []string{"Discard", "Cancel"},
@@ -356,15 +356,15 @@ directly.
 
 `app.SingleInstance` keeps one process of the app running for the user. A later
 launch hands its arguments and working directory to the first and gets
-`runtime.ErrRunning`, which is its cue to exit:
+`platform.ErrRunning`, which is its cue to exit:
 
 ```go
-err := app.SingleInstance("com.example.editor", func(l runtime.Launch) {
+err := app.SingleInstance("com.example.editor", func(l platform.Launch) {
     app.Show()
     app.Focus()
     m.open(l.Dir, l.Args...)
 })
-if errors.Is(err, runtime.ErrRunning) {
+if errors.Is(err, platform.ErrRunning) {
     return
 }
 ```
@@ -421,12 +421,12 @@ when no desktop file matches the window.
 
 ## System languages
 
-`runtime.SystemLanguages()` returns the languages the user prefers, most preferred
+`platform.SystemLanguages()` returns the languages the user prefers, most preferred
 first, as BCP 47 tags: `["ko-KR", "en-US"]`. An app picks its translation from
 them:
 
 ```go
-lang := i18n.Match([]string{"en", "ko", "ja"}, runtime.SystemLanguages())
+lang := i18n.Match([]string{"en", "ko", "ja"}, platform.SystemLanguages())
 ```
 
 It asks the platform on every call, from any goroutine, so a change in the
@@ -442,21 +442,21 @@ each tag appears once.
 
 ## Open at login
 
-`runtime.SetOpenAtLogin(id, true)` has the system start the app when the user
-logs in, and `runtime.SetOpenAtLogin(id, false)` stops it;
-`runtime.OpenAtLogin(id)` reports whether it will. Pass `ggui.AppID()` as `id`,
+`platform.SetOpenAtLogin(id, true)` has the system start the app when the user
+logs in, and `platform.SetOpenAtLogin(id, false)` stops it;
+`platform.OpenAtLogin(id)` reports whether it will. Pass `ggui.AppID()` as `id`,
 call them from a setting the user changes (not on every launch), and show
 `OpenAtLogin` as that setting's state:
 
 ```go
 id := ggui.AppID()
-on, err := runtime.OpenAtLogin(id)
+on, err := platform.OpenAtLogin(id)
 if err == nil {
     openAtLogin.Set(on)
 }
 ...
 ui.Switch(ggui.Bind(openAtLogin.Get, func(v bool) {
-    if err := runtime.SetOpenAtLogin(id, v); err == nil {
+    if err := platform.SetOpenAtLogin(id, v); err == nil {
         openAtLogin.Set(v)
     }
 }), "Open at login")
@@ -469,7 +469,7 @@ whatever its arguments. They let an app tell that the system opened it, not
 the user, and start in its tray instead of in a window:
 
 ```go
-runtime.SetOpenAtLogin(ggui.AppID(), v, "--hidden")
+platform.SetOpenAtLogin(ggui.AppID(), v, "--hidden")
 
 // in main, before app.Run():
 if slices.Contains(os.Args[1:], "--hidden") {
@@ -497,7 +497,7 @@ registered.
 | macOS | A LaunchAgent, `~/Library/LaunchAgents/<id>.plist`, with `RunAtLoad` and the path and arguments in `ProgramArguments`. It takes effect from the next login, and System Settings lists it under Login Items. |
 | Windows | A value named `<id>` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, holding the quoted path followed by the arguments, quoted as `syscall.EscapeArg` quotes them. An entry the user turned off in Task Manager counts as off, and `SetOpenAtLogin` turns it back on. |
 | Linux and BSD | An XDG autostart entry, `$XDG_CONFIG_HOME/autostart/<id>.desktop` (`~/.config/autostart` by default), whose `Exec` quotes the path and each argument as the Desktop Entry specification says, a `%` doubled. |
-| Browser | Unsupported: both return an error wrapping `runtime.ErrUnsupported` (and `errors.ErrUnsupported`). |
+| Browser | Unsupported: both return an error wrapping `platform.ErrUnsupported` (and `errors.ErrUnsupported`). |
 
 The files are written whole through a temporary file renamed over the old one.
 
@@ -536,7 +536,7 @@ platform has no notifications for the app, `ErrNotificationsDenied` once the
 platform has said the user turned them off, and a notification with no text or
 an action with no ID. What the platform says later is written once on stderr.
 `app.RemoveNotification(id)` withdraws one; widgets reach all three through
-`ggui.UseHost()`.
+`ggui.CurrentHost()`.
 
 The handlers run on the UI thread. A click on the notification itself, or on a
 button marked `Foreground`, also brings the app forward as `ShowFromTray`
@@ -633,8 +633,8 @@ p.ClickNotification("chat-42", "read") // the handlers run in a frame
 | Clipboard | Pasteboard API | Clipboard API | X11 `CLIPBOARD` selection | Paste events and `navigator.clipboard` |
 | `SystemDark` | Yes | Yes | Yes | Yes |
 | `SingleInstance` | Yes | Yes | Yes | Every tab is one |
-| `runtime.SystemLanguages` | Yes | Yes | Environment | `navigator.languages` |
-| `runtime.SetOpenAtLogin` | LaunchAgent | `Run` key | XDG autostart | No |
+| `platform.SystemLanguages` | Yes | Yes | Environment | `navigator.languages` |
+| `platform.SetOpenAtLogin` | LaunchAgent | `Run` key | XDG autostart | No |
 | `Notify` | UserNotifications in a bundle, else `osascript` | Toasts | freedesktop service over D-Bus | Notification API |
-| `runtime.OpenURL` | `open` | Default handler | `xdg-open` | New tab |
-| `runtime.Reveal` | Selected in Finder | Selected in Explorer | FileManager1 over D-Bus, else the folder | No |
+| `platform.OpenURL` | `open` | Default handler | `xdg-open` | New tab |
+| `platform.Reveal` | Selected in Finder | Selected in Explorer | FileManager1 over D-Bus, else the folder | No |

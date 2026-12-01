@@ -4,9 +4,9 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
-	"github.com/ironpark/ggui/ui/icons/heroicons"
-	"github.com/ironpark/ggui/ui/icons/lucide"
-	"github.com/ironpark/ggui/ui/icons/tabler"
+	"github.com/ironpark/ggui/ui/icons/heroiconsset"
+	"github.com/ironpark/ggui/ui/icons/lucideset"
+	"github.com/ironpark/ggui/ui/icons/tablerset"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -15,22 +15,22 @@ func iconPreview() ggui.Widget {
 	alternate := ggui.State(false)
 	checked := ggui.State(true)
 	// Overrides only Check: every other role still falls back to Lucide.
-	plus, err := lucide.Asset("plus")
+	plus, err := lucideset.Asset("plus")
 	if err != nil {
 		panic(err)
 	}
 	custom := icons.Map{icons.Check: plus}
 	return widget.Column(
 		ui.Select(selected).Options([]string{"Lucide", "Tabler", "Heroicons"}).Name("Icon library"),
-		// Key remounts the subtree when the library changes: the checkbox
+		// Keyed remounts the subtree when the library changes: the checkbox
 		// inside is rebuilt on purpose, so it picks up the new check glyph.
-		ggui.Key(selected, func(library string) ggui.Widget {
-			var set icons.Set = lucide.Set()
+		ggui.Keyed(selected, func(library string) ggui.Widget {
+			var set icons.Set = lucideset.Set()
 			switch library {
 			case "Tabler":
-				set = tabler.Set()
+				set = tablerset.Set()
 			case "Heroicons":
-				set = heroicons.Set()
+				set = heroiconsset.Set()
 			}
 			return ggui.Provide(icons.SetKey, set, widget.Column(
 				widget.Row(ui.Icon(icons.Check), ui.Icon(icons.Close), ui.Icon(icons.Search),
@@ -42,8 +42,8 @@ func iconPreview() ggui.Widget {
 			).Gap(14))
 		}),
 		ui.Switch(alternate, "Replace check with plus"),
-		ggui.Key(alternate, func(replaced bool) ggui.Widget {
-			var set icons.Set = lucide.Set()
+		ggui.Keyed(alternate, func(replaced bool) ggui.Widget {
+			var set icons.Set = lucideset.Set()
 			if replaced {
 				set = custom
 			}

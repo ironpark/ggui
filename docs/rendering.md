@@ -29,7 +29,7 @@ returns the factor, and drawing goes through it: `dst.FillRect`,
 converts a length, `dst.Geo(at)` is the transform for drawing on `dst.Image`
 with ggfx directly, and text rasterizes its face at the scaled size rather
 than scaling the pixels. A custom widget that draws with ggfx directly should
-do the same. Layout has no Canvas to ask; `ggui.UseScale()` is the factor of
+do the same. Layout has no Canvas to ask; `ggui.CurrentScale()` is the factor of
 the window or probe being laid out, for a widget that sizes what it
 rasterizes or decodes before its first paint, as `widget.AsyncImage` does. In a
 test, `Probe.SetScale(2)` lays out and paints as a Retina screen would.
@@ -208,7 +208,7 @@ changing another dependency.
 
 ## Layout caching
 
-A rebuild boundary is a layout boundary. `Component`, `Reactive`, and `Key` each cache their subtree's size: they return it unchanged while
+A rebuild boundary is a layout boundary. `Component`, `Reactive`, and `Keyed` each cache their subtree's size: they return it unchanged while
 the constraints and everything inherited through the `Env` are the same as
 last time, layout input versions match, and nothing inside asked for a layout.
 Measurement dependencies include untracked reads without adding reactive

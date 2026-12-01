@@ -10,7 +10,7 @@
 // this one.
 //
 // The ui package draws its controls with a small Tabler set of its own,
-// github.com/ironpark/ggui/ui/icons/tabler; Set here is the same roles from
+// github.com/ironpark/ggui/ui/icons/tablerset; Set here is the same roles from
 // this package's icons.
 package tabler
 

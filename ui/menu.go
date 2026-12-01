@@ -15,8 +15,8 @@ import (
 const menuSubDelay = 100 * time.Millisecond
 
 // MenuWidget is a button that opens a list of actions. Build one with Menu
-// or MenuOf, with MenuItem, MenuCheckbox, MenuRadioGroup, MenuSub, MenuLabel
-// and MenuDivider as the entries.
+// or MenuWith, with MenuItem, MenuCheckbox, MenuRadioGroup, MenuSub, MenuLabel
+// and MenuSeparator as the entries.
 type MenuWidget struct {
 	props    property.Owner
 	button   *ButtonWidget
@@ -64,13 +64,20 @@ func Menu(label string, entries ...ggui.Widget) *MenuWidget {
 	return m
 }
 
-// MenuOf is Menu with any content as the button's face.
-func MenuOf(content ggui.Widget, entries ...ggui.Widget) *MenuWidget {
+// MenuWith is Menu with any content as the button's face.
+func MenuWith(content ggui.Widget, entries ...ggui.Widget) *MenuWidget {
 	m := newMenu()
-	m.button = ButtonOf(content, m.toggle).Outline()
+	m.button = ButtonWith(content, m.toggle).Outline()
 	m.button.Role = ggui.RoleMenu
 	m.init(entries)
 	return m
+}
+
+// MenuOf is Menu with any content as the button's face.
+//
+// Deprecated: use MenuWith.
+func MenuOf(content ggui.Widget, entries ...ggui.Widget) *MenuWidget {
+	return MenuWith(content, entries...)
 }
 
 // newMenu is a menu with no entries, button or popup yet.
@@ -81,7 +88,7 @@ func newMenu() *MenuWidget {
 	return m
 }
 
-// Name names a MenuOf for Probe.Find and the inspector.
+// Name names a MenuWith for Probe.Find and the inspector.
 func (m *MenuWidget) Name(s string) *MenuWidget { m.button.SetName(s); return m }
 
 // Disabled disables this menu's trigger and closes it.
@@ -602,11 +609,17 @@ func menuInset(t *uitheme.Theme) float64 { return t.ItemPad.Left + t.IconSize + 
 // menuMarkRoom is the right padding of a row that can carry a check mark.
 func menuMarkRoom(t *uitheme.Theme) float64 { return t.IconSize + 2*t.Space }
 
+// MenuSeparator is a line between groups of items, from one edge of the
+// panel to the other.
+func MenuSeparator() ggui.Widget { return &menuDivider{} }
+
 // MenuDivider is a line between groups of items, from one edge of the
 // panel to the other.
-func MenuDivider() ggui.Widget { return &menuDivider{} }
+//
+// Deprecated: use MenuSeparator.
+func MenuDivider() ggui.Widget { return MenuSeparator() }
 
-// menuDivider is MenuDivider's line. The panel's padding is around the
+// menuDivider is MenuSeparator's line. The panel's padding is around the
 // rows, so the line paints across it to reach the panel's edges.
 type menuDivider struct{ theme *uitheme.Theme }
 

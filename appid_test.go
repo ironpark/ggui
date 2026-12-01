@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 )
 
 // setAppID sets the id ggui build would link in and the id SingleInstance
@@ -51,7 +51,7 @@ func TestChooseAppID(t *testing.T) {
 
 // TestAppIDOrder is not parallel: it sets the app's id.
 func TestAppIDOrder(t *testing.T) {
-	if runtime.BundleID() != "" {
+	if platform.BundleID() != "" {
 		t.Skip("the test runs from a bundle, whose identifier names it")
 	}
 	setAppID(t, "", "")
@@ -76,7 +76,7 @@ func TestAppIDOrder(t *testing.T) {
 // TestPlacementsAreNamedForTheLinkedID is not parallel: it sets the app's
 // id.
 func TestPlacementsAreNamedForTheLinkedID(t *testing.T) {
-	if runtime.BundleID() != "" {
+	if platform.BundleID() != "" {
 		t.Skip("the test runs from a bundle, whose identifier names it")
 	}
 	a := New(Config{Title: "Notes"}, func() Widget { return sized(0, 0) })

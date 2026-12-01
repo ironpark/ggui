@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	uitheme "github.com/ironpark/ggui/ui/theme"
@@ -33,7 +33,7 @@ func Run(app *App, args []string) error {
 	if app == nil {
 		app = &App{}
 	}
-	if descPath := os.Getenv(DescribeEnv); descPath != "" {
+	if descPath := os.Getenv(DescribeEnvVar); descPath != "" {
 		return writeDescription(descPath, app)
 	}
 	return runWithBackend(app, args, nil)
@@ -156,7 +156,7 @@ func printHelp(meta Metadata) {
 // BuildWidget attaches UI runtime hooks (post, dialogs, closeWin) to c and
 // builds the root ggui.Widget for the installer window. Useful for headless
 // UI testing with ggui.Probe.
-func (c *Context) BuildWidget(post func(func()), dialogs runtime.Dialogs, closeWin func()) ggui.Widget {
+func (c *Context) BuildWidget(post func(func()), dialogs platform.Dialogs, closeWin func()) ggui.Widget {
 	c.post = post
 	c.dialogs = dialogs
 	c.closeWin = closeWin

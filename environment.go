@@ -217,7 +217,7 @@ func enterEnv(env Env) envScope { return envScope{activeWorld(), env, true}.ente
 // TextDirection is the direction a subtree reads in: left to right, as
 // English does, or right to left, as Arabic and Hebrew do. The zero value
 // is DirLTR.
-type TextDirection = layout.Direction
+type TextDirection = layout.TextDirection
 
 const (
 	DirLTR = layout.LTR

@@ -25,7 +25,7 @@ from the repository root unless a guide says otherwise.
 > APIs are under active development. Native accessibility currently supports
 > **macOS and Windows**; the Linux bridge is not implemented. Native file
 > dialogs run on macOS, Windows, and desktops with `zenity` or `kdialog`
-> on `PATH`; elsewhere they report `runtime.ErrUnsupported`. App menus in the
+> on `PATH`; elsewhere they report `platform.ErrUnsupported`. App menus in the
 > menu bar are **macOS** only; elsewhere menus are drawn with `ui.AppMenubar`.
 > Tray icons show on **macOS and Windows**; elsewhere a tray does nothing.
 
@@ -92,7 +92,7 @@ from the repository root unless a guide says otherwise.
 Package-specific READMEs remain beside their code and assets:
 
 - [Icon sets, custom SVGs, precedence, and caching](../ui/icons/README.md)
-- [Bundled Lucide icons](../ui/icons/lucide/README.md), [Tabler icons](../ui/icons/tabler/README.md), and [Heroicons](../ui/icons/heroicons/README.md)
+- [Bundled Lucide icons](../ui/icons/lucideset/README.md), [Tabler icons](../ui/icons/tablerset/README.md), and [Heroicons](../ui/icons/heroiconsset/README.md)
 - [Full icon library modules: Lucide](../icons/lucide/README.md), [Tabler](../icons/tabler/README.md), [Heroicons](../icons/heroicons/README.md)
 - [Optional Noto Color Emoji font, a module of its own](../fonts/notoemoji/README.md)
 - [Optional Go fonts, with bold, for every platform](../fonts/gofont/README.md)

@@ -19,7 +19,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"golang.org/x/image/font/gofont/goregular"
 )
 
@@ -583,8 +583,8 @@ func TestPasteOfAnImageGoesToItsHook(t *testing.T) {
 	var got []byte
 	p := ggui.NewProbe(TextInput(value).OnPasteImage(func(png []byte) bool { got = png; return true }), ggui.Sz(200, 20))
 	defer p.Close()
-	var clip *runtime.MemoryClipboard
-	p.OnFrame(func() { clip, _ = ggui.CurrentClipboard().(*runtime.MemoryClipboard) })
+	var clip *platform.MemoryClipboard
+	p.OnFrame(func() { clip, _ = ggui.CurrentClipboard().(*platform.MemoryClipboard) })
 	p.Click(ggui.Pt(10, 10))
 	paste := cmd
 	clip.WriteImage([]byte("png"))

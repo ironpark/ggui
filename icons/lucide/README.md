@@ -8,13 +8,32 @@ for the upstream ISC license. `lucide.Version` is the release the icons are from
 import "github.com/ironpark/ggui/icons/lucide"
 
 lucide.Download.Icon().Size(20)                           // a widget
-ui.ButtonOf(lucide.Download.Icon(), save).Name("Save")   // in a control
-icons.Map{icons.Download: lucide.Download.SVG()}        // in a custom set
-ggui.Provide(icons.SetKey, lucide.Set(), content)          // the controls' roles
+ui.ButtonWith(lucide.Download.Icon(), save).Name("Save")  // in a control
+icons.Map{icons.Download: lucide.Download.SVG()}          // in a custom set
+ggui.Provide(icons.SetKey, lucide.Set(), content)         // the controls' roles
 ```
 
 Every icon of the release, named as Lucide names it. A name that starts with a digit has
 Icon before it.
+
+## Full catalog vs. bundled control set
+
+This module (`github.com/ironpark/ggui/icons/lucide`, package `lucide`) is the
+standalone full catalog for picking any Lucide icon your app needs.
+
+For the built-in controls' semantic roles, `ui` ships a separate curated bundle,
+`github.com/ironpark/ggui/ui/icons/lucideset` (package `lucideset`), which embeds
+only the 23 control-role SVGs and registers `theme.IconsLucide` in `init()`.
+Because the bundled package uses the `*set` suffix, both can be imported together
+without aliasing—for example, blank-importing the bundled set for theme
+registration alongside the full catalog for app icons:
+
+```go
+import (
+    "github.com/ironpark/ggui/icons/lucide"            // full catalog (package lucide)
+    _ "github.com/ironpark/ggui/ui/icons/lucideset"    // registers theme.IconsLucide
+)
+```
 
 ## Only what is named is linked
 

@@ -22,14 +22,14 @@ See [example conventions](README.md#start-here) before copying snippets.
 
 `ui.Alert(title, description)` provides an inline notice, with `.Destructive()`,
 `.Icon(role)` leading it in the title's color, and `.Action(widget)` at its top
-right. `ui.Empty(title, description)` presents an empty state, with optional
+right. `ui.EmptyState(title, description)` presents an empty state, with optional
 `.Media(widget)` or `.MediaIcon(role)` above the title and `.Action(widget)`
 below it. It has no border of its own; `.Outline()` draws shadcn's dashed one.
 
 ```go
 ui.Alert("Connection interrupted", "You can retry without losing your work.").
 	Destructive().Icon(icons.Alert).Action(ui.Button("Retry", retry).Size(ui.ButtonExtraSmall).Outline())
-ui.Empty("No attachments", "Add a file to get started.").
+ui.EmptyState("No attachments", "Add a file to get started.").
 	MediaIcon(icons.File).Action(ui.Button("Add file", add)).Outline()
 ```
 
@@ -133,7 +133,7 @@ ButtonGroup does: the corners between neighbours are squared, neighbouring
 borders are shared, and the focused child's ring is drawn over the others;
 `.Vertical()` stacks them. It is a container and nothing more, so every child
 keeps its own tab stop and its own action. Outline buttons suit it best.
-`ui.ButtonGroupText(label)` (or `ButtonGroupTextOf(widget)`) puts a caption on
+`ui.ButtonGroupText(label)` (or `ButtonGroupTextWith(widget)`) puts a caption on
 the muted surface among the controls, and `ui.ButtonGroupSeparator()` draws a
 line between two children that have no border between them, such as the halves
 of a split button. A `TextField`, `NumberInput` or `InputGroup` joins too and
@@ -155,12 +155,12 @@ announced as a radio that says whether it is the chosen one.
 ```go
 ui.ButtonGroup(ui.Button("Copy", copyIt).Outline(), ui.Button("Paste", pasteIt).Outline())
 ui.ButtonGroup(ui.TextField(query).Placeholder("Search…"),
-	ui.ButtonOf(ui.Icon(icons.Search), search).Name("Search").Size(ui.ButtonIcon).Outline())
+	ui.ButtonWith(ui.Icon(icons.Search), search).Name("Search").Size(ui.ButtonIcon).Outline())
 ui.ToggleGroup(align).Options([]string{"left", "center", "right"})
 ui.ToggleGroupMultiple(styles).Options([]string{"Bold", "Italic"}).Outline().Spacing(0)
 ```
 
-A single `ui.Toggle(pressed, label)` is a two-state button; `ui.ToggleOf(pressed,
+A single `ui.Toggle(pressed, label)` is a two-state button; `ui.ToggleWith(pressed,
 widget)` holds an icon or other content instead of text and needs a `.Name`.
 
 ## Confirmations

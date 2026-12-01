@@ -115,14 +115,14 @@ func TestInstallTranslatesOffTheTree(t *testing.T) {
 	}
 }
 
-// TestFromWithoutAProviderIsTheSourceLanguage reads a message in an Env
+// TestOfWithoutAProviderIsTheSourceLanguage reads a message in an Env
 // no Localizer was provided in.
-func TestFromWithoutAProviderIsTheSourceLanguage(t *testing.T) {
+func TestOfWithoutAProviderIsTheSourceLanguage(t *testing.T) {
 	t.Parallel()
 	if got := i18n.T("Delete %s?", "x").In(ggui.Env{}); got != "Delete x?" {
 		t.Errorf("In an empty Env = %q", got)
 	}
-	if i18n.From(ggui.Env{}) == nil {
-		t.Error("From returned nil")
+	if i18n.Of(ggui.Env{}) == nil {
+		t.Error("Of returned nil")
 	}
 }

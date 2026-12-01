@@ -9,18 +9,18 @@ icon-library dependency.
 import (
     "github.com/ironpark/ggui"
     "github.com/ironpark/ggui/ui/icons"
-    "github.com/ironpark/ggui/ui/icons/lucide"
+    "github.com/ironpark/ggui/ui/icons/lucideset"
     "github.com/ironpark/ggui/ui"
     "github.com/ironpark/ggui/ui/theme"
 )
 
-ui.Icon(icons.Search).Size(20)                   // semantic, themeable
-lucide.Icon("download").Size(20)                // explicit library icon
-ui.Icon(icons.Download).Alt("Download")         // accessible image
-ui.ButtonOf(ui.Icon(icons.Close), close).Name("Close") // decorative icon
+ui.Icon(icons.Search).Size(20)                     // semantic, themeable
+lucideset.Icon("download").Size(20)                // explicit bundled icon
+ui.Icon(icons.Download).Alt("Download")            // accessible image
+ui.ButtonWith(ui.Icon(icons.Close), close).Name("Close") // decorative icon
 
 // Local subtree selection:
-ggui.Provide(icons.SetKey, lucide.Set(), content)
+ggui.Provide(icons.SetKey, lucideset.Set(), content)
 
 // Theme-level selection (configure both themes when using theme.Bind):
 light := theme.Default().Set(icons.SetKey, customSet)
@@ -50,7 +50,7 @@ that `svgx` draws (paths, shapes, strokes, fills, transforms, clip paths,
 masks). `currentColor` is
 supported. Other source colors become alpha coverage too; use `widget.Image` for
 multicolor artwork. Color inherits from text styling, then theme foreground,
-unless `.Color(...)` overrides it. A `ButtonOf` supplies its foreground color to
+unless `.Color(...)` overrides it. A `ButtonWith` supplies its foreground color to
 its content, including disabled-state color.
 
 Bundled assets are loaded and parsed on first use. Each shared SVG caches up to
@@ -58,13 +58,13 @@ eight device-pixel sizes, capped at 1024 pixels; colors and rotations reuse thes
 rasters. CPU parsing can happen before a window exists; drawing uses ggfx
 on the UI thread. Embedding includes every SVG in the directory in the binary,
 so this package bundles only a control-oriented subset, not the entire catalog.
-Unknown explicit names return an error from `lucide.Asset` and panic from
-`lucide.Icon`. Missing semantic roles with no fallback draw nothing.
+Unknown explicit names return an error from `lucideset.Asset` and panic from
+`lucideset.Icon`. Missing semantic roles with no fallback draw nothing.
 
 References:
 - https://github.com/shadcn-ui/ui/blob/main/packages/shadcn/src/utils/transformers/transform-icons.ts
 - https://ui.shadcn.com/docs/cli#migrate-icons
-- [Lucide source and license](lucide/README.md)
+- [Lucide source and license](lucideset/README.md)
 
 ## Whole libraries
 
@@ -99,19 +99,36 @@ maps all 23 semantic roles. Each embeds only a curated outline subset.
 
 | Package | Style | Source and license |
 | --- | --- | --- |
-| `ui/icons/lucide` | Lucide outline | [Details](lucide/README.md) |
-| `ui/icons/tabler` | Tabler outline | [Details](tabler/README.md) |
-| `ui/icons/heroicons` | Heroicons 24px outline | [Details](heroicons/README.md) |
+| `ui/icons/lucideset` | Lucide outline | [Details](lucideset/README.md) |
+| `ui/icons/tablerset` | Tabler outline | [Details](tablerset/README.md) |
+| `ui/icons/heroiconsset` | Heroicons 24px outline | [Details](heroiconsset/README.md) |
+
+Each bundled package uses a `*set` name so it can be imported alongside the full
+glyph modules (`github.com/ironpark/ggui/icons/{lucide,tabler,heroicons}`)
+without aliasing. Blank-importing a bundled package registers its theme choice:
 
 ```go
-import "github.com/ironpark/ggui/ui/icons/tabler"
+import (
+    "github.com/ironpark/ggui/icons/tabler"          // full glyph module (package tabler)
+    _ "github.com/ironpark/ggui/ui/icons/tablerset"  // registers theme.IconsTabler
+    "github.com/ironpark/ggui/ui/theme"
+)
 
-// Swap built-in control icons throughout the theme.
-light := theme.Default().Set(icons.SetKey, tabler.Set())
-// Or limit the selection to a subtree.
-ggui.Provide(icons.SetKey, tabler.Set(), content)
+recipe := theme.Config{Icons: theme.IconsTabler}
+glyph := tabler.Rocket.Icon().Size(20)
 ```
 
-Use `heroicons.Set()` the same way. Explicit named icons stay in their selected
+You can also pass a bundled set directly to a theme or subtree:
+
+```go
+import "github.com/ironpark/ggui/ui/icons/tablerset"
+
+// Swap built-in control icons throughout the theme.
+light := theme.Default().Set(icons.SetKey, tablerset.Set())
+// Or limit the selection to a subtree.
+ggui.Provide(icons.SetKey, tablerset.Set(), content)
+```
+
+Use `heroiconsset.Set()` the same way. Explicit named icons stay in their selected
 library; semantic `ui.Icon` placeholders and built-in controls follow the set.
 The gallery's Icons section provides a library selector for comparison.

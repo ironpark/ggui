@@ -102,7 +102,7 @@ fill.Set(hover)
 at.Set(ggui.Pt(120, 40))
 ```
 
-`Tweened.Delay(d)` holds each move at its start for `d`, the simplest way to
+`TweenValue.Delay(d)` holds each move at its start for `d`, the simplest way to
 stagger a few independent values.
 
 ## Curves
@@ -154,7 +154,7 @@ widget.Presence(open, widget.Transition(panel).Slide(0, -8).Fade())
 
 ## Implicit animations
 
-`widget.Switcher(key, build)` is `Key` that cross-fades: when the key changes the new
+`widget.Switcher(key, build)` is `Keyed` that cross-fades: when the key changes the new
 subtree enters while the old one plays the same animation backwards, inert,
 and is disposed once gone. The first subtree appears at once. Configure it with
 `.Fade()`, `.Slide(dx, dy)`, `.Scale(from)`, `.Duration(d)` and `.Easing(e)`;

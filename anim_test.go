@@ -123,8 +123,8 @@ func TestAnimationCleanupOnlyStopsOwnedValues(t *testing.T) {
 	t.Parallel()
 	outside := Tween(0.0, time.Second).Easing(EaseLinear)
 	defer outside.Jump(0)
-	var tw *Tweened[float64]
-	var sp *Sprung[float64]
+	var tw *TweenValue[float64]
+	var sp *SpringValue[float64]
 	p := NewProbe(sized(0, 0), Sz(10, 10)).Setup(func() {
 		tw = Tween(0.0, time.Second).Easing(EaseLinear)
 		sp = Spring(0.0)
@@ -184,8 +184,8 @@ func TestTweenOfAndSpringOfFollowTheirSource(t *testing.T) {
 	t.Parallel()
 	activeWorld().anims.list = nil
 	src := State(10.0)
-	var tw *Tweened[float64]
-	var sp *Sprung[float64]
+	var tw *TweenValue[float64]
+	var sp *SpringValue[float64]
 	dispose := Root(func() {
 		tw = TweenOf(src, time.Second).Easing(EaseLinear)
 		sp = SpringOf(src)
@@ -217,7 +217,7 @@ func TestTweenOfAndSpringOfFollowTheirSource(t *testing.T) {
 
 func TestAnimationCanLoseOwnerDuringStep(t *testing.T) {
 	t.Parallel()
-	var tw *Tweened[float64]
+	var tw *TweenValue[float64]
 	var dispose func()
 	dispose = Root(func() {
 		tw = Tween(0.0, time.Second).Easing(func(p float64) float64 {
@@ -416,8 +416,8 @@ func TestSpringWithSettlesEveryComponent(t *testing.T) {
 func TestTweenAndSpringOfWithFollowASource(t *testing.T) {
 	t.Parallel()
 	src := State(Sz(0, 0))
-	var tw *Tweened[Size]
-	var sp *Sprung[Size]
+	var tw *TweenValue[Size]
+	var sp *SpringValue[Size]
 	p := NewProbe(sized(0, 0), Sz(10, 10)).Setup(func() {
 		tw = TweenOfWith(src, 100*time.Millisecond, LerpSize)
 		sp = SpringOfWith(src, SizeVector)
@@ -769,11 +769,11 @@ func TestAnimEdgeCases(t *testing.T) {
 		t.Fatal("Motion.At should report moving after MoveTo to new target")
 	}
 
-	// Sprung.Set when already at rest at target does not activate.
+	// SpringValue.Set when already at rest at target does not activate.
 	sp := Spring(5.0)
 	sp.Set(5.0)
 	if sp.active() {
-		t.Fatal("Sprung.Set at rest activated animation")
+		t.Fatal("SpringValue.Set at rest activated animation")
 	}
 
 	// TimelineValue.step clamps negative elapsed and fast-forwards huge jumps.

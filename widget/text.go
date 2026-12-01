@@ -462,7 +462,7 @@ func (t *TextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		t.rich.maxW, t.rich.env = c.MaxW, env
 		return t.layoutRich(c, env, own)
 	}
-	t.layoutLines(c.MaxW, env, sanitizeScale(ggui.UseScale()))
+	t.layoutLines(c.MaxW, env, sanitizeScale(ggui.CurrentScale()))
 	return c.Constrain(t.natural)
 }
 

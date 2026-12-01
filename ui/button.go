@@ -202,11 +202,11 @@ func Button(label string, onTap func()) *ButtonWidget {
 	return b
 }
 
-// ButtonOf creates a button around any content instead of a text label.
+// ButtonWith creates a button around any content instead of a text label.
 // Give it a name with Name, since nothing on it says what it is. An icon
 // left at the theme's IconSize is drawn at the size variant's, smaller in
 // an extra small button.
-func ButtonOf(child ggui.Widget, onTap func()) *ButtonWidget {
+func ButtonWith(child ggui.Widget, onTap func()) *ButtonWidget {
 	b := &ButtonWidget{onTap: onTap, content: &buttonContent{child: child}, variant: ButtonPrimary, size: ButtonDefault, radius: -1}
 	b.box = widget.Box(b.content)
 	b.Role = ggui.RoleButton
@@ -214,10 +214,17 @@ func ButtonOf(child ggui.Widget, onTap func()) *ButtonWidget {
 	return b
 }
 
+// ButtonOf creates a button around any content instead of a text label.
+//
+// Deprecated: use ButtonWith.
+func ButtonOf(child ggui.Widget, onTap func()) *ButtonWidget {
+	return ButtonWith(child, onTap)
+}
+
 // Icon puts an icon before the label, at the size variant's icon size and
 // gap and tinted as the label is, and narrows the padding on that side as
 // shadcn/ui does for an inline-start icon. Nil removes it. For a button
-// holding nothing but an icon use ButtonOf with one of the ButtonIcon sizes.
+// holding nothing but an icon use ButtonWith with one of the ButtonIcon sizes.
 //
 //	ui.Button("New branch", create).Outline().Icon(ui.Icon(icons.Plus))
 func (b *ButtonWidget) Icon(icon *icons.Widget) *ButtonWidget {
@@ -234,7 +241,7 @@ func (b *ButtonWidget) TrailingIcon(icon *icons.Widget) *ButtonWidget {
 }
 
 // Name names the button for Probe.Find and the inspector; Button takes
-// its text, ButtonOf needs one.
+// its text, ButtonWith needs one.
 func (b *ButtonWidget) Name(s string) *ButtonWidget { b.SetName(s); return b }
 
 // BindName binds the button's name to r; see ggui.Interactive.BindName.

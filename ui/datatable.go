@@ -46,7 +46,7 @@ func (s TableSort) Mark(id string) string {
 // and reads its direction, in the Strings it is laid out under.
 func sortHeading(title string, sort ggui.Readable[TableSort], id string, toggle func()) ggui.Widget {
 	face := widget.Row(widget.Text(title).NoWrap(), &sortMark{sort: sort, id: id}).Gap(4).Align(widget.AlignCenter)
-	b := ButtonOf(face, toggle).Ghost().Pad(0, 0)
+	b := ButtonWith(face, toggle).Ghost().Pad(0, 0)
 	var words *Strings
 	b.value = func() string {
 		if s := ggui.Untrack(sort.Get); s.Column == id {
@@ -99,7 +99,7 @@ func withMutedText(child ggui.Widget) ggui.Widget {
 type TableModel[T any, K comparable] struct {
 	rows                       ggui.Readable[[]T]
 	key                        func(T) K
-	cols                       []Column[T]
+	cols                       []TableColumn[T]
 	query                      *ggui.StateValue[string]
 	sort                       *ggui.StateValue[TableSort]
 	page, pageSize             *ggui.StateValue[int]
@@ -112,7 +112,7 @@ type TableModel[T any, K comparable] struct {
 // NewTableModel creates a memoized filter → stable sort → page pipeline.
 // TextCol participates in case-insensitive search; Sortable opts into sorting.
 // The default page size is ten. Selection persists across filtering and pages.
-func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, cols ...Column[T]) *TableModel[T, K] {
+func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, cols ...TableColumn[T]) *TableModel[T, K] {
 	m := &TableModel[T, K]{rows: rows, key: key, cols: slices.Clone(cols), query: ggui.State(""), sort: ggui.State(TableSort{}), page: ggui.State(1), pageSize: ggui.State(10), hidden: ggui.State(map[string]bool{}), selected: ggui.State(map[K]bool{})}
 	ids := map[string]bool{}
 	for i := range m.cols {
@@ -177,7 +177,7 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 }
 
 // sortable returns the column with id when it has a comparator.
-func (m *TableModel[T, K]) sortable(id string) *Column[T] {
+func (m *TableModel[T, K]) sortable(id string) *TableColumn[T] {
 	for i := range m.cols {
 		if m.cols[i].ID == id && m.cols[i].Compare != nil {
 			return &m.cols[i]
@@ -367,7 +367,7 @@ func dataTableBody[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 	isEmpty := ggui.Map(m.visible, func(rows []T) bool { return len(rows) == 0 })
 	page := ggui.Derived(m.pageSelection)
 	return ggui.Reactive(func() ggui.Widget {
-		cols := []Column[T]{Col("", func(row ggui.Readable[T]) ggui.Widget {
+		cols := []TableColumn[T]{Col("", func(row ggui.Readable[T]) ggui.Widget {
 			key := m.key(ggui.Untrack(row.Get))
 			box := Checkbox(ggui.Bind(func() bool { return m.IsSelected(key) }, func(v bool) { m.Select(key, v) }), "")
 			return localize(box, func(s *Strings) { box.Name(fmt.Sprintf(s.SelectRowFormat, key)) })

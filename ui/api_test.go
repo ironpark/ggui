@@ -290,7 +290,7 @@ func TestFieldNamePriority(t *testing.T) {
 		{"textfield", func() namedControl { return ui.TextField(ggui.State("")).Placeholder("Hint") }},
 		{"combobox", func() namedControl { return ui.Combobox(ggui.State(1)).Options([]int{1, 2}) }},
 		{"datepicker", func() namedControl { return ui.DatePicker(ggui.State(time.Time{})) }},
-		{"menu", func() namedControl { return ui.MenuOf(widget.Text("Icon"), ui.MenuItem("Open", nil)) }},
+		{"menu", func() namedControl { return ui.MenuWith(widget.Text("Icon"), ui.MenuItem("Open", nil)) }},
 		{"radios", func() namedControl { return ui.Radios(ggui.State(1)).Options([]int{1, 2}) }},
 		{"toggle group", func() namedControl { return ui.ToggleGroup(ggui.State(1)).Options([]int{1, 2}) }},
 		{"calendar", func() namedControl { return ui.Calendar(ggui.State(time.Time{})) }},
@@ -636,4 +636,28 @@ func TestInputGroupNamesFollowEditor(t *testing.T) {
 		t.Fatal("group did not preserve editor's current name")
 	}
 	node(t, p.Semantics(), role, name)
+}
+
+func TestDeprecatedAPIAliases(t *testing.T) {
+	t.Parallel()
+	open := ggui.State(false)
+	pressed := ggui.State(false)
+	var col ui.Column[int] = ui.TextCol("N", strconv.Itoa)
+	var tableCol ui.TableColumn[int] = col
+	widgets := []ggui.Widget{
+		ui.ButtonOf(widget.Text("B"), nil),
+		ui.MenuOf(widget.Text("M"), ui.MenuDivider(), ui.MenuItem("Item", nil)),
+		ui.PopoverOf(widget.Text("P"), widget.Text("Body")),
+		ui.ToggleOf(pressed, widget.Text("T")),
+		ui.NavigationMenuLinkOf(widget.Text("L"), nil),
+		ui.ButtonGroupTextOf(widget.Text("G")),
+		ui.CollapsibleOf(open, widget.Text("C"), widget.Text("Body")),
+		ui.Empty("None", "Nothing here"),
+		ui.Table(ggui.Const([]int{1}), func(n int) int { return n }, tableCol),
+	}
+	for i, w := range widgets {
+		if w == nil {
+			t.Fatalf("deprecated wrapper %d returned nil", i)
+		}
+	}
 }

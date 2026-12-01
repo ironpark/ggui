@@ -130,7 +130,7 @@ func TestMenuCheckboxAndRadioRowsKeepTheMenuOpen(t *testing.T) {
 	menu := ui.Menu("View",
 		ui.MenuLabel("Appearance"),
 		ui.MenuCheckbox("Grid", grid),
-		ui.MenuDivider(),
+		ui.MenuSeparator(),
 		ui.MenuRadioGroup(zoom, "50%", "100%", "200%").OnChange(func(string) { changes++ }),
 		ui.MenuItem("Delete", nil).Destructive().Icon(ui.Icon("close")))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Row(menu)), ggui.Sz(400, 400))
@@ -158,7 +158,7 @@ func TestMenuCheckboxAndRadioRowsKeepTheMenuOpen(t *testing.T) {
 func TestMenuPanelsFitTheirEntriesAndTheDividerBleeds(t *testing.T) {
 	t.Parallel()
 	th := uitheme.Default()
-	menu := ui.ContextMenu(ui.Button("Target", nil), ui.MenuItem("Go", nil), ui.MenuDivider(), ui.MenuItem("Stop", nil))
+	menu := ui.ContextMenu(ui.Button("Target", nil), ui.MenuItem("Go", nil), ui.MenuSeparator(), ui.MenuItem("Stop", nil))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(menu)), ggui.Sz(600, 400))
 	defer p.Close()
 	p.ClickButton(find(t, p, ggui.RoleButton, "Target").Center(), ggui.MouseButtonRight)

@@ -16,7 +16,7 @@ import (
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/third_party/text"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 )
 
 // Threading: signals, effects, layout and paint all run on the UI thread,
@@ -95,7 +95,7 @@ type frameLoop struct {
 	// since the last frame; see watchFree.
 	freeWriters  []uintptr
 	watchingFree bool
-	host         Host // the Window or Probe this loop is, for UseHost
+	host         Host // the Window or Probe this loop is, for CurrentHost
 	// rt is the reactive runtime the tree is built in and flushed by: a
 	// Probe's own, so that its effects run in its frames alone, or the
 	// App's, which every window of it shares. Nil stands for the running
@@ -127,8 +127,8 @@ type frameLoop struct {
 
 	notices []Announcement // queued by Announce, drained by the bridge
 
-	dialogs   runtime.Dialogs   // the host's dialogs; see Host.Dialogs
-	clipboard runtime.Clipboard // the host's clipboard; see Host.Clipboard
+	dialogs   platform.Dialogs   // the host's dialogs; see Host.Dialogs
+	clipboard platform.Clipboard // the host's clipboard; see Host.Clipboard
 
 	// The last frame's finished accessibility tree. It is published at the
 	// end of a frame and read from anywhere, including a thread that is not
@@ -140,8 +140,8 @@ type frameLoop struct {
 }
 
 // Dialogs is the host's file and message dialogs: the platform's under an App, a
-// runtime.StubFilePicker under a Probe, or what App.SetDialogs installed.
-func (l *frameLoop) Dialogs() runtime.Dialogs { return l.dialogs }
+// platform.StubFilePicker under a Probe, or what App.SetDialogs installed.
+func (l *frameLoop) Dialogs() platform.Dialogs { return l.dialogs }
 
 // OnCloseRequest registers fn to decide whether the window closes when the
 // user asks to close it: its close button, or the platform's quit command.
@@ -170,9 +170,9 @@ func (l *frameLoop) closeAllowed() bool {
 }
 
 // Clipboard is the host's clipboard: the system's under an App, a
-// runtime.MemoryClipboard of its own under a Probe, or what
+// platform.MemoryClipboard of its own under a Probe, or what
 // App.SetClipboard installed.
-func (l *frameLoop) Clipboard() runtime.Clipboard { return l.clipboard }
+func (l *frameLoop) Clipboard() platform.Clipboard { return l.clipboard }
 
 // Post queues fn to run on the UI thread before the next frame's input. It
 // is the one way a goroutine may touch signals: do the work off the thread,
@@ -265,7 +265,7 @@ func (l *frameLoop) semantics() *SemTree {
 }
 
 // runningLoop is the loop whose frame the running goroutine executes, or
-// executed last: what UseHost falls back to and whose clock Now reads. It
+// executed last: what CurrentHost falls back to and whose clock Now reads. It
 // is kept per goroutine, so that probes on goroutines of their own, as
 // t.Parallel runs them, each see their own. One app runs per process; a
 // Probe is a test's, and the last one to start a frame on a goroutine is
@@ -349,8 +349,8 @@ func (l *frameLoop) init(host Host, rt *reactive.Runtime, build Builder) {
 func (l *frameLoop) headless() {
 	l.rt = reactive.NewRuntime()
 	worldOf(l.rt) // made here, on the goroutine that made the probe
-	l.dialogs = &runtime.StubFilePicker{}
-	l.clipboard = &runtime.MemoryClipboard{}
+	l.dialogs = &platform.StubFilePicker{}
+	l.clipboard = &platform.MemoryClipboard{}
 }
 
 // start runs the setup functions and the builder under a fresh root owner,
@@ -437,7 +437,7 @@ func (l *frameLoop) hasPosted() bool {
 // caches age by the frames they go unused, so a window or a headless run
 // showing thousands of strings over its frames lets go of those it stopped
 // showing. The loop becomes the running goroutine's, so that the handlers
-// the frame runs reach its host through UseHost, and in a ggui_debug build
+// the frame runs reach its host through CurrentHost, and in a ggui_debug build
 // the goroutine is marked as the one its world's state belongs to; see
 // reactive.MarkUIThread. Then the OnFrame handlers run, in registration
 // order, and the work posted before the frame.

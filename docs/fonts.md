@@ -4,7 +4,7 @@
 
 Configure text fallbacks, add color emoji, and choose semantic or library-specific icons.
 
-Examples use `ggui`, `widget`, `ui`, `theme`, `fonts/*`, `ui/icons` and `ui/icons/lucide` imports and application-defined placeholders.
+Examples use `ggui`, `widget`, `ui`, `theme`, `fonts/*`, `ui/icons` and `ui/icons/lucideset` imports and application-defined placeholders.
 See [example conventions](README.md#start-here) before copying snippets.
 
 ## On this page
@@ -173,14 +173,14 @@ the emoji font. Color glyphs retain their colors when text color changes.
 
 ### Load fonts separately on the web
 
-`fonts/remote.Load(ctx, url)` downloads and parses a TTF or OTF without
+`fonts/webfont.Load(ctx, url)` downloads and parses a TTF or OTF without
 embedding it. Use it with `ggui.Resource` during app setup, then apply the
 result on the UI thread:
 
 ```go
 font := ggui.Resource(func() string {
     return "assets/emoji.ttf?v=1"
-}, remote.Load) // import github.com/ironpark/ggui/fonts/remote
+}, webfont.Load) // import github.com/ironpark/ggui/fonts/webfont
 ggui.Effect(func() ggui.Cleanup {
     state := font.Get()
     if state.Status == ggui.Ready {
@@ -207,20 +207,22 @@ license files from `fonts/notoemoji`.
 ## Icons
 
 `ui.Icon(icons.Search)` uses a shared semantic placeholder backed by embedded
-Lucide SVGs. Use `lucide.Icon("download")` from `ui/icons/lucide` to request an
+Lucide SVGs. Use `lucideset.Icon("download")` from `ui/icons/lucideset` to request an
 explicit bundled icon. Both support `.Size(20)`, `.Color(col)`, and
 `.Alt("Download")`.
 
 Provide `icons.SetKey` through `ggui.Provide` for a subtree, or store it in a
 `Theme` with `.Set(icons.SetKey, set)` to replace built-in control icons. The
-bundled `ui/icons/{lucide,tabler,heroicons}` sets register themselves with the
-theme as they are linked, so importing one
-(`import _ "github.com/ironpark/ggui/ui/icons/tabler"`) is enough for
-`theme.Config{Icons: theme.IconsTabler}`; another set registers with
-`theme.RegisterIcons`. Each set maps the 23 canonical semantic roles returned
-by `icons.Roles()`—including `Check`, `Close`, `ChevronDown`, `Copy`,
-`ArrowDown`, and `PanelLeft`—and those same roles are shared across both
-`ui/icons/{lucide,tabler,heroicons}` and `icons/{lucide,tabler,heroicons}`.
+bundled `ui/icons/{lucideset,tablerset,heroiconsset}` sets register themselves
+with the theme as they are linked, so a blank import
+(`import _ "github.com/ironpark/ggui/ui/icons/tablerset"`) is enough for
+`theme.Config{Icons: theme.IconsTabler}` and can live alongside the full
+`github.com/ironpark/ggui/icons/tabler` module without a package-name clash;
+another set registers with `theme.RegisterIcons`. Each set maps the 23
+canonical semantic roles returned by `icons.Roles()`—including `Check`,
+`Close`, `ChevronDown`, `Copy`, `ArrowDown`, and `PanelLeft`—and those same
+roles are shared across both `ui/icons/{lucideset,tablerset,heroiconsset}` and
+`icons/{lucide,tabler,heroicons}`.
 Missing roles retain the Lucide defaults. Decorative icons stay out of
 accessibility; name the button that contains them, or use `Alt` for a
 standalone image.

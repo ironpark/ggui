@@ -12,17 +12,22 @@ import (
 	"github.com/ironpark/ggui/internal/bridge"
 )
 
-// Env is the environment variable ggui record starts the app with. Its
+// EnvVar is the environment variable ggui record starts the app with. Its
 // value is a request, JSON, for a tour to be drawn into a file or for the
 // tours' names; ggui.Run, and Main, carry it out and exit instead of
 // running the app.
-const Env = bridge.RecordEnv
+const EnvVar = bridge.RecordEnv
+
+// Env is a deprecated alias for EnvVar.
+//
+// Deprecated: use EnvVar.
+const Env = EnvVar
 
 // protocol is the version of the request and the report; ggui record
 // and this package each check the other's.
 const protocol = 1
 
-// request is what Env holds. ggui record writes it; the two modules
+// request is what EnvVar holds. ggui record writes it; the two modules
 // share no code, so a test on each side checks one golden string.
 type request struct {
 	V      int     `json:"v"`
@@ -59,7 +64,7 @@ type report struct {
 
 func init() { bridge.Record = serve }
 
-// Main draws the tour Env asks for and exits, when the process was started
+// Main draws the tour EnvVar asks for and exits, when the process was started
 // by ggui record, and returns at once otherwise. ggui.Run does the same
 // before it opens a window; a program that does work before it calls Run
 // that a recording should skip, as opening a database or a network
@@ -73,7 +78,7 @@ func init() { bridge.Record = serve }
 //
 // Call it from the main goroutine.
 func Main() {
-	if req, ok := os.LookupEnv(Env); ok {
+	if req, ok := os.LookupEnv(EnvVar); ok {
 		os.Exit(serve(req))
 	}
 }
@@ -84,7 +89,7 @@ func Main() {
 // goes to standard error.
 func serve(req string) int {
 	// The app's own children are not asked to record.
-	os.Unsetenv(Env)
+	os.Unsetenv(EnvVar)
 	code, err := serveTo(req, os.Stdout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -106,14 +111,14 @@ func serveTo(raw string, stdout io.Writer) (int, error) {
 		return 2, noTour(req.Tour)
 	}
 	if req.Out == "" {
-		return 2, fmt.Errorf("record: %s names no file to write", Env)
+		return 2, fmt.Errorf("record: %s names no file to write", EnvVar)
 	}
 	o, err := optionsFor(req)
 	if err != nil {
 		return 2, err
 	}
 	if req.Format != "gif" && req.Format != "png" {
-		return 2, fmt.Errorf("record: %s asks for format %q; this program writes gif, png or list", Env, req.Format)
+		return 2, fmt.Errorf("record: %s asks for format %q; this program writes gif, png or list", EnvVar, req.Format)
 	}
 	res, err := writeTour(t, req, o)
 	if err != nil {
@@ -131,11 +136,11 @@ func serveTo(raw string, stdout io.Writer) (int, error) {
 func parseRequest(raw string) (request, error) {
 	var req request
 	if err := json.Unmarshal([]byte(raw), &req); err != nil {
-		return req, fmt.Errorf("record: %s is not a request: %w", Env, err)
+		return req, fmt.Errorf("record: %s is not a request: %w", EnvVar, err)
 	}
 	if req.V != protocol {
 		return req, fmt.Errorf("record: %s is a request of version %d, but this program's ggui reads version %d: "+
-			"use a ggui command of the same release as the module the app is built with", Env, req.V, protocol)
+			"use a ggui command of the same release as the module the app is built with", EnvVar, req.V, protocol)
 	}
 	return req, nil
 }
@@ -187,7 +192,7 @@ func writeTour(t Tour, req request, o *settings) (result, error) {
 	case "png":
 		return t.writePNGs(req.Out, o)
 	default:
-		return result{}, fmt.Errorf("record: %s asks for format %q; this program writes gif, png or list", Env, req.Format)
+		return result{}, fmt.Errorf("record: %s asks for format %q; this program writes gif, png or list", EnvVar, req.Format)
 	}
 }
 

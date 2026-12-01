@@ -136,7 +136,7 @@ func If(cond Readable[bool], then func() Widget) *IfWidget {
 			}
 			return len(w.branches)
 		})
-		return Key(selected, func(index int) Widget {
+		return Keyed(selected, func(index int) Widget {
 			if index == len(w.branches) {
 				if w.other != nil {
 					return w.other()
@@ -184,13 +184,13 @@ func blockChild(w Widget) Widget {
 	}
 }
 
-// Key recreates a subtree whenever its key changes. The branch factory is
+// Keyed recreates a subtree whenever its key changes. The branch factory is
 // untracked and runs once per key; it owns all computations it creates.
-func Key[K comparable](key Readable[K], build func(K) Widget) *ComponentWidget {
+func Keyed[K comparable](key Readable[K], build func(K) Widget) *ComponentWidget {
 	return Component(func() Widget {
 		c := &ComponentWidget{}
 		var dispose Cleanup
-		scope := UseScope()
+		scope := CurrentScope()
 		OnCleanup(func() {
 			if dispose != nil {
 				dispose()
@@ -209,13 +209,20 @@ func Key[K comparable](key Readable[K], build func(K) Widget) *ComponentWidget {
 	})
 }
 
+// Key is a deprecated alias for Keyed.
+//
+// Deprecated: use Keyed.
+func Key[K comparable](key Readable[K], build func(K) Widget) *ComponentWidget {
+	return Keyed(key, build)
+}
+
 // Follow calls fn with key's value now, before it returns, and again
 // whenever key changes to a value other than the last fn was given,
 // compared with ==, until stop is called or the builder or effect it was
 // called in is disposed. fn runs untracked: what it reads itself does not
 // call it again. Unlike Watch, whose first call waits for the frame's
 // effects, after layout, a builder that mounts what the key picks with it
-// has that mounted by its first layout; Key and Switcher follow their keys
+// has that mounted by its first layout; Keyed and Switcher follow their keys
 // with it.
 func Follow[K comparable](key Readable[K], fn func(K)) (stop func()) {
 	var previous K
@@ -230,15 +237,15 @@ func Follow[K comparable](key Readable[K], fn func(K)) (stop func()) {
 	})
 }
 
-// A Scope is where a builder runs: what is mounted in it, a subtree a Key
+// A Scope is where a builder runs: what is mounted in it, a subtree a Keyed
 // branch or an EachKeyed row builds, is disposed with it, and before then
 // whenever the Cleanup Mount returned is called. A widget that mounts
 // subtrees of its own as it goes, keyed by a value or by the rows of a
-// list, takes the Scope of the builder that made it with UseScope and
-// mounts each in it, as Key does:
+// list, takes the Scope of the builder that made it with CurrentScope and
+// mounts each in it, as Keyed does:
 //
 //	comp = ggui.Component(func() ggui.Widget {
-//		scope := ggui.UseScope()
+//		scope := ggui.CurrentScope()
 //		ggui.Follow(page, func(p Page) {
 //			if dispose != nil {
 //				dispose()
@@ -255,10 +262,15 @@ type Scope struct {
 	owner *reactive.Computation
 }
 
-// UseScope returns the Scope of the builder or effect running now: a
-// Component's setup, a Key branch, an EachKeyed row, an App's builder.
+// CurrentScope returns the Scope of the builder or effect running now: a
+// Component's setup, a Keyed branch, an EachKeyed row, an App's builder.
 // Outside every one it returns the zero Scope.
-func UseScope() Scope { return Scope{reactive.CurrentOwner()} }
+func CurrentScope() Scope { return Scope{reactive.CurrentOwner()} }
+
+// UseScope is a deprecated alias for CurrentScope.
+//
+// Deprecated: use CurrentScope.
+func UseScope() Scope { return CurrentScope() }
 
 // IsZero reports whether s is the zero Scope, belonging to no owner.
 func (s Scope) IsZero() bool { return s.owner == nil }
@@ -266,7 +278,7 @@ func (s Scope) IsZero() bool { return s.owner == nil }
 // Run runs fn untracked with s as the current owner, so any Derived, Map,
 // Effect or OnCleanup fn creates is owned by s and disposed when s is. A
 // custom router or container uses it to attach lazily created derived
-// computations to a Scope it captured with UseScope, even when first asked
+// computations to a Scope it captured with CurrentScope, even when first asked
 // for from a nested effect or another callback.
 //
 // On the zero Scope, fn runs untracked with no owner: a Derived or Map it
@@ -275,7 +287,7 @@ func (s Scope) IsZero() bool { return s.owner == nil }
 func (s Scope) Run(fn func()) { reactive.WithOwner(s.owner, fn) }
 
 // Mount builds a subtree with build, under s, and returns it with the
-// Cleanup that disposes it. build runs as a Key branch does: untracked, as
+// Cleanup that disposes it. build runs as a Keyed branch does: untracked, as
 // the root of computations of its own, with a Remember memory of its own
 // that goes when the subtree does, and with an identity of its own, so the
 // controls of a subtree mounted again for the same key start afresh rather
@@ -503,7 +515,7 @@ func Loose(s Size) Constraints { return layout.Loose(s) }
 
 // EdgeInsets is padding on the four sides of a box: Top, Right, Bottom and
 // Left. Shrink removes it from constraints and Inflate adds it to a size.
-type EdgeInsets = layout.Insets
+type EdgeInsets = layout.EdgeInsets
 
 // Insets builds EdgeInsets with CSS shorthand: one value for every side, two
 // for vertical then horizontal, four for top, right, bottom, left.
@@ -524,7 +536,7 @@ func Insets(sides ...float64) EdgeInsets {
 
 // CachedWidget skips laying its subtree out again while nothing in it has
 // changed. Build one with Cached. App already skips the whole layout on a
-// still frame. Component, Reactive and Key cache their own subtrees, so a
+// still frame. Component, Reactive and Keyed cache their own subtrees, so a
 // signal write in one panel does not
 // re-measure every other panel. Cached is for a static subtree that sits
 // under something which does rebuild.
@@ -615,7 +627,7 @@ func (c *CachedWidget) stale() {
 // Layout implements Widget.
 func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	c.outer, _ = env.Get(cacheOwner)
-	gen, scale := fontGen(), UseScale()
+	gen, scale := fontGen(), CurrentScale()
 	if c.valid && !c.dirty && cs == c.cons && env.rev == c.rev && c.fontGen == gen && c.scale == scale && c.inputsEqual() {
 		c.tellOuter()
 		return c.size

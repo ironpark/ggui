@@ -6,7 +6,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
-	"github.com/ironpark/ggui/ui/icons/lucide"
+	"github.com/ironpark/ggui/ui/icons/lucideset"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -15,7 +15,7 @@ type observedIcons struct{ seen map[icons.Role]int }
 
 func (s *observedIcons) Resolve(role icons.Role) *icons.SVG {
 	s.seen[role]++
-	return lucide.Set().Resolve(role)
+	return lucideset.Set().Resolve(role)
 }
 func TestControlsResolveInheritedIcons(t *testing.T) {
 	t.Parallel()
@@ -52,7 +52,7 @@ func (*iconColorProbe) Paint(*ggui.Canvas, ggui.Rect) {}
 func TestIconButtonInheritsForeground(t *testing.T) {
 	t.Parallel()
 	content := &iconColorProbe{}
-	b := ui.ButtonOf(content, nil)
+	b := ui.ButtonWith(content, nil)
 	env := ggui.Env{}
 	b.Layout(ggui.Loose(ggui.Sz(100, 50)), env)
 	if content.env.Text().Color != uitheme.Of(env).PrimaryFg {

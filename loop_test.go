@@ -823,7 +823,7 @@ func TestAppLaysOutOnlyWhenSomethingChanged(t *testing.T) {
 func TestLayoutRerunsWhenScaleChangesAtSameLogicalSize(t *testing.T) {
 	var scales []float64
 	widget := FromFuncs(func(c Constraints, _ Env) Size {
-		scales = append(scales, UseScale())
+		scales = append(scales, CurrentScale())
 		return c.Constrain(Sz(50, 50))
 	}, func(*Canvas, Rect) {})
 
@@ -865,7 +865,7 @@ func TestLayoutRerunsWhenScaleChangesAtSameLogicalSize(t *testing.T) {
 func TestCachedAndComponentRelayoutWhenScaleChangesAtSameLogicalSize(t *testing.T) {
 	var scales []float64
 	leaf := FromFuncs(func(c Constraints, _ Env) Size {
-		scales = append(scales, UseScale())
+		scales = append(scales, CurrentScale())
 		return c.Constrain(Sz(50, 50))
 	}, func(*Canvas, Rect) {})
 

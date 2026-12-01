@@ -62,7 +62,7 @@ func TestPopoverKeyedRebuildAndComposition(t *testing.T) {
 	var pop *ui.PopoverWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		_ = revision.Get()
-		pop = ui.PopoverOf(widget.Text("Open custom"), ui.Button("Close content", func() { pop.Hide() })).Name("Custom").Key("custom").Width(240).Pad(12)
+		pop = ui.PopoverWith(widget.Text("Open custom"), ui.Button("Close content", func() { pop.Hide() })).Name("Custom").Key("custom").Width(240).Pad(12)
 		return widget.Column(pop)
 	}, ggui.Sz(360, 320))
 	defer p.Close()

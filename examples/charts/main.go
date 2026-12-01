@@ -57,9 +57,9 @@ func (m model) build() ggui.Widget {
 			ui.Switch(m.Dark, "Dark theme"),
 		).Gap(12),
 		ui.Select(m.Selected).Options(chartNames()).Name("Chart example"),
-		// Key recreates the card whenever the selection or the replay
+		// Keyed recreates the card whenever the selection or the replay
 		// generation changes; the rest of the tree stays as it is.
-		ggui.Key(selection, func(key cardKey) ggui.Widget {
+		ggui.Keyed(selection, func(key cardKey) ggui.Widget {
 			return chartCard(findChart(key.name))
 		}),
 		ui.Caption("Arrow keys explore values · Enter selects · Replay restarts motion"),

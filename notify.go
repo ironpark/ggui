@@ -370,7 +370,7 @@ func (a *App) deliverPending() {
 // Notify shows n, as App.Notify does: the window's app's notifications are
 // the app's.
 //
-//	ggui.UseHost().Notify(ggui.Notification{Title: "Saved", Body: path})
+//	ggui.CurrentHost().Notify(ggui.Notification{Title: "Saved", Body: path})
 func (w *Window) Notify(n Notification) error {
 	if w.app == nil {
 		return ErrNotificationsUnavailable
@@ -381,7 +381,7 @@ func (w *Window) Notify(n Notification) error {
 // RemoveNotification withdraws the notification with id, as
 // App.RemoveNotification does.
 //
-//	ggui.UseHost().RemoveNotification("chat-42")
+//	ggui.CurrentHost().RemoveNotification("chat-42")
 func (w *Window) RemoveNotification(id string) {
 	if w.app != nil {
 		w.app.RemoveNotification(id)
@@ -392,7 +392,7 @@ func (w *Window) RemoveNotification(id string) {
 // as App.OnNotification does: the handlers are the app's, whichever window
 // registered them.
 //
-//	ggui.UseHost().OnNotification(func(r ggui.NotificationResponse) { m.open(r.Data) })
+//	ggui.CurrentHost().OnNotification(func(r ggui.NotificationResponse) { m.open(r.Data) })
 func (w *Window) OnNotification(fn func(NotificationResponse)) {
 	if w.app != nil {
 		w.app.OnNotification(fn)

@@ -411,7 +411,7 @@ func (t *TextInputWidget) measureScale() float64 {
 	if t.scale > 0 && !math.IsNaN(t.scale) && !math.IsInf(t.scale, 0) {
 		return t.scale
 	}
-	return sanitizeScale(ggui.UseScale())
+	return sanitizeScale(ggui.CurrentScale())
 }
 
 // bidiStyle is textStyle with Size scaled to physical pixels so paragraph
@@ -551,7 +551,7 @@ func (t *TextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.resolved = env.ResolveText(t.style)
 	t.lang = env.Language()
 	t.env = env
-	t.scale = sanitizeScale(ggui.UseScale())
+	t.scale = sanitizeScale(ggui.CurrentScale())
 	style := env.EditorStyle()
 	if t.IsDisabled() {
 		t.resolved.Color = style.Muted

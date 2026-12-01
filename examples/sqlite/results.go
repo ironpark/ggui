@@ -16,7 +16,7 @@ import (
 
 // Keep presentation separate from raw values: sorting and searching never use
 // the abbreviated cell label, and duplicate SQL column names have distinct IDs.
-func resultColumn(index int, name string) ui.Column[record] {
+func resultColumn(index int, name string) ui.TableColumn[record] {
 	c := ui.Col(name, func(row ggui.Readable[record]) ggui.Widget {
 		return ggui.View(ggui.Map(row, func(r record) any { return r.Values[index] }), func(value any) ggui.Widget {
 			text := widget.Text(cellText(value)).NoWrap()
@@ -102,10 +102,10 @@ func compareNumber(a, b any) int {
 func queryResultTable(source ggui.Readable[result]) ggui.Widget {
 	return ggui.View(source, func(r result) ggui.Widget {
 		if len(r.Columns) == 0 {
-			return widget.Padding(ui.Empty("No result set", "Run a SELECT statement to explore rows here."), 24)
+			return widget.Padding(ui.EmptyState("No result set", "Run a SELECT statement to explore rows here."), 24)
 		}
 		return ggui.Component(func() ggui.Widget {
-			cols := make([]ui.Column[record], len(r.Columns))
+			cols := make([]ui.TableColumn[record], len(r.Columns))
 			for i, name := range r.Columns {
 				width := 160.0
 				if len(name) > 20 {

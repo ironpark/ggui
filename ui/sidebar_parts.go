@@ -32,7 +32,7 @@ func (w sidebarTriggerIcon) Paint(dst *ggui.Canvas, r ggui.Rect) { w.icon.Paint(
 //	top := widget.Row(ui.SidebarTrigger(collapsed), title)
 func SidebarTrigger(collapsed ggui.Binding[bool]) *ButtonWidget {
 	icon := sidebarTriggerIcon{Icon(icons.PanelLeft)}
-	b := ButtonOf(icon, func() { collapsed.Set(!ggui.Untrack(collapsed.Get)) }).Ghost().Pad(6)
+	b := ButtonWith(icon, func() { collapsed.Set(!ggui.Untrack(collapsed.Get)) }).Ghost().Pad(6)
 	b.defaultWords = func(s *Strings) string { return s.ToggleSidebar }
 	return b
 }

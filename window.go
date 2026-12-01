@@ -16,7 +16,7 @@ import (
 	"github.com/ironpark/ggui/internal/platform/ime"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/third_party/text"
-	"github.com/ironpark/ggui/runtime"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
 )
@@ -119,7 +119,7 @@ func newWindow(app *App, rt *reactive.Runtime, cfg Config, build Builder) *Windo
 		}
 	}
 	w.dialogs = w.nativeDialogs()
-	w.clipboard = runtime.NativeClipboard()
+	w.clipboard = platform.NativeClipboard()
 	w.focused = State(!cfg.Unfocused && !cfg.Hidden)
 	w.viewport = State(Sz(float64(w.cfg.Width), float64(w.cfg.Height)))
 	w.state = State(WindowNormal)
@@ -465,7 +465,7 @@ func (w *Window) wantSemantics() {
 
 // SetDialogs replaces the file and message dialogs, for a host that draws
 // its own. A nil p restores the platform's.
-func (w *Window) SetDialogs(p runtime.Dialogs) *Window {
+func (w *Window) SetDialogs(p platform.Dialogs) *Window {
 	if p == nil {
 		p = w.nativeDialogs()
 	}
@@ -475,9 +475,9 @@ func (w *Window) SetDialogs(p runtime.Dialogs) *Window {
 
 // SetClipboard replaces the clipboard text fields cut, copy and paste
 // with. A nil c restores the platform's.
-func (w *Window) SetClipboard(c runtime.Clipboard) *Window {
+func (w *Window) SetClipboard(c platform.Clipboard) *Window {
 	if c == nil {
-		c = runtime.NativeClipboard()
+		c = platform.NativeClipboard()
 	}
 	w.clipboard = c
 	return w
@@ -940,8 +940,8 @@ func windowState(s ggwd.WindowState) WindowState {
 	return WindowNormal
 }
 
-func (w *Window) nativeDialogs() runtime.Dialogs {
-	return runtime.NativeDialogsForWindow(func() uintptr {
+func (w *Window) nativeDialogs() platform.Dialogs {
+	return platform.NativeDialogsForWindow(func() uintptr {
 		if nw := w.window.Load(); nw != nil {
 			return native.Handle(nw)
 		}

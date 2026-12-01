@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/property"
-	"github.com/ironpark/ggui/runtime"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/internal/markdown"
@@ -105,7 +105,7 @@ func (m *MarkdownWidget) BindStreaming(r ggui.Readable[bool]) *MarkdownWidget {
 
 // OnLink runs fn with the destination of a link that is tapped, whatever
 // its scheme, in place of the default, which opens http, https and mailto
-// links with runtime.OpenURL and ignores the rest.
+// links with platform.OpenURL and ignores the rest.
 func (m *MarkdownWidget) OnLink(fn func(url string)) *MarkdownWidget { m.onLink = fn; return m }
 
 // Size sets the body text's size in pixels; the headings and code scale
@@ -206,7 +206,7 @@ func (m *MarkdownWidget) openLink(u string) {
 		return
 	}
 	if openable(u) {
-		_ = runtime.OpenURL(u)
+		_ = platform.OpenURL(u)
 	}
 }
 

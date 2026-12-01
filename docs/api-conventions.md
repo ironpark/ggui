@@ -48,3 +48,19 @@ copying; call `.Clone()` or use `theme.Override` before modifying one.
 Compare themes structurally with `a.Equal(b)` rather than `==` (which compares
 pointers). See [Styling and themes](styling.md) and the
 [ui/theme README](../ui/theme/README.md).
+
+## Naming conventions
+
+Public constructors, accessors, and types follow a small set of naming rules so
+call sites signal ownership, reactivity, and allocation behavior:
+
+| Convention | Meaning | Examples |
+| --- | --- | --- |
+| `Of` suffix | Follows a reactive source, or performs a shared read-only `Env` lookup without copying. | `widget.TextOf(r)`, `ggui.SpringOf(src)`, `theme.Of(env)`, `ui.StringsOf(env)`, `i18n.Of(env)` |
+| `With` suffix | Variant accepting an arbitrary child widget in place of a string label, or custom interpolation/vector logic. | `ui.ButtonWith`, `ui.MenuWith`, `ui.PopoverWith`, `ui.ToggleWith`, `ui.NavigationMenuLinkWith`, `ui.ButtonGroupTextWith`, `ui.CollapsibleWith`, `ggui.SpringWith`, `ggui.TweenWith` |
+| `From` suffix | Returns a fresh mutable copy derived from an `Env` (safe to edit). | `theme.From(env)`, `ui.StringsFrom(env)` |
+| `Use` / `Current` / `Lookup` | `UseX` subscribes reactively; `CurrentX` reads ambient context without subscribing; `LookupX` returns `(v, ok)` when the value may be absent. | `ggui.UseEnv`, `theme.Use`; `ggui.CurrentHost`, `ggui.CurrentWindow`, `ggui.CurrentScale`, `ggui.CurrentScope`, `ggui.CurrentClipboard`, `ggui.CurrentEnv`; `ggui.LookupHost` |
+| `*Value` types | Concrete reactive and animated value types end in `Value`. | `StateValue`, `DerivedValue`, `DraftValue`, `ResourceValue`, `DebouncedValue`, `TimelineValue`, `TweenValue`, `SpringValue` |
+| `*Supported` queries | Platform capability checks end in `Supported`. | `ggui.NativeMenuSupported`, `ggui.NativeContextMenuSupported`, `ggui.TraySupported` |
+| `*EnvVar` constants | OS environment variable name constants end in `EnvVar` (distinct from `ggui.Env`). | `record.EnvVar`, `installer.DescribeEnvVar` |
+| `Keyed` vs `.Key` | Subtree lifecycle keying uses `ggui.Keyed(source, build)`; fluent `.Key(id)` assigns control input identity across rebuilds. | `ggui.Keyed(id, build)` vs `ui.Button("Save", save).Key("save")` |

@@ -40,14 +40,14 @@ func newPartPreviews(toasts *ui.ToasterWidget) func() []ggui.Widget {
 			ui.MenuItem("By email", func() { toasts.Push(ui.Toast("Invitation sent", "An email is on its way.").Success()) }),
 			ui.MenuItem("By link", func() { toasts.Push(ui.Toast("Link copied", "Paste it anywhere.").Info()) }),
 		).Icon(ui.Icon(icons.Plus)),
-		ui.MenuDivider(),
+		ui.MenuSeparator(),
 		ui.MenuLabel("Appearance").Inset(),
 		ui.MenuCheckbox("Status bar", showStatus).Inset(),
 		ui.MenuCheckbox("Activity panel", showPanel).Inset(),
-		ui.MenuDivider(),
+		ui.MenuSeparator(),
 		ui.MenuLabel("Sort by").Inset(),
 		ui.MenuRadioGroup(sortBy, "Newest", "Oldest", "Name").Inset(),
-		ui.MenuDivider(),
+		ui.MenuSeparator(),
 		ui.MenuItem("Log out", nil).Icon(ui.Icon(icons.Close)).Destructive().Shortcut("cmd+shift+q"),
 	)
 	return func() []ggui.Widget {
@@ -137,7 +137,7 @@ func newPartPreviews(toasts *ui.ToasterWidget) func() []ggui.Widget {
 				ui.InputGroup(widget.TextInput(prompt).Placeholder("Ask, search or make anything…").Name("Prompt")).Multiline().
 					Top(ui.Caption("Composer")).
 					Bottom(widget.Row(
-						ui.ButtonOf(ui.Icon(icons.Plus), nil).Name("Attach").Size(ui.ButtonIconExtraSmall).Outline(),
+						ui.ButtonWith(ui.Icon(icons.Plus), nil).Name("Attach").Size(ui.ButtonIconExtraSmall).Outline(),
 						widget.Spacer(),
 						ui.Caption("52% used"),
 						ui.Button("Send", func() { prompt.Set("") }).Size(ui.ButtonExtraSmall),
@@ -151,7 +151,7 @@ func newPartPreviews(toasts *ui.ToasterWidget) func() []ggui.Widget {
 					ui.Tooltip(ui.Button("Bottom", nil).Outline(), "Opens below").Side(widget.PopupBottom),
 					ui.Tooltip(ui.Button("Left", nil).Outline(), "Opens to the left").Side(widget.PopupLeft),
 				).Gap(8),
-				ui.Tooltip(ui.ButtonOf(ui.Icon(icons.Undo), nil).Name("Undo").Size(ui.ButtonIcon).Outline(), "Undo").Shortcut("cmd+z"),
+				ui.Tooltip(ui.ButtonWith(ui.Icon(icons.Undo), nil).Name("Undo").Size(ui.ButtonIcon).Outline(), "Undo").Shortcut("cmd+z"),
 			).Gap(12)),
 
 			preview("Alert dialog", widget.Column(

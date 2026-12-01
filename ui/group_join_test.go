@@ -198,7 +198,7 @@ func TestJoinedControlsLeaveACachedParentHeld(t *testing.T) {
 	options := []string{"a", "b", "c"}
 	for name, w := range map[string]ggui.Widget{
 		"Button with icons":  ui.Button("b", nil).Icon(ui.Icon(icons.Plus)).TrailingIcon(ui.Icon(icons.ChevronDown)),
-		"ToggleOf":           ui.ToggleOf(ggui.State(true), ui.Icon(icons.Search)).Outline(),
+		"ToggleWith":         ui.ToggleWith(ggui.State(true), ui.Icon(icons.Search)).Outline(),
 		"ButtonGroup":        ui.ButtonGroup(ui.Button("a", nil).Outline(), ui.ButtonGroupSeparator(), ui.Button("b", nil).Size(ui.ButtonSmall), ui.ButtonGroupText("c")),
 		"ButtonGroup nested": ui.ButtonGroup(ui.ButtonGroup(ui.Button("a", nil), ui.Button("b", nil)), ui.ButtonGroup(ui.Button("c", nil))).Vertical(),
 		"ToggleGroup":        ui.ToggleGroup(ggui.State("a")).Options(options),

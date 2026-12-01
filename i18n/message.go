@@ -105,7 +105,7 @@ func (m Message) Get() string { return m.In(ggui.CurrentEnv()) }
 
 // In returns m translated by the Localizer of env, for a widget of your
 // own reading it in Layout with the Env it was given.
-func (m Message) In(env ggui.Env) string { return From(env).message(m) }
+func (m Message) In(env ggui.Env) string { return Of(env).message(m) }
 
 // String returns m in the source language, as written in the code.
 func (m Message) String() string { return source.message(m) }

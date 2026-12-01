@@ -14,7 +14,7 @@ func TestContextMenuPointerKeyboardAndAccessibility(t *testing.T) {
 	clicks, picked := 0, ""
 	menu := ui.ContextMenu(ui.Button("Content", func() { clicks++ }),
 		ui.MenuItem("Unavailable", func() { t.Fatal("disabled action") }).Disabled(true),
-		ui.MenuItem("Copy", func() { picked = "copy" }), ui.MenuDivider(),
+		ui.MenuItem("Copy", func() { picked = "copy" }), ui.MenuSeparator(),
 		ui.MenuItem("Delete", func() { picked = "delete" })).Name("File actions")
 	p := ggui.NewProbe(widget.Column(menu, ui.Button("Outside", func() { clicks++ })), ggui.Sz(320, 300))
 	defer p.Close()
@@ -128,7 +128,7 @@ func TestContextMenuFuncMakesEntriesAsItOpens(t *testing.T) {
 		menu = ui.ContextMenuFunc(widget.Box().Size(300, 200), func() []ggui.Widget {
 			made++
 			return []ggui.Widget{
-				ui.MenuItem("Copy", func() { picked = "copy" }), ui.MenuDivider(),
+				ui.MenuItem("Copy", func() { picked = "copy" }), ui.MenuSeparator(),
 				ui.MenuItem("Delete", func() { picked = "delete" }),
 			}
 		}).Name("Actions")

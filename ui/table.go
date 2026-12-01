@@ -12,10 +12,10 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-// Column describes one column of a Table: its heading, how wide it is and
+// TableColumn describes one column of a Table: its heading, how wide it is and
 // how a row's cell is built. Build one with Col or TextCol and tune it with
 // the setters.
-type Column[T any] struct {
+type TableColumn[T any] struct {
 	Title   string
 	Header  ggui.Widget      // optional custom heading
 	ID      string           // stable DataTable column identifier; defaults to Title
@@ -28,15 +28,20 @@ type Column[T any] struct {
 	Cell    func(ggui.Readable[T]) ggui.Widget
 }
 
+// Column describes one column of a Table.
+//
+// Deprecated: use TableColumn.
+type Column[T any] = TableColumn[T]
+
 // Col creates a column whose cells come from cell, which gets the row's
 // item as a Readable that follows the list.
-func Col[T any](title string, cell func(ggui.Readable[T]) ggui.Widget) Column[T] {
-	return Column[T]{Title: title, Cell: cell}
+func Col[T any](title string, cell func(ggui.Readable[T]) ggui.Widget) TableColumn[T] {
+	return TableColumn[T]{Title: title, Cell: cell}
 }
 
 // TextCol creates a column of text taken from each item through text,
 // which follows the item without a rebuild.
-func TextCol[T any](title string, text func(T) string) Column[T] {
+func TextCol[T any](title string, text func(T) string) TableColumn[T] {
 	c := Col(title, func(r ggui.Readable[T]) ggui.Widget {
 		return widget.TextOf(ggui.Map(r, text)).NoWrap()
 	})
@@ -45,20 +50,23 @@ func TextCol[T any](title string, text func(T) string) Column[T] {
 }
 
 // Sortable enables DataTable sorting with an ascending comparator.
-func (c Column[T]) Sortable(compare func(T, T) int) Column[T] { c.Compare = compare; return c }
+func (c TableColumn[T]) Sortable(compare func(T, T) int) TableColumn[T] {
+	c.Compare = compare
+	return c
+}
 
 // Identified gives a DataTable column a stable identifier independent of its title.
-func (c Column[T]) Identified(id string) Column[T] { c.ID = id; return c }
+func (c TableColumn[T]) Identified(id string) TableColumn[T] { c.ID = id; return c }
 
 // W fixes the column's width.
-func (c Column[T]) W(w float64) Column[T] { c.Width = w; return c }
+func (c TableColumn[T]) W(w float64) TableColumn[T] { c.Width = w; return c }
 
 // Grow sets the column's share of the width left after the fixed ones.
-func (c Column[T]) Grow(flex float64) Column[T] { c.Flex = flex; return c }
+func (c TableColumn[T]) Grow(flex float64) TableColumn[T] { c.Flex = flex; return c }
 
 // Resizable lets the user drag the right edge of the column's heading to
 // change its width, which starts at Width, or 120 without one.
-func (c Column[T]) Resizable() Column[T] {
+func (c TableColumn[T]) Resizable() TableColumn[T] {
 	c.Resize = true
 	if c.Width <= 0 {
 		c.Width = 120
@@ -67,10 +75,10 @@ func (c Column[T]) Resizable() Column[T] {
 }
 
 // Right aligns the heading and cells to the right, for numbers.
-func (c Column[T]) Right() Column[T] { c.Align = 1; return c }
+func (c TableColumn[T]) Right() TableColumn[T] { c.Align = 1; return c }
 
 // Center centers the heading and cells.
-func (c Column[T]) Center() Column[T] { c.Align = 0.5; return c }
+func (c TableColumn[T]) Center() TableColumn[T] { c.Align = 0.5; return c }
 
 // TableWidget is a keyed list of rows under a heading row, with a line
 // between rows, hover and selection. Build one with Table.
@@ -84,7 +92,7 @@ func (c Column[T]) Center() Column[T] { c.Align = 0.5; return c }
 // another, so give such a table a RowHeight to make room for controls.
 type TableWidget[T any, K comparable] struct {
 	props          property.Owner
-	cols           []Column[T]
+	cols           []TableColumn[T]
 	rows           ggui.Readable[[]T]
 	key            func(T) K
 	selected       ggui.Binding[K]
@@ -144,7 +152,7 @@ func tableRowHeight(t *uitheme.Theme) float64 {
 //		ui.TextCol("Name", func(p Person) string { return p.Name }),
 //		ui.TextCol("Age", func(p Person) string { return strconv.Itoa(p.Age) }).W(60).Right(),
 //	).BindSelected(chosen).Height(240)
-func Table[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, cols ...Column[T]) *TableWidget[T, K] {
+func Table[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, cols ...TableColumn[T]) *TableWidget[T, K] {
 	t := &TableWidget[T, K]{cols: cols, rows: rows, key: key, rowH: 37} // until the first layout reads the theme
 	t.label = func(item T) string { return sprint(key(item)) }
 	t.widths = make([]*ggui.StateValue[float64], len(cols))

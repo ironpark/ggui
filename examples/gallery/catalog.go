@@ -165,7 +165,7 @@ func galleryPage(dark ggui.Binding[bool], search, category *ggui.StateValue[stri
 	).Gap(14).Stretch()).Pad(24, 28).Fill(uitheme.Card)
 	content := ggui.View(shown, func(cards []ggui.Widget) ggui.Widget {
 		if len(cards) == 0 {
-			return ui.Empty("No matching components", "Try a different search or explore another category.").Action(ui.Button("Clear filters", reset))
+			return ui.EmptyState("No matching components", "Try a different search or explore another category.").Action(ui.Button("Clear filters", reset))
 		}
 		return previewGrid(cards)
 	})

@@ -14,7 +14,7 @@ func TestNoticeActionsAndKeyboard(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Column(
 			ui.Alert("Upload failed", "Try again when connected.").Destructive().Action(ui.Button("Retry", func() { retries++ })),
-			ui.Empty("No files", "Create your first file.").Media(ui.Kbd("N")).Action(ui.Button("Create", func() { creates++ })),
+			ui.EmptyState("No files", "Create your first file.").Media(ui.Kbd("N")).Action(ui.Button("Create", func() { creates++ })),
 			ui.Skeleton(120, 16), ui.Spinner(),
 		)
 	}, ggui.Sz(320, 400))

@@ -29,7 +29,7 @@ See [example conventions](README.md#start-here) before copying snippets.
 | --- | --- |
 | `ui.Tabs(selected, ui.Tab("One", page), ...)` | Displays the selected index with an animated segmented selection (`.Line()` uses an underline). Only the active page is laid out. `Tab(...).Header(widget)` draws an icon, count or badge in place of the label's text, which still names the tab; `Tab(...).Tooltip(text)` explains it. |
 | `ui.EditorTab("main.go", show)` | One tab of an editor's own tab bar, not a page of one control: a rounded box, raised while `.Selected(true)` and brighter and lifted with `.Current(true)`, as the tab of the pane with the focus, washed under the pointer. `.OnClose(fn)` adds a close button that shows while the pointer is over the tab or the focus is in it; `.Dirty(true)` puts a dot in its place, `.Preview(true)` sets the label in italics, `.Icon(w)` goes before it and `.Status(w)` before that, in a dot's room the tab keeps whether set or not. A tab is at least `.MinWidth` wide; a label past `.MaxLabelWidth` fades out at its end and shows whole in a tooltip. `ui.TabGroup(tabs...).Label(w).Tint(c)` runs them over a line of its color, headed by a chip of it as tall as a tab, as a browser's tab groups; `.OnLabel(fn)` makes the chip a button, as one folding the group away. In a horizontal `Scroll` carried past the group's start, the label sticks at the start of what shows as far as the group goes, the tabs behind it fading in after it; give the Scroll `.FadeEnds(0, w)` so its own fade leaves the label be. The bar, scrolling, reordering and splitting stay the app's. |
-| `ui.Collapsible(open, "Title", content)` | A titled section whose content eases open and closed, as `widget.Reveal` does. `ui.CollapsibleOf(open, trigger, content)` takes a header of your own, painted as it is, all of which toggles the content. |
+| `ui.Collapsible(open, "Title", content)` | A titled section whose content eases open and closed, as `widget.Reveal` does. `ui.CollapsibleWith(open, trigger, content)` takes a header of your own, painted as it is, all of which toggles the content. |
 | `ui.Card(child)` | Adds a surface, foreground/10 outline, radius and padding; `.Shadow(...)` opts into elevation. Given `CardHeader`, `CardContent` and `CardFooter` sections it lays them out as shadcn's card does; see [composition helpers](feedback-and-composition.md#composition-helpers). |
 | `ui.Badge("new")` | Displays a small label; `.Secondary()`, `.Outline()`, `.Ghost()`, `.Link()` and `.Destructive()` change its look, `.Icon(role)` or `.TrailingIcon(role)` add an icon, and `.OnTap(fn)` makes it an interactive link. |
 | `ui.Progress(value)` | Eases toward a fraction from a `Readable[float64]`. `.Label(text)` writes a label above its left end, `.ShowValue()` the percentage above its right end, and `.FormatValue(fn)` that value in words of your own, "3 of 12". |
@@ -173,10 +173,10 @@ The Columns menu, a button with a chevron, lists each hideable column as a
 checked row; sortable headings show their direction with an icon, and the
 pagination buttons are the small size. Use `Col` for custom cells, including
 menus and row actions. `TextCol` supplies
-searchable text automatically; custom columns can set `Column.Search`.
+searchable text automatically; custom columns can set `TableColumn.Search`.
 Columns use their title as an ID by default. Set `.Identified("actions")` for
 blank titles or titles that are not unique. Keys and column IDs must be unique
-and stable. `Column.Header` supplies a custom header for plain `Table` or a
+and stable. `TableColumn.Header` supplies a custom header for plain `Table` or a
 non-sortable DataTable column.
 
 | Model API | Behavior |
@@ -248,7 +248,7 @@ Radios keeps surviving value/duplicate-occurrence identities and their focus.
 ToggleGroup keeps group focus; neither group lets an old press select a replacement.
 All four constructors start empty and take only the selected-value binding.
 
-`ui.Menu("File", ui.MenuItem("New", fn), ui.MenuDivider(), ...)` is a
+`ui.Menu("File", ui.MenuItem("New", fn), ui.MenuSeparator(), ...)` is a
 secondary button that opens a list of actions the same way; an item runs
 its function and closes the menu. The entries take the parts of shadcn's
 dropdown menu:
@@ -260,7 +260,7 @@ dropdown menu:
 | `ui.MenuCheckbox(label, checked)` | A row that toggles a `Binding[bool]` and shows a check at its right while it is true; choosing it leaves the menu open. |
 | `ui.MenuRadioGroup(value, options...)` | One row per option with a check on the one the binding holds; `.Format(fn)`, `.Inset()`, `.Items()`. |
 | `ui.MenuSub(label, entries...)` | A row that opens its entries as a submenu beside it, on hover, a click, or Right, Enter or Space; Left or Escape closes it alone. |
-| `ui.MenuDivider()` | A line between groups of entries. |
+| `ui.MenuSeparator()` | A line between groups of entries. |
 
 Menus, selects and comboboxes draw in the theme's `Menu()`, which a Config's
 `MenuColor` can make the inverted dark one.
@@ -270,10 +270,10 @@ ui.Menu("Account",
 	ui.MenuLabel("My account"),
 	ui.MenuItem("Profile", openProfile).Icon(ui.Icon(icons.File)).Shortcut("cmd+p"),
 	ui.MenuSub("Invite users", ui.MenuItem("By email", byEmail), ui.MenuItem("By link", byLink)),
-	ui.MenuDivider(),
+	ui.MenuSeparator(),
 	ui.MenuCheckbox("Status bar", showStatus),
 	ui.MenuRadioGroup(sortBy, "Newest", "Oldest", "Name"),
-	ui.MenuDivider(),
+	ui.MenuSeparator(),
 	ui.MenuItem("Log out", logOut).Destructive(),
 )
 ```
@@ -293,7 +293,7 @@ the instance in a persistent tree or assign a stable `.Key(...)` across rebuilds
 ```go
 ui.ContextMenu(widget.Text("Project notes"),
     ui.MenuItem("Open", openNotes),
-    ui.MenuDivider(),
+    ui.MenuSeparator(),
     ui.MenuItem("Archive", archiveNotes),
 ).Name("Project notes actions")
 ```
@@ -559,7 +559,7 @@ dismissed. `.OpenOnHover(false)` opens dropdowns by activation alone.
 and `.Description(text)` head it, `.Side(widget.PopupRight)` and the other sides
 choose where it opens (below by default, flipping when that side has no room),
 and `.Align(a)` and `.AlignOffset(px)` place it along that side. Use
-`PopoverOf(face, content)` for a custom trigger, `.BindOpen(binding)` for
+`PopoverWith(face, content)` for a custom trigger, `.BindOpen(binding)` for
 controlled visibility, and `Show`, `Hide` or `Toggle` for programmatic control.
 `Trigger()` exposes button variants and `Popup()` the lower-level configuration.
 Keep popovers mounted or give them a stable `Key` across rebuilds.

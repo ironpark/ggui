@@ -138,7 +138,7 @@ func (c *ContextMenuWidget) open(at ggui.Point, first bool) {
 	}
 	if c.nativeEntries != nil {
 		entries := c.nativeEntries()
-		if w := ggui.UseWindow(); w != nil && w.ShowContextMenu(at, entries...) {
+		if w := ggui.CurrentWindow(); w != nil && w.ShowContextMenu(at, entries...) {
 			return
 		}
 		// Rebuild the fallback from this invocation's snapshot.

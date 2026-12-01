@@ -131,7 +131,7 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 	f := &EachWidget[T, K]{key: key, build: build, entries: map[K]*eachEntry[T]{}, itemEq: reactive.ComparableEqual[T]()}
 	f.mount = ggui.Component(func() ggui.Widget {
 		f.mounted = true
-		f.scope = ggui.UseScope()
+		f.scope = ggui.CurrentScope()
 		ggui.OnCleanup(func() {
 			for _, e := range f.entries {
 				e.dispose()

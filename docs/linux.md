@@ -48,7 +48,7 @@ which any RPM distribution resolves.
 The app also runs programs for some features, and does without the
 feature when one is missing: `fc-match` (fontconfig) to find the system's
 UI fonts, `zenity` or `kdialog` for file and message dialogs, and
-`xdg-open` for `runtime.OpenURL` and `runtime.Reveal`. The packages do not
+`xdg-open` for `platform.OpenURL` and `platform.Reveal`. The packages do not
 depend on them; desktops have them. `ggui doctor`, run on the Linux machine,
 checks for all of this.
 

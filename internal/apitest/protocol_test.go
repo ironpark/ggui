@@ -315,7 +315,7 @@ type switched struct {
 func newSwitcher(key ggui.Readable[string], build func(string) ggui.Widget) *switcher {
 	s := &switcher{}
 	s.comp = ggui.Component(func() ggui.Widget {
-		scope := ggui.UseScope()
+		scope := ggui.CurrentScope()
 		ggui.OnCleanup(func() {
 			for _, m := range s.mounts {
 				m.dispose()
@@ -445,7 +445,7 @@ func TestAKeyedSwitcherOfOurOwn(t *testing.T) {
 func TestMountAsKeepsTheIdentityItIsGiven(t *testing.T) {
 	t.Parallel()
 	var scope ggui.Scope
-	dispose := ggui.Root(func() { scope = ggui.UseScope() })
+	dispose := ggui.Root(func() { scope = ggui.CurrentScope() })
 	defer dispose()
 	idOf := func(mount func(func() ggui.Widget) (ggui.Widget, ggui.Cleanup)) any {
 		var c *control

@@ -120,7 +120,7 @@ func (r *Router) View() ggui.Widget {
 			r.root.Set(nil)
 		})
 		r.traverse(r.start())
-		return ggui.Key(r.root, r.build)
+		return ggui.Keyed(r.root, r.build)
 	})
 }
 
@@ -281,12 +281,12 @@ func (r *Router) reconcile(next []instance) {
 	}
 }
 
-// build mounts one entry under the Scope its outlet's Key provides.
+// build mounts one entry under the Scope its outlet's Keyed provides.
 func (r *Router) build(e *entry) ggui.Widget {
 	if e == nil {
 		return nil
 	}
-	c := &Context{r: r, inst: e.inst, scope: ggui.UseScope()}
+	c := &Context{r: r, inst: e.inst, scope: ggui.CurrentScope()}
 	if !c.scope.IsZero() {
 		ggui.OnCleanup(func() {
 			c.disposed = true
@@ -295,7 +295,7 @@ func (r *Router) build(e *entry) ggui.Widget {
 	}
 	rt := e.inst.route
 	if rt.kind == kindLayout {
-		return rt.layout(c, ggui.Key(e.child, r.build))
+		return rt.layout(c, ggui.Keyed(e.child, r.build))
 	}
 	return rt.page(c)
 }

@@ -221,10 +221,10 @@ func (a *animator) step(now time.Time) {
 	a.mu.Unlock()
 }
 
-// Tweened is a value that eases from where it is to its target over a fixed
+// TweenValue is a value that eases from where it is to its target over a fixed
 // duration. Build one with Tween, or TweenWith for a value that is not a
 // number.
-type Tweened[T any] struct {
+type TweenValue[T any] struct {
 	w        *world // whose frames step it, from creation
 	sig      *StateValue[T]
 	duration time.Duration
@@ -239,20 +239,25 @@ type Tweened[T any] struct {
 	place    animSlot
 }
 
-// Tween creates a Tweened at v that takes d to reach each new target, with
-// EaseOut. T is inferred from v, so write Tween(0.0, d) for a float64.
-func Tween[T Number](v T, d time.Duration) *Tweened[T] { return TweenWith(v, d, lerpNumber[T]) }
+// Tweened is a deprecated alias for TweenValue.
+//
+// Deprecated: use TweenValue.
+type Tweened[T any] = TweenValue[T]
 
-// TweenWith creates a Tweened at v for any type, moved between targets by
+// Tween creates a TweenValue at v that takes d to reach each new target, with
+// EaseOut. T is inferred from v, so write Tween(0.0, d) for a float64.
+func Tween[T Number](v T, d time.Duration) *TweenValue[T] { return TweenWith(v, d, lerpNumber[T]) }
+
+// TweenWith creates a TweenValue at v for any type, moved between targets by
 // lerp: LerpColor, LerpPoint, LerpSize, LerpRect, LerpInsets, or a func of
 // your own that returns a at zero and b at one.
 //
 //	at := ggui.TweenWith(ggui.Pt(0, 0), 200*time.Millisecond, ggui.LerpPoint)
-func TweenWith[T any](v T, d time.Duration, lerp func(a, b T, t float64) T) *Tweened[T] {
+func TweenWith[T any](v T, d time.Duration, lerp func(a, b T, t float64) T) *TweenValue[T] {
 	if lerp == nil {
 		panic("ggui: TweenWith requires a non-nil lerp")
 	}
-	t := &Tweened[T]{w: ownerWorld(), sig: State(v), duration: d, ease: EaseOut, lerp: lerp, from: v, to: v}
+	t := &TweenValue[T]{w: ownerWorld(), sig: State(v), duration: d, ease: EaseOut, lerp: lerp, from: v, to: v}
 	if reactive.CurrentOwner() != nil {
 		OnCleanup(func() {
 			t.disposed, t.running = true, false
@@ -262,39 +267,39 @@ func TweenWith[T any](v T, d time.Duration, lerp func(a, b T, t float64) T) *Twe
 	return t
 }
 
-// TweenOf creates a Tweened that follows src: it starts at src's value and
+// TweenOf creates a TweenValue that follows src: it starts at src's value and
 // eases to each new one over d. It watches src, so like Watch it needs an
 // owner: create it in App.Setup or component setup.
 //
 //	bar := ui.Progress(ggui.TweenOf(fraction, 300*time.Millisecond))
-func TweenOf[T Number](src Readable[T], d time.Duration) *Tweened[T] {
+func TweenOf[T Number](src Readable[T], d time.Duration) *TweenValue[T] {
 	t := Tween(Untrack(src.Get), d)
 	Watch(src, t.Set)
 	return t
 }
 
 // Easing sets the curve; see EaseLinear, EaseIn, EaseOut, EaseInOut.
-func (t *Tweened[T]) Easing(e Easing) *Tweened[T] { t.ease = e; return t }
+func (t *TweenValue[T]) Easing(e Easing) *TweenValue[T] { t.ease = e; return t }
 
 // Duration sets how long each move takes.
-func (t *Tweened[T]) Duration(d time.Duration) *Tweened[T] { t.duration = d; return t }
+func (t *TweenValue[T]) Duration(d time.Duration) *TweenValue[T] { t.duration = d; return t }
 
 // Delay holds each move at its start for d before it begins: give the items
 // of a list growing delays to stagger them.
-func (t *Tweened[T]) Delay(d time.Duration) *Tweened[T] { t.delay = d; return t }
+func (t *TweenValue[T]) Delay(d time.Duration) *TweenValue[T] { t.delay = d; return t }
 
 // Get returns the current value and subscribes the running Effect, so a
 // Builder that reads it rebuilds as the value moves.
-func (t *Tweened[T]) Get() T { return t.sig.Get() }
+func (t *TweenValue[T]) Get() T { return t.sig.Get() }
 
 // GetAny returns the value as any and subscribes, for Sprintf.
-func (t *Tweened[T]) GetAny() any { return t.Get() }
+func (t *TweenValue[T]) GetAny() any { return t.Get() }
 
 // Target returns where the value is heading.
-func (t *Tweened[T]) Target() T { return t.to }
+func (t *TweenValue[T]) Target() T { return t.to }
 
 // Set starts moving from the current value to target.
-func (t *Tweened[T]) Set(target T) {
+func (t *TweenValue[T]) Set(target T) {
 	if t.disposed {
 		return
 	}
@@ -314,7 +319,7 @@ func (t *Tweened[T]) Set(target T) {
 }
 
 // Jump moves to v at once, with no animation.
-func (t *Tweened[T]) Jump(v T) {
+func (t *TweenValue[T]) Jump(v T) {
 	if t.disposed {
 		return
 	}
@@ -323,10 +328,10 @@ func (t *Tweened[T]) Jump(v T) {
 	t.sig.Set(v)
 }
 
-func (t *Tweened[T]) active() bool    { return t.running }
-func (t *Tweened[T]) slot() *animSlot { return &t.place }
+func (t *TweenValue[T]) active() bool    { return t.running }
+func (t *TweenValue[T]) slot() *animSlot { return &t.place }
 
-func (t *Tweened[T]) step(now time.Time) bool {
+func (t *TweenValue[T]) step(now time.Time) bool {
 	if !t.running {
 		return false
 	}
@@ -360,11 +365,11 @@ func (t *Tweened[T]) step(now time.Time) bool {
 // lerpNumber is the straight line from a to b that Tween moves numbers on.
 func lerpNumber[T Number](a, b T, t float64) T { return T(float64(a) + (float64(b)-float64(a))*t) }
 
-// Sprung is a value that moves toward its target like a mass on a spring:
+// SpringValue is a value that moves toward its target like a mass on a spring:
 // it overshoots a little, keeps its momentum when the target changes, and
 // settles. Build one with Spring, or SpringWith for a value that is not a
 // number.
-type Sprung[T any] struct {
+type SpringValue[T any] struct {
 	w        *world // whose frames step it, from creation
 	sig      *StateValue[T]
 	vec      Vector[T]
@@ -376,26 +381,31 @@ type Sprung[T any] struct {
 	place    animSlot
 }
 
-// Spring creates a Sprung at v. Stiffness and Damping tune the motion; the
+// Sprung is a deprecated alias for SpringValue.
+//
+// Deprecated: use SpringValue.
+type Sprung[T any] = SpringValue[T]
+
+// Spring creates a SpringValue at v. Stiffness and Damping tune the motion; the
 // defaults settle in a few hundred milliseconds with a slight overshoot.
-func Spring[T Number](v T) *Sprung[T] {
+func Spring[T Number](v T) *SpringValue[T] {
 	return SpringWith(v, Vector[T]{
 		Split: func(v T) [4]float64 { return [4]float64{float64(v)} },
 		Join:  func(c [4]float64) T { return T(c[0]) },
 	})
 }
 
-// SpringWith creates a Sprung at v for any type vec splits into numbers:
+// SpringWith creates a SpringValue at v for any type vec splits into numbers:
 // ColorVector, PointVector, SizeVector, RectVector, InsetsVector, or one of
 // your own. Each number springs on its own, with the same stiffness.
 //
 //	at := ggui.SpringWith(ggui.Pt(0, 0), ggui.PointVector)
-func SpringWith[T any](v T, vec Vector[T]) *Sprung[T] {
+func SpringWith[T any](v T, vec Vector[T]) *SpringValue[T] {
 	if vec.Split == nil || vec.Join == nil {
 		panic("ggui: SpringWith requires a Vector with Split and Join")
 	}
 	c := vec.Split(v)
-	s := &Sprung[T]{w: ownerWorld(), sig: State(v), vec: vec, goal: v}
+	s := &SpringValue[T]{w: ownerWorld(), sig: State(v), vec: vec, goal: v}
 	for i := range s.k {
 		s.k[i] = kinetics.NewSpring(c[i])
 	}
@@ -408,16 +418,16 @@ func SpringWith[T any](v T, vec Vector[T]) *Sprung[T] {
 	return s
 }
 
-// SpringOf creates a Sprung that follows src, as TweenOf does for a tween.
+// SpringOf creates a SpringValue that follows src, as TweenOf does for a tween.
 // It needs an owner, like Watch.
-func SpringOf[T Number](src Readable[T]) *Sprung[T] {
+func SpringOf[T Number](src Readable[T]) *SpringValue[T] {
 	s := Spring(Untrack(src.Get))
 	Watch(src, s.Set)
 	return s
 }
 
 // Stiffness sets the spring constant: higher snaps faster.
-func (s *Sprung[T]) Stiffness(k float64) *Sprung[T] {
+func (s *SpringValue[T]) Stiffness(k float64) *SpringValue[T] {
 	for i := range s.k {
 		s.k[i].Stiffness = k
 	}
@@ -425,7 +435,7 @@ func (s *Sprung[T]) Stiffness(k float64) *Sprung[T] {
 }
 
 // Damping sets the friction: lower overshoots more, higher creeps.
-func (s *Sprung[T]) Damping(d float64) *Sprung[T] {
+func (s *SpringValue[T]) Damping(d float64) *SpringValue[T] {
 	for i := range s.k {
 		s.k[i].Damping = d
 	}
@@ -433,16 +443,16 @@ func (s *Sprung[T]) Damping(d float64) *Sprung[T] {
 }
 
 // Get returns the current value and subscribes the running Effect.
-func (s *Sprung[T]) Get() T { return s.sig.Get() }
+func (s *SpringValue[T]) Get() T { return s.sig.Get() }
 
 // GetAny returns the value as any and subscribes, for Sprintf.
-func (s *Sprung[T]) GetAny() any { return s.Get() }
+func (s *SpringValue[T]) GetAny() any { return s.Get() }
 
 // Target returns where the value is heading.
-func (s *Sprung[T]) Target() T { return s.goal }
+func (s *SpringValue[T]) Target() T { return s.goal }
 
 // Set retargets the spring; motion already under way carries over.
-func (s *Sprung[T]) Set(target T) {
+func (s *SpringValue[T]) Set(target T) {
 	if s.disposed {
 		return
 	}
@@ -471,7 +481,7 @@ func (s *Sprung[T]) Set(target T) {
 }
 
 // Jump moves to v at once and stops.
-func (s *Sprung[T]) Jump(v T) {
+func (s *SpringValue[T]) Jump(v T) {
 	if s.disposed {
 		return
 	}
@@ -484,10 +494,10 @@ func (s *Sprung[T]) Jump(v T) {
 	s.sig.Set(v)
 }
 
-func (s *Sprung[T]) active() bool    { return s.running }
-func (s *Sprung[T]) slot() *animSlot { return &s.place }
+func (s *SpringValue[T]) active() bool    { return s.running }
+func (s *SpringValue[T]) slot() *animSlot { return &s.place }
 
-func (s *Sprung[T]) step(now time.Time) bool {
+func (s *SpringValue[T]) step(now time.Time) bool {
 	if !s.running {
 		return false
 	}
@@ -761,25 +771,25 @@ func joinColor(c [4]float64) color.Color {
 	return color.RGBA64{R: ch(c[0]), G: ch(c[1]), B: ch(c[2]), A: uint16(a*0xffff/255 + 0.5)}
 }
 
-// TweenColor creates a Tweened color that blends with LerpColor.
+// TweenColor creates a TweenValue color that blends with LerpColor.
 //
 //	fill := ggui.TweenColor(idle, 150*time.Millisecond)
 //	fill.Set(hover)
-func TweenColor(c color.Color, d time.Duration) *Tweened[color.Color] {
+func TweenColor(c color.Color, d time.Duration) *TweenValue[color.Color] {
 	return TweenWith(c, d, LerpColor)
 }
 
-// TweenOfWith creates a Tweened that follows src, as TweenOf does, for any
+// TweenOfWith creates a TweenValue that follows src, as TweenOf does, for any
 // type lerp can move. It needs an owner, like Watch.
-func TweenOfWith[T any](src Readable[T], d time.Duration, lerp func(a, b T, t float64) T) *Tweened[T] {
+func TweenOfWith[T any](src Readable[T], d time.Duration, lerp func(a, b T, t float64) T) *TweenValue[T] {
 	t := TweenWith(Untrack(src.Get), d, lerp)
 	Watch(src, t.Set)
 	return t
 }
 
-// SpringOfWith creates a Sprung that follows src, as SpringOf does, for any
+// SpringOfWith creates a SpringValue that follows src, as SpringOf does, for any
 // type vec splits. It needs an owner, like Watch.
-func SpringOfWith[T any](src Readable[T], vec Vector[T]) *Sprung[T] {
+func SpringOfWith[T any](src Readable[T], vec Vector[T]) *SpringValue[T] {
 	s := SpringWith(Untrack(src.Get), vec)
 	Watch(src, s.Set)
 	return s

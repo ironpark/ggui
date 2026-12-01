@@ -146,7 +146,7 @@ var iconLibraries sync.Map // IconLibrary -> *tokenNode
 // import the icon packages, which import it, so the application, or the
 // package of the set, registers what it links:
 //
-//	theme.RegisterIcons(theme.IconsTabler, icons.SetKey, tabler.Set())
+//	theme.RegisterIcons(theme.IconsTabler, icons.SetKey, tablerset.Set())
 //
 // Registering a name again replaces it.
 func RegisterIcons[T any](name IconLibrary, key ggui.EnvKey[T], set T) {

@@ -113,7 +113,7 @@ func TestEmptyHasNoBorderUntilOutlineAndHoldsItsMeasure(t *testing.T) {
 	t.Parallel()
 	env := uitheme.Default().Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(900, 600))
-	e := Empty("Nothing here", "A description long enough to run past the measure of an empty state when nothing holds it back from the panel's edges.")
+	e := EmptyState("Nothing here", "A description long enough to run past the measure of an empty state when nothing holds it back from the panel's edges.")
 	e.Layout(cs, env)
 	if e.outline {
 		t.Fatal("an empty state is outlined by default")
@@ -121,7 +121,7 @@ func TestEmptyHasNoBorderUntilOutlineAndHoldsItsMeasure(t *testing.T) {
 	if w := e.text.Layout(cs, env).W; w > emptyMeasure {
 		t.Fatalf("text runs %v wide, past the %v measure", w, emptyMeasure)
 	}
-	if got, want := Empty("A", "B").Outline().Layout(cs, env), Empty("A", "B").Layout(cs, env); got != want {
+	if got, want := EmptyState("A", "B").Outline().Layout(cs, env), EmptyState("A", "B").Layout(cs, env); got != want {
 		t.Fatalf("Outline changed the size: %v, want %v", got, want)
 	}
 }
