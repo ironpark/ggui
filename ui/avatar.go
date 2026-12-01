@@ -28,9 +28,8 @@ const (
 // the theme's muted surface until an image is given, and again if the image
 // turns out to be nil. Build one with Avatar.
 type AvatarWidget struct {
-	nameReader ggui.Readable[string]
 	props      property.Owner
-	name       string
+	name       property.Value[string]
 	initials   *widget.TextWidget
 	img        *ggfx.Image
 	side       float64 // negative is the default size
@@ -50,7 +49,9 @@ type AvatarWidget struct {
 //
 //	ui.Avatar("Ada Lovelace").Image(portrait).Large()
 func Avatar(name string) *AvatarWidget {
-	return &AvatarWidget{name: name, initials: widget.Text(initialsOf(name)).NoWrap(), side: -1}
+	a := &AvatarWidget{initials: widget.Text(initialsOf(name)).NoWrap(), side: -1}
+	a.name.Set(name)
+	return a
 }
 
 // initialsOf takes the first letter of the first and last words, which is
@@ -111,12 +112,7 @@ func (a *AvatarWidget) BadgeIcon(role icons.Role) *AvatarWidget {
 // Name replaces the name read out, for an avatar whose label already
 // appears beside it.
 func (a *AvatarWidget) Name(s string) *AvatarWidget {
-	if a.nameReader != nil {
-		a.nameReader = nil
-		a.props.Changed()
-	}
-	defer property.Watch(&a.props, &a.name)()
-	a.name = s
+	property.Set(&a.props, &a.name, s)
 	return a
 }
 
@@ -126,9 +122,7 @@ func (a *AvatarWidget) diameter() float64 { return pick(a.side >= 0, a.side, ava
 // Layout implements ggui.Widget.
 func (a *AvatarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	if a.nameReader != nil {
-		a.name = a.nameReader.Get()
-	}
+	a.name.Get()
 	t := uitheme.Of(env)
 	a.theme, a.env = t, env
 	size := c.Constrain(ggui.Sz(a.diameter(), a.diameter()))
@@ -150,7 +144,7 @@ func (a *AvatarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Paint implements ggui.Widget.
 func (a *AvatarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := a.theme
-	dst.Leaf(r, ggui.Node{Role: ggui.RoleImage, Name: a.name})
+	dst.Leaf(r, ggui.Node{Role: ggui.RoleImage, Name: a.name.Current()})
 	side := min(r.Size.W, r.Size.H)
 	radius := side / 2
 	if a.square {
@@ -191,11 +185,7 @@ func (a *AvatarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // BindName follows a non-nil accessible-name reader.
 func (a *AvatarWidget) BindName(r ggui.Readable[string]) *AvatarWidget {
-	property.Require(r, "BindName")
-	if !property.Same(a.nameReader, r) {
-		a.nameReader = r
-		a.props.Changed()
-	}
+	property.Bind(&a.props, &a.name, r, "BindName")
 	return a
 }
 
@@ -257,7 +247,7 @@ func (g *AvatarGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			g.count = &AvatarWidget{initials: widget.Text(label).NoWrap(), side: -1, counts: true}
 			g.counted = hidden
 		}
-		g.count.name = fmt.Sprintf(stringsOf(env).AvatarMoreFormat, hidden)
+		g.count.name.Set(fmt.Sprintf(stringsOf(env).AvatarMoreFormat, hidden))
 		side := -1.0
 		if len(visible) > 0 {
 			side = visible[0].side

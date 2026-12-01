@@ -45,14 +45,14 @@ func Crumb(label string, onTap func()) BreadcrumbEntry {
 // a group, so a screen reader reads it as one thing. A trail too long for
 // its width wraps onto further lines.
 type BreadcrumbWidget struct {
-	nameReader ggui.Readable[string]
-	props      property.Owner
-	crumbs     []BreadcrumbEntry
-	separator  string      // text between steps; empty draws the chevron
-	custom     ggui.Widget // what SeparatorOf set, drawn between steps
-	limit      int
-	name       string
-	named      bool // Name was called; otherwise the Strings name the trail
+	props        property.Owner
+	crumbs       []BreadcrumbEntry
+	separator    string      // text between steps; empty draws the chevron
+	custom       ggui.Widget // what SeparatorOf set, drawn between steps
+	limit        int
+	name         property.Value[string]
+	named        bool   // Name was called; otherwise the Strings name the trail
+	resolvedName string // accessible name resolved at the last Layout
 
 	row      *widget.WrapWidget
 	muted    []*widget.TextWidget // text separators and the steps that are no link
@@ -97,12 +97,14 @@ func (b *BreadcrumbWidget) rebuild() {
 
 // Name sets the accessible name of the trail.
 func (b *BreadcrumbWidget) Name(s string) *BreadcrumbWidget {
-	if b.nameReader != nil {
-		b.nameReader = nil
+	changed := b.name.Set(s)
+	if !b.named {
+		b.named = true
+		changed = true
+	}
+	if changed {
 		b.props.Changed()
 	}
-	defer property.Watch(&b.props, &b.name)()
-	b.name, b.named = s, true
 	return b
 }
 
@@ -175,10 +177,10 @@ func (b *BreadcrumbWidget) newSeparator() ggui.Widget {
 // Layout implements ggui.Widget.
 func (b *BreadcrumbWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer b.props.Layout().EndLayout()
-	if b.nameReader != nil {
-		b.name = b.nameReader.Get()
-	} else if !b.named {
-		b.name = stringsOf(env).BreadcrumbName
+	if b.named || b.name.Bound() {
+		b.resolvedName = b.name.Get()
+	} else {
+		b.resolvedName = stringsOf(env).BreadcrumbName
 	}
 	if b.row == nil {
 		b.build()
@@ -200,18 +202,14 @@ func (b *BreadcrumbWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Paint implements ggui.Widget. The trail is one group: the steps belong
 // together, and only the current page is read as where the user is.
 func (b *BreadcrumbWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Name: b.name}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Name: b.resolvedName}, func(dst *ggui.Canvas) {
 		dst.Paint(b.row, r)
 	})
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (b *BreadcrumbWidget) BindName(r ggui.Readable[string]) *BreadcrumbWidget {
-	property.Require(r, "BindName")
-	if !property.Same(b.nameReader, r) {
-		b.nameReader = r
-		b.props.Changed()
-	}
+	property.Bind(&b.props, &b.name, r, "BindName")
 	return b
 }
 

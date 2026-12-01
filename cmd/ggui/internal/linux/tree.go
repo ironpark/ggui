@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ironpark/ggui/cmd/ggui/internal/icns"
+	"github.com/ironpark/ggui/cmd/ggui/internal/iconimg"
 )
 
 // IconSizes are the hicolor theme's fixed sizes an icon is installed at,
@@ -21,9 +21,9 @@ import (
 // centres, which take the nearest for any other.
 var IconSizes = []int{16, 24, 32, 48, 64, 128, 256, 512}
 
-// MinIconSize is the smallest source icon accepted, the macOS icon's
-// minimum, so that one PNG serves every target.
-const MinIconSize = icns.MinSize
+// MinIconSize is the smallest source icon accepted, shared across targets so
+// that one PNG serves every target.
+const MinIconSize = iconimg.MinSize
 
 // Tree says what to assemble.
 type Tree struct {
@@ -199,7 +199,7 @@ func scaleIcons(src image.Image) (icons []Icon, skipped []int, err error) {
 	if b.Dx() < MinIconSize {
 		return nil, nil, fmt.Errorf("icon is %d×%d; it must be at least %d×%d, ideally 1024×1024", b.Dx(), b.Dy(), MinIconSize, MinIconSize)
 	}
-	resizer := icns.NewResizer(src)
+	resizer := iconimg.NewResizer(src)
 	for _, size := range IconSizes {
 		if size > b.Dx() {
 			skipped = append(skipped, size)

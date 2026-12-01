@@ -1,10 +1,16 @@
-package icns
+// Package iconimg scales square source icons in premultiplied linear light for
+// macOS (.icns), Windows (.ico), and Linux (hicolor) icon packaging.
+package iconimg
 
 import (
 	"image"
 	"image/draw"
 	"math"
 )
+
+// MinSize is the smallest square source icon accepted across targets: smaller
+// than 64×64, icons would only be upscaled into blur.
+const MinSize = 64
 
 // Resizer scales one source image to multiple square sizes, precomputing its
 // premultiplied linear-light pixel buffer once.
@@ -118,7 +124,7 @@ type contrib struct {
 // weights returns, for each of n destination pixels along an axis of m
 // source pixels, the source pixels it covers and how much of each, the
 // weights summing to one. A destination larger than the source, which
-// Encode never asks for, comes out as nearest-neighbor.
+// encoders never ask for, comes out as nearest-neighbor.
 func weights(m, n int) [][]contrib {
 	out := make([][]contrib, n)
 	scale := float64(m) / float64(n)

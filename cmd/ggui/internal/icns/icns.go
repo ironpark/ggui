@@ -14,6 +14,7 @@ import (
 	"image/png"
 	"io"
 
+	"github.com/ironpark/ggui/cmd/ggui/internal/iconimg"
 	"github.com/ironpark/zapp/pkg/icns"
 )
 
@@ -42,7 +43,7 @@ var sizes = []size{
 
 // MinSize is the smallest source accepted: smaller than the 32-point
 // Retina image, an icon would only be upscaled into blur.
-const MinSize = 64
+const MinSize = iconimg.MinSize
 
 // Encode writes an icon file made from src, which must be square. Each
 // size up to the source's own is scaled down from it; larger sizes are
@@ -58,7 +59,7 @@ func Encode(w io.Writer, src image.Image) (skipped []int, err error) {
 	if b.Dx() < MinSize {
 		return nil, fmt.Errorf("icon is %d×%d; it must be at least %d×%d, ideally 1024×1024", b.Dx(), b.Dy(), MinSize, MinSize)
 	}
-	resizer := NewResizer(src)
+	resizer := iconimg.NewResizer(src)
 	scaled := map[int][]byte{}
 	var family icns.ICNS
 	for _, s := range sizes {

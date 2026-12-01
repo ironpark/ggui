@@ -46,6 +46,9 @@ type Binary struct {
 	Tags []string // build tags passed to go build, normalized
 	Key  string   // what the binary is built from, hashed
 	Path string   // the binary in the cache, which may not exist yet
+	// Stderr receives any output a successful go build prints (such as
+	// linker warnings). Nil writes to os.Stderr.
+	Stderr io.Writer
 
 	// files are the editable files the viewer is built from, and mods the
 	// files that decide the module graph.
@@ -263,7 +266,7 @@ func (b *Binary) Ensure(ctx context.Context) (built bool, err error) {
 	}
 	tmp.Close()
 	defer os.Remove(tmp.Name())
-	if err := gotool.Build(ctx, gotool.BuildOptions{Dir: b.Dir, Package: Package, Output: tmp.Name(), Tags: b.Tags}); err != nil {
+	if err := gotool.Build(ctx, gotool.BuildOptions{Dir: b.Dir, Package: Package, Output: tmp.Name(), Tags: b.Tags, Stderr: b.Stderr}); err != nil {
 		os.Remove(tmp.Name())
 		os.Remove(dir) // if no other session builds there
 		if be, ok := errors.AsType[*gotool.BuildError](err); ok {

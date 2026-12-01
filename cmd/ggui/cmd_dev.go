@@ -482,10 +482,11 @@ func devBundleSpec(proj *project.Project, main *project.Main, dir string, say *u
 		prepareIcon = func(ctx context.Context, dst string) error {
 			s := say.Step("drawing " + filepath.Base(iconPath) + " for the dev bundle")
 			err := svgicon.Draw(ctx, svgicon.Options{
-				Dir:  root,
-				SVG:  iconPath,
-				Name: name,
-				Out:  dst,
+				Dir:    root,
+				SVG:    iconPath,
+				Name:   name,
+				Out:    dst,
+				Stderr: say,
 			})
 			if err != nil {
 				s.Fail("drawing " + filepath.Base(iconPath) + " failed")

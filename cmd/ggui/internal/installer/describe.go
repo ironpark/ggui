@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -88,7 +89,7 @@ func (d *Description) Validate() error {
 // GGUI_INSTALLER_DESCRIBE set so the Go installer code emits its build-time
 // specification (Windows UAC scope, shortcuts, license, macOS .pkg options)
 // without opening a window.
-func Describe(ctx context.Context, projectRoot string, pkg *Package, logf func(string, ...any)) (*Description, error) {
+func Describe(ctx context.Context, projectRoot string, pkg *Package, logf func(string, ...any), buildStderr io.Writer) (*Description, error) {
 	if pkg == nil {
 		return nil, errors.New("installer: nil package")
 	}
@@ -115,6 +116,7 @@ func Describe(ctx context.Context, projectRoot string, pkg *Package, logf func(s
 		Mod:     "readonly",
 		TmpDir:  tmp,
 		Env:     []string{"CGO_ENABLED=0"},
+		Stderr:  buildStderr,
 	}
 	if logf != nil {
 		logf("%s", bo)

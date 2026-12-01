@@ -16,7 +16,7 @@ import (
 // value is a request, JSON, for a tour to be drawn into a file or for the
 // tours' names; ggui.Run, and Main, carry it out and exit instead of
 // running the app.
-const Env = "GGUI_RECORD"
+const Env = kernel.RecordEnv
 
 // protocol is the version of the request and the report; ggui record
 // and this package each check the other's.

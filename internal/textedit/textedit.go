@@ -7,17 +7,14 @@ package textedit
 
 import (
 	"slices"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 	"unsafe"
 
-	"github.com/ironpark/ggui/internal/third_party/typesetting/segmenter"
-
 	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/grapheme"
 )
 
 // Editor is the model behind widget.TextInput: a string and a selection. The
@@ -347,214 +344,21 @@ func (e *Editor) DeleteForward(word bool) {
 	e.Replace("")
 }
 
-// Grapheme clusters are the extended grapheme clusters of UAX #29, which
-// go-text's segmenter finds: the caret and Backspace step over a base rune
-// together with what attaches to it, a Hangul syllable written in jamo, an
-// emoji ZWJ sequence or a flag. A cluster never spans a line break but CR LF,
-// so each line is segmented apart.
-
-// clusterCache holds the cluster boundaries of the strings last stepped
-// through: lines, for NextGrapheme and PrevGrapheme. An entry holds a copy
-// of its string, found again by its contents. Holding the caller's string
-// would keep alive the whole text it was cut from, an editor's document,
-// which each keystroke copies anew; and a line an edit left alone is
-// found again in the text the edit made.
-var clusterCache struct {
-	mu      sync.Mutex
-	seg     segmenter.Segmenter
-	runes   []rune
-	offsets []int
-	entries [32]clusterEntry
-	next    int
-
-	// last is the line NextGrapheme or PrevGrapheme stepped in last, in
-	// the string it was found in, which it keeps alive: one string, the
-	// one being stepped through. A caret walking a long line finds it
-	// here, where finding the line's ends again would cost a scan of the
-	// line a step.
-	last lineEntry
-}
-
-// lineEntry is a line of s, s[start:end], and the bounds of its clusters.
-type lineEntry struct {
-	s          string
-	start, end int
-	bounds     []int
-}
-
-type clusterEntry struct {
-	s      string
-	bounds []int
-}
-
-// clusterBounds returns the byte offsets where the clusters of s start, and
-// len(s), in order.
-func clusterBounds(s string) []int {
-	c := &clusterCache
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return clusterBoundsLocked(s)
-}
-
-// clusterBoundsLocked is clusterBounds for a caller that holds the cache's
-// lock.
-func clusterBoundsLocked(s string) []int {
-	c := &clusterCache
-	for _, e := range c.entries {
-		if e.bounds != nil && len(e.s) == len(s) && e.s == s { // an empty slot is no empty string
-			return e.bounds
-		}
-	}
-	// One more than the runes is the most bounds there can be, so the
-	// slice is allocated once.
-	bounds := appendBoundsLocked(make([]int, 0, utf8.RuneCountInString(s)+1), s)
-	c.entries[c.next] = clusterEntry{s: strings.Clone(s), bounds: bounds}
-	c.next = (c.next + 1) % len(c.entries)
-	return bounds
-}
-
-const maxClusterScratch = 65536
-
-// appendBoundsLocked appends the bounds of s to bounds, segmenting with the
-// cache's buffers, whose lock the caller holds.
-func appendBoundsLocked(bounds []int, s string) []int {
-	c := &clusterCache
-	for start := 0; start < len(s); {
-		end := len(s)
-		if i := strings.IndexByte(s[start:], '\n'); i >= 0 {
-			end = start + i + 1
-		}
-		// Decode by hand rather than with InitWithString, so that a byte of
-		// invalid UTF-8 is one rune and every rune has its offset.
-		c.runes, c.offsets = c.runes[:0], c.offsets[:0]
-		for i := start; i < end; {
-			r, n := utf8.DecodeRuneInString(s[i:end])
-			c.runes = append(c.runes, r)
-			c.offsets = append(c.offsets, i)
-			i += n
-		}
-		c.seg.Init(c.runes)
-		first := len(bounds)
-		for it := c.seg.GraphemeIterator(); it.Next(); {
-			bounds = append(bounds, it.Grapheme().Offset)
-		}
-		bounds = append(bounds[:first], joinEmojiSequences(c.runes, bounds[first:])...)
-		for k := first; k < len(bounds); k++ {
-			bounds[k] = c.offsets[bounds[k]]
-		}
-		start = end
-	}
-	bounds = append(bounds, len(s))
-	if cap(c.runes) > maxClusterScratch {
-		c.runes = nil
-	}
-	if cap(c.offsets) > maxClusterScratch {
-		c.offsets = nil
-	}
-	return bounds
-}
-
-// joinEmojiSequences mends the cluster starts of runes, as rune indices,
-// that go-text's segmenter (v0.3.5) puts inside an emoji ZWJ sequence: after
-// a sequence ends with a pictograph, it does not start a new one at the
-// pictograph that follows, so the next "👩🏽‍💻" splits after its joiner
-// (UAX #29 GB11). A segmenter started afresh at the cluster before the
-// joiner finds the whole sequence.
-func joinEmojiSequences(runes []rune, starts []int) []int {
-	out := starts[:0]
-	for k := 0; k < len(starts); k++ {
-		b := starts[k]
-		if len(out) == 0 || b == 0 || runes[b-1] != 0x200D {
-			out = append(out, b)
-			continue
-		}
-		var seg segmenter.Segmenter
-		from := out[len(out)-1]
-		seg.Init(runes[from:])
-		it := seg.GraphemeIterator()
-		it.Next()
-		end := from + len(it.Grapheme().Text)
-		if end <= b {
-			out = append(out, b)
-			continue
-		}
-		// Drop the starts inside the sequence, and start a cluster after it
-		// unless one already does.
-		for k+1 < len(starts) && starts[k+1] < end {
-			k++
-		}
-		if end < len(runes) && (k+1 == len(starts) || starts[k+1] != end) {
-			out = append(out, end)
-		}
-	}
-	return out
-}
-
 // Bounds returns the byte offsets where the clusters of s start, and len(s)
 // last: what stepping through s with NextGrapheme finds, found at once. The
 // slice is shared: do not change it.
-func Bounds(s string) []int {
-	return clusterBounds(s)
-}
+func Bounds(s string) []int { return grapheme.Bounds(s) }
 
 // AppendBounds appends what Bounds returns to dst, without keeping it: for
 // a caller that steps through each string once and reuses dst, as a
 // terminal drawing new rows every frame does.
-func AppendBounds(dst []int, s string) []int {
-	c := &clusterCache
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return appendBoundsLocked(dst, s)
-}
+func AppendBounds(dst []int, s string) []int { return grapheme.AppendBounds(dst, s) }
 
 // NextGrapheme returns the byte offset after the cluster starting at i.
-func NextGrapheme(s string, i int) int {
-	i = max(i, 0)
-	if i >= len(s) {
-		return len(s)
-	}
-	start, bounds := lineClusters(s, i)
-	return start + bounds[sort.SearchInts(bounds, i-start+1)]
-}
+func NextGrapheme(s string, i int) int { return grapheme.Next(s, i) }
 
 // PrevGrapheme returns the byte offset of the cluster ending at i.
-func PrevGrapheme(s string, i int) int {
-	i = min(i, len(s))
-	if i <= 0 {
-		return 0
-	}
-	start, bounds := lineClusters(s, i-1)
-	return start + bounds[sort.SearchInts(bounds, i-start)-1]
-}
-
-// lineClusters returns where the line holding byte i of s starts, and the
-// bounds of its clusters from there.
-func lineClusters(s string, i int) (int, []int) {
-	c := &clusterCache
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if l := &c.last; len(l.s) == len(s) && unsafe.StringData(l.s) == unsafe.StringData(s) && l.start <= i && i < l.end {
-		return l.start, l.bounds
-	}
-	start, end := lineAround(s, i)
-	bounds := clusterBoundsLocked(s[start:end])
-	c.last = lineEntry{s: s, start: start, end: end, bounds: bounds}
-	return start, bounds
-}
-
-// lineAround returns the line that holds byte i of s, its line break
-// included, as appendBoundsLocked segments s: no cluster crosses its ends,
-// so stepping by cluster segments that line alone. Segmenting all of s
-// instead would cost a keystroke in a long text as much as the text,
-// since each one makes a new string.
-func lineAround(s string, i int) (start, end int) {
-	start = strings.LastIndexByte(s[:i], '\n') + 1
-	end = len(s)
-	if k := strings.IndexByte(s[i:], '\n'); k >= 0 {
-		end = i + k + 1
-	}
-	return start, end
-}
+func PrevGrapheme(s string, i int) int { return grapheme.Prev(s, i) }
 
 // SelectLine selects the line around i, from the hard line break before
 // it to the one after, which stays unselected: what a triple-click selects.
@@ -679,21 +483,5 @@ func nextWord(s string, i int) int {
 // graphemes pick maps to one value, with that value; it stops when yield
 // returns false.
 func GraphemeRuns[K comparable](s string, pick func(g string) K, yield func(start, end int, k K) bool) {
-	start := 0
-	var cur K
-	bounds := Bounds(s)
-	for j := 0; j+1 < len(bounds); j++ {
-		i, end := bounds[j], bounds[j+1]
-		k := pick(s[i:end])
-		if i > 0 && k != cur {
-			if !yield(start, i, cur) {
-				return
-			}
-			start = i
-		}
-		cur = k
-	}
-	if len(s) > 0 {
-		yield(start, len(s), cur)
-	}
+	grapheme.Runs(s, pick, yield)
 }

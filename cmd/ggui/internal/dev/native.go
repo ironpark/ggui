@@ -479,7 +479,7 @@ func (n *Native) launch(ctx context.Context, id int, batch []string) {
 			r.err = os.MkdirAll(work, 0o755)
 			if r.err == nil {
 				r.err = gotool.Build(ctx, gotool.BuildOptions{
-					Dir: n.Dir, Package: n.Package, Output: exe, Tags: tags, TmpDir: work,
+					Dir: n.Dir, Package: n.Package, Output: exe, Tags: tags, TmpDir: work, Stderr: n.say(),
 				})
 				// A cancelled build is killed, and leaves the go command's
 				// work directory behind.

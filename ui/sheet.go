@@ -65,8 +65,9 @@ const (
 // simply constructed once beside the signal it binds -- animates, and one
 // rebuilt from scratch every frame appears and goes at once, as Dialog does.
 type SheetWidget struct {
-	nameReader ggui.Readable[string]
-	props      property.Owner
+	props property.Owner
+	name  property.Value[string]
+	named bool // Name or BindName was called; otherwise Title names the panel
 	modal
 	side   sheetSide
 	extent float64
@@ -184,16 +185,27 @@ func (s *SheetWidget) Footer(actions ...ggui.Widget) *SheetWidget {
 
 // Title puts a heading above the content, which also names the sheet for
 // Probe.Find.
-func (s *SheetWidget) Title(v string) *SheetWidget { s.setTitle(v); return s }
+func (s *SheetWidget) Title(v string) *SheetWidget {
+	s.setTitle(v)
+	if s.named {
+		s.modal.name = s.name.Current()
+	}
+	return s
+}
 
 // Name sets an accessible name without adding a visible heading.
 func (s *SheetWidget) Name(name string) *SheetWidget {
-	if s.nameReader != nil {
-		s.nameReader = nil
+	changed := s.name.Set(name)
+	if !s.named {
+		s.named = true
+		if s.modal.name != name {
+			changed = true
+		}
+	}
+	s.modal.name = name
+	if changed {
 		s.props.Changed()
 	}
-	defer property.Watch(&s.props, &s.name)()
-	s.name = name
 	return s
 }
 
@@ -283,8 +295,8 @@ func (s *SheetWidget) shape(t *uitheme.Theme) modalShape {
 // Layout implements ggui.Widget: the sheet takes no room in the tree.
 func (s *SheetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
-	if s.nameReader != nil {
-		s.name = s.nameReader.Get()
+	if s.named {
+		s.modal.name = s.name.Get()
 	}
 	s.build(env, s.shape(uitheme.Of(env)))
 	if s.snapBinding != nil {
@@ -305,7 +317,7 @@ func (s *SheetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		s.grip.SetKey(drawerGripKey{id: k})
 	}
 	words := stringsOf(env)
-	s.grip.SetName(pick(s.name == "", words.DrawerSize, fmt.Sprintf(words.DrawerSizeFormat, s.name)))
+	s.grip.SetName(pick(s.modal.name == "", words.DrawerSize, fmt.Sprintf(words.DrawerSizeFormat, s.modal.name)))
 	if s.effect == nil {
 		s.effect = widget.Transition(ggui.FromFuncs(func(c ggui.Constraints, e ggui.Env) ggui.Size { return s.panel.Layout(c, e) }, s.paintDrawerSurface)).Fade().Easing(ggui.EaseLinear)
 	}
@@ -446,11 +458,8 @@ func (s *SheetWidget) panelConstraints(screen ggui.Size) ggui.Constraints {
 
 // BindName follows a non-nil accessible-name reader.
 func (s *SheetWidget) BindName(r ggui.Readable[string]) *SheetWidget {
-	property.Require(r, "BindName")
-	if !property.Same(s.nameReader, r) {
-		s.nameReader = r
-		s.props.Changed()
-	}
+	property.Bind(&s.props, &s.name, r, "BindName")
+	s.named = true
 	return s
 }
 

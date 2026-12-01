@@ -45,8 +45,10 @@ func Bounded(v, fallback float64) float64 {
 // would panic: two slices, maps or funcs, or structs or arrays holding one,
 // even inside an interface. It is how handlers, keys and styles held as
 // any are compared, as a widget's identity is. Pointers, strings and
-// numbers, which those mostly are, compare as they are; only another kind
-// pays for the recover that guards a comparison which panics.
+// numbers, which those mostly are, compare as they are; funcs, slices, maps
+// and non-comparable composite types return false directly, so only a
+// comparable composite that may hold an uncomparable interface value pays
+// for the recover guard.
 func Same(a, b any) bool {
 	t := reflect.TypeOf(a)
 	if t != reflect.TypeOf(b) {
@@ -61,6 +63,11 @@ func Same(a, b any) bool {
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
 		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
 		return a == b
+	case reflect.Func, reflect.Slice, reflect.Map:
+		return false
+	}
+	if !t.Comparable() {
+		return false
 	}
 	return sameGuarded(a, b)
 }

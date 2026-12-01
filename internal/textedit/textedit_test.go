@@ -275,7 +275,7 @@ func TestBackspaceAndDeleteAtTextEdgesKeepText(t *testing.T) {
 	}
 }
 
-func TestSetTextResetsLastInsertAndClusterScratchCapped(t *testing.T) {
+func TestSetTextResetsLastInsert(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	e := Editor{Now: func() time.Time { return now }}
 	e.Replace("a")
@@ -284,14 +284,6 @@ func TestSetTextResetsLastInsertAndClusterScratchCapped(t *testing.T) {
 	e.Replace("!") // right after SetText within undoCoalesce must not coalesce into pre-SetText state
 	if !e.Undo() || e.Text != "external" {
 		t.Fatalf("undo after SetText+type gave %q, want \"external\"", e.Text)
-	}
-	// Huge single line must not pin clusterCache scratch buffers above maxClusterScratch.
-	AppendBounds(nil, strings.Repeat("a", maxClusterScratch+1024))
-	clusterCache.mu.Lock()
-	rc, oc := cap(clusterCache.runes), cap(clusterCache.offsets)
-	clusterCache.mu.Unlock()
-	if rc > maxClusterScratch || oc > maxClusterScratch {
-		t.Fatalf("clusterCache scratch retained cap runes=%d offsets=%d > %d", rc, oc, maxClusterScratch)
 	}
 }
 

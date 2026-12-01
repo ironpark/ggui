@@ -3,7 +3,10 @@
 // ggui build and ggui release (macOS .pkg and Windows Name-Setup.exe).
 package installer
 
-import "context"
+import (
+	"context"
+	"io"
+)
 
 // Scope values for Windows installers.
 const (
@@ -44,6 +47,9 @@ type Spec struct {
 
 	// Logf, when set, receives build command lines or progress notes.
 	Logf func(format string, args ...any)
+	// Stderr receives any output a successful go build prints (such as
+	// linker warnings). Nil writes to os.Stderr.
+	Stderr io.Writer
 }
 
 // MacOSOptions configures macOS .pkg installer generation.

@@ -19,7 +19,12 @@ package kernel
 // measurement made in them may no longer hold.
 var TextEngineStyle any
 
-// Record runs what the GGUI_RECORD environment variable asks for, request
+// RecordEnv is the environment variable ggui record starts an app with, to
+// have it draw a tour registered with package record rather than open its
+// windows. Its value is a request that package record reads.
+const RecordEnv = "GGUI_RECORD"
+
+// Record runs what the RecordEnv environment variable asks for, request
 // being its value, and returns the status the process exits with. Package
 // record sets it as it initializes; App.Run calls it in place of opening
 // the app when the variable is set, which is how ggui record runs a tour

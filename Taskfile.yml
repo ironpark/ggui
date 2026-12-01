@@ -5,7 +5,7 @@ vars:
   # The packages bench:save and bench:compare measure by default. Those
   # among them below the UI are also listed in boundary_test.go, which
   # keeps them from importing it.
-  ENGINES: ./internal/reactive ./internal/fontsys ./internal/textlayout ./internal/paragraph ./widget/internal/imgcache ./internal/render ./internal/framestats ./internal/textedit ./widget/internal/editlayout ./internal/kinetics ./widget/internal/virtual ./internal/geom ./layout ./ui/internal/markdown
+  ENGINES: ./internal/reactive ./internal/grapheme ./internal/fontsys ./internal/textlayout ./internal/paragraph ./widget/internal/imgcache ./internal/render ./internal/framestats ./internal/textedit ./widget/internal/editlayout ./internal/kinetics ./widget/internal/virtual ./internal/geom ./layout ./ui/internal/markdown
 
 tasks:
   default:
@@ -52,6 +52,32 @@ tasks:
       - '"{{.GO}}" test -C icons/lucide ./...'
       - '"{{.GO}}" test -C icons/tabler ./...'
       - '"{{.GO}}" test -C cmd/ggui ./...'
+
+  test:workspace:
+    desc: Run all tests across all 7 modules against this checkout using a temporary go.work
+    # Mirrors CI's multi-module workspace run without overwriting any local
+    # go.work. When GOWORK is unset locally, task test builds the nested
+    # modules against the published ggui version pinned in their go.mod;
+    # this links them against the working tree instead.
+    cmds:
+      - |
+        set -eu
+        root=$(pwd)
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+        (cd "$tmp" && GOWORK=off "{{.GO}}" work init \
+          "$root" \
+          "$root/examples/sqlite" \
+          "$root/fonts/notoemoji" \
+          "$root/icons/heroicons" \
+          "$root/icons/lucide" \
+          "$root/icons/tabler" \
+          "$root/cmd/ggui")
+        export GOWORK="$tmp/go.work"
+        "{{.GO}}" test ./... ./examples/sqlite/... ./fonts/notoemoji/... ./icons/heroicons/... ./icons/lucide/... ./icons/tabler/... ./cmd/ggui/...
+        "{{.GO}}" test -tags ggui_inspector . ./widget ./internal/apitest
+        "{{.GO}}" test -tags ggui_debug . ./widget ./internal/reactive
+        "{{.GO}}" test -tags ggwd_remote . ./internal/platform/... ./runtime
 
   bench:
     desc: Run benchmarks (COUNT=6 by default, for benchstat)

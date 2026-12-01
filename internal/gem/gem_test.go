@@ -100,27 +100,118 @@ func FuzzClamp(f *testing.F) {
 }
 
 func TestSameComparesWithoutPanicking(t *testing.T) {
+	t.Parallel()
 	p, q := new(int), new(int)
-	type pair struct {
+	ch1, ch2 := make(chan int), make(chan int)
+	fn1 := func() {}
+	fn2 := func() {}
+	var nilFn func()
+	var nilSlice []int
+	var nilMap map[int]int
+
+	type comparablePair struct {
+		a int
+		s string
+	}
+	type funcPair struct {
 		a  int
 		fn func()
 	}
+	type slicePair struct {
+		a int
+		s []int
+	}
+	type mapPair struct {
+		a int
+		m map[string]int
+	}
+	type box struct {
+		v any
+	}
+
 	for _, c := range []struct {
+		name string
 		a, b any
 		want bool
 	}{
-		{nil, nil, true},
-		{p, p, true},
-		{p, q, false},
-		{"a", "a", true},
-		{1, int64(1), false},
-		{[2]int{1, 2}, [2]int{1, 2}, true},
-		{[]int{1}, []int{1}, false},
-		{pair{1, nil}, pair{1, nil}, false},
-		{map[int]int{}, nil, false},
+		{"both nil", nil, nil, true},
+		{"same pointer", p, p, true},
+		{"different pointers", p, q, false},
+		{"same chan", ch1, ch1, true},
+		{"different chans", ch1, ch2, false},
+		{"equal strings", "a", "a", true},
+		{"different strings", "a", "b", false},
+		{"equal bools", true, true, true},
+		{"equal ints", 42, 42, true},
+		{"different numeric types", 1, int64(1), false},
+		{"NaN", math.NaN(), math.NaN(), false},
+		{"equal arrays", [2]int{1, 2}, [2]int{1, 2}, true},
+		{"different arrays", [2]int{1, 2}, [2]int{1, 3}, false},
+		{"equal comparable structs", comparablePair{1, "x"}, comparablePair{1, "x"}, true},
+		{"different comparable structs", comparablePair{1, "x"}, comparablePair{2, "x"}, false},
+		{"same func", fn1, fn1, false},
+		{"different funcs", fn1, fn2, false},
+		{"nil funcs", nilFn, nilFn, false},
+		{"func vs nil", nilFn, nil, false},
+		{"slices", []int{1}, []int{1}, false},
+		{"nil slices", nilSlice, nilSlice, false},
+		{"slice vs nil", nilSlice, nil, false},
+		{"maps", map[int]int{1: 2}, map[int]int{1: 2}, false},
+		{"nil maps", nilMap, nilMap, false},
+		{"map vs nil", map[int]int{}, nil, false},
+		{"struct with func", funcPair{1, nil}, funcPair{1, nil}, false},
+		{"struct with slice", slicePair{1, []int{1}}, slicePair{1, []int{1}}, false},
+		{"struct with map", mapPair{1, map[string]int{"a": 1}}, mapPair{1, map[string]int{"a": 1}}, false},
+		{"array of slices", [1][]int{{1}}, [1][]int{{1}}, false},
+		{"interface field holding comparable equal", box{1}, box{1}, true},
+		{"interface field holding comparable unequal", box{1}, box{2}, false},
+		{"interface field holding slice", box{[]int{1}}, box{[]int{1}}, false},
+		{"interface field holding func", box{fn1}, box{fn1}, false},
 	} {
 		if got := Same(c.a, c.b); got != c.want {
-			t.Errorf("Same(%v, %v) = %v, want %v", c.a, c.b, got, c.want)
+			t.Errorf("%s: Same(%T, %T) = %v, want %v", c.name, c.a, c.b, got, c.want)
+		}
+	}
+}
+
+// Comparing funcs, slices, maps, and statically non-comparable structs takes
+// the fast path rather than panicking and recovering in sameGuarded.
+func TestSameNonComparableFastPathDoesNotAllocate(t *testing.T) {
+	type funcPair struct {
+		a  int
+		fn func()
+	}
+	type slicePair struct {
+		s []int
+	}
+	var (
+		fnA any = func() {}
+		fnB any = func() {}
+		slA any = []int{1}
+		slB any = []int{1}
+		mpA any = map[int]int{1: 2}
+		mpB any = map[int]int{1: 2}
+		fpA any = funcPair{1, nil}
+		fpB any = funcPair{1, nil}
+		spA any = slicePair{[]int{1}}
+		spB any = slicePair{[]int{1}}
+	)
+	for _, tc := range []struct {
+		name string
+		a, b any
+	}{
+		{"func", fnA, fnB},
+		{"slice", slA, slB},
+		{"map", mpA, mpB},
+		{"struct with func", fpA, fpB},
+		{"struct with slice", spA, spB},
+	} {
+		if allocs := testing.AllocsPerRun(100, func() {
+			if Same(tc.a, tc.b) {
+				t.Fatalf("%s: Same returned true, want false", tc.name)
+			}
+		}); allocs != 0 {
+			t.Errorf("%s: Same allocated %v times per call, want 0", tc.name, allocs)
 		}
 	}
 }

@@ -5,8 +5,6 @@ import (
 	"reflect"
 	"slices"
 	"sync"
-
-	"github.com/ironpark/ggui/layout"
 )
 
 // Measurement dependencies are separate from reactive subscriptions: even an
@@ -305,8 +303,15 @@ func (s *StateValue[T]) LayoutVersion() uint64 {
 // Toggle flips a writable boolean.
 func Toggle(s Writable[bool]) { s.Update(func(b bool) bool { return !b }) }
 
+// Number is any built-in numeric type accepted by Add.
+type Number interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 |
+		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 |
+		~float32 | ~float64
+}
+
 // Add adds d to a writable number.
-func Add[N layout.Number](s Writable[N], d N) { s.Update(func(n N) N { return n + d }) }
+func Add[N Number](s Writable[N], d N) { s.Update(func(n N) N { return n + d }) }
 
 // Append adds items to a writable slice, in a new slice so the
 // change is noticed.

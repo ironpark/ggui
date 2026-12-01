@@ -704,7 +704,7 @@ func (w *commandSearchRow) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		w.icon.Origin.X = r.Origin.X + r.Size.W - t.IconSize
 		at.Origin.X = r.Origin.X
 	}
-	paintIcon(dst, w.c.env, icons.Search, w.icon, fade(t.PopoverFg, .5), 0)
+	PaintIcon(dst, w.c.env, icons.Search, w.icon, fade(t.PopoverFg, .5), 0)
 	dst.Paint(w.c.field.input, at)
 }
 

@@ -500,7 +500,7 @@ func (s *SidebarWidget) paintChevron(dst *ggui.Canvas, n *sidebarNode, r ggui.Re
 	if s.rtl {
 		role, turn = icons.ChevronLeft, -turn
 	}
-	paintIcon(dst, s.env, role, r, col, turn)
+	PaintIcon(dst, s.env, role, r, col, turn)
 }
 
 // paintItem paints one destination into row.
@@ -519,7 +519,7 @@ func (s *SidebarWidget) paintItem(dst, face *ggui.Canvas, n *sidebarNode, row gg
 		face.Paint(n.e.leading, s.place(row, pad, (n.rowH-n.leadSize.H)/2, n.leadSize))
 	case n.e.icon != "":
 		ink := pick(n.depth > 0 && !disabled, t.AccentFg, fg)
-		paintIcon(face, s.env, n.e.icon, s.place(row, pad, (n.rowH-m.icon)/2, n.leadSize), ink, 0)
+		PaintIcon(face, s.env, n.e.icon, s.place(row, pad, (n.rowH-m.icon)/2, n.leadSize), ink, 0)
 	}
 	ty := (n.rowH - n.labelSize.H - n.detailSize.H) / 2
 	n.label.Color(fg)

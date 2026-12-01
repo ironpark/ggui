@@ -22,7 +22,8 @@ On macOS, install it with `brew install go-task`.
 | --- | --- |
 | `task` or `task all` | Format, vet, and test all packages. Formatting may modify Go sources. |
 | `task build` | Build all packages. |
-| `task test` | Run `go test ./...`. |
+| `task test` | Run `go test ./...` and each nested module's tests. |
+| `task test:workspace` | Run all tests across all 7 modules against this checkout using a temporary `go.work`, mirroring CI without touching any local `go.work`. |
 | `task vet` | Run `go vet ./...`. |
 | `task lint` | Run `staticcheck` once per platform, since code one platform does not compile looks unused on it. |
 | `task check` | Format, vet for this system, Windows and Linux, and lint: what CI most often fails a push for, without running the tests. |
@@ -31,7 +32,7 @@ On macOS, install it with `brew install go-task`.
 | `task fmt` | Format Go sources. |
 | `task tidy` | Update module dependency metadata. |
 | `task bench COUNT=6` | Run package benchmarks repeatedly for comparison. |
-| `task bench:save NAME=base` | Save the engine packages' benchmarks (reactivity, fonts, text layout, motion, virtual lists, repaint regions, geometry, the image cache, layer images, Markdown parsing) to `.bench/NAME.txt`. `PKGS`, `BENCH` and `COUNT` narrow or widen the run. |
+| `task bench:save NAME=base` | Save the engine packages' benchmarks (reactivity, grapheme segmentation, fonts, text layout, motion, virtual lists, repaint regions, geometry, the image cache, layer images, Markdown parsing) to `.bench/NAME.txt`. `PKGS`, `BENCH` and `COUNT` narrow or widen the run. |
 | `task bench:compare REF=main` | Run the same benchmarks now and compare them by `benchstat` with a baseline: `.bench/BASE.txt`, or `REF` measured in a temporary worktree of that commit. |
 | `task clean` | Clean Go artifacts and remove `bin/`, including app bundles. |
 
@@ -54,6 +55,15 @@ go run -tags ggui_inspector ./examples/gallery
 
 `task test`, `task build` and `task vet` each run both configurations, and
 the `task run-*` and `task serve` loops set the tag. `task bundle` does not.
+
+`go.work` is not committed, so in a fresh clone `go env GOWORK` is empty. In
+that mode `task test` runs `go test -C <module> ./...` for each nested module
+(`examples/sqlite`, `fonts/notoemoji`, `icons/*`, `cmd/ggui`) against the
+published `ggui` version pinned in that submodule's `go.mod`. CI initializes a
+workspace over all 7 modules so they build and test against the current
+checkout instead. Run `task test:workspace` locally to mirror CI's multi-module
+checkout test with a temporary `GOWORK` file, without creating or overwriting
+your own `go.work`.
 
 See [Testing](testing.md) for `Probe`, and [Rendering](rendering.md#frame-lifecycle)
 for diagnosing effects that fail to settle.
@@ -239,7 +249,7 @@ those guides as historical measurements; rerun them on your target hardware.
 | Layout, geometry, and drawing | [boundary.go](../boundary.go) (`LayoutBoundary`), [widget/layout.go](../widget/layout.go) (boxes, rows, stacks, grids and `Responsive`), [widget/scroll.go](../widget/scroll.go), [widget/scroll_physics.go](../widget/scroll_physics.go) (`Overscroll` and the scroll physics), [widget/scroll_controller.go](../widget/scroll_controller.go), [widget/sticky.go](../widget/sticky.go), [widget/for_sticky.go](../widget/for_sticky.go), [canvas.go](../canvas.go) (the frame state, clips and hit-region registration), [canvas_retain.go](../canvas_retain.go) (retained values), [canvas_input.go](../canvas_input.go) (the input handlers a frame painted), [paint.go](../paint.go) (shapes and layers), [paint_path.go](../paint_path.go) (paths), [paint_gradient.go](../paint_gradient.go) (gradients), [texture.go](../texture.go), [damage.go](../damage.go) (partial-frame repaint tracking), [layout/](../layout/) (box layout, rectangles, and affine transforms), [internal/geom/](../internal/geom/) (path outlines and repaint-region merging), [internal/gem/](../internal/gem/) (the small generic helpers the packages share), [internal/render/](../internal/render/) (the shaders behind the Canvas, and the layer images it lends) |
 | Unstyled widgets | [widget/](../widget/): layout, text, scrolling, lists, popups, transitions, compositing, pointer and drag and drop, the text input, images and Reveal, written on ggui's public API and the internal packages and importing nothing of `ui`, its theme, icons or fonts |
 | UI controls, themes, icons, and fonts | [ui/](../ui/) (themed components, built on `ggui` and `widget`), [ui/theme/](../ui/theme/) (palettes, style presets, and color modes), [ui/icons/](../ui/icons/) (bundled icons and semantic roles), [icons/](../icons/) (standalone full icon modules), [fonts/](../fonts/) (optional font packages), [ui/chart/](../ui/chart/) (native charts), [ui/chat/](../ui/chat/) (attachments, bubbles, messages, transcript scroller, questionnaires, and execution traces), [ui/internal/controlkit/](../ui/internal/controlkit/) (the look and input helpers `ui`, `ui/chart` and `ui/chat` share), [ui/internal/markdown/](../ui/internal/markdown/) (the Markdown parser `ui.Markdown` renders), [ui/internal/hangul/](../ui/internal/hangul/) (Hangul syllable and chosung search helpers) |
-| Text editing and fonts | [widget/textinput.go](../widget/textinput.go) (with [textinput_paint.go](../widget/textinput_paint.go), [textinput_input.go](../widget/textinput_input.go), [textinput_ime.go](../widget/textinput_ime.go), [textinput_a11y.go](../widget/textinput_a11y.go)), [font.go](../font.go), [widget/text.go](../widget/text.go) and [widget/richtext.go](../widget/richtext.go), [internal/fontsys/](../internal/fontsys/) (fonts, fallback chains and emoji), [internal/textlayout/](../internal/textlayout/) (measuring and wrapping), [internal/paragraph/](../internal/paragraph/) (bidi lines, styled paragraphs and CPU rendering), [internal/textedit/](../internal/textedit/) (the buffer, selection, undo, click selection and case-blind find), [widget/internal/editlayout/](../widget/internal/editlayout/) (TextInput's wrap and bidi lines, cached by hard line), [ime.go](../ime.go) (`IME`, `NewIME`, `SetIME`: the IME session a text widget is given), [internal/platform/textinput/](../internal/platform/textinput/) (the platform IME) |
+| Text editing and fonts | [widget/textinput.go](../widget/textinput.go) (with [textinput_paint.go](../widget/textinput_paint.go), [textinput_input.go](../widget/textinput_input.go), [textinput_ime.go](../widget/textinput_ime.go), [textinput_a11y.go](../widget/textinput_a11y.go)), [font.go](../font.go), [widget/text.go](../widget/text.go) and [widget/richtext.go](../widget/richtext.go), [internal/grapheme/](../internal/grapheme/) (UAX #29 grapheme cluster boundaries and runs), [internal/fontsys/](../internal/fontsys/) (fonts, fallback chains and emoji), [internal/textlayout/](../internal/textlayout/) (measuring and wrapping), [internal/paragraph/](../internal/paragraph/) (bidi lines, styled paragraphs and CPU rendering), [internal/textedit/](../internal/textedit/) (the buffer, selection, undo, click selection and case-blind find), [widget/internal/editlayout/](../widget/internal/editlayout/) (TextInput's wrap and bidi lines, cached by hard line), [ime.go](../ime.go) (`IME`, `NewIME`, `SetIME`: the IME session a text widget is given), [internal/platform/textinput/](../internal/platform/textinput/) (the platform IME) |
 | Input and shortcuts | [input.go](../input.go), [hitregion.go](../hitregion.go), [focus.go](../focus.go), [touch.go](../touch.go), [ime.go](../ime.go), [routing.go](../routing.go), [widget/interact.go](../widget/interact.go) (`Pointer`, `Tap` and `Focus`), [drag.go](../drag.go) (the drag session: a drag inside the app, and files dropped from the desktop), [widget/dragdrop.go](../widget/dragdrop.go) (`DragSource`, `DropZone` and `Reorderable`), [keys.go](../keys.go) (keys, chords and the shortcuts taken before and after the focused widget), [internal/kinetics/](../internal/kinetics/) (a touch's pan, velocity and fling) |
 | Optional app packages | [router/](../router/) (page and layout routing), [i18n/](../i18n/) (application localization) |
 | Shipping and distribution | [ship/installer/](../ship/installer/) (Go-authored Windows and macOS installers), [ship/updater/](../ship/updater/) (Sparkle 2-compatible auto-updater and UI) |
@@ -261,29 +271,38 @@ The module is built in three layers, each importing only those below it:
   reactivity and component ownership, the widget protocol (`Widget`,
   `Scope`, `LayoutBoundary`, `Invalidate`, `Cached`) and the `Probe` and
   `WindowProbe` that drive a tree in tests. It holds no widget of its own.
-- **[`widget`](../widget/)** holds the unstyled building blocks written on
-  the kernel's public API: `Text` and `RichText`, `Box`, `Row`, `Column`,
-  `Stack` and the other layouts, `Scroll`, `Each`, `Popup`, `Transition`,
-  `Opacity` and the other composites, the pointer and drag and drop
-  widgets, the text input, images and `Reveal`. They take their looks from
-  the `Env` and what they are given.
-- **[`ui`](../ui/)** is the themed component library, built on both.
+- **[`widget`](../widget/)** holds the unstyled building blocks: `Text` and
+  `RichText`, `Box`, `Row`, `Column`, `Stack` and the other layouts, `Scroll`,
+  `Each`, `Popup`, `Transition`, `Opacity` and the other composites, the
+  pointer and drag and drop widgets, the text input, images and `Reveal`. They
+  take their looks from the `Env` and what they are given. As part of the
+  framework, `widget` builds on `ggui`'s public API together with the
+  `internal/` engines (text, fonts, layout, image caching, reactivity, kinetics
+  and rendering) and narrow [`internal/kernel`](../internal/kernel/) hooks for
+  text, image and layout internals.
+- **[`ui`](../ui/)** is the themed component library, built on `ggui` and
+  `widget`. Unlike `widget`, `ui` is written strictly on the public API alone,
+  with no `internal/` imports — just as an application's own widgets or another
+  design system must be — enforced by
+  [`ui/imports_test.go`](../ui/imports_test.go).
 
-The import graph keeps the layers apart, with no test to guard it: `widget`
-cannot reach a name the kernel keeps to itself, and the kernel, tests
-included, cannot import a widget back without a cycle. A widget that needs
-more of the kernel than it exports gets it exported, as one of an
-application's own package would; [internal/apitest](../internal/apitest/)
-shows such a package mounting keyed subtrees with `Scope`, holding changes
-of size with `LayoutBoundary` and asking for layouts with `Invalidate` and
-`Relayout`. The kernel's tests stand on the small widgets of
+The import graph keeps the layers one-way: `ggui` (tests included) cannot
+import `widget` or `ui` back without a cycle, and `widget` cannot access
+unexported identifiers of the root package directly (shared internals live in
+`internal/` engines or explicit `internal/kernel` hooks). Anything `ui` or an
+external widget needs from the kernel is exported;
+[internal/apitest](../internal/apitest/) shows an external-style package
+mounting keyed subtrees with `Scope`, holding changes of size with
+`LayoutBoundary` and asking for layouts with `Invalidate` and `Relayout`
+through the public API alone. The kernel's tests stand on the small widgets of
 [fixtures_test.go](../fixtures_test.go), built on the widget protocol, and
 `widget`'s tests drive the widgets with a `Probe` or a `WindowProbe`.
 `widget` imports none of `ui`, its theme, icons or fonts, which
 [widget/imports_test.go](../widget/imports_test.go) checks. Above the three
 layers sit `ship/` (installers and auto-updates) and `dev/` (offscreen
 recording and pixel test helpers), which the framework and optional app
-packages never import ([boundary_test.go](../boundary_test.go)).
+packages never import, and low-level engines stay below the UI and reactive
+runtime ([boundary_test.go](../boundary_test.go)).
 
 ## Release the ggui command
 

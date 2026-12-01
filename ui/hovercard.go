@@ -18,13 +18,12 @@ import (
 // so widgets inside it stay interactive, but nothing about it takes focus:
 // a hover card is an aside, and the keyboard never has to visit it.
 type HoverCardWidget struct {
-	nameReader      ggui.Readable[string]
 	props           property.Owner
 	anchor, content ggui.Widget
 	delay           time.Duration
 	closeDelay      time.Duration
 	width           float64
-	name            string
+	name            property.Value[string]
 	side            widget.PopupSide
 	align           widget.PopupAlignment
 	alignOffset     float64
@@ -108,12 +107,7 @@ func (h *HoverCardWidget) AlignOffset(v float64) *HoverCardWidget {
 
 // Name sets the accessible name of the card.
 func (h *HoverCardWidget) Name(s string) *HoverCardWidget {
-	if h.nameReader != nil {
-		h.nameReader = nil
-		h.props.Changed()
-	}
-	defer property.Watch(&h.props, &h.name)()
-	h.name = s
+	property.Set(&h.props, &h.name, s)
 	return h
 }
 
@@ -124,9 +118,7 @@ func (h *HoverCardWidget) Name(s string) *HoverCardWidget {
 // asking yet. Paint measures it once it is about to show.
 func (h *HoverCardWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer h.props.Layout().EndLayout()
-	if h.nameReader != nil {
-		h.name = h.nameReader.Get()
-	}
+	h.name.Get()
 	h.env, h.theme = env, uitheme.Of(env)
 	if h.panel == nil {
 		h.panel = widget.Box(h.content)
@@ -214,15 +206,11 @@ func (h *HoverCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // it any action: there is nothing to press, and nothing to focus.
 type hoverCardPanel struct{ h *HoverCardWidget }
 
-func (p hoverCardPanel) Semantics() (ggui.Role, string) { return ggui.RoleGroup, p.h.name }
+func (p hoverCardPanel) Semantics() (ggui.Role, string) { return ggui.RoleGroup, p.h.name.Current() }
 
 // BindName follows a non-nil accessible-name reader.
 func (h *HoverCardWidget) BindName(r ggui.Readable[string]) *HoverCardWidget {
-	property.Require(r, "BindName")
-	if !property.Same(h.nameReader, r) {
-		h.nameReader = r
-		h.props.Changed()
-	}
+	property.Bind(&h.props, &h.name, r, "BindName")
 	return h
 }
 

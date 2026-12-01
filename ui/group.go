@@ -28,13 +28,13 @@ import (
 // no border to tell them apart. A group whose children are groups keeps
 // them a Space apart instead of joining them.
 type ButtonGroupWidget struct {
-	nameReader ggui.Readable[string]
-	props      property.Owner
-	children   []ggui.Widget
-	vertical   bool
-	rtl        bool
-	name       string
-	named      bool // Name was called; otherwise the Strings name the strip
+	props        property.Owner
+	children     []ggui.Widget
+	vertical     bool
+	rtl          bool
+	name         property.Value[string]
+	named        bool   // Name was called; otherwise the Strings name the strip
+	resolvedName string // accessible name resolved at the last Layout
 
 	theme *uitheme.Theme
 	sizes []ggui.Size
@@ -65,12 +65,14 @@ func (g *ButtonGroupWidget) Vertical() *ButtonGroupWidget { g.vertical = true; r
 
 // Name sets the accessible name of the strip.
 func (g *ButtonGroupWidget) Name(s string) *ButtonGroupWidget {
-	if g.nameReader != nil {
-		g.nameReader = nil
+	changed := g.name.Set(s)
+	if !g.named {
+		g.named = true
+		changed = true
+	}
+	if changed {
 		g.props.Changed()
 	}
-	defer property.Watch(&g.props, &g.name)()
-	g.name, g.named = s, true
 	return g
 }
 
@@ -103,10 +105,10 @@ func (g *ButtonGroupWidget) sidesAt(i int, nested bool) JoinedSides {
 // Layout implements ggui.Widget.
 func (g *ButtonGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer g.props.Layout().EndLayout()
-	if g.nameReader != nil {
-		g.name = g.nameReader.Get()
-	} else if !g.named {
-		g.name = stringsOf(env).ButtonGroupName
+	if g.named || g.name.Bound() {
+		g.resolvedName = g.name.Get()
+	} else {
+		g.resolvedName = stringsOf(env).ButtonGroupName
 	}
 	g.theme = uitheme.Of(env)
 	g.rtl = env.Direction() == ggui.DirRTL
@@ -181,7 +183,7 @@ func (g *ButtonGroupWidget) grows(child ggui.Widget) bool {
 // Paint implements ggui.Widget. The strip is one group, so a screen reader
 // reads the actions as belonging together.
 func (g *ButtonGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleToolbar, Name: g.name}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.Node{Role: ggui.RoleToolbar, Name: g.resolvedName}, func(dst *ggui.Canvas) {
 		// The children find the group by what encloses them: one painted
 		// here is joined, one in a popup a child opened is not.
 		g.paintDst, g.paintRect = dst, r
@@ -955,11 +957,7 @@ func (g *ToggleGroupWidget[T]) Semantics() (ggui.Role, string) { return g.Role, 
 
 // BindName follows a non-nil accessible-name reader.
 func (g *ButtonGroupWidget) BindName(r ggui.Readable[string]) *ButtonGroupWidget {
-	property.Require(r, "BindName")
-	if !property.Same(g.nameReader, r) {
-		g.nameReader = r
-		g.props.Changed()
-	}
+	property.Bind(&g.props, &g.name, r, "BindName")
 	return g
 }
 

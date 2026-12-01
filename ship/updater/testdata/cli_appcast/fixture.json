@@ -1,0 +1,49 @@
+{
+  "note": "Deterministic test-only Ed25519 key pair (seed 0x00..0x1f) and multi-platform/channel release metadata shared by cmd/ggui and ship/updater compatibility tests.",
+  "private_seed_base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "public_key_base64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "feed": {
+    "title": "Acme Updates",
+    "link": "https://downloads.acme.example",
+    "description": "Acme release feed",
+    "language": "en"
+  },
+  "releases": [
+    {
+      "version": "2.1.0",
+      "short_version": "2.1.0",
+      "title": "Acme 2.1.0",
+      "pub_date": "2026-06-15T12:00:00Z",
+      "min_macos_version": "13.0",
+      "channel": "",
+      "phased_rollout_interval": 86400,
+      "critical_update": true,
+      "critical_below_version": "2.0.0",
+      "release_notes": "<p>Fixes & improvements in 2.1.0</p>",
+      "release_notes_link": "https://downloads.acme.example/notes/2.1.0.html",
+      "base_url": "https://downloads.acme.example/v2.1.0",
+      "artifacts": [
+        "acme-2.1.0-macos-universal.zip",
+        "acme-2.1.0-windows-amd64-setup.exe",
+        "acme-2.1.0-linux-amd64.tar.gz"
+      ]
+    },
+    {
+      "version": "2.2.0-beta.1",
+      "short_version": "2.2.0-beta.1",
+      "title": "Acme 2.2.0 Beta 1",
+      "pub_date": "2026-06-20T18:30:00Z",
+      "min_macos_version": "14.0",
+      "channel": "beta",
+      "phased_rollout_interval": 0,
+      "critical_update": false,
+      "critical_below_version": "",
+      "release_notes": "Beta preview 1",
+      "release_notes_link": "https://downloads.acme.example/notes/2.2.0-beta.1.html",
+      "base_url": "https://downloads.acme.example/v2.2.0-beta.1",
+      "artifacts": [
+        "acme-2.2.0-beta.1-macos-arm64.dmg"
+      ]
+    }
+  ]
+}

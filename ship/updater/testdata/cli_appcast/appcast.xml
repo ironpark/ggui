@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Acme Updates</title>
+    <link>https://downloads.acme.example</link>
+    <description>Acme release feed</description>
+    <language>en</language>
+    <item>
+      <title>Acme 2.2.0 Beta 1</title>
+      <sparkle:version>2.2.0-beta.1</sparkle:version>
+      <sparkle:shortVersionString>2.2.0-beta.1</sparkle:shortVersionString>
+      <pubDate>Sat, 20 Jun 2026 18:30:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:channel>beta</sparkle:channel>
+      <sparkle:releaseNotesLink>https://downloads.acme.example/notes/2.2.0-beta.1.html</sparkle:releaseNotesLink>
+      <description>Beta preview 1</description>
+      <enclosure url="https://downloads.acme.example/v2.2.0-beta.1/acme-2.2.0-beta.1-macos-arm64.dmg" length="51" type="application/octet-stream" sparkle:edSignature="z7De0LCRyS5q55ovRMG5gNrkYp1qikxBc7InHScK6Rze9GPyrg5Vbl6PG1QFWsMlgdzH6H+mMcoYJOdOzdzfAQ==" sparkle:sha256="6ac0fbc18cccdab15d5d4ecefdd49caec199991c7077a3b144704c54c5db2edf" sparkle:os="macos" sparkle:arch="arm64"/>
+    </item>
+    <item>
+      <title>Acme 2.1.0</title>
+      <sparkle:version>2.1.0</sparkle:version>
+      <sparkle:shortVersionString>2.1.0</sparkle:shortVersionString>
+      <pubDate>Mon, 15 Jun 2026 12:00:00 +0000</pubDate>
+      <sparkle:phasedRolloutInterval>86400</sparkle:phasedRolloutInterval>
+      <sparkle:criticalUpdate sparkle:version="2.0.0"/>
+      <sparkle:releaseNotesLink>https://downloads.acme.example/notes/2.1.0.html</sparkle:releaseNotesLink>
+      <description>&lt;p&gt;Fixes &amp; improvements in 2.1.0&lt;/p&gt;</description>
+      <enclosure url="https://downloads.acme.example/v2.1.0/acme-2.1.0-linux-amd64.tar.gz" length="44" type="application/octet-stream" sparkle:edSignature="NdvjALbXDh/c9rA6jugasBlFC0V1OA62F0bTcGCStNCHucoRdCk0o5CZ4m7muYrNahlUZFMUgXJizKR/JGr2Dg==" sparkle:sha256="022055115bac1e7b4356048e91196900d1dc2279647f10767ebdba44f39696c9" sparkle:os="linux" sparkle:arch="amd64"/>
+    </item>
+    <item>
+      <title>Acme 2.1.0</title>
+      <sparkle:version>2.1.0</sparkle:version>
+      <sparkle:shortVersionString>2.1.0</sparkle:shortVersionString>
+      <pubDate>Mon, 15 Jun 2026 12:00:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:phasedRolloutInterval>86400</sparkle:phasedRolloutInterval>
+      <sparkle:criticalUpdate sparkle:version="2.0.0"/>
+      <sparkle:releaseNotesLink>https://downloads.acme.example/notes/2.1.0.html</sparkle:releaseNotesLink>
+      <description>&lt;p&gt;Fixes &amp; improvements in 2.1.0&lt;/p&gt;</description>
+      <enclosure url="https://downloads.acme.example/v2.1.0/acme-2.1.0-macos-universal.zip" length="43" type="application/octet-stream" sparkle:edSignature="z57BzFhI/0P557Ji867QdJBi4lYEudGZCm2moFUeX/RzaxxuXY49+XOj1D0HpfSGeBdw207HqlDK/z3MtQlfAA==" sparkle:sha256="aa0fd01f566ceae694a291ec592ac0a535c480a0370a32f56ccf8c5626023f09" sparkle:os="macos" sparkle:arch="universal"/>
+    </item>
+    <item>
+      <title>Acme 2.1.0</title>
+      <sparkle:version>2.1.0</sparkle:version>
+      <sparkle:shortVersionString>2.1.0</sparkle:shortVersionString>
+      <pubDate>Mon, 15 Jun 2026 12:00:00 +0000</pubDate>
+      <sparkle:phasedRolloutInterval>86400</sparkle:phasedRolloutInterval>
+      <sparkle:criticalUpdate sparkle:version="2.0.0"/>
+      <sparkle:releaseNotesLink>https://downloads.acme.example/notes/2.1.0.html</sparkle:releaseNotesLink>
+      <description>&lt;p&gt;Fixes &amp; improvements in 2.1.0&lt;/p&gt;</description>
+      <enclosure url="https://downloads.acme.example/v2.1.0/acme-2.1.0-windows-amd64-setup.exe" length="47" type="application/octet-stream" sparkle:edSignature="wxk68mLPTVgOpXmo+stFxclt/7NidAZoWOGHKqcIZhbyGL53ATDhUUP32/ryfmhXL+aHWz04c9mWbb78UxVQAA==" sparkle:sha256="bd4c871d644d1954f3eb01949a59489016b91aac4d26a6e2ec9b5142e4b256c4" sparkle:os="windows" sparkle:arch="amd64" sparkle:installerArguments="--silent"/>
+    </item>
+  </channel>
+</rss>

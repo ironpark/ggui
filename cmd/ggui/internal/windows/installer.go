@@ -250,6 +250,7 @@ func (b SetupBuilder) buildCustomPackage(ctx context.Context, spec installer.Spe
 		Overlay:  ovPath,
 		TmpDir:   tmp,
 		Env:      []string{"CGO_ENABLED=0"},
+		Stderr:   spec.Stderr,
 	}
 	if spec.Logf != nil {
 		spec.Logf("%s", bo)
@@ -303,6 +304,7 @@ func (b SetupBuilder) buildDefaultPackage(ctx context.Context, spec installer.Sp
 		LDFlags:  "-s -w -buildid= -H=windowsgui",
 		Mod:      "readonly",
 		Env:      []string{"CGO_ENABLED=0"},
+		Stderr:   spec.Stderr,
 	}
 	if spec.Logf != nil {
 		spec.Logf("%s", bo)

@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggui/internal/textedit"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/third_party/text"
 )
 
@@ -109,7 +109,7 @@ func TextRuns(s string, face text.Face) iter.Seq2[string, text.Face] {
 			}
 			return ef.Face
 		}
-		textedit.GraphemeRuns(s, pick, func(start, end int, f text.Face) bool { return yield(s[start:end], f) })
+		grapheme.Runs(s, pick, func(start, end int, f text.Face) bool { return yield(s[start:end], f) })
 	}
 }
 

@@ -112,7 +112,7 @@ func (w *Web) Run(ctx context.Context) error {
 	srv, err := web.NewServer(ctx, web.ServerOptions{
 		Build: web.BuildOptions{
 			Dir: w.Dir, Package: w.Package, Tags: w.Tags,
-			LDFlags: w.LDFlags, WasmOpt: w.WasmOpt,
+			LDFlags: w.LDFlags, WasmOpt: w.WasmOpt, Stderr: w.out,
 		},
 		PkgDir: w.PkgDir,
 		Base:   w.Base,

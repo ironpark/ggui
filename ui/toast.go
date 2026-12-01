@@ -642,5 +642,5 @@ func (m *toastMark) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if m.kind == ToastLoading && !m.reduced {
 		phase = spinPhase()
 	}
-	paintIcon(dst, m.env, m.role, r, pick(m.kind == ToastError, m.theme.Destructive, m.theme.PopoverFg), phase)
+	PaintIcon(dst, m.env, m.role, r, pick(m.kind == ToastError, m.theme.Destructive, m.theme.PopoverFg), phase)
 }

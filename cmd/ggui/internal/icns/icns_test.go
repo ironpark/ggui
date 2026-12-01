@@ -159,24 +159,3 @@ func TestIconutilReadsIt(t *testing.T) {
 		t.Errorf("iconutil wrote %d images, want %d: %v", len(files), len(sizes), files)
 	}
 }
-
-// Averaging must keep the mean: an image half white and half black, by
-// columns, comes out as the gray that is half the light, not half the
-// sRGB value, which is what working in linear light buys.
-func TestResizeAveragesLight(t *testing.T) {
-	src := image.NewNRGBA(image.Rect(0, 0, 64, 64))
-	for y := range 64 {
-		for x := range 64 {
-			v := uint8(0)
-			if x%2 == 0 {
-				v = 255
-			}
-			src.SetNRGBA(x, y, color.NRGBA{v, v, v, 255})
-		}
-	}
-	got := Resize(src, 16).NRGBAAt(8, 8)
-	// Half of linear white is sRGB 188.
-	if got.R < 186 || got.R > 190 || got.A != 255 {
-		t.Errorf("resized = %v, want sRGB 188 gray", got)
-	}
-}

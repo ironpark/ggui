@@ -11,11 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
-
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
 )
 
 // Go is the program run as the go command.
@@ -114,6 +113,9 @@ type BuildOptions struct {
 	// Overlay is the -overlay flag's file, or "": source files the build
 	// reads in place of what is on disk, or as well.
 	Overlay string
+	// Stderr receives any output a successful build prints, such as linker
+	// warnings. When nil, os.Stderr is used.
+	Stderr io.Writer
 }
 
 // Args returns the go command line for o, without the program name.
@@ -201,9 +203,13 @@ func Build(ctx context.Context, o BuildOptions) error {
 		return &BuildError{Output: out, Err: err}
 	}
 	if len(out) > 0 {
-		// A successful build can still warn, as a linker does: above a
-		// step that is live on the terminal, not into its line.
-		ui.Stderr.Write(out)
+		// A successful build can still warn, as a linker does: write to
+		// o.Stderr (e.g. a terminal-aware writer) or os.Stderr when unset.
+		w := o.Stderr
+		if w == nil {
+			w = os.Stderr
+		}
+		_, _ = w.Write(out)
 	}
 	return nil
 }

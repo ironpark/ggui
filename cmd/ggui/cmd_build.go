@@ -348,7 +348,7 @@ func (b *builder) resolveInstaller(ctx context.Context, tgt string) error {
 		var err error
 		desc, err = installer.Describe(ctx, b.proj.Root, pkg, func(format string, args ...any) {
 			ui.Stderr.Println(ui.Stderr.Dim(fmt.Sprintf(format, args...)))
-		})
+		}, ui.Stderr)
 		return err
 	})
 	if err != nil {
@@ -542,6 +542,9 @@ func (b *builder) companionRelease(bin config.Binary, output string) gotool.Buil
 // command line and step label with the binary's name.
 func (b *builder) buildCompanion(ctx context.Context, name string, o gotool.BuildOptions, target string) error {
 	log := ui.Stderr
+	if o.Stderr == nil {
+		o.Stderr = log
+	}
 	log.Println(log.Dim(o.String()))
 	return step(ctx, "Compiling "+name+" for "+target, "Compiled "+name+" for "+target, func() error {
 		return gotool.Build(ctx, o)
@@ -552,6 +555,9 @@ func (b *builder) buildCompanion(ctx context.Context, name string, o gotool.Buil
 // line it runs.
 func (b *builder) build(ctx context.Context, o gotool.BuildOptions, target string) error {
 	log := ui.Stderr
+	if o.Stderr == nil {
+		o.Stderr = log
+	}
 	log.Println(log.Dim(o.String()))
 	return step(ctx, "Compiling for "+target, "Compiled for "+target, func() error {
 		return gotool.Build(ctx, o)
@@ -1053,7 +1059,8 @@ func (b *builder) icon(ctx context.Context, dir string) (string, error) {
 	return out, step(ctx, "Drawing "+name+" at "+size+" with the project's svgx", "Drew "+name+" at "+size, func() error {
 		return svgicon.Draw(ctx, svgicon.Options{
 			Dir: b.proj.Root, SVG: path, Name: b.proj.Config.App.Icon, Out: out,
-			Logf: func(format string, args ...any) { log.Println(log.Dim(fmt.Sprintf(format, args...))) },
+			Logf:   func(format string, args ...any) { log.Println(log.Dim(fmt.Sprintf(format, args...))) },
+			Stderr: log,
 		})
 	})
 }
@@ -1346,6 +1353,7 @@ func (b *builder) windows(ctx context.Context) error {
 			LicenseText:  licText,
 			Windows:      winOpts,
 			Logf:         func(format string, args ...any) { log.Println(log.Dim(fmt.Sprintf(format, args...))) },
+			Stderr:       log,
 		}
 		setupPath, err = b.buildInstaller(ctx, windows.SetupBuilder{}, spec)
 		if err != nil {
@@ -1471,6 +1479,7 @@ func (b *builder) web(ctx context.Context) error {
 				}
 				log.Info(format, args...)
 			},
+			Stderr: log,
 			OutDir: dir,
 			Title:  title,
 			Base:   cfg.Web.Base,

@@ -19,7 +19,3 @@ func Icon(role icons.Role) *icons.Widget {
 func PaintIcon(dst *ggui.Canvas, env ggui.Env, role icons.Role, rect ggui.Rect, col color.Color, rotation float64) {
 	icons.Resolve(env, lucide.Set(), role).Draw(dst, rect, col, rotation)
 }
-
-func paintIcon(dst *ggui.Canvas, env ggui.Env, role icons.Role, rect ggui.Rect, col color.Color, rotation float64) {
-	PaintIcon(dst, env, role, rect, col, rotation)
-}

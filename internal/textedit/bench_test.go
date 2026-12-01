@@ -13,27 +13,6 @@ var benchDoc = func() string {
 	return strings.Repeat(line, 16<<10/len(line))
 }()
 
-func BenchmarkBounds(b *testing.B) {
-	b.SetBytes(int64(len(benchDoc)))
-	b.ReportAllocs()
-	var dst []int
-	for b.Loop() {
-		dst = AppendBounds(dst[:0], benchDoc)
-	}
-}
-
-// Walking the caret across the document by grapheme, as an arrow key held
-// down does.
-func BenchmarkNextGrapheme(b *testing.B) {
-	b.SetBytes(int64(len(benchDoc)))
-	b.ReportAllocs()
-	for b.Loop() {
-		for i := 0; i < len(benchDoc); {
-			i = NextGrapheme(benchDoc, i)
-		}
-	}
-}
-
 // Typing into the middle of the document, a key at a time, each one
 // joining the undo step of the last. Putting the document back between
 // runs is measured too; it costs little beside the typing.

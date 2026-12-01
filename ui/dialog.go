@@ -13,8 +13,9 @@ import (
 // one with Dialog. It takes no space where it sits in the tree; put it
 // anywhere. Keep the widget alive across rebuilds to preserve its animation.
 type DialogWidget struct {
-	nameReader ggui.Readable[string]
-	props      property.Owner
+	props property.Owner
+	name  property.Value[string]
+	named bool // Name or BindName was called; otherwise Title names the panel
 	modal
 	width  float64
 	top    float64 // the panel's distance from the window's top; 0 centres it
@@ -49,7 +50,13 @@ func (d *DialogWidget) Key(k any) *DialogWidget { d.userKey = k; return d }
 
 // Title puts a heading above the content, which also names the dialog for
 // Probe.Find.
-func (d *DialogWidget) Title(s string) *DialogWidget { d.setTitle(s); return d }
+func (d *DialogWidget) Title(s string) *DialogWidget {
+	d.setTitle(s)
+	if d.named {
+		d.modal.name = d.name.Current()
+	}
+	return d
+}
 
 // Description puts a line of muted text under the title, saying what the
 // dialog is for. An empty string removes it.
@@ -74,12 +81,17 @@ func (d *DialogWidget) Footer(actions ...ggui.Widget) *DialogWidget {
 
 // Name sets an accessible name without adding a visible heading.
 func (d *DialogWidget) Name(name string) *DialogWidget {
-	if d.nameReader != nil {
-		d.nameReader = nil
+	changed := d.name.Set(name)
+	if !d.named {
+		d.named = true
+		if d.modal.name != name {
+			changed = true
+		}
+	}
+	d.modal.name = name
+	if changed {
 		d.props.Changed()
 	}
-	defer property.Watch(&d.props, &d.name)()
-	d.name = name
 	return d
 }
 
@@ -137,8 +149,8 @@ func (*DialogWidget) Vacant() bool { return true }
 // Layout implements Widget: the dialog takes no room in the tree.
 func (d *DialogWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer d.props.Layout().EndLayout()
-	if d.nameReader != nil {
-		d.name = d.nameReader.Get()
+	if d.named {
+		d.modal.name = d.name.Get()
 	}
 	t := uitheme.Of(env)
 	d.build(env, modalShape{
@@ -219,11 +231,8 @@ func (d *DialogWidget) paintPanel(dst *ggui.Canvas, progress float64, open bool)
 
 // BindName follows a non-nil accessible-name reader.
 func (d *DialogWidget) BindName(r ggui.Readable[string]) *DialogWidget {
-	property.Require(r, "BindName")
-	if !property.Same(d.nameReader, r) {
-		d.nameReader = r
-		d.props.Changed()
-	}
+	property.Bind(&d.props, &d.name, r, "BindName")
+	d.named = true
 	return d
 }
 

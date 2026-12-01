@@ -222,7 +222,7 @@ func (f *recordFlags) build(ctx context.Context, proj *project.Project, main *pr
 	if runtime.GOOS == "windows" {
 		exe += ".exe"
 	}
-	bo := gotool.BuildOptions{Dir: proj.Root, Package: main.Package, Output: exe, Tags: tags, TmpDir: tmp}
+	bo := gotool.BuildOptions{Dir: proj.Root, Package: main.Package, Output: exe, Tags: tags, TmpDir: tmp, Stderr: ui.Stderr}
 	ui.Stderr.Println(ui.Stderr.Dim(bo.String()))
 	if err := step(ctx, "Building "+main.Name, "Built "+main.Name, func() error { return gotool.Build(ctx, bo) }); err != nil {
 		return "", err

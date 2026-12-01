@@ -17,7 +17,7 @@ import (
 	"image/png"
 	"io"
 
-	"github.com/ironpark/ggui/cmd/ggui/internal/icns"
+	"github.com/ironpark/ggui/cmd/ggui/internal/iconimg"
 )
 
 // Sizes are the pixel sizes an icon holds: those Explorer, the taskbar,
@@ -33,9 +33,9 @@ var Sizes = []int{16, 20, 24, 32, 40, 48, 64, 96, 256}
 // kilobytes and reads everywhere.
 const pngFrom = 256
 
-// MinSize is the smallest source accepted, the macOS icon's minimum, so
-// that one PNG serves both.
-const MinSize = icns.MinSize
+// MinSize is the smallest source accepted, shared across targets so that one
+// PNG serves every platform.
+const MinSize = iconimg.MinSize
 
 // Image is one image of an icon.
 type Image struct {
@@ -62,7 +62,7 @@ func Images(src image.Image) (imgs []Image, skipped []int, err error) {
 	if b.Dx() < MinSize {
 		return nil, nil, fmt.Errorf("icon is %d×%d; it must be at least %d×%d, ideally 1024×1024", b.Dx(), b.Dy(), MinSize, MinSize)
 	}
-	resizer := icns.NewResizer(src)
+	resizer := iconimg.NewResizer(src)
 	for _, size := range Sizes {
 		if size > b.Dx() {
 			skipped = append(skipped, size)

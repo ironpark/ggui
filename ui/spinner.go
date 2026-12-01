@@ -96,5 +96,5 @@ func (s *SpinnerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !s.reduced && !dst.Visible(r).Empty() {
 		phase = spinPhase()
 	}
-	paintIcon(dst, s.env, icons.Loader, r, s.ink, phase)
+	PaintIcon(dst, s.env, icons.Loader, r, s.ink, phase)
 }

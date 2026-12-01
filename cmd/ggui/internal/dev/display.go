@@ -158,6 +158,7 @@ func ensureViewer(ctx context.Context, say *ui.Output, b *viewer.Binary) error {
 		s = say.Step("building the viewer, once for these versions of ggui, ggwd and ggfx", ui.NoElapsed())
 	}
 	start := time.Now()
+	b.Stderr = say
 	built, err := b.Ensure(ctx)
 	if err != nil {
 		s.Stop()

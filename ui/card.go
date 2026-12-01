@@ -711,7 +711,7 @@ func (b *BadgeWidget) paintLabel(dst *ggui.Canvas, r ggui.Rect, label color.Colo
 	iconY := r.Origin.Y + (r.Size.H-b.iconSide)/2
 	if b.leads {
 		leadRect := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X+b.leadAt, iconY), ggui.Sz(b.iconSide, b.iconSide)), r, rtl)
-		paintIcon(dst, b.env, b.lead, leadRect, label, 0)
+		PaintIcon(dst, b.env, b.lead, leadRect, label, 0)
 	}
 	textRect := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X+b.textAt, r.Origin.Y+(r.Size.H-b.size.H)/2), b.size), r, rtl)
 	dst.Paint(b.text, textRect)
@@ -723,7 +723,7 @@ func (b *BadgeWidget) paintLabel(dst *ggui.Canvas, r ggui.Rect, label color.Colo
 	}
 	if b.trails {
 		trailRect := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X+b.trailAt, iconY), ggui.Sz(b.iconSide, b.iconSide)), r, rtl)
-		paintIcon(dst, b.env, b.trail, trailRect, label, 0)
+		PaintIcon(dst, b.env, b.trail, trailRect, label, 0)
 	}
 }
 

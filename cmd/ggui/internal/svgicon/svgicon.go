@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +46,9 @@ type Options struct {
 	// Logf, when set, is given the go command line that builds the
 	// drawing program, as a gotool.BuildOptions.
 	Logf func(format string, args ...any)
+	// Stderr receives any output a successful go build prints (such as
+	// linker warnings). Nil writes to os.Stderr.
+	Stderr io.Writer
 }
 
 // Source returns the drawing program: it reads the SVG named by its first
@@ -188,6 +192,7 @@ func buildDrawer(ctx context.Context, o Options, tmp string, svgxMod gotool.Modu
 		Mod:     "readonly",
 		Overlay: ov,
 		TmpDir:  tmp,
+		Stderr:  o.Stderr,
 	}
 	if o.Logf != nil {
 		o.Logf("%s", bo)

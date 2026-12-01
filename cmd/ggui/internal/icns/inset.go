@@ -4,6 +4,8 @@ import (
 	"image"
 	"image/draw"
 	"math"
+
+	"github.com/ironpark/ggui/cmd/ggui/internal/iconimg"
 )
 
 // Apple's icon grid: on a 1024-pixel canvas, a macOS app icon's body is
@@ -25,7 +27,7 @@ func Inset(src image.Image) *image.NRGBA {
 	body := int(math.Round(float64(size) * gridBody / gridCanvas))
 	off := (size - body) / 2
 	dst := image.NewNRGBA(image.Rect(0, 0, size, size))
-	draw.Draw(dst, image.Rect(off, off, off+body, off+body), Resize(src, body), image.Point{}, draw.Src)
+	draw.Draw(dst, image.Rect(off, off, off+body, off+body), iconimg.Resize(src, body), image.Point{}, draw.Src)
 	return dst
 }
 
