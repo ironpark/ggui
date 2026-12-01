@@ -131,8 +131,8 @@ func (g *AttachmentGroupWidget) name() string {
 func (g *AttachmentGroupWidget) Semantics() (ggui.Role, string) { return g.Role, g.name() }
 
 // Describe implements ggui.Describer.
-func (g *AttachmentGroupWidget) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleGroup, Name: g.name(), Actions: ggui.ActionFocus | ggui.ActionScrollIntoView}
+func (g *AttachmentGroupWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: g.name(), Actions: ggui.ActionFocus | ggui.ActionScrollIntoView}
 }
 func (g *AttachmentGroupWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	if ev.Kind != ggui.PointerScroll {

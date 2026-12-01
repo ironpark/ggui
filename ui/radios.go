@@ -244,7 +244,7 @@ func (g *RadiosWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Paint implements Widget. The options are one group, so a screen reader
 // says how many there are and which of them is chosen.
 func (g *RadiosWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Name: g.SemanticName(), Disabled: g.IsInert(), Min: 1, Max: float64(len(g.radios))}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: g.SemanticName(), Disabled: g.IsInert(), Min: 1, Max: float64(len(g.radios))}, func(dst *ggui.Canvas) {
 		if g.horizontal {
 			dst.Paint(g.row, r)
 			return

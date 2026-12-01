@@ -222,7 +222,7 @@ func (p popoverPanel) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if name == "" {
 		name = p.p.button.name()
 	}
-	dst.Node(r, ggui.Node{Role: ggui.RoleDialog, Name: name, Description: p.p.description}, func(dst *ggui.Canvas) { dst.Paint(p.p.panel, r) })
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleDialog, Name: name, Description: p.p.description}, func(dst *ggui.Canvas) { dst.Paint(p.p.panel, r) })
 }
 
 type popoverBody struct{ p *PopoverWidget }

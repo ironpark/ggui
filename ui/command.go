@@ -649,7 +649,7 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		if c.entries[i].line {
 			// Across the list's own padding, to the panel's edges.
 			bleed := t.PanelPad.Left + t.PanelPad.Right
-			dst.Leaf(ggui.Rct(ggui.Pt(rect.Origin.X, y), ggui.Sz(rect.Size.W, row.size.H)), ggui.Node{Role: ggui.RoleSeparator})
+			dst.Leaf(ggui.Rct(ggui.Pt(rect.Origin.X, y), ggui.Sz(rect.Size.W, row.size.H)), ggui.SemanticsNode{Role: ggui.RoleSeparator})
 			dst.FillRect(ggui.Rct(ggui.Pt(rect.Origin.X-bleed, y), ggui.Sz(rect.Size.W+2*bleed, row.size.H)), t.Border)
 			y += row.size.H
 			continue

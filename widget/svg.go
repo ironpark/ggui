@@ -378,7 +378,7 @@ func (w *SVGWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}()
 
 	if dst != nil && w.alt != "" {
-		dst.Leaf(r, ggui.Node{Role: ggui.RoleImage, Name: w.alt})
+		dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleImage, Name: w.alt})
 	}
 	if w.doc == nil || r.Size.W <= 0 || r.Size.H <= 0 ||
 		math.IsNaN(r.Origin.X+r.Origin.Y+r.Size.W+r.Size.H) ||

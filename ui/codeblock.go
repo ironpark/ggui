@@ -349,11 +349,11 @@ func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	outer := dst
 	dst = dst.Clip(r)
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Name: c.caption(), Description: c.words.orDefault().CodeBlockName}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.caption(), Description: c.words.orDefault().CodeBlockName}, func(dst *ggui.Canvas) {
 		line := max(0, c.headerH-c.pad)
 		c.paintHeader(dst, r, line)
 		if c.copied {
-			dst.Leaf(r, ggui.Node{Role: ggui.RoleStatus, Name: c.words.orDefault().CodeCopied})
+			dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleStatus, Name: c.words.orDefault().CodeCopied})
 		}
 		viewport := ggui.Rct(r.Origin.Add(ggui.Pt(0, c.headerH)), ggui.Sz(r.Size.W, c.bodySize.H))
 		c.Hit(dst, viewport, c, ggui.CursorShapeDefault)
@@ -449,8 +449,8 @@ func (c *CodeBlockWidget) side(r ggui.Rect, x, w float64) float64 {
 }
 
 // Describe exposes the focusable code viewport separately from its copy action.
-func (c *CodeBlockWidget) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleGroup, Name: c.viewportName(), Description: c.words.orDefault().CodeScrollHelp, Actions: ggui.ActionFocus}
+func (c *CodeBlockWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.viewportName(), Description: c.words.orDefault().CodeScrollHelp, Actions: ggui.ActionFocus}
 }
 
 // HandlePointer focuses empty space in the code viewport; the selectable text
@@ -672,7 +672,7 @@ func (b *codeBlockBody) paintLineMarks(dst, gutter *ggui.Canvas, r, visible ggui
 			// line, whichever is wider, with the line's leading shared above
 			// and below its glyphs.
 			dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, at.Y-b.leading/2), ggui.Sz(max(r.Size.W, c.viewportW), line.height)), fill)
-			dst.Leaf(ggui.Rct(at, ggui.Sz(max(0, r.Size.W-2*c.pad), line.height)), ggui.Node{Role: ggui.RoleText, Name: fmt.Sprintf(annotation, c.startLine+i)})
+			dst.Leaf(ggui.Rct(at, ggui.Sz(max(0, r.Size.W-2*c.pad), line.height)), ggui.SemanticsNode{Role: ggui.RoleText, Name: fmt.Sprintf(annotation, c.startLine+i)})
 		}
 		if line.style == CodeLineAdded || line.style == CodeLineRemoved {
 			gutter.Paint(line.marker, ggui.Rct(ggui.Pt(r.Origin.X+c.theme.Space/2, at.Y), ggui.Sz(b.markerW, b.lineH)))

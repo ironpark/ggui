@@ -114,7 +114,7 @@ func (l *ListBoxWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if sel, ok := l.current(); ok != l.shown.ok || sel != l.shown.key {
 		l.shown, l.reveal = rowCursor[K]{sel, ok}, ok
 	}
-	dst.Node(r, ggui.Node{Role: ggui.RoleList, Name: l.name}, func(dst *ggui.Canvas) { dst.Paint(l.body, r) })
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleList, Name: l.name}, func(dst *ggui.Canvas) { dst.Paint(l.body, r) })
 }
 
 // current returns the selected key, if a selection is bound.
@@ -188,8 +188,8 @@ func (r *listRow[T, K]) chosen() bool {
 }
 
 // Describe implements ggui.Describer: an option says whether it is selected.
-func (r *listRow[T, K]) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleOption, Name: r.SemanticName(), Selected: r.chosen(), Disabled: r.IsInert(),
+func (r *listRow[T, K]) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleOption, Name: r.SemanticName(), Selected: r.chosen(), Disabled: r.IsInert(),
 		Actions: ggui.ActionSelect | ggui.ActionPress | ggui.ActionFocus}
 }
 

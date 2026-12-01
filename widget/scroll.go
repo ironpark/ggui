@@ -414,7 +414,7 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.HitPointer(r, s) // adopts the scroll this one replaces
 	s.followFirst()
 	s.phys.paint(s)
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Actions: ggui.ActionScrollIntoView}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Actions: ggui.ActionScrollIntoView}, func(dst *ggui.Canvas) {
 		clip := dst.Clip(r)
 		if s.fade <= 0 {
 			s.paintContent(clip, r)

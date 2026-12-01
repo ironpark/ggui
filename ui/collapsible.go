@@ -93,9 +93,9 @@ func (c *CollapsibleWidget) toggle() { c.open.Set(!ggui.Untrack(c.open.Get)) }
 
 // Describe implements ggui.Describer: a disclosure reports whether its
 // content is showing, so the expand and collapse actions mean something.
-func (c *CollapsibleWidget) Describe() ggui.Node {
+func (c *CollapsibleWidget) Describe() ggui.SemanticsNode {
 	open := ggui.Untrack(c.open.Get)
-	return ggui.Node{
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleDisclosure,
 		Name:     c.SemanticName(),
 		Expanded: ggui.Expandable(open),

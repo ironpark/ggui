@@ -36,7 +36,7 @@ Bindings to writable view state include `widget.Scroll.BindOffset`,
 `chat.Questionnaire.BindActive`. Their literal counterparts switch to local
 view state; user input can still change it.
 
-Description values such as CommandEntry and AccordionSection are configuration
+Description values such as CommandEntry and AccordionEntry are configuration
 values, not mounted widgets. Their setters keep their value semantics.
 
 `*theme.Theme` pointers follow a read-only vs. fresh-copy split. Constructors

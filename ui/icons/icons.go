@@ -171,7 +171,7 @@ func (w *Widget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 func (w *Widget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if w.alt != "" && dst != nil {
-		dst.Leaf(r, ggui.Node{Role: ggui.RoleImage, Name: w.alt})
+		dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleImage, Name: w.alt})
 	}
 	asset := w.asset
 	if asset == nil {

@@ -258,7 +258,7 @@ func TestAWindowBuildsTheTreeOnlyOnceSomethingReadsIt(t *testing.T) {
 	}
 	c := &Canvas{}
 	c.fs().semOff = true
-	c.Leaf(Rct(Pt(0, 0), Sz(10, 10)), Node{Role: RoleText, Name: "x"})
+	c.Leaf(Rct(Pt(0, 0), Sz(10, 10)), SemanticsNode{Role: RoleText, Name: "x"})
 	if len(c.fs().sem) != 0 {
 		t.Fatal("a frame with the tree off recorded a node")
 	}

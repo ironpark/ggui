@@ -202,7 +202,7 @@ func (b *BreadcrumbWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Paint implements ggui.Widget. The trail is one group: the steps belong
 // together, and only the current page is read as where the user is.
 func (b *BreadcrumbWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Name: b.resolvedName}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: b.resolvedName}, func(dst *ggui.Canvas) {
 		dst.Paint(b.row, r)
 	})
 }
@@ -266,8 +266,8 @@ var breadcrumbHoverSlot = ggui.NewSlot[*ggui.Motion]("breadcrumb hover")
 func (l *breadcrumbLink) Baseline() (float64, bool) { return l.label.Baseline() }
 
 // Describe implements ggui.Describer.
-func (l *breadcrumbLink) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleLink, Name: l.SemanticName(), Disabled: l.IsInert(), Actions: ggui.ActionPress | ggui.ActionFocus}
+func (l *breadcrumbLink) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleLink, Name: l.SemanticName(), Disabled: l.IsInert(), Actions: ggui.ActionPress | ggui.ActionFocus}
 }
 
 // Act implements ggui.Actor: following the link.

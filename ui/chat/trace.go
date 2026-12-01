@@ -212,7 +212,7 @@ func (l *traceList) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (l *traceList) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Clip(r).Node(r, ggui.Node{Role: ggui.RoleList, Name: l.name, Max: float64(len(l.rows))}, func(dst *ggui.Canvas) {
+	dst.Clip(r).Node(r, ggui.SemanticsNode{Role: ggui.RoleList, Name: l.name, Max: float64(len(l.rows))}, func(dst *ggui.Canvas) {
 		y := r.Origin.Y
 		for i, row := range l.rows {
 			dst.Paint(row, ggui.Rct(ggui.Pt(r.Origin.X, y), ggui.Sz(r.Size.W, l.sizes[i].H)))
@@ -300,12 +300,12 @@ func (r *traceRow) activate() {
 
 // Describe implements ggui.Describer: a disclosure reports whether its
 // content is showing, and a row with an action is a button.
-func (r *traceRow) Describe() ggui.Node {
+func (r *traceRow) Describe() ggui.SemanticsNode {
 	if !r.expandable() {
-		return ggui.Node{Role: ggui.RoleButton, Name: r.step.Title, Actions: ggui.ActionPress | ggui.ActionFocus}
+		return ggui.SemanticsNode{Role: ggui.RoleButton, Name: r.step.Title, Actions: ggui.ActionPress | ggui.ActionFocus}
 	}
 	open := ggui.Untrack(r.open)
-	return ggui.Node{
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleDisclosure,
 		Name:     r.step.Title,
 		Expanded: ggui.Expandable(open),
@@ -416,9 +416,9 @@ func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	// Text.Color is paint-only for concrete colors.
 	r.title.Color(ink)
 	r.run.Color(faint)
-	dst.Node(rect, ggui.Node{Role: ggui.RoleListItem, Name: r.step.Title, Description: r.described}, func(dst *ggui.Canvas) {
+	dst.Node(rect, ggui.SemanticsNode{Role: ggui.RoleListItem, Name: r.step.Title, Description: r.described}, func(dst *ggui.Canvas) {
 		if r.step.Status != "" {
-			dst.Leaf(header, ggui.Node{Role: ggui.RoleStatus, Name: r.statusName})
+			dst.Leaf(header, ggui.SemanticsNode{Role: ggui.RoleStatus, Name: r.statusName})
 		}
 		if actionable {
 			r.Hit(dst, header, r, ggui.CursorShapePointer)

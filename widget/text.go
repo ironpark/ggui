@@ -564,7 +564,7 @@ func (t *TextWidget) InspectLabel() string { return t.value }
 // Text in a Scroll draws only what shows.
 func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, place func(op *text.DrawOptions, x, y float64)) {
 	if t.value != "" && !dst.Named(r) {
-		dst.Leaf(r, ggui.Node{Role: roleOr(t.role, ggui.RoleText), Name: t.value})
+		dst.Leaf(r, ggui.SemanticsNode{Role: roleOr(t.role, ggui.RoleText), Name: t.value})
 	}
 	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
 		return

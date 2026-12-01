@@ -663,7 +663,7 @@ func (m *calendarMetrics) fill(day ggui.Rect) ggui.Rect {
 
 // Paint implements ggui.Widget.
 func (c *CalendarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Name: c.name(), Disabled: c.IsInert()}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Disabled: c.IsInert()}, func(dst *ggui.Canvas) {
 		m, t := &c.metrics, c.theme
 		rtl := c.env.Direction() == ggui.DirRTL
 		head, tail := m.paneRect(0, r), m.paneRect(m.perRow-1, r)
@@ -812,8 +812,8 @@ type calendarDay struct {
 }
 
 func (d *calendarDay) Layout(cs ggui.Constraints, _ ggui.Env) ggui.Size { return cs.Constrain(d.size) }
-func (d *calendarDay) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleOption, Name: d.SemanticName(), Selected: d.mark != calendarUnmarked, Disabled: d.IsInert(), Actions: ggui.ActionPress | ggui.ActionSelect}
+func (d *calendarDay) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleOption, Name: d.SemanticName(), Selected: d.mark != calendarUnmarked, Disabled: d.IsInert(), Actions: ggui.ActionPress | ggui.ActionSelect}
 }
 func (d *calendarDay) Act(a ggui.Action) bool {
 	if !d.owner.enabled(d.date) || (a.Kind != ggui.ActionPress && a.Kind != ggui.ActionSelect) {

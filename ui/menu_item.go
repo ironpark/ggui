@@ -162,8 +162,8 @@ func (it *MenuItemWidget) isChecked() bool {
 
 // Describe implements ggui.Describer: whether a checkable row is checked
 // and whether a submenu is showing.
-func (it *MenuItemWidget) Describe() ggui.Node {
-	n := ggui.Node{Role: it.Role, Name: it.SemanticName(), Disabled: it.IsInert(), Actions: ggui.ActionPress | ggui.ActionFocus}
+func (it *MenuItemWidget) Describe() ggui.SemanticsNode {
+	n := ggui.SemanticsNode{Role: it.Role, Name: it.SemanticName(), Disabled: it.IsInert(), Actions: ggui.ActionPress | ggui.ActionFocus}
 	if it.checkable {
 		n.Checked = ggui.Tri(it.isChecked())
 		// A combobox's option is selected, as a Select's is, when checked.

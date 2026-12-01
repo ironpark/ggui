@@ -52,8 +52,8 @@ func (it *selectItem[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 // Describe implements ggui.Describer: whether this option is the value.
-func (it *selectItem[T]) Describe() ggui.Node {
-	return ggui.Node{
+func (it *selectItem[T]) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleOption,
 		Name:     it.SemanticName(),
 		Selected: it.index == it.owner.selectedIndex,

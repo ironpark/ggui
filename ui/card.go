@@ -252,7 +252,7 @@ func (c *CardWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 // card with OnTap is a button holding it instead.
 func (c *CardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if c.onTap == nil {
-		dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Name: c.SemanticName()}, func(dst *ggui.Canvas) { dst.Paint(c.box, r) })
+		dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.SemanticName()}, func(dst *ggui.Canvas) { dst.Paint(c.box, r) })
 		return
 	}
 	t := c.theme
@@ -278,8 +278,8 @@ func (c *CardWidget) HandleKey(ev ggui.KeyEvent) { c.Keyboard(ev, c.onTap) }
 
 // Describe implements ggui.Describer: a card with OnTap is a button named
 // by Name.
-func (c *CardWidget) Describe() ggui.Node {
-	return ggui.Node{Role: c.Role, Name: c.SemanticName(), Actions: ggui.ActionFocus | ggui.ActionPress}
+func (c *CardWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: c.Role, Name: c.SemanticName(), Actions: ggui.ActionFocus | ggui.ActionPress}
 }
 
 // Act implements ggui.Actor: a press runs OnTap's fn.
@@ -738,8 +738,8 @@ func (b *BadgeWidget) HandleKey(ev ggui.KeyEvent) { b.Keyboard(ev, b.action) }
 
 // Describe implements ggui.Describer: a badge with an action is a link
 // named by its label.
-func (b *BadgeWidget) Describe() ggui.Node {
-	return ggui.Node{Role: b.Role, Name: b.SemanticName(), Actions: ggui.ActionFocus | ggui.ActionPress}
+func (b *BadgeWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: b.Role, Name: b.SemanticName(), Actions: ggui.ActionFocus | ggui.ActionPress}
 }
 
 // Act implements ggui.Actor: a press runs the action.
@@ -879,7 +879,7 @@ func (p *ProgressWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	v := controlkit.Ease(dst, p.theme, ggui.Anchor{Rect: bar}, progressSlot, target, p.motion)
 	// Assistive technology reports the data, independently of visual easing.
-	node := ggui.Node{Role: ggui.RoleProgress, Name: p.name, Min: 0, Max: 1, Now: target}
+	node := ggui.SemanticsNode{Role: ggui.RoleProgress, Name: p.name, Min: 0, Max: 1, Now: target}
 	rtl := p.env.Direction() == ggui.DirRTL
 	if p.label != nil {
 		labelRect := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+(p.head-p.labelSize.H)/2), p.labelSize), r, rtl)
@@ -970,7 +970,7 @@ func (p *ProgressRingWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	target := clamp(p.value.Get(), 0, 1)
 	v := controlkit.Ease(dst, p.theme, ggui.Anchor{Rect: r}, progressSlot, target, p.motion)
 	// Assistive technology reports the data, independently of visual easing.
-	dst.Leaf(r, ggui.Node{Role: ggui.RoleProgress, Min: 0, Max: 1, Now: target})
+	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleProgress, Min: 0, Max: 1, Now: target})
 	d := min(r.Size.W, r.Size.H) - p.stroke
 	if d <= 0 {
 		return

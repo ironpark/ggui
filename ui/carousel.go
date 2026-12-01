@@ -500,7 +500,7 @@ func (c *CarouselWidget) paintSlides(d *ggui.Canvas, v ggui.Rect) {
 			continue
 		}
 		at := c.slideRect(v, i, pos)
-		clip.Node(at, ggui.Node{Role: ggui.RoleGroup, Name: fmt.Sprintf(c.words.orDefault().SlideFormat, i+1, len(c.items))}, func(dst *ggui.Canvas) { dst.Paint(c.items[i], at) })
+		clip.Node(at, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: fmt.Sprintf(c.words.orDefault().SlideFormat, i+1, len(c.items))}, func(dst *ggui.Canvas) { dst.Paint(c.items[i], at) })
 	}
 }
 
@@ -545,8 +545,8 @@ func (c *CarouselWidget) name() string {
 // Semantics implements ggui.Semantic, including the built-in fallback name.
 func (c *CarouselWidget) Semantics() (ggui.Role, string) { return c.Role, c.name() }
 
-func (c *CarouselWidget) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleGroup, Name: c.name(), Value: fmt.Sprintf(c.words.orDefault().SlideFormat, c.Selected()+1, len(c.snaps)), Disabled: c.IsInert(), Min: 0, Max: float64(max(0, len(c.snaps)-1)), Now: float64(max(0, c.Selected())), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
+func (c *CarouselWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Value: fmt.Sprintf(c.words.orDefault().SlideFormat, c.Selected()+1, len(c.snaps)), Disabled: c.IsInert(), Min: 0, Max: float64(max(0, len(c.snaps)-1)), Now: float64(max(0, c.Selected())), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
 }
 func (c *CarouselWidget) Act(a ggui.Action) bool {
 	if c.IsInert() {
@@ -807,8 +807,8 @@ func (b *CarouselNavigationWidget) HandleKey(e ggui.KeyEvent) {
 func (b *CarouselNavigationWidget) ConsumesKey(e ggui.KeyEvent) bool {
 	return ggui.Activates(e) || b.carousel.ConsumesKey(e)
 }
-func (b *CarouselNavigationWidget) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleButton, Name: b.name(), Disabled: !b.enabled(), Actions: ggui.ActionPress | ggui.ActionFocus}
+func (b *CarouselNavigationWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleButton, Name: b.name(), Disabled: !b.enabled(), Actions: ggui.ActionPress | ggui.ActionFocus}
 }
 func (b *CarouselNavigationWidget) Act(a ggui.Action) bool {
 	if a.Kind != ggui.ActionPress || !b.enabled() {

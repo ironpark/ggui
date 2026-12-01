@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui/internal/fontsys"
-	"github.com/ironpark/ggui/internal/textedit"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/third_party/text"
 )
 
@@ -23,7 +23,7 @@ var wrapFace = sync.OnceValue(func() text.Face {
 // graphemes counts the grapheme clusters in s.
 func graphemes(s string) int {
 	n := 0
-	for i := 0; i < len(s); i = textedit.NextGrapheme(s, i) {
+	for i := 0; i < len(s); i = grapheme.Next(s, i) {
 		n++
 	}
 	return n
@@ -31,7 +31,7 @@ func graphemes(s string) int {
 
 // onGrapheme reports whether byte offset i of s is a grapheme boundary.
 func onGrapheme(s string, i int) bool {
-	return i == 0 || i == len(s) || textedit.NextGrapheme(s, textedit.PrevGrapheme(s, i)) == i
+	return i == 0 || i == len(s) || grapheme.Next(s, grapheme.Prev(s, i)) == i
 }
 
 // breaksInsideWord reports whether a line break at byte offset i of s

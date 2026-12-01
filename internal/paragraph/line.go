@@ -9,13 +9,12 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/fontsys"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/internal/third_party/typesetting/bidi"
 	"github.com/ironpark/ggui/internal/xutil"
 	"golang.org/x/text/language"
-
-	"github.com/ironpark/ggui/internal/textedit"
 )
 
 // A line of text is drawn as pieces in visual order. Each piece is one
@@ -207,7 +206,7 @@ func Width(ps []Piece) float64 {
 func rtlSegs(s string, off int, chain *rtlChain) ([]rtlSeg, float64) {
 	var segs []rtlSeg
 	total := 0.0
-	textedit.GraphemeRuns(s, chain.pick, func(start, end, face int) bool {
+	grapheme.Runs(s, chain.pick, func(start, end, face int) bool {
 		w := text.AdvanceAt(s[start:end], end-start, chain.face(face))
 		segs = append(segs, rtlSeg{Start: off + start, End: off + end, face: face, W: w})
 		total += w
@@ -279,7 +278,7 @@ func (c *rtlChain) face(i int) text.Face {
 // another font there, or none yet. A segment is one face's run, so its
 // first grapheme picks it again.
 func (c *rtlChain) faceOf(t string) (text.Face, bool) {
-	i := c.pick(t[:textedit.NextGrapheme(t, 0)])
+	i := c.pick(t[:grapheme.Next(t, 0)])
 	return c.face(i), i >= 0
 }
 
@@ -510,7 +509,7 @@ func CaretAt(s string, ps []Piece, styles []LineStyle, x float64) int {
 			continue
 		}
 		best, bestD := p.Start, -1.0
-		for b := p.Start; ; b = textedit.NextGrapheme(s, b) {
+		for b := p.Start; ; b = grapheme.Next(s, b) {
 			d := p.OffsetX(s, styles, b) - x
 			d = max(d, -d)
 			if bestD < 0 || d < bestD {

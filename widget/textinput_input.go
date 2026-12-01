@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/textedit"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/platform"
@@ -86,7 +86,7 @@ func (t *TextInputWidget) indexOnLine(r *editlayout.Wrap, i int, x float64) int 
 	}
 	width := t.prefixWidths(sp)
 	best, bestDist := sp.Start, math.Inf(1)
-	for i := sp.Start; ; i = textedit.NextGrapheme(t.ed.Text, i) {
+	for i := sp.Start; ; i = grapheme.Next(t.ed.Text, i) {
 		d := math.Abs(width(i) - x)
 		if d < bestDist {
 			best, bestDist = i, d

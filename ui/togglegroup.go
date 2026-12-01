@@ -595,12 +595,12 @@ func (s toggleSegment[T]) valid() bool {
 
 // Describe implements ggui.Describer: a segment is one of a set, and says
 // whether it is the one chosen.
-func (s toggleSegment[T]) Describe() ggui.Node {
+func (s toggleSegment[T]) Describe() ggui.SemanticsNode {
 	if !s.valid() {
-		return ggui.Node{Role: ggui.RoleRadio, Disabled: true}
+		return ggui.SemanticsNode{Role: ggui.RoleRadio, Disabled: true}
 	}
 	chosen := s.g.chosen(s.i)
-	return ggui.Node{
+	return ggui.SemanticsNode{
 		Role:     pick(s.g.multiple != nil, ggui.RoleButton, ggui.RoleRadio),
 		Name:     s.g.names[s.i],
 		Checked:  ggui.Tri(chosen),

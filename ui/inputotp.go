@@ -309,7 +309,7 @@ func (o *InputOTPWidget) arrangeGroup(part InputOTPGroupSpec, x float64, seen []
 func (o *InputOTPWidget) Semantics() (ggui.Role, string) {
 	return ggui.RoleTextField, pick(o.SemanticName() != "", o.SemanticName(), stringsOf(o.env).OneTimePassword)
 }
-func (o *InputOTPWidget) Describe() ggui.Node {
+func (o *InputOTPWidget) Describe() ggui.SemanticsNode {
 	n := o.input.Describe()
 	n.Role, n.Name = o.Semantics()
 	n.Disabled = o.disabled

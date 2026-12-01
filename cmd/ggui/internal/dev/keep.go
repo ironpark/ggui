@@ -30,7 +30,7 @@ import (
 // changes nothing: the next build that succeeds is handed the last state
 // known.
 
-// keepEnv is ggui's devstate.Env, which this command, importing nothing of
+// keepEnv is ggui's devstate.EnvVar, which this command, importing nothing of
 // ggui's, spells out. Its value is the instance and the channel's address,
 // "3:/tmp/ggui-123/k.sock", or on Windows "3:\\.\pipe\ggui-dev-…": the
 // app dials a pipe when the address is a pipe's name and a unix socket

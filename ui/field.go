@@ -364,7 +364,7 @@ func (s *FieldSetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (s *FieldSetWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Name: s.legend}, func(dst *ggui.Canvas) { dst.Paint(s.outer, r) })
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: s.legend}, func(dst *ggui.Canvas) { dst.Paint(s.outer, r) })
 }
 
 // FieldSeparatorWidget is a rule between the parts of a form, with an

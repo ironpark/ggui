@@ -229,7 +229,7 @@ func (i *NavigationMenuItemWidget) Act(a ggui.Action) bool {
 
 // Describe exposes native link/button semantics, current destination and
 // expanded state, including a disabled parent navigation group.
-func (i *NavigationMenuItemWidget) Describe() ggui.Node {
+func (i *NavigationMenuItemWidget) Describe() ggui.SemanticsNode {
 	node := i.ButtonWidget.Describe()
 	node.Disabled = i.disabled()
 	return node

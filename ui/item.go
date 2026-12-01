@@ -266,7 +266,7 @@ func (i *ItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.StrokeRoundRect(r, t.Radius, t.BorderWidth, t.Border)
 	}
 	at := func(part ggui.Rect) ggui.Rect { return ggui.Rct(r.Origin.Add(part.Origin), part.Size) }
-	dst.Node(r, ggui.Node{Role: ggui.RoleListItem}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleListItem}, func(dst *ggui.Canvas) {
 		if i.onTap != nil {
 			// Registered before the parts, which are painted over it and
 			// so keep their own input.
@@ -307,8 +307,8 @@ func (i *ItemWidget) HandleKey(ev ggui.KeyEvent) { i.Keyboard(ev, i.onTap) }
 
 // Describe implements ggui.Describer: an item with an action is a link
 // named by its title.
-func (i *ItemWidget) Describe() ggui.Node {
-	return ggui.Node{Role: i.Role, Name: i.SemanticName(), Actions: ggui.ActionFocus | ggui.ActionPress}
+func (i *ItemWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: i.Role, Name: i.SemanticName(), Actions: ggui.ActionFocus | ggui.ActionPress}
 }
 
 // Act implements ggui.Actor: a press runs the action.
@@ -371,7 +371,7 @@ func (g *ItemGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements ggui.Widget. The group is a list to a screen reader.
 func (g *ItemGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleList}, func(dst *ggui.Canvas) { dst.Paint(g.column, r) })
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleList}, func(dst *ggui.Canvas) { dst.Paint(g.column, r) })
 }
 
 // ItemSeparator is a line between two items of an ItemGroup, with a Space

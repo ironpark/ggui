@@ -201,7 +201,7 @@ func (c *ComboboxMultipleWidget[T]) Act(a ggui.Action) bool {
 
 // describe makes the input a combobox that reports whether its list shows
 // and, as its description, the selected values.
-func (c *ComboboxMultipleWidget[T]) describe(n *ggui.Node) {
+func (c *ComboboxMultipleWidget[T]) describe(n *ggui.SemanticsNode) {
 	n.Role = ggui.RoleCombobox
 	if !c.input.HasName() {
 		n.Name = c.words.orDefault().ChooseOptions

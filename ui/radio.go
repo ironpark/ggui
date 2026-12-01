@@ -59,9 +59,9 @@ func (r *RadioWidget[T]) BindInvalid(when ggui.Readable[bool]) *RadioWidget[T] {
 
 // Describe implements ggui.Describer: an option reports whether the group
 // currently holds its value.
-func (r *RadioWidget[T]) Describe() ggui.Node {
+func (r *RadioWidget[T]) Describe() ggui.SemanticsNode {
 	on := ggui.Untrack(r.selected.Get) == r.value
-	return ggui.Node{
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleRadio,
 		Name:     r.SemanticName(),
 		Checked:  ggui.Tri(on),

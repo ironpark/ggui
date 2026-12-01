@@ -58,7 +58,7 @@ func (s *ThemeSwitchWidget) name() string {
 func (s *ThemeSwitchWidget) Semantics() (ggui.Role, string) { return s.Role, s.name() }
 
 // Describe implements ggui.Describer: the switch's, with the fallback name.
-func (s *ThemeSwitchWidget) Describe() ggui.Node {
+func (s *ThemeSwitchWidget) Describe() ggui.SemanticsNode {
 	n := s.SwitchWidget.Describe()
 	n.Name = s.name()
 	return n

@@ -507,8 +507,8 @@ func (s *MessageScrollerWidget) name() string {
 func (s *MessageScrollerWidget) Semantics() (ggui.Role, string) { return s.Role, s.name() }
 
 // Describe implements ggui.Describer.
-func (s *MessageScrollerWidget) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleGroup, Name: s.name(), Actions: ggui.ActionFocus | ggui.ActionScrollIntoView}
+func (s *MessageScrollerWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: s.name(), Actions: ggui.ActionFocus | ggui.ActionScrollIntoView}
 }
 
 // wheelEase is how long a wheel's notch takes to scroll a transcript, as

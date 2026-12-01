@@ -90,7 +90,7 @@ func (s *SpinnerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	if s.name != "" {
-		dst.Leaf(r, ggui.Node{Role: ggui.RoleStatus, Name: s.name})
+		dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleStatus, Name: s.name})
 	}
 	phase := 0.0
 	if !s.reduced && !dst.Visible(r).Empty() {

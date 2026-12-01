@@ -10,8 +10,8 @@ import (
 	"github.com/ironpark/ggfx/vector"
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/render"
-	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/internal/xutil"
@@ -535,7 +535,7 @@ func (c *Canvas) DrawTextCells(s string, st TextStyle, at Point, cellW float64) 
 		clear(buf.entries)
 		theCellsBufPool.Put(buf)
 	}()
-	buf.bounds = textedit.AppendBounds(buf.bounds[:0], s)
+	buf.bounds = grapheme.AppendBounds(buf.bounds[:0], s)
 	// A grid sets its own advance, so a cell's glyph is the font's, with
 	// no tracking.
 	face := st.Font.face(c.px(st.Size), st.Weight)
@@ -610,7 +610,7 @@ var theCellsBufPool = xutil.Pool[*cellsBuf]{
 
 // cellShifts is how far each glyph moves from where its run shaped it, in
 // device pixels, to start its grapheme's cell: the kth grapheme, from
-// bounds[k] to bounds[k+1] of the run as textedit.Bounds gives them, has
+// bounds[k] to bounds[k+1] of the run as grapheme.Bounds gives them, has
 // its first glyph at the whole pixel nearest x0+k·cell, and the rest of a
 // grapheme, its marks or the parts of a ligature, move with it. It is kept
 // in dst's storage when that has room.

@@ -258,7 +258,7 @@ func (n *NumberInputWidget) key(ev ggui.KeyEvent) bool {
 // describe makes the editor's node a spin button carrying the range and
 // the value; the text shown for it, the caret and the characters are the
 // editor's. Min and Max are 0 without a Range.
-func (n *NumberInputWidget) describe(node *ggui.Node) {
+func (n *NumberInputWidget) describe(node *ggui.SemanticsNode) {
 	node.Role = ggui.RoleSpinButton
 	node.Now = ggui.Untrack(n.value.Get)
 	node.Actions |= ggui.ActionIncrement | ggui.ActionDecrement

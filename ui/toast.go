@@ -183,8 +183,10 @@ type toastEntry struct {
 }
 
 // Stable identity prevents motion from announcing the same live region again.
-func (e *toastEntry) HitID() any          { return e }
-func (e *toastEntry) Describe() ggui.Node { return ggui.Node{Role: ggui.RoleStatus, Name: e.title} }
+func (e *toastEntry) HitID() any { return e }
+func (e *toastEntry) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleStatus, Name: e.title}
+}
 
 // HandlePointer implements ggui.PointerHandler. A notice blocks clicks on
 // its surface but leaves the rest of the window live.

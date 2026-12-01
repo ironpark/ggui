@@ -284,8 +284,8 @@ func (b *ButtonWidget) Act(a ggui.Action) bool {
 }
 
 // Describe implements ggui.Describer.
-func (b *ButtonWidget) Describe() ggui.Node {
-	n := ggui.Node{
+func (b *ButtonWidget) Describe() ggui.SemanticsNode {
+	n := ggui.SemanticsNode{
 		Role:     b.Role,
 		Name:     b.name(),
 		Disabled: b.IsInert(),

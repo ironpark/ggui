@@ -328,8 +328,8 @@ func (b *BubbleWidget) HandleKey(ev ggui.KeyEvent) {
 
 // Describe implements ggui.Describer: a bubble with an action is a button
 // or a link.
-func (b *BubbleWidget) Describe() ggui.Node {
-	return ggui.Node{Role: b.Role, Name: b.SemanticName(), Disabled: b.IsInert(), Actions: ggui.ActionFocus | ggui.ActionPress}
+func (b *BubbleWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: b.Role, Name: b.SemanticName(), Disabled: b.IsInert(), Actions: ggui.ActionFocus | ggui.ActionPress}
 }
 
 // Act implements ggui.Actor: a press runs the action.

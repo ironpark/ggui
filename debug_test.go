@@ -126,14 +126,14 @@ func TestDebugReportsNaNLayoutAndPaint(t *testing.T) {
 
 type noActorStepper struct{}
 
-func (*noActorStepper) Describe() Node {
-	return Node{Role: RoleSlider, Name: "NoActor", Actions: ActionIncrement | ActionFocus}
+func (*noActorStepper) Describe() SemanticsNode {
+	return SemanticsNode{Role: RoleSlider, Name: "NoActor", Actions: ActionIncrement | ActionFocus}
 }
 
 type silentActorStepper struct{}
 
-func (*silentActorStepper) Describe() Node {
-	return Node{Role: RoleSlider, Name: "SilentActor", Actions: ActionDecrement | ActionFocus}
+func (*silentActorStepper) Describe() SemanticsNode {
+	return SemanticsNode{Role: RoleSlider, Name: "SilentActor", Actions: ActionDecrement | ActionFocus}
 }
 func (*silentActorStepper) Act(Action) bool { return false }
 

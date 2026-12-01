@@ -327,7 +327,7 @@ func (c *ComboboxWidget[T]) key(ev ggui.KeyEvent) bool {
 }
 
 // describe makes the input a combobox that reports whether its list shows.
-func (c *ComboboxWidget[T]) describe(n *ggui.Node) {
+func (c *ComboboxWidget[T]) describe(n *ggui.SemanticsNode) {
 	n.Role = ggui.RoleCombobox
 	if !c.input.HasName() {
 		n.Name = c.words.orDefault().ChooseOption
@@ -544,8 +544,8 @@ func (a *comboboxAddon) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 // Describe implements ggui.Describer.
-func (a *comboboxAddon) Describe() ggui.Node {
-	n := ggui.Node{Role: ggui.RoleButton, Name: a.SemanticName(), Disabled: a.inert, Actions: ggui.ActionPress}
+func (a *comboboxAddon) Describe() ggui.SemanticsNode {
+	n := ggui.SemanticsNode{Role: ggui.RoleButton, Name: a.SemanticName(), Disabled: a.inert, Actions: ggui.ActionPress}
 	if a.expands != nil {
 		open := a.expands()
 		n.Expanded = ggui.Expandable(open)

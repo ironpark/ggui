@@ -1572,7 +1572,7 @@ func TestTextInputDescribeKeepsItsRunsFromTheCallback(t *testing.T) {
 	t.Cleanup(func() { a11y.SetWantsDetail(false) })
 	saw := -1
 	var own []ggui.TextRun
-	w := TextInput(ggui.State("two words")).OnDescribe(func(n *ggui.Node) {
+	w := TextInput(ggui.State("two words")).OnDescribe(func(n *ggui.SemanticsNode) {
 		saw = len(n.Runs)
 		if own != nil {
 			n.Runs = own

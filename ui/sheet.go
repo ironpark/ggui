@@ -624,10 +624,10 @@ func (h *drawerHandle) CaptureTouchDrag() bool { return h.owner.draggable }
 
 // CaptureDrag implements ggui.DragCapturer, as CaptureTouchDrag.
 func (h *drawerHandle) CaptureDrag() bool { return h.owner.draggable }
-func (h *drawerHandle) Describe() ggui.Node {
+func (h *drawerHandle) Describe() ggui.SemanticsNode {
 	s := h.owner
 	maxIndex := max(0, len(s.snapPoints)-1)
-	return ggui.Node{Role: ggui.RoleSlider, Name: h.SemanticName(), Min: 0, Max: float64(maxIndex), Now: float64(s.selectedSnap()), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
+	return ggui.SemanticsNode{Role: ggui.RoleSlider, Name: h.SemanticName(), Min: 0, Max: float64(maxIndex), Now: float64(s.selectedSnap()), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
 }
 func (h *drawerHandle) ConsumesKey(ev ggui.KeyEvent) bool { return sliderConsumesKey(ev) }
 func (h *drawerHandle) HandleKey(ev ggui.KeyEvent) {

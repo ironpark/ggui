@@ -346,7 +346,7 @@ func previewNavItem(current *ggui.StateValue[string], icon, label string) *ui.Bu
 
 func (p *previewModel) faqCard() ggui.Widget {
 	answers := func(key string, items ...[2]string) ggui.Widget {
-		sections := make([]ui.AccordionSection, len(items))
+		sections := make([]ui.AccordionEntry, len(items))
 		for i, item := range items {
 			sections[i] = ui.AccordionItem(item[0], item[0], widget.Text(item[1]).Size(14).LineHeight(1.5))
 		}

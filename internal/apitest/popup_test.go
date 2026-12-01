@@ -262,7 +262,9 @@ func TestPopupOwnerNestsTheContentUnderTheOpener(t *testing.T) {
 		field := widget.TextInput(ggui.State("")).Name("combo")
 		option := ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(80, 20)) },
-			func(dst *ggui.Canvas, r ggui.Rect) { dst.Leaf(r, ggui.Node{Role: ggui.RoleImage, Name: "option"}) },
+			func(dst *ggui.Canvas, r ggui.Rect) {
+				dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleImage, Name: "option"})
+			},
 		)
 		p := widget.Popup(field, option)
 		if owned {

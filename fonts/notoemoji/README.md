@@ -19,7 +19,7 @@ notoemoji.Enable() // before creating the app
 ```
 
 The font adds about 11 MB to the uncompressed binary. To keep it out of a
-WebAssembly binary, serve the file and load it with `fonts/remote` instead;
+WebAssembly binary, serve the file and load it with `fonts/webfont` instead;
 see [Fonts](../../docs/fonts.md#load-fonts-separately-on-the-web).
 
 Source: https://github.com/googlefonts/noto-emoji/tree/06121655d0e82f9cae6e7ba6feed4fa6fdbfc2a4

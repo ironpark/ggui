@@ -26,11 +26,11 @@ func TestSemanticsNestingComesFromTheBuilder(t *testing.T) {
 	inner := FromFuncs(
 		func(c Constraints, _ Env) Size { return c.Constrain(Sz(50, 20)) },
 		func(dst *Canvas, r Rect) {
-			dst.Leaf(r, Node{Role: RoleButton, Name: "one"})
-			dst.Node(r, Node{Role: RoleGroup, Name: "box"}, func(dst *Canvas) {
-				dst.Leaf(r, Node{Role: RoleButton, Name: "two"})
+			dst.Leaf(r, SemanticsNode{Role: RoleButton, Name: "one"})
+			dst.Node(r, SemanticsNode{Role: RoleGroup, Name: "box"}, func(dst *Canvas) {
+				dst.Leaf(r, SemanticsNode{Role: RoleButton, Name: "two"})
 			})
-			dst.Leaf(r, Node{Role: RoleButton, Name: "three"})
+			dst.Leaf(r, SemanticsNode{Role: RoleButton, Name: "three"})
 		})
 	got := described(t, column(inner), Sz(100, 100)).String()
 	want := `button "one"
@@ -50,8 +50,8 @@ func TestSemanticsKeepsClippedNodesWithTheirBounds(t *testing.T) {
 	tall := FromFuncs(
 		func(c Constraints, _ Env) Size { return Sz(c.MaxW, 400) },
 		func(dst *Canvas, r Rect) {
-			dst.Leaf(Rct(r.Origin, Sz(r.Size.W, 20)), Node{Role: RoleButton, Name: "top"})
-			dst.Leaf(Rct(Pt(r.Origin.X, r.Origin.Y+300), Sz(r.Size.W, 20)), Node{Role: RoleButton, Name: "far"})
+			dst.Leaf(Rct(r.Origin, Sz(r.Size.W, 20)), SemanticsNode{Role: RoleButton, Name: "top"})
+			dst.Leaf(Rct(Pt(r.Origin.X, r.Origin.Y+300), Sz(r.Size.W, 20)), SemanticsNode{Role: RoleButton, Name: "far"})
 		})
 	tree := described(t, &scroller{child: tall}, Sz(100, 50))
 	far, ok := tree.Find(RoleButton, "far")
@@ -174,7 +174,7 @@ func TestFocusedNodePrefersHandlerAndFallsBackAfterRebuild(t *testing.T) {
 	// unkeyed geometry fallback must still work without a map-key panic.
 	c.resetSemantics()
 	h := uncomparableFocus{1}
-	c.addSem(r, Node{Role: RoleTextField}, h)
+	c.addSem(r, SemanticsNode{Role: RoleTextField}, h)
 	if got := focusedNode(&c, &hitRegion{key: h, rect: r}); got != 0 {
 		t.Fatalf("uncomparable handler fallback = %d, want 0", got)
 	}
@@ -189,9 +189,9 @@ func TestSemanticsStagingReusePreservesOldTree(t *testing.T) {
 	// A list that describes itself and each row, as Each does.
 	list := func(items []string) Widget {
 		return FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(Sz(100, 20*float64(len(items)))) }, func(dst *Canvas, r Rect) {
-			dst.Node(r, Node{Role: RoleList, Max: float64(len(items))}, func(dst *Canvas) {
+			dst.Node(r, SemanticsNode{Role: RoleList, Max: float64(len(items))}, func(dst *Canvas) {
 				for i, s := range items {
-					dst.Leaf(Rct(r.Origin.Add(Pt(0, 20*float64(i))), Sz(100, 20)), Node{Role: RoleText, Name: s})
+					dst.Leaf(Rct(r.Origin.Add(Pt(0, 20*float64(i))), Sz(100, 20)), SemanticsNode{Role: RoleText, Name: s})
 				}
 			})
 		})
@@ -219,7 +219,7 @@ func TestSemanticsStagingReusePreservesOldTree(t *testing.T) {
 func TestSemTreeReusesEqualValuesAndFreezesDescriptions(t *testing.T) {
 	var b a11y.Builder
 	runs := []TextRun{{Start: 0, End: 2, Rect: Rct(Pt(1, 2), Sz(20, 10)), Stops: []TextStop{{Byte: 0, X: 0}, {Byte: 2, X: 20}}}}
-	n := Node{Role: RoleTextField, Name: "editor", Expanded: Expandable(false), Runs: runs}
+	n := SemanticsNode{Role: RoleTextField, Name: "editor", Expanded: Expandable(false), Runs: runs}
 	c := &Canvas{}
 	c.Leaf(Rct(Pt(0, 0), Sz(100, 20)), n)
 	first := buildSemTree(c, nil, nil, new(a11y.Builder))
@@ -246,7 +246,7 @@ func TestSemTreeReusesEqualValuesAndFreezesDescriptions(t *testing.T) {
 }
 
 // Exercise every field, including nested structs/slices. A field added to
-// Node, TextRun or TextStop must participate in equality without having to
+// SemanticsNode, TextRun or TextStop must participate in equality without having to
 // remember to add a new test case beside the production comparison. An
 // unexported field is what a11y.Build derives from the rest, not part of
 // a description, so it is left out.
@@ -297,7 +297,7 @@ func semanticFieldChanges(v reflect.Value, visit func()) {
 
 func TestNodeEqualityCoversEveryField(t *testing.T) {
 	t.Parallel()
-	var n Node
+	var n SemanticsNode
 	semanticFieldChanges(reflect.ValueOf(&n).Elem(), func() {
 		// Use a populated baseline too, so changes inside a slice cannot
 		// hide behind a difference in slice length or nilness.
@@ -305,18 +305,18 @@ func TestNodeEqualityCoversEveryField(t *testing.T) {
 		if !sameNode(&n, &copy) {
 			t.Fatalf("equal nodes compared unequal: %#v", n)
 		}
-		var zero Node
+		var zero SemanticsNode
 		if sameNode(&zero, &n) != reflect.DeepEqual(zero, n) {
 			t.Fatalf("equality missed changed field: %#v", n)
 		}
 	})
-	for _, typ := range []reflect.Type{reflect.TypeFor[Node](), reflect.TypeFor[TextRun](), reflect.TypeFor[TextStop]()} {
+	for _, typ := range []reflect.Type{reflect.TypeFor[SemanticsNode](), reflect.TypeFor[TextRun](), reflect.TypeFor[TextStop]()} {
 		for i := 0; i < typ.NumField(); i++ {
 			if !typ.Field(i).IsExported() {
 				continue
 			}
 			t.Run(typ.Name()+"/"+typ.Field(i).Name, func(t *testing.T) {
-				a := Node{Expanded: Expandable(false), Runs: []TextRun{{Stops: []TextStop{{}}}}}
+				a := SemanticsNode{Expanded: Expandable(false), Runs: []TextRun{{Stops: []TextStop{{}}}}}
 				b := freezeNode(a)
 				value := reflect.ValueOf(&b).Elem()
 				if typ == reflect.TypeFor[TextRun]() {
@@ -338,7 +338,7 @@ func TestNodeEqualityMatchesDeepEqual(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(1, 2))
 	for range 1000 {
-		a := Node{Role: RoleTextField, Name: "a", Value: "xy", Expanded: Expandable(rng.IntN(2) == 0),
+		a := SemanticsNode{Role: RoleTextField, Name: "a", Value: "xy", Expanded: Expandable(rng.IntN(2) == 0),
 			SelStart: rng.IntN(3), SelEnd: rng.IntN(3),
 			Runs: []TextRun{{Start: rng.IntN(3), End: rng.IntN(3), Stops: []TextStop{{Byte: rng.IntN(3), X: rng.Float64()}}}}}
 		b := freezeNode(a)
@@ -357,7 +357,7 @@ func TestSemTreeInvalidatesGeometryIdentityHierarchyAndFocus(t *testing.T) {
 	w.Role = RoleTextField
 	c := &Canvas{}
 	r := Rct(Pt(0, 0), Sz(100, 20))
-	c.Node(r, Node{Role: RoleGroup}, func(c *Canvas) { c.Describe(r, w) })
+	c.Node(r, SemanticsNode{Role: RoleGroup}, func(c *Canvas) { c.Describe(r, w) })
 	base := buildSemTree(c, nil, nil, new(a11y.Builder))
 	for _, test := range []struct {
 		name string
@@ -394,7 +394,7 @@ func TestSemTreeInvalidatesGeometryIdentityHierarchyAndFocus(t *testing.T) {
 func TestSemTreeOldSnapshotCanBeReadDuringBufferReuse(t *testing.T) {
 	t.Parallel()
 	c := &Canvas{}
-	n := Node{Role: RoleTextField, Expanded: Expandable(false), Runs: []TextRun{{Stops: []TextStop{{}}}}}
+	n := SemanticsNode{Role: RoleTextField, Expanded: Expandable(false), Runs: []TextRun{{Stops: []TextStop{{}}}}}
 	c.Leaf(Rect{}, n)
 	old := buildSemTree(c, nil, nil, new(a11y.Builder))
 	done := make(chan struct{})
@@ -506,15 +506,15 @@ func TestSemTreePublishedTreeNeverChanges(t *testing.T) {
 		func(c Constraints, _ Env) Size { return c.Constrain(Sz(100, 100)) },
 		func(dst *Canvas, r Rect) {
 			at := changed.Get()
-			dst.Node(r, Node{Role: RoleList}, func(dst *Canvas) {
+			dst.Node(r, SemanticsNode{Role: RoleList}, func(dst *Canvas) {
 				for i, name := range names {
 					if i == at && at != 0 {
 						name += " (changed)"
 					}
-					dst.Leaf(Rct(Pt(0, float64(i)), Sz(10, 1)), Node{Role: RoleListItem, Name: name})
+					dst.Leaf(Rct(Pt(0, float64(i)), Sz(10, 1)), SemanticsNode{Role: RoleListItem, Name: name})
 				}
 				if at%2 == 1 {
-					dst.Leaf(r, Node{Role: RoleButton, Name: "extra"})
+					dst.Leaf(r, SemanticsNode{Role: RoleButton, Name: "extra"})
 				}
 			})
 		})

@@ -618,7 +618,7 @@ func (d *menuDivider) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (d *menuDivider) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := d.theme
-	dst.Leaf(r, ggui.Node{Role: ggui.RoleSeparator})
+	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleSeparator})
 	dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X-t.PanelPad.Left, r.Origin.Y+(r.Size.H-t.BorderWidth)/2),
 		ggui.Sz(r.Size.W+t.PanelPad.Horizontal(), t.BorderWidth)), t.Border)
 }

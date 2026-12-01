@@ -55,8 +55,8 @@ func (s *SwitchWidget) BindInvalid(r ggui.Readable[bool]) *SwitchWidget {
 }
 
 // Describe implements ggui.Describer: a switch reports whether it is on.
-func (s *SwitchWidget) Describe() ggui.Node {
-	return ggui.Node{
+func (s *SwitchWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleSwitch,
 		Name:     s.SemanticName(),
 		Checked:  ggui.Tri(ggui.Untrack(s.on.Get)),

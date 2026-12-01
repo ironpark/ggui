@@ -550,7 +550,7 @@ func (c *Widget) name() string {
 // Semantics implements ggui.Semantic, including the built-in fallback name.
 func (c *Widget) Semantics() (ggui.Role, string) { return c.Role, c.name() }
 
-func (c *Widget) Describe() ggui.Node {
+func (c *Widget) Describe() ggui.SemanticsNode {
 	var b strings.Builder
 	i := c.active
 	if i < 0 {
@@ -564,7 +564,7 @@ func (c *Widget) Describe() ggui.Node {
 			}
 		}
 	}
-	return ggui.Node{Role: ggui.RoleGroup, Name: c.name(), Value: b.String(), Description: c.words.OrDefault().ChartHelp, Min: 0, Max: float64(max(0, len(c.data)-1)), Now: float64(max(0, i)), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
+	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Value: b.String(), Description: c.words.OrDefault().ChartHelp, Min: 0, Max: float64(max(0, len(c.data)-1)), Now: float64(max(0, i)), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
 }
 
 // Act lets assistive technologies explore chart categories without a pointer.

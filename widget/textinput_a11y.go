@@ -21,10 +21,10 @@ func (t *TextInputWidget) Semantics() (ggui.Role, string) {
 // says. ui.TextField describes the padded box it draws around this
 // editor with the same handler, which is why the two are one node and not
 // two: the first description of a handler in a frame is the one kept.
-func (t *TextInputWidget) Describe() ggui.Node {
+func (t *TextInputWidget) Describe() ggui.SemanticsNode {
 	role, name := t.Semantics()
 	lo, hi := t.ed.Selection()
-	n := ggui.Node{
+	n := ggui.SemanticsNode{
 		Role:     role,
 		Name:     name,
 		Value:    t.display(t.ed.Text),

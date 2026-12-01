@@ -40,9 +40,9 @@ slider reports itself read-only; everything else behaves the same.
 
 The accessibility vocabulary and `SemTree` live in the `a11y` package, while
 the native bridges live in `internal/platform/a11ybridge`. The `ggui` package
-re-exports every name from `a11y`, so `ggui.Node` and `a11y.Node` are the same
-type and normal code never imports `a11y` directly. Geometry sits below both,
-in `layout`, for the same reason.
+re-exports the `a11y` vocabulary (with `a11y.Node` aliased as `ggui.SemanticsNode`),
+so `ggui.SemanticsNode` and `a11y.Node` are the same type and normal code never
+imports `a11y` directly. Geometry sits below both, in `layout`, for the same reason.
 
 The split is what lets a bridge read everything a widget published without a
 copy of `Node` that falls behind the original. A new platform is a new file in
@@ -75,7 +75,7 @@ control motion complete immediately. Custom controls can respect it through
 
 ## Custom semantics and actions
 
-Use `ggui.Node` to describe a role, name, value, state, and supported actions.
+Use `ggui.SemanticsNode` to describe a role, name, value, state, and supported actions.
 An interactive widget can implement `Describer` and `Actor`; register it with
 `Canvas.Describe` or `DescribeNode` when painting. Noninteractive content can
 use `Canvas.Leaf`, and `Canvas.Node` groups semantic children. Keep semantic
@@ -97,7 +97,7 @@ control adds, as `ui.NumberInput` makes its editor a spin button that steps:
 
 ```go
 input := widget.TextInput(text).
-	OnDescribe(func(n *ggui.Node) { n.Role = ggui.RoleSpinButton; n.Actions |= ggui.ActionIncrement }).
+	OnDescribe(func(n *ggui.SemanticsNode) { n.Role = ggui.RoleSpinButton; n.Actions |= ggui.ActionIncrement }).
 	OnAction(func(a ggui.Action) bool {
 		if a.Kind != ggui.ActionIncrement {
 			return false // the editor's own, such as moving the caret

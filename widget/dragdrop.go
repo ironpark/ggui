@@ -686,7 +686,7 @@ func (w *reorderRow[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // Describe implements Describer: a list item that knows its place and,
 // unless the list is disabled, offers the move actions.
-func (w *reorderRow[T, K]) Describe() ggui.Node {
+func (w *reorderRow[T, K]) Describe() ggui.SemanticsNode {
 	item := listItem(w.index, w.count)
 	if !w.list.disabled {
 		item.Actions = ggui.ActionIncrement | ggui.ActionDecrement
@@ -823,8 +823,8 @@ func (h *ReorderHandleWidget) HandleKey(ev ggui.KeyEvent) { h.Keyboard(ev, nil) 
 func (h *ReorderHandleWidget) ConsumesKey(ggui.KeyEvent) bool { return false }
 
 // Describe implements Describer.
-func (h *ReorderHandleWidget) Describe() ggui.Node {
-	n := ggui.Node{Role: ggui.RoleButton, Name: h.name(), Disabled: h.IsInert() || h.row == nil || !h.row.enabled()}
+func (h *ReorderHandleWidget) Describe() ggui.SemanticsNode {
+	n := ggui.SemanticsNode{Role: ggui.RoleButton, Name: h.name(), Disabled: h.IsInert() || h.row == nil || !h.row.enabled()}
 	if !n.Disabled {
 		n.Actions = ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement
 		n.Description = "Alt+Up or Alt+Down moves the row"

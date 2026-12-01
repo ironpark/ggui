@@ -54,7 +54,7 @@ func TestContract(t *testing.T) {
 			{
 				name:      "GGUI_DEV_STATE",
 				rootFile:  filepath.Join(root, "internal", "devstate", "devstate.go"),
-				rootConst: "Env",
+				rootConst: "EnvVar",
 				cliFile:   filepath.Join("internal", "dev", "keep.go"),
 				cliConst:  "keepEnv",
 			},

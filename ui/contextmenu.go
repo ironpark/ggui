@@ -152,8 +152,8 @@ func (c *ContextMenuWidget) open(at ggui.Point, first bool) {
 }
 
 // Describe exposes menu invocation to accessibility clients.
-func (c *ContextMenuWidget) Describe() ggui.Node {
-	return ggui.Node{Role: c.Role, Name: c.name(), Disabled: c.IsInert(),
+func (c *ContextMenuWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: c.Role, Name: c.name(), Disabled: c.IsInert(),
 		Expanded: ggui.Expandable(c.Popup().IsOpen()),
 		Actions:  ggui.ActionFocus | ggui.ActionPress | ggui.ActionExpand | ggui.ActionCollapse}
 }

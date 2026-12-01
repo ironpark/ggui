@@ -133,7 +133,7 @@ func TestPublicKeySettersReturnTheirOwnControl(t *testing.T) {
 
 // TestDisabledSettersComeInPairs checks every exported pointer-receiver
 // Disabled setter, including wrappers and indirectly embedded controls.
-// Description values such as CommandEntry and AccordionSection have value
+// Description values such as CommandEntry and AccordionEntry have value
 // receivers and intentionally keep their static Disabled option.
 func TestDisabledSettersComeInPairs(t *testing.T) {
 	t.Parallel()

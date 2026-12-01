@@ -170,7 +170,7 @@ func (p *PaginationWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if name == "" {
 		name = p.words.orDefault().PaginationName
 	}
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Name: name}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: name}, func(dst *ggui.Canvas) {
 		dst.Paint(p.row, r)
 	})
 }

@@ -183,7 +183,7 @@ func (g *ButtonGroupWidget) grows(child ggui.Widget) bool {
 // Paint implements ggui.Widget. The strip is one group, so a screen reader
 // reads the actions as belonging together.
 func (g *ButtonGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleToolbar, Name: g.resolvedName}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleToolbar, Name: g.resolvedName}, func(dst *ggui.Canvas) {
 		// The children find the group by what encloses them: one painted
 		// here is joined, one in a popup a child opened is not.
 		g.paintDst, g.paintRect = dst, r

@@ -144,7 +144,7 @@ func (a *AvatarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Paint implements ggui.Widget.
 func (a *AvatarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := a.theme
-	dst.Leaf(r, ggui.Node{Role: ggui.RoleImage, Name: a.name.Current()})
+	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleImage, Name: a.name.Current()})
 	side := min(r.Size.W, r.Size.H)
 	radius := side / 2
 	if a.square {
@@ -274,7 +274,7 @@ func (g *AvatarGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (g *AvatarGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := g.theme
 	ring := t.BorderWidth * 2
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup}, func(dst *ggui.Canvas) {
 		x := r.Origin.X
 		for i, a := range g.shown {
 			size := g.sizes[i]

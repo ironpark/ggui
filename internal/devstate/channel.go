@@ -38,13 +38,13 @@ var Dispatch func(fn func()) bool
 // it hands over. A channel that fails is said once, and the app runs on
 // keeping nothing.
 func connect() *session {
-	v := os.Getenv(Env)
+	v := os.Getenv(EnvVar)
 	if v == "" {
 		return nil
 	}
 	id, addr, ok := strings.Cut(v, ":")
 	if !ok {
-		reportf("channel", "ggui: %s=%q is not ggui dev's; state is not kept across restarts", Env, v)
+		reportf("channel", "ggui: %s=%q is not ggui dev's; state is not kept across restarts", EnvVar, v)
 		return nil
 	}
 	c, err := dial(addr, connectTimeout)

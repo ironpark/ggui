@@ -452,8 +452,8 @@ type tabLabel struct {
 func (l tabLabel) Semantics() (ggui.Role, string) { return ggui.RoleTab, l.t.tabs[l.i].Label }
 
 // Describe implements ggui.Describer: which tab is the shown one.
-func (l tabLabel) Describe() ggui.Node {
-	return ggui.Node{
+func (l tabLabel) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleTab,
 		Name:     l.t.tabs[l.i].Label,
 		Selected: l.i == l.t.index(),
@@ -509,8 +509,8 @@ func (l tabLabel) HandleKey(ev ggui.KeyEvent) {
 
 // Describe keeps the named list available as a focus shortcut; focus itself
 // belongs to its roving child so assistive technology announces the active tab.
-func (t *TabsWidget) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleTabs, Name: t.SemanticName(), Disabled: t.IsInert(), Actions: ggui.ActionFocus}
+func (t *TabsWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleTabs, Name: t.SemanticName(), Disabled: t.IsInert(), Actions: ggui.ActionFocus}
 }
 
 // Act forwards a request to focus the list to its roving tab.

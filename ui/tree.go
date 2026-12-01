@@ -241,7 +241,7 @@ func (t *TreeWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (t *TreeWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleTree, Name: t.name}, func(dst *ggui.Canvas) { dst.Paint(t.content, r) })
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleTree, Name: t.name}, func(dst *ggui.Canvas) { dst.Paint(t.content, r) })
 }
 
 // setOpen opens or closes item, keyed k.
@@ -339,9 +339,9 @@ func (r *treeRow[T, K]) chosen() bool {
 
 // Describe implements ggui.Describer: a tree item reports its depth, whether
 // it is open when it has children, and whether it is selected.
-func (r *treeRow[T, K]) Describe() ggui.Node {
+func (r *treeRow[T, K]) Describe() ggui.SemanticsNode {
 	e := ggui.Untrack(r.entry.Get)
-	n := ggui.Node{Role: ggui.RoleTreeItem, Name: r.SemanticName(), Level: e.depth + 1, Selected: r.chosen(), Disabled: r.IsInert(),
+	n := ggui.SemanticsNode{Role: ggui.RoleTreeItem, Name: r.SemanticName(), Level: e.depth + 1, Selected: r.chosen(), Disabled: r.IsInert(),
 		Actions: ggui.ActionSelect | ggui.ActionPress | ggui.ActionFocus}
 	if e.hasChildren {
 		n.Expanded = ggui.Expandable(e.open)

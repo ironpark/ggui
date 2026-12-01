@@ -257,8 +257,8 @@ func (s *RangeSliderWidget) setFromPosition(i int, pos ggui.Point) {
 	}
 }
 
-func (s *RangeSliderWidget) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleGroup, Name: s.SemanticName(), Disabled: s.IsInert()}
+func (s *RangeSliderWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: s.SemanticName(), Disabled: s.IsInert()}
 }
 
 func (s *RangeSliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -363,13 +363,13 @@ func (h *rangeSliderThumb) CaptureTouchDrag() bool { return !h.owner.IsInert() }
 
 // CaptureDrag implements ggui.DragCapturer, as CaptureTouchDrag.
 func (h *rangeSliderThumb) CaptureDrag() bool { return !h.owner.IsInert() }
-func (h *rangeSliderThumb) Describe() ggui.Node {
+func (h *rangeSliderThumb) Describe() ggui.SemanticsNode {
 	s, vs := h.owner, h.owner.values()
 	if h.index >= len(vs) {
-		return ggui.Node{Role: ggui.RoleSlider, Name: h.SemanticName(), Disabled: true}
+		return ggui.SemanticsNode{Role: ggui.RoleSlider, Name: h.SemanticName(), Disabled: true}
 	}
 	lo, hi := s.limits(vs, h.index)
-	return ggui.Node{Role: ggui.RoleSlider, Name: h.SemanticName(), Min: lo, Max: hi, Now: vs[h.index], Disabled: s.IsInert(), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
+	return ggui.SemanticsNode{Role: ggui.RoleSlider, Name: h.SemanticName(), Min: lo, Max: hi, Now: vs[h.index], Disabled: s.IsInert(), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
 }
 func (h *rangeSliderThumb) ConsumesKey(ev ggui.KeyEvent) bool {
 	return sliderConsumesKey(ev)

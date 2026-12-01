@@ -12,8 +12,8 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-// AccordionSection describes a keyed disclosure and its persistent content.
-type AccordionSection struct {
+// AccordionEntry describes a keyed disclosure and its persistent content.
+type AccordionEntry struct {
 	key, title string
 	content    ggui.Widget
 	header     ggui.Widget
@@ -21,8 +21,8 @@ type AccordionSection struct {
 }
 
 // AccordionItem creates one section. Keys must be unique within an accordion.
-func AccordionItem(key, title string, content ggui.Widget) AccordionSection {
-	return AccordionSection{key: key, title: title, content: content}
+func AccordionItem(key, title string, content ggui.Widget) AccordionEntry {
+	return AccordionEntry{key: key, title: title, content: content}
 }
 
 // Header draws w in the header in place of the title's text, for a section
@@ -34,10 +34,10 @@ func AccordionItem(key, title string, content ggui.Widget) AccordionSection {
 // The title still names the section to screen readers and Probe. Text in w
 // takes the header's style and color unless it sets its own; the chevron
 // stays at the end of the header, level with w's first line.
-func (s AccordionSection) Header(w ggui.Widget) AccordionSection { s.header = w; return s }
+func (s AccordionEntry) Header(w ggui.Widget) AccordionEntry { s.header = w; return s }
 
 // Disabled prevents user interaction with the section header.
-func (s AccordionSection) Disabled(v bool) AccordionSection { s.disabled = v; return s }
+func (s AccordionEntry) Disabled(v bool) AccordionEntry { s.disabled = v; return s }
 
 // AccordionWidget gives each enabled header a keyboard tab stop.
 // Space/Enter toggle it; arrow navigation is also supported. Open content remains tabbable.
@@ -46,7 +46,7 @@ type AccordionWidget struct {
 	ggui.Interactive
 	laidOpen    []string
 	open        ggui.Binding[[]string]
-	items       []AccordionSection
+	items       []AccordionEntry
 	headers     []*accordionHeader
 	multiple    bool
 	active      int
@@ -61,8 +61,8 @@ type AccordionWidget struct {
 
 // Accordion binds open section keys. By default opening a section closes the
 // others; Multiple permits independent sections. Clicking an open section closes it.
-func Accordion(open ggui.Binding[[]string], items ...AccordionSection) *AccordionWidget {
-	a := &AccordionWidget{open: open, items: append([]AccordionSection(nil), items...), active: -1}
+func Accordion(open ggui.Binding[[]string], items ...AccordionEntry) *AccordionWidget {
+	a := &AccordionWidget{open: open, items: append([]AccordionEntry(nil), items...), active: -1}
 	a.Role = ggui.RoleAccordion
 	a.AutoKey()
 	auto := a.HitID()
@@ -334,9 +334,9 @@ type accordionHeader struct {
 
 // Describe implements ggui.Describer: a header reports whether its section
 // is open, so expand and collapse mean something.
-func (h *accordionHeader) Describe() ggui.Node {
+func (h *accordionHeader) Describe() ggui.SemanticsNode {
 	open := h.owner.isOpen(h.index)
-	return ggui.Node{
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleDisclosure,
 		Name:     h.SemanticName(),
 		Expanded: ggui.Expandable(open),
@@ -393,6 +393,6 @@ func (h *accordionHeader) ConsumesKey(ev ggui.KeyEvent) bool {
 }
 
 // Describe exposes the group as a container; its headers own focus actions.
-func (a *AccordionWidget) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleAccordion, Name: a.name()}
+func (a *AccordionWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleAccordion, Name: a.name()}
 }

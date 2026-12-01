@@ -112,8 +112,8 @@ func (d *dial) ConsumesKey(ev ggui.KeyEvent) bool {
 }
 
 // Describe implements ggui.Describer: assistive technology sees a slider.
-func (d *dial) Describe() ggui.Node {
-	return ggui.Node{
+func (d *dial) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleSlider,
 		Name:     d.SemanticName(),
 		Min:      0,

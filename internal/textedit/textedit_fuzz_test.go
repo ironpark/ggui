@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/xutil"
 )
 
@@ -21,12 +22,12 @@ var palette = []string{
 	"\r\n", "\n", "\t",
 }
 
-// boundaries returns the cluster boundaries of s, walking NextGrapheme from
+// boundaries returns the cluster boundaries of s, walking grapheme.Next from
 // the start, in order.
 func boundaries(s string) []int {
 	b := []int{0}
 	for i := 0; i < len(s); {
-		i = NextGrapheme(s, i)
+		i = grapheme.Next(s, i)
 		b = append(b, i)
 	}
 	return b
@@ -97,7 +98,7 @@ func FuzzEditorOperations(f *testing.F) {
 			case 1, 2: // backspace, by cluster or word
 				word = op%18 == 2
 				if !e.HasSelection() {
-					lo = xutil.Pick(word, prevWord(old.text, old.caret), PrevGrapheme(old.text, old.caret))
+					lo = xutil.Pick(word, prevWord(old.text, old.caret), grapheme.Prev(old.text, old.caret))
 					if aligned && !word && !onBoundary(lo) {
 						t.Fatalf("backspace in %q at %d would stop inside a cluster, at %d", old.text, old.caret, lo)
 					}
@@ -108,7 +109,7 @@ func FuzzEditorOperations(f *testing.F) {
 			case 3, 4: // delete forward, by cluster or word
 				word = op%18 == 4
 				if !e.HasSelection() {
-					hi = xutil.Pick(word, nextWord(old.text, old.caret), NextGrapheme(old.text, old.caret))
+					hi = xutil.Pick(word, nextWord(old.text, old.caret), grapheme.Next(old.text, old.caret))
 				}
 				e.DeleteForward(word)
 				edits++

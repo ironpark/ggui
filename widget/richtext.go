@@ -402,7 +402,7 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.HitCursor(r, ggui.CursorShapeText)
 		dst.DescribeNode(r, t, described)
 	case p.Text != "" && !dst.Named(r):
-		dst.Node(r, ggui.Node{Role: roleOr(t.role, ggui.RoleText), Name: p.Text}, described)
+		dst.Node(r, ggui.SemanticsNode{Role: roleOr(t.role, ggui.RoleText), Name: p.Text}, described)
 	default:
 		described(dst)
 	}
@@ -504,8 +504,8 @@ func (l *spanLink) HandlePointer(ev ggui.PointerEvent) bool { return l.Pointer(e
 func (l *spanLink) HandleKey(ev ggui.KeyEvent) { l.Keyboard(ev, l.tap) }
 
 // Describe implements Describer: a link that can be pressed and focused.
-func (l *spanLink) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleLink, Name: l.SemanticName(), Actions: ggui.ActionPress | ggui.ActionFocus}
+func (l *spanLink) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleLink, Name: l.SemanticName(), Actions: ggui.ActionPress | ggui.ActionFocus}
 }
 
 // paint registers the span's boxes in a paragraph at r.
@@ -594,9 +594,9 @@ func (t *TextWidget) layoutRich(c ggui.Constraints, env ggui.Env, style ggui.Tex
 
 // Describe implements Describer: text whose selection a screen reader can
 // read and move.
-func (t *RichTextWidget) Describe() ggui.Node {
+func (t *RichTextWidget) Describe() ggui.SemanticsNode {
 	lo, hi := t.ed.Selection()
-	return ggui.Node{
+	return ggui.SemanticsNode{
 		Role:     roleOr(t.role, ggui.RoleText),
 		Name:     t.para.Text,
 		Actions:  ggui.ActionFocus | ggui.ActionSetSelection,

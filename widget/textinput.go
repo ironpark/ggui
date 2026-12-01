@@ -56,7 +56,7 @@ type TextInputWidget struct {
 	onKey             func(ggui.KeyEvent) bool
 	claims            func(ggui.KeyEvent) bool
 	onPasteImage      func(png []byte) bool
-	onDescribe        func(*ggui.Node)
+	onDescribe        func(*ggui.SemanticsNode)
 	onAction          func(ggui.Action) bool
 	filter            func(string) string
 	escapeUsed        bool
@@ -339,7 +339,7 @@ func (t *TextInputWidget) OnPasteImage(fn func(png []byte) bool) *TextInputWidge
 // a range and the actions that step it; OnAction then carries those out.
 // The editor stays the element, so its focus, input and text interface are
 // the control's without anything forwarding them.
-func (t *TextInputWidget) OnDescribe(fn func(*ggui.Node)) *TextInputWidget {
+func (t *TextInputWidget) OnDescribe(fn func(*ggui.SemanticsNode)) *TextInputWidget {
 	t.onDescribe = fn
 	return t
 }

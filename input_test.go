@@ -1127,7 +1127,7 @@ func BenchmarkFocusedNode(b *testing.B) {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
 			c := Canvas{}
 			for i := range n - 1 {
-				c.Leaf(Rct(Pt(0, float64(i)), Sz(100, 1)), Node{Role: RoleText})
+				c.Leaf(Rct(Pt(0, float64(i)), Sz(100, 1)), SemanticsNode{Role: RoleText})
 			}
 			w := &twice{}
 			w.Role = RoleTextField

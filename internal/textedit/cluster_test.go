@@ -1,7 +1,6 @@
 package textedit
 
 import (
-	"slices"
 	"testing"
 	"unicode/utf8"
 )
@@ -13,10 +12,6 @@ func TestStepsClampAtTextEdges(t *testing.T) {
 		name      string
 		got, want int
 	}{
-		{"NextGrapheme at end", NextGrapheme(s, len(s)), len(s)},
-		{"NextGrapheme past end", NextGrapheme(s, len(s)+3), len(s)},
-		{"PrevGrapheme at start", PrevGrapheme(s, 0), 0},
-		{"PrevGrapheme before start", PrevGrapheme(s, -1), 0},
 		{"NextRune at end", NextRune(s, len(s)), len(s)},
 		{"NextRune over é", NextRune(s, 1), 3},
 		{"prevRune at start", prevRune(s, 0), 0},
@@ -64,25 +59,5 @@ func TestWordMovementKeepsMarksWithTheirBase(t *testing.T) {
 	e.SelectWord(0)
 	if e.Selected() != e.Text {
 		t.Errorf("SelectWord(0) selected %q, want the whole word %q", e.Selected(), e.Text)
-	}
-}
-
-func TestGraphemeForwards(t *testing.T) {
-	t.Parallel()
-	s := "a👩🏽\u200d💻b"
-	wantBounds := []int{0, 1, len(s) - 1, len(s)}
-	if got := Bounds(s); !slices.Equal(got, wantBounds) {
-		t.Fatalf("Bounds(%q) = %v, want %v", s, got, wantBounds)
-	}
-	if got := AppendBounds(nil, s); !slices.Equal(got, wantBounds) {
-		t.Fatalf("AppendBounds(%q) = %v, want %v", s, got, wantBounds)
-	}
-	var runs []string
-	GraphemeRuns(s, func(g string) bool { return len(g) == 1 }, func(start, end int, _ bool) bool {
-		runs = append(runs, s[start:end])
-		return true
-	})
-	if want := []string{"a", "👩🏽\u200d💻", "b"}; !slices.Equal(runs, want) {
-		t.Fatalf("GraphemeRuns(%q) = %q, want %q", s, runs, want)
 	}
 }

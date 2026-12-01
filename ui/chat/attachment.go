@@ -381,7 +381,7 @@ func (a *AttachmentWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	} else {
 		dst.StrokeRoundRect(r, a.radius, t.BorderWidth, border)
 	}
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Name: a.title, Description: attachmentState(a.words, state)}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: a.title, Description: attachmentState(a.words, state)}, func(dst *ggui.Canvas) {
 		// Register the full-card trigger before painting the independent actions.
 		if a.trigger != nil {
 			a.trigger.Hit(dst, r, a.trigger, ggui.CursorShapePointer)
@@ -424,7 +424,7 @@ func (a *AttachmentWidget) paintMedia(dst *ggui.Canvas, r ggui.Rect, state Attac
 	dst.FillRoundRect(r, radius, bg)
 	if a.image != nil {
 		if a.imageAlt != "" {
-			dst.Leaf(r, ggui.Node{Role: ggui.RoleImage, Name: a.imageAlt})
+			dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleImage, Name: a.imageAlt})
 		}
 		o := ggui.ImageOptions{Fit: ggui.FitCover, Radius: radius}
 		if state != AttachmentIdle && state != AttachmentDone {
@@ -457,6 +457,6 @@ func (t *attachmentText) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if t.value == "" || r.Empty() {
 		return
 	}
-	dst.Leaf(r, ggui.Node{Role: ggui.RoleText, Name: t.value})
+	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleText, Name: t.value})
 	dst.Clip(r).Inert().Paint(t.text, r)
 }

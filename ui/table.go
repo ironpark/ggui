@@ -561,7 +561,7 @@ func (t *TableWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.FillRect(footer, t.footBg)
 	}
 	top := r.Origin.Y + t.toolH // where the column starts
-	dst.Node(r, ggui.Node{Role: ggui.RoleTable}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleTable}, func(dst *ggui.Canvas) {
 		if t.toolBox != nil {
 			dst.Paint(t.toolBox, ggui.Rct(r.Origin, ggui.Sz(r.Size.W, t.toolH)))
 		}
@@ -621,8 +621,8 @@ func (r *tableRow[T, K]) chosen() bool {
 
 // Describe implements ggui.Describer: a row reports whether it is the
 // selected one. Its cells describe themselves inside it.
-func (r *tableRow[T, K]) Describe() ggui.Node {
-	n := ggui.Node{Role: ggui.RoleRow, Name: r.SemanticName(), Selected: r.chosen(), Disabled: r.IsInert(),
+func (r *tableRow[T, K]) Describe() ggui.SemanticsNode {
+	n := ggui.SemanticsNode{Role: ggui.RoleRow, Name: r.SemanticName(), Selected: r.chosen(), Disabled: r.IsInert(),
 		Min: 1, Now: float64(r.index.Get() + 1), Max: float64(len(r.table.rows.Get()))}
 	if r.table.selectable() {
 		n.Actions = ggui.ActionSelect | ggui.ActionPress | ggui.ActionFocus
@@ -828,5 +828,5 @@ func (c *tableCell) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.box.Pad(uitheme.Of(env).Space).Layout(cs, env)
 }
 func (c *tableCell) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: c.role}, func(dst *ggui.Canvas) { dst.Clip(r).Paint(c.box, r) })
+	dst.Node(r, ggui.SemanticsNode{Role: c.role}, func(dst *ggui.Canvas) { dst.Clip(r).Paint(c.box, r) })
 }

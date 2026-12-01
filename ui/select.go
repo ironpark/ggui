@@ -260,8 +260,8 @@ func (s *SelectWidget[T]) radius(t *uitheme.Theme) float64 {
 // Describe implements ggui.Describer: the chosen option and whether the
 // list is showing. The options themselves paint through the popup's
 // overlay and hang under this node, not beside the tree.
-func (s *SelectWidget[T]) Describe() ggui.Node {
-	return ggui.Node{
+func (s *SelectWidget[T]) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleSelect,
 		Name:     s.SemanticName(),
 		Value:    s.label(ggui.Untrack(s.value.Get)),

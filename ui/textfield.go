@@ -120,7 +120,7 @@ func (f *TextFieldWidget) OnCommit(fn func(string)) *TextFieldWidget { f.input.O
 
 // OnDescribe amends the node the field describes; see
 // widget.TextInputWidget.OnDescribe.
-func (f *TextFieldWidget) OnDescribe(fn func(*ggui.Node)) *TextFieldWidget {
+func (f *TextFieldWidget) OnDescribe(fn func(*ggui.SemanticsNode)) *TextFieldWidget {
 	f.input.OnDescribe(fn)
 	return f
 }

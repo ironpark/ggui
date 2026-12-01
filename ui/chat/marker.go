@@ -54,7 +54,7 @@ func (m *MarkerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(bounded(c.MaxW, m.contentSize.W+m.iconSize.W+pick(m.icon != nil, 8.0, 0.0)), h))
 }
 func (m *MarkerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleStatus}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleStatus}, func(dst *ggui.Canvas) {
 		height := r.Size.H - pick(m.variant == "border", 9.0, 0.0)
 		w := m.contentSize.W + pick(m.icon != nil, m.iconSize.W+8, 0.0)
 		x := r.Origin.X

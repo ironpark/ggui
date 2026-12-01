@@ -8,7 +8,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui/internal/fontsys"
-	"github.com/ironpark/ggui/internal/textedit"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/typesetting/di"
 	"github.com/ironpark/ggui/internal/third_party/typesetting/font"
@@ -179,7 +179,7 @@ func (r *textRenderer) shapeLine(line string) (shaping.Line, []rune) {
 	size := fixed.Int26_6(math.Round(r.style.Size * 64))
 	spacing := fixed.Int26_6(math.Round(r.style.Tracking * r.style.Size * 64))
 	pick := func(g string) bool { return r.emoji != nil && fontsys.IsEmojiCluster(g) }
-	textedit.GraphemeRuns(line, pick, func(start, end int, emoji bool) bool {
+	grapheme.Runs(line, pick, func(start, end int, emoji bool) bool {
 		in := shaping.Input{Text: runes, RunStart: runeAt[start], RunEnd: runeAt[end], Direction: di.DirectionLTR, Size: size}
 		if emoji {
 			in.Face, in.Size, in.Script = r.emoji, fixed.Int26_6(math.Round(r.esize*64)), language.Common

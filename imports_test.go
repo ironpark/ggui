@@ -53,9 +53,11 @@ func TestEnginePackagesStayBelowTheUI(t *testing.T) {
 		"github.com/ironpark/ggui/property",
 	}
 	extraForbidden := map[string][]string{
-		"internal/fontsys":  {"github.com/ironpark/ggui/internal/textedit"},
-		"internal/grapheme": {"github.com/ironpark/ggui/internal/textedit", "github.com/ironpark/ggui/layout"},
-		"internal/reactive": {"github.com/ironpark/ggui", "github.com/ironpark/ggui/layout", "github.com/ironpark/ggui/property"},
+		"internal/fontsys":    {"github.com/ironpark/ggui/internal/textedit"},
+		"internal/grapheme":   {"github.com/ironpark/ggui/internal/textedit", "github.com/ironpark/ggui/layout"},
+		"internal/paragraph":  {"github.com/ironpark/ggui/internal/textedit"},
+		"internal/textlayout": {"github.com/ironpark/ggui/internal/textedit"},
+		"internal/reactive":   {"github.com/ironpark/ggui", "github.com/ironpark/ggui/layout", "github.com/ironpark/ggui/property"},
 	}
 
 	// Query every engine package plus internal/reactive in one go list call.

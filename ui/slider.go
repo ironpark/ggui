@@ -116,8 +116,8 @@ func (s *SliderWidget) BindDisabled(r ggui.Readable[bool]) *SliderWidget { s.Bin
 // Describe implements ggui.Describer: a slider reports its range and where
 // in it the value sits, which is what a screen reader reads out and what an
 // increment or decrement action steps through.
-func (s *SliderWidget) Describe() ggui.Node {
-	return ggui.Node{
+func (s *SliderWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
 		Role:     ggui.RoleSlider,
 		Name:     s.SemanticName(),
 		Min:      min(s.min, s.max),

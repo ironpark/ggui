@@ -91,8 +91,8 @@ func (w *SidebarInsetWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 type sidebarRail struct{ s *SidebarWidget }
 
 // Describe implements ggui.Describer.
-func (h sidebarRail) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleButton, Name: stringsOf(h.s.env).ToggleSidebar, Disabled: h.s.IsInert(), Actions: ggui.ActionPress}
+func (h sidebarRail) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleButton, Name: stringsOf(h.s.env).ToggleSidebar, Disabled: h.s.IsInert(), Actions: ggui.ActionPress}
 }
 
 // Semantics implements ggui.Semantic.
@@ -243,6 +243,6 @@ func (s *SidebarWidget) paintTip(dst *ggui.Canvas, right bool) {
 		margin := min(t.RadiusSm+5, size.H/2)
 		tip.surface.arrowAt = clamp(anchor.Center().Y-at.Y, margin, size.H-margin)
 		tip.effect.PopFrom(pick(right, widget.PopupLeft, widget.PopupRight), tip.surface.arrowAt/max(size.H, 1))
-		dst.Node(ggui.Rct(at, size), ggui.Node{Role: ggui.RoleGroup}, func(dst *ggui.Canvas) { dst.Paint(tip.effect, ggui.Rct(at, size)) })
+		dst.Node(ggui.Rct(at, size), ggui.SemanticsNode{Role: ggui.RoleGroup}, func(dst *ggui.Canvas) { dst.Paint(tip.effect, ggui.Rct(at, size)) })
 	})
 }

@@ -501,7 +501,7 @@ func (t *mdText) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(t.text, r)
 		return
 	}
-	dst.Node(r, ggui.Node{Role: ggui.RoleHeading, Name: t.name, Level: t.level}, func(dst *ggui.Canvas) { dst.Paint(t.text, r) })
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleHeading, Name: t.name, Level: t.level}, func(dst *ggui.Canvas) { dst.Paint(t.text, r) })
 }
 
 // Baseline implements Baseliner.
@@ -522,7 +522,7 @@ type mdRule struct{ *DividerWidget }
 func (mdRule) update(markdown.Block) bool { return true }
 
 func (d mdRule) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Leaf(r, ggui.Node{Role: ggui.RoleSeparator})
+	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleSeparator})
 	d.DividerWidget.Paint(dst, r)
 }
 
@@ -563,7 +563,7 @@ func (q *mdQuote) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		body.Origin.X = r.Origin.X
 	}
 	dst.FillRoundRect(bar, q.bar/2, q.theme.Border)
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup, Description: q.words.BlockQuote}, func(dst *ggui.Canvas) { dst.Paint(q.body, body) })
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Description: q.words.BlockQuote}, func(dst *ggui.Canvas) { dst.Paint(q.body, body) })
 }
 
 // inset takes w off the widths c allows, for content set in by it.
@@ -676,10 +676,10 @@ func (l *mdList) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (l *mdList) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	n := float64(len(l.items))
-	dst.Node(r, ggui.Node{Role: ggui.RoleList, Max: n}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleList, Max: n}, func(dst *ggui.Canvas) {
 		for i, it := range l.items {
 			row := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+it.rect.Origin.Y), ggui.Sz(r.Size.W, it.rect.Size.H))
-			dst.Node(row, ggui.Node{Role: ggui.RoleListItem, Min: 1, Now: float64(i + 1), Max: n}, func(dst *ggui.Canvas) {
+			dst.Node(row, ggui.SemanticsNode{Role: ggui.RoleListItem, Min: 1, Now: float64(i + 1), Max: n}, func(dst *ggui.Canvas) {
 				l.paintMark(dst, r, it)
 				dst.Paint(it.body, ggui.Rct(r.Origin.Add(it.rect.Origin), it.rect.Size))
 			})
@@ -720,7 +720,7 @@ func (l *mdList) paintMark(dst *ggui.Canvas, r ggui.Rect, it *mdItem) {
 			dst.StrokeRoundRect(box, radius, t.BorderWidth, t.InputBorder)
 		}
 		// Read only: it says what the source says, and nothing changes it.
-		dst.Leaf(box, ggui.Node{Role: ggui.RoleCheckbox, Name: it.name, Checked: ggui.Tri(done)})
+		dst.Leaf(box, ggui.SemanticsNode{Role: ggui.RoleCheckbox, Name: it.name, Checked: ggui.Tri(done)})
 	case l.ordered:
 		mb, _ := it.mark.Baseline()
 		dst.Paint(it.mark, ggui.Rct(ggui.Pt(x(it.mSz.W), top+baseline-mb), it.mSz))
@@ -901,14 +901,14 @@ func (t *mdTable) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		grid.Origin.X = r.Origin.X + r.Size.W - grid.Size.W
 	}
 	rows := float64(len(t.cells))
-	dst.Node(grid, ggui.Node{Role: ggui.RoleTable}, func(dst *ggui.Canvas) {
+	dst.Node(grid, ggui.SemanticsNode{Role: ggui.RoleTable}, func(dst *ggui.Canvas) {
 		y := grid.Origin.Y
 		for ri, row := range t.cells {
 			rowRect := ggui.Rct(ggui.Pt(grid.Origin.X, y), ggui.Sz(grid.Size.W, t.rowH[ri]))
 			if ri > 0 && ri%2 == 0 {
 				dst.FillRect(rowRect, th.Muted)
 			}
-			dst.Node(rowRect, ggui.Node{Role: ggui.RoleRow, Min: 1, Now: float64(ri + 1), Max: rows}, func(dst *ggui.Canvas) {
+			dst.Node(rowRect, ggui.SemanticsNode{Role: ggui.RoleRow, Min: 1, Now: float64(ri + 1), Max: rows}, func(dst *ggui.Canvas) {
 				x := 0.0
 				for ci, cell := range row {
 					w := t.colW[ci]
@@ -918,7 +918,7 @@ func (t *mdTable) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					}
 					box := ggui.Rct(ggui.Pt(at, y), ggui.Sz(w, t.rowH[ri]))
 					inner := ggui.Rct(box.Origin.Add(ggui.Pt(t.padX, t.padY)), ggui.Sz(max(0, w-2*t.padX), max(0, t.rowH[ri]-2*t.padY)))
-					dst.Node(box, ggui.Node{Role: pick(ri == 0, ggui.RoleHeader, ggui.RoleCell), Name: t.names[ri][ci]}, func(dst *ggui.Canvas) {
+					dst.Node(box, ggui.SemanticsNode{Role: pick(ri == 0, ggui.RoleHeader, ggui.RoleCell), Name: t.names[ri][ci]}, func(dst *ggui.Canvas) {
 						dst.Paint(cell, inner)
 					})
 					x += w

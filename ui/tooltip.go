@@ -375,7 +375,7 @@ func (t *TooltipWidget) paintTip(dst *ggui.Canvas, anchor ggui.Rect) {
 		at.Size = size
 	}
 	t.effect.PopFrom(placed, t.arrowAt/max(extent, 1))
-	dst.Node(at, ggui.Node{Role: ggui.RoleGroup}, func(dst *ggui.Canvas) { dst.Paint(t.effect, at) })
+	dst.Node(at, ggui.SemanticsNode{Role: ggui.RoleGroup}, func(dst *ggui.Canvas) { dst.Paint(t.effect, at) })
 }
 
 // horizontal reports whether the tip was last placed to the left or right

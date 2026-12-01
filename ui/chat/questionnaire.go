@@ -663,8 +663,8 @@ func (q *QuestionnaireWidget) name() string {
 // Semantics implements ggui.Semantic, including the built-in fallback name.
 func (q *QuestionnaireWidget) Semantics() (ggui.Role, string) { return q.Role, q.name() }
 
-func (q *QuestionnaireWidget) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleGroup, Name: q.name()}
+func (q *QuestionnaireWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: q.name()}
 }
 
 type questionTextBinding struct {
@@ -695,7 +695,7 @@ func (p *questionProgress) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (p *questionProgress) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleProgress, Name: p.words.OrDefault().QuestionnaireProgress, Min: 0, Max: float64(p.total), Now: float64(p.current)}, func(dst *ggui.Canvas) { dst.Paint(p.Widget, r) })
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleProgress, Name: p.words.OrDefault().QuestionnaireProgress, Min: 0, Max: float64(p.total), Now: float64(p.current)}, func(dst *ggui.Canvas) { dst.Paint(p.Widget, r) })
 }
 
 type questionButton struct {
@@ -897,8 +897,8 @@ func (c *questionChoice) ConsumesKey(ev ggui.KeyEvent) bool {
 	}
 	return c.Interactive.ConsumesKey(ev)
 }
-func (c *questionChoice) Describe() ggui.Node {
-	return ggui.Node{Role: c.Role, Name: c.SemanticName(), Description: c.option.Description, Checked: ggui.Tri(c.selected()), Disabled: c.IsInert(), Actions: ggui.ActionPress | ggui.ActionSelect | ggui.ActionFocus}
+func (c *questionChoice) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: c.Role, Name: c.SemanticName(), Description: c.option.Description, Checked: ggui.Tri(c.selected()), Disabled: c.IsInert(), Actions: ggui.ActionPress | ggui.ActionSelect | ggui.ActionFocus}
 }
 func (c *questionChoice) Act(a ggui.Action) bool {
 	if c.IsInert() || (a.Kind != ggui.ActionPress && a.Kind != ggui.ActionSelect) {

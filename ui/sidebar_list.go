@@ -670,13 +670,13 @@ func (it sidebarItem) Semantics() (ggui.Role, string) {
 // Describe implements ggui.Describer: a destination says whether it is the
 // one being shown, a row that folds whether it is open, and either reads
 // its second line and its badge after its name.
-func (it sidebarItem) Describe() ggui.Node {
+func (it sidebarItem) Describe() ggui.SemanticsNode {
 	n := it.node()
 	if n == nil {
-		return ggui.Node{Role: ggui.RoleTab}
+		return ggui.SemanticsNode{Role: ggui.RoleTab}
 	}
 	e := n.e
-	node := ggui.Node{
+	node := ggui.SemanticsNode{
 		Role:        it.role(),
 		Name:        e.label,
 		Description: e.detail,

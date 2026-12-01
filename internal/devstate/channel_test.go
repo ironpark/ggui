@@ -19,7 +19,7 @@ import (
 // is answered with what is kept, read through Dispatch.
 func TestChannel(t *testing.T) {
 	addr, accept := listenTest(t)
-	t.Setenv(Env, "4:"+addr)
+	t.Setenv(EnvVar, "4:"+addr)
 
 	type answer struct {
 		hello message
@@ -94,7 +94,7 @@ func TestChannel(t *testing.T) {
 // start no longer than connectTimeout, and the app keeps nothing.
 func TestChannelNoAnswer(t *testing.T) {
 	addr, accept := listenTest(t)
-	t.Setenv(Env, "5:"+addr)
+	t.Setenv(EnvVar, "5:"+addr)
 	prev := connectTimeout
 	connectTimeout = 300 * time.Millisecond
 	defer func() { connectTimeout = prev }()
@@ -126,7 +126,7 @@ func TestChannelNoAnswer(t *testing.T) {
 
 // Without the variable there is no session, and nothing is dialled.
 func TestNoChannel(t *testing.T) {
-	t.Setenv(Env, "")
+	t.Setenv(EnvVar, "")
 	if s := connect(); s != nil {
 		t.Error("a session without ggui dev")
 	}

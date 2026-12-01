@@ -215,7 +215,7 @@ type placementStore struct {
 // dev shows in its viewer, whose one window is the viewer's.
 func (a *App) placementFile() *placementStore {
 	if a.placements == nil {
-		a.placements = &placementStore{path: placementPath(a.identity()), dev: os.Getenv(devstate.Env) != ""}
+		a.placements = &placementStore{path: placementPath(a.identity()), dev: os.Getenv(devstate.EnvVar) != ""}
 	}
 	if a.placements.path == "" {
 		return nil

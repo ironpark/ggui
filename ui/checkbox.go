@@ -71,8 +71,8 @@ func (c *CheckboxWidget) BindInvalid(r ggui.Readable[bool]) *CheckboxWidget {
 func (c *CheckboxWidget) OnChange(fn func(bool)) *CheckboxWidget { c.onChange = fn; return c }
 
 // Describe implements ggui.Describer: a checkbox reports its tick.
-func (c *CheckboxWidget) Describe() ggui.Node {
-	n := ggui.Node{
+func (c *CheckboxWidget) Describe() ggui.SemanticsNode {
+	n := ggui.SemanticsNode{
 		Role:     ggui.RoleCheckbox,
 		Name:     c.SemanticName(),
 		Checked:  ggui.Tri(ggui.Untrack(c.checked.Get)),

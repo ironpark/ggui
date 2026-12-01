@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui/internal/fontsys"
-	"github.com/ironpark/ggui/internal/textedit"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/third_party/text"
 )
 
@@ -120,7 +120,7 @@ func Ellipsize(s string, face text.Face, maxW float64, cut bool) string {
 func EllipsizeBy(s string, a, b int, width func(int) float64, room float64) int {
 	keep := a
 	for i := a; i < b; {
-		end := textedit.NextGrapheme(s, i)
+		end := grapheme.Next(s, i)
 		if end > b || width(end) > room {
 			break
 		}
@@ -233,7 +233,7 @@ func breakWord(p string, lineStart, wend int, width func(a, b int) float64, maxW
 	// They are kept, by the word, for the next wrap of it at another
 	// width.
 	base := lineStart
-	bounds := textedit.Bounds(p[base:wend])
+	bounds := grapheme.Bounds(p[base:wend])
 	at := func(k int) int { return base + bounds[k] }
 	// A line from lineStart ending at cluster k is too wide when the
 	// cluster after it would not fit on it as well: it ends there.

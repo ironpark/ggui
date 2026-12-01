@@ -80,7 +80,7 @@ func (l *label) Layout(c Constraints, _ Env) Size {
 	return c.Constrain(Sz(10*float64(len(l.text)), 10))
 }
 
-func (l *label) Paint(dst *Canvas, r Rect) { dst.Leaf(r, Node{Role: RoleText, Name: l.text}) }
+func (l *label) Paint(dst *Canvas, r Rect) { dst.Leaf(r, SemanticsNode{Role: RoleText, Name: l.text}) }
 
 // InspectLabel implements inspect.Labeler: the inspector lists a label by
 // its text, as it does a Text.

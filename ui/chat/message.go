@@ -105,7 +105,7 @@ func (m *MessageWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (m *MessageWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.Node{Role: ggui.RoleGroup}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup}, func(dst *ggui.Canvas) {
 		x, y := r.Origin.X, r.Origin.Y
 		if m.avatar != nil && !m.end {
 			x += m.avatarSize.W + m.avatarGap

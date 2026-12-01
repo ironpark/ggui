@@ -22,9 +22,9 @@ type (
 	// ActionSet is the set of actions a node claims to support.
 	ActionSet = a11y.ActionSet
 
-	// Node is what a widget says about itself: its role, name, value,
+	// SemanticsNode is what a widget says about itself: its role, name, value,
 	// state and the actions it offers.
-	Node = a11y.Node
+	SemanticsNode = a11y.Node
 
 	// TextRun is one line of a text field's frozen layout.
 	TextRun = a11y.TextRun
@@ -67,7 +67,7 @@ const (
 func Tri(v bool) Tristate { return a11y.Tri(v) }
 
 // Expandable returns ExpandOpen for true and ExpandClosed for false, for
-// Node.Expanded.
+// SemanticsNode.Expanded.
 func Expandable(open bool) Expansion { return a11y.Expandable(open) }
 
 // The accessibility tree is built explicitly, not inferred from the hit
@@ -86,7 +86,7 @@ func Expandable(open bool) Expansion { return a11y.Expandable(open) }
 // slices must remain unchanged until the frame finishes. The published
 // snapshot owns copies, so the next frame may reuse the description buffers.
 type Describer interface {
-	Describe() Node
+	Describe() SemanticsNode
 }
 
 // semNode is one node as it was recorded during a paint: the description
@@ -94,7 +94,7 @@ type Describer interface {
 // Parent is an index into the same array plus one, so that the zero value
 // means "no parent" on a Canvas that was never reset.
 type semNode struct {
-	node    Node
+	node    SemanticsNode
 	parent  int // index in sem, plus one; 0 is a root node
 	rect    Rect
 	full    Rect // before clipping, so an offscreen node still says where it is
@@ -139,19 +139,19 @@ func (c *Canvas) resetSemantics() {
 }
 
 // Leaf records n as an element at r with no children of its own.
-func (c *Canvas) Leaf(r Rect, n Node) { c.addSem(r, n, nil) }
+func (c *Canvas) Leaf(r Rect, n SemanticsNode) { c.addSem(r, n, nil) }
 
 // Node records n as an element at r and paints fn into it, so that
 // everything fn describes becomes its child. The nesting comes from this
 // call and nothing else: paint depth cannot say what contains what, since
 // Column, Row, Box and Padding describe nothing.
 //
-//	dst.Node(header, ggui.Node{Role: ggui.RoleTabs}, func(dst *ggui.Canvas) {
+//	dst.Node(header, ggui.SemanticsNode{Role: ggui.RoleTabs}, func(dst *ggui.Canvas) {
 //		for i, tab := range tabs {
-//			dst.Leaf(rects[i], ggui.Node{Role: ggui.RoleTab, Name: tab.Label})
+//			dst.Leaf(rects[i], ggui.SemanticsNode{Role: ggui.RoleTab, Name: tab.Label})
 //		}
 //	})
-func (c *Canvas) Node(r Rect, n Node, fn func(dst *Canvas)) {
+func (c *Canvas) Node(r Rect, n SemanticsNode, fn func(dst *Canvas)) {
 	c.scoped(c.addSem(r, n, nil), fn)
 }
 
@@ -213,11 +213,11 @@ func (c *Canvas) SemanticRef(h any) SemRef {
 
 // nodeOf is what a handler says about itself: its own Describe, else its
 // Role and Name with Inert folded into Disabled.
-func nodeOf(h any) Node {
+func nodeOf(h any) SemanticsNode {
 	if d, ok := h.(Describer); ok {
 		return d.Describe()
 	}
-	var n Node
+	var n SemanticsNode
 	if s, ok := h.(Semantic); ok {
 		n.Role, n.Name = s.Semantics()
 	}
@@ -232,7 +232,7 @@ func nodeOf(h any) Node {
 // of view is kept and flagged Offscreen rather than dropped, with full
 // holding the bounds it would have had: an assistive technology scrolls to
 // what it cannot see.
-func (c *Canvas) addSem(r Rect, n Node, h any) SemRef {
+func (c *Canvas) addSem(r Rect, n SemanticsNode, h any) SemRef {
 	if !c.describing() {
 		return SemRef{}
 	}
@@ -362,20 +362,20 @@ func (s semSource) Fill(i int, dst *SemNode) {
 	}
 }
 
-func sameNode(a, b *Node) bool {
+func sameNode(a, b *SemanticsNode) bool {
 	return sameKind(a, b) && sameState(a, b) && sameText(a, b)
 }
 
 // sameKind reports whether a and b describe the same kind of element:
 // what it is, what it is called, how deep it sits and what it can do.
-func sameKind(a, b *Node) bool {
+func sameKind(a, b *SemanticsNode) bool {
 	return a.Role == b.Role && a.Name == b.Name && a.Description == b.Description &&
 		a.Level == b.Level && a.Actions == b.Actions
 }
 
 // sameState reports whether a and b stand the same: value, check,
 // expansion, selection, whether they take input or show, and range.
-func sameState(a, b *Node) bool {
+func sameState(a, b *SemanticsNode) bool {
 	return a.Value == b.Value && a.Checked == b.Checked && a.Expanded == b.Expanded &&
 		a.Selected == b.Selected && a.Disabled == b.Disabled && a.Offscreen == b.Offscreen &&
 		a.Min == b.Min && a.Max == b.Max && a.Now == b.Now
@@ -383,7 +383,7 @@ func sameState(a, b *Node) bool {
 
 // sameText reports whether a and b have the same caret and selection and
 // were laid out in the same runs.
-func sameText(a, b *Node) bool {
+func sameText(a, b *SemanticsNode) bool {
 	return a.SelStart == b.SelStart && a.SelEnd == b.SelEnd &&
 		(a.Runs == nil) == (b.Runs == nil) && slices.EqualFunc(a.Runs, b.Runs, func(a, b TextRun) bool {
 		return a.Start == b.Start && a.End == b.End && a.Rect == b.Rect &&
@@ -393,7 +393,7 @@ func sameText(a, b *Node) bool {
 
 // Describers may reuse their buffers next frame. Detach every mutable part
 // of the description before publishing it to readers on other threads.
-func freezeNode(n Node) Node {
+func freezeNode(n SemanticsNode) SemanticsNode {
 	n.Runs = slices.Clone(n.Runs)
 	for i := range n.Runs {
 		n.Runs[i].Stops = slices.Clone(n.Runs[i].Stops)
@@ -444,7 +444,7 @@ const (
 // Actions come from outside the pointer and the keyboard: a screen reader
 // user activates a button from a rotor, drags a slider with a gesture that
 // never touches it, or types into a field through the platform's own text
-// API. The tree says what each node accepts through Node.Actions; this is
+// API. The tree says what each node accepts through SemanticsNode.Actions; this is
 // the side that carries them out.
 //
 // Every entry point marshals onto the UI goroutine through Post and returns

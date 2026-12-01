@@ -115,7 +115,7 @@ func (w *ImageWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Paint implements ggui.Widget.
 func (w *ImageWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if w.alt != "" {
-		dst.Leaf(r, ggui.Node{Role: ggui.RoleImage, Name: w.alt})
+		dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleImage, Name: w.alt})
 	}
 	if dst == nil || dst.Image == nil || w.img == nil || w.img.Bounds().Empty() {
 		return
@@ -657,7 +657,7 @@ func (a *AsyncImageWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	if a.inner.alt != "" {
-		dst.Leaf(r, ggui.Node{Role: ggui.RoleImage, Name: a.inner.alt})
+		dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleImage, Name: a.inner.alt})
 	}
 	if p := a.shown(); p != nil {
 		dst.Paint(p, r)

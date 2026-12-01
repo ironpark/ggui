@@ -650,10 +650,12 @@ func (f *EachWidget[T, K]) paintRow(dst *ggui.Canvas, w ggui.Widget, rc ggui.Rec
 // described: EachKeyed's rows and Reorderable's alike, so that "item 3 of
 // 200" is said of both the same way. Each paints its rows itself: a shared
 // painting helper between them cost a list of rows at rest 6% a frame.
-func listNode(n int) ggui.Node { return ggui.Node{Role: ggui.RoleList, Min: 1, Max: float64(n)} }
+func listNode(n int) ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleList, Min: 1, Max: float64(n)}
+}
 
-func listItem(i, n int) ggui.Node {
-	return ggui.Node{Role: ggui.RoleListItem, Min: 1, Now: float64(i + 1), Max: float64(n)}
+func listItem(i, n int) ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleListItem, Min: 1, Now: float64(i + 1), Max: float64(n)}
 }
 
 func (f *EachWidget[T, K]) checkConfig() {

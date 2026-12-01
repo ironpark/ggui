@@ -82,8 +82,8 @@ func (d *described) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(40, 20))
 }
 func (d *described) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Describe(r, d) }
-func (d *described) Describe() ggui.Node {
-	return ggui.Node{Role: ggui.RoleButton, Name: "before", Value: d.value}
+func (d *described) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: ggui.RoleButton, Name: "before", Value: d.value}
 }
 
 func TestPanelSnapshotTracksLiveValues(t *testing.T) {

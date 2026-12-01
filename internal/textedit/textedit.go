@@ -307,11 +307,11 @@ func (e *Editor) MoveBy(dir int, word, extend bool) {
 	case dir < 0 && word:
 		pos = prevWord(e.Text, pos)
 	case dir < 0:
-		pos = PrevGrapheme(e.Text, pos)
+		pos = grapheme.Prev(e.Text, pos)
 	case word:
 		pos = nextWord(e.Text, pos)
 	default:
-		pos = NextGrapheme(e.Text, pos)
+		pos = grapheme.Next(e.Text, pos)
 	}
 	e.MoveTo(pos, extend)
 }
@@ -322,7 +322,7 @@ func (e *Editor) Backspace(word bool) {
 		if e.Caret <= 0 {
 			return
 		}
-		e.Anchor = xutil.Pick(word, prevWord(e.Text, e.Caret), PrevGrapheme(e.Text, e.Caret))
+		e.Anchor = xutil.Pick(word, prevWord(e.Text, e.Caret), grapheme.Prev(e.Text, e.Caret))
 		if e.Anchor == e.Caret {
 			return
 		}
@@ -336,29 +336,13 @@ func (e *Editor) DeleteForward(word bool) {
 		if e.Caret >= len(e.Text) {
 			return
 		}
-		e.Anchor = xutil.Pick(word, nextWord(e.Text, e.Caret), NextGrapheme(e.Text, e.Caret))
+		e.Anchor = xutil.Pick(word, nextWord(e.Text, e.Caret), grapheme.Next(e.Text, e.Caret))
 		if e.Anchor == e.Caret {
 			return
 		}
 	}
 	e.Replace("")
 }
-
-// Bounds returns the byte offsets where the clusters of s start, and len(s)
-// last: what stepping through s with NextGrapheme finds, found at once. The
-// slice is shared: do not change it.
-func Bounds(s string) []int { return grapheme.Bounds(s) }
-
-// AppendBounds appends what Bounds returns to dst, without keeping it: for
-// a caller that steps through each string once and reuses dst, as a
-// terminal drawing new rows every frame does.
-func AppendBounds(dst []int, s string) []int { return grapheme.AppendBounds(dst, s) }
-
-// NextGrapheme returns the byte offset after the cluster starting at i.
-func NextGrapheme(s string, i int) int { return grapheme.Next(s, i) }
-
-// PrevGrapheme returns the byte offset of the cluster ending at i.
-func PrevGrapheme(s string, i int) int { return grapheme.Prev(s, i) }
 
 // SelectLine selects the line around i, from the hard line break before
 // it to the one after, which stays unselected: what a triple-click selects.
@@ -382,7 +366,7 @@ func (e *Editor) SelectWord(pos int) {
 	}
 	// The cluster holding pos, or at the end the last one; its first rune
 	// gives the class.
-	pos = PrevGrapheme(e.Text, NextRune(e.Text, pos))
+	pos = grapheme.Prev(e.Text, NextRune(e.Text, pos))
 	r, _ := utf8.DecodeRuneInString(e.Text[pos:])
 	class := runeClass(r)
 	e.Anchor, e.Caret = runStart(e.Text, pos, class), runEnd(e.Text, pos, class)
@@ -429,13 +413,13 @@ func prevWord(s string, i int) int {
 	if i == 0 {
 		return 0
 	}
-	r, _ := utf8.DecodeRuneInString(s[PrevGrapheme(s, i):])
+	r, _ := utf8.DecodeRuneInString(s[grapheme.Prev(s, i):])
 	return runStart(s, i, runeClass(r))
 }
 
 // runStart returns the start of the run of class that ends at i, cluster
 // by cluster, each taking the class of its first rune. The clusters are
-// found forward from the start of each line, as NextGrapheme finds them, so
+// found forward from the start of each line, as grapheme.Next finds them, so
 // the edges agree with the arrows'.
 func runStart(s string, i, class int) int {
 	for i > 0 {
@@ -444,7 +428,7 @@ func runStart(s string, i, class int) int {
 			line--
 		}
 		var starts []int
-		for j := line; j < i; j = NextGrapheme(s, j) {
+		for j := line; j < i; j = grapheme.Next(s, j) {
 			starts = append(starts, j)
 		}
 		for _, start := range slices.Backward(starts) {
@@ -464,7 +448,7 @@ func runEnd(s string, i, class int) int {
 		if r, _ := utf8.DecodeRuneInString(s[i:]); runeClass(r) != class {
 			break
 		}
-		i = NextGrapheme(s, i)
+		i = grapheme.Next(s, i)
 	}
 	return i
 }
@@ -477,11 +461,4 @@ func nextWord(s string, i int) int {
 	}
 	r, _ := utf8.DecodeRuneInString(s[i:])
 	return runEnd(s, runEnd(s, i, runeClass(r)), spaceClass)
-}
-
-// GraphemeRuns yields the maximal runs of s, as byte ranges, whose
-// graphemes pick maps to one value, with that value; it stops when yield
-// returns false.
-func GraphemeRuns[K comparable](s string, pick func(g string) K, yield func(start, end int, k K) bool) {
-	grapheme.Runs(s, pick, yield)
 }

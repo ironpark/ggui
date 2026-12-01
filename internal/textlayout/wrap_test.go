@@ -12,7 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/ironpark/ggui/internal/fontsys"
-	"github.com/ironpark/ggui/internal/textedit"
+	"github.com/ironpark/ggui/internal/grapheme"
 )
 
 func TestWrapSpansCoverTheTextWithinWidth(t *testing.T) {
@@ -144,7 +144,7 @@ func TestWrapKeepsNoTextItWasGiven(t *testing.T) {
 	}
 	// Stepping by grapheme remembers the line it last stepped in, and the
 	// text it is in: step in another.
-	textedit.NextGrapheme("elsewhere", 0)
+	grapheme.Next("elsewhere", 0)
 	buf, doc = nil, "" //nolint:ineffassign // drop the text, so that only a cache could keep it
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
@@ -163,8 +163,8 @@ func TestWrapKeepsNoTextItWasGiven(t *testing.T) {
 // what breakWord must find, in fewer measures.
 func breakWordByCluster(p string, lineStart, wend int, width func(a, b int) float64, maxW float64, lines []Span) ([]Span, int) {
 	for j := lineStart; j < wend; {
-		k := textedit.NextGrapheme(p, j)
-		if k < wend && width(lineStart, textedit.NextGrapheme(p, k)) > maxW {
+		k := grapheme.Next(p, j)
+		if k < wend && width(lineStart, grapheme.Next(p, k)) > maxW {
 			lines = append(lines, Span{lineStart, k})
 			lineStart, j = k, k
 			continue
@@ -189,7 +189,7 @@ func TestBreakWordBreaksWhereEachClusterInTurnDoes(t *testing.T) {
 	for _, w := range words {
 		width := func(a, b int) float64 { return Width(w[a:b], face) }
 		for _, maxW := range []float64{1, 9, 31, 80, 157, 400} {
-			for _, start := range []int{0, textedit.NextGrapheme(w, 0)} {
+			for _, start := range []int{0, grapheme.Next(w, 0)} {
 				got, gotStart := breakWord(w, start, len(w), width, maxW, nil)
 				want, wantStart := breakWordByCluster(w, start, len(w), width, maxW, nil)
 				if !slices.Equal(got, want) || gotStart != wantStart {
