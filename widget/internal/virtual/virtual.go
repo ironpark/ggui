@@ -11,7 +11,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // Fixed returns the rows [first, last) of n, each pitch apart (a row's
@@ -38,7 +38,7 @@ func clampIndex(v float64, lo, hi int) int {
 	if v >= float64(hi) {
 		return hi
 	}
-	return gem.Clamp(int(v), lo, hi)
+	return xutil.Clamp(int(v), lo, hi)
 }
 
 // Estimate places rows of any size: each at the size it had when last

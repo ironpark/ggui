@@ -7,7 +7,7 @@ package kinetics
 import (
 	"math"
 
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // RubberReach is how far past an end, as a share of the viewport's
@@ -34,7 +34,7 @@ func Rubber(raw, d, lo, hi, extent float64, momentum bool) float64 {
 	if next >= lo && next <= hi || raw < lo && d > 0 && next <= hi || raw > hi && d < 0 && next >= lo {
 		return next
 	}
-	edge := gem.Pick(next < lo, lo, hi)
+	edge := xutil.Pick(next < lo, lo, hi)
 	from := edge
 	if next < lo && raw < lo || next > hi && raw > hi {
 		from = raw
@@ -71,10 +71,10 @@ func SnapTarget(pos, end, step, from, dir float64, paging bool) float64 {
 	if paging {
 		t = math.Round(from / step)
 		if math.Abs(pos-from) > step/6 {
-			t = gem.Pick(dir > 0, math.Ceil(n), math.Floor(n))
+			t = xutil.Pick(dir > 0, math.Ceil(n), math.Floor(n))
 		}
 	}
-	v := gem.Clamp(t*step, 0, end)
+	v := xutil.Clamp(t*step, 0, end)
 	if !paging && math.Abs(end-pos) < math.Abs(v-pos) {
 		v = end
 	}

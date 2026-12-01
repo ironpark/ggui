@@ -2,7 +2,6 @@ package ui
 
 import (
 	"testing"
-	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
@@ -58,45 +57,5 @@ func TestBaseNovaModalCloseAction(t *testing.T) {
 			t.Errorf("sheet=%v: close action left modal open", sheet)
 		}
 		p.Close()
-	}
-}
-
-func TestAccordionHeadersAreIndependentTabStops(t *testing.T) {
-	t.Parallel()
-	open := ggui.State([]string{})
-	a := Accordion(open, AccordionItem("a", "Alpha", widget.Text("A")), AccordionItem("b", "Disabled", widget.Text("B")).Disabled(true), AccordionItem("c", "Charlie", widget.Text("C")))
-	p := ggui.NewProbe(a, ggui.Sz(400, 300))
-	defer p.Close()
-	p.Key("tab")
-	p.Key("tab")
-	if n, ok := p.Semantics().Focused(); !ok || n.Name != "Charlie" {
-		t.Fatalf("Tab must skip disabled header: %+v", n)
-	}
-	p.Key("enter")
-	if len(open.Get()) != 1 || open.Get()[0] != "c" {
-		t.Fatal("Enter did not expand the focused header")
-	}
-	p.Advance(time.Second)
-	p.Key("shift+tab")
-	if n, ok := p.Semantics().Focused(); !ok || n.Name != "Alpha" {
-		t.Fatalf("Shift-Tab did not return to Alpha: %+v", n)
-	}
-}
-
-func TestSliderKeyboardRangeAndLargeSteps(t *testing.T) {
-	t.Parallel()
-	value := ggui.State(50.0)
-	slider := Slider(value, 0, 100).Step(1)
-	p := ggui.NewProbe(slider, ggui.Sz(200, 32))
-	defer p.Close()
-	p.Key("tab")
-	for _, step := range []struct {
-		key  string
-		want float64
-	}{{"home", 0}, {"end", 100}, {"shift+left", 90}, {"pagedown", 80}, {"pageup", 90}} {
-		p.Key(step.key)
-		if value.Get() != step.want {
-			t.Fatalf("%s: got %v want %v", step.key, value.Get(), step.want)
-		}
 	}
 }

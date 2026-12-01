@@ -9,12 +9,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/paragraph"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/widget/internal/editlayout"
 )
@@ -26,7 +26,7 @@ import (
 // adds the themed box around it.
 //
 // Text comes in through the platform IME (a patched copy of Ebitengine's
-// exp/textinput, in internal/platform/textinput), so composed
+// exp/textinput, in internal/platform/ime), so composed
 // scripts such as Korean and Japanese work, with the composition shown
 // underlined in place. Keys: arrows (with Shift to select, Alt or Ctrl to
 // jump words, ⌘ on macOS to reach the ends), Home and End, Backspace and
@@ -557,7 +557,7 @@ func (t *TextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		t.resolved.Color = style.Muted
 	}
 	t.muted, t.selection = style.Muted, style.Selection
-	w := gem.Bounded(c.MaxW, t.minWidth)
+	w := xutil.Bounded(c.MaxW, t.minWidth)
 	if !t.multiline {
 		return c.Constrain(ggui.Sz(w, t.height()))
 	}

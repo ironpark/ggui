@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
-	"github.com/ironpark/ggui/cmd/ggui/internal/shared"
+	"github.com/ironpark/ggui/cmd/ggui/internal/robustio"
 )
 
 // WasmName is the binary's file name, beside the page.
@@ -156,7 +156,7 @@ func Optimize(ctx context.Context, path, flags string, logf func(string, ...any)
 		os.Remove(tmp)
 		return err
 	}
-	if err := shared.Rename(tmp, path); err != nil {
+	if err := robustio.Rename(tmp, path); err != nil {
 		os.Remove(tmp)
 		return err
 	}

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -150,7 +150,7 @@ func (t *TransitionWidget) drive(progress float64, leaving bool) {
 // A leaving effect paints without accepting input. Call on each frame when
 // using a Motion to coordinate a panel and its backdrop.
 func (t *TransitionWidget) Progress(value float64, leaving bool) *TransitionWidget {
-	t.drive(gem.Clamp(value, 0, 1), leaving)
+	t.drive(xutil.Clamp(value, 0, 1), leaving)
 	return t
 }
 
@@ -181,7 +181,7 @@ func (t *TransitionWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Retain(at, transitionSlot, transitionStart{start})
 		p = 1
 		if t.duration > 0 {
-			p = gem.Clamp(float64(now.Sub(start))/float64(t.duration), 0, 1)
+			p = xutil.Clamp(float64(now.Sub(start))/float64(t.duration), 0, 1)
 		}
 		if p < 1 {
 			ggui.Now() // a frame for the next step
@@ -256,7 +256,7 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 		// whatever it was on the first frame. Tweened.Set reads it here too,
 		// so nothing changes under a run already in flight.
 		ggui.Watch(show, func(v bool) {
-			target := gem.Pick(v, 1.0, 0.0)
+			target := xutil.Pick(v, 1.0, 0.0)
 			if reduced || t.reduced {
 				p.Jump(target)
 				return
@@ -268,7 +268,7 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 			if !shown && (v == 0 || reduced || t.reduced) {
 				return Box()
 			}
-			t.drive(gem.Pick(reduced || t.reduced, 1.0, v), !shown)
+			t.drive(xutil.Pick(reduced || t.reduced, 1.0, v), !shown)
 			return t
 		})
 		return &presenceWidget{
@@ -276,7 +276,7 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 			onLayout: func(env ggui.Env) {
 				reduced = env.ReducedMotion()
 				if reduced {
-					target := gem.Pick(ggui.Untrack(show.Get), 1.0, 0.0)
+					target := xutil.Pick(ggui.Untrack(show.Get), 1.0, 0.0)
 					if ggui.Untrack(p.Get) != target || p.Target() != target {
 						p.Jump(target)
 					}
@@ -347,13 +347,13 @@ func (e *switchEntry) end() time.Time {
 func (e *switchEntry) progress(now time.Time) float64 {
 	d := e.d
 	if d <= 0 {
-		return gem.Pick(e.leaving, 0.0, 1.0)
+		return xutil.Pick(e.leaving, 0.0, 1.0)
 	}
 	moved := float64(now.Sub(e.since)) / float64(d)
 	if e.leaving {
-		return gem.Clamp(e.from-moved, 0, 1)
+		return xutil.Clamp(e.from-moved, 0, 1)
 	}
-	return gem.Clamp(e.from+moved, 0, 1)
+	return xutil.Clamp(e.from+moved, 0, 1)
 }
 
 // Switcher builds a subtree for key's value, as Key does, and cross-fades
@@ -456,7 +456,7 @@ func (s *SwitcherWidget[K]) change(v K, scope ggui.Scope, first bool) {
 		}
 		others = true
 	}
-	e := &switchEntry{since: now, from: gem.Pick(first, 1.0, 0.0), d: s.enter}
+	e := &switchEntry{since: now, from: xutil.Pick(first, 1.0, 0.0), d: s.enter}
 	e.waiting = s.sequential && others
 	child, dispose := scope.Mount(func() ggui.Widget { return s.build(v) })
 	e.dispose = dispose
@@ -528,7 +528,7 @@ func (b *switcherBody[K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			s.sizes = append(s.sizes, ggui.Size{})
 			continue
 		}
-		e.t.drive(gem.Pick(s.reduced, 1.0, e.progress(now)), e.leaving)
+		e.t.drive(xutil.Pick(s.reduced, 1.0, e.progress(now)), e.leaving)
 		moving = moving || e.leaving || e.t.progress < 1
 		size := e.t.Layout(c.Loosen(), env)
 		s.sizes = append(s.sizes, size)

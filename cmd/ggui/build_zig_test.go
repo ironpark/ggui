@@ -14,7 +14,7 @@ import (
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/config"
 	"github.com/ironpark/ggui/cmd/ggui/internal/linux/linuxtest"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
 )
 
@@ -88,9 +88,9 @@ func main() {
 func runBuildCapture(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var said, stdout, stderr bytes.Buffer
-	saved := ui.Stderr
-	ui.Stderr = ui.New(&said)
-	defer func() { ui.Stderr = saved }()
+	saved := termui.Stderr
+	termui.Stderr = termui.New(&said)
+	defer func() { termui.Stderr = saved }()
 	code := run(args, &stdout, &stderr)
 	return code, stdout.String(), said.String() + stderr.String()
 }

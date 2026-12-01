@@ -13,7 +13,7 @@ import (
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/i18n"
 	"github.com/ironpark/ggui/cmd/ggui/internal/project"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
 var i18nCmd = &command{
@@ -184,7 +184,7 @@ func (f *i18nFlags) find(pos []string, flagFuncs []i18n.Func) (*i18n.Sources, er
 	// ggui.toml was checked as it was read.
 	wrappers, _ := i18n.ParseFuncs(proj.Config.I18n.Funcs, proj.Config.I18n.Plurals)
 	wrappers = append(wrappers, flagFuncs...)
-	s := ui.Stderr.Step("Reading the sources", ui.QuietStart())
+	s := termui.Stderr.Step("Reading the sources", termui.QuietStart())
 	src, err := i18n.Find(root, f.globs, wrappers...)
 	s.Stop()
 	if src == nil {
@@ -272,7 +272,7 @@ func printCheck(w io.Writer, src *i18n.Sources, o i18n.Options) bool {
 // printLines writes lines as doctor writes its checks, with a count at
 // the end.
 func printLines(w io.Writer, lines []checkLine) {
-	o := ui.For(w)
+	o := termui.For(w)
 	statusWidth := 4
 	status := func(s string) string { return fmt.Sprintf("%-4s", s) }
 	if o.Terminal() {
@@ -321,7 +321,7 @@ func printLines(w io.Writer, lines []checkLine) {
 // out. JSON catalogs are written; the entries a Go catalog lacks are
 // printed on w, as Go, for its author to paste.
 func extract(w io.Writer, src *i18n.Sources, lang, out string) error {
-	log := ui.Stderr
+	log := termui.Stderr
 	for _, sk := range src.Skipped {
 		log.Warn("cannot extract the message of %s at %s: it is not a string literal", sk.Call, sk.Pos)
 	}
@@ -363,14 +363,14 @@ func extractLang(src *i18n.Sources, lang, out string, messages, plurals int) err
 	if err := c.WriteJSON(); err != nil {
 		return err
 	}
-	ui.Stderr.Success("Wrote %s: %d messages and %d plural messages to translate into %s", ui.Stderr.Cyan(shortPath(out)), messages, plurals, lang)
+	termui.Stderr.Success("Wrote %s: %d messages and %d plural messages to translate into %s", termui.Stderr.Cyan(shortPath(out)), messages, plurals, lang)
 	return nil
 }
 
 // extractCatalog adds to c what it lacks: a JSON catalog is written, a
 // Go catalog's missing entries are printed on w to paste.
 func extractCatalog(w io.Writer, src *i18n.Sources, c *i18n.Catalog) error {
-	log := ui.Stderr
+	log := termui.Stderr
 	added, padded := c.Add(src)
 	if len(added)+len(padded) == 0 {
 		log.Info("%s has every message", c)
@@ -384,7 +384,7 @@ func extractCatalog(w io.Writer, src *i18n.Sources, c *i18n.Catalog) error {
 		return nil
 	}
 	log.Info("%s lacks %s; its entries follow, to paste", c, count(len(added), len(padded)))
-	o := ui.For(w)
+	o := termui.For(w)
 	fmt.Fprintln(w, o.Dim(fmt.Sprintf("// %s", c)))
 	if len(added) > 0 {
 		fmt.Fprintln(w, o.Dim("// Messages:"))

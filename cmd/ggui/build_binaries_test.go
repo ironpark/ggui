@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/linux/linuxtest"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
 func tinyWithHelper(t *testing.T) string {
@@ -68,9 +68,9 @@ func TestBuildCompanionBinariesAcrossTargets(t *testing.T) {
 		t.Helper()
 		out := t.TempDir()
 		var said, stdout, stderr bytes.Buffer
-		saved := ui.Stderr
-		ui.Stderr = ui.New(&said)
-		defer func() { ui.Stderr = saved }()
+		saved := termui.Stderr
+		termui.Stderr = termui.New(&said)
+		defer func() { termui.Stderr = saved }()
 		wd, err := os.Getwd()
 		if err != nil {
 			t.Fatal(err)

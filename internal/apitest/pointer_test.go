@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -190,7 +190,7 @@ func TestAPopupShowsTheArrowOverWhatItCovers(t *testing.T) {
 			t.Errorf("modal=%v: over a link in the popup the cursor is %v, want its hand", modal, got)
 		}
 		p.Move(ggui.Pt(250, 250))
-		if got, want := p.Cursor(), gem.Pick(modal, ggui.CursorShape(ggui.CursorShapeDefault), ggui.CursorShape(ggui.CursorShapeText)); got != want {
+		if got, want := p.Cursor(), xutil.Pick(modal, ggui.CursorShape(ggui.CursorShapeDefault), ggui.CursorShape(ggui.CursorShapeText)); got != want {
 			t.Errorf("modal=%v: outside the open popup the cursor is %v, want %v", modal, got, want)
 		}
 		p.Close()

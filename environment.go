@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/property"
 )
@@ -368,7 +368,7 @@ func equalColor(a, b color.Color) bool {
 		return aNil && bNil
 	}
 	if IsEnvColor(a) || IsEnvColor(b) {
-		return gem.Same(a, b)
+		return xutil.Same(a, b)
 	}
 	ar, ag, ab, aa := a.RGBA()
 	br, bg, bb, ba := b.RGBA()
@@ -494,7 +494,7 @@ func (e Env) WithText(s TextStyle) Env {
 // WithTextReplaced replaces the inherited text style, including zero fields.
 // Use WithText to merge a partial style instead.
 func (e Env) WithTextReplaced(s TextStyle) Env {
-	if gem.Same(s, e.text) {
+	if xutil.Same(s, e.text) {
 		return e
 	}
 	val := any(s)
@@ -587,7 +587,7 @@ func (k EnvKey[T]) equal(a, b T) bool {
 	if k.same != nil {
 		return k.same.fn(a, b)
 	}
-	return gem.Same(a, b)
+	return xutil.Same(a, b)
 }
 
 // With returns e with v stored under k for the subtree below. Storing the

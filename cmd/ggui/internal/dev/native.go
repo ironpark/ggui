@@ -27,7 +27,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/gosrc"
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
 	"github.com/ironpark/ggui/cmd/ggui/internal/proc"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/viewer"
 	"github.com/ironpark/ggui/cmd/ggui/internal/watch"
 )
@@ -98,10 +98,10 @@ type Native struct {
 	parse   *bool              // whether this program parses the project's Go
 
 	viewer   Viewer
-	keep     *keeper       // the state the app keeps across restarts, with Watch
-	handWait time.Duration // handTimeout, or a test's
-	out      *ui.Output    // Log, styled
-	step     *ui.Step      // the build of stepID, while it runs
+	keep     *keeper        // the state the app keeps across restarts, with Watch
+	handWait time.Duration  // handTimeout, or a test's
+	out      *termui.Output // Log, styled
+	step     *termui.Step   // the build of stepID, while it runs
 	stepID   int
 	tail     *tail     // the end of what the running app wrote to stderr
 	changed  time.Time // when the change being built was seen
@@ -122,9 +122,9 @@ type Settings struct {
 }
 
 // say returns ggui's own messages' Output: Log, each line marked ggui.
-func (n *Native) say() *ui.Output {
+func (n *Native) say() *termui.Output {
 	if n.out == nil {
-		n.out = ui.For(n.Log).Prefixed("ggui")
+		n.out = termui.For(n.Log).Prefixed("ggui")
 	}
 	return n.out
 }
@@ -249,7 +249,7 @@ func (n *Native) watchSources(ctx context.Context) (chan watch.Change, error) {
 		return WatchSet(ctx, lo, n.Package, extra, ig)
 	}
 	// go list may have modules to download first.
-	s := n.say().Step("finding the files to watch", ui.QuietStart())
+	s := n.say().Step("finding the files to watch", termui.QuietStart())
 	set, err := list(ctx)
 	s.Stop()
 	if err != nil {
@@ -460,9 +460,9 @@ func (n *Native) launch(ctx context.Context, id int, batch []string) {
 	n.tracef("build %d starts", id)
 	// The spinner turns only while no app runs: the app writes to the
 	// terminal unseen, and a frame would land in its output.
-	opts := []ui.StepOption{ui.QuietStart(), ui.NoElapsed()}
+	opts := []termui.StepOption{termui.QuietStart(), termui.NoElapsed()}
 	if n.app != nil {
-		opts = append(opts, ui.NoSpin())
+		opts = append(opts, termui.NoSpin())
 	}
 	n.step, n.stepID = n.say().Step("building the app", opts...), id
 	tags := n.Tags // a reload may replace them while this build runs

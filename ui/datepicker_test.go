@@ -124,3 +124,48 @@ func TestCalendarWeekdayAndMonthLabelsLocalize(t *testing.T) {
 		t.Fatalf("weekday headings %q, want Monday-first Korean labels", days)
 	}
 }
+
+func TestInlineDatePickerPreservesBrowsedMonthAcrossClosedRebuild(t *testing.T) {
+	t.Parallel()
+	selected := ggui.State(time.Date(2026, time.March, 15, 0, 0, 0, 0, time.UTC))
+	rev := ggui.State(0)
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = rev.Get()
+			return widget.Padding(ui.DatePicker(selected).Name("Due"), 16)
+		})
+	}, ggui.Sz(480, 420))
+	defer p.Close()
+	p.Frame()
+
+	// Open the popup and step forward one month (March -> April 2026).
+	trigger, ok := p.Semantics().Find(ggui.RoleButton, "Due")
+	if !ok {
+		t.Fatal("DatePicker trigger not found")
+	}
+	p.Click(trigger.Rect.Center())
+	p.Advance(time.Second)
+	nextBtn, ok := p.Semantics().Find(ggui.RoleButton, "Next month")
+	if !ok {
+		t.Fatalf("Next month button not found; tree:\n%s", p.Semantics())
+	}
+	p.Click(nextBtn.Rect.Center())
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleText, "April 2026"); !ok {
+		t.Fatalf("expected April 2026 heading after clicking Next month; tree:\n%s", p.Semantics())
+	}
+
+	// Close the popup, rebuild the enclosing Reactive block while closed, then reopen.
+	p.Type(ggui.Mods{}, ggui.KeyEscape)
+	p.Advance(time.Second)
+	rev.Set(1)
+	p.Frame()
+
+	trigger, _ = p.Semantics().Find(ggui.RoleButton, "Due")
+	p.Click(trigger.Rect.Center())
+	p.Advance(time.Second)
+	if _, ok := p.Semantics().Find(ggui.RoleText, "April 2026"); !ok {
+		t.Fatalf("rebuilt DatePicker lost browsed month April 2026 while closed; tree:\n%s", p.Semantics())
+	}
+}

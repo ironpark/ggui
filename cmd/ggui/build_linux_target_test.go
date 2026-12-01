@@ -13,9 +13,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ironpark/ggui/cmd/ggui/internal/build"
 	"github.com/ironpark/ggui/cmd/ggui/internal/linux/linuxtest"
 	"github.com/ironpark/ggui/cmd/ggui/internal/scaffold"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
 // buildLinux runs ggui build --target linux on dir into a new directory
@@ -24,9 +25,9 @@ func buildLinux(t *testing.T, dir string, args ...string) (string, int, string) 
 	t.Helper()
 	out := t.TempDir()
 	var said, stdout, stderr bytes.Buffer
-	saved := ui.Stderr
-	ui.Stderr = ui.New(&said)
-	defer func() { ui.Stderr = saved }()
+	saved := termui.Stderr
+	termui.Stderr = termui.New(&said)
+	defer func() { termui.Stderr = saved }()
 	code := run(append([]string{"build", dir, "--target", "linux", "--out", out}, args...), &stdout, &stderr)
 	return out, code, said.String() + stderr.String()
 }
@@ -131,8 +132,8 @@ func TestBuildLinuxFormatFlag(t *testing.T) {
 		"tar":           {"tar"},
 		"deb, RPM,deb,": {"deb", "rpm"},
 	} {
-		if got, err := parseFormats(in); err != nil || !slices.Equal(got, want) {
-			t.Errorf("parseFormats(%q) = %v, %v; want %v", in, got, err, want)
+		if got, err := build.ParseLinuxFormats(in); err != nil || !slices.Equal(got, want) {
+			t.Errorf("ParseLinuxFormats(%q) = %v, %v; want %v", in, got, err, want)
 		}
 	}
 }

@@ -11,7 +11,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/svgx"
 )
 
@@ -35,7 +35,7 @@ const (
 
 // svgScratch pools CPU RGBA images so steady-state SVG animation allocates
 // zero pixel buffers.
-var svgScratch = gem.Pool[*image.RGBA]{New: func() *image.RGBA { return new(image.RGBA) }}
+var svgScratch = xutil.Pool[*image.RGBA]{New: func() *image.RGBA { return new(image.RGBA) }}
 
 func svgScratchRGBA(w, h int) *image.RGBA {
 	img := svgScratch.Get()

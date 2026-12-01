@@ -18,10 +18,10 @@ import (
 	"image"
 
 	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
-var theRGBAPool = gem.Pool[*image.RGBA]{
+var theRGBAPool = xutil.Pool[*image.RGBA]{
 	New: func() *image.RGBA {
 		return &image.RGBA{}
 	},
@@ -76,7 +76,7 @@ func releasePooledRGBA(rgba *image.RGBA) {
 // 128 pixels square.
 const mostPooledRGBA = 64 << 10
 
-var theAlphaPool = gem.Pool[*image.Alpha]{
+var theAlphaPool = xutil.Pool[*image.Alpha]{
 	New: func() *image.Alpha {
 		return &image.Alpha{}
 	},

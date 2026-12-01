@@ -476,3 +476,119 @@ func TestSidebarCustomDoesNotHoverPrecedingItem(t *testing.T) {
 		t.Fatalf("clicks: custom=%d item=%d, want custom=1 item=0", customClicks, itemClicks)
 	}
 }
+
+func TestInlineOffcanvasSidebarPreservesCollapsedToggleAcrossRebuilds(t *testing.T) {
+	t.Parallel()
+	page := ggui.State("inbox")
+	rev := ggui.State(0)
+	var latest *ui.SidebarWidget
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = rev.Get()
+			latest = ui.Sidebar(page,
+				ui.SidebarItem("inbox", "Inbox"),
+				ui.SidebarItem("sent", "Sent"),
+			).Collapsible(ui.SidebarCollapseOffcanvas)
+			return widget.Row(latest, widget.Expanded(widget.Text("main"))).Stretch()
+		})
+	}, ggui.Sz(500, 300))
+	defer p.Close()
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); !ok {
+		t.Fatalf("sidebar should start expanded; tree:\n%s", p.Semantics())
+	}
+
+	// Collapse manually and let it hide completely (s.hidden == true).
+	latest.Toggle()
+	p.Frame()
+	p.Advance(time.Second)
+	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); ok {
+		t.Fatal("sidebar should be hidden after collapsing offcanvas")
+	}
+
+	// Rebuild while completely hidden: the new instance must adopt the collapsed state
+	// on the VERY FIRST frame (no 1-frame flash).
+	rev.Set(1)
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); ok {
+		t.Fatal("inline offcanvas Sidebar flashed expanded or lost collapsed state on rebuild")
+	}
+}
+
+func TestInlineSidebarPreservesManualExpandFromCollapsedTrueAcrossRebuilds(t *testing.T) {
+	t.Parallel()
+	page := ggui.State("inbox")
+	rev := ggui.State(0)
+	var latest *ui.SidebarWidget
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = rev.Get()
+			latest = ui.Sidebar(page,
+				ui.SidebarItem("inbox", "Inbox"),
+				ui.SidebarItem("sent", "Sent"),
+			).Collapsible(ui.SidebarCollapseOffcanvas).Collapsed(true)
+			return widget.Row(latest, widget.Expanded(widget.Text("main"))).Stretch()
+		})
+	}, ggui.Sz(500, 300))
+	defer p.Close()
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); ok {
+		t.Fatal("sidebar configured Collapsed(true) should start hidden")
+	}
+
+	// Manually expand via Toggle, let it settle, then rebuild.
+	latest.Toggle()
+	p.Frame()
+	p.Advance(time.Second)
+	mainBefore, _ := p.Semantics().Find(ggui.RoleText, "main")
+	if mainBefore.Rect.Origin.X < 200 {
+		t.Fatalf("main text X = %v after Toggle(), want >= 200 (expanded sidebar)", mainBefore.Rect.Origin.X)
+	}
+
+	// Single frame after rebuild must NOT flash back to collapsed width!
+	rev.Set(1)
+	mainAfter, _ := p.Semantics().Find(ggui.RoleText, "main")
+	if mainAfter.Rect.Origin.X != mainBefore.Rect.Origin.X {
+		t.Fatalf("inline Sidebar flashed width on first rebuild frame: main X %v -> %v", mainBefore.Rect.Origin.X, mainAfter.Rect.Origin.X)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); !ok {
+		t.Fatal("inline Sidebar lost manual expanded state across rebuild when configured Collapsed(true)")
+	}
+}
+
+func TestUnownedDistinctSidebarsAtSameRectDoNotAdoptEachOther(t *testing.T) {
+	t.Parallel()
+	page := ggui.State("a")
+	// Built outside any keyed builder owner: distinct instances must stay isolated.
+	bar1 := ui.Sidebar(page, ui.SidebarItem("a", "Alpha"), ui.SidebarItem("b", "Beta"))
+	bar2 := ui.Sidebar(page, ui.SidebarItem("a", "Alpha"), ui.SidebarItem("b", "Beta"))
+	which := ggui.State(1)
+
+	p := ggui.NewProbe(ggui.View(which, func(n int) ggui.Widget {
+		if n == 1 {
+			return bar1
+		}
+		return bar2
+	}), ggui.Sz(300, 200))
+	defer p.Close()
+	p.Frame()
+	alpha, ok := p.FindRole(ggui.RoleTab, "Alpha")
+	if !ok {
+		t.Fatal("Alpha tab not found")
+	}
+	p.Click(alpha.Center())
+	p.Type(ggui.Mods{}, ggui.KeyEnd)
+	p.Frame()
+
+	// Swap to completely separate unowned bar2 at the same Rect.
+	which.Set(2)
+	p.Frame()
+	// Pressing Enter should not activate Beta on bar2 because bar2 should not have
+	// inherited bar1's focus or End highlight.
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if got := ggui.Untrack(page.Get); got != "a" {
+		t.Fatalf("unrelated Sidebar inherited focus/highlight and selected %q, want %q", got, "a")
+	}
+}

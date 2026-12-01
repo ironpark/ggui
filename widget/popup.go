@@ -4,8 +4,8 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -443,7 +443,7 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 	if p.point != nil {
 		// Point placement is clamped to the screen, so the whole width is
 		// available regardless of where the anchor happened to be.
-		anchor = ggui.Rct(ggui.Pt(gem.Clamp(p.point.X, 0, screen.W), gem.Clamp(p.point.Y, 0, screen.H)), ggui.Size{})
+		anchor = ggui.Rct(ggui.Pt(xutil.Clamp(p.point.X, 0, screen.W), xutil.Clamp(p.point.Y, 0, screen.H)), ggui.Size{})
 	}
 	rtl := p.env.Direction() == ggui.DirRTL
 	side := resolvePopupSide(p.side, rtl)
@@ -533,7 +533,7 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 	}
 	x, along := alignPopupTopBottom(anchor, size, p.align, p.alignOffset, rtl)
 	if screen.W != ggui.Unbounded {
-		x = gem.Clamp(x, edge, max(screen.W-edge-size.W, edge))
+		x = xutil.Clamp(x, edge, max(screen.W-edge-size.W, edge))
 	}
 	return size, ggui.Pt(x, y), along, side
 }
@@ -562,7 +562,7 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 	}
 	y, along := alignPopupLeftRight(anchor, size, p.align, p.alignOffset)
 	if screen.H != ggui.Unbounded {
-		y = gem.Clamp(y, edge, max(screen.H-edge-size.H, edge))
+		y = xutil.Clamp(y, edge, max(screen.H-edge-size.H, edge))
 	}
 	return size, ggui.Pt(x, y), along, side
 }

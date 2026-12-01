@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggui/cmd/ggui/internal/shared"
+	"github.com/ironpark/ggui/cmd/ggui/internal/robustio"
 )
 
 // touch writes a file and moves its modification time on, so a change is
@@ -33,14 +33,14 @@ func touch(t *testing.T, path, data string) {
 // scan that then finds nothing changed.
 func rename(t *testing.T, from, to string) {
 	t.Helper()
-	if err := shared.Rename(from, to); err != nil {
+	if err := robustio.Rename(from, to); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func remove(t *testing.T, path string) {
 	t.Helper()
-	if err := shared.Remove(path); err != nil {
+	if err := robustio.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 }

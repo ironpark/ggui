@@ -7,9 +7,9 @@ import (
 	"reflect"
 
 	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // Canvas is what a Widget paints into: the target image plus the frame's list
@@ -26,7 +26,7 @@ type Canvas struct {
 	inert   bool        // registers no hit regions: a widget on its way out
 	scope   *focusScope // the focus trap regions are registered under, if any
 	group   any         // what regions painted now belong to, for EachKeyed's eviction
-	space   *paintSpace // inside a Transform or a shape clip; see effects.go
+	space   *paintSpace // inside a Transform or a shape clip; see paint_effects.go
 	// enclosing is what the widget painting now set for those inside it to
 	// find; see Enclose.
 	enclosing any
@@ -405,7 +405,7 @@ func (c *Canvas) FocusStale() bool {
 		return false
 	}
 	for i := range f.prev {
-		if gem.Same(f.prev[i].key, f.focusKey) {
+		if xutil.Same(f.prev[i].key, f.focusKey) {
 			return false
 		}
 	}
@@ -424,7 +424,7 @@ func (c *Canvas) RestoreFocus(h KeyHandler) bool {
 	}
 	id := idOf(h)
 	for _, hit := range c.fs().hits {
-		if hit.key != nil && (gem.Same(hit.key, h) || id != nil && gem.Same(hit.id, id)) {
+		if hit.key != nil && (xutil.Same(hit.key, h) || id != nil && xutil.Same(hit.id, id)) {
 			c.RequestFocus(hit.key)
 			return true
 		}
@@ -435,7 +435,7 @@ func (c *Canvas) RestoreFocus(h KeyHandler) bool {
 // HasFocus reports whether h is the focused key handler, as of the start of
 // the paint.
 func (c *Canvas) HasFocus(h KeyHandler) bool {
-	return c != nil && h != nil && c.fs().focusKey != nil && gem.Same(c.fs().focusKey, h)
+	return c != nil && h != nil && c.fs().focusKey != nil && xutil.Same(c.fs().focusKey, h)
 }
 
 // FocusVisible reports whether focus, wherever it is, came there by the
@@ -789,7 +789,7 @@ func (f *frameState) claimKeyFocus(h *hitRegion) {
 	if h.key == nil {
 		return
 	}
-	if f.focusKey != nil && gem.Same(h.key, f.focusKey) {
+	if f.focusKey != nil && xutil.Same(h.key, f.focusKey) {
 		f.focusPainted = true
 	}
 	if f.focusClaim != nil {
@@ -833,10 +833,10 @@ func (f *frameState) adopt(h *hitRegion) {
 	// rebuilt in another's place, wherever it is now and whatever else held
 	// this Rect: a scroll and the scroll inside it are clipped to one
 	// viewport, and the outer must not take the inner's offset for its own.
-	if adoptsPointer && old.pointer != nil && !gem.Same(old.pointer, h.pointer) && !f.heldLastFrame(h.pointer) {
+	if adoptsPointer && old.pointer != nil && !xutil.Same(old.pointer, h.pointer) && !f.heldLastFrame(h.pointer) {
 		pointer.Adopt(old.pointer)
 	}
-	if adoptsKey && old.key != nil && !gem.Same(old.key, h.key) && !gem.Same(h.key, h.pointer) && !f.heldLastFrame(h.key) {
+	if adoptsKey && old.key != nil && !xutil.Same(old.key, h.key) && !xutil.Same(h.key, h.pointer) && !f.heldLastFrame(h.key) {
 		key.Adopt(old.key)
 	}
 }

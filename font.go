@@ -5,8 +5,8 @@ import (
 	"image"
 	"sync"
 
+	"github.com/ironpark/ggui/internal/bridge"
 	"github.com/ironpark/ggui/internal/fontsys"
-	"github.com/ironpark/ggui/internal/kernel"
 	"github.com/ironpark/ggui/internal/paragraph"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/third_party/text"
@@ -355,12 +355,12 @@ func (st TextStyle) engine() paragraph.Style {
 }
 
 // textEngineStyle is what package widget, whose text widgets lay their text
-// out with the engine directly, reaches through kernel.TextEngineStyle.
+// out with the engine directly, reaches through bridge.TextEngineStyle.
 func textEngineStyle(st TextStyle) (style paragraph.Style, generation uint64) {
 	return st.resolved().engine(), fontGen()
 }
 
-func init() { kernel.TextEngineStyle = textEngineStyle }
+func init() { bridge.TextEngineStyle = textEngineStyle }
 
 // RenderText draws s in st on the CPU, with no GPU, window or App, into an
 // image just large enough to hold it: for icons, thumbnails, files and

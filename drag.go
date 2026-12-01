@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // The drag session: what input does while something is dragged. A drag
@@ -186,7 +186,7 @@ func (in *inputState) hoverDropZone(d *appDrag, pos Point) *hitRegion {
 		if now != nil {
 			now.pointer.(DropTarget).DropHover(true)
 		}
-	} else if now != nil && (d.target == nil || !gem.Same(now.pointer, d.target.pointer)) {
+	} else if now != nil && (d.target == nil || !xutil.Same(now.pointer, d.target.pointer)) {
 		// The drop target was rebuilt in place under the drag: tell the new
 		// instance it is hovered.
 		now.pointer.(DropTarget).DropHover(true)

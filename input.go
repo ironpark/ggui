@@ -3,8 +3,8 @@ package ggui
 import (
 	"slices"
 
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/kinetics"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggwd"
 )
 
@@ -545,7 +545,7 @@ func (in *inputState) dispatchKeys(f frameInput) {
 		in.afterFocused(f, nil, 0, nil)
 		return
 	}
-	if prev := in.focused.key; !gem.Same(prev, cur.key) {
+	if prev := in.focused.key; !xutil.Same(prev, cur.key) {
 		// The tree was rebuilt: the region is the same, the widget new.
 		// An Adopter already took the old one's state over during paint;
 		// anything else is told it has focus now.

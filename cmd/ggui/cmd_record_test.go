@@ -15,7 +15,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/config"
 	"github.com/ironpark/ggui/cmd/ggui/internal/project"
 	"github.com/ironpark/ggui/cmd/ggui/internal/scaffold"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
 // The request and the report are what package record reads and writes;
@@ -182,9 +182,9 @@ func recordIn(t *testing.T, dir string, args ...string) (int, string, string) {
 	t.Helper()
 	t.Chdir(dir)
 	var said, stdout, stderr bytes.Buffer
-	saved := ui.Stderr
-	ui.Stderr = ui.New(&said)
-	defer func() { ui.Stderr = saved }()
+	saved := termui.Stderr
+	termui.Stderr = termui.New(&said)
+	defer func() { termui.Stderr = saved }()
 	code := run(append([]string{"record"}, args...), &stdout, &stderr)
 	return code, stdout.String(), said.String() + stderr.String()
 }

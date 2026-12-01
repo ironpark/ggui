@@ -18,7 +18,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
 	"github.com/ironpark/ggui/cmd/ggui/internal/proc"
 	"github.com/ironpark/ggui/cmd/ggui/internal/project"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
 )
 
@@ -118,7 +118,7 @@ func (f *recordFlags) run(ctx context.Context, pos, rest []string) error {
 	if err != nil {
 		return err
 	}
-	say := ui.Stderr.Prefixed("ggui")
+	say := termui.Stderr.Prefixed("ggui")
 	if useZig {
 		if ziglib.Supported(runtime.GOOS, runtime.GOARCH) {
 			if !slices.Contains(buildTags, ziglib.NoEmbedTag) {
@@ -222,8 +222,8 @@ func (f *recordFlags) build(ctx context.Context, proj *project.Project, main *pr
 	if runtime.GOOS == "windows" {
 		exe += ".exe"
 	}
-	bo := gotool.BuildOptions{Dir: proj.Root, Package: main.Package, Output: exe, Tags: tags, TmpDir: tmp, Stderr: ui.Stderr}
-	ui.Stderr.Println(ui.Stderr.Dim(bo.String()))
+	bo := gotool.BuildOptions{Dir: proj.Root, Package: main.Package, Output: exe, Tags: tags, TmpDir: tmp, Stderr: termui.Stderr}
+	termui.Stderr.Println(termui.Stderr.Dim(bo.String()))
 	if err := step(ctx, "Building "+main.Name, "Built "+main.Name, func() error { return gotool.Build(ctx, bo) }); err != nil {
 		return "", err
 	}
@@ -375,7 +375,7 @@ func tourName(name string) string {
 // runRecorder runs the app built to record, its output on the terminal,
 // until it exits, or until ctx is done, when it is asked to stop.
 func runRecorder(ctx context.Context, exe, dir string, env []string) error {
-	p, err := proc.Start(exe, nil, proc.Options{Dir: dir, Env: env, Stdout: os.Stdout, Stderr: ui.Stderr})
+	p, err := proc.Start(exe, nil, proc.Options{Dir: dir, Env: env, Stdout: os.Stdout, Stderr: termui.Stderr})
 	if err != nil {
 		return err
 	}
@@ -435,7 +435,7 @@ func reportRecording(path, format string, rep recordReport) error {
 		}
 		what = byteSize(fi.Size()) + ", " + what
 	}
-	ui.Stderr.Success("Wrote %s (%s)", ui.Stderr.Cyan(rel), what)
+	termui.Stderr.Success("Wrote %s (%s)", termui.Stderr.Cyan(rel), what)
 	_, err := fmt.Println(path)
 	return err
 }

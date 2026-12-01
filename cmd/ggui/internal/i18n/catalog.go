@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ironpark/ggui/cmd/ggui/internal/shared"
+	"github.com/ironpark/ggui/cmd/ggui/internal/robustio"
 )
 
 // FormNames are a plural message's forms, as a JSON catalog spells them
@@ -149,7 +149,7 @@ type jsonCatalog struct {
 // ReadJSON reads a JSON catalog. One that parses but is not a catalog, as
 // one with no lang, is returned with its Err set and the error.
 func ReadJSON(path string) (*Catalog, error) {
-	data, err := shared.ReadFile(path)
+	data, err := robustio.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +233,7 @@ func (c *Catalog) WriteJSON() error {
 		_ = os.Remove(tmp.Name())
 		return err
 	}
-	if err := shared.Rename(tmp.Name(), c.Path); err != nil {
+	if err := robustio.Rename(tmp.Name(), c.Path); err != nil {
 		_ = os.Remove(tmp.Name())
 		return err
 	}

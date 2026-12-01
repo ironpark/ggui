@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
-	"github.com/ironpark/ggui/cmd/ggui/internal/shared"
+	"github.com/ironpark/ggui/cmd/ggui/internal/robustio"
 )
 
 const (
@@ -255,7 +255,7 @@ func gunzipFile(src, dst string, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := shared.Rename(tmpName, dst); err != nil {
+	if err := robustio.Rename(tmpName, dst); err != nil {
 		return err
 	}
 	ok = true

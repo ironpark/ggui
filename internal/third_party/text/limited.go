@@ -19,8 +19,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggfx/vector"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/third_party/text/internal/textutil"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 var _ Face = (*LimitedFace)(nil)
@@ -116,7 +116,7 @@ func (l *LimitedFace) appendLazyGlyphsForLine(glyphs []LazyGlyph, line string, i
 	return glyphs
 }
 
-var theLimitedFilterMappingPool = gem.Pool[*[]int]{
+var theLimitedFilterMappingPool = xutil.Pool[*[]int]{
 	New: func() *[]int {
 		// 64 is an arbitrary number for the initial capacity.
 		s := make([]int, 0, 64)

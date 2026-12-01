@@ -10,8 +10,8 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/vector"
 	"github.com/ironpark/ggui/internal/framestats"
-	"github.com/ironpark/ggui/internal/geom"
 	"github.com/ironpark/ggui/internal/render"
+	"github.com/ironpark/ggui/internal/shape"
 )
 
 // Path is a reusable vector outline in logical pixels. Mutating a path invalidates
@@ -35,7 +35,7 @@ type Path struct {
 	revision uint64
 
 	// outline is the path as its points, for Contains and Bounds.
-	outline geom.Outline
+	outline shape.Outline
 }
 
 func (p *Path) MoveTo(x, y float64) {
@@ -302,7 +302,7 @@ func (c *Canvas) ClipPath(path *Path, paint func(dst *Canvas)) {
 		return
 	}
 	polys := path.outline.Polygons()
-	c.clipShape(path.Bounds(), func(p Point) bool { return geom.PolygonsContain(polys, p) }, func(mask *Canvas) {
+	c.clipShape(path.Bounds(), func(p Point) bool { return shape.PolygonsContain(polys, p) }, func(mask *Canvas) {
 		mask.FillPath(path, color.White)
 	}, paint)
 }

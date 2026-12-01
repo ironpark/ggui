@@ -28,16 +28,16 @@ const (
 // the theme's muted surface until an image is given, and again if the image
 // turns out to be nil. Build one with Avatar.
 type AvatarWidget struct {
-	props      property.Owner
-	name       property.Value[string]
-	initials   *widget.TextWidget
-	img        *ggfx.Image
-	side       float64 // negative is the default size
-	square     bool
-	counts     bool // a group's count bubble: no hairline, and the body text at any size
-	theme      *uitheme.Theme
-	env        ggui.Env
-	textSize   ggui.Size
+	props    property.Owner
+	name     property.Value[string]
+	initials *widget.TextWidget
+	img      *ggfx.Image
+	side     float64 // negative is the default size
+	square   bool
+	counts   bool // a group's count bubble: no hairline, and the body text at any size
+	theme    *uitheme.Theme
+	env      ggui.Env
+	textSize ggui.Size
 
 	badge      bool
 	badgeColor color.Color // nil is the theme's Primary

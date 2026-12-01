@@ -120,3 +120,39 @@ func TestIconSizeVariantsAndPaddingOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestVariantPatchComposesLazilyAndFollowsDerivedThemes(t *testing.T) {
+	t.Parallel()
+	base := uitheme.Default()
+	patched := ButtonPrimary.Patch(base, func(_ *uitheme.Theme, s *ButtonStyle) {
+		s.Shadow = true
+	})
+	patched = ButtonPrimary.Patch(patched, func(_ *uitheme.Theme, s *ButtonStyle) {
+		s.Underline = true
+	})
+	got := ButtonPrimary.Style(patched)
+	if !got.Shadow {
+		t.Fatal("first Patch (Shadow=true) was lost when second Patch ran")
+	}
+	if !got.Underline {
+		t.Fatal("second Patch (Underline=true) did not apply")
+	}
+	// Original theme must be untouched.
+	if orig := ButtonPrimary.Style(base); orig.Shadow || orig.Underline {
+		t.Fatalf("Patch mutated original theme: %+v", orig)
+	}
+	// Overriding theme colors after Patch must still flow into the patched style.
+	recolored := patched.Clone()
+	recolored.Primary = uitheme.Dark().Destructive
+	if ButtonPrimary.Style(recolored).Fill != recolored.Primary {
+		t.Fatal("Patch froze colors at registration instead of evaluating against effective theme")
+	}
+	// Patch after Restyle(t, nil) must fall back to Base instead of panicking.
+	nilRestyled := ButtonPrimary.Restyle(base, nil)
+	afterNil := ButtonPrimary.Patch(nilRestyled, func(_ *uitheme.Theme, s *ButtonStyle) {
+		s.Shadow = true
+	})
+	if !ButtonPrimary.Style(afterNil).Shadow {
+		t.Fatal("Patch after Restyle(t, nil) did not fall back to Base")
+	}
+}

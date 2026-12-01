@@ -14,7 +14,7 @@ import (
 // panel that holds focus while it is open, a keyed list that keeps the
 // rows the user is busy with, and a switcher that mounts a subtree for
 // each key. Each proves the API they use is enough for what ggui's own
-// Reorderable, Popup, EachKeyed and Switcher do with it; boundary_test.go
+// Reorderable, Popup, EachKeyed and Switcher do with it; imports_test.go
 // does as much for Contain and Scroll.
 
 // card is a drag source of its own: it carries its label.

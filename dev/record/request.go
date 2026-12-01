@@ -9,14 +9,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ironpark/ggui/internal/kernel"
+	"github.com/ironpark/ggui/internal/bridge"
 )
 
 // Env is the environment variable ggui record starts the app with. Its
 // value is a request, JSON, for a tour to be drawn into a file or for the
 // tours' names; ggui.Run, and Main, carry it out and exit instead of
 // running the app.
-const Env = kernel.RecordEnv
+const Env = bridge.RecordEnv
 
 // protocol is the version of the request and the report; ggui record
 // and this package each check the other's.
@@ -57,7 +57,7 @@ type report struct {
 	Height     int      `json:"height"`
 }
 
-func init() { kernel.Record = serve }
+func init() { bridge.Record = serve }
 
 // Main draws the tour Env asks for and exits, when the process was started
 // by ggui record, and returns at once otherwise. ggui.Run does the same

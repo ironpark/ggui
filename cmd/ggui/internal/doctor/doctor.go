@@ -16,7 +16,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
 // Status is a check's verdict.
@@ -96,7 +96,7 @@ func Run(ctx context.Context, o Options) *Report {
 // indented below it. On a terminal the status is colored and marked ✓, !
 // or ✗.
 func (r *Report) Print(w io.Writer) {
-	o := ui.For(w)
+	o := termui.For(w)
 	statusWidth := 4
 	status := func(s Status) string { return fmt.Sprintf("%-4s", s) }
 	if o.Terminal() {

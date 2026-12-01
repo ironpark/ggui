@@ -7,8 +7,8 @@ import (
 	"math"
 	"slices"
 
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/render"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // gradientKey is everything besides path geometry that the coverage mask depends on.
@@ -89,7 +89,7 @@ func SweepGradient(stops ...GradientStop) Gradient {
 func newGradient(kind gradientKind, stops []GradientStop) Gradient {
 	s := slices.Clone(stops)
 	for i := range s {
-		s[i].Offset = gem.Clamp(s[i].Offset, 0, 1)
+		s[i].Offset = xutil.Clamp(s[i].Offset, 0, 1)
 	}
 	slices.SortStableFunc(s, func(a, b GradientStop) int { return cmp.Compare(a.Offset, b.Offset) })
 	return Gradient{kind: kind, stops: s, cx: 0.5, cy: 0.5, radius: 0.5}

@@ -9,9 +9,9 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/fontsys"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/widget/internal/editlayout"
 )
 
@@ -155,7 +155,7 @@ func (t *TextInputWidget) paintLines(dst *ggui.Canvas, r ggui.Rect) {
 // as little as keeps the caret's stretch, lo to hi along the scroll, in a
 // window view long.
 func (t *TextInputWidget) caretScroll(lo, hi, view, limit float64) {
-	t.scroll = gem.Clamp(t.scroll, 0, max(limit, 0))
+	t.scroll = xutil.Clamp(t.scroll, 0, max(limit, 0))
 	if hi-t.scroll > view {
 		t.scroll = hi - view
 	}

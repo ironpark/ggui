@@ -5,7 +5,7 @@ import (
 	"iter"
 	"strings"
 
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // NodeID identifies a node from frame to frame. It is the handler's
@@ -196,7 +196,7 @@ func (n *SemNode) Flags() string {
 		b.WriteString(" mixed")
 	}
 	if n.Expanded.Expandable() {
-		b.WriteString(gem.Pick(n.Expanded.Open(), " expanded", " collapsed"))
+		b.WriteString(xutil.Pick(n.Expanded.Open(), " expanded", " collapsed"))
 	}
 	if n.Selected {
 		b.WriteString(" selected")

@@ -23,7 +23,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/ironpark/ggui/cmd/ggui/internal/shared"
+	"github.com/ironpark/ggui/cmd/ggui/internal/robustio"
 )
 
 // Options says what goes in a program's signature besides its own pages.
@@ -141,7 +141,7 @@ func replaceFile(path string, data []byte) error {
 		err = os.Chmod(tmp, fi.Mode().Perm()) //nolint:gosec // G703: the path is the CLI user's own argument or build output
 	}
 	if err == nil {
-		err = shared.Rename(tmp, path)
+		err = robustio.Rename(tmp, path)
 	}
 	if err != nil {
 		os.Remove(tmp) //nolint:gosec // G703: the path is the CLI user's own argument or build output

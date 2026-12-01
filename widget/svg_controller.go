@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/svgx"
 )
@@ -145,7 +145,7 @@ func (c *SVGController) SeekProgress(p float64) {
 	if math.IsNaN(p) {
 		p = 0
 	}
-	p = gem.Clamp(p, 0, 1)
+	p = xutil.Clamp(p, 0, 1)
 	c.releasedBound = true
 	c.pendingStartEnd = false
 	c.ph.init = true
@@ -175,7 +175,7 @@ func (c *SVGController) Progress() float64 {
 	if c.tl.Span <= 0 {
 		return 0
 	}
-	return gem.Clamp(float64(c.Time())/float64(c.tl.Span), 0, 1)
+	return xutil.Clamp(float64(c.Time())/float64(c.tl.Span), 0, 1)
 }
 
 // Duration returns the attached document's Timeline.Span, or 0 before attach.

@@ -2,7 +2,7 @@ package widget
 
 import (
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -108,7 +108,7 @@ func (b *BackdropBlurWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 	defer b.props.Layout().EndLayout()
 	b.shown = b.sigma.Get()
 	if b.child == nil {
-		return c.Constrain(ggui.Sz(gem.Bounded(c.MaxW, 0), gem.Bounded(c.MaxH, 0)))
+		return c.Constrain(ggui.Sz(xutil.Bounded(c.MaxW, 0), xutil.Bounded(c.MaxH, 0)))
 	}
 	return b.child.Layout(c, env)
 }
@@ -158,7 +158,7 @@ func (o *OpacityWidget) Baseline() (float64, bool) { return ggui.BaselineOf(o.ch
 // Layout implements Widget.
 func (o *OpacityWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer o.props.Layout().EndLayout()
-	o.shown = gem.Clamp(o.opacity.Get(), 0, 1)
+	o.shown = xutil.Clamp(o.opacity.Get(), 0, 1)
 	return o.child.Layout(c, env)
 }
 

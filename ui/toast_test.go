@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 )
 
 func TestToastExitIsAnimatedAndInert(t *testing.T) {
@@ -259,5 +260,75 @@ func TestToastUpdateReplacesANoticeInPlace(t *testing.T) {
 	}
 	if host.Update(id, Toast("Late", "")) {
 		t.Fatal("Update reached a notice that had gone")
+	}
+}
+
+func TestToasterLifecycleAndNonmodalActions(t *testing.T) {
+	t.Parallel()
+	toaster := NewToaster().Limit(2)
+	clicks := 0
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Column(Button("Background", func() { clicks++ }), toaster) }, ggui.Sz(500, 500))
+	p.Setup(func() { ggui.OnCleanup(toaster.Close) })
+	defer p.Close()
+	p.Advance(0)
+	p.Tap("Background")
+	toaster.Push(Toast("Saved", "Changes stored").Duration(time.Second))
+	p.Type(ggui.Mods{}, ggui.KeySpace)
+	if clicks != 2 {
+		t.Fatal("toast stole keyboard focus")
+	}
+	p.Advance(2 * time.Second)
+	if toaster.Len() != 0 {
+		t.Fatal("toast did not expire")
+	}
+	first := toaster.Push(Toast("One", "Persistent").Duration(0))
+	toaster.Push(Toast("Two", "Persistent").Duration(0))
+	toaster.Push(Toast("Three", "Undo available").Duration(0).Action("Undo", func() { clicks += 10 }))
+	p.Advance(0)
+	p.Advance(time.Second) // a notice comes in from below the window
+	if toaster.Len() != 2 {
+		t.Fatal("queue was not bounded")
+	}
+	toaster.Dismiss(first)
+	if toaster.Len() != 2 {
+		t.Fatal("unknown ID dismissed another toast")
+	}
+	p.Tap("Undo")
+	if clicks != 12 || toaster.Len() != 1 {
+		t.Fatal("action did not dismiss and run")
+	}
+	p.Tap("Dismiss Two")
+	if toaster.Len() != 0 {
+		t.Fatal("manual dismiss failed")
+	}
+	toaster.Push(Toast("Close", "pending").Duration(0))
+	p.Close()
+	if toaster.Len() != 0 || toaster.Push(Toast("Late", "")) != 0 {
+		t.Fatal("owner cleanup did not close queue")
+	}
+}
+
+func TestToasterPausesWhileInteracting(t *testing.T) {
+	t.Parallel()
+	toaster := NewToaster()
+	p := ggui.NewProbe(widget.Column(toaster), ggui.Sz(500, 400))
+	defer p.Close()
+	p.Advance(0)
+	toaster.Push(Toast("Pause", "Hover the dismiss button").Duration(time.Second))
+	p.Advance(0)
+	p.Advance(600 * time.Millisecond) // a notice comes in from below the window
+	dismiss, ok := p.FindRole(ggui.RoleButton, "Dismiss Pause")
+	if !ok {
+		t.Fatalf("no %s labelled %q", ggui.RoleButton, "Dismiss Pause")
+	}
+	p.Move(dismiss.Center())
+	p.Advance(2 * time.Second)
+	if toaster.Len() != 1 {
+		t.Fatal("toast expired while hovered")
+	}
+	p.Move(ggui.Pt(0, 0))
+	p.Advance(2 * time.Second)
+	if toaster.Len() != 0 {
+		t.Fatal("toast did not expire after pointer left")
 	}
 }

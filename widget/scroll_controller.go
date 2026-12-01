@@ -1,8 +1,8 @@
 package widget
 
 import (
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // attach applies what the controller asked for before the first layout.
@@ -152,7 +152,7 @@ func (s *ScrollWidget) placeKey(match func(k any) (float64, bool)) {
 		return
 	}
 	c.keyed, c.key = false, nil
-	start := gem.Pick(s.horizontal, s.rect.Origin.X, s.rect.Origin.Y)
+	start := xutil.Pick(s.horizontal, s.rect.Origin.X, s.rect.Origin.Y)
 	// at is where the row is drawn now; the content moved by the visible
 	// offset to put it there.
 	s.animateTo(s.visualOffset()+at-start, c.animate)

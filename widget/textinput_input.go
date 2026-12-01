@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/textlayout"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/runtime"
 	"github.com/ironpark/ggui/widget/internal/editlayout"
 )
@@ -66,7 +66,7 @@ func (t *TextInputWidget) indexAt(p ggui.Point) int {
 	spans := r.Spans
 	li := 0
 	if t.multiline {
-		li = gem.Clamp(int((p.Y-t.rect.Origin.Y+t.scroll)/t.spacing()), 0, len(spans)-1)
+		li = xutil.Clamp(int((p.Y-t.rect.Origin.Y+t.scroll)/t.spacing()), 0, len(spans)-1)
 	}
 	x := p.X - t.rect.Origin.X
 	if !t.multiline {
@@ -218,14 +218,14 @@ func (t *TextInputWidget) moveKey(k ggui.KeyboardKey, m ggui.Mods) {
 		}
 		t.ime.Confirm()
 		if m.Meta {
-			t.ed.MoveTo(gem.Pick(k == ggui.KeyArrowUp, 0, len(t.ed.Text)), m.Shift)
+			t.ed.MoveTo(xutil.Pick(k == ggui.KeyArrowUp, 0, len(t.ed.Text)), m.Shift)
 		} else {
-			t.moveLine(gem.Pick(k == ggui.KeyArrowUp, -1, 1), m.Shift)
+			t.moveLine(xutil.Pick(k == ggui.KeyArrowUp, -1, 1), m.Shift)
 		}
 		t.blink = ggui.Now()
 	case ggui.KeyArrowLeft, ggui.KeyArrowRight:
 		t.ime.Confirm()
-		dir := gem.Pick(k == ggui.KeyArrowLeft, -1, 1)
+		dir := xutil.Pick(k == ggui.KeyArrowLeft, -1, 1)
 		if m.Meta {
 			// The macOS form of Home and End: the ends of the line the caret
 			// is on, which in a single-line field are the ends of the text.
@@ -233,7 +233,7 @@ func (t *TextInputWidget) moveKey(k ggui.KeyboardKey, m ggui.Mods) {
 			if t.multiline {
 				lo, hi = t.lineBounds()
 			}
-			t.ed.MoveTo(gem.Pick(dir < 0, lo, hi), m.Shift)
+			t.ed.MoveTo(xutil.Pick(dir < 0, lo, hi), m.Shift)
 		} else {
 			t.ed.MoveBy(dir, wordWise(m), m.Shift)
 		}
@@ -244,7 +244,7 @@ func (t *TextInputWidget) moveKey(k ggui.KeyboardKey, m ggui.Mods) {
 		if t.multiline && !m.Cmd() {
 			lo, hi = t.lineBounds()
 		}
-		t.ed.MoveTo(gem.Pick(k == ggui.KeyHome, lo, hi), m.Shift)
+		t.ed.MoveTo(xutil.Pick(k == ggui.KeyHome, lo, hi), m.Shift)
 		t.blink = ggui.Now()
 	}
 }

@@ -7,9 +7,9 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/kinetics"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -37,7 +37,7 @@ func ScrollViewportOf(env ggui.Env) (ScrollViewport, bool) { return env.Get(view
 // viewportAlong returns the window of the nearest enclosing Scroll that
 // scrolls along the x axis, for horizontal, or the y axis.
 func viewportAlong(env ggui.Env, horizontal bool) (ScrollViewport, bool) {
-	return env.Get(gem.Pick(horizontal, viewportXKey, viewportYKey))
+	return env.Get(xutil.Pick(horizontal, viewportXKey, viewportYKey))
 }
 
 // ScrollWidget shows a window onto a child that may be taller (or, with
@@ -210,7 +210,7 @@ func (s *ScrollWidget) Offset(v float64) *ScrollWidget {
 	return s
 }
 
-func (s *ScrollWidget) extent(sz ggui.Size) float64 { return gem.Pick(s.horizontal, sz.W, sz.H) }
+func (s *ScrollWidget) extent(sz ggui.Size) float64 { return xutil.Pick(s.horizontal, sz.W, sz.H) }
 
 func (s *ScrollWidget) maxOffset() float64 {
 	over := s.extent(s.childSize) - s.extent(s.viewport)
@@ -237,7 +237,7 @@ func (s *ScrollWidget) position() float64 {
 
 // scrollTo moves the window to v, clamped to the content; see contain.
 func (s *ScrollWidget) scrollTo(v float64) {
-	v = gem.Clamp(v, 0, s.maxOffset())
+	v = xutil.Clamp(v, 0, s.maxOffset())
 	s.contain(v != s.position() || v != s.laidAt, func() {
 		if s.bound != nil {
 			s.bound.Set(v)
@@ -343,11 +343,11 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	s.laidAt = s.position()
 	vp := ScrollViewport{Offset: s.laidAt, Extent: s.extent(c.Max()), Horizontal: s.horizontal}
 	env = within.With(viewportKey, vp).With(scrollPortKey, s).
-		With(gem.Pick(s.horizontal, viewportXKey, viewportYKey), vp).With(gem.Pick(s.horizontal, scrollPortXKey, scrollPortYKey), s)
+		With(xutil.Pick(s.horizontal, viewportXKey, viewportYKey), vp).With(xutil.Pick(s.horizontal, scrollPortXKey, scrollPortYKey), s)
 	// What the content builds as it is laid out, rows mounting as they
 	// scroll in, reacts within the viewport too; see Layout.
 	reactive.InRegion(&s.containedMove, func() { s.childSize = s.child.Layout(ggui.Loose(inner), env) })
-	s.viewport = c.Constrain(ggui.Sz(gem.Bounded(c.MaxW, s.childSize.W), gem.Bounded(c.MaxH, s.childSize.H)))
+	s.viewport = c.Constrain(ggui.Sz(xutil.Bounded(c.MaxW, s.childSize.W), xutil.Bounded(c.MaxH, s.childSize.H)))
 	if s.shrink {
 		// Constrain keeps it within c, so a tight c still decides.
 		if s.horizontal {
@@ -362,7 +362,7 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	if shift != 0 && s.phys.animating {
 		s.phys.anim.Shift(shift)
 	}
-	s.scrollTo(gem.Pick(follow, s.maxOffset(), s.position()+shift))
+	s.scrollTo(xutil.Pick(follow, s.maxOffset(), s.position()+shift))
 	s.phys.attach(s)
 	return s.viewport
 }
@@ -433,7 +433,7 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // InspectFields implements inspect.Fielder.
 func (s *ScrollWidget) InspectFields() []inspect.Field {
-	return []inspect.Field{{Key: "Scroll"}, {Key: "axis", Value: gem.Pick(s.horizontal, "horizontal", "vertical")}, {Key: "offset", Value: inspect.Num(s.position()) + " px", Number: true}, {Key: "content", Value: inspect.Num(s.childSize.W) + " × " + inspect.Num(s.childSize.H), Number: true}}
+	return []inspect.Field{{Key: "Scroll"}, {Key: "axis", Value: xutil.Pick(s.horizontal, "horizontal", "vertical")}, {Key: "offset", Value: inspect.Num(s.position()) + " px", Number: true}, {Key: "content", Value: inspect.Num(s.childSize.W) + " × " + inspect.Num(s.childSize.H), Number: true}}
 }
 
 // InspectKind implements inspect.Kinder.
@@ -458,11 +458,11 @@ func (s *ScrollWidget) paintBar(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	style := s.barEnv.ScrollStyle()
 	active := s.thumbHovered || s.dragging
-	amount := dst.Ease(ggui.Anchor{Rect: r, ID: scrollThumb{s}.HitID()}, scrollThumbHoverSlot, gem.Pick(active, 1.0, 0.0), s.barEnv.Motion(style.Duration))
+	amount := dst.Ease(ggui.Anchor{Rect: r, ID: scrollThumb{s}.HitID()}, scrollThumbHoverSlot, xutil.Pick(active, 1.0, 0.0), s.barEnv.Motion(style.Duration))
 	fill := bar
 	if amount > 0 {
 		// Keep the thumb close to its resting gray, including while dragging.
-		fill = ggui.LerpColor(bar, style.HoverColor, amount*gem.Pick(s.dragging, .28, .18))
+		fill = ggui.LerpColor(bar, style.HoverColor, amount*xutil.Pick(s.dragging, .28, .18))
 	}
 	thumb := s.thumbLength()
 	at := (track - thumb) * s.position() / maxOff
@@ -591,7 +591,7 @@ func (s *ScrollWidget) thumbGrab(ev ggui.PointerEvent) bool {
 	if ev.Button != ggui.MouseButtonLeft || !s.thumbHit.Contains(ev.Pos) || s.extent(s.rect.Size) <= s.thumbLength() {
 		return false
 	}
-	axis := gem.Pick(s.horizontal, ev.Pos.X, ev.Pos.Y)
+	axis := xutil.Pick(s.horizontal, ev.Pos.X, ev.Pos.Y)
 	s.dragging, s.dragStart, s.dragOffset = true, axis, s.position()
 	return true
 }
@@ -603,7 +603,7 @@ func (s *ScrollWidget) thumbDrag(ev ggui.PointerEvent) bool {
 	if !s.dragging {
 		return false
 	}
-	axis := gem.Pick(s.horizontal, ev.Pos.X, ev.Pos.Y)
+	axis := xutil.Pick(s.horizontal, ev.Pos.X, ev.Pos.Y)
 	travel := s.extent(s.rect.Size) - s.thumbLength()
 	s.phys.input(s)
 	if travel > 0 {
@@ -636,7 +636,7 @@ func (s *ScrollWidget) scrollWheel(ev ggui.PointerEvent) bool {
 	if s.speed > 0 && !ev.ScrollPixels {
 		by = ggui.Pt(ev.Scroll.X*s.speed, ev.Scroll.Y*s.speed)
 	}
-	delta := gem.Pick(s.horizontal, by.X, by.Y)
+	delta := xutil.Pick(s.horizontal, by.X, by.Y)
 	lift := ev.ScrollPixels && (ev.ScrollPhase == ggui.ScrollPhaseEnded || ev.ScrollPhase == ggui.ScrollPhaseMomentumEnded)
 	if delta == 0 && lift {
 		return s.lift(ev.ScrollPhase == ggui.ScrollPhaseMomentumEnded)
@@ -693,7 +693,7 @@ func (s *ScrollWidget) wheelStep(d float64) bool {
 	if ease <= 0 || p.over != 0 || p.mode != OverscrollClamp && (to < 0 || to > s.maxOffset()) {
 		return s.wheel(d, false, false)
 	}
-	to = gem.Clamp(to, 0, s.maxOffset())
+	to = xutil.Clamp(to, 0, s.maxOffset())
 	if to == heading {
 		return false
 	}
@@ -831,7 +831,7 @@ func (s *ScrollWidget) snapTarget() (float64, bool) {
 func (s *ScrollWidget) animateTo(v float64, animate bool) {
 	p := &s.phys
 	if s.laidOut {
-		v = gem.Clamp(v, 0, s.maxOffset())
+		v = xutil.Clamp(v, 0, s.maxOffset())
 	}
 	d := s.barEnv.Motion(scrollAnimation)
 	if !animate || d <= 0 || !s.laidOut || v == s.position() {
@@ -884,9 +884,9 @@ func (s *ScrollWidget) paintContent(dst *ggui.Canvas, r ggui.Rect) {
 	k := kinetics.Stretch(p.over, extent)
 	about := r.Origin
 	if p.over < 0 {
-		about = about.Add(gem.Pick(s.horizontal, ggui.Pt(r.Size.W, 0), ggui.Pt(0, r.Size.H)))
+		about = about.Add(xutil.Pick(s.horizontal, ggui.Pt(r.Size.W, 0), ggui.Pt(0, r.Size.H)))
 	}
-	sx, sy := gem.Pick(s.horizontal, k, 1.0), gem.Pick(s.horizontal, 1.0, k)
+	sx, sy := xutil.Pick(s.horizontal, k, 1.0), xutil.Pick(s.horizontal, 1.0, k)
 	dst.Transform(ggui.Affine{}.Scale(sx, sy).About(about), func(dst *ggui.Canvas) { dst.Paint(s.child, content) })
 }
 
@@ -910,7 +910,7 @@ var (
 // scrollPortAlong returns the nearest enclosing Scroll along the x axis,
 // for horizontal, or the y axis.
 func scrollPortAlong(env ggui.Env, horizontal bool) *ScrollWidget {
-	s, _ := env.Get(gem.Pick(horizontal, scrollPortXKey, scrollPortYKey))
+	s, _ := env.Get(xutil.Pick(horizontal, scrollPortXKey, scrollPortYKey))
 	return s
 }
 

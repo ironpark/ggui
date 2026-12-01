@@ -265,3 +265,36 @@ func TestComboboxListIsWiderThanItsField(t *testing.T) {
 		t.Fatalf("the list under chips is %v wide, want 200 as the field is", list.Size.W)
 	}
 }
+
+func TestComboboxSelectionAndEscape(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("Apple")
+	changes := 0
+	c := ui.Combobox(value).Options([]string{"Apple", "Banana", "Cherry"}).Name("Fruit").OnChange(func(string) { changes++ })
+	p := ggui.NewProbe(widget.Column(c, ui.Button("Outside", func() {})), ggui.Sz(360, 320))
+	defer p.Close()
+	p.Tap("Fruit")
+	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
+	if ggui.Untrack(value.Get) != "Banana" || changes != 1 || c.Popup().IsOpen() {
+		t.Fatalf("selection: %s, %d, %v", ggui.Untrack(value.Get), changes, c.Popup().IsOpen())
+	}
+	// The keyboard stays in the input, so Down opens the list again.
+	p.Type(ggui.Mods{}, ggui.KeyArrowDown)
+	if !c.Popup().IsOpen() {
+		t.Fatal("the input lost the keyboard")
+	}
+	p.Type(ggui.Mods{}, ggui.KeyEscape)
+	if ggui.Untrack(value.Get) != "Banana" || c.Popup().IsOpen() {
+		t.Fatal("Escape changed selection or did not close")
+	}
+	p.Tap("Fruit")
+	p.Tap("Cherry")
+	if ggui.Untrack(value.Get) != "Cherry" || changes != 2 {
+		t.Fatal("pointer selection failed")
+	}
+	c.Disabled(true)
+	p.Frame()
+	if _, ok := p.Find("Fruit"); ok {
+		t.Fatal("disabled trigger remains interactive")
+	}
+}

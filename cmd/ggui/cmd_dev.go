@@ -13,13 +13,14 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ironpark/ggui/cmd/ggui/internal/build"
 	"github.com/ironpark/ggui/cmd/ggui/internal/config"
 	"github.com/ironpark/ggui/cmd/ggui/internal/dev"
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
 	"github.com/ironpark/ggui/cmd/ggui/internal/macos"
 	"github.com/ironpark/ggui/cmd/ggui/internal/project"
 	"github.com/ironpark/ggui/cmd/ggui/internal/svgicon"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/viewer"
 	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
 )
@@ -119,7 +120,7 @@ type devSession struct {
 	rest     []string
 	cfg      config.Config
 	main     *project.Main
-	say      *ui.Output
+	say      *termui.Output
 	tracef   func(string, ...any)
 	tags     []string
 	extra    []string
@@ -144,7 +145,7 @@ func (f *devFlags) run(ctx context.Context, pos, rest []string) error {
 	}
 	s := &devSession{
 		f: f, proj: proj, arg: arg, rest: rest,
-		cfg: proj.Config, say: ui.Stderr.Prefixed("ggui"),
+		cfg: proj.Config, say: termui.Stderr.Prefixed("ggui"),
 	}
 	baseTags := proj.Config.Dev.Tags
 	if f.isSet("tags") {
@@ -356,8 +357,8 @@ func (s *devSession) runNative(ctx context.Context, force chan struct{}, devBund
 		},
 		// The app's stdout is the terminal itself; its stderr
 		// goes through a pipe for the tail a viewer shows, and on
-		// through ui, above any spinner of ggui's.
-		Log: os.Stderr, Stdout: os.Stdout, Stderr: ui.Stderr,
+		// through termui, above any spinner of ggui's.
+		Log: os.Stderr, Stdout: os.Stdout, Stderr: termui.Stderr,
 		Tracef: s.tracef,
 	}
 	if devBundler != nil {
@@ -418,24 +419,24 @@ func remoteDisplay(mode, dir string, tags []string) (*dev.RemoteDisplay, error) 
 	}
 	if err := viewer.Supported(); err != nil {
 		if mode == "remote" {
-			ui.Stderr.Prefixed("ggui").Warn("the app opens its own window: %v", err)
+			termui.Stderr.Prefixed("ggui").Warn("the app opens its own window: %v", err)
 		}
 		return nil, nil
 	}
 	cache, err := viewer.CacheDir()
 	if err != nil {
-		ui.Stderr.Prefixed("ggui").Warn("the app opens its own window: no cache directory for the viewer: %v", err)
+		termui.Stderr.Prefixed("ggui").Warn("the app opens its own window: no cache directory for the viewer: %v", err)
 		return nil, nil
 	}
-	// The viewer's logs go through ui, so that they land above the
+	// The viewer's logs go through termui, so that they land above the
 	// build's spinner rather than in it.
-	return &dev.RemoteDisplay{Dir: dir, CacheDir: cache, Tags: tags, Exe: os.Getenv("GGUI_VIEWER"), Stderr: ui.Stderr, Log: os.Stderr}, nil
+	return &dev.RemoteDisplay{Dir: dir, CacheDir: cache, Tags: tags, Exe: os.Getenv("GGUI_VIEWER"), Stderr: termui.Stderr, Log: os.Stderr}, nil
 }
 
 // resolveMain finds the main package, which takes the go command a moment,
 // or longer when it has modules to download first: a spinner says so.
-func resolveMain(ctx context.Context, log *ui.Output, proj *project.Project, arg string, lo gotool.ListOptions) (*project.Main, error) {
-	s := log.Step("loading the package", ui.QuietStart())
+func resolveMain(ctx context.Context, log *termui.Output, proj *project.Project, arg string, lo gotool.ListOptions) (*project.Main, error) {
+	s := log.Step("loading the package", termui.QuietStart())
 	defer s.Stop()
 	return proj.ResolveMain(ctx, arg, lo)
 }
@@ -471,9 +472,9 @@ func resolveBundleDir(proj *project.Project, outDir, flagVal string, flagSet boo
 
 // devBundleSpec builds a macos.DevBundleSpec from the project configuration
 // and resolved main package.
-func devBundleSpec(proj *project.Project, main *project.Main, dir string, say *ui.Output) macos.DevBundleSpec {
+func devBundleSpec(proj *project.Project, main *project.Main, dir string, say *termui.Output) macos.DevBundleSpec {
 	cfg := proj.Config
-	extra, _ := plistExtra(proj.Root, cfg.MacOS.Plist)
+	extra, _ := build.PlistExtra(proj.Root, cfg.MacOS.Plist)
 	iconPath := proj.Path(cfg.App.Icon)
 	var prepareIcon func(context.Context, string) error
 	if iconPath != "" && svgicon.Is(iconPath) {

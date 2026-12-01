@@ -2,7 +2,7 @@ package widget
 
 import (
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // PopupPlacement describes a floating panel to place beside an anchor: of
@@ -46,7 +46,7 @@ func PlacePopup(screen ggui.Size, spec PopupPlacement) (ggui.Rect, PopupSide, fl
 	bounded := screen != (ggui.Size{})
 	if bounded {
 		room, other := popupRoom(screen, spec.Anchor, side, spec.Gap, edge)
-		need := gem.Pick(horizontal, spec.Size.W, spec.Size.H)
+		need := xutil.Pick(horizontal, spec.Size.W, spec.Size.H)
 		if need > room && other > room {
 			side = popupOppositeSide(side)
 		}
@@ -71,8 +71,8 @@ func PlacePopup(screen ggui.Size, spec PopupPlacement) (ggui.Rect, PopupSide, fl
 		at = ggui.Pt(x, y)
 	}
 	if bounded {
-		at.X = gem.Clamp(at.X, edge, max(screen.W-edge-spec.Size.W, edge))
-		at.Y = gem.Clamp(at.Y, edge, max(screen.H-edge-spec.Size.H, edge))
+		at.X = xutil.Clamp(at.X, edge, max(screen.W-edge-spec.Size.W, edge))
+		at.Y = xutil.Clamp(at.Y, edge, max(screen.H-edge-spec.Size.H, edge))
 	}
 	return ggui.Rct(at, spec.Size), side, along
 }
@@ -82,9 +82,9 @@ func PlacePopup(screen ggui.Size, spec PopupPlacement) (ggui.Rect, PopupSide, fl
 func resolvePopupSide(side PopupSide, rtl bool) PopupSide {
 	switch side {
 	case PopupInlineStart:
-		return gem.Pick(rtl, PopupRight, PopupLeft)
+		return xutil.Pick(rtl, PopupRight, PopupLeft)
 	case PopupInlineEnd:
-		return gem.Pick(rtl, PopupLeft, PopupRight)
+		return xutil.Pick(rtl, PopupLeft, PopupRight)
 	}
 	return side
 }
@@ -141,7 +141,7 @@ func alignPopupTopBottom(anchor ggui.Rect, size ggui.Size, align PopupAlignment,
 	x = anchor.Origin.X
 	switch {
 	case align == PopupCenter:
-		return x + (anchor.Size.W-size.W)/2 + gem.Pick(rtl, -offset, offset), .5
+		return x + (anchor.Size.W-size.W)/2 + xutil.Pick(rtl, -offset, offset), .5
 	case (align == PopupEnd) != rtl:
 		return x + anchor.Size.W - size.W - offset, 1
 	default:

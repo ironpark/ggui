@@ -1,6 +1,6 @@
 package ggui
 
-import "github.com/ironpark/ggui/internal/gem"
+import "github.com/ironpark/ggui/internal/xutil"
 
 // activeScope returns the topmost focus scope painted this frame.
 func (in *inputState) activeScope() *focusScope {
@@ -13,7 +13,7 @@ func (in *inputState) activeScope() *focusScope {
 // hasScope reports whether owner still has at least one painted region this frame.
 func (in *inputState) hasScope(owner any) bool {
 	for i := range in.regions {
-		if s := in.regions[i].scope; s != nil && gem.Same(s.owner, owner) {
+		if s := in.regions[i].scope; s != nil && xutil.Same(s.owner, owner) {
 			return true
 		}
 	}
@@ -65,7 +65,7 @@ func (in *inputState) updateTrap() {
 	if s := in.activeScope(); s != nil {
 		owner = s.owner
 	}
-	if gem.Same(owner, in.trap) {
+	if xutil.Same(owner, in.trap) {
 		return
 	}
 	if owner == nil {
@@ -87,7 +87,7 @@ func (in *inputState) updateTrap() {
 	var restore *hitRegion
 	found := -1
 	for i := len(in.trapStack) - 1; i >= 0; i-- {
-		if gem.Same(in.trapStack[i].owner, owner) {
+		if xutil.Same(in.trapStack[i].owner, owner) {
 			found = i
 			break
 		}
@@ -111,7 +111,7 @@ func (in *inputState) updateTrap() {
 	}
 
 	in.trap = owner
-	inside := func(r *hitRegion) bool { return r.scope != nil && gem.Same(r.scope.owner, owner) }
+	inside := func(r *hitRegion) bool { return r.scope != nil && xutil.Same(r.scope.owner, owner) }
 	if in.focused != nil {
 		if cur := in.findKeyRegion(in.focused); cur != nil && inside(cur) {
 			return
@@ -154,7 +154,7 @@ func (in *inputState) focus(r *hitRegion, keyboard bool) {
 	if r == nil && in.focused == nil {
 		return
 	}
-	if r != nil && in.focused != nil && (gem.Same(r.key, in.focused.key) || in.continues(r, in.focused)) {
+	if r != nil && in.focused != nil && (xutil.Same(r.key, in.focused.key) || in.continues(r, in.focused)) {
 		// The same widget, perhaps in another region, such as a dropdown's
 		// list under its field: focus stays, without a blur, and becomes
 		// visible if the keyboard moved it there.
@@ -209,7 +209,7 @@ func (in *inputState) moveFocus(dir int) {
 		if r.key == nil || !r.inScope(scope) {
 			continue
 		}
-		if r == focused || focused != nil && gem.Same(r.key, focused.key) {
+		if r == focused || focused != nil && xutil.Same(r.key, focused.key) {
 			// The focused widget is one stop, at its first region, however
 			// many it painted: a combobox's input also takes the keyboard
 			// over its list.
@@ -265,7 +265,7 @@ func (in *inputState) applyFocusRequest(f *frameState) {
 	}
 	for i := range in.regions {
 		r := &in.regions[i]
-		if gem.Same(r.key, h) {
+		if xutil.Same(r.key, h) {
 			if scope := in.activeScope(); scope != nil && r.scope != scope {
 				return
 			}

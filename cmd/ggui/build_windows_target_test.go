@@ -16,7 +16,7 @@ import (
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/config"
 	"github.com/ironpark/ggui/cmd/ggui/internal/scaffold"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/windows"
 )
 
@@ -165,14 +165,14 @@ func tiny(t *testing.T) string {
 
 // buildWindows runs ggui build --target windows on dir and returns the
 // program's path, the exit status and what ggui said: its steps and
-// notes, which go to ui.Stderr, then its error.
+// notes, which go to termui.Stderr, then its error.
 func buildWindows(t *testing.T, dir string, args ...string) (string, int, string) {
 	t.Helper()
 	out := t.TempDir()
 	var said, stdout, stderr bytes.Buffer
-	saved := ui.Stderr
-	ui.Stderr = ui.New(&said)
-	defer func() { ui.Stderr = saved }()
+	saved := termui.Stderr
+	termui.Stderr = termui.New(&said)
+	defer func() { termui.Stderr = saved }()
 	code := run(append([]string{"build", dir, "--target", "windows", "--out", out}, args...), &stdout, &stderr)
 	return filepath.Join(out, "Tiny.exe"), code, said.String() + stderr.String()
 }

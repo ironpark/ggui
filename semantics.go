@@ -5,8 +5,8 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui/a11y"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // The description types live in the a11y package, which cannot import
@@ -349,7 +349,7 @@ func (s semSource) Parent(i int) int { return s.f.sem[i].parent - 1 }
 
 func (s semSource) Same(i int, b *SemNode) bool {
 	a := &s.f.sem[i]
-	return a.rect == b.Rect && a.full == b.Full && gem.Same(a.id, b.ID.ID) && sameNode(&a.node, &b.Node)
+	return a.rect == b.Rect && a.full == b.Full && xutil.Same(a.id, b.ID.ID) && sameNode(&a.node, &b.Node)
 }
 
 func (s semSource) Fill(i int, dst *SemNode) {
@@ -558,7 +558,7 @@ func findSemNode(c *Canvas, id NodeID) *semNode {
 		if e.node.Role != id.Role {
 			continue
 		}
-		if id.ID != nil && gem.Same(e.id, id.ID) || id.ID == nil && e.id == nil && e.full == id.Rect {
+		if id.ID != nil && xutil.Same(e.id, id.ID) || id.ID == nil && e.id == nil && e.full == id.Rect {
 			return e
 		}
 	}
@@ -585,7 +585,7 @@ func press(e *semNode) bool {
 // focusNode moves keyboard focus to the node's region, as Tab would, so the
 // control shows its focus ring and every Revealer scrolls it into view.
 func focusNode(in *inputState, e *semNode) bool {
-	r := in.topmost(func(r *hitRegion) bool { return r.key != nil && gem.Same(r.key, e.handler) })
+	r := in.topmost(func(r *hitRegion) bool { return r.key != nil && xutil.Same(r.key, e.handler) })
 	if r == nil {
 		return false
 	}

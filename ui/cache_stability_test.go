@@ -1,8 +1,10 @@
 package ui_test
 
 import (
+	"math"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -54,5 +56,28 @@ func TestControlsLeaveACachedParentHeld(t *testing.T) {
 				t.Fatalf("a sibling under the same Cached was laid out %d times in 5 frames that changed nothing in it", got)
 			}
 		})
+	}
+}
+
+func TestAdvancedBindingsInvalidateCachedLayout(t *testing.T) {
+	t.Parallel()
+	open := ggui.State([]string{})
+	fraction := ggui.State(.5)
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(
+			ggui.Cached(ui.Accordion(open, ui.AccordionItem("a", "Header", ui.Button("Content", func() {})))),
+			widget.Box(ggui.Cached(ui.Resizable(fraction, widget.Box(), widget.Box()))).Height(100),
+		)
+	}, ggui.Sz(201, 300))
+	defer p.Close()
+	p.Frame()
+	open.Set([]string{"a"})
+	fraction.Set(.75)
+	p.Frame()
+	p.Advance(time.Second) // the section opens
+	find(t, p, ggui.RoleButton, "Content")
+	r := find(t, p, ggui.RoleSeparator, "Resize panels").Rect
+	if math.Abs(r.Origin.X-146.5) > 1e-9 { // the line at 150, grabbed 4 either side of its middle
+		t.Fatal("cached splitter did not follow binding", r)
 	}
 }

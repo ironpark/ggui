@@ -14,7 +14,7 @@
 // this package's icons.
 package heroicons
 
-//go:generate go run github.com/ironpark/ggui/icons/internal/gen -lib heroicons -out .
+//go:generate go run github.com/ironpark/ggui/internal/tools/icongen -lib heroicons -out .
 
 import (
 	"sync"

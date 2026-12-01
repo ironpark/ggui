@@ -9,10 +9,10 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/fontsys"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/internal/third_party/typesetting/bidi"
+	"github.com/ironpark/ggui/internal/xutil"
 	"golang.org/x/text/language"
 
 	"github.com/ironpark/ggui/internal/textedit"
@@ -497,7 +497,7 @@ func CaretAt(s string, ps []Piece, styles []LineStyle, x float64) int {
 	if len(ps) == 0 {
 		return 0
 	}
-	edge := func(p *Piece, right bool) int { return gem.Pick(p.RTL != right, p.End, p.Start) }
+	edge := func(p *Piece, right bool) int { return xutil.Pick(p.RTL != right, p.End, p.Start) }
 	if x <= ps[0].X {
 		return edge(&ps[0], false)
 	}

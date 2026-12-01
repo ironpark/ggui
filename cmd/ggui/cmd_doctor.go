@@ -8,7 +8,7 @@ import (
 	"os"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/doctor"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
 // errFailed reports that doctor found a failure, which it has printed.
@@ -40,7 +40,7 @@ uses.`,
 			}
 			// The checks run the go command, which may have modules to
 			// download first.
-			s := ui.Stderr.Step("Checking", ui.QuietStart())
+			s := termui.Stderr.Step("Checking", termui.QuietStart())
 			r := doctor.Run(ctx, doctor.Options{Dir: ".", Config: *cfgPath})
 			s.Stop()
 			if *asJSON {

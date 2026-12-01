@@ -30,7 +30,7 @@ import (
 	"runtime/debug"
 	"syscall"
 
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
 // command is one subcommand.
@@ -108,7 +108,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	// A step a command left running, as one that returned early may,
 	// leaves no spinner behind on the terminal.
-	defer ui.Reset()
+	defer termui.Reset()
 	if err := runFn(ctx, pos, rest); err != nil {
 		if errors.Is(err, errUsage) {
 			fmt.Fprintf(stderr, "run 'ggui help %s' for usage\n", c.name)
@@ -118,8 +118,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1 // the report said why
 		}
 		if ctx.Err() == nil || !errors.Is(err, context.Canceled) {
-			e := ui.For(stderr)
-			ui.Reset()
+			e := termui.For(stderr)
+			termui.Reset()
 			fmt.Fprintf(e, "%s %v\n", e.Red("ggui "+c.name+":"), err)
 		}
 		return 1
@@ -137,7 +137,7 @@ func find(name string) *command {
 }
 
 func usage(w io.Writer) {
-	o := ui.For(w)
+	o := termui.For(w)
 	fmt.Fprintf(w, `ggui creates, runs, checks and bundles ggui applications.
 
 %s
@@ -164,7 +164,7 @@ func (c *command) usage(w io.Writer, fs *flag.FlagSet) {
 		fs = flag.NewFlagSet("ggui "+c.name, flag.ContinueOnError)
 		c.flags(fs)
 	}
-	o := ui.For(w)
+	o := termui.For(w)
 	fmt.Fprintf(w, "%s ggui %s [flags] %s\n\n%s\n", o.Bold("Usage:"), c.name, c.args, c.help)
 	first := true
 	fs.VisitAll(func(f *flag.Flag) {

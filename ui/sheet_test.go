@@ -200,3 +200,41 @@ func TestRadioHandlesActionSelect(t *testing.T) {
 		t.Fatalf("choice = %q after ActionSelect, want %q", got, "b")
 	}
 }
+
+func TestInlineSheetPreservesMotionAcrossRebuilds(t *testing.T) {
+	t.Parallel()
+	open := ggui.State(true)
+	rev := ggui.State(0)
+	paints := 0
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = rev.Get()
+			return widget.Column(
+				widget.Text("page"),
+				ui.Sheet(open, countPaints(widget.Text("drawer body"), &paints)).Name("InlineSheet").Size(200),
+			)
+		})
+	}, ggui.Sz(480, 320))
+	defer p.Close()
+	p.Frame()
+	p.Advance(time.Second)
+
+	open.Set(false)
+	rev.Set(1)
+	p.Frame()
+	paints = 0
+	p.Advance(30 * time.Millisecond)
+	if paints == 0 {
+		t.Fatal("inline Sheet lost its exit animation across rebuild")
+	}
+	p.Advance(time.Second)
+	paints = 0
+	p.Frame()
+	if paints != 0 {
+		t.Fatalf("inline Sheet still painted (%d times) after exit animation completed", paints)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleDialog, "InlineSheet"); ok {
+		t.Fatal("inline Sheet stayed visible after exit animation completed")
+	}
+}

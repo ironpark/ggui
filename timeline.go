@@ -3,8 +3,8 @@ package ggui
 import (
 	"time"
 
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // TimelineValue is the progress of one animation from zero to one, played
@@ -97,14 +97,14 @@ func (tl *TimelineValue) Seek(p float64) {
 		return
 	}
 	tl.Stop()
-	tl.sig.Set(gem.Clamp(p, 0, 1))
+	tl.sig.Set(xutil.Clamp(p, 0, 1))
 }
 
 func (tl *TimelineValue) run(dir float64) {
 	if tl.disposed {
 		return
 	}
-	end := gem.Pick(dir > 0, 1.0, 0.0)
+	end := xutil.Pick(dir > 0, 1.0, 0.0)
 	if tl.duration <= 0 || Untrack(tl.w.environment().Get).ReducedMotion() {
 		tl.Seek(end)
 		tl.finish()
@@ -127,7 +127,7 @@ func (tl *TimelineValue) finish() {
 }
 
 // end is the progress the current run is heading for.
-func (tl *TimelineValue) end() float64 { return gem.Pick(tl.dir > 0, 1.0, 0.0) }
+func (tl *TimelineValue) end() float64 { return xutil.Pick(tl.dir > 0, 1.0, 0.0) }
 
 func (tl *TimelineValue) active() bool    { return tl.running }
 func (tl *TimelineValue) slot() *animSlot { return &tl.place }
@@ -229,7 +229,7 @@ func (tl *TimelineValue) Interval(begin, end float64, e Easing) Readable[float64
 //		... ggui.Interpolate(p, 12.0, 0.0, ggui.LerpFloat) ...
 //	}
 func (tl *TimelineValue) Stagger(i, n int, span float64, e Easing) Readable[float64] {
-	span = gem.Clamp(span, 0, 1)
+	span = xutil.Clamp(span, 0, 1)
 	if n <= 1 || span >= 1 {
 		return tl.Interval(0, 1, e)
 	}

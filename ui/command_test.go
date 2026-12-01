@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -170,4 +171,78 @@ func TestCommandStopsAtItsEndsUnlessItLoops(t *testing.T) {
 	command.Loop(true)
 	run("Alpha", ggui.KeyArrowDown)
 	run("Gamma", ggui.KeyArrowUp)
+}
+
+func TestCommandFiltersAndSkipsDisabled(t *testing.T) {
+	t.Parallel()
+	query := ggui.State("")
+	picked := ""
+	cmd := ui.Command(query,
+		ui.CommandItem("Unavailable", func() { t.Fatal("disabled action ran") }).Disabled(true),
+		ui.CommandItem("Open", func() { picked = "open" }).Keywords("file", "문서"),
+		ui.CommandItem("Save", func() { picked = "save" }),
+	)
+	p := ggui.NewProbe(widget.Column(cmd), ggui.Sz(300, 260))
+	defer p.Close()
+	p.Tap("Search commands")
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if picked != "open" {
+		t.Fatal("initial enabled match", picked)
+	}
+	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
+	if picked != "save" {
+		t.Fatal("arrow navigation", picked)
+	}
+	query.Set("  FILE ")
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if picked != "open" {
+		t.Fatal("keyword matching failed")
+	}
+	if _, ok := p.Find("Save"); ok {
+		t.Fatal("filtered item remains interactive")
+	}
+	query.Set("문서")
+	p.Frame()
+	find(t, p, ggui.RoleMenuItem, "Open")
+	query.Set("no match")
+	picked = ""
+	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
+	if picked != "" {
+		t.Fatal("empty results ran an action")
+	}
+	query.Set("Save")
+	p.Frame()
+	p.Tap("Save")
+	if picked != "save" {
+		t.Fatal("pointer selection failed")
+	}
+}
+
+func TestCommandScrollsKeyboardHighlight(t *testing.T) {
+	t.Parallel()
+	query := ggui.State("")
+	picked := -1
+	entries := make([]ui.CommandEntry, 20)
+	for i := range entries {
+		entries[i] = ui.CommandItem(fmt.Sprintf("Action %d", i), func() { picked = i })
+	}
+	p := ggui.NewProbe(widget.Column(ui.Command(query, entries...).Height(60)), ggui.Sz(300, 160))
+	defer p.Close()
+	p.Tap("Search commands")
+	for range 19 {
+		p.Type(ggui.Mods{}, ggui.KeyArrowDown)
+	}
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if picked != 19 {
+		t.Fatal("last command was not selected", picked)
+	}
+	r := find(t, p, ggui.RoleMenuItem, "Action 19").Rect
+	if r.Empty() {
+		t.Fatal("highlight was not scrolled into view")
+	}
+	query.Set("Action 0")
+	p.Frame()
+	if find(t, p, ggui.RoleMenuItem, "Action 0").Rect.Empty() {
+		t.Fatal("filter did not reset scroll")
+	}
 }

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -99,7 +99,7 @@ func (d *DragSourceWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		d.preview.Layout(ggui.Tight(d.size), d.env)
 		d.previewLaid = true
 	}
-	ghost := gem.Pick(d.preview != nil, d.preview, d.child)
+	ghost := xutil.Pick(d.preview != nil, d.preview, d.child)
 	at := ggui.Rct(ggui.Pt(d.at.X-d.grab.X, d.at.Y-d.grab.Y), d.size)
 	dst.Overlay(func(dst *ggui.Canvas) {
 		dst.Inert().Layer(ggui.LayerOptions{Fade: 0.3}, func(layer *ggui.Canvas) { layer.Paint(ghost, at) })
@@ -500,7 +500,7 @@ func (l *ReorderableWidget[T, K]) liftedRow(r ggui.Rect, n int) reorderLift {
 		return lift
 	}
 	size := f.rects[d].Size
-	y := gem.Clamp(st.at.Y-st.grab.Y, r.Origin.Y, max(r.Origin.Y, r.Origin.Y+r.Size.H-size.H))
+	y := xutil.Clamp(st.at.Y-st.grab.Y, r.Origin.Y, max(r.Origin.Y, r.Origin.Y+r.Size.H-size.H))
 	lift.rect = ggui.Rct(ggui.Pt(r.Origin.X+f.rects[d].Origin.X, y), size)
 	middle := y - r.Origin.Y + size.H/2
 	for j := range n {
@@ -508,7 +508,7 @@ func (l *ReorderableWidget[T, K]) liftedRow(r ggui.Rect, n int) reorderLift {
 			lift.slot++
 		}
 	}
-	st.to = gem.Pick(lift.slot <= d, lift.slot, lift.slot+1)
+	st.to = xutil.Pick(lift.slot <= d, lift.slot, lift.slot+1)
 	lift.from, lift.span = d, size.H+l.gap()
 	return lift
 }
@@ -631,7 +631,7 @@ func (l *ReorderableWidget[T, K]) move(k K, delta int) bool {
 	if l.disabled || l.st.dragging || i < 0 || j < 0 || j >= len(l.list.keys) {
 		return false
 	}
-	l.commit(i, gem.Pick(delta < 0, j, j+1))
+	l.commit(i, xutil.Pick(delta < 0, j, j+1))
 	l.st.reveal = &k
 	return true
 }

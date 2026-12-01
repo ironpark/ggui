@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/watch"
 	"github.com/ironpark/ggui/cmd/ggui/internal/web"
 )
@@ -43,9 +43,9 @@ type Web struct {
 	// make.
 	Tracef func(format string, args ...any)
 
-	out  *ui.Output // Log, styled
+	out  *termui.Output // Log, styled
 	mu   sync.Mutex
-	step *ui.Step // the build running
+	step *termui.Step // the build running
 }
 
 // logf takes the server's messages. The server says when a build starts,
@@ -60,7 +60,7 @@ func (w *Web) logf(format string, args ...any) {
 		defer w.mu.Unlock()
 		w.step.Stop()
 		o.Info("%s", o.Dim(bo.String()))
-		w.step = o.Step("building "+w.Target, ui.QuietStart(), ui.NoElapsed())
+		w.step = o.Step("building "+w.Target, termui.QuietStart(), termui.NoElapsed())
 		return
 	}
 	msg := fmt.Sprintf(format, args...)
@@ -103,7 +103,7 @@ func buildStarts(format string, args []any) (gotool.BuildOptions, bool) {
 func (w *Web) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var bg sync.WaitGroup
-	w.out = ui.For(w.Log).Prefixed("ggui")
+	w.out = termui.For(w.Log).Prefixed("ggui")
 	defer func() {
 		w.mu.Lock()
 		w.step.Stop()

@@ -10,11 +10,11 @@ import (
 	"github.com/ironpark/ggfx/vector"
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/framestats"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // Drawing on a Canvas. The rectangles, circles and lines a widget draws
@@ -446,7 +446,7 @@ func (c *Canvas) DrawTextStyle(s string, st TextStyle, at Point) {
 	c.drawTextFace(s, st.face(c.Scale()), at, st.Color)
 }
 
-var theTextGlyphsPool = gem.Pool[*[]text.LazyGlyph]{
+var theTextGlyphsPool = xutil.Pool[*[]text.LazyGlyph]{
 	New: func() *[]text.LazyGlyph { return new([]text.LazyGlyph) },
 }
 
@@ -604,7 +604,7 @@ type cellsBuf struct {
 	entries []ggfx.ImageDraw
 }
 
-var theCellsBufPool = gem.Pool[*cellsBuf]{
+var theCellsBufPool = xutil.Pool[*cellsBuf]{
 	New: func() *cellsBuf { return &cellsBuf{} },
 }
 

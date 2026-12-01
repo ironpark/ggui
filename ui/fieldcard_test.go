@@ -130,3 +130,50 @@ func TestFieldErrorsListsUniqueMessages(t *testing.T) {
 		t.Fatalf("the list indents its messages by %v, want 16", got)
 	}
 }
+
+func TestFieldCardUnwrapsBoxWrappedCheckbox(t *testing.T) {
+	t.Parallel()
+	accepted := ggui.State(false)
+	card := Field("Accept terms", widget.Box(Checkbox(accepted, "")).Pad(2)).
+		Help("Required to continue.").
+		Card()
+
+	p := ggui.NewProbe(card, ggui.Sz(320, 120))
+	defer p.Close()
+	p.Frame()
+
+	title, ok := p.Semantics().Find(ggui.RoleText, "Accept terms")
+	if !ok {
+		t.Fatalf("FieldCard title not found; tree:\n%s", p.Semantics())
+	}
+	p.Click(title.Rect.Center())
+	if !ggui.Untrack(accepted.Get) {
+		t.Fatal("clicking FieldCard title did not toggle Box-wrapped Checkbox")
+	}
+}
+
+func TestInlineFieldCardPressRebuildReleasePreservesClick(t *testing.T) {
+	t.Parallel()
+	on := ggui.State(false)
+	rev := ggui.State(0)
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = rev.Get()
+			return Field("Agree", Switch(on, "")).Help("Terms").Card()
+		})
+	}, ggui.Sz(320, 120))
+	defer p.Close()
+	p.Frame()
+	title, ok := p.Semantics().Find(ggui.RoleText, "Agree")
+	if !ok {
+		t.Fatal("FieldCard title not found")
+	}
+	p.Press(title.Rect.Center())
+	rev.Set(1)
+	p.Frame()
+	p.Release(title.Rect.Center())
+	if !ggui.Untrack(on.Get) {
+		t.Fatal("Field.Card lost Press -> rebuild -> Release click (Layout AutoID drift)")
+	}
+}

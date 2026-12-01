@@ -13,7 +13,7 @@ import (
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
 	"github.com/ironpark/ggui/cmd/ggui/internal/scaffold"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
 var initCmd = &command{
@@ -48,7 +48,7 @@ then writes none of them.`,
 			if err != nil {
 				return err
 			}
-			log, out := ui.Stderr, ui.Stdout
+			log, out := termui.Stderr, termui.Stdout
 			log.Success("Created %s (module %s) in %s", log.Bold(r.Name), log.Bold(r.Module), log.Cyan(shortPath(r.Dir)))
 			log.Note("%s", log.Dim(strings.Join(r.Files, "  ")))
 
@@ -95,15 +95,15 @@ const stallTime = 20 * time.Second
 
 // fetch runs the go commands that add ggui to the new module, each a step
 // showing what the go command prints last.
-func fetch(ctx context.Context, log *ui.Output, r *scaffold.Result) error {
+func fetch(ctx context.Context, log *termui.Output, r *scaffold.Result) error {
 	for _, args := range r.Commands() {
 		cmdline := "go " + strings.Join(args, " ")
 		title := "Resolving dependencies"
 		if args[0] == "get" {
 			title = "Fetching ggui"
 		}
-		hint := ui.StallHint(stallTime, "still waiting on the go command — a slow network, or GOPROXY?")
-		var s *ui.Step
+		hint := termui.StallHint(stallTime, "still waiting on the go command — a slow network, or GOPROXY?")
+		var s *termui.Step
 		if log.Terminal() {
 			// The command shows as the detail until it prints something,
 			// leaving the line's room to what it prints.
@@ -150,7 +150,7 @@ func added(output string) string {
 
 // finish says, after go get or go mod tidy did not finish, that the files
 // are written and what finishes the job.
-func finish(log *ui.Output, r *scaffold.Result, cd string, err error, interrupted bool) {
+func finish(log *termui.Output, r *scaffold.Result, cd string, err error, interrupted bool) {
 	fmt.Fprintln(log)
 	if interrupted {
 		log.Println("The files are written. To finish, run:")

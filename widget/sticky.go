@@ -2,7 +2,7 @@ package widget
 
 import (
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -40,7 +40,7 @@ func Sticky(header, body ggui.Widget) *StickyWidget {
 // floats over the content reads.
 func (s *StickyWidget) Pinned() bool { return s.pinned }
 
-func (s *StickyWidget) main(z ggui.Size) float64 { return gem.Pick(s.horizontal, z.W, z.H) }
+func (s *StickyWidget) main(z ggui.Size) float64 { return xutil.Pick(s.horizontal, z.W, z.H) }
 
 // Layout implements Widget.
 func (s *StickyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -52,20 +52,20 @@ func (s *StickyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	// Across the axis both stretch to the section, so a pinned header
 	// covers the rows passing under it.
-	cross := gem.Pick(s.horizontal, c.MaxH, c.MaxW)
+	cross := xutil.Pick(s.horizontal, c.MaxH, c.MaxW)
 	child := func(w ggui.Widget, crossMin float64) ggui.Size {
 		if s.horizontal {
 			return w.Layout(ggui.Constraints{MinH: crossMin, MaxW: ggui.Unbounded, MaxH: cross}, env)
 		}
 		return w.Layout(ggui.Constraints{MinW: crossMin, MaxW: cross, MaxH: ggui.Unbounded}, env)
 	}
-	stretch := gem.Pick(cross >= ggui.Unbounded, 0, cross)
+	stretch := xutil.Pick(cross >= ggui.Unbounded, 0, cross)
 	s.headerSize = child(s.header, stretch)
 	s.bodySize = child(s.body, stretch)
 	if stretch == 0 {
 		// Unbounded across: stretch whichever child came out narrower to match the wider.
-		hw := gem.Pick(s.horizontal, s.headerSize.H, s.headerSize.W)
-		bw := gem.Pick(s.horizontal, s.bodySize.H, s.bodySize.W)
+		hw := xutil.Pick(s.horizontal, s.headerSize.H, s.headerSize.W)
+		bw := xutil.Pick(s.horizontal, s.bodySize.H, s.bodySize.W)
 		w := max(hw, bw)
 		if hw < w {
 			s.headerSize = child(s.header, w)
@@ -84,11 +84,11 @@ func (s *StickyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // over it, takes the input where the two overlap.
 func (s *StickyWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	lead := s.main(s.headerSize)
-	body := ggui.Rct(r.Origin.Add(gem.Pick(s.horizontal, ggui.Pt(lead, 0), ggui.Pt(0, lead))), s.bodySize)
+	body := ggui.Rct(r.Origin.Add(xutil.Pick(s.horizontal, ggui.Pt(lead, 0), ggui.Pt(0, lead))), s.bodySize)
 	dst.Paint(s.body, body)
 	at := pinAt(s.port, s.horizontal, r, lead)
 	s.pinned = at != 0
-	header := ggui.Rct(r.Origin.Add(gem.Pick(s.horizontal, ggui.Pt(at, 0), ggui.Pt(0, at))), s.headerSize)
+	header := ggui.Rct(r.Origin.Add(xutil.Pick(s.horizontal, ggui.Pt(at, 0), ggui.Pt(0, at))), s.headerSize)
 	dst.Paint(s.header, header)
 }
 
@@ -100,7 +100,7 @@ func pinAt(port *ScrollWidget, horizontal bool, r ggui.Rect, lead float64) float
 	if !ok {
 		return 0
 	}
-	return pinPos(edge, 0, gem.Pick(horizontal, r.Size.W, r.Size.H), lead)
+	return pinPos(edge, 0, xutil.Pick(horizontal, r.Size.W, r.Size.H), lead)
 }
 
 // portEdge returns how far past the start of r, along the axis, port's
@@ -109,7 +109,7 @@ func portEdge(port *ScrollWidget, horizontal bool, r ggui.Rect) (float64, bool) 
 	if port == nil || port.horizontal != horizontal {
 		return 0, false
 	}
-	return gem.Pick(horizontal, port.rect.Origin.X-r.Origin.X, port.rect.Origin.Y-r.Origin.Y), true
+	return xutil.Pick(horizontal, port.rect.Origin.X-r.Origin.X, port.rect.Origin.Y-r.Origin.Y), true
 }
 
 // pinPos returns where a header of length lead, in a section from start to

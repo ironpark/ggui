@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/platform/a11ybridge"
-	"github.com/ironpark/ggui/internal/platform/textinput"
+	"github.com/ironpark/ggui/internal/platform/ime"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/runtime"
@@ -93,7 +93,7 @@ type Window struct {
 
 	// remember is where the window keeps its placement when it closes, for
 	// Config.Remember; nil when it keeps none. remembered is the placement
-	// its events have left (see placement.go).
+	// its events have left (see window_placement.go).
 	remember   *placementStore
 	remembered placement
 	asked      placementAsk // what the Config asked for, before a placement was applied
@@ -208,7 +208,7 @@ func (w *Window) release() {
 		w.panel.Release()
 	}
 	if nw := w.window.Load(); nw != nil {
-		textinput.CloseWindow(nw)
+		ime.CloseWindow(nw)
 	}
 	if w.wakeTimer != nil {
 		w.wakeTimer.Stop()
@@ -238,10 +238,10 @@ func (w *Window) handle(ev ggwd.Event) error {
 	case ggwd.KeyEvent:
 		w.onKeyEvent(ev)
 	case ggwd.CompositionEvent:
-		textinput.HandleEvent(ev)
+		ime.HandleEvent(ev)
 		w.markDirty(dirtyEvent)
 	case ggwd.TextEvent:
-		if !textinput.HandleEvent(ev) {
+		if !ime.HandleEvent(ev) {
 			w.pending.text += ev.Text
 		}
 		w.markDirty(dirtyEvent)
@@ -528,7 +528,7 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 	}
 	start := time.Now()
 	defer func() { framestats.Frame(time.Since(start)) }()
-	restoreInput := textinput.WithWindow(ev.Window)
+	restoreInput := ime.WithWindow(ev.Window)
 	defer restoreInput()
 	cursor := w.cursor
 	next, wake, err := w.frameOn(ev.Screen, ev.Scale, ev.Kept, ev.SetDamage)

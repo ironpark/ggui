@@ -1,112 +1,123 @@
 package ui
 
 import (
-	"image/color"
-	"time"
-
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/property"
-	"github.com/ironpark/ggui/ui/internal/controlkit"
+	"github.com/ironpark/ggui/ui/icons"
 	uitheme "github.com/ironpark/ggui/ui/theme"
-	"github.com/ironpark/ggui/widget"
 )
 
-// toggle is the shared body of Checkbox, Radio and Switch: a glyph, an
-// optional label, hover and tap.
-type toggle struct {
-	ggui.Interactive
-	label *widget.TextWidget
-	onTap func()
+// The toggle variants of shadcn/ui, which Toggle and ToggleGroup draw
+// with. They differ from the ghost and outline buttons on a dark page: a
+// toggle hovers on the whole Muted surface, and its outline is the
+// InputBorder around nothing. Restyle one to change every toggle under a
+// theme.
+var (
+	// ToggleDefault has no surface until the pointer is over it or it is on.
+	ToggleDefault = NewVariant("toggle", func(t *uitheme.Theme) ButtonStyle {
+		return ButtonStyle{Hover: t.Muted, Label: t.Fg, HoverLabel: t.Fg}
+	})
+	// ToggleOutline adds the InputBorder around ToggleDefault.
+	ToggleOutline = NewVariant("toggle-outline", func(t *uitheme.Theme) ButtonStyle {
+		return ButtonStyle{Hover: t.Muted, Label: t.Fg, HoverLabel: t.Fg, Border: t.InputBorder}
+	})
+)
 
-	labelSize ggui.Size
-	glyph     ggui.Size
-	theme     *uitheme.Theme
-	env       ggui.Env
-	motion    time.Duration // MotionFast, or zero under reduced motion
-
-	invalidProp  property.Value[bool] // set by Invalid or BindInvalid
-	fieldInvalid bool                 // the Field around the control holds an error
-	inCard       bool                 // a FieldCard around the control shows its focus
+// ToggleWidget is a button whose pressed state is controlled by a binding.
+// Use ToggleGroupMultiple when several independent choices belong together.
+//
+// It is at least as wide as it is tall, so one holding a single icon is
+// square, and unlike a Button it does not move while it is held down.
+type ToggleWidget struct {
+	*ButtonWidget
+	pressed  ggui.Binding[bool]
+	onChange func(bool)
 }
 
-// toggleInvalidSlot eases the destructive halo of an invalid control.
-var toggleInvalidSlot = ggui.NewSlot[*ggui.Motion]("toggle invalid")
-
-// invalid reports whether the control failed validation: by its own
-// Invalid, or by the error of the Field it sits in.
-func (g *toggle) invalid() bool { return g.invalidProp.Get() || g.fieldInvalid }
-
-// invalidAmount is how far the control is into the invalid state, from 0
-// to 1, eased over the control's motion: what its border and halo follow.
-func (g *toggle) invalidAmount(dst *ggui.Canvas, box ggui.Rect) float64 {
-	return controlkit.Ease(dst, g.theme, g.Anchor(box), toggleInvalidSlot, pick(g.invalid(), 1.0, 0.0), g.motion)
+// Toggle creates a two-state button. Space, Enter and accessibility activation
+// change pressed; disabled controls preserve the binding.
+func Toggle(pressed ggui.Binding[bool], label string) *ToggleWidget {
+	t := &ToggleWidget{pressed: pressed}
+	t.ButtonWidget = Button(label, t.flip)
+	return t.init()
 }
 
-// stateRing draws what surrounds the glyph in box, over it: the destructive
-// halo of an invalid control, at the invalidAmount given, and the keyboard
-// focus ring, which is destructive too while invalid.
-func (g *toggle) stateRing(dst *ggui.Canvas, box ggui.Rect, radius, invalid float64) {
-	t := g.theme
-	if invalid > 0 && !g.IsInert() {
-		controlkit.HaloStroke(dst, box, radius, fade(t.Halo(destructiveRing(t)), invalid))
-	}
-	// In a FieldCard the ring is the card's, and the glyph keeps its
-	// border: shadcn's group-has-[:focus-visible]/field-label:ring-0.
-	if !g.inCard {
-		FocusRing(dst, &g.Interactive, Ring{Theme: t, Rect: box, Radius: radius, Color: fieldRing(t, g.invalid()), Motion: g.motion})
-	}
+// ToggleOf creates a Toggle around any content instead of a text label,
+// most often one icon. Give it a name with Name, since nothing on it says
+// what it is.
+//
+//	ui.ToggleOf(bold, ui.Icon(icons.Bold)).Name("Bold")
+func ToggleOf(pressed ggui.Binding[bool], child ggui.Widget) *ToggleWidget {
+	t := &ToggleWidget{pressed: pressed}
+	t.ButtonWidget = ButtonOf(child, t.flip)
+	return t.init()
 }
 
-// layout takes the glyph size because each embedder sizes its own: a
-// checkbox and a radio are square control glyphs, a switch is a track.
-func (g *toggle) layout(c ggui.Constraints, env ggui.Env, glyph ggui.Size) ggui.Size {
-	g.Sync()
-	g.theme = uitheme.Of(env)
-	g.env = env
-	g.motion = env.Motion(g.theme.MotionFast)
-	g.glyph = glyph
-	g.fieldInvalid, _ = env.Get(fieldInvalid)
-	g.inCard, _ = env.Get(inFieldCard)
-	size := g.glyph
-	if g.label != nil {
-		// A label inherits the destructive text of an invalid Field, as
-		// everything in shadcn's does.
-		var col color.Color
-		switch {
-		case g.IsInert():
-			col = g.theme.Disabled(g.theme.Fg)
-		case g.fieldInvalid:
-			col = g.theme.Destructive
-		}
-		g.label.Color(col)
-		g.labelSize = g.label.Layout(ggui.Loose(ggui.Sz(max(c.MaxW-size.W-g.theme.ControlGap, 0), c.MaxH)), env)
-		size.W += g.theme.ControlGap + g.labelSize.W
-		size.H = max(size.H, g.labelSize.H)
-	}
-	return c.Constrain(size)
+func (t *ToggleWidget) init() *ToggleWidget {
+	t.ButtonWidget.Variant(ToggleDefault)
+	t.toggleValue = func() bool { return ggui.Untrack(t.pressed.Get) }
+	return t
 }
 
-// paint registers the region and paints the label, and returns the Rect the
-// glyph should be drawn in. The pointer lands on the control a little way
-// outside the glyph as well, as shadcn's after:-inset-x-3 after:-inset-y-2
-// has it: 12px to either side and 8px above and below.
-func (g *toggle) paint(dst *ggui.Canvas, r ggui.Rect, handler ggui.Control) ggui.Rect {
-	glyph := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+(r.Size.H-g.glyph.H)/2), g.glyph), r, g.env.Direction() == ggui.DirRTL)
-	g.HitReach(dst, r, outset(glyph, 1.5*g.theme.Space, g.theme.Space), handler, ggui.CursorShapeDefault)
-	if g.label != nil {
-		at := ggui.Pt(r.Origin.X+g.glyph.W+g.theme.ControlGap, r.Origin.Y+(r.Size.H-g.labelSize.H)/2)
-		dst.Paint(g.label, mirrorHorizontal(ggui.Rct(at, g.labelSize), r, g.env.Direction() == ggui.DirRTL))
-	}
-	return glyph
+func (t *ToggleWidget) flip() {
+	setChanged(t.pressed, !ggui.Untrack(t.pressed.Get), t.onChange)
 }
 
-// outset is r grown by x to either side and by y above and below.
-func outset(r ggui.Rect, x, y float64) ggui.Rect {
-	return ggui.Rct(ggui.Pt(r.Origin.X-x, r.Origin.Y-y), ggui.Sz(r.Size.W+2*x, r.Size.H+2*y))
+// OnChange runs after the pressed state changes.
+func (t *ToggleWidget) OnChange(fn func(bool)) *ToggleWidget { t.onChange = fn; return t }
+
+// Name names the button for accessibility and testing.
+func (t *ToggleWidget) Name(name string) *ToggleWidget { t.ButtonWidget.Name(name); return t }
+
+// Key assigns an identity that survives rebuilding.
+func (t *ToggleWidget) Key(key any) *ToggleWidget { t.ButtonWidget.Key(key); return t }
+
+// Disabled prevents activation while disabled is true.
+func (t *ToggleWidget) Disabled(disabled bool) *ToggleWidget {
+	t.ButtonWidget.Disabled(disabled)
+	return t
 }
 
-// HandleKey implements KeyHandler: Space or Enter toggles.
-func (g *toggle) HandleKey(ev ggui.KeyEvent) { g.Keyboard(ev, g.onTap) }
+// BindDisabled follows a disabled-state reader.
+func (t *ToggleWidget) BindDisabled(r ggui.Readable[bool]) *ToggleWidget {
+	t.ButtonWidget.BindDisabled(r)
+	return t
+}
 
-// HandlePointer implements PointerHandler.
-func (g *toggle) HandlePointer(ev ggui.PointerEvent) bool { return g.Pointer(ev, g.onTap) }
+// Invalid marks the toggle as failing validation: a Destructive border in
+// the outline variant, and a Destructive ring while it is focused.
+func (t *ToggleWidget) Invalid(v bool) *ToggleWidget { t.ButtonWidget.Invalid(v); return t }
+
+// BindInvalid follows r for Invalid without a rebuild.
+func (t *ToggleWidget) BindInvalid(r ggui.Readable[bool]) *ToggleWidget {
+	t.ButtonWidget.BindInvalid(r)
+	return t
+}
+
+// Outline draws the toggle in ToggleOutline: a border around it, on or off.
+func (t *ToggleWidget) Outline() *ToggleWidget { t.ButtonWidget.Variant(ToggleOutline); return t }
+
+// Variant draws the toggle in v: ToggleDefault, ToggleOutline or a variant
+// of your own.
+func (t *ToggleWidget) Variant(v *ButtonVariant) *ToggleWidget { t.ButtonWidget.Variant(v); return t }
+
+// Size selects the same size variants as Button; shadcn/ui's toggle has
+// ButtonSmall, ButtonDefault and ButtonLarge.
+func (t *ToggleWidget) Size(size *ButtonSizeVariant) *ToggleWidget {
+	t.ButtonWidget.Size(size)
+	return t
+}
+
+// Icon puts an icon before the label; see ButtonWidget.Icon.
+func (t *ToggleWidget) Icon(icon *icons.Widget) *ToggleWidget { t.ButtonWidget.Icon(icon); return t }
+
+// TrailingIcon puts an icon after the label; see ButtonWidget.TrailingIcon.
+func (t *ToggleWidget) TrailingIcon(icon *icons.Widget) *ToggleWidget {
+	t.ButtonWidget.TrailingIcon(icon)
+	return t
+}
+
+// BindName follows an accessible-name reader.
+func (t *ToggleWidget) BindName(name ggui.Readable[string]) *ToggleWidget {
+	t.ButtonWidget.BindName(name)
+	return t
+}

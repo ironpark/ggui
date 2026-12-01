@@ -1,0 +1,73 @@
+package build
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
+	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
+)
+
+// Native builds the program and any companion binaries for the go command's
+// GOOS and GOARCH.
+func (b *Builder) Native(ctx context.Context) error {
+	dir, err := b.Proj.OutDir(b.Out)
+	if err != nil {
+		return err
+	}
+	env, err := gotool.Env(ctx, b.Proj.Root, nil, "GOOS", "GOARCH")
+	if err != nil {
+		return err
+	}
+	goos, goarch := env["GOOS"], env["GOARCH"]
+	name := b.Main.Executable
+	if goos == "windows" {
+		name += ".exe"
+	}
+	out := filepath.Join(dir, name)
+	o := b.release(out)
+	if b.Zig {
+		if ziglib.Supported(goos, goarch) {
+			if !slices.Contains(o.Tags, ziglib.NoEmbedTag) {
+				if _, err := ziglib.Prebuilt(ctx, b.Proj.Root, goos, goarch); err != nil {
+					return err
+				}
+			}
+			o.Tags = ziglib.WithTags(o.Tags, true)
+		} else {
+			b.log().Warn("the Zig renderer is not available for %s/%s; building with the Go renderer", goos, goarch)
+			o.Tags = ziglib.WithoutTags(o.Tags)
+		}
+	}
+	if err := b.build(ctx, o, goos+"/"+goarch); err != nil {
+		return err
+	}
+	var helperPaths []string
+	for _, bin := range b.Proj.Config.Build.Binaries {
+		hName := bin.EffectiveName()
+		if goos == "windows" {
+			hName += ".exe"
+		}
+		if strings.EqualFold(hName, name) {
+			return fmt.Errorf("build.binaries: %q conflicts with main executable %q", hName, name)
+		}
+		hOut := filepath.Join(dir, hName)
+		ho := b.companionRelease(bin, hOut)
+		if err := b.buildCompanion(ctx, hName, ho, goos+"/"+goarch); err != nil {
+			return err
+		}
+		helperPaths = append(helperPaths, hOut)
+	}
+	if err := b.report(out, goos+"/"+goarch); err != nil {
+		return err
+	}
+	for _, hp := range helperPaths {
+		if err := b.report(hp, goos+"/"+goarch); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/kinetics"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -349,7 +349,7 @@ func (t *Tweened[T]) step(now time.Time) bool {
 	if ease == nil {
 		ease = EaseOut
 	}
-	f := ease(gem.Clamp(p, 0, 1))
+	f := ease(xutil.Clamp(p, 0, 1))
 	if !t.running {
 		return false
 	}
@@ -600,7 +600,7 @@ func (m *Motion) Shift(d float64) {
 // returns the position at now: the progress of something revealing
 // itself. A widget that shows or hides a panel calls it once per frame.
 func (m *Motion) Toggle(on bool, now time.Time, d time.Duration) float64 {
-	m.MoveTo(gem.Pick(on, 1.0, 0.0), now, d)
+	m.MoveTo(xutil.Pick(on, 1.0, 0.0), now, d)
 	return m.Value(now)
 }
 
@@ -631,7 +631,7 @@ func (m *Motion) At(now time.Time) (pos float64, moving bool) {
 	if ease == nil {
 		ease = EaseOut
 	}
-	return m.from + (m.to-m.from)*ease(gem.Clamp(p, 0, 1)), true
+	return m.from + (m.to-m.from)*ease(xutil.Clamp(p, 0, 1)), true
 }
 
 // LayoutTo is MoveTo and Value for a size, called from the Layout of a
@@ -660,7 +660,7 @@ func (m *Motion) LayoutTo(env Env, target float64, d time.Duration) float64 {
 // zero while off, over d, as LayoutTo does, and returns how far it has
 // got, which is the share of its size a panel folding open shows.
 func (m *Motion) LayoutToggle(env Env, on bool, d time.Duration) float64 {
-	return m.LayoutTo(env, gem.Pick(on, 1.0, 0.0), d)
+	return m.LayoutTo(env, xutil.Pick(on, 1.0, 0.0), d)
 }
 
 // A lerp moves between two values: it returns a at t = 0, b at t = 1, and
@@ -756,8 +756,8 @@ func splitColor(c color.Color) [4]float64 {
 }
 
 func joinColor(c [4]float64) color.Color {
-	a := gem.Clamp(c[3], 0, 255)
-	ch := func(v float64) uint16 { return uint16(gem.Clamp(v, 0, a)*0xffff/255 + 0.5) }
+	a := xutil.Clamp(c[3], 0, 255)
+	ch := func(v float64) uint16 { return uint16(xutil.Clamp(v, 0, a)*0xffff/255 + 0.5) }
 	return color.RGBA64{R: ch(c[0]), G: ch(c[1]), B: ch(c[2]), A: uint16(a*0xffff/255 + 0.5)}
 }
 

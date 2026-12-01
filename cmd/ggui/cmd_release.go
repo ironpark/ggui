@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ironpark/ggui/cmd/ggui/internal/build"
 	"github.com/ironpark/ggui/cmd/ggui/internal/config"
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
-	"github.com/ironpark/ggui/cmd/ggui/internal/installer"
 	"github.com/ironpark/ggui/cmd/ggui/internal/linux"
 	"github.com/ironpark/ggui/cmd/ggui/internal/project"
 	"github.com/ironpark/ggui/cmd/ggui/internal/release"
@@ -24,15 +24,10 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/release/choco"
 	"github.com/ironpark/ggui/cmd/ggui/internal/release/github"
 	"github.com/ironpark/ggui/cmd/ggui/internal/release/homebrew"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/windows"
 	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
 )
-
-// reportOut is where report prints the path of what it built: standard
-// output, where a script takes it, except during ggui release, whose
-// standard output is the table of what it publishes.
-var reportOut io.Writer = os.Stdout
 
 var releaseCmd = &command{
 	name:    "release",
@@ -132,34 +127,32 @@ var versionRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`)
 // releasePlan is a release worked out from the configuration and flags,
 // before anything is built.
 type releasePlan struct {
-	proj         *project.Project
-	arg          string
-	version      string
-	tag          string
-	targets      []string
-	arches       []string
-	publish      []string
-	tags         []string
-	zig          bool
-	repo         string // owner/repo, or "" when unknown in a dry run
-	api, web     string
-	head         string // the commit released, or "" outside git in a dry run
-	dir          string // build/release/VERSION
-	slug         string // the app's name in file names
-	main         *project.Main
-	instResolved bool
-	instPkg      *installer.Package
-	instDesc     *installer.Description
-	assets       []release.Asset
-	sums         release.Asset
-	cask         string // the cask's path, when one was written
-	caskToken    string
-	nupkg        string // the .nupkg's path, when one was made
-	chocoID      string
-	appcastKey   release.Token // Ed25519 private key from [release.appcast], never printed
-	appcast      string        // the appcast's path, when one was written
-	dryRun       bool
-	notesFile    string // the release's description, from --notes or release.notes
+	proj       *project.Project
+	arg        string
+	version    string
+	tag        string
+	targets    []string
+	arches     []string
+	publish    []string
+	tags       []string
+	zig        bool
+	repo       string // owner/repo, or "" when unknown in a dry run
+	api, web   string
+	head       string // the commit released, or "" outside git in a dry run
+	dir        string // build/release/VERSION
+	slug       string // the app's name in file names
+	main       *project.Main
+	inst       *build.ResolvedInstaller
+	assets     []release.Asset
+	sums       release.Asset
+	cask       string // the cask's path, when one was written
+	caskToken  string
+	nupkg      string // the .nupkg's path, when one was made
+	chocoID    string
+	appcastKey release.Token // Ed25519 private key from [release.appcast], never printed
+	appcast    string        // the appcast's path, when one was written
+	dryRun     bool
+	notesFile  string // the release's description, from --notes or release.notes
 }
 
 func (p *releasePlan) publishes(ch string) bool { return slices.Contains(p.publish, ch) }
@@ -205,7 +198,7 @@ func runRelease(ctx context.Context, o releaseOptions, stdout io.Writer, getenv 
 	pub := github.Publish{
 		Repo: p.repo, Tag: p.tag, Commitish: p.head, Name: p.main.Name + " " + p.version, Body: body,
 		Draft: o.draft, Prerelease: o.prerelease, ReplaceAssets: o.replaceAssets, Assets: all,
-		Progress: func(format string, args ...any) { logf(format, args...) },
+		Progress: func(format string, args ...any) { termui.Stderr.Info(format, args...) },
 	}
 	if o.dryRun {
 		p.printPlan(stdout, pub)
@@ -304,7 +297,7 @@ func (p *releasePlan) checkAppcastKey(o releaseOptions, getenv func(string) stri
 		if !o.dryRun {
 			return fmt.Errorf("generating %s needs $%s, a base64 Ed25519 private key (run 'ggui update keygen' to create one)", a.File, a.PrivateKeyEnv)
 		}
-		ui.Stderr.Warn("$%s is not set; generating an unsigned preview %s (a real run stops here)", a.PrivateKeyEnv, a.File)
+		termui.Stderr.Warn("$%s is not set; generating an unsigned preview %s (a real run stops here)", a.PrivateKeyEnv, a.File)
 		return nil
 	}
 	if _, err := appcast.ParsePrivateKey(raw); err != nil {
@@ -318,7 +311,7 @@ func (p *releasePlan) checkAppcastKey(o releaseOptions, getenv func(string) stri
 // writes the appcast, cask and Chocolatey package when asked, and returns the
 // assets and the release's description.
 func (p *releasePlan) collect(ctx context.Context, stdout io.Writer) ([]release.Asset, string, error) {
-	log := ui.Stderr
+	log := termui.Stderr
 	if len(p.assets) == 0 {
 		return nil, "", errors.New("the builds made nothing to release")
 	}
@@ -372,7 +365,7 @@ func (p *releasePlan) checkChannels(o releaseOptions) error {
 		return errors.New("--draft leaves the GitHub release's files private, which the cask and the Chocolatey package download: publish to github alone, or drop --draft")
 	}
 	if (p.publishes("homebrew") || p.publishes("choco")) && !p.publishes("github") {
-		ui.Stderr.Warn("the cask and the Chocolatey package download from the GitHub release %s, which this run does not publish: it must exist with these files", p.tag)
+		termui.Stderr.Warn("the cask and the Chocolatey package download from the GitHub release %s, which this run does not publish: it must exist with these files", p.tag)
 	}
 	return nil
 }
@@ -381,7 +374,7 @@ func (p *releasePlan) checkChannels(o releaseOptions) error {
 // clean and the tag, if made, is at the commit. In a dry run what fails
 // is said and passed over.
 func (p *releasePlan) checkGit(ctx context.Context, o releaseOptions) error {
-	log := ui.Stderr
+	log := termui.Stderr
 	soft := func(err error) error {
 		if o.dryRun {
 			log.Warn("%v (a real run stops here)", err)
@@ -517,7 +510,7 @@ func (p *releasePlan) preflight(ctx context.Context, o releaseOptions, getenv fu
 		return nil, err
 	}
 	gh := github.New(p.api, tok)
-	gh.Logf = func(format string, args ...any) { ui.Stderr.Warn(format, args...) }
+	gh.Logf = func(format string, args ...any) { termui.Stderr.Warn(format, args...) }
 	if !p.publishes("github") {
 		return gh, nil
 	}
@@ -562,7 +555,7 @@ func (p *releasePlan) builds() []releaseArch {
 			if slices.Contains(have, a) {
 				arches = append(arches, a)
 			} else {
-				ui.Stderr.Note("%s", ui.Stderr.Dim("no "+t+" build for "+a))
+				termui.Stderr.Note("%s", termui.Stderr.Dim("no "+t+" build for "+a))
 			}
 		}
 		// Both macOS architectures join into one universal binary via pure-Go lipo.
@@ -579,10 +572,6 @@ func (p *releasePlan) builds() []releaseArch {
 // build makes each build in its own directory under work and moves what
 // it publishes to p.dir under its release name.
 func (p *releasePlan) build(ctx context.Context, work string) error {
-	saved := reportOut
-	reportOut = io.Discard
-	defer func() { reportOut = saved }()
-
 	for _, ra := range p.builds() {
 		if err := p.buildArch(ctx, work, ra); err != nil {
 			return err
@@ -594,45 +583,46 @@ func (p *releasePlan) build(ctx context.Context, work string) error {
 // buildArch makes one build of the release in its own directory under
 // work and moves what it publishes to p.dir under its release name.
 func (p *releasePlan) buildArch(ctx context.Context, work string, ra releaseArch) error {
-	log := ui.Stderr
+	log := termui.Stderr
 	log.Info("%s", log.Bold("Building "+ra.target+" "+ra.arch))
 	cfg := p.proj.Config
 	dir := filepath.Join(work, ra.target+"-"+ra.arch)
-	b := &builder{
-		proj: p.proj, out: dir, tags: p.tags, ldflags: cfg.Build.LDFlags, zig: p.zig,
-		console: cfg.Windows.Console, formats: cfg.Linux.Formats,
-		mac: macFlags{isSet: func(string) bool { return false }},
+	b := &build.Builder{
+		Proj: p.proj, Out: dir, Tags: p.tags, LDFlags: cfg.Build.LDFlags, Zig: p.zig,
+		Console: cfg.Windows.Console, Formats: cfg.Linux.Formats,
+		ReportOut: io.Discard,
 	}
-	lo := gotool.ListOptions{Tags: b.tags}
+	lo := gotool.ListOptions{Tags: b.Tags}
 	switch ra.target {
 	case "macos":
 		lo.GOOS = "darwin"
-		b.universal = ra.arch == "universal"
+		b.Universal = ra.arch == "universal"
 	case "windows":
-		lo.GOOS, lo.GOARCH, b.arch = "windows", ra.arch, ra.arch
+		lo.GOOS, lo.GOARCH, b.Arch = "windows", ra.arch, ra.arch
 	case "linux":
-		lo.GOOS, lo.GOARCH, b.arch = "linux", ra.arch, ra.arch
+		lo.GOOS, lo.GOARCH, b.Arch = "linux", ra.arch, ra.arch
 	}
 	var err error
-	if b.main, err = resolveMain(ctx, log, p.proj, p.arg, lo); err != nil {
+	if b.Main, err = resolveMain(ctx, log, p.proj, p.arg, lo); err != nil {
 		return err
 	}
 	if p.main == nil {
-		p.main = b.main
-		p.slug = release.Slug(b.main.Name)
+		p.main = b.Main
+		p.slug = release.Slug(b.Main.Name)
 		if p.slug == "" {
-			p.slug = linuxPackage(b.main)
+			p.slug = build.LinuxPackage(b.Main)
 		}
 	}
-	if !p.instResolved && (ra.target == "macos" || ra.target == "windows") {
-		if err := b.resolveInstaller(ctx, ra.target); err != nil {
+	if p.inst != nil {
+		b.ResolvedInstaller = p.inst
+	} else if ra.target == "macos" || ra.target == "windows" {
+		inst, err := b.ResolveInstaller(ctx, ra.target)
+		if err != nil {
 			return err
 		}
-		p.instResolved, p.instPkg, p.instDesc = true, b.instPkg, b.instDesc
-	} else if p.instResolved {
-		b.instResolved, b.instPkg, b.instDesc = true, p.instPkg, p.instDesc
+		p.inst = inst
 	}
-	build := func() error {
+	runBuild := func() error {
 		switch ra.target {
 		case "macos":
 			return p.buildMac(ctx, b, ra.arch, dir)
@@ -642,9 +632,9 @@ func (p *releasePlan) buildArch(ctx context.Context, work string, ra releaseArch
 		return p.buildLinux(ctx, b, ra.arch, dir)
 	}
 	if ra.arch == "universal" {
-		return build()
+		return runBuild()
 	}
-	return withGOARCH(ra.arch, build)
+	return withGOARCH(ra.arch, runBuild)
 }
 
 // withGOARCH runs fn with $GOARCH set to arch: the macOS build takes the
@@ -663,7 +653,7 @@ func withGOARCH(arch string, fn func() error) error {
 			err = os.Unsetenv("GOARCH")
 		}
 		if err != nil {
-			ui.Stderr.Warn("restoring $GOARCH: %v", err)
+			termui.Stderr.Warn("restoring $GOARCH: %v", err)
 		}
 	}()
 	return fn()
@@ -678,11 +668,11 @@ func (p *releasePlan) add(path, name, target, arch string) error {
 	return nil
 }
 
-func (p *releasePlan) buildMac(ctx context.Context, b *builder, arch, dir string) error {
-	if err := b.macos(ctx); err != nil {
+func (p *releasePlan) buildMac(ctx context.Context, b *build.Builder, arch, dir string) error {
+	if err := b.MacOS(ctx); err != nil {
 		return err
 	}
-	name := b.main.Name
+	name := b.Main.Name
 	if dmg := filepath.Join(dir, name+".dmg"); exists(dmg) {
 		if err := p.add(dmg, release.MacName(p.slug, p.version, arch, "dmg"), "macos", arch); err != nil {
 			return err
@@ -705,17 +695,17 @@ func (p *releasePlan) buildMac(ctx context.Context, b *builder, arch, dir string
 	return nil
 }
 
-func (p *releasePlan) buildWindows(ctx context.Context, b *builder, arch, dir string) error {
-	if err := b.windows(ctx); err != nil {
+func (p *releasePlan) buildWindows(ctx context.Context, b *build.Builder, arch, dir string) error {
+	if err := b.Windows(ctx); err != nil {
 		return err
 	}
 	zip := filepath.Join(dir, release.WindowsName(p.slug, p.version, arch))
-	exe := b.main.Name + ".exe"
+	exe := b.Main.Name + ".exe"
 	files := []string{filepath.Join(dir, exe)}
 	if dll := filepath.Join(dir, ziglib.FileName("windows")); exists(dll) {
 		files = append(files, dll)
 	}
-	for _, bin := range b.proj.Config.Build.Binaries {
+	for _, bin := range b.Proj.Config.Build.Binaries {
 		if hp := filepath.Join(dir, bin.EffectiveName()+".exe"); exists(hp) {
 			files = append(files, hp)
 		}
@@ -729,17 +719,17 @@ func (p *releasePlan) buildWindows(ctx context.Context, b *builder, arch, dir st
 	if err := p.add(zip, filepath.Base(zip), "windows", arch); err != nil {
 		return err
 	}
-	if setup := filepath.Join(dir, b.main.Name+"-Setup.exe"); exists(setup) {
+	if setup := filepath.Join(dir, b.Main.Name+"-Setup.exe"); exists(setup) {
 		return p.add(setup, release.WindowsSetupName(p.slug, p.version, arch), "windows", arch)
 	}
 	return nil
 }
 
-func (p *releasePlan) buildLinux(ctx context.Context, b *builder, arch, dir string) error {
-	if len(b.formats) == 0 {
-		ui.Stderr.Warn("linux.formats is empty, so the Linux build makes no file to release; add \"tar\", \"deb\" or \"rpm\"")
+func (p *releasePlan) buildLinux(ctx context.Context, b *build.Builder, arch, dir string) error {
+	if len(b.Formats) == 0 {
+		termui.Stderr.Warn("linux.formats is empty, so the Linux build makes no file to release; add \"tar\", \"deb\" or \"rpm\"")
 	}
-	if err := b.linux(ctx); err != nil {
+	if err := b.Linux(ctx); err != nil {
 		return err
 	}
 	entries, err := os.ReadDir(dir)
@@ -831,9 +821,9 @@ func (p *releasePlan) writeCask() error {
 		return err
 	}
 	p.cask, p.caskToken = path, c.Token
-	ui.Stderr.Success("Wrote the cask %s", ui.Stderr.Cyan(shortPath(path)))
+	termui.Stderr.Success("Wrote the cask %s", termui.Stderr.Cyan(shortPath(path)))
 	if !p.notarized() {
-		ui.Stderr.Warn("the app is not notarized, so macOS blocks its first launch from the cask; set macos.notarize, as docs/releasing.md says")
+		termui.Stderr.Warn("the app is not notarized, so macOS blocks its first launch from the cask; set macos.notarize, as docs/releasing.md says")
 	}
 	return nil
 }
@@ -893,7 +883,7 @@ func (p *releasePlan) writeChoco() error {
 		return err
 	}
 	p.chocoID = pkg.ID
-	ui.Stderr.Success("Made the Chocolatey package %s", ui.Stderr.Cyan(shortPath(p.nupkg)))
+	termui.Stderr.Success("Made the Chocolatey package %s", termui.Stderr.Cyan(shortPath(p.nupkg)))
 	return nil
 }
 
@@ -960,7 +950,7 @@ func (p *releasePlan) writeAppcast(ctx context.Context) error {
 			return fmt.Errorf("release.appcast.merge_from: %w", err)
 		}
 		if !found {
-			ui.Stderr.Warn("appcast merge source %s was not found; starting a new feed", a.MergeFrom)
+			termui.Stderr.Warn("appcast merge source %s was not found; starting a new feed", a.MergeFrom)
 		}
 	}
 	feed := appcast.Merge(existing, items, a.MaxItems)
@@ -990,7 +980,7 @@ func (p *releasePlan) writeAppcast(ctx context.Context) error {
 	}
 	p.assets = append(p.assets, asset)
 	p.appcast = dst
-	ui.Stderr.Success("Wrote %s (%d items)", ui.Stderr.Cyan(shortPath(dst)), len(feed.Items))
+	termui.Stderr.Success("Wrote %s (%d items)", termui.Stderr.Cyan(shortPath(dst)), len(feed.Items))
 	return nil
 }
 
@@ -1049,7 +1039,7 @@ func (p *releasePlan) printPlan(w io.Writer, pub github.Publish) {
 // publishAll publishes to each channel in turn: GitHub first, since the
 // others download from it.
 func (p *releasePlan) publishAll(ctx context.Context, gh *github.Client, pub github.Publish, getenv func(string) string) error {
-	log := ui.Stderr
+	log := termui.Stderr
 	if p.publishes("github") {
 		rel, err := gh.Run(ctx, pub)
 		if err != nil {

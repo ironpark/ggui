@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/ggui/cmd/ggui/internal/shared"
+	"github.com/ironpark/ggui/cmd/ggui/internal/robustio"
 )
 
 // Sum is a Fingerprint.
@@ -165,7 +165,7 @@ func CanParse(goVersion string) bool {
 func CheckFiles(ctx context.Context, files []string, name func(string) string, wait time.Duration) error {
 	check := func(fs []string) (bad []string, errs []error) {
 		for _, f := range fs {
-			src, err := shared.ReadFile(f)
+			src, err := robustio.ReadFile(f)
 			if err != nil {
 				continue
 			}

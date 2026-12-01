@@ -172,3 +172,140 @@ func TestDrawerSnapPointsClampToViewportAndRespectReducedMotion(t *testing.T) {
 		t.Fatalf("reduced motion: %v", s.Rect())
 	}
 }
+
+func TestKeyedDrawerReleaseWithoutDragFrameKeepsReleaseHeight(t *testing.T) {
+	t.Parallel()
+	open := ggui.State(true)
+	var drawer *ui.SheetWidget
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		drawer = ui.Drawer(open, widget.Box().Size(300, 200)).Size(200).HandleBar(true).Key("d")
+		return widget.Column(widget.Text("page"), drawer)
+	}, ggui.Sz(400, 400))
+	defer p.Close()
+	p.Advance(0)
+	p.Advance(time.Second)
+
+	grip, ok := p.Semantics().Find(ggui.RoleSlider, "")
+	if !ok {
+		t.Fatal("drawer grip not found")
+	}
+	start := grip.Rect.Center()
+	// Press then release 140px down (leaving 60px visible, below dismiss half=100)
+	// with NO intermediate PointerDrag frame.
+	p.Press(start)
+	p.Release(ggui.Pt(start.X, start.Y+140))
+	if ggui.Untrack(open.Get) {
+		t.Fatal("drawer should close when released 140px below 200px top")
+	}
+	// First exit frame must start near y = 400 - 60 = 340, NOT jump back to y = 200.
+	p.Advance(10 * time.Millisecond)
+	if top := drawer.Rect().Origin.Y; top < 330 {
+		t.Fatalf("drawer jumped back to y=%v on close after release without drag frame, want >= 330", top)
+	}
+}
+
+func TestInlineDrawerPreservesActiveDragAndUncontrolledSnapAcrossRebuilds(t *testing.T) {
+	t.Parallel()
+	open := ggui.State(true)
+	rev := ggui.State(0)
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = rev.Get()
+			return widget.Column(
+				widget.Text("page"),
+				ui.Drawer(open, widget.Text("body")).SnapPoints(80, 160).HandleBar(true),
+			)
+		})
+	}, ggui.Sz(400, 400))
+	defer p.Close()
+	p.Advance(0)
+	p.Advance(time.Second)
+
+	// 1. Keyboard snap selection (80 -> 160) must survive parent rebuild.
+	grip, ok := p.Semantics().Find(ggui.RoleSlider, "")
+	if !ok {
+		t.Fatal("drawer grip not found")
+	}
+	p.Click(grip.Rect.Center())
+	p.Type(ggui.Mods{}, ggui.KeyArrowUp)
+	p.Advance(time.Second)
+	if n, _ := p.Semantics().Find(ggui.RoleSlider, ""); n.Now != 1 {
+		t.Fatalf("snap index = %v before rebuild, want 1", n.Now)
+	}
+	rev.Set(1)
+	p.Frame()
+	p.Advance(time.Second)
+	if n, _ := p.Semantics().Find(ggui.RoleSlider, ""); n.Now != 1 {
+		t.Fatalf("uncontrolled drawer snap index reset to %v after rebuild, want 1", n.Now)
+	}
+
+	// 2. Active drag across rebuild must still honor release to dismiss.
+	grip, _ = p.Semantics().Find(ggui.RoleSlider, "")
+	start := grip.Rect.Center()
+	p.Press(start)
+	rev.Set(2)
+	p.Frame()
+	p.Release(ggui.Pt(start.X, start.Y+140))
+	if ggui.Untrack(open.Get) {
+		t.Fatal("drawer release after mid-drag rebuild was ignored")
+	}
+}
+
+func TestDrawerSnapPointResetInvalidatesAndWindowProbeAnimatesOverlayMotion(t *testing.T) {
+	t.Parallel()
+	// 1. Normal motion WindowProbe: Drawer overlay snapMotion must not be skipped.
+	open := ggui.State(true)
+	var d *ui.SheetWidget
+	wp := ggui.NewWindowProbe(func() ggui.Widget {
+		d = ui.Drawer(open, widget.Text("body")).SnapPoints(80, 160).HandleBar(true)
+		return widget.Column(widget.Text("page"), d)
+	}, ggui.Sz(400, 400))
+	defer wp.Close()
+	wp.Step(0)
+	// Request semantics once so WindowProbe publishes its accessibility tree.
+	_ = wp.Window().Semantics()
+	for range 40 {
+		wp.Step(25 * time.Millisecond)
+	}
+	grip, ok := wp.Window().Semantics().Find(ggui.RoleSlider, "")
+	if !ok {
+		t.Fatal("drawer grip not found in WindowProbe")
+	}
+	wp.Window().PerformAction(grip.ID, ggui.Action{Kind: ggui.ActionIncrement})
+	for range 60 {
+		wp.Step(16 * time.Millisecond)
+	}
+	if top := d.Rect().Origin.Y; top > 245 {
+		t.Fatalf("WindowProbe drawer stuck at y=%v after ActionIncrement, want ~240 (400-160)", top)
+	}
+
+	// 2. ReducedMotion: explicit SnapPoint(0) after user picked 1 must invalidate and return to 80.
+	open2 := ggui.State(true)
+	var d2 *ui.SheetWidget
+	wp2 := ggui.NewWindowProbe(func() ggui.Widget {
+		d2 = ui.Drawer(open2, widget.Text("body")).SnapPoints(80, 160).HandleBar(true)
+		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Text("page"), d2))
+	}, ggui.Sz(400, 400))
+	defer wp2.Close()
+	wp2.Step(0)
+	_ = wp2.Window().Semantics()
+	wp2.Step(16 * time.Millisecond)
+	grip2, ok := wp2.Window().Semantics().Find(ggui.RoleSlider, "")
+	if !ok {
+		t.Fatal("drawer2 grip not found in WindowProbe")
+	}
+	wp2.Window().PerformAction(grip2.ID, ggui.Action{Kind: ggui.ActionIncrement})
+	wp2.Step(16 * time.Millisecond)
+	wp2.Step(16 * time.Millisecond)
+	if top := d2.Rect().Origin.Y; top != 240 {
+		t.Fatalf("before SnapPoint(0), y=%v, want 240", top)
+	}
+	wp2.Window().Post(func() { d2.SnapPoint(0) })
+	wp2.Step(16 * time.Millisecond)
+	wp2.Step(16 * time.Millisecond)
+	if top := d2.Rect().Origin.Y; top != 320 {
+		t.Fatalf("after SnapPoint(0), y=%v, want 320 (400-80)", top)
+	}
+}

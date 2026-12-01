@@ -13,8 +13,8 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/grapheme"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // Editor is the model behind widget.TextInput: a string and a selection. The
@@ -299,7 +299,7 @@ func (e *Editor) MoveTo(pos int, extend bool) {
 func (e *Editor) MoveBy(dir int, word, extend bool) {
 	if !extend && e.HasSelection() && !word {
 		lo, hi := e.Selection()
-		e.MoveTo(gem.Pick(dir < 0, lo, hi), false)
+		e.MoveTo(xutil.Pick(dir < 0, lo, hi), false)
 		return
 	}
 	pos := e.Caret
@@ -322,7 +322,7 @@ func (e *Editor) Backspace(word bool) {
 		if e.Caret <= 0 {
 			return
 		}
-		e.Anchor = gem.Pick(word, prevWord(e.Text, e.Caret), PrevGrapheme(e.Text, e.Caret))
+		e.Anchor = xutil.Pick(word, prevWord(e.Text, e.Caret), PrevGrapheme(e.Text, e.Caret))
 		if e.Anchor == e.Caret {
 			return
 		}
@@ -336,7 +336,7 @@ func (e *Editor) DeleteForward(word bool) {
 		if e.Caret >= len(e.Text) {
 			return
 		}
-		e.Anchor = gem.Pick(word, nextWord(e.Text, e.Caret), NextGrapheme(e.Text, e.Caret))
+		e.Anchor = xutil.Pick(word, nextWord(e.Text, e.Caret), NextGrapheme(e.Text, e.Caret))
 		if e.Anchor == e.Caret {
 			return
 		}

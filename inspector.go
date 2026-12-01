@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/ironpark/ggui/inspect"
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // The widget inspector, as the root package knows it. The panel itself is
@@ -157,7 +157,7 @@ func (s inspectSource) region(w Widget, out []inspect.Field) []inspect.Field {
 	at := -1
 	for i := len(hits) - 1; i >= 0 && at < 0; i-- {
 		r := &hits[i]
-		if r.pointer != nil && gem.Same(r.pointer, w) || r.key != nil && gem.Same(r.key, w) || r.within && gem.Same(s.withinOf(i), w) {
+		if r.pointer != nil && xutil.Same(r.pointer, w) || r.key != nil && xutil.Same(r.key, w) || r.within && xutil.Same(s.withinOf(i), w) {
 			at = i
 		}
 	}
@@ -222,7 +222,7 @@ func handlerName(h any) string {
 	return t.Name()
 }
 
-func fmtBool(b bool) string { return gem.Pick(b, "true", "false") }
+func fmtBool(b bool) string { return xutil.Pick(b, "true", "false") }
 
 // Semantic implements inspect.Source: the node the widget described, found
 // by the widget itself, else by matching bounds and name, else, for a
@@ -237,7 +237,7 @@ func (s inspectSource) Semantic(i int) int {
 	}
 	sem := s.f.sem
 	for j := range sem {
-		if gem.Same(sem[j].handler, w) {
+		if xutil.Same(sem[j].handler, w) {
 			return j
 		}
 	}

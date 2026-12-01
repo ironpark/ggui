@@ -9,8 +9,8 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/property"
 )
@@ -135,7 +135,9 @@ func (f *flow) Baseline() (float64, bool) {
 
 // axis is the flow's main axis in the layout package's terms; main, cross,
 // size and constraints read sizes and build bounds along it.
-func (f *flow) axis() layout.Axis { return gem.Pick(f.horizontal, layout.Horizontal, layout.Vertical) }
+func (f *flow) axis() layout.Axis {
+	return xutil.Pick(f.horizontal, layout.Horizontal, layout.Vertical)
+}
 
 func (f *flow) main(s ggui.Size) float64  { return f.axis().Main(s) }
 func (f *flow) cross(s ggui.Size) float64 { return f.axis().Cross(s) }
@@ -238,7 +240,7 @@ func (f *flow) paint(dst *ggui.Canvas, r ggui.Rect) { paintRects(dst, r, f.child
 func (f *flow) inspectFields() []inspect.Field {
 	justify := []string{"start", "center", "end", "space-between", "space-around", "space-evenly"}
 	align := []string{"start", "center", "end", "stretch", "baseline"}
-	out := []inspect.Field{{Key: "Flex layout"}, {Key: "direction", Value: gem.Pick(f.horizontal, "row", "column")}, {Key: "justify", Value: justify[gem.Clamp(int(f.justify), 0, len(justify)-1)]}, {Key: "align", Value: align[gem.Clamp(int(f.align), 0, len(align)-1)]}}
+	out := []inspect.Field{{Key: "Flex layout"}, {Key: "direction", Value: xutil.Pick(f.horizontal, "row", "column")}, {Key: "justify", Value: justify[xutil.Clamp(int(f.justify), 0, len(justify)-1)]}, {Key: "align", Value: align[xutil.Clamp(int(f.align), 0, len(align)-1)]}}
 	if f.space > 0 {
 		return append(out, inspect.Field{Key: "gap token", Value: inspect.Num(f.space) + " × env.spacing"})
 	}
@@ -758,7 +760,7 @@ func Responsive(breakpoint float64, wide, narrow ggui.Widget) *ResponsiveWidget 
 
 // Layout implements Widget.
 func (r *ResponsiveWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	r.current = gem.Pick(c.MaxW < r.breakpoint, r.narrow, r.wide)
+	r.current = xutil.Pick(c.MaxW < r.breakpoint, r.narrow, r.wide)
 	return r.current.Layout(c, env)
 }
 

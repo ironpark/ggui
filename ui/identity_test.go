@@ -498,3 +498,114 @@ func TestNameSettersReachSemantics(t *testing.T) {
 		})
 	}
 }
+
+func TestUnhashableKeyOnModalsAndControlsDoesNotPanic(t *testing.T) {
+	t.Parallel()
+	open := ggui.State(false)
+	page := ggui.State("a")
+	day := ggui.State(time.Date(2026, time.March, 15, 0, 0, 0, 0, time.UTC))
+	badKey := []int{1}
+	bgClicks, modalClicks := 0, 0
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(
+			ui.Button("Open BadKey", func() { bgClicks++; open.Set(true) }),
+			ui.Dialog(open, ui.Button("Modal Confirm", func() { modalClicks++ })).CloseButton(false).Key(badKey),
+			ui.Sheet(ggui.State(false), widget.Text("s")).Key(badKey),
+			ui.Sidebar(page, ui.SidebarItem("a", "A")).Key(badKey),
+			ui.DatePicker(day).Key(badKey),
+		)
+	}, ggui.Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+	btn, ok := p.Find("Open BadKey")
+	if !ok {
+		t.Fatal("Open BadKey button not found")
+	}
+	p.Click(btn.Center())
+	p.Advance(time.Second)
+	// Even with an unhashable user key, FocusTrap must still contain focus inside the dialog.
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if modalClicks != 1 || bgClicks != 1 {
+		t.Fatalf("unhashable-key modal FocusTrap leaked: modalClicks=%d bgClicks=%d, want 1, 1", modalClicks, bgClicks)
+	}
+}
+
+func TestSidebarAndDatePickerExplicitKeyAlternatingInstancesAdoptEveryTime(t *testing.T) {
+	t.Parallel()
+	// 1. Alternating pre-built Sidebar instances A -> B -> A with shared explicit Key.
+	page := ggui.State("inbox")
+	which := ggui.State(0)
+	barA := ui.Sidebar(page, ui.SidebarItem("inbox", "Inbox")).Key("shared-nav")
+	barB := ui.Sidebar(page, ui.SidebarItem("inbox", "Inbox")).Key("shared-nav")
+
+	p := ggui.NewProbe(ggui.View(which, func(n int) ggui.Widget {
+		if n%2 == 0 {
+			return barA
+		}
+		return barB
+	}), ggui.Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+	barA.Toggle()
+	p.Frame()
+	p.Advance(time.Second)
+	// Switch A -> B: B adopts collapsed state from A.
+	which.Set(1)
+	p.Frame()
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); ok {
+		t.Fatal("barB did not adopt collapsed state from barA")
+	}
+	// Expand barB, then switch B -> A: A must adopt expanded state back from B.
+	barB.Toggle()
+	p.Frame()
+	p.Advance(time.Second)
+	which.Set(2)
+	p.Frame()
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); !ok {
+		t.Fatal("barA did not re-adopt expanded state from barB on second switch")
+	}
+
+	// 2. Alternating pre-built DatePicker instances A -> B -> A with shared explicit Key.
+	sel := ggui.State(time.Date(2026, time.March, 15, 0, 0, 0, 0, time.UTC))
+	whichDP := ggui.State(0)
+	dpA := ui.DatePicker(sel).Name("Pick").Key("shared-dp")
+	dpB := ui.DatePicker(sel).Name("Pick").Key("shared-dp")
+	p2 := ggui.NewProbe(widget.Padding(ggui.View(whichDP, func(n int) ggui.Widget {
+		if n%2 == 0 {
+			return widget.Align(dpA).At(0, 0)
+		}
+		return widget.Align(dpB).At(0, 0)
+	}), 16), ggui.Sz(480, 420))
+	defer p2.Close()
+	p2.Frame()
+	// Browse A to April, close, switch to B, browse B to May, close, switch back to A.
+	trig, _ := p2.Semantics().Find(ggui.RoleButton, "Pick")
+	p2.Click(trig.Rect.Center())
+	p2.Advance(time.Second)
+	nextBtn, _ := p2.Semantics().Find(ggui.RoleButton, "Next month")
+	p2.Click(nextBtn.Rect.Center())
+	p2.Type(ggui.Mods{}, ggui.KeyEscape)
+	p2.Advance(time.Second)
+
+	whichDP.Set(1)
+	p2.Frame()
+	trig, _ = p2.Semantics().Find(ggui.RoleButton, "Pick")
+	p2.Click(trig.Rect.Center())
+	p2.Advance(time.Second)
+	nextBtn, _ = p2.Semantics().Find(ggui.RoleButton, "Next month")
+	p2.Click(nextBtn.Rect.Center())
+	p2.Type(ggui.Mods{}, ggui.KeyEscape)
+	p2.Advance(time.Second)
+
+	whichDP.Set(2)
+	p2.Frame()
+	trig, _ = p2.Semantics().Find(ggui.RoleButton, "Pick")
+	p2.Click(trig.Rect.Center())
+	p2.Advance(time.Second)
+	if _, ok := p2.Semantics().Find(ggui.RoleText, "May 2026"); !ok {
+		t.Fatalf("dpA did not re-adopt May 2026 from dpB; tree:\n%s", p2.Semantics())
+	}
+}

@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/textedit"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // SelectionAreaWidget lets a drag select across the Selectable texts inside
@@ -144,9 +144,9 @@ func (a *SelectionAreaWidget) extend(u *RichTextWidget, at int) {
 			t.ed.MoveTo(at, true)
 		case k == i:
 			t.ed.MoveTo(a.anchorAt, false)
-			t.ed.MoveTo(gem.Pick(i < j, len(t.ed.Text), 0), true)
+			t.ed.MoveTo(xutil.Pick(i < j, len(t.ed.Text), 0), true)
 		case k == j:
-			t.ed.MoveTo(gem.Pick(i < j, 0, len(t.ed.Text)), false)
+			t.ed.MoveTo(xutil.Pick(i < j, 0, len(t.ed.Text)), false)
 			t.ed.MoveTo(at, true)
 		case k > lo && k < hi:
 			t.ed.SelectAll()

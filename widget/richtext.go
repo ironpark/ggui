@@ -6,10 +6,10 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/gem"
 	"github.com/ironpark/ggui/internal/paragraph"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -249,7 +249,7 @@ func (t *RichTextWidget) Text() string { return t.para.Text }
 
 // alignment is the fraction lines are placed at.
 func (t *RichTextWidget) alignment() float64 {
-	return gem.Pick(t.alignSet, t.align, startAlign(t.dir))
+	return xutil.Pick(t.alignSet, t.align, startAlign(t.dir))
 }
 
 // Layout implements Widget.
@@ -292,7 +292,7 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.selection = env.EditorStyle().Selection
 	// As Text's: the width only matters when something wraps or cuts to it.
 	fits := t.wrap || t.ellipsis || t.maxLines > 0
-	key := richKey{generation: gen, text: text, maxW: gem.Pick(fits, c.MaxW, 0), wrap: t.wrap, ellipsis: t.ellipsis, maxLines: t.maxLines,
+	key := richKey{generation: gen, text: text, maxW: xutil.Pick(fits, c.MaxW, 0), wrap: t.wrap, ellipsis: t.ellipsis, maxLines: t.maxLines,
 		dir: t.dir, lang: p.Lang, base: runKey{font: base.Font, size: base.Size, lineHeight: base.LineHeight, weight: base.Weight, tracking: base.Tracking}, lineBox: lineBox}
 	p.LineBox = lineBox
 	if key != t.laid || !slices.Equal(keys, t.runKeys) || p.Lines == nil {
@@ -309,7 +309,7 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			if sp.onTap != nil {
 				l := &spanLink{w: t, span: i}
 				l.Role = ggui.RoleLink
-				l.SetName(gem.Pick(sp.name != "", sp.name, sp.text))
+				l.SetName(xutil.Pick(sp.name != "", sp.name, sp.text))
 				t.links = append(t.links, l)
 			}
 		}
@@ -365,8 +365,8 @@ func (t *RichTextWidget) runStyle(i int) ggui.TextStyle {
 
 // sameSpan compares spans by what they show, and their tap by presence.
 func sameSpan(a, b TextSpan) bool {
-	return a.text == b.text && gem.Same(a.style, b.style) && a.underline == b.underline && a.strike == b.strike &&
-		gem.Same(a.background, b.background) && a.name == b.name && (a.onTap == nil) == (b.onTap == nil)
+	return a.text == b.text && xutil.Same(a.style, b.style) && a.underline == b.underline && a.strike == b.strike &&
+		xutil.Same(a.background, b.background) && a.name == b.name && (a.onTap == nil) == (b.onTap == nil)
 }
 
 // Baseline implements Baseliner: the first line's baseline.
@@ -378,7 +378,7 @@ func (t *RichTextWidget) Baseline() (float64, bool) {
 }
 
 // roleOr returns role, or fallback when it is unset.
-func roleOr(role, fallback ggui.Role) ggui.Role { return gem.Pick(role != "", role, fallback) }
+func roleOr(role, fallback ggui.Role) ggui.Role { return xutil.Pick(role != "", role, fallback) }
 
 // Paint implements Widget.
 func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -667,11 +667,11 @@ func (t *RichTextWidget) key(k ggui.KeyboardKey, m ggui.Mods) {
 		t.ed.MoveTo(t.ed.Caret, false)
 	case ggui.KeyArrowLeft, ggui.KeyArrowRight:
 		if m.Shift {
-			t.ed.MoveBy(gem.Pick(k == ggui.KeyArrowLeft, -1, 1), wordWise(m), true)
+			t.ed.MoveBy(xutil.Pick(k == ggui.KeyArrowLeft, -1, 1), wordWise(m), true)
 		}
 	case ggui.KeyHome, ggui.KeyEnd:
 		if m.Shift {
-			t.ed.MoveTo(gem.Pick(k == ggui.KeyHome, 0, len(t.ed.Text)), true)
+			t.ed.MoveTo(xutil.Pick(k == ggui.KeyHome, 0, len(t.ed.Text)), true)
 		}
 	}
 }

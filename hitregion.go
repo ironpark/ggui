@@ -1,6 +1,6 @@
 package ggui
 
-import "github.com/ironpark/ggui/internal/gem"
+import "github.com/ironpark/ggui/internal/xutil"
 
 // A hitRegion is a part of the window a widget registered with the Canvas
 // for input in the frame painted last: its handlers, what it is called,
@@ -66,7 +66,7 @@ func (r *hitRegion) merge(o hitRegion) bool {
 func (r *hitRegion) samePlace(o *hitRegion) bool {
 	return r.rect == o.rect && r.reach == o.reach && r.space == o.space &&
 		r.scope == o.scope &&
-		(o.id == nil || r.id == nil || gem.Same(o.id, r.id))
+		(o.id == nil || r.id == nil || xutil.Same(o.id, r.id))
 }
 
 // clashes reports whether r and o both hold what a region holds one of,
@@ -82,7 +82,7 @@ func (r *hitRegion) clashes(o *hitRegion) bool {
 // inScope reports whether r takes part while scope, the focus trap
 // showing or nil, is: always without one, else when painted inside it.
 func (r *hitRegion) inScope(scope *focusScope) bool {
-	return scope == nil || r.scope != nil && gem.Same(r.scope.owner, scope.owner)
+	return scope == nil || r.scope != nil && xutil.Same(r.scope.owner, scope.owner)
 }
 
 // contains reports whether the window point p lands on r: in its Rect, or
@@ -281,17 +281,17 @@ func (in *inputState) regionOf(h any, key bool) *hitRegion {
 	if key {
 		hint = &x.key
 	}
-	if hint.h != nil && gem.Same(hint.h, h) {
+	if hint.h != nil && xutil.Same(hint.h, h) {
 		if hint.at < 0 {
 			return nil
 		}
-		if r := &in.regions[hint.at]; gem.Same(handlerOf(r, key), h) {
+		if r := &in.regions[hint.at]; xutil.Same(handlerOf(r, key), h) {
 			return r
 		}
 	}
 	at := -1
 	for i := len(in.regions) - 1; i >= 0; i-- {
-		if r := handlerOf(&in.regions[i], key); r != nil && gem.Same(r, h) {
+		if r := handlerOf(&in.regions[i], key); r != nil && xutil.Same(r, h) {
 			at = i
 			break
 		}
@@ -339,7 +339,7 @@ func (in *inputState) continuing(p *hitRegion, key bool) *hitRegion {
 		return r
 	}
 	if p.id != nil {
-		return in.topmost(func(r *hitRegion) bool { return r.handles(key) && gem.Same(r.id, p.id) })
+		return in.topmost(func(r *hitRegion) bool { return r.handles(key) && xutil.Same(r.id, p.id) })
 	}
 	return in.topmost(func(r *hitRegion) bool { return r.handles(key) && r.id == nil && r.rect == p.rect })
 }
@@ -352,7 +352,7 @@ func (in *inputState) continues(now, prev *hitRegion) bool {
 	if now == nil || prev == nil {
 		return now == prev
 	}
-	if (prev.pointer != nil && gem.Same(now.pointer, prev.pointer)) || (prev.key != nil && gem.Same(now.key, prev.key)) {
+	if (prev.pointer != nil && xutil.Same(now.pointer, prev.pointer)) || (prev.key != nil && xutil.Same(now.key, prev.key)) {
 		return true
 	}
 	if prev.pointer != nil && in.findPointer(prev) == now {

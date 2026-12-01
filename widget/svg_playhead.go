@@ -4,7 +4,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/ironpark/ggui/internal/gem"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/svgx"
 )
 
@@ -148,7 +148,7 @@ func (p *svgPlayhead) runPasses(rem time.Duration, run svgRun, passes int) bool 
 		}
 		p.pass++
 		if p.pass >= passes {
-			p.pos = gem.Pick(p.dir > 0, run.span, 0)
+			p.pos = xutil.Pick(p.dir > 0, run.span, 0)
 			p.playing = false
 			return true
 		}
@@ -171,7 +171,7 @@ func (p *svgPlayhead) skipPasses(rem time.Duration, run svgRun, passes int) (tim
 			finalDir = -finalDir
 		}
 		p.pass = passes
-		p.pos = gem.Pick(finalDir > 0, run.span, 0)
+		p.pos = xutil.Pick(finalDir > 0, run.span, 0)
 		p.playing = false
 		return 0, true
 	}
@@ -211,7 +211,7 @@ func (p *svgPlayhead) turn(run svgRun) {
 	if run.alternate {
 		p.dir = -p.dir
 	}
-	p.pos = gem.Pick(p.dir > 0, 0, run.span)
+	p.pos = xutil.Pick(p.dir > 0, 0, run.span)
 }
 
 // evalTime returns the document timestamp corresponding to p's current position.
@@ -227,6 +227,6 @@ func progressToTime(p float64, span time.Duration) time.Duration {
 	if math.IsNaN(p) || span <= 0 {
 		return 0
 	}
-	p = gem.Clamp(p, 0, 1)
+	p = xutil.Clamp(p, 0, 1)
 	return time.Duration(math.Round(p * float64(span)))
 }

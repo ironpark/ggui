@@ -14,7 +14,7 @@
 // this package's icons.
 package lucide
 
-//go:generate go run github.com/ironpark/ggui/icons/internal/gen -lib lucide -out .
+//go:generate go run github.com/ironpark/ggui/internal/tools/icongen -lib lucide -out .
 
 import (
 	"sync"

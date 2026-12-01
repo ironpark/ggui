@@ -1,6 +1,6 @@
 package ggui
 
-import "github.com/ironpark/ggui/internal/gem"
+import "github.com/ironpark/ggui/internal/xutil"
 
 // paintedInput is what a paint registers for input to take when it ends:
 // the hit regions, with the last frame's for Adopter handoff, and the
@@ -123,10 +123,10 @@ func (v *inputView) note(r *hitRegion, i int) {
 	if r.within {
 		x.within = true
 	}
-	if r.key != nil && x.key.h != nil && gem.Same(r.key, x.key.h) {
+	if r.key != nil && x.key.h != nil && xutil.Same(r.key, x.key.h) {
 		x.key.at = i
 	}
-	if r.pointer != nil && x.pointer.h != nil && gem.Same(r.pointer, x.pointer.h) {
+	if r.pointer != nil && x.pointer.h != nil && xutil.Same(r.pointer, x.pointer.h) {
 		x.pointer.at = i
 	}
 }

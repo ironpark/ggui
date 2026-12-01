@@ -14,7 +14,7 @@
 // this package's icons.
 package tabler
 
-//go:generate go run github.com/ironpark/ggui/icons/internal/gen -lib tabler -out .
+//go:generate go run github.com/ironpark/ggui/internal/tools/icongen -lib tabler -out .
 
 import (
 	"sync"

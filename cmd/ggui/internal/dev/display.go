@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/viewer"
 )
 
@@ -98,7 +98,7 @@ func (d *RemoteDisplay) Start(ctx context.Context) (Viewer, error) {
 			}
 		}
 	}
-	say := ui.For(d.Log).Prefixed("ggui")
+	say := termui.For(d.Log).Prefixed("ggui")
 	if d.Exe != "" {
 		runExe, err := d.stage(ctx, say, d.Exe)
 		if err != nil {
@@ -135,7 +135,7 @@ func (d *RemoteDisplay) Start(ctx context.Context) (Viewer, error) {
 
 // stage puts the viewer exe in the bundle, when there is a Bundle, and
 // returns the executable to run.
-func (d *RemoteDisplay) stage(ctx context.Context, say *ui.Output, exe string) (string, error) {
+func (d *RemoteDisplay) stage(ctx context.Context, say *termui.Output, exe string) (string, error) {
 	if d.Bundle == nil {
 		return exe, nil
 	}
@@ -151,11 +151,11 @@ func (d *RemoteDisplay) stage(ctx context.Context, say *ui.Output, exe string) (
 
 // ensureViewer builds the viewer b when the cache does not have it yet,
 // and says how long that took.
-func ensureViewer(ctx context.Context, say *ui.Output, b *viewer.Binary) error {
+func ensureViewer(ctx context.Context, say *termui.Output, b *viewer.Binary) error {
 	// No app runs while the viewer is built, so its step may animate.
-	var s *ui.Step
+	var s *termui.Step
 	if _, err := os.Stat(b.Path); err != nil {
-		s = say.Step("building the viewer, once for these versions of ggui, ggwd and ggfx", ui.NoElapsed())
+		s = say.Step("building the viewer, once for these versions of ggui, ggwd and ggfx", termui.NoElapsed())
 	}
 	start := time.Now()
 	b.Stderr = say

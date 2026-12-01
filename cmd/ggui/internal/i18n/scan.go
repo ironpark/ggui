@@ -28,7 +28,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ironpark/ggui/cmd/ggui/internal/shared"
+	"github.com/ironpark/ggui/cmd/ggui/internal/robustio"
 )
 
 // ImportPath is the package whose calls and catalogs are read.
@@ -106,7 +106,7 @@ func Scan(root string, funcs ...Func) (*Sources, error) {
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		src, err := shared.ReadFile(path)
+		src, err := robustio.ReadFile(path)
 		if err != nil {
 			return err
 		}

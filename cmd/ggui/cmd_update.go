@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/release/appcast"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
 const defaultUpdateKeyEnv = "GGUI_UPDATE_PRIVATE_KEY"
@@ -191,13 +191,13 @@ func (f *updateFlags) runKeygen(stdout io.Writer) error {
 			return fmt.Errorf("writing private key to %s: %w", outPath, closeErr)
 		}
 		fmt.Fprintf(stdout, "PublicKey (SUPublicEDKey): %s\n", pub)
-		ui.Stderr.Success("Wrote Ed25519 private key to %s (mode 0600)", ui.Stderr.Cyan(shortPath(outPath)))
-		ui.Stderr.Warn("Keep the private key secret: store it in $%s and never commit it to version control.", defaultUpdateKeyEnv)
+		termui.Stderr.Success("Wrote Ed25519 private key to %s (mode 0600)", termui.Stderr.Cyan(shortPath(outPath)))
+		termui.Stderr.Warn("Keep the private key secret: store it in $%s and never commit it to version control.", defaultUpdateKeyEnv)
 		return nil
 	}
 	fmt.Fprintf(stdout, "PublicKey (SUPublicEDKey): %s\n", pub)
 	fmt.Fprintf(stdout, "PrivateKey (%s): %s\n", defaultUpdateKeyEnv, priv)
-	ui.Stderr.Warn("Keep the private key secret: store it in $%s and never commit it to version control.", defaultUpdateKeyEnv)
+	termui.Stderr.Warn("Keep the private key secret: store it in $%s and never commit it to version control.", defaultUpdateKeyEnv)
 	return nil
 }
 
@@ -266,7 +266,7 @@ func (f *updateFlags) runVerify(file string) error {
 	if err := appcast.VerifyFile(*f.publicKey, file, *f.signature); err != nil {
 		return fmt.Errorf("verifying %s: %w", file, err)
 	}
-	ui.Stderr.Success("Verified %s", ui.Stderr.Cyan(shortPath(file)))
+	termui.Stderr.Success("Verified %s", termui.Stderr.Cyan(shortPath(file)))
 	return nil
 }
 
@@ -354,7 +354,7 @@ func (f *updateFlags) runAppcast(ctx context.Context, getenv func(string) string
 			}
 			privKey = raw
 		} else if *f.allowUnsigned {
-			ui.Stderr.Warn("no signing key provided; generating an unsigned %s", filepath.Base(outPath))
+			termui.Stderr.Warn("no signing key provided; generating an unsigned %s", filepath.Base(outPath))
 		} else {
 			return fmt.Errorf("no Ed25519 private key: pass --key-file, set $%s, or pass --allow-unsigned", env)
 		}
@@ -425,7 +425,7 @@ func (f *updateFlags) runAppcast(ctx context.Context, getenv func(string) string
 			return fmt.Errorf("--merge: %w", err)
 		}
 		if !found {
-			ui.Stderr.Warn("merge source %s was not found; starting a new feed", mergeSrc)
+			termui.Stderr.Warn("merge source %s was not found; starting a new feed", mergeSrc)
 		}
 	}
 
@@ -451,7 +451,7 @@ func (f *updateFlags) runAppcast(ctx context.Context, getenv func(string) string
 	if err := os.WriteFile(outPath, data, 0o644); err != nil {
 		return err
 	}
-	ui.Stderr.Success("Wrote %s (%d items)", ui.Stderr.Cyan(shortPath(outPath)), len(feed.Items))
+	termui.Stderr.Success("Wrote %s (%d items)", termui.Stderr.Cyan(shortPath(outPath)), len(feed.Items))
 	return nil
 }
 

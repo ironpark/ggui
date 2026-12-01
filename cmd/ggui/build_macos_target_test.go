@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
 // A macOS build signs ad hoc and joins a universal program on any host;
@@ -25,9 +25,9 @@ func TestBuildMacOSUniversalAdHoc(t *testing.T) {
 	dir := tiny(t)
 	out := t.TempDir()
 	var said, stdout, stderr bytes.Buffer
-	saved := ui.Stderr
-	ui.Stderr = ui.New(&said)
-	defer func() { ui.Stderr = saved }()
+	saved := termui.Stderr
+	termui.Stderr = termui.New(&said)
+	defer func() { termui.Stderr = saved }()
 	if code := run([]string{"build", dir, "--target", "macos", "--universal", "--out", out}, &stdout, &stderr); code != 0 {
 		t.Fatalf("ggui build exited %d:\n%s%s", code, said.String(), stderr.String())
 	}

@@ -9,13 +9,13 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
+	"github.com/ironpark/ggui/internal/bridge"
 	"github.com/ironpark/ggui/internal/fontsys"
-	"github.com/ironpark/ggui/internal/gem"
-	"github.com/ironpark/ggui/internal/kernel"
 	"github.com/ironpark/ggui/internal/paragraph"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -391,8 +391,8 @@ func (t *TextWidget) current() ggui.TextStyle {
 
 // engine is the current style as the text engine sets text in it, and the
 // generation of its fonts.
-// textEngineStyle is the root package's: see kernel.TextEngineStyle.
-var textEngineStyle = kernel.TextEngineStyle.(func(ggui.TextStyle) (paragraph.Style, uint64))
+// textEngineStyle is the root package's: see bridge.TextEngineStyle.
+var textEngineStyle = bridge.TextEngineStyle.(func(ggui.TextStyle) (paragraph.Style, uint64))
 
 func (t *TextWidget) engine() (paragraph.Style, uint64) { return textEngineStyle(t.current()) }
 
@@ -482,12 +482,12 @@ func (t *TextWidget) layoutLines(maxW float64, env ggui.Env, scale float64) {
 	face := faceOf(st, scale)
 	fits := t.wrap || t.ellipsis || t.maxLines > 0
 	key := wrapKey{generation: gen, value: t.value, font: t.resolved.Font, weight: t.resolved.Weight, size: t.resolved.Size, lineHeight: t.resolved.LineHeight, tracking: t.resolved.Tracking,
-		maxW: gem.Pick(fits, maxW, 0), scale: scale, maxLines: int32(min(t.maxLines, math.MaxInt32)), ellipsis: t.ellipsis, lineBox: t.lineBox}
+		maxW: xutil.Pick(fits, maxW, 0), scale: scale, maxLines: int32(min(t.maxLines, math.MaxInt32)), ellipsis: t.ellipsis, lineBox: t.lineBox}
 	rewrapped := key != t.wrapped
 	if rewrapped {
 		t.wrapped = key
 		t.glyphFace = nil // the lines' glyphs are of the lines before
-		t.lines = textlayout.Wrap(key.value, face, gem.Pick(t.wrap, key.maxW, 0)*scale)
+		t.lines = textlayout.Wrap(key.value, face, xutil.Pick(t.wrap, key.maxW, 0)*scale)
 		if len(t.lines) == 0 {
 			t.glyphs = nil
 		}
@@ -576,9 +576,9 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, pla
 	face := t.faceAt(scale)
 	op := &t.drawOp
 	*op = text.DrawOptions{}
-	col := gem.Pick(t.style.Color != nil && !ggui.IsEnvColor(t.style.Color), t.style.Color, t.current().Color)
+	col := xutil.Pick(t.style.Color != nil && !ggui.IsEnvColor(t.style.Color), t.style.Color, t.current().Color)
 	op.ColorScale.ScaleWithColor(col)
-	align := gem.Pick(t.alignSet, t.align, startAlign(t.dir()))
+	align := xutil.Pick(t.alignSet, t.align, startAlign(t.dir()))
 	for i, line := range t.lines {
 		lw := t.widths[i]
 		if align != 0 && scale != t.wrapped.scale {

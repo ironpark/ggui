@@ -42,8 +42,8 @@ lucideall.Glyphs() // every icon, in name order
 
 The `glyphs*.go` files are generated from the release, each icon parsed as it
 is written. From the ggui repository,
-after changing the version in `icons/internal/gen`:
+after changing the version in `internal/tools/icongen`:
 
 ```sh
-go run ./icons/internal/gen -lib lucide
+go run ./internal/tools/icongen -lib lucide
 ```

@@ -18,15 +18,15 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/release"
 	"github.com/ironpark/ggui/cmd/ggui/internal/release/appcast"
 	"github.com/ironpark/ggui/cmd/ggui/internal/release/github"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ui"
+	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
 // quiet sends what ggui says to a buffer for the test.
 func quiet(t *testing.T) *bytes.Buffer {
 	var said bytes.Buffer
-	saved := ui.Stderr
-	ui.Stderr = ui.New(&said)
-	t.Cleanup(func() { ui.Stderr = saved })
+	saved := termui.Stderr
+	termui.Stderr = termui.New(&said)
+	t.Cleanup(func() { termui.Stderr = saved })
 	return &said
 }
 

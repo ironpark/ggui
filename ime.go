@@ -3,7 +3,7 @@ package ggui
 import (
 	"image"
 
-	"github.com/ironpark/ggui/internal/platform/textinput"
+	"github.com/ironpark/ggui/internal/platform/ime"
 )
 
 // IME is a text widget's session with the platform's input method, through
@@ -83,10 +83,10 @@ func SetIME(fn func(IMEHandler) IME) (restore func()) {
 	return func() { w.ime = prev }
 }
 
-// platformIME drives textinput.Composer, but only inside a running app:
+// platformIME drives ime.Composer, but only inside a running app:
 // the package panics when used before ggfx has chosen its backend.
 type platformIME struct {
-	textinput.Composer
+	ime.Composer
 	h IMEHandler
 }
 
@@ -94,15 +94,15 @@ type platformIME struct {
 // examples/textinput in the Ebitengine repository.
 func newPlatformIME(h IMEHandler) *platformIME {
 	c := &platformIME{h: h}
-	c.OnNewSession = func() *textinput.SessionOptions {
+	c.OnNewSession = func() *ime.SessionOptions {
 		caret, before, after := h.Session()
-		return &textinput.SessionOptions{CaretBounds: caret, TextBeforeCaret: before, TextAfterCaret: after}
+		return &ime.SessionOptions{CaretBounds: caret, TextBeforeCaret: before, TextAfterCaret: after}
 	}
-	c.OnComposition = func(comp *textinput.Composition) {
+	c.OnComposition = func(comp *ime.Composition) {
 		start, _ := comp.SelectionRangeInBytes()
 		h.Composition(comp.Text(), start)
 	}
-	c.OnCommit = func(commit *textinput.Commit) {
+	c.OnCommit = func(commit *ime.Commit) {
 		if before, after := commit.IsSurroundingTextReplaced(); before || after {
 			nb, na := commit.SurroundingText()
 			h.Replace(nb, commit.Text(), na)
@@ -114,10 +114,10 @@ func newPlatformIME(h IMEHandler) *platformIME {
 	return c
 }
 
-func (c *platformIME) Rebase(before, after string) { textinput.Rebase(&c.Composer, before, after) }
+func (c *platformIME) Rebase(before, after string) { ime.Rebase(&c.Composer, before, after) }
 
 func (c *platformIME) Update(caret image.Rectangle) (bool, error) {
-	textinput.UpdateCaret(caret)
+	ime.UpdateCaret(caret)
 	if !appRunning.Load() {
 		return false, nil
 	}

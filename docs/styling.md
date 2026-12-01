@@ -747,7 +747,7 @@ control supports `.Name("Appearance")`, `.OnChange(fn)`, `.Disabled(v)`, and
 | `widget.Text`, `widget.Styled` | [widget/text.go](../widget/text.go) |
 | `Provide`, `WithEnv` | [environment.go](../environment.go) |
 | `ui.Title`, `ui.Heading`, `ui.Caption`, `ui.Mono` | [ui/text.go](../ui/text.go) |
-| Shadows | [effects.go](../effects.go) |
+| Shadows | [paint_effects.go](../paint_effects.go) |
 | Motion and transitions | [anim.go](../anim.go), [timeline.go](../timeline.go), [widget/transition.go](../widget/transition.go) |
 | The controls that consume the tokens | [ui/](../ui/) |
 
