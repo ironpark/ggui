@@ -285,7 +285,7 @@ Every builder runs untracked: app and `Component` setup, and the callbacks of
 `TextOf`, `Textf` and reactive control bindings follow the value instead. A
 `ggui_debug` build reports every place a builder reads a signal, once; read it
 with `ggui.Peek` when a snapshot is what you mean. A keyed row reads what it keeps
-for life, such as its ID, from `EachItem.Item`.
+for life, such as its ID, from `EachItem.Initial()`.
 
 `View(source, build)` and `Reactive(build)` are explicit subtree replacement
 boundaries: their callbacks rerun and replace locally created state/work. Keep

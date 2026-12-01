@@ -92,11 +92,6 @@ func Of(env ggui.Env) *Localizer {
 	return source
 }
 
-// From is a deprecated alias for Of.
-//
-// Deprecated: use Of.
-func From(env ggui.Env) *Localizer { return Of(env) }
-
 // with returns env with l and the language lang provided: the Localizer,
 // ggui.LanguageKey and ggui.DirectionKey.
 func with(env ggui.Env, l *Localizer, lang string) ggui.Env {

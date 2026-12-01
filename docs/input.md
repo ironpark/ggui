@@ -374,8 +374,8 @@ also a focusable button for the keyboard:
 
 ```go
 widget.Reorderable(tasks, func(t Task) int { return t.ID }, func(it widget.EachItem[Task]) ggui.Widget {
-	return widget.Row(widget.ReorderHandle(ui.Icon(icons.Grip)).Name("Move "+it.Item.Title),
-		widget.Text(it.Item.Title)).Gap(8)
+	return widget.Row(widget.ReorderHandle(ui.Icon(icons.Grip)).Name("Move "+it.Initial().Title),
+		widget.Text(it.Initial().Title)).Gap(8)
 }).Handles().Gap(4).OnReorder(func(from, to int) { app.Announce("Moved", ggui.Polite) })
 ```
 
@@ -387,7 +387,7 @@ carry their keys, which stay right while the list moves under them:
 
 ```go
 widget.EachKeyed(items, func(it Item) int { return it.ID }, func(row widget.EachItem[Item]) ggui.Widget {
-	id := row.Item.ID
+	id := row.Initial().ID
 	return widget.DropZone(widget.DragSource(itemRow(row.Value), id), func(d widget.Dropped[int]) {
 		list := ggui.Peek(items)
 		from := slices.IndexFunc(list, func(it Item) bool { return it.ID == d.Value })

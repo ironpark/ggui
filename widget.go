@@ -26,14 +26,14 @@ type Widget interface {
 }
 
 // Builder constructs a widget tree. App and Component setup run once;
-// View, If, Key and Each rerun a builder when the value they follow changes.
+// View, If, Keyed and Each rerun a builder when the value they follow changes.
 // A builder runs untracked: a signal it reads itself is a snapshot, and a
 // ggui_debug build reports each place that reads one. Reactive alone reruns
 // on whatever its builder reads.
 type Builder func() Widget
 
 // ComponentWidget is a subtree with its own rebuild boundary. Build one with
-// Component, Key or Reactive.
+// Component, Keyed or Reactive.
 type ComponentWidget struct {
 	child Widget
 	// A rebuild boundary is a layout boundary too: the subtree is measured
@@ -209,13 +209,6 @@ func Keyed[K comparable](key Readable[K], build func(K) Widget) *ComponentWidget
 	})
 }
 
-// Key is a deprecated alias for Keyed.
-//
-// Deprecated: use Keyed.
-func Key[K comparable](key Readable[K], build func(K) Widget) *ComponentWidget {
-	return Keyed(key, build)
-}
-
 // Follow calls fn with key's value now, before it returns, and again
 // whenever key changes to a value other than the last fn was given,
 // compared with ==, until stop is called or the builder or effect it was
@@ -266,11 +259,6 @@ type Scope struct {
 // Component's setup, a Keyed branch, an EachKeyed row, an App's builder.
 // Outside every one it returns the zero Scope.
 func CurrentScope() Scope { return Scope{reactive.CurrentOwner()} }
-
-// UseScope is a deprecated alias for CurrentScope.
-//
-// Deprecated: use CurrentScope.
-func UseScope() Scope { return CurrentScope() }
 
 // IsZero reports whether s is the zero Scope, belonging to no owner.
 func (s Scope) IsZero() bool { return s.owner == nil }

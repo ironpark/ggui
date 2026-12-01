@@ -637,27 +637,3 @@ func TestInputGroupNamesFollowEditor(t *testing.T) {
 	}
 	node(t, p.Semantics(), role, name)
 }
-
-func TestDeprecatedAPIAliases(t *testing.T) {
-	t.Parallel()
-	open := ggui.State(false)
-	pressed := ggui.State(false)
-	var col ui.Column[int] = ui.TextCol("N", strconv.Itoa)
-	var tableCol ui.TableColumn[int] = col
-	widgets := []ggui.Widget{
-		ui.ButtonOf(widget.Text("B"), nil),
-		ui.MenuOf(widget.Text("M"), ui.MenuDivider(), ui.MenuItem("Item", nil)),
-		ui.PopoverOf(widget.Text("P"), widget.Text("Body")),
-		ui.ToggleOf(pressed, widget.Text("T")),
-		ui.NavigationMenuLinkOf(widget.Text("L"), nil),
-		ui.ButtonGroupTextOf(widget.Text("G")),
-		ui.CollapsibleOf(open, widget.Text("C"), widget.Text("Body")),
-		ui.Empty("None", "Nothing here"),
-		ui.Table(ggui.Const([]int{1}), func(n int) int { return n }, tableCol),
-	}
-	for i, w := range widgets {
-		if w == nil {
-			t.Fatalf("deprecated wrapper %d returned nil", i)
-		}
-	}
-}

@@ -42,13 +42,6 @@ func EmptyState(title, description string) *EmptyWidget {
 	return e
 }
 
-// Empty creates a centered empty-state panel.
-//
-// Deprecated: use EmptyState.
-func Empty(title, description string) *EmptyWidget {
-	return EmptyState(title, description)
-}
-
 // Media places an illustration, icon or other widget above the title.
 func (e *EmptyWidget) Media(w ggui.Widget) *EmptyWidget {
 	e.media, e.stale = w, true // the next layout builds the box around it

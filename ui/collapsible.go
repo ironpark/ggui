@@ -59,13 +59,6 @@ func CollapsibleWith(open ggui.Binding[bool], trigger, content ggui.Widget) *Col
 	return c
 }
 
-// CollapsibleOf is Collapsible with a header of the caller's own.
-//
-// Deprecated: use CollapsibleWith.
-func CollapsibleOf(open ggui.Binding[bool], trigger, content ggui.Widget) *CollapsibleWidget {
-	return CollapsibleWith(open, trigger, content)
-}
-
 // collapsibleMemo keys a section's motion in ggui.Remember.
 type collapsibleMemo struct{ id any }
 

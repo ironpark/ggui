@@ -59,11 +59,6 @@ func (a Axis) Constraints(mainMin, mainMax, crossMin, crossMax float64) Constrai
 // TextDirection is a flow's reading direction. It mirrors horizontal positions.
 type TextDirection uint8
 
-// Direction is a deprecated alias for TextDirection.
-//
-// Deprecated: use TextDirection.
-type Direction = TextDirection
-
 const (
 	LTR TextDirection = iota
 	RTL

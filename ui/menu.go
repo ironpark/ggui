@@ -73,13 +73,6 @@ func MenuWith(content ggui.Widget, entries ...ggui.Widget) *MenuWidget {
 	return m
 }
 
-// MenuOf is Menu with any content as the button's face.
-//
-// Deprecated: use MenuWith.
-func MenuOf(content ggui.Widget, entries ...ggui.Widget) *MenuWidget {
-	return MenuWith(content, entries...)
-}
-
 // newMenu is a menu with no entries, button or popup yet.
 func newMenu() *MenuWidget {
 	m := &MenuWidget{current: -1, hover: -1}
@@ -612,12 +605,6 @@ func menuMarkRoom(t *uitheme.Theme) float64 { return t.IconSize + 2*t.Space }
 // MenuSeparator is a line between groups of items, from one edge of the
 // panel to the other.
 func MenuSeparator() ggui.Widget { return &menuDivider{} }
-
-// MenuDivider is a line between groups of items, from one edge of the
-// panel to the other.
-//
-// Deprecated: use MenuSeparator.
-func MenuDivider() ggui.Widget { return MenuSeparator() }
 
 // menuDivider is MenuSeparator's line. The panel's padding is around the
 // rows, so the line paints across it to reach the panel's edges.

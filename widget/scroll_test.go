@@ -380,7 +380,7 @@ func TestEachStickyHeadersPinInPlainAndVirtualLists(t *testing.T) {
 		items := ggui.State(list)
 		painted := map[int]ggui.Rect{}
 		each := EachKeyed(items, func(v int) int { return v }, func(it EachItem[int]) ggui.Widget {
-			v := it.Item
+			v := it.Initial()
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
 				func(_ *ggui.Canvas, r ggui.Rect) { painted[v] = r },
@@ -1347,7 +1347,7 @@ func TestScrollEasingThroughRowsMeasuredAsTheyComeSettles(t *testing.T) {
 	offset := ggui.State(0.0)
 	sc := &ScrollController{}
 	list := EachKeyed(items, func(k int) int { return k }, func(row EachItem[int]) ggui.Widget {
-		return Box().Size(50, float64(40+row.Item%7*30))
+		return Box().Size(50, float64(40+row.Initial()%7*30))
 	}).Gap(6).Stretch().EstimatedExtent(12)
 	s := Scroll(Box(Column(list).Stretch()).Pad(18, 0)).FollowEnd().Controller(sc).BindOffset(offset)
 	p := ggui.NewProbe(s, ggui.Sz(300, 400))

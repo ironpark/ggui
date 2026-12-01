@@ -77,13 +77,6 @@ func NavigationMenuLinkWith(content ggui.Widget, onNavigate func()) *NavigationM
 	return item
 }
 
-// NavigationMenuLinkOf uses custom link content, such as a title and description.
-//
-// Deprecated: use NavigationMenuLinkWith.
-func NavigationMenuLinkOf(content ggui.Widget, onNavigate func()) *NavigationMenuItemWidget {
-	return NavigationMenuLinkWith(content, onNavigate)
-}
-
 // NavigationMenuItem creates a dropdown with arbitrary content. Compose its
 // contents from NavigationMenuLink, text, columns, or other native widgets.
 func NavigationMenuItem(label string, content ggui.Widget) *NavigationMenuItemWidget {

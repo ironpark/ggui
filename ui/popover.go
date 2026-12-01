@@ -49,13 +49,6 @@ func PopoverWith(face, content ggui.Widget) *PopoverWidget {
 	return p
 }
 
-// PopoverOf uses arbitrary content as the trigger's face.
-//
-// Deprecated: use PopoverWith.
-func PopoverOf(face, content ggui.Widget) *PopoverWidget {
-	return PopoverWith(face, content)
-}
-
 func (p *PopoverWidget) init(content ggui.Widget) {
 	p.content = content
 	p.panel = widget.Box(widget.Scroll(popoverBody{p}).Shrink())

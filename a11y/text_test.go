@@ -180,27 +180,6 @@ func TestDetailRefcountingDoesNotClobberOtherHolders(t *testing.T) {
 		t.Fatal("WantsDetail = true after final release")
 	}
 
-	// Deprecated AcquireDetail/ReleaseDetail forward to the same internal/bridge refcount.
-	AcquireDetail()
-	if !bridge.A11yDetailClaimed() || !WantsDetail() {
-		t.Fatal("AcquireDetail did not claim internal bridge detail refcount")
-	}
-	bridge.AcquireA11yDetail()
-	ReleaseDetail()
-	if !bridge.A11yDetailClaimed() || !WantsDetail() {
-		t.Fatal("ReleaseDetail released more than one claim")
-	}
-	bridge.ReleaseA11yDetail()
-	if bridge.A11yDetailClaimed() || WantsDetail() {
-		t.Fatal("WantsDetail = true after releasing shared claims")
-	}
-	ReleaseDetail()
-	AcquireDetail()
-	if !WantsDetail() {
-		t.Fatal("WantsDetail = false after AcquireDetail following extra ReleaseDetail")
-	}
-	ReleaseDetail()
-
 	// Concurrent balanced acquire/release pairs stay race-free and settle at zero.
 	var wg sync.WaitGroup
 	for range 8 {

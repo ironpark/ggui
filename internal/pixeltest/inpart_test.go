@@ -57,7 +57,7 @@ func TestARowLeavingEasesOut(t *testing.T) {
 		rows := ggui.State([]int{1, 2, 3})
 		return func() ggui.Widget {
 				list := widget.EachKeyed(rows, func(i int) int { return i }, func(item widget.EachItem[int]) ggui.Widget {
-					return widget.Box().Size(120, 24).Fill([]color.Color{red, green, blue}[item.Item-1])
+					return widget.Box().Size(120, 24).Fill([]color.Color{red, green, blue}[item.Initial()-1])
 				}).Space(0.5).Transition(func(w ggui.Widget) *widget.TransitionWidget { return widget.Transition(w).Fade().Slide(-16, 0) })
 				return widget.Column(widget.Box().Size(100, 20).Fill(gray), widget.Expanded(widget.Scroll(list)))
 			}, func(*ggui.WindowProbe) {

@@ -239,11 +239,6 @@ type TweenValue[T any] struct {
 	place    animSlot
 }
 
-// Tweened is a deprecated alias for TweenValue.
-//
-// Deprecated: use TweenValue.
-type Tweened[T any] = TweenValue[T]
-
 // Tween creates a TweenValue at v that takes d to reach each new target, with
 // EaseOut. T is inferred from v, so write Tween(0.0, d) for a float64.
 func Tween[T Number](v T, d time.Duration) *TweenValue[T] { return TweenWith(v, d, lerpNumber[T]) }
@@ -380,11 +375,6 @@ type SpringValue[T any] struct {
 	disposed bool
 	place    animSlot
 }
-
-// Sprung is a deprecated alias for SpringValue.
-//
-// Deprecated: use SpringValue.
-type Sprung[T any] = SpringValue[T]
 
 // Spring creates a SpringValue at v. Stiffness and Damping tune the motion; the
 // defaults settle in a few hundred milliseconds with a slight overshoot.

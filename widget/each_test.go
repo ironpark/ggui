@@ -390,7 +390,7 @@ func estimatedRows(t *testing.T, items *ggui.StateValue[[]todo], painted map[int
 	var f *EachWidget[todo, int]
 	dispose := reactive.Observe(func() {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(row EachItem[todo]) ggui.Widget {
-			id := row.Item.ID
+			id := row.Initial().ID
 			*builds++
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, rowHeight(id))) },
@@ -566,7 +566,7 @@ func TestFixedRowsUnderAHeaderFillTheWindow(t *testing.T) {
 	var f *EachWidget[todo, int]
 	dispose := reactive.Observe(func() {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(row EachItem[todo]) ggui.Widget {
-			id := row.Item.ID
+			id := row.Initial().ID
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 20)) },
 				func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },
@@ -639,7 +639,7 @@ func TestForManyRowsLeaveInTheirPlaces(t *testing.T) {
 	items := ggui.State(ids)
 	painted := map[int]ggui.Rect{}
 	list := EachKeyed(items, func(i int) int { return i }, func(row EachItem[int]) ggui.Widget {
-		i := row.Item
+		i := row.Initial()
 		return ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 10)) },
 			func(_ *ggui.Canvas, rect ggui.Rect) { painted[i] = rect },
@@ -718,7 +718,7 @@ func BenchmarkEstimatedScrollFrame(b *testing.B) {
 	var f *EachWidget[todo, int]
 	dispose := reactive.Observe(func() {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(row EachItem[todo]) ggui.Widget {
-			id := row.Item.ID
+			id := row.Initial().ID
 			builds++
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, rowHeight(id))) },
@@ -834,7 +834,7 @@ func BenchmarkStickyScrollFrame(b *testing.B) {
 	var f *EachWidget[int, int]
 	dispose := reactive.Observe(func() {
 		f = EachKeyed(ggui.State(ids), func(i int) int { return i }, func(row EachItem[int]) ggui.Widget {
-			id := row.Item
+			id := row.Initial()
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 20)) },
 				func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },
@@ -866,7 +866,7 @@ func TestStickyHeadersFollowTheItems(t *testing.T) {
 	items := ggui.State(values(0))
 	painted := map[int]ggui.Rect{}
 	each := EachKeyed(items, func(v int) int { return v }, func(it EachItem[int]) ggui.Widget {
-		v := it.Item
+		v := it.Initial()
 		return ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
 			func(_ *ggui.Canvas, r ggui.Rect) { painted[v] = r },
@@ -922,7 +922,7 @@ func BenchmarkStickyPlainFrame(b *testing.B) {
 	var f *EachWidget[int, int]
 	dispose := reactive.Observe(func() {
 		f = EachKeyed(ggui.State(ids), func(i int) int { return i }, func(row EachItem[int]) ggui.Widget {
-			id := row.Item
+			id := row.Initial()
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 20)) },
 				func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },
@@ -954,7 +954,7 @@ func TestStickyHeadersPinAmongLeavingRows(t *testing.T) {
 	items := ggui.State(list)
 	painted := map[int]ggui.Rect{}
 	each := EachKeyed(items, func(v int) int { return v }, func(it EachItem[int]) ggui.Widget {
-		v := it.Item
+		v := it.Initial()
 		return ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
 			func(_ *ggui.Canvas, r ggui.Rect) { painted[v] = r },

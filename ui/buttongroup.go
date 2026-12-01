@@ -288,14 +288,6 @@ func ButtonGroupTextWith(child ggui.Widget) *ButtonGroupTextWidget {
 	return &ButtonGroupTextWidget{child: child}
 }
 
-// ButtonGroupTextOf is ButtonGroupText around any content, such as an icon
-// beside a label.
-//
-// Deprecated: use ButtonGroupTextWith.
-func ButtonGroupTextOf(child ggui.Widget) *ButtonGroupTextWidget {
-	return ButtonGroupTextWith(child)
-}
-
 // Layout implements ggui.Widget.
 func (x *ButtonGroupTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t := uitheme.Of(env)

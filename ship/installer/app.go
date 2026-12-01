@@ -17,11 +17,6 @@ const (
 	// that file and return immediately without opening a window.
 	DescribeEnvVar = "GGUI_INSTALLER_DESCRIBE"
 
-	// DescribeEnv is a deprecated alias for DescribeEnvVar.
-	//
-	// Deprecated: use DescribeEnvVar.
-	DescribeEnv = DescribeEnvVar
-
 	describeProtocol = 1
 )
 

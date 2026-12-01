@@ -963,11 +963,6 @@ func CurrentHost() Host {
 	panic("ggui: CurrentHost outside a window or probe")
 }
 
-// UseHost is a deprecated alias for CurrentHost.
-//
-// Deprecated: use CurrentHost.
-func UseHost() Host { return CurrentHost() }
-
 // LookupHost returns the Host CurrentHost would, and false where CurrentHost
 // panics: outside any window or probe. It is for a widget that may also be
 // laid out on its own, as a test or a measurement does, and can do without
@@ -999,19 +994,9 @@ func CurrentScale() float64 {
 	return 1
 }
 
-// UseScale is a deprecated alias for CurrentScale.
-//
-// Deprecated: use CurrentScale.
-func UseScale() float64 { return CurrentScale() }
-
 // CurrentWindow returns the Window CurrentHost would, or nil under a Probe, which
 // has no native window to move or retitle.
 func CurrentWindow() *Window {
 	w, _ := CurrentHost().(*Window)
 	return w
 }
-
-// UseWindow is a deprecated alias for CurrentWindow.
-//
-// Deprecated: use CurrentWindow.
-func UseWindow() *Window { return CurrentWindow() }

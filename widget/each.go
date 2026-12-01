@@ -91,22 +91,16 @@ func (e *eachEntry[T]) transition() *TransitionWidget {
 
 // EachItem exposes a row's current value and position without rebuilding it.
 type EachItem[T any] struct {
-	Value ggui.Readable[T]
-	Index ggui.Readable[int]
-	// Item is the item the row was built for, read once: what a row keeps
-	// for life, such as the ID EachKeyed matched it by, is read from it.
-	// Value follows the item as it changes.
-	//
-	// Deprecated: Use Initial() for the immutable mount-time snapshot (such as
-	// an ID), and Value for any field that can change over the row's lifetime.
-	Item T
+	Value   ggui.Readable[T]
+	Index   ggui.Readable[int]
+	initial T
 }
 
 // Initial returns the mount-time snapshot of the item the row was first built
 // for. It does not update when the list changes (and in positional Each, stays
 // the value from when that slot was first mounted): use it for immutable keys
 // such as an ID, and bind reactive UI fields to Value instead.
-func (i EachItem[T]) Initial() T { return i.Item }
+func (i EachItem[T]) Initial() T { return i.initial }
 
 // EachKeyed reuses rows by a unique key and preserves their local state while
 // values and indices change. Factories run untracked once per row instance.
@@ -392,7 +386,7 @@ func (f *EachWidget[T, K]) entry(i int) *eachEntry[T] {
 		e = &eachEntry[T]{item: ggui.State(f.items[i]), position: ggui.State(i)}
 		e.item.WithEqual(f.itemEq) // nil, as for State, tells the row of every write
 		e.widget, e.dispose = f.scope.MountAs(e, fmt.Sprint(k), func() ggui.Widget {
-			w := f.build(EachItem[T]{Value: e.item, Index: e.position, Item: f.items[i]})
+			w := f.build(EachItem[T]{Value: e.item, Index: e.position, initial: f.items[i]})
 			if f.transition == nil {
 				return w
 			}

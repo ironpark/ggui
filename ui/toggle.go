@@ -52,13 +52,6 @@ func ToggleWith(pressed ggui.Binding[bool], child ggui.Widget) *ToggleWidget {
 	return t.init()
 }
 
-// ToggleOf creates a Toggle around any content instead of a text label.
-//
-// Deprecated: use ToggleWith.
-func ToggleOf(pressed ggui.Binding[bool], child ggui.Widget) *ToggleWidget {
-	return ToggleWith(pressed, child)
-}
-
 func (t *ToggleWidget) init() *ToggleWidget {
 	t.ButtonWidget.Variant(ToggleDefault)
 	t.toggleValue = func() bool { return ggui.Untrack(t.pressed.Get) }

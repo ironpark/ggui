@@ -94,11 +94,6 @@ func (m MenuItem) BindChecked(r Readable[bool]) MenuItem { m.Checked = r; return
 // way.
 func NativeMenuSupported() bool { return nativemenu.Supported() }
 
-// NativeMenu is a deprecated alias for NativeMenuSupported.
-//
-// Deprecated: use NativeMenuSupported.
-func NativeMenu() bool { return NativeMenuSupported() }
-
 // menuSet is one group of menus the app installed: the menu bar's, or a
 // tray's. It owns the actions it numbered and the watchers that follow
 // them.
@@ -320,11 +315,6 @@ var keyEquivalents = map[KeyboardKey]string{
 // NativeContextMenuSupported reports whether the platform supports native
 // context menus: not in an app ggui dev shows in its viewer.
 func NativeContextMenuSupported() bool { return nativemenu.ContextSupported() }
-
-// NativeContextMenu is a deprecated alias for NativeContextMenuSupported.
-//
-// Deprecated: use NativeContextMenuSupported.
-func NativeContextMenu() bool { return NativeContextMenuSupported() }
 
 // ShowContextMenu opens a native menu at a position in window content coordinates
 // (logical points, measured from the top left). It waits until dismissal and runs

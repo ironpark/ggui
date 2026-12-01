@@ -27,17 +27,6 @@ func WantsDetail() bool { return axDetailForce.Load() || bridge.A11yDetailClaime
 // windows do not overwrite each other.
 func SetWantsDetail(on bool) { axDetailForce.Store(on) }
 
-// AcquireDetail records that a bridge wants detailed text layout. Pair each
-// call with ReleaseDetail when the bridge detaches or closes.
-//
-// Deprecated: internal platform bridge helper; tests should use SetWantsDetail.
-func AcquireDetail() { bridge.AcquireA11yDetail() }
-
-// ReleaseDetail releases one detail claim previously taken with AcquireDetail.
-//
-// Deprecated: internal platform bridge helper; tests should use SetWantsDetail.
-func ReleaseDetail() { bridge.ReleaseA11yDetail() }
-
 var axDetailForce atomic.Bool
 
 // axUTF16Len is the length of s in UTF-16 code units, which is what every

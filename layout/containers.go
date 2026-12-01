@@ -144,11 +144,6 @@ func Align(c Constraints, x, y float64, measure MeasureFunc) SingleResult {
 // EdgeInsets is padding on the four sides of a box.
 type EdgeInsets struct{ Top, Right, Bottom, Left float64 }
 
-// Insets is a deprecated alias for EdgeInsets.
-//
-// Deprecated: use EdgeInsets.
-type Insets = EdgeInsets
-
 // Horizontal returns the left and right padding together.
 func (e EdgeInsets) Horizontal() float64 { return e.Left + e.Right }
 

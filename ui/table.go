@@ -28,11 +28,6 @@ type TableColumn[T any] struct {
 	Cell    func(ggui.Readable[T]) ggui.Widget
 }
 
-// Column describes one column of a Table.
-//
-// Deprecated: use TableColumn.
-type Column[T any] = TableColumn[T]
-
 // Col creates a column whose cells come from cell, which gets the row's
 // item as a Readable that follows the list.
 func Col[T any](title string, cell func(ggui.Readable[T]) ggui.Widget) TableColumn[T] {

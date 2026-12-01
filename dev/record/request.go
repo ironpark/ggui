@@ -18,11 +18,6 @@ import (
 // running the app.
 const EnvVar = bridge.RecordEnv
 
-// Env is a deprecated alias for EnvVar.
-//
-// Deprecated: use EnvVar.
-const Env = EnvVar
-
 // protocol is the version of the request and the report; ggui record
 // and this package each check the other's.
 const protocol = 1

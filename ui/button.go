@@ -214,13 +214,6 @@ func ButtonWith(child ggui.Widget, onTap func()) *ButtonWidget {
 	return b
 }
 
-// ButtonOf creates a button around any content instead of a text label.
-//
-// Deprecated: use ButtonWith.
-func ButtonOf(child ggui.Widget, onTap func()) *ButtonWidget {
-	return ButtonWith(child, onTap)
-}
-
 // Icon puts an icon before the label, at the size variant's icon size and
 // gap and tinted as the label is, and narrows the padding on that side as
 // shadcn/ui does for an inline-start icon. Nil removes it. For a button
