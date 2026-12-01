@@ -29,6 +29,9 @@ const MinIconSize = icns.MinSize
 type Tree struct {
 	App
 	Binary string // the built program
+	// Helpers are companion executables installed under usr/bin/ with
+	// mode 0755 and packaged into tar, deb, and rpm outputs.
+	Helpers []string
 	// Libraries are shared libraries (such as libggfx_driver.so) installed
 	// under usr/lib/<Package>/ with mode 0755.
 	Libraries []string
@@ -94,6 +97,15 @@ func Assemble(t Tree) (dir string, warnings []string, err error) {
 
 	if err := copyBinary(t.Binary, filepath.Join(dir, binPath(t.App)), 0o755); err != nil {
 		return "", nil, err
+	}
+	for _, h := range t.Helpers {
+		base := filepath.Base(h)
+		if base == t.Package {
+			return "", nil, fmt.Errorf("linux: bundled helper %q conflicts with main executable %q", base, t.Package)
+		}
+		if err := copyBinary(h, filepath.Join(dir, "usr", "bin", base), 0o755); err != nil {
+			return "", nil, err
+		}
 	}
 	for _, lib := range t.Libraries {
 		if err := copyBinary(lib, filepath.Join(dir, libPath(t.App, filepath.Base(lib))), 0o755); err != nil {

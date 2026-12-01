@@ -251,3 +251,45 @@ func TestAssembleFrameworks(t *testing.T) {
 		t.Errorf("framework mode = %v, want executable", fi.Mode())
 	}
 }
+
+func TestAssembleHelpers(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "prog")
+	os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755)
+	helper := filepath.Join(dir, "helperd")
+	os.WriteFile(helper, []byte("#!/bin/sh\necho helper\n"), 0o644)
+
+	app, _, err := Assemble(Bundle{
+		Info:    info(),
+		Binary:  bin,
+		Helpers: []string{helper},
+		OutDir:  filepath.Join(dir, "out"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(app, "Contents", "MacOS", "helperd")
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "#!/bin/sh\necho helper\n" {
+		t.Errorf("helper content = %q", got)
+	}
+	if fi, err := os.Stat(dst); err != nil {
+		t.Fatal(err)
+	} else if runtime.GOOS != "windows" && fi.Mode()&0o111 == 0 {
+		t.Errorf("helper mode = %v, want executable", fi.Mode())
+	}
+
+	conflict := filepath.Join(dir, "hello")
+	os.WriteFile(conflict, []byte("dup"), 0o755)
+	if _, _, err := Assemble(Bundle{
+		Info:    info(),
+		Binary:  bin,
+		Helpers: []string{conflict},
+		OutDir:  filepath.Join(dir, "out-conflict"),
+	}); err == nil {
+		t.Fatal("expected error when helper conflicts with main executable")
+	}
+}

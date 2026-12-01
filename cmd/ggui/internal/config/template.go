@@ -54,6 +54,13 @@ version = {{.Version}}
 # Empty auto-discovers ./cmd/installer or ./installer when present as a
 # main package. Same as --installer-pkg.
 # installer = ""
+# Companion Go main packages (such as a daemon or CLI helper) built and
+# bundled alongside the app: Contents/MacOS/<name> on macOS (signed as
+# nested code), <name>.exe beside Name.exe and inside Name-Setup.exe on
+# Windows, and usr/bin/<name> on Linux (tar, deb, rpm).
+# [[build.binaries]]
+# name = "helper"
+# package = "./cmd/helper"
 
 [dev]
 # Build tags for ggui dev. ggui_inspector puts the widget inspector in the

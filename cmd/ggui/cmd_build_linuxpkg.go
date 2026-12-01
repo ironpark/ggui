@@ -140,8 +140,12 @@ func (b *builder) linux(ctx context.Context) error {
 	if err := b.build(ctx, o, "linux/"+b.arch); err != nil {
 		return err
 	}
+	helpers, err := b.linuxHelpers(ctx, tmp, app)
+	if err != nil {
+		return err
+	}
 
-	tree, err := b.linuxTree(ctx, dir, app, bin, libs, icon, svg)
+	tree, err := b.linuxTree(ctx, dir, app, bin, helpers, libs, icon, svg)
 	if err != nil {
 		return err
 	}
@@ -167,9 +171,37 @@ func (b *builder) reportLinux(tree string, archives []string) error {
 	return nil
 }
 
+// linuxHelpers compiles each companion binary configured in [[build.binaries]]
+// for linux/arch without cgo.
+func (b *builder) linuxHelpers(ctx context.Context, tmp string, app linux.App) ([]string, error) {
+	if len(b.proj.Config.Build.Binaries) == 0 {
+		return nil, nil
+	}
+	helperDir := filepath.Join(tmp, "helpers")
+	if err := os.MkdirAll(helperDir, 0o755); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, bin := range b.proj.Config.Build.Binaries {
+		name := bin.EffectiveName()
+		if name == app.Package {
+			return nil, fmt.Errorf("build.binaries: %q conflicts with main executable %q", name, app.Package)
+		}
+		dst := filepath.Join(helperDir, name)
+		o := b.companionRelease(bin, dst)
+		o.GOOS, o.GOARCH = "linux", b.arch
+		o.Env = append(o.Env, "CGO_ENABLED=0")
+		if err := b.buildCompanion(ctx, name, o, "linux/"+b.arch); err != nil {
+			return nil, err
+		}
+		out = append(out, dst)
+	}
+	return out, nil
+}
+
 // linuxTree assembles the install tree in dir and says what the files
 // leave out, returning the tree's path.
-func (b *builder) linuxTree(ctx context.Context, dir string, app linux.App, bin string, libs []string, icon, svg string) (string, error) {
+func (b *builder) linuxTree(ctx context.Context, dir string, app linux.App, bin string, helpers, libs []string, icon, svg string) (string, error) {
 	cfg := b.proj.Config
 	log := ui.Stderr
 	name := linux.TreeName(app)
@@ -182,6 +214,7 @@ func (b *builder) linuxTree(ctx context.Context, dir string, app linux.App, bin 
 		tree, warnings, err = linux.Assemble(linux.Tree{
 			App:       app,
 			Binary:    bin,
+			Helpers:   helpers,
 			Libraries: libs,
 			Icon:      icon,
 			IconName:  b.proj.Path(cfg.App.Icon),

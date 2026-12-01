@@ -591,3 +591,41 @@ channel = "beta 1"
 		t.Errorf("valid 1s rollout / local merge_from rejected: %v", err)
 	}
 }
+
+func TestBuildBinaries(t *testing.T) {
+	cfg, err := Parse("ggui.toml", []byte(`
+[[build.binaries]]
+name = "makod"
+package = "./cmd/makod"
+
+[[build.binaries]]
+package = "./cmd/helper"
+tags = ["purego"]
+ldflags = "-X main.mode=helper"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Build.Binaries) != 2 {
+		t.Fatalf("got %d binaries, want 2", len(cfg.Build.Binaries))
+	}
+	if got := cfg.Build.Binaries[0].EffectiveName(); got != "makod" {
+		t.Errorf("bin[0].EffectiveName() = %q, want makod", got)
+	}
+	if got := cfg.Build.Binaries[1].EffectiveName(); got != "helper" {
+		t.Errorf("bin[1].EffectiveName() = %q, want helper", got)
+	}
+
+	for _, bad := range []string{
+		"[[build.binaries]]\nname = \"helper\"\n",
+		"[[build.binaries]]\npackage = \".\"\n",
+		"[[build.binaries]]\nname = \"a/b\"\npackage = \"./cmd/helper\"\n",
+		"[[build.binaries]]\nname = \"helper.exe\"\npackage = \"./cmd/helper\"\n",
+		"[[build.binaries]]\nname = \"helper\"\npackage = \"./cmd/helper\"\ntags = [\"bad tag\"]\n",
+		"[[build.binaries]]\nname = \"helper\"\npackage = \"./cmd/a\"\n[[build.binaries]]\nname = \"HELPER\"\npackage = \"./cmd/b\"\n",
+	} {
+		if _, err := Parse("ggui.toml", []byte(bad)); err == nil {
+			t.Errorf("expected validation error for:\n%s", bad)
+		}
+	}
+}

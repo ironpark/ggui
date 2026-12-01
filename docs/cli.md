@@ -490,6 +490,13 @@ on standard output, for scripts.
 | `--ldflags flags` | Linker flags after `-s -w`, replacing `build.ldflags`. |
 | `--config file` | Read this file instead of the `ggui.toml` found. |
 
+Companion Go main packages declared in `[[build.binaries]]` (for example a
+background daemon or CLI helper) are compiled alongside the application for
+each target and bundled automatically: into `Contents/MacOS/<name>` on macOS
+(universal when `--universal`, signed as nested code), as `<name>.exe` beside
+`Name.exe` and embedded into `Name-Setup.exe` (and the release zip) on Windows,
+and into `usr/bin/<name>` on Linux (included in `.tar.gz`, `.deb`, and `.rpm`).
+
 ### The macOS bundle
 
 The icon is written by ggui itself, without `iconutil` or `sips`, so a

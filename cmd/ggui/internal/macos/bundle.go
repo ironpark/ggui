@@ -81,6 +81,9 @@ func (in Info) Plist() map[string]any {
 type Bundle struct {
 	Info
 	Binary string // the built program, copied into the bundle
+	// Helpers are companion executables copied into Contents/MacOS with
+	// mode 0755 and signed as nested code.
+	Helpers []string
 	// Frameworks are shared libraries (such as libggfx_driver.dylib) copied
 	// into Contents/Frameworks with mode 0755 and signed as nested code.
 	Frameworks []string
@@ -109,6 +112,15 @@ func Assemble(b Bundle) (app string, warnings []string, err error) {
 	}
 	if err := copyFile(filepath.Join(contents, "MacOS", b.Executable), b.Binary, 0o755); err != nil {
 		return "", nil, err
+	}
+	for _, h := range b.Helpers {
+		base := filepath.Base(h)
+		if base == b.Executable {
+			return "", nil, fmt.Errorf("bundled helper %q conflicts with main executable %q", base, b.Executable)
+		}
+		if err := copyFile(filepath.Join(contents, "MacOS", base), h, 0o755); err != nil {
+			return "", nil, err
+		}
 	}
 	if len(b.Frameworks) > 0 {
 		fwDir := filepath.Join(contents, "Frameworks")

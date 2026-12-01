@@ -266,12 +266,20 @@ func (b SetupBuilder) buildCustomPackage(ctx context.Context, spec installer.Spe
 
 func (b SetupBuilder) buildDefaultPackage(ctx context.Context, spec installer.Spec, gguiMod gotool.Module, payloadZip, obj []byte, warnings []string, out string) (installer.Result, error) {
 	// Go reads .syso files strictly from the package's directory on disk.
-	// Create a short-lived dot-prefixed package directory inside the project
+	// Use a deterministic dot-prefixed package directory inside the project
 	// module so Go resolves github.com/ironpark/ggui/ship/installer from go.mod
-	// while ignoring the directory in ./... pattern walks.
-	pkgDir, err := os.MkdirTemp(spec.ProjectDir, ".ggui_winsetup_")
-	if err != nil {
-		return installer.Result{}, fmt.Errorf("windows installer: creating build directory: %w", err)
+	// while ignoring the directory in ./... pattern walks and keeping the
+	// compiled setup binary reproducible across runs. Fall back to a unique
+	// suffix only when a concurrent build already holds the fixed directory.
+	pkgDir := filepath.Join(spec.ProjectDir, ".ggui_winsetup_"+spec.Arch)
+	if err := os.Mkdir(pkgDir, 0o700); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			return installer.Result{}, fmt.Errorf("windows installer: creating build directory: %w", err)
+		}
+		pkgDir, err = os.MkdirTemp(spec.ProjectDir, ".ggui_winsetup_")
+		if err != nil {
+			return installer.Result{}, fmt.Errorf("windows installer: creating build directory: %w", err)
+		}
 	}
 	defer os.RemoveAll(pkgDir)
 

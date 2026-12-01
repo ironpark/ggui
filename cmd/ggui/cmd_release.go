@@ -715,6 +715,11 @@ func (p *releasePlan) buildWindows(ctx context.Context, b *builder, arch, dir st
 	if dll := filepath.Join(dir, ziglib.FileName("windows")); exists(dll) {
 		files = append(files, dll)
 	}
+	for _, bin := range b.proj.Config.Build.Binaries {
+		if hp := filepath.Join(dir, bin.EffectiveName()+".exe"); exists(hp) {
+			files = append(files, hp)
+		}
+	}
 	err := step(ctx, "Zipping "+exe, "Zipped "+exe, func() error {
 		return release.ZipFiles(zip, files...)
 	})

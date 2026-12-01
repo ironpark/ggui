@@ -156,6 +156,48 @@ type Build struct {
 	// "./cmd/installer"). Empty auto-discovers ./cmd/installer or
 	// ./installer when present as a main package.
 	Installer string `toml:"installer"`
+	// Binaries names companion Go main packages (such as a background daemon
+	// or CLI helper) built alongside the application and bundled into desktop
+	// outputs: Contents/MacOS/<name> on macOS, <name>.exe beside Name.exe and
+	// inside Name-Setup.exe on Windows, and usr/bin/<name> on Linux.
+	Binaries []Binary `toml:"binaries"`
+}
+
+// Binary names a companion Go main package built alongside the main
+// application and bundled into desktop packages.
+type Binary struct {
+	// Name is the executable's base name (without .exe). Empty uses the
+	// last segment of Package.
+	Name string `toml:"name"`
+	// Package is the Go main package path or directory relative to ggui.toml
+	// (for example "./cmd/helper").
+	Package string `toml:"package"`
+	// Tags are build tags for this binary; empty uses build.tags with the
+	// Zig graphics renderer tags removed.
+	Tags []string `toml:"tags"`
+	// LDFlags replaces build.ldflags (and --ldflags) for this binary when
+	// non-empty; empty inherits them.
+	LDFlags string `toml:"ldflags"`
+}
+
+// EffectiveName returns the executable base name for b (without .exe),
+// falling back to the last path element of Package when Name is empty.
+func (b Binary) EffectiveName() string {
+	if s := strings.TrimSpace(b.Name); s != "" {
+		return s
+	}
+	p := strings.TrimRight(filepath.ToSlash(strings.TrimSpace(b.Package)), "/")
+	if p == "" || p == "." || p == ".." {
+		return ""
+	}
+	base := p
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		base = p[i+1:]
+	}
+	if base == "" || base == "." || base == ".." {
+		return ""
+	}
+	return base
 }
 
 // Values build.renderer accepts.

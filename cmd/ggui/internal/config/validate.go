@@ -120,6 +120,30 @@ func (v *validator) validateBuild() {
 			}
 		}
 	}
+	seenBins := map[string]struct{}{}
+	for i, bin := range v.cfg.Build.Binaries {
+		if strings.TrimSpace(bin.Package) == "" {
+			v.add(fmt.Sprintf("build.binaries[%d].package must name a Go main package, such as \"./cmd/helper\"", i), "build", "binaries")
+		}
+		name := bin.EffectiveName()
+		if name == "" || !validAppName(name) {
+			v.add(fmt.Sprintf("build.binaries[%d].name %q must be a valid executable file name without path separators or \"..\"", i, name), "build", "binaries")
+		} else {
+			if strings.HasSuffix(strings.ToLower(name), ".exe") {
+				v.add(fmt.Sprintf("build.binaries[%d].name %q must not include the .exe extension; ggui adds .exe on Windows", i, name), "build", "binaries")
+			}
+			key := strings.ToLower(name)
+			if _, dup := seenBins[key]; dup {
+				v.add(fmt.Sprintf("build.binaries[%d].name %q duplicates another entry in build.binaries", i, name), "build", "binaries")
+			}
+			seenBins[key] = struct{}{}
+		}
+		for _, t := range bin.Tags {
+			if !tagRE.MatchString(t) {
+				v.add(fmt.Sprintf("build.binaries[%d].tags: %q is not a build tag; give each tag as its own string", i, t), "build", "binaries")
+			}
+		}
+	}
 }
 
 func (v *validator) validateDevDisplay() {

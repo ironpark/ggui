@@ -8,6 +8,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 )
 
 // entry is a file or directory of the tree.
@@ -80,9 +83,18 @@ func Tar(dir, out string) (err error) {
 			os.Remove(out)
 		}
 	}()
+	var fixedTime time.Time
+	if raw := strings.TrimSpace(os.Getenv("SOURCE_DATE_EPOCH")); raw != "" {
+		if sec, perr := strconv.ParseInt(raw, 10, 64); perr == nil {
+			fixedTime = time.Unix(sec, 0).UTC()
+		}
+	}
 	gz, err := gzip.NewWriterLevel(f, gzip.BestCompression)
 	if err != nil {
 		return err
+	}
+	if !fixedTime.IsZero() {
+		gz.ModTime = fixedTime
 	}
 	tw := tar.NewWriter(gz)
 	for _, e := range entries {
@@ -90,10 +102,14 @@ func Tar(dir, out string) (err error) {
 		if err != nil {
 			return err
 		}
+		modTime := fi.ModTime().UTC().Truncate(1e9)
+		if !fixedTime.IsZero() {
+			modTime = fixedTime
+		}
 		h := &tar.Header{
 			Name:    e.rel,
 			Mode:    int64(e.mode),
-			ModTime: fi.ModTime().UTC().Truncate(1e9),
+			ModTime: modTime,
 			Uname:   "root",
 			Gname:   "root",
 		}

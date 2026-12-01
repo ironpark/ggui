@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ironpark/ggui/cmd/ggui/internal/config"
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
 	"github.com/ironpark/ggui/cmd/ggui/internal/i18n"
 	"github.com/ironpark/ggui/cmd/ggui/internal/installer"
@@ -514,6 +515,39 @@ func (b *builder) release(output string) gotool.BuildOptions {
 	}
 }
 
+// companionRelease returns release build options for a companion binary
+// configured in [[build.binaries]]. It inherits build.ldflags / --ldflags
+// unless the entry sets its own, strips Zig graphics renderer tags, and
+// omits the main app's buildIDVar linker flag.
+func (b *builder) companionRelease(bin config.Binary, output string) gotool.BuildOptions {
+	ld := "-s -w"
+	extraLD := b.ldflags
+	if bin.LDFlags != "" {
+		extraLD = bin.LDFlags
+	}
+	if extraLD != "" {
+		ld += " " + extraLD
+	}
+	tags := bin.Tags
+	if len(tags) == 0 {
+		tags = ziglib.WithoutTags(b.tags)
+	}
+	return gotool.BuildOptions{
+		Dir: b.proj.Root, Package: bin.Package, Output: output,
+		Tags: tags, LDFlags: ld, Trimpath: true,
+	}
+}
+
+// buildCompanion compiles a companion binary for target, logging the go
+// command line and step label with the binary's name.
+func (b *builder) buildCompanion(ctx context.Context, name string, o gotool.BuildOptions, target string) error {
+	log := ui.Stderr
+	log.Println(log.Dim(o.String()))
+	return step(ctx, "Compiling "+name+" for "+target, "Compiled "+name+" for "+target, func() error {
+		return gotool.Build(ctx, o)
+	})
+}
+
 // build compiles for target, GOOS/GOARCH, as a step under the go command
 // line it runs.
 func (b *builder) build(ctx context.Context, o gotool.BuildOptions, target string) error {
@@ -572,7 +606,31 @@ func (b *builder) native(ctx context.Context) error {
 	if err := b.build(ctx, o, goos+"/"+goarch); err != nil {
 		return err
 	}
-	return report(out, goos+"/"+goarch)
+	var helperPaths []string
+	for _, bin := range b.proj.Config.Build.Binaries {
+		hName := bin.EffectiveName()
+		if goos == "windows" {
+			hName += ".exe"
+		}
+		if strings.EqualFold(hName, name) {
+			return fmt.Errorf("build.binaries: %q conflicts with main executable %q", hName, name)
+		}
+		hOut := filepath.Join(dir, hName)
+		ho := b.companionRelease(bin, hOut)
+		if err := b.buildCompanion(ctx, hName, ho, goos+"/"+goarch); err != nil {
+			return err
+		}
+		helperPaths = append(helperPaths, hOut)
+	}
+	if err := report(out, goos+"/"+goarch); err != nil {
+		return err
+	}
+	for _, hp := range helperPaths {
+		if err := report(hp, goos+"/"+goarch); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (b *builder) macos(ctx context.Context) error {
@@ -646,7 +704,11 @@ func (b *builder) macos(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	app, err := b.assembleBundle(dir, icon, bin, frameworks)
+	helpers, err := b.macosHelpers(ctx, tmp, arch)
+	if err != nil {
+		return err
+	}
+	app, err := b.assembleBundle(dir, icon, bin, helpers, frameworks)
 	if err != nil {
 		return err
 	}
@@ -739,10 +801,56 @@ func (b *builder) macosBinary(ctx context.Context, tmp, arch string, useZig bool
 	return bin, arch, nil
 }
 
+// macosHelpers builds each companion binary configured in [[build.binaries]]
+// for darwin/arch (joining arm64 and amd64 with lipo when universal).
+func (b *builder) macosHelpers(ctx context.Context, tmp, arch string) ([]string, error) {
+	if len(b.proj.Config.Build.Binaries) == 0 {
+		return nil, nil
+	}
+	helperDir := filepath.Join(tmp, "helpers")
+	if err := os.MkdirAll(helperDir, 0o755); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, bin := range b.proj.Config.Build.Binaries {
+		name := bin.EffectiveName()
+		if name == b.main.Executable {
+			return nil, fmt.Errorf("build.binaries: %q conflicts with main executable %q", name, b.main.Executable)
+		}
+		dst := filepath.Join(helperDir, name)
+		if b.universal {
+			var halves []string
+			for _, a := range []string{"arm64", "amd64"} {
+				o := b.companionRelease(bin, dst+"-"+a)
+				o.GOOS, o.GOARCH = "darwin", a
+				if err := b.buildCompanion(ctx, name, o, "darwin/"+a); err != nil {
+					return nil, err
+				}
+				halves = append(halves, o.Output)
+			}
+			err := step(ctx, "Joining "+name+" into a universal program", "Joined "+name+" into a universal program", func() error {
+				return macos.Lipo(dst, halves...)
+			})
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			o := b.companionRelease(bin, dst)
+			o.GOOS = "darwin"
+			if err := b.buildCompanion(ctx, name, o, "darwin/"+arch); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, dst)
+	}
+	return out, nil
+}
+
 // assembleBundle puts the program in Name.app in dir, with the icon,
-// any bundled framework libraries, and the Info.plist keys [macos.plist]
-// and the translation catalogs give, and returns the bundle's path.
-func (b *builder) assembleBundle(dir, icon, bin string, frameworks []string) (string, error) {
+// any bundled helper executables and framework libraries, and the
+// Info.plist keys [macos.plist] and the translation catalogs give, and
+// returns the bundle's path.
+func (b *builder) assembleBundle(dir, icon, bin string, helpers, frameworks []string) (string, error) {
 	cfg := b.proj.Config
 	appName := b.main.Name + ".app"
 	extra, langs := plistExtra(b.proj.Root, cfg.MacOS.Plist)
@@ -757,6 +865,7 @@ func (b *builder) assembleBundle(dir, icon, bin string, frameworks []string) (st
 		Category:             cfg.MacOS.Category,
 		Extra:                extra,
 		Binary:               bin,
+		Helpers:              helpers,
 		Frameworks:           frameworks,
 		Icon:                 icon,
 		IconName:             b.proj.Path(cfg.App.Icon),
@@ -1115,6 +1224,7 @@ func (b *builder) windows(ctx context.Context) error {
 		return err
 	}
 	var extraFiles []string
+	var helperFiles []string
 	if useZig {
 		dll := filepath.Join(dir, ziglib.FileName("windows"))
 		if err := ziglib.Extract(ctx, b.proj.Root, "windows", b.arch, dll); err != nil {
@@ -1122,6 +1232,20 @@ func (b *builder) windows(ctx context.Context) error {
 		}
 		extraFiles = append(extraFiles, dll)
 		log.Note("%s", log.Dim("bundled Zig driver library "+shortPath(dll)+" beside "+exe))
+	}
+	for _, bin := range b.proj.Config.Build.Binaries {
+		hName := bin.EffectiveName() + ".exe"
+		if strings.EqualFold(hName, exe) {
+			return fmt.Errorf("build.binaries: %q conflicts with main executable %q", hName, exe)
+		}
+		hOut := filepath.Join(dir, hName)
+		ho := b.companionRelease(bin, hOut)
+		ho.GOOS, ho.GOARCH = "windows", b.arch
+		if err := b.buildCompanion(ctx, hName, ho, "windows/"+b.arch); err != nil {
+			return err
+		}
+		extraFiles = append(extraFiles, hOut)
+		helperFiles = append(helperFiles, hOut)
 	}
 	if runtime.GOOS != "windows" && b.arch == runtime.GOARCH && b.arch != "amd64" && os.Getenv("GOARCH") == "" {
 		log.Note("%s", log.Dim("for "+b.arch+", this machine's architecture; most PCs need GOARCH=amd64"))
@@ -1230,6 +1354,11 @@ func (b *builder) windows(ctx context.Context) error {
 	}
 	if err := report(o.Output, "windows/"+b.arch); err != nil {
 		return err
+	}
+	for _, hp := range helperFiles {
+		if err := report(hp, "windows/"+b.arch); err != nil {
+			return err
+		}
 	}
 	if setupPath != "" {
 		return report(setupPath, "windows/"+b.arch)

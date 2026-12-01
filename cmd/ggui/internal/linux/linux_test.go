@@ -557,3 +557,87 @@ func TestAssembleLibraries(t *testing.T) {
 		t.Errorf("lib mode = %o, want 0755", fi.Mode().Perm())
 	}
 }
+
+func TestAssembleHelpersAndDeterministicTar(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "prog")
+	os.WriteFile(bin, []byte("\x7fELF"), 0o755)
+	helper := filepath.Join(dir, "helperd")
+	os.WriteFile(helper, []byte("\x7fELFhelper"), 0o644)
+
+	app := testApp()
+	tree, _, err := Assemble(Tree{
+		App:     app,
+		Binary:  bin,
+		Helpers: []string{helper},
+		OutDir:  filepath.Join(dir, "out"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(tree, "usr", "bin", "helperd")
+	if got, err := os.ReadFile(dst); err != nil {
+		t.Fatal(err)
+	} else if string(got) != "\x7fELFhelper" {
+		t.Errorf("helper content = %q", got)
+	}
+
+	t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
+	tarA := filepath.Join(dir, "a.tar.gz")
+	tarB := filepath.Join(dir, "b.tar.gz")
+	if err := Tar(tree, tarA); err != nil {
+		t.Fatal(err)
+	}
+	if err := Tar(tree, tarB); err != nil {
+		t.Fatal(err)
+	}
+	bytesA, err := os.ReadFile(tarA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bytesB, err := os.ReadFile(tarB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(bytesA, bytesB) {
+		t.Errorf("tarballs with SOURCE_DATE_EPOCH differ")
+	}
+
+	// Verify helper is present in tar with mode 0755.
+	gz, err := gzip.NewReader(bytes.NewReader(bytesA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	foundHelper := false
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Name == "usr/bin/helperd" {
+			foundHelper = true
+			if h.Mode != 0o755 {
+				t.Errorf("usr/bin/helperd mode = %o, want 0755", h.Mode)
+			}
+		}
+	}
+	if !foundHelper {
+		t.Errorf("usr/bin/helperd missing from tarball")
+	}
+
+	conflict := filepath.Join(dir, app.Package)
+	os.WriteFile(conflict, []byte("\x7fELF"), 0o755)
+	if _, _, err := Assemble(Tree{
+		App:     app,
+		Binary:  bin,
+		Helpers: []string{conflict},
+		OutDir:  filepath.Join(dir, "out-conflict"),
+	}); err == nil {
+		t.Fatal("expected error when helper conflicts with main executable")
+	}
+}
