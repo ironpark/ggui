@@ -575,6 +575,86 @@ func TestScopeLetsGoOfWhatItsCleanupDisposed(t *testing.T) {
 	}
 }
 
+func TestScopeRunAttachesAndDisposesDerived(t *testing.T) {
+	t.Parallel()
+	if !(Scope{}).IsZero() || !UseScope().IsZero() {
+		t.Fatal("zero Scope and UseScope outside an owner must report IsZero")
+	}
+
+	var s Scope
+	dispose := Root(func() { s = UseScope() })
+	if s.IsZero() {
+		t.Fatal("UseScope inside Root reported IsZero")
+	}
+
+	src := State(1)
+	untrackedSrc := State(10)
+	computes := 0
+	cleaned := 0
+	var d *DerivedValue[int]
+
+	// Run lazily inside a nested Observe: Scope.Run must attach d and OnCleanup
+	// to s, and must not subscribe the outer Observe to signals read inside fn.
+	obsRuns := 0
+	stopObs := Observe(func() {
+		obsRuns++
+		s.Run(func() {
+			_ = untrackedSrc.Get()
+			if d == nil {
+				d = Derived(func() int {
+					computes++
+					return src.Get() * 2
+				})
+				OnCleanup(func() { cleaned++ })
+			}
+		})
+	})
+	defer stopObs()
+
+	untrackedSrc.Set(20)
+	reactive.Flush()
+	if obsRuns != 1 {
+		t.Fatalf("Scope.Run subscribed outer Observe (%d runs, want 1)", obsRuns)
+	}
+
+	if got := d.Get(); got != 2 || computes != 1 {
+		t.Fatalf("initial Derived = %d (computes=%d), want 2 (1)", got, computes)
+	}
+	src.Set(3)
+	if got := d.Get(); got != 6 || computes != 2 {
+		t.Fatalf("updated Derived = %d (computes=%d), want 6 (2)", got, computes)
+	}
+
+	// Disposing the Scope must run OnCleanup and dispose the Derived created in s.Run.
+	dispose()
+	if cleaned != 1 {
+		t.Fatalf("cleaned = %d after Scope disposal, want 1", cleaned)
+	}
+	src.Set(5)
+	if got := d.Get(); got != 6 || computes != 2 {
+		t.Fatalf("after Scope disposal Derived = %d (computes=%d), want frozen 6 (2)", got, computes)
+	}
+
+	// On the zero Scope, Run executes with no owner: Derived is unowned and
+	// OnCleanup panics as outside any owner.
+	var zeroScopeInside Scope
+	var unowned *DerivedValue[int]
+	(Scope{}).Run(func() {
+		zeroScopeInside = UseScope()
+		unowned = Derived(func() int { return src.Get() + 1 })
+	})
+	defer unowned.Dispose()
+	if !zeroScopeInside.IsZero() {
+		t.Fatal("zero Scope.Run did not clear current owner")
+	}
+	if got := unowned.Get(); got != 6 {
+		t.Fatalf("unowned Derived = %d, want 6", got)
+	}
+	mustPanic(t, "OnCleanup inside zero Scope.Run", func() {
+		(Scope{}).Run(func() { OnCleanup(func() {}) })
+	})
+}
+
 func TestFocusRefFocusFromPostNotSkippedAndCachedWidgetManyKids(t *testing.T) {
 	t.Parallel()
 	var ref FocusRef

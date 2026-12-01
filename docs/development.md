@@ -301,8 +301,11 @@ through the public API alone. The kernel's tests stand on the small widgets of
 [widget/imports_test.go](../widget/imports_test.go) checks. Above the three
 layers sit `ship/` (installers and auto-updates) and `dev/` (offscreen
 recording and pixel test helpers), which the framework and optional app
-packages never import, and low-level engines stay below the UI and reactive
-runtime ([imports_test.go](../imports_test.go)).
+packages never import. Optional app packages (`router`, `i18n`), optional
+fonts (`fonts/*`), and shipping packages (`ship/installer`, `ship/updater`)
+likewise stay strictly on `ggui`'s public API with no `internal/` imports, and
+low-level engines stay below the UI and reactive runtime
+([imports_test.go](../imports_test.go)).
 
 ## Release the ggui command
 

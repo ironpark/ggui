@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/a11y"
+	"github.com/ironpark/ggui/internal/bridge"
 	"github.com/ironpark/ggwd"
 )
 
@@ -508,18 +509,51 @@ func TestAXMultiWindowDetailRefcount(t *testing.T) {
 	f1, f2 := newAXFake(true), newAXFake(true)
 	b1 := &Bridge{plat: f1, mode: a11y.Always}
 	b2 := &Bridge{plat: f2, mode: a11y.Always}
+	t.Cleanup(func() {
+		b1.Close()
+		b2.Close()
+	})
+	if bridge.A11yDetailClaimed() || a11y.WantsDetail() {
+		t.Fatal("detail already claimed before any bridge published")
+	}
 	tree := axRoots(axNode(a11y.RoleButton, "x", "x", a11y.Rect{}))
 	b1.Publish(tree, nil)
 	b2.Publish(tree, nil)
-	if !a11y.WantsDetail() {
-		t.Fatal("WantsDetail = false with two active bridges")
+	if !bridge.A11yDetailClaimed() || !a11y.WantsDetail() {
+		t.Fatal("WantsDetail/A11yDetailClaimed = false with two active bridges")
 	}
 	b1.Close()
-	if !a11y.WantsDetail() {
+	// Closing an already-closed bridge must not drop another bridge's claim.
+	b1.Close()
+	if !bridge.A11yDetailClaimed() || !a11y.WantsDetail() {
 		t.Fatal("closing first bridge clobbered WantsDetail for second bridge")
 	}
 	b2.Close()
-	if a11y.WantsDetail() {
-		t.Fatal("WantsDetail = true after closing all bridges")
+	if bridge.A11yDetailClaimed() || a11y.WantsDetail() {
+		t.Fatal("WantsDetail/A11yDetailClaimed = true after closing all bridges")
+	}
+
+	// Auto-mode detach on one window must preserve the claim of another active window.
+	fa, fb := newAXFake(true), newAXFake(true)
+	ba := &Bridge{plat: fa, mode: a11y.Auto}
+	bb := &Bridge{plat: fb, mode: a11y.Auto}
+	t.Cleanup(func() {
+		ba.Close()
+		bb.Close()
+	})
+	ba.Publish(tree, nil)
+	bb.Publish(tree, nil)
+	if !bridge.A11yDetailClaimed() || !a11y.WantsDetail() {
+		t.Fatal("Auto bridges did not claim detail on attach")
+	}
+	fa.on, ba.poll = false, 0
+	ba.Publish(tree, nil)
+	if !bridge.A11yDetailClaimed() || !a11y.WantsDetail() {
+		t.Fatal("detaching first Auto bridge clobbered second Auto bridge's detail claim")
+	}
+	fb.on, bb.poll = false, 0
+	bb.Publish(tree, nil)
+	if bridge.A11yDetailClaimed() || a11y.WantsDetail() {
+		t.Fatal("detail remained claimed after all Auto bridges detached")
 	}
 }

@@ -1,6 +1,11 @@
 package a11y
 
-import "testing"
+import (
+	"sync"
+	"testing"
+
+	"github.com/ironpark/ggui/internal/bridge"
+)
 
 func TestAXUTF16OffsetsCountSurrogatePairs(t *testing.T) {
 	// A platform text API counts in UTF-16 and ggui stores UTF-8, and the
@@ -142,29 +147,74 @@ func TestSetWantsDetailIsSeenByWantsDetail(t *testing.T) {
 
 func TestDetailRefcountingDoesNotClobberOtherHolders(t *testing.T) {
 	SetWantsDetail(false)
-	if WantsDetail() {
-		t.Fatal("WantsDetail = true before AcquireDetail")
+	if bridge.A11yDetailClaimed() || WantsDetail() {
+		t.Fatal("WantsDetail = true before AcquireA11yDetail")
 	}
-	AcquireDetail()
-	AcquireDetail()
-	if !WantsDetail() {
-		t.Fatal("WantsDetail = false with two active claims")
+	bridge.AcquireA11yDetail()
+	bridge.AcquireA11yDetail()
+	if !bridge.A11yDetailClaimed() || !WantsDetail() {
+		t.Fatal("WantsDetail = false with two active bridge claims")
 	}
-	ReleaseDetail()
-	if !WantsDetail() {
+	// Toggling the test force flag must not clobber active bridge claims.
+	SetWantsDetail(true)
+	SetWantsDetail(false)
+	if !bridge.A11yDetailClaimed() || !WantsDetail() {
+		t.Fatal("SetWantsDetail(false) clobbered active bridge claims")
+	}
+	bridge.ReleaseA11yDetail()
+	if !bridge.A11yDetailClaimed() || !WantsDetail() {
 		t.Fatal("WantsDetail = false after releasing only one of two claims")
 	}
-	ReleaseDetail()
-	if WantsDetail() {
+	bridge.ReleaseA11yDetail()
+	if bridge.A11yDetailClaimed() || WantsDetail() {
 		t.Fatal("WantsDetail = true after releasing all claims")
 	}
 	// Extra releases must not underflow into negative counts.
+	bridge.ReleaseA11yDetail()
+	bridge.AcquireA11yDetail()
+	if !bridge.A11yDetailClaimed() || !WantsDetail() {
+		t.Fatal("WantsDetail = false after re-acquiring following extra release")
+	}
+	bridge.ReleaseA11yDetail()
+	if bridge.A11yDetailClaimed() || WantsDetail() {
+		t.Fatal("WantsDetail = true after final release")
+	}
+
+	// Deprecated AcquireDetail/ReleaseDetail forward to the same internal/bridge refcount.
+	AcquireDetail()
+	if !bridge.A11yDetailClaimed() || !WantsDetail() {
+		t.Fatal("AcquireDetail did not claim internal bridge detail refcount")
+	}
+	bridge.AcquireA11yDetail()
+	ReleaseDetail()
+	if !bridge.A11yDetailClaimed() || !WantsDetail() {
+		t.Fatal("ReleaseDetail released more than one claim")
+	}
+	bridge.ReleaseA11yDetail()
+	if bridge.A11yDetailClaimed() || WantsDetail() {
+		t.Fatal("WantsDetail = true after releasing shared claims")
+	}
 	ReleaseDetail()
 	AcquireDetail()
 	if !WantsDetail() {
-		t.Fatal("WantsDetail = false after re-acquiring following extra release")
+		t.Fatal("WantsDetail = false after AcquireDetail following extra ReleaseDetail")
 	}
 	ReleaseDetail()
+
+	// Concurrent balanced acquire/release pairs stay race-free and settle at zero.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 64 {
+				bridge.AcquireA11yDetail()
+				bridge.ReleaseA11yDetail()
+			}
+		})
+	}
+	wg.Wait()
+	if bridge.A11yDetailClaimed() || WantsDetail() {
+		t.Fatal("detail claim leaked after balanced concurrent acquire/release")
+	}
 }
 
 func TestSelectionNormalizesBackwardsRange(t *testing.T) {

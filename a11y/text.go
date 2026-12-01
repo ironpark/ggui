@@ -3,6 +3,8 @@ package a11y
 import (
 	"sort"
 	"sync/atomic"
+
+	"github.com/ironpark/ggui/internal/bridge"
 )
 
 // A text field is the one node an assistive technology does not merely read
@@ -17,35 +19,26 @@ import (
 // want a text node's full layout. Building it costs a measurement per
 // character on every frame, which is not a price to pay while nothing is
 // listening; a widget asks this before filling Node.Runs.
-func WantsDetail() bool { return axDetailForce.Load() || axDetailRefs.Load() > 0 }
+func WantsDetail() bool { return axDetailForce.Load() || bridge.A11yDetailClaimed() }
 
 // SetWantsDetail forces the answer WantsDetail gives. A test that wants a
 // widget to freeze its text layout without an assistive technology attached
-// sets it by hand; bridges use AcquireDetail and ReleaseDetail so multiple
+// sets it by hand; platform bridges track their claims internally so multiple
 // windows do not overwrite each other.
 func SetWantsDetail(on bool) { axDetailForce.Store(on) }
 
 // AcquireDetail records that a bridge wants detailed text layout. Pair each
 // call with ReleaseDetail when the bridge detaches or closes.
-func AcquireDetail() { axDetailRefs.Add(1) }
+//
+// Deprecated: internal platform bridge helper; tests should use SetWantsDetail.
+func AcquireDetail() { bridge.AcquireA11yDetail() }
 
 // ReleaseDetail releases one detail claim previously taken with AcquireDetail.
-func ReleaseDetail() {
-	for {
-		n := axDetailRefs.Load()
-		if n <= 0 {
-			return
-		}
-		if axDetailRefs.CompareAndSwap(n, n-1) {
-			return
-		}
-	}
-}
+//
+// Deprecated: internal platform bridge helper; tests should use SetWantsDetail.
+func ReleaseDetail() { bridge.ReleaseA11yDetail() }
 
-var (
-	axDetailForce atomic.Bool
-	axDetailRefs  atomic.Int32
-)
+var axDetailForce atomic.Bool
 
 // axUTF16Len is the length of s in UTF-16 code units, which is what every
 // offset crossing into AppKit is counted in.

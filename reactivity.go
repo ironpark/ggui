@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ironpark/ggui/internal/devstate"
 	"github.com/ironpark/ggui/internal/reactive"
 )
 
@@ -82,6 +83,26 @@ func Root(fn func()) (dispose func()) { return reactive.Root(fn) }
 
 // OnCleanup registers fn to run when the current owner is disposed.
 func OnCleanup(fn func()) { reactive.OnCleanup(fn) }
+
+// AssertUIThread checks that op is running on the UI goroutine for the
+// current owner's runtime (or this goroutine's base runtime when there is no
+// owner) under -tags ggui_debug, panicking with op in the message if not.
+// Outside ggui_debug builds it is a no-op.
+//
+// Custom packages such as routers or stores that mutate reactive state or
+// host-owned structures call it at their public entry points so off-thread
+// calls are caught immediately in debug builds.
+func AssertUIThread(op string) { reactive.CheckUIThread(op) }
+
+// DevKeepActive reports whether ggui dev is keeping state for this process
+// across rebuilds. Optional packages such as router use it to avoid
+// allocating kept state (via StateValue.Keep) when the app is not running
+// under ggui dev.
+//
+// Outside ggui dev it returns false without starting a goroutine or opening
+// a connection; under ggui dev the first call establishes the session
+// synchronously.
+func DevKeepActive() bool { return devstate.On() }
 
 // Untrack runs fn without subscribing the running Effect to what it reads.
 func Untrack[T any](fn func() T) T { return reactive.Untrack(fn) }

@@ -9,8 +9,6 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/devstate"
-	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // ErrNotMounted is returned by navigation before the router's View mounts.
@@ -130,7 +128,7 @@ func (r *Router) View() ggui.Widget {
 // ggui dev with a location kept by Keep, that location in its place.
 func (r *Router) start() Entry {
 	e := r.history.Current()
-	if r.keep == "" || !devstate.On() {
+	if r.keep == "" || !ggui.DevKeepActive() {
 		return e
 	}
 	r.kept = ggui.State(e.URL).Keep(r.keep)
@@ -189,13 +187,13 @@ func (r *Router) traverse(e Entry) {
 // Navigate pushes an application-absolute URL such as /projects/1?tab=a.
 // Unknown routes are valid and show a not-found screen.
 func (r *Router) Navigate(url string) error {
-	reactive.CheckUIThread("router.Navigate")
+	ggui.AssertUIThread("router.Navigate")
 	return r.navigate(url, false)
 }
 
 // Replace is Navigate without a new history entry.
 func (r *Router) Replace(url string) error {
-	reactive.CheckUIThread("router.Replace")
+	ggui.AssertUIThread("router.Replace")
 	return r.navigate(url, true)
 }
 
@@ -283,13 +281,13 @@ func (r *Router) reconcile(next []instance) {
 	}
 }
 
-// build mounts one entry under the owner its outlet's Key provides.
+// build mounts one entry under the Scope its outlet's Key provides.
 func (r *Router) build(e *entry) ggui.Widget {
 	if e == nil {
 		return nil
 	}
-	c := &Context{r: r, inst: e.inst, owner: reactive.CurrentOwner()}
-	if c.owner != nil {
+	c := &Context{r: r, inst: e.inst, scope: ggui.UseScope()}
+	if !c.scope.IsZero() {
 		ggui.OnCleanup(func() {
 			c.disposed = true
 			c.queries = nil
@@ -304,13 +302,13 @@ func (r *Router) build(e *entry) ggui.Widget {
 
 // Back moves one entry back; it is a no-op at the first entry.
 func (r *Router) Back() {
-	reactive.CheckUIThread("router.Back")
+	ggui.AssertUIThread("router.Back")
 	r.traversal(-1)
 }
 
 // Forward moves one entry forward; it is a no-op at the last entry.
 func (r *Router) Forward() {
-	reactive.CheckUIThread("router.Forward")
+	ggui.AssertUIThread("router.Forward")
 	r.traversal(1)
 }
 

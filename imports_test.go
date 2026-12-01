@@ -1,9 +1,14 @@
 package ggui
 
 import (
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -198,6 +203,57 @@ func TestCoreDoesNotImportShipOrDev(t *testing.T) {
 				strings.HasPrefix(dep, "github.com/ironpark/ggui/dev/") {
 				t.Errorf("%s depends on %s", pkg, dep)
 			}
+		}
+	}
+}
+
+// TestOptionalAndShipPackagesUsePublicAPI keeps the optional app, font, and
+// shipping packages on what a module outside ggui can import: anything they
+// need and cannot reach belongs on the public API rather than borrowed from
+// internal/. Tests are exempt.
+func TestOptionalAndShipPackagesUsePublicAPI(t *testing.T) {
+	t.Parallel()
+	roots := []string{
+		"router",
+		"i18n",
+		"ship/installer",
+		"ship/updater",
+		"fonts/geist",
+		"fonts/gofont",
+		"fonts/inter",
+		"fonts/remote",
+	}
+	fset := token.NewFileSet()
+	for _, root := range roots {
+		checked := 0
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			checked++
+			f, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+			if err != nil {
+				return err
+			}
+			for _, imp := range f.Imports {
+				impPath, err := strconv.Unquote(imp.Path.Value)
+				if err != nil {
+					continue
+				}
+				if impPath == "github.com/ironpark/ggui/internal" || strings.HasPrefix(impPath, "github.com/ironpark/ggui/internal/") {
+					t.Errorf("%s imports %s; %s must stay on ggui's public API", fset.Position(imp.Pos()), imp.Path.Value, root)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if checked == 0 {
+			t.Errorf("checked 0 non-test Go files under %s", root)
 		}
 	}
 }

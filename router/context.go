@@ -5,7 +5,6 @@ import (
 	"net/url"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // Context is the route-scoped handle a page, layout or not-found factory
@@ -13,7 +12,7 @@ import (
 type Context struct {
 	r        *Router
 	inst     instance
-	owner    *reactive.Computation
+	scope    ggui.Scope
 	disposed bool
 	queries  map[string]*ggui.DerivedValue[string]
 }
@@ -34,11 +33,11 @@ func (c *Context) query(name string) ggui.Readable[string] {
 	if d := c.queries[name]; d != nil {
 		return d
 	}
-	if c.disposed || c.owner == nil {
+	if c.disposed || c.scope.IsZero() {
 		return reader[string](func() string { return c.r.loc.Get().Query(name) })
 	}
 	var d *ggui.DerivedValue[string]
-	reactive.WithOwner(c.owner, func() {
+	c.scope.Run(func() {
 		d = c.r.loc.Map(func(l Location) string { return l.Query(name) })
 	})
 	if c.queries == nil {

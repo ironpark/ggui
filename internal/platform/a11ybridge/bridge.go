@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 
 	"github.com/ironpark/ggui/a11y"
+	"github.com/ironpark/ggui/internal/bridge"
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 	"github.com/ironpark/ggwd"
 )
@@ -279,9 +280,9 @@ func (b *Bridge) setOn(on bool) {
 	}
 	b.on = on
 	if on {
-		a11y.AcquireDetail()
+		bridge.AcquireA11yDetail()
 	} else {
-		a11y.ReleaseDetail()
+		bridge.ReleaseA11yDetail()
 		b.clear()
 	}
 }

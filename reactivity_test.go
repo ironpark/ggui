@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggui/internal/devstate"
 	"github.com/ironpark/ggui/internal/reactive"
 )
 
@@ -456,5 +458,53 @@ func TestTopLevelViewHasNonNilAutoKey(t *testing.T) {
 	p.Frame()
 	if got != first {
 		t.Fatalf("AutoKey changed across top-level View rebuild: %v -> %v", first, got)
+	}
+}
+
+func TestAssertUIThread(t *testing.T) {
+	t.Parallel()
+	var s Scope
+	p := ProbeBuilder(func() Widget {
+		s = UseScope()
+		return sized(10, 10)
+	}, Sz(20, 20))
+	defer p.Close()
+	p.Frame()
+
+	// On the UI goroutine, AssertUIThread succeeds in both debug and release builds.
+	AssertUIThread("test.ui")
+	s.Run(func() { AssertUIThread("test.ui.scoped") })
+
+	// From another goroutine under the probe's Scope, AssertUIThread panics
+	// under -tags ggui_debug and is a no-op otherwise.
+	caught := make(chan any, 1)
+	go func() {
+		defer func() { caught <- recover() }()
+		s.Run(func() { AssertUIThread("custom.op") })
+	}()
+	got := <-caught
+	if reactive.Debug {
+		msg, _ := got.(string)
+		if !strings.Contains(msg, "custom.op") || !strings.Contains(msg, "App.Post") {
+			t.Fatalf("off-thread AssertUIThread panic = %v, want message naming custom.op and App.Post", got)
+		}
+	} else if got != nil {
+		t.Fatalf("off-thread AssertUIThread panicked without ggui_debug: %v", got)
+	}
+}
+
+// Not parallel: devstate.Begin installs the process-wide dev state session.
+func TestDevKeepActive(t *testing.T) {
+	if DevKeepActive() {
+		t.Fatal("DevKeepActive = true outside a ggui dev session")
+	}
+	end := devstate.Begin(devstate.State{})
+	defer end()
+	if !DevKeepActive() {
+		t.Fatal("DevKeepActive = false while devstate session is active")
+	}
+	end()
+	if DevKeepActive() {
+		t.Fatal("DevKeepActive = true after devstate session ended")
 	}
 }

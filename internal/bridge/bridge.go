@@ -10,7 +10,13 @@
 //
 // Record goes the other way: package record, which imports the root
 // package, fills it, and the root package calls it when it is set.
+//
+// A11yDetailClaimed and its Acquire/Release pair carry the process-wide text
+// layout detail claim count between internal/platform/a11ybridge and package
+// a11y so bridge refcounting stays internal.
 package bridge
+
+import "sync/atomic"
 
 // TextEngineStyle is a func(ggui.TextStyle) (paragraph.Style, uint64): st as
 // the text engine sets text in it, with what st leaves unset filled in as
@@ -30,3 +36,28 @@ const RecordEnv = "GGUI_RECORD"
 // the app when the variable is set, which is how ggui record runs a tour
 // the app registered. Its type names no root type, so it is typed here.
 var Record func(request string) (exitCode int)
+
+var a11yDetailRefs atomic.Int32
+
+// AcquireA11yDetail records that a platform accessibility bridge wants
+// detailed text layout. Pair each call with ReleaseA11yDetail when the bridge
+// detaches or closes.
+func AcquireA11yDetail() { a11yDetailRefs.Add(1) }
+
+// ReleaseA11yDetail releases one detail claim previously taken with
+// AcquireA11yDetail. Extra releases clamp at zero and never underflow.
+func ReleaseA11yDetail() {
+	for {
+		n := a11yDetailRefs.Load()
+		if n <= 0 {
+			return
+		}
+		if a11yDetailRefs.CompareAndSwap(n, n-1) {
+			return
+		}
+	}
+}
+
+// A11yDetailClaimed reports whether at least one platform accessibility bridge
+// currently holds a detail claim.
+func A11yDetailClaimed() bool { return a11yDetailRefs.Load() > 0 }

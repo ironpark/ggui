@@ -260,6 +260,20 @@ type Scope struct {
 // Outside every one it returns the zero Scope.
 func UseScope() Scope { return Scope{reactive.CurrentOwner()} }
 
+// IsZero reports whether s is the zero Scope, belonging to no owner.
+func (s Scope) IsZero() bool { return s.owner == nil }
+
+// Run runs fn untracked with s as the current owner, so any Derived, Map,
+// Effect or OnCleanup fn creates is owned by s and disposed when s is. A
+// custom router or container uses it to attach lazily created derived
+// computations to a Scope it captured with UseScope, even when first asked
+// for from a nested effect or another callback.
+//
+// On the zero Scope, fn runs untracked with no owner: a Derived or Map it
+// creates is unowned and must be disposed explicitly, and Effect or OnCleanup
+// panics as outside any owner.
+func (s Scope) Run(fn func()) { reactive.WithOwner(s.owner, fn) }
+
 // Mount builds a subtree with build, under s, and returns it with the
 // Cleanup that disposes it. build runs as a Key branch does: untracked, as
 // the root of computations of its own, with a Remember memory of its own
