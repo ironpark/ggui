@@ -316,32 +316,63 @@ func (e *Editor) MoveBy(dir int, word, extend bool) {
 	e.MoveTo(pos, extend)
 }
 
-// Backspace deletes the selection, or the grapheme or word before the caret.
-func (e *Editor) Backspace(word bool) {
-	if !e.HasSelection() {
-		if e.Caret <= 0 {
-			return
-		}
-		e.Anchor = xutil.Pick(word, prevWord(e.Text, e.Caret), grapheme.Prev(e.Text, e.Caret))
-		if e.Anchor == e.Caret {
-			return
-		}
+// deleteRange removes [lo, hi) while recording the pre-edit anchor and caret
+// for undo, so undoing a non-selection delete restores the caret without
+// selecting the restored text, while undoing a selection delete restores the
+// original selection. Reports whether any text was removed.
+func (e *Editor) deleteRange(lo, hi int) bool {
+	if lo == hi {
+		return false
 	}
-	e.Replace("")
+	e.record("")
+	from := e.sync()
+	e.Text = e.Text[:lo] + e.Text[hi:]
+	e.Caret = lo
+	e.Anchor = lo
+	e.replaced.from, e.replaced.to = from, e.sync()
+	e.replaced.at, e.replaced.cut, e.replaced.ins = lo, hi-lo, 0
+	return true
 }
 
-// DeleteForward deletes the selection, or the grapheme or word after the caret.
-func (e *Editor) DeleteForward(word bool) {
-	if !e.HasSelection() {
-		if e.Caret >= len(e.Text) {
-			return
-		}
-		e.Anchor = xutil.Pick(word, nextWord(e.Text, e.Caret), grapheme.Next(e.Text, e.Caret))
-		if e.Anchor == e.Caret {
-			return
-		}
+// Backspace deletes the selection, or the grapheme or word before the caret,
+// and reports whether the text changed.
+func (e *Editor) Backspace(word bool) bool {
+	if e.HasSelection() {
+		lo, hi := e.Selection()
+		return e.deleteRange(lo, hi)
 	}
-	e.Replace("")
+	if e.Caret <= 0 {
+		return false
+	}
+	lo := xutil.Pick(word, prevWord(e.Text, e.Caret), grapheme.Prev(e.Text, e.Caret))
+	return e.deleteRange(lo, e.Caret)
+}
+
+// DeleteForward deletes the selection, or the grapheme or word after the caret,
+// and reports whether the text changed.
+func (e *Editor) DeleteForward(word bool) bool {
+	if e.HasSelection() {
+		lo, hi := e.Selection()
+		return e.deleteRange(lo, hi)
+	}
+	if e.Caret >= len(e.Text) {
+		return false
+	}
+	hi := xutil.Pick(word, nextWord(e.Text, e.Caret), grapheme.Next(e.Text, e.Caret))
+	return e.deleteRange(e.Caret, hi)
+}
+
+// DeleteTo deletes the selection, or the text between the caret and pos:
+// what deleting to the start or the end of a line does. pos is snapped to a
+// rune boundary (callers should pass grapheme or line boundaries). Reports
+// whether the text changed.
+func (e *Editor) DeleteTo(pos int) bool {
+	if e.HasSelection() {
+		lo, hi := e.Selection()
+		return e.deleteRange(lo, hi)
+	}
+	pos = e.Snap(pos)
+	return e.deleteRange(min(pos, e.Caret), max(pos, e.Caret))
 }
 
 // SelectLine selects the line around i, from the hard line break before

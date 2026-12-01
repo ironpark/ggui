@@ -30,7 +30,8 @@ import (
 // scripts such as Korean and Japanese work, with the composition shown
 // underlined in place. Keys: arrows (with Shift to select, Alt or Ctrl to
 // jump words, ⌘ on macOS to reach the ends), Home and End, Backspace and
-// Delete, ⌘/Ctrl+A, C, X and V, Enter for OnSubmit. Double-click selects a
+// Delete (Alt or Ctrl by word, ⌘ to the line ends), ⌘/Ctrl+A, C, X and V,
+// Enter for OnSubmit. Double-click selects a
 // word, triple-click the line up to its break, dragging selects a range. A Multiline
 // editor adds Up and Down, Home and End within the line, Enter for a line
 // break and ⌘/Ctrl+Enter for OnSubmit.
