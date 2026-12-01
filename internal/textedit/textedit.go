@@ -344,6 +344,18 @@ func (e *Editor) DeleteForward(word bool) {
 	e.Replace("")
 }
 
+// DeleteTo deletes the selection, or the text between the caret and pos:
+// what deleting to the start or the end of a line does.
+func (e *Editor) DeleteTo(pos int) {
+	if !e.HasSelection() {
+		e.Anchor = e.Snap(pos)
+		if e.Anchor == e.Caret {
+			return
+		}
+	}
+	e.Replace("")
+}
+
 // SelectLine selects the line around i, from the hard line break before
 // it to the one after, which stays unselected: what a triple-click selects.
 func (e *Editor) SelectLine(i int) {

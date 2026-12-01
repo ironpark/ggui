@@ -1297,6 +1297,55 @@ func TestTextInputMetaArrowsKeepToTheLine(t *testing.T) {
 	}
 }
 
+// Meta+Backspace and Meta+Delete delete to the ends of the caret's line,
+// as Cmd+Backspace and Cmd+Fn+Backspace do on macOS, where Meta without
+// them would delete a single grapheme. At the start of the line Meta+Backspace
+// keeps the line break before it, and with a selection both delete only it.
+func TestTextInputMetaDeletesKeepToTheLine(t *testing.T) {
+	t.Parallel()
+	w, p, value := editorProbe(t, "one\ntwo three\nfour", func(w *TextInputWidget) { w.Multiline() })
+	w.Select(len("one\ntwo "), len("one\ntwo "))
+	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
+	if got := ggui.Untrack(value.Get); got != "one\nthree\nfour" {
+		t.Fatalf("Meta+Backspace left %q, want the line before the caret gone", got)
+	}
+	if _, caret := selection(w); caret != len("one\n") {
+		t.Fatalf("Meta+Backspace put the caret at %d, want the start of the line, %d", caret, len("one\n"))
+	}
+	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
+	if got := ggui.Untrack(value.Get); got != "one\nthree\nfour" {
+		t.Fatalf("Meta+Backspace at the start of a line left %q, want the line break kept", got)
+	}
+	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
+	if got := ggui.Untrack(value.Get); got != "one\n\nfour" {
+		t.Fatalf("Meta+Delete left %q, want the line after the caret gone", got)
+	}
+	p.Key("cmd+z")
+	if got := ggui.Untrack(value.Get); got != "one\nthree\nfour" {
+		t.Fatalf("undo left %q, want the line back in one step", got)
+	}
+	w.Select(len("one\nth"), len("one\nthre"))
+	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
+	if got := ggui.Untrack(value.Get); got != "one\nthe\nfour" {
+		t.Fatalf("Meta+Backspace over a selection left %q, want only the selection gone", got)
+	}
+}
+
+// In a single-line field the line is the whole text.
+func TestTextInputMetaDeletesInASingleLine(t *testing.T) {
+	t.Parallel()
+	w, p, value := editorProbe(t, "hello big world")
+	w.Select(len("hello big "), len("hello big "))
+	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
+	if got := ggui.Untrack(value.Get); got != "world" {
+		t.Fatalf("Meta+Backspace left %q, want the text before the caret gone", got)
+	}
+	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
+	if got := ggui.Untrack(value.Get); got != "" {
+		t.Fatalf("Meta+Delete left %q, want the text after the caret gone", got)
+	}
+}
+
 // editorDoc is a text of n lines, some wrapping at the widths the tests
 // lay it out at, some blank.
 func editorDoc(n int) string {

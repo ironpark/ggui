@@ -116,6 +116,16 @@ func (t *TextInputWidget) moveLine(dir int, extend bool) {
 	}
 }
 
+// metaLine returns the ends Meta moves and deletes to, the macOS form of
+// Home and End: the ends of the line the caret is on, which in a
+// single-line field are the ends of the text.
+func (t *TextInputWidget) metaLine() (int, int) {
+	if !t.multiline {
+		return 0, len(t.ed.Text)
+	}
+	return t.lineBounds()
+}
+
 // lineBounds returns the start and end of the line the caret is on.
 func (t *TextInputWidget) lineBounds() (int, int) {
 	spans := t.spans(t.ed.Text)
@@ -177,8 +187,9 @@ func (t *TextInputWidget) key(k ggui.KeyboardKey, m ggui.Mods) {
 func wordWise(m ggui.Mods) bool { return m.Alt || (m.Ctrl && !m.Meta) }
 
 // editKey handles the keys that change the text: Enter, Escape and the two
-// deletes. Enter in a single-line field submits instead, which commits
-// through committed rather than through the caller.
+// deletes, which with Meta delete to the ends of the line, as Cmd+Backspace
+// and Cmd+Fn+Backspace do on macOS. Enter in a single-line field submits
+// instead, which commits through committed rather than through the caller.
 func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 	switch k {
 	case ggui.KeyEnter, ggui.KeyNumpadEnter:
@@ -197,11 +208,21 @@ func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 		t.blink = ggui.Now()
 	case ggui.KeyBackspace:
 		t.ime.Confirm()
-		t.ed.Backspace(wordWise(m))
+		if m.Meta {
+			lo, _ := t.metaLine()
+			t.ed.DeleteTo(lo)
+		} else {
+			t.ed.Backspace(wordWise(m))
+		}
 		return true
 	case ggui.KeyDelete:
 		t.ime.Confirm()
-		t.ed.DeleteForward(wordWise(m))
+		if m.Meta {
+			_, hi := t.metaLine()
+			t.ed.DeleteTo(hi)
+		} else {
+			t.ed.DeleteForward(wordWise(m))
+		}
 		return true
 	}
 	return false
@@ -227,12 +248,7 @@ func (t *TextInputWidget) moveKey(k ggui.KeyboardKey, m ggui.Mods) {
 		t.ime.Confirm()
 		dir := xutil.Pick(k == ggui.KeyArrowLeft, -1, 1)
 		if m.Meta {
-			// The macOS form of Home and End: the ends of the line the caret
-			// is on, which in a single-line field are the ends of the text.
-			lo, hi := 0, len(t.ed.Text)
-			if t.multiline {
-				lo, hi = t.lineBounds()
-			}
+			lo, hi := t.metaLine()
 			t.ed.MoveTo(xutil.Pick(dir < 0, lo, hi), m.Shift)
 		} else {
 			t.ed.MoveBy(dir, wordWise(m), m.Shift)
