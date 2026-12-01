@@ -295,11 +295,56 @@ func inspectLabel(w Widget) string {
 	return nodeOf(w).Name
 }
 
+// inspectSemTree adapts a *SemTree to inspect.SemanticTree so package inspect
+// stays free of internal/a11y.
+type inspectSemTree struct{ tree *SemTree }
+
+func (s inspectSemTree) Len() int { return s.tree.Len() }
+
+func (s inspectSemTree) SemanticNode(i int) inspect.SemanticNode {
+	sn := s.tree.Ref(i)
+	n := &sn.Node
+	var checked string
+	switch n.Checked {
+	case TriOff:
+		checked = "false"
+	case TriOn:
+		checked = "true"
+	case TriMixed:
+		checked = "mixed"
+	}
+	var expanded string
+	if n.Expanded.Expandable() {
+		expanded = strconv.FormatBool(n.Expanded.Open())
+	}
+	return inspect.SemanticNode{
+		Role:        string(n.Role),
+		Name:        n.Name,
+		Description: n.Description,
+		Value:       n.Value,
+		Checked:     checked,
+		Expanded:    expanded,
+		Selected:    n.Selected,
+		Disabled:    n.Disabled,
+		Offscreen:   n.Offscreen,
+		Flags:       sn.Flags(),
+		Min:         n.Min,
+		Max:         n.Max,
+		Now:         n.Now,
+		Rect:        sn.Rect,
+		Parent:      sn.Parent,
+	}
+}
+
 // inspectFrame is the frame the inspector reads for c, with sem as the
 // accessibility tree published for it.
 func inspectFrame(c *Canvas, sem *SemTree) *inspect.Frame {
 	f := c.fs()
-	return &inspect.Frame{Nodes: f.trace, Sem: sem, Source: inspectSource{f}}
+	var st inspect.SemanticTree
+	if sem != nil {
+		st = inspectSemTree{sem}
+	}
+	return &inspect.Frame{Nodes: f.trace, Sem: st, Source: inspectSource{f}}
 }
 
 // inspectKind is the layout badge a tree row shows after a widget's name.

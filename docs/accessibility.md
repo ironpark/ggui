@@ -38,11 +38,11 @@ slider reports itself read-only; everything else behaves the same.
 
 ## Where the code lives
 
-The accessibility vocabulary and `SemTree` live in the `a11y` package, while
+The accessibility vocabulary and `SemTree` live in `internal/a11y`, while
 the native bridges live in `internal/platform/a11ybridge`. The `ggui` package
-re-exports the `a11y` vocabulary (with `a11y.Node` aliased as `ggui.SemanticsNode`),
-so `ggui.SemanticsNode` and `a11y.Node` are the same type and normal code never
-imports `a11y` directly. Geometry sits below both, in `layout`, for the same reason.
+exposes the accessibility vocabulary (with `a11y.Node` aliased as
+`ggui.SemanticsNode`), so callers use `ggui.*` exclusively. Geometry sits below
+both, in `layout`, for the same reason.
 
 The split is what lets a bridge read everything a widget published without a
 copy of `Node` that falls behind the original. A new platform is a new file in

@@ -17,7 +17,7 @@ import (
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
 
-	"github.com/ironpark/ggui/a11y"
+	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/platform/cocoa"
 )
 

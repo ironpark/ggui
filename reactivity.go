@@ -16,7 +16,7 @@ import (
 // ggui.Effect keep meaning what they did.
 //
 // Generic types can be aliased and bring their methods with them. Generic
-// functions cannot, so those are one-line forwards, as ggui/a11y does for
+// functions cannot, so those are one-line forwards, as internal/a11y does for
 // the geometry constructors.
 
 type (

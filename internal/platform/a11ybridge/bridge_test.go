@@ -3,7 +3,7 @@ package a11ybridge
 import (
 	"testing"
 
-	"github.com/ironpark/ggui/a11y"
+	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/bridge"
 	"github.com/ironpark/ggwd"
 )

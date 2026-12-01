@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/ggui/a11y"
+	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/platform/a11ybridge"
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 )

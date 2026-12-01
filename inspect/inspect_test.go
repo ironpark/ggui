@@ -4,9 +4,13 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ironpark/ggui/a11y"
 	"github.com/ironpark/ggui/layout"
 )
+
+type sliceSemanticTree []SemanticNode
+
+func (s sliceSemanticTree) Len() int                        { return len(s) }
+func (s sliceSemanticTree) SemanticNode(i int) SemanticNode { return s[i] }
 
 func node(name string, depth int, x, y, w, h float64) Node {
 	return Node{Name: name, Depth: depth, Rect: layout.Rct(layout.Pt(x, y), layout.Sz(w, h))}
@@ -66,7 +70,7 @@ func TestTreeHelpers(t *testing.T) {
 func TestDetailsPanes(t *testing.T) {
 	t.Parallel()
 	src := &fakeSource{boxes: map[int]Box{1: {Padding: Insets{Top: 4, Right: 4, Bottom: 4, Left: 4}, Border: 1, Content: layout.Sz(72, 72), Valid: true}}, semantic: 0}
-	sem := a11y.Build([]a11y.SemNode{{Role: a11y.RoleButton, Name: "Save", Checked: a11y.TriOn, Rect: layout.Rct(layout.Pt(0, 0), layout.Sz(100, 100)), Parent: -1}}, -1)
+	sem := sliceSemanticTree{{Role: "button", Name: "Save", Checked: "true", Rect: layout.Rct(layout.Pt(0, 0), layout.Sz(100, 100)), Parent: -1}}
 	f := &Frame{Nodes: []Node{node("Button", 0, 0, 0, 100, 100), node("Box", 1, 0, 0, 100, 100)}, Sem: sem, Source: src}
 	f.Nodes[0].ID = "save"
 
@@ -103,10 +107,9 @@ func TestDetailsPanes(t *testing.T) {
 func TestSemanticChainBoundsAndCycles(t *testing.T) {
 	t.Parallel()
 	// Out-of-bounds start index and out-of-bounds parent link.
-	oob := a11y.Build([]a11y.SemNode{
-		{Role: a11y.RoleButton, Name: "Orphan", Parent: -1},
-	}, -1)
-	oob.Ref(0).Parent = 99
+	oob := sliceSemanticTree{
+		{Role: "button", Name: "Orphan", Parent: 99},
+	}
 	f := &Frame{Sem: oob}
 	if got := f.SemanticChain(-1); got != nil {
 		t.Fatalf("SemanticChain(-1) = %v, want nil", got)
@@ -119,14 +122,11 @@ func TestSemanticChainBoundsAndCycles(t *testing.T) {
 	}
 
 	// Self-cycle and 2-node cycle terminate cleanly.
-	cyclic := a11y.Build([]a11y.SemNode{
-		{Role: a11y.RoleGroup, Name: "A", Parent: -1},
-		{Role: a11y.RoleGroup, Name: "B", Parent: -1},
-		{Role: a11y.RoleButton, Name: "Self", Parent: -1},
-	}, -1)
-	cyclic.Ref(0).Parent = 1
-	cyclic.Ref(1).Parent = 0
-	cyclic.Ref(2).Parent = 2
+	cyclic := sliceSemanticTree{
+		{Role: "group", Name: "A", Parent: 1},
+		{Role: "group", Name: "B", Parent: 0},
+		{Role: "button", Name: "Self", Parent: 2},
+	}
 	fc := &Frame{Sem: cyclic}
 	if got := fc.SemanticChain(0); len(got) != 2 {
 		t.Fatalf("2-node cycle SemanticChain = %v, want 2 lines", got)
@@ -136,16 +136,12 @@ func TestSemanticChainBoundsAndCycles(t *testing.T) {
 	}
 
 	// Deep cycle (> 16 nodes) exercises the map-backed cycle guard.
-	deepNodes := make([]a11y.SemNode, 20)
-	for i := range deepNodes {
-		deepNodes[i] = a11y.SemNode{Role: a11y.RoleGroup, Name: "N", Parent: -1}
-	}
-	deep := a11y.Build(deepNodes, -1)
-	for i := range deepNodes {
-		deep.Ref(i).Parent = (i + 1) % len(deepNodes)
+	deep := make(sliceSemanticTree, 20)
+	for i := range deep {
+		deep[i] = SemanticNode{Role: "group", Name: "N", Parent: (i + 1) % len(deep)}
 	}
 	fd := &Frame{Sem: deep}
-	if got := fd.SemanticChain(0); len(got) != len(deepNodes) {
-		t.Fatalf("deep cycle SemanticChain = %d lines, want %d", len(got), len(deepNodes))
+	if got := fd.SemanticChain(0); len(got) != len(deep) {
+		t.Fatalf("deep cycle SemanticChain = %d lines, want %d", len(got), len(deep))
 	}
 }

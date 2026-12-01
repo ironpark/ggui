@@ -64,7 +64,7 @@ func TestCheckbox(t *testing.T) {
 > own signals, and call `Close`, usually with `defer`.
 >
 > Three settings remain process-wide, and tests that change them must not be
-> parallel: `RegisterInspector`, `a11y.SetWantsDetail` (which says whether an
+> parallel: `RegisterInspector`, `SetAccessibilityDetail` (which says whether an
 > assistive technology is reading), and `widget.SetImageCacheLimit`.
 
 ## State, layout, and semantic actions

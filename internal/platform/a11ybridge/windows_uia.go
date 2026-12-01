@@ -2,7 +2,7 @@
 
 package a11ybridge
 
-import "github.com/ironpark/ggui/a11y"
+import "github.com/ironpark/ggui/internal/a11y"
 
 // The identifiers below are UI Automation's, copied from the mingw-w64
 // headers rather than remembered: uiautomationclient.h for the numeric

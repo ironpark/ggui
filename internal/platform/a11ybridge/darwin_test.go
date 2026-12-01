@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/ebitengine/purego/objc"
-	"github.com/ironpark/ggui/a11y"
+	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/platform/cocoa"
 )
 

@@ -108,7 +108,7 @@ execute everything:
   `codesign`.
 - **wasm**, on Ubuntu: builds everything for `js/wasm` and runs the packages
   that do not start ggfx under Node (`internal/reactive/goid`,
-  `internal/reactive`, `internal/textedit`, `a11y`, `inspect`, and `platform`).
+  `internal/reactive`, `internal/grapheme`, `internal/textedit`, `internal/a11y`, `inspect`, and `platform`).
 - **lint**, on Ubuntu across `linux/amd64`, `darwin/arm64`, `windows/amd64`,
   and `windows/arm64`: checks `gofmt`, `go vet` (with `-unsafeptr=false` for
   the Windows accessibility bridge), `staticcheck` across all modules, and a
@@ -255,7 +255,7 @@ those guides as historical measurements; rerun them on your target hardware.
 | Shipping and distribution | [ship/installer/](../ship/installer/) (Go-authored Windows and macOS installers), [ship/updater/](../ship/updater/) (Sparkle 2-compatible auto-updater and UI) |
 | Developer and recording tools | [dev/record/](../dev/record/) (scripted offscreen GIF and PNG recording), [dev/uitest/](../dev/uitest/) (offscreen GPU pixel rendering for tests) |
 | Platform services | [platform/](../platform/) (file and message dialogs, clipboard, `OpenURL`, `Reveal`, `ClaimInstance`, `SystemLanguages`, `SetOpenAtLogin`/`OpenAtLogin`, and `BundleID`) |
-| Accessibility and semantics | [a11y/](../a11y/) (the vocabulary), [internal/platform/a11ybridge/](../internal/platform/a11ybridge/) (the platform bridges), [semantics.go](../semantics.go) |
+| Accessibility and semantics | [internal/a11y/](../internal/a11y/) (the vocabulary), [internal/platform/a11ybridge/](../internal/platform/a11ybridge/) (the platform bridges), [semantics.go](../semantics.go) |
 | Styling and animation | [environment.go](../environment.go) (styles), [anim.go](../anim.go) (easing curves and the animator), [timeline.go](../timeline.go) (`Timeline`), [widget/transition.go](../widget/transition.go), [paint_effects.go](../paint_effects.go) (the Canvas's blurs, shadows, edge fades and transforms), [widget/composite.go](../widget/composite.go) (`Opacity`, `Blur`, `BackdropBlur`, `Transform` and `ClipPath` on them), [internal/kinetics/](../internal/kinetics/) (easing curves, springs, and scroll and touch physics) — see [Styling and themes](styling.md) |
 | Overlays and images | [widget/popup.go](../widget/popup.go) (`Popup`), [overlay.go](../overlay.go) (the window's `Overlay`), [paint_image.go](../paint_image.go) (`Canvas.DrawImage`), [widget/image.go](../widget/image.go), [widget/internal/imgcache/](../widget/internal/imgcache/) (the cache `widget.AsyncImage` loads into) |
 | Testing and diagnostics | [probe.go](../probe.go), [inspect/panel/](../inspect/panel) (the panel, build tag `ggui_inspector`), [inspector.go](../inspector.go) (its registration, and the frame built from the trace), [inspect/](../inspect) (the frame model the panel and `App.OnInspect` share, and `ReadFrameStats` and `ReadMotionReport`), [internal/framestats/](../internal/framestats/) (the process's frame counters those read), [overlay.go](../overlay.go) (the Overlay the panel draws as), [widget.go](../widget.go) (Cached) |

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/ironpark/ggui/a11y"
+	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/xutil"
 )
@@ -69,6 +69,14 @@ func Tri(v bool) Tristate { return a11y.Tri(v) }
 // Expandable returns ExpandOpen for true and ExpandClosed for false, for
 // SemanticsNode.Expanded.
 func Expandable(open bool) Expansion { return a11y.Expandable(open) }
+
+// AccessibilityDetail reports whether an assistive technology bridge or test
+// wants detailed per-character text layout frozen into SemanticsNode.Runs.
+func AccessibilityDetail() bool { return a11y.WantsDetail() }
+
+// SetAccessibilityDetail forces AccessibilityDetail for tests that verify text
+// accessibility layout without a platform assistive technology attached.
+func SetAccessibilityDetail(on bool) { a11y.SetWantsDetail(on) }
 
 // The accessibility tree is built explicitly, not inferred from the hit
 // regions. It cannot be inferred: layout containers register no region at

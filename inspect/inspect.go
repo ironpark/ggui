@@ -21,7 +21,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ironpark/ggui/a11y"
 	"github.com/ironpark/ggui/layout"
 )
 
@@ -122,12 +121,39 @@ type Source interface {
 	Box(i int) (Box, bool)
 }
 
+// SemanticTree is the read-only accessibility tree a Frame exposes to an
+// inspector: its node count and each node's display attributes and parent
+// index.
+type SemanticTree interface {
+	Len() int
+	SemanticNode(i int) SemanticNode
+}
+
+// SemanticNode is the inspector's read-only view of one accessibility tree
+// node.
+type SemanticNode struct {
+	Role        string
+	Name        string
+	Description string
+	Value       string
+	Checked     string // "", "false", "true", or "mixed"
+	Expanded    string // "", "false", or "true"
+	Selected    bool
+	Disabled    bool
+	Offscreen   bool
+	Flags       string // formatted state suffix for SemanticChain
+	Min, Max    float64
+	Now         float64
+	Rect        Rect
+	Parent      int
+}
+
 // Frame is one painted frame: every widget in paint order, parents before
 // children, and the accessibility tree it published.
 type Frame struct {
 	Nodes  []Node
-	Sem    *a11y.SemTree // may be nil when nothing was published
-	Source Source        // may be nil, in which case nodes stay as built
+	Sem    SemanticTree // may be nil when nothing was published
+	Source Source       // may be nil, in which case nodes stay as built
 }
 
 // Describe returns node i with its Label and Role filled in.
@@ -275,14 +301,14 @@ func (f *Frame) semantic(i int) []Field {
 	if found < 0 || f.Sem == nil || found >= f.Sem.Len() {
 		return []Field{{Key: "Node"}, {"role", "none", false}}
 	}
-	n := &f.Sem.Ref(found).Node
-	out := []Field{{Key: "Node"}, {"role", string(n.Role), false}}
-	out = nodeFields(out, n)
+	n := f.Sem.SemanticNode(found)
+	out := []Field{{Key: "Node"}, {"role", n.Role, false}}
+	out = nodeFields(out, &n)
 	return f.pathFields(out, found)
 }
 
 // nodeFields appends the node's attributes to out.
-func nodeFields(out []Field, n *a11y.Node) []Field {
+func nodeFields(out []Field, n *SemanticNode) []Field {
 	add := func(k, v string) {
 		if v != "" {
 			out = append(out, Field{k, v, false})
@@ -291,17 +317,8 @@ func nodeFields(out []Field, n *a11y.Node) []Field {
 	add("name", n.Name)
 	add("description", n.Description)
 	add("value", n.Value)
-	switch n.Checked {
-	case a11y.TriOff:
-		add("checked", "false")
-	case a11y.TriOn:
-		add("checked", "true")
-	case a11y.TriMixed:
-		add("checked", "mixed")
-	}
-	if n.Expanded.Expandable() {
-		add("expanded", strconv.FormatBool(n.Expanded.Open()))
-	}
+	add("checked", n.Checked)
+	add("expanded", n.Expanded)
 	if n.Selected {
 		add("selected", "true")
 	}
@@ -338,7 +355,7 @@ func (f *Frame) SemanticAt(p Point) int {
 		return -1
 	}
 	for i := f.Sem.Len() - 1; i >= 0; i-- {
-		if n := f.Sem.Ref(i); !n.Offscreen && n.Rect.Contains(p) {
+		if n := f.Sem.SemanticNode(i); !n.Offscreen && n.Rect.Contains(p) {
 			return i
 		}
 	}
@@ -357,7 +374,7 @@ func (f *Frame) SemanticChain(i int) []string {
 	}
 	var chain []int
 	var seen map[int]struct{}
-	for ; i >= 0 && i < total; i = f.Sem.Ref(i).Parent {
+	for ; i >= 0 && i < total; i = f.Sem.SemanticNode(i).Parent {
 		if len(chain) < 16 {
 			if slices.Contains(chain, i) {
 				break
@@ -378,8 +395,8 @@ func (f *Frame) SemanticChain(i int) []string {
 	}
 	lines := make([]string, 0, len(chain))
 	for at, c := range slices.Backward(chain) {
-		n := f.Sem.Ref(c)
-		lines = append(lines, fmt.Sprintf("%s%s %q%s", strings.Repeat("  ", len(chain)-1-at), n.Role, n.Name, n.Flags()))
+		n := f.Sem.SemanticNode(c)
+		lines = append(lines, fmt.Sprintf("%s%s %q%s", strings.Repeat("  ", len(chain)-1-at), n.Role, n.Name, n.Flags))
 	}
 	return lines
 }

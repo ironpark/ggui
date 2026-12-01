@@ -6,7 +6,7 @@ import (
 	"math"
 	"unsafe"
 
-	"github.com/ironpark/ggui/a11y"
+	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/platform/win32"
 	"golang.org/x/sys/windows"
 )

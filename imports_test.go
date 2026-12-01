@@ -58,16 +58,17 @@ func TestEnginePackagesStayBelowTheUI(t *testing.T) {
 		"internal/paragraph":  {"github.com/ironpark/ggui/internal/textedit"},
 		"internal/textlayout": {"github.com/ironpark/ggui/internal/textedit"},
 		"internal/reactive":   {"github.com/ironpark/ggui", "github.com/ironpark/ggui/layout", "github.com/ironpark/ggui/property"},
+		"inspect":             {"github.com/ironpark/ggui/internal/a11y"},
 	}
 
-	// Query every engine package plus internal/reactive in one go list call.
-	targets := make([]string, 0, len(enginePackages)+1)
+	// Query every engine package plus internal/reactive and inspect in one go list call.
+	targets := make([]string, 0, len(enginePackages)+2)
 	isEngine := make(map[string]bool, len(enginePackages))
 	for _, pkg := range enginePackages {
 		targets = append(targets, "./"+pkg)
 		isEngine[pkg] = true
 	}
-	targets = append(targets, "./internal/reactive")
+	targets = append(targets, "./internal/reactive", "./inspect")
 
 	args := append([]string{"list", "-f", `{{.ImportPath}} {{join .Deps " "}}`}, targets...)
 	out, err := exec.Command("go", args...).Output()
@@ -179,7 +180,7 @@ func TestCoreDoesNotImportShipOrDev(t *testing.T) {
 		".",
 		"./widget/...",
 		"./ui/...",
-		"./a11y",
+		"./internal/a11y",
 		"./inspect/...",
 		"./layout",
 		"./property",

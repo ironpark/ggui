@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ironpark/ggui/a11y"
 	"github.com/ironpark/ggui/inspect"
+	"github.com/ironpark/ggui/internal/a11y"
 )
 
 // inspectFrameOf builds the frame for a canvas outside an App, publishing
@@ -97,7 +97,7 @@ func TestInspectFrameFindsTheSemanticNode(t *testing.T) {
 	if label, role := fr.Source.Describe(2); label != "Save document" || role != "button" {
 		t.Fatalf("described %q %q", label, role)
 	}
-	if got := fr.Source.Semantic(2); got < 0 || fr.Sem.Ref(got).Name != "Save document" {
+	if got := fr.Source.Semantic(2); got < 0 || fr.Sem.SemanticNode(got).Name != "Save document" {
 		t.Fatalf("semantic node %d", got)
 	}
 	c.fs().traceWidgets[2] = nil

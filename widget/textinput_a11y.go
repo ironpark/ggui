@@ -2,7 +2,6 @@ package widget
 
 import (
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/a11y"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/widget/internal/editlayout"
 )
@@ -36,11 +35,11 @@ func (t *TextInputWidget) Describe() ggui.SemanticsNode {
 	// A screen reader reads a field character by character and line by
 	// line, and needs to know where each of them went. Working that out
 	// costs a measurement per character, so it is only done while
-	// something is attached that will ask; see a11y.WantsDetail. A
+	// something is attached that will ask; see ggui.AccessibilityDetail. A
 	// password is
 	// left out of it entirely: its shape on screen is bullets, and its
 	// contents are not for reading out.
-	if a11y.WantsDetail() && !t.password {
+	if ggui.AccessibilityDetail() && !t.password {
 		n.Runs = t.runs()
 	}
 	if t.onDescribe != nil {

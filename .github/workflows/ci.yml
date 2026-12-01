@@ -459,7 +459,7 @@ jobs:
           GOOS=js GOARCH=wasm go test
           -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
           ./internal/reactive/goid ./internal/reactive ./internal/grapheme ./internal/textedit
-          ./a11y ./inspect ./platform
+          ./internal/a11y ./inspect ./platform
 
   # Each fuzz target's seeds already run in test; this explores a little
   # beyond them, nightly and by hand, as it takes five minutes and finds
