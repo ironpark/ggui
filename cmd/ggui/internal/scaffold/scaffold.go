@@ -71,6 +71,9 @@ func Init(ctx context.Context, o Options) (*Result, error) {
 	if err != nil || o.Offline {
 		return r, err
 	}
+	if r.Replaced {
+		seedGoSum(o.Replace, r.Dir)
+	}
 	for _, args := range r.Commands() {
 		if err := Go(ctx, r.Dir, o.Log, args...); err != nil {
 			if errors.Is(err, gotool.ErrNoGo) {
@@ -82,6 +85,24 @@ func Init(ctx context.Context, o Options) (*Result, error) {
 	}
 	r.Fetched = true
 	return r, nil
+}
+
+// seedGoSum copies go.sum from a local ggui checkout into dir before
+// go mod tidy runs, when dir does not already have one. Go does not read
+// a replaced module's go.sum on its own, so without this tidy must look
+// up every transitive dependency of ggui in sum.golang.org — which fails
+// when a newly tagged dependency is not yet indexed or cached there.
+// go mod tidy then prunes any entries the new module does not need.
+func seedGoSum(replaceDir, dir string) {
+	dst := filepath.Join(dir, "go.sum")
+	if _, err := os.Lstat(dst); err == nil {
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(replaceDir, "go.sum"))
+	if err != nil || len(data) == 0 {
+		return
+	}
+	_ = os.WriteFile(dst, data, 0o644)
 }
 
 // Commands returns the go commands, without the program name, that add

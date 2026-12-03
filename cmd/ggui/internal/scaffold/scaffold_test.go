@@ -1,7 +1,7 @@
 package scaffold
 
 import (
-	"io"
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,9 +34,10 @@ func TestInitCompiles(t *testing.T) {
 	}
 	root := checkout(t)
 	dir := filepath.Join(t.TempDir(), "My App")
-	r, err := Init(t.Context(), Options{Dir: dir, Replace: root, Log: io.Discard})
+	var initLog bytes.Buffer
+	r, err := Init(t.Context(), Options{Dir: dir, Replace: root, Log: &initLog})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%v\n%s", err, initLog.String())
 	}
 	if r.Module != "my-app" || r.Name != "My App" || !r.Fetched {
 		t.Errorf("result = %+v", r)
@@ -109,5 +110,36 @@ func TestQuoteGoModPath(t *testing.T) {
 	}
 	if got := quoteGoModPath(`../my"dir`); got != `"../my\"dir"` {
 		t.Errorf("quoted char path = %q", got)
+	}
+}
+
+func TestSeedGoSum(t *testing.T) {
+	src := t.TempDir()
+	dst := t.TempDir()
+	want := "example.com/dep v0.1.0 h1:abc=\n"
+	if err := os.WriteFile(filepath.Join(src, "go.sum"), []byte(want), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	seedGoSum(src, dst)
+	got, err := os.ReadFile(filepath.Join(dst, "go.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("seeded go.sum = %q, want %q", got, want)
+	}
+
+	// An existing go.sum must not be overwritten.
+	if err := os.WriteFile(filepath.Join(src, "go.sum"), []byte("other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seedGoSum(src, dst)
+	got, err = os.ReadFile(filepath.Join(dst, "go.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("existing go.sum was overwritten: got %q, want %q", got, want)
 	}
 }

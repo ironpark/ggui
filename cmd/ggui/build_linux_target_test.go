@@ -212,8 +212,9 @@ func TestBuildLinuxInitApp(t *testing.T) {
 	}
 	buildEnv(t)
 	dir := filepath.Join(t.TempDir(), "hello")
-	if _, err := scaffold.Init(t.Context(), scaffold.Options{Dir: dir, Name: "Hello World", Replace: root, Log: io.Discard}); err != nil {
-		t.Skipf("a ggui project against %s needs the modules ggui requires, from the module cache or the network: %v", root, err)
+	var initLog bytes.Buffer
+	if _, err := scaffold.Init(t.Context(), scaffold.Options{Dir: dir, Name: "Hello World", Replace: root, Log: &initLog}); err != nil {
+		t.Skipf("a ggui project against %s needs the modules ggui requires, from the module cache or the network: %v\n%s", root, err, initLog.String())
 	}
 	os.WriteFile(filepath.Join(dir, "icon.svg"), []byte(circleSVG), 0o644)
 	setTOML(t, dir, `# icon = "icon.png"`, `icon = "icon.svg"`)

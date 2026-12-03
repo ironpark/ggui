@@ -7,7 +7,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,8 +121,9 @@ func TestBuildWindowsInitApp(t *testing.T) {
 	}
 	buildEnv(t)
 	dir := filepath.Join(t.TempDir(), "hello")
-	if _, err := scaffold.Init(t.Context(), scaffold.Options{Dir: dir, Name: "Hello World", Replace: root, Log: io.Discard}); err != nil {
-		t.Fatal(err)
+	var initLog bytes.Buffer
+	if _, err := scaffold.Init(t.Context(), scaffold.Options{Dir: dir, Name: "Hello World", Replace: root, Log: &initLog}); err != nil {
+		t.Fatalf("%v\n%s", err, initLog.String())
 	}
 	writeIcon(t, filepath.Join(dir, "icon.png"), 1024)
 	toml := filepath.Join(dir, config.FileName)

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"debug/pe"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,8 +67,9 @@ func TestBuildGoCodeInstallersEndToEnd(t *testing.T) {
 	buildEnv(t)
 
 	dir := filepath.Join(t.TempDir(), "hello")
-	if _, err := scaffold.Init(t.Context(), scaffold.Options{Dir: dir, Name: "Hello World", Replace: root, Log: io.Discard}); err != nil {
-		t.Fatal(err)
+	var initLog bytes.Buffer
+	if _, err := scaffold.Init(t.Context(), scaffold.Options{Dir: dir, Name: "Hello World", Replace: root, Log: &initLog}); err != nil {
+		t.Fatalf("%v\n%s", err, initLog.String())
 	}
 	writeIcon(t, filepath.Join(dir, "icon.png"), 1024)
 	os.WriteFile(filepath.Join(dir, "LICENSE.txt"), []byte("MIT License — Hello World\n"), 0o644)

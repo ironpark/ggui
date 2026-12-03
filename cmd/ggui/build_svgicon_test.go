@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"debug/pe"
 	"image/png"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,8 +35,9 @@ func TestSVGIcon(t *testing.T) {
 	}
 	buildEnv(t)
 	dir := filepath.Join(t.TempDir(), "hello")
-	if _, err := scaffold.Init(t.Context(), scaffold.Options{Dir: dir, Name: "Tiny", Replace: root, Log: io.Discard}); err != nil {
-		t.Skipf("a ggui project against %s needs the modules ggui requires, from the module cache or the network: %v", root, err)
+	var initLog bytes.Buffer
+	if _, err := scaffold.Init(t.Context(), scaffold.Options{Dir: dir, Name: "Tiny", Replace: root, Log: &initLog}); err != nil {
+		t.Skipf("a ggui project against %s needs the modules ggui requires, from the module cache or the network: %v\n%s", root, err, initLog.String())
 	}
 	os.WriteFile(filepath.Join(dir, "icon.svg"), []byte(circleSVG), 0o644)
 	before := listDir(t, dir)
