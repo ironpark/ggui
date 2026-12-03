@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/keychain"
 )
 
 // Threading: signals, effects, layout and paint all run on the UI thread,
@@ -127,8 +128,10 @@ type frameLoop struct {
 
 	notices []Announcement // queued by Announce, drained by the bridge
 
-	dialogs   platform.Dialogs   // the host's dialogs; see Host.Dialogs
-	clipboard platform.Clipboard // the host's clipboard; see Host.Clipboard
+	dialogs    platform.Dialogs   // the host's dialogs; see Host.Dialogs
+	clipboard  platform.Clipboard // the host's clipboard; see Host.Clipboard
+	keychain   keychainSlot       // the host's keychain; see Host.Keychain
+	isHeadless bool               // true for Probe and WindowProbe loops
 
 	// The last frame's finished accessibility tree. It is published at the
 	// end of a frame and read from anywhere, including a thread that is not
@@ -173,6 +176,16 @@ func (l *frameLoop) closeAllowed() bool {
 // platform.MemoryClipboard of its own under a Probe, or what
 // App.SetClipboard installed.
 func (l *frameLoop) Clipboard() platform.Clipboard { return l.clipboard }
+
+// Keychain is the host's credential store: the lazily opened operating
+// system keychain under an App, a *keychain.Memory of its own under a Probe,
+// or what SetKeychain installed.
+func (l *frameLoop) Keychain() keychain.Store {
+	if k := l.keychain.load(); k != nil {
+		return k
+	}
+	return systemKeychain
+}
 
 // Post queues fn to run on the UI thread before the next frame's input. It
 // is the one way a goroutine may touch signals: do the work off the thread,
@@ -349,8 +362,10 @@ func (l *frameLoop) init(host Host, rt *reactive.Runtime, build Builder) {
 func (l *frameLoop) headless() {
 	l.rt = reactive.NewRuntime()
 	worldOf(l.rt) // made here, on the goroutine that made the probe
+	l.isHeadless = true
 	l.dialogs = &platform.StubFilePicker{}
 	l.clipboard = &platform.MemoryClipboard{}
+	l.keychain.store(keychain.NewMemory())
 }
 
 // start runs the setup functions and the builder under a fresh root owner,

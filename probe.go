@@ -7,6 +7,8 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/keychain"
 )
 
 // Probe drives a widget tree without a window, for tests: it runs the same
@@ -38,6 +40,37 @@ type Probe struct {
 // SetOverlay installs o over the probe's window, as App.SetOverlay does:
 // it paints after every frame and is offered input first.
 func (p *Probe) SetOverlay(o Overlay) { p.overlay = o }
+
+// SetDialogs replaces the probe's file and message dialogs. A nil p
+// restores a fresh *platform.StubFilePicker.
+func (p *Probe) SetDialogs(d platform.Dialogs) *Probe {
+	if d == nil {
+		d = &platform.StubFilePicker{}
+	}
+	p.dialogs = d
+	return p
+}
+
+// SetClipboard replaces the probe's clipboard. A nil c restores a fresh
+// *platform.MemoryClipboard.
+func (p *Probe) SetClipboard(c platform.Clipboard) *Probe {
+	if c == nil {
+		c = &platform.MemoryClipboard{}
+	}
+	p.clipboard = c
+	return p
+}
+
+// SetKeychain replaces the probe's credential store, for a test that
+// pre-populates secrets or simulates keychain failures. A nil k installs a
+// fresh empty *keychain.Memory.
+func (p *Probe) SetKeychain(k keychain.Store) *Probe {
+	if k == nil {
+		k = keychain.NewMemory()
+	}
+	p.keychain.store(k)
+	return p
+}
 
 // RenderTo draws every frame from now on into img, at one pixel per
 // logical pixel, for a test that looks at what was painted. Without it a

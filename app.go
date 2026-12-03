@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
+	"github.com/ironpark/keychain"
 )
 
 // App is the process's GUI: the event loop and the windows it drives. New
@@ -67,7 +68,8 @@ type App struct {
 	wakeQueued atomic.Bool // a WakeEvent is on its way
 	draining   atomic.Bool // posted work is running outside a frame
 
-	notes appNotifications // Notify's and OnNotification's
+	notes    appNotifications // Notify's and OnNotification's
+	keychain keychainSlot     // app-wide keychain override; nil inherits systemKeychain
 }
 
 // New creates an App whose main window renders the tree returned by build.
@@ -223,6 +225,26 @@ func (a *App) SetDialogs(p platform.Dialogs) *App {
 func (a *App) SetClipboard(c platform.Clipboard) *App {
 	a.Window.SetClipboard(c)
 	return a
+}
+
+// SetKeychain replaces the credential store for the app and every window
+// that has not set a per-window override via Window.SetKeychain, whether
+// opened before or after this call. Passing nil restores the operating
+// system's keychain.
+func (a *App) SetKeychain(k keychain.Store) *App {
+	a.keychain.store(k)
+	// Clear any main-window override so a.Keychain() reflects the app-wide store.
+	a.Window.keychain.store(nil)
+	return a
+}
+
+// appKeychain returns the app-wide keychain store, falling back to
+// systemKeychain when none was installed via SetKeychain.
+func (a *App) appKeychain() keychain.Store {
+	if k := a.keychain.load(); k != nil {
+		return k
+	}
+	return systemKeychain
 }
 
 // OpenWindow adds a window that renders the tree returned by build. Before
@@ -920,6 +942,10 @@ type Host interface {
 	// Clipboard holds the text cut, copy and paste move: the system's under
 	// an App, a platform.MemoryClipboard of the probe's own under a Probe.
 	Clipboard() platform.Clipboard
+	// Keychain holds small secrets for the app: the operating system's
+	// credential store under an App, a *keychain.Memory of the probe's own
+	// under a Probe.
+	Keychain() keychain.Store
 	// Close disposes everything the host built.
 	Close()
 }

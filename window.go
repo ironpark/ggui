@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
+	"github.com/ironpark/keychain"
 )
 
 // Window is one native window and the widget tree it shows. Each frame it
@@ -480,6 +481,31 @@ func (w *Window) SetClipboard(c platform.Clipboard) *Window {
 		c = platform.NativeClipboard()
 	}
 	w.clipboard = c
+	return w
+}
+
+// Keychain returns the window's credential store: any per-window override
+// set by Window.SetKeychain (or the probe's *keychain.Memory on a
+// WindowProbe), otherwise the owning App's store (from App.SetKeychain or
+// the operating system's keychain).
+func (w *Window) Keychain() keychain.Store {
+	if k := w.keychain.load(); k != nil {
+		return k
+	}
+	if w.app != nil {
+		return w.app.appKeychain()
+	}
+	return systemKeychain
+}
+
+// SetKeychain replaces this window's credential store. Passing nil clears
+// the override (inheriting the owning App's store, or restoring a fresh
+// *keychain.Memory on a headless WindowProbe).
+func (w *Window) SetKeychain(k keychain.Store) *Window {
+	if k == nil && w.isHeadless {
+		k = keychain.NewMemory()
+	}
+	w.keychain.store(k)
 	return w
 }
 

@@ -67,7 +67,7 @@ from the repository root unless a guide says otherwise.
 | I want to… | Read |
 | --- | --- |
 | Open several windows, move and resize them, or follow their state | [Windows and the desktop](windows-and-platform.md) |
-| Add app menus, a tray icon, message boxes, or keep one instance running | [Windows and the desktop](windows-and-platform.md) |
+| Add app menus, a tray icon, message boxes, OS keychain secrets, or keep one instance running | [Windows and the desktop](windows-and-platform.md) |
 | Support assistive technology | [Accessibility](accessibility.md) |
 | Translate the words controls show and say, such as "Close" and "No results" | [Localization](accessibility.md#localization) |
 | Translate an app's own text, with plurals, dates and numbers | [Translating an app](i18n.md) |

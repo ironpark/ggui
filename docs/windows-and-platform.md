@@ -24,6 +24,7 @@ notifications, the system appearance and a single running instance.
 - [System languages](#system-languages)
 - [Open at login](#open-at-login)
 - [Notifications](#notifications)
+- [Keychain](#keychain)
 - [Platform support](#platform-support)
 
 ## Several windows
@@ -620,6 +621,52 @@ if n := p.Notifications(); len(n) != 1 || n[0].ID != "chat-42" {
 p.ClickNotification("chat-42", "read") // the handlers run in a frame
 ```
 
+## Keychain
+
+`Host.Keychain` exposes the operating system's credential store through
+[`github.com/ironpark/keychain`](https://github.com/ironpark/keychain):
+macOS Keychain, Linux/BSD Secret Service over D-Bus, and Windows Credential
+Manager, all without cgo. Under an `App` the system keychain is opened lazily
+on first use and shared by every window of the app; under a `Probe` or
+`WindowProbe` each probe starts with an isolated `*keychain.Memory` so tests
+never touch the user's keychain.
+
+`ggui.CurrentAppKeychain()` binds `ggui.CurrentKeychain()` to `ggui.AppID()`,
+so an app's secrets live under its own reverse-DNS bundle or build identifier.
+Because OS keychain calls may block on an unlock or permission prompt,
+capture `CurrentAppKeychain()` (or `h.Keychain()`) on the UI thread before
+entering `ggui.Async`, `ggui.Resource`, or a goroutine:
+
+```go
+kc := ggui.CurrentAppKeychain()
+ggui.Async(func() (string, error) {
+    return kc.Get(context.Background(), "api-token")
+}, func(tok string, err error) {
+    if errors.Is(err, keychain.ErrNotFound) {
+        return
+    }
+    if err != nil {
+        status.Set(err.Error())
+        return
+    }
+    token.Set(tok)
+})
+```
+
+In development runs without a linked build ID (`go run`, `go build`, or
+`ggui dev` viewer mode), call `app.SingleInstance(id, ...)` before
+`CurrentAppKeychain()` so `AppID()` resolves to your app's ID rather than a
+temporary executable name (see [The app's id](#the-apps-id)). Under
+`ggui dev --display=window` on macOS, `AppID()` is `<app.id>.dev` and ad-hoc
+re-signing between rebuilds may re-prompt macOS Keychain access dialogs.
+
+Replace the store app-wide with `App.SetKeychain`, per window with
+`Window.SetKeychain`, or in a test with `Probe.SetKeychain`; passing `nil`
+restores the default (inheriting the app's store on a window, or a fresh
+`*keychain.Memory` on a `Probe`/`WindowProbe`). When no system keychain is
+available (a headless Linux session, a browser, or a test touching the system
+store directly), calls return an error wrapping `keychain.ErrUnavailable`.
+
 ## Platform support
 
 | Feature | macOS | Windows | Linux | Browser |
@@ -631,6 +678,7 @@ p.ClickNotification("chat-42", "read") // the handlers run in a frame
 | Tray icon | Yes | Yes | No | No |
 | Message dialogs | Alert sheet | Message box | `zenity` / `kdialog` | `alert` / `confirm` |
 | Clipboard | Pasteboard API | Clipboard API | X11 `CLIPBOARD` selection | Paste events and `navigator.clipboard` |
+| Keychain (`Host.Keychain`) | macOS Keychain | Credential Manager | Secret Service over D-Bus | No (`keychain.ErrUnavailable`) |
 | `SystemDark` | Yes | Yes | Yes | Yes |
 | `SingleInstance` | Yes | Yes | Yes | Every tab is one |
 | `platform.SystemLanguages` | Yes | Yes | Environment | `navigator.languages` |
