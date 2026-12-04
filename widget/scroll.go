@@ -57,6 +57,8 @@ type ScrollWidget struct {
 	child            ggui.Widget
 	horizontal       bool
 	shrink           bool // along its axis, as long as its content and no longer
+	gutter           bool // the bar has a lane of its own beside the content
+	lane             float64
 	speed            float64
 	bar              color.Color
 	barSet           bool
@@ -159,6 +161,22 @@ func (s *ScrollWidget) FadeEnds(start, end float64) *ScrollWidget {
 // while that fits, where it would otherwise take all it is offered: a row
 // of tabs in a Flexible, with what follows them right after the last.
 func (s *ScrollWidget) Shrink() *ScrollWidget { s.shrink = true; return s }
+
+// Gutter keeps a lane for the scrollbar beside the content, at the right
+// of a vertical scroll and the foot of a horizontal one, so that the bar
+// never lies over what the content ends with: a column of numbers at the
+// end of each row, the last line of a log. The lane is as wide as the
+// thumb is grabbed across, 10 pixels or what it grows to under the pointer
+// with the style's margin on both sides, and the content is cut at it. It
+// is kept whether or not the content is long enough to scroll, as
+// CSS's scrollbar-gutter: stable keeps it, so nothing moves sideways when
+// a list grows past its viewport. A scroll whose bar is hidden, Bar(nil),
+// keeps none.
+func (s *ScrollWidget) Gutter() *ScrollWidget {
+	defer property.Watch(&s.props, &s.gutter)()
+	s.gutter = true
+	return s
+}
 
 // Speed sets how many pixels one unit of a wheel moves, in place of what
 // the platform scrolls for it, which is the default and what its other
@@ -322,17 +340,24 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 		s.bar = env.ScrollStyle().Color
 	}
 	inner := c.Max()
+	s.lane = 0
+	if s.gutter && ggui.ResolveColor(s.bar, env) != nil {
+		style := env.ScrollStyle()
+		// As wide as the thumb is grabbed across, so that no press on
+		// the content lands on the bar; see thumbRects.
+		s.lane = max(10, max(style.Thickness, style.HoverThickness)+2*style.Margin)
+	}
 	s.unboundedAxis = ""
 	if s.horizontal {
 		if reactive.Debug && !s.shrink && math.IsInf(c.MaxW, 1) {
 			s.unboundedAxis = "width"
 		}
-		inner.W = ggui.Unbounded
+		inner.W, inner.H = ggui.Unbounded, max(inner.H-s.lane, 0)
 	} else {
 		if reactive.Debug && !s.shrink && math.IsInf(c.MaxH, 1) {
 			s.unboundedAxis = "height"
 		}
-		inner.H = ggui.Unbounded
+		inner.W, inner.H = max(inner.W-s.lane, 0), ggui.Unbounded
 	}
 	// Judged against the last layout, before the content can grow.
 	follow := s.follow && s.laidOut && s.atEnd()
@@ -347,7 +372,13 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	// What the content builds as it is laid out, rows mounting as they
 	// scroll in, reacts within the viewport too; see Layout.
 	reactive.InRegion(&s.containedMove, func() { s.childSize = s.child.Layout(ggui.Loose(inner), env) })
-	s.viewport = c.Constrain(ggui.Sz(xutil.Bounded(c.MaxW, s.childSize.W), xutil.Bounded(c.MaxH, s.childSize.H)))
+	// Across its axis an unbounded scroll is as big as its content and the
+	// bar's lane beside it.
+	across := ggui.Sz(s.lane, 0)
+	if s.horizontal {
+		across = ggui.Sz(0, s.lane)
+	}
+	s.viewport = c.Constrain(ggui.Sz(xutil.Bounded(c.MaxW, s.childSize.W+across.W), xutil.Bounded(c.MaxH, s.childSize.H+across.H)))
 	if s.shrink {
 		// Constrain keeps it within c, so a tight c still decides.
 		if s.horizontal {
@@ -415,7 +446,15 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	s.followFirst()
 	s.phys.paint(s)
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Actions: ggui.ActionScrollIntoView}, func(dst *ggui.Canvas) {
-		clip := dst.Clip(r)
+		// With a Gutter the content is cut at the bar's lane: what is
+		// wider than it was laid out to be does not show under the bar.
+		port := r
+		if s.horizontal {
+			port.Size.H = max(port.Size.H-s.lane, 0)
+		} else {
+			port.Size.W = max(port.Size.W-s.lane, 0)
+		}
+		clip := dst.Clip(port)
 		if s.fade <= 0 {
 			s.paintContent(clip, r)
 			return
@@ -426,7 +465,7 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			start, end = s.fadeStart, s.fadeEnd
 		}
 		lead, trail := min(start, max(pos, 0)), min(end, max(s.maxOffset()-pos, 0))
-		clip.FadeEdges(r, s.horizontal, lead, trail, func(dst *ggui.Canvas) { s.paintContent(dst, r) })
+		clip.FadeEdges(port, s.horizontal, lead, trail, func(dst *ggui.Canvas) { s.paintContent(dst, r) })
 	})
 	s.paintBar(dst, r)
 }

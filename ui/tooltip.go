@@ -31,6 +31,10 @@ type TooltipWidget struct {
 	disabled     bool
 	disabledProp property.Value[bool]
 	escaped      bool // Escape dismissed the tip, as of the last paint
+	open         bool // the tip is open, as of the last paint
+	// when, if set, is asked as the tip would open: the tip shows only
+	// while it holds. OverflowTooltip asks whether its text is cut short.
+	when func() bool
 	// focusOpens reports whether keyboard focus opens the tip; nil means
 	// focus on a widget the child painted. Tabs, whose strip takes focus
 	// as a whole, opens the shown tab's.
@@ -137,6 +141,22 @@ func Tooltip(child ggui.Widget, text string) *TooltipWidget {
 func TooltipText(child ggui.Widget, text func() string) *TooltipWidget {
 	t := Tooltip(child, "")
 	t.text = text
+	return t
+}
+
+// OverflowTooltip shows the whole of text once the cursor rests on it, and
+// only while it is cut short: while a line of it ends in an ellipsis under
+// Ellipsis, or MaxLines left lines out. Text that fits shows no tip, so a
+// column of names has one on the names too long for it and none on the
+// rest.
+//
+//	ui.OverflowTooltip(widget.Text(name).NoWrap().Ellipsis())
+//
+// The tip reads the text as it opens, so it follows a TextOf or a
+// BindContent.
+func OverflowTooltip(text *widget.TextWidget) *TooltipWidget {
+	t := TooltipText(text, text.String)
+	t.when = text.Truncated
 	return t
 }
 
@@ -277,6 +297,7 @@ func (t *TooltipWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		state.reveal.MoveTo(0, cue.now, 0)
 	}
 	open := t.decideOpen(dst, &state, cue)
+	t.open = open
 	progress := state.reveal.Toggle(open, cue.now, t.env.Motion(t.theme.MotionFast))
 	// Kept only while it has something to keep: every tooltip on screen
 	// would otherwise store its idle state each frame.
@@ -303,7 +324,8 @@ func (t *TooltipWidget) decideOpen(dst *ggui.Canvas, state *tooltipHover, cue to
 	state.timeRest(dst, cue, warm)
 	escaped := state.escaped(cue)
 	t.escaped = escaped
-	open := !t.disabled && !escaped && (cue.focused || (state.resting(cue) && cue.now.Sub(state.since) >= cue.delay))
+	disabled := t.disabled || (t.when != nil && !t.when())
+	open := !disabled && !escaped && (cue.focused || (state.resting(cue) && cue.now.Sub(state.since) >= cue.delay))
 	if open {
 		warm = cue.now
 	}
@@ -317,7 +339,7 @@ func (t *TooltipWidget) decideOpen(dst *ggui.Canvas, state *tooltipHover, cue to
 		escape := state.escape
 		dst.Shortcut(tooltipEscape, func() { *escape = true; ggui.Invalidate(t.env) })
 	}
-	if !open && !t.disabled && !escaped && state.resting(cue) {
+	if !open && !disabled && !escaped && state.resting(cue) {
 		ggui.WakeAt(state.since.Add(cue.delay))
 	}
 	return open

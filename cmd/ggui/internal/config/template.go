@@ -260,6 +260,9 @@ version = {{.Version}}
 # Those like i18n.N: NAME, or NAME:ONE,OTHER when the singular and plural
 # forms are not the second and third arguments. As --plural.
 # plurals = ["trn"]
+# Packages outside the project whose messages the app's catalogs translate
+# too, by import path, as ggui's updater words its panel. As --package.
+# packages = ["github.com/ironpark/ggui/ship/updater"]
 
 [release]
 # ggui release builds the targets below for app.version, collects what

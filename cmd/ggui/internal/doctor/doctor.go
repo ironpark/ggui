@@ -84,7 +84,7 @@ func Run(ctx context.Context, o Options) *Report {
 	cfg := checkConfig(r, o)
 	checkRenderer(ctx, r, cfg, env)
 	if cfg != nil {
-		checkTranslations(r, cfg.Root, cfg.Config.I18n)
+		checkTranslations(ctx, r, cfg.Root, cfg.Config.I18n)
 	}
 	checkPlatform(ctx, r, env, cfg)
 	checkTools(ctx, r)

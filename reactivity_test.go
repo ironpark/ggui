@@ -3,6 +3,7 @@ package ggui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -507,4 +508,109 @@ func TestDevKeepActive(t *testing.T) {
 	if DevKeepActive() {
 		t.Fatal("DevKeepActive = true after devstate session ended")
 	}
+}
+
+// Combine3 and Combine4 follow each of their sources.
+func TestCombine3And4(t *testing.T) {
+	t.Parallel()
+	a, b, c, d := State(1), State("x"), State(true), State(2.5)
+	three := Combine3(a, b, c, func(a int, b string, c bool) string { return fmt.Sprintf("%v %v %v", a, b, c) })
+	four := Combine4(a, b, c, d, func(a int, b string, c bool, d float64) string { return fmt.Sprintf("%v %v %v %v", a, b, c, d) })
+	if three.Get() != "1 x true" || four.Get() != "1 x true 2.5" {
+		t.Fatalf("got %q and %q", three.Get(), four.Get())
+	}
+	c.Set(false)
+	d.Set(4)
+	if three.Get() != "1 x false" || four.Get() != "1 x false 4" {
+		t.Fatalf("after the writes: %q and %q", three.Get(), four.Get())
+	}
+}
+
+// Distinct passes on a change that equal does not take for none.
+func TestDistinctDropsEqualChanges(t *testing.T) {
+	t.Parallel()
+	type row struct {
+		name string
+		tags []string
+	}
+	src := State(row{name: "a"})
+	shown := Distinct(src, func(a, b row) bool { return a.name == b.name })
+	runs := 0
+	defer Root(func() { Observe(func() { shown.Get(); runs++ }) })()
+	settle := func() { reactive.Flush() }
+	settle()
+	src.Set(row{name: "a", tags: []string{"x"}})
+	settle()
+	if runs != 1 {
+		t.Fatalf("a change equal took for none ran the reader %d times, want 1", runs)
+	}
+	src.Set(row{name: "b"})
+	settle()
+	if runs != 2 || shown.Get().name != "b" {
+		t.Fatalf("a real change: %d runs, value %q", runs, shown.Get().name)
+	}
+}
+
+// The first value is the source's, not the zero one equal would take for
+// it.
+func TestDistinctPassesTheFirstValueOn(t *testing.T) {
+	t.Parallel()
+	type row struct {
+		key string
+		id  int
+	}
+	src := State(row{id: 7})
+	shown := Distinct(src, func(a, b row) bool { return a.key == b.key })
+	if got := shown.Get(); got.id != 7 {
+		t.Fatalf("the first value is %+v, want the source's with id 7", got)
+	}
+	ptr := State(&row{id: 1})
+	deref := Distinct(ptr, func(a, b *row) bool { return a.key == b.key })
+	if got := deref.Get(); got.id != 1 {
+		t.Fatalf("the first pointer is %+v", got)
+	}
+}
+
+// The set helpers copy the map, delete what they take out and write
+// nothing when nothing changes.
+func TestSetKeysToggleKeyAndHasKey(t *testing.T) {
+	t.Parallel()
+	type picked map[string]bool
+	set := State(picked(nil))
+	writes := 0
+	defer Root(func() { Watch(set, func(picked) { writes++ }) })()
+	flush := func() { reactive.Flush() }
+	has := HasKey(set, "b")
+	ToggleKey(set, "a")
+	first := Peek(set)
+	SetKeys(set, true, "a", "b")
+	if got := Peek(set); len(got) != 2 || !got["a"] || !got["b"] || len(first) != 1 {
+		t.Fatalf("after adding: %v, and the map before it is now %v", got, first)
+	}
+	if !has.Get() {
+		t.Fatal("HasKey does not see the key that was put in")
+	}
+	flush()
+	before := writes
+	SetKeys(set, true, "a")
+	SetKeys(set, false, "zz")
+	flush()
+	if writes != before {
+		t.Fatalf("writes that change nothing notified %d times", writes-before)
+	}
+	ToggleKey(set, "a")
+	SetKeys(set, false, "b")
+	if got := Peek(set); len(got) != 0 || has.Get() {
+		t.Fatalf("after taking both out: %v, HasKey %v", got, has.Get())
+	}
+}
+
+func TestDistinctRequiresEqual(t *testing.T) {
+	t.Parallel()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("Distinct took a nil equal, to fail at the second value")
+		}
+	}()
+	Distinct(State(1), nil)
 }

@@ -90,3 +90,50 @@ func TestColorInDoesNotAllocate(t *testing.T) {
 		t.Errorf("Color.In allocates %v times, want 0", allocs)
 	}
 }
+
+// SetColor sets what a token reads, a variable of the app's own or a field
+// of the theme's, in a copy, and ChartColor goes round the five chart
+// colors.
+func TestSetColorAndChartColor(t *testing.T) {
+	base := theme.Default().Resolve()
+	amber, teal := color.RGBA{200, 150, 0, 255}, color.RGBA{0, 150, 140, 255}
+	warning := theme.Var("warning").Or(theme.Destructive)
+	if got := warning.In(base); !same(got, base.Destructive) {
+		t.Fatalf("before it is set the variable is %v, want its fallback %v", got, base.Destructive)
+	}
+	// A token given as the value is the color the theme being set has for
+	// it, not the app's.
+	alias := theme.Var("alias")
+	if got := alias.In(base.SetColor(theme.Primary, amber).SetColor(alias, theme.Primary)); !same(got, amber) {
+		t.Errorf("a variable set to Primary is %v, want the theme's own primary %v", got, amber)
+	}
+	set := base.SetColor(warning.Alpha(.5), amber).SetColor(theme.Primary, teal).SetColor(theme.ChartColor(6), teal)
+	if got := warning.In(set); !same(got, amber) {
+		t.Errorf("the variable is %v, want %v", got, amber)
+	}
+	if !same(set.Primary, teal) || !same(theme.Primary.In(set), teal) || !same(set.Chart[1], teal) {
+		t.Errorf("fields: primary %v, chart-2 %v, want %v", set.Primary, set.Chart[1], teal)
+	}
+	if same(base.Primary, teal) || warning.In(base) == color.Color(amber) {
+		t.Error("SetColor changed the theme it was called on")
+	}
+	// A color that follows the field set keeps following it, and one set
+	// itself stays as set when the color it followed moves.
+	if hover := base.SetColor(theme.Primary, teal).Resolve().PrimaryHover; same(hover, base.PrimaryHover) {
+		t.Errorf("PrimaryHover is still %v after Primary is set to %v", hover, teal)
+	}
+	if card := base.SetColor(theme.Card, amber).SetColor(theme.Bg, teal).Resolve().Card; !same(card, amber) {
+		t.Errorf("Card set to %v is %v after Bg is set", amber, card)
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("SetColor took a Color that names nothing")
+			}
+		}()
+		base.SetColor(theme.Color{}, amber)
+	}()
+	if theme.ChartColor(0) != theme.Var("chart-1") || theme.ChartColor(5) != theme.Var("chart-1") || theme.ChartColor(-1) != theme.Var("chart-5") {
+		t.Error("ChartColor does not go round the five chart colors")
+	}
+}

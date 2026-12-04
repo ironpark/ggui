@@ -1434,3 +1434,50 @@ func TestScrollThumbDragUpdatesDirAndStickyRelayoutsNarrowerOnly(t *testing.T) {
 		t.Fatalf("Sticky layouts: header=%d body=%d, want 2 and 1", headerLayouts, bodyLayouts)
 	}
 }
+
+// A Gutter lays the content out beside the bar's lane, as wide as the
+// thumb under the pointer and its margins, whether or not the content
+// scrolls, and a scroll without a bar keeps none.
+func TestScrollGutterKeepsTheBarsLane(t *testing.T) {
+	t.Parallel()
+	const lane = 10 // as wide as the thumb is grabbed across
+	for _, tc := range []struct {
+		name       string
+		scroll     func(child ggui.Widget) *ScrollWidget
+		c          ggui.Constraints
+		content    ggui.Size
+		want, size ggui.Size
+	}{
+		{"vertical", func(w ggui.Widget) *ScrollWidget { return Scroll(w).Gutter() }, ggui.Tight(ggui.Sz(200, 100)), ggui.Sz(999, 400), ggui.Sz(200-lane, 400), ggui.Sz(200, 100)},
+		{"short content", func(w ggui.Widget) *ScrollWidget { return Scroll(w).Gutter() }, ggui.Tight(ggui.Sz(200, 100)), ggui.Sz(999, 40), ggui.Sz(200-lane, 40), ggui.Sz(200, 100)},
+		{"horizontal", func(w ggui.Widget) *ScrollWidget { return Scroll(w).Horizontal().Gutter() }, ggui.Tight(ggui.Sz(200, 100)), ggui.Sz(900, 999), ggui.Sz(900, 100-lane), ggui.Sz(200, 100)},
+		{"unbounded across", func(w ggui.Widget) *ScrollWidget { return Scroll(w).Gutter() }, ggui.Loose(ggui.Sz(ggui.Unbounded, 100)), ggui.Sz(120, 400), ggui.Sz(120, 400), ggui.Sz(120+lane, 100)},
+		{"no bar", func(w ggui.Widget) *ScrollWidget { return Scroll(w).Gutter().Bar(nil) }, ggui.Tight(ggui.Sz(200, 100)), ggui.Sz(999, 400), ggui.Sz(200, 400), ggui.Sz(200, 100)},
+		{"no gutter", func(w ggui.Widget) *ScrollWidget { return Scroll(w) }, ggui.Tight(ggui.Sz(200, 100)), ggui.Sz(999, 400), ggui.Sz(200, 400), ggui.Sz(200, 100)},
+	} {
+		var got ggui.Rect
+		s := tc.scroll(probe(tc.content.W, tc.content.H, &got))
+		size := s.Layout(tc.c, ggui.Env{})
+		s.Paint(nil, ggui.Rct(ggui.Pt(0, 0), size))
+		if size != tc.size || got.Size != tc.want || got.Origin != ggui.Pt(0, 0) {
+			t.Errorf("%s: the scroll is %v with its content at %v, want %v and %v at the origin", tc.name, size, got, tc.size, tc.want)
+		}
+	}
+}
+
+// The content is cut at the lane too: what is wider than the room it was
+// given does not show under the bar.
+func TestScrollGutterCutsTheContentAtTheLane(t *testing.T) {
+	t.Parallel()
+	var clip ggui.Rect
+	content := ggui.FromFuncs(
+		func(c ggui.Constraints, _ ggui.Env) ggui.Size { return ggui.Sz(500, 40) },
+		func(dst *ggui.Canvas, _ ggui.Rect) { clip, _ = dst.ClipBounds() },
+	)
+	p := ggui.NewProbe(Scroll(content).Gutter(), ggui.Sz(100, 80))
+	defer p.Close()
+	p.Frame()
+	if clip.Size.W != 90 || clip.Size.H != 80 {
+		t.Fatalf("the content is drawn within %v, want 90 wide beside a lane of 10", clip)
+	}
+}

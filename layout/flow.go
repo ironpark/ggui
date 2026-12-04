@@ -88,7 +88,9 @@ func baselineOrBottom(m Measurement) float64 {
 
 // Flow measures rigid children in input order against remaining space, then
 // weighted children against their shares. It preserves input order in Result.
-// It implements ggui's constrained flow semantics, including no flex-shrink.
+// Children with Item.Shrink come between the two: measured at what they ask
+// for of the space the rigid ones left, and again smaller when together they
+// ask for more than that.
 // Under AlignStretch with an unbounded cross axis, it then measures each
 // present child smaller across than the biggest once more, tight across at
 // that size and with the main-axis bounds it was first given.
@@ -126,13 +128,9 @@ type flowSpace struct {
 func (s *Scratch) measureRigid(f FlowStyle, items []Item, measure MeasureFunc, b flowBounds) flowSpace {
 	space := flowSpace{gaps: f.Gap * float64(max(len(items)-1, 0)), present: len(items), flexible: !math.IsInf(b.mainMax, 1)}
 	used := space.gaps
-	for i, item := range items {
-		if item.Weight > 0 && space.flexible {
-			space.totalFlex += item.Weight
-			continue
-		}
-		s.mainBounds[i] = [2]float64{0, max(b.mainMax-used, 0)}
-		m := measure(i, f.constraints(0, s.mainBounds[i][1], b.crossMin, b.crossMax))
+	// settle takes child i's measurement out of what is left, and its gap
+	// with it when it is absent.
+	settle := func(i int, m Measurement) {
 		s.measured[i] = m
 		used += f.main(m.Size)
 		if m.Absent {
@@ -142,8 +140,136 @@ func (s *Scratch) measureRigid(f FlowStyle, items []Item, measure MeasureFunc, b
 			space.gaps = settled
 		}
 	}
+	shrinking := false
+	for i, item := range items {
+		switch {
+		case item.Weight > 0 && space.flexible:
+			space.totalFlex += item.Weight
+		case item.shrinks() && space.flexible:
+			shrinking = true
+		default:
+			s.mainBounds[i] = [2]float64{0, max(b.mainMax-used, 0)}
+			settle(i, measure(i, f.constraints(0, s.mainBounds[i][1], b.crossMin, b.crossMax)))
+		}
+	}
+	if shrinking {
+		// Each is offered all that the rigid children left, not what the
+		// shrinking ones before it left: what it asks for is what the
+		// excess is shared by.
+		rigid := used
+		for i, item := range items {
+			if item.shrinks() {
+				before := used
+				left := max(b.mainMax-rigid, 0)
+				s.mainBounds[i] = [2]float64{0, left}
+				settle(i, measure(i, f.constraints(0, left, b.crossMin, b.crossMax)))
+				if s.measured[i].Absent {
+					rigid += used - before // the gap it took with it
+				}
+			}
+		}
+		// One measured before an absent one after it was offered less by
+		// that one's gap: it is asked again when the offer held it back.
+		if left := max(b.mainMax-rigid, 0); left > 0 {
+			for i, item := range items {
+				at := f.main(s.measured[i].Size)
+				if item.shrinks() && !s.measured[i].Absent && s.mainBounds[i][1] < left && at >= s.mainBounds[i][1] {
+					s.mainBounds[i] = [2]float64{0, left}
+					s.measured[i] = measure(i, f.constraints(0, left, b.crossMin, b.crossMax))
+					used += f.main(s.measured[i].Size) - at
+				}
+			}
+		}
+		used -= s.shrink(f, items, measure, b, used-b.mainMax)
+	}
 	space.free = max(b.mainMax-used, 0)
 	return space
+}
+
+// shrinks reports whether the child gives way on a bounded main axis.
+func (item Item) shrinks() bool {
+	return item.Weight <= 0 && item.Shrink > 0 && !math.IsInf(item.Shrink, 1)
+}
+
+// shrink measures the children that give way again when the flow's
+// children ask for excess more than it has: each at the size it asked for
+// less its part of the excess, which is in proportion to that size times
+// its Shrink. A child whose part is more than it has gives all it has, and
+// one that comes back bigger than it was told to be, having a least size
+// of its own, gives what it can: the others share what either could not
+// give, as CSS flex-shrink has it. It returns how much they gave up.
+func (s *Scratch) shrink(f FlowStyle, items []Item, measure MeasureFunc, b flowBounds, excess float64) float64 {
+	if excess <= 0 {
+		return 0
+	}
+	// A child's size is taken as told when it is within this of it.
+	const slack = 1e-3
+	s.giving = slices.Grow(s.giving[:0], len(items))[:len(items)]
+	for i, item := range items {
+		asked := f.main(s.measured[i].Size)
+		s.giving[i] = giving{asked: asked, fixed: !item.shrinks() || s.measured[i].Absent || asked <= 0}
+	}
+	at := func(i int, target float64) float64 {
+		s.mainBounds[i] = [2]float64{0, target}
+		s.measured[i] = measure(i, f.constraints(0, target, b.crossMin, b.crossMax))
+		return f.main(s.measured[i].Size)
+	}
+	gave := 0.0
+	// Each round settles a child or is the last, so there are no more
+	// rounds than children.
+	for range items {
+		left := excess - gave
+		if left <= 0 {
+			break
+		}
+		// Those whose part is all they have give it, and the rest share
+		// what is left again.
+		scaled := 0.0
+		for {
+			scaled = 0
+			for i, item := range items {
+				if !s.giving[i].fixed {
+					scaled += s.giving[i].asked * item.Shrink
+				}
+			}
+			spent := 0.0
+			for i, item := range items {
+				if g := &s.giving[i]; !g.fixed && scaled > 0 && left*item.Shrink/scaled >= 1 {
+					g.fixed = true
+					spent += g.asked - at(i, 0)
+				}
+			}
+			if spent == 0 {
+				break
+			}
+			gave += spent
+			left -= spent
+		}
+		if scaled <= 0 || left <= 0 {
+			break
+		}
+		round, held := 0.0, false
+		for i, item := range items {
+			g := &s.giving[i]
+			if g.fixed {
+				continue
+			}
+			target := g.asked - left*g.asked*item.Shrink/scaled
+			got := at(i, target)
+			if got > target+slack {
+				// It has a least size: what it gave is all it gives.
+				g.fixed, held = true, true
+				gave += g.asked - got
+				continue
+			}
+			round += g.asked - got
+		}
+		if !held {
+			gave += round
+			break
+		}
+	}
+	return gave
 }
 
 // measureFlexible measures each weighted child against its share of the

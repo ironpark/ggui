@@ -943,6 +943,7 @@ func (f *frameClock) begin(raw time.Time) time.Time {
 func (f *frameClock) set(raw time.Time) time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.read = false
 	f.now, f.real = raw, raw
 	return raw
 }

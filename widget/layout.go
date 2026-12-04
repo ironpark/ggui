@@ -172,7 +172,7 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.items = resize(f.items, len(f.children))
 	for i, child := range f.children {
 		if fw, ok := child.(*FlexWidget); ok {
-			f.items[i] = layout.Item{Weight: fw.flex, Loose: fw.loose}
+			f.items[i] = layout.Item{Weight: fw.flex, Loose: fw.loose, Shrink: fw.shrink}
 		}
 	}
 	byBaseline := f.horizontal && f.align == AlignBaseline
@@ -398,12 +398,14 @@ func (row *RowWidget) InspectFields() []inspect.Field { return row.flow.inspectF
 func (row *RowWidget) InspectKind() string { return "flex" }
 
 // FlexWidget marks a child of a Row or Column as one that takes a share of
-// the leftover main-axis space. Anywhere else it is transparent. Build one
-// with Flex, Expanded or Spacer.
+// the leftover main-axis space, or as one that gives way when there is not
+// enough. Anywhere else it is transparent. Build one with Flex, Expanded,
+// Flexible, Shrinkable or Spacer.
 type FlexWidget struct {
 	flex           float64
 	child          ggui.Widget
-	loose          bool // the share is the most it takes, not what it must
+	loose          bool    // the share is the most it takes, not what it must
+	shrink         float64 // without a flex: how readily it gives way when space runs out
 	origin         string
 	measuredByFlex bool
 }
@@ -422,6 +424,23 @@ func Expanded(child ggui.Widget) *FlexWidget { return Flex(child, 1) }
 // row, so what follows them follows them until it is pushed to the end.
 func Flexible(child ggui.Widget) *FlexWidget {
 	return &FlexWidget{flex: 1, child: child, loose: true, origin: reactive.Origin()}
+}
+
+// Shrinkable takes the space its child asks for, and gives way when its Row
+// or Column runs out: CSS's flex: 0 1 auto. The rigid children keep their
+// sizes whichever side of it they are on, and several Shrinkables give up
+// the excess in proportion to what each asked for. A title that is cut
+// short before the buttons after it are, with what follows it right after
+// its text and an Expanded or Spacer taking what it leaves:
+//
+//	Row(Shrinkable(Text(title).NoWrap().Ellipsis()), badge, Spacer(), remove)
+//
+// Flexible differs in sharing with the weighted children: beside an
+// Expanded it has at most half the space, and the half it does not use
+// stays empty. In an unbounded Row or Column, such as one in a Scroll, a
+// Shrinkable is an ordinary child.
+func Shrinkable(child ggui.Widget) *FlexWidget {
+	return &FlexWidget{shrink: 1, child: child, origin: reactive.Origin()}
 }
 
 // Spacer is an empty Expanded: it pushes its neighbours apart.
@@ -455,8 +474,16 @@ func (f *FlexWidget) Baseline() (float64, bool) { return ggui.BaselineOf(f.child
 // Paint implements Widget.
 func (f *FlexWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(f.child, r) }
 
+// Vacant implements ggui.Vacant for a Shrinkable: one around an If that
+// shows nothing takes no gap, as the If would on its own. A child with a
+// share of the free space is given it whatever it shows.
+func (f *FlexWidget) Vacant() bool { return f.flex <= 0 && f.shrink > 0 && ggui.IsVacant(f.child) }
+
 // InspectFields implements inspect.Fielder.
 func (f *FlexWidget) InspectFields() []inspect.Field {
+	if f.shrink > 0 {
+		return []inspect.Field{{Key: "shrink", Value: inspect.Num(f.shrink), Number: true}}
+	}
 	return []inspect.Field{{Key: "flex", Value: inspect.Num(f.flex), Number: true}}
 }
 

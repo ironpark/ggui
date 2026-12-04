@@ -330,14 +330,34 @@ func checkLinuxBuild(r *Report, proj *project.Project) {
 // checkTranslations sums up ggui i18n check, for a project with catalogs:
 // a translation missing or wrong is a warning here, since the app still
 // builds and runs, showing the source text or a garbled one.
-func checkTranslations(r *Report, root string, conf config.I18n) {
+func checkTranslations(ctx context.Context, r *Report, root string, conf config.I18n) {
 	funcs, _ := i18n.ParseFuncs(conf.Funcs, conf.Plurals) // checked as ggui.toml was read
 	src, err := i18n.Find(root, i18n.DefaultGlobs, funcs...)
 	if err != nil || len(src.Catalogs) == 0 {
 		return // a Go file that does not parse is the build's to say
 	}
+	// Without a package of i18n.packages its messages count as unused,
+	// which is no more than a warning, and it is said.
+	pkgErr := i18n.AddPackages(ctx, src, conf.Packages, funcs)
 	var bad []string
-	warns := 0
+	warns := len(src.Skipped)
+	// A call that passes its message fewer arguments than it formats is
+	// an error whatever the catalogs hold.
+	argErrs := 0
+	for _, a := range src.Args {
+		if a.Error {
+			argErrs++
+		} else {
+			warns++
+		}
+	}
+	if argErrs > 0 {
+		what := "calls pass"
+		if argErrs == 1 {
+			what = "call passes"
+		}
+		bad = append(bad, fmt.Sprintf("%d %s fewer arguments than the message formats", argErrs, what))
+	}
 	for _, c := range src.Catalogs {
 		errs := 0
 		for _, p := range i18n.Check(c, src, i18n.Options{}) {
@@ -361,6 +381,12 @@ func checkTranslations(r *Report, root string, conf config.I18n) {
 	}
 	langs := strings.Join(i18n.Langs(src.Catalogs), ", ")
 	switch {
+	case pkgErr != nil:
+		detail := fmt.Sprintf("%s: %v", langs, pkgErr)
+		if len(bad) > 0 {
+			detail = strings.Join(bad, "; ") + "; " + pkgErr.Error()
+		}
+		r.warn("translations", detail, "check i18n.packages in ggui.toml; ggui i18n check lists the rest")
 	case len(bad) > 0:
 		r.warn("translations", strings.Join(bad, "; "), "ggui i18n check lists them; ggui i18n extract adds what is missing")
 	case warns > 0:

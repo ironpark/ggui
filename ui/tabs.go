@@ -15,6 +15,7 @@ import (
 const (
 	tabInset = 3.0 // strip padding all round the label row
 	tabGap   = 4.0 // between the labels of a line strip
+	tabBadge = 6.0 // between a label and its badge
 	tabBar   = 2.0 // the bar marking the shown label of a line strip
 	// How far a horizontal strip's bar reaches past the strip's foot:
 	// the trigger's padding box ends 4.5 above it and the bar 5 below that.
@@ -40,11 +41,14 @@ type TabsWidget struct {
 	boxes            []*widget.BoxWidget  // each label, padded
 	heads            []ggui.Widget        // each box, in its Tooltip if it has one
 	labels           []*widget.TextWidget // each label's own text, nil under a Header
+	headShown        []float64            // how far a Header's color was toward the text color when laid out
 	labelSize        []ggui.Size          // padding included
 	hover            int                  // the label under the pointer, or -1
 
 	theme     *theme.Theme
+	env       ggui.Env // of the last layout, for the one a Header's color asks for
 	motion    time.Duration
+	padded    bool // pad was given by Pad, in place of the theme's
 	headerH   float64
 	stripW    float64   // the strip's natural width, inset included
 	labelX    []float64 // each label's offset from the strip's left inset
@@ -60,21 +64,41 @@ type TabPage struct {
 	Content ggui.Widget
 
 	header   ggui.Widget
+	badge    ggui.Readable[string]
 	tooltip  string
 	disabled bool
 }
 
-// Tab pairs a label with the page it shows.
+// Tab pairs a label with the page it shows. A nil content makes a tab that
+// only picks: a strip whose tabs all have none takes the strip's own height
+// and nothing under it, for the caller to show what the index stands for,
+// as a filter above a list does.
+//
+//	ui.Tabs(scope, ui.Tab("All", nil), ui.Tab("Running", nil).Badge("3")).Line()
 func Tab(label string, content ggui.Widget) TabPage { return TabPage{Label: label, Content: content} }
 
 // Header draws w in the strip in place of the label's text, for a tab with
-// an icon, a count or a badge:
+// an icon or a mark of its own:
 //
-//	ui.Tab("Build", build).Header(widget.Row(widget.Text("Build"), ui.Badge("3")).Gap(6))
+//	ui.Tab("Build", build).Header(widget.Row(ui.Icon(icons.Hammer), widget.Text("Build")).Gap(6))
 //
 // The label still names the tab to screen readers and Probe. Text in w
-// takes the strip's colors unless it sets its own.
+// takes the strip's colors unless it sets its own: the quieter color of a
+// tab at rest, and the text color while the tab is shown or the pointer is
+// over it. Badge is enough for a count.
 func (p TabPage) Header(w ggui.Widget) TabPage { p.header = w; return p }
+
+// Badge shows a short text after the label, in the muted color: a count,
+// as on a SidebarEntry. An empty one shows nothing. A Header draws its own.
+func (p TabPage) Badge(text string) TabPage { return p.BindBadge(ggui.Const(text)) }
+
+// BindBadge follows r for Badge, so that a count changes without the strip
+// being rebuilt.
+func (p TabPage) BindBadge(r ggui.Readable[string]) TabPage {
+	property.Require(r, "TabPage.BindBadge")
+	p.badge = r
+	return p
+}
 
 // Tooltip shows s when the pointer rests on the tab, as Tooltip does.
 func (p TabPage) Tooltip(s string) TabPage { p.tooltip = s; return p }
@@ -94,6 +118,10 @@ func Tabs(selected ggui.Binding[int], tabs ...TabPage) *TabsWidget {
 		} else {
 			label := widget.Text(tab.Label).NoWrap()
 			head = label
+			if tab.badge != nil {
+				head = widget.Row(label, &tabBadgeWidget{tabs: t, index: i, text: widget.Text("").NoWrap(), source: tab.badge}).
+					Gap(tabBadge).Align(widget.AlignBaseline)
+			}
 			t.labels = append(t.labels, label)
 		}
 		box := widget.Box(head)
@@ -125,6 +153,16 @@ func (t *TabsWidget) Line() *TabsWidget {
 func (t *TabsWidget) Vertical() *TabsWidget {
 	defer property.Watch(&t.props, &t.vertical)()
 	t.vertical = true
+	return t
+}
+
+// Pad sets the padding inside each tab, around its label or Header, in
+// place of the theme's TabPad, with the shorthand Insets accepts: Pad(0)
+// for Headers that bring their own.
+func (t *TabsWidget) Pad(sides ...float64) *TabsWidget {
+	defer property.Watch(&t.props, &t.padded)()
+	defer property.Watch(&t.props, &t.pad)()
+	t.pad, t.padded = ggui.Insets(sides...), true
 	return t
 }
 
@@ -183,8 +221,11 @@ func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	t.Sync()
 	th := theme.Of(env)
-	t.theme, t.rtl = th, env.Direction() == ggui.DirRTL
-	t.motion, t.pad = env.Motion(th.MotionFast), th.TabPad
+	t.theme, t.env, t.rtl = th, env, env.Direction() == ggui.DirRTL
+	t.motion = env.Motion(th.MotionFast)
+	if !t.padded {
+		t.pad = th.TabPad
+	}
 	t.labelSize, t.labelX = t.labelSize[:0], t.labelX[:0]
 	t.headerH, t.stripW, t.stripH = 0, 0, 0
 	cur := -1
@@ -195,8 +236,22 @@ func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	for i, head := range t.heads {
 		t.boxes[i].Padding(t.pad)
 		// A label of the strip's own is recolored in Paint as the pointer
-		// crosses it; what a Header draws takes the resting color from here.
-		fg := t.labelColor(i, pick(i == cur, 1.0, 0.0))
+		// crosses it. What a Header draws takes its color from here, so
+		// Paint asks for this layout again as that color eases.
+		shown := pick(i == cur, 1.0, 0.0)
+		if t.labels[i] == nil {
+			switch {
+			case t.motion == 0:
+				// Nothing eases: this is the color Paint would come to,
+				// a frame sooner.
+				if i == t.hover && !t.IsInert() && t.enabled(i) {
+					shown = 1
+				}
+			case i < len(t.headShown):
+				shown = t.headShown[i]
+			}
+		}
+		fg := t.labelColor(i, shown)
 		if t.labels[i] != nil {
 			t.labels[i].Color(fg)
 		}
@@ -216,7 +271,15 @@ func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	t.stripW += 2 * tabInset
 	t.stripH += 2 * tabInset
-	t.headerH = t.stripH + th.Space
+	t.headerH = t.stripH
+	switch {
+	case t.paged():
+		t.headerH += th.Space
+	case t.line && !t.vertical:
+		// A line strip's bar hangs past its foot, into the room a page
+		// would leave under it; see barRect.
+		t.headerH += math.Ceil(tabBarDrop)
+	}
 	t.bodySize = ggui.Size{}
 	if cur >= 0 && t.tabs[cur].Content != nil {
 		body := ggui.Constraints{MinW: c.MinW, MaxW: c.MaxW, MinH: max(c.MinH-t.headerH, 0), MaxH: max(c.MaxH-t.headerH, 0)}
@@ -226,9 +289,20 @@ func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		t.bodySize = t.tabs[cur].Content.Layout(body, env)
 	}
 	if t.vertical {
-		return c.Constrain(ggui.Sz(t.stripW+th.Space+t.bodySize.W, max(t.stripH, t.bodySize.H)))
+		return c.Constrain(ggui.Sz(t.stripW+pick(t.paged(), th.Space, 0.0)+t.bodySize.W, max(t.stripH, t.bodySize.H)))
 	}
 	return c.Constrain(ggui.Sz(max(t.stripW, t.bodySize.W), t.headerH+t.bodySize.H))
+}
+
+// paged reports whether a tab has a page to show: a strip of tabs without
+// any keeps no room for one.
+func (t *TabsWidget) paged() bool {
+	for _, tab := range t.tabs {
+		if tab.Content != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // barRect is where a line strip marks the label at lr. shadcn hangs the
@@ -370,12 +444,28 @@ func (t *TabsWidget) paintLabels(dst *ggui.Canvas, header ggui.Rect, cur int) {
 			dst.HitKey(lr, tabLabel{t, i})
 			dst.HitCursor(lr, ggui.CursorShapeDefault)
 		}
+		over := i == t.hover && i != cur && !t.IsInert() && t.enabled(i)
+		hover := controlkit.Ease(dst, t.theme, ggui.Anchor{Rect: header, ID: i}, tabHoverSlot, pick(over, 1.0, 0.0), t.motion)
 		if label := t.labels[i]; label != nil {
-			over := i == t.hover && i != cur && !t.IsInert() && t.enabled(i)
-			hover := controlkit.Ease(dst, t.theme, ggui.Anchor{Rect: header, ID: i}, tabHoverSlot, pick(over, 1.0, 0.0), t.motion)
 			label.Color(t.labelColor(i, max(hover, t.shown[i])))
+		} else {
+			t.recolorHeader(i, max(hover, t.shown[i]))
 		}
 		dst.Paint(t.heads[i], lr)
+	}
+}
+
+// recolorHeader notes that tab i's Header should be k of the way to the
+// text color, and asks for the layout that gives it that color: a Header is
+// the caller's widget, which takes its color from the Env it is laid out
+// in, so it cannot be recolored in Paint as a label of the strip's own is.
+func (t *TabsWidget) recolorHeader(i int, k float64) {
+	for len(t.headShown) < len(t.tabs) {
+		t.headShown = append(t.headShown, pick(len(t.headShown) == t.index(), 1.0, 0.0))
+	}
+	if t.headShown[i] != k {
+		t.headShown[i] = k
+		ggui.Invalidate(t.env)
 	}
 }
 
@@ -434,8 +524,56 @@ func (t *TabsWidget) Adopt(prev any) {
 	if p, ok := prev.(*TabsWidget); ok {
 		t.hover = p.hover
 		t.active = p.active
+		if len(p.headShown) == len(t.tabs) {
+			t.headShown = p.headShown
+		}
 	}
 }
+
+// tabBadgeWidget is the text after a tab's label: what its source reads,
+// and nothing, the gap before it included, while that is empty.
+type tabBadgeWidget struct {
+	tabs   *TabsWidget
+	index  int
+	text   *widget.TextWidget
+	source ggui.Readable[string]
+	empty  bool
+	color  color.Color // as last laid out
+}
+
+// Layout implements ggui.Widget. The badge is muted, and fades with the
+// label of a tab that cannot be picked.
+func (b *tabBadgeWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	s := b.source.Get()
+	if b.empty = s == ""; b.empty {
+		return ggui.Size{}
+	}
+	th := theme.Of(env)
+	col := th.MutedFg
+	if b.tabs.IsInert() || !b.tabs.enabled(b.index) {
+		col = th.Disabled(col)
+	}
+	b.color = col
+	return b.text.Content(s).Color(col).Layout(c, env)
+}
+
+// Paint implements ggui.Widget.
+func (b *tabBadgeWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if !b.empty {
+		dst.Paint(b.text, r)
+	}
+}
+
+// Baseline implements ggui.Baseliner: the text's.
+func (b *tabBadgeWidget) Baseline() (float64, bool) {
+	if b.empty {
+		return 0, false
+	}
+	return ggui.BaselineOf(b.text)
+}
+
+// Vacant implements ggui.Vacant: an empty badge leaves no gap.
+func (b *tabBadgeWidget) Vacant() bool { return b.empty }
 
 var (
 	tabShownSlot = ggui.NewSlot[*ggui.Motion]("tab shown")
@@ -484,6 +622,11 @@ func (l tabLabel) Adopt(prev any) {
 		l.t.active = p.t.active
 		if p.t.hover == p.i {
 			l.t.hover = l.i
+		}
+		// The strip itself registers no region, so its labels carry over
+		// how far each Header was shown.
+		if len(p.t.headShown) == len(l.t.tabs) {
+			l.t.headShown = p.t.headShown
 		}
 	}
 }

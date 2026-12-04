@@ -208,7 +208,7 @@ func TestReportOutput(t *testing.T) {
 func TestCheckTranslations(t *testing.T) {
 	dir := t.TempDir()
 	r := &Report{}
-	checkTranslations(r, dir, config.I18n{})
+	checkTranslations(t.Context(), r, dir, config.I18n{})
 	if len(r.Checks) != 0 {
 		t.Errorf("a project without catalogs: %+v", r.Checks)
 	}
@@ -216,9 +216,9 @@ func TestCheckTranslations(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644)
 	os.MkdirAll(filepath.Join(dir, "locales"), 0o755)
 	os.WriteFile(filepath.Join(dir, "locales", "ko.json"), []byte(`{"lang": "ko", "messages": {"Hello": "안녕"}}`), 0o644)
-	checkTranslations(r, dir, config.I18n{})
+	checkTranslations(t.Context(), r, dir, config.I18n{})
 	os.WriteFile(filepath.Join(dir, "locales", "ja.json"), []byte(`{"lang": "ja"}`), 0o644)
-	checkTranslations(r, dir, config.I18n{})
+	checkTranslations(t.Context(), r, dir, config.I18n{})
 	if len(r.Checks) != 2 || r.Checks[0].Status != OK || r.Checks[1].Status != Warn || r.Checks[1].Detail != "ja: 1 error" {
 		t.Errorf("checks = %+v", r.Checks)
 	}
@@ -525,4 +525,29 @@ func TestCheckGLVersionWaylandAndVulkan(t *testing.T) {
 			t.Fatalf("got %+v, want OK mentioning Vulkan", r.Checks)
 		}
 	})
+}
+
+// A call that passes its message too few arguments is an error of ggui
+// i18n check with every catalog complete, and doctor says so.
+func TestCheckTranslationsCountsArguments(t *testing.T) {
+	dir := t.TempDir()
+	src := "package main\nimport \"github.com/ironpark/ggui/i18n\"\nvar _ = i18n.T(\"%d of %d\", 1)\n"
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644)
+	os.MkdirAll(filepath.Join(dir, "locales"), 0o755)
+	os.WriteFile(filepath.Join(dir, "locales", "ko.json"), []byte(`{"lang": "ko", "messages": {"%d of %d": "%d / %d"}}`), 0o644)
+	r := &Report{}
+	checkTranslations(t.Context(), r, dir, config.I18n{})
+	if len(r.Checks) != 1 || r.Checks[0].Status != Warn || !strings.Contains(r.Checks[0].Detail, "1 call passes fewer arguments") {
+		t.Errorf("checks = %+v", r.Checks)
+	}
+	// A package that cannot be read is said, not passed over.
+	t.Setenv("GOWORK", "off")
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/m\n\ngo 1.24\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nimport \"github.com/ironpark/ggui/i18n\"\nvar _ = i18n.T(\"Hello\")\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "locales", "ko.json"), []byte(`{"lang": "ko", "messages": {"Hello": "안녕"}}`), 0o644)
+	r = &Report{}
+	checkTranslations(t.Context(), r, dir, config.I18n{Packages: []string{"example.com/m/none"}})
+	if len(r.Checks) != 1 || r.Checks[0].Status != Warn || !strings.Contains(r.Checks[0].Detail, "example.com/m/none") {
+		t.Errorf("with a package that is not there: %+v", r.Checks)
+	}
 }

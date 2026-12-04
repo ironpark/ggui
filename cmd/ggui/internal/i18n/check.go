@@ -126,21 +126,46 @@ func (cs *checkSet) checkPlural(k string) {
 }
 
 func (cs *checkSet) checkUnused() {
-	// Keys nobody passes: in a Go catalog with keys that are not
-	// literals, they may be what it was thought to lack.
-	if cs.c.Partial {
-		return
+	messages, plurals := UnusedKeys(cs.c, cs.s)
+	for _, k := range messages {
+		cs.add(Unused, k, false, "%s is not used%s", strconv.Quote(k), elsewhere(cs.s.Plurals, k, "a plural message"))
 	}
-	for _, k := range sortedKeys(cs.c.Messages) {
-		if _, ok := cs.s.Messages[k]; !ok {
-			cs.add(Unused, k, false, "%s is not used%s", strconv.Quote(k), elsewhere(cs.s.Plurals, k, "a plural message"))
+	for _, k := range plurals {
+		cs.add(Unused, k, false, "plural %s is not used%s", strconv.Quote(k), elsewhere(cs.s.Messages, k, "a message without plural forms"))
+	}
+}
+
+// UnusedKeys returns the keys of c that no message of s has, the messages'
+// and the plural messages', sorted: what ggui i18n prune takes out. A Go
+// catalog with keys that are not literals has none: its other keys may be
+// the ones a message was thought to lack.
+//
+// The key of a message's text alone is used by the message with a
+// context too: a localizer that finds no translation for the context
+// shows the one without.
+func UnusedKeys(c *Catalog, s *Sources) (messages, plurals []string) {
+	if c.Partial {
+		return nil, nil
+	}
+	used := func(of map[string]*Message) map[string]bool {
+		keys := make(map[string]bool, len(of))
+		for k, m := range of {
+			keys[k], keys[m.Source] = true, true
+		}
+		return keys
+	}
+	usedMessages, usedPlurals := used(s.Messages), used(s.Plurals)
+	for _, k := range sortedKeys(c.Messages) {
+		if !usedMessages[k] {
+			messages = append(messages, k)
 		}
 	}
-	for _, k := range sortedKeys(cs.c.Plurals) {
-		if _, ok := cs.s.Plurals[k]; !ok {
-			cs.add(Unused, k, false, "plural %s is not used%s", strconv.Quote(k), elsewhere(cs.s.Messages, k, "a message without plural forms"))
+	for _, k := range sortedKeys(c.Plurals) {
+		if !usedPlurals[k] {
+			plurals = append(plurals, k)
 		}
 	}
+	return messages, plurals
 }
 
 // kindOrder is the order problems are reported in.

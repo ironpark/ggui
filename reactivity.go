@@ -63,6 +63,45 @@ func Combine[A, B, C any](a Readable[A], b Readable[B], fn func(A, B) C) *Derive
 	return reactive.Combine(a, b, fn)
 }
 
+// Combine3 derives a value from three reactive sources, as Combine does
+// from two.
+func Combine3[A, B, C, D any](a Readable[A], b Readable[B], c Readable[C], fn func(A, B, C) D) *DerivedValue[D] {
+	return Derived(func() D { return fn(a.Get(), b.Get(), c.Get()) })
+}
+
+// Combine4 derives a value from four reactive sources. More than four read
+// better in a Derived.
+func Combine4[A, B, C, D, E any](a Readable[A], b Readable[B], c Readable[C], d Readable[D], fn func(A, B, C, D) E) *DerivedValue[E] {
+	return Derived(func() E { return fn(a.Get(), b.Get(), c.Get(), d.Get()) })
+}
+
+// Distinct follows r and passes a change on only when the new value
+// differs from the last by equal: for a source that notifies more often
+// than what reads it cares about, such as the Value of an EachKeyed row
+// whose item is a struct that holds a slice, of which the row shows two
+// fields.
+//
+//	shown := ggui.Distinct(it.Value, func(a, b Row) bool { return a.Name == b.Name && a.State == b.State })
+//
+// equal is given two values r held, never a zero value standing in for
+// none: the first value is passed on as it is. Map with a function that
+// picks the part read does the same for a part that compares by ==.
+func Distinct[T any](r Readable[T], equal func(a, b T) bool) *DerivedValue[T] {
+	if equal == nil {
+		panic("ggui: Distinct requires a non-nil equal")
+	}
+	held := false
+	return Derived(r.Get).WithEqual(func(a, b T) bool {
+		if !held {
+			// The first value replaces the zero one a Derived starts from,
+			// which equal may take for it.
+			held = true
+			return false
+		}
+		return equal(a, b)
+	})
+}
+
 // Watch runs fn whenever src changes, and returns a function to stop.
 func Watch[T any](src Readable[T], fn func(T)) (dispose func()) { return reactive.Watch(src, fn) }
 
@@ -132,6 +171,54 @@ func Append[T any](s Writable[[]T], items ...T) { reactive.Append(s, items...) }
 
 // Remove drops the elements of a slice signal for which drop returns true.
 func Remove[T any](s Writable[[]T], drop func(T) bool) { reactive.Remove(s, drop) }
+
+// ToggleKey flips whether key is in a set held in a signal: a map whose
+// keys are its members, as the rows folded away or the ones checked are
+// kept. The map is copied, so the change is noticed, and a key taken out
+// is deleted, so the set's length is its count.
+//
+//	folded := ggui.State(map[string]bool(nil))
+//	ui.Button("Fold", func() { ggui.ToggleKey(folded, id) })
+func ToggleKey[M ~map[K]bool, K comparable](s Writable[M], key K) {
+	SetKeys(s, !Untrack(s.Get)[key], key)
+}
+
+// SetKeys puts keys in a set held in a signal when on, and takes them out
+// otherwise, as ToggleKey does one. Nothing is set, so nothing notifies,
+// when the set has them already, or none of them.
+//
+//	ui.Checkbox(ggui.Bind(func() bool { return picked.Get()[id] }, func(on bool) { ggui.SetKeys(picked, on, id) }), name)
+func SetKeys[M ~map[K]bool, K comparable](s Writable[M], on bool, keys ...K) {
+	cur := Untrack(s.Get)
+	if !slices.ContainsFunc(keys, func(k K) bool { return cur[k] != on }) {
+		return
+	}
+	size := len(cur)
+	if on {
+		size += len(keys)
+	}
+	next := make(M, size)
+	for k, v := range cur {
+		if v {
+			next[k] = true
+		}
+	}
+	for _, k := range keys {
+		if on {
+			next[k] = true
+		} else {
+			delete(next, k)
+		}
+	}
+	s.Set(next)
+}
+
+// HasKey follows whether key is in a set held in a signal, and notifies
+// only when that changes: a row that reads it is not told of the other
+// rows' keys.
+func HasKey[M ~map[K]bool, K comparable](s Readable[M], key K) *DerivedValue[bool] {
+	return Derived(func() bool { return s.Get()[key] })
+}
 
 // Const returns a Readable that never changes.
 func Const[T any](v T) Readable[T] { return reactive.Const(v) }

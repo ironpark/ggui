@@ -243,6 +243,37 @@ func (t *Theme) Set[T any](k ggui.EnvKey[T], v T) *Theme {
 	return c
 }
 
+// SetColor returns a copy of t with v for the color c names, so that a
+// color of the app's own is declared once and set by the declaration:
+//
+//	var Warning = theme.Var("warning").Or(theme.Destructive)
+//	light = light.SetColor(Warning, color.RGBA{0xb4, 0x53, 0x09, 0xff})
+//	widget.Text("Low disk space").Color(Warning)
+//
+// For a Var of the app's own it is Set under CSSColor of the name, which
+// is where the token reads it; for a token of the theme's, such as
+// Primary or Var("chart-1"), it sets that field, as assigning it does,
+// and the colors that follow the field keep following it. An Alpha or an
+// Or on c says nothing of what is set. A v that is itself a token, or any
+// color read from the Env, is set as the color t has for it now.
+func (t *Theme) SetColor(c Color, v color.Color) *Theme {
+	if c.field == 0 && c.name == "" {
+		panic("theme: SetColor of a Color with no name; make one with Var")
+	}
+	if ggui.IsEnvColor(v) {
+		v = ggui.ResolveColor(v, t.Apply(ggui.Env{}))
+	}
+	if c.field == 0 {
+		return t.Set(CSSColor(c.name), v)
+	}
+	out := t.Clone()
+	p := colorFields[c.field-1](out)
+	*p = v
+	out.pin(p)
+	out.resolveInPlace()
+	return out
+}
+
 // Get returns the token stored under k, if Set stored one.
 func (t *Theme) Get[T any](k ggui.EnvKey[T]) (T, bool) {
 	if t != nil {

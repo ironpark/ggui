@@ -49,6 +49,8 @@ func TestCheckbox(t *testing.T) {
 | `Click`, `Press`, `Move`, `Release`, `Scroll` | Pointer interaction. `Move` hovers the region under the pointer and the regions it is painted inside, as a window does. |
 | `Key("cmd+v")`, `Type`, `Text` | Shortcuts, written as `ParseChord` reads them so `cmd` is ⌘ on macOS and Ctrl elsewhere; other key events; text entry. |
 | `Advance(duration)` | Advancing this probe's clock for animation. |
+| `Settle(limit)` | Advancing the clock a frame at a time until every `Ease`, `Motion`, `Tween` and `Spring` has arrived and no layout or posted work is waiting: `p.Move(at); p.Settle(time.Second)` shows a hover eased in. It reports `false` when something still moves after `limit` of the probe's time, as a look that loops does. |
+| `WaitFor(cond, timeout)` | Running frames until `cond` holds, for work a goroutine hands back with `Post` (`Async`, `Resource`); `false` once `timeout` has passed by the wall clock. |
 | `SetIME(fn)` | Giving the text inputs the test builds a fake input method, which composes and commits through the `IMEHandler` it is handed. |
 
 > [!IMPORTANT]
@@ -74,6 +76,23 @@ Use `Frame()` after changing state directly, or `Resize(size)` followed by
 `Frame()` to test another viewport. Input helpers already drive frames.
 `Flush()` settles reactive work and layout without painting; use `Frame()`
 when you need fresh hit regions or semantics.
+
+`Find` and `Tap` match a label whole, and take the first region painted
+with it: two controls named alike, a sidebar row and a header button both
+called "Settings", are told apart with `FindRole`, or by position among
+`FindAll(role)`.
+
+A result that arrives from another goroutine is waited for with `WaitFor`
+rather than a loop of the test's own, and an animation with `Settle`:
+
+```go
+p.Tap("Save")
+if !p.WaitFor(func() bool { return !ggui.Peek(m.Saving) }, 2*time.Second) {
+    t.Fatal("the save never finished")
+}
+p.Move(row.Center())
+p.Settle(time.Second) // the row's hover has eased in
+```
 
 `Probe.Semantics()` runs a frame and returns its semantic snapshot. `FindAll(role)` finds all
 controls with a role. To exercise the same action path as an accessibility client:

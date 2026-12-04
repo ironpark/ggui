@@ -138,3 +138,35 @@ func TestTooltipShortcutSitsCloserThanAWord(t *testing.T) {
 		t.Fatalf("the key hint is %v after the text, want 6", gap)
 	}
 }
+
+// An OverflowTooltip opens over text that is cut short, with the whole
+// text, and stays closed over text that fits.
+func TestOverflowTooltipOpensOnlyOverCutText(t *testing.T) {
+	t.Parallel()
+	const long = "a name far too long for the column it is shown in"
+	for _, tc := range []struct {
+		name  string
+		text  *widget.TextWidget
+		width float64
+		want  bool
+	}{
+		{"cut by Ellipsis", widget.Text(long).NoWrap().Ellipsis(), 80, true},
+		{"fits", widget.Text("short").NoWrap().Ellipsis(), 200, false},
+		// What is left is as many bytes as what was there.
+		{"cut to the ellipsis alone", widget.Text("abc").NoWrap().Ellipsis(), 12, true},
+		{"cut by MaxLines", widget.Text(long).MaxLines(1), 80, true},
+		{"wraps whole", widget.Text(long), 80, false},
+	} {
+		tip := OverflowTooltip(tc.text).Delay(0)
+		p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Box(tip).Width(tc.width))), ggui.Sz(300, 300))
+		p.Move(ggui.Pt(5, 5))
+		p.Frame()
+		if tc.text.Truncated() != tc.want || tip.open != tc.want {
+			t.Errorf("%s: truncated %v, tip open %v; want both %v", tc.name, tc.text.Truncated(), tip.open, tc.want)
+		}
+		if tc.want && tip.tip.String() != tc.text.String() {
+			t.Errorf("%s: the tip reads %q, want the whole text", tc.name, tip.tip.String())
+		}
+		p.Close()
+	}
+}

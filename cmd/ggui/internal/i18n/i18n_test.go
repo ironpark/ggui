@@ -529,3 +529,214 @@ func main() {
 		t.Errorf("empty plural was skipped because Messages had same dynamic key: %+v", ps)
 	}
 }
+
+// A call is compared with its message: how many arguments the message
+// formats, and how many follow it.
+func TestArgProblems(t *testing.T) {
+	dir := write(t, map[string]string{"main.go": `package main
+
+import "github.com/ironpark/ggui/i18n"
+
+func tr(key string, args ...any) string { return key }
+func trn(n int, one, other string, args ...any) string { return one }
+func label(text string, size int) string { return text }
+func count(one, other string, n int) string { return one }
+
+func main() {
+	var loc *i18n.Localizer
+	n, name, args := 2, "x", []any{1}
+	// As they should be.
+	_ = i18n.T("%s of %s", name, name)
+	_ = i18n.T("%[2]s of %[1]s, %[1]s", name, name)
+	_ = i18n.T("%d%% of %*d", n, 4, n)
+	_ = i18n.T("Delete %s?")
+	_ = i18n.T("%d of %d", args...)
+	_ = i18n.T("100% of it", n)
+	_ = i18n.N(n, "%d file", "%d files")
+	_ = i18n.N(n, "a file in %[2]s", "%d files in %[2]s", name)
+	_ = i18n.N(n, "one file", "many files")
+	_ = tr("Saved %s", name)
+	_ = label("Save", 12)
+	_ = count("%d file", "%d files", n)
+	_ = loc.S("Hello, %s", name)
+	// Too few.
+	_ = i18n.T("%d of %d", n)
+	_ = trn(n, "%d file in %s", "%d files in %s")
+	_ = loc.S("Hello, %s and %s", name)
+	// Too many.
+	_ = i18n.T("Saved", name)
+	_ = i18n.N(n, "%d file", "%d files", n)
+	_ = trn(n, "%d file", "%d files", n)
+	_ = tr("Saved %s", name, n)
+	_ = label("Size %d", 12, 13)
+}
+`})
+	funcs, err := ParseFuncs([]string{"tr", "label"}, []string{"trn", "count:0,1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Scan(dir, funcs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range s.Args {
+		kind := "more"
+		if p.Error {
+			kind = "fewer"
+		}
+		got = append(got, fmt.Sprintf("%s:%d %s %s want %d got %d", filepath.Base(p.Pos.Filename), p.Pos.Line, p.Call, kind, p.Want, p.Got))
+	}
+	want := []string{
+		"main.go:28 i18n.T fewer want 2 got 1",
+		"main.go:29 trn fewer want 2 got 1",
+		"main.go:30 .S fewer want 2 got 1",
+		"main.go:32 i18n.T more want 0 got 1",
+		"main.go:33 i18n.N more want 1 got 2",
+		"main.go:34 trn more want 1 got 2",
+		"main.go:35 tr more want 1 got 2",
+		"main.go:36 label more want 1 got 2",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("argument problems:\n got %s\nwant %s", strings.Join(got, "\n     "), strings.Join(want, "\n     "))
+	}
+}
+
+// A package outside the project adds its messages, and nothing else.
+func TestAddPackage(t *testing.T) {
+	dir := write(t, map[string]string{
+		"app/main.go": `package main
+
+import "github.com/ironpark/ggui/i18n"
+
+var ko = &i18n.Catalog{Lang: "ko", Messages: map[string]string{"Hello": "안녕", "Check for Updates": "업데이트 확인", "Gone": "x"}}
+
+func main() { _ = i18n.T("Hello") }
+`,
+		"lib/panel.go": `package updater
+
+import "github.com/ironpark/ggui/i18n"
+
+type Controller struct{}
+
+func (c *Controller) tr(key string, args ...any) string { return key }
+
+var en = &i18n.Catalog{Lang: "en"}
+
+func title(c *Controller, key string) (string, string, string) {
+	return c.tr("Check for Updates"), c.tr("Later", 1), i18n.T(key).String()
+}
+`,
+		"lib/panel_test.go": `package updater
+
+import "github.com/ironpark/ggui/i18n"
+
+var _ = i18n.T("Only in a test")
+`,
+		"lib/sub/sub.go": `package sub
+
+import "github.com/ironpark/ggui/i18n"
+
+var _ = i18n.T("In another package")
+`,
+	})
+	s, err := Scan(filepath.Join(dir, "app"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The library's own function is known by its import path.
+	if err := s.AddPackage(filepath.Join(dir, "lib"), "github.com/ironpark/ggui/ship/updater"); err != nil {
+		t.Fatal(err)
+	}
+	keys, _ := s.Keys()
+	if want := []string{"Check for Updates", "Hello", "Later"}; !slices.Equal(keys, want) {
+		t.Errorf("messages = %q, want %q", keys, want)
+	}
+	if len(s.Catalogs) != 1 || len(s.Skipped) != 0 || len(s.Args) != 0 {
+		t.Errorf("the package's catalogs, skipped calls or arguments were read: %d catalogs, %v, %v", len(s.Catalogs), s.Skipped, s.Args)
+	}
+	if use := s.Messages["Later"].Uses[0].String(); use != "github.com/ironpark/ggui/ship/updater/panel.go:12:36" {
+		t.Errorf("Later is used at %s", use)
+	}
+	unused, _ := UnusedKeys(s.Catalogs[0], s)
+	if !slices.Equal(unused, []string{"Gone"}) {
+		t.Errorf("unused = %q", unused)
+	}
+}
+
+func TestParseTranslationsAndMerge(t *testing.T) {
+	for _, bad := range []string{
+		`nope`,
+		`{"lang": "ko", "messages": {"a": 1}}`,
+		`{"ko": {"Hello": "안녕"}}`,
+		`{"ko": {"lang": "ja", "messages": {}}}`,
+		`[{"messages": {"Hello": "안녕"}}]`,
+		`{"ko": {"plurals": {"%d file": {"several": "x"}}}}`,
+	} {
+		if _, err := ParseTranslations([]byte(bad)); err == nil {
+			t.Errorf("ParseTranslations(%s) succeeded", bad)
+		}
+	}
+	for _, good := range []string{
+		`{"lang": "ko", "messages": {"Hello": "안녕"}}`,
+		`[{"lang": "ko", "messages": {"Hello": "안녕"}}]`,
+		`{"ko": {"messages": {"Hello": "안녕"}}}`,
+	} {
+		cs, err := ParseTranslations([]byte(good))
+		if err != nil || len(cs) != 1 || cs[0].Lang != "ko" || cs[0].Messages["Hello"] != "안녕" {
+			t.Errorf("ParseTranslations(%s) = %+v, %v", good, cs, err)
+		}
+	}
+
+	dir := write(t, map[string]string{
+		"main.go": `package main
+
+import "github.com/ironpark/ggui/i18n"
+
+var ko = &i18n.Catalog{Lang: "ko", Messages: map[string]string{"Hello": "안녕", "Old": "옛"},
+	Plurals: map[string]i18n.Forms{"%d file": {One: "파일 하나", Other: ""}}}
+
+func main() {
+	_ = i18n.T("Hello")
+	_ = i18n.T("Open")
+	_ = i18n.N(2, "%d file", "%d files")
+	_ = i18n.N(2, "%d day", "%d days")
+}
+`,
+		"locales/ko.json": `{"lang": "ko", "messages": {"Open": ""}}`,
+		"locales/ja.json": `{"lang": "ja"}`,
+	})
+	s, err := Find(dir, DefaultGlobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trs, err := ParseTranslations([]byte(`{
+		"KO": {"messages": {"Hello": "안녕", "Open": "열기", "Old": "옛것", "Typo": "x", "Empty": "", "%d day": "x"},
+		       "plurals": {"%d file": {"other": "파일 %d개"}, "%d day": {"other": "%d일"}, "Hello": {"other": "x"}}},
+		"fr": {"messages": {"Hello": "Bonjour"}}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr, ko := Merge(s, trs[1]), Merge(s, trs[0])
+	if fr.Found || len(fr.Changes) != 0 {
+		t.Errorf("fr, which has no catalog: %+v", fr)
+	}
+	if want := []string{"%d day", "Typo", "plural Hello"}; !ko.Found || ko.Same != 1 || !slices.Equal(ko.Unknown, want) {
+		t.Errorf("ko: found %v, same %d, unknown %q, want %q", ko.Found, ko.Same, ko.Unknown, want)
+	}
+	if err := Write(ko.Changes...); err != nil {
+		t.Fatal(err)
+	}
+	// Each translation went to the catalog that had its key, and the new
+	// plural to the first, in the order of its keys.
+	got := readFile(t, filepath.Join(dir, "main.go"))
+	has(t, got,
+		`Messages: map[string]string{"Hello": "안녕", "Old": "옛것"}`,
+		`Plurals: map[string]i18n.Forms{"%d day": {Other: "%d일"}, "%d file": {One: "파일 하나", Other: "파일 %d개"}}}`,
+	)
+	c, err := ReadJSON(filepath.Join(dir, "locales", "ko.json"))
+	if err != nil || c.Messages["Open"] != "열기" || len(c.Messages) != 1 {
+		t.Errorf("locales/ko.json = %+v, %v", c, err)
+	}
+}

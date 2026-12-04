@@ -132,6 +132,7 @@ type TextWidget struct {
 	formatted bool
 	wrap      bool
 	ellipsis  bool
+	truncated bool // the last layout cut a line short or left lines out
 	alignSet  bool
 	lineBox   bool // a line height was set: every line is a box of it
 	maxLines  int
@@ -491,13 +492,16 @@ func (t *TextWidget) layoutLines(maxW float64, env ggui.Env, scale float64) {
 		if len(t.lines) == 0 {
 			t.glyphs = nil
 		}
+		t.truncated = false
 		if n := int(key.maxLines); n > 0 && len(t.lines) > n {
 			t.lines = t.lines[:n]
 			t.lines[n-1] = textlayout.Ellipsize(t.lines[n-1], face, key.maxW*scale, true)
+			t.truncated = true
 		}
 		if key.ellipsis {
 			for i, line := range t.lines {
 				t.lines[i] = textlayout.Ellipsize(line, face, key.maxW*scale, false)
+				t.truncated = t.truncated || t.lines[i] != line
 			}
 		}
 		t.widths = t.widths[:0]
@@ -550,6 +554,16 @@ func (t *TextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 func (t *TextWidget) InspectFields() []inspect.Field {
 	return []inspect.Field{{Key: "Typography"}, {Key: "font size", Value: inspect.Num(t.resolved.Size) + " px", Number: true}, {Key: "line height", Value: inspect.Num(t.resolved.LineHeight), Number: true}, {Key: "color", Value: inspect.Color(t.resolved.Color)}, {Key: "wrap", Value: strconv.FormatBool(t.wrap)}, {Key: "lines", Value: strconv.Itoa(len(t.lines)), Number: true}}
 }
+
+// Truncated reports whether the last layout cut the text short: a line
+// ends in an ellipsis under Ellipsis, or lines were left out under
+// MaxLines. Text that only its parent clips, or that is Selectable, is not
+// counted. ui.OverflowTooltip shows the whole text while it holds.
+func (t *TextWidget) Truncated() bool { return t.rich == nil && t.truncated }
+
+// String returns the text as last laid out: the Content, what BindContent
+// or TextOf followed, or what Textf formatted.
+func (t *TextWidget) String() string { return t.value }
 
 // InspectLabel implements inspect.Labeler: the text it shows.
 func (t *TextWidget) InspectLabel() string { return t.value }

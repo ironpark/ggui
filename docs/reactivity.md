@@ -31,7 +31,7 @@ Choose the smallest reactive boundary that expresses the change:
 | Need | Use |
 | --- | --- |
 | Store an editable value | `State` |
-| Compute a value from other signals | `Derived`, `Map`, or `Combine` |
+| Compute a value from other signals | `Derived`, `Map`, `Combine`, `Combine3`, `Combine4` |
 | Show a plain Go model the UI was not written for | `Store` and `Select` |
 | Run setup once and own local work | `Component` |
 | Replace a subtree when data changes | `View` or `Reactive` |
@@ -63,7 +63,16 @@ label := widget.Textf("Count: %d", count)
 
 State is shallow: assigning `items.Get()[0].Name` does not publish a change.
 Copy slices/maps before changing them, then call `Set` or `Update`.
-`Append`, `Remove`, `Add`, and `Toggle` work with `Writable` values.
+`Append`, `Remove`, `Add`, and `Toggle` work with `Writable` values, and
+`ToggleKey`, `SetKeys` and `HasKey` with a set kept as a `map[K]bool`, the
+rows checked or folded away:
+
+```go
+picked := ggui.State(map[string]bool(nil))
+ggui.ToggleKey(picked, id)             // in, or out again
+ggui.SetKeys(picked, false, ids...)    // none of these
+checked := ggui.HasKey(picked, id)     // notifies when this row's membership changes
+```
 
 Equality uses a type's `Equal(T) bool` method, otherwise `==` for comparable
 non-interface types. Other types notify on every write. `WithEqual(fn)`
@@ -90,7 +99,9 @@ returning. `ggui.Peek(total)` also returns the latest value.
 Derived calculations must be pure: state writes and recursive derived cycles
 panic. `WithEqual` controls downstream notification, including slice results.
 `Map`, `StateValue.Map`, and `DerivedValue.Map` are convenience derivations,
-and `Not` and `Or` combine flags without a closure:
+`Combine3` and `Combine4` are `Combine` for more sources,
+`Distinct(source, equal)` passes a source's changes on only when the value
+differs by `equal`, and `Not` and `Or` combine flags without a closure:
 
 ```go
 ui.Button("Delete", del).BindDisabled(ggui.Or(m.Busy, ggui.Not(m.HasSelection)))

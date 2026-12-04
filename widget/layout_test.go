@@ -247,6 +247,28 @@ func TestExpandedTakesLeftoverMainAxis(t *testing.T) {
 	}
 }
 
+// A Shrinkable is as wide as its child while the row has room, an Expanded
+// after it taking what it leaves; without room it gives way and the rigid
+// child at the end keeps its width.
+func TestShrinkableGivesWay(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ title, titleW, metaX, metaW float64 }{
+		{100, 100, 100, 260},
+		{900, 360, 360, 0},
+	} {
+		var title, meta, end ggui.Rect
+		row := Row(Shrinkable(probe(tc.title, 20, &title)), Expanded(probe(1, 20, &meta)), probe(40, 20, &end))
+		row.Paint(nil, ggui.Rct(ggui.Pt(0, 0), row.Layout(ggui.Tight(ggui.Sz(400, 20)), ggui.Env{})))
+		if title.Size.W != tc.titleW || meta.Origin.X != tc.metaX || meta.Size.W != tc.metaW {
+			t.Errorf("title %v: title %v wide, meta at %v and %v wide; want %v, %v, %v",
+				tc.title, title.Size.W, meta.Origin.X, meta.Size.W, tc.titleW, tc.metaX, tc.metaW)
+		}
+		if end.Origin.X != 360 || end.Size.W != 40 {
+			t.Errorf("title %v: the last child at %v, %v wide; want 360, 40", tc.title, end.Origin.X, end.Size.W)
+		}
+	}
+}
+
 // A shrinking Scroll in a Flexible is as wide as its content while that
 // fits, so what follows it follows its content, and at most its share.
 func TestShrinkingScrollInAFlexible(t *testing.T) {
@@ -882,5 +904,23 @@ func TestMultiChildContainersPanicOnNilChild(t *testing.T) {
 			}()
 			tc.fn()
 		})
+	}
+}
+
+// A Shrinkable around an If that shows nothing takes no gap, as the If
+// alone would not.
+func TestShrinkableAroundNothingTakesNoGap(t *testing.T) {
+	t.Parallel()
+	var first, last ggui.Rect
+	row := Row(
+		probe(10, 20, &first),
+		Shrinkable(ggui.If(ggui.Const(false), func() ggui.Widget { return probe(50, 20, new(ggui.Rect)) })),
+		probe(10, 20, &last),
+	).Gap(5)
+	p := ggui.NewProbe(row, ggui.Sz(200, 20))
+	defer p.Close()
+	p.Frame()
+	if last.Origin.X != 15 {
+		t.Fatalf("the child after an absent Shrinkable is at %v, want 15: one gap from the first", last.Origin.X)
 	}
 }

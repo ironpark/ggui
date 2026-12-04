@@ -372,6 +372,21 @@ widget.Text("Low disk space").Color(theme.Var("warning"))
 warning, ok := theme.Of(env).Get(theme.CSSColor("warning")) // in a widget's Layout
 ```
 
+A color of the app's own set in Go is declared once, as the token widgets
+paint with, and `SetColor` gives each theme its value for it:
+
+```go
+var Warning = theme.Var("warning").Or(theme.Destructive) // the fallback under a theme without one
+
+light = light.SetColor(Warning, color.RGBA{0xb4, 0x53, 0x09, 0xff})
+dark = dark.SetColor(Warning, color.RGBA{0xfb, 0xbf, 0x24, 0xff})
+widget.Text("Low disk space").Color(Warning)
+```
+
+`theme.ChartColor(i)` is the theme's chart color for series `i`, the five
+of `Theme.Chart` taken round: what a legend, a meter or a row's swatch
+outside a chart uses to match one.
+
 `--font-sans` sets `Text.Font`, `--font-heading` sets `Title.Font` and
 `Heading.Font`, and `--font-mono` sets `Mono.Font`, each resolved through
 `theme.RegisterFont` to the first registered family in its list. Unregistered
