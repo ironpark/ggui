@@ -202,6 +202,13 @@ func TestMultiWindowProgressAggregationAndFallback(t *testing.T) {
 	if got := rec.lastShared(t); got != (recordedProgress{taskbar.ProgressNone, 0}) {
 		t.Fatalf("after w2 close: got %+v, want {None 0}", got)
 	}
+
+	// Late SetProgress on a closed window must not resurrect progress.
+	w2.Close()
+	w2.SetProgress(ProgressNormal, 0.8)
+	if got := rec.lastShared(t); got != (recordedProgress{taskbar.ProgressNone, 0}) {
+		t.Fatalf("late SetProgress on closed w2 resurrected progress: got %+v, want {None 0}", got)
+	}
 }
 
 func TestBadgeAndProgressThreadSafety(t *testing.T) {

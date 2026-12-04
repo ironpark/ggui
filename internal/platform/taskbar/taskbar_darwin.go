@@ -98,7 +98,7 @@ func setSharedProgress(state ProgressState, value float64) {
 	}
 	darwinMu.Unlock()
 
-	applyDarwinDockProgress(state, value, 0)
+	applyDarwinDockProgress(gen, state, value, 0)
 
 	if stopCh != nil {
 		go runDarwinIndeterminateAnim(stopCh, gen)
@@ -121,13 +121,23 @@ func runDarwinIndeterminateAnim(stop <-chan struct{}, gen uint64) {
 				return
 			}
 			step = (step + 1) % 8
-			applyDarwinDockProgress(ProgressIndeterminate, 0, float64(step)/8.0)
+			applyDarwinDockProgress(gen, ProgressIndeterminate, 0, float64(step)/8.0)
 		}
 	}
 }
 
-func applyDarwinDockProgress(state ProgressState, value float64, phase float64) {
+func isDarwinGenCurrent(gen uint64) bool {
+	darwinMu.Lock()
+	ok := darwinAnimGen == gen
+	darwinMu.Unlock()
+	return ok
+}
+
+func applyDarwinDockProgress(gen uint64, state ProgressState, value float64, phase float64) {
 	ggwd.RunOnMainThread(func() {
+		if !isDarwinGenCurrent(gen) {
+			return
+		}
 		cocoa.WithAutoreleasePool(func() {
 			initDarwinClasses()
 			app := cocoa.App()
@@ -136,6 +146,9 @@ func applyDarwinDockProgress(state ProgressState, value float64, phase float64) 
 			}
 			tile := app.Send(selDockTile)
 			if tile == 0 {
+				return
+			}
+			if !isDarwinGenCurrent(gen) {
 				return
 			}
 			if state == ProgressNone {
@@ -159,6 +172,9 @@ func applyDarwinDockProgress(state ProgressState, value float64, phase float64) 
 			}
 			defer imgView.Send(cocoa.SelRelease)
 
+			if !isDarwinGenCurrent(gen) {
+				return
+			}
 			imgView.Send(selSetImage, nsImg)
 			tile.Send(selSetContentView, imgView)
 			tile.Send(selDisplay)

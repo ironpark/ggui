@@ -4,6 +4,7 @@ package taskbar
 
 import (
 	"math"
+	"runtime"
 	"sync"
 	"unsafe"
 
@@ -23,6 +24,9 @@ const (
 	smCxSmIcon   = 49
 	dibRGBColors = 0
 	biRGB        = 0
+
+	wmNCDestroy       = 0x0082
+	taskbarSubclassID = 0x47475549 // 'GGUI'
 )
 
 var (
@@ -30,6 +34,7 @@ var (
 	iidTaskbarList3  = win32.MustGUID("{EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF}")
 
 	dllGdi32                   = windows.NewLazySystemDLL("gdi32.dll")
+	dllComctl32                = windows.NewLazySystemDLL("comctl32.dll")
 	procCreateDIBSection       = dllGdi32.NewProc("CreateDIBSection")
 	procCreateBitmap           = dllGdi32.NewProc("CreateBitmap")
 	procDeleteObject           = dllGdi32.NewProc("DeleteObject")
@@ -37,6 +42,10 @@ var (
 	procDestroyIcon            = win32.User32.NewProc("DestroyIcon")
 	procGetSystemMetrics       = win32.User32.NewProc("GetSystemMetrics")
 	procGetSystemMetricsForDpi = win32.User32.NewProc("GetSystemMetricsForDpi")
+	procRegisterWindowMessageW = win32.User32.NewProc("RegisterWindowMessageW")
+	procSetWindowSubclass      = dllComctl32.NewProc("SetWindowSubclass")
+	procRemoveWindowSubclass   = dllComctl32.NewProc("RemoveWindowSubclass")
+	procDefSubclassProc        = dllComctl32.NewProc("DefSubclassProc")
 )
 
 type bitmapInfoHeader struct {
@@ -67,14 +76,48 @@ type winProgress struct {
 }
 
 var (
-	winTaskbarSubOnce sync.Once
+	winTaskbarSubOnce      sync.Once
+	winSubclassInitOnce    sync.Once
+	wmTaskbarButtonCreated uint32
+	taskbarSubclassCB      uintptr
 
-	winTaskbarMu    sync.Mutex
-	winBadge        string
-	winWindows      = map[uintptr]winProgress{}
+	winTaskbarMu     sync.Mutex
+	winBadge         string
+	winWindows       = map[uintptr]winProgress{}
+	winSubclassed    = map[uintptr]bool{}
 	winPumpCOMInited bool
-	winTaskbarList  uintptr // owned exclusively by the win32 service pump STA thread
+	winTaskbarList   uintptr // owned exclusively by the win32 service pump STA thread
 )
+
+func initTaskbarSubclass() {
+	winSubclassInitOnce.Do(func() {
+		if p, err := windows.UTF16PtrFromString("TaskbarButtonCreated"); err == nil {
+			m, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(p)))
+			runtime.KeepAlive(p)
+			wmTaskbarButtonCreated = uint32(m)
+		}
+		taskbarSubclassCB = windows.NewCallback(taskbarSubclassProc)
+	})
+}
+
+func taskbarSubclassProc(hwnd, msg, wparam, lparam, subclassID, refData uintptr) uintptr {
+	switch uint32(msg) {
+	case wmNCDestroy:
+		winTaskbarMu.Lock()
+		delete(winSubclassed, hwnd)
+		delete(winWindows, hwnd)
+		winTaskbarMu.Unlock()
+		if procRemoveWindowSubclass.Find() == nil {
+			procRemoveWindowSubclass.Call(hwnd, taskbarSubclassCB, subclassID)
+		}
+	default:
+		if wmTaskbarButtonCreated != 0 && uint32(msg) == wmTaskbarButtonCreated {
+			go reapplyWindowOnPump(hwnd)
+		}
+	}
+	r, _, _ := procDefSubclassProc.Call(hwnd, msg, wparam, lparam)
+	return r
+}
 
 func ensureTaskbarBroadcastSub() {
 	winTaskbarSubOnce.Do(func() {
@@ -194,10 +237,13 @@ func createBadgeIcon(label string, size int) windows.Handle {
 		0,
 		0,
 	)
-	if colorBmp == 0 || bits == nil {
+	if colorBmp == 0 {
 		return 0
 	}
 	defer procDeleteObject.Call(colorBmp)
+	if bits == nil {
+		return 0
+	}
 
 	dst := unsafe.Slice((*byte)(bits), len(bgra))
 	copy(dst, bgra)
@@ -210,6 +256,7 @@ func createBadgeIcon(label string, size int) windows.Handle {
 		1,
 		uintptr(unsafe.Pointer(&maskBits[0])),
 	)
+	runtime.KeepAlive(maskBits)
 	if maskBmp == 0 {
 		return 0
 	}
@@ -240,11 +287,12 @@ func applyBadgeOnPump(tbl, hwnd uintptr, label string) {
 	}
 	defer procDestroyIcon.Call(uintptr(hIcon))
 
-	var descPtr uintptr
-	if u16, err := windows.UTF16PtrFromString(label); err == nil {
-		descPtr = uintptr(unsafe.Pointer(u16))
+	var u16 *uint16
+	if p, err := windows.UTF16PtrFromString(label); err == nil {
+		u16 = p
 	}
-	win32.ComCall(tbl, 18, hwnd, uintptr(hIcon), descPtr)
+	win32.ComCall(tbl, 18, hwnd, uintptr(hIcon), uintptr(unsafe.Pointer(u16)))
+	runtime.KeepAlive(u16)
 }
 
 func reapplyAllOnPump() {
@@ -269,6 +317,31 @@ func reapplyAllOnPump() {
 	}
 }
 
+func reapplyWindowOnPump(hwnd uintptr) {
+	if hwnd == 0 {
+		return
+	}
+	win32.RunOnServicePump(func(uintptr) {
+		winTaskbarMu.Lock()
+		p, open := winWindows[hwnd]
+		label := winBadge
+		winTaskbarMu.Unlock()
+		if !open {
+			return
+		}
+		tbl := ensureTaskbarListOnPump()
+		if tbl == 0 {
+			return
+		}
+		if label != "" {
+			applyBadgeOnPump(tbl, hwnd, label)
+		}
+		if p.state != ProgressNone {
+			applyProgressOnPump(tbl, hwnd, p)
+		}
+	})
+}
+
 func setAppID(string) {}
 
 func setBadge(label string) {
@@ -289,8 +362,15 @@ func setBadge(label string) {
 		if tbl == 0 {
 			return
 		}
-		for _, hwnd := range hwnds {
-			applyBadgeOnPump(tbl, hwnd, label)
+		winTaskbarMu.Lock()
+		curLabel := winBadge
+		live := make([]uintptr, 0, len(winWindows))
+		for h := range winWindows {
+			live = append(live, h)
+		}
+		winTaskbarMu.Unlock()
+		for _, hwnd := range live {
+			applyBadgeOnPump(tbl, hwnd, curLabel)
 		}
 	})
 }
@@ -304,15 +384,25 @@ func setWindowProgress(hwnd uintptr, state ProgressState, value float64) {
 	ensureTaskbarBroadcastSub()
 	p := winProgress{state: state, value: value}
 	winTaskbarMu.Lock()
+	if _, open := winWindows[hwnd]; !open {
+		winTaskbarMu.Unlock()
+		return
+	}
 	winWindows[hwnd] = p
 	winTaskbarMu.Unlock()
 
 	win32.RunOnServicePump(func(uintptr) {
+		winTaskbarMu.Lock()
+		cur, open := winWindows[hwnd]
+		winTaskbarMu.Unlock()
+		if !open {
+			return
+		}
 		tbl := ensureTaskbarListOnPump()
 		if tbl == 0 {
 			return
 		}
-		applyProgressOnPump(tbl, hwnd, p)
+		applyProgressOnPump(tbl, hwnd, cur)
 	})
 }
 
@@ -321,22 +411,46 @@ func windowOpened(hwnd uintptr, state ProgressState, value float64) {
 		return
 	}
 	ensureTaskbarBroadcastSub()
+	initTaskbarSubclass()
+
 	p := winProgress{state: state, value: value}
 	winTaskbarMu.Lock()
 	winWindows[hwnd] = p
 	label := winBadge
+	alreadySub := winSubclassed[hwnd]
+	if !alreadySub {
+		winSubclassed[hwnd] = true
+	}
 	winTaskbarMu.Unlock()
 
+	// Install per-window subclass on the UI thread (window's owning thread) so
+	// TaskbarButtonCreated triggers reapplication for this HWND.
+	if !alreadySub && procSetWindowSubclass.Find() == nil {
+		r, _, _ := procSetWindowSubclass.Call(hwnd, taskbarSubclassCB, taskbarSubclassID, 0)
+		if r == 0 {
+			winTaskbarMu.Lock()
+			delete(winSubclassed, hwnd)
+			winTaskbarMu.Unlock()
+		}
+	}
+
 	win32.RunOnServicePump(func(uintptr) {
+		winTaskbarMu.Lock()
+		cur, open := winWindows[hwnd]
+		curLabel := winBadge
+		winTaskbarMu.Unlock()
+		if !open {
+			return
+		}
 		tbl := ensureTaskbarListOnPump()
 		if tbl == 0 {
 			return
 		}
-		if label != "" {
-			applyBadgeOnPump(tbl, hwnd, label)
+		if curLabel != "" || label != "" {
+			applyBadgeOnPump(tbl, hwnd, curLabel)
 		}
-		if p.state != ProgressNone {
-			applyProgressOnPump(tbl, hwnd, p)
+		if cur.state != ProgressNone {
+			applyProgressOnPump(tbl, hwnd, cur)
 		}
 	})
 }
@@ -347,5 +461,11 @@ func windowClosed(hwnd uintptr) {
 	}
 	winTaskbarMu.Lock()
 	delete(winWindows, hwnd)
+	wasSub := winSubclassed[hwnd]
+	delete(winSubclassed, hwnd)
 	winTaskbarMu.Unlock()
+
+	if wasSub && taskbarSubclassCB != 0 && procRemoveWindowSubclass.Find() == nil {
+		procRemoveWindowSubclass.Call(hwnd, taskbarSubclassCB, taskbarSubclassID)
+	}
 }

@@ -72,7 +72,7 @@ func TestRenderBadgeRGBAAndBGRA(t *testing.T) {
 	}
 
 	for _, label := range []string{"3", "42", "99+", "NEW", "•", "1000"} {
-		for _, size := range []int{16, 24, 32} {
+		for _, size := range []int{16, 24, 32, 48} {
 			img := RenderBadgeRGBA(label, size)
 			if img == nil {
 				t.Fatalf("RenderBadgeRGBA(%q, %d) = nil", label, size)

@@ -143,10 +143,10 @@ func RenderBadgeRGBA(label string, size int) *image.RGBA {
 		gap := 1
 		totalW := len(glyphs)*glyphW + (len(glyphs)-1)*gap
 		scale := 1
-		if workSize >= 28 && totalW*2 <= workSize-6 && glyphH*2 <= workSize-6 {
-			scale = 2
-		} else if workSize >= 44 && totalW*3 <= workSize-8 && glyphH*3 <= workSize-8 {
+		if workSize >= 44 && totalW*3 <= workSize-8 && glyphH*3 <= workSize-8 {
 			scale = 3
+		} else if workSize >= 28 && totalW*2 <= workSize-6 && glyphH*2 <= workSize-6 {
+			scale = 2
 		}
 		drawW := totalW * scale
 		drawH := glyphH * scale

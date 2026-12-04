@@ -70,10 +70,7 @@ func (s *appBadgeState) aggregateLocked() (ProgressState, float64) {
 	return best.state, best.value
 }
 
-func (s *appBadgeState) flushSharedProgress(force bool) {
-	s.applyMu.Lock()
-	defer s.applyMu.Unlock()
-
+func (s *appBadgeState) flushSharedProgressLocked(force bool) {
 	s.mu.Lock()
 	if !s.started || s.closed {
 		s.mu.Unlock()
@@ -90,6 +87,41 @@ func (s *appBadgeState) flushSharedProgress(force bool) {
 	if changed {
 		taskbarSetSharedProgress(toTaskbarProgress(st), val)
 	}
+}
+
+func (s *appBadgeState) flushSharedProgress(force bool) {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	s.flushSharedProgressLocked(force)
+}
+
+func (s *appBadgeState) flushWindowProgress(w *Window) {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+
+	s.mu.Lock()
+	if !s.started || s.closed {
+		s.mu.Unlock()
+		return
+	}
+	entry, ok := s.windows[w]
+	s.mu.Unlock()
+
+	if w.Closed() {
+		return
+	}
+	nw := w.window.Load()
+	if nw == nil {
+		return
+	}
+	hwnd := native.Handle(nw)
+	if hwnd == 0 {
+		return
+	}
+	if !ok {
+		entry = windowProgressEntry{state: ProgressNone, value: 0}
+	}
+	taskbarSetWindowProgress(hwnd, toTaskbarProgress(entry.state), entry.value)
 }
 
 func (s *appBadgeState) flushBadge() {
@@ -210,23 +242,31 @@ func init() {
 		if w == nil || w.app == nil {
 			return
 		}
+		var hwnd uintptr
 		if nw := w.window.Load(); nw != nil {
-			if hwnd := native.Handle(nw); hwnd != 0 {
-				taskbarWindowClosed(hwnd)
-			}
+			hwnd = native.Handle(nw)
 		}
 		st := getAppBadgeState(w.app, false)
 		if st == nil {
+			if hwnd != 0 {
+				taskbarWindowClosed(hwnd)
+			}
 			return
 		}
+		st.applyMu.Lock()
+		defer st.applyMu.Unlock()
+
 		st.mu.Lock()
 		_, existed := st.windows[w]
 		delete(st.windows, w)
 		started := st.started && !st.closed
 		st.mu.Unlock()
 
+		if hwnd != 0 {
+			taskbarWindowClosed(hwnd)
+		}
 		if existed && started {
-			st.flushSharedProgress(false)
+			st.flushSharedProgressLocked(false)
 		}
 	})
 
@@ -339,10 +379,6 @@ func (w *Window) SetProgress(state ProgressState, value float64) {
 
 	if started {
 		st.flushSharedProgress(false)
-		if nw := w.window.Load(); nw != nil {
-			if hwnd := native.Handle(nw); hwnd != 0 {
-				taskbarSetWindowProgress(hwnd, toTaskbarProgress(state), value)
-			}
-		}
+		st.flushWindowProgress(w)
 	}
 }
