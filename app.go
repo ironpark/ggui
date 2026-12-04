@@ -70,6 +70,9 @@ type App struct {
 
 	notes    appNotifications // Notify's and OnNotification's
 	keychain keychainSlot     // app-wide keychain override; nil inherits systemKeychain
+
+	beforeCloseOnce sync.Once
+	closedHookOnce  sync.Once
 }
 
 // New creates an App whose main window renders the tree returned by build.
@@ -289,6 +292,9 @@ func (a *App) Windows() []*Window {
 // Close closes every window, disposing everything they built, and ends Run.
 // Call it from the UI thread; from a goroutine, call Quit.
 func (a *App) Close() {
+	if a.running {
+		a.beforeCloseOnce.Do(func() { runAppHooks(&appBeforeCloseHooks, a) })
+	}
 	a.quit.Store(true)
 	a.appPostMu.Lock()
 	a.appPosted = nil
@@ -316,6 +322,7 @@ func (a *App) Close() {
 		a.releaseInstance()
 		a.releaseInstance = nil
 	}
+	a.closedHookOnce.Do(func() { runAppHooks(&appClosedHooks, a) })
 	reactive.UnmarkUIThread(a.runtime())
 }
 
@@ -355,6 +362,7 @@ func (a *App) Run() error {
 	}()
 	appRunning.Store(true)
 	runningApp.Store(a)
+	runAppHooks(&appPreRunHooks, a)
 	return ggwd.Run(ggwd.HandlerFunc(a.handleEvent), runOptions(appID()))
 }
 
@@ -372,7 +380,11 @@ func (a *App) handleEvent(ev ggwd.Event) error {
 	if _, ok := ev.(ggwd.StartEvent); ok {
 		return a.onStart()
 	}
-	switch ev.(type) {
+	switch ev := ev.(type) {
+	case ggwd.SystemColorModeEvent:
+		dark := ev.Mode == ggwd.ColorModeDark
+		a.postApp(func() { systemDark.Set(dark) })
+		return nil
 	case ggwd.QuitEvent:
 		a.postAll(a.quitAsked)
 		return nil
@@ -407,6 +419,9 @@ func (a *App) handleEvent(ev ggwd.Event) error {
 // exist first: the menu bar, the status bar and somewhere for a click on a
 // notification to go.
 func (a *App) onStart() error {
+	reactive.MarkUIThread(a.runtime())
+	systemDark.Set(ggwd.SystemColorMode() == ggwd.ColorModeDark)
+	runAppHooks(&appBeforeSetupHooks, a)
 	a.startSetup()
 	if a.quit.Load() {
 		a.Close()
@@ -451,6 +466,7 @@ func (a *App) onStart() error {
 	// A click on a notification that came before the windows, such
 	// as the one that launched the app, has somewhere to go now.
 	a.notificationsReady()
+	runAppHooks(&appStartedHooks, a)
 	return nil
 }
 
@@ -771,8 +787,9 @@ func (a *App) ShowFromTray() {
 //	}
 func (a *App) SingleInstance(id string, fn func(platform.Launch)) error {
 	release, err := platform.ClaimInstance(id, func(l platform.Launch) {
-		if w := a.activeWindow(); w != nil {
-			w.post(func() { fn(l) })
+		runAppLaunchHooks(a, l)
+		if fn != nil {
+			a.postApp(func() { fn(l) })
 		}
 	})
 	if err != nil {
@@ -826,46 +843,18 @@ func applyAppearance() {
 	ggwd.SetPreferredColorMode(mode)
 }
 
-var (
-	systemDark      = State(false)
-	systemDarkWatch sync.Once
-)
-
-// systemDarkPoll is how often SystemDark asks the platform, which reports
-// no change as an event.
-const systemDarkPoll = time.Second
+var systemDark = State(false)
 
 // SystemDark follows whether the desktop is set to a dark appearance, for
 // an app that follows it:
 //
 //	theme.Bind(ggui.SystemDark(), theme.Dark(), theme.Default())
 //
-// It is read while an App runs, about once a second, so a change shows
-// within a second. Before Run, under a Probe and where the platform cannot
-// tell, it is false.
+// It is seeded when the App starts and updated immediately when the operating
+// system reports an appearance change. Before Run, under a Probe and where the
+// platform cannot tell, it is false.
 func SystemDark() Readable[bool] {
-	systemDarkWatch.Do(func() { go watchSystemDark() })
 	return systemDark
-}
-
-// watchSystemDark polls the platform for the life of the process and posts
-// each change to whichever window is running.
-func watchSystemDark() {
-	last := false
-	for ; ; time.Sleep(systemDarkPoll) {
-		if !appRunning.Load() {
-			continue
-		}
-		dark := ggwd.SystemColorMode() == ggwd.ColorModeDark
-		if dark == last {
-			continue
-		}
-		if a := runningApp.Load(); a != nil {
-			if w := a.activeWindow(); w != nil && w.tryPost(func() { systemDark.Set(dark) }) {
-				last = dark
-			}
-		}
-	}
 }
 
 // CurrentClipboard is the clipboard of the App or Probe whose frame is

@@ -3,10 +3,13 @@
 package notify
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
 	"sync"
+
+	"github.com/ironpark/ggui/internal/platform/dbus"
 )
 
 // Linux and the BSDs post to the freedesktop notification service, which
@@ -33,7 +36,7 @@ const maxEarlySignals = 64
 
 var fd struct {
 	sync.Mutex
-	conn     *busConn
+	conn     *dbus.Conn
 	failed   error               // the reason the bus could not be reached
 	markup   bool                // the service reads markup in the body
 	ids      map[string]uint32   // a notification's ID to the service's number
@@ -62,14 +65,14 @@ func check() error {
 // connect connects to the session bus, once it is first needed and again
 // after a connection ended, and asks for the service's signals. A bus that
 // cannot be reached is not tried again: Post says so from then on.
-func connect() (*busConn, error) {
+func connect() (*dbus.Conn, error) {
 	fd.Lock()
 	conn := fd.conn
 	fd.Unlock()
-	if conn != nil && conn.closedErr() == nil {
+	if conn != nil && conn.Err() == nil {
 		return conn, nil
 	}
-	conn, err := dialBus(busPath(), onSignal)
+	conn, err := dbus.Dial(busPath(), onSignal)
 	if err != nil {
 		fd.Lock()
 		fd.failed = err
@@ -77,13 +80,13 @@ func connect() (*busConn, error) {
 		return nil, fmt.Errorf("%w: the D-Bus session bus: %w", ErrUnavailable, err)
 	}
 	rule := "type='signal',sender='" + fdService + "',path='" + fdPath + "',interface='" + fdService + "'"
-	if _, err := conn.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s", rule); err != nil {
-		conn.close(err)
+	if err := conn.AddMatch(context.Background(), rule); err != nil {
+		conn.CloseWithError(err)
 		return nil, err
 	}
 	markup := false
-	if r, err := conn.call(fdService, fdPath, fdService, "GetCapabilities", ""); err == nil && len(r.body) == 1 {
-		caps, _ := r.body[0].([]any)
+	if r, err := conn.Call(context.Background(), fdService, fdPath, fdService, "GetCapabilities", ""); err == nil && len(r.Body) == 1 {
+		caps, _ := r.Body[0].([]any)
 		markup = slices.Contains(caps, any("body-markup"))
 	}
 	fd.Lock()
@@ -111,14 +114,14 @@ func post(n Notification) error {
 	}
 	fd.inFlight++
 	fd.Unlock()
-	r, err := conn.call(fdService, fdPath, fdService, "Notify", fdNotify, notifyArgs(n, fo)...)
+	r, err := conn.Call(context.Background(), fdService, fdPath, fdService, "Notify", fdNotify, notifyArgs(n, fo)...)
 	if err != nil {
 		failPost()
 		return err
 	}
 	var num uint32
-	if len(r.body) == 1 {
-		num, _ = r.body[0].(uint32)
+	if len(r.Body) == 1 {
+		num, _ = r.Body[0].(uint32)
 	}
 	sent := fdSent{id: n.ID, data: n.Data, foreground: foregroundIDs(n.Actions)}
 	if early := finishPost(fo, n, num, sent); early != nil {
@@ -177,7 +180,7 @@ func remove(id string) {
 	if !ok || conn == nil {
 		return
 	}
-	if _, err := conn.call(fdService, fdPath, fdService, "CloseNotification", "u", num); err != nil {
+	if _, err := conn.Call(context.Background(), fdService, fdPath, fdService, "CloseNotification", "u", num); err != nil {
 		Report(err)
 	}
 	fd.Lock()
@@ -197,34 +200,34 @@ func permission(fn func(bool)) {
 // onSignal follows the service's signals: ActionInvoked for a click,
 // NotificationClosed for a notification that went, which this app then
 // forgets.
-func onSignal(m *message) {
-	if m.typ != msgSignal || m.path != fdPath || m.iface != fdService || len(m.body) != 2 {
+func onSignal(m *dbus.Message) {
+	if m.Type != dbus.MsgSignal || m.Path != fdPath || m.Interface != fdService || len(m.Body) != 2 {
 		return
 	}
-	num, _ := m.body[0].(uint32)
+	num, _ := m.Body[0].(uint32)
 	s, ok := trackSignal(m, num)
-	if m.member != "ActionInvoked" || !ok {
+	if m.Member != "ActionInvoked" || !ok {
 		return
 	}
-	key, _ := m.body[1].(string)
+	key, _ := m.Body[1].(string)
 	deliverFDAction(s, key)
 }
 
 // trackSignal records m's signal under fd's lock: a sent notification
 // that closed is forgotten, and a signal that came before its answer is
 // kept as early. It returns the sent notification m names, if any.
-func trackSignal(m *message, num uint32) (fdSent, bool) {
+func trackSignal(m *dbus.Message, num uint32) (fdSent, bool) {
 	fd.Lock()
 	defer fd.Unlock()
 	s, ok := fd.sent[num]
 	if ok {
-		if m.member == "NotificationClosed" {
+		if m.Member == "NotificationClosed" {
 			delete(fd.sent, num)
 			if fd.ids[s.id] == num {
 				delete(fd.ids, s.id)
 			}
 		}
-	} else if fd.inFlight > 0 && (m.member == "NotificationClosed" || m.member == "ActionInvoked") {
+	} else if fd.inFlight > 0 && (m.Member == "NotificationClosed" || m.Member == "ActionInvoked") {
 		if fd.early == nil {
 			fd.early = map[uint32]*fdEarly{}
 		}
@@ -234,9 +237,9 @@ func trackSignal(m *message, num uint32) (fdSent, bool) {
 			fd.early[num] = e
 		}
 		if e != nil {
-			if m.member == "NotificationClosed" {
+			if m.Member == "NotificationClosed" {
 				e.closed = true
-			} else if key, _ := m.body[1].(string); key != "" {
+			} else if key, _ := m.Body[1].(string); key != "" {
 				e.actions = append(e.actions, key)
 			}
 		}

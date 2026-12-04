@@ -1,120 +1,116 @@
-package notify
+// Package dbus is a minimal, pure-Go D-Bus wire codec and connection client
+// shared across ggui's freedesktop platform services (notifications, settings
+// portal, inhibit, launcher entries, power events).
+//
+// It implements D-Bus basic types y b n q i u x t d s o g v and containers
+// (arrays, structs, dict entries, variants). UNIX FD passing (type 'h' over
+// SCM_RIGHTS) is intentionally out of scope.
+package dbus
 
 import (
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 )
 
-// This file is the D-Bus wire format, as much of it as the freedesktop
-// notification service needs: messages, and the values a signature names,
-// with the basic types y b i u s o g and arrays, structs, dict entries and
-// variants of them. It is a few hundred lines where a D-Bus library is a
-// dependency of thousands, and it is pure, so it is tested anywhere.
-//
-// A value is given and returned as Go values by its signature:
-//
-//	y byte    b bool    i int32    u uint32    s, o, g string
-//	a []any   (…) []any {kv} dictEntry   v variant
-//
-// "as" may also be given as a []string.
-
-// variant is a value of type v: its own signature and the value.
-type variant struct {
-	sig string
-	val any
+// Variant is a D-Bus variant (type 'v'): its signature and value.
+type Variant struct {
+	Sig string
+	Val any
 }
 
-// dictEntry is a {kv} value, an element of an a{…} array.
-type dictEntry struct {
-	key, val any
+// DictEntry is a {kv} value, an element of an a{...} array.
+type DictEntry struct {
+	Key, Val any
 }
 
 // Message types.
 const (
-	msgCall   = 1
-	msgReturn = 2
-	msgError  = 3
-	msgSignal = 4
+	MsgCall   byte = 1
+	MsgReturn byte = 2
+	MsgError  byte = 3
+	MsgSignal byte = 4
 )
 
 // Header field codes.
 const (
-	fieldPath        = 1
-	fieldInterface   = 2
-	fieldMember      = 3
-	fieldErrorName   = 4
-	fieldReplySerial = 5
-	fieldDestination = 6
-	fieldSender      = 7
-	fieldSignature   = 8
+	fieldPath        byte = 1
+	fieldInterface   byte = 2
+	fieldMember      byte = 3
+	fieldErrorName   byte = 4
+	fieldReplySerial byte = 5
+	fieldDestination byte = 6
+	fieldSender      byte = 7
+	fieldSignature   byte = 8
 )
 
-// The limits the specification sets, which a message read is held to.
+// Limits set by the D-Bus specification.
 const (
 	maxArray   = 64 << 20
 	maxMessage = 128 << 20
 	maxDepth   = 64
 )
 
-// message is a D-Bus message, its header fields and its body.
-type message struct {
-	typ, flags  byte
-	serial      uint32
-	path        string
-	iface       string
-	member      string
-	errName     string
-	replySerial uint32
-	dest        string
-	sender      string
-	sig         string
-	body        []any
+// Message is a D-Bus message with its header fields and decoded body.
+type Message struct {
+	Type        byte
+	Flags       byte
+	Serial      uint32
+	Path        string
+	Interface   string
+	Member      string
+	ErrorName   string
+	ReplySerial uint32
+	Dest        string
+	Sender      string
+	Sig         string
+	Body        []any
 }
 
-// marshal is m as bytes, little-endian, with serial.
-func (m *message) marshal(serial uint32) ([]byte, error) {
+// Marshal encodes m in little-endian wire format with the given non-zero serial.
+func (m *Message) Marshal(serial uint32) ([]byte, error) {
 	var body encoder
-	types, err := splitSig(m.sig)
+	types, err := splitSig(m.Sig)
 	if err != nil {
 		return nil, err
 	}
-	if len(types) != len(m.body) {
-		return nil, fmt.Errorf("dbus: %d values for signature %q", len(m.body), m.sig)
+	if len(types) != len(m.Body) {
+		return nil, fmt.Errorf("dbus: %d values for signature %q", len(m.Body), m.Sig)
 	}
 	for i, t := range types {
-		if err := body.value(t, m.body[i], 0); err != nil {
+		if err := body.value(t, m.Body[i], 0); err != nil {
 			return nil, err
 		}
 	}
 	var fields []any
 	add := func(code byte, sig string, v any) {
-		fields = append(fields, []any{code, variant{sig, v}})
+		fields = append(fields, []any{code, Variant{sig, v}})
 	}
-	if m.path != "" {
-		add(fieldPath, "o", m.path)
+	if m.Path != "" {
+		add(fieldPath, "o", m.Path)
 	}
-	if m.iface != "" {
-		add(fieldInterface, "s", m.iface)
+	if m.Interface != "" {
+		add(fieldInterface, "s", m.Interface)
 	}
-	if m.member != "" {
-		add(fieldMember, "s", m.member)
+	if m.Member != "" {
+		add(fieldMember, "s", m.Member)
 	}
-	if m.errName != "" {
-		add(fieldErrorName, "s", m.errName)
+	if m.ErrorName != "" {
+		add(fieldErrorName, "s", m.ErrorName)
 	}
-	if m.replySerial != 0 {
-		add(fieldReplySerial, "u", m.replySerial)
+	if m.ReplySerial != 0 {
+		add(fieldReplySerial, "u", m.ReplySerial)
 	}
-	if m.dest != "" {
-		add(fieldDestination, "s", m.dest)
+	if m.Dest != "" {
+		add(fieldDestination, "s", m.Dest)
 	}
-	if m.sig != "" {
-		add(fieldSignature, "g", m.sig)
+	if m.Sig != "" {
+		add(fieldSignature, "g", m.Sig)
 	}
-	h := encoder{b: []byte{'l', m.typ, m.flags, 1}}
+	h := encoder{b: []byte{'l', m.Type, m.Flags, 1}}
 	h.u32(uint32(len(body.b)))
 	h.u32(serial)
 	if err := h.value("a(yv)", fields, 0); err != nil {
@@ -124,8 +120,8 @@ func (m *message) marshal(serial uint32) ([]byte, error) {
 	return append(h.b, body.b...), nil
 }
 
-// readMessage reads one message from r.
-func readMessage(r io.Reader) (*message, error) {
+// ReadMessage reads and decodes one D-Bus message from r.
+func ReadMessage(r io.Reader) (*Message, error) {
 	var fixed [16]byte
 	if _, err := io.ReadFull(r, fixed[:]); err != nil {
 		return nil, err
@@ -140,7 +136,7 @@ func readMessage(r io.Reader) (*message, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &message{typ: fixed[1], flags: fixed[2], serial: order.Uint32(fixed[8:])}
+	m := &Message{Type: fixed[1], Flags: fixed[2], Serial: order.Uint32(fixed[8:])}
 	if err := m.readHeader(buf[:headerLen], order); err != nil {
 		return nil, err
 	}
@@ -151,7 +147,6 @@ func readMessage(r io.Reader) (*message, error) {
 	return m, nil
 }
 
-// byteOrder returns the order an endianness mark names.
 func byteOrder(mark byte) (binary.ByteOrder, error) {
 	switch mark {
 	case 'l':
@@ -162,8 +157,6 @@ func byteOrder(mark byte) (binary.ByteOrder, error) {
 	return nil, fmt.Errorf("dbus: bad endianness %q", mark)
 }
 
-// readParts reads the rest of the message, the padded header and the
-// body, and returns the buffer and the header's length before padding.
 func readParts(r io.Reader, fixed [16]byte, bodyLen, fieldsLen uint32) ([]byte, int, error) {
 	if fieldsLen > maxArray || bodyLen > maxMessage {
 		return nil, 0, errors.New("dbus: message too long")
@@ -181,8 +174,7 @@ func readParts(r io.Reader, fixed [16]byte, bodyLen, fieldsLen uint32) ([]byte, 
 	return buf, headerLen, nil
 }
 
-// readHeader decodes the header's fields into m.
-func (m *message) readHeader(buf []byte, order binary.ByteOrder) error {
+func (m *Message) readHeader(buf []byte, order binary.ByteOrder) error {
 	d := decoder{b: buf, pos: 12, order: order}
 	fields, err := d.value("a(yv)", 0)
 	if err != nil {
@@ -194,33 +186,31 @@ func (m *message) readHeader(buf []byte, order binary.ByteOrder) error {
 	return nil
 }
 
-// readField stores one header field's value in m.
-func (m *message) readField(f []any) {
-	code, v := f[0].(byte), f[1].(variant)
-	s, _ := v.val.(string)
+func (m *Message) readField(f []any) {
+	code, v := f[0].(byte), f[1].(Variant)
+	s, _ := v.Val.(string)
 	switch code {
 	case fieldPath:
-		m.path = s
+		m.Path = s
 	case fieldInterface:
-		m.iface = s
+		m.Interface = s
 	case fieldMember:
-		m.member = s
+		m.Member = s
 	case fieldErrorName:
-		m.errName = s
+		m.ErrorName = s
 	case fieldReplySerial:
-		m.replySerial, _ = v.val.(uint32)
+		m.ReplySerial, _ = v.Val.(uint32)
 	case fieldDestination:
-		m.dest = s
+		m.Dest = s
 	case fieldSender:
-		m.sender = s
+		m.Sender = s
 	case fieldSignature:
-		m.sig = s
+		m.Sig = s
 	}
 }
 
-// readBody decodes the body's values into m.body.
-func (m *message) readBody(buf []byte, order binary.ByteOrder) error {
-	types, err := splitSig(m.sig)
+func (m *Message) readBody(buf []byte, order binary.ByteOrder) error {
+	types, err := splitSig(m.Sig)
 	if err != nil {
 		return err
 	}
@@ -230,12 +220,11 @@ func (m *message) readBody(buf []byte, order binary.ByteOrder) error {
 		if err != nil {
 			return err
 		}
-		m.body = append(m.body, v)
+		m.Body = append(m.Body, v)
 	}
 	return nil
 }
 
-// splitSig splits a signature into its complete types.
 func splitSig(sig string) ([]string, error) {
 	var types []string
 	for sig != "" {
@@ -249,7 +238,6 @@ func splitSig(sig string) ([]string, error) {
 	return types, nil
 }
 
-// nextType splits the first complete type off sig.
 func nextType(sig string, depth int) (string, string, error) {
 	if sig == "" {
 		return "", "", errors.New("dbus: signature ends inside a type")
@@ -283,9 +271,6 @@ func nextType(sig string, depth int) (string, string, error) {
 	return "", "", fmt.Errorf("dbus: bad signature %q", sig)
 }
 
-// scanFields scans the container sig opens, closed by end, and returns
-// the index just past its last member and how many complete types it
-// holds.
 func scanFields(sig string, end byte, depth int) (i, n int, err error) {
 	i, n = 1, 0
 	for {
@@ -302,7 +287,6 @@ func scanFields(sig string, end byte, depth int) (i, n int, err error) {
 	return i, n, nil
 }
 
-// alignment is the boundary a value of type t starts on.
 func alignment(t string) int {
 	switch t[0] {
 	case 'y', 'g', 'v':
@@ -315,7 +299,6 @@ func alignment(t string) int {
 	return 4
 }
 
-// encoder writes values in little-endian order.
 type encoder struct{ b []byte }
 
 func (e *encoder) pad(n int) {
@@ -324,9 +307,19 @@ func (e *encoder) pad(n int) {
 	}
 }
 
+func (e *encoder) u16(v uint16) {
+	e.pad(2)
+	e.b = binary.LittleEndian.AppendUint16(e.b, v)
+}
+
 func (e *encoder) u32(v uint32) {
 	e.pad(4)
 	e.b = binary.LittleEndian.AppendUint32(e.b, v)
+}
+
+func (e *encoder) u64(v uint64) {
+	e.pad(8)
+	e.b = binary.LittleEndian.AppendUint64(e.b, v)
 }
 
 func (e *encoder) str(s string) {
@@ -335,13 +328,12 @@ func (e *encoder) str(s string) {
 	e.b = append(e.b, 0)
 }
 
-// value writes v as a value of the complete type t.
 func (e *encoder) value(t string, v any, depth int) error {
 	if depth > maxDepth {
 		return errors.New("dbus: value nested too deep")
 	}
 	switch t[0] {
-	case 'y', 'b', 'i', 'u':
+	case 'y', 'b', 'n', 'q', 'i', 'u', 'x', 't', 'd':
 		return e.number(t, v)
 	case 's', 'o', 'g':
 		return e.text(t, v)
@@ -362,7 +354,6 @@ func badValue(v any, t string) error {
 	return fmt.Errorf("dbus: %T is not a value of type %s", v, t)
 }
 
-// number writes v as one of the numeric basic types.
 func (e *encoder) number(t string, v any) error {
 	switch t[0] {
 	case 'y':
@@ -381,6 +372,18 @@ func (e *encoder) number(t string, v any) error {
 			n = 1
 		}
 		e.u32(n)
+	case 'n':
+		n, ok := v.(int16)
+		if !ok {
+			return badValue(v, t)
+		}
+		e.u16(uint16(n))
+	case 'q':
+		n, ok := v.(uint16)
+		if !ok {
+			return badValue(v, t)
+		}
+		e.u16(n)
 	case 'i':
 		n, ok := v.(int32)
 		if !ok {
@@ -393,11 +396,28 @@ func (e *encoder) number(t string, v any) error {
 			return badValue(v, t)
 		}
 		e.u32(n)
+	case 'x':
+		n, ok := v.(int64)
+		if !ok {
+			return badValue(v, t)
+		}
+		e.u64(uint64(n))
+	case 't':
+		n, ok := v.(uint64)
+		if !ok {
+			return badValue(v, t)
+		}
+		e.u64(n)
+	case 'd':
+		n, ok := v.(float64)
+		if !ok {
+			return badValue(v, t)
+		}
+		e.u64(math.Float64bits(n))
 	}
 	return nil
 }
 
-// text writes v as one of the string-like basic types.
 func (e *encoder) text(t string, v any) error {
 	switch t[0] {
 	case 's', 'o':
@@ -418,7 +438,6 @@ func (e *encoder) text(t string, v any) error {
 	return nil
 }
 
-// array writes v as an array of the element type t names.
 func (e *encoder) array(t string, v any, depth int) error {
 	elem := t[1:]
 	var items []any
@@ -428,6 +447,10 @@ func (e *encoder) array(t string, v any, depth int) error {
 	case []string:
 		for _, s := range v {
 			items = append(items, s)
+		}
+	case []DictEntry:
+		for _, kv := range v {
+			items = append(items, kv)
 		}
 	default:
 		return badValue(v, t)
@@ -445,7 +468,6 @@ func (e *encoder) array(t string, v any, depth int) error {
 	return nil
 }
 
-// fields writes v as a struct of the field types t names.
 func (e *encoder) fields(t string, v any, depth int) error {
 	fields, ok := v.([]any)
 	if !ok {
@@ -467,9 +489,8 @@ func (e *encoder) fields(t string, v any, depth int) error {
 	return nil
 }
 
-// entry writes v as a dict entry of the key and value types t names.
 func (e *encoder) entry(t string, v any, depth int) error {
-	kv, ok := v.(dictEntry)
+	kv, ok := v.(DictEntry)
 	if !ok {
 		return badValue(v, t)
 	}
@@ -478,28 +499,26 @@ func (e *encoder) entry(t string, v any, depth int) error {
 		return err
 	}
 	e.pad(8)
-	if err := e.value(types[0], kv.key, depth+1); err != nil {
+	if err := e.value(types[0], kv.Key, depth+1); err != nil {
 		return err
 	}
-	return e.value(types[1], kv.val, depth+1)
+	return e.value(types[1], kv.Val, depth+1)
 }
 
-// variant writes v's signature then v's value.
 func (e *encoder) variant(t string, v any, depth int) error {
-	vv, ok := v.(variant)
+	vv, ok := v.(Variant)
 	if !ok {
 		return badValue(v, t)
 	}
-	if _, rest, err := nextType(vv.sig, 0); err != nil || rest != "" {
-		return fmt.Errorf("dbus: variant of signature %q", vv.sig)
+	if _, rest, err := nextType(vv.Sig, 0); err != nil || rest != "" {
+		return fmt.Errorf("dbus: variant of signature %q", vv.Sig)
 	}
-	if err := e.value("g", vv.sig, depth+1); err != nil {
+	if err := e.value("g", vv.Sig, depth+1); err != nil {
 		return err
 	}
-	return e.value(vv.sig, vv.val, depth+1)
+	return e.value(vv.Sig, vv.Val, depth+1)
 }
 
-// decoder reads values from b, whose first byte is aligned on 8.
 type decoder struct {
 	b     []byte
 	pos   int
@@ -537,7 +556,6 @@ func (d *decoder) u32() (uint32, error) {
 	return d.order.Uint32(b), nil
 }
 
-// value reads a value of the complete type t.
 func (d *decoder) value(t string, depth int) (any, error) {
 	if depth > maxDepth {
 		return nil, errors.New("dbus: value nested too deep")
@@ -548,7 +566,7 @@ func (d *decoder) value(t string, depth int) (any, error) {
 	case 'n', 'q':
 		return d.int16(t)
 	case 'x', 't', 'd':
-		return d.int64()
+		return d.num64(t)
 	case 's', 'o', 'g':
 		return d.text(t)
 	case 'a':
@@ -562,7 +580,6 @@ func (d *decoder) value(t string, depth int) (any, error) {
 	}
 }
 
-// smallInt reads a value of a type that fits in a uint32.
 func (d *decoder) smallInt(t string) (any, error) {
 	switch t[0] {
 	case 'y':
@@ -583,7 +600,6 @@ func (d *decoder) smallInt(t string) (any, error) {
 	return nil, fmt.Errorf("dbus: type %s is not supported", t)
 }
 
-// int16 reads a value of a 16-bit type.
 func (d *decoder) int16(t string) (any, error) {
 	if err := d.align(2); err != nil {
 		return nil, err
@@ -598,8 +614,7 @@ func (d *decoder) int16(t string) (any, error) {
 	return d.order.Uint16(b), nil
 }
 
-// int64 reads a value of a 64-bit type.
-func (d *decoder) int64() (any, error) {
+func (d *decoder) num64(t string) (any, error) {
 	if err := d.align(8); err != nil {
 		return nil, err
 	}
@@ -607,10 +622,17 @@ func (d *decoder) int64() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return d.order.Uint64(b), nil
+	u := d.order.Uint64(b)
+	switch t[0] {
+	case 'x':
+		return int64(u), nil
+	case 'd':
+		return math.Float64frombits(u), nil
+	default:
+		return u, nil
+	}
 }
 
-// text reads a value of a string-like type.
 func (d *decoder) text(t string) (any, error) {
 	switch t[0] {
 	case 's', 'o':
@@ -640,7 +662,6 @@ func (d *decoder) text(t string) (any, error) {
 	return nil, fmt.Errorf("dbus: type %s is not supported", t)
 }
 
-// array reads an array of the element type t names.
 func (d *decoder) array(t string, depth int) (any, error) {
 	n, err := d.u32()
 	if err != nil {
@@ -671,7 +692,6 @@ func (d *decoder) array(t string, depth int) (any, error) {
 	return items, nil
 }
 
-// fields reads a struct or a dict entry of the field types t names.
 func (d *decoder) fields(t string, depth int) (any, error) {
 	if err := d.align(8); err != nil {
 		return nil, err
@@ -689,12 +709,11 @@ func (d *decoder) fields(t string, depth int) (any, error) {
 		fields = append(fields, v)
 	}
 	if t[0] == '{' {
-		return dictEntry{fields[0], fields[1]}, nil
+		return DictEntry{fields[0], fields[1]}, nil
 	}
 	return fields, nil
 }
 
-// variant reads a variant: its signature then its value.
 func (d *decoder) variant(depth int) (any, error) {
 	s, err := d.value("g", depth+1)
 	if err != nil {
@@ -708,5 +727,5 @@ func (d *decoder) variant(depth int) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return variant{sig, v}, nil
+	return Variant{sig, v}, nil
 }

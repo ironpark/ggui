@@ -1,8 +1,9 @@
 package notify
 
 import (
-	"path"
 	"strings"
+
+	"github.com/ironpark/ggui/internal/platform/dbus"
 )
 
 // The freedesktop notification service, as the Desktop Notifications
@@ -48,12 +49,12 @@ func notifyArgs(n Notification, o fdOptions) []any {
 	}
 	var hints []any
 	if o.appID != "" {
-		hints = append(hints, dictEntry{"desktop-entry", variant{"s", o.appID}})
+		hints = append(hints, dbus.DictEntry{Key: "desktop-entry", Val: dbus.Variant{Sig: "s", Val: o.appID}})
 	}
 	if n.Sound {
-		hints = append(hints, dictEntry{"sound-name", variant{"s", "message-new-instant"}})
+		hints = append(hints, dbus.DictEntry{Key: "sound-name", Val: dbus.Variant{Sig: "s", Val: "message-new-instant"}})
 	} else {
-		hints = append(hints, dictEntry{"suppress-sound", variant{"b", true}})
+		hints = append(hints, dbus.DictEntry{Key: "suppress-sound", Val: dbus.Variant{Sig: "b", Val: true}})
 	}
 	return []any{o.appName, o.replaces, o.icon, n.Title, body, actions, hints, int32(-1)}
 }
@@ -76,71 +77,7 @@ func fdAction(key string) (string, bool) {
 // where systemd and dbus-broker put it. An abstract name comes back with
 // the "@" Go dials one by. It is "" where there is no bus to be found.
 func sessionBusPath(getenv func(string) string, exists func(string) bool) string {
-	if addr := getenv("DBUS_SESSION_BUS_ADDRESS"); addr != "" {
-		return addressPath(addr)
-	}
-	if dir := getenv("XDG_RUNTIME_DIR"); dir != "" {
-		if p := path.Join(dir, "bus"); exists(p) {
-			return p
-		}
-	}
-	return ""
-}
-
-// addressPath returns the socket a DBUS_SESSION_BUS_ADDRESS names: the
-// first unix path or abstract name, an abstract name with the "@" Go
-// dials one by.
-func addressPath(addr string) string {
-	for a := range strings.SplitSeq(addr, ";") {
-		rest, ok := strings.CutPrefix(a, "unix:")
-		if !ok {
-			continue
-		}
-		for kv := range strings.SplitSeq(rest, ",") {
-			k, v, _ := strings.Cut(kv, "=")
-			v = unescapeAddress(v)
-			switch k {
-			case "path":
-				return v
-			case "abstract":
-				return "@" + v
-			}
-		}
-	}
-	return ""
-}
-
-// unescapeAddress undoes the %xx escapes of a D-Bus address value.
-func unescapeAddress(s string) string {
-	if !strings.Contains(s, "%") {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '%' && i+2 < len(s) {
-			if h, ok := unhex(s[i+1]); ok {
-				if l, ok := unhex(s[i+2]); ok {
-					b.WriteByte(h<<4 | l)
-					i += 2
-					continue
-				}
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
-
-func unhex(c byte) (byte, bool) {
-	switch {
-	case '0' <= c && c <= '9':
-		return c - '0', true
-	case 'a' <= c && c <= 'f':
-		return c - 'a' + 10, true
-	case 'A' <= c && c <= 'F':
-		return c - 'A' + 10, true
-	}
-	return 0, false
+	return dbus.SessionBusPathWith(getenv, exists)
 }
 
 // markupEscape escapes s for the body of a freedesktop notification

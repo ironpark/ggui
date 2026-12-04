@@ -174,6 +174,7 @@ func (w *Window) open() error {
 		w.focused.Set(focused)
 		w.state.Set(state)
 	})
+	runWindowHooks(&windowOpenedHooks, w)
 	return nil
 }
 
@@ -204,6 +205,7 @@ func (w *Window) Close() {
 // is where every way a window closes passes while the native window is
 // still there to ask where it stands, so the placement is kept here.
 func (w *Window) release() {
+	runWindowHooks(&windowReleasingHooks, w)
 	w.savePlacement()
 	if w.panel != nil {
 		w.panel.Release()

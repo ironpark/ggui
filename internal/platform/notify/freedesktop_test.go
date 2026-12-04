@@ -1,9 +1,26 @@
 package notify
 
 import (
+	"bytes"
 	"reflect"
 	"testing"
+
+	"github.com/ironpark/ggui/internal/platform/dbus"
 )
+
+func roundTrip(t *testing.T, sig string, args []any) []any {
+	t.Helper()
+	m := &dbus.Message{Type: dbus.MsgCall, Path: "/p", Member: "M", Sig: sig, Body: args}
+	b, err := m.Marshal(1)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	got, err := dbus.ReadMessage(bytes.NewReader(b))
+	if err != nil {
+		t.Fatalf("ReadMessage: %v", err)
+	}
+	return got.Body
+}
 
 func TestNotifyArgs(t *testing.T) {
 	n := Notification{
@@ -16,8 +33,8 @@ func TestNotifyArgs(t *testing.T) {
 		"Editor", uint32(7), "com.example.editor", "Build <done>", "ggui\na &amp; b",
 		[]any{"default", "Open", "ggui.default", "Not the default", "ggui.open", "Open log"},
 		[]any{
-			dictEntry{"desktop-entry", variant{"s", "com.example.editor"}},
-			dictEntry{"suppress-sound", variant{"b", true}},
+			dbus.DictEntry{Key: "desktop-entry", Val: dbus.Variant{Sig: "s", Val: "com.example.editor"}},
+			dbus.DictEntry{Key: "suppress-sound", Val: dbus.Variant{Sig: "b", Val: true}},
 		},
 		int32(-1),
 	}
@@ -29,7 +46,7 @@ func TestNotifyArgs(t *testing.T) {
 	if plain[4] != "a & b" {
 		t.Errorf("the body was escaped for a server without markup: %q", plain[4])
 	}
-	if hints := plain[6].([]any); !reflect.DeepEqual(hints, []any{dictEntry{"sound-name", variant{"s", "message-new-instant"}}}) {
+	if hints := plain[6].([]any); !reflect.DeepEqual(hints, []any{dbus.DictEntry{Key: "sound-name", Val: dbus.Variant{Sig: "s", Val: "message-new-instant"}}}) {
 		t.Errorf("hints without an id, with sound: %#v", hints)
 	}
 }

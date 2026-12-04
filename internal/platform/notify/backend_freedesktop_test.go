@@ -3,31 +3,34 @@
 package notify
 
 import (
+	"context"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui/internal/platform/dbus"
 )
 
 // fakeService is a notification service on the session bus, played by
 // this test: it records the calls made to it, answers Notify with a
 // number, and emits what the test asks.
 type fakeService struct {
-	conn *busConn
-	got  chan *message
+	conn *dbus.Conn
+	got  chan *dbus.Message
 }
 
 func startFakeService(t *testing.T) *fakeService {
 	t.Helper()
-	f := &fakeService{got: make(chan *message, 16)}
-	conn, err := dialBus(busPath(), f.handle)
+	f := &fakeService{got: make(chan *dbus.Message, 16)}
+	conn, err := dbus.Dial(busPath(), f.handle)
 	if err != nil {
 		t.Fatalf("dialling the bus: %v", err)
 	}
 	f.conn = conn
-	t.Cleanup(func() { conn.close(errClosedByTest) })
+	t.Cleanup(func() { conn.CloseWithError(errClosedByTest) })
 	// DBUS_NAME_FLAG_DO_NOT_QUEUE; 1 is the primary owner.
-	r, err := conn.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", "su", fdService, uint32(4))
-	if err != nil || r.body[0] != uint32(1) {
+	r, err := conn.Call(context.Background(), "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", "su", fdService, uint32(4))
+	if err != nil || r.Body[0] != uint32(1) {
 		t.Skipf("cannot own %s (a notification service runs?): %v %v", fdService, r, err)
 	}
 	return f
@@ -41,31 +44,31 @@ var errClosedByTest error = closedByTest{}
 
 var nextNumber uint32 = 6
 
-func (f *fakeService) handle(m *message) {
-	if m.typ != msgCall || m.iface != fdService {
+func (f *fakeService) handle(m *dbus.Message) {
+	if m.Type != dbus.MsgCall || m.Interface != fdService {
 		return
 	}
-	reply := &message{typ: msgReturn, replySerial: m.serial, dest: m.sender}
-	switch m.member {
+	reply := &dbus.Message{Type: dbus.MsgReturn, ReplySerial: m.Serial, Dest: m.Sender}
+	switch m.Member {
 	case "GetCapabilities":
-		reply.sig, reply.body = "as", []any{[]string{"actions", "body", "body-markup"}}
+		reply.Sig, reply.Body = "as", []any{[]string{"actions", "body", "body-markup"}}
 	case "Notify":
-		num := m.body[1].(uint32)
+		num := m.Body[1].(uint32)
 		if num == 0 {
 			nextNumber++
 			num = nextNumber
 		}
-		reply.sig, reply.body = "u", []any{num}
+		reply.Sig, reply.Body = "u", []any{num}
 	}
-	_ = f.conn.send(reply, nil)
+	_ = f.conn.Send(reply)
 	f.got <- m
 }
 
 func (f *fakeService) emit(member, sig string, body ...any) {
-	_ = f.conn.send(&message{typ: msgSignal, path: fdPath, iface: fdService, member: member, sig: sig, body: body}, nil)
+	_ = f.conn.EmitSignal(fdPath, fdService, member, sig, body...)
 }
 
-func (f *fakeService) next(t *testing.T, member string) *message {
+func (f *fakeService) next(t *testing.T, member string) *dbus.Message {
 	t.Helper()
 	idle := time.NewTimer(5 * time.Second)
 	defer idle.Stop()
@@ -73,7 +76,7 @@ func (f *fakeService) next(t *testing.T, member string) *message {
 		idle.Reset(5 * time.Second)
 		select {
 		case m := <-f.got:
-			if m.member == member {
+			if m.Member == member {
 				return m
 			}
 		case <-idle.C:
@@ -102,11 +105,11 @@ func TestFreedesktopAgainstABus(t *testing.T) {
 	m := f.next(t, "Notify")
 	want := notifyArgs(n, fdOptions{appName: "Editor", appID: "com.example.editor", markup: true})
 	want[5] = []any{"default", "Open", "ggui.reply", "Reply", "ggui.read", "Mark as read"}
-	if !reflect.DeepEqual(m.body, want) {
-		t.Errorf("Notify\n%#v\nwant\n%#v", m.body, want)
+	if !reflect.DeepEqual(m.Body, want) {
+		t.Errorf("Notify\n%#v\nwant\n%#v", m.Body, want)
 	}
-	if m.body[4] != "#engines\nready &lt;yet&gt;?" {
-		t.Errorf("body %q", m.body[4])
+	if m.Body[4] != "#engines\nready &lt;yet&gt;?" {
+		t.Errorf("body %q", m.Body[4])
 	}
 	first := nextNumber
 
@@ -114,8 +117,8 @@ func TestFreedesktopAgainstABus(t *testing.T) {
 	if err := Post(n); err != nil {
 		t.Fatal(err)
 	}
-	if m := f.next(t, "Notify"); m.body[1] != first {
-		t.Errorf("the second post replaces %v, want %d", m.body[1], first)
+	if m := f.next(t, "Notify"); m.Body[1] != first {
+		t.Errorf("the second post replaces %v, want %d", m.Body[1], first)
 	}
 
 	f.emit("ActionInvoked", "us", first, "ggui.read")
@@ -133,8 +136,8 @@ func TestFreedesktopAgainstABus(t *testing.T) {
 	}
 
 	Remove("chat")
-	if m := f.next(t, "CloseNotification"); m.body[0] != first {
-		t.Errorf("CloseNotification(%v), want %d", m.body[0], first)
+	if m := f.next(t, "CloseNotification"); m.Body[0] != first {
+		t.Errorf("CloseNotification(%v), want %d", m.Body[0], first)
 	}
 	f.emit("NotificationClosed", "uu", first, uint32(3))
 	f.emit("ActionInvoked", "us", first, "default")
