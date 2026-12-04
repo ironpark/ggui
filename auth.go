@@ -1,0 +1,266 @@
+package ggui
+
+import (
+	"context"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"weak"
+
+	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/ggwd"
+	"github.com/ironpark/ggwd/native"
+)
+
+type windowAuthState struct {
+	override platform.Authenticator
+	released atomic.Bool
+	nextID   uint64
+	cancels  map[uint64]context.CancelFunc
+}
+
+var (
+	authMu      sync.Mutex
+	appAuths    = map[*App]platform.Authenticator{}
+	windowAuths = map[*Window]*windowAuthState{}
+	probeAuths  = map[weak.Pointer[Probe]]platform.Authenticator{}
+)
+
+func init() {
+	registerWindowReleasingHook(releaseWindowAuth)
+	registerAppClosedHook(releaseAppAuth)
+}
+
+func ensureWindowAuthStateLocked(w *Window) *windowAuthState {
+	st := windowAuths[w]
+	if st == nil {
+		st = &windowAuthState{cancels: map[uint64]context.CancelFunc{}}
+		windowAuths[w] = st
+	}
+	return st
+}
+
+func releaseWindowAuth(w *Window) {
+	authMu.Lock()
+	st := windowAuths[w]
+	delete(windowAuths, w)
+	var cancels []context.CancelFunc
+	if st != nil {
+		st.released.Store(true)
+		for _, c := range st.cancels {
+			cancels = append(cancels, c)
+		}
+		clear(st.cancels)
+	}
+	authMu.Unlock()
+	for _, c := range cancels {
+		c()
+	}
+}
+
+func releaseAppAuth(a *App) {
+	authMu.Lock()
+	delete(appAuths, a)
+	authMu.Unlock()
+}
+
+func cleanupProbeAuth(wp weak.Pointer[Probe]) {
+	authMu.Lock()
+	delete(probeAuths, wp)
+	authMu.Unlock()
+}
+
+// Authenticator returns the local authenticator for w: any per-window override
+// installed by Window.SetAuthenticator, else any app-wide override installed
+// by App.SetAuthenticator, else the platform's native authenticator bound to w.
+func (w *Window) Authenticator() platform.Authenticator {
+	if w == nil {
+		return platform.NativeAuthenticator()
+	}
+	authMu.Lock()
+	if st := windowAuths[w]; st != nil && st.override != nil {
+		a := st.override
+		authMu.Unlock()
+		return a
+	}
+	if w.app != nil {
+		if a := appAuths[w.app]; a != nil {
+			authMu.Unlock()
+			return a
+		}
+	}
+	authMu.Unlock()
+	return platform.NativeAuthenticatorForWindow(w.nativeAuthWindowHandle)
+}
+
+func (w *Window) nativeAuthWindowHandle() uintptr {
+	if w == nil || w.Closed() {
+		return 0
+	}
+	var handle uintptr
+	ggwd.RunOnMainThread(func() {
+		if w.Closed() {
+			return
+		}
+		if nw := w.window.Load(); nw != nil {
+			handle = native.Handle(nw)
+		}
+	})
+	return handle
+}
+
+// SetAuthenticator installs a per-window Authenticator override. Passing nil
+// clears the override so the window falls back to the App override or native
+// platform authenticator.
+func (w *Window) SetAuthenticator(a platform.Authenticator) *Window {
+	if w == nil {
+		return nil
+	}
+	authMu.Lock()
+	defer authMu.Unlock()
+	if a == nil {
+		if st := windowAuths[w]; st != nil {
+			st.override = nil
+			if len(st.cancels) == 0 {
+				delete(windowAuths, w)
+			}
+		}
+		return w
+	}
+	if w.Closed() {
+		return w
+	}
+	ensureWindowAuthStateLocked(w).override = a
+	return w
+}
+
+// SetAuthenticator installs an app-wide Authenticator override inherited by
+// every window of a unless overridden on a specific window. Passing nil clears
+// the override so windows fall back to the native platform authenticator.
+func (a *App) SetAuthenticator(auth platform.Authenticator) *App {
+	if a == nil {
+		return nil
+	}
+	authMu.Lock()
+	if auth == nil || a.quit.Load() {
+		delete(appAuths, a)
+	} else {
+		appAuths[a] = auth
+	}
+	authMu.Unlock()
+	return a
+}
+
+// Authenticate runs w.Authenticator().Authenticate asynchronously off the UI
+// thread and delivers the result to done on the UI thread.
+//
+// The derived context is canceled automatically if w closes while
+// authentication is in flight; in that case done is delivered via the owning
+// App's post queue if the app still has surviving windows.
+func (w *Window) Authenticate(ctx context.Context, reason string, done func(error)) {
+	if w == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if w.Closed() {
+		if done != nil {
+			err := ctx.Err()
+			if err == nil {
+				err = context.Canceled
+			}
+			if w.app != nil {
+				w.app.postApp(func() { done(err) })
+			}
+		}
+		return
+	}
+
+	auth := w.Authenticator()
+	childCtx, cancel := context.WithCancel(ctx)
+
+	authMu.Lock()
+	if w.Closed() {
+		authMu.Unlock()
+		cancel()
+		if done != nil {
+			err := ctx.Err()
+			if err == nil {
+				err = context.Canceled
+			}
+			if w.app != nil {
+				w.app.postApp(func() { done(err) })
+			}
+		}
+		return
+	}
+	st := ensureWindowAuthStateLocked(w)
+	st.nextID++
+	id := st.nextID
+	st.cancels[id] = cancel
+	authMu.Unlock()
+
+	go func() {
+		defer func() {
+			cancel()
+			authMu.Lock()
+			if cur := windowAuths[w]; cur == st {
+				delete(st.cancels, id)
+				if st.override == nil && len(st.cancels) == 0 {
+					delete(windowAuths, w)
+				}
+			}
+			authMu.Unlock()
+		}()
+
+		err := auth.Authenticate(childCtx, reason)
+		if done == nil {
+			return
+		}
+		deliver := func() { done(err) }
+		if st.released.Load() || !w.tryPost(deliver) {
+			if w.app != nil {
+				w.app.postApp(deliver)
+			}
+		}
+	}()
+}
+
+// Authenticator returns the probe's Authenticator, lazily installing a fresh
+// *platform.StubAuthenticator{Available: true} per Probe.
+func (p *Probe) Authenticator() platform.Authenticator {
+	if p == nil {
+		return &platform.StubAuthenticator{Available: true}
+	}
+	wp := weak.Make(p)
+	authMu.Lock()
+	a := probeAuths[wp]
+	if a == nil {
+		a = &platform.StubAuthenticator{Available: true}
+		probeAuths[wp] = a
+		runtime.AddCleanup(p, cleanupProbeAuth, wp)
+	}
+	authMu.Unlock()
+	return a
+}
+
+// SetAuthenticator replaces the probe's Authenticator. Passing nil installs a
+// fresh *platform.StubAuthenticator{Available: true}.
+func (p *Probe) SetAuthenticator(a platform.Authenticator) *Probe {
+	if p == nil {
+		return nil
+	}
+	if a == nil {
+		a = &platform.StubAuthenticator{Available: true}
+	}
+	wp := weak.Make(p)
+	authMu.Lock()
+	_, existed := probeAuths[wp]
+	probeAuths[wp] = a
+	if !existed {
+		runtime.AddCleanup(p, cleanupProbeAuth, wp)
+	}
+	authMu.Unlock()
+	return p
+}
