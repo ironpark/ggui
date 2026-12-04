@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"fmt"
 	"sync"
 
 	"github.com/ironpark/ggui/internal/platform/taskbar"
@@ -23,6 +24,24 @@ const (
 	// ProgressError shows an errored progress bar (red where supported).
 	ProgressError
 )
+
+// String returns a human-readable name for s.
+func (s ProgressState) String() string {
+	switch s {
+	case ProgressNone:
+		return "None"
+	case ProgressNormal:
+		return "Normal"
+	case ProgressIndeterminate:
+		return "Indeterminate"
+	case ProgressPaused:
+		return "Paused"
+	case ProgressError:
+		return "Error"
+	default:
+		return fmt.Sprintf("ProgressState(%d)", s)
+	}
+}
 
 // Test seams for injecting fake taskbar calls in unit tests.
 var (

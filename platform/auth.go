@@ -61,7 +61,10 @@ func (n nativeAuthenticator) Authenticate(ctx context.Context, reason string) er
 }
 
 // StubAuthenticator is an in-memory Authenticator for tests. Its methods are
-// safe for concurrent use.
+// safe for concurrent use. Configure Available and Err before starting
+// concurrent or asynchronous Authenticate calls, and read recorded reasons
+// via RecordedCalls rather than accessing Calls directly while Authenticate
+// may be running.
 type StubAuthenticator struct {
 	mu        sync.Mutex
 	Available bool

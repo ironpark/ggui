@@ -39,6 +39,10 @@ type DragSourceWidget[T any] struct {
 // DragSource makes child draggable with value. The child keeps its clicks;
 // moving the pointer a few pixels with the button down starts the drag,
 // which shows a faded copy of the child under the pointer.
+//
+// Passing a ggui.FileDrag (or *ggui.FileDrag) as value promotes the drag at
+// the threshold directly into a native OS outbound file drag (Finder,
+// Explorer, or X11 file manager) instead of an in-app drag.
 func DragSource[T any](child ggui.Widget, value T) *DragSourceWidget[T] {
 	return &DragSourceWidget[T]{child: child, value: value}
 }

@@ -667,6 +667,18 @@ restores the default (inheriting the app's store on a window, or a fresh
 available (a headless Linux session, a browser, or a test touching the system
 store directly), calls return an error wrapping `keychain.ErrUnavailable`.
 
+## Desktop integration services
+
+- **Deep links and file associations**: `App.OnOpenURL(fn)` and `App.OnOpenFiles(fn)` deliver incoming URLs and opened files on the UI thread, buffering cold-launch events until the app starts and a handler is registered. On Windows and Linux they also integrate with `App.SingleInstance` (which accepts a `nil` callback when only URL/file dispatch is needed).
+- **Global shortcuts**: `App.GlobalShortcut(chord, fn)` registers a system-wide hotkey active even when the app is unfocused or hidden in the tray, returning a `*GlobalShortcutHandle` with `Remove()` and `Chord()`. Check `GlobalShortcutSupported()` before offering the feature; registration is available from `App.Setup` onward.
+- **Dock / taskbar badge and progress**: `App.SetBadge(label)` sets the app icon badge (`""` clears), and `Window.SetProgress(state, value)` shows task progress (`ProgressNone`, `ProgressNormal`, `ProgressIndeterminate`, `ProgressPaused`, `ProgressError`).
+- **Move to trash**: `platform.MoveToTrash(path)` moves a file or directory to the OS trash/recycle bin without falling back to permanent deletion.
+- **System preferences and power**: `SystemReducedMotion()`, `SystemHighContrast()`, `SystemAccentColor()` (`A == 0` when unavailable), and `SystemPowerSource()` (`PowerUnknown` / `PowerAC` / `PowerBattery`) expose live reactive `Readable[T]` signals. `App.OnPowerEvent(fn)` reports suspend, resume, and screen lock/unlock transitions; `platform.PreventSleep(kind, reason)` inhibits idle or display sleep until its release callback runs.
+- **Subscription cleanup**: `App.OnOpenURL`, `App.OnOpenFiles`, and `App.OnPowerEvent` each return an idempotent unsubscribe `func()`. When called inside a live reactive owner (such as a secondary window's `Setup`), cleanup is also registered automatically via `OnCleanup`; otherwise the subscription lasts until `App.Close()`.
+- **Standard app directories and shell environment**: `platform.AppDirs(id)` and `ggui.AppDirs()` return OS-standard `Config`, `Data`, `Cache`, and `Logs` directories without creating them. `platform.ShellEnv(ctx)` and `platform.LoadShellEnv()` recover login-shell `PATH` and environment variables when a GUI app is launched from Finder/Dock/desktop launcher (or refresh `PATH` from the Windows environment block).
+- **Local user authentication**: `Window.Authenticate(ctx, reason, done)` / `Probe.Authenticate(...)` prompt via Touch ID / Windows Hello off the UI thread and post the result back to the UI thread. Use `CurrentAuthenticator()` or `AuthHost` in widgets, and `App.SetAuthenticator` / `Window.SetAuthenticator` / `Probe.SetAuthenticator` with `platform.StubAuthenticator` in tests.
+- **Outbound file drag**: `ggui.StartFileDrag(d)` / `Window.StartFileDrag(d)` starts a copy-only OS file drag to Finder, Explorer, or an X11 file manager, or pass a `ggui.FileDrag` value directly to `widget.DragSource` to promote automatically at the drag threshold.
+
 ## Platform support
 
 | Feature | macOS | Windows | Linux | Browser |
@@ -680,7 +692,18 @@ store directly), calls return an error wrapping `keychain.ErrUnavailable`.
 | Clipboard | Pasteboard API | Clipboard API | X11 `CLIPBOARD` selection | Paste events and `navigator.clipboard` |
 | Keychain (`Host.Keychain`) | macOS Keychain | Credential Manager | Secret Service over D-Bus | No (`keychain.ErrUnavailable`) |
 | `SystemDark` | Yes | Yes | Yes | Yes |
+| `SystemReducedMotion` / `SystemHighContrast` / `SystemAccentColor` | NSWorkspace / NSColor | SPI / WinRT UISettings | XDG Settings Portal | `matchMedia` (no accent) |
 | `SingleInstance` | Yes | Yes | Yes | Every tab is one |
+| `App.OnOpenURL` / `App.OnOpenFiles` | Apple Events (`GURL`/`odoc`) | `os.Args` + `SingleInstance` | `os.Args`/`%U` + `SingleInstance` | No-op |
+| `App.GlobalShortcut` | Carbon `RegisterEventHotKey` | `RegisterHotKey` | X11 `GrabKey` (No on Wayland) | No (`ErrUnsupported`) |
+| `App.SetBadge` / `Window.SetProgress` | Dock tile badge & bar | `ITaskbarList3` overlay & bar | `LauncherEntry` D-Bus signal | No-op |
+| `platform.MoveToTrash` | `NSFileManager.trashItemAtURL:` | `IFileOperation` (recycle-only) | FreeDesktop Trash Spec 1.0 | No (`ErrUnsupported`) |
+| `platform.PreventSleep` | IOKit `IOPMAssertion` | `PowerCreateRequest` | Portal / GNOME / ScreenSaver D-Bus | No (`ErrUnsupported`) |
+| `SystemPowerSource` / `App.OnPowerEvent` | IOKit / NSWorkspace | `WM_POWERBROADCAST` / WTS | `login1` / `UPower` / ScreenSaver D-Bus | No-op (`PowerUnknown`) |
+| `platform.AppDirs` / `ggui.AppDirs` | `~/Library/...` | `%APPDATA%` / `%LOCALAPPDATA%` | XDG Base Directory Spec | No (`ErrUnsupported`) |
+| `platform.ShellEnv` / `LoadShellEnv` | Login shell probe | `CreateEnvironmentBlock` | Login shell probe | No (`ErrUnsupported`) |
+| `Window.Authenticate` / `platform.Authenticator` | Touch ID / passcode (`LAContext`) | Windows Hello (Win11 22000+) | No (`ErrUnsupported`) | No (`ErrUnsupported`) |
+| `StartFileDrag` / `Window.StartFileDrag` | `NSDraggingSession` (copy) | `SHDoDragDrop` (copy) | X11 XDND v5 (copy) | No (`ErrUnsupported`) |
 | `platform.SystemLanguages` | Yes | Yes | Environment | `navigator.languages` |
 | `platform.SetOpenAtLogin` | LaunchAgent | `Run` key | XDG autostart | No |
 | `Notify` | UserNotifications in a bundle, else `osascript` | Toasts | freedesktop service over D-Bus | Notification API |

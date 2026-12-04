@@ -332,3 +332,59 @@ func TestWindowReleaseTombstoneRejectsPostReleaseCalls(t *testing.T) {
 		t.Fatal("done callback did not run")
 	}
 }
+
+func TestCurrentAuthenticatorAndProbeAuthenticate(t *testing.T) {
+	// Outside any host, falls back to platform.NativeAuthenticator().
+	if CurrentAuthenticator() == nil {
+		t.Fatal("CurrentAuthenticator() outside host returned nil")
+	}
+
+	stub := &platform.StubAuthenticator{Available: true}
+	var seen platform.Authenticator
+	p := ProbeBuilder(func() Widget {
+		seen = CurrentAuthenticator()
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(Size{}) }, func(*Canvas, Rect) {})
+	}, Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+
+	// Default stub installed lazily before SetAuthenticator.
+	if seen == nil {
+		t.Fatal("CurrentAuthenticator() inside Probe returned nil")
+	}
+
+	p.SetAuthenticator(stub)
+	var inside platform.Authenticator
+	p.Post(func() {
+		inside = CurrentAuthenticator()
+	})
+	p.Frame()
+	if inside != stub {
+		t.Fatalf("CurrentAuthenticator() = %T, want installed *StubAuthenticator", inside)
+	}
+
+	// Probe.Authenticate runs off-thread and delivers on the UI thread via Frame.
+	gotErr := make(chan error, 1)
+	p.Authenticate(context.Background(), "Unlock vault", func(err error) {
+		gotErr <- err
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		p.Frame()
+		select {
+		case err := <-gotErr:
+			if err != nil {
+				t.Fatalf("Probe.Authenticate err = %v, want nil", err)
+			}
+			calls := stub.RecordedCalls()
+			if len(calls) != 1 || calls[0] != "Unlock vault" {
+				t.Fatalf("RecordedCalls = %v, want [Unlock vault]", calls)
+			}
+			return
+		default:
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	t.Fatal("timed out waiting for Probe.Authenticate callback")
+}

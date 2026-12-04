@@ -21,6 +21,18 @@ const (
 	SleepDisplay
 )
 
+// String returns a human-readable name for k.
+func (k SleepKind) String() string {
+	switch k {
+	case SleepIdle:
+		return "Idle"
+	case SleepDisplay:
+		return "Display"
+	default:
+		return fmt.Sprintf("SleepKind(%d)", k)
+	}
+}
+
 const (
 	defaultSleepReason = "ggui application activity"
 
@@ -43,6 +55,7 @@ const (
 var (
 	sleepDBusReconnectInitial = 200 * time.Millisecond
 	sleepDBusReconnectMax     = 5 * time.Second
+	sleepDBusOnReacquired     func()
 )
 
 // PreventSleep asks the operating system to keep the system (and optionally
@@ -241,6 +254,9 @@ func preventSleepDBusManaged(dial func() (*dbus.Conn, error), kind SleepKind, ap
 						activeConn = newConn
 						activeUninh = newUninh
 						mu.Unlock()
+						if sleepDBusOnReacquired != nil {
+							sleepDBusOnReacquired()
+						}
 						break
 					}
 					_ = newConn.Close()

@@ -465,4 +465,40 @@ func TestStartFileDragInsideDragMovedReentrancySafety(t *testing.T) {
 			t.Fatalf("after move 2: hoverEvents = %v, want [true, false]", target.hoverEvents)
 		}
 	})
+
+	t.Run("package StartFileDrag helper", func(t *testing.T) {
+		// Outside any running host -> platform.ErrNotRunning.
+		if err := StartFileDrag(FileDrag{Paths: []string{fileA}}); !errors.Is(err, platform.ErrNotRunning) {
+			t.Fatalf("StartFileDrag outside host = %v, want ErrNotRunning", err)
+		}
+
+		var gotErr error
+		p := NewProbe(FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(Size{}) }, func(*Canvas, Rect) {}), Sz(100, 100))
+		defer p.Close()
+		p.Post(func() {
+			gotErr = StartFileDrag(FileDrag{Paths: []string{fileA}})
+		})
+		p.Frame()
+		if gotErr != nil {
+			t.Fatalf("StartFileDrag inside Probe = %v, want nil", gotErr)
+		}
+		if drags := p.FileDrags(); len(drags) != 1 || len(drags[0].Paths) != 1 {
+			t.Fatalf("Probe.FileDrags = %+v, want 1 drag", drags)
+		}
+	})
+
+	t.Run("enum String methods", func(t *testing.T) {
+		if got := ProgressNormal.String(); got != "Normal" {
+			t.Fatalf("ProgressNormal.String() = %q", got)
+		}
+		if got := PowerBattery.String(); got != "Battery" {
+			t.Fatalf("PowerBattery.String() = %q", got)
+		}
+		if got := PowerResume.String(); got != "Resume" {
+			t.Fatalf("PowerResume.String() = %q", got)
+		}
+		if got := platform.SleepDisplay.String(); got != "Display" {
+			t.Fatalf("SleepDisplay.String() = %q", got)
+		}
+	})
 }

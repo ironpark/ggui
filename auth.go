@@ -7,10 +7,49 @@ import (
 	"sync/atomic"
 	"weak"
 
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
 )
+
+// AuthHost is the optional sub-interface implemented by App, Window, and Probe
+// for local user authentication (Touch ID / Windows Hello) without growing Host.
+type AuthHost interface {
+	// Authenticator returns the host's Authenticator: native under a Window
+	// (unless overridden) and an isolated *platform.StubAuthenticator under a Probe.
+	Authenticator() platform.Authenticator
+	// Authenticate runs Authenticator().Authenticate off the UI thread and
+	// delivers the result to done on the UI thread.
+	Authenticate(ctx context.Context, reason string, done func(error))
+}
+
+var (
+	_ AuthHost = (*App)(nil)
+	_ AuthHost = (*Window)(nil)
+	_ AuthHost = (*Probe)(nil)
+)
+
+// CurrentAuthenticator returns the Authenticator of the active Host — the
+// Window or Probe that owns the current reactive computation, or else the one
+// whose frame is running — falling back to platform.NativeAuthenticator()
+// outside any live window or probe.
+//
+// Call CurrentAuthenticator on the UI thread (during Setup, build, or a
+// handler) and pass the returned Authenticator into Async or a goroutine.
+func CurrentAuthenticator() platform.Authenticator {
+	if l := loopOf(reactive.CurrentOwner()); l != nil && !l.closed && l.host != nil {
+		if ah, ok := l.host.(AuthHost); ok {
+			return ah.Authenticator()
+		}
+	}
+	if l := runningLoop(); l != nil && !l.closed && l.host != nil {
+		if ah, ok := l.host.(AuthHost); ok {
+			return ah.Authenticator()
+		}
+	}
+	return platform.NativeAuthenticator()
+}
 
 type windowAuthState struct {
 	override platform.Authenticator
@@ -303,4 +342,37 @@ func (p *Probe) SetAuthenticator(a platform.Authenticator) *Probe {
 	}
 	authMu.Unlock()
 	return p
+}
+
+// Authenticate runs p.Authenticator().Authenticate asynchronously off the UI
+// thread and delivers the result to done on the probe's next frame, matching
+// Window.Authenticate.
+func (p *Probe) Authenticate(ctx context.Context, reason string, done func(error)) {
+	if p == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	p.postMu.Lock()
+	closed := p.closed
+	p.postMu.Unlock()
+	if closed {
+		if done != nil {
+			err := ctx.Err()
+			if err == nil {
+				err = context.Canceled
+			}
+			done(err)
+		}
+		return
+	}
+	auth := p.Authenticator()
+	go func() {
+		err := auth.Authenticate(ctx, reason)
+		if done == nil {
+			return
+		}
+		p.tryPost(func() { done(err) })
+	}()
 }

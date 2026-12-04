@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,20 @@ const (
 	PowerBattery
 )
 
+// String returns a human-readable name for s.
+func (s PowerSource) String() string {
+	switch s {
+	case PowerUnknown:
+		return "Unknown"
+	case PowerAC:
+		return "AC"
+	case PowerBattery:
+		return "Battery"
+	default:
+		return fmt.Sprintf("PowerSource(%d)", s)
+	}
+}
+
 // PowerEventKind identifies a system power or screen-lock transition.
 type PowerEventKind uint8
 
@@ -27,6 +42,22 @@ const (
 	PowerLockScreen
 	PowerUnlockScreen
 )
+
+// String returns a human-readable name for k.
+func (k PowerEventKind) String() string {
+	switch k {
+	case PowerSuspend:
+		return "Suspend"
+	case PowerResume:
+		return "Resume"
+	case PowerLockScreen:
+		return "LockScreen"
+	case PowerUnlockScreen:
+		return "UnlockScreen"
+	default:
+		return fmt.Sprintf("PowerEventKind(%d)", k)
+	}
+}
 
 // PowerEvent is delivered to App.OnPowerEvent handlers when the system
 // suspends, resumes, locks the screen, or unlocks the screen.

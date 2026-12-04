@@ -311,12 +311,20 @@ func TestPreventSleepDBusAllFailReturnsUnsupported(t *testing.T) {
 
 func TestPreventSleepDBusReconnectsOnBusRestart(t *testing.T) {
 	// Mutates package backoff vars briefly, so do not run in parallel.
-	origInit, origMax := sleepDBusReconnectInitial, sleepDBusReconnectMax
+	origInit, origMax, origHook := sleepDBusReconnectInitial, sleepDBusReconnectMax, sleepDBusOnReacquired
 	sleepDBusReconnectInitial = 5 * time.Millisecond
 	sleepDBusReconnectMax = 20 * time.Millisecond
+	reacquired := make(chan struct{}, 1)
+	sleepDBusOnReacquired = func() {
+		select {
+		case reacquired <- struct{}{}:
+		default:
+		}
+	}
 	t.Cleanup(func() {
 		sleepDBusReconnectInitial = origInit
 		sleepDBusReconnectMax = origMax
+		sleepDBusOnReacquired = origHook
 	})
 
 	const (
@@ -324,7 +332,6 @@ func TestPreventSleepDBusReconnectsOnBusRestart(t *testing.T) {
 		req2 = "/org/freedesktop/portal/desktop/request/1_42/req2"
 	)
 
-	reacquired := make(chan struct{}, 1)
 	closedSecond := make(chan string, 1)
 
 	var srvSerial atomic.Uint32
@@ -352,12 +359,7 @@ func TestPreventSleepDBusReconnectsOnBusRestart(t *testing.T) {
 	}
 
 	conn1, srv1 := startFakeSleepBusWithServer(t, handlerFor(req1, nil))
-	conn2, _ := startFakeSleepBusWithServer(t, handlerFor(req2, func() {
-		select {
-		case reacquired <- struct{}{}:
-		default:
-		}
-	}))
+	conn2, _ := startFakeSleepBusWithServer(t, handlerFor(req2, nil))
 
 	var dialAttempt atomic.Int32
 	dial := func() (*dbus.Conn, error) {

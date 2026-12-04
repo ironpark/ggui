@@ -1,7 +1,8 @@
 // Package platform is the platform beneath a ggui app: the services an
 // application asks of the desktop it runs on rather than of its own
 // window: the native file and message dialogs, the clipboard, OpenURL,
-// Reveal, ClaimInstance, SystemLanguages, SetOpenAtLogin, OpenAtLogin,
+// Reveal, MoveToTrash, AppDirs, ShellEnv, LoadShellEnv, PreventSleep,
+// Authenticator, ClaimInstance, SystemLanguages, SetOpenAtLogin, OpenAtLogin,
 // and BundleID; what belongs here is anything whose answer comes from the
 // operating system.
 //
@@ -64,10 +65,10 @@ type FileDialog struct {
 // ErrCanceled is returned when the user closes a dialog without choosing.
 var ErrCanceled = errors.New("platform: canceled")
 
-// ErrNotRunning is returned by a dialog asked for while no App window is
-// open to run it: before Run, or from Setup, which runs before the window
-// it sets up exists.
-var ErrNotRunning = errors.New("platform: no running app to show the dialog")
+// ErrNotRunning is returned by a platform service (such as a dialog, global
+// shortcut, or file drag) asked for while no App or window is running: before
+// Run, after Close, or from Setup where a window does not yet exist.
+var ErrNotRunning = errors.New("platform: no running app")
 
 // ErrUnsupported is returned where the platform does not support the
 // requested service. It wraps errors.ErrUnsupported.

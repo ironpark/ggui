@@ -26,6 +26,16 @@ var (
 )
 
 // FileDrag describes an outbound OS file drag (copy-only).
+//
+// Pass a FileDrag directly to StartFileDrag / Window.StartFileDrag inside a
+// pointer handler, or pass a FileDrag (or *FileDrag) as the value of
+// widget.DragSource so moving past the drag threshold promotes automatically
+// into a native OS file drag:
+//
+//	widget.DragSource(row, ggui.FileDrag{
+//		Paths: []string{item.Path},
+//		OnEnd: func(dropped bool) { ... },
+//	})
 type FileDrag struct {
 	// Paths are files or directories to drag out (resolved to absolute paths; must exist).
 	Paths []string
@@ -44,9 +54,25 @@ type FileDragHost interface {
 }
 
 var (
+	_ FileDragHost = (*App)(nil)
 	_ FileDragHost = (*Window)(nil)
 	_ FileDragHost = (*Probe)(nil)
 )
+
+// StartFileDrag starts an outbound OS file drag on the active Host (Window or
+// Probe). It is a convenience for widgets and pointer handlers that do not hold
+// a *Window directly; outside any running host it returns platform.ErrNotRunning.
+func StartFileDrag(d FileDrag) error {
+	h, ok := LookupHost()
+	if !ok {
+		return platform.ErrNotRunning
+	}
+	fh, ok := h.(FileDragHost)
+	if !ok || fh == nil {
+		return platform.ErrUnsupported
+	}
+	return fh.StartFileDrag(d)
+}
 
 type windowFileDragState struct {
 	active bool
