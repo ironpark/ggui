@@ -74,6 +74,7 @@ func expand(path string, ig *watch.Ignore) []string {
 		return []string{path}
 	}
 	var all []string
+	var isDirs []bool
 	filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil //nolint:nilerr // an unreadable entry is skipped; the walk goes on
@@ -85,18 +86,19 @@ func expand(path string, ig *watch.Ignore) []string {
 				}
 				return nil
 			}
-			if d.IsDir() && ig != nil && ig.Ignored(p) {
+			if d.IsDir() && ig != nil && ig.Ignored(p, true) {
 				return filepath.SkipDir
 			}
 		}
 		all = append(all, p)
+		isDirs = append(isDirs, d.IsDir())
 		return nil
 	})
 	if len(all) <= 1 {
 		return all
 	}
 	// Asked all at once: git answers for a whole tree in one run.
-	ignored := ig.Filter(all[1:])
+	ignored := ig.Filter(all[1:], isDirs[1:])
 	out := all[:1]
 	skip := make(map[string]bool)
 	for i, p := range all[1:] {

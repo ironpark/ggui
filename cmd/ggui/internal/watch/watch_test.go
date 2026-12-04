@@ -309,11 +309,13 @@ func TestClassifyWaitsOutATruncatedSave(t *testing.T) {
 	const src = "package main\n\nfunc main() {}\n"
 	touch(t, path, src)
 	w := New([]string{path}, Options{Steady: 2 * time.Second})
-	// Wait deterministically for New's background fingerprint goroutine:
-	// Run with a canceled context returns once background work finishes.
-	doneCtx, cancel := context.WithCancel(context.Background())
-	cancel()
-	w.fs.Run(doneCtx, nil)
+	t.Cleanup(w.fs.Close)
+	// Seed the baseline content fingerprint synchronously via Sync (in fswatch
+	// v0.5+, Run with a canceled context cancels background fingerprinting).
+	touch(t, path, src+"\n")
+	if _, err := w.fs.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
 	touch(t, path, "")
 	done := make(chan error, 1)
@@ -354,7 +356,7 @@ func TestIgnore(t *testing.T) {
 		{"node_modules/x.js", true, true}, // outside a work tree, the fallback
 	} {
 		p := filepath.Join(root, filepath.FromSlash(c.path))
-		if got := ig.Ignored(p); got != c.git {
+		if got := ig.Ignored(p, false); got != c.git {
 			t.Errorf("%s: ignored = %v, want %v", c.path, got, c.git)
 		}
 		if got := ig.entry(p, false); got != c.entry {
@@ -362,7 +364,7 @@ func TestIgnore(t *testing.T) {
 		}
 	}
 	var none *Ignore
-	if none.Ignored("/x/.git/HEAD") || none.entry("/x/.git", true) {
+	if none.Ignored("/x/.git/HEAD", false) || none.entry("/x/.git", true) {
 		t.Error("nil Ignore ignored a path")
 	}
 	none.Reset()

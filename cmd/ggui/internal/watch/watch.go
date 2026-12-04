@@ -98,20 +98,28 @@ func (ig *Ignore) Reset() {
 }
 
 // Ignored reports whether path is ignored.
-func (ig *Ignore) Ignored(path string) bool {
+func (ig *Ignore) Ignored(path string, isDir bool) bool {
 	if ig == nil {
 		return false
 	}
-	return ig.git.Ignored(path)
+	return ig.git.Ignore(path, isDir)
 }
 
 // Filter reports, for each of paths, whether it is ignored, asking git
-// once for each work tree.
-func (ig *Ignore) Filter(paths []string) []bool {
+// once for each work tree. isDir, when non-nil, gives whether each path is
+// a directory so directory-only gitignore rules match accurately.
+func (ig *Ignore) Filter(paths []string, isDir []bool) []bool {
 	if ig == nil {
 		return make([]bool, len(paths))
 	}
-	return ig.git.IgnoredAll(paths)
+	entries := make([]fswatch.IgnorePath, len(paths))
+	for i, p := range paths {
+		entries[i] = fswatch.IgnorePath{
+			Path:  p,
+			IsDir: i < len(isDir) && isDir[i],
+		}
+	}
+	return ig.git.IgnoreAll(entries)
 }
 
 func (ig *Ignore) entry(path string, isDir bool) bool {
@@ -173,7 +181,7 @@ func New(paths []string, o Options) *Watcher {
 		Settle:   o.Settle,
 		Steady:   o.Steady,
 		Poll:     o.Poll,
-		Rescan:   o.SafetyNet,
+		Sweep:    o.SafetyNet,
 		NoNotify: poll,
 		Logf:     o.Logf,
 		Tracef:   o.Tracef,
@@ -253,10 +261,12 @@ func (w *Watcher) classify(b fswatch.Batch) (real, cosmetic, dirs []string, list
 // built from, and a file that came or went changed its directory.
 func (w *Watcher) outside(events []fswatch.Event) (dirs []string, list bool) {
 	paths := make([]string, len(events))
+	isDirs := make([]bool, len(events))
 	for i, e := range events {
 		paths[i] = e.Path
+		isDirs[i] = e.Dir
 	}
-	ignored := w.o.Ignore.Filter(paths)
+	ignored := w.o.Ignore.Filter(paths, isDirs)
 	for i, e := range events {
 		switch {
 		case ignored[i]:
