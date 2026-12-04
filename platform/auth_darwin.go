@@ -15,6 +15,9 @@ import (
 )
 
 const (
+	// LAErrorDomain from LocalAuthentication/LAError.h.
+	laErrorDomain = "com.apple.LocalAuthentication"
+
 	// LAPolicyDeviceOwnerAuthentication: Touch ID / Apple Watch / device passcode fallback.
 	laPolicyDeviceOwnerAuthentication int = 2
 
@@ -55,7 +58,7 @@ func loadLAContextClass() objc.ID {
 	return laClass
 }
 
-func nativeCanAuthenticate() bool {
+func nativeCanAuthenticate(_ func() uintptr) bool {
 	cls := loadLAContextClass()
 	if cls == 0 {
 		return false
@@ -138,6 +141,7 @@ func nativeAuthenticate(ctx context.Context, reason string, _ func() uintptr) er
 	ch := make(chan laAuthResult, 1)
 	replyDone := make(chan struct{})
 	block := objc.NewBlock(func(_ objc.Block, ok bool, nsErr objc.ID) {
+		defer close(replyDone)
 		res := laAuthResult{ok: ok}
 		if nsErr != 0 {
 			res.domain = cocoa.GoString(nsErr.Send(selErrorDomain))
@@ -145,7 +149,6 @@ func nativeAuthenticate(ctx context.Context, reason string, _ func() uintptr) er
 			res.desc = cocoa.GoString(nsErr.Send(selLocalizedDescription))
 		}
 		ch <- res
-		close(replyDone)
 	})
 
 	// Keep laCtx (second ref) and block alive until after the reply callback
@@ -177,14 +180,14 @@ func nativeAuthenticate(ctx context.Context, reason string, _ func() uintptr) er
 }
 
 func mapLACanEvaluateError(res laAuthResult) error {
-	if mapped := mapLAErrorCode(res.code); mapped == ErrAuthUnavailable || mapped == ErrAuthFailed {
+	if mapped := mapLAErrorCode(res.domain, res.code); mapped == ErrAuthUnavailable || mapped == ErrAuthFailed {
 		return mapped
 	}
 	return ErrAuthUnavailable
 }
 
 func mapLAError(domain string, code int, desc string) error {
-	if mapped := mapLAErrorCode(code); mapped != nil {
+	if mapped := mapLAErrorCode(domain, code); mapped != nil {
 		return mapped
 	}
 	if desc != "" {
@@ -193,7 +196,10 @@ func mapLAError(domain string, code int, desc string) error {
 	return fmt.Errorf("%w: local authentication error %s (%d)", ErrAuthFailed, domain, code)
 }
 
-func mapLAErrorCode(code int) error {
+func mapLAErrorCode(domain string, code int) error {
+	if domain != laErrorDomain {
+		return nil
+	}
 	switch code {
 	case laErrorUserCancel, laErrorSystemCancel, laErrorAppCancel:
 		return ErrCanceled

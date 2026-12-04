@@ -47,7 +47,7 @@ type nativeAuthenticator struct {
 }
 
 func (n nativeAuthenticator) CanAuthenticate() bool {
-	return nativeCanAuthenticate()
+	return nativeCanAuthenticate(n.window)
 }
 
 func (n nativeAuthenticator) Authenticate(ctx context.Context, reason string) error {

@@ -57,6 +57,7 @@ func preventSleep(kind SleepKind, reason string) (func(), error) {
 		simpleReasonString: reasonPtr,
 	}
 	handle, _, callErr := procPowerCreateRequest.Call(uintptr(unsafe.Pointer(&ctx)))
+	runtime.KeepAlive(&ctx)
 	runtime.KeepAlive(reasonPtr)
 	if handle == 0 || handle == uintptr(windows.InvalidHandle) {
 		return nil, fmt.Errorf("platform: PowerCreateRequest: %w", callErr)

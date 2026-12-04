@@ -20,10 +20,11 @@ type windowAuthState struct {
 }
 
 var (
-	authMu      sync.Mutex
-	appAuths    = map[*App]platform.Authenticator{}
-	windowAuths = map[*Window]*windowAuthState{}
-	probeAuths  = map[weak.Pointer[Probe]]platform.Authenticator{}
+	authMu          sync.Mutex
+	appAuths        = map[*App]platform.Authenticator{}
+	windowAuths     = map[*Window]*windowAuthState{}
+	releasedWindows = map[weak.Pointer[Window]]struct{}{}
+	probeAuths      = map[weak.Pointer[Probe]]platform.Authenticator{}
 )
 
 func init() {
@@ -40,8 +41,24 @@ func ensureWindowAuthStateLocked(w *Window) *windowAuthState {
 	return st
 }
 
+func isWindowAuthReleasedLocked(w *Window) bool {
+	if w == nil {
+		return true
+	}
+	_, ok := releasedWindows[weak.Make(w)]
+	return ok
+}
+
 func releaseWindowAuth(w *Window) {
+	if w == nil {
+		return
+	}
+	wp := weak.Make(w)
 	authMu.Lock()
+	if _, already := releasedWindows[wp]; !already {
+		releasedWindows[wp] = struct{}{}
+		runtime.AddCleanup(w, cleanupReleasedWindow, wp)
+	}
 	st := windowAuths[w]
 	delete(windowAuths, w)
 	var cancels []context.CancelFunc
@@ -56,6 +73,12 @@ func releaseWindowAuth(w *Window) {
 	for _, c := range cancels {
 		c()
 	}
+}
+
+func cleanupReleasedWindow(wp weak.Pointer[Window]) {
+	authMu.Lock()
+	delete(releasedWindows, wp)
+	authMu.Unlock()
 }
 
 func releaseAppAuth(a *App) {
@@ -93,13 +116,23 @@ func (w *Window) Authenticator() platform.Authenticator {
 	return platform.NativeAuthenticatorForWindow(w.nativeAuthWindowHandle)
 }
 
-func (w *Window) nativeAuthWindowHandle() uintptr {
+func (w *Window) isAuthReleased() bool {
 	if w == nil || w.Closed() {
+		return true
+	}
+	authMu.Lock()
+	released := isWindowAuthReleasedLocked(w)
+	authMu.Unlock()
+	return released
+}
+
+func (w *Window) nativeAuthWindowHandle() uintptr {
+	if w.isAuthReleased() {
 		return 0
 	}
 	var handle uintptr
 	ggwd.RunOnMainThread(func() {
-		if w.Closed() {
+		if w.isAuthReleased() {
 			return
 		}
 		if nw := w.window.Load(); nw != nil {
@@ -127,7 +160,7 @@ func (w *Window) SetAuthenticator(a platform.Authenticator) *Window {
 		}
 		return w
 	}
-	if w.Closed() {
+	if isWindowAuthReleasedLocked(w) || w.Closed() {
 		return w
 	}
 	ensureWindowAuthStateLocked(w).override = a
@@ -135,8 +168,10 @@ func (w *Window) SetAuthenticator(a platform.Authenticator) *Window {
 }
 
 // SetAuthenticator installs an app-wide Authenticator override inherited by
-// every window of a unless overridden on a specific window. Passing nil clears
-// the override so windows fall back to the native platform authenticator.
+// every window of a unless overridden on a specific window. Any prior override
+// on the main window (a.Window) is cleared so a.Authenticator() reflects the
+// app-wide override, matching App.SetKeychain. Passing nil clears the override
+// so windows fall back to the native platform authenticator.
 func (a *App) SetAuthenticator(auth platform.Authenticator) *App {
 	if a == nil {
 		return nil
@@ -146,6 +181,14 @@ func (a *App) SetAuthenticator(auth platform.Authenticator) *App {
 		delete(appAuths, a)
 	} else {
 		appAuths[a] = auth
+	}
+	if a.Window != nil {
+		if st := windowAuths[a.Window]; st != nil {
+			st.override = nil
+			if len(st.cancels) == 0 {
+				delete(windowAuths, a.Window)
+			}
+		}
 	}
 	authMu.Unlock()
 	return a
@@ -164,16 +207,21 @@ func (w *Window) Authenticate(ctx context.Context, reason string, done func(erro
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if w.Closed() {
-		if done != nil {
-			err := ctx.Err()
-			if err == nil {
-				err = context.Canceled
-			}
-			if w.app != nil {
-				w.app.postApp(func() { done(err) })
-			}
+	deliverCanceled := func() {
+		if done == nil {
+			return
 		}
+		err := ctx.Err()
+		if err == nil {
+			err = context.Canceled
+		}
+		if w.app != nil {
+			w.app.postApp(func() { done(err) })
+		}
+	}
+
+	if w.isAuthReleased() {
+		deliverCanceled()
 		return
 	}
 
@@ -181,18 +229,10 @@ func (w *Window) Authenticate(ctx context.Context, reason string, done func(erro
 	childCtx, cancel := context.WithCancel(ctx)
 
 	authMu.Lock()
-	if w.Closed() {
+	if isWindowAuthReleasedLocked(w) || w.Closed() {
 		authMu.Unlock()
 		cancel()
-		if done != nil {
-			err := ctx.Err()
-			if err == nil {
-				err = context.Canceled
-			}
-			if w.app != nil {
-				w.app.postApp(func() { done(err) })
-			}
-		}
+		deliverCanceled()
 		return
 	}
 	st := ensureWindowAuthStateLocked(w)

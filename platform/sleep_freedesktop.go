@@ -3,7 +3,6 @@
 package platform
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -20,17 +19,7 @@ func sleepAppName() string {
 }
 
 func preventSleep(kind SleepKind, reason string) (func(), error) {
-	conn, err := dbus.DialSession(nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnsupported, err)
-	}
-	release, err := preventSleepDBus(conn, kind, sleepAppName(), reason)
-	if err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-	return func() {
-		release()
-		_ = conn.Close()
-	}, nil
+	return preventSleepDBusManaged(func() (*dbus.Conn, error) {
+		return dbus.DialSession(nil)
+	}, kind, sleepAppName(), reason)
 }

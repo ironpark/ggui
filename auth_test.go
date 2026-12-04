@@ -26,11 +26,17 @@ func TestAppAndWindowSetAuthenticatorPrecedenceAndCleanup(t *testing.T) {
 	}
 
 	appStub := &platform.StubAuthenticator{Available: true}
+	winStub := &platform.StubAuthenticator{Available: false, Err: platform.ErrAuthFailed}
+	// App.SetAuthenticator clears any prior main-window override (matching App.SetKeychain).
+	a.Window.SetAuthenticator(winStub)
+	if a.Authenticator() != winStub {
+		t.Fatal("main window SetAuthenticator did not install override")
+	}
 	if a.SetAuthenticator(appStub) != a {
 		t.Fatal("App.SetAuthenticator does not chain")
 	}
 	if a.Authenticator() != appStub {
-		t.Fatal("main window did not inherit App.SetAuthenticator")
+		t.Fatal("App.SetAuthenticator did not clear prior main-window override")
 	}
 	if wBefore.Authenticator() != appStub {
 		t.Fatal("window opened before App.SetAuthenticator did not inherit app override")
@@ -44,7 +50,6 @@ func TestAppAndWindowSetAuthenticatorPrecedenceAndCleanup(t *testing.T) {
 		t.Fatal("window opened after App.SetAuthenticator did not inherit app override")
 	}
 
-	winStub := &platform.StubAuthenticator{Available: false, Err: platform.ErrAuthFailed}
 	if wAfter.SetAuthenticator(winStub) != wAfter {
 		t.Fatal("Window.SetAuthenticator does not chain")
 	}
@@ -273,5 +278,57 @@ func TestWindowAuthenticateRespectsCallerContextCancel(t *testing.T) {
 		}
 	default:
 		t.Fatal("done callback did not run after context cancellation")
+	}
+}
+
+func TestWindowReleaseTombstoneRejectsPostReleaseCalls(t *testing.T) {
+	t.Parallel()
+	a := New(Config{}, func() Widget { return sized(10, 10) })
+	defer a.Close()
+
+	sec, err := a.OpenWindow(Config{}, func() Widget { return sized(10, 10) })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate the windowReleasingHooks -> w.close() gap where releaseWindowAuth
+	// has run while sec.Closed() is still false.
+	releaseWindowAuth(sec)
+	if sec.Closed() {
+		t.Fatal("expected sec.Closed() == false before sec.Close()")
+	}
+
+	stub := &platform.StubAuthenticator{Available: true}
+	sec.SetAuthenticator(stub)
+	authMu.Lock()
+	_, leakedAfterSet := windowAuths[sec]
+	authMu.Unlock()
+	if leakedAfterSet {
+		t.Fatal("SetAuthenticator re-inserted windowAuths entry after releaseWindowAuth")
+	}
+
+	doneErr := make(chan error, 1)
+	sec.Authenticate(context.Background(), "late", func(err error) {
+		doneErr <- err
+	})
+
+	authMu.Lock()
+	_, leakedAfterAuth := windowAuths[sec]
+	authMu.Unlock()
+	if leakedAfterAuth {
+		t.Fatal("Authenticate re-inserted windowAuths entry after releaseWindowAuth")
+	}
+
+	if !a.hasAppPosted() {
+		t.Fatal("Authenticate on releasing window did not post cancellation to App")
+	}
+	a.runAppPosted()
+	select {
+	case err := <-doneErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("done err = %v, want context.Canceled", err)
+		}
+	default:
+		t.Fatal("done callback did not run")
 	}
 }

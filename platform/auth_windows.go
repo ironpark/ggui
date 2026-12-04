@@ -49,19 +49,25 @@ func runInMTA(fn func()) error {
 			return
 		}
 		hr, _, _ := win32.ProcRoInitialize.Call(win32.RoInitMultiThreaded)
-		if !win32.HResultFailed(hr) {
-			defer win32.ProcRoUninitialize.Call()
-		} else if uint32(hr) != win32.RPC_E_CHANGED_MODE {
-			initErr = fmt.Errorf("win32: RoInitialize failed: 0x%08x", uint32(hr))
+		if win32.HResultFailed(hr) {
+			if uint32(hr) == win32.RPC_E_CHANGED_MODE {
+				initErr = win32.ErrChangedMode
+			} else {
+				initErr = fmt.Errorf("win32: RoInitialize failed: 0x%08x", uint32(hr))
+			}
 			return
 		}
+		defer win32.ProcRoUninitialize.Call()
 		fn()
 	}()
 	<-done
 	return initErr
 }
 
-func nativeCanAuthenticate() bool {
+func nativeCanAuthenticate(window func() uintptr) bool {
+	if window == nil {
+		return false
+	}
 	var available bool
 	_ = runInMTA(func() {
 		statics, err := win32.RoGetActivationFactory(userConsentVerifierClass, &iidUserConsentVerifierStatics)

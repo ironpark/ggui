@@ -32,10 +32,17 @@ const (
 	dbusGNOMEPath         = "/org/gnome/SessionManager"
 	dbusScreenSaverDest   = "org.freedesktop.ScreenSaver"
 	dbusScreenSaverPath   = "/org/freedesktop/ScreenSaver"
-	dbusInhibitFlagSusp   = uint32(4)
-	dbusInhibitFlagIdle   = uint32(8)
+	dbusInhibitFlagSusp   = uint32(4) // Suspend (system idle sleep)
+	dbusInhibitFlagIdle   = uint32(8) // Idle (screensaver / display sleep)
 	dbusInhibitCallWait   = 5 * time.Second
 	dbusInhibitUnwaitTime = 2 * time.Second
+)
+
+// Backoff bounds for re-acquiring a freedesktop D-Bus sleep inhibitor if the
+// session bus restarts while active; overridable in tests.
+var (
+	sleepDBusReconnectInitial = 200 * time.Millisecond
+	sleepDBusReconnectMax     = 5 * time.Second
 )
 
 // PreventSleep asks the operating system to keep the system (and optionally
@@ -75,20 +82,30 @@ func sanitizeSleepReason(reason string) string {
 // an authenticated D-Bus session connection. Kept in the platform-independent
 // file so it can be unit-tested over net.Pipe on any OS.
 func preventSleepDBus(conn *dbus.Conn, kind SleepKind, appName, reason string) (func(), error) {
+	return preventSleepDBusCtx(context.Background(), conn, kind, appName, reason)
+}
+
+func preventSleepDBusCtx(parent context.Context, conn *dbus.Conn, kind SleepKind, appName, reason string) (func(), error) {
 	if conn == nil {
 		return nil, ErrUnsupported
+	}
+	if parent == nil {
+		parent = context.Background()
 	}
 	if appName == "" {
 		appName = "ggui"
 	}
 	reason = sanitizeSleepReason(reason)
 
-	flags := dbusInhibitFlagIdle
+	// In both xdg-desktop-portal and GNOME SessionManager:
+	//   4 = Suspend (system idle sleep)
+	//   8 = Idle (session idle / screensaver / display sleep)
+	flags := dbusInhibitFlagSusp
 	if kind == SleepDisplay {
-		flags = dbusInhibitFlagIdle | dbusInhibitFlagSusp
+		flags = dbusInhibitFlagSusp | dbusInhibitFlagIdle
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), dbusInhibitCallWait)
+	ctx, cancel := context.WithTimeout(parent, dbusInhibitCallWait)
 	defer cancel()
 
 	// 1. xdg-desktop-portal Inhibit (handles sandboxed & modern Wayland/X11 sessions).
@@ -108,6 +125,9 @@ func preventSleepDBus(conn *dbus.Conn, kind SleepKind, appName, reason string) (
 	} else if err != nil {
 		lastErr = err
 	}
+	if parent.Err() != nil {
+		return nil, parent.Err()
+	}
 
 	// 2. GNOME SessionManager fallback.
 	if rep, err := conn.Call(ctx, dbusGNOMEDest, dbusGNOMEPath, dbusGNOMEDest, "Inhibit", "susu", appName, uint32(0), reason, flags); err == nil && len(rep.Body) > 0 {
@@ -121,6 +141,9 @@ func preventSleepDBus(conn *dbus.Conn, kind SleepKind, appName, reason string) (
 		lastErr = fmt.Errorf("GNOME SessionManager.Inhibit returned unexpected body %T", rep.Body[0])
 	} else if err != nil {
 		lastErr = err
+	}
+	if parent.Err() != nil {
+		return nil, parent.Err()
 	}
 
 	// 3. freedesktop ScreenSaver fallback (SleepDisplay only).
@@ -143,4 +166,116 @@ func preventSleepDBus(conn *dbus.Conn, kind SleepKind, appName, reason string) (
 		return nil, fmt.Errorf("%w: %v", ErrUnsupported, lastErr)
 	}
 	return nil, ErrUnsupported
+}
+
+// preventSleepDBusManaged acquires a D-Bus sleep inhibitor via dial and
+// monitors conn.Done() so that if the session bus restarts while active, it
+// re-dials and re-acquires the inhibitor with bounded backoff until release()
+// is called.
+func preventSleepDBusManaged(dial func() (*dbus.Conn, error), kind SleepKind, appName, reason string) (func(), error) {
+	conn, err := dial()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	uninh, err := preventSleepDBus(conn, kind, appName, reason)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+
+	var (
+		mu          sync.Mutex
+		released    bool
+		activeConn  = conn
+		activeUninh = uninh
+	)
+	watchCtx, watchCancel := context.WithCancel(context.Background())
+	watcherDone := make(chan struct{})
+
+	go func() {
+		defer close(watcherDone)
+		for {
+			mu.Lock()
+			if released {
+				mu.Unlock()
+				return
+			}
+			curConn := activeConn
+			mu.Unlock()
+
+			select {
+			case <-watchCtx.Done():
+				return
+			case <-curConn.Done():
+			}
+
+			backoff := sleepDBusReconnectInitial
+			if backoff <= 0 {
+				backoff = 10 * time.Millisecond
+			}
+			maxBackoff := sleepDBusReconnectMax
+			if maxBackoff < backoff {
+				maxBackoff = backoff
+			}
+
+			for {
+				timer := time.NewTimer(backoff)
+				select {
+				case <-watchCtx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+
+				newConn, err := dial()
+				if err == nil {
+					newUninh, err := preventSleepDBusCtx(watchCtx, newConn, kind, appName, reason)
+					if err == nil {
+						mu.Lock()
+						if released {
+							mu.Unlock()
+							newUninh()
+							_ = newConn.Close()
+							return
+						}
+						activeConn = newConn
+						activeUninh = newUninh
+						mu.Unlock()
+						break
+					}
+					_ = newConn.Close()
+				}
+
+				if watchCtx.Err() != nil {
+					return
+				}
+				backoff *= 2
+				if backoff > maxBackoff {
+					backoff = maxBackoff
+				}
+			}
+		}
+	}()
+
+	var stopOnce sync.Once
+	return func() {
+		stopOnce.Do(func() {
+			mu.Lock()
+			released = true
+			curConn := activeConn
+			curUninh := activeUninh
+			activeConn = nil
+			activeUninh = nil
+			mu.Unlock()
+
+			watchCancel()
+			if curUninh != nil {
+				curUninh()
+			}
+			if curConn != nil {
+				_ = curConn.Close()
+			}
+			<-watcherDone
+		})
+	}, nil
 }

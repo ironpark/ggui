@@ -12,6 +12,7 @@ import (
 
 const (
 	ioPMAssertionLevelOn uint32 = 255
+	maxIOPMReasonBytes          = 128
 
 	ioPMTypePreventUserIdleSystemSleep  = "PreventUserIdleSystemSleep"
 	ioPMTypePreventUserIdleDisplaySleep = "PreventUserIdleDisplaySleep"
@@ -48,6 +49,24 @@ func (p *ioKitPower) cfString(s string) uintptr {
 	return ref
 }
 
+func clampIOPMReason(s string) string {
+	s = sanitizeSleepReason(s)
+	if len(s) <= maxIOPMReasonBytes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if i > maxIOPMReasonBytes {
+			break
+		}
+		n = i
+	}
+	if n == 0 {
+		return defaultSleepReason
+	}
+	return s[:n]
+}
+
 func preventSleep(kind SleepKind, reason string) (func(), error) {
 	p := loadIOKitPower()
 	if p == nil {
@@ -63,7 +82,7 @@ func preventSleep(kind SleepKind, reason string) (func(), error) {
 	}
 	defer p.cfRelease(typeCF)
 
-	reasonCF := p.cfString(sanitizeSleepReason(reason))
+	reasonCF := p.cfString(clampIOPMReason(reason))
 	if reasonCF == 0 {
 		return nil, fmt.Errorf("platform: CFStringCreateWithCString failed for reason")
 	}

@@ -4,7 +4,7 @@ package platform
 
 import "context"
 
-func nativeCanAuthenticate() bool { return false }
+func nativeCanAuthenticate(_ func() uintptr) bool { return false }
 
 func nativeAuthenticate(ctx context.Context, _ string, _ func() uintptr) error {
 	if err := ctx.Err(); err != nil {
