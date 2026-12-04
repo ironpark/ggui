@@ -152,9 +152,18 @@ func (in *inputState) updateAppDrag(f frameInput) {
 		}
 		src := d.candidate.drag
 		d.source, d.value = src, src.DragValue()
+		if fd, ok := fileDragValue(d.value); ok {
+			in.drag = nil
+			in.releasePress(f.pos, f.mods)
+			promoteFileDrag(src, fd)
+			return
+		}
 		in.releasePress(f.pos, f.mods)
 	}
 	d.source.DragMoved(d.candidate.at(f.pos), d.candidate.offset(d.from))
+	if in.drag != d {
+		return
+	}
 	now := in.hoverDropZone(d, f.pos)
 	if now != nil && !released {
 		now.pointer.(DropTarget).DropOver(d.value, now.offset(f.pos))
