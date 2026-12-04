@@ -276,3 +276,57 @@ clears the selection. `SelectedText()` returns the combined selection in paint
 order, and `Find(needle, top, n)` selects the `n`th case-insensitive match
 painted below window y `top`, returning its window `Rect` and whether a match
 was found.
+
+### Lines of text: logs and output
+
+A `SelectionArea` selects through the texts that are painted, so a selection
+cannot run into rows a virtualized list has not built. `widget.Lines(items,
+line)` is the list for text that is read a line at a time and can be very
+long, a log or a command's output: it shows each item as one line, builds and
+lays out only the lines a `Scroll` has in view, and keeps one selection by
+line and offset, which holds, and copies whole, through lines scrolled out of
+view.
+
+```go
+type Entry struct {
+    Seq  int
+    At   time.Time
+    Text string
+    Err  bool
+}
+
+logs := widget.LinesKeyed(m.Output, func(e Entry) int { return e.Seq },
+    func(e Entry) []widget.TextSpan {
+        text := widget.Span(e.Text)
+        if e.Err {
+            text = text.Color(theme.Destructive)
+        }
+        return []widget.TextSpan{
+            widget.Span(e.At.Format("15:04:05  ")).Color(theme.MutedFg),
+            text,
+        }
+    }).StyleKey(theme.MonoKey, theme.Default().Mono)
+
+widget.Scroll(widget.Scroll(logs).Horizontal()).FollowEnd().Gutter()
+```
+
+`line` returns an item's line as the spans of a `RichText`, so part of a line
+can be dimmed, colored or made a link; it runs for the lines in view, and for
+the selected ones when they are copied. A drag selects across lines, and
+scrolls the list by a line as it moves past the window's edge; a double click
+selects a word, a triple click the line, and a Shift-click extends the
+selection to where it lands, which is how one end of a long list is reached
+from the other. ⌘A/Ctrl+A selects every line, ⌘C/Ctrl+C copies the selection
+with its lines a line apart, and Escape clears it. `SelectedText`,
+`HasSelection`, `SelectAll` and `ClearSelection` do the same from code.
+
+| Builder | Behavior |
+| --- | --- |
+| `widget.Lines(items, line)` | Lines known by position: a selection stays on the positions it covers when the items change. |
+| `widget.LinesKeyed(items, key, line)` | Lines with a unique key each: a selection stays on its lines as others are added or dropped around them, as a log that keeps its last lines does. It is cleared when the line at either end of it is gone. |
+| `.Style(ts)` / `.StyleKey(key, fallback...)` | The lines' text style, as on a `Text`: `StyleKey(theme.MonoKey, ...)` sets them in the theme's monospace. |
+| `.Wrap()` / `.BindWrap(reader)` | Wrap long lines onto more rows. Rows then differ in height and those out of view are placed as `EstimatedExtent` places them. Wrapping needs a width: leave the horizontal `Scroll` out while it is on. |
+
+Unwrapped, every row is one line high and the widget is as wide as the widest
+line it has laid out so far, so a horizontal `Scroll` around it reaches the
+longest line met and does not shrink as that line leaves the window.
