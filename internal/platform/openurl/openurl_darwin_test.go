@@ -59,10 +59,18 @@ func TestDarwinExtractAppleEventDescriptors(t *testing.T) {
 		if !slices.Equal(gotFiles, wantFiles) {
 			t.Fatalf("extractFilesFromEvent = %q, want %q", gotFiles, wantFiles)
 		}
+
+		// 3. Non-file URLs in descriptor data must not be treated as file paths.
+		nonFile := []byte("https://example.com/not/a/file")
+		nonFileDesc := clsAEDesc.Send(selDescWithTypeBytes, TypeFileURL, unsafe.Pointer(&nonFile[0]), uint(len(nonFile)))
+		if got := extractFilePathFromDescriptor(nonFileDesc); got != "" {
+			t.Fatalf("extractFilePathFromDescriptor(https) = %q, want empty", got)
+		}
 	})
 }
 
 func TestDarwinInstallAndCleanupIdempotent(t *testing.T) {
+	_ = isFinishedLaunching()
 	cleanup := Install(func(string) {}, func([]string) {})
 	// Calling cleanup before NSApplicationWillFinishLaunchingNotification fires
 	// (and calling it twice) must be safe and clean up the observer & target.

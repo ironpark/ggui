@@ -82,6 +82,8 @@ func TestClassifyArgsFileURIs(t *testing.T) {
 		"file:///C:/Users/Alice/My%20Docs/a+b.txt",
 		"file://otherhost/share/remote.txt",
 		"FILE:///tmp/upper%20scheme.txt",
+		"file:///tmp/evil%00.txt",
+		"file://localhost/tmp/a%00b",
 		"file://%ZZ/broken",
 		"file:opaque",
 	}
@@ -168,6 +170,33 @@ func TestClassifyArgsRelativeResolutionAndStatFilter(t *testing.T) {
 	wantFiles := []string{f1, f2, f1}
 	if !slices.Equal(files, wantFiles) {
 		t.Fatalf("files = %q, want %q", files, wantFiles)
+	}
+}
+
+func TestClassifyArgsWindowsDriveRootRelative(t *testing.T) {
+	t.Parallel()
+	existing := map[string]bool{
+		`C:\foo\bar.txt`:           true,
+		`C:\baz.txt`:               true,
+		`\\server\share\docs\a.md`: true,
+	}
+
+	urls, files := ClassifyArgs([]string{`\foo\bar.txt`, `\foo\..\baz.txt`}, `C:\Users\alice\docs`, func(p string) bool { return existing[p] })
+	if len(urls) != 0 {
+		t.Fatalf("urls = %q, want empty", urls)
+	}
+	want := []string{`C:\foo\bar.txt`, `C:\baz.txt`}
+	if !slices.Equal(files, want) {
+		t.Fatalf("drive-root-relative files = %q, want %q", files, want)
+	}
+
+	urls, files = ClassifyArgs([]string{`\docs\a.md`}, `\\server\share\sub`, func(p string) bool { return existing[p] })
+	if len(urls) != 0 {
+		t.Fatalf("urls = %q, want empty", urls)
+	}
+	wantUNC := []string{`\\server\share\docs\a.md`}
+	if !slices.Equal(files, wantUNC) {
+		t.Fatalf("UNC root-relative files = %q, want %q", files, wantUNC)
 	}
 }
 

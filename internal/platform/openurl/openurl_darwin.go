@@ -8,6 +8,7 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/ironpark/ggui/internal/platform/cocoa"
+	"github.com/ironpark/ggwd"
 )
 
 const willFinishLaunchingNotification = "NSApplicationWillFinishLaunchingNotification"
@@ -27,7 +28,10 @@ var (
 	selBytes                     = objc.RegisterName("bytes")
 	selLength                    = objc.RegisterName("length")
 	selURLWithString             = objc.RegisterName("URLWithString:")
+	selIsFileURL                 = objc.RegisterName("isFileURL")
 	selPath                      = objc.RegisterName("path")
+	selCurrentApplication        = objc.RegisterName("currentApplication")
+	selIsFinishedLaunching       = objc.RegisterName("isFinishedLaunching")
 
 	selHandleGetURL   = objc.RegisterName("gguiHandleGetURLEvent:withReplyEvent:")
 	selHandleOpenDocs = objc.RegisterName("gguiHandleOpenDocsEvent:withReplyEvent:")
@@ -158,7 +162,7 @@ func extractFilePathFromDescriptor(desc objc.ID) string {
 	// Prefer -[NSAppleEventDescriptor fileURLValue] (macOS 10.11+), which
 	// directly returns an NSURL preserving spaces and Unicode in -[NSURL path].
 	if objc.Send[bool](coerced, selRespondsToSelector, selFileURLValue) {
-		if nsURL := coerced.Send(selFileURLValue); nsURL != 0 {
+		if nsURL := coerced.Send(selFileURLValue); nsURL != 0 && objc.Send[bool](nsURL, selIsFileURL) {
 			if p := cocoa.GoString(nsURL.Send(selPath)); p != "" {
 				return p
 			}
@@ -176,7 +180,7 @@ func extractFilePathFromDescriptor(desc objc.ID) string {
 	}
 	raw := string(unsafe.Slice((*byte)(bytesPtr), length))
 	if clsNSURL := objc.ID(objc.GetClass("NSURL")); clsNSURL != 0 {
-		if nsURL := clsNSURL.Send(selURLWithString, cocoa.String(raw)); nsURL != 0 {
+		if nsURL := clsNSURL.Send(selURLWithString, cocoa.String(raw)); nsURL != 0 && objc.Send[bool](nsURL, selIsFileURL) {
 			if p := cocoa.GoString(nsURL.Send(selPath)); p != "" {
 				return p
 			}
@@ -194,6 +198,33 @@ func sharedAppleEventManager() objc.ID {
 		return 0
 	}
 	return cls.Send(selSharedAppleEventManager)
+}
+
+func isFinishedLaunching() bool {
+	var finished bool
+	cocoa.WithAutoreleasePool(func() {
+		cls := objc.ID(objc.GetClass("NSRunningApplication"))
+		if cls == 0 {
+			return
+		}
+		cur := cls.Send(selCurrentApplication)
+		if cur == 0 {
+			return
+		}
+		finished = objc.Send[bool](cur, selIsFinishedLaunching)
+	})
+	return finished
+}
+
+func runOnMainThread(fn func()) {
+	ran := false
+	ggwd.RunOnMainThread(func() {
+		ran = true
+		fn()
+	})
+	if !ran {
+		fn()
+	}
 }
 
 func (r *appleEventRegistration) installHandlers() {
@@ -257,37 +288,51 @@ func Install(onURL func(string), onFiles func([]string)) func() {
 	reg.cancelObs = cancelObs
 	reg.mu.Unlock()
 
+	if isFinishedLaunching() {
+		runOnMainThread(reg.installHandlers)
+	}
+
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			reg.mu.Lock()
 			reg.closed = true
-			wasInstalled := reg.installed
-			reg.installed = false
 			cancel := reg.cancelObs
 			reg.cancelObs = nil
 			t := reg.target
 			reg.target = 0
 			reg.mu.Unlock()
 
-			if t != 0 {
-				aeMu.Lock()
-				delete(aeHandlers, t)
-				aeMu.Unlock()
-			}
 			if cancel != nil {
 				cancel()
 			}
-			cocoa.WithAutoreleasePool(func() {
-				if wasInstalled {
-					if mgr := sharedAppleEventManager(); mgr != 0 {
-						mgr.Send(selRemoveEventHandler, KInternetEventClass, KAEGetURL)
-						mgr.Send(selRemoveEventHandler, KCoreEventClass, KAEOpenDocuments)
-					}
-				}
+
+			// Run Apple Event handler removal and target release on the macOS
+			// main thread so cleanup never races with AppKit's main-thread
+			// Apple Event dispatch. Falls back directly if ggwd.Run is not
+			// running.
+			runOnMainThread(func() {
+				reg.mu.Lock()
+				wasInstalled := reg.installed
+				reg.installed = false
+				reg.mu.Unlock()
+
 				if t != 0 {
-					t.Send(cocoa.SelRelease)
+					aeMu.Lock()
+					delete(aeHandlers, t)
+					aeMu.Unlock()
 				}
+				cocoa.WithAutoreleasePool(func() {
+					if wasInstalled {
+						if mgr := sharedAppleEventManager(); mgr != 0 {
+							mgr.Send(selRemoveEventHandler, KInternetEventClass, KAEGetURL)
+							mgr.Send(selRemoveEventHandler, KCoreEventClass, KAEOpenDocuments)
+						}
+					}
+					if t != 0 {
+						t.Send(cocoa.SelRelease)
+					}
+				})
 			})
 		})
 	}

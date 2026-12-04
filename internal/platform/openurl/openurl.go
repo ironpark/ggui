@@ -147,7 +147,7 @@ func parseFileURI(raw string) (path string, local bool, remote bool) {
 		return "", false, true
 	}
 	p := u.Path
-	if p == "" {
+	if p == "" || strings.IndexByte(p, 0) >= 0 {
 		return "", false, false
 	}
 	// Strip leading "/" from Windows file URIs like file:///C:/Users/me/a.txt.
@@ -190,6 +190,16 @@ func resolvePath(arg, baseDir string) string {
 	if strings.HasPrefix(arg, `\\`) {
 		return cleanUNC(arg)
 	}
+	// Windows drive-root-relative path: \foo\bar resolved against baseDir's
+	// volume (e.g. C: or \\server\share) when applicable.
+	if strings.HasPrefix(arg, `\`) {
+		if vol := volumeName(baseDir); vol != "" {
+			if strings.HasPrefix(vol, `\\`) {
+				return cleanUNC(vol + arg)
+			}
+			return cleanWindowsDrive(vol + arg)
+		}
+	}
 	// Windows drive-prefixed path: C:\..., C:/..., or D:relative.
 	if len(arg) >= 2 && isASCIILetter(arg[0]) && arg[1] == ':' {
 		if runtime.GOOS == "windows" {
@@ -205,6 +215,38 @@ func resolvePath(arg, baseDir string) string {
 		return filepath.Clean(filepath.Join(baseDir, arg))
 	}
 	return filepath.Clean(arg)
+}
+
+func volumeName(p string) string {
+	if vol := filepath.VolumeName(p); vol != "" {
+		return vol
+	}
+	if len(p) >= 2 && isASCIILetter(p[0]) && p[1] == ':' {
+		return p[:2]
+	}
+	if strings.HasPrefix(p, `\\`) {
+		rest := p[2:]
+		if sep1 := strings.IndexByte(rest, '\\'); sep1 > 0 {
+			afterHost := rest[sep1+1:]
+			if sep2 := strings.IndexByte(afterHost, '\\'); sep2 > 0 {
+				return p[:2+sep1+1+sep2]
+			}
+			if len(afterHost) > 0 {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+func cleanWindowsDrive(p string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.Clean(p)
+	}
+	drive := p[:2]
+	rest := strings.ReplaceAll(p[2:], `\`, "/")
+	cleaned := strings.ReplaceAll(filepath.Clean(rest), "/", `\`)
+	return drive + cleaned
 }
 
 // cleanUNC normalizes a Windows UNC path while preserving its leading "\\"

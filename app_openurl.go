@@ -96,7 +96,10 @@ func onAppOpenURLPreRun(a *App) {
 		return
 	}
 	if openurl.UsesOSArgs() {
-		args := slices.Clone(os.Args[1:])
+		var args []string
+		if len(os.Args) > 1 {
+			args = slices.Clone(os.Args[1:])
+		}
 		dir, _ := os.Getwd()
 		s.mu.Lock()
 		if !s.closed && !s.coldArgsCaptured {

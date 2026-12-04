@@ -379,6 +379,16 @@ func TestAppOpenURLSingleInstanceNilCallbackForwards(t *testing.T) {
 	}
 }
 
+func TestAppOpenURLPreRunEmptyOSArgsDoesNotPanic(t *testing.T) {
+	origArgs := os.Args
+	t.Cleanup(func() { os.Args = origArgs })
+	os.Args = nil
+
+	a := New(Config{}, func() Widget { return sized(0, 0) })
+	defer a.Close()
+	onAppOpenURLPreRun(a)
+}
+
 func TestAppOpenURLConcurrentEmitAndUnsubscribeRace(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
