@@ -51,6 +51,23 @@ var (
 	SidebarBorder, SidebarRing     = Var("sidebar-border"), Var("sidebar-ring")
 )
 
+// ChartColor is one of the theme's five chart colors, Theme.Chart, counted
+// from 0 and taken round: the color of series i wherever a chart, a legend
+// or a meter tells categories apart, the same in each of them.
+//
+//	for i, s := range series {
+//		swatch := widget.Box().Size(8, 8).Fill(theme.ChartColor(i))
+//		...
+//	}
+//
+// ChartColor(0) is Var("chart-1").
+func ChartColor(i int) Color {
+	n := len(chartVars)
+	return chartVars[((i%n)+n)%n]
+}
+
+var chartVars = [...]Color{Var("chart-1"), Var("chart-2"), Var("chart-3"), Var("chart-4"), Var("chart-5")}
+
 // Var is the theme color shadcn/ui names --name, such as "chart-1", or one
 // an app added under that name: a variable ApplyCSS or FromCSS read with no
 // field of its own, or a color Theme.Set stored under CSSColor(name).

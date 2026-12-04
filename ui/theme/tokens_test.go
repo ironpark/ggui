@@ -90,3 +90,28 @@ func TestColorInDoesNotAllocate(t *testing.T) {
 		t.Errorf("Color.In allocates %v times, want 0", allocs)
 	}
 }
+
+// SetColor sets what a token reads, a variable of the app's own or a field
+// of the theme's, in a copy, and ChartColor goes round the five chart
+// colors.
+func TestSetColorAndChartColor(t *testing.T) {
+	base := theme.Default().Resolve()
+	amber, teal := color.RGBA{200, 150, 0, 255}, color.RGBA{0, 150, 140, 255}
+	warning := theme.Var("warning").Or(theme.Destructive)
+	if got := warning.In(base); !same(got, base.Destructive) {
+		t.Fatalf("before it is set the variable is %v, want its fallback %v", got, base.Destructive)
+	}
+	set := base.SetColor(warning.Alpha(.5), amber).SetColor(theme.Primary, teal).SetColor(theme.ChartColor(6), teal)
+	if got := warning.In(set); !same(got, amber) {
+		t.Errorf("the variable is %v, want %v", got, amber)
+	}
+	if !same(set.Primary, teal) || !same(theme.Primary.In(set), teal) || !same(set.Chart[1], teal) {
+		t.Errorf("fields: primary %v, chart-2 %v, want %v", set.Primary, set.Chart[1], teal)
+	}
+	if same(base.Primary, teal) || warning.In(base) == color.Color(amber) {
+		t.Error("SetColor changed the theme it was called on")
+	}
+	if theme.ChartColor(0) != theme.Var("chart-1") || theme.ChartColor(5) != theme.Var("chart-1") || theme.ChartColor(-1) != theme.Var("chart-5") {
+		t.Error("ChartColor does not go round the five chart colors")
+	}
+}
