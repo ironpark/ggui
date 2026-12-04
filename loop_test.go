@@ -934,3 +934,71 @@ func TestCycleNamesALayoutThatWritesState(t *testing.T) {
 	p.Frame()
 	t.Fatal("frame returned")
 }
+
+// Settle steps the clock until an animation has arrived, and gives up on a
+// look that reads the time every frame.
+func TestProbeSettle(t *testing.T) {
+	t.Parallel()
+	var tw *TweenValue[float64]
+	var eased float64
+	over := false
+	p := ProbeBuilder(func() Widget {
+		tw = Tween(0.0, 300*time.Millisecond)
+		return FromFuncs(
+			func(c Constraints, _ Env) Size { return c.Max() },
+			func(dst *Canvas, r Rect) {
+				eased = dst.Ease(Anchor{Rect: r}, settleSlot, xutil.Pick(over, 1.0, 0.0), 200*time.Millisecond)
+			},
+		)
+	}, Sz(100, 100))
+	defer p.Close()
+	if !p.Settle(time.Second) {
+		t.Fatal("a still tree did not settle")
+	}
+	tw.Set(10)
+	over = true
+	if !p.Settle(time.Second) {
+		t.Fatal("a tween and an ease of a fraction of a second did not settle in one")
+	}
+	if got := Peek(tw); got != 10 || eased != 1 {
+		t.Fatalf("settled with the tween at %v and the ease at %v, want 10 and 1", got, eased)
+	}
+	over = false
+	if p.Settle(50 * time.Millisecond) {
+		t.Fatalf("an ease of 200ms settled within 50ms, at %v", eased)
+	}
+
+	forever := NewProbe(FromFuncs(
+		func(c Constraints, _ Env) Size { return c.Max() },
+		func(*Canvas, Rect) { Now() },
+	), Sz(10, 10))
+	defer forever.Close()
+	if forever.Settle(200 * time.Millisecond) {
+		t.Fatal("a widget that reads the time every frame settled")
+	}
+}
+
+var settleSlot = NewSlot[*Motion]("settle test")
+
+// WaitFor runs the frames that take posted work in until its condition
+// holds, and reports a condition that never does.
+func TestProbeWaitFor(t *testing.T) {
+	t.Parallel()
+	done := State(false)
+	p := NewProbe(FromFuncs(
+		func(c Constraints, _ Env) Size { return c.Max() },
+		func(*Canvas, Rect) {},
+	), Sz(10, 10))
+	defer p.Close()
+	p.Frame()
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		p.Post(func() { done.Set(true) })
+	}()
+	if !p.WaitFor(func() bool { return Peek(done) }, 5*time.Second) {
+		t.Fatal("the posted work never showed")
+	}
+	if p.WaitFor(func() bool { return false }, 10*time.Millisecond) {
+		t.Fatal("a condition that never holds was reported as held")
+	}
+}

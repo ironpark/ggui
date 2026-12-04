@@ -35,7 +35,7 @@ func TestSettings(t *testing.T) {
 		t.Fatal("saved copy changed before saving")
 	}
 	p.Tap("Save")
-	waitFor(t, p, func() bool { return !ggui.Peek(m.Saving) })
+	saved(t, p, m.Saving)
 	if stored != draft || ggui.Peek(m.Saved) != draft {
 		t.Fatalf("persisted %+v, saved %+v, want %+v", stored, ggui.Peek(m.Saved), draft)
 	}
@@ -60,21 +60,16 @@ func TestSettings(t *testing.T) {
 	fail = true
 	m.Draft.Set(Profile{Name: "Grace", Email: "grace@example.com"})
 	p.Tap("Save")
-	waitFor(t, p, func() bool { return !ggui.Peek(m.Saving) })
+	saved(t, p, m.Saving)
 	if ggui.Peek(m.Status) != "Could not save: offline" {
 		t.Fatalf("status = %q after a failed save", ggui.Peek(m.Status))
 	}
 }
 
-// waitFor runs frames until cond holds: posted work lands before a frame.
-func waitFor(t *testing.T, p *ggui.Probe, cond func() bool) {
+// saved waits for the worker's result, which lands in a frame.
+func saved(t *testing.T, p *ggui.Probe, saving ggui.Readable[bool]) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for the worker")
-		}
-		time.Sleep(5 * time.Millisecond)
-		p.Frame()
+	if !p.WaitFor(func() bool { return !ggui.Peek(saving) }, 2*time.Second) {
+		t.Fatal("timed out waiting for the worker")
 	}
 }

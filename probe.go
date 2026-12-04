@@ -219,6 +219,72 @@ func (p *Probe) Advance(d time.Duration) {
 	p.Frame()
 }
 
+// probeStep is the time Settle moves the clock a frame: a display's
+// refresh at 60 Hz.
+const probeStep = time.Second / 60
+
+// Settle advances the probe's clock a frame at a time until nothing asks
+// for another: every Ease, Motion, Tween and Spring has arrived, no layout
+// is waiting and no posted work is queued. It reports whether that
+// happened within limit of the probe's time, which a look that loops on,
+// a Timeline that repeats or a widget reading Now each frame, never lets
+// it. A caret's blink, a tooltip's delay and a spinner's pace wake a
+// window at a time of their own and are not waited for.
+//
+//	p.Move(save.Center())
+//	p.Settle(time.Second) // the hover has eased in
+//
+// It is Advance in a loop, so it fixes the probe's clock as Advance does.
+func (p *Probe) Settle(limit time.Duration) bool {
+	p.Advance(0)
+	for spent := time.Duration(0); p.moving(); spent += probeStep {
+		if spent >= limit {
+			return false
+		}
+		p.Advance(probeStep)
+	}
+	return true
+}
+
+// moving reports whether the last frame left something that wants another
+// without waiting for input, as a window's wantsFrame does of its own.
+func (p *Probe) moving() bool {
+	if p.closed {
+		return false
+	}
+	w := p.world()
+	return (p.root != nil && layoutGen() != p.laidGen) || w.anims.active() || w.frame.timeRead() || p.hasPosted()
+}
+
+// waitPoll is how long WaitFor sleeps between the frames it runs.
+const waitPoll = 2 * time.Millisecond
+
+// WaitFor runs frames until cond holds, for work done on another
+// goroutine that hands its result back with Post, as Async and Resource
+// do: each frame runs what was posted before it. It reports whether cond
+// held within timeout, which is time by the wall clock, not the probe's:
+//
+//	p.Tap("Save")
+//	if !p.WaitFor(func() bool { return !ggui.Peek(m.Saving) }, 2*time.Second) {
+//		t.Fatal("the save never finished")
+//	}
+//
+// cond runs on the test's goroutine, between frames, where a probe's state
+// may be read.
+func (p *Probe) WaitFor(cond func() bool, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		p.Frame()
+		if cond() {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(waitPoll)
+	}
+}
+
 func (p *Probe) dispatch(f frameInput) {
 	p.pointer, p.hasPointer = f.pos, true
 	p.Frame()
