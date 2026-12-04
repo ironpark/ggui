@@ -233,6 +233,11 @@ version = {{.Version}}
 # X11 and GL, which a package manager cannot see for itself.
 # depends_deb = ["libx11-6", "libxrandr2", "libxi6", "libxcursor1", "libxinerama1", "libxext6", "libxrender1", "libgl1", "libegl1"]
 # depends_rpm = ["libX11", "libXrandr", "libXi", "libXcursor", "libXinerama", "libXext", "libXrender", "libglvnd-glx", "libglvnd-egl"]
+# Optional runtime dependencies recommended for native Wayland support.
+# Never bundle libwayland-client.so.0: Mesa EGL and Vulkan WSI require
+# the host system's libwayland-client.
+# recommends_deb = ["libwayland-client0", "libwayland-egl1", "libwayland-cursor0", "libxkbcommon0"]
+# recommends_rpm = ["libwayland-client", "libwayland-egl", "libwayland-cursor", "libxkbcommon"]
 
 [web]
 # The page title. Default: app.name.

@@ -8,9 +8,9 @@ import (
 
 func nativeClipboard() Clipboard { return &x11Clipboard{} }
 
-// x11Clipboard is the X11 CLIPBOARD selection, which ggfx's window system
-// connection reads and owns. Before the app runs, what is copied is kept in
-// memory.
+// x11Clipboard delegates to ggwd.ClipboardText and ggwd.SetClipboardText,
+// which back both X11 (CLIPBOARD selection) and Wayland (wl_data_device).
+// Before the app runs, what is copied is kept in memory.
 type x11Clipboard struct {
 	mem MemoryClipboard
 }

@@ -13,6 +13,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/ironpark/ggwd"
+	"github.com/ironpark/ggwd/native"
 )
 
 // ErrNoDragGesture is returned when no active primary pointer press exists on
@@ -35,6 +36,17 @@ const maxURIListBytes = 200 * 1024
 // ends, with dropped=true if a drop target accepted the copy.
 func Start(nw *ggwd.Window, paths []string, icon image.Image, onEnd func(dropped bool)) error {
 	return startPlatform(nw, paths, icon, onEnd)
+}
+
+// freedesktopDragSupported reports whether the X11 XDND outbound drag backend
+// may run for the active display platform and DISPLAY environment value.
+// Native Wayland windows must never attempt X11 Dial/CancelMousePress/GrabPointer
+// even when XWayland has DISPLAY set.
+func freedesktopDragSupported(plat native.Platform, display string) bool {
+	if plat == native.PlatformWayland {
+		return false
+	}
+	return display != ""
 }
 
 // encodeURIList encodes absolute paths as an RFC 2483 / freedesktop

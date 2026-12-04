@@ -81,6 +81,14 @@ func (b *Builder) depends(format string, useZig bool) []string {
 	return deps
 }
 
+// recommends returns what a package in format, deb or rpm, recommends.
+func (b *Builder) recommends(format string) []string {
+	if format == "deb" {
+		return b.Proj.Config.Linux.RecommendsDeb
+	}
+	return b.Proj.Config.Linux.RecommendsRPM
+}
+
 // Linux builds the install tree Package-linux-Arch: the program for
 // linux/arch without cgo, as ggwd and ggfx load the system's libraries
 // at run time, with its desktop entry, icons and AppStream metadata; and
@@ -254,7 +262,13 @@ func (b *Builder) linuxArchives(ctx context.Context, app linux.App, tree, dir st
 			out = filepath.Join(dir, linux.TarName(app))
 			write = func() error { return linux.Tar(tree, out) }
 		default:
-			p := linux.Package{App: app, Tree: tree, Depends: b.depends(f, useZig), OutDir: dir}
+			p := linux.Package{
+				App:        app,
+				Tree:       tree,
+				Depends:    b.depends(f, useZig),
+				Recommends: b.recommends(f),
+				OutDir:     dir,
+			}
 			name, err := p.FileName(f)
 			if err != nil {
 				return nil, err

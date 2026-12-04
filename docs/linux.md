@@ -30,20 +30,29 @@ the app starts:
 
 | Library | Package (Debian, Ubuntu) | Package (Fedora) | Needed for |
 | --- | --- | --- | --- |
-| `libX11.so.6` | `libx11-6` | `libX11` | Windows: without it none opens. |
-| `libXrandr.so.2`, `libXi.so.6`, `libXcursor.so.1`, `libXinerama.so.1`, `libXext.so.6`, `libXrender.so.1` | `libxrandr2`, `libxi6`, `libxcursor1`, `libxinerama1`, `libxext6`, `libxrender1` | `libXrandr`, `libXi`, `libXcursor`, `libXinerama`, `libXext`, `libXrender` | Monitors, input, cursors and transparency; without one that part is limited. |
-| `libGL.so.1` with GLX, or `libGLESv2.so.2` with `libEGL.so.1` | `libgl1`, `libegl1` | `libglvnd-glx`, `libglvnd-egl` | Drawing. ggfx uses OpenGL ES when `libGLESv2` is there and OpenGL otherwise, and ggwd makes the context with GLX or EGL. The driver must offer OpenGL 3.3 or OpenGL ES 3.0. |
+| `libX11.so.6` | `libx11-6` | `libX11` | X11 windows (`Depends`). |
+| `libXrandr.so.2`, `libXi.so.6`, `libXcursor.so.1`, `libXinerama.so.1`, `libXext.so.6`, `libXrender.so.1` | `libxrandr2`, `libxi6`, `libxcursor1`, `libxinerama1`, `libxext6`, `libxrender1` | `libXrandr`, `libXi`, `libXcursor`, `libXinerama`, `libXext`, `libXrender` | X11 monitors, input, cursors and transparency (`Depends`); without one that part is limited. |
+| `libwayland-client.so.0`, `libwayland-egl.so.1`, `libwayland-cursor.so.0`, `libxkbcommon.so.0` | `libwayland-client0`, `libwayland-egl1`, `libwayland-cursor0`, `libxkbcommon0` | `libwayland-client`, `libwayland-egl`, `libwayland-cursor`, `libxkbcommon` | Native Wayland windows, EGL surfaces, cursors and keyboard layout handling (`Recommends`). |
+| `libOpenGL.so.0` or `libGL.so.1` with GLX/EGL, or `libGLESv2.so.2` with `libEGL.so.1` | `libgl1`, `libegl1` | `libglvnd-glx`, `libglvnd-egl` | Drawing (`Depends`). ggfx uses OpenGL ES when `libGLESv2` is there and OpenGL otherwise, and ggwd makes the context with EGL (Wayland or X11) or GLX (X11). The driver must offer OpenGL 3.3 or OpenGL ES 3.0. |
 
 A package manager cannot see what is opened at run time, so the packages
 name these as dependencies: `linux.depends_deb` and `linux.depends_rpm`
-in `ggui.toml`, which default to the packages above. `libgl1` and
-`libegl1` are the GL vendor-neutral dispatch libraries every desktop has;
-Debian's `libgl1` brings `libglx0`, and with it Mesa's drivers, and
-Fedora's `libglvnd-glx` and `libglvnd-egl` require `mesa-libGL` and
-`mesa-libEGL`. A GPU vendor's driver, such as NVIDIA's, provides the same
-libraries. For another family, openSUSE for one, set `depends_rpm` to its
-names, or to the libraries themselves, such as `libX11.so.6()(64bit)`,
-which any RPM distribution resolves.
+in `ggui.toml` default to the X11 and GL packages above, and
+`linux.recommends_deb` and `linux.recommends_rpm` default to the Wayland
+packages (`Recommends`). `libgl1` and `libegl1` are the GL vendor-neutral
+dispatch libraries every desktop has; Debian's `libgl1` brings `libglx0`,
+and with it Mesa's drivers, and Fedora's `libglvnd-glx` and
+`libglvnd-egl` require `mesa-libGL` and `mesa-libEGL`. A GPU vendor's
+driver, such as NVIDIA's, provides the same libraries. For another family,
+openSUSE for one, set `depends_rpm` and `recommends_rpm` to its names, or
+to the libraries themselves, such as `libX11.so.6()(64bit)`, which any RPM
+distribution resolves.
+
+**Never bundle `libwayland-client.so.0`** in an application package or
+AppImage. ggwd loads the host system's `libwayland-client.so.0` and shares
+its core `wl_*_interface` symbols directly with Mesa EGL and Vulkan WSI;
+bundling a separate copy causes symbol/struct mismatches and crashes at
+runtime.
 
 The app also runs programs for some features, and does without the
 feature when one is missing: `fc-match` (fontconfig) to find the system's
@@ -54,10 +63,40 @@ checks for all of this.
 
 ### X11 and Wayland
 
-ggwd draws through X11 and has no Wayland backend. Under a Wayland
-session the app runs through XWayland, which GNOME, KDE Plasma and most
-other compositors start on demand; `DISPLAY` must be set, as those
-sessions set it. The window is then an X11 window to the compositor.
+ggwd supports both X11 and native Wayland (`CGO_ENABLED=0`, loading
+`libwayland-client.so.0` and `libxkbcommon.so.0` via `purego`). Backend
+selection is controlled by `GGWD_PLATFORM`:
+
+- `GGWD_PLATFORM=auto` (or unset, the default): uses native Wayland on
+  pure Wayland sessions (`WAYLAND_DISPLAY` or `WAYLAND_SOCKET` set with
+  `DISPLAY` unset), and uses X11 / XWayland on hybrid sessions where
+  `DISPLAY` is also set. In auto mode, if Wayland initialization fails
+  and `DISPLAY` is available, ggwd falls back to X11.
+- `GGWD_PLATFORM=wayland`: forces the native Wayland backend (requires
+  `WAYLAND_DISPLAY` or `WAYLAND_SOCKET`).
+- `GGWD_PLATFORM=x11`: forces the X11 backend (requires `DISPLAY`, via
+  native X11 or XWayland).
+
+Native Wayland differs from X11 in a few protocol-level ways:
+
+- **Window positioning:** Wayland does not let clients query or set
+  absolute screen coordinates (`ggwd.Capabilities().WindowPosition` is
+  `false`). `Window.SetPosition` is a no-op, and remembered windows
+  (`Config.Remember`) restore only their size and maximized state on
+  Wayland while preserving any previously saved X11 position and display
+  in `windows.json`.
+- **Global hotkeys:** System-wide key grabs (`platform.RegisterHotkey`)
+  are not supported on Wayland and return `platform.ErrUnsupported`.
+- **Outbound file drags:** Starting an OS drag of files out of the app
+  (`StartFileDrag`) uses X11 XDND on Linux and returns
+  `platform.ErrUnsupported` on native Wayland windows (even when
+  XWayland sets `DISPLAY`). Inbound file drops onto the window work on
+  both X11 and Wayland.
+- **Desktop entry matching (`app_id`):** Wayland compositors match a
+  window's `xdg_toplevel` `app_id` against `<id>.desktop` (just as X11
+  matches `WM_CLASS` against `StartupWMClass`). ggui sets both X11's
+  `ClassName` and Wayland's `AppID` from `app.id` (linked in by
+  `ggui build`) or `App.SingleInstance`.
 
 ### musl
 
@@ -81,8 +120,9 @@ tarball.
 
 The program's name is the package name, made from `app.name`; the other
 files are named for `app.id`. The desktop entry's `StartupWMClass` is the
-ID too, and the program sets it as its window class (ggui build passes it
-with `-X github.com/ironpark/ggui.buildID`), which is how GNOME Shell, KDE
+ID too, and the program sets it as both its X11 window class and its
+Wayland `app_id` (ggui build passes it with
+`-X github.com/ironpark/ggui.buildID`), which is how GNOME Shell, KDE
 Plasma and other docks put the app's windows under its entry and icon. So
 set `app.id` before shipping, and keep it.
 
@@ -139,6 +179,5 @@ tar -tzf hello-world-1.2.0-linux-amd64.tar.gz | grep -v '/$' | sed 's|^usr/|'"$H
 - **Screen readers.** The accessibility bridge reaches VoiceOver on macOS
   and UI Automation on Windows; there is no AT-SPI bridge yet, so Orca does
   not see the app. See [Accessibility](accessibility.md).
-- **Wayland.** See [X11 and Wayland](#x11-and-wayland).
 - **Flatpak, Snap and AppImage.** ggui makes none of them; the install tree
   is a starting point for each.

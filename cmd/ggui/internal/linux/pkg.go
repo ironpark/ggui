@@ -20,7 +20,10 @@ type Package struct {
 	// package manager cannot see, so they are named here; ggui.toml's
 	// defaults, config.DefaultDependsDeb and DefaultDependsRPM, list them.
 	Depends []string
-	OutDir  string // the directory the package is written to
+	// Recommends are the package's recommended runtime dependencies, such
+	// as the host Wayland client libraries.
+	Recommends []string
+	OutDir     string // the directory the package is written to
 }
 
 // refreshScript runs after the package is installed or removed: it
@@ -79,6 +82,7 @@ func (p Package) info(scripts string) (*nfpm.Info, error) {
 		License:         p.License,
 		DisableGlobbing: true,
 		Depends:         p.Depends,
+		Recommends:      p.Recommends,
 		Contents:        contents,
 		Scripts: nfpm.Scripts{
 			PostInstall: scripts,

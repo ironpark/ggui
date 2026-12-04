@@ -11,7 +11,7 @@ import (
 )
 
 func x11DisplaySupported(getenv func(string) string) bool {
-	if getenv("WAYLAND_DISPLAY") != "" {
+	if getenv("WAYLAND_DISPLAY") != "" || getenv("WAYLAND_SOCKET") != "" {
 		return false
 	}
 	if strings.EqualFold(getenv("XDG_SESSION_TYPE"), "wayland") {

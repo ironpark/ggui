@@ -69,11 +69,13 @@ func internXDNDAtoms(conn *x11.Conn) (xdndAtoms, error) {
 	return a, nil
 }
 
+var currentPlatform = native.CurrentPlatform
+
 func startPlatform(nw *ggwd.Window, paths []string, _ image.Image, onEnd func(dropped bool)) error {
 	if nw == nil {
 		return platform.ErrNotRunning
 	}
-	if os.Getenv("DISPLAY") == "" {
+	if !freedesktopDragSupported(currentPlatform(), os.Getenv("DISPLAY")) {
 		return platform.ErrUnsupported
 	}
 	uriPayload, err := encodeURIList(paths)

@@ -182,6 +182,28 @@ func TestBuildLinuxFormatOverride(t *testing.T) {
 		if deb := slices.Contains(c.want, "tiny_0.1.0_amd64.deb"); deb != strings.Contains(said, "linux.maintainer is not set") {
 			t.Errorf("%v: a deb, %v, but the warning:\n%s", c.args, deb, said)
 		}
+		if slices.Contains(c.want, "tiny_0.1.0_amd64.deb") {
+			debPkg, err := linuxtest.ReadDeb(filepath.Join(out, "tiny_0.1.0_amd64.deb"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, rec := range []string{"libwayland-client0", "libwayland-egl1", "libwayland-cursor0", "libxkbcommon0"} {
+				if !strings.Contains(debPkg.Control["Recommends"], rec) {
+					t.Errorf("deb Recommends = %q, missing %s", debPkg.Control["Recommends"], rec)
+				}
+			}
+		}
+		if slices.Contains(c.want, "tiny-0.1.0-1.x86_64.rpm") {
+			rpmPkg, err := linuxtest.ReadRPM(filepath.Join(out, "tiny-0.1.0-1.x86_64.rpm"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, rec := range []string{"libwayland-client", "libwayland-egl", "libwayland-cursor", "libxkbcommon"} {
+				if !slices.Contains(rpmPkg.Recommends, rec) {
+					t.Errorf("rpm Recommends = %v, missing %s", rpmPkg.Recommends, rec)
+				}
+			}
+		}
 	}
 }
 
@@ -265,10 +287,12 @@ func TestBuildLinuxInitApp(t *testing.T) {
 		}
 	}
 	if deb.Control["Package"] != "hello-world" || deb.Control["Architecture"] != "amd64" || deb.Control["Description"] != "Says hello" ||
-		deb.Control["Maintainer"] != "Jane Doe <jane@example.com>" || !strings.Contains(deb.Control["Depends"], "libx11-6") {
+		deb.Control["Maintainer"] != "Jane Doe <jane@example.com>" || !strings.Contains(deb.Control["Depends"], "libx11-6") ||
+		!strings.Contains(deb.Control["Recommends"], "libwayland-client0") || !strings.Contains(deb.Control["Recommends"], "libxkbcommon0") {
 		t.Errorf("deb control: %v", deb.Control)
 	}
-	if rpm.Name != "hello-world" || rpm.Arch != "x86_64" || rpm.License != "MIT" || !slices.Contains(rpm.Requires, "libX11") || slices.Contains(rpm.Requires, "libXi") {
+	if rpm.Name != "hello-world" || rpm.Arch != "x86_64" || rpm.License != "MIT" || !slices.Contains(rpm.Requires, "libX11") || slices.Contains(rpm.Requires, "libXi") ||
+		!slices.Contains(rpm.Recommends, "libwayland-client") || !slices.Contains(rpm.Recommends, "libxkbcommon") {
 		t.Errorf("rpm header: %+v", rpm)
 	}
 	if strings.Contains(said, "linux.maintainer") {

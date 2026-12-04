@@ -2,12 +2,14 @@ package doctor
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -220,4 +222,307 @@ func TestCheckTranslations(t *testing.T) {
 	if len(r.Checks) != 2 || r.Checks[0].Status != OK || r.Checks[1].Status != Warn || r.Checks[1].Detail != "ja: 1 error" {
 		t.Errorf("checks = %+v", r.Checks)
 	}
+}
+
+func checkStatuses(r *Report) map[string]Check {
+	out := map[string]Check{}
+	for _, c := range r.Checks {
+		out[c.Name] = c
+	}
+	return out
+}
+
+func TestCheckUnixDisplay(t *testing.T) {
+	rtDir := t.TempDir()
+	sock := filepath.Join(rtDir, "wayland-0")
+	if err := os.WriteFile(sock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	absSock := filepath.Join(t.TempDir(), "custom-wayland")
+	if err := os.WriteFile(absSock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name       string
+		env        unixDisplayEnv
+		wantStatus Status
+		wantSubstr string
+		wantWL     bool
+		wantPureWL bool
+	}{
+		{
+			name:       "pure wayland with live socket",
+			env:        unixDisplayEnv{waylandDisplay: "wayland-0", xdgRuntimeDir: rtDir},
+			wantStatus: OK,
+			wantSubstr: "native Wayland",
+			wantWL:     true,
+			wantPureWL: true,
+		},
+		{
+			name:       "pure wayland with absolute socket path",
+			env:        unixDisplayEnv{waylandDisplay: absSock},
+			wantStatus: OK,
+			wantSubstr: absSock,
+			wantWL:     true,
+			wantPureWL: true,
+		},
+		{
+			name:       "pure wayland with WAYLAND_SOCKET",
+			env:        unixDisplayEnv{waylandSocket: "3"},
+			wantStatus: OK,
+			wantSubstr: "WAYLAND_SOCKET=3",
+			wantWL:     true,
+			wantPureWL: true,
+		},
+		{
+			name:       "pure wayland with stale socket",
+			env:        unixDisplayEnv{waylandDisplay: "wayland-99", xdgRuntimeDir: rtDir},
+			wantStatus: Warn,
+			wantSubstr: "stale",
+			wantWL:     true,
+			wantPureWL: true,
+		},
+		{
+			name:       "hybrid session auto defaults to X11",
+			env:        unixDisplayEnv{display: ":0", waylandDisplay: "wayland-0", xdgRuntimeDir: rtDir},
+			wantStatus: OK,
+			wantSubstr: "GGWD_PLATFORM=wayland",
+			wantWL:     false,
+			wantPureWL: false,
+		},
+		{
+			name:       "hybrid session forced wayland",
+			env:        unixDisplayEnv{display: ":0", waylandDisplay: "wayland-0", xdgRuntimeDir: rtDir, ggwdPlatform: "wayland"},
+			wantStatus: OK,
+			wantSubstr: "GGWD_PLATFORM=wayland forces Wayland",
+			wantWL:     true,
+			wantPureWL: false,
+		},
+		{
+			name:       "hybrid session forced x11",
+			env:        unixDisplayEnv{display: ":0", waylandDisplay: "wayland-0", xdgRuntimeDir: rtDir, ggwdPlatform: "x11"},
+			wantStatus: OK,
+			wantSubstr: "GGWD_PLATFORM=x11 forces X11",
+			wantWL:     false,
+			wantPureWL: false,
+		},
+		{
+			name:       "x11 only",
+			env:        unixDisplayEnv{display: ":0"},
+			wantStatus: OK,
+			wantSubstr: "X11 display :0",
+			wantWL:     false,
+			wantPureWL: false,
+		},
+		{
+			name:       "no display",
+			env:        unixDisplayEnv{},
+			wantStatus: Fail,
+			wantSubstr: "WAYLAND_SOCKET",
+		},
+		{
+			name:       "forced wayland without wayland env",
+			env:        unixDisplayEnv{display: ":0", ggwdPlatform: "wayland"},
+			wantStatus: Fail,
+			wantSubstr: "GGWD_PLATFORM=wayland",
+			wantWL:     true,
+		},
+		{
+			name:       "unknown GGWD_PLATFORM",
+			env:        unixDisplayEnv{display: ":0", ggwdPlatform: "mir"},
+			wantStatus: Fail,
+			wantSubstr: `unknown GGWD_PLATFORM "mir"`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &Report{}
+			sess := checkUnixDisplay(r, tc.env, os.Stat)
+			if len(r.Checks) != 1 {
+				t.Fatalf("got %d checks (%+v), want 1", len(r.Checks), r.Checks)
+			}
+			c := r.Checks[0]
+			if c.Status != tc.wantStatus || !strings.Contains(c.Detail, tc.wantSubstr) {
+				t.Errorf("check = %+v; want status %s containing %q", c, tc.wantStatus, tc.wantSubstr)
+			}
+			if sess.waylandActive != tc.wantWL || sess.pureWayland != tc.wantPureWL {
+				t.Errorf("sess = %+v; want waylandActive=%v pureWayland=%v", sess, tc.wantWL, tc.wantPureWL)
+			}
+		})
+	}
+}
+
+func TestCheckRequiredLibrariesUnixModes(t *testing.T) {
+	makeLibs := func(names ...string) *libIndex {
+		cache := map[string]string{}
+		for _, n := range names {
+			cache[n] = "/usr/lib/" + n
+		}
+		return &libIndex{cache: cache}
+	}
+
+	t.Run("pure wayland without libX11 warns libX11 and passes with libOpenGL", func(t *testing.T) {
+		libs := makeLibs(
+			"libwayland-client.so.0", "libxkbcommon.so.0", "libwayland-egl.so.1", "libwayland-cursor.so.0",
+			"libOpenGL.so.0", "libEGL.so.1",
+		)
+		r := &Report{}
+		checkRequiredLibraries(r, libs, false, unixSession{hasWayland: true, waylandActive: true, pureWayland: true})
+		got := checkStatuses(r)
+		if got["libX11"].Status != Warn {
+			t.Errorf("libX11 = %+v, want Warn", got["libX11"])
+		}
+		if got["Wayland"].Status != OK {
+			t.Errorf("Wayland = %+v, want OK", got["Wayland"])
+		}
+		if got["OpenGL"].Status != OK || !strings.Contains(got["OpenGL"].Detail, "libOpenGL.so.0") {
+			t.Errorf("OpenGL = %+v, want OK with libOpenGL.so.0", got["OpenGL"])
+		}
+		if got["context"].Status != OK {
+			t.Errorf("context = %+v, want OK", got["context"])
+		}
+		if r.Failed() {
+			t.Errorf("pure wayland report unexpectedly failed: %+v", r.Checks)
+		}
+	})
+
+	t.Run("x11 only without wayland libraries warns Wayland", func(t *testing.T) {
+		libs := makeLibs("libX11.so.6", "libGL.so.1", "libGLX.so.0")
+		r := &Report{}
+		checkRequiredLibraries(r, libs, false, unixSession{hasX11: true, x11Active: true})
+		got := checkStatuses(r)
+		if got["libX11"].Status != OK {
+			t.Errorf("libX11 = %+v, want OK", got["libX11"])
+		}
+		if got["Wayland"].Status != Warn {
+			t.Errorf("Wayland = %+v, want Warn", got["Wayland"])
+		}
+		if r.Failed() {
+			t.Errorf("x11-only report unexpectedly failed: %+v", r.Checks)
+		}
+	})
+
+	t.Run("neither x11 nor wayland libraries fails", func(t *testing.T) {
+		libs := makeLibs("libGL.so.1", "libEGL.so.1")
+		r := &Report{}
+		checkRequiredLibraries(r, libs, false, unixSession{hasX11: true, x11Active: true})
+		got := checkStatuses(r)
+		if got["libX11"].Status != Fail || got["Wayland"].Status != Fail {
+			t.Errorf("expected both libX11 and Wayland Fail, got %+v", got)
+		}
+	})
+
+	t.Run("hybrid session with all libraries passes", func(t *testing.T) {
+		libs := makeLibs(
+			"libX11.so.6",
+			"libwayland-client.so.0", "libxkbcommon.so.0", "libwayland-egl.so.1", "libwayland-cursor.so.0",
+			"libGL.so.1", "libGLX.so.0", "libEGL.so.1",
+		)
+		r := &Report{}
+		checkRequiredLibraries(r, libs, false, unixSession{hasX11: true, hasWayland: true, x11Active: true})
+		if r.Failed() {
+			t.Errorf("hybrid report failed: %+v", r.Checks)
+		}
+		got := checkStatuses(r)
+		if got["libX11"].Status != OK || got["Wayland"].Status != OK {
+			t.Errorf("libX11=%+v Wayland=%+v", got["libX11"], got["Wayland"])
+		}
+	})
+
+	t.Run("pure wayland with wantZig but no libvulkan fails when libwayland-egl is missing", func(t *testing.T) {
+		libs := makeLibs(
+			"libwayland-client.so.0", "libxkbcommon.so.0", "libwayland-cursor.so.0",
+			"libOpenGL.so.0", "libEGL.so.1",
+		)
+		r := &Report{}
+		hasVulkan := checkRequiredLibraries(r, libs, true, unixSession{hasWayland: true, waylandActive: true, pureWayland: true})
+		if hasVulkan {
+			t.Errorf("hasVulkan = true, want false")
+		}
+		got := checkStatuses(r)
+		if got["Wayland"].Status != Fail || !strings.Contains(got["Wayland"].Detail, "libwayland-egl.so.1") {
+			t.Errorf("Wayland = %+v, want Fail mentioning libwayland-egl.so.1", got["Wayland"])
+		}
+		if runtime.GOOS == "linux" && !strings.Contains(got["Wayland"].Fix, "libwayland-client libwayland-egl libwayland-cursor libxkbcommon") {
+			t.Errorf("Wayland Fix = %q, want Fedora libwayland-* packages", got["Wayland"].Fix)
+		}
+		if !r.Failed() {
+			t.Errorf("expected report to fail when libwayland-egl is missing on OpenGL fallback: %+v", r.Checks)
+		}
+	})
+
+	t.Run("pure wayland with wantZig and libvulkan warns when libwayland-egl is missing", func(t *testing.T) {
+		libs := makeLibs(
+			"libwayland-client.so.0", "libxkbcommon.so.0", "libwayland-cursor.so.0",
+			"libvulkan.so.1", "libOpenGL.so.0", "libEGL.so.1",
+		)
+		r := &Report{}
+		hasVulkan := checkRequiredLibraries(r, libs, true, unixSession{hasWayland: true, waylandActive: true, pureWayland: true})
+		if !hasVulkan {
+			t.Errorf("hasVulkan = false, want true")
+		}
+		got := checkStatuses(r)
+		if got["Wayland"].Status != Warn {
+			t.Errorf("Wayland = %+v, want Warn", got["Wayland"])
+		}
+		if got["Vulkan"].Status != OK {
+			t.Errorf("Vulkan = %+v, want OK", got["Vulkan"])
+		}
+		if r.Failed() {
+			t.Errorf("pure wayland with Vulkan unexpectedly failed: %+v", r.Checks)
+		}
+	})
+
+	t.Run("pure wayland without wantZig fails when libwayland-egl is missing", func(t *testing.T) {
+		libs := makeLibs(
+			"libwayland-client.so.0", "libxkbcommon.so.0", "libwayland-cursor.so.0",
+			"libOpenGL.so.0", "libEGL.so.1",
+		)
+		r := &Report{}
+		checkRequiredLibraries(r, libs, false, unixSession{hasWayland: true, waylandActive: true, pureWayland: true})
+		got := checkStatuses(r)
+		if got["Wayland"].Status != Fail || !strings.Contains(got["Wayland"].Detail, "libwayland-egl.so.1") {
+			t.Errorf("Wayland = %+v, want Fail mentioning libwayland-egl.so.1", got["Wayland"])
+		}
+	})
+}
+
+func TestCheckGLVersionWaylandAndVulkan(t *testing.T) {
+	noTools := func(string) (string, error) { return "", errors.New("not found") }
+	noopRun := func(context.Context, string, ...string) string { return "" }
+
+	t.Run("pure wayland uses eglinfo when present", func(t *testing.T) {
+		look := func(name string) (string, error) {
+			if name == "eglinfo" {
+				return "/usr/bin/eglinfo", nil
+			}
+			return "", errors.New("not found")
+		}
+		runCmd := func(_ context.Context, _ string, _ ...string) string {
+			return "Wayland platform:\n    OpenGL core profile version string: 4.6 (Core Profile) Mesa 24.0\n"
+		}
+		r := &Report{}
+		checkGLVersionWith(t.Context(), r, unixSession{hasWayland: true, waylandActive: true, pureWayland: true}, false, false, look, runCmd)
+		if len(r.Checks) != 1 || r.Checks[0].Status != OK {
+			t.Fatalf("got %+v, want OK", r.Checks)
+		}
+	})
+
+	t.Run("pure wayland without eglinfo or glxinfo warns instead of failing", func(t *testing.T) {
+		r := &Report{}
+		checkGLVersionWith(t.Context(), r, unixSession{hasWayland: true, waylandActive: true, pureWayland: true}, false, false, noTools, noopRun)
+		if len(r.Checks) != 1 || r.Checks[0].Status != Warn || !strings.Contains(r.Checks[0].Detail, "eglinfo") {
+			t.Fatalf("got %+v, want Warn mentioning eglinfo", r.Checks)
+		}
+	})
+
+	t.Run("vulkan available without glxinfo/eglinfo is ok", func(t *testing.T) {
+		r := &Report{}
+		checkGLVersionWith(t.Context(), r, unixSession{hasWayland: true, waylandActive: true, pureWayland: true}, true, true, noTools, noopRun)
+		if len(r.Checks) != 1 || r.Checks[0].Status != OK || !strings.Contains(r.Checks[0].Detail, "Vulkan") {
+			t.Fatalf("got %+v, want OK mentioning Vulkan", r.Checks)
+		}
+	})
 }

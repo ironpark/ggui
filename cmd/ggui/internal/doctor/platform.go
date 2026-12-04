@@ -21,12 +21,12 @@ import (
 //   - macOS: frameworks by absolute path through purego, every one at
 //     start-up (ggwd's glfw package opens OpenGL.framework even when ggfx
 //     draws with Metal), panicking when one is missing.
-//   - Linux and the BSDs: libX11, then libGLESv2 or libGL from ggfx, then
-//     GLX or EGL from ggwd to make the context, with the other X
-//     extensions optional. There is no Wayland backend; under Wayland the
-//     app runs through XWayland, so DISPLAY must be set. ggfx's shaders
-//     are GLSL 3.30 or GLSL ES 3.00, so the driver must offer OpenGL 3.3
-//     or OpenGL ES 3.0.
+//   - Linux and the BSDs: native Wayland (libwayland-client, libxkbcommon,
+//     libwayland-egl, libwayland-cursor) or X11 (libX11 and optional X
+//     extensions), then libGLESv2, libOpenGL or libGL from ggfx, then EGL
+//     or GLX from ggwd to make the context (plus libvulkan for the optional
+//     Zig Vulkan renderer). ggfx's OpenGL shaders are GLSL 3.30 or GLSL ES
+//     3.00, so the driver must offer OpenGL 3.3 or OpenGL ES 3.0.
 //   - Windows: Direct3D 11 through d3d11, dxgi and a d3dcompiler, with
 //     OpenGL as the fallback when the compiler is missing.
 
@@ -89,54 +89,228 @@ func checkDarwin(ctx context.Context, r *Report) {
 	}
 }
 
-func checkUnix(ctx context.Context, r *Report, wantZig bool) {
-	display, wayland := os.Getenv("DISPLAY"), os.Getenv("WAYLAND_DISPLAY")
-	switch {
-	case display != "":
-		r.ok("display", "X11 display "+display)
-	case wayland != "":
-		r.fail("display", "Wayland session without DISPLAY: ggwd draws through X11, which XWayland provides",
-			"enable XWayland in the compositor, or set DISPLAY to its display")
-	default:
-		r.fail("display", "no display: DISPLAY is not set", "run the app in a graphical session; building works without one")
+// unixDisplayEnv holds the Unix display-related environment variables.
+type unixDisplayEnv struct {
+	display        string
+	waylandDisplay string
+	waylandSocket  string
+	xdgRuntimeDir  string
+	ggwdPlatform   string
+}
+
+func readUnixDisplayEnv(getenv func(string) string) unixDisplayEnv {
+	return unixDisplayEnv{
+		display:        getenv("DISPLAY"),
+		waylandDisplay: getenv("WAYLAND_DISPLAY"),
+		waylandSocket:  getenv("WAYLAND_SOCKET"),
+		xdgRuntimeDir:  getenv("XDG_RUNTIME_DIR"),
+		ggwdPlatform:   getenv("GGWD_PLATFORM"),
 	}
+}
+
+// unixSession summarizes the active and available Unix display backends.
+type unixSession struct {
+	hasX11        bool
+	hasWayland    bool
+	waylandActive bool
+	x11Active     bool
+	pureWayland   bool
+}
+
+func checkUnix(ctx context.Context, r *Report, wantZig bool) {
+	env := readUnixDisplayEnv(os.Getenv)
+	sess := checkUnixDisplay(r, env, os.Stat)
 
 	libs := newLibIndex(ctx)
-	checkRequiredLibraries(r, libs, wantZig)
-	checkGLVersion(ctx, r, display)
-	checkXExtensions(r, libs)
+	hasVulkan := checkRequiredLibraries(r, libs, wantZig, sess)
+	checkGLVersionWith(ctx, r, sess, wantZig, hasVulkan, exec.LookPath, run)
+	if !sess.pureWayland {
+		checkXExtensions(r, libs)
+	}
 	checkFeaturePrograms(r)
 }
 
-// checkRequiredLibraries checks for the libraries no window opens
-// without: libX11, libGLESv2 or libGL, and GLX or EGL for the context,
-// plus the Vulkan loader for the optional Zig Vulkan renderer.
-func checkRequiredLibraries(r *Report, libs *libIndex, wantZig bool) {
-	if p := libs.find("libX11.so.6", "libX11.so"); p != "" {
-		r.ok("libX11", p)
-	} else {
-		r.fail("libX11", "not found; windows cannot open without it", installHint("libx11-6", "libX11"))
+// checkUnixDisplay inspects DISPLAY, WAYLAND_DISPLAY, WAYLAND_SOCKET,
+// XDG_RUNTIME_DIR and GGWD_PLATFORM to report display status and determine
+// which backend ggwd will choose.
+func checkUnixDisplay(r *Report, env unixDisplayEnv, stat func(string) (os.FileInfo, error)) unixSession {
+	hasX11 := env.display != ""
+	hasWayland := env.waylandDisplay != "" || env.waylandSocket != ""
+
+	wlDesc := ""
+	wlSockPath := ""
+	wlSocketStale := false
+	switch {
+	case env.waylandSocket != "":
+		wlDesc = "WAYLAND_SOCKET=" + env.waylandSocket
+	case env.waylandDisplay != "":
+		wlDesc = env.waylandDisplay
+		if filepath.IsAbs(env.waylandDisplay) {
+			wlSockPath = env.waylandDisplay
+		} else if env.xdgRuntimeDir != "" {
+			wlSockPath = filepath.Join(env.xdgRuntimeDir, env.waylandDisplay)
+		}
+		if wlSockPath == "" {
+			wlSocketStale = true
+		} else if _, err := stat(wlSockPath); err != nil {
+			wlSocketStale = true
+		}
 	}
-	if vk := libs.find("libvulkan.so.1", "libvulkan.so"); vk != "" {
+
+	staleDetail := func() string {
+		if wlSockPath == "" {
+			return fmt.Sprintf("WAYLAND_DISPLAY=%s is set but XDG_RUNTIME_DIR is empty; Wayland socket path cannot be resolved", env.waylandDisplay)
+		}
+		return fmt.Sprintf("WAYLAND_DISPLAY=%s points to missing socket %s (stale Wayland environment)", env.waylandDisplay, wlSockPath)
+	}
+
+	platRaw := strings.TrimSpace(env.ggwdPlatform)
+	plat := strings.ToLower(platRaw)
+	sess := unixSession{hasX11: hasX11, hasWayland: hasWayland}
+
+	switch plat {
+	case "wayland":
+		sess.waylandActive = true
+		sess.pureWayland = !hasX11
+		switch {
+		case !hasWayland:
+			r.fail("display", "GGWD_PLATFORM=wayland forces Wayland, but neither WAYLAND_DISPLAY nor WAYLAND_SOCKET is set",
+				"run in a Wayland session, or unset GGWD_PLATFORM")
+		case wlSocketStale:
+			r.warn("display", staleDetail()+"; GGWD_PLATFORM=wayland forces Wayland",
+				"check WAYLAND_DISPLAY and XDG_RUNTIME_DIR, or restart the Wayland session")
+		default:
+			r.ok("display", fmt.Sprintf("Wayland (%s); GGWD_PLATFORM=wayland forces Wayland", wlDesc))
+		}
+	case "x11":
+		sess.x11Active = true
+		if !hasX11 {
+			r.fail("display", "GGWD_PLATFORM=x11 forces X11, but DISPLAY is not set",
+				"set DISPLAY, enable XWayland, or use GGWD_PLATFORM=wayland")
+		} else {
+			r.ok("display", fmt.Sprintf("X11 display %s; GGWD_PLATFORM=x11 forces X11", env.display))
+		}
+	case "", "auto":
+		autoNote := ""
+		if plat == "auto" {
+			autoNote = " (GGWD_PLATFORM=auto)"
+		}
+		switch {
+		case hasWayland && !hasX11:
+			sess.waylandActive = true
+			sess.pureWayland = true
+			if wlSocketStale {
+				r.warn("display", staleDetail()+autoNote,
+					"check WAYLAND_DISPLAY and XDG_RUNTIME_DIR, or restart the Wayland session")
+			} else {
+				r.ok("display", fmt.Sprintf("Wayland (%s); selecting native Wayland%s", wlDesc, autoNote))
+			}
+		case hasWayland && hasX11:
+			sess.x11Active = true
+			if wlSocketStale {
+				r.warn("display", fmt.Sprintf("X11 display %s is available, but %s%s", env.display, staleDetail(), autoNote),
+					"clean up stale WAYLAND_DISPLAY or restart the Wayland session")
+			} else {
+				r.ok("display", fmt.Sprintf("X11 (%s) and Wayland (%s); selecting X11 by default%s (set GGWD_PLATFORM=wayland for native Wayland)", env.display, wlDesc, autoNote))
+			}
+		case hasX11:
+			sess.x11Active = true
+			r.ok("display", fmt.Sprintf("X11 display %s%s", env.display, autoNote))
+		default:
+			r.fail("display", "no display: DISPLAY, WAYLAND_DISPLAY and WAYLAND_SOCKET are not set",
+				"run the app in a graphical session; building works without one")
+		}
+	default:
+		r.fail("display", fmt.Sprintf("unknown GGWD_PLATFORM %q (expected wayland, x11 or auto)", platRaw),
+			"set GGWD_PLATFORM to wayland, x11 or auto, or unset it")
+	}
+
+	return sess
+}
+
+// checkRequiredLibraries checks for the libraries no window opens
+// without: Wayland and/or X11 client libraries, libGLESv2/libOpenGL/libGL,
+// and EGL or GLX for the context, plus the Vulkan loader for the optional
+// Zig Vulkan renderer. It reports whether libvulkan was found.
+func checkRequiredLibraries(r *Report, libs *libIndex, wantZig bool, sess unixSession) bool {
+	x11Lib := libs.find("libX11.so.6", "libX11.so")
+	wlClient := libs.find("libwayland-client.so.0", "libwayland-client.so")
+	xkbCommon := libs.find("libxkbcommon.so.0", "libxkbcommon.so")
+	wlEGL := libs.find("libwayland-egl.so.1", "libwayland-egl.so")
+	wlCursor := libs.find("libwayland-cursor.so.0", "libwayland-cursor.so")
+	vk := libs.find("libvulkan.so.1", "libvulkan.so")
+
+	waylandCoreOK := wlClient != "" && xkbCommon != ""
+	var missingWL []string
+	for _, wl := range []struct{ name, path string }{
+		{"libwayland-client.so.0", wlClient},
+		{"libxkbcommon.so.0", xkbCommon},
+		{"libwayland-egl.so.1", wlEGL},
+		{"libwayland-cursor.so.0", wlCursor},
+	} {
+		if wl.path == "" {
+			missingWL = append(missingWL, wl.name)
+		}
+	}
+
+	// X11 library check: in a pure/forced Wayland session with usable Wayland
+	// libraries, missing libX11 only disables X11 fallback (warn, not fail).
+	switch {
+	case x11Lib != "":
+		r.ok("libX11", x11Lib)
+	case sess.waylandActive && waylandCoreOK:
+		r.warn("libX11", "not found; X11 fallback is unavailable (native Wayland libraries are present)",
+			installHint("libx11-6", "libX11"))
+	default:
+		r.fail("libX11", "not found; windows cannot open without X11 or Wayland libraries",
+			installHint("libx11-6", "libX11"))
+	}
+
+	// Wayland libraries check.
+	wlHint := installHint("libwayland-client0 libwayland-egl1 libwayland-cursor0 libxkbcommon0",
+		"libwayland-client libwayland-egl libwayland-cursor libxkbcommon")
+	switch {
+	case len(missingWL) == 0:
+		r.ok("Wayland", "libwayland-client, libxkbcommon, libwayland-egl and libwayland-cursor found")
+	case !waylandCoreOK && (sess.waylandActive || x11Lib == ""):
+		r.fail("Wayland", "missing "+strings.Join(missingWL, ", ")+"; native Wayland windows cannot open without them", wlHint)
+	case waylandCoreOK && wlEGL == "" && sess.waylandActive && (!wantZig || vk == ""):
+		r.fail("Wayland", "missing "+strings.Join(missingWL, ", ")+"; Wayland OpenGL needs libwayland-egl.so.1", wlHint)
+	case sess.waylandActive:
+		r.warn("Wayland", "missing "+strings.Join(missingWL, ", "), wlHint)
+	default:
+		r.warn("Wayland", "missing "+strings.Join(missingWL, ", ")+" (optional under X11; needed for native Wayland)", wlHint)
+	}
+
+	if vk != "" {
 		r.ok("Vulkan", "Vulkan loader through "+vk+" (used by the Zig renderer)")
 	} else if wantZig && runtime.GOOS == "linux" {
 		r.warn("Vulkan", "libvulkan.so.1 not found; the Zig renderer falls back to OpenGL without Vulkan",
 			installHint("libvulkan1", "vulkan-loader"))
 	}
+
 	gles := libs.find("libGLESv2.so", "libGLESv2.so.2", "libGLESv2.so.1", "libGLESv2.so.0")
-	gl := libs.find("libGL.so", "libGL.so.2", "libGL.so.1", "libGL.so.0")
+	gl := libs.find("libOpenGL.so.0", "libOpenGL.so", "libGL.so", "libGL.so.2", "libGL.so.1", "libGL.so.0")
 	switch {
 	case gles != "":
 		r.ok("OpenGL", "OpenGL ES through "+gles)
 	case gl != "":
 		r.ok("OpenGL", "OpenGL through "+gl)
 	default:
-		r.fail("OpenGL", "neither libGLESv2 nor libGL found; ggfx has no other renderer on this system",
+		r.fail("OpenGL", "neither libGLESv2, libOpenGL nor libGL found; ggfx has no other renderer on this system",
 			installHint("libgl1 libgles2", "mesa-libGL mesa-libGLES"))
 	}
 	glx := libs.find("libGLX.so.0", "libGL.so.1", "libGL.so")
 	egl := libs.find("libEGL.so.1", "libEGL.so")
 	switch {
+	case sess.waylandActive && egl == "":
+		if wantZig && vk != "" {
+			r.warn("context", "no libEGL: Vulkan is available, but Wayland OpenGL fallback needs libEGL",
+				installHint("libegl1", "mesa-libEGL"))
+		} else {
+			r.fail("context", "libEGL not found; Wayland OpenGL requires EGL",
+				installHint("libegl1", "mesa-libEGL"))
+		}
 	case gles != "" && egl == "":
 		// ggwd makes an OpenGL ES context with GLX only when glxinfo
 		// lists GLX_EXT_create_context_es2_profile, and with EGL
@@ -148,6 +322,7 @@ func checkRequiredLibraries(r *Report, libs *libIndex, wantZig bool) {
 	default:
 		r.ok("context", strings.Trim(strings.Join([]string{glx, egl}, ", "), ", "))
 	}
+	return vk != ""
 }
 
 // checkXExtensions checks for the optional X extensions input,
@@ -199,42 +374,76 @@ func checkFeaturePrograms(r *Report) {
 	}
 }
 
-// glVersion matches glxinfo's version lines.
-var glVersion = regexp.MustCompile(`(?m)^OpenGL (core profile |ES profile )?version string: (OpenGL ES )?([0-9]+\.[0-9]+)`)
+// glVersion matches glxinfo's and eglinfo's version lines.
+var glVersion = regexp.MustCompile(`(?m)^\s*OpenGL (core profile |ES profile )?version string: (OpenGL ES )?([0-9]+\.[0-9]+)`)
 
-// checkGLVersion asks glxinfo, when it is installed, which OpenGL the
-// driver offers: ggfx's shaders need 3.3, or ES 3.0.
-func checkGLVersion(ctx context.Context, r *Report, display string) {
-	p, err := exec.LookPath("glxinfo")
-	if err != nil || display == "" {
-		r.warn("OpenGL version", "not checked: needs glxinfo and a display; the driver must offer OpenGL 3.3 or OpenGL ES 3.0",
-			installHint("mesa-utils", "glx-utils"))
+// checkGLVersionWith asks eglinfo or glxinfo, when installed, which OpenGL
+// the driver offers: ggfx's shaders need 3.3, or ES 3.0.
+func checkGLVersionWith(
+	ctx context.Context,
+	r *Report,
+	sess unixSession,
+	wantZig, hasVulkan bool,
+	lookPath func(string) (string, error),
+	runCmd func(context.Context, string, ...string) string,
+) {
+	var tools []string
+	switch {
+	case sess.waylandActive:
+		tools = append(tools, "eglinfo")
+		if sess.hasX11 {
+			tools = append(tools, "glxinfo")
+		}
+	case sess.hasX11:
+		tools = append(tools, "glxinfo", "eglinfo")
+	}
+
+	best, bestES, sawTool := "", false, ""
+	for _, tool := range tools {
+		p, err := lookPath(tool)
+		if err != nil {
+			continue
+		}
+		sawTool = tool
+		out := runCmd(ctx, p, "-B")
+		for _, m := range glVersion.FindAllStringSubmatch(out, -1) {
+			isES := strings.HasPrefix(m[1], "ES") || m[2] != ""
+			need := "3.3"
+			if isES {
+				need = "3.0"
+			}
+			if compareVersions(m[3], need) >= 0 {
+				r.ok("OpenGL version", strings.TrimSpace(m[0]))
+				return
+			}
+			best, bestES = m[3], isES
+		}
+	}
+
+	if best != "" {
+		kind := "OpenGL"
+		if bestES {
+			kind = "OpenGL ES"
+		}
+		r.fail("OpenGL version", fmt.Sprintf("the driver offers %s %s; ggfx needs OpenGL 3.3 or OpenGL ES 3.0", kind, best),
+			"update the graphics driver or Mesa")
 		return
 	}
-	out := run(ctx, p, "-B")
-	best, es := "", false
-	for _, m := range glVersion.FindAllStringSubmatch(out, -1) {
-		isES := strings.HasPrefix(m[1], "ES") || m[2] != ""
-		need := "3.3"
-		if isES {
-			need = "3.0"
-		}
-		if compareVersions(m[3], need) >= 0 {
-			r.ok("OpenGL version", m[0])
-			return
-		}
-		best, es = m[3], isES
-	}
-	if best == "" {
-		r.warn("OpenGL version", "glxinfo did not report one", "")
+	if sawTool != "" {
+		r.warn("OpenGL version", sawTool+" did not report one", "")
 		return
 	}
-	kind := "OpenGL"
-	if es {
-		kind = "OpenGL ES"
+	if wantZig && hasVulkan {
+		r.ok("OpenGL version", "not checked (glxinfo/eglinfo unavailable); Zig Vulkan renderer is available, OpenGL fallback needs 3.3 or ES 3.0")
+		return
 	}
-	r.fail("OpenGL version", fmt.Sprintf("the driver offers %s %s; ggfx needs OpenGL 3.3 or OpenGL ES 3.0", kind, best),
-		"update the graphics driver or Mesa")
+	if sess.pureWayland {
+		r.warn("OpenGL version", "not checked: eglinfo not found (glxinfo requires X11); the driver must offer OpenGL 3.3 or OpenGL ES 3.0",
+			installHint("mesa-utils-extra", "egl-utils"))
+		return
+	}
+	r.warn("OpenGL version", "not checked: needs glxinfo or eglinfo and a display; the driver must offer OpenGL 3.3 or OpenGL ES 3.0",
+		installHint("mesa-utils", "glx-utils"))
 }
 
 // installHint names the packages to install on Debian and Fedora

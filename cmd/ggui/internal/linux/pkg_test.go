@@ -88,7 +88,13 @@ func TestDeb(t *testing.T) {
 	for _, arch := range []struct{ goarch, deb string }{{"amd64", "amd64"}, {"arm64", "arm64"}, {"riscv64", "riscv64"}} {
 		t.Run(arch.goarch, func(t *testing.T) {
 			a.Arch = arch.goarch
-			p := linux.Package{App: a, Tree: tree(t, a), Depends: config.DefaultDependsDeb, OutDir: t.TempDir()}
+			p := linux.Package{
+				App:        a,
+				Tree:       tree(t, a),
+				Depends:    config.DefaultDependsDeb,
+				Recommends: config.DefaultWaylandRecommendsDeb,
+				OutDir:     t.TempDir(),
+			}
 			name, err := p.FileName("deb")
 			if err != nil {
 				t.Fatal(err)
@@ -120,6 +126,7 @@ func TestDeb(t *testing.T) {
 				"Section":      "misc",
 				"Priority":     "optional",
 				"Depends":      "libx11-6, libxrandr2, libxi6, libxcursor1, libxinerama1, libxext6, libxrender1, libgl1, libegl1",
+				"Recommends":   "libwayland-client0, libwayland-egl1, libwayland-cursor0, libxkbcommon0",
 			} {
 				if d.Control[k] != v {
 					t.Errorf("%s: %q, want %q", k, d.Control[k], v)
@@ -140,7 +147,13 @@ func TestRPM(t *testing.T) {
 	for _, arch := range []struct{ goarch, rpm string }{{"amd64", "x86_64"}, {"arm64", "aarch64"}, {"riscv64", "riscv64"}} {
 		t.Run(arch.goarch, func(t *testing.T) {
 			a.Arch = arch.goarch
-			p := linux.Package{App: a, Tree: tree(t, a), Depends: config.DefaultDependsRPM, OutDir: t.TempDir()}
+			p := linux.Package{
+				App:        a,
+				Tree:       tree(t, a),
+				Depends:    config.DefaultDependsRPM,
+				Recommends: config.DefaultWaylandRecommendsRPM,
+				OutDir:     t.TempDir(),
+			}
 			path, err := p.Make("rpm")
 			if err != nil {
 				t.Fatal(err)
@@ -158,6 +171,11 @@ func TestRPM(t *testing.T) {
 			for _, d := range config.DefaultDependsRPM {
 				if !slices.Contains(r.Requires, d) {
 					t.Errorf("requires %v, not %s", r.Requires, d)
+				}
+			}
+			for _, rec := range config.DefaultWaylandRecommendsRPM {
+				if !slices.Contains(r.Recommends, rec) {
+					t.Errorf("recommends %v, not %s", r.Recommends, rec)
 				}
 			}
 			checkFiles(t, r.Files)

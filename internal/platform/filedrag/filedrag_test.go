@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/ironpark/ggwd/native"
 )
 
 func TestEncodeURIList(t *testing.T) {
@@ -211,4 +213,26 @@ func TestXDNDMessageHelpers(t *testing.T) {
 			t.Fatalf("trailing SelectionNotify bytes not zero: %x", ev[24:32])
 		}
 	})
+}
+
+func TestFreedesktopDragSupported(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		plat    native.Platform
+		display string
+		want    bool
+	}{
+		{"x11 with display", native.PlatformX11, ":0", true},
+		{"x11 without display", native.PlatformX11, "", false},
+		{"wayland with xwayland display", native.PlatformWayland, ":0", false},
+		{"pure wayland", native.PlatformWayland, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := freedesktopDragSupported(tc.plat, tc.display); got != tc.want {
+				t.Fatalf("freedesktopDragSupported(%v, %q) = %v, want %v", tc.plat, tc.display, got, tc.want)
+			}
+		})
+	}
 }

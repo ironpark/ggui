@@ -370,3 +370,115 @@ func TestAnEditedConfigWinsOverThePlacementUnderDev(t *testing.T) {
 		}
 	}
 }
+
+// setWindowPositionSupported overrides windowPositionSupported until t ends.
+// Tests calling it must not be parallel.
+func setWindowPositionSupported(t *testing.T, supported bool) {
+	t.Helper()
+	prev := windowPositionSupported
+	t.Cleanup(func() { windowPositionSupported = prev })
+	windowPositionSupported = func() bool { return supported }
+}
+
+// TestPlacementWithoutWindowPositionSupport checks Wayland-like platforms
+// where window positioning is unavailable: restore applies size and maximized
+// state without applying Position/Screen, and save preserves any existing X11
+// Position and Screen while updating size, maximized state and Asked.
+func TestPlacementWithoutWindowPositionSupport(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "windows.json")
+
+	// 1. Run on a position-capable platform (e.g. X11): saves full frame.
+	setWindowPositionSupported(t, true)
+	x11App := rememberingApp(t, dir)
+	openRemembering(x11App.Window)
+	x11App.remembered = placement{
+		Position: &Point{X: 120, Y: 90},
+		Width:    1000,
+		Height:   700,
+		Screen:   &placementScreen{ID: "s22-left", Name: "S22"},
+	}
+	x11App.Close()
+
+	// 2. Switch to a platform without window positioning (Wayland).
+	setWindowPositionSupported(t, false)
+	got := placed(Config{Width: 640, Height: 480}, placement{
+		Position:  &Point{X: 120, Y: 90},
+		Width:     1000,
+		Height:    700,
+		Maximized: true,
+		Screen:    &placementScreen{ID: "s22-left", Name: "S22"},
+	}, testScreens)
+	if got.Width != 1000 || got.Height != 700 || !got.Maximized {
+		t.Fatalf("placed on Wayland = %dx%d maximized=%t; want 1000x700 maximized", got.Width, got.Height, got.Maximized)
+	}
+	if got.Position != nil || got.Screen != "" {
+		t.Fatalf("placed on Wayland applied position/screen: pos=%v screen=%q; want nil and empty", got.Position, got.Screen)
+	}
+
+	wlApp := rememberingApp(t, dir)
+	openRemembering(wlApp.Window)
+	if wlApp.cfg.Width != 1000 || wlApp.cfg.Height != 700 || wlApp.cfg.Maximized {
+		t.Fatalf("Wayland reopened %dx%d maximized=%t; want 1000x700 normal", wlApp.cfg.Width, wlApp.cfg.Height, wlApp.cfg.Maximized)
+	}
+	if wlApp.cfg.Position != nil || wlApp.cfg.Screen != "" {
+		t.Fatalf("Wayland reopened with position=%v screen=%q; want nil and empty", wlApp.cfg.Position, wlApp.cfg.Screen)
+	}
+
+	// Simulate resize and maximize on Wayland, then close.
+	wlApp.notePlacementSize(960, 780)
+	wlApp.remembered.Maximized = true
+	wlApp.Close()
+
+	// Verify windows.json preserved the X11 Position and Screen while updating
+	// Width, Height, Maximized and Asked.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all map[string]placement
+	if err := json.Unmarshal(data, &all); err != nil {
+		t.Fatalf("unmarshal windows.json: %v", err)
+	}
+	saved := all["main"]
+	if saved.Position == nil || *saved.Position != Pt(120, 90) {
+		t.Fatalf("saved Position = %v; want preserved X11 (120,90)", saved.Position)
+	}
+	if saved.Screen == nil || saved.Screen.ID != "s22-left" || saved.Screen.Name != "S22" {
+		t.Fatalf("saved Screen = %+v; want preserved X11 s22-left", saved.Screen)
+	}
+	if saved.Width != 960 || saved.Height != 780 || !saved.Maximized || saved.Asked == nil {
+		t.Fatalf("saved size/maximized/asked = %+v; want 960x780 maximized with Asked", saved)
+	}
+
+	// 3. Switch back to X11: preserved position/screen + updated size/maximized come back.
+	setWindowPositionSupported(t, true)
+	backX11 := rememberingApp(t, dir)
+	openRemembering(backX11.Window)
+	if backX11.cfg.Screen != "s22-left" || backX11.cfg.Position == nil || *backX11.cfg.Position != Pt(120, 90) ||
+		backX11.cfg.Width != 960 || backX11.cfg.Height != 780 || !backX11.cfg.Maximized {
+		t.Fatalf("back on X11: screen=%q pos=%v %dx%d maximized=%t; want s22-left (120,90) 960x780 maximized",
+			backX11.cfg.Screen, backX11.cfg.Position, backX11.cfg.Width, backX11.cfg.Height, backX11.cfg.Maximized)
+	}
+
+	// 4. Fresh Wayland run with no prior windows.json writes no bogus (0,0) Position or Screen.
+	setWindowPositionSupported(t, false)
+	freshDir := t.TempDir()
+	fresh := rememberingApp(t, freshDir)
+	openRemembering(fresh.Window)
+	fresh.notePlacementSize(900, 600)
+	fresh.Close()
+
+	freshData, err := os.ReadFile(filepath.Join(freshDir, "windows.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var freshAll map[string]placement
+	if err := json.Unmarshal(freshData, &freshAll); err != nil {
+		t.Fatalf("unmarshal fresh windows.json: %v", err)
+	}
+	fp := freshAll["main"]
+	if fp.Position != nil || fp.Screen != nil || fp.Width != 900 || fp.Height != 600 {
+		t.Fatalf("fresh Wayland placement = %+v; want nil Position/Screen and 900x600", fp)
+	}
+}

@@ -145,6 +145,9 @@ func (w *Window) open() error {
 	w.ax.Start(w.PerformAction, w.cfg.Accessibility)
 	placements := w.restorePlacement(Screens())
 	o := w.cfg.options()
+	if !windowPositionSupported() {
+		o.Position = nil
+	}
 	// Placed on its display before it is first shown, so it never shows on
 	// another first.
 	o.Monitor = monitorByID(w.cfg.Screen)

@@ -59,8 +59,9 @@ const (
 // name everywhere; an id of the app's own making may need its slashes and
 // colons replaced before it names a file. Pass it to platform.SetOpenAtLogin,
 // and it names the directory its windows remember their placements in,
-// and on X11 its windows' class, which a desktop file's StartupWMClass is
-// matched against. It may be called from any goroutine.
+// and on Linux its windows' X11 class (StartupWMClass) and Wayland app_id,
+// which a desktop file named <id>.desktop is matched against. It may be
+// called from any goroutine.
 func AppID() string {
 	id, _ := appID()
 	return id
@@ -130,17 +131,21 @@ func chooseAppID(bundle, build, instance, exe string) (string, idSource) {
 // On X11 a dock or task bar finds a window's desktop file by matching the
 // res_class of the window's WM_CLASS against the file's StartupWMClass
 // (GNOME Shell tries the res_name first, then the res_class, then a
-// desktop file named for either; KDE matches the res_class). The Linux
-// package ggui build makes installs <id>.desktop with StartupWMClass=<id>,
-// so an id the app was given, linked in or claimed by SingleInstance, is
-// the class. The instance name stays ggwd's default, the executable's
-// name, the program name the ICCCM asks for. An id that is only the
-// executable's name leaves both to ggwd, which capitalises the instance
-// name for the class, as it did before the app had an id.
+// desktop file named for either; KDE matches the res_class). On Wayland a
+// compositor matches the xdg_toplevel app_id against <id>.desktop. The
+// Linux package ggui build makes installs <id>.desktop with
+// StartupWMClass=<id>, so an id the app was given, linked in or claimed
+// by SingleInstance, is both the X11 class and the Wayland app_id. The
+// instance name stays ggwd's default, the executable's name, the program
+// name the ICCCM asks for. An id that is only the executable's name
+// leaves them to ggwd, which capitalises the instance name for the X11
+// class and derives the Wayland app_id from it, as it did before the app
+// had an id.
 func runOptions(id string, src idSource) *ggwd.RunOptions {
 	o := &ggwd.RunOptions{MacOS: ggwd.MacOSOptions{PressAndHold: true}}
 	if src >= idInstance {
 		o.X11.ClassName = id
+		o.Wayland.AppID = id
 	}
 	return o
 }

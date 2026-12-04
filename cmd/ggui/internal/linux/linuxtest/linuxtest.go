@@ -149,6 +149,7 @@ func parseControl(s string) map[string]string {
 type RPM struct {
 	Name, Version, Release, Arch, Summary, License string
 	Requires                                       []string
+	Recommends                                     []string
 	PostIn, PostUn                                 string
 	// Files are the files it installs, by path, with their modes.
 	Files map[string]fs.FileMode
@@ -156,19 +157,20 @@ type RPM struct {
 
 // The header tags read.
 const (
-	tagName        = 1000
-	tagVersion     = 1001
-	tagRelease     = 1002
-	tagSummary     = 1004
-	tagLicense     = 1014
-	tagArch        = 1022
-	tagPostIn      = 1024
-	tagPostUn      = 1026
-	tagFileModes   = 1030
-	tagRequireName = 1049
-	tagDirIndexes  = 1116
-	tagBaseNames   = 1117
-	tagDirNames    = 1118
+	tagName          = 1000
+	tagVersion       = 1001
+	tagRelease       = 1002
+	tagSummary       = 1004
+	tagLicense       = 1014
+	tagArch          = 1022
+	tagPostIn        = 1024
+	tagPostUn        = 1026
+	tagFileModes     = 1030
+	tagRequireName   = 1049
+	tagDirIndexes    = 1116
+	tagBaseNames     = 1117
+	tagDirNames      = 1118
+	tagRecommendName = 5046
 )
 
 // ReadRPM reads the header of the RPM package at path.
@@ -202,8 +204,9 @@ func ReadRPM(path string) (*RPM, error) {
 	r := &RPM{
 		Name: str(tagName), Version: str(tagVersion), Release: str(tagRelease),
 		Arch: str(tagArch), Summary: str(tagSummary), License: str(tagLicense),
-		Requires: strs(tagRequireName),
-		PostIn:   str(tagPostIn), PostUn: str(tagPostUn),
+		Requires:   strs(tagRequireName),
+		Recommends: strs(tagRecommendName),
+		PostIn:     str(tagPostIn), PostUn: str(tagPostUn),
 		Files: map[string]fs.FileMode{},
 	}
 	base, dirs, idx, modes := strs(tagBaseNames), strs(tagDirNames), ints(tagDirIndexes), ints(tagFileModes)

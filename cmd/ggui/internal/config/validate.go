@@ -389,7 +389,12 @@ func (v *validator) validateLinuxDepends() {
 	for _, d := range []struct {
 		list []string
 		key  string
-	}{{v.cfg.Linux.DependsDeb, "depends_deb"}, {v.cfg.Linux.DependsRPM, "depends_rpm"}} {
+	}{
+		{v.cfg.Linux.DependsDeb, "depends_deb"},
+		{v.cfg.Linux.DependsRPM, "depends_rpm"},
+		{v.cfg.Linux.RecommendsDeb, "recommends_deb"},
+		{v.cfg.Linux.RecommendsRPM, "recommends_rpm"},
+	} {
 		for _, p := range d.list {
 			if strings.TrimSpace(p) == "" || strings.ContainsAny(p, ",\n") {
 				v.add(fmt.Sprintf("linux.%s: %q must name one dependency; give each as its own string", d.key, p), "linux", d.key)

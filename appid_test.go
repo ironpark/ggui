@@ -110,6 +110,9 @@ func TestRunOptions(t *testing.T) {
 		if o.X11.ClassName != c.wantClass {
 			t.Errorf("runOptions(%q, %d).X11.ClassName = %q; want %q", c.id, c.src, o.X11.ClassName, c.wantClass)
 		}
+		if o.Wayland.AppID != c.wantClass {
+			t.Errorf("runOptions(%q, %d).Wayland.AppID = %q; want %q", c.id, c.src, o.Wayland.AppID, c.wantClass)
+		}
 		if o.X11.InstanceName != "" {
 			t.Errorf("runOptions(%q, %d).X11.InstanceName = %q; want ggwd's default", c.id, c.src, o.X11.InstanceName)
 		}

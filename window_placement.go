@@ -16,7 +16,15 @@ import (
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 	"github.com/ironpark/ggui/internal/robustio"
 	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/ggwd"
 )
+
+// windowPositionSupported reports whether the active display backend supports
+// querying and setting window screen coordinates (false on Wayland). Tests
+// may replace it.
+var windowPositionSupported = func() bool {
+	return ggwd.Capabilities().WindowPosition
+}
 
 // A window whose Config names a Remember key reopens where it was last
 // closed. What it keeps is a placement: the frame the window had while it
@@ -99,16 +107,19 @@ const placementReach = 40
 // placed returns cfg with p applied, among the displays screens: the
 // display, its size, kept within cfg's limits and the display's work area,
 // its maximized state, and its position. Where the display is still
-// connected the window opens on it, at its saved position, or moved just
-// far enough into the work area when the display shrank and the position
-// would leave it out of reach. Where the display is gone, or the placement
-// does not say which it was, the size is kept for the display cfg opens on
-// and the place left to cfg. With no screens to measure against, or a
-// placement without a size, cfg is returned as it is.
+// connected and the platform supports window positioning, the window opens
+// on it, at its saved position, or moved just far enough into the work area
+// when the display shrank and the position would leave it out of reach.
+// Where the display is gone, the placement does not say which it was, or
+// the platform cannot place windows at coordinates (such as Wayland), the
+// size and maximized state are kept and the position is left to cfg. With
+// no screens to measure against, or a placement without a size, cfg is
+// returned as it is.
 func placed(cfg Config, p placement, screens []Screen) Config {
 	if len(screens) == 0 || !validLength(p.Width) || !validLength(p.Height) {
 		return cfg
 	}
+	posSupported := windowPositionSupported()
 	saved, connected := p.Screen.among(screens)
 	target := saved
 	if !connected {
@@ -118,7 +129,7 @@ func placed(cfg Config, p placement, screens []Screen) Config {
 	size := Sz(fitLength(p.Width, area.Size.W, cfg.MinWidth, cfg.MaxWidth), fitLength(p.Height, area.Size.H, cfg.MinHeight, cfg.MaxHeight))
 	cfg.Width, cfg.Height = int(math.Round(size.W)), int(math.Round(size.H))
 	cfg.Maximized = p.Maximized
-	if !connected {
+	if !posSupported || !connected {
 		return cfg
 	}
 	cfg.Screen = saved.ID
@@ -368,11 +379,34 @@ func (w *Window) trackPlacement(store *placementStore, screen Screen) {
 	}
 	w.remember = store
 	w.remembered = placement{Width: float64(w.cfg.Width), Height: float64(w.cfg.Height), Maximized: w.cfg.Maximized}
+	if !windowPositionSupported() {
+		if prev, ok := store.load(w.cfg.Remember); ok {
+			w.remembered.Position = clonePosition(prev.Position)
+			w.remembered.Screen = clonePlacementScreen(prev.Screen)
+		}
+		return
+	}
 	if w.cfg.Position != nil {
 		at := *w.cfg.Position
 		w.remembered.Position = &at
 	}
 	w.remembered.Screen = placementScreenOf(screen)
+}
+
+func clonePosition(p *Point) *Point {
+	if p == nil {
+		return nil
+	}
+	at := *p
+	return &at
+}
+
+func clonePlacementScreen(s *placementScreen) *placementScreen {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	return &cp
 }
 
 // placementScreenOf names screen in a placement, or is nil for a display
@@ -382,6 +416,14 @@ func placementScreenOf(screen Screen) *placementScreen {
 		return nil
 	}
 	return &placementScreen{ID: screen.ID, Name: screen.Name}
+}
+
+// notePlacementSize updates the remembered size without touching Position or
+// Screen, used on platforms without window positioning (such as Wayland).
+func (w *Window) notePlacementSize(width, height float64) {
+	w.remembered.Width = width
+	w.remembered.Height = height
+	w.remembered.Maximized = false
 }
 
 // notePlacement takes the native window's placement as it is now: its
@@ -404,6 +446,10 @@ func (w *Window) notePlacement() {
 	if width < 1 || height < 1 {
 		return
 	}
+	if !windowPositionSupported() {
+		w.notePlacementSize(width, height)
+		return
+	}
 	x, y := nw.Position()
 	p := placement{Position: &Point{X: x, Y: y}, Width: width, Height: height}
 	if m := nw.Monitor(); m != nil {
@@ -413,12 +459,24 @@ func (w *Window) notePlacement() {
 }
 
 // savePlacement keeps the window's placement as it closes, once.
+// On platforms without window positioning (such as Wayland), any previously
+// saved Position and Screen (for instance from an earlier X11 session) are
+// preserved while Width, Height, Maximized and Asked are updated.
 func (w *Window) savePlacement() {
 	if w.remember == nil {
 		return
 	}
 	// The last move may not have reached the window as an event yet.
 	w.notePlacement()
+	if !windowPositionSupported() {
+		if prev, ok := w.remember.load(w.cfg.Remember); ok {
+			w.remembered.Position = clonePosition(prev.Position)
+			w.remembered.Screen = clonePlacementScreen(prev.Screen)
+		} else {
+			w.remembered.Position = nil
+			w.remembered.Screen = nil
+		}
+	}
 	asked := w.asked
 	w.remembered.Asked = &asked
 	w.remember.save(w.cfg.Remember, w.remembered)

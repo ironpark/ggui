@@ -28,7 +28,8 @@ import (
 // remote backend, as ggui dev does, on the system's own window and GPU
 // (DirectX on Windows, which GGFX_DIRECTX=warp makes software). It is
 // slow and opens a window, so it runs only with GGUI_E2E set; on Linux it
-// needs an X display, and a window manager for the minimize. The pictures
+// needs a graphical display (X11 or Wayland), and a window manager or
+// compositor for the minimize. The pictures
 // of the window it takes go to GGUI_E2E_DIR when that is set.
 //
 // It checks the events the launcher waits for, that the app's frames
@@ -40,8 +41,9 @@ func TestEndToEnd(t *testing.T) {
 	if os.Getenv("GGUI_E2E") == "" {
 		t.Skip("GGUI_E2E is not set")
 	}
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" && os.Getenv("DISPLAY") == "" {
-		t.Skip("no X display (DISPLAY is not set)")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" &&
+		os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("WAYLAND_SOCKET") == "" {
+		t.Skip("no display (DISPLAY, WAYLAND_DISPLAY and WAYLAND_SOCKET are not set)")
 	}
 	bin := t.TempDir()
 	exe := func(name string) string {

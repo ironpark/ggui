@@ -369,6 +369,10 @@ type Linux struct {
 	// format's syntax, replacing the libraries ggui's own need.
 	DependsDeb []string `toml:"depends_deb"`
 	DependsRPM []string `toml:"depends_rpm"`
+	// RecommendsDeb and RecommendsRPM are the packages' recommended
+	// runtime dependencies (by default, the Wayland client libraries).
+	RecommendsDeb []string `toml:"recommends_deb"`
+	RecommendsRPM []string `toml:"recommends_rpm"`
 }
 
 // Default Linux package dependencies: the libraries ggwd and ggfx open at
@@ -376,7 +380,10 @@ type Linux struct {
 // their packages. libgl1 and libglvnd-glx hold libGL and GLX, libegl1 and
 // libglvnd-egl EGL, and each requires Mesa's drivers. When building with
 // the Zig Vulkan renderer, VulkanDependsDeb and VulkanDependsRPM add the
-// Vulkan loader beside the OpenGL fallback.
+// Vulkan loader beside the OpenGL fallback. DefaultWaylandRecommendsDeb
+// and DefaultWaylandRecommendsRPM list the host Wayland libraries as
+// optional recommended dependencies (libwayland-client.so.0 must come
+// from the host system, never bundled).
 var (
 	DefaultDependsDeb = []string{
 		"libx11-6", "libxrandr2", "libxi6", "libxcursor1", "libxinerama1", "libxext6", "libxrender1",
@@ -385,6 +392,12 @@ var (
 	DefaultDependsRPM = []string{
 		"libX11", "libXrandr", "libXi", "libXcursor", "libXinerama", "libXext", "libXrender",
 		"libglvnd-glx", "libglvnd-egl",
+	}
+	DefaultWaylandRecommendsDeb = []string{
+		"libwayland-client0", "libwayland-egl1", "libwayland-cursor0", "libxkbcommon0",
+	}
+	DefaultWaylandRecommendsRPM = []string{
+		"libwayland-client", "libwayland-egl", "libwayland-cursor", "libxkbcommon",
 	}
 	VulkanDependsDeb = "libvulkan1"
 	VulkanDependsRPM = "vulkan-loader"
@@ -435,10 +448,12 @@ func Defaults() Config {
 			PKG: PKG{InstallLocation: "/Applications"},
 		},
 		Linux: Linux{
-			Formats:    []string{"tar"},
-			Categories: []string{"Utility"},
-			DependsDeb: slices.Clone(DefaultDependsDeb),
-			DependsRPM: slices.Clone(DefaultDependsRPM),
+			Formats:       []string{"tar"},
+			Categories:    []string{"Utility"},
+			DependsDeb:    slices.Clone(DefaultDependsDeb),
+			DependsRPM:    slices.Clone(DefaultDependsRPM),
+			RecommendsDeb: slices.Clone(DefaultWaylandRecommendsDeb),
+			RecommendsRPM: slices.Clone(DefaultWaylandRecommendsRPM),
 		},
 		Web: Web{Base: "/", WasmOpt: "-O2"},
 		Release: Release{

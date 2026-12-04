@@ -85,6 +85,8 @@ func TestX11DisplaySupported(t *testing.T) {
 		{"x11", map[string]string{"DISPLAY": ":0"}, true},
 		{"no display", map[string]string{}, false},
 		{"wayland display", map[string]string{"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}, false},
+		{"wayland socket", map[string]string{"DISPLAY": ":0", "WAYLAND_SOCKET": "3"}, false},
+		{"wayland socket only", map[string]string{"WAYLAND_SOCKET": "3"}, false},
 		{"xdg wayland", map[string]string{"DISPLAY": ":0", "XDG_SESSION_TYPE": "Wayland"}, false},
 	}
 	for _, tc := range cases {

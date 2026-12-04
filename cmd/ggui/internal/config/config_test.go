@@ -238,29 +238,36 @@ homepage = "https://example.com"
 license = "MIT OR Apache-2.0"
 depends_deb = ["libx11-6", "libgl1 | libgles2"]
 depends_rpm = []
+recommends_deb = ["libwayland-client0", "libxkbcommon0"]
+recommends_rpm = []
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Linux{
-		Formats:     []string{"tar", "deb", "rpm"},
-		Description: "Says hello",
-		GenericName: "Greeter",
-		Categories:  []string{"Utility", "X-Example"},
-		MIMETypes:   []string{"image/png", "x-scheme-handler/hello"},
-		Maintainer:  "Jane Doe <jane@example.com>",
-		Homepage:    "https://example.com",
-		License:     "MIT OR Apache-2.0",
-		DependsDeb:  []string{"libx11-6", "libgl1 | libgles2"},
-		DependsRPM:  []string{},
+		Formats:       []string{"tar", "deb", "rpm"},
+		Description:   "Says hello",
+		GenericName:   "Greeter",
+		Categories:    []string{"Utility", "X-Example"},
+		MIMETypes:     []string{"image/png", "x-scheme-handler/hello"},
+		Maintainer:    "Jane Doe <jane@example.com>",
+		Homepage:      "https://example.com",
+		License:       "MIT OR Apache-2.0",
+		DependsDeb:    []string{"libx11-6", "libgl1 | libgles2"},
+		DependsRPM:    []string{},
+		RecommendsDeb: []string{"libwayland-client0", "libxkbcommon0"},
+		RecommendsRPM: []string{},
 	}
 	if !reflect.DeepEqual(cfg.Linux, want) {
 		t.Errorf("got %+v\nwant %+v", cfg.Linux, want)
 	}
 
 	d := Defaults().Linux
+	wantRPMRecs := []string{"libwayland-client", "libwayland-egl", "libwayland-cursor", "libxkbcommon"}
 	if !reflect.DeepEqual(d.Formats, []string{"tar"}) || !reflect.DeepEqual(d.Categories, []string{"Utility"}) ||
-		!reflect.DeepEqual(d.DependsDeb, DefaultDependsDeb) || !reflect.DeepEqual(d.DependsRPM, DefaultDependsRPM) {
+		!reflect.DeepEqual(d.DependsDeb, DefaultDependsDeb) || !reflect.DeepEqual(d.DependsRPM, DefaultDependsRPM) ||
+		!reflect.DeepEqual(d.RecommendsDeb, DefaultWaylandRecommendsDeb) || !reflect.DeepEqual(d.RecommendsRPM, DefaultWaylandRecommendsRPM) ||
+		!reflect.DeepEqual(d.RecommendsRPM, wantRPMRecs) {
 		t.Errorf("defaults: %+v", d)
 	}
 }
@@ -276,6 +283,8 @@ homepage = "example.com"
 license = "MIT/X11"
 depends_deb = ["libx11-6, libxi6"]
 depends_rpm = [""]
+recommends_deb = ["libwayland-client0, libxkbcommon0"]
+recommends_rpm = [""]
 `)
 	want := []string{
 		`linux.formats: "zip"`,
@@ -288,6 +297,8 @@ depends_rpm = [""]
 		"linux.license",
 		"linux.depends_deb",
 		"linux.depends_rpm",
+		"linux.recommends_deb",
+		"linux.recommends_rpm",
 	}
 	if len(es) != len(want) {
 		t.Fatalf("got %d errors, want %d:\n%v", len(es), len(want), es)
@@ -413,7 +424,7 @@ func TestTemplate(t *testing.T) {
 
 	// The defaults [linux] shows commented out are the defaults.
 	src := string(data)
-	for _, key := range []string{"formats", "categories", "depends_deb", "depends_rpm"} {
+	for _, key := range []string{"formats", "categories", "depends_deb", "depends_rpm", "recommends_deb", "recommends_rpm"} {
 		src = strings.Replace(src, "\n# "+key+" = [", "\n"+key+" = [", 1)
 	}
 	if cfg, err = Parse("ggui.toml", []byte(src)); err != nil {
