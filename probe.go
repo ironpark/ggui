@@ -238,11 +238,14 @@ const probeStep = time.Second / 60
 // It is Advance in a loop, so it fixes the probe's clock as Advance does.
 func (p *Probe) Settle(limit time.Duration) bool {
 	p.Advance(0)
-	for spent := time.Duration(0); p.moving(); spent += probeStep {
+	for spent := time.Duration(0); p.moving(); {
 		if spent >= limit {
 			return false
 		}
-		p.Advance(probeStep)
+		// No further than limit: what would arrive only past it has not.
+		step := min(probeStep, limit-spent)
+		p.Advance(step)
+		spent += step
 	}
 	return true
 }
@@ -272,7 +275,10 @@ const waitPoll = 2 * time.Millisecond
 // WaitFor runs frames until cond holds, for work done on another
 // goroutine that hands its result back with Post, as Async and Resource
 // do: each frame runs what was posted before it. It reports whether cond
-// held within timeout, which is time by the wall clock, not the probe's:
+// came to hold, and gives up once timeout has passed, by the wall clock
+// and not the probe's. cond is looked at after every frame, the last one
+// too, so a frame that ran long does not fail a condition that holds by
+// the end of it:
 //
 //	p.Tap("Save")
 //	if !p.WaitFor(func() bool { return !ggui.Peek(m.Saving) }, 2*time.Second) {

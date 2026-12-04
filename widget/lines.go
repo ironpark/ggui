@@ -75,7 +75,14 @@ type linePos[K comparable] struct {
 // copies whole, through lines scrolled out of view.
 //
 // A line is not wrapped: the widget is as wide as the widest line it has
-// laid out, for a horizontal Scroll to pan. Wrap wraps lines instead.
+// laid out, for a horizontal Scroll to pan, and every row is as high as a
+// line of the lines' style, with a span set larger cut to it. Wrap wraps
+// lines instead, and a row is then as high as its text.
+//
+// Scrolling costs what the window holds. A change to items costs a pass
+// over them besides, as it does an EachKeyed, which reads every key: a log
+// that takes lines many times a second is better given them a batch at a
+// time.
 //
 //	logs := widget.Lines(m.Output, func(l Entry) []widget.TextSpan {
 //		return []widget.TextSpan{
@@ -132,12 +139,13 @@ func (w *LinesWidget[T, K]) StyleKey(key ggui.EnvKey[ggui.TextStyle], fallback .
 	return w
 }
 
-// Wrap wraps a line wider than the space the widget gets onto as many rows
-// as it takes, rather than leaving it to a horizontal Scroll. Lines then
-// differ in height, and those out of view are placed as
-// EachWidget.EstimatedExtent places rows: a line high until laid out.
-func (w *LinesWidget[T, K]) Wrap() *LinesWidget[T, K] {
-	if w.wrap.Set(true) {
+// Wrap, when wrap is set, wraps a line wider than the space the widget
+// gets onto as many rows as it takes, rather than leaving it to a
+// horizontal Scroll. Lines then differ in height, and those out of view
+// are placed as EachWidget.EstimatedExtent places rows: a line high until
+// laid out. It replaces any reader BindWrap gave.
+func (w *LinesWidget[T, K]) Wrap(wrap bool) *LinesWidget[T, K] {
+	if w.wrap.Set(wrap) {
 		w.props.Changed()
 	}
 	return w
@@ -511,6 +519,10 @@ type lineRow[T any, K comparable] struct {
 	index int
 	key   K
 	rect  ggui.Rect
+	// over is a row its text is taller than, which is then cut to it; clip
+	// is the Canvas that does, kept from frame to frame.
+	over bool
+	clip ggui.Canvas
 }
 
 // pos is the offset at of the row's line as a place in the lines.
@@ -527,7 +539,9 @@ func (r *lineRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	r.text.spans.Set(h.line(v))
 	r.text.style, r.text.wrap = h.own, h.wrapped
 	size := r.text.Layout(c, env)
-	return c.Constrain(ggui.Sz(size.W, max(size.H, h.pitch)))
+	size = c.Constrain(ggui.Sz(size.W, max(size.H, h.pitch)))
+	r.over = r.text.para.Size.H > size.H
+	return size
 }
 
 // Paint implements Widget.
@@ -536,6 +550,11 @@ func (r *lineRow[T, K]) Paint(dst *ggui.Canvas, rc ggui.Rect) {
 	h := r.host
 	if dst.TakesInput() {
 		h.painting = append(h.painting, r)
+	}
+	if r.over {
+		// One line high, whatever a span's size makes of it: the text
+		// does not run on over the line below.
+		dst = dst.ClipReusing(&r.clip, rc)
 	}
 	if dst != nil && dst.Image != nil {
 		r.paintSelection(dst, rc)

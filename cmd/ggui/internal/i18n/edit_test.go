@@ -210,3 +210,25 @@ func TestWriteGoStale(t *testing.T) {
 		t.Errorf("Write over a changed file: %v", err)
 	}
 }
+
+// A catalog that changed where it stood is not written over either: the
+// translations read for one language would go into another's.
+func TestWriteGoStaleInPlace(t *testing.T) {
+	dir := write(t, map[string]string{"catalogs.go": editable})
+	s, err := Find(dir, DefaultGlobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "catalogs.go")
+	changed := strings.Replace(editable, `Lang: "ko"`, `Lang: "ja"`, 1)
+	if err := os.WriteFile(path, []byte(changed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = Write(&Change{Catalog: s.Catalogs[0], Messages: map[string]string{"Apple": "사과"}})
+	if err == nil || !strings.Contains(err.Error(), "changed since it was read") {
+		t.Errorf("Write over a catalog that changed in place: %v", err)
+	}
+	if got := readFile(t, path); got != changed {
+		t.Errorf("the file was written:\n%s", got)
+	}
+}

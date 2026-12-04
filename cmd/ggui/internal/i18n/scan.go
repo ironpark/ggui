@@ -205,7 +205,7 @@ func parseFile(path, name string) (*parsed, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &parsed{path: path, fset: fset, file: f}, nil
+	return &parsed{path: path, fset: fset, file: f, src: src}, nil
 }
 
 // scanFiles reads the messages of files, and unless they are external,
@@ -237,6 +237,7 @@ type parsed struct {
 	path   string
 	fset   *token.FileSet
 	file   *ast.File
+	src    []byte
 	consts map[string]ast.Expr // its package's, by name
 }
 
@@ -405,7 +406,9 @@ func (sc *fileScan) visit(n ast.Node, stack []ast.Node) bool {
 	switch n := n.(type) {
 	case *ast.CompositeLit:
 		if _, ok := sc.pkg(n.Type, "Catalog"); ok && !sc.external {
-			sc.s.Catalogs = append(sc.s.Catalogs, goCatalog(sc.p.fset, sc.p.path, rel(sc.s.Root, sc.p.path), n))
+			c := goCatalog(sc.p.fset, sc.p.path, rel(sc.s.Root, sc.p.path), n)
+			c.text = string(sc.p.src[sc.p.fset.Position(n.Pos()).Offset:sc.p.fset.Position(n.End()).Offset])
+			sc.s.Catalogs = append(sc.s.Catalogs, c)
 		}
 	case *ast.CallExpr:
 		sc.visitCall(n, stack)

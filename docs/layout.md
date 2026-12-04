@@ -325,8 +325,14 @@ with its lines a line apart, and Escape clears it. `SelectedText`,
 | `widget.Lines(items, line)` | Lines known by position: a selection stays on the positions it covers when the items change. |
 | `widget.LinesKeyed(items, key, line)` | Lines with a unique key each: a selection stays on its lines as others are added or dropped around them, as a log that keeps its last lines does. It is cleared when the line at either end of it is gone. |
 | `.Style(ts)` / `.StyleKey(key, fallback...)` | The lines' text style, as on a `Text`: `StyleKey(theme.MonoKey, ...)` sets them in the theme's monospace. |
-| `.Wrap()` / `.BindWrap(reader)` | Wrap long lines onto more rows. Rows then differ in height and those out of view are placed as `EstimatedExtent` places them. Wrapping needs a width: leave the horizontal `Scroll` out while it is on. |
+| `.Wrap(on)` / `.BindWrap(reader)` | Wrap long lines onto more rows. Rows then differ in height and those out of view are placed as `EstimatedExtent` places them. Wrapping needs a width: leave the horizontal `Scroll` out while it is on. |
 
-Unwrapped, every row is one line high and the widget is as wide as the widest
-line it has laid out so far, so a horizontal `Scroll` around it reaches the
-longest line met and does not shrink as that line leaves the window.
+Unwrapped, every row is one line of the lines' style high, with a span set
+larger cut to it, and the widget is as wide as the widest line it has laid out
+so far, so a horizontal `Scroll` around it reaches the longest line met and
+does not shrink as that line leaves the window.
+
+Scrolling costs what the window holds, however long the list. A change to the
+items costs a pass over them as well, as it does `EachKeyed`, which reads
+every key again: a log that takes lines many times a second is better given
+them a batch at a time, a frame's worth say, than one `Set` a line.

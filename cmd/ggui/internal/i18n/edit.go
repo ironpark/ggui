@@ -135,6 +135,11 @@ func writeGo(path string, changes []*Change) error {
 		if lit == nil {
 			return fmt.Errorf("%s changed since it was read: the catalog at line %d is not there", path, ch.Catalog.Line)
 		}
+		// The same place may hold another catalog by now, or other
+		// entries: what was read of it would be written over them.
+		if string(src[g.off(lit.Pos()):g.off(lit.End())]) != ch.Catalog.text {
+			return fmt.Errorf("%s changed since it was read: the catalog at line %d is not as it was", path, ch.Catalog.Line)
+		}
 		g.change(lit, ch)
 	}
 	out, err := g.result()
@@ -228,11 +233,23 @@ func (g *goFile) result() ([]byte, error) {
 		}
 		edits = append(edits, e)
 	}
-	// From the end, so that an edit does not move the ones before it.
-	out := slices.Clone(g.src)
-	for _, e := range slices.Backward(edits) {
-		out = slices.Concat(out[:e.start], []byte(e.text), out[e.end:])
+	// In one pass: what is between the edits is copied once, however
+	// many there are.
+	size := len(g.src)
+	for _, e := range edits {
+		size += len(e.text)
 	}
+	out := make([]byte, 0, size)
+	at := 0
+	for _, e := range edits {
+		if e.start < at {
+			return nil, fmt.Errorf("two edits of the catalog overlap at byte %d", e.start)
+		}
+		out = append(out, g.src[at:e.start]...)
+		out = append(out, e.text...)
+		at = e.end
+	}
+	out = append(out, g.src[at:]...)
 	formatted, err := format.Source(out)
 	if err != nil {
 		return nil, fmt.Errorf("the edited catalog does not parse: %w", err)

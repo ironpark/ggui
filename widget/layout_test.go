@@ -906,3 +906,21 @@ func TestMultiChildContainersPanicOnNilChild(t *testing.T) {
 		})
 	}
 }
+
+// A Shrinkable around an If that shows nothing takes no gap, as the If
+// alone would not.
+func TestShrinkableAroundNothingTakesNoGap(t *testing.T) {
+	t.Parallel()
+	var first, last ggui.Rect
+	row := Row(
+		probe(10, 20, &first),
+		Shrinkable(ggui.If(ggui.Const(false), func() ggui.Widget { return probe(50, 20, new(ggui.Rect)) })),
+		probe(10, 20, &last),
+	).Gap(5)
+	p := ggui.NewProbe(row, ggui.Sz(200, 20))
+	defer p.Close()
+	p.Frame()
+	if last.Origin.X != 15 {
+		t.Fatalf("the child after an absent Shrinkable is at %v, want 15: one gap from the first", last.Origin.X)
+	}
+}

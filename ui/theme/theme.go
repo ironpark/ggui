@@ -254,8 +254,12 @@ func (t *Theme) Set[T any](k ggui.EnvKey[T], v T) *Theme {
 // is where the token reads it; for a token of the theme's, such as
 // Primary or Var("chart-1"), it sets that field, as assigning it does,
 // and the colors that follow the field keep following it. An Alpha or an
-// Or on c says nothing of what is set.
+// Or on c says nothing of what is set. A v that is itself a token, or any
+// color read from the Env, is set as the color t has for it now.
 func (t *Theme) SetColor(c Color, v color.Color) *Theme {
+	if ggui.IsEnvColor(v) {
+		v = ggui.ResolveColor(v, t.Apply(ggui.Env{}))
+	}
 	if c.field == 0 {
 		return t.Set(CSSColor(c.name), v)
 	}

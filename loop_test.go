@@ -976,6 +976,12 @@ func TestProbeSettle(t *testing.T) {
 	if got := Peek(tw); got != 10 || eased != 1 {
 		t.Fatalf("settled with the tween at %v and the ease at %v, want 10 and 1", got, eased)
 	}
+	// No further than the limit, however short of a frame it is.
+	tw.Set(20)
+	if p.Settle(time.Nanosecond) || Peek(tw) == 20 {
+		t.Fatalf("a tween of 300ms settled within a nanosecond, at %v", Peek(tw))
+	}
+	p.Settle(time.Second)
 	over = false
 	if p.Settle(50 * time.Millisecond) {
 		t.Fatalf("an ease of 200ms settled within 50ms, at %v", eased)
@@ -1013,5 +1019,22 @@ func TestProbeWaitFor(t *testing.T) {
 	}
 	if p.WaitFor(func() bool { return false }, 10*time.Millisecond) {
 		t.Fatal("a condition that never holds was reported as held")
+	}
+}
+
+func TestProbeWaitForKeepsToItsTimeout(t *testing.T) {
+	t.Parallel()
+	done := State(false)
+	p := NewProbe(FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(*Canvas, Rect) {}), Sz(10, 10))
+	defer p.Close()
+	p.Frame()
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		p.Post(func() { done.Set(true) })
+	}()
+	start := time.Now()
+	held := p.WaitFor(func() bool { return Peek(done) }, time.Millisecond)
+	if spent := time.Since(start); held || spent > 80*time.Millisecond {
+		t.Fatalf("WaitFor of 1ms reported %v after %v, for work posted 100ms on", held, spent)
 	}
 }

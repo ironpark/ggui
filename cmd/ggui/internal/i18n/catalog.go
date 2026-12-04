@@ -30,8 +30,10 @@ type Catalog struct {
 	Path, Name string
 	Line       int
 	Go         bool
-	// off is where a Go catalog's literal starts in its file, in bytes.
+	// off is where a Go catalog's literal starts in its file, in bytes,
+	// and text the literal as it was read: Write edits only that literal.
 	off      int
+	text     string
 	Messages map[string]string
 	Plurals  map[string]Forms
 	// Err is why the catalog cannot be used, such as a Go literal whose

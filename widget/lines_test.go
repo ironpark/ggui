@@ -279,3 +279,30 @@ func TestLinesSelectedTextFollowsTheItemsAtOnce(t *testing.T) {
 		t.Fatalf("after a frame the selection reads %q, want whole characters", got)
 	}
 }
+
+// Unwrapped, a row is a line high whatever its spans are set in, and its
+// text is cut to it rather than drawn over the line below.
+func TestLinesCutASpanTallerThanTheLine(t *testing.T) {
+	t.Parallel()
+	w := Lines(ggui.Const([]string{"BIG", "next"}), func(s string) []TextSpan {
+		if s == "BIG" {
+			return []TextSpan{Span(s).Size(64)}
+		}
+		return plainLine(s)
+	})
+	p := ggui.NewProbe(w, ggui.Sz(300, 200))
+	defer p.Close()
+	p.Frame()
+	big, next := w.rows[0], w.rows[1]
+	if big.rect.Size.H != w.pitch || next.rect.Origin.Y != w.pitch {
+		t.Fatalf("the tall line is %v high and the next at %v, want a line of %v each", big.rect.Size.H, next.rect.Origin.Y, w.pitch)
+	}
+	if !big.over || next.over {
+		t.Fatalf("cut: the tall line %v, the next %v; want the tall one alone", big.over, next.over)
+	}
+	// A click on the second row lands in it, not in the text above.
+	p.Click(ggui.Pt(5, w.pitch+w.pitch/2))
+	if w.anchor.index != 1 {
+		t.Fatalf("a click on the second row landed in line %d", w.anchor.index)
+	}
+}

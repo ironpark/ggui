@@ -474,6 +474,11 @@ func (f *FlexWidget) Baseline() (float64, bool) { return ggui.BaselineOf(f.child
 // Paint implements Widget.
 func (f *FlexWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(f.child, r) }
 
+// Vacant implements ggui.Vacant for a Shrinkable: one around an If that
+// shows nothing takes no gap, as the If would on its own. A child with a
+// share of the free space is given it whatever it shows.
+func (f *FlexWidget) Vacant() bool { return f.flex <= 0 && f.shrink > 0 && ggui.IsVacant(f.child) }
+
 // InspectFields implements inspect.Fielder.
 func (f *FlexWidget) InspectFields() []inspect.Field {
 	if f.shrink > 0 {

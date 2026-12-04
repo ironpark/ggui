@@ -101,6 +101,12 @@ func TestSetColorAndChartColor(t *testing.T) {
 	if got := warning.In(base); !same(got, base.Destructive) {
 		t.Fatalf("before it is set the variable is %v, want its fallback %v", got, base.Destructive)
 	}
+	// A token given as the value is the color the theme being set has for
+	// it, not the app's.
+	alias := theme.Var("alias")
+	if got := alias.In(base.SetColor(theme.Primary, amber).SetColor(alias, theme.Primary)); !same(got, amber) {
+		t.Errorf("a variable set to Primary is %v, want the theme's own primary %v", got, amber)
+	}
 	set := base.SetColor(warning.Alpha(.5), amber).SetColor(theme.Primary, teal).SetColor(theme.ChartColor(6), teal)
 	if got := warning.In(set); !same(got, amber) {
 		t.Errorf("the variable is %v, want %v", got, amber)

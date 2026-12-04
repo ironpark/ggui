@@ -166,8 +166,9 @@ func (s *ScrollWidget) Shrink() *ScrollWidget { s.shrink = true; return s }
 // of a vertical scroll and the foot of a horizontal one, so that the bar
 // never lies over what the content ends with: a column of numbers at the
 // end of each row, the last line of a log. The lane is as wide as the
-// thumb grows under the pointer with the style's margin on both sides,
-// and it is kept whether or not the content is long enough to scroll, as
+// thumb is grabbed across, 10 pixels or what it grows to under the pointer
+// with the style's margin on both sides, and the content is cut at it. It
+// is kept whether or not the content is long enough to scroll, as
 // CSS's scrollbar-gutter: stable keeps it, so nothing moves sideways when
 // a list grows past its viewport. A scroll whose bar is hidden, Bar(nil),
 // keeps none.
@@ -342,7 +343,9 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	s.lane = 0
 	if s.gutter && ggui.ResolveColor(s.bar, env) != nil {
 		style := env.ScrollStyle()
-		s.lane = max(style.Thickness, style.HoverThickness) + 2*style.Margin
+		// As wide as the thumb is grabbed across, so that no press on
+		// the content lands on the bar; see thumbRects.
+		s.lane = max(10, max(style.Thickness, style.HoverThickness)+2*style.Margin)
 	}
 	s.unboundedAxis = ""
 	if s.horizontal {
@@ -443,7 +446,15 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	s.followFirst()
 	s.phys.paint(s)
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Actions: ggui.ActionScrollIntoView}, func(dst *ggui.Canvas) {
-		clip := dst.Clip(r)
+		// With a Gutter the content is cut at the bar's lane: what is
+		// wider than it was laid out to be does not show under the bar.
+		port := r
+		if s.horizontal {
+			port.Size.H = max(port.Size.H-s.lane, 0)
+		} else {
+			port.Size.W = max(port.Size.W-s.lane, 0)
+		}
+		clip := dst.Clip(port)
 		if s.fade <= 0 {
 			s.paintContent(clip, r)
 			return

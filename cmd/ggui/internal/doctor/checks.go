@@ -336,11 +336,28 @@ func checkTranslations(ctx context.Context, r *Report, root string, conf config.
 	if err != nil || len(src.Catalogs) == 0 {
 		return // a Go file that does not parse is the build's to say
 	}
-	// A package that cannot be read is ggui i18n check's to say; its
-	// messages then count as unused here.
-	_ = i18n.AddPackages(ctx, src, conf.Packages, funcs)
+	// Without a package of i18n.packages its messages count as unused,
+	// which is no more than a warning, and it is said.
+	pkgErr := i18n.AddPackages(ctx, src, conf.Packages, funcs)
 	var bad []string
-	warns := 0
+	warns := len(src.Skipped)
+	// A call that passes its message fewer arguments than it formats is
+	// an error whatever the catalogs hold.
+	argErrs := 0
+	for _, a := range src.Args {
+		if a.Error {
+			argErrs++
+		} else {
+			warns++
+		}
+	}
+	if argErrs > 0 {
+		what := "calls pass"
+		if argErrs == 1 {
+			what = "call passes"
+		}
+		bad = append(bad, fmt.Sprintf("%d %s fewer arguments than the message formats", argErrs, what))
+	}
 	for _, c := range src.Catalogs {
 		errs := 0
 		for _, p := range i18n.Check(c, src, i18n.Options{}) {
@@ -364,6 +381,8 @@ func checkTranslations(ctx context.Context, r *Report, root string, conf config.
 	}
 	langs := strings.Join(i18n.Langs(src.Catalogs), ", ")
 	switch {
+	case pkgErr != nil && len(bad) == 0:
+		r.warn("translations", fmt.Sprintf("%s: %v", langs, pkgErr), "check i18n.packages in ggui.toml; ggui i18n check reads the same packages")
 	case len(bad) > 0:
 		r.warn("translations", strings.Join(bad, "; "), "ggui i18n check lists them; ggui i18n extract adds what is missing")
 	case warns > 0:
