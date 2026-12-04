@@ -43,6 +43,8 @@ type systemPowerStatus struct {
 	batteryFullLifeTime uint32
 }
 
+func hasSyncRead() bool { return true }
+
 func readSource() Source {
 	var sps systemPowerStatus
 	r, _, _ := procGetSystemPowerStatus.Call(uintptr(unsafe.Pointer(&sps)))

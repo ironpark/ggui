@@ -24,7 +24,8 @@ var (
 	ioPSGetProvidingPowerSourceType     func(uintptr) uintptr
 	ioPSNotificationCreateRunLoopSource func(uintptr, uintptr) uintptr
 
-	cfRelease          func(uintptr)
+	cfRetain            func(uintptr) uintptr
+	cfRelease           func(uintptr)
 	cfStringGetCString func(uintptr, *byte, int64, uint32) bool
 	cfRunLoopGetCurrent func() uintptr
 	cfRunLoopAddSource  func(uintptr, uintptr, uintptr)
@@ -59,6 +60,7 @@ func initIOKit() bool {
 		purego.RegisterLibFunc(&ioPSGetProvidingPowerSourceType, iokitLib, "IOPSGetProvidingPowerSourceType")
 		purego.RegisterLibFunc(&ioPSNotificationCreateRunLoopSource, iokitLib, "IOPSNotificationCreateRunLoopSource")
 
+		purego.RegisterLibFunc(&cfRetain, cfLib, "CFRetain")
 		purego.RegisterLibFunc(&cfRelease, cfLib, "CFRelease")
 		purego.RegisterLibFunc(&cfStringGetCString, cfLib, "CFStringGetCString")
 		purego.RegisterLibFunc(&cfRunLoopGetCurrent, cfLib, "CFRunLoopGetCurrent")
@@ -72,6 +74,8 @@ func initIOKit() bool {
 	})
 	return iokitReady
 }
+
+func hasSyncRead() bool { return true }
 
 func readSource() Source {
 	if !initIOKit() {
@@ -105,6 +109,9 @@ type iopsWatcher struct {
 	last     Source
 	onSource func(Source)
 	stopped  atomic.Bool
+
+	rlMu sync.Mutex
+	rl   uintptr
 }
 
 var (
@@ -168,6 +175,10 @@ func watchSource(onSource func(Source)) func() {
 			return
 		}
 		rl := cfRunLoopGetCurrent()
+		cfRetain(rl)
+		w.rlMu.Lock()
+		w.rl = rl
+		w.rlMu.Unlock()
 		cfRunLoopAddSource(rl, src, kCFRunLoopDefaultMode)
 		ready <- rl
 
@@ -175,11 +186,17 @@ func watchSource(onSource func(Source)) func() {
 			cfRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false)
 		}
 
+		// Clear w.rl under lock before removing the source and exiting the OS
+		// thread so stop() can never call CFRunLoopStop/WakeUp on an exited thread.
+		w.rlMu.Lock()
+		w.rl = 0
+		w.rlMu.Unlock()
+
 		cfRunLoopRemoveSource(rl, src, kCFRunLoopDefaultMode)
 		cfRelease(src)
 	}()
 
-	rl := <-ready
+	retainedRL := <-ready
 
 	var once sync.Once
 	return func() {
@@ -188,11 +205,18 @@ func watchSource(onSource func(Source)) func() {
 			iopsWatchersMu.Lock()
 			delete(iopsWatchers, id)
 			iopsWatchersMu.Unlock()
-			if rl != 0 {
-				cfRunLoopStop(rl)
-				cfRunLoopWakeUp(rl)
+
+			w.rlMu.Lock()
+			if w.rl != 0 {
+				cfRunLoopStop(w.rl)
+				cfRunLoopWakeUp(w.rl)
 			}
+			w.rlMu.Unlock()
+
 			<-done
+			if retainedRL != 0 {
+				cfRelease(retainedRL)
+			}
 		})
 	}
 }

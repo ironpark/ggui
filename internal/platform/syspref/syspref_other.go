@@ -2,6 +2,8 @@
 
 package syspref
 
+func hasSyncRead() bool { return true }
+
 func readSnapshot() Snapshot {
 	return Snapshot{}
 }

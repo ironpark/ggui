@@ -11,6 +11,7 @@ import (
 
 func resetPowerTestState(t *testing.T) {
 	t.Helper()
+	origHasSync := hasSyncPowerRead
 	origRead := readPowerSource
 	origWatchSrc := watchPowerSource
 	origWatchEv := watchPowerEvents
@@ -51,6 +52,7 @@ func resetPowerTestState(t *testing.T) {
 			s()
 		}
 
+		hasSyncPowerRead = origHasSync
 		readPowerSource = origRead
 		watchPowerSource = origWatchSrc
 		watchPowerEvents = origWatchEv
@@ -79,7 +81,7 @@ func TestPowerEventUnsubscribeSkipsQueuedEvents(t *testing.T) {
 	unsubA := a.OnPowerEvent(func(ev PowerEvent) { gotA = append(gotA, ev.Kind) })
 	unsubB := a.OnPowerEvent(func(ev PowerEvent) { gotB = append(gotB, ev.Kind) })
 
-	onPowerAppStarted(a)
+	onPowerAppBeforeSetup(a)
 	if emit == nil {
 		t.Fatal("power event watcher did not start")
 	}
@@ -128,7 +130,7 @@ func TestPowerEventCallbackCanMutateSubscriptionsWithoutDeadlock(t *testing.T) {
 		gotB = append(gotB, ev.Kind)
 	})
 
-	onPowerAppStarted(a)
+	onPowerAppBeforeSetup(a)
 	emit(power.Event{Kind: power.LockScreen})
 	a.runAppPosted()
 
@@ -151,7 +153,7 @@ func TestPowerEventReactiveOwnerAutoCleanup(t *testing.T) {
 	reactive.MarkUIThread(a.runtime())
 	defer a.Close()
 
-	onPowerAppStarted(a)
+	onPowerAppBeforeSetup(a)
 
 	var got []PowerEventKind
 	dispose := a.runtime().Root(func() {
@@ -196,11 +198,81 @@ func TestPowerEventCleanedUpOnAppClose(t *testing.T) {
 
 	// Registered outside any reactive owner; App.Close must clean it up.
 	a.OnPowerEvent(func(PowerEvent) {})
-	onPowerAppStarted(a)
+	onPowerAppBeforeSetup(a)
 
+	a.running = true
 	a.Close()
 	if stops.Load() != 1 {
 		t.Fatalf("stops = %d, want 1 on App.Close", stops.Load())
+	}
+}
+
+func TestSystemPowerSourceWatchBeforeReadAndSeededInAppSetup(t *testing.T) {
+	resetPowerTestState(t)
+
+	var order []string
+	hasSyncPowerRead = func() bool { return true }
+	watchPowerSource = func(func(power.Source)) func() {
+		order = append(order, "watch")
+		return func() {}
+	}
+	readPowerSource = func() power.Source {
+		order = append(order, "read")
+		return power.Battery
+	}
+
+	a := New(Config{}, func() Widget { return sized(10, 10) })
+	reactive.MarkUIThread(a.runtime())
+	defer a.Close()
+
+	var seenInSetup PowerSource
+	a.Setup(func() {
+		seenInSetup = Untrack(SystemPowerSource().Get)
+	})
+
+	runAppHooks(&appBeforeSetupHooks, a)
+	a.startSetup()
+
+	if seenInSetup != PowerBattery {
+		t.Fatalf("App.Setup saw %v, want PowerBattery", seenInSetup)
+	}
+	if !slices.Equal(order, []string{"watch", "read"}) {
+		t.Fatalf("call order = %v, want [watch read]", order)
+	}
+}
+
+func TestSystemPowerSourceAsyncPlatformSkipsRedundantSyncRead(t *testing.T) {
+	resetPowerTestState(t)
+
+	var reads atomic.Int32
+	var emit func(power.Source)
+	hasSyncPowerRead = func() bool { return false }
+	readPowerSource = func() power.Source {
+		reads.Add(1)
+		return power.AC
+	}
+	watchPowerSource = func(onSource func(power.Source)) func() {
+		emit = onSource
+		return func() {}
+	}
+
+	src := SystemPowerSource()
+	a := New(Config{}, func() Widget { return sized(10, 10) })
+	reactive.MarkUIThread(a.runtime())
+	defer a.Close()
+
+	onPowerAppBeforeSetup(a)
+	if reads.Load() != 0 {
+		t.Fatalf("async platform called ReadSource %d times, want 0", reads.Load())
+	}
+	if emit == nil {
+		t.Fatal("watchPowerSource was not started")
+	}
+
+	emit(power.Battery)
+	a.runAppPosted()
+	if Untrack(src.Get) != PowerBattery {
+		t.Fatalf("SystemPowerSource = %v, want PowerBattery", Untrack(src.Get))
 	}
 }
 
@@ -209,6 +281,7 @@ func TestSystemPowerSourceLifecycleAndProbeIsolation(t *testing.T) {
 
 	var emitSrc func(power.Source)
 	var reads, watches, stops atomic.Int32
+	hasSyncPowerRead = func() bool { return true }
 	readPowerSource = func() power.Source {
 		reads.Add(1)
 		return power.AC
@@ -244,10 +317,10 @@ func TestSystemPowerSourceLifecycleAndProbeIsolation(t *testing.T) {
 	reactive.MarkUIThread(a.runtime())
 	defer a.Close()
 
-	// App start seeds synchronously and starts watcher.
-	onPowerAppStarted(a)
+	// BeforeSetup seeds synchronously and starts watcher.
+	onPowerAppBeforeSetup(a)
 	if Untrack(src.Get) != PowerAC {
-		t.Fatalf("after start SystemPowerSource = %v, want PowerAC", Untrack(src.Get))
+		t.Fatalf("after beforeSetup SystemPowerSource = %v, want PowerAC", Untrack(src.Get))
 	}
 	if emitSrc == nil {
 		t.Fatal("power source watcher did not start")
@@ -266,12 +339,13 @@ func TestSystemPowerSourceLifecycleAndProbeIsolation(t *testing.T) {
 		t.Fatalf("after Battery transition = %v, want PowerBattery", Untrack(src.Get))
 	}
 
-	// Close stops watcher and resets to PowerUnknown.
+	// Normal running App.Close() stops watcher and resets to PowerUnknown.
+	a.running = true
 	a.Close()
 	if stops.Load() != 1 {
 		t.Fatalf("stops = %d, want 1", stops.Load())
 	}
 	if Untrack(src.Get) != PowerUnknown {
-		t.Fatalf("after Close = %v, want PowerUnknown", Untrack(src.Get))
+		t.Fatalf("after running App.Close() = %v, want PowerUnknown", Untrack(src.Get))
 	}
 }

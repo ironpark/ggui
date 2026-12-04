@@ -17,9 +17,14 @@ const (
 	portalPath     = "/org/freedesktop/portal/desktop"
 	portalSettings = "org.freedesktop.portal.Settings"
 	portalTimeout  = 2 * time.Second
+
+	reconnectInitialBackoff = 250 * time.Millisecond
+	reconnectMaxBackoff     = 30 * time.Second
 )
 
 const settingChangedMatchRule = "type='signal',interface='org.freedesktop.portal.Settings',member='SettingChanged',path='/org/freedesktop/portal/desktop'"
+
+func hasSyncRead() bool { return false }
 
 func readSnapshot() Snapshot {
 	conn, err := dbus.DialSession(nil)
@@ -43,17 +48,10 @@ func readPortalSetting(ctx context.Context, conn *dbus.Conn, useLegacy *bool, ns
 			return r.Body[0], true
 		}
 		var re *dbus.RemoteError
-		if errors.As(err, &re) {
-			if re.Name == "org.freedesktop.portal.Error.NotFound" {
-				return nil, false
-			}
-			if re.Name == "org.freedesktop.DBus.Error.UnknownMethod" {
-				*useLegacy = true
-			}
-		} else if err != nil {
-			// Connection or timeout error; fall through to legacy only on UnknownMethod.
+		if !errors.As(err, &re) || re.Name != "org.freedesktop.DBus.Error.UnknownMethod" {
 			return nil, false
 		}
+		*useLegacy = true
 	}
 	r, err := conn.Call(ctx, portalDest, portalPath, portalSettings, "Read", "ss", ns, key)
 	if err != nil || len(r.Body) < 1 {
@@ -88,6 +86,17 @@ func readPortalInitial(ctx context.Context, conn *dbus.Conn, st *portalState, mu
 	}
 }
 
+func waitBackoff(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
 func watch(onChange func(Snapshot)) func() {
 	ctx, cancel := context.WithCancel(context.Background())
 	var stopped atomic.Bool
@@ -95,76 +104,142 @@ func watch(onChange func(Snapshot)) func() {
 	var (
 		connMu sync.Mutex
 		conn   *dbus.Conn
+
+		// deliverMu serializes all calls to onChange (both initial reconciliation
+		// and live SettingChanged updates) so a stale initial read can never
+		// overwrite a newer live signal. Lock order is always deliverMu -> mu.
+		deliverMu     sync.Mutex
+		hasDelivered  bool
+		lastDelivered Snapshot
 	)
 
-	go func() {
-		var (
-			mu       sync.Mutex
-			st       portalState
-			liveKeys = map[string]bool{}
-			ready    bool
-			last     Snapshot
-		)
-
-		onMsg := func(m *dbus.Message) {
-			if stopped.Load() || m == nil || m.Type != dbus.MsgSignal {
-				return
-			}
-			if m.Interface != portalSettings || m.Member != "SettingChanged" || len(m.Body) < 3 {
-				return
-			}
-			ns, ok1 := m.Body[0].(string)
-			key, ok2 := m.Body[1].(string)
-			if !ok1 || !ok2 {
-				return
-			}
-			mu.Lock()
-			changed := st.apply(ns, key, m.Body[2])
-			if changed {
-				liveKeys[ns+"/"+key] = true
-			}
-			snap := st.snapshot()
-			emit := changed && ready && snap != last
-			if emit {
-				last = snap
-			}
-			mu.Unlock()
-			if emit && !stopped.Load() {
-				onChange(snap)
-			}
-		}
-
-		c, err := dbus.DialSession(onMsg)
-		if err != nil {
-			return
-		}
+	setConn := func(c *dbus.Conn) bool {
 		connMu.Lock()
 		if stopped.Load() {
 			connMu.Unlock()
-			_ = c.Close()
-			return
+			if c != nil {
+				_ = c.Close()
+			}
+			return false
 		}
 		conn = c
 		connMu.Unlock()
+		return true
+	}
 
-		// Subscribe to SettingChanged BEFORE initial reads to prevent losing
-		// updates that occur while the initial snapshot is being fetched.
-		if err := c.AddMatch(ctx, settingChangedMatchRule); err != nil {
-			_ = c.Close()
-			return
+	clearConn := func(c *dbus.Conn) {
+		connMu.Lock()
+		if conn == c {
+			conn = nil
 		}
+		connMu.Unlock()
+		if c != nil {
+			_ = c.Close()
+		}
+	}
 
-		readCtx, readCancel := context.WithTimeout(ctx, portalTimeout)
-		readPortalInitial(readCtx, c, &st, &mu, liveKeys)
-		readCancel()
+	go func() {
+		backoff := reconnectInitialBackoff
+		for !stopped.Load() && ctx.Err() == nil {
+			var (
+				mu       sync.Mutex
+				st       portalState
+				liveKeys = map[string]bool{}
+				ready    bool
+			)
 
-		mu.Lock()
-		ready = true
-		snap := st.snapshot()
-		last = snap
-		mu.Unlock()
-		if !stopped.Load() {
-			onChange(snap)
+			onMsg := func(m *dbus.Message) {
+				if stopped.Load() || m == nil || m.Type != dbus.MsgSignal {
+					return
+				}
+				if m.Interface != portalSettings || m.Member != "SettingChanged" || len(m.Body) < 3 {
+					return
+				}
+				ns, ok1 := m.Body[0].(string)
+				key, ok2 := m.Body[1].(string)
+				if !ok1 || !ok2 {
+					return
+				}
+
+				mu.Lock()
+				changed := st.apply(ns, key, m.Body[2])
+				if changed {
+					liveKeys[ns+"/"+key] = true
+				}
+				isReady := ready
+				mu.Unlock()
+
+				if !changed || !isReady {
+					return
+				}
+
+				deliverMu.Lock()
+				mu.Lock()
+				snap := st.snapshot()
+				mu.Unlock()
+				if !stopped.Load() && (!hasDelivered || lastDelivered != snap) {
+					hasDelivered = true
+					lastDelivered = snap
+					onChange(snap)
+				}
+				deliverMu.Unlock()
+			}
+
+			c, err := dbus.DialSession(onMsg)
+			if err != nil {
+				if !waitBackoff(ctx, backoff) {
+					return
+				}
+				backoff = min(backoff*2, reconnectMaxBackoff)
+				continue
+			}
+			if !setConn(c) {
+				return
+			}
+
+			// Subscribe to SettingChanged BEFORE initial reads to prevent losing
+			// updates that occur while the initial snapshot is being fetched.
+			if err := c.AddMatch(ctx, settingChangedMatchRule); err != nil {
+				clearConn(c)
+				if !waitBackoff(ctx, backoff) {
+					return
+				}
+				backoff = min(backoff*2, reconnectMaxBackoff)
+				continue
+			}
+
+			// Connected and subscribed cleanly; reset reconnect backoff.
+			backoff = reconnectInitialBackoff
+
+			readCtx, readCancel := context.WithTimeout(ctx, portalTimeout)
+			readPortalInitial(readCtx, c, &st, &mu, liveKeys)
+			readCancel()
+
+			// Flip ready and emit the reconciled snapshot under deliverMu so no
+			// live signal can race ahead of or be overwritten by initial state.
+			deliverMu.Lock()
+			mu.Lock()
+			ready = true
+			snap := st.snapshot()
+			mu.Unlock()
+			if !stopped.Load() && (!hasDelivered || lastDelivered != snap) {
+				hasDelivered = true
+				lastDelivered = snap
+				onChange(snap)
+			}
+			deliverMu.Unlock()
+
+			select {
+			case <-ctx.Done():
+				clearConn(c)
+				return
+			case <-c.Done():
+				clearConn(c)
+				if !waitBackoff(ctx, backoff) {
+					return
+				}
+				backoff = min(backoff*2, reconnectMaxBackoff)
+			}
 		}
 	}()
 

@@ -77,6 +77,7 @@ var (
 	powerEventApps = map[*App]*appPowerEvents{}
 
 	// Test hooks; default to the platform implementations.
+	hasSyncPowerRead = power.HasSyncRead
 	readPowerSource  = power.ReadSource
 	watchPowerSource = power.WatchSource
 	watchPowerEvents = power.WatchEvents
@@ -98,9 +99,9 @@ type appPowerEvents struct {
 }
 
 func init() {
-	registerAppStartedHook(onPowerAppStarted)
+	registerAppBeforeSetupHook(onPowerAppBeforeSetup)
 	registerAppBeforeCloseHook(onPowerAppClose)
-	registerAppClosedHook(onPowerAppClosed)
+	registerAppClosedHook(onPowerAppClose)
 }
 
 // SystemPowerSource follows whether the system is running on AC or battery
@@ -126,36 +127,16 @@ func ensurePowerSourceRequested() {
 	}
 	powerSourceMu.Unlock()
 	if start {
-		startPowerSource(a, gen, false)
+		// Inside App.Setup on the UI thread, seed synchronously so Setup and
+		// frame 1 observe the real OS power source immediately.
+		inAppSetup := a.owner != nil && reactive.CurrentOwner() == a.owner
+		startPowerSource(a, gen, inAppSetup)
 	}
 }
 
 func startPowerSource(a *App, gen uint64, syncSeed bool) {
-	src := fromPlatformPowerSource(readPowerSource())
-
-	powerSourceMu.Lock()
-	if powerSourceGen != gen || powerSourceApp != a {
-		powerSourceMu.Unlock()
-		return
-	}
-	powerSourceHasLast = true
-	powerSourceLast = src
-	powerSourceMu.Unlock()
-
-	if syncSeed {
-		applyPowerSource(src)
-	} else {
-		a.postApp(func() {
-			powerSourceMu.Lock()
-			active := powerSourceGen == gen && powerSourceApp == a
-			powerSourceMu.Unlock()
-			if !active {
-				return
-			}
-			applyPowerSource(src)
-		})
-	}
-
+	// Start the OS push watcher BEFORE reading the initial power source to
+	// eliminate any read-before-subscribe TOCTOU window.
 	stop := watchPowerSource(func(next power.Source) {
 		ps := fromPlatformPowerSource(next)
 		powerSourceMu.Lock()
@@ -192,6 +173,40 @@ func startPowerSource(a *App, gen uint64, syncSeed bool) {
 	}
 	powerSourceStop = stop
 	powerSourceMu.Unlock()
+
+	if !hasSyncPowerRead() {
+		// Async platforms (such as Linux/BSD UPower over D-Bus) perform
+		// AddMatch followed by initial Get(OnBattery) on the persistent watcher
+		// connection and deliver the initial source through the watch callback.
+		return
+	}
+
+	src := fromPlatformPowerSource(readPowerSource())
+
+	powerSourceMu.Lock()
+	if powerSourceGen != gen || powerSourceApp != a || powerSourceHasLast {
+		// Either stopped or a live push update already landed; do not overwrite
+		// a fresher live update with the initial read.
+		powerSourceMu.Unlock()
+		return
+	}
+	powerSourceHasLast = true
+	powerSourceLast = src
+	powerSourceMu.Unlock()
+
+	if syncSeed {
+		applyPowerSource(src)
+	} else {
+		a.postApp(func() {
+			powerSourceMu.Lock()
+			active := powerSourceGen == gen && powerSourceApp == a
+			powerSourceMu.Unlock()
+			if !active {
+				return
+			}
+			applyPowerSource(src)
+		})
+	}
 }
 
 func stopPowerSource(a *App) bool {
@@ -332,8 +347,8 @@ func deliverPowerEvent(a *App, st *appPowerEvents, gen uint64, ev PowerEvent) {
 	})
 }
 
-func onPowerAppStarted(a *App) {
-	// Seed and start power source watcher if requested.
+func onPowerAppBeforeSetup(a *App) {
+	// Seed and start power source watcher if requested before Run.
 	powerSourceMu.Lock()
 	powerSourceApp = a
 	powerSourceGen++
@@ -371,11 +386,6 @@ func onPowerAppStarted(a *App) {
 }
 
 func onPowerAppClose(a *App) {
-	stopPowerSource(a)
-	stopAppPowerEvents(a)
-}
-
-func onPowerAppClosed(a *App) {
 	if stopPowerSource(a) {
 		applyPowerSource(PowerUnknown)
 	}

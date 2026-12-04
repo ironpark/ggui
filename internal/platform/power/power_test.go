@@ -142,6 +142,70 @@ func TestDBusPowerMessageParsers(t *testing.T) {
 	if src, ok := parseUPowerPropertiesChanged(propsMsg); !ok || src != Battery {
 		t.Fatalf("PropertiesChanged(OnBattery=true) = (%v, %v), want Battery", src, ok)
 	}
+
+	lockMsg := &dbus.Message{
+		Type:      dbus.MsgSignal,
+		Path:      "/org/freedesktop/login1/session/_32",
+		Interface: "org.freedesktop.DBus.Properties",
+		Member:    "PropertiesChanged",
+		Body: []any{
+			"org.freedesktop.login1.Session",
+			[]any{
+				dbus.DictEntry{Key: "LockedHint", Val: dbus.Variant{Sig: "b", Val: true}},
+			},
+			[]any{},
+		},
+	}
+	if ev, ok := parseLogin1SessionLockedHint(lockMsg); !ok || ev.Kind != LockScreen {
+		t.Fatalf("LockedHint(true) = (%+v, %v), want LockScreen", ev, ok)
+	}
+
+	unlockMsg := &dbus.Message{
+		Type:      dbus.MsgSignal,
+		Path:      "/org/freedesktop/login1/session/_32",
+		Interface: "org.freedesktop.DBus.Properties",
+		Member:    "PropertiesChanged",
+		Body: []any{
+			"org.freedesktop.login1.Session",
+			[]any{
+				dbus.DictEntry{Key: "LockedHint", Val: dbus.Variant{Sig: "b", Val: false}},
+			},
+			[]any{},
+		},
+	}
+	if ev, ok := parseLogin1SessionLockedHint(unlockMsg); !ok || ev.Kind != UnlockScreen {
+		t.Fatalf("LockedHint(false) = (%+v, %v), want UnlockScreen", ev, ok)
+	}
+}
+
+func TestLockStateDeduplication(t *testing.T) {
+	t.Parallel()
+
+	var d lockStateDeduper
+	var got []EventKind
+	feed := func(k EventKind) {
+		if d.shouldEmit(k) {
+			got = append(got, k)
+		}
+	}
+
+	// Paired ScreenSaver.ActiveChanged(true) + login1.Session LockedHint(true).
+	feed(LockScreen)
+	feed(LockScreen)
+	// Non-lock events pass through unaffected.
+	feed(Suspend)
+	feed(Resume)
+	// Paired UnlockScreen from both sources.
+	feed(UnlockScreen)
+	feed(UnlockScreen)
+	// Subsequent lock/unlock cycle emits again.
+	feed(LockScreen)
+	feed(UnlockScreen)
+
+	want := []EventKind{LockScreen, Suspend, Resume, UnlockScreen, LockScreen, UnlockScreen}
+	if !slices.Equal(got, want) {
+		t.Fatalf("events = %v, want %v", got, want)
+	}
 }
 
 func TestReadSourceAndWatchSmoke(t *testing.T) {

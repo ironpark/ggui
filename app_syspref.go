@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/ironpark/ggui/internal/platform/syspref"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 var (
@@ -22,14 +23,15 @@ var (
 	sysprefLastSnap  syspref.Snapshot
 
 	// Test hooks; default to the platform implementations.
+	hasSyncSysprefRead  = syspref.HasSyncRead
 	readSysprefSnapshot = syspref.ReadSnapshot
 	watchSyspref        = syspref.Watch
 )
 
 func init() {
-	registerAppStartedHook(onSysprefAppStarted)
+	registerAppBeforeSetupHook(onSysprefAppBeforeSetup)
 	registerAppBeforeCloseHook(onSysprefAppClose)
-	registerAppClosedHook(onSysprefAppClosed)
+	registerAppClosedHook(onSysprefAppClose)
 }
 
 func isUnderProbe() bool {
@@ -85,11 +87,14 @@ func ensureSysprefRequested() {
 	}
 	sysprefMu.Unlock()
 	if start {
-		startSyspref(a, gen, false)
+		// Inside App.Setup on the UI thread, seed synchronously so Setup and
+		// frame 1 observe the real OS values immediately.
+		inAppSetup := a.owner != nil && reactive.CurrentOwner() == a.owner
+		startSyspref(a, gen, inAppSetup)
 	}
 }
 
-func onSysprefAppStarted(a *App) {
+func onSysprefAppBeforeSetup(a *App) {
 	sysprefMu.Lock()
 	sysprefApp = a
 	sysprefGen++
@@ -107,12 +112,7 @@ func onSysprefAppStarted(a *App) {
 }
 
 func onSysprefAppClose(a *App) {
-	stopSyspref(a)
-}
-
-func onSysprefAppClosed(a *App) {
-	stopped := stopSyspref(a)
-	if stopped {
+	if stopSyspref(a) {
 		applySysprefSnapshot(syspref.Snapshot{})
 	}
 }
@@ -138,31 +138,8 @@ func stopSyspref(a *App) bool {
 }
 
 func startSyspref(a *App, gen uint64, syncSeed bool) {
-	snap := readSysprefSnapshot()
-
-	sysprefMu.Lock()
-	if sysprefGen != gen || sysprefApp != a {
-		sysprefMu.Unlock()
-		return
-	}
-	sysprefHasSnap = true
-	sysprefLastSnap = snap
-	sysprefMu.Unlock()
-
-	if syncSeed {
-		applySysprefSnapshot(snap)
-	} else {
-		a.postApp(func() {
-			sysprefMu.Lock()
-			active := sysprefGen == gen && sysprefApp == a
-			sysprefMu.Unlock()
-			if !active {
-				return
-			}
-			applySysprefSnapshot(snap)
-		})
-	}
-
+	// Start the OS push watcher BEFORE reading the initial snapshot to prevent
+	// a read-before-subscribe TOCTOU window where an OS change could be missed.
 	stop := watchSyspref(func(next syspref.Snapshot) {
 		sysprefMu.Lock()
 		if sysprefGen != gen || sysprefApp != a {
@@ -198,6 +175,40 @@ func startSyspref(a *App, gen uint64, syncSeed bool) {
 	}
 	sysprefStop = stop
 	sysprefMu.Unlock()
+
+	if !hasSyncSysprefRead() {
+		// Async platforms (such as Linux/BSD D-Bus portal) perform AddMatch
+		// followed by initial read on the persistent watcher connection and
+		// deliver the initial snapshot through the watch callback above.
+		return
+	}
+
+	snap := readSysprefSnapshot()
+
+	sysprefMu.Lock()
+	if sysprefGen != gen || sysprefApp != a || sysprefHasSnap {
+		// Either stopped or a live push update already landed; do not overwrite
+		// a fresher live update with the initial read.
+		sysprefMu.Unlock()
+		return
+	}
+	sysprefHasSnap = true
+	sysprefLastSnap = snap
+	sysprefMu.Unlock()
+
+	if syncSeed {
+		applySysprefSnapshot(snap)
+	} else {
+		a.postApp(func() {
+			sysprefMu.Lock()
+			active := sysprefGen == gen && sysprefApp == a
+			sysprefMu.Unlock()
+			if !active {
+				return
+			}
+			applySysprefSnapshot(snap)
+		})
+	}
 }
 
 func applySysprefSnapshot(snap syspref.Snapshot) {

@@ -2,6 +2,8 @@
 
 package power
 
+func hasSyncRead() bool { return true }
+
 func readSource() Source {
 	return Unknown
 }

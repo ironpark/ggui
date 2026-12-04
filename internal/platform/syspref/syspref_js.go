@@ -30,6 +30,8 @@ func matchMedia(query string) js.Value {
 	return mql
 }
 
+func hasSyncRead() bool { return true }
+
 func readSnapshot() Snapshot {
 	var snap Snapshot
 	if mql := matchMedia(mediaReducedMotion); !mql.IsUndefined() {

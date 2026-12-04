@@ -23,6 +23,15 @@ func ReadSnapshot() Snapshot {
 	return readSnapshot()
 }
 
+// HasSyncRead reports whether ReadSnapshot performs a fast in-process
+// synchronous read. Platforms whose Watch delivers the initial snapshot
+// asynchronously over an already-subscribed persistent connection (such as
+// Linux/BSD XDG Desktop Portal over D-Bus) return false so callers can avoid a
+// redundant throwaway connection on startup.
+func HasSyncRead() bool {
+	return hasSyncRead()
+}
+
 // Watch subscribes to OS preference change notifications and invokes onChange
 // with the updated Snapshot whenever a watched preference may have changed.
 // The returned stop function is idempotent and releases all OS resources.

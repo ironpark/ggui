@@ -24,6 +24,8 @@ var (
 	selAlphaComponent       = objc.RegisterName("alphaComponent")
 )
 
+func hasSyncRead() bool { return true }
+
 func readSnapshot() Snapshot {
 	var snap Snapshot
 	cocoa.WithAutoreleasePool(func() {

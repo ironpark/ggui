@@ -42,6 +42,8 @@ type winrtColor struct {
 	A, R, G, B byte
 }
 
+func hasSyncRead() bool { return true }
+
 func readSnapshot() Snapshot {
 	return Snapshot{
 		ReducedMotion: readReducedMotion(),
@@ -91,7 +93,7 @@ func readWinRTAccentColor() (color.NRGBA, bool) {
 	defer runtime.UnlockOSThread()
 
 	hr, _, _ := win32.ProcRoInitialize.Call(win32.RoInitMultiThreaded)
-	uninit := hr == win32.SOK || hr == win32.SFalse
+	uninit := uint32(hr) == win32.SOK || uint32(hr) == win32.SFalse
 	if win32.HResultFailed(hr) && uint32(hr) != win32.RPC_E_CHANGED_MODE {
 		return color.NRGBA{}, false
 	}

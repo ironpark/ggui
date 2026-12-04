@@ -38,6 +38,14 @@ func ReadSource() Source {
 	return readSource()
 }
 
+// HasSyncRead reports whether ReadSource performs a fast in-process synchronous
+// read. Platforms whose WatchSource delivers the initial source asynchronously
+// over an already-subscribed persistent connection (such as Linux/BSD UPower
+// over D-Bus) return false so callers can avoid a redundant throwaway dial.
+func HasSyncRead() bool {
+	return hasSyncRead()
+}
+
 // WatchSource subscribes to OS power source transitions and calls onSource
 // whenever the power source changes. The returned stop function is idempotent.
 func WatchSource(onSource func(Source)) func() {
@@ -155,6 +163,74 @@ func parseScreenSaverActiveChanged(m *dbus.Message) (Event, bool) {
 		return Event{Kind: LockScreen}, true
 	}
 	return Event{Kind: UnlockScreen}, true
+}
+
+// parseLogin1SessionLockedHint decodes an org.freedesktop.DBus.Properties
+// PropertiesChanged signal for org.freedesktop.login1.Session's LockedHint.
+func parseLogin1SessionLockedHint(m *dbus.Message) (Event, bool) {
+	if m == nil || m.Type != dbus.MsgSignal {
+		return Event{}, false
+	}
+	if m.Interface != "org.freedesktop.DBus.Properties" || m.Member != "PropertiesChanged" || len(m.Body) < 2 {
+		return Event{}, false
+	}
+	iface, ok := m.Body[0].(string)
+	if !ok || iface != "org.freedesktop.login1.Session" {
+		return Event{}, false
+	}
+	entries, ok := m.Body[1].([]any)
+	if !ok {
+		return Event{}, false
+	}
+	for _, item := range entries {
+		de, ok := item.(dbus.DictEntry)
+		if !ok {
+			continue
+		}
+		if key, ok := de.Key.(string); ok && key == "LockedHint" {
+			v := de.Val
+			for range 4 {
+				vv, ok := v.(dbus.Variant)
+				if !ok {
+					break
+				}
+				v = vv.Val
+			}
+			locked, ok := v.(bool)
+			if !ok {
+				return Event{}, false
+			}
+			if locked {
+				return Event{Kind: LockScreen}, true
+			}
+			return Event{Kind: UnlockScreen}, true
+		}
+	}
+	return Event{}, false
+}
+
+// lockStateDeduper deduplicates LockScreen / UnlockScreen events arriving from
+// multiple OS sources (such as ScreenSaver.ActiveChanged and login1.Session
+// LockedHint) so a single lock/unlock transition is emitted once.
+type lockStateDeduper struct {
+	mu      sync.Mutex
+	hasLast bool
+	locked  bool
+}
+
+func (d *lockStateDeduper) shouldEmit(kind EventKind) bool {
+	if kind != LockScreen && kind != UnlockScreen {
+		return true
+	}
+	wantLocked := kind == LockScreen
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.hasLast && d.locked == wantLocked {
+		return false
+	}
+	d.hasLast = true
+	d.locked = wantLocked
+	return true
 }
 
 // parseUPowerOnBattery decodes a UPower OnBattery boolean (plain or Variant).
