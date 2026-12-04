@@ -229,7 +229,8 @@ const probeStep = time.Second / 60
 // happened within limit of the probe's time, which a look that loops on,
 // a Timeline that repeats or a widget reading Now each frame, never lets
 // it. A caret's blink, a tooltip's delay and a spinner's pace wake a
-// window at a time of their own and are not waited for.
+// window at a time of their own and are not waited for, and neither is an
+// OnFrame handler, which runs with every frame there is.
 //
 //	p.Move(save.Center())
 //	p.Settle(time.Second) // the hover has eased in
@@ -252,8 +253,17 @@ func (p *Probe) moving() bool {
 	if p.closed {
 		return false
 	}
-	w := p.world()
-	return (p.root != nil && layoutGen() != p.laidGen) || w.anims.active() || w.frame.timeRead() || p.hasPosted()
+	if (p.root != nil && layoutGen() != p.laidGen) || p.world().frame.timeRead() || p.hasPosted() {
+		return true
+	}
+	// A frame steps the animations of every runtime its flushes cover, one
+	// made before the probe among them; see tick.
+	for _, rt := range p.runtime().Related() {
+		if rt != nil && worldOf(rt).anims.active() {
+			return true
+		}
+	}
+	return false
 }
 
 // waitPoll is how long WaitFor sleeps between the frames it runs.

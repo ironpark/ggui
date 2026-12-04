@@ -180,27 +180,57 @@ func (item Item) shrinks() bool { return item.Weight <= 0 && item.Shrink > 0 }
 // shrink measures the children that give way again when the flow's
 // children ask for excess more than it has: each at the size it asked for
 // less its part of the excess, which is in proportion to that size times
-// its Shrink. It returns how much they gave up.
+// its Shrink. A child whose part is more than it has gives all it has, and
+// the others share what it could not give, as CSS flex-shrink has it. It
+// returns how much they gave up.
 func (s *Scratch) shrink(f FlowStyle, items []Item, measure MeasureFunc, b flowBounds, excess float64) float64 {
 	if excess <= 0 {
 		return 0
 	}
-	scaled := 0.0
-	for i, item := range items {
-		if item.shrinks() {
-			scaled += f.main(s.measured[i].Size) * item.Shrink
+	// mainBounds holds a child's target as it is worked out: what it asked
+	// for until its part is known, and 0 once it has given everything.
+	gives := func(i int) bool { return items[i].shrinks() && f.main(s.measured[i].Size) > 0 }
+	for i := range items {
+		if gives(i) {
+			s.mainBounds[i] = [2]float64{0, f.main(s.measured[i].Size)}
 		}
 	}
-	if scaled <= 0 {
-		return 0
+	scaled := 0.0
+	for {
+		scaled = 0
+		for i, item := range items {
+			if gives(i) {
+				scaled += s.mainBounds[i][1] * item.Shrink
+			}
+		}
+		if scaled <= 0 {
+			break
+		}
+		spent := 0.0
+		for i, item := range items {
+			if !gives(i) {
+				continue
+			}
+			if left := s.mainBounds[i][1]; left > 0 && excess*item.Shrink/scaled >= 1 {
+				s.mainBounds[i][1] = 0
+				spent += left
+			}
+		}
+		if spent == 0 {
+			break
+		}
+		excess -= spent
 	}
 	gave := 0.0
 	for i, item := range items {
-		asked := f.main(s.measured[i].Size)
-		if !item.shrinks() || asked <= 0 {
+		if !gives(i) {
 			continue
 		}
-		target := max(asked-excess*asked*item.Shrink/scaled, 0)
+		asked := f.main(s.measured[i].Size)
+		target := s.mainBounds[i][1]
+		if target > 0 && scaled > 0 {
+			target = max(target-excess*target*item.Shrink/scaled, 0)
+		}
 		s.mainBounds[i] = [2]float64{0, target}
 		s.measured[i] = measure(i, f.constraints(0, target, b.crossMin, b.crossMax))
 		gave += asked - f.main(s.measured[i].Size)

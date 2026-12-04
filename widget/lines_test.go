@@ -111,7 +111,7 @@ func TestLinesSelectionHoldsThroughLinesOutOfView(t *testing.T) {
 	ctl.JumpTo(0)
 	p.Frame()
 	p.Frame()
-	if _, _, on, ok := w.selectionIn(2, 6); !ok || !on {
+	if _, _, on, ok := w.selectionIn(2, "line 2"); !ok || !on {
 		t.Fatal("the first selected line lost its selection out of view")
 	}
 	p.Key("cmd+a")
@@ -242,5 +242,40 @@ func TestLinesDragPastTheWindowScrolls(t *testing.T) {
 	p.Release(ggui.Pt(40, 230))
 	if got := strings.Count(w.SelectedText(), "\n"); got < 15 {
 		t.Fatalf("the drag selected %d lines, want those scrolled in too", got+1)
+	}
+}
+
+// Read in the callback that changed the items, before a layout, the
+// selection is of the lines as they now are.
+func TestLinesSelectedTextFollowsTheItemsAtOnce(t *testing.T) {
+	t.Parallel()
+	items := ggui.State([]string{"a", "b"})
+	w := LinesKeyed(items, func(s string) string { return s }, plainLine)
+	p := ggui.NewProbe(w, ggui.Sz(200, 100))
+	defer p.Close()
+	p.Frame()
+	w.SelectAll()
+	items.Set([]string{"c", "a", "b"})
+	if got := w.SelectedText(); got != "a\nb" {
+		t.Fatalf("with a line put above it the selection reads %q, want \"a\\nb\"", got)
+	}
+
+	// A line whose text changed under the selection is cut between
+	// characters, not inside one.
+	one := ggui.State([]string{"ab", "tail"})
+	v := Lines(one, plainLine)
+	q := ggui.NewProbe(v, ggui.Sz(200, 100))
+	defer q.Close()
+	q.Frame()
+	q.Press(lineAt(t, v, 0, 0))
+	q.Move(lineAt(t, v, 0, 2))
+	q.Release(lineAt(t, v, 0, 2))
+	one.Set([]string{"한", "tail"})
+	if got := v.SelectedText(); got != "" && got != "한" {
+		t.Fatalf("the selection of a line that changed reads %q, want whole characters", got)
+	}
+	q.Frame()
+	if got := v.SelectedText(); got != "" && got != "한" {
+		t.Fatalf("after a frame the selection reads %q, want whole characters", got)
 	}
 }

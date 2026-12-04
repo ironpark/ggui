@@ -501,7 +501,7 @@ func (t *TextWidget) layoutLines(maxW float64, env ggui.Env, scale float64) {
 		if key.ellipsis {
 			for i, line := range t.lines {
 				t.lines[i] = textlayout.Ellipsize(line, face, key.maxW*scale, false)
-				t.truncated = t.truncated || len(t.lines[i]) != len(line)
+				t.truncated = t.truncated || t.lines[i] != line
 			}
 		}
 		t.widths = t.widths[:0]

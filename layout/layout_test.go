@@ -337,6 +337,8 @@ func TestShrinkingChildrenShareTheExcess(t *testing.T) {
 		{"by weight", 0, []layout.Item{{Shrink: 3}, {Shrink: 1}}, []float64{150, 150}, []float64{75, 125}},
 		{"asked of what is left", 0, []layout.Item{{Shrink: 1}, {Shrink: 1}}, []float64{900, 900}, []float64{100, 100}},
 		{"fits", 0, []layout.Item{{Shrink: 1}, {Shrink: 1}}, []float64{50, 100}, []float64{50, 100}},
+		// One that gives all it has leaves the rest of its part to the others.
+		{"gives all", 0, []layout.Item{{Shrink: 100}, {Shrink: 1}, {Shrink: 1}}, []float64{20, 200, 200}, []float64{0, 100, 100}},
 		{"absent", 20, []layout.Item{{Shrink: 1}, {Shrink: 1}, {}}, []float64{-1, 500, 60}, []float64{0, 120, 60}},
 	} {
 		got := scratch.Flow(layout.Loose(layout.Sz(200, 40)), layout.FlowStyle{Axis: style.Axis, Gap: tc.gap}, tc.items, sized(tc.ask...))

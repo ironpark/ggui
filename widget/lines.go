@@ -3,6 +3,7 @@ package widget
 import (
 	"image/color"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/textedit"
@@ -164,17 +165,22 @@ func (w *LinesWidget[T, K]) SelectedText() string {
 	if !w.HasSelection() {
 		return ""
 	}
+	// The items may have changed since the last layout found the lines
+	// the selection is on.
 	items := ggui.Untrack(w.items.Get)
+	if !w.sync(items) || !w.HasSelection() {
+		return ""
+	}
 	lo, hi := w.ends()
 	var sb strings.Builder
 	for i := lo.index; i <= hi.index && i < len(items); i++ {
 		s := w.text(items[i])
 		from, to := 0, len(s)
 		if i == lo.index {
-			from = min(lo.at, len(s))
+			from = runeStart(s, lo.at)
 		}
 		if i == hi.index {
-			to = max(min(hi.at, len(s)), from)
+			to = max(runeStart(s, hi.at), from)
 		}
 		if i > lo.index {
 			sb.WriteByte('\n')
@@ -236,9 +242,9 @@ func (w *LinesWidget[T, K]) ends() (lo, hi linePos[K]) {
 	return lo, hi
 }
 
-// selectionIn returns what of line i, n bytes long, is selected, and
+// selectionIn returns what of line i, whose text is s, is selected, and
 // whether the selection goes on into the line after it.
-func (w *LinesWidget[T, K]) selectionIn(i, n int) (from, to int, on bool, ok bool) {
+func (w *LinesWidget[T, K]) selectionIn(i int, s string) (from, to int, on bool, ok bool) {
 	if !w.HasSelection() {
 		return 0, 0, false, false
 	}
@@ -246,12 +252,12 @@ func (w *LinesWidget[T, K]) selectionIn(i, n int) (from, to int, on bool, ok boo
 	if i < lo.index || i > hi.index {
 		return 0, 0, false, false
 	}
-	from, to = 0, n
+	from, to = 0, len(s)
 	if i == lo.index {
-		from = min(lo.at, n)
+		from = runeStart(s, lo.at)
 	}
 	if i == hi.index {
-		to = max(min(hi.at, n), from)
+		to = max(runeStart(s, hi.at), from)
 	}
 	return from, to, i < hi.index, true
 }
@@ -278,14 +284,32 @@ func (w *LinesWidget[T, K]) locate(p *linePos[K], items []T) bool {
 	return false
 }
 
+// sync finds the lines the selection is on among items, which may have
+// changed since it was made, and drops it when a line at either end of it
+// is gone. It reports whether there is still a selection.
+func (w *LinesWidget[T, K]) sync(items []T) bool {
+	if w.selected && !(w.locate(&w.anchor, items) && w.locate(&w.focus, items)) {
+		w.selected, w.dragging = false, false
+	}
+	return w.selected
+}
+
+// runeStart is at, an offset taken in a line's text as it was, as an
+// offset in s, the text as it is: within it, and not inside a character.
+func runeStart(s string, at int) int {
+	at = min(max(at, 0), len(s))
+	for at > 0 && at < len(s) && !utf8.RuneStart(s[at]) {
+		at--
+	}
+	return at
+}
+
 // Layout implements Widget.
 func (w *LinesWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer w.props.Layout().EndLayout()
 	w.env = env
 	items := w.items.Get()
-	if w.selected && !(w.locate(&w.anchor, items) && w.locate(&w.focus, items)) {
-		w.selected, w.dragging = false, false
-	}
+	w.sync(items)
 
 	base, ok := env.Get(w.styleKey)
 	if !ok {
@@ -525,7 +549,7 @@ func (r *lineRow[T, K]) Paint(dst *ggui.Canvas, rc ggui.Rect) {
 func (r *lineRow[T, K]) paintSelection(dst *ggui.Canvas, rc ggui.Rect) {
 	h := r.host
 	p := &r.text.para
-	from, to, on, ok := h.selectionIn(r.index, len(p.Text))
+	from, to, on, ok := h.selectionIn(r.index, p.Text)
 	if !ok {
 		return
 	}

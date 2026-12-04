@@ -83,10 +83,20 @@ func Combine4[A, B, C, D, E any](a Readable[A], b Readable[B], c Readable[C], d 
 //
 //	shown := ggui.Distinct(it.Value, func(a, b Row) bool { return a.Name == b.Name && a.State == b.State })
 //
-// It is Map with no change and WithEqual(equal); Map with a function that
+// equal is given two values r held, never a zero value standing in for
+// none: the first value is passed on as it is. Map with a function that
 // picks the part read does the same for a part that compares by ==.
 func Distinct[T any](r Readable[T], equal func(a, b T) bool) *DerivedValue[T] {
-	return Derived(r.Get).WithEqual(equal)
+	held := false
+	return Derived(r.Get).WithEqual(func(a, b T) bool {
+		if !held {
+			// The first value replaces the zero one a Derived starts from,
+			// which equal may take for it.
+			held = true
+			return false
+		}
+		return equal(a, b)
+	})
 }
 
 // Watch runs fn whenever src changes, and returns a function to stop.

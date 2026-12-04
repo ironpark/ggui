@@ -551,6 +551,26 @@ func TestDistinctDropsEqualChanges(t *testing.T) {
 	}
 }
 
+// The first value is the source's, not the zero one equal would take for
+// it.
+func TestDistinctPassesTheFirstValueOn(t *testing.T) {
+	t.Parallel()
+	type row struct {
+		key string
+		id  int
+	}
+	src := State(row{id: 7})
+	shown := Distinct(src, func(a, b row) bool { return a.key == b.key })
+	if got := shown.Get(); got.id != 7 {
+		t.Fatalf("the first value is %+v, want the source's with id 7", got)
+	}
+	ptr := State(&row{id: 1})
+	deref := Distinct(ptr, func(a, b *row) bool { return a.key == b.key })
+	if got := deref.Get(); got.id != 1 {
+		t.Fatalf("the first pointer is %+v", got)
+	}
+}
+
 // The set helpers copy the map, delete what they take out and write
 // nothing when nothing changes.
 func TestSetKeysToggleKeyAndHasKey(t *testing.T) {

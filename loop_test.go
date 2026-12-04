@@ -937,6 +937,19 @@ func TestCycleNamesALayoutThatWritesState(t *testing.T) {
 
 // Settle steps the clock until an animation has arrived, and gives up on a
 // look that reads the time every frame.
+// A tween made before any probe, in no tree, is stepped by the probe's
+// frames, and Settle waits for it as for the tree's own.
+func TestProbeSettleWaitsForATweenMadeBeforeIt(t *testing.T) {
+	t.Parallel()
+	early := Tween(0.0, time.Second)
+	p := NewProbe(FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(*Canvas, Rect) {}), Sz(10, 10))
+	defer p.Close()
+	early.Set(100)
+	if !p.Settle(2*time.Second) || Peek(early) != 100 {
+		t.Fatalf("settled with a tween made before the probe at %v, want 100", Peek(early))
+	}
+}
+
 func TestProbeSettle(t *testing.T) {
 	t.Parallel()
 	var tw *TweenValue[float64]

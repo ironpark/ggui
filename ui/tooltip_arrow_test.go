@@ -152,17 +152,19 @@ func TestOverflowTooltipOpensOnlyOverCutText(t *testing.T) {
 	}{
 		{"cut by Ellipsis", widget.Text(long).NoWrap().Ellipsis(), 80, true},
 		{"fits", widget.Text("short").NoWrap().Ellipsis(), 200, false},
+		// What is left is as many bytes as what was there.
+		{"cut to the ellipsis alone", widget.Text("abc").NoWrap().Ellipsis(), 12, true},
 		{"cut by MaxLines", widget.Text(long).MaxLines(1), 80, true},
 		{"wraps whole", widget.Text(long), 80, false},
 	} {
 		tip := OverflowTooltip(tc.text).Delay(0)
 		p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Box(tip).Width(tc.width))), ggui.Sz(300, 300))
-		p.Move(ggui.Pt(10, 5))
+		p.Move(ggui.Pt(5, 5))
 		p.Frame()
 		if tc.text.Truncated() != tc.want || tip.open != tc.want {
 			t.Errorf("%s: truncated %v, tip open %v; want both %v", tc.name, tc.text.Truncated(), tip.open, tc.want)
 		}
-		if tc.want && tip.tip.String() != long {
+		if tc.want && tip.tip.String() != tc.text.String() {
 			t.Errorf("%s: the tip reads %q, want the whole text", tc.name, tip.tip.String())
 		}
 		p.Close()
