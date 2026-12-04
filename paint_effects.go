@@ -50,7 +50,11 @@ func (c *Canvas) Blur(r Rect, sigma float64, paint func(dst *Canvas)) {
 // first frame a window paints one in goes without it, and the window paints
 // into a backbuffer while they last.
 func (c *Canvas) BackdropBlur(r Rect, radius, sigma float64) {
-	if c == nil || c.Image == nil || !(sigma > 0) || math.IsInf(sigma, 0) {
+	if c == nil || !(sigma > 0) || math.IsInf(sigma, 0) {
+		return
+	}
+	c.noteCover(r, nil)
+	if c.Image == nil {
 		return
 	}
 	if c.window {

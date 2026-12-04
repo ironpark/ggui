@@ -46,9 +46,25 @@ type inputView struct {
 // top is where line i of v starts down the canvas.
 func (v *inputView) top(i int) float64 { return v.y0 + float64(i)*v.spacing }
 
-// caretBounds is the caret's box in whole pixels, for the native IME.
-func (v *inputView) caretBounds() image.Rectangle {
-	return image.Rect(int(v.caret.X), int(v.caret.Y), int(v.caret.X)+1, int(v.caret.Y+v.h))
+// setCaretBounds records the caret's visible rectangle for the native IME
+// and reports it to dst when this editor has focus so overlays painted later
+// in the frame can mark it occluded.
+func (t *TextInputWidget) setCaretBounds(dst *ggui.Canvas, r, caret ggui.Rect) {
+	vis := r
+	if dst != nil {
+		vis = dst.Visible(r)
+	}
+	c := caret.Intersect(vis)
+	if c.Empty() {
+		t.caretBounds = image.Rectangle{}
+	} else {
+		x0, y0 := int(c.Origin.X), int(c.Origin.Y)
+		x1, y1 := max(x0+1, int(c.Origin.X+c.Size.W)), max(y0+1, int(c.Origin.Y+c.Size.H))
+		t.caretBounds = image.Rect(x0, y0, x1, y1)
+	}
+	if dst != nil && t.Focused() && !t.IsDisabled() {
+		dst.ReportCaret(c)
+	}
 }
 
 // Paint implements Widget.
@@ -86,8 +102,9 @@ func (t *TextInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t.caretScroll(caretX, caretX, r.Size.W-1, total-r.Size.W+1)
 	v.x0 = r.Origin.X - t.scroll
 	v.caret = ggui.Pt(v.x0+caretX, v.y0)
-	t.caretBounds = v.caretBounds()
+	caretRect := ggui.Rct(v.caret, ggui.Sz(1, v.h))
 	if dst == nil || dst.Image == nil {
+		t.setCaretBounds(dst, r, caretRect)
 		return
 	}
 	v.clip = dst.Clip(r)
@@ -104,6 +121,7 @@ func (t *TextInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 	t.paintComposition(&v)
 	t.paintCaret(&v)
+	t.setCaretBounds(dst, r, caretRect)
 }
 
 // paintLines is Paint for a Multiline editor: wrapped lines that scroll
@@ -120,8 +138,9 @@ func (t *TextInputWidget) paintLines(dst *ggui.Canvas, r ggui.Rect) {
 	t.caretScroll(caretY, caretY+h, r.Size.H, t.linesHeight(len(spans))-r.Size.H)
 	v := inputView{shown: shown, wrapped: wrapped, x0: r.Origin.X, y0: r.Origin.Y - t.scroll, spacing: t.spacing(), h: h}
 	v.caret = ggui.Pt(v.x0+caretX, v.y0+caretY)
-	t.caretBounds = v.caretBounds()
+	caretRect := ggui.Rct(v.caret, ggui.Sz(1, v.h))
 	if dst == nil || dst.Image == nil {
+		t.setCaretBounds(dst, r, caretRect)
 		return
 	}
 	v.clip = dst.Clip(r)
@@ -149,6 +168,7 @@ func (t *TextInputWidget) paintLines(dst *ggui.Canvas, r ggui.Rect) {
 
 	t.paintComposition(&v)
 	t.paintCaret(&v)
+	t.setCaretBounds(dst, r, caretRect)
 }
 
 // caretScroll clamps the scroll to between zero and limit, then moves it
@@ -269,7 +289,7 @@ func (t *TextInputWidget) PaintCustom(dst *ggui.Canvas, r ggui.Rect, paint func(
 		t.scale = dst.Scale()
 	}
 	caret := paint(dst, r, t.EditingState())
-	t.caretBounds = image.Rect(int(caret.Origin.X), int(caret.Origin.Y), int(caret.Origin.X+caret.Size.W), int(caret.Origin.Y+caret.Size.H))
+	t.setCaretBounds(dst, r, caret)
 }
 
 // placeholderLines splits a placeholder into the lines a field shows: one

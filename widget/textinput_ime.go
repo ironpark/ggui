@@ -66,6 +66,7 @@ func (t *TextInputWidget) imeReplace(before, text, after string) {
 // HandleTick implements TickHandler: it runs the IME while focused.
 func (t *TextInputWidget) HandleTick() bool {
 	if !t.Focused() || t.IsDisabled() {
+		t.ime.Confirm()
 		return false
 	}
 	handled, err := t.ime.Update(t.caretBounds)

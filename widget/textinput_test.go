@@ -2172,3 +2172,36 @@ func TestTextInputShiftClickIMEReplaceAndClipboardCommit(t *testing.T) {
 		t.Fatalf("multiline height with IME composition %v <= without %v", h1, h0)
 	}
 }
+
+func TestTextInputClippedCaretBoundsEmpty(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	w := TextInput(ggui.State("hello"))
+	w.Layout(ggui.Tight(ggui.Sz(120, 24)), ggui.Env{})
+
+	// Painted inside a clip that does not overlap the editor: caretBounds must be empty.
+	var c ggui.Canvas
+	w.Paint(c.Clip(ggui.Rct(ggui.Pt(0, 100), ggui.Sz(120, 40))), ggui.Rct(ggui.Pt(0, 0), ggui.Sz(120, 24)))
+	if !w.caretBounds.Empty() {
+		t.Fatalf("clipped editor caretBounds = %v, want empty", w.caretBounds)
+	}
+
+	// Painted inside an overlapping clip: caretBounds must be non-empty.
+	w.Paint(c.Clip(ggui.Rct(ggui.Pt(0, 0), ggui.Sz(120, 40))), ggui.Rct(ggui.Pt(0, 0), ggui.Sz(120, 24)))
+	if w.caretBounds.Empty() {
+		t.Fatal("visible editor caretBounds is empty")
+	}
+}
+
+func TestTextInputDisabledWhileFocusedConfirmsIME(t *testing.T) {
+	t.Parallel()
+	w, _ := focusedInput(t, ggui.State("hello"))
+	f := w.ime.(*fakeIME)
+	w.Disabled(true)
+	if w.HandleTick() {
+		t.Fatal("disabled editor HandleTick returned true")
+	}
+	if f.confirmed == 0 {
+		t.Fatal("disabling a focused editor did not confirm/end its IME session")
+	}
+}

@@ -264,7 +264,11 @@ func (c *Composer) closeSession() {
 		c.OnCommit(c.s.compositionAsCommit())
 	}
 	endedByUser := c.s.IsClosedByUser()
+	input := c.s.input
 	c.s = nil
+	if input != nil {
+		input.abandonTarget()
+	}
 	c.dispatchEmptyComposition()
 	if endedByUser {
 		c.dispatchEndByUser()

@@ -564,6 +564,7 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 	if w.closed {
 		return nil
 	}
+	w.syncTextInput()
 	// The regions just painted decide the cursor, so one a widget changed
 	// over this frame's input shows now rather than at the next event.
 	if w.cursor != cursor {
@@ -581,6 +582,43 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 		w.wakeTimer = time.AfterFunc(max(wake.Sub(FrameTime()), 0), w.wakeFrame)
 	}
 	return nil
+}
+
+// syncTextInput keeps native text input aligned with what this frame left
+// on screen: disabling it immediately when nothing valid holds focus in the
+// active focus scope (for example when a focused input unmounts, becomes
+// disabled, or is trapped behind a modal), and updating the caret bounds or
+// hiding cursor-anchored indicators when the caret is clipped or covered.
+func (w *Window) syncTextInput() {
+	if w.input.focused == nil {
+		ime.Disable()
+		return
+	}
+	cur := w.input.findKeyRegion(w.input.focused)
+	if cur == nil {
+		ime.Disable()
+		return
+	}
+	if scope := w.input.activeScope(); scope != nil && !cur.inScope(scope) {
+		ime.Disable()
+		return
+	}
+	if w.drew != FrameWhole && w.drew != FrameContained {
+		return
+	}
+	f := w.canvas.fs()
+	if f.caretReported {
+		if f.caretOccluded || f.caretRect.Empty() {
+			ime.SetCaret(image.Rectangle{}, true)
+			return
+		}
+		r := f.caretRect
+		x0, y0 := int(r.Origin.X), int(r.Origin.Y)
+		x1, y1 := max(x0+1, int(r.Origin.X+r.Size.W)), max(y0+1, int(r.Origin.Y+r.Size.H))
+		ime.SetCaret(image.Rect(x0, y0, x1, y1), false)
+		return
+	}
+	ime.SetCaret(image.Rectangle{}, cur.rect.Empty())
 }
 
 // paintTarget returns the image this frame paints into, and whether it

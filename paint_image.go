@@ -62,11 +62,15 @@ type ImageOptions struct {
 
 // DrawImage draws img in the logical Rect r, as o says.
 func (c *Canvas) DrawImage(img *ggfx.Image, r Rect, o ImageOptions) {
-	if c == nil || c.Image == nil || img == nil || o.Fade >= 1 {
+	if c == nil || img == nil || o.Fade >= 1 {
 		return
 	}
 	b := img.Bounds()
 	if b.Empty() {
+		return
+	}
+	c.noteCover(r, nil)
+	if c.Image == nil {
 		return
 	}
 	at := o.Fit.Place(Sz(float64(b.Dx()), float64(b.Dy())), r)

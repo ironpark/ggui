@@ -99,14 +99,16 @@ func HandleEvent(event ggwd.Event) bool {
 }
 
 type textInputImpl struct {
-	events  *textInputEvents
-	window  textInputWindow
-	enabled bool
-	rect    image.Rectangle // the caret last handed to the window
-	scale   float64         // the window's scale when rect was last handed to it
-	rectSet bool
-	before  string // the context last handed to the window
-	after   string
+	events   *textInputEvents
+	window   textInputWindow
+	enabled  bool
+	occluded bool            // true while the focused caret is clipped or covered on screen
+	rect     image.Rectangle // the caret last requested by the editor
+	sent     image.Rectangle // the rect last handed to the window
+	scale    float64         // the window's scale when sent was last handed to it
+	rectSet  bool
+	before   string // the context last handed to the window
+	after    string
 }
 
 // setContext passes the surrounding text on only when it changed; the
@@ -119,17 +121,31 @@ func (t *textInputImpl) setContext(before, after string) {
 	t.window.SetTextInputContext(before, after)
 }
 
-// setRect passes the caret rectangle on when it moved or the window's scale
-// changed: the window method is a synchronous main-thread hop, and the editor
-// reports the caret on every tick it is focused, while a DPI change alters the
-// physical pixel coordinates even when the logical caret rectangle is unchanged.
-func (t *textInputImpl) setRect(bounds image.Rectangle) {
-	scale := t.window.DeviceScaleFactor()
-	if t.rectSet && bounds == t.rect && scale == t.scale {
+// syncRect passes the effective caret rectangle on when it moved, its
+// occlusion state changed, or the window's scale changed: the window method
+// is a synchronous main-thread hop, and the editor reports the caret on every
+// tick it is focused, while a DPI change alters the physical pixel coordinates
+// even when the logical caret rectangle is unchanged. When occluded is true,
+// an empty rectangle is sent so the platform hides cursor-anchored indicators.
+func (t *textInputImpl) syncRect() {
+	if t.window == nil {
 		return
 	}
-	t.rect, t.scale, t.rectSet = bounds, scale, true
-	t.window.SetTextInputRect(float64(bounds.Min.X), float64(bounds.Min.Y), float64(bounds.Dx()), float64(bounds.Dy()))
+	want := t.rect
+	if t.occluded {
+		want = image.Rectangle{}
+	}
+	scale := t.window.DeviceScaleFactor()
+	if t.rectSet && want == t.sent && scale == t.scale {
+		return
+	}
+	t.sent, t.scale, t.rectSet = want, scale, true
+	t.window.SetTextInputRect(float64(want.Min.X), float64(want.Min.Y), float64(want.Dx()), float64(want.Dy()))
+}
+
+func (t *textInputImpl) setRect(bounds image.Rectangle) {
+	t.rect = bounds
+	t.syncRect()
 }
 
 func (t *textInputImpl) markIMEDiscardNeeded() {
@@ -137,6 +153,7 @@ func (t *textInputImpl) markIMEDiscardNeeded() {
 		t.window.SetTextInputEnabled(false)
 	}
 	t.enabled = false
+	t.occluded = false
 }
 
 func (t *textInputImpl) Start(bounds image.Rectangle, before, after string) (<-chan textInputState, func()) {
@@ -158,4 +175,25 @@ func UpdateCaret(bounds image.Rectangle) {
 	if t.window != nil && t.enabled {
 		t.setRect(bounds)
 	}
+}
+
+// SetCaret updates the current window's caret rectangle and whether it is
+// clipped or covered on screen. While occluded is true, subsequent UpdateCaret
+// ticks keep sending an empty rectangle until a full paint shows the caret again.
+func SetCaret(bounds image.Rectangle, occluded bool) {
+	t := &theTextInput.impl
+	t.occluded = occluded
+	if !occluded && !bounds.Empty() {
+		t.rect = bounds
+	}
+	if t.window != nil && t.enabled {
+		t.syncRect()
+	}
+}
+
+// Disable turns off native text input on the current window and cancels any
+// active session, for frames where no editable widget remains focused in scope.
+func Disable() {
+	theTextInput.cancelSessionIfNeeded()
+	theTextInput.abandonTarget()
 }

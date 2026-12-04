@@ -161,3 +161,60 @@ func TestSetRectResendsWhenWindowScaleChanges(t *testing.T) {
 		t.Fatalf("moved caret rects = %v, want 4 calls ending in [30 40 2 16]", win.rects)
 	}
 }
+
+func TestSetCaretOccludedSuppressesRectUntilVisible(t *testing.T) {
+	win := &fakeTextInputWindow{scale: 2}
+	input := &textInput{}
+	input.impl.events = &input.events
+	input.impl.window = win
+	useTextInput(t, input)
+
+	bounds := image.Rect(10, 20, 11, 38)
+	input.impl.Start(bounds, "", "")
+	if len(win.rects) != 1 || win.rects[0] != [4]float64{10, 20, 1, 18} {
+		t.Fatalf("Start rects = %v", win.rects)
+	}
+
+	// Mark occluded: must send an empty rect to hide cursor-anchored indicators.
+	SetCaret(image.Rectangle{}, true)
+	if len(win.rects) != 2 || win.rects[1] != [4]float64{0, 0, 0, 0} {
+		t.Fatalf("after SetCaret(occluded=true) rects = %v, want trailing zero rect", win.rects)
+	}
+
+	// A subsequent tick from HandleTick must not re-show the occluded caret.
+	UpdateCaret(bounds)
+	if len(win.rects) != 2 {
+		t.Fatalf("UpdateCaret while occluded sent extra rect: %v", win.rects)
+	}
+
+	// Uncover the caret at a new position: must immediately send the visible rect.
+	moved := image.Rect(25, 45, 26, 63)
+	SetCaret(moved, false)
+	if len(win.rects) != 3 || win.rects[2] != [4]float64{25, 45, 1, 18} {
+		t.Fatalf("after SetCaret(occluded=false) rects = %v, want trailing [25 45 1 18]", win.rects)
+	}
+}
+
+func TestDisableTurnsOffNativeTextInput(t *testing.T) {
+	win := &fakeTextInputWindow{scale: 1}
+	input := &textInput{}
+	input.impl.events = &input.events
+	input.impl.window = win
+	useTextInput(t, input)
+
+	sess, err := startSession(&SessionOptions{CaretBounds: image.Rect(5, 5, 6, 20)})
+	if err != nil || sess == nil {
+		t.Fatalf("startSession = (%v, %v)", sess, err)
+	}
+	if !win.enabled {
+		t.Fatal("expected text input enabled after startSession")
+	}
+
+	Disable()
+	if win.enabled {
+		t.Fatal("Disable left native text input enabled")
+	}
+	if !sess.IsClosed() {
+		t.Fatal("Disable left active IME session open")
+	}
+}

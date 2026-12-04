@@ -3,6 +3,7 @@ package ggui
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 	"reflect"
 
@@ -21,10 +22,11 @@ type Canvas struct {
 	Image   *ggfx.Image
 	scale   float64
 	parent  *Canvas // set on a Clip
-	clip    Rect
-	clipped bool
-	inert   bool        // registers no hit regions: a widget on its way out
-	scope   *focusScope // the focus trap regions are registered under, if any
+	clip      Rect
+	clipped   bool
+	inert     bool        // registers no hit regions: a widget on its way out
+	invisible bool        // draws nothing visible: Opacity(0) or Fade >= 1
+	scope     *focusScope // the focus trap regions are registered under, if any
 	group   any         // what regions painted now belong to, for EachKeyed's eviction
 	space   *paintSpace // inside a Transform or a shape clip; see paint_effects.go
 	// enclosing is what the widget painting now set for those inside it to
@@ -74,6 +76,13 @@ type passState struct {
 	// cur is where in the tree of regions the paint is: see parentFor.
 	cur regionCursor
 
+	// Focused text caret visibility for the current paint pass: set by
+	// ReportCaret when the focused editor paints and marked occluded when a
+	// visible fill, image or backdrop blur draws over it later in the pass.
+	caretReported bool
+	caretOccluded bool
+	caretRect     Rect
+
 	motionState // what a frame painted in part repaints; see damage.go
 }
 
@@ -104,6 +113,9 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.startMotion()
 	f.backdrop = false
 	f.cur = regionCursor{}
+	f.caretReported = false
+	f.caretOccluded = false
+	f.caretRect = Rect{}
 }
 
 // endPass clears transient per-pass references once a paint pass finishes.
@@ -252,7 +264,9 @@ func (c *Canvas) Invisible() *Canvas {
 	if c == nil {
 		return nil
 	}
-	return c.into(nil)
+	child := c.into(nil)
+	child.invisible = true
+	return child
 }
 
 // derive returns a copy of c that paints through it. The copy shares the
@@ -713,7 +727,7 @@ func (c *Canvas) ClipReusing(reuse *Canvas, r Rect) *Canvas {
 
 // clipInto makes child the Clip of c to r.
 func (c *Canvas) clipInto(child *Canvas, r Rect) *Canvas {
-	*child = Canvas{parent: c, frameState: c.fs(), clip: r, clipped: true, scale: c.scale, inert: c.inert, scope: c.scope, group: c.group, space: c.space, enclosing: c.enclosing, window: c.window}
+	*child = Canvas{parent: c, frameState: c.fs(), clip: r, clipped: true, scale: c.scale, inert: c.inert, invisible: c.invisible, scope: c.scope, group: c.group, space: c.space, enclosing: c.enclosing, window: c.window}
 	if c.clipped {
 		child.clip = c.clip.Intersect(r)
 	}
@@ -1004,5 +1018,65 @@ func (c *Canvas) RequestReveal(r Rect) {
 	if c != nil && !c.inert {
 		f := c.fs()
 		f.revealRequests = append(f.revealRequests, c.toWindow(r))
+	}
+}
+
+// ReportCaret records where the focused text editor's caret shows in this
+// frame, in c's coordinates, so the native input method positions its
+// candidate and indicator windows there and hides them when the caret is
+// clipped or covered by something painted over it. Call it at the end of
+// painting the focused editor, after its own selection and caret fills.
+func (c *Canvas) ReportCaret(r Rect) {
+	if c == nil || c.inert {
+		return
+	}
+	f := c.fs()
+	f.caretReported = true
+	if c.invisible || r.Empty() {
+		f.caretRect = Rect{}
+		f.caretOccluded = true
+		return
+	}
+	win := c.visibleWindowRect(r)
+	f.caretRect = win
+	f.caretOccluded = win.Empty()
+}
+
+// visibleWindowRect returns the part of r visible through c's clip, any
+// enclosing Transforms and outer clips, and the window's logical viewport.
+func (c *Canvas) visibleWindowRect(r Rect) Rect {
+	if c == nil {
+		return Rect{}
+	}
+	r = c.Visible(r)
+	if r.Empty() {
+		return Rect{}
+	}
+	if c.space != nil {
+		r = c.space.window(r, false)
+	}
+	if sz := c.fs().logical; sz.W > 0 && sz.H > 0 {
+		r = r.Intersect(Rect{Size: sz})
+	}
+	return r
+}
+
+// noteCover marks the frame's reported caret occluded if a visible fill,
+// image or backdrop blur painted over it overlaps its window rect.
+func (c *Canvas) noteCover(r Rect, col color.Color) {
+	if c == nil || c.invisible {
+		return
+	}
+	f := c.fs()
+	if !f.caretReported || f.caretOccluded {
+		return
+	}
+	if col != nil {
+		if _, _, _, a := col.RGBA(); a == 0 {
+			return
+		}
+	}
+	if !c.visibleWindowRect(r).Intersect(f.caretRect).Empty() {
+		f.caretOccluded = true
 	}
 }

@@ -129,6 +129,9 @@ func (in *inputState) updateTrap() {
 			return
 		}
 	}
+	// A trap with no focusable widget still covers what lies behind it:
+	// blur whatever was focused outside so input and IME do not leak there.
+	in.focus(nil, false)
 }
 
 // refreshFocused moves the focused region to where its widget painted this

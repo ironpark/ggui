@@ -153,10 +153,11 @@ func (c *Canvas) snapAxisLine(start, end, cross, w float64, horizontal bool) (x,
 // of the large fills in a frame are rectangles: table rows, sidebars, text
 // selection, a modal's scrim.
 func (c *Canvas) FillRect(r Rect, col color.Color) {
-	if c == nil || c.Image == nil || col == nil || !(r.Size.W > 0) || !(r.Size.H > 0) {
+	if c == nil || col == nil || !(r.Size.W > 0) || !(r.Size.H > 0) {
 		return
 	}
-	if !c.visiblePaintBounds(r, 0) {
+	c.noteCover(r, col)
+	if c.Image == nil || !c.visiblePaintBounds(r, 0) {
 		return
 	}
 	if x, y, w, h, ok := c.snapFillRect(r); ok {
@@ -166,11 +167,12 @@ func (c *Canvas) FillRect(r Rect, col color.Color) {
 
 // FillCircle fills a circle of logical radius around center with col.
 func (c *Canvas) FillCircle(center Point, radius float64, col color.Color) {
-	if c == nil || c.Image == nil || col == nil || radius <= 0 {
+	if c == nil || col == nil || radius <= 0 {
 		return
 	}
 	r := Rct(center.Add(Pt(-radius, -radius)), Sz(2*radius, 2*radius))
-	if !c.visiblePaintBounds(r, 0) {
+	c.noteCover(r, col)
+	if c.Image == nil || !c.visiblePaintBounds(r, 0) {
 		return
 	}
 	// A circle is a rounded rectangle whose corner is its own half size.
@@ -206,14 +208,15 @@ func (c *Canvas) StrokeLine(a, b Point, w float64, col color.Color) {
 // FillRoundRect fills the logical Rect r with col, with corners rounded by
 // radius. A zero radius is FillRect.
 func (c *Canvas) FillRoundRect(r Rect, radius float64, col color.Color) {
-	if c == nil || c.Image == nil || col == nil || !(r.Size.W > 0) || !(r.Size.H > 0) {
-		return
-	}
-	if !c.visiblePaintBounds(r, 0) {
+	if c == nil || col == nil || !(r.Size.W > 0) || !(r.Size.H > 0) {
 		return
 	}
 	if radius <= 0 {
 		c.FillRect(r, col)
+		return
+	}
+	c.noteCover(r, col)
+	if c.Image == nil || !c.visiblePaintBounds(r, 0) {
 		return
 	}
 	c.shadeRoundRect(r, radius, 0, col)
@@ -331,6 +334,11 @@ type LayerOptions struct {
 //
 // Without an image to draw into, Layer calls paint with c.
 func (c *Canvas) Layer(o LayerOptions, paint func(layer *Canvas)) {
+	if c != nil && o.Fade >= 1 {
+		child := c.derive()
+		child.invisible = true
+		c = child
+	}
 	scaled := o.Scale != 0 && o.Scale != 1
 	// Unscaled, nothing painted outside the clip can show, so the layer
 	// is cleared and composited over the clip alone.
