@@ -12,7 +12,7 @@ import (
 
 const (
 	ioPMAssertionLevelOn uint32 = 255
-	maxIOPMReasonBytes          = 128
+	maxIOPMReasonBytes   int    = 128
 
 	ioPMTypePreventUserIdleSystemSleep  = "PreventUserIdleSystemSleep"
 	ioPMTypePreventUserIdleDisplaySleep = "PreventUserIdleDisplaySleep"

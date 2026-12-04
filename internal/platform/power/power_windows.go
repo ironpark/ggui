@@ -24,7 +24,7 @@ const (
 var (
 	procGetSystemPowerStatus = win32.Kernel32.NewProc("GetSystemPowerStatus")
 
-	wtsapi32                         = windows.NewLazySystemDLL("wtsapi32.dll")
+	wtsapi32                             = windows.NewLazySystemDLL("wtsapi32.dll")
 	procWTSRegisterSessionNotification   = wtsapi32.NewProc("WTSRegisterSessionNotification")
 	procWTSUnRegisterSessionNotification = wtsapi32.NewProc("WTSUnRegisterSessionNotification")
 

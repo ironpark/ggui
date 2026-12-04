@@ -85,6 +85,8 @@ func shellProbeArgs(shellPath, script string) ([]string, error) {
 
 // shellProbeScript constructs the shell command that prints marker, dumps the
 // NUL-delimited environment, and prints marker again only if the dump succeeds.
+//
+//lint:ignore U1000 used on Unix backends
 func shellProbeScript(marker string, useAwkFallback bool) string {
 	if useAwkFallback {
 		return fmt.Sprintf(

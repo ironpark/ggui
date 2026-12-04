@@ -260,10 +260,10 @@ func (w *testDropTargetWidget) Paint(c *Canvas, _ Rect)          { c.HitPointer(
 func (w *testDropTargetWidget) HandlePointer(PointerEvent) bool {
 	return false
 }
-func (w *testDropTargetWidget) AcceptsDrop(any) bool  { return true }
-func (w *testDropTargetWidget) DropHover(over bool)   { w.hoverEvents = append(w.hoverEvents, over) }
-func (w *testDropTargetWidget) DropOver(any, Point)   { w.dropOvers++ }
-func (w *testDropTargetWidget) Drop(any, Point)       { w.drops++ }
+func (w *testDropTargetWidget) AcceptsDrop(any) bool { return true }
+func (w *testDropTargetWidget) DropHover(over bool)  { w.hoverEvents = append(w.hoverEvents, over) }
+func (w *testDropTargetWidget) DropOver(any, Point)  { w.dropOvers++ }
+func (w *testDropTargetWidget) Drop(any, Point)      { w.drops++ }
 
 type testStackWidget struct {
 	children []Widget

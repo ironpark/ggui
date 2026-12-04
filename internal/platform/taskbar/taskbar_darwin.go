@@ -14,28 +14,28 @@ import (
 )
 
 const (
-	dockTilePixels                = 128
-	nsCompositingSourceOver uint  = 2
-	indeterminateFrameInterval    = 120 * time.Millisecond
+	dockTilePixels                  = 128
+	nsCompositingSourceOver    uint = 2
+	indeterminateFrameInterval      = 120 * time.Millisecond
 )
 
 var (
-	selDockTile                         = objc.RegisterName("dockTile")
-	selSetBadgeLabel                    = objc.RegisterName("setBadgeLabel:")
-	selSetContentView                   = objc.RegisterName("setContentView:")
-	selDisplay                          = objc.RegisterName("display")
-	selApplicationIconImage             = objc.RegisterName("applicationIconImage")
-	selInitWithBitmapDataPlanes         = objc.RegisterName("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:")
-	selBitmapData                       = objc.RegisterName("bitmapData")
-	selGraphicsContextWithBitmapRep     = objc.RegisterName("graphicsContextWithBitmapImageRep:")
-	selSaveGraphicsState                = objc.RegisterName("saveGraphicsState")
-	selRestoreGraphicsState             = objc.RegisterName("restoreGraphicsState")
-	selSetCurrentContext                = objc.RegisterName("setCurrentContext:")
-	selDrawInRectFromRectOpFraction     = objc.RegisterName("drawInRect:fromRect:operation:fraction:")
-	selInitWithSize                     = objc.RegisterName("initWithSize:")
-	selAddRepresentation                = objc.RegisterName("addRepresentation:")
-	selInitWithFrame                    = objc.RegisterName("initWithFrame:")
-	selSetImage                         = objc.RegisterName("setImage:")
+	selDockTile                     = objc.RegisterName("dockTile")
+	selSetBadgeLabel                = objc.RegisterName("setBadgeLabel:")
+	selSetContentView               = objc.RegisterName("setContentView:")
+	selDisplay                      = objc.RegisterName("display")
+	selApplicationIconImage         = objc.RegisterName("applicationIconImage")
+	selInitWithBitmapDataPlanes     = objc.RegisterName("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:")
+	selBitmapData                   = objc.RegisterName("bitmapData")
+	selGraphicsContextWithBitmapRep = objc.RegisterName("graphicsContextWithBitmapImageRep:")
+	selSaveGraphicsState            = objc.RegisterName("saveGraphicsState")
+	selRestoreGraphicsState         = objc.RegisterName("restoreGraphicsState")
+	selSetCurrentContext            = objc.RegisterName("setCurrentContext:")
+	selDrawInRectFromRectOpFraction = objc.RegisterName("drawInRect:fromRect:operation:fraction:")
+	selInitWithSize                 = objc.RegisterName("initWithSize:")
+	selAddRepresentation            = objc.RegisterName("addRepresentation:")
+	selInitWithFrame                = objc.RegisterName("initWithFrame:")
+	selSetImage                     = objc.RegisterName("setImage:")
 
 	classNSBitmapImageRep  objc.ID
 	classNSGraphicsContext objc.ID
@@ -57,7 +57,6 @@ var (
 	darwinMu       sync.Mutex
 	darwinBaseIcon *image.RGBA
 	darwinState    ProgressState
-	darwinValue    float64
 	darwinAnimStop chan struct{}
 	darwinAnimGen  uint64
 )
@@ -88,7 +87,6 @@ func setSharedProgress(state ProgressState, value float64) {
 		darwinAnimStop = nil
 	}
 	darwinState = state
-	darwinValue = value
 	darwinAnimGen++
 	gen := darwinAnimGen
 	var stopCh chan struct{}

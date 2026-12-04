@@ -55,22 +55,22 @@ const (
 
 // Core X11 event mask bits.
 const (
-	EventMaskKeyPress         uint32 = 1 << 0
-	EventMaskKeyRelease       uint32 = 1 << 1
-	EventMaskButtonPress      uint32 = 1 << 2
-	EventMaskButtonRelease    uint32 = 1 << 3
-	EventMaskPointerMotion    uint32 = 1 << 6
-	EventMaskPropertyChange   uint32 = 1 << 22
-	EventMaskStructureNotify  uint32 = 1 << 17
+	EventMaskKeyPress        uint32 = 1 << 0
+	EventMaskKeyRelease      uint32 = 1 << 1
+	EventMaskButtonPress     uint32 = 1 << 2
+	EventMaskButtonRelease   uint32 = 1 << 3
+	EventMaskPointerMotion   uint32 = 1 << 6
+	EventMaskPropertyChange  uint32 = 1 << 22
+	EventMaskStructureNotify uint32 = 1 << 17
 )
 
 // X11 constants.
 const (
-	CurrentTime    uint32 = 0
-	CopyFromParent uint32 = 0
-	InputOnly      uint16 = 2
-	GrabModeAsync  uint8  = 1
-	PropModeReplace uint8 = 0
+	CurrentTime     uint32 = 0
+	CopyFromParent  uint32 = 0
+	InputOnly       uint16 = 2
+	GrabModeAsync   uint8  = 1
+	PropModeReplace uint8  = 0
 )
 
 // Error is a protocol error packet returned by the X server.

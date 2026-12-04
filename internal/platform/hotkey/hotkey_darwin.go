@@ -77,7 +77,6 @@ func initCarbon() error {
 var (
 	darwinMu               sync.Mutex
 	darwinHandlerInstalled bool
-	darwinHandlerRef       uintptr
 	darwinNextID           uint32
 	darwinByID             = map[uint32]func(){}
 	darwinBySpec           = map[Spec]uint32{}
@@ -203,7 +202,7 @@ func register(spec Spec, fn func()) (Handle, error) {
 				regErr = fmt.Errorf("hotkey: InstallEventHandler failed: OSStatus %d", st)
 				return
 			}
-			darwinHandlerRef = href
+			_ = href
 			darwinHandlerInstalled = true
 		}
 		st := carbonRegisterEventHotKey(

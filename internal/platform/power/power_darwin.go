@@ -24,15 +24,15 @@ var (
 	ioPSGetProvidingPowerSourceType     func(uintptr) uintptr
 	ioPSNotificationCreateRunLoopSource func(uintptr, uintptr) uintptr
 
-	cfRetain            func(uintptr) uintptr
-	cfRelease           func(uintptr)
-	cfStringGetCString func(uintptr, *byte, int64, uint32) bool
-	cfRunLoopGetCurrent func() uintptr
-	cfRunLoopAddSource  func(uintptr, uintptr, uintptr)
+	cfRetain              func(uintptr) uintptr
+	cfRelease             func(uintptr)
+	cfStringGetCString    func(uintptr, *byte, int64, uint32) bool
+	cfRunLoopGetCurrent   func() uintptr
+	cfRunLoopAddSource    func(uintptr, uintptr, uintptr)
 	cfRunLoopRemoveSource func(uintptr, uintptr, uintptr)
-	cfRunLoopRunInMode  func(uintptr, float64, bool) int32
-	cfRunLoopStop       func(uintptr)
-	cfRunLoopWakeUp     func(uintptr)
+	cfRunLoopRunInMode    func(uintptr, float64, bool) int32
+	cfRunLoopStop         func(uintptr)
+	cfRunLoopWakeUp       func(uintptr)
 
 	kCFRunLoopDefaultMode uintptr
 )
