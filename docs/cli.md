@@ -1132,7 +1132,9 @@ at its end when they are not, and a catalog without one of the two tables
 gets it. With `--print` a Go catalog is left alone and the entries it
 lacks are printed on standard output instead, as lines to paste; so are
 those of a table that is not a literal in the catalog, such as
-`Messages: shared`, which there is no place to write into. With
+`Messages: shared`, which there is no place to write into, and those of a
+table with a key that is not a literal, a constant say, which may be the
+very key that seems to be missing. With
 `--lang ko` it makes a new JSON catalog of every message instead, at
 `--out`, by default `locales/ko.json` in the project; a file already
 there is left alone.
@@ -1152,18 +1154,25 @@ of them by language:
 Each translation goes to the catalog of its language that has its key, or
 to the first of that language when none has, Go or JSON, replacing the
 one there; an empty one is no translation, and a plural message's forms
-are laid over the ones the catalog has. A key that is no message of the
-app, a misspelt one say, is left out and listed, and so is a language
-without a catalog. A translation the Go catalog computes rather than
-writes out, `"Hello": greeting`, is left as written. `ggui i18n check`
-afterwards compares the verbs.
+are laid over the ones the catalog has. An array that gives a language
+more than once is read in its order, a later translation over an earlier
+one. A key that is no message of the app, a misspelt one say, is left out
+and listed, and so is a language without a catalog. A translation the Go
+catalog computes rather than writes out, `"Hello": greeting`, is left as
+written, and a new key is not written into a table with keys that are not
+literals. `ggui i18n check` afterwards compares the verbs.
 
 `prune` takes the unused keys out of each catalog, a Go catalog's entries
 with the lines they take. It trusts what `check --unused` lists, so it
 refuses while a call passes a message that is not a literal, whose keys
 look unused, unless given `--force`; a Go catalog with keys that are not
-literals is left alone. Declare the messages the sources cannot show
-first, as the next two sections say.
+literals is left alone. It refuses for more calls than `check` reports:
+a method named `S` or `N` given a message that is not a literal, which
+may be a `Localizer`'s, and such a call in a package of `--package`. The
+key of a message's text alone is kept for a message that has a context,
+`i18n.T("Open").Context("verb")`, which is shown that translation when
+the catalog has none for the context. Declare the messages the sources
+cannot show first, as the next two sections say.
 
 ### Your own functions
 

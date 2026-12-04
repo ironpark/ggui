@@ -466,14 +466,44 @@ func extract(w io.Writer, src *i18n.Sources, lang, out string, printGo bool) err
 	if len(src.Catalogs) == 0 {
 		return errors.New("no catalogs found: no i18n.Catalog literal in the Go files and no JSON file matching the globs; ggui i18n extract --lang ko --out locales/ko.json makes one")
 	}
+	// Every Go catalog is written in one Write: two in one file are found
+	// by where the scan saw them, which the first one written would move.
+	var lacks []*lacking
+	var changes []*i18n.Change
 	for _, c := range src.Catalogs {
 		if c.Err != nil {
 			log.Warn("%s: %v; left as it is", c, c.Err)
 			continue
 		}
-		if err := extractCatalog(w, src, c, printGo); err != nil {
-			return err
+		added, padded := c.Add(src)
+		switch {
+		case len(added)+len(padded) == 0:
+			log.Info("%s has every message", c)
+		case !c.Go:
+			if err := c.WriteJSON(); err != nil {
+				return err
+			}
+			log.Success("Added %s to %s, to translate", count(len(added), len(padded)), log.Cyan(c.Name))
+		default:
+			l := &lacking{c: c, added: added, padded: padded}
+			if !printGo {
+				l.ch = &i18n.Change{Catalog: c, Messages: map[string]string{}, Plurals: map[string]i18n.Forms{}}
+				for _, k := range added {
+					l.ch.Messages[k] = ""
+				}
+				for _, k := range padded {
+					l.ch.Plurals[k] = i18n.Forms{"other": ""}
+				}
+				changes = append(changes, l.ch)
+			}
+			lacks = append(lacks, l)
 		}
+	}
+	if err := i18n.Write(changes...); err != nil {
+		return err
+	}
+	for _, l := range lacks {
+		l.report(w)
 	}
 	return nil
 }
@@ -501,46 +531,34 @@ func extractLang(src *i18n.Sources, lang, out string, messages, plurals int) err
 	return nil
 }
 
-// extractCatalog adds to c what it lacks, and writes it. With printGo,
-// and for the entries of a table of a Go catalog that is not a literal,
-// which there is no place to write into, the entries are printed on w
-// to paste.
-func extractCatalog(w io.Writer, src *i18n.Sources, c *i18n.Catalog, printGo bool) error {
+// lacking is a Go catalog and the messages it lacks: ch is how they are
+// written into it, nil when they are only printed.
+type lacking struct {
+	c             *i18n.Catalog
+	added, padded []string
+	ch            *i18n.Change
+}
+
+// report says what was written of what the catalog lacked, and prints on
+// w, to paste, the entries that were not: all of them without a Change,
+// else those of a table that is not a literal, which there is no place to
+// write into, or that has keys that are not literals, which may be the
+// ones it seems to lack.
+func (l *lacking) report(w io.Writer) {
 	log := termui.Stderr
-	added, padded := c.Add(src)
-	if len(added)+len(padded) == 0 {
-		log.Info("%s has every message", c)
-		return nil
-	}
-	if !c.Go {
-		if err := c.WriteJSON(); err != nil {
-			return err
-		}
-		log.Success("Added %s to %s, to translate", count(len(added), len(padded)), log.Cyan(c.Name))
-		return nil
-	}
-	if printGo {
+	c, added, padded := l.c, l.added, l.padded
+	if l.ch == nil {
 		log.Info("%s lacks %s; its entries follow, to paste", c, count(len(added), len(padded)))
 	} else {
-		ch := &i18n.Change{Catalog: c, Messages: map[string]string{}, Plurals: map[string]i18n.Forms{}}
-		for _, k := range added {
-			ch.Messages[k] = ""
-		}
-		for _, k := range padded {
-			ch.Plurals[k] = i18n.Forms{"other": ""}
-		}
-		if err := i18n.Write(ch); err != nil {
-			return err
-		}
-		left, pleft := splitUnwritten(ch.Unwritten)
+		left, pleft := splitUnwritten(l.ch.Unwritten)
 		if n, pn := len(added)-len(left), len(padded)-len(pleft); n+pn > 0 {
 			log.Success("Added %s to %s, to translate", count(n, pn), log.Cyan(c.String()))
 		}
 		if len(left)+len(pleft) == 0 {
-			return nil
+			return
 		}
 		added, padded = left, pleft
-		log.Info("%s lacks %s where its table is not a literal; its entries follow, to paste", c, count(len(added), len(padded)))
+		log.Info("%s lacks %s where its table is not a literal or has keys that are not; its entries follow, to paste", c, count(len(added), len(padded)))
 	}
 	o := termui.For(w)
 	fmt.Fprintln(w, o.Dim(fmt.Sprintf("// %s", c)))
@@ -556,7 +574,6 @@ func extractCatalog(w io.Writer, src *i18n.Sources, c *i18n.Catalog, printGo boo
 			fmt.Fprintf(w, "\t%s: {Other: \"\"},\n", strconv.Quote(k))
 		}
 	}
-	return nil
 }
 
 // splitUnwritten sorts the keys a Change left unwritten into the
@@ -623,12 +640,14 @@ func merge(src *i18n.Sources, file string) error {
 // prune takes the keys no message has out of each catalog.
 func prune(src *i18n.Sources, force bool) error {
 	log := termui.Stderr
-	if len(src.Skipped) > 0 && !force {
-		for _, sk := range src.Skipped {
+	// A call check leaves unreported may use a key all the same; see
+	// Sources.Dynamic.
+	if dynamic := append(slices.Clone(src.Skipped), src.Dynamic...); len(dynamic) > 0 && !force {
+		for _, sk := range dynamic {
 			log.Warn("%s at %s passes a message that is not a string literal", sk.Call, sk.Pos)
 		}
 		return fmt.Errorf("the keys of %s look unused, and would be taken out: mark them with a function named with --func, or prune with --force",
-			plural(len(src.Skipped), "message")+" not passed as a literal")
+			plural(len(dynamic), "message")+" not passed as a literal")
 	}
 	var changes []*i18n.Change
 	for _, c := range src.Catalogs {

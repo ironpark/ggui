@@ -14,8 +14,55 @@ import (
 // a catalog, {"lang": "ko", "messages": {...}, "plurals": {...}}; an
 // array of them; or an object of them by language, each without its
 // lang, {"ko": {"messages": {...}}, "ja": {...}}. The catalogs come back
-// in the order of the array, or sorted by language.
+// in the order of the array, or sorted by language, one for a language:
+// those an array gives for the same language are laid over each other in
+// its order, a later translation over an earlier one.
 func ParseTranslations(data []byte) ([]*Catalog, error) {
+	out, err := parseTranslations(data)
+	if err != nil {
+		return nil, err
+	}
+	return combine(out), nil
+}
+
+// combine lays the catalogs of one language over each other, in order: a
+// later translation replaces an earlier one, an empty one replaces none,
+// and a plural message's forms are laid over form by form.
+func combine(list []*Catalog) []*Catalog {
+	var out []*Catalog
+	for _, c := range list {
+		i := slices.IndexFunc(out, func(o *Catalog) bool { return sameLang(o.Lang, c.Lang) })
+		if i < 0 {
+			out = append(out, c)
+			continue
+		}
+		into := out[i]
+		if into.Messages == nil {
+			into.Messages = map[string]string{}
+		}
+		if into.Plurals == nil {
+			into.Plurals = map[string]Forms{}
+		}
+		for k, v := range c.Messages {
+			if v != "" {
+				into.Messages[k] = v
+			}
+		}
+		for k, forms := range c.Plurals {
+			if into.Plurals[k] == nil {
+				into.Plurals[k] = Forms{}
+			}
+			for name, v := range forms {
+				if v != "" {
+					into.Plurals[k][name] = v
+				}
+			}
+		}
+	}
+	return out
+}
+
+func parseTranslations(data []byte) ([]*Catalog, error) {
 	data = bytes.TrimSpace(data)
 	var list []json.RawMessage
 	if len(data) > 0 && data[0] == '[' {

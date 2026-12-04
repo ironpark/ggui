@@ -63,6 +63,12 @@ type Sources struct {
 	Messages map[string]*Message
 	Plurals  map[string]*Message
 	Skipped  []Skipped
+	// Dynamic are the calls check does not report and that may still
+	// pass a key of a catalog: a method named as a localizer's S or N
+	// with a message that is not a literal, which may be no localizer's
+	// at all, and any such call in a package outside the project. A key
+	// they use looks unused, so prune stops for them as for Skipped.
+	Dynamic []Skipped
 	// Args are the calls that pass their message other arguments than
 	// it formats.
 	Args []ArgProblem
@@ -489,7 +495,11 @@ func (sc *fileScan) visitCall(n *ast.CallExpr, stack []ast.Node) {
 	}
 	if !ok {
 		// A method is a localizer's only by its literal.
-		if !method && !sc.external && !sc.passedOn(stack, s, args...) {
+		switch {
+		case sc.passedOn(stack, s, args...):
+		case method || sc.external:
+			sc.s.Dynamic = append(sc.s.Dynamic, Skipped{Pos: pos, Call: call})
+		default:
 			sc.s.Skipped = append(sc.s.Skipped, Skipped{Pos: pos, Call: call})
 		}
 		return
@@ -521,8 +531,11 @@ func (sc *fileScan) callContext(n *ast.CallExpr, s *scope, pos token.Position, c
 	}
 	c, ok := s.str(arg)
 	if !ok {
-		if !sc.external {
-			sc.s.Skipped = append(sc.s.Skipped, Skipped{Pos: pos, Call: call + "(…).Context"})
+		sk := Skipped{Pos: pos, Call: call + "(…).Context"}
+		if sc.external {
+			sc.s.Dynamic = append(sc.s.Dynamic, sk)
+		} else {
+			sc.s.Skipped = append(sc.s.Skipped, sk)
 		}
 		return "", false
 	}

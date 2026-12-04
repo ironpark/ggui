@@ -29,8 +29,10 @@ type Change struct {
 	Remove, RemovePlurals []string
 
 	// Unwritten are the keys Write left as they were, in a Go catalog:
-	// those whose translation is not a literal, and every key of a table
-	// that is not a literal itself. A plural key is prefixed "plural ".
+	// those whose translation is not a literal, every key of a table
+	// that is not a literal itself, and a new key of a table with keys
+	// that are not literals, which may be it. A plural key is prefixed
+	// "plural ".
 	Unwritten []string
 }
 
@@ -323,11 +325,17 @@ func table[V any](g *goFile, field *ast.KeyValueExpr, prefix string, ch *Change,
 	// order, which says where a new one goes.
 	have := map[string]*ast.KeyValueExpr{}
 	var order []string
+	// A key that is not a literal, a constant say, may be any of the keys
+	// to add: one written beside it could be the same key twice, which
+	// does not compile.
+	named := false
 	for _, e := range lit.Elts {
 		if kv, ok := e.(*ast.KeyValueExpr); ok {
 			if k, ok := literal(kv.Key); ok {
 				have[k] = kv
 				order = append(order, k)
+			} else {
+				named = true
 			}
 		}
 	}
@@ -341,6 +349,10 @@ func table[V any](g *goFile, field *ast.KeyValueExpr, prefix string, ch *Change,
 				continue
 			}
 			g.edit(g.off(kv.Value.Pos()), g.off(kv.Value.End()), value(set[k]))
+			continue
+		}
+		if named {
+			ch.Unwritten = append(ch.Unwritten, prefix+k)
 			continue
 		}
 		var prev ast.Expr

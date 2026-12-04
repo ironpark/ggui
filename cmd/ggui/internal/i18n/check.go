@@ -139,17 +139,29 @@ func (cs *checkSet) checkUnused() {
 // and the plural messages', sorted: what ggui i18n prune takes out. A Go
 // catalog with keys that are not literals has none: its other keys may be
 // the ones a message was thought to lack.
+//
+// The key of a message's text alone is used by the message with a
+// context too: a localizer that finds no translation for the context
+// shows the one without.
 func UnusedKeys(c *Catalog, s *Sources) (messages, plurals []string) {
 	if c.Partial {
 		return nil, nil
 	}
+	used := func(of map[string]*Message) map[string]bool {
+		keys := make(map[string]bool, len(of))
+		for k, m := range of {
+			keys[k], keys[m.Source] = true, true
+		}
+		return keys
+	}
+	usedMessages, usedPlurals := used(s.Messages), used(s.Plurals)
 	for _, k := range sortedKeys(c.Messages) {
-		if _, ok := s.Messages[k]; !ok {
+		if !usedMessages[k] {
 			messages = append(messages, k)
 		}
 	}
 	for _, k := range sortedKeys(c.Plurals) {
-		if _, ok := s.Plurals[k]; !ok {
+		if !usedPlurals[k] {
 			plurals = append(plurals, k)
 		}
 	}
