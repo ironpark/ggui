@@ -71,7 +71,8 @@ Widget mutation belongs on the UI goroutine; workers use `App.Post`.
 | Need | Widgets |
 | --- | --- |
 | A line of children | `Row`, `Column` |
-| Share remaining space | `Flex`, `Expanded`, `Spacer` |
+| Share remaining space | `Flex`, `Expanded`, `Flexible`, `Spacer` |
+| Give way when space runs out | `Shrinkable` |
 | Flow onto multiple lines | `Wrap` |
 | Equal-width columns | `Grid` |
 | Overlap children | `Stack` |
@@ -114,7 +115,23 @@ by fraction (`.At(0.25, 1)`) or edge (`.Bottom().Right()`). `Center` places it a
 `Flex(child, weight)` share whatever main-axis space the rigid children leave,
 `Spacer()` is an empty `Expanded`, and `.Justify(...)` distributes slack
 (`JustifyCenter`, `JustifyEnd`, `SpaceBetween`, `SpaceAround`, `SpaceEvenly`).
-Any of those makes the widget fill its main axis. `.Align(...)` places
+Any of those makes the widget fill its main axis. `Flexible(child)` is an
+`Expanded` that takes no more of its share than its child needs.
+`Shrinkable(child)` is the other way round, CSS's `flex: 0 1 auto`: the
+child has the size it asks for, the rigid children on either side keep
+theirs, and it is the one made smaller when the row runs out, several of
+them in proportion to what each asked for. A header whose title is cut
+short before its buttons are, with a badge right after the title:
+
+```go
+widget.Row(
+    widget.Shrinkable(widget.Text(title).NoWrap().Ellipsis()),
+    badge,
+    widget.Spacer(),
+    remove,
+)
+```
+ `.Align(...)` places
 children across the axis (`AlignStart`, `AlignCenter`, `AlignEnd`,
 `AlignStretch`, `AlignBaseline`); a Row centers by default, a Column starts
 at the left. `.Stretch()` is short for `.Align(widget.AlignStretch)`, the usual

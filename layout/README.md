@@ -29,7 +29,7 @@ widgets or rendering backend.
 
 | Operation | Contract |
 | --- | --- |
-| `Scratch.Flow` | Row/Column, weighted flex, loose flex, justification, cross alignment, horizontal baseline alignment, RTL |
+| `Scratch.Flow` | Row/Column, weighted flex, loose flex, children that shrink, justification, cross alignment, horizontal baseline alignment, RTL |
 | `Scratch.Wrap` | Left-to-right lines with child gaps, line gaps, and vertical alignment |
 | `Scratch.Grid` | Equal-width columns and tallest-child row heights; `GridResult.CellWidth` reports the column width |
 | `Scratch.Stack` | Children overlaid at the origin, optionally filling bounded axes |
@@ -39,8 +39,10 @@ widgets or rendering backend.
 `Flow` defaults to a vertical start-aligned layout. A ggui Row supplies horizontal
 orientation and center cross alignment explicitly. Weighted children fill the
 bounded main axis; on an unbounded main axis they measure naturally. These are
-constrained box algorithms, not CSS flexbox or CSS grid: there is no flex-shrink,
-percentage resolution, or browser intrinsic-size algorithm.
+constrained box algorithms, not CSS flexbox or CSS grid: there is no
+percentage resolution or browser intrinsic-size algorithm, and a child
+shrinks only when its `Item.Shrink` says so, from the size it asked for of
+the space the rigid children left rather than from its max-content size.
 
 ## Measurement and ownership
 

@@ -76,9 +76,17 @@ func (d TextDirection) String() string {
 // remaining bounded space; Loose permits the child to use less than its share.
 // Weighted children reserve a slot and must not report Absent on a bounded axis.
 // On an unbounded main axis, weighted children are measured like rigid children.
+//
+// A positive Shrink, on a child without a Weight, makes it one that gives
+// way: it is measured at the size it asks for once the rigid children have
+// theirs, whatever its place among them, and when the shrinking children
+// together ask for more than is left, each gives up the excess in proportion
+// to its Shrink times the size it asked for, as CSS flex-shrink does. On an
+// unbounded main axis it is rigid.
 type Item struct {
 	Weight float64
 	Loose  bool
+	Shrink float64
 }
 
 // Measurement is a child's response to constraints. Baseline is measured from

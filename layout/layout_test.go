@@ -280,3 +280,77 @@ func BenchmarkFlow(b *testing.B) {
 		scratch.Flow(c, style, items, measure)
 	}
 }
+
+// A shrinking child has the size it asks for while the flow has room, with
+// the weighted children sharing what it leaves, and the rigid children
+// keep theirs on both sides of it when it has not.
+func TestShrinkingChildGivesWayToRigidOnes(t *testing.T) {
+	var scratch layout.Scratch
+	style := layout.FlowStyle{Axis: layout.Horizontal, Gap: 10}
+	items := []layout.Item{{}, {Shrink: 1}, {Weight: 1}, {}}
+	widths := func(sizes ...float64) layout.MeasureFunc {
+		return func(i int, c layout.Constraints) layout.Measurement {
+			return layout.Measurement{Size: c.Constrain(layout.Sz(sizes[i], 10))}
+		}
+	}
+	xs := func(r layout.Result) []float64 {
+		var out []float64
+		for _, c := range r.Children {
+			out = append(out, c.Origin.X, c.Size.W)
+		}
+		return out
+	}
+
+	got := scratch.Flow(layout.Loose(layout.Sz(300, 40)), style, items, widths(20, 100, 0, 50))
+	// 300 - 3 gaps - 20 - 50 = 200 left: 100 asked for, 100 to the weight.
+	if want := []float64{0, 20, 30, 100, 140, 100, 250, 50}; !reflect.DeepEqual(xs(got), want) {
+		t.Fatalf("with room: %v, want %v", xs(got), want)
+	}
+	got = scratch.Flow(layout.Loose(layout.Sz(300, 40)), style, items, widths(20, 900, 0, 50))
+	// The shrinking child has the 200 the rigid ones left, the weight none.
+	if want := []float64{0, 20, 30, 200, 240, 0, 250, 50}; !reflect.DeepEqual(xs(got), want) {
+		t.Fatalf("without room: %v, want %v", xs(got), want)
+	}
+}
+
+// Several shrinking children give up the excess in proportion to what each
+// asked for times its Shrink, and an absent one takes its gap with it.
+func TestShrinkingChildrenShareTheExcess(t *testing.T) {
+	var scratch layout.Scratch
+	style := layout.FlowStyle{Axis: layout.Horizontal}
+	sized := func(sizes ...float64) layout.MeasureFunc {
+		return func(i int, c layout.Constraints) layout.Measurement {
+			if sizes[i] < 0 {
+				return layout.Measurement{Absent: true}
+			}
+			return layout.Measurement{Size: c.Constrain(layout.Sz(sizes[i], 10))}
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		gap   float64
+		items []layout.Item
+		ask   []float64
+		want  []float64
+	}{
+		{"by size", 0, []layout.Item{{Shrink: 1}, {Shrink: 1}}, []float64{120, 180}, []float64{80, 120}},
+		{"by weight", 0, []layout.Item{{Shrink: 3}, {Shrink: 1}}, []float64{150, 150}, []float64{75, 125}},
+		{"asked of what is left", 0, []layout.Item{{Shrink: 1}, {Shrink: 1}}, []float64{900, 900}, []float64{100, 100}},
+		{"fits", 0, []layout.Item{{Shrink: 1}, {Shrink: 1}}, []float64{50, 100}, []float64{50, 100}},
+		{"absent", 20, []layout.Item{{Shrink: 1}, {Shrink: 1}, {}}, []float64{-1, 500, 60}, []float64{0, 120, 60}},
+	} {
+		got := scratch.Flow(layout.Loose(layout.Sz(200, 40)), layout.FlowStyle{Axis: style.Axis, Gap: tc.gap}, tc.items, sized(tc.ask...))
+		var w []float64
+		for _, c := range got.Children {
+			w = append(w, c.Size.W)
+		}
+		if !reflect.DeepEqual(w, tc.want) {
+			t.Errorf("%s: widths %v, want %v", tc.name, w, tc.want)
+		}
+	}
+	// On an unbounded axis there is nothing to give way to.
+	got := scratch.Flow(layout.Loose(layout.Sz(math.Inf(1), 40)), style, []layout.Item{{Shrink: 1}, {}}, sized(500, 60))
+	if got.Size.W != 560 {
+		t.Errorf("unbounded: %v wide, want 560", got.Size.W)
+	}
+}
