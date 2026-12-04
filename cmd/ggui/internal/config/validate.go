@@ -209,6 +209,11 @@ func (v *validator) validateI18nFuncs() {
 			}
 		}
 	}
+	for _, p := range v.cfg.I18n.Packages {
+		if p == "" || strings.HasPrefix(p, "-") || strings.ContainsAny(p, " \t\n") {
+			v.add(fmt.Sprintf("i18n.packages: %q is not an import path, such as github.com/ironpark/ggui/ship/updater", p), "i18n", "packages")
+		}
+	}
 }
 
 var (

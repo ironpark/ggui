@@ -34,7 +34,7 @@ applications it runs. `ggui version` prints the version installed.
 | [`ggui release [dir]`](#ggui-release) | Build the release files for macOS, Windows and Linux, and publish them: a GitHub release, a Homebrew cask, a Chocolatey package. |
 | [`ggui update keygen\|sign\|verify\|appcast`](#ggui-update) | Generate Ed25519 update keys, sign or verify release files, and build Sparkle 2 `appcast.xml` feeds. |
 | [`ggui doctor`](#ggui-doctor) | Check the machine and the project for what ggui needs. |
-| [`ggui i18n check\|extract [dir]`](#ggui-i18n) | Check the translation catalogs against the messages the app passes, or add what they lack. |
+| [`ggui i18n check\|extract\|merge\|prune [dir]`](#ggui-i18n) | Check the translation catalogs against the messages the app passes, add what they lack, merge translations in, or take out what is unused. |
 | [`ggui record [name]`](#ggui-record) | Draw a tour the app registered into an animated GIF, or PNG frames. |
 
 `ggui help <command>` prints a command's flags. Settings come from
@@ -1038,9 +1038,11 @@ runs on:
 
 ```sh
 ggui i18n check
-ggui i18n check --allow-missing
+ggui i18n check --allow-missing --unused
 ggui i18n extract
 ggui i18n extract --lang ko --out locales/ko.json
+ggui i18n merge translations.json
+ggui i18n prune
 ```
 
 `ggui i18n` compares the messages an app passes to the
@@ -1103,16 +1105,65 @@ doctor's form, and exits with status 1 when there is an error:
 | verbs | The translation's format verbs differ from the source's: each argument must be formatted, with the same verb, as many times. `%[2]s` and `%[1]d` reorder the arguments, and text right after a verb, such as a Korean particle choice in `%s{을/를}`, is not part of it. A plural form other than `other` may leave verbs out, as "one file" leaves out the count, but not add any. An error. |
 | no other, form | A plural translation without the `other` form, which every language's plural rules fall back to, or with a form that is not one of the six. An error. |
 | whitespace | The translation begins or ends with other spaces than the source. A warning. |
-| unused | A key that no call passes. A warning. |
+| unused | A key that no call passes. A warning. More than five of a catalog are counted in one line, so that the other problems stay in sight; `--unused` lists them all. |
 
-`extract` adds each message a JSON catalog lacks with an empty
-translation, `{"other": ""}` for a plural one, and writes the file again
-with its keys sorted, keeping its entries and any other members. A Go
-catalog is not rewritten: the entries it lacks are printed on standard
-output, as lines to paste into its `Messages` and `Plurals`. With
+It compares each call with its message too, where the message is a
+literal and the arguments are written out rather than spread from a slice:
+
+| Problem | |
+| --- | --- |
+| fewer arguments | The message formats more arguments than the call passes, as `i18n.T("%d of %d", n)` does, which `fmt` writes as `%!d(MISSING)`. An error. |
+| more arguments | The call passes more than the message formats, as `i18n.N(n, "%d file", "%d files", n)` does: the count is a plural message's first argument already, so the second `n` is formatted by nothing, or by the wrong verb of a longer sentence. A warning, since what is not formatted is dropped. |
+
+A call that passes nothing after its message is left alone, the message
+being shown as written; so are a message with an explicit index such as
+`%[2]s` that is passed more than it formats, and a plural function of your
+own whose forms are not where `i18n.N` has them. A function of your own,
+and a method taken for a Localizer's, is held to its message only when
+the message formats something: `label("Save", 12)` is not a mistake.
+
+`extract` adds each message a catalog lacks with an empty translation,
+`{"other": ""}` for a plural one. A JSON catalog is written again with its
+keys sorted, keeping its entries and any other members. A Go catalog's
+file is edited where its `Messages` and `Plurals` are and formatted as
+`gofmt` does, with everything else, comments included, as it was written:
+a new entry goes where its key belongs when the table's keys are in order,
+at its end when they are not, and a catalog without one of the two tables
+gets it. With `--print` a Go catalog is left alone and the entries it
+lacks are printed on standard output instead, as lines to paste; so are
+those of a table that is not a literal in the catalog, such as
+`Messages: shared`, which there is no place to write into. With
 `--lang ko` it makes a new JSON catalog of every message instead, at
 `--out`, by default `locales/ko.json` in the project; a file already
 there is left alone.
+
+`merge` writes translations into the catalogs, so that nobody edits six
+files by hand: it takes a JSON file, or `-` for standard input, before the
+directory. The file is a catalog as above, an array of them, or an object
+of them by language:
+
+```json
+{
+  "ko": {"messages": {"Open [verb]": "열기"}, "plurals": {"%d file": {"other": "파일 %d개"}}},
+  "ja": {"messages": {"Open [verb]": "開く"}}
+}
+```
+
+Each translation goes to the catalog of its language that has its key, or
+to the first of that language when none has, Go or JSON, replacing the
+one there; an empty one is no translation, and a plural message's forms
+are laid over the ones the catalog has. A key that is no message of the
+app, a misspelt one say, is left out and listed, and so is a language
+without a catalog. A translation the Go catalog computes rather than
+writes out, `"Hello": greeting`, is left as written. `ggui i18n check`
+afterwards compares the verbs.
+
+`prune` takes the unused keys out of each catalog, a Go catalog's entries
+with the lines they take. It trusts what `check --unused` lists, so it
+refuses while a call passes a message that is not a literal, whose keys
+look unused, unless given `--force`; a Go catalog with keys that are not
+literals is left alone. Declare the messages the sources cannot show
+first, as the next two sections say.
 
 ### Your own functions
 
@@ -1156,6 +1207,54 @@ listed as one of `i18n.T`'s is, with the wrapper's name; but not inside a
 wrapper itself, where the message is one of its parameters passed on, as
 `key` is to `loc.S` above. A wrapper may be a function, a method, or a
 function literal assigned to a variable of its name.
+
+A message kept in a table or a variable and passed later, `tr(col.title)`,
+is not a literal where it is passed, so its key looks unused. Mark it
+where it is written, with a function that returns its argument and is
+named as a wrapper is:
+
+```go
+// msg marks a message for ggui i18n; tr translates it where it is shown.
+func msg(s string) string { return s }
+
+var columns = []column{{title: msg("Name")}, {title: msg("Size")}}
+```
+
+```toml
+[i18n]
+funcs = ["tr", "msg"]
+```
+
+With the i18n package itself there is nothing to mark: `i18n.T("Name")` is
+a value, kept as it is and translated where it is shown.
+
+### Messages of other packages
+
+```sh
+ggui i18n check --package github.com/ironpark/ggui/ship/updater
+```
+
+A library may word a panel of its own and leave the translations to the
+app's catalogs, as ggui's [updater](updater.md) does. Its messages are in
+no file of the project, so the keys that translate them look unused, and
+one it adds later is missed by nobody. `--package`, repeated for more, or
+`packages` in [`ggui.toml`](#i18n), names such a package by its import
+path, or a pattern of them as the go command takes one:
+
+```toml
+[i18n]
+packages = ["github.com/ironpark/ggui/ship/updater"]
+```
+
+The package is found as `go list` finds it from the project, so it is the
+version the app is built with, and its files are read as the project's
+are, but for its own catalogs. Its messages count as the app's: a
+catalog that lacks one is missing it, `extract` adds it, and `prune`
+keeps it. What the app cannot change is not reported, neither a message
+of its that is not a literal nor the arguments of its calls. The wrappers
+named for the app are looked for there too, and those of ggui's own
+packages are known. This is the one part of `ggui i18n` that runs the go
+command.
 
 ## ggui record
 
@@ -1394,6 +1493,7 @@ What `ggui build --target linux` writes beyond `[app]`; see
 | --- | --- | --- |
 | `funcs` | none | The app's own functions that pass a message on as `i18n.T` does, for [`ggui i18n`](#your-own-functions) and `ggui doctor` to read: `"tr"`, `"ui.T"`, `"tr:1"`. As `--func`. |
 | `plurals` | none | Those that pass one on as `i18n.N` does: `"trn"`, `"trn:0,1"`. As `--plural`. |
+| `packages` | none | Packages outside the project whose messages the app's catalogs translate too, by import path: `"github.com/ironpark/ggui/ship/updater"`. As [`--package`](#messages-of-other-packages). |
 
 ### [release]
 

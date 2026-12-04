@@ -2,8 +2,9 @@
 // translated: the messages its Go sources pass to the ggui i18n package,
 // and the catalogs, Go composite literals or JSON files, that translate
 // them. ggui i18n check compares the two, ggui i18n extract fills in what
-// a catalog lacks, and ggui build names the catalogs' languages in a
-// macOS bundle's Info.plist.
+// a catalog lacks, merge writes translations into the catalogs and prune
+// takes out what nothing uses, and ggui build names the catalogs'
+// languages in a macOS bundle's Info.plist.
 //
 // It works on source, with go/parser and go/ast, and imports nothing of
 // ggui's: a call is the i18n package's when its selector's package is the
@@ -62,8 +63,28 @@ type Sources struct {
 	Messages map[string]*Message
 	Plurals  map[string]*Message
 	Skipped  []Skipped
+	// Args are the calls that pass their message other arguments than
+	// it formats.
+	Args []ArgProblem
 	// Catalogs are the composite literals of i18n.Catalog.
 	Catalogs []*Catalog
+}
+
+// ArgProblem is a call whose arguments are not the ones its message
+// formats: i18n.T("%d of %d", n), or i18n.N(n, "%d file", "%d files", n),
+// whose count is the first argument already.
+type ArgProblem struct {
+	Pos  token.Position
+	Call string // as written, such as i18n.T
+	Key  string
+	// Want is how many arguments the message formats, and Got how many
+	// the call passes; a plural message's count is one of both.
+	Want, Got int
+	Plural    bool
+	// Error is a message that formats more than it is passed, which
+	// fmt writes as %!d(MISSING). One passed more than it formats shows
+	// as it should, the rest dropped, and is a warning.
+	Error bool
 }
 
 // Keys returns the keys of the messages and of the plural messages,
@@ -103,25 +124,87 @@ func Scan(root string, funcs ...Func) (*Sources, error) {
 	var errs []error
 	var files []*parsed
 	err = walk(root, func(path string) error {
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		src, err := robustio.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, rel(root, path), src, parser.SkipObjectResolution)
+		p, err := parseFile(path, rel(root, path))
 		if err != nil {
 			errs = append(errs, err)
-			return nil
 		}
-		files = append(files, &parsed{path: path, fset: fset, file: f})
+		if p != nil {
+			files = append(files, p)
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.scanFiles(files, funcs, false)
+	return s, errors.Join(errs...)
+}
+
+// AddPackage reads the Go files of dir, a package outside the project
+// whose messages the project's catalogs translate too, such as a library
+// that words a panel of its own: the files of dir itself, but for tests.
+// Its messages count as the project's, so a catalog that lacks one is
+// missing it and one that has it uses it; its catalogs are not read, and
+// neither a message of its that is not a literal nor the arguments of its
+// calls are reported, being nothing the project can change. name is what
+// the package is called where its messages are used, its import path.
+func (s *Sources) AddPackage(dir, name string, funcs ...Func) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	var files []*parsed
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		p, err := parseFile(filepath.Join(dir, e.Name()), name+"/"+e.Name())
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if p != nil {
+			files = append(files, p)
+		}
+	}
+	funcs = slices.Clone(funcs)
+	for _, spec := range libraryFuncs[name] {
+		if f, err := ParseFunc(spec, false); err == nil {
+			funcs = append(funcs, f)
+		}
+	}
+	s.scanFiles(files, funcs, true)
+	return errors.Join(errs...)
+}
+
+// libraryFuncs are the functions of ggui's own packages that pass their
+// message on, as --func names an app's, by import path: AddPackage
+// reads their calls whatever functions the app names.
+var libraryFuncs = map[string][]string{
+	"github.com/ironpark/ggui/ship/updater": {"tr"},
+}
+
+// parseFile parses the Go file at path, which messages call name. It is
+// nil for a file that is not read: one that is not Go, or a test.
+func parseFile(path, name string) (*parsed, error) {
+	if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+		return nil, nil
+	}
+	src, err := robustio.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, err
+	}
+	return &parsed{path: path, fset: fset, file: f}, nil
+}
+
+// scanFiles reads the messages of files, and unless they are external,
+// of a package outside the project, their catalogs.
+func (s *Sources) scanFiles(files []*parsed, funcs []Func, external bool) {
 	// A message may be a constant of its package, declared in any of its
 	// files.
 	type pkgKey struct{ dir, name string }
@@ -139,9 +222,8 @@ func Scan(root string, funcs ...Func) (*Sources, error) {
 	}
 	for _, p := range files {
 		p.consts = consts[pkgKey{filepath.Dir(p.path), p.file.Name.Name}]
-		s.scanFile(p, funcs)
+		s.scanFile(p, funcs, external)
 	}
-	return s, errors.Join(errs...)
 }
 
 // parsed is a Go file read.
@@ -222,13 +304,13 @@ func rel(root, path string) string {
 	return path
 }
 
-func (s *Sources) scanFile(p *parsed, funcs []Func) {
+func (s *Sources) scanFile(p *parsed, funcs []Func, external bool) {
 	name, imported := importName(p.file)
 	if !imported && len(funcs) == 0 {
 		return
 	}
 	sc := &fileScan{
-		s: s, p: p, funcs: funcs, name: name, imported: imported,
+		s: s, p: p, funcs: funcs, name: name, imported: imported, external: external,
 		contexts: map[*ast.CallExpr]ast.Expr{}, litNames: map[*ast.FuncLit]string{},
 		scopes: map[ast.Node]*scope{},
 	}
@@ -244,6 +326,9 @@ type fileScan struct {
 	funcs    []Func
 	name     string // the name the file gives i18n, "." for a dot import
 	imported bool
+	// external is a file of a package outside the project: only its
+	// messages are read.
+	external bool
 	fi       *fileInfo
 
 	contexts map[*ast.CallExpr]ast.Expr
@@ -313,7 +398,7 @@ func (sc *fileScan) collectContexts() {
 func (sc *fileScan) visit(n ast.Node, stack []ast.Node) bool {
 	switch n := n.(type) {
 	case *ast.CompositeLit:
-		if _, ok := sc.pkg(n.Type, "Catalog"); ok {
+		if _, ok := sc.pkg(n.Type, "Catalog"); ok && !sc.external {
 			sc.s.Catalogs = append(sc.s.Catalogs, goCatalog(sc.p.fset, sc.p.path, rel(sc.s.Root, sc.p.path), n))
 		}
 	case *ast.CallExpr:
@@ -404,7 +489,7 @@ func (sc *fileScan) visitCall(n *ast.CallExpr, stack []ast.Node) {
 	}
 	if !ok {
 		// A method is a localizer's only by its literal.
-		if !method && !sc.passedOn(stack, s, args...) {
+		if !method && !sc.external && !sc.passedOn(stack, s, args...) {
 			sc.s.Skipped = append(sc.s.Skipped, Skipped{Pos: pos, Call: call})
 		}
 		return
@@ -413,6 +498,7 @@ func (sc *fileScan) visitCall(n *ast.CallExpr, stack []ast.Node) {
 	if !ok {
 		return
 	}
+	sc.checkArgs(n, pos, call, Key(text, ctx), key, other, text, otherText)
 	m := sc.s.Messages
 	if plural {
 		m = sc.s.Plurals
@@ -435,10 +521,68 @@ func (sc *fileScan) callContext(n *ast.CallExpr, s *scope, pos token.Position, c
 	}
 	c, ok := s.str(arg)
 	if !ok {
-		sc.s.Skipped = append(sc.s.Skipped, Skipped{Pos: pos, Call: call + "(…).Context"})
+		if !sc.external {
+			sc.s.Skipped = append(sc.s.Skipped, Skipped{Pos: pos, Call: call + "(…).Context"})
+		}
 		return "", false
 	}
 	return c, true
+}
+
+// checkArgs compares the arguments a call passes after its message with
+// the ones the message formats, and notes a call that passes fewer, or
+// more. It keeps to what is certain: a call that spreads a slice, one
+// that passes nothing, whose message is shown as written, and a message
+// with a verb fmt would not read are left alone, and so is a plural call
+// whose forms are not where i18n.N has them, the count being anywhere.
+// Arguments past the ones formatted are counted against i18n.T and
+// i18n.N themselves whatever the message, and against a method or a
+// function of the app's only when the message formats something: one
+// that formats nothing may be followed by what is no argument of it.
+func (sc *fileScan) checkArgs(n *ast.CallExpr, pos token.Position, call, key string, keyArg, otherArg int, text, otherText string) {
+	if sc.external || n.Ellipsis != token.NoPos {
+		return
+	}
+	plural := otherArg >= 0
+	want, indexed, ok := formatted(text)
+	if plural {
+		if keyArg != 1 || otherArg != 2 {
+			return
+		}
+		w, i, o := formatted(otherText)
+		want, indexed, ok = max(want, w, 1), indexed || i, ok && o
+	}
+	if !ok {
+		return
+	}
+	got := len(n.Args) - max(keyArg, otherArg) - 1
+	if plural {
+		got++ // the count
+	} else if got == 0 {
+		return
+	}
+	_, isT := sc.pkg(n.Fun, "T")
+	_, isN := sc.pkg(n.Fun, "N")
+	exact := isT || isN
+	switch {
+	case got < want:
+		sc.s.Args = append(sc.s.Args, ArgProblem{Pos: pos, Call: call, Key: key, Want: want, Got: got, Plural: plural, Error: true})
+	case got > want && !indexed && (exact || want > 0):
+		sc.s.Args = append(sc.s.Args, ArgProblem{Pos: pos, Call: call, Key: key, Want: want, Got: got, Plural: plural})
+	}
+}
+
+// formatted returns how many arguments a format formats, whether it
+// names any by index, as %[2]s does, and whether fmt reads all its verbs.
+func formatted(format string) (n int, indexed, ok bool) {
+	for _, v := range ParseVerbs(format) {
+		if v.Verb == '!' {
+			return 0, false, false
+		}
+		n = max(n, v.Arg)
+		indexed = indexed || strings.Contains(v.Text, "[")
+	}
+	return n, indexed, true
 }
 
 // wrapperOf returns the one of funcs that fun calls.
@@ -660,7 +804,7 @@ func literal(e ast.Expr) (string, bool) {
 // program counts as present, a language that is not is an error.
 func goCatalog(fset *token.FileSet, path, name string, lit *ast.CompositeLit) *Catalog {
 	c := &Catalog{
-		Path: path, Name: name, Line: fset.Position(lit.Pos()).Line, Go: true,
+		Path: path, Name: name, Line: fset.Position(lit.Pos()).Line, Go: true, off: fset.Position(lit.Pos()).Offset,
 		Messages: map[string]string{}, Plurals: map[string]Forms{},
 		dynamic: map[string]bool{}, dynamicPlural: map[string]bool{},
 	}

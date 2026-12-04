@@ -30,8 +30,10 @@ type Catalog struct {
 	Path, Name string
 	Line       int
 	Go         bool
-	Messages   map[string]string
-	Plurals    map[string]Forms
+	// off is where a Go catalog's literal starts in its file, in bytes.
+	off      int
+	Messages map[string]string
+	Plurals  map[string]Forms
 	// Err is why the catalog cannot be used, such as a Go literal whose
 	// Lang is not a literal.
 	Err error
@@ -216,28 +218,7 @@ func (c *Catalog) WriteJSON() error {
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(c.Path), "."+filepath.Base(c.Path)+".*")
-	if err != nil {
-		return err
-	}
-	_, werr := tmp.Write(data)
-	if err := errors.Join(werr, tmp.Close()); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	mode := os.FileMode(0o644)
-	if fi, err := os.Stat(c.Path); err == nil {
-		mode = fi.Mode().Perm()
-	}
-	if err := os.Chmod(tmp.Name(), mode); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := robustio.Rename(tmp.Name(), c.Path); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	return replaceFile(c.Path, data)
 }
 
 // Add gives the catalog an empty translation of each message of s it

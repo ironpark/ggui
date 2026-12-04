@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,8 +19,8 @@ import (
 
 var i18nCmd = &command{
 	name:    "i18n",
-	args:    "check|extract [dir]",
-	summary: "check the translation catalogs against the messages, or add what they lack",
+	args:    "check|extract|merge|prune [dir]",
+	summary: "check the translation catalogs against the messages, add what they lack, merge translations in, or take out what is unused",
 	help: `I18n compares the messages the Go sources pass to the ggui i18n
 package with the catalogs that translate them. The project is dir, or
 the directory of the ggui.toml found from the current directory, or the
@@ -42,7 +43,14 @@ method called tr; ui.T, a call of T on an import of a package called ui,
 or on anything called ui. --func tr:1 takes the message from the second
 argument, --plural trn:0,1 the singular and plural forms from the first
 two. A message the wrapper's own body passes on from its parameters is
-not listed.
+not listed. A function that only returns its argument is named the same
+way to mark the messages kept in a table or a variable and passed later:
+func msg(s string) string { return s } and --func msg.
+
+A package outside the project whose messages the app's catalogs
+translate too, as ggui's ship/updater words its panel, is named with
+--package, or in ggui.toml's [i18n] packages: its import path, found as
+go list finds it from the project. Its messages count as the app's.
 
 Catalogs are the i18n.Catalog composite literals in the Go files, and the
 JSON files --catalog matches, by default any *.json in a directory called
@@ -52,14 +60,31 @@ i18n or locales: {"lang": "ko", "messages": {...}, "plurals": {...}}.
            does: missing translations, an empty translation among them,
            and translations whose format verbs differ from the source's,
            or whose plural forms lack other, are errors; unused keys and
-           a difference in leading or trailing space are warnings. It
-           exits with status 1 when there is an error. --allow-missing
-           makes missing translations warnings.
-  extract  adds each missing message to each JSON catalog, with an empty
-           translation, rewriting the file with its keys sorted, and
-           prints the entries each Go catalog lacks, ready to paste into
-           its Messages and Plurals. With --lang it makes a new JSON
-           catalog of every message instead, at --out.`,
+           a difference in leading or trailing space are warnings. More
+           than five unused keys of a catalog are counted in one line,
+           and listed with --unused. A call that passes its message
+           fewer arguments than it formats is an error, and one that
+           passes more a warning. It exits with status 1 when there is
+           an error. --allow-missing makes missing translations
+           warnings.
+  extract  adds each missing message to each catalog, with an empty
+           translation: a JSON catalog is written again with its keys
+           sorted, and a Go catalog's file is edited where its Messages
+           and Plurals are, in the order of its keys when they are in
+           order and else at the end, and formatted as gofmt does. With
+           --print a Go catalog is left alone and the entries it lacks
+           are printed, ready to paste, as they are for one whose table
+           is not a literal. With --lang it makes a new JSON catalog of
+           every message instead, at --out.
+  merge    takes a JSON file, or - for standard input, before dir, and
+           writes its translations into the catalogs of their languages,
+           replacing the ones they have: a catalog as above, an array of
+           them, or an object of them by language,
+           {"ko": {"messages": {...}, "plurals": {...}}}. A key that is
+           no message of the app is left out, and said.
+  prune    takes the unused keys out of each catalog. It refuses when a
+           call passes a message that is not a literal, whose keys look
+           unused, unless given --force.`,
 	flags: func(fs *flag.FlagSet) func(context.Context, []string, []string) error {
 		f := newI18nFlags(fs)
 		return f.run
@@ -71,18 +96,37 @@ type i18nFlags struct {
 	globs        globList
 	funcs        globList
 	plurals      globList
+	packages     globList
 	allowMissing *bool
+	unused       *bool
 	lang         *string
 	out          *string
+	print        *bool
+	force        *bool
 	isSet        func(string) bool
 }
+
+// i18nSubs are the subcommands, and i18nFlagOf the one each flag that is
+// not for all of them belongs to.
+var (
+	i18nSubs   = []string{"check", "extract", "merge", "prune"}
+	i18nFlagOf = map[string]string{
+		"allow-missing": "check", "unused": "check",
+		"lang": "extract", "out": "extract", "print": "extract",
+		"force": "prune",
+	}
+)
 
 func newI18nFlags(fs *flag.FlagSet) *i18nFlags {
 	f := &i18nFlags{isSet: func(name string) bool { return isSet(fs, name) }}
 	fs.Var(&f.funcs, "func", "read the calls of the app's own `function`, which passes its message on as i18n.T does: NAME, a function or any method called so, or pkg.Name, then :POS, the message argument's index, when it is not 0; repeat it for more, added to ggui.toml's i18n.funcs")
 	fs.Var(&f.plurals, "plural", "read the calls of the app's own `function` as i18n.N's: NAME or pkg.Name, then :ONE,OTHER, the indexes of the singular and the plural form, when they are not 1,2; repeat it for more, added to ggui.toml's i18n.plurals")
 	fs.Var(&f.globs, "catalog", "read the JSON catalogs matching `glob`, relative to the project, ** standing for any directories; repeat it for more (default **/i18n/*.json and **/locales/*.json)")
+	fs.Var(&f.packages, "package", "read the messages of the `package` at this import path too, one outside the project that the app's catalogs translate, such as github.com/ironpark/ggui/ship/updater; repeat it for more, added to ggui.toml's i18n.packages")
 	f.allowMissing = fs.Bool("allow-missing", false, "with check, count missing translations as warnings")
+	f.unused = fs.Bool("unused", false, "with check, list every unused key rather than count those of a catalog with more than five")
+	f.print = fs.Bool("print", false, "with extract, print the entries a Go catalog lacks rather than write them into its file")
+	f.force = fs.Bool("force", false, "with prune, take the unused keys out though some call passes a message that is not a literal")
 	f.lang = fs.String("lang", "", "with extract, make a new JSON catalog for the `language`, such as ko, holding every message")
 	f.out = fs.String("out", "", "with extract --lang, the new catalog's `file`; locales/LANG.json in the project by default")
 	return f
@@ -94,17 +138,27 @@ func (f *i18nFlags) run(ctx context.Context, pos, rest []string) error {
 	if err != nil {
 		return err
 	}
-	src, err := f.find(pos, flagFuncs)
+	file := ""
+	if sub == "merge" {
+		// merge FILE [dir]: the rest read as the others' arguments are.
+		file, pos = pos[1], append([]string{sub}, pos[2:]...)
+	}
+	src, err := f.find(ctx, pos, flagFuncs)
 	if err != nil {
 		return err
 	}
-	if sub == "check" {
-		if printCheck(os.Stdout, src, i18n.Options{AllowMissing: *f.allowMissing}) {
+	switch sub {
+	case "check":
+		if printCheck(os.Stdout, src, i18n.Options{AllowMissing: *f.allowMissing}, *f.unused) {
 			return errFailed
 		}
 		return nil
+	case "merge":
+		return merge(src, file)
+	case "prune":
+		return prune(src, *f.force)
 	}
-	return extract(os.Stdout, src, *f.lang, *f.out)
+	return extract(os.Stdout, src, *f.lang, *f.out, *f.print)
 }
 
 // check reads the arguments and flags, returning the subcommand and the
@@ -124,15 +178,28 @@ func (f *i18nFlags) check(pos, rest []string) (string, []i18n.Func, error) {
 	return sub, flagFuncs, nil
 }
 
-// checkArgs reads the arguments: the subcommand and the directory.
+// checkArgs reads the arguments: the subcommand, for merge the file, and
+// the directory.
 func (f *i18nFlags) checkArgs(pos, rest []string) (string, error) {
-	if len(pos) == 0 || len(pos) > 2 || len(rest) > 0 {
-		fmt.Fprintln(os.Stderr, "ggui i18n: takes check or extract, and a directory")
+	const subs = "check, extract, merge or prune"
+	if len(pos) == 0 || len(rest) > 0 {
+		fmt.Fprintln(os.Stderr, "ggui i18n: takes "+subs+", and a directory")
 		return "", errUsage
 	}
 	sub := pos[0]
-	if sub != "check" && sub != "extract" {
-		fmt.Fprintf(os.Stderr, "ggui i18n: %q is not check or extract\n", sub)
+	if !slices.Contains(i18nSubs, sub) {
+		fmt.Fprintf(os.Stderr, "ggui i18n: %q is not %s\n", sub, subs)
+		return "", errUsage
+	}
+	if sub == "merge" {
+		if len(pos) < 2 || len(pos) > 3 {
+			fmt.Fprintln(os.Stderr, "ggui i18n merge: takes the JSON file of translations, or - for standard input, and a directory")
+			return "", errUsage
+		}
+		return sub, nil
+	}
+	if len(pos) > 2 {
+		fmt.Fprintf(os.Stderr, "ggui i18n %s: takes a directory\n", sub)
 		return "", errUsage
 	}
 	return sub, nil
@@ -144,11 +211,16 @@ func (f *i18nFlags) checkFlags(sub string) error {
 	if sub == "check" && (f.isSet("lang") || f.isSet("out")) {
 		return errors.New("--lang and --out make a catalog: use them with ggui i18n extract")
 	}
-	if sub == "extract" && f.isSet("allow-missing") {
-		return errors.New("--allow-missing is for ggui i18n check")
+	for _, name := range []string{"allow-missing", "unused", "lang", "out", "print", "force"} {
+		if of := i18nFlagOf[name]; of != sub && f.isSet(name) {
+			return fmt.Errorf("--%s is for ggui i18n %s", name, of)
+		}
 	}
 	if *f.out != "" && *f.lang == "" {
 		return errors.New("--out names the catalog --lang makes: give --lang too")
+	}
+	if *f.lang != "" && *f.print {
+		return errors.New("--print is for the catalogs there are: --lang makes a new one")
 	}
 	if *f.lang != "" && !validLang(*f.lang) {
 		return fmt.Errorf("--lang %q must be a language tag using letters, digits, hyphens or underscores", *f.lang)
@@ -166,7 +238,7 @@ func (f *i18nFlags) checkFlags(sub string) error {
 
 // find reads the sources of the project pos names, with the catalogs
 // and the message-passing functions.
-func (f *i18nFlags) find(pos []string, flagFuncs []i18n.Func) (*i18n.Sources, error) {
+func (f *i18nFlags) find(ctx context.Context, pos []string, flagFuncs []i18n.Func) (*i18n.Sources, error) {
 	dir := "."
 	if len(pos) == 2 {
 		dir = pos[1]
@@ -193,6 +265,10 @@ func (f *i18nFlags) find(pos []string, flagFuncs []i18n.Func) (*i18n.Sources, er
 	if err != nil {
 		return nil, fmt.Errorf("the sources must parse to be read:\n%w", err)
 	}
+	pkgs := append(slices.Clone(proj.Config.I18n.Packages), f.packages...)
+	if err := i18n.AddPackages(ctx, src, pkgs, wrappers); err != nil {
+		return nil, err
+	}
 	return src, nil
 }
 
@@ -211,16 +287,13 @@ type checkLine struct {
 func fixFor(c *i18n.Catalog, k i18n.Kind) string {
 	switch k {
 	case i18n.Missing:
-		if c.Go {
-			return "ggui i18n extract prints the entries to add, to translate"
-		}
-		return "ggui i18n extract adds them, empty, to translate"
+		return "ggui i18n extract adds them, empty, to translate there or with ggui i18n merge"
 	case i18n.Verbs:
 		return "a translation formats the arguments its source does, each with the same verb; %[2]s and %[1]d reorder them"
 	case i18n.NoOther:
 		return "add the other form, which every language's plural rules fall back to"
 	case i18n.Unused:
-		return "remove them, unless a message that is not a literal passes them"
+		return "ggui i18n prune removes them, unless a message that is not a literal passes them"
 	case i18n.Invalid:
 		if c.Go {
 			return "write the catalog's Lang as a string literal and its fields by name"
@@ -230,27 +303,45 @@ func fixFor(c *i18n.Catalog, k i18n.Kind) string {
 	return ""
 }
 
+// foldUnused is how many unused keys of a catalog ggui i18n check lists
+// before it counts them in one line instead.
+const foldUnused = 5
+
 // printCheck writes the report of ggui i18n check, in doctor's form, and
-// reports whether there was an error.
-func printCheck(w io.Writer, src *i18n.Sources, o i18n.Options) bool {
+// reports whether there was an error. Unless listUnused, a catalog's
+// unused keys take one line when there are more than foldUnused.
+func printCheck(w io.Writer, src *i18n.Sources, o i18n.Options, listUnused bool) bool {
 	var lines []checkLine
 	for _, sk := range src.Skipped {
 		lines = append(lines, checkLine{status: "warn", name: "sources",
 			detail: fmt.Sprintf("%s at %s: the message is not a string literal, so it cannot be checked", sk.Call, sk.Pos)})
 	}
+	argLines, failed := argProblems(src.Args)
+	lines = append(lines, argLines...)
 	keys, pkeys := src.Keys()
 	if len(src.Catalogs) == 0 {
 		lines = append(lines, checkLine{status: "warn", name: "catalogs",
 			detail: fmt.Sprintf("none found: no i18n.Catalog literal in the Go files and no JSON file matching the globs (%d messages, %d plural)", len(keys), len(pkeys)),
 			fix:    "ggui i18n extract --lang ko makes one"})
 	}
-	failed := false
 	for _, c := range src.Catalogs {
 		ps := i18n.Check(c, src, o)
 		if len(ps) == 0 {
 			lines = append(lines, checkLine{status: "ok", name: c.String(),
 				detail: fmt.Sprintf("%d messages and %d plural messages translated", len(keys), len(pkeys))})
 			continue
+		}
+		// Unused keys come last, so the rest are the ones before them.
+		unused := 0
+		for _, p := range ps {
+			if p.Kind == i18n.Unused {
+				unused++
+			}
+		}
+		if unused > foldUnused && !listUnused {
+			ps = ps[:len(ps)-unused]
+		} else {
+			unused = 0
 		}
 		for i, p := range ps {
 			l := checkLine{status: "warn", name: c.String(), detail: p.Detail}
@@ -264,9 +355,52 @@ func printCheck(w io.Writer, src *i18n.Sources, o i18n.Options) bool {
 			}
 			lines = append(lines, l)
 		}
+		if unused > 0 {
+			lines = append(lines, checkLine{status: "warn", name: c.String(),
+				detail: fmt.Sprintf("%d keys are not used", unused),
+				fix:    "ggui i18n check --unused lists them; ggui i18n prune removes them"})
+		}
 	}
 	printLines(w, lines)
 	return failed
+}
+
+// argProblems are the lines of the calls whose arguments are not those
+// their messages format, the errors first, and whether there is one.
+func argProblems(ps []i18n.ArgProblem) (lines []checkLine, failed bool) {
+	ps = slices.Clone(ps)
+	slices.SortStableFunc(ps, func(a, b i18n.ArgProblem) int {
+		switch {
+		case a.Error == b.Error:
+			return 0
+		case a.Error:
+			return -1
+		}
+		return 1
+	})
+	for i, p := range ps {
+		what := strconv.Quote(p.Key)
+		passed := strconv.Itoa(p.Got)
+		if p.Plural {
+			what = "plural " + what
+			passed += ", the count among them"
+		}
+		l := checkLine{status: "warn", name: "sources",
+			detail: fmt.Sprintf("%s at %s: %s formats %s and is passed %s", p.Call, p.Pos, what, plural(p.Want, "argument"), passed)}
+		if p.Error {
+			l.status = "fail"
+			failed = true
+		}
+		// The fix comes once, under the last of each.
+		if i == len(ps)-1 || ps[i+1].Error != p.Error {
+			l.fix = "drop the arguments the message does not format; a plural message's count is its first already"
+			if p.Error {
+				l.fix = "pass each verb its argument: fmt writes %!d(MISSING) for one without"
+			}
+		}
+		lines = append(lines, l)
+	}
+	return lines, failed
 }
 
 // printLines writes lines as doctor writes its checks, with a count at
@@ -318,9 +452,9 @@ func printLines(w io.Writer, lines []checkLine) {
 }
 
 // extract adds what each catalog lacks, or with lang makes a new one at
-// out. JSON catalogs are written; the entries a Go catalog lacks are
-// printed on w, as Go, for its author to paste.
-func extract(w io.Writer, src *i18n.Sources, lang, out string) error {
+// out. The catalogs are written; with printGo the entries a Go catalog
+// lacks are printed on w instead, as Go, for its author to paste.
+func extract(w io.Writer, src *i18n.Sources, lang, out string, printGo bool) error {
 	log := termui.Stderr
 	for _, sk := range src.Skipped {
 		log.Warn("cannot extract the message of %s at %s: it is not a string literal", sk.Call, sk.Pos)
@@ -337,7 +471,7 @@ func extract(w io.Writer, src *i18n.Sources, lang, out string) error {
 			log.Warn("%s: %v; left as it is", c, c.Err)
 			continue
 		}
-		if err := extractCatalog(w, src, c); err != nil {
+		if err := extractCatalog(w, src, c, printGo); err != nil {
 			return err
 		}
 	}
@@ -367,9 +501,11 @@ func extractLang(src *i18n.Sources, lang, out string, messages, plurals int) err
 	return nil
 }
 
-// extractCatalog adds to c what it lacks: a JSON catalog is written, a
-// Go catalog's missing entries are printed on w to paste.
-func extractCatalog(w io.Writer, src *i18n.Sources, c *i18n.Catalog) error {
+// extractCatalog adds to c what it lacks, and writes it. With printGo,
+// and for the entries of a table of a Go catalog that is not a literal,
+// which there is no place to write into, the entries are printed on w
+// to paste.
+func extractCatalog(w io.Writer, src *i18n.Sources, c *i18n.Catalog, printGo bool) error {
 	log := termui.Stderr
 	added, padded := c.Add(src)
 	if len(added)+len(padded) == 0 {
@@ -383,7 +519,29 @@ func extractCatalog(w io.Writer, src *i18n.Sources, c *i18n.Catalog) error {
 		log.Success("Added %s to %s, to translate", count(len(added), len(padded)), log.Cyan(c.Name))
 		return nil
 	}
-	log.Info("%s lacks %s; its entries follow, to paste", c, count(len(added), len(padded)))
+	if printGo {
+		log.Info("%s lacks %s; its entries follow, to paste", c, count(len(added), len(padded)))
+	} else {
+		ch := &i18n.Change{Catalog: c, Messages: map[string]string{}, Plurals: map[string]i18n.Forms{}}
+		for _, k := range added {
+			ch.Messages[k] = ""
+		}
+		for _, k := range padded {
+			ch.Plurals[k] = i18n.Forms{"other": ""}
+		}
+		if err := i18n.Write(ch); err != nil {
+			return err
+		}
+		left, pleft := splitUnwritten(ch.Unwritten)
+		if n, pn := len(added)-len(left), len(padded)-len(pleft); n+pn > 0 {
+			log.Success("Added %s to %s, to translate", count(n, pn), log.Cyan(c.String()))
+		}
+		if len(left)+len(pleft) == 0 {
+			return nil
+		}
+		added, padded = left, pleft
+		log.Info("%s lacks %s where its table is not a literal; its entries follow, to paste", c, count(len(added), len(padded)))
+	}
 	o := termui.For(w)
 	fmt.Fprintln(w, o.Dim(fmt.Sprintf("// %s", c)))
 	if len(added) > 0 {
@@ -399,6 +557,131 @@ func extractCatalog(w io.Writer, src *i18n.Sources, c *i18n.Catalog) error {
 		}
 	}
 	return nil
+}
+
+// splitUnwritten sorts the keys a Change left unwritten into the
+// messages' and the plural messages'.
+func splitUnwritten(keys []string) (messages, plurals []string) {
+	for _, k := range keys {
+		if p, ok := strings.CutPrefix(k, "plural "); ok {
+			plurals = append(plurals, p)
+		} else {
+			messages = append(messages, k)
+		}
+	}
+	return messages, plurals
+}
+
+// merge writes the translations of file, JSON, or of standard input for
+// "-", into the catalogs of their languages.
+func merge(src *i18n.Sources, file string) error {
+	log := termui.Stderr
+	var data []byte
+	var err error
+	if file == "-" {
+		data, err = io.ReadAll(os.Stdin)
+	} else {
+		data, err = os.ReadFile(file) //nolint:gosec // G304: the path is the CLI user's own argument
+	}
+	if err != nil {
+		return err
+	}
+	trs, err := i18n.ParseTranslations(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	var changes []*i18n.Change
+	for _, tr := range trs {
+		m := i18n.Merge(src, tr)
+		if !m.Found {
+			log.Warn("no catalog of %s to merge into; ggui i18n extract --lang %s makes one", tr.Lang, tr.Lang)
+			continue
+		}
+		if len(m.Unknown) > 0 {
+			log.Warn("%s: %s no message of the app, and left out: %s", tr.Lang, isAre(len(m.Unknown), "key"), quoteList(m.Unknown, 5))
+		}
+		changes = append(changes, m.Changes...)
+	}
+	if err := i18n.Write(changes...); err != nil {
+		return err
+	}
+	for _, ch := range changes {
+		left := len(ch.Unwritten)
+		if n := len(ch.Messages) + len(ch.Plurals) - left; n > 0 {
+			log.Success("Merged %s into %s", plural(n, "translation"), log.Cyan(ch.Catalog.String()))
+		}
+		if left > 0 {
+			log.Warn("%s: %s not written out there as a literal, and left as written: %s", ch.Catalog, isAre(left, "translation"), quoteList(ch.Unwritten, 5))
+		}
+	}
+	if len(changes) == 0 {
+		log.Info("nothing to merge: the catalogs have these translations")
+	}
+	return nil
+}
+
+// prune takes the keys no message has out of each catalog.
+func prune(src *i18n.Sources, force bool) error {
+	log := termui.Stderr
+	if len(src.Skipped) > 0 && !force {
+		for _, sk := range src.Skipped {
+			log.Warn("%s at %s passes a message that is not a string literal", sk.Call, sk.Pos)
+		}
+		return fmt.Errorf("the keys of %s look unused, and would be taken out: mark them with a function named with --func, or prune with --force",
+			plural(len(src.Skipped), "message")+" not passed as a literal")
+	}
+	var changes []*i18n.Change
+	for _, c := range src.Catalogs {
+		switch {
+		case c.Err != nil:
+			log.Warn("%s: %v; left as it is", c, c.Err)
+			continue
+		case c.Partial:
+			log.Info("%s has keys that are not literals, which may be the ones that look unused; left as it is", c)
+			continue
+		}
+		keys, pkeys := i18n.UnusedKeys(c, src)
+		if len(keys)+len(pkeys) == 0 {
+			log.Info("%s has no unused key", c)
+			continue
+		}
+		changes = append(changes, &i18n.Change{Catalog: c, Remove: keys, RemovePlurals: pkeys})
+	}
+	if err := i18n.Write(changes...); err != nil {
+		return err
+	}
+	for _, ch := range changes {
+		left := len(ch.Unwritten)
+		if n := len(ch.Remove) + len(ch.RemovePlurals) - left; n > 0 {
+			log.Success("Removed %s from %s", plural(n, "unused key"), log.Cyan(ch.Catalog.String()))
+		}
+		if left > 0 {
+			log.Warn("%s: %s in a table that is not a literal, and left there: %s", ch.Catalog, isAre(left, "unused key"), quoteList(ch.Unwritten, 5))
+		}
+	}
+	return nil
+}
+
+// isAre is plural with its verb: "1 key is", "3 keys are".
+func isAre(n int, what string) string {
+	if n == 1 {
+		return "1 " + what + " is"
+	}
+	return fmt.Sprintf("%d %ss are", n, what)
+}
+
+// quoteList lists the first limit of keys, quoted, and how many more
+// there are.
+func quoteList(keys []string, limit int) string {
+	var parts []string
+	for i, k := range keys {
+		if i == limit {
+			parts = append(parts, fmt.Sprintf("and %d more", len(keys)-limit))
+			break
+		}
+		parts = append(parts, strconv.Quote(k))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // count says how many messages and plural messages there are.

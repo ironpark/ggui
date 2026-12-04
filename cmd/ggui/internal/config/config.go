@@ -116,7 +116,8 @@ var (
 
 // I18n names the app's own functions that pass a message on to the i18n
 // package, for ggui i18n to read their calls as it reads i18n.T's and
-// i18n.N's, in the syntax of its --func and --plural.
+// i18n.N's, in the syntax of its --func and --plural, and the packages
+// outside the project whose messages it reads too.
 type I18n struct {
 	// Funcs are like i18n.T: NAME or NAME:POS, POS the index of the
 	// message's argument, 0 by default.
@@ -124,6 +125,9 @@ type I18n struct {
 	// Plurals are like i18n.N: NAME or NAME:ONE,OTHER, the indexes of
 	// the singular and the plural form, 1,2 by default.
 	Plurals []string `toml:"plurals"`
+	// Packages are the import paths of packages outside the project
+	// whose messages the app's catalogs translate too, as --package.
+	Packages []string `toml:"packages"`
 }
 
 // App names the application and says where its main package is.
