@@ -131,7 +131,7 @@ widget.Row(
     remove,
 )
 ```
- `.Align(...)` places
+`.Align(...)` places
 children across the axis (`AlignStart`, `AlignCenter`, `AlignEnd`,
 `AlignStretch`, `AlignBaseline`); a Row centers by default, a Column starts
 at the left. `.Stretch()` is short for `.Align(widget.AlignStretch)`, the usual

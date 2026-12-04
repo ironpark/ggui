@@ -604,3 +604,13 @@ func TestSetKeysToggleKeyAndHasKey(t *testing.T) {
 		t.Fatalf("after taking both out: %v, HasKey %v", got, has.Get())
 	}
 }
+
+func TestDistinctRequiresEqual(t *testing.T) {
+	t.Parallel()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("Distinct took a nil equal, to fail at the second value")
+		}
+	}()
+	Distinct(State(1), nil)
+}

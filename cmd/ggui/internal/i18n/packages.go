@@ -35,7 +35,8 @@ func AddPackages(ctx context.Context, src *Sources, pkgs []string, funcs []Func)
 	}
 	found := 0
 	for line := range strings.Lines(out.String()) {
-		fields := strings.Split(strings.TrimRight(line, "\r\n"), "\t")
+		// The error comes last and may have tabs of its own.
+		fields := strings.SplitN(strings.TrimRight(line, "\r\n"), "\t", 4)
 		if len(fields) != 4 || fields[0] != mark {
 			continue
 		}

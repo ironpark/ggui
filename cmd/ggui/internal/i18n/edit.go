@@ -28,12 +28,11 @@ type Change struct {
 	// Remove and RemovePlurals are the keys to take out.
 	Remove, RemovePlurals []string
 
-	// Unwritten are the keys Write left as they were, in a Go catalog:
-	// those whose translation is not a literal, every key of a table
-	// that is not a literal itself, and a new key of a table with keys
-	// that are not literals, which may be it. A plural key is prefixed
-	// "plural ".
-	Unwritten []string
+	// Unwritten and UnwrittenPlurals are the keys Write left as they
+	// were, in a Go catalog: those whose translation is not a literal,
+	// every key of a table that is not a literal itself, and a new key
+	// of a table with keys that are not literals, which may be it.
+	Unwritten, UnwrittenPlurals []string
 }
 
 // empty reports whether the change changes nothing.
@@ -85,17 +84,21 @@ func (ch *Change) apply() {
 	if c.Plurals == nil {
 		c.Plurals = map[string]Forms{}
 	}
-	unwritten := map[string]bool{}
-	for _, k := range ch.Unwritten {
-		unwritten[k] = true
+	left := func(keys []string) map[string]bool {
+		m := make(map[string]bool, len(keys))
+		for _, k := range keys {
+			m[k] = true
+		}
+		return m
 	}
+	unwritten, unwrittenPlurals := left(ch.Unwritten), left(ch.UnwrittenPlurals)
 	for k, v := range ch.Messages {
 		if !unwritten[k] {
 			c.Messages[k] = v
 		}
 	}
 	for k, f := range ch.Plurals {
-		if !unwritten["plural "+k] {
+		if !unwrittenPlurals[k] {
 			c.Plurals[k] = f
 		}
 	}
@@ -105,7 +108,7 @@ func (ch *Change) apply() {
 		}
 	}
 	for _, k := range ch.RemovePlurals {
-		if !unwritten["plural "+k] {
+		if !unwrittenPlurals[k] {
 			delete(c.Plurals, k)
 		}
 	}
@@ -275,11 +278,11 @@ func (g *goFile) change(lit *ast.CompositeLit, ch *Change) {
 		}
 	}
 	var newFields []string
-	table(g, fields["Messages"], "", ch, ch.Messages, ch.Remove, strconv.Quote,
+	table(g, fields["Messages"], &ch.Unwritten, ch.Messages, ch.Remove, strconv.Quote,
 		func(entries []string) {
 			newFields = append(newFields, "Messages: map[string]string{\n"+strings.Join(entries, ",\n")+",\n}")
 		})
-	table(g, fields["Plurals"], "plural ", ch, ch.Plurals, ch.RemovePlurals, formsLiteral,
+	table(g, fields["Plurals"], &ch.UnwrittenPlurals, ch.Plurals, ch.RemovePlurals, formsLiteral,
 		func(entries []string) {
 			newFields = append(newFields, "Plurals: map[string]"+pkg+"Forms{\n"+strings.Join(entries, ",\n")+",\n}")
 		})
@@ -310,8 +313,8 @@ func formsLiteral(f Forms) string {
 
 // table queues the edits of one table of a catalog literal, field, which
 // is nil when the catalog has none: makeField is then given the entries
-// of a new one. prefix marks the table's keys among the unwritten.
-func table[V any](g *goFile, field *ast.KeyValueExpr, prefix string, ch *Change, set map[string]V, remove []string, value func(V) string, makeField func([]string)) {
+// of a new one. unwritten takes the keys it leaves as they were.
+func table[V any](g *goFile, field *ast.KeyValueExpr, unwritten *[]string, set map[string]V, remove []string, value func(V) string, makeField func([]string)) {
 	if len(set)+len(remove) == 0 {
 		return
 	}
@@ -330,12 +333,8 @@ func table[V any](g *goFile, field *ast.KeyValueExpr, prefix string, ch *Change,
 	lit, ok := ast.Unparen(field.Value).(*ast.CompositeLit)
 	if !ok {
 		// A table built elsewhere: nothing here to edit.
-		for _, k := range keys {
-			ch.Unwritten = append(ch.Unwritten, prefix+k)
-		}
-		for _, k := range remove {
-			ch.Unwritten = append(ch.Unwritten, prefix+k)
-		}
+		*unwritten = append(*unwritten, keys...)
+		*unwritten = append(*unwritten, remove...)
 		return
 	}
 	// The entries the table has, by key, and whether its keys are in
@@ -357,19 +356,30 @@ func table[V any](g *goFile, field *ast.KeyValueExpr, prefix string, ch *Change,
 		}
 	}
 	sorted := slices.IsSorted(order)
+	// An entry on its way out is no place to put one after: the lines it
+	// takes with it would take the new entry's too.
+	leaving := map[ast.Expr]bool{}
+	for _, k := range remove {
+		if kv := have[k]; kv != nil {
+			if _, set := set[k]; !set {
+				leaving[kv] = true
+			}
+		}
+	}
+	stays := func(e ast.Expr) bool { return !leaving[e] }
 	added := map[ast.Expr][]string{} // by the entry each follows; nil for the first place
 	var anchors []ast.Expr
 	for _, k := range keys {
 		if kv := have[k]; kv != nil {
 			if !literalValue(kv.Value) {
-				ch.Unwritten = append(ch.Unwritten, prefix+k)
+				*unwritten = append(*unwritten, k)
 				continue
 			}
 			g.edit(g.off(kv.Value.Pos()), g.off(kv.Value.End()), value(set[k]))
 			continue
 		}
 		if named {
-			ch.Unwritten = append(ch.Unwritten, prefix+k)
+			*unwritten = append(*unwritten, k)
 			continue
 		}
 		var prev ast.Expr
@@ -381,12 +391,12 @@ func table[V any](g *goFile, field *ast.KeyValueExpr, prefix string, ch *Change,
 				if !ok {
 					continue
 				}
-				if ek, ok := literal(kv.Key); ok && ek < k {
+				if ek, ok := literal(kv.Key); ok && ek < k && stays(e) {
 					prev = e
 				}
 			}
-		} else if len(lit.Elts) > 0 {
-			prev = lit.Elts[len(lit.Elts)-1]
+		} else if i := xlast(lit.Elts, stays); i >= 0 {
+			prev = lit.Elts[i]
 		}
 		if _, seen := added[prev]; !seen {
 			anchors = append(anchors, prev)
@@ -396,11 +406,23 @@ func table[V any](g *goFile, field *ast.KeyValueExpr, prefix string, ch *Change,
 	for _, prev := range anchors {
 		g.insert(lit, prev, added[prev])
 	}
+	// A key both set and taken out is set: the translation given is the
+	// later word on it.
 	for _, k := range remove {
-		if kv := have[k]; kv != nil {
+		if kv := have[k]; kv != nil && leaving[kv] {
 			g.remove(lit, kv)
 		}
 	}
+}
+
+// xlast is the index of the last of list that keep holds for, or -1.
+func xlast[E any](list []E, keep func(E) bool) int {
+	for i := len(list) - 1; i >= 0; i-- {
+		if keep(list[i]) {
+			return i
+		}
+	}
+	return -1
 }
 
 // literalValue reports whether a translation is written out: a string of

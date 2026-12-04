@@ -145,7 +145,7 @@ func (s *Scratch) measureRigid(f FlowStyle, items []Item, measure MeasureFunc, b
 		switch {
 		case item.Weight > 0 && space.flexible:
 			space.totalFlex += item.Weight
-		case item.Shrink > 0 && space.flexible:
+		case item.shrinks() && space.flexible:
 			shrinking = true
 		default:
 			s.mainBounds[i] = [2]float64{0, max(b.mainMax-used, 0)}
@@ -168,6 +168,18 @@ func (s *Scratch) measureRigid(f FlowStyle, items []Item, measure MeasureFunc, b
 				}
 			}
 		}
+		// One measured before an absent one after it was offered less by
+		// that one's gap: it is asked again when the offer held it back.
+		if left := max(b.mainMax-rigid, 0); left > 0 {
+			for i, item := range items {
+				at := f.main(s.measured[i].Size)
+				if item.shrinks() && !s.measured[i].Absent && s.mainBounds[i][1] < left && at >= s.mainBounds[i][1] {
+					s.mainBounds[i] = [2]float64{0, left}
+					s.measured[i] = measure(i, f.constraints(0, left, b.crossMin, b.crossMax))
+					used += f.main(s.measured[i].Size) - at
+				}
+			}
+		}
 		used -= s.shrink(f, items, measure, b, used-b.mainMax)
 	}
 	space.free = max(b.mainMax-used, 0)
@@ -175,65 +187,87 @@ func (s *Scratch) measureRigid(f FlowStyle, items []Item, measure MeasureFunc, b
 }
 
 // shrinks reports whether the child gives way on a bounded main axis.
-func (item Item) shrinks() bool { return item.Weight <= 0 && item.Shrink > 0 }
+func (item Item) shrinks() bool {
+	return item.Weight <= 0 && item.Shrink > 0 && !math.IsInf(item.Shrink, 1)
+}
 
 // shrink measures the children that give way again when the flow's
 // children ask for excess more than it has: each at the size it asked for
 // less its part of the excess, which is in proportion to that size times
 // its Shrink. A child whose part is more than it has gives all it has, and
-// the others share what it could not give, as CSS flex-shrink has it. It
-// returns how much they gave up.
+// one that comes back bigger than it was told to be, having a least size
+// of its own, gives what it can: the others share what either could not
+// give, as CSS flex-shrink has it. It returns how much they gave up.
 func (s *Scratch) shrink(f FlowStyle, items []Item, measure MeasureFunc, b flowBounds, excess float64) float64 {
 	if excess <= 0 {
 		return 0
 	}
-	// mainBounds holds a child's target as it is worked out: what it asked
-	// for until its part is known, and 0 once it has given everything.
-	gives := func(i int) bool { return items[i].shrinks() && f.main(s.measured[i].Size) > 0 }
-	for i := range items {
-		if gives(i) {
-			s.mainBounds[i] = [2]float64{0, f.main(s.measured[i].Size)}
-		}
-	}
-	scaled := 0.0
-	for {
-		scaled = 0
-		for i, item := range items {
-			if gives(i) {
-				scaled += s.mainBounds[i][1] * item.Shrink
-			}
-		}
-		if scaled <= 0 {
-			break
-		}
-		spent := 0.0
-		for i, item := range items {
-			if !gives(i) {
-				continue
-			}
-			if left := s.mainBounds[i][1]; left > 0 && excess*item.Shrink/scaled >= 1 {
-				s.mainBounds[i][1] = 0
-				spent += left
-			}
-		}
-		if spent == 0 {
-			break
-		}
-		excess -= spent
-	}
-	gave := 0.0
+	// A child's size is taken as told when it is within this of it.
+	const slack = 1e-3
+	s.giving = slices.Grow(s.giving[:0], len(items))[:len(items)]
 	for i, item := range items {
-		if !gives(i) {
-			continue
-		}
 		asked := f.main(s.measured[i].Size)
-		target := s.mainBounds[i][1]
-		if target > 0 && scaled > 0 {
-			target = max(target-excess*target*item.Shrink/scaled, 0)
-		}
+		s.giving[i] = giving{asked: asked, fixed: !item.shrinks() || s.measured[i].Absent || asked <= 0}
+	}
+	at := func(i int, target float64) float64 {
 		s.mainBounds[i] = [2]float64{0, target}
 		s.measured[i] = measure(i, f.constraints(0, target, b.crossMin, b.crossMax))
-		gave += asked - f.main(s.measured[i].Size)
+		return f.main(s.measured[i].Size)
+	}
+	gave := 0.0
+	// Each round settles a child or is the last, so there are no more
+	// rounds than children.
+	for range items {
+		left := excess - gave
+		if left <= 0 {
+			break
+		}
+		// Those whose part is all they have give it, and the rest share
+		// what is left again.
+		scaled := 0.0
+		for {
+			scaled = 0
+			for i, item := range items {
+				if !s.giving[i].fixed {
+					scaled += s.giving[i].asked * item.Shrink
+				}
+			}
+			spent := 0.0
+			for i, item := range items {
+				if g := &s.giving[i]; !g.fixed && scaled > 0 && left*item.Shrink/scaled >= 1 {
+					g.fixed = true
+					spent += g.asked - at(i, 0)
+				}
+			}
+			if spent == 0 {
+				break
+			}
+			gave += spent
+			left -= spent
+		}
+		if scaled <= 0 || left <= 0 {
+			break
+		}
+		round, held := 0.0, false
+		for i, item := range items {
+			g := &s.giving[i]
+			if g.fixed {
+				continue
+			}
+			target := g.asked - left*g.asked*item.Shrink/scaled
+			got := at(i, target)
+			if got > target+slack {
+				// It has a least size: what it gave is all it gives.
+				g.fixed, held = true, true
+				gave += g.asked - got
+				continue
+			}
+			round += g.asked - got
+		}
+		if !held {
+			gave += round
+			break
+		}
 	}
 	return gave
 }

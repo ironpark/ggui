@@ -257,6 +257,9 @@ func (t *Theme) Set[T any](k ggui.EnvKey[T], v T) *Theme {
 // Or on c says nothing of what is set. A v that is itself a token, or any
 // color read from the Env, is set as the color t has for it now.
 func (t *Theme) SetColor(c Color, v color.Color) *Theme {
+	if c.field == 0 && c.name == "" {
+		panic("theme: SetColor of a Color with no name; make one with Var")
+	}
 	if ggui.IsEnvColor(v) {
 		v = ggui.ResolveColor(v, t.Apply(ggui.Env{}))
 	}

@@ -128,6 +128,15 @@ type Scratch struct {
 	measured   []Measurement
 	rects      []Rect
 	mainBounds [][2]float64 // Flow: each child's main-axis min and max
+	giving     []giving     // Flow: the children that give way, as shrink works them out
+}
+
+// giving is a child that gives way in a Flow: what it asked for, and
+// whether what it gets is settled, having given all it has or come back
+// bigger than it was told to be.
+type giving struct {
+	asked float64
+	fixed bool
 }
 
 func (s *Scratch) reset(n int) {

@@ -81,7 +81,7 @@ i18n or locales: {"lang": "ko", "messages": {...}, "plurals": {...}}.
            replacing the ones they have: a catalog as above, an array of
            them, or an object of them by language,
            {"ko": {"messages": {...}, "plurals": {...}}}. A key that is
-           no message of the app is left out, and said.
+           no message of the app nor in the catalog is left out, and said.
   prune    takes the unused keys out of each catalog. It refuses when a
            call passes a message that is not a literal, whose keys look
            unused, unless given --force.`,
@@ -550,7 +550,7 @@ func (l *lacking) report(w io.Writer) {
 	if l.ch == nil {
 		log.Info("%s lacks %s; its entries follow, to paste", c, count(len(added), len(padded)))
 	} else {
-		left, pleft := splitUnwritten(l.ch.Unwritten)
+		left, pleft := l.ch.Unwritten, l.ch.UnwrittenPlurals
 		if n, pn := len(added)-len(left), len(padded)-len(pleft); n+pn > 0 {
 			log.Success("Added %s to %s, to translate", count(n, pn), log.Cyan(c.String()))
 		}
@@ -576,19 +576,6 @@ func (l *lacking) report(w io.Writer) {
 	}
 }
 
-// splitUnwritten sorts the keys a Change left unwritten into the
-// messages' and the plural messages'.
-func splitUnwritten(keys []string) (messages, plurals []string) {
-	for _, k := range keys {
-		if p, ok := strings.CutPrefix(k, "plural "); ok {
-			plurals = append(plurals, p)
-		} else {
-			messages = append(messages, k)
-		}
-	}
-	return messages, plurals
-}
-
 // merge writes the translations of file, JSON, or of standard input for
 // "-", into the catalogs of their languages.
 func merge(src *i18n.Sources, file string) error {
@@ -608,6 +595,7 @@ func merge(src *i18n.Sources, file string) error {
 		return fmt.Errorf("%s: %w", file, err)
 	}
 	var changes []*i18n.Change
+	same := 0
 	for _, tr := range trs {
 		m := i18n.Merge(src, tr)
 		if !m.Found {
@@ -615,26 +603,40 @@ func merge(src *i18n.Sources, file string) error {
 			continue
 		}
 		if len(m.Unknown) > 0 {
-			log.Warn("%s: %s no message of the app, and left out: %s", tr.Lang, isAre(len(m.Unknown), "key"), quoteList(m.Unknown, 5))
+			log.Warn("%s: %s no message of the app nor in the catalog, and left out: %s", tr.Lang, isAre(len(m.Unknown), "key"), quoteList(m.Unknown, 5))
 		}
 		changes = append(changes, m.Changes...)
+		same += m.Same
 	}
 	if err := i18n.Write(changes...); err != nil {
 		return err
 	}
 	for _, ch := range changes {
-		left := len(ch.Unwritten)
+		unwritten := leftKeys(ch)
+		left := len(unwritten)
 		if n := len(ch.Messages) + len(ch.Plurals) - left; n > 0 {
 			log.Success("Merged %s into %s", plural(n, "translation"), log.Cyan(ch.Catalog.String()))
 		}
 		if left > 0 {
-			log.Warn("%s: %s not written out there as a literal, and left as written: %s", ch.Catalog, isAre(left, "translation"), quoteList(ch.Unwritten, 5))
+			log.Warn("%s: %s not written out there as a literal, and left as written: %s", ch.Catalog, isAre(left, "translation"), quoteList(unwritten, 5))
 		}
 	}
-	if len(changes) == 0 {
+	if len(changes) == 0 && same > 0 {
 		log.Info("nothing to merge: the catalogs have these translations")
+	} else if len(changes) == 0 {
+		log.Info("nothing merged: no translation given is for a message of a catalog here")
 	}
 	return nil
+}
+
+// leftKeys names the keys a Change left as they were, for a message: the
+// plural messages' marked as such.
+func leftKeys(ch *i18n.Change) []string {
+	keys := slices.Clone(ch.Unwritten)
+	for _, k := range ch.UnwrittenPlurals {
+		keys = append(keys, "plural "+k)
+	}
+	return keys
 }
 
 // prune takes the keys no message has out of each catalog.
@@ -670,12 +672,13 @@ func prune(src *i18n.Sources, force bool) error {
 		return err
 	}
 	for _, ch := range changes {
-		left := len(ch.Unwritten)
+		unwritten := leftKeys(ch)
+		left := len(unwritten)
 		if n := len(ch.Remove) + len(ch.RemovePlurals) - left; n > 0 {
 			log.Success("Removed %s from %s", plural(n, "unused key"), log.Cyan(ch.Catalog.String()))
 		}
 		if left > 0 {
-			log.Warn("%s: %s in a table that is not a literal, and left there: %s", ch.Catalog, isAre(left, "unused key"), quoteList(ch.Unwritten, 5))
+			log.Warn("%s: %s in a table that is not a literal, and left there: %s", ch.Catalog, isAre(left, "unused key"), quoteList(unwritten, 5))
 		}
 	}
 	return nil

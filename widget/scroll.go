@@ -465,7 +465,7 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			start, end = s.fadeStart, s.fadeEnd
 		}
 		lead, trail := min(start, max(pos, 0)), min(end, max(s.maxOffset()-pos, 0))
-		clip.FadeEdges(r, s.horizontal, lead, trail, func(dst *ggui.Canvas) { s.paintContent(dst, r) })
+		clip.FadeEdges(port, s.horizontal, lead, trail, func(dst *ggui.Canvas) { s.paintContent(dst, r) })
 	})
 	s.paintBar(dst, r)
 }

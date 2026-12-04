@@ -117,6 +117,22 @@ func TestSetColorAndChartColor(t *testing.T) {
 	if same(base.Primary, teal) || warning.In(base) == color.Color(amber) {
 		t.Error("SetColor changed the theme it was called on")
 	}
+	// A color that follows the field set keeps following it, and one set
+	// itself stays as set when the color it followed moves.
+	if hover := base.SetColor(theme.Primary, teal).Resolve().PrimaryHover; same(hover, base.PrimaryHover) {
+		t.Errorf("PrimaryHover is still %v after Primary is set to %v", hover, teal)
+	}
+	if card := base.SetColor(theme.Card, amber).SetColor(theme.Bg, teal).Resolve().Card; !same(card, amber) {
+		t.Errorf("Card set to %v is %v after Bg is set", amber, card)
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("SetColor took a Color that names nothing")
+			}
+		}()
+		base.SetColor(theme.Color{}, amber)
+	}()
 	if theme.ChartColor(0) != theme.Var("chart-1") || theme.ChartColor(5) != theme.Var("chart-1") || theme.ChartColor(-1) != theme.Var("chart-5") {
 		t.Error("ChartColor does not go round the five chart colors")
 	}

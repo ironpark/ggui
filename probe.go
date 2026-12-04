@@ -290,6 +290,10 @@ const waitPoll = 2 * time.Millisecond
 func (p *Probe) WaitFor(cond func() bool, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {
+		if p.closed {
+			// Nothing more runs in a probe that is closed.
+			return cond()
+		}
 		p.Frame()
 		if cond() {
 			return true

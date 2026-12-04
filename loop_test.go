@@ -1022,6 +1022,18 @@ func TestProbeWaitFor(t *testing.T) {
 	}
 }
 
+// A probe that is closed runs nothing more, so there is nothing to wait
+// for.
+func TestProbeWaitForOnAClosedProbe(t *testing.T) {
+	t.Parallel()
+	p := NewProbe(FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(*Canvas, Rect) {}), Sz(10, 10))
+	p.Close()
+	start := time.Now()
+	if p.WaitFor(func() bool { return false }, 5*time.Second) || time.Since(start) > time.Second {
+		t.Fatalf("WaitFor on a closed probe took %v", time.Since(start))
+	}
+}
+
 func TestProbeWaitForKeepsToItsTimeout(t *testing.T) {
 	t.Parallel()
 	done := State(false)

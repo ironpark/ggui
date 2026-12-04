@@ -1156,8 +1156,8 @@ to the first of that language when none has, Go or JSON, replacing the
 one there; an empty one is no translation, and a plural message's forms
 are laid over the ones the catalog has. An array that gives a language
 more than once is read in its order, a later translation over an earlier
-one. A key that is no message of the app, a misspelt one say, is left out
-and listed, and so is a language without a catalog. A translation the Go
+one. A key that is neither a message of the app nor in the catalog
+already, a misspelt one say, is left out and listed, and so is a language without a catalog. A translation the Go
 catalog computes rather than writes out, `"Hello": greeting`, is left as
 written, and a new key is not written into a table with keys that are not
 literals. `ggui i18n check` afterwards compares the verbs.

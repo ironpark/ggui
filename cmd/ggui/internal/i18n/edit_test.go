@@ -232,3 +232,57 @@ func TestWriteGoStaleInPlace(t *testing.T) {
 		t.Errorf("the file was written:\n%s", got)
 	}
 }
+
+// A key is added beside one that is taken out in the same change, and a
+// message whose key begins as a plural's mark does is kept apart from
+// the plural messages.
+func TestWriteGoAddsBesideWhatItRemoves(t *testing.T) {
+	const src = `package main
+
+import "github.com/ironpark/ggui/i18n"
+
+var ko = &i18n.Catalog{
+	Lang: "ko",
+	Messages: map[string]string{
+		"Alpha": "a",
+		"Beta":  "b",
+		"Gamma": "g",
+	},
+}
+
+var shared = map[string]string{}
+
+var ja = &i18n.Catalog{Lang: "ja", Messages: shared, Plurals: map[string]i18n.Forms{}}
+
+func main() {
+	_ = i18n.T("Alpha")
+	_ = i18n.T("Charlie")
+	_ = i18n.T("Gamma")
+	_ = i18n.T("plural forms")
+	_ = i18n.N(2, "forms", "forms")
+}
+`
+	dir := write(t, map[string]string{"catalogs.go": src})
+	s, err := Find(dir, DefaultGlobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ko, ja := s.Catalogs[0], s.Catalogs[1]
+	koChange := &Change{Catalog: ko, Messages: map[string]string{"Charlie": "c", "Gamma": "G"}, Remove: []string{"Beta", "Gamma"}}
+	jaChange := &Change{Catalog: ja, Messages: map[string]string{"plural forms": "x"}, Plurals: map[string]Forms{"forms": {"other": "y"}}}
+	if err := Write(koChange, jaChange); err != nil {
+		t.Fatal(err)
+	}
+	got := readFile(t, filepath.Join(dir, "catalogs.go"))
+	has(t, got, "\t\t\"Alpha\":   \"a\",\n\t\t\"Charlie\": \"c\",\n\t\t\"Gamma\":   \"G\",\n\t},")
+	if strings.Contains(got, `"Beta"`) {
+		t.Errorf("the key taken out is still there:\n%s", got)
+	}
+	// ja's messages are built elsewhere, its plurals are written.
+	if !slices.Equal(jaChange.Unwritten, []string{"plural forms"}) || len(jaChange.UnwrittenPlurals) != 0 {
+		t.Errorf("ja left %q and plural %q unwritten, want the message alone", jaChange.Unwritten, jaChange.UnwrittenPlurals)
+	}
+	if ja.Plurals["forms"]["other"] != "y" {
+		t.Errorf("the plural message written is not in the catalog: %v", ja.Plurals)
+	}
+}

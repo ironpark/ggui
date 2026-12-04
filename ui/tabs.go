@@ -119,7 +119,7 @@ func Tabs(selected ggui.Binding[int], tabs ...TabPage) *TabsWidget {
 			label := widget.Text(tab.Label).NoWrap()
 			head = label
 			if tab.badge != nil {
-				head = widget.Row(label, &tabBadgeWidget{text: widget.Text("").NoWrap().Color(theme.MutedFg), source: tab.badge}).
+				head = widget.Row(label, &tabBadgeWidget{tabs: t, index: i, text: widget.Text("").NoWrap(), source: tab.badge}).
 					Gap(tabBadge).Align(widget.AlignBaseline)
 			}
 			t.labels = append(t.labels, label)
@@ -239,8 +239,17 @@ func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		// crosses it. What a Header draws takes its color from here, so
 		// Paint asks for this layout again as that color eases.
 		shown := pick(i == cur, 1.0, 0.0)
-		if t.labels[i] == nil && i < len(t.headShown) {
-			shown = t.headShown[i]
+		if t.labels[i] == nil {
+			switch {
+			case t.motion == 0:
+				// Nothing eases: this is the color Paint would come to,
+				// a frame sooner.
+				if i == t.hover && !t.IsInert() && t.enabled(i) {
+					shown = 1
+				}
+			case i < len(t.headShown):
+				shown = t.headShown[i]
+			}
 		}
 		fg := t.labelColor(i, shown)
 		if t.labels[i] != nil {
@@ -263,8 +272,13 @@ func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.stripW += 2 * tabInset
 	t.stripH += 2 * tabInset
 	t.headerH = t.stripH
-	if t.paged() {
+	switch {
+	case t.paged():
 		t.headerH += th.Space
+	case t.line && !t.vertical:
+		// A line strip's bar hangs past its foot, into the room a page
+		// would leave under it; see barRect.
+		t.headerH += math.Ceil(tabBarDrop)
 	}
 	t.bodySize = ggui.Size{}
 	if cur >= 0 && t.tabs[cur].Content != nil {
@@ -519,18 +533,28 @@ func (t *TabsWidget) Adopt(prev any) {
 // tabBadgeWidget is the text after a tab's label: what its source reads,
 // and nothing, the gap before it included, while that is empty.
 type tabBadgeWidget struct {
+	tabs   *TabsWidget
+	index  int
 	text   *widget.TextWidget
 	source ggui.Readable[string]
 	empty  bool
+	color  color.Color // as last laid out
 }
 
-// Layout implements ggui.Widget.
+// Layout implements ggui.Widget. The badge is muted, and fades with the
+// label of a tab that cannot be picked.
 func (b *tabBadgeWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s := b.source.Get()
 	if b.empty = s == ""; b.empty {
 		return ggui.Size{}
 	}
-	return b.text.Content(s).Layout(c, env)
+	th := theme.Of(env)
+	col := th.MutedFg
+	if b.tabs.IsInert() || !b.tabs.enabled(b.index) {
+		col = th.Disabled(col)
+	}
+	b.color = col
+	return b.text.Content(s).Color(col).Layout(c, env)
 }
 
 // Paint implements ggui.Widget.
@@ -598,6 +622,11 @@ func (l tabLabel) Adopt(prev any) {
 		l.t.active = p.t.active
 		if p.t.hover == p.i {
 			l.t.hover = l.i
+		}
+		// The strip itself registers no region, so its labels carry over
+		// how far each Header was shown.
+		if len(p.t.headShown) == len(l.t.tabs) {
+			l.t.headShown = p.t.headShown
 		}
 	}
 }

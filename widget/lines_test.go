@@ -306,3 +306,52 @@ func TestLinesCutASpanTallerThanTheLine(t *testing.T) {
 		t.Fatalf("a click on the second row landed in line %d", w.anchor.index)
 	}
 }
+
+// Lines rebuilt in the place of others keep the selection, and another
+// list in the place of one starts its width over.
+func TestLinesAdoptAndStartTheirWidthOver(t *testing.T) {
+	t.Parallel()
+	wide := []entry{{seq: 1, text: strings.Repeat("wide ", 60)}, {seq: 2, text: "b"}}
+	items := ggui.State(wide)
+	build := func() *LinesWidget[entry, int] {
+		return LinesKeyed(items, func(e entry) int { return e.seq }, func(e entry) []TextSpan { return plainLine(e.text) })
+	}
+	version := ggui.State(0)
+	var cur *LinesWidget[entry, int]
+	root := ggui.View(version, func(int) ggui.Widget {
+		cur = build()
+		return Scroll(Scroll(cur).Horizontal())
+	})
+	p := ggui.NewProbe(root, ggui.Sz(200, 100))
+	defer p.Close()
+	p.Frame()
+	first := cur
+	first.SelectAll()
+	if first.widest <= 200 {
+		t.Fatalf("the lines are %v wide, want the long line's width", first.widest)
+	}
+	version.Set(1)
+	p.Frame()
+	p.Frame()
+	if cur == first {
+		t.Fatal("the view did not rebuild the lines")
+	}
+	if got := cur.SelectedText(); !strings.HasSuffix(got, "\nb") || cur.widest != first.widest {
+		t.Fatalf("rebuilt, the selection reads %q and the lines are %v wide; want them as they were, %v wide", got, cur.widest, first.widest)
+	}
+	// Another log: none of its lines is the one that was last.
+	items.Set([]entry{{seq: 10, text: "x"}, {seq: 11, text: "y"}})
+	p.Frame()
+	p.Frame()
+	if cur.widest > 200 {
+		t.Fatalf("with another list in its place the lines are still %v wide", cur.widest)
+	}
+	// Short lines fill the window, so a press beside one lands in them.
+	if got := cur.rows[0].host; got != cur {
+		t.Fatal("the rows are another widget's")
+	}
+	p.Click(ggui.Pt(150, 5))
+	if !cur.selected || cur.anchor.index != 0 || cur.anchor.at != 1 {
+		t.Fatalf("a press beside a short line: selected %v at line %d offset %d, want the end of line 0", cur.selected, cur.anchor.index, cur.anchor.at)
+	}
+}

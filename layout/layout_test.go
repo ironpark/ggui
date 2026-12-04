@@ -315,6 +315,20 @@ func TestShrinkingChildGivesWayToRigidOnes(t *testing.T) {
 
 // Several shrinking children give up the excess in proportion to what each
 // asked for times its Shrink, and an absent one takes its gap with it.
+// A child with a least size of its own gives what it can, and the others
+// make up the rest.
+func TestShrinkingChildWithALeastSize(t *testing.T) {
+	var scratch layout.Scratch
+	least := []float64{60, 0}
+	got := scratch.Flow(layout.Loose(layout.Sz(100, 40)), layout.FlowStyle{Axis: layout.Horizontal},
+		[]layout.Item{{Shrink: 1}, {Shrink: 1}}, func(i int, c layout.Constraints) layout.Measurement {
+			return layout.Measurement{Size: layout.Sz(max(min(80, c.MaxW), least[i]), 10)}
+		})
+	if w := []float64{got.Children[0].Size.W, got.Children[1].Size.W}; w[0] != 60 || w[1] != 40 {
+		t.Fatalf("widths %v, want 60, the first one's least, and 40", w)
+	}
+}
+
 func TestShrinkingChildrenShareTheExcess(t *testing.T) {
 	var scratch layout.Scratch
 	style := layout.FlowStyle{Axis: layout.Horizontal}
@@ -340,6 +354,9 @@ func TestShrinkingChildrenShareTheExcess(t *testing.T) {
 		// One that gives all it has leaves the rest of its part to the others.
 		{"gives all", 0, []layout.Item{{Shrink: 100}, {Shrink: 1}, {Shrink: 1}}, []float64{20, 200, 200}, []float64{0, 100, 100}},
 		{"absent", 20, []layout.Item{{Shrink: 1}, {Shrink: 1}, {}}, []float64{-1, 500, 60}, []float64{0, 120, 60}},
+		{"absent after", 20, []layout.Item{{Shrink: 1}, {Shrink: 1}, {}}, []float64{500, -1, 60}, []float64{120, 0, 60}},
+		// A Shrink that is no number to share by is none.
+		{"infinite", 0, []layout.Item{{Shrink: math.Inf(1)}, {Shrink: 1}}, []float64{150, 150}, []float64{150, 50}},
 	} {
 		got := scratch.Flow(layout.Loose(layout.Sz(200, 40)), layout.FlowStyle{Axis: style.Axis, Gap: tc.gap}, tc.items, sized(tc.ask...))
 		var w []float64

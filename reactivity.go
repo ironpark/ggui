@@ -87,6 +87,9 @@ func Combine4[A, B, C, D, E any](a Readable[A], b Readable[B], c Readable[C], d 
 // none: the first value is passed on as it is. Map with a function that
 // picks the part read does the same for a part that compares by ==.
 func Distinct[T any](r Readable[T], equal func(a, b T) bool) *DerivedValue[T] {
+	if equal == nil {
+		panic("ggui: Distinct requires a non-nil equal")
+	}
 	held := false
 	return Derived(r.Get).WithEqual(func(a, b T) bool {
 		if !held {
@@ -190,7 +193,11 @@ func SetKeys[M ~map[K]bool, K comparable](s Writable[M], on bool, keys ...K) {
 	if !slices.ContainsFunc(keys, func(k K) bool { return cur[k] != on }) {
 		return
 	}
-	next := make(M, len(cur)+len(keys))
+	size := len(cur)
+	if on {
+		size += len(keys)
+	}
+	next := make(M, size)
 	for k, v := range cur {
 		if v {
 			next[k] = true

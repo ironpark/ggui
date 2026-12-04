@@ -2,6 +2,7 @@ package widget
 
 import (
 	"image/color"
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -35,6 +36,7 @@ type LinesWidget[T any, K comparable] struct {
 	pitch    float64 // a row of one line's height
 	count    int
 	widest   float64 // the widest row laid out so far, unwrapped
+	last     K       // the key of the last line, by which the next items are known for the same list
 	selColor color.Color
 	probe    RichTextWidget // one line, laid out for its height
 
@@ -78,6 +80,9 @@ type linePos[K comparable] struct {
 // laid out, for a horizontal Scroll to pan, and every row is as high as a
 // line of the lines' style, with a span set larger cut to it. Wrap wraps
 // lines instead, and a row is then as high as its text.
+//
+// The widget takes the width it is given, so a press beside a short line
+// lands in it.
 //
 // Scrolling costs what the window holds. A change to items costs a pass
 // over them besides, as it does an EachKeyed, which reads every key: a log
@@ -208,7 +213,7 @@ func (w *LinesWidget[T, K]) SelectAll() {
 	w.anchor = linePos[K]{index: 0, at: 0, key: w.key(0, items[0])}
 	w.focus = linePos[K]{index: last, at: len(w.text(items[last])), key: w.key(last, items[last])}
 	w.selected, w.dragging = true, false
-	w.repaint()
+	w.changed()
 }
 
 // ClearSelection drops the selection.
@@ -217,13 +222,13 @@ func (w *LinesWidget[T, K]) ClearSelection() {
 		return
 	}
 	w.selected, w.dragging = false, false
-	w.repaint()
+	w.changed()
 }
 
-// repaint shows a selection that moved: in every row it runs through, not
-// only the one the pointer reached, which alone the frame would paint
-// again.
-func (w *LinesWidget[T, K]) repaint() {
+// changed shows a selection changed from code, where no input asks for a
+// frame: a handler's own change is shown by ggui.RepaintAll alone, which
+// paints the rows again without laying them out.
+func (w *LinesWidget[T, K]) changed() {
 	ggui.RepaintAll()
 	w.props.Changed()
 }
@@ -335,10 +340,13 @@ func (w *LinesWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.probe.style = own
 	pitch := w.probe.Layout(ggui.Constraints{MaxW: ggui.Unbounded, MaxH: ggui.Unbounded}, env).H
 
-	if len(items) < w.count || pitch != w.pitch || wrap != w.wrapped {
+	if pitch != w.pitch || wrap != w.wrapped || !w.continues(items) {
 		w.widest = 0
 	}
 	w.own, w.wrapped, w.pitch, w.count = own, wrap, pitch, len(items)
+	if n := len(items); n > 0 {
+		w.last = w.key(n-1, items[n-1])
+	}
 	if wrap {
 		w.list.ItemExtent(0).EstimatedExtent(pitch)
 	} else {
@@ -350,9 +358,34 @@ func (w *LinesWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		// horizontal Scroll's reach then grows as lines are met and does
 		// not shrink as they leave.
 		w.widest = max(w.widest, size.W)
-		size = c.Constrain(ggui.Sz(w.widest, size.H))
+		// And no narrower than the window of a horizontal Scroll around
+		// it, so that a press beside a short line still lands in the
+		// lines.
+		size.W = w.widest
+		if vp, ok := viewportAlong(env, true); ok {
+			size.W = max(size.W, vp.Extent)
+		}
 	}
-	return size
+	// Nor than the width it is given, where that is bounded.
+	if !math.IsInf(c.MaxW, 1) {
+		size.W = c.MaxW
+	}
+	return c.Constrain(size)
+}
+
+// continues reports whether items are the list last laid out, with lines
+// added or dropped: the line that was last is still among them. Another
+// list altogether, a log put in another's place, starts its width over.
+func (w *LinesWidget[T, K]) continues(items []T) bool {
+	if w.count == 0 {
+		return true
+	}
+	for i := len(items) - 1; i >= 0; i-- {
+		if w.key(i, items[i]) == w.last {
+			return true
+		}
+	}
+	return false
 }
 
 // Paint implements Widget.
@@ -423,7 +456,7 @@ func (w *LinesWidget[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
 		if ev.Mods.Shift && w.selected {
 			w.focus, _ = w.posAt(ev.Pos)
 			w.dragging = true
-			w.repaint()
+			ggui.RepaintAll()
 			return true
 		}
 		// The row's own editor finds the word or the line a repeated
@@ -432,7 +465,7 @@ func (w *LinesWidget[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
 		w.clicks.Press(ed, ggui.ClockTime(), ev.Pos, r.text.offsetAt, false)
 		w.anchor, w.focus = r.pos(ed.Anchor), r.pos(ed.Caret)
 		w.selected, w.dragging = true, ed.Anchor == ed.Caret
-		w.repaint()
+		ggui.RepaintAll()
 		return true
 	case ggui.PointerDrag:
 		if !w.selected || !w.dragging {
@@ -440,14 +473,30 @@ func (w *LinesWidget[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
 		}
 		if p, ok := w.posAt(ev.Pos); ok && p != w.focus {
 			w.focus = p
-			w.repaint()
+			ggui.RepaintAll()
 		}
 		w.follow(ev.Pos)
 		return true
-	case ggui.PointerUp, ggui.PointerTap, ggui.PointerMove, ggui.PointerEnter, ggui.PointerExit:
+	case ggui.PointerUp:
+		w.dragging = false
+		return true
+	case ggui.PointerTap, ggui.PointerMove, ggui.PointerEnter, ggui.PointerExit:
 		return true
 	}
 	return false
+}
+
+// Adopt implements ggui.Adopter: lines rebuilt in the place of others
+// keep their selection, which is found again among the items as they now
+// are, and the width they had come to.
+func (w *LinesWidget[T, K]) Adopt(prev any) {
+	p, ok := prev.(*LinesWidget[T, K])
+	if !ok || p == w {
+		return
+	}
+	w.anchor, w.focus, w.selected, w.dragging = p.anchor, p.focus, p.selected, p.dragging
+	w.clicks = p.clicks
+	w.widest, w.count, w.last, w.pitch, w.wrapped = p.widest, p.count, p.last, p.pitch, p.wrapped
 }
 
 // follow scrolls the Scroll the lines are in by a line when a drag has

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"math"
 	"testing"
 	"time"
 
@@ -250,6 +251,34 @@ func TestTabsBadge(t *testing.T) {
 	if got := Tab("Active", nil).Badge("3"); got.badge == nil || got.badge.Get() != "3" {
 		t.Fatal("Badge does not show its text")
 	}
+}
+
+// A badge fades with the label of a tab that cannot be picked, and a line
+// strip without pages keeps the room its bar hangs into.
+func TestTabsBadgeOfADisabledTabAndLineStripRoom(t *testing.T) {
+	t.Parallel()
+	env := ggui.Env{}
+	th := theme.Of(env)
+	tabs := Tabs(ggui.State(0), Tab("All", nil).Badge("9"), Tab("Off", nil).Badge("3").Disabled(true))
+	tabs.Layout(ggui.Loose(ggui.Sz(400, 100)), env)
+	badge := func(i int) color.Color {
+		b := &tabBadgeWidget{tabs: tabs, index: i, text: widget.Text("").NoWrap(), source: ggui.Const("3")}
+		b.Layout(ggui.Loose(ggui.Sz(100, 40)), env)
+		return b.color
+	}
+	on, off := badge(0), badge(1)
+	if !sameColor(on, th.MutedFg) || !sameColor(off, th.Disabled(th.MutedFg)) {
+		t.Fatalf("badges are %v and %v, want muted %v and, for the disabled tab, faded %v", on, off, th.MutedFg, th.Disabled(th.MutedFg))
+	}
+
+	pill := Tabs(ggui.State(0), Tab("All", nil), Tab("Running", nil)).Layout(ggui.Loose(ggui.Sz(400, 100)), env)
+	line := Tabs(ggui.State(0), Tab("All", nil), Tab("Running", nil)).Line()
+	size := line.Layout(ggui.Loose(ggui.Sz(400, 100)), env)
+	bar := line.barRect(ggui.Rct(ggui.Pt(0, 0), ggui.Sz(line.stripW, line.stripH)), ggui.Rct(ggui.Pt(0, 0), ggui.Sz(40, line.stripH)))
+	if foot := bar.Origin.Y + bar.Size.H; math.Round(foot) > size.H {
+		t.Fatalf("a line strip without pages is %v tall and its bar reaches %v", size.H, foot)
+	}
+	_ = pill
 }
 
 // A strip whose tabs have no page is as tall as the strip alone, and Pad

@@ -381,8 +381,12 @@ func checkTranslations(ctx context.Context, r *Report, root string, conf config.
 	}
 	langs := strings.Join(i18n.Langs(src.Catalogs), ", ")
 	switch {
-	case pkgErr != nil && len(bad) == 0:
-		r.warn("translations", fmt.Sprintf("%s: %v", langs, pkgErr), "check i18n.packages in ggui.toml; ggui i18n check reads the same packages")
+	case pkgErr != nil:
+		detail := fmt.Sprintf("%s: %v", langs, pkgErr)
+		if len(bad) > 0 {
+			detail = strings.Join(bad, "; ") + "; " + pkgErr.Error()
+		}
+		r.warn("translations", detail, "check i18n.packages in ggui.toml; ggui i18n check lists the rest")
 	case len(bad) > 0:
 		r.warn("translations", strings.Join(bad, "; "), "ggui i18n check lists them; ggui i18n extract adds what is missing")
 	case warns > 0:
