@@ -82,7 +82,8 @@ type linePos[K comparable] struct {
 // lines instead, and a row is then as high as its text.
 //
 // The widget takes the width it is given, so a press beside a short line
-// lands in it.
+// lands in it; in a horizontal Scroll, where it is given none, it is as
+// wide as its widest line.
 //
 // Scrolling costs what the window holds. A change to items costs a pass
 // over them besides, as it does an EachKeyed, which reads every key: a log
@@ -358,15 +359,12 @@ func (w *LinesWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		// horizontal Scroll's reach then grows as lines are met and does
 		// not shrink as they leave.
 		w.widest = max(w.widest, size.W)
-		// And no narrower than the window of a horizontal Scroll around
-		// it, so that a press beside a short line still lands in the
-		// lines.
 		size.W = w.widest
-		if vp, ok := viewportAlong(env, true); ok {
-			size.W = max(size.W, vp.Extent)
-		}
 	}
-	// Nor than the width it is given, where that is bounded.
+	// It takes the width it is given, where that is bounded, so that a
+	// press beside a short line lands in the lines. In a horizontal
+	// Scroll it is as wide as its lines and no wider: what is around it
+	// there, a Padding say, would otherwise always be past the window.
 	if !math.IsInf(c.MaxW, 1) {
 		size.W = c.MaxW
 	}

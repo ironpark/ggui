@@ -346,12 +346,32 @@ func TestLinesAdoptAndStartTheirWidthOver(t *testing.T) {
 	if cur.widest > 200 {
 		t.Fatalf("with another list in its place the lines are still %v wide", cur.widest)
 	}
-	// Short lines fill the window, so a press beside one lands in them.
-	if got := cur.rows[0].host; got != cur {
-		t.Fatal("the rows are another widget's")
+}
+
+// Lines take the width they are given, so a press beside a short line
+// lands in them; in a horizontal Scroll they are as wide as their lines,
+// and what is around them does not reach past its window.
+func TestLinesWidthGivenAndInAHorizontalScroll(t *testing.T) {
+	t.Parallel()
+	items := ggui.State([]entry{{seq: 1, text: "x"}, {seq: 2, text: "y"}})
+	build := func() *LinesWidget[entry, int] {
+		return LinesKeyed(items, func(e entry) int { return e.seq }, func(e entry) []TextSpan { return plainLine(e.text) })
 	}
+	given := build()
+	p := ggui.NewProbe(Scroll(given), ggui.Sz(200, 100))
+	defer p.Close()
+	p.Frame()
 	p.Click(ggui.Pt(150, 5))
-	if !cur.selected || cur.anchor.index != 0 || cur.anchor.at != 1 {
-		t.Fatalf("a press beside a short line: selected %v at line %d offset %d, want the end of line 0", cur.selected, cur.anchor.index, cur.anchor.at)
+	if !given.selected || given.anchor.index != 0 || given.anchor.at != 1 {
+		t.Fatalf("a press beside a short line: selected %v at line %d offset %d, want the end of line 0", given.selected, given.anchor.index, given.anchor.at)
+	}
+
+	across := Scroll(Padding(build(), 8, 12)).Horizontal()
+	q := ggui.NewProbe(Scroll(across), ggui.Sz(200, 100))
+	defer q.Close()
+	q.Frame()
+	q.Frame()
+	if reach := across.maxOffset(); reach != 0 {
+		t.Fatalf("short lines in a padded horizontal Scroll leave %v to scroll, want none", reach)
 	}
 }
