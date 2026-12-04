@@ -45,11 +45,7 @@ func isFileTTY(f *os.File) bool {
 	if f == nil {
 		return false
 	}
-	fi, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeCharDevice != 0
+	return isFdTTY(int(f.Fd()))
 }
 
 func shellEnv(ctx context.Context) (map[string]string, error) {
@@ -73,7 +69,7 @@ func shellEnv(ctx context.Context) (map[string]string, error) {
 		return nil, fmt.Errorf("platform: generate shell env marker: %w", err)
 	}
 
-	script := shellProbeScript(marker, runtime.GOOS == "openbsd")
+	script := shellProbeScript(marker, runtime.GOOS == "openbsd" || runtime.GOOS == "dragonfly")
 	args, err := shellProbeArgs(shellPath, script)
 	if err != nil {
 		return nil, err

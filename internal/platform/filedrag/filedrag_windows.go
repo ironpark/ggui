@@ -5,6 +5,7 @@ package filedrag
 import (
 	"image"
 	"image/draw"
+	"runtime"
 	"unsafe"
 
 	"github.com/ironpark/ggui/internal/platform/win32"
@@ -135,7 +136,7 @@ func startPlatform(nw *ggwd.Window, paths []string, icon image.Image, onEnd func
 
 func runWindowsFileDrag(hwnd uintptr, paths []string, icon image.Image) bool {
 	hr, _, _ := procOleInitialize.Call(0)
-	if hr == win32.SOK || hr == win32.SFalse {
+	if uint32(hr) == win32.SOK || uint32(hr) == win32.SFalse {
 		defer procOleUninitialize.Call()
 	} else if win32.HResultFailed(hr) {
 		return false
@@ -193,6 +194,7 @@ func buildShellDataObject(paths []string) uintptr {
 			0,
 			0,
 		)
+		runtime.KeepAlive(u16)
 		if win32.HResultFailed(hr) || pidl == 0 {
 			return 0
 		}
@@ -205,6 +207,7 @@ func buildShellDataObject(paths []string) uintptr {
 		uintptr(unsafe.Pointer(&pidls[0])),
 		uintptr(unsafe.Pointer(&psia)),
 	)
+	runtime.KeepAlive(pidls)
 	if win32.HResultFailed(hr) || psia == 0 {
 		return 0
 	}
@@ -310,7 +313,11 @@ func applyDragImage(dataObj uintptr, icon image.Image) {
 		0,
 		0,
 	)
-	if hbmp == 0 || bits == nil {
+	if hbmp == 0 {
+		return
+	}
+	if bits == nil {
+		procDeleteObject.Call(hbmp)
 		return
 	}
 

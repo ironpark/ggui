@@ -109,6 +109,9 @@ func findMountTopDir(abs string, itemDev uint64) (string, error) {
 	}
 
 	cur := filepath.Dir(abs)
+	if dev, err := statPathDev(cur); err != nil || dev != itemDev {
+		return "", fmt.Errorf("platform: cannot determine mount topdir for %q", abs)
+	}
 	for {
 		parent := filepath.Dir(cur)
 		if parent == cur {

@@ -27,7 +27,7 @@ const (
 
 	// TSF_DELETE_RECYCLE_IF_POSSIBLE: passed in PreDeleteItem dwFlags when
 	// Windows will actually recycle the item rather than permanently delete it.
-	trashTSFDeleteRecycleIfPossible = 0x00000004
+	trashTSFDeleteRecycleIfPossible = 0x00000080
 
 	trashEPointer       = 0x80004003
 	trashHRFileNotFound = 0x80070002

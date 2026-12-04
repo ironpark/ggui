@@ -4,7 +4,6 @@ package filedrag
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"image"
 	"os"
@@ -122,23 +121,58 @@ func startPlatform(nw *ggwd.Window, paths []string, _ image.Image, onEnd func(dr
 		}
 	}()
 
-	if err := conn.SetSelectionOwner(srcWin, atoms.xdndSelection, x11.CurrentTime); err != nil {
+	initTS := acquireX11Timestamp(conn, srcWin, atoms.xdndSelection)
+	if err := conn.SetSelectionOwner(srcWin, atoms.xdndSelection, initTS); err != nil {
 		return fmt.Errorf("filedrag: set XdndSelection owner: %w", err)
 	}
 
 	grabMask := uint16(x11.EventMaskButtonRelease | x11.EventMaskPointerMotion)
-	status, err := conn.GrabPointer(srcWin, grabMask, 0, x11.CurrentTime)
+	status, err := conn.GrabPointer(conn.Setup.RootWindow, grabMask, 0, initTS)
 	if err != nil {
 		return fmt.Errorf("filedrag: grab pointer: %w", err)
 	}
 	if status != 0 {
-		return errors.New("filedrag: pointer already grabbed")
+		return fmt.Errorf("filedrag: grab pointer failed (status=%d)", status)
 	}
 
 	cleanupConn = false
 	cleanupWin = false
-	go runXDNDSession(conn, srcWin, atoms, uriPayload, ptr.RootX, ptr.RootY, onEnd)
+	go runXDNDSession(conn, srcWin, atoms, uriPayload, ptr.RootX, ptr.RootY, initTS, onEnd)
 	return nil
+}
+
+// acquireX11Timestamp triggers a zero-length ChangeProperty on srcWin (which
+// has EventMaskPropertyChange) and reads the resulting PropertyNotify server
+// timestamp so SetSelectionOwner and initial XdndPosition use a real timestamp
+// instead of CurrentTime (0).
+func acquireX11Timestamp(conn *x11.Conn, srcWin, propAtom uint32) uint32 {
+	if err := conn.ChangeProperty(srcWin, propAtom, propAtom, 8, nil); err != nil {
+		return x11.CurrentTime
+	}
+	timer := time.NewTimer(500 * time.Millisecond)
+	defer timer.Stop()
+	events := conn.Events()
+	for {
+		select {
+		case ev, ok := <-events:
+			if !ok {
+				return x11.CurrentTime
+			}
+			if ev.Type == x11.EventPropertyNotify {
+				win := binary.LittleEndian.Uint32(ev.Data[4:8])
+				if win == srcWin {
+					ts := binary.LittleEndian.Uint32(ev.Data[12:16])
+					if ts != 0 {
+						return ts
+					}
+				}
+			}
+		case <-timer.C:
+			return x11.CurrentTime
+		case <-conn.Done():
+			return x11.CurrentTime
+		}
+	}
 }
 
 func runXDNDSession(
@@ -147,6 +181,7 @@ func runXDNDSession(
 	atoms xdndAtoms,
 	uriPayload []byte,
 	initX, initY int16,
+	initTS uint32,
 	onEnd func(dropped bool),
 ) {
 	dropped := false
@@ -199,7 +234,7 @@ func runXDNDSession(
 		pendingX       int16
 		pendingY       int16
 		pendingTime    uint32
-		lastTime       uint32
+		lastTime       = initTS
 	)
 
 	sendToTarget := func(ev [32]byte) {
@@ -282,7 +317,7 @@ func runXDNDSession(
 	}
 
 	// Probe the initial window under the pointer right away.
-	updatePointer(initX, initY, x11.CurrentTime)
+	updatePointer(initX, initY, initTS)
 
 	events := conn.Events()
 	for ev := range events {
@@ -321,7 +356,7 @@ func runXDNDSession(
 					ungrabAll()
 					if targetWin != 0 && targetAccepted {
 						sendToTarget(xdndDropMsg(targetWin, srcWin, atoms.xdndDrop, ts))
-						dropped = waitForXdndFinished(conn, events, targetWin, targetVer, atoms, handleSelectionRequest)
+						dropped = waitForXdndFinished(conn, events, targetWin, targetProxy, targetVer, atoms, handleSelectionRequest)
 					} else {
 						leaveTarget()
 					}
@@ -342,7 +377,7 @@ func runXDNDSession(
 				_, _, msgType, data := ev.ClientMessageFields()
 				if msgType == atoms.xdndStatus {
 					statusWin, accept, wantPos, rect, action := parseXdndStatus(data)
-					if statusWin == targetWin {
+					if statusWin == targetWin || (targetProxy != 0 && statusWin == targetProxy) {
 						waitingStatus = false
 						targetAccepted = accept && (action == atoms.xdndActionCopy || action == 0)
 						wantPosition = wantPos
@@ -366,7 +401,7 @@ func runXDNDSession(
 			ungrabAll()
 			if targetWin != 0 && targetAccepted {
 				sendToTarget(xdndDropMsg(targetWin, srcWin, atoms.xdndDrop, ts))
-				dropped = waitForXdndFinished(conn, events, targetWin, targetVer, atoms, handleSelectionRequest)
+				dropped = waitForXdndFinished(conn, events, targetWin, targetProxy, targetVer, atoms, handleSelectionRequest)
 			} else {
 				leaveTarget()
 			}
@@ -386,7 +421,7 @@ func runXDNDSession(
 			_, _, msgType, data := ev.ClientMessageFields()
 			if msgType == atoms.xdndStatus {
 				statusWin, accept, wantPos, rect, action := parseXdndStatus(data)
-				if statusWin == targetWin {
+				if statusWin == targetWin || (targetProxy != 0 && statusWin == targetProxy) {
 					waitingStatus = false
 					targetAccepted = accept && (action == atoms.xdndActionCopy || action == 0)
 					wantPosition = wantPos
@@ -407,6 +442,7 @@ func waitForXdndFinished(
 	conn *x11.Conn,
 	events <-chan x11.Event,
 	targetWin uint32,
+	targetProxy uint32,
 	targetVer uint32,
 	atoms xdndAtoms,
 	handleSelectionRequest func(x11.Event),
@@ -428,7 +464,7 @@ func waitForXdndFinished(
 				_, _, msgType, data := ev.ClientMessageFields()
 				if msgType == atoms.xdndFinished {
 					finWin, accepted, _ := parseXdndFinished(data)
-					if finWin == targetWin {
+					if finWin == targetWin || (targetProxy != 0 && finWin == targetProxy) {
 						if targetVer >= 5 {
 							return accepted
 						}

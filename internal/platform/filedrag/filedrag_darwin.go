@@ -73,7 +73,7 @@ func initDragSourceClass() (objc.Class, error) {
 						delete(dragSources, self)
 						dragSourcesMu.Unlock()
 						if ok {
-							self.Send(cocoa.SelRelease)
+							self.Send(cocoa.SelAutorelease)
 						}
 						if onEnd != nil {
 							onEnd(operation != 0)
