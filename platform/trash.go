@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -149,7 +150,7 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 // path, or filepath.Join(home, ".local", "share") otherwise.
 func freeDesktopHomeDataDir(getenv func(string) string, home string) string {
 	if v := getenv("XDG_DATA_HOME"); strings.HasPrefix(v, "/") {
-		return filepath.Clean(v)
+		return path.Clean(v)
 	}
 	return filepath.Join(home, ".local", "share")
 }
@@ -237,7 +238,7 @@ func mountPointFromMountInfo(content, abs string) string {
 		if mp == "" || !strings.HasPrefix(mp, "/") {
 			continue
 		}
-		mp = filepath.Clean(mp)
+		mp = path.Clean(mp)
 		if !isPathAncestor(mp, abs) {
 			continue
 		}

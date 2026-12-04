@@ -43,6 +43,12 @@ func TestMoveToTrashMissingFile(t *testing.T) {
 	if err == nil {
 		t.Fatal("MoveToTrash on missing file = nil; want error")
 	}
+	if runtime.GOOS == "js" || runtime.GOOS == "wasip1" {
+		if !errors.Is(err, ErrUnsupported) {
+			t.Errorf("MoveToTrash on missing file = %v; want error wrapping ErrUnsupported", err)
+		}
+		return
+	}
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("MoveToTrash on missing file = %v; want error wrapping os.ErrNotExist", err)
 	}
@@ -137,14 +143,17 @@ func TestMountPointFromMountInfo(t *testing.T) {
 func TestFreeDesktopMoveToTrashInDir(t *testing.T) {
 	t.Parallel()
 
-	tmp := t.TempDir()
-	xdgData := filepath.Join(tmp, "xdg-data")
-	env := map[string]string{"XDG_DATA_HOME": xdgData}
-	homeData := freeDesktopHomeDataDir(func(k string) string { return env[k] }, filepath.Join(tmp, "home"))
-	if homeData != xdgData {
-		t.Fatalf("freeDesktopHomeDataDir = %q; want %q", homeData, xdgData)
+	home := filepath.Join(t.TempDir(), "home")
+	if got := freeDesktopHomeDataDir(func(string) string { return "/var/xdg-data/" }, home); got != "/var/xdg-data" {
+		t.Fatalf("freeDesktopHomeDataDir(abs) = %q; want /var/xdg-data", got)
 	}
-	trashDir := filepath.Join(homeData, "Trash")
+	wantFallback := filepath.Join(home, ".local", "share")
+	if got := freeDesktopHomeDataDir(func(string) string { return "relative/xdg" }, home); got != wantFallback {
+		t.Fatalf("freeDesktopHomeDataDir(rel) = %q; want %q", got, wantFallback)
+	}
+
+	tmp := t.TempDir()
+	trashDir := filepath.Join(tmp, "xdg-data", "Trash")
 	now := time.Date(2026, 12, 4, 12, 30, 0, 0, time.UTC)
 
 	// 1. Move a regular file with spaces in name.
