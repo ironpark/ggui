@@ -61,7 +61,11 @@ everything beneath; the tree adds what a flat list could not say:
 `.Horizontal()`), shows a window onto it, moves that window with the wheel and
 clips both drawing and hit regions to the window. The offset carries across
 a rebuild; `.BindOffset(sig)` binds it to a `ggui.Binding[float64]` for programmatic
-scrolling; `.Bar(color)` tunes it. Widgets that fill their space
+scrolling; `.Bar(color)` tunes it. The bar is drawn over the content's
+edge; `.Gutter()` lays the content out beside a lane of the bar's own
+instead, kept whether or not the content scrolls, as CSS's
+`scrollbar-gutter: stable` keeps it, for rows that end in something to
+read. Widgets that fill their space
 fall back to their content size on an unbounded axis, so `Center`, `Expanded`
 and `.Justify` inside a `Scroll` do not blow up.
 
