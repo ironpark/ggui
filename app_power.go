@@ -1,0 +1,404 @@
+package ggui
+
+import (
+	"slices"
+	"sync"
+	"sync/atomic"
+
+	"github.com/ironpark/ggui/internal/platform/power"
+	"github.com/ironpark/ggui/internal/reactive"
+)
+
+// PowerSource identifies whether the system is running on AC or battery power.
+type PowerSource uint8
+
+const (
+	PowerUnknown PowerSource = iota
+	PowerAC
+	PowerBattery
+)
+
+// PowerEventKind identifies a system power or screen-lock transition.
+type PowerEventKind uint8
+
+const (
+	PowerSuspend PowerEventKind = iota
+	PowerResume
+	PowerLockScreen
+	PowerUnlockScreen
+)
+
+// PowerEvent is delivered to App.OnPowerEvent handlers when the system
+// suspends, resumes, locks the screen, or unlocks the screen.
+type PowerEvent struct {
+	Kind PowerEventKind
+}
+
+func fromPlatformPowerSource(s power.Source) PowerSource {
+	switch s {
+	case power.AC:
+		return PowerAC
+	case power.Battery:
+		return PowerBattery
+	default:
+		return PowerUnknown
+	}
+}
+
+func fromPlatformPowerEvent(ev power.Event) PowerEvent {
+	switch ev.Kind {
+	case power.Suspend:
+		return PowerEvent{Kind: PowerSuspend}
+	case power.Resume:
+		return PowerEvent{Kind: PowerResume}
+	case power.LockScreen:
+		return PowerEvent{Kind: PowerLockScreen}
+	case power.UnlockScreen:
+		return PowerEvent{Kind: PowerUnlockScreen}
+	default:
+		return PowerEvent{}
+	}
+}
+
+var (
+	systemPowerSource = State(PowerUnknown)
+
+	powerSourceMu        sync.Mutex
+	powerSourceRequested bool
+	powerSourceStarted   bool
+	powerSourceApp       *App
+	powerSourceStop      func()
+	powerSourceGen       uint64
+	powerSourceHasLast   bool
+	powerSourceLast      PowerSource
+
+	powerEventMu   sync.Mutex
+	powerEventNext uint64
+	powerEventApps = map[*App]*appPowerEvents{}
+
+	// Test hooks; default to the platform implementations.
+	readPowerSource  = power.ReadSource
+	watchPowerSource = power.WatchSource
+	watchPowerEvents = power.WatchEvents
+)
+
+type powerEventHandler struct {
+	id     uint64
+	fn     func(PowerEvent)
+	active atomic.Bool
+}
+
+type appPowerEvents struct {
+	started    bool
+	closed     bool
+	evWatching bool
+	evGen      uint64
+	stopEvents func()
+	handlers   []*powerEventHandler
+}
+
+func init() {
+	registerAppStartedHook(onPowerAppStarted)
+	registerAppBeforeCloseHook(onPowerAppClose)
+	registerAppClosedHook(onPowerAppClosed)
+}
+
+// SystemPowerSource follows whether the system is running on AC or battery
+// power. Before Run, under a Probe, and when the platform reports no battery
+// telemetry, it is PowerUnknown. UPS power is reported as PowerBattery.
+func SystemPowerSource() Readable[PowerSource] {
+	if isUnderProbe() {
+		return Const(PowerUnknown)
+	}
+	ensurePowerSourceRequested()
+	return systemPowerSource
+}
+
+func ensurePowerSourceRequested() {
+	powerSourceMu.Lock()
+	powerSourceRequested = true
+	a := powerSourceApp
+	start := a != nil && !powerSourceStarted
+	var gen uint64
+	if start {
+		powerSourceStarted = true
+		gen = powerSourceGen
+	}
+	powerSourceMu.Unlock()
+	if start {
+		startPowerSource(a, gen, false)
+	}
+}
+
+func startPowerSource(a *App, gen uint64, syncSeed bool) {
+	src := fromPlatformPowerSource(readPowerSource())
+
+	powerSourceMu.Lock()
+	if powerSourceGen != gen || powerSourceApp != a {
+		powerSourceMu.Unlock()
+		return
+	}
+	powerSourceHasLast = true
+	powerSourceLast = src
+	powerSourceMu.Unlock()
+
+	if syncSeed {
+		applyPowerSource(src)
+	} else {
+		a.postApp(func() {
+			powerSourceMu.Lock()
+			active := powerSourceGen == gen && powerSourceApp == a
+			powerSourceMu.Unlock()
+			if !active {
+				return
+			}
+			applyPowerSource(src)
+		})
+	}
+
+	stop := watchPowerSource(func(next power.Source) {
+		ps := fromPlatformPowerSource(next)
+		powerSourceMu.Lock()
+		if powerSourceGen != gen || powerSourceApp != a {
+			powerSourceMu.Unlock()
+			return
+		}
+		if powerSourceHasLast && powerSourceLast == ps {
+			powerSourceMu.Unlock()
+			return
+		}
+		powerSourceHasLast = true
+		powerSourceLast = ps
+		powerSourceMu.Unlock()
+
+		a.postApp(func() {
+			powerSourceMu.Lock()
+			active := powerSourceGen == gen && powerSourceApp == a
+			powerSourceMu.Unlock()
+			if !active {
+				return
+			}
+			applyPowerSource(ps)
+		})
+	})
+
+	powerSourceMu.Lock()
+	if powerSourceGen != gen || powerSourceApp != a {
+		powerSourceMu.Unlock()
+		if stop != nil {
+			stop()
+		}
+		return
+	}
+	powerSourceStop = stop
+	powerSourceMu.Unlock()
+}
+
+func stopPowerSource(a *App) bool {
+	powerSourceMu.Lock()
+	if powerSourceApp != a {
+		powerSourceMu.Unlock()
+		return false
+	}
+	powerSourceGen++
+	stop := powerSourceStop
+	powerSourceStop = nil
+	powerSourceStarted = false
+	powerSourceApp = nil
+	powerSourceHasLast = false
+	powerSourceLast = PowerUnknown
+	powerSourceMu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	return true
+}
+
+func applyPowerSource(src PowerSource) {
+	if Untrack(systemPowerSource.Get) != src {
+		systemPowerSource.Set(src)
+	}
+}
+
+// OnPowerEvent registers fn to run on the UI thread when the system suspends,
+// resumes, locks the screen, or unlocks the screen.
+//
+// The returned unsubscribe function is idempotent and suppresses any already
+// queued deliveries for fn. When called under a reactive owner (such as
+// App.Setup or a component), unsubscription is automatically registered with
+// OnCleanup; otherwise it is cleaned up when App.Close runs.
+func (a *App) OnPowerEvent(fn func(PowerEvent)) func() {
+	if a == nil || fn == nil || a.quit.Load() {
+		return func() {}
+	}
+
+	h := &powerEventHandler{fn: fn}
+	h.active.Store(true)
+
+	powerEventMu.Lock()
+	st := powerEventApps[a]
+	if st == nil {
+		st = &appPowerEvents{}
+		powerEventApps[a] = st
+	}
+	if st.closed {
+		powerEventMu.Unlock()
+		h.active.Store(false)
+		return func() {}
+	}
+	powerEventNext++
+	h.id = powerEventNext
+	st.handlers = append(st.handlers, h)
+
+	startWatch := st.started && !st.evWatching
+	var gen uint64
+	if startWatch {
+		st.evWatching = true
+		st.evGen++
+		gen = st.evGen
+	}
+	powerEventMu.Unlock()
+
+	if startWatch {
+		startPowerEvents(a, st, gen)
+	}
+
+	var once sync.Once
+	unsub := func() {
+		once.Do(func() {
+			// Mark inactive first so any already-queued delivery skips fn.
+			h.active.Store(false)
+			var stop func()
+			powerEventMu.Lock()
+			if cur, ok := powerEventApps[a]; ok && cur == st {
+				for i, entry := range st.handlers {
+					if entry.id == h.id {
+						st.handlers = append(st.handlers[:i], st.handlers[i+1:]...)
+						break
+					}
+				}
+				if len(st.handlers) == 0 && st.evWatching {
+					st.evWatching = false
+					st.evGen++
+					stop = st.stopEvents
+					st.stopEvents = nil
+				}
+			}
+			powerEventMu.Unlock()
+			if stop != nil {
+				stop()
+			}
+		})
+	}
+
+	if reactive.CurrentOwner() != nil {
+		reactive.OnCleanup(unsub)
+	}
+	return unsub
+}
+
+func startPowerEvents(a *App, st *appPowerEvents, gen uint64) {
+	stop := watchPowerEvents(func(ev power.Event) {
+		deliverPowerEvent(a, st, gen, fromPlatformPowerEvent(ev))
+	})
+
+	powerEventMu.Lock()
+	if st.closed || !st.evWatching || st.evGen != gen {
+		powerEventMu.Unlock()
+		if stop != nil {
+			stop()
+		}
+		return
+	}
+	st.stopEvents = stop
+	powerEventMu.Unlock()
+}
+
+func deliverPowerEvent(a *App, st *appPowerEvents, gen uint64, ev PowerEvent) {
+	powerEventMu.Lock()
+	if st.closed || !st.evWatching || st.evGen != gen || len(st.handlers) == 0 {
+		powerEventMu.Unlock()
+		return
+	}
+	hs := slices.Clone(st.handlers)
+	powerEventMu.Unlock()
+
+	a.postApp(func() {
+		for _, h := range hs {
+			if h.active.Load() {
+				h.fn(ev)
+			}
+		}
+	})
+}
+
+func onPowerAppStarted(a *App) {
+	// Seed and start power source watcher if requested.
+	powerSourceMu.Lock()
+	powerSourceApp = a
+	powerSourceGen++
+	srcGen := powerSourceGen
+	powerSourceHasLast = false
+	powerSourceLast = PowerUnknown
+	startSrc := powerSourceRequested && !powerSourceStarted
+	if startSrc {
+		powerSourceStarted = true
+	}
+	powerSourceMu.Unlock()
+	if startSrc {
+		startPowerSource(a, srcGen, true)
+	}
+
+	// Start power event watcher if handlers were registered before Run.
+	powerEventMu.Lock()
+	st := powerEventApps[a]
+	if st == nil {
+		st = &appPowerEvents{}
+		powerEventApps[a] = st
+	}
+	st.started = true
+	startEv := !st.closed && !st.evWatching && len(st.handlers) > 0
+	var evGen uint64
+	if startEv {
+		st.evWatching = true
+		st.evGen++
+		evGen = st.evGen
+	}
+	powerEventMu.Unlock()
+	if startEv {
+		startPowerEvents(a, st, evGen)
+	}
+}
+
+func onPowerAppClose(a *App) {
+	stopPowerSource(a)
+	stopAppPowerEvents(a)
+}
+
+func onPowerAppClosed(a *App) {
+	if stopPowerSource(a) {
+		applyPowerSource(PowerUnknown)
+	}
+	stopAppPowerEvents(a)
+}
+
+func stopAppPowerEvents(a *App) {
+	var stop func()
+	powerEventMu.Lock()
+	if st, ok := powerEventApps[a]; ok {
+		st.closed = true
+		st.evWatching = false
+		st.evGen++
+		for _, h := range st.handlers {
+			h.active.Store(false)
+		}
+		st.handlers = nil
+		stop = st.stopEvents
+		st.stopEvents = nil
+		delete(powerEventApps, a)
+	}
+	powerEventMu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
