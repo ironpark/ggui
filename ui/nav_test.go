@@ -1,9 +1,13 @@
 package ui
 
 import (
+	"image/color"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/widget"
 )
 
 func press(key ggui.KeyboardKey) ggui.KeyEvent { return ggui.KeyEvent{Kind: ggui.KeyPress, Key: key} }
@@ -177,5 +181,90 @@ func TestSidebarCollapsibleSectionCustomDoesNotBleedHover(t *testing.T) {
 	}
 	if bar.hover != -1 {
 		t.Fatalf("bar.hover = %d while hovering SidebarCustom, want -1", bar.hover)
+	}
+}
+
+// envColorProbe records the text color of the Env it is laid out in.
+type envColorProbe struct{ got color.Color }
+
+func (w *envColorProbe) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	w.got = ggui.ResolveColor(env.Text().Color, env)
+	return c.Constrain(ggui.Sz(40, 16))
+}
+func (*envColorProbe) Paint(*ggui.Canvas, ggui.Rect) {}
+
+// A Header takes the color of a tab under the pointer as a label of the
+// strip's own does: the text color once the hover has eased in, and the
+// resting one again after the pointer has left.
+func TestTabsHeaderFollowsHover(t *testing.T) {
+	t.Parallel()
+	head := &envColorProbe{}
+	tabs := Tabs(ggui.State(0), Tab("First", nil), Tab("Second", nil).Header(head))
+	p := ggui.NewProbe(tabs, ggui.Sz(300, 60))
+	defer p.Close()
+	second, ok := p.FindRole(ggui.RoleTab, "Second")
+	if !ok {
+		t.Fatal("the tab with a Header is not found by its label")
+	}
+	rest, fg := head.got, theme.Default().Fg
+	if sameColor(rest, fg) {
+		t.Fatalf("a tab at rest has the text color %v", rest)
+	}
+	p.Move(second.Center())
+	if !p.Settle(time.Second) {
+		t.Fatal("the hover never settled")
+	}
+	if !sameColor(head.got, fg) {
+		t.Fatalf("under the pointer the Header has %v, want the text color %v", head.got, fg)
+	}
+	p.Move(ggui.Pt(290, 55))
+	p.Settle(time.Second)
+	if !sameColor(head.got, rest) {
+		t.Fatalf("after the pointer left the Header has %v, want %v", head.got, rest)
+	}
+}
+
+// A Badge follows its source after the label, and an empty one takes no
+// room, the gap before it included.
+func TestTabsBadge(t *testing.T) {
+	t.Parallel()
+	count := ggui.State("")
+	bare := Tabs(ggui.State(0), Tab("Active", nil)).Layout(ggui.Loose(ggui.Sz(400, 100)), ggui.Env{})
+	if got := Tabs(ggui.State(0), Tab("Active", nil).Badge("")).Layout(ggui.Loose(ggui.Sz(400, 100)), ggui.Env{}); got != bare {
+		t.Fatalf("an empty badge makes the strip %v, want %v as without one", got, bare)
+	}
+	p := ggui.NewProbe(Tabs(ggui.State(0), Tab("Active", nil).BindBadge(count)), ggui.Sz(400, 100))
+	defer p.Close()
+	width := func() float64 {
+		f, ok := p.FindRole(ggui.RoleTab, "Active")
+		if !ok {
+			t.Fatal("the badged tab is not found by its label")
+		}
+		return f.Rect.Size.W
+	}
+	empty := width()
+	count.Set("12")
+	if with := width(); with <= empty+tabBadge {
+		t.Fatalf("with a badge the tab is %v wide, want more than %v", with, empty+tabBadge)
+	}
+	if got := Tab("Active", nil).Badge("3"); got.badge == nil || got.badge.Get() != "3" {
+		t.Fatal("Badge does not show its text")
+	}
+}
+
+// A strip whose tabs have no page is as tall as the strip alone, and Pad
+// replaces the theme's padding of a tab.
+func TestTabsWithoutPagesAndPad(t *testing.T) {
+	t.Parallel()
+	th := theme.Default()
+	strip := Tabs(ggui.State(0), Tab("All", nil), Tab("Running", nil)).Layout(ggui.Loose(ggui.Sz(400, 300)), ggui.Env{})
+	paged := Tabs(ggui.State(0), Tab("All", nil), Tab("Running", widget.Text("page"))).Layout(ggui.Loose(ggui.Sz(400, 300)), ggui.Env{})
+	if paged.H != strip.H+th.Space {
+		t.Fatalf("a strip is %v tall and one with an empty page shown %v, want the theme's space %v between", strip.H, paged.H, th.Space)
+	}
+	tight := Tabs(ggui.State(0), Tab("All", nil), Tab("Running", nil)).Pad(0).Layout(ggui.Loose(ggui.Sz(400, 300)), ggui.Env{})
+	pad := th.TabPad
+	if want := strip.W - 2*(pad.Left+pad.Right); tight.W != want || tight.H != strip.H-pad.Top-pad.Bottom {
+		t.Fatalf("Pad(0) gives %v, want %v wide and %v tall", tight, want, strip.H-pad.Top-pad.Bottom)
 	}
 }

@@ -45,6 +45,26 @@ navigation; `.Line()` works in both orientations. `ui.Tab(...).Disabled(true)`
 is skipped by navigation and cannot be activated. Horizontal geometry and arrow
 keys follow `ggui.Directionality`.
 
+`ui.Tab(...).Badge("3")` shows a short text after the label in the muted
+color, a count as a rule, and `.BindBadge(reader)` follows a source without
+the strip being rebuilt; an empty one takes no room. `.Header(widget)`
+draws a widget of the caller's in place of the label: text in it has the
+strip's colors, the text color while its tab is shown or under the pointer
+and the quieter one otherwise. `Tabs(...).Pad(...)` replaces the theme's
+padding inside each tab.
+
+A tab made with a nil page only picks. A strip whose tabs all are takes its
+own height and nothing more, for a filter above a list that the caller
+shows by the index:
+
+```go
+scope := ggui.State(0)
+ui.Tabs(scope,
+    ui.Tab("All", nil).BindBadge(total),
+    ui.Tab("Running", nil).BindBadge(running),
+).Line().Name("Scope")
+```
+
 ## Tables
 
 `ui.Table(rows, key, cols...)` preserves row identity across edits and reorders.
