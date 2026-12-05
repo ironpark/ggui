@@ -6,6 +6,12 @@ Run these commands from the repository root with Go 1.27+.
 [Task](https://taskfile.dev) v3 provides shortcuts for the repository workflows.
 On macOS, install it with `brew install go-task`.
 
+With [Nix](https://nixos.org), `nix develop` gives a shell with Go, Task,
+`staticcheck`, `benchstat`, node and `wasm-opt`, and on Linux with the
+libraries a ggui app opens at run time. `nix build` builds the ggui command
+into `result/bin`, without cgo. When `cmd/ggui/go.sum` changes, `nix build`
+fails naming the new `vendorHash` to put in `flake.nix`.
+
 ## On this page
 
 - [Build and check](#build-and-check)
