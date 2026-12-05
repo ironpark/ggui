@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -403,10 +404,19 @@ func TestInSandboxDetection(t *testing.T) {
 		return []byte("name: code\nconfinement: classic # ide\n"), nil
 	}
 
+	root := t.TempDir()
+	snapDir := filepath.Join(root, "snap", "myapp", "42")
+	snapExe := filepath.Join(snapDir, "bin", "myapp")
+	varSnapDir := filepath.Join(root, "var", "lib", "snapd", "snap", "myapp", "42")
+	varSnapExe := filepath.Join(varSnapDir, "bin", "myapp")
+	codeSnapDir := filepath.Join(root, "snap", "code", "123")
+	codeSnapExe := filepath.Join(codeSnapDir, "usr", "bin", "code")
+	hostExe := filepath.Join(root, "usr", "local", "bin", "myapp")
+
 	// Confined snap binary under $SNAP.
 	if !inSnapWith(
-		envOf(map[string]string{"SNAP": "/snap/myapp/42"}),
-		func() (string, error) { return "/snap/myapp/42/bin/myapp", nil },
+		envOf(map[string]string{"SNAP": snapDir}),
+		func() (string, error) { return snapExe, nil },
 		idEval,
 		strictYAML,
 	) {
@@ -415,11 +425,11 @@ func TestInSandboxDetection(t *testing.T) {
 
 	// Symlinked /snap -> /var/lib/snapd/snap (Fedora/Arch).
 	if !inSnapWith(
-		envOf(map[string]string{"SNAP": "/snap/myapp/42"}),
-		func() (string, error) { return "/var/lib/snapd/snap/myapp/42/bin/myapp", nil },
+		envOf(map[string]string{"SNAP": snapDir}),
+		func() (string, error) { return varSnapExe, nil },
 		func(p string) (string, error) {
-			if strings.HasPrefix(p, "/snap/") {
-				return "/var/lib/snapd" + p, nil
+			if p == snapDir {
+				return varSnapDir, nil
 			}
 			return p, nil
 		},
@@ -430,8 +440,8 @@ func TestInSandboxDetection(t *testing.T) {
 
 	// Host process spawned from a Snap terminal (inherited SNAP env, executable outside $SNAP).
 	if inSnapWith(
-		envOf(map[string]string{"SNAP": "/snap/code/123"}),
-		func() (string, error) { return "/usr/local/bin/myapp", nil },
+		envOf(map[string]string{"SNAP": codeSnapDir}),
+		func() (string, error) { return hostExe, nil },
 		idEval,
 		strictYAML,
 	) {
@@ -440,8 +450,8 @@ func TestInSandboxDetection(t *testing.T) {
 
 	// Classic snap must NOT be treated as confined sandbox.
 	if inSnapWith(
-		envOf(map[string]string{"SNAP": "/snap/code/123"}),
-		func() (string, error) { return "/snap/code/123/usr/bin/code", nil },
+		envOf(map[string]string{"SNAP": codeSnapDir}),
+		func() (string, error) { return codeSnapExe, nil },
 		idEval,
 		classicYAML,
 	) {

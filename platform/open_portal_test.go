@@ -370,9 +370,9 @@ func TestOpenURLPortalLocalFileOverUnixSocket(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var (
-				mu        sync.Mutex
-				gotMember string
-				gotIface  string
+				mu         sync.Mutex
+				gotMember  string
+				gotIface   string
 				gotParent  string
 				gotFDIdx   dbus.UnixFD
 				gotFDIdxOK bool

@@ -17,8 +17,6 @@ import (
 // descriptor along with a cleanup function that closes it.
 type openPathFDFunc func(path string) (fd int, closeFD func(), err error)
 
-const openPortalDetachTimeout = 5 * time.Minute
-
 var errInvalidLocalFileURI = errors.New("platform: invalid local file URI")
 
 // canFallbackOpenPortal reports whether an error from the OpenURI/FileManager1

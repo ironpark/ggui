@@ -228,9 +228,10 @@ func TestPortalDialogOpenFileAndMultiple(t *testing.T) {
 		}
 		conn := startFakeFileChooserBus(t, srv)
 
+		dir := t.TempDir()
 		paths, err := portalDialogWithConn(context.Background(), conn, kindOpen, FileDialog{
 			Title:     "Open Document",
-			Directory: "/home/user",
+			Directory: dir,
 			Filters:   []FileFilter{{Name: "PDF", Extensions: []string{"pdf"}}},
 		}, "x11:1a2b")
 		if err != nil {
@@ -258,8 +259,8 @@ func TestPortalDialogOpenFileAndMultiple(t *testing.T) {
 			t.Fatalf("OpenFile should not set directory option")
 		}
 		gotFolder := decodedByteArray(t, srv.gotOptions["current_folder"])
-		if !bytes.Equal(gotFolder, portal.NulBytes("/home/user")) {
-			t.Fatalf("current_folder = %q, want %q", gotFolder, portal.NulBytes("/home/user"))
+		if !bytes.Equal(gotFolder, portal.NulBytes(dir)) {
+			t.Fatalf("current_folder = %q, want %q", gotFolder, portal.NulBytes(dir))
 		}
 	})
 
@@ -731,7 +732,7 @@ func TestPortalDialogCancelAndErrorSemantics(t *testing.T) {
 		srv := &fakeFileChooserServer{
 			version:      4,
 			responseCode: portal.ResponseSuccess,
-			responseURIs: []string{"file://" + existing},
+			responseURIs: []string{"file:///tmp/note.txt"},
 		}
 		conn := startFakeFileChooserBus(t, srv)
 		_, err = portalDialogWithConn(context.Background(), conn, kindSave, FileDialog{

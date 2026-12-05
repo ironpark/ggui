@@ -128,6 +128,9 @@ func verifyPortalTrashFD(fd int, abs string, info os.FileInfo) error {
 	if !ok || orig == nil {
 		return errors.New("platform: move to trash: unable to verify opened descriptor identity")
 	}
+	if isSymlinkPath(abs) {
+		return fmt.Errorf("%s: %w", portalTrashSymlinkErrMsg, ErrUnsupported)
+	}
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return fmt.Errorf("platform: move to trash: fstat %q: %w", abs, err)

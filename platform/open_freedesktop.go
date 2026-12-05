@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/ironpark/ggui/internal/platform/dbus"
 	"github.com/ironpark/ggui/internal/platform/portal"
 )
+
+const openPortalDetachTimeout = 5 * time.Minute
 
 func openPathFDCloser(path string) (int, func(), error) {
 	fd, err := openPathFD(path)
