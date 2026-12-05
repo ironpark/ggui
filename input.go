@@ -245,12 +245,12 @@ type frameInput struct {
 	wheelBy Point         // how far the platform scrolls for them, in logical pixels; zero where it did not say
 	wheelPx Point         // a precise scroll's logical pixels, a trackpad's
 	phase   ScrollPhase   // of the frame's scrolls, the lift outranking the rest
-	keys     []KeyboardKey // just pressed, plus repeats of held keys
+	keys    []KeyboardKey // just pressed, plus repeats of held keys
 	// keyIME tracks, when populated by Window (same length as keys), whether
 	// the platform IME consumed keys[i]. When present, a TickHandler that
 	// handled IME events drops only the keys marked true rather than every
 	// key pressed in the same frame.
-	keyIME   []bool
+	keyIME []bool
 	// released are the keys let go of, for a KeyReleaseHandler.
 	released []KeyboardKey
 	text     string
@@ -318,10 +318,12 @@ type inputState struct {
 	touchScroll *hitRegion // what took the pan
 	touchMotion touchMotion
 
-	shortcuts []func(KeyEvent) bool // App.OnKey handlers, tried before the focused widget
-	chords    []*ShortcutHandle     // App.Shortcut handlers
-	painted   []paintedShortcut     // Canvas.Shortcut handlers, from the last paint
-	drops     []func(DropEvent)     // Host.OnDrop handlers, for drops no region took
+	shortcuts    []func(KeyEvent) bool // App.OnKey handlers, tried before the focused widget
+	chords       []*ShortcutHandle     // App.Shortcut handlers
+	painted      []paintedShortcut     // Canvas.Shortcut handlers, from the last paint
+	escapes      []paintedEscape       // Canvas.OnEscape handlers, from the last paint
+	drops        []func(DropEvent)     // Host.OnDrop handlers, for drops no region took
+	pendingFocus KeyHandler            // queued by RequestFocus during input dispatch
 
 	// A focus trap: while regions of a scope exist, Tab cycles within them
 	// and an unconsumed Escape goes to the scope. trapStack remembers each
@@ -341,6 +343,10 @@ type trapEntry struct {
 // use it, presses before releases, and the keyboard last, because moving
 // focus with Tab changes who the remaining keys belong to.
 func (in *inputState) dispatch(f frameInput) {
+	w := activeWorld()
+	prevMods := w.mods
+	w.mods = f.mods
+	defer func() { w.mods = prevMods }()
 	defer in.markBusyGroups()
 	in.updateTrap()
 	in.notifyObservers(f)
@@ -361,6 +367,49 @@ func (in *inputState) dispatch(f frameInput) {
 	}
 	f.keys, f.keyIME = in.consumeBindingsWith(f.keys, f.keyIME, f.mods)
 	in.dispatchKeys(f)
+	in.applyPendingFocus()
+}
+
+// CurrentMods returns the modifier keys held during the input event currently
+// being dispatched on the UI thread (such as inside a Button, Tap, MenuItem or
+// Shortcut callback), or zero Mods outside input dispatch.
+func CurrentMods() Mods { return activeWorld().mods }
+
+// MoveFocus steps keyboard focus forward (dir >= 0) or backward (dir < 0)
+// through the tab stops painted in the active focus scope, revealing the newly
+// focused control and marking focus visible. Outside a running loop it has no
+// effect.
+func MoveFocus(dir int) {
+	l := runningLoop()
+	if l == nil {
+		return
+	}
+	step := 1
+	if dir < 0 {
+		step = -1
+	}
+	l.input.moveFocus(step)
+}
+
+// RequestFocus asks the active window or probe to move keyboard focus to h.
+// Called inside an input handler, it runs after the pointer press finishes
+// routing so the press's own hit-test does not overwrite it; if h has not been
+// painted yet (for example, a control mounting in response to the event), the
+// request waits for the next paint pass.
+func RequestFocus(h KeyHandler) {
+	if h == nil {
+		return
+	}
+	l := runningLoop()
+	if l == nil {
+		return
+	}
+	l.input.pendingFocus = h
+	l.canvas.fs().focusRequest = h
+	RepaintAll()
+	if l.wake != nil {
+		l.wake()
+	}
 }
 
 // dispatchOver offers f to the overlay before the widgets, unless a widget

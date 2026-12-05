@@ -231,7 +231,12 @@ func (l *frameLoop) OnDrop(fn func(DropEvent)) { l.input.drops = append(l.input.
 
 // deliver routes a frame's input to the regions the last paint left, the
 // overlay offered it first.
-func (l *frameLoop) deliver(f frameInput) { l.input.dispatchOver(l.overlay, f) }
+func (l *frameLoop) deliver(f frameInput) {
+	prev := runningLoop()
+	setRunning(l)
+	defer restoreRunning(prev, l)
+	l.input.dispatchOver(l.overlay, f)
+}
 
 // cursorAt returns the cursor shape the pointer at pos takes, over the
 // overlay or the regions the last paint left.
@@ -623,7 +628,9 @@ func (l *frameLoop) paint(p paintPass) (bool, error) {
 	in.setRegions(f.hits, f.withins, f.found)
 	in.observers = f.inputObservers
 	in.painted = f.shortcuts
+	in.escapes = f.escapes
 	in.refreshFocused()
+	in.updateTrap()
 	// A widget that changed its cursor over what the pointer just did, as
 	// a link underlined when a key is held, shows it this frame.
 	if f.hasPointer {
@@ -734,6 +741,7 @@ type world struct {
 	// delivered counts the events handed to this world's widgets; see
 	// RepaintAll.
 	delivered uint64
+	mods      Mods // held during the input frame being dispatched; see CurrentMods
 
 	env     *StateValue[Env] // see UseEnv; nil until first read
 	envMemo envMemo

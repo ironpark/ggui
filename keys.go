@@ -317,8 +317,20 @@ func (in *inputState) afterFocused(f frameInput, h KeyHandler, claimedMask uint6
 			continue
 		}
 		if k == KeyEscape && f.mods == (Mods{}) {
-			if s := in.activeScope(); s != nil && s.escape != nil {
-				s.escape()
+			scope := in.activeScope()
+			dismissed := false
+			for j := len(in.escapes) - 1; j >= 0; j-- {
+				if e := in.escapes[j]; scope == nil || e.scope == scope {
+					e.fn()
+					dismissed = true
+					break
+				}
+			}
+			if dismissed {
+				continue
+			}
+			if scope != nil && scope.escape != nil {
+				scope.escape()
 				continue
 			}
 		}

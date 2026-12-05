@@ -87,8 +87,8 @@ type TextInputWidget struct {
 	thumbDragStart  float64
 	thumbDragOffset float64
 	width           float64 // the wrap width from the last Layout, when multiline
-	blink  time.Time
-	clicks textedit.Clicks
+	blink           time.Time
+	clicks          textedit.Clicks
 
 	// layout caches the wraps of the texts last asked for, which layout,
 	// paint, the caret's blink and hit testing all ask for again, and each

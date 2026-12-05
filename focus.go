@@ -119,13 +119,13 @@ func (in *inputState) updateTrap() {
 	}
 	if restore != nil {
 		if r := in.findKeyRegion(restore); r != nil && inside(r) {
-			in.focus(r, false)
+			in.focus(r, in.focusVisible)
 			return
 		}
 	}
 	for i := range in.regions {
 		if r := &in.regions[i]; r.key != nil && inside(r) {
-			in.focus(r, false)
+			in.focus(r, in.focusVisible)
 			return
 		}
 	}
@@ -258,6 +258,28 @@ func (in *inputState) applyRevealRequests(f *frameState) {
 		in.reveal(r)
 	}
 	f.revealRequests = f.revealRequests[:0]
+}
+
+func (in *inputState) applyPendingFocus() {
+	h := in.pendingFocus
+	in.pendingFocus = nil
+	if h == nil {
+		return
+	}
+	scope := in.activeScope()
+	for i := range in.regions {
+		r := &in.regions[i]
+		if xutil.Same(r.key, h) {
+			if scope != nil && r.scope != scope {
+				return
+			}
+			in.focus(r, true)
+			if l := runningLoop(); l != nil {
+				l.canvas.fs().focusRequest = nil
+			}
+			return
+		}
+	}
 }
 
 func (in *inputState) applyFocusRequest(f *frameState) {
