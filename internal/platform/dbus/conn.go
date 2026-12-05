@@ -22,6 +22,31 @@ const DefaultCallTimeout = 10 * time.Second
 // ErrClosed is returned when operating on a closed Conn.
 var ErrClosed = errors.New("dbus: connection closed")
 
+// ErrUnixFDUnsupported is returned when sending file descriptors over a
+// connection that did not negotiate UNIX_FD support.
+var ErrUnixFDUnsupported = errors.New("dbus: unix FD passing not supported on this connection")
+
+type msgReader interface {
+	ReadMessage() (*Message, error)
+	close()
+}
+
+type bufMsgReader struct {
+	r *bufio.Reader
+}
+
+func (b *bufMsgReader) ReadMessage() (*Message, error) {
+	m, err := ReadMessage(b.r)
+	if err != nil {
+		return nil, err
+	}
+	if m.unixFDs > 0 {
+		return nil, fmt.Errorf("dbus: message declares %d unix FDs on non-FD connection", m.unixFDs)
+	}
+	return m, nil
+}
+func (b *bufMsgReader) close()                         {}
+
 // RemoteError is an error reply returned by a D-Bus peer.
 type RemoteError struct {
 	Name    string
@@ -41,7 +66,8 @@ func (e *RemoteError) Error() string {
 // without deadlocking.
 type Conn struct {
 	c      net.Conn
-	r      *bufio.Reader
+	mr     msgReader
+	unixFD bool
 	wmu    sync.Mutex
 	serial atomic.Uint32
 
@@ -93,7 +119,6 @@ func DialSystem(onMessage func(*Message)) (*Conn, error) {
 func NewConn(c net.Conn, onMessage func(*Message)) (*Conn, error) {
 	b := &Conn{
 		c:          c,
-		r:          bufio.NewReader(c),
 		dispatchCh: make(chan *Message, 128),
 		calls:      map[uint32]chan *Message{},
 		subs:       map[uint64]func(*Message){},
@@ -106,6 +131,12 @@ func NewConn(c net.Conn, onMessage func(*Message)) (*Conn, error) {
 	if err := b.auth(); err != nil {
 		c.Close()
 		return nil, err
+	}
+	if b.unixFD {
+		b.mr = newUnixReader(c)
+	}
+	if b.mr == nil {
+		b.mr = &bufMsgReader{r: bufio.NewReader(c)}
 	}
 	go b.dispatch()
 	go b.read()
@@ -123,6 +154,30 @@ func NewConn(c net.Conn, onMessage func(*Message)) (*Conn, error) {
 // UniqueName returns the unique bus name assigned by Hello (e.g. ":1.42").
 func (b *Conn) UniqueName() string { return b.unique }
 
+// SupportsUnixFD reports whether this connection negotiated UNIX FD passing.
+func (b *Conn) SupportsUnixFD() bool { return b.unixFD }
+
+// readAuthLine reads one CRLF-terminated SASL auth line directly from c
+// without buffering ahead, so no bytes or SCM_RIGHTS FDs of subsequent D-Bus
+// messages are consumed during handshake.
+func readAuthLine(c net.Conn) (string, error) {
+	var line []byte
+	var one [1]byte
+	for len(line) < 4096 {
+		n, err := c.Read(one[:])
+		if n > 0 {
+			line = append(line, one[0])
+			if one[0] == '\n' {
+				return string(line), nil
+			}
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return "", errors.New("dbus: auth line too long")
+}
+
 func (b *Conn) auth() error {
 	_ = b.c.SetDeadline(time.Now().Add(DefaultCallTimeout))
 	defer b.c.SetDeadline(time.Time{})
@@ -130,7 +185,7 @@ func (b *Conn) auth() error {
 	if _, err := b.c.Write([]byte("\x00AUTH EXTERNAL " + uid + "\r\n")); err != nil {
 		return err
 	}
-	line, err := b.r.ReadString('\n')
+	line, err := readAuthLine(b.c)
 	if err != nil {
 		return err
 	}
@@ -139,7 +194,7 @@ func (b *Conn) auth() error {
 		if _, err := b.c.Write([]byte("AUTH EXTERNAL\r\n")); err != nil {
 			return err
 		}
-		line, err = b.r.ReadString('\n')
+		line, err = readAuthLine(b.c)
 		if err != nil {
 			return err
 		}
@@ -147,13 +202,25 @@ func (b *Conn) auth() error {
 			if _, err := b.c.Write([]byte("DATA\r\n")); err != nil {
 				return err
 			}
-			line, err = b.r.ReadString('\n')
+			line, err = readAuthLine(b.c)
 			if err != nil {
 				return err
 			}
 		}
 		if !strings.HasPrefix(line, "OK ") {
 			return fmt.Errorf("dbus: the bus refused to authenticate: %s", strings.TrimSpace(line))
+		}
+	}
+	if canNegotiateUnixFD(b.c) {
+		if _, err := b.c.Write([]byte("NEGOTIATE_UNIX_FD\r\n")); err != nil {
+			return err
+		}
+		fdLine, err := readAuthLine(b.c)
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(fdLine, "AGREE_UNIX_FD") {
+			b.unixFD = true
 		}
 	}
 	_, err = b.c.Write([]byte("BEGIN\r\n"))
@@ -170,6 +237,9 @@ func (b *Conn) nextSerial() uint32 {
 }
 
 func (b *Conn) send(m *Message, register func(serial uint32)) error {
+	if len(m.FDs) > 0 && !b.unixFD {
+		return ErrUnixFDUnsupported
+	}
 	b.wmu.Lock()
 	defer b.wmu.Unlock()
 	serial := b.nextSerial()
@@ -181,7 +251,7 @@ func (b *Conn) send(m *Message, register func(serial uint32)) error {
 		register(serial)
 	}
 	_ = b.c.SetWriteDeadline(time.Now().Add(DefaultCallTimeout))
-	_, err = b.c.Write(data)
+	err = writeMessage(b.c, data, m.FDs)
 	if err != nil {
 		b.CloseWithError(err)
 	}
@@ -207,7 +277,21 @@ func (b *Conn) EmitSignal(path, iface, member, sig string, args ...any) error {
 
 // Call invokes a D-Bus method and awaits its reply until ctx expires or the
 // connection closes. If ctx has no deadline, DefaultCallTimeout is applied.
+// Any unexpected FDs attached to the reply are closed automatically; callers
+// expecting reply FDs must use CallWithFDs.
 func (b *Conn) Call(ctx context.Context, dest, path, iface, member, sig string, args ...any) (*Message, error) {
+	r, err := b.CallWithFDs(ctx, dest, path, iface, member, sig, nil, args...)
+	if r != nil {
+		r.CloseFDs()
+	}
+	return r, err
+}
+
+// CallWithFDs invokes a D-Bus method with attached UNIX file descriptors (for
+// 'h' arguments, which reference indices into fds). The caller retains
+// ownership of fds and may close them after CallWithFDs returns. Any FDs
+// returned in the reply belong to the caller, who should call reply.CloseFDs().
+func (b *Conn) CallWithFDs(ctx context.Context, dest, path, iface, member, sig string, fds []int, args ...any) (*Message, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -229,6 +313,7 @@ func (b *Conn) Call(ctx context.Context, dest, path, iface, member, sig string, 
 		Member:    member,
 		Sig:       sig,
 		Body:      args,
+		FDs:       fds,
 	}
 	err := b.send(m, func(s uint32) {
 		serial = s
@@ -239,12 +324,18 @@ func (b *Conn) Call(ctx context.Context, dest, path, iface, member, sig string, 
 	if err != nil {
 		b.mu.Lock()
 		delete(b.calls, serial)
+		select {
+		case r := <-reply:
+			r.CloseFDs()
+		default:
+		}
 		b.mu.Unlock()
 		return nil, err
 	}
 	select {
 	case r := <-reply:
 		if r.Type == MsgError {
+			r.CloseFDs()
 			msg := ""
 			if len(r.Body) > 0 {
 				msg, _ = r.Body[0].(string)
@@ -253,10 +344,23 @@ func (b *Conn) Call(ctx context.Context, dest, path, iface, member, sig string, 
 		}
 		return r, nil
 	case <-b.done:
+		b.mu.Lock()
+		delete(b.calls, serial)
+		select {
+		case r := <-reply:
+			r.CloseFDs()
+		default:
+		}
+		b.mu.Unlock()
 		return nil, b.Err()
 	case <-ctx.Done():
 		b.mu.Lock()
 		delete(b.calls, serial)
+		select {
+		case r := <-reply:
+			r.CloseFDs()
+		default:
+		}
 		b.mu.Unlock()
 		return nil, fmt.Errorf("dbus: %s.%s: %w", iface, member, ctx.Err())
 	}
@@ -294,8 +398,10 @@ func (b *Conn) Subscribe(fn func(*Message)) func() {
 }
 
 func (b *Conn) read() {
+	defer b.mr.close()
+	defer close(b.dispatchCh)
 	for {
-		m, err := ReadMessage(b.r)
+		m, err := b.mr.ReadMessage()
 		if err != nil {
 			b.CloseWithError(err)
 			return
@@ -305,36 +411,45 @@ func (b *Conn) read() {
 			b.mu.Lock()
 			reply := b.calls[m.ReplySerial]
 			delete(b.calls, m.ReplySerial)
-			b.mu.Unlock()
 			if reply != nil {
+				// Buffered size 1, single sender after delete: cannot block.
 				reply <- m
+			}
+			b.mu.Unlock()
+			if reply == nil {
+				m.CloseFDs()
 			}
 		case MsgSignal, MsgCall:
 			select {
 			case b.dispatchCh <- m:
 			case <-b.done:
+				m.CloseFDs()
 				return
 			}
+		default:
+			m.CloseFDs()
 		}
 	}
 }
 
 func (b *Conn) dispatch() {
-	for {
+	for m := range b.dispatchCh {
 		select {
-		case m := <-b.dispatchCh:
-			b.mu.Lock()
-			subs := make([]func(*Message), 0, len(b.subs))
-			for _, fn := range b.subs {
-				subs = append(subs, fn)
-			}
-			b.mu.Unlock()
-			for _, fn := range subs {
-				fn(m)
-			}
 		case <-b.done:
-			return
+			m.CloseFDs()
+			continue
+		default:
 		}
+		b.mu.Lock()
+		subs := make([]func(*Message), 0, len(b.subs))
+		for _, fn := range b.subs {
+			subs = append(subs, fn)
+		}
+		b.mu.Unlock()
+		for _, fn := range subs {
+			fn(m)
+		}
+		m.CloseFDs()
 	}
 }
 

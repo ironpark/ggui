@@ -2,9 +2,9 @@
 // shared across ggui's freedesktop platform services (notifications, settings
 // portal, inhibit, launcher entries, power events).
 //
-// It implements D-Bus basic types y b n q i u x t d s o g v and containers
-// (arrays, structs, dict entries, variants). UNIX FD passing (type 'h' over
-// SCM_RIGHTS) is intentionally out of scope.
+// It implements D-Bus basic types y b n q i u x t d s o g v h and containers
+// (arrays, structs, dict entries, variants), including UNIX FD passing (type 'h'
+// over SCM_RIGHTS) on Unix domain sockets.
 package dbus
 
 import (
@@ -15,6 +15,9 @@ import (
 	"math"
 	"strings"
 )
+
+// UnixFD is an index into Message.FDs for a D-Bus UNIX_FD ('h') argument.
+type UnixFD uint32
 
 // Variant is a D-Bus variant (type 'v'): its signature and value.
 type Variant struct {
@@ -45,6 +48,7 @@ const (
 	fieldDestination byte = 6
 	fieldSender      byte = 7
 	fieldSignature   byte = 8
+	fieldUnixFDs     byte = 9
 )
 
 // Limits set by the D-Bus specification.
@@ -68,11 +72,26 @@ type Message struct {
 	Sender      string
 	Sig         string
 	Body        []any
+	FDs         []int  // attached UNIX file descriptors (index matches 'h' values in Body)
+	unixFDs     uint32 // decoded UNIX_FDS header field count
+}
+
+// CloseFDs closes every file descriptor attached to m and clears m.FDs.
+// Safe to call multiple times or on a nil Message.
+func (m *Message) CloseFDs() {
+	if m == nil || len(m.FDs) == 0 {
+		return
+	}
+	closeFDs(m.FDs)
+	m.FDs = nil
 }
 
 // Marshal encodes m in little-endian wire format with the given non-zero serial.
 func (m *Message) Marshal(serial uint32) ([]byte, error) {
-	var body encoder
+	if uint64(len(m.FDs)) > math.MaxUint32 {
+		return nil, errors.New("dbus: too many unix FDs")
+	}
+	body := encoder{numFDs: uint32(len(m.FDs))}
 	types, err := splitSig(m.Sig)
 	if err != nil {
 		return nil, err
@@ -84,6 +103,9 @@ func (m *Message) Marshal(serial uint32) ([]byte, error) {
 		if err := body.value(t, m.Body[i], 0); err != nil {
 			return nil, err
 		}
+	}
+	if len(body.b) > maxMessage {
+		return nil, errors.New("dbus: message too long")
 	}
 	var fields []any
 	add := func(code byte, sig string, v any) {
@@ -107,8 +129,14 @@ func (m *Message) Marshal(serial uint32) ([]byte, error) {
 	if m.Dest != "" {
 		add(fieldDestination, "s", m.Dest)
 	}
+	if m.Sender != "" {
+		add(fieldSender, "s", m.Sender)
+	}
 	if m.Sig != "" {
 		add(fieldSignature, "g", m.Sig)
+	}
+	if len(m.FDs) > 0 {
+		add(fieldUnixFDs, "u", uint32(len(m.FDs)))
 	}
 	h := encoder{b: []byte{'l', m.Type, m.Flags, 1}}
 	h.u32(uint32(len(body.b)))
@@ -117,6 +145,9 @@ func (m *Message) Marshal(serial uint32) ([]byte, error) {
 		return nil, err
 	}
 	h.pad(8)
+	if len(h.b)+len(body.b) > maxMessage {
+		return nil, errors.New("dbus: message too long")
+	}
 	return append(h.b, body.b...), nil
 }
 
@@ -206,6 +237,8 @@ func (m *Message) readField(f []any) {
 		m.Sender = s
 	case fieldSignature:
 		m.Sig = s
+	case fieldUnixFDs:
+		m.unixFDs, _ = v.Val.(uint32)
 	}
 }
 
@@ -214,7 +247,7 @@ func (m *Message) readBody(buf []byte, order binary.ByteOrder) error {
 	if err != nil {
 		return err
 	}
-	bd := decoder{b: buf, order: order}
+	bd := decoder{b: buf, order: order, numFDs: m.unixFDs}
 	for _, t := range types {
 		v, err := bd.value(t, 0)
 		if err != nil {
@@ -299,7 +332,10 @@ func alignment(t string) int {
 	return 4
 }
 
-type encoder struct{ b []byte }
+type encoder struct {
+	b      []byte
+	numFDs uint32
+}
 
 func (e *encoder) pad(n int) {
 	for len(e.b)%n != 0 {
@@ -335,6 +371,21 @@ func (e *encoder) value(t string, v any, depth int) error {
 	switch t[0] {
 	case 'y', 'b', 'n', 'q', 'i', 'u', 'x', 't', 'd':
 		return e.number(t, v)
+	case 'h':
+		var idx uint32
+		switch fd := v.(type) {
+		case UnixFD:
+			idx = uint32(fd)
+		case uint32:
+			idx = fd
+		default:
+			return badValue(v, t)
+		}
+		if idx >= e.numFDs {
+			return fmt.Errorf("dbus: unix FD index %d out of range (%d FDs)", idx, e.numFDs)
+		}
+		e.u32(idx)
+		return nil
 	case 's', 'o', 'g':
 		return e.text(t, v)
 	case 'a':
@@ -442,6 +493,16 @@ func (e *encoder) array(t string, v any, depth int) error {
 	elem := t[1:]
 	var items []any
 	switch v := v.(type) {
+	case []byte:
+		if elem != "y" {
+			return badValue(v, t)
+		}
+		if len(v) > maxArray {
+			return errors.New("dbus: array too long")
+		}
+		e.u32(uint32(len(v)))
+		e.b = append(e.b, v...)
+		return nil
 	case []any:
 		items = v
 	case []string:
@@ -463,6 +524,9 @@ func (e *encoder) array(t string, v any, depth int) error {
 		if err := e.value(elem, item, depth+1); err != nil {
 			return err
 		}
+	}
+	if len(e.b)-start > maxArray {
+		return errors.New("dbus: array too long")
 	}
 	binary.LittleEndian.PutUint32(e.b[at:], uint32(len(e.b)-start))
 	return nil
@@ -520,9 +584,10 @@ func (e *encoder) variant(t string, v any, depth int) error {
 }
 
 type decoder struct {
-	b     []byte
-	pos   int
-	order binary.ByteOrder
+	b      []byte
+	pos    int
+	order  binary.ByteOrder
+	numFDs uint32
 }
 
 var errShort = errors.New("dbus: message ends inside a value")
@@ -594,8 +659,17 @@ func (d *decoder) smallInt(t string) (any, error) {
 	case 'i':
 		n, err := d.u32()
 		return int32(n), err
-	case 'u', 'h':
+	case 'u':
 		return d.u32()
+	case 'h':
+		n, err := d.u32()
+		if err != nil {
+			return nil, err
+		}
+		if n >= d.numFDs {
+			return nil, fmt.Errorf("dbus: unix FD index %d out of range (%d FDs)", n, d.numFDs)
+		}
+		return UnixFD(n), nil
 	}
 	return nil, fmt.Errorf("dbus: type %s is not supported", t)
 }

@@ -18,6 +18,16 @@ func moveToTrash(path string) error {
 	if err != nil {
 		return err
 	}
+	if trashInSandbox() {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s: %w", portalTrashSymlinkErrMsg, ErrUnsupported)
+		}
+		return trashFilePortal(abs, info)
+	}
+	return moveToTrashFreeDesktop(abs, info)
+}
+
+func moveToTrashFreeDesktop(abs string, info os.FileInfo) error {
 	itemDev, ok := fileInfoDev(info)
 	if !ok {
 		return errors.New("platform: move to trash: unable to determine filesystem device")

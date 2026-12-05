@@ -40,9 +40,17 @@ import (
 // Settings, where the user can turn it off. Windows is given a value in the
 // user's HKCU\Software\Microsoft\Windows\CurrentVersion\Run key, which
 // Task Manager's Startup apps list shows. Linux and the BSDs are given an
-// XDG autostart entry, $XDG_CONFIG_HOME/autostart/<id>.desktop. The browser
-// has nothing of the kind, and there it returns an error wrapping
-// ErrUnsupported (and errors.ErrUnsupported).
+// XDG autostart entry, $XDG_CONFIG_HOME/autostart/<id>.desktop (or
+// $SNAP_USER_DATA/.config/autostart/<id>.desktop inside a confined Snap).
+// Inside a Flatpak sandbox, SetOpenAtLogin uses the XDG Desktop Portal
+// Background interface (org.freedesktop.portal.Background) for the Flatpak
+// app itself (id is still validated, arguments containing whitespace, quotes,
+// backslashes, control characters, $, or % return ErrUnsupported, and because
+// the portal may show an interactive prompt, UI handlers should call it via
+// ggui.Async); OpenAtLogin returns ErrUnsupported in Flatpak because the
+// portal provides no read-only query API. The browser has nothing of the
+// kind, and there both return an error wrapping ErrUnsupported (and
+// errors.ErrUnsupported).
 func SetOpenAtLogin(id string, enabled bool, args ...string) error {
 	safeID, err := sanitizeLoginID(id)
 	if err != nil {

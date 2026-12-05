@@ -1,4 +1,4 @@
-//go:build (!darwin && !windows) || ios
+//go:build (!darwin && !windows && !((linux && !android) || freebsd || netbsd || openbsd || dragonfly)) || ios
 
 package platform
 

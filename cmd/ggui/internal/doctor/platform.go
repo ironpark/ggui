@@ -354,8 +354,8 @@ func checkXExtensions(r *Report, libs *libIndex) {
 func checkFeaturePrograms(r *Report) {
 	tools := []struct{ names, what, fix string }{
 		{"fc-match", "ggui finds the system's UI fonts with it, and finds none without it", installHint("fontconfig", "fontconfig")},
-		{"zenity kdialog", "native file and message dialogs; without either they report ErrUnsupported", installHint("zenity", "zenity")},
-		{"xdg-open", "OpenURL and Reveal", installHint("xdg-utils", "xdg-utils")},
+		{"zenity kdialog", "message dialogs, and file dialog fallback when XDG Desktop Portal is unavailable", installHint("zenity", "zenity")},
+		{"xdg-open", "fallback for OpenURL and Reveal when XDG Desktop Portal or FileManager1 is unavailable", installHint("xdg-utils", "xdg-utils")},
 	}
 	for _, t := range tools {
 		found := ""

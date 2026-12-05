@@ -17,8 +17,10 @@ import (
 //
 // An empty path, a path containing a NUL byte, or a filesystem root is
 // rejected. Symbolic links (including dangling links) are moved as links
-// rather than followed. If path does not exist, the returned error wraps
-// os.ErrNotExist.
+// rather than followed, except inside Linux sandboxes (Flatpak/Snap) where
+// org.freedesktop.portal.Trash cannot trash a symlink without following it;
+// there MoveToTrash refuses with ErrUnsupported and leaves the link untouched.
+// If path does not exist, the returned error wraps os.ErrNotExist.
 //
 // MoveToTrash never silently falls back to permanent deletion: if the item
 // cannot be moved to the trash (for example, when recycling is unavailable

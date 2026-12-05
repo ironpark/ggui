@@ -22,6 +22,13 @@ const (
 	fdActionPrefix  = "ggui."
 )
 
+// fdSent is what the app keeps of a notification the service shows: what
+// a click on it is answered with.
+type fdSent struct {
+	id, data   string
+	foreground []string // the actions that bring the app forward
+}
+
 // fdOptions are what notifyArgs builds a call from beside the
 // notification.
 type fdOptions struct {

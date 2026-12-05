@@ -120,25 +120,104 @@ func TestReadsBigEndian64(t *testing.T) {
 	}
 }
 
+func TestMarshalByteSliceAndUnixFD(t *testing.T) {
+	pathBytes := append([]byte("/tmp/example"), 0)
+	m := &Message{
+		Type:   MsgCall,
+		Path:   "/p",
+		Member: "M",
+		Sig:    "ayha{sv}",
+		Body: []any{
+			pathBytes,
+			UnixFD(0),
+			[]DictEntry{{Key: "current_folder", Val: Variant{Sig: "ay", Val: pathBytes}}},
+		},
+		FDs: []int{3},
+	}
+	raw, err := m.Marshal(7)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	got, err := ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("ReadMessage: %v", err)
+	}
+	if got.unixFDs != 1 {
+		t.Fatalf("unixFDs header = %d, want 1", got.unixFDs)
+	}
+	if got.Body[1] != UnixFD(0) {
+		t.Fatalf("Body[1] = %#v, want UnixFD(0)", got.Body[1])
+	}
+	gotBytes := got.Body[0].([]any)
+	if len(gotBytes) != len(pathBytes) {
+		t.Fatalf("ay len = %d, want %d", len(gotBytes), len(pathBytes))
+	}
+	for i, b := range pathBytes {
+		if gotBytes[i] != b {
+			t.Fatalf("ay[%d] = %v, want %v", i, gotBytes[i], b)
+		}
+	}
+}
+
 func TestMarshalRejectsWrongValues(t *testing.T) {
 	for _, c := range []struct {
 		sig  string
 		args []any
+		fds  []int
 	}{
-		{"s", []any{1}},
-		{"s", []any{"a\x00b"}},
-		{"u", []any{int32(1)}},
-		{"x", []any{uint64(1)}},
-		{"d", []any{float32(1)}},
-		{"ss", []any{"a"}},
-		{"(us)", []any{[]any{uint32(1)}}},
-		{"v", []any{Variant{"ss", []any{}}}},
-		{"a{", []any{nil}},
+		{"s", []any{1}, nil},
+		{"s", []any{"a\x00b"}, nil},
+		{"u", []any{int32(1)}, nil},
+		{"x", []any{uint64(1)}, nil},
+		{"d", []any{float32(1)}, nil},
+		{"ss", []any{"a"}, nil},
+		{"(us)", []any{[]any{uint32(1)}}, nil},
+		{"v", []any{Variant{"ss", []any{}}}, nil},
+		{"a{", []any{nil}, nil},
+		{"h", []any{UnixFD(0)}, nil},
+		{"h", []any{UnixFD(1)}, []int{3}},
+		{"v", []any{Variant{"h", UnixFD(0)}}, nil},
 	} {
-		m := &Message{Type: MsgCall, Path: "/", Member: "M", Sig: c.sig, Body: c.args}
+		m := &Message{Type: MsgCall, Path: "/", Member: "M", Sig: c.sig, Body: c.args, FDs: c.fds}
 		if _, err := m.Marshal(1); err == nil {
-			t.Errorf("Marshal of %v as %q succeeded", c.args, c.sig)
+			t.Errorf("Marshal of %v as %q (fds=%v) succeeded", c.args, c.sig, c.fds)
 		}
+	}
+}
+
+func TestMarshalSenderAndDecodeBadUnixFDIndex(t *testing.T) {
+	m := &Message{Type: MsgSignal, Path: "/p", Interface: "org.test", Member: "Sig", Sender: ":1.99"}
+	raw, err := m.Marshal(5)
+	if err != nil {
+		t.Fatalf("Marshal with Sender: %v", err)
+	}
+	got, err := ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("ReadMessage: %v", err)
+	}
+	if got.Sender != ":1.99" {
+		t.Fatalf("Sender = %q, want :1.99", got.Sender)
+	}
+
+	// Validly marshal a message with 1 FD, then patch the 'h' body value to index 1 (out of range).
+	fdMsg := &Message{Type: MsgCall, Path: "/p", Member: "M", Sig: "h", Body: []any{UnixFD(0)}, FDs: []int{3}}
+	rawFD, err := fdMsg.Marshal(6)
+	if err != nil {
+		t.Fatalf("Marshal FD: %v", err)
+	}
+	binary.LittleEndian.PutUint32(rawFD[len(rawFD)-4:], 1)
+	if _, err := ReadMessage(bytes.NewReader(rawFD)); err == nil {
+		t.Fatal("ReadMessage accepted out-of-range unix FD index")
+	}
+}
+
+func TestMarshalRejectsOversizedArray(t *testing.T) {
+	// Zero-cost check via encoder directly with a synthetic huge slice cap/len would allocate 64MiB,
+	// so allocate maxArray+1 bytes once to verify the fast-path guard.
+	oversized := make([]byte, maxArray+1)
+	m := &Message{Type: MsgCall, Path: "/p", Member: "M", Sig: "ay", Body: []any{oversized}}
+	if _, err := m.Marshal(1); err == nil {
+		t.Fatal("Marshal accepted []byte > maxArray")
 	}
 }
 

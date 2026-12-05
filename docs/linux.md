@@ -54,12 +54,24 @@ its core `wl_*_interface` symbols directly with Mesa EGL and Vulkan WSI;
 bundling a separate copy causes symbol/struct mismatches and crashes at
 runtime.
 
-The app also runs programs for some features, and does without the
-feature when one is missing: `fc-match` (fontconfig) to find the system's
-UI fonts, `zenity` or `kdialog` for file and message dialogs, and
-`xdg-open` for `platform.OpenURL` and `platform.Reveal`. The packages do not
-depend on them; desktops have them. `ggui doctor`, run on the Linux machine,
-checks for all of this.
+For desktop integration on the session D-Bus, ggui prefers XDG Desktop Portal
+for file dialogs (`org.freedesktop.portal.FileChooser`) and opening/revealing
+files and URLs (`org.freedesktop.portal.OpenURI`, falling back to
+`org.freedesktop.FileManager1` for reveal). Notifications use
+`org.freedesktop.Notifications` directly on unsandboxed hosts and
+`org.freedesktop.portal.Notification` inside Flatpak/Snap sandboxes (or as a
+fallback when `org.freedesktop.Notifications` is unavailable). Inside sandboxes,
+`platform.MoveToTrash` uses `org.freedesktop.portal.Trash` (Flatpak/Snap), and
+in Flatpak `platform.SetOpenAtLogin` uses `org.freedesktop.portal.Background`
+(while Snap uses `$SNAP_USER_DATA/.config/autostart`).
+The app also runs helper programs for some features, and does without the
+feature when both D-Bus services and fallbacks are missing: `fc-match`
+(fontconfig) to find the system's UI fonts, `zenity` or `kdialog` for
+message dialogs (which have no portal) and as a fallback for file dialogs
+when XDG Desktop Portal is unavailable, and `xdg-open` as a fallback for
+`platform.OpenURL` and `platform.Reveal`. The packages do not depend on
+them; desktops have them. `ggui doctor`, run on the Linux machine, checks
+the display environment, shared libraries, and those CLI helper programs.
 
 ### X11 and Wayland
 

@@ -4,26 +4,20 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"sync"
 
 	"github.com/ironpark/ggui/internal/platform/dbus"
+	"github.com/ironpark/ggui/internal/platform/portal"
 )
 
-// Linux and the BSDs post to the freedesktop notification service, which
-// the desktop runs on the user's session bus, through a connection of the
-// package's own: see dbus_wire.go for why not a library. The service
-// knows a notification by a number it hands back, which a later one
-// replaces by and which its signals name.
-
-// fdSent is what the app keeps of a notification the service shows: what
-// a click on it is answered with.
-type fdSent struct {
-	id, data   string
-	foreground []string // the actions that bring the app forward
-}
+// Linux and the BSDs post notifications over the user's D-Bus session bus,
+// using org.freedesktop.portal.Notification inside Flatpak/Snap sandboxes
+// (or when org.freedesktop.Notifications is unavailable) and the freedesktop
+// Desktop Notifications service directly on unsandboxed hosts.
 
 // fdEarly holds signals that arrived for a notification number while a Notify
 // call was still in flight (before post recorded the returned number in sent).
@@ -38,7 +32,8 @@ var fd struct {
 	sync.Mutex
 	conn     *dbus.Conn
 	failed   error               // the reason the bus could not be reached
-	markup   bool                // the service reads markup in the body
+	portal   *portalNotifier     // non-nil when connected via org.freedesktop.portal.Notification
+	markup   bool                // the freedesktop service reads markup in the body
 	ids      map[string]uint32   // a notification's ID to the service's number
 	sent     map[uint32]fdSent   // the service's number to the notification
 	inFlight int                 // active Notify calls awaiting their reply
@@ -63,46 +58,130 @@ func check() error {
 }
 
 // connect connects to the session bus, once it is first needed and again
-// after a connection ended, and asks for the service's signals. A bus that
-// cannot be reached is not tried again: Post says so from then on.
-func connect() (*dbus.Conn, error) {
+// after a connection ended, and selects either org.freedesktop.portal.Notification
+// or org.freedesktop.Notifications. A bus that cannot be reached is not tried
+// again: Post says so from then on.
+func connect() (*dbus.Conn, *portalNotifier, error) {
 	fd.Lock()
 	conn := fd.conn
+	pn := fd.portal
 	fd.Unlock()
 	if conn != nil && conn.Err() == nil {
-		return conn, nil
+		return conn, pn, nil
 	}
 	conn, err := dbus.Dial(busPath(), onSignal)
 	if err != nil {
 		fd.Lock()
 		fd.failed = err
 		fd.Unlock()
-		return nil, fmt.Errorf("%w: the D-Bus session bus: %w", ErrUnavailable, err)
+		return nil, nil, fmt.Errorf("%w: the D-Bus session bus: %w", ErrUnavailable, err)
 	}
-	rule := "type='signal',sender='" + fdService + "',path='" + fdPath + "',interface='" + fdService + "'"
-	if err := conn.AddMatch(context.Background(), rule); err != nil {
-		conn.CloseWithError(err)
-		return nil, err
+
+	appID := options().AppID
+	usePortal := func(p *portalNotifier) (*dbus.Conn, *portalNotifier, error) {
+		fd.Lock()
+		fd.conn, fd.failed, fd.portal, fd.markup = conn, nil, p, false
+		fd.ids, fd.sent, fd.early = nil, nil, nil
+		fd.Unlock()
+		return conn, p, nil
 	}
-	markup := false
-	if r, err := conn.Call(context.Background(), fdService, fdPath, fdService, "GetCapabilities", ""); err == nil && len(r.Body) == 1 {
+	useDirect := func(markup bool) (*dbus.Conn, *portalNotifier, error) {
+		rule := "type='signal',sender='" + fdService + "',path='" + fdPath + "',interface='" + fdService + "'"
+		matchCtx, cancel := context.WithTimeout(context.Background(), portal.DefaultCallTimeout)
+		err := conn.AddMatch(matchCtx, rule)
+		cancel()
+		if err != nil {
+			conn.CloseWithError(err)
+			return nil, nil, wrapNotifyConnectErr(err)
+		}
+		fd.Lock()
+		fd.conn, fd.failed, fd.portal, fd.markup = conn, nil, nil, markup
+		fd.ids, fd.sent = map[string]uint32{}, map[uint32]fdSent{}
+		fd.early = nil
+		fd.Unlock()
+		return conn, nil, nil
+	}
+
+	if portal.InSandbox() {
+		p, perr := newPortalNotifier(context.Background(), conn, appID)
+		if perr == nil {
+			return usePortal(p)
+		}
+		if portal.IsDenied(perr) {
+			conn.CloseWithError(perr)
+			return nil, nil, fmt.Errorf("%w: %w", ErrDenied, perr)
+		}
+		if !portal.IsUnavailable(perr) {
+			conn.CloseWithError(perr)
+			return nil, nil, perr
+		}
+		// Portal is unavailable; try direct service once as a last resort.
+		markup, capErr := probeFreeDesktopService(conn)
+		if capErr != nil {
+			conn.CloseWithError(capErr)
+			return nil, nil, wrapNotifyConnectErr(capErr)
+		}
+		return useDirect(markup)
+	}
+
+	// Unsandboxed host: prefer direct org.freedesktop.Notifications and fall
+	// back to org.freedesktop.portal.Notification only when direct is absent.
+	markup, capErr := probeFreeDesktopService(conn)
+	if capErr == nil {
+		return useDirect(markup)
+	}
+	if portal.IsDenied(capErr) {
+		conn.CloseWithError(capErr)
+		return nil, nil, fmt.Errorf("%w: %w", ErrDenied, capErr)
+	}
+	if !portal.IsUnavailable(capErr) {
+		conn.CloseWithError(capErr)
+		return nil, nil, capErr
+	}
+	p, perr := newPortalNotifier(context.Background(), conn, appID)
+	if perr == nil {
+		return usePortal(p)
+	}
+	conn.CloseWithError(perr)
+	return nil, nil, wrapNotifyConnectErr(perr)
+}
+
+func wrapNotifyConnectErr(err error) error {
+	if portal.IsDenied(err) {
+		return fmt.Errorf("%w: %w", ErrDenied, err)
+	}
+	if portal.IsUnavailable(err) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return err
+}
+
+func probeFreeDesktopService(conn *dbus.Conn) (markup bool, err error) {
+	callCtx, cancel := context.WithTimeout(context.Background(), portal.DefaultCallTimeout)
+	defer cancel()
+	r, err := conn.Call(callCtx, fdService, fdPath, fdService, "GetCapabilities", "")
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return false, fmt.Errorf("%w: %w", portal.ErrUnavailable, err)
+		}
+		return false, err
+	}
+	if len(r.Body) == 1 {
 		caps, _ := r.Body[0].([]any)
 		markup = slices.Contains(caps, any("body-markup"))
 	}
-	fd.Lock()
-	fd.conn, fd.failed, fd.markup = conn, nil, markup
-	fd.ids, fd.sent = map[string]uint32{}, map[uint32]fdSent{}
-	fd.early = nil
-	fd.Unlock()
-	return conn, nil
+	return markup, nil
 }
 
 func post(n Notification) error {
-	conn, err := connect()
+	conn, pn, err := connect()
 	if err != nil {
 		return err
 	}
 	o := options()
+	if pn != nil {
+		return pn.post(context.Background(), n, o)
+	}
 	name := o.AppName
 	if name == "" {
 		name = o.AppID
@@ -174,9 +253,16 @@ func finishPost(fo fdOptions, n Notification, num uint32, sent fdSent) *fdEarly 
 
 func remove(id string) {
 	fd.Lock()
+	pn := fd.portal
 	num, ok := fd.ids[id]
 	conn := fd.conn
 	fd.Unlock()
+	if pn != nil {
+		if err := pn.remove(context.Background(), id); err != nil {
+			Report(err)
+		}
+		return
+	}
 	if !ok || conn == nil {
 		return
 	}
@@ -193,7 +279,7 @@ func remove(id string) {
 
 // permission: the service asks nobody.
 func permission(fn func(bool)) {
-	_, err := connect()
+	_, _, err := connect()
 	go fn(err == nil)
 }
 
@@ -201,7 +287,19 @@ func permission(fn func(bool)) {
 // NotificationClosed for a notification that went, which this app then
 // forgets.
 func onSignal(m *dbus.Message) {
-	if m.Type != dbus.MsgSignal || m.Path != fdPath || m.Interface != fdService || len(m.Body) != 2 {
+	if m == nil || m.Type != dbus.MsgSignal {
+		return
+	}
+	fd.Lock()
+	pn := fd.portal
+	fd.Unlock()
+	if pn != nil {
+		if resp, ok := pn.handleSignal(m); ok {
+			respond(resp)
+		}
+		return
+	}
+	if m.Path != fdPath || m.Interface != fdService || len(m.Body) != 2 {
 		return
 	}
 	num, _ := m.Body[0].(uint32)

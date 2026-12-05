@@ -497,7 +497,7 @@ registered.
 | --- | --- |
 | macOS | A LaunchAgent, `~/Library/LaunchAgents/<id>.plist`, with `RunAtLoad` and the path and arguments in `ProgramArguments`. It takes effect from the next login, and System Settings lists it under Login Items. |
 | Windows | A value named `<id>` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, holding the quoted path followed by the arguments, quoted as `syscall.EscapeArg` quotes them. An entry the user turned off in Task Manager counts as off, and `SetOpenAtLogin` turns it back on. |
-| Linux and BSD | An XDG autostart entry, `$XDG_CONFIG_HOME/autostart/<id>.desktop` (`~/.config/autostart` by default), whose `Exec` quotes the path and each argument as the Desktop Entry specification says, a `%` doubled. |
+| Linux and BSD | An XDG autostart entry, `$XDG_CONFIG_HOME/autostart/<id>.desktop` (`~/.config/autostart` by default, or `$SNAP_USER_DATA/.config/autostart/<id>.desktop` inside a confined Snap), whose `Exec` quotes the path and each argument as the Desktop Entry specification says, a `%` doubled. Inside a Flatpak sandbox, `SetOpenAtLogin` calls `org.freedesktop.portal.Background` (`OpenAtLogin` returns `platform.ErrUnsupported`, arguments with whitespace/quotes/backslashes/`$`/`%` return `platform.ErrUnsupported`, and UI handlers should call `SetOpenAtLogin` via `ggui.Async` because the portal may prompt). |
 | Browser | Unsupported: both return an error wrapping `platform.ErrUnsupported` (and `errors.ErrUnsupported`). |
 
 The files are written whole through a temporary file renamed over the old one.
@@ -597,14 +597,17 @@ nothing, since that needs a COM activator registered for the id, which ggui
 does not register. A toast is known by its tag, the `ID`, so `Group` is not
 used on Windows.
 
-On Linux and the BSDs the notification goes to `org.freedesktop.Notifications`
-on the session bus, through a D-Bus client of ggui's own: the title as the
-summary, the main window's title as the app name, and the
-[app's id](#the-apps-id) as the `desktop-entry` hint, the name of the desktop
-file the Linux package installs, from which the desktop shows the app's icon.
-A later notification with the same ID replaces the one shown by this run, and
-a body is escaped for a service that reads markup in it. Without a session
-bus, `Notify` returns `ErrNotificationsUnavailable`.
+On Linux and the BSDs, notifications go to `org.freedesktop.Notifications`
+on the session bus on unsandboxed hosts, and to
+`org.freedesktop.portal.Notification` (v1/v2) inside Flatpak/Snap sandboxes
+(or as a fallback when `org.freedesktop.Notifications` is unavailable), through
+a D-Bus client of ggui's own: the title as the summary, the main window's title
+as the app name, and the [app's id](#the-apps-id) as the `desktop-entry` hint
+(or registered via `org.freedesktop.host.portal.Registry` on portal fallback),
+from which the desktop shows the app's icon. A later notification with the same
+ID replaces the one shown by this run, and on `org.freedesktop.Notifications`
+a body is escaped for a service that reads markup in it. Without a session bus,
+`Notify` returns `ErrNotificationsUnavailable`.
 
 Under `ggui dev`'s viewer the app posts its notifications itself, as the
 process on the same desktop that it is; nothing goes through the viewer.
@@ -697,7 +700,7 @@ store directly), calls return an error wrapping `keychain.ErrUnavailable`.
 | `App.OnOpenURL` / `App.OnOpenFiles` | Apple Events (`GURL`/`odoc`) | `os.Args` + `SingleInstance` | `os.Args`/`%U` + `SingleInstance` | No-op |
 | `App.GlobalShortcut` | Carbon `RegisterEventHotKey` | `RegisterHotKey` | X11 `GrabKey` (No on Wayland) | No (`ErrUnsupported`) |
 | `App.SetBadge` / `Window.SetProgress` | Dock tile badge & bar | `ITaskbarList3` overlay & bar | `LauncherEntry` D-Bus signal | No-op |
-| `platform.MoveToTrash` | `NSFileManager.trashItemAtURL:` | `IFileOperation` (recycle-only) | FreeDesktop Trash Spec 1.0 | No (`ErrUnsupported`) |
+| `platform.MoveToTrash` | `NSFileManager.trashItemAtURL:` | `IFileOperation` (recycle-only) | FreeDesktop Trash Spec 1.0 (Portal `Trash` in sandbox) | No (`ErrUnsupported`) |
 | `platform.PreventSleep` | IOKit `IOPMAssertion` | `PowerCreateRequest` | Portal / GNOME / ScreenSaver D-Bus | No (`ErrUnsupported`) |
 | `SystemPowerSource` / `App.OnPowerEvent` | IOKit / NSWorkspace | `WM_POWERBROADCAST` / WTS | `login1` / `UPower` / ScreenSaver D-Bus | No-op (`PowerUnknown`) |
 | `platform.AppDirs` / `ggui.AppDirs` | `~/Library/...` | `%APPDATA%` / `%LOCALAPPDATA%` | XDG Base Directory Spec | No (`ErrUnsupported`) |
@@ -705,7 +708,7 @@ store directly), calls return an error wrapping `keychain.ErrUnavailable`.
 | `Window.Authenticate` / `platform.Authenticator` | Touch ID / passcode (`LAContext`) | Windows Hello (Win11 22000+) | No (`ErrUnsupported`) | No (`ErrUnsupported`) |
 | `StartFileDrag` / `Window.StartFileDrag` | `NSDraggingSession` (copy) | `SHDoDragDrop` (copy) | X11 XDND v5 (copy) | No (`ErrUnsupported`) |
 | `platform.SystemLanguages` | Yes | Yes | Environment | `navigator.languages` |
-| `platform.SetOpenAtLogin` | LaunchAgent | `Run` key | XDG autostart | No |
-| `Notify` | UserNotifications in a bundle, else `osascript` | Toasts | freedesktop service over D-Bus | Notification API |
-| `platform.OpenURL` | `open` | Default handler | `xdg-open` | New tab |
-| `platform.Reveal` | Selected in Finder | Selected in Explorer | FileManager1 over D-Bus, else the folder | No |
+| `platform.SetOpenAtLogin` | LaunchAgent | `Run` key | XDG autostart (Portal `Background` in Flatpak) | No |
+| `Notify` | UserNotifications in a bundle, else `osascript` | Toasts | freedesktop service / Portal `Notification` over D-Bus | Notification API |
+| `platform.OpenURL` | `open` | Default handler | Portal `OpenURI`, else `xdg-open` | New tab |
+| `platform.Reveal` | Selected in Finder | Selected in Explorer | Portal `OpenDirectory` / FileManager1 over D-Bus, else the folder | No |

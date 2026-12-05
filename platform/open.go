@@ -3,14 +3,12 @@
 package platform
 
 import (
-	"context"
 	"fmt"
 	"net/url"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 )
 
 // OpenURL hands url to the desktop: a web address opens in the default
@@ -29,7 +27,7 @@ func OpenURL(url string) error {
 	case "windows":
 		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
 	case "linux", "freebsd", "openbsd", "netbsd", "dragonfly":
-		cmd = exec.Command("xdg-open", url)
+		return openURLFreedesktop(url)
 	default:
 		return ErrUnsupported
 	}
@@ -43,8 +41,8 @@ func OpenURL(url string) error {
 
 // Reveal shows path in the desktop's file manager: selected in a Finder
 // window on macOS and an Explorer window on Windows. Elsewhere it asks the
-// file manager over D-Bus to select it, as file managers that follow the
-// freedesktop.org FileManager1 interface do, and opens the folder holding
+// XDG Desktop Portal (OpenURI.OpenDirectory) or file manager over D-Bus
+// (freedesktop.org FileManager1) to select it, and opens the folder holding
 // it when none answers. It returns once the desktop has the request.
 func Reveal(path string) error {
 	if path == "" || strings.HasPrefix(path, "-") {
@@ -61,19 +59,7 @@ func Reveal(path string) error {
 	case "windows":
 		cmd = explorerSelect(abs)
 	case "linux", "freebsd", "openbsd", "netbsd", "dragonfly":
-		uri := revealFileURI(abs)
-		dir := filepath.Dir(abs)
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			err := exec.CommandContext(ctx, "dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.FileManager1",
-				"/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems",
-				"array:string:"+uri, "string:").Run()
-			if err != nil {
-				_ = OpenURL(dir)
-			}
-		}()
-		return nil
+		return revealFreedesktop(abs)
 	default:
 		return ErrUnsupported
 	}

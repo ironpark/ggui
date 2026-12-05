@@ -10,8 +10,10 @@
 // macOS the panel is a sheet attached to the app's window; on Windows it
 // is a modal dialog. Both run on the window's thread, so the window stops
 // repainting while one is up, which is how a modal dialog behaves on those
-// platforms. Elsewhere the panel is the zenity or kdialog program, found on
-// PATH; where neither is, every call returns ErrUnsupported.
+// platforms. On Linux and the BSDs, file dialogs prefer XDG Desktop Portal
+// (org.freedesktop.portal.FileChooser) over the session D-Bus and fall back
+// to zenity or kdialog on PATH; message dialogs use zenity or kdialog. Where
+// neither portal nor helper is available, the call returns ErrUnsupported.
 //
 // A dialog is reached through the Host: App.Dialogs is the platform's
 // picker, and Probe.Dialogs a StubFilePicker, so code written against Host
