@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/config"
 	"github.com/ironpark/ggui/cmd/ggui/internal/linux"
@@ -168,6 +169,9 @@ func TestRPM(t *testing.T) {
 			if r.Name != "hello-world" || r.Version != "1.2.0" || r.Release != "1" || r.Arch != arch.rpm || r.Summary != "Says hello" || r.License != "MIT" {
 				t.Errorf("header: %+v", r)
 			}
+			if r.BuildHost != "localhost" {
+				t.Errorf("BuildHost = %q, want %q", r.BuildHost, "localhost")
+			}
 			for _, d := range config.DefaultDependsRPM {
 				if !slices.Contains(r.Requires, d) {
 					t.Errorf("requires %v, not %s", r.Requires, d)
@@ -218,6 +222,66 @@ func TestPackageOddVersion(t *testing.T) {
 	}
 	if r.Version != "1.2.0~rc.1" {
 		t.Errorf("rpm version %q", r.Version)
+	}
+}
+
+func TestRPMReproducibleWithSourceDateEpoch(t *testing.T) {
+	t.Setenv("SOURCE_DATE_EPOCH", " 1700000000\n")
+	a := app()
+
+	tree1 := tree(t, a)
+	t1 := time.Date(2021, 3, 4, 5, 6, 7, 0, time.UTC)
+	_ = filepath.WalkDir(tree1, func(p string, _ fs.DirEntry, err error) error {
+		if err == nil {
+			_ = os.Chtimes(p, t1, t1)
+		}
+		return nil
+	})
+	rpm1Path := mk(t, linux.Package{
+		App:        a,
+		Tree:       tree1,
+		Depends:    config.DefaultDependsRPM,
+		Recommends: config.DefaultWaylandRecommendsRPM,
+		OutDir:     t.TempDir(),
+	}, "rpm")
+
+	tree2 := tree(t, a)
+	t2 := time.Date(2025, 11, 12, 13, 14, 15, 0, time.UTC)
+	_ = filepath.WalkDir(tree2, func(p string, _ fs.DirEntry, err error) error {
+		if err == nil {
+			_ = os.Chtimes(p, t2, t2)
+		}
+		return nil
+	})
+	rpm2Path := mk(t, linux.Package{
+		App:        a,
+		Tree:       tree2,
+		Depends:    config.DefaultDependsRPM,
+		Recommends: config.DefaultWaylandRecommendsRPM,
+		OutDir:     t.TempDir(),
+	}, "rpm")
+
+	r, err := linuxtest.ReadRPM(rpm1Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.BuildHost != "localhost" {
+		t.Errorf("BuildHost = %q, want localhost", r.BuildHost)
+	}
+	if r.BuildTime != 1700000000 {
+		t.Errorf("BuildTime = %d, want 1700000000", r.BuildTime)
+	}
+
+	b1, err := os.ReadFile(rpm1Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := os.ReadFile(rpm2Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(b1, b2) {
+		t.Fatalf("RPM builds with identical inputs and SOURCE_DATE_EPOCH produced different bytes (%d vs %d bytes)", len(b1), len(b2))
 	}
 }
 

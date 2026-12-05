@@ -169,10 +169,11 @@ func (b *DevBundle) NeedsRefresh(changedPaths []string) bool {
 
 // Stage ensures <Name>.dev.app exists with up-to-date Info.plist, PkgInfo and
 // AppIcon.icns, atomically replaces Contents/MacOS/<Executable> with srcBinary
-// (creating a fresh inode so Apple Silicon AMFI never serves a stale vnode
-// code signature), and re-signs the bundle. It returns the executable path
-// inside the bundle to launch directly via proc.Start.
-func (b *DevBundle) Stage(ctx context.Context, srcBinary string) (exePath string, warnings []string, err error) {
+// and any companion helpers into Contents/MacOS/<helper> (creating fresh inodes
+// so Apple Silicon AMFI never serves a stale vnode code signature), and
+// re-signs the bundle. It returns the executable path inside the bundle to
+// launch directly via proc.Start.
+func (b *DevBundle) Stage(ctx context.Context, srcBinary string, helpers ...string) (exePath string, warnings []string, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -210,15 +211,30 @@ func (b *DevBundle) Stage(ctx context.Context, srcBinary string) (exePath string
 		return "", warnings, err
 	}
 
-	removeStrays(macosDir, b.spec.Executable)
+	keep := make([]string, 1, 1+len(helpers))
+	keep[0] = b.spec.Executable
+	for _, h := range helpers {
+		base := filepath.Base(h)
+		if base == b.spec.Executable {
+			return "", warnings, fmt.Errorf("bundled helper %q conflicts with main executable %q", base, b.spec.Executable)
+		}
+		keep = append(keep, base)
+	}
+	removeStrays(macosDir, keep...)
 
-	// Atomically place the executable with a fresh inode (temp file + rename).
+	// Atomically place the executable and any helpers with fresh inodes (temp file + rename).
 	exePath = filepath.Join(macosDir, b.spec.Executable)
 	if err := stageExecutable(exePath, srcBinary); err != nil {
 		return "", warnings, err
 	}
+	for _, h := range helpers {
+		dst := filepath.Join(macosDir, filepath.Base(h))
+		if err := stageExecutable(dst, h); err != nil {
+			return "", warnings, err
+		}
+	}
 
-	// Re-sign the bundle cleanly so _CodeSignature matches the new binary.
+	// Re-sign the bundle cleanly so _CodeSignature matches the new binaries.
 	if err := b.signFn(ctx, b.signing, app, true, b.spec.ID); err != nil {
 		return "", warnings, err
 	}
@@ -256,12 +272,12 @@ func writeIfChanged(path string, data []byte) error {
 	return os.WriteFile(path, data, 0o644) //nolint:gosec // G703: the path is the CLI user's own argument or build output
 }
 
-// removeStrays removes every entry of macosDir but the executable, so
-// codesign only sees the main executable.
-func removeStrays(macosDir, executable string) {
+// removeStrays removes every entry of macosDir except the kept executables, so
+// codesign only sees the staged executables.
+func removeStrays(macosDir string, keep ...string) {
 	if entries, err := os.ReadDir(macosDir); err == nil {
 		for _, e := range entries {
-			if e.Name() != executable {
+			if !slices.Contains(keep, e.Name()) {
 				_ = os.RemoveAll(filepath.Join(macosDir, e.Name()))
 			}
 		}

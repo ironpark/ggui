@@ -6,13 +6,23 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
 	"github.com/ironpark/ggui/cmd/ggui/internal/watch"
 )
 
+// Companion describes a companion Go main package from [[build.binaries]]
+// compiled alongside the application during ggui dev.
+type Companion struct {
+	Name    string
+	Package string
+	Tags    []string
+	LDFlags string
+}
+
 // WatchSet returns the paths a change to which should rebuild the app: the files of
-// every package it is built from that lives in a module being edited (the
+// every package it (or any companion binary) is built from that lives in a module being edited (the
 // main module, a workspace module or one replaced by a directory, never
 // the read-only module cache or the standard library), each such
 // package's directory, so that a file added to it is seen, the go.mod and
@@ -23,10 +33,50 @@ import (
 //
 // The set follows the build: GOOS, GOARCH and the tags decide which files
 // a package is made of, so the listing is made with the dev build's.
-func WatchSet(ctx context.Context, lo gotool.ListOptions, pkg string, extra []string, ig *watch.Ignore) ([]string, error) {
-	pkgs, err := gotool.Deps(ctx, lo, pkg)
+func WatchSet(ctx context.Context, lo gotool.ListOptions, pkg string, extra []string, ig *watch.Ignore, companions ...Companion) ([]string, error) {
+	sameTags := []string{pkg}
+	type tagGroup struct {
+		tags []string
+		pkgs []string
+	}
+	var groups []tagGroup
+	for _, c := range companions {
+		cp := strings.TrimSpace(c.Package)
+		if cp == "" {
+			continue
+		}
+		if slices.Equal(c.Tags, lo.Tags) {
+			if !slices.Contains(sameTags, cp) {
+				sameTags = append(sameTags, cp)
+			}
+			continue
+		}
+		placed := false
+		for i := range groups {
+			if slices.Equal(groups[i].tags, c.Tags) {
+				if !slices.Contains(groups[i].pkgs, cp) {
+					groups[i].pkgs = append(groups[i].pkgs, cp)
+				}
+				placed = true
+				break
+			}
+		}
+		if !placed {
+			groups = append(groups, tagGroup{tags: slices.Clone(c.Tags), pkgs: []string{cp}})
+		}
+	}
+	pkgs, err := gotool.Deps(ctx, lo, sameTags...)
 	if err != nil {
 		return nil, err
+	}
+	for _, g := range groups {
+		glo := lo
+		glo.Tags = g.tags
+		more, err := gotool.Deps(ctx, glo, g.pkgs...)
+		if err != nil {
+			return nil, err
+		}
+		pkgs = append(pkgs, more...)
 	}
 	seen := map[string]bool{}
 	var out []string

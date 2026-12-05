@@ -59,12 +59,10 @@ func ComboboxMultiple[T comparable](values ggui.Binding[[]T]) *ComboboxMultipleW
 	property.Require(values, "ComboboxMultiple")
 	c := &ComboboxMultipleWidget[T]{values: values, label: sprint[T], query: ggui.State("")}
 	c.input = widget.TextInput(c.query).MinWidth(0)
-	c.input.OnKey(c.handleKey).OnChange(func(string) { c.open() }).OnCommit(func(string) {
+	c.input.OnKey(c.handleKey).OnChange(func(string) { c.open() }).OnBlur(func(string) {
 		// Leaving the input closes the list and drops what was typed.
-		if !c.input.Focused() {
-			c.popup.SetOpen(false)
-			c.query.Set("")
-		}
+		c.popup.SetOpen(false)
+		c.query.Set("")
 	})
 	c.input.OnDescribe(c.describe).OnAction(c.Act)
 	c.search = Command(c.query).Height(comboboxListHeight)

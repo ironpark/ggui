@@ -5,10 +5,13 @@ package macos
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/machosign"
+	"github.com/ironpark/zapp/pkg/plist"
 	zmacos "github.com/ironpark/zapp/pkg/signing/macos"
 )
 
@@ -51,6 +54,11 @@ func signDevPath(ctx context.Context, ds DevSigning, path string, isBundle bool,
 			Entitlements: ents,
 		})
 	}
+	if isBundle {
+		if err := signNestedKeychain(ctx, ds, path); err != nil {
+			return err
+		}
+	}
 	args := []string{"--force", "--sign", ds.Target, "--timestamp=none"}
 	if !isBundle && identifier != "" {
 		args = append(args, "--identifier", identifier)
@@ -59,6 +67,34 @@ func signDevPath(ctx context.Context, ds DevSigning, path string, isBundle bool,
 		args = append(args, "--entitlements", ds.Entitlements)
 	}
 	args = append(args, path)
+	return runCodesign(ctx, ds.Display, args...)
+}
+
+func signNestedKeychain(ctx context.Context, ds DevSigning, app string) error {
+	contents := filepath.Join(app, "Contents")
+	var mainExe string
+	if info, err := os.ReadFile(filepath.Join(contents, "Info.plist")); err == nil {
+		if d, err := plist.ParseDict(info); err == nil {
+			mainExe, _ = d["CFBundleExecutable"].(string)
+		}
+	}
+	macosDir := filepath.Join(contents, "MacOS")
+	entries, err := os.ReadDir(macosDir)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		if e.IsDir() || e.Name() == mainExe {
+			continue
+		}
+		if err := runCodesign(ctx, ds.Display, "--force", "--sign", ds.Target, "--timestamp=none", filepath.Join(macosDir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runCodesign(ctx context.Context, display string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "codesign", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -68,9 +104,9 @@ func signDevPath(ctx context.Context, ds DevSigning, path string, isBundle bool,
 			hint = "; keychain may be locked (unlock it with `security unlock-keychain` or pass --sign - to sign ad hoc)"
 		}
 		if msg != "" {
-			return fmt.Errorf("codesign %s: %s%s", ds.Display, msg, hint)
+			return fmt.Errorf("codesign %s: %s%s", display, msg, hint)
 		}
-		return fmt.Errorf("codesign %s: %w%s", ds.Display, err, hint)
+		return fmt.Errorf("codesign %s: %w%s", display, err, hint)
 	}
 	return nil
 }

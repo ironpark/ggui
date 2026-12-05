@@ -29,7 +29,7 @@ type fakeBundler struct {
 
 func (b *fakeBundler) Dir() string { return b.dir }
 
-func (b *fakeBundler) Stage(_ context.Context, src string) (string, []string, error) {
+func (b *fakeBundler) Stage(_ context.Context, src string, helpers ...string) (string, []string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.stageCalls = append(b.stageCalls, src)
@@ -42,30 +42,42 @@ func (b *fakeBundler) Stage(_ context.Context, src string) (string, []string, er
 		name += ".exe"
 	}
 	dst := filepath.Join(appDir, name)
-	in, err := os.Open(src)
-	if err != nil {
+	if err := copyFakeStaged(dst, src); err != nil {
 		return "", nil, err
 	}
-	defer in.Close()
-	tmp, err := os.CreateTemp(appDir, ".stage-*")
+	for _, h := range helpers {
+		if err := copyFakeStaged(filepath.Join(appDir, filepath.Base(h)), h); err != nil {
+			return "", nil, err
+		}
+	}
+	b.stagedPaths = append(b.stagedPaths, dst)
+	b.refresh = false
+	return dst, nil, nil
+}
+
+func copyFakeStaged(dst, src string) error {
+	in, err := os.Open(src)
 	if err != nil {
-		return "", nil, err
+		return err
+	}
+	defer in.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".stage-*")
+	if err != nil {
+		return err
 	}
 	tmpName := tmp.Name()
 	if _, err := io.Copy(tmp, in); err != nil {
 		tmp.Close()
 		os.Remove(tmpName)
-		return "", nil, err
+		return err
 	}
 	tmp.Chmod(0o755)
 	tmp.Close()
 	if err := os.Rename(tmpName, dst); err != nil {
 		os.Remove(tmpName)
-		return "", nil, err
+		return err
 	}
-	b.stagedPaths = append(b.stagedPaths, dst)
-	b.refresh = false
-	return dst, nil, nil
+	return nil
 }
 
 func (b *fakeBundler) SignBinary(_ context.Context, exe string) error {
@@ -283,6 +295,75 @@ func TestNativeRemoteDoesNotMutateViewerBundle(t *testing.T) {
 	})
 	if stages, _ := b.counts(); stages != 1 {
 		t.Errorf("after viewerLost fallback: stages=%d, want 1", stages)
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run = %v", err)
+	}
+}
+
+// When a Bundler is active in --display=window mode, companion binaries are
+// staged inside App.dev.app/Contents/MacOS/<name> alongside the main executable
+// AND prepended to PATH.
+func TestNativeWindowBundleStagesCompanions(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the go command")
+	}
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFLAGS", "")
+
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module app\n\ngo 1.24\n"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "cmd", "app"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "cmd", "helperd"), 0o755)
+	os.WriteFile(filepath.Join(dir, "cmd", "helperd", "main.go"), []byte(`package main
+import "fmt"
+func main() { fmt.Println("bundled-helper-ok") }
+`), 0o644)
+	os.WriteFile(filepath.Join(dir, "cmd", "app", "main.go"), []byte(`package main
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"syscall"
+)
+func main() {
+	p, _ := exec.LookPath("helperd")
+	out, _ := exec.Command("helperd").CombinedOutput()
+	fmt.Printf("path=%s out=%s\n", p, strings.TrimSpace(string(out)))
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGTERM, os.Interrupt)
+	<-c
+}
+`), 0o644)
+
+	bundleDir := filepath.Join(dir, "bundles")
+	b := &fakeBundler{dir: bundleDir, exe: "myapp"}
+	var out, log syncBuffer
+	n := &Native{
+		Dir:         dir,
+		Package:     "./cmd/app",
+		Executable:  "myapp",
+		OutDir:      filepath.Join(dir, "build"),
+		Binaries:    []Companion{{Name: "helperd", Package: "./cmd/helperd"}},
+		Bundle:      b,
+		Watch:       true,
+		StopTimeout: 5 * time.Second,
+		Log:         &log, Stdout: &out, Stderr: &out,
+	}
+	cancel, done := runNative(t, n)
+	defer cancel()
+
+	waitFor(t, &out, "out=bundled-helper-ok")
+	wantBundledHelper := filepath.Join(bundleDir, "App.dev.app", "Contents", "MacOS", exeFileName("helperd", ""))
+	if _, err := os.Stat(wantBundledHelper); err != nil {
+		t.Errorf("companion binary not staged in bundle %s: %v", wantBundledHelper, err)
+	}
+	if !strings.Contains(out.String(), "path="+wantBundledHelper) {
+		t.Errorf("expected bundle MacOS dir first on PATH (%s), got:\n%s", wantBundledHelper, out.String())
 	}
 
 	cancel()

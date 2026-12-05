@@ -237,6 +237,8 @@ func (c *Canvas) nextFrame() {
 	f.inputObservers = f.inputObservers[:0]
 	clear(f.shortcuts)
 	f.shortcuts = f.shortcuts[:0]
+	clear(f.escapes)
+	f.escapes = f.escapes[:0]
 	f.retained.next()
 	// prev is a different slice now, so what adopt knew about it is stale.
 	f.adoptIndex.reset()

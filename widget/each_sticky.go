@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"math"
 	"slices"
 	"sort"
 
@@ -214,28 +215,39 @@ func (f *EachWidget[T, K]) placeKey(r ggui.Rect) {
 	if p == nil || p.horizontal != f.horizontal || !p.keyPending() {
 		return
 	}
-	p.placeKey(func(k any) (float64, bool) {
+	p.placeKey(func(k any) (float64, bool, bool) {
 		key, ok := k.(K)
 		if !ok {
-			return 0, false
+			return 0, false, false
 		}
 		start := xutil.Pick(f.horizontal, r.Origin.X, r.Origin.Y)
 		if f.extent > 0 {
 			i := slices.Index(f.keys, key)
-			return start + float64(i)*f.pin.pitch, i >= 0
+			return start + float64(i)*f.pin.pitch, true, i >= 0
 		}
 		if f.estimated() {
-			at, ok := f.est.Start(slices.Index(f.keys, key))
-			return start + at, ok
+			i := slices.Index(f.keys, key)
+			at, ok := f.est.Start(i)
+			if !ok {
+				return 0, false, false
+			}
+			portStart := xutil.Pick(p.horizontal, p.rect.Origin.X, p.rect.Origin.Y)
+			target := p.visualOffset() + start + at - portStart
+			if p.laidOut {
+				target = xutil.Clamp(target, 0, p.maxOffset())
+			}
+			mounted := i >= f.first && i < f.last
+			exact := mounted && math.Abs(target-p.position()) <= 0.5
+			return start + at, exact, true
 		}
 		e := f.entries[key]
 		if e == nil {
-			return 0, false
+			return 0, false, false
 		}
 		i := slices.Index(f.childEntries, e)
 		if i < 0 {
-			return 0, false
+			return 0, false, false
 		}
-		return start + f.mainAt(i), true
+		return start + f.mainAt(i), true, true
 	})
 }

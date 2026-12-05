@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/build"
@@ -188,6 +189,9 @@ func (f *devFlags) run(ctx context.Context, pos, rest []string) error {
 	if *f.webMode {
 		return s.runWeb(ctx)
 	}
+	if err := checkCompanionCollisions(s.main.Executable, s.first.Binaries); err != nil {
+		return err
+	}
 	devBundler, bDir, err := s.bundle(ctx)
 	if err != nil {
 		return err
@@ -237,7 +241,45 @@ func (f *devFlags) settings(p *project.Project, rest []string) dev.Settings {
 			s.Extra = append(s.Extra, p.Path(p.Config.MacOS.Entitlements))
 		}
 	}
+	if !*f.webMode && len(p.Config.Build.Binaries) > 0 {
+		s.Binaries = devCompanions(p, cleanedTags)
+	}
 	return s
+}
+
+func devCompanions(p *project.Project, devTags []string) []dev.Companion {
+	baseTags := ziglib.WithoutTags(devTags)
+	out := make([]dev.Companion, 0, len(p.Config.Build.Binaries))
+	for _, bin := range p.Config.Build.Binaries {
+		bTags := bin.Tags
+		if len(bTags) == 0 {
+			bTags = slices.Clone(baseTags)
+		}
+		ld := p.Config.Build.LDFlags
+		if bin.LDFlags != "" {
+			ld = bin.LDFlags
+		}
+		out = append(out, dev.Companion{
+			Name:    bin.EffectiveName(),
+			Package: bin.Package,
+			Tags:    bTags,
+			LDFlags: ld,
+		})
+	}
+	return out
+}
+
+func checkCompanionCollisions(mainExe string, bins []dev.Companion) error {
+	for _, bin := range bins {
+		conflict := bin.Name == mainExe
+		if runtime.GOOS == "windows" {
+			conflict = strings.EqualFold(bin.Name, mainExe)
+		}
+		if conflict {
+			return fmt.Errorf("build.binaries: %q conflicts with main executable %q", bin.Name, mainExe)
+		}
+	}
+	return nil
 }
 
 // runWeb serves the app built for js/wasm.
@@ -320,8 +362,8 @@ func (s *devSession) runNative(ctx context.Context, force chan struct{}, devBund
 		return err
 	}
 	n := &dev.Native{
-		Dir: s.proj.Root, Package: s.main.Package, Tags: s.tags,
-		Args: s.first.Args, Env: s.first.Env,
+		Dir: s.proj.Root, Package: s.main.Package, Executable: s.main.Executable,
+		Tags: s.tags, Args: s.first.Args, Env: s.first.Env, Binaries: s.first.Binaries,
 		Extra: s.extra, OutDir: s.outDir, Watch: !*f.noWatch,
 		StopTimeout: *f.stopTimeout, Force: force,
 		Config: s.proj.File,

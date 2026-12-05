@@ -269,7 +269,8 @@ ToggleGroup keeps group focus; neither group lets an old press select a replacem
 All four constructors start empty and take only the selected-value binding.
 
 `ui.Menu("File", ui.MenuItem("New", fn), ui.MenuSeparator(), ...)` is a
-secondary button that opens a list of actions the same way; an item runs
+secondary button that opens a list of actions the same way (use `.Trigger()` to
+restyle the button, e.g. `.Ghost().Size(ui.ButtonIconSmall)`); an item runs
 its function and closes the menu. The entries take the parts of shadcn's
 dropdown menu:
 
@@ -299,7 +300,10 @@ ui.Menu("Account",
 ```
 
 `ui.ContextMenu(content, entries...)` attaches the same entries to a
-secondary-click target. Right-click opens at the
+secondary-click target; `ui.ContextMenuAt(content, func(at ggui.Point) []ui.MenuEntry)`
+(and `ui.NativeContextMenuAt` for OS menus) builds entries dynamically from the
+trigger position in `content`'s local coordinates and suppresses the menu when
+the returned slice is empty. Right-click opens at the
 pointer, with placement adjusted to fit the window. Left clicks and scrolling
 continue to the wrapped content. Use `.Name("File actions")` for its accessible
 name; `.Disabled(true)` disables the menu while keeping the content usable.

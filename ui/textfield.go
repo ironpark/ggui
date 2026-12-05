@@ -20,6 +20,7 @@ type TextFieldWidget struct {
 	box              *widget.BoxWidget
 	theme            *theme.Theme
 	plain            bool
+	ghost            bool
 	invalid          bool
 	motion           time.Duration // MotionFast, or zero under reduced motion
 	sides            JoinedSides   // the sides a ButtonGroup joins it on
@@ -118,6 +119,17 @@ func (f *TextFieldWidget) OnChange(fn func(string)) *TextFieldWidget { f.input.O
 // OnCommit fires with the value when the field loses focus or submits.
 func (f *TextFieldWidget) OnCommit(fn func(string)) *TextFieldWidget { f.input.OnCommit(fn); return f }
 
+// OnBlur fires with the value when the field loses focus, without firing on Enter submit.
+func (f *TextFieldWidget) OnBlur(fn func(string)) *TextFieldWidget { f.input.OnBlur(fn); return f }
+
+// Ghost omits the field's background fill, border and focus halo so an inline
+// editor blends cleanly into a surrounding card or composer.
+func (f *TextFieldWidget) Ghost() *TextFieldWidget {
+	defer property.Watch(&f.props, &f.ghost)()
+	f.ghost = true
+	return f
+}
+
 // OnDescribe amends the node the field describes; see
 // widget.TextInputWidget.OnDescribe.
 func (f *TextFieldWidget) OnDescribe(fn func(*ggui.SemanticsNode)) *TextFieldWidget {
@@ -183,6 +195,9 @@ func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// Only the shape is set here: the colors follow the field's state in
 	// Paint, where fieldChromeJoined eases them.
 	fieldBoxShape(f.box, t, pad)
+	if f.ghost {
+		f.box.Fill(nil).Border(0, nil)
+	}
 	// A line of text and the padding, or shadcn's four-line minimum of a
 	// textarea: eight of the theme's Space.
 	c.MinH = min(c.MaxH, max(c.MinH, pick(f.multiline, t.Space*8, 20+t.FieldPad.Top+t.FieldPad.Bottom)))
@@ -201,7 +216,9 @@ func (f *TextFieldWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	} else {
 		f.Hit(dst, r, f.input, ggui.CursorShapeText)
 	}
-	if !f.plain {
+	if f.ghost {
+		f.box.Fill(nil).Border(0, nil)
+	} else if !f.plain {
 		at := ggui.Anchor{Rect: r, ID: f.input.HitID()}
 		fieldChromeJoined(dst, at, f.box, r, fieldLook{theme: f.theme, focused: f.input.Focused(), invalid: f.invalid, inert: inert, motion: f.motion, sides: f.sides.within(dst)})
 	}

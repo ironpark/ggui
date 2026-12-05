@@ -148,6 +148,8 @@ func parseControl(s string) map[string]string {
 // RPM is what an RPM package's header says.
 type RPM struct {
 	Name, Version, Release, Arch, Summary, License string
+	BuildHost                                      string
+	BuildTime                                      int
 	Requires                                       []string
 	Recommends                                     []string
 	PostIn, PostUn                                 string
@@ -161,6 +163,8 @@ const (
 	tagVersion       = 1001
 	tagRelease       = 1002
 	tagSummary       = 1004
+	tagBuildTime     = 1006
+	tagBuildHost     = 1007
 	tagLicense       = 1014
 	tagArch          = 1022
 	tagPostIn        = 1024
@@ -201,9 +205,17 @@ func ReadRPM(path string) (*RPM, error) {
 	}
 	strs := func(tag int) []string { s, _ := tags[tag].([]string); return s }
 	ints := func(tag int) []int { s, _ := tags[tag].([]int); return s }
+	int1 := func(tag int) int {
+		if s := ints(tag); len(s) > 0 {
+			return s[0]
+		}
+		return 0
+	}
 	r := &RPM{
 		Name: str(tagName), Version: str(tagVersion), Release: str(tagRelease),
 		Arch: str(tagArch), Summary: str(tagSummary), License: str(tagLicense),
+		BuildHost:  str(tagBuildHost),
+		BuildTime:  int1(tagBuildTime),
 		Requires:   strs(tagRequireName),
 		Recommends: strs(tagRecommendName),
 		PostIn:     str(tagPostIn), PostUn: str(tagPostUn),

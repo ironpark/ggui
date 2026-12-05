@@ -58,6 +58,9 @@ func (p *scrollPhysics) adopt(q *scrollPhysics) { p.scrollMotionState = q.scroll
 // input notes a scroll gesture: what settling waits on and where it began.
 // It stops a programmatic scroll and a spring-back under way.
 func (p *scrollPhysics) input(s *ScrollWidget) {
+	if p.ctrl != nil {
+		p.ctrl.clearKey()
+	}
 	now := ggui.FrameTime()
 	if p.lastInput.IsZero() || now.Sub(p.lastInput) >= scrollSettleDelay {
 		p.from = s.position()

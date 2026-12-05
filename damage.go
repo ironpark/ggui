@@ -701,3 +701,14 @@ func (c *Canvas) WindowRect(r Rect) (Rect, bool) {
 	}
 	return r, true
 }
+
+// Window returns the Window currently painting into c, or nil under a Probe
+// or an offscreen Canvas. Pair it with WindowRect so a widget that caches
+// dirty rectangles in a multi-window app repaints only the window it was
+// painted in.
+func (c *Canvas) Window() *Window {
+	if c == nil {
+		return nil
+	}
+	return CurrentWindow()
+}

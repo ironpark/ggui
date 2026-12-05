@@ -24,6 +24,9 @@ import (
 // Signing the program comes after this, from Name.exe as it is, and is
 // not done here.
 func (b *Builder) Windows(ctx context.Context) error {
+	if err := b.checkVersion(); err != nil {
+		return err
+	}
 	if err := b.Proj.CheckIcon(); err != nil {
 		return err
 	}
@@ -214,7 +217,7 @@ func (b *Builder) windowsInstallerSpec(artifact, icon, dir string, extraFiles []
 		Name:         b.Main.Name,
 		Executable:   b.Main.Executable,
 		ID:           b.Main.ID,
-		Version:      cfg.App.Version,
+		Version:      b.version(),
 		Arch:         b.Arch,
 		ProjectDir:   b.Proj.Root,
 		Artifact:     artifact,
@@ -259,7 +262,7 @@ func (b *Builder) windowsResources(ctx context.Context, exe, icon string) (func(
 	w := cfg.Windows
 	r := windows.Resources{
 		Arch: b.Arch, Name: b.Main.Name, Executable: b.Main.Executable, ID: b.Main.ID,
-		Version:     cfg.App.Version,
+		Version:     b.version(),
 		Description: w.Description, Company: w.Company, Copyright: w.Copyright,
 		Icon:     icon,
 		Manifest: b.Proj.Path(w.Manifest),

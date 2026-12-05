@@ -194,10 +194,16 @@ func (m *MenuWidget) Width(w float64) *MenuWidget {
 	return m
 }
 
+// Trigger returns the button for variant, size, icon and name customization.
+func (m *MenuWidget) Trigger() *ButtonWidget { return m.button }
+
 // Popup returns the popup the entries open in.
 func (m *MenuWidget) Popup() *widget.PopupWidget { return m.popup }
 
 func (m *MenuWidget) toggle() {
+	if m.button != nil && m.button.IsInert() {
+		return
+	}
 	if m.popup.IsOpen() {
 		m.hide()
 		return

@@ -492,16 +492,18 @@ func (f *FlexWidget) InspectFields() []inspect.Field {
 type StackWidget struct {
 	engine layout.Scratch
 
-	props    property.Owner
-	expand   bool
-	children []ggui.Widget
+	props      property.Owner
+	expand     bool
+	children   []ggui.Widget
+	positioned []bool
 
 	rects []ggui.Rect // borrowed from engine
 }
 
 // Stack layers children in order, all anchored at the top-left corner. It is
-// as large as its largest child unless Expand is set. Wrap a child in Align
-// to place it elsewhere.
+// as large as its largest non-positioned child unless Expand is set. Wrap an
+// overlay child in Positioned to size it to the stack without inflating the
+// stack, and in Align to place it elsewhere.
 func Stack(children ...ggui.Widget) *StackWidget {
 	checkChildren("Stack", children)
 	return &StackWidget{children: children}
@@ -518,7 +520,22 @@ func (st *StackWidget) Expand() *StackWidget {
 // Layout implements Widget.
 func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer st.props.Layout().EndLayout()
-	result := st.engine.Stack(c, st.expand, len(st.children), measureChildren(st.children, env))
+	hasPos := false
+	for _, child := range st.children {
+		if _, ok := child.(*PositionedWidget); ok {
+			hasPos = true
+			break
+		}
+	}
+	var pos []bool
+	if hasPos {
+		st.positioned = resize(st.positioned, len(st.children))
+		for i, child := range st.children {
+			_, st.positioned[i] = child.(*PositionedWidget)
+		}
+		pos = st.positioned
+	}
+	result := st.engine.StackWith(c, st.expand, pos, len(st.children), measureChildren(st.children, env))
 	st.rects = result.Children
 	return result.Size
 }
@@ -528,12 +545,61 @@ func (st *StackWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	paintRects(dst, r, st.children, st.rects)
 }
 
+// PositionedWidget marks a child of a Stack as an overlay that takes the
+// stack's size instead of contributing to it. Anywhere else it is transparent.
+// Build one with Positioned.
+type PositionedWidget struct {
+	child ggui.Widget
+}
+
+// Positioned marks child as a non-sizing overlay inside a Stack: the non-
+// positioned children decide the stack's size, and child is laid out tightly
+// at that size, so an aligned badge or toolbar never inflates the base widget:
+//
+//	widget.Stack(base, widget.Positioned(widget.Align(toolbar).Right().Top()))
+//
+// If every non-vacant child in the Stack is Positioned, the Stack falls back
+// to sizing itself to the largest child as usual.
+func Positioned(child ggui.Widget) *PositionedWidget {
+	return &PositionedWidget{child: child}
+}
+
+// Child returns the wrapped child widget.
+func (p *PositionedWidget) Child() ggui.Widget {
+	if p == nil {
+		return nil
+	}
+	return p.child
+}
+
+// Layout implements Widget.
+func (p *PositionedWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	if p.child == nil {
+		return c.Constrain(ggui.Size{})
+	}
+	return p.child.Layout(c, env)
+}
+
+// Baseline implements Baseliner: the child's.
+func (p *PositionedWidget) Baseline() (float64, bool) { return ggui.BaselineOf(p.child) }
+
+// Paint implements Widget.
+func (p *PositionedWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if p.child != nil {
+		dst.Paint(p.child, r)
+	}
+}
+
+// Vacant implements ggui.Vacant.
+func (p *PositionedWidget) Vacant() bool { return ggui.IsVacant(p.child) }
+
 // AlignWidget fills the space it is given and places one child within it.
 // Build one with Align or Center.
 type AlignWidget struct {
-	props property.Owner
-	x, y  float64
-	child ggui.Widget
+	props            property.Owner
+	x, y             float64
+	shrinkW, shrinkH bool
+	child            ggui.Widget
 
 	childRect ggui.Rect // where child sits, from the last Layout
 }
@@ -590,10 +656,33 @@ func (a *AlignWidget) Bottom() *AlignWidget {
 	return a
 }
 
+// Shrink hugs the child on both axes instead of expanding to the maximum
+// bounds, while honoring any minimum constraints from the parent.
+func (a *AlignWidget) Shrink() *AlignWidget {
+	return a.ShrinkWidth().ShrinkHeight()
+}
+
+// ShrinkWidth hugs the child's width instead of expanding to MaxW.
+func (a *AlignWidget) ShrinkWidth() *AlignWidget {
+	defer property.Watch(&a.props, &a.shrinkW)()
+	a.shrinkW = true
+	return a
+}
+
+// ShrinkHeight hugs the child's height instead of expanding to MaxH.
+func (a *AlignWidget) ShrinkHeight() *AlignWidget {
+	defer property.Watch(&a.props, &a.shrinkH)()
+	a.shrinkH = true
+	return a
+}
+
 // Layout implements Widget.
 func (a *AlignWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	result := layout.Align(c, a.x, a.y, func(_ int, c ggui.Constraints) layout.Measurement {
+	result := layout.AlignWith(c, layout.AlignStyle{
+		X: a.x, Y: a.y,
+		ShrinkWidth: a.shrinkW, ShrinkHeight: a.shrinkH,
+	}, func(_ int, c ggui.Constraints) layout.Measurement {
 		return measureWidget(a.child, c, env)
 	})
 	a.childRect = result.Child

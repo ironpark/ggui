@@ -12,6 +12,9 @@ import (
 
 // Web builds a static js/wasm bundle directory.
 func (b *Builder) Web(ctx context.Context) error {
+	if err := b.checkVersion(); err != nil {
+		return err
+	}
 	cfg := b.Proj.Config
 	dir := filepath.Join(b.Proj.Path(cfg.Build.Output), "web")
 	if b.Out != "" {

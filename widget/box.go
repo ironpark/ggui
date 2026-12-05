@@ -3,10 +3,12 @@ package widget
 import (
 	"fmt"
 	"image/color"
+	"math"
 	"slices"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/property"
 )
@@ -32,13 +34,19 @@ type BoxWidget struct {
 	childRect ggui.Rect // inside the padding, from the last Layout
 }
 
-// boxDeco is what few boxes paint: shadows, a gradient and a clip. A
-// BoxWidget makes one only when one is set.
+// boxDeco is what few boxes paint: shadows, a gradient, a dashed border and
+// a clip. A BoxWidget makes one only when one is set.
 type boxDeco struct {
 	shadows       []ggui.ShadowStyle
 	gradient      ggui.Gradient      // as given; see BoxWidget.Gradient
 	shownShadows  []ggui.ShadowStyle // shadows with their colors resolved
 	shownGradient ggui.Gradient      // gradient with its colors resolved
+
+	dash, dashGap float64
+	dashPath      ggui.Path
+	dashRect      ggui.Rect
+	dashRadius    float64
+	dashBuilt     bool
 
 	// paintClipped paints the child at childAt; it is made once, when
 	// Clip is first called, so a clipped Paint makes no closure.
@@ -161,6 +169,27 @@ func (b *BoxWidget) Border(w float64, c color.Color) *BoxWidget {
 	return b
 }
 
+// Dashed strokes the border with dashes of length dash separated by gap
+// logical pixels along straight edges and rounded corners. A non-positive dash
+// draws a solid border.
+func (b *BoxWidget) Dashed(dash, gap float64) *BoxWidget {
+	if math.IsNaN(dash) || dash < 0 {
+		dash = 0
+	}
+	if math.IsNaN(gap) || gap < 0 {
+		gap = 0
+	}
+	if b.deco == nil && dash == 0 && gap == 0 {
+		return b
+	}
+	d := b.decorate()
+	defer property.Watch(&b.props, &d.dash)()
+	defer property.Watch(&b.props, &d.dashGap)()
+	d.dash, d.dashGap = dash, gap
+	d.dashBuilt = false
+	return b
+}
+
 // Pad sets padding with the CSS shorthand Insets accepts.
 func (b *BoxWidget) Pad(sides ...float64) *BoxWidget {
 	defer property.Watch(&b.props, &b.padding)()
@@ -269,7 +298,11 @@ func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.FillGradientRoundRect(r, b.radius, b.deco.shownGradient)
 	}
 	if b.borderWidth > 0 {
-		dst.StrokeRoundRect(r, b.radius, b.borderWidth, b.borderColor.shown)
+		if b.deco != nil && b.deco.dash > 0 {
+			b.paintDashedBorder(dst, r)
+		} else {
+			dst.StrokeRoundRect(r, b.radius, b.borderWidth, b.borderColor.shown)
+		}
 	}
 	if b.child == nil {
 		return
@@ -319,3 +352,136 @@ func (b *BoxWidget) InspectBox(size ggui.Size) inspect.Box {
 // accepts: Padding(w, 8), Padding(w, 4, 12) or Padding(w, 1, 2, 3, 4). It is
 // a Box with no fill, so the rest of Box's setters stay available.
 func Padding(child ggui.Widget, sides ...float64) *BoxWidget { return Box(child).Pad(sides...) }
+
+func (b *BoxWidget) paintDashedBorder(dst *ggui.Canvas, r ggui.Rect) {
+	col := b.borderColor.shown
+	if dst == nil || col == nil {
+		return
+	}
+	bw := b.borderWidth
+	d := b.deco
+	if math.IsNaN(bw) || math.IsInf(bw, 0) || !(r.Size.W > 0) || !(r.Size.H > 0) ||
+		math.IsNaN(r.Origin.X) || math.IsNaN(r.Origin.Y) || math.IsInf(r.Size.W, 0) || math.IsInf(r.Size.H, 0) {
+		return
+	}
+	if bw >= r.Size.W || bw >= r.Size.H || d.dashGap <= 0 {
+		dst.StrokeRoundRect(r, b.radius, bw, col)
+		return
+	}
+	rad := b.radius
+	if math.IsNaN(rad) {
+		rad = 0
+	}
+	inset := ggui.Rct(r.Origin.Add(ggui.Pt(bw/2, bw/2)), ggui.Sz(r.Size.W-bw, r.Size.H-bw))
+	cr := max(min(rad-bw/2, inset.Size.W/2, inset.Size.H/2), 0)
+	topLen := max(inset.Size.W-2*cr, 0)
+	sideLen := max(inset.Size.H-2*cr, 0)
+	arcLen := 0.5 * math.Pi * cr
+	perim := 2*topLen + 2*sideLen + 4*arcLen
+	if !(perim > 0) || math.IsInf(perim, 0) {
+		return
+	}
+	if perim <= d.dash {
+		dst.StrokeRoundRect(r, rad, bw, col)
+		return
+	}
+	const maxDashSegments = 4096
+	if !math.IsInf(d.dashGap, 1) && perim/(d.dash+d.dashGap) > maxDashSegments {
+		dst.StrokeRoundRect(r, rad, bw, col)
+		return
+	}
+	if !d.dashBuilt || d.dashRect != inset || d.dashRadius != cr {
+		buildDashedRoundRect(&d.dashPath, inset, cr, d.dash, d.dashGap, topLen, sideLen, arcLen, perim)
+		d.dashRect, d.dashRadius, d.dashBuilt = inset, cr, true
+	}
+	dst.StrokePath(&d.dashPath, bw, col)
+}
+
+type dashSeg struct {
+	arc            bool
+	len            float64
+	x0, y0, x1, y1 float64
+}
+
+func (s dashSeg) pointAt(dist, cr float64) (float64, float64) {
+	if s.arc {
+		a := s.x1 + dist/cr
+		return s.x0 + cr*math.Cos(a), s.y0 + cr*math.Sin(a)
+	}
+	t := dist / s.len
+	return s.x0 + (s.x1-s.x0)*t, s.y0 + (s.y1-s.y0)*t
+}
+
+func buildDashedRoundRect(p *ggui.Path, r ggui.Rect, cr, rawDash, rawGap, topLen, sideLen, arcLen, perim float64) {
+	p.Reset()
+	dash, gap := rawDash, rawGap
+	if math.IsInf(rawGap, 1) {
+		dash, gap = min(rawDash, perim), perim
+	} else {
+		period := rawDash + rawGap
+		n := max(1, int(math.Round(perim/period)))
+		scale := perim / (float64(n) * period)
+		dash, gap = rawDash*scale, rawGap*scale
+	}
+
+	x0, y0 := r.Origin.X, r.Origin.Y
+	x1, y1 := x0+r.Size.W, y0+r.Size.H
+	segs := [8]dashSeg{
+		{len: topLen, x0: x0 + cr, y0: y0, x1: x1 - cr, y1: y0},
+		{arc: true, len: arcLen, x0: x1 - cr, y0: y0 + cr, x1: -math.Pi / 2},
+		{len: sideLen, x0: x1, y0: y0 + cr, x1: x1, y1: y1 - cr},
+		{arc: true, len: arcLen, x0: x1 - cr, y0: y1 - cr, x1: 0},
+		{len: topLen, x0: x1 - cr, y0: y1, x1: x0 + cr, y1: y1},
+		{arc: true, len: arcLen, x0: x0 + cr, y0: y1 - cr, x1: math.Pi / 2},
+		{len: sideLen, x0: x0, y0: y1 - cr, x1: x0, y1: y0 + cr},
+		{arc: true, len: arcLen, x0: x0 + cr, y0: y0 + cr, x1: math.Pi},
+	}
+
+	drawing, started := true, false
+	rem := dash
+	for _, sg := range segs {
+		if sg.len <= 1e-9 {
+			continue
+		}
+		pos := 0.0
+		for pos < sg.len-1e-9 {
+			if rem <= 1e-9 {
+				drawing = !drawing
+				rem = xutil.Pick(drawing, dash, gap)
+				if !drawing {
+					started = false
+				}
+			}
+			step := min(rem, sg.len-pos)
+			next := pos + step
+			if drawing {
+				if !started {
+					px, py := sg.pointAt(pos, cr)
+					p.MoveTo(px, py)
+					started = true
+				}
+				if sg.arc {
+					cubicArcTo(p, sg.x0, sg.y0, cr, sg.x1+pos/cr, sg.x1+next/cr)
+				} else {
+					ex, ey := sg.pointAt(next, cr)
+					p.LineTo(ex, ey)
+				}
+			}
+			pos = next
+			rem -= step
+		}
+	}
+}
+
+func cubicArcTo(p *ggui.Path, cx, cy, r, a0, a1 float64) {
+	sweep := a1 - a0
+	if math.Abs(sweep) <= 1e-9 {
+		return
+	}
+	k := 4.0 / 3 * math.Tan(sweep/4) * r
+	c0, s0 := math.Cos(a0), math.Sin(a0)
+	c1, s1 := math.Cos(a1), math.Sin(a1)
+	x0, y0 := cx+r*c0, cy+r*s0
+	x1, y1 := cx+r*c1, cy+r*s1
+	p.CubicTo(x0-k*s0, y0+k*c0, x1+k*s1, y1-k*c1, x1, y1)
+}

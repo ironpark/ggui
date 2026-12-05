@@ -21,6 +21,7 @@ type paintedInput struct {
 	revealRequests       []Rect
 	inputObservers       []inputObserver
 	shortcuts            []paintedShortcut
+	escapes              []paintedEscape
 }
 
 // regionSwap records the spare buffers rotated out by swapBuffers so a frame
@@ -152,6 +153,12 @@ type paintedShortcut struct {
 	scope *focusScope
 }
 
+// paintedEscape is a dismissal callback a non-modal surface registers while painted.
+type paintedEscape struct {
+	fn    func()
+	scope *focusScope
+}
+
 type inputObserver struct {
 	rect   Rect
 	scope  *focusScope
@@ -216,6 +223,20 @@ func (c *Canvas) Shortcut(chord Chord, fn func()) {
 	}
 	f := c.fs()
 	f.shortcuts = append(f.shortcuts, paintedShortcut{chord, fn, c.scope})
+}
+
+// OnEscape registers fn to run on an unconsumed bare Escape press while the
+// caller is painted, LIFO (topmost painted first) within the active focus
+// scope, before the scope's own FocusTrap escape and before bare-key window
+// shortcuts. Non-modal popups and flyouts register their dismissal here so
+// Escape closes the topmost open overlay before any outer dialog or window
+// fallback.
+func (c *Canvas) OnEscape(fn func()) {
+	if c == nil || c.inert || fn == nil {
+		return
+	}
+	f := c.fs()
+	f.escapes = append(f.escapes, paintedEscape{fn, c.scope})
 }
 
 // ObserveInput is notified before a pointer press, wheel or keyboard input in

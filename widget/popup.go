@@ -9,9 +9,6 @@ import (
 	"github.com/ironpark/ggui/property"
 )
 
-// popupEscape closes the innermost open popup.
-var popupEscape = ggui.MustChord("escape")
-
 // PopupWidget shows content floating over the tree, anchored below (or,
 // when there is no room, above) its anchor widget: the base of dropdowns
 // and menus. Side opens it on another side of the anchor, and Align and
@@ -379,6 +376,9 @@ func (p *PopupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	open := p.IsOpen()
 	p.paintedOpen = open
+	if open && p.nonmodal {
+		dst.OnEscape(p.dismissEscape)
+	}
 	now := ggui.FrameTime()
 	duration := p.env.Motion(p.env.PopupDuration())
 	if p.still {
@@ -491,16 +491,22 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 	}
 	if p.nonmodal {
 		paint(dst)
-		childOpen := false
-		for _, child := range p.children {
-			childOpen = childOpen || child.IsOpen()
-		}
-		if p.IsOpen() && !childOpen {
-			dst.Shortcut(popupEscape, p.Hide)
-		}
 	} else {
 		dst.FocusTrap(p, p.Hide, paint)
 	}
+}
+
+// dismissEscape closes the innermost open nonmodal child popup, or p itself.
+func (p *PopupWidget) dismissEscape() {
+	for i := len(p.children) - 1; i >= 0; i-- {
+		if c := p.children[i]; c.IsOpen() {
+			if c.nonmodal {
+				c.dismissEscape()
+			}
+			return
+		}
+	}
+	p.Hide()
 }
 
 // placeBelow lays the content out below or above the anchor, whichever side

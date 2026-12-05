@@ -10,6 +10,7 @@ import (
 	"runtime"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/build"
+	"github.com/ironpark/ggui/cmd/ggui/internal/config"
 	"github.com/ironpark/ggui/cmd/ggui/internal/project"
 	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
@@ -88,7 +89,7 @@ type macFlags struct {
 // buildFlags are the flags of ggui build: the ones that pick the target
 // and the ones macFlags gathers for signing a macOS build.
 type buildFlags struct {
-	cfgPath, tgt, out               *string
+	cfgPath, tgt, out, version      *string
 	universal, console, installer   *bool
 	installerPkg, installerExtraDir *string
 	format, tags, ldflags, renderer *string
@@ -101,6 +102,7 @@ func newBuildFlags(fs *flag.FlagSet) *buildFlags {
 	f.cfgPath = fs.String("config", "", "read `file` instead of the ggui.toml found from the current directory")
 	f.tgt = fs.String("target", defaultTarget(), "what to build: `macos`, windows, linux, web or native")
 	f.out = fs.String("out", "", "the output `directory`, replacing build.output")
+	f.version = fs.String("version", "", "override app.version from ggui.toml")
 	f.universal = fs.Bool("universal", false, "with --target macos, build for Apple silicon and Intel and join them into one universal program")
 	f.console = fs.Bool("console", false, "with --target windows, link for the console, which Windows opens a window of, replacing windows.console")
 	f.installer = fs.Bool("installer", false, "also make a platform installer (Name.pkg on macOS, Name-Setup.exe on Windows); --installer=false skips any Go installer package or [macos.pkg]")
@@ -157,9 +159,16 @@ func (f *buildFlags) run(ctx context.Context, pos, rest []string) error {
 	if err != nil {
 		return err
 	}
+	if f.isSet("version") {
+		if err := config.ValidateVersion(*f.version); err != nil {
+			return fmt.Errorf("--version: %w", err)
+		}
+		proj.Config.App.Version = *f.version
+	}
 	cfg := proj.Config
 	b := &build.Builder{
 		Proj:              proj,
+		Version:           cfg.App.Version,
 		Out:               *f.out,
 		Tags:              cfg.Build.Tags,
 		LDFlags:           cfg.Build.LDFlags,

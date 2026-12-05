@@ -72,6 +72,15 @@ func (c *Config) validate() []problem {
 	return v.ps
 }
 
+// ValidateVersion checks that v is a valid app.version: one to three
+// numbers separated by dots, such as 1.2.0.
+func ValidateVersion(v string) error {
+	if !versionRE.MatchString(v) {
+		return fmt.Errorf("app.version %q must be one to three numbers separated by dots, such as 1.2.0: macOS reads it as CFBundleShortVersionString", v)
+	}
+	return nil
+}
+
 func (v *validator) validateApp() {
 	if v.cfg.App.Name != "" && !validAppName(v.cfg.App.Name) {
 		v.add(fmt.Sprintf("app.name %q must not contain path separators, \"..\", or control characters", v.cfg.App.Name), "app", "name")
@@ -79,8 +88,8 @@ func (v *validator) validateApp() {
 	if v.cfg.App.ID != "" && !bundleID.MatchString(v.cfg.App.ID) {
 		v.add(fmt.Sprintf("app.id %q is not a bundle identifier: use reverse-DNS letters, digits, hyphens and dots, such as com.example.hello", v.cfg.App.ID), "app", "id")
 	}
-	if !versionRE.MatchString(v.cfg.App.Version) {
-		v.add(fmt.Sprintf("app.version %q must be one to three numbers separated by dots, such as 1.2.0: macOS reads it as CFBundleShortVersionString", v.cfg.App.Version), "app", "version")
+	if err := ValidateVersion(v.cfg.App.Version); err != nil {
+		v.add(err.Error(), "app", "version")
 	}
 	v.validateAppIcon()
 	if v.cfg.App.Package == "" {

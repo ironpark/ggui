@@ -373,3 +373,48 @@ func TestShrinkingChildrenShareTheExcess(t *testing.T) {
 		t.Errorf("unbounded: %v wide, want 560", got.Size.W)
 	}
 }
+
+func TestStackWithPositionedAndFallback(t *testing.T) {
+	var scratch layout.Scratch
+	var seen []layout.Constraints
+	got := scratch.StackWith(layout.Loose(layout.Sz(800, 600)), false, []bool{false, true}, 2, func(i int, c layout.Constraints) layout.Measurement {
+		seen = append(seen, c)
+		if i == 0 {
+			return layout.Measurement{Size: c.Constrain(layout.Sz(240, 80))}
+		}
+		return layout.Measurement{Size: c.Constrain(layout.Sz(800, 600))}
+	})
+	if got.Size != layout.Sz(240, 80) || seen[1] != layout.Tight(layout.Sz(240, 80)) {
+		t.Fatalf("StackWith = %+v, positioned constraints = %+v", got, seen)
+	}
+
+	// Fallback when every non-absent child is positioned.
+	fallback := scratch.StackWith(layout.Loose(layout.Sz(800, 600)), false, []bool{false, true}, 2, func(i int, c layout.Constraints) layout.Measurement {
+		if i == 0 {
+			return layout.Measurement{Absent: true}
+		}
+		return layout.Measurement{Size: c.Constrain(layout.Sz(90, 45))}
+	})
+	if fallback.Size != layout.Sz(90, 45) {
+		t.Fatalf("fallback StackWith = %+v, want {90 45}", fallback)
+	}
+}
+
+func TestAlignWithPerAxisShrink(t *testing.T) {
+	measure := func(_ int, c layout.Constraints) layout.Measurement {
+		return layout.Measurement{Size: c.Constrain(layout.Sz(30, 20))}
+	}
+	c := layout.Loose(layout.Sz(100, 80))
+	gotH := layout.AlignWith(c, layout.AlignStyle{X: 1, Y: 0.5, ShrinkHeight: true}, measure)
+	if gotH.Size != layout.Sz(100, 20) || gotH.Child.Origin != layout.Pt(70, 0) {
+		t.Fatalf("ShrinkHeight = %+v", gotH)
+	}
+	gotW := layout.AlignWith(c, layout.AlignStyle{X: 0.5, Y: 1, ShrinkWidth: true}, measure)
+	if gotW.Size != layout.Sz(30, 80) || gotW.Child.Origin != layout.Pt(0, 60) {
+		t.Fatalf("ShrinkWidth = %+v", gotW)
+	}
+	gotBoth := layout.AlignWith(c, layout.AlignStyle{X: 1, Y: 1, ShrinkWidth: true, ShrinkHeight: true}, measure)
+	if gotBoth.Size != layout.Sz(30, 20) || gotBoth.Child.Origin != layout.Pt(0, 0) {
+		t.Fatalf("Shrink both = %+v", gotBoth)
+	}
+}

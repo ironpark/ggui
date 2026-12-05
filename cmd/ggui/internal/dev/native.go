@@ -27,6 +27,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/gosrc"
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
 	"github.com/ironpark/ggui/cmd/ggui/internal/proc"
+	"github.com/ironpark/ggui/cmd/ggui/internal/robustio"
 	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/viewer"
 	"github.com/ironpark/ggui/cmd/ggui/internal/watch"
@@ -34,11 +35,15 @@ import (
 
 // Native runs a desktop app under development.
 type Native struct {
-	Dir     string // where the go command runs
-	Package string
-	Tags    []string
-	Args    []string
-	Env     map[string]string
+	Dir        string // where the go command runs
+	Package    string
+	Executable string // base name of the main executable (default "app")
+	Tags       []string
+	Args       []string
+	Env        map[string]string
+	// Binaries are companion Go main packages from [[build.binaries]] built
+	// alongside the app and exposed on PATH (and inside Name.dev.app on macOS).
+	Binaries []Companion
 	// Extra are paths to watch besides the Go sources: ggui.toml and
 	// dev.watch, absolute.
 	Extra []string
@@ -80,11 +85,13 @@ type Native struct {
 	// make: ggui dev --verbose.
 	Tracef func(format string, args ...any)
 
-	tmp string
-	seq int
-	app *proc.Process
-	exe string // the build app is running, or the last that built
-	w   *watch.Watcher
+	tmp     string
+	seq     int
+	app     *proc.Process
+	exe     string   // the build app is running, or the last that built
+	helpers []string // companion binaries built with exe
+	runDir  string   // temporary directory holding exe and helpers
+	w       *watch.Watcher
 	// set guards list and Extra, which the watcher lists the sources with
 	// on a goroutine of its own while a reload replaces them.
 	set  sync.Mutex
@@ -115,10 +122,11 @@ type Native struct {
 // Settings are what ggui.toml gives a running session that it can take up
 // without starting again.
 type Settings struct {
-	Tags  []string
-	Args  []string
-	Env   map[string]string
-	Extra []string
+	Tags     []string
+	Args     []string
+	Env      map[string]string
+	Extra    []string
+	Binaries []Companion
 }
 
 // say returns ggui's own messages' Output: Log, each line marked ggui.
@@ -147,12 +155,14 @@ type startResult struct {
 
 // buildResult is a build that ended.
 type buildResult struct {
-	id     int
-	batch  []string // the changes it is of
-	exe    string
-	err    error
-	syntax bool // err is from parsing, before the build ran
-	took   time.Duration
+	id      int
+	batch   []string // the changes it is of
+	exe     string
+	helpers []string
+	runDir  string
+	err     error
+	syntax  bool // err is from parsing, before the build ran
+	took    time.Duration
 }
 
 // Run builds and runs the app, and with Watch rebuilds and restarts it on
@@ -244,9 +254,9 @@ func (n *Native) watchSources(ctx context.Context) (chan watch.Change, error) {
 	ig := watch.NewIgnore(ignoreDirs...)
 	list := func(ctx context.Context) ([]string, error) {
 		n.set.Lock()
-		lo, extra := n.list, n.Extra
+		lo, extra, bins := n.list, n.Extra, slices.Clone(n.Binaries)
 		n.set.Unlock()
-		return WatchSet(ctx, lo, n.Package, extra, ig)
+		return WatchSet(ctx, lo, n.Package, extra, ig, bins...)
 	}
 	// go list may have modules to download first.
 	s := n.say().Step("finding the files to watch", termui.QuietStart())
@@ -406,7 +416,7 @@ func (n *Native) reload() {
 		tags = append(tags, RemoteTag)
 	}
 	n.set.Lock()
-	n.Tags, n.Args, n.Env, n.Extra = tags, s.Args, s.Env, s.Extra
+	n.Tags, n.Args, n.Env, n.Extra, n.Binaries = tags, s.Args, s.Env, s.Extra, slices.Clone(s.Binaries)
 	n.list.Tags = tags
 	n.set.Unlock()
 	n.logf("%s read again", displayPath(n.Config))
@@ -441,10 +451,9 @@ func (n *Native) change(c watch.Change) {
 // loaded the packages. The result comes on n.results.
 func (n *Native) launch(ctx context.Context, id int, batch []string) {
 	n.seq++
-	exe := filepath.Join(n.tmp, fmt.Sprintf("app-%d", n.seq))
-	if runtime.GOOS == "windows" {
-		exe += ".exe"
-	}
+	runDir := filepath.Join(n.tmp, fmt.Sprintf("run-%d", n.seq))
+	mainName := exeFileName(n.Executable, "app")
+	exe := filepath.Join(runDir, mainName)
 	work := filepath.Join(n.tmp, fmt.Sprintf("work-%d", n.seq))
 	var check []string
 	for _, p := range batch {
@@ -466,6 +475,7 @@ func (n *Native) launch(ctx context.Context, id int, batch []string) {
 	}
 	n.step, n.stepID = n.say().Step("building the app", opts...), id
 	tags := n.Tags // a reload may replace them while this build runs
+	bins := slices.Clone(n.Binaries)
 	n.bg.Go(func() {
 		defer cancel()
 		r := buildResult{id: id, batch: batch}
@@ -476,7 +486,10 @@ func (n *Native) launch(ctx context.Context, id int, batch []string) {
 		}
 		if r.err == nil {
 			start := time.Now()
-			r.err = os.MkdirAll(work, 0o755)
+			r.err = os.MkdirAll(runDir, 0o755)
+			if r.err == nil {
+				r.err = os.MkdirAll(work, 0o755)
+			}
 			if r.err == nil {
 				r.err = gotool.Build(ctx, gotool.BuildOptions{
 					Dir: n.Dir, Package: n.Package, Output: exe, Tags: tags, TmpDir: work, Stderr: n.say(),
@@ -485,18 +498,61 @@ func (n *Native) launch(ctx context.Context, id int, batch []string) {
 				// work directory behind.
 				os.RemoveAll(work)
 			}
+			if r.err == nil && len(bins) > 0 {
+				r.helpers, r.err = n.buildCompanions(ctx, n.seq, runDir, mainName, bins)
+			}
 			r.took = time.Since(start)
 			if r.err == nil {
 				r.exe = exe
+				r.runDir = runDir
+			} else {
+				os.RemoveAll(runDir)
 			}
 		}
 		select {
 		case n.results <- r:
 		case <-ctx.Done():
 			// Cancelled: nobody waits for this build any more.
-			os.Remove(exe)
+			os.RemoveAll(runDir)
 		}
 	})
+}
+
+func (n *Native) buildCompanions(ctx context.Context, seq int, runDir, mainName string, bins []Companion) ([]string, error) {
+	helpers := make([]string, 0, len(bins))
+	for i, bin := range bins {
+		rawName := strings.TrimSpace(bin.Name)
+		if rawName == "" {
+			rawName = companionBaseName(bin.Package)
+		}
+		hName := exeFileName(rawName, "")
+		if hName == "" {
+			return nil, fmt.Errorf("build.binaries[%d]: invalid executable name for package %q", i, bin.Package)
+		}
+		if equalExeName(hName, mainName) {
+			return nil, fmt.Errorf("build.binaries: %q conflicts with main executable %q", rawName, strings.TrimSuffix(mainName, ".exe"))
+		}
+		hOut := filepath.Join(runDir, hName)
+		hWork := filepath.Join(n.tmp, fmt.Sprintf("work-%d-bin-%d", seq, i))
+		if err := os.MkdirAll(hWork, 0o755); err != nil {
+			return nil, err
+		}
+		err := gotool.Build(ctx, gotool.BuildOptions{
+			Dir:     n.Dir,
+			Package: bin.Package,
+			Output:  hOut,
+			Tags:    bin.Tags,
+			LDFlags: bin.LDFlags,
+			TmpDir:  hWork,
+			Stderr:  n.say(),
+		})
+		os.RemoveAll(hWork)
+		if err != nil {
+			return nil, err
+		}
+		helpers = append(helpers, hOut)
+	}
+	return helpers, nil
 }
 
 // finish takes a build that ended. One cancelled, or of sources that
@@ -515,7 +571,9 @@ func (n *Native) finish(ctx context.Context, r buildResult) error {
 		if r.id == n.stepID {
 			n.step.Stop()
 		}
-		if r.exe != "" {
+		if r.runDir != "" {
+			os.RemoveAll(r.runDir)
+		} else if r.exe != "" {
 			os.Remove(r.exe)
 		}
 		return nil
@@ -539,7 +597,7 @@ func (n *Native) finish(ctx context.Context, r buildResult) error {
 		v, err := n.Display.Start(ctx)
 		n.useViewer(startResult{v, err})
 	}
-	n.restart(ctx, r.exe)
+	n.restart(ctx, r.exe, r.helpers, r.runDir)
 	return nil
 }
 
@@ -645,7 +703,7 @@ func (n *Native) viewerLost(ctx context.Context) {
 	}
 	n.keepState()
 	n.stop()
-	n.startPrepared(ctx, n.exe)
+	n.startPrepared(ctx, n.exe, n.helpers)
 }
 
 // dropViewer stops the viewer, if there is one, and forgets it.
@@ -668,26 +726,68 @@ func (n *Native) send(c viewer.Command) {
 // restart replaces the running app, if any, with one running exe. The
 // running one is asked for the state it keeps before it is stopped, and
 // the new one is handed it as it starts: see keeper.
-func (n *Native) restart(ctx context.Context, exe string) {
+func (n *Native) restart(ctx context.Context, exe string, helpers []string, runDir string) {
 	if n.app != nil {
 		n.keepState()
 		n.stop()
 	}
-	if n.exe != "" && n.exe != exe {
-		os.Remove(n.exe) // the previous build, no longer running
+	if n.runDir != "" && n.runDir != runDir {
+		os.RemoveAll(n.runDir) // the previous build, no longer running
+	} else if n.exe != "" && n.exe != exe {
+		os.Remove(n.exe)
 	}
-	n.exe = exe
-	n.startPrepared(ctx, exe)
+	n.exe, n.helpers, n.runDir = exe, helpers, runDir
+	n.startPrepared(ctx, exe, helpers)
 }
 
-// startPrepared stages exe into the dev bundle (when the app owns its own
-// window) or signs the standalone binary (when a running viewer owns the
-// bundle), then starts it directly via proc.Start.
-func (n *Native) startPrepared(ctx context.Context, exe string) {
+func (n *Native) companionBinDir() string {
+	if n.OutDir != "" {
+		return n.OutDir
+	}
+	return filepath.Join(n.tmp, "bin")
+}
+
+// startPrepared stages companion binaries into the dev output bin directory,
+// stages exe (and helpers) into the dev bundle when the app owns its own
+// window or signs the standalone binaries when a running viewer owns the
+// bundle, then starts the app directly via proc.Start.
+func (n *Native) startPrepared(ctx context.Context, exe string, helpers []string) {
+	var pathDirs []string
+	var binDir string
+	if len(helpers) > 0 {
+		binDir = n.companionBinDir()
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			n.say().Error("preparing companion binaries directory: %v", err)
+			return
+		}
+		for _, h := range helpers {
+			dst := filepath.Join(binDir, filepath.Base(h))
+			if err := stageCompanion(dst, h); err != nil {
+				n.say().Error("staging companion binary %s: %v", filepath.Base(h), err)
+				n.send(viewer.Command{Type: viewer.AppExited, Status: "staging failed", Output: err.Error()})
+				return
+			}
+			if n.Bundle != nil {
+				if err := n.Bundle.SignBinary(ctx, dst); err != nil {
+					n.say().Error("signing companion binary %s: %v", filepath.Base(h), err)
+					n.send(viewer.Command{Type: viewer.AppExited, Status: "signing failed", Output: err.Error()})
+					return
+				}
+				if n.viewer != nil {
+					if err := n.Bundle.SignBinary(ctx, h); err != nil {
+						n.say().Error("signing companion binary %s: %v", filepath.Base(h), err)
+						n.send(viewer.Command{Type: viewer.AppExited, Status: "signing failed", Output: err.Error()})
+						return
+					}
+				}
+			}
+		}
+	}
+
 	runExe := exe
 	if n.Bundle != nil {
 		if n.viewer == nil {
-			staged, warnings, err := n.Bundle.Stage(ctx, exe)
+			staged, warnings, err := n.Bundle.Stage(ctx, exe, helpers...)
 			for _, w := range warnings {
 				n.warnf("%s", w)
 			}
@@ -696,22 +796,37 @@ func (n *Native) startPrepared(ctx context.Context, exe string) {
 				return
 			}
 			runExe = staged
+			if len(helpers) > 0 {
+				pathDirs = uniqueDirs(filepath.Dir(runExe), binDir)
+			}
 		} else {
 			if err := n.Bundle.SignBinary(ctx, exe); err != nil {
 				n.say().Error("signing the app binary: %v", err)
 				n.send(viewer.Command{Type: viewer.AppExited, Status: "signing failed", Output: err.Error()})
 				return
 			}
+			if len(helpers) > 0 {
+				pathDirs = uniqueDirs(binDir)
+			}
 		}
+	} else if len(helpers) > 0 {
+		pathDirs = uniqueDirs(binDir)
 	}
-	n.start(runExe)
+	n.start(runExe, pathDirs)
 }
 
-// start starts the app on exe, in the viewer when there is one.
-func (n *Native) start(exe string) {
+// start starts the app on exe, in the viewer when there is one, prepending
+// pathDirs (when non-empty) to PATH in the launched process's environment.
+func (n *Native) start(exe string, pathDirs []string) {
 	// A build's spinner stops turning before the app has the terminal.
 	n.step.Static()
 	env := proc.Environ(n.Env)
+	if len(pathDirs) > 0 {
+		if env == nil {
+			env = os.Environ()
+		}
+		env = prependPathEnv(env, pathDirs...)
+	}
 	var ours []string
 	if n.viewer != nil {
 		ours = append(ours, remoteSocketEnv+"="+n.viewer.Socket())
@@ -849,4 +964,184 @@ func (t *tail) String() string {
 		}
 	}
 	return s
+}
+
+func exeFileName(name, fallback string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = fallback
+	}
+	if name == "" {
+		return ""
+	}
+	if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(name), ".exe") {
+		name += ".exe"
+	}
+	return name
+}
+
+func equalExeName(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+func companionBaseName(pkg string) string {
+	p := strings.TrimRight(filepath.ToSlash(strings.TrimSpace(pkg)), "/")
+	if p == "" || p == "." || p == ".." {
+		return ""
+	}
+	base := p
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		base = p[i+1:]
+	}
+	if base == "" || base == "." || base == ".." {
+		return ""
+	}
+	return base
+}
+
+func uniqueDirs(dirs ...string) []string {
+	var out []string
+	fold := runtime.GOOS == "windows"
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		dup := false
+		for _, existing := range out {
+			if (fold && strings.EqualFold(existing, d)) || (!fold && existing == d) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// prependPathEnv returns env with dirs prepended to PATH, deduplicating entries
+// and collapsing any duplicate PATH definitions into one.
+func prependPathEnv(env []string, dirs ...string) []string {
+	if len(dirs) == 0 {
+		return env
+	}
+	fold := runtime.GOOS == "windows"
+	isPathKey := func(k string) bool {
+		if fold {
+			return strings.EqualFold(k, "PATH")
+		}
+		return k == "PATH"
+	}
+
+	pathKey := "PATH"
+	existingVal := ""
+	for i := len(env) - 1; i >= 0; i-- {
+		k, v, ok := strings.Cut(env[i], "=")
+		if ok && isPathKey(k) {
+			pathKey = k
+			existingVal = v
+			break
+		}
+	}
+
+	sep := string(os.PathListSeparator)
+	seen := make(map[string]struct{})
+	var merged []string
+	addEntry := func(p string) {
+		if p == "" {
+			return
+		}
+		key := p
+		if fold {
+			key = strings.ToLower(p)
+		}
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		merged = append(merged, p)
+	}
+	for _, d := range dirs {
+		addEntry(d)
+	}
+	for p := range strings.SplitSeq(existingVal, sep) {
+		addEntry(p)
+	}
+
+	out := make([]string, 0, len(env)+1)
+	replaced := false
+	for _, entry := range env {
+		k, _, ok := strings.Cut(entry, "=")
+		if ok && isPathKey(k) {
+			if !replaced {
+				out = append(out, pathKey+"="+strings.Join(merged, sep))
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, entry)
+	}
+	if !replaced {
+		out = append(out, pathKey+"="+strings.Join(merged, sep))
+	}
+	return out
+}
+
+// stageCompanion copies src into dst atomically with a fresh inode. On Windows,
+// if dst is currently held open by a detached companion daemon from an earlier
+// run, dst is renamed aside first so the replacement still succeeds.
+func stageCompanion(dst, src string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	dir := filepath.Dir(dst)
+	tmp, err := os.CreateTemp(dir, ".ggui-bin-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := io.Copy(tmp, in); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o755); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if olds, _ := filepath.Glob(dst + ".old-*"); len(olds) > 0 {
+		for _, old := range olds {
+			_ = os.Remove(old)
+		}
+	}
+	if err := robustio.Rename(tmpName, dst); err != nil {
+		if runtime.GOOS == "windows" {
+			aside := fmt.Sprintf("%s.old-%d", dst, time.Now().UnixNano())
+			if os.Rename(dst, aside) == nil {
+				if retryErr := robustio.Rename(tmpName, dst); retryErr == nil {
+					_ = os.Remove(aside)
+					ok = true
+					return nil
+				}
+			}
+		}
+		return err
+	}
+	ok = true
+	return nil
 }

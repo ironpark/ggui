@@ -77,16 +77,19 @@ func (o ListOptions) env() []string {
 	return env
 }
 
-// Deps lists pkg and every package it imports, directly or not. Errors in
+// Deps lists pkgs and every package they import, directly or not. Errors in
 // the packages are kept on them rather than failing the listing, so a
 // program that does not compile yet still has files to watch.
-func Deps(ctx context.Context, o ListOptions, pkg string) ([]Package, error) {
+func Deps(ctx context.Context, o ListOptions, pkgs ...string) ([]Package, error) {
+	if len(pkgs) == 0 {
+		return nil, nil
+	}
 	args := []string{"list", "-e", "-deps",
 		"-json=ImportPath,Name,Dir,Standard,Module,GoFiles,CgoFiles,EmbedFiles,SFiles,HFiles,SysoFiles,Error"}
 	if len(o.Tags) > 0 {
 		args = append(args, "-tags", strings.Join(o.Tags, ","))
 	}
-	args = append(args, pkg)
+	args = append(args, pkgs...)
 	out, err := output(ctx, o.Dir, o.env(), args...)
 	if err != nil {
 		return nil, err

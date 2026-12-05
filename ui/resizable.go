@@ -29,6 +29,8 @@ type ResizableWidget struct {
 	first, second                       ggui.Widget
 	withHandle                          bool
 	vertical                            bool
+	stacked                             bool
+	breakpoint                          float64
 	minFirst, minSecond                 float64
 	onChange                            func(float64)
 	theme                               *theme.Theme
@@ -53,6 +55,21 @@ func Resizable(fraction ggui.Binding[float64], first, second ggui.Widget) *Resiz
 
 // Vertical stacks the panes above and below each other.
 func (r *ResizableWidget) Vertical() *ResizableWidget { r.vertical = true; return r }
+
+// Responsive automatically stacks a horizontal split vertically whenever the
+// available width constraint c.MaxW is below breakpoint, and lays it out
+// horizontally when c.MaxW >= breakpoint, preserving the single widget
+// instance and ratio binding. Zero or negative disables responsive stacking.
+func (r *ResizableWidget) Responsive(breakpoint float64) *ResizableWidget {
+	defer property.Watch(&r.props, &r.breakpoint)()
+	if math.IsNaN(breakpoint) || breakpoint <= 0 {
+		breakpoint = 0
+	}
+	r.breakpoint = breakpoint
+	return r
+}
+
+func (r *ResizableWidget) isVertical() bool { return r.vertical || r.stacked }
 
 // WithHandle displays a small grip at the center of the divider: a rounded
 // bar in the border color. The divider is grabbed along its whole length
@@ -98,7 +115,7 @@ func (r *ResizableWidget) set(v float64) {
 	ggui.Invalidate(r.env)
 }
 func (r *ResizableWidget) axis(p ggui.Point) float64 {
-	if r.vertical {
+	if r.isVertical() {
 		return p.Y
 	}
 	return p.X
@@ -109,9 +126,11 @@ func (r *ResizableWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer r.props.Layout().EndLayout()
 	r.Sync()
 	r.env, r.theme = env, theme.Of(env)
+	r.stacked = !r.vertical && r.breakpoint > 0 && c.MaxW < r.breakpoint
+	vert := r.isVertical()
 	size := c.Constrain(ggui.Sz(bounded(c.MaxW, 320), bounded(c.MaxH, 200)))
 	main := size.W
-	if r.vertical {
+	if vert {
 		main = size.H
 	}
 	handle := min(r.theme.BorderWidth, main)
@@ -129,7 +148,7 @@ func (r *ResizableWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	r.laidFraction = r.value()
 	first := r.available * r.laidFraction
 	second := r.available - first
-	if r.vertical {
+	if vert {
 		r.firstRect = ggui.Rct(ggui.Pt(0, 0), ggui.Sz(size.W, first))
 		r.handle = ggui.Rct(ggui.Pt(0.0, first), ggui.Sz(size.W, handle))
 		r.secondRect = ggui.Rct(ggui.Pt(0.0, first+handle), ggui.Sz(size.W, second))
@@ -139,7 +158,7 @@ func (r *ResizableWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		r.secondRect = ggui.Rct(ggui.Pt(first+handle, 0.0), ggui.Sz(second, size.H))
 	}
 	// Grabbed across more than the line, centred on it, within the split.
-	r.handle = grabArea(r.handle, r.vertical, size)
+	r.handle = grabArea(r.handle, vert, size)
 	if r.mirrored() {
 		parent := ggui.Rct(ggui.Pt(0, 0), size)
 		r.firstRect = mirrorHorizontal(r.firstRect, parent, true)
@@ -165,15 +184,16 @@ func (r *ResizableWidget) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		at.Origin = at.Origin.Add(rect.Origin)
 		dst.Paint(w, at) // a Contain, clipped to at
 	}
+	vert := r.isVertical()
 	handle := r.handle
 	handle.Origin = handle.Origin.Add(rect.Origin)
-	r.Hit(dst, handle, r, pick(r.vertical, ggui.CursorShapeNSResize, ggui.CursorShapeEWResize))
+	r.Hit(dst, handle, r, pick(vert, ggui.CursorShapeNSResize, ggui.CursorShapeEWResize))
 	// The line is the gap between the panes, wherever the grab area was
 	// clamped to.
 	t := r.theme
-	width := min(t.BorderWidth, pick(r.vertical, rect.Size.H, rect.Size.W))
+	width := min(t.BorderWidth, pick(vert, rect.Size.H, rect.Size.W))
 	line := ggui.Rct(ggui.Pt(rect.Origin.X+r.firstRect.Size.W, rect.Origin.Y), ggui.Sz(width, rect.Size.H))
-	if r.vertical {
+	if vert {
 		line = ggui.Rct(ggui.Pt(rect.Origin.X, rect.Origin.Y+r.firstRect.Size.H), ggui.Sz(rect.Size.W, width))
 	}
 	line = mirrorHorizontal(line, rect, r.mirrored())
@@ -181,7 +201,7 @@ func (r *ResizableWidget) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		// shadcn's ring-1: the ring color for the border's width on
 		// either side of the line.
 		ring := ggui.Rct(line.Origin.Add(ggui.Pt(-t.BorderWidth, 0)), ggui.Sz(line.Size.W+2*t.BorderWidth, line.Size.H))
-		if r.vertical {
+		if vert {
 			ring = ggui.Rct(line.Origin.Add(ggui.Pt(0, -t.BorderWidth)), ggui.Sz(line.Size.W, line.Size.H+2*t.BorderWidth))
 		}
 		dst.FillRect(ring, t.Ring)
@@ -190,7 +210,7 @@ func (r *ResizableWidget) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	if r.withHandle {
 		center := line.Origin.Add(ggui.Pt(line.Size.W/2, line.Size.H/2))
 		w, h := resizableGripW, min(resizableGripH, handle.Size.H)
-		if r.vertical {
+		if vert {
 			w, h = min(resizableGripH, handle.Size.W), resizableGripW
 		}
 		dst.FillRoundRect(ggui.Rct(ggui.Pt(center.X-w/2, center.Y-h/2), ggui.Sz(w, h)), resizableGripW/2, t.Border)
@@ -205,7 +225,7 @@ const (
 
 // ConsumesKey implements ggui.KeyConsumer.
 func (r *ResizableWidget) ConsumesKey(ev ggui.KeyEvent) bool {
-	return navConsumes(ev, pick(r.vertical, navVertical, navHorizontal))
+	return navConsumes(ev, pick(r.isVertical(), navVertical, navHorizontal))
 }
 
 // HandleKey implements ggui.KeyHandler.
@@ -295,7 +315,7 @@ func grabArea(line ggui.Rect, vertical bool, size ggui.Size) ggui.Rect {
 // mirrored reports whether the panes run right to left: a horizontal split
 // under a right-to-left direction.
 func (r *ResizableWidget) mirrored() bool {
-	return !r.vertical && r.env.Direction() == ggui.DirRTL
+	return !r.isVertical() && r.env.Direction() == ggui.DirRTL
 }
 
 func (r *ResizableWidget) pointerAxis(p ggui.Point) float64 {

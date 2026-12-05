@@ -9,6 +9,7 @@ import (
 )
 
 func TestDiscoverAndIsMainPackageDir(t *testing.T) {
+	t.Setenv("GOWORK", "off")
 	root := t.TempDir()
 	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/demo\n\ngo 1.24\n"), 0o644)
 	os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644)

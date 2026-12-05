@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -639,4 +640,17 @@ ldflags = "-X main.mode=helper"
 			t.Errorf("expected validation error for:\n%s", bad)
 		}
 	}
+}
+
+func FuzzValidateVersion(f *testing.F) {
+	for _, seed := range []string{"", "0", "0.1.0", "1.2", "1.2.3.4", "v1.2.3", "1.0-rc1", "99999.0.1", "1..2", "1.2\n"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, v string) {
+		gotErr := ValidateVersion(v)
+		_, parseErr := Parse("ggui.toml", []byte("[app]\nversion = "+strconv.Quote(v)+"\n"))
+		if (gotErr == nil) != (parseErr == nil) {
+			t.Fatalf("ValidateVersion(%q) err=%v disagrees with Parse err=%v", v, gotErr, parseErr)
+		}
+	})
 }

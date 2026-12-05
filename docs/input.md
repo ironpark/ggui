@@ -65,7 +65,9 @@ scrolling; `.Bar(color)` tunes it. The bar is drawn over the content's
 edge; `.Gutter()` lays the content out beside a lane of the bar's own
 instead, kept whether or not the content scrolls, as CSS's
 `scrollbar-gutter: stable` keeps it, for rows that end in something to
-read. Widgets that fill their space
+read. Horizontal scrolls hug their content height by default unless parent
+minimums demand more, and `.ShrinkCross()` hugs the cross axis on either
+orientation. Widgets that fill their space
 fall back to their content size on an unbounded axis, so `Center`, `Expanded`
 and `.Justify` inside a `Scroll` do not blow up.
 
@@ -109,9 +111,9 @@ them to the view around it, as before.
 
 A `ScrollController` scrolls from code. The zero value is ready; attach it
 and call it from a handler. `ScrollTo` and `ScrollBy` ease (and jump under
-reduced motion), `JumpTo` does not, and `ScrollToKey` brings the
-`EachKeyed` or `Reorderable` row with that key to the top, even one a
-virtualized list has not built yet. Requests made before the first layout
+reduced motion), `JumpTo` does not, and `ScrollToKey` (or `JumpToKey`) brings
+the `EachKeyed` or `Reorderable` row with that key to the top, converging onto
+its measured position in `EstimatedExtent` lists as well as fixed-extent ones. Requests made before the first layout
 wait for it, and the wheel, a touch pan or a focus reveal takes over from
 an eased scroll. To keep
 a known `Rect` in view instead, use `Canvas.RequestReveal`.
@@ -218,8 +220,14 @@ nameRef.Focus()
 
 The first focusable widget inside the attached one takes focus when it is
 next painted, with the focus ring and a scroll into view as Tab gives it.
-`Focused()` reports whether focus was inside at the last paint. A custom
-widget that decides in `Paint` calls `dst.RequestFocus(handler)` instead.
+`Focused()` reports whether focus was inside at the last paint. Wrap a child in
+`widget.AutoFocus(child)` when it only needs focus once as it mounts. From an
+input callback, `ggui.RequestFocus(handler)` queues focus on a specific
+`KeyHandler`, `ggui.MoveFocus(1)` / `ggui.MoveFocus(-1)` steps focus forward or
+backward within the active focus scope, and `ggui.CurrentMods()` reports the
+modifier keys held during the current event (so a `Button` or `MenuItem` action
+can distinguish ⌘-click or Shift-click). A custom widget that decides in `Paint`
+calls `dst.RequestFocus(handler)` instead.
 
 ## Shortcuts
 
@@ -263,7 +271,11 @@ A shortcut that belongs to a control lives with it:
 `ui.Tooltip(button, "Undo")` around it shows "Undo ⌘Z" with nothing else to
 keep in step. A custom widget does the same with `dst.Shortcut(chord, fn)`
 from `Paint`: the shortcut lasts as long as the widget is painted, and a
-dialog's focus trap silences the ones behind it. `Tooltip(...).Shortcut(s)`
+dialog's focus trap silences the ones behind it; `widget.Shortcut(child, chord, fn)`
+(with `.Add(chord, fn)`) wraps any child the same way without a custom widget.
+Non-modal overlays register dismissal with `dst.OnEscape(fn)`, which runs LIFO
+within the active focus scope before the scope's own `FocusTrap` escape and
+before bare-key window shortcuts. `Tooltip(...).Shortcut(s)`
 and `MenuItem(...).Shortcut(s)` show a hint without registering anything; a
 chord such as `"cmd+shift+z"` is written the platform's way, other text as
 it is.
@@ -472,7 +484,9 @@ checkbox's label, a field's `Name` or placeholder; `ButtonWith`, `Slider`
 and `Select` take one through `.Name`. `.BindName(sig)` on a button or
 field, or `BindName` on any control built on `Interactive`, binds the name
 to a signal, so a row named after an editable title stays current without
-a rebuild. The inspector shows them, and tests find controls by them.
+a rebuild. `widget.Semantics(child, role, name)` (with `.BindName(sig)`) wraps
+a composite widget in a semantic node without altering layout or hit regions.
+The inspector shows them, and tests find controls by them.
 
 ## Custom input handlers
 

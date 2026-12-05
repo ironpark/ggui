@@ -53,6 +53,7 @@ type TextInputWidget struct {
 	minWidth          float64
 	onSubmit          func(string)
 	onCommit          func(string)
+	onBlur            func(string)
 	onChange          func(string)
 	onKey             func(ggui.KeyEvent) bool
 	claims            func(ggui.KeyEvent) bool
@@ -87,8 +88,8 @@ type TextInputWidget struct {
 	thumbDragStart  float64
 	thumbDragOffset float64
 	width           float64 // the wrap width from the last Layout, when multiline
-	blink  time.Time
-	clicks textedit.Clicks
+	blink           time.Time
+	clicks          textedit.Clicks
 
 	// layout caches the wraps of the texts last asked for, which layout,
 	// paint, the caret's blink and hit testing all ask for again, and each
@@ -310,6 +311,10 @@ func (t *TextInputWidget) OnSubmit(fn func(string)) *TextInputWidget { t.onSubmi
 // OnCommit fires with the value when the editor loses focus or submits,
 // for work too costly to do on every keystroke.
 func (t *TextInputWidget) OnCommit(fn func(string)) *TextInputWidget { t.onCommit = fn; return t }
+
+// OnBlur fires with the value when the editor loses focus. Unlike OnCommit,
+// it does not fire on Enter submit.
+func (t *TextInputWidget) OnBlur(fn func(string)) *TextInputWidget { t.onBlur = fn; return t }
 
 func (t *TextInputWidget) committed() {
 	if c, ok := t.value.(ggui.Committer); ok {

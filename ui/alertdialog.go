@@ -30,25 +30,27 @@ type AlertDialogWidget struct {
 	open               ggui.Binding[bool]
 	title, description string
 	confirmLabel       string // as Confirm set it; empty is the Strings' AlertContinue
+	secondaryLabel     string // as Secondary set it; empty omits the button
 	cancelLabel        string // as Cancel set it; empty is the Strings' AlertCancel
 	onConfirm          func()
+	onSecondary        func()
 	onCancel           func()
 	destructive        bool
 	small              bool
 	media              ggui.Widget
 
-	dialog          *DialogWidget
-	confirm, cancel *ButtonWidget
-	heading         *widget.TextWidget
-	text            *widget.TextWidget
-	lines           *widget.ColumnWidget // the title over the description
-	tile            *widget.BoxWidget    // the media, if any
-	header          ggui.Widget
-	beside          *widget.RowWidget    // the media beside the lines
-	stacked         *widget.ColumnWidget // the media over the lines, in a Small dialog
-	answered        bool
-	autoID          any
-	key             any
+	dialog                     *DialogWidget
+	confirm, secondary, cancel *ButtonWidget
+	heading                    *widget.TextWidget
+	text                       *widget.TextWidget
+	lines                      *widget.ColumnWidget // the title over the description
+	tile                       *widget.BoxWidget    // the media, if any
+	header                     ggui.Widget
+	beside                     *widget.RowWidget    // the media beside the lines
+	stacked                    *widget.ColumnWidget // the media over the lines, in a Small dialog
+	answered                   bool
+	autoID                     any
+	key                        any
 }
 
 // AlertDialog creates a confirmation shown while open is true. Confirm
@@ -82,6 +84,11 @@ func (a *AlertDialogWidget) keyButtons() {
 			a.confirm.Key(pk)
 		}
 	}
+	if a.secondary != nil {
+		if pk := a.dialog.partKey("secondary"); pk != nil {
+			a.secondary.Key(pk)
+		}
+	}
 	if a.cancel != nil {
 		if pk := a.dialog.partKey("cancel"); pk != nil {
 			a.cancel.Key(pk)
@@ -93,6 +100,18 @@ func (a *AlertDialogWidget) keyButtons() {
 // first, so fn may open another.
 func (a *AlertDialogWidget) Confirm(label string, fn func()) *AlertDialogWidget {
 	a.confirmLabel, a.onConfirm = label, fn
+	a.props.Changed()
+	return a
+}
+
+// Secondary adds an optional outline button between Cancel and the confirming
+// button. Passing an empty label removes it. The dialog closes first, so onTap
+// may open another.
+func (a *AlertDialogWidget) Secondary(label string, onTap func()) *AlertDialogWidget {
+	a.secondaryLabel, a.onSecondary = label, onTap
+	if a.dialog != nil {
+		a.build()
+	}
 	a.props.Changed()
 	return a
 }
@@ -201,6 +220,10 @@ func (a *AlertDialogWidget) build() {
 	if a.destructive {
 		a.confirm.Destructive()
 	}
+	a.secondary = nil
+	if a.secondaryLabel != "" {
+		a.secondary = Button(a.secondaryLabel, func() { a.finish(a.onSecondary) }).Outline()
+	}
 	a.cancel = Button("", func() { a.finish(a.onCancel) }).Outline()
 	if a.dialog == nil {
 		a.dialog = Dialog(a.open, alertDialogHeader{a}).
@@ -220,7 +243,11 @@ func (a *AlertDialogWidget) build() {
 	}
 	a.keyButtons()
 	a.dialog.evenActions = a.small
-	a.dialog.Footer(a.cancel, a.confirm)
+	if a.secondary != nil {
+		a.dialog.Footer(a.cancel, a.secondary, a.confirm)
+	} else {
+		a.dialog.Footer(a.cancel, a.confirm)
+	}
 	if a.small {
 		a.dialog.Width(alertDialogSmallWidth)
 	}
@@ -243,6 +270,12 @@ func (a *AlertDialogWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	words := stringsOf(env)
 	a.confirm.relabel(pick(a.confirmLabel != "", a.confirmLabel, words.AlertContinue))
+	if a.destructive {
+		a.confirm.Destructive()
+	}
+	if a.secondary != nil {
+		a.secondary.relabel(a.secondaryLabel)
+	}
 	a.cancel.relabel(pick(a.cancelLabel != "", a.cancelLabel, words.AlertCancel))
 	t := theme.Of(env)
 	a.text.Style(mutedText(t))

@@ -42,11 +42,12 @@ func TestCheckbox(t *testing.T) {
 
 | API | Use it for |
 | --- | --- |
-| `NewProbe(widget, size)` | Testing a widget constructed in advance. |
+| `NewProbe(widget, size)` | Testing a widget constructed in advance (tightly constrained to `size`; chain `.Loose()` to lay out under `Loose(size)` so intrinsic sizing can be asserted directly). |
 | `ProbeBuilder(build, size)` | Testing app-style setup: the root builder runs once; use explicit reactive blocks for updates. |
 | `Host` | The surface `App`, `Window`, and `Probe` share (`Post`, `OnFrame`, `OnKey`, `Shortcut`, `OnDrop`, `Dialogs`, `OnCloseRequest`, `Clipboard`, `Keychain`, `PerformAction`, `Announce`, `Semantics`, `Notify`, `RemoveNotification`, `OnNotification`, `Close`), so the same setup function drives both app and tests. Replace a probe's stand-ins with `SetDialogs`, `SetClipboard`, and `SetKeychain`. |
 | `Tap(label)`, `Find(label)`, `FindRole(role, label)` | Locating controls by semantics. |
-| `Click`, `Press`, `Move`, `Release`, `Scroll` | Pointer interaction. `Move` hovers the region under the pointer and the regions it is painted inside, as a window does. |
+| `Click`, `Press`, `Move`, `Release`, `Scroll`, `ScrollWith`, `ScrollPixels` | Pointer interaction, wheel scrolling with modifiers (`ScrollWith`), and pixel-delta trackpad scrolling (`ScrollPixels`). `Move` hovers the region under the pointer and the regions it is painted inside, as a window does. |
+| `SetReducedMotion`, `SetHighContrast`, `SetAccentColor` | Overriding reactive system preferences (`SystemReducedMotion`, `SystemHighContrast`, `SystemAccentColor`) on this probe alone, isolated across parallel tests. |
 | `Key("cmd+v")`, `Type`, `Text` | Shortcuts, written as `ParseChord` reads them so `cmd` is ⌘ on macOS and Ctrl elsewhere; other key events; text entry. |
 | `Advance(duration)` | Advancing this probe's clock for animation. |
 | `Settle(limit)` | Advancing the clock a frame at a time until every `Ease`, `Motion`, `Tween` and `Spring` has arrived and no layout or posted work is waiting: `p.Move(at); p.Settle(time.Second)` shows a hover eased in. It reports `false` when something still moves after `limit` of the probe's time, as a look that loops does. |

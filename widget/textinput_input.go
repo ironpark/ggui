@@ -148,6 +148,9 @@ func (t *TextInputWidget) HandleKey(ev ggui.KeyEvent) {
 		t.ime.Confirm()
 		t.Interactive.Focused = false
 		t.committed()
+		if t.onBlur != nil {
+			t.onBlur(t.ed.Text)
+		}
 	case ggui.KeyText:
 		// Text arrives through the IME, on every platform. Outside a running
 		// app, as under a Probe, there is no platform IME, so typed text
