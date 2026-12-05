@@ -57,6 +57,7 @@ type ScrollWidget struct {
 	child            ggui.Widget
 	horizontal       bool
 	shrink           bool // along its axis, as long as its content and no longer
+	shrinkCross      bool // across its axis, as wide/tall as its content (plus gutter)
 	gutter           bool // the bar has a lane of its own beside the content
 	lane             float64
 	speed            float64
@@ -160,7 +161,21 @@ func (s *ScrollWidget) FadeEnds(start, end float64) *ScrollWidget {
 // Shrink makes the scroll, along its axis, only as long as its content
 // while that fits, where it would otherwise take all it is offered: a row
 // of tabs in a Flexible, with what follows them right after the last.
-func (s *ScrollWidget) Shrink() *ScrollWidget { s.shrink = true; return s }
+func (s *ScrollWidget) Shrink() *ScrollWidget {
+	defer property.Watch(&s.props, &s.shrink)()
+	s.shrink = true
+	return s
+}
+
+// ShrinkCross makes the scroll hug its content (and any Gutter lane) across
+// its scroll axis instead of expanding to the maximum cross bound, while
+// honoring any minimum constraints from the parent. Horizontal scrolls hug
+// their content height by default when MinH is zero.
+func (s *ScrollWidget) ShrinkCross() *ScrollWidget {
+	defer property.Watch(&s.props, &s.shrinkCross)()
+	s.shrinkCross = true
+	return s
+}
 
 // Gutter keeps a lane for the scrollbar beside the content, at the right
 // of a vertical scroll and the foot of a horizontal one, so that the bar
@@ -220,6 +235,9 @@ func (s *ScrollWidget) FollowEnd() *ScrollWidget {
 
 // Offset detaches a binding and sets local scroll position, clamped at layout.
 func (s *ScrollWidget) Offset(v float64) *ScrollWidget {
+	if s.phys.ctrl != nil {
+		s.phys.ctrl.clearKey()
+	}
 	if s.bound != nil || !property.Equal(s.offset, v) {
 		s.bound = nil
 		s.offset = v
@@ -373,20 +391,29 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	// scroll in, reacts within the viewport too; see Layout.
 	reactive.InRegion(&s.containedMove, func() { s.childSize = s.child.Layout(ggui.Loose(inner), env) })
 	// Across its axis an unbounded scroll is as big as its content and the
-	// bar's lane beside it.
+	// bar's lane beside it; a horizontal scroll also hugs its content height
+	// by default unless parent minimums demand more, and ShrinkCross does the
+	// same across either orientation.
 	across := ggui.Sz(s.lane, 0)
 	if s.horizontal {
 		across = ggui.Sz(0, s.lane)
 	}
-	s.viewport = c.Constrain(ggui.Sz(xutil.Bounded(c.MaxW, s.childSize.W+across.W), xutil.Bounded(c.MaxH, s.childSize.H+across.H)))
+	wantW := xutil.Bounded(c.MaxW, s.childSize.W+across.W)
+	wantH := xutil.Bounded(c.MaxH, s.childSize.H+across.H)
+	if s.horizontal {
+		wantH = s.childSize.H + across.H
+	} else if s.shrinkCross {
+		wantW = s.childSize.W + across.W
+	}
 	if s.shrink {
 		// Constrain keeps it within c, so a tight c still decides.
 		if s.horizontal {
-			s.viewport.W = c.Constrain(ggui.Sz(s.childSize.W, 0)).W
+			wantW = s.childSize.W
 		} else {
-			s.viewport.H = c.Constrain(ggui.Sz(0, s.childSize.H)).H
+			wantH = s.childSize.H
 		}
 	}
+	s.viewport = c.Constrain(ggui.Sz(wantW, wantH))
 	s.laidOut = true
 	shift := s.anchorShift
 	s.anchorShift = 0
@@ -629,6 +656,9 @@ func (s *ScrollWidget) HandlePointer(ev ggui.PointerEvent) bool {
 func (s *ScrollWidget) thumbGrab(ev ggui.PointerEvent) bool {
 	if ev.Button != ggui.MouseButtonLeft || !s.thumbHit.Contains(ev.Pos) || s.extent(s.rect.Size) <= s.thumbLength() {
 		return false
+	}
+	if s.phys.ctrl != nil {
+		s.phys.ctrl.clearKey()
 	}
 	axis := xutil.Pick(s.horizontal, ev.Pos.X, ev.Pos.Y)
 	s.dragging, s.dragStart, s.dragOffset = true, axis, s.position()

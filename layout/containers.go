@@ -101,19 +101,63 @@ func (s *Scratch) Grid(c Constraints, style GridStyle, count int, measure Measur
 // Stack overlays children at the origin. Expand fills bounded axes; otherwise
 // the container hugs its largest child. The input order is retained.
 func (s *Scratch) Stack(c Constraints, expand bool, count int, measure MeasureFunc) Result {
+	return s.StackWith(c, expand, nil, count, measure)
+}
+
+// StackWith overlays children at the origin like Stack, excluding positioned
+// children (indices where positioned[i] is true) from the container's sizing
+// pass unless every present child is positioned. Once the non-positioned
+// children determine the stack's size, positioned children are measured
+// tightly at that size.
+func (s *Scratch) StackWith(c Constraints, expand bool, positioned []bool, count int, measure MeasureFunc) Result {
 	s.reset(count)
+	isPos := func(i int) bool { return i < len(positioned) && positioned[i] }
 	var size Size
+	hasNonPos := false
+	loose := c.Loosen()
 	for i := range count {
-		m := measure(i, c.Loosen())
+		if isPos(i) {
+			continue
+		}
+		m := measure(i, loose)
 		s.measured[i] = m
 		s.rects[i].Size = m.Size
+		if !m.Absent {
+			hasNonPos = true
+		}
 		size.W = max(size.W, m.Size.W)
 		size.H = max(size.H, m.Size.H)
+	}
+	if !hasNonPos {
+		for i := range count {
+			if !isPos(i) {
+				continue
+			}
+			m := measure(i, loose)
+			s.measured[i] = m
+			s.rects[i].Size = m.Size
+			size.W = max(size.W, m.Size.W)
+			size.H = max(size.H, m.Size.H)
+		}
+		if expand {
+			size = Size{W: bounded(c.MaxW, size.W), H: bounded(c.MaxH, size.H)}
+		}
+		return s.result(c.Constrain(size))
 	}
 	if expand {
 		size = Size{W: bounded(c.MaxW, size.W), H: bounded(c.MaxH, size.H)}
 	}
-	return s.result(c.Constrain(size))
+	stackSize := c.Constrain(size)
+	tight := Tight(stackSize)
+	for i := range count {
+		if !isPos(i) {
+			continue
+		}
+		m := measure(i, tight)
+		s.measured[i] = m
+		s.rects[i].Size = m.Size
+	}
+	return s.result(stackSize)
 }
 
 // SingleResult describes a container with at most one child. It owns all its
@@ -131,13 +175,33 @@ func singleResult(size Size, child Rect, m Measurement) SingleResult {
 		Baseline: m.Baseline + child.Origin.Y, HasBaseline: m.HasBaseline && !m.Absent}
 }
 
+// AlignStyle configures AlignWith's axis sizing and child placement.
+type AlignStyle struct {
+	X, Y                      float64
+	ShrinkWidth, ShrinkHeight bool
+}
+
 // Align fills bounded axes and positions one child by fractions of free space:
 // (0,0) is top-left, (.5,.5) center, (1,1) bottom-right. x and y are physical
 // fractions independent of reading direction. Unbounded axes hug the child.
 func Align(c Constraints, x, y float64, measure MeasureFunc) SingleResult {
+	return AlignWith(c, AlignStyle{X: x, Y: y}, measure)
+}
+
+// AlignWith positions one child like Align, hugging the child on axes where
+// ShrinkWidth or ShrinkHeight is set unless parent minimums demand more.
+func AlignWith(c Constraints, style AlignStyle, measure MeasureFunc) SingleResult {
 	m := measure(0, c.Loosen())
-	size := c.Constrain(Size{W: bounded(c.MaxW, m.Size.W), H: bounded(c.MaxH, m.Size.H)})
-	child := Rect{Origin: Point{X: (size.W - m.Size.W) * x, Y: (size.H - m.Size.H) * y}, Size: m.Size}
+	wantW := bounded(c.MaxW, m.Size.W)
+	if style.ShrinkWidth {
+		wantW = m.Size.W
+	}
+	wantH := bounded(c.MaxH, m.Size.H)
+	if style.ShrinkHeight {
+		wantH = m.Size.H
+	}
+	size := c.Constrain(Size{W: wantW, H: wantH})
+	child := Rect{Origin: Point{X: (size.W - m.Size.W) * style.X, Y: (size.H - m.Size.H) * style.Y}, Size: m.Size}
 	return singleResult(size, child, m)
 }
 

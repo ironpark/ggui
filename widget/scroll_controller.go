@@ -49,6 +49,11 @@ type ScrollController struct {
 	key     any
 	keyed   bool // key is waiting for a list to place it
 	animate bool // whether the key's scroll is animated
+	tries   int  // convergence attempts taken so far for key
+}
+
+func (c *ScrollController) clearKey() {
+	c.keyed, c.key, c.tries = false, nil, 0
 }
 
 type scrollRequest struct {
@@ -111,12 +116,15 @@ func (c *ScrollController) ScrollBy(d float64) {
 // scroll places the row when it is next painted, so a row a virtualized
 // list has not built yet is found too. k must have the list's key type.
 func (c *ScrollController) ScrollToKey(k any) {
-	c.key, c.keyed, c.animate = k, true, true
+	c.key, c.keyed, c.animate, c.tries = k, true, true, 0
 	c.pending = nil
 	// The frame the list places the key in changes nothing but the
 	// window, which it starts moving.
 	if s := c.scroll; s != nil {
-		s.contain(s.phys.painted, reactive.RequestLayout)
+		s.contain(s.phys.painted, func() {
+			s.relayout()
+			reactive.RequestLayout()
+		})
 		return
 	}
 	reactive.RequestLayout()
@@ -129,7 +137,7 @@ func (c *ScrollController) JumpToKey(k any) {
 }
 
 func (c *ScrollController) request(v float64, animate bool) {
-	c.keyed, c.key = false, nil
+	c.clearKey()
 	if c.scroll == nil || !c.scroll.phys.painted {
 		c.pending = &scrollRequest{offset: v, animate: animate}
 		reactive.RequestLayout()
@@ -139,23 +147,56 @@ func (c *ScrollController) request(v float64, animate bool) {
 	c.scroll.animateTo(v, animate)
 }
 
+const maxKeyScrollTries = 8
+
 // placeKey is how a list inside s answers a ScrollToKey: match reports
-// whether the waiting key is one of its rows and, if so, where that row
-// starts in window coordinates along the axis.
-func (s *ScrollWidget) placeKey(match func(k any) (float64, bool)) {
+// whether the waiting key is one of its rows, where that row starts in
+// window coordinates along the axis, and whether that position is final
+// rather than computed from unmeasured estimates.
+func (s *ScrollWidget) placeKey(match func(k any) (at float64, exact bool, ok bool)) {
 	if !s.keyPending() {
 		return
 	}
 	c := s.phys.ctrl
-	at, ok := match(c.key)
+	at, exact, ok := match(c.key)
 	if !ok {
 		return
 	}
-	c.keyed, c.key = false, nil
 	start := xutil.Pick(s.horizontal, s.rect.Origin.X, s.rect.Origin.Y)
 	// at is where the row is drawn now; the content moved by the visible
 	// offset to put it there.
-	s.animateTo(s.visualOffset()+at-start, c.animate)
+	target := s.visualOffset() + at - start
+	if s.laidOut {
+		target = xutil.Clamp(target, 0, s.maxOffset())
+	}
+	if exact {
+		first := c.tries == 0
+		c.clearKey()
+		if first {
+			s.animateTo(target, c.animate)
+		} else if target != s.position() {
+			s.jumpTo(target)
+		}
+		return
+	}
+	if s.phys.animating && !s.phys.stepping {
+		return
+	}
+	c.tries++
+	if c.tries >= maxKeyScrollTries {
+		c.clearKey()
+		s.jumpTo(target)
+		return
+	}
+	if c.tries == 1 {
+		s.animateTo(target, c.animate)
+	} else {
+		s.jumpTo(target)
+	}
+	s.contain(s.phys.painted, func() {
+		s.relayout()
+		reactive.RequestLayout()
+	})
 }
 
 // keyPending reports whether a ScrollToKey on s waits for a list to place
