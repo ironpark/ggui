@@ -191,8 +191,10 @@ func (c *Composer) Update() (handled bool, err error) {
 			return handled, err
 		}
 
-		h, again := c.stepSession()
-		handled = handled || h
+		h, active, again := c.stepSession()
+		if active {
+			handled = h
+		}
 		if !again {
 			break
 		}
@@ -201,19 +203,21 @@ func (c *Composer) Update() (handled bool, err error) {
 }
 
 // stepSession dispatches what one session tick produced and reports
-// whether the loop should open another session: a commit the user did
-// not end leaves one more pass.
-func (c *Composer) stepSession() (handled, again bool) {
+// whether the IME consumed input, whether this pass observed an active IME
+// event (commit or composition), and whether the loop should open another
+// session: a commit the user did not end leaves one more pass.
+func (c *Composer) stepSession() (handled, active, again bool) {
 	if c.s.IsCommitted() {
 		h, endedByUser := c.commitSession()
-		return h, !endedByUser
+		return h, true, !endedByUser
 	}
 	if c.s.IsClosed() {
 		c.closeSession()
-		return false, false
+		return false, false, false
 	}
 	// Active session: composing or idle.
-	return c.dispatchActive(), false
+	composing := c.dispatchActive()
+	return composing, composing, false
 }
 
 // commitSession dispatches the committed text and an empty composition,

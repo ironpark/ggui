@@ -245,7 +245,12 @@ type frameInput struct {
 	wheelBy Point         // how far the platform scrolls for them, in logical pixels; zero where it did not say
 	wheelPx Point         // a precise scroll's logical pixels, a trackpad's
 	phase   ScrollPhase   // of the frame's scrolls, the lift outranking the rest
-	keys    []KeyboardKey // just pressed, plus repeats of held keys
+	keys     []KeyboardKey // just pressed, plus repeats of held keys
+	// keyIME tracks, when populated by Window (same length as keys), whether
+	// the platform IME consumed keys[i]. When present, a TickHandler that
+	// handled IME events drops only the keys marked true rather than every
+	// key pressed in the same frame.
+	keyIME   []bool
 	// released are the keys let go of, for a KeyReleaseHandler.
 	released []KeyboardKey
 	text     string
@@ -350,8 +355,11 @@ func (in *inputState) dispatch(f frameInput) {
 	}
 	if i := slices.Index(f.keys, KeyEscape); i >= 0 && in.cancelAppDrag() {
 		f.keys = slices.Delete(slices.Clone(f.keys), i, i+1)
+		if len(f.keyIME) > i {
+			f.keyIME = slices.Delete(slices.Clone(f.keyIME), i, i+1)
+		}
 	}
-	f.keys = in.consumeBindings(f.keys, f.mods)
+	f.keys, f.keyIME = in.consumeBindingsWith(f.keys, f.keyIME, f.mods)
 	in.dispatchKeys(f)
 }
 
@@ -557,9 +565,21 @@ func (in *inputState) dispatchKeys(f frameInput) {
 	in.focused = in.focusSlot.keep(cur)
 	// A rebuild may have painted the focused widget under other regions.
 	in.updateFocusWithin(cur)
-	if th, ok := cur.key.(TickHandler); ok && th.HandleTick() {
-		releaseKeys(cur.key, f)
-		return
+	if th, ok := cur.key.(TickHandler); ok {
+		handled := th.HandleTick()
+		if len(f.keyIME) == len(f.keys) {
+			if handled {
+				f.text = ""
+			}
+			f.keys = filterNonIMEKeys(f.keys, f.keyIME)
+			if handled && len(f.keys) == 0 {
+				releaseKeys(cur.key, f)
+				return
+			}
+		} else if handled {
+			releaseKeys(cur.key, f)
+			return
+		}
 	}
 	// Snapshot which keys the focused ChordClaimer claims before HandleKey
 	// runs, so a claimed bare key or Escape never fires a post-focused
@@ -599,6 +619,21 @@ func releaseKeys(h KeyHandler, f frameInput) {
 			rh.HandleKeyRelease(KeyEvent{Kind: KeyRelease, Key: k, Mods: f.mods})
 		}
 	}
+}
+
+// filterNonIMEKeys returns keys less those marked true in keyIME, copying
+// only once one is dropped.
+func filterNonIMEKeys(keys []KeyboardKey, keyIME []bool) []KeyboardKey {
+	out, copied := keys, false
+	for i, k := range keys {
+		switch taken := keyIME[i]; {
+		case taken && !copied:
+			out, copied = slices.Clone(keys[:i]), true
+		case !taken && copied:
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // deliver hands ev to r as handle does, noting where: a widget a pointer

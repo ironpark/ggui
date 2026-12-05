@@ -155,28 +155,36 @@ func (h *ShortcutHandle) Chord() Chord { return h.chord }
 // focused widget sees them -- and returns what is left for the widget. The
 // frame's slice belongs to the caller of dispatch, so a removal clones it.
 func (in *inputState) consumeBindings(keys []KeyboardKey, mods Mods) []KeyboardKey {
+	keys, _ = in.consumeBindingsWith(keys, nil, mods)
+	return keys
+}
+
+func (in *inputState) consumeBindingsWith(keys []KeyboardKey, keyIME []bool, mods Mods) ([]KeyboardKey, []bool) {
 	if len(keys) == 0 {
-		return keys
+		return keys, keyIME
 	}
 	// A chord the focused handler claims is its own: none of the bindings
 	// below sees it.
 	claimed := func(k KeyboardKey) bool { return in.claimedBy(KeyEvent{Kind: KeyPress, Key: k, Mods: mods}) != nil }
 	if i := slices.Index(keys, KeyTab); i >= 0 && !claimed(KeyTab) {
 		keys = slices.Delete(slices.Clone(keys), i, i+1)
+		if len(keyIME) > i {
+			keyIME = slices.Delete(slices.Clone(keyIME), i, i+1)
+		}
 		in.moveFocus(xutil.Pick(mods.Shift, -1, 1))
 	}
 	if modified(mods) && in.keysWithin() {
-		keys = withoutKeys(keys, func(k KeyboardKey) bool {
+		keys, keyIME = withoutKeysWith(keys, keyIME, func(k KeyboardKey) bool {
 			return k != KeyTab && !claimed(k) && in.offerKeyWithin(KeyEvent{Kind: KeyPress, Key: k, Mods: mods})
 		})
 	}
 	if len(in.shortcuts) > 0 {
-		keys = withoutKeys(keys, func(k KeyboardKey) bool { return !claimed(k) && in.shortcut(k, mods) })
+		keys, keyIME = withoutKeysWith(keys, keyIME, func(k KeyboardKey) bool { return !claimed(k) && in.shortcut(k, mods) })
 	}
 	if len(in.chords) > 0 || len(in.painted) > 0 {
-		keys = withoutKeys(keys, func(k KeyboardKey) bool { return !claimed(k) && in.runChords(k, mods, true) })
+		keys, keyIME = withoutKeysWith(keys, keyIME, func(k KeyboardKey) bool { return !claimed(k) && in.runChords(k, mods, true) })
 	}
-	return keys
+	return keys, keyIME
 }
 
 // withoutKeys returns keys less those drop takes, copying only once one
@@ -192,6 +200,25 @@ func withoutKeys[K any](keys []K, drop func(K) bool) []K {
 		}
 	}
 	return out
+}
+
+// withoutKeysWith is withoutKeys keeping keyIME aligned with keys when both
+// have the same length.
+func withoutKeysWith(keys []KeyboardKey, keyIME []bool, drop func(KeyboardKey) bool) ([]KeyboardKey, []bool) {
+	if len(keyIME) != len(keys) {
+		return withoutKeys(keys, drop), keyIME
+	}
+	outK, outIME, copied := keys, keyIME, false
+	for i, k := range keys {
+		switch taken := drop(k); {
+		case taken && !copied:
+			outK, outIME, copied = slices.Clone(keys[:i]), slices.Clone(keyIME[:i]), true
+		case !taken && copied:
+			outK = append(outK, k)
+			outIME = append(outIME, keyIME[i])
+		}
+	}
+	return outK, outIME
 }
 
 // claimedBy returns the focused handler when it claims ev, else nil.

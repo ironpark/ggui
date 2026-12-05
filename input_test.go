@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggui/internal/platform/ime"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggwd"
@@ -1578,5 +1579,121 @@ func TestChordClaimerPreventsBareShortcutAndTrapEscapeDoubleExecution(t *testing
 	}
 	if trapEscapes != 0 {
 		t.Fatalf("focus trap escape ran %d times for claimed Escape, want 0", trapEscapes)
+	}
+}
+
+type fakeTickHandler struct {
+	handled bool
+	keys    []KeyboardKey
+	texts   []string
+}
+
+func (h *fakeTickHandler) HandleTick() bool { return h.handled }
+func (h *fakeTickHandler) HandleKey(ev KeyEvent) {
+	switch ev.Kind {
+	case KeyPress:
+		h.keys = append(h.keys, ev.Key)
+	case KeyText:
+		h.texts = append(h.texts, ev.Text)
+	}
+}
+
+func TestDispatchKeysPreservesSameFrameTrailingNonIMEKeys(t *testing.T) {
+	t.Parallel()
+	r := Rct(Pt(0, 0), Sz(100, 40))
+
+	t.Run("ascii commit and enter in same frame", func(t *testing.T) {
+		h := &fakeTickHandler{handled: true}
+		var in inputState
+		in.setRegions([]hitRegion{{rect: r, full: r, key: h}}, nil, regionIndex{})
+		in.setFocus(&in.regions[0])
+
+		// KeyA was consumed by IME TextEvent("a"); KeyEnter was not.
+		in.dispatch(frameInput{
+			keys:   []KeyboardKey{KeyA, KeyEnter},
+			keyIME: []bool{true, false},
+			text:   "a",
+		})
+		if !slices.Equal(h.keys, []KeyboardKey{KeyEnter}) {
+			t.Fatalf("keys = %v, want [Enter]", h.keys)
+		}
+		if len(h.texts) != 0 {
+			t.Fatalf("texts = %v, want none when TickHandler handled IME", h.texts)
+		}
+	})
+
+	t.Run("all keys consumed by IME drops all", func(t *testing.T) {
+		h := &fakeTickHandler{handled: true}
+		var in inputState
+		in.setRegions([]hitRegion{{rect: r, full: r, key: h}}, nil, regionIndex{})
+		in.setFocus(&in.regions[0])
+
+		in.dispatch(frameInput{
+			keys:   []KeyboardKey{KeyEnter},
+			keyIME: []bool{true},
+		})
+		if len(h.keys) != 0 {
+			t.Fatalf("keys = %v, want none", h.keys)
+		}
+	})
+
+	t.Run("korean jamo then passthrough enter drops jamo keeps enter", func(t *testing.T) {
+		h := &fakeTickHandler{handled: false}
+		var in inputState
+		in.setRegions([]hitRegion{{rect: r, full: r, key: h}}, nil, regionIndex{})
+		in.setFocus(&in.regions[0])
+
+		in.dispatch(frameInput{
+			keys:   []KeyboardKey{KeyS, KeyEnter},
+			keyIME: []bool{true, false},
+		})
+		if !slices.Equal(h.keys, []KeyboardKey{KeyEnter}) {
+			t.Fatalf("keys = %v, want [Enter]", h.keys)
+		}
+	})
+
+	t.Run("without per-key IME metadata TickHandler handled drops all keys", func(t *testing.T) {
+		h := &fakeTickHandler{handled: true}
+		var in inputState
+		in.setRegions([]hitRegion{{rect: r, full: r, key: h}}, nil, regionIndex{})
+		in.setFocus(&in.regions[0])
+
+		in.dispatch(frameInput{keys: []KeyboardKey{KeyA, KeyEnter}})
+		if len(h.keys) != 0 {
+			t.Fatalf("keys = %v, want none when keyIME is absent", h.keys)
+		}
+	})
+}
+
+func TestWindowHandleTracksPerKeyIMEConsumption(t *testing.T) {
+	nw := new(ggwd.Window)
+	defer ime.CloseWindow(nw)
+	w := &Window{}
+
+	// Scenario 1: Fast ASCII 'a' + Enter in the same frame.
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyA, Pressed: true})
+	_ = w.handle(ggwd.TextEvent{Window: nw, Text: "a"})
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyEnter, Pressed: true})
+	f := w.takeInput()
+	if !slices.Equal(f.keys, []KeyboardKey{KeyA, KeyEnter}) {
+		t.Fatalf("ascii+enter keys = %v, want [A Enter]", f.keys)
+	}
+	if !slices.Equal(f.keyIME, []bool{true, false}) {
+		t.Fatalf("ascii+enter keyIME = %v, want [true false]", f.keyIME)
+	}
+
+	// Scenario 2: Active composition -> ArrowDown (no IME event) stays consumed,
+	// then Enter with Passthrough:true passes through.
+	w.imeComposing = true
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyArrowDown, Pressed: true})
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyEnter, Pressed: true})
+	_ = w.handle(ggwd.CompositionEvent{Window: nw, Done: true})
+	_ = w.handle(ggwd.TextEvent{Window: nw, Text: "한", Passthrough: true})
+	f = w.takeInput()
+	if !slices.Equal(f.keys, []KeyboardKey{KeyArrowDown, KeyEnter}) {
+		t.Fatalf("compose+enter keys = %v, want [ArrowDown Enter]", f.keys)
+	}
+	if !slices.Equal(f.keyIME, []bool{true, false}) {
+		t.Fatalf("compose+enter keyIME = %v, want [true false]", f.keyIME)
 	}
 }

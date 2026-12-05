@@ -197,3 +197,16 @@ func Disable() {
 	theTextInput.cancelSessionIfNeeded()
 	theTextInput.abandonTarget()
 }
+
+// Composing reports whether the current window's active IME session currently
+// holds a non-empty preedit composition.
+func Composing() bool {
+	if !theTextInput.impl.enabled {
+		return false
+	}
+	s := theTextInput.events.getActiveSession()
+	if s == nil || s.IsClosed() {
+		return false
+	}
+	return s.loadComposition().text != ""
+}

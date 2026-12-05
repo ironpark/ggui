@@ -218,3 +218,97 @@ func TestDisableTurnsOffNativeTextInput(t *testing.T) {
 		t.Fatal("Disable left active IME session open")
 	}
 }
+
+func TestComposerRegularCommitThenPassthroughCommitInSameFrame(t *testing.T) {
+	win := &fakeTextInputWindow{scale: 1}
+	input := &textInput{}
+	input.impl.events = &input.events
+	input.impl.window = win
+	useTextInput(t, input)
+
+	var commits []string
+	c := &Composer{
+		OnNewSession: func() *SessionOptions {
+			return &SessionOptions{CaretBounds: image.Rect(0, 0, 1, 16)}
+		},
+		OnCommit: func(cm *Commit) {
+			commits = append(commits, cm.Text())
+		},
+	}
+
+	// Open the initial session.
+	if handled, err := c.Update(); err != nil || handled {
+		t.Fatalf("initial Update = (%v, %v), want (false, nil)", handled, err)
+	}
+
+	// Same frame: Korean jamo commits "하" (regular), composes "ㄴ", then Enter
+	// commits "ㄴ" with passthrough.
+	input.events.send(textInputState{
+		Text: "하", CommitKind: commitRegular,
+		ReplacementStartInBytes: noReplacement, ReplacementEndInBytes: noReplacement,
+	})
+	input.events.end()
+	input.events.send(textInputState{
+		Text: "ㄴ", CompositionSelectionStartInBytes: 3, CompositionSelectionEndInBytes: 3,
+		ReplacementStartInBytes: noReplacement, ReplacementEndInBytes: noReplacement,
+	})
+	input.events.send(textInputState{
+		Text: "ㄴ", CommitKind: commitWithPassthroughKey,
+		ReplacementStartInBytes: noReplacement, ReplacementEndInBytes: noReplacement,
+	})
+	input.events.end()
+
+	handled, err := c.Update()
+	if err != nil {
+		t.Fatalf("Update error: %v", err)
+	}
+	if handled {
+		t.Fatal("Update returned handled=true when the final commit in the frame was a passthrough key")
+	}
+	if len(commits) != 2 || commits[0] != "하" || commits[1] != "ㄴ" {
+		t.Fatalf("commits = %q, want [\"하\" \"ㄴ\"]", commits)
+	}
+	if Composing() {
+		t.Fatal("Composing() = true after all commits drained")
+	}
+}
+
+func TestComposerPassthroughCommitThenCompositionInSameFrameIsHandled(t *testing.T) {
+	win := &fakeTextInputWindow{scale: 1}
+	input := &textInput{}
+	input.impl.events = &input.events
+	input.impl.window = win
+	useTextInput(t, input)
+
+	var preedit string
+	c := &Composer{
+		OnNewSession: func() *SessionOptions {
+			return &SessionOptions{CaretBounds: image.Rect(0, 0, 1, 16)}
+		},
+		OnComposition: func(comp *Composition) { preedit = comp.Text() },
+	}
+	if _, err := c.Update(); err != nil {
+		t.Fatalf("initial Update: %v", err)
+	}
+
+	input.events.send(textInputState{
+		Text: "하", CommitKind: commitWithPassthroughKey,
+		ReplacementStartInBytes: noReplacement, ReplacementEndInBytes: noReplacement,
+	})
+	input.events.end()
+	input.events.send(textInputState{
+		Text: "ㄴ", CompositionSelectionStartInBytes: 3, CompositionSelectionEndInBytes: 3,
+		ReplacementStartInBytes: noReplacement, ReplacementEndInBytes: noReplacement,
+	})
+
+	handled, err := c.Update()
+	if err != nil {
+		t.Fatalf("Update error: %v", err)
+	}
+	if !handled {
+		t.Fatal("Update returned handled=false while ending in an active composition")
+	}
+	if preedit != "ㄴ" || !Composing() {
+		t.Fatalf("preedit=%q Composing()=%v, want \"ㄴ\" and true", preedit, Composing())
+	}
+}

@@ -12,4 +12,5 @@ func CloseWindow(*ggwd.Window)       {}
 func HandleEvent(ggwd.Event) bool    { return false }
 func UpdateCaret(image.Rectangle)    {}
 func SetCaret(image.Rectangle, bool) {}
-func Disable()                       {}
+func Disable()        {}
+func Composing() bool { return false }

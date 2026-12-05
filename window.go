@@ -41,6 +41,7 @@ type Window struct {
 
 	window        atomic.Pointer[ggwd.Window] // the native window, once open; read by Post from any goroutine
 	pending       frameInput                  // input gathered from events since the last frame
+	imeComposing  bool                        // whether the platform IME currently holds a preedit composition
 	pos           Point                       // the last known pointer position, in logical pixels
 	wakeTimer     *time.Timer
 	keyboard      ggwd.Keyboard          // keys held, for Mods
@@ -244,11 +245,21 @@ func (w *Window) handle(ev ggwd.Event) error {
 	case ggwd.KeyEvent:
 		w.onKeyEvent(ev)
 	case ggwd.CompositionEvent:
-		ime.HandleEvent(ev)
+		if ime.HandleEvent(ev) {
+			w.imeComposing = !ev.Done && ev.Text != ""
+			if n := len(w.pending.keyIME); n > 0 {
+				w.pending.keyIME[n-1] = true
+			}
+		}
 		w.markDirty(dirtyEvent)
 	case ggwd.TextEvent:
 		if !ime.HandleEvent(ev) {
 			w.pending.text += ev.Text
+		} else {
+			w.imeComposing = false
+		}
+		if n := len(w.pending.keyIME); n > 0 {
+			w.pending.keyIME[n-1] = !ev.Passthrough
 		}
 		w.markDirty(dirtyEvent)
 	case ggwd.MouseMoveEvent:
@@ -290,6 +301,7 @@ func (w *Window) onKeyEvent(ev ggwd.KeyEvent) {
 			}
 		} else {
 			w.pending.keys = append(w.pending.keys, ev.Key)
+			w.pending.keyIME = append(w.pending.keyIME, w.imeComposing)
 		}
 	} else {
 		w.pending.released = append(w.pending.released, ev.Key)
@@ -570,6 +582,7 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 		return nil
 	}
 	w.syncTextInput()
+	w.imeComposing = ime.Composing()
 	// The regions just painted decide the cursor, so one a widget changed
 	// over this frame's input shows now rather than at the next event.
 	if w.cursor != cursor {
