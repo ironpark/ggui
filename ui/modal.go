@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
+	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -404,7 +405,9 @@ func (m *modal) paintContent(dst *ggui.Canvas, screen ggui.Size, rect ggui.Rect,
 	// element, so it describes nothing.
 	dst.DescribeNode(rect, owner, func(dst *ggui.Canvas) {
 		dst.FocusTrap(m.trapOwner(owner), m.Close, func(dst *ggui.Canvas) {
-			dst.HitPointer(rect, modalSink{owner})
+			sink := modalSink{owner: owner, rtl: m.env.Direction() == ggui.DirRTL}
+			dst.HitPointer(rect, sink)
+			dst.HitWithin(rect, sink)
 			dst.Paint(content, rect)
 		})
 	})
@@ -421,11 +424,29 @@ func (s modalScrim) HandlePointer(ev ggui.PointerEvent) bool {
 	return true
 }
 
-// modalSink keeps presses inside the panel from reaching the scrim and
-// names the panel for Probe.Find.
-type modalSink struct{ owner ggui.Semantic }
+// modalSink keeps presses inside the panel from reaching the scrim, steps
+// focus on unconsumed bare arrow keys, and names the panel for Probe.Find.
+type modalSink struct {
+	owner ggui.Semantic
+	rtl   bool
+}
 
 func (s modalSink) HandlePointer(ev ggui.PointerEvent) bool { return ev.Kind != ggui.PointerScroll }
+
+func (s modalSink) HandleKeyWithin(ev ggui.KeyEvent) bool {
+	if ev.Kind != ggui.KeyPress || ev.Mods != (ggui.Mods{}) {
+		return false
+	}
+	switch controlkit.DirectionalKey(ev, s.rtl).Key {
+	case ggui.KeyArrowLeft, ggui.KeyArrowUp:
+		ggui.MoveFocus(-1)
+		return true
+	case ggui.KeyArrowRight, ggui.KeyArrowDown:
+		ggui.MoveFocus(1)
+		return true
+	}
+	return false
+}
 
 func (s modalSink) Semantics() (ggui.Role, string) { return s.owner.Semantics() }
 

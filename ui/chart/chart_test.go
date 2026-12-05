@@ -1063,3 +1063,45 @@ func BenchmarkRelayoutChart(b *testing.B) {
 		p.Frame()
 	}
 }
+
+func TestChartFlexibleConstrainedHeight(t *testing.T) {
+	t.Parallel()
+	env := theme.Default().Apply(ggui.Env{})
+	auto := Bar(chartTestData(), chartTestConfig).Animation(0).Name("Auto")
+
+	// Loose constraints keep the 240px default height.
+	if got := auto.Layout(ggui.Loose(ggui.Sz(500, 600)), env); got != ggui.Sz(500, 240) {
+		t.Fatalf("loose layout = %v, want 500x240", got)
+	}
+	// Unbounded height with a positive MinH keeps the default height unless MinH exceeds it.
+	if got := auto.Layout(ggui.Constraints{MinW: 400, MaxW: 400, MinH: 100, MaxH: ggui.Unbounded}, env); got.H != 240 {
+		t.Fatalf("unbounded MaxH layout height = %v, want 240", got.H)
+	}
+	// Bounded positive height constraints (MinH > 0 && MaxH < Unbounded) fill MaxH.
+	if got := auto.Layout(ggui.Constraints{MinW: 300, MaxW: 450, MinH: 120, MaxH: 360}, env); got != ggui.Sz(450, 360) {
+		t.Fatalf("bounded constrained layout = %v, want 450x360", got)
+	}
+
+	// Inside widget.Expanded and widget.Box(...).Height(h), the chart fills the constrained height.
+	boxed := Bar(chartTestData(), chartTestConfig).Animation(0).Name("Boxed")
+	p := ggui.NewProbe(widget.Column(
+		widget.Box(boxed).Height(180),
+		widget.Expanded(auto),
+	), ggui.Sz(400, 500))
+	defer p.Close()
+	p.Frame()
+	bn, ok := p.Semantics().Find(ggui.RoleGroup, "Boxed")
+	if !ok || bn.Rect.Size.H != 180 {
+		t.Fatalf("boxed chart rect = %v (ok=%v), want 180px tall", bn.Rect, ok)
+	}
+	an, ok := p.Semantics().Find(ggui.RoleGroup, "Auto")
+	if !ok || an.Rect.Size.H != 320 {
+		t.Fatalf("expanded chart rect = %v (ok=%v), want 320px tall", an.Rect, ok)
+	}
+
+	// Explicit .Height(...) takes precedence over flexible constrained height when loose/range-bounded.
+	fixed := Bar(chartTestData(), chartTestConfig).Height(150)
+	if got := fixed.Layout(ggui.Constraints{MinW: 400, MaxW: 400, MinH: 100, MaxH: 360}, env); got.H != 150 {
+		t.Fatalf("explicit Height(150) in [100, 360] = %v, want 150", got.H)
+	}
+}

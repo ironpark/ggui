@@ -57,11 +57,7 @@ type ComboboxWidget[T comparable] struct {
 func Combobox[T comparable](value ggui.Binding[T]) *ComboboxWidget[T] {
 	c := &ComboboxWidget[T]{value: value, label: sprint[T], text: ggui.State(""), query: ggui.State("")}
 	c.input = widget.TextInput(c.text).MinWidth(0)
-	c.input.OnKey(c.key).OnChange(c.typing).OnCommit(func(string) {
-		if !c.input.Focused() {
-			c.left()
-		}
-	})
+	c.input.OnKey(c.key).OnChange(c.typing).OnBlur(func(string) { c.left() })
 	c.input.OnDescribe(c.describe).OnAction(c.act)
 	c.chevron = &comboboxAddon{icon: icons.ChevronDown, onTap: c.toggle, chevron: true}
 	c.chevron.Role = ggui.RoleButton

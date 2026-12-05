@@ -151,6 +151,7 @@ type Widget struct {
 	data                                                           []Datum
 	config                                                         Config
 	height                                                         float64
+	heightSet                                                      bool
 	curve                                                          Curve
 	stack                                                          Stack
 	horizontal, grid, xAxis, yAxis, legend, dots, labels, gradient bool
@@ -271,7 +272,9 @@ func (c *Widget) Data(data []Datum) *Widget {
 }
 func (c *Widget) Height(v float64) *Widget {
 	defer property.Watch(&c.props, &c.height)()
+	defer property.Watch(&c.props, &c.heightSet)()
 	c.height = max(0, v)
+	c.heightSet = true
 	return c
 }
 func (c *Widget) Curve(v Curve) *Widget {
@@ -449,7 +452,11 @@ func (c *Widget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.reduced = env.ReducedMotion()
 	c.gridLine = fade(c.theme.Border, .5) // shadcn strokes the grid at border/50
 	c.textLayout++                        // cached labels re-measure under env as they are next used
-	return cs.Constrain(ggui.Sz(bounded(cs.MaxW, 400), c.height))
+	h := c.height
+	if !c.heightSet && cs.MinH > 0 && cs.MaxH < ggui.Unbounded {
+		h = cs.MaxH
+	}
+	return cs.Constrain(ggui.Sz(bounded(cs.MaxW, 400), h))
 }
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 func (c *Widget) value(i, j int) (float64, bool) {

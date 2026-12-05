@@ -359,10 +359,20 @@ func (b *ButtonWidget) BindDisabled(r ggui.Readable[bool]) *ButtonWidget { b.Bin
 
 // Pad overrides the theme's padding, with the shorthand Insets accepts.
 func (b *ButtonWidget) Pad(sides ...float64) *ButtonWidget {
+	defer property.Watch(&b.props, &b.pad)()
 	defer property.Watch(&b.props, &b.padded)()
 	b.pad = ggui.Insets(sides...)
 	b.box.Padding(b.pad)
 	b.padded = true
+	return b
+}
+
+// Start aligns the button's label, icons and content to the inline start edge
+// (left in LTR, right in RTL) instead of centering them when stretched wider
+// than its natural width.
+func (b *ButtonWidget) Start() *ButtonWidget {
+	defer property.Watch(&b.props, &b.content.start)()
+	b.content.start = true
 	return b
 }
 
@@ -665,6 +675,7 @@ type buttonContent struct {
 	iconSize    float64
 	themeIcon   float64 // the theme's IconSize, which an icon left at its own size has
 	rtl         bool
+	start       bool
 	size        ggui.Size // the child's
 	all         ggui.Size // the child and the icons
 	height      float64
@@ -698,7 +709,10 @@ func (b *buttonContent) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (b *buttonContent) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	x := r.Origin.X + (r.Size.W-b.all.W)/2
+	x := r.Origin.X
+	if !b.start {
+		x += (r.Size.W - b.all.W) / 2
+	}
 	icon := ggui.Sz(b.iconSize, b.iconSize)
 	if b.lead != nil {
 		x = b.place(dst, r, b.lead, x, icon)

@@ -10,16 +10,18 @@ import (
 // Keep the widget alive or assign a Key when rebuilding it.
 type ContextMenuWidget struct {
 	ggui.Interactive
-	content ggui.Widget
-	menu    *MenuWidget
-	rect    ggui.Rect
-	at      *ggui.Point
-	theme   *theme.Theme
-	words   *Strings // the Strings of the last layout
+	content   ggui.Widget
+	menu      *MenuWidget
+	rect      ggui.Rect
+	at        *ggui.Point
+	localAt   ggui.Point
+	tookPress bool
+	theme     *theme.Theme
+	words     *Strings // the Strings of the last layout
 
-	// entries makes a ContextMenuFunc's entries into lazy as the menu opens.
-	nativeEntries func() []ggui.MenuItem
-	entries       func() []ggui.Widget
+	// entries makes a ContextMenuAt or ContextMenuFunc's entries into lazy as the menu opens.
+	nativeEntries func(ggui.Point) []ggui.MenuItem
+	entries       func(ggui.Point) []ggui.Widget
 	lazy          *lazyEntries
 
 	// inner are where the context menus inside content were painted last,
@@ -50,12 +52,30 @@ func panelMenu() *MenuWidget {
 // ContextMenuFunc is ContextMenu with entries made by entries as the menu
 // opens rather than as it is built: for content rebuilt far more often than
 // its menu opens, such as a row in a list that follows live state, whose
-// entries would otherwise be made with every rebuild.
+// entries would otherwise be made with every rebuild. Returning an empty slice
+// suppresses the menu.
 func ContextMenuFunc(content ggui.Widget, entries func() []ggui.Widget) *ContextMenuWidget {
+	return ContextMenuAt(content, func(ggui.Point) []ggui.Widget {
+		if entries == nil {
+			return nil
+		}
+		return entries()
+	})
+}
+
+// ContextMenuAt builds its entries on each invocation using the invocation
+// position in content's local coordinates (the right-click offset, or
+// (0, content.H) when opened from the keyboard or accessibility). Returning an
+// empty slice suppresses the menu and leaves secondary pointer presses
+// unconsumed.
+func ContextMenuAt(content ggui.Widget, entries func(at ggui.Point) []ggui.Widget) *ContextMenuWidget {
 	m := panelMenu()
 	lazy := &lazyEntries{}
 	m.body.content = lazy
 	c := newContextMenu(content, m)
+	if entries == nil {
+		entries = func(ggui.Point) []ggui.Widget { return nil }
+	}
 	c.entries, c.lazy = entries, lazy
 	return c
 }
@@ -67,9 +87,25 @@ func NativeContextMenu(content ggui.Widget, entries ...ggui.MenuItem) *ContextMe
 	return NativeContextMenuFunc(content, func() []ggui.MenuItem { return entries })
 }
 
-// NativeContextMenuFunc builds its entries each time the menu opens.
+// NativeContextMenuFunc builds its entries each time the menu opens. Returning
+// an empty slice suppresses the menu.
 func NativeContextMenuFunc(content ggui.Widget, entries func() []ggui.MenuItem) *ContextMenuWidget {
-	c := ContextMenuFunc(content, func() []ggui.Widget { return menuEntries(entries()) })
+	return NativeContextMenuAt(content, func(ggui.Point) []ggui.MenuItem {
+		if entries == nil {
+			return nil
+		}
+		return entries()
+	})
+}
+
+// NativeContextMenuAt builds native menu entries on each invocation using the
+// invocation position in content's local coordinates. Returning an empty slice
+// suppresses the menu and leaves secondary pointer presses unconsumed.
+func NativeContextMenuAt(content ggui.Widget, entries func(at ggui.Point) []ggui.MenuItem) *ContextMenuWidget {
+	if entries == nil {
+		entries = func(ggui.Point) []ggui.MenuItem { return nil }
+	}
+	c := ContextMenuAt(content, func(at ggui.Point) []ggui.Widget { return menuEntries(entries(at)) })
 	c.nativeEntries = entries
 	return c
 }
@@ -92,13 +128,17 @@ func newContextMenu(content ggui.Widget, m *MenuWidget) *ContextMenuWidget {
 	return c
 }
 
-// build makes a ContextMenuFunc's entries, once: when it opens, or when it
-// is laid out open, as one rebuilt while its menu is open is.
+// build makes a lazy context menu's entries when laid out open after a rebuild.
 func (c *ContextMenuWidget) build() {
 	if c.entries == nil || c.lazy.col != nil {
 		return
 	}
-	c.lazy.col = c.menu.column(c.entries())
+	entries := c.entries(c.localAt)
+	if len(entries) == 0 {
+		c.menu.hide()
+		return
+	}
+	c.lazy.col = c.menu.column(entries)
 }
 
 // lazyEntries is a ContextMenuFunc's panel content, nothing until built.
@@ -132,23 +172,37 @@ func (c *ContextMenuWidget) Disabled(v bool) *ContextMenuWidget {
 // Popup returns the menu's popup.
 func (c *ContextMenuWidget) Popup() *widget.PopupWidget { return c.menu.popup }
 
-func (c *ContextMenuWidget) open(at ggui.Point, first bool) {
+func (c *ContextMenuWidget) open(at, localAt ggui.Point, first bool) bool {
 	if c.IsInert() {
-		return
+		return false
 	}
+	c.localAt = localAt
 	if c.nativeEntries != nil {
-		entries := c.nativeEntries()
+		entries := c.nativeEntries(localAt)
+		if len(entries) == 0 {
+			c.menu.hide()
+			return false
+		}
 		if w := ggui.CurrentWindow(); w != nil && w.ShowContextMenu(at, entries...) {
-			return
+			return true
 		}
 		// Rebuild the fallback from this invocation's snapshot.
 		c.menu.items = nil
 		c.lazy.col = c.menu.column(menuEntries(entries))
+	} else if c.entries != nil {
+		c.lazy.col = nil
+		c.menu.items = nil
+		entries := c.entries(localAt)
+		if len(entries) == 0 {
+			c.menu.hide()
+			return false
+		}
+		c.lazy.col = c.menu.column(entries)
 	}
 	c.at = &at
-	c.build()
 	c.menu.reopen(first)
 	c.menu.popup.ShowAt(at)
+	return true
 }
 
 // Describe exposes menu invocation to accessibility clients.
@@ -165,7 +219,8 @@ func (c *ContextMenuWidget) Act(a ggui.Action) bool {
 	}
 	switch a.Kind {
 	case ggui.ActionPress, ggui.ActionExpand:
-		c.open(c.rect.Origin.Add(ggui.Pt(0, c.rect.Size.H)), true)
+		local := ggui.Pt(0, c.rect.Size.H)
+		return c.open(c.rect.Origin.Add(local), local, true)
 	case ggui.ActionCollapse:
 		c.menu.hide()
 	default:
@@ -230,10 +285,10 @@ func (c *ContextMenuWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	}
 	switch ev.Kind {
 	case ggui.PointerDown:
-		c.open(ev.Pos, false)
-		return true
+		c.tookPress = c.open(ev.Pos, ev.Pos.Sub(c.rect.Origin), false)
+		return c.tookPress
 	case ggui.PointerUp, ggui.PointerTap:
-		return true
+		return c.tookPress
 	}
 	return false
 }
@@ -259,7 +314,8 @@ func (c *ContextMenuWidget) HandleKey(ev ggui.KeyEvent) {
 	}
 	if !c.Popup().IsOpen() {
 		if ggui.Activates(ev) || (ev.Key == ggui.KeyF10 && ev.Mods.Shift) {
-			c.open(c.rect.Origin.Add(ggui.Pt(0, c.rect.Size.H)), true)
+			local := ggui.Pt(0, c.rect.Size.H)
+			c.open(c.rect.Origin.Add(local), local, true)
 		}
 		return
 	}
@@ -274,13 +330,18 @@ func (c *ContextMenuWidget) HandleKey(ev ggui.KeyEvent) {
 func (c *ContextMenuWidget) Adopt(prev any) {
 	c.Interactive.Adopt(prev)
 	if p, ok := prev.(*ContextMenuWidget); ok && !c.IsInert() {
+		c.tookPress = p.tookPress
+		if p.Popup().IsOpen() && p.at != nil {
+			c.at = p.at
+			c.localAt = p.localAt
+			c.build()
+			if c.entries == nil || c.lazy.col != nil {
+				c.Popup().ShowAt(*c.at)
+			}
+		}
 		c.menu.current = p.menu.current
 		if c.menu.current >= len(c.menu.items) {
 			c.menu.current = -1
-		}
-		if p.Popup().IsOpen() && p.at != nil {
-			c.at = p.at
-			c.Popup().ShowAt(*c.at)
 		}
 	}
 }
