@@ -26,8 +26,9 @@ const maxLaunchBytes = 1 << 20
 // directory it was started in, against which relative paths among the
 // arguments resolve.
 type Launch struct {
-	Args []string `json:"args"`
-	Dir  string   `json:"dir"`
+	Args            []string `json:"args"`
+	Dir             string   `json:"dir"`
+	ActivationToken string   `json:"activation_token,omitempty"`
 }
 
 // ErrRunning is returned by ClaimInstance when another process already
@@ -120,7 +121,11 @@ func handOver(addr string) (stale bool, err error) {
 	}
 	conn.SetDeadline(time.Now().Add(2 * time.Second))
 	dir, _ := os.Getwd()
-	if err := json.NewEncoder(conn).Encode(Launch{Args: os.Args[1:], Dir: dir}); err != nil {
+	if err := json.NewEncoder(conn).Encode(Launch{
+		Args:            os.Args[1:],
+		Dir:             dir,
+		ActivationToken: os.Getenv("XDG_ACTIVATION_TOKEN"),
+	}); err != nil {
 		return false, err
 	}
 	// Wait for the instance to take it, so that this process does not

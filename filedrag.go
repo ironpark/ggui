@@ -178,6 +178,7 @@ func (w *Window) startFileDrag(d FileDrag, promoted bool) error {
 	windowFileDragsMu.Unlock()
 
 	hasPress := promoted ||
+		w.input.dispatchingLeftDown ||
 		(w.input.pressed != nil && w.input.pressedBtn == MouseButtonLeft) ||
 		w.input.drag != nil ||
 		native.MouseDownEvent(nw) != 0
@@ -226,6 +227,9 @@ func (w *Window) startFileDrag(d FileDrag, promoted bool) error {
 		windowFileDragsMu.Unlock()
 		if errors.Is(err, filedrag.ErrNoDragGesture) {
 			return ErrNoDragGesture
+		}
+		if errors.Is(err, filedrag.ErrDragInProgress) {
+			return ErrDragActive
 		}
 		return err
 	}

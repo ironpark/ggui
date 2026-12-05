@@ -680,7 +680,7 @@ store directly), calls return an error wrapping `keychain.ErrUnavailable`.
 - **Subscription cleanup**: `App.OnOpenURL`, `App.OnOpenFiles`, and `App.OnPowerEvent` each return an idempotent unsubscribe `func()`. When called inside a live reactive owner (such as a secondary window's `Setup`), cleanup is also registered automatically via `OnCleanup`; otherwise the subscription lasts until `App.Close()`.
 - **Standard app directories and shell environment**: `platform.AppDirs(id)` and `ggui.AppDirs()` return OS-standard `Config`, `Data`, `Cache`, and `Logs` directories without creating them. `platform.ShellEnv(ctx)` and `platform.LoadShellEnv()` recover login-shell `PATH` and environment variables when a GUI app is launched from Finder/Dock/desktop launcher (or refresh `PATH` from the Windows environment block).
 - **Local user authentication**: `Window.Authenticate(ctx, reason, done)` / `Probe.Authenticate(...)` prompt via Touch ID / Windows Hello off the UI thread and post the result back to the UI thread. Use `CurrentAuthenticator()` or `AuthHost` in widgets, and `App.SetAuthenticator` / `Window.SetAuthenticator` / `Probe.SetAuthenticator` with `platform.StubAuthenticator` in tests.
-- **Outbound file drag**: `ggui.StartFileDrag(d)` / `Window.StartFileDrag(d)` starts a copy-only OS file drag to Finder, Explorer, or an X11 file manager, or pass a `ggui.FileDrag` value directly to `widget.DragSource` to promote automatically at the drag threshold.
+- **Outbound file drag**: `ggui.StartFileDrag(d)` / `Window.StartFileDrag(d)` starts a copy-only OS file drag to Finder, Explorer, or a Linux/BSD file manager (X11 XDND or Wayland `wl_data_device` + FileTransfer Portal), or pass a `ggui.FileDrag` value directly to `widget.DragSource` to promote automatically at the drag threshold.
 
 ## Platform support
 
@@ -706,7 +706,7 @@ store directly), calls return an error wrapping `keychain.ErrUnavailable`.
 | `platform.AppDirs` / `ggui.AppDirs` | `~/Library/...` | `%APPDATA%` / `%LOCALAPPDATA%` | XDG Base Directory Spec | No (`ErrUnsupported`) |
 | `platform.ShellEnv` / `LoadShellEnv` | Login shell probe | `CreateEnvironmentBlock` | Login shell probe | No (`ErrUnsupported`) |
 | `Window.Authenticate` / `platform.Authenticator` | Touch ID / passcode (`LAContext`) | Windows Hello (Win11 22000+) | No (`ErrUnsupported`) | No (`ErrUnsupported`) |
-| `StartFileDrag` / `Window.StartFileDrag` | `NSDraggingSession` (copy) | `SHDoDragDrop` (copy) | X11 XDND v5 (copy) | No (`ErrUnsupported`) |
+| `StartFileDrag` / `Window.StartFileDrag` | `NSDraggingSession` (copy) | `SHDoDragDrop` (copy) | X11 XDND v5 / Wayland `wl_data_device` + Portal `FileTransfer` (copy) | No (`ErrUnsupported`) |
 | `platform.SystemLanguages` | Yes | Yes | Environment | `navigator.languages` |
 | `platform.SetOpenAtLogin` | LaunchAgent | `Run` key | XDG autostart (Portal `Background` in Flatpak) | No |
 | `Notify` | UserNotifications in a bundle, else `osascript` | Toasts | freedesktop service / Portal `Notification` over D-Bus | Notification API |

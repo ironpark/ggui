@@ -502,3 +502,70 @@ func TestStartFileDragInsideDragMovedReentrancySafety(t *testing.T) {
 		}
 	})
 }
+
+type pointerDownDragWidget struct {
+	filePath     string
+	sawLeftDown  bool
+	startErr     error
+	pointerDrags int
+	inState      *inputState
+}
+
+func (w *pointerDownDragWidget) Layout(c Constraints, _ Env) Size {
+	return c.Constrain(Sz(100, 100))
+}
+
+func (w *pointerDownDragWidget) Paint(c *Canvas, bounds Rect) {
+	c.HitPointer(bounds, w)
+}
+
+func (w *pointerDownDragWidget) HandlePointer(ev PointerEvent) bool {
+	switch ev.Kind {
+	case PointerDown:
+		if w.inState != nil {
+			w.sawLeftDown = w.inState.dispatchingLeftDown
+		}
+		w.startErr = StartFileDrag(FileDrag{Paths: []string{w.filePath}})
+		return true
+	case PointerDrag:
+		w.pointerDrags++
+		return true
+	}
+	return false
+}
+
+func TestPointerDownStartFileDragDoesNotStickPress(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	fileA := filepath.Join(dir, "down.txt")
+	if err := os.WriteFile(fileA, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w := &pointerDownDragWidget{filePath: fileA}
+	p := NewProbe(w, Sz(100, 100))
+	defer p.Close()
+	w.inState = &p.input
+
+	p.Press(Pt(20, 20))
+	if !w.sawLeftDown {
+		t.Fatal("expected dispatchingLeftDown == true during left PointerDown handler")
+	}
+	if w.startErr != nil {
+		t.Fatalf("StartFileDrag inside PointerDown = %v, want nil", w.startErr)
+	}
+	if p.input.pressed != nil {
+		t.Fatal("in.pressed must remain nil after PointerDown handler started an OS file drag")
+	}
+	if p.input.drag != nil {
+		t.Fatal("in.drag must remain nil after PointerDown handler started an OS file drag")
+	}
+
+	// Subsequent pointer moves without a release must NOT deliver PointerDrag.
+	p.Move(Pt(40, 40))
+	p.Move(Pt(60, 60))
+	if w.pointerDrags != 0 {
+		t.Fatalf("received %d PointerDrag events after OS file drag stole press, want 0", w.pointerDrags)
+	}
+}

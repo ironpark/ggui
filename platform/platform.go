@@ -145,15 +145,18 @@ const (
 func NativeFilePickerForWindow(window func() uintptr) FilePicker { return nativePicker{window: window} }
 
 // nativePicker is the platform's dialog. Each platform file supplies
-// showDialog, which returns the chosen paths or ErrCanceled.
-type nativePicker struct{ window func() uintptr }
+// showDialogWithPortalParent, which returns the chosen paths or ErrCanceled.
+type nativePicker struct {
+	window       func() uintptr
+	portalParent func() (string, func())
+}
 
 func (p nativePicker) show(k dialogKind, d FileDialog) ([]string, error) {
 	var owner uintptr
 	if p.window != nil {
 		owner = p.window()
 	}
-	return showDialog(k, d, owner)
+	return showDialogWithPortalParent(k, d, owner, p.portalParent)
 }
 
 func (p nativePicker) OpenFile(d FileDialog) (string, error) { return first(p.show(kindOpen, d)) }

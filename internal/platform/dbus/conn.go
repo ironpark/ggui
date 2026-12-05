@@ -45,7 +45,7 @@ func (b *bufMsgReader) ReadMessage() (*Message, error) {
 	}
 	return m, nil
 }
-func (b *bufMsgReader) close()                         {}
+func (b *bufMsgReader) close() {}
 
 // RemoteError is an error reply returned by a D-Bus peer.
 type RemoteError struct {
@@ -86,23 +86,47 @@ type Conn struct {
 // and performs the initial org.freedesktop.DBus.Hello handshake.
 // If onMessage is non-nil, it is registered as a subscriber before Hello returns.
 func Dial(path string, onMessage func(*Message)) (*Conn, error) {
+	return DialContext(context.Background(), path, onMessage)
+}
+
+// DialContext connects to the D-Bus Unix socket at path using ctx to bound the
+// socket dial, SASL EXTERNAL authentication, and org.freedesktop.DBus.Hello
+// handshake. When ctx has no deadline, DefaultCallTimeout is applied.
+func DialContext(ctx context.Context, path string, onMessage func(*Message)) (*Conn, error) {
 	if path == "" {
 		return nil, errors.New("dbus: empty bus path")
 	}
-	c, err := net.DialTimeout("unix", path, DefaultCallTimeout)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, DefaultCallTimeout)
+		defer cancel()
+	}
+	c, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
 	if err != nil {
 		return nil, err
 	}
-	return NewConn(c, onMessage)
+	return newConnContext(ctx, c, onMessage)
 }
 
 // DialSession connects to the current user's D-Bus session bus.
 func DialSession(onMessage func(*Message)) (*Conn, error) {
+	return DialSessionContext(context.Background(), onMessage)
+}
+
+// DialSessionContext connects to the current user's D-Bus session bus using ctx
+// to bound dial, authentication, and Hello.
+func DialSessionContext(ctx context.Context, onMessage func(*Message)) (*Conn, error) {
 	p := SessionBusPath()
 	if p == "" {
 		return nil, errors.New("dbus: no session bus available")
 	}
-	return Dial(p, onMessage)
+	return DialContext(ctx, p, onMessage)
 }
 
 // DialSystem connects to the system D-Bus daemon.
@@ -117,6 +141,17 @@ func DialSystem(onMessage func(*Message)) (*Conn, error) {
 // NewConn wraps an already-connected transport c, runs EXTERNAL auth + Hello,
 // and starts reader and off-reader dispatch goroutines. Useful for tests with net.Pipe.
 func NewConn(c net.Conn, onMessage func(*Message)) (*Conn, error) {
+	return newConnContext(context.Background(), c, onMessage)
+}
+
+func newConnContext(ctx context.Context, c net.Conn, onMessage func(*Message)) (*Conn, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
 	b := &Conn{
 		c:          c,
 		dispatchCh: make(chan *Message, 128),
@@ -128,7 +163,7 @@ func NewConn(c net.Conn, onMessage func(*Message)) (*Conn, error) {
 		b.nextSub++
 		b.subs[b.nextSub] = onMessage
 	}
-	if err := b.auth(); err != nil {
+	if err := b.auth(ctx); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -140,7 +175,7 @@ func NewConn(c net.Conn, onMessage func(*Message)) (*Conn, error) {
 	}
 	go b.dispatch()
 	go b.read()
-	r, err := b.Call(context.Background(), "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "")
+	r, err := b.Call(ctx, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "")
 	if err != nil {
 		b.CloseWithError(err)
 		return nil, err
@@ -178,9 +213,19 @@ func readAuthLine(c net.Conn) (string, error) {
 	return "", errors.New("dbus: auth line too long")
 }
 
-func (b *Conn) auth() error {
-	_ = b.c.SetDeadline(time.Now().Add(DefaultCallTimeout))
-	defer b.c.SetDeadline(time.Time{})
+func (b *Conn) auth(ctx context.Context) error {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(DefaultCallTimeout)
+	}
+	_ = b.c.SetDeadline(deadline)
+	stopCancel := context.AfterFunc(ctx, func() {
+		_ = b.c.SetDeadline(time.Now())
+	})
+	defer func() {
+		stopCancel()
+		_ = b.c.SetDeadline(time.Time{})
+	}()
 	uid := hex.EncodeToString([]byte(strconv.Itoa(os.Getuid())))
 	if _, err := b.c.Write([]byte("\x00AUTH EXTERNAL " + uid + "\r\n")); err != nil {
 		return err

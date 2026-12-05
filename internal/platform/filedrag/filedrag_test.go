@@ -225,8 +225,8 @@ func TestFreedesktopDragSupported(t *testing.T) {
 	}{
 		{"x11 with display", native.PlatformX11, ":0", true},
 		{"x11 without display", native.PlatformX11, "", false},
-		{"wayland with xwayland display", native.PlatformWayland, ":0", false},
-		{"pure wayland", native.PlatformWayland, "", false},
+		{"wayland with xwayland display", native.PlatformWayland, ":0", true},
+		{"pure wayland", native.PlatformWayland, "", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

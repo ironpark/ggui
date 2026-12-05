@@ -75,7 +75,11 @@ func startPlatform(nw *ggwd.Window, paths []string, _ image.Image, onEnd func(dr
 	if nw == nil {
 		return platform.ErrNotRunning
 	}
-	if !freedesktopDragSupported(currentPlatform(), os.Getenv("DISPLAY")) {
+	plat := currentPlatform()
+	if plat == native.PlatformWayland {
+		return startWaylandFileDrag(nw, paths, onEnd)
+	}
+	if !freedesktopDragSupported(plat, os.Getenv("DISPLAY")) {
 		return platform.ErrUnsupported
 	}
 	uriPayload, err := encodeURIList(paths)

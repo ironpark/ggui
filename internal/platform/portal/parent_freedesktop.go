@@ -9,8 +9,10 @@ import (
 )
 
 // ParentWindow formats owner as an XDG Desktop Portal parent_window string.
-// On X11 it returns "x11:<hex-xid>"; on Wayland (until xdg-foreign export is
-// exposed by ggwd) and unknown platforms it returns "".
+// On X11 it returns "x11:<hex-xid>". Wayland callers export their parent handle
+// directly via native.ExportWaylandHandle ("wayland:<handle>") and pass it
+// through platform.NativeDialogsForPortalParent; ParentWindow returns "" on
+// Wayland and unknown platforms.
 func ParentWindow(owner uintptr) string {
 	return parentWindowFor(native.CurrentPlatform(), owner)
 }

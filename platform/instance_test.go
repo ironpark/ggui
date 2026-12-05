@@ -179,3 +179,26 @@ func TestClaimInstanceDoesNotRemoveLiveBusySocket(t *testing.T) {
 		t.Fatalf("live socket file was removed: %v", err)
 	}
 }
+
+func TestClaimInstanceForwardsActivationToken(t *testing.T) {
+	t.Setenv("XDG_ACTIVATION_TOKEN", "xdg-tok-abc123")
+	id := instanceID(t)
+	got := make(chan Launch, 1)
+	release, err := ClaimInstance(id, func(l Launch) { got <- l })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	if _, err := ClaimInstance(id, nil); !errors.Is(err, ErrRunning) {
+		t.Fatalf("second claim = %v, want ErrRunning", err)
+	}
+	select {
+	case l := <-got:
+		if l.ActivationToken != "xdg-tok-abc123" {
+			t.Fatalf("ActivationToken = %q, want xdg-tok-abc123", l.ActivationToken)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for handed-over Launch")
+	}
+}

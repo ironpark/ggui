@@ -1,6 +1,7 @@
 // Package filedrag implements OS-native outbound file drags (copy-only)
 // without cgo: AppKit NSDraggingSession on macOS, OLE/Shell SHDoDragDrop on
-// Windows, and pure-Go X11 XDND v5 on Linux/BSD.
+// Windows, and pure-Go X11 XDND v5 or Wayland wl_data_device (+ XDG Desktop
+// Portal FileTransfer) on Linux/BSD.
 package filedrag
 
 import (
@@ -20,6 +21,10 @@ import (
 // the window to initiate an outbound OS file drag.
 var ErrNoDragGesture = errors.New("filedrag: no active primary pointer press")
 
+// ErrDragInProgress is returned when the display backend already has an active
+// outbound drag session in progress.
+var ErrDragInProgress = errors.New("filedrag: drag already in progress")
+
 // ErrPayloadTooLarge is returned when the encoded file list exceeds the
 // platform transport limit (e.g., 200 KiB for X11 text/uri-list).
 var ErrPayloadTooLarge = errors.New("filedrag: file list exceeds maximum payload size")
@@ -38,21 +43,26 @@ func Start(nw *ggwd.Window, paths []string, icon image.Image, onEnd func(dropped
 	return startPlatform(nw, paths, icon, onEnd)
 }
 
-// freedesktopDragSupported reports whether the X11 XDND outbound drag backend
-// may run for the active display platform and DISPLAY environment value.
-// Native Wayland windows must never attempt X11 Dial/CancelMousePress/GrabPointer
-// even when XWayland has DISPLAY set.
+// freedesktopDragSupported reports whether an outbound drag backend (Wayland
+// wl_data_device or X11 XDND) may run for the active display platform and
+// DISPLAY environment value.
 func freedesktopDragSupported(plat native.Platform, display string) bool {
 	if plat == native.PlatformWayland {
-		return false
+		return true
 	}
 	return display != ""
 }
 
 // encodeURIList encodes absolute paths as an RFC 2483 / freedesktop
 // text/uri-list payload ("file://<percent-encoded-path>\r\n"), enforcing the
-// 200 KiB payload cap.
+// X11 200 KiB payload cap.
 func encodeURIList(paths []string) ([]byte, error) {
+	return encodeURIListLimit(paths, maxURIListBytes)
+}
+
+// encodeURIListLimit encodes absolute paths as text/uri-list, enforcing
+// maxBytes when positive.
+func encodeURIListLimit(paths []string, maxBytes int) ([]byte, error) {
 	if len(paths) == 0 {
 		return nil, errors.New("filedrag: no paths to encode")
 	}
@@ -65,8 +75,8 @@ func encodeURIList(paths []string) ([]byte, error) {
 		b.WriteString("file://")
 		writePercentEncodedPath(&b, slash)
 		b.WriteString("\r\n")
-		if b.Len() > maxURIListBytes {
-			return nil, fmt.Errorf("%w (%d > %d bytes)", ErrPayloadTooLarge, b.Len(), maxURIListBytes)
+		if maxBytes > 0 && b.Len() > maxBytes {
+			return nil, fmt.Errorf("%w (%d > %d bytes)", ErrPayloadTooLarge, b.Len(), maxBytes)
 		}
 	}
 	return []byte(b.String()), nil

@@ -8,18 +8,19 @@ import (
 	"errors"
 	"os/exec"
 	"strings"
-
-	"github.com/ironpark/ggui/internal/platform/portal"
 )
 
-// showDialog presents a file dialog via the XDG Desktop Portal FileChooser
-// interface, falling back to zenity or kdialog when the portal or session bus
-// is unavailable. It never marshals onto ggwd.RunOnMainThread because the
-// portal runs out-of-process over D-Bus.
-func showDialog(k dialogKind, d FileDialog, owner uintptr) ([]string, error) {
+// showDialogWithPortalParent presents a file dialog via the XDG Desktop Portal
+// FileChooser interface, falling back to zenity or kdialog when the portal or
+// session bus is unavailable. The portal D-Bus roundtrip runs on the caller's
+// goroutine; on Wayland, portalParent may hop to the main thread briefly to
+// export and release the zxdg_exporter_v2 parent handle.
+func showDialogWithPortalParent(k dialogKind, d FileDialog, owner uintptr, portalParent func() (string, func())) ([]string, error) {
 	return showDialogWithFallback(
 		func() ([]string, error) {
-			return portalDialog(context.Background(), k, d, portal.ParentWindow(owner))
+			return withPortalParent(owner, portalParent, func(parentWindow string) ([]string, error) {
+				return portalDialog(context.Background(), k, d, parentWindow)
+			})
 		},
 		func() ([]string, error) {
 			return execDialog(k, d)

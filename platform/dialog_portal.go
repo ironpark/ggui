@@ -30,6 +30,29 @@ func showDialogWithFallback(
 	return nil, err
 }
 
+// withPortalParent resolves the XDG Desktop Portal parent_window string using
+// portalParent (if provided, e.g. Wayland zxdg_exporter_v2) with fallback to
+// portal.ParentWindow(owner) (X11), invokes fn, and guarantees the exporter's
+// release callback runs once fn returns.
+func withPortalParent(
+	owner uintptr,
+	portalParent func() (string, func()),
+	fn func(parentWindow string) ([]string, error),
+) ([]string, error) {
+	var parentWindow string
+	if portalParent != nil {
+		var release func()
+		parentWindow, release = portalParent()
+		if release != nil {
+			defer release()
+		}
+	}
+	if parentWindow == "" {
+		parentWindow = portal.ParentWindow(owner)
+	}
+	return fn(parentWindow)
+}
+
 // portalDialog presents a file dialog via org.freedesktop.portal.FileChooser
 // over a fresh D-Bus session connection.
 func portalDialog(ctx context.Context, k dialogKind, d FileDialog, parentWindow string) ([]string, error) {

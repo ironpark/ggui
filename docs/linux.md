@@ -100,10 +100,19 @@ Native Wayland differs from X11 in a few protocol-level ways:
 - **Global hotkeys:** System-wide key grabs (`platform.RegisterHotkey`)
   are not supported on Wayland and return `platform.ErrUnsupported`.
 - **Outbound file drags:** Starting an OS drag of files out of the app
-  (`StartFileDrag`) uses X11 XDND on Linux and returns
-  `platform.ErrUnsupported` on native Wayland windows (even when
-  XWayland sets `DISPLAY`). Inbound file drops onto the window work on
-  both X11 and Wayland.
+  (`StartFileDrag`) uses X11 XDND v5 on X11 and `wl_data_device.start_drag`
+  (`wl_data_device_manager` v3+) paired with
+  `org.freedesktop.portal.FileTransfer` (and `text/uri-list`) on native
+  Wayland. On unsandboxed hosts, if the document portal is unavailable,
+  Wayland drags fall back to `text/uri-list`; inside Flatpak/Snap sandboxes,
+  `FileTransfer` is required and returns an error wrapping
+  `platform.ErrUnsupported` when the portal is unavailable. Inbound file drops
+  onto the window work on both X11 and Wayland.
+- **Portal modal parent & window activation:** On native Wayland, file
+  dialogs attach to the parent window via `zxdg_exporter_v2`
+  (`wayland:<handle>`) when the compositor supports `xdg-foreign-unstable-v2`,
+  and `App.SingleInstance` forwards `XDG_ACTIVATION_TOKEN` via
+  `xdg_activation_v1` to raise the running instance.
 - **Desktop entry matching (`app_id`):** Wayland compositors match a
   window's `xdg_toplevel` `app_id` against `<id>.desktop` (just as X11
   matches `WM_CLASS` against `StartupWMClass`). ggui sets both X11's

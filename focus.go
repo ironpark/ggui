@@ -243,6 +243,7 @@ func (in *inputState) moveFocus(dir int) {
 // releasePress takes the press away from the widget under it when a drag
 // or a pan takes over: it gets a PointerUp without a tap.
 func (in *inputState) releasePress(pos Point, mods Mods) {
+	in.pressStolen = true
 	if in.pressed == nil {
 		return
 	}

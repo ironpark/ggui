@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
+	"github.com/ironpark/ggwd/native"
 	"github.com/ironpark/keychain"
 )
 
@@ -785,12 +787,16 @@ func (a *App) ShowFromTray() {
 //	if errors.Is(err, platform.ErrRunning) {
 //		return
 //	}
+//
+// Injectable hooks for SingleInstance Wayland activation tests.
+var (
+	activateWindowWithToken    = native.ActivateWithToken
+	windowVisibleForActivation = (*Window).Visible
+)
+
 func (a *App) SingleInstance(id string, fn func(platform.Launch)) error {
 	release, err := platform.ClaimInstance(id, func(l platform.Launch) {
-		runAppLaunchHooks(a, l)
-		if fn != nil {
-			a.postApp(func() { fn(l) })
-		}
+		a.deliverSingleInstanceLaunch(l, fn)
 	})
 	if err != nil {
 		return err
@@ -798,6 +804,95 @@ func (a *App) SingleInstance(id string, fn func(platform.Launch)) error {
 	a.releaseInstance = release
 	a.instanceID = id
 	instanceName.Store(&id)
+	return nil
+}
+
+func (a *App) deliverSingleInstanceLaunch(l platform.Launch, fn func(platform.Launch)) {
+	runAppLaunchHooks(a, l)
+	hasToken := l.ActivationToken != "" && strings.IndexByte(l.ActivationToken, 0) < 0
+	if !hasToken && fn == nil {
+		return
+	}
+	a.postApp(func() {
+		a.handleSingleInstanceLaunch(l, hasToken, fn)
+	})
+}
+
+func (a *App) handleSingleInstanceLaunch(l platform.Launch, hasToken bool, fn func(platform.Launch)) {
+	var before map[*Window]struct{}
+	if hasToken && fn != nil {
+		existing := a.Windows()
+		before = make(map[*Window]struct{}, len(existing))
+		for _, w := range existing {
+			before[w] = struct{}{}
+		}
+	}
+	if fn != nil {
+		fn(l)
+	}
+	if hasToken {
+		if nw := a.activationTargetAfter(before); nw != nil {
+			activateWindowWithToken(nw, l.ActivationToken)
+		}
+	}
+}
+
+func (a *App) activationTargetAfter(before map[*Window]struct{}) *ggwd.Window {
+	open := a.Windows()
+	// 1. Prefer the newest visible, focusable window opened during fn(l).
+	if before != nil {
+		for i := len(open) - 1; i >= 0; i-- {
+			w := open[i]
+			if w == nil || w.Closed() || w.cfg.Unfocused {
+				continue
+			}
+			if _, existed := before[w]; existed {
+				continue
+			}
+			if !windowVisibleForActivation(w) {
+				continue
+			}
+			if nw := w.window.Load(); nw != nil {
+				return nw
+			}
+		}
+	}
+	// 2. Otherwise prefer a currently visible window: focused -> main -> any open.
+	if w := a.focus.Load(); w != nil && !w.Closed() && windowVisibleForActivation(w) {
+		if nw := w.window.Load(); nw != nil {
+			return nw
+		}
+	}
+	if a.Window != nil && !a.Window.Closed() && windowVisibleForActivation(a.Window) {
+		if nw := a.Window.window.Load(); nw != nil {
+			return nw
+		}
+	}
+	for _, w := range open {
+		if w != nil && !w.Closed() && windowVisibleForActivation(w) {
+			if nw := w.window.Load(); nw != nil {
+				return nw
+			}
+		}
+	}
+	// 3. Fallback if no window reports visible yet.
+	if w := a.focus.Load(); w != nil && !w.Closed() {
+		if nw := w.window.Load(); nw != nil {
+			return nw
+		}
+	}
+	if a.Window != nil && !a.Window.Closed() {
+		if nw := a.Window.window.Load(); nw != nil {
+			return nw
+		}
+	}
+	for _, w := range open {
+		if w != nil && !w.Closed() {
+			if nw := w.window.Load(); nw != nil {
+				return nw
+			}
+		}
+	}
 	return nil
 }
 

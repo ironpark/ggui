@@ -1023,10 +1023,33 @@ func windowState(s ggwd.WindowState) WindowState {
 }
 
 func (w *Window) nativeDialogs() platform.Dialogs {
-	return platform.NativeDialogsForWindow(func() uintptr {
-		if nw := w.window.Load(); nw != nil {
-			return native.Handle(nw)
-		}
-		return 0
-	})
+	return platform.NativeDialogsForPortalParent(
+		func() uintptr {
+			if nw := w.window.Load(); nw != nil {
+				return native.Handle(nw)
+			}
+			return 0
+		},
+		func() (string, func()) {
+			return exportWaylandPortalParent(w.window.Load(), native.CurrentPlatform, native.ExportWaylandHandle)
+		},
+	)
+}
+
+func exportWaylandPortalParent(
+	nw *ggwd.Window,
+	currentPlat func() native.Platform,
+	exportFn func(*ggwd.Window) (string, func()),
+) (string, func()) {
+	if nw == nil || currentPlat() != native.PlatformWayland {
+		return "", func() {}
+	}
+	h, rel := exportFn(nw)
+	if h != "" {
+		return "wayland:" + h, rel
+	}
+	if rel != nil {
+		rel()
+	}
+	return "", func() {}
 }

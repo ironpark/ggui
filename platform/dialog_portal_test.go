@@ -752,3 +752,73 @@ func TestPortalDialogCancelAndErrorSemantics(t *testing.T) {
 		}
 	})
 }
+
+func TestWithPortalParentLifecycle(t *testing.T) {
+	t.Run("passes Wayland handle to portal and releases once on completion", func(t *testing.T) {
+		srv := &fakeFileChooserServer{
+			version:      4,
+			responseCode: portal.ResponseSuccess,
+			responseURIs: []string{"file:///tmp/chosen.txt"},
+		}
+		conn := startFakeFileChooserBus(t, srv)
+
+		released := 0
+		paths, err := withPortalParent(0, func() (string, func()) {
+			return "wayland:exported-handle-123", func() { released++ }
+		}, func(parentWindow string) ([]string, error) {
+			if released != 0 {
+				t.Fatal("release called before dialog completed")
+			}
+			return portalDialogWithConn(context.Background(), conn, kindOpen, FileDialog{Title: "Open"}, parentWindow)
+		})
+		if err != nil {
+			t.Fatalf("withPortalParent: %v", err)
+		}
+		if !slices.Equal(paths, []string{"/tmp/chosen.txt"}) {
+			t.Fatalf("paths = %q, want [/tmp/chosen.txt]", paths)
+		}
+		if srv.gotParentWindow != "wayland:exported-handle-123" {
+			t.Fatalf("parent_window = %q, want wayland:exported-handle-123", srv.gotParentWindow)
+		}
+		if released != 1 {
+			t.Fatalf("released = %d, want 1", released)
+		}
+	})
+
+	t.Run("releases handle on error and when exporter returns empty handle", func(t *testing.T) {
+		released := 0
+		wantErr := errors.New("dialog failed")
+		_, err := withPortalParent(0, func() (string, func()) {
+			return "wayland:handle-err", func() { released++ }
+		}, func(parentWindow string) ([]string, error) {
+			if parentWindow != "wayland:handle-err" {
+				t.Fatalf("parentWindow = %q, want wayland:handle-err", parentWindow)
+			}
+			return nil, wantErr
+		})
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("err = %v, want %v", err, wantErr)
+		}
+		if released != 1 {
+			t.Fatalf("released = %d, want 1", released)
+		}
+
+		emptyReleased := 0
+		var gotParent string
+		_, err = withPortalParent(0x1a2b, func() (string, func()) {
+			return "", func() { emptyReleased++ }
+		}, func(parentWindow string) ([]string, error) {
+			gotParent = parentWindow
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if want := portal.ParentWindow(0x1a2b); gotParent != want {
+			t.Fatalf("gotParent = %q, want portal.ParentWindow(0x1a2b) = %q", gotParent, want)
+		}
+		if emptyReleased != 1 {
+			t.Fatalf("emptyReleased = %d, want 1", emptyReleased)
+		}
+	})
+}

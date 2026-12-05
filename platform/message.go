@@ -53,6 +53,14 @@ func NativeDialogs() Dialogs { return NativeDialogsForWindow(nil) }
 // The getter runs before entering the native main-thread callback.
 func NativeDialogsForWindow(window func() uintptr) Dialogs { return nativePicker{window: window} }
 
+// NativeDialogsForPortalParent binds the dialogs to the caller's native window
+// and an optional XDG Desktop Portal parent_window exporter (such as Wayland
+// zxdg_exporter_v2). portalParent returns the formatted parent identifier
+// (e.g. "wayland:<handle>") and a release function called once the dialog closes.
+func NativeDialogsForPortalParent(window func() uintptr, portalParent func() (string, func())) Dialogs {
+	return nativePicker{window: window, portalParent: portalParent}
+}
+
 // Message implements Dialogs.
 func (p nativePicker) Message(m Message) (int, error) {
 	var owner uintptr

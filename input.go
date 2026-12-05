@@ -282,9 +282,11 @@ type inputState struct {
 
 	// These are copies: regions is rebuilt every frame in a reused buffer,
 	// so a pointer into it would soon describe a different region.
-	pressed    *hitRegion
-	pressedBtn MouseButton
-	focused    *hitRegion
+	pressed             *hitRegion
+	pressedBtn          MouseButton
+	dispatchingLeftDown bool // true while PointerDown for MouseButtonLeft is in flight
+	pressStolen         bool // true if a PointerDown handler handed the press to an OS drag
+	focused             *hitRegion
 	// The slot focused is kept in: it is kept again every frame, which a
 	// slot does without allocating.
 	focusSlot regionSlot
@@ -518,8 +520,15 @@ func (in *inputState) dispatchPresses(f frameInput) {
 	}
 	for _, b := range f.down {
 		ev := PointerEvent{Kind: PointerDown, Pos: f.pos, Button: b, Mods: f.mods}
+		prevLeft := in.dispatchingLeftDown
+		prevStolen := in.pressStolen
+		in.dispatchingLeftDown = (b == MouseButtonLeft)
+		in.pressStolen = false
 		pressed := in.send(ev)
-		if in.pressed == nil {
+		stolen := in.pressStolen
+		in.dispatchingLeftDown = prevLeft
+		in.pressStolen = prevStolen
+		if !stolen && in.pressed == nil {
 			if b == MouseButtonLeft {
 				in.pressDrag(f.pos, pressed)
 			}
