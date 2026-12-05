@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"image/color"
 	"io/fs"
 	"time"
 
@@ -27,7 +28,8 @@ import (
 // panic with ErrCycle.
 type Probe struct {
 	frameLoop
-	size Size
+	size  Size
+	loose bool
 
 	pointer    Point
 	hasPointer bool
@@ -35,6 +37,10 @@ type Probe struct {
 	sinks []func(*inspect.Frame)
 
 	notes probeNotifications // what Notify recorded
+
+	reducedMotion *StateValue[bool]
+	highContrast  *StateValue[bool]
+	accentColor   *StateValue[color.NRGBA]
 }
 
 // SetOverlay installs o over the probe's window, as App.SetOverlay does:
@@ -139,8 +145,96 @@ func NewProbe(w Widget, size Size) *Probe {
 //	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Textf("%d", n) }, ggui.Sz(100, 20))
 func ProbeBuilder(build Builder, size Size) *Probe {
 	p := &Probe{size: size}
-	p.init(p, nil, build)
+	p.init(p, nil, func() Widget {
+		w := build()
+		if p.loose && w != nil {
+			return probeLooseRoot{child: w}
+		}
+		return w
+	})
 	p.headless()
+	return p
+}
+
+// Loose makes the probe lay its root widget out under loose constraints
+// (Loose(size)) rather than tight ones, so Frame returns the root's natural or
+// clamped size up to size. Call it before the first frame.
+func (p *Probe) Loose() *Probe {
+	if !p.loose {
+		p.loose = true
+		if p.root != nil {
+			p.root = probeLooseRoot{child: p.root}
+			reactive.RequestLayout()
+		}
+	}
+	return p
+}
+
+type probeLooseRoot struct{ child Widget }
+
+func (r probeLooseRoot) Layout(c Constraints, env Env) Size {
+	return r.child.Layout(Loose(c.Max()), env)
+}
+
+func (r probeLooseRoot) Paint(dst *Canvas, rect Rect) {
+	dst.Paint(r.child, rect)
+}
+
+func (r probeLooseRoot) Baseline() (float64, bool) { return BaselineOf(r.child) }
+func (r probeLooseRoot) Vacant() bool              { return IsVacant(r.child) }
+
+func probeState[T any](p *Probe, zero T) *StateValue[T] {
+	return reactive.Untrack(func() *StateValue[T] {
+		var s *StateValue[T]
+		if p.owner != nil {
+			reactive.WithOwner(p.owner, func() { s = State(zero) })
+		} else {
+			dispose := p.runtime().Root(func() { s = State(zero) })
+			dispose()
+		}
+		return s
+	})
+}
+
+func (p *Probe) reducedMotionSignal() *StateValue[bool] {
+	if p.reducedMotion == nil {
+		p.reducedMotion = probeState(p, false)
+	}
+	return p.reducedMotion
+}
+
+func (p *Probe) highContrastSignal() *StateValue[bool] {
+	if p.highContrast == nil {
+		p.highContrast = probeState(p, false)
+	}
+	return p.highContrast
+}
+
+func (p *Probe) accentColorSignal() *StateValue[color.NRGBA] {
+	if p.accentColor == nil {
+		p.accentColor = probeState(p, color.NRGBA{})
+	}
+	return p.accentColor
+}
+
+// SetReducedMotion sets what SystemReducedMotion reports under p, notifying
+// reactive readers on the next Flush or Frame.
+func (p *Probe) SetReducedMotion(v bool) *Probe {
+	p.reducedMotionSignal().Set(v)
+	return p
+}
+
+// SetHighContrast sets what SystemHighContrast reports under p, notifying
+// reactive readers on the next Flush or Frame.
+func (p *Probe) SetHighContrast(v bool) *Probe {
+	p.highContrastSignal().Set(v)
+	return p
+}
+
+// SetAccentColor sets what SystemAccentColor reports under p, notifying
+// reactive readers on the next Flush or Frame. Zero A means unavailable.
+func (p *Probe) SetAccentColor(c color.NRGBA) *Probe {
+	p.accentColorSignal().Set(c)
 	return p
 }
 
@@ -436,7 +530,19 @@ func (p *Probe) TouchUp(pos Point) {
 }
 
 // Scroll turns the wheel by delta over pos.
-func (p *Probe) Scroll(pos, delta Point) { p.dispatch(frameInput{pos: pos, wheel: delta}) }
+func (p *Probe) Scroll(pos, delta Point) { p.ScrollWith(pos, delta, Mods{}) }
+
+// ScrollWith is Scroll with mods held, as Ctrl+wheel or ⌘+wheel to zoom or
+// Shift+wheel to pan.
+func (p *Probe) ScrollWith(pos, delta Point, mods Mods) {
+	p.dispatch(frameInput{pos: pos, wheel: delta, mods: mods})
+}
+
+// ScrollPixels scrolls by delta logical pixels over pos with mods held, as a
+// trackpad's precise scroll does.
+func (p *Probe) ScrollPixels(pos, delta Point, mods Mods) {
+	p.dispatch(frameInput{pos: pos, wheelPx: delta, mods: mods})
+}
 
 // Type presses keys, one frame each, with mods held.
 func (p *Probe) Type(mods Mods, keys ...KeyboardKey) {

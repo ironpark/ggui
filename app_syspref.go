@@ -34,42 +34,47 @@ func init() {
 	registerAppClosedHook(onSysprefAppClose)
 }
 
-func isUnderProbe() bool {
+func lookupProbe() (*Probe, bool) {
 	if h, ok := LookupHost(); ok {
-		_, isProbe := h.(*Probe)
-		return isProbe
+		p, isProbe := h.(*Probe)
+		return p, isProbe
 	}
-	return false
+	return nil, false
+}
+
+func isUnderProbe() bool {
+	_, ok := lookupProbe()
+	return ok
 }
 
 // SystemReducedMotion follows whether the operating system requests reduced
-// motion animations. Before Run, under a Probe, and where the platform cannot
-// tell, it is false.
+// motion animations. Before Run and where the platform cannot tell, it is
+// false; under a Probe it follows Probe.SetReducedMotion (false by default).
 func SystemReducedMotion() Readable[bool] {
-	if isUnderProbe() {
-		return Const(false)
+	if p, ok := lookupProbe(); ok {
+		return p.reducedMotionSignal()
 	}
 	ensureSysprefRequested()
 	return systemReducedMotion
 }
 
 // SystemHighContrast follows whether the operating system has high contrast
-// mode enabled. Before Run, under a Probe, and where the platform cannot tell,
-// it is false.
+// mode enabled. Before Run and where the platform cannot tell, it is false;
+// under a Probe it follows Probe.SetHighContrast (false by default).
 func SystemHighContrast() Readable[bool] {
-	if isUnderProbe() {
-		return Const(false)
+	if p, ok := lookupProbe(); ok {
+		return p.highContrastSignal()
 	}
 	ensureSysprefRequested()
 	return systemHighContrast
 }
 
 // SystemAccentColor follows the operating system's accent color. A == 0 means
-// the platform accent color is unknown or unavailable (including before Run
-// and under a Probe).
+// the platform accent color is unknown or unavailable (including before Run,
+// and under a Probe until Probe.SetAccentColor sets one).
 func SystemAccentColor() Readable[color.NRGBA] {
-	if isUnderProbe() {
-		return Const(color.NRGBA{})
+	if p, ok := lookupProbe(); ok {
+		return p.accentColorSignal()
 	}
 	ensureSysprefRequested()
 	return systemAccentColor
