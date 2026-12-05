@@ -14,6 +14,9 @@ import (
 // Native builds the program and any companion binaries for the go command's
 // GOOS and GOARCH.
 func (b *Builder) Native(ctx context.Context) error {
+	if err := b.checkVersion(); err != nil {
+		return err
+	}
 	dir, err := b.Proj.OutDir(b.Out)
 	if err != nil {
 		return err

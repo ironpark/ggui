@@ -112,6 +112,9 @@ func (b *Builder) signing() (s macos.Signing, notarize bool, err error) {
 
 // MacOS builds Name.app, signs it, and optionally creates Name.dmg and Name.pkg.
 func (b *Builder) MacOS(ctx context.Context) error {
+	if err := b.checkVersion(); err != nil {
+		return err
+	}
 	if err := b.Proj.CheckIcon(); err != nil {
 		return err
 	}
@@ -340,7 +343,7 @@ func (b *Builder) assembleBundle(dir, icon, bin string, helpers, frameworks []st
 	assemble := log.Step("Assembling " + appName)
 	app, warnings, err := macos.Assemble(macos.Bundle{
 		Name: b.Main.Name, Executable: b.Main.Executable, ID: b.Main.ID,
-		Version:              cfg.App.Version,
+		Version:              b.version(),
 		MinimumSystemVersion: cfg.MacOS.MinimumSystemVersion,
 		Category:             cfg.MacOS.Category,
 		Extra:                extra,
@@ -467,7 +470,7 @@ func (b *Builder) macosPKG(ctx context.Context, sg *macos.Signer, app, dir strin
 		Name:        b.Main.Name,
 		Executable:  b.Main.Executable,
 		ID:          b.Main.ID,
-		Version:     cfg.App.Version,
+		Version:     b.version(),
 		ProjectDir:  b.Proj.Root,
 		Artifact:    app,
 		OutDir:      dir,

@@ -52,10 +52,10 @@ type Viewer interface {
 type Bundler interface {
 	// Dir is the directory holding the bundle, ignored by the file watcher.
 	Dir() string
-	// Stage updates the bundle with exe (refreshing Info.plist and icon only
-	// when missing or changed), re-signs it, and returns the executable path
-	// inside the bundle to run with proc.Start.
-	Stage(ctx context.Context, exe string) (staged string, warnings []string, err error)
+	// Stage updates the bundle with exe and any companion helper executables
+	// (refreshing Info.plist and icon only when missing or changed), re-signs
+	// it, and returns the executable path inside the bundle to run with proc.Start.
+	Stage(ctx context.Context, exe string, helpers ...string) (staged string, warnings []string, err error)
 	// SignBinary signs an executable running outside the bundle (the app
 	// process in remote display mode, while the viewer runs inside the bundle).
 	SignBinary(ctx context.Context, exe string) error

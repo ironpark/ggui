@@ -62,6 +62,17 @@ func TarName(a App) string {
 	return a.Package + "-" + PackageVersion(a.Version) + "-linux-" + a.Arch + ".tar.gz"
 }
 
+// sourceDateEpoch returns the UTC timestamp from $SOURCE_DATE_EPOCH when set
+// to a valid integer, or the zero Time otherwise.
+func sourceDateEpoch() time.Time {
+	if raw := strings.TrimSpace(os.Getenv("SOURCE_DATE_EPOCH")); raw != "" {
+		if sec, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			return time.Unix(sec, 0).UTC()
+		}
+	}
+	return time.Time{}
+}
+
 // Tar writes the tree under dir to out as a gzipped tarball whose paths
 // start at usr/, owned by root, so that it unpacks onto / as the
 // packages install, or with --strip-components=1 onto /usr/local or
@@ -83,12 +94,7 @@ func Tar(dir, out string) (err error) {
 			os.Remove(out)
 		}
 	}()
-	var fixedTime time.Time
-	if raw := strings.TrimSpace(os.Getenv("SOURCE_DATE_EPOCH")); raw != "" {
-		if sec, perr := strconv.ParseInt(raw, 10, 64); perr == nil {
-			fixedTime = time.Unix(sec, 0).UTC()
-		}
-	}
+	fixedTime := sourceDateEpoch()
 	gz, err := gzip.NewWriterLevel(f, gzip.BestCompression)
 	if err != nil {
 		return err

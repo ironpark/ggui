@@ -476,6 +476,7 @@ on standard output, for scripts.
 | `--target macos\|windows\|linux\|web\|native` | What to build. |
 | `--format tar,deb,rpm` | With `--target linux`, what to make of the install tree, replacing `linux.formats`; `--format ""` makes the tree alone. |
 | `--out dir` | The output directory, replacing `build.output`. |
+| `--version X.Y.Z` | Override `app.version` from `ggui.toml` across all targets. |
 | `--universal` | With `--target macos`, build for Apple silicon and Intel and join the two into one universal program, on any host. Same as `macos.universal`. |
 | `--console` | With `--target windows`, link the program for the console, so that Windows opens a console window for its output; `--console=false` makes a GUI program though `windows.console` is set. |
 | `--identity name` | Sign as this keychain identity, replacing `macos.signing_identity`; `-` signs ad hoc. |
@@ -496,6 +497,9 @@ each target and bundled automatically: into `Contents/MacOS/<name>` on macOS
 (universal when `--universal`, signed as nested code), as `<name>.exe` beside
 `Name.exe` and embedded into `Name-Setup.exe` (and the release zip) on Windows,
 and into `usr/bin/<name>` on Linux (included in `.tar.gz`, `.deb`, and `.rpm`).
+During `ggui dev` (without `--web`), companion binaries are also built and
+rebuilt on source changes into `build.output` (and `Name.dev.app/Contents/MacOS`
+when bundled on macOS) and prepended to `PATH` in the launched app's environment.
 
 ### The macOS bundle
 
@@ -845,7 +849,8 @@ entry.
 | `rpm` | `name-version-1.arch.rpm` (`x86_64`, `aarch64`, `riscv64`) | The tree under `/usr`, requiring `linux.depends_rpm`. |
 
 The packages are written in Go by [nfpm](https://nfpm.goreleaser.com/),
-so any host makes them. After installing and removing they run
+so any host makes them; `.tar.gz`, `.deb` and `.rpm` honor `SOURCE_DATE_EPOCH`
+and write a fixed RPM `BuildHost` for reproducible builds across hosts. After installing and removing they run
 `update-desktop-database` and `gtk-update-icon-cache` where installed.
 `linux.maintainer`, `linux.homepage`, `linux.license` and
 `linux.description` fill their fields; a Debian package without a

@@ -317,3 +317,44 @@ func TestDevBundleMissingIconWarnsAndContinues(t *testing.T) {
 		t.Error("CFBundleIconFile set when icon was missing")
 	}
 }
+
+func TestDevBundleStagesAndCleansCompanionHelpers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds macOS programs")
+	}
+	dir := t.TempDir()
+	mainBin := buildNamedProgram(t, dir, "mainprog", "main-ok")
+	helperBin := buildNamedProgram(t, dir, "helperd", "helper-ok")
+
+	b := NewDevBundle(DevBundleSpec{
+		Name: "WithHelper", Executable: "mainprog", ID: "com.example.withhelper.dev", Version: "0.1.0",
+		Dir: filepath.Join(dir, "out"),
+	}, DevSigning{Target: "-", Display: "ad hoc"})
+
+	exe, _, err := b.Stage(t.Context(), mainBin, helperBin)
+	if err != nil {
+		t.Fatalf("Stage with helper: %v", err)
+	}
+	stagedHelper := filepath.Join(filepath.Dir(exe), "helperd")
+	if _, err := os.Stat(stagedHelper); err != nil {
+		t.Fatalf("staged helper missing at %s: %v", stagedHelper, err)
+	}
+	if runtime.GOOS == "darwin" {
+		if out, err := exec.Command("codesign", "--verify", "--strict", "--deep", "-vv", b.AppPath()).CombinedOutput(); err != nil {
+			t.Errorf("codesign --verify with helper failed: %s", out)
+		}
+		if runtime.GOARCH == "arm64" {
+			if out, err := exec.Command(stagedHelper).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "helper-ok" {
+				t.Errorf("running staged helper: out=%q err=%v", out, err)
+			}
+		}
+	}
+
+	// Staging again without the helper removes the stray helper executable.
+	if _, _, err := b.Stage(t.Context(), mainBin); err != nil {
+		t.Fatalf("Stage without helper: %v", err)
+	}
+	if _, err := os.Stat(stagedHelper); !os.IsNotExist(err) {
+		t.Errorf("expected removed helper to be cleaned up, stat err = %v", err)
+	}
+}

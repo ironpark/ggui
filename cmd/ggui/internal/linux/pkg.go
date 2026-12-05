@@ -39,12 +39,17 @@ fi
 exit 0
 `
 
+// rpmBuildHost is the fixed RPMTAG_BUILDHOST written into RPM headers instead
+// of os.Hostname() so packages built across different hosts are reproducible.
+const rpmBuildHost = "localhost"
+
 // info is the nfpm description of the package.
 func (p Package) info(scripts string) (*nfpm.Info, error) {
 	entries, err := walk(p.Tree)
 	if err != nil {
 		return nil, err
 	}
+	mtime := sourceDateEpoch()
 	var contents files.Contents
 	for _, e := range entries {
 		if e.dir {
@@ -57,7 +62,7 @@ func (p Package) info(scripts string) (*nfpm.Info, error) {
 			Source:      e.src,
 			Destination: "/" + e.rel,
 			Type:        files.TypeFile,
-			FileInfo:    &files.ContentFileInfo{Mode: e.mode, Owner: "root", Group: "root"},
+			FileInfo:    &files.ContentFileInfo{Mode: e.mode, Owner: "root", Group: "root", MTime: mtime},
 		})
 	}
 	summary := p.summary()
@@ -81,14 +86,20 @@ func (p Package) info(scripts string) (*nfpm.Info, error) {
 		Homepage:        p.Homepage,
 		License:         p.License,
 		DisableGlobbing: true,
-		Depends:         p.Depends,
-		Recommends:      p.Recommends,
-		Contents:        contents,
-		Scripts: nfpm.Scripts{
-			PostInstall: scripts,
-			PostRemove:  scripts,
+		MTime:           mtime,
+		Overridables: nfpm.Overridables{
+			Depends:    p.Depends,
+			Recommends: p.Recommends,
+			Contents:   contents,
+			Scripts: nfpm.Scripts{
+				PostInstall: scripts,
+				PostRemove:  scripts,
+			},
+			RPM: nfpm.RPM{
+				Summary:   summary,
+				BuildHost: rpmBuildHost,
+			},
 		},
-		RPM: nfpm.RPM{Summary: summary},
 	}
 	return nfpm.WithDefaults(in), nil
 }

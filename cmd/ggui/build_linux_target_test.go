@@ -340,3 +340,45 @@ func readID(t *testing.T, dir string) string {
 	t.Fatal("ggui.toml has no app.id")
 	return ""
 }
+
+func TestBuildLinuxRPMReproducible(t *testing.T) {
+	if testing.Short() {
+		t.Skip("cross-compiles a program for Linux")
+	}
+	buildEnv(t)
+	t.Setenv("SOURCE_DATE_EPOCH", "1710000000")
+	dir := tiny(t)
+
+	out1, code1, said1 := buildLinux(t, dir, "--format", "rpm", "--ldflags", "-buildid=")
+	if code1 != 0 {
+		t.Fatalf("first build exited %d: %s", code1, said1)
+	}
+	out2, code2, said2 := buildLinux(t, dir, "--format", "rpm", "--ldflags", "-buildid=")
+	if code2 != 0 {
+		t.Fatalf("second build exited %d: %s", code2, said2)
+	}
+
+	rpm1 := filepath.Join(out1, "tiny-0.1.0-1.x86_64.rpm")
+	rpm2 := filepath.Join(out2, "tiny-0.1.0-1.x86_64.rpm")
+	hdr, err := linuxtest.ReadRPM(rpm1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hdr.BuildHost != "localhost" {
+		t.Errorf("RPM BuildHost = %q, want localhost", hdr.BuildHost)
+	}
+	if hdr.BuildTime != 1710000000 {
+		t.Errorf("RPM BuildTime = %d, want 1710000000", hdr.BuildTime)
+	}
+	b1, err := os.ReadFile(rpm1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := os.ReadFile(rpm2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(b1, b2) {
+		t.Fatalf("two Linux RPM builds with SOURCE_DATE_EPOCH produced different bytes (%d vs %d)", len(b1), len(b2))
+	}
+}

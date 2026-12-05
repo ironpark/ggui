@@ -55,7 +55,7 @@ func (b *Builder) linuxApp() linux.App {
 		Summary:     l.Description,
 		ID:          b.Main.ID,
 		Package:     LinuxPackage(b.Main),
-		Version:     cfg.App.Version,
+		Version:     b.version(),
 		Arch:        b.Arch,
 		Categories:  l.Categories,
 		MIMETypes:   l.MIMETypes,
@@ -94,6 +94,9 @@ func (b *Builder) recommends(format string) []string {
 // at run time, with its desktop entry, icons and AppStream metadata; and
 // from the tree the archives asked for.
 func (b *Builder) Linux(ctx context.Context) error {
+	if err := b.checkVersion(); err != nil {
+		return err
+	}
 	if err := b.Proj.CheckIcon(); err != nil {
 		return err
 	}

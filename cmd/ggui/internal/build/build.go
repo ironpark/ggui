@@ -39,6 +39,7 @@ type ResolvedInstaller struct {
 type Builder struct {
 	Proj              *project.Project
 	Main              *project.Main
+	Version           string // overrides Proj.Config.App.Version when non-empty
 	Out               string
 	Tags              []string
 	LDFlags           string
@@ -72,6 +73,20 @@ func (b *Builder) reportOut() io.Writer {
 		return b.ReportOut
 	}
 	return os.Stdout
+}
+
+func (b *Builder) version() string {
+	if b.Version != "" {
+		return b.Version
+	}
+	return b.Proj.Config.App.Version
+}
+
+func (b *Builder) checkVersion() error {
+	if b.Version != "" {
+		return config.ValidateVersion(b.Version)
+	}
+	return nil
 }
 
 func (b *Builder) instPkg() *installer.Package {
@@ -129,6 +144,9 @@ func (b *Builder) PlanTarget(ctx context.Context, tgt string) (gotool.ListOption
 
 // Produce runs the build for the target.
 func (b *Builder) Produce(ctx context.Context, tgt string) error {
+	if err := b.checkVersion(); err != nil {
+		return err
+	}
 	switch tgt {
 	case "macos":
 		return b.MacOS(ctx)
