@@ -43,7 +43,9 @@ indicators respect reduced motion.
 ## Resizable panes
 
 `ui.Resizable(fraction, first, second)` splits space into two panes with a draggable,
-keyboard-operable divider; `.Vertical()` and `.MinSizes(a, b)` configure it.
+keyboard-operable divider; `.Vertical()`, `.Responsive(breakpoint)` (stacking
+vertically below `breakpoint` width while keeping pane state and split ratio)
+and `.MinSizes(a, b)` configure it.
 The divider is a hairline that takes no room of its own, as shadcn's is;
 `.WithHandle()` adds the grip over its middle.
 Each pane is clipped to its share and is a layout boundary, as `widget.Contain`
@@ -167,11 +169,13 @@ widget)` holds an icon or other content instead of text and needs a `.Name`.
 
 `ui.AlertDialog(open, title, description)` is a question that has to be
 answered: the scrim takes the clicks but does not close it, so the only ways
-out are its two buttons and Escape, which cancels. `.Confirm(label, fn)` names
-the action and what it does, `.Cancel(label)` renames the other button,
-`.OnCancel(fn)` hears about every cancellation however it happened, and
-`.Destructive()` colors the confirming button for an answer that cannot be
-taken back. `.Media(widget)` shows an icon in a muted tile beside the text, and
+out are its buttons and Escape, which cancels. `.Confirm(label, fn)` names
+the primary action and what it does, `.Secondary(label, fn)` adds an optional
+middle choice (such as "Don't Save") without invoking `OnCancel`, `.Cancel(label)`
+renames the cancel button, `.OnCancel(fn)` hears about every cancellation however
+it happened, and `.Destructive()` colors the confirming button for an answer
+that cannot be taken back. Arrow keys also step focus between non-input controls
+inside modal dialogs. `.Media(widget)` shows an icon in a muted tile beside the text, and
 `.Small()` makes the dialog 320 logical pixels wide with its text centered, the
 media above it and the two buttons sharing the footer.
 

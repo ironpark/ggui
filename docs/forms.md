@@ -54,9 +54,10 @@ shadcn/ui variants, `.Size(...)` with `ui.ButtonDefault`, `ui.ButtonExtraSmall`,
 `ui.ButtonIconSmall` or `ui.ButtonIconLarge` for the sizes, and
 `ui.ButtonWith(child, onTap)` for custom content. `.Icon(ui.Icon(role))` puts an
 icon before the label and `.TrailingIcon(...)` one after it, at the size's icon
-size and gap; a button holding nothing but an icon is
-`ui.ButtonWith(ui.Icon(role), onTap)` with one of the `ui.ButtonIcon` sizes and a
-`.Name`.
+size and gap; `.Start()` aligns content to the leading edge (mirrored in RTL)
+when a button stretches across a list, sidebar or palette row; a button holding
+nothing but an icon is `ui.ButtonWith(ui.Icon(role), onTap)` with one of the
+`ui.ButtonIcon` sizes and a `.Name`.
 [Component variants](styling.md#component-variants) covers variants
 of your own and restyling the built-in ones.
 
@@ -133,6 +134,8 @@ supply your own decoration. Both bind to a string value.
 | `.Lines(n)` | Enable multiline editing with at least `n` lines of height. |
 | `.OnChange(fn)` | Handle edits. |
 | `.OnSubmit(fn)` | Handle Enter in a single-line field or ⌘/Ctrl+Enter in a multiline field. |
+| `.OnBlur(fn)` | Observe focus leaving the editor, whether or not the text changed. |
+| `.Ghost()` | On `ui.TextField`, omit fill, border and focus ring for inline or header editors. |
 | `.Filter(fn)` | Pass every edit through a prefix-preserving function. |
 | `.Style(ts)` | Merge a text style onto the editor's. |
 | `.Key(k)` | Give the editor an identity that survives a rebuild that moved it. |

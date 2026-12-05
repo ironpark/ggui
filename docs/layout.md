@@ -75,10 +75,10 @@ Widget mutation belongs on the UI goroutine; workers use `App.Post`.
 | Give way when space runs out | `Shrinkable` |
 | Flow onto multiple lines | `Wrap` |
 | Equal-width columns | `Grid` |
-| Overlap children | `Stack` |
+| Overlap children | `Stack`, `Positioned` |
 | Position one child | `Align`, `Center` |
 | Keep a fixed width-to-height ratio | `AspectRatio` |
-| Decorate, inset or cap content | `Box`, `Padding`, `Box.MaxWidth` |
+| Decorate, inset, cap or fade content | `Box`, `Padding`, `Box.MaxWidth`, `FadeEdges` |
 | Show overflowing content | `Scroll`, `Sticky` section headers |
 
 Build children from a plain slice with `List` or `Children`:
@@ -102,10 +102,15 @@ pixels, padding included, in a wide window; `MaxHeight` caps the height. A
 parent that stretches its children still wins, so center the box to keep it
 narrow there: `widget.Center(widget.Box(form).MaxWidth(640))`.
 
-`Stack` layers children at the top-left and takes its largest child's size
-unless `.Expand()` is set. `Align` fills available space and positions its child
-by fraction (`.At(0.25, 1)`) or edge (`.Bottom().Right()`). `Center` places it at
-`(0.5, 0.5)`.
+`Stack` layers children at the top-left and takes its largest non-positioned
+child's size unless `.Expand()` is set; wrap an overlay badge or floating
+toolbar in `widget.Positioned(child)` so it takes the stack's size without
+inflating it. `Align` fills available space and positions its child by fraction
+(`.At(0.25, 1)`) or edge (`.Bottom().Right()`); `.Shrink()`, `.ShrinkWidth()`
+and `.ShrinkHeight()` hug the child on one or both axes instead of expanding.
+`Center` places it at `(0.5, 0.5)`. `Box(w).Border(w, c).Dashed(dash, gap)`
+strokes a dashed rounded border, and `widget.FadeEdges(w, sides...)` fades
+content edges to transparency using CSS inset shorthand without changing layout.
 
 `ggui.Sz(w, h)` and `ggui.Pt(x, y)` accept ints or floats without casts.
 
