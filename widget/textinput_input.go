@@ -69,7 +69,9 @@ func (t *TextInputWidget) indexAt(p ggui.Point) int {
 		li = xutil.Clamp(int((p.Y-t.rect.Origin.Y+t.scroll)/t.spacing()), 0, len(spans)-1)
 	}
 	x := p.X - t.rect.Origin.X
-	if !t.multiline {
+	if t.multiline {
+		x += t.scrollX
+	} else {
 		x += t.scroll
 	}
 	return t.indexOnLine(r, li, x)
@@ -205,6 +207,7 @@ func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 	case ggui.KeyEscape:
 		t.ime.Cancel()
 		t.ed.MoveTo(t.ed.Caret, false)
+		t.freeScroll = false
 		t.blink = ggui.Now()
 	case ggui.KeyBackspace:
 		t.ime.Confirm()
@@ -239,6 +242,7 @@ func (t *TextInputWidget) moveKey(k ggui.KeyboardKey, m ggui.Mods) {
 		} else {
 			t.moveLine(xutil.Pick(k == ggui.KeyArrowUp, -1, 1), m.Shift)
 		}
+		t.freeScroll = false
 		t.blink = ggui.Now()
 	case ggui.KeyArrowLeft, ggui.KeyArrowRight:
 		t.ime.Confirm()
@@ -249,6 +253,7 @@ func (t *TextInputWidget) moveKey(k ggui.KeyboardKey, m ggui.Mods) {
 		} else {
 			t.ed.MoveBy(dir, wordWise(m), m.Shift)
 		}
+		t.freeScroll = false
 		t.blink = ggui.Now()
 	case ggui.KeyHome, ggui.KeyEnd:
 		t.ime.Confirm()
@@ -257,6 +262,7 @@ func (t *TextInputWidget) moveKey(k ggui.KeyboardKey, m ggui.Mods) {
 			lo, hi = t.lineBounds()
 		}
 		t.ed.MoveTo(xutil.Pick(k == ggui.KeyHome, lo, hi), m.Shift)
+		t.freeScroll = false
 		t.blink = ggui.Now()
 	}
 }
@@ -273,6 +279,7 @@ func (t *TextInputWidget) clipboardKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 	case ggui.KeyA:
 		t.ime.Confirm()
 		t.ed.SelectAll()
+		t.freeScroll = false
 		t.blink = ggui.Now()
 	case ggui.KeyC:
 		if t.ed.HasSelection() && !t.password {
@@ -344,7 +351,7 @@ func (t *TextInputWidget) historyKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 func (t *TextInputWidget) CaptureDrag() bool { return !t.IsDisabled() }
 
 // HandlePointer implements PointerHandler: clicks place the caret, drags
-// and repeated clicks select.
+// and repeated clicks select, and the wheel scrolls a multiline editor.
 func (t *TextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	if t.IsDisabled() {
 		return false
@@ -356,15 +363,149 @@ func (t *TextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		}
 		t.ime.Confirm()
 		t.clicks.Press(&t.ed, ggui.ClockTime(), ev.Pos, t.indexAt, ev.Mods.Shift)
+		t.freeScroll = false
 		t.blink = ggui.Now()
 		return true
 	case ggui.PointerDrag:
 		if t.clicks.Drag(&t.ed, ev.Pos, t.indexAt) {
+			t.freeScroll = false
 			t.blink = ggui.Now()
 		}
 		return true
+	case ggui.PointerScroll:
+		if !t.multiline {
+			return false
+		}
+		return t.scrollWheel(ev)
 	case ggui.PointerUp, ggui.PointerTap, ggui.PointerMove, ggui.PointerEnter, ggui.PointerExit:
 		return true
 	}
 	return false
+}
+
+func (t *TextInputWidget) maxScrollY() float64 {
+	over := t.contentH - t.rect.Size.H
+	if over < scrollSlack {
+		return 0
+	}
+	return over
+}
+
+func (t *TextInputWidget) maxScrollX() float64 {
+	if !t.noWrap {
+		return 0
+	}
+	over := t.contentW - (t.rect.Size.W - 1)
+	if over < scrollSlack {
+		return 0
+	}
+	return over
+}
+
+func (t *TextInputWidget) scrollWheel(ev ggui.PointerEvent) bool {
+	by := ev.ScrollBy()
+	moved := false
+	if by.Y != 0 {
+		if limit := t.maxScrollY(); limit > 0 {
+			next := xutil.Clamp(t.scroll-by.Y, 0, limit)
+			if next != t.scroll {
+				t.scroll = next
+				moved = true
+			}
+		}
+	}
+	if by.X != 0 && t.noWrap {
+		if limit := t.maxScrollX(); limit > 0 {
+			next := xutil.Clamp(t.scrollX-by.X, 0, limit)
+			if next != t.scrollX {
+				t.scrollX = next
+				moved = true
+			}
+		}
+	}
+	if moved {
+		t.freeScroll = true
+		ggui.RepaintAll()
+	}
+	return moved
+}
+
+func (t *TextInputWidget) thumbGrab(ev ggui.PointerEvent) bool {
+	if ev.Button != ggui.MouseButtonLeft || !t.thumbHit.Contains(ev.Pos) || t.rect.Size.H <= t.thumbLength() {
+		return false
+	}
+	t.thumbDragging = true
+	t.thumbDragStart = ev.Pos.Y
+	t.thumbDragOffset = t.scroll
+	t.freeScroll = true
+	return true
+}
+
+func (t *TextInputWidget) thumbDrag(ev ggui.PointerEvent) bool {
+	if !t.thumbDragging {
+		return false
+	}
+	travel := t.rect.Size.H - t.thumbLength()
+	if travel > 0 {
+		if limit := t.maxScrollY(); limit > 0 {
+			next := xutil.Clamp(t.thumbDragOffset+(ev.Pos.Y-t.thumbDragStart)*limit/travel, 0, limit)
+			if next != t.scroll {
+				t.scroll = next
+				ggui.RepaintAll()
+			}
+			t.freeScroll = true
+		}
+	}
+	return true
+}
+
+func (t *TextInputWidget) thumbRelease(ev ggui.PointerEvent) bool {
+	if !t.thumbDragging || ev.Button != ggui.MouseButtonLeft {
+		return false
+	}
+	t.thumbDragging = false
+	return true
+}
+
+// textInputThumb handles pointer interaction for a multiline editor's
+// vertical scrollbar thumb without registering a separate key handler.
+type textInputThumb struct{ input *TextInputWidget }
+
+func (h textInputThumb) HandlePointer(ev ggui.PointerEvent) bool {
+	t := h.input
+	switch ev.Kind {
+	case ggui.PointerMove, ggui.PointerEnter:
+		t.thumbHovered = t.thumbHit.Contains(ev.Pos)
+		return t.thumbHovered
+	case ggui.PointerExit:
+		t.thumbHovered = false
+		return true
+	case ggui.PointerDown:
+		return t.thumbGrab(ev)
+	case ggui.PointerDrag:
+		return t.thumbDrag(ev)
+	case ggui.PointerUp:
+		return t.thumbRelease(ev)
+	case ggui.PointerTap:
+		return t.thumbHit.Contains(ev.Pos)
+	case ggui.PointerScroll:
+		return t.HandlePointer(ev)
+	}
+	return false
+}
+
+func (h textInputThumb) CaptureTouchDrag() bool { return h.input.thumbDragging }
+func (h textInputThumb) CaptureDrag() bool      { return h.input.thumbDragging }
+func (h textInputThumb) HitID() any {
+	t := h.input
+	if id := t.HitID(); id != nil {
+		if cur, ok := t.thumbID.(struct{ InputThumb any }); !ok || !xutil.Same(cur.InputThumb, id) {
+			t.thumbID = struct{ InputThumb any }{id}
+		}
+		return t.thumbID
+	}
+	if cur, ok := t.thumbID.(struct{ InputThumb ggui.Rect }); !ok || cur.InputThumb != t.rect {
+		t.thumbID = struct{ InputThumb ggui.Rect }{t.rect}
+	}
+	return t.thumbID
 }

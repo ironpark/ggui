@@ -1042,6 +1042,23 @@ func (c *Canvas) ReportCaret(r Rect) {
 	f.caretOccluded = win.Empty()
 }
 
+// CaretRect returns the focused text editor's visible caret rectangle
+// reported so far in this paint pass, in c's coordinates, and whether it
+// is visible (reported, non-empty, and not clipped or covered by anything
+// painted over it). A wrapper that paints an editor can call CaretRect
+// after painting it to place an overlay such as a completion list at the
+// caret.
+func (c *Canvas) CaretRect() (Rect, bool) {
+	if c == nil {
+		return Rect{}, false
+	}
+	f := c.fs()
+	if !f.caretReported || f.caretOccluded || f.caretRect.Empty() {
+		return Rect{}, false
+	}
+	return c.space.localBounds(f.caretRect), true
+}
+
 // visibleWindowRect returns the part of r visible through c's clip, any
 // enclosing Transforms and outer clips, and the window's logical viewport.
 func (c *Canvas) visibleWindowRect(r Rect) Rect {

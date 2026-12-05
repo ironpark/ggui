@@ -78,6 +78,7 @@ func (t *TextInputWidget) runs() []ggui.TextRun {
 		r := &d.out[i].Rect
 		r.Origin = r.Origin.Add(t.rect.Origin)
 		if t.multiline {
+			r.Origin.X -= t.scrollX
 			r.Origin.Y -= t.scroll
 		} else {
 			r.Origin.X -= t.scroll
@@ -144,6 +145,7 @@ func (t *TextInputWidget) Act(a ggui.Action) bool {
 	case ggui.ActionSetSelection:
 		t.ed.MoveTo(t.fromDisplay(a.SelStart), false)
 		t.ed.MoveTo(t.fromDisplay(a.SelEnd), true)
+		t.freeScroll = false
 		return true
 	}
 	return false

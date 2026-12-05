@@ -156,6 +156,11 @@ func (f *TextFieldWidget) Colors(fn func(text string) []widget.TextColor) *TextF
 // Input returns the editor inside, for Focused and the editor's own setters.
 func (f *TextFieldWidget) Input() *widget.TextInputWidget { return f.input }
 
+// CaretRect returns the caret's visible rectangle from the last Paint, in
+// window coordinates, and whether the caret was visible (not clipped or
+// scrolled out of view).
+func (f *TextFieldWidget) CaretRect() (ggui.Rect, bool) { return f.input.CaretRect() }
+
 // Layout implements Widget.
 func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer f.props.Layout().EndLayout()

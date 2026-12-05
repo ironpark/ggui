@@ -69,6 +69,27 @@ func TestReportCaretVisibilityAndOcclusion(t *testing.T) {
 		if !f.caretReported || !f.caretOccluded {
 			t.Fatalf("expected invisible caret occluded, got reported=%v occluded=%v", f.caretReported, f.caretOccluded)
 		}
+		if _, ok := c.CaretRect(); ok {
+			t.Fatal("CaretRect() reported visible for invisible canvas")
+		}
+	})
+
+	t.Run("Canvas.CaretRect reads back reported caret and hides when occluded", func(t *testing.T) {
+		var c Canvas
+		c.fs().logical = Sz(200, 100)
+		c.fs().beginPass(nil)
+		if _, ok := c.CaretRect(); ok {
+			t.Fatal("CaretRect() reported visible before ReportCaret")
+		}
+		want := Rct(Pt(20, 30), Sz(1, 16))
+		c.ReportCaret(want)
+		if got, ok := c.CaretRect(); !ok || got != want {
+			t.Fatalf("CaretRect() = (%+v, %v), want (%+v, true)", got, ok, want)
+		}
+		c.FillRect(Rct(Pt(10, 20), Sz(50, 40)), color.NRGBA{A: 255})
+		if _, ok := c.CaretRect(); ok {
+			t.Fatal("CaretRect() reported visible after covering fill")
+		}
 	})
 }
 

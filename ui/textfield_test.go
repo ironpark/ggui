@@ -180,3 +180,42 @@ func TestTextFieldKeyReachesEditor(t *testing.T) {
 		t.Fatalf("editor id = %v", f.Input().HitID())
 	}
 }
+
+func TestTextFieldCaretRect(t *testing.T) {
+	t.Parallel()
+	v := ggui.State("abc")
+	f := ui.TextField(v)
+	p := ggui.NewProbe(f, ggui.Sz(200, 60))
+	defer p.Close()
+	p.Click(ggui.Pt(20, 20))
+	p.Frame()
+	r, ok := f.CaretRect()
+	if !ok || r.Empty() {
+		t.Fatalf("TextField.CaretRect() = (%+v, %v), want visible non-empty rect", r, ok)
+	}
+	if inR, inOK := f.Input().CaretRect(); !inOK || inR != r {
+		t.Fatalf("TextField.CaretRect() = %+v, Input().CaretRect() = (%+v, %v)", r, inR, inOK)
+	}
+}
+
+func TestTextFieldMultilineScrollsWithWheel(t *testing.T) {
+	t.Parallel()
+	lines := ""
+	for range 30 {
+		lines += "multiline field line\n"
+	}
+	f := ui.TextField(ggui.State(lines)).Multiline()
+	p := ggui.NewProbe(widget.Box(f).Width(200).Height(90), ggui.Sz(240, 120))
+	defer p.Close()
+	p.Frame()
+
+	// Caret starts at bottom (visible); scrolling far up hides it from view.
+	if _, ok := f.CaretRect(); !ok {
+		t.Fatal("initial CaretRect() not visible")
+	}
+	p.Scroll(ggui.Pt(50, 45), ggui.Pt(0, 100))
+	p.Frame()
+	if _, ok := f.CaretRect(); ok {
+		t.Fatal("CaretRect() still visible after wheeling multiline TextField to top")
+	}
+}

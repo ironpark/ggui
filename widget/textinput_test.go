@@ -2205,3 +2205,237 @@ func TestTextInputDisabledWhileFocusedConfirmsIME(t *testing.T) {
 		t.Fatal("disabling a focused editor did not confirm/end its IME session")
 	}
 }
+
+func TestTextInputCaretRect(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	w := TextInput(ggui.State("hello\nworld")).Multiline()
+	if _, ok := w.CaretRect(); ok {
+		t.Fatal("CaretRect() reported visible before first Paint")
+	}
+	w.Layout(ggui.Tight(ggui.Sz(200, 80)), ggui.Env{})
+	var c ggui.Canvas
+
+	// Painted inside a non-overlapping clip: not visible.
+	w.Paint(c.Clip(ggui.Rct(ggui.Pt(0, 200), ggui.Sz(200, 80))), ggui.Rct(ggui.Pt(10, 20), ggui.Sz(200, 80)))
+	if _, ok := w.CaretRect(); ok {
+		t.Fatal("CaretRect() reported visible when clipped out")
+	}
+
+	// Painted visibly at (10, 20): caret is at end of line 2 ("world").
+	w.Paint(&c, ggui.Rct(ggui.Pt(10, 20), ggui.Sz(200, 80)))
+	rEnd, ok := w.CaretRect()
+	if !ok {
+		t.Fatal("CaretRect() reported not visible for visible editor")
+	}
+	if rEnd.Origin.X <= 10 || rEnd.Origin.Y <= 20 || rEnd.Size.W != 1 || rEnd.Size.H <= 0 {
+		t.Fatalf("CaretRect() at end of line 2 = %+v, want x>10 y>20 w=1 h>0", rEnd)
+	}
+
+	// Move caret to start of line 1: origin moves up and left to (10, 20).
+	w.Select(0, 0)
+	w.Paint(&c, ggui.Rct(ggui.Pt(10, 20), ggui.Sz(200, 80)))
+	rStart, ok := w.CaretRect()
+	if !ok {
+		t.Fatal("CaretRect() reported not visible at start")
+	}
+	if rStart.Origin.X != 10 || rStart.Origin.Y != 20 {
+		t.Fatalf("CaretRect() at start = %+v, want origin (10, 20)", rStart)
+	}
+	if !(rStart.Origin.Y < rEnd.Origin.Y) {
+		t.Fatalf("line 1 caret Y=%v not above line 2 Y=%v", rStart.Origin.Y, rEnd.Origin.Y)
+	}
+}
+
+func TestMultilineWheelScrollPersistsAndFollowsCaretOnEdit(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	lines := make([]string, 30)
+	for i := range lines {
+		lines[i] = "line of text here"
+	}
+	v := ggui.State(strings.Join(lines, "\n"))
+	w := TextInput(v).Multiline()
+	p := ggui.NewProbe(Box(w).Height(80).Width(160), ggui.Sz(200, 120))
+	defer p.Close()
+	p.Frame()
+
+	// Caret starts at end (bottom): editor starts scrolled to bottom.
+	if w.scroll <= 0 {
+		t.Fatalf("initial scroll = %v, want > 0 for 30 lines in 80px", w.scroll)
+	}
+	bottom := w.scroll
+
+	// Scroll up with the wheel: scroll decreases and stays there on later frames.
+	p.Scroll(ggui.Pt(50, 40), ggui.Pt(0, 3))
+	p.Frame()
+	if !(w.scroll < bottom) {
+		t.Fatalf("scroll after wheel up = %v, want < %v", w.scroll, bottom)
+	}
+	scrolled := w.scroll
+	p.Frame()
+	p.Frame()
+	if w.scroll != scrolled {
+		t.Fatalf("scroll snapped from %v to %v on subsequent repaint", scrolled, w.scroll)
+	}
+
+	// Scroll all the way to the top: caret at line 30 is scrolled out of view.
+	p.Scroll(ggui.Pt(50, 40), ggui.Pt(0, 100))
+	p.Frame()
+	if w.scroll != 0 {
+		t.Fatalf("scroll after wheel to top = %v, want 0", w.scroll)
+	}
+	if _, ok := w.CaretRect(); ok {
+		t.Fatal("CaretRect() reported visible while caret is scrolled off the bottom")
+	}
+
+	// Focus and press ArrowUp (caret moves): scroll follows the caret back into view.
+	w.Interactive.Focused = true
+	w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyArrowUp})
+	p.Frame()
+	if w.scroll == 0 {
+		t.Fatal("scroll stayed at 0 after ArrowUp moved caret near bottom")
+	}
+	if _, ok := w.CaretRect(); !ok {
+		t.Fatal("CaretRect() not visible after ArrowUp pulled caret into view")
+	}
+}
+
+func TestMultilineWheelPassesToOuterScrollAtEnds(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	lines := make([]string, 25)
+	for i := range lines {
+		lines[i] = "multiline content"
+	}
+	w := TextInput(ggui.State(strings.Join(lines, "\n"))).Multiline()
+	w.Select(0, 0) // start at top
+	outer := Scroll(Column(
+		Box(w).Height(80).Width(160),
+		Box(Text("footer")).Height(400).Width(160),
+	))
+	p := ggui.NewProbe(outer, ggui.Sz(200, 150))
+	defer p.Close()
+
+	// Editor is at top (scroll == 0): scrolling down moves editor, NOT outer scroll.
+	p.Scroll(ggui.Pt(50, 40), ggui.Pt(0, -1))
+	p.Frame()
+	if w.scroll <= 0 {
+		t.Fatalf("editor scroll = %v, want > 0", w.scroll)
+	}
+	if outer.position() != 0 {
+		t.Fatalf("outer scroll = %v, want 0 while editor consumed scroll", outer.position())
+	}
+
+	// Scroll editor to its bottom.
+	p.Scroll(ggui.Pt(50, 40), ggui.Pt(0, -100))
+	p.Frame()
+	maxEditor := w.scroll
+	if maxEditor <= 0 {
+		t.Fatal("editor did not scroll to bottom")
+	}
+
+	// Now at bottom: another wheel down must pass through to outer Scroll.
+	p.Scroll(ggui.Pt(50, 40), ggui.Pt(0, -2))
+	p.Frame()
+	if outer.position() <= 0 {
+		t.Fatalf("outer scroll = %v, want > 0 after editor reached bottom", outer.position())
+	}
+}
+
+func TestMultilineScrollbarThumbVisibilityAndDrag(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+
+	// Short text that fits: no scrollbar thumb.
+	short := TextInput(ggui.State("one\ntwo")).Multiline()
+	pShort := ggui.NewProbe(Box(short).Height(100).Width(160), ggui.Sz(200, 120))
+	defer pShort.Close()
+	pShort.Frame()
+	if !short.thumbHit.Empty() {
+		t.Fatalf("fitting multiline editor has thumbHit %+v, want empty", short.thumbHit)
+	}
+
+	// Long text overflowing height: scrollbar thumb shown and draggable.
+	lines := make([]string, 30)
+	for i := range lines {
+		lines[i] = "scrollable line"
+	}
+	tall := TextInput(ggui.State(strings.Join(lines, "\n"))).Multiline()
+	tall.Select(0, 0)
+	p := ggui.NewProbe(Box(tall).Height(100).Width(160), ggui.Sz(200, 120))
+	defer p.Close()
+	p.Frame()
+
+	if tall.thumbHit.Empty() {
+		t.Fatal("overflowing multiline editor has empty thumbHit")
+	}
+	if tall.scroll != 0 {
+		t.Fatalf("initial scroll = %v, want 0", tall.scroll)
+	}
+	// Drag thumb downward.
+	start := ggui.Pt(tall.thumbHit.Origin.X+tall.thumbHit.Size.W/2, tall.thumbHit.Origin.Y+tall.thumbHit.Size.H/2)
+	p.Press(start)
+	p.Move(ggui.Pt(start.X, start.Y+40))
+	p.Release(ggui.Pt(start.X, start.Y+40))
+	p.Frame()
+	if tall.scroll <= 0 {
+		t.Fatalf("scroll after dragging thumb down = %v, want > 0", tall.scroll)
+	}
+	dragged := tall.scroll
+	p.Frame()
+	if tall.scroll != dragged {
+		t.Fatalf("scroll changed from %v to %v after thumb drag", dragged, tall.scroll)
+	}
+}
+
+func TestNoWrapHorizontalScrollFollowsCaretAndWheel(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	longLine := strings.Repeat("abcdefghij", 12) // 120 chars, much wider than 80px
+	w := TextInput(ggui.State(longLine + "\nshort")).NoWrap()
+	p := ggui.NewProbe(Box(w).Height(80).Width(80), ggui.Sz(120, 120))
+	defer p.Close()
+
+	// Move caret to end of long first line: scrollX must follow so caret stays visible.
+	w.Select(len(longLine), len(longLine))
+	p.Frame()
+	if w.scrollX <= 0 {
+		t.Fatalf("scrollX = %v at end of long NoWrap line, want > 0", w.scrollX)
+	}
+	cr, ok := w.CaretRect()
+	if !ok {
+		t.Fatal("CaretRect() not visible at end of long NoWrap line")
+	}
+	if cr.Origin.X < w.rect.Origin.X || cr.Origin.X+cr.Size.W > w.rect.Origin.X+w.rect.Size.W+0.5 {
+		t.Fatalf("CaretRect() = %+v outside editor rect %+v", cr, w.rect)
+	}
+
+	// Wheel left (positive X delta): scrollX decreases and persists across repaints.
+	before := w.scrollX
+	p.Scroll(ggui.Pt(40, 20), ggui.Pt(2, 0))
+	p.Frame()
+	if !(w.scrollX < before) {
+		t.Fatalf("scrollX after horizontal wheel left = %v, want < %v", w.scrollX, before)
+	}
+	after := w.scrollX
+	p.Frame()
+	if w.scrollX != after {
+		t.Fatalf("scrollX snapped from %v to %v on repaint", after, w.scrollX)
+	}
+
+	// Clicking near the right side while horizontally scrolled must land past the start of the line.
+	w.Select(len(longLine), len(longLine))
+	p.Frame()
+	rightPt := ggui.Pt(w.rect.Origin.X+w.rect.Size.W-12, w.rect.Origin.Y+4)
+	if idx := w.indexAt(rightPt); idx < len(longLine)/2 {
+		t.Fatalf("indexAt(%+v) with scrollX=%v = %d, want past midpoint %d", rightPt, w.scrollX, idx, len(longLine)/2)
+	}
+
+	// Move caret back to start of line 1: scrollX returns to 0.
+	w.Select(0, 0)
+	p.Frame()
+	if w.scrollX != 0 {
+		t.Fatalf("scrollX at start of line = %v, want 0", w.scrollX)
+	}
+}

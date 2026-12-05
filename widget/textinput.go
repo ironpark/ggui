@@ -73,8 +73,20 @@ type TextInputWidget struct {
 	imeEnd      int
 	imeErr      error
 
-	scroll float64 // how far the text is shifted left, or up when multiline, to show the caret
-	width  float64 // the wrap width from the last Layout, when multiline
+	scroll          float64 // how far the text is shifted left, or up when multiline, to show the caret
+	scrollX         float64 // horizontal scroll offset when multiline with NoWrap
+	freeScroll      bool    // true after wheel/thumb scroll until caret or text changes
+	scrollText      string  // last rendered text seen by paintLines
+	scrollCaret     int     // last caret byte offset seen by paintLines
+	contentH        float64 // last painted multiline content height
+	contentW        float64 // max width of visible lines when multiline with NoWrap
+	thumbHit        ggui.Rect
+	thumbID         any
+	thumbHovered    bool
+	thumbDragging   bool
+	thumbDragStart  float64
+	thumbDragOffset float64
+	width           float64 // the wrap width from the last Layout, when multiline
 	blink  time.Time
 	clicks textedit.Clicks
 
@@ -115,6 +127,7 @@ type TextInputWidget struct {
 	rect        ggui.Rect       // where it was last painted, in logical pixels
 	scale       float64         // the Canvas scale at that paint
 	caretBounds image.Rectangle // the caret in logical pixels, for the IME
+	caretRect   ggui.Rect       // the caret's visible rectangle from the last Paint, in window coordinates
 }
 
 // TextInput creates an editor bound to value.
@@ -158,6 +171,7 @@ func TextInput(value ggui.Binding[string]) *TextInputWidget {
 		if atEnd {
 			t.ed.MoveTo(len(v), false)
 		}
+		t.freeScroll = false
 		ggui.Invalidate(t.env)
 		// The IME's next edit applies to the new text, and an IME that
 		// rewrites what it committed, as the Korean one does each
@@ -579,6 +593,7 @@ func (t *TextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // commit writes the editor's text to the signal after an edit.
 func (t *TextInputWidget) commit() {
 	t.blink = ggui.Now()
+	t.freeScroll = false
 	if t.filter != nil {
 		// Map both selection boundaries through the same normalization, so
 		// removed characters cannot leave the caret beyond the accepted text.
@@ -619,7 +634,12 @@ func (t *TextInputWidget) Adopt(prev any) {
 		p.ime, p.imeFor, p.composition = noIME{}, nil, ""
 	}
 	t.Interactive.Adopt(prev)
-	t.ed, t.scroll, t.width = p.ed, p.scroll, p.width
+	t.ed, t.scroll, t.scrollX, t.width = p.ed, p.scroll, p.scrollX, p.width
+	t.freeScroll, t.scrollText, t.scrollCaret = p.freeScroll, p.scrollText, p.scrollCaret
+	t.contentH, t.contentW = p.contentH, p.contentW
+	t.thumbHovered, t.thumbDragging = p.thumbHovered, p.thumbDragging
+	t.thumbDragStart, t.thumbDragOffset = p.thumbDragStart, p.thumbDragOffset
+	t.caretBounds, t.caretRect = p.caretBounds, p.caretRect
 	t.clicks = p.clicks
 	if v := ggui.Untrack(t.value.Get); p.ed.Text != v {
 		// Written from outside meanwhile: what was composed was for text
@@ -628,6 +648,7 @@ func (t *TextInputWidget) Adopt(prev any) {
 			t.ime.Cancel()
 		}
 		t.ed.SetText(v)
+		t.freeScroll = false
 		lo, hi := t.ed.Selection()
 		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 		t.ime.Rebase(t.ed.Text[:lo], t.ed.Text[hi:])
@@ -670,6 +691,16 @@ func (t *TextInputWidget) EditingState() TextInputState {
 	return st
 }
 
+// CaretRect returns the caret's visible rectangle from the last Paint, in
+// window coordinates, and whether the caret was visible (not clipped or
+// scrolled out of view).
+func (t *TextInputWidget) CaretRect() (ggui.Rect, bool) {
+	if t.caretRect.Empty() {
+		return ggui.Rect{}, false
+	}
+	return t.caretRect, true
+}
+
 // Select sets the selection at UTF-8 byte offsets, clamped to rune boundaries.
 func (t *TextInputWidget) Select(anchor, caret int) {
 	if t.IsDisabled() {
@@ -678,5 +709,6 @@ func (t *TextInputWidget) Select(anchor, caret int) {
 	t.ime.Confirm()
 	t.ed.MoveTo(anchor, false)
 	t.ed.MoveTo(caret, true)
+	t.freeScroll = false
 	t.blink = ggui.Now()
 }

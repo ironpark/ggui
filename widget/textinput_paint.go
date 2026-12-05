@@ -47,20 +47,29 @@ type inputView struct {
 func (v *inputView) top(i int) float64 { return v.y0 + float64(i)*v.spacing }
 
 // setCaretBounds records the caret's visible rectangle for the native IME
-// and reports it to dst when this editor has focus so overlays painted later
-// in the frame can mark it occluded.
+// and CaretRect, and reports it to dst when this editor has focus so overlays
+// painted later in the frame can mark it occluded.
 func (t *TextInputWidget) setCaretBounds(dst *ggui.Canvas, r, caret ggui.Rect) {
 	vis := r
 	if dst != nil {
 		vis = dst.Visible(r)
 	}
 	c := caret.Intersect(vis)
+	if dst != nil {
+		if sz := dst.Size(); sz.W > 0 && sz.H > 0 {
+			if _, placed := dst.WindowRect(c); placed {
+				c = c.Intersect(ggui.Rect{Size: sz})
+			}
+		}
+	}
 	if c.Empty() {
 		t.caretBounds = image.Rectangle{}
+		t.caretRect = ggui.Rect{}
 	} else {
 		x0, y0 := int(c.Origin.X), int(c.Origin.Y)
 		x1, y1 := max(x0+1, int(c.Origin.X+c.Size.W)), max(y0+1, int(c.Origin.Y+c.Size.H))
 		t.caretBounds = image.Rect(x0, y0, x1, y1)
+		t.caretRect = c
 	}
 	if dst != nil && t.Focused() && !t.IsDisabled() {
 		dst.ReportCaret(c)
@@ -125,63 +134,143 @@ func (t *TextInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // paintLines is Paint for a Multiline editor: wrapped lines that scroll
-// vertically to keep the caret in view.
+// vertically (and horizontally with NoWrap) with the wheel, scrollbar thumb,
+// or caret movement.
 func (t *TextInputWidget) paintLines(dst *ggui.Canvas, r ggui.Rect) {
 	t.width = r.Size.W
 	shown, caret := t.rendered()
+	if shown != t.scrollText || caret != t.scrollCaret {
+		t.freeScroll = false
+		t.scrollText, t.scrollCaret = shown, caret
+	}
 	wrapped := t.wrap(shown)
 	spans := wrapped.Spans
 	li := textlayout.LineOf(spans, caret)
 	caretX := t.xAt(wrapped, li, caret)
 	caretY := float64(li) * t.spacing()
 	h := t.height()
-	t.caretScroll(caretY, caretY+h, r.Size.H, t.linesHeight(len(spans))-r.Size.H)
-	v := inputView{shown: shown, wrapped: wrapped, x0: r.Origin.X, y0: r.Origin.Y - t.scroll, spacing: t.spacing(), h: h}
-	v.caret = ggui.Pt(v.x0+caretX, v.y0+caretY)
-	caretRect := ggui.Rct(v.caret, ggui.Sz(1, v.h))
-	if dst == nil || dst.Image == nil {
-		t.setCaretBounds(dst, r, caretRect)
-		return
+	contentH := t.linesHeight(len(spans))
+	t.contentH = contentH
+	maxY := contentH - r.Size.H
+	if maxY < scrollSlack {
+		maxY = 0
 	}
-	v.clip = dst.Clip(r)
+	if t.freeScroll {
+		t.scroll = xutil.Clamp(t.scroll, 0, maxY)
+	} else {
+		t.scroll = scrollToFit(t.scroll, caretY, caretY+h, r.Size.H, maxY)
+	}
+	v := inputView{shown: shown, wrapped: wrapped, x0: r.Origin.X, y0: r.Origin.Y - t.scroll, spacing: t.spacing(), h: h}
 	v.first, v.last = t.visibleLines(&v, len(spans), r)
-	t.paintSelection(&v)
-
-	op := &text.DrawOptions{}
-	if shown == "" && t.placeholder != "" {
-		// The text drawer stacks no lines of its own: each line of the
-		// placeholder goes on a line of the field, as typed text would.
-		op.ColorScale.ScaleWithColor(t.muted)
-		lines := placeholderLines(t.placeholder, true)
-		pFirst, pLast := t.visibleLines(&v, len(lines), r)
-		for i := pFirst; i < pLast; i++ {
-			op.GeoM.Reset()
-			op.GeoM.Translate(px(dst, v.x0), px(dst, v.top(i)))
-			fontsys.DrawText(v.clip.Image, lines[i], t.face(dst.Scale()), op)
+	if t.noWrap {
+		maxW := 0.0
+		for i := v.first; i < v.last; i++ {
+			if w := t.lineWidth(shown, spans[i], t.bidiAt(wrapped, i)); w > maxW {
+				maxW = w
+			}
+		}
+		if !t.freeScroll {
+			if w := t.lineWidth(shown, spans[li], t.bidiAt(wrapped, li)); w > maxW {
+				maxW = w
+			}
+		}
+		t.contentW = maxW
+		maxX := max(maxW-(r.Size.W-1), 0)
+		if t.freeScroll {
+			t.scrollX = xutil.Clamp(t.scrollX, 0, maxX)
+		} else {
+			t.scrollX = scrollToFit(t.scrollX, caretX, caretX, r.Size.W-1, maxX)
 		}
 	} else {
-		colors := t.textColors(shown)
-		for i := v.first; i < v.last; i++ {
-			t.drawText(&v, i, colors, op)
-		}
+		t.scrollX = 0
+		t.contentW = 0
 	}
+	v.x0 = r.Origin.X - t.scrollX
+	v.caret = ggui.Pt(v.x0+caretX, v.y0+caretY)
+	caretRect := ggui.Rct(v.caret, ggui.Sz(1, v.h))
+	if dst != nil && dst.Image != nil {
+		v.clip = dst.Clip(r)
+		t.paintSelection(&v)
 
-	t.paintComposition(&v)
-	t.paintCaret(&v)
+		op := &text.DrawOptions{}
+		if shown == "" && t.placeholder != "" {
+			// The text drawer stacks no lines of its own: each line of the
+			// placeholder goes on a line of the field, as typed text would.
+			op.ColorScale.ScaleWithColor(t.muted)
+			lines := placeholderLines(t.placeholder, true)
+			pFirst, pLast := t.visibleLines(&v, len(lines), r)
+			for i := pFirst; i < pLast; i++ {
+				op.GeoM.Reset()
+				op.GeoM.Translate(px(dst, v.x0), px(dst, v.top(i)))
+				fontsys.DrawText(v.clip.Image, lines[i], t.face(dst.Scale()), op)
+			}
+		} else {
+			colors := t.textColors(shown)
+			for i := v.first; i < v.last; i++ {
+				t.drawText(&v, i, colors, op)
+			}
+		}
+
+		t.paintComposition(&v)
+		t.paintCaret(&v)
+	}
+	t.paintScrollBar(dst, r, contentH, maxY)
 	t.setCaretBounds(dst, r, caretRect)
+}
+
+// paintScrollBar draws a vertical scrollbar thumb when a multiline editor's
+// text is taller than its painted height, matching ScrollWidget's thumb style
+// and interaction.
+func (t *TextInputWidget) paintScrollBar(dst *ggui.Canvas, r ggui.Rect, contentH, maxY float64) {
+	t.thumbHit = ggui.Rect{}
+	track := r.Size.H
+	style := t.env.ScrollStyle()
+	bar := ggui.ResolveColor(style.Color, t.env)
+	if dst == nil || bar == nil || contentH-track < scrollSlack || track <= 0 || maxY <= 0 {
+		t.thumbDragging, t.thumbHovered = false, false
+		return
+	}
+	active := t.thumbHovered || t.thumbDragging
+	amount := dst.Ease(ggui.Anchor{Rect: r, ID: textInputThumb{t}.HitID()}, scrollThumbHoverSlot, xutil.Pick(active, 1.0, 0.0), t.env.Motion(style.Duration))
+	fill := bar
+	if amount > 0 {
+		fill = ggui.LerpColor(bar, style.HoverColor, amount*xutil.Pick(t.thumbDragging, .28, .18))
+	}
+	thumb := t.thumbLength()
+	at := (track - thumb) * t.scroll / maxY
+	var visual ggui.Rect
+	visual, t.thumbHit = thumbRects(style, r, false, at, thumb, amount)
+	if !t.IsDisabled() {
+		dst.HitPointer(t.thumbHit, textInputThumb{t})
+		dst.HitCursor(t.thumbHit, ggui.CursorShapePointer)
+	}
+	dst.Clip(r).FillRoundRect(visual, min(visual.Size.W, visual.Size.H)/2, fill)
+}
+
+func (t *TextInputWidget) thumbLength() float64 {
+	track := t.rect.Size.H
+	if t.contentH <= 0 {
+		return 0
+	}
+	return min(track, max(track*track/t.contentH, 16))
 }
 
 // caretScroll clamps the scroll to between zero and limit, then moves it
 // as little as keeps the caret's stretch, lo to hi along the scroll, in a
 // window view long.
 func (t *TextInputWidget) caretScroll(lo, hi, view, limit float64) {
-	t.scroll = xutil.Clamp(t.scroll, 0, max(limit, 0))
-	if hi-t.scroll > view {
-		t.scroll = hi - view
+	t.scroll = scrollToFit(t.scroll, lo, hi, view, limit)
+}
+
+func scrollToFit(scroll, lo, hi, view, limit float64) float64 {
+	scroll = xutil.Clamp(scroll, 0, max(limit, 0))
+	if hi-scroll > view {
+		scroll = hi - view
 	}
-	if lo-t.scroll < 0 {
-		t.scroll = lo
+	if lo-scroll < 0 {
+		scroll = lo
 	}
+	return scroll
 }
 
 // visibleLines returns the [first, last) lines of n, spaced as v's, that
