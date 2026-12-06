@@ -422,3 +422,45 @@ func TestALineIsLaidOutPastABidiParagraphSeparator(t *testing.T) {
 		t.Fatalf("\" world\" after the separator is %v wide, alone %v", ps[2].W, alone[0].W)
 	}
 }
+
+// Lines that objects make taller than their text is spaced are set no
+// closer than the objects reach: one below another, each clear of the
+// other, and inside the paragraph at its first line and its last when a
+// line height is set. Their leading is less than nothing, and once took
+// back the room the objects had made.
+func TestLinesAnObjectMakesTallDoNotOverlap(t *testing.T) {
+	t.Parallel()
+	st := Style{Font: fontsys.Builtin(), Size: 14, LineHeight: 1.4}
+	obj := &Object{W: 30, Ascent: 40, Descent: 10}
+	n := len(ObjectText)
+	text := ObjectText + "\n" + ObjectText + "\nabc"
+	for _, lineBox := range []bool{false, true} {
+		p := &Paragraph{Text: text, Base: st, LineBox: lineBox, Runs: []Run{
+			{Start: 0, End: n, Style: st, Object: obj},
+			{Start: n, End: n + 1, Style: st, Span: 1},
+			{Start: n + 1, End: 2*n + 1, Style: st, Span: 2, Object: obj},
+			{Start: 2*n + 1, End: len(text), Style: st, Span: 3},
+		}}
+		p.Layout(0, false, 0, false)
+		if len(p.Lines) != 3 {
+			t.Fatalf("%d lines, want 3", len(p.Lines))
+		}
+		a, b, c := &p.Lines[0], &p.Lines[1], &p.Lines[2]
+		if a.Baseline < 40 {
+			t.Errorf("line box %v: the first line's baseline is at %v, its object reaches 40 above it", lineBox, a.Baseline)
+		}
+		if got := b.Baseline - a.Baseline; got < 50 {
+			t.Errorf("line box %v: two lines with an object 50 tall are %v apart", lineBox, got)
+		}
+		// The text below is clear of the object above it too.
+		if got := c.Baseline - c.textAscent - b.Baseline; got < 10 {
+			t.Errorf("line box %v: the text starts %v below the baseline of an object reaching 10 below it", lineBox, got)
+		}
+	}
+	// Text alone is spaced as it was: by its line height.
+	plain := &Paragraph{Text: "ab\ncd", Base: st, Runs: []Run{{Start: 0, End: 5, Style: st}}}
+	plain.Layout(0, false, 0, false)
+	if got := plain.Lines[1].Baseline - plain.Lines[0].Baseline; got != 14*1.4 {
+		t.Fatalf("two lines of text are %v apart, want their line height %v", got, 14*1.4)
+	}
+}
