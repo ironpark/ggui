@@ -236,7 +236,9 @@ never evicted.
 (UAX #14) allow: after spaces, hyphens and slashes, and between Chinese and
 Japanese characters, never before closing punctuation such as `。`. Korean
 breaks at spaces only, as CSS's `word-break: keep-all` does. A word wider than
-the line breaks between grapheme clusters. Spaces are kept as written. `.Size(px)`,
+the line breaks between grapheme clusters. Spaces are kept as written. A line
+always ends at a line break: `\n`, and the others Unicode has (`\r`, U+2028 and
+the like), a `\r\n` counting as one. `.Size(px)`,
 `.Color(c)`, `.Font(f)`, `.LineHeight(mult)`, `.Tracking(em)`, `.Style(ts)`, `.Align(0.5)` and
 `.NoWrap()` adjust it; what is not set is inherited (see [Styling and themes](styling.md)). The
 default font is the platform's (see [Fonts](fonts.md#choose-text-fonts));

@@ -379,12 +379,9 @@ func (e *Editor) DeleteTo(pos int) bool {
 // it to the one after, which stays unselected: what a triple-click selects.
 func (e *Editor) SelectLine(i int) {
 	i = e.Snap(i)
-	start := strings.LastIndexByte(e.Text[:i], '\n') + 1
-	end := len(e.Text)
-	if n := strings.IndexByte(e.Text[i:], '\n'); n >= 0 {
-		end = i + n
-	}
-	e.Anchor, e.Caret = start, end
+	at, n := grapheme.LineBreakBefore(e.Text, i)
+	end, _ := grapheme.NextLineBreak(e.Text, i)
+	e.Anchor, e.Caret = at+n, end
 }
 
 func (e *Editor) SelectAll() { e.Anchor, e.Caret = 0, len(e.Text) }

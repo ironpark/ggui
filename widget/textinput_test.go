@@ -1535,7 +1535,10 @@ func TestTextInputWrapsRandomEditsAsTheWholeText(t *testing.T) {
 	t.Parallel()
 	useFakeIME(t)
 	rng := rand.New(rand.NewPCG(1, 2))
-	pieces := []string{"", "x", " ", "\n", "\n\n", "two words", "a line\nand another ", "한글 e\u0301", "שלום", strings.Repeat("long ", 12)}
+	pieces := []string{"", "x", " ", "\n", "\n\n", "two words", "a line\nand another ", "한글 e\u0301", "שלום", strings.Repeat("long ", 12),
+		// The other line breaks, and the halves of a "\r\n", which an
+		// edit joins into one break and cuts into two.
+		"\r", "\r\n", "\r\r", "\n\r", "a\rb", "c\r\nd\r", "\v", "\f", "x\u0085", "\u2028y", "\u2029"}
 	for _, noWrap := range []bool{false, true} {
 		w := TextInput(ggui.State(editorDoc(25))).Multiline()
 		if noWrap {
@@ -1548,7 +1551,7 @@ func TestTextInputWrapsRandomEditsAsTheWholeText(t *testing.T) {
 			}
 			return textlayout.WrapSpans(s, w.face(1), w.width)
 		}
-		for i := range 400 {
+		for i := range 3000 {
 			lo := w.ed.Snap(rng.IntN(len(w.ed.Text) + 1))
 			hi := w.ed.Snap(min(lo+rng.IntN(40), len(w.ed.Text)))
 			w.ed.Anchor, w.ed.Caret = lo, hi

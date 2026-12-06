@@ -3,6 +3,7 @@ package paragraph
 import (
 	"math"
 
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/internal/xutil"
@@ -100,10 +101,16 @@ func (p *Paragraph) ends(r *Run, a, b, lo, hi int) (starts, ends bool) {
 // blank reports whether s is only what a line break leaves out of the
 // lines beside it: spaces, tabs and line breaks.
 func blank(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; c != ' ' && c != '\t' && c != '\n' {
+	for i := 0; i < len(s); {
+		if c := s[i]; c == ' ' || c == '\t' {
+			i++
+			continue
+		}
+		n := grapheme.LineBreak(s, i)
+		if n == 0 {
 			return false
 		}
+		i += n
 	}
 	return true
 }

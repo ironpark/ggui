@@ -587,6 +587,11 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	// leading; adding it back gives the next logical line's exact top offset.
 	b.leading = resolved.Size*resolved.LineHeight - b.lineH
 	sourceLines := strings.Split(c.laidCode, "\n")
+	// A "\r\n" ends one line, as the text breaks it: its "\r" is no line
+	// of its own for the line before it to be measured with.
+	for i := range sourceLines[:len(sourceLines)-1] {
+		sourceLines[i] = strings.TrimSuffix(sourceLines[i], "\r")
+	}
 	for len(b.lines) < len(sourceLines) {
 		b.lines = append(b.lines, codeBlockLine{number: widget.Text("").NoWrap().Align(1), marker: widget.Text("").NoWrap()})
 	}

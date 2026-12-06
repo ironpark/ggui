@@ -315,12 +315,16 @@ func (t *TextInputWidget) paste() bool {
 			return false
 		}
 	}
-	s := strings.ReplaceAll(clip, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	if !t.multiline {
-		s = strings.ReplaceAll(s, "\n", " ")
+	// Every line break comes in as "\n", or in a field of one line as a
+	// space: "\r\n", and the rarer ones a line would break at as well.
+	var b strings.Builder
+	for start, line := range textlayout.Lines(clip) {
+		if start > 0 {
+			b.WriteString(xutil.Pick(t.multiline, "\n", " "))
+		}
+		b.WriteString(line)
 	}
-	t.ed.Replace(s)
+	t.ed.Replace(b.String())
 	return true
 }
 
