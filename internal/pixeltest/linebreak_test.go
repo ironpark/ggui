@@ -152,3 +152,25 @@ func TestHardLinesSplitsWhereTextBreaks(t *testing.T) {
 		}
 	}
 }
+
+// A single-line field draws a value with line breaks in it as one line, a
+// space for each break: pixel for pixel the field with those spaces typed
+// in it, left-to-right text and right-to-left. The text past the first
+// break was once drawn below the line, outside the field.
+func TestASingleLineFieldDrawsLineBreaksAsSpaces(t *testing.T) {
+	size := ggui.Sz(240, 80)
+	render := func(s string) []byte {
+		p := ggui.NewProbe(widget.Align(widget.Box(widget.TextInput(ggui.State(s))).Width(220)).At(0, 0), size)
+		defer p.Close()
+		return uitest.Render(p, size, 1).Pix
+	}
+	for _, text := range []string{"ab|cd ef|gh", "|\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd|abc|"} {
+		for _, brk := range []string{"\n", "\v", "\f", "\r", "\r\n", "\u0085", "\u2028", "\u2029"} {
+			space := [...]string{" ", "\u00a0", "\u2002"}[len(brk)-1]
+			got, want := render(strings.ReplaceAll(text, "|", brk)), render(strings.ReplaceAll(text, "|", space))
+			if !bytes.Equal(got, want) {
+				t.Errorf("%q with %q for its breaks is not drawn as the line with spaces", text, brk)
+			}
+		}
+	}
+}

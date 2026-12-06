@@ -376,12 +376,20 @@ func (t *TextInputWidget) OnAction(fn func(ggui.Action) bool) *TextInputWidget {
 // Focused reports whether the editor has keyboard focus.
 func (t *TextInputWidget) Focused() bool { return t.Interactive.Focused }
 
-// display returns s as drawn: itself, or bullets in password mode.
+// display returns s as drawn: itself, or bullets in password mode. In a
+// field of one line a line break is drawn as a space, each as long in
+// bytes as the break, so an offset in the text is the same offset in what
+// is drawn: a value set with a line break in it, which typing and pasting
+// do not put there, is measured, drawn, hit and read as the one line the
+// field shows.
 func (t *TextInputWidget) display(s string) string {
-	if !t.password {
-		return s
+	if t.password {
+		return strings.Repeat(bullet, utf8.RuneCountInString(s))
 	}
-	return strings.Repeat(bullet, utf8.RuneCountInString(s))
+	if !t.multiline {
+		return textlayout.OneLine(s)
+	}
+	return s
 }
 
 // bullet is what a password field draws for each character.
@@ -535,6 +543,12 @@ func (t *TextInputWidget) spans(s string) []textlayout.Span { return t.wrap(s).S
 
 // wrap returns s wrapped as spans does, with what is known of each line.
 func (t *TextInputWidget) wrap(s string) *editlayout.Wrap {
+	if !t.multiline && !t.password {
+		// The one line as it is drawn, offset for offset, which is the
+		// line laid out in visual order too: a line break in it would
+		// end a paragraph of right-to-left text there.
+		s = textlayout.OneLine(s)
+	}
 	return t.layout.Wrap(s, t.wrapStyle(), &t.ed)
 }
 

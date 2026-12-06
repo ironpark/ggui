@@ -116,7 +116,10 @@ func (t *TextInputWidget) measureRuns() []ggui.TextRun {
 			w = width(sp.End)
 		}
 		run := ggui.TextRun{Start: sp.Start, End: sp.End, Rect: ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, h))}
-		for b := sp.Start; ; b = textedit.NextRune(t.ed.Text, b) {
+		// By the characters of the text as it is shown and read, which
+		// in a single-line field has a space for a line break: the
+		// two of a "\r\n" are one there.
+		for b := sp.Start; ; b = textedit.NextRune(r.Text(), b) {
 			run.Stops = append(run.Stops, ggui.TextStop{Byte: b, X: width(b)})
 			if b >= sp.End {
 				break

@@ -41,6 +41,10 @@ func (c *Clicks) Press(ed *Editor, now time.Time, pos layout.Point, at func(layo
 	}
 }
 
+// Count is how many clicks the last Press was the latest of: 3 or more for
+// the one that selected a line.
+func (c *Clicks) Count() int { return c.clicks }
+
 // Drag extends ed's selection to pos after a single click, and reports
 // whether it did.
 func (c *Clicks) Drag(ed *Editor, pos layout.Point, at func(layout.Point) int) bool {
