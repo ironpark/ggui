@@ -36,10 +36,13 @@ func onGrapheme(s string, i int) bool {
 
 // breaksInsideWord reports whether a line break at byte offset i of s
 // cuts a grapheme cluster within a word. A break beside a space, a tab or
-// a line feed is where wrapping breaks, even when a combining mark after
-// the space or the CR of a CRLF would otherwise have joined across it.
+// a line break is where wrapping breaks, even when a combining mark after
+// the space would otherwise have joined across it.
 func breaksInsideWord(s string, i int) bool {
-	if i == 0 || i == len(s) || strings.IndexByte(" \t\n", s[i-1]) >= 0 || strings.IndexByte(" \t\n", s[i]) >= 0 {
+	if i == 0 || i == len(s) || strings.IndexByte(" \t", s[i-1]) >= 0 || strings.IndexByte(" \t", s[i]) >= 0 {
+		return false
+	}
+	if at, n := grapheme.LineBreakBefore(s, i); n > 0 && at+n == i || grapheme.LineBreak(s, i) > 0 {
 		return false
 	}
 	return !onGrapheme(s, i)
@@ -67,6 +70,29 @@ var wrapSeeds = []string{
 	"averyveryveryverylongwordwithoutanyspacesinit then short", "한글 텍스트도 잘 감싸야 합니다",
 	"日本語のテキストは空白なしで折り返す", "ééé café", "👩🏽\u200d💻👨\u200d👩\u200d👧\u200d👦🇰🇷 flags",
 	"\xff\xfe bad bytes \xc3", "nbsp joined em space", "a \u0301b", "\r\n windows",
+	// The line breaks other than "\n", which end a line as it does.
+	"ab\rcd efgh", "aaaa\rbbbb cccc dddd", "one\r\ntwo\r\n", "a\vb\fc", "next\u0085line", "line\u2028separator\u2029paragraph",
+	"\r\r\n\n\r", "\xc2\x85\xe2\x80", "שלום\rעולם\u2028abc",
+}
+
+// hardBreaks is every character a line ends at: what lies between two
+// lines beside the spaces a soft break fell on.
+const hardBreaks = "\n\v\f\r\u0085\u2028\u2029"
+
+// holdsOneLine fails the test when line, a line of s wrapped at maxW,
+// holds a line break, or is not as wide by Width as by PrefixWidths: the
+// two that a line with a line break in it disagreed about.
+func holdsOneLine(t *testing.T, s string, maxW float64, i int, line string, face text.Face) {
+	t.Helper()
+	if strings.ContainsAny(line, hardBreaks) {
+		t.Fatalf("%q at %v: line %d = %q holds a hard break", s, maxW, i, line)
+	}
+	if !utf8.ValidString(line) {
+		return
+	}
+	if w, pw := Width(line, face), PrefixWidths(line, face)(len(line)); math.Abs(w-pw) > 0.01 {
+		t.Fatalf("%q at %v: line %d = %q is %v wide, and %v by its prefixes", s, maxW, i, line, w, pw)
+	}
 }
 
 func FuzzWrapSpans(f *testing.F) {
@@ -84,8 +110,8 @@ func FuzzWrapSpans(f *testing.F) {
 		}
 		face := wrapFace()
 		spans := WrapSpans(s, face, maxW)
-		if len(spans) < strings.Count(s, "\n")+1 {
-			t.Fatalf("%q at %v: %d lines for %d hard breaks", s, maxW, len(spans), strings.Count(s, "\n"))
+		if len(spans) < LineCount(s) {
+			t.Fatalf("%q at %v: %d lines for %d hard breaks", s, maxW, len(spans), LineCount(s)-1)
 		}
 		prev := 0
 		for i, sp := range spans {
@@ -94,13 +120,11 @@ func FuzzWrapSpans(f *testing.F) {
 			}
 			// Between lines lie only the spaces a soft break fell on and
 			// the hard breaks.
-			if gap := strings.Trim(s[prev:sp.Start], " \t\n"); gap != "" {
+			if gap := strings.Trim(s[prev:sp.Start], " \t"+hardBreaks); gap != "" {
 				t.Fatalf("%q at %v: %q was dropped before line %d", s, maxW, gap, i)
 			}
 			line := s[sp.Start:sp.End]
-			if strings.Contains(line, "\n") {
-				t.Fatalf("%q at %v: line %d = %q holds a hard break", s, maxW, i, line)
-			}
+			holdsOneLine(t, s, maxW, i, line, face)
 			// Invalid bytes make no clusters to keep whole.
 			if utf8.ValidString(s) && (!utf8.ValidString(line) || breaksInsideWord(s, sp.Start) || breaksInsideWord(s, sp.End)) {
 				t.Fatalf("%q at %v: line %d = %q cuts a grapheme", s, maxW, i, line)
@@ -113,12 +137,12 @@ func FuzzWrapSpans(f *testing.F) {
 			}
 			prev = sp.End
 		}
-		if gap := strings.Trim(s[prev:], " \t\n"); gap != "" {
+		if gap := strings.Trim(s[prev:], " \t"+hardBreaks); gap != "" {
 			t.Fatalf("%q at %v: %q was dropped after the last line", s, maxW, gap)
 		}
 		// With no width to wrap to, every paragraph is one line as it is.
 		if !(maxW > 0) || math.IsInf(maxW, 1) {
-			if want := strings.Count(s, "\n") + 1; len(spans) != want {
+			if want := LineCount(s); len(spans) != want {
 				t.Fatalf("%q at %v: %d lines, want one per paragraph (%d)", s, maxW, len(spans), want)
 			}
 		}
@@ -137,13 +161,11 @@ func FuzzWrapText(f *testing.F) {
 		}
 		face := wrapFace()
 		lines := Wrap(s, face, maxW)
-		if len(lines) < strings.Count(s, "\n")+1 {
-			t.Fatalf("%q at %v: %d lines for %d hard breaks", s, maxW, len(lines), strings.Count(s, "\n"))
+		if len(lines) < LineCount(s) {
+			t.Fatalf("%q at %v: %d lines for %d hard breaks", s, maxW, len(lines), LineCount(s)-1)
 		}
 		for i, line := range lines {
-			if strings.Contains(line, "\n") {
-				t.Fatalf("%q at %v: line %d = %q holds a hard break", s, maxW, i, line)
-			}
+			holdsOneLine(t, s, maxW, i, line, face)
 			if maxW > 0 && graphemes(line) > 1 && Width(line, face) > maxW {
 				t.Fatalf("%q at %v: line %d = %q is %v wide", s, maxW, i, line, Width(line, face))
 			}

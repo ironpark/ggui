@@ -385,11 +385,14 @@ func (t *TextInputWidget) PaintCustom(dst *ggui.Canvas, r ggui.Rect, paint func(
 // per line of a multiline field, and one line with spaces for its breaks
 // in a single-line field, which has room for no other.
 func placeholderLines(s string, multiline bool) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	if multiline {
-		return strings.Split(s, "\n")
+	var lines []string
+	for _, line := range textlayout.Lines(s) {
+		lines = append(lines, line)
 	}
-	return []string{strings.ReplaceAll(s, "\n", " ")}
+	if multiline {
+		return lines
+	}
+	return []string{strings.Join(lines, " ")}
 }
 
 type shownLine struct {

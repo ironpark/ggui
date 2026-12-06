@@ -187,6 +187,11 @@ func (c *Cache) wrapText(key spanKey, ed *textedit.Editor, prev, spare *Wrap) *W
 		if i := strings.IndexByte(s[len(s)-z:], '\n'); i >= 0 {
 			to = len(s) - z + i // a line break both texts end with
 			tail = sort.Search(len(prev.Spans), func(k int) bool { return prev.Spans[k].Start > to-delta })
+			// The break may be a "\r\n", whose "\r" is no line's text
+			// and no break of its own.
+			if to > from && s[to-1] == '\r' {
+				to--
+			}
 		}
 	}
 	r.Spans, r.lines = r.Spans[:0], r.lines[:0]

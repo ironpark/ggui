@@ -206,3 +206,25 @@ func TestCodeBlockWrappedDiffGutterAlignsAndCopiesSource(t *testing.T) {
 		t.Fatal("clearing decorations left stale annotations")
 	}
 }
+
+// Code with "\r\n" line ends is numbered and marked line for line as the
+// same code with "\n": the "\r" is part of the break, and no line of its
+// own that the line before it is measured with.
+func TestCodeBlockNumbersCRLFLinesAsLFLines(t *testing.T) {
+	t.Parallel()
+	styles := map[int]ui.CodeLineStyle{1: ui.CodeLineHighlighted, 2: ui.CodeLineAdded, 3: ui.CodeLineRemoved}
+	rows := func(code string) (text, first, added, removed ggui.Rect) {
+		block := ui.CodeBlock(code).LineNumbers(true).LineStyles(styles).Height(300)
+		p := ggui.NewProbe(widget.Column(block), ggui.Sz(260, 400))
+		defer p.Close()
+		sem := p.Semantics()
+		return node(t, sem, ggui.RoleText, code).Full, node(t, sem, ggui.RoleText, "Highlighted line 1").Full,
+			node(t, sem, ggui.RoleText, "Added line 2").Full, node(t, sem, ggui.RoleText, "Removed line 3").Full
+	}
+	text, first, added, removed := rows("one\ntwo\nthree\n")
+	crText, crFirst, crAdded, crRemoved := rows("one\r\ntwo\r\nthree\r\n")
+	if crText.Size.H != text.Size.H || crFirst != first || crAdded != added || crRemoved != removed {
+		t.Fatalf("with CRLF the code is %v and its lines at %v, %v and %v; with LF %v and %v, %v and %v",
+			crText, crFirst, crAdded, crRemoved, text, first, added, removed)
+	}
+}

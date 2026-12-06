@@ -17,7 +17,9 @@ import (
 	"github.com/ironpark/ggui/internal/third_party/text"
 )
 
-// Width is how wide s draws in face.
+// Width is how wide s draws in face. s is one line, as Lines yields them:
+// the text engine measures a line and stops at the first line break, which
+// PrefixWidths and drawing go past.
 func Width(s string, face text.Face) float64 {
 	// Text with no emoji in it is one run, measured without the iterator,
 	// whose closure and sum would go to the heap: wrapping measures a
@@ -83,7 +85,7 @@ func PrefixWidths(s string, face text.Face) func(b int) float64 {
 // when a single word is wider than the line.
 func Wrap(s string, face text.Face, maxW float64) []string {
 	var out []string
-	for para := range strings.SplitSeq(s, "\n") {
+	for _, para := range Lines(s) {
 		out = append(out, wrapLine(para, face, maxW)...)
 	}
 	return out
@@ -155,19 +157,30 @@ func WrapSpansBy(s string, width func(a, b int) float64, maxW float64) []Span {
 // Lines yields the hard lines of s, each without its line break, and the
 // offset in s where it starts: one empty line for an empty s, and an empty
 // last line after a line break that ends s, as a caret can stand there.
+//
+// A line ends at each line break grapheme.LineBreak finds, so no line
+// holds one: what measures a line and what draws it are given text of one
+// line, and agree about it.
 func Lines(s string) iter.Seq2[int, string] {
 	return func(yield func(int, string) bool) {
 		for start := 0; ; {
-			end := len(s)
-			if i := strings.IndexByte(s[start:], '\n'); i >= 0 {
-				end = start + i
-			}
-			if !yield(start, s[start:end]) || end == len(s) {
+			end, n := grapheme.NextLineBreak(s, start)
+			if !yield(start, s[start:end]) || n == 0 {
 				return
 			}
-			start = end + 1
+			start = end + n
 		}
 	}
+}
+
+// LineCount returns how many hard lines s has: one more than its line
+// breaks.
+func LineCount(s string) int {
+	lines := 1
+	for at, n := grapheme.NextLineBreak(s, 0); n > 0; at, n = grapheme.NextLineBreak(s, at+n) {
+		lines++
+	}
+	return lines
 }
 
 // wrapParagraph wraps text without hard breaks, width measuring p[a:b]:
@@ -261,7 +274,7 @@ func breakWord(p string, lineStart, wend int, width func(a, b int) float64, maxW
 
 // BreakSpans splits s at its line breaks only.
 func BreakSpans(s string) []Span {
-	spans := make([]Span, 0, strings.Count(s, "\n")+1)
+	spans := make([]Span, 0, LineCount(s))
 	for start, line := range Lines(s) {
 		spans = append(spans, Span{start, start + len(line)})
 	}

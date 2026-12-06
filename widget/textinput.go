@@ -585,9 +585,9 @@ func (t *TextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	shown, _ := t.rendered()
 	var n int
 	if t.noWrap {
-		// Lines break only at newlines, so counting them gives the height
-		// without the line table, which paint makes if it draws.
-		n = strings.Count(shown, "\n") + 1
+		// Lines break only at line breaks, so counting them gives the
+		// height without the line table, which paint makes if it draws.
+		n = textlayout.LineCount(shown)
 	} else {
 		n = len(t.spans(shown))
 	}

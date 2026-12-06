@@ -4,7 +4,6 @@ import (
 	"math"
 	"strings"
 	"testing"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui/internal/fontsys"
@@ -160,6 +159,8 @@ func FuzzPaddedParagraphHoldsTogether(f *testing.F) {
 	f.Add("abc שלום עולם def", uint8(4), uint8(12), 5.0, 2.0, 70.0, true, false, uint8(0), false, uint8(4))
 	f.Add("한글 줄바꿈과 인라인 코드", uint8(7), uint8(20), 4.0, 4.0, 60.0, true, true, uint8(2), false, uint8(0))
 	f.Add("line\nbreak\n\nhere", uint8(3), uint8(9), 2.5, 0.0, 30.0, true, false, uint8(1), false, uint8(1))
+	f.Add("ab\rcd efgh\r\nij\u2028kl\u2029mn\u0085op\vqr\fst", uint8(1), uint8(13), 4.0, 0.0, 40.0, true, false, uint8(0), false, uint8(2))
+	f.Add("שלום\rעולם abc\u2028def", uint8(4), uint8(20), 3.0, 5.0, 50.0, true, true, uint8(0), true, uint8(3))
 	f.Add("streamed text and a caret", uint8(25), uint8(25), 0.0, 9.0, 70.0, true, false, uint8(0), true, uint8(2))
 	f.Add("an icon in שלום the middle", uint8(11), uint8(11), 3.0, 16.0, 60.0, true, true, uint8(2), true, uint8(3))
 	// Text the shaper once panicked on: a combining mark with nothing
@@ -170,13 +171,11 @@ func FuzzPaddedParagraphHoldsTogether(f *testing.F) {
 		if !utf8.ValidString(text) || len(text) > 200 {
 			t.Skip()
 		}
-		// A control character that breaks a line or a bidi paragraph,
-		// other than "\n", is laid out unevenly with or without padding:
-		// the width a line is wrapped by stops at it, the width it is cut
-		// by does not, and a line reordered for right-to-left text ends
-		// at it. That is not what this is about.
+		// A bidi paragraph separator that is no line break is laid out
+		// unevenly with or without padding: a line reordered for
+		// right-to-left text ends at it. That is not what this is about.
 		for _, r := range text {
-			if r != '\n' && r != '\t' && (unicode.IsControl(r) || r == 0x2028 || r == 0x2029) {
+			if r >= 0x1c && r <= 0x1e {
 				t.Skip()
 			}
 		}
@@ -280,10 +279,10 @@ func FuzzPaddedParagraphHoldsTogether(f *testing.F) {
 				}
 				// An end is shown where the run has no more past it
 				// but what a line break left out.
-				if lo == r.Start || lo == ln.Start && strings.Trim(text[r.Start:lo], " \t\n") == "" {
+				if lo == r.Start || lo == ln.Start && strings.Trim(text[r.Start:lo], " \t\n\v\f\r\u0085\u2028\u2029") == "" {
 					want += r.Pad
 				}
-				if hi == r.End || hi == ln.End && strings.Trim(text[hi:r.End], " \t\n") == "" {
+				if hi == r.End || hi == ln.End && strings.Trim(text[hi:r.End], " \t\n\v\f\r\u0085\u2028\u2029") == "" {
 					want += r.Pad
 				}
 			}
