@@ -42,6 +42,16 @@ type spanBox struct {
 	radiusSet   bool
 }
 
+// objectPad is the padding of a WidgetSpan's box, which is part of the
+// object the line carries: none unless set, and never less than nothing,
+// which would leave the widget outside its own box.
+func (b spanBox) objectPad() (x, y float64) {
+	if !b.padSet {
+		return 0, 0
+	}
+	return max(b.padX, 0), max(b.padY, 0)
+}
+
 // same reports whether b and o draw the same box.
 func (b spanBox) same(o spanBox) bool {
 	return b.padX == o.padX && b.padY == o.padY && b.padSet == o.padSet && b.radius == o.radius && b.radiusSet == o.radiusSet &&
@@ -58,8 +68,11 @@ func Span(s string) TextSpan { return TextSpan{text: s} }
 // with none is centred on the height of the text around it. The line grows
 // to hold a widget taller than its text.
 //
-// The span takes Pad, Background, Radius and Border as a span of text
-// does. In the paragraph's text the widget is one object replacement
+// The span takes Pad, Background, Radius and Border, and its box is the
+// widget's own with the padding around it, as an inline block's is: the
+// line makes room for all of it, above and below as well as beside, and
+// the box of a span with no Pad is the widget's size with nothing past
+// it. In the paragraph's text the widget is one object replacement
 // character, U+FFFC. Keep the widget and pass the same one each time the
 // spans are rebuilt: a new one starts over.
 func WidgetSpan(w ggui.Widget) TextSpan { return TextSpan{text: paragraph.ObjectText, widget: w} }
@@ -97,6 +110,9 @@ func (s TextSpan) Strike() TextSpan { s.strike = true; return s }
 // of an inline box, as CSS lays one out, inside the span's Background and
 // Border. A span broken across lines keeps the space at the ends that are
 // its own, and its box is open where the line cut it.
+//
+// Around a WidgetSpan the line makes room for y as well, as for the
+// padding of an inline block, and neither is less than nothing.
 func (s TextSpan) Pad(x, y float64) TextSpan {
 	s.box.padX, s.box.padY, s.box.padSet = max(x, 0), y, true
 	return s
@@ -120,7 +136,8 @@ func (s TextSpan) Border(w float64, c color.Color) TextSpan {
 // Background fills the span's box with c, as inline code is set apart; nil
 // fills nothing. The box is the height of the span's own text, and by
 // default reaches a little past its ends without moving it and is rounded a
-// little; Pad and Radius say otherwise.
+// little; Pad and Radius say otherwise. A WidgetSpan's box is its widget's
+// size, and its Pad around that.
 func (s TextSpan) Background(c color.Color) TextSpan { s.background = c; return s }
 
 // OnTap makes the span a link: fn runs when it is clicked, or pressed
@@ -431,8 +448,12 @@ func (t *RichTextWidget) layoutRuns(env ggui.Env) (keys []runKey, end int, lineB
 		r := paragraph.Run{Start: start, End: end, Style: run, Span: i, Pad: sp.box.padX}
 		key := runKey{start, end, st.Font, st.Size, st.LineHeight, st.Weight, st.Tracking, sp.box.padX, paragraph.Object{}}
 		if sp.widget != nil {
-			t.objects[i], t.hasObjects = layoutObject(sp.widget, run, env), true
+			// The padding is part of the object, on every side: one
+			// box for the line to make room for, to fill and to hit.
+			padX, padY := sp.box.objectPad()
+			t.objects[i], t.hasObjects = layoutObject(sp.widget, run, env, padX, padY), true
 			r.Object, key.object = &t.objects[i], t.objects[i]
+			r.Pad, key.pad = 0, 0
 		}
 		p.Runs = append(p.Runs, r)
 		t.styles = append(t.styles, st)
@@ -442,18 +463,19 @@ func (t *RichTextWidget) layoutRuns(env ggui.Env) (keys []runKey, end int, lineB
 }
 
 // layoutObject lays w out as small as it likes and returns the box a line
-// in st carries for it: on the line's baseline when w has one, else centred
-// on the height of st's text.
-func layoutObject(w ggui.Widget, st paragraph.Style, env ggui.Env) paragraph.Object {
+// in st carries for it, with padX beside it and padY above and below: w on
+// the line's baseline when it has one, else centred on the height of st's
+// text.
+func layoutObject(w ggui.Widget, st paragraph.Style, env ggui.Env, padX, padY float64) paragraph.Object {
 	size := w.Layout(ggui.Loose(ggui.Sz(math.Inf(1), math.Inf(1))), env)
 	if base, ok := ggui.BaselineOf(w); ok {
-		return paragraph.Object{W: size.W, Ascent: base, Descent: size.H - base}
+		return paragraph.Object{W: size.W + 2*padX, Ascent: base + padY, Descent: size.H - base + padY}
 	}
 	// At the display scale, as the paragraph measures the text beside it.
 	sc := sanitizeScale(ggui.CurrentScale())
 	m := st.Face(sc).Metrics()
 	middle := (m.HAscent - m.HDescent) / 2 / sc
-	return paragraph.Object{W: size.W, Ascent: size.H/2 + middle, Descent: size.H/2 - middle}
+	return paragraph.Object{W: size.W + 2*padX, Ascent: size.H/2 + middle + padY, Descent: size.H/2 - middle + padY}
 }
 
 // runStyle returns run i's resolved style, or the paragraph's for -1.
@@ -561,7 +583,10 @@ func (t *RichTextWidget) paintObjects(dst *ggui.Canvas, r ggui.Rect, ln *paragra
 		}
 		run := &t.para.Runs[ln.Styles[pc.Style].Run]
 		o := run.Object
-		dst.Paint(t.cur[run.Span].widget, ggui.Rct(ggui.Pt(x+pc.X, r.Origin.Y+ln.Baseline-o.Ascent), ggui.Sz(o.W, o.Ascent+o.Descent)))
+		// Inside the padding, which is the object's too.
+		padX, padY := t.cur[run.Span].box.objectPad()
+		at := ggui.Pt(x+pc.X+padX, r.Origin.Y+ln.Baseline-o.Ascent+padY)
+		dst.Paint(t.cur[run.Span].widget, ggui.Rct(at, ggui.Sz(o.W-2*padX, o.Ascent+o.Descent-2*padY)))
 	}
 }
 
@@ -569,7 +594,9 @@ func (t *RichTextWidget) paintObjects(dst *ggui.Canvas, r ggui.Rect, ln *paragra
 // the line ln, laid in r from x. A run's box is its text's own height, the
 // run's ascent and descent and a little past them, with its padding around
 // that. Where a line break cut the run its box is open, as CSS's inline box
-// is sliced: square, with no padding and no border across the cut.
+// is sliced: square, with no padding and no border across the cut. The box
+// of a WidgetSpan is the object the line carries for it, the widget and
+// its padding, whatever the size of the text around it.
 func (t *RichTextWidget) paintBoxes(dst *ggui.Canvas, r ggui.Rect, ln *paragraph.Line, x float64) {
 	for _, pc := range ln.Pieces {
 		st := ln.Styles[pc.Style]
@@ -597,6 +624,12 @@ func (t *RichTextWidget) paintBoxes(dst *ggui.Canvas, r ggui.Rect, ln *paragraph
 		}
 		radius := xutil.Pick(box.radiusSet, box.radius, rs.Size*0.2)
 		at := ggui.Rct(ggui.Pt(x+pc.X-before, r.Origin.Y+ln.Baseline-rs.Size*0.92-above), ggui.Sz(pc.W+before+after, rs.Size*1.18+2*above))
+		// The ellipsis that cuts a line short in the widget's run is
+		// text, and boxed as text is.
+		if o := run.Object; pc.Object && o != nil {
+			at = ggui.Rct(ggui.Pt(x+pc.X, r.Origin.Y+ln.Baseline-o.Ascent), ggui.Sz(o.W, o.Ascent+o.Descent))
+			left, right = true, true
+		}
 		var corners ggui.Corners
 		if left {
 			corners.TopLeft, corners.BottomLeft = radius, radius
@@ -635,6 +668,10 @@ func (t *RichTextWidget) paintDecorations(dst *ggui.Canvas, r ggui.Rect, ln *par
 	for _, pc := range ln.Pieces {
 		st := ln.Styles[pc.Style]
 		if st.Run < 0 {
+			continue
+		}
+		// A widget is not text to underline or strike through.
+		if pc.Object {
 			continue
 		}
 		span := t.cur[t.para.Runs[st.Run].Span]
