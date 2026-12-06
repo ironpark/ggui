@@ -124,7 +124,7 @@ func TestARightToLeftSegmentDrawsInItsOwnFontAtAnotherSize(t *testing.T) {
 	if measured.pick(hebrew) < own || measured.pick(arabic) < own {
 		t.Skip("the built-in font draws Hebrew or Arabic itself, or no system font does")
 	}
-	segs, _ := rtlSegs(arabic, 0, measured)
+	segs, _ := rtlSegs(arabic, 0, measured, 1)
 	drawn := newRTLChain(f, 28, 400, 0, nil, tag) // has found no system font yet
 	for _, sg := range segs {
 		seg := arabic[sg.Start:sg.End]
@@ -219,5 +219,46 @@ func TestRenderEmojiIncludesTracking(t *testing.T) {
 	w1 := Render("😀😀", tracked, nil, 0).Bounds().Dx()
 	if w1 <= w0 {
 		t.Fatalf("tracked emoji width %d <= untracked %d", w1, w0)
+	}
+}
+
+func TestParagraphScaleMatchesScaledFace(t *testing.T) {
+	t.Parallel()
+	f, err := fontsys.Load(goregular.TTF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.SetNoFallback()
+	st := Style{Font: f, Size: 13, LineHeight: 1.4}
+
+	for _, sc := range []float64{1, 1.25, 1.5, 1.75, 2} {
+		p := Paragraph{
+			Text: "func render(buf []byte)",
+			Runs: []Run{
+				{Start: 0, End: 5, Style: st, Span: 0},
+				{Start: 5, End: 11, Style: st, Span: 1},
+				{Start: 11, End: 23, Style: st, Span: 2},
+			},
+			Base:  st,
+			Scale: sc,
+		}
+		p.Layout(0, false, 0, false)
+		if len(p.Lines) != 1 {
+			t.Fatalf("scale %g: got %d lines, want 1", sc, len(p.Lines))
+		}
+		ln := &p.Lines[0]
+		face := st.Face(sc)
+		for i := range ln.Pieces {
+			pc := &ln.Pieces[i]
+			sub := ln.S[pc.Start:pc.End]
+			wantW := text.AdvanceAt(sub, len(sub), face) / sc
+			if math.Abs(pc.W-wantW) > 1e-9 {
+				t.Fatalf("scale %g piece %d %q: W=%v, want %v", sc, i, sub, pc.W, wantW)
+			}
+			// OffsetX at piece end must equal pc.X + pc.W (caret/selection alignment).
+			if endX := pc.OffsetX(ln.S, ln.Styles, pc.End); math.Abs(endX-(pc.X+pc.W)) > 1e-9 {
+				t.Fatalf("scale %g piece %d: OffsetX(end)=%v, want %v", sc, i, endX, pc.X+pc.W)
+			}
+		}
 	}
 }

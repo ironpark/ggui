@@ -36,12 +36,13 @@ type LineStyle struct {
 }
 
 // Piece is a stretch of a line drawn in one direction and one style, at x
-// from the line's left edge and w wide, both at scale 1.
+// from the line's left edge and w wide, in logical pixels.
 type Piece struct {
 	Start, End int // in the line
 	Style      int // index into the line's styles
 	RTL        bool
 	X, W       float64
+	scale      float64   // display scale the piece was measured at (0 means 1)
 	segs       []rtlSeg  // a right-to-left Piece's runs, in logical order
 	lang       shapeLang // what a right-to-left Piece is shaped in
 
@@ -97,6 +98,13 @@ var bidiPool = sync.Pool{New: func() any { return new(bidi.Paragraph) }}
 // 1. A line with no right-to-left text in a left-to-right paragraph is one
 // piece per style.
 func LayoutLine(s string, styles []LineStyle, rtl bool, lang string) []Piece {
+	return LayoutLineAt(s, styles, rtl, lang, 1)
+}
+
+// LayoutLineAt is LayoutLine measured with faces scaled by scale so piece
+// advances agree with painting at display scale, returning logical coordinates.
+func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale float64) []Piece {
+	sc := sanitizeScale(scale)
 	var out []Piece
 	if !NeedsBidi(s, rtl) {
 		x := 0.0
@@ -104,8 +112,8 @@ func LayoutLine(s string, styles []LineStyle, rtl bool, lang string) []Piece {
 			if st.Start == st.End {
 				continue
 			}
-			w := textlayout.Width(s[st.Start:st.End], st.Style.Face(1))
-			out = append(out, Piece{Start: st.Start, End: st.End, Style: i, X: x, W: w})
+			w := textlayout.Width(s[st.Start:st.End], st.Style.Face(sc)) / sc
+			out = append(out, Piece{Start: st.Start, End: st.End, Style: i, X: x, W: w, scale: sc})
 			x += w
 		}
 		return out
@@ -132,7 +140,7 @@ func LayoutLine(s string, styles []LineStyle, rtl bool, lang string) []Piece {
 			if lo >= hi {
 				continue
 			}
-			out = append(out, Piece{Start: lo, End: hi, Style: si, RTL: r.Level%2 == 1})
+			out = append(out, Piece{Start: lo, End: hi, Style: si, RTL: r.Level%2 == 1, scale: sc})
 			levels = append(levels, r.Level)
 		}
 	}
@@ -147,9 +155,9 @@ func LayoutLine(s string, styles []LineStyle, rtl bool, lang string) []Piece {
 		st := styles[p.Style]
 		if p.RTL {
 			p.lang = newShapeLang(lang, s[p.Start:p.End])
-			p.segs, p.W = rtlSegs(s[p.Start:p.End], p.Start, rtlFaces(st.Style, 1, p.lang))
+			p.segs, p.W = rtlSegs(s[p.Start:p.End], p.Start, rtlFaces(st.Style, sc, p.lang), sc)
 		} else {
-			p.W = textlayout.Width(s[p.Start:p.End], st.Style.Face(1))
+			p.W = textlayout.Width(s[p.Start:p.End], st.Style.Face(sc)) / sc
 		}
 		p.X = x
 		x += p.W
@@ -202,12 +210,13 @@ func Width(ps []Piece) float64 {
 }
 
 // rtlSegs cuts s, a right-to-left run starting at off in its line, into
-// runs by the face of chain that draws each grapheme, and measures them.
-func rtlSegs(s string, off int, chain *rtlChain) ([]rtlSeg, float64) {
+// runs by the face of chain that draws each grapheme, and measures them in
+// logical pixels (dividing by scale).
+func rtlSegs(s string, off int, chain *rtlChain, scale float64) ([]rtlSeg, float64) {
 	var segs []rtlSeg
 	total := 0.0
 	grapheme.Runs(s, chain.pick, func(start, end, face int) bool {
-		w := text.AdvanceAt(s[start:end], end-start, chain.face(face))
+		w := text.AdvanceAt(s[start:end], end-start, chain.face(face)) / scale
 		segs = append(segs, rtlSeg{Start: off + start, End: off + end, face: face, W: w})
 		total += w
 		return true
@@ -438,16 +447,17 @@ var rtlScripts = []struct {
 	{"Thaa", unicode.Thaana}, {"Nkoo", unicode.Nko}, {"Adlm", unicode.Adlam},
 }
 
-// OffsetX returns the x, from the line's left edge at scale 1, of offset b
+// OffsetX returns the logical x, from the line's left edge, of offset b
 // within p: a right-to-left piece counts from its right edge.
 func (p *Piece) OffsetX(s string, styles []LineStyle, b int) float64 {
 	if p.pos == nil {
+		sc := sanitizeScale(p.scale)
 		st := styles[p.Style]
 		if !p.RTL {
-			w := textlayout.PrefixWidths(s[p.Start:p.End], st.Style.Face(1))
-			p.pos = func(b int) float64 { return w(b - p.Start) }
+			w := textlayout.PrefixWidths(s[p.Start:p.End], st.Style.Face(sc))
+			p.pos = func(b int) float64 { return w(b-p.Start) / sc }
 		} else {
-			chain := rtlFaces(st.Style, 1, p.lang)
+			chain := rtlFaces(st.Style, sc, p.lang)
 			widths := make([]func(int) float64, len(p.segs))
 			for i, sg := range p.segs {
 				face, _ := chain.faceOf(s[sg.Start:sg.End])
@@ -457,7 +467,7 @@ func (p *Piece) OffsetX(s string, styles []LineStyle, b int) float64 {
 				x := 0.0
 				for i, sg := range p.segs {
 					if b < sg.End {
-						return x + widths[i](max(b-sg.Start, 0))
+						return x + widths[i](max(b-sg.Start, 0))/sc
 					}
 					x += sg.W
 				}

@@ -1,7 +1,10 @@
 package widget
 
 import (
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/textlayout"
+	"golang.org/x/image/font/gofont/goregular"
 	"image/color"
 	"math"
 	"strings"
@@ -558,5 +561,95 @@ func TestSelectionAreaCopyAfterFindCopiesMatch(t *testing.T) {
 	p.Type(cmdMod, ggui.KeyC)
 	if got := p.Clipboard().Read(); got != "needle" {
 		t.Fatalf("Cmd+C after Find copied %q, want \"needle\"", got)
+	}
+}
+
+func TestRichTextFractionalScaleMatchesPaintFace(t *testing.T) {
+	t.Parallel()
+	font := ggui.MustFont(goregular.TTF).NoFallback()
+	spans := []TextSpan{
+		Span("func "),
+		Span("renderSessionOutput").Color(color.NRGBA{R: 0x33, G: 0x66, B: 0xcc, A: 0xff}),
+		Span("("),
+		Span("ctx context.Context, "),
+		Span("buf []byte").Color(color.NRGBA{R: 0x22, G: 0x88, B: 0x44, A: 0xff}),
+		Span(") error { return nil }"),
+	}
+
+	for _, scale := range []float64{1, 1.25, 1.5, 1.75, 2} {
+		for _, size := range []float64{13, 14, 15} {
+			rt := RichText(spans...).Font(font).Size(size).NoWrap()
+			p := ggui.NewProbe(rt, ggui.Sz(1200, 100))
+			p.SetScale(scale)
+			p.Frame()
+
+			if len(rt.para.Lines) != 1 {
+				t.Fatalf("scale %g size %g: got %d lines, want 1", scale, size, len(rt.para.Lines))
+			}
+			ln := &rt.para.Lines[0]
+			expectedX := 0.0
+			for i := range ln.Pieces {
+				pc := &ln.Pieces[i]
+				st := ln.Styles[pc.Style]
+				paintedW := textlayout.Width(ln.S[pc.Start:pc.End], st.Style.Face(scale)) / scale
+				if math.Abs(pc.W-paintedW) > 1e-9 {
+					t.Fatalf("scale %g size %g piece %d %q: laid out W=%v, painted W=%v (drift=%v px)",
+						scale, size, i, ln.S[pc.Start:pc.End], pc.W, paintedW, (paintedW-pc.W)*scale)
+				}
+				if math.Abs(pc.X-expectedX) > 1e-9 {
+					t.Fatalf("scale %g size %g piece %d: X=%v, want %v", scale, size, i, pc.X, expectedX)
+				}
+				expectedX += paintedW
+			}
+			if math.Abs(rt.para.Size.W-expectedX) > 1e-9 {
+				t.Fatalf("scale %g size %g: Size.W=%v, want %v", scale, size, rt.para.Size.W, expectedX)
+			}
+			m := ln.Styles[0].Style.Face(scale).Metrics()
+			if base, ok := rt.Baseline(); !ok || math.Abs(base-m.HAscent/scale) > 1e-9 {
+				t.Fatalf("scale %g size %g: baseline=%v ok=%v, want %v", scale, size, base, ok, m.HAscent/scale)
+			}
+			p.Close()
+
+			// Wrapped + ellipsized multi-span lines must never exceed maxW when painted at scale.
+			const maxW = 180.0
+			wrapped := RichText(spans...).Font(font).Size(size).MaxLines(2).Ellipsis()
+			pw := ggui.NewProbe(wrapped, ggui.Sz(maxW, 100))
+			pw.SetScale(scale)
+			img := ggfx.NewImage(int(math.Ceil(maxW*scale)), int(math.Ceil(100*scale)))
+			pw.RenderTo(img)
+			pw.Frame()
+			for li := range wrapped.para.Lines {
+				wln := &wrapped.para.Lines[li]
+				paintedLineW := 0.0
+				for _, pc := range wln.Pieces {
+					st := wln.Styles[pc.Style]
+					paintedLineW += textlayout.Width(wln.S[pc.Start:pc.End], st.Style.Face(scale)) / scale
+				}
+				if paintedLineW > maxW+1e-9 {
+					t.Fatalf("scale %g size %g line %d %q: painted width %v exceeds maxW %v",
+						scale, size, li, wln.S, paintedLineW, maxW)
+				}
+			}
+			img.Deallocate()
+			pw.Close()
+		}
+	}
+
+	// Changing scale on a live RichTextWidget must re-measure at the new scale.
+	live := RichText(spans...).Font(font).Size(14).NoWrap()
+	pl := ggui.NewProbe(live, ggui.Sz(1200, 100))
+	defer pl.Close()
+	pl.SetScale(1)
+	pl.Frame()
+	pl.SetScale(1.5)
+	pl.Frame()
+	ln := &live.para.Lines[0]
+	for i := range ln.Pieces {
+		pc := &ln.Pieces[i]
+		st := ln.Styles[pc.Style]
+		paintedW := textlayout.Width(ln.S[pc.Start:pc.End], st.Style.Face(1.5)) / 1.5
+		if math.Abs(pc.W-paintedW) > 1e-9 {
+			t.Fatalf("after scale change to 1.5 piece %d: W=%v, want %v", i, pc.W, paintedW)
+		}
 	}
 }
