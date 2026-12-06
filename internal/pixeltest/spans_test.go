@@ -65,61 +65,70 @@ func TestASpansBoxCoversItsPadding(t *testing.T) {
 
 // A padded span that a line break cuts is open at the cut, as CSS slices
 // an inline box: the border runs along the top and bottom of both halves
-// and closes the box only where the span starts and where it ends.
+// and closes the box only where the span starts and where it ends. It does
+// wherever on the pixel grid a font's metrics put the box.
 func TestAWrappedSpansBoxIsOpenWhereTheLineCutIt(t *testing.T) {
-	size := ggui.Sz(120, 160)
+	const w, h = 130, 170
+	size := ggui.Sz(w, h)
 	red, blue := color.NRGBA{255, 0, 0, 255}, color.NRGBA{0, 0, 255, 255}
-	rich := widget.RichText(widget.Span("wrapped words in one long padded span").Pad(6, 2).Background(red).Border(2, blue).Radius(0)).
-		Size(14).LineHeight(2.2).Color(red)
-	p := ggui.NewProbe(widget.Box(rich).Width(120), size)
-	defer p.Close()
-	img := uitest.Render(p, size, 1)
-	// Each line of the box is a band of rows that are painted; within a
-	// band the box runs from its first painted column to its last.
-	painted := func(x, y int) bool { c := img.RGBAAt(x, y); return c.A > 128 }
-	blueAt := func(x, y int) bool { c := img.RGBAAt(x, y); return c.B > 128 && c.R < 100 }
-	type band struct{ top, bottom, left, right int }
-	var bands []band
-	for y := 0; y < 160; {
-		row := false
-		for x := range 120 {
-			row = row || painted(x, y)
-		}
-		if !row {
-			y++
-			continue
-		}
-		b := band{top: y, left: 120, right: -1}
-		for ; y < 160; y++ {
-			any := false
-			for x := range 120 {
-				if painted(x, y) {
-					any = true
-					b.left, b.right = min(b.left, x), max(b.right, x)
+	for _, shift := range []float64{0, 0.2, 0.35, 0.45, 0.5, 0.65, 0.8} {
+		rich := widget.RichText(widget.Span("wrapped words in one long padded span").Pad(6, 2).Background(red).Border(2, blue).Radius(0)).
+			Size(14).LineHeight(2.2).Color(red)
+		p := ggui.NewProbe(widget.Padding(widget.Box(rich).Width(120), shift, 0, 0, shift), size)
+		img := uitest.Render(p, size, 1)
+		p.Close()
+		// Each line of the box is a band of rows that are painted; within
+		// a band the box runs from its first painted column to its last.
+		painted := func(x, y int) bool { c := img.RGBAAt(x, y); return c.A > 128 }
+		blueAt := func(x, y int) bool { c := img.RGBAAt(x, y); return c.B > 128 && c.R < 100 }
+		type band struct{ top, bottom, left, right int }
+		var bands []band
+		for y := 0; y < h; {
+			row := false
+			for x := range w {
+				row = row || painted(x, y)
+			}
+			if !row {
+				y++
+				continue
+			}
+			b := band{top: y, left: w, right: -1}
+			for ; y < h; y++ {
+				any := false
+				for x := range w {
+					if painted(x, y) {
+						any = true
+						b.left, b.right = min(b.left, x), max(b.right, x)
+					}
+				}
+				if !any {
+					break
 				}
 			}
-			if !any {
-				break
+			b.bottom = y
+			bands = append(bands, b)
+		}
+		if len(bands) < 2 {
+			t.Fatalf("shifted %v: %d lines of box, want the span wrapped: %+v", shift, len(bands), bands)
+		}
+		for i, b := range bands {
+			mid := (b.top + b.bottom) / 2
+			first, last := i == 0, i == len(bands)-1
+			// An edge that falls within a pixel paints part of it, the
+			// fill and the border both, so the first painted pixel may be
+			// neither's colour: of the two pixels at an edge, a border two
+			// wide covers one whole.
+			if got := blueAt(b.left, mid) || blueAt(b.left+1, mid); got != first {
+				t.Errorf("shifted %v, line %d: a border at its left end is %v, want %v", shift, i, got, first)
 			}
-		}
-		b.bottom = y
-		bands = append(bands, b)
-	}
-	if len(bands) < 2 {
-		t.Fatalf("%d lines of box, want the span wrapped: %+v", len(bands), bands)
-	}
-	for i, b := range bands {
-		mid := (b.top + b.bottom) / 2
-		first, last := i == 0, i == len(bands)-1
-		if got := blueAt(b.left, mid); got != first {
-			t.Errorf("line %d: a border at its left end is %v, want %v", i, got, first)
-		}
-		if got := blueAt(b.right, mid); got != last {
-			t.Errorf("line %d: a border at its right end is %v, want %v", i, got, last)
-		}
-		// Along the top the border runs to both ends, cut or not.
-		if !blueAt(b.left+3, b.top) || !blueAt(b.right-3, b.top) {
-			t.Errorf("line %d: the border does not run along its top", i)
+			if got := blueAt(b.right, mid) || blueAt(b.right-1, mid); got != last {
+				t.Errorf("shifted %v, line %d: a border at its right end is %v, want %v", shift, i, got, last)
+			}
+			// Along the top the border runs to both ends, cut or not.
+			top := func(x int) bool { return blueAt(x, b.top) || blueAt(x, b.top+1) }
+			if !top(b.left+3) || !top(b.right-3) {
+				t.Errorf("shifted %v, line %d: the border does not run along its top", shift, i)
+			}
 		}
 	}
 }
