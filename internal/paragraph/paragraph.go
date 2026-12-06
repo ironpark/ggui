@@ -144,7 +144,7 @@ type Line struct {
 	// when it has none, and the objects set in it.
 	textAscent, textDescent float64
 	objAscent, objDescent   float64
-	hasText                 bool
+	hasText, hasObject      bool
 }
 
 // StyleOf returns run i's style, or the base style for -1.
@@ -308,7 +308,7 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 				// less than nothing where an object makes the line
 				// taller than its text is spaced: not into the object.
 				y += p.leading(ln) / 2
-				if ln.objAscent > 0 {
+				if ln.hasObject {
 					y = max(y, above)
 				}
 			}
@@ -321,7 +321,10 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 			// leading is how much taller than their spacing they are,
 			// and those are set no closer than their objects reach.
 			step := prev.Descent + ln.Ascent + max(p.leading(prev), p.leading(ln))
-			if prev.objDescent > 0 || ln.objAscent > 0 {
+			// Whichever side of its baseline an object is on: one that
+			// stands on it reaches nothing below, and still makes its
+			// line taller than the text is spaced.
+			if prev.hasObject || ln.hasObject {
 				step = max(step, below+above)
 			}
 			y += step
@@ -335,7 +338,7 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 		h = last.Baseline + last.Descent
 		if p.LineBox {
 			h += p.leading(last) / 2
-			if _, below := p.reach(last); last.objDescent > 0 {
+			if _, below := p.reach(last); last.hasObject {
 				h = max(h, last.Baseline+below)
 			}
 		}
@@ -364,10 +367,13 @@ func (p *Paragraph) leading(ln *Line) float64 {
 // text's to give up, in lines set closer than their font is tall; an
 // object is a box, and no line is set over it.
 func (p *Paragraph) reach(ln *Line) (above, below float64) {
-	above, below = ln.objAscent, ln.objDescent
-	if ln.hasText {
-		half := (p.leading(ln) + ln.Ascent + ln.Descent - ln.textAscent - ln.textDescent) / 2
-		above, below = max(above, ln.textAscent+half), max(below, ln.textDescent+half)
+	if !ln.hasText {
+		return ln.objAscent, ln.objDescent
+	}
+	half := (p.leading(ln) + ln.Ascent + ln.Descent - ln.textAscent - ln.textDescent) / 2
+	above, below = ln.textAscent+half, ln.textDescent+half
+	if ln.hasObject {
+		above, below = max(above, ln.objAscent), max(below, ln.objDescent)
 	}
 	return above, below
 }
@@ -414,6 +420,10 @@ func (p *Paragraph) buildLine(ln *Line, cut bool, ell int) {
 	sc := p.scale()
 	for _, st := range ln.Styles {
 		if st.Object != nil {
+			if !ln.hasObject {
+				ln.objAscent, ln.objDescent, ln.hasObject = st.Object.Ascent, st.Object.Descent, true
+				continue
+			}
 			ln.objAscent, ln.objDescent = max(ln.objAscent, st.Object.Ascent), max(ln.objDescent, st.Object.Descent)
 			continue
 		}

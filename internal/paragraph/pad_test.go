@@ -464,3 +464,44 @@ func TestLinesAnObjectMakesTallDoNotOverlap(t *testing.T) {
 		t.Fatalf("two lines of text are %v apart, want their line height %v", got, 14*1.4)
 	}
 }
+
+// An object reaches where its baseline puts it: one that stands on the
+// baseline reaches nothing below it, and one that hangs from it nothing
+// above. Its line is as tall for it either way, and the lines around it
+// and the paragraph's ends keep clear of all of it. They were set clear of
+// an object only on a side it reached past zero.
+func TestAnObjectOnOneSideOfItsBaselineKeepsItsRoom(t *testing.T) {
+	t.Parallel()
+	st := Style{Font: fontsys.Builtin(), Size: 14, LineHeight: 1.4}
+	n := len(ObjectText)
+	stands, hangs := &Object{W: 30, Ascent: 50}, &Object{W: 30, Descent: 50}
+	for _, lineBox := range []bool{false, true} {
+		for _, pair := range [][2]*Object{{stands, hangs}, {hangs, stands}, {stands, stands}, {hangs, hangs}} {
+			text := ObjectText + "\n" + ObjectText
+			p := &Paragraph{Text: text, Base: st, LineBox: lineBox, Runs: []Run{
+				{Start: 0, End: n, Style: st, Object: pair[0]},
+				{Start: n, End: n + 1, Style: st, Span: 1},
+				{Start: n + 1, End: len(text), Style: st, Span: 2, Object: pair[1]},
+			}}
+			p.Layout(0, false, 0, false)
+			a, b := &p.Lines[0], &p.Lines[1]
+			top, mid, low, end := a.Baseline-pair[0].Ascent, a.Baseline+pair[0].Descent, b.Baseline-pair[1].Ascent, b.Baseline+pair[1].Descent
+			if top < 0 || low < mid || end > p.Size.H {
+				t.Errorf("line box %v, %+v over %+v: the objects are at %v to %v and %v to %v in a paragraph %v tall", lineBox, *pair[0], *pair[1], top, mid, low, end, p.Size.H)
+			}
+		}
+		// Beside text, which keeps its own half leading too.
+		for _, o := range []*Object{stands, hangs} {
+			text := "ab" + ObjectText
+			p := &Paragraph{Text: text, Base: st, LineBox: lineBox, Runs: []Run{
+				{Start: 0, End: 2, Style: st},
+				{Start: 2, End: len(text), Style: st, Span: 1, Object: o},
+			}}
+			p.Layout(0, false, 0, false)
+			ln := &p.Lines[0]
+			if top, end := ln.Baseline-o.Ascent, ln.Baseline+o.Descent; top < 0 || end > p.Size.H {
+				t.Errorf("line box %v, %+v beside text: the object is at %v to %v in a paragraph %v tall", lineBox, *o, top, end, p.Size.H)
+			}
+		}
+	}
+}
