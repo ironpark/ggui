@@ -66,8 +66,11 @@ func (k Corners) IsZero() bool {
 	return !(k.TopLeft > 0) && !(k.TopRight > 0) && !(k.BottomRight > 0) && !(k.BottomLeft > 0)
 }
 
-// Inset is the corners of an outline d inside k's, as the inner edge of a
-// border d wide is: every radius less d, none below zero.
+// Inset is the corners of an outline d inside k's: every radius less d,
+// none below zero. That is the inner edge of a border d wide where corners
+// are round. In another CornerShape the inner edge is no smaller corner of
+// the same shape, and what is inside it is clipped with
+// Canvas.ClipRoundedInset.
 func (k Corners) Inset(d float64) Corners {
 	return Corners{
 		TopLeft:     max(k.TopLeft-d, 0),

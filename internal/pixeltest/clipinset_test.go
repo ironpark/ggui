@@ -10,9 +10,14 @@ import (
 )
 
 // The content of a clipped Box meets the inner edge of its border in any
-// corner shape: none of the box's own fill shows between the two. A
-// squircle's inner edge is not a squircle of a smaller radius, and content
-// clipped to one stopped short of the border at each corner's diagonal.
+// corner shape: there is no gap between the two for the box's own fill to
+// show in. A squircle's inner edge is not a squircle of a smaller radius,
+// and content clipped to one stopped short of the border at each corner's
+// diagonal, by pixels of fill.
+//
+// Where the two antialiased edges share a pixel each covers part of it and
+// up to a quarter of the fill is under both, in a round corner as in any
+// other; that is not what this looks for.
 func TestAClippedBoxMeetsItsBorderInAnyCornerShape(t *testing.T) {
 	size := ggui.Sz(120, 120)
 	green, blue, red := color.NRGBA{0, 255, 0, 255}, color.NRGBA{0, 0, 255, 255}, color.NRGBA{255, 0, 0, 255}
@@ -24,9 +29,8 @@ func TestAClippedBoxMeetsItsBorderInAnyCornerShape(t *testing.T) {
 					p := ggui.NewProbe(widget.Align(ggui.Provide(ggui.CornerShapeKey, shape, box)).At(0.5, 0.5), size)
 					img := uitest.Render(p, size, scale)
 					p.Close()
-					// The fill, alone or nearly: where the edge of the
-					// border and of the content share a pixel, a little
-					// of it is under both, never most of the pixel.
+					// A pixel that is mostly fill: more than the quarter
+					// the shared edge leaves.
 					shown := 0
 					b := img.Bounds()
 					for y := b.Min.Y; y < b.Max.Y; y++ {
