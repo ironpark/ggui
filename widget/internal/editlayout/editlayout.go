@@ -268,17 +268,24 @@ func (c *Cache) prune(r *Wrap) {
 // paragraph as Text lays out such a line: the caret, the selection, a
 // click and the drawing all go by its pieces. A line of left-to-right text
 // alone is measured and drawn as it is.
+//
+// The offsets a Line takes and gives are those of the text it was laid out
+// from. In a field of one line that text may hold line breaks, which the
+// line shows as a space each: shown maps its offsets to the line's.
 type Line struct {
 	s      string
 	pieces []paragraph.Piece
 	styles []paragraph.LineStyle
+	shown  textlayout.OneLineMap
 }
 
 // X is where the caret at offset b of the line stands.
-func (l *Line) X(b int) float64 { return paragraph.CaretX(l.s, l.pieces, l.styles, b) }
+func (l *Line) X(b int) float64 { return paragraph.CaretX(l.s, l.pieces, l.styles, l.shown.To(b)) }
 
 // At is the offset of the line nearest x.
-func (l *Line) At(x float64) int { return paragraph.CaretAt(l.s, l.pieces, l.styles, x) }
+func (l *Line) At(x float64) int {
+	return l.shown.From(paragraph.CaretAt(l.s, l.pieces, l.styles, x))
+}
 
 // Width is the line's width.
 func (l *Line) Width() float64 { return paragraph.Width(l.pieces) }
@@ -286,7 +293,7 @@ func (l *Line) Width() float64 { return paragraph.Width(l.pieces) }
 // SpanX calls fn with the stretches, from the line's left edge, that the
 // offsets lo to hi of the line cover: one per piece they reach.
 func (l *Line) SpanX(lo, hi int, fn func(a, b float64)) {
-	paragraph.SpanX(l.s, l.pieces, l.styles, lo, hi, fn)
+	paragraph.SpanX(l.s, l.pieces, l.styles, l.shown.To(lo), l.shown.To(hi), fn)
 }
 
 // Draw draws the line into dst at scale, its baseline that far below the
@@ -311,7 +318,7 @@ func (c *Cache) Bidi(r *Wrap, i int) *Line {
 	bl := lw.bidi[ref.i]
 	if bl == nil {
 		sp := r.Spans[i]
-		bl = c.layoutBidi(r.key.text[sp.Start:sp.End], r.key.style.Key.Lang)
+		bl = c.layoutBidi(r.key.text[sp.Start:sp.End], r.key.style.Key.Lang, r.key.style.Mode == OneLine)
 		lw.bidi[ref.i] = bl
 	}
 	if bl == noBidi {
@@ -322,11 +329,22 @@ func (c *Cache) Bidi(r *Wrap, i int) *Line {
 
 // layoutBidi lays line out in visual order, shaped in lang, or returns
 // noBidi when it holds no right-to-left text.
-func (c *Cache) layoutBidi(line, lang string) *Line {
+//
+// oneLine is for the line of a field that shows one: its line breaks are
+// laid out as the spaces they are shown as, where a break itself would end
+// a paragraph of the right-to-left text and turn what follows around.
+func (c *Cache) layoutBidi(line, lang string, oneLine bool) *Line {
 	if !paragraph.NeedsBidi(line, false) {
 		return noBidi
 	}
-	line = strings.Clone(line) // it outlives the text it was cut from
-	styles := []paragraph.LineStyle{{Start: 0, End: len(line), Style: c.Style()}}
-	return &Line{s: line, pieces: paragraph.LayoutLine(line, styles, false, lang), styles: styles}
+	l := &Line{}
+	if shown := line; oneLine {
+		if line = textlayout.OneLine(line); len(line) != len(shown) {
+			l.shown = textlayout.MapOneLine(shown, l.shown)
+		}
+	}
+	l.s = strings.Clone(line) // it outlives the text it was cut from
+	l.styles = []paragraph.LineStyle{{Start: 0, End: len(l.s), Style: c.Style()}}
+	l.pieces = paragraph.LayoutLine(l.s, l.styles, false, lang)
+	return l
 }

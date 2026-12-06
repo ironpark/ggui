@@ -90,9 +90,8 @@ func TestTheCanvasDrawsALineBreakAsASpace(t *testing.T) {
 	st := ggui.TextStyle{Size: 14, Color: color.White}
 	for _, brk := range []string{"\n", "\v", "\f", "\r", "\r\n", "\u0085", "\u2028", "\u2029"} {
 		s := "ab" + brk + "cd" + brk + brk + "efgh"
-		// What takes the break's place, by its length in bytes.
-		space := [...]string{" ", "\u00a0", "\u2002"}[len(brk)-1]
-		want := strings.ReplaceAll(s, brk, space)
+		// One space takes the break's place, whatever its length.
+		want := strings.ReplaceAll(s, brk, " ")
 		var widths [4]float64
 		var fit [3]string
 		measure := draw(func(dst *ggui.Canvas) {
@@ -164,10 +163,11 @@ func TestASingleLineFieldDrawsLineBreaksAsSpaces(t *testing.T) {
 		defer p.Close()
 		return uitest.Render(p, size, 1).Pix
 	}
-	for _, text := range []string{"ab|cd ef|gh", "|\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd|abc|"} {
+	// The digits either side of a break are two numbers, as either side
+	// of a space: a no-break space between them would make them one.
+	for _, text := range []string{"ab|cd ef|gh", "|\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd|abc|", "\u05d0\u05d11|2"} {
 		for _, brk := range []string{"\n", "\v", "\f", "\r", "\r\n", "\u0085", "\u2028", "\u2029"} {
-			space := [...]string{" ", "\u00a0", "\u2002"}[len(brk)-1]
-			got, want := render(strings.ReplaceAll(text, "|", brk)), render(strings.ReplaceAll(text, "|", space))
+			got, want := render(strings.ReplaceAll(text, "|", brk)), render(strings.ReplaceAll(text, "|", " "))
 			if !bytes.Equal(got, want) {
 				t.Errorf("%q with %q for its breaks is not drawn as the line with spaces", text, brk)
 			}

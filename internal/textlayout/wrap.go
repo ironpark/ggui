@@ -174,14 +174,9 @@ func Lines(s string) iter.Seq2[int, string] {
 }
 
 // OneLine is s for a surface that shows one line, a label or a field of a
-// single line: each hard line break is a space, which is what joining the
-// lines would leave between them, and what is measured, drawn and cut
+// single line: each hard line break is one space, which is what joining
+// the lines would leave between them, and what is measured, drawn and cut
 // short is then the same line. s without a line break comes back as it is.
-//
-// The space is as long in bytes as the break it stands for, a no-break
-// space for "\r\n" and U+0085 and an en space for U+2028 and U+2029, so a
-// byte offset in s is the same offset in the line, and a grapheme of one a
-// grapheme of the other.
 func OneLine(s string) string {
 	at, n := grapheme.NextLineBreak(s, 0)
 	if n == 0 {
@@ -192,16 +187,68 @@ func OneLine(s string) string {
 	from := 0
 	for ; n > 0; at, n = grapheme.NextLineBreak(s, from) {
 		b.WriteString(s[from:at])
-		b.WriteString(lineSpaces[n-1])
+		b.WriteByte(' ')
 		from = at + n
 	}
 	b.WriteString(s[from:])
 	return b.String()
 }
 
-// lineSpaces are the spaces OneLine puts for a line break of one, two and
-// three bytes.
-var lineSpaces = [...]string{" ", "\u00a0", "\u2002"}
+// OneLineMap maps the byte offsets of a text to those of OneLine of it and
+// back: they differ past a line break longer than the space it is shown
+// as, a "\r\n" or one of the breaks of two and three bytes. The zero value
+// maps a text with none, each offset to itself.
+type OneLineMap struct {
+	breaks []longBreak
+}
+
+// longBreak is a line break of more than a byte: where it starts in the
+// text, how long it is, and how many bytes shorter the line is than the
+// text up to it.
+type longBreak struct{ at, n, saved int }
+
+// MapOneLine returns the map from s to OneLine(s), kept in m's memory.
+func MapOneLine(s string, m OneLineMap) OneLineMap {
+	m.breaks = m.breaks[:0]
+	saved := 0
+	for at, n := grapheme.NextLineBreak(s, 0); n > 0; at, n = grapheme.NextLineBreak(s, at+n) {
+		if n > 1 {
+			m.breaks = append(m.breaks, longBreak{at, n, saved})
+			saved += n - 1
+		}
+	}
+	return m
+}
+
+// To returns the offset in the line of the offset b in the text. An
+// offset inside a line break is the break's start.
+func (m OneLineMap) To(b int) int {
+	// The breaks that start before b.
+	i := sort.Search(len(m.breaks), func(i int) bool { return m.breaks[i].at >= b })
+	if i == 0 {
+		return b
+	}
+	k := m.breaks[i-1]
+	if b < k.at+k.n {
+		return k.at - k.saved
+	}
+	return b - k.saved - (k.n - 1)
+}
+
+// From returns the offset in the text of the offset d in the line, the
+// inverse of To: the end of a line break for the offset after its space.
+func (m OneLineMap) From(d int) int {
+	// The breaks whose space starts before d.
+	i := sort.Search(len(m.breaks), func(i int) bool { return m.breaks[i].at-m.breaks[i].saved >= d })
+	if i == 0 {
+		return d
+	}
+	k := m.breaks[i-1]
+	return d + k.saved + (k.n - 1)
+}
+
+// Identity reports whether m maps every offset to itself.
+func (m OneLineMap) Identity() bool { return len(m.breaks) == 0 }
 
 // LineCount returns how many hard lines s has: one more than its line
 // breaks.

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/paragraph"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textedit"
@@ -90,6 +91,8 @@ type TextInputWidget struct {
 	width           float64 // the wrap width from the last Layout, when multiline
 	blink           time.Time
 	clicks          textedit.Clicks
+	oneLines        [2]oneLineText // the text and the text being composed, as one line shows them
+	plainLine       oneLineText    // a text with no line break, which is its own line
 
 	// layout caches the wraps of the texts last asked for, which layout,
 	// paint, the caret's blink and hit testing all ask for again, and each
@@ -377,19 +380,58 @@ func (t *TextInputWidget) OnAction(fn func(ggui.Action) bool) *TextInputWidget {
 func (t *TextInputWidget) Focused() bool { return t.Interactive.Focused }
 
 // display returns s as drawn: itself, or bullets in password mode. In a
-// field of one line a line break is drawn as a space, each as long in
-// bytes as the break, so an offset in the text is the same offset in what
-// is drawn: a value set with a line break in it, which typing and pasting
-// do not put there, is measured, drawn, hit and read as the one line the
-// field shows.
+// field of one line a line break is drawn as a space: a value set with a
+// line break in it, which typing and pasting do not put there, is
+// measured, drawn, hit and read as the one line the field shows, and is
+// not changed.
 func (t *TextInputWidget) display(s string) string {
 	if t.password {
 		return strings.Repeat(bullet, utf8.RuneCountInString(s))
 	}
 	if !t.multiline {
-		return textlayout.OneLine(s)
+		return t.oneLine(s).line
 	}
 	return s
+}
+
+// oneLineText is a text as a field of one line shows it, and the map from
+// its offsets to the line's.
+type oneLineText struct {
+	text, line string
+	offsets    textlayout.OneLineMap
+}
+
+// oneLine returns s as a field of one line shows it. The text and the
+// text with a composition in it are kept, so a frame that changes neither
+// makes neither again; another string, a part of one, is made each time.
+func (t *TextInputWidget) oneLine(s string) *oneLineText {
+	if _, n := grapheme.NextLineBreak(s, 0); n == 0 {
+		t.plainLine = oneLineText{text: s, line: s}
+		return &t.plainLine
+	}
+	k := &t.oneLines
+	switch {
+	case k[0].text == s:
+	case k[1].text == s:
+		k[0], k[1] = k[1], k[0]
+	default:
+		k[0], k[1] = k[1], k[0]
+		k[0].text, k[0].line = s, textlayout.OneLine(s)
+		k[0].offsets = textlayout.MapOneLine(s, k[0].offsets)
+	}
+	return &k[0]
+}
+
+// advanceTo is the logical width of s up to its byte b as drawn: advance
+// of that much of it, without making the line it is drawn as again in a
+// field of one line.
+func (t *TextInputWidget) advanceTo(s string, b int) float64 {
+	if t.password || t.multiline {
+		return t.advance(s[:b])
+	}
+	shown := t.oneLine(s)
+	scale := t.measureScale()
+	return textlayout.Width(shown.line[:shown.offsets.To(b)], t.face(scale)) / scale
 }
 
 // bullet is what a password field draws for each character.
@@ -399,6 +441,9 @@ const bullet = "•"
 // display returns for it.
 func (t *TextInputWidget) toDisplay(b int) int {
 	if !t.password {
+		if !t.multiline {
+			return t.oneLine(t.ed.Text).offsets.To(b)
+		}
 		return b
 	}
 	return len(bullet) * utf8.RuneCountInString(t.ed.Text[:b])
@@ -408,6 +453,9 @@ func (t *TextInputWidget) toDisplay(b int) int {
 // text, the inverse of toDisplay.
 func (t *TextInputWidget) fromDisplay(b int) int {
 	if !t.password {
+		if !t.multiline {
+			return t.oneLine(t.ed.Text).offsets.From(b)
+		}
 		return b
 	}
 	i := 0
@@ -468,6 +516,12 @@ func (t *TextInputWidget) advance(s string) float64 {
 func (t *TextInputWidget) prefixWidths(sp textlayout.Span) func(b int) float64 {
 	scale := t.measureScale()
 	width := textlayout.PrefixWidths(t.display(t.ed.Text[sp.Start:sp.End]), t.face(scale))
+	if !t.password && !t.multiline {
+		// The one line is all of the text, shown with a space for each
+		// line break: the offsets are those of that line.
+		offsets := t.oneLine(t.ed.Text).offsets
+		return func(b int) float64 { return width(offsets.To(b)) / scale }
+	}
 	from := t.toDisplay(sp.Start)
 	return func(b int) float64 { return width(t.toDisplay(b)-from) / scale }
 }
@@ -543,12 +597,6 @@ func (t *TextInputWidget) spans(s string) []textlayout.Span { return t.wrap(s).S
 
 // wrap returns s wrapped as spans does, with what is known of each line.
 func (t *TextInputWidget) wrap(s string) *editlayout.Wrap {
-	if !t.multiline && !t.password {
-		// The one line as it is drawn, offset for offset, which is the
-		// line laid out in visual order too: a line break in it would
-		// end a paragraph of right-to-left text there.
-		s = textlayout.OneLine(s)
-	}
 	return t.layout.Wrap(s, t.wrapStyle(), &t.ed)
 }
 
@@ -568,6 +616,9 @@ func (t *TextInputWidget) xAt(r *editlayout.Wrap, i, b int) float64 {
 	sp := r.Spans[i]
 	if bl := t.bidiAt(r, i); bl != nil {
 		return bl.X(b-sp.Start) / t.measureScale()
+	}
+	if sp.Start == 0 {
+		return t.advanceTo(r.Text(), b)
 	}
 	return t.advance(r.Text()[sp.Start:b])
 }

@@ -106,7 +106,7 @@ func (t *TextInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		scale := t.measureScale()
 		caretX, total = bl.X(caret)/scale, bl.Width()/scale
 	} else {
-		caretX, total = t.advance(shown[:caret]), t.advance(shown)
+		caretX, total = t.advanceTo(shown, caret), t.advanceTo(shown, len(shown))
 	}
 	t.caretScroll(caretX, caretX, r.Size.W-1, total-r.Size.W+1)
 	v.x0 = r.Origin.X - t.scroll
@@ -409,6 +409,10 @@ func (t *TextInputWidget) spanX(line shownLine, lo, hi int, runOn float64, fn fu
 	sp, bl := line.span, line.bidi
 	a, b := max(lo, sp.Start), min(hi, sp.End)
 	if bl == nil {
+		if sp.Start == 0 {
+			fn(t.advanceTo(line.text, a), t.advanceTo(line.text, b)+runOn)
+			return
+		}
 		fn(t.advance(line.text[sp.Start:a]), t.advance(line.text[sp.Start:b])+runOn)
 		return
 	}
