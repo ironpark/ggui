@@ -1,0 +1,108 @@
+package widget
+
+import (
+	"image/color"
+	"math"
+	"testing"
+
+	"github.com/ironpark/ggui"
+)
+
+// A WidgetSpan sets a widget in the line: the paragraph is wider by the
+// widget's own width, the widget is painted where the text leaves off, on
+// the line it ends, and what it registers is there to be found and pressed
+// though the paragraph has nothing to draw into.
+func TestAWidgetSpanSetsAWidgetInTheLine(t *testing.T) {
+	pressed := 0
+	var at ggui.Rect
+	caret := Tap(spy{size: ggui.Sz(9, 12), painted: &at}, func() { pressed++ })
+	plain := RichText(Span("streaming text")).Size(14)
+	rich := RichText(Span("streaming text"), WidgetSpan(caret)).Size(14)
+	loose := ggui.Loose(ggui.Sz(1000, 1000))
+	base, with := plain.Layout(loose, ggui.Env{}), rich.Layout(loose, ggui.Env{})
+	if got, want := with.W, base.W+9; math.Abs(got-want) > 1e-6 {
+		t.Fatalf("the paragraph with a widget is %v wide, want the text's %v and the widget's 9", got, want)
+	}
+	if with.H != base.H {
+		t.Fatalf("a widget shorter than the text made the line %v tall, the text's is %v", with.H, base.H)
+	}
+	p := ggui.NewProbe(Row(rich), ggui.Sz(300, 60))
+	defer p.Close()
+	p.Frame()
+	// Where the widget is in the paragraph, wherever the Row put that.
+	in := ggui.Rct(at.Origin.Sub(rich.rect.Origin), at.Size)
+	if math.Abs(in.Origin.X-base.W) > 1e-6 || in.Size != ggui.Sz(9, 12) {
+		t.Fatalf("the widget was painted at %v, want its own size where the text ends, %v", in, base.W)
+	}
+	// Centred on the text's height, it lies within the line.
+	if in.Origin.Y < 0 || in.Origin.Y+in.Size.H > with.H+1e-6 {
+		t.Fatalf("the widget at %v reaches outside its line, %v tall", in, with.H)
+	}
+	p.Click(at.Center())
+	if pressed != 1 {
+		t.Fatalf("the widget took %d presses, want 1", pressed)
+	}
+	// The paragraph is read as its text: the widget speaks for itself.
+	if _, ok := p.Semantics().Find(ggui.RoleText, "streaming text"); !ok {
+		t.Fatal("the paragraph is not read as its text alone")
+	}
+}
+
+// A widget that wraps goes to the next line whole, and a tall one makes its
+// line taller rather than run into the lines around it.
+func TestAWidgetSpanWrapsAndGrowsItsLine(t *testing.T) {
+	var at ggui.Rect
+	tall := spy{size: ggui.Sz(40, 50), painted: &at}
+	rich := RichText(Span("one two three "), WidgetSpan(tall), Span(" four")).Size(14)
+	text := RichText(Span("one two three ")).Size(14)
+	line := text.Layout(ggui.Loose(ggui.Sz(1000, 1000)), ggui.Env{})
+	// Room for the text and not the widget beside it.
+	size := rich.Layout(ggui.Loose(ggui.Sz(line.W+20, 1000)), ggui.Env{})
+	p := ggui.NewProbe(Row(Box(rich).Width(line.W+20)), ggui.Sz(400, 200))
+	defer p.Close()
+	p.Frame()
+	in := ggui.Rct(at.Origin.Sub(rich.rect.Origin), at.Size)
+	// Lines are as far apart as their line height, which a font's
+	// descenders may reach past: the widget's line starts below the first
+	// line's baseline, and the paragraph ends no higher than the widget.
+	first, _ := text.Baseline()
+	if in.Origin.X != 0 || in.Origin.Y <= first {
+		t.Fatalf("the widget was painted at %v, want the start of a second line, below the first's baseline at %v", in, first)
+	}
+	if size.H < in.Origin.Y+50-1e-6 {
+		t.Fatalf("the paragraph is %v tall, and the widget in its last line ends at %v", size.H, in.Origin.Y+50)
+	}
+}
+
+// A paragraph is laid out again when the widget in it changes size, as it
+// is when its text does: nothing else about the spans has changed.
+func TestAWidgetSpanThatResizesRelaysTheParagraph(t *testing.T) {
+	size := ggui.Sz(10, 10)
+	grow := growing{size: &size}
+	rich := RichText(Span("ab"), WidgetSpan(grow), Span("cd")).Size(14)
+	loose := ggui.Loose(ggui.Sz(1000, 1000))
+	before := rich.Layout(loose, ggui.Env{})
+	size = ggui.Sz(25, 10)
+	after := rich.Layout(loose, ggui.Env{})
+	if got, want := after.W, before.W+15; math.Abs(got-want) > 1e-6 {
+		t.Fatalf("after the widget grew by 15 the paragraph is %v wide, was %v", after.W, before.W)
+	}
+}
+
+// spy is a widget of a fixed size that records where it was painted.
+type spy struct {
+	size    ggui.Size
+	painted *ggui.Rect
+}
+
+func (s spy) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(s.size) }
+func (s spy) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	*s.painted = r
+	dst.FillRect(r, color.White)
+}
+
+// growing is a widget as large as the size it points at.
+type growing struct{ size *ggui.Size }
+
+func (g growing) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(*g.size) }
+func (growing) Paint(*ggui.Canvas, ggui.Rect)                     {}

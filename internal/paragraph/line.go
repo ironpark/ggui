@@ -28,23 +28,32 @@ import (
 // backwards for Arabic or Hebrew set in a Latin font's fallbacks.
 
 // LineStyle is one style's stretch of a line: s[Start:End] in Style. Run
-// is the caller's index for the style.
+// is the caller's index for the style. PadStart and PadEnd are the space
+// the line leaves before the stretch's first character and after its last,
+// in reading order. A stretch with an Object is that box and not text: it
+// is as wide as the Object and nothing is drawn for it.
 type LineStyle struct {
-	Start, End int
-	Style      Style
-	Run        int
+	Start, End       int
+	Style            Style
+	Run              int
+	PadStart, PadEnd float64
+	Object           *Object
 }
 
 // Piece is a stretch of a line drawn in one direction and one style, at x
-// from the line's left edge and w wide, in logical pixels.
+// from the line's left edge and w wide, in logical pixels. Before and After
+// are the padding the line leaves to its left and right, which X is past:
+// its style's, at the ends of the style the piece holds.
 type Piece struct {
-	Start, End int // in the line
-	Style      int // index into the line's styles
-	RTL        bool
-	X, W       float64
-	scale      float64   // display scale the piece was measured at (0 means 1)
-	segs       []rtlSeg  // a right-to-left Piece's runs, in logical order
-	lang       shapeLang // what a right-to-left Piece is shaped in
+	Start, End    int // in the line
+	Style         int // index into the line's styles
+	RTL           bool
+	X, W          float64
+	Before, After float64
+	Object        bool      // the piece is its style's Object: a box, not text
+	scale         float64   // display scale the piece was measured at (0 means 1)
+	segs          []rtlSeg  // a right-to-left Piece's runs, in logical order
+	lang          shapeLang // what a right-to-left Piece is shaped in
 
 	pos func(b int) float64 // x of offset b within the Piece; built on first use
 
@@ -112,9 +121,15 @@ func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale flo
 			if st.Start == st.End {
 				continue
 			}
-			w := textlayout.Width(s[st.Start:st.End], st.Style.Face(sc)) / sc
-			out = append(out, Piece{Start: st.Start, End: st.End, Style: i, X: x, W: w, scale: sc})
-			x += w
+			w := 0.0
+			if st.Object != nil {
+				w = st.Object.W
+			} else {
+				w = textlayout.Width(s[st.Start:st.End], st.Style.Face(sc)) / sc
+			}
+			x += st.PadStart
+			out = append(out, Piece{Start: st.Start, End: st.End, Style: i, X: x, W: w, Before: st.PadStart, After: st.PadEnd, Object: st.Object != nil, scale: sc})
+			x += w + st.PadEnd
 		}
 		return out
 	}
@@ -140,7 +155,19 @@ func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale flo
 			if lo >= hi {
 				continue
 			}
-			out = append(out, Piece{Start: lo, End: hi, Style: si, RTL: r.Level%2 == 1, scale: sc})
+			pc := Piece{Start: lo, End: hi, Style: si, RTL: r.Level%2 == 1, Object: st.Object != nil, scale: sc}
+			// Where the style starts is the left of a piece read left
+			// to right and the right of one read right to left.
+			if lo == st.Start {
+				pc.Before = st.PadStart
+			}
+			if hi == st.End {
+				pc.After = st.PadEnd
+			}
+			if pc.RTL {
+				pc.Before, pc.After = pc.After, pc.Before
+			}
+			out = append(out, pc)
 			levels = append(levels, r.Level)
 		}
 	}
@@ -153,14 +180,17 @@ func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale flo
 	for i := range sorted {
 		p := &sorted[i]
 		st := styles[p.Style]
-		if p.RTL {
+		if p.Object {
+			// A box has no direction of its own to be shaped in.
+			p.RTL, p.W = false, st.Object.W
+		} else if p.RTL {
 			p.lang = newShapeLang(lang, s[p.Start:p.End])
 			p.segs, p.W = rtlSegs(s[p.Start:p.End], p.Start, rtlFaces(st.Style, sc, p.lang), sc)
 		} else {
 			p.W = textlayout.Width(s[p.Start:p.End], st.Style.Face(sc)) / sc
 		}
-		p.X = x
-		x += p.W
+		p.X = x + p.Before
+		x = p.X + p.W + p.After
 	}
 	return sorted
 }
@@ -200,13 +230,14 @@ func visualOrder(levels []bidi.Level) []int {
 	return order
 }
 
-// Width returns the line's width: where its last piece ends.
+// Width returns the line's width: where its last piece ends, padding
+// included.
 func Width(ps []Piece) float64 {
 	if len(ps) == 0 {
 		return 0
 	}
 	last := ps[len(ps)-1]
-	return last.X + last.W
+	return last.X + last.W + last.After
 }
 
 // rtlSegs cuts s, a right-to-left run starting at off in its line, into
@@ -453,7 +484,14 @@ func (p *Piece) OffsetX(s string, styles []LineStyle, b int) float64 {
 	if p.pos == nil {
 		sc := sanitizeScale(p.scale)
 		st := styles[p.Style]
-		if !p.RTL {
+		if p.Object {
+			p.pos = func(b int) float64 {
+				if b > p.Start {
+					return p.W
+				}
+				return 0
+			}
+		} else if !p.RTL {
 			w := textlayout.PrefixWidths(s[p.Start:p.End], st.Style.Face(sc))
 			p.pos = func(b int) float64 { return w(b-p.Start) / sc }
 		} else {
@@ -570,6 +608,9 @@ func Draw(dst *ggfx.Image, op *text.DrawOptions, spec DrawSpec, col func(style i
 	}
 	for i := range spec.Pieces {
 		p := &spec.Pieces[i]
+		if p.Object {
+			continue
+		}
 		st := spec.Styles[p.Style]
 		*op = text.DrawOptions{}
 		c := col(p.Style)

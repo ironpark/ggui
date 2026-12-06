@@ -31,11 +31,70 @@ type Paragraph struct {
 }
 
 // Run is one style's stretch of the text. Span is the caller's index for
-// it.
+// it. Pad is the space a line leaves before the run's first character and
+// after its last, as the padding of an inline box is: a line breaks around
+// it, and a run a line break cuts keeps it at the ends that are its own.
+//
+// A run with an Object is not text but a box set in the line of it, a
+// widget's: its text is ObjectText, which holds its place among the
+// offsets, and it measures as the Object does whatever its Style.
 type Run struct {
 	Start, End int
 	Style      Style
 	Span       int
+	Pad        float64
+	Object     *Object
+}
+
+// Object is a box a line carries among its text: W wide, reaching Ascent
+// above the baseline and Descent below it.
+type Object struct {
+	W, Ascent, Descent float64
+}
+
+// ObjectText is the text of a Run with an Object: the object replacement
+// character, which a line breaks around as around a letter.
+const ObjectText = "\uFFFC"
+
+// measure is the width in logical pixels of Text[lo:hi], a part of r, in
+// face, the run's at scale: an Object's width is logical as it is.
+func (r *Run) measure(text string, face text.Face, scale float64) float64 {
+	if r.Object != nil {
+		return r.Object.W
+	}
+	return textlayout.Width(text, face) / scale
+}
+
+// prefixWidths is the width in logical pixels of each prefix of text, a
+// part of r, in face, the run's at scale, as textlayout.PrefixWidths gives
+// it: an Object's is its own from its first byte on.
+func (r *Run) prefixWidths(text string, face text.Face, scale float64) func(b int) float64 {
+	if r.Object != nil {
+		w := r.Object.W
+		return func(b int) float64 {
+			if b > 0 {
+				return w
+			}
+			return 0
+		}
+	}
+	w := textlayout.PrefixWidths(text, face)
+	if scale == 1 {
+		return w
+	}
+	return func(b int) float64 { return w(b) / scale }
+}
+
+// pads is the padding before and after Text[lo:hi], a part of r: r's own
+// at each of its ends the part holds.
+func (r *Run) pads(lo, hi int) (before, after float64) {
+	if lo == r.Start {
+		before = r.Pad
+	}
+	if hi == r.End {
+		after = r.Pad
+	}
+	return before, after
 }
 
 // Line is one laid-out line. S is what it draws: Text[Start:End], then
@@ -88,7 +147,8 @@ func (p *Paragraph) firstRunAfter(pos int) int {
 	return lo
 }
 
-// width measures Text[a:b] in logical pixels, each run's part in its own face.
+// width measures Text[a:b] in logical pixels, each run's part in its own
+// face, with the padding of the runs' ends it holds.
 func (p *Paragraph) width(a, b int) float64 {
 	if a >= b {
 		return 0
@@ -96,32 +156,35 @@ func (p *Paragraph) width(a, b int) float64 {
 	sc := p.scale()
 	w := 0.0
 	for i := p.firstRunAfter(a); i < len(p.Runs); i++ {
-		r := p.Runs[i]
+		r := &p.Runs[i]
 		if r.Start >= b {
 			break
 		}
 		lo, hi := max(a, r.Start), min(b, r.End)
 		if lo < hi {
-			w += textlayout.Width(p.Text[lo:hi], p.face(i)) / sc
+			before, after := r.pads(lo, hi)
+			w += before + r.measure(p.Text[lo:hi], p.face(i), sc) + after
 		}
 	}
 	return w
 }
 
-// prefix returns the logical width of Text[a:x] for any x in [a, b], shaping
-// each run once.
+// prefix returns the logical width of Text[a:x] for any x in [a, b],
+// shaping each run once. A run's padding counts from its first character
+// on, and the padding after it once x is past its last.
 func (p *Paragraph) prefix(a, b int) func(x int) float64 {
 	type part struct {
-		lo, hi int
-		before float64
-		w      func(int) float64
+		lo, hi         int
+		before         float64 // the width of the parts before this one
+		padded, closed float64 // the padding before the part's text, and after it
+		w              func(int) float64
 	}
 	sc := p.scale()
 	var parts []part
 	total := 0.0
 	if a < b {
 		for i := p.firstRunAfter(a); i < len(p.Runs); i++ {
-			r := p.Runs[i]
+			r := &p.Runs[i]
 			if r.Start >= b {
 				break
 			}
@@ -129,9 +192,10 @@ func (p *Paragraph) prefix(a, b int) func(x int) float64 {
 			if lo >= hi {
 				continue
 			}
-			w := textlayout.PrefixWidths(p.Text[lo:hi], p.face(i))
-			parts = append(parts, part{lo, hi, total, w})
-			total += w(hi-lo) / sc
+			w := r.prefixWidths(p.Text[lo:hi], p.face(i), sc)
+			padded, closed := r.pads(lo, hi)
+			parts = append(parts, part{lo, hi, total, padded, closed, w})
+			total += padded + w(hi-lo) + closed
 		}
 	}
 	return func(x int) float64 {
@@ -146,7 +210,13 @@ func (p *Paragraph) prefix(a, b int) func(x int) float64 {
 		}
 		if lo < len(parts) {
 			pt := parts[lo]
-			return pt.before + pt.w(max(x-pt.lo, 0))/sc
+			switch {
+			case x <= pt.lo:
+				return pt.before
+			case x >= pt.hi:
+				return pt.before + pt.padded + pt.w(pt.hi-pt.lo) + pt.closed
+			}
+			return pt.before + pt.padded + pt.w(x-pt.lo)
 		}
 		return total
 	}
@@ -250,7 +320,7 @@ func (p *Paragraph) buildLine(ln *Line, cut bool, ell int) {
 	ln.S = p.Text[ln.Start:ln.End]
 	if ln.Start < ln.End {
 		for i := p.firstRunAfter(ln.Start); i < len(p.Runs); i++ {
-			r := p.Runs[i]
+			r := &p.Runs[i]
 			if r.Start >= ln.End {
 				break
 			}
@@ -258,7 +328,9 @@ func (p *Paragraph) buildLine(ln *Line, cut bool, ell int) {
 			if lo >= hi {
 				continue
 			}
-			ln.Styles = append(ln.Styles, LineStyle{Start: lo - ln.Start, End: hi - ln.Start, Style: r.Style, Run: i})
+			st := LineStyle{Start: lo - ln.Start, End: hi - ln.Start, Style: r.Style, Run: i, Object: r.Object}
+			st.PadStart, st.PadEnd = r.pads(lo, hi)
+			ln.Styles = append(ln.Styles, st)
 		}
 	}
 	if cut {
@@ -268,6 +340,10 @@ func (p *Paragraph) buildLine(ln *Line, cut bool, ell int) {
 	}
 	sc := p.scale()
 	for _, st := range ln.Styles {
+		if st.Object != nil {
+			ln.Ascent, ln.Descent = max(ln.Ascent, st.Object.Ascent), max(ln.Descent, st.Object.Descent)
+			continue
+		}
 		m := st.Style.Face(sc).Metrics()
 		ln.Ascent, ln.Descent = max(ln.Ascent, m.HAscent/sc), max(ln.Descent, m.HDescent/sc)
 	}
