@@ -43,7 +43,8 @@ func (s CornerShape) Exponent() float64 {
 }
 
 // CornerShapeKey holds the shape the subtree below it rounds corners in,
-// CornerRound by default.
+// CornerRound by default. Set it with Provide or WithEnv: it is read as a
+// widget paints; see Canvas.CornerShape.
 var CornerShapeKey = NewEnvKey[CornerShape]("corner shape")
 
 // Corners is the radius of each corner of a rectangle, in logical pixels,
@@ -96,8 +97,14 @@ func (c *Canvas) WithCornerShape(s CornerShape) *Canvas {
 }
 
 // CornerShape reports the shape c rounds corners in: the one
-// WithCornerShape gave it, else the CornerShapeKey of the Env the widget
-// painting now was laid out in.
+// WithCornerShape gave it, else the CornerShapeKey of the Env in force as
+// the widget paints, which Provide, WithEnv or a theme above it put there.
+//
+// That is the Env the widget was laid out in unless a widget between
+// changed the Env it handed its child's Layout: paint has no Env passed
+// down, so a change made that way is not in force when the child paints.
+// A widget that sets a shape for what is below it wraps it in Provide or
+// WithEnv, as it does for any value its children read while painting.
 func (c *Canvas) CornerShape() CornerShape {
 	if c != nil && c.cornerSet {
 		return c.corner
