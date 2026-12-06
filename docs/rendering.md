@@ -331,7 +331,7 @@ bubble := ggui.Corners{TopLeft: 18, TopRight: 18, BottomRight: 4, BottomLeft: 18
 dst.ShadowRounded(r, bubble, shadow)
 dst.FillRounded(r, bubble, fill)
 dst.StrokeRounded(r, bubble, 1, line)
-dst.ClipRounded(r, bubble.Inset(1), paintContent)
+dst.ClipRounded(r.Grow(-1), bubble.Inset(1), paintContent) // inside the border
 ```
 
 A radius is at most half the rectangle's shorter side, where two corners meet

@@ -176,7 +176,7 @@ func (c *Canvas) FillCircle(center Point, radius float64, col color.Color) {
 		return
 	}
 	// A circle is a rounded rectangle whose corner is its own half size,
-	// and round in whatever shape c rounds corners in.
+	// and a circle whatever shape c rounds corners in.
 	c.shade(r, render.Uniform(c.px(radius)), 0, col)
 }
 
