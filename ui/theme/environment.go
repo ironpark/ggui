@@ -89,6 +89,7 @@ func applyThemeEnv(env ggui.Env, applied *Theme) ggui.Env {
 		With(TitleKey, applied.Title).With(HeadingKey, applied.Heading).With(LabelKey, applied.Label).
 		With(CaptionKey, applied.Caption).With(MonoKey, applied.Mono).
 		With(ggui.BackgroundKey, applied.Bg).With(ggui.SpacingKey, applied.Space).
+		With(ggui.CornerShapeKey, applied.CornerShape).
 		With(ggui.EditorStyleKey, ggui.EditorStyle{Muted: applied.MutedFg, Selection: applied.Selection}).
 		With(ggui.ScrollStyleKey, ggui.ScrollStyle{Color: applied.Border, HoverColor: applied.MutedFg, Thickness: 7, HoverThickness: 7, Margin: 1, Duration: applied.MotionFast}).
 		With(ggui.PopupDurationKey, applied.MotionOverlay)

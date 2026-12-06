@@ -88,6 +88,12 @@ type Theme struct {
 	RadiusSm float64 // rounded-md, 0.8: rows and pills inside a rounded container
 	RadiusLg float64 // rounded-xl, 1.4: cards and dialogs
 	RadiusXl float64 // rounded-2xl, 1.8: toasts
+	// CornerShape is the curve every radius above is drawn along, CSS's
+	// corner-shape: ggui.CornerRound, a circle's arc, by default, and
+	// ggui.CornerSquircle for the softer corner of a superellipse. The
+	// theme's subtree takes it through ggui.CornerShapeKey, so a control,
+	// its border, focus ring, shadow and clip change together.
+	CornerShape ggui.CornerShape
 
 	Space       float64 // the unit gaps and padding are multiples of
 	BorderWidth float64 // the line Box.Border and the controls draw

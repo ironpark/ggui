@@ -35,3 +35,13 @@ included, nor is anything that only they use.
 - A face's glyph extents are cached in pages of 256 glyphs, each made when
   one of its glyphs is first measured, rather than a slot for every glyph
   of the font as the face is made.
+- `harfbuzz`'s `propagateAttachmentOffsets` returns for a glyph attached to
+  one before the buffer's first, as HarfBuzz's unsigned index makes it.
+  Upstream's signed index read `pos[-1]` and panicked on a combining mark
+  shaped at the start of a run: text that begins with an Arabic mark, set
+  in a font whose fallback draws the mark.
+- `harfbuzz`'s `Buffer.reverseRange` reverses the positions only when the
+  buffer has one for each glyph, as HarfBuzz does once it has positions.
+  Upstream reversed both always and sliced `Pos` past its end when morx
+  reversed a buffer it had inserted glyphs into: Bengali such as "ঢ়ূ" set
+  in an AAT font, which macOS's own is.

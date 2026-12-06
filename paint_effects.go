@@ -50,6 +50,11 @@ func (c *Canvas) Blur(r Rect, sigma float64, paint func(dst *Canvas)) {
 // first frame a window paints one in goes without it, and the window paints
 // into a backbuffer while they last.
 func (c *Canvas) BackdropBlur(r Rect, radius, sigma float64) {
+	c.BackdropBlurRounded(r, AllCorners(radius), sigma)
+}
+
+// BackdropBlurRounded is BackdropBlur with a radius for each corner.
+func (c *Canvas) BackdropBlurRounded(r Rect, k Corners, sigma float64) {
 	if c == nil || !(sigma > 0) || math.IsInf(sigma, 0) {
 		return
 	}
@@ -79,8 +84,8 @@ func (c *Canvas) BackdropBlur(r Rect, radius, sigma float64) {
 		backdrop.DrawImage(c.Image.SubImage(area).(*ggfx.Image), op)
 		c.blurImage(backdrop, c.px(sigma), true)
 		part := backdrop.SubImage(target).(*ggfx.Image)
-		if radius > 0 {
-			c.maskRoundRect(part, r, radius)
+		if !k.IsZero() {
+			c.maskRounded(part, r, k)
 			return
 		}
 		op = &ggfx.DrawImageOptions{}
@@ -128,7 +133,8 @@ func (c *Canvas) blurImage(src *ggfx.Image, sigma float64, clampEdge bool) {
 
 // ShadowStyle describes an outer, rounded-rectangle shadow in logical pixels.
 // Blur is the feather distance on either side of the edge, not Gaussian sigma.
-// Positive Spread grows the silhouette; negative Spread shrinks it. Nil Color
+// Positive Spread grows the silhouette and the radius of its rounded corners;
+// negative Spread shrinks them, and a square corner stays square. Nil Color
 // disables the shadow. Shadows do not change layout or pointer hit regions.
 type ShadowStyle struct {
 	Offset       Point
@@ -136,62 +142,64 @@ type ShadowStyle struct {
 	Color        color.Color
 }
 
-func (c *Canvas) shadowGeometry(r Rect, radius float64, s ShadowStyle) (render.Shadow, bool) {
-	for _, v := range [...]float64{r.Origin.X, r.Origin.Y, r.Size.W, r.Size.H, radius, s.Offset.X, s.Offset.Y, s.Blur, s.Spread, c.Scale()} {
+// shadowGeometry is the silhouette s casts behind r rounded as k says, in
+// c's pixels, and false when it is not one or c shows none of it.
+func (c *Canvas) shadowGeometry(r Rect, k Corners, s ShadowStyle) (render.Field, bool) {
+	for _, v := range [...]float64{r.Origin.X, r.Origin.Y, r.Size.W, r.Size.H, k.TopLeft, k.TopRight, k.BottomRight, k.BottomLeft, s.Offset.X, s.Offset.Y, s.Blur, s.Spread, c.Scale()} {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return render.Shadow{}, false
+			return render.Field{}, false
 		}
 	}
 	if r.Size.W <= 0 || r.Size.H <= 0 {
-		return render.Shadow{}, false
+		return render.Field{}, false
 	}
 	w, h := r.Size.W+2*s.Spread, r.Size.H+2*s.Spread
 	if w <= 0 || h <= 0 {
-		return render.Shadow{}, false
+		return render.Field{}, false
 	}
 	scale := c.Scale()
-	feather := max(max(s.Blur, 0)*scale, .5)
 	center := r.Origin.Add(s.Offset).Add(Pt(r.Size.W/2, r.Size.H/2))
-	cx, cy := c.px(center.X), c.px(center.Y)
-	hw, hh := w*scale/2, h*scale/2
-	// Clip before converting to integers: large offscreen shadows need no large
-	// intermediate texture or unbounded draw quad.
-	bounds, ok := render.Bounds(c.Image.Bounds(), cx, cy, hw, hh, feather)
-	if !ok {
-		return render.Shadow{}, false
+	f := render.Field{
+		Centre: Pt(c.px(center.X), c.px(center.Y)),
+		Axis:   Pt(1, 0),
+		Half:   Sz(w*scale/2, h*scale/2),
+		// A corner never exceeds half the rect and grows with the spread;
+		// drawn, it never exceeds half the silhouette either.
+		Corners: c.rounding(k).Fit(Sz(r.Size.W*scale/2, r.Size.H*scale/2)).Grown(s.Spread * scale),
+		Feather: max(max(s.Blur, 0)*scale, render.Feather),
 	}
-	// The corner never exceeds half the rect, grows with the spread and, once
-	// scaled, never exceeds half the silhouette.
-	corner := max(min(max(radius, 0), r.Size.W/2, r.Size.H/2)+s.Spread, 0)
-	return render.Shadow{
-		Bounds:  bounds,
-		Centre:  Pt(cx, cy),
-		Half:    Sz(hw, hh),
-		Radius:  float32(min(corner*scale, hw, hh)),
-		Feather: float32(feather),
-	}, true
+	// An offscreen shadow, however large, is no quad at all.
+	if _, _, _, _, ok := f.Extent(c.Image.Bounds()); !ok {
+		return render.Field{}, false
+	}
+	return f, true
 }
 
 // Shadow draws a soft rounded-rectangle silhouette behind a surface. Paint the
-// surface afterward. It uses one shared shader, one DrawTrianglesShader call,
-// and no intermediate images or CPU rasterization. This distance-field feather
-// approximates UI shadows; it is not an image blur. Parent clipping is respected.
+// surface afterward. It is drawn by the shader that fills the surface, in the
+// draw call of the shapes around it, with no intermediate images or CPU
+// rasterization. This distance-field feather approximates UI shadows; it is
+// not an image blur. Parent clipping is respected.
 func (c *Canvas) Shadow(r Rect, radius float64, s ShadowStyle) {
+	c.ShadowRounded(r, AllCorners(radius), s)
+}
+
+// ShadowRounded is Shadow with a radius for each corner.
+func (c *Canvas) ShadowRounded(r Rect, k Corners, s ShadowStyle) {
 	if c == nil || c.Image == nil || s.Color == nil {
 		return
 	}
-	tint := render.Premul(s.Color)
-	if tint[3] == 0 {
+	if _, _, _, alpha := s.Color.RGBA(); alpha == 0 {
 		return
 	}
 	// Seen or not, the shadow is where the widget painting draws, as far
 	// past r as it spreads and blurs.
 	c.fs().drew(Rct(r.Origin.Add(s.Offset), r.Size), max(s.Spread, 0)+max(s.Blur, 0)+1)
-	g, ok := c.shadowGeometry(r, radius, s)
+	f, ok := c.shadowGeometry(r, k, s)
 	if !ok {
 		return
 	}
-	render.DrawShadow(c.Image, g, tint)
+	render.Shade(c.Image, f, s.Color)
 }
 
 // FadeEdges paints paint into a layer over r and draws it with its ends

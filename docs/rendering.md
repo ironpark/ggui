@@ -317,6 +317,46 @@ dst.Layer(ggui.LayerOptions{Fade: 1 - opacity}, func(layer *ggui.Canvas) {
 corners for a whole subtree, built the same way over a layer that covers `r`
 alone. For a single image, `ImageOptions.Radius` is cheaper.
 
+### Rounded corners
+
+Every rounded shape is drawn from one signed distance field, so the layers
+of a surface keep one silhouette: `FillRoundRect`, `StrokeRoundRect`,
+`FillGradientRoundRect`, `Shadow`, `ClipRoundRect`, `BackdropBlur` and
+`ImageOptions.Radius` round the same corner the same way, and a border's
+outer edge is the outline its fill is filled to. Each takes one radius; its
+`...Rounded` twin takes a `ggui.Corners`, a radius for each corner:
+
+```go
+bubble := ggui.Corners{TopLeft: 18, TopRight: 18, BottomRight: 4, BottomLeft: 18}
+dst.ShadowRounded(r, bubble, shadow)
+dst.FillRounded(r, bubble, fill)
+dst.StrokeRounded(r, bubble, 1, line)
+dst.ClipRounded(r.Grow(-1), bubble.Inset(1), paintContent) // inside the border
+```
+
+A radius is at most half the rectangle's shorter side, where two corners meet
+in a semicircle. That is CSS's rule for a single radius; corners that CSS
+would let overlap past it, a leaf drawn as `100% 0`, are drawn at that limit.
+
+The curve a corner follows is the Canvas's `CornerShape`, CSS's
+`corner-shape`: `ggui.CornerRound`, a circle's arc, or `ggui.CornerSquircle`,
+the superellipse CSS calls `squircle`, with `ggui.Superellipse(k)` for the
+ones between and beyond. It comes from the Env, `ggui.CornerShapeKey`, which a
+theme sets for everything under it (`Theme.CornerShape`), so a control, its
+border, its focus ring, its shadow and its clip change shape together and no
+widget asks. `dst.WithCornerShape(s)` returns a Canvas that rounds in `s`
+whatever the Env says, for what one widget draws. `FillCircle` is a circle in
+any shape, and a `Path` is the path it was built as; `CornerShape.Exponent`
+is the superellipse's n, for a path of your own that is to curve as corners
+do. A `Box`'s dashed border follows the shape as its solid one does.
+
+A superellipse has no distance in closed form, so a squircle's edge is its
+implicit curve over the length of its gradient: exact on the outline and
+within a fraction of a pixel across an antialiased edge or a border. All of
+it rides on the vertices of four quads, one to a corner, so rounded shapes of
+any radius and shape, their borders and their shadows still share one draw
+call.
+
 The images belong to the window, not to the widget. Layers painted one after
 another reuse one image and nested layers take one each, and a layer for a
 rounded clip clears and composites only the part it covers; at the end of a frame
@@ -361,6 +401,29 @@ tree paints it the same way. `ClipOval` and `ClipPath`, and `dst.ClipOval(r, pai
 and `dst.ClipPath(path, paint)`, cut a subtree to a shape with antialiased
 edges; input outside the shape does not reach the child. `Path.Contains` and
 `Path.Bounds` answer the same questions for a path of your own.
+`dst.StrokePath` cuts a line's ends square; `dst.StrokePathStyle(path,
+ggui.StrokeStyle{Width: 3, Cap: ggui.CapRound}, col)` rounds them, as the end
+of a progress arc is.
+
+`widget.Mask(shape, fill)` and `dst.Mask(r, mask, content)` show one thing
+through the shape of another: `fill` appears only where `shape` paints, by
+as much as it is opaque there, whatever its colours. That fills what can be
+drawn but not described as a path or a rounded rectangle, text above all:
+
+```go
+// Text filled with a gradient, still read and selected as text.
+widget.Mask(widget.Text("Thinking").Weight(ggui.WeightSemibold),
+	widget.Box().Gradient(ggui.LinearGradient(0, ggui.Stops(mint, sky)...)))
+
+// A stroke drawn in a gradient: the ring of a progress dial.
+dst.Mask(r, func(m *ggui.Canvas) { m.StrokePathStyle(arc, ring, color.White) },
+	func(d *ggui.Canvas) { d.FillGradientRect(r, ggui.SweepGradient(stops...)) })
+```
+
+Both are painted into layers the size of the masked area, so mask a line of
+text or an icon, not a page; a shape that has a clip of its own is cheaper
+clipped by that. Hit regions and semantics are where either part registered
+them.
 
 `Blur` and `dst.Blur(r, sigma, paint)` blur a subtree by a Gaussian of sigma
 logical pixels. `BackdropBlur` and `dst.BackdropBlur(r, radius, sigma)` blur

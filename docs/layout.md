@@ -261,6 +261,36 @@ widget.RichText(
 ).MaxLines(2)
 ```
 
+A span has a box, as an inline element has in CSS. `Background` fills it,
+`Border(w, c)` draws a line just inside its edge, `Radius` rounds it, and
+`Pad(x, y)` puts space around the text inside it: `x` before and after the
+span, which the line makes room for and breaks around, and `y` above and
+below, which leaves the line's height alone. A bare `Background` reaches a
+little past its text and is rounded a little, which suits a highlight; with
+`Pad` and `Radius` it is a chip:
+
+```go
+widget.Span("go test ./...").Font(mono).Pad(6, 1).Radius(5).Background(theme.Muted).Border(1, theme.Border)
+```
+
+A padded span that wraps keeps its padding where it starts and where it
+ends, and its box is open at the line break, square and without a border
+across the cut, as CSS slices an inline box.
+
+`WidgetSpan(w)` sets a widget in the line as a word of it: the caret that
+blinks where streamed text ends, an icon, a chip with a button in it. The
+line makes room for the widget's own size and wraps around it as around a
+letter; a widget with a baseline sits on the line's, one without is centred on
+the text's height, and the line grows for one taller than its text. Keep the
+widget and pass the same one each time the spans are rebuilt.
+
+```go
+caret := widget.Box().Size(2, 16).Fill(theme.Primary)
+widget.RichText().BindSpans(ggui.Derived(func() []widget.TextSpan {
+	return []widget.TextSpan{widget.Span(reply.Get()), widget.WidgetSpan(caret)}
+}))
+```
+
 ### Selectable text
 
 `.Selectable()` on a `Text` or a `RichText` lets the reader select and copy:

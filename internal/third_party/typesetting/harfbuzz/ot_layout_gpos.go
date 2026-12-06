@@ -60,7 +60,9 @@ func propagateAttachmentOffsets(pos []GlyphPosition, i int, direction Direction)
 
 	j := i + int(chain)
 
-	if j >= len(pos) {
+	// HarfBuzz compares j as an unsigned, which a glyph attached to one
+	// before the buffer's first wraps past its length.
+	if j < 0 || j >= len(pos) {
 		return
 	}
 

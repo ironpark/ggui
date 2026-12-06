@@ -686,13 +686,21 @@ func (b *Buffer) reverseRange(start, end int) {
 		return
 	}
 	info := b.Info[start:end]
-	pos := b.Pos[start:end]
 	L := len(info)
-	_ = pos[L-1] // BCE
 	for i := L/2 - 1; i >= 0; i-- {
 		opp := L - 1 - i
 		info[i], info[opp] = info[opp], info[i]
-		pos[i], pos[opp] = pos[opp], pos[i] // same length
+	}
+	// HarfBuzz reverses the positions only once the buffer has them. Before
+	// position() Pos is as long as the text was when it was allocated,
+	// which the glyphs morx inserts outgrow, and holds nothing yet.
+	if len(b.Pos) != len(b.Info) {
+		return
+	}
+	pos := b.Pos[start:end]
+	for i := L/2 - 1; i >= 0; i-- {
+		opp := L - 1 - i
+		pos[i], pos[opp] = pos[opp], pos[i]
 	}
 }
 

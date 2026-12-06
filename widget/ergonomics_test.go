@@ -316,22 +316,24 @@ func TestBoxDashedRoundedAndSharpBorder(t *testing.T) {
 	defer p.Close()
 	p.Draw(img)
 
-	if box.deco == nil || !box.deco.dashBuilt {
+	if box.deco == nil || box.deco.dashes.key == (dashKey{}) || box.deco.dashes.whole {
 		t.Fatal("dashed border path was not built")
 	}
 	// Inset centerline is (12, 12) size 116x56.
 	wantInset := ggui.Rct(ggui.Pt(12, 12), ggui.Sz(116, 56))
-	if got := box.deco.dashPath.Bounds(); math.Abs(got.Origin.X-wantInset.Origin.X) > 0.5 ||
+	if got := box.deco.dashes.path.Bounds(); math.Abs(got.Origin.X-wantInset.Origin.X) > 0.5 ||
 		math.Abs(got.Origin.Y-wantInset.Origin.Y) > 0.5 ||
 		math.Abs(got.Size.W-wantInset.Size.W) > 0.5 ||
 		math.Abs(got.Size.H-wantInset.Size.H) > 0.5 {
 		t.Fatalf("sharp dashPath.Bounds() = %+v, want ~%+v", got, wantInset)
 	}
 
-	// Steady frame reuses the built dashed path without rebuilding.
+	// A steady frame strokes the path it has: one emptied behind the box's
+	// back stays empty until what the dashes are built from changes.
+	box.deco.dashes.path.Reset()
 	p.Draw(img)
-	if !box.deco.dashBuilt {
-		t.Fatal("steady frame invalidated dashBuilt")
+	if got := box.deco.dashes.path.Bounds(); got != (ggui.Rect{}) {
+		t.Fatalf("a steady frame built the dashes again: %+v", got)
 	}
 
 	// Rounded dashed border: changing Radius + Dashed rebuilds the path and
@@ -341,20 +343,20 @@ func TestBoxDashedRoundedAndSharpBorder(t *testing.T) {
 	propP.Frame()
 	beforeLayouts := *layouts
 	box.Radius(18).Dashed(10, 8)
-	if box.deco.dashBuilt {
-		t.Fatal("Dashed setter did not mark dashPath dirty")
-	}
 	propP.Frame()
 	if *layouts == beforeLayouts {
 		t.Fatal("Dashed property change was not tracked by property.Watch")
 	}
 	p.Draw(img)
-	if !box.deco.dashBuilt || box.deco.dashRadius != 16 {
-		t.Fatalf("rounded dashBuilt=%v dashRadius=%v, want true, 16", box.deco.dashBuilt, box.deco.dashRadius)
+	if key := box.deco.dashes.key; key.corners.Radii != [4]float64{18, 18, 18, 18} || key.dash != 10 || key.gap != 8 {
+		t.Fatalf("the dashes were built from %+v, want the new radius of 18 and dashes of 10 and 8", key)
+	}
+	if got := box.deco.dashes.path.Bounds(); math.Abs(got.Size.W-wantInset.Size.W) > 0.5 || math.Abs(got.Size.H-wantInset.Size.H) > 0.5 {
+		t.Fatalf("the dashes built for the new radius span %+v, want ~%+v", got, wantInset)
 	}
 	// On an unclosed path without sharp corners, (12, 12) lies outside the
 	// rounded corner arc centered at (28, 28) with radius 16 (distance 22.6 > 16).
-	if box.deco.dashPath.Contains(ggui.Pt(12.5, 12.5)) {
+	if box.deco.dashes.path.Contains(ggui.Pt(12.5, 12.5)) {
 		t.Fatal("rounded dashPath unexpectedly included sharp corner (12.5, 12.5)")
 	}
 
@@ -583,23 +585,37 @@ func TestWrappersAutoFocusShortcutFadeEdgesSemantics(t *testing.T) {
 	})
 }
 
+// The dashes of a border lie in the border whatever a box is asked for:
+// along the middle of it, so nowhere outside the box, and nowhere at all
+// rather than at a point that is not a number.
 func FuzzBoxDashedBorderGeometry(f *testing.F) {
-	f.Add(120.0, 60.0, 12.0, 2.0, 8.0, 6.0)
-	f.Add(10.0, 10.0, 100.0, 1.0, 0.001, 0.001)
-	f.Add(0.0, 50.0, -5.0, 4.0, math.NaN(), 4.0)
-	f.Add(300.0, 80.0, 24.0, 3.0, 20.0, math.Inf(1))
+	f.Add(120.0, 60.0, 12.0, 12.0, 2.0, 8.0, 6.0, 0.0)
+	f.Add(10.0, 10.0, 100.0, 0.0, 1.0, 0.001, 0.001, 1.0)
+	f.Add(0.0, 50.0, -5.0, 9.0, 4.0, math.NaN(), 4.0, 0.0)
+	f.Add(300.0, 80.0, 24.0, 40.0, 3.0, 20.0, math.Inf(1), 1.0)
+	f.Add(90.0, 90.0, 45.0, 3.0, 30.0, 7.0, 5.0, 5.0)
+	f.Add(64.0, 48.0, 8.0, 24.0, 16.0, 4.0, 4.0, math.Inf(1))
 
 	red := color.NRGBA{R: 255, A: 255}
-	f.Fuzz(func(t *testing.T, w, h, radius, border, dash, gap float64) {
-		box := Box().Size(w, h).Radius(radius).Border(border, red).Dashed(dash, gap)
+	f.Fuzz(func(t *testing.T, w, h, radius, other, border, dash, gap, shape float64) {
+		// Two radii, on opposite corners, so that corners differ.
+		corners := ggui.Corners{TopLeft: radius, TopRight: other, BottomRight: radius, BottomLeft: other}
+		box := Box().Size(w, h).Corners(corners).Border(border, red).Dashed(dash, gap)
 		sz := box.Layout(ggui.Loose(ggui.Sz(500, 500)), ggui.Env{})
+		at := ggui.Rct(ggui.Pt(3, 5), sz)
 		var dst ggui.Canvas
-		box.Paint(&dst, ggui.Rct(ggui.Pt(0, 0), sz))
-		if box.deco != nil && box.deco.dashBuilt {
-			b := box.deco.dashPath.Bounds()
-			if math.IsNaN(b.Origin.X) || math.IsNaN(b.Origin.Y) || math.IsNaN(b.Size.W) || math.IsNaN(b.Size.H) {
-				t.Fatalf("dashPath produced NaN bounds: %+v", b)
-			}
+		box.Paint(dst.WithCornerShape(ggui.CornerShape(shape)), at)
+		if box.deco == nil {
+			return
+		}
+		b := box.deco.dashes.path.Bounds()
+		if math.IsNaN(b.Origin.X) || math.IsNaN(b.Origin.Y) || math.IsNaN(b.Size.W) || math.IsNaN(b.Size.H) {
+			t.Fatalf("dashes with bounds that are not numbers: %+v", b)
+		}
+		const slack = 1e-6
+		if b != (ggui.Rect{}) && (b.Origin.X < at.Origin.X-slack || b.Origin.Y < at.Origin.Y-slack ||
+			b.Origin.X+b.Size.W > at.Origin.X+at.Size.W+slack || b.Origin.Y+b.Size.H > at.Origin.Y+at.Size.H+slack) {
+			t.Fatalf("dashes at %+v leave the box at %+v", b, at)
 		}
 	})
 }

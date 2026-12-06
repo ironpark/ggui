@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
+	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/property"
@@ -21,7 +22,7 @@ type BoxWidget struct {
 	props       property.Owner
 	fill        shownColor
 	deco        *boxDeco // shadows and gradient, made when one is first set
-	radius      float64
+	corners     ggui.Corners
 	borderWidth float64
 	borderColor shownColor
 
@@ -43,10 +44,7 @@ type boxDeco struct {
 	shownGradient ggui.Gradient      // gradient with its colors resolved
 
 	dash, dashGap float64
-	dashPath      ggui.Path
-	dashRect      ggui.Rect
-	dashRadius    float64
-	dashBuilt     bool
+	dashes        dashedBorder
 
 	// paintClipped paints the child at childAt; it is made once, when
 	// Clip is first called, so a clipped Paint makes no closure.
@@ -143,9 +141,15 @@ func (b *BoxWidget) Shadow(styles ...ggui.ShadowStyle) *BoxWidget {
 	return b
 }
 
-// Radius rounds the corners of the fill and border.
-func (b *BoxWidget) Radius(r float64) *BoxWidget {
-	b.radius = r
+// Radius rounds the corners of the fill and border, and of the shadows,
+// gradient and Clip with them, in the shape the Env's ggui.CornerShapeKey
+// names.
+func (b *BoxWidget) Radius(r float64) *BoxWidget { return b.Corners(ggui.AllCorners(r)) }
+
+// Corners is Radius with a radius for each corner: a bubble with one tight
+// corner, a sheet rounded at the top alone.
+func (b *BoxWidget) Corners(k ggui.Corners) *BoxWidget {
+	b.corners = k
 	return b
 }
 
@@ -170,8 +174,10 @@ func (b *BoxWidget) Border(w float64, c color.Color) *BoxWidget {
 }
 
 // Dashed strokes the border with dashes of length dash separated by gap
-// logical pixels along straight edges and rounded corners. A non-positive dash
-// draws a solid border.
+// logical pixels, along its straight edges and round its corners in the
+// shape they are rounded in. Both are stretched or squeezed a little so
+// that a whole number of them goes round. A non-positive dash draws a solid
+// border.
 func (b *BoxWidget) Dashed(dash, gap float64) *BoxWidget {
 	if math.IsNaN(dash) || dash < 0 {
 		dash = 0
@@ -186,7 +192,6 @@ func (b *BoxWidget) Dashed(dash, gap float64) *BoxWidget {
 	defer property.Watch(&b.props, &d.dash)()
 	defer property.Watch(&b.props, &d.dashGap)()
 	d.dash, d.dashGap = dash, gap
-	d.dashBuilt = false
 	return b
 }
 
@@ -290,18 +295,18 @@ func (b *BoxWidget) Baseline() (float64, bool) { return baselineAt(b.child, b.pa
 func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if b.deco != nil {
 		for _, s := range b.deco.shownShadows {
-			dst.Shadow(r, b.radius, s)
+			dst.ShadowRounded(r, b.corners, s)
 		}
 	}
-	dst.FillRoundRect(r, b.radius, b.fill.shown)
+	dst.FillRounded(r, b.corners, b.fill.shown)
 	if b.deco != nil {
-		dst.FillGradientRoundRect(r, b.radius, b.deco.shownGradient)
+		dst.FillGradientRounded(r, b.corners, b.deco.shownGradient)
 	}
 	if b.borderWidth > 0 {
 		if b.deco != nil && b.deco.dash > 0 {
 			b.paintDashedBorder(dst, r)
 		} else {
-			dst.StrokeRoundRect(r, b.radius, b.borderWidth, b.borderColor.shown)
+			dst.StrokeRounded(r, b.corners, b.borderWidth, b.borderColor.shown)
 		}
 	}
 	if b.child == nil {
@@ -315,12 +320,12 @@ func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	bw := b.borderWidth
 	inner := ggui.Rct(r.Origin.Add(ggui.Pt(bw, bw)), ggui.Sz(max(r.Size.W-2*bw, 0), max(r.Size.H-2*bw, 0)))
 	b.deco.childAt = at
-	dst.ClipRoundRect(inner, max(min(b.radius-bw, inner.Size.W/2, inner.Size.H/2), 0), b.deco.paintClipped)
+	dst.ClipRounded(inner, b.corners.Inset(bw), b.deco.paintClipped)
 }
 
 // InspectFields implements inspect.Fielder.
 func (b *BoxWidget) InspectFields() []inspect.Field {
-	out := []inspect.Field{{Key: "Box style"}, {Key: "background", Value: inspect.Color(b.fill.shown)}, {Key: "border", Value: inspect.Num(b.borderWidth) + " px " + inspect.Color(b.borderColor.shown)}, {Key: "radius", Value: inspect.Num(b.radius) + " px", Number: true}, {Key: "padding", Value: fmt.Sprintf("%s %s %s %s", inspect.Num(b.padding.Top), inspect.Num(b.padding.Right), inspect.Num(b.padding.Bottom), inspect.Num(b.padding.Left)), Number: true}}
+	out := []inspect.Field{{Key: "Box style"}, {Key: "background", Value: inspect.Color(b.fill.shown)}, {Key: "border", Value: inspect.Num(b.borderWidth) + " px " + inspect.Color(b.borderColor.shown)}, {Key: "radius", Value: b.inspectRadius(), Number: true}, {Key: "padding", Value: fmt.Sprintf("%s %s %s %s", inspect.Num(b.padding.Top), inspect.Num(b.padding.Right), inspect.Num(b.padding.Bottom), inspect.Num(b.padding.Left)), Number: true}}
 	if b.width > 0 {
 		out = append(out, inspect.Field{Key: "fixed width", Value: inspect.Num(b.width) + " px", Number: true})
 	}
@@ -365,123 +370,114 @@ func (b *BoxWidget) paintDashedBorder(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	if bw >= r.Size.W || bw >= r.Size.H || d.dashGap <= 0 {
-		dst.StrokeRoundRect(r, b.radius, bw, col)
+		dst.StrokeRounded(r, b.corners, bw, col)
 		return
 	}
-	rad := b.radius
-	if math.IsNaN(rad) {
-		rad = 0
+	half := ggui.Sz(r.Size.W/2, r.Size.H/2)
+	k := render.Corners{Radii: [4]float64{b.corners.TopLeft, b.corners.TopRight, b.corners.BottomRight, b.corners.BottomLeft}, Exponent: render.RoundExponent}
+	if !k.Square() {
+		k.Exponent = dst.CornerShape().Exponent()
 	}
-	inset := ggui.Rct(r.Origin.Add(ggui.Pt(bw/2, bw/2)), ggui.Sz(r.Size.W-bw, r.Size.H-bw))
-	cr := max(min(rad-bw/2, inset.Size.W/2, inset.Size.H/2), 0)
-	topLen := max(inset.Size.W-2*cr, 0)
-	sideLen := max(inset.Size.H-2*cr, 0)
-	arcLen := 0.5 * math.Pi * cr
-	perim := 2*topLen + 2*sideLen + 4*arcLen
-	if !(perim > 0) || math.IsInf(perim, 0) {
+	key := dashKey{rect: r, corners: k.Fit(half), width: bw, dash: d.dash, gap: d.dashGap}
+	if d.dashes.key != key {
+		// The dashes run down the middle of the band the solid border
+		// fills, which is the same line whatever shape rounds the corners.
+		d.dashes.line = key.corners.Contour(d.dashes.line[:0], r.Center(), half, bw/2)
+		d.dashes.key, d.dashes.whole = key, !dashAlong(&d.dashes.path, d.dashes.line, d.dash, d.dashGap)
+	}
+	if d.dashes.whole {
+		dst.StrokeRounded(r, b.corners, bw, col)
 		return
 	}
-	if perim <= d.dash {
-		dst.StrokeRoundRect(r, rad, bw, col)
-		return
-	}
-	const maxDashSegments = 4096
-	if !math.IsInf(d.dashGap, 1) && perim/(d.dash+d.dashGap) > maxDashSegments {
-		dst.StrokeRoundRect(r, rad, bw, col)
-		return
-	}
-	if !d.dashBuilt || d.dashRect != inset || d.dashRadius != cr {
-		buildDashedRoundRect(&d.dashPath, inset, cr, d.dash, d.dashGap, topLen, sideLen, arcLen, perim)
-		d.dashRect, d.dashRadius, d.dashBuilt = inset, cr, true
-	}
-	dst.StrokePath(&d.dashPath, bw, col)
+	dst.StrokePath(&d.dashes.path, bw, col)
 }
 
-type dashSeg struct {
-	arc            bool
-	len            float64
-	x0, y0, x1, y1 float64
-}
-
-func (s dashSeg) pointAt(dist, cr float64) (float64, float64) {
-	if s.arc {
-		a := s.x1 + dist/cr
-		return s.x0 + cr*math.Cos(a), s.y0 + cr*math.Sin(a)
+// inspectRadius is the radius the inspector shows: one when every corner
+// shares it, else each from the top left clockwise.
+func (b *BoxWidget) inspectRadius() string {
+	if r, ok := b.corners.Uniform(); ok {
+		return inspect.Num(r) + " px"
 	}
-	t := dist / s.len
-	return s.x0 + (s.x1-s.x0)*t, s.y0 + (s.y1-s.y0)*t
+	return fmt.Sprintf("%s %s %s %s px", inspect.Num(b.corners.TopLeft), inspect.Num(b.corners.TopRight), inspect.Num(b.corners.BottomRight), inspect.Num(b.corners.BottomLeft))
 }
 
-func buildDashedRoundRect(p *ggui.Path, r ggui.Rect, cr, rawDash, rawGap, topLen, sideLen, arcLen, perim float64) {
+// dashedBorder is the dashes of a border as last painted: the path they
+// are stroked along, built again only when what it was built from changes.
+type dashedBorder struct {
+	key   dashKey
+	line  []ggui.Point // the middle of the border all the way round
+	path  ggui.Path    // the dashes along line
+	whole bool         // the border is not one to dash and is drawn solid
+}
+
+// dashKey is what a border's dashes are built from: the box, its corners
+// as they are drawn, the border's width and the dashes asked for.
+type dashKey struct {
+	rect      ggui.Rect
+	corners   render.Corners
+	width     float64
+	dash, gap float64
+}
+
+// maxDashes is the most dashes a border is cut into; one that would take
+// more, whose dashes are too fine to see apart, is drawn solid.
+const maxDashes = 4096
+
+// dashAlong builds in p the dashes of the closed line through pts, from
+// its first point: each rawDash long and rawGap from the next, both
+// stretched or squeezed alike so that a whole number goes round. An
+// infinite gap leaves the one dash. It reports false, and builds nothing,
+// for a line that is not dashed: one no longer than a dash, or one of more
+// than maxDashes.
+func dashAlong(p *ggui.Path, pts []ggui.Point, rawDash, rawGap float64) bool {
 	p.Reset()
-	dash, gap := rawDash, rawGap
-	if math.IsInf(rawGap, 1) {
-		dash, gap = min(rawDash, perim), perim
-	} else {
+	length := 0.0
+	for i, a := range pts {
+		b := pts[(i+1)%len(pts)]
+		length += math.Hypot(b.X-a.X, b.Y-a.Y)
+	}
+	if !(length > rawDash) || math.IsInf(length, 0) {
+		return false
+	}
+	dash, gap := rawDash, length
+	if !math.IsInf(rawGap, 1) {
 		period := rawDash + rawGap
-		n := max(1, int(math.Round(perim/period)))
-		scale := perim / (float64(n) * period)
+		if length/period > maxDashes {
+			return false
+		}
+		scale := length / (math.Max(1, math.Round(length/period)) * period)
 		dash, gap = rawDash*scale, rawGap*scale
 	}
 
-	x0, y0 := r.Origin.X, r.Origin.Y
-	x1, y1 := x0+r.Size.W, y0+r.Size.H
-	segs := [8]dashSeg{
-		{len: topLen, x0: x0 + cr, y0: y0, x1: x1 - cr, y1: y0},
-		{arc: true, len: arcLen, x0: x1 - cr, y0: y0 + cr, x1: -math.Pi / 2},
-		{len: sideLen, x0: x1, y0: y0 + cr, x1: x1, y1: y1 - cr},
-		{arc: true, len: arcLen, x0: x1 - cr, y0: y1 - cr, x1: 0},
-		{len: topLen, x0: x1 - cr, y0: y1, x1: x0 + cr, y1: y1},
-		{arc: true, len: arcLen, x0: x0 + cr, y0: y1 - cr, x1: math.Pi / 2},
-		{len: sideLen, x0: x0, y0: y1 - cr, x1: x0, y1: y0 + cr},
-		{arc: true, len: arcLen, x0: x0 + cr, y0: y0 + cr, x1: math.Pi},
-	}
-
-	drawing, started := true, false
-	rem := dash
-	for _, sg := range segs {
-		if sg.len <= 1e-9 {
+	// left is how much of the dash or gap being walked is still to go.
+	drawing, started, left := true, false, dash
+	for i, a := range pts {
+		b := pts[(i+1)%len(pts)]
+		run := math.Hypot(b.X-a.X, b.Y-a.Y)
+		if run <= 1e-9 {
 			continue
 		}
-		pos := 0.0
-		for pos < sg.len-1e-9 {
-			if rem <= 1e-9 {
+		at := func(dist float64) (float64, float64) {
+			t := dist / run
+			return a.X + (b.X-a.X)*t, a.Y + (b.Y-a.Y)*t
+		}
+		for pos := 0.0; pos < run-1e-9; {
+			if left <= 1e-9 {
 				drawing = !drawing
-				rem = xutil.Pick(drawing, dash, gap)
-				if !drawing {
-					started = false
-				}
+				left = xutil.Pick(drawing, dash, gap)
+				started = false
 			}
-			step := min(rem, sg.len-pos)
-			next := pos + step
+			step := min(left, run-pos)
 			if drawing {
 				if !started {
-					px, py := sg.pointAt(pos, cr)
-					p.MoveTo(px, py)
+					p.MoveTo(at(pos))
 					started = true
 				}
-				if sg.arc {
-					cubicArcTo(p, sg.x0, sg.y0, cr, sg.x1+pos/cr, sg.x1+next/cr)
-				} else {
-					ex, ey := sg.pointAt(next, cr)
-					p.LineTo(ex, ey)
-				}
+				p.LineTo(at(pos + step))
 			}
-			pos = next
-			rem -= step
+			pos += step
+			left -= step
 		}
 	}
-}
-
-func cubicArcTo(p *ggui.Path, cx, cy, r, a0, a1 float64) {
-	sweep := a1 - a0
-	if math.Abs(sweep) <= 1e-9 {
-		return
-	}
-	k := 4.0 / 3 * math.Tan(sweep/4) * r
-	c0, s0 := math.Cos(a0), math.Sin(a0)
-	c1, s1 := math.Cos(a1), math.Sin(a1)
-	x0, y0 := cx+r*c0, cy+r*s0
-	x1, y1 := cx+r*c1, cy+r*s1
-	p.CubicTo(x0-k*s0, y0+k*c0, x1+k*s1, y1-k*c1, x1, y1)
+	return true
 }

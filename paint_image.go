@@ -183,5 +183,5 @@ func (c *Canvas) shadeImage(img *ggfx.Image, r, at Rect, o ImageOptions) {
 			Custom0: float32(d.X * scale), Custom1: float32(d.Y * scale),
 		}
 	}
-	render.RoundRectImage(c.Image, img, vs, Sz(r.Size.W*scale/2, r.Size.H*scale/2), o.Radius*scale, o.Pixelated)
+	render.RoundRectImage(c.Image, img, vs, Sz(r.Size.W*scale/2, r.Size.H*scale/2), c.rounding(AllCorners(o.Radius)), o.Pixelated)
 }
