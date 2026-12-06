@@ -121,6 +121,40 @@ func (b *BackdropBlurWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 }
 
+// MaskWidget shows a fill through the shape of what another widget paints.
+// Build one with Mask.
+type MaskWidget struct {
+	shape, fill ggui.Widget
+}
+
+// Mask shows fill only where shape paints, and by as much as shape is
+// opaque there, whatever its colours: fill takes the alpha of shape. It is
+// how text is filled with a gradient, or anything else that can be painted:
+//
+//	widget.Mask(widget.Text("Thinking").Weight(ggui.WeightSemibold), widget.Box().Gradient(sheen))
+//
+// The widget is laid out as shape is, and fill is given the same space.
+// What either registers for input or a screen reader is where it painted
+// it: text that is the shape is still read as text. Both are painted into
+// Layers the size of the widget, so mask what is small, a line of text or
+// an icon, not a page.
+func Mask(shape, fill ggui.Widget) *MaskWidget { return &MaskWidget{shape: shape, fill: fill} }
+
+// Baseline implements Baseliner: the shape's.
+func (m *MaskWidget) Baseline() (float64, bool) { return ggui.BaselineOf(m.shape) }
+
+// Layout implements Widget.
+func (m *MaskWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	size := m.shape.Layout(c, env)
+	m.fill.Layout(ggui.Tight(size), env)
+	return size
+}
+
+// Paint implements Widget.
+func (m *MaskWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Mask(r, func(dst *ggui.Canvas) { dst.Paint(m.shape, r) }, func(dst *ggui.Canvas) { dst.Paint(m.fill, r) })
+}
+
 // OpacityWidget paints its child as a whole at an opacity: overlapping parts
 // of the child do not show through each other, as they would if each were
 // faded on its own. Build one with Opacity.

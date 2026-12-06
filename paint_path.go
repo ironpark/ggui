@@ -171,13 +171,48 @@ func (c *Canvas) FillPath(path *Path, col color.Color) {
 	vector.FillPath(c.Image, path.device(c.Scale()), nil, pathOptions(col))
 }
 
-// StrokePath strokes an outline with round joins and a logical pixel width.
+// LineCap is how the ends of a stroked line are drawn.
+type LineCap int
+
+const (
+	// CapButt cuts the line square at its end points, so that lines drawn
+	// end to end join up.
+	CapButt LineCap = iota
+	// CapRound ends the line in a semicircle about each end point: the end
+	// of a progress arc, a tick or a hand-drawn stroke.
+	CapRound
+	// CapSquare cuts the line square half its width past each end point.
+	CapSquare
+)
+
+// StrokeStyle says how StrokePathStyle draws a line: its logical Width and
+// how its ends are capped. Its corners are round.
+type StrokeStyle struct {
+	Width float64
+	Cap   LineCap
+}
+
+// StrokePath strokes an outline with round joins and a logical pixel width,
+// its ends cut square where they are.
 func (c *Canvas) StrokePath(path *Path, width float64, col color.Color) {
-	if c == nil || c.Image == nil || path == nil || col == nil || width <= 0 {
+	c.StrokePathStyle(path, StrokeStyle{Width: width}, col)
+}
+
+// StrokePathStyle is StrokePath with the line's ends capped as s says.
+func (c *Canvas) StrokePathStyle(path *Path, s StrokeStyle, col color.Color) {
+	if c == nil || c.Image == nil || path == nil || col == nil || !(s.Width > 0) {
 		return
 	}
-	c.drewPath(path, width/2)
-	vector.StrokePath(c.Image, path.device(c.Scale()), &vector.StrokeOptions{Width: c.Px(width), LineJoin: vector.LineJoinRound}, pathOptions(col))
+	lineCap, reach := vector.LineCapButt, s.Width/2
+	switch s.Cap {
+	case CapRound:
+		lineCap = vector.LineCapRound
+	case CapSquare:
+		// A square end's corners lie further from the line than its sides.
+		lineCap, reach = vector.LineCapSquare, s.Width/math.Sqrt2
+	}
+	c.drewPath(path, reach)
+	vector.StrokePath(c.Image, path.device(c.Scale()), &vector.StrokeOptions{Width: c.Px(s.Width), LineJoin: vector.LineJoinRound, LineCap: lineCap}, pathOptions(col))
 }
 
 // FillPathGradient fills a path with a vertical premultiplied color gradient
@@ -328,6 +363,31 @@ func (c *Canvas) ClipOval(r Rect, paint func(dst *Canvas)) {
 	}, paint)
 }
 
+// Mask paints content and shows it only where mask painted, and by as much
+// as mask is opaque there: content is multiplied by the alpha of what mask
+// draws, whatever its colour. It is the way to fill a shape that can be
+// drawn but not described: text filled with a gradient or crossed by a
+// highlight, a photo showing through a row of glyphs.
+//
+//	dst.Mask(r, func(m *ggui.Canvas) { m.Paint(title, r) },
+//		func(d *ggui.Canvas) { d.FillGradientRect(r, gradient) })
+//
+// Both paint on a Canvas like c's, clipped to r, each into a Layer covering
+// what of r shows. Hit regions and semantics are where either registered
+// them, clipped to r as a rectangle. A shape that has a clip of its own,
+// ClipRoundRect, ClipOval or ClipPath, is cheaper clipped by that.
+func (c *Canvas) Mask(r Rect, mask, content func(dst *Canvas)) {
+	clip := c.Clip(r)
+	if clip == nil || clip.Image == nil || clip.Image.Bounds().Empty() {
+		// Nothing to draw into: what they register is still registered,
+		// in the order drawing paints them.
+		content(clip)
+		mask(clip)
+		return
+	}
+	clip.masked(mask, content)
+}
+
 // clipShape clips paint to bounds as a Rect and, within it, to the shape
 // inside tests and drawMask fills in white on a Canvas like c's.
 func (c *Canvas) clipShape(bounds Rect, inside func(Point) bool, drawMask func(*Canvas), paint func(*Canvas)) {
@@ -341,16 +401,22 @@ func (c *Canvas) clipShape(bounds Rect, inside func(Point) bool, drawMask func(*
 		paint(shaped)
 		return
 	}
-	shaped.layer(shaped.Image.Bounds(), paint, func(img *ggfx.Image) {
-		shaped.scratch(img.Bounds(), func(mask *ggfx.Image) {
-			drawMask(shaped.into(mask))
+	shaped.masked(drawMask, paint)
+}
+
+// masked paints content into a layer over all that c shows and draws it
+// onto c where mask, painted into a second one, is opaque.
+func (c *Canvas) masked(mask, content func(*Canvas)) {
+	c.layer(c.Image.Bounds(), content, func(img *ggfx.Image) {
+		c.scratch(img.Bounds(), func(m *ggfx.Image) {
+			mask(c.into(m))
 			// The mask keeps the layer where it is opaque.
 			op := &ggfx.DrawImageOptions{Blend: ggfx.BlendSourceIn}
 			op.GeoM.Translate(float64(img.Bounds().Min.X), float64(img.Bounds().Min.Y))
-			mask.DrawImage(img, op)
+			m.DrawImage(img, op)
 			op = &ggfx.DrawImageOptions{}
-			op.GeoM.Translate(float64(mask.Bounds().Min.X), float64(mask.Bounds().Min.Y))
-			shaped.Image.DrawImage(mask, op)
+			op.GeoM.Translate(float64(m.Bounds().Min.X), float64(m.Bounds().Min.Y))
+			c.Image.DrawImage(m, op)
 		})
 	})
 }
