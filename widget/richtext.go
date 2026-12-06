@@ -382,7 +382,8 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			if sp.onTap != nil {
 				l := &spanLink{w: t, span: i}
 				l.Role = ggui.RoleLink
-				l.SetName(xutil.Pick(sp.name != "", sp.name, sp.text))
+				// A widget's span has no text to be named by.
+				l.SetName(xutil.Pick(sp.name != "", sp.name, t.plain(sp.text)))
 				t.links = append(t.links, l)
 			}
 		}
@@ -505,11 +506,7 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	case p.Text != "" && !dst.Named(r):
 		// A widget in the line describes itself; the paragraph is read
 		// as the text around it.
-		name := p.Text
-		if t.hasObjects {
-			name = strings.ReplaceAll(name, paragraph.ObjectText, "")
-		}
-		dst.Node(r, ggui.SemanticsNode{Role: roleOr(t.role, ggui.RoleText), Name: name}, described)
+		dst.Node(r, ggui.SemanticsNode{Role: roleOr(t.role, ggui.RoleText), Name: t.plain(p.Text)}, described)
 	default:
 		described(dst)
 	}
@@ -592,7 +589,10 @@ func (t *RichTextWidget) paintBoxes(dst *ggui.Canvas, r ggui.Rect, ln *paragraph
 		left, right := true, true
 		if box.padSet {
 			before, after, above = pc.Before, pc.After, box.padY
-			starts, ends := ln.Start+pc.Start == run.Start, ln.Start+pc.End == run.End
+			// Where the run starts and ends as the line shows it, which
+			// the padding is at: a line break after its last spaces
+			// leaves it whole on the line before.
+			starts, ends := pc.Start == st.Start && st.Starts, pc.End == st.End && st.Ends
 			left, right = xutil.Pick(pc.RTL, ends, starts), xutil.Pick(pc.RTL, starts, ends)
 		}
 		radius := xutil.Pick(box.radiusSet, box.radius, rs.Size*0.2)
@@ -746,8 +746,47 @@ func (t *TextWidget) Selectable() *TextWidget {
 // when nothing is selected.
 func (t *RichTextWidget) Selection() (lo, hi int) { return t.ed.Selection() }
 
-// SelectedText returns the selected text.
-func (t *RichTextWidget) SelectedText() string { return t.ed.Selected() }
+// SelectedText returns the selected text: what is read and copied, without
+// the widgets set in it.
+func (t *RichTextWidget) SelectedText() string { return t.plain(t.ed.Selected()) }
+
+// plain is s, the paragraph's text or a part of it, without the character
+// that stands in it for each WidgetSpan: a widget is no text to read or
+// copy, and describes itself.
+func (t *RichTextWidget) plain(s string) string {
+	if !t.hasObjects {
+		return s
+	}
+	return strings.ReplaceAll(s, paragraph.ObjectText, "")
+}
+
+// plainOffset maps the byte offset b in the paragraph's text to the same
+// place in what plain returns for it.
+func (t *RichTextWidget) plainOffset(b int) int {
+	if !t.hasObjects {
+		return b
+	}
+	return b - len(paragraph.ObjectText)*strings.Count(t.para.Text[:b], paragraph.ObjectText)
+}
+
+// textOffset maps the byte offset n in the plain text back to the
+// paragraph's, before a widget that stands there: the inverse of
+// plainOffset.
+func (t *RichTextWidget) textOffset(n int) int {
+	if !t.hasObjects {
+		return n
+	}
+	s, i := t.para.Text, 0
+	for n > 0 && i < len(s) {
+		if strings.HasPrefix(s[i:], paragraph.ObjectText) {
+			i += len(paragraph.ObjectText)
+			continue
+		}
+		i++
+		n--
+	}
+	return i
+}
 
 // layoutRich lays a Selectable Text out as a one-span RichText in style,
 // the Text's own merged onto the one it inherits.
@@ -768,10 +807,10 @@ func (t *RichTextWidget) Describe() ggui.SemanticsNode {
 	lo, hi := t.ed.Selection()
 	return ggui.SemanticsNode{
 		Role:     roleOr(t.role, ggui.RoleText),
-		Name:     t.para.Text,
+		Name:     t.plain(t.para.Text),
 		Actions:  ggui.ActionFocus | ggui.ActionSetSelection,
-		SelStart: lo,
-		SelEnd:   hi,
+		SelStart: t.plainOffset(lo),
+		SelEnd:   t.plainOffset(hi),
 	}
 }
 
@@ -780,8 +819,8 @@ func (t *RichTextWidget) Act(a ggui.Action) bool {
 	if a.Kind != ggui.ActionSetSelection || !t.selectable {
 		return false
 	}
-	t.ed.MoveTo(a.SelStart, false)
-	t.ed.MoveTo(a.SelEnd, true)
+	t.ed.MoveTo(t.textOffset(a.SelStart), false)
+	t.ed.MoveTo(t.textOffset(a.SelEnd), true)
 	return true
 }
 
@@ -860,7 +899,7 @@ func (t *RichTextWidget) clipboardKey(k ggui.KeyboardKey) {
 			ggui.CurrentClipboard().Write(sel)
 		}
 	case t.ed.HasSelection():
-		ggui.CurrentClipboard().Write(t.ed.Selected())
+		ggui.CurrentClipboard().Write(t.SelectedText())
 	}
 }
 

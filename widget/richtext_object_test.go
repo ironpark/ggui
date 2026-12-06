@@ -106,3 +106,30 @@ type growing struct{ size *ggui.Size }
 
 func (g growing) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(*g.size) }
 func (growing) Paint(*ggui.Canvas, ggui.Rect)                     {}
+
+// A widget set in selectable text is no text of it: what is selected,
+// copied and read leaves out the character that holds the widget's place,
+// and a screen reader's offsets are into the text it was given.
+func TestAWidgetSpanIsLeftOutOfSelectedAndReadText(t *testing.T) {
+	var at ggui.Rect
+	rich := RichText(Span("Thinking"), WidgetSpan(spy{size: ggui.Sz(9, 12), painted: &at}), Span(" hard")).Size(14).Selectable()
+	p := ggui.NewProbe(rich, ggui.Sz(300, 60))
+	defer p.Close()
+	p.Frame()
+	rich.ed.SelectAll()
+	if got := rich.SelectedText(); got != "Thinking hard" {
+		t.Fatalf("the selected text is %q, want it without the widget's place", got)
+	}
+	d := rich.Describe()
+	if d.Name != "Thinking hard" || d.SelStart != 0 || d.SelEnd != len("Thinking hard") {
+		t.Fatalf("read as %q selected %d:%d, want the text alone, all of it selected", d.Name, d.SelStart, d.SelEnd)
+	}
+	// A screen reader selects " hard", which is past the widget.
+	rich.Act(ggui.Action{Kind: ggui.ActionSetSelection, SelStart: len("Thinking"), SelEnd: len("Thinking hard")})
+	if got := rich.SelectedText(); got != " hard" {
+		t.Fatalf("the screen reader selected %q, want \" hard\"", got)
+	}
+	if d := rich.Describe(); d.SelStart != len("Thinking") || d.SelEnd != len("Thinking hard") {
+		t.Fatalf("the selection is read back as %d:%d", d.SelStart, d.SelEnd)
+	}
+}

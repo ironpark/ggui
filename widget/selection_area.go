@@ -79,7 +79,7 @@ func (a *SelectionAreaWidget) SelectedText() string {
 	var parts []string
 	for _, t := range a.texts {
 		if t.ed.HasSelection() {
-			parts = append(parts, t.ed.Selected())
+			parts = append(parts, t.SelectedText())
 		}
 	}
 	return strings.Join(parts, "\n")
