@@ -481,3 +481,28 @@ func TestReplaceKeepsNoTextBefore(t *testing.T) {
 	}
 	t.Fatal("the text before the last Replace is still alive")
 }
+
+// A "\r\n" is one line break: an offset between its two bytes, as a
+// selection set from outside or a text changed under the caret can give,
+// snaps back to its start, so no caret stands inside it and nothing typed
+// or composed there parts the two.
+func TestSnapKeepsOutOfACRLF(t *testing.T) {
+	e := &Editor{Text: "a\r\nb\n\rc\r"}
+	for at, want := range map[int]int{0: 0, 1: 1, 2: 1, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 99: 8} {
+		if got := e.Snap(at); got != want {
+			t.Errorf("offset %d snaps to %d, want %d", at, got, want)
+		}
+	}
+	e.MoveTo(2, false)
+	e.Replace("x")
+	if e.Text != "ax\r\nb\n\rc\r" {
+		t.Fatalf("typing at an offset inside the break gave %q", e.Text)
+	}
+	// A text set under a caret that then falls inside a break.
+	e = &Editor{Text: "abx"}
+	e.MoveTo(2, false)
+	e.SetText("a\r\nb")
+	if e.Caret != 1 || e.Anchor != 1 {
+		t.Fatalf("the caret is at %d and %d after the text changed under it, want 1", e.Anchor, e.Caret)
+	}
+}

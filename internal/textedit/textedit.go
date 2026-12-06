@@ -210,10 +210,15 @@ func (e *Editor) SetText(s string) {
 	e.Anchor, e.Caret = e.Snap(e.Anchor), e.Snap(e.Caret)
 }
 
-// Snap clamps i into the text and back to the start of the rune it is in.
+// Snap clamps i into the text and back to the start of the rune it is in,
+// or of the "\r\n" it is in: the two are one line break, which no caret
+// stands inside and no edit splits.
 func (e *Editor) Snap(i int) int {
 	i = min(max(i, 0), len(e.Text))
 	for i > 0 && i < len(e.Text) && !utf8.RuneStart(e.Text[i]) {
+		i--
+	}
+	if i > 0 && i < len(e.Text) && e.Text[i] == '\n' && e.Text[i-1] == '\r' {
 		i--
 	}
 	return i
