@@ -173,6 +173,36 @@ func Lines(s string) iter.Seq2[int, string] {
 	}
 }
 
+// OneLine is s for a surface that shows one line, a label or a field of a
+// single line: each hard line break is a space, which is what joining the
+// lines would leave between them, and what is measured, drawn and cut
+// short is then the same line. s without a line break comes back as it is.
+//
+// The space is as long in bytes as the break it stands for, a no-break
+// space for "\r\n" and U+0085 and an en space for U+2028 and U+2029, so a
+// byte offset in s is the same offset in the line, and a grapheme of one a
+// grapheme of the other.
+func OneLine(s string) string {
+	at, n := grapheme.NextLineBreak(s, 0)
+	if n == 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	from := 0
+	for ; n > 0; at, n = grapheme.NextLineBreak(s, from) {
+		b.WriteString(s[from:at])
+		b.WriteString(lineSpaces[n-1])
+		from = at + n
+	}
+	b.WriteString(s[from:])
+	return b.String()
+}
+
+// lineSpaces are the spaces OneLine puts for a line break of one, two and
+// three bytes.
+var lineSpaces = [...]string{" ", "\u00a0", "\u2002"}
+
 // LineCount returns how many hard lines s has: one more than its line
 // breaks.
 func LineCount(s string) int {

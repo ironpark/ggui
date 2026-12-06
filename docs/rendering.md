@@ -79,6 +79,11 @@ at)`; `dst.TextStyleWidth` measures it. `dst.DrawText(s, font, size, at,
 col)` is the same without a weight. Text that wraps, can be selected
 or must be read by a screen reader is a `Text` painted as a child.
 
+Each of these draws and measures one line. A line break in the string is a
+space to all of them, so the width measured is the width drawn; text of
+several lines is drawn a line to a call, split with `ggui.HardLines(s)`,
+which ends a line where a `Text` does.
+
 A widget that draws on `dst.Image` itself, through ggfx or a text engine,
 asks `dst.Draws(r, reach)` before each piece it draws, a line of glyphs
 say: it notes `r`, and `reach` around it, as where the widget draws, which a

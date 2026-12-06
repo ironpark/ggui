@@ -3,6 +3,7 @@ package ggui
 import (
 	"image"
 	"image/color"
+	"iter"
 	"math"
 	"slices"
 
@@ -465,6 +466,11 @@ func (c *Canvas) freeLayers() {
 // Layout kept from Env.ResolveText, so the label follows the theme; text
 // that wraps, selects or is read by a screen reader is a Text painted with
 // Canvas.Paint.
+//
+// A line break in s is drawn as a space, here and by every method that
+// draws or measures a line: DrawTextStyle, DrawTextCells, TextWidth,
+// TextStyleWidth and FitText take the same s to be the same line. Draw
+// lines of text one to a call, as HardLines splits them.
 func (c *Canvas) DrawText(s string, font *Font, size float64, at Point, col color.Color) {
 	if c == nil || c.Image == nil || col == nil || s == "" {
 		return
@@ -472,7 +478,7 @@ func (c *Canvas) DrawText(s string, font *Font, size float64, at Point, col colo
 	if font == nil {
 		font = fallbackFont()
 	}
-	c.drawTextFace(s, font.face(c.px(size), 0), at, col)
+	c.drawTextFace(textlayout.OneLine(s), font.face(c.px(size), 0), at, col)
 }
 
 // TextWidth measures s as DrawText would draw it, in logical pixels.
@@ -480,7 +486,7 @@ func (c *Canvas) TextWidth(s string, font *Font, size float64) float64 {
 	if font == nil {
 		font = fallbackFont()
 	}
-	return c.dp(textlayout.Width(s, font.face(c.px(size), 0)))
+	return c.dp(textlayout.Width(textlayout.OneLine(s), font.face(c.px(size), 0)))
 }
 
 // DrawTextStyle is DrawText in a whole TextStyle: its Font, Size, Color
@@ -492,7 +498,7 @@ func (c *Canvas) DrawTextStyle(s string, st TextStyle, at Point) {
 		return
 	}
 	st = st.resolved()
-	c.drawTextFace(s, st.face(c.Scale()), at, st.Color)
+	c.drawTextFace(textlayout.OneLine(s), st.face(c.Scale()), at, st.Color)
 }
 
 var theTextGlyphsPool = xutil.Pool[*[]text.LazyGlyph]{
@@ -574,6 +580,8 @@ func (c *Canvas) DrawTextCells(s string, st TextStyle, at Point, cellW float64) 
 	if c == nil || c.Image == nil || s == "" {
 		return
 	}
+	// A line break takes a cell, as the space it is drawn as.
+	s = textlayout.OneLine(s)
 	st = st.resolved()
 	// A terminal draws a run per row and colour every frame, each a string
 	// of its own: the run's graphemes, glyphs, shifts and images are kept
@@ -682,17 +690,35 @@ func cellShifts(dst []float64, bounds []int, glyphs []text.LazyGlyph, x0, cell f
 // pixels.
 func (c *Canvas) TextStyleWidth(s string, st TextStyle) float64 {
 	st = st.resolved()
-	return c.dp(textlayout.Width(s, st.face(c.Scale())))
+	return c.dp(textlayout.Width(textlayout.OneLine(s), st.face(c.Scale())))
 }
 
 // FitText returns s as it fits in width at size, cut with "…" when it is
-// too wide: what Text's Ellipsis draws, for a widget drawing its own.
+// too wide: what Text's Ellipsis draws, for a widget drawing its own. s
+// that fits comes back as it is, its line breaks with it, which DrawText
+// draws as the spaces they were measured as; cut short, it is the line
+// DrawText would draw, with those spaces in it.
 func (c *Canvas) FitText(s string, font *Font, size, width float64) string {
 	if font == nil {
 		font = fallbackFont()
 	}
-	return textlayout.Ellipsize(s, font.face(c.px(size), 0), c.px(width), false)
+	line := textlayout.OneLine(s)
+	if fit := textlayout.Ellipsize(line, font.face(c.px(size), 0), c.px(width), false); fit != line {
+		return fit
+	}
+	return s
 }
+
+// HardLines yields the lines of s as text is broken into them, each
+// without its line break, and the byte offset in s where it starts: one
+// empty line for an empty s, and an empty last line after a line break
+// that ends s. A line ends at "\n", "\r\n", "\r", "\v", "\f", U+0085,
+// U+2028 and U+2029, the breaks of UAX #14, as a Text or a multiline
+// TextInput ends it: a widget that draws lines of its own with DrawText,
+// or numbers them, splits its text here and has the lines they have.
+// Splitting on "\n" alone leaves the other breaks inside a line, where
+// DrawText draws them as spaces.
+func HardLines(s string) iter.Seq2[int, string] { return textlayout.Lines(s) }
 
 // Physical is r in the pixels of Image, for an Overlay that keeps an image
 // of its own the size of what it draws.
