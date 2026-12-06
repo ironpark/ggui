@@ -5,7 +5,6 @@ import (
 	"image/color"
 	"maps"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -111,7 +110,9 @@ func (c *CodeBlockWidget) Wrap(wrap bool) *CodeBlockWidget {
 	return c
 }
 
-// LineStyles decorates 1-based source lines. Indices are independent of StartLine;
+// LineStyles decorates 1-based source lines, as ggui.HardLines splits the
+// code into them: a line ends at every line break, a "\r\n" once, as it
+// does in the text shown. Indices are independent of StartLine;
 // missing entries are normal. The map is copied. Added and removed lines have
 // visible + and − markers as well as tinted backgrounds and accessible labels.
 func (c *CodeBlockWidget) LineStyles(styles map[int]CodeLineStyle) *CodeBlockWidget {
@@ -586,11 +587,11 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	// Every line uses the same font metrics. A paragraph omits the final line's
 	// leading; adding it back gives the next logical line's exact top offset.
 	b.leading = resolved.Size*resolved.LineHeight - b.lineH
-	sourceLines := strings.Split(c.laidCode, "\n")
-	// A "\r\n" ends one line, as the text breaks it: its "\r" is no line
-	// of its own for the line before it to be measured with.
-	for i := range sourceLines[:len(sourceLines)-1] {
-		sourceLines[i] = strings.TrimSuffix(sourceLines[i], "\r")
+	// The lines the text shows: it breaks at every line break, a "\r\n"
+	// once, and each is a line to number and to style.
+	var sourceLines []string
+	for _, line := range ggui.HardLines(c.laidCode) {
+		sourceLines = append(sourceLines, line)
 	}
 	for len(b.lines) < len(sourceLines) {
 		b.lines = append(b.lines, codeBlockLine{number: widget.Text("").NoWrap().Align(1), marker: widget.Text("").NoWrap()})
