@@ -115,9 +115,15 @@ func (t *TextInputWidget) measureRuns() []ggui.TextRun {
 			width = t.prefixWidths(sp)
 			w = width(sp.End)
 		}
-		run := ggui.TextRun{Start: sp.Start, End: sp.End, Rect: ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, h))}
-		for b := sp.Start; ; b = textedit.NextRune(t.ed.Text, b) {
-			run.Stops = append(run.Stops, ggui.TextStop{Byte: b, X: width(b)})
+		// In the offsets of the text as it is read, the Value: a field
+		// of one line reads a line break as the space it shows, so the
+		// bytes of a longer break are one stop there.
+		run := ggui.TextRun{Start: t.toDisplay(sp.Start), End: t.toDisplay(sp.End), Rect: ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, h))}
+		for b, last := sp.Start, -1; ; b = textedit.NextRune(t.ed.Text, b) {
+			if at := t.toDisplay(b); at != last {
+				run.Stops = append(run.Stops, ggui.TextStop{Byte: at, X: width(b)})
+				last = at
+			}
 			if b >= sp.End {
 				break
 			}

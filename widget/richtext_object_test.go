@@ -133,3 +133,58 @@ func TestAWidgetSpanIsLeftOutOfSelectedAndReadText(t *testing.T) {
 		t.Fatalf("the selection is read back as %d:%d", d.SelStart, d.SelEnd)
 	}
 }
+
+// The padding of a WidgetSpan is part of what the line carries for it: the
+// paragraph is wider by it on both sides and its line taller by it above
+// and below, the widget is painted inside it at its own size, and a tap on
+// the padding is a tap on the span.
+func TestAWidgetSpansPaddingIsPartOfItsBox(t *testing.T) {
+	var at ggui.Rect
+	loose := ggui.Loose(ggui.Sz(1000, 1000))
+	bare := RichText(Span("ab "), WidgetSpan(spy{size: ggui.Sz(40, 50), painted: &at})).Size(14)
+	tapped := 0
+	padded := RichText(Span("ab "), WidgetSpan(spy{size: ggui.Sz(40, 50), painted: &at}).Pad(6, 4).OnTap(func() { tapped++ })).Size(14)
+	a, b := bare.Layout(loose, ggui.Env{}), padded.Layout(loose, ggui.Env{})
+	if got, want := b.W, a.W+12; math.Abs(got-want) > 1e-6 {
+		t.Fatalf("the padded paragraph is %v wide, want %v: the bare one's and 6 on either side", got, want)
+	}
+	if got, want := b.H, a.H+8; math.Abs(got-want) > 1e-6 {
+		t.Fatalf("the padded paragraph is %v tall, want %v: the bare one's and 4 above and below", got, want)
+	}
+	p := ggui.NewProbe(Row(padded), ggui.Sz(300, 100))
+	defer p.Close()
+	p.Frame()
+	in := ggui.Rct(at.Origin.Sub(padded.rect.Origin), at.Size)
+	if in.Size != ggui.Sz(40, 50) {
+		t.Fatalf("the widget was painted %v, want its own size", in.Size)
+	}
+	if math.Abs(in.Origin.X-(a.W-40+6)) > 1e-6 || math.Abs(in.Origin.Y-4) > 1e-6 {
+		t.Fatalf("the widget was painted at %v, want it 6 and 4 inside its box, which starts at %v", in.Origin, a.W-40)
+	}
+	// In the padding, beside the widget and above it.
+	p.Click(ggui.Pt(at.Origin.X-3, at.Center().Y))
+	p.Click(ggui.Pt(at.Center().X, at.Origin.Y-2))
+	if tapped != 2 {
+		t.Fatalf("taps on the span's padding ran its OnTap %d times, want 2", tapped)
+	}
+	// A change of the padding is a change of the line.
+	padded.Spans(Span("ab "), WidgetSpan(spy{size: ggui.Sz(40, 50), painted: &at}).Pad(6, 10))
+	if got, want := padded.Layout(loose, ggui.Env{}).H, a.H+20; math.Abs(got-want) > 1e-6 {
+		t.Fatalf("with 10 above and below the paragraph is %v tall, want %v", got, want)
+	}
+}
+
+// Lines that each hold a tall widget are set clear of one another.
+func TestLinesOfTallWidgetSpansDoNotOverlap(t *testing.T) {
+	var a, b ggui.Rect
+	rich := RichText(WidgetSpan(spy{size: ggui.Sz(40, 50), painted: &a}), Span("\n"), WidgetSpan(spy{size: ggui.Sz(40, 50), painted: &b})).Size(14).LineHeight(1.4)
+	p := ggui.NewProbe(Column(rich), ggui.Sz(300, 200))
+	defer p.Close()
+	p.Frame()
+	if b.Origin.Y < a.Origin.Y+a.Size.H-1e-6 {
+		t.Fatalf("the widget on the second line, at %v, starts above the end of the first, %v", b, a)
+	}
+	if a.Origin.Y < rich.rect.Origin.Y-1e-6 || b.Origin.Y+b.Size.H > rich.rect.Origin.Y+rich.rect.Size.H+1e-6 {
+		t.Fatalf("the widgets at %v and %v reach outside their paragraph, %v", a, b, rich.rect)
+	}
+}

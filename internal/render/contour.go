@@ -13,10 +13,15 @@ import (
 // top right corner, with points close enough along a curve that a stroke
 // over them shows no corners of its own.
 //
-// The line is a level set of the field Shade draws, corner_distance's, so
-// what is stroked along it lies in the band a Field's Stroke fills whatever
-// the corners' radii and Exponent. A corner whose radius depth reaches is
-// square, as the inner edge of a border wider than the radius is.
+// The line is a level set of the estimate corner_distance makes of a
+// corner's distance, so what is stroked along it lies in the band a
+// Field's Stroke fills whatever the corners' radii and Exponent. It stays
+// that curve deep in a corner too, where corner_distance holds its
+// estimate to the square corner's distance and the band's inner edge is
+// square: a stroke about the curve still reaches the band's rounded outer
+// edge, which one about a line with that corner in it would fall short
+// of. A corner whose radius depth reaches is square, as the inner edge of
+// a border wider than the radius is.
 func (k Corners) Contour(pts []layout.Point, centre layout.Point, half layout.Size, depth float64) []layout.Point {
 	k = k.Fit(half)
 	// The corners as the line meets them, each with the side of the centre

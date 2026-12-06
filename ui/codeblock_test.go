@@ -207,10 +207,11 @@ func TestCodeBlockWrappedDiffGutterAlignsAndCopiesSource(t *testing.T) {
 	}
 }
 
-// Code with "\r\n" line ends is numbered and marked line for line as the
-// same code with "\n": the "\r" is part of the break, and no line of its
-// own that the line before it is measured with.
-func TestCodeBlockNumbersCRLFLinesAsLFLines(t *testing.T) {
+// Code is numbered and marked line for line as its text shows it: with
+// "\r\n" or any other line break for its line ends as with "\n". A break
+// the text ends a line at and the gutter does not left one number beside
+// two lines.
+func TestCodeBlockNumbersTheLinesItsTextShows(t *testing.T) {
 	t.Parallel()
 	styles := map[int]ui.CodeLineStyle{1: ui.CodeLineHighlighted, 2: ui.CodeLineAdded, 3: ui.CodeLineRemoved}
 	rows := func(code string) (text, first, added, removed ggui.Rect) {
@@ -222,9 +223,11 @@ func TestCodeBlockNumbersCRLFLinesAsLFLines(t *testing.T) {
 			node(t, sem, ggui.RoleText, "Added line 2").Full, node(t, sem, ggui.RoleText, "Removed line 3").Full
 	}
 	text, first, added, removed := rows("one\ntwo\nthree\n")
-	crText, crFirst, crAdded, crRemoved := rows("one\r\ntwo\r\nthree\r\n")
-	if crText.Size.H != text.Size.H || crFirst != first || crAdded != added || crRemoved != removed {
-		t.Fatalf("with CRLF the code is %v and its lines at %v, %v and %v; with LF %v and %v, %v and %v",
-			crText, crFirst, crAdded, crRemoved, text, first, added, removed)
+	for _, brk := range []string{"\r\n", "\r", "\v", "\f", "\u0085", "\u2028", "\u2029"} {
+		gotText, gotFirst, gotAdded, gotRemoved := rows("one" + brk + "two" + brk + "three" + brk)
+		if gotText.Size.H != text.Size.H || gotFirst != first || gotAdded != added || gotRemoved != removed {
+			t.Fatalf("with %q the code is %v and its lines at %v, %v and %v; with LF %v and %v, %v and %v",
+				brk, gotText, gotFirst, gotAdded, gotRemoved, text, first, added, removed)
+		}
 	}
 }

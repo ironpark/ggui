@@ -370,6 +370,11 @@ func (t *TextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		}
 		t.ime.Confirm()
 		t.clicks.Press(&t.ed, ggui.ClockTime(), ev.Pos, t.indexAt, ev.Mods.Shift)
+		if !t.multiline && t.clicks.Count() >= 3 {
+			// The line of a single-line field is all of its text,
+			// whatever line breaks its value holds.
+			t.ed.SelectAll()
+		}
 		t.freeScroll = false
 		t.blink = ggui.Now()
 		return true

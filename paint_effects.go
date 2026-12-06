@@ -85,7 +85,7 @@ func (c *Canvas) BackdropBlurRounded(r Rect, k Corners, sigma float64) {
 		c.blurImage(backdrop, c.px(sigma), true)
 		part := backdrop.SubImage(target).(*ggfx.Image)
 		if !k.IsZero() {
-			c.maskRounded(part, r, k)
+			c.maskRounded(part, r, k, 0)
 			return
 		}
 		op = &ggfx.DrawImageOptions{}

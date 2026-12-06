@@ -79,6 +79,11 @@ at)`; `dst.TextStyleWidth` measures it. `dst.DrawText(s, font, size, at,
 col)` is the same without a weight. Text that wraps, can be selected
 or must be read by a screen reader is a `Text` painted as a child.
 
+Each of these draws and measures one line. A line break in the string is a
+space to all of them, so the width measured is the width drawn; text of
+several lines is drawn a line to a call, split with `ggui.HardLines(s)`,
+which ends a line where a `Text` does.
+
 A widget that draws on `dst.Image` itself, through ggfx or a text engine,
 asks `dst.Draws(r, reach)` before each piece it draws, a line of glyphs
 say: it notes `r`, and `reach` around it, as where the widget draws, which a
@@ -331,7 +336,7 @@ bubble := ggui.Corners{TopLeft: 18, TopRight: 18, BottomRight: 4, BottomLeft: 18
 dst.ShadowRounded(r, bubble, shadow)
 dst.FillRounded(r, bubble, fill)
 dst.StrokeRounded(r, bubble, 1, line)
-dst.ClipRounded(r.Grow(-1), bubble.Inset(1), paintContent) // inside the border
+dst.ClipRoundedInset(r, bubble, 1, paintContent) // inside the border
 ```
 
 A radius is at most half the rectangle's shorter side, where two corners meet

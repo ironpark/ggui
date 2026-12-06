@@ -139,6 +139,12 @@ type Line struct {
 	Ascent     float64
 	Descent    float64
 	Baseline   float64 // below the paragraph's top
+
+	// What Ascent and Descent are the larger of: the line's text, zero
+	// when it has none, and the objects set in it.
+	textAscent, textDescent float64
+	objAscent, objDescent   float64
+	hasText, hasObject      bool
 }
 
 // StyleOf returns run i's style, or the base style for -1.
@@ -294,23 +300,47 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 	w, y := 0.0, 0.0
 	for i := range p.Lines {
 		ln := &p.Lines[i]
+		above, _ := p.reach(ln)
 		if i == 0 {
 			y = ln.Ascent
 			if p.LineBox {
+				// Half the leading above the first line, which is
+				// less than nothing where an object makes the line
+				// taller than its text is spaced: not into the object.
 				y += p.leading(ln) / 2
+				if ln.hasObject {
+					y = max(y, above)
+				}
 			}
 		} else {
 			prev := &p.Lines[i-1]
-			y += prev.Descent + ln.Ascent + max(p.leading(prev), p.leading(ln))
+			_, below := p.reach(prev)
+			// For text this is never less than the two reaches: the
+			// larger leading is at least the halves of both. It is
+			// less between two lines an object makes tall, whose
+			// leading is how much taller than their spacing they are,
+			// and those are set no closer than their objects reach.
+			step := prev.Descent + ln.Ascent + max(p.leading(prev), p.leading(ln))
+			// Whichever side of its baseline an object is on: one that
+			// stands on it reaches nothing below, and still makes its
+			// line taller than the text is spaced.
+			if prev.hasObject || ln.hasObject {
+				step = max(step, below+above)
+			}
+			y += step
 		}
 		ln.Baseline = y
 		w = max(w, ln.Width)
 	}
 	h := 0.0
 	if n := len(p.Lines); n > 0 {
-		h = p.Lines[n-1].Baseline + p.Lines[n-1].Descent
+		last := &p.Lines[n-1]
+		h = last.Baseline + last.Descent
 		if p.LineBox {
-			h += p.leading(&p.Lines[n-1]) / 2
+			h += p.leading(last) / 2
+			if _, below := p.reach(last); last.hasObject {
+				h = max(h, last.Baseline+below)
+			}
 		}
 	}
 	p.Size = layout.Sz(w, h)
@@ -329,6 +359,23 @@ func (p *Paragraph) leading(ln *Line) float64 {
 		spacing = r.Size * r.LineHeight
 	}
 	return spacing - ln.Ascent - ln.Descent
+}
+
+// reach is how far ln reaches above its baseline and below it, to where
+// the next line may begin: its text with half of the text's own leading on
+// either side, as a line box has it, and its objects whole. Leading is the
+// text's to give up, in lines set closer than their font is tall; an
+// object is a box, and no line is set over it.
+func (p *Paragraph) reach(ln *Line) (above, below float64) {
+	if !ln.hasText {
+		return ln.objAscent, ln.objDescent
+	}
+	half := (p.leading(ln) + ln.Ascent + ln.Descent - ln.textAscent - ln.textDescent) / 2
+	above, below = ln.textAscent+half, ln.textDescent+half
+	if ln.hasObject {
+		above, below = max(above, ln.objAscent), max(below, ln.objDescent)
+	}
+	return above, below
 }
 
 // cut returns where Text[a:b] ends so that it and "…" fit in maxW, at a
@@ -373,16 +420,21 @@ func (p *Paragraph) buildLine(ln *Line, cut bool, ell int) {
 	sc := p.scale()
 	for _, st := range ln.Styles {
 		if st.Object != nil {
-			ln.Ascent, ln.Descent = max(ln.Ascent, st.Object.Ascent), max(ln.Descent, st.Object.Descent)
+			if !ln.hasObject {
+				ln.objAscent, ln.objDescent, ln.hasObject = st.Object.Ascent, st.Object.Descent, true
+				continue
+			}
+			ln.objAscent, ln.objDescent = max(ln.objAscent, st.Object.Ascent), max(ln.objDescent, st.Object.Descent)
 			continue
 		}
 		m := st.Style.Face(sc).Metrics()
-		ln.Ascent, ln.Descent = max(ln.Ascent, m.HAscent/sc), max(ln.Descent, m.HDescent/sc)
+		ln.textAscent, ln.textDescent, ln.hasText = max(ln.textAscent, m.HAscent/sc), max(ln.textDescent, m.HDescent/sc), true
 	}
 	if len(ln.Styles) == 0 {
 		m := p.face(p.RunAt(ln.Start)).Metrics()
-		ln.Ascent, ln.Descent = m.HAscent/sc, m.HDescent/sc
+		ln.textAscent, ln.textDescent, ln.hasText = m.HAscent/sc, m.HDescent/sc, true
 	}
+	ln.Ascent, ln.Descent = max(ln.textAscent, ln.objAscent), max(ln.textDescent, ln.objDescent)
 	ln.Pieces = LayoutLineAt(ln.S, ln.Styles, p.RTL, p.Lang, sc)
 	ln.Width = Width(ln.Pieces)
 }

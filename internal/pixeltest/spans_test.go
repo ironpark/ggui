@@ -132,3 +132,57 @@ func TestAWrappedSpansBoxIsOpenWhereTheLineCutIt(t *testing.T) {
 		}
 	}
 }
+
+// colourBox is the bounds of the pixels of img that keep.
+func colourBox(img *image.RGBA, keep func(color.RGBA) bool) image.Rectangle {
+	box := image.Rectangle{}
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if keep(img.RGBAAt(x, y)) {
+				box = box.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	return box
+}
+
+// The box of a WidgetSpan is its widget's, not the text's beside it: a
+// Background fills the widget's own size and no more with no Pad, and the
+// padding around it with one, above and below as well as beside, which the
+// line makes room for. It was the height of the font, whatever the widget.
+func TestAWidgetSpansBoxIsItsWidgetsSize(t *testing.T) {
+	size := ggui.Sz(200, 120)
+	red, green := color.NRGBA{255, 0, 0, 255}, color.NRGBA{0, 255, 0, 255}
+	isRed := func(c color.RGBA) bool { return c.R > 128 && c.G < 100 && c.A > 128 }
+	isGreen := func(c color.RGBA) bool { return c.G > 128 && c.R < 100 && c.A > 128 }
+	for _, tall := range []bool{false, true} {
+		h := 6.0
+		if tall {
+			h = 50
+		}
+		for _, pad := range [][2]float64{{-1, -1}, {0, 0}, {8, 5}, {3, -4}} {
+			// A widget see-through but for a line around it, which its
+			// box shows through: green on red.
+			w := painter(func(dst *ggui.Canvas, r ggui.Rect) { dst.StrokeRoundRect(r, 0, 1, green) })
+			chip := widget.WidgetSpan(widget.Box(w).Size(30, h)).Background(red).Radius(0)
+			px, py := 0.0, 0.0
+			if pad[0] >= 0 {
+				chip = chip.Pad(pad[0], pad[1])
+				px, py = pad[0], max(pad[1], 0)
+			}
+			rich := widget.RichText(widget.Span("ab "), chip, widget.Span(" cd")).Size(16).Color(color.NRGBA{0, 0, 255, 255})
+			p := ggui.NewProbe(widget.Row(rich), size)
+			img := uitest.Render(p, size, 1)
+			p.Close()
+			inner, box := colourBox(img, isGreen), colourBox(img, isRed).Union(colourBox(img, isGreen))
+			if inner.Dx() != 30 || inner.Dy() != int(h) {
+				t.Fatalf("height %v, pad %v: the widget is painted %v, want 30 by %v", h, pad, inner, h)
+			}
+			want := image.Rect(inner.Min.X-int(px), inner.Min.Y-int(py), inner.Max.X+int(px), inner.Max.Y+int(py))
+			if box != want {
+				t.Errorf("height %v, pad %v: the span's box is %v, want the widget's %v and its padding, %v", h, pad, box, inner, want)
+			}
+		}
+	}
+}

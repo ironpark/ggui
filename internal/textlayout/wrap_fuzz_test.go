@@ -227,3 +227,49 @@ func testEmoji(tb testing.TB) *fontsys.EmojiChoice {
 	}
 	return &fontsys.EmojiChoice{Font: f}
 }
+
+// OneLine shows each line break as one space, and its map takes every
+// offset of the text to where it is in that line and back: an offset
+// inside a break to the break's start, the others to themselves less what
+// the breaks before them are longer than a space, in order.
+func FuzzOneLineMapsItsOffsets(f *testing.F) {
+	for _, s := range []string{"", "one", "a\nb", "a\r\nb\u2028c\u0085d\r\re\v\f", "\r\n", "\u2029\u2029", "\r\r\n\n", "x\u00c2y\u00e2\u0080z"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		line := OneLine(s)
+		if _, n := grapheme.NextLineBreak(line, 0); n != 0 {
+			t.Fatalf("%q as one line is %q, which has a line break", s, line)
+		}
+		m := MapOneLine(s, OneLineMap{})
+		if m.Identity() != (len(line) == len(s)) {
+			t.Fatalf("%q: the map is the identity %v, the line %q", s, m.Identity(), line)
+		}
+		// Counted out: a break is one byte of the line.
+		d := 0
+		for b := 0; b <= len(s); d++ {
+			n := max(grapheme.LineBreak(s, b), 1)
+			if got := m.To(b); got != d {
+				t.Fatalf("%q: offset %d is at %d of the line, want %d", s, b, got, d)
+			}
+			if got := m.From(d); got != b {
+				t.Fatalf("%q: offset %d of the line is %d of the text, want %d", s, d, got, b)
+			}
+			if grapheme.LineBreak(s, b) > 0 && line[d] != ' ' {
+				t.Fatalf("%q: the break at %d is %q in the line, want a space", s, b, line[d])
+			}
+			for in := b + 1; in < b+n && in < len(s); in++ {
+				if got := m.To(in); got != d {
+					t.Fatalf("%q: offset %d, inside the break at %d, is at %d of the line, want its start %d", s, in, b, got, d)
+				}
+			}
+			if b == len(s) {
+				break
+			}
+			b += n
+		}
+		if d != len(line) {
+			t.Fatalf("%q: the line %q is %d long, the text counts out to %d", s, line, len(line), d)
+		}
+	})
+}
