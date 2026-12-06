@@ -1481,3 +1481,95 @@ func TestScrollGutterCutsTheContentAtTheLane(t *testing.T) {
 		t.Fatalf("the content is drawn within %v, want 90 wide beside a lane of 10", clip)
 	}
 }
+
+// A discrete mouse wheel notch scrolling back from the bottom of a FollowEnd
+// scroll eases away from the end instead of snapping back on each frame, and
+// scrolling back to the end resumes following new content.
+func TestScrollFollowEndWheelStepScrollsBack(t *testing.T) {
+	lines := ggui.State(30) // 600px tall in a 100px viewport -> maxOffset = 500
+	var sc ScrollController
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return Scroll(ggui.Reactive(func() ggui.Widget {
+			return Box().Size(100, float64(lines.Get()*20))
+		})).FollowEnd().Controller(&sc)
+	}, ggui.Sz(100, 100))
+	defer p.Close()
+
+	p.Run(frameTime, 3)
+	if got := sc.Offset(); got != 500 {
+		t.Fatalf("initial offset = %v, want 500", got)
+	}
+
+	// Scroll up one discrete wheel notch (100px).
+	p.Wheel(ggui.Pt(50, 50), ggui.Pt(0, 1), 100)
+	p.Run(frameTime, 20)
+	if got := sc.Offset(); math.Abs(got-400) > 0.5 {
+		t.Fatalf("after wheel-up notch from bottom: offset = %v, want 400", got)
+	}
+
+	// Content growing while scrolled away from the bottom stays put.
+	lines.Set(35) // maxOffset = 600
+	p.Run(frameTime, 3)
+	if got := sc.Offset(); math.Abs(got-400) > 0.5 {
+		t.Fatalf("after growth while scrolled back: offset = %v, want 400", got)
+	}
+
+	// Scrolling back to the bottom with discrete wheel notches resumes FollowEnd.
+	p.Wheel(ggui.Pt(50, 50), ggui.Pt(0, -3), 100)
+	p.Run(frameTime, 20)
+	if got := sc.Offset(); math.Abs(got-600) > 0.5 {
+		t.Fatalf("after wheel-down to bottom: offset = %v, want 600", got)
+	}
+	lines.Set(40) // maxOffset = 700
+	p.Run(frameTime, 3)
+	if got := sc.Offset(); math.Abs(got-700) > 0.5 {
+		t.Fatalf("after growth at bottom again: offset = %v, want 700", got)
+	}
+}
+
+// ScrollController.ScrollTo from the bottom of a FollowEnd scroll eases away
+// instead of being snapped back to the end on the first layout pass.
+func TestScrollFollowEndControllerScrollToMovesAway(t *testing.T) {
+	var sc ScrollController
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return Scroll(Box().Size(100, 600)).FollowEnd().Controller(&sc)
+	}, ggui.Sz(100, 100))
+	defer p.Close()
+
+	p.Run(frameTime, 3)
+	if got := sc.Offset(); got != 500 {
+		t.Fatalf("initial offset = %v, want 500", got)
+	}
+
+	sc.ScrollTo(0)
+	p.Run(frameTime, 30)
+	if got := sc.Offset(); got > 0.5 {
+		t.Fatalf("after ScrollTo(0) from bottom: offset = %v, want 0", got)
+	}
+}
+
+// Rebuilding a FollowEnd scroll while a wheel-step animation is leaving the
+// bottom adopts the in-flight animation without snapping back to the end.
+func TestScrollFollowEndRebuildDuringWheelStepDoesNotSnapBack(t *testing.T) {
+	lines := ggui.State(30) // maxOffset = 500
+	var sc ScrollController
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		n := lines.Get()
+		return Scroll(Box().Size(100, float64(n*20))).FollowEnd().Controller(&sc)
+	}, ggui.Sz(100, 100))
+	defer p.Close()
+
+	p.Run(frameTime, 3)
+	if got := sc.Offset(); got != 500 {
+		t.Fatalf("initial offset = %v, want 500", got)
+	}
+
+	p.Wheel(ggui.Pt(50, 50), ggui.Pt(0, 1), 100)
+	// Rebuild immediately on the next frame while the animation is still leaving the end.
+	p.Step(frameTime)
+	lines.Set(35) // maxOffset grows to 600 during rebuild
+	p.Run(frameTime, 20)
+	if got := sc.Offset(); got >= 500 {
+		t.Fatalf("after rebuild mid wheel-up animation: offset = %v, want < 500", got)
+	}
+}
