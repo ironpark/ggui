@@ -153,19 +153,19 @@ func TestPaddingFollowsTheDirectionAPieceIsReadIn(t *testing.T) {
 // line shows and nowhere else, and the width a cut is fitted in grows with
 // the text it holds.
 func FuzzPaddedParagraphHoldsTogether(f *testing.F) {
-	f.Add("one two three", uint8(4), uint8(7), 6.0, 0.0, 80.0, true, false, uint8(0), false)
-	f.Add("see the quick brown fox jump over it", uint8(4), uint8(33), 8.0, 3.0, 120.0, true, false, uint8(0), false)
-	f.Add("a long padded run that does not fit", uint8(2), uint8(20), 10.0, 0.0, 90.0, false, true, uint8(0), false)
-	f.Add("abc שלום עולם def", uint8(4), uint8(12), 5.0, 2.0, 70.0, true, false, uint8(0), false)
-	f.Add("한글 줄바꿈과 인라인 코드", uint8(7), uint8(20), 4.0, 4.0, 60.0, true, true, uint8(2), false)
-	f.Add("line\nbreak\n\nhere", uint8(3), uint8(9), 2.5, 0.0, 30.0, true, false, uint8(1), false)
-	f.Add("streamed text and a caret", uint8(25), uint8(25), 0.0, 9.0, 70.0, true, false, uint8(0), true)
-	f.Add("an icon in שלום the middle", uint8(11), uint8(11), 3.0, 16.0, 60.0, true, true, uint8(2), true)
+	f.Add("one two three", uint8(4), uint8(7), 6.0, 0.0, 80.0, true, false, uint8(0), false, uint8(1))
+	f.Add("see the quick brown fox jump over it", uint8(4), uint8(33), 8.0, 3.0, 120.0, true, false, uint8(0), false, uint8(2))
+	f.Add("a long padded run that does not fit", uint8(2), uint8(20), 10.0, 0.0, 90.0, false, true, uint8(0), false, uint8(3))
+	f.Add("abc שלום עולם def", uint8(4), uint8(12), 5.0, 2.0, 70.0, true, false, uint8(0), false, uint8(4))
+	f.Add("한글 줄바꿈과 인라인 코드", uint8(7), uint8(20), 4.0, 4.0, 60.0, true, true, uint8(2), false, uint8(0))
+	f.Add("line\nbreak\n\nhere", uint8(3), uint8(9), 2.5, 0.0, 30.0, true, false, uint8(1), false, uint8(1))
+	f.Add("streamed text and a caret", uint8(25), uint8(25), 0.0, 9.0, 70.0, true, false, uint8(0), true, uint8(2))
+	f.Add("an icon in שלום the middle", uint8(11), uint8(11), 3.0, 16.0, 60.0, true, true, uint8(2), true, uint8(3))
 	// Text the shaper once panicked on: a combining mark with nothing
 	// before it, and glyphs an AAT font inserts before it reverses them.
-	f.Add("\u064cs", uint8(7), uint8(92), 58.0, 3.0, 353.0, true, false, uint8(0), false)
-	f.Add("\u055d\u09a2\u09bc\u09c2", uint8(16), uint8(107), 17.5, 2.0, 131.0, false, true, uint8(132), false)
-	f.Fuzz(func(t *testing.T, text string, c1, c2 uint8, pad1, pad2, maxW float64, wrap, ellipsis bool, maxLines uint8, object bool) {
+	f.Add("\u064cs", uint8(7), uint8(92), 58.0, 3.0, 353.0, true, false, uint8(0), false, uint8(4))
+	f.Add("\u055d\u09a2\u09bc\u09c2", uint8(16), uint8(107), 17.5, 2.0, 131.0, false, true, uint8(132), false, uint8(0))
+	f.Fuzz(func(t *testing.T, text string, c1, c2 uint8, pad1, pad2, maxW float64, wrap, ellipsis bool, maxLines uint8, object bool, scale uint8) {
 		if !utf8.ValidString(text) || len(text) > 200 {
 			t.Skip()
 		}
@@ -207,6 +207,9 @@ func FuzzPaddedParagraphHoldsTogether(f *testing.F) {
 				}
 			}
 		}
+		// Measured at a display scale, fractional ones among them, a
+		// paragraph holds together in logical pixels all the same.
+		p.Scale = [...]float64{1, 1.25, 1.5, 1.75, 2}[scale%5]
 		p.Layout(maxW, wrap, int(maxLines), ellipsis)
 
 		const eps = 1e-6
