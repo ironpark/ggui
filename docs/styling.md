@@ -234,6 +234,7 @@ Three shadows, in the order a surface rises off the page. They are
 | `RadiusSm` | rows and pills inside a rounded container | follows `Radius` × 0.8 |
 | `RadiusLg` | cards and dialogs | follows `Radius` × 1.4 |
 | `RadiusXl` | toasts | follows `Radius` × 1.8 |
+| `CornerShape` | the curve every radius is drawn along: `ggui.CornerRound`, or `ggui.CornerSquircle` for a superellipse's softer corner | `ggui.CornerRound` |
 | `Space` | the unit every gap and padding is a multiple of | 8 |
 | `BorderWidth` | the line `Box.Border` and the controls draw | 1 |
 | `ControlSize` | a checkbox or radio glyph; switch and slider geometry scales with it | 16 |
@@ -609,6 +610,9 @@ assets are embedded, so the same previews run offline in native and WASM builds.
 `Box.Shadow(styles...)` and `ui.Card(...).Shadow(styles...)` paint outer shadows
 before the surface. Multiple styles form layers; calling `.Shadow()` clears them.
 For custom drawing, use `canvas.Shadow(rect, cornerRadius, style)`.
+A shadow takes its box's corners, each its own with `Box.Corners`, and the
+theme's `CornerShape`; a spread grows the radius of a rounded corner and
+leaves a square one square, as CSS's `box-shadow` does.
 
 ```go
 ui.Card(content).Shadow(ggui.ShadowStyle{
@@ -636,6 +640,11 @@ preview compares subtle, floating and colored treatments. Toast uses this same
 renderer, including its existing fade animation.
 
 ## Gradients
+
+`Box.Radius(r)` rounds a box's corners and `Box.Corners(ggui.Corners{...})`
+rounds each by its own radius, a chat bubble with one tight corner or a sheet
+rounded at the top alone; the fill, gradient, border, shadows and `Clip` all
+keep to them. See [Rounded corners](rendering.md#rounded-corners).
 
 `Box.Gradient(g)` fills a box with a `Gradient`, over its `Fill` and under its
 border, with the box's rounded corners. A gradient is placed relative to the
