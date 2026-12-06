@@ -37,6 +37,7 @@ type LineStyle struct {
 	Style            Style
 	Run              int
 	PadStart, PadEnd float64
+	Starts, Ends     bool // the stretch holds the first and the last of its run that a line shows
 	Object           *Object
 }
 

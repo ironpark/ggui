@@ -2,6 +2,7 @@ package paragraph
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"unicode"
 	"unicode/utf8"
@@ -273,10 +274,16 @@ func FuzzPaddedParagraphHoldsTogether(f *testing.F) {
 		for i, r := range p.Runs {
 			want := 0.0
 			for _, ln := range p.Lines {
-				if ln.Start <= r.Start && r.Start < ln.End {
+				lo, hi := max(ln.Start, r.Start), min(ln.End, r.End)
+				if lo >= hi {
+					continue
+				}
+				// An end is shown where the run has no more past it
+				// but what a line break left out.
+				if lo == r.Start || lo == ln.Start && strings.Trim(text[r.Start:lo], " \t\n") == "" {
 					want += r.Pad
 				}
-				if ln.Start < r.End && r.End <= ln.End {
+				if hi == r.End || hi == ln.End && strings.Trim(text[hi:r.End], " \t\n") == "" {
 					want += r.Pad
 				}
 			}
@@ -328,5 +335,37 @@ func TestALineCarriesAnObjectAmongItsText(t *testing.T) {
 	wrapped.Layout(35, true, 0, false)
 	if len(wrapped.Lines) != 2 || !wrapped.Lines[1].Pieces[0].Object {
 		t.Fatalf("%d lines, want the object wrapped to a second", len(wrapped.Lines))
+	}
+}
+
+// A run whose last characters are the spaces a line break fell on, or the
+// line break itself, ends on the line before the break: nothing more of it
+// is shown, so its box closes there, with its padding. So does one whose
+// first characters are those spaces start on the line after.
+func TestARunEndsOnTheLineItsTrailingSpaceWasDroppedFrom(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{"run the tests now", "run\nthe tests now"} {
+		// "run " or "run\n" is padded; the break falls after it.
+		p := runsOf(text, []int{4}, 6, 0)
+		p.Layout(40, true, 0, false)
+		if len(p.Lines) < 2 || p.Lines[0].End != 3 {
+			t.Fatalf("%q: lines %+v, want the first to end after \"run\"", text, p.Lines)
+		}
+		pc := p.Lines[0].Pieces[0]
+		if pc.Before != 6 || pc.After != 6 {
+			t.Fatalf("%q: the run is padded by %v and %v on its line, want 6 on both sides", text, pc.Before, pc.After)
+		}
+		if got, want := p.Lines[0].Width, pc.W+12; math.Abs(got-want) > 1e-9 {
+			t.Fatalf("%q: the line is %v wide, want the run's %v with its padding", text, got, want)
+		}
+	}
+	// " the" is padded and starts the second line, its space dropped.
+	p := runsOf("run the tests now", []int{3, 7}, 0, 6, 0)
+	p.Layout(40, true, 0, false)
+	if len(p.Lines) < 2 || p.Lines[1].Start != 4 {
+		t.Fatalf("lines %+v, want the second to start at \"the\"", p.Lines)
+	}
+	if pc := p.Lines[1].Pieces[0]; pc.Before != 6 || pc.After != 6 {
+		t.Fatalf("the run is padded by %v and %v on its line, want 6 on both sides", pc.Before, pc.After)
 	}
 }

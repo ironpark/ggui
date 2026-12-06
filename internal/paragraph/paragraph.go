@@ -85,13 +85,37 @@ func (r *Run) prefixWidths(text string, face text.Face, scale float64) func(b in
 	return func(b int) float64 { return w(b) / scale }
 }
 
-// pads is the padding before and after Text[lo:hi], a part of r: r's own
-// at each of its ends the part holds.
-func (r *Run) pads(lo, hi int) (before, after float64) {
-	if lo == r.Start {
+// ends reports whether Text[lo:hi], the part of r on a line that is
+// Text[a:b], holds r's start and its end. It holds an end when nothing of r
+// is past it, and also when what is past it is not shown: the spaces a
+// line break fell on and the line break itself lie between two lines, so a
+// run that ends in them ends on the line before, and one that starts with
+// them starts on the line after.
+func (p *Paragraph) ends(r *Run, a, b, lo, hi int) (starts, ends bool) {
+	starts = lo == r.Start || lo == a && blank(p.Text[r.Start:lo])
+	ends = hi == r.End || hi == b && blank(p.Text[hi:r.End])
+	return starts, ends
+}
+
+// blank reports whether s is only what a line break leaves out of the
+// lines beside it: spaces, tabs and line breaks.
+func blank(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c != ' ' && c != '\t' && c != '\n' {
+			return false
+		}
+	}
+	return true
+}
+
+// pads is the padding before and after Text[lo:hi], the part of r on a
+// line that is Text[a:b]: r's own at each of its ends the part holds.
+func (p *Paragraph) pads(r *Run, a, b, lo, hi int) (before, after float64) {
+	starts, ends := p.ends(r, a, b, lo, hi)
+	if starts {
 		before = r.Pad
 	}
-	if hi == r.End {
+	if ends {
 		after = r.Pad
 	}
 	return before, after
@@ -162,7 +186,7 @@ func (p *Paragraph) width(a, b int) float64 {
 		}
 		lo, hi := max(a, r.Start), min(b, r.End)
 		if lo < hi {
-			before, after := r.pads(lo, hi)
+			before, after := p.pads(r, a, b, lo, hi)
 			w += before + r.measure(p.Text[lo:hi], p.face(i), sc) + after
 		}
 	}
@@ -193,7 +217,7 @@ func (p *Paragraph) prefix(a, b int) func(x int) float64 {
 				continue
 			}
 			w := r.prefixWidths(p.Text[lo:hi], p.face(i), sc)
-			padded, closed := r.pads(lo, hi)
+			padded, closed := p.pads(r, a, b, lo, hi)
 			parts = append(parts, part{lo, hi, total, padded, closed, w})
 			total += padded + w(hi-lo) + closed
 		}
@@ -329,7 +353,8 @@ func (p *Paragraph) buildLine(ln *Line, cut bool, ell int) {
 				continue
 			}
 			st := LineStyle{Start: lo - ln.Start, End: hi - ln.Start, Style: r.Style, Run: i, Object: r.Object}
-			st.PadStart, st.PadEnd = r.pads(lo, hi)
+			st.Starts, st.Ends = p.ends(r, ln.Start, ln.End, lo, hi)
+			st.PadStart, st.PadEnd = p.pads(r, ln.Start, ln.End, lo, hi)
 			ln.Styles = append(ln.Styles, st)
 		}
 	}
