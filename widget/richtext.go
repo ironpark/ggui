@@ -111,6 +111,7 @@ type richKey struct {
 	generation uint64
 	text       string
 	maxW       float64
+	scale      float64
 	wrap       bool
 	ellipsis   bool
 	maxLines   int
@@ -291,13 +292,17 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	p.RTL = t.dir == ggui.DirRTL
 	t.selection = env.EditorStyle().Selection
 	// As Text's: the width only matters when something wraps or cuts to it.
+	// Measuring at the display scale keeps piece widths, wrapping, selection,
+	// and decorations aligned with the faces Paint draws in at fractional scales.
 	fits := t.wrap || t.ellipsis || t.maxLines > 0
-	key := richKey{generation: gen, text: text, maxW: xutil.Pick(fits, c.MaxW, 0), wrap: t.wrap, ellipsis: t.ellipsis, maxLines: t.maxLines,
+	scale := sanitizeScale(ggui.CurrentScale())
+	key := richKey{generation: gen, text: text, maxW: xutil.Pick(fits, c.MaxW, 0), scale: scale, wrap: t.wrap, ellipsis: t.ellipsis, maxLines: t.maxLines,
 		dir: t.dir, lang: p.Lang, base: runKey{font: base.Font, size: base.Size, lineHeight: base.LineHeight, weight: base.Weight, tracking: base.Tracking}, lineBox: lineBox}
 	p.LineBox = lineBox
 	if key != t.laid || !slices.Equal(keys, t.runKeys) || p.Lines == nil {
 		t.laid = key
 		p.Text = key.text
+		p.Scale = scale
 		p.Layout(key.maxW, t.wrap, t.maxLines, t.ellipsis)
 	}
 	t.runKeys, t.keyBuf = keys, t.runKeys
@@ -417,7 +422,7 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			dst.FillRect(ggui.Rct(r.Origin.Add(b.Origin), b.Size), t.selection)
 		})
 	}
-	scale := dst.Scale()
+	scale := sanitizeScale(dst.Scale())
 	for i := range p.Lines {
 		ln := &p.Lines[i]
 		// A line wholly outside the clip is not shaped and drawn to be
@@ -461,7 +466,7 @@ func (t *RichTextWidget) paintBackgrounds(dst *ggui.Canvas, r ggui.Rect, ln *par
 // paintDecorations underlines and strikes through the runs on the line ln,
 // laid in r from x, whose spans ask for it.
 func (t *RichTextWidget) paintDecorations(dst *ggui.Canvas, r ggui.Rect, ln *paragraph.Line, x float64) {
-	scale := dst.Scale()
+	scale := sanitizeScale(dst.Scale())
 	for _, pc := range ln.Pieces {
 		st := ln.Styles[pc.Style]
 		if st.Run < 0 {

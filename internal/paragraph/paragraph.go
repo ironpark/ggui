@@ -1,6 +1,8 @@
 package paragraph
 
 import (
+	"math"
+
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/internal/xutil"
@@ -20,8 +22,9 @@ type Paragraph struct {
 
 	Text  string
 	Runs  []Run
-	Base  Style // what an empty paragraph is measured in
-	RTL   bool  // the paragraph's base direction is right to left
+	Base  Style   // what an empty paragraph is measured in
+	Scale float64 // display scale measured at (<= 0 defaults to 1); outputs remain logical pixels
+	RTL   bool    // the paragraph's base direction is right to left
 	Lang  string
 	Lines []Line
 	Size  layout.Size
@@ -56,8 +59,19 @@ func (p *Paragraph) StyleOf(i int) Style {
 	return p.Runs[i].Style
 }
 
-// face returns run i's face at scale 1, or the base style's for -1.
-func (p *Paragraph) face(i int) text.Face { return p.StyleOf(i).Face(1) }
+// sanitizeScale returns s when it is a finite positive display scale, else 1.
+func sanitizeScale(s float64) float64 {
+	if s > 0 && !math.IsNaN(s) && !math.IsInf(s, 0) {
+		return s
+	}
+	return 1
+}
+
+func (p *Paragraph) scale() float64 { return sanitizeScale(p.Scale) }
+
+// face returns run i's face at the paragraph's measurement scale, or the
+// base style's for -1.
+func (p *Paragraph) face(i int) text.Face { return p.StyleOf(i).Face(p.scale()) }
 
 // firstRunAfter returns the smallest index i in p.Runs with p.Runs[i].End > pos,
 // or len(p.Runs) when none.
@@ -74,11 +88,12 @@ func (p *Paragraph) firstRunAfter(pos int) int {
 	return lo
 }
 
-// width measures Text[a:b], each run's part in its own face.
+// width measures Text[a:b] in logical pixels, each run's part in its own face.
 func (p *Paragraph) width(a, b int) float64 {
 	if a >= b {
 		return 0
 	}
+	sc := p.scale()
 	w := 0.0
 	for i := p.firstRunAfter(a); i < len(p.Runs); i++ {
 		r := p.Runs[i]
@@ -87,20 +102,21 @@ func (p *Paragraph) width(a, b int) float64 {
 		}
 		lo, hi := max(a, r.Start), min(b, r.End)
 		if lo < hi {
-			w += textlayout.Width(p.Text[lo:hi], p.face(i))
+			w += textlayout.Width(p.Text[lo:hi], p.face(i)) / sc
 		}
 	}
 	return w
 }
 
-// prefix returns the width of Text[a:x] for any x in [a, b], shaping each
-// run once.
+// prefix returns the logical width of Text[a:x] for any x in [a, b], shaping
+// each run once.
 func (p *Paragraph) prefix(a, b int) func(x int) float64 {
 	type part struct {
 		lo, hi int
 		before float64
 		w      func(int) float64
 	}
+	sc := p.scale()
 	var parts []part
 	total := 0.0
 	if a < b {
@@ -115,7 +131,7 @@ func (p *Paragraph) prefix(a, b int) func(x int) float64 {
 			}
 			w := textlayout.PrefixWidths(p.Text[lo:hi], p.face(i))
 			parts = append(parts, part{lo, hi, total, w})
-			total += w(hi - lo)
+			total += w(hi-lo) / sc
 		}
 	}
 	return func(x int) float64 {
@@ -130,7 +146,7 @@ func (p *Paragraph) prefix(a, b int) func(x int) float64 {
 		}
 		if lo < len(parts) {
 			pt := parts[lo]
-			return pt.before + pt.w(max(x-pt.lo, 0))
+			return pt.before + pt.w(max(x-pt.lo, 0))/sc
 		}
 		return total
 	}
@@ -218,8 +234,9 @@ func (p *Paragraph) leading(ln *Line) float64 {
 // grapheme boundary with the spaces before it dropped, and the run whose
 // style draws the "…".
 func (p *Paragraph) cut(a, b int, maxW float64) (int, int) {
+	sc := p.scale()
 	ell := p.RunAt(max(b-1, a))
-	room := maxW - textlayout.Width(textlayout.Ellipsis, p.face(ell))
+	room := maxW - textlayout.Width(textlayout.Ellipsis, p.face(ell))/sc
 	keep := textlayout.EllipsizeBy(p.Text, a, b, p.prefix(a, b), room)
 	for keep > a && (p.Text[keep-1] == ' ' || p.Text[keep-1] == '\t') {
 		keep--
@@ -249,15 +266,16 @@ func (p *Paragraph) buildLine(ln *Line, cut bool, ell int) {
 		ln.S += textlayout.Ellipsis
 		ln.Styles = append(ln.Styles, LineStyle{Start: n, End: len(ln.S), Style: p.StyleOf(ell), Run: ell})
 	}
+	sc := p.scale()
 	for _, st := range ln.Styles {
-		m := st.Style.Face(1).Metrics()
-		ln.Ascent, ln.Descent = max(ln.Ascent, m.HAscent), max(ln.Descent, m.HDescent)
+		m := st.Style.Face(sc).Metrics()
+		ln.Ascent, ln.Descent = max(ln.Ascent, m.HAscent/sc), max(ln.Descent, m.HDescent/sc)
 	}
 	if len(ln.Styles) == 0 {
 		m := p.face(p.RunAt(ln.Start)).Metrics()
-		ln.Ascent, ln.Descent = m.HAscent, m.HDescent
+		ln.Ascent, ln.Descent = m.HAscent/sc, m.HDescent/sc
 	}
-	ln.Pieces = LayoutLine(ln.S, ln.Styles, p.RTL, p.Lang)
+	ln.Pieces = LayoutLineAt(ln.S, ln.Styles, p.RTL, p.Lang, sc)
 	ln.Width = Width(ln.Pieces)
 }
 
