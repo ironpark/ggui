@@ -140,23 +140,20 @@ func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale flo
 	if rtl {
 		dir = bidi.RightToLeft
 	}
-	runs := para.SegmentString(s, dir)
-	// Rune index to byte offset, for the runs' rune ranges.
-	starts := make([]int, 0, len(s)+1)
-	for i := range s {
-		starts = append(starts, i)
+	base := bidi.Level(0)
+	if rtl {
+		base = 1
 	}
-	starts = append(starts, len(s))
+	var starts []int // rune index to byte offset, for the runs' rune ranges
 	var levels []bidi.Level
-	for i := 0; i < runs.NumRuns(); i++ {
-		r := runs.Run(i)
-		a, b := starts[r.Start], starts[r.End]
+	// piece appends the pieces of s[a:b], a run at level, one a style.
+	piece := func(a, b int, level bidi.Level) {
 		for si, st := range styles {
 			lo, hi := max(a, st.Start), min(b, st.End)
 			if lo >= hi {
 				continue
 			}
-			pc := Piece{Start: lo, End: hi, Style: si, RTL: r.Level%2 == 1, Object: st.Object != nil, scale: sc}
+			pc := Piece{Start: lo, End: hi, Style: si, RTL: level%2 == 1, Object: st.Object != nil, scale: sc}
 			// Where the style starts is the left of a piece read left
 			// to right and the right of one read right to left.
 			if lo == st.Start {
@@ -169,7 +166,35 @@ func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale flo
 				pc.Before, pc.After = pc.After, pc.Before
 			}
 			out = append(out, pc)
-			levels = append(levels, r.Level)
+			levels = append(levels, level)
+		}
+	}
+	// The algorithm orders a paragraph and stops at the first paragraph
+	// separator, a character of bidi class B: U+001C to U+001E, and the
+	// line breaks of that class when a caller's line holds one. A line is
+	// one paragraph's, so what follows a separator is still on it: each
+	// part between separators is ordered on its own, and a separator is at
+	// the paragraph's level, as rule X8 has it.
+	for off := 0; off < len(s); {
+		part := s[off:]
+		runs := para.SegmentString(part, dir)
+		starts = starts[:0]
+		for i := range part {
+			starts = append(starts, i)
+		}
+		starts = append(starts, len(part))
+		end := 0
+		for i := 0; i < runs.NumRuns(); i++ {
+			r := runs.Run(i)
+			a, b := starts[r.Start], starts[r.End]
+			piece(off+a, off+b, r.Level)
+			end = max(end, b)
+		}
+		off += end
+		if off < len(s) {
+			_, n := utf8.DecodeRuneInString(s[off:])
+			piece(off, off+n, base)
+			off += n
 		}
 	}
 	order := visualOrder(levels)

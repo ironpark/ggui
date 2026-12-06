@@ -48,3 +48,28 @@ func TestEveryLineBreakEndsALineAsALineFeedDoes(t *testing.T) {
 		}
 	}
 }
+
+// Text after a bidi paragraph separator in a line that is reordered is
+// drawn: the ink reaches the end of the room the text was given, where it
+// once stopped with the word before the separator.
+func TestTextAfterABidiParagraphSeparatorIsDrawn(t *testing.T) {
+	size := ggui.Sz(160, 40)
+	for _, sep := range []string{"\x1c", "\x1d", "\x1e"} {
+		w := widget.Text("\u05e9\u05dc\u05d5\u05dd" + sep + " world").Size(14).Color(color.White)
+		laid := w.Layout(ggui.Loose(size), ggui.Env{})
+		p := ggui.NewProbe(widget.Align(w).At(0, 0), size)
+		img := uitest.Render(p, size, 1)
+		p.Close()
+		right := 0
+		for y := range 40 {
+			for x := range 160 {
+				if img.RGBAAt(x, y).R > 128 {
+					right = max(right, x)
+				}
+			}
+		}
+		if float64(right) < laid.W-6 || float64(right) > laid.W+1 {
+			t.Errorf("with %q the text is laid out %v wide and its ink ends at %d", sep, laid.W, right)
+		}
+	}
+}

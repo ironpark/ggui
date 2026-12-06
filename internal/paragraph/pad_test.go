@@ -159,6 +159,8 @@ func FuzzPaddedParagraphHoldsTogether(f *testing.F) {
 	f.Add("abc שלום עולם def", uint8(4), uint8(12), 5.0, 2.0, 70.0, true, false, uint8(0), false, uint8(4))
 	f.Add("한글 줄바꿈과 인라인 코드", uint8(7), uint8(20), 4.0, 4.0, 60.0, true, true, uint8(2), false, uint8(0))
 	f.Add("line\nbreak\n\nhere", uint8(3), uint8(9), 2.5, 0.0, 30.0, true, false, uint8(1), false, uint8(1))
+	// Bidi paragraph separators in a line that is reordered.
+	f.Add("\u05e9\u05dc\u05d5\u05dd\x1e world \x1c\u05e2\u05d5\u05dc\u05dd\x1d", uint8(8), uint8(16), 3.0, 4.0, 60.0, true, false, uint8(0), false, uint8(4))
 	f.Add("ab\rcd efgh\r\nij\u2028kl\u2029mn\u0085op\vqr\fst", uint8(1), uint8(13), 4.0, 0.0, 40.0, true, false, uint8(0), false, uint8(2))
 	f.Add("שלום\rעולם abc\u2028def", uint8(4), uint8(20), 3.0, 5.0, 50.0, true, true, uint8(0), true, uint8(3))
 	f.Add("streamed text and a caret", uint8(25), uint8(25), 0.0, 9.0, 70.0, true, false, uint8(0), true, uint8(2))
@@ -170,14 +172,6 @@ func FuzzPaddedParagraphHoldsTogether(f *testing.F) {
 	f.Fuzz(func(t *testing.T, text string, c1, c2 uint8, pad1, pad2, maxW float64, wrap, ellipsis bool, maxLines uint8, object bool, scale uint8) {
 		if !utf8.ValidString(text) || len(text) > 200 {
 			t.Skip()
-		}
-		// A bidi paragraph separator that is no line break is laid out
-		// unevenly with or without padding: a line reordered for
-		// right-to-left text ends at it. That is not what this is about.
-		for _, r := range text {
-			if r >= 0x1c && r <= 0x1e {
-				t.Skip()
-			}
 		}
 		for _, v := range [...]float64{pad1, pad2, maxW} {
 			if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 1e4 {
@@ -217,6 +211,9 @@ func FuzzPaddedParagraphHoldsTogether(f *testing.F) {
 		widest := 0.0
 		for li := range p.Lines {
 			ln := &p.Lines[li]
+			if at, ok := covered(ln.S, ln.Pieces); !ok {
+				t.Fatalf("line %d %q: no piece holds byte %d: %+v", li, ln.S, at, ln.Pieces)
+			}
 			x := 0.0
 			for _, pc := range ln.Pieces {
 				run := ln.Styles[pc.Style].Run
@@ -366,5 +363,62 @@ func TestARunEndsOnTheLineItsTrailingSpaceWasDroppedFrom(t *testing.T) {
 	}
 	if pc := p.Lines[1].Pieces[0]; pc.Before != 6 || pc.After != 6 {
 		t.Fatalf("the run is padded by %v and %v on its line, want 6 on both sides", pc.Before, pc.After)
+	}
+}
+
+// covered reports whether the pieces of a line hold every byte of s once,
+// and the first byte that none or two do when they do not.
+func covered(s string, pieces []Piece) (at int, ok bool) {
+	held := make([]int, len(s))
+	for _, pc := range pieces {
+		for i := pc.Start; i < pc.End; i++ {
+			held[i]++
+		}
+	}
+	for i, n := range held {
+		if n != 1 {
+			return i, false
+		}
+	}
+	return 0, true
+}
+
+// A bidi paragraph separator in a line that is reordered ends no line: the
+// text after it has its pieces, is measured and has a place for a caret.
+// The algorithm stops at one, and the rest of the line once had no piece,
+// so it was not drawn though the paragraph made room for it.
+func TestALineIsLaidOutPastABidiParagraphSeparator(t *testing.T) {
+	t.Parallel()
+	st := Style{Font: fontsys.Builtin(), Size: 14}
+	const shalom = "\u05e9\u05dc\u05d5\u05dd"
+	for _, sep := range []string{"\x1c", "\x1d", "\x1e", "\r", "\u0085", "\u2029", "\n"} {
+		for _, s := range []string{shalom + sep + " world", "abc" + sep + "def " + shalom, sep + shalom, shalom + sep, shalom + sep + sep + shalom} {
+			for _, rtl := range []bool{false, true} {
+				ps := LayoutLine(s, []LineStyle{{Start: 0, End: len(s), Style: st}}, rtl, "")
+				if at, ok := covered(s, ps); !ok {
+					t.Fatalf("%q, rtl %v: no piece holds byte %d: %+v", s, rtl, at, ps)
+				}
+				// The pieces follow one another across the line.
+				x := 0.0
+				for _, pc := range ps {
+					if math.Abs(pc.X-x) > 1e-9 {
+						t.Fatalf("%q, rtl %v: piece %+v starts at %v, want %v", s, rtl, pc, pc.X, x)
+					}
+					x += pc.W
+				}
+			}
+		}
+	}
+	// What is before the separator is ordered as it was without what
+	// follows, and what follows as it is alone: in a left-to-right line
+	// the Hebrew word is first, read right to left, then " world".
+	s := shalom + "\x1e world"
+	ps := LayoutLine(s, []LineStyle{{Start: 0, End: len(s), Style: st}}, false, "")
+	if len(ps) != 3 || !ps[0].RTL || ps[0].End != len(shalom) || ps[1].RTL || ps[2].RTL || ps[2].Start != len(shalom)+1 || ps[2].End != len(s) {
+		t.Fatalf("%q is laid out as %+v, want the Hebrew word, the separator and \" world\"", s, ps)
+	}
+	alone := LayoutLine(" world", []LineStyle{{Start: 0, End: 6, Style: st}}, false, "")
+	if ps[2].W != alone[0].W || ps[2].W == 0 {
+		t.Fatalf("\" world\" after the separator is %v wide, alone %v", ps[2].W, alone[0].W)
 	}
 }
