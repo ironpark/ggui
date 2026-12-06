@@ -117,7 +117,7 @@ func (s *ScrollWidget) Adopt(prev any) {
 		s.thumbHovered = p.thumbHovered
 		s.phys.adopt(&p.phys)
 		defer s.phys.reapply(s) // once the offset is adopted too
-		atEnd := p.laidOut && p.atEnd()
+		atEnd := p.laidOut && !p.phys.animating && p.atEnd()
 		s.adoptedAtEnd = &atEnd
 		if s.bound != nil {
 			return
@@ -377,12 +377,14 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 		}
 		inner.W, inner.H = max(inner.W-s.lane, 0), ggui.Unbounded
 	}
-	// Judged against the last layout, before the content can grow.
-	follow := s.follow && s.laidOut && s.atEnd()
+	s.phys.step(s)
+	// Judged against the last layout, before the content can grow. An
+	// active scroll animation (such as a discrete wheel notch or ScrollTo
+	// leaving the end) must not be snapped back to the end.
+	follow := s.follow && s.laidOut && !s.phys.animating && s.atEnd()
 	if s.follow && !s.laidOut {
 		s.decideAtPaint = true
 	}
-	s.phys.step(s)
 	s.laidAt = s.position()
 	vp := ScrollViewport{Offset: s.laidAt, Extent: s.extent(c.Max()), Horizontal: s.horizontal}
 	env = within.With(viewportKey, vp).With(scrollPortKey, s).
@@ -438,7 +440,7 @@ func (s *ScrollWidget) followFirst() {
 		return
 	}
 	s.decideAtPaint = false
-	if s.adoptedAtEnd == nil || *s.adoptedAtEnd {
+	if (s.adoptedAtEnd == nil || *s.adoptedAtEnd) && !s.phys.animating {
 		s.scrollTo(s.maxOffset())
 	}
 }
