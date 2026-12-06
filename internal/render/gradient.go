@@ -30,7 +30,7 @@ const (
 // fragment's place in the destination's pixels rides in custom.xy; a mask
 // is read at src_pos. Colours are premultiplied and mixed that way, which
 // is what keeps a fade to transparent from turning grey.
-const gradientSource = roundRectDistance + `
+const gradientSource = cornerDistance + `
 struct Uniforms {
 	colors: array<vec4f, 16>,
 	stops: array<vec4f, 16>,
@@ -42,7 +42,8 @@ struct Uniforms {
 	end: vec2f,
 	center: vec2f,
 	half_size: vec2f,
-	radius: f32,
+	radii: vec4f,
+	exponent: f32,
 }
 @group(1) @binding(0) var<uniform> u: Uniforms;
 
@@ -80,7 +81,7 @@ fn fragment(v: Vertex) -> vec4f {
 	}
 	var coverage = 1.0;
 	if (u.cover == 1) {
-		let distance = round_rect_distance(p - u.center, u.half_size, u.radius);
+		let distance = round_rect_distance(p - u.center, u.half_size, u.radii, u.exponent);
 		coverage = 1.0 - smoothstep(-u.feather, u.feather, distance);
 	} else if (u.cover == 2) {
 		coverage = src0_at(v.src_pos).a;
@@ -141,15 +142,15 @@ func (g *Gradient) valid() bool {
 }
 
 // FillGradientRoundRect fills the rectangle centred at centre with half size
-// half, its corners rounded by radius, with g; a zero radius is a plain
-// rectangle, drawn without antialiasing as FillRect draws one.
-func FillGradientRoundRect(dst *ggfx.Image, g *Gradient, centre layout.Point, half layout.Size, radius float64) {
+// half, its corners rounded as corners says, with g; square corners are a
+// plain rectangle, drawn without antialiasing as FillRect draws one.
+func FillGradientRoundRect(dst *ggfx.Image, g *Gradient, centre layout.Point, half layout.Size, corners Corners) {
 	if !g.valid() || half.W <= 0 || half.H <= 0 {
 		return
 	}
 	reach := 0.0
 	cover := coverRect
-	if radius > 0 {
+	if !corners.Square() {
 		reach, cover = Feather+1, coverRoundRect
 	}
 	bounds, ok := Bounds(dst.Bounds(), centre.X, centre.Y, half.W, half.H, reach)
@@ -162,7 +163,7 @@ func FillGradientRoundRect(dst *ggfx.Image, g *Gradient, centre layout.Point, ha
 	u.Set("cover", int32(cover))
 	u.SetSlice("center", []float32{float32(centre.X), float32(centre.Y)})
 	u.SetSlice("half_size", []float32{float32(half.W), float32(half.H)})
-	u.Set("radius", float32(min(max(radius, 0), half.W, half.H)))
+	corners.set(u, half)
 	vs := gradientQuad(bounds, image.Point{})
 	op := &ggfx.DrawTrianglesShaderOptions{UniformBlock: u}
 	dst.DrawTrianglesShader(vs[:], quadIndices[:], sharedGradient(), op)
@@ -182,7 +183,7 @@ func FillGradientMask(dst, mask *ggfx.Image, g *Gradient, at image.Point) {
 	u.Set("cover", int32(coverMask))
 	u.SetSlice("center", []float32{0, 0})
 	u.SetSlice("half_size", []float32{0, 0})
-	u.Set("radius", float32(0))
+	Corners{}.set(u, layout.Size{})
 	vs := gradientQuad(bounds, b.Min.Sub(at))
 	op := &ggfx.DrawTrianglesShaderOptions{UniformBlock: u}
 	op.Images[0] = mask

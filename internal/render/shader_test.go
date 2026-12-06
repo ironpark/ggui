@@ -9,7 +9,6 @@ func TestShadersCompile(t *testing.T) {
 		func() any { return sharedRoundRect() },
 		func() any { return sharedRoundRectMask() },
 		func() any { return sharedRoundRectImage() },
-		func() any { return sharedShadow() },
 		func() any { return sharedGradient() },
 		func() any { return sharedBlur() },
 	} {
@@ -17,7 +16,7 @@ func TestShadersCompile(t *testing.T) {
 			t.Fatal("missing shader")
 		}
 	}
-	if first, second := sharedShadow(), sharedShadow(); first != second {
+	if first, second := sharedRoundRect(), sharedRoundRect(); first != second {
 		t.Fatal("shader not shared")
 	}
 }

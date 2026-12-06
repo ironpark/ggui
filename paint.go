@@ -175,8 +175,9 @@ func (c *Canvas) FillCircle(center Point, radius float64, col color.Color) {
 	if c.Image == nil || !c.visiblePaintBounds(r, 0) {
 		return
 	}
-	// A circle is a rounded rectangle whose corner is its own half size.
-	c.shadeRoundRect(r, radius, 0, col)
+	// A circle is a rounded rectangle whose corner is its own half size,
+	// and round in whatever shape c rounds corners in.
+	c.shade(r, render.Uniform(c.px(radius)), 0, col)
 }
 
 // StrokeLine draws a line of logical width w from a to b in col. The ends
@@ -206,12 +207,18 @@ func (c *Canvas) StrokeLine(a, b Point, w float64, col color.Color) {
 }
 
 // FillRoundRect fills the logical Rect r with col, with corners rounded by
-// radius. A zero radius is FillRect.
+// radius in the shape c rounds corners in (see CornerShape). A zero radius
+// is FillRect.
 func (c *Canvas) FillRoundRect(r Rect, radius float64, col color.Color) {
+	c.FillRounded(r, AllCorners(radius), col)
+}
+
+// FillRounded is FillRoundRect with a radius for each corner.
+func (c *Canvas) FillRounded(r Rect, k Corners, col color.Color) {
 	if c == nil || col == nil || !(r.Size.W > 0) || !(r.Size.H > 0) {
 		return
 	}
-	if radius <= 0 {
+	if k.IsZero() {
 		c.FillRect(r, col)
 		return
 	}
@@ -219,12 +226,18 @@ func (c *Canvas) FillRoundRect(r Rect, radius float64, col color.Color) {
 	if c.Image == nil || !c.visiblePaintBounds(r, 0) {
 		return
 	}
-	c.shadeRoundRect(r, radius, 0, col)
+	c.shade(r, c.rounding(k), 0, col)
 }
 
 // StrokeRoundRect draws a line of logical width w in col just inside r,
-// with corners rounded by radius.
+// with corners rounded by radius: its outer edge is the outline
+// FillRoundRect fills to, and its inner edge runs w inside that.
 func (c *Canvas) StrokeRoundRect(r Rect, radius, w float64, col color.Color) {
+	c.StrokeRounded(r, AllCorners(radius), w, col)
+}
+
+// StrokeRounded is StrokeRoundRect with a radius for each corner.
+func (c *Canvas) StrokeRounded(r Rect, k Corners, w float64, col color.Color) {
 	if c == nil || c.Image == nil || col == nil || w <= 0 || c.Image.Bounds().Empty() {
 		return
 	}
@@ -234,13 +247,10 @@ func (c *Canvas) StrokeRoundRect(r Rect, radius, w float64, col color.Color) {
 	// A border as thick as the box it outlines leaves no hole to draw
 	// around, so it is that box filled.
 	if w >= r.Size.W || w >= r.Size.H {
-		c.FillRoundRect(r, radius, col)
+		c.FillRounded(r, k, col)
 		return
 	}
-	// The border straddles a rectangle inset by half its width, which is
-	// what keeps it just inside r.
-	inset := Rct(r.Origin.Add(Pt(w/2, w/2)), Sz(r.Size.W-w, r.Size.H-w))
-	c.shadeRoundRect(inset, max(radius-w/2, 0), w/2, col)
+	c.shade(r, c.rounding(k), w, col)
 }
 
 func pathOptions(col color.Color) *vector.DrawPathOptions {
@@ -252,20 +262,20 @@ func pathOptions(col color.Color) *vector.DrawPathOptions {
 // The shapes below are drawn by the render package from signed distance
 // fields; these methods turn logical coordinates into the Image's pixels.
 
-// shadeRoundRect draws the rounded rectangle shape in col. A zero halfStroke
-// fills it; otherwise shape is the centreline of a border of twice that
-// width. Both are logical, as radius is.
-func (c *Canvas) shadeRoundRect(shape Rect, radius, halfStroke float64, col color.Color) {
+// shade draws the logical Rect shape in col, its corners rounded as k says,
+// which is in pixels already. A zero stroke fills it; otherwise a border of
+// that logical width is drawn just inside its outline.
+func (c *Canvas) shade(shape Rect, k render.Corners, stroke float64, col color.Color) {
 	scale := c.Scale()
 	if math.IsNaN(scale) || math.IsInf(scale, 0) {
 		return
 	}
 	render.Shade(c.Image, render.Field{
-		Centre: Pt(c.px(shape.Origin.X+shape.Size.W/2), c.px(shape.Origin.Y+shape.Size.H/2)),
-		Axis:   Pt(1, 0),
-		Half:   Sz(shape.Size.W*scale/2, shape.Size.H*scale/2),
-		Radius: radius * scale,
-		Stroke: halfStroke * scale,
+		Centre:  Pt(c.px(shape.Origin.X+shape.Size.W/2), c.px(shape.Origin.Y+shape.Size.H/2)),
+		Axis:    Pt(1, 0),
+		Half:    Sz(shape.Size.W*scale/2, shape.Size.H*scale/2),
+		Corners: k,
+		Stroke:  stroke * scale,
 	}, col)
 }
 
@@ -288,12 +298,12 @@ func (c *Canvas) shadeSegment(a, b Point, w float64, col color.Color) {
 	}, col)
 }
 
-// maskRoundRect draws img, a part of a layer, onto c where it lies within
-// the logical Rect r with corners rounded by radius.
-func (c *Canvas) maskRoundRect(img *ggfx.Image, r Rect, radius float64) {
+// maskRounded draws img, a part of a layer, onto c where it lies within
+// the logical Rect r with corners rounded as k says.
+func (c *Canvas) maskRounded(img *ggfx.Image, r Rect, k Corners) {
 	scale := c.Scale()
 	centre := r.Center()
-	render.MaskRoundRect(c.Image, img, Pt(c.px(centre.X), c.px(centre.Y)), Sz(r.Size.W*scale/2, r.Size.H*scale/2), radius*scale)
+	render.MaskRoundRect(c.Image, img, Pt(c.px(centre.X), c.px(centre.Y)), Sz(r.Size.W*scale/2, r.Size.H*scale/2), c.rounding(k))
 }
 
 // scratch lends fn the part of a cleared layer image within area, the whole
@@ -371,12 +381,18 @@ func (c *Canvas) Layer(o LayerOptions, paint func(layer *Canvas)) {
 // rounded shape. Hit regions are clipped to r as a rectangle. A zero radius
 // is Clip. A single image is cheaper drawn with ImageOptions.Radius.
 func (c *Canvas) ClipRoundRect(r Rect, radius float64, paint func(dst *Canvas)) {
+	c.ClipRounded(r, AllCorners(radius), paint)
+}
+
+// ClipRounded is ClipRoundRect with a radius for each corner.
+func (c *Canvas) ClipRounded(r Rect, k Corners, paint func(dst *Canvas)) {
 	clip := c.Clip(r)
-	if radius <= 0 || clip == nil || clip.Image == nil || clip.Image.Bounds().Empty() {
+	if k.IsZero() || clip == nil || clip.Image == nil || clip.Image.Bounds().Empty() {
 		paint(clip)
 		return
 	}
-	clip.layer(clip.Image.Bounds(), paint, func(img *ggfx.Image) { clip.maskRoundRect(img, r, radius) })
+	// The shape is c's: paint may be handed a Canvas of another.
+	clip.layer(clip.Image.Bounds(), paint, func(img *ggfx.Image) { clip.maskRounded(img, r, k) })
 }
 
 // layer paints into the part of a borrowed layer image within area, the

@@ -25,6 +25,8 @@ type Canvas struct {
 	clip      Rect
 	clipped   bool
 	inert     bool        // registers no hit regions: a widget on its way out
+	corner    CornerShape // the shape corners are rounded in, when cornerSet
+	cornerSet bool        // WithCornerShape set corner; otherwise the Env's
 	invisible bool        // draws nothing visible: Opacity(0) or Fade >= 1
 	scope     *focusScope // the focus trap regions are registered under, if any
 	group     any         // what regions painted now belong to, for EachKeyed's eviction
@@ -729,7 +731,7 @@ func (c *Canvas) ClipReusing(reuse *Canvas, r Rect) *Canvas {
 
 // clipInto makes child the Clip of c to r.
 func (c *Canvas) clipInto(child *Canvas, r Rect) *Canvas {
-	*child = Canvas{parent: c, frameState: c.fs(), clip: r, clipped: true, scale: c.scale, inert: c.inert, invisible: c.invisible, scope: c.scope, group: c.group, space: c.space, enclosing: c.enclosing, window: c.window}
+	*child = Canvas{parent: c, frameState: c.fs(), clip: r, clipped: true, scale: c.scale, inert: c.inert, invisible: c.invisible, corner: c.corner, cornerSet: c.cornerSet, scope: c.scope, group: c.group, space: c.space, enclosing: c.enclosing, window: c.window}
 	if c.clipped {
 		child.clip = c.clip.Intersect(r)
 	}

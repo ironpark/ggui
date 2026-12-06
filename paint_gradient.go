@@ -172,6 +172,12 @@ func (c *Canvas) FillGradientRect(r Rect, g Gradient) { c.FillGradientRoundRect(
 // FillGradientRoundRect fills r with g, with corners rounded by radius,
 // antialiased as FillRoundRect is.
 func (c *Canvas) FillGradientRoundRect(r Rect, radius float64, g Gradient) {
+	c.FillGradientRounded(r, AllCorners(radius), g)
+}
+
+// FillGradientRounded is FillGradientRoundRect with a radius for each
+// corner.
+func (c *Canvas) FillGradientRounded(r Rect, k Corners, g Gradient) {
 	if c == nil || g.IsZero() || r.Empty() {
 		return
 	}
@@ -182,7 +188,7 @@ func (c *Canvas) FillGradientRoundRect(r Rect, radius float64, g Gradient) {
 	d := g.device(c, r)
 	centre := r.Center()
 	render.FillGradientRoundRect(c.Image, &d, Pt(c.px(centre.X), c.px(centre.Y)),
-		Sz(c.px(r.Size.W/2), c.px(r.Size.H/2)), c.px(max(radius, 0)))
+		Sz(c.px(r.Size.W/2), c.px(r.Size.H/2)), c.rounding(k))
 }
 
 // FillGradientPath fills path with g placed over bounds, which is usually

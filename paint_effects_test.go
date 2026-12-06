@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/render"
 )
 
 // target is a fixed-size widget that records the pointer events it is given.
@@ -251,17 +252,28 @@ func TestShadowGeometryScaleClipAndSpread(t *testing.T) {
 	c := &Canvas{Image: img, scale: 2}
 	s := ShadowStyle{Offset: Pt(3, 4), Blur: 5, Spread: 2, Color: color.Black}
 	r := Rct(Pt(20, 20), Sz(40, 30))
-	g, ok := c.shadowGeometry(r, 8, s)
-	if !ok || g.Bounds != image.Rect(32, 34, 140, 122) || g.Radius != 20 || g.Feather != 10 {
+	// shown is the pixels of dst the silhouette g is drawn over.
+	shown := func(dst *Canvas, g render.Field) image.Rectangle {
+		x0, y0, x1, y1, _ := g.Extent(dst.Image.Bounds())
+		return image.Rect(int(g.Centre.X+x0), int(g.Centre.Y+y0), int(g.Centre.X+x1), int(g.Centre.Y+y1))
+	}
+	g, ok := c.shadowGeometry(r, AllCorners(8), s)
+	if !ok || shown(c, g) != image.Rect(32, 34, 140, 122) || g.Corners.Radii != [4]float64{20, 20, 20, 20} || g.Feather != 10 {
 		t.Fatalf("scaled geometry: %+v", g)
 	}
+	// Each rounded corner grows with the spread from its own radius, and
+	// a square one stays square, as CSS's box-shadow keeps it.
+	g, _ = c.shadowGeometry(r, Corners{TopLeft: 8, BottomRight: 3}, s)
+	if g.Corners.Radii != [4]float64{20, 0, 10, 0} {
+		t.Fatalf("corner radii: %v", g.Corners.Radii)
+	}
 	clipped := c.Clip(Rct(Pt(25, 25), Sz(20, 20)))
-	g, ok = clipped.shadowGeometry(r, 8, s)
-	if !ok || g.Bounds != image.Rect(50, 50, 90, 90) || g.Centre != Pt(86, 78) {
+	g, ok = clipped.shadowGeometry(r, AllCorners(8), s)
+	if !ok || shown(clipped, g) != image.Rect(50, 50, 90, 90) || g.Centre != Pt(86, 78) {
 		t.Fatalf("clipped geometry: %+v", g)
 	}
 	for _, bad := range []ShadowStyle{{Spread: -30}, {Blur: math.NaN()}, {Offset: Pt(math.Inf(1), 0)}} {
-		if _, ok := c.shadowGeometry(r, 8, bad); ok {
+		if _, ok := c.shadowGeometry(r, AllCorners(8), bad); ok {
 			t.Fatal("invalid geometry accepted", bad)
 		}
 	}
