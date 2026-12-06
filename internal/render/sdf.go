@@ -58,8 +58,12 @@ fn fragment(v: Vertex) -> vec4f {
 // squircle's. A superellipse has no distance in closed form, so the corner's
 // is its implicit value over the length of its gradient, which is exact on
 // the outline and to first order beside it: as far as an antialiased edge
-// or a border reaches. The gradient depends on direction alone, so the
-// fragment is first scaled to the unit box, where no power overflows.
+// or a border reaches. Deep in the corner that estimate runs ahead of the
+// distance, so it is held to the square corner's, which no point is past:
+// the inner edge of a wide border stays within the rectangle that far in,
+// where what is clipped to its inside ends. The gradient depends on
+// direction alone, so the fragment is first scaled to the unit box, where
+// no power overflows.
 //
 // round_rect_distance is the same for a rectangle centred on the origin,
 // for a shader that has the whole shape in its uniforms: radii run from the
@@ -79,7 +83,10 @@ fn corner_distance(beyond: vec2f, radius: f32, exponent: f32) -> f32 {
 	let unit = m / far;
 	let sum = pow(unit.x, exponent) + pow(unit.y, exponent);
 	let slope = length(vec2f(pow(unit.x, exponent - 1.0), pow(unit.y, exponent - 1.0))) / pow(sum, (exponent - 1.0) / exponent);
-	return (far * pow(sum, 1.0 / exponent) - radius) / slope + inner + radius;
+	// far is past zero, so inner is the radius below it and adds nothing.
+	// No point is deeper in the corner than in the square corner around
+	// it, which the estimate takes it to be far from the outline.
+	return max((far * pow(sum, 1.0 / exponent) - radius) / slope, far - radius);
 }
 
 fn round_rect_distance(p: vec2f, half_size: vec2f, radii: vec4f, exponent: f32) -> f32 {
@@ -303,7 +310,9 @@ func Premul(col color.Color) [4]float32 {
 
 // roundRectMaskSource draws source image 0 through the rounded rectangle
 // half_size around center, both relative to the image's own origin, which is
-// how ClipRoundRect composites its layer.
+// how ClipRoundRect composites its layer. inset is how far inside the
+// rectangle's outline the mask ends: the inner edge of a border that wide,
+// which is the same field's level there.
 const roundRectMaskSource = cornerDistance + `
 struct Uniforms {
 	radii: vec4f,
@@ -311,10 +320,11 @@ struct Uniforms {
 	half_size: vec2f,
 	exponent: f32,
 	feather: f32,
+	inset: f32,
 }
 @group(1) @binding(0) var<uniform> u: Uniforms;
 fn fragment(v: Vertex) -> vec4f {
-	let distance = round_rect_distance(v.src_pos - src0_origin() - u.center, u.half_size, u.radii, u.exponent);
+	let distance = round_rect_distance(v.src_pos - src0_origin() - u.center, u.half_size, u.radii, u.exponent) + u.inset;
 	return src0_at(v.src_pos) * (1.0 - smoothstep(-u.feather, u.feather, distance));
 }
 `
@@ -324,10 +334,12 @@ var (
 	roundRectMaskUniforms = newUniformBlocks(sharedRoundRectMask)
 )
 
-// MaskRoundRect draws img onto dst where it lies within the rounded
-// rectangle centred at centre with half size half and corners rounded as
-// corners says, all in dst's pixels. img is drawn at its own bounds.
-func MaskRoundRect(dst, img *ggfx.Image, centre layout.Point, half layout.Size, corners Corners) {
+// MaskRoundRect draws img onto dst where it lies inset or more inside the
+// rounded rectangle centred at centre with half size half and corners
+// rounded as corners says, all in dst's pixels: within the rectangle for no
+// inset, and within the inner edge of a border inset wide for one. img is
+// drawn at its own bounds.
+func MaskRoundRect(dst, img *ggfx.Image, centre layout.Point, half layout.Size, corners Corners, inset float64) {
 	b := img.Bounds()
 	u := roundRectMaskUniforms.get()
 	defer roundRectMaskUniforms.put(u)
@@ -335,6 +347,7 @@ func MaskRoundRect(dst, img *ggfx.Image, centre layout.Point, half layout.Size, 
 	u.SetSlice("half_size", []float32{float32(half.W), float32(half.H)})
 	corners.set(u, half)
 	u.Set("feather", float32(Feather))
+	u.Set("inset", float32(max(inset, 0)))
 	op := &ggfx.DrawRectShaderOptions{UniformBlock: u}
 	op.Images[0] = img
 	op.GeoM.Translate(float64(b.Min.X), float64(b.Min.Y))

@@ -154,7 +154,7 @@ func (b *BoxWidget) Corners(k ggui.Corners) *BoxWidget {
 }
 
 // Clip paints the child clipped to the inside of the box: within the
-// border, with the corners rounded by Radius less the border's width, or
+// border's inner edge, whose corners are the box's own that far in, or
 // square when there is no Radius. Content that runs to the box's edge, the
 // last row of a table or an image, then keeps to its rounded corners. Input
 // is clipped to that inside as a rectangle.
@@ -317,10 +317,10 @@ func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(b.child, at)
 		return
 	}
-	bw := b.borderWidth
-	inner := ggui.Rct(r.Origin.Add(ggui.Pt(bw, bw)), ggui.Sz(max(r.Size.W-2*bw, 0), max(r.Size.H-2*bw, 0)))
 	b.deco.childAt = at
-	dst.ClipRounded(inner, b.corners.Inset(bw), b.deco.paintClipped)
+	// To the border's own inner edge, which in a squircle is no smaller
+	// squircle: content clipped to one would stop short of the border.
+	dst.ClipRoundedInset(r, b.corners, b.borderWidth, b.deco.paintClipped)
 }
 
 // InspectFields implements inspect.Fielder.

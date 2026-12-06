@@ -298,12 +298,12 @@ func (c *Canvas) shadeSegment(a, b Point, w float64, col color.Color) {
 	}, col)
 }
 
-// maskRounded draws img, a part of a layer, onto c where it lies within
-// the logical Rect r with corners rounded as k says.
-func (c *Canvas) maskRounded(img *ggfx.Image, r Rect, k Corners) {
+// maskRounded draws img, a part of a layer, onto c where it lies inset or
+// more inside the logical Rect r with corners rounded as k says.
+func (c *Canvas) maskRounded(img *ggfx.Image, r Rect, k Corners, inset float64) {
 	scale := c.Scale()
 	centre := r.Center()
-	render.MaskRoundRect(c.Image, img, Pt(c.px(centre.X), c.px(centre.Y)), Sz(r.Size.W*scale/2, r.Size.H*scale/2), c.rounding(k))
+	render.MaskRoundRect(c.Image, img, Pt(c.px(centre.X), c.px(centre.Y)), Sz(r.Size.W*scale/2, r.Size.H*scale/2), c.rounding(k), inset*scale)
 }
 
 // scratch lends fn the part of a cleared layer image within area, the whole
@@ -392,7 +392,32 @@ func (c *Canvas) ClipRounded(r Rect, k Corners, paint func(dst *Canvas)) {
 		return
 	}
 	// The shape is c's: paint may be handed a Canvas of another.
-	clip.layer(clip.Image.Bounds(), paint, func(img *ggfx.Image) { clip.maskRounded(img, r, k) })
+	clip.layer(clip.Image.Bounds(), paint, func(img *ggfx.Image) { clip.maskRounded(img, r, k, 0) })
+}
+
+// ClipRoundedInset is ClipRounded to what lies inset or more inside the
+// shape r and k make: inside the inner edge of a border inset wide stroked
+// on that shape, which is where the content of a bordered, rounded box
+// belongs. The edge is that border's own, in any corner shape. Clipping to
+// r made smaller with k.Inset(inset) is the same for round corners alone:
+// a squircle's inner edge is not a squircle of a smaller radius, and
+// content clipped to one stops short of the border.
+//
+// Hit regions are clipped to r less inset on every side, as a rectangle. No
+// inset is ClipRounded.
+func (c *Canvas) ClipRoundedInset(r Rect, k Corners, inset float64, paint func(dst *Canvas)) {
+	if !(inset > 0) {
+		c.ClipRounded(r, k, paint)
+		return
+	}
+	inner := Rct(r.Origin.Add(Pt(inset, inset)), Sz(max(r.Size.W-2*inset, 0), max(r.Size.H-2*inset, 0)))
+	clip := c.Clip(inner)
+	// A corner rounded by no more than the inset is square that far in.
+	if k.Inset(inset).IsZero() || clip == nil || clip.Image == nil || clip.Image.Bounds().Empty() {
+		paint(clip)
+		return
+	}
+	clip.layer(clip.Image.Bounds(), paint, func(img *ggfx.Image) { clip.maskRounded(img, r, k, inset) })
 }
 
 // layer paints into the part of a borrowed layer image within area, the
