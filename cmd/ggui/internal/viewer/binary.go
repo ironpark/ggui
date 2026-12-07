@@ -79,6 +79,8 @@ func Resolve(ctx context.Context, dir, cacheDir string, tags ...string) (*Binary
 	if err != nil {
 		return nil, err
 	}
+	// What the build runs with, not what is set: see gotool.Experiment.
+	env["GOEXPERIMENT"] = gotool.Experiment(env["GOVERSION"], env["GOEXPERIMENT"])
 	pkgs, err := gotool.Deps(ctx, gotool.ListOptions{Dir: dir, Tags: normTags}, Package)
 	if err != nil {
 		return nil, err

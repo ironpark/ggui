@@ -1,7 +1,8 @@
 // Package gotool runs the go command: builds, package and module listings,
 // and the environment. The ggui command never links the toolchain in; it
-// drives the go on PATH, so what it builds is exactly what go build would,
-// with the toolchain, workspace and module cache the developer already has.
+// drives the go on PATH, so what it builds is what go build would, with the
+// toolchain, workspace and module cache the developer already has, and
+// with the experiments Experiment names for that toolchain.
 package gotool
 
 import (
@@ -89,6 +90,48 @@ func Env(ctx context.Context, dir string, env []string, names ...string) (map[st
 		return nil, fmt.Errorf("go env: %w", err)
 	}
 	return m, nil
+}
+
+// Experiment returns the GOEXPERIMENT a build by the toolchain goVersion,
+// as go env GOVERSION names it, runs with, given the one already in force.
+// Go 1.27 builds with the simd experiment: ggui's vector rasterizer has
+// kernels written with that release's simd package, which the compiler
+// leaves out without it. The package is an experiment, and another
+// release's need not compile them, so no other release gets it. A
+// GOEXPERIMENT that already names simd, or turns it off with nosimd, is
+// left as it is.
+func Experiment(goVersion, experiment string) string {
+	rest, ok := strings.CutPrefix(goVersion, "go1.27")
+	if !ok || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
+		return experiment
+	}
+	for e := range strings.SplitSeq(experiment, ",") {
+		if e = strings.TrimSpace(e); e == "simd" || e == "nosimd" {
+			return experiment
+		}
+	}
+	if strings.TrimSpace(experiment) == "" {
+		return "simd"
+	}
+	return experiment + ",simd"
+}
+
+// withExperiment adds to env the GOEXPERIMENT a go command run in dir
+// with env should have, when it is not the one it would have anyway: see
+// Experiment. The toolchain is the one the go command picks there, which
+// a go.mod's toolchain line or GOTOOLCHAIN decides. When the go command
+// cannot say, env is returned as it is, and the command that follows
+// reports what is wrong.
+func withExperiment(ctx context.Context, dir string, env []string) []string {
+	have, err := Env(ctx, dir, env, "GOVERSION", "GOEXPERIMENT")
+	if err != nil {
+		return env
+	}
+	want := Experiment(have["GOVERSION"], have["GOEXPERIMENT"])
+	if want == have["GOEXPERIMENT"] {
+		return env
+	}
+	return append(env[:len(env):len(env)], "GOEXPERIMENT="+want)
 }
 
 // BuildOptions says what to build and how.
@@ -192,8 +235,10 @@ func (e *BuildError) Unwrap() error { return e.Err }
 // file:line:col positions an editor can follow. When ctx is done the build
 // is killed, with the compilers it started, and Build returns once they
 // are gone.
+//
+// The build runs with the experiments Experiment names for its toolchain.
 func Build(ctx context.Context, o BuildOptions) error {
-	cmd := command(ctx, o.Dir, o.env(), o.Args()...)
+	cmd := command(ctx, o.Dir, withExperiment(ctx, o.Dir, o.env()), o.Args()...)
 	killTree(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

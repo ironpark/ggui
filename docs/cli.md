@@ -7,6 +7,13 @@
 builds is what `go build` would build, with your Go version, workspace and
 module cache.
 
+There is one thing it adds. With Go 1.27 it builds with `GOEXPERIMENT=simd`,
+which compiles the SIMD kernels of ggui's vector rasterizer on amd64 and
+arm64; they are written with that release's experimental `simd` package, so
+no other Go version gets it. A `GOEXPERIMENT` of your own is kept and `simd`
+added to it; `GOEXPERIMENT=nosimd` builds without. To build the same program
+with the go command alone, run `GOEXPERIMENT=simd go build`.
+
 ```sh
 brew install ironpark/tap/ggui
 ```

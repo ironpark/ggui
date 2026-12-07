@@ -90,7 +90,7 @@ func Deps(ctx context.Context, o ListOptions, pkgs ...string) ([]Package, error)
 		args = append(args, "-tags", strings.Join(o.Tags, ","))
 	}
 	args = append(args, pkgs...)
-	out, err := output(ctx, o.Dir, o.env(), args...)
+	out, err := output(ctx, o.Dir, withExperiment(ctx, o.Dir, o.env()), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func Main(ctx context.Context, o ListOptions, pkg string) (*Package, error) {
 	if len(o.Tags) > 0 {
 		args = append(args, "-tags", strings.Join(o.Tags, ","))
 	}
-	out, err := output(ctx, o.Dir, o.env(), append(args, pkg)...)
+	out, err := output(ctx, o.Dir, withExperiment(ctx, o.Dir, o.env()), append(args, pkg)...)
 	if err != nil {
 		return nil, err
 	}
