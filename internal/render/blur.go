@@ -80,7 +80,7 @@ func BlurPass(dst, src *ggfx.Image, sigma float64, horizontal, clampEdge bool) {
 	u.SetBool("clamp_edge", clampEdge)
 	// The pass replaces what dst held, so a scratch image is reused
 	// between passes without clearing.
-	op := &ggfx.DrawRectShaderOptions{UniformBlock: u, Blend: ggfx.BlendCopy}
+	op := &ggfx.DrawRectShaderOptions{Uniforms: u, Blend: ggfx.BlendCopy}
 	op.Images[0] = src
 	op.GeoM.Translate(float64(b.Min.X), float64(b.Min.Y))
 	dst.DrawRectShader(b.Dx(), b.Dy(), sharedBlur(), op)

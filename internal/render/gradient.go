@@ -165,7 +165,7 @@ func FillGradientRoundRect(dst *ggfx.Image, g *Gradient, centre layout.Point, ha
 	u.SetSlice("half_size", []float32{float32(half.W), float32(half.H)})
 	corners.set(u, half)
 	vs := gradientQuad(bounds, image.Point{})
-	op := &ggfx.DrawTrianglesShaderOptions{UniformBlock: u}
+	op := &ggfx.DrawTrianglesShaderOptions{Uniforms: u}
 	dst.DrawTrianglesShader(vs[:], quadIndices[:], sharedGradient(), op)
 }
 
@@ -185,7 +185,7 @@ func FillGradientMask(dst, mask *ggfx.Image, g *Gradient, at image.Point) {
 	u.SetSlice("half_size", []float32{0, 0})
 	Corners{}.set(u, layout.Size{})
 	vs := gradientQuad(bounds, b.Min.Sub(at))
-	op := &ggfx.DrawTrianglesShaderOptions{UniformBlock: u}
+	op := &ggfx.DrawTrianglesShaderOptions{Uniforms: u}
 	op.Images[0] = mask
 	dst.DrawTrianglesShader(vs[:], quadIndices[:], sharedGradient(), op)
 }

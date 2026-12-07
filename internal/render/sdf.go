@@ -348,7 +348,7 @@ func MaskRoundRect(dst, img *ggfx.Image, centre layout.Point, half layout.Size, 
 	corners.set(u, half)
 	u.Set("feather", float32(Feather))
 	u.Set("inset", float32(max(inset, 0)))
-	op := &ggfx.DrawRectShaderOptions{UniformBlock: u}
+	op := &ggfx.DrawRectShaderOptions{Uniforms: u}
 	op.Images[0] = img
 	op.GeoM.Translate(float64(b.Min.X), float64(b.Min.Y))
 	dst.DrawRectShader(b.Dx(), b.Dy(), sharedRoundRectMask(), op)
@@ -419,7 +419,7 @@ func RoundRectImage(dst, img *ggfx.Image, vs [4]ggfx.Vertex, half layout.Size, c
 	corners.set(u, half)
 	u.Set("feather", float32(Feather))
 	u.SetBool("pixelated", pixelated)
-	op := &ggfx.DrawTrianglesShaderOptions{UniformBlock: u}
+	op := &ggfx.DrawTrianglesShaderOptions{Uniforms: u}
 	op.Images[0] = img
 	dst.DrawTrianglesShader(vs[:], quadIndices[:], sharedRoundRectImage(), op)
 }
