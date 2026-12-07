@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/ebitengine/purego v0.11.3
-	github.com/ironpark/ggfx v0.4.1
+	github.com/ironpark/ggfx v0.5.0
 	github.com/ironpark/ggwd v0.2.2
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/svgx v0.1.1
