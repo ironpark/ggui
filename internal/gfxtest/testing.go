@@ -36,18 +36,22 @@ func MainInFrame(m *testing.M) {
 	os.Exit(code)
 }
 
-func runInFrame(m *testing.M) (int, error) {
+func runInFrame(m *testing.M) (code int, err error) {
 	stop, err := headless.Start()
 	if err != nil {
 		return 0, fmt.Errorf("testing: %w", err)
 	}
-	defer stop()
+	defer func() {
+		if serr := stop(); serr != nil && err == nil {
+			err = fmt.Errorf("testing: stopping the renderer: %w", serr)
+		}
+	}()
 
 	f, err := host.BeginFrame()
 	if err != nil {
 		return 0, err
 	}
-	code := m.Run()
+	code = m.Run()
 	if err := f.End(); err != nil {
 		return 0, err
 	}

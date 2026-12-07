@@ -21,26 +21,28 @@ func init() {
 // where the platform has one to make (a CGL context on macOS, a
 // surfaceless EGL one on Linux), and the other drivers need none. It can
 // run once in a process, since the renderer initializes once. stop waits
-// for the queued commands to run and lets the renderer and the context go.
-func Start() (stop func(), err error) {
+// for the queued commands to run and lets the renderer and the context go;
+// its error is the renderer's, of a driver that did not close cleanly.
+func Start() (stop func() error, err error) {
 	if err := host.Init(nil); err != nil {
 		return nil, err
 	}
 	var closeContext func()
-	stop = func() {
-		host.Terminate()
+	stop = func() error {
+		err := host.Terminate()
 		if closeContext != nil {
 			closeContext()
 		}
+		return err
 	}
 	if err := newCanvasSurface(); err != nil {
-		stop()
+		_ = stop()
 		return nil, err
 	}
 	if host.CurrentDriver().Library == host.GraphicsLibraryOpenGL && runtime.GOOS != "js" {
 		c, err := newGLContext()
 		if err != nil {
-			stop()
+			_ = stop()
 			return nil, fmt.Errorf("OpenGL needs a context: %w", err)
 		}
 		if closer, ok := any(c).(interface{ Close() }); ok {

@@ -19,7 +19,11 @@ func TestZigDriverHeadless(t *testing.T) {
 	if err != nil {
 		t.Fatalf("headless.Start() failed: %v", err)
 	}
-	defer stop()
+	defer func() {
+		if err := stop(); err != nil {
+			t.Errorf("stopping the renderer: %v", err)
+		}
+	}()
 
 	if got := host.DriverImplementation(); got != "zig" {
 		t.Fatalf("host.DriverImplementation() = %q, want %q (library=%s)", got, "zig", host.CurrentDriver().Library)
