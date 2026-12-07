@@ -18,14 +18,15 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
 )
 
-// zigModule creates a minimal Go module requiring github.com/ironpark/ggfx v0.1.0
-// (from the module cache, or the local checkout when available). If initHost is
-// true, main prints the active ggfx driver implementation and graphics library
-// via host.Init(nil).
+// zigModule creates a minimal Go module requiring github.com/ironpark/ggfx at
+// the version ggui itself requires, so what is built and run is the driver
+// library, and its ABI, that ggui's apps ship. If initHost is true, main
+// prints the active ggfx driver implementation and graphics library via
+// host.Init(nil).
 func zigModule(t *testing.T, initHost bool) string {
 	t.Helper()
 	if testing.Short() {
-		t.Skip("cross-compiles programs with ggfx v0.1.0")
+		t.Skip("cross-compiles programs with ggfx")
 	}
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOFLAGS", "-mod=mod")
@@ -40,8 +41,17 @@ func zigModule(t *testing.T, initHost bool) string {
 		t.Skipf("cannot read root go.sum: %v", err)
 	}
 
+	rootMod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		t.Skipf("cannot read root go.mod: %v", err)
+	}
+	version := requiredVersion(string(rootMod), ziglib.GGFXModule)
+	if version == "" {
+		t.Fatalf("root go.mod requires no %s", ziglib.GGFXModule)
+	}
+
 	dir := t.TempDir()
-	goMod := "module example.com/zigtiny\n\ngo 1.27\n\nrequire github.com/ironpark/ggfx v0.1.0\n"
+	goMod := "module example.com/zigtiny\n\ngo 1.27\n\nrequire " + ziglib.GGFXModule + " " + version + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +74,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	defer host.Terminate()
+	defer func() { _ = host.Terminate() }()
 	fmt.Println(host.DriverImplementation(), host.CurrentDriver().Library)
 }
 `
@@ -80,9 +90,21 @@ func main() {
 	tidy := exec.Command("go", "mod", "tidy")
 	tidy.Dir = dir
 	if out, err := tidy.CombinedOutput(); err != nil {
-		t.Skipf("go mod tidy against ggfx v0.1.0 unavailable in this environment: %v\n%s", err, out)
+		t.Skipf("go mod tidy against ggfx %s unavailable in this environment: %v\n%s", version, err, out)
 	}
 	return dir
+}
+
+// requiredVersion returns the version of module the go.mod text requires,
+// or "" when it requires none.
+func requiredVersion(goMod, module string) string {
+	for line := range strings.Lines(goMod) {
+		fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "require "))
+		if len(fields) >= 2 && fields[0] == module {
+			return fields[1]
+		}
+	}
+	return ""
 }
 
 func runBuildCapture(t *testing.T, args ...string) (int, string, string) {
