@@ -59,6 +59,17 @@ func TestReportNamesWhatRefusedAndDirtied(t *testing.T) {
 }
 
 func TestDirtiersStopGrowingPastTheirBound(t *testing.T) {
+	// The table is the process's, and full it counts no other test's
+	// dirtier: what this one filled it with goes when it is done.
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for k := range dirtiers {
+			if k.why == "dirty(bound)" {
+				delete(dirtiers, k)
+			}
+		}
+	})
 	for pc := range uintptr(mostDirtiers + 10) {
 		Dirtied("dirty(bound)", pc+1)
 	}
