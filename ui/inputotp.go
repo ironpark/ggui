@@ -72,6 +72,7 @@ type InputOTPWidget struct {
 	lastText             string
 	rect                 ggui.Rect
 	blink                time.Time
+	winBlurred           bool
 	reduced              bool
 	dragAnchor           int
 }
@@ -469,12 +470,26 @@ func (o *InputOTPWidget) caretAlpha() float64 {
 	if o.reduced {
 		return 1
 	}
-	const period = time.Second
+	const (
+		period       = time.Second
+		blinkTimeout = 10 * time.Second
+	)
 	now := ggui.FrameTime()
+	if !ggui.WindowFocused() {
+		o.winBlurred = true
+		return 1
+	}
+	if o.winBlurred {
+		o.winBlurred = false
+		o.blink = now
+	}
 	since := now.Sub(o.blink)
 	if since < 0 {
 		o.blink = now
 		since = 0
+	}
+	if since >= blinkTimeout {
+		return 1
 	}
 	phase := since % period
 	cycle := now.Add(-phase)
@@ -574,7 +589,7 @@ func (o *InputOTPWidget) Adopt(prev any) {
 	if p, ok := prev.(*InputOTPWidget); ok {
 		o.input.Adopt(p.input)
 		o.dragAnchor = p.dragAnchor
-		o.blink = p.blink
+		o.blink, o.winBlurred = p.blink, p.winBlurred
 	}
 }
 

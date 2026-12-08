@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggfx/host"
 	"github.com/ironpark/ggui/internal/framestats"
 )
 
@@ -14,13 +15,27 @@ import (
 // whether the next frame must run without waiting for input and, when it
 // need not, the instant a widget asked to be painted again at, or zero.
 // The cursor the frame leaves is w.cursor.
-func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle)) (next bool, wake time.Time, err error) {
+func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle), setLoops func([]host.NativeLoop) bool) (next bool, wake time.Time, err error) {
 	// Handlers dispatched below reach this window through CurrentHost.
 	w.beginFrame()
 	f := w.takeInput()
 	cf := w.canvas.fs()
 	moved := !cf.hasPointer || cf.pointer != f.pos
+	hadPointer := cf.hasPointer
 	cf.pointer, cf.hasPointer = f.pos, true
+	hasUserInput := (hadPointer && moved) || len(f.keys) > 0 || f.text != "" ||
+		len(f.down) > 0 || len(f.up) > 0 || f.wheel != (Point{}) || f.wheelPx != (Point{}) ||
+		f.touch || f.drag || len(f.drop) > 0
+	var idleChanged bool
+	idleNow := w.world().frame.raw()
+	if hasUserInput {
+		idleChanged = w.frameLoop.noteUserInput(idleNow)
+	} else {
+		idleChanged = w.frameLoop.updateIdleMotion(idleNow)
+	}
+	if idleChanged {
+		w.dirty.Or(uint32(dirtyOther))
+	}
 	before := w.world().delivered
 	w.dispatchInput(f)
 	touched, placed := w.input.takeTouched()
@@ -43,24 +58,33 @@ func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage
 	if err := w.tick(false); err != nil {
 		return false, time.Time{}, err
 	}
+	w.frameSetLoops = setLoops
+	defer func() { w.frameSetLoops = nil }()
 	w.draw(screen, scale, kept, setDamage)
 	if w.frameErr != nil {
 		return false, time.Time{}, w.frameErr
+	}
+	if w.drew != FrameSkipped {
+		framestats.Submitted(w.statsID, w.world().frame.raw())
 	}
 	w.cursor = w.cursorAt(f.pos)
 	if w.closed {
 		return false, time.Time{}, nil
 	}
 	if w.endFrame(f) {
+		w.pacedStep.Store(int64(w.world().frame.takePacedStep()))
 		return true, time.Time{}, nil
 	}
-	return false, w.world().frame.takeWake(), nil
+	wake, step := w.world().frame.takeWakeAligned(w.alignPacedStep)
+	w.pacedStep.Store(int64(step))
+	return false, wake, nil
 }
 
 // draw paints the tree to screen, which is in physical pixels at scale
 // pixels per logical pixel, so that a HiDPI monitor gets a sharp image while
 // widgets keep working in logical pixels.
 func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle)) {
+	setLoops := w.frameSetLoops
 	dirtyBits := w.takeDirty(scale)
 	asked := w.takeRepaints()
 	pointer := w.pointerAsked
@@ -80,10 +104,10 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 		}
 	} else if len(contained) > 0 {
 		within = w.containedDamage(target, kept, contained, asked)
-	} else if wanted && w.drawPartial(screen, target, kept, asked, pointer, setDamage) {
+	} else if wanted && w.drawPartial(screen, target, kept, asked, pointer, setDamage, setLoops) {
 		return
 	}
-	w.drawWhole(screen, target, within, setDamage)
+	w.drawWhole(screen, target, within, setDamage, setLoops)
 }
 
 // takeDirty takes what marked the window dirty since the last frame, a
@@ -118,7 +142,7 @@ func (w *Window) skipFrame(kept bool, dirtyBits dirtyReason, asked []Rect) bool 
 
 // drawWhole paints the whole tree into target, or the part of it within
 // when that is not empty, and presents it on screen.
-func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, setDamage func([]image.Rectangle)) {
+func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, setDamage func([]image.Rectangle), setLoops func([]host.NativeLoop) bool) {
 	d := &w.drawing
 	*d = windowDraw{w: w, screen: screen, target: target, dst: target, setDamage: setDamage}
 	w.drew = FrameWhole
@@ -134,6 +158,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	}
 	if w.root == nil {
 		d.dst.Fill(w.background())
+		w.clearNativeLoops(setLoops)
 		return
 	}
 	defer w.canvas.trimLayers()
@@ -144,12 +169,28 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 		w.viewport.Set(logical)
 	}
 	d.tracing = w.inspect || len(w.sinks) > 0
-	_, err := w.paint(paintPass{
+	fs := w.canvas.fs()
+	fs.nativeLoopsEnabled = setLoops != nil && !d.tracing && target == screen
+	fs.coveredLoops = w.coveredLoops
+	pass := paintPass{
 		size:    logical,
 		tracing: d.tracing,
 		semOff:  !w.semWanted.Load() && w.performs.Load() == 0 && !d.tracing && !w.ax.Listening(),
 		hooks:   d,
-	})
+		retryPaint: func(f *frameState) bool {
+			if !w.recordNewlyCoveredLoops(f) {
+				return false
+			}
+			// A popup/menu/toast painted later in the pass overlapped a NativeLoop
+			// that skipped GPU drawing: clear target and re-paint the tree once
+			// before publishing regions/semantics/hooks/overlays so zero blank
+			// frame reaches the screen and no side effects run twice.
+			f.coveredLoops = w.coveredLoops
+			d.dst.Fill(w.background())
+			return true
+		},
+	}
+	_, err := w.paint(pass)
 	if !d.filled {
 		// The loop closed or lost its root as it settled: what is
 		// presented is the background, not what the screen kept.
@@ -159,7 +200,99 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 		w.frameErr = err
 		return
 	}
+	// If d.settled() upgraded a FrameContained pass to FrameWhole (d.dst == d.target),
+	// treat this as a full-window replacement so no stale/duplicate loops survive.
+	effectiveWithin := within
+	if d.dst == d.target {
+		effectiveWithin = image.Rectangle{}
+	}
+	w.finishNativeLoops(fs, effectiveWithin, setLoops)
 	w.noteMotion(target)
+}
+
+// recordNewlyCoveredLoops checks whether any NativeLoop accepted in this pass
+// (which skipped GPU drawing) was subsequently overlapped by a later draw.
+// If so, it records those IDs in w.coveredLoops and returns true.
+func (w *Window) recordNewlyCoveredLoops(fs *frameState) bool {
+	newlyCovered := false
+	for _, lw := range fs.loopWatches {
+		if lw.accepted && lw.covered {
+			if w.coveredLoops == nil {
+				w.coveredLoops = map[uint64]bool{}
+			}
+			w.coveredLoops[lw.id] = true
+			newlyCovered = true
+		}
+	}
+	return newlyCovered
+}
+
+// finishNativeLoops updates w.coveredLoops and w.activeLoops after a whole or
+// contained paint pass and delivers the updated list to setLoops.
+func (w *Window) finishNativeLoops(fs *frameState, within image.Rectangle, setLoops func([]host.NativeLoop) bool) {
+	if !fs.nativeLoopsEnabled {
+		w.clearNativeLoops(setLoops)
+		return
+	}
+	// Refresh coveredLoops from the watches observed in this pass.
+	if within.Empty() {
+		clear(w.coveredLoops)
+	}
+	for _, lw := range fs.loopWatches {
+		if lw.covered {
+			if w.coveredLoops == nil {
+				w.coveredLoops = map[uint64]bool{}
+			}
+			w.coveredLoops[lw.id] = true
+		} else if w.coveredLoops != nil {
+			delete(w.coveredLoops, lw.id)
+		}
+	}
+	if within.Empty() {
+		w.activeLoops = append(w.activeLoops[:0], fs.nativeLoops...)
+	} else {
+		// FrameContained: retain loops outside within that were not updated
+		// in this pass, and append loops registered inside within.
+		kept := w.activeLoops[:0]
+		for _, prev := range w.activeLoops {
+			if prev.Bounds.Overlaps(within) || hasLoopID(fs.nativeLoops, prev.ID) {
+				continue
+			}
+			kept = append(kept, prev)
+		}
+		w.activeLoops = append(kept, fs.nativeLoops...)
+	}
+	w.flushNativeLoops(setLoops)
+}
+
+func hasLoopID(loops []host.NativeLoop, id uint64) bool {
+	if id == 0 {
+		return false
+	}
+	for i := range loops {
+		if loops[i].ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *Window) clearNativeLoops(setLoops func([]host.NativeLoop) bool) {
+	w.activeLoops = w.activeLoops[:0]
+	clear(w.coveredLoops)
+	w.flushNativeLoops(setLoops)
+}
+
+func (w *Window) flushNativeLoops(setLoops func([]host.NativeLoop) bool) {
+	if setLoops == nil {
+		w.hadNativeLoops = false
+		return
+	}
+	if len(w.activeLoops) == 0 && !w.hadNativeLoops {
+		return
+	}
+	setLoops(w.activeLoops)
+	w.hadNativeLoops = len(w.activeLoops) > 0
 }
 
 // windowDraw is what a Window's whole frame keeps while it paints, the

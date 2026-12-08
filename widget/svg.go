@@ -77,14 +77,16 @@ type SVGWidget struct {
 	id     any
 	onDone func()
 
-	autoPlay     bool
-	autoPlaySet  bool
-	speed        float64
-	loop         int
-	alternate    bool
-	maxFPS       int
-	reducedAt    time.Duration
-	reducedAtSet bool
+	autoPlay      bool
+	autoPlaySet   bool
+	speed         float64
+	loop          int
+	alternate     bool
+	maxFPS        int
+	reducedAt     time.Duration
+	reducedAtSet  bool
+	decorative    bool
+	decorativeSet bool
 
 	drive    svgDrive
 	timeProp property.Value[time.Duration]
@@ -250,6 +252,26 @@ func (w *SVGWidget) ReducedMotionAt(t time.Duration) *SVGWidget {
 		w.props.Changed()
 	}
 	return w
+}
+
+// Decorative marks whether the SVG's animation is decorative motion eligible
+// to pause under Config.IdleMotion. By default, endless animations
+// (repeatCount="indefinite" or Loop(-1)) are decorative and finite ones are
+// not. Call Decorative(false) on an animated SVG used as a progress indicator.
+func (w *SVGWidget) Decorative(v bool) *SVGWidget {
+	if !w.decorativeSet || w.decorative != v {
+		w.decorative = v
+		w.decorativeSet = true
+		w.props.Changed()
+	}
+	return w
+}
+
+func (w *SVGWidget) isDecorative(tl svgx.Timeline) bool {
+	if w.decorativeSet {
+		return w.decorative
+	}
+	return tl.Infinite || w.loop < 0
 }
 
 // Time drives the SVG at explicit timestamp t, dropping any BindTime or
@@ -480,6 +502,11 @@ func (w *SVGWidget) advancePlayhead(ph *svgPlayhead, tl svgx.Timeline, now time.
 
 	case w.reduced:
 		w.restReduced(ph, tl)
+
+	case ph.playing && w.isDecorative(tl) && w.env.DecorativePausedOr(ggui.DecorativePaused()):
+		// Pause in place without stopping ph.playing or scheduling a wake;
+		// clearing anchor lets playback resume smoothly on the next input/focus.
+		ph.anchor = time.Time{}
 
 	case ph.playing:
 		w.stepPlaying(ph, tl, now)

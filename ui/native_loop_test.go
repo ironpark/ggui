@@ -1,0 +1,291 @@
+package ui_test
+
+import (
+	"image/color"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+
+func TestNativeLoopSpinnerAndSkeletonReachIdle(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 250_000_000, time.UTC) // 250ms into second
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	reduced := ggui.State(false)
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			return ggui.Provide(ggui.ReducedMotionKey, reduced.Get(),
+				widget.Row(ui.Spinner().Size(24), ui.Skeleton(80, 16)).Gap(8),
+			)
+		})
+	}, ggui.Sz(200, 60))
+	defer p.Close()
+
+	var latest []ggui.NativeLoop
+	p.SetLoopsHook(func(loops []ggui.NativeLoop) bool {
+		latest = slices.Clone(loops)
+		return true
+	})
+
+	fr := p.Step(0)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("native-composited Spinner+Skeleton asked Next=%v Wake=%v, want 0 fps idle", fr.Next, fr.Wake)
+	}
+	if len(latest) != 2 {
+		t.Fatalf("registered %d NativeLoops, want 2 (Spinner + Skeleton)", len(latest))
+	}
+	if latest[0].Kind != ggui.NativeLoopRotate || latest[0].Sprite == nil || latest[0].Period != time.Second || latest[0].Phase != 250*time.Millisecond {
+		t.Fatalf("spinner loop = %+v", latest[0])
+	}
+	if latest[1].Kind != ggui.NativeLoopPulse || latest[1].Sprite != nil || latest[1].Period != 2*time.Second || latest[1].MinOpacity != 0.5 {
+		t.Fatalf("skeleton loop = %+v", latest[1])
+	}
+
+	// Reduced motion disables native loops and stays idle.
+	reduced.Set(true)
+	fr = p.Step(16 * time.Millisecond)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("reduced motion asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+	if len(latest) != 0 {
+		t.Fatalf("reduced motion left %d active NativeLoops, want 0", len(latest))
+	}
+}
+
+func TestNativeLoopIneligibleContextsFallbackToGPU(t *testing.T) {
+	cases := []struct {
+		name string
+		wrap func(inner ggui.Widget) ggui.Widget
+	}{
+		{
+			name: "opacity_layer",
+			wrap: func(inner ggui.Widget) ggui.Widget {
+				return ggui.FromFuncs(
+					func(c ggui.Constraints, env ggui.Env) ggui.Size { return inner.Layout(c, env) },
+					func(dst *ggui.Canvas, r ggui.Rect) {
+						dst.Layer(ggui.LayerOptions{Fade: 0.3}, func(layer *ggui.Canvas) {
+							layer.Paint(inner, r)
+						})
+					},
+				)
+			},
+		},
+		{
+			name: "clip_round_rect",
+			wrap: func(inner ggui.Widget) ggui.Widget {
+				return ggui.FromFuncs(
+					func(c ggui.Constraints, env ggui.Env) ggui.Size { return inner.Layout(c, env) },
+					func(dst *ggui.Canvas, r ggui.Rect) {
+						dst.ClipRoundRect(r, 8, func(clipped *ggui.Canvas) {
+							clipped.Paint(inner, r)
+						})
+					},
+				)
+			},
+		},
+		{
+			name: "transform",
+			wrap: func(inner ggui.Widget) ggui.Widget {
+				return ggui.FromFuncs(
+					func(c ggui.Constraints, env ggui.Env) ggui.Size { return inner.Layout(c, env) },
+					func(dst *ggui.Canvas, r ggui.Rect) {
+						dst.Transform((ggui.Affine{}).Scale(1.2, 1.2), func(tr *ggui.Canvas) {
+							tr.Paint(inner, r)
+						})
+					},
+				)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := ggui.NewWindowProbe(func() ggui.Widget {
+				return tc.wrap(ui.Spinner().Size(24))
+			}, ggui.Sz(80, 80))
+			defer p.Close()
+
+			var latest []ggui.NativeLoop
+			p.SetLoopsHook(func(loops []ggui.NativeLoop) bool {
+				latest = slices.Clone(loops)
+				return true
+			})
+
+			fr := p.Step(0)
+			if len(latest) != 0 {
+				t.Fatalf("%s registered %d NativeLoops, want 0 (GPU fallback)", tc.name, len(latest))
+			}
+			if fr.Wake.IsZero() {
+				t.Fatalf("%s GPU fallback did not schedule Paced wake", tc.name)
+			}
+		})
+	}
+}
+
+func TestNativeLoopZOrderOcclusionFallbackAndRePromotion(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	covered := ggui.State(false)
+	spinner := ui.Spinner().Size(24)
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.FromFuncs(
+			func(c ggui.Constraints, env ggui.Env) ggui.Size {
+				spinner.Layout(ggui.Loose(c.Max()), env)
+				return c.Max()
+			},
+			func(dst *ggui.Canvas, r ggui.Rect) {
+				dst.Paint(spinner, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)))
+				if covered.Get() {
+					// A popup/toast painted later overlapping the spinner.
+					dst.FillRect(ggui.Rct(ggui.Pt(20, 10), ggui.Sz(60, 40)), color.NRGBA{R: 30, G: 30, B: 30, A: 240})
+				}
+			},
+		)
+	}, ggui.Sz(120, 80))
+	defer p.Close()
+
+	var latest []ggui.NativeLoop
+	p.SetLoopsHook(func(loops []ggui.NativeLoop) bool {
+		latest = slices.Clone(loops)
+		return true
+	})
+
+	// 1. Uncovered: promoted to CA, 0 fps idle.
+	fr := p.Step(0)
+	if len(latest) != 1 || fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("uncovered: loops=%d Next=%v Wake=%v, want 1 loop and idle", len(latest), fr.Next, fr.Wake)
+	}
+
+	// 2. Popup opens over spinner: immediately falls back on THIS frame with zero CA loop and Paced wake.
+	covered.Set(true)
+	fr = p.Step(16 * time.Millisecond)
+	if len(latest) != 0 {
+		t.Fatalf("when covered: loops=%d, want 0 (must not bleed above popup)", len(latest))
+	}
+	if fr.Wake.IsZero() {
+		t.Fatal("when covered: GPU fallback did not schedule Paced wake")
+	}
+
+	// 3. Popup stays open: remains on GPU fallback.
+	fr = p.Step(40 * time.Millisecond)
+	if len(latest) != 0 || fr.Wake.IsZero() {
+		t.Fatalf("while still covered: loops=%d Wake=%v, want 0 loops and Paced wake", len(latest), fr.Wake)
+	}
+
+	// 4. Popup closes: watch clears cover, next paced tick re-promotes back to CA (0 fps idle).
+	covered.Set(false)
+	fr = p.Step(16 * time.Millisecond)
+	if !fr.Wake.IsZero() {
+		fr = p.Step(fr.Wake.Sub(fr.At))
+	}
+	if len(latest) != 1 || fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("after popup closed: loops=%d Next=%v Wake=%v, want 1 loop and idle", len(latest), fr.Next, fr.Wake)
+	}
+}
+
+func TestNativeLoopRetainedAcrossPartialFrames(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	spinner := ui.Spinner().Size(24)
+	mover := ggui.FromFuncs(
+		func(c ggui.Constraints, _ ggui.Env) ggui.Size { return ggui.Sz(20, 20) },
+		func(dst *ggui.Canvas, r ggui.Rect) {
+			_ = ggui.Paced(50 * time.Millisecond)
+			dst.FillRect(r, color.NRGBA{R: 200, G: 50, B: 50, A: 255})
+		},
+	)
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.FromFuncs(
+			func(c ggui.Constraints, env ggui.Env) ggui.Size {
+				spinner.Layout(ggui.Loose(c.Max()), env)
+				mover.Layout(ggui.Loose(c.Max()), env)
+				return c.Max()
+			},
+			func(dst *ggui.Canvas, r ggui.Rect) {
+				dst.Paint(spinner, ggui.Rct(ggui.Pt(8, 8), ggui.Sz(24, 24)))
+				dst.Paint(mover, ggui.Rct(ggui.Pt(160, 8), ggui.Sz(20, 20)))
+			},
+		)
+	}, ggui.Sz(220, 60))
+	defer p.Close()
+
+	var latest []ggui.NativeLoop
+	p.SetLoopsHook(func(loops []ggui.NativeLoop) bool {
+		latest = slices.Clone(loops)
+		return true
+	})
+
+	// Whole frame registers spinner's NativeLoop.
+	fr1 := p.Step(0)
+	if len(latest) != 1 {
+		t.Fatalf("whole frame: loops=%d, want 1", len(latest))
+	}
+	if fr1.Wake.IsZero() {
+		t.Fatal("mover did not schedule partial wake")
+	}
+
+	// Partial frame repaints only mover on the right; untouched spinner's NativeLoop must remain active!
+	fr2 := p.Step(fr1.Wake.Sub(fr1.At))
+	if fr2.Painted != ggui.FramePartial {
+		t.Fatalf("frame 2 painted %v, want partial", fr2.Painted)
+	}
+	if len(latest) != 1 {
+		t.Fatalf("partial frame dropped untouched spinner's NativeLoop: got %d, want 1", len(latest))
+	}
+	// Unclipped Spinner must leave Clip empty so rotation/hop is not truncated to Bounds.
+	if !latest[0].Clip.Empty() {
+		t.Fatalf("unclipped spinner Clip = %v, want empty", latest[0].Clip)
+	}
+}
+
+func TestNativeLoopLayoutClipAndReactiveIDStability(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	tick := ggui.State(0)
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = tick.Get()
+			sp := ui.Spinner().Size(24)
+			return ggui.FromFuncs(
+				func(c ggui.Constraints, env ggui.Env) ggui.Size {
+					sp.Layout(ggui.Loose(c.Max()), env)
+					return c.Max()
+				},
+				func(dst *ggui.Canvas, r ggui.Rect) {
+					// Enclosing clip (100x80) larger than spinner (24x24).
+					dst.Clip(ggui.Rct(ggui.Pt(4, 4), ggui.Sz(100, 80))).Paint(sp, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)))
+				},
+			)
+		})
+	}, ggui.Sz(160, 120))
+	defer p.Close()
+
+	var latest []ggui.NativeLoop
+	p.SetLoopsHook(func(loops []ggui.NativeLoop) bool {
+		latest = slices.Clone(loops)
+		return true
+	})
+
+	p.Step(0)
+	if len(latest) != 1 {
+		t.Fatalf("frame 1 loops = %d, want 1", len(latest))
+	}
+	firstID := latest[0].ID
+	if latest[0].Clip.Dx() != 100 || latest[0].Clip.Dy() != 80 {
+		t.Fatalf("clipped spinner Clip = %v, want 100x80 enclosing clip (not 24x24 bounds)", latest[0].Clip)
+	}
+
+	// Reactive rebuild creates a fresh SpinnerWidget instance; retained slot must preserve ID.
+	tick.Set(1)
+	p.Step(16 * time.Millisecond)
+	if len(latest) != 1 || latest[0].ID != firstID {
+		t.Fatalf("reactive rebuild changed loop ID: got %v, want %d", latest, firstID)
+	}
+}

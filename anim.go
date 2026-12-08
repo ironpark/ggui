@@ -183,11 +183,23 @@ func (a *animator) remove(s stepper) {
 	}
 }
 
-// active reports whether any animation is running.
+// active reports whether any non-paused animation is running.
 func (a *animator) active() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return len(a.list) > 0
+	for _, s := range a.list {
+		if dp, ok := s.(decorativeStepper); ok && dp.decorativePaused() {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// decorativeStepper is an optional interface implemented by animations (such
+// as endless TimelineValues) that suspend under IdleMotion without stopping.
+type decorativeStepper interface {
+	decorativePaused() bool
 }
 
 // step advances every running animation and drops the ones that finished.

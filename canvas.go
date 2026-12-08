@@ -8,6 +8,7 @@ import (
 	"reflect"
 
 	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggfx/host"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/xutil"
@@ -21,10 +22,13 @@ import (
 type Canvas struct {
 	Image     *ggfx.Image
 	scale     float64
-	parent    *Canvas // set on a Clip
-	clip      Rect
-	clipped   bool
-	inert     bool        // registers no hit regions: a widget on its way out
+	parent        *Canvas     // set on a Clip
+	clip          Rect
+	clipped       bool
+	layoutClip    Rect        // intersection of real layout clips (excludes paintDamage's transient clip)
+	hasLayoutClip bool
+	inert         bool        // registers no hit regions: a widget on its way out
+	explicitInert bool        // true only when Canvas.Inert() was called explicitly (not paintDamage)
 	corner    CornerShape // the shape corners are rounded in, when cornerSet
 	cornerSet bool        // WithCornerShape set corner; otherwise the Env's
 	invisible bool        // draws nothing visible: Opacity(0) or Fade >= 1
@@ -85,6 +89,13 @@ type passState struct {
 	caretOccluded bool
 	caretRect     Rect
 
+	// Native compositor loops collected during this paint pass and watched
+	// against later overlapping draws (popups, menus, toasts) via noteCover.
+	nativeLoopsEnabled bool
+	coveredLoops       map[uint64]bool
+	nativeLoops        []host.NativeLoop
+	loopWatches        []loopWatch
+
 	motionState // what a frame painted in part repaints; see damage.go
 }
 
@@ -118,8 +129,44 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.caretReported = false
 	f.caretOccluded = false
 	f.caretRect = Rect{}
+	f.nativeLoops = f.nativeLoops[:0]
+	f.loopWatches = f.loopWatches[:0]
 }
 
+// resetTreePass clears transient per-tree-paint buffers before an occlusion
+// retry pass inside frameLoop.paint, keeping retained.prevKeeps, inputView,
+// and settled layout intact so settle, painted hooks, and overlays run once.
+func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
+	f.resetCanvases()
+	clear(f.hits)
+	f.hits = f.hits[:0]
+	clear(f.withins)
+	f.withins = f.withins[:0]
+	clear(f.keys)
+	f.keys = f.keys[:0]
+	clear(f.inputObservers)
+	f.inputObservers = f.inputObservers[:0]
+	clear(f.shortcuts)
+	f.shortcuts = f.shortcuts[:0]
+	clear(f.escapes)
+	f.escapes = f.escapes[:0]
+	f.focusRequest = nil
+	f.focusClaim = nil
+	f.revealRequests = f.revealRequests[:0]
+	clear(f.retained.keeps)
+	clear(f.overlays)
+	f.overlays = f.overlays[:0]
+	f.nativeLoops = f.nativeLoops[:0]
+	f.loopWatches = f.loopWatches[:0]
+	f.caretReported = false
+	f.caretOccluded = false
+	f.caretRect = Rect{}
+	f.backdrop = false
+	f.cur = regionCursor{}
+	f.startMotion()
+	f.traceState.reset(tracing)
+	c.resetSemantics()
+}
 // endPass clears transient per-pass references once a paint pass finishes.
 func (f *frameState) endPass() {
 	f.resetCanvases()
@@ -255,6 +302,7 @@ func (c *Canvas) Inert() *Canvas {
 	}
 	child := c.derive()
 	child.inert = true
+	child.explicitInert = true
 	return child
 }
 
@@ -731,14 +779,46 @@ func (c *Canvas) ClipReusing(reuse *Canvas, r Rect) *Canvas {
 
 // clipInto makes child the Clip of c to r.
 func (c *Canvas) clipInto(child *Canvas, r Rect) *Canvas {
-	*child = Canvas{parent: c, frameState: c.fs(), clip: r, clipped: true, scale: c.scale, inert: c.inert, invisible: c.invisible, corner: c.corner, cornerSet: c.cornerSet, scope: c.scope, group: c.group, space: c.space, enclosing: c.enclosing, window: c.window}
+	*child = Canvas{
+		parent: c, frameState: c.fs(),
+		clip: r, clipped: true,
+		layoutClip: r, hasLayoutClip: true,
+		scale: c.scale, inert: c.inert, explicitInert: c.explicitInert,
+		invisible: c.invisible, corner: c.corner, cornerSet: c.cornerSet,
+		scope: c.scope, group: c.group, space: c.space, enclosing: c.enclosing, window: c.window,
+	}
 	if c.clipped {
 		child.clip = c.clip.Intersect(r)
+	}
+	if c.hasLayoutClip {
+		child.layoutClip = c.layoutClip.Intersect(r)
 	}
 	if c.Image != nil {
 		child.Image = c.Image.SubImage(c.physical(child.clip)).(*ggfx.Image)
 	}
 	return child
+}
+
+// clipDamage returns a synthetic clipped, inert Canvas for paintDamage without
+// polluting layoutClip or explicitInert.
+func (c *Canvas) clipDamage(r Rect) *Canvas {
+	child := c.Clip(r)
+	if child == nil {
+		return nil
+	}
+	child.layoutClip, child.hasLayoutClip = c.layoutClip, c.hasLayoutClip
+	child.inert = true
+	return child
+}
+
+// enclosingLayoutClip returns the intersection of real layout clips enclosing c
+// (ignoring paintDamage's transient damage clip canvas), in window logical
+// coordinates, and false when no layout clip encloses c.
+func (c *Canvas) enclosingLayoutClip() (Rect, bool) {
+	if c == nil || !c.hasLayoutClip {
+		return Rect{}, false
+	}
+	return c.layoutClip, true
 }
 
 // add records a hit region, trimmed to the clip, on the root Canvas. A
@@ -1082,14 +1162,17 @@ func (c *Canvas) visibleWindowRect(r Rect) Rect {
 	return r
 }
 
-// noteCover marks the frame's reported caret occluded if a visible fill,
-// image or backdrop blur painted over it overlaps its window rect.
+// noteCover marks the frame's reported caret occluded and any registered
+// NativeLoop watches covered if a visible fill, image, gradient or backdrop
+// blur painted over them overlaps their window rect.
 func (c *Canvas) noteCover(r Rect, col color.Color) {
 	if c == nil || c.invisible {
 		return
 	}
 	f := c.fs()
-	if !f.caretReported || f.caretOccluded {
+	needCaret := f.caretReported && !f.caretOccluded
+	needLoops := len(f.loopWatches) > 0
+	if !needCaret && !needLoops {
 		return
 	}
 	if col != nil {
@@ -1097,7 +1180,17 @@ func (c *Canvas) noteCover(r Rect, col color.Color) {
 			return
 		}
 	}
-	if !c.visibleWindowRect(r).Intersect(f.caretRect).Empty() {
+	win := c.visibleWindowRect(r)
+	if win.Empty() {
+		return
+	}
+	if needCaret && !win.Intersect(f.caretRect).Empty() {
 		f.caretOccluded = true
+	}
+	for i := range f.loopWatches {
+		lw := &f.loopWatches[i]
+		if lw.armed && !lw.covered && !win.Intersect(lw.rect).Empty() {
+			lw.covered = true
+		}
 	}
 }

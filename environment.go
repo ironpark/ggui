@@ -526,6 +526,13 @@ var InputDisabledKey = NewEnvKey[bool]("input disabled")
 // eased motions jump. Provide it above the tree; Env.Motion reads it.
 var ReducedMotionKey = NewEnvKey[bool]("reduced motion")
 
+// DecorativePausedKey asks endless decorative animations (infinite SVGs,
+// repeating Timelines, carousel autoplay) to pause in place and stop waking
+// frames, while leaving progress indicators (Spinner, Skeleton) and finite
+// transitions running. Managed automatically by Config.IdleMotion, or provided
+// explicitly for a subtree.
+var DecorativePausedKey = NewEnvKey[bool]("decorative motion paused")
+
 // TextScale returns the factor text sizes are multiplied by under e.
 func (e Env) TextScale() float64 {
 	if s, ok := e.Get(TextScaleKey); ok && s > 0 {
@@ -538,6 +545,24 @@ func (e Env) TextScale() float64 {
 func (e Env) ReducedMotion() bool {
 	r, _ := e.Get(ReducedMotionKey)
 	return r
+}
+
+// DecorativePaused reports whether endless decorative animations under e are
+// paused (e.g. by Config.IdleMotion). Progress indicators and finite
+// transitions should ignore this and follow ReducedMotion instead.
+func (e Env) DecorativePaused() bool {
+	p, _ := e.Get(DecorativePausedKey)
+	return p
+}
+
+// DecorativePausedOr reports whether endless decorative animations under e are
+// paused, honoring an explicit DecorativePausedKey (true or false) on e and
+// falling back to fallback (typically DecorativePaused()) when unset.
+func (e Env) DecorativePausedOr(fallback bool) bool {
+	if p, ok := e.Get(DecorativePausedKey); ok {
+		return p
+	}
+	return fallback
 }
 
 // Motion returns d, or zero when the tree under e asked for reduced

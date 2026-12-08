@@ -23,7 +23,8 @@ import (
 // When the application's environment asks for reduced motion (SetEnv with
 // ReducedMotionKey), Play and Reverse land on their end at once.
 type TimelineValue struct {
-	w         *world // whose frames step it, from creation
+	w         *world     // whose frames step it, from creation
+	owner     *frameLoop // owning window's loop for per-window IdleMotion isolation
 	sig       *StateValue[float64]
 	duration  time.Duration
 	repeats   int // extra cycles each play runs, negative for ever
@@ -33,16 +34,20 @@ type TimelineValue struct {
 	from, dir float64 // progress the current cycle started at, and its direction
 	left      int     // cycles still to run after this one
 	start     time.Time
+	pausedAt  time.Time // when IdleMotion paused this timeline, zero while running
 	running   bool
 	disposed  bool
 	place     animSlot
+
+	decorative    bool
+	decorativeSet bool
 }
 
 // Timeline creates a TimelineValue at zero that takes d to play through.
 // Like Tween, one created under an owner stops when the owner is disposed;
 // create it in setup.
 func Timeline(d time.Duration) *TimelineValue {
-	tl := &TimelineValue{w: ownerWorld(), sig: State(0.0), duration: d, dir: 1}
+	tl := &TimelineValue{w: ownerWorld(), owner: runningLoop(), sig: State(0.0), duration: d, dir: 1}
 	if reactive.CurrentOwner() != nil {
 		OnCleanup(func() {
 			tl.disposed, tl.running = true, false
@@ -62,6 +67,35 @@ func (tl *TimelineValue) Repeat(n int) *TimelineValue { tl.repeats = n; return t
 // Alternate makes repeated cycles turn around at each end instead of
 // starting over, for a pulse or a ping-pong.
 func (tl *TimelineValue) Alternate() *TimelineValue { tl.alternate = true; return tl }
+
+// Decorative marks whether the timeline is decorative motion eligible to pause
+// under Config.IdleMotion. By default, endless timelines (Repeat < 0) are
+// decorative and finite timelines are not.
+func (tl *TimelineValue) Decorative(v bool) *TimelineValue {
+	tl.decorative, tl.decorativeSet = v, true
+	return tl
+}
+
+func (tl *TimelineValue) isDecorative() bool {
+	if tl.decorativeSet {
+		return tl.decorative
+	}
+	return tl.repeats < 0
+}
+
+func (tl *TimelineValue) isIdlePaused() bool {
+	if !tl.isDecorative() {
+		return false
+	}
+	if tl.owner != nil {
+		return tl.owner.decorativePaused
+	}
+	return DecorativePaused()
+}
+
+func (tl *TimelineValue) decorativePaused() bool {
+	return tl.running && tl.isIdlePaused()
+}
 
 // OnDone calls fn each time a play or reverse runs to its end, every
 // repeat included. Stop and Seek do not call it.
@@ -88,6 +122,7 @@ func (tl *TimelineValue) Reverse() { tl.run(-1) }
 // Stop freezes the progress where it is.
 func (tl *TimelineValue) Stop() {
 	tl.running = false
+	tl.pausedAt = time.Time{}
 	tl.w.anims.remove(tl)
 }
 
@@ -114,8 +149,12 @@ func (tl *TimelineValue) run(dir float64) {
 	if p == end {
 		p = 1 - end
 	}
+	if tl.owner == nil {
+		tl.owner = runningLoop()
+	}
 	tl.from, tl.dir, tl.left = p, dir, tl.repeats
 	tl.start = time.Time{} // taken from the first step
+	tl.pausedAt = time.Time{}
 	tl.running = true
 	tl.w.anims.add(tl)
 }
@@ -135,6 +174,18 @@ func (tl *TimelineValue) slot() *animSlot { return &tl.place }
 func (tl *TimelineValue) step(now time.Time) bool {
 	if !tl.running {
 		return false
+	}
+	if tl.isIdlePaused() {
+		if tl.pausedAt.IsZero() {
+			tl.pausedAt = now
+		}
+		return true
+	}
+	if !tl.pausedAt.IsZero() {
+		if !tl.start.IsZero() && now.After(tl.pausedAt) {
+			tl.start = tl.start.Add(now.Sub(tl.pausedAt))
+		}
+		tl.pausedAt = time.Time{}
 	}
 	if tl.duration <= 0 {
 		// Duration was cut to zero mid-run: no cycle would ever advance the

@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
+	"github.com/ironpark/ggui/ui/icons/lucideset"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 )
@@ -22,6 +23,22 @@ type SpinnerWidget struct {
 	named   bool        // Name was called; otherwise the Strings' Loading names it
 	env     ggui.Env
 	reduced bool
+	loopID  uint64
+}
+
+var spinnerLoopSlot = ggui.NewSlot[uint64]("spinner loop id")
+
+func (s *SpinnerWidget) nativeLoopID(dst *ggui.Canvas, r ggui.Rect) uint64 {
+	anchor := ggui.Anchor{Rect: r}
+	if s.loopID == 0 {
+		if prev, ok := dst.Retained(anchor, spinnerLoopSlot); ok && prev != 0 {
+			s.loopID = prev
+		} else {
+			s.loopID = ggui.NextNativeLoopID()
+		}
+	}
+	dst.Retain(anchor, spinnerLoopSlot, s.loopID)
+	return s.loopID
 }
 
 // Spinner creates an indicator the size of the theme's icons, in the color
@@ -94,6 +111,29 @@ func (s *SpinnerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	phase := 0.0
 	if !s.reduced && !dst.Visible(r).Empty() {
+		if dst.SupportsNativeLoop() {
+			side := min(r.Size.W, r.Size.H)
+			pxSize := int(min(1024, math.Ceil(side*dst.Scale())))
+			if pxSize >= 1 {
+				if icon := icons.Resolve(s.env, lucideset.Set(), icons.Loader); icon != nil {
+					if spriteID, mask := icon.SpriteMask(pxSize); mask != nil {
+						at := ggui.FitContain.Place(ggui.Sz(1, 1), r)
+						phaseOff := time.Duration(ggui.FrameTime().UnixMilli()%1000) * time.Millisecond
+						if dst.NativeLoop(at, ggui.NativeLoopSpec{
+							ID:       s.nativeLoopID(dst, at),
+							SpriteID: spriteID,
+							Sprite:   mask,
+							Color:    s.ink,
+							Kind:     ggui.NativeLoopRotate,
+							Period:   time.Second,
+							Phase:    phaseOff,
+						}) {
+							return
+						}
+					}
+				}
+			}
+		}
 		phase = spinPhase()
 	}
 	PaintIcon(dst, s.env, icons.Loader, r, s.ink, phase)

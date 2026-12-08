@@ -133,6 +133,13 @@ type frameLoop struct {
 	keychain   keychainSlot       // the host's keychain; see Host.Keychain
 	isHeadless bool               // true for Probe and WindowProbe loops
 
+	// Idle motion policy and focus/input tracking for this window's loop.
+	idlePolicy       IdleMotion
+	lastInput        time.Time
+	winFocused       bool
+	winFocusedInit   bool // distinguishes zero-value frameLoop (defaults to focused) from explicitly blurred
+	decorativePaused bool
+
 	// The last frame's finished accessibility tree. It is published at the
 	// end of a frame and read from anywhere, including a thread that is not
 	// this one, which is why it is a pointer swap and not a buffer.
@@ -576,10 +583,11 @@ func (l *frameLoop) paintTree(c *Canvas) {
 // paintPass is what one paint of a frame takes from the host running it,
 // which a Window and a Probe each hold.
 type paintPass struct {
-	size    Size       // the logical viewport
-	tracing bool       // the inspector or a sink reads the paint's trace
-	semOff  bool       // nothing reads the accessibility tree
-	hooks   paintHooks // may be nil
+	size       Size       // the logical viewport
+	tracing    bool       // the inspector or a sink reads the paint's trace
+	semOff     bool       // nothing reads the accessibility tree
+	hooks      paintHooks // may be nil
+	retryPaint func(*frameState) bool
 }
 
 // paintHooks is what a paint calls back into its host with, kept by the
@@ -625,6 +633,11 @@ func (l *frameLoop) paint(p paintPass) (bool, error) {
 		p.hooks.settled()
 	}
 	l.paintTree(c)
+	if p.retryPaint != nil && p.retryPaint(f) {
+		f.resetTreePass(c, p.tracing)
+		f.inputView.take(in)
+		l.paintTree(c)
+	}
 	in.setRegions(f.hits, f.withins, f.found)
 	in.observers = f.inputObservers
 	in.painted = f.shortcuts
@@ -693,7 +706,7 @@ func (l *frameLoop) settle(size Size) (err error) {
 		before := reactive.StateGen()
 		if l.root != nil && l.needsLayout(size) {
 			depthBefore := reactive.LayoutDepth()
-			reactive.WithOwner(l.owner, func() { defer reactive.EnterLayout()(); l.rootSize = l.root.Layout(Tight(size), rootEnv()) })
+			reactive.WithOwner(l.owner, func() { defer reactive.EnterLayout()(); l.rootSize = l.root.Layout(Tight(size), l.layoutEnv()) })
 			if reactive.Debug {
 				if depthAfter := reactive.LayoutDepth(); depthAfter != depthBefore {
 					reactive.ReportOnce("layout-depth-leak",
@@ -833,6 +846,12 @@ type frameClock struct {
 	// blink or a tooltip delay, which need no frame until then.
 	wake time.Time
 
+	// pacedStep is the shortest period requested via Paced in this frame,
+	// or zero when no paced widget painted. Coalesced once at takeWake so
+	// mixed paced rates in a window wake strictly at the fastest rate
+	// instead of creating beat frequencies.
+	pacedStep time.Duration
+
 	// due is the wake the last frame asked for, which the frame that
 	// comes for it reaches however far off it lies; see begin.
 	due time.Time
@@ -896,11 +915,71 @@ func (f *frameClock) unhide() {
 
 // takeWake returns the earliest wake-up asked for this frame, or zero.
 func (f *frameClock) takeWake() time.Time {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	w := f.wake
-	f.wake, f.due = time.Time{}, w
+	w, _ := f.takeWakeAligned(nil)
 	return w
+}
+
+// takePacedStep returns and clears the shortest Paced period requested this frame.
+func (f *frameClock) takePacedStep() time.Duration {
+	f.mu.Lock()
+	step := f.pacedStep
+	f.pacedStep = 0
+	f.mu.Unlock()
+	return step
+}
+
+// takeWakeAligned returns the earliest wake-up asked for this frame (merging
+// any explicit WakeAt with the coalesced Paced step) and the raw Paced step
+// requested this frame. When align is non-nil and a paced step was requested,
+// align maps that step onto the shared pacing grid (e.g. across open windows
+// of an App) before truncating to the next wake boundary.
+func (f *frameClock) takeWakeAligned(align func(step time.Duration) time.Duration) (wake time.Time, step time.Duration) {
+	f.mu.Lock()
+	w := f.wake
+	step = f.pacedStep
+	now := f.now
+	f.wake, f.pacedStep = time.Time{}, 0
+	if now.IsZero() && step > 0 {
+		now = f.raw()
+	}
+	f.mu.Unlock()
+
+	if step > 0 {
+		aligned := step
+		if align != nil {
+			if a := align(step); a > 0 {
+				aligned = a
+			}
+		}
+		pw := now.Truncate(aligned).Add(aligned)
+		if w.IsZero() || pw.Before(w) {
+			w = pw
+		}
+	}
+
+	f.mu.Lock()
+	f.due = w
+	f.mu.Unlock()
+	return w, step
+}
+
+// alignPacedStep snaps step up to an integer multiple of base when another
+// active window in the same App paces faster, so slower windows coincide with
+// the faster window's wake grid instead of creating beat wakes.
+func alignPacedStep(step, base time.Duration) time.Duration {
+	if base <= 0 || base >= step {
+		return step
+	}
+	mult := step / base
+	if mult < 1 {
+		mult = 1
+	}
+	// Allow tiny integer-division rounding (e.g. time.Second/30 = 33_333_333ns
+	// vs 2*(time.Second/60) = 33_333_332ns) without bumping mult up by one.
+	if step-mult*base > time.Microsecond {
+		mult++
+	}
+	return mult * base
 }
 
 // peek returns the frame's instant without marking the frame as depending
@@ -928,6 +1007,7 @@ func (f *frameClock) begin(raw time.Time) time.Time {
 	defer f.mu.Unlock()
 	f.read = false
 	f.wake = time.Time{}
+	f.pacedStep = 0
 	due := f.due
 	f.due = time.Time{}
 	switch {
@@ -952,6 +1032,8 @@ func (f *frameClock) set(raw time.Time) time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.read = false
+	f.wake = time.Time{}
+	f.pacedStep = 0
 	f.now, f.real = raw, raw
 	return raw
 }
@@ -1004,17 +1086,123 @@ func FrameTime() time.Time { return activeWorld().frame.peek() }
 // so that a test steps it with Advance as it does an animation.
 func ClockTime() time.Time { return activeWorld().frame.raw() }
 
+// layoutEnv returns the root Env for this loop's layout pass, applying the
+// window's decorative-motion pause flag when active.
+func (l *frameLoop) layoutEnv() Env {
+	env := rootEnv()
+	if l.decorativePaused {
+		if _, explicit := env.Get(DecorativePausedKey); !explicit {
+			env = env.With(DecorativePausedKey, true)
+		}
+	}
+	return env
+}
+
+// isWindowFocused reports whether l's window holds OS focus (defaulting to
+// true for Probe and test loops where focus was never explicitly cleared).
+func (l *frameLoop) isWindowFocused() bool {
+	if l == nil || !l.winFocusedInit {
+		return true
+	}
+	return l.winFocused
+}
+
+// setWindowFocus updates OS focus tracking on l and returns whether
+// decorativePaused changed.
+func (l *frameLoop) setWindowFocus(focused bool, now time.Time) bool {
+	l.winFocusedInit = true
+	l.winFocused = focused
+	if focused && !now.IsZero() {
+		l.lastInput = now
+	}
+	return l.updateIdleMotion(now)
+}
+
+// noteUserInput records user input at now and returns whether decorativePaused
+// transitioned from true to false.
+func (l *frameLoop) noteUserInput(now time.Time) bool {
+	if !now.IsZero() {
+		l.lastInput = now
+	}
+	return l.updateIdleMotion(now)
+}
+
+// updateIdleMotion recomputes l.decorativePaused from l.idlePolicy, OS focus,
+// and time since lastInput. It returns true when the paused state changed.
+func (l *frameLoop) updateIdleMotion(now time.Time) bool {
+	p := l.idlePolicy
+	paused := false
+	if p.Unfocused && !l.isWindowFocused() {
+		paused = true
+	}
+	if !paused && p.After > 0 {
+		if l.lastInput.IsZero() {
+			l.lastInput = now
+		} else if !now.IsZero() && now.Sub(l.lastInput) >= p.After {
+			paused = true
+		}
+	}
+	if paused == l.decorativePaused {
+		return false
+	}
+	l.decorativePaused = paused
+	// Force the next settle to re-run Layout with the updated DecorativePausedKey.
+	l.laidScale = 0
+	return true
+}
+
+// DecorativePaused reports whether the active window's IdleMotion policy is
+// currently pausing endless decorative animations. Callers inside Paint (which
+// may run during partial frames without Layout) can check this alongside
+// Env.DecorativePaused.
+func DecorativePaused() bool {
+	if l := runningLoop(); l != nil {
+		return l.decorativePaused
+	}
+	return false
+}
+
+// WindowFocused reports whether the active window currently holds OS keyboard
+// focus. Returns true under Probes and loops without an OS window.
+func WindowFocused() bool {
+	return runningLoop().isWindowFocused()
+}
+
+// PacedDecorative is Paced for endless decorative loops: when the active
+// window's IdleMotion policy has paused decorative motion, it returns
+// (FrameTime(), true) without scheduling a wake; otherwise it returns
+// (Paced(every), false).
+func PacedDecorative(every time.Duration) (now time.Time, paused bool) {
+	if DecorativePaused() {
+		return FrameTime(), true
+	}
+	return Paced(every), false
+}
+
 // Paced is Now for a look that loops on with no end, a spinner or a pulse:
-// it asks for the next frame at the next multiple of every, rather than at
-// every refresh of the display. A loop needs no more than 20 or 30 steps a
-// second, and each step paints a frame, which the display would otherwise
-// ask for 120 times a second while one shows.
+// it asks for the next frame on a shared pacing grid rather than at every
+// refresh of the display. Within a frame, multiple Paced calls coalesce onto
+// the shortest requested period so mixed rates (for example 20 fps beside
+// 30 fps) wake strictly at the fastest rate instead of beating together.
+// Across multiple visible windows of an App, slower windows align to an
+// integer multiple of the fastest active window's period.
 func Paced(every time.Duration) time.Time {
-	now := FrameTime()
 	if every <= 0 {
 		return Now()
 	}
-	WakeAt(now.Truncate(every).Add(every))
+	f := &activeWorld().frame
+	f.mu.Lock()
+	if f.hidden == 0 {
+		if f.pacedStep == 0 || every < f.pacedStep {
+			f.pacedStep = every
+		}
+		f.marks.Add(1)
+	}
+	now := f.now
+	if now.IsZero() {
+		now = f.raw()
+	}
+	f.mu.Unlock()
 	return now
 }
 

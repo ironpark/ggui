@@ -90,6 +90,7 @@ type TextInputWidget struct {
 	thumbDragOffset float64
 	width           float64 // the wrap width from the last Layout, when multiline
 	blink           time.Time
+	winBlurred      bool // tracks OS window blur to restart caret blink on focus return
 	clicks          textedit.Clicks
 	oneLines        [2]oneLineText // the text and the text being composed, as one line shows them
 	plainLine       oneLineText    // a text with no line break, which is its own line
@@ -711,6 +712,7 @@ func (t *TextInputWidget) Adopt(prev any) {
 	t.thumbDragStart, t.thumbDragOffset = p.thumbDragStart, p.thumbDragOffset
 	t.caretBounds, t.caretRect = p.caretBounds, p.caretRect
 	t.clicks = p.clicks
+	t.blink, t.winBlurred = p.blink, p.winBlurred
 	if v := ggui.Untrack(t.value.Get); p.ed.Text != v {
 		// Written from outside meanwhile: what was composed was for text
 		// that is gone, as the binding's own effect drops it.
@@ -722,8 +724,11 @@ func (t *TextInputWidget) Adopt(prev any) {
 		lo, hi := t.ed.Selection()
 		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 		t.ime.Rebase(t.ed.Text[:lo], t.ed.Text[hi:])
+		t.blink = ggui.FrameTime()
 	}
-	t.blink = ggui.Now()
+	if t.blink.IsZero() {
+		t.blink = ggui.FrameTime()
+	}
 }
 
 // TextInputState is a read-only snapshot for custom editor presentations.

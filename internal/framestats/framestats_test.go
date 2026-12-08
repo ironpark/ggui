@@ -158,3 +158,67 @@ func TestImageBytesOfFormat(t *testing.T) {
 		t.Errorf("freed it: gauge %d off", got)
 	}
 }
+
+func TestIdleGapTrackingPerWindowAndInterval(t *testing.T) {
+	t0 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	wA := NextWindowID()
+	wB := NextWindowID()
+	t.Cleanup(func() {
+		DropWindow(wA)
+		DropWindow(wB)
+	})
+
+	sampler := NewIdleSamplerAt(t0)
+	defer sampler.Close()
+
+	// Interval 1 [0s, 5s]: wA submits once at 0s then rests; wB submits every 500ms.
+	Submitted(wA, t0)
+	for i := range 10 {
+		Submitted(wB, t0.Add(time.Duration(i)*500*time.Millisecond))
+	}
+
+	r1 := sampler.SampleAt(t0.Add(5 * time.Second))
+	if r1.Elapsed != 5*time.Second {
+		t.Fatalf("r1.Elapsed = %v, want 5s", r1.Elapsed)
+	}
+	if r1.LongestGap != 500*time.Millisecond {
+		t.Fatalf("r1.LongestGap = %v, want 500ms (wB prevented process idle)", r1.LongestGap)
+	}
+	var gotA, gotB WindowIdle
+	for _, w := range r1.Windows {
+		switch w.WindowID {
+		case wA:
+			gotA = w
+		case wB:
+			gotB = w
+		}
+	}
+	if gotA.LongestGap != 5*time.Second || gotA.Idle != 5*time.Second || gotA.Submitted != 1 {
+		t.Fatalf("wA in r1 = %+v, want LongestGap=5s Idle=5s Submitted=1", gotA)
+	}
+	if gotB.LongestGap != 500*time.Millisecond || gotB.Submitted != 10 {
+		t.Fatalf("wB in r1 = %+v, want LongestGap=500ms Submitted=10", gotB)
+	}
+
+	// Interval 2 [5s, 8s]: neither window submits anything -> continuous idle >= 2s.
+	r2 := sampler.SampleAt(t0.Add(8 * time.Second))
+	if r2.Submitted != 0 {
+		t.Fatalf("r2.Submitted = %d, want 0", r2.Submitted)
+	}
+	if r2.LongestGap != 3500*time.Millisecond || r2.Idle != 3500*time.Millisecond {
+		t.Fatalf("r2.LongestGap=%v Idle=%v, want 3.5s since last submit at 4.5s", r2.LongestGap, r2.Idle)
+	}
+
+	// Cumulative ReadAt / ReadIdleReportAt reflect the recorded windows and DropWindow removes them.
+	cum := ReadIdleReportAt(t0.Add(8 * time.Second))
+	if cum.LongestGap < 3500*time.Millisecond {
+		t.Fatalf("cumulative LongestGap = %v, want >= 3.5s", cum.LongestGap)
+	}
+	DropWindow(wA)
+	afterDrop := ReadIdleReportAt(t0.Add(8 * time.Second))
+	for _, w := range afterDrop.Windows {
+		if w.WindowID == wA {
+			t.Fatalf("dropped window %d still present in ReadIdleReport", wA)
+		}
+	}
+}

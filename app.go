@@ -72,6 +72,10 @@ type App struct {
 
 	notes    appNotifications // Notify's and OnNotification's
 	keychain keychainSlot     // app-wide keychain override; nil inherits systemKeychain
+	// idleMotion is the app-wide decorative motion idle policy installed by
+	// App.SetIdleMotion, inherited by windows opened afterwards whose own
+	// Config.IdleMotion is zero.
+	idleMotion IdleMotion
 
 	beforeCloseOnce sync.Once
 	closedHookOnce  sync.Once
@@ -268,6 +272,9 @@ func (a *App) appKeychain() keychain.Store {
 //
 //	ggui.CurrentWindow().App().OpenWindow(ggui.Config{Title: "Preferences"}, prefs)
 func (a *App) OpenWindow(cfg Config, build Builder) (*Window, error) {
+	if cfg.IdleMotion == (IdleMotion{}) && a.idleMotion != (IdleMotion{}) {
+		cfg.IdleMotion = a.idleMotion
+	}
 	w := newWindow(a, a.rt, cfg, build)
 	if !NativeMenuSupported() {
 		a.addMenuShortcuts(w)
@@ -281,6 +288,15 @@ func (a *App) OpenWindow(cfg Config, build Builder) (*Window, error) {
 	a.windows = append(a.windows, w)
 	a.mu.Unlock()
 	return w, nil
+}
+
+// SetIdleMotion sets the decorative motion idle policy for every open window
+// of the app and as the default for windows opened afterwards.
+func (a *App) SetIdleMotion(p IdleMotion) {
+	a.idleMotion = p
+	for _, w := range a.Windows() {
+		w.SetIdleMotion(p)
+	}
 }
 
 // Windows returns the windows that are open, or waiting for Run to open

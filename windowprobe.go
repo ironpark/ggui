@@ -36,11 +36,12 @@ import (
 // process, as the one UI thread of an App would hand it; a test asserting
 // how frames are painted runs without t.Parallel, beside no other probe.
 type WindowProbe struct {
-	w      *Window
-	screen *ggfx.Image
-	damage []Rect      // what the frame being run gave setDamage last
-	frames int         // run so far
-	last   WindowFrame // what the last frame did, for Idle
+	w        *Window
+	screen   *ggfx.Image
+	damage   []Rect                 // what the frame being run gave setDamage last
+	setLoops func([]NativeLoop) bool // optional native loop sink for testing Proposal 4
+	frames   int                    // run so far
+	last     WindowFrame            // what the last frame did, for Idle
 }
 
 // FramePaint is how a window painted a frame.
@@ -107,6 +108,18 @@ func NewWindowProbe(build Builder, size Size) *WindowProbe {
 // directly: Post, Setup, OnFrame, RepaintRect, Shortcut.
 func (p *WindowProbe) Window() *Window { return p.w }
 
+// SetFocused simulates the window gaining or losing OS keyboard focus.
+func (p *WindowProbe) SetFocused(focused bool) {
+	_ = p.w.handle(ggwd.FocusEvent{Focused: focused})
+}
+
+// SetLoopsHook installs a mock surface SetLoops callback so tests can verify
+// compositor-driven NativeLoop registration, occlusion fallback, and partial
+// frame retention without a live macOS window. Pass nil to disable.
+func (p *WindowProbe) SetLoopsHook(fn func([]NativeLoop) bool) {
+	p.setLoops = fn
+}
+
 // Screen returns the image the window paints its frames into, which keeps
 // the last frame as a driver's screen does: a frame painted in part or
 // within a boundary paints over what it holds. A test reads it with
@@ -141,7 +154,7 @@ func (p *WindowProbe) Step(d time.Duration) WindowFrame {
 	w.advanceClock(d)
 	p.damage = p.damage[:0]
 	// The first frame finds nothing on the screen to keep.
-	next, wake, err := w.frameOn(p.screen, 1, p.frames > 0, p.setDamage)
+	next, wake, err := w.frameOn(p.screen, 1, p.frames > 0, p.setDamage, p.setLoops)
 	p.frames++
 	if err != nil {
 		panic(err)

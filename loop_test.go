@@ -1050,3 +1050,107 @@ func TestProbeWaitForKeepsToItsTimeout(t *testing.T) {
 		t.Fatalf("WaitFor of 1ms reported %v after %v, for work posted 100ms on", held, spent)
 	}
 }
+
+// Mixed Paced rates in one window coalesce onto the fastest requested period,
+// so 20 fps beside 30 fps wakes strictly at 30 fps (zero beat wakes), and two
+// slow periods (2.5s + 3.3s) keep a full 2.5s idle gap.
+func TestPacedCoalescesMixedRatesInOneWindow(t *testing.T) {
+	t.Run("30fps_and_20fps", func(t *testing.T) {
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		defer SetClock(func() time.Time { return now })()
+		p := NewWindowProbe(func() Widget {
+			return FromFuncs(
+				func(c Constraints, _ Env) Size { return c.Constrain(Sz(60, 40)) },
+				func(dst *Canvas, r Rect) {
+					Paced(time.Second / 30)
+					Paced(50 * time.Millisecond) // 20 fps
+				},
+			)
+		}, Sz(60, 40))
+		defer p.Close()
+		p.Step(0)
+		frames := p.Idle(16*time.Millisecond, time.Second)
+		// 30 fps over 1s is 30 wakes (old uncoalesced code produced ~40 wakes).
+		if len(frames) < 29 || len(frames) > 31 {
+			t.Fatalf("30fps+20fps produced %d wakes in 1s, want ~30 (no beat wakes)", len(frames))
+		}
+	})
+
+	t.Run("slow_rates_preserve_idle_gap", func(t *testing.T) {
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		defer SetClock(func() time.Time { return now })()
+		p := NewWindowProbe(func() Widget {
+			return FromFuncs(
+				func(c Constraints, _ Env) Size { return c.Constrain(Sz(60, 40)) },
+				func(dst *Canvas, r Rect) {
+					Paced(2500 * time.Millisecond)
+					Paced(3300 * time.Millisecond)
+				},
+			)
+		}, Sz(60, 40))
+		defer p.Close()
+		p.Step(0)
+		frames := p.Idle(16*time.Millisecond, 10*time.Second)
+		if len(frames) != 4 {
+			t.Fatalf("2.5s+3.3s produced %d wakes in 10s, want 4", len(frames))
+		}
+		prev := now
+		for i, fr := range frames {
+			if gap := fr.At.Sub(prev); gap != 2500*time.Millisecond {
+				t.Fatalf("wake %d gap = %v, want 2.5s", i, gap)
+			}
+			prev = fr.At
+		}
+	})
+
+	t.Run("explicit_WakeAt_not_delayed_by_slow_Paced", func(t *testing.T) {
+		f := &activeWorld().frame
+		start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		f.begin(start)
+		Paced(2 * time.Second)
+		WakeAt(start.Add(400 * time.Millisecond))
+		if got, want := f.takeWake(), start.Add(400*time.Millisecond); !got.Equal(want) {
+			t.Fatalf("wake = %v, want %v", got, want)
+		}
+	})
+}
+
+func TestAlignPacedStepMultiWindow(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		step time.Duration
+		base time.Duration
+		want time.Duration
+	}{
+		{"alone", 50 * time.Millisecond, 0, 50 * time.Millisecond},
+		{"30fps_base_20fps_window", 50 * time.Millisecond, time.Second / 30, 2 * (time.Second / 30)},
+		{"60fps_base_20fps_window_exact", 50 * time.Millisecond, time.Second / 60, 3 * (time.Second / 60)},
+		{"60fps_base_30fps_window_exact", time.Second / 30, time.Second / 60, 2 * (time.Second / 60)},
+		{"slow_2.5s_base_3.3s_window", 3300 * time.Millisecond, 2500 * time.Millisecond, 5000 * time.Millisecond},
+	}
+	for _, tc := range cases {
+		if got := alignPacedStep(tc.step, tc.base); got != tc.want {
+			t.Errorf("%s: alignPacedStep(%v, %v) = %v, want %v", tc.name, tc.step, tc.base, got, tc.want)
+		}
+	}
+
+	// Verify Window.alignPacedStep reads sibling active windows and ignores hidden/closed ones.
+	a := New(Config{Title: "w1"}, func() Widget { return Empty() })
+	defer a.Close()
+	w2, err := a.OpenWindow(Config{Title: "w2"}, func() Widget { return Empty() })
+	if err != nil {
+		t.Fatalf("OpenWindow: %v", err)
+	}
+	defer w2.Close()
+
+	a.Window.pacedStep.Store(int64(time.Second / 30))
+	if got, want := w2.alignPacedStep(50*time.Millisecond), 2*(time.Second/30); got != want {
+		t.Fatalf("w2.alignPacedStep(50ms) with w1 at 30fps = %v, want %v", got, want)
+	}
+	// Hidden w1 stops pulling w2 off its exact 20fps pace.
+	a.Window.Hide()
+	if got, want := w2.alignPacedStep(50*time.Millisecond), 50*time.Millisecond; got != want {
+		t.Fatalf("w2.alignPacedStep(50ms) after w1.Hide() = %v, want %v", got, want)
+	}
+}

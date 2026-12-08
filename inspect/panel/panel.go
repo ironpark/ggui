@@ -454,19 +454,48 @@ func (in *View) selection(dst *ggui.Canvas, fr *inspect.Frame) (int, []int) {
 	return sel, shown
 }
 
-// frameRate counts the frames painted in the last second. Frames come only
-// when something asks for one, so an idle app reads near zero rather than
-// the display's refresh rate.
-type frameRate struct{ stamps []time.Time }
+// frameRate counts the frames painted in the last second and tracks the
+// longest gap between frames in a sliding 10-second window so "never idle"
+// regressions remain visible even after an earlier idle stretch.
+type frameRate struct {
+	stamps []time.Time
+	last   time.Time
+	gaps   []frameGap
+}
+
+type frameGap struct {
+	at  time.Time
+	gap time.Duration
+}
 
 // count records a frame at now and returns how many fell in the second
 // before it.
 func (f *frameRate) count(now time.Time) int {
+	if !f.last.IsZero() && now.After(f.last) {
+		f.gaps = append(f.gaps, frameGap{at: now, gap: now.Sub(f.last)})
+	}
+	f.last = now
 	f.stamps = append(f.stamps, now)
 	keep := 0
 	for keep < len(f.stamps) && now.Sub(f.stamps[keep]) >= time.Second {
 		keep++
 	}
 	f.stamps = append(f.stamps[:0], f.stamps[keep:]...)
+	keepGaps := 0
+	for keepGaps < len(f.gaps) && now.Sub(f.gaps[keepGaps].at) > 10*time.Second {
+		keepGaps++
+	}
+	f.gaps = append(f.gaps[:0], f.gaps[keepGaps:]...)
 	return len(f.stamps)
+}
+
+// maxGap returns the longest inter-frame gap observed over the last 10 seconds.
+func (f *frameRate) maxGap(now time.Time) time.Duration {
+	var best time.Duration
+	for _, g := range f.gaps {
+		if now.Sub(g.at) <= 10*time.Second && g.gap > best {
+			best = g.gap
+		}
+	}
+	return best
 }

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
@@ -12,6 +14,22 @@ type SkeletonWidget struct {
 	width, height   float64
 	theme           *theme.Theme
 	reduced, circle bool
+	loopID          uint64
+}
+
+var skeletonLoopSlot = ggui.NewSlot[uint64]("skeleton loop id")
+
+func (s *SkeletonWidget) nativeLoopID(dst *ggui.Canvas, r ggui.Rect) uint64 {
+	anchor := ggui.Anchor{Rect: r}
+	if s.loopID == 0 {
+		if prev, ok := dst.Retained(anchor, skeletonLoopSlot); ok && prev != 0 {
+			s.loopID = prev
+		} else {
+			s.loopID = ggui.NextNativeLoopID()
+		}
+	}
+	dst.Retain(anchor, skeletonLoopSlot, s.loopID)
+	return s.loopID
 }
 
 // Skeleton creates a placeholder with a requested size in logical pixels.
@@ -41,6 +59,20 @@ func (s *SkeletonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	factor := 1.0
 	if !s.reduced && !dst.Visible(r).Empty() {
+		if dst.SupportsNativeLoop() {
+			phaseOff := time.Duration(ggui.FrameTime().UnixMilli()%2000) * time.Millisecond
+			if dst.NativeLoop(r, ggui.NativeLoopSpec{
+				ID:           s.nativeLoopID(dst, r),
+				Color:        s.theme.Muted,
+				CornerRadius: radius,
+				Kind:         ggui.NativeLoopPulse,
+				Period:       2 * time.Second,
+				Phase:        phaseOff,
+				MinOpacity:   0.5,
+			}) {
+				return
+			}
+		}
 		factor = pulse(.5)
 	}
 	dst.FillRoundRect(r, radius, fade(s.theme.Muted, factor))

@@ -199,6 +199,7 @@ func (c *Canvas) FillGradientPath(path *Path, bounds Rect, g Gradient) {
 	if c == nil || c.Image == nil || path == nil || g.IsZero() || bounds.Empty() || !c.visiblePaintBounds(bounds, 0) {
 		return
 	}
+	c.noteCover(bounds, nil)
 	mask, at, ok := path.coverage(c, bounds)
 	if !ok {
 		return

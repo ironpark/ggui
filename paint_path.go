@@ -167,6 +167,7 @@ func (c *Canvas) FillPath(path *Path, col color.Color) {
 	if c == nil || c.Image == nil || path == nil || col == nil {
 		return
 	}
+	c.noteCover(path.Bounds(), col)
 	c.drewPath(path, 0)
 	vector.FillPath(c.Image, path.device(c.Scale()), nil, pathOptions(col))
 }

@@ -66,9 +66,31 @@ func CountPointer() { pointer.Add(1) }
 // started, and the time they took: input, layout, paint and the draw
 // handed to the GPU, not the GPU's own. Read twice, they give the frame
 // rate, which for an app at rest should be near nothing.
+//
+// On macOS (Apple Silicon), any process that submits Metal work at least every
+// ~1-2 s keeps a large per-process GPU-driver allocation (~270-520 MB) as dirty
+// footprint; a submission-free gap of at least ~2 s is needed for that memory
+// to become reclaimable (~8-10 s to be released). LongestGap and Windows
+// measure gaps between submitted (non-skipped) frames so "never idle" states
+// are directly observable.
 type Stats struct {
 	Frames int64
 	Busy   time.Duration
+
+	// Submitted counts frames that actually drew and submitted GPU work
+	// (excluding Skipped frames).
+	Submitted int64
+
+	// LastSubmit is when any window last submitted a non-skipped frame,
+	// or zero before the first submission.
+	LastSubmit time.Time
+
+	// LongestGap is the longest submission-free gap across the process
+	// since the first submitted frame, including ongoing silence up to
+	// when Read was called. Values >= ~2s indicate the process let the
+	// GPU rest long enough for macOS Metal driver memory to become
+	// reclaimable.
+	LongestGap time.Duration
 
 	// Of the frames, those a frame before asked for, by why: an animation
 	// running, a widget that read the frame's time to move with it, a
@@ -89,14 +111,312 @@ type Stats struct {
 
 // Read reports the frames run so far.
 func Read() Stats {
+	return ReadAt(time.Now())
+}
+
+// ReadAt is Read evaluated at now, used by deterministic clock tests.
+func ReadAt(now time.Time) Stats {
+	idleMu.Lock()
+	sub, last, longest := idleAll.snapshot(now)
+	idleMu.Unlock()
 	return Stats{
 		Frames: frames.Load(), Busy: time.Duration(nanos.Load()),
+		Submitted: sub, LastSubmit: last, LongestGap: longest,
 		ForAnimation: asked[Animation].Load(), ForTime: asked[Time].Load(),
 		ForCallback: asked[Callback].Load(), ForPosted: asked[Posted].Load(),
 		ForInput: asked[Input].Load(), ForLayout: asked[Layout].Load(),
 		Partial: partial.Load(), Skipped: skipped.Load(), Contained: contained.Load(),
 		Pointer: pointer.Load(),
 	}
+}
+
+// WindowIdle describes submitted-frame idle gaps for one window.
+type WindowIdle struct {
+	WindowID   uint64
+	Submitted  int64
+	LastSubmit time.Time
+	LongestGap time.Duration
+	Idle       time.Duration // ongoing silence since LastSubmit at sample time
+}
+
+// IdleReport summarizes submitted-frame idle gaps across the process and per
+// open window over an interval (or since start when read via ReadIdleReport).
+//
+// On macOS (Apple Silicon), a process-wide LongestGap >= ~2 s is required for
+// Metal driver allocations (~270-520 MB) to transition from Dirty to
+// Reclaimable.
+type IdleReport struct {
+	Elapsed    time.Duration // length of the sampled interval (0 for cumulative ReadIdleReport)
+	Submitted  int64
+	LastSubmit time.Time
+	LongestGap time.Duration
+	Idle       time.Duration // ongoing process-wide silence since LastSubmit
+	Windows    []WindowIdle
+}
+
+type gapTracker struct {
+	submitted  int64
+	lastSubmit time.Time
+	longestGap time.Duration
+}
+
+func (g *gapTracker) record(at time.Time) {
+	if !g.lastSubmit.IsZero() && at.After(g.lastSubmit) {
+		if gap := at.Sub(g.lastSubmit); gap > g.longestGap {
+			g.longestGap = gap
+		}
+	}
+	g.submitted++
+	if g.lastSubmit.IsZero() || at.After(g.lastSubmit) {
+		g.lastSubmit = at
+	}
+}
+
+func (g *gapTracker) snapshot(now time.Time) (submitted int64, last time.Time, longest time.Duration) {
+	longest = g.longestGap
+	if !g.lastSubmit.IsZero() && now.After(g.lastSubmit) {
+		if idle := now.Sub(g.lastSubmit); idle > longest {
+			longest = idle
+		}
+	}
+	return g.submitted, g.lastSubmit, longest
+}
+
+type intervalTracker struct {
+	submitted  int64
+	lastSubmit time.Time // last submission across intervals (may precede interval start)
+	longestGap time.Duration
+}
+
+func (g *intervalTracker) record(start, at time.Time) {
+	ref := g.lastSubmit
+	if ref.IsZero() {
+		ref = start
+	}
+	if !ref.IsZero() && at.After(ref) {
+		if gap := at.Sub(ref); gap > g.longestGap {
+			g.longestGap = gap
+		}
+	}
+	g.submitted++
+	if g.lastSubmit.IsZero() || at.After(g.lastSubmit) {
+		g.lastSubmit = at
+	}
+}
+
+func (g *intervalTracker) finish(start, now time.Time) (submitted int64, last time.Time, longest, idle time.Duration) {
+	longest = g.longestGap
+	if !g.lastSubmit.IsZero() && now.After(g.lastSubmit) {
+		idle = now.Sub(g.lastSubmit)
+		if idle > longest {
+			longest = idle
+		}
+	} else if g.lastSubmit.IsZero() && !start.IsZero() && now.After(start) {
+		gap := now.Sub(start)
+		idle = gap
+		if gap > longest {
+			longest = gap
+		}
+	}
+	submitted, last = g.submitted, g.lastSubmit
+	g.submitted = 0
+	g.longestGap = 0
+	return submitted, last, longest, idle
+}
+
+var (
+	nextWinID atomic.Uint64
+
+	idleMu       sync.Mutex
+	idleAll      gapTracker
+	idleWins     = map[uint64]*gapTracker{}
+	idleSamplers = map[*IdleSampler]struct{}{}
+)
+
+// NextWindowID returns a unique identifier for a window's idle-gap tracking.
+func NextWindowID() uint64 { return nextWinID.Add(1) }
+
+// Submitted records that window winID drew and submitted a non-skipped GPU
+// frame at time at (time.Now() when at is zero).
+func Submitted(winID uint64, at time.Time) {
+	if at.IsZero() {
+		at = time.Now()
+	}
+	idleMu.Lock()
+	idleAll.record(at)
+	if winID != 0 {
+		w := idleWins[winID]
+		if w == nil {
+			w = &gapTracker{}
+			idleWins[winID] = w
+		}
+		w.record(at)
+	}
+	for s := range idleSamplers {
+		s.recordLocked(winID, at)
+	}
+	idleMu.Unlock()
+}
+
+// DropWindow removes per-window idle tracking once a window closes.
+func DropWindow(winID uint64) {
+	if winID == 0 {
+		return
+	}
+	idleMu.Lock()
+	delete(idleWins, winID)
+	for s := range idleSamplers {
+		delete(s.wins, winID)
+	}
+	idleMu.Unlock()
+}
+
+// ReadIdleReport reports cumulative process-wide and per-window idle-gap stats
+// evaluated at time.Now().
+func ReadIdleReport() IdleReport { return ReadIdleReportAt(time.Now()) }
+
+// ReadIdleReportAt is ReadIdleReport evaluated at now.
+func ReadIdleReportAt(now time.Time) IdleReport {
+	idleMu.Lock()
+	defer idleMu.Unlock()
+	sub, last, longest := idleAll.snapshot(now)
+	var idle time.Duration
+	if !last.IsZero() && now.After(last) {
+		idle = now.Sub(last)
+	}
+	wins := make([]WindowIdle, 0, len(idleWins))
+	for id, g := range idleWins {
+		ws, wl, wlong := g.snapshot(now)
+		var widle time.Duration
+		if !wl.IsZero() && now.After(wl) {
+			widle = now.Sub(wl)
+		}
+		wins = append(wins, WindowIdle{
+			WindowID:   id,
+			Submitted:  ws,
+			LastSubmit: wl,
+			LongestGap: wlong,
+			Idle:       widle,
+		})
+	}
+	slices.SortFunc(wins, func(a, b WindowIdle) int {
+		if a.WindowID < b.WindowID {
+			return -1
+		}
+		if a.WindowID > b.WindowID {
+			return 1
+		}
+		return 0
+	})
+	return IdleReport{
+		Submitted:  sub,
+		LastSubmit: last,
+		LongestGap: longest,
+		Idle:       idle,
+		Windows:    wins,
+	}
+}
+
+// IdleSampler measures the longest submission-free GPU idle gap (both
+// process-wide and per window) over successive polling intervals. Call Close
+// when done.
+type IdleSampler struct {
+	start  time.Time
+	all    intervalTracker
+	wins   map[uint64]*intervalTracker
+	closed bool
+}
+
+// NewIdleSampler starts an interval sampler at time.Now().
+func NewIdleSampler() *IdleSampler { return NewIdleSamplerAt(time.Now()) }
+
+// NewIdleSamplerAt starts an interval sampler at start.
+func NewIdleSamplerAt(start time.Time) *IdleSampler {
+	if start.IsZero() {
+		start = time.Now()
+	}
+	idleMu.Lock()
+	s := &IdleSampler{
+		start: start,
+		all:   intervalTracker{lastSubmit: idleAll.lastSubmit},
+		wins:  make(map[uint64]*intervalTracker, len(idleWins)),
+	}
+	for id, g := range idleWins {
+		s.wins[id] = &intervalTracker{lastSubmit: g.lastSubmit}
+	}
+	idleSamplers[s] = struct{}{}
+	idleMu.Unlock()
+	return s
+}
+
+func (s *IdleSampler) recordLocked(winID uint64, at time.Time) {
+	s.all.record(s.start, at)
+	if winID != 0 {
+		w := s.wins[winID]
+		if w == nil {
+			w = &intervalTracker{}
+			s.wins[winID] = w
+		}
+		w.record(s.start, at)
+	}
+}
+
+// Sample returns the idle-gap report for the interval since the sampler was
+// created or last sampled, and advances the interval start to time.Now().
+func (s *IdleSampler) Sample() IdleReport { return s.SampleAt(time.Now()) }
+
+// SampleAt is Sample evaluated at now.
+func (s *IdleSampler) SampleAt(now time.Time) IdleReport {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	idleMu.Lock()
+	defer idleMu.Unlock()
+	start := s.start
+	var elapsed time.Duration
+	if now.After(start) {
+		elapsed = now.Sub(start)
+	}
+	sub, last, longest, idle := s.all.finish(start, now)
+	wins := make([]WindowIdle, 0, len(s.wins))
+	for id, w := range s.wins {
+		ws, wl, wlong, widle := w.finish(start, now)
+		wins = append(wins, WindowIdle{
+			WindowID:   id,
+			Submitted:  ws,
+			LastSubmit: wl,
+			LongestGap: wlong,
+			Idle:       widle,
+		})
+	}
+	slices.SortFunc(wins, func(a, b WindowIdle) int {
+		if a.WindowID < b.WindowID {
+			return -1
+		}
+		if a.WindowID > b.WindowID {
+			return 1
+		}
+		return 0
+	})
+	s.start = now
+	return IdleReport{
+		Elapsed:    elapsed,
+		Submitted:  sub,
+		LastSubmit: last,
+		LongestGap: longest,
+		Idle:       idle,
+		Windows:    wins,
+	}
+}
+
+// Close unregisters s from frame notifications. Safe to call multiple times.
+func (s *IdleSampler) Close() {
+	idleMu.Lock()
+	if !s.closed {
+		s.closed = true
+		delete(idleSamplers, s)
+	}
+	idleMu.Unlock()
 }
 
 // What moved and why frames were painted whole.

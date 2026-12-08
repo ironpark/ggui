@@ -18,6 +18,10 @@ import (
 // caretBlink is how long the caret shows and hides for.
 const caretBlink = 530 * time.Millisecond
 
+// caretBlinkTimeout stops caret blinking after 10 s without input (GTK-style),
+// resting solid visible so an idle focused editor lets the GPU reach 0 fps.
+const caretBlinkTimeout = 10 * time.Second
+
 // blinkWake returns when a caret that toggles every period since start next
 // changes, for WakeAt.
 func blinkWake(start, now time.Time, period time.Duration) time.Time {
@@ -358,14 +362,33 @@ func (t *TextInputWidget) paintComposition(v *inputView) {
 
 // paintCaret draws the caret while the editor has the focus, in the half
 // of each blink it shows in, and wakes the frame for the blink's next turn.
+// After caretBlinkTimeout without input (or while the OS window is unfocused),
+// the caret rests solid visible without scheduling further wakes.
 func (t *TextInputWidget) paintCaret(v *inputView) {
 	if !t.Focused() {
 		return
 	}
-	if now := ggui.FrameTime(); (now.Sub(t.blink)/caretBlink)%2 == 0 {
+	now := ggui.FrameTime()
+	if !ggui.WindowFocused() {
+		t.winBlurred = true
+		v.clip.FillRect(ggui.Rct(v.caret, ggui.Sz(1, v.h)), t.resolved.Color)
+		return
+	}
+	if t.winBlurred {
+		t.winBlurred = false
+		t.blink = now
+	}
+	if t.blink.IsZero() || now.Before(t.blink) {
+		t.blink = now
+	}
+	if now.Sub(t.blink) >= caretBlinkTimeout {
+		v.clip.FillRect(ggui.Rct(v.caret, ggui.Sz(1, v.h)), t.resolved.Color)
+		return
+	}
+	if (now.Sub(t.blink)/caretBlink)%2 == 0 {
 		v.clip.FillRect(ggui.Rct(v.caret, ggui.Sz(1, v.h)), t.resolved.Color)
 	}
-	ggui.WakeAt(blinkWake(t.blink, ggui.FrameTime(), caretBlink))
+	ggui.WakeAt(blinkWake(t.blink, now, caretBlink))
 }
 
 // PaintCustom replaces the standard text drawing, for segmented editors such

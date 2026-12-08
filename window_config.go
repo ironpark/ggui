@@ -3,6 +3,7 @@ package ggui
 import (
 	"image"
 	"image/color"
+	"time"
 
 	"github.com/ironpark/ggwd"
 )
@@ -76,6 +77,28 @@ type Config struct {
 	// accessibility API. The zero value waits for an assistive technology
 	// to attach and costs nothing while none has; see AccessibilityMode.
 	Accessibility AccessibilityMode
+
+	// IdleMotion is an opt-in policy that pauses endless decorative
+	// animations (such as infinite SVGs, repeating Timelines, and carousel
+	// autoplay) while the window is unfocused or has received no input for
+	// IdleMotion.After, resuming them on the next input or focus. Progress
+	// indicators (such as Spinner and Skeleton) and finite transitions are
+	// unaffected. The zero value leaves all animations running.
+	IdleMotion IdleMotion
+}
+
+// IdleMotion configures when a window pauses endless decorative animations so
+// the process can reach GPU idle (zero submitted frames). On macOS (Apple
+// Silicon), reaching >= ~2 s of GPU idle allows Metal driver allocations to
+// become reclaimable.
+type IdleMotion struct {
+	// Unfocused pauses decorative loops whenever the window does not hold
+	// OS keyboard focus.
+	Unfocused bool
+
+	// After pauses decorative loops once no user input has arrived on the
+	// window for this duration. Zero disables timeout-based pausing.
+	After time.Duration
 }
 
 func (c Config) withDefaults() Config {

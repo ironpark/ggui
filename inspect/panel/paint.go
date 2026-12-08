@@ -682,11 +682,25 @@ func (in *View) paintStatus(dst *ggui.Canvas, font *ggui.Font, pal inspectPalett
 			}
 		}
 	}
-	right := fmt.Sprintf("%d fps · %s×", in.frames.count(time.Now()), num(dst.Scale()))
+	now := time.Now()
+	fps := in.frames.count(now)
+	gap := in.frames.maxGap(now)
+	right := fmt.Sprintf("%d fps · gap %s · %s×", fps, formatIdleGap(gap), num(dst.Scale()))
 	space := r.Size.W - 16
 	if r.Size.W > 600 {
 		drawLine(dst, font, right, r.Origin.X+r.Size.W-textWidth(dst, font, right)-10, r.Origin.Y+5, pal.dim)
 		space -= textWidth(dst, font, right) + 20
 	}
 	fittedLine(dst, font, status, r.Origin.X+8, r.Origin.Y+5, space, pal.dim)
+}
+
+func formatIdleGap(d time.Duration) string {
+	switch {
+	case d <= 0:
+		return "0ms"
+	case d < time.Second:
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	default:
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggfx/host"
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/platform/a11ybridge"
@@ -44,6 +45,8 @@ type Window struct {
 	imeComposing  bool                        // whether the platform IME currently holds a preedit composition
 	pos           Point                       // the last known pointer position, in logical pixels
 	wakeTimer     *time.Timer
+	pacedStep     atomic.Int64 // last frame's shortest Paced period (ns), 0 when none/hidden
+	statsID       uint64       // unique ID for framestats per-window idle tracking
 	keyboard      ggwd.Keyboard          // keys held, for Mods
 	touches       map[ggwd.TouchID]Point // touches in progress, in logical pixels
 	ax            a11ybridge.Bridge
@@ -85,6 +88,13 @@ type Window struct {
 	drawing    windowDraw        // the whole frame being drawn
 	damagePx   []image.Rectangle // what a frame hands setDamage
 	drew       FramePaint        // how the last frame was painted, for a WindowProbe
+
+	// Compositor-driven NativeLoops active on this window's surface and the
+	// set of loop IDs currently occluded by overlays (falling back to GPU).
+	frameSetLoops  func([]host.NativeLoop) bool // surface.SetLoops for the frame currently running
+	activeLoops    []host.NativeLoop
+	hadNativeLoops bool
+	coveredLoops   map[uint64]bool
 	dirty      atomic.Uint32
 	repaintMu  sync.Mutex
 	repaints   []Rect // asked for by RepaintRect since the last frame
@@ -107,7 +117,7 @@ type Window struct {
 
 // newWindow makes a window for app that is not open yet.
 func newWindow(app *App, rt *reactive.Runtime, cfg Config, build Builder) *Window {
-	w := &Window{app: app, cfg: cfg.withDefaults()}
+	w := &Window{app: app, cfg: cfg.withDefaults(), statsID: framestats.NextWindowID()}
 	w.init(w, rt, build)
 	w.wake = func() {
 		// Posted work is painted by what it changes: a signal or the
@@ -123,6 +133,9 @@ func newWindow(app *App, rt *reactive.Runtime, cfg Config, build Builder) *Windo
 	w.dialogs = w.nativeDialogs()
 	w.clipboard = platform.NativeClipboard()
 	w.focused = State(!cfg.Unfocused && !cfg.Hidden)
+	w.frameLoop.idlePolicy = cfg.IdleMotion
+	w.frameLoop.winFocused = !cfg.Unfocused && !cfg.Hidden
+	w.frameLoop.winFocusedInit = true
 	w.viewport = State(Sz(float64(w.cfg.Width), float64(w.cfg.Height)))
 	w.state = State(WindowNormal)
 	if cfg.Maximized {
@@ -220,6 +233,8 @@ func (w *Window) release() {
 	if w.wakeTimer != nil {
 		w.wakeTimer.Stop()
 	}
+	w.pacedStep.Store(0)
+	framestats.DropWindow(w.statsID)
 	w.ax.Close()
 	w.close()
 	w.freeBackbuf()
@@ -412,9 +427,15 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 			// Releases are not reported while another window has the focus.
 			w.keyboard.Reset()
 		}
+		if w.frameLoop.setWindowFocus(ev.Focused, w.world().frame.raw()) {
+			w.markDirty(dirtyEvent)
+		}
 		w.post(func() { w.focused.Set(ev.Focused) })
 	case ggwd.WindowStateEvent:
 		w.notePlacement()
+		if ev.State == ggwd.WindowStateMinimized {
+			w.pacedStep.Store(0)
+		}
 		w.post(func() { w.state.Set(windowState(ev.State)) })
 	case ggwd.MoveEvent, ggwd.ResizeEvent:
 		// Taken as the window stands when the event is handled, not as the
@@ -574,7 +595,7 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 	restoreInput := ime.WithWindow(ev.Window)
 	defer restoreInput()
 	cursor := w.cursor
-	next, wake, err := w.frameOn(ev.Screen, ev.Scale, ev.Kept, ev.SetDamage)
+	next, wake, err := w.frameOn(ev.Screen, ev.Scale, ev.Kept, ev.SetDamage, ev.SetLoops)
 	if err != nil {
 		return err
 	}
@@ -973,7 +994,31 @@ func (w *Window) Show() {
 // Hide hides the window without closing it.
 func (w *Window) Hide() {
 	w.cfg.Hidden = true
+	w.pacedStep.Store(0)
 	w.native((*ggwd.Window).Hide)
+}
+
+// alignPacedStep aligns this window's paced period onto the fastest active
+// paced period among open, visible windows of the same App so multi-window
+// apps do not generate beat wakes across windows.
+func (w *Window) alignPacedStep(step time.Duration) time.Duration {
+	if step <= 0 || w.app == nil {
+		return step
+	}
+	base := step
+	w.app.mu.Lock()
+	for _, other := range w.app.windows {
+		if other == w || other.closed {
+			continue
+		}
+		if s := time.Duration(other.pacedStep.Load()); s > 0 && s < base {
+			if other.Visible() && Untrack(other.state.Get) != WindowMinimized {
+				base = s
+			}
+		}
+	}
+	w.app.mu.Unlock()
+	return alignPacedStep(step, base)
 }
 
 // Visible reports whether the window is shown.
@@ -990,6 +1035,17 @@ func (w *Window) Focus() { w.native((*ggwd.Window).Focus) }
 // RequestAttention asks for the user's attention, such as by bouncing the
 // dock icon or flashing the taskbar button, without taking the focus.
 func (w *Window) RequestAttention() { w.native((*ggwd.Window).RequestAttention) }
+
+// SetIdleMotion configures when the window pauses endless decorative
+// animations (infinite SVGs, repeating Timelines, carousel autoplay) while
+// leaving progress indicators and finite transitions running.
+func (w *Window) SetIdleMotion(p IdleMotion) {
+	w.cfg.IdleMotion = p
+	w.frameLoop.idlePolicy = p
+	if w.frameLoop.updateIdleMotion(w.world().frame.raw()) {
+		w.markDirty(dirtyOther)
+	}
+}
 
 // Focused follows whether the window has the keyboard focus.
 func (w *Window) Focused() Readable[bool] { return w.focused }

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"weak"
 
 	"github.com/ironpark/ggfx"
@@ -26,7 +27,19 @@ type SVG struct {
 	doc        *svgx.Document
 	cache      []*raster // under rasters.mu, least recently drawn first
 	cleanupSet bool      // under rasters.mu; runtime.AddCleanup registered
+
+	// Cached CPU alpha-mask sprites for compositor-driven NativeLoops (e.g. Spinner).
+	spriteMu    sync.Mutex
+	spriteID    uint64
+	spriteMasks []spriteMask
 }
+
+type spriteMask struct {
+	size int
+	img  *image.RGBA
+}
+
+var nextIconSpriteID atomic.Uint64
 
 // raster is an SVG drawn at a size, on the GPU. It is on its SVG's cache
 // and on rasters, the list of every SVG's by when each was last drawn.
@@ -263,6 +276,30 @@ func (s *SVG) Image(size int) *image.RGBA {
 		return nil
 	}
 	return s.rasterize(size)
+}
+
+// SpriteMask returns a cached white-alpha RGBA mask of s at size×size pixels
+// and a stable SpriteID identifying this icon for compositor-driven loops.
+func (s *SVG) SpriteMask(size int) (uint64, *image.RGBA) {
+	if s == nil || size < 1 {
+		return 0, nil
+	}
+	s.spriteMu.Lock()
+	defer s.spriteMu.Unlock()
+	if s.spriteID == 0 {
+		s.spriteID = nextIconSpriteID.Add(1)
+	}
+	for _, m := range s.spriteMasks {
+		if m.size == size {
+			return s.spriteID, m.img
+		}
+	}
+	img := s.rasterize(size)
+	if len(s.spriteMasks) >= 4 {
+		s.spriteMasks = s.spriteMasks[1:]
+	}
+	s.spriteMasks = append(s.spriteMasks, spriteMask{size: size, img: img})
+	return s.spriteID, img
 }
 
 // Draw paints the icon centered in r, preserving its aspect ratio. Rotation is

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggfx/host"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/shape"
@@ -79,6 +80,17 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 	s := &f.scopes[len(f.scopes)-1]
 	f.scopes = f.scopes[:len(f.scopes)-1]
 	f.cur = s.cur
+	// Arm any NativeLoop watches registered inside the scope that just closed
+	// so draws painted after this widget (popups, menus, toasts) trigger cover
+	// detection while the widget's own fallback draw never covers itself.
+	for i := len(f.loopWatches) - 1; i >= 0; i-- {
+		if f.loopWatches[i].armed {
+			continue
+		}
+		if len(f.scopes) < f.loopWatches[i].ownerScope {
+			f.loopWatches[i].armed = true
+		}
+	}
 	total := marks - s.start
 	if total-s.kids > 0 {
 		if s.placed && !s.bounds.Empty() {
@@ -362,7 +374,7 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 // the last frame, which target holds when kept, within what changes now,
 // and reports false, painting nothing, when the frame must be painted
 // whole. It gives setDamage, when there is one, what changed.
-func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect, pointer bool, setDamage func([]image.Rectangle)) bool {
+func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect, pointer bool, setDamage func([]image.Rectangle), setLoops func([]host.NativeLoop) bool) bool {
 	if why := w.partialRefusal(target); why != "" {
 		framestats.Refuse(why)
 		return false
@@ -395,6 +407,8 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	w.aim(target)
 	f := w.beginPaint(c)
 	defer endPaint(f)
+	f.nativeLoopsEnabled = setLoops != nil && !w.inspect && len(w.sinks) == 0 && target == screen
+	f.coveredLoops = w.coveredLoops
 	// Painted inert, nothing registers input, requests focus or a reveal,
 	// observes input or listens for a shortcut: what the last whole frame
 	// registered stands.
@@ -415,6 +429,11 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	case f.spilled:
 		framestats.Refuse("spilled")
 		return false
+	case w.recordNewlyCoveredLoops(f):
+		// A fill inside damage covered a NativeLoop that skipped GPU drawing:
+		// fall back to drawWhole so the fallback paints under it cleanly.
+		framestats.Refuse("overlay")
+		return false
 	}
 	f.retained.endPartial()
 	committed = true
@@ -427,9 +446,48 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	}
 	w.drew = FramePartial
 	w.reportDamage(target, now, setDamage)
+	w.finishPartialNativeLoops(f, damage, setLoops)
 	w.noteMotion(target)
 	w.finishBackdrop(screen, target, true)
 	return true
+}
+
+// finishPartialNativeLoops merges NativeLoops registered inside damage with
+// previously active loops lying outside all repainted damage rects.
+func (w *Window) finishPartialNativeLoops(f *frameState, damage []Rect, setLoops func([]host.NativeLoop) bool) {
+	if !f.nativeLoopsEnabled {
+		return
+	}
+	for _, lw := range f.loopWatches {
+		if lw.covered {
+			if w.coveredLoops == nil {
+				w.coveredLoops = map[uint64]bool{}
+			}
+			w.coveredLoops[lw.id] = true
+		} else if w.coveredLoops != nil {
+			delete(w.coveredLoops, lw.id)
+		}
+	}
+	// Retain previously active loops whose bounds miss every repainted damage
+	// rect and whose ID was not updated in this pass.
+	kept := w.activeLoops[:0]
+	for _, prev := range w.activeLoops {
+		if hasLoopID(f.nativeLoops, prev.ID) {
+			continue
+		}
+		overlapped := false
+		for _, d := range damage {
+			if prev.Bounds.Overlaps(w.canvas.physical(d)) {
+				overlapped = true
+				break
+			}
+		}
+		if !overlapped {
+			kept = append(kept, prev)
+		}
+	}
+	w.activeLoops = append(kept, f.nativeLoops...)
+	w.flushNativeLoops(setLoops)
 }
 
 // paintDamage paints the tree, inert, into each of damage over background,
@@ -439,8 +497,7 @@ func (w *Window) paintDamage(f *frameState, damage []Rect, background color.Colo
 	defer reactive.EnterLayout()()
 	for _, d := range damage {
 		f.damage = d
-		at := w.canvas.Clip(d)
-		at.inert = true
+		at := w.canvas.clipDamage(d)
 		at.Image.Fill(background)
 		at.Paint(w.root, Rect{Size: w.rootSize})
 		if len(f.overlays) > 0 {

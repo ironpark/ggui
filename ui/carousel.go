@@ -465,7 +465,7 @@ func (c *CarouselWidget) runAutoplay(d *ggui.Canvas, r ggui.Rect) {
 func (c *CarouselWidget) autoplayWaits(d *ggui.Canvas, r ggui.Rect) bool {
 	p, has := d.Pointer()
 	hover := has && r.Contains(p)
-	return c.IsInert() || c.reduced || c.dragging || hover || d.FocusWithin(r) || c.Focused || c.prev.Focused || c.next.Focused
+	return c.IsInert() || c.reduced || c.env.DecorativePausedOr(ggui.DecorativePaused()) || c.dragging || hover || d.FocusWithin(r) || c.Focused || c.prev.Focused || c.next.Focused
 }
 
 // paintSlides paints the slides that show in the view v, each a group
