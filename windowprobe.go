@@ -38,10 +38,10 @@ import (
 type WindowProbe struct {
 	w        *Window
 	screen   *ggfx.Image
-	damage   []Rect                 // what the frame being run gave setDamage last
+	damage   []Rect                  // what the frame being run gave setDamage last
 	setLoops func([]NativeLoop) bool // optional native loop sink for testing Proposal 4
-	frames   int                    // run so far
-	last     WindowFrame            // what the last frame did, for Idle
+	frames   int                     // run so far
+	last     WindowFrame             // what the last frame did, for Idle
 }
 
 // FramePaint is how a window painted a frame.

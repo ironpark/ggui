@@ -182,7 +182,7 @@ func loopFallbackID(r Rect, kind NativeLoopKind) uint64 {
 	h := uint64(kind+1) * 0x9e3779b97f4a7c15
 	h ^= math.Float64bits(math.Round(r.Origin.X*4)) * 0xbf58476d1ce4e5b9
 	h ^= math.Float64bits(math.Round(r.Origin.Y*4)) * 0x94d049bb133111eb
-	h ^= math.Float64bits(math.Round(r.Size.W*4))
+	h ^= math.Float64bits(math.Round(r.Size.W * 4))
 	h ^= math.Float64bits(math.Round(r.Size.H*4)) << 1
 	if h == 0 {
 		return 1

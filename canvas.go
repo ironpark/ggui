@@ -20,21 +20,21 @@ import (
 // events to those regions, topmost (last painted) first. A nil Canvas paints
 // nothing and collects nothing, which is what layout tests want.
 type Canvas struct {
-	Image     *ggfx.Image
-	scale     float64
-	parent        *Canvas     // set on a Clip
+	Image         *ggfx.Image
+	scale         float64
+	parent        *Canvas // set on a Clip
 	clip          Rect
 	clipped       bool
-	layoutClip    Rect        // intersection of real layout clips (excludes paintDamage's transient clip)
+	layoutClip    Rect // intersection of real layout clips (excludes paintDamage's transient clip)
 	hasLayoutClip bool
 	inert         bool        // registers no hit regions: a widget on its way out
 	explicitInert bool        // true only when Canvas.Inert() was called explicitly (not paintDamage)
-	corner    CornerShape // the shape corners are rounded in, when cornerSet
-	cornerSet bool        // WithCornerShape set corner; otherwise the Env's
-	invisible bool        // draws nothing visible: Opacity(0) or Fade >= 1
-	scope     *focusScope // the focus trap regions are registered under, if any
-	group     any         // what regions painted now belong to, for EachKeyed's eviction
-	space     *paintSpace // inside a Transform or a shape clip; see paint_effects.go
+	corner        CornerShape // the shape corners are rounded in, when cornerSet
+	cornerSet     bool        // WithCornerShape set corner; otherwise the Env's
+	invisible     bool        // draws nothing visible: Opacity(0) or Fade >= 1
+	scope         *focusScope // the focus trap regions are registered under, if any
+	group         any         // what regions painted now belong to, for EachKeyed's eviction
+	space         *paintSpace // inside a Transform or a shape clip; see paint_effects.go
 	// enclosing is what the widget painting now set for those inside it to
 	// find; see Enclose.
 	enclosing any
@@ -167,6 +167,7 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	f.traceState.reset(tracing)
 	c.resetSemantics()
 }
+
 // endPass clears transient per-pass references once a paint pass finishes.
 func (f *frameState) endPass() {
 	f.resetCanvases()

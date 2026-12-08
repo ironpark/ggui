@@ -45,8 +45,8 @@ type Window struct {
 	imeComposing  bool                        // whether the platform IME currently holds a preedit composition
 	pos           Point                       // the last known pointer position, in logical pixels
 	wakeTimer     *time.Timer
-	pacedStep     atomic.Int64 // last frame's shortest Paced period (ns), 0 when none/hidden
-	statsID       uint64       // unique ID for framestats per-window idle tracking
+	pacedStep     atomic.Int64           // last frame's shortest Paced period (ns), 0 when none/hidden
+	statsID       uint64                 // unique ID for framestats per-window idle tracking
 	keyboard      ggwd.Keyboard          // keys held, for Mods
 	touches       map[ggwd.TouchID]Point // touches in progress, in logical pixels
 	ax            a11ybridge.Bridge
@@ -95,9 +95,9 @@ type Window struct {
 	activeLoops    []host.NativeLoop
 	hadNativeLoops bool
 	coveredLoops   map[uint64]bool
-	dirty      atomic.Uint32
-	repaintMu  sync.Mutex
-	repaints   []Rect // asked for by RepaintRect since the last frame
+	dirty          atomic.Uint32
+	repaintMu      sync.Mutex
+	repaints       []Rect // asked for by RepaintRect since the last frame
 
 	// pointerAsked is that the pointer moved over widgets that read it,
 	// whose regions are among those asked for.
