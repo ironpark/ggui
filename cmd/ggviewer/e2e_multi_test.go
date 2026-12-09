@@ -186,7 +186,7 @@ func TestMultiWindowEndToEnd(t *testing.T) {
 
 	// 9. User closing the FINAL window via [X] (debug-window close on the sole window)
 	// must emit evWindowClosed and shut down the viewer cleanly without needing cmdQuit.
-	app = v.startAppEnv(appExe, ready.Socket, "MULTIAPP_MODE=one")
+	v.startAppEnv(appExe, ready.Socket, "MULTIAPP_MODE=one")
 	v.dumpWindowUntil(filepath.Join(bin, "w1_final_close.png"), 1, "window 1 before final [X] close", func(m image.Image) bool {
 		return cornerClose(m, color.NRGBA{0x18, 0xa8, 0xb8, 0xff})
 	})
