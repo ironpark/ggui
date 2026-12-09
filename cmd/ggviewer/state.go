@@ -17,10 +17,11 @@ import (
 // geometry is where the window is, in device-independent pixels: its
 // position on its monitor and the size of its client area.
 type geometry struct {
-	X      float64 `json:"x"`
-	Y      float64 `json:"y"`
-	Width  float64 `json:"width"`
-	Height float64 `json:"height"`
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	Width   float64 `json:"width"`
+	Height  float64 `json:"height"`
+	Monitor string  `json:"monitor,omitempty"`
 }
 
 func (g geometry) valid() bool {

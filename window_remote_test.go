@@ -3,21 +3,18 @@
 package ggui
 
 import (
-	"errors"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/platform/a11ybridge"
-	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 )
 
-// An app ggui dev shows in its viewer supports the native menu bar on macOS
-// and system tray icons on macOS and Windows (forwarded to the viewer), takes
-// the paths of a platform without native popups, keeps no accessibility
-// bridge, and says why a second window does not open.
+// An app ggui dev shows in its viewer supports multiple windows, the native
+// menu bar on macOS, and system tray icons on macOS and Windows (forwarded to
+// the viewer), while taking the paths of a platform without native popups and
+// keeping no accessibility bridge.
 func TestRemoteDisplay(t *testing.T) {
 	// ggwd/remote.EnvSocket, which ggui does not import: see package
 	// remotedisplay.
@@ -37,11 +34,6 @@ func TestRemoteDisplay(t *testing.T) {
 	b.Start(func(a11y.NodeID, a11y.Action) {}, a11y.Always)
 	if b.Listening() {
 		t.Error("the accessibility bridge listens in a remote app, which has no native window")
-	}
-	base := errors.New("ui: an app shown by a remote viewer has one window")
-	err := remotedisplay.ErrOneWindow(base)
-	if !errors.Is(err, base) || !strings.Contains(err.Error(), "--display=window") {
-		t.Errorf("ErrOneWindow = %v; want it to wrap the cause and name ggui dev --display=window", err)
 	}
 }
 
@@ -67,8 +59,12 @@ func TestRemoteMenuAndWindowConfig(t *testing.T) {
 		Hidden:         true,
 		Maximized:      true,
 		Unfocused:      true,
+		Remember:       "editor",
 	}
 	o := cfg.options()
+	if o.Identity != "editor" {
+		t.Fatalf("Identity = %q, want editor", o.Identity)
+	}
 	if !o.TitlebarHidden || o.TrafficLights == nil || o.TrafficLights.X != 16 || o.TrafficLights.Y != 14 {
 		t.Fatalf("titlebar options lost: hidden=%v tl=%+v", o.TitlebarHidden, o.TrafficLights)
 	}

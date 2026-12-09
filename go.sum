@@ -4,10 +4,10 @@ github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/gogpu/naga v0.21.10 h1:UVh0wPGsLOvYfbGj29w7/EDI1+Zz0fJ2/rbmhUsTDiA=
 github.com/gogpu/naga v0.21.10/go.mod h1:15sQaHKkbqXcwTN+hHYGLsA0WBBnkmYzne/eF5p5WEg=
-github.com/ironpark/ggfx v0.7.0 h1:OI9TdqOzHOigh+7rDchWwXayJTWdkuE4EblP8yO1vT0=
-github.com/ironpark/ggfx v0.7.0/go.mod h1:G7y8LVFwSREKYSRFWmd0ZXhmxzw1u/1q1QwnSd3Kb8U=
-github.com/ironpark/ggwd v0.3.0 h1:Z4KA+y6x0znpDh0ttV4RbB/vxeaSuOoh3/3SezNB8Wk=
-github.com/ironpark/ggwd v0.3.0/go.mod h1:+BvdK+RfH+6X+M6pL6yvQbXFkFUyrK+GbLJ3GJGbw9I=
+github.com/ironpark/ggfx v0.8.0 h1:j0EpVBqpFVbakHRrTzS+Wp81rWMOMhf5Zeu72brF9Wc=
+github.com/ironpark/ggfx v0.8.0/go.mod h1:G7y8LVFwSREKYSRFWmd0ZXhmxzw1u/1q1QwnSd3Kb8U=
+github.com/ironpark/ggwd v0.4.0 h1:13/L4iOPiBxxZEcsxpx+cIb7rzEOYnE7NDrpFmykmUY=
+github.com/ironpark/ggwd v0.4.0/go.mod h1:VVHJ/JcaulfESsKgKjPwHdh/fAdWySZAEsaNdRaSq8w=
 github.com/ironpark/keychain v0.1.1 h1:F1IU+HLq0b+6o0U9EiGr1PvA5d/AtJwDCAdginDWc9Y=
 github.com/ironpark/keychain v0.1.1/go.mod h1:f7mYzCXx4n0MFuzvUpBRNT0iIdNpdsCW/ivhjfBJlbE=
 github.com/ironpark/svgx v0.1.1 h1:bFy3tw84Mq4Gd30clBjyc96a2fF7O5wmRBjwywmWqlU=

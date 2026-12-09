@@ -4,8 +4,8 @@ go 1.27.0
 
 require (
 	github.com/ebitengine/purego v0.11.3
-	github.com/ironpark/ggfx v0.7.0
-	github.com/ironpark/ggwd v0.3.0
+	github.com/ironpark/ggfx v0.8.0
+	github.com/ironpark/ggwd v0.4.0
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/svgx v0.1.1
 	golang.org/x/image v0.46.0

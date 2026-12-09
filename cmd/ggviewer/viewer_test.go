@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -129,6 +130,9 @@ type fakeWindow struct{ calls []string }
 func (w *fakeWindow) SetTitle(s string)        { w.calls = append(w.calls, "title "+s) }
 func (w *fakeWindow) SetSize(x, y float64)     { w.calls = append(w.calls, sprint("size", x, y)) }
 func (w *fakeWindow) SetPosition(x, y float64) { w.calls = append(w.calls, sprint("position", x, y)) }
+func (w *fakeWindow) SetPositionOn(_ *ggwd.Monitor, x, y float64) {
+	w.calls = append(w.calls, sprint("position-on", x, y))
+}
 func (w *fakeWindow) SetSizeLimits(a, b, c, d float64) {
 	w.calls = append(w.calls, sprint("limits", a, b, c, d))
 }
@@ -400,10 +404,10 @@ func TestSessionMenuAndRequestsRoundTrip(t *testing.T) {
 	if err := app1Conn.Send(&remote.RemoveTray{Key: 2}); err != nil {
 		t.Fatal(err)
 	}
-	if err := app1Conn.Send(&remote.SetSize{Width: 640, Height: 480}); err != nil {
+	if err := app1Conn.Send(&remote.SetSize{WindowID: 1, Width: 640, Height: 480}); err != nil {
 		t.Fatal(err)
 	}
-	if err := app1Conn.Send(&remote.SetPosition{X: 10, Y: 20}); err != nil {
+	if err := app1Conn.Send(&remote.SetPosition{WindowID: 1, X: 10, Y: 20}); err != nil {
 		t.Fatal(err)
 	}
 	if err := app1Conn.Send(&remote.SetColorMode{Mode: uint8(ggwd.ColorModeDark)}); err != nil {
@@ -412,24 +416,24 @@ func TestSessionMenuAndRequestsRoundTrip(t *testing.T) {
 	if err := app1Conn.Send(&remote.SetDockIcon{Visible: false}); err != nil {
 		t.Fatal(err)
 	}
-	if err := app1Conn.Send(&remote.WindowRequest{Request: remote.RequestStartDrag}); err != nil {
+	if err := app1Conn.Send(&remote.WindowRequest{WindowID: 1, Request: remote.RequestStartDrag}); err != nil {
 		t.Fatal(err)
 	}
-	if err := app1Conn.Send(&remote.WindowRequest{Request: remote.RequestTitlebarDoubleClick}); err != nil {
+	if err := app1Conn.Send(&remote.WindowRequest{WindowID: 1, Request: remote.RequestTitlebarDoubleClick}); err != nil {
 		t.Fatal(err)
 	}
 
-	// Wait until the reader goroutine has processed the last request.
+	// Wait until the reader goroutine has processed the last request (1 initial OpenWindow + 4 window msgs = 5).
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		v.mu.Lock()
-		got := len(v.req.window)
+		got := len(v.req.winOps)
 		v.mu.Unlock()
-		if got == 2 {
+		if got == 5 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for requests; got %d window requests", got)
+			t.Fatalf("timed out waiting for requests; got %d winOps", got)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -439,14 +443,17 @@ func TestSessionMenuAndRequestsRoundTrip(t *testing.T) {
 	v.req = requests{}
 	v.mu.Unlock()
 
-	if r.options == nil || !r.options.TitlebarHidden || !r.options.TrafficLightsSet || r.options.TrafficLightsX != 16 || r.options.TrafficLightsY != 14 {
-		t.Fatalf("options = %+v, want TitlebarHidden + TrafficLights(16,14)", r.options)
+	o, ok := r.winOps[0].msg.(*remote.OpenWindow)
+	if !ok || !o.TitlebarHidden || !o.TrafficLightsSet || o.TrafficLightsX != 16 || o.TrafficLightsY != 14 {
+		t.Fatalf("winOps[0] = %#v, want OpenWindow with TitlebarHidden + TrafficLights(16,14)", r.winOps[0].msg)
 	}
-	if r.size == nil || r.size.Width != 640 || r.size.Height != 480 {
-		t.Fatalf("size = %+v", r.size)
+	sz, ok := r.winOps[1].msg.(*remote.SetSize)
+	if !ok || sz.WindowID != 1 || sz.Width != 640 || sz.Height != 480 {
+		t.Fatalf("winOps[1] = %#v", r.winOps[1].msg)
 	}
-	if r.position == nil || r.position.X != 10 || r.position.Y != 20 {
-		t.Fatalf("position = %+v", r.position)
+	pos, ok := r.winOps[2].msg.(*remote.SetPosition)
+	if !ok || pos.WindowID != 1 || pos.X != 10 || pos.Y != 20 {
+		t.Fatalf("winOps[2] = %#v", r.winOps[2].msg)
 	}
 	if r.colorMode == nil || r.colorMode.Mode != uint8(ggwd.ColorModeDark) {
 		t.Fatalf("colorMode = %+v", r.colorMode)
@@ -457,8 +464,10 @@ func TestSessionMenuAndRequestsRoundTrip(t *testing.T) {
 	if r.menu == nil || len(r.menuUpdates) != 2 {
 		t.Fatalf("menu = %+v, updates = %d", r.menu, len(r.menuUpdates))
 	}
-	if !reflect.DeepEqual(r.window, []uint8{remote.RequestStartDrag, remote.RequestTitlebarDoubleClick}) {
-		t.Fatalf("window requests = %v", r.window)
+	wr1, ok1 := r.winOps[3].msg.(*remote.WindowRequest)
+	wr2, ok2 := r.winOps[4].msg.(*remote.WindowRequest)
+	if !ok1 || !ok2 || wr1.Request != remote.RequestStartDrag || wr2.Request != remote.RequestTitlebarDoubleClick {
+		t.Fatalf("window requests = %#v, %#v", r.winOps[3].msg, r.winOps[4].msg)
 	}
 
 	// Apply menu, trays & updates against fakeMenuBar as pump does.
@@ -521,7 +530,7 @@ func TestSessionMenuAndRequestsRoundTrip(t *testing.T) {
 	a2 := &app{pid: 202, conn: remote.NewConn(c2Viewer), opts: appOptions(func(o *remote.OpenWindow) {})}
 	v.attach(a2, true)
 	// A late request from the superseded app 1 must be ignored once app 2 is active.
-	v.request(a1, &remote.SetTitle{Title: "stale"})
+	v.request(a1, &remote.SetTitle{WindowID: 1, Title: "stale"})
 
 	v.mu.Lock()
 	r2 := v.req
@@ -533,8 +542,10 @@ func TestSessionMenuAndRequestsRoundTrip(t *testing.T) {
 	if len(r2.menuUpdates) != 0 {
 		t.Fatalf("replacing app kept stale menuUpdates: %+v", r2.menuUpdates)
 	}
-	if r2.title != nil {
-		t.Fatalf("stale app poisoned active requests with title %q", *r2.title)
+	for _, op := range r2.winOps {
+		if st, ok := op.msg.(*remote.SetTitle); ok {
+			t.Fatalf("stale app poisoned active requests with title %q", st.Title)
+		}
 	}
 
 	// Closing app 2 detaches it and queues a reset.
@@ -562,18 +573,16 @@ func TestSetAppHiddenSyncsLastOpts(t *testing.T) {
 		o.Hidden = true
 	})
 	last := hiddenOpts
-	v := newSession(options{}, &events{w: &bytes.Buffer{}})
-	v.lastOpts = &last
-	v.appHid = true
+	vw := &viewerWindow{lastOpts: &last, appHid: true}
 
 	// Detach reset or error overlay shows the window and syncs lastOpts.Hidden.
-	v.setAppHidden(false)
-	if v.appHid || v.lastOpts.Hidden {
-		t.Fatalf("after setAppHidden(false): appHid=%v lastOpts.Hidden=%v, want both false", v.appHid, v.lastOpts.Hidden)
+	vw.setAppHidden(false)
+	if vw.appHid || vw.lastOpts.Hidden {
+		t.Fatalf("after setAppHidden(false): appHid=%v lastOpts.Hidden=%v, want both false", vw.appHid, vw.lastOpts.Hidden)
 	}
 	// A rebuilt app attaching with Hidden: true must hide the window again.
 	var w fakeWindow
-	planOptions(v.lastOpts, &hiddenOpts, "app", false).apply(&w)
+	planOptions(vw.lastOpts, &hiddenOpts, "app", false).apply(&w)
 	if got := w.reset(); !reflect.DeepEqual(got, []string{"hide"}) {
 		t.Fatalf("rebuilt Hidden:true after reveal = %q, want [hide]", got)
 	}
@@ -584,12 +593,12 @@ func TestSetAppHiddenSyncsLastOpts(t *testing.T) {
 		o.Hidden = false
 	})
 	last2 := visibleOpts
-	v.lastOpts = &last2
-	v.setAppHidden(true)
-	if !v.appHid || !v.lastOpts.Hidden {
-		t.Fatalf("after setAppHidden(true): appHid=%v lastOpts.Hidden=%v, want both true", v.appHid, v.lastOpts.Hidden)
+	vw.lastOpts = &last2
+	vw.setAppHidden(true)
+	if !vw.appHid || !vw.lastOpts.Hidden {
+		t.Fatalf("after setAppHidden(true): appHid=%v lastOpts.Hidden=%v, want both true", vw.appHid, vw.lastOpts.Hidden)
 	}
-	planOptions(v.lastOpts, &visibleOpts, "app", false).apply(&w)
+	planOptions(vw.lastOpts, &visibleOpts, "app", false).apply(&w)
 	if got := w.reset(); !reflect.DeepEqual(got, []string{"show"}) {
 		t.Fatalf("rebuilt Hidden:false after RequestHide = %q, want [show]", got)
 	}
@@ -705,6 +714,12 @@ func TestAcceptHandshakesConcurrently(t *testing.T) {
 	if err := conn.Send(&remote.Hello{Version: remote.Version, PID: 4242}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := conn.Receive(); err != nil { // Monitors
+		t.Fatalf("receiving Monitors: %v", err)
+	}
+	if _, err := conn.Receive(); err != nil { // SystemColorMode
+		t.Fatalf("receiving SystemColorMode: %v", err)
+	}
 	if err := conn.Send(&placeholder); err != nil {
 		t.Fatal(err)
 	}
@@ -802,5 +817,313 @@ func TestRememberDebouncesStateSaves(t *testing.T) {
 			t.Fatal("debounced remember did not persist final geometry")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestParseCommandWindowID(t *testing.T) {
+	cases := []struct {
+		line string
+		want command
+	}{
+		{
+			`{"type":"debug-dump","path":"/tmp/w2.png","window_id":2}`,
+			command{Type: cmdDebugDump, Path: "/tmp/w2.png", WindowID: 2},
+		},
+		{
+			`{"type":"debug-window","action":"close","window_id":3}`,
+			command{Type: cmdDebugWindow, Action: "close", WindowID: 3},
+		},
+		{
+			`{"type":"debug-input","window_id":2,"input":{"kind":5,"key":67,"pressed":true}}`,
+			command{Type: cmdDebugInput, WindowID: 2, Input: &remote.Input{Kind: remote.InputKey, Key: 67, Pressed: true}},
+		},
+	}
+	for _, tc := range cases {
+		got, err := parseCommand([]byte(tc.line), true)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("parseCommand(%s) = %+v, %v; want %+v", tc.line, got, err, tc.want)
+		}
+	}
+}
+
+func TestStateMonitorPersistence(t *testing.T) {
+	dir := t.TempDir()
+	p := statePath(dir, "/proj/multi")
+	g := geometry{X: 100, Y: 50, Width: 900, Height: 600, Monitor: "display-2"}
+	if err := saveState(p, "/proj/multi", g); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := loadState(p, "/proj/multi")
+	if !ok || got != g {
+		t.Fatalf("loadState = %+v, %t; want %+v, true", got, ok, g)
+	}
+}
+
+func TestMatchReusablePriority(t *testing.T) {
+	t.Run("placeholder mainWin claimed by first window even with Identity", func(t *testing.T) {
+		v := newSession(options{}, &events{w: &bytes.Buffer{}})
+		ph := &viewerWindow{title: "ggviewer", lastOpts: nil}
+		v.mainWin = ph
+		v.reusable = []*viewerWindow{ph}
+
+		got := v.matchReusable(&remote.OpenWindow{WindowID: 1, Identity: "main", Title: "App"}, true)
+		if got != ph {
+			t.Fatalf("got %p, want placeholder %p", got, ph)
+		}
+	})
+
+	t.Run("Identity priority and no hijacking of Identity-keyed mainWin", func(t *testing.T) {
+		v := newSession(options{}, &events{w: &bytes.Buffer{}})
+		optsMain := placeholder
+		optsInsp := placeholder
+		mainW := &viewerWindow{identity: "main", title: "Main", lastOpts: &optsMain}
+		inspW := &viewerWindow{identity: "inspector", title: "Inspector", lastOpts: &optsInsp}
+		v.mainWin = mainW
+		v.reusable = []*viewerWindow{mainW, inspW}
+
+		// Exact Identity match wins even for non-first window.
+		if got := v.matchReusable(&remote.OpenWindow{WindowID: 2, Identity: "inspector", Title: "Renamed"}, false); got != inspW {
+			t.Fatalf("Identity match got %p, want inspW %p", got, inspW)
+		}
+		// Different non-empty Identity does NOT hijack mainW.
+		if got := v.matchReusable(&remote.OpenWindow{WindowID: 1, Identity: "other", Title: "Main"}, true); got != nil {
+			t.Fatalf("different Identity hijacked %p, want nil", got)
+		}
+		// Empty Identity does NOT hijack Identity-keyed mainW even on isFirst=true.
+		if got := v.matchReusable(&remote.OpenWindow{WindowID: 1, Identity: "", Title: "Main"}, true); got != nil {
+			t.Fatalf("empty Identity hijacked Identity-keyed mainWin %p, want nil", got)
+		}
+	})
+
+	t.Run("empty Identity claims mainWin first then Title match", func(t *testing.T) {
+		v := newSession(options{}, &events{w: &bytes.Buffer{}})
+		opts1 := placeholder
+		opts2 := placeholder
+		opts3 := placeholder
+		mainW := &viewerWindow{identity: "", title: "OldMain", lastOpts: &opts1}
+		toolW := &viewerWindow{identity: "", title: "Tools", lastOpts: &opts2}
+		keyedW := &viewerWindow{identity: "palette", title: "Palette", lastOpts: &opts3}
+		v.mainWin = mainW
+		v.reusable = []*viewerWindow{mainW, toolW, keyedW}
+
+		// First window with empty Identity claims mainW even if title changed.
+		if got := v.matchReusable(&remote.OpenWindow{WindowID: 1, Title: "NewMain"}, true); got != mainW {
+			t.Fatalf("first empty-Identity window got %p, want mainW %p", got, mainW)
+		}
+		// Secondary window with empty Identity matches exact Title among empty-Identity candidates.
+		if got := v.matchReusable(&remote.OpenWindow{WindowID: 2, Title: "Tools"}, false); got != toolW {
+			t.Fatalf("title fallback got %p, want toolW %p", got, toolW)
+		}
+		// Empty Identity must not match a keyed reusable window by title.
+		if got := v.matchReusable(&remote.OpenWindow{WindowID: 3, Title: "Palette"}, false); got != nil {
+			t.Fatalf("empty Identity matched keyed window %p, want nil", got)
+		}
+	})
+}
+
+func TestParkStaleWindowsIdempotentAndAttachClearsCloseSecondary(t *testing.T) {
+	v := newSession(options{}, &events{w: &bytes.Buffer{}})
+	a1 := &app{pid: 1}
+	a2 := &app{pid: 2}
+	opts := placeholder
+	opts.MousePassthrough = true
+	w1 := &viewerWindow{owner: a1, id: 1, lastOpts: &opts}
+	w2 := &viewerWindow{owner: a2, id: 2}
+	v.wins[1] = w1
+	v.wins[2] = w2
+
+	v.parkStaleWindows(a2)
+	v.parkStaleWindows(a2) // second call must be a no-op
+
+	if _, ok := v.wins[1]; ok {
+		t.Fatal("stale window 1 still in v.wins")
+	}
+	if w1.owner != nil || w1.id != 0 {
+		t.Fatalf("stale window 1 not unbound: owner=%v id=%d", w1.owner, w1.id)
+	}
+	if w1.lastOpts.MousePassthrough {
+		t.Fatal("stale window 1 kept MousePassthrough=true")
+	}
+	if len(v.reusable) != 1 || v.reusable[0] != w1 {
+		t.Fatalf("reusable = %v, want [w1]", v.reusable)
+	}
+	if v.wins[2] != w2 || w2.owner != a2 || w2.id != 2 {
+		t.Fatal("active window 2 was disturbed by parkStaleWindows")
+	}
+
+	// noteClosed without user close asks closeSecondary; attaching a new app clears it.
+	c1Viewer, c1App := unixPair(t)
+	defer c1App.Close()
+	a1.conn = remote.NewConn(c1Viewer)
+	v.mu.Lock()
+	v.cur = a1
+	clear(v.closeAskedIDs)
+	v.mu.Unlock()
+
+	v.noteClosed(a1)
+	v.mu.Lock()
+	gotCloseSec, gotClose := v.req.closeSecondary, v.req.close
+	v.mu.Unlock()
+	if !gotCloseSec || gotClose {
+		t.Fatalf("App.Quit noteClosed: closeSecondary=%t close=%t, want true, false", gotCloseSec, gotClose)
+	}
+
+	c2Viewer, c2App := unixPair(t)
+	defer c2App.Close()
+	a2.conn = remote.NewConn(c2Viewer)
+	a2.opts = placeholder
+	v.attach(a2, true)
+	v.mu.Lock()
+	afterAttach := v.req.closeSecondary
+	v.mu.Unlock()
+	if afterAttach {
+		t.Fatal("attach did not clear stale closeSecondary from previous app")
+	}
+
+	// Closing a secondary window via [X] records closeAskedIDs[2], and receiving
+	// CloseWindow{2} clears it so a later App.Quit (Closed) does NOT close the viewer.
+	vw2 := &viewerWindow{owner: a2, id: 2}
+	if !v.askClose(vw2) {
+		t.Fatal("askClose(vw2) returned false")
+	}
+	v.request(a2, &remote.CloseWindow{WindowID: 2})
+	v.noteClosed(a2)
+	v.mu.Lock()
+	gotCloseSec, gotClose = v.req.closeSecondary, v.req.close
+	v.mu.Unlock()
+	if !gotCloseSec || gotClose {
+		t.Fatalf("App.Quit after secondary [X] CloseWindow: closeSecondary=%t close=%t, want true, false", gotCloseSec, gotClose)
+	}
+
+	// When user requested close on a bound window that did not send CloseWindow
+	// (last window [X] or [X] -> App.Quit), noteClosed sets close=true.
+	vw1 := &viewerWindow{owner: a2, id: 1}
+	if !v.askClose(vw1) {
+		t.Fatal("askClose(vw1) returned false")
+	}
+	v.noteClosed(a2)
+	v.mu.Lock()
+	gotClose = v.req.close
+	v.mu.Unlock()
+	if !gotClose {
+		t.Fatal("user-initiated noteClosed did not set close=true")
+	}
+}
+
+func TestReviewRegressions(t *testing.T) {
+	t.Run("matchReusable matches initial lastOpts.Title after runtime SetTitle", func(t *testing.T) {
+		v := newSession(options{}, &events{w: &bytes.Buffer{}})
+		initOpts := placeholder
+		initOpts.Title = "Inspector"
+		vw := &viewerWindow{title: "Inspector — main.go", lastOpts: &initOpts}
+		v.reusable = []*viewerWindow{vw}
+
+		if got := v.matchReusable(&remote.OpenWindow{WindowID: 2, Title: "Inspector"}, false); got != vw {
+			t.Fatalf("matchReusable after runtime SetTitle = %p, want %p", got, vw)
+		}
+	})
+
+	t.Run("notePresented for superseded app does not clear overlay or reap timer", func(t *testing.T) {
+		v := newSession(options{}, &events{w: &bytes.Buffer{}})
+		a1 := &app{pid: 1}
+		a2 := &app{pid: 2}
+		v.mu.Lock()
+		v.cur = a2
+		v.ov = overlay{kind: overlayBuilding}
+		v.armReapLocked(a2, time.Hour)
+		v.mu.Unlock()
+		defer v.quit()
+
+		v.notePresented(a1)
+		v.mu.Lock()
+		ovKind := v.ov.kind
+		reapApp := v.reapApp
+		v.mu.Unlock()
+		if ovKind != overlayBuilding {
+			t.Fatalf("superseded notePresented cleared overlay: got %v", ovKind)
+		}
+		if reapApp != a2 {
+			t.Fatalf("superseded notePresented cancelled a2 reapTimer: reapApp=%v", reapApp)
+		}
+	})
+
+	t.Run("forward drops input from stale owner between attach and pump", func(t *testing.T) {
+		v := newSession(options{}, &events{w: &bytes.Buffer{}})
+		cViewer, cApp := unixPair(t)
+		defer cApp.Close()
+		a1 := &app{pid: 1}
+		a2 := &app{pid: 2, conn: remote.NewConn(cViewer)}
+		v.mu.Lock()
+		v.cur = a2
+		v.mu.Unlock()
+
+		v.forward(a1, remote.Input{WindowID: 1, Kind: remote.InputKey, Key: int(ggwd.KeyA), Pressed: true})
+		// Nothing should be sent on a2's connection.
+		_ = cApp.SetReadDeadline(time.Now().Add(40 * time.Millisecond))
+		buf := make([]byte, 16)
+		if n, err := cApp.Read(buf); err == nil && n > 0 {
+			t.Fatalf("stale owner input leaked %d bytes to active app a2", n)
+		}
+	})
+
+	t.Run("planOptions uses SetPositionOn when MonitorID is set", func(t *testing.T) {
+		oldFind := findMonitor
+		var dummy ggwd.Monitor
+		findMonitor = func(id string) *ggwd.Monitor {
+			if id == "mon-2" {
+				return &dummy
+			}
+			return nil
+		}
+		defer func() { findMonitor = oldFind }()
+
+		next := appOptions(func(o *remote.OpenWindow) {
+			o.Width, o.Height = 400, 300
+			o.PositionSet, o.X, o.Y = true, 50, 60
+			o.MonitorID = "mon-2"
+		})
+		var w fakeWindow
+		planOptions(nil, &next, "app", false).apply(&w)
+		got := w.reset()
+		if !slices.Contains(got, "position-on [50,60]") {
+			t.Fatalf("planOptions with MonitorID calls = %q, want position-on [50,60]", got)
+		}
+	})
+}
+
+func TestPromoteMainWinPreservesPersistGeomAndSkipsExcluded(t *testing.T) {
+	v := newSession(options{}, &events{w: &bytes.Buffer{}})
+	// Fake non-nil distinct *ggwd.Window pointers aren't safe to dereference for RequestFrame,
+	// so test promoteMainWin selection when win == nil vs non-nil exclusion cleanly via nil wins
+	// and verify persistGeom on mainWin is never transferred.
+	mainW := &viewerWindow{id: 1, persistGeom: true}
+	secW := &viewerWindow{id: 2, persistGeom: false}
+	v.mainWin = mainW
+	v.wins[1] = mainW
+	v.wins[2] = secW
+
+	// With nil native handles, promoteMainWin skips nil handles and clears mainWin without panic.
+	v.promoteMainWin(mainW)
+	if v.mainWin != nil {
+		t.Fatalf("promoteMainWin with nil native handles picked %+v, want nil", v.mainWin)
+	}
+	if secW.persistGeom {
+		t.Fatal("persistGeom was transferred to secondary window")
+	}
+}
+
+func TestPumpWinOpsElidesOpenAndCloseInSamePump(t *testing.T) {
+	v := newSession(options{}, &events{w: &bytes.Buffer{}})
+	cur := &app{pid: 99}
+	v.pumpWinOps(cur, []winReq{
+		{app: cur, msg: &remote.OpenWindow{WindowID: 7, Title: "Transient", Width: 200, Height: 100}},
+		{app: cur, msg: &remote.UpdateWindow{WindowID: 7, Options: remote.OpenWindow{WindowID: 7, Title: "StillTransient"}}},
+		{app: cur, msg: &remote.CloseWindow{WindowID: 7}},
+	})
+	if _, ok := v.wins[7]; ok {
+		t.Fatal("elided window 7 was registered in v.wins")
+	}
+	if _, closed := v.closedIDs[7]; !closed {
+		t.Fatal("elided window 7 was not recorded in closedIDs")
 	}
 }

@@ -14,12 +14,17 @@ type titlebarChange struct {
 	trafficLights *ggwd.Point
 }
 
+type positionChange struct {
+	x, y      float64
+	monitorID string
+}
+
 // windowChanges are the changes an app's window options make to the
 // viewer's window that is open already. A nil field is no change.
 type windowChanges struct {
 	title            *string
 	size             *[2]float64 // width, height
-	position         *[2]float64 // x, y
+	position         *positionChange
 	limits           *[4]float64 // min width, min height, max width, max height; 0 is none
 	resizable        *bool
 	decorated        *bool
@@ -77,11 +82,11 @@ func planSize(prev *remote.OpenWindow, next *remote.OpenWindow, p remote.OpenWin
 	return nil
 }
 
-// planPosition reports a new window position when the app set one that
-// differs from the one the window shows.
-func planPosition(prev *remote.OpenWindow, next *remote.OpenWindow, p remote.OpenWindow, restored bool) *[2]float64 {
-	if next.PositionSet && ((prev == nil && !restored) || (prev != nil && (!p.PositionSet || p.X != next.X || p.Y != next.Y))) {
-		return &[2]float64{next.X, next.Y}
+// planPosition reports a new window position (and optional monitor) when the
+// app set one that differs from the one the window shows.
+func planPosition(prev *remote.OpenWindow, next *remote.OpenWindow, p remote.OpenWindow, restored bool) *positionChange {
+	if next.PositionSet && ((prev == nil && !restored) || (prev != nil && (!p.PositionSet || p.X != next.X || p.Y != next.Y || p.MonitorID != next.MonitorID))) {
+		return &positionChange{x: next.X, y: next.Y, monitorID: next.MonitorID}
 	}
 	return nil
 }
@@ -151,11 +156,24 @@ type windowFrame interface {
 	SetTitle(string)
 	SetSize(width, height float64)
 	SetPosition(x, y float64)
+	SetPositionOn(m *ggwd.Monitor, x, y float64)
 	SetSizeLimits(minWidth, minHeight, maxWidth, maxHeight float64)
 	Maximize()
 	Restore()
 	Show()
 	Hide()
+}
+
+var findMonitor = func(id string) *ggwd.Monitor {
+	if id == "" {
+		return nil
+	}
+	for _, m := range ggwd.AppendMonitors(nil) {
+		if m.ID() == id {
+			return m
+		}
+	}
+	return nil
 }
 
 // windowChrome is the window appearance planOptions' changes apply to.
@@ -204,7 +222,15 @@ func (c windowChanges) apply(w windowSetter) {
 		w.SetSize(c.size[0], c.size[1])
 	}
 	if c.position != nil {
-		w.SetPosition(c.position[0], c.position[1])
+		if c.position.monitorID != "" {
+			if m := findMonitor(c.position.monitorID); m != nil {
+				w.SetPositionOn(m, c.position.x, c.position.y)
+			} else {
+				w.SetPosition(c.position.x, c.position.y)
+			}
+		} else {
+			w.SetPosition(c.position.x, c.position.y)
+		}
 	}
 	if c.maximized != nil {
 		if *c.maximized {

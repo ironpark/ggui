@@ -350,7 +350,8 @@ func (w *Window) restorePlacement(screens []Screen) *placementStore {
 		return nil
 	}
 	if remotedisplay.On() {
-		remotedisplay.Notice("a window's remembered placement is not kept")
+		// Config.Remember is forwarded to ggviewer as the window's hot-restart identity;
+		// app-side placement persistence stays disabled while ggviewer owns host windows.
 		return nil
 	}
 	store := w.app.placementFile()

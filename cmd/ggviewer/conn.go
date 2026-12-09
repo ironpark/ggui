@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -27,10 +28,12 @@ type pendingBatch struct {
 
 // app is an app process attached to the viewer.
 type app struct {
-	id   int
-	pid  int
-	conn *remote.Conn
-	opts remote.OpenWindow
+	id        int
+	pid       int
+	conn      *remote.Conn
+	opts      remote.OpenWindow
+	monGen    uint64
+	colorMode uint8
 
 	mu      sync.Mutex
 	shm     []byte
@@ -41,7 +44,8 @@ type app struct {
 	shown bool
 }
 
-// handshake welcomes an app and reads its hello and its window.
+// handshake welcomes an app, exchanges v6 handshake messages (Hello, Monitors,
+// SystemColorMode), and reads the app's first OpenWindow.
 func (v *session) handshake(c *net.UnixConn) (*app, error) {
 	_ = c.SetDeadline(time.Now().Add(handshakeTimeout))
 	conn := remote.NewConn(c)
@@ -60,6 +64,17 @@ func (v *session) handshake(c *net.UnixConn) (*app, error) {
 		// The app refuses the viewer too, and says why.
 		return nil, fmt.Errorf("app %d speaks protocol version %d, the viewer %d: build the viewer and the app with the same ggwd", h.PID, h.Version, remote.Version)
 	}
+	v.mu.Lock()
+	mons := slices.Clone(v.lastMonitors)
+	monGen := v.monGen
+	colorMode := v.lastColorMode
+	v.mu.Unlock()
+	if err := conn.Send(&remote.Monitors{Monitors: mons}); err != nil {
+		return nil, err
+	}
+	if err := conn.Send(&remote.SystemColorMode{Mode: colorMode}); err != nil {
+		return nil, err
+	}
 	if m, err = conn.Receive(); err != nil {
 		return nil, err
 	}
@@ -67,49 +82,66 @@ func (v *session) handshake(c *net.UnixConn) (*app, error) {
 	if !ok {
 		return nil, fmt.Errorf("app %d said %T before its window", h.PID, m)
 	}
+	if o.WindowID == 0 {
+		o.WindowID = 1
+	}
 	_ = c.SetDeadline(time.Time{})
-	return &app{pid: h.PID, conn: conn, opts: *o}, nil
+	return &app{pid: h.PID, conn: conn, opts: *o, monGen: monGen, colorMode: colorMode}, nil
 }
 
-// attach makes a the app shown, in place of the one before. When applyOpts
-// is true (every app after the one that opened the window), a's window
-// options are queued to be applied live on the main thread.
-func (v *session) attach(a *app, applyOpts bool) {
+// attach makes a the app shown, in place of the one before. When queueOpen is
+// true (every app after the one that opened the initial window in start), a's
+// initial OpenWindow is queued for the main thread to match against reusable
+// windows or open fresh, and a fallback reaper timer is armed.
+func (v *session) attach(a *app, queueOpen bool) {
 	v.mu.Lock()
 	v.nextID++
 	a.id = v.nextID
 	old := v.cur
-	v.cur, v.closeAsked = a, false
+	v.cur = a
+	clear(v.closeAskedIDs)
 	v.apps[a] = struct{}{}
+	v.stopReapTimerLocked()
 	// What the app before asked of the window is not this one's.
-	v.resetRequests(old != nil)
-	if applyOpts {
+	v.resetRequests(old != nil || queueOpen)
+	v.req.closeSecondary = false
+	if queueOpen {
 		o := a.opts
-		v.req.options = &o
+		if o.WindowID == 0 {
+			o.WindowID = 1
+		}
+		v.req.winOps = append(v.req.winOps, winReq{app: a, msg: &o})
+		v.armReapLocked(a, reapFallbackDelay)
 	}
-	cfg, have := v.cfg, v.haveCfg
+	if v.monGen != a.monGen {
+		a.monGen = v.monGen
+		v.req.syncMonitors = true
+	}
+	if v.lastColorMode != a.colorMode {
+		a.colorMode = v.lastColorMode
+		v.req.syncColorMode = true
+	}
 	v.mu.Unlock()
+
 	if old != nil {
 		_ = old.conn.Close()
-	}
-	if have {
-		_ = a.conn.Send(&cfg)
 	}
 	v.events.send(event{Type: evAppAttached, PID: a.pid})
 	go v.read(a)
 }
 
 // resetRequests clears any pending app-originated requests and, when reset
-// is true, asks the main thread to reset per-app viewer state (cursor, text
-// input, icon, color mode, dock icon, menu bar). Launcher control-channel
-// requests are preserved. v.mu is held.
+// is true, asks the main thread to park old windows and reset per-app viewer
+// state (cursor, text input, icon, color mode, dock icon, menu bar). Launcher
+// control-channel requests are preserved. v.mu is held.
 func (v *session) resetRequests(reset bool) {
 	v.req = requests{
-		reset:   v.req.reset || reset,
-		actions: v.req.actions,
-		inputs:  v.req.inputs,
-		dumps:   v.req.dumps,
-		close:   v.req.close,
+		reset:          v.req.reset || reset,
+		actions:        v.req.actions,
+		inputs:         v.req.inputs,
+		dumps:          v.req.dumps,
+		close:          v.req.close,
+		closeSecondary: v.req.closeSecondary,
 	}
 }
 
@@ -168,6 +200,8 @@ func (v *session) forget(a *app) {
 	delete(v.apps, a)
 	if v.cur == a {
 		v.cur = nil
+		clear(v.closeAskedIDs)
+		v.stopReapTimerLocked()
 		v.resetRequests(true)
 	}
 	v.gone = append(v.gone, a)
@@ -242,34 +276,29 @@ func (v *session) setClipboard(a *app, m *remote.SetClipboard) {
 	}
 }
 
-// noteClosed records that the app closed its window.
+// noteClosed records that the app closed its final window and is terminating.
+// If the user requested closing any window of this app, the viewer closes all
+// windows and exits; otherwise (e.g. App.Quit), secondary windows are closed
+// while mainWin stays open for the app-exited overlay.
 func (v *session) noteClosed(a *app) {
 	v.mu.Lock()
 	if v.cur == a {
-		v.req.close = v.req.close || v.closeAsked
+		if len(v.closeAskedIDs) > 0 {
+			v.req.close = true
+		} else {
+			v.req.closeSecondary = true
+		}
 	}
 	v.mu.Unlock()
 }
 
-// request queues an app's request of the window for the main thread if a is
-// still the active app.
+// request queues an app's request for the main thread if a is still active.
 func (v *session) request(a *app, m remote.Message) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.cur != a {
 		return
 	}
-	switch m.(type) {
-	case *remote.SetMenu, *remote.UpdateMenuItem, *remote.SetTray, *remote.RemoveTray:
-		v.requestMenu(m)
-	default:
-		v.requestWindow(m)
-	}
-}
-
-// requestMenu queues an app's request for the menu bar, its dynamic items
-// or the system tray.
-func (v *session) requestMenu(m remote.Message) {
 	switch m := m.(type) {
 	case *remote.SetMenu:
 		v.req.menu = m
@@ -280,33 +309,16 @@ func (v *session) requestMenu(m remote.Message) {
 		v.req.trays = append(v.req.trays, trayOp{set: m})
 	case *remote.RemoveTray:
 		v.req.trays = append(v.req.trays, trayOp{remove: m.Key})
-	}
-}
-
-// requestWindow queues an app's request for the window: its options, title,
-// size, position, icon, color mode, dock icon, cursor, text input or a
-// window request.
-func (v *session) requestWindow(m remote.Message) {
-	switch m := m.(type) {
-	case *remote.OpenWindow:
-		v.req.options = m
-	case *remote.SetTitle:
-		v.req.title = &m.Title
-	case *remote.SetSize:
-		v.req.size = m
-	case *remote.SetPosition:
-		v.req.position = m
-	case *remote.SetIcon:
-		v.req.icon = m
 	case *remote.SetColorMode:
 		v.req.colorMode = m
 	case *remote.SetDockIcon:
 		v.req.dockIcon = m
-	case *remote.SetCursor:
-		v.req.cursor = m
-	case *remote.TextInput:
-		v.req.textInput = m
-	case *remote.WindowRequest:
-		v.req.window = append(v.req.window, m.Request)
+	case *remote.CloseWindow:
+		delete(v.closeAskedIDs, m.WindowID)
+		v.req.winOps = append(v.req.winOps, winReq{app: a, msg: m})
+	case *remote.OpenWindow, *remote.UpdateWindow,
+		*remote.SetTitle, *remote.SetSize, *remote.SetPosition,
+		*remote.SetIcon, *remote.SetCursor, *remote.TextInput, *remote.WindowRequest:
+		v.req.winOps = append(v.req.winOps, winReq{app: a, msg: m})
 	}
 }

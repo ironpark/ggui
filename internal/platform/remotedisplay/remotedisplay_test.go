@@ -1,22 +1,16 @@
 package remotedisplay_test
 
 import (
-	"errors"
 	"os"
 	"testing"
 
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 )
 
-// Outside ggui dev's viewer, Notice says nothing and ErrOneWindow leaves the
-// error as it was.
+// Outside ggui dev's viewer, Notice says nothing.
 func TestNoticesOnlyInARemoteApp(t *testing.T) {
 	if remotedisplay.On() {
 		t.Skip("runs as a remote app")
-	}
-	base := errors.New("x")
-	if err := remotedisplay.ErrOneWindow(base); err != base {
-		t.Errorf("ErrOneWindow = %v, want the error unchanged", err)
 	}
 	r, w, err := os.Pipe()
 	if err != nil {

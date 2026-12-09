@@ -49,12 +49,12 @@
 // build-failed or app-exited before any app connected opens a window to
 // show it in. With -debug, the viewer also takes these, for tests:
 //
-//	{"type":"debug-dump","path":"/tmp/w.png"}
-//		Writes what the window shows to a PNG, then says dumped.
-//	{"type":"debug-window","action":"hide"}
+//	{"type":"debug-dump","path":"/tmp/w.png","window_id":1}
+//		Writes what the window (or main window when window_id is 0) shows to a PNG, then says dumped.
+//	{"type":"debug-window","action":"hide","window_id":1}
 //		hide, show, minimize, restore, focus, close, as the window's close
 //		button does, or resize with "width" and "height".
-//	{"type":"debug-input","input":{"kind":2,"x":10,"y":20,"pressed":true}}
+//	{"type":"debug-input","window_id":1,"input":{"kind":2,"x":10,"y":20,"pressed":true}}
 //		Sends the app an Input of package ggwd/remote as if the window got
 //		it; after the first, the window's own input goes nowhere.
 //
@@ -64,8 +64,8 @@
 //	{"type":"app-attached","pid":123}           an app connected
 //	{"type":"first-frame","pid":123}            its first frame shows
 //	{"type":"app-detached","pid":123}           it went away
-//	{"type":"window-closed"}                    the window closed; the viewer ends
-//	{"type":"dumped","path":"/tmp/w.png"}       a debug-dump is written
+//	{"type":"window-closed"}                    all viewer windows closed; the viewer ends
+//	{"type":"dumped","path":"/tmp/w.png","window_id":1} a debug-dump is written
 //
 // Closing the window asks the app to close, which it may refuse; when it
 // closes, or when no app is attached, the window closes and the viewer

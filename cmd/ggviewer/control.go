@@ -52,6 +52,9 @@ type command struct {
 
 	// Path is where debug-dump writes the window's picture, a PNG.
 	Path string `json:"path,omitempty"`
+	// WindowID optionally targets a specific app window (0 defaults to the main window)
+	// for debug-dump, debug-window, and debug-input.
+	WindowID uint32 `json:"window_id,omitempty"`
 	// Action is what debug-window does: hide, show, minimize, restore, focus or
 	// resize the client area to Width by Height.
 	Action string  `json:"action,omitempty"`
@@ -132,10 +135,11 @@ func (c command) checkWindowAction() error {
 
 // event is one line the viewer writes.
 type event struct {
-	Type   string `json:"type"`
-	Socket string `json:"socket,omitempty"`
-	PID    int    `json:"pid,omitempty"`
-	Path   string `json:"path,omitempty"`
+	Type     string `json:"type"`
+	Socket   string `json:"socket,omitempty"`
+	PID      int    `json:"pid,omitempty"`
+	Path     string `json:"path,omitempty"`
+	WindowID uint32 `json:"window_id,omitempty"`
 }
 
 // events writes events to the launcher, one JSON object a line. Writes

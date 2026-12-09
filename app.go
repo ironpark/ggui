@@ -1,7 +1,6 @@
 package ggui
 
 import (
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/platform/nativemenu"
-	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
@@ -266,10 +264,6 @@ func (a *App) appKeychain() keychain.Store {
 // with other windows is ordinary signals: a write in one repaints every
 // window that reads it.
 //
-// An app ggui dev shows in its viewer has one window: there OpenWindow
-// returns an error while Run runs, and a window made before Run other than
-// the first does not open, which the app says once on stderr.
-//
 //	ggui.CurrentWindow().App().OpenWindow(ggui.Config{Title: "Preferences"}, prefs)
 func (a *App) OpenWindow(cfg Config, build Builder) (*Window, error) {
 	if cfg.IdleMotion == (IdleMotion{}) && a.idleMotion != (IdleMotion{}) {
@@ -281,7 +275,7 @@ func (a *App) OpenWindow(cfg Config, build Builder) (*Window, error) {
 	}
 	if a.running {
 		if err := w.open(); err != nil {
-			return nil, remotedisplay.ErrOneWindow(err)
+			return nil, err
 		}
 	}
 	a.mu.Lock()
@@ -449,7 +443,7 @@ func (a *App) onStart() error {
 		applyAppearance()
 	}
 	a.running = true
-	for i, w := range a.Windows() {
+	for _, w := range a.Windows() {
 		if a.quit.Load() {
 			a.Close()
 			return ggwd.Termination
@@ -458,12 +452,6 @@ func (a *App) onStart() error {
 			continue
 		}
 		if err := w.open(); err != nil {
-			if i > 0 && remotedisplay.On() {
-				// The viewer shows the first; the app runs on without
-				// the others rather than not at all.
-				remotedisplay.Notice(fmt.Sprintf("window %q does not open", w.Title()))
-				continue
-			}
 			return err
 		}
 	}

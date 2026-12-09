@@ -225,16 +225,17 @@ the session, the app is started again in its own window and stays there.
 `ggui doctor` says whether the project gets remote display, and why not.
 
 An app shown by the viewer is the same program as a release build, and
-behaves as one, but for what belongs to the window on the desktop. `ggui
-dev` says so when the viewer starts, and when the app meets one of these
-limits, which it reports on stderr in a line of its own beginning `ggui:`,
-`ggui dev` takes that line out of the app's output and warns of it
-instead, once a session, with `--display=window` as the way to see what
-is missing:
+behaves as one, with the viewer forwarding windows, displays, menus, tray
+icons, and settings between the app and the desktop. Where a feature still
+depends on a local native window, `ggui` reports it on stderr in a line of
+its own beginning `ggui:`, which `ggui dev` extracts and warns about once
+per session (use `--display=window` to run with local native windows):
 
-- **One window.** `App.OpenWindow` returns an error while the app runs,
-  and a window made before `Run` other than the first does not open, with
-  a warning. `ggui dev --display=window` opens them all.
+- **Multiple windows.** `App.OpenWindow` works both before and during
+  `Run`. On hot restart, the viewer reuses existing host windows matched
+  by `Config.Remember` (or the main window / exact title when unset) so
+  restarts stay flicker-free, and automatically closes stale windows that
+  the rebuilt app no longer opens.
 - **Menus and tray icons.** On macOS, `App.SetMenu`'s native menu bar
   runs in the viewer (`NativeMenuSupported` is true), and on macOS and Windows
   `App.AddTray`'s system tray icons run in the viewer (`TraySupported`
@@ -260,14 +261,16 @@ is missing:
   (`Config.TitlebarHidden`), traffic light placement
   (`Config.TrafficLights`), maximize, minimize, fullscreen, show, hide,
   focus, attention, preferred color mode and Dock icon visibility all
-  apply to the viewer's window. `Screens()` lists one screen, the
-  viewer's. Cursor shapes and text input, with input methods, work.
+  apply to the viewer's windows. `Screens()` and `Window.Screen()` reflect
+  all displays connected to the viewer (and live display changes), and
+  `Config.Screen` places windows on the requested monitor. Cursor shapes
+  and text input, with input methods, work.
 - **No accessibility tree**: there is no native window to hang it on,
-  so screen readers see the viewer's window as empty.
+  so screen readers see the viewer's windows as empty.
 - The [inspector](inspector.md) and `ggui_debug` work as in a window of
   the app's own.
 
-Remote display shows one window. It needs, on Linux, an X11 display, as
+Remote display supports multiple windows. It needs, on Linux, an X11 display, as
 any ggui app does, and a window manager for the window to be minimized;
 on Windows, Windows 10 1803 or later, the first with unix sockets, where
 the shared memory is a named file mapping, since descriptors do not pass

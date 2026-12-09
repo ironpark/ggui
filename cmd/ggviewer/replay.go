@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -20,8 +21,8 @@ var background = color.RGBA{0x1f, 0x1f, 0x23, 0xff}
 
 // service frees the apps that went away and replays the shown app's
 // batches. It runs inside a frame: a background frame, which comes
-// whatever the window is doing, or the window's.
-func (v *session) service(windowFrame bool) {
+// whatever the window is doing, or a window's FrameEvent (composing != nil).
+func (v *session) service(windowFrame bool, composing *ggwd.Window) {
 	v.mu.Lock()
 	gone := v.gone
 	v.gone = nil
@@ -30,12 +31,12 @@ func (v *session) service(windowFrame bool) {
 	for _, g := range gone {
 		v.freeApp(g)
 	}
-	v.replayPending(a, windowFrame)
-	for _, p := range v.dumps {
-		if err := v.dump(p); err != nil {
-			log.Printf("dumping the window: %v", err)
+	v.replayPending(a, windowFrame, composing)
+	for _, d := range v.dumps {
+		if err := v.dump(d); err != nil {
+			log.Printf("dumping window %d: %v", d.windowID, err)
 		}
-		v.events.send(event{Type: evDumped, Path: p})
+		v.events.send(event{Type: evDumped, Path: d.path, WindowID: d.windowID})
 	}
 	v.dumps = nil
 }
@@ -65,7 +66,7 @@ func (v *session) freeApp(g *app) {
 
 // replayPending replays the shown app's queued batches, if this frame should
 // show them.
-func (v *session) replayPending(a *app, windowFrame bool) {
+func (v *session) replayPending(a *app, windowFrame bool, composing *ggwd.Window) {
 	if a == nil || !(windowFrame || !v.opts.windowFramesOnly) {
 		return
 	}
@@ -79,7 +80,7 @@ func (v *session) replayPending(a *app, windowFrame bool) {
 		v.replayers[a] = r
 	}
 	for _, p := range pending {
-		if !v.replay(a, r, p.shm, p.batch) {
+		if !v.replay(a, r, p.shm, p.batch, composing) {
 			break
 		}
 	}
@@ -88,9 +89,9 @@ func (v *session) replayPending(a *app, windowFrame bool) {
 	}
 }
 
-// replay replays one batch of a's into the screen image and acks it. It
-// reports false when the app is dropped for a bad batch.
-func (v *session) replay(a *app, r *ggfxremote.Replayer, shm []byte, b *remote.Batch) bool {
+// replay replays one batch of a's into its referenced window screen targets
+// and always acks it. It reports false when the app is dropped for a bad batch.
+func (v *session) replay(a *app, r *ggfxremote.Replayer, shm []byte, b *remote.Batch, composing *ggwd.Window) bool {
 	drop := func(err error) bool {
 		log.Printf("app %d's batch %d: %v; dropping the app", a.pid, b.Seq, err)
 		_ = a.conn.Close()
@@ -100,73 +101,122 @@ func (v *session) replay(a *app, r *ggfxremote.Replayer, shm []byte, b *remote.B
 		return drop(errors.New("outside its shared memory"))
 	}
 	batch := shm[b.Offset : b.Offset+b.Length]
-	w, h, err := ggfxremote.ScreenSize(batch)
+	screens, err := r.ScreenSizes(batch)
 	if err != nil {
 		return drop(err)
 	}
-	screen := v.screenFor(w, h)
+	var targets map[uint32]*ggfx.Image
+	if len(screens) > 0 {
+		targets = make(map[uint32]*ggfx.Image, len(screens))
+		for _, sd := range screens {
+			targets[sd.SurfaceID] = v.targetFor(a, sd.SurfaceID, sd.Width, sd.Height)
+		}
+	}
 	if b.Read != nil {
-		return v.replayRead(a, r, batch, screen, b)
+		return v.replayRead(a, r, batch, targets, b)
 	}
-	res, err := r.Replay(batch, screen)
+	res, err := r.ReplayMulti(batch, targets)
 	if err != nil {
 		return drop(err)
 	}
+	// Always ack every replayed batch (even non-presenting batches) so the
+	// app's 2-slot SHM backpressure never stalls.
 	_ = a.conn.Send(&remote.Ack{Seq: b.Seq})
-	v.notePresented(a, res)
+	for _, id := range res.Disposed {
+		v.disposedSurfaces[id] = struct{}{}
+		if img := v.orphanedScreens[id]; img != nil {
+			img.Deallocate()
+			delete(v.orphanedScreens, id)
+		}
+	}
+	if len(res.Presents) > 0 {
+		v.notePresented(a)
+		// Selective redraw: request a host frame only for bound windows of a
+		// that presented and are not already being composed right now.
+		for _, p := range res.Presents {
+			if vw := v.wins[p.SurfaceID]; vw != nil && vw.owner == a && vw.win != nil && vw.win != composing {
+				vw.win.RequestFrame()
+			}
+		}
+	}
 	return true
 }
 
-// screenFor returns the screen image for a frame of w by h, reallocating
-// v.screen as the size changes.
-func (v *session) screenFor(w, h int) *ggfx.Image {
+// targetFor returns the unmanaged screen target image for surfaceID at w×h,
+// using the bound window's screen (when owned by a) or an orphaned screen
+// image for a window that closed while this batch was in flight.
+func (v *session) targetFor(a *app, surfaceID uint32, w, h int) *ggfx.Image {
 	if w <= 0 || h <= 0 {
 		return nil
 	}
-	if v.screen == nil || v.screen.Bounds().Size() != image.Pt(w, h) {
-		if v.screen != nil {
-			v.screen.Deallocate()
+	if vw := v.wins[surfaceID]; vw != nil && vw.owner == a {
+		if vw.screen == nil || vw.screen.Bounds().Size() != image.Pt(w, h) {
+			if vw.screen != nil {
+				vw.screen.Deallocate()
+			}
+			vw.screen = ggfx.NewImageWithOptions(image.Rect(0, 0, w, h), &ggfx.NewImageOptions{Unmanaged: true})
 		}
-		v.screen = ggfx.NewImageWithOptions(image.Rect(0, 0, w, h), &ggfx.NewImageOptions{Unmanaged: true})
+		vw.screenOwner = a
+		return vw.screen
 	}
-	return v.screen
+	img := v.orphanedScreens[surfaceID]
+	if img == nil || img.Bounds().Size() != image.Pt(w, h) {
+		if img != nil {
+			img.Deallocate()
+		}
+		img = ggfx.NewImageWithOptions(image.Rect(0, 0, w, h), &ggfx.NewImageOptions{Unmanaged: true})
+		v.orphanedScreens[surfaceID] = img
+	}
+	return img
 }
 
-// replayRead answers a batch's read of the screen's pixels.
-func (v *session) replayRead(a *app, r *ggfxremote.Replayer, batch []byte, screen *ggfx.Image, b *remote.Batch) bool {
+// replayRead answers a batch's read of an image's pixels.
+func (v *session) replayRead(a *app, r *ggfxremote.Replayer, batch []byte, targets map[uint32]*ggfx.Image, b *remote.Batch) bool {
 	dsts := make([][]byte, len(b.Read.Regions))
 	for k, rect := range b.Read.Regions {
 		dsts[k] = make([]byte, 4*max(rect.Dx(), 0)*max(rect.Dy(), 0))
 	}
 	reply := &remote.Pixels{Seq: b.Seq, Pixels: dsts}
-	if err := r.ReadPixels(batch, screen, b.Read.Image, b.Read.Regions, dsts); err != nil {
+	if err := r.ReadPixelsMulti(batch, targets, b.Read.Image, b.Read.Regions, dsts); err != nil {
 		reply.Err = err.Error()
 	}
 	_ = a.conn.Send(reply)
 	return true
 }
 
-// notePresented records the app's first presented frame, which takes the
-// place of what the overlay said while it was coming.
-func (v *session) notePresented(a *app, res ggfxremote.Result) {
-	if !res.Presented || a.shown {
+// notePresented records the app's first presented frame, clears any transient
+// overlay, emits evFirstFrame, and tightens the reusable-window reaper timer
+// to the short post-first-frame grace period.
+func (v *session) notePresented(a *app) {
+	if a.shown {
 		return
 	}
 	a.shown = true
 	v.mu.Lock()
-	v.ov = overlay{}
-	v.ovSerial++
+	active := v.cur == a
+	if active {
+		v.ov = overlay{}
+		v.ovSerial++
+		if len(v.reusable) > 0 {
+			v.armReapLocked(a, reapGraceDelay)
+		} else {
+			v.stopReapTimerLocked()
+		}
+	}
 	v.mu.Unlock()
+	if active && v.mainWin != nil && v.mainWin.win != nil {
+		v.mainWin.win.RequestFrame()
+	}
 	v.events.send(event{Type: evFirstFrame, PID: a.pid})
 }
 
-// compose draws the app's last frame and the overlay to dst.
-func (v *session) compose(dst *ggfx.Image) {
+// compose draws vw's last frame (and the viewer overlay on mainWin) to dst.
+func (v *session) compose(vw *viewerWindow, dst *ggfx.Image) {
 	db := dst.Bounds()
-	if v.screen == nil {
+	if vw.screen == nil {
 		dst.Fill(background)
-	} else if sb := v.screen.Bounds(); sb.Size() == db.Size() {
-		dst.DrawImage(v.screen, &ggfx.DrawImageOptions{Blend: ggfx.BlendCopy})
+	} else if sb := vw.screen.Bounds(); sb.Size() == db.Size() {
+		dst.DrawImage(vw.screen, &ggfx.DrawImageOptions{Blend: ggfx.BlendCopy})
 	} else {
 		// The app has not caught up with a resize: letterbox its last frame.
 		dst.Fill(background)
@@ -174,88 +224,97 @@ func (v *session) compose(dst *ggfx.Image) {
 		op := &ggfx.DrawImageOptions{Filter: ggfx.FilterLinear}
 		op.GeoM.Scale(s, s)
 		op.GeoM.Translate((float64(db.Dx())-s*float64(sb.Dx()))/2, (float64(db.Dy())-s*float64(sb.Dy()))/2)
-		dst.DrawImage(v.screen, op)
+		dst.DrawImage(vw.screen, op)
 	}
-	v.updateOverlay(db.Dx(), db.Dy())
-	if v.ovImage != nil {
-		op := &ggfx.DrawImageOptions{}
-		op.GeoM.Translate(float64(v.ovLayout.rect.Min.X), float64(v.ovLayout.rect.Min.Y))
-		dst.DrawImage(v.ovImage, op)
+	if vw == v.mainWin {
+		v.updateOverlay(vw, db.Dx(), db.Dy())
+		if vw.ovImage != nil {
+			op := &ggfx.DrawImageOptions{}
+			op.GeoM.Translate(float64(vw.ovLayout.rect.Min.X), float64(vw.ovLayout.rect.Min.Y))
+			dst.DrawImage(vw.ovImage, op)
+		}
 	}
 }
 
-// updateOverlay draws the overlay again if it or the window's size
-// changed since it was drawn.
-func (v *session) updateOverlay(w, h int) {
+// updateOverlay draws the overlay again if it or vw's size changed since it
+// was drawn.
+func (v *session) updateOverlay(vw *viewerWindow, w, h int) {
 	v.mu.Lock()
 	ov, serial := v.ov, v.ovSerial
 	v.mu.Unlock()
-	key := [4]float64{float64(serial), float64(w), float64(h), v.scale}
-	if key == v.ovKey {
+	key := [4]float64{float64(serial), float64(w), float64(h), vw.scale}
+	if key == vw.ovKey {
 		return
 	}
-	v.ovKey = key
-	img, layout := ov.render(w, h, v.scale)
+	vw.ovKey = key
+	img, layout := ov.render(w, h, vw.scale)
 	v.mu.Lock()
 	if v.ovSerial == serial {
 		v.ov.scroll = ov.scroll
 	}
 	v.mu.Unlock()
-	v.ovLayout = layout
+	vw.ovLayout = layout
 	if img == nil {
-		if v.ovImage != nil {
-			v.ovImage.Deallocate()
-			v.ovImage = nil
+		if vw.ovImage != nil {
+			vw.ovImage.Deallocate()
+			vw.ovImage = nil
 		}
 		return
 	}
-	if v.ovImage == nil || v.ovImage.Bounds().Size() != img.Rect.Size() {
-		if v.ovImage != nil {
-			v.ovImage.Deallocate()
+	if vw.ovImage == nil || vw.ovImage.Bounds().Size() != img.Rect.Size() {
+		if vw.ovImage != nil {
+			vw.ovImage.Deallocate()
 		}
-		v.ovImage = ggfx.NewImage(img.Rect.Dx(), img.Rect.Dy())
+		vw.ovImage = ggfx.NewImage(img.Rect.Dx(), img.Rect.Dy())
 	}
-	v.ovImage.WritePixels(img.Pix)
+	vw.ovImage.WritePixels(img.Pix)
 }
 
-// scrollOverlay scrolls the overlay's output when the pointer is over it,
-// and reports whether it did.
-func (v *session) scrollOverlay(ev ggwd.ScrollEvent) bool {
-	l := v.ovLayout
-	p := image.Pt(int(v.mouse[0]*v.scale), int(v.mouse[1]*v.scale))
+// scrollOverlay scrolls the overlay's output when the pointer is over it on
+// mainWin, and reports whether it did.
+func (v *session) scrollOverlay(vw *viewerWindow, ev ggwd.ScrollEvent) bool {
+	if vw != v.mainWin {
+		return false
+	}
+	l := vw.ovLayout
+	p := image.Pt(int(vw.mouse[0]*vw.scale), int(vw.mouse[1]*vw.scale))
 	if !l.scrollable() || !p.In(l.rect) || l.lineHeight == 0 {
 		return false
 	}
-	v.scrolled -= ev.Y * ev.Line * v.scale / float64(l.lineHeight)
-	n := int(v.scrolled)
+	vw.scrolled -= ev.Y * ev.Line * vw.scale / float64(l.lineHeight)
+	n := int(vw.scrolled)
 	if n != 0 {
-		v.scrolled -= float64(n)
+		vw.scrolled -= float64(n)
 		v.mu.Lock()
 		v.ov.scroll = max(v.ov.scroll+n, 0)
 		v.ovSerial++
 		v.mu.Unlock()
-		if w := v.win.Load(); w != nil {
-			w.RequestFrame()
+		if vw.win != nil {
+			vw.win.RequestFrame()
 		}
 	}
 	return true
 }
 
-// dump writes what the window shows to a PNG at path.
-func (v *session) dump(path string) error {
-	size := v.pixels
+// dump writes what the targeted window shows to a PNG at d.path.
+func (v *session) dump(d dumpReq) error {
+	vw := v.resolveWindow(d.windowID)
+	if vw == nil {
+		return fmt.Errorf("no window %d to dump", d.windowID)
+	}
+	size := vw.pixels
 	if size.X <= 0 || size.Y <= 0 {
-		if v.screen == nil {
+		if vw.screen == nil {
 			return errors.New("the window has no size yet")
 		}
-		size = v.screen.Bounds().Size()
+		size = vw.screen.Bounds().Size()
 	}
 	img := ggfx.NewImage(size.X, size.Y)
 	defer img.Deallocate()
-	v.compose(img)
+	v.compose(vw, img)
 	rgba := image.NewRGBA(image.Rectangle{Max: size})
 	img.ReadPixels(rgba.Pix)
-	f, err := os.Create(path)
+	f, err := os.Create(d.path)
 	if err != nil {
 		return err
 	}

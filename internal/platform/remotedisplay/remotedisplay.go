@@ -33,11 +33,3 @@ func Notice(what string) {
 		fmt.Fprintf(os.Stderr, "ggui: %s while ggui dev's viewer shows the app; ggui dev --display=window or a release build does\n", what)
 	}
 }
-
-// ErrOneWindow wraps the error of a window the viewer cannot show.
-func ErrOneWindow(err error) error {
-	if !On() {
-		return err
-	}
-	return fmt.Errorf("ggui: ggui dev's viewer shows one window; ggui dev --display=window opens more: %w", err)
-}

@@ -131,6 +131,7 @@ func (c Config) options() *ggwd.WindowOptions {
 		MinHeight:   float64(c.MinHeight),
 		MaxWidth:    float64(c.MaxWidth),
 		MaxHeight:   float64(c.MaxHeight),
+		Identity:    c.Remember,
 	}
 	if c.Position != nil {
 		o.Position = &ggwd.Point{X: c.Position.X, Y: c.Position.Y}
