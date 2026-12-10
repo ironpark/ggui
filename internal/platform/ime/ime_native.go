@@ -129,6 +129,9 @@ type textInputImpl struct {
 // native backend mutated its own copy on commit/replacement; the window method
 // is a synchronous main-thread hop.
 func (t *textInputImpl) setContext(before, after string) {
+	if t.window == nil {
+		return
+	}
 	if !t.contextDirty && before == t.before && after == t.after {
 		return
 	}

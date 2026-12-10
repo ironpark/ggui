@@ -5,6 +5,7 @@ package ime
 import (
 	"image"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggwd"
 )
@@ -406,5 +407,77 @@ func TestCompositionReplacementUpdatesSessionSurroundingText(t *testing.T) {
 	}
 	if b, a := commits[0].IsSurroundingTextReplaced(); b || a {
 		t.Fatalf("unexpected secondary replacement on plain commit after rebased composition")
+	}
+}
+
+func TestReplacementOffsetsSnapToUTF8RuneBoundaries(t *testing.T) {
+	nw := new(ggwd.Window)
+	defer delete(windowInputs, nw)
+	win := &fakeTextInputWindow{scale: 1}
+	ti := inputFor(nw)
+	ti.impl.window = win
+	useTextInput(t, ti)
+
+	var gotBefore, gotAfter string
+	var commits []*Commit
+	c := &Composer{
+		OnNewSession: func() *SessionOptions {
+			return &SessionOptions{
+				CaretBounds:     image.Rect(0, 0, 1, 16),
+				TextBeforeCaret: "한글",
+				TextAfterCaret:  "다라",
+			}
+		},
+		OnComposition: func(comp *Composition) {
+			if comp.IsSurroundingTextReplaced() {
+				gotBefore, gotAfter = comp.SurroundingText()
+			}
+		},
+		OnCommit: func(cm *Commit) {
+			commits = append(commits, cm)
+		},
+	}
+
+	if _, err := c.Update(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unaligned relative offsets (-1 inside 3-byte "글", +2 inside 3-byte "다")
+	// must snap to UTF-8 rune boundaries rather than splitting Hangul bytes.
+	HandleEvent(ggwd.CompositionEvent{
+		Window:      nw,
+		Text:        "새",
+		Start:       3,
+		End:         3,
+		Replacement: &ggwd.TextRange{Start: -1, End: 2},
+	})
+	if _, err := c.Update(); err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.ValidString(gotBefore) || !utf8.ValidString(gotAfter) {
+		t.Fatalf("composition replacement produced invalid UTF-8: before=%x after=%x", gotBefore, gotAfter)
+	}
+	if gotBefore != "한" || gotAfter != "라" {
+		t.Fatalf("composition replacement = (%q, %q), want (\"한\", \"라\")", gotBefore, gotAfter)
+	}
+
+	// Commit with unaligned relative offset (-2 inside "한") must also snap cleanly.
+	HandleEvent(ggwd.TextEvent{
+		Window:      nw,
+		Text:        "끝",
+		Replacement: &ggwd.TextRange{Start: -2, End: 1},
+	})
+	if _, err := c.Update(); err != nil {
+		t.Fatal(err)
+	}
+	if len(commits) != 1 {
+		t.Fatalf("commits = %d, want 1", len(commits))
+	}
+	cb, ca := commits[0].SurroundingText()
+	if !utf8.ValidString(cb) || !utf8.ValidString(ca) {
+		t.Fatalf("commit replacement produced invalid UTF-8: before=%x after=%x", cb, ca)
+	}
+	if cb != "" || ca != "" {
+		t.Fatalf("commit replacement = (%q, %q), want (\"\", \"\")", cb, ca)
 	}
 }

@@ -73,6 +73,7 @@ type TextInputWidget struct {
 	compCaret   int // caret inside composition, in bytes
 	imeStart    int // the byte range of ed.Text the IME was told about
 	imeEnd      int
+	imeReplaced bool // true while ed's selection holds a pending ReplaceComposition span
 	imeErr      error
 
 	scroll          float64 // how far the text is shifted left, or up when multiline, to show the caret
@@ -167,6 +168,7 @@ func TextInput(value ggui.Binding[string]) *TextInputWidget {
 			return
 		}
 		if t.composition != "" {
+			t.imeReplaced = false
 			t.ime.Cancel() // the write replaces what was being composed
 		}
 		// A caret at the end stays there, after a path appended or a
@@ -702,8 +704,8 @@ func (t *TextInputWidget) Adopt(prev any) {
 		t.ime.Cancel() // its own, which never started a session
 		t.ime, t.imeFor = p.ime, p.imeFor
 		t.imeFor.t = t
-		t.composition, t.compCaret, t.imeStart, t.imeEnd = p.composition, p.compCaret, p.imeStart, p.imeEnd
-		p.ime, p.imeFor, p.composition = noIME{}, nil, ""
+		t.composition, t.compCaret, t.imeStart, t.imeEnd, t.imeReplaced = p.composition, p.compCaret, p.imeStart, p.imeEnd, p.imeReplaced
+		p.ime, p.imeFor, p.composition, p.imeReplaced = noIME{}, nil, "", false
 	}
 	t.Interactive.Adopt(prev)
 	t.ed, t.scroll, t.scrollX, t.width = p.ed, p.scroll, p.scrollX, p.width
@@ -718,6 +720,7 @@ func (t *TextInputWidget) Adopt(prev any) {
 		// Written from outside meanwhile: what was composed was for text
 		// that is gone, as the binding's own effect drops it.
 		if t.composition != "" {
+			t.imeReplaced = false
 			t.ime.Cancel()
 		}
 		t.ed.SetText(v)

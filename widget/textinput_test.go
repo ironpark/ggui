@@ -32,6 +32,7 @@ type fakeIME struct {
 	commit    string
 	confirmed int
 	cancelled int
+	rebased   [][2]string
 	handled   bool
 	// passthrough commits with the key that ended the composition passed on
 	// to the editor, as Korean IMEs do with Enter.
@@ -69,7 +70,9 @@ func (f *fakeIME) Confirm() {
 	f.show("", 0)
 }
 
-func (f *fakeIME) Rebase(string, string) {}
+func (f *fakeIME) Rebase(before, after string) {
+	f.rebased = append(f.rebased, [2]string{before, after})
+}
 
 func (f *fakeIME) Cancel() {
 	f.cancelled++
@@ -2464,13 +2467,98 @@ func TestTextInputReplaceCompositionWithoutPrematureSignalWrite(t *testing.T) {
 		t.Fatalf("EditingState = %+v, want displayed \"가매다\" composing=true", st)
 	}
 
-	// Committing "맥" replaces the selected "ㅁ" atomically in one edit.
-	w.imeComposition("", 0)
+	// Committing "맥" (Composer calls OnCommit before dispatchEmptyComposition)
+	// replaces the selected "ㅁ" atomically in one edit.
 	w.imeCommit("맥")
+	w.imeComposition("", 0)
 	if got := val.Get(); got != "가맥다" {
 		t.Fatalf("after commit val = %q, want \"가맥다\"", got)
 	}
 	if !slices.Equal(changes, []string{"가맥다"}) {
 		t.Fatalf("OnChange history = %v, want [\"가맥다\"]", changes)
+	}
+}
+
+func TestTextInputBackspaceRebasesWithoutConfirmingWhenNotComposing(t *testing.T) {
+	useFakeIME(t)
+	val := ggui.State("안녕하세요")
+	w := TextInput(val)
+	f := w.ime.(*fakeIME)
+	w.ed.MoveTo(len("안녕하세요"), false)
+	w.imeSession()
+
+	// Backspace while NOT composing must keep the session alive (no Confirm)
+	// and immediately rebase the surrounding text for the OS IME.
+	w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyBackspace})
+	if got := val.Get(); got != "안녕하세" {
+		t.Fatalf("after Backspace val = %q, want \"안녕하세\"", got)
+	}
+	if f.confirmed != 0 {
+		t.Fatalf("Confirm called %d times on Backspace with no active composition, want 0", f.confirmed)
+	}
+	if len(f.rebased) == 0 || f.rebased[len(f.rebased)-1] != [2]string{"안녕하세", ""} {
+		t.Fatalf("Rebase calls = %v, want last [\"안녕하세\" \"\"]", f.rebased)
+	}
+
+	// ArrowLeft while NOT composing also rebases without Confirm.
+	w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyArrowLeft})
+	if f.confirmed != 0 {
+		t.Fatalf("Confirm called %d times on ArrowLeft with no active composition, want 0", f.confirmed)
+	}
+	if last := f.rebased[len(f.rebased)-1]; last != [2]string{"안녕하", "세"} {
+		t.Fatalf("after ArrowLeft last Rebase = %v, want [\"안녕하\" \"세\"]", last)
+	}
+
+	// While composing, Backspace still confirms the active preedit first.
+	f.show("요", len("요"))
+	w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyBackspace})
+	if f.confirmed != 1 {
+		t.Fatalf("Confirm called %d times on Backspace while composing, want 1", f.confirmed)
+	}
+}
+
+func TestTextInputReplaceCompositionClearedByBackspaceDeletesReplacedSpan(t *testing.T) {
+	useFakeIME(t)
+	val := ggui.State("한글다")
+	w := TextInput(val)
+	w.ed.MoveTo(len("한글"), false)
+	w.imeSession()
+
+	// Replace committed "글" with marked preedit "그".
+	w.imeReplaceComposition("한", "그", "다", len("그"))
+	if got := val.Get(); got != "한글다" {
+		t.Fatalf("signal mutated before commit: %q", got)
+	}
+
+	// Backspace clears marked preedit to empty: the replaced "글" must be
+	// deleted rather than left highlighted in ed.Text.
+	w.imeComposition("", 0)
+	if got := val.Get(); got != "한다" {
+		t.Fatalf("after clearing replaced composition val = %q, want \"한다\"", got)
+	}
+	if w.ed.HasSelection() {
+		t.Fatalf("selection left active after clearing replaced composition: %d..%d", w.ed.Anchor, w.ed.Caret)
+	}
+
+	// Empty replacement composition directly deletes the replaced span too.
+	w.ed.MoveTo(len("한"), false)
+	w.imeSession()
+	w.imeReplaceComposition("", "", "다", 0)
+	if got := val.Get(); got != "다" {
+		t.Fatalf("after empty imeReplaceComposition val = %q, want \"다\"", got)
+	}
+	if w.ed.HasSelection() {
+		t.Fatalf("selection left active after empty imeReplaceComposition")
+	}
+
+	// Escape while holding a replaced composition restores original text.
+	val.Set("가나다")
+	w.ed.SetText("가나다")
+	w.ed.MoveTo(len("가나"), false)
+	w.imeSession()
+	w.imeReplaceComposition("가", "너", "다", len("너"))
+	w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyEscape})
+	if got := val.Get(); got != "가나다" {
+		t.Fatalf("Escape deleted replaced span: val = %q, want \"가나다\"", got)
 	}
 }

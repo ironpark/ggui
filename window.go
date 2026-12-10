@@ -271,6 +271,8 @@ func (w *Window) handle(ev ggwd.Event) error {
 			} else {
 				ime.HandleEvent(ev)
 			}
+		} else if ev.Done || ev.Text == "" {
+			w.imeComposing = false
 		}
 		w.markDirty(dirtyEvent)
 	case ggwd.TextEvent:
@@ -653,6 +655,7 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 	defer func() { framestats.Frame(time.Since(start)) }()
 	restoreInput := ime.WithWindow(ev.Window)
 	defer restoreInput()
+	wasTextEnabled := ime.WindowEnabled(ev.Window)
 	cursor := w.cursor
 	next, wake, err := w.frameOn(ev.Screen, ev.Scale, ev.Kept, ev.SetDamage, ev.SetLoops)
 	if err != nil {
@@ -662,6 +665,13 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 		return nil
 	}
 	w.syncTextInput()
+	if wasTextEnabled && !ime.WindowEnabled(ev.Window) && w.hasFocusedTickHandler() {
+		// A focused editor closed its IME session during this frame's input
+		// (for example Confirm/Cancel on an active composition). Run one
+		// immediate frame so HandleTick reopens native text input instead of
+		// leaving it disabled until the next caret blink.
+		next = true
+	}
 	w.imeComposing = ime.Composing()
 	// The regions just painted decide the cursor, so one a widget changed
 	// over this frame's input shows now rather than at the next event.
@@ -717,6 +727,21 @@ func (w *Window) syncTextInput() {
 		return
 	}
 	ime.SetCaret(image.Rectangle{}, cur.rect.Empty())
+}
+
+func (w *Window) hasFocusedTickHandler() bool {
+	if w.input.focused == nil {
+		return false
+	}
+	cur := w.input.findKeyRegion(w.input.focused)
+	if cur == nil {
+		return false
+	}
+	if scope := w.input.activeScope(); scope != nil && !cur.inScope(scope) {
+		return false
+	}
+	_, ok := cur.key.(TickHandler)
+	return ok
 }
 
 // paintTarget returns the image this frame paints into, and whether it

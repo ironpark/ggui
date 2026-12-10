@@ -216,9 +216,11 @@ func (s *session) Update() error {
 			replaced := false
 			if st.ReplacementRelativeToCaret {
 				preLen := len(s.textBeforeCaret)
-				total := preLen + len(s.textAfterCaret)
-				replStart := min(max(preLen+st.ReplacementStartInBytes, 0), total)
-				replEnd := min(max(preLen+st.ReplacementEndInBytes, replStart), total)
+				replStart := snapSurroundingOffset(s.textBeforeCaret, s.textAfterCaret, preLen+st.ReplacementStartInBytes, false)
+				replEnd := snapSurroundingOffset(s.textBeforeCaret, s.textAfterCaret, preLen+st.ReplacementEndInBytes, true)
+				if replEnd < replStart {
+					replEnd = replStart
+				}
 				if replStart != preLen || replEnd != preLen {
 					var before, after string
 					if replStart <= preLen {
@@ -253,14 +255,22 @@ func (s *session) commitState(st textInputState) {
 	case st.ReplacementRelativeToCaret:
 		// The edit was diffed against a buffer whose caret sat where
 		// this session's does, but whose surrounding text was the
-		// previous session's. Clamp: this session decides how much
-		// text around the caret it exposes.
-		total := preLen + len(s.textAfterCaret)
-		replStart = min(max(preLen+replStart, 0), total)
-		replEnd = min(max(preLen+replEnd, replStart), total)
+		// previous session's. Clamp and snap to UTF-8 rune boundaries so
+		// multi-byte characters (e.g. Hangul) can never be split mid-rune.
+		replStart = snapSurroundingOffset(s.textBeforeCaret, s.textAfterCaret, preLen+replStart, false)
+		replEnd = snapSurroundingOffset(s.textBeforeCaret, s.textAfterCaret, preLen+replEnd, true)
+		if replEnd < replStart {
+			replEnd = replStart
+		}
 	case replStart == noReplacement || replEnd == noReplacement:
 		replStart = preLen
 		replEnd = preLen
+	default:
+		replStart = snapSurroundingOffset(s.textBeforeCaret, s.textAfterCaret, replStart, false)
+		replEnd = snapSurroundingOffset(s.textBeforeCaret, s.textAfterCaret, replEnd, true)
+		if replEnd < replStart {
+			replEnd = replStart
+		}
 	}
 	s.commitKind = st.CommitKind
 	s.commit = Commit{
@@ -359,4 +369,41 @@ func (s *session) Cancel() {
 	if s.input != nil {
 		s.input.abandonTarget()
 	}
+}
+
+// snapSurroundingOffset clamps pos into [0, len(before)+len(after)] and snaps
+// it to a valid UTF-8 rune boundary within before or after so relative
+// replacement offsets can never split a multi-byte character into invalid UTF-8.
+// When roundUp is false it snaps backward (for start offsets); when roundUp is
+// true it snaps forward (for end offsets).
+func snapSurroundingOffset(before, after string, pos int, roundUp bool) int {
+	preLen := len(before)
+	total := preLen + len(after)
+	pos = min(max(pos, 0), total)
+	if pos < preLen {
+		if roundUp {
+			for pos < preLen && !utf8.RuneStart(before[pos]) {
+				pos++
+			}
+		} else {
+			for pos > 0 && !utf8.RuneStart(before[pos]) {
+				pos--
+			}
+		}
+		return pos
+	}
+	if pos > preLen && pos < total {
+		rel := pos - preLen
+		if roundUp {
+			for rel < len(after) && !utf8.RuneStart(after[rel]) {
+				rel++
+			}
+		} else {
+			for rel > 0 && !utf8.RuneStart(after[rel]) {
+				rel--
+			}
+		}
+		return preLen + rel
+	}
+	return pos
 }

@@ -1805,3 +1805,16 @@ func TestIMEConsumedTabDoesNotMoveFocus(t *testing.T) {
 		t.Fatalf("IME-consumed Tab moved focus away from h1")
 	}
 }
+
+func TestWindowCompositionDoneClearsImeComposingWhenDisabled(t *testing.T) {
+	nw := new(ggwd.Window)
+	defer ime.CloseWindow(nw)
+	w := &Window{imeComposing: true}
+
+	// Window text input is disabled (e.g. after Confirm/Cancel), yet a
+	// CompositionEvent{Done: true} from unmarkText arrives before next frame.
+	_ = w.handle(ggwd.CompositionEvent{Window: nw, Text: "", Done: true})
+	if w.imeComposing {
+		t.Fatal("w.imeComposing stayed true after CompositionEvent{Done: true} while disabled")
+	}
+}

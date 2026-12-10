@@ -162,15 +162,20 @@ func (c *Commit) IsSurroundingTextReplaced() (before, after bool) {
 // [Commit.IsSurroundingTextReplaced] returns (false, false).
 func (c *Commit) SurroundingText() (before, after string) {
 	preLen := len(c.textBeforeCaret)
-	if c.replStart <= preLen {
-		before = c.textBeforeCaret[:c.replStart]
-	} else {
-		before = c.textBeforeCaret + c.textAfterCaret[:c.replStart-preLen]
+	replStart := snapSurroundingOffset(c.textBeforeCaret, c.textAfterCaret, c.replStart, false)
+	replEnd := snapSurroundingOffset(c.textBeforeCaret, c.textAfterCaret, c.replEnd, true)
+	if replEnd < replStart {
+		replEnd = replStart
 	}
-	if c.replEnd >= preLen {
-		after = c.textAfterCaret[c.replEnd-preLen:]
+	if replStart <= preLen {
+		before = c.textBeforeCaret[:replStart]
 	} else {
-		after = c.textBeforeCaret[c.replEnd:] + c.textAfterCaret
+		before = c.textBeforeCaret + c.textAfterCaret[:replStart-preLen]
+	}
+	if replEnd >= preLen {
+		after = c.textAfterCaret[replEnd-preLen:]
+	} else {
+		after = c.textBeforeCaret[replEnd:] + c.textAfterCaret
 	}
 	return
 }

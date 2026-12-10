@@ -35,8 +35,35 @@ func (t *TextInputWidget) imeSession() (caret image.Rectangle, before, after str
 	return t.caretBounds, t.ed.Text[:lo], t.ed.Text[hi:]
 }
 
+// confirmComposition commits any active IME preedit before a direct edit or
+// caret move. When no composition is active, it leaves the platform IME
+// session alive so Backspace, Delete, arrows, and clicks do not deactivate
+// and reactivate the OS input context on every keystroke.
+func (t *TextInputWidget) confirmComposition() {
+	if t.composition != "" {
+		t.ime.Confirm()
+	}
+}
+
+// rebaseIME updates the active IME session and native surrounding-text context
+// to match t.ed's current text and selection immediately.
+func (t *TextInputWidget) rebaseIME() {
+	lo, hi := t.ed.Selection()
+	t.imeStart, t.imeEnd = 0, len(t.ed.Text)
+	t.ime.Rebase(t.ed.Text[:lo], t.ed.Text[hi:])
+}
+
 // imeComposition shows preedit text at the caret; "" clears it.
 func (t *TextInputWidget) imeComposition(text string, caret int) {
+	// If a replaced-composition preedit (holding the replaced surrounding text
+	// selected in ed.Text) is cleared to empty by Backspace/unmark, delete the
+	// replaced span now so it does not reappear selected and desync offsets.
+	if text == "" && t.imeReplaced {
+		t.imeReplaced = false
+		t.ed.Replace("")
+		t.commit()
+		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
+	}
 	changed := t.composition != text
 	t.composition, t.compCaret = text, caret
 	t.freeScroll = false
@@ -54,30 +81,47 @@ func (t *TextInputWidget) imeReplaceComposition(before, text, after string, care
 	if start > end {
 		start, end = end, start
 	}
+	// An empty replacement composition deletes the replaced span immediately
+	// rather than leaving it highlighted as a selection after preedit clears.
+	if text == "" {
+		t.imeReplaced = false
+		t.ed.Anchor, t.ed.Caret = start, end
+		t.ed.Replace(before + after)
+		t.ed.MoveTo(start+len(before), false)
+		t.commit()
+		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
+		t.imeComposition("", 0)
+		return
+	}
 	window := t.ed.Text[start:end]
 	if len(before)+len(after) <= len(window) && strings.HasPrefix(window, before) && strings.HasSuffix(window, after) {
 		lo := t.ed.Snap(start + len(before))
 		hi := t.ed.Snap(end - len(after))
 		t.ed.Anchor, t.ed.Caret = lo, max(lo, hi)
+		t.imeReplaced = lo < hi
 	} else {
+		t.imeReplaced = false
 		t.ed.Anchor, t.ed.Caret = start, end
 		t.ed.Replace(before + after)
 		t.ed.MoveTo(start+len(before), false)
-		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 		t.commit()
+		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 	}
 	t.imeComposition(text, caret)
 }
 
 // imeCommit inserts committed text in place of the selection.
 func (t *TextInputWidget) imeCommit(text string) {
+	t.imeReplaced = false
 	t.ed.Replace(text)
 	t.commit()
+	t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 }
 
 // imeReplace applies a commit that rewrote the surrounding text the session
 // was given: before + text + after replace that whole range.
 func (t *TextInputWidget) imeReplace(before, text, after string) {
+	t.imeReplaced = false
 	start, end := t.ed.Snap(t.imeStart), t.ed.Snap(t.imeEnd)
 	if start > end {
 		start, end = end, start
@@ -86,6 +130,7 @@ func (t *TextInputWidget) imeReplace(before, text, after string) {
 	t.ed.Replace(before + text + after)
 	t.ed.MoveTo(start+len(before)+len(text), false)
 	t.commit()
+	t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 }
 
 // HandleTick implements TickHandler: it runs the IME while focused.

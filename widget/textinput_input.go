@@ -180,6 +180,7 @@ func (t *TextInputWidget) HandleKey(ev ggui.KeyEvent) {
 func (t *TextInputWidget) key(k ggui.KeyboardKey, m ggui.Mods) {
 	if t.editKey(k, m) || t.clipboardKey(k, m) || t.historyKey(k, m) {
 		t.commit()
+		t.rebaseIME()
 		return
 	}
 	t.moveKey(k, m)
@@ -198,7 +199,7 @@ func wordWise(m ggui.Mods) bool { return m.Alt || (m.Ctrl && !m.Meta) }
 func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 	switch k {
 	case ggui.KeyEnter, ggui.KeyNumpadEnter:
-		t.ime.Confirm()
+		t.confirmComposition()
 		if t.multiline && !m.Cmd() {
 			t.ed.Replace("\n")
 			return true
@@ -208,19 +209,23 @@ func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 		}
 		t.committed()
 	case ggui.KeyEscape:
-		t.ime.Cancel()
+		if t.composition != "" {
+			t.imeReplaced = false
+			t.ime.Cancel()
+		}
 		t.ed.MoveTo(t.ed.Caret, false)
+		t.rebaseIME()
 		t.freeScroll = false
 		t.blink = ggui.Now()
 	case ggui.KeyBackspace:
-		t.ime.Confirm()
+		t.confirmComposition()
 		if m.Meta && !t.ed.HasSelection() {
 			lo, _ := t.metaLine()
 			return t.ed.DeleteTo(min(lo, t.ed.Caret))
 		}
 		return t.ed.Backspace(wordWise(m))
 	case ggui.KeyDelete:
-		t.ime.Confirm()
+		t.confirmComposition()
 		if m.Meta && !t.ed.HasSelection() {
 			_, hi := t.metaLine()
 			return t.ed.DeleteTo(max(hi, t.ed.Caret))
@@ -239,16 +244,17 @@ func (t *TextInputWidget) moveKey(k ggui.KeyboardKey, m ggui.Mods) {
 		if !t.multiline {
 			return
 		}
-		t.ime.Confirm()
+		t.confirmComposition()
 		if m.Meta {
 			t.ed.MoveTo(xutil.Pick(k == ggui.KeyArrowUp, 0, len(t.ed.Text)), m.Shift)
 		} else {
 			t.moveLine(xutil.Pick(k == ggui.KeyArrowUp, -1, 1), m.Shift)
 		}
+		t.rebaseIME()
 		t.freeScroll = false
 		t.blink = ggui.Now()
 	case ggui.KeyArrowLeft, ggui.KeyArrowRight:
-		t.ime.Confirm()
+		t.confirmComposition()
 		dir := xutil.Pick(k == ggui.KeyArrowLeft, -1, 1)
 		if m.Meta {
 			lo, hi := t.metaLine()
@@ -256,15 +262,17 @@ func (t *TextInputWidget) moveKey(k ggui.KeyboardKey, m ggui.Mods) {
 		} else {
 			t.ed.MoveBy(dir, wordWise(m), m.Shift)
 		}
+		t.rebaseIME()
 		t.freeScroll = false
 		t.blink = ggui.Now()
 	case ggui.KeyHome, ggui.KeyEnd:
-		t.ime.Confirm()
+		t.confirmComposition()
 		lo, hi := 0, len(t.ed.Text)
 		if t.multiline && !m.Cmd() {
 			lo, hi = t.lineBounds()
 		}
 		t.ed.MoveTo(xutil.Pick(k == ggui.KeyHome, lo, hi), m.Shift)
+		t.rebaseIME()
 		t.freeScroll = false
 		t.blink = ggui.Now()
 	}
@@ -280,8 +288,9 @@ func (t *TextInputWidget) clipboardKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 	}
 	switch k {
 	case ggui.KeyA:
-		t.ime.Confirm()
+		t.confirmComposition()
 		t.ed.SelectAll()
+		t.rebaseIME()
 		t.freeScroll = false
 		t.blink = ggui.Now()
 	case ggui.KeyC:
@@ -290,7 +299,7 @@ func (t *TextInputWidget) clipboardKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 		}
 	case ggui.KeyX:
 		if t.ed.HasSelection() {
-			t.ime.Confirm()
+			t.confirmComposition()
 			if !t.password {
 				ggui.CurrentClipboard().Write(t.ed.Selected())
 			}
@@ -308,7 +317,7 @@ func (t *TextInputWidget) clipboardKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 // goes to OnPasteImage instead, which leaves the text alone when it takes
 // it. Reports whether the text mutated.
 func (t *TextInputWidget) paste() bool {
-	t.ime.Confirm()
+	t.confirmComposition()
 	clip := ggui.CurrentClipboard().Read()
 	if clip == "" && t.onPasteImage != nil {
 		if png, ok := platform.ReadImage(ggui.CurrentClipboard()); ok && t.onPasteImage(png) {
@@ -337,7 +346,7 @@ func (t *TextInputWidget) historyKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 	}
 	switch k {
 	case ggui.KeyZ:
-		t.ime.Confirm()
+		t.confirmComposition()
 		if m.Shift {
 			return t.ed.Redo()
 		}
@@ -347,7 +356,7 @@ func (t *TextInputWidget) historyKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 		if isDarwin {
 			return false
 		}
-		t.ime.Confirm()
+		t.confirmComposition()
 		return t.ed.Redo()
 	}
 	return false
@@ -368,18 +377,20 @@ func (t *TextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		if ev.Button != ggui.MouseButtonLeft {
 			return false
 		}
-		t.ime.Confirm()
+		t.confirmComposition()
 		t.clicks.Press(&t.ed, ggui.ClockTime(), ev.Pos, t.indexAt, ev.Mods.Shift)
 		if !t.multiline && t.clicks.Count() >= 3 {
 			// The line of a single-line field is all of its text,
 			// whatever line breaks its value holds.
 			t.ed.SelectAll()
 		}
+		t.rebaseIME()
 		t.freeScroll = false
 		t.blink = ggui.Now()
 		return true
 	case ggui.PointerDrag:
 		if t.clicks.Drag(&t.ed, ev.Pos, t.indexAt) {
+			t.rebaseIME()
 			t.freeScroll = false
 			t.blink = ggui.Now()
 		}
