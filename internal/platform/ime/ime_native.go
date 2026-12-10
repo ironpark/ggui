@@ -64,6 +64,12 @@ func CloseWindow(w *ggwd.Window) {
 	}
 }
 
+// WindowEnabled reports whether native text input is currently enabled for w.
+func WindowEnabled(w *ggwd.Window) bool {
+	t := windowInputs[w]
+	return t != nil && t.impl.enabled
+}
+
 // HandleEvent feeds the owning window's session without polling the platform.
 // A true result means a TextEvent was consumed by its editable target.
 func HandleEvent(event ggwd.Event) bool {
@@ -73,14 +79,21 @@ func HandleEvent(event ggwd.Event) bool {
 		if t == nil || !t.impl.enabled {
 			return false
 		}
-		t.events.send(textInputState{Text: e.Text,
+		st := textInputState{Text: e.Text,
 			CompositionSelectionStartInBytes: e.Start, CompositionSelectionEndInBytes: e.End,
-			ReplacementStartInBytes: noReplacement, ReplacementEndInBytes: noReplacement})
+			ReplacementStartInBytes: noReplacement, ReplacementEndInBytes: noReplacement}
+		if r := e.Replacement; r != nil {
+			st.ReplacementStartInBytes, st.ReplacementEndInBytes = r.Start, r.End
+			st.ReplacementRelativeToCaret = true
+			t.impl.contextDirty = true
+		}
+		t.events.send(st)
 		return true
 	case ggwd.TextEvent:
 		// The window's entry is made here if need be: the first character
 		// can arrive in the frame that focuses the field it is for.
 		t := inputFor(e.Window)
+		t.impl.contextDirty = true
 		st := textInputState{Text: e.Text, CommitKind: commitRegular,
 			ReplacementStartInBytes: noReplacement, ReplacementEndInBytes: noReplacement}
 		if e.Passthrough {
@@ -99,25 +112,27 @@ func HandleEvent(event ggwd.Event) bool {
 }
 
 type textInputImpl struct {
-	events   *textInputEvents
-	window   textInputWindow
-	enabled  bool
-	occluded bool            // true while the focused caret is clipped or covered on screen
-	rect     image.Rectangle // the caret last requested by the editor
-	sent     image.Rectangle // the rect last handed to the window
-	scale    float64         // the window's scale when sent was last handed to it
-	rectSet  bool
-	before   string // the context last handed to the window
-	after    string
+	events       *textInputEvents
+	window       textInputWindow
+	enabled      bool
+	occluded     bool            // true while the focused caret is clipped or covered on screen
+	rect         image.Rectangle // the caret last requested by the editor
+	sent         image.Rectangle // the rect last handed to the window
+	scale        float64         // the window's scale when sent was last handed to it
+	rectSet      bool
+	contextDirty bool   // true once native surrounding text may differ from before/after
+	before       string // the context last handed to the window
+	after        string
 }
 
-// setContext passes the surrounding text on only when it changed; the
-// window method is a synchronous main-thread hop.
+// setContext passes the surrounding text on only when it changed or when the
+// native backend mutated its own copy on commit/replacement; the window method
+// is a synchronous main-thread hop.
 func (t *textInputImpl) setContext(before, after string) {
-	if before == t.before && after == t.after {
+	if !t.contextDirty && before == t.before && after == t.after {
 		return
 	}
-	t.before, t.after = before, after
+	t.before, t.after, t.contextDirty = before, after, false
 	t.window.SetTextInputContext(before, after)
 }
 
@@ -154,6 +169,7 @@ func (t *textInputImpl) markIMEDiscardNeeded() {
 	}
 	t.enabled = false
 	t.occluded = false
+	t.contextDirty = true
 }
 
 func (t *textInputImpl) Start(bounds image.Rectangle, before, after string) (<-chan textInputState, func()) {

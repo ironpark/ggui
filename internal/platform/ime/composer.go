@@ -85,6 +85,9 @@ type Composition struct {
 	text     string
 	selStart int
 	selEnd   int
+	replaced bool
+	before   string
+	after    string
 }
 
 // Text returns the preedit text. Empty when no composition is in progress.
@@ -96,6 +99,19 @@ func (c *Composition) Text() string {
 // half-open byte range [start, end).
 func (c *Composition) SelectionRangeInBytes() (start, end int) {
 	return c.selStart, c.selEnd
+}
+
+// IsSurroundingTextReplaced reports whether this composition update replaced
+// part of the session's surrounding text (for example macOS reconversion or
+// setMarkedText with a replacementRange).
+func (c *Composition) IsSurroundingTextReplaced() bool {
+	return c.replaced
+}
+
+// SurroundingText returns the surrounding prefix and suffix remaining around
+// the composition when [Composition.IsSurroundingTextReplaced] is true.
+func (c *Composition) SurroundingText() (before, after string) {
+	return c.before, c.after
 }
 
 // Commit describes the data the IME recorded when committing. It is passed
@@ -282,7 +298,7 @@ func (c *Composer) closeSession() {
 // dispatchActive reports the session's composition and whether the IME
 // is composing.
 func (c *Composer) dispatchActive() bool {
-	c.dispatchComposition(c.s.Composition())
+	c.dispatchComposition(c.s.takeCompositionForDispatch())
 	return c.s.IsCompositing()
 }
 

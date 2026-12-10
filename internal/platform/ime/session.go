@@ -85,12 +85,30 @@ type session struct {
 
 // setComposition updates the composition state. It must be called from the
 // user goroutine.
-func (s *session) setComposition(text string, selStart, selEnd int) {
+func (s *session) setComposition(text string, selStart, selEnd int, replaced bool, before, after string) {
 	s.compositionM.Lock()
 	defer s.compositionM.Unlock()
 	s.composition.text = text
 	s.composition.selStart = selStart
 	s.composition.selEnd = selEnd
+	if replaced {
+		s.composition.replaced = true
+		s.composition.before = before
+		s.composition.after = after
+	}
+}
+
+// takeCompositionForDispatch returns the latest composition snapshot and clears
+// any one-shot surrounding-text replacement flag so subsequent ticks without a
+// new replacement do not re-apply it.
+func (s *session) takeCompositionForDispatch() Composition {
+	s.compositionM.Lock()
+	defer s.compositionM.Unlock()
+	c := s.composition
+	s.composition.replaced = false
+	s.composition.before = ""
+	s.composition.after = ""
+	return c
 }
 
 // loadComposition returns the latest composition text seen from the platform IME.
@@ -195,7 +213,29 @@ func (s *session) Update() error {
 			// activity so IsCompositing reports true even when the
 			// resulting preedit is empty (e.g. backspace cleared it within
 			// the same tick).
-			s.setComposition(st.Text, st.CompositionSelectionStartInBytes, st.CompositionSelectionEndInBytes)
+			replaced := false
+			if st.ReplacementRelativeToCaret {
+				preLen := len(s.textBeforeCaret)
+				total := preLen + len(s.textAfterCaret)
+				replStart := min(max(preLen+st.ReplacementStartInBytes, 0), total)
+				replEnd := min(max(preLen+st.ReplacementEndInBytes, replStart), total)
+				if replStart != preLen || replEnd != preLen {
+					var before, after string
+					if replStart <= preLen {
+						before = s.textBeforeCaret[:replStart]
+					} else {
+						before = s.textBeforeCaret + s.textAfterCaret[:replStart-preLen]
+					}
+					if replEnd >= preLen {
+						after = s.textAfterCaret[replEnd-preLen:]
+					} else {
+						after = s.textBeforeCaret[replEnd:] + s.textAfterCaret
+					}
+					s.textBeforeCaret, s.textAfterCaret = before, after
+					replaced = true
+				}
+			}
+			s.setComposition(st.Text, st.CompositionSelectionStartInBytes, st.CompositionSelectionEndInBytes, replaced, s.textBeforeCaret, s.textAfterCaret)
 			s.composingThisUpdate = true
 		default:
 			return nil

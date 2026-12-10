@@ -41,6 +41,12 @@ type IMEHandler struct {
 	// Composition shows text being composed at the caret, with its own
 	// caret at a byte offset into it; "" clears it.
 	Composition func(text string, caret int)
+	// ReplaceComposition, when non-nil, applies a composition that also
+	// replaced part of the session's surrounding text (such as macOS
+	// reconversion or setMarkedText with replacementRange), keeping the
+	// replaced span selected beneath the preedit. When nil, Replace and
+	// Composition are called in turn.
+	ReplaceComposition func(before, text, after string, caret int)
 	// Commit puts text in place of the selection.
 	Commit func(text string)
 	// Replace puts before, text and after in place of the text the
@@ -100,6 +106,14 @@ func newPlatformIME(h IMEHandler) *platformIME {
 	}
 	c.OnComposition = func(comp *ime.Composition) {
 		start, _ := comp.SelectionRangeInBytes()
+		if comp.IsSurroundingTextReplaced() {
+			nb, na := comp.SurroundingText()
+			if h.ReplaceComposition != nil {
+				h.ReplaceComposition(nb, comp.Text(), na, start)
+				return
+			}
+			h.Replace(nb, "", na)
+		}
 		h.Composition(comp.Text(), start)
 	}
 	c.OnCommit = func(commit *ime.Commit) {

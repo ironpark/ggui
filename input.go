@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui/internal/kinetics"
+	"github.com/ironpark/ggui/internal/platform/ime"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggwd"
 )
@@ -251,6 +252,10 @@ type frameInput struct {
 	// handled IME events drops only the keys marked true rather than every
 	// key pressed in the same frame.
 	keyIME []bool
+	// imeSteps holds IME events that arrived after one or more unconsumed
+	// keys in the same frame, preserving exact chronological execution order
+	// between non-IME key presses (such as Backspace or Enter) and IME commits.
+	imeSteps []frameIMEStep
 	// released are the keys let go of, for a KeyReleaseHandler.
 	released []KeyboardKey
 	text     string
@@ -258,6 +263,79 @@ type frameInput struct {
 	drop     []DroppedFile // files dropped onto the window this frame
 	drag     bool          // files are being dragged over the window
 	dragAt   Point         // where, when drag is set
+}
+
+type frameIMEStep struct {
+	keysBefore int
+	events     []ggwd.Event
+}
+
+func (f *frameInput) isKeyIME(i int) bool {
+	return len(f.keyIME) == len(f.keys) && f.keyIME[i]
+}
+
+func (f *frameInput) appendIMEStep(keysBefore int, ev ggwd.Event) {
+	if n := len(f.imeSteps); n > 0 && f.imeSteps[n-1].keysBefore == keysBefore {
+		f.imeSteps[n-1].events = append(f.imeSteps[n-1].events, ev)
+		return
+	}
+	f.imeSteps = append(f.imeSteps, frameIMEStep{keysBefore: keysBefore, events: []ggwd.Event{ev}})
+}
+
+func (f *frameInput) deleteKeyAt(idx int) {
+	f.keys = slices.Delete(slices.Clone(f.keys), idx, idx+1)
+	if len(f.keyIME) > idx {
+		f.keyIME = slices.Delete(slices.Clone(f.keyIME), idx, idx+1)
+	}
+	for s := range f.imeSteps {
+		if f.imeSteps[s].keysBefore > idx {
+			f.imeSteps[s].keysBefore--
+		}
+	}
+}
+
+func (f *frameInput) dropKeys(drop func(i int, k KeyboardKey) bool) {
+	aligned := len(f.keyIME) == len(f.keys)
+	outK, outIME, copied := f.keys, f.keyIME, false
+	var stepsCopied bool
+	removedBefore := make([]int, len(f.imeSteps))
+	for i, k := range f.keys {
+		taken := drop(i, k)
+		if taken {
+			if !copied {
+				outK = slices.Clone(f.keys[:i])
+				if aligned {
+					outIME = slices.Clone(f.keyIME[:i])
+				}
+				copied = true
+			}
+			if len(f.imeSteps) > 0 {
+				if !stepsCopied {
+					f.imeSteps = slices.Clone(f.imeSteps)
+					stepsCopied = true
+				}
+				for s := range f.imeSteps {
+					if f.imeSteps[s].keysBefore > i {
+						removedBefore[s]++
+					}
+				}
+			}
+		} else if copied {
+			outK = append(outK, k)
+			if aligned {
+				outIME = append(outIME, f.keyIME[i])
+			}
+		}
+	}
+	if copied {
+		f.keys = outK
+		if aligned {
+			f.keyIME = outIME
+		}
+		for s := range f.imeSteps {
+			f.imeSteps[s].keysBefore -= removedBefore[s]
+		}
+	}
 }
 
 // inputState routes frameInput to the regions painted last frame. A pressed
@@ -361,13 +439,13 @@ func (in *inputState) dispatch(f frameInput) {
 	if len(f.drop) > 0 {
 		in.dispatchDrop(f)
 	}
-	if i := slices.Index(f.keys, KeyEscape); i >= 0 && in.cancelAppDrag() {
-		f.keys = slices.Delete(slices.Clone(f.keys), i, i+1)
-		if len(f.keyIME) > i {
-			f.keyIME = slices.Delete(slices.Clone(f.keyIME), i, i+1)
+	for i, k := range f.keys {
+		if k == KeyEscape && !f.isKeyIME(i) && in.cancelAppDrag() {
+			f.deleteKeyAt(i)
+			break
 		}
 	}
-	f.keys, f.keyIME = in.consumeBindingsWith(f.keys, f.keyIME, f.mods)
+	in.consumeBindingsFrame(&f)
 	in.dispatchKeys(f)
 	in.applyPendingFocus()
 }
@@ -623,6 +701,10 @@ func (in *inputState) dispatchKeys(f frameInput) {
 	in.focused = in.focusSlot.keep(cur)
 	// A rebuild may have painted the focused widget under other regions.
 	in.updateFocusWithin(cur)
+	if len(f.imeSteps) > 0 {
+		in.dispatchSegmentedKeys(cur, f)
+		return
+	}
 	if th, ok := cur.key.(TickHandler); ok {
 		handled := th.HandleTick()
 		if len(f.keyIME) == len(f.keys) {
@@ -666,6 +748,97 @@ func (in *inputState) dispatchKeys(f frameInput) {
 	}
 	releaseKeys(cur.key, f)
 	in.afterFocused(f, cur.key, claimedMask, claimedExtra)
+}
+
+// dispatchSegmentedKeys interleaves IME ticks and non-IME key presses in exact
+// arrival order when a frame captured IME events after unconsumed keys.
+func (in *inputState) dispatchSegmentedKeys(cur *hitRegion, f frameInput) {
+	aligned := len(f.keyIME) == len(f.keys)
+	var dispatchedKeys []KeyboardKey
+	var claimedMask uint64
+	var claimedExtra []bool
+
+	runSegment := func(keys []KeyboardKey, keyIME []bool, segText string) {
+		if cur == nil {
+			return
+		}
+		if th, ok := cur.key.(TickHandler); ok {
+			handled := th.HandleTick()
+			if aligned {
+				if handled {
+					segText = ""
+				}
+				keys = filterNonIMEKeys(keys, keyIME)
+			} else if handled {
+				keys = nil
+				segText = ""
+			}
+		}
+		if segText != "" {
+			cur.key.HandleKey(KeyEvent{Kind: KeyText, Text: segText})
+		}
+		c, hasClaimer := cur.key.(ChordClaimer)
+		for _, k := range keys {
+			idx := len(dispatchedKeys)
+			dispatchedKeys = append(dispatchedKeys, k)
+			if hasClaimer && c.ClaimsChord(KeyEvent{Kind: KeyPress, Key: k, Mods: f.mods}) {
+				if idx < 64 {
+					claimedMask |= 1 << idx
+				} else {
+					if claimedExtra == nil {
+						claimedExtra = make([]bool, len(f.keys))
+					}
+					for len(claimedExtra) <= idx {
+						claimedExtra = append(claimedExtra, false)
+					}
+					claimedExtra[idx] = true
+				}
+			}
+			cur.key.HandleKey(KeyEvent{Kind: KeyPress, Key: k, Mods: f.mods})
+		}
+	}
+
+	firstCut := min(max(f.imeSteps[0].keysBefore, 0), len(f.keys))
+	var firstIME []bool
+	if aligned {
+		firstIME = f.keyIME[:firstCut]
+	}
+	runSegment(f.keys[:firstCut], firstIME, f.text)
+
+	for si, step := range f.imeSteps {
+		var segText string
+		for _, ev := range step.events {
+			if !ime.HandleEvent(ev) {
+				if te, ok := ev.(ggwd.TextEvent); ok {
+					segText += te.Text
+				}
+			}
+		}
+		if in.focused == nil {
+			cur = nil
+		} else if next := in.findKeyRegion(in.focused); next != nil {
+			cur = next
+			in.focused = in.focusSlot.keep(cur)
+		}
+		lo := min(max(step.keysBefore, 0), len(f.keys))
+		hi := len(f.keys)
+		if si+1 < len(f.imeSteps) {
+			hi = min(max(f.imeSteps[si+1].keysBefore, lo), len(f.keys))
+		}
+		var segIME []bool
+		if aligned {
+			segIME = f.keyIME[lo:hi]
+		}
+		runSegment(f.keys[lo:hi], segIME, segText)
+	}
+
+	var finalKey KeyHandler
+	if cur != nil {
+		finalKey = cur.key
+		releaseKeys(finalKey, f)
+	}
+	f.keys = dispatchedKeys
+	in.afterFocused(f, finalKey, claimedMask, claimedExtra)
 }
 
 // releaseKeys tells h of the keys let go of this frame, after the frame's

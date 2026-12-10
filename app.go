@@ -679,11 +679,11 @@ var appRunning atomic.Bool
 // runs on.
 var runningApp atomic.Pointer[App]
 
-// OnQuitRequest registers fn to run when the user asks the app to quit, as
-// with ⌘Q or the Dock's Quit, before every window's OnCloseRequest handlers
-// are asked: how an app whose window hides on its close button, to live on
-// in the tray, tells a quit from that button. fn runs on the UI thread.
-// Only macOS reports a quit.
+// OnQuitRequest registers fn to run when the user or OS asks the app to quit
+// (⌘Q or the Dock's Quit on macOS; WM_QUIT or WM_ENDSESSION on Windows),
+// before every window's OnCloseRequest handlers are asked: how an app whose
+// window hides on its close button, to live on in the tray, tells a quit from
+// that button. fn runs on the UI thread.
 func (a *App) OnQuitRequest(fn func()) { a.quitAsked = append(a.quitAsked, fn) }
 
 // OnReopen registers fn to run when the user opens the running app again,

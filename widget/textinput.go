@@ -145,11 +145,12 @@ func TextInput(value ggui.Binding[string]) *TextInputWidget {
 	o := &imeOwner{t: t}
 	t.imeFor = o
 	t.ime = ggui.NewIME(ggui.IMEHandler{
-		Session:     func() (image.Rectangle, string, string) { return o.t.imeSession() },
-		Composition: func(text string, caret int) { o.t.imeComposition(text, caret) },
-		Commit:      func(text string) { o.t.imeCommit(text) },
-		Replace:     func(before, text, after string) { o.t.imeReplace(before, text, after) },
-		End:         func() { o.t.Interactive.Focused = false },
+		Session:            func() (image.Rectangle, string, string) { return o.t.imeSession() },
+		Composition:        func(text string, caret int) { o.t.imeComposition(text, caret) },
+		ReplaceComposition: func(before, text, after string, caret int) { o.t.imeReplaceComposition(before, text, after, caret) },
+		Commit:             func(text string) { o.t.imeCommit(text) },
+		Replace:            func(before, text, after string) { o.t.imeReplace(before, text, after) },
+		End:                func() { o.t.Interactive.Focused = false },
 	})
 	t.layout.Face = func() text.Face { return t.face(t.measureScale()) }
 	t.layout.Style = func() paragraph.Style { return t.bidiStyle() }

@@ -1697,3 +1697,111 @@ func TestWindowHandleTracksPerKeyIMEConsumption(t *testing.T) {
 		t.Fatalf("compose+enter keyIME = %v, want [true false]", f.keyIME)
 	}
 }
+
+func TestWindowHandlePreservesUnrelatedNonIMEKeysBeforeStandaloneTextEvent(t *testing.T) {
+	nw := new(ggwd.Window)
+	defer ime.CloseWindow(nw)
+	w := &Window{}
+
+	// 1. Standalone TextEvent (X11 keycode==0 / Wayland done / Windows VK_PACKET)
+	// arriving after KeyBackspace must NOT mark KeyBackspace as IME-consumed.
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyBackspace, Pressed: true})
+	_ = w.handle(ggwd.TextEvent{Window: nw, Text: "한"})
+	f := w.takeInput()
+	if !slices.Equal(f.keys, []KeyboardKey{KeyBackspace}) {
+		t.Fatalf("keys = %v, want [Backspace]", f.keys)
+	}
+	if !slices.Equal(f.keyIME, []bool{false}) {
+		t.Fatalf("keyIME = %v, want [false] so Backspace is not dropped", f.keyIME)
+	}
+
+	// 2. Cmd/Meta+A followed by a spurious TextEvent("a") (browser/remote chord)
+	// must NOT mark KeyA as IME-consumed.
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyA, Pressed: true, Modifiers: Mods{Meta: true}})
+	_ = w.handle(ggwd.TextEvent{Window: nw, Text: "a"})
+	f = w.takeInput()
+	if !slices.Equal(f.keyIME, []bool{false}) {
+		t.Fatalf("Cmd+A keyIME = %v, want [false]", f.keyIME)
+	}
+
+	// 3. KeyA press + release before standalone TextEvent("가") must NOT clobber KeyA.
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyA, Pressed: true})
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyA, Pressed: false})
+	_ = w.handle(ggwd.TextEvent{Window: nw, Text: "가"})
+	f = w.takeInput()
+	if !slices.Equal(f.keyIME, []bool{false}) {
+		t.Fatalf("released KeyA keyIME = %v, want [false]", f.keyIME)
+	}
+}
+
+type orderedInputRecorder struct {
+	events []string
+	onTick func() bool
+}
+
+func (r *orderedInputRecorder) HandleTick() bool {
+	if r.onTick != nil {
+		return r.onTick()
+	}
+	return false
+}
+
+func (r *orderedInputRecorder) HandleKey(ev KeyEvent) {
+	switch ev.Kind {
+	case KeyPress:
+		switch ev.Key {
+		case KeyBackspace:
+			r.events = append(r.events, "key:backspace")
+		case KeyEnter:
+			r.events = append(r.events, "key:enter")
+		default:
+			r.events = append(r.events, "key:other")
+		}
+	case KeyText:
+		r.events = append(r.events, "text:"+ev.Text)
+	}
+}
+
+func TestWindowSameFrameBackspaceBeforeTextEventExecutesInOrder(t *testing.T) {
+	nw := new(ggwd.Window)
+	defer ime.CloseWindow(nw)
+	w := &Window{}
+
+	// Same frame: Backspace -> TextEvent("매") -> Enter -> TextEvent("ㅇ")
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyBackspace, Pressed: true})
+	_ = w.handle(ggwd.TextEvent{Window: nw, Text: "매"})
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyEnter, Pressed: true})
+	_ = w.handle(ggwd.TextEvent{Window: nw, Text: "ㅇ"})
+
+	f := w.takeInput()
+	rec := &orderedInputRecorder{}
+	r := Rct(Pt(0, 0), Sz(100, 40))
+	var in inputState
+	in.setRegions([]hitRegion{{rect: r, full: r, key: rec}}, nil, regionIndex{})
+	in.setFocus(&in.regions[0])
+
+	in.dispatch(f)
+	want := []string{"key:backspace", "text:매", "key:enter", "text:ㅇ"}
+	if !slices.Equal(rec.events, want) {
+		t.Fatalf("chronological events = %v, want %v", rec.events, want)
+	}
+}
+
+func TestIMEConsumedTabDoesNotMoveFocus(t *testing.T) {
+	r1 := Rct(Pt(0, 0), Sz(100, 40))
+	r2 := Rct(Pt(0, 50), Sz(100, 40))
+	h1 := &fakeTickHandler{handled: true}
+	h2 := &fakeTickHandler{}
+	var in inputState
+	in.setRegions([]hitRegion{{rect: r1, full: r1, key: h1}, {rect: r2, full: r2, key: h2}}, nil, regionIndex{})
+	in.setFocus(&in.regions[0])
+
+	// KeyTab consumed by IME candidate navigation must NOT move focus to h2.
+	in.dispatch(frameInput{
+		keys:   []KeyboardKey{KeyTab},
+		keyIME: []bool{true},
+	})
+	if in.focused == nil || in.focused.key != h1 {
+		t.Fatalf("IME-consumed Tab moved focus away from h1")
+	}
+}

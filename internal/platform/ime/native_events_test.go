@@ -103,14 +103,17 @@ func TestNativeTargetWithoutEditorDoesNotConsumeText(t *testing.T) {
 }
 
 type fakeTextInputWindow struct {
-	scale   float64
-	rects   [][4]float64
-	enabled bool
+	scale    float64
+	rects    [][4]float64
+	contexts [][2]string
+	enabled  bool
 }
 
-func (f *fakeTextInputWindow) DeviceScaleFactor() float64         { return f.scale }
-func (f *fakeTextInputWindow) SetTextInputContext(string, string) {}
-func (f *fakeTextInputWindow) SetTextInputEnabled(on bool)        { f.enabled = on }
+func (f *fakeTextInputWindow) DeviceScaleFactor() float64 { return f.scale }
+func (f *fakeTextInputWindow) SetTextInputContext(before, after string) {
+	f.contexts = append(f.contexts, [2]string{before, after})
+}
+func (f *fakeTextInputWindow) SetTextInputEnabled(on bool) { f.enabled = on }
 func (f *fakeTextInputWindow) SetTextInputRect(x, y, w, h float64) {
 	f.rects = append(f.rects, [4]float64{x, y, w, h})
 }
@@ -310,5 +313,98 @@ func TestComposerPassthroughCommitThenCompositionInSameFrameIsHandled(t *testing
 	}
 	if preedit != "ㄴ" || !Composing() {
 		t.Fatalf("preedit=%q Composing()=%v, want \"ㄴ\" and true", preedit, Composing())
+	}
+}
+
+func TestSetContextResendsAfterNativeCommitMutatesContext(t *testing.T) {
+	nw := new(ggwd.Window)
+	defer delete(windowInputs, nw)
+	win := &fakeTextInputWindow{scale: 1}
+	ti := inputFor(nw)
+	ti.impl.window = win
+	useTextInput(t, ti)
+
+	bounds := image.Rect(0, 0, 1, 16)
+	ti.impl.Start(bounds, "abc", "")
+	if len(win.contexts) != 1 || win.contexts[0] != [2]string{"abc", ""} {
+		t.Fatalf("initial contexts = %v", win.contexts)
+	}
+
+	// Steady tick with identical context must not re-send.
+	ti.impl.setContext("abc", "")
+	if len(win.contexts) != 1 {
+		t.Fatalf("steady setContext sent %d calls, want 1", len(win.contexts))
+	}
+
+	// Native TextEvent mutates native before="abcd", but editor Filter rejects "d"
+	// so the next Start still passes ("abc", ""). setContext MUST resync native.
+	HandleEvent(ggwd.TextEvent{Window: nw, Text: "d"})
+	ti.impl.Start(bounds, "abc", "")
+	if len(win.contexts) != 2 || win.contexts[1] != [2]string{"abc", ""} {
+		t.Fatalf("post-rejected-commit contexts = %v, want 2 calls ending in [abc \"\"]", win.contexts)
+	}
+}
+
+func TestCompositionReplacementUpdatesSessionSurroundingText(t *testing.T) {
+	nw := new(ggwd.Window)
+	defer delete(windowInputs, nw)
+	win := &fakeTextInputWindow{scale: 1}
+	ti := inputFor(nw)
+	ti.impl.window = win
+	useTextInput(t, ti)
+
+	var gotReplaced bool
+	var gotBefore, gotComp, gotAfter string
+	var commits []*Commit
+	c := &Composer{
+		OnNewSession: func() *SessionOptions {
+			return &SessionOptions{
+				CaretBounds:     image.Rect(0, 0, 1, 16),
+				TextBeforeCaret: "가ㅁ",
+				TextAfterCaret:  "다",
+			}
+		},
+		OnComposition: func(comp *Composition) {
+			if comp.IsSurroundingTextReplaced() {
+				gotReplaced = true
+				gotBefore, gotAfter = comp.SurroundingText()
+			}
+			gotComp = comp.Text()
+		},
+		OnCommit: func(cm *Commit) {
+			commits = append(commits, cm)
+		},
+	}
+
+	if _, err := c.Update(); err != nil {
+		t.Fatal(err)
+	}
+
+	// setMarkedText("매", replacementRange={-3, 0}) replaces "ㅁ" before caret.
+	HandleEvent(ggwd.CompositionEvent{
+		Window:      nw,
+		Text:        "매",
+		Start:       3,
+		End:         3,
+		Replacement: &ggwd.TextRange{Start: -3, End: 0},
+	})
+	if _, err := c.Update(); err != nil {
+		t.Fatal(err)
+	}
+	if !gotReplaced || gotBefore != "가" || gotComp != "매" || gotAfter != "다" {
+		t.Fatalf("composition replacement = (replaced=%v before=%q comp=%q after=%q), want (true, \"가\", \"매\", \"다\")",
+			gotReplaced, gotBefore, gotComp, gotAfter)
+	}
+
+	// Subsequent commit with no further replacement commits cleanly against the rebased session.
+	HandleEvent(ggwd.TextEvent{Window: nw, Text: "맥"})
+	if _, err := c.Update(); err != nil {
+		t.Fatal(err)
+	}
+	if len(commits) != 1 || commits[0].Text() != "맥" {
+		t.Fatalf("commits = %+v", commits)
+	}
+	if b, a := commits[0].IsSurroundingTextReplaced(); b || a {
+		t.Fatalf("unexpected secondary replacement on plain commit after rebased composition")
 	}
 }

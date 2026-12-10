@@ -2442,3 +2442,35 @@ func TestNoWrapHorizontalScrollFollowsCaretAndWheel(t *testing.T) {
 		t.Fatalf("scrollX at start of line = %v, want 0", w.scrollX)
 	}
 }
+
+func TestTextInputReplaceCompositionWithoutPrematureSignalWrite(t *testing.T) {
+	useFakeIME(t)
+	val := ggui.State("가ㅁ다")
+	var changes []string
+	w := TextInput(val).OnChange(func(s string) { changes = append(changes, s) })
+	w.ed.MoveTo(len("가ㅁ"), false)
+	w.imeSession()
+
+	// Replace committed "ㅁ" before caret with marked preedit "매".
+	w.imeReplaceComposition("가", "매", "다", len("매"))
+	if got := val.Get(); got != "가ㅁ다" {
+		t.Fatalf("signal mutated during uncommitted ReplaceComposition: %q, want \"가ㅁ다\"", got)
+	}
+	if len(changes) != 0 {
+		t.Fatalf("OnChange fired during uncommitted ReplaceComposition: %v", changes)
+	}
+	st := w.EditingState()
+	if st.Text != "가매다" || !st.Composing {
+		t.Fatalf("EditingState = %+v, want displayed \"가매다\" composing=true", st)
+	}
+
+	// Committing "맥" replaces the selected "ㅁ" atomically in one edit.
+	w.imeComposition("", 0)
+	w.imeCommit("맥")
+	if got := val.Get(); got != "가맥다" {
+		t.Fatalf("after commit val = %q, want \"가맥다\"", got)
+	}
+	if !slices.Equal(changes, []string{"가맥다"}) {
+		t.Fatalf("OnChange history = %v, want [\"가맥다\"]", changes)
+	}
+}

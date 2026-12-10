@@ -6,8 +6,8 @@ package ime
 
 import "github.com/ironpark/ggwd/exp/textinput"
 
-// Rebase is a no-op in the browser, whose text area holds the text itself.
-func Rebase(*Composer, string, string) {}
+// Rebase syncs the active session and hidden textarea with new surrounding text.
+func Rebase(c *Composer, before, after string) { textinput.Rebase(c, before, after) }
 
 type (
 	Composer       = textinput.Composer

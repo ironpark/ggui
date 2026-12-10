@@ -2,6 +2,7 @@ package widget
 
 import (
 	"image"
+	"strings"
 
 	"github.com/ironpark/ggui"
 )
@@ -43,6 +44,29 @@ func (t *TextInputWidget) imeComposition(text string, caret int) {
 	if changed && t.multiline {
 		ggui.Invalidate(t.env)
 	}
+}
+
+// imeReplaceComposition selects the surrounding-text span replaced by a marked
+// composition so the preedit renders in place without mutating ed.Text or
+// firing reactive value writes until commit.
+func (t *TextInputWidget) imeReplaceComposition(before, text, after string, caret int) {
+	start, end := t.ed.Snap(t.imeStart), t.ed.Snap(t.imeEnd)
+	if start > end {
+		start, end = end, start
+	}
+	window := t.ed.Text[start:end]
+	if len(before)+len(after) <= len(window) && strings.HasPrefix(window, before) && strings.HasSuffix(window, after) {
+		lo := t.ed.Snap(start + len(before))
+		hi := t.ed.Snap(end - len(after))
+		t.ed.Anchor, t.ed.Caret = lo, max(lo, hi)
+	} else {
+		t.ed.Anchor, t.ed.Caret = start, end
+		t.ed.Replace(before + after)
+		t.ed.MoveTo(start+len(before), false)
+		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
+		t.commit()
+	}
+	t.imeComposition(text, caret)
 }
 
 // imeCommit inserts committed text in place of the selection.
