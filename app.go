@@ -27,19 +27,21 @@ import (
 type App struct {
 	*Window // the main window, the one New opened
 
-	mu         sync.Mutex // guards windows, which Quit reads from any goroutine
-	windows    []*Window  // open or waiting for Run, in the order they were made
-	running    bool       // the engine is running, so native windows may be made
-	quit       atomic.Bool
-	focus      atomic.Pointer[Window] // the window that last had the focus; read by native menus
-	menu       *menuSet               // the menu bar's
-	trays      []*Tray
-	toTray     []*Window // the windows HideToTray hid, for ShowFromTray
-	nextTray   int
-	quitAsked  []func()         // OnQuitRequest's
-	reopened   []func()         // OnReopen's
-	actions    map[int]MenuItem // every menu action installed, by id
-	nextAction int
+	mu               sync.Mutex // guards windows, which Quit reads from any goroutine
+	windows          []*Window  // open or waiting for Run, in the order they were made
+	running          bool       // the engine is running, so native windows may be made
+	quit             atomic.Bool
+	focus            atomic.Pointer[Window] // the window that last had the focus; read by native menus
+	menu             *menuSet               // the menu bar's
+	trays            []*Tray
+	toTray           []*Window // the windows HideToTray hid, for ShowFromTray
+	keepDockInTray   bool      // SetHideDockInTray(false) keeps the macOS Dock icon visible
+	dockHiddenByTray bool      // HideToTray hid the macOS Dock icon and ShowFromTray should restore it
+	nextTray         int
+	quitAsked        []func()         // OnQuitRequest's
+	reopened         []func()         // OnReopen's
+	actions          map[int]MenuItem // every menu action installed, by id
+	nextAction       int
 
 	releaseInstance func() // gives up SingleInstance's claim
 
@@ -715,10 +717,32 @@ func SetDockIcon(visible bool) {
 	}
 }
 
-// HideToTray hides every window the app shows and takes the app out of the
-// Dock, so that it lives on in its tray icon alone; ShowFromTray brings
-// those windows back. It is what a tray app's close button does in place
-// of closing, and the windows keep everything they built:
+// Injectable hooks for tray hide/show tests.
+var (
+	setDockIconForTray    = SetDockIcon
+	restoreWindowFromTray = (*Window).Restore
+)
+
+// SetHideDockInTray controls whether HideToTray hides the application's macOS
+// Dock icon (and ShowFromTray restores it). By default hide is true, matching
+// a menu-bar-only tray app. Set hide to false when the app should remain in
+// the Dock while its windows are hidden to the tray. If the Dock icon is
+// currently hidden by HideToTray, calling SetHideDockInTray(false) restores it
+// immediately. Call it before Run or on the UI thread. Only macOS has a Dock.
+func (a *App) SetHideDockInTray(hide bool) *App {
+	a.keepDockInTray = !hide
+	if !hide && a.dockHiddenByTray {
+		a.dockHiddenByTray = false
+		setDockIconForTray(true)
+	}
+	return a
+}
+
+// HideToTray hides every window the app shows and, unless
+// SetHideDockInTray(false) was set, takes the app out of the Dock so that it
+// lives on in its tray icon alone; ShowFromTray brings those windows back. It
+// is what a tray app's close button does in place of closing, and the windows
+// keep everything they built:
 //
 //	app.OnCloseRequest(func() bool { app.HideToTray(); return false })
 //	app.OnReopen(app.ShowFromTray)
@@ -739,15 +763,22 @@ func (a *App) HideToTray() {
 			w.Hide()
 		}
 	}
-	SetDockIcon(false)
+	if !a.keepDockInTray {
+		a.dockHiddenByTray = true
+		setDockIconForTray(false)
+	}
 }
 
-// ShowFromTray undoes HideToTray: it puts the app back in the Dock, shows
-// the windows HideToTray hid that are still open, or else the window that
-// last had the focus, and brings the app forward with the focus in the window
-// that had it last. Call it on the UI thread.
+// ShowFromTray undoes HideToTray: it puts the app back in the Dock (when
+// HideToTray hid it or Dock hiding is enabled), shows the windows HideToTray
+// hid that are still open — restoring any that were minimized — or else the
+// window that last had the focus, and brings the app forward with the focus in
+// the window that had it last. Call it on the UI thread.
 func (a *App) ShowFromTray() {
-	SetDockIcon(true)
+	if !a.keepDockInTray || a.dockHiddenByTray {
+		a.dockHiddenByTray = false
+		setDockIconForTray(true)
+	}
 	shown := slices.DeleteFunc(a.toTray, (*Window).Closed)
 	a.toTray = nil
 	if len(shown) == 0 {
@@ -761,6 +792,9 @@ func (a *App) ShowFromTray() {
 	focus := shown[0]
 	for _, w := range shown {
 		w.Show()
+		if Untrack(w.state.Get) == WindowMinimized {
+			restoreWindowFromTray(w)
+		}
 		if w == a.focus.Load() {
 			focus = w
 		}

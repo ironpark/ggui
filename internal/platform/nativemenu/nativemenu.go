@@ -34,8 +34,9 @@ type Tray struct {
 	Template bool
 	Title    string
 	Tooltip  string
-	// Menu opens when the icon is clicked. Without one, a click is the
-	// action ClickID.
+	// Menu opens when the icon is clicked (on Windows, on right-click, and on
+	// left-click when ClickID is 0). ClickID runs on primary click (on Windows,
+	// alongside Menu; on macOS, when Menu is empty).
 	Menu    []Item
 	ClickID int
 }

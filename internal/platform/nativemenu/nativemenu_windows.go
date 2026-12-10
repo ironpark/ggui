@@ -4,6 +4,7 @@ package nativemenu
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -40,6 +41,7 @@ var (
 	procDestroyMenu            = win32.User32.NewProc("DestroyMenu")
 	procSetForegroundWindow    = win32.User32.NewProc("SetForegroundWindow")
 	procPostMessageW           = win32.User32.NewProc("PostMessageW")
+	procGetCursorPos           = win32.User32.NewProc("GetCursorPos")
 	procGetSystemMetrics       = win32.User32.NewProc("GetSystemMetrics")
 	procGetSystemMetricsForDpi = win32.User32.NewProc("GetSystemMetricsForDpi")
 	procCreateIconIndirect     = win32.User32.NewProc("CreateIconIndirect")
@@ -75,6 +77,8 @@ const (
 	wmNull          = 0x0000
 	wmSettingChange = 0x001A
 	wmContextMenu   = 0x007B
+	wmLButtonUp     = 0x0202
+	wmRButtonUp     = 0x0205
 	wmDpiChanged    = 0x02E0
 	wmApp           = 0x8000
 
@@ -162,6 +166,19 @@ type iconInfo struct {
 	bmColor windows.Handle
 }
 
+type point struct {
+	x, y int32
+}
+
+// logTrayError writes Win32 tray failures to stderr (replaceable in tests).
+var logTrayError = func(op string, err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ggui: tray: %s failed: %v\n", op, err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "ggui: tray: %s failed\n", op)
+}
+
 var (
 	mu       sync.Mutex
 	onSelect func(id int)
@@ -189,6 +206,7 @@ type trayIcon struct {
 	cfg   Tray
 	icon  windows.Handle // the icon made from cfg.Icon; zero when shared
 	added bool           // whether the shell has it
+	v4    bool           // whether NIM_SETVERSION(NOTIFYICON_VERSION_4) succeeded
 }
 
 // Supported reports whether the platform shows Set's menus: Windows has no
@@ -345,10 +363,13 @@ func ensureWindow() bool {
 		className: class,
 	}
 	wc.size = uint32(unsafe.Sizeof(wc))
-	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-	h, _, _ := procCreateWindowExW.Call(wsExToolWindow, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(class)),
+	if atom, _, err := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); atom == 0 && err != windows.ERROR_CLASS_ALREADY_EXISTS {
+		logTrayError("RegisterClassExW", nonZeroWinErr(err))
+	}
+	h, _, err := procCreateWindowExW.Call(wsExToolWindow, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(class)),
 		wsPopup, 0, 0, 0, 0, 0, 0, instance, 0)
 	if h == 0 {
+		logTrayError("CreateWindowExW", nonZeroWinErr(err))
 		return false
 	}
 	name, _ := windows.UTF16PtrFromString("TaskbarCreated")
@@ -376,6 +397,7 @@ func installAtDPI(key int, s *trayIcon, dpi uint32) {
 	}
 	cfg := s.cfg
 	added := s.added
+	v4 := s.v4
 	w := hwnd
 	traysMu.Unlock()
 
@@ -399,18 +421,20 @@ func installAtDPI(key int, s *trayIcon, dpi uint32) {
 		icon:            icon,
 	}
 	nid.size = uint32(unsafe.Sizeof(nid))
-	tip := cfg.Tooltip
-	if tip == "" {
-		// The notification area shows no text beside an icon.
-		tip = cfg.Title
-	}
-	copy(nid.tip[:len(nid.tip)-1], windows.StringToUTF16(tip))
-	nid.tip[len(nid.tip)-1] = 0
+	copyUTF16Z(nid.tip[:], composeTrayTooltip(cfg.Tooltip, cfg.Title))
 	if !added || !notify(nimModify, &nid) {
-		added = notify(nimAdd, &nid)
-		if added {
+		var addErr error
+		added, addErr = notifyWithErr(nimAdd, &nid)
+		if !added {
+			v4 = false
+			logTrayError("Shell_NotifyIconW(NIM_ADD)", addErr)
+		} else {
 			nid.version = nifVersion4
-			notify(nimSetVersion, &nid)
+			var verErr error
+			v4, verErr = notifyWithErr(nimSetVersion, &nid)
+			if !v4 {
+				logTrayError("Shell_NotifyIconW(NIM_SETVERSION)", verErr)
+			}
 		}
 	}
 	var old windows.Handle
@@ -420,6 +444,7 @@ func installAtDPI(key int, s *trayIcon, dpi uint32) {
 		old = s.icon
 		s.icon = newIcon
 		s.added = added
+		s.v4 = v4
 	} else {
 		removed = true
 		old = newIcon
@@ -436,18 +461,151 @@ func installAtDPI(key int, s *trayIcon, dpi uint32) {
 }
 
 func notify(msg uintptr, nid *notifyIconData) bool {
-	r, _, _ := procShellNotifyIconW.Call(msg, uintptr(unsafe.Pointer(nid)))
-	return r != 0
+	ok, _ := notifyWithErr(msg, nid)
+	return ok
+}
+
+func notifyWithErr(msg uintptr, nid *notifyIconData) (bool, error) {
+	r, _, err := procShellNotifyIconW.Call(msg, uintptr(unsafe.Pointer(nid)))
+	if r != 0 {
+		return true, nil
+	}
+	return false, nonZeroWinErr(err)
+}
+
+func nonZeroWinErr(err error) error {
+	if err == nil || err == windows.ERROR_SUCCESS {
+		return nil
+	}
+	return err
+}
+
+// composeTrayTooltip combines Tooltip and Title for the Windows notification
+// area, which has no separate text slot beside the icon. When both are set and
+// distinct, it produces "Tooltip — Title".
+func composeTrayTooltip(tooltip, title string) string {
+	tooltip = strings.TrimSpace(tooltip)
+	title = strings.TrimSpace(title)
+	switch {
+	case tooltip == "":
+		return title
+	case title == "" || tooltip == title:
+		return tooltip
+	default:
+		return tooltip + " — " + title
+	}
+}
+
+// copyUTF16Z encodes s into dst as a NUL-terminated UTF-16 string without
+// leaving a trailing lone high surrogate when truncated.
+func copyUTF16Z(dst []uint16, s string) {
+	if len(dst) == 0 {
+		return
+	}
+	u16 := windows.StringToUTF16(s)
+	// Strip the trailing NUL from StringToUTF16 before bounding.
+	if len(u16) > 0 && u16[len(u16)-1] == 0 {
+		u16 = u16[:len(u16)-1]
+	}
+	maxUnits := len(dst) - 1
+	if len(u16) > maxUnits {
+		u16 = u16[:maxUnits]
+		if n := len(u16); n > 0 && u16[n-1] >= 0xD800 && u16[n-1] <= 0xDBFF {
+			u16 = u16[:n-1]
+		}
+	}
+	n := copy(dst, u16)
+	dst[n] = 0
+}
+
+type trayMessage struct {
+	key           int
+	event         uint32
+	x, y          int32
+	legacyFormat  bool
+	needCursorPos bool
+}
+
+// decodeTrayMessage unpacks a wmTray callback message in either
+// NOTIFYICON_VERSION_4 layout (HIWORD(lparam)=id, LOWORD(lparam)=event,
+// wparam=(x,y)) or legacy shell layout (wparam=id, lparam=mouse message).
+func decodeTrayMessage(wparam, lparam uintptr) trayMessage {
+	event := uint32(lparam & 0xFFFF)
+	if keyHi := int((lparam >> 16) & 0xFFFF); keyHi != 0 {
+		x := int32(int16(wparam & 0xFFFF))
+		y := int32(int16((wparam >> 16) & 0xFFFF))
+		return trayMessage{
+			key:           keyHi,
+			event:         event,
+			x:             x,
+			y:             y,
+			needCursorPos: x == 0 && y == 0,
+		}
+	}
+	return trayMessage{
+		key:           int(wparam),
+		event:         event,
+		legacyFormat:  true,
+		needCursorPos: true,
+	}
+}
+
+type trayAction int
+
+const (
+	trayActionNone trayAction = iota
+	trayActionClick
+	trayActionMenu
+)
+
+// resolveTrayAction decides whether a tray notification invokes ClickID, opens
+// the popup Menu, or is ignored. Left-click prefers ClickID when set and falls
+// back to Menu; right-click opens Menu. Legacy WM_LBUTTONUP/WM_RBUTTONUP
+// messages are only handled when allowLegacy is true so standard Windows
+// Explorer (which sends WM_*BUTTONUP followed by NIN_SELECT/WM_CONTEXTMENU
+// under NOTIFYICON_VERSION_4) never fires an action twice.
+func resolveTrayAction(event uint32, allowLegacy bool, hasMenu bool, clickID int) trayAction {
+	switch event {
+	case wmContextMenu:
+		if hasMenu {
+			return trayActionMenu
+		}
+	case wmRButtonUp:
+		if allowLegacy && hasMenu {
+			return trayActionMenu
+		}
+	case ninSelect, ninKeySelect:
+		if clickID != 0 {
+			return trayActionClick
+		}
+		if hasMenu {
+			return trayActionMenu
+		}
+	case wmLButtonUp:
+		if !allowLegacy {
+			return trayActionNone
+		}
+		if clickID != 0 {
+			return trayActionClick
+		}
+		if hasMenu {
+			return trayActionMenu
+		}
+	}
+	return trayActionNone
+}
+
+func cursorPos() (int32, int32, bool) {
+	var pt point
+	r, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	return pt.x, pt.y, r != 0
 }
 
 // wndProc is the hidden window's procedure. It runs on the main thread.
 func wndProc(wnd windows.HWND, msg uint32, wparam, lparam uintptr) uintptr {
 	switch {
 	case msg == wmTray:
-		key := int(lparam >> 16 & 0xFFFF)
-		event := uint32(lparam & 0xFFFF)
-		x, y := int32(int16(wparam&0xFFFF)), int32(int16(wparam>>16&0xFFFF))
-		clicked(key, event, x, y)
+		clicked(decodeTrayMessage(wparam, lparam))
 		return 0
 	case msg == taskbarCreated && taskbarCreated != 0:
 		// Explorer restarted, and its tray with no icon of ours.
@@ -455,6 +613,7 @@ func wndProc(wnd windows.HWND, msg uint32, wparam, lparam uintptr) uintptr {
 		entries := make([]trayEntry, 0, len(trays))
 		for key, s := range trays {
 			s.added = false
+			s.v4 = false
 			entries = append(entries, trayEntry{key: key, s: s})
 		}
 		traysMu.Unlock()
@@ -501,29 +660,34 @@ func wndProc(wnd windows.HWND, msg uint32, wparam, lparam uintptr) uintptr {
 	return r
 }
 
-// clicked answers an event about the icon named key: a menu opens on a
-// click of either button, as the menu bar's does on macOS; an icon without
-// one runs its action on the primary button or the Enter key.
-func clicked(key int, event uint32, x, y int32) {
+// clicked answers an event about the icon named msg.key: primary clicks run
+// ClickID when set (falling back to Menu), and right-clicks open Menu.
+func clicked(msg trayMessage) {
 	traysMu.Lock()
-	s := trays[key]
+	s := trays[msg.key]
 	if s == nil {
 		traysMu.Unlock()
 		return
 	}
 	menu := s.cfg.Menu
 	clickID := s.cfg.ClickID
+	allowLegacy := !s.v4 || msg.legacyFormat
 	traysMu.Unlock()
-	switch event {
-	case ninSelect, ninKeySelect, wmContextMenu:
+	action := resolveTrayAction(msg.event, allowLegacy, len(menu) > 0, clickID)
+	var id int
+	switch action {
+	case trayActionClick:
+		id = clickID
+	case trayActionMenu:
+		x, y := msg.x, msg.y
+		if msg.needCursorPos {
+			if cx, cy, ok := cursorPos(); ok {
+				x, y = cx, cy
+			}
+		}
+		id = track(menu, x, y)
 	default:
 		return
-	}
-	var id int
-	if len(menu) > 0 {
-		id = track(menu, x, y)
-	} else if event != wmContextMenu {
-		id = clickID
 	}
 	if id == 0 {
 		return
@@ -716,13 +880,7 @@ func makeIcon(data []byte, template, light bool, size int) windows.Handle {
 	at := image.Rect((size-w)/2, (size-h)/2, (size-w)/2+w, (size-h)/2+h)
 	draw.CatmullRom.Scale(dst, at, src, sb, draw.Src, nil)
 	if template {
-		var ink uint8 = 0xFF
-		if light {
-			ink = 0
-		}
-		for i := 0; i < len(dst.Pix); i += 4 {
-			dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2] = ink, ink, ink
-		}
+		tintTemplateNRGBA(dst, light)
 	}
 
 	hdr := bitmapInfoHeader{width: int32(size), height: -int32(size), planes: 1, bitCount: 32, compression: biRGB}
@@ -749,6 +907,22 @@ func makeIcon(data []byte, template, light bool, size int) windows.Handle {
 	info := iconInfo{icon: 1, mask: windows.Handle(mask), bmColor: windows.Handle(color)}
 	icon, _, _ := procCreateIconIndirect.Call(uintptr(unsafe.Pointer(&info)))
 	return windows.Handle(icon)
+}
+
+// tintTemplateNRGBA tints a template icon monochrome from its alpha channel,
+// zeroing RGB on fully transparent pixels to avoid GDI/DWM white-halo artifacts.
+func tintTemplateNRGBA(dst *image.NRGBA, light bool) {
+	var ink uint8 = 0xFF
+	if light {
+		ink = 0
+	}
+	for i := 0; i < len(dst.Pix); i += 4 {
+		if dst.Pix[i+3] == 0 {
+			dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2] = 0, 0, 0
+			continue
+		}
+		dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2] = ink, ink, ink
+	}
 }
 
 // lightTaskbar reports whether the taskbar is drawn light, as Windows 10

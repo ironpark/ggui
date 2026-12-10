@@ -82,17 +82,31 @@ func TestTrayNumbersItsActionsApart(t *testing.T) {
 	defer a.Close()
 	a.SetMenu(Menu("File", MenuAction("Save", "cmd+s", func() {})))
 	clicks := 0
+	menuA := 0
 	tray := a.AddTray(TrayConfig{Title: "t", OnClick: func() { clicks++ }})
-	if len(tray.set.ids) != 1 || len(a.actions) != 2 {
-		t.Fatalf("tray ids %v, actions %d", tray.set.ids, len(a.actions))
+	if len(tray.set.ids) != 1 || len(a.actions) != 2 || tray.clickID == 0 {
+		t.Fatalf("tray ids %v, actions %d, clickID %d", tray.set.ids, len(a.actions), tray.clickID)
 	}
-	a.runAction(tray.set.ids[0])
+	a.runAction(tray.clickID)
 	if clicks != 1 {
 		t.Fatal("the tray's click did not run")
 	}
-	tray.SetMenu(MenuAction("A", "", func() {}), MenuAction("B", "", func() {}))
-	if len(tray.set.ids) != 2 || len(a.actions) != 3 {
-		t.Fatalf("after SetMenu: tray ids %v, actions %d", tray.set.ids, len(a.actions))
+	// Adding a Menu preserves OnClick alongside the menu items (for Windows
+	// left-click + right-click coexistence) without putting OnClick in native Menu.
+	tray.SetMenu(MenuAction("A", "", func() { menuA++ }), MenuAction("B", "", func() {}))
+	if len(tray.set.ids) != 3 || len(tray.set.native) != 2 || len(a.actions) != 4 || tray.clickID == 0 {
+		t.Fatalf("after SetMenu: tray ids %v, native %d, actions %d, clickID %d",
+			tray.set.ids, len(tray.set.native), len(a.actions), tray.clickID)
+	}
+	a.runAction(tray.set.native[0].ID)
+	a.runAction(tray.clickID)
+	if menuA != 1 || clicks != 2 {
+		t.Fatalf("after menu + click: menuA=%d clicks=%d, want 1 and 2", menuA, clicks)
+	}
+	tray.SetOnClick(nil)
+	if len(tray.set.ids) != 2 || len(a.actions) != 3 || tray.clickID != 0 {
+		t.Fatalf("after SetOnClick(nil): tray ids %v, actions %d, clickID %d",
+			tray.set.ids, len(a.actions), tray.clickID)
 	}
 	a.SetMenu()
 	if len(a.actions) != 2 {

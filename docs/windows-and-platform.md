@@ -284,11 +284,13 @@ reports whether the platform supports tray icons, like `ggui.NativeMenuSupported
 
 On Windows the icon goes in the taskbar's notification area. A `Template` icon
 is drawn white on a dark taskbar and black on a light one, following the
-setting as it changes. The tray shows no text, so `Title` serves as the tooltip
-when `Tooltip` is empty, and a tray without an `Icon` shows the executable's.
-The menu opens on a click of either button; `OnClick` runs on the primary
-button or Enter. The icons come back if Explorer restarts. Under `ggui dev`'s
-remote viewer, tray icons are forwarded to the viewer on macOS and Windows.
+setting as it changes. The tray shows no text beside the icon, so when both
+`Tooltip` and `Title` are set and distinct, Windows composes them into the
+hover tooltip (`"Tooltip — Title"`), falling back to `Title` when `Tooltip` is
+empty; a tray without an `Icon` shows the executable's. Right-click opens
+`Menu`, while left-click (or Enter) runs `OnClick` when set and otherwise opens
+`Menu`. The icons come back if Explorer restarts. Under `ggui dev`'s remote
+viewer, tray icons are forwarded to the viewer on macOS and Windows.
 
 The app runs as long as a window is open, so an app that lives in the tray
 keeps its window and hides it rather than closing it:
@@ -298,8 +300,10 @@ app.OnCloseRequest(func() bool { app.Hide(); return false })
 ```
 
 `app.HideToTray()` does that for every window and, on macOS, takes the app out
-of the Dock and the ⌘-Tab switcher as well; `app.ShowFromTray()` puts it back,
-shows the windows `HideToTray` hid and brings the app forward:
+of the Dock and the ⌘-Tab switcher as well (call `app.SetHideDockInTray(false)`
+to keep the Dock icon visible); `app.ShowFromTray()` puts it back, shows the
+windows `HideToTray` hid (restoring any that were minimized) and brings the app
+forward:
 
 ```go
 app.OnCloseRequest(func() bool { app.HideToTray(); return false })

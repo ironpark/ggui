@@ -177,13 +177,7 @@ func (a *App) nativeItem(s *menuSet, m MenuItem) nativemenu.Item {
 		}
 		return it
 	}
-	if a.actions == nil {
-		a.actions = map[int]MenuItem{}
-	}
-	a.nextAction++
-	id := a.nextAction
-	a.actions[id] = m
-	s.ids = append(s.ids, id)
+	id := a.registerAction(s, m)
 	it := nativemenu.Item{Title: m.Label, ID: id, Enabled: true}
 	if m.Chord != "" {
 		c := MustChord(m.Chord)
@@ -199,6 +193,19 @@ func (a *App) nativeItem(s *menuSet, m MenuItem) nativemenu.Item {
 		Watch(m.Checked, func(on bool) { nativemenu.SetChecked(id, on) })
 	}
 	return it
+}
+
+// registerAction assigns a unique action id to m and records it in s so
+// release drops it together with the rest of the set.
+func (a *App) registerAction(s *menuSet, m MenuItem) int {
+	if a.actions == nil {
+		a.actions = map[int]MenuItem{}
+	}
+	a.nextAction++
+	id := a.nextAction
+	a.actions[id] = m
+	s.ids = append(s.ids, id)
+	return id
 }
 
 // menuSelected runs on the main thread when a native item is chosen, and
@@ -355,25 +362,30 @@ type TrayConfig struct {
 	Icon     image.Image
 	Template bool
 	// Title is text beside the icon, or in its place. Windows shows no
-	// text in the tray, and uses Title as the tooltip when Tooltip is
-	// empty.
+	// text beside a notification-area icon; when both Tooltip and Title
+	// are set and distinct, Windows composes them into the hover tooltip
+	// ("Tooltip — Title"), falling back to Title when Tooltip is empty.
 	Title   string
 	Tooltip string
-	// Menu opens when the icon is clicked; on Windows, with either button.
-	// Key equivalents are not shown in it.
+	// Menu opens when the icon is clicked: on macOS, on click; on Windows,
+	// on right-click (and on left-click when OnClick is nil). Key
+	// equivalents are not shown in it.
 	Menu []MenuItem
-	// OnClick runs when an icon with no Menu is clicked; on Windows, with
-	// the primary button or chosen with the keyboard.
+	// OnClick runs when the icon is clicked with the primary button or
+	// chosen with the keyboard. On Windows it works alongside Menu
+	// (left-click runs OnClick, right-click opens Menu); on macOS it runs
+	// when Menu is empty.
 	OnClick func()
 }
 
 // Tray is an icon App.AddTray put in the system tray.
 type Tray struct {
-	app  *App
-	key  int
-	cfg  TrayConfig
-	icon []byte   // cfg.Icon as PNG, made once per icon
-	set  *menuSet // the actions of the menu and the click
+	app     *App
+	key     int
+	cfg     TrayConfig
+	icon    []byte   // cfg.Icon as PNG, made once per icon
+	set     *menuSet // the actions of the menu and the click
+	clickID int      // action id for cfg.OnClick, or 0 when nil
 }
 
 // TraySupported reports whether AddTray's icons show, which is so on
@@ -432,6 +444,9 @@ func (t *Tray) SetIcon(icon image.Image, template bool) {
 // SetMenu replaces the menu the icon opens.
 func (t *Tray) SetMenu(items ...MenuItem) { t.cfg.Menu = items; t.install() }
 
+// SetOnClick replaces the primary-click handler; see TrayConfig.OnClick.
+func (t *Tray) SetOnClick(fn func()) { t.cfg.OnClick = fn; t.install() }
+
 // Remove takes the icon out of the tray.
 func (t *Tray) Remove() {
 	a := t.app
@@ -441,6 +456,7 @@ func (t *Tray) Remove() {
 	a.trays = slices.DeleteFunc(a.trays, func(o *Tray) bool { return o == t })
 	a.release(t.set)
 	t.set = nil
+	t.clickID = 0
 	// Even once Run has stopped: Windows keeps an icon its process did not
 	// take out, until the pointer passes over it.
 	nativemenu.RemoveTray(t.key)
@@ -464,16 +480,15 @@ func (t *Tray) install() {
 		return
 	}
 	a.release(t.set)
-	items := t.cfg.Menu
+	t.set = a.newMenuSet(t.cfg.Menu)
 	var click int
-	if len(items) == 0 && t.cfg.OnClick != nil {
-		// The click is an action of its own, numbered with the menu's.
-		items = []MenuItem{{Run: t.cfg.OnClick}}
+	if t.cfg.OnClick != nil {
+		// The click is an action of its own, numbered alongside any menu items
+		// so OnClick and Menu can coexist (on Windows, left-click runs OnClick
+		// while right-click opens Menu).
+		click = a.registerAction(t.set, MenuItem{Run: t.cfg.OnClick})
 	}
-	t.set = a.newMenuSet(items)
-	if len(t.cfg.Menu) == 0 && t.cfg.OnClick != nil {
-		click = t.set.ids[0]
-	}
+	t.clickID = click
 	if !a.running || !nativemenu.TraySupported() {
 		return
 	}
