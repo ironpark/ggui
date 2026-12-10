@@ -40,24 +40,25 @@ type Window struct {
 	touch  touchInput
 	cursor CursorShape
 
-	window         atomic.Pointer[ggwd.Window] // the native window, once open; read by Post from any goroutine
-	pending        frameInput                  // input gathered from events since the last frame
-	imeComposing   bool                        // whether the platform IME currently holds a preedit composition
-	pendingKeyOpen bool                        // whether the last pending key press can own subsequent IME events
-	pos            Point                       // the last known pointer position, in logical pixels
-	wakeTimer      *time.Timer
-	pacedStep      atomic.Int64           // last frame's shortest Paced period (ns), 0 when none/hidden
-	statsID        uint64                 // unique ID for framestats per-window idle tracking
-	keyboard       ggwd.Keyboard          // keys held, for Mods
-	touches        map[ggwd.TouchID]Point // touches in progress, in logical pixels
-	ax             a11ybridge.Bridge
-	semWanted      atomic.Bool  // a caller of Semantics reads the tree
-	performs       atomic.Int32 // PerformAction calls not yet carried out, which need a tree
-	dragOver       bool
-	closeAsked     bool // a close the OnCloseRequest handlers have yet to answer
-	dragAt         Point
-	seenGen        uint64            // layoutGen as endFrame or catchUp last left it
-	menuShortcuts  []*ShortcutHandle // the app menus' chords, where the menu bar does not run them
+	window               atomic.Pointer[ggwd.Window] // the native window, once open; read by Post from any goroutine
+	pending              frameInput                  // input gathered from events since the last frame
+	imeComposing         bool                        // whether the platform IME currently holds a preedit composition
+	pendingKeyDown       bool                        // whether a key press is the most recent pending input event
+	pendingKeyCanConsume bool                        // whether that key press can be consumed by subsequent IME events
+	pos                  Point                       // the last known pointer position, in logical pixels
+	wakeTimer            *time.Timer
+	pacedStep            atomic.Int64           // last frame's shortest Paced period (ns), 0 when none/hidden
+	statsID              uint64                 // unique ID for framestats per-window idle tracking
+	keyboard             ggwd.Keyboard          // keys held, for Mods
+	touches              map[ggwd.TouchID]Point // touches in progress, in logical pixels
+	ax                   a11ybridge.Bridge
+	semWanted            atomic.Bool  // a caller of Semantics reads the tree
+	performs             atomic.Int32 // PerformAction calls not yet carried out, which need a tree
+	dragOver             bool
+	closeAsked           bool // a close the OnCloseRequest handlers have yet to answer
+	dragAt               Point
+	seenGen              uint64            // layoutGen as endFrame or catchUp last left it
+	menuShortcuts        []*ShortcutHandle // the app menus' chords, where the menu bar does not run them
 
 	inspect      bool
 	inspectChord Chord          // parsed from cfg.Inspector; Key is zero for none
@@ -263,10 +264,11 @@ func (w *Window) handle(ev ggwd.Event) error {
 	case ggwd.CompositionEvent:
 		if ime.WindowEnabled(ev.Window) {
 			w.imeComposing = !ev.Done && ev.Text != ""
-			if w.pendingKeyOpen && len(w.pending.keyIME) > 0 {
+			if w.pendingKeyCanConsume && len(w.pending.keyIME) > 0 {
 				w.pending.keyIME[len(w.pending.keyIME)-1] = true
 			}
-			if deferIME, before := w.shouldDeferIME(); deferIME {
+			belongsToLastKey := w.pendingKeyCanConsume || (ev.Done && w.pendingKeyDown)
+			if deferIME, before := w.shouldDeferIME(belongsToLastKey); deferIME {
 				w.pending.appendIMEStep(before, ev)
 			} else {
 				ime.HandleEvent(ev)
@@ -276,10 +278,11 @@ func (w *Window) handle(ev ggwd.Event) error {
 		}
 		w.markDirty(dirtyEvent)
 	case ggwd.TextEvent:
-		if w.pendingKeyOpen && len(w.pending.keyIME) > 0 {
+		belongsToLastKey := (ev.Passthrough && w.pendingKeyDown) || (!ev.Passthrough && w.pendingKeyCanConsume)
+		if belongsToLastKey && len(w.pending.keyIME) > 0 {
 			w.pending.keyIME[len(w.pending.keyIME)-1] = !ev.Passthrough
 		}
-		if deferIME, before := w.shouldDeferIME(); deferIME {
+		if deferIME, before := w.shouldDeferIME(belongsToLastKey); deferIME {
 			if ime.WindowEnabled(ev.Window) {
 				w.imeComposing = false
 			}
@@ -324,39 +327,56 @@ func (w *Window) onKeyEvent(ev ggwd.KeyEvent) {
 		if w.cfg.Inspector != "" && (KeyEvent{Kind: KeyPress, Key: ev.Key, Mods: m}).Is(w.inspectChord) {
 			// The inspector's chord is the inspector's: the focused
 			// widget sees neither the press nor its repeats.
-			w.pendingKeyOpen = false
+			w.clearPendingKey()
 			if !ev.Repeat {
 				w.Inspector(!w.inspect)
 			}
 		} else {
 			w.pending.keys = append(w.pending.keys, ev.Key)
-			w.pending.keyIME = append(w.pending.keyIME, w.imeComposing)
-			w.pendingKeyOpen = w.imeComposing || canKeyStartIME(ev.Key, m)
+			keyIME := w.imeComposing && !m.Ctrl && !m.Meta
+			w.pending.keyIME = append(w.pending.keyIME, keyIME)
+			w.pendingKeyDown = true
+			w.pendingKeyCanConsume = keyIME || canKeyStartIME(ev.Key, m)
 		}
 	} else {
-		w.pendingKeyOpen = false
+		w.clearPendingKey()
 		w.pending.released = append(w.pending.released, ev.Key)
 	}
 	w.markDirty(dirtyEvent)
 }
 
+func (w *Window) clearPendingKey() {
+	w.pendingKeyDown = false
+	w.pendingKeyCanConsume = false
+}
+
 // shouldDeferIME reports whether an incoming IME event was preceded in this
 // frame by an unconsumed non-IME key press (or an earlier deferred IME step),
 // along with the index in pending.keys before which prior keys must run first.
-func (w *Window) shouldDeferIME() (bool, int) {
+func (w *Window) shouldDeferIME(belongsToLastKey bool) (bool, int) {
 	before := len(w.pending.keys)
-	if w.pendingKeyOpen && before > 0 {
+	if belongsToLastKey && before > 0 {
 		before--
 	}
-	if len(w.pending.imeSteps) > 0 {
-		return true, before
+	if n := len(w.pending.imeSteps); n > 0 {
+		return true, max(before, w.pending.imeSteps[n-1].keysBefore)
 	}
 	for i := 0; i < before; i++ {
-		if i < len(w.pending.keyIME) && !w.pending.keyIME[i] {
+		if i < len(w.pending.keyIME) && !w.pending.keyIME[i] && !isModifierKey(w.pending.keys[i]) {
 			return true, before
 		}
 	}
 	return false, before
+}
+
+func isModifierKey(k KeyboardKey) bool {
+	switch k {
+	case KeyShiftLeft, KeyShiftRight, KeyControlLeft, KeyControlRight,
+		KeyAltLeft, KeyAltRight, KeyMetaLeft, KeyMetaRight,
+		KeyShift, KeyControl, KeyAlt, KeyMeta:
+		return true
+	}
+	return false
 }
 
 // canKeyStartIME reports whether k with modifiers m can initiate text input or
@@ -365,7 +385,7 @@ func (w *Window) shouldDeferIME() (bool, int) {
 // on their own, so standalone IME commits arriving after them must not consume
 // them.
 func canKeyStartIME(k KeyboardKey, m Mods) bool {
-	if m.Ctrl || m.Meta {
+	if m.Ctrl || m.Meta || isModifierKey(k) {
 		return false
 	}
 	switch k {
@@ -374,10 +394,7 @@ func canKeyStartIME(k KeyboardKey, m Mods) bool {
 		KeyHome, KeyEnd, KeyPageUp, KeyPageDown,
 		KeyInsert, KeyCapsLock, KeyNumLock, KeyScrollLock, KeyPrintScreen, KeyPause, KeyContextMenu,
 		KeyF1, KeyF2, KeyF3, KeyF4, KeyF5, KeyF6, KeyF7, KeyF8, KeyF9, KeyF10, KeyF11, KeyF12,
-		KeyF13, KeyF14, KeyF15, KeyF16, KeyF17, KeyF18, KeyF19, KeyF20, KeyF21, KeyF22, KeyF23, KeyF24,
-		KeyShiftLeft, KeyShiftRight, KeyControlLeft, KeyControlRight,
-		KeyAltLeft, KeyAltRight, KeyMetaLeft, KeyMetaRight,
-		KeyShift, KeyControl, KeyAlt, KeyMeta:
+		KeyF13, KeyF14, KeyF15, KeyF16, KeyF17, KeyF18, KeyF19, KeyF20, KeyF21, KeyF22, KeyF23, KeyF24:
 		return false
 	}
 	return true
@@ -399,7 +416,7 @@ func (w *Window) onMouseMoveEvent(ev ggwd.MouseMoveEvent) {
 
 // onMouseButtonEvent notes a button going down or up for the next frame.
 func (w *Window) onMouseButtonEvent(ev ggwd.MouseButtonEvent) {
-	w.pendingKeyOpen = false
+	w.clearPendingKey()
 	w.pos = Pt(ev.X, ev.Y)
 	// A modifier pressed while another window had the focus reached
 	// no KeyEvent here; the click still sees it.
@@ -483,7 +500,7 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		// the native hooks first, while the window still exists.
 		w.release()
 	case ggwd.FocusEvent:
-		w.pendingKeyOpen = false
+		w.clearPendingKey()
 		if !ev.Focused {
 			// Releases are not reported while another window has the focus.
 			w.keyboard.Reset()
@@ -665,12 +682,17 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 		return nil
 	}
 	w.syncTextInput()
-	if wasTextEnabled && !ime.WindowEnabled(ev.Window) && w.hasFocusedTickHandler() {
-		// A focused editor closed its IME session during this frame's input
-		// (for example Confirm/Cancel on an active composition). Run one
-		// immediate frame so HandleTick reopens native text input instead of
-		// leaving it disabled until the next caret blink.
-		next = true
+	if wasTextEnabled && !ime.WindowEnabled(ev.Window) {
+		if th := w.focusedTickHandler(); th != nil {
+			// A focused editor closed its IME session during this frame's input
+			// (for example Confirm/Cancel on submit or clear). Reopen native
+			// text input right away so a keystroke arriving before the next
+			// frame still reaches the IME.
+			th.HandleTick()
+			if ime.WindowEnabled(ev.Window) {
+				w.syncTextInput()
+			}
+		}
 	}
 	w.imeComposing = ime.Composing()
 	// The regions just painted decide the cursor, so one a widget changed
@@ -729,19 +751,19 @@ func (w *Window) syncTextInput() {
 	ime.SetCaret(image.Rectangle{}, cur.rect.Empty())
 }
 
-func (w *Window) hasFocusedTickHandler() bool {
+func (w *Window) focusedTickHandler() TickHandler {
 	if w.input.focused == nil {
-		return false
+		return nil
 	}
 	cur := w.input.findKeyRegion(w.input.focused)
 	if cur == nil {
-		return false
+		return nil
 	}
 	if scope := w.input.activeScope(); scope != nil && !cur.inScope(scope) {
-		return false
+		return nil
 	}
-	_, ok := cur.key.(TickHandler)
-	return ok
+	th, _ := cur.key.(TickHandler)
+	return th
 }
 
 // paintTarget returns the image this frame paints into, and whether it
@@ -913,7 +935,7 @@ func (w *Window) dispatchInput(f frameInput) {
 func (w *Window) takeInput() frameInput {
 	f := w.pending
 	w.pending = frameInput{}
-	w.pendingKeyOpen = false
+	w.clearPendingKey()
 	f.pos = w.pos
 	// The union gathered from the frame's key presses, or the held keys
 	// alone when there were none.

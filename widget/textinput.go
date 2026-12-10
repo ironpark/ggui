@@ -167,9 +167,9 @@ func TextInput(value ggui.Binding[string]) *TextInputWidget {
 		if v == t.ed.Text {
 			return
 		}
-		if t.composition != "" {
+		if t.composition != "" || (v == "" && t.Focused()) {
 			t.imeReplaced = false
-			t.ime.Cancel() // the write replaces what was being composed
+			t.ime.Cancel() // the write replaces what was being composed or clears the field
 		}
 		// A caret at the end stays there, after a path appended or a
 		// message recalled into the field. Text loaded into an empty field
@@ -719,7 +719,7 @@ func (t *TextInputWidget) Adopt(prev any) {
 	if v := ggui.Untrack(t.value.Get); p.ed.Text != v {
 		// Written from outside meanwhile: what was composed was for text
 		// that is gone, as the binding's own effect drops it.
-		if t.composition != "" {
+		if t.composition != "" || (v == "" && t.Focused()) {
 			t.imeReplaced = false
 			t.ime.Cancel()
 		}

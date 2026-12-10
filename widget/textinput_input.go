@@ -199,11 +199,15 @@ func wordWise(m ggui.Mods) bool { return m.Alt || (m.Ctrl && !m.Meta) }
 func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 	switch k {
 	case ggui.KeyEnter, ggui.KeyNumpadEnter:
-		t.confirmComposition()
 		if t.multiline && !m.Cmd() {
+			t.confirmComposition()
 			t.ed.Replace("\n")
 			return true
 		}
+		// End the IME session on submit so platforms whose surrounding-text
+		// updates are a no-op (notably macOS TSM) flush and discard any
+		// buffered word or autocorrect state before the next input.
+		t.ime.Confirm()
 		if t.onSubmit != nil {
 			t.onSubmit(t.ed.Text)
 		}

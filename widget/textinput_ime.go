@@ -66,8 +66,10 @@ func (t *TextInputWidget) imeComposition(text string, caret int) {
 	}
 	changed := t.composition != text
 	t.composition, t.compCaret = text, caret
-	t.freeScroll = false
-	t.blink = ggui.Now()
+	if changed || text != "" {
+		t.freeScroll = false
+		t.blink = ggui.Now()
+	}
 	if changed && t.multiline {
 		ggui.Invalidate(t.env)
 	}

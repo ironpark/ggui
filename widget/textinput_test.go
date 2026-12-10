@@ -2562,3 +2562,68 @@ func TestTextInputReplaceCompositionClearedByBackspaceDeletesReplacedSpan(t *tes
 		t.Fatalf("Escape deleted replaced span: val = %q, want \"가나다\"", got)
 	}
 }
+
+func TestTextInputSubmitAndExternalClearResetIMESession(t *testing.T) {
+	useFakeIME(t)
+
+	// 1. Single-line Enter submit confirms/resets IME and external clear cancels it.
+	val := ggui.State("전송되고 글자가 남는케이스")
+	var sent []string
+	w := TextInput(val).OnSubmit(func(s string) {
+		sent = append(sent, s)
+		val.Set("")
+	})
+	p := ggui.NewProbe(w, ggui.Sz(200, 40))
+	p.Click(ggui.Pt(10, 10))
+	f := w.ime.(*fakeIME)
+
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if !slices.Equal(sent, []string{"전송되고 글자가 남는케이스"}) {
+		t.Fatalf("sent = %v, want [\"전송되고 글자가 남는케이스\"]", sent)
+	}
+	if got := val.Get(); got != "" {
+		t.Fatalf("after submit val = %q, want empty", got)
+	}
+	if got := w.EditingState().Text; got != "" {
+		t.Fatalf("after submit EditingState.Text = %q, want empty", got)
+	}
+	if f.confirmed == 0 || f.cancelled == 0 {
+		t.Fatalf("expected submit+clear to reset IME session (confirmed=%d, cancelled=%d)", f.confirmed, f.cancelled)
+	}
+
+	// 2. Multiline OnKey(Enter) clearing the binding resets IME even without editKey.
+	val2 := ggui.State("채팅 메시지")
+	w2 := TextInput(val2).Multiline().OnKey(func(ev ggui.KeyEvent) bool {
+		if ev.Key == ggui.KeyEnter && !ev.Mods.Shift {
+			val2.Set("")
+			return true
+		}
+		return false
+	})
+	p2 := ggui.NewProbe(w2, ggui.Sz(200, 80))
+	p2.Click(ggui.Pt(10, 10))
+	f2 := w2.ime.(*fakeIME)
+	cancelledBefore := f2.cancelled
+	p2.Type(ggui.Mods{}, ggui.KeyEnter)
+	if got := val2.Get(); got != "" {
+		t.Fatalf("after OnKey Enter val2 = %q, want empty", got)
+	}
+	if f2.cancelled != cancelledBefore+1 {
+		t.Fatalf("external clear to empty while focused cancelled = %d, want %d", f2.cancelled, cancelledBefore+1)
+	}
+
+	// 3. Backspace deleting the final character to "" must NOT cancel the session.
+	val3 := ggui.State("가")
+	w3 := TextInput(val3)
+	p3 := ggui.NewProbe(w3, ggui.Sz(200, 40))
+	p3.Click(ggui.Pt(10, 10))
+	f3 := w3.ime.(*fakeIME)
+	cancelledBefore = f3.cancelled
+	p3.Type(ggui.Mods{}, ggui.KeyBackspace)
+	if got := val3.Get(); got != "" {
+		t.Fatalf("after Backspace val3 = %q, want empty", got)
+	}
+	if f3.cancelled != cancelledBefore {
+		t.Fatalf("Backspace to empty called Cancel %d times, want 0", f3.cancelled-cancelledBefore)
+	}
+}

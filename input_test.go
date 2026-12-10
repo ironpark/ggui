@@ -1818,3 +1818,77 @@ func TestWindowCompositionDoneClearsImeComposingWhenDisabled(t *testing.T) {
 		t.Fatal("w.imeComposing stayed true after CompositionEvent{Done: true} while disabled")
 	}
 }
+
+func TestWindowPassthroughTextEventOnEnterExecutesBeforeEnterWhenNotComposing(t *testing.T) {
+	nw := new(ggwd.Window)
+	defer ime.CloseWindow(nw)
+	w := &Window{}
+
+	// Reproduces macOS Korean/autocorrect word commit emitted synchronously
+	// during interpretKeyEvents(KeyEnter) when w.imeComposing is false:
+	// TextEvent(Passthrough: true) MUST run BEFORE KeyEnter so OnSubmit/OnKey
+	// clears the field cleanly rather than receiving the text after submit.
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyEnter, Pressed: true})
+	_ = w.handle(ggwd.TextEvent{
+		Window:      nw,
+		Text:        "케이스",
+		Replacement: &ggwd.TextRange{Start: -9, End: 0},
+		Passthrough: true,
+	})
+	f := w.takeInput()
+	if len(f.imeSteps) != 0 {
+		t.Fatalf("imeSteps = %d, want 0 (passthrough commit must not be deferred after Enter)", len(f.imeSteps))
+	}
+	if !slices.Equal(f.keys, []KeyboardKey{KeyEnter}) || !slices.Equal(f.keyIME, []bool{false}) {
+		t.Fatalf("keys=%v keyIME=%v, want [Enter] [false]", f.keys, f.keyIME)
+	}
+
+	// When an unconsumed key (Backspace) precedes KeyEnter + Passthrough TextEvent
+	// in the same frame, chronological order must be Backspace -> Text -> Enter.
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyBackspace, Pressed: true})
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyEnter, Pressed: true})
+	_ = w.handle(ggwd.TextEvent{Window: nw, Text: "케이스", Passthrough: true})
+	f = w.takeInput()
+
+	rec := &orderedInputRecorder{}
+	r := Rct(Pt(0, 0), Sz(100, 40))
+	var in inputState
+	in.setRegions([]hitRegion{{rect: r, full: r, key: rec}}, nil, regionIndex{})
+	in.setFocus(&in.regions[0])
+	in.dispatch(f)
+
+	want := []string{"key:backspace", "text:케이스", "key:enter"}
+	if !slices.Equal(rec.events, want) {
+		t.Fatalf("chronological events = %v, want %v", rec.events, want)
+	}
+}
+
+func TestWindowCmdEnterNotMarkedAsIMEWhileComposing(t *testing.T) {
+	nw := new(ggwd.Window)
+	defer ime.CloseWindow(nw)
+	w := &Window{imeComposing: true}
+
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyEnter, Pressed: true, Modifiers: Mods{Meta: true}})
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyEnter, Pressed: true, Modifiers: Mods{Ctrl: true}})
+	f := w.takeInput()
+	if !slices.Equal(f.keyIME, []bool{false, false}) {
+		t.Fatalf("Cmd/Ctrl+Enter keyIME = %v, want [false false]", f.keyIME)
+	}
+}
+
+func TestWindowShiftBeforeCompositionDoesNotDeferIME(t *testing.T) {
+	nw := new(ggwd.Window)
+	defer ime.CloseWindow(nw)
+	w := &Window{}
+
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyShiftLeft, Pressed: true, Modifiers: Mods{Shift: true}})
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyQ, Pressed: true, Modifiers: Mods{Shift: true}})
+	_ = w.handle(ggwd.TextEvent{Window: nw, Text: "ㅃ"})
+	f := w.takeInput()
+	if len(f.imeSteps) != 0 {
+		t.Fatalf("Shift+Q imeSteps = %d, want 0", len(f.imeSteps))
+	}
+	if !slices.Equal(f.keyIME, []bool{false, true}) {
+		t.Fatalf("Shift+Q keyIME = %v, want [false true]", f.keyIME)
+	}
+}
