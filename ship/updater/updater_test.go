@@ -998,3 +998,96 @@ func TestUpdaterDirFallbacksAndBackgroundClockJump(t *testing.T) {
 		t.Errorf("initialBackgroundDelay(half elapsed) = %v; want 90m", got)
 	}
 }
+
+func TestUpdaterSetChannel(t *testing.T) {
+	pub, _, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateKeyPair: %v", err)
+	}
+	dir := t.TempDir()
+	u, err := New(Config{
+		FeedURL:        "https://example.com/appcast.xml",
+		PublicKey:      pub,
+		CurrentVersion: "1.0.0",
+		Channel:        "stable",
+		OS:             "macos",
+		Arch:           "arm64",
+		StateDir:       dir,
+		CacheDir:       filepath.Join(dir, "cache"),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if got := u.Channel(); got != "" {
+		t.Fatalf("initial Channel() = %q, want empty", got)
+	}
+	if got := u.Config().Channel; got != "" {
+		t.Fatalf("initial Config().Channel = %q, want empty", got)
+	}
+
+	feed := &Appcast{Items: []Item{
+		{
+			Version: "1.1.0",
+			Enclosures: []Enclosure{
+				{URL: "https://example.com/1.1.0.zip", OS: "macos", Arch: "arm64"},
+			},
+		},
+		{
+			Version: "2.0.0-beta.1",
+			Channel: "beta",
+			Enclosures: []Enclosure{
+				{URL: "https://example.com/2.0.0-beta.1.zip", OS: "macos", Arch: "arm64"},
+			},
+		},
+		{
+			Version: "2.1.0-nightly.1",
+			Channel: "nightly",
+			Enclosures: []Enclosure{
+				{URL: "https://example.com/2.1.0-nightly.1.zip", OS: "macos", Arch: "arm64"},
+			},
+		},
+	}}
+
+	rel, ok := u.SelectRelease(feed, CheckOptions{Manual: true})
+	if !ok || rel.Item.Version != "1.1.0" {
+		t.Fatalf("stable SelectRelease = (%v, %v), want 1.1.0", rel, ok)
+	}
+
+	u.SetChannel("  BETA ")
+	if got := u.Channel(); got != "beta" {
+		t.Fatalf("Channel() after SetChannel(BETA) = %q, want beta", got)
+	}
+	if got := u.Config().Channel; got != "beta" {
+		t.Fatalf("Config().Channel = %q, want beta", got)
+	}
+	rel, ok = u.SelectRelease(feed, CheckOptions{Manual: true})
+	if !ok || rel.Item.Version != "2.0.0-beta.1" {
+		t.Fatalf("beta SelectRelease = (%v, %v), want 2.0.0-beta.1", rel, ok)
+	}
+
+	u.SetChannel("default")
+	if got := u.Channel(); got != "" {
+		t.Fatalf("Channel() after SetChannel(default) = %q, want empty", got)
+	}
+	rel, ok = u.SelectRelease(feed, CheckOptions{Manual: true})
+	if !ok || rel.Item.Version != "1.1.0" {
+		t.Fatalf("back to stable SelectRelease = (%v, %v), want 1.1.0", rel, ok)
+	}
+
+	// Verify concurrency safety under -race.
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			channels := []string{"", "stable", "beta", "nightly"}
+			for j := range 50 {
+				u.SetChannel(channels[(id+j)%len(channels)])
+				_ = u.Channel()
+				_ = u.Config().Channel
+				_, _ = u.SelectRelease(feed, CheckOptions{Manual: true})
+			}
+		}(i)
+	}
+	wg.Wait()
+}

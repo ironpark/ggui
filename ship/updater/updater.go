@@ -210,6 +210,9 @@ var (
 type Updater struct {
 	cfg   Config
 	state *stateStore
+
+	mu      sync.RWMutex
+	channel string
 }
 
 // New validates cfg, applies defaults, loads persistent state, and returns a ready Updater.
@@ -299,20 +302,47 @@ func New(cfg Config) (*Updater, error) {
 		cfg.Now = time.Now
 	}
 
+	cfg.Channel = normalizeChannel(cfg.Channel)
+
 	store, err := loadState(cfg.StateDir)
 	if err != nil {
 		return nil, err
 	}
 
 	return &Updater{
-		cfg:   cfg,
-		state: store,
+		cfg:     cfg,
+		state:   store,
+		channel: cfg.Channel,
 	}, nil
 }
 
-// Config returns a copy of the resolved Updater configuration.
+// Config returns a copy of the resolved Updater configuration, reflecting the
+// active channel set via Config.Channel or SetChannel.
 func (u *Updater) Config() Config {
-	return u.cfg
+	cfg := u.cfg
+	cfg.Channel = u.Channel()
+	return cfg
+}
+
+// Channel returns the active normalized update channel: "" for the default
+// (stable) channel, or a lowercased channel name such as "beta".
+// Channel is safe to call from any goroutine.
+func (u *Updater) Channel() string {
+	u.mu.RLock()
+	ch := u.channel
+	u.mu.RUnlock()
+	return ch
+}
+
+// SetChannel changes the active update channel at runtime for future checks
+// (including running StartBackground loops) without reconstructing the Updater.
+// Empty, "stable", and "default" select the default channel.
+// SetChannel is safe to call from any goroutine.
+func (u *Updater) SetChannel(channel string) {
+	ch := normalizeChannel(channel)
+	u.mu.Lock()
+	u.channel = ch
+	u.mu.Unlock()
 }
 
 // Check fetches the configured appcast feed and selects the best eligible update
@@ -363,7 +393,7 @@ func (u *Updater) SelectRelease(feed *Appcast, opts CheckOptions) (*Release, boo
 		return nil, false
 	}
 
-	wantChannel := normalizeChannel(u.cfg.Channel)
+	wantChannel := u.Channel()
 	skipped := strings.TrimSpace(u.SkippedVersion())
 	now := u.now()
 	bucket := u.state.rolloutSeed()
@@ -375,12 +405,7 @@ func (u *Updater) SelectRelease(feed *Appcast, opts CheckOptions) (*Release, boo
 	for _, item := range feed.Items {
 		// 1. Channel filter: default/stable only sees default items;
 		// non-default channel sees default OR matching channel.
-		itemChannel := normalizeChannel(item.Channel)
-		if wantChannel == "" {
-			if itemChannel != "" {
-				continue
-			}
-		} else if itemChannel != "" && !strings.EqualFold(itemChannel, wantChannel) {
+		if !channelMatches(item.Channel, wantChannel) {
 			continue
 		}
 
@@ -616,6 +641,18 @@ func normalizeChannel(ch string) string {
 		return ""
 	}
 	return ch
+}
+
+// channelMatches reports whether an item on itemChannel is eligible when the
+// updater is subscribed to wantChannel. Default/stable receives only default
+// items; non-default channels receive both default and matching-channel items.
+func channelMatches(itemChannel, wantChannel string) bool {
+	ic := normalizeChannel(itemChannel)
+	wc := normalizeChannel(wantChannel)
+	if wc == "" {
+		return ic == ""
+	}
+	return ic == "" || ic == wc
 }
 
 func isCriticalFor(item Item, currentVersion string) bool {

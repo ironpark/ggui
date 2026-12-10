@@ -3,6 +3,7 @@ package updater
 import (
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/ironpark/ggui"
@@ -503,4 +504,62 @@ func makeSafeLinkHandler(onLink func(string), allowInsecureHTTP bool) func(strin
 		}
 		_ = platform.OpenURL(safe)
 	}
+}
+
+// translationKeys is the sorted, deduplicated set of all UI translation keys
+// passed to ControllerConfig.Translate (and ggui/i18n.Localizer.S when
+// Translate is nil) across ui.go and controller.go.
+var translationKeys = []string{
+	"%s %s has been downloaded and verified. Click below to install and relaunch.",
+	"%s %s has been downloaded. Click below to install and relaunch.",
+	"%s %s is currently the newest version available.",
+	"%s %s is now available — you have %s.",
+	"%s %s is now available.",
+	"%s is currently the newest version available.",
+	"%s will restart shortly.",
+	"A new version of %s is available!",
+	"An unexpected error occurred while updating.",
+	"Application",
+	"Automatically check for updates",
+	"Cancel",
+	"Check for Updates",
+	"Check whether a newer version of %s is available.",
+	"Checking for updates…",
+	"Close",
+	"Copy command",
+	"Critical",
+	"Download complete.",
+	"Downloaded %s",
+	"Downloading %s %s…",
+	"Downloading %s…",
+	"Downloading…",
+	"Install Update",
+	"Install and Relaunch",
+	"Installing update…",
+	"Later",
+	"Looking for the latest version of %s.",
+	"No release notes were provided for this version.",
+	"OK",
+	"Open release page",
+	"Ready to Install",
+	"Remind Me Later",
+	"Retry",
+	"Signature verified.",
+	"Skip This Version",
+	"Software Update",
+	"Starting download…",
+	"The update for %s has been downloaded and verified. Click below to install and relaunch.",
+	"The update for %s has been downloaded. Click below to install and relaunch.",
+	"Update Failed",
+	"Verified",
+	"Verifying signature…",
+	"View full release notes",
+	"You're up to date!",
+}
+
+// TranslationKeys returns a fresh sorted slice of all canonical translation
+// keys used by the built-in update UI and Controller (both for
+// ControllerConfig.Translate and ggui/i18n catalogs).
+func TranslationKeys() []string {
+	return slices.Clone(translationKeys)
 }

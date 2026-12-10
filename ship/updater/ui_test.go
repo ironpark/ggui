@@ -6,10 +6,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1431,5 +1436,203 @@ func TestControllerHooksExternalAndLocalization(t *testing.T) {
 	_, _, gotOpts := applier.snapshot()
 	if !slices.Equal(gotOpts.RelaunchArgs, []string{"-data-dir", "/tmp/d"}) {
 		t.Errorf("RelaunchArgs = %v, want [-data-dir /tmp/d]", gotOpts.RelaunchArgs)
+	}
+}
+
+func TestControllerSetChannel(t *testing.T) {
+	srv := newTestFeedServer(t, func(baseURL, sig, sha string, size int64) *Appcast {
+		return &Appcast{
+			Title: "Demo Updates",
+			Items: []Item{
+				{
+					Title:        "Version 1.1.0",
+					Version:      "1.1.0",
+					ShortVersion: "1.1.0",
+					Enclosures: []Enclosure{{
+						URL:         baseURL + "/update.zip",
+						Length:      size,
+						Type:        "application/octet-stream",
+						EdSignature: sig,
+						SHA256:      sha,
+						OS:          "macos",
+						Arch:        "arm64",
+					}},
+				},
+				{
+					Title:        "Version 2.0.0-beta.1",
+					Version:      "2.0.0-beta.1",
+					ShortVersion: "2.0.0-beta.1",
+					Channel:      "beta",
+					Enclosures: []Enclosure{{
+						URL:         baseURL + "/update.zip",
+						Length:      size,
+						Type:        "application/octet-stream",
+						EdSignature: sig,
+						SHA256:      sha,
+						OS:          "macos",
+						Arch:        "arm64",
+					}},
+				},
+			},
+		}
+	})
+
+	dir := t.TempDir()
+	u, err := New(Config{
+		FeedURL:           srv.server.URL + "/appcast.xml",
+		PublicKey:         srv.pubKey,
+		CurrentVersion:    "1.1.0",
+		Channel:           "stable",
+		OS:                "macos",
+		Arch:              "arm64",
+		StateDir:          dir,
+		CacheDir:          filepath.Join(dir, "cache"),
+		AllowInsecureHTTP: true,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctrl := NewController(u)
+	probe := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Box(Dialog(ctrl))
+	}, ggui.Sz(640, 480))
+	defer probe.Close()
+	ctrl.SetPost(probe.Post)
+	probe.Frame()
+
+	// On stable (1.1.0 installed), app is up to date.
+	ctrl.CheckNow()
+	waitFor(t, probe, 3*time.Second, "PhaseUpToDate on stable", func() bool {
+		return ggui.Peek(ctrl.Phase) == PhaseUpToDate
+	})
+
+	// Switching live to beta resets PhaseUpToDate -> PhaseIdle and finds 2.0.0-beta.1.
+	ctrl.SetChannel("beta")
+	if ctrl.Channel() != "beta" || u.Channel() != "beta" {
+		t.Fatalf("Channel = (%q, %q), want beta", ctrl.Channel(), u.Channel())
+	}
+	if ggui.Peek(ctrl.Phase) != PhaseIdle {
+		t.Fatalf("Phase after SetChannel(beta) from UpToDate = %v, want Idle", ggui.Peek(ctrl.Phase))
+	}
+	ctrl.CheckNow()
+	waitFor(t, probe, 3*time.Second, "PhaseAvailable on beta", func() bool {
+		return ggui.Peek(ctrl.Phase) == PhaseAvailable
+	})
+	if rel := ggui.Peek(ctrl.Release); rel == nil || rel.Item.Version != "2.0.0-beta.1" {
+		t.Fatalf("beta Release = %v, want 2.0.0-beta.1", rel)
+	}
+
+	// Switching back to stable clears the beta release back to PhaseIdle.
+	ctrl.SetChannel("stable")
+	if ctrl.Channel() != "" {
+		t.Fatalf("Channel after stable = %q, want empty", ctrl.Channel())
+	}
+	if ggui.Peek(ctrl.Phase) != PhaseIdle || ggui.Peek(ctrl.Release) != nil {
+		t.Fatalf("after switching off beta: phase=%v release=%v, want Idle/nil", ggui.Peek(ctrl.Phase), ggui.Peek(ctrl.Release))
+	}
+
+	// A stale background beta release must be ignored while subscribed to stable.
+	ctrl.presentBackgroundReleaseOnUI(&Release{Item: Item{Version: "2.0.0-beta.1", Channel: "beta"}})
+	if ggui.Peek(ctrl.Phase) != PhaseIdle || ggui.Peek(ctrl.Release) != nil {
+		t.Fatalf("stale beta release surfaced on stable: phase=%v release=%v", ggui.Peek(ctrl.Phase), ggui.Peek(ctrl.Release))
+	}
+
+	// A stable release already in PhaseAvailable is preserved when switching to beta.
+	stableRel := &Release{Item: Item{Version: "1.2.0"}}
+	ctrl.Release.Set(stableRel)
+	ctrl.Phase.Set(PhaseAvailable)
+	ctrl.SetChannel("beta")
+	if ggui.Peek(ctrl.Phase) != PhaseAvailable || ggui.Peek(ctrl.Release) != stableRel {
+		t.Fatalf("stable release cleared when switching to beta: phase=%v release=%v", ggui.Peek(ctrl.Phase), ggui.Peek(ctrl.Release))
+	}
+}
+
+func TestTranslationKeysComplete(t *testing.T) {
+	keys := TranslationKeys()
+	if len(keys) == 0 {
+		t.Fatal("TranslationKeys() returned empty slice")
+	}
+	if !slices.IsSorted(keys) {
+		t.Fatalf("TranslationKeys() is not sorted: %v", keys)
+	}
+	// Verify defensive copy.
+	keysCopy := TranslationKeys()
+	keysCopy[0] = "MUTATED"
+	if TranslationKeys()[0] == "MUTATED" {
+		t.Fatal("TranslationKeys() did not return a fresh copy")
+	}
+
+	// Verify no duplicates.
+	seen := make(map[string]struct{}, len(keys))
+	for _, k := range keys {
+		if _, dup := seen[k]; dup {
+			t.Fatalf("duplicate key in TranslationKeys(): %q", k)
+		}
+		seen[k] = struct{}{}
+	}
+
+	// Parse all non-test Go files in ship/updater and verify every .tr(...)
+	// call site matches TranslationKeys() with zero drift.
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	fset := token.NewFileSet()
+	used := map[string]struct{}{}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatalf("ParseFile(%s): %v", name, err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "tr" {
+				return true
+			}
+			if len(call.Args) == 0 {
+				t.Errorf("%s: .tr() called with no arguments", fset.Position(call.Pos()))
+				return true
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				t.Errorf("%s: .tr() key must be a string literal so TranslationKeys() stays complete", fset.Position(call.Pos()))
+				return true
+			}
+			key, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Errorf("%s: unquote %s: %v", fset.Position(call.Pos()), lit.Value, err)
+				return true
+			}
+			used[key] = struct{}{}
+			return true
+		})
+	}
+
+	want := make([]string, 0, len(used))
+	for k := range used {
+		want = append(want, k)
+	}
+	slices.Sort(want)
+
+	if !slices.Equal(keys, want) {
+		for _, k := range want {
+			if _, ok := seen[k]; !ok {
+				t.Errorf("missing from TranslationKeys(): %q", k)
+			}
+		}
+		for _, k := range keys {
+			if _, ok := used[k]; !ok {
+				t.Errorf("unused key in TranslationKeys(): %q", k)
+			}
+		}
+		t.Fatalf("TranslationKeys() (%d) != AST keys (%d)", len(keys), len(want))
 	}
 }

@@ -107,6 +107,7 @@ type ControllerConfig struct {
 
 	// Translate optionally localizes built-in update UI strings. When nil, the
 	// UI falls back to ggui/i18n from the active environment (ggui.CurrentEnv).
+	// Call TranslationKeys to retrieve the complete list of keys passed to Translate.
 	Translate func(key string, args ...any) string
 
 	// OnLink handles link taps inside Markdown release notes and the full
@@ -277,6 +278,42 @@ func (c *Controller) Updater() *Updater {
 	return c.updater
 }
 
+// Channel returns the active normalized update channel of the underlying Updater.
+func (c *Controller) Channel() string {
+	return c.updater.Channel()
+}
+
+// SetChannel changes the active update channel at runtime without
+// reconstructing the Updater or Controller or restarting background checks.
+// Empty, "stable", and "default" select the default channel. Any in-flight
+// check for the previous channel is canceled, and a previously discovered
+// release that is no longer eligible on the new channel is cleared back to
+// PhaseIdle. Active downloads or installs are not disrupted. Call SetChannel
+// on the UI thread (or before the UI starts).
+func (c *Controller) SetChannel(channel string) {
+	next := normalizeChannel(channel)
+	prev := c.updater.Channel()
+	c.updater.SetChannel(next)
+	if prev == next {
+		return
+	}
+	c.cancelSilentOp()
+	switch ggui.Peek(c.Phase) {
+	case PhaseChecking:
+		c.cancelActiveOp()
+		c.Phase.Set(PhaseIdle)
+	case PhaseAvailable:
+		if rel := ggui.Peek(c.Release); rel != nil && !channelMatches(rel.Item.Channel, next) {
+			c.Release.Set(nil)
+			c.Downloaded.Set(nil)
+			c.ErrText.Set("")
+			c.Phase.Set(PhaseIdle)
+		}
+	case PhaseUpToDate:
+		c.Phase.Set(PhaseIdle)
+	}
+}
+
 func (c *Controller) linkHandler() func(string) {
 	c.mu.Lock()
 	fn := c.onLink
@@ -437,6 +474,16 @@ func (c *Controller) clearSilentOp(seq uint64) {
 	c.mu.Unlock()
 }
 
+func (c *Controller) cancelSilentOp() {
+	c.mu.Lock()
+	c.silentSeq++
+	if c.cancelSilent != nil {
+		c.cancelSilent()
+		c.cancelSilent = nil
+	}
+	c.mu.Unlock()
+}
+
 func (c *Controller) setFailedOp(op failedOp, autoInstall bool) {
 	c.mu.Lock()
 	c.lastFailed = op
@@ -543,6 +590,9 @@ func (c *Controller) presentBackgroundRelease(rel *Release) {
 
 func (c *Controller) presentBackgroundReleaseOnUI(rel *Release) {
 	if rel == nil {
+		return
+	}
+	if !channelMatches(rel.Item.Channel, c.updater.Channel()) {
 		return
 	}
 	switch ggui.Peek(c.Phase) {
