@@ -14,6 +14,7 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -97,6 +98,14 @@ func (ig *Ignore) Reset() {
 	}
 }
 
+// Close releases any resident git check-ignore workers owned by ig.
+func (ig *Ignore) Close() error {
+	if ig == nil {
+		return nil
+	}
+	return errors.Join(ig.git.Close(), ig.names.Close())
+}
+
 // Ignored reports whether path is ignored.
 func (ig *Ignore) Ignored(path string, isDir bool) bool {
 	if ig == nil {
@@ -122,8 +131,14 @@ func (ig *Ignore) Filter(paths []string, isDir []bool) []bool {
 	return ig.git.IgnoreAll(entries)
 }
 
-func (ig *Ignore) entry(path string, isDir bool) bool {
-	return ig != nil && ig.names.Ignore(path, isDir)
+// fswatchIgnore returns the underlying *fswatch.Ignore used for directory entry
+// filtering so fswatch can pre-filter fixed patterns inside OS notification
+// callbacks (FSEvents / ReadDirectoryChangesW).
+func (ig *Ignore) fswatchIgnore() *fswatch.Ignore {
+	if ig == nil {
+		return nil
+	}
+	return ig.names
 }
 
 // Options configure a Watcher.
@@ -169,8 +184,12 @@ func New(paths []string, o Options) *Watcher {
 	if poll {
 		w.tracef("polling, as %s asks", PollEnvVar)
 	}
+	var ignore fswatch.Ignorer
+	if ig := o.Ignore.fswatchIgnore(); ig != nil {
+		ignore = ig
+	}
 	w.fs = fswatch.New(fswatch.Options{
-		Ignore: fswatch.IgnoreFunc(o.Ignore.entry),
+		Ignore: ignore,
 		Content: fswatch.Content{
 			Match: isGo,
 			Sum: func(_ string, src []byte) string {

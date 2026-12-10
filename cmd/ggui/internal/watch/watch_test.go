@@ -344,6 +344,7 @@ func TestClassifyWaitsOutATruncatedSave(t *testing.T) {
 func TestIgnore(t *testing.T) {
 	root := t.TempDir()
 	ig := NewIgnore(filepath.Join(root, "build"))
+	defer ig.Close()
 	for _, c := range []struct {
 		path       string
 		git, entry bool
@@ -359,13 +360,16 @@ func TestIgnore(t *testing.T) {
 		if got := ig.Ignored(p, false); got != c.git {
 			t.Errorf("%s: ignored = %v, want %v", c.path, got, c.git)
 		}
-		if got := ig.entry(p, false); got != c.entry {
+		if got := ig.fswatchIgnore().Ignore(p, false); got != c.entry {
 			t.Errorf("%s: entry ignored = %v, want %v", c.path, got, c.entry)
 		}
 	}
 	var none *Ignore
-	if none.Ignored("/x/.git/HEAD", false) || none.entry("/x/.git", true) {
+	if none.Ignored("/x/.git/HEAD", false) || none.fswatchIgnore().Ignore("/x/.git", true) {
 		t.Error("nil Ignore ignored a path")
 	}
 	none.Reset()
+	if err := none.Close(); err != nil {
+		t.Errorf("nil Ignore.Close() = %v", err)
+	}
 }

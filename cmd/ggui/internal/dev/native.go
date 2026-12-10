@@ -263,6 +263,7 @@ func (n *Native) watchSources(ctx context.Context) (chan watch.Change, error) {
 	set, err := list(ctx)
 	s.Stop()
 	if err != nil {
+		_ = ig.Close()
 		return nil, err
 	}
 	n.w = watch.New(set, watch.Options{
@@ -272,6 +273,7 @@ func (n *Native) watchSources(ctx context.Context) (chan watch.Change, error) {
 	})
 	changes := make(chan watch.Change)
 	n.bg.Go(func() {
+		defer ig.Close()
 		n.w.Run(ctx, changes)
 	})
 	n.logf("watching %d files", n.w.Len())

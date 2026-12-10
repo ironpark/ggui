@@ -172,6 +172,7 @@ func (w *Web) rebuildOnChange(ctx context.Context, bg *sync.WaitGroup, srv *web.
 	}
 	set, err := list(ctx)
 	if err != nil {
+		_ = ig.Close()
 		return err
 	}
 	wt := watch.New(set, watch.Options{
@@ -183,6 +184,7 @@ func (w *Web) rebuildOnChange(ctx context.Context, bg *sync.WaitGroup, srv *web.
 	bg.Add(2)
 	go func() {
 		defer bg.Done()
+		defer ig.Close()
 		wt.Run(ctx, changes)
 	}()
 	w.logf("watching %d files; the page reloads itself after each build", wt.Len())
