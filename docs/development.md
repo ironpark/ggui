@@ -76,11 +76,15 @@ for diagnosing effects that fail to settle.
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on pushes to `main` and pull requests (plus
-nightly `schedule` and manual `workflow_dispatch` runs). `paths-ignore` skips
-Markdown-only edits and `assets/demos/**` recordings, and a `changes` job filters library versus
-command and packaging jobs; CI/tooling changes, nightly runs, and manual runs
-execute everything:
+`.github/workflows/ci.yml` runs on pushes to `main`, pull requests,
+nightly `schedule`, manual `workflow_dispatch`, and `workflow_call` (from
+release workflows when a tagged commit has no passing CI run yet). `paths-ignore`
+skips Markdown-only edits and `assets/demos/**` recordings, and a `changes` job
+filters library versus command and packaging jobs. On nightly `schedule`, if
+`HEAD` already has a passing CI run, only **fuzz** executes. When only library
+code changes, **command** runs only `./cmd/ggui` integration tests against the
+checkout and **race** skips `cmd/ggui` race tests; CI/tooling changes, manual
+runs, and `workflow_call` runs execute everything:
 
 - **test**, on Linux, macOS, and Windows: builds a `go.work` workspace over
   `.`, `examples/sqlite`, `fonts/notoemoji`, `icons/*`, and `cmd/ggui`,
@@ -90,11 +94,11 @@ execute everything:
   `examples/counter` with `ggwd_remote,ggui_inspector,ggui_debug`).
 - **command**, on Linux, macOS, and Windows: tests `cmd/ggui`
   against the checkout in a workspace (including building the app `ggui init`
-  writes), re-tests the watcher with `GGUI_WATCH=poll` and `CGO_ENABLED=0`, and
-  checks that the module builds, vets, and compiles tests standalone with
-  `GOWORK=off`.
+  writes); when `cmd/ggui/**` changes (or on full runs), also runs all
+  `./cmd/ggui/...` packages, re-tests the watcher with `GGUI_WATCH=poll` and
+  `CGO_ENABLED=0`, and checks standalone `GOWORK=off` builds/vet/test compilation.
 - **race**, on Ubuntu (`ubuntu-latest`): runs `go test -race` for the library
-  (`./...`) and for `cmd/ggui`.
+  (`./...`), and for `cmd/ggui` when `cmd/ggui/**` changed (or on full runs).
 - **remote**, on Linux, macOS, and Windows: runs `cmd/ggviewer`'s
   `TestEndToEnd` (`GGUI_E2E=1`) against `examples/counter` with the remote
   backend end to end on the runner's window system and GPU — attaching and

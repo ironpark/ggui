@@ -21,9 +21,13 @@ on:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
+  # Reusable by release workflows when a tagged commit has no passing CI run yet.
+  workflow_call:
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -38,16 +42,20 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       pull-requests: read
     outputs:
-      lib: ${{ steps.filter.outputs.lib == 'true' || steps.all.outputs.all == 'true' }}
-      cmd: ${{ steps.filter.outputs.lib == 'true' || steps.filter.outputs.cmd == 'true' || steps.all.outputs.all == 'true' }}
-      package: ${{ steps.filter.outputs.cmd == 'true' || steps.all.outputs.all == 'true' }}
-      all: ${{ steps.all.outputs.all == 'true' }}
+      lib: ${{ steps.plan.outputs.lib }}
+      cmd: ${{ steps.plan.outputs.cmd }}
+      cmd_changed: ${{ steps.plan.outputs.cmd_changed }}
+      package: ${{ steps.plan.outputs.package }}
+      lint: ${{ steps.plan.outputs.lint }}
+      all: ${{ steps.plan.outputs.all }}
     steps:
       - uses: actions/checkout@v7
       # A nightly run or one by hand has nothing to compare with, and
-      # runs everything.
+      # runs everything — except a nightly schedule skips non-fuzz jobs when
+      # HEAD already has a passing CI run.
       - uses: dorny/paths-filter@v3
         id: filter
         if: github.event_name == 'push' || github.event_name == 'pull_request'
@@ -65,8 +73,67 @@ jobs:
               - '!**.md'
             ci:
               - '{.github/**,internal/tools/**,Taskfile.yml}'
-      - id: all
-        run: echo "all=${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.ci == 'true' }}" >> "$GITHUB_OUTPUT"
+      - id: schedule-skip
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=completed&per_page=20" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" and .event != "schedule")] | length')
+          if [ "${passed:-0}" -gt 0 ]; then
+            echo "CI already passed for ${GITHUB_SHA}; skipping non-fuzz jobs on nightly schedule"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE_SKIP: ${{ steps.schedule-skip.outputs.skip }}
+          F_LIB: ${{ steps.filter.outputs.lib }}
+          F_CMD: ${{ steps.filter.outputs.cmd }}
+          F_CI: ${{ steps.filter.outputs.ci }}
+        run: |
+          all=false
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$EVENT_NAME" = "workflow_call" ] || [ "$F_CI" = "true" ]; then
+            all=true
+          elif [ "$EVENT_NAME" = "schedule" ] && [ "$SCHEDULE_SKIP" != "true" ]; then
+            all=true
+          fi
+
+          lib=false
+          cmd=false
+          cmd_changed=false
+          package=false
+          lint=false
+
+          if [ "$all" = "true" ]; then
+            lib=true
+            cmd=true
+            cmd_changed=true
+            package=true
+            lint=true
+          elif [ "$EVENT_NAME" != "schedule" ]; then
+            lint=true
+            if [ "$F_LIB" = "true" ]; then
+              lib=true
+              cmd=true
+            fi
+            if [ "$F_CMD" = "true" ]; then
+              cmd=true
+              cmd_changed=true
+              package=true
+            fi
+          fi
+
+          {
+            echo "all=$all"
+            echo "lib=$lib"
+            echo "cmd=$cmd"
+            echo "cmd_changed=$cmd_changed"
+            echo "package=$package"
+            echo "lint=$lint"
+          } >> "$GITHUB_OUTPUT"
 
   test:
     name: test (${{ matrix.os }})
@@ -144,13 +211,22 @@ jobs:
       - name: Workspace
         run: go work init . ./cmd/ggui
       - name: Test
-        run: go test ./cmd/ggui/...
+        shell: bash
+        run: |
+          if [ "${{ needs.changes.outputs.cmd_changed }}" = "true" ]; then
+            go test ./cmd/ggui/...
+          else
+            # Only root cmd/ggui tests build apps against the root ggui checkout;
+            # cmd/ggui/internal/... does not import root ggui.
+            go test ./cmd/ggui
+          fi
       # The ggui command's watcher once more, scanning without the
       # system's notifications, and, where cgo is the default, without
       # cgo: on macOS FSEvents calls back into Go on a thread of its own,
       # which purego's fakecgo then makes possible. The watcher under it,
       # github.com/ironpark/fswatch, is tested in its own repository.
       - name: Test the watcher by polling and without cgo
+        if: needs.changes.outputs.cmd_changed == 'true'
         shell: bash
         run: |
           GGUI_WATCH=poll go test ./cmd/ggui/internal/watch/... ./cmd/ggui/internal/dev/...
@@ -159,6 +235,7 @@ jobs:
       # self-contained for standalone builds (such as go install) without a
       # go.work file.
       - name: Verify the standalone module (GOWORK=off)
+        if: needs.changes.outputs.cmd_changed == 'true'
         shell: bash
         run: |
           GOWORK=off go -C cmd/ggui build ./...
@@ -171,7 +248,7 @@ jobs:
   # system as on another: it runs on Linux, beside the other tests.
   race:
     needs: changes
-    if: needs.changes.outputs.lib == 'true' || needs.changes.outputs.cmd == 'true'
+    if: needs.changes.outputs.lib == 'true' || needs.changes.outputs.cmd_changed == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -190,7 +267,7 @@ jobs:
         if: needs.changes.outputs.lib == 'true'
         run: go test -race ./...
       - name: Test the command with the race detector
-        if: needs.changes.outputs.cmd == 'true'
+        if: needs.changes.outputs.cmd_changed == 'true'
         shell: bash
         run: |
           go -C cmd/ggui test -race ./...
@@ -481,6 +558,8 @@ jobs:
   # packages that did not change in its cache.
   lint:
     name: lint (${{ matrix.platform }})
+    needs: changes
+    if: needs.changes.outputs.lint == 'true'
     strategy:
       fail-fast: false
       matrix:

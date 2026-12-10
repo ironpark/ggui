@@ -16,11 +16,59 @@ on:
     tags: ['cmd/ggui/v*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  check-ci:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      ci_passed: ${{ steps.check.outputs.ci_passed }}
+    steps:
+      - name: Check existing CI status for commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=completed&per_page=20" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" and .event != "schedule")] | length')
+          if [ "${passed:-0}" -gt 0 ]; then
+            echo "CI already passed for ${GITHUB_SHA}; skipping duplicate CI run."
+            echo "ci_passed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          running=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=20" \
+            --jq '[.workflow_runs[] | select((.status == "in_progress" or .status == "queued" or .status == "waiting") and .event != "schedule")][0].id // ""')
+          if [ -n "$running" ]; then
+            echo "Waiting for in-progress CI run ${running} on ${GITHUB_SHA}..."
+            gh run watch "$running" --exit-status --compact
+            echo "ci_passed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "No existing CI run found for ${GITHUB_SHA}; running fallback CI verification."
+          echo "ci_passed=false" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: check-ci
+    if: needs.check-ci.outputs.ci_passed != 'true'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: [check-ci, verify]
+    if: >-
+      always() && !cancelled() &&
+      needs.check-ci.result == 'success' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -54,6 +102,7 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/*_checksums.txt \
             --title "ggui command $VERSION" \
+            --latest=false \
             --notes "Install with \`brew install ironpark/tap/ggui\` or \`go install github.com/ironpark/ggui/cmd/ggui@$VERSION\`. The command needs Go to build the applications it runs.
 
           The Linux and Windows binaries here (amd64 and arm64) can also sign and notarize macOS apps, with a certificate and an App Store Connect API key: they link zapp's rcodesign library (MPL-2.0; its notices are in each archive's rcodesign directory). The Linux ones need glibc 2.28 or later. A \`go install\` build signs off a Mac only when built with cgo, and on Windows also with LLVM MinGW and \`-tags ggui_rcodesign\`; see docs/cli.md."

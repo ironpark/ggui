@@ -1,0 +1,78 @@
+name: Release ggui
+
+# A tag vX.Y.Z publishes a GitHub release for the ggui library module.
+# Before publishing, check-ci verifies that ci.yml has already succeeded for
+# the tagged commit SHA (or waits if a CI run for that SHA is in progress) so
+# release tags do not redundantly re-run CI. If no CI run exists for the SHA,
+# verify invokes ci.yml once as a fallback.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check-ci:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      ci_passed: ${{ steps.check.outputs.ci_passed }}
+    steps:
+      - name: Check existing CI status for commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=completed&per_page=20" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" and .event != "schedule")] | length')
+          if [ "${passed:-0}" -gt 0 ]; then
+            echo "CI already passed for ${GITHUB_SHA}; skipping duplicate CI run."
+            echo "ci_passed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          running=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=20" \
+            --jq '[.workflow_runs[] | select((.status == "in_progress" or .status == "queued" or .status == "waiting") and .event != "schedule")][0].id // ""')
+          if [ -n "$running" ]; then
+            echo "Waiting for in-progress CI run ${running} on ${GITHUB_SHA}..."
+            gh run watch "$running" --exit-status --compact
+            echo "ci_passed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "No existing CI run found for ${GITHUB_SHA}; running fallback CI verification."
+          echo "ci_passed=false" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: check-ci
+    if: needs.check-ci.outputs.ci_passed != 'true'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: [check-ci, verify]
+    if: >-
+      always() && !cancelled() &&
+      needs.check-ci.result == 'success' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} already exists; skipping."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --title "ggui ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --latest
