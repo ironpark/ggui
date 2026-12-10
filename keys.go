@@ -192,40 +192,6 @@ func (in *inputState) consumeBindingsFrame(f *frameInput) {
 	}
 }
 
-// withoutKeys returns keys less those drop takes, copying only once one
-// has.
-func withoutKeys[K any](keys []K, drop func(K) bool) []K {
-	out, copied := keys, false
-	for i, k := range keys {
-		switch taken := drop(k); {
-		case taken && !copied:
-			out, copied = slices.Clone(keys[:i]), true
-		case !taken && copied:
-			out = append(out, k)
-		}
-	}
-	return out
-}
-
-// withoutKeysWith is withoutKeys keeping keyIME aligned with keys when both
-// have the same length.
-func withoutKeysWith(keys []KeyboardKey, keyIME []bool, drop func(KeyboardKey) bool) ([]KeyboardKey, []bool) {
-	if len(keyIME) != len(keys) {
-		return withoutKeys(keys, drop), keyIME
-	}
-	outK, outIME, copied := keys, keyIME, false
-	for i, k := range keys {
-		switch taken := drop(k); {
-		case taken && !copied:
-			outK, outIME, copied = slices.Clone(keys[:i]), slices.Clone(keyIME[:i]), true
-		case !taken && copied:
-			outK = append(outK, k)
-			outIME = append(outIME, keyIME[i])
-		}
-	}
-	return outK, outIME
-}
-
 // claimedBy returns the focused handler when it claims ev, else nil.
 func (in *inputState) claimedBy(ev KeyEvent) KeyHandler {
 	if in.focused == nil {
