@@ -496,7 +496,29 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		lead, trail := min(start, max(pos, 0)), min(end, max(s.maxOffset()-pos, 0))
 		clip.FadeEdges(port, s.horizontal, lead, trail, func(dst *ggui.Canvas) { s.paintContent(dst, r) })
 	})
-	s.paintBar(dst, r)
+	// The bar is a widget of its own, so that its thumb easing as the
+	// pointer reaches it repaints the bar, not the viewport.
+	dst.Paint((*scrollBar)(s), barLane(s.barEnv.ScrollStyle(), r, s.horizontal))
+}
+
+// barLane is the strip along the edge of r, a scroll's viewport, its bar
+// is drawn and grabbed in, with s a resolved style.
+func barLane(s ggui.ScrollStyle, r ggui.Rect, horizontal bool) ggui.Rect {
+	_, hit := thumbRects(s, r, horizontal, 0, 0, 1)
+	if horizontal {
+		return ggui.Rct(ggui.Pt(r.Origin.X, hit.Origin.Y), ggui.Sz(r.Size.W, hit.Size.H))
+	}
+	return ggui.Rct(ggui.Pt(hit.Origin.X, r.Origin.Y), ggui.Sz(hit.Size.W, r.Size.H))
+}
+
+// scrollBar is a scroll as the widget that paints its bar, over the
+// viewport its Paint was last given.
+type scrollBar ScrollWidget
+
+func (b *scrollBar) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Size{}) }
+func (b *scrollBar) Paint(dst *ggui.Canvas, _ ggui.Rect) {
+	s := (*ScrollWidget)(b)
+	s.paintBar(dst, s.rect)
 }
 
 // InspectFields implements inspect.Fielder.
@@ -566,12 +588,19 @@ type scrollThumb struct{ scroll *ScrollWidget }
 
 var scrollThumbHoverSlot = ggui.NewSlot[*ggui.Motion]("scroll thumb hover")
 
+// HandlePointer hands the scroll what the thumb is pressed, dragged and
+// released with. The thumb, not the scroll, claims a move or a tap over it: claimed by
+// the scroll, a move along the thumb would have its whole viewport painted
+// again.
 func (h scrollThumb) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
 	case ggui.PointerMove, ggui.PointerEnter:
 		h.scroll.thumbHovered = h.scroll.thumbHit.Contains(ev.Pos)
+		return h.scroll.thumbHovered
 	case ggui.PointerExit:
 		h.scroll.thumbHovered = false
+	case ggui.PointerTap:
+		return h.scroll.thumbHit.Contains(ev.Pos)
 	}
 	return h.scroll.HandlePointer(ev)
 }
@@ -643,8 +672,6 @@ func (s *ScrollWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		return s.thumbDrag(ev)
 	case ggui.PointerUp:
 		return s.thumbRelease(ev)
-	case ggui.PointerMove, ggui.PointerEnter, ggui.PointerTap:
-		return s.thumbHit.Contains(ev.Pos)
 	}
 	if ev.Kind != ggui.PointerScroll {
 		return false

@@ -391,3 +391,23 @@ func TestAPointerInReaderAroundWhatFollowsThePointerStaysInPart(t *testing.T) {
 		}
 	}
 }
+
+// A scroll's thumb thickening as the pointer reaches it repaints the bar's
+// lane alone, in part, however much of the window the scroll fills.
+func TestAScrollThumbEasingAsThePointerReachesItPaintsItsLane(t *testing.T) {
+	points := append(path(ggui.Pt(100, 60), ggui.Pt(296, 60), 2), path(ggui.Pt(296, 60), ggui.Pt(296, 62), 10)...)
+	frames := sameAsWholeAlong(t, ggui.Sz(300, 200), along(func() ggui.Widget {
+		return topLeft(widget.Box(widget.Scroll(widget.Column(
+			widget.Box().Size(300, 300).Fill(green), widget.Box().Size(300, 300).Fill(blue),
+		))).Size(300, 200))
+	}, points, nil))
+	for i, fr := range frames[2:len(points)] {
+		if fr.Painted == ggui.FrameWhole {
+			t.Fatalf("frame %d was painted whole: %v", i+2, counts(frames))
+		}
+	}
+	// The lane, with what the thumb's hit region reaches around it.
+	if n := paintedIn(t, frames[2:], ggui.Rct(ggui.Pt(230, 0), ggui.Sz(70, 200))); n == 0 {
+		t.Fatalf("no frame painted the thumb in part: %v", counts(frames))
+	}
+}
