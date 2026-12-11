@@ -8,6 +8,7 @@
 //	ggui doctor            check the machine and the project
 //	ggui i18n check|extract  check the translation catalogs, or fill them in
 //	ggui record [name]     draw a tour of it into an animated GIF
+//	ggui frames [log...]   read a frame log: what it painted, how, and why
 //
 // It drives the go command on PATH rather than linking a toolchain in, so
 // a build is the one go build would make, with the developer's own
@@ -43,7 +44,7 @@ type command struct {
 	flags func(fs *flag.FlagSet) func(ctx context.Context, pos, rest []string) error
 }
 
-var commands = []*command{initCmd, devCmd, buildCmd, releaseCmd, updateCmd, doctorCmd, i18nCmd, recordCmd}
+var commands = []*command{initCmd, devCmd, buildCmd, releaseCmd, updateCmd, doctorCmd, i18nCmd, recordCmd, framesCmd}
 
 // stopSignals are the signals that stop a command: Ctrl-C, a polite kill,
 // and the terminal closing.

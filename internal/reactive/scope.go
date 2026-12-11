@@ -30,6 +30,7 @@ type scope struct {
 	contained       int       // depth of Contained
 	freeGen         uint64    // see FreeGen
 	onFree          func()    // see WatchFree
+	onWrite         func()    // see WatchWrites
 	region          *bool     // see InRegion
 	writes          *[]string // where each write was made, while traced; see TraceWrites
 

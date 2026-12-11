@@ -69,6 +69,16 @@ func InRegion(flag *bool, fn func()) {
 // keeps a frame from painting a region alone can then be told.
 func WatchFree(fn func()) { current().onFree = fn }
 
+// WatchWrites has fn called, nil for nothing, at every write that moves
+// StateGen on this goroutine, on the writer's stack, and returns the fn it
+// replaces for the caller to put back: who wrote what a frame was painted
+// for can then be told, past the helper that ran the writer.
+func WatchWrites(fn func()) (prev func()) {
+	sc := current()
+	prev, sc.onWrite = sc.onWrite, fn
+	return prev
+}
+
 // markDirty records that a signal this Computation read has changed, and carries
 // check on to the readers of the memo it computes.
 func markDirty(e *Computation) {

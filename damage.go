@@ -3,6 +3,7 @@ package ggui
 import (
 	"image"
 	"image/color"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -99,7 +100,13 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 			f.movers = append(f.movers, widgetName(w))
 		} else {
 			f.motionLost = true
-			f.movers = append(f.movers, widgetName(w)+" (unplaced)")
+			name := widgetName(w)
+			why := "transform"
+			if s.placed {
+				why = "empty"
+			}
+			framestats.Lost(name, why)
+			f.movers = append(f.movers, name+" (unplaced)")
 		}
 	}
 	if s.pointer {
@@ -365,7 +372,10 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 	all := shape.CoverRegions(contained, w.motion, asked)
 	all = all.Intersect(window)
 	if all.Empty() || all.Size.W*all.Size.H > mostContained*window.Size.W*window.Size.H {
-		framestats.Refuse("too much changed")
+		framestats.Refuse(tooMuchChanged + " (contained)")
+		if len(asked) > 0 {
+			w.noteAskers()
+		}
 		return image.Rectangle{}
 	}
 	return w.canvas.physical(all).Intersect(target.Bounds())
@@ -392,6 +402,10 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	}
 	damage, why := repaintFor(kept, now, window)
 	if why != "" {
+		if why == tooMuchChanged {
+			why = tooMuchChangedBy(len(w.motion) > 0, len(asked) > 0)
+			w.noteAskers()
+		}
 		framestats.Refuse(why)
 		return false
 	}
@@ -442,10 +456,11 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	// uses those of the regions it paints, and freeing the rest would make
 	// the next whole frame allocate them again.
 	framestats.CountPartial()
+	framestats.CountPartialArea(areaOf(damage) / (window.Size.W * window.Size.H))
 	if pointer {
 		framestats.CountPointer()
 	}
-	w.drew = FramePartial
+	w.setDrew(FramePartial)
 	w.reportDamage(target, now, setDamage)
 	w.finishPartialNativeLoops(f, damage, setLoops)
 	w.noteMotion(target)
@@ -562,14 +577,35 @@ func repaintFor(kept bool, now []Rect, window Rect) ([]Rect, string) {
 	if !kept {
 		return nil, "not kept"
 	}
-	area := 0.0
-	for _, r := range now {
-		area += r.Size.W * r.Size.H
-	}
-	if area > mostPartial*window.Size.W*window.Size.H {
-		return nil, "too much changed"
+	if areaOf(now) > mostPartial*window.Size.W*window.Size.H {
+		return nil, tooMuchChanged
 	}
 	return now, ""
+}
+
+// tooMuchChanged is why a frame that changes most of its window is
+// painted whole.
+const tooMuchChanged = "too much changed"
+
+// tooMuchChangedBy is tooMuchChanged naming what changed: what moved with
+// time, what was asked for (by RepaintRect, or a pointer), or both.
+func tooMuchChangedBy(moved, asked bool) string {
+	switch {
+	case moved && asked:
+		return tooMuchChanged + " (motion+asked)"
+	case asked:
+		return tooMuchChanged + " (asked)"
+	}
+	return tooMuchChanged + " (motion)"
+}
+
+// areaOf is the sum of the areas of rs.
+func areaOf(rs []Rect) float64 {
+	area := 0.0
+	for _, r := range rs {
+		area += r.Size.W * r.Size.H
+	}
+	return area
 }
 
 // dirtyReason records what marked the window dirty, keeping partial
@@ -589,6 +625,9 @@ const (
 	// dirtyFree is never a dirty bit: it names, for a frame a scroll
 	// contained that was painted whole for it, a write made outside.
 	dirtyFree
+	// dirtyAsked is never a dirty bit either: it names who asked for
+	// regions of a frame painted whole as too much of it changed.
+	dirtyAsked
 )
 
 var dirtyReasons = []struct {
@@ -605,6 +644,7 @@ var dirtyReasons = []struct {
 	{dirtyScale, "dirty(scale)"},
 	{dirtyOther, "dirty(other)"},
 	{dirtyFree, "state changed"},
+	{dirtyAsked, "asked"},
 }
 
 // name is how a report names d.
@@ -620,6 +660,32 @@ func (d dirtyReason) name() string {
 // noteDirtier counts pc, a function's entry or a call site, as having
 // marked a frame dirty for why.
 func noteDirtier(why dirtyReason, pc uintptr) { framestats.Dirtied(why.name(), pc) }
+
+// runPostedWork runs fn, work posted to the window or the app, and counts
+// it among what marked frames dirty when it wrote a signal: by where it
+// wrote first, past the reactive package and ggui's state types, so that
+// work a helper posts for many callers, as a fetch's reply does, is told
+// apart by the caller that wrote; by fn itself when that cannot be found.
+func runPostedWork(fn func()) {
+	before := reactive.StateGen()
+	var site uintptr
+	prev := reactive.WatchWrites(func() {
+		if site == 0 {
+			site = freeWriter()
+		}
+	})
+	defer func() {
+		reactive.WatchWrites(prev)
+		if reactive.StateGen() == before {
+			return
+		}
+		if site == 0 {
+			site = reflect.ValueOf(fn).Pointer()
+		}
+		noteDirtier(dirtySignal, site)
+	}()
+	fn()
+}
 
 // noteCaller counts the caller of the function calling it.
 func noteCaller(why dirtyReason) {
@@ -685,8 +751,10 @@ func (w *Window) RepaintRect(r Rect) {
 	if r.Empty() {
 		return
 	}
+	var pc [1]uintptr
+	runtime.Callers(2, pc[:])
 	w.repaintMu.Lock()
-	w.addRepaintLocked(r)
+	w.addRepaintLocked(r, pc[0])
 	w.repaintMu.Unlock()
 	w.wakeFrame()
 }
@@ -699,21 +767,32 @@ func (w *Window) addRepaints(rs []Rect) {
 	}
 	w.repaintMu.Lock()
 	defer w.repaintMu.Unlock()
+	by := reflect.ValueOf(pointerTouched).Pointer()
 	for _, r := range rs {
 		if !r.Empty() {
-			w.addRepaintLocked(r.Grow(damageReach))
+			w.addRepaintLocked(r.Grow(damageReach), by)
 		}
 	}
 }
 
-// addRepaintLocked keeps r among the asked regions; past mostRepaints of
-// them, they become the one region around them all.
-func (w *Window) addRepaintLocked(r Rect) {
+// pointerTouched and pointerRead name, as askers of regions, the hit
+// regions a pointer event reached and the widgets that read where the
+// pointer is: a report names who asked by a function.
+func pointerTouched() {}
+func pointerRead()    {}
+
+// addRepaintLocked keeps r among the asked regions, and by, the code that
+// asked, among those who did; past mostRepaints of them, they become the
+// one region around them all.
+func (w *Window) addRepaintLocked(r Rect, by uintptr) {
 	if len(w.repaints) >= mostRepaints {
 		r = r.Cover(shape.CoverRegions(w.repaints))
 		w.repaints = w.repaints[:0]
 	}
 	w.repaints = append(w.repaints, r)
+	if by != 0 && len(w.repaintsBy) < mostRepaints && !slices.Contains(w.repaintsBy, by) {
+		w.repaintsBy = append(w.repaintsBy, by)
+	}
 }
 
 // pointerMoved asks for the widgets that read where the pointer is, which
@@ -730,9 +809,10 @@ func (w *Window) pointerMoved(f *frameState) {
 	if len(f.pointerAt) == 0 {
 		return
 	}
+	by := reflect.ValueOf(pointerRead).Pointer()
 	w.repaintMu.Lock()
 	for _, r := range f.pointerAt {
-		w.addRepaintLocked(r)
+		w.addRepaintLocked(r, by)
 	}
 	w.repaintMu.Unlock()
 	w.pointerAsked = true
@@ -741,13 +821,24 @@ func (w *Window) pointerMoved(f *frameState) {
 // mostRepaints is how many asked regions a frame keeps apart.
 const mostRepaints = 32
 
-// takeRepaints returns the regions asked for since the last frame.
+// takeRepaints returns the regions asked for since the last frame, and
+// keeps who asked for them as the frame's askers.
 func (w *Window) takeRepaints() []Rect {
 	w.repaintMu.Lock()
 	defer w.repaintMu.Unlock()
 	out := slices.Clone(w.repaints)
 	w.repaints = w.repaints[:0]
+	w.askedBy = append(w.askedBy[:0], w.repaintsBy...)
+	w.repaintsBy = w.repaintsBy[:0]
 	return out
+}
+
+// noteAskers counts who asked for the regions of the frame running among
+// what made it whole, as too much of it changed.
+func (w *Window) noteAskers() {
+	for _, pc := range w.askedBy {
+		noteDirtier(dirtyAsked, pc)
+	}
 }
 
 // WindowRect returns where r, in the coordinates dst paints in, lies in

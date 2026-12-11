@@ -156,18 +156,28 @@ accessibility node under a point. A viewer in another process implements
 are built only once a handler or a panel asks for them, so an app with
 neither pays nothing for the trace.
 
-Package `inspect` also exposes three concurrency-safe runtime telemetry
-readers that work in any build:
+Package `inspect` also exposes concurrency-safe runtime telemetry readers
+that work in any build:
 
 - `inspect.ReadFrameStats()` returns an `inspect.FrameStats` snapshot of total
   `Frames` and CPU `Busy` time across the app's windows since startup, broken
   down by what requested each frame (`ForAnimation`, `ForTime`, `ForCallback`,
-  `ForPosted`, `ForInput`, `ForLayout`) and how frames were painted (`Partial`,
-  `Skipped`, `Contained`, `Pointer`).
+  `ForPosted`, `ForInput`, `ForLayout`) and how frames were painted (`Whole`,
+  `Partial`, `Skipped`, `Contained`, `Pointer`), with the time each way of
+  painting took (`WholeBusy`, `PartialBusy`, `ContainedBusy`, `SkippedBusy`)
+  and the partial frames by the share of the window they painted
+  (`PartialArea`).
 - `inspect.ReadMotionReport()` returns an `inspect.MotionReport` naming the
-  widget types that moved in the last painted frame (`Movers`), why frames that
-  could have been painted in part were painted whole (`Refusals`), and the
-  callers that marked frames dirty (`Dirtiers`).
+  widget types that moved in the last painted frame (`Movers`) and in how
+  many frames each has moved (`Moved`), those whose motion a frame could not
+  place (`Lost`, by why), why frames that could have been painted in part
+  were painted whole (`Refusals`), and the code that made them so
+  (`Dirtiers`, by function, file and line: for posted work, the first write
+  in it; for regions asked for, the caller of `RepaintRect`).
+- `inspect.StartFrameLog(path, opts)` writes all of the above as a line of
+  JSON (`inspect.FrameRecord`) every 10 seconds, for as long as it runs;
+  setting `GGUI_FRAMELOG` to a path starts one for any app. [`ggui
+  frames`](cli.md#ggui-frames) reads the log.
 - `inspect.ReadTextureBytes()` returns an `inspect.TextureBytes` live gauge of
   retained GPU texture memory by category (`Layers`, `Backbuffer`, `PathMasks`,
   `Icons`, `Images`, `Stencils`) plus `Total()`. Custom widgets can report

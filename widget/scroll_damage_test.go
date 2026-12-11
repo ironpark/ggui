@@ -1,7 +1,9 @@
 package widget
 
 import (
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,8 +85,8 @@ func TestAScrollsMoveWithAnotherChangePaintsWhole(t *testing.T) {
 		t.Fatalf("damage %v, want all of the screen", fr.Damage)
 	}
 	// The write is named as what kept the frame whole.
-	const writer = "state changed github.com/ironpark/ggui/widget.TestAScrollsMoveWithAnotherChangePaintsWhole"
-	if framestats.ReadReport().Dirtiers[writer] == 0 {
+	const writer = "state changed github.com/ironpark/ggui/widget.TestAScrollsMoveWithAnotherChangePaintsWhole @scroll_damage_test.go:"
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(framestats.ReadReport().Dirtiers)), func(k string) bool { return strings.HasPrefix(k, writer) }) {
 		t.Fatalf("the write outside the scroll was not named: %v", framestats.ReadReport().Dirtiers)
 	}
 }

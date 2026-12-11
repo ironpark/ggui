@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/host"
+	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/xutil"
@@ -602,6 +603,7 @@ func (c *Canvas) paintOverlays() {
 			// active Motion or clock read inside one (such as Drawer snapMotion)
 			// must mark motionLost so the next frame is not skipped.
 			f.motionLost = true
+			framestats.Lost("overlay", "overlay")
 		}
 	}
 	f.cur = saved

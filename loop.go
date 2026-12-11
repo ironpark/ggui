@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"iter"
 	"math"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -496,11 +495,7 @@ func (l *frameLoop) runPosted() {
 		if l.closed {
 			return
 		}
-		before := reactive.StateGen()
-		fn()
-		if reactive.StateGen() != before {
-			noteDirtier(dirtySignal, reflect.ValueOf(fn).Pointer())
-		}
+		runPostedWork(fn)
 	}
 }
 

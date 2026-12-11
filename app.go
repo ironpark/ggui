@@ -1,7 +1,6 @@
 package ggui
 
 import (
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -215,11 +214,7 @@ func (a *App) runAppPosted() {
 			}
 			setRunning(&ws[0].frameLoop)
 		}
-		before := reactive.StateGen()
-		fn()
-		if reactive.StateGen() != before {
-			noteDirtier(dirtySignal, reflect.ValueOf(fn).Pointer())
-		}
+		runPostedWork(fn)
 	}
 }
 
@@ -365,6 +360,7 @@ func Run(cfg Config, build Builder) error {
 // record, and exits. See docs/recording.md.
 func (a *App) Run() error {
 	recordIfAsked()
+	defer logFramesIfAsked()()
 	defer func() {
 		a.running = false
 		// ggwd.Run has stopped its event loop, so this goroutine safely claims

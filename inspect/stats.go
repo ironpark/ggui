@@ -50,3 +50,31 @@ type TextureBytes = framestats.TextureBytes
 // ReadTextureBytes reports the bytes of GPU images ggui keeps now. It is
 // safe to call from any goroutine.
 func ReadTextureBytes() TextureBytes { return framestats.ReadTextures() }
+
+// FrameRecord is the frame counters as one line of a frame log: each
+// counted since the program started, so two give what happened between
+// them. ggui frames reads a log of them; see docs/cli.md.
+type FrameRecord = framestats.Record
+
+// ReadFrameRecord reports the counters now as a line of a frame log. It is
+// safe to call from any goroutine.
+func ReadFrameRecord() FrameRecord { return framestats.ReadRecord() }
+
+// FrameLog writes a line of JSON, a FrameRecord, to a file every so often,
+// for ggui frames to read: what a long session painted, and why, is then
+// there to look at after it. Setting the GGUI_FRAMELOG environment
+// variable to a path starts one for any ggui app as it runs.
+type FrameLog = framestats.Log
+
+// FrameLogOptions are how a frame log is written; see the fields.
+type FrameLogOptions = framestats.LogOptions
+
+// StartFrameLog starts a frame log at path, appended to if it is there.
+// Close the log when done.
+func StartFrameLog(path string, opts FrameLogOptions) (*FrameLog, error) {
+	return framestats.StartLog(path, opts)
+}
+
+// FrameLogEnv is the environment variable that starts a frame log for any
+// ggui app, set to the log's path.
+const FrameLogEnv = framestats.LogEnv

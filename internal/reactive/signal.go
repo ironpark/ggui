@@ -258,10 +258,11 @@ func (s *StateValue[T]) store(sc *scope, v T) {
 	if !changed {
 		return
 	}
-	var onFree func()
+	var onFree, onWrite func()
 	// Lazy Derived recomputation derives from upstream StateValues that
 	// already bumped stateGen/layoutGen/freeGen and triggered onFree/noteWrite.
 	if s.memo == nil {
+		onWrite = sc.onWrite
 		sc.stateGen = genSeq.Add(1)
 		if sc.writes != nil {
 			noteWrite(sc.writes)
@@ -280,6 +281,9 @@ func (s *StateValue[T]) store(sc *scope, v T) {
 	sc.subsScratch = subs[:0]
 	if onFree != nil {
 		onFree()
+	}
+	if onWrite != nil {
+		onWrite()
 	}
 }
 

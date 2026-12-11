@@ -52,6 +52,13 @@ func TestContract(t *testing.T) {
 				cliConst:  "recordProtocol",
 			},
 			{
+				name:      "GGUI_FRAMELOG",
+				rootFile:  filepath.Join(root, "internal", "framestats", "framelog.go"),
+				rootConst: "LogEnv",
+				cliFile:   "cmd_frames.go",
+				cliConst:  "framesEnv",
+			},
+			{
 				name:      "GGUI_DEV_STATE",
 				rootFile:  filepath.Join(root, "internal", "devstate", "devstate.go"),
 				rootConst: "EnvVar",
@@ -157,6 +164,13 @@ func TestContract(t *testing.T) {
 				rootType: "request",
 				cliFile:  "cmd_record.go",
 				cliType:  "recordRequest",
+			},
+			{
+				name:     "framestats.Record",
+				rootFile: filepath.Join(root, "internal", "framestats", "framelog.go"),
+				rootType: "Record",
+				cliFile:  "cmd_frames.go",
+				cliType:  "frameRecord",
 			},
 			{
 				name:     "record.report",

@@ -110,6 +110,15 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 	w.drawWhole(screen, target, within, setDamage, setLoops)
 }
 
+// paintKinds is each FramePaint as framestats counts it.
+var paintKinds = [...]framestats.Kind{
+	FrameSkipped: framestats.Skipped, FramePartial: framestats.Partial,
+	FrameContained: framestats.Contained, FrameWhole: framestats.Whole,
+}
+
+// setDrew notes how the frame running painted.
+func (w *Window) setDrew(p FramePaint) { w.drew, w.drewNow = p, true }
+
 // takeDirty takes what marked the window dirty since the last frame, a
 // change of scale and semantics someone now wants among it.
 func (w *Window) takeDirty(scale float64) dirtyReason {
@@ -136,7 +145,7 @@ func (w *Window) skipFrame(kept bool, dirtyBits dirtyReason, asked []Rect) bool 
 	// Nothing changed: work was posted that wrote nothing, say. The
 	// screen keeps the last frame, and untouched, nothing is presented.
 	framestats.CountSkipped()
-	w.drew = FrameSkipped
+	w.setDrew(FrameSkipped)
 	return true
 }
 
@@ -145,7 +154,7 @@ func (w *Window) skipFrame(kept bool, dirtyBits dirtyReason, asked []Rect) bool 
 func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, setDamage func([]image.Rectangle), setLoops func([]host.NativeLoop) bool) {
 	d := &w.drawing
 	*d = windowDraw{w: w, screen: screen, target: target, dst: target, setDamage: setDamage}
-	w.drew = FrameWhole
+	w.setDrew(FrameWhole)
 	defer d.release()
 	if !within.Empty() {
 		d.dst = target.SubImage(within).(*ggfx.Image)
@@ -348,7 +357,7 @@ func (d *windowDraw) painted() {
 	// Counted once the settle had its chance to paint it whole.
 	if d.dst != d.target {
 		framestats.CountContained()
-		w.drew = FrameContained
+		w.setDrew(FrameContained)
 	}
 	w.ax.Publish(w.semantics(), w.takeAnnouncements())
 	if d.tracing {

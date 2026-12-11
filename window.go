@@ -88,6 +88,7 @@ type Window struct {
 	drawing    windowDraw        // the whole frame being drawn
 	damagePx   []image.Rectangle // what a frame hands setDamage
 	drew       FramePaint        // how the last frame was painted, for a WindowProbe
+	drewNow    bool              // the frame running painted, as drew says
 
 	// Compositor-driven NativeLoops active on this window's surface and the
 	// set of loop IDs currently occluded by overlays (falling back to GPU).
@@ -97,7 +98,9 @@ type Window struct {
 	coveredLoops   map[uint64]bool
 	dirty          atomic.Uint32
 	repaintMu      sync.Mutex
-	repaints       []Rect // asked for by RepaintRect since the last frame
+	repaints       []Rect    // asked for by RepaintRect since the last frame
+	repaintsBy     []uintptr // who asked for them, each once, for a frame they made whole
+	askedBy        []uintptr // who asked for the regions the frame running paints
 
 	// pointerAsked is that the pointer moved over widgets that read it,
 	// whose regions are among those asked for.
@@ -663,7 +666,14 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 		return nil
 	}
 	start := time.Now()
-	defer func() { framestats.Frame(time.Since(start)) }()
+	w.drewNow = false
+	defer func() {
+		if w.drewNow {
+			framestats.FramePainted(paintKinds[w.drew], time.Since(start))
+		} else {
+			framestats.Frame(time.Since(start))
+		}
+	}()
 	cursor := w.cursor
 	next, wake, err := w.frameOn(ev.Screen, ev.Scale, ev.Kept, ev.SetDamage, ev.SetLoops)
 	if err != nil {

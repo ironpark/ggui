@@ -43,6 +43,7 @@ applications it runs. `ggui version` prints the version installed.
 | [`ggui doctor`](#ggui-doctor) | Check the machine and the project for what ggui needs. |
 | [`ggui i18n check\|extract\|merge\|prune [dir]`](#ggui-i18n) | Check the translation catalogs against the messages the app passes, add what they lack, merge translations in, or take out what is unused. |
 | [`ggui record [name]`](#ggui-record) | Draw a tour the app registered into an animated GIF, or PNG frames. |
+| [`ggui frames [log...]`](#ggui-frames) | Read a frame log: how an app's windows painted, what it cost, and what made frames whole. |
 
 `ggui help <command>` prints a command's flags. Settings come from
 [`ggui.toml`](#gguitoml), and flags override them. Flags may come before
@@ -68,6 +69,7 @@ and spinners. `NO_COLOR` wins over the other two.
 - [ggui doctor](#ggui-doctor)
 - [ggui i18n](#ggui-i18n)
 - [ggui record](#ggui-record)
+- [ggui frames](#ggui-frames)
 - [ggui.toml](#gguitoml)
 
 ## ggui init
@@ -1332,6 +1334,56 @@ The GIF is `name.gif`, or `tour.gif`, in the project's directory, unless
 An app that does not import package `record`, has no tour of the name, or
 exits before it reaches `ggui.Run` (or `record.Main`) is said to, and
 `ggui record` exits with status 1.
+
+## ggui frames
+
+```sh
+GGUI_FRAMELOG=frames.jsonl ./myapp     # run the app, logging its frames
+ggui frames frames.jsonl
+ggui frames --since 10m --every 1m frames.jsonl
+```
+
+`ggui frames` reads a frame log and prints what the app's windows painted
+between its lines. Any ggui app writes one while it runs when the
+`GGUI_FRAMELOG` environment variable names a path; an app can also start
+one itself, for as long as it likes, with `inspect.StartFrameLog`. The log
+is a line of JSON every 10 seconds (`inspect.FrameRecord`) with the
+process's frame counters, each counted since it started, so any two lines
+give what happened between them and a log cut short loses nothing before
+the cut. Past 64 MiB the log is moved aside to `log.1`, replacing what was
+there, and begun again; `ggui frames` reads `log.1` first when it is
+there. Lines of another run of the app, or of one that restarted, begin
+again rather than being compared with the run before.
+
+It prints:
+
+- the frame rate, the time frames took a second (input, layout, paint and
+  the draw handed to the GPU, not the GPU's own), and the longest time no
+  window submitted a frame, which on Apple Silicon must reach about two
+  seconds for the Metal driver's memory to be reclaimed;
+- the frames painted whole, in part, within a scroll (contained) and not
+  at all (skipped), with what a frame of each kind cost, and the partial
+  frames by the share of the window they painted;
+- what the frame before asked for, by why;
+- why frames that could have been painted in part were painted whole, as
+  `unplaced` (something moved under a `Transform` or shape clip, or drew
+  nothing), `too much changed (motion)`, `(asked)` or `(contained)`,
+  `overlay`, or `dirty(...)`;
+- the code that made those frames whole: for work posted to a window, the
+  function, file and line that first wrote a signal in it, past any helper
+  that ran the work; for regions asked for, the caller of `RepaintRect`;
+- the widget types that moved with time, by the frames each moved in, and
+  those whose motion a frame could not place, which make the frame after
+  them whole.
+
+| Flag | Does |
+| --- | --- |
+| `--since duration` | Read the last `duration` of the log alone, as `10m`. |
+| `--every interval` | Print a line for each `interval`, as `1m`, before the summary: the frame rate, the frames of each kind, the busy time a second, the longest rest and what most made frames whole. |
+| `--top n` | Print the first `n` of each list (default 8). |
+
+With no log named, `ggui frames` reads the one `GGUI_FRAMELOG` names, or
+`frames.jsonl`.
 
 ## ggui.toml
 

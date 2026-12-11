@@ -23,7 +23,20 @@ func TestReadCountsWhatWasAdded(t *testing.T) {
 	CountSkipped()
 	CountContained()
 	CountPointer()
+	FramePainted(Whole, 5*time.Millisecond)
+	FramePainted(Partial, time.Millisecond)
+	CountPartialArea(.01)
+	CountPartialArea(.5)
+	CountPartialArea(.9) // past every share, counted with the largest
 	got := Read()
+	if got.Whole-before.Whole != 1 || got.WholeBusy-before.WholeBusy != 5*time.Millisecond ||
+		got.PartialBusy-before.PartialBusy != time.Millisecond ||
+		got.PartialArea[0]-before.PartialArea[0] != 1 || got.PartialArea[3]-before.PartialArea[3] != 2 {
+		t.Fatalf("kinds and areas from %+v to %+v", before, got)
+	}
+	// A painted frame counts among all frames too.
+	before.Frames += 2
+	before.Busy += 6 * time.Millisecond
 	if got.Frames-before.Frames != 1 || got.Busy-before.Busy != 3*time.Millisecond ||
 		got.ForAnimation-before.ForAnimation != 1 || got.ForInput-before.ForInput != 2 ||
 		got.ForTime != before.ForTime || got.Partial-before.Partial != 1 ||
@@ -44,12 +57,17 @@ func TestReportNamesWhatRefusedAndDirtied(t *testing.T) {
 	if r.Refusals["test refusal"] != 2 || r.Refusals[""] != 0 {
 		t.Fatalf("refusals %v", r.Refusals)
 	}
-	name := "dirty(test) " + "github.com/ironpark/ggui/internal/framestats.TestReportNamesWhatRefusedAndDirtied"
-	if r.Dirtiers[name] != 1 {
+	// A site is named by its function, file and line.
+	name := "dirty(test) " + "github.com/ironpark/ggui/internal/framestats.TestReportNamesWhatRefusedAndDirtied @framestats_test.go:"
+	if !hasKeyPrefix(r.Dirtiers, name) {
 		t.Fatalf("dirtiers %v, want %q", r.Dirtiers, name)
 	}
 	if strings.Join(r.Movers, ",") != "a,b" {
 		t.Fatalf("movers %v", r.Movers)
+	}
+	Lost("Spinner", "transform")
+	if again := ReadReport(); again.Lost["Spinner (transform)"] == 0 || again.Moved["a"] == 0 {
+		t.Fatalf("lost %v, moved %v", again.Lost, again.Moved)
 	}
 	// The report is a copy.
 	r.Movers[0], r.Refusals["test refusal"] = "x", 0
@@ -221,4 +239,14 @@ func TestIdleGapTrackingPerWindowAndInterval(t *testing.T) {
 			t.Fatalf("dropped window %d still present in ReadIdleReport", wA)
 		}
 	}
+}
+
+// hasKeyPrefix reports whether a key of m with a count begins with prefix.
+func hasKeyPrefix(m map[string]int64, prefix string) bool {
+	for k, n := range m {
+		if n > 0 && strings.HasPrefix(k, prefix) {
+			return true
+		}
+	}
+	return false
 }

@@ -255,6 +255,31 @@ func TestTheReportNamesThePostedWorkThatMadeTheWholeWindowDirty(t *testing.T) {
 	t.Fatalf("no dirtier names the work: %v", framestats.ReadReport().Dirtiers)
 }
 
+// Work a helper posts for many callers, as a fetch posts its reply, is
+// named by the caller that wrote, not by the helper's closure.
+func TestTheReportNamesWhoWroteInWorkAHelperPosted(t *testing.T) {
+	a := New(Config{}, func() Widget { return sized(0, 0) })
+	defer a.Close()
+	a.running = true
+	changed := State(0)
+	a.Post(postForTheReport(func() { changed.Set(changed.Get() + 1) }))
+	if err := a.drain(); err != nil {
+		t.Fatal(err)
+	}
+	for name := range framestats.ReadReport().Dirtiers {
+		if strings.HasPrefix(name, "dirty(signal) github.com/ironpark/ggui.TestTheReportNamesWhoWroteInWorkAHelperPosted") &&
+			strings.Contains(name, "@damage_test.go:") {
+			return
+		}
+	}
+	t.Fatalf("no dirtier names the writer: %v", framestats.ReadReport().Dirtiers)
+}
+
+// postForTheReport is a helper's posted work, which runs apply.
+func postForTheReport(apply func()) func() {
+	return func() { apply() }
+}
+
 // writeForTheReport is work that writes s.
 func writeForTheReport(s *StateValue[int]) func() {
 	return func() { s.Set(s.Get() + 1) }

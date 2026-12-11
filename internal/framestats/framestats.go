@@ -6,15 +6,18 @@
 package framestats
 
 import (
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggfx/vector"
+	"fmt"
 	"image"
 	"maps"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggfx/vector"
 )
 
 // Reason is why a frame before asked for the next.
@@ -30,6 +33,21 @@ const (
 	reasons
 )
 
+// Kind is how a window painted a frame, in the order of ggui's FramePaint.
+type Kind uint8
+
+const (
+	Skipped   Kind = iota // painted nothing, as nothing changed
+	Partial               // painted over the last frame where things moved
+	Contained             // painted within the viewports of scrolls that moved
+	Whole                 // painted all of the window
+	kinds
+)
+
+// partialShares are the shares of the window, in ascending order, that
+// PartialArea counts frames painted in part under.
+var partialShares = [...]float64{.05, .15, .3, .6}
+
 var (
 	frames, nanos atomic.Int64
 	asked         [reasons]atomic.Int64
@@ -37,12 +55,36 @@ var (
 	skipped       atomic.Int64
 	contained     atomic.Int64
 	pointer       atomic.Int64
+	kindFrames    [kinds]atomic.Int64
+	kindNanos     [kinds]atomic.Int64
+	partialArea   [len(partialShares)]atomic.Int64
 )
 
-// Frame counts a frame run, which took d.
+// Frame counts a frame run, which took d, that painted nothing it can tell
+// apart: a window closed or hidden on the way, say.
 func Frame(d time.Duration) {
 	frames.Add(1)
 	nanos.Add(int64(d))
+}
+
+// FramePainted counts a frame run, which took d and painted as k.
+func FramePainted(k Kind, d time.Duration) {
+	Frame(d)
+	if k < kinds {
+		kindFrames[k].Add(1)
+		kindNanos[k].Add(int64(d))
+	}
+}
+
+// CountPartialArea counts a frame painted in part over share of its
+// window, 0 to 1, among those of about as much.
+func CountPartialArea(share float64) {
+	for i, most := range partialShares {
+		if share <= most || i == len(partialShares)-1 {
+			partialArea[i].Add(1)
+			return
+		}
+	}
 }
 
 // For counts a frame the one before asked for, for r.
@@ -107,6 +149,17 @@ type Stats struct {
 	// painted again the widgets that read the pointer, as it moved over
 	// a window that would otherwise have been painted whole for it.
 	Partial, Skipped, Contained, Pointer int64
+
+	// Whole counts the frames painted whole. WholeBusy, PartialBusy,
+	// ContainedBusy and SkippedBusy are the time the frames of each way
+	// of painting took, of Busy: divided by their counts, what a frame
+	// painted so costs.
+	Whole                                              int64
+	WholeBusy, PartialBusy, ContainedBusy, SkippedBusy time.Duration
+
+	// PartialArea counts the frames painted in part by how much of the
+	// window they painted: up to 5%, 15%, 30% and 60% of it.
+	PartialArea [4]int64
 }
 
 // Read reports the frames run so far.
@@ -126,7 +179,11 @@ func ReadAt(now time.Time) Stats {
 		ForCallback: asked[Callback].Load(), ForPosted: asked[Posted].Load(),
 		ForInput: asked[Input].Load(), ForLayout: asked[Layout].Load(),
 		Partial: partial.Load(), Skipped: skipped.Load(), Contained: contained.Load(),
-		Pointer: pointer.Load(),
+		Pointer:   pointer.Load(),
+		Whole:     kindFrames[Whole].Load(),
+		WholeBusy: time.Duration(kindNanos[Whole].Load()), PartialBusy: time.Duration(kindNanos[Partial].Load()),
+		ContainedBusy: time.Duration(kindNanos[Contained].Load()), SkippedBusy: time.Duration(kindNanos[Skipped].Load()),
+		PartialArea: [4]int64{partialArea[0].Load(), partialArea[1].Load(), partialArea[2].Load(), partialArea[3].Load()},
 	}
 }
 
@@ -423,6 +480,8 @@ func (s *IdleSampler) Close() {
 var (
 	mu       sync.Mutex
 	movers   []string
+	moved    = map[string]int64{}
+	lost     = map[string]int64{}
 	refusals = map[string]int64{}
 	// dirtiers counts, by code address, what marked frames dirty. Most are
 	// a handful of sites, so the map stays small; past mostDirtiers it
@@ -437,11 +496,38 @@ type dirtier struct {
 
 const mostDirtiers = 256
 
-// SetMovers records what moved in the frame just painted, by widget type.
+// mostNames is how many names Moved and Lost keep apart; past it they
+// count new ones as "other".
+const mostNames = 256
+
+// SetMovers records what moved in the frame just painted, by widget type,
+// and counts the frame for each.
 func SetMovers(m []string) {
 	mu.Lock()
 	movers = append(movers[:0], m...)
+	for _, name := range m {
+		countName(moved, name, 1)
+	}
 	mu.Unlock()
+}
+
+// Lost counts a widget, by name, that moved where the frame could not
+// tell, for why: "transform" under a Transform or a shape clip, "empty"
+// when it drew nothing and has no Rect, "overlay" for an overlay's
+// paint that read the time outside every widget. Each makes the frame
+// after painted whole.
+func Lost(name, why string) {
+	mu.Lock()
+	countName(lost, name+" ("+why+")", 1)
+	mu.Unlock()
+}
+
+// countName adds n to m[name], or to m["other"] once m holds mostNames.
+func countName(m map[string]int64, name string, n int64) {
+	if _, ok := m[name]; !ok && len(m) >= mostNames {
+		name = "other"
+	}
+	m[name] += n
 }
 
 // Refuse counts a frame that could have been painted in part but was
@@ -479,25 +565,41 @@ func Dirtied(why string, pc uintptr) {
 // ("dirty(signal) pkg.func") and the callers of Repaint
 // ("dirty(repaint) pkg.func"), whether or not the frame could have been
 // painted in part.
+//
+// Dirtiers names a site by its function and, after "@", its file and
+// line. Moved counts, by widget type, the frames each moved in, and Lost
+// the widgets whose motion could not be placed, by why (see Lost).
 type Report struct {
 	Movers   []string
 	Refusals map[string]int64
 	Dirtiers map[string]int64
+	Moved    map[string]int64
+	Lost     map[string]int64
 }
 
 // ReadReport reports what moves and what keeps frames whole.
 func ReadReport() Report {
 	mu.Lock()
 	defer mu.Unlock()
-	r := Report{Movers: slices.Clone(movers), Refusals: maps.Clone(refusals), Dirtiers: make(map[string]int64, len(dirtiers))}
+	r := Report{
+		Movers: slices.Clone(movers), Refusals: maps.Clone(refusals), Dirtiers: make(map[string]int64, len(dirtiers)),
+		Moved: maps.Clone(moved), Lost: maps.Clone(lost),
+	}
 	for k, v := range dirtiers {
-		name := "?"
-		if f := runtime.FuncForPC(k.pc); f != nil {
-			name = f.Name()
-		}
-		r.Dirtiers[k.why+" "+name] += v
+		r.Dirtiers[k.why+" "+siteName(k.pc)] += v
 	}
 	return r
+}
+
+// siteName is how a report names pc: its function, then its file's base
+// name and line after "@".
+func siteName(pc uintptr) string {
+	f := runtime.FuncForPC(pc)
+	if f == nil {
+		return "?"
+	}
+	file, line := f.FileLine(pc)
+	return fmt.Sprintf("%s @%s:%d", f.Name(), filepath.Base(file), line)
 }
 
 // Texture is a kind of GPU image ggui keeps, whose bytes grow with the
