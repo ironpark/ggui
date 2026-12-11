@@ -216,7 +216,11 @@ func (f *frameState) notePointer(s *paintScope, w Widget) {
 		f.pointerLost = true
 		return
 	}
-	f.spill(at)
+	if s.pointer.changed(f.pointerWas, f.wasKnown, f.pointer) {
+		// One whose reading the move left as it was shows what it
+		// showed before, wherever it is painted again.
+		f.spill(at)
+	}
 	if f.partial {
 		for i := range f.pointerAt {
 			if f.pointerAt[i].at == at {
@@ -225,10 +229,12 @@ func (f *frameState) notePointer(s *paintScope, w Widget) {
 			}
 		}
 	}
-	if len(f.pointerAt) >= mostRepaints {
-		// Past so many, one that moves as it is painted in part, the
-		// nearest are merged, and each that is counts as reading where the
-		// pointer is: which of them read what can no longer be told.
+	if len(f.pointerAt) >= mostPointerReaders {
+		// Past so many, as one that moves is painted in part again and
+		// again, the nearest are merged, and each that is counts as
+		// reading where the pointer is: which of them read what can no
+		// longer be told. A move asks for those whose reading changed
+		// alone, which the asked regions merge past mostRepaints.
 		rs := make([]Rect, 0, len(f.pointerAt)+1)
 		for _, r := range f.pointerAt {
 			rs = append(rs, r.at)
@@ -944,6 +950,11 @@ func paintSite(w Widget) uintptr {
 
 // mostRepaints is how many asked regions a frame keeps apart.
 const mostRepaints = 32
+
+// mostPointerReaders is how many widgets that read the pointer a window
+// keeps apart, each with what it read: a window shows a tooltip on each of
+// many buttons.
+const mostPointerReaders = 512
 
 // fewerRegions merges the nearest of rs, more than mostRepaints of them,
 // into half as many, reusing rs.

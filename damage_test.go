@@ -431,6 +431,27 @@ func TestAMoveAsksForWhatReadWhetherThePointerIsInOnlyAsItCrosses(t *testing.T) 
 	}
 }
 
+// Of many widgets that asked whether the pointer is in their lanes, as a
+// window shows a tooltip on each of many buttons, a move asks for the one
+// whose lane it crossed alone.
+func TestAMoveAmongManyPointerInReadersAsksForTheOneItCrossed(t *testing.T) {
+	w := newWindow(nil, nil, Config{}, func() Widget { return sized(0, 0) })
+	f := w.canvas.fs()
+	for i := range 3 * mostRepaints {
+		r := Rct(Pt(0, float64(i)*50), Sz(100, 40))
+		f.openScope(&w.canvas, r, 0)
+		laneReader{}.Paint(&w.canvas, r)
+		f.closeScope(laneReader{}, 0)
+	}
+	w.pointerMoved(f, Pt(30, 20), true, Pt(90, 20))
+	if w.dirty.Load() != 0 {
+		t.Fatal("the move asked for the whole window")
+	}
+	if len(w.repaints) != 1 || w.repaints[0] != Rct(Pt(0, 0), Sz(100, 40)) {
+		t.Fatalf("the move asked for %v, want the first lane's widget alone", w.repaints)
+	}
+}
+
 // The regions pointer events reach are what the frame paints again.
 func TestDeliveredPointerEventsNoteTheirRegions(t *testing.T) {
 	var in inputState

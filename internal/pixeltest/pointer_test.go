@@ -375,3 +375,19 @@ func TestAPointerInReaderUnderATransformShowsAsPaintedWhole(t *testing.T) {
 		return topLeft(widget.Row(widget.Transform(lane(ggui.Sz(200, 100), blue)).Rotate(0.08), widget.Box().Size(40, 80).Fill(green)))
 	}, path(ggui.Pt(150, 20), ggui.Pt(215, 95), 16), nil))
 }
+
+// A panel that asks whether the pointer is in its lane, holding a widget
+// that follows the pointer, is painted again around that widget as the
+// pointer moves over it, and, its lane not crossed, shows what it showed:
+// the frame stays painted in part.
+func TestAPointerInReaderAroundWhatFollowsThePointerStaysInPart(t *testing.T) {
+	frames := sameAsWholeAlong(t, ggui.Sz(400, 200), along(func() ggui.Widget {
+		inner := widget.Align(follower(ggui.Sz(60, 50), red)).At(0.3, 0.5)
+		return topLeft(widget.Row(widget.Stack(lane(ggui.Sz(200, 100), blue), inner), widget.Box().Size(40, 80).Fill(green)))
+	}, path(ggui.Pt(45, 35), ggui.Pt(80, 60), 8), nil))
+	for i, fr := range frames[:8] {
+		if fr.Painted == ggui.FrameWhole {
+			t.Fatalf("frame %d was painted whole: %v", i, counts(frames))
+		}
+	}
+}
