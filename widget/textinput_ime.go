@@ -3,6 +3,7 @@ package widget
 import (
 	"image"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
 )
@@ -30,7 +31,7 @@ type imeOwner struct{ t *TextInputWidget }
 // imeSession tells a new session where the caret is and the text around
 // it, which is the range a replacing commit replaces.
 func (t *TextInputWidget) imeSession() (caret image.Rectangle, before, after string) {
-	t.syncFromBinding()
+	t.syncFromBindingIfPending()
 	lo, hi := t.ed.Selection()
 	t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 	return t.caretBounds, t.ed.Text[:lo], t.ed.Text[hi:]
@@ -54,14 +55,15 @@ func (t *TextInputWidget) rebaseIME() {
 	t.ime.Rebase(t.ed.Text[:lo], t.ed.Text[hi:])
 }
 
-// syncFromBinding takes in a write to the binding made earlier in the same
-// frame, which the binding's effect only reaches the editor with after the
+// syncFromBindingIfPending takes in a write to the binding made earlier in the
+// same frame, which the binding's effect only reaches the editor with after the
 // frame's input: an OnSubmit that clears the field, followed in the frame by
 // the next syllable the input method commits, has that syllable land in the
 // cleared field rather than after the text submitted. The effect then finds
-// the editor holding the binding's value already and does nothing. It waits
-// while a composition shows: the write cancels that one, as the effect does.
-func (t *TextInputWidget) syncFromBinding() {
+// the editor holding the binding's value already and does nothing, avoiding a
+// double Reset. It waits while a composition shows: the write cancels that one,
+// as the effect does.
+func (t *TextInputWidget) syncFromBindingIfPending() {
 	if t.composition != "" {
 		return
 	}
@@ -79,10 +81,99 @@ func (t *TextInputWidget) syncFromBinding() {
 	t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 }
 
+// resolveVirtualReplacement maps caret-relative UTF-8 byte offsets against the
+// virtual document (ed.Text[:selLo] + ed.Text[selHi:]) at origin preLen = selLo.
+// Start snaps down (floor) and End snaps up (ceil) to valid UTF-8 rune and CRLF
+// boundaries.
+func (t *TextInputWidget) resolveVirtualReplacement(repl *ggui.TextRange) (prefix, suffix string) {
+	selLo, selHi := t.ed.Selection()
+	before, after := t.ed.Text[:selLo], t.ed.Text[selHi:]
+	if repl == nil {
+		return before, after
+	}
+	preLen := len(before)
+	vStart := snapSurroundingOffset(before, after, preLen+repl.Start, false) // floor
+	vEnd := snapSurroundingOffset(before, after, preLen+repl.End, true)      // ceil
+	if vEnd < vStart {
+		vEnd = vStart
+	}
+	if vStart <= preLen {
+		prefix = before[:vStart]
+	} else {
+		prefix = before + after[:vStart-preLen]
+	}
+	if vEnd >= preLen {
+		suffix = after[vEnd-preLen:]
+	} else {
+		suffix = before[vEnd:] + after
+	}
+	return prefix, suffix
+}
+
+// snapSurroundingOffset clamps pos into [0, len(before)+len(after)] and snaps
+// it to a valid UTF-8 rune and CRLF boundary within before or after.
+// When roundUp is false it snaps backward (floor); when true, forward (ceil).
+func snapSurroundingOffset(before, after string, pos int, roundUp bool) int {
+	preLen := len(before)
+	total := preLen + len(after)
+	pos = min(max(pos, 0), total)
+	if pos > 0 && pos < preLen {
+		if roundUp {
+			for pos < preLen && !utf8.RuneStart(before[pos]) {
+				pos++
+			}
+			if pos > 0 && pos < preLen && before[pos-1] == '\r' && before[pos] == '\n' {
+				pos++
+			}
+		} else {
+			for pos > 0 && !utf8.RuneStart(before[pos]) {
+				pos--
+			}
+			if pos > 0 && pos < preLen && before[pos-1] == '\r' && before[pos] == '\n' {
+				pos--
+			}
+		}
+		return pos
+	}
+	if pos > preLen && pos < total {
+		rel := pos - preLen
+		if roundUp {
+			for rel < len(after) && !utf8.RuneStart(after[rel]) {
+				rel++
+			}
+			if rel > 0 && rel < len(after) && after[rel-1] == '\r' && after[rel] == '\n' {
+				rel++
+			}
+		} else {
+			for rel > 0 && !utf8.RuneStart(after[rel]) {
+				rel--
+			}
+			if rel > 0 && rel < len(after) && after[rel-1] == '\r' && after[rel] == '\n' {
+				rel--
+			}
+		}
+		return preLen + rel
+	}
+	return pos
+}
+
+// snapPreeditCaret clamps a preedit caret offset into [0, len(text)] on a valid
+// UTF-8 rune and CRLF boundary before rendering.
+func snapPreeditCaret(text string, caret int) int {
+	caret = min(max(caret, 0), len(text))
+	for caret > 0 && caret < len(text) && !utf8.RuneStart(text[caret]) {
+		caret--
+	}
+	if caret > 0 && caret < len(text) && text[caret-1] == '\r' && text[caret] == '\n' {
+		caret--
+	}
+	return caret
+}
+
 // imeComposition shows preedit text at the caret; "" clears it.
 func (t *TextInputWidget) imeComposition(text string, caret int) {
 	if text != "" {
-		t.syncFromBinding()
+		t.syncFromBindingIfPending()
 	}
 	// If a replaced-composition preedit (holding the replaced surrounding text
 	// selected in ed.Text) is cleared to empty by Backspace/unmark, delete the
@@ -93,6 +184,7 @@ func (t *TextInputWidget) imeComposition(text string, caret int) {
 		t.commit()
 		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 	}
+	caret = snapPreeditCaret(text, caret)
 	changed := t.composition != text
 	t.composition, t.compCaret = text, caret
 	if changed || text != "" {
@@ -120,7 +212,7 @@ func (t *TextInputWidget) imeCancelComposition() {
 // composition so the preedit renders in place without mutating ed.Text or
 // firing reactive value writes until commit.
 func (t *TextInputWidget) imeReplaceComposition(before, text, after string, caret int) {
-	t.syncFromBinding()
+	t.syncFromBindingIfPending()
 	start, end := t.ed.Snap(t.imeStart), t.ed.Snap(t.imeEnd)
 	if start > end {
 		start, end = end, start
@@ -156,7 +248,7 @@ func (t *TextInputWidget) imeReplaceComposition(before, text, after string, care
 
 // imeCommit inserts committed text in place of the selection.
 func (t *TextInputWidget) imeCommit(text string) {
-	t.syncFromBinding()
+	t.syncFromBindingIfPending()
 	t.imeReplaced = false
 	t.ed.Replace(text)
 	t.commit()
@@ -166,7 +258,7 @@ func (t *TextInputWidget) imeCommit(text string) {
 // imeReplace applies a commit that rewrote the surrounding text the session
 // was given: before + text + after replace that whole range.
 func (t *TextInputWidget) imeReplace(before, text, after string) {
-	t.syncFromBinding()
+	t.syncFromBindingIfPending()
 	t.imeReplaced = false
 	start, end := t.ed.Snap(t.imeStart), t.ed.Snap(t.imeEnd)
 	if start > end {

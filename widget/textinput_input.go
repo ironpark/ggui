@@ -158,6 +158,7 @@ func (t *TextInputWidget) HandleKey(ev ggui.KeyEvent) {
 		// commits it then.
 		t.ime.Typed(ev.Text)
 	case ggui.KeyPress:
+		t.syncFromBindingIfPending()
 		t.escapeUsed = ev.Key == ggui.KeyEscape && t.composition != ""
 		if t.composition == "" && t.onKey != nil && t.onKey(ev) {
 			t.escapeUsed = ev.Key == ggui.KeyEscape
@@ -167,6 +168,8 @@ func (t *TextInputWidget) HandleKey(ev ggui.KeyEvent) {
 		// with the editor, so a dialog around a clean field still closes.
 		if c, ok := t.value.(ggui.Committer); ok && ev.Key == ggui.KeyEscape && t.composition == "" && c.Revert() {
 			t.escapeUsed = true
+			t.syncFromBindingIfPending()
+			t.rebaseIME()
 			return
 		}
 		t.key(ev.Key, ev.Mods)
@@ -212,6 +215,8 @@ func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 			t.onSubmit(t.ed.Text)
 		}
 		t.committed()
+		t.syncFromBindingIfPending()
+		t.rebaseIME()
 	case ggui.KeyEscape:
 		if t.composition != "" {
 			t.imeReplaced = false
@@ -381,6 +386,7 @@ func (t *TextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		if ev.Button != ggui.MouseButtonLeft {
 			return false
 		}
+		t.syncFromBindingIfPending()
 		t.confirmComposition()
 		t.clicks.Press(&t.ed, ggui.ClockTime(), ev.Pos, t.indexAt, ev.Mods.Shift)
 		if !t.multiline && t.clicks.Count() >= 3 {

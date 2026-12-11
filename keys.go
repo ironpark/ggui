@@ -167,7 +167,7 @@ func (h *ShortcutHandle) Chord() Chord { return h.chord }
 //     the key) goes to the within handlers of a bare press, then a bare
 //     Escape dismisses or leaves a focus trap, then the bare shortcuts.
 func (in *inputState) keyPress(ev *frameEvent) {
-	kev := KeyEvent{Kind: KeyPress, Key: ev.key, Mods: ev.mods}
+	kev := KeyEvent{Kind: KeyPress, Key: ev.key, Mods: ev.mods, IMEInputSource: ev.imeInputSource}
 	if ev.key == KeyEscape && in.cancelAppDrag() {
 		return
 	}
@@ -211,7 +211,7 @@ func (in *inputState) beforeFocused(ev KeyEvent) bool {
 	if modified(ev.Mods) && in.keysWithin() && in.offerKeyWithin(ev) {
 		return true
 	}
-	if len(in.shortcuts) > 0 && in.shortcut(ev.Key, ev.Mods) {
+	if len(in.shortcuts) > 0 && in.shortcut(ev) {
 		return true
 	}
 	return (len(in.chords) > 0 || len(in.painted) > 0) && in.runChords(ev.Key, ev.Mods, true)
@@ -309,9 +309,9 @@ func (in *inputState) runChords(k KeyboardKey, mods Mods, before bool) bool {
 
 // shortcut offers a key press to the OnKey handlers and reports whether
 // one consumed it.
-func (in *inputState) shortcut(k KeyboardKey, mods Mods) bool {
+func (in *inputState) shortcut(ev KeyEvent) bool {
 	for _, fn := range in.shortcuts {
-		if fn(KeyEvent{Kind: KeyPress, Key: k, Mods: mods}) {
+		if fn(ev) {
 			return true
 		}
 	}

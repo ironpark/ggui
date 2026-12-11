@@ -149,7 +149,7 @@ Windows, X11, Wayland에서도 `ordered == true`일 때 동일한 `KeyEvent.Cons
 - **X11 (`x11_window_linbsd.go`)**:
   - `XFilterEvent`가 필터링한 키는 XIM 소유. 필터링되지 않은 `KeyPress`에서 `Xutf8LookupString`이 출력 가능 텍스트(`inputText`)를 함께 생성하는 경우 `ConsumedByIME: true`를 표시합니다.
 - **Wayland (`wl_input_linbsd.go`)**:
-  - `zwp_text_input_v3` 활성 조합 중이거나 동일 키가 텍스트 입력으로 소비되는 경우 `ConsumedByIME: true`를 표시합니다.
+  - `zwp_text_input_v3` 활성 조합 중에 `wl_keyboard`로 도착한 키는 IME가 소비하지 않고 통과시킨 키이므로 `ConsumedByIME: false`를 유지합니다(단, xkb 문자 합성은 계속 생략). 반대로 xkb compose(dead key) 시퀀스가 진행 중이거나 xkb 문자 합성이 출력 가능 텍스트를 생성해 소비한 키에는 `ConsumedByIME: true`를 표시합니다.
 
 > [!IMPORTANT]
 > **플랫폼별 프로토콜 한계 명시**: macOS(`handleEvent:` 단일 콜백)와 달리 Wayland(`wl_keyboard` ↔ `zwp_text_input_v3` 별도 프로토콜 스트림)와 X11 비동기 XIM(forward/put-back)은 OS 프로토콜 수준에서 모든 후보창 키에 대해 단일 트랜잭션 원자성을 제공하지 않습니다. 따라서 이들 백엔드에서는 프로토콜이 제공하는 수신 순서를 그대로 보존하며, 확인되지 않은 절대 순서 가정을 강제하지 않습니다.

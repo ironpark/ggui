@@ -145,12 +145,21 @@ func (t *TextInputWidget) Act(a ggui.Action) bool {
 	}
 	switch a.Kind {
 	case ggui.ActionSetValue:
+		t.syncFromBindingIfPending()
+		if t.composition != "" {
+			t.imeReplaced = false
+			t.ime.Cancel()
+		}
 		t.ed.SetText(a.Text)
 		t.commit()
+		t.rebaseIME()
 		return true
 	case ggui.ActionSetSelection:
+		t.syncFromBindingIfPending()
+		t.confirmComposition()
 		t.ed.MoveTo(t.fromDisplay(a.SelStart), false)
 		t.ed.MoveTo(t.fromDisplay(a.SelEnd), true)
+		t.rebaseIME()
 		t.freeScroll = false
 		return true
 	}

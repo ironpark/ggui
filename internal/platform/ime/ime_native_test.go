@@ -397,3 +397,107 @@ func TestDriverCommitSkipsRedundantContextPushAndEmptyComposition(t *testing.T) 
 		t.Fatalf("filtered context push = %+v, want {ab '' 3}", got)
 	}
 }
+
+func TestDriverReplacedTextMismatchGuard(t *testing.T) {
+	t.Run("matching ReplacedText replaces normally", func(t *testing.T) {
+		target := &fakeTarget{}
+		win := NewWindow(target)
+		ed := &fakeEditor{text: "가다", caret: len("가다"), selAnchor: len("가다")}
+		drv := NewDriver(ed.handler())
+		drv.Update(win, image.Rect(0, 0, 1, 16))
+
+		win.NoteSeq(1)
+		drv.Text(Text{
+			Text:         "담",
+			Replacement:  &ggwd.TextRange{Start: -len("다"), End: 0},
+			ReplacedText: "다",
+			Seq:          1,
+		})
+		if ed.text != "가담" {
+			t.Fatalf("text = %q, want 가담", ed.text)
+		}
+	})
+
+	t.Run("mismatched ReplacedText after Backspace inserts safely without deleting wrong rune", func(t *testing.T) {
+		target := &fakeTarget{}
+		win := NewWindow(target)
+		ed := &fakeEditor{text: "가다", caret: len("가다"), selAnchor: len("가다")}
+		drv := NewDriver(ed.handler())
+		caret := image.Rect(0, 0, 1, 16)
+		drv.Update(win, caret)
+		pushesBefore := len(target.contexts)
+
+		// App Backspace deleted "다" leaving "가", while main thread still built
+		// Replacement{-3, 0} expecting to replace "다".
+		ed.text, ed.caret, ed.selAnchor = "가", len("가"), len("가")
+		win.NoteSeq(2)
+		drv.Text(Text{
+			Text:         "담",
+			Replacement:  &ggwd.TextRange{Start: -3, End: 0},
+			ReplacedText: "다",
+			Seq:          2,
+		})
+		if ed.text != "가담" {
+			t.Fatalf("text = %q, want 가담 (must not delete 가)", ed.text)
+		}
+		// Mismatch marks context dirty so next Update pushes updated context.
+		drv.Update(win, caret)
+		if len(target.contexts) != pushesBefore+1 {
+			t.Fatalf("expected context resync after mismatch, contexts = %+v", target.contexts)
+		}
+		if got := target.contexts[len(target.contexts)-1]; got != (contextCall{before: "가담", after: "", seq: 2}) {
+			t.Fatalf("resynced context = %+v, want {가담 '' 2}", got)
+		}
+	})
+
+	t.Run("mismatched empty Composition deletion does not delete wrong rune", func(t *testing.T) {
+		target := &fakeTarget{}
+		win := NewWindow(target)
+		ed := &fakeEditor{text: "가", caret: len("가"), selAnchor: len("가")}
+		drv := NewDriver(ed.handler())
+		drv.Update(win, image.Rect(0, 0, 1, 16))
+
+		win.NoteSeq(3)
+		drv.Composition(Composition{
+			Text:         "",
+			Done:         true,
+			Replacement:  &ggwd.TextRange{Start: -3, End: 0},
+			ReplacedText: "다",
+			Seq:          3,
+		})
+		if ed.text != "가" {
+			t.Fatalf("mismatched empty composition deleted wrong rune: text = %q, want 가", ed.text)
+		}
+	})
+}
+
+func TestDriverVirtualSelectionAndCRLFReplacement(t *testing.T) {
+	target := &fakeTarget{}
+	win := NewWindow(target)
+	// Virtual document with non-empty selection: "ab[XY]cd" -> before="ab", after="cd".
+	ed := &fakeEditor{text: "abXYcd", selAnchor: 2, caret: 4}
+	drv := NewDriver(ed.handler())
+	drv.Update(win, image.Rect(0, 0, 1, 16))
+
+	win.NoteSeq(1)
+	drv.Text(Text{
+		Text:         "Z",
+		Replacement:  &ggwd.TextRange{Start: 1, End: 2},
+		ReplacedText: "d",
+		Seq:          1,
+	})
+	if ed.text != "abcZ" {
+		t.Fatalf("ab[XY]cd + {+1,+2} 'Z' = %q, want abcZ", ed.text)
+	}
+
+	// CRLF boundary snapping: never split \r\n.
+	if got := snapSurroundingOffset("a\r\nb", "", 2, false); got != 1 {
+		t.Fatalf("CRLF floor(2) = %d, want 1", got)
+	}
+	if got := snapSurroundingOffset("a\r\nb", "", 2, true); got != 3 {
+		t.Fatalf("CRLF ceil(2) = %d, want 3", got)
+	}
+	if got := snapCaret("a\r\nb", 2); got != 1 {
+		t.Fatalf("snapCaret CRLF(2) = %d, want 1", got)
+	}
+}

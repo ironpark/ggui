@@ -141,10 +141,11 @@ const (
 
 // KeyEvent is a keyboard event delivered to the focused region.
 type KeyEvent struct {
-	Kind KeyKind
-	Key  KeyboardKey // for KeyPress
-	Text string      // for KeyText
-	Mods Mods        // for KeyPress
+	Kind           KeyKind
+	Key            KeyboardKey // for KeyPress
+	Text           string      // for KeyText
+	Mods           Mods        // for KeyPress
+	IMEInputSource bool        // a non-ASCII-capable IME input mode was active when pressed (macOS)
 }
 
 // KeyHandler receives keyboard events while its region has focus. A region
@@ -284,18 +285,20 @@ const (
 // frameEvent is one of a frame's discrete input events; see
 // frameInput.events.
 type frameEvent struct {
-	kind          frameEventKind
-	pos           Point       // where the pointer was, for a press or release of a button
-	button        MouseButton // which button
-	fromTouch     bool        // a press or release a touch made
-	key           KeyboardKey // which key, for a key's press or release
-	mods          Mods        // the modifiers held as it happened, the event's own included
-	consumedByIME bool        // the platform's input method consumed the key press
-	text          string      // the composition's text, or the text committed
-	start, end    int         // the selection within a composition's text, in bytes
-	done          bool        // the composition ended
-	replacement   *TextRange  // surrounding text the composition or the text replaces, nil for none
-	seq           uint64      // the platform's IME sequence number, 0 where it stamps none
+	kind           frameEventKind
+	pos            Point       // where the pointer was, for a press or release of a button
+	button         MouseButton // which button
+	fromTouch      bool        // a press or release a touch made
+	key            KeyboardKey // which key, for a key's press or release
+	mods           Mods        // the modifiers held as it happened, the event's own included
+	consumedByIME  bool        // the platform's input method consumed the key press
+	imeInputSource bool        // KeyEvent.IMEInputSource
+	text           string      // the composition's text, or the text committed
+	start, end     int         // the selection within a composition's text, in bytes
+	done           bool        // the composition ended
+	replacement    *TextRange  // surrounding text the composition or the text replaces, nil for none
+	replacedText   string      // main-thread substring covered by replacement for stale-context guard
+	seq            uint64      // the platform's IME sequence number, 0 where it stamps none
 }
 
 // keyboardEvent reports whether e is a key's or the input method's: one
@@ -303,15 +306,15 @@ type frameEvent struct {
 func (e *frameEvent) keyboardEvent() bool { return e.kind >= frameEventKeyPress }
 
 // addKeyPress records a key press, with the modifiers m held.
-func (f *frameInput) addKeyPress(k KeyboardKey, m Mods, consumedByIME bool) {
+func (f *frameInput) addKeyPress(k KeyboardKey, m Mods, consumedByIME, imeInputSource bool) {
 	f.keys = append(f.keys, k)
-	f.events = append(f.events, frameEvent{kind: frameEventKeyPress, key: k, mods: m, consumedByIME: consumedByIME})
+	f.events = append(f.events, frameEvent{kind: frameEventKeyPress, key: k, mods: m, consumedByIME: consumedByIME, imeInputSource: imeInputSource})
 }
 
 // addKeyRelease records a key let go of, with the modifiers m still held.
-func (f *frameInput) addKeyRelease(k KeyboardKey, m Mods) {
+func (f *frameInput) addKeyRelease(k KeyboardKey, m Mods, imeInputSource bool) {
 	f.released = append(f.released, k)
-	f.events = append(f.events, frameEvent{kind: frameEventKeyRelease, key: k, mods: m})
+	f.events = append(f.events, frameEvent{kind: frameEventKeyRelease, key: k, mods: m, imeInputSource: imeInputSource})
 }
 
 // addButton records a button going down or up at pos.
@@ -729,7 +732,7 @@ func (in *inputState) pointerUp(ev *frameEvent) {
 func (in *inputState) keyRelease(ev *frameEvent) {
 	if cur := in.focusedRegion(); cur != nil {
 		if rh, ok := cur.key.(KeyReleaseHandler); ok {
-			rh.HandleKeyRelease(KeyEvent{Kind: KeyRelease, Key: ev.key, Mods: ev.mods})
+			rh.HandleKeyRelease(KeyEvent{Kind: KeyRelease, Key: ev.key, Mods: ev.mods, IMEInputSource: ev.imeInputSource})
 		}
 	}
 }

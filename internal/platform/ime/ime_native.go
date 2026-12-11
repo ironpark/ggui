@@ -198,19 +198,21 @@ type Handler struct {
 // key, which the event alone does not tell from one cancelled: the key
 // that made it follows it in an ordered stream.
 type Composition struct {
-	Text        string
-	Start, End  int
-	Replacement *ggwd.TextRange
-	Done        bool
-	Deleted     bool
-	Seq         uint64
+	Text         string
+	Start, End   int
+	Replacement  *ggwd.TextRange
+	ReplacedText string
+	Done         bool
+	Deleted      bool
+	Seq          uint64
 }
 
 // Text is a ggwd.TextEvent as a Driver takes it.
 type Text struct {
-	Text        string
-	Replacement *ggwd.TextRange
-	Seq         uint64
+	Text         string
+	Replacement  *ggwd.TextRange
+	ReplacedText string
+	Seq          uint64
 }
 
 // Driver drives the platform's input method for one widget, applying the
@@ -271,17 +273,22 @@ func (d *Driver) Rebase(before, after string) {
 // resolve maps r, caret-relative byte offsets into the widget's text around
 // the caret as Session reports it now, to the text left on either side once
 // the range is taken out, and reports whether there is a range to take out.
-// Offsets snap outward to rune boundaries, so a range can never split one.
-func (d *Driver) resolve(r *ggwd.TextRange) (before, after string, ok bool) {
+// Offsets snap outward to UTF-8 rune and CRLF boundaries, so a range can never
+// split one. When replacedText is non-empty and does not match the slice
+// covered by r in the widget's current surrounding text (e.g. a preceding
+// same-frame app Backspace shifted the document), mismatched is reported so
+// the caller falls back to inserting at the caret without deleting the wrong
+// rune.
+func (d *Driver) resolve(r *ggwd.TextRange, replacedText string) (before, after string, ok, mismatched bool) {
 	if r == nil {
-		return "", "", false
+		return "", "", false, false
 	}
 	_, b, a := d.h.Session()
 	preLen := len(b)
 	start := snapSurroundingOffset(b, a, preLen+r.Start, false)
 	end := max(snapSurroundingOffset(b, a, preLen+r.End, true), start)
 	if start == preLen && end == preLen {
-		return "", "", false
+		return "", "", false, replacedText != ""
 	}
 	if start <= preLen {
 		before = b[:start]
@@ -293,7 +300,21 @@ func (d *Driver) resolve(r *ggwd.TextRange) (before, after string, ok bool) {
 	} else {
 		after = b[end:] + a
 	}
-	return before, after, true
+	if replacedText != "" {
+		var target string
+		switch {
+		case end <= preLen:
+			target = b[start:end]
+		case start >= preLen:
+			target = a[start-preLen : end-preLen]
+		default:
+			target = b[start:] + a[:end-preLen]
+		}
+		if target != replacedText {
+			return "", "", false, true
+		}
+	}
+	return before, after, true, false
 }
 
 // replaceComposition shows text composed in place of surrounding text,
@@ -320,8 +341,13 @@ func (d *Driver) Composition(ev Composition) {
 			d.cancelLocal()
 			return
 		}
-		if before, after, ok := d.resolve(ev.Replacement); ok {
+		if before, after, ok, mismatched := d.resolve(ev.Replacement, ev.ReplacedText); ok {
 			d.replaceComposition(before, "", after, 0)
+			d.markContextDirty()
+		} else if mismatched {
+			if d.composing != "" || d.replaced {
+				d.cancelLocal()
+			}
 			d.markContextDirty()
 		} else if d.composing != "" || d.replaced {
 			d.h.Composition("", 0)
@@ -333,13 +359,16 @@ func (d *Driver) Composition(ev Composition) {
 		return
 	}
 	caret := snapCaret(ev.Text, ev.Start)
-	if before, after, ok := d.resolve(ev.Replacement); ok {
+	if before, after, ok, mismatched := d.resolve(ev.Replacement, ev.ReplacedText); ok {
 		d.replaced = true
 		if d.win != nil && d.win.ctxSet {
 			d.win.before, d.win.after = before, after
 		}
 		d.replaceComposition(before, ev.Text, after, caret)
 	} else {
+		if mismatched {
+			d.markContextDirty()
+		}
 		d.h.Composition(ev.Text, caret)
 	}
 	d.composing = ev.Text
@@ -355,21 +384,25 @@ func (d *Driver) Text(ev Text) {
 	}
 	var expBefore, expAfter string
 	hasExp := d.win != nil && d.win.ctxSet
-	if before, after, ok := d.resolve(ev.Replacement); ok {
+	mismatched := false
+	if before, after, ok, mm := d.resolve(ev.Replacement, ev.ReplacedText); ok {
 		expBefore, expAfter = before+ev.Text, after
 		d.h.Replace(before, ev.Text, after)
 	} else {
+		mismatched = mm
 		if hasExp {
 			expBefore, expAfter = d.win.before+ev.Text, d.win.after
 		}
-		d.h.Commit(ev.Text)
+		if ev.Text != "" {
+			d.h.Commit(ev.Text)
+		}
 	}
 	hadComp := d.composing != "" || d.replaced
 	d.composing, d.replaced = "", false
 	if hadComp {
 		d.h.Composition("", 0)
 	}
-	if hasExp {
+	if !mismatched && hasExp {
 		_, gotBefore, gotAfter := d.h.Session()
 		if gotBefore == expBefore && gotAfter == expAfter {
 			d.win.before, d.win.after = gotBefore, gotAfter
@@ -431,31 +464,40 @@ func (d *Driver) reset() {
 	}
 }
 
-// snapCaret clamps a caret into text and onto a rune boundary.
+// snapCaret clamps a caret into text and onto a UTF-8 rune and CRLF boundary.
 func snapCaret(text string, caret int) int {
 	caret = min(max(caret, 0), len(text))
 	for caret > 0 && caret < len(text) && !utf8.RuneStart(text[caret]) {
+		caret--
+	}
+	if caret > 0 && caret < len(text) && text[caret-1] == '\r' && text[caret] == '\n' {
 		caret--
 	}
 	return caret
 }
 
 // snapSurroundingOffset clamps pos into [0, len(before)+len(after)] and snaps
-// it to a valid UTF-8 rune boundary within before or after so relative
-// replacement offsets can never split a multi-byte character into invalid UTF-8.
+// it to a valid UTF-8 rune and CRLF boundary within before or after so relative
+// replacement offsets can never split a multi-byte character or CRLF pair.
 // When roundUp is false it snaps backward (for start offsets); when roundUp is
 // true it snaps forward (for end offsets).
 func snapSurroundingOffset(before, after string, pos int, roundUp bool) int {
 	preLen := len(before)
 	total := preLen + len(after)
 	pos = min(max(pos, 0), total)
-	if pos < preLen {
+	if pos > 0 && pos < preLen {
 		if roundUp {
 			for pos < preLen && !utf8.RuneStart(before[pos]) {
 				pos++
 			}
+			if pos > 0 && pos < preLen && before[pos-1] == '\r' && before[pos] == '\n' {
+				pos++
+			}
 		} else {
 			for pos > 0 && !utf8.RuneStart(before[pos]) {
+				pos--
+			}
+			if pos > 0 && pos < preLen && before[pos-1] == '\r' && before[pos] == '\n' {
 				pos--
 			}
 		}
@@ -467,8 +509,14 @@ func snapSurroundingOffset(before, after string, pos int, roundUp bool) int {
 			for rel < len(after) && !utf8.RuneStart(after[rel]) {
 				rel++
 			}
+			if rel > 0 && rel < len(after) && after[rel-1] == '\r' && after[rel] == '\n' {
+				rel++
+			}
 		} else {
 			for rel > 0 && !utf8.RuneStart(after[rel]) {
+				rel--
+			}
+			if rel > 0 && rel < len(after) && after[rel-1] == '\r' && after[rel] == '\n' {
 				rel--
 			}
 		}

@@ -110,9 +110,9 @@ func (p *imePlatform) deliver(ev *frameEvent, deleted bool) bool {
 	}
 	switch ev.kind {
 	case frameEventComposition:
-		d.Composition(ime.Composition{Text: ev.text, Start: ev.start, End: ev.end, Replacement: ev.replacement, Done: ev.done, Deleted: deleted, Seq: ev.seq})
+		d.Composition(ime.Composition{Text: ev.text, Start: ev.start, End: ev.end, Replacement: ev.replacement, ReplacedText: ev.replacedText, Done: ev.done, Deleted: deleted, Seq: ev.seq})
 	case frameEventText:
-		d.Text(ime.Text{Text: ev.text, Replacement: ev.replacement, Seq: ev.seq})
+		d.Text(ime.Text{Text: ev.text, Replacement: ev.replacement, ReplacedText: ev.replacedText, Seq: ev.seq})
 	default:
 		return false
 	}

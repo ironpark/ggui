@@ -2587,8 +2587,11 @@ func TestTextInputSubmitAndExternalClearResetIMESession(t *testing.T) {
 	if got := w.EditingState().Text; got != "" {
 		t.Fatalf("after submit EditingState.Text = %q, want empty", got)
 	}
-	if f.confirmed == 0 || f.cancelled == 0 {
-		t.Fatalf("expected submit+clear to reset IME session (confirmed=%d, cancelled=%d)", f.confirmed, f.cancelled)
+	if f.confirmed != 1 || f.cancelled != 0 {
+		t.Fatalf("expected single Confirm reset without double Cancel (confirmed=%d, cancelled=%d)", f.confirmed, f.cancelled)
+	}
+	if len(f.rebased) == 0 || f.rebased[len(f.rebased)-1] != [2]string{"", ""} {
+		t.Fatalf("expected cleared Rebase after submit+clear, got %v", f.rebased)
 	}
 
 	// 2. Multiline OnKey(Enter) clearing the binding resets IME even without editKey.
@@ -2697,5 +2700,176 @@ func TestTextInputSameFrameSubmitClearThenCommitSyncsBinding(t *testing.T) {
 	}
 	if got := w.EditingState().Text; got != "나" {
 		t.Fatalf("EditingState.Text = %q, want 나", got)
+	}
+}
+
+// §7.1 #5: Virtual document replacement across non-empty forward/backward selections,
+// multibyte Hangul/emoji floor/ceil snapping, CRLF boundaries, and preedit caret clamping.
+func TestTextInputResolveVirtualReplacementAndPreeditClamping(t *testing.T) {
+	useFakeIME(t)
+
+	// 1. Forward selection ab[XY]cd + {+1, +2} -> prefix="abc", suffix="" -> "abcZ".
+	val := ggui.State("abXYcd")
+	w := TextInput(val)
+	w.ed.MoveTo(2, false)
+	w.ed.MoveTo(4, true)
+	prefix, suffix := w.resolveVirtualReplacement(&ggui.TextRange{Start: 1, End: 2})
+	if got := prefix + "Z" + suffix; got != "abcZ" {
+		t.Fatalf("forward selection ab[XY]cd + {+1,+2} = %q, want abcZ", got)
+	}
+
+	// 2. Backward selection ab[XY]cd (anchor=4, caret=2) + {+1, +2} -> same "abcZ".
+	w.ed.MoveTo(4, false)
+	w.ed.MoveTo(2, true)
+	prefix, suffix = w.resolveVirtualReplacement(&ggui.TextRange{Start: 1, End: 2})
+	if got := prefix + "Z" + suffix; got != "abcZ" {
+		t.Fatalf("backward selection ab[XY]cd + {+1,+2} = %q, want abcZ", got)
+	}
+
+	// 3. Replacement before non-empty selection: "가나[XY]다" + {-6, -3} replaces "가".
+	w.ed.SetText("가나XY다")
+	w.ed.MoveTo(len("가나"), false)
+	w.ed.MoveTo(len("가나XY"), true)
+	prefix, suffix = w.resolveVirtualReplacement(&ggui.TextRange{Start: -6, End: -3})
+	if got := prefix + "라" + suffix; got != "라나다" {
+		t.Fatalf("before selection {-6,-3} = %q, want 라나다", got)
+	}
+
+	// 4. Hangul 3-byte & 4-byte emoji mid-rune offsets snap floor for Start, ceil for End.
+	w.ed.SetText("가😀")
+	w.ed.MoveTo(0, false)
+	prefix, suffix = w.resolveVirtualReplacement(&ggui.TextRange{Start: 1, End: 2})
+	if prefix != "" || suffix != "😀" {
+		t.Fatalf("Hangul mid-rune [1,2) -> prefix=%q suffix=%q, want '' / '😀'", prefix, suffix)
+	}
+	prefix, suffix = w.resolveVirtualReplacement(&ggui.TextRange{Start: 4, End: 5})
+	if prefix != "가" || suffix != "" {
+		t.Fatalf("Emoji mid-rune [4,5) -> prefix=%q suffix=%q, want '가' / ''", prefix, suffix)
+	}
+
+	// 5. CRLF boundary snapping: splitting \r\n expands to cover the whole \r\n pair.
+	w.ed.SetText("a\r\nb")
+	w.ed.MoveTo(len("a\r\nb"), false)
+	prefix, suffix = w.resolveVirtualReplacement(&ggui.TextRange{Start: -2, End: -1})
+	if prefix != "a" || suffix != "b" {
+		t.Fatalf("CRLF [-2,-1) -> prefix=%q suffix=%q, want 'a' / 'b'", prefix, suffix)
+	}
+
+	// 6. Invalid preedit caret clamping (< 0, > len, mid-rune, mid-CRLF).
+	val.Set("hi")
+	w.ed.SetText("hi")
+	w.ed.MoveTo(2, false)
+	w.imeComposition("가", -5)
+	if w.compCaret != 0 {
+		t.Fatalf("negative compCaret = %d, want 0", w.compCaret)
+	}
+	w.imeComposition("가", 99)
+	if w.compCaret != len("가") {
+		t.Fatalf("overflow compCaret = %d, want %d", w.compCaret, len("가"))
+	}
+	w.imeComposition("가", 1) // mid-rune byte inside 3-byte "가"
+	if w.compCaret != 0 {
+		t.Fatalf("mid-rune compCaret = %d, want 0", w.compCaret)
+	}
+	w.imeComposition("a\r\nb", 2) // between \r and \n
+	if w.compCaret != 1 {
+		t.Fatalf("mid-CRLF compCaret = %d, want 1", w.compCaret)
+	}
+	// Defense-in-depth clamping in rendered() and EditingState() if field corrupted directly.
+	w.compCaret = 999
+	if _, caret := w.rendered(); caret != 2+len("a\r\nb") {
+		t.Fatalf("rendered() caret = %d, want %d", caret, 2+len("a\r\nb"))
+	}
+	st := w.EditingState()
+	if st.CompStart != 2 || st.CompEnd != 2+len("a\r\nb") {
+		t.Fatalf("EditingState comp bounds = %d..%d, want 2..%d", st.CompStart, st.CompEnd, 2+len("a\r\nb"))
+	}
+}
+
+type fakeCommitterBinding struct {
+	*ggui.StateValue[string]
+	reverted string
+	can      bool
+}
+
+func (c *fakeCommitterBinding) Commit() bool { return true }
+func (c *fakeCommitterBinding) Revert() bool {
+	if !c.can {
+		return false
+	}
+	c.StateValue.Set(c.reverted)
+	return true
+}
+
+// §5.2: Audit every app-origin context push call site plus non-clearing OnSubmit & Adopt dedup.
+func TestTextInputAppOriginContextPushAudit(t *testing.T) {
+	useFakeIME(t)
+
+	// 1. Replace, Select, ActionSetValue, ActionSetSelection all rebase IME context.
+	val := ggui.State("hello")
+	w := TextInput(val)
+	f := w.ime.(*fakeIME)
+
+	w.Replace("!")
+	if last := f.rebased[len(f.rebased)-1]; last != [2]string{"hello!", ""} {
+		t.Fatalf("Replace rebase = %v, want [hello! '']", last)
+	}
+
+	w.Select(1, 4)
+	if last := f.rebased[len(f.rebased)-1]; last != [2]string{"h", "o!"} {
+		t.Fatalf("Select(1,4) rebase = %v, want [h o!]", last)
+	}
+
+	w.Act(ggui.Action{Kind: ggui.ActionSetValue, Text: "world"})
+	if last := f.rebased[len(f.rebased)-1]; last != [2]string{"w", "d"} {
+		t.Fatalf("ActionSetValue rebase = %v, want [w d]", last)
+	}
+
+	w.Act(ggui.Action{Kind: ggui.ActionSetSelection, SelStart: 2, SelEnd: 4})
+	if last := f.rebased[len(f.rebased)-1]; last != [2]string{"wo", "d"} {
+		t.Fatalf("ActionSetSelection rebase = %v, want [wo d]", last)
+	}
+
+	// 2. Non-clearing OnSubmit pushes actual final ed.Text, never ("", "").
+	val2 := ggui.State("search query")
+	w2 := TextInput(val2).OnSubmit(func(string) {})
+	p2 := ggui.NewProbe(w2, ggui.Sz(200, 40))
+	p2.Click(ggui.Pt(190, 10))
+	f2 := w2.ime.(*fakeIME)
+	p2.Type(ggui.Mods{}, ggui.KeyEnter)
+	if last := f2.rebased[len(f2.rebased)-1]; last != [2]string{"search query", ""} {
+		t.Fatalf("non-clearing OnSubmit rebase = %v, want [search query '']", last)
+	}
+
+	// 3. Committer.Revert syncs binding immediately and rebases IME.
+	cb := &fakeCommitterBinding{StateValue: ggui.State("edited"), reverted: "original", can: true}
+	w3 := TextInput(cb)
+	f3 := w3.ime.(*fakeIME)
+	w3.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyEscape})
+	if w3.ed.Text != "original" {
+		t.Fatalf("after Committer.Revert ed.Text = %q, want original", w3.ed.Text)
+	}
+	if len(f3.rebased) == 0 || f3.rebased[len(f3.rebased)-1] != [2]string{"original", ""} {
+		t.Fatalf("Committer.Revert rebase = %v, want [original '']", f3.rebased)
+	}
+
+	// 4. Adopt deduplication: unchanged text does not rebase; changed text rebases only when focused.
+	val4 := ggui.State("same")
+	oldW := TextInput(val4)
+	oldW.Interactive.Focused = true
+	f4 := oldW.ime.(*fakeIME)
+	rebasedBefore := len(f4.rebased)
+	newW := TextInput(val4)
+	newW.Adopt(oldW)
+	if len(f4.rebased) != rebasedBefore {
+		t.Fatalf("Adopt with unchanged text called Rebase %d times, want 0", len(f4.rebased)-rebasedBefore)
+	}
+	// Changed text while unfocused does not push Rebase.
+	newW.Interactive.Focused = false
+	val4.Set("changed")
+	newW2 := TextInput(val4)
+	newW2.Adopt(newW)
+	if len(f4.rebased) != rebasedBefore {
+		t.Fatalf("Adopt while unfocused called Rebase %d times, want 0", len(f4.rebased)-rebasedBefore)
 	}
 }

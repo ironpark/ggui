@@ -875,3 +875,61 @@ func TestEndToEndMergedDoneDeletedByKeyAndComposingFieldSwitch(t *testing.T) {
 		}
 	})
 }
+
+// Step 3b: ReplacedText mismatch guard in same-frame [Backspace, Text(Repl, ReplacedText)]
+// and KeyEvent.IMEInputSource propagation to OnKey, HandleKey, and HandleKeyRelease.
+func TestOrderedStreamReplacedTextMismatchAndIMEInputSource(t *testing.T) {
+	t.Run("same-frame Backspace then stale-Replacement Text preserves earlier rune", func(t *testing.T) {
+		target := &fakeIMETarget{}
+		w := newTestWindowLoop(target)
+		ed := newTestNativeEditor("a", "가다")
+
+		r := Rct(Pt(0, 0), Sz(200, 40))
+		w.input.setRegions([]hitRegion{{rect: r, full: r, key: ed, pointer: ed}}, nil, regionIndex{scopeAt: -1})
+		w.input.setFocus(&w.input.regions[0])
+
+		nw := new(ggwd.Window)
+		_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyBackspace, Pressed: true})
+		_ = w.handle(ggwd.TextEvent{
+			Window:       nw,
+			Text:         "담",
+			Replacement:  &ggwd.TextRange{Start: -len("다"), End: 0},
+			ReplacedText: "다",
+			Seq:          1,
+		})
+		w.deliver(w.takeInput())
+		if ed.text != "가담" {
+			t.Fatalf("ed.text = %q, want 가담", ed.text)
+		}
+	})
+
+	t.Run("IMEInputSource propagates to OnKey, HandleKey, and HandleKeyRelease", func(t *testing.T) {
+		w := newTestWindowLoop(&fakeIMETarget{})
+		var onKeySources []bool
+		w.OnKey(func(ev KeyEvent) bool {
+			onKeySources = append(onKeySources, ev.IMEInputSource)
+			return false
+		})
+		btn := &testButton{}
+		r := Rct(Pt(0, 0), Sz(100, 40))
+		w.input.setRegions([]hitRegion{{rect: r, full: r, key: btn, pointer: btn}}, nil, regionIndex{scopeAt: -1})
+		w.input.setFocus(&w.input.regions[0])
+
+		nw := new(ggwd.Window)
+		_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyJ, Pressed: true, IMEInputSource: true})
+		_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyJ, Pressed: false, IMEInputSource: true})
+		_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyK, Pressed: true, IMEInputSource: false})
+		_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyK, Pressed: false, IMEInputSource: false})
+
+		w.deliver(w.takeInput())
+		if !slices.Equal(onKeySources, []bool{true, false}) {
+			t.Fatalf("OnKey IMEInputSource = %v, want [true false]", onKeySources)
+		}
+		if len(btn.pressed) != 2 || !btn.pressed[0].IMEInputSource || btn.pressed[1].IMEInputSource {
+			t.Fatalf("HandleKey pressed = %+v", btn.pressed)
+		}
+		if len(btn.released) != 2 || !btn.released[0].IMEInputSource || btn.released[1].IMEInputSource {
+			t.Fatalf("HandleKeyRelease released = %+v", btn.released)
+		}
+	})
+}

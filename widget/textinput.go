@@ -299,9 +299,11 @@ func (t *TextInputWidget) Replace(s string) {
 	if t.IsDisabled() {
 		return
 	}
+	t.syncFromBindingIfPending()
 	t.ime.Confirm()
 	t.ed.Replace(s)
 	t.commit()
+	t.rebaseIME()
 }
 
 // Lines sets the fewest lines a Multiline editor is tall, and makes the
@@ -543,7 +545,7 @@ func (t *TextInputWidget) rendered() (s string, caret int) {
 		c.text, c.composition, c.lo, c.hi = t.ed.Text, t.composition, lo, hi
 		c.out = t.ed.Text[:lo] + t.composition + t.ed.Text[hi:]
 	}
-	return c.out, lo + t.compCaret
+	return c.out, lo + snapPreeditCaret(t.composition, t.compCaret)
 }
 
 func (t *TextInputWidget) height() float64 {
@@ -726,9 +728,10 @@ func (t *TextInputWidget) Adopt(prev any) {
 		}
 		t.ed.SetText(v)
 		t.freeScroll = false
-		lo, hi := t.ed.Selection()
 		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
-		t.ime.Rebase(t.ed.Text[:lo], t.ed.Text[hi:])
+		if t.Focused() {
+			t.rebaseIME()
+		}
 		t.blink = ggui.FrameTime()
 	}
 	if t.blink.IsZero() {
@@ -765,7 +768,8 @@ func (t *TextInputWidget) EditingState() TextInputState {
 	}
 	st := TextInputState{Text: s, Anchor: a, Caret: caret, Focused: t.Focused(), Composing: t.composition != ""}
 	if st.Composing {
-		st.CompStart = caret - t.compCaret
+		compCaret := snapPreeditCaret(t.composition, t.compCaret)
+		st.CompStart = caret - compCaret
 		st.CompEnd = st.CompStart + len(t.composition)
 	}
 	return st
@@ -786,9 +790,11 @@ func (t *TextInputWidget) Select(anchor, caret int) {
 	if t.IsDisabled() {
 		return
 	}
+	t.syncFromBindingIfPending()
 	t.ime.Confirm()
 	t.ed.MoveTo(anchor, false)
 	t.ed.MoveTo(caret, true)
+	t.rebaseIME()
 	t.freeScroll = false
 	t.blink = ggui.Now()
 }

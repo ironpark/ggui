@@ -265,12 +265,12 @@ func (w *Window) handle(ev ggwd.Event) error {
 		w.onKeyEvent(ev)
 	case ggwd.CompositionEvent:
 		w.addIMEEvent(frameEvent{kind: frameEventComposition, text: ev.Text, start: ev.Start, end: ev.End,
-			done: ev.Done, replacement: ev.Replacement, seq: ev.Seq, mods: w.keyboard.Mods()}, false)
+			done: ev.Done, replacement: ev.Replacement, replacedText: ev.ReplacedText, seq: ev.Seq, mods: w.keyboard.Mods()}, false)
 		w.markDirty(dirtyEvent)
 	case ggwd.TextEvent:
 		w.pending.text += ev.Text
 		w.addIMEEvent(frameEvent{kind: frameEventText, text: ev.Text, replacement: ev.Replacement,
-			seq: ev.Seq, mods: w.keyboard.Mods()}, ev.Passthrough)
+			replacedText: ev.ReplacedText, seq: ev.Seq, mods: w.keyboard.Mods()}, ev.Passthrough)
 		w.markDirty(dirtyEvent)
 	case ggwd.MouseMoveEvent:
 		w.onMouseMoveEvent(ev)
@@ -298,7 +298,7 @@ func (w *Window) onKeyEvent(ev ggwd.KeyEvent) {
 	w.keyboard.Set(ev.Key, ev.Pressed)
 	if !ev.Pressed {
 		w.legacyIME.key = -1
-		w.pending.addKeyRelease(ev.Key, w.keyboard.Mods())
+		w.pending.addKeyRelease(ev.Key, w.keyboard.Mods(), ev.IMEInputSource)
 		w.markDirty(dirtyEvent)
 		return
 	}
@@ -316,7 +316,7 @@ func (w *Window) onKeyEvent(ev ggwd.KeyEvent) {
 			w.Inspector(!w.inspect)
 		}
 	} else {
-		w.pending.addKeyPress(ev.Key, m, ev.ConsumedByIME || w.legacyIME.consumes(m))
+		w.pending.addKeyPress(ev.Key, m, ev.ConsumedByIME || w.legacyIME.consumes(m), ev.IMEInputSource)
 		w.legacyIME.key = len(w.pending.events) - 1
 	}
 	w.markDirty(dirtyEvent)

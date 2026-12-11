@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image"
 	"regexp"
 	"slices"
 	"testing"
@@ -275,4 +276,36 @@ func FuzzInputOTPNormalizeKeepsOnlyAcceptedRunes(f *testing.F) {
 			t.Fatalf("normalize is not idempotent: %q then %q", got, again)
 		}
 	})
+}
+
+type otpFakeIME struct {
+	h       ggui.IMEHandler
+	rebased [][2]string
+}
+
+func (f *otpFakeIME) Update(image.Rectangle) (bool, error) { return false, nil }
+func (f *otpFakeIME) Confirm()                             {}
+func (f *otpFakeIME) Cancel()                              {}
+func (f *otpFakeIME) Rebase(before, after string) {
+	f.rebased = append(f.rebased, [2]string{before, after})
+}
+func (f *otpFakeIME) Typed(text string) { f.h.Commit(text) }
+
+func TestInputOTPSlotSelectionRebasesIME(t *testing.T) {
+	var fake *otpFakeIME
+	t.Cleanup(ggui.SetIME(func(h ggui.IMEHandler) ggui.IME {
+		fake = &otpFakeIME{h: h}
+		return fake
+	}))
+	val := ggui.State("1234")
+	o := InputOTP(val, 4)
+	p := ggui.NewProbe(o, ggui.Sz(260, 60))
+	// Focus selects last slot [3,4) -> rebases ("123", "").
+	p.Click(ggui.Pt(10, 20))
+	if fake == nil || len(fake.rebased) == 0 {
+		t.Fatalf("expected InputOTP slot click to rebase IME, rebased=%v", fake)
+	}
+	if last := fake.rebased[len(fake.rebased)-1]; last != [2]string{"", "234"} {
+		t.Fatalf("slot 0 click rebase = %v, want ['' '234']", last)
+	}
 }
