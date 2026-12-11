@@ -700,8 +700,7 @@ func (b *BadgeWidget) takeHover(dst *ggui.Canvas, r ggui.Rect) bool {
 	if st.HoverFill == nil && st.HoverLabel == nil && !st.Underline {
 		return false
 	}
-	p, ok := dst.Pointer()
-	return ok && r.Contains(p) && dst.TakesInput()
+	return dst.PointerIn(r) && dst.TakesInput()
 }
 
 // paintLabel paints the icons and the text in label's color, the text

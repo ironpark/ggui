@@ -339,8 +339,7 @@ func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// The floating action shows while the pointer or focus is in the block.
 	shown := 1.0
 	if c.copyButton && !c.hasHeader {
-		p, ok := dst.Pointer()
-		shown = controlkit.Ease(dst, c.theme, c.Anchor(r), codeActionsSlot, pick(ok && r.Contains(p) || dst.FocusWithin(r), 1.0, 0.0), c.motion)
+		shown = controlkit.Ease(dst, c.theme, c.Anchor(r), codeActionsSlot, pick(dst.PointerIn(r) || dst.FocusWithin(r), 1.0, 0.0), c.motion)
 	}
 	border := t.InputBorder
 	if c.destructive {

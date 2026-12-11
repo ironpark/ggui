@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/host"
@@ -61,8 +62,67 @@ type paintScope struct {
 	// misses the region painted (see skips). What is painted inside one is
 	// painted whenever the widget that opened it is.
 	skippable bool
-	pointer   bool         // it read the pointer in its own Paint
+	pointer   pointerUse   // what of the pointer it read in its own Paint
 	cur       regionCursor // the region cursor as the scope opened, restored as it closes
+}
+
+// pointerUse is what a widget's own Paint read of the pointer: where it is,
+// which any move changes, or only whether it is inside some rectangles,
+// which a move changes only as it crosses an edge of one.
+type pointerUse struct {
+	any bool
+	in  [2]pointerTest
+	n   uint8
+}
+
+// pointerTest is a rectangle in a space, which a Canvas read the pointer
+// against.
+type pointerTest struct {
+	space *paintSpace
+	r     Rect
+}
+
+func (t pointerTest) holds(p Point, known bool) bool {
+	return known && t.r.Contains(t.space.local(p))
+}
+
+// read reports whether the widget read the pointer at all.
+func (u pointerUse) read() bool { return u.any || u.n > 0 }
+
+// within notes that the widget read whether the pointer is in r, in space;
+// past a couple of such tests, it counts as reading where the pointer is.
+func (u *pointerUse) within(space *paintSpace, r Rect) {
+	if u.any {
+		return
+	}
+	if int(u.n) == len(u.in) {
+		u.any = true
+		return
+	}
+	u.in[u.n] = pointerTest{space, r}
+	u.n++
+}
+
+// changed reports whether what the widget read differs with the pointer
+// moved from was (if it was known) to now.
+func (u pointerUse) changed(was Point, known bool, now Point) bool {
+	if u.any {
+		return true
+	}
+	for _, t := range u.in[:u.n] {
+		if t.holds(was, known) != t.holds(now, true) {
+			return true
+		}
+	}
+	return false
+}
+
+// pointerReader is where a widget that read the pointer drew, in the
+// window, and what of the pointer it read.
+type pointerReader struct {
+	at  Rect
+	use pointerUse
+	w   Widget // for a report to name, as who asked for at
 }
 
 // openScope begins a widget's scope at r. The regions the widget registers
@@ -109,8 +169,8 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 			f.movers = append(f.movers, name+" (unplaced)")
 		}
 	}
-	if s.pointer {
-		f.notePointer(s)
+	if s.pointer.read() {
+		f.notePointer(s, w)
 	}
 	if n := len(f.scopes); n > 0 {
 		p := &f.scopes[n-1]
@@ -147,24 +207,39 @@ func (f *frameState) place(s *paintScope) (region Rect, why string) {
 }
 
 // notePointer keeps the bounds of s, a widget that read the pointer, for
-// a mouse move to paint again. A frame painted in part paints such a widget
-// where the last whole one did, and keeps it once.
-func (f *frameState) notePointer(s *paintScope) {
+// a mouse move that changes what it read to paint again. A frame painted in
+// part paints such a widget where the last whole one did, and keeps it
+// once, with what it read this time.
+func (f *frameState) notePointer(s *paintScope, w Widget) {
 	at, why := f.place(s)
 	if why != "" {
 		f.pointerLost = true
 		return
 	}
 	f.spill(at)
-	switch {
-	case f.partial && slices.Contains(f.pointerAt, at):
-	case len(f.pointerAt) >= mostRepaints:
-		// Past so many, one that moves as it is painted in part, the
-		// nearest are merged.
-		f.pointerAt = fewerRegions(append(f.pointerAt, at))
-	default:
-		f.pointerAt = append(f.pointerAt, at)
+	if f.partial {
+		for i := range f.pointerAt {
+			if f.pointerAt[i].at == at {
+				f.pointerAt[i].use, f.pointerAt[i].w = s.pointer, w
+				return
+			}
+		}
 	}
+	if len(f.pointerAt) >= mostRepaints {
+		// Past so many, one that moves as it is painted in part, the
+		// nearest are merged, and each that is counts as reading where the
+		// pointer is: which of them read what can no longer be told.
+		rs := make([]Rect, 0, len(f.pointerAt)+1)
+		for _, r := range f.pointerAt {
+			rs = append(rs, r.at)
+		}
+		f.pointerAt = f.pointerAt[:0]
+		for _, r := range fewerRegions(append(rs, at)) {
+			f.pointerAt = append(f.pointerAt, pointerReader{at: r, use: pointerUse{any: true}})
+		}
+		return
+	}
+	f.pointerAt = append(f.pointerAt, pointerReader{at: at, use: s.pointer, w: w})
 }
 
 // spill notes, in a frame painted in part, that a widget whose look
@@ -803,8 +878,9 @@ func (w *Window) addRepaints(rs []Rect) {
 }
 
 // pointerTouched and pointerRead name, as askers of regions, the hit
-// regions a pointer event reached and the widgets that read where the
-// pointer is: a report names who asked by a function.
+// regions a pointer event reached and the widgets that read the pointer
+// where which of them did can no longer be told: a report names who asked
+// by a function.
 func pointerTouched() {}
 func pointerRead()    {}
 
@@ -821,27 +897,49 @@ func (w *Window) addRepaintLocked(r Rect, by uintptr) {
 	}
 }
 
-// pointerMoved asks for the widgets that read where the pointer is, which
-// f, the frame state, noted as they painted, to be painted again in the
-// frame being run, for the pointer moved: each where it drew, as one that
-// reads the time is. Where one of them cannot be placed, the frame is
-// painted whole.
-func (w *Window) pointerMoved(f *frameState) {
+// pointerMoved asks for the widgets that read the pointer, which f, the
+// frame state, noted as they painted, to be painted again in the frame
+// being run, for the pointer moved from was (if it was known) to now: each
+// where it drew, as one that reads the time is, and only those for which
+// what they read changed, a widget that asked whether the pointer is in a
+// rectangle when it crossed an edge of it. Where one of them cannot be
+// placed, the frame is painted whole.
+func (w *Window) pointerMoved(f *frameState, was Point, known bool, now Point) {
 	if f.pointerLost {
 		framestats.Refuse("pointer unplaced")
 		w.dirty.Or(uint32(dirtyEvent))
 		return
 	}
-	if len(f.pointerAt) == 0 {
-		return
-	}
-	by := reflect.ValueOf(pointerRead).Pointer()
 	w.repaintMu.Lock()
+	defer w.repaintMu.Unlock()
 	for _, r := range f.pointerAt {
-		w.addRepaintLocked(r, by)
+		if r.use.changed(was, known, now) {
+			w.addRepaintLocked(r.at, paintSite(r.w))
+			w.pointerAsked = true
+		}
 	}
-	w.repaintMu.Unlock()
-	w.pointerAsked = true
+}
+
+// paintSites caches paintSite by the widget's type.
+var paintSites sync.Map // reflect.Type -> uintptr
+
+// paintSite is w's Paint method, which a report names as asking for where
+// w drew, for a move changed what it read of the pointer; else, for regions
+// merged past telling whose they are, pointerRead.
+func paintSite(w Widget) uintptr {
+	if w == nil {
+		return reflect.ValueOf(pointerRead).Pointer()
+	}
+	t := reflect.TypeOf(w)
+	if pc, ok := paintSites.Load(t); ok {
+		return pc.(uintptr)
+	}
+	pc := reflect.ValueOf(pointerRead).Pointer()
+	if m, ok := t.MethodByName("Paint"); ok {
+		pc = m.Func.Pointer()
+	}
+	paintSites.Store(t, pc)
+	return pc
 }
 
 // mostRepaints is how many asked regions a frame keeps apart.

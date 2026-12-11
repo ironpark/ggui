@@ -284,8 +284,7 @@ func (t *TooltipWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if t.focusOpens != nil {
 		focused = t.focusOpens(dst, r)
 	}
-	p, ok := dst.Pointer()
-	cue := tooltipCue{hovered: ok && r.Contains(p), focused: focused, now: ggui.FrameTime(), delay: t.delay}
+	cue := tooltipCue{hovered: dst.PointerIn(r), focused: focused, now: ggui.FrameTime(), delay: t.delay}
 	if !t.delaySet {
 		cue.delay = t.theme.TooltipDelay
 	}

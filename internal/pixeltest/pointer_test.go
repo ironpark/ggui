@@ -193,16 +193,21 @@ func TestHoverHighlightsFadingAsThePointerCrossesRows(t *testing.T) {
 	}, path(ggui.Pt(20, 4), ggui.Pt(30, 150), 14), nil))
 }
 
-// A tooltip is painted again as the pointer moves over it, in part, until
-// it opens at its delay; the frame it opens in is painted whole, as it
-// opens past its anchor.
-func TestATooltipFollowsThePointerInPartAndOpensWhole(t *testing.T) {
+// A tooltip is painted again as the pointer moves onto its anchor, in
+// part, and a move across the rest of the window, which changes nothing it
+// shows, paints nothing; the frame it opens in is painted whole, as it opens
+// past its anchor.
+func TestATooltipIsPaintedInPartAsThePointerReachesItAndOpensWhole(t *testing.T) {
 	frames := sameAsWholeAlong(t, ggui.Sz(260, 160), along(func() ggui.Widget {
 		anchor := widget.Box().Size(60, 24).Fill(blue)
 		return topLeft(widget.Column(ui.Tooltip(anchor, "A tip that runs past its anchor").Delay(500*time.Millisecond), widget.Box().Size(200, 80).Fill(green)))
 	}, path(ggui.Pt(150, 100), ggui.Pt(30, 12), 8), nil))
-	if counts(frames)[ggui.FramePartial] < 6 {
-		t.Fatalf("want the moves before the tooltip opened painted in part: %v", counts(frames))
+	moves := counts(frames[:8])
+	if moves[ggui.FrameWhole] != 0 || moves[ggui.FrameSkipped] < 4 || moves[ggui.FramePartial] == 0 {
+		t.Fatalf("want the moves across the window skipped and the one onto the anchor painted in part: %v", moves)
+	}
+	if counts(frames)[ggui.FrameWhole] == 0 {
+		t.Fatalf("the tooltip opening painted no frame whole: %v", counts(frames))
 	}
 }
 
@@ -318,4 +323,55 @@ func TestAPropertySetAsThePointerMovesPaintsWhole(t *testing.T) {
 			}
 		})
 	}
+}
+
+// lane is a size-sized panel with a lane along its right edge that thickens
+// while the pointer is in it, as a scrollbar does: a widget that reads only
+// whether the pointer is over a part of it.
+func lane(size ggui.Size, col color.Color) ggui.Widget {
+	return ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size {
+		return c.Constrain(size)
+	}, func(dst *ggui.Canvas, r ggui.Rect) {
+		dst.FillRect(r, gray)
+		track := ggui.Rct(ggui.Pt(r.Origin.X+r.Size.W-12, r.Origin.Y), ggui.Sz(12, r.Size.H))
+		w := 3.0
+		if dst.PointerIn(track) {
+			w = 8
+		}
+		dst.FillRect(ggui.Rct(ggui.Pt(track.Origin.X+track.Size.W-w-2, track.Origin.Y), ggui.Sz(w, track.Size.H)), col)
+	})
+}
+
+// A widget that asks only whether the pointer is in its lane is painted
+// again as the pointer crosses into or out of the lane, in part, and a move
+// across the rest of it paints nothing.
+func TestAMovingPointerPaintsWhatAsksWhetherItIsInOnlyAsItCrosses(t *testing.T) {
+	across := path(ggui.Pt(10, 40), ggui.Pt(150, 50), 8)  // over the panel, short of the lane
+	into := path(ggui.Pt(150, 50), ggui.Pt(194, 52), 2)   // into the lane at the last
+	within := path(ggui.Pt(194, 52), ggui.Pt(196, 70), 3) // along it
+	out := path(ggui.Pt(196, 70), ggui.Pt(120, 70), 1)    // out
+	points := append(append(append(across, into...), within...), out...)
+	frames := sameAsWholeAlong(t, ggui.Sz(400, 200), along(func() ggui.Widget {
+		return topLeft(widget.Row(lane(ggui.Sz(200, 100), blue), widget.Box().Size(40, 80).Fill(green)))
+	}, points, nil))
+	painted := 0
+	for i, fr := range frames[:len(points)] {
+		switch fr.Painted {
+		case ggui.FrameWhole:
+			t.Fatalf("frame %d was painted whole: %v", i, counts(frames))
+		case ggui.FramePartial:
+			painted++
+		}
+	}
+	if painted != 2 {
+		t.Fatalf("%d frames painted the panel again, want the two the pointer crossed the lane's edge in: %v", painted, counts(frames))
+	}
+}
+
+// Under a Transform, whether the pointer is in the lane is read where the
+// Transform takes it, and the frames show what painting them whole does.
+func TestAPointerInReaderUnderATransformShowsAsPaintedWhole(t *testing.T) {
+	sameAsWholeAlong(t, ggui.Sz(400, 200), along(func() ggui.Widget {
+		return topLeft(widget.Row(widget.Transform(lane(ggui.Sz(200, 100), blue)).Rotate(0.08), widget.Box().Size(40, 80).Fill(green)))
+	}, path(ggui.Pt(150, 20), ggui.Pt(215, 95), 16), nil))
 }

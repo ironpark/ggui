@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"image/color"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -190,7 +191,7 @@ func TestAPointerReaderBesideMotionSpillsOnlyWhenThePointerMoved(t *testing.T) {
 		f.partial, f.moved, f.regions = true, moved, []Rect{Rct(Pt(100, 100), Sz(10, 10))}
 		c := &Canvas{}
 		f.openScope(c, Rct(Pt(90, 90), Sz(60, 30)), 0)
-		f.scopes[len(f.scopes)-1].pointer = true
+		f.scopes[len(f.scopes)-1].pointer.any = true
 		f.closeScope(sized(0, 0), 0)
 		return f.spilled
 	}
@@ -368,7 +369,7 @@ func TestAMouseMoveRepaintsTheWholeOnlyWhereWhatReadThePointerCannotBePlaced(t *
 	if w.dirty.Load() != 0 {
 		t.Fatal("a mouse move asked for the whole window a widget read the pointer in, in its own Paint")
 	}
-	if len(f.pointerAt) != 1 || f.pointerAt[0] != Rct(Pt(0, 0), Sz(20, 20)) {
+	if len(f.pointerAt) != 1 || f.pointerAt[0].at != Rct(Pt(0, 0), Sz(20, 20)) {
 		t.Fatalf("the widget that read the pointer left %v to paint again", f.pointerAt)
 	}
 	w.canvas.Pointer()
@@ -377,6 +378,56 @@ func TestAMouseMoveRepaintsTheWholeOnlyWhereWhatReadThePointerCannotBePlaced(t *
 	}
 	if w.dirty.Load() == 0 {
 		t.Fatal("a mouse move did not ask for the whole window a paint read the pointer in")
+	}
+}
+
+// laneReader is a widget that reads whether the pointer is in its lane.
+type laneReader struct{}
+
+func (laneReader) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(100, 40)) }
+func (laneReader) Paint(dst *Canvas, r Rect) {
+	dst.PointerIn(Rct(Pt(r.Origin.X+r.Size.W-20, r.Origin.Y), Sz(20, r.Size.H)))
+}
+
+// A widget that read whether the pointer is in a rectangle is painted
+// again for a move across an edge of it alone, and the report names it as
+// who asked.
+func TestAMoveAsksForWhatReadWhetherThePointerIsInOnlyAsItCrosses(t *testing.T) {
+	w := newWindow(nil, nil, Config{}, func() Widget { return sized(0, 0) })
+	f := w.canvas.fs()
+	f.openScope(&w.canvas, Rct(Pt(0, 0), Sz(100, 40)), 0)
+	laneReader{}.Paint(&w.canvas, Rct(Pt(0, 0), Sz(100, 40)))
+	f.closeScope(laneReader{}, 0)
+	at, known := Pt(5, 5), false
+	move := func(x, y float64) []uintptr {
+		t.Helper()
+		w.pointerMoved(f, at, known, Pt(x, y))
+		at, known = Pt(x, y), true
+		if w.dirty.Load() != 0 {
+			t.Fatalf("a move to (%v, %v) asked for the whole window", x, y)
+		}
+		w.repaintMu.Lock()
+		defer w.repaintMu.Unlock()
+		by := slices.Clone(w.repaintsBy)
+		w.repaints, w.repaintsBy = w.repaints[:0], w.repaintsBy[:0]
+		return by
+	}
+	if by := move(30, 20); len(by) != 0 {
+		t.Fatalf("a move short of the lane asked for %d regions", len(by))
+	}
+	by := move(90, 20)
+	if len(by) != 1 || !strings.Contains(runtime.FuncForPC(by[0]).Name(), "laneReader.Paint") {
+		names := []string{}
+		for _, pc := range by {
+			names = append(names, runtime.FuncForPC(pc).Name())
+		}
+		t.Fatalf("a move into the lane was asked for by %v, want laneReader.Paint", names)
+	}
+	if by := move(95, 30); len(by) != 0 {
+		t.Fatalf("a move along the lane asked for %d regions", len(by))
+	}
+	if by := move(50, 30); len(by) != 1 {
+		t.Fatalf("a move out of the lane asked for %d regions, want its widget's", len(by))
 	}
 }
 

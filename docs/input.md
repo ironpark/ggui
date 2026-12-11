@@ -510,7 +510,8 @@ its `Update` from `HandleTick` and hands it `KeyText` through `Typed`, and
 the `IMEHandler` it passed shows compositions and applies commits.
 `dst.Clip(r)`
 returns a Canvas that draws and registers regions only inside `r`,
-`dst.Pointer()` is where the cursor is, and `dst.Overlay(fn)` paints above
+`dst.Pointer()` is where the cursor is, `dst.PointerIn(r)` whether it is in
+`r`, and `dst.Overlay(fn)` paints above
 the tree once it is done. `dst.FocusBounds()` is where the focused region
 shows, in the same coordinates, and `dst.ClipBounds()` the Rect the Canvas
 draws within, to ask whether a point is in the part that shows.

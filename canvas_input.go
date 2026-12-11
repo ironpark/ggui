@@ -70,13 +70,13 @@ type inputView struct {
 	// whole paint, or in a part painted since: what such a widget draws
 	// follows the pointer with no event reaching it, so a mouse move paints
 	// it again. pointerAt are the bounds those widgets drew in, in the
-	// window, which the move paints in part, as it would a widget that read
-	// the time; pointerLost, that one read it where that cannot be told,
+	// window, with what of the pointer they read, which a move that changes
+	// it paints in part, as it would a widget that read the time; pointerLost, that one read it where that cannot be told,
 	// drawing nothing with no Rect, or outside any widget's Paint, and the
 	// move repaints the whole window.
 	pointerRead  bool
 	pointerLost  bool
-	pointerAt    []Rect
+	pointerAt    []pointerReader
 	focusBounds  Rect       // focused input region at the start of this paint
 	focusKey     KeyHandler // its handler
 	focusPainted bool       // the focused handler registered since PaintFocus began

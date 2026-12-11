@@ -463,8 +463,7 @@ func (c *CarouselWidget) runAutoplay(d *ggui.Canvas, r ggui.Rect) {
 // inert, motion is reduced, a drag is under way, or the pointer or the
 // focus is on the carousel in r.
 func (c *CarouselWidget) autoplayWaits(d *ggui.Canvas, r ggui.Rect) bool {
-	p, has := d.Pointer()
-	hover := has && r.Contains(p)
+	hover := d.PointerIn(r)
 	return c.IsInert() || c.reduced || c.env.DecorativePausedOr(ggui.DecorativePaused()) || c.dragging || hover || d.FocusWithin(r) || c.Focused || c.prev.Focused || c.next.Focused
 }
 

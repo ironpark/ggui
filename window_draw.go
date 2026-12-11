@@ -21,7 +21,7 @@ func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage
 	f := w.takeInput()
 	cf := w.canvas.fs()
 	moved := !cf.hasPointer || cf.pointer != f.pos
-	hadPointer := cf.hasPointer
+	was, hadPointer := cf.pointer, cf.hasPointer
 	cf.pointer, cf.hasPointer = f.pos, true
 	hasUserInput := (hadPointer && moved) || len(f.keys) > 0 || f.text != "" || f.composed() ||
 		len(f.down) > 0 || len(f.up) > 0 || f.wheel != (Point{}) || f.wheelPx != (Point{}) ||
@@ -50,7 +50,7 @@ func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage
 		w.addRepaints(touched)
 	}
 	if moved && cf.pointerRead {
-		w.pointerMoved(cf)
+		w.pointerMoved(cf, was, hadPointer, f.pos)
 	}
 	if w.closed {
 		return false, time.Time{}, nil

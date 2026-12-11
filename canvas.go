@@ -404,20 +404,47 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 // paints such a widget again where it drew last, and what lies around it
 // only when it draws beyond that or opens an Overlay: what it draws as the
 // pointer moves belongs in what it drew before, its own Rect say.
+//
+// A widget that only asks whether the pointer is over something reads
+// PointerIn instead, which a move repaints it for only as it crosses.
 func (c *Canvas) Pointer() (Point, bool) {
 	if c == nil {
 		return Point{}, false
 	}
 	f := c.fs()
-	f.pointerRead = true
-	if n := len(f.scopes); n > 0 {
-		// The widget painting now leaves its bounds for a move to paint
-		// again, as closeScope does a widget's that read the time.
-		f.scopes[n-1].pointer = true
-	} else {
-		f.pointerLost = true
+	if s := f.readPointer(); s != nil {
+		s.pointer.any = true
 	}
 	return c.space.local(f.pointer), f.hasPointer
+}
+
+// PointerIn reports whether the mouse cursor was in r, in c's coordinates,
+// when this frame began. A widget that shows hovering a part of it, a
+// scrollbar thickening say, reads it in Paint, and a mouse move paints it
+// again, as Pointer's readers are, but only a move into or out of r: one
+// across the rest of the window leaves it, and the frame, alone.
+func (c *Canvas) PointerIn(r Rect) bool {
+	if c == nil {
+		return false
+	}
+	f := c.fs()
+	if s := f.readPointer(); s != nil {
+		s.pointer.within(c.space, r)
+	}
+	return pointerTest{c.space, r}.holds(f.pointer, f.hasPointer)
+}
+
+// readPointer notes that the widget painting read the pointer, and returns
+// its scope, for its bounds to be painted again as a move changes what it
+// read. Read outside any widget's Paint, where nothing can be painted again
+// in part, the pointer is lost, and a move paints the window whole.
+func (f *frameState) readPointer() *paintScope {
+	f.pointerRead = true
+	if n := len(f.scopes); n > 0 {
+		return &f.scopes[n-1]
+	}
+	f.pointerLost = true
+	return nil
 }
 
 // FocusWithin reports whether the focused input region overlaps r. Containers
