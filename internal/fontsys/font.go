@@ -123,11 +123,18 @@ func LoadCollection(data []byte) ([]*Font, error) {
 // LoadFile loads the font file at path: a TTF or OTF, or the first face of
 // a TTC or OTC collection, read as it draws; see openFontFile.
 func LoadFile(path string) (*Font, error) {
+	return LoadFileIndex(path, 0)
+}
+
+// LoadFileIndex loads face index of the font file at path (0 for TTF/OTF or
+// the first face of a TTC/OTC collection), lazily parsed on first draw without
+// loading sibling faces in the collection.
+func LoadFileIndex(path string, index int) (*Font, error) {
 	r, size, err := openFontFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return fileFont(r, size, 0)
+	return fileFont(r, size, index)
 }
 
 // lazy is a font of weight w parsed from data the first time it draws.

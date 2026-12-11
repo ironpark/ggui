@@ -88,7 +88,14 @@ func wrapFonts(fs []*fontsys.Font) []*Font {
 // not into memory, and stays open: a font's glyphs are parsed once text
 // needs them, and a color emoji font's bitmaps read as they are drawn.
 func LoadFontFile(path string) (*Font, error) {
-	f, err := fontsys.LoadFile(path)
+	return LoadFontFileIndex(path, 0)
+}
+
+// LoadFontFileIndex loads face index from the font file at path (0 for TTF/OTF
+// or the first face of a TTC/OTC collection). Only the requested face is
+// opened and its outlines are parsed lazily on first draw.
+func LoadFontFileIndex(path string, index int) (*Font, error) {
+	f, err := fontsys.LoadFileIndex(path, index)
 	if err != nil {
 		return nil, fmt.Errorf("ggui: load font: %w", err)
 	}

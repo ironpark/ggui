@@ -156,6 +156,17 @@ func (p *LayerPool[T]) EndFrame() {
 	p.peak = 0
 }
 
+// EndPartialFrame ends a partial-paint frame without freeing images that were
+// not borrowed because their regions were outside the dirty area.
+func (p *LayerPool[T]) EndPartialFrame() {
+	for i := range p.depths {
+		for j := range p.depths[i] {
+			p.depths[i][j].used = false
+		}
+	}
+	p.peak = 0
+}
+
 // FreeAll frees every image kept.
 func (p *LayerPool[T]) FreeAll() {
 	for _, pool := range p.depths {

@@ -64,6 +64,22 @@ func TestMotionUnderATransformCannotBePlaced(t *testing.T) {
 	}
 }
 
+func TestPointerUnderShapeClipRemainsPlaced(t *testing.T) {
+	t.Parallel()
+	reader := FromFuncs(func(c Constraints, env Env) Size { return c.Constrain(Sz(50, 50)) }, func(dst *Canvas, r Rect) {
+		dst.Pointer()
+	})
+	clipped := FromFuncs(func(c Constraints, env Env) Size { return c.Constrain(Sz(50, 50)) }, func(dst *Canvas, r Rect) {
+		dst.ClipRoundRect(r, 8, func(dst *Canvas) { dst.Paint(reader, r) })
+	})
+	p := NewProbe(stack(clipped), Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	if f := p.canvas.fs(); f.pointerLost || len(f.pointerAt) == 0 {
+		t.Fatalf("pointer under ClipRoundRect lost=%v pointerAt=%v; want placed", f.pointerLost, f.pointerAt)
+	}
+}
+
 func TestMotionRegionsMergeWhereTheyMeet(t *testing.T) {
 	window := Rct(Point{}, Sz(1000, 1000))
 	got := motionRegions([]Rect{

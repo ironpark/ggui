@@ -445,10 +445,15 @@ func newLayerImage(b image.Rectangle) *ggfx.Image {
 // gaugeLayers counts the bytes of layer images made and freed.
 func gaugeLayers(bytes int64) { framestats.AddTexture(framestats.Layers, bytes) }
 
-// trimLayers ends a frame for the layer images: it keeps as many as the frame
-// had open at once and frees the rest.
+// trimLayers ends a frame for the layer images: on a whole paint it keeps as
+// many as the frame had open at once and frees the rest; on a partial paint it
+// keeps the pool intact so layers outside the dirty regions are not churned.
 func (c *Canvas) trimLayers() {
 	if f := c.frameState; f != nil {
+		if f.partial {
+			f.layers.EndPartialFrame()
+			return
+		}
 		f.layers.EndFrame()
 	}
 }

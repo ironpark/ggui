@@ -66,7 +66,8 @@ type paintScope struct {
 // child), else the region the painting widget is inside.
 func (f *frameState) openScope(c *Canvas, r Rect, marks uint64) {
 	outer := f.scopeOuter(c, r)
-	f.scopes = append(f.scopes, paintScope{rect: c.toWindow(r), bounds: r, start: marks, placed: c.space == nil, cur: f.cur})
+	placed := c.space == nil || c.space.affine().IsIdentity()
+	f.scopes = append(f.scopes, paintScope{rect: c.toWindow(r), bounds: r, start: marks, placed: placed, cur: f.cur})
 	f.cur.outer = outer
 	f.cur.at = outer
 }

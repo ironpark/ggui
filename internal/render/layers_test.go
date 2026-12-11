@@ -86,6 +86,31 @@ func TestLayerPoolEndFrameFreesWhatWasNotTaken(t *testing.T) {
 	}
 }
 
+func TestLayerPoolEndPartialFrameKeepsUntouchedImages(t *testing.T) {
+	var p LayerPool[*fakeTex]
+	left := p.Borrow(window, image.Rect(0, 0, 10, 10), allocFake)
+	p.Return()
+	right := p.Borrow(window, image.Rect(500, 0, 510, 10), allocFake)
+	p.Return()
+	p.EndFrame()
+
+	// Partial frame touches only left: right must stay pooled.
+	p.Borrow(window, image.Rect(0, 0, 10, 10), allocFake)
+	p.Return()
+	p.EndPartialFrame()
+	if left.freed || right.freed || p.Len() != 2 {
+		t.Fatalf("partial frame freed images: left=%v right=%v len=%d", left.freed, right.freed, p.Len())
+	}
+	// A subsequent whole frame that still skips right frees it.
+	p.Borrow(window, image.Rect(0, 0, 10, 10), allocFake)
+	p.Return()
+	p.EndFrame()
+	if left.freed || !right.freed || p.Len() != 1 {
+		t.Fatalf("whole frame after partial: left=%v right=%v len=%d", left.freed, right.freed, p.Len())
+	}
+	p.FreeAll()
+}
+
 // A frame as a window with a few panes draws it: at depth 0 a layer for
 // each pane's tab bar, one with a nested blur, all reused from the frame
 // before.

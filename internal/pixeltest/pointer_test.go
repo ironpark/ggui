@@ -130,14 +130,15 @@ func TestAPointerReaderUnderATransformPaintsWhole(t *testing.T) {
 	}
 }
 
-// A pointer reader under a shape clip cannot be placed either.
-func TestAPointerReaderUnderAShapeClipPaintsWhole(t *testing.T) {
+// A pointer reader under a shape clip (identity affine transform) stays placed
+// in window coordinates and paints in part with pixel-identical output.
+func TestAPointerReaderUnderAShapeClipPaintsInPart(t *testing.T) {
 	frames := sameAsWholeAlong(t, ggui.Sz(260, 120), along(func() ggui.Widget {
 		return topLeft(widget.Row(widget.ClipOval(follower(ggui.Sz(100, 80), red)), widget.Box().Size(100, 80).Fill(green)))
 	}, path(ggui.Pt(10, 10), ggui.Pt(90, 70), 8), nil))
 	for i, fr := range frames[:8] {
-		if fr.Painted != ggui.FrameWhole {
-			t.Fatalf("frame %d was painted %v, want whole: %v", i, fr.Painted, counts(frames))
+		if fr.Painted != ggui.FramePartial {
+			t.Fatalf("frame %d was painted %v, want partial: %v", i, fr.Painted, counts(frames))
 		}
 	}
 }
