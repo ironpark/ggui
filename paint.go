@@ -311,9 +311,13 @@ func (c *Canvas) maskRounded(img *ggfx.Image, r Rect, k Corners, inset float64) 
 // window when empty: a Layer's, or one more for an effect that needs it.
 func (c *Canvas) scratch(area image.Rectangle, fn func(img *ggfx.Image)) {
 	f := c.fs()
-	img := f.layers.Borrow(c.root().Image.Bounds(), area, newLayerImage)
+	whole := c.root().Image.Bounds()
+	if area.Empty() {
+		area = whole
+	}
+	img := f.layers.Borrow(whole, area, newLayerImage)
 	defer f.layers.Return()
-	if !area.Empty() {
+	if img.Bounds() != area {
 		img = img.SubImage(area).(*ggfx.Image)
 	}
 	img.Clear()

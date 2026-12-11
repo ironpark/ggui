@@ -12,7 +12,10 @@ type fakeTex struct {
 }
 
 func (t *fakeTex) Bounds() image.Rectangle { return t.b }
-func (t *fakeTex) Deallocate()             { t.freed = true }
+func (t *fakeTex) SetOrigin(pt image.Point) {
+	t.b = t.b.Sub(t.b.Min).Add(pt)
+}
+func (t *fakeTex) Deallocate() { t.freed = true }
 
 func allocFake(b image.Rectangle) *fakeTex { return &fakeTex{b: b} }
 
@@ -21,15 +24,23 @@ var window = image.Rect(0, 0, 1000, 800)
 func TestLayerPoolReusesWhatHoldsTheArea(t *testing.T) {
 	var p LayerPool[*fakeTex]
 	a := p.Borrow(window, image.Rect(10, 10, 50, 40), allocFake)
-	if a.b != image.Rect(0, 0, 64, 64) {
-		t.Fatalf("bounds %v, want the area rounded out to the grid", a.b)
+	if a.b.Size() != image.Pt(64, 64) || a.b.Min != image.Pt(10, 10) {
+		t.Fatalf("bounds %v, want 64x64 at (10,10)", a.b)
 	}
 	p.Return()
-	// Siblings at one depth share the image that holds them both.
-	if b := p.Borrow(window, image.Rect(20, 20, 60, 60), allocFake); b != a {
-		t.Fatal("a sibling within the same grid cell took a new image")
+	// Siblings at one depth share the same texture at different screen coordinates via SetOrigin.
+	if b := p.Borrow(window, image.Rect(520, 320, 580, 380), allocFake); b != a || b.b != image.Rect(520, 320, 584, 384) {
+		t.Fatalf("distant sibling: same=%v bounds=%v, want same texture moved to (520,320)", b == a, b.b)
 	}
 	p.Return()
+	// Scrolling a card across many partial frames allocates only one texture.
+	for y := 0; y < 700; y += 37 {
+		if got := p.Borrow(window, image.Rect(20, y, 60, y+30), allocFake); got != a {
+			t.Fatalf("scroll y=%d allocated a new texture", y)
+		}
+		p.Return()
+		p.EndPartialFrame()
+	}
 	// A nested layer takes the next depth.
 	p.Borrow(window, image.Rect(0, 0, 10, 10), allocFake)
 	if n := p.Borrow(window, image.Rect(0, 0, 10, 10), allocFake); n == a || p.Depth() != 2 {
@@ -53,60 +64,92 @@ func TestLayerPoolGrowsAndReplaces(t *testing.T) {
 	if big.b != window || !small.freed || p.Len() != 1 {
 		t.Fatalf("whole window: bounds %v, small freed %v, %d kept", big.b, small.freed, p.Len())
 	}
-	// Past the window's edge, an area is cut to it.
+	// Incomparable shapes (wide-short vs narrow-tall) coexist without merging into whole.
 	p.FreeAll()
-	edge := p.Borrow(window, image.Rect(990, 790, 1000, 800), allocFake)
-	if edge.b != image.Rect(960, 768, 1000, 800) {
-		t.Fatalf("at the edge: %v", edge.b)
+	wide := p.Borrow(window, image.Rect(0, 0, 800, 40), allocFake)
+	p.Return()
+	tall := p.Borrow(window, image.Rect(0, 0, 40, 600), allocFake)
+	p.Return()
+	if wide == tall || wide.freed || tall.freed || p.Len() != 2 {
+		t.Fatalf("pareto pair: same=%v wideFreed=%v tallFreed=%v len=%d", wide == tall, wide.freed, tall.freed, p.Len())
+	}
+	// A layer dominating both replaces both.
+	both := p.Borrow(window, image.Rect(0, 0, 800, 600), allocFake)
+	p.Return()
+	if !wide.freed || !tall.freed || p.Len() != 1 || both.b.Size() != image.Pt(832, 640) {
+		t.Fatalf("dominating replace: wide=%v tall=%v len=%d size=%v", wide.freed, tall.freed, p.Len(), both.b.Size())
 	}
 }
 
 func TestLayerPoolEndFrameFreesWhatWasNotTaken(t *testing.T) {
 	var p LayerPool[*fakeTex]
-	left := p.Borrow(window, image.Rect(0, 0, 10, 10), allocFake)
+	wide := p.Borrow(window, image.Rect(0, 0, 400, 40), allocFake)
 	p.Return()
-	right := p.Borrow(window, image.Rect(500, 0, 510, 10), allocFake)
+	tall := p.Borrow(window, image.Rect(500, 0, 540, 400), allocFake)
 	deep := p.Borrow(window, image.Rect(500, 0, 510, 10), allocFake)
 	p.Return()
 	p.Return()
 	p.EndFrame()
-	if left.freed || right.freed || deep.freed || p.Len() != 3 {
+	if wide.freed || tall.freed || deep.freed || p.Len() != 3 {
 		t.Fatal("an image taken this frame was freed")
 	}
-	// The next frame takes only left, at depth 0.
-	p.Borrow(window, image.Rect(0, 0, 10, 10), allocFake)
+	// The next frame takes only wide, at depth 0.
+	p.Borrow(window, image.Rect(0, 0, 400, 40), allocFake)
 	p.Return()
 	p.EndFrame()
-	if left.freed || !right.freed || !deep.freed || p.Len() != 1 {
-		t.Fatalf("left freed %v, right %v, deep %v, %d kept", left.freed, right.freed, deep.freed, p.Len())
+	if wide.freed || !tall.freed || !deep.freed || p.Len() != 1 {
+		t.Fatalf("wide freed %v, tall freed %v, deep freed %v, %d kept", wide.freed, tall.freed, deep.freed, p.Len())
 	}
 	p.FreeAll()
-	if !left.freed || p.Len() != 0 {
+	if !wide.freed || p.Len() != 0 {
 		t.Fatal("FreeAll kept an image")
 	}
 }
 
-func TestLayerPoolEndPartialFrameKeepsUntouchedImages(t *testing.T) {
+func TestLayerPoolEndPartialFrameKeepsShortBurstThenExpires(t *testing.T) {
 	var p LayerPool[*fakeTex]
-	left := p.Borrow(window, image.Rect(0, 0, 10, 10), allocFake)
+	wide := p.Borrow(window, image.Rect(0, 0, 400, 40), allocFake)
 	p.Return()
-	right := p.Borrow(window, image.Rect(500, 0, 510, 10), allocFake)
+	tall := p.Borrow(window, image.Rect(500, 0, 540, 400), allocFake)
 	p.Return()
 	p.EndFrame()
 
-	// Partial frame touches only left: right must stay pooled.
-	p.Borrow(window, image.Rect(0, 0, 10, 10), allocFake)
+	// Partial frames touching only wide keep tall pooled for LayerShrink-1 frames.
+	for range LayerShrink - 1 {
+		p.Borrow(window, image.Rect(0, 0, 400, 40), allocFake)
+		p.Return()
+		p.EndPartialFrame()
+	}
+	if wide.freed || tall.freed || p.Len() != 2 {
+		t.Fatalf("partial burst freed too soon: wide=%v tall=%v len=%d", wide.freed, tall.freed, p.Len())
+	}
+	// On the LayerShrink-th unused partial frame, tall is expired.
+	p.Borrow(window, image.Rect(0, 0, 400, 40), allocFake)
 	p.Return()
 	p.EndPartialFrame()
-	if left.freed || right.freed || p.Len() != 2 {
-		t.Fatalf("partial frame freed images: left=%v right=%v len=%d", left.freed, right.freed, p.Len())
+	if wide.freed || !tall.freed || p.Len() != 1 {
+		t.Fatalf("partial expiry: wide=%v tall=%v len=%d, want wide kept and tall freed", wide.freed, tall.freed, p.Len())
 	}
-	// A subsequent whole frame that still skips right frees it.
-	p.Borrow(window, image.Rect(0, 0, 10, 10), allocFake)
+
+	// An oversized layer borrowed only for a tiny spinner during partial frames
+	// also shrinks after LayerShrink frames and frees the oversized texture.
+	p.FreeAll()
+	whole := p.Borrow(window, image.Rectangle{}, allocFake)
 	p.Return()
 	p.EndFrame()
-	if left.freed || !right.freed || p.Len() != 1 {
-		t.Fatalf("whole frame after partial: left=%v right=%v len=%d", left.freed, right.freed, p.Len())
+	spinner := image.Rect(100, 100, 120, 120)
+	for range LayerShrink - 1 {
+		if got := p.Borrow(window, spinner, allocFake); got != whole {
+			t.Fatal("oversized image let go too soon during partial frames")
+		}
+		p.Return()
+		p.EndPartialFrame()
+	}
+	small := p.Borrow(window, spinner, allocFake)
+	p.Return()
+	p.EndPartialFrame()
+	if small == whole || !whole.freed || p.Len() != 1 || small.b.Size() != image.Pt(64, 64) {
+		t.Fatalf("partial shrink: same=%v wholeFreed=%v len=%d size=%v", small == whole, whole.freed, p.Len(), small.b.Size())
 	}
 	p.FreeAll()
 }
@@ -200,8 +243,8 @@ func TestLayerPoolShrinksWhatOnlySmallAreasTake(t *testing.T) {
 	small := p.Borrow(window, spinner, allocFake)
 	p.Return()
 	p.EndFrame()
-	if small == whole || small.b != image.Rect(64, 64, 128, 128) {
-		t.Fatalf("after %d frames: bounds %v; want an image of the spinner's own", LayerShrink, small.b)
+	if small == whole || small.b != image.Rect(100, 100, 164, 164) {
+		t.Fatalf("after %d frames: bounds %v; want a 64x64 image at (100,100)", LayerShrink, small.b)
 	}
 	if !whole.freed || p.Len() != 1 {
 		t.Fatalf("the whole window's image: freed %v, %d kept; want freed, 1", whole.freed, p.Len())

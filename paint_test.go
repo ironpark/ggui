@@ -268,23 +268,23 @@ func TestALayerOverAStripTakesAnImageTheSizeOfTheStrip(t *testing.T) {
 	img := ggfx.NewImage(1000, 800)
 	defer img.Deallocate()
 	c := &Canvas{Image: img}
-	bar := func(y float64) *ggfx.Image {
-		var got *ggfx.Image
-		c.Clip(Rct(Pt(0, y), Sz(1000, 30))).Layer(LayerOptions{}, func(l *Canvas) { got = l.Image })
+	bar := func(y float64) image.Rectangle {
+		var got image.Rectangle
+		c.Clip(Rct(Pt(0, y), Sz(1000, 30))).Layer(LayerOptions{}, func(l *Canvas) { got = l.Image.Bounds() })
 		return got
 	}
 	for range 2 {
 		top, bottom := bar(0), bar(500)
-		if b := top.Bounds(); b.Dy() > 64 || b.Dx() > 1000 {
-			t.Fatalf("a layer over a 30-pixel strip covers %v", b)
+		if top.Dy() > 64 || top.Dx() > 1000 {
+			t.Fatalf("a layer over a 30-pixel strip covers %v", top)
 		}
-		if layerCount(c) != 2 || top.Bounds().Overlaps(bottom.Bounds()) {
-			t.Fatalf("two strips at one depth: %v and %v with %d pooled; want one image each", top.Bounds(), bottom.Bounds(), layerCount(c))
+		if layerCount(c) != 1 || top.Overlaps(bottom) {
+			t.Fatalf("two strips at one depth: %v and %v with %d pooled; want one shared texture", top, bottom, layerCount(c))
 		}
-		// The next frame takes the same images again.
+		// The next frame reuses the same image again.
 		c.trimLayers()
-		if layerCount(c) != 2 {
-			t.Fatalf("the frame's end kept %d of the strips' images; want both", layerCount(c))
+		if layerCount(c) != 1 {
+			t.Fatalf("the frame's end kept %d of the strips' images; want 1", layerCount(c))
 		}
 	}
 	c.freeLayers()
