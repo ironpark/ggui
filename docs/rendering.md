@@ -290,7 +290,12 @@ the window paints nothing. Such a widget should draw what follows the
 pointer within what it drew before, its own Rect: one that draws past it,
 or opens an `Overlay`, has that frame painted whole. One under a
 `Transform` or a shape clip is placed where the Transform takes what it
-draws, and `PointerIn` reads `r` there too. A signal written, a
+draws, and `PointerIn` reads `r` there too. An `Overlay` that stays open,
+a hover card or a menu, is kept by such frames as the last whole one
+painted it, so long as what they paint misses both the overlay and the
+widget that opened it, which would decide again whether it shows: what
+moves or follows the pointer elsewhere is still painted in part. A
+signal written, a
 layout asked for outside a boundary, a key, a click or a resize still paint
 the whole window. A pointer or key handler that changes how widgets look
 with no signal written, beyond the region its event reached, a click that

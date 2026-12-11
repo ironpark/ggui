@@ -98,10 +98,10 @@ type Window struct {
 	coveredLoops   map[uint64]bool
 	dirty          atomic.Uint32
 	repaintMu      sync.Mutex
-	repaints       []Rect    // asked for by RepaintRect since the last frame
-	repaintsBy     []uintptr // who asked for them, each once, for a frame they made whole
-	overlaidBy     []uintptr // the calls to Overlay the last frame painted, for a frame they make whole
-	askedBy        []uintptr // who asked for the regions the frame running paints
+	repaints       []Rect         // asked for by RepaintRect since the last frame
+	repaintsBy     []uintptr      // who asked for them, each once, for a frame they made whole
+	shown          []shownOverlay // the overlays the last whole frame painted, which one painted in part keeps
+	askedBy        []uintptr      // who asked for the regions the frame running paints
 
 	// pointerAsked is that the pointer moved over widgets that read it,
 	// whose regions are among those asked for.

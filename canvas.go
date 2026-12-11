@@ -7,7 +7,6 @@ import (
 	"math"
 	"reflect"
 	"runtime"
-	"slices"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/host"
@@ -278,7 +277,10 @@ type overlay struct {
 	fn    func(*Canvas)
 	owner SemRef
 	env   envScope // what CurrentEnv returned where the overlay was scheduled
-	by    uintptr  // the call to Overlay, for a report to name
+	// anchor is the Rect of the widget whose paint queues it, as a frame
+	// painted in part skips it (see skips), and by the call to Overlay.
+	anchor Rect
+	by     uintptr
 }
 
 // nextFrame moves this frame's retained values to last frame's place and
@@ -595,7 +597,7 @@ func (c *Canvas) Overlay(fn func(dst *Canvas), owner ...SemRef) {
 	var pc [1]uintptr
 	runtime.Callers(2, pc[:])
 	f := c.fs()
-	f.overlays = append(f.overlays, overlay{fn: fn, owner: under, env: currentScope(), by: pc[0]})
+	f.overlays = append(f.overlays, overlay{fn: fn, owner: under, env: currentScope(), anchor: f.overlayAnchor(), by: pc[0]})
 }
 
 // Size returns the logical size of the window being painted, or zero for
@@ -627,12 +629,10 @@ func (c *Canvas) paintOverlays() {
 	saved := f.cur
 	for i := 0; i < len(f.overlays); i++ {
 		o := f.overlays[i]
-		if len(f.overlaidBy) < mostRepaints && !slices.Contains(f.overlaidBy, o.by) {
-			f.overlaidBy = append(f.overlaidBy, o.by)
-		}
 		f.cur = regionCursor{}
 		before := clock.marks.Load()
-		paintOverlay(c, o)
+		drawn := f.paintOverlay(c, o)
+		f.shown = append(f.shown, shownOverlay{anchor: o.anchor, drawn: drawn, by: o.by})
 		if clock.marks.Load() != before {
 			// Overlay callbacks paint outside any widget paintScope, so an
 			// active Motion or clock read inside one (such as Drawer snapMotion)
@@ -647,10 +647,21 @@ func (c *Canvas) paintOverlays() {
 }
 
 // paintOverlay paints o in the Env it was scheduled in, so that a popup's
-// content reads with CurrentEnv the Env of the subtree that opened it.
-func paintOverlay(c *Canvas, o overlay) {
+// content reads with CurrentEnv the Env of the subtree that opened it, and
+// returns where in the window it drew. An overlay o queues is anchored as
+// o is.
+func (f *frameState) paintOverlay(c *Canvas, o overlay) Rect {
 	defer o.env.enter().leave()
+	// A scope of its own gathers what it draws: one never skipped, as an
+	// overlay is painted whenever it is queued.
+	f.scopes = append(f.scopes, paintScope{cur: f.cur})
+	was := f.anchoring
+	f.anchoring = o.anchor
 	c.scoped(o.owner, o.fn)
+	f.anchoring = was
+	drawn := f.scopes[len(f.scopes)-1].bounds
+	f.scopes = f.scopes[:len(f.scopes)-1]
+	return drawn
 }
 
 // Adopter is a handler that can take over from the handler that held the

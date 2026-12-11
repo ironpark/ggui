@@ -317,15 +317,48 @@ type motionState struct {
 	damage     Rect
 	moved      bool
 	spilled    bool
-	overlaid   bool      // an overlay was painted this frame
-	overlaidBy []uintptr // the calls to Overlay that queued them, each once
+	overlaid   bool           // an overlay was painted this frame
+	shown      []shownOverlay // where each overlay painted this frame lies
+	anchoring  Rect           // the anchor of the overlay being painted, for one it queues
+}
+
+// shownOverlay is where an overlay a frame painted lies in the window:
+// anchor, the Rect of the widget that queued it, and drawn, what it drew.
+// A frame painted in part keeps the overlays of the last whole one, so
+// long as it paints neither: one that painted the anchor would have the
+// widget decide again whether it shows. by is the call to Overlay.
+type shownOverlay struct {
+	anchor, drawn Rect
+	by            uintptr
+}
+
+// overlayAnchor is where a frame painted in part would paint again the
+// widget painting now, which is queuing an overlay: the Rect of the
+// innermost widget around it that such a frame can skip; within an
+// overlay, the anchor of that overlay; or else the whole window.
+func (f *frameState) overlayAnchor() Rect {
+	for i := len(f.scopes) - 1; i >= 0; i-- {
+		if s := f.scopes[i]; s.skippable && !s.rect.Empty() {
+			return s.rect
+		}
+	}
+	if !f.anchoring.Empty() {
+		return f.anchoring
+	}
+	return Rct(Point{}, f.logical)
+}
+
+// overlaps reports whether painting d would paint over o, or paint again
+// the widget that queued it.
+func (o shownOverlay) overlaps(d Rect) bool {
+	return d.Overlaps(o.drawn) || d.Overlaps(o.anchor.Grow(damageReach))
 }
 
 // startMotion clears what the last frame noted of its motion.
 func (f *motionState) startMotion() {
 	f.scopes, f.motion, f.movers = f.scopes[:0], f.motion[:0], f.movers[:0]
 	f.motionLost, f.overlaid, f.spilled = false, false, false
-	f.overlaidBy = f.overlaidBy[:0]
+	f.shown = f.shown[:0]
 	f.partial, f.regions, f.moved = false, nil, false
 }
 
@@ -336,14 +369,15 @@ func (w *Window) noteMotion(target *ggfx.Image) {
 	w.motion = motionRegions(f.motion, Rct(Point{}, f.logical))
 	w.motionLost = f.motionLost
 	// Painted in part, the frame keeps the input, semantics and overlays of
-	// the last whole one: none may have been painted, nor anything that
-	// reads every frame or traces it.
+	// the last whole one: nothing may have been painted that reads every
+	// frame or traces it, and the overlays it keeps lie where it is told,
+	// for drawPartial to leave them be.
+	if !f.partial {
+		w.shown = append(w.shown[:0], f.shown...)
+	}
 	switch {
 	case f.motionLost:
 		w.motionWhy = "unplaced"
-	case f.overlaid:
-		w.motionWhy = "overlay"
-		w.overlaidBy = append(w.overlaidBy[:0], f.overlaidBy...)
 	case w.overlay != nil || w.inspect || len(w.sinks) > 0 || len(w.frame) > 0:
 		w.motionWhy = "inspected"
 	default:
@@ -471,12 +505,17 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 	case !kept:
 		why = "not kept"
 	case why != "":
+	case len(w.shown) > 0:
+		// Every widget paints again, deciding again whether its overlay
+		// shows: one that closes would stay beyond the viewports.
+		why = "overlay"
+		w.noteOverlays(w.shown)
 	case w.freeChanged():
 		why = "state changed"
 		w.frameLoop.endFrameFree(true, true)
 	}
 	if why != "" {
-		w.refuse(why)
+		framestats.Refuse(why)
 		return image.Rectangle{}
 	}
 	window := Rct(Point{}, w.logicalSize(target))
@@ -498,7 +537,7 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 // whole. It gives setDamage, when there is one, what changed.
 func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect, pointer bool, setDamage func([]image.Rectangle), setLoops func([]host.NativeLoop) bool) bool {
 	if why := w.partialRefusal(target); why != "" {
-		w.refuse(why)
+		framestats.Refuse(why)
 		return false
 	}
 	logical := w.logicalSize(screen)
@@ -518,6 +557,10 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 			w.noteAskers()
 		}
 		framestats.Refuse(why)
+		return false
+	}
+	if w.paintsOverOverlay(damage) {
+		framestats.Refuse("overlay")
 		return false
 	}
 	setRunning(&w.frameLoop)
@@ -658,15 +701,26 @@ func (w *Window) reportDamage(target *ggfx.Image, now []Rect, setDamage func([]i
 	setDamage(w.damagePx)
 }
 
-// refuse counts a frame painted whole for why, a partialRefusal, and, for
-// an overlay the last frame painted, the calls that queued it among what
-// made it whole.
-func (w *Window) refuse(why string) {
-	framestats.Refuse(why)
-	if why == "overlay" {
-		for _, pc := range w.overlaidBy {
-			framestats.Dirtied("overlay", pc)
+// paintsOverOverlay reports whether painting damage over the last frame
+// would paint over an overlay it showed, or paint again the widget that
+// queued one, and if so counts the calls that queued them among what made
+// the frame whole.
+func (w *Window) paintsOverOverlay(damage []Rect) bool {
+	var hit []shownOverlay
+	for _, o := range w.shown {
+		if slices.ContainsFunc(damage, o.overlaps) {
+			hit = append(hit, o)
 		}
+	}
+	w.noteOverlays(hit)
+	return len(hit) > 0
+}
+
+// noteOverlays counts the calls that queued shown among what made a frame
+// whole.
+func (w *Window) noteOverlays(shown []shownOverlay) {
+	for _, o := range shown {
+		framestats.Dirtied("overlay", o.by)
 	}
 }
 
