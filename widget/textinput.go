@@ -172,10 +172,7 @@ func TextInput(value ggui.Binding[string]) *TextInputWidget {
 			t.imeReplaced = false
 			t.ime.Cancel() // the write replaces what was being composed or clears the field
 		}
-		// A caret at the end stays there, after a path appended or a
-		// message recalled into the field. Text loaded into an empty field
-		// not being typed in, as a file opened, is read from its start.
-		atEnd := !t.ed.HasSelection() && t.ed.Caret == len(t.ed.Text) && (t.ed.Text != "" || t.Focused())
+		atEnd := t.keepsCaretAtEnd()
 		t.ed.SetText(v)
 		if atEnd {
 			t.ed.MoveTo(len(v), false)
@@ -759,8 +756,21 @@ func (t *TextInputWidget) Filter(fn func(string) string) *TextInputWidget {
 	return t
 }
 
-// EditingState returns the displayed text and selection, including IME preedit.
+// EditingState returns the displayed text and selection, including IME
+// preedit. A write to the binding is in it as soon as it is made, though the
+// editor takes the write in only once the handler that made it returns: a
+// presentation of its own, painted by PaintCustom in that frame, shows the
+// text the editor is about to hold rather than the text it held.
 func (t *TextInputWidget) EditingState() TextInputState {
+	if v, ok := t.pendingWrite(); ok {
+		atEnd := t.keepsCaretAtEnd()
+		next := textedit.Editor{Text: v}
+		a, c := next.Snap(t.ed.Anchor), next.Snap(t.ed.Caret)
+		if atEnd {
+			a, c = len(v), len(v)
+		}
+		return TextInputState{Text: v, Anchor: a, Caret: c, Focused: t.Focused()}
+	}
 	s, caret := t.rendered()
 	a := t.ed.Anchor
 	if t.composition != "" {

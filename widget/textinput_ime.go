@@ -64,14 +64,11 @@ func (t *TextInputWidget) rebaseIME() {
 // double Reset. It waits while a composition shows: the write cancels that one,
 // as the effect does.
 func (t *TextInputWidget) syncFromBindingIfPending() {
-	if t.composition != "" {
+	v, ok := t.pendingWrite()
+	if !ok {
 		return
 	}
-	v := ggui.Untrack(t.value.Get)
-	if v == t.ed.Text {
-		return
-	}
-	atEnd := !t.ed.HasSelection() && t.ed.Caret == len(t.ed.Text) && (t.ed.Text != "" || t.Focused())
+	atEnd := t.keepsCaretAtEnd()
 	t.ed.SetText(v)
 	if atEnd {
 		t.ed.MoveTo(len(v), false)
@@ -79,6 +76,25 @@ func (t *TextInputWidget) syncFromBindingIfPending() {
 	t.freeScroll = false
 	ggui.Invalidate(t.env)
 	t.imeStart, t.imeEnd = 0, len(t.ed.Text)
+}
+
+// keepsCaretAtEnd reports whether a caret at the end stays there when the
+// binding is written from outside, after a path appended or a message
+// recalled into the field. Text loaded into an empty field not being typed
+// in, as a file opened, is read from its start.
+func (t *TextInputWidget) keepsCaretAtEnd() bool {
+	return !t.ed.HasSelection() && t.ed.Caret == len(t.ed.Text) && (t.ed.Text != "" || t.Focused())
+}
+
+// pendingWrite is a value written to the binding that the editor has not
+// taken in yet, which waits while a composition shows: the write cancels
+// that one, as the binding's effect does.
+func (t *TextInputWidget) pendingWrite() (string, bool) {
+	if t.composition != "" {
+		return "", false
+	}
+	v := ggui.Untrack(t.value.Get)
+	return v, v != t.ed.Text
 }
 
 // snapPreeditCaret clamps a preedit caret offset into [0, len(text)] on a valid

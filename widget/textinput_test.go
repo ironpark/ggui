@@ -2835,3 +2835,30 @@ func TestTextInputAppOriginContextPushAudit(t *testing.T) {
 		t.Fatalf("Adopt focused rebase = %v, want [upda ted]", last)
 	}
 }
+
+// A presentation painted by PaintCustom in the frame its owner wrote the
+// binding shows the text written, which the editor takes in only once the
+// handler that wrote it has returned, with the caret where it will be.
+func TestEditingStateHasAWriteNotTakenInYet(t *testing.T) {
+	val := ggui.State("")
+	w := TextInput(val)
+	p := ggui.NewProbe(w, ggui.Sz(200, 20))
+	p.Click(ggui.Pt(10, 10))
+	val.Set("ㅌㄱ")
+	p.Frame()
+
+	var during, painted TextInputState
+	p.Post(func() {
+		val.Set("ㅌ")
+		during = w.EditingState()
+	})
+	p.Frame()
+	painted = w.EditingState()
+	want := TextInputState{Text: "ㅌ", Anchor: len("ㅌ"), Caret: len("ㅌ"), Focused: true}
+	if during != want {
+		t.Fatalf("EditingState in the handler that wrote = %+v, want %+v", during, want)
+	}
+	if painted != want {
+		t.Fatalf("EditingState once taken in = %+v, want %+v", painted, want)
+	}
+}
