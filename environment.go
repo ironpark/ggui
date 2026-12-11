@@ -712,7 +712,8 @@ func (e Env) withSame[T any](k EnvKey[T], v T, exists bool) Env {
 }
 
 // Replace the nearest binding persistently instead of retaining every old
-// value. Root environment updates remain bounded while ancestor Envs stay intact.
+// value, promoting the updated binding to the head so repeated overrides and
+// lookups of the same key stay O(1) while ancestor Envs remain immutable.
 func withEnvValue(node *envNode, key *byte, value any) *envNode {
 	if node == nil {
 		return &envNode{key: key, val: value}
@@ -720,7 +721,25 @@ func withEnvValue(node *envNode, key *byte, value any) *envNode {
 	if node.key == key {
 		return &envNode{key: key, val: value, next: node.next}
 	}
-	return &envNode{key: node.key, val: node.val, next: withEnvValue(node.next, key, value)}
+	depth := 0
+	for cur := node; cur != nil; cur = cur.next {
+		if cur.key == key {
+			buf := make([]envNode, depth+1)
+			buf[0] = envNode{key: key, val: value, next: &buf[1]}
+			for i, src := 1, node; i <= depth; i, src = i+1, src.next {
+				var next *envNode
+				if i < depth {
+					next = &buf[i+1]
+				} else {
+					next = cur.next
+				}
+				buf[i] = envNode{key: src.key, val: src.val, next: next}
+			}
+			return &buf[0]
+		}
+		depth++
+	}
+	return &envNode{key: key, val: value, next: node}
 }
 
 // derivedKey names an Env derived from another: the parent's revision and
