@@ -292,9 +292,12 @@ or opens an `Overlay`, has that frame painted whole. One under a
 `Transform` or a shape clip is placed where the Transform takes what it
 draws, and `PointerIn` reads `r` there too. An `Overlay` that stays open,
 a hover card or a menu, is kept by such frames as the last whole one
-painted it, so long as what they paint misses both the overlay and the
-widget that opened it, which would decide again whether it shows: what
-moves or follows the pointer elsewhere is still painted in part. A
+painted it where what they paint misses the widget that opened it; where
+they paint that widget again, as a button under its tooltip easing its
+hover, they paint all of the overlay again too, over the region it lay
+in. One that opens, closes, or draws past where it lay has the frame
+painted whole, as does one painting over an overlay whose widget it
+leaves be. A
 signal written, a
 layout asked for outside a boundary, a key, a click or a resize still paint
 the whole window. A pointer or key handler that changes how widgets look

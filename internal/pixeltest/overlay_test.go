@@ -3,6 +3,7 @@ package pixeltest_test
 import (
 	"image/color"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
@@ -67,5 +68,52 @@ func TestAnOverlayClosingAsThePointerLeavesItsWidgetIsCleared(t *testing.T) {
 	}, append(path(ggui.Pt(10, 10), ggui.Pt(40, 40), 3), path(ggui.Pt(40, 40), ggui.Pt(150, 50), 6)...), nil))
 	if c := counts(frames); c[ggui.FramePartial] == 0 {
 		t.Fatalf("no frame was painted in part: %v", c)
+	}
+}
+
+// pulsingCard is card, open, whose own panel flashes for half a second once
+// on is set, as a button eases its hover under an open tooltip, and whose
+// card shows how far it is along.
+func pulsingCard(size ggui.Size, at ggui.Rect, on ggui.Readable[bool]) ggui.Widget {
+	var start time.Time
+	return ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size {
+		return c.Constrain(size)
+	}, func(dst *ggui.Canvas, r ggui.Rect) {
+		now := ggui.FrameTime()
+		if on.Get() && start.IsZero() {
+			start = now
+		}
+		col, k := gray, 0.0
+		if !start.IsZero() && now.Sub(start) < 500*time.Millisecond {
+			now = ggui.Now()
+			k = float64(now.Sub(start)) / float64(500*time.Millisecond)
+			if now.Sub(start)/(64*time.Millisecond)%2 == 0 {
+				col = blue
+			}
+		}
+		dst.FillRect(r, col)
+		dst.Overlay(func(dst *ggui.Canvas) {
+			dst.FillRect(at, red)
+			dst.FillRect(ggui.Rct(at.Origin, ggui.Sz(at.Size.W*k, at.Size.H)), green)
+		})
+	})
+}
+
+// A widget that moves with time under the overlay it keeps open, the card
+// changing with it, is painted in part, the card with it.
+func TestAWidgetMovingUnderItsOpenOverlayPaintsInPart(t *testing.T) {
+	frames := sameAsWhole(t, ggui.Sz(400, 300), func() (ggui.Builder, func(*ggui.WindowProbe)) {
+		on := ggui.State(false)
+		return func() ggui.Widget {
+				return topLeft(widget.Row(
+					pulsingCard(ggui.Sz(60, 40), ggui.Rct(ggui.Pt(10, 60), ggui.Sz(80, 30)), on),
+					widget.Box().Size(300, 250).Fill(green),
+				))
+			}, func(*ggui.WindowProbe) {
+				on.Set(true)
+			}
+	})
+	if c := counts(frames); c[ggui.FrameWhole] > 1 || c[ggui.FramePartial] < 10 {
+		t.Fatalf("frames %v, want all but the first painted in part", c)
 	}
 }

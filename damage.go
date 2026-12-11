@@ -350,11 +350,9 @@ func (f *frameState) overlayAnchor() Rect {
 	return Rct(Point{}, f.logical)
 }
 
-// overlaps reports whether painting d would paint over o, or paint again
-// the widget that queued it.
-func (o shownOverlay) overlaps(d Rect) bool {
-	return d.Overlaps(o.drawn) || d.Overlaps(o.anchor.Grow(damageReach))
-}
+// queued reports whether q is o queued again: by the same call, for the
+// same widget.
+func (o shownOverlay) queued(q overlay) bool { return q.anchor == o.anchor && q.by == o.by }
 
 // startMotion clears what the last frame noted of its motion.
 func (f *motionState) startMotion() {
@@ -554,6 +552,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	if len(asked) > 0 {
 		now = motionRegions(slices.Concat(w.motion, asked), window)
 	}
+	now = w.withOverlays(now, window)
 	damage, why := repaintFor(kept, now, window)
 	if why != "" {
 		if why == tooMuchChanged {
@@ -595,9 +594,9 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 			f.retained.abortPartial()
 		}
 	}()
-	opened := w.paintDamage(f, damage, background)
+	changed := w.paintDamage(f, damage, background)
 	switch {
-	case opened:
+	case changed:
 		framestats.Refuse("overlay")
 		return false
 	case f.spilled:
@@ -675,15 +674,51 @@ func (w *Window) paintDamage(f *frameState, damage []Rect, background color.Colo
 		at := w.canvas.clipDamage(d)
 		at.Image.Fill(background)
 		at.Paint(w.root, Rect{Size: w.rootSize})
-		if len(f.overlays) > 0 {
-			// The last frame painted no overlay, or this one would not be
-			// painted in part: one opens now, as a tooltip does at its
-			// delay, and shows beyond the regions. The frame is painted
-			// whole instead, over what this one painted, and its overlays
-			// queued again.
-			clear(f.overlays)
-			f.overlays = f.overlays[:0]
+	}
+	// The widgets the regions painted again queued their overlays again,
+	// once for each region that painted them: each is painted, once over
+	// every region, as the last whole frame painted it over the window,
+	// for an overlay may lie in a region that did not paint its widget.
+	queued := f.overlays[:0]
+	for _, o := range f.overlays {
+		if !slices.ContainsFunc(queued, o.same) {
+			queued = append(queued, o)
+		}
+	}
+	f.overlays = nil
+	defer func() { clear(queued) }()
+	for _, o := range queued {
+		// One the last whole frame did not show opens: its input and
+		// semantics are registered painted whole.
+		if !slices.ContainsFunc(w.shown, o.shown) {
+			framestats.Dirtied("overlay", o.by)
 			return true
+		}
+	}
+	for _, o := range w.shown {
+		// One whose widget a region painted again, which queued it no
+		// more, closes, and its input with it, painted whole.
+		if w.anchorPainted(o, damage) && !slices.ContainsFunc(queued, o.queued) {
+			framestats.Dirtied("overlay", o.by)
+			return true
+		}
+	}
+	if len(queued) == 0 {
+		return false
+	}
+	for _, d := range damage {
+		f.damage = d
+		f.overlays = append(f.overlays[:0], queued...)
+		from := len(f.shown)
+		w.canvas.clipDamage(d).paintOverlays()
+		for _, o := range f.shown[from:] {
+			// The region it lay in last is painted again (see
+			// withOverlays): one that draws beyond the regions moves or
+			// grows past them.
+			if !slices.ContainsFunc(damage, func(d Rect) bool { return d.Intersect(o.drawn) == o.drawn }) {
+				framestats.Dirtied("overlay", o.by)
+				return true
+			}
 		}
 	}
 	return false
@@ -730,14 +765,37 @@ func (w *Window) noteMovers(window Rect, asked []Rect) {
 // merged into more of the window than they cover.
 func motionMerged() {}
 
+// withOverlays is now, the regions a frame paints, with where each overlay
+// the last whole frame showed lies whose widget they paint again, merged:
+// the widget queues it again, and it may look otherwise, as a card a
+// hover eases open does, which the frame paints all of.
+func (w *Window) withOverlays(now []Rect, window Rect) []Rect {
+	var drawn []Rect
+	for _, o := range w.shown {
+		if w.anchorPainted(o, now) && !o.drawn.Empty() {
+			drawn = append(drawn, o.drawn)
+		}
+	}
+	if len(drawn) == 0 {
+		return now
+	}
+	return motionRegions(slices.Concat(now, drawn), window)
+}
+
+// anchorPainted reports whether painting damage paints again the widget
+// that queued o.
+func (w *Window) anchorPainted(o shownOverlay, damage []Rect) bool {
+	return slices.ContainsFunc(damage, o.anchor.Grow(damageReach).Overlaps)
+}
+
 // paintsOverOverlay reports whether painting damage over the last frame
-// would paint over an overlay it showed, or paint again the widget that
-// queued one, and if so counts the calls that queued them among what made
-// the frame whole.
+// would paint over an overlay it showed whose widget it does not paint
+// again, which alone would paint the overlay over it again, and if so
+// counts the calls that queued them among what made the frame whole.
 func (w *Window) paintsOverOverlay(damage []Rect) bool {
 	var hit []shownOverlay
 	for _, o := range w.shown {
-		if slices.ContainsFunc(damage, o.overlaps) {
+		if !w.anchorPainted(o, damage) && slices.ContainsFunc(damage, o.drawn.Overlaps) {
 			hit = append(hit, o)
 		}
 	}

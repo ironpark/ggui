@@ -646,6 +646,13 @@ func (c *Canvas) paintOverlays() {
 	f.overlays = f.overlays[:0]
 }
 
+// same reports whether o and q were queued by the same call for the same
+// widget, as each region a frame paints in part queues them again.
+func (o overlay) same(q overlay) bool { return o.anchor == q.anchor && o.by == q.by }
+
+// shown reports whether o is s queued again.
+func (o overlay) shown(s shownOverlay) bool { return s.queued(o) }
+
 // paintOverlay paints o in the Env it was scheduled in, so that a popup's
 // content reads with CurrentEnv the Env of the subtree that opened it, and
 // returns where in the window it drew. An overlay o queues is anchored as
