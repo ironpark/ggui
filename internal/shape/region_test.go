@@ -40,12 +40,27 @@ func TestMergeRegionsJoinsNearRegionsAndCutsToTheWindow(t *testing.T) {
 	if fmt.Sprint(in) != fmt.Sprint(keep) {
 		t.Fatal("MergeRegions changed its input")
 	}
-	var many []Rect
-	for i := range 7 {
-		many = append(many, rct(pt(float64(i)*100, 0), sz(10, 10)))
+}
+
+// Past most, the regions nearest each other merge, and those far apart
+// stay apart: seven dots, two of them close, paint as six regions, not as
+// the strip around them all.
+func TestMergeRegionsPastMostMergesTheNearest(t *testing.T) {
+	window := rct(pt(0, 0), sz(1000, 1000))
+	many := []Rect{rct(pt(0, 0), sz(10, 10)), rct(pt(40, 0), sz(10, 10))}
+	for i := range 5 {
+		many = append(many, rct(pt(200+float64(i)*150, 600), sz(10, 10)))
 	}
-	if got := MergeRegions(many, window, 4, 6); len(got) != 1 {
-		t.Fatalf("%d regions for 7 apart; want one around them all", len(got))
+	got := MergeRegions(many, window, 4, 6)
+	if len(got) != 6 {
+		t.Fatalf("%d regions %v; want six", len(got), got)
+	}
+	total := 0.0
+	for _, r := range got {
+		total += r.Size.W * r.Size.H
+	}
+	if total > 7*18*18+30*18 {
+		t.Fatalf("regions %v paint %v, more than the dots and the gap between the near two", got, total)
 	}
 }
 

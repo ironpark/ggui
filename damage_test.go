@@ -136,8 +136,8 @@ func TestMotionRegionsMergeWhereTheyMeet(t *testing.T) {
 	for i := range mostMotionRegions + 1 {
 		many = append(many, Rct(Pt(float64(i)*100, 0), Sz(10, 10)))
 	}
-	if got := motionRegions(many, window); len(got) != 1 {
-		t.Fatalf("%d regions for %d apart; want one around them all", len(got), len(many))
+	if got := motionRegions(many, window); len(got) != mostMotionRegions {
+		t.Fatalf("%d regions for %d apart; want the nearest merged into %d", len(got), len(many), mostMotionRegions)
 	}
 }
 

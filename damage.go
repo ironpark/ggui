@@ -46,7 +46,7 @@ const damageReach = 48
 const motionSlack = 4
 
 // mostMotionRegions is how many separate regions a frame is painted in at
-// most; past it they are painted as the one region around them all.
+// most; past it the nearest are merged.
 const mostMotionRegions = 6
 
 // paintScope is a widget being painted: its window Rect, the bounds its
@@ -158,9 +158,9 @@ func (f *frameState) notePointer(s *paintScope) {
 	switch {
 	case f.partial && slices.Contains(f.pointerAt, at):
 	case len(f.pointerAt) >= mostRepaints:
-		// Past so many, one that moves as it is painted in part, they are
-		// the one region around them all.
-		f.pointerAt = append(f.pointerAt[:0], shape.CoverRegions(f.pointerAt).Cover(at))
+		// Past so many, one that moves as it is painted in part, the
+		// nearest are merged.
+		f.pointerAt = fewerRegions(append(f.pointerAt, at))
 	default:
 		f.pointerAt = append(f.pointerAt, at)
 	}
@@ -214,7 +214,7 @@ func (f *frameState) skips(c *Canvas, r Rect) bool {
 
 // motionRegions are a frame's motion regions as the next frame paints
 // them: grown by motionSlack, cut to the window, and merged where they
-// overlap, or into one when there are many.
+// overlap, and the nearest merged when there are many.
 func motionRegions(motion []Rect, window Rect) []Rect {
 	return shape.MergeRegions(motion, window, motionSlack, mostMotionRegions)
 }
@@ -808,14 +808,13 @@ func pointerTouched() {}
 func pointerRead()    {}
 
 // addRepaintLocked keeps r among the asked regions, and by, the code that
-// asked, among those who did; past mostRepaints of them, they become the
-// one region around them all.
+// asked, among those who did; past mostRepaints of them, the nearest are
+// merged.
 func (w *Window) addRepaintLocked(r Rect, by uintptr) {
-	if len(w.repaints) >= mostRepaints {
-		r = r.Cover(shape.CoverRegions(w.repaints))
-		w.repaints = w.repaints[:0]
-	}
 	w.repaints = append(w.repaints, r)
+	if len(w.repaints) > mostRepaints {
+		w.repaints = fewerRegions(w.repaints)
+	}
 	if by != 0 && len(w.repaintsBy) < mostRepaints && !slices.Contains(w.repaintsBy, by) {
 		w.repaintsBy = append(w.repaintsBy, by)
 	}
@@ -846,6 +845,12 @@ func (w *Window) pointerMoved(f *frameState) {
 
 // mostRepaints is how many asked regions a frame keeps apart.
 const mostRepaints = 32
+
+// fewerRegions merges the nearest of rs, more than mostRepaints of them,
+// into half as many, reusing rs.
+func fewerRegions(rs []Rect) []Rect {
+	return append(rs[:0], shape.MergeRegions(rs, shape.CoverRegions(rs), 0, mostRepaints/2)...)
+}
 
 // takeRepaints returns the regions asked for since the last frame, and
 // keeps who asked for them as the frame's askers.
