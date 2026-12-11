@@ -500,10 +500,15 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		w.post(func() { w.focused.Set(ev.Focused) })
 	case ggwd.WindowStateEvent:
 		w.notePlacement()
-		if ev.State == ggwd.WindowStateMinimized {
+		prev := Untrack(w.state.Get)
+		next := windowState(ev.State)
+		if next == WindowMinimized {
 			w.pacedStep.Store(0)
+			w.stopWakeTimer()
+		} else if prev == WindowMinimized {
+			w.markDirty(dirtyEvent)
 		}
-		w.post(func() { w.state.Set(windowState(ev.State)) })
+		w.post(func() { w.state.Set(next) })
 	case ggwd.MoveEvent, ggwd.ResizeEvent:
 		// Taken as the window stands when the event is handled, not as the
 		// event says: a frame is kept only while the window is normal, which
@@ -673,9 +678,11 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 	if w.cursor != cursor {
 		ev.Window.SetCursorShape(w.cursor)
 	}
-	if w.wakeTimer != nil {
-		w.wakeTimer.Stop()
-		w.wakeTimer = nil
+	w.stopWakeTimer()
+	if !w.Visible() || Untrack(w.state.Get) == WindowMinimized {
+		// Hidden or minimized windows are not shown on screen: do not keep
+		// firing animation timers or requesting frames until Show / restore.
+		return nil
 	}
 	if next {
 		ev.Window.RequestFrame()
@@ -685,6 +692,13 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 		w.wakeTimer = time.AfterFunc(max(wake.Sub(FrameTime()), 0), w.wakeFrame)
 	}
 	return nil
+}
+
+func (w *Window) stopWakeTimer() {
+	if w.wakeTimer != nil {
+		w.wakeTimer.Stop()
+		w.wakeTimer = nil
+	}
 }
 
 // syncTextInput keeps native text input aligned with what this frame left
@@ -1074,12 +1088,14 @@ func (w *Window) SetFullscreen(on bool) {
 func (w *Window) Show() {
 	w.cfg.Hidden = false
 	w.native((*ggwd.Window).Show)
+	w.markDirty(dirtyEvent)
 }
 
 // Hide hides the window without closing it.
 func (w *Window) Hide() {
 	w.cfg.Hidden = true
 	w.pacedStep.Store(0)
+	w.stopWakeTimer()
 	w.native((*ggwd.Window).Hide)
 }
 

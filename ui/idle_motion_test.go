@@ -168,6 +168,39 @@ func TestIdleMotionPausesEndlessSVGAndCarouselNotSpinner(t *testing.T) {
 		}
 	})
 
+	t.Run("Spinner_PauseWhenUnfocused_stops_when_unfocused_and_resumes_on_focus", func(t *testing.T) {
+		now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		defer ggui.SetClock(func() time.Time { return now })()
+
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			return ui.Spinner().PauseWhenUnfocused(true)
+		}, ggui.Sz(60, 60))
+		defer p.Close()
+		p.Window().SetIdleMotion(ggui.IdleMotion{Unfocused: true, After: time.Second})
+
+		// While focused, keeps spinning even past IdleMotion.After.
+		p.Step(0)
+		now = now.Add(2 * time.Second)
+		fr := p.Step(2 * time.Second)
+		if fr.Wake.IsZero() {
+			t.Fatal("PauseWhenUnfocused Spinner should keep spinning while focused past IdleMotion.After")
+		}
+
+		// Losing focus stops wakes immediately.
+		p.SetFocused(false)
+		fr = p.Step(16 * time.Millisecond)
+		if fr.Next || !fr.Wake.IsZero() {
+			t.Fatalf("PauseWhenUnfocused Spinner woke while unfocused: Next=%v Wake=%v", fr.Next, fr.Wake)
+		}
+
+		// Regaining focus resumes spinning.
+		p.SetFocused(true)
+		fr = p.Step(16 * time.Millisecond)
+		if fr.Wake.IsZero() {
+			t.Fatal("PauseWhenUnfocused Spinner did not resume on focus")
+		}
+	})
+
 	t.Run("Carousel_autoplay_pauses_under_IdleMotion", func(t *testing.T) {
 		now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 		defer ggui.SetClock(func() time.Time { return now })()

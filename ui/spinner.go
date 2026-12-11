@@ -15,15 +15,16 @@ import (
 
 // SpinnerWidget is an indeterminate loading indicator; reduced motion freezes it.
 type SpinnerWidget struct {
-	props   property.Owner
-	size    float64     // negative is the theme's IconSize
-	color   color.Color // nil is the text color around it
-	ink     color.Color // what it is painted in, from the last Layout
-	name    string      // what a screen reader calls it; empty is nothing
-	named   bool        // Name was called; otherwise the Strings' Loading names it
-	env     ggui.Env
-	reduced bool
-	loopID  uint64
+	props          property.Owner
+	size           float64     // negative is the theme's IconSize
+	color          color.Color // nil is the text color around it
+	ink            color.Color // what it is painted in, from the last Layout
+	name           string      // what a screen reader calls it; empty is nothing
+	named          bool        // Name was called; otherwise the Strings' Loading names it
+	pauseUnfocused bool        // stop spinning while the OS window lacks focus
+	env            ggui.Env
+	reduced        bool
+	loopID         uint64
 }
 
 var spinnerLoopSlot = ggui.NewSlot[uint64]("spinner loop id")
@@ -64,6 +65,16 @@ func (s *SpinnerWidget) Size(px float64) *SpinnerWidget {
 func (s *SpinnerWidget) Color(c color.Color) *SpinnerWidget {
 	defer property.Watch(&s.props, &s.color)()
 	s.color = c
+	return s
+}
+
+// PauseWhenUnfocused freezes the spinner (scheduling zero frames and releasing
+// any NativeLoop) while the OS window does not hold keyboard focus, resuming
+// automatically when focus returns. Unlike IdleMotion.After, it keeps spinning
+// while the window remains focused.
+func (s *SpinnerWidget) PauseWhenUnfocused(on bool) *SpinnerWidget {
+	defer property.Watch(&s.props, &s.pauseUnfocused)()
+	s.pauseUnfocused = on
 	return s
 }
 
@@ -110,7 +121,8 @@ func (s *SpinnerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleStatus, Name: s.name})
 	}
 	phase := 0.0
-	if !s.reduced && !dst.Visible(r).Empty() {
+	paused := s.reduced || (s.pauseUnfocused && !ggui.WindowFocused())
+	if !paused && !dst.Visible(r).Empty() {
 		if dst.SupportsNativeLoop() {
 			side := min(r.Size.W, r.Size.H)
 			pxSize := int(min(1024, math.Ceil(side*dst.Scale())))
