@@ -1366,8 +1366,8 @@ It prints:
   frames by the share of the window they painted;
 - what the frame before asked for, by why;
 - why frames that could have been painted in part were painted whole, as
-  `unplaced` (something moved under a `Transform` or shape clip, or drew
-  nothing), `too much changed (motion)`, `(asked)` or `(contained)`,
+  `unplaced` (something that moved drew nothing and has no Rect),
+  `too much changed (motion)`, `(asked)`, `(motion+asked)` or `(contained)`,
   `overlay`, or `dirty(...)`;
 - the code that made those frames whole: for work posted to a window, the
   function, file and line that first wrote a signal in it, past any helper

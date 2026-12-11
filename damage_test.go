@@ -87,6 +87,25 @@ func TestMotionMovedFarUnderATransformReachesItsHolder(t *testing.T) {
 	}
 }
 
+// A holder painted with no Rect is never skipped, but what holds it may
+// be: the region reaches to the nearest widget around it that has one.
+func TestMotionMovedFarUnderATransformPassesAHolderWithNoRect(t *testing.T) {
+	t.Parallel()
+	moved := FromFuncs(func(c Constraints, env Env) Size { return c.Constrain(Sz(20, 20)) }, func(dst *Canvas, r Rect) {
+		holder := FromFuncs(nil, func(dst *Canvas, _ Rect) {
+			dst.Transform(Affine{}.Translate(300, 200), func(dst *Canvas) { dst.Paint(breathing(0), r) })
+		})
+		dst.Paint(holder, Rect{})
+	})
+	p := NewProbe(stack(moved), Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+	f := p.canvas.fs()
+	if f.motionLost || len(f.motion) != 1 || !f.motion[0].Grow(damageReach).Overlaps(Rct(Point{}, Sz(20, 20))) {
+		t.Fatalf("motion %v, lost %v; want it reaching the widget at the origin", f.motion, f.motionLost)
+	}
+}
+
 // A widget that reads the time, draws nothing and has no Rect gives a frame
 // nowhere to paint it: it is lost, and the frame after is painted whole, so
 // that it is painted again and goes on moving.

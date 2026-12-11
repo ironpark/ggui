@@ -133,9 +133,10 @@ func (f *frameState) place(s *paintScope) (region Rect, why string) {
 	if s.skippable {
 		return s.bounds, ""
 	}
-	// The scope closed is popped: the stack holds those around it.
+	// The scope closed is popped: the stack holds those around it. One
+	// with no Rect is never skipped (see skips): those around it may be.
 	for i := len(f.scopes) - 1; i >= 0; i-- {
-		if o := f.scopes[i]; o.skippable {
+		if o := f.scopes[i]; o.skippable && !o.rect.Empty() {
 			if o.rect.Grow(damageReach).Overlaps(s.bounds.Grow(motionSlack)) {
 				return s.bounds, ""
 			}
