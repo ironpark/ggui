@@ -78,6 +78,7 @@ type imePlatform struct{}
 func (imePlatform) attach(*ggwd.Window)            {}
 func (imePlatform) close()                         {}
 func (imePlatform) holds() bool                    { return true }
+func (imePlatform) enabled() bool                  { return false }
 func (imePlatform) noteSeq(uint64)                 {}
 func (imePlatform) deliver(*frameEvent, bool) bool { return false }
 func (imePlatform) platformDisable()               { ime.Disable() }

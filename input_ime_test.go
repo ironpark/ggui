@@ -576,3 +576,302 @@ func TestWindowInspectorChordAndOverlaySummary(t *testing.T) {
 		t.Fatalf("OverlayInput summary = %+v", oi)
 	}
 }
+
+// H1: syncTextInput disables native IME when focus leaves an editor for a button,
+// and immediately enables native IME when focus moves during draw() to a newly mounted editor.
+func TestSyncTextInputEditorToButtonAndNewMountedEditor(t *testing.T) {
+	t.Run("editor to button disables native IME", func(t *testing.T) {
+		target := &fakeIMETarget{}
+		w := newTestWindowLoop(target)
+		ed := newTestNativeEditor("a", "")
+		btn := &testButton{}
+
+		rA := Rct(Pt(0, 0), Sz(100, 40))
+		rB := Rct(Pt(0, 50), Sz(100, 40))
+		w.input.setRegions([]hitRegion{
+			{rect: rA, full: rA, key: ed, pointer: ed},
+			{rect: rB, full: rB, key: btn, pointer: btn},
+		}, nil, regionIndex{scopeAt: -1})
+		w.input.setFocus(&w.input.regions[0])
+
+		// Frame 1: editor holds focus -> IME enabled.
+		w.deliver(frameInput{})
+		w.syncTextInput()
+		if !target.enabled {
+			t.Fatal("expected native IME enabled while editor is focused")
+		}
+
+		// Frame 2: Tab moves focus from editor to button -> syncTextInput disables IME immediately.
+		nw := new(ggwd.Window)
+		_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyTab, Pressed: true})
+		w.deliver(w.takeInput())
+		w.syncTextInput()
+		if target.enabled {
+			t.Fatal("native IME remained enabled after Tab moved focus to Button")
+		}
+	})
+
+	t.Run("newly mounted editor focused via applyFocusRequest enables native IME immediately", func(t *testing.T) {
+		target := &fakeIMETarget{}
+		w := newTestWindowLoop(target)
+		btn := &testButton{}
+		ed := newTestNativeEditor("modal-input", "")
+
+		rBtn := Rct(Pt(0, 0), Sz(100, 40))
+		rEd := Rct(Pt(0, 50), Sz(100, 40))
+
+		// Frame 1: button focused, editor not mounted yet; click requests focus on editor.
+		btn.onTap = func() { RequestFocus(ed) }
+		w.input.setRegions([]hitRegion{{rect: rBtn, full: rBtn, key: btn, pointer: btn}}, nil, regionIndex{scopeAt: -1})
+		nw := new(ggwd.Window)
+		_ = w.handle(ggwd.MouseButtonEvent{Window: nw, Button: MouseButtonLeft, Pressed: true, X: 10, Y: 10})
+		_ = w.handle(ggwd.MouseButtonEvent{Window: nw, Button: MouseButtonLeft, Pressed: false, X: 10, Y: 10})
+		w.deliver(w.takeInput())
+
+		// Simulate draw() mounting ed and applying focusRequest before syncTextInput().
+		w.input.setRegions([]hitRegion{
+			{rect: rBtn, full: rBtn, key: btn, pointer: btn},
+			{rect: rEd, full: rEd, key: ed, pointer: ed},
+		}, nil, regionIndex{scopeAt: -1})
+		w.input.applyFocusRequest(w.canvas.fs())
+		w.syncTextInput()
+
+		if !target.enabled {
+			t.Fatal("native IME was not enabled immediately for newly mounted editor focused during draw")
+		}
+		if !w.input.ime.ownedBy(ed) {
+			t.Fatal("newly mounted editor did not claim IME ownership in syncTextInput")
+		}
+	})
+}
+
+// H2: Deferred keyboard/IME events after unmounted RequestFocus schedule next frame via wantsFrame,
+// while PointerUp finishes in the current frame without spurious PointerDrag next frame.
+func TestDeferredKeyboardAfterPointerDownRequestFocusFinishesPointerUp(t *testing.T) {
+	target := &fakeIMETarget{}
+	w := newTestWindowLoop(target)
+	ed := newTestNativeEditor("modal-input", "")
+
+	var drags, ups, taps int
+	opener := &pointerRecorder{
+		onDown: func() { RequestFocus(ed) },
+		onDrag: func() { drags++ },
+		onUp:   func() { ups++ },
+		onTap:  func() { taps++ },
+	}
+	rOpen := Rct(Pt(0, 0), Sz(100, 40))
+	rEd := Rct(Pt(0, 50), Sz(100, 40))
+	w.input.setRegions([]hitRegion{{rect: rOpen, full: rOpen, pointer: opener, key: opener}}, nil, regionIndex{scopeAt: -1})
+
+	nw := new(ggwd.Window)
+	// Same frame: PointerDown(requests focus on unmounted ed), PointerUp, Text("a").
+	_ = w.handle(ggwd.MouseButtonEvent{Window: nw, Button: MouseButtonLeft, Pressed: true, X: 10, Y: 10})
+	_ = w.handle(ggwd.MouseButtonEvent{Window: nw, Button: MouseButtonLeft, Pressed: false, X: 10, Y: 10})
+	_ = w.handle(ggwd.TextEvent{Window: nw, Text: "a", Seq: 1})
+
+	f1 := w.takeInput()
+	w.deliver(f1)
+	if ups != 1 || taps != 1 || w.input.pressed != nil {
+		t.Fatalf("PointerUp did not complete in frame 1: ups=%d taps=%d pressed=%v", ups, taps, w.input.pressed)
+	}
+	if !w.wantsFrame(f1) {
+		t.Fatal("wantsFrame returned false with deferred keyboard events pending")
+	}
+
+	// Frame 2: ed mounts and receives focus; deferred "a" arrives with zero spurious PointerDrag.
+	w.input.setRegions([]hitRegion{
+		{rect: rOpen, full: rOpen, pointer: opener, key: opener},
+		{rect: rEd, full: rEd, pointer: ed, key: ed},
+	}, nil, regionIndex{scopeAt: -1})
+	w.input.applyFocusRequest(w.canvas.fs())
+	w.deliver(frameInput{pos: Pt(10, 10)})
+	if drags != 0 {
+		t.Fatalf("spurious PointerDrag count = %d, want 0", drags)
+	}
+	if ed.text != "a" {
+		t.Fatalf("ed.text = %q, want a", ed.text)
+	}
+}
+
+type pointerRecorder struct {
+	onDown, onDrag, onUp, onTap func()
+}
+
+func (p *pointerRecorder) HandlePointer(ev PointerEvent) bool {
+	switch ev.Kind {
+	case PointerDown:
+		if p.onDown != nil {
+			p.onDown()
+		}
+		return true
+	case PointerDrag:
+		if p.onDrag != nil {
+			p.onDrag()
+		}
+		return true
+	case PointerUp:
+		if p.onUp != nil {
+			p.onUp()
+		}
+		return true
+	case PointerTap:
+		if p.onTap != nil {
+			p.onTap()
+		}
+		return true
+	}
+	return false
+}
+
+func (p *pointerRecorder) HandleKey(KeyEvent) {}
+
+// M1: When textEnabled == false (non-editor focused), unstamped SetCharCallback TextEvent(Seq:0)
+// keeps KeyPress -> Text order and consumedByIME == false so shortcuts run before KeyText.
+func TestDisabledTextInputPreservesKeyBeforeTextOrder(t *testing.T) {
+	target := &fakeIMETarget{} // target.enabled == false
+	w := newTestWindowLoop(target)
+
+	var order []string
+	w.Shortcut("a", func() { order = append(order, "exclusive:a") }).Exclusive()
+	nonEd := &nonEditorKeyRecorder{onEvent: func(s string) { order = append(order, s) }}
+
+	r := Rct(Pt(0, 0), Sz(100, 40))
+	w.input.setRegions([]hitRegion{{rect: r, full: r, key: nonEd}}, nil, regionIndex{scopeAt: -1})
+	w.input.setFocus(&w.input.regions[0])
+
+	nw := new(ggwd.Window)
+	_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyA, Pressed: true})
+	_ = w.handle(ggwd.TextEvent{Window: nw, Text: "a", Seq: 0})
+
+	w.deliver(w.takeInput())
+	if !slices.Equal(order, []string{"exclusive:a", "text:a"}) {
+		t.Fatalf("order = %v, want [exclusive:a text:a]", order)
+	}
+}
+
+type nonEditorKeyRecorder struct {
+	onEvent func(string)
+}
+
+func (r *nonEditorKeyRecorder) HandleKey(ev KeyEvent) {
+	switch ev.Kind {
+	case KeyPress:
+		r.onEvent("key:" + ev.Key.String())
+	case KeyText:
+		r.onEvent("text:" + ev.Text)
+	}
+}
+
+// M3: End-to-end Window.handle -> dispatch -> nativeIME coverage for mergedIntoText,
+// deletedByKey vs cancel Done, and mid-composition multi-field click + stale Done.
+func TestEndToEndMergedDoneDeletedByKeyAndComposingFieldSwitch(t *testing.T) {
+	t.Run("mergedIntoText applies ReplaceComposition + Done + Text in one change", func(t *testing.T) {
+		target := &fakeIMETarget{}
+		w := newTestWindowLoop(target)
+		ed := newTestNativeEditor("a", "가ㅁ다")
+		ed.selAnchor, ed.caret = len("가ㅁ"), len("가ㅁ")
+
+		r := Rct(Pt(0, 0), Sz(200, 40))
+		w.input.setRegions([]hitRegion{{rect: r, full: r, key: ed, pointer: ed}}, nil, regionIndex{scopeAt: -1})
+		w.input.setFocus(&w.input.regions[0])
+
+		nw := new(ggwd.Window)
+		// Frame 1: ReplaceComposition selects "ㅁ" with marked "매".
+		_ = w.handle(ggwd.CompositionEvent{
+			Window:      nw,
+			Text:        "매",
+			Start:       len("매"),
+			End:         len("매"),
+			Replacement: &ggwd.TextRange{Start: -len("ㅁ"), End: 0},
+			Seq:         1,
+		})
+		w.deliver(w.takeInput())
+		if len(ed.changes) != 0 {
+			t.Fatalf("premature change during ReplaceComposition: %v", ed.changes)
+		}
+
+		// Frame 2: Done followed immediately by Text("맥") -> mergedIntoText skips Done, 1 atomic change.
+		_ = w.handle(ggwd.CompositionEvent{Window: nw, Text: "", Done: true, Seq: 2})
+		_ = w.handle(ggwd.TextEvent{Window: nw, Text: "맥", Seq: 3})
+		w.deliver(w.takeInput())
+		if ed.text != "가맥다" || !slices.Equal(ed.changes, []string{"가맥다"}) {
+			t.Fatalf("text=%q changes=%v, want 가맥다 / [가맥다]", ed.text, ed.changes)
+		}
+	})
+
+	t.Run("deletedByKey deletes replaced span while standalone Done preserves original", func(t *testing.T) {
+		target := &fakeIMETarget{}
+		w := newTestWindowLoop(target)
+		ed := newTestNativeEditor("a", "한글다")
+		ed.selAnchor, ed.caret = len("한글"), len("한글")
+
+		r := Rct(Pt(0, 0), Sz(200, 40))
+		w.input.setRegions([]hitRegion{{rect: r, full: r, key: ed, pointer: ed}}, nil, regionIndex{scopeAt: -1})
+		w.input.setFocus(&w.input.regions[0])
+
+		nw := new(ggwd.Window)
+		// Backspace emptying replaced composition: [Composition("", Done:true), KeyPress(Backspace, ConsumedByIME:true)]
+		_ = w.handle(ggwd.CompositionEvent{
+			Window:      nw,
+			Text:        "그",
+			Start:       len("그"),
+			End:         len("그"),
+			Replacement: &ggwd.TextRange{Start: -len("글"), End: 0},
+			Seq:         1,
+		})
+		_ = w.handle(ggwd.CompositionEvent{Window: nw, Text: "", Done: true, Seq: 2})
+		_ = w.handle(ggwd.KeyEvent{Window: nw, Key: KeyBackspace, Pressed: true, ConsumedByIME: true})
+		w.deliver(w.takeInput())
+		if ed.text != "한다" {
+			t.Fatalf("after deletedByKey Backspace text = %q, want 한다", ed.text)
+		}
+
+		// Standalone Done (no deleting key) preserves original text.
+		ed.text, ed.selAnchor, ed.caret = "가나다", len("가나"), len("가나")
+		ed.ime.Rebase("가나", "다")
+		_ = w.handle(ggwd.CompositionEvent{
+			Window:      nw,
+			Text:        "너",
+			Start:       len("너"),
+			End:         len("너"),
+			Replacement: &ggwd.TextRange{Start: -len("나"), End: 0},
+			Seq:         3,
+		})
+		_ = w.handle(ggwd.CompositionEvent{Window: nw, Text: "", Done: true, Seq: 4})
+		w.deliver(w.takeInput())
+		if ed.text != "가나다" || ed.selAnchor != ed.caret {
+			t.Fatalf("standalone Done mutated original text: text=%q sel=%d..%d", ed.text, ed.selAnchor, ed.caret)
+		}
+	})
+
+	t.Run("composing in Field A then click Field B + stale Done + Text into B", func(t *testing.T) {
+		target := &fakeIMETarget{}
+		w := newTestWindowLoop(target)
+		edA := newTestNativeEditor("A", "")
+		edB := newTestNativeEditor("B", "")
+
+		rA := Rct(Pt(0, 0), Sz(100, 40))
+		rB := Rct(Pt(0, 60), Sz(100, 40))
+		w.input.setRegions([]hitRegion{
+			{rect: rA, full: rA, key: edA, pointer: edA},
+			{rect: rB, full: rB, key: edB, pointer: edB},
+		}, nil, regionIndex{scopeAt: -1})
+		w.input.setFocus(&w.input.regions[0])
+
+		nw := new(ggwd.Window)
+		// Composing "가" in A -> click B (blurs & confirms A -> "가") -> stale Done from A's reset -> Text("나") into B.
+		_ = w.handle(ggwd.CompositionEvent{Window: nw, Text: "가", Start: len("가"), End: len("가"), Seq: 1})
+		_ = w.handle(ggwd.MouseButtonEvent{Window: nw, Button: MouseButtonLeft, Pressed: true, X: 10, Y: 70})
+		_ = w.handle(ggwd.MouseButtonEvent{Window: nw, Button: MouseButtonLeft, Pressed: false, X: 10, Y: 70})
+		_ = w.handle(ggwd.CompositionEvent{Window: nw, Text: "", Done: true, Seq: 2})
+		_ = w.handle(ggwd.TextEvent{Window: nw, Text: "나", Seq: 3})
+
+		w.deliver(w.takeInput())
+		if edA.text != "가" || edA.comp != "" {
+			t.Fatalf("edA text=%q comp=%q, want 가 / ''", edA.text, edA.comp)
+		}
+		if edB.text != "나" || edB.comp != "" {
+			t.Fatalf("edB text=%q comp=%q, want 나 / ''", edB.text, edB.comp)
+		}
+	})
+}

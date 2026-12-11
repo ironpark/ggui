@@ -23,7 +23,7 @@ func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage
 	moved := !cf.hasPointer || cf.pointer != f.pos
 	hadPointer := cf.hasPointer
 	cf.pointer, cf.hasPointer = f.pos, true
-	hasUserInput := (hadPointer && moved) || len(f.keys) > 0 || f.text != "" ||
+	hasUserInput := (hadPointer && moved) || len(f.keys) > 0 || f.text != "" || f.composed() ||
 		len(f.down) > 0 || len(f.up) > 0 || f.wheel != (Point{}) || f.wheelPx != (Point{}) ||
 		f.touch || f.drag || len(f.drop) > 0
 	var idleChanged bool

@@ -87,6 +87,9 @@ func (p *imePlatform) close() {
 // holds reports whether an IME holds the window's input method.
 func (p *imePlatform) holds() bool { return p.win != nil && p.win.Owner() != nil }
 
+// enabled reports whether native text input is currently enabled on the window.
+func (p *imePlatform) enabled() bool { return p.win != nil && p.win.Enabled() }
+
 // noteSeq records the sequence of an IME event dispatched.
 func (p *imePlatform) noteSeq(seq uint64) {
 	if p.win != nil {

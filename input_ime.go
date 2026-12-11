@@ -14,34 +14,43 @@ type imeRoute struct {
 	// that claims the platform's input method from inside it claims it for
 	// that handler (see claim), which may be a widget wrapping the editor
 	// whose IME it is, as InputOTP wraps a TextInput.
-	ticking KeyHandler
+	ticking     KeyHandler
+	tickClaimed bool
 	// owner is the handler whose tick last claimed the input method.
 	owner KeyHandler
 	// dispatched is set while a frame's input has been dispatched and its
-	// end not yet reached; claimed, that an IME claimed the input method
-	// during that dispatch. A frame that dispatched without a claim leaves
-	// no editor holding it, and turns native text input off.
-	dispatched, claimed bool
+	// end not yet reached. A frame whose input was not dispatched (as one
+	// an overlay took) leaves the input method as it was.
+	dispatched bool
 
 	imePlatform
 }
 
 // beginDispatch notes that a frame's input is being dispatched.
-func (r *imeRoute) beginDispatch() { r.dispatched, r.claimed = true, false }
+func (r *imeRoute) beginDispatch() { r.dispatched = true }
 
 // tick runs th, the focused handler h's tick, noting h as the handler an
-// IME claiming the input method meanwhile serves.
+// IME claiming the input method meanwhile serves. If h's tick does not
+// claim the input method (for example a disabled editor), any prior
+// ownership by h is cleared.
 func (r *imeRoute) tick(h KeyHandler, th TickHandler) bool {
 	prev := r.ticking
-	r.ticking = h
-	defer func() { r.ticking = prev }()
+	prevClaimed := r.tickClaimed
+	r.ticking, r.tickClaimed = h, false
+	defer func() {
+		if !r.tickClaimed && xutil.Same(r.owner, h) {
+			r.owner = nil
+		}
+		r.ticking = prev
+		r.tickClaimed = prevClaimed
+	}()
 	return th.HandleTick()
 }
 
 // claim records that an IME took the platform's input method, for the
 // handler whose tick is running.
 func (r *imeRoute) claim() {
-	r.claimed = true
+	r.tickClaimed = true
 	if r.ticking != nil {
 		r.owner = r.ticking
 	}
@@ -54,13 +63,11 @@ func (r *imeRoute) ownedBy(h KeyHandler) bool {
 	return h != nil && r.owner != nil && r.holds() && xutil.Same(r.owner, h)
 }
 
-// endFrame closes a frame that reached its end, reporting whether its
-// dispatch ended with an IME holding the input method; a frame whose input
-// was not dispatched, as one an overlay took, reports true.
-func (r *imeRoute) endFrame() (held bool) {
-	held = !r.dispatched || r.claimed
+// takeDispatched reports whether dispatch ran this frame and resets the flag.
+func (r *imeRoute) takeDispatched() bool {
+	d := r.dispatched
 	r.dispatched = false
-	return held
+	return d
 }
 
 // disable lets the input method go and turns native text input off.

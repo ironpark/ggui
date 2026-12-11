@@ -527,10 +527,20 @@ func (in *inputState) dispatch(f frameInput) {
 	in.updateCursor(f.pos)
 	in.updateDrag(f)
 	in.panTouch(&f)
-	if len(f.down) > 0 {
+	hasDown, hasUp := false, false
+	last := -1
+	for i := range f.events {
+		switch f.events[i].kind {
+		case frameEventPointerDown:
+			hasDown, last = true, i
+		case frameEventPointerUp:
+			hasUp, last = true, i
+		}
+	}
+	if hasDown {
 		in.unlatch() // a press ends a gesture
 	}
-	if in.pressed != nil && len(f.down) == 0 && len(f.up) == 0 {
+	if in.pressed != nil && !hasDown && !hasUp {
 		if cur := in.findPointer(in.pressed); cur != nil {
 			in.deliver(cur, PointerEvent{Kind: PointerDrag, Pos: f.pos, Button: in.pressedBtn, Mods: f.mods})
 		}
@@ -542,17 +552,16 @@ func (in *inputState) dispatch(f frameInput) {
 	if cur := in.settleFocus(); cur != nil {
 		in.tick(cur)
 	}
-	last := -1
-	for i := range f.events {
-		if k := f.events[i].kind; k == frameEventPointerDown || k == frameEventPointerUp {
-			last = i
-		}
-	}
 	if last < 0 {
 		in.updateAppDrag(f)
 	}
+	awaiting := false
 	for i := 0; i < len(f.events); i++ {
 		ev := &f.events[i]
+		if awaiting && ev.keyboardEvent() {
+			in.deferred = append(in.deferred, *ev)
+			continue
+		}
 		w.mods = ev.mods
 		switch ev.kind {
 		case frameEventPointerDown:
@@ -572,9 +581,8 @@ func (in *inputState) dispatch(f frameInput) {
 		if i == last {
 			in.updateAppDrag(f)
 		}
-		if in.settleEvent() && slices.ContainsFunc(f.events[i+1:], func(e frameEvent) bool { return e.keyboardEvent() }) {
-			in.deferred = slices.Clone(f.events[i+1:])
-			break
+		if in.settleEvent() {
+			awaiting = true
 		}
 	}
 	in.dispatchWheel(f)
@@ -832,7 +840,15 @@ func (in *inputState) notifyObservers(f frameInput) {
 		if scope != nil && observer.scope != scope {
 			continue
 		}
-		pointer := (len(f.down) > 0 || f.scrolled()) && observer.rect.Contains(f.pos)
+		pointer := f.scrolled() && observer.rect.Contains(f.pos)
+		if !pointer {
+			for i := range f.events {
+				if f.events[i].kind == frameEventPointerDown && observer.rect.Contains(f.events[i].pos) {
+					pointer = true
+					break
+				}
+			}
+		}
 		keyboard := (len(f.keys) > 0 || f.text != "" || f.composed()) && in.focused != nil && !observer.rect.Intersect(in.focused.rect).Empty()
 		if pointer || keyboard {
 			observer.notify()

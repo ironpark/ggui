@@ -59,8 +59,10 @@ type fakeEditor struct {
 	compCaret   int
 	imeReplaced bool
 	changes     []string
+	compCalls   int
 	cancels     int
 	commits     []string
+	filter      func(string) string
 }
 
 func (e *fakeEditor) handler() Handler {
@@ -70,6 +72,7 @@ func (e *fakeEditor) handler() Handler {
 			return image.Rect(10, 20, 11, 36), e.text[:lo], e.text[hi:]
 		},
 		Composition: func(text string, caret int) {
+			e.compCalls++
 			if text == "" && e.imeReplaced {
 				e.imeReplaced = false
 				lo, hi := min(e.selAnchor, e.caret), max(e.selAnchor, e.caret)
@@ -99,6 +102,10 @@ func (e *fakeEditor) handler() Handler {
 			lo, hi := min(e.selAnchor, e.caret), max(e.selAnchor, e.caret)
 			e.text = e.text[:lo] + text + e.text[hi:]
 			e.selAnchor, e.caret = lo+len(text), lo+len(text)
+			if e.filter != nil {
+				e.text = e.filter(e.text)
+				e.selAnchor, e.caret = len(e.text), len(e.text)
+			}
 			e.commits = append(e.commits, text)
 			e.changes = append(e.changes, e.text)
 		},
@@ -348,5 +355,45 @@ func TestSnapSurroundingOffsetUTF8(t *testing.T) {
 	}
 	if got := snapSurroundingOffset("a", "😀b", 3, true); got != 5 {
 		t.Fatalf("ceil(3 in emoji) = %d, want 5", got)
+	}
+}
+
+func TestDriverCommitSkipsRedundantContextPushAndEmptyComposition(t *testing.T) {
+	target := &fakeTarget{}
+	win := NewWindow(target)
+	ed := &fakeEditor{text: "", caret: 0, selAnchor: 0}
+	drv := NewDriver(ed.handler())
+
+	caret := image.Rect(0, 0, 1, 16)
+	drv.Update(win, caret)
+	if len(target.contexts) != 1 {
+		t.Fatalf("initial contexts = %d, want 1", len(target.contexts))
+	}
+
+	// Plain ASCII commits without filter must not trigger extra SetTextInputContextAt
+	// hops or redundant Composition("", 0) calls.
+	win.NoteSeq(1)
+	drv.Text(Text{Text: "a", Seq: 1})
+	drv.Update(win, caret)
+	win.NoteSeq(2)
+	drv.Text(Text{Text: "b", Seq: 2})
+	drv.Update(win, caret)
+	if len(target.contexts) != 1 {
+		t.Fatalf("plain commits pushed context %d times, want 1 (%+v)", len(target.contexts), target.contexts)
+	}
+	if ed.compCalls != 0 {
+		t.Fatalf("plain commits called Composition %d times, want 0", ed.compCalls)
+	}
+
+	// Filtered commit that diverges from expected surrounding text MUST push updated context.
+	ed.filter = func(s string) string { return "ab" }
+	win.NoteSeq(3)
+	drv.Text(Text{Text: "9", Seq: 3})
+	drv.Update(win, caret)
+	if len(target.contexts) != 2 {
+		t.Fatalf("filtered commit contexts = %+v, want 2 pushes", target.contexts)
+	}
+	if got := target.contexts[1]; got != (contextCall{before: "ab", after: "", seq: 3}) {
+		t.Fatalf("filtered context push = %+v, want {ab '' 3}", got)
 	}
 }

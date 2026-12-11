@@ -253,7 +253,7 @@ func (d *Driver) Update(w *Window, caret image.Rectangle) {
 // pushContext hands the window the widget's text around the caret.
 func (d *Driver) pushContext(force bool) {
 	_, before, after := d.h.Session()
-	d.win.push(before, after, force || d.ctxDirty)
+	d.win.push(before, after, force)
 	d.ctxDirty = false
 }
 
@@ -322,11 +322,11 @@ func (d *Driver) Composition(ev Composition) {
 		}
 		if before, after, ok := d.resolve(ev.Replacement); ok {
 			d.replaceComposition(before, "", after, 0)
-			d.ctxDirty = true
+			d.markContextDirty()
 		} else if d.composing != "" || d.replaced {
 			d.h.Composition("", 0)
 			if d.replaced {
-				d.ctxDirty = true
+				d.markContextDirty()
 			}
 		}
 		d.composing, d.replaced = "", false
@@ -335,7 +335,9 @@ func (d *Driver) Composition(ev Composition) {
 	caret := snapCaret(ev.Text, ev.Start)
 	if before, after, ok := d.resolve(ev.Replacement); ok {
 		d.replaced = true
-		d.ctxDirty = true
+		if d.win != nil && d.win.ctxSet {
+			d.win.before, d.win.after = before, after
+		}
 		d.replaceComposition(before, ev.Text, after, caret)
 	} else {
 		d.h.Composition(ev.Text, caret)
@@ -351,14 +353,40 @@ func (d *Driver) Text(ev Text) {
 	if ev.Text == "" && ev.Replacement == nil {
 		return
 	}
+	var expBefore, expAfter string
+	hasExp := d.win != nil && d.win.ctxSet
 	if before, after, ok := d.resolve(ev.Replacement); ok {
+		expBefore, expAfter = before+ev.Text, after
 		d.h.Replace(before, ev.Text, after)
 	} else {
+		if hasExp {
+			expBefore, expAfter = d.win.before+ev.Text, d.win.after
+		}
 		d.h.Commit(ev.Text)
 	}
+	hadComp := d.composing != "" || d.replaced
 	d.composing, d.replaced = "", false
-	d.h.Composition("", 0)
+	if hadComp {
+		d.h.Composition("", 0)
+	}
+	if hasExp {
+		_, gotBefore, gotAfter := d.h.Session()
+		if gotBefore == expBefore && gotAfter == expAfter {
+			d.win.before, d.win.after = gotBefore, gotAfter
+			return
+		}
+	}
+	d.markContextDirty()
+}
+
+// markContextDirty notes that the platform's surrounding text may have
+// diverged from the widget's (for example after a filtered commit or a
+// reset), so the next push must not be deduplicated against the stale cache.
+func (d *Driver) markContextDirty() {
 	d.ctxDirty = true
+	if d.Owns(d.win) {
+		d.win.ctxSet = false
+	}
 }
 
 // Confirm commits what d composes, as the input method would have, and
@@ -392,12 +420,12 @@ func (d *Driver) cancelLocal() {
 	} else {
 		d.h.Composition("", 0)
 	}
-	d.ctxDirty = true
+	d.markContextDirty()
 }
 
 // reset resets the platform's input method when d holds it.
 func (d *Driver) reset() {
-	d.ctxDirty = true
+	d.markContextDirty()
 	if d.Owns(d.win) {
 		d.win.reset()
 	}

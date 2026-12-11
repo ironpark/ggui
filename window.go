@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/ggui/internal/platform/a11ybridge"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
@@ -345,7 +346,12 @@ func (o *legacyIMEOrder) consumes(m Mods) bool {
 // putting it back in order on an unordered platform; see legacyIMEOrder.
 func (w *Window) addIMEEvent(e frameEvent, passthrough bool) {
 	o := &w.legacyIME
-	o.unordered = e.seq == 0
+	// Only reorder unstamped (Seq == 0) events when native text input is active
+	// (or for composition / passthrough events), so plain SetCharCallback text
+	// when textEnabled == false (non-editor typeahead) and js keep KeyPress ->
+	// Text order with consumedByIME == false.
+	nativeActive := w.input.ime.enabled() || e.kind == frameEventComposition || passthrough
+	o.unordered = e.seq == 0 && nativeActive
 	wasComposing := o.composing
 	o.composing = e.kind == frameEventComposition && !e.done && e.text != ""
 	events := w.pending.events
@@ -692,17 +698,29 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 func (w *Window) syncTextInput() {
 	r := &w.input.ime
 	defer r.platformEndFrame()
-	held := r.endFrame()
+	if !r.takeDispatched() {
+		return
+	}
 	if w.input.focused == nil {
 		r.disable()
 		return
 	}
 	cur := w.input.findKeyRegion(w.input.focused)
-	if cur == nil || !held {
+	if cur == nil {
 		r.disable()
 		return
 	}
 	if scope := w.input.activeScope(); scope != nil && !cur.inScope(scope) {
+		r.disable()
+		return
+	}
+	if !xutil.Same(cur.key, w.input.ticked) {
+		prev := runningLoop()
+		setRunning(&w.frameLoop)
+		w.input.tick(cur)
+		restoreRunning(prev, &w.frameLoop)
+	}
+	if !r.ownedBy(cur.key) {
 		r.disable()
 		return
 	}
@@ -829,7 +847,7 @@ func (w *Window) wantsFrame(f frameInput) bool {
 		relayout: w.root != nil && layoutGen() != w.laidGen,
 		anim:     wd.anims.active(),
 		callback: len(w.frame) > 0,
-		input:    f.drag || w.touch.active || w.touch.waiting || w.input.touchMotion.target != nil,
+		input:    f.drag || w.touch.active || w.touch.waiting || w.input.touchMotion.target != nil || len(w.input.deferred) > 0,
 	}
 	w.markWanted(wants, &wd.anims)
 	switch {
