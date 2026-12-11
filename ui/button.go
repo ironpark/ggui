@@ -643,7 +643,13 @@ var buttonHoverSlot = ggui.NewSlot[*ggui.Motion]("button hover")
 func (b *ButtonWidget) HandleKey(ev ggui.KeyEvent) { b.Keyboard(ev, b.onTap) }
 
 // HandlePointer implements PointerHandler.
-func (b *ButtonWidget) HandlePointer(ev ggui.PointerEvent) bool { return b.Pointer(ev, b.onTap) }
+func (b *ButtonWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerMove && b.Hovered {
+		// A move over a button it hovers already changes nothing it shows.
+		ggui.NoRepaint()
+	}
+	return b.Pointer(ev, b.onTap)
+}
 
 // relabel puts s on a text button and names it with it, as Button does:
 // for a button of this package's own whose word comes from the Strings.

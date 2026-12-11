@@ -752,6 +752,8 @@ type world struct {
 	// delivered counts the events handed to this world's widgets; see
 	// RepaintAll.
 	delivered uint64
+	// noRepaint is set by NoRepaint as a pointer handler runs.
+	noRepaint bool
 	mods      Mods // held during the input frame being dispatched; see CurrentMods
 
 	env     *StateValue[Env] // see UseEnv; nil until first read

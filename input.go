@@ -937,9 +937,16 @@ func (in *inputState) sendScroll(ev PointerEvent) {
 // A move is handed to the regions under the pointer every frame, moved or
 // not, and passes through those that do not claim it: only one claimed
 // after the pointer moved can have changed.
+//
+// A handler that calls NoRepaint as it handles the event says it changed
+// nothing it shows, and its region is left as it was.
 func (in *inputState) deliver(r *hitRegion, ev PointerEvent) bool {
+	w := activeWorld()
+	w.noRepaint = false
 	took := r.handle(ev)
-	if (ev.Kind == PointerMove || ev.Kind == PointerDrag) && (!took || !in.moved) {
+	quiet := w.noRepaint
+	w.noRepaint = false
+	if quiet || (ev.Kind == PointerMove || ev.Kind == PointerDrag) && (!took || !in.moved) {
 		return took
 	}
 	in.touch(r)
@@ -967,6 +974,13 @@ func (in *inputState) touch(r *hitRegion) {
 // whole for what a probe or an App on another goroutine handled meanwhile.
 // Outside an input handler it has no effect.
 func RepaintAll() { activeWorld().delivered++ }
+
+// NoRepaint has the frame that follows a pointer event leave as it was the
+// region of the handler handling it, which a claimed event otherwise has
+// painted again: the handler calls it when what it did changed nothing it
+// shows, as a canvas that claims every move over it does for one that hovers
+// what it hovered already. Outside a pointer handler it has no effect.
+func NoRepaint() { activeWorld().noRepaint = true }
 
 // send offers ev to regions under it from the top down until one consumes it
 // and returns that region, or nil. A press or a wheel is offered first to

@@ -511,6 +511,29 @@ func TestARegionAMoveReachedIsAskedForByItsHandler(t *testing.T) {
 	}
 }
 
+// quietPointer claims every pointer event and says it changed nothing.
+type quietPointer struct{}
+
+func (quietPointer) HandlePointer(PointerEvent) bool { NoRepaint(); return true }
+
+// A handler that claims an event but calls NoRepaint leaves its region as
+// it was, and the next handler's is painted again as ever.
+func TestAHandlerThatChangedNothingLeavesItsRegion(t *testing.T) {
+	var in inputState
+	in.moved = true
+	r := Rct(Pt(0, 0), Sz(10, 10))
+	for _, ev := range []PointerEvent{{Kind: PointerMove}, {Kind: PointerDown}} {
+		in.deliver(&hitRegion{rect: r, pointer: quietPointer{}}, ev)
+		if got, _, _ := in.takeTouched(); len(got) != 0 {
+			t.Fatalf("%v quietly handled noted %v", ev.Kind, got)
+		}
+	}
+	in.deliver(&hitRegion{rect: r, pointer: takesPointer{}}, PointerEvent{Kind: PointerMove})
+	if got, _, _ := in.takeTouched(); len(got) != 1 {
+		t.Fatalf("a move claimed after a quiet one noted %v", got)
+	}
+}
+
 // passesPointer claims no pointer event.
 type passesPointer struct{}
 

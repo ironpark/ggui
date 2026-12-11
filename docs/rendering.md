@@ -304,6 +304,9 @@ the whole window. A pointer or key handler that changes how widgets look
 with no signal written, beyond the region its event reached, a click that
 clears a selection running through other paragraphs, calls
 `ggui.RepaintAll()`, and the frame that follows paints the whole window.
+One that claims an event but changes nothing it shows, a canvas claiming
+every move over it that hovers what it hovered already, calls
+`ggui.NoRepaint()`, and its region is left as it was.
 
 ## Retained paint state
 
