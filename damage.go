@@ -62,7 +62,7 @@ type paintScope struct {
 	// painted whenever the widget that opened it is.
 	skippable bool
 	pointer   bool         // it read the pointer in its own Paint
-	cur         regionCursor // the region cursor as the scope opened, restored as it closes
+	cur       regionCursor // the region cursor as the scope opened, restored as it closes
 }
 
 // openScope begins a widget's scope at r. The regions the widget registers

@@ -56,11 +56,11 @@ func TestWhatMovesUnderATransformIsPaintedInPart(t *testing.T) {
 			frames := sameAsWhole(t, ggui.Sz(320, 220), func() (ggui.Builder, func(*ggui.WindowProbe)) {
 				on := ggui.State(false)
 				return func() ggui.Widget {
-						return widget.Column(
-							widget.Box().Size(300, 20).Fill(gray),
-							widget.Padding(tc.wrap(fadingBox(on, ggui.Sz(30, 20))), 10),
-						)
-					}, func(*ggui.WindowProbe) { on.Set(true) }
+					return widget.Column(
+						widget.Box().Size(300, 20).Fill(gray),
+						widget.Padding(tc.wrap(fadingBox(on, ggui.Sz(30, 20))), 10),
+					)
+				}, func(*ggui.WindowProbe) { on.Set(true) }
 			})
 			if countPainted(frames, ggui.FramePartial) < 3 {
 				t.Fatalf("frames %v, want the easing painted in part", frames)
@@ -74,8 +74,8 @@ func TestWhatMovesInAClipOvalIsPaintedInPart(t *testing.T) {
 	frames := sameAsWhole(t, ggui.Sz(200, 120), func() (ggui.Builder, func(*ggui.WindowProbe)) {
 		on := ggui.State(false)
 		return func() ggui.Widget {
-				return topLeft(widget.Padding(widget.ClipOval(fadingBox(on, ggui.Sz(40, 40))), 20))
-			}, func(*ggui.WindowProbe) { on.Set(true) }
+			return topLeft(widget.Padding(widget.ClipOval(fadingBox(on, ggui.Sz(40, 40))), 20))
+		}, func(*ggui.WindowProbe) { on.Set(true) }
 	})
 	if countPainted(frames, ggui.FramePartial) < 3 {
 		t.Fatalf("frames %v, want the easing painted in part", frames)
@@ -99,8 +99,8 @@ func TestAWidgetTurningItsOwnDrawingRepaintsAboutItself(t *testing.T) {
 			},
 		)
 		return func() ggui.Widget {
-				return widget.Column(widget.Box().Size(300, 200).Fill(gray), topLeft(spinner))
-			}, func(*ggui.WindowProbe) { on.Set(true) }
+			return widget.Column(widget.Box().Size(300, 200).Fill(gray), topLeft(spinner))
+		}, func(*ggui.WindowProbe) { on.Set(true) }
 	})
 	partial := 0
 	for _, fr := range frames {
