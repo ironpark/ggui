@@ -1371,7 +1371,9 @@ It prints:
   `overlay`, or `dirty(...)`;
 - the code that made those frames whole: for work posted to a window, the
   function, file and line that first wrote a signal in it, past any helper
-  that ran the work; for regions asked for, the caller of `RepaintRect`;
+  that ran the work; for regions asked for, the caller of `RepaintRect`,
+  or, for a pointer move, the `Paint` of the widget that read the pointer;
+  for an `overlay`, the call to `Overlay` that queued it;
 - the widget types that moved with time, by the frames each moved in, and
   those whose motion a frame could not place, which make the frame after
   them whole.

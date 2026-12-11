@@ -452,6 +452,37 @@ func TestAMoveAmongManyPointerInReadersAsksForTheOneItCrossed(t *testing.T) {
 	}
 }
 
+// overlayForTheReport queues an overlay from a site of its own.
+func overlayForTheReport(dst *Canvas) { dst.Overlay(func(*Canvas) {}) }
+
+// A frame painted whole because the last one painted an overlay counts the
+// call that queued the overlay among what made it whole.
+func TestTheReportNamesWhatOpenedAnOverlayThatMadeAFrameWhole(t *testing.T) {
+	w := newWindow(nil, nil, Config{}, func() Widget { return sized(0, 0) })
+	f := w.canvas.fs()
+	f.startMotion()
+	overlayForTheReport(&w.canvas)
+	w.canvas.paintOverlays()
+	w.noteMotion(ggfx.NewImage(4, 4))
+	if w.motionWhy != "overlay" {
+		t.Fatalf("motionWhy = %q after an overlay painted", w.motionWhy)
+	}
+	w.refuse(w.motionWhy)
+	if r := framestats.ReadReport(); !hasDirtier(r.Dirtiers, "overlay ", "overlayForTheReport") {
+		t.Fatalf("dirtiers %v, want the overlay named by its caller", r.Dirtiers)
+	}
+}
+
+// hasDirtier reports whether a dirtier counted for why names fn.
+func hasDirtier(m map[string]int64, why, fn string) bool {
+	for k, n := range m {
+		if n > 0 && strings.HasPrefix(k, why) && strings.Contains(k, fn) {
+			return true
+		}
+	}
+	return false
+}
+
 // The regions pointer events reach are what the frame paints again.
 func TestDeliveredPointerEventsNoteTheirRegions(t *testing.T) {
 	var in inputState

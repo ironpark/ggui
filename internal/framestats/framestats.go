@@ -598,6 +598,12 @@ func siteName(pc uintptr) string {
 	if f == nil {
 		return "?"
 	}
+	if f.Entry() != pc {
+		// A call site, as runtime.Callers returns it: the innermost of the
+		// functions inlined there is the one that called.
+		fr, _ := runtime.CallersFrames([]uintptr{pc}).Next()
+		return fmt.Sprintf("%s @%s:%d", fr.Function, filepath.Base(fr.File), fr.Line)
+	}
 	file, line := f.FileLine(pc)
 	return fmt.Sprintf("%s @%s:%d", f.Name(), filepath.Base(file), line)
 }

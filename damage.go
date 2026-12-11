@@ -317,13 +317,15 @@ type motionState struct {
 	damage     Rect
 	moved      bool
 	spilled    bool
-	overlaid   bool // an overlay was painted this frame
+	overlaid   bool      // an overlay was painted this frame
+	overlaidBy []uintptr // the calls to Overlay that queued them, each once
 }
 
 // startMotion clears what the last frame noted of its motion.
 func (f *motionState) startMotion() {
 	f.scopes, f.motion, f.movers = f.scopes[:0], f.motion[:0], f.movers[:0]
 	f.motionLost, f.overlaid, f.spilled = false, false, false
+	f.overlaidBy = f.overlaidBy[:0]
 	f.partial, f.regions, f.moved = false, nil, false
 }
 
@@ -341,6 +343,7 @@ func (w *Window) noteMotion(target *ggfx.Image) {
 		w.motionWhy = "unplaced"
 	case f.overlaid:
 		w.motionWhy = "overlay"
+		w.overlaidBy = append(w.overlaidBy[:0], f.overlaidBy...)
 	case w.overlay != nil || w.inspect || len(w.sinks) > 0 || len(w.frame) > 0:
 		w.motionWhy = "inspected"
 	default:
@@ -473,7 +476,7 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 		w.frameLoop.endFrameFree(true, true)
 	}
 	if why != "" {
-		framestats.Refuse(why)
+		w.refuse(why)
 		return image.Rectangle{}
 	}
 	window := Rct(Point{}, w.logicalSize(target))
@@ -495,7 +498,7 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 // whole. It gives setDamage, when there is one, what changed.
 func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect, pointer bool, setDamage func([]image.Rectangle), setLoops func([]host.NativeLoop) bool) bool {
 	if why := w.partialRefusal(target); why != "" {
-		framestats.Refuse(why)
+		w.refuse(why)
 		return false
 	}
 	logical := w.logicalSize(screen)
@@ -653,6 +656,18 @@ func (w *Window) reportDamage(target *ggfx.Image, now []Rect, setDamage func([]i
 		}
 	}
 	setDamage(w.damagePx)
+}
+
+// refuse counts a frame painted whole for why, a partialRefusal, and, for
+// an overlay the last frame painted, the calls that queued it among what
+// made it whole.
+func (w *Window) refuse(why string) {
+	framestats.Refuse(why)
+	if why == "overlay" {
+		for _, pc := range w.overlaidBy {
+			framestats.Dirtied("overlay", pc)
+		}
+	}
 }
 
 // partialRefusal is why the next frame cannot be painted over the last one

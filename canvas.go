@@ -6,6 +6,8 @@ import (
 	"image/color"
 	"math"
 	"reflect"
+	"runtime"
+	"slices"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/host"
@@ -276,6 +278,7 @@ type overlay struct {
 	fn    func(*Canvas)
 	owner SemRef
 	env   envScope // what CurrentEnv returned where the overlay was scheduled
+	by    uintptr  // the call to Overlay, for a report to name
 }
 
 // nextFrame moves this frame's retained values to last frame's place and
@@ -589,8 +592,10 @@ func (c *Canvas) Overlay(fn func(dst *Canvas), owner ...SemRef) {
 		inner := fn
 		fn = func(dst *Canvas) { dst.Transform(m, inner) }
 	}
+	var pc [1]uintptr
+	runtime.Callers(2, pc[:])
 	f := c.fs()
-	f.overlays = append(f.overlays, overlay{fn: fn, owner: under, env: currentScope()})
+	f.overlays = append(f.overlays, overlay{fn: fn, owner: under, env: currentScope(), by: pc[0]})
 }
 
 // Size returns the logical size of the window being painted, or zero for
@@ -622,6 +627,9 @@ func (c *Canvas) paintOverlays() {
 	saved := f.cur
 	for i := 0; i < len(f.overlays); i++ {
 		o := f.overlays[i]
+		if len(f.overlaidBy) < mostRepaints && !slices.Contains(f.overlaidBy, o.by) {
+			f.overlaidBy = append(f.overlaidBy, o.by)
+		}
 		f.cur = regionCursor{}
 		before := clock.marks.Load()
 		paintOverlay(c, o)

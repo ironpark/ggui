@@ -100,6 +100,7 @@ type Window struct {
 	repaintMu      sync.Mutex
 	repaints       []Rect    // asked for by RepaintRect since the last frame
 	repaintsBy     []uintptr // who asked for them, each once, for a frame they made whole
+	overlaidBy     []uintptr // the calls to Overlay the last frame painted, for a frame they make whole
 	askedBy        []uintptr // who asked for the regions the frame running paints
 
 	// pointerAsked is that the pointer moved over widgets that read it,
