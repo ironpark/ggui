@@ -130,7 +130,14 @@ type stepper interface {
 // The place is confirmed against the list rather than trusted, so a list
 // emptied from outside, as tests do, leaves no animation thinking itself
 // registered.
-type animSlot struct{ index int }
+// animSlot is where an animation is kept in its animator's list, and, for
+// one that follows a source, where it was made to: it is started by the
+// source changing, and a report names that line rather than the Watch
+// that runs it.
+type animSlot struct {
+	index   int
+	follows *callStack
+}
 
 type animator struct {
 	mu   sync.Mutex
@@ -155,7 +162,11 @@ func (a *animator) add(s stepper) {
 	}
 	s.slot().index = len(a.list)
 	a.list = append(a.list, s)
-	a.origins = append(a.origins, callerStack())
+	if f := s.slot().follows; f != nil {
+		a.origins = append(a.origins, *f)
+	} else {
+		a.origins = append(a.origins, callerStack())
+	}
 }
 
 // noteDirtiers counts where the running animations were started as having
@@ -281,8 +292,16 @@ func TweenWith[T any](v T, d time.Duration, lerp func(a, b T, t float64) T) *Twe
 //	bar := ui.Progress(ggui.TweenOf(fraction, 300*time.Millisecond))
 func TweenOf[T Number](src Readable[T], d time.Duration) *TweenValue[T] {
 	t := Tween(Untrack(src.Get), d)
+	t.place.follows = followSite()
 	Watch(src, t.Set)
 	return t
+}
+
+// followSite is where the function calling it, one that makes an
+// animation follow a source, was called.
+func followSite() *callStack {
+	s := callerStack()
+	return &s
 }
 
 // Easing sets the curve; see EaseLinear, EaseIn, EaseOut, EaseInOut.
@@ -424,6 +443,7 @@ func SpringWith[T any](v T, vec Vector[T]) *SpringValue[T] {
 // It needs an owner, like Watch.
 func SpringOf[T Number](src Readable[T]) *SpringValue[T] {
 	s := Spring(Untrack(src.Get))
+	s.place.follows = followSite()
 	Watch(src, s.Set)
 	return s
 }
@@ -785,6 +805,7 @@ func TweenColor(c color.Color, d time.Duration) *TweenValue[color.Color] {
 // type lerp can move. It needs an owner, like Watch.
 func TweenOfWith[T any](src Readable[T], d time.Duration, lerp func(a, b T, t float64) T) *TweenValue[T] {
 	t := TweenWith(Untrack(src.Get), d, lerp)
+	t.place.follows = followSite()
 	Watch(src, t.Set)
 	return t
 }
@@ -793,6 +814,7 @@ func TweenOfWith[T any](src Readable[T], d time.Duration, lerp func(a, b T, t fl
 // type vec splits. It needs an owner, like Watch.
 func SpringOfWith[T any](src Readable[T], vec Vector[T]) *SpringValue[T] {
 	s := SpringWith(Untrack(src.Get), vec)
+	s.place.follows = followSite()
 	Watch(src, s.Set)
 	return s
 }

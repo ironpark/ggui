@@ -929,8 +929,8 @@ func (s *callStack) outside() uintptr {
 	frames := runtime.CallersFrames(s.pcs[:s.n])
 	for {
 		f, more := frames.Next()
-		own := strings.HasPrefix(f.Function, "github.com/ironpark/ggui.") ||
-			(strings.HasPrefix(f.Function, "github.com/ironpark/ggui/widget.") && !strings.HasSuffix(f.File, "_test.go"))
+		own := (strings.HasPrefix(f.Function, "github.com/ironpark/ggui.") ||
+			strings.HasPrefix(f.Function, "github.com/ironpark/ggui/widget.")) && !strings.HasSuffix(f.File, "_test.go")
 		if !own || !more {
 			s.pc = f.PC
 			return s.pc

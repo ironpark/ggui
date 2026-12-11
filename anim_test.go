@@ -3,6 +3,8 @@ package ggui
 import (
 	"image/color"
 	"math"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -790,4 +792,29 @@ func TestAnimEdgeCases(t *testing.T) {
 		t.Fatalf("after 10h+25ms alternating 10ms timeline: got %v, want 0.5", got)
 	}
 	tl.Stop()
+}
+
+// makeFollower makes a tween follow src from a site of its own.
+func makeFollower(src Readable[float64]) *TweenValue[float64] { return TweenOf(src, time.Second) }
+
+// A TweenOf started by its source changing is counted where it was made to
+// follow the source, not at the Watch that runs it.
+func TestAFollowingTweenIsStartedWhereItWasMade(t *testing.T) {
+	a := &activeWorld().anims
+	a.list, a.origins = nil, nil
+	src := State(0.0)
+	var tw *TweenValue[float64]
+	dispose := Root(func() { tw = makeFollower(src) })
+	defer dispose()
+	reactive.FlushUsers(nil)
+	src.Set(1)
+	reactive.Flush()
+	reactive.FlushUsers(nil)
+	if !tw.running || len(a.origins) != 1 {
+		t.Fatalf("running %v with %d origins", tw.running, len(a.origins))
+	}
+	fr, _ := runtime.CallersFrames([]uintptr{a.origins[0].outside()}).Next()
+	if !strings.HasSuffix(fr.Function, ".makeFollower") {
+		t.Fatalf("started at %s, want makeFollower", fr.Function)
+	}
 }
