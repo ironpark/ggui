@@ -161,6 +161,7 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 	if total-s.kids > 0 {
 		if region, why := f.place(s); why == "" {
 			f.motion = append(f.motion, region)
+			f.moverSites = append(f.moverSites, paintSite(w))
 			f.movers = append(f.movers, widgetName(w))
 		} else {
 			f.motionLost = true
@@ -311,7 +312,8 @@ type motionState struct {
 	scopes     []paintScope
 	motion     []Rect
 	motionLost bool
-	movers     []string // the widgets behind motion, by type
+	movers     []string  // the widgets behind motion, by type
+	moverSites []uintptr // the Paint of the widget behind each of motion
 	partial    bool
 	regions    []Rect
 	damage     Rect
@@ -357,6 +359,7 @@ func (o shownOverlay) overlaps(d Rect) bool {
 // startMotion clears what the last frame noted of its motion.
 func (f *motionState) startMotion() {
 	f.scopes, f.motion, f.movers = f.scopes[:0], f.motion[:0], f.movers[:0]
+	f.moverSites = f.moverSites[:0]
 	f.motionLost, f.overlaid, f.spilled = false, false, false
 	f.shown = f.shown[:0]
 	f.partial, f.regions, f.moved = false, nil, false
@@ -367,6 +370,7 @@ func (f *motionState) startMotion() {
 func (w *Window) noteMotion(target *ggfx.Image) {
 	f := w.canvas.fs()
 	w.motion = motionRegions(f.motion, Rct(Point{}, f.logical))
+	w.moved, w.movedBy = append(w.moved[:0], f.motion...), append(w.movedBy[:0], f.moverSites...)
 	w.motionLost = f.motionLost
 	// Painted in part, the frame keeps the input, semantics and overlays of
 	// the last whole one: nothing may have been painted that reads every
@@ -555,6 +559,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 		if why == tooMuchChanged {
 			why = tooMuchChangedBy(len(w.motion) > 0, len(asked) > 0)
 			w.noteAskers()
+			w.noteMovers(window)
 		}
 		framestats.Refuse(why)
 		return false
@@ -700,6 +705,29 @@ func (w *Window) reportDamage(target *ggfx.Image, now []Rect, setDamage func([]i
 	}
 	setDamage(w.damagePx)
 }
+
+// noteMovers counts, among what made a frame whole for too much changing,
+// the widget that moved over the most of the window; and, when what moved
+// was small but lay apart in more places than a frame paints, the merge.
+func (w *Window) noteMovers(window Rect) {
+	if len(w.moved) == 0 {
+		return
+	}
+	most := 0
+	for i, r := range w.moved {
+		if r.Size.W*r.Size.H > w.moved[most].Size.W*w.moved[most].Size.H {
+			most = i
+		}
+	}
+	framestats.Dirtied("motion", w.movedBy[most])
+	if areaOf(w.moved) <= mostPartial*window.Size.W*window.Size.H {
+		framestats.Dirtied("motion", reflect.ValueOf(motionMerged).Pointer())
+	}
+}
+
+// motionMerged names, as what made a frame whole, regions that moved
+// merged into more of the window than they cover.
+func motionMerged() {}
 
 // paintsOverOverlay reports whether painting damage over the last frame
 // would paint over an overlay it showed, or paint again the widget that

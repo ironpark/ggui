@@ -74,7 +74,11 @@ type Window struct {
 	// motionWhy whether the last frame allows it, and motionGen and
 	// motionSize the state and the size it was painted at. dirty is set by
 	// all else that asks for a frame, which then paints whole.
-	motion    []Rect
+	motion []Rect
+	// moved is motion as the widgets that moved drew, before merging, and
+	// movedBy the Paint of each, for a report.
+	moved     []Rect
+	movedBy   []uintptr
 	motionGen uint64
 	// freeSeen and fontSeen are reactive.FreeGen and fontGen as the last
 	// frame left them: a frame a scroll contains has neither move.

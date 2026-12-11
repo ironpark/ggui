@@ -1373,7 +1373,10 @@ It prints:
   function, file and line that first wrote a signal in it, past any helper
   that ran the work; for regions asked for, the caller of `RepaintRect`,
   or, for a pointer move, the `Paint` of the widget that read the pointer;
-  for an `overlay`, the call to `Overlay` that queued it;
+  for an `overlay`, the call to `Overlay` that queued it; for `too much
+  changed`, the `Paint` of the widget that moved over the most of the
+  window, and `motionMerged` when what moved was small but lay apart in
+  more places than a frame paints;
 - the widget types that moved with time, by the frames each moved in, and
   those whose motion a frame could not place, which make the frame after
   them whole.
