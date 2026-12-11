@@ -559,7 +559,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 		if why == tooMuchChanged {
 			why = tooMuchChangedBy(len(w.motion) > 0, len(asked) > 0)
 			w.noteAskers()
-			w.noteMovers(window)
+			w.noteMovers(window, asked)
 		}
 		framestats.Refuse(why)
 		return false
@@ -708,8 +708,9 @@ func (w *Window) reportDamage(target *ggfx.Image, now []Rect, setDamage func([]i
 
 // noteMovers counts, among what made a frame whole for too much changing,
 // the widget that moved over the most of the window; and, when what moved
-// was small but lay apart in more places than a frame paints, the merge.
-func (w *Window) noteMovers(window Rect) {
+// and what was asked for was small but lay apart in more places than a
+// frame paints, the merge.
+func (w *Window) noteMovers(window Rect, asked []Rect) {
 	if len(w.moved) == 0 {
 		return
 	}
@@ -720,7 +721,7 @@ func (w *Window) noteMovers(window Rect) {
 		}
 	}
 	framestats.Dirtied("motion", w.movedBy[most])
-	if areaOf(w.moved) <= mostPartial*window.Size.W*window.Size.H {
+	if areaOf(w.moved)+areaOf(asked) <= mostPartial*window.Size.W*window.Size.H {
 		framestats.Dirtied("motion", reflect.ValueOf(motionMerged).Pointer())
 	}
 }
@@ -966,16 +967,15 @@ func (w *Window) RepaintRect(r Rect) {
 
 // addRepaints asks for rs, grown by damageReach for what a widget draws
 // around its region, to be painted again in the frame being run.
-func (w *Window) addRepaints(rs []Rect) {
+func (w *Window) addRepaints(rs []Rect, by []uintptr) {
 	if len(rs) == 0 {
 		return
 	}
 	w.repaintMu.Lock()
 	defer w.repaintMu.Unlock()
-	by := reflect.ValueOf(pointerTouched).Pointer()
-	for _, r := range rs {
+	for i, r := range rs {
 		if !r.Empty() {
-			w.addRepaintLocked(r.Grow(damageReach), by)
+			w.addRepaintLocked(r.Grow(damageReach), by[i])
 		}
 	}
 }
@@ -1023,8 +1023,8 @@ func (w *Window) pointerMoved(f *frameState, was Point, known bool, now Point) {
 	}
 }
 
-// paintSites caches paintSite by the widget's type.
-var paintSites sync.Map // reflect.Type -> uintptr
+// methodSites caches methodSite by type and method.
+var methodSites sync.Map // methodKey -> uintptr
 
 // paintSite is w's Paint method, which a report names as asking for where
 // w drew, for a move changed what it read of the pointer; else, for regions
@@ -1033,16 +1033,35 @@ func paintSite(w Widget) uintptr {
 	if w == nil {
 		return reflect.ValueOf(pointerRead).Pointer()
 	}
-	t := reflect.TypeOf(w)
-	if pc, ok := paintSites.Load(t); ok {
+	return methodSite(w, "Paint", pointerRead)
+}
+
+// handlerSite is h's HandlePointer method, which a report names as asking
+// for the region a pointer event reached it in; else pointerTouched.
+func handlerSite(h PointerHandler) uintptr {
+	if h == nil {
+		return reflect.ValueOf(pointerTouched).Pointer()
+	}
+	return methodSite(h, "HandlePointer", pointerTouched)
+}
+
+// methodSite is the method name of v's type, or else, func, kept by type.
+func methodSite(v any, name string, or func()) uintptr {
+	k := methodKey{reflect.TypeOf(v), name}
+	if pc, ok := methodSites.Load(k); ok {
 		return pc.(uintptr)
 	}
-	pc := reflect.ValueOf(pointerRead).Pointer()
-	if m, ok := t.MethodByName("Paint"); ok {
+	pc := reflect.ValueOf(or).Pointer()
+	if m, ok := k.t.MethodByName(name); ok {
 		pc = m.Func.Pointer()
 	}
-	paintSites.Store(t, pc)
+	methodSites.Store(k, pc)
 	return pc
+}
+
+type methodKey struct {
+	t    reflect.Type
+	name string
 }
 
 // mostRepaints is how many asked regions a frame keeps apart.

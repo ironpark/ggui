@@ -1429,12 +1429,12 @@ func TestStationaryPointerDragSkipsTouch(t *testing.T) {
 	in.takeTouched()
 	// Holding the button stationary without moving must not mark the region dirty.
 	in.dispatch(frameInput{pos: Pt(10, 10)})
-	if touched, _ := in.takeTouched(); len(touched) != 0 {
+	if touched, _, _ := in.takeTouched(); len(touched) != 0 {
 		t.Fatalf("stationary PointerDrag touched %v, want empty", touched)
 	}
 	// Moving while dragging marks the region dirty.
 	in.dispatch(frameInput{pos: Pt(12, 10)})
-	if touched, _ := in.takeTouched(); len(touched) != 1 {
+	if touched, _, _ := in.takeTouched(); len(touched) != 1 {
 		t.Fatalf("moving PointerDrag touched %v, want 1 rect", touched)
 	}
 }

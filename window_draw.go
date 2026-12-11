@@ -39,7 +39,7 @@ func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage
 	}
 	before := w.world().delivered
 	w.dispatchInput(f)
-	touched, placed := w.input.takeTouched()
+	touched, touchedBy, placed := w.input.takeTouched()
 	switch {
 	case w.world().delivered != before:
 		w.dirty.Or(uint32(dirtyInput))
@@ -48,7 +48,7 @@ func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage
 	default:
 		// What a pointer event reached is painted again, and what lies
 		// beside it left as it was, unless a signal was written too.
-		w.addRepaints(touched)
+		w.addRepaints(touched, touchedBy)
 	}
 	if moved && cf.pointerRead {
 		w.pointerMoved(cf, was, hadPointer, f.pos)

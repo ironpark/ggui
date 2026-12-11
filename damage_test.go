@@ -457,13 +457,13 @@ func TestDeliveredPointerEventsNoteTheirRegions(t *testing.T) {
 	var in inputState
 	r := &hitRegion{rect: Rct(Pt(10, 20), Sz(30, 40)), pointer: takesPointer{}}
 	in.deliver(r, PointerEvent{Kind: PointerEnter})
-	got, placed := in.takeTouched()
+	got, _, placed := in.takeTouched()
 	if !placed || len(got) != 1 || got[0] != r.rect {
 		t.Fatalf("touched %v, %v", got, placed)
 	}
 	r.space = &paintSpace{}
 	in.deliver(r, PointerEvent{Kind: PointerExit})
-	if _, placed := in.takeTouched(); placed {
+	if _, _, placed := in.takeTouched(); placed {
 		t.Fatal("a region under a transform was taken as placed")
 	}
 }
@@ -481,18 +481,33 @@ func TestAMoveIsNotedOnlyWhenThePointerMovedAndItWasClaimed(t *testing.T) {
 	r := &hitRegion{rect: Rct(Pt(0, 0), Sz(10, 10)), pointer: takesPointer{}}
 	in.moved = true
 	in.deliver(r, PointerEvent{Kind: PointerMove})
-	if got, _ := in.takeTouched(); len(got) != 1 {
+	if got, _, _ := in.takeTouched(); len(got) != 1 {
 		t.Fatalf("a claimed move after the pointer moved noted %v", got)
 	}
 	in.moved = false
 	in.deliver(r, PointerEvent{Kind: PointerMove})
-	if got, _ := in.takeTouched(); len(got) != 0 {
+	if got, _, _ := in.takeTouched(); len(got) != 0 {
 		t.Fatalf("a move of a pointer at rest noted %v", got)
 	}
 	in.moved = true
 	in.deliver(&hitRegion{rect: r.rect, pointer: passesPointer{}}, PointerEvent{Kind: PointerMove})
-	if got, _ := in.takeTouched(); len(got) != 0 {
+	if got, _, _ := in.takeTouched(); len(got) != 0 {
 		t.Fatalf("a move passed on noted %v", got)
+	}
+}
+
+// A region a claimed move reached is asked for by the handler that claimed
+// it, which a report names.
+func TestARegionAMoveReachedIsAskedForByItsHandler(t *testing.T) {
+	var in inputState
+	in.moved = true
+	in.deliver(&hitRegion{rect: Rct(Pt(0, 0), Sz(10, 10)), pointer: takesPointer{}}, PointerEvent{Kind: PointerMove})
+	_, by, _ := in.takeTouched()
+	if len(by) != 1 {
+		t.Fatalf("%d askers for one region", len(by))
+	}
+	if f, _ := runtime.CallersFrames(by).Next(); !strings.HasSuffix(f.Function, "takesPointer.HandlePointer") {
+		t.Fatalf("asked for by %s, want takesPointer.HandlePointer", f.Function)
 	}
 }
 
@@ -599,7 +614,7 @@ func TestAHoveredRegionAroundIsPaintedAgain(t *testing.T) {
 	var in inputState
 	paintFrame(&in, column(passes), Sz(100, 100))
 	in.dispatch(frameInput{pos: Pt(12, 12)})
-	got, _ := in.takeTouched()
+	got, _, _ := in.takeTouched()
 	want := []Rect{Rct(Pt(10, 10), Sz(10, 10)), Rct(Pt(5, 5), Sz(20, 20))}
 	for _, r := range want {
 		if !slices.Contains(got, r) {

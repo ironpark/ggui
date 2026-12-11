@@ -421,6 +421,7 @@ type inputState struct {
 	// were handed to since takeTouched; touchedUnplaced, that one was under
 	// a Transform or a shape clip, where it cannot be placed.
 	touched         []Rect
+	touchedBy       []uintptr // the HandlePointer of the handler behind each of touched
 	touchedUnplaced bool
 	// lastMove is where the last frame's move was, and moved whether this
 	// frame's is elsewhere; movedOnce, that there was one.
@@ -951,6 +952,7 @@ func (in *inputState) touch(r *hitRegion) {
 		in.touchedUnplaced = true
 	} else {
 		in.touched = append(in.touched, r.rect)
+		in.touchedBy = append(in.touchedBy, handlerSite(r.pointer))
 	}
 }
 
@@ -977,9 +979,10 @@ func (in *inputState) send(ev PointerEvent) *hitRegion {
 }
 
 // takeTouched returns the regions pointer events reached since the last
-// call, and false when one cannot be placed in the window.
-func (in *inputState) takeTouched() ([]Rect, bool) {
-	t, ok := in.touched, !in.touchedUnplaced
-	in.touched, in.touchedUnplaced = in.touched[:0], false
-	return t, ok
+// call, with the HandlePointer of the handler behind each, and false when
+// one cannot be placed in the window.
+func (in *inputState) takeTouched() ([]Rect, []uintptr, bool) {
+	t, by, ok := in.touched, in.touchedBy, !in.touchedUnplaced
+	in.touched, in.touchedBy, in.touchedUnplaced = in.touched[:0], in.touchedBy[:0], false
+	return t, by, ok
 }
