@@ -33,15 +33,46 @@ func chartSector(dst *ggui.Canvas, s sectorSpec, col color.Color, separator colo
 	var path ggui.Path
 	first := polarPoint(center, outer, start+outsideOffset)
 	path.MoveTo(first.X, first.Y)
-	arc := func(radius, a, b float64) {
-		steps := max(2, int(math.Ceil(math.Abs(b-a)/3)))
-		for i := 1; i <= steps; i++ {
-			p := polarPoint(center, radius, a+(b-a)*float64(i)/float64(steps))
+	// Approximate each circular arc with at most one cubic Bezier per quarter
+	// turn (within 0.03% of the true circle), avoiding dense polylines whose
+	// many tiny corners multiply StrokePath round-join vertices.
+	arc := func(radius, aDeg, bDeg float64) {
+		delta := (bDeg - aDeg) * math.Pi / 180
+		if math.Abs(delta) < 1e-9 || radius <= 0 {
+			p := polarPoint(center, radius, bDeg)
 			path.LineTo(p.X, p.Y)
+			return
+		}
+		n := max(1, int(math.Ceil(math.Abs(delta)/(math.Pi/2)-1e-9)))
+		step := delta / float64(n)
+		k := 4.0 / 3.0 * math.Tan(step/4.0) * radius
+		a0 := aDeg * math.Pi / 180
+		for range n {
+			a1 := a0 + step
+			x0, y0 := center.X+radius*math.Cos(a0), center.Y-radius*math.Sin(a0)
+			x1, y1 := center.X+radius*math.Cos(a1), center.Y-radius*math.Sin(a1)
+			path.CubicTo(
+				x0-k*math.Sin(a0), y0-k*math.Cos(a0),
+				x1+k*math.Sin(a1), y1+k*math.Cos(a1),
+				x1, y1,
+			)
+			a0 = a1
 		}
 	}
-	quad := func(control, end ggui.Point) { path.QuadTo(control.X, control.Y, end.X, end.Y) }
 	line := func(p ggui.Point) { path.LineTo(p.X, p.Y) }
+	if corner <= 0 {
+		arc(outer, start, end)
+		if inner > 0 {
+			line(polarPoint(center, inner, end))
+			arc(inner, end, start)
+		} else {
+			line(center)
+		}
+		path.Close()
+		chartDrawPath(dst, &path, col, separator, 2)
+		return
+	}
+	quad := func(control, end ggui.Point) { path.QuadTo(control.X, control.Y, end.X, end.Y) }
 	arc(outer, start+outsideOffset, end-outsideOffset)
 	quad(polarPoint(center, outer, end), polarPoint(center, outer-corner, end))
 	line(polarPoint(center, inner+corner, end))
