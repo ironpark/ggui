@@ -16,16 +16,19 @@ type touchInput struct {
 	pos             Point
 }
 
-func (t *touchInput) apply(f *frameInput, ids []ggwd.TouchID, position func(ggwd.TouchID) Point) {
+// apply makes the frame's pointer the primary finger's, and reports whether
+// it did: the frame's mouse presses and releases are then ignored, and down
+// and up hold the touch's.
+func (t *touchInput) apply(f *frameInput, ids []ggwd.TouchID, position func(ggwd.TouchID) Point) bool {
 	if !t.active && !t.waiting && len(ids) == 0 {
-		return
+		return false
 	}
 	// Ignore mouse edges while handling touch, including the release frame.
 	f.down, f.up = nil, nil
 	if t.waiting {
 		f.pos = t.pos
 		t.waiting = len(ids) != 0
-		return
+		return true
 	}
 	f.touch = true
 	if !t.active {
@@ -41,6 +44,7 @@ func (t *touchInput) apply(f *frameInput, ids []ggwd.TouchID, position func(ggwd
 		t.active, t.waiting = false, len(ids) != 0
 	}
 	f.pos = t.pos
+	return true
 }
 
 // panTouch lets a scroll region take over a touch once kinetics.Pan says
@@ -74,7 +78,7 @@ func (in *inputState) panTouch(f *frameInput) {
 	if in.touchPan.Panning {
 		// The original target has already been released. Never generate a tap.
 		ended := len(f.up) != 0
-		f.down, f.up = nil, nil
+		f.dropPointerEdges()
 		if ended {
 			in.touchMotion.Boost()
 			in.touchMotion.target = in.touchScroll

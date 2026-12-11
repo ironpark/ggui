@@ -30,6 +30,7 @@ type imeOwner struct{ t *TextInputWidget }
 // imeSession tells a new session where the caret is and the text around
 // it, which is the range a replacing commit replaces.
 func (t *TextInputWidget) imeSession() (caret image.Rectangle, before, after string) {
+	t.syncFromBinding()
 	lo, hi := t.ed.Selection()
 	t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 	return t.caretBounds, t.ed.Text[:lo], t.ed.Text[hi:]
@@ -53,8 +54,36 @@ func (t *TextInputWidget) rebaseIME() {
 	t.ime.Rebase(t.ed.Text[:lo], t.ed.Text[hi:])
 }
 
+// syncFromBinding takes in a write to the binding made earlier in the same
+// frame, which the binding's effect only reaches the editor with after the
+// frame's input: an OnSubmit that clears the field, followed in the frame by
+// the next syllable the input method commits, has that syllable land in the
+// cleared field rather than after the text submitted. The effect then finds
+// the editor holding the binding's value already and does nothing. It waits
+// while a composition shows: the write cancels that one, as the effect does.
+func (t *TextInputWidget) syncFromBinding() {
+	if t.composition != "" {
+		return
+	}
+	v := ggui.Untrack(t.value.Get)
+	if v == t.ed.Text {
+		return
+	}
+	atEnd := !t.ed.HasSelection() && t.ed.Caret == len(t.ed.Text) && (t.ed.Text != "" || t.Focused())
+	t.ed.SetText(v)
+	if atEnd {
+		t.ed.MoveTo(len(v), false)
+	}
+	t.freeScroll = false
+	ggui.Invalidate(t.env)
+	t.imeStart, t.imeEnd = 0, len(t.ed.Text)
+}
+
 // imeComposition shows preedit text at the caret; "" clears it.
 func (t *TextInputWidget) imeComposition(text string, caret int) {
+	if text != "" {
+		t.syncFromBinding()
+	}
 	// If a replaced-composition preedit (holding the replaced surrounding text
 	// selected in ed.Text) is cleared to empty by Backspace/unmark, delete the
 	// replaced span now so it does not reappear selected and desync offsets.
@@ -75,10 +104,23 @@ func (t *TextInputWidget) imeComposition(text string, caret int) {
 	}
 }
 
+// imeCancelComposition ends a composition without applying it, as an input
+// method that was cancelled or reset does: a composition that replaced
+// surrounding text leaves that text as it was, the selection holding it
+// collapsed to its end, where Escape leaves it.
+func (t *TextInputWidget) imeCancelComposition() {
+	if t.imeReplaced {
+		t.imeReplaced = false
+		t.ed.MoveTo(t.ed.Caret, false)
+	}
+	t.imeComposition("", 0)
+}
+
 // imeReplaceComposition selects the surrounding-text span replaced by a marked
 // composition so the preedit renders in place without mutating ed.Text or
 // firing reactive value writes until commit.
 func (t *TextInputWidget) imeReplaceComposition(before, text, after string, caret int) {
+	t.syncFromBinding()
 	start, end := t.ed.Snap(t.imeStart), t.ed.Snap(t.imeEnd)
 	if start > end {
 		start, end = end, start
@@ -114,6 +156,7 @@ func (t *TextInputWidget) imeReplaceComposition(before, text, after string, care
 
 // imeCommit inserts committed text in place of the selection.
 func (t *TextInputWidget) imeCommit(text string) {
+	t.syncFromBinding()
 	t.imeReplaced = false
 	t.ed.Replace(text)
 	t.commit()
@@ -123,6 +166,7 @@ func (t *TextInputWidget) imeCommit(text string) {
 // imeReplace applies a commit that rewrote the surrounding text the session
 // was given: before + text + after replace that whole range.
 func (t *TextInputWidget) imeReplace(before, text, after string) {
+	t.syncFromBinding()
 	t.imeReplaced = false
 	start, end := t.ed.Snap(t.imeStart), t.ed.Snap(t.imeEnd)
 	if start > end {

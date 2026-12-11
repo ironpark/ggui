@@ -1,10 +1,6 @@
 package ggui
 
-import (
-	"image"
-
-	"github.com/ironpark/ggui/internal/platform/ime"
-)
+import "image"
 
 // IME is a text widget's session with the platform's input method, through
 // which typing reaches it on every platform: composed, as Korean and
@@ -57,6 +53,12 @@ type IMEHandler struct {
 	// dismissing a virtual keyboard: the widget should give up the focus,
 	// since the next session would show the keyboard again.
 	End func()
+	// CancelComposition, when non-nil, ends the composition without
+	// applying it, as an input method that was cancelled or reset does,
+	// and as IME.Cancel does: a composition that replaced surrounding text
+	// (see ReplaceComposition) leaves that text as it was. When nil,
+	// Composition("", 0) is called instead.
+	CancelComposition func()
 }
 
 // NewIME starts the IME h serves: the one SetIME installed for the tree
@@ -87,62 +89,4 @@ func SetIME(fn func(IMEHandler) IME) (restore func()) {
 	prev := w.ime
 	w.ime = fn
 	return func() { w.ime = prev }
-}
-
-// platformIME drives ime.Composer, but only inside a running app:
-// the package panics when used before ggfx has chosen its backend.
-type platformIME struct {
-	ime.Composer
-	h IMEHandler
-}
-
-// newPlatformIME builds the platform's IME driver for h, after
-// examples/textinput in the Ebitengine repository.
-func newPlatformIME(h IMEHandler) *platformIME {
-	c := &platformIME{h: h}
-	c.OnNewSession = func() *ime.SessionOptions {
-		caret, before, after := h.Session()
-		return &ime.SessionOptions{CaretBounds: caret, TextBeforeCaret: before, TextAfterCaret: after}
-	}
-	c.OnComposition = func(comp *ime.Composition) {
-		start, _ := comp.SelectionRangeInBytes()
-		if comp.IsSurroundingTextReplaced() {
-			nb, na := comp.SurroundingText()
-			if h.ReplaceComposition != nil {
-				h.ReplaceComposition(nb, comp.Text(), na, start)
-				return
-			}
-			h.Replace(nb, "", na)
-		}
-		h.Composition(comp.Text(), start)
-	}
-	c.OnCommit = func(commit *ime.Commit) {
-		if before, after := commit.IsSurroundingTextReplaced(); before || after {
-			nb, na := commit.SurroundingText()
-			h.Replace(nb, commit.Text(), na)
-			return
-		}
-		h.Commit(commit.Text())
-	}
-	c.OnEndByUser = h.End
-	return c
-}
-
-func (c *platformIME) Rebase(before, after string) { ime.Rebase(&c.Composer, before, after) }
-
-func (c *platformIME) Update(caret image.Rectangle) (bool, error) {
-	ime.UpdateCaret(caret)
-	if !appRunning.Load() {
-		return false, nil
-	}
-	return c.Composer.Update()
-}
-
-// Typed commits text typed outside a running app, as under a Probe, where
-// there is no platform IME and typed text arrives as KeyText instead, as
-// it would without one. Inside one the IME delivers it.
-func (c *platformIME) Typed(text string) {
-	if !appRunning.Load() {
-		c.h.Commit(text)
-	}
 }

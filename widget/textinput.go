@@ -151,6 +151,7 @@ func TextInput(value ggui.Binding[string]) *TextInputWidget {
 		ReplaceComposition: func(before, text, after string, caret int) { o.t.imeReplaceComposition(before, text, after, caret) },
 		Commit:             func(text string) { o.t.imeCommit(text) },
 		Replace:            func(before, text, after string) { o.t.imeReplace(before, text, after) },
+		CancelComposition:  func() { o.t.imeCancelComposition() },
 		End:                func() { o.t.Interactive.Focused = false },
 	})
 	t.layout.Face = func() text.Face { return t.face(t.measureScale()) }

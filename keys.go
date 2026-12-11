@@ -150,46 +150,94 @@ func (h *ShortcutHandle) Chord() Chord { return h.chord }
 // after the widget, the bare-key shortcuts and a focus trap's Escape. A
 // ChordClaimer keeps its chords from all of them.
 
-// consumeBindings takes the keys that belong to the runtime rather than to a
-// widget -- Tab, registered shortcuts and the chords that fire before the
-// focused widget sees them -- and returns what is left for the widget. The
-// frame's slice belongs to the caller of dispatch, so a removal clones it.
-func (in *inputState) consumeBindings(keys []KeyboardKey, mods Mods) []KeyboardKey {
-	keys, _ = in.consumeBindingsWith(keys, nil, mods)
-	return keys
-}
-
-func (in *inputState) consumeBindingsWith(keys []KeyboardKey, keyIME []bool, mods Mods) ([]KeyboardKey, []bool) {
-	f := frameInput{keys: keys, keyIME: keyIME, mods: mods}
-	in.consumeBindingsFrame(&f)
-	return f.keys, f.keyIME
-}
-
-func (in *inputState) consumeBindingsFrame(f *frameInput) {
-	if len(f.keys) == 0 {
+// keyPress routes a key press, in the order the runtime's bindings and the
+// focused widget take it:
+//
+//   - an Escape ends an in-app drag;
+//   - a key the platform's input method consumed for the editor holding it
+//     goes no further: it made the composition or text the editor was just
+//     handed. Once focus has moved off that editor, as a Tab or a click
+//     earlier in the frame moves it, the key is a key again;
+//   - a chord the focused widget claims (ChordClaimer, asked before the
+//     widget sees the key) skips the bindings, the rest go to Tab's focus
+//     traversal, the within handlers of a press with a modifier, App.OnKey
+//     hooks, and the modified or exclusive shortcuts and painted chords;
+//   - the focused widget's HandleKey;
+//   - a key it neither claimed nor consumes (KeyConsumer, asked after it saw
+//     the key) goes to the within handlers of a bare press, then a bare
+//     Escape dismisses or leaves a focus trap, then the bare shortcuts.
+func (in *inputState) keyPress(ev *frameEvent) {
+	kev := KeyEvent{Kind: KeyPress, Key: ev.key, Mods: ev.mods}
+	if ev.key == KeyEscape && in.cancelAppDrag() {
 		return
 	}
-	// A chord the focused handler claims, or a key the platform IME already
-	// consumed, stays out of runtime bindings.
-	claimed := func(k KeyboardKey) bool { return in.claimedBy(KeyEvent{Kind: KeyPress, Key: k, Mods: f.mods}) != nil }
-	for i, k := range f.keys {
-		if k == KeyTab && !f.isKeyIME(i) && !claimed(KeyTab) {
-			f.deleteKeyAt(i)
-			in.moveFocus(xutil.Pick(f.mods.Shift, -1, 1))
-			break
+	var h KeyHandler
+	if cur := in.focusedRegion(); cur != nil {
+		h = cur.key
+	}
+	if ev.consumedByIME && in.ime.ownedBy(h) {
+		return
+	}
+	claimed := false
+	if c, ok := h.(ChordClaimer); ok {
+		claimed = c.ClaimsChord(kev)
+	}
+	if !claimed && in.beforeFocused(kev) {
+		return
+	}
+	if h == nil {
+		in.afterFocused(kev)
+		return
+	}
+	if in.withheld(h) {
+		return
+	}
+	h.HandleKey(kev)
+	if claimed || consumes(h, kev) {
+		return
+	}
+	in.afterFocused(kev)
+}
+
+// beforeFocused offers a key press no focused widget claims to what goes
+// before the widget, and reports whether one took it: Tab, which moves
+// focus, the within handlers of a press with a modifier, App.OnKey hooks,
+// and the modified or exclusive shortcuts and painted chords.
+func (in *inputState) beforeFocused(ev KeyEvent) bool {
+	if ev.Key == KeyTab {
+		in.moveFocus(xutil.Pick(ev.Mods.Shift, -1, 1))
+		return true
+	}
+	if modified(ev.Mods) && in.keysWithin() && in.offerKeyWithin(ev) {
+		return true
+	}
+	if len(in.shortcuts) > 0 && in.shortcut(ev.Key, ev.Mods) {
+		return true
+	}
+	return (len(in.chords) > 0 || len(in.painted) > 0) && in.runChords(ev.Key, ev.Mods, true)
+}
+
+// afterFocused runs what comes after the focused widget saw a key press it
+// neither claimed (via ChordClaimer) nor consumed (via KeyConsumer): the
+// within handlers around it, the trap's Escape and the bare-key shortcuts.
+func (in *inputState) afterFocused(ev KeyEvent) {
+	if !modified(ev.Mods) && in.keysWithin() && ev.Key != KeyTab && in.offerKeyWithin(ev) {
+		return
+	}
+	if ev.Key == KeyEscape && ev.Mods == (Mods{}) {
+		scope := in.activeScope()
+		for j := len(in.escapes) - 1; j >= 0; j-- {
+			if e := in.escapes[j]; scope == nil || e.scope == scope {
+				e.fn()
+				return
+			}
+		}
+		if scope != nil && scope.escape != nil {
+			scope.escape()
+			return
 		}
 	}
-	if modified(f.mods) && in.keysWithin() {
-		f.dropKeys(func(i int, k KeyboardKey) bool {
-			return k != KeyTab && !f.isKeyIME(i) && !claimed(k) && in.offerKeyWithin(KeyEvent{Kind: KeyPress, Key: k, Mods: f.mods})
-		})
-	}
-	if len(in.shortcuts) > 0 {
-		f.dropKeys(func(i int, k KeyboardKey) bool { return !f.isKeyIME(i) && !claimed(k) && in.shortcut(k, f.mods) })
-	}
-	if len(in.chords) > 0 || len(in.painted) > 0 {
-		f.dropKeys(func(i int, k KeyboardKey) bool { return !f.isKeyIME(i) && !claimed(k) && in.runChords(k, f.mods, true) })
-	}
+	in.runChords(ev.Key, ev.Mods, false)
 }
 
 // claimedBy returns the focused handler when it claims ev, else nil.
@@ -268,45 +316,6 @@ func (in *inputState) shortcut(k KeyboardKey, mods Mods) bool {
 		}
 	}
 	return false
-}
-
-// afterFocused runs what comes after the focused widget saw the keys: the
-// within handlers around it, the bare-key shortcuts and the trap's Escape,
-// for keys the widget neither claimed (via ChordClaimer) nor consumed (via
-// KeyConsumer).
-func (in *inputState) afterFocused(f frameInput, h KeyHandler, claimedMask uint64, claimedExtra []bool) {
-	within := !modified(f.mods) && in.keysWithin()
-	for i, k := range f.keys {
-		if (i < 64 && claimedMask&(1<<i) != 0) || (i < len(claimedExtra) && claimedExtra[i]) {
-			continue
-		}
-		ev := KeyEvent{Kind: KeyPress, Key: k, Mods: f.mods}
-		if h != nil && consumes(h, ev) {
-			continue
-		}
-		if within && k != KeyTab && in.offerKeyWithin(ev) {
-			continue
-		}
-		if k == KeyEscape && f.mods == (Mods{}) {
-			scope := in.activeScope()
-			dismissed := false
-			for j := len(in.escapes) - 1; j >= 0; j-- {
-				if e := in.escapes[j]; scope == nil || e.scope == scope {
-					e.fn()
-					dismissed = true
-					break
-				}
-			}
-			if dismissed {
-				continue
-			}
-			if scope != nil && scope.escape != nil {
-				scope.escape()
-				continue
-			}
-		}
-		in.runChords(k, f.mods, false)
-	}
 }
 
 // modified reports whether mods hold a modifier other than Shift: a chord

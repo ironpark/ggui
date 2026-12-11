@@ -4,7 +4,6 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui/internal/kinetics"
-	"github.com/ironpark/ggui/internal/platform/ime"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggwd"
 )
@@ -238,104 +237,176 @@ func (f *frameInput) scrolled() bool { return f.wheel != (Point{}) || f.wheelPx 
 
 // frameInput is everything the runtime read from the platform this frame.
 type frameInput struct {
-	touch   bool
-	pos     Point
-	down    []MouseButton
-	up      []MouseButton
-	wheel   Point         // a wheel's notches
-	wheelBy Point         // how far the platform scrolls for them, in logical pixels; zero where it did not say
-	wheelPx Point         // a precise scroll's logical pixels, a trackpad's
-	phase   ScrollPhase   // of the frame's scrolls, the lift outranking the rest
-	keys    []KeyboardKey // just pressed, plus repeats of held keys
-	// keyIME tracks, when populated by Window (same length as keys), whether
-	// the platform IME consumed keys[i]. When present, a TickHandler that
-	// handled IME events drops only the keys marked true rather than every
-	// key pressed in the same frame.
-	keyIME []bool
-	// imeSteps holds IME events that arrived after one or more unconsumed
-	// keys in the same frame, preserving exact chronological execution order
-	// between non-IME key presses (such as Backspace or Enter) and IME commits.
-	imeSteps []frameIMEStep
-	// released are the keys let go of, for a KeyReleaseHandler.
-	released []KeyboardKey
+	touch    bool
+	pos      Point
+	down     []MouseButton
+	up       []MouseButton
+	wheel    Point         // a wheel's notches
+	wheelBy  Point         // how far the platform scrolls for them, in logical pixels; zero where it did not say
+	wheelPx  Point         // a precise scroll's logical pixels, a trackpad's
+	phase    ScrollPhase   // of the frame's scrolls, the lift outranking the rest
+	keys     []KeyboardKey // just pressed, plus repeats of held keys
+	released []KeyboardKey // the keys let go of, for a KeyReleaseHandler
 	text     string
 	mods     Mods
 	drop     []DroppedFile // files dropped onto the window this frame
 	drag     bool          // files are being dragged over the window
 	dragAt   Point         // where, when drag is set
+
+	// events is the frame's discrete input -- presses and releases of the
+	// buttons and the keys, compositions and committed text -- in the order
+	// it arrived, each with where the pointer was and which modifiers were
+	// held as it happened. It is what dispatch runs; down, up, keys,
+	// released, text and mods above sum it up, for what looks at the frame
+	// as a whole: an Overlay, the input observers, the idle clock, touch.
+	// A frame made with the summary alone, as a Probe makes one, has its
+	// events made from it by normalizeFrameInput.
+	events []frameEvent
 }
 
-type frameIMEStep struct {
-	keysBefore int
-	events     []ggwd.Event
+// TextRange is a range of text around the caret, in UTF-8 byte offsets
+// relative to the caret, negative before it, as an input method that
+// replaces surrounding text reports it.
+type TextRange = ggwd.TextRange
+
+// frameEventKind says what a frameEvent is.
+type frameEventKind uint8
+
+const (
+	frameEventPointerDown frameEventKind = iota
+	frameEventPointerUp
+	frameEventKeyPress
+	frameEventKeyRelease
+	frameEventComposition
+	frameEventText
+)
+
+// frameEvent is one of a frame's discrete input events; see
+// frameInput.events.
+type frameEvent struct {
+	kind          frameEventKind
+	pos           Point       // where the pointer was, for a press or release of a button
+	button        MouseButton // which button
+	fromTouch     bool        // a press or release a touch made
+	key           KeyboardKey // which key, for a key's press or release
+	mods          Mods        // the modifiers held as it happened, the event's own included
+	consumedByIME bool        // the platform's input method consumed the key press
+	text          string      // the composition's text, or the text committed
+	start, end    int         // the selection within a composition's text, in bytes
+	done          bool        // the composition ended
+	replacement   *TextRange  // surrounding text the composition or the text replaces, nil for none
+	seq           uint64      // the platform's IME sequence number, 0 where it stamps none
 }
 
-func (f *frameInput) isKeyIME(i int) bool {
-	return len(f.keyIME) == len(f.keys) && f.keyIME[i]
+// keyboardEvent reports whether e is a key's or the input method's: one
+// that goes to the focused widget.
+func (e *frameEvent) keyboardEvent() bool { return e.kind >= frameEventKeyPress }
+
+// addKeyPress records a key press, with the modifiers m held.
+func (f *frameInput) addKeyPress(k KeyboardKey, m Mods, consumedByIME bool) {
+	f.keys = append(f.keys, k)
+	f.events = append(f.events, frameEvent{kind: frameEventKeyPress, key: k, mods: m, consumedByIME: consumedByIME})
 }
 
-func (f *frameInput) appendIMEStep(keysBefore int, ev ggwd.Event) {
-	if n := len(f.imeSteps); n > 0 && f.imeSteps[n-1].keysBefore == keysBefore {
-		f.imeSteps[n-1].events = append(f.imeSteps[n-1].events, ev)
+// addKeyRelease records a key let go of, with the modifiers m still held.
+func (f *frameInput) addKeyRelease(k KeyboardKey, m Mods) {
+	f.released = append(f.released, k)
+	f.events = append(f.events, frameEvent{kind: frameEventKeyRelease, key: k, mods: m})
+}
+
+// addButton records a button going down or up at pos.
+func (f *frameInput) addButton(b MouseButton, pressed bool, pos Point, m Mods) {
+	kind := frameEventPointerUp
+	if pressed {
+		kind = frameEventPointerDown
+		f.down = append(f.down, b)
+	} else {
+		f.up = append(f.up, b)
+	}
+	f.events = append(f.events, frameEvent{kind: kind, pos: pos, button: b, mods: m})
+}
+
+// composed reports whether the frame holds a composition event.
+func (f *frameInput) composed() bool {
+	for i := range f.events {
+		if f.events[i].kind == frameEventComposition {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeFrameInput makes the events of a frame given by its summary
+// alone, as a Probe gives one: the presses, the key presses, the text, the
+// key releases and the releases, in that order, at the frame's position
+// and with its modifiers.
+func normalizeFrameInput(f *frameInput) {
+	if f.events != nil {
 		return
 	}
-	f.imeSteps = append(f.imeSteps, frameIMEStep{keysBefore: keysBefore, events: []ggwd.Event{ev}})
+	n := len(f.down) + len(f.keys) + len(f.released) + len(f.up)
+	if f.text != "" {
+		n++
+	}
+	if n == 0 {
+		return
+	}
+	f.events = make([]frameEvent, 0, n)
+	for _, b := range f.down {
+		f.events = append(f.events, frameEvent{kind: frameEventPointerDown, pos: f.pos, button: b, mods: f.mods, fromTouch: f.touch})
+	}
+	for _, k := range f.keys {
+		f.events = append(f.events, frameEvent{kind: frameEventKeyPress, key: k, mods: f.mods})
+	}
+	if f.text != "" {
+		f.events = append(f.events, frameEvent{kind: frameEventText, text: f.text, mods: f.mods})
+	}
+	for _, k := range f.released {
+		f.events = append(f.events, frameEvent{kind: frameEventKeyRelease, key: k, mods: f.mods})
+	}
+	for _, b := range f.up {
+		f.events = append(f.events, frameEvent{kind: frameEventPointerUp, pos: f.pos, button: b, mods: f.mods, fromTouch: f.touch})
+	}
 }
 
-func (f *frameInput) deleteKeyAt(idx int) {
-	f.keys = slices.Delete(slices.Clone(f.keys), idx, idx+1)
-	if len(f.keyIME) > idx {
-		f.keyIME = slices.Delete(slices.Clone(f.keyIME), idx, idx+1)
-	}
-	for s := range f.imeSteps {
-		if f.imeSteps[s].keysBefore > idx {
-			f.imeSteps[s].keysBefore--
-		}
-	}
+// dropPointerEdges forgets the frame's presses and releases of buttons, as
+// a touch that pans makes no tap.
+func (f *frameInput) dropPointerEdges() {
+	f.down, f.up = nil, nil
+	f.events = withoutPointerEdges(f.events, false)
 }
 
-func (f *frameInput) dropKeys(drop func(i int, k KeyboardKey) bool) {
-	aligned := len(f.keyIME) == len(f.keys)
-	outK, outIME, copied := f.keys, f.keyIME, false
-	var stepsCopied bool
-	removedBefore := make([]int, len(f.imeSteps))
-	for i, k := range f.keys {
-		taken := drop(i, k)
-		if taken {
-			if !copied {
-				outK = slices.Clone(f.keys[:i])
-				if aligned {
-					outIME = slices.Clone(f.keyIME[:i])
-				}
-				copied = true
-			}
-			if len(f.imeSteps) > 0 {
-				if !stepsCopied {
-					f.imeSteps = slices.Clone(f.imeSteps)
-					stepsCopied = true
-				}
-				for s := range f.imeSteps {
-					if f.imeSteps[s].keysBefore > i {
-						removedBefore[s]++
-					}
-				}
-			}
-		} else if copied {
-			outK = append(outK, k)
-			if aligned {
-				outIME = append(outIME, f.keyIME[i])
-			}
+// touchEdges puts the presses and releases a touch made, which touchInput
+// left in down and up, in place of the mouse's: the touch's press goes
+// first, its release last.
+func (f *frameInput) touchEdges() {
+	events := make([]frameEvent, 0, len(f.events)+len(f.down)+len(f.up))
+	for _, b := range f.down {
+		events = append(events, frameEvent{kind: frameEventPointerDown, pos: f.pos, button: b, mods: f.mods, fromTouch: true})
+	}
+	events = append(events, withoutPointerEdges(f.events, true)...)
+	for _, b := range f.up {
+		events = append(events, frameEvent{kind: frameEventPointerUp, pos: f.pos, button: b, mods: f.mods, fromTouch: true})
+	}
+	f.events = events
+}
+
+// withoutPointerEdges returns events less the presses and releases of
+// buttons, or only less the mouse's when keepTouch is set, copying only once
+// one is dropped.
+func withoutPointerEdges(events []frameEvent, keepTouch bool) []frameEvent {
+	out, copied := events, false
+	for i := range events {
+		e := &events[i]
+		drop := (e.kind == frameEventPointerDown || e.kind == frameEventPointerUp) && !(keepTouch && e.fromTouch)
+		switch {
+		case drop && !copied:
+			out, copied = slices.Clone(events[:i]), true
+		case !drop && copied:
+			out = append(out, *e)
 		}
 	}
-	if copied {
-		f.keys = outK
-		if aligned {
-			f.keyIME = outIME
-		}
-		for s := range f.imeSteps {
-			f.imeSteps[s].keysBefore -= removedBefore[s]
-		}
-	}
+	return out
 }
 
 // inputState routes frameInput to the regions painted last frame. A pressed
@@ -405,6 +476,20 @@ type inputState struct {
 	drops        []func(DropEvent)     // Host.OnDrop handlers, for drops no region took
 	pendingFocus KeyHandler            // queued by RequestFocus during input dispatch
 
+	// ime ties the platform's input method to the focused widget.
+	ime imeRoute
+	// ticked is the focused handler whose tick ran last in this frame's
+	// dispatch, and tickConsumed what that tick returned: a TickHandler is
+	// ticked as the frame begins and again whenever focus moves to it in
+	// the middle of the frame's events.
+	ticked       KeyHandler
+	tickConsumed bool
+	// deferred are the events of the last frame that followed a
+	// RequestFocus whose target was still to be painted: the keys and text
+	// meant for it wait for the next frame rather than reach the widget
+	// focused before it.
+	deferred []frameEvent
+
 	// A focus trap: while regions of a scope exist, Tab cycles within them
 	// and an unconsumed Escape goes to the scope. trapStack remembers each
 	// active scope and where focus was when it appeared, so nested modals
@@ -418,36 +503,245 @@ type trapEntry struct {
 	ret   *hitRegion
 }
 
-// dispatch turns one frame's raw input into handler calls, in the order the
-// frame needs them: what is under the pointer is settled before a press can
-// use it, presses before releases, and the keyboard last, because moving
-// focus with Tab changes who the remaining keys belong to.
+// dispatch turns one frame's raw input into handler calls. What is under
+// the pointer is settled first, then the frame's discrete events run one by
+// one in the order they arrived -- presses and releases of the buttons and
+// the keys, compositions and committed text -- each with the modifiers held
+// as it happened, so that a click or a Tab that moves focus hands what
+// follows it, and only that, to the widget it moved focus to.
 func (in *inputState) dispatch(f frameInput) {
+	normalizeFrameInput(&f)
+	if len(in.deferred) > 0 {
+		f.events = append(in.deferred, f.events...)
+		in.deferred = nil
+	}
 	w := activeWorld()
 	prevMods := w.mods
 	w.mods = f.mods
 	defer func() { w.mods = prevMods }()
 	defer in.markBusyGroups()
+	in.ime.beginDispatch()
 	in.updateTrap()
 	in.notifyObservers(f)
 	in.updateHover(f)
 	in.updateCursor(f.pos)
 	in.updateDrag(f)
 	in.panTouch(&f)
-	in.dispatchPointer(f)
-	in.updateAppDrag(f)
-	if len(f.drop) > 0 {
-		in.dispatchDrop(f)
+	if len(f.down) > 0 {
+		in.unlatch() // a press ends a gesture
 	}
-	for i, k := range f.keys {
-		if k == KeyEscape && !f.isKeyIME(i) && in.cancelAppDrag() {
-			f.deleteKeyAt(i)
+	if in.pressed != nil && len(f.down) == 0 && len(f.up) == 0 {
+		if cur := in.findPointer(in.pressed); cur != nil {
+			in.deliver(cur, PointerEvent{Kind: PointerDrag, Pos: f.pos, Button: in.pressedBtn, Mods: f.mods})
+		}
+	}
+	// The focused widget's tick runs before the frame's events: it is where
+	// an editor takes the platform's input method, which the events then
+	// reach.
+	in.ticked, in.tickConsumed = nil, false
+	if cur := in.settleFocus(); cur != nil {
+		in.tick(cur)
+	}
+	last := -1
+	for i := range f.events {
+		if k := f.events[i].kind; k == frameEventPointerDown || k == frameEventPointerUp {
+			last = i
+		}
+	}
+	if last < 0 {
+		in.updateAppDrag(f)
+	}
+	for i := 0; i < len(f.events); i++ {
+		ev := &f.events[i]
+		w.mods = ev.mods
+		switch ev.kind {
+		case frameEventPointerDown:
+			in.pointerDown(ev)
+		case frameEventPointerUp:
+			in.pointerUp(ev)
+		case frameEventKeyPress:
+			in.keyPress(ev)
+		case frameEventKeyRelease:
+			in.keyRelease(ev)
+		case frameEventComposition, frameEventText:
+			if !mergedIntoText(f.events, i) {
+				in.imeEvent(ev, deletedByKey(f.events, i))
+			}
+		}
+		w.mods = f.mods
+		if i == last {
+			in.updateAppDrag(f)
+		}
+		if in.settleEvent() && slices.ContainsFunc(f.events[i+1:], func(e frameEvent) bool { return e.keyboardEvent() }) {
+			in.deferred = slices.Clone(f.events[i+1:])
 			break
 		}
 	}
-	in.consumeBindingsFrame(&f)
-	in.dispatchKeys(f)
+	in.dispatchWheel(f)
+	if len(f.drop) > 0 {
+		in.dispatchDrop(f)
+	}
 	in.applyPendingFocus()
+}
+
+// settleFocus finds the focused region in this frame's regions as the frame
+// begins, letting focus go when it is gone, and tells a widget rebuilt in
+// its place that it has the focus now.
+func (in *inputState) settleFocus() *hitRegion {
+	if in.focused == nil {
+		return nil
+	}
+	cur := in.findKeyRegion(in.focused)
+	if cur == nil {
+		in.setFocus(nil)
+		return nil
+	}
+	if prev := in.focused.key; !xutil.Same(prev, cur.key) {
+		// The tree was rebuilt: the region is the same, the widget new.
+		// An Adopter already took the old one's state over during paint;
+		// anything else is told it has focus now.
+		if _, ok := cur.key.(Adopter); !ok {
+			RepaintAll()
+			cur.key.HandleKey(KeyEvent{Kind: KeyFocus})
+		}
+	}
+	in.focused = in.focusSlot.keep(cur)
+	// A rebuild may have painted the focused widget under other regions.
+	in.updateFocusWithin(cur)
+	return cur
+}
+
+// focusedRegion returns the focused region of this frame's, or nil.
+func (in *inputState) focusedRegion() *hitRegion {
+	if in.focused == nil {
+		return nil
+	}
+	return in.findKeyRegion(in.focused)
+}
+
+// tick runs the focused region's tick, if its handler has one.
+func (in *inputState) tick(cur *hitRegion) {
+	in.ticked, in.tickConsumed = cur.key, false
+	if th, ok := cur.key.(TickHandler); ok {
+		in.tickConsumed = in.ime.tick(cur.key, th)
+	}
+}
+
+// withheld reports whether h, the focused handler, ticked this frame and
+// its tick reported the frame's input taken: an IME of its own, as SetIME
+// installs, took the keys and the text.
+func (in *inputState) withheld(h KeyHandler) bool {
+	return in.tickConsumed && xutil.Same(h, in.ticked)
+}
+
+// settleEvent runs after each of a frame's events: a RequestFocus the event
+// made moves focus at once when its target is painted, and a widget focus
+// moved to is ticked, so that it takes the input method before the next
+// event. It reports whether a RequestFocus waits for its target to be
+// painted.
+func (in *inputState) settleEvent() (awaiting bool) {
+	awaiting = in.applyPendingFocusNow()
+	switch cur := in.focusedRegion(); {
+	case cur == nil:
+		in.ticked, in.tickConsumed = nil, false
+	case !xutil.Same(cur.key, in.ticked):
+		in.tick(cur)
+	}
+	return awaiting
+}
+
+// mergedIntoText reports whether events[i] is the empty ending of a
+// composition the text that follows it commits: the text clears the
+// composition as it commits it, in one edit, which the ending would
+// otherwise have begun by dropping what the composition replaced.
+func mergedIntoText(events []frameEvent, i int) bool {
+	e := &events[i]
+	return e.kind == frameEventComposition && e.text == "" && e.done && e.replacement == nil &&
+		i+1 < len(events) && events[i+1].kind == frameEventText
+}
+
+// deletedByKey reports whether events[i] is the empty ending of a
+// composition that a deleting key the input method consumed made: the key
+// follows what it made in an ordered stream. Such an ending removes what
+// the composition replaced, where one with no such key, a cancel or a
+// reset, leaves it.
+func deletedByKey(events []frameEvent, i int) bool {
+	e := &events[i]
+	if e.kind != frameEventComposition || e.text != "" || !e.done || i+1 >= len(events) {
+		return false
+	}
+	next := &events[i+1]
+	return next.kind == frameEventKeyPress && next.consumedByIME && (next.key == KeyBackspace || next.key == KeyDelete)
+}
+
+// pointerDown sends a press: the first region to take one holds the press,
+// a press with the left button may pick up a drag, and focus moves to the
+// region under it.
+func (in *inputState) pointerDown(ev *frameEvent) {
+	pe := PointerEvent{Kind: PointerDown, Pos: ev.pos, Button: ev.button, Mods: ev.mods}
+	prevLeft := in.dispatchingLeftDown
+	prevStolen := in.pressStolen
+	in.dispatchingLeftDown = ev.button == MouseButtonLeft
+	in.pressStolen = false
+	pressed := in.send(pe)
+	stolen := in.pressStolen
+	in.dispatchingLeftDown = prevLeft
+	in.pressStolen = prevStolen
+	if !stolen && in.pressed == nil {
+		if ev.button == MouseButtonLeft {
+			in.pressDrag(ev.pos, pressed)
+		}
+		in.pressed, in.pressedBtn = keep(pressed), ev.button
+	}
+	in.setFocus(in.findKey(ev.pos))
+}
+
+// pointerUp sends a release: of the button pressed, to the region holding
+// the press, with a tap when it landed back inside it, and any other to the
+// region under the pointer.
+func (in *inputState) pointerUp(ev *frameEvent) {
+	pe := PointerEvent{Kind: PointerUp, Pos: ev.pos, Button: ev.button, Mods: ev.mods}
+	p := in.pressed
+	if p == nil || ev.button != in.pressedBtn {
+		in.send(pe)
+		return
+	}
+	if cur := in.findPointer(p); cur != nil {
+		in.deliver(cur, pe)
+		if cur.contains(ev.pos) {
+			in.deliver(cur, PointerEvent{Kind: PointerTap, Pos: ev.pos, Button: ev.button, Mods: ev.mods})
+		}
+	}
+	in.pressed = nil
+}
+
+// keyRelease tells the focused handler of a key let go of, when it asks to
+// be told; it is told even when its tick took the presses, so a key it saw
+// pressed is not left held.
+func (in *inputState) keyRelease(ev *frameEvent) {
+	if cur := in.focusedRegion(); cur != nil {
+		if rh, ok := cur.key.(KeyReleaseHandler); ok {
+			rh.HandleKeyRelease(KeyEvent{Kind: KeyRelease, Key: ev.key, Mods: ev.mods})
+		}
+	}
+}
+
+// imeEvent hands a composition or committed text to the focused widget:
+// to the IME it holds the platform's input method with, or, for text and a
+// widget holding none, as KeyText.
+func (in *inputState) imeEvent(ev *frameEvent, deleted bool) {
+	in.ime.noteSeq(ev.seq)
+	cur := in.focusedRegion()
+	if cur == nil {
+		return
+	}
+	if in.ime.ownedBy(cur.key) && in.ime.deliver(ev, deleted) {
+		return
+	}
+	if ev.kind != frameEventText || ev.text == "" || in.withheld(cur.key) {
+		return
+	}
+	cur.key.HandleKey(KeyEvent{Kind: KeyText, Text: ev.text})
 }
 
 // CurrentMods returns the modifier keys held during the input event currently
@@ -472,10 +766,12 @@ func MoveFocus(dir int) {
 }
 
 // RequestFocus asks the active window or probe to move keyboard focus to h.
-// Called inside an input handler, it runs after the pointer press finishes
-// routing so the press's own hit-test does not overwrite it; if h has not been
-// painted yet (for example, a control mounting in response to the event), the
-// request waits for the next paint pass.
+// Called inside an input handler, it runs after the event being handled
+// finishes routing, so a press's own hit-test does not overwrite it, and
+// before the frame's next event; if h has not been painted yet (for example,
+// a control mounting in response to the event), the request waits for the
+// next paint pass, and the keys and text that follow in the frame wait with
+// it rather than reach the widget focused before.
 func RequestFocus(h KeyHandler) {
 	if h == nil {
 		return
@@ -537,7 +833,7 @@ func (in *inputState) notifyObservers(f frameInput) {
 			continue
 		}
 		pointer := (len(f.down) > 0 || f.scrolled()) && observer.rect.Contains(f.pos)
-		keyboard := (len(f.keys) > 0 || f.text != "") && in.focused != nil && !observer.rect.Intersect(in.focused.rect).Empty()
+		keyboard := (len(f.keys) > 0 || f.text != "" || f.composed()) && in.focused != nil && !observer.rect.Intersect(in.focused.rect).Empty()
 		if pointer || keyboard {
 			observer.notify()
 		}
@@ -573,67 +869,6 @@ func (in *inputState) updateCursor(pos Point) {
 	}
 	if r := in.topmost(func(r *hitRegion) bool { return r.shaped && r.contains(pos) }); r != nil {
 		in.cursor = r.cursor
-	}
-}
-
-// dispatchPointer sends this frame's presses, drag, releases and wheel. The
-// region that took a press keeps the drag and the release wherever the
-// cursor goes, and gets a tap only if the release landed back inside it.
-func (in *inputState) dispatchPointer(f frameInput) {
-	in.dispatchPresses(f)
-	if in.pressed != nil && len(f.down) == 0 && len(f.up) == 0 {
-		if cur := in.findPointer(in.pressed); cur != nil {
-			in.deliver(cur, PointerEvent{Kind: PointerDrag, Pos: f.pos, Button: in.pressedBtn, Mods: f.mods})
-		}
-	}
-	in.dispatchReleases(f)
-	in.dispatchWheel(f)
-}
-
-// dispatchPresses sends this frame's presses: the first region to take one
-// holds the press, and a press with the left button may pick up a drag.
-func (in *inputState) dispatchPresses(f frameInput) {
-	if len(f.down) > 0 {
-		in.unlatch() // a press ends a gesture
-	}
-	for _, b := range f.down {
-		ev := PointerEvent{Kind: PointerDown, Pos: f.pos, Button: b, Mods: f.mods}
-		prevLeft := in.dispatchingLeftDown
-		prevStolen := in.pressStolen
-		in.dispatchingLeftDown = (b == MouseButtonLeft)
-		in.pressStolen = false
-		pressed := in.send(ev)
-		stolen := in.pressStolen
-		in.dispatchingLeftDown = prevLeft
-		in.pressStolen = prevStolen
-		if !stolen && in.pressed == nil {
-			if b == MouseButtonLeft {
-				in.pressDrag(f.pos, pressed)
-			}
-			in.pressed, in.pressedBtn = keep(pressed), b
-		}
-		in.setFocus(in.findKey(f.pos))
-	}
-}
-
-// dispatchReleases sends this frame's releases: the release of the button
-// pressed to the region holding the press, with a tap when it landed back
-// inside it, and any other to the region under the pointer.
-func (in *inputState) dispatchReleases(f frameInput) {
-	for _, b := range f.up {
-		ev := PointerEvent{Kind: PointerUp, Pos: f.pos, Button: b, Mods: f.mods}
-		p := in.pressed
-		if p == nil || b != in.pressedBtn {
-			in.send(ev)
-			continue
-		}
-		if cur := in.findPointer(p); cur != nil {
-			in.deliver(cur, ev)
-			if cur.contains(f.pos) {
-				in.deliver(cur, PointerEvent{Kind: PointerTap, Pos: f.pos, Button: b, Mods: f.mods})
-			}
-		}
-		in.pressed = nil
 	}
 }
 
@@ -673,198 +908,6 @@ func (in *inputState) sendScroll(ev PointerEvent) {
 	y.Scroll.X, y.scrollBy.X = 0, 0
 	in.sendGesture(x)
 	in.sendGesture(y)
-}
-
-// dispatchKeys hands the remaining keys and text to the focused widget, then
-// runs what the widget did not consume through afterFocused. A widget whose
-// tick handled the input this frame keeps the keys to itself.
-func (in *inputState) dispatchKeys(f frameInput) {
-	if in.focused == nil {
-		in.afterFocused(f, nil, 0, nil)
-		return
-	}
-	cur := in.findKeyRegion(in.focused)
-	if cur == nil {
-		in.setFocus(nil)
-		in.afterFocused(f, nil, 0, nil)
-		return
-	}
-	if prev := in.focused.key; !xutil.Same(prev, cur.key) {
-		// The tree was rebuilt: the region is the same, the widget new.
-		// An Adopter already took the old one's state over during paint;
-		// anything else is told it has focus now.
-		if _, ok := cur.key.(Adopter); !ok {
-			RepaintAll()
-			cur.key.HandleKey(KeyEvent{Kind: KeyFocus})
-		}
-	}
-	in.focused = in.focusSlot.keep(cur)
-	// A rebuild may have painted the focused widget under other regions.
-	in.updateFocusWithin(cur)
-	if len(f.imeSteps) > 0 {
-		in.dispatchSegmentedKeys(cur, f)
-		return
-	}
-	if th, ok := cur.key.(TickHandler); ok {
-		handled := th.HandleTick()
-		if len(f.keyIME) == len(f.keys) {
-			if handled {
-				f.text = ""
-			}
-			f.keys = filterNonIMEKeys(f.keys, f.keyIME)
-			if handled && len(f.keys) == 0 {
-				releaseKeys(cur.key, f)
-				return
-			}
-		} else if handled {
-			releaseKeys(cur.key, f)
-			return
-		}
-	}
-	// Snapshot which keys the focused ChordClaimer claims before HandleKey
-	// runs, so a claimed bare key or Escape never fires a post-focused
-	// shortcut, KeyWithin handler, or focus-trap escape as well.
-	var claimedMask uint64
-	var claimedExtra []bool
-	if c, ok := cur.key.(ChordClaimer); ok {
-		for i, k := range f.keys {
-			if c.ClaimsChord(KeyEvent{Kind: KeyPress, Key: k, Mods: f.mods}) {
-				if i < 64 {
-					claimedMask |= 1 << i
-				} else {
-					if claimedExtra == nil {
-						claimedExtra = make([]bool, len(f.keys))
-					}
-					claimedExtra[i] = true
-				}
-			}
-		}
-	}
-	for _, k := range f.keys {
-		cur.key.HandleKey(KeyEvent{Kind: KeyPress, Key: k, Mods: f.mods})
-	}
-	if f.text != "" {
-		cur.key.HandleKey(KeyEvent{Kind: KeyText, Text: f.text})
-	}
-	releaseKeys(cur.key, f)
-	in.afterFocused(f, cur.key, claimedMask, claimedExtra)
-}
-
-// dispatchSegmentedKeys interleaves IME ticks and non-IME key presses in exact
-// arrival order when a frame captured IME events after unconsumed keys.
-func (in *inputState) dispatchSegmentedKeys(cur *hitRegion, f frameInput) {
-	aligned := len(f.keyIME) == len(f.keys)
-	var dispatchedKeys []KeyboardKey
-	var claimedMask uint64
-	var claimedExtra []bool
-
-	runSegment := func(keys []KeyboardKey, keyIME []bool, segText string) {
-		if cur == nil {
-			return
-		}
-		if th, ok := cur.key.(TickHandler); ok {
-			handled := th.HandleTick()
-			if aligned {
-				if handled {
-					segText = ""
-				}
-				keys = filterNonIMEKeys(keys, keyIME)
-			} else if handled {
-				keys = nil
-				segText = ""
-			}
-		}
-		if segText != "" {
-			cur.key.HandleKey(KeyEvent{Kind: KeyText, Text: segText})
-		}
-		c, hasClaimer := cur.key.(ChordClaimer)
-		for _, k := range keys {
-			idx := len(dispatchedKeys)
-			dispatchedKeys = append(dispatchedKeys, k)
-			if hasClaimer && c.ClaimsChord(KeyEvent{Kind: KeyPress, Key: k, Mods: f.mods}) {
-				if idx < 64 {
-					claimedMask |= 1 << idx
-				} else {
-					if claimedExtra == nil {
-						claimedExtra = make([]bool, len(f.keys))
-					}
-					for len(claimedExtra) <= idx {
-						claimedExtra = append(claimedExtra, false)
-					}
-					claimedExtra[idx] = true
-				}
-			}
-			cur.key.HandleKey(KeyEvent{Kind: KeyPress, Key: k, Mods: f.mods})
-		}
-	}
-
-	firstCut := min(max(f.imeSteps[0].keysBefore, 0), len(f.keys))
-	var firstIME []bool
-	if aligned {
-		firstIME = f.keyIME[:firstCut]
-	}
-	runSegment(f.keys[:firstCut], firstIME, f.text)
-
-	for si, step := range f.imeSteps {
-		var segText string
-		for _, ev := range step.events {
-			if !ime.HandleEvent(ev) {
-				if te, ok := ev.(ggwd.TextEvent); ok {
-					segText += te.Text
-				}
-			}
-		}
-		if in.focused == nil {
-			cur = nil
-		} else if next := in.findKeyRegion(in.focused); next != nil {
-			cur = next
-			in.focused = in.focusSlot.keep(cur)
-		}
-		lo := min(max(step.keysBefore, 0), len(f.keys))
-		hi := len(f.keys)
-		if si+1 < len(f.imeSteps) {
-			hi = min(max(f.imeSteps[si+1].keysBefore, lo), len(f.keys))
-		}
-		var segIME []bool
-		if aligned {
-			segIME = f.keyIME[lo:hi]
-		}
-		runSegment(f.keys[lo:hi], segIME, segText)
-	}
-
-	var finalKey KeyHandler
-	if cur != nil {
-		finalKey = cur.key
-		releaseKeys(finalKey, f)
-	}
-	f.keys = dispatchedKeys
-	in.afterFocused(f, finalKey, claimedMask, claimedExtra)
-}
-
-// releaseKeys tells h of the keys let go of this frame, after the frame's
-// presses, when it asks to be told. They go to it even when its tick took
-// the presses, so a key it saw pressed is not left held.
-func releaseKeys(h KeyHandler, f frameInput) {
-	if rh, ok := h.(KeyReleaseHandler); ok {
-		for _, k := range f.released {
-			rh.HandleKeyRelease(KeyEvent{Kind: KeyRelease, Key: k, Mods: f.mods})
-		}
-	}
-}
-
-// filterNonIMEKeys returns keys less those marked true in keyIME, copying
-// only once one is dropped.
-func filterNonIMEKeys(keys []KeyboardKey, keyIME []bool) []KeyboardKey {
-	out, copied := keys, false
-	for i, k := range keys {
-		switch taken := keyIME[i]; {
-		case taken && !copied:
-			out, copied = slices.Clone(keys[:i]), true
-		case !taken && copied:
-			out = append(out, k)
-		}
-	}
-	return out
 }
 
 // deliver hands ev to r as handle does, noting where: a widget a pointer

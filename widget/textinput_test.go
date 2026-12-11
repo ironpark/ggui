@@ -2627,3 +2627,75 @@ func TestTextInputSubmitAndExternalClearResetIMESession(t *testing.T) {
 		t.Fatalf("Backspace to empty called Cancel %d times, want 0", f3.cancelled-cancelledBefore)
 	}
 }
+
+func TestTextInputReplaceCompositionAtomicUndoAndCancelPreservesText(t *testing.T) {
+	useFakeIME(t)
+	val := ggui.State("가ㅁ다")
+	var changes []string
+	w := TextInput(val).OnChange(func(s string) { changes = append(changes, s) })
+	w.ed.MoveTo(len("가ㅁ"), false)
+	w.imeSession()
+
+	// Replace "ㅁ" with marked "매", then commit "맥" -> 1 OnChange and 1 undo step.
+	w.imeReplaceComposition("가", "매", "다", len("매"))
+	w.imeCommit("맥")
+	w.imeComposition("", 0)
+	if got := val.Get(); got != "가맥다" {
+		t.Fatalf("after commit val = %q, want 가맥다", got)
+	}
+	if !slices.Equal(changes, []string{"가맥다"}) {
+		t.Fatalf("OnChange history = %v, want [가맥다]", changes)
+	}
+	// Single undo restores "가ㅁ다".
+	if !w.ed.Undo() {
+		t.Fatal("expected 1 undo step")
+	}
+	if w.ed.Text != "가ㅁ다" {
+		t.Fatalf("after 1 undo text = %q, want 가ㅁ다", w.ed.Text)
+	}
+	if w.ed.Undo() {
+		t.Fatalf("unexpected second undo step; text=%q", w.ed.Text)
+	}
+
+	// CancelComposition preserves original text and collapses selection.
+	val.Set("가나다")
+	w.ed.SetText("가나다")
+	w.ed.MoveTo(len("가나"), false)
+	w.imeSession()
+	w.imeReplaceComposition("가", "너", "다", len("너"))
+	w.imeCancelComposition()
+	if got := val.Get(); got != "가나다" {
+		t.Fatalf("after CancelComposition val = %q, want 가나다", got)
+	}
+	if w.ed.Text != "가나다" || w.ed.HasSelection() || w.composition != "" {
+		t.Fatalf("after CancelComposition text=%q sel=%d..%d comp=%q", w.ed.Text, w.ed.Anchor, w.ed.Caret, w.composition)
+	}
+}
+
+func TestTextInputSameFrameSubmitClearThenCommitSyncsBinding(t *testing.T) {
+	useFakeIME(t)
+	val := ggui.State("전송")
+	var submitted []string
+	w := TextInput(val).OnSubmit(func(s string) {
+		submitted = append(submitted, s)
+		val.Set("")
+	})
+	p := ggui.NewProbe(w, ggui.Sz(200, 40))
+	p.Click(ggui.Pt(10, 10))
+	// Simulate OnSubmit clearing the binding followed immediately by an IME commit
+	// before reactive.Observe has flushed.
+	w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyEnter})
+	w.imeCommit("나")
+	w.imeComposition("", 0)
+	p.Frame()
+
+	if !slices.Equal(submitted, []string{"전송"}) {
+		t.Fatalf("submitted = %v, want [전송]", submitted)
+	}
+	if got := val.Get(); got != "나" {
+		t.Fatalf("val = %q, want 나", got)
+	}
+	if got := w.EditingState().Text; got != "나" {
+		t.Fatalf("EditingState.Text = %q, want 나", got)
+	}
+}

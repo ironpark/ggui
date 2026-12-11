@@ -261,26 +261,35 @@ func (in *inputState) applyRevealRequests(f *frameState) {
 	f.revealRequests = f.revealRequests[:0]
 }
 
-func (in *inputState) applyPendingFocus() {
+// applyPendingFocus moves focus to the target of a RequestFocus made during
+// dispatch, when it is painted.
+func (in *inputState) applyPendingFocus() { in.applyPendingFocusNow() }
+
+// applyPendingFocusNow moves focus to the target of a RequestFocus made
+// during dispatch, when it is painted in the active focus scope, and
+// reports whether the target is still to be painted: the request then waits
+// for the paint (see applyFocusRequest).
+func (in *inputState) applyPendingFocusNow() (awaiting bool) {
 	h := in.pendingFocus
 	in.pendingFocus = nil
 	if h == nil {
-		return
+		return false
 	}
 	scope := in.activeScope()
 	for i := range in.regions {
 		r := &in.regions[i]
 		if xutil.Same(r.key, h) {
 			if scope != nil && r.scope != scope {
-				return
+				return false
 			}
 			in.focus(r, true)
 			if l := runningLoop(); l != nil {
 				l.canvas.fs().focusRequest = nil
 			}
-			return
+			return false
 		}
 	}
+	return true
 }
 
 func (in *inputState) applyFocusRequest(f *frameState) {
