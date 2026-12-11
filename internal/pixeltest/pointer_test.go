@@ -117,15 +117,16 @@ func TestAPointerFollowerDrawingPastItsBoundsPaintsWhole(t *testing.T) {
 	}
 }
 
-// A widget that reads the pointer under a Transform cannot be placed in the
-// window: a move paints the whole window.
-func TestAPointerReaderUnderATransformPaintsWhole(t *testing.T) {
+// A widget that reads the pointer under a Transform is placed in the window
+// where the Transform takes what it draws: a move paints it in part, as a
+// whole frame would.
+func TestAPointerReaderUnderATransformPaintsInPart(t *testing.T) {
 	frames := sameAsWholeAlong(t, ggui.Sz(260, 120), along(func() ggui.Widget {
 		return topLeft(widget.Row(widget.Transform(follower(ggui.Sz(100, 80), red)).Rotate(0.1), widget.Box().Size(100, 80).Fill(green)))
 	}, path(ggui.Pt(10, 10), ggui.Pt(90, 70), 8), nil))
 	for i, fr := range frames[:8] {
-		if fr.Painted != ggui.FrameWhole {
-			t.Fatalf("frame %d was painted %v, want whole: %v", i, fr.Painted, counts(frames))
+		if fr.Painted != ggui.FramePartial {
+			t.Fatalf("frame %d was painted %v, want partial: %v", i, fr.Painted, counts(frames))
 		}
 	}
 }

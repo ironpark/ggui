@@ -27,7 +27,7 @@ func (c *Canvas) Blur(r Rect, sigma float64, paint func(dst *Canvas)) {
 	}
 	reach := 3 * sigma
 	// What paint draws is smeared as far as reach past it.
-	c.fs().drew(r, reach)
+	c.drew(r, reach)
 	area := c.physical(r.Grow(reach)).Intersect(c.root().Image.Bounds())
 	if area.Empty() {
 		paint(c.into(nil))
@@ -68,7 +68,7 @@ func (c *Canvas) BackdropBlurRounded(r Rect, k Corners, sigma float64) {
 		// one that can needs none (see presentBackdrop).
 		c.fs().backdrop = true
 	}
-	c.fs().drew(r, 0)
+	c.drew(r, 0)
 	if !c.readable() {
 		return
 	}
@@ -194,7 +194,7 @@ func (c *Canvas) ShadowRounded(r Rect, k Corners, s ShadowStyle) {
 	}
 	// Seen or not, the shadow is where the widget painting draws, as far
 	// past r as it spreads and blurs.
-	c.fs().drew(Rct(r.Origin.Add(s.Offset), r.Size), max(s.Spread, 0)+max(s.Blur, 0)+1)
+	c.drew(Rct(r.Origin.Add(s.Offset), r.Size), max(s.Spread, 0)+max(s.Blur, 0)+1)
 	f, ok := c.shadowGeometry(r, k, s)
 	if !ok {
 		return
@@ -310,9 +310,6 @@ func (c *Canvas) Transform(m Affine, paint func(dst *Canvas)) {
 		paint(c.into(nil).enter(m, inverse, nil))
 		return
 	}
-	// The transformed subtree lands within m(area), which is where the
-	// widget painting draws: what it drew inside is in other coordinates.
-	c.fs().drew(m.Bounds(c.logicalRect(area)), 0)
 	c.layer(area, func(layer *Canvas) { paint(layer.enter(m, inverse, nil)) }, func(img *ggfx.Image) {
 		op := &ggfx.DrawImageOptions{Filter: ggfx.FilterLinear}
 		op.GeoM.Translate(float64(img.Bounds().Min.X), float64(img.Bounds().Min.Y))
@@ -323,19 +320,33 @@ func (c *Canvas) Transform(m Affine, paint func(dst *Canvas)) {
 
 // transformArea returns the part of a layer that m, the inverse of which is
 // given, takes onto what c can show, with a pixel to spare for filtering,
-// and false when none of it shows. Only that part is cleared, painted and
-// composited.
+// and false when none of it shows now. Only that part is cleared, painted
+// and composited.
+//
+// Outside a Transform, the part is the one the layout's clips give, not
+// the region a frame painted in part clips c to: ggfx snaps a quad's
+// corners to a third of a pixel (adjustDestinationPixel), so a turned or
+// scaled layer of another size lands a fraction of a pixel apart, and the
+// region would show it moved from what lies around it. The region's clip
+// cuts the composite all the same.
 func (c *Canvas) transformArea(inverse Affine) (image.Rectangle, bool) {
-	dest := Rct(Point{}, c.Size())
+	shown := Rct(Point{}, c.Size())
 	if c.clipped {
-		dest = c.clip
+		shown = c.clip
 	}
 	if c.Image != nil {
 		b := c.Image.Bounds()
-		dest = dest.Intersect(Rct(Pt(c.dp(float64(b.Min.X)), c.dp(float64(b.Min.Y))), Sz(c.dp(float64(b.Dx())), c.dp(float64(b.Dy())))))
+		shown = shown.Intersect(Rct(Pt(c.dp(float64(b.Min.X)), c.dp(float64(b.Min.Y))), Sz(c.dp(float64(b.Dx())), c.dp(float64(b.Dy())))))
 	}
-	if dest.Empty() {
+	if shown.Empty() {
 		return image.Rectangle{}, false
+	}
+	dest := shown
+	if c.space == nil || c.space.affine().IsIdentity() {
+		dest = Rct(Point{}, c.Size())
+		if lc, ok := c.enclosingLayoutClip(); ok {
+			dest = dest.Intersect(lc)
+		}
 	}
 	area := c.physical(inverse.Bounds(dest).Grow(c.dp(2)))
 	if window := c.root().Image; window != nil {

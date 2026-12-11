@@ -51,7 +51,8 @@ func TestAContainerOfATimedWidgetIsNotItselfMotion(t *testing.T) {
 	}
 }
 
-func TestMotionUnderATransformCannotBePlaced(t *testing.T) {
+// What moves under a Transform is placed where the Transform takes it.
+func TestMotionUnderATransformIsPlacedWhereItLands(t *testing.T) {
 	t.Parallel()
 	moved := FromFuncs(func(c Constraints, env Env) Size { return c.Constrain(Sz(50, 50)) }, func(dst *Canvas, r Rect) {
 		dst.Transform(Affine{}.Translate(5, 0), func(dst *Canvas) { dst.Paint(breathing(0), r) })
@@ -59,8 +60,49 @@ func TestMotionUnderATransformCannotBePlaced(t *testing.T) {
 	p := NewProbe(stack(moved), Sz(100, 100))
 	defer p.Close()
 	p.Frame()
+	f := p.canvas.fs()
+	if f.motionLost || len(f.motion) != 1 || f.motion[0].Origin.X != 5 {
+		t.Fatalf("motion %v, lost %v; want it 5 to the right", f.motion, f.motionLost)
+	}
+}
+
+// What a Transform moves far from the widget that holds it is painted only
+// when that widget is, which a frame painted in part skips when its Rect
+// misses the region: the region reaches to it.
+func TestMotionMovedFarUnderATransformReachesItsHolder(t *testing.T) {
+	t.Parallel()
+	moved := FromFuncs(func(c Constraints, env Env) Size { return c.Constrain(Sz(20, 20)) }, func(dst *Canvas, r Rect) {
+		dst.Transform(Affine{}.Translate(300, 200), func(dst *Canvas) { dst.Paint(breathing(0), r) })
+	})
+	p := NewProbe(stack(moved), Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+	f := p.canvas.fs()
+	if f.motionLost || len(f.motion) != 1 {
+		t.Fatalf("motion %v, lost %v", f.motion, f.motionLost)
+	}
+	m := f.motion[0]
+	if !m.Contains(Pt(305, 205)) || !m.Grow(damageReach).Overlaps(Rct(Point{}, Sz(20, 20))) {
+		t.Fatalf("motion %v; want where it lands, reaching the widget at the origin", m)
+	}
+}
+
+// A widget that reads the time, draws nothing and has no Rect gives a frame
+// nowhere to paint it: it is lost, and the frame after is painted whole, so
+// that it is painted again and goes on moving.
+func TestATimedWidgetWithNoRectThatDrawsNothingIsLost(t *testing.T) {
+	t.Parallel()
+	ticking := FromFuncs(func(c Constraints, env Env) Size { return c.Constrain(Sz(50, 50)) }, func(dst *Canvas, r Rect) {
+		dst.Paint(FromFuncs(nil, func(*Canvas, Rect) { Now() }), Rect{})
+	})
+	p := NewProbe(stack(ticking), Sz(100, 100))
+	defer p.Close()
+	p.Frame()
 	if f := p.canvas.fs(); !f.motionLost {
-		t.Fatalf("motion %v under a transform was placed", f.motion)
+		t.Fatalf("motion %v placed", f.motion)
+	}
+	if framestats.ReadReport().Lost["widgetFunc (empty)"] == 0 {
+		t.Fatalf("lost %v; want it named as empty", framestats.ReadReport().Lost)
 	}
 }
 

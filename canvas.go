@@ -691,12 +691,6 @@ func (c *Canvas) physical(r Rect) image.Rectangle {
 	)
 }
 
-// logicalRect is r, in physical pixels, in logical ones: physical's
-// inverse, for a part of the image that holds r.
-func (c *Canvas) logicalRect(r image.Rectangle) Rect {
-	return Rct(Pt(c.dp(float64(r.Min.X)), c.dp(float64(r.Min.Y))), Sz(c.dp(float64(r.Dx())), c.dp(float64(r.Dy()))))
-}
-
 // Clip returns a Canvas that draws only inside r and registers hit regions
 // only where they overlap r. Coordinates are unchanged, and clips nest.
 // The Canvas is the frame's: it is handed out again in a later frame, so

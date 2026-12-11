@@ -72,8 +72,8 @@ type inputView struct {
 	// it again. pointerAt are the bounds those widgets drew in, in the
 	// window, which the move paints in part, as it would a widget that read
 	// the time; pointerLost, that one read it where that cannot be told,
-	// under a Transform or outside any widget's Paint, and the move repaints
-	// the whole window.
+	// drawing nothing with no Rect, or outside any widget's Paint, and the
+	// move repaints the whole window.
 	pointerRead  bool
 	pointerLost  bool
 	pointerAt    []Rect

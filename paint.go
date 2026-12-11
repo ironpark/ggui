@@ -32,8 +32,8 @@ import (
 // drew past its Rect there shows up as the frame painted in part after it
 // finds the widget drawing past what it painted, and paints whole.
 func (c *Canvas) drewPath(path *Path, extra float64) {
-	if f := c.fs(); f.partial {
-		f.drew(path.Bounds(), extra)
+	if c.fs().partial {
+		c.drew(path.Bounds(), extra)
 	}
 }
 
@@ -45,7 +45,7 @@ func (c *Canvas) visiblePaintBounds(r Rect, extra float64) bool {
 		return false
 	}
 	// Seen or not, it is where the widget painting draws.
-	c.fs().drew(r, extra)
+	c.drew(r, extra)
 	return c.overlaps(r, extra)
 }
 

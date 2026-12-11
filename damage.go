@@ -50,14 +50,18 @@ const motionSlack = 4
 const mostMotionRegions = 6
 
 // paintScope is a widget being painted: its window Rect, the bounds its
-// subtree drew, and the clock's marks when it started and those its
-// children made.
+// subtree drew, in window coordinates whatever space it drew in, and the
+// clock's marks when it started and those its children made.
 type paintScope struct {
 	rect        Rect // the widget's Rect in window coordinates
 	bounds      Rect
 	start, kids uint64
-	placed      bool         // drawn in window coordinates, not under a Transform or a shape clip
-	pointer     bool         // it read the pointer in its own Paint
+	// skippable is set for a widget painted outside every Transform and
+	// shape clip: one a frame painted in part leaves out when its Rect
+	// misses the region painted (see skips). What is painted inside one is
+	// painted whenever the widget that opened it is.
+	skippable bool
+	pointer   bool         // it read the pointer in its own Paint
 	cur         regionCursor // the region cursor as the scope opened, restored as it closes
 }
 
@@ -67,8 +71,8 @@ type paintScope struct {
 // child), else the region the painting widget is inside.
 func (f *frameState) openScope(c *Canvas, r Rect, marks uint64) {
 	outer := f.scopeOuter(c, r)
-	placed := c.space == nil || c.space.affine().IsIdentity()
-	f.scopes = append(f.scopes, paintScope{rect: c.toWindow(r), bounds: r, start: marks, placed: placed, cur: f.cur})
+	rect := c.toWindow(r)
+	f.scopes = append(f.scopes, paintScope{rect: rect, bounds: rect, start: marks, skippable: c.space == nil, cur: f.cur})
 	f.cur.outer = outer
 	f.cur.at = outer
 }
@@ -95,16 +99,12 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 	}
 	total := marks - s.start
 	if total-s.kids > 0 {
-		if s.placed && !s.bounds.Empty() {
-			f.motion = append(f.motion, s.bounds)
+		if region, why := f.place(s); why == "" {
+			f.motion = append(f.motion, region)
 			f.movers = append(f.movers, widgetName(w))
 		} else {
 			f.motionLost = true
 			name := widgetName(w)
-			why := "transform"
-			if s.placed {
-				why = "empty"
-			}
 			framestats.Lost(name, why)
 			f.movers = append(f.movers, name+" (unplaced)")
 		}
@@ -115,31 +115,54 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 	if n := len(f.scopes); n > 0 {
 		p := &f.scopes[n-1]
 		p.kids += total
-		// Do not merge unplaced local bounds (from inside a Transform or
-		// shape clip) into a placed parent's window-coordinate bounds.
-		if s.placed || !p.placed {
-			p.bounds = p.bounds.Cover(s.bounds)
+		p.bounds = p.bounds.Cover(s.bounds)
+	}
+}
+
+// place returns the region a frame painted in part repaints s, a widget
+// that closed, in: where it drew. One inside a Transform or a shape clip
+// is painted only when the widget outside them that holds it is, which a
+// frame leaves out when its Rect misses the region (see skips): the region
+// then reaches to that widget's Rect. A widget that drew nothing and has
+// no Rect, or one with no such widget around it, cannot be placed; why
+// says which.
+func (f *frameState) place(s *paintScope) (region Rect, why string) {
+	if s.bounds.Empty() {
+		return Rect{}, "empty"
+	}
+	if s.skippable {
+		return s.bounds, ""
+	}
+	// The scope closed is popped: the stack holds those around it.
+	for i := len(f.scopes) - 1; i >= 0; i-- {
+		if o := f.scopes[i]; o.skippable {
+			if o.rect.Grow(damageReach).Overlaps(s.bounds.Grow(motionSlack)) {
+				return s.bounds, ""
+			}
+			return s.bounds.Cover(o.rect), ""
 		}
 	}
+	return Rect{}, "transform"
 }
 
 // notePointer keeps the bounds of s, a widget that read the pointer, for
 // a mouse move to paint again. A frame painted in part paints such a widget
 // where the last whole one did, and keeps it once.
 func (f *frameState) notePointer(s *paintScope) {
-	if !s.placed || s.bounds.Empty() {
+	at, why := f.place(s)
+	if why != "" {
 		f.pointerLost = true
 		return
 	}
-	f.spill(s.bounds)
+	f.spill(at)
 	switch {
-	case f.partial && slices.Contains(f.pointerAt, s.bounds):
+	case f.partial && slices.Contains(f.pointerAt, at):
 	case len(f.pointerAt) >= mostRepaints:
 		// Past so many, one that moves as it is painted in part, they are
 		// the one region around them all.
-		f.pointerAt = append(f.pointerAt[:0], shape.CoverRegions(f.pointerAt).Cover(s.bounds))
+		f.pointerAt = append(f.pointerAt[:0], shape.CoverRegions(f.pointerAt).Cover(at))
 	default:
-		f.pointerAt = append(f.pointerAt, s.bounds)
+		f.pointerAt = append(f.pointerAt, at)
 	}
 }
 
@@ -171,11 +194,14 @@ func (f *frameState) spill(bounds Rect) {
 	f.spilled = true
 }
 
-// drew adds r, with extra around it, to the bounds of the widget painting.
-func (f *frameState) drew(r Rect, extra float64) {
+// drew adds r, with extra around it, in c's coordinates, to the bounds of
+// the widget painting, which are the window's: what is drawn through a
+// Transform counts where it lands.
+func (c *Canvas) drew(r Rect, extra float64) {
+	f := c.fs()
 	if n := len(f.scopes); n > 0 && !r.Empty() {
 		s := &f.scopes[n-1]
-		s.bounds = s.bounds.Cover(r.Grow(extra))
+		s.bounds = s.bounds.Cover(c.toWindow(r.Grow(extra)))
 	}
 }
 
