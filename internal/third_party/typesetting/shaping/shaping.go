@@ -57,10 +57,9 @@ func clamp(val, low, high int) int {
 	return val
 }
 
-// Shape turns an input into an output.
-// [skipExtents] may be provided to avoid computing glyph extents,
-// which is not required for line wrapping, and sometimes expensive.
-func (t *HarfbuzzShaper) shape(input Input, skipExtents bool) Output {
+// shapeInto turns an input into an output, reusing dst's backing array when it
+// has enough capacity for the shaped glyphs.
+func (t *HarfbuzzShaper) shapeInto(input Input, skipExtents bool, dst []Glyph) Output {
 	// Prepare to shape the text.
 	if t.buf == nil {
 		t.buf = harfbuzz.NewBuffer()
@@ -118,7 +117,13 @@ func (t *HarfbuzzShaper) shape(input Input, skipExtents bool) Output {
 
 	// Convert the shaped text into an Output.
 	isVertical := input.Direction.IsVertical()
-	glyphs := make([]Glyph, len(t.buf.Info))
+	n := len(t.buf.Info)
+	var glyphs []Glyph
+	if cap(dst) >= n {
+		glyphs = dst[:n]
+	} else {
+		glyphs = make([]Glyph, n)
+	}
 	for i := range glyphs {
 		g := t.buf.Info[i].Glyph
 		glyphs[i] = Glyph{
@@ -180,11 +185,18 @@ func (t *HarfbuzzShaper) shape(input Input, skipExtents bool) Output {
 }
 
 // Shape turns an input into an output.
-func (t *HarfbuzzShaper) Shape(input Input) Output { return t.shape(input, false) }
+func (t *HarfbuzzShaper) Shape(input Input) Output { return t.shapeInto(input, false, nil) }
+
+// ShapeInto is like [Shape], reusing dst's backing array when its capacity is
+// sufficient for the shaped glyphs. The caller must consume or copy Output.Glyphs
+// before reusing dst.
+func (t *HarfbuzzShaper) ShapeInto(input Input, dst []Glyph) Output {
+	return t.shapeInto(input, false, dst)
+}
 
 // ShapeNoExtents is the same as [Shape], but do not query glyph extents,
 // making if more efficient when only advance is required.
-func (t *HarfbuzzShaper) ShapeNoExtents(input Input) Output { return t.shape(input, true) }
+func (t *HarfbuzzShaper) ShapeNoExtents(input Input) Output { return t.shapeInto(input, true, nil) }
 
 // countClusters tallies the number of runes and glyphs in each cluster
 // and updates the relevant fields on the provided glyph slice.

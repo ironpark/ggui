@@ -196,7 +196,7 @@ type goTextGlyphImageCacheKey struct {
 const glyphImageCachesSoftLimit = 16
 
 type glyphImageCacheEntry struct {
-	cache *cache[goTextGlyphImageCacheKey, *ggfx.Image]
+	cache *cache[goTextGlyphImageCacheKey, glyphImageSlot]
 
 	// atime is the last time when the cache was accessed.
 	atime int64
@@ -215,21 +215,15 @@ type glyphImageCaches struct {
 	mu sync.Mutex
 }
 
-func (c *glyphImageCaches) getOrCreate(face *GoTextFace, key goTextGlyphImageCacheKey, create func() (*ggfx.Image, bool)) *ggfx.Image {
-	return c.cacheForFace(face, currentTick()).getOrCreate(key, create)
-}
-
-func deallocateGlyphImage(img *ggfx.Image) {
-	if img != nil {
-		img.Deallocate()
-	}
+func (c *glyphImageCaches) getOrCreate(face *GoTextFace, key goTextGlyphImageCacheKey, create func() (glyphImageSlot, bool)) *ggfx.Image {
+	return c.cacheForFace(face, currentTick()).getOrCreate(key, create).img
 }
 
 // cacheForFace returns the cache for the size of the given face, creating it if necessary.
 // n is the current tick, which is the criterion of the staleness of the caches.
-func (c *glyphImageCaches) cacheForFace(face *GoTextFace, n int64) *cache[goTextGlyphImageCacheKey, *ggfx.Image] {
+func (c *glyphImageCaches) cacheForFace(face *GoTextFace, n int64) *cache[goTextGlyphImageCacheKey, glyphImageSlot] {
 	c.mu.Lock()
-	var evicted []*cache[goTextGlyphImageCacheKey, *ggfx.Image]
+	var evicted []*cache[goTextGlyphImageCacheKey, glyphImageSlot]
 
 	if e, ok := c.caches[face.Size]; ok {
 		e.atime = n
@@ -256,8 +250,9 @@ func (c *glyphImageCaches) cacheForFace(face *GoTextFace, n int64) *cache[goText
 	if c.caches == nil {
 		c.caches = map[float64]*glyphImageCacheEntry{}
 	}
-	gc := newCache[goTextGlyphImageCacheKey, *ggfx.Image](128 * glyphVariationCount(face))
-	gc.onEvict = deallocateGlyphImage
+	gc := newCache[goTextGlyphImageCacheKey, glyphImageSlot](128 * glyphVariationCount(face))
+	gc.onEvict = releaseGlyphSlot
+	gc.valid = glyphSlotValid
 	e := &glyphImageCacheEntry{
 		cache: gc,
 		atime: n,
@@ -476,6 +471,8 @@ type GoTextFaceSource struct {
 	bidiPara bidi.Paragraph
 
 	runes           []rune
+	outputsBuf      []shaping.Output
+	glyphsBuf       []shaping.Glyph
 	glyphDataCache  *cache[glyphDataCacheKey, font.GlyphData]
 	renderDataCache *cache[glyphRenderDataCacheKey, *glyphRenderData]
 	chunkPlanCache  *cache[chunkPlanKey, []chunk.Chunk]
@@ -870,8 +867,13 @@ func (g *GoTextFaceSource) outputCacheValue(text string, face *GoTextFace) *goTe
 	return g.outputCache.getOrCreate(key, func() (*goTextOutputCacheValue, bool) {
 		g.shapeMu.Lock()
 		defer g.shapeMu.Unlock()
+		runs := compactRuns(g.buildOutputs(text, face), float64ToFixed26_6(face.LetterSpacing))
+		clear(g.outputsBuf)
+		if cap(g.glyphsBuf) > 4096 {
+			g.glyphsBuf = nil
+		}
 		return &goTextOutputCacheValue{
-			runs: compactRuns(g.buildOutputs(text, face), float64ToFixed26_6(face.LetterSpacing)),
+			runs: runs,
 		}, true
 	})
 }
@@ -986,14 +988,29 @@ func (g *GoTextFaceSource) buildOutputs(text string, face *GoTextFace) []shaping
 		inputs = g.inputsBuf
 	}
 
-	outputs := make([]shaping.Output, len(inputs))
-	for i, input := range inputs {
-		out := g.shaper.Shape(input)
-		outputs[i] = out
-
+	g.outputsBuf = slices.Grow(g.outputsBuf[:0], len(inputs))[:len(inputs)]
+	if len(inputs) == 1 {
+		out := g.shaper.ShapeInto(inputs[0], g.glyphsBuf)
+		g.glyphsBuf = out.Glyphs
 		(shaping.Line{out}).AdjustBaselines()
+		g.outputsBuf[0] = out
+		return g.outputsBuf
 	}
-	return outputs
+	used := 0
+	for i, input := range inputs {
+		var dst []shaping.Glyph
+		if used < cap(g.glyphsBuf) {
+			dst = g.glyphsBuf[used:used:cap(g.glyphsBuf)]
+		}
+		out := g.shaper.ShapeInto(input, dst)
+		if n := len(out.Glyphs); n > 0 && used+n <= cap(g.glyphsBuf) && &out.Glyphs[0] == &g.glyphsBuf[:cap(g.glyphsBuf)][used] {
+			used += n
+			g.glyphsBuf = g.glyphsBuf[:used]
+		}
+		(shaping.Line{out}).AdjustBaselines()
+		g.outputsBuf[i] = out
+	}
+	return g.outputsBuf
 }
 
 // appendL2VisualOrder appends to dst[:0] a permutation of
@@ -1480,7 +1497,7 @@ func (g *GoTextFaceSource) scale(size float64) float64 {
 	return size / float64(g.f.Upem())
 }
 
-func (g *GoTextFaceSource) getOrCreateGlyphImage(goTextFace *GoTextFace, key goTextGlyphImageCacheKey, create func() (*ggfx.Image, bool)) *ggfx.Image {
+func (g *GoTextFaceSource) getOrCreateGlyphImage(goTextFace *GoTextFace, key goTextGlyphImageCacheKey, create func() (glyphImageSlot, bool)) *ggfx.Image {
 	return g.glyphImageCache.getOrCreate(goTextFace, key, create)
 }
 

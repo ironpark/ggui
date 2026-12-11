@@ -23,7 +23,6 @@ import (
 	"golang.org/x/image/math/fixed"
 	gvector "golang.org/x/image/vector"
 
-	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/vector"
 )
 
@@ -95,15 +94,16 @@ func newGlyphRasterizer(w, h int, segs []opentype.Segment, subpixelOffset fixed.
 	return rast
 }
 
-// segmentsToImage returns the outline's coverage as an alpha-only image:
-// white coverage, tinted by the ColorScale it is drawn with as a white RGBA
-// image would be, at a quarter of the bytes.
-func segmentsToImage(segs []opentype.Segment, subpixelOffset fixed.Point26_6, glyphBounds fixed.Rectangle26_6) *ggfx.Image {
+// segmentsToImageSlot returns the outline's coverage packed on the dedicated
+// alpha shelf atlas: white coverage, tinted by the ColorScale it is drawn with
+// as a white RGBA image would be, at a quarter of the bytes and without
+// per-glyph ggfx atlas images.
+func segmentsToImageSlot(segs []opentype.Segment, subpixelOffset fixed.Point26_6, glyphBounds fixed.Rectangle26_6) glyphImageSlot {
 	img, ok := rasterizeSegments(segs, subpixelOffset, glyphBounds, newPooledAlpha)
 	if !ok {
-		return nil
+		return glyphImageSlot{}
 	}
-	return uploadPooledAlpha(img)
+	return uploadPooledAlphaSlot(img)
 }
 
 // segmentsToRGBA is segmentsToImage on the CPU, as a white mask in an image

@@ -365,26 +365,26 @@ func (face *GoTextFace) glyphImage(args glyphImageArgs) *ggfx.Image {
 		variations: face.variationsString,
 	}
 	subpixelOffset := args.subpixelOffset
-	return face.Source.getOrCreateGlyphImage(face, key, func() (*ggfx.Image, bool) {
+	return face.Source.getOrCreateGlyphImage(face, key, func() (glyphImageSlot, bool) {
 		if bm := rd.bitmap(); bm != nil {
 			if !rd.colored() {
 				// A black-and-white strike is white coverage.
-				return ggfx.NewImageFromImageWithOptions(bm, glyphMaskOptions), true
+				return glyphImageSlot{img: ggfx.NewImageFromImageWithOptions(bm, glyphMaskOptions)}, true
 			}
-			return ggfx.NewImageFromImage(bm), true
+			return glyphImageSlot{img: ggfx.NewImageFromImage(bm)}, true
 		}
 		if svg := rd.svg(); svg != nil {
 			if img := svgToImage(svg, fixed26_6ToFloat64(rd.size), subpixelOffset, rd.bounds); img != nil {
-				return img, true
+				return glyphImageSlot{img: img}, true
 			}
 		}
 		if img := colrV0LayersToImage(rd.colrV0Layers(), subpixelOffset, rd.bounds); img != nil {
-			return img, true
+			return glyphImageSlot{img: img}, true
 		}
 		// The outline is the last resort, e.g. for an SVG glyph whose
 		// document cannot be rasterized.
-		img := segmentsToImage(rd.segments(), subpixelOffset, rd.bounds)
-		return img, img != nil
+		slot := segmentsToImageSlot(rd.segments(), subpixelOffset, rd.bounds)
+		return slot, slot.img != nil
 	})
 }
 

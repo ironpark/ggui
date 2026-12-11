@@ -76,8 +76,12 @@ type cache[Key comparable, Value any] struct {
 	own func(Key) Key
 
 	// onEvict, when set, is called outside c.m for each value removed from
-	// the cache during aging, LRU eviction, or clear.
+	// the cache during aging, LRU eviction, invalidation, or clear.
 	onEvict func(Value)
+
+	// valid, when set, reports whether a cached value is still usable.
+	// An invalid entry is treated as a miss, removed, and passed to onEvict.
+	valid func(Value) bool
 
 	m sync.Mutex
 }
@@ -101,19 +105,23 @@ func (c *cache[Key, Value]) getOrCreate(key Key, create func() (Value, bool)) Va
 
 	e, ok := c.values[key]
 	if ok {
-		e.atime = n
-		if n-c.swept >= sweepEvery {
-			evicted = c.sweepAgedLocked(n, evicted)
-		}
-		val := e.value
-		onEvict := c.onEvict
-		c.m.Unlock()
-		if onEvict != nil {
-			for _, v := range evicted {
-				onEvict(v)
+		if c.valid == nil || c.valid(e.value) {
+			e.atime = n
+			if n-c.swept >= sweepEvery {
+				evicted = c.sweepAgedLocked(n, evicted)
 			}
+			val := e.value
+			onEvict := c.onEvict
+			c.m.Unlock()
+			if onEvict != nil {
+				for _, v := range evicted {
+					onEvict(v)
+				}
+			}
+			return val
 		}
-		return val
+		evicted = append(evicted, e.value)
+		delete(c.values, key)
 	}
 
 	if c.values == nil {

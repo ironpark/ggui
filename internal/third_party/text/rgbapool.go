@@ -102,14 +102,14 @@ func newPooledAlpha(w, h int) *image.Alpha {
 // white coverage, which an alpha image draws as.
 var glyphMaskOptions = &ggfx.NewImageFromImageOptions{Format: ggfx.PixelFormatAlpha}
 
-// uploadPooledAlpha returns an alpha-only image of img, made by
-// newPooledAlpha, and returns img to the pool; nil for nil.
-func uploadPooledAlpha(img *image.Alpha) *ggfx.Image {
+// uploadPooledAlphaSlot packs an alpha-only glyph image (made by
+// newPooledAlpha) onto the dedicated shelf atlas and returns img to the pool.
+func uploadPooledAlphaSlot(img *image.Alpha) glyphImageSlot {
 	if img == nil {
-		return nil
+		return glyphImageSlot{}
 	}
 	defer releasePooledAlpha(img)
-	return ggfx.NewImageFromImageWithOptions(img, glyphMaskOptions)
+	return theAlphaGlyphAtlas.upload(img)
 }
 
 // releasePooledAlpha returns an image obtained from newPooledAlpha to the

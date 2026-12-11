@@ -42,8 +42,8 @@ func BenchmarkOutlineGlyphImage(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				for _, rd := range rds {
-					if img := segmentsToImage(rd.segments(), off, rd.bounds); img != nil {
-						img.Deallocate()
+					if slot := segmentsToImageSlot(rd.segments(), off, rd.bounds); slot.img != nil {
+						releaseGlyphSlot(slot)
 					}
 				}
 			}

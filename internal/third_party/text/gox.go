@@ -47,7 +47,7 @@ type goXFaceGlyphImageCacheKey struct {
 type GoXFace struct {
 	f *faceWithCache
 
-	glyphImageCache *cache[goXFaceGlyphImageCacheKey, *ggfx.Image]
+	glyphImageCache *cache[goXFaceGlyphImageCacheKey, glyphImageSlot]
 
 	cachedMetrics Metrics
 
@@ -65,8 +65,9 @@ func NewGoXFace(face font.Face) *GoXFace {
 	}
 	// Set addr as early as possible. This is necessary for glyphVariationCount.
 	g.addr = g
-	g.glyphImageCache = newCache[goXFaceGlyphImageCacheKey, *ggfx.Image](128 * glyphVariationCount(g))
-	g.glyphImageCache.onEvict = deallocateGlyphImage
+	g.glyphImageCache = newCache[goXFaceGlyphImageCacheKey, glyphImageSlot](128 * glyphVariationCount(g))
+	g.glyphImageCache.onEvict = releaseGlyphSlot
+	g.glyphImageCache.valid = glyphSlotValid
 	g.originXCache = newCache[string, []fixed.Int26_6](512)
 	g.originXCache.own = strings.Clone
 	return g
@@ -260,11 +261,11 @@ func (face *GoXFace) glyphImage(args glyphImageArgs) *ggfx.Image {
 		rune:    args.rune,
 		xoffset: args.subpixelOffset.X,
 	}
-	return face.glyphImageCache.getOrCreate(key, func() (*ggfx.Image, bool) {
+	return face.glyphImageCache.getOrCreate(key, func() (glyphImageSlot, bool) {
 		b, _, _ := face.f.GlyphBounds(args.rune)
-		img := face.glyphImageImpl(args.rune, args.subpixelOffset, b)
-		return img, img != nil
-	})
+		slot := face.glyphImageSlotImpl(args.rune, args.subpixelOffset, b)
+		return slot, slot.img != nil
+	}).img
 }
 
 // glyphPixels implements glyphImager.
@@ -319,13 +320,13 @@ func goXGlyphImageInfo(face *GoXFace, r rune, origin fixed.Point26_6, granularit
 	return
 }
 
-func (g *GoXFace) glyphImageImpl(r rune, subpixelOffset fixed.Point26_6, glyphBounds fixed.Rectangle26_6) *ggfx.Image {
+func (g *GoXFace) glyphImageSlotImpl(r rune, subpixelOffset fixed.Point26_6, glyphBounds fixed.Rectangle26_6) glyphImageSlot {
 	// A GoXFace glyph is white coverage: alpha-only, as an outline glyph.
 	img, ok := drawGoXGlyph(g, r, subpixelOffset, glyphBounds, newPooledAlpha)
 	if !ok {
-		return nil
+		return glyphImageSlot{}
 	}
-	return uploadPooledAlpha(img)
+	return uploadPooledAlphaSlot(img)
 }
 
 // glyphRGBA is glyphImageImpl on the CPU, as a white mask in an image alloc
