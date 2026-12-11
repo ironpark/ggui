@@ -48,6 +48,9 @@ type ComponentWidget struct {
 	// a ggui_debug build where the Reactive or View was made.
 	builds int
 	origin string
+	// made is the call to Reactive, which a report names for the layout
+	// a rebuild asks for.
+	made callStack
 }
 
 // Component runs setup once when mounted. Reads in setup are untracked;
@@ -73,12 +76,13 @@ func Component(setup func() Widget) *ComponentWidget {
 // change, this subtree rebuilds and the parent does not. Use it to keep a
 // parent's Builder static so the components it holds survive.
 func Reactive[W Widget](build func() W) *ComponentWidget {
-	c := &ComponentWidget{origin: reactive.Origin()}
+	c := &ComponentWidget{origin: reactive.Origin(), made: callerStack()}
 	b := newBoundary()
 	reactive.Observe(func() {
 		c.builds++
 		c.child = normalizeChild(b.build(func() Widget { return build() }), c.origin)
 		c.cw.child = c.child
+		defer naming(&c.made)()
 		c.cw.invalidate()
 	})
 	return c

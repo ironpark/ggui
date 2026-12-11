@@ -722,3 +722,25 @@ func TestPartialAbortPreservesRetainedAndSemanticsNotSkipped(t *testing.T) {
 		t.Fatal("timeRead() shadowed dirtyCallback in wantsFrame")
 	}
 }
+
+// makeReactive makes a Reactive that reads src, from a site of its own.
+func makeReactive(src Readable[int]) *ComponentWidget {
+	return Reactive(func() Widget { src.Get(); return sized(1, 1) })
+}
+
+// The layout a Reactive's rebuild asks for is counted where the Reactive
+// was made, not in the effect that rebuilds it.
+func TestARebuildsLayoutIsAskedForWhereItsReactiveWasMade(t *testing.T) {
+	src := State(0)
+	dispose := Root(func() { makeReactive(src) })
+	defer dispose()
+	reactive.Flush()
+	var got uintptr
+	reactive.WatchFree(func() { got = freeWriter() })
+	defer reactive.WatchFree(nil)
+	src.Set(1)
+	reactive.Flush()
+	if f, _ := runtime.CallersFrames([]uintptr{got}).Next(); !strings.HasSuffix(f.Function, ".makeReactive") {
+		t.Fatalf("asked for by %q, want makeReactive", f.Function)
+	}
+}

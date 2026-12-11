@@ -472,6 +472,9 @@ func (l *frameLoop) endFrameFree(contained, refused bool) {
 // freeWriter returns the call site that wrote, past the reactive package
 // and ggui's state types.
 func freeWriter() uintptr {
+	if s := activeWorld().naming; s != nil {
+		return s.outside()
+	}
 	var pcs [16]uintptr
 	n := runtime.Callers(3, pcs[:])
 	frames := runtime.CallersFrames(pcs[:n])
@@ -489,6 +492,16 @@ func freeWriter() uintptr {
 			return last
 		}
 	}
+}
+
+// naming has what writes or asks for a layout until the returned function
+// runs counted where s says, as a rebuild is where its Reactive was made
+// rather than in the effect that runs it.
+func naming(s *callStack) func() {
+	w := activeWorld()
+	was := w.naming
+	w.naming = s
+	return func() { w.naming = was }
 }
 
 // takeContained returns the regions noted since the last frame.

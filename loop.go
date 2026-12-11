@@ -742,8 +742,11 @@ type world struct {
 	parent  *world       // nil for a Base's own
 	appPost func(func()) // posts to an open window of the App owning this runtime, if any
 
-	anims  animator
-	frame  frameClock
+	anims animator
+	frame frameClock
+	// naming, while set, is where what is written or laid out is counted
+	// as asked for; see naming.
+	naming *callStack
 	timers []*clockTimer // what Debounced waits for; see fireTimers
 	busy   map[any]bool  // see inputState.markBusyGroups
 	// delivered counts the events handed to this world's widgets; see
