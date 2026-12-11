@@ -2703,62 +2703,13 @@ func TestTextInputSameFrameSubmitClearThenCommitSyncsBinding(t *testing.T) {
 	}
 }
 
-// §7.1 #5: Virtual document replacement across non-empty forward/backward selections,
-// multibyte Hangul/emoji floor/ceil snapping, CRLF boundaries, and preedit caret clamping.
-func TestTextInputResolveVirtualReplacementAndPreeditClamping(t *testing.T) {
+// §5.1: Invalid preedit caret clamping (< 0, > len, mid-rune, mid-CRLF).
+func TestTextInputPreeditCaretClamping(t *testing.T) {
 	useFakeIME(t)
-
-	// 1. Forward selection ab[XY]cd + {+1, +2} -> prefix="abc", suffix="" -> "abcZ".
-	val := ggui.State("abXYcd")
+	val := ggui.State("hi")
 	w := TextInput(val)
 	w.ed.MoveTo(2, false)
-	w.ed.MoveTo(4, true)
-	prefix, suffix := w.resolveVirtualReplacement(&ggui.TextRange{Start: 1, End: 2})
-	if got := prefix + "Z" + suffix; got != "abcZ" {
-		t.Fatalf("forward selection ab[XY]cd + {+1,+2} = %q, want abcZ", got)
-	}
 
-	// 2. Backward selection ab[XY]cd (anchor=4, caret=2) + {+1, +2} -> same "abcZ".
-	w.ed.MoveTo(4, false)
-	w.ed.MoveTo(2, true)
-	prefix, suffix = w.resolveVirtualReplacement(&ggui.TextRange{Start: 1, End: 2})
-	if got := prefix + "Z" + suffix; got != "abcZ" {
-		t.Fatalf("backward selection ab[XY]cd + {+1,+2} = %q, want abcZ", got)
-	}
-
-	// 3. Replacement before non-empty selection: "가나[XY]다" + {-6, -3} replaces "가".
-	w.ed.SetText("가나XY다")
-	w.ed.MoveTo(len("가나"), false)
-	w.ed.MoveTo(len("가나XY"), true)
-	prefix, suffix = w.resolveVirtualReplacement(&ggui.TextRange{Start: -6, End: -3})
-	if got := prefix + "라" + suffix; got != "라나다" {
-		t.Fatalf("before selection {-6,-3} = %q, want 라나다", got)
-	}
-
-	// 4. Hangul 3-byte & 4-byte emoji mid-rune offsets snap floor for Start, ceil for End.
-	w.ed.SetText("가😀")
-	w.ed.MoveTo(0, false)
-	prefix, suffix = w.resolveVirtualReplacement(&ggui.TextRange{Start: 1, End: 2})
-	if prefix != "" || suffix != "😀" {
-		t.Fatalf("Hangul mid-rune [1,2) -> prefix=%q suffix=%q, want '' / '😀'", prefix, suffix)
-	}
-	prefix, suffix = w.resolveVirtualReplacement(&ggui.TextRange{Start: 4, End: 5})
-	if prefix != "가" || suffix != "" {
-		t.Fatalf("Emoji mid-rune [4,5) -> prefix=%q suffix=%q, want '가' / ''", prefix, suffix)
-	}
-
-	// 5. CRLF boundary snapping: splitting \r\n expands to cover the whole \r\n pair.
-	w.ed.SetText("a\r\nb")
-	w.ed.MoveTo(len("a\r\nb"), false)
-	prefix, suffix = w.resolveVirtualReplacement(&ggui.TextRange{Start: -2, End: -1})
-	if prefix != "a" || suffix != "b" {
-		t.Fatalf("CRLF [-2,-1) -> prefix=%q suffix=%q, want 'a' / 'b'", prefix, suffix)
-	}
-
-	// 6. Invalid preedit caret clamping (< 0, > len, mid-rune, mid-CRLF).
-	val.Set("hi")
-	w.ed.SetText("hi")
-	w.ed.MoveTo(2, false)
 	w.imeComposition("가", -5)
 	if w.compCaret != 0 {
 		t.Fatalf("negative compCaret = %d, want 0", w.compCaret)
@@ -2871,5 +2822,16 @@ func TestTextInputAppOriginContextPushAudit(t *testing.T) {
 	newW2.Adopt(newW)
 	if len(f4.rebased) != rebasedBefore {
 		t.Fatalf("Adopt while unfocused called Rebase %d times, want 0", len(f4.rebased)-rebasedBefore)
+	}
+	// Changed text while focused calls Rebase once with the updated surrounding text.
+	newW2.Interactive.Focused = true
+	val4.Set("updated")
+	newW3 := TextInput(val4)
+	newW3.Adopt(newW2)
+	if len(f4.rebased) != rebasedBefore+1 {
+		t.Fatalf("Adopt while focused with changed text called Rebase %d times, want 1", len(f4.rebased)-rebasedBefore)
+	}
+	if last := f4.rebased[len(f4.rebased)-1]; last != [2]string{"upda", "ted"} {
+		t.Fatalf("Adopt focused rebase = %v, want [upda ted]", last)
 	}
 }

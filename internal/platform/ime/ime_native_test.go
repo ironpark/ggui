@@ -469,35 +469,116 @@ func TestDriverReplacedTextMismatchGuard(t *testing.T) {
 			t.Fatalf("mismatched empty composition deleted wrong rune: text = %q, want 가", ed.text)
 		}
 	})
+
+	t.Run("mismatched empty Text while imeReplaced active preserves original text", func(t *testing.T) {
+		target := &fakeTarget{}
+		win := NewWindow(target)
+		ed := &fakeEditor{text: "가나다", caret: len("가나"), selAnchor: len("가나")}
+		drv := NewDriver(ed.handler())
+		drv.Update(win, image.Rect(0, 0, 1, 16))
+
+		// Enter replaced composition selecting "나".
+		drv.Composition(Composition{
+			Text:        "너",
+			Start:       len("너"),
+			End:         len("너"),
+			Replacement: &ggwd.TextRange{Start: -len("나"), End: 0},
+			Seq:         1,
+		})
+		// Empty Text with mismatched ReplacedText must cancelLocal, preserving "가나다".
+		drv.Text(Text{
+			Text:         "",
+			Replacement:  &ggwd.TextRange{Start: -len("나"), End: 0},
+			ReplacedText: "마",
+			Seq:          2,
+		})
+		if ed.text != "가나다" || ed.comp != "" || ed.selAnchor != ed.caret {
+			t.Fatalf("mismatched empty Text mutated replaced text: text=%q comp=%q sel=%d..%d",
+				ed.text, ed.comp, ed.selAnchor, ed.caret)
+		}
+	})
 }
 
 func TestDriverVirtualSelectionAndCRLFReplacement(t *testing.T) {
-	target := &fakeTarget{}
-	win := NewWindow(target)
-	// Virtual document with non-empty selection: "ab[XY]cd" -> before="ab", after="cd".
-	ed := &fakeEditor{text: "abXYcd", selAnchor: 2, caret: 4}
-	drv := NewDriver(ed.handler())
-	drv.Update(win, image.Rect(0, 0, 1, 16))
+	t.Run("forward and backward non-empty selection ab[XY]cd + {+1,+2}", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			anchor int
+			caret  int
+		}{
+			{"forward", 2, 4},
+			{"backward", 4, 2},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				target := &fakeTarget{}
+				win := NewWindow(target)
+				ed := &fakeEditor{text: "abXYcd", selAnchor: tc.anchor, caret: tc.caret}
+				drv := NewDriver(ed.handler())
+				drv.Update(win, image.Rect(0, 0, 1, 16))
 
-	win.NoteSeq(1)
-	drv.Text(Text{
-		Text:         "Z",
-		Replacement:  &ggwd.TextRange{Start: 1, End: 2},
-		ReplacedText: "d",
-		Seq:          1,
+				win.NoteSeq(1)
+				drv.Text(Text{
+					Text:         "Z",
+					Replacement:  &ggwd.TextRange{Start: 1, End: 2},
+					ReplacedText: "d",
+					Seq:          1,
+				})
+				if ed.text != "abcZ" {
+					t.Fatalf("%s ab[XY]cd + {+1,+2} 'Z' = %q, want abcZ", tc.name, ed.text)
+				}
+			})
+		}
 	})
-	if ed.text != "abcZ" {
-		t.Fatalf("ab[XY]cd + {+1,+2} 'Z' = %q, want abcZ", ed.text)
-	}
 
-	// CRLF boundary snapping: never split \r\n.
-	if got := snapSurroundingOffset("a\r\nb", "", 2, false); got != 1 {
-		t.Fatalf("CRLF floor(2) = %d, want 1", got)
-	}
-	if got := snapSurroundingOffset("a\r\nb", "", 2, true); got != 3 {
-		t.Fatalf("CRLF ceil(2) = %d, want 3", got)
-	}
-	if got := snapCaret("a\r\nb", 2); got != 1 {
-		t.Fatalf("snapCaret CRLF(2) = %d, want 1", got)
-	}
+	t.Run("before selection {-6,-3} on multibyte text", func(t *testing.T) {
+		target := &fakeTarget{}
+		win := NewWindow(target)
+		ed := &fakeEditor{text: "가나XY다", selAnchor: len("가나"), caret: len("가나XY")}
+		drv := NewDriver(ed.handler())
+		drv.Update(win, image.Rect(0, 0, 1, 16))
+
+		drv.Text(Text{
+			Text:         "라",
+			Replacement:  &ggwd.TextRange{Start: -6, End: -3},
+			ReplacedText: "가",
+			Seq:          1,
+		})
+		if ed.text != "라나다" {
+			t.Fatalf("before selection {-6,-3} = %q, want 라나다", ed.text)
+		}
+	})
+
+	t.Run("Hangul 3-byte and emoji 4-byte mid-rune floor/ceil", func(t *testing.T) {
+		target := &fakeTarget{}
+		win := NewWindow(target)
+		ed := &fakeEditor{text: "가😀", selAnchor: 0, caret: 0}
+		drv := NewDriver(ed.handler())
+		drv.Update(win, image.Rect(0, 0, 1, 16))
+
+		drv.Text(Text{Text: "X", Replacement: &ggwd.TextRange{Start: 1, End: 2}, Seq: 1})
+		if ed.text != "X😀" {
+			t.Fatalf("Hangul mid-rune [1,2) -> %q, want X😀", ed.text)
+		}
+		ed.text, ed.selAnchor, ed.caret = "가😀", 0, 0
+		drv.Text(Text{Text: "Y", Replacement: &ggwd.TextRange{Start: 4, End: 5}, Seq: 2})
+		if ed.text != "가Y" {
+			t.Fatalf("Emoji mid-rune [4,5) -> %q, want 가Y", ed.text)
+		}
+	})
+
+	t.Run("CRLF boundary snapping", func(t *testing.T) {
+		target := &fakeTarget{}
+		win := NewWindow(target)
+		ed := &fakeEditor{text: "a\r\nb", selAnchor: len("a\r\nb"), caret: len("a\r\nb")}
+		drv := NewDriver(ed.handler())
+		drv.Update(win, image.Rect(0, 0, 1, 16))
+
+		drv.Text(Text{Text: " ", Replacement: &ggwd.TextRange{Start: -2, End: -1}, Seq: 1})
+		if ed.text != "a b" {
+			t.Fatalf("CRLF [-2,-1) -> %q, want 'a b'", ed.text)
+		}
+		if got := snapCaret("a\r\nb", 2); got != 1 {
+			t.Fatalf("snapCaret CRLF(2) = %d, want 1", got)
+		}
+	})
 }

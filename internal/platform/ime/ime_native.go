@@ -390,6 +390,11 @@ func (d *Driver) Text(ev Text) {
 		d.h.Replace(before, ev.Text, after)
 	} else {
 		mismatched = mm
+		if mismatched && ev.Text == "" {
+			d.cancelLocal()
+			d.markContextDirty()
+			return
+		}
 		if hasExp {
 			expBefore, expAfter = d.win.before+ev.Text, d.win.after
 		}
