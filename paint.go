@@ -487,7 +487,9 @@ func (f *frameState) gaugeLayer(img *ggfx.Image, bytes int64) {
 // package, or in a test: the widget method that opened the layer being
 // made.
 func layerMaker() uintptr {
-	var pcs [24]uintptr
+	// A layer is opened deep in a frame's paint, well past the 24 callers
+	// first kept, which stopped at a ggui control and named it.
+	var pcs [128]uintptr
 	n := runtime.Callers(3, pcs[:])
 	frames := runtime.CallersFrames(pcs[:n])
 	for {
