@@ -289,3 +289,43 @@ func TestNativeLoopLayoutClipAndReactiveIDStability(t *testing.T) {
 		t.Fatalf("reactive rebuild changed loop ID: got %v, want %d", latest, firstID)
 	}
 }
+
+// A list that fades its ends draws through a layer, but between the ends
+// the layer shows what was drawn as it was: a loop wholly there goes to
+// the compositor, and one in a faded end, where the fade must touch it,
+// is painted by the window.
+func TestNativeLoopThroughTheClearMiddleOfFadedEdges(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		top   float64 // where the skeleton sits in a 200-high list fading 40 at each end
+		loops int
+	}{
+		{"middle", 80, 1},
+		{"faded_end", 170, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := ggui.NewWindowProbe(func() ggui.Widget {
+				return widget.FadeEdges(
+					widget.Align(widget.Padding(ui.Skeleton(80, 16), tc.top, 0, 0, 10)).At(0, 0),
+					40, 0,
+				)
+			}, ggui.Sz(200, 200))
+			defer p.Close()
+			var latest []ggui.NativeLoop
+			p.SetLoopsHook(func(loops []ggui.NativeLoop) bool {
+				latest = slices.Clone(loops)
+				return true
+			})
+			fr := p.Step(0)
+			if len(latest) != tc.loops {
+				t.Fatalf("%d loops, want %d", len(latest), tc.loops)
+			}
+			if tc.loops == 1 && (fr.Next || !fr.Wake.IsZero()) {
+				t.Fatalf("a loop in the clear middle asked Next=%v Wake=%v, want no frames", fr.Next, fr.Wake)
+			}
+			if tc.loops == 0 && !fr.Next && fr.Wake.IsZero() {
+				t.Fatal("a loop in a faded end asked for no frames: it would not move")
+			}
+		})
+	}
+}

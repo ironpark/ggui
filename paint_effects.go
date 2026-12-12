@@ -221,7 +221,28 @@ func (c *Canvas) FadeEdges(r Rect, horizontal bool, lead, trail float64, paint f
 		paint(c.into(nil))
 		return
 	}
-	c.layer(area, paint, func(img *ggfx.Image) {
+	// Between its ends the layer shows what was drawn as it was.
+	clear := area
+	if horizontal {
+		clear.Min.X = max(clear.Min.X, int(math.Ceil(c.px(r.Origin.X+lead))))
+		clear.Max.X = min(clear.Max.X, int(math.Floor(c.px(r.Origin.X+r.Size.W-trail))))
+	} else {
+		clear.Min.Y = max(clear.Min.Y, int(math.Ceil(c.px(r.Origin.Y+lead))))
+		clear.Max.Y = min(clear.Max.Y, int(math.Floor(c.px(r.Origin.Y+r.Size.H-trail))))
+	}
+	c.layer(area, func(dst *Canvas) {
+		if dst.window || dst.Image == nil {
+			paint(dst)
+			return
+		}
+		// A layer within a layer reaches the window only where both do.
+		if c.window {
+			dst.clear = clear.Canon()
+		} else {
+			dst.clear = clear.Canon().Intersect(c.clear)
+		}
+		paint(dst)
+	}, func(img *ggfx.Image) {
 		ramp := fadeRamp()
 		// A ramp of fadeRampLength pixels, clear to opaque, stretched over
 		// an end and turned to face into r.

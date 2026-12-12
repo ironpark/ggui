@@ -46,6 +46,12 @@ type Canvas struct {
 	// Canvas draws into an image of its own and clears it.
 	window bool
 
+	// clear is where a layer's Canvas reaches the window unchanged, in the
+	// window's pixels: a layer that only fades its ends, say, shows its
+	// middle as drawn. A looping motion wholly in it can be handed to the
+	// compositor as one on the window's own image can. into clears it.
+	clear image.Rectangle
+
 	// frameState is the state there is one of per frame rather than one
 	// per Canvas, the regions registered among it. The root makes it on
 	// first use and every Canvas derived from the root points to the same
@@ -348,7 +354,7 @@ func (c *Canvas) derive() *Canvas {
 // such as a layer's.
 func (c *Canvas) into(img *ggfx.Image) *Canvas {
 	child := c.derive()
-	child.Image, child.window = img, false
+	child.Image, child.window, child.clear = img, false, image.Rectangle{}
 	return child
 }
 

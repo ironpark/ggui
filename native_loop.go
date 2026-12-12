@@ -69,7 +69,7 @@ type loopWatch struct {
 // platforms or passes (Probe, Layer, Blur, Transform, Inspector) that will fall
 // back to GPU drawing anyway.
 func (c *Canvas) SupportsNativeLoop() bool {
-	if c == nil || c.invisible || !c.window || c.space != nil {
+	if c == nil || c.invisible || c.space != nil || !c.window && c.clear.Empty() {
 		return false
 	}
 	if !c.fs().nativeLoopsEnabled {
@@ -123,6 +123,10 @@ func (c *Canvas) NativeLoop(r Rect, spec NativeLoopSpec) bool {
 	boundsPx := c.physical(r)
 	if boundsPx.Empty() {
 		return true
+	}
+	if !c.window && !loopReach(boundsPx, spec, c.Scale()).In(c.clear) {
+		// Part of it would show through what the layer does to it.
+		return false
 	}
 	// Compute Clip from the enclosing layout clip (NOT intersected with r and
 	// NOT truncated by paintDamage's transient damage clip or FrameContained's
@@ -188,4 +192,13 @@ func loopFallbackID(r Rect, kind NativeLoopKind) uint64 {
 		return 1
 	}
 	return h
+}
+
+// loopReach is all a loop at bounds covers as it moves: a hop lifts it
+// clear of where it rests.
+func loopReach(bounds image.Rectangle, spec NativeLoopSpec, scale float64) image.Rectangle {
+	if spec.Kind != NativeLoopHop || spec.Hop == 0 {
+		return bounds
+	}
+	return bounds.Union(bounds.Add(image.Pt(0, int(math.Floor(spec.Hop*scale)))))
 }
