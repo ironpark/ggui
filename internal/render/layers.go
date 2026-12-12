@@ -28,9 +28,10 @@ type Texture interface {
 //
 // The zero LayerPool is ready to use.
 type LayerPool[T Texture] struct {
-	// Gauge, when set, is told the bytes of RGBA pixels of each image the
-	// pool makes, and their negation as it frees one.
-	Gauge func(bytes int64)
+	// Gauge, when set, is told each image the pool makes and the bytes of
+	// its RGBA pixels, and the image and their negation as it frees one.
+	// It is told of one made while the Borrow that made it is on the stack.
+	Gauge func(img T, bytes int64)
 
 	depths [][]pooled[T]
 	depth  int // layers open now
@@ -127,7 +128,7 @@ func (p *LayerPool[T]) Borrow(whole, area image.Rectangle, alloc func(image.Rect
 	p.depths[i] = pool
 	img := alloc(b)
 	if p.Gauge != nil {
-		p.Gauge(textureBytes(img))
+		p.Gauge(img, textureBytes(img))
 	}
 	p.depths[i] = append(pool, pooled[T]{img: img, used: true})
 	p.depth++
@@ -215,7 +216,7 @@ func (p *LayerPool[T]) FreeAll() {
 // free frees img, a pool's image.
 func (p *LayerPool[T]) free(img T) {
 	if p.Gauge != nil {
-		p.Gauge(-textureBytes(img))
+		p.Gauge(img, -textureBytes(img))
 	}
 	img.Deallocate()
 }

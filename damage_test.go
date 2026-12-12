@@ -767,3 +767,35 @@ func TestARebuildsLayoutIsAskedForWhereItsReactiveWasMade(t *testing.T) {
 		t.Fatalf("asked for by %q, want makeReactive", f.Function)
 	}
 }
+
+// fadedBox paints a box at half opacity, through a Layer.
+type fadedBox struct{}
+
+func (fadedBox) Paint(dst *Canvas, r Rect) {
+	dst.Layer(LayerOptions{Fade: .5}, func(l *Canvas) { l.FillRect(r, color.Black) })
+}
+
+// A layer image is counted by the widget whose paint made it, while it is
+// kept and among all it made, and is let go of with the window's layers.
+func TestALayerIsCountedByTheWidgetThatMadeIt(t *testing.T) {
+	use := func() (framestats.LayerUse, bool) {
+		for _, u := range framestats.ReadLayers() {
+			if strings.Contains(u.Site, "fadedBox.Paint") {
+				return u, true
+			}
+		}
+		return framestats.LayerUse{}, false
+	}
+	img := ggfx.NewImage(64, 32)
+	defer img.Deallocate()
+	c := &Canvas{Image: img, window: true}
+	fadedBox{}.Paint(c, Rct(Pt(4, 4), Sz(20, 10)))
+	u, ok := use()
+	if !ok || u.Images != 1 || u.Bytes <= 0 || u.Made != 1 {
+		t.Fatalf("the faded box's layer counted as %+v (found %v)", u, ok)
+	}
+	c.freeLayers()
+	if u, _ = use(); u.Images != 0 || u.Bytes != 0 || u.Made != 1 {
+		t.Fatalf("after its layers were freed, %+v kept", u)
+	}
+}

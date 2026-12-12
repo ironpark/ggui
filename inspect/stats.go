@@ -51,6 +51,14 @@ type TextureBytes = framestats.TextureBytes
 // safe to call from any goroutine.
 func ReadTextureBytes() TextureBytes { return framestats.ReadTextures() }
 
+// LayerUse is what the layer images one widget method made take: those
+// kept now, and all it made.
+type LayerUse = framestats.LayerUse
+
+// ReadLayers reports the layer images by the widget method whose paint
+// made them, most bytes made first: the Layers of TextureBytes, told apart.
+func ReadLayers() []LayerUse { return framestats.ReadLayers() }
+
 // FrameRecord is the frame counters as one line of a frame log: each
 // counted since the program started, so two give what happened between
 // them. ggui frames reads a log of them; see docs/cli.md.

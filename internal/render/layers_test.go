@@ -186,7 +186,7 @@ func BenchmarkLayerPoolFrame(b *testing.B) {
 func TestLayerPoolGaugeBalances(t *testing.T) {
 	var p LayerPool[*fakeTex]
 	var gauge int64
-	p.Gauge = func(b int64) { gauge += b }
+	p.Gauge = func(_ *fakeTex, b int64) { gauge += b }
 	kept := func() int64 {
 		var n int64
 		for _, pool := range p.depths {
@@ -271,7 +271,7 @@ func TestLayerPoolShrinksWhatOnlySmallAreasTake(t *testing.T) {
 func TestLayerPoolBorrowAllocPanicDoesNotDoubleFreeOrLeakDepth(t *testing.T) {
 	var p LayerPool[*fakeTex]
 	var gauge int64
-	p.Gauge = func(b int64) { gauge += b }
+	p.Gauge = func(_ *fakeTex, b int64) { gauge += b }
 
 	small := p.Borrow(window, image.Rect(0, 0, 10, 10), allocFake)
 	p.Return()

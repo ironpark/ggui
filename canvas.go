@@ -111,6 +111,8 @@ type frameBuffers struct {
 	// at that depth took this frame, kept for the next frame's, and freed
 	// at the end of one that took them no more.
 	layers render.LayerPool[*ggfx.Image]
+	// layerBy is where each image layers keeps was made, for the report.
+	layerBy map[*ggfx.Image]uintptr
 
 	inputView    // where the pointer and focus were as the paint began
 	paintedInput // what the paint registers for input
@@ -266,7 +268,9 @@ func (c *Canvas) fs() *frameState {
 	}
 	r := c.root()
 	if r.frameState == nil {
-		r.frameState = &frameState{layers: render.LayerPool[*ggfx.Image]{Gauge: gaugeLayers}}
+		f := &frameState{}
+		f.layers.Gauge = f.gaugeLayer
+		r.frameState = f
 	}
 	c.frameState = r.frameState
 	return c.frameState

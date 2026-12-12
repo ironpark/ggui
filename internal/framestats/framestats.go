@@ -6,6 +6,7 @@
 package framestats
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"maps"
@@ -638,6 +639,60 @@ type TextureBytes struct {
 // Total is the bytes of every kind.
 func (b TextureBytes) Total() int64 {
 	return b.Layers + b.Backbuffer + b.PathMasks + b.Icons + b.Images + b.Stencils
+}
+
+var (
+	layerMu  sync.Mutex
+	layerUse = map[uintptr]*LayerUse{}
+)
+
+// LayerUse is what the layer images one site made take: those kept now,
+// and all it made since the start.
+type LayerUse struct {
+	Site      string
+	Bytes     int64 // of the images kept now
+	Images    int   // kept now
+	MadeBytes int64 // of every image made
+	Made      int   // images made
+}
+
+// AddLayer counts a layer image of bytes the code at pc made, or freed
+// when bytes is negative, and counts it among the Layers textures.
+func AddLayer(pc uintptr, bytes int64) {
+	AddTexture(Layers, bytes)
+	layerMu.Lock()
+	defer layerMu.Unlock()
+	u := layerUse[pc]
+	if u == nil {
+		u = &LayerUse{}
+		layerUse[pc] = u
+	}
+	u.Bytes += bytes
+	if bytes > 0 {
+		u.Images++
+		u.Made++
+		u.MadeBytes += bytes
+	} else {
+		u.Images--
+	}
+}
+
+// ReadLayers reports the layer images by the site that made them, most
+// bytes made first.
+func ReadLayers() []LayerUse {
+	layerMu.Lock()
+	out := make([]LayerUse, 0, len(layerUse))
+	pcs := make([]uintptr, 0, len(layerUse))
+	for pc, u := range layerUse {
+		out = append(out, *u)
+		pcs = append(pcs, pc)
+	}
+	layerMu.Unlock()
+	for i := range out {
+		out[i].Site = siteName(pcs[i])
+	}
+	slices.SortFunc(out, func(a, b LayerUse) int { return cmp.Compare(b.MadeBytes, a.MadeBytes) })
+	return out
 }
 
 // ReadTextures reports the bytes each kind of GPU image takes now.

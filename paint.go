@@ -5,7 +5,9 @@ import (
 	"image/color"
 	"iter"
 	"math"
+	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/vector"
@@ -446,8 +448,38 @@ func newLayerImage(b image.Rectangle) *ggfx.Image {
 	return ggfx.NewImageWithOptions(b, &ggfx.NewImageOptions{Unmanaged: true})
 }
 
-// gaugeLayers counts the bytes of layer images made and freed.
-func gaugeLayers(bytes int64) { framestats.AddTexture(framestats.Layers, bytes) }
+// gaugeLayer counts the bytes of a layer image made or freed, by the
+// widget whose paint made it: the first caller outside this package, as a
+// Layer or a rounded clip is opened from a widget's Paint.
+func (f *frameState) gaugeLayer(img *ggfx.Image, bytes int64) {
+	if bytes > 0 {
+		if f.layerBy == nil {
+			f.layerBy = map[*ggfx.Image]uintptr{}
+		}
+		f.layerBy[img] = layerMaker()
+	}
+	framestats.AddLayer(f.layerBy[img], bytes)
+	if bytes < 0 {
+		delete(f.layerBy, img)
+	}
+}
+
+// layerMaker is the first caller outside this package and its render
+// package, or in a test: the widget method that opened the layer being
+// made.
+func layerMaker() uintptr {
+	var pcs [24]uintptr
+	n := runtime.Callers(3, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		f, more := frames.Next()
+		own := strings.HasPrefix(f.Function, "github.com/ironpark/ggui.") ||
+			strings.HasPrefix(f.Function, "github.com/ironpark/ggui/internal/render.")
+		if !own || strings.HasSuffix(f.File, "_test.go") || !more {
+			return f.PC
+		}
+	}
+}
 
 // trimLayers ends a frame for the layer images: on a whole paint it keeps as
 // many as the frame had open at once and frees the rest; on a partial paint it
