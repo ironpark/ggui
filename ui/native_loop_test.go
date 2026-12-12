@@ -302,19 +302,26 @@ func TestNativeLoopLayoutClipAndReactiveIDStability(t *testing.T) {
 // is painted by the window.
 func TestNativeLoopThroughTheClearMiddleOfFadedEdges(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		top   float64 // where the skeleton sits in a 200-high list fading 40 at each end
-		loops int
+		name    string
+		top     float64 // where the skeleton sits in a 200-high list fading 40 at each end
+		clipped bool    // painted through a Clip within the fade, as a scroll's rows are
+		loops   int
 	}{
-		{"middle", 80, 1},
-		{"faded_end", 170, 0},
+		{"middle", 80, false, 1},
+		{"middle_under_a_clip", 80, true, 1},
+		{"faded_end", 170, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := ggui.NewWindowProbe(func() ggui.Widget {
-				return widget.FadeEdges(
-					widget.Align(widget.Padding(ui.Skeleton(80, 16), tc.top, 0, 0, 10)).At(0, 0),
-					40, 0,
-				)
+				var inner ggui.Widget = widget.Align(widget.Padding(ui.Skeleton(80, 16), tc.top, 0, 0, 10)).At(0, 0)
+				if tc.clipped {
+					child := inner
+					inner = ggui.FromFuncs(
+						func(c ggui.Constraints, env ggui.Env) ggui.Size { return child.Layout(c, env) },
+						func(dst *ggui.Canvas, r ggui.Rect) { dst.Clip(r).Paint(child, r) },
+					)
+				}
+				return widget.FadeEdges(inner, 40, 0)
 			}, ggui.Sz(200, 200))
 			defer p.Close()
 			var latest []ggui.MotionLayer

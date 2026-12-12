@@ -845,6 +845,7 @@ func (c *Canvas) clipInto(child *Canvas, r Rect) *Canvas {
 		scale: c.scale, inert: c.inert, explicitInert: c.explicitInert,
 		invisible: c.invisible, corner: c.corner, cornerSet: c.cornerSet,
 		scope: c.scope, group: c.group, space: c.space, enclosing: c.enclosing, window: c.window,
+		clear: c.clear,
 	}
 	if c.clipped {
 		child.clip = c.clip.Intersect(r)
