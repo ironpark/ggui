@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/host"
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/idlemem"
 )
 
 // frameOn runs one frame into screen: all of runFrameEvent that needs no
@@ -67,6 +68,7 @@ func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage
 	}
 	if w.drew != FrameSkipped {
 		framestats.Submitted(w.statsID, w.world().frame.raw())
+		idleRelease.Drew()
 	}
 	w.cursor = w.cursorAt(f.pos)
 	if w.closed {
@@ -80,6 +82,10 @@ func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage
 	w.pacedStep.Store(int64(step))
 	return false, wake, nil
 }
+
+// idleRelease gives the Go heap's spare memory back to the system once the
+// windows have gone a while without drawing: see idlemem.
+var idleRelease = idlemem.New(idlemem.After)
 
 // draw paints the tree to screen, which is in physical pixels at scale
 // pixels per logical pixel, so that a HiDPI monitor gets a sharp image while
