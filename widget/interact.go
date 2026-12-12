@@ -178,26 +178,28 @@ func (p *PointerWidget) pointerPress(ev ggui.PointerEvent) bool {
 }
 
 // pointerHover runs the callbacks of the cursor moving over the child,
-// entering it or leaving it, and reports whether it took ev.
+// entering it or leaving it, and reports whether it took ev. One it takes
+// with no callback to run, a move kept for the hover, changes nothing.
 func (p *PointerWidget) pointerHover(ev ggui.PointerEvent) bool {
+	var fn func()
 	switch ev.Kind {
 	case ggui.PointerMove:
 		if p.onMove != nil {
-			p.onMove(ev)
+			fn = func() { p.onMove(ev) }
 		}
-		return p.onMove != nil || p.onEnter != nil || p.onExit != nil
 	case ggui.PointerEnter:
-		if p.onEnter != nil {
-			p.onEnter()
-		}
-		return true
+		fn = p.onEnter
 	case ggui.PointerExit:
-		if p.onExit != nil {
-			p.onExit()
-		}
-		return true
+		fn = p.onExit
+	default:
+		return false
 	}
-	return false
+	if fn == nil {
+		ggui.NoRepaint()
+	} else {
+		fn()
+	}
+	return ev.Kind != ggui.PointerMove || p.onMove != nil || p.onEnter != nil || p.onExit != nil
 }
 
 // Layout implements Widget.

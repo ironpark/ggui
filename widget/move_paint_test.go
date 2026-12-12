@@ -38,3 +38,27 @@ func TestAMoveOverSelectableTextPaintsNothing(t *testing.T) {
 		})
 	}
 }
+
+// The pointer moving over a Pointer that keeps a hover, with nothing to
+// run for the move, paints nothing past the move that entered it.
+func TestAMoveOverAHoverKeptPaintsNothing(t *testing.T) {
+	hovered := ggui.State(false)
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Pointer(widget.Box().Size(200, 100)).OnHover(hovered.Set)
+	}, ggui.Sz(400, 200))
+	defer p.Close()
+	p.Step(0)
+	p.Idle(16*time.Millisecond, time.Second)
+	p.Move(ggui.Pt(10, 10))
+	p.Step(16 * time.Millisecond)
+	p.Idle(16*time.Millisecond, time.Second)
+	if !ggui.Peek(hovered) {
+		t.Fatal("the move in did not hover")
+	}
+	for i, at := range []ggui.Point{ggui.Pt(20, 14), ggui.Pt(60, 40), ggui.Pt(150, 80)} {
+		p.Move(at)
+		if fr := p.Step(16 * time.Millisecond); fr.Painted != ggui.FrameSkipped {
+			t.Fatalf("move %d to %v painted %v within %v", i, at, fr.Painted, fr.Damage)
+		}
+	}
+}
