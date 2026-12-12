@@ -309,9 +309,9 @@ jobs:
         run: |
           go test -count=1 -v -run '^TestBackgroundFrames$' ./wdfx
           GGUI_E2E_DIR="$RUNNER_TEMP/e2e" go test -count=1 -v -run '^TestEndToEnd$' ./cmd/ggviewer
-      - name: Background frames with OpenGL
-        if: runner.os == 'macOS'
-        run: GGUI_E2E=1 GGFX_GRAPHICS_LIBRARY=opengl go test -count=1 -v -run '^TestBackgroundFrames$' ./wdfx
+      # OpenGL is not run here: GitHub's macOS runners offer no NSGL pixel format ("the requested
+      # format is unavailable"). Run it on a Mac with
+      # GGUI_E2E=1 GGFX_GRAPHICS_LIBRARY=opengl go test -run '^TestBackgroundFrames$' ./wdfx
       - name: Keep the window's pictures
         if: always()
         uses: actions/upload-artifact@v4
