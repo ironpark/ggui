@@ -542,7 +542,7 @@ func (c *Widget) formatValue(i, j int, v float64) string {
 	if c.tooltip.FormatValue != nil {
 		return c.tooltip.FormatValue(v, c.config[j], c.data[i])
 	}
-	return fmt.Sprintf("%g", v)
+	return chartNumber(v)
 }
 func seriesLabel(s Series) string {
 	if s.Label != "" {

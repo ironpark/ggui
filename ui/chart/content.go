@@ -1,7 +1,6 @@
 package chart
 
 import (
-	"fmt"
 	"image/color"
 
 	"github.com/ironpark/ggui"
@@ -291,7 +290,7 @@ func (c *Widget) paintTooltipTotal(dst *ggui.Canvas, index int, left, right, y f
 	if label == "" {
 		label = c.words.OrDefault().ChartTotal
 	}
-	value := fmt.Sprintf("%g", total)
+	value := chartNumber(total)
 	if len(c.config) > 0 {
 		value = c.formatValue(index, 0, total)
 	}

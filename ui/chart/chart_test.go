@@ -1105,3 +1105,34 @@ func TestChartFlexibleConstrainedHeight(t *testing.T) {
 		t.Fatalf("explicit Height(150) in [100, 360] = %v, want 150", got.H)
 	}
 }
+
+// The ticks of a value axis read as the round numbers they stand for, not
+// as the arithmetic that made them: data up to 0.25 gives a domain of
+// 3×0.1 = 0.30000000000000004, whose quarter is 0.07500000000000001.
+func TestChartValueTicksRound(t *testing.T) {
+	t.Parallel()
+	data := []Datum{{Label: "a", Values: map[string]float64{"v": 0.1}}, {Label: "b", Values: map[string]float64{"v": 0.25}}}
+	c := Area(data, Config{{Key: "v", Label: "CPU"}})
+	c.geometryFor(ggui.Sz(400, 240))
+	g := c.geometry
+	var got []string
+	for k := 0; k <= 4; k++ {
+		got = append(got, chartNumber(g.lo+(g.hi-g.lo)*float64(k)/4))
+	}
+	if want := []string{"0", "0.075", "0.15", "0.225", "0.3"}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("ticks %q, want %q", got, want)
+	}
+	for v, want := range map[float64]string{
+		0.1 + 0.2:            "0.3",
+		math.Copysign(0, -1): "0",
+		1234567:              "1.234567e+06",
+		12.5:                 "12.5",
+		-0.075 * 3:           "-0.225",
+		1e-9 * 0.75:          "7.5e-10",
+		math.Inf(1):          "+Inf",
+	} {
+		if got := chartNumber(v); got != want {
+			t.Errorf("chartNumber(%v) = %q, want %q", v, got, want)
+		}
+	}
+}

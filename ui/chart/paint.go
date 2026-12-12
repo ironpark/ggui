@@ -232,7 +232,7 @@ func (c *Widget) paintAxes(dst *ggui.Canvas) {
 			}
 		}
 		if c.yAxis && !c.horizontal {
-			label := fmt.Sprintf("%g", g.lo+(g.hi-g.lo)*f)
+			label := chartNumber(g.lo + (g.hi-g.lo)*f)
 			if c.stack == StackExpanded {
 				label = fmt.Sprintf("%.0f%%", (g.lo+(g.hi-g.lo)*f)*100)
 			}
@@ -297,7 +297,7 @@ func (c *Widget) paintLabel(dst *ggui.Canvas, ctx PointContext) {
 		c.labelPaint(dst, ctx)
 		return
 	}
-	label := fmt.Sprintf("%g", ctx.Value)
+	label := chartNumber(ctx.Value)
 	if c.labelFormat != nil {
 		label = c.labelFormat(ctx)
 	}
