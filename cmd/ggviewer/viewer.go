@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggfx"
 	ggfxremote "github.com/ironpark/ggfx/remote"
 	"github.com/ironpark/ggui/internal/platform/nativemenu"
+	"github.com/ironpark/ggui/wdfx"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/remote"
 	"github.com/ironpark/ggwd/remote/viewer"
@@ -442,7 +443,9 @@ func (v *session) frame(ev ggwd.FrameEvent) {
 	}
 	v.pump()
 	v.service(true, ev.Window)
-	v.compose(vw, ev.Screen)
+	if view, ok := wdfx.Frame(ev); ok {
+		v.compose(vw, view.Screen)
+	}
 }
 
 // resize handles a viewer window's new size.

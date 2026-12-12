@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/ggui/wdfx"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
 	"github.com/ironpark/keychain"
@@ -680,7 +681,8 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 		}
 	}()
 	cursor := w.cursor
-	next, wake, err := w.frameOn(ev.Screen, ev.Scale, ev.Kept, ev.SetDamage, ev.SetLoops)
+	view, _ := wdfx.Frame(ev)
+	next, wake, err := w.frameOn(view.Screen, ev.Scale, view.Kept, view.SetDamage, view.SetLoops)
 	if err != nil {
 		return err
 	}

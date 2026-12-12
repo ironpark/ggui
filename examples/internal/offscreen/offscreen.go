@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggui/wdfx"
 	"github.com/ironpark/ggwd"
 )
 
@@ -15,7 +16,7 @@ import (
 // opens a window for the frames, but keeps it hidden: nothing is shown.
 func Run(step func() (done bool, err error)) error {
 	var window *ggwd.Window
-	return ggwd.Run(ggwd.HandlerFunc(func(ev ggwd.Event) error {
+	return wdfx.Run(ggwd.HandlerFunc(func(ev ggwd.Event) error {
 		switch ev.(type) {
 		case ggwd.StartEvent:
 			w, err := ggwd.NewWindow(&ggwd.WindowOptions{Title: "ggui render", Width: 64, Height: 64, Hidden: true})
@@ -34,7 +35,7 @@ func Run(step func() (done bool, err error)) error {
 			window.RequestFrame()
 		}
 		return nil
-	}), nil)
+	}), nil, nil)
 }
 
 // SavePNG writes img to name, reporting either an encode or a close failure.

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/ggui/wdfx"
 	"github.com/ironpark/ggwd"
 )
 
@@ -142,7 +143,10 @@ func chooseAppID(bundle, build, instance, exe string) (string, idSource) {
 // class and derives the Wayland app_id from it, as it did before the app
 // had an id.
 func runOptions(id string, src idSource) *ggwd.RunOptions {
-	o := &ggwd.RunOptions{MacOS: ggwd.MacOSOptions{PressAndHold: true}}
+	o := &ggwd.RunOptions{
+		Renderer: wdfx.New(nil),
+		MacOS:    ggwd.MacOSOptions{PressAndHold: true},
+	}
 	if src >= idInstance {
 		o.X11.ClassName = id
 		o.Wayland.AppID = id

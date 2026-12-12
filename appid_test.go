@@ -104,6 +104,9 @@ func TestRunOptions(t *testing.T) {
 		{"hello", idExecutable, ""},
 	} {
 		o := runOptions(c.id, c.src)
+		if o.Renderer == nil {
+			t.Errorf("runOptions(%q, %d) omitted the window renderer", c.id, c.src)
+		}
 		if !o.MacOS.PressAndHold {
 			t.Errorf("runOptions(%q, %d) turns press and hold off", c.id, c.src)
 		}

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ironpark/ggui/wdfx"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/remote"
 )
@@ -151,7 +152,7 @@ func run(o options) error {
 	}
 	v.first = first
 	v.conns = conns
-	err = ggwd.Run(v, nil)
+	err = wdfx.Run(v, nil, nil)
 	v.saveState()
 	if errors.Is(err, ggwd.Termination) {
 		err = nil
