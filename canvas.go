@@ -9,7 +9,6 @@ import (
 	"runtime"
 
 	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggfx/host"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
@@ -97,12 +96,12 @@ type passState struct {
 	caretOccluded bool
 	caretRect     Rect
 
-	// Native compositor loops collected during this paint pass and watched
+	// Motion handed to the OS compositor during this paint pass, watched
 	// against later overlapping draws (popups, menus, toasts) via noteCover.
-	nativeLoopsEnabled bool
-	coveredLoops       map[uint64]bool
-	nativeLoops        []host.NativeLoop
-	loopWatches        []loopWatch
+	offloadEnabled bool
+	coveredLoops   map[uint64]bool
+	offloads       []offloadGroup
+	loopWatches    []loopWatch
 
 	motionState // what a frame painted in part repaints; see damage.go
 }
@@ -139,7 +138,7 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.caretReported = false
 	f.caretOccluded = false
 	f.caretRect = Rect{}
-	f.nativeLoops = f.nativeLoops[:0]
+	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
 }
 
@@ -166,7 +165,7 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	clear(f.retained.keeps)
 	clear(f.overlays)
 	f.overlays = f.overlays[:0]
-	f.nativeLoops = f.nativeLoops[:0]
+	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
 	f.caretReported = false
 	f.caretOccluded = false

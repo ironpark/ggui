@@ -15,7 +15,7 @@ import (
 // whether the next frame must run without waiting for input and, when it
 // need not, the instant a widget asked to be painted again at, or zero.
 // The cursor the frame leaves is w.cursor.
-func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle), setLoops func([]host.NativeLoop) bool) (next bool, wake time.Time, err error) {
+func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle), setOffload offloadSink) (next bool, wake time.Time, err error) {
 	// Handlers dispatched below reach this window through CurrentHost.
 	w.beginFrame()
 	f := w.takeInput()
@@ -59,8 +59,8 @@ func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage
 	if err := w.tick(false); err != nil {
 		return false, time.Time{}, err
 	}
-	w.frameSetLoops = setLoops
-	defer func() { w.frameSetLoops = nil }()
+	w.frameSetOffload = setOffload
+	defer func() { w.frameSetOffload = nil }()
 	w.draw(screen, scale, kept, setDamage)
 	if w.frameErr != nil {
 		return false, time.Time{}, w.frameErr
@@ -85,7 +85,7 @@ func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage
 // pixels per logical pixel, so that a HiDPI monitor gets a sharp image while
 // widgets keep working in logical pixels.
 func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle)) {
-	setLoops := w.frameSetLoops
+	setOffload := w.frameSetOffload
 	dirtyBits := w.takeDirty(scale)
 	asked := w.takeRepaints()
 	pointer := w.pointerAsked
@@ -105,10 +105,10 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 		}
 	} else if len(contained) > 0 {
 		within = w.containedDamage(target, kept, contained, asked)
-	} else if wanted && w.drawPartial(screen, target, kept, asked, pointer, setDamage, setLoops) {
+	} else if wanted && w.drawPartial(screen, target, kept, asked, pointer, setDamage, setOffload) {
 		return
 	}
-	w.drawWhole(screen, target, within, setDamage, setLoops)
+	w.drawWhole(screen, target, within, setDamage, setOffload)
 }
 
 // paintKinds is each FramePaint as framestats counts it.
@@ -152,7 +152,7 @@ func (w *Window) skipFrame(kept bool, dirtyBits dirtyReason, asked []Rect) bool 
 
 // drawWhole paints the whole tree into target, or the part of it within
 // when that is not empty, and presents it on screen.
-func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, setDamage func([]image.Rectangle), setLoops func([]host.NativeLoop) bool) {
+func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, setDamage func([]image.Rectangle), setOffload offloadSink) {
 	d := &w.drawing
 	*d = windowDraw{w: w, screen: screen, target: target, dst: target, setDamage: setDamage}
 	w.setDrew(FrameWhole)
@@ -168,7 +168,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	}
 	if w.root == nil {
 		d.dst.Fill(w.background())
-		w.clearNativeLoops(setLoops)
+		w.clearOffloads(setOffload)
 		return
 	}
 	defer w.canvas.trimLayers()
@@ -180,7 +180,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	}
 	d.tracing = w.inspect || len(w.sinks) > 0
 	fs := w.canvas.fs()
-	fs.nativeLoopsEnabled = setLoops != nil && !d.tracing && target == screen
+	fs.offloadEnabled = setOffload != nil && !d.tracing && target == screen
 	fs.coveredLoops = w.coveredLoops
 	pass := paintPass{
 		size:    logical,
@@ -216,7 +216,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	if d.dst == d.target {
 		effectiveWithin = image.Rectangle{}
 	}
-	w.finishNativeLoops(fs, effectiveWithin, setLoops)
+	w.finishOffloads(fs, effectiveWithin, setOffload)
 	w.noteMotion(target)
 }
 
@@ -237,11 +237,11 @@ func (w *Window) recordNewlyCoveredLoops(fs *frameState) bool {
 	return newlyCovered
 }
 
-// finishNativeLoops updates w.coveredLoops and w.activeLoops after a whole or
-// contained paint pass and delivers the updated list to setLoops.
-func (w *Window) finishNativeLoops(fs *frameState, within image.Rectangle, setLoops func([]host.NativeLoop) bool) {
-	if !fs.nativeLoopsEnabled {
-		w.clearNativeLoops(setLoops)
+// finishOffloads updates w.coveredLoops and w.activeOffloads after a whole or
+// contained paint pass and delivers the updated list to setOffload.
+func (w *Window) finishOffloads(fs *frameState, within image.Rectangle, setOffload offloadSink) {
+	if !fs.offloadEnabled {
+		w.clearOffloads(setOffload)
 		return
 	}
 	// Refresh coveredLoops from the watches observed in this pass.
@@ -259,50 +259,54 @@ func (w *Window) finishNativeLoops(fs *frameState, within image.Rectangle, setLo
 		}
 	}
 	if within.Empty() {
-		w.activeLoops = append(w.activeLoops[:0], fs.nativeLoops...)
+		w.activeOffloads = append(w.activeOffloads[:0], fs.offloads...)
 	} else {
 		// FrameContained: retain loops outside within that were not updated
 		// in this pass, and append loops registered inside within.
-		kept := w.activeLoops[:0]
-		for _, prev := range w.activeLoops {
-			if prev.Bounds.Overlaps(within) || hasLoopID(fs.nativeLoops, prev.ID) {
+		kept := w.activeOffloads[:0]
+		for _, prev := range w.activeOffloads {
+			if prev.reach.Overlaps(within) || hasOffloadID(fs.offloads, prev.id) {
 				continue
 			}
 			kept = append(kept, prev)
 		}
-		w.activeLoops = append(kept, fs.nativeLoops...)
+		w.activeOffloads = append(kept, fs.offloads...)
 	}
-	w.flushNativeLoops(setLoops)
+	w.flushOffloads(setOffload)
 }
 
-func hasLoopID(loops []host.NativeLoop, id uint64) bool {
+func hasOffloadID(groups []offloadGroup, id uint64) bool {
 	if id == 0 {
 		return false
 	}
-	for i := range loops {
-		if loops[i].ID == id {
+	for i := range groups {
+		if groups[i].id == id {
 			return true
 		}
 	}
 	return false
 }
 
-func (w *Window) clearNativeLoops(setLoops func([]host.NativeLoop) bool) {
-	w.activeLoops = w.activeLoops[:0]
+func (w *Window) clearOffloads(setOffload offloadSink) {
+	w.activeOffloads = w.activeOffloads[:0]
 	clear(w.coveredLoops)
-	w.flushNativeLoops(setLoops)
+	w.flushOffloads(setOffload)
 }
 
-func (w *Window) flushNativeLoops(setLoops func([]host.NativeLoop) bool) {
-	if setLoops == nil {
-		w.hadNativeLoops = false
+func (w *Window) flushOffloads(setOffload offloadSink) {
+	if setOffload == nil {
+		w.hadOffloads = false
 		return
 	}
-	if len(w.activeLoops) == 0 && !w.hadNativeLoops {
+	if len(w.activeOffloads) == 0 && !w.hadOffloads {
 		return
 	}
-	setLoops(w.activeLoops)
-	w.hadNativeLoops = len(w.activeLoops) > 0
+	w.offloadLayers = w.offloadLayers[:0]
+	for _, g := range w.activeOffloads {
+		w.offloadLayers = append(w.offloadLayers, g.layers...)
+	}
+	setOffload(w.offloadLayers, host.MotionWithFrame)
+	w.hadOffloads = len(w.activeOffloads) > 0
 }
 
 // windowDraw is what a Window's whole frame keeps while it paints, the

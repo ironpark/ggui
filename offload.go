@@ -1,0 +1,203 @@
+package ggui
+
+import (
+	"image"
+
+	"github.com/ironpark/ggfx/host"
+)
+
+// The OS keeps a pool of GPU memory for a process from its first
+// submission until it has submitted nothing for about two seconds, so a
+// window that draws now and then, a caret's blink, keeps it the whole
+// time. Motion handed to the OS compositor runs there with the window
+// drawing nothing: these are the layers it moves.
+
+// MotionLayer is a layer the OS compositor shows over the window and moves
+// by itself: what it shows, where, and the tracks that move it.
+type MotionLayer = host.MotionLayer
+
+// MotionTrack moves one property of a MotionLayer through its Values.
+type MotionTrack = host.MotionTrack
+
+// MotionEase is how one segment of a MotionTrack goes from one value to
+// the next; MotionEaseKind which way.
+type (
+	MotionEase     = host.MotionEase
+	MotionEaseKind = host.MotionEaseKind
+)
+
+// MotionContent is what a MotionLayer shows; MotionContentKind which kind.
+type (
+	MotionContent     = host.MotionContent
+	MotionContentKind = host.MotionContentKind
+)
+
+// MotionProperty is what of a MotionLayer a MotionTrack moves.
+type MotionProperty = host.MotionProperty
+
+// MotionCommit is when a surface shows the layers it is given.
+type MotionCommit = host.MotionCommit
+
+const (
+	MotionOpacity    = host.MotionOpacity
+	MotionTranslateX = host.MotionTranslateX
+	MotionTranslateY = host.MotionTranslateY
+	MotionScale      = host.MotionScale
+	MotionScaleX     = host.MotionScaleX
+	MotionScaleY     = host.MotionScaleY
+	MotionRotate     = host.MotionRotate
+
+	MotionLinear = host.MotionLinear
+	MotionStep   = host.MotionStep
+	MotionBezier = host.MotionBezier
+
+	MotionNone   = host.MotionNone
+	MotionRect   = host.MotionRect
+	MotionSprite = host.MotionSprite
+)
+
+// offloadSink is a surface's SetMotionLayers.
+type offloadSink = func([]host.MotionLayer, host.MotionCommit) bool
+
+// offloadGroup is what one Offload handed the compositor: its layers, the
+// first the root of the rest, and all the window's pixels they reach as
+// they move, which a frame painting there paints them again.
+type offloadGroup struct {
+	id     uint64
+	reach  image.Rectangle
+	layers []host.MotionLayer
+}
+
+// OffloadSpec is motion for the OS compositor to run at a Rect: layers in
+// physical pixels, a layer without a Parent placed from the Rect's top left
+// corner, or over the whole Rect with an empty Frame, each with an ID
+// unique in the window (NextNativeLoopID makes one).
+// ID names the motion across frames, as a NativeLoopSpec's does.
+type OffloadSpec struct {
+	ID     uint64
+	Layers []MotionLayer
+	// Reach is all of the Rect's pixels the layers reach as they move,
+	// from its top left corner; empty for the Rect itself.
+	Reach image.Rectangle
+}
+
+// SupportsOffload reports whether c can hand motion to the OS compositor
+// now. A widget asks before it prepares what Offload takes, as sprites,
+// where it would be painted anyway: off the window's own image (in a
+// Layer, Blur, rounded clip or Transform, but for the clear middle of a
+// FadeEdges), in a headless Probe, inert, while the inspector traces the
+// frame, or where the surface's compositor runs no motion (other than
+// Metal on macOS, the remote viewer).
+func (c *Canvas) SupportsOffload() bool {
+	if c == nil || c.invisible || c.space != nil || !c.window && c.clear.Empty() {
+		return false
+	}
+	return c.fs().offloadEnabled && !c.explicitInert
+}
+
+// Offload hands motion at r to the OS compositor, which shows and moves
+// spec's layers over the window while the window draws nothing for them.
+// When it returns true the caller paints none of it and asks for no frame
+// for it; when false it paints it and moves it by frames as it would
+// have: where SupportsOffload says, and where an overlay covered it on the
+// last pass, and so is painted under it.
+func (c *Canvas) Offload(r Rect, spec OffloadSpec) bool {
+	if r.Empty() || len(spec.Layers) == 0 || spec.ID == 0 {
+		return false
+	}
+	return c.offload(r, spec.ID, func(at, clip image.Rectangle) ([]host.MotionLayer, image.Rectangle) {
+		layers := make([]host.MotionLayer, len(spec.Layers))
+		copy(layers, spec.Layers)
+		scale := c.Scale()
+		for i := range layers {
+			l := &layers[i]
+			if l.Scale == 0 {
+				l.Scale = scale
+			}
+			if l.Parent != 0 {
+				continue
+			}
+			if l.Frame.Empty() {
+				l.Frame = at
+			} else {
+				l.Frame = l.Frame.Add(at.Min)
+			}
+			if l.Clip.Empty() {
+				l.Clip = clip
+			}
+		}
+		reach := at
+		if !spec.Reach.Empty() {
+			reach = spec.Reach.Add(at.Min)
+		}
+		return layers, reach
+	})
+}
+
+// offload is what NativeLoop and Offload share: it hands the layers build
+// makes for r, at its pixels at and within the layout's clip, to the
+// compositor, unless the motion is to be painted.
+func (c *Canvas) offload(r Rect, id uint64, build func(at, clip image.Rectangle) ([]host.MotionLayer, image.Rectangle)) bool {
+	if !c.SupportsOffload() {
+		return false
+	}
+	f := c.fs()
+	vis := c.visibleWindowRect(r)
+	if vis.Empty() {
+		// Wholly clipped out: nothing to paint or wake.
+		return true
+	}
+	ownerScope := len(f.scopes)
+	armed := ownerScope == 0
+	if f.coveredLoops[id] {
+		// Covered by an overlay on the last pass: watch whether anything painted
+		// AFTER this widget still covers it, and return false so this widget
+		// paints its GPU fallback underneath the overlay.
+		f.loopWatches = append(f.loopWatches, loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: false})
+		return false
+	}
+	at := c.physical(r)
+	if at.Empty() {
+		return true
+	}
+	// The clip is the enclosing layout clip (NOT intersected with r and NOT
+	// truncated by paintDamage's transient damage clip or FrameContained's
+	// SubImage bounds) so a hop or a turned corner is not cut at r. Empty,
+	// the compositor clips only to the surface.
+	var clip image.Rectangle
+	if layoutClip, hasClip := c.enclosingLayoutClip(); hasClip {
+		if sz := f.logical; sz.W > 0 && sz.H > 0 {
+			layoutClip = layoutClip.Intersect(Rect{Size: sz})
+		}
+		clip = c.physical(layoutClip)
+		if clip.Empty() {
+			return true
+		}
+	}
+	layers, reach := build(at, clip)
+	if len(layers) == 0 {
+		return false
+	}
+	if !c.window && !reach.In(c.clear) {
+		// Part of it would show through what the layer does to it.
+		return false
+	}
+	g := offloadGroup{id: id, reach: reach, layers: layers}
+	// Deduplicate by ID (e.g. if one spans two damage rects during drawPartial).
+	if i := offloadIndex(f.offloads, id); i >= 0 {
+		f.offloads[i] = g
+	} else {
+		f.offloads = append(f.offloads, g)
+	}
+	f.loopWatches = append(f.loopWatches, loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: true})
+	return true
+}
+
+func offloadIndex(groups []offloadGroup, id uint64) int {
+	for i := range groups {
+		if groups[i].id == id {
+			return i
+		}
+	}
+	return -1
+}

@@ -31,9 +31,9 @@ type View struct {
 	// SetDamage reports changed rectangles in pixels. By default the whole
 	// screen is presented.
 	SetDamage func(rects []image.Rectangle)
-	// SetLoops sets compositor animations for this frame. It is nil when
-	// the surface does not support them.
-	SetLoops func(loops []host.NativeLoop) bool
+	// SetMotion gives the OS compositor the layers it moves over the
+	// surface. It is nil when the surface's compositor runs none.
+	SetMotion func(layers []host.MotionLayer, commit host.MotionCommit) bool
 }
 
 // Frame returns the view prepared for ev. It returns a zero View and false
@@ -43,5 +43,5 @@ func Frame(ev ggwd.FrameEvent) (View, bool) {
 	if !ok || s.screen == nil {
 		return View{}, false
 	}
-	return View{Screen: s.screen, Kept: s.hs.Kept(), SetDamage: s.setDamage, SetLoops: s.setLoops}, true
+	return View{Screen: s.screen, Kept: s.hs.Kept(), SetDamage: s.setDamage, SetMotion: s.setMotion}, true
 }

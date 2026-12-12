@@ -36,12 +36,12 @@ import (
 // process, as the one UI thread of an App would hand it; a test asserting
 // how frames are painted runs without t.Parallel, beside no other probe.
 type WindowProbe struct {
-	w        *Window
-	screen   *ggfx.Image
-	damage   []Rect                  // what the frame being run gave setDamage last
-	setLoops func([]NativeLoop) bool // optional native loop sink for testing Proposal 4
-	frames   int                     // run so far
-	last     WindowFrame             // what the last frame did, for Idle
+	w          *Window
+	screen     *ggfx.Image
+	damage     []Rect      // what the frame being run gave setDamage last
+	setOffload offloadSink // optional compositor sink, for tests of offloaded motion
+	frames     int         // run so far
+	last       WindowFrame // what the last frame did, for Idle
 }
 
 // FramePaint is how a window painted a frame.
@@ -113,11 +113,17 @@ func (p *WindowProbe) SetFocused(focused bool) {
 	_ = p.w.handle(ggwd.FocusEvent{Focused: focused})
 }
 
-// SetLoopsHook installs a mock surface SetLoops callback so tests can verify
-// compositor-driven NativeLoop registration, occlusion fallback, and partial
-// frame retention without a live macOS window. Pass nil to disable.
-func (p *WindowProbe) SetLoopsHook(fn func([]NativeLoop) bool) {
-	p.setLoops = fn
+// SetMotionHook stands for a surface whose compositor runs motion layers,
+// fn taking each list the window gives it, so a test sees motion handed
+// off, its fallback under an overlay and its retention across frames
+// painted in part without a live macOS window. Pass nil for a surface
+// whose compositor runs none.
+func (p *WindowProbe) SetMotionHook(fn func([]MotionLayer) bool) {
+	if fn == nil {
+		p.setOffload = nil
+		return
+	}
+	p.setOffload = func(layers []MotionLayer, _ MotionCommit) bool { return fn(layers) }
 }
 
 // Screen returns the image the window paints its frames into, which keeps
@@ -154,7 +160,7 @@ func (p *WindowProbe) Step(d time.Duration) WindowFrame {
 	w.advanceClock(d)
 	p.damage = p.damage[:0]
 	// The first frame finds nothing on the screen to keep.
-	next, wake, err := w.frameOn(p.screen, 1, p.frames > 0, p.setDamage, p.setLoops)
+	next, wake, err := w.frameOn(p.screen, 1, p.frames > 0, p.setDamage, p.setOffload)
 	p.frames++
 	if err != nil {
 		panic(err)

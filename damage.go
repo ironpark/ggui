@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggfx/host"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/shape"
@@ -550,7 +549,7 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 // the last frame, which target holds when kept, within what changes now,
 // and reports false, painting nothing, when the frame must be painted
 // whole. It gives setDamage, when there is one, what changed.
-func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect, pointer bool, setDamage func([]image.Rectangle), setLoops func([]host.NativeLoop) bool) bool {
+func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect, pointer bool, setDamage func([]image.Rectangle), setOffload offloadSink) bool {
 	if why := w.partialRefusal(target); why != "" {
 		framestats.Refuse(why)
 		return false
@@ -593,7 +592,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	w.aim(target)
 	f := w.beginPaint(c)
 	defer endPaint(f)
-	f.nativeLoopsEnabled = setLoops != nil && !w.inspect && len(w.sinks) == 0 && target == screen
+	f.offloadEnabled = setOffload != nil && !w.inspect && len(w.sinks) == 0 && target == screen
 	f.coveredLoops = w.coveredLoops
 	// Painted inert, nothing registers input, requests focus or a reveal,
 	// observes input or listens for a shortcut: what the last whole frame
@@ -633,16 +632,16 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	}
 	w.setDrew(FramePartial)
 	w.reportDamage(target, now, setDamage)
-	w.finishPartialNativeLoops(f, damage, setLoops)
+	w.finishPartialOffloads(f, damage, setOffload)
 	w.noteMotion(target)
 	w.finishBackdrop(screen, target, true)
 	return true
 }
 
-// finishPartialNativeLoops merges NativeLoops registered inside damage with
+// finishPartialOffloads merges NativeLoops registered inside damage with
 // previously active loops lying outside all repainted damage rects.
-func (w *Window) finishPartialNativeLoops(f *frameState, damage []Rect, setLoops func([]host.NativeLoop) bool) {
-	if !f.nativeLoopsEnabled {
+func (w *Window) finishPartialOffloads(f *frameState, damage []Rect, setOffload offloadSink) {
+	if !f.offloadEnabled {
 		return
 	}
 	for _, lw := range f.loopWatches {
@@ -657,14 +656,14 @@ func (w *Window) finishPartialNativeLoops(f *frameState, damage []Rect, setLoops
 	}
 	// Retain previously active loops whose bounds miss every repainted damage
 	// rect and whose ID was not updated in this pass.
-	kept := w.activeLoops[:0]
-	for _, prev := range w.activeLoops {
-		if hasLoopID(f.nativeLoops, prev.ID) {
+	kept := w.activeOffloads[:0]
+	for _, prev := range w.activeOffloads {
+		if hasOffloadID(f.offloads, prev.id) {
 			continue
 		}
 		overlapped := false
 		for _, d := range damage {
-			if prev.Bounds.Overlaps(w.canvas.physical(d)) {
+			if prev.reach.Overlaps(w.canvas.physical(d)) {
 				overlapped = true
 				break
 			}
@@ -673,8 +672,8 @@ func (w *Window) finishPartialNativeLoops(f *frameState, damage []Rect, setLoops
 			kept = append(kept, prev)
 		}
 	}
-	w.activeLoops = append(kept, f.nativeLoops...)
-	w.flushNativeLoops(setLoops)
+	w.activeOffloads = append(kept, f.offloads...)
+	w.flushOffloads(setOffload)
 }
 
 // paintDamage paints the tree, inert, into each of damage over background,

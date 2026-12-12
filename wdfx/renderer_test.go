@@ -102,7 +102,7 @@ func checkViews(t *testing.T, r renderer.Renderer, a, b renderer.Surface) {
 	if !oka || !okb || va.Screen.Bounds() != image.Rect(0, 0, 12, 8) || vb.Screen.Bounds() != image.Rect(0, 0, 10, 9) {
 		t.Fatal("Frame did not return the prepared screens")
 	}
-	if va.Kept || va.SetDamage == nil || va.SetLoops != nil {
+	if va.Kept || va.SetDamage == nil || va.SetMotion != nil {
 		t.Fatal("unexpected first remote frame capabilities")
 	}
 	va.SetDamage([]image.Rectangle{va.Screen.Bounds()})
@@ -126,7 +126,7 @@ func TestFrameWithoutView(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ev := range []ggwd.FrameEvent{{}, {Surface: s}} {
-		if v, ok := Frame(ev); ok || v.Screen != nil || v.Kept || v.SetDamage != nil || v.SetLoops != nil {
+		if v, ok := Frame(ev); ok || v.Screen != nil || v.Kept || v.SetDamage != nil || v.SetMotion != nil {
 			t.Error("expected empty view for absent or foreign surface")
 		}
 	}

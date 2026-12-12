@@ -17,7 +17,7 @@ hidden windows used only to get frames for offscreen rendering.
 | `ggwd.Run(h, nil)` | `wdfx.Run(h, nil, nil)` |
 | `ggwd.Run(h, opts)` with ggfx defaults | `wdfx.Run(h, opts, nil)` |
 | `ggwd.RunOptions.GraphicsLibrary`, `ColorSpace` | Set the same fields on `wdfx.Options` and pass it as the third argument |
-| `ev.Screen`, `ev.Kept`, `ev.SetDamage`, `ev.SetLoops` | Call `view, ok := wdfx.Frame(ev)` and use those fields on `view` when `ok` is true |
+| `ev.Screen`, `ev.Kept`, `ev.SetDamage`, `ev.SetMotion` | Call `view, ok := wdfx.Frame(ev)` and use those fields on `view` when `ok` is true |
 
 `wdfx.Run` copies the ggwd options and keeps any renderer you already set.
 To install ggfx yourself, set `opts.Renderer = wdfx.New(nil)` before
@@ -74,8 +74,8 @@ func handle(event ggwd.Event) error {
   image contains the last presented frame. You can redraw changed regions
   and pass their pixel rectangles to `view.SetDamage`. Omitting that call
   presents the full frame.
-- Check `view.SetLoops != nil` before submitting compositor animations.
-  The callback accepts a slice of `host.NativeLoop`.
+- Check `view.SetMotion != nil` before giving the compositor motion layers.
+  It takes the whole list of `host.MotionLayer` and when to show it.
 - A `ggwd.BackgroundFrameEvent` lets you draw and read offscreen images
   while windows are hidden or minimized. Request one with
   `ggwd.RequestBackgroundFrame()`. It has no window screen.

@@ -95,18 +95,20 @@ type Window struct {
 	drew       FramePaint        // how the last frame was painted, for a WindowProbe
 	drewNow    bool              // the frame running painted, as drew says
 
-	// Compositor-driven NativeLoops active on this window's surface and the
-	// set of loop IDs currently occluded by overlays (falling back to GPU).
-	frameSetLoops  func([]host.NativeLoop) bool // surface.SetLoops for the frame currently running
-	activeLoops    []host.NativeLoop
-	hadNativeLoops bool
-	coveredLoops   map[uint64]bool
-	dirty          atomic.Uint32
-	repaintMu      sync.Mutex
-	repaints       []Rect         // asked for by RepaintRect since the last frame
-	repaintsBy     []uintptr      // who asked for them, each once, for a frame they made whole
-	shown          []shownOverlay // the overlays the last whole frame painted, which one painted in part keeps
-	askedBy        []uintptr      // who asked for the regions the frame running paints
+	// Motion the OS compositor runs over this window's surface, the layers
+	// last given it, and the offloads currently occluded by overlays
+	// (falling back to GPU).
+	frameSetOffload offloadSink // the surface's SetMotionLayers for the frame currently running
+	activeOffloads  []offloadGroup
+	offloadLayers   []host.MotionLayer // activeOffloads' layers, as last given the surface
+	hadOffloads     bool
+	coveredLoops    map[uint64]bool
+	dirty           atomic.Uint32
+	repaintMu       sync.Mutex
+	repaints        []Rect         // asked for by RepaintRect since the last frame
+	repaintsBy      []uintptr      // who asked for them, each once, for a frame they made whole
+	shown           []shownOverlay // the overlays the last whole frame painted, which one painted in part keeps
+	askedBy         []uintptr      // who asked for the regions the frame running paints
 
 	// pointerAsked is that the pointer moved over widgets that read it,
 	// whose regions are among those asked for.
@@ -682,7 +684,7 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 	}()
 	cursor := w.cursor
 	view, _ := wdfx.Frame(ev)
-	next, wake, err := w.frameOn(view.Screen, ev.Scale, view.Kept, view.SetDamage, view.SetLoops)
+	next, wake, err := w.frameOn(view.Screen, ev.Scale, view.Kept, view.SetDamage, view.SetMotion)
 	if err != nil {
 		return err
 	}

@@ -65,121 +65,76 @@ type loopWatch struct {
 }
 
 // SupportsNativeLoop reports whether c can currently accept a compositor-driven
-// NativeLoop. Widgets can call this to skip preparing CPU sprite masks on
-// platforms or passes (Probe, Layer, Blur, Transform, Inspector) that will fall
-// back to GPU drawing anyway.
-func (c *Canvas) SupportsNativeLoop() bool {
-	if c == nil || c.invisible || c.space != nil || !c.window && c.clear.Empty() {
-		return false
-	}
-	if !c.fs().nativeLoopsEnabled {
-		return false
-	}
-	if c.explicitInert {
-		return false
-	}
-	return true
-}
+// NativeLoop, as SupportsOffload does.
+func (c *Canvas) SupportsNativeLoop() bool { return c.SupportsOffload() }
 
 // NativeLoop tries to register a compositor-driven looping visual at r in c's
-// coordinates. When it returns true, the caller must skip painting the visual
-// onto c and skip calling Paced/WakeAt — the platform compositor animates it
-// over the presented frame with zero GPU submissions.
-//
-// Returns false (caller falls back to normal GPU drawing + Paced) whenever:
-//   - c is nil, invisible, off-window (inside Layer/Blur/ClipRounded/ClipPath/
-//     ClipOval/Transform, or headless Probe/recording), or explicitly Inert;
-//   - the surface does not support native loops (non-macOS, Zig driver,
-//     remote viewer, WindowProbe without loop hook, BackdropBlur backbuffer);
-//   - the widget inspector or frame tracing is active;
-//   - an overlay/popup/toast covered this loop on the last pass.
+// coordinates, a one-layer Offload. When it returns true, the caller must skip
+// painting the visual onto c and skip calling Paced/WakeAt — the platform
+// compositor animates it over the presented frame with zero GPU submissions.
+// It returns false, for the caller to paint it and ask for frames, where
+// Offload would.
 func (c *Canvas) NativeLoop(r Rect, spec NativeLoopSpec) bool {
-	if !c.SupportsNativeLoop() {
-		return false
-	}
 	if spec.Period <= 0 || r.Empty() || spec.Color == nil {
 		return false
-	}
-	f := c.fs()
-	vis := c.visibleWindowRect(r)
-	if vis.Empty() {
-		// Wholly clipped out: nothing to paint or wake.
-		return true
 	}
 	id := spec.ID
 	if id == 0 {
 		id = loopFallbackID(r, spec.Kind)
 	}
-	ownerScope := len(f.scopes)
-	armed := ownerScope == 0
-	if f.coveredLoops[id] {
-		// Covered by an overlay on the last pass: watch whether anything painted
-		// AFTER this widget still covers it, and return false so this widget
-		// paints its GPU fallback underneath the overlay.
-		f.loopWatches = append(f.loopWatches, loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: false})
-		return false
-	}
-
-	boundsPx := c.physical(r)
-	if boundsPx.Empty() {
-		return true
-	}
-	if !c.window && !loopReach(boundsPx, spec, c.Scale()).In(c.clear) {
-		// Part of it would show through what the layer does to it.
-		return false
-	}
-	// Compute Clip from the enclosing layout clip (NOT intersected with r and
-	// NOT truncated by paintDamage's transient damage clip or FrameContained's
-	// SubImage bounds) so NativeLoopHop and rotated corners are never clipped
-	// to Bounds. Empty Clip lets the compositor clip only to the surface bounds.
-	var clipPx image.Rectangle
-	if layoutClip, hasClip := c.enclosingLayoutClip(); hasClip {
-		if sz := f.logical; sz.W > 0 && sz.H > 0 {
-			layoutClip = layoutClip.Intersect(Rect{Size: sz})
-		}
-		clipPx = c.physical(layoutClip)
-		if clipPx.Empty() {
-			return true
-		}
-	}
 	scale := c.Scale()
-	if scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
-		scale = 1
-	}
-	nrgba := color.NRGBAModel.Convert(spec.Color).(color.NRGBA)
+	return c.offload(r, id, func(at, clip image.Rectangle) ([]host.MotionLayer, image.Rectangle) {
+		layer, ok := loopLayer(id, at, clip, scale, spec, FrameTime())
+		if !ok {
+			return nil, image.Rectangle{}
+		}
+		return []host.MotionLayer{layer}, loopReach(at, spec, scale)
+	})
+}
+
+// easeInOut is Core Animation's ease-in-ease-out, a loop's pulse and hop.
+var easeInOut = MotionEase{Kind: MotionBezier, X1: 0.42, Y1: 0, X2: 0.58, Y2: 1}
+
+// loopLayer is the layer a loop is at at, begun Phase before now: a
+// phase taken from the frame's time, as widgets take it, begins the same
+// instant frame after frame, and the compositor keeps it turning.
+func loopLayer(id uint64, at, clip image.Rectangle, scale float64, spec NativeLoopSpec, now time.Time) (MotionLayer, bool) {
 	phase := spec.Phase % spec.Period
 	if phase < 0 {
 		phase += spec.Period
 	}
-	entry := host.NativeLoop{
-		ID:           id,
-		Bounds:       boundsPx,
-		Clip:         clipPx,
-		Scale:        scale,
-		SpriteID:     spec.SpriteID,
-		Sprite:       spec.Sprite,
-		Color:        nrgba,
-		CornerRadius: float32(spec.CornerRadius * scale),
-		Kind:         spec.Kind,
-		Period:       spec.Period,
-		Phase:        phase,
-		MinOpacity:   float32(spec.MinOpacity),
-		HopPx:        float32(spec.Hop * scale),
+	l := MotionLayer{
+		ID:      id,
+		Frame:   at,
+		Clip:    clip,
+		Scale:   scale,
+		AnchorX: float32(at.Dx()) / 2,
+		AnchorY: float32(at.Dy()) / 2,
 	}
-	// Deduplicate by ID (e.g. if a loop spans two damage rects during drawPartial).
-	replaced := false
-	for i := range f.nativeLoops {
-		if f.nativeLoops[i].ID == id {
-			f.nativeLoops[i] = entry
-			replaced = true
-			break
-		}
+	tint := color.NRGBAModel.Convert(spec.Color).(color.NRGBA)
+	switch {
+	case spec.Sprite == nil:
+		l.Content = MotionContent{Kind: MotionRect, Color: tint, CornerRadius: float32(spec.CornerRadius * scale)}
+	case tint.A == 0:
+		return MotionLayer{}, false
+	default:
+		l.Content = MotionContent{Kind: MotionSprite, Color: tint, SpriteID: spec.SpriteID, Sprite: spec.Sprite}
 	}
-	if !replaced {
-		f.nativeLoops = append(f.nativeLoops, entry)
+	t := MotionTrack{Duration: spec.Period, Repeat: math.Inf(1), Begin: now.Add(-phase)}
+	switch spec.Kind {
+	case NativeLoopRotate:
+		t.Property, t.Values = MotionRotate, []float32{0, 2 * math.Pi}
+	case NativeLoopPulse:
+		t.Property, t.Values = MotionOpacity, []float32{1, float32(min(max(spec.MinOpacity, 0), 1)), 1}
+		t.Times, t.Eases = []float32{0, 0.5, 1}, []MotionEase{easeInOut, easeInOut}
+	case NativeLoopHop:
+		t.Property, t.Values = MotionTranslateY, []float32{0, float32(spec.Hop * scale), 0}
+		t.Times, t.Eases = []float32{0, 0.5, 1}, []MotionEase{easeInOut, easeInOut}
+	default:
+		return MotionLayer{}, false
 	}
-	f.loopWatches = append(f.loopWatches, loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: true})
-	return true
+	l.Tracks = []MotionTrack{t}
+	return l, true
 }
 
 func loopFallbackID(r Rect, kind NativeLoopKind) uint64 {

@@ -92,8 +92,8 @@ func (g *gfx) NewSurface(t renderer.Target, transparent bool) (renderer.Surface,
 	}
 	s := &surface{hs: hs}
 	s.setDamage = hs.SetDamage
-	if hs.SupportsLoops() {
-		s.setLoops = hs.SetLoops
+	if hs.MotionCaps().Tracks {
+		s.setMotion = hs.SetMotionLayers
 	}
 	return s, nil
 }
@@ -124,7 +124,7 @@ type surface struct {
 	hs        *host.Surface
 	screen    *ggfx.Image
 	setDamage func([]image.Rectangle)
-	setLoops  func([]host.NativeLoop) bool
+	setMotion func([]host.MotionLayer, host.MotionCommit) bool
 }
 
 func (s *surface) SetState(state renderer.WindowState) { s.hs.SetWindowState(host.WindowState(state)) }

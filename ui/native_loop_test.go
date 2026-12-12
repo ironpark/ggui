@@ -25,8 +25,8 @@ func TestNativeLoopSpinnerAndSkeletonReachIdle(t *testing.T) {
 	}, ggui.Sz(200, 60))
 	defer p.Close()
 
-	var latest []ggui.NativeLoop
-	p.SetLoopsHook(func(loops []ggui.NativeLoop) bool {
+	var latest []ggui.MotionLayer
+	p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
 		latest = slices.Clone(loops)
 		return true
 	})
@@ -38,11 +38,17 @@ func TestNativeLoopSpinnerAndSkeletonReachIdle(t *testing.T) {
 	if len(latest) != 2 {
 		t.Fatalf("registered %d NativeLoops, want 2 (Spinner + Skeleton)", len(latest))
 	}
-	if latest[0].Kind != ggui.NativeLoopRotate || latest[0].Sprite == nil || latest[0].Period != time.Second || latest[0].Phase != 250*time.Millisecond {
-		t.Fatalf("spinner loop = %+v", latest[0])
+	// A turn a second, begun on the second as the frame's time says, so
+	// the next frame gives the compositor the same turn to keep.
+	spin := latest[0].Tracks
+	if latest[0].Content.Kind != ggui.MotionSprite || len(spin) != 1 || spin[0].Property != ggui.MotionRotate ||
+		spin[0].Duration != time.Second || !spin[0].Begin.Equal(now.Truncate(time.Second)) {
+		t.Fatalf("spinner layer = %+v", latest[0])
 	}
-	if latest[1].Kind != ggui.NativeLoopPulse || latest[1].Sprite != nil || latest[1].Period != 2*time.Second || latest[1].MinOpacity != 0.5 {
-		t.Fatalf("skeleton loop = %+v", latest[1])
+	pulse := latest[1].Tracks
+	if latest[1].Content.Kind != ggui.MotionRect || len(pulse) != 1 || pulse[0].Property != ggui.MotionOpacity ||
+		pulse[0].Duration != 2*time.Second || pulse[0].Values[1] != 0.5 {
+		t.Fatalf("skeleton layer = %+v", latest[1])
 	}
 
 	// Reduced motion disables native loops and stays idle.
@@ -109,8 +115,8 @@ func TestNativeLoopIneligibleContextsFallbackToGPU(t *testing.T) {
 			}, ggui.Sz(80, 80))
 			defer p.Close()
 
-			var latest []ggui.NativeLoop
-			p.SetLoopsHook(func(loops []ggui.NativeLoop) bool {
+			var latest []ggui.MotionLayer
+			p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
 				latest = slices.Clone(loops)
 				return true
 			})
@@ -149,8 +155,8 @@ func TestNativeLoopZOrderOcclusionFallbackAndRePromotion(t *testing.T) {
 	}, ggui.Sz(120, 80))
 	defer p.Close()
 
-	var latest []ggui.NativeLoop
-	p.SetLoopsHook(func(loops []ggui.NativeLoop) bool {
+	var latest []ggui.MotionLayer
+	p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
 		latest = slices.Clone(loops)
 		return true
 	})
@@ -215,8 +221,8 @@ func TestNativeLoopRetainedAcrossPartialFrames(t *testing.T) {
 	}, ggui.Sz(220, 60))
 	defer p.Close()
 
-	var latest []ggui.NativeLoop
-	p.SetLoopsHook(func(loops []ggui.NativeLoop) bool {
+	var latest []ggui.MotionLayer
+	p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
 		latest = slices.Clone(loops)
 		return true
 	})
@@ -267,8 +273,8 @@ func TestNativeLoopLayoutClipAndReactiveIDStability(t *testing.T) {
 	}, ggui.Sz(160, 120))
 	defer p.Close()
 
-	var latest []ggui.NativeLoop
-	p.SetLoopsHook(func(loops []ggui.NativeLoop) bool {
+	var latest []ggui.MotionLayer
+	p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
 		latest = slices.Clone(loops)
 		return true
 	})
@@ -311,8 +317,8 @@ func TestNativeLoopThroughTheClearMiddleOfFadedEdges(t *testing.T) {
 				)
 			}, ggui.Sz(200, 200))
 			defer p.Close()
-			var latest []ggui.NativeLoop
-			p.SetLoopsHook(func(loops []ggui.NativeLoop) bool {
+			var latest []ggui.MotionLayer
+			p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
 				latest = slices.Clone(loops)
 				return true
 			})
