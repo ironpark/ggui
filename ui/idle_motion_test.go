@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/svgx"
@@ -271,5 +272,45 @@ func TestCaretBlinksInTheCompositor(t *testing.T) {
 	p.Step(16 * time.Millisecond)
 	if len(layers) != 0 {
 		t.Fatalf("an unfocused window left %d layers", len(layers))
+	}
+}
+
+// A caret the window could have handed to the compositor but painted by
+// frames is counted, by the widget whose motion it is, why, and the widget
+// that opened the layer it was painted in, for the diagnostics to tell
+// which motion keeps the GPU at work.
+func TestACaretPaintedInALayerIsCountedWithTheLayersOpener(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	val := ggui.State("hello")
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Opacity(widget.Box(widget.TextInput(val)).Width(160).Height(32), 0.9)
+	}, ggui.Sz(200, 60))
+	defer p.Close()
+	p.SetMotionHook(func([]ggui.MotionLayer) bool { return true })
+
+	count := func() (n int64, layer string) {
+		for _, r := range inspect.ReadOffloadRefusals() {
+			if strings.Contains(r.Site, "TextInputWidget") && r.Reason == "in a layer" {
+				n += r.Count
+				layer = r.Layer
+			}
+		}
+		return n, layer
+	}
+	before, _ := count()
+	p.Step(0)
+	p.Click(ggui.Pt(20, 16))
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Wake.IsZero() {
+		t.Fatal("a caret in a layer asked for no frame: it would not blink")
+	}
+	after, layer := count()
+	if after <= before {
+		t.Fatal("the caret painted by frames in a layer was not counted")
+	}
+	if !strings.Contains(layer, "OpacityWidget") {
+		t.Errorf("the layer was opened by %q, want the OpacityWidget", layer)
 	}
 }

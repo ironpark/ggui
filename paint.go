@@ -475,7 +475,7 @@ func (f *frameState) gaugeLayer(img *ggfx.Image, bytes int64) {
 		if f.layerBy == nil {
 			f.layerBy = map[*ggfx.Image]uintptr{}
 		}
-		f.layerBy[img] = layerMaker()
+		f.layerBy[img] = widgetCaller()
 	}
 	framestats.AddLayer(f.layerBy[img], bytes)
 	if bytes < 0 {
@@ -483,10 +483,10 @@ func (f *frameState) gaugeLayer(img *ggfx.Image, bytes int64) {
 	}
 }
 
-// layerMaker is the first caller outside this package and its render
+// widgetCaller is the first caller outside this package and its render
 // package, or in a test: the widget method that opened the layer being
-// made.
-func layerMaker() uintptr {
+// made, or painted the motion being handed over.
+func widgetCaller() uintptr {
 	// A layer is opened deep in a frame's paint, well past the 24 callers
 	// first kept, which stopped at a ggui control and named it.
 	var pcs [128]uintptr

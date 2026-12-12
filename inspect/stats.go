@@ -86,3 +86,12 @@ func StartFrameLog(path string, opts FrameLogOptions) (*FrameLog, error) {
 // FrameLogEnv is the environment variable that starts a frame log for any
 // ggui app, set to the log's path.
 const FrameLogEnv = framestats.LogEnv
+
+// OffloadRefusal is how often one site's motion was painted by frames
+// where the window hands motion to the OS compositor, and why.
+type OffloadRefusal = framestats.OffloadRefusal
+
+// ReadOffloadRefusals reports the motion painted by frames where the
+// window could have handed it to the compositor, the most often first:
+// each keeps the window drawing, and the GPU's memory held.
+func ReadOffloadRefusals() []OffloadRefusal { return framestats.ReadOffloadRefusals() }

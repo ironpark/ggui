@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggfx/host"
+	"github.com/ironpark/ggui/internal/framestats"
 )
 
 // The OS keeps a pool of GPU memory for a process from its first
@@ -92,10 +93,27 @@ type OffloadSpec struct {
 // frame, or where the surface's compositor runs no motion (other than
 // Metal on macOS, the remote viewer).
 func (c *Canvas) SupportsOffload() bool {
-	if c == nil || c.invisible || c.space != nil || !c.window && c.clear.Empty() {
+	if c == nil || c.invisible || !c.fs().offloadEnabled {
 		return false
 	}
-	return c.fs().offloadEnabled && !c.explicitInert
+	switch {
+	case c.space != nil:
+		c.refuseOffload("transformed")
+	case !c.window && c.clear.Empty():
+		c.refuseOffload("in a layer")
+	case c.explicitInert:
+		c.refuseOffload("inert")
+	default:
+		return true
+	}
+	return false
+}
+
+// refuseOffload counts motion painted by frames where the window could
+// have handed it over, for reason, by the widget that painted it: the
+// frame log and the inspector tell which motion keeps the GPU at work.
+func (c *Canvas) refuseOffload(reason string) {
+	framestats.RefuseOffload(widgetCaller(), c.layerAt, reason)
 }
 
 // Offload hands motion at r to the OS compositor, which shows and moves
@@ -153,6 +171,7 @@ func (c *Canvas) offload(r Rect, id uint64, build func(at, clip image.Rectangle)
 	ownerScope := len(f.scopes)
 	armed := ownerScope == 0
 	if f.coveredLoops[id] {
+		c.refuseOffload("covered")
 		// Covered by an overlay on the last pass: watch whether anything painted
 		// AFTER this widget still covers it, and return false so this widget
 		// paints its GPU fallback underneath the overlay.
@@ -183,6 +202,7 @@ func (c *Canvas) offload(r Rect, id uint64, build func(at, clip image.Rectangle)
 	}
 	if !c.window && !reach.In(c.clear) {
 		// Part of it would show through what the layer does to it.
+		c.refuseOffload("in a fade")
 		return false
 	}
 	g := offloadGroup{id: id, reach: reach, layers: layers}

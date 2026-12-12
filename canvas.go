@@ -50,6 +50,10 @@ type Canvas struct {
 	// middle as drawn. A looping motion wholly in it can be handed to the
 	// compositor as one on the window's own image can. into clears it.
 	clear image.Rectangle
+	// layerAt is the call site that opened the layer this Canvas draws
+	// into, where the window hands motion to the compositor: motion in a
+	// layer is painted by frames, and this tells which layer.
+	layerAt uintptr
 
 	// frameState is the state there is one of per frame rather than one
 	// per Canvas, the regions registered among it. The root makes it on
@@ -353,7 +357,10 @@ func (c *Canvas) derive() *Canvas {
 // such as a layer's.
 func (c *Canvas) into(img *ggfx.Image) *Canvas {
 	child := c.derive()
-	child.Image, child.window, child.clear = img, false, image.Rectangle{}
+	child.Image, child.window, child.clear, child.layerAt = img, false, image.Rectangle{}, 0
+	if child.fs().offloadEnabled {
+		child.layerAt = widgetCaller()
+	}
 	return child
 }
 
@@ -845,7 +852,7 @@ func (c *Canvas) clipInto(child *Canvas, r Rect) *Canvas {
 		scale: c.scale, inert: c.inert, explicitInert: c.explicitInert,
 		invisible: c.invisible, corner: c.corner, cornerSet: c.cornerSet,
 		scope: c.scope, group: c.group, space: c.space, enclosing: c.enclosing, window: c.window,
-		clear: c.clear,
+		clear: c.clear, layerAt: c.layerAt,
 	}
 	if c.clipped {
 		child.clip = c.clip.Intersect(r)

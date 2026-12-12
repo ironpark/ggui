@@ -733,3 +733,51 @@ func PixelBytes(f ggfx.PixelFormat) int64 {
 	}
 	return 4
 }
+
+var (
+	offloadMu       sync.Mutex
+	offloadRefusals = map[offloadKey]int64{}
+)
+
+type offloadKey struct {
+	mover, layer uintptr
+	reason       string
+}
+
+// OffloadRefusal is how many paints of one site's motion were painted by
+// frames, where the window hands motion to the OS compositor, and why:
+// Layer is the site that opened the layer the motion was painted in, when
+// that is why.
+type OffloadRefusal struct {
+	Site, Reason, Layer string
+	Count               int64
+}
+
+// RefuseOffload counts a paint of the motion at mover, a call site,
+// painted by frames for reason, in the layer layer opened (0 for none).
+func RefuseOffload(mover, layer uintptr, reason string) {
+	offloadMu.Lock()
+	offloadRefusals[offloadKey{mover, layer, reason}]++
+	offloadMu.Unlock()
+}
+
+// ReadOffloadRefusals reports the motion painted by frames, the most
+// often painted first.
+func ReadOffloadRefusals() []OffloadRefusal {
+	offloadMu.Lock()
+	keys := make([]offloadKey, 0, len(offloadRefusals))
+	counts := make([]int64, 0, len(offloadRefusals))
+	for k, n := range offloadRefusals {
+		keys, counts = append(keys, k), append(counts, n)
+	}
+	offloadMu.Unlock()
+	out := make([]OffloadRefusal, len(keys))
+	for i, k := range keys {
+		out[i] = OffloadRefusal{Site: siteName(k.mover), Reason: k.reason, Count: counts[i]}
+		if k.layer != 0 {
+			out[i].Layer = siteName(k.layer)
+		}
+	}
+	slices.SortFunc(out, func(a, b OffloadRefusal) int { return cmp.Compare(b.Count, a.Count) })
+	return out
+}
