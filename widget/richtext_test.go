@@ -482,13 +482,30 @@ func TestSelectableTextKeepsTextLayout(t *testing.T) {
 	}
 }
 
-// A frame painted in part around a hovered paragraph leaves the area the
-// texts the last whole frame found: a click then clears the selection of
-// every text, not only of those painted around the pointer.
+// hoverMark darkens while the pointer is over it, as a hovered control
+// does: a move onto it paints a frame in part around it.
+type hoverMark struct{}
+
+func (hoverMark) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
+	return c.Constrain(ggui.Sz(300, 20))
+}
+func (hoverMark) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if dst.PointerIn(r) {
+		dst.FillRect(r, color.Black)
+	}
+}
+
+// A frame painted in part around a hovered row leaves the area the texts
+// the last whole frame found: a click then clears the selection of every
+// text, not only of those painted around the pointer.
 func TestAClickAfterAFramePaintedInPartClearsTheWholeSelection(t *testing.T) {
 	t.Parallel()
 	var texts []ggui.Widget
-	for range 8 {
+	for range 4 {
+		texts = append(texts, Text("an item of a list").Selectable())
+	}
+	texts = append(texts, hoverMark{})
+	for range 4 {
 		texts = append(texts, Text("an item of a list").Selectable())
 	}
 	area := SelectionArea(Scroll(Column(texts...).Gap(30).Stretch()))
@@ -496,7 +513,7 @@ func TestAClickAfterAFramePaintedInPartClearsTheWholeSelection(t *testing.T) {
 	defer p.Close()
 	step := func() ggui.WindowFrame { return p.Step(16 * time.Millisecond) }
 	step()
-	first, last, mid := &texts[0].(*TextWidget).rich.w, &texts[7].(*TextWidget).rich.w, &texts[4].(*TextWidget).rich.w
+	first, last, mid := &texts[0].(*TextWidget).rich.w, &texts[8].(*TextWidget).rich.w, &texts[5].(*TextWidget).rich.w
 	p.Move(textAt(first, first.rect, 2))
 	step()
 	p.Press(textAt(first, first.rect, 2))
@@ -509,12 +526,11 @@ func TestAClickAfterAFramePaintedInPartClearsTheWholeSelection(t *testing.T) {
 	if area.SelectedText() == "" {
 		t.Fatal("the drag selected nothing")
 	}
-	at := textAt(mid, mid.rect, 3)
-	p.Move(at)
+	p.Move(ggui.Pt(150, mid.rect.Origin.Y-40))
 	if fr := step(); fr.Painted != ggui.FramePartial {
-		t.Fatalf("hovering a paragraph painted the frame %v, want it in part", fr.Painted)
+		t.Fatalf("hovering the mark painted the frame %v, want it in part", fr.Painted)
 	}
-	p.Click(at)
+	p.Click(textAt(mid, mid.rect, 3))
 	step()
 	if got := area.SelectedText(); got != "" {
 		t.Fatalf("a click left %q selected", got)

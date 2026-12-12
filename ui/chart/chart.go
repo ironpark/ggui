@@ -633,6 +633,7 @@ func (c *Widget) HandlePointer(ev ggui.PointerEvent) bool {
 	if ev.Kind == ggui.PointerScroll {
 		return false
 	}
+	hovered, active := c.Hovered, c.active
 	c.Pointer(ev, nil)
 	switch ev.Kind {
 	case ggui.PointerEnter, ggui.PointerMove, ggui.PointerDown:
@@ -652,6 +653,12 @@ func (c *Widget) HandlePointer(ev ggui.PointerEvent) bool {
 		}
 		c.active = c.hitIndex(ev.Pos)
 		c.selectActive()
+	}
+	if ev.Kind == ggui.PointerMove && hovered && c.active == active {
+		// A tooltip following the pointer is painted again as a reader of
+		// it; the chart is otherwise the same for a move that hovers what
+		// it hovered.
+		ggui.NoRepaint()
 	}
 	return true
 }

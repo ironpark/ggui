@@ -11,9 +11,9 @@ import (
 // What a window's own input reached decides how much of its frame is
 // painted again, and input handled in another world at the same moment,
 // as a probe on another goroutine handles its own, says nothing of it: a
-// pointer moving over a paragraph still paints the frame in part while
-// other probes move focus about.
-func TestInputInAnotherWorldLeavesAWindowsFramePartial(t *testing.T) {
+// pointer moving over a paragraph, which changes nothing, still paints
+// nothing while other probes move focus about.
+func TestInputInAnotherWorldLeavesAWindowsFrameAlone(t *testing.T) {
 	var done atomic.Bool
 	var neighbours sync.WaitGroup
 	for range 4 {
@@ -43,8 +43,8 @@ func TestInputInAnotherWorldLeavesAWindowsFramePartial(t *testing.T) {
 	for i := range 400 {
 		w := &texts[2+i%4].(*TextWidget).rich.w
 		p.Move(textAt(w, w.rect, 3))
-		if fr := step(); fr.Painted != ggui.FramePartial {
-			t.Fatalf("hover %d painted the frame %v while other worlds handled input, want it in part", i, fr.Painted)
+		if fr := step(); fr.Painted != ggui.FrameSkipped {
+			t.Fatalf("hover %d painted the frame %v while other worlds handled input, want it skipped", i, fr.Painted)
 		}
 	}
 }

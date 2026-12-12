@@ -65,11 +65,14 @@ func (a *SelectionAreaWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // HandlePointer implements PointerHandler: a press that reaches the area,
-// past every text, clears the selection and lets the press go on.
+// past every text, clears the selection and lets the press go on. The
+// area looks the same for any event reaching it: a cleared selection
+// repaints the window itself.
 func (a *SelectionAreaWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	if ev.Kind == ggui.PointerDown && ev.Button == ggui.MouseButtonLeft && !ev.Mods.Shift {
 		a.clear(nil)
 	}
+	ggui.NoRepaint()
 	return false
 }
 
@@ -119,6 +122,7 @@ func (a *SelectionAreaWidget) pointer(t *RichTextWidget, ev ggui.PointerEvent) b
 		a.extend(u, at)
 		return true
 	case ggui.PointerUp, ggui.PointerTap, ggui.PointerMove, ggui.PointerEnter, ggui.PointerExit:
+		ggui.NoRepaint() // taken so that nothing beneath answers, changing nothing
 		return true
 	}
 	return false

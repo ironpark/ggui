@@ -420,7 +420,10 @@ type modalScrim struct{ m *modal }
 func (s modalScrim) HandlePointer(ev ggui.PointerEvent) bool {
 	if ev.Kind == ggui.PointerDown && ev.Button == ggui.MouseButtonLeft && s.m.dismissible {
 		s.m.Close()
+		return true
 	}
+	// The scrim covers the window and looks the same whatever reaches it.
+	ggui.NoRepaint()
 	return true
 }
 
@@ -431,7 +434,10 @@ type modalSink struct {
 	rtl   bool
 }
 
-func (s modalSink) HandlePointer(ev ggui.PointerEvent) bool { return ev.Kind != ggui.PointerScroll }
+func (s modalSink) HandlePointer(ev ggui.PointerEvent) bool {
+	ggui.NoRepaint() // it shows nothing of its own: the panel's controls paint for what reaches them
+	return ev.Kind != ggui.PointerScroll
+}
 
 func (s modalSink) HandleKeyWithin(ev ggui.KeyEvent) bool {
 	if ev.Kind != ggui.KeyPress || ev.Mods != (ggui.Mods{}) {

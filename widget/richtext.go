@@ -958,6 +958,7 @@ func (t *RichTextWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		t.clicks.Drag(&t.ed, ev.Pos, t.offsetAt)
 		return true
 	case ggui.PointerUp, ggui.PointerTap, ggui.PointerMove, ggui.PointerEnter, ggui.PointerExit:
+		ggui.NoRepaint() // taken so that nothing beneath answers, changing nothing
 		return true
 	}
 	return false
