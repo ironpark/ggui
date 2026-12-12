@@ -2,6 +2,9 @@ package ggui
 
 import (
 	"image"
+	"image/color"
+	"math"
+	"time"
 
 	"github.com/ironpark/ggfx/host"
 )
@@ -200,4 +203,26 @@ func offloadIndex(groups []offloadGroup, id uint64) int {
 		}
 	}
 	return -1
+}
+
+// BlinkLayer is a layer of c over the whole Rect an Offload is given, shown
+// for every and hidden for every by turns from begin, as many times as fit
+// in d, then held shown: a caret's blink, which rests lit once the user
+// has left it alone.
+func BlinkLayer(id uint64, c color.Color, begin time.Time, every, d time.Duration) MotionLayer {
+	cycle := 2 * every
+	return MotionLayer{
+		ID:      id,
+		Content: MotionContent{Kind: MotionRect, Color: color.NRGBAModel.Convert(c).(color.NRGBA)},
+		Tracks: []MotionTrack{{
+			Property: MotionOpacity,
+			Values:   []float32{1, 0, 1},
+			Times:    []float32{0, 0.5, 1},
+			Eases:    []MotionEase{{Kind: MotionStep}, {Kind: MotionStep}},
+			Duration: cycle,
+			Repeat:   math.Ceil(float64(d) / float64(cycle)),
+			Hold:     true,
+			Begin:    begin,
+		}},
+	}
 }

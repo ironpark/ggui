@@ -225,3 +225,51 @@ func TestIdleMotionPausesEndlessSVGAndCarouselNotSpinner(t *testing.T) {
 		}
 	})
 }
+
+// Where the compositor runs motion, a focused editor's caret blinks there:
+// the window asks for no frames while it blinks, and typing begins the
+// blink again from the caret's new place and time.
+func TestCaretBlinksInTheCompositor(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	val := ggui.State("hello")
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Box(widget.TextInput(val)).Width(160).Height(32)
+	}, ggui.Sz(200, 60))
+	defer p.Close()
+	var layers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+
+	p.Step(0)
+	p.Click(ggui.Pt(20, 16))
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("a caret blinking in the compositor asked Next=%v Wake=%v, want no frames", fr.Next, fr.Wake)
+	}
+	if len(layers) != 1 || len(layers[0].Tracks) != 1 {
+		t.Fatalf("layers %+v, want the caret's", layers)
+	}
+	blink := layers[0].Tracks[0]
+	if blink.Property != ggui.MotionOpacity || blink.Eases[0].Kind != ggui.MotionStep || !blink.Hold || blink.Repeat != 10 {
+		t.Fatalf("caret track %+v, want shown and hidden by turns ten times, then shown", blink)
+	}
+	if layers[0].Frame.Dx() < 1 || layers[0].Frame.Dy() < 10 {
+		t.Fatalf("caret frame %v", layers[0].Frame)
+	}
+	began, at := blink.Begin, layers[0].Frame
+
+	p.Text("!")
+	p.Step(16 * time.Millisecond)
+	if len(layers) != 1 || !layers[0].Tracks[0].Begin.After(began) || layers[0].Frame.Min.X <= at.Min.X {
+		t.Fatalf("after typing the caret is %v from %v, want further on and begun again (was %v from %v)",
+			layers[0].Frame, layers[0].Tracks[0].Begin, at, began)
+	}
+
+	// Without OS focus the caret stands painted, and the compositor has none.
+	p.SetFocused(false)
+	p.Step(16 * time.Millisecond)
+	if len(layers) != 0 {
+		t.Fatalf("an unfocused window left %d layers", len(layers))
+	}
+}

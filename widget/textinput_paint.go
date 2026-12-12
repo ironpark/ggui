@@ -385,10 +385,32 @@ func (t *TextInputWidget) paintCaret(v *inputView) {
 		v.clip.FillRect(ggui.Rct(v.caret, ggui.Sz(1, v.h)), t.resolved.Color)
 		return
 	}
+	caret := ggui.Rct(v.caret, ggui.Sz(1, v.h))
+	if t.offloadCaret(v.clip, caret) {
+		return
+	}
 	if (now.Sub(t.blink)/caretBlink)%2 == 0 {
-		v.clip.FillRect(ggui.Rct(v.caret, ggui.Sz(1, v.h)), t.resolved.Color)
+		v.clip.FillRect(caret, t.resolved.Color)
 	}
 	ggui.WakeAt(blinkWake(t.blink, now, caretBlink))
+}
+
+// offloadCaret hands the caret's blink to the OS compositor: shown and
+// hidden by turns from when it last moved, as many times as fit in
+// caretBlinkTimeout, then shown, all while the window draws nothing. A
+// window that draws keeps the GPU's memory for two seconds after, so a
+// caret blinking by frames keeps it for as long as it blinks.
+func (t *TextInputWidget) offloadCaret(dst *ggui.Canvas, caret ggui.Rect) bool {
+	if !dst.SupportsOffload() {
+		return false
+	}
+	if t.caretLayer == 0 {
+		t.caretLayer = ggui.NextNativeLoopID()
+	}
+	return dst.Offload(caret, ggui.OffloadSpec{
+		ID:     t.caretLayer,
+		Layers: []ggui.MotionLayer{ggui.BlinkLayer(t.caretLayer, t.resolved.Color, t.blink, caretBlink, caretBlinkTimeout)},
+	})
 }
 
 // PaintCustom replaces the standard text drawing, for segmented editors such

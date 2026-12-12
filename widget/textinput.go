@@ -91,7 +91,8 @@ type TextInputWidget struct {
 	thumbDragOffset float64
 	width           float64 // the wrap width from the last Layout, when multiline
 	blink           time.Time
-	winBlurred      bool // tracks OS window blur to restart caret blink on focus return
+	caretLayer      uint64 // the compositor's layer for the caret's blink, once asked
+	winBlurred      bool   // tracks OS window blur to restart caret blink on focus return
 	clicks          textedit.Clicks
 	oneLines        [2]oneLineText // the text and the text being composed, as one line shows them
 	plainLine       oneLineText    // a text with no line break, which is its own line
