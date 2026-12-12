@@ -28,6 +28,8 @@ in a browser with live reloads, use `task serve EXAMPLE=<name>` (for example
 | [Charts](charts) | All 70 shadcn chart variants (`ui/chart`), interactive tooltips, theme tokens, and animation replay | `go run ./examples/charts` |
 | [Carousel & Input OTP](controls) | Swipeable carousels and segmented OTP inputs across variants and states | `go run ./examples/controls` |
 | [Windows](windows) | Multiple windows sharing state, window signals, native menus, and system tray icons | `go run ./examples/windows` |
+| [Multi-window drawing](windowing/multiwindow) | Draw directly with [wdfx](../docs/wdfx.md) and ggfx in two ggwd windows | `go run ./examples/windowing/multiwindow` |
+| [Native hooks](windowing/nativehooks) | Handle text composition and file drags in ggwd windows. On macOS, add `-smoke` to test native callbacks. | `go run ./examples/windowing/nativehooks` |
 | [Files](files) | Desktop drag-and-drop and native Open, Save, and folder dialogs via `Host.Dialogs` | `go run ./examples/files` |
 | [Workspace](workspace) | Project dashboard with searchable tables, form lenses, live options, dialogs, charts, progress, and toasts | `go run ./examples/workspace` (`task run-workspace`) |
 | [SQLite](sqlite) | Standalone-module SQLite browser with filtering, sorting, paging, typed edits, SQL runner, and CSV export | `go run ./examples/sqlite` |

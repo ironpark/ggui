@@ -36,6 +36,7 @@ from the repository root unless a guide says otherwise.
 | I want to… | Read |
 | --- | --- |
 | Configure a window and app lifecycle | [Getting started](getting-started.md) |
+| Draw directly into a ggwd window with ggfx | [wdfx and the v0.24 migration](wdfx.md) |
 | Browse runnable applications | [Examples](../examples/README.md) |
 | Understand signals, derived values, ownership, and cleanup | [State and components](reactivity.md) |
 | Update the UI from background work | [Threads](reactivity.md#threads) · [Resources](reactivity.md#resources-and-await-blocks) |

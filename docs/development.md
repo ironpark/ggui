@@ -104,6 +104,8 @@ runs, and `workflow_call` runs execute everything:
   backend end to end on the runner's window system and GPU — attaching and
   showing the first frame, taking input, overlaying build errors, resizing,
   restarting into the same window, and rendering while hidden or minimized.
+  The [wdfx](wdfx.md) background test also checks pixel readback while a
+  window is hidden or minimized, including a second run with OpenGL on macOS.
   Linux runs under Xvfb with openbox and Mesa's software OpenGL, Windows runs
   on DirectX WARP, and the captured window images are kept as job artifacts.
 - **linux-package**, on Ubuntu: builds `.tar.gz`, `.deb`, and `.rpm` packages
