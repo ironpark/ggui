@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -780,4 +781,11 @@ func ReadOffloadRefusals() []OffloadRefusal {
 	}
 	slices.SortFunc(out, func(a, b OffloadRefusal) int { return cmp.Compare(b.Count, a.Count) })
 	return out
+}
+
+// Own reports whether function, as runtime names it, is ggui's own: its
+// root package's or its render package's, which a widget calls into.
+func Own(function string) bool {
+	return strings.HasPrefix(function, "github.com/ironpark/ggui.") ||
+		strings.HasPrefix(function, "github.com/ironpark/ggui/internal/render.")
 }

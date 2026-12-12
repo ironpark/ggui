@@ -314,3 +314,20 @@ func TestACaretPaintedInALayerIsCountedWithTheLayersOpener(t *testing.T) {
 		t.Errorf("the layer was opened by %q, want the OpacityWidget", layer)
 	}
 }
+
+// Motion painted by frames is named by the widget that painted it, though
+// the ggui method it asked through was inlined into it.
+func TestASpinnerPaintedInALayerIsNamedAsTheSpinner(t *testing.T) {
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Opacity(ui.Spinner().Size(24), 0.9)
+	}, ggui.Sz(60, 60))
+	defer p.Close()
+	p.SetMotionHook(func([]ggui.MotionLayer) bool { return true })
+	p.Step(0)
+	for _, r := range inspect.ReadOffloadRefusals() {
+		if r.Reason == "in a layer" && strings.Contains(r.Layer, "OpacityWidget") && strings.Contains(r.Site, "SpinnerWidget") {
+			return
+		}
+	}
+	t.Fatalf("no refusal named the spinner: %+v", inspect.ReadOffloadRefusals())
+}

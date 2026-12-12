@@ -491,15 +491,22 @@ func widgetCaller() uintptr {
 	// first kept, which stopped at a ggui control and named it.
 	var pcs [128]uintptr
 	n := runtime.Callers(3, pcs[:])
-	frames := runtime.CallersFrames(pcs[:n])
-	for {
-		f, more := frames.Next()
-		own := strings.HasPrefix(f.Function, "github.com/ironpark/ggui.") ||
-			strings.HasPrefix(f.Function, "github.com/ironpark/ggui/internal/render.")
-		if !own || strings.HasSuffix(f.File, "_test.go") || !more {
-			return f.PC
+	// The site is a return address as Callers gives it, not a Frame's PC:
+	// only the one stands for every function inlined there, the widget's
+	// among them, when the site is named.
+	for i, pc := range pcs[:n] {
+		frames := runtime.CallersFrames([]uintptr{pc})
+		for {
+			f, more := frames.Next()
+			if !framestats.Own(f.Function) || strings.HasSuffix(f.File, "_test.go") || !more && i == n-1 {
+				return pc
+			}
+			if !more {
+				break
+			}
 		}
 	}
+	return 0
 }
 
 // trimLayers ends a frame for the layer images: on a whole paint it keeps as
