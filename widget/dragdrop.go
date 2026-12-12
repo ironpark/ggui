@@ -106,7 +106,7 @@ func (d *DragSourceWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	ghost := xutil.Pick(d.preview != nil, d.preview, d.child)
 	at := ggui.Rct(ggui.Pt(d.at.X-d.grab.X, d.at.Y-d.grab.Y), d.size)
 	dst.Overlay(func(dst *ggui.Canvas) {
-		dst.Inert().Layer(ggui.LayerOptions{Fade: 0.3}, func(layer *ggui.Canvas) { layer.Paint(ghost, at) })
+		dst.Inert().Layer(ggui.LayerOptions{Fade: 0.3, Bounds: at}, func(layer *ggui.Canvas) { layer.Paint(ghost, at) })
 	})
 }
 

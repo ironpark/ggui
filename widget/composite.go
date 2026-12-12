@@ -208,7 +208,7 @@ func (o *OpacityWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Invisible().Paint(o.child, r)
 		return
 	}
-	dst.Layer(ggui.LayerOptions{Fade: 1 - o.shown}, func(layer *ggui.Canvas) { layer.Paint(o.child, r) })
+	dst.Layer(ggui.LayerOptions{Fade: 1 - o.shown, Bounds: r}, func(layer *ggui.Canvas) { layer.Paint(o.child, r) })
 }
 
 // TransformWidget paints its child scaled, turned and moved, about an origin

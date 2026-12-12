@@ -335,6 +335,11 @@ type LayerOptions struct {
 	// at its size.
 	Scale float64
 	About Point
+	// Bounds, when not empty, is the Rect of what the layer paints: the
+	// layer covers it and as far around it as a widget may draw past its
+	// Rect, which a frame painted in part repaints, rather than the whole
+	// window. Nothing painted further out shows.
+	Bounds Rect
 }
 
 // Layer paints into an offscreen image the size of the window, then draws
@@ -362,6 +367,20 @@ func (c *Canvas) Layer(o LayerOptions, paint func(layer *Canvas)) {
 	var area image.Rectangle
 	if !scaled && c != nil && c.Image != nil {
 		area = c.Image.Bounds()
+	}
+	if c != nil && c.Image != nil && c.root().Image != nil && !o.Bounds.Empty() {
+		around := c.physical(o.Bounds.Grow(damageReach))
+		if scaled {
+			area = around.Intersect(c.root().Image.Bounds())
+		} else {
+			area = area.Intersect(around)
+		}
+		if area.Empty() { // nothing of it can show
+			child := c.derive()
+			child.invisible = true
+			paint(child)
+			return
+		}
 	}
 	c.layer(area, paint, func(img *ggfx.Image) {
 		op := &ggfx.DrawImageOptions{}

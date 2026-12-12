@@ -211,7 +211,7 @@ func (t *TransitionWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// Fade and scale apply to the child as a whole, so it paints into a
 	// layer that is composited: hit regions still register where the child
 	// painted itself.
-	var o ggui.LayerOptions
+	o := ggui.LayerOptions{Bounds: at}
 	if scale {
 		o.Scale = t.from + (1-t.from)*e
 		// Scaling about a point moved travel/(1-from) off the origin moves

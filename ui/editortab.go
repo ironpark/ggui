@@ -242,7 +242,7 @@ func (s *editorTabStatus) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(s.mark, at)
 		return
 	}
-	dst.Layer(ggui.LayerOptions{Fade: 1 - s.share}, func(dst *ggui.Canvas) { dst.Paint(s.mark, at) })
+	dst.Layer(ggui.LayerOptions{Fade: 1 - s.share, Bounds: at}, func(dst *ggui.Canvas) { dst.Paint(s.mark, at) })
 }
 
 // Layout implements Widget.
