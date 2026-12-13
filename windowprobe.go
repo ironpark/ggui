@@ -125,7 +125,7 @@ func (p *WindowProbe) SetMotionHook(fn func([]MotionLayer) bool) {
 	}
 	p.setOffload = offloadSink{
 		set:  func(layers []MotionLayer, _ MotionCommit) bool { return fn(layers) },
-		caps: MotionCaps{Tracks: true, Frames: true},
+		caps: MotionCaps{Tracks: true, Frames: true, ClipFade: true},
 	}
 }
 

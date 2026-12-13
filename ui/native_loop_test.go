@@ -299,7 +299,7 @@ func TestNativeLoopLayoutClipAndReactiveIDStability(t *testing.T) {
 // A list that fades its ends draws through a layer, but between the ends
 // the layer shows what was drawn as it was: a loop wholly there goes to
 // the compositor, and one in a faded end, where the fade must touch it,
-// is painted by the window.
+// is painted by the window where the compositor cannot fade a clip.
 func TestNativeLoopThroughTheClearMiddleOfFadedEdges(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -329,6 +329,7 @@ func TestNativeLoopThroughTheClearMiddleOfFadedEdges(t *testing.T) {
 				latest = slices.Clone(loops)
 				return true
 			})
+			p.SetMotionCaps(ggui.MotionCaps{Tracks: true, Frames: true})
 			fr := p.Step(0)
 			if len(latest) != tc.loops {
 				t.Fatalf("%d loops, want %d", len(latest), tc.loops)
@@ -338,6 +339,63 @@ func TestNativeLoopThroughTheClearMiddleOfFadedEdges(t *testing.T) {
 			}
 			if tc.loops == 0 && !fr.Next && fr.Wake.IsZero() {
 				t.Fatal("a loop in a faded end asked for no frames: it would not move")
+			}
+		})
+	}
+}
+
+// A compositor that fades a layer's clip takes a loop in a faded end too:
+// clipped to the list and faded at its ends as the frames fade what is
+// painted there. A clip that cuts into a fade short of its edge would start
+// the compositor's fade from the cut, so that loop is still painted.
+func TestNativeLoopInAFadedEndFadesInTheCompositor(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cut   float64 // the list's rows clipped this far above its foot, 0 for none
+		loops int
+	}{
+		{"faded_end", 0, 1},
+		{"cut_short_of_the_foot", 20, 0},
+		{"cut_past_the_fade", 60, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			top := 170.0 // in the fade at the foot
+			if tc.cut >= 40 {
+				top = 10 // in the fade at the top, the foot's cut away
+			}
+			p := ggui.NewWindowProbe(func() ggui.Widget {
+				child := widget.Align(widget.Padding(ui.Skeleton(80, 16), top, 0, 0, 10)).At(0, 0)
+				inner := ggui.FromFuncs(
+					func(c ggui.Constraints, env ggui.Env) ggui.Size { return child.Layout(c, env) },
+					func(dst *ggui.Canvas, r ggui.Rect) {
+						r.Size.H -= tc.cut
+						dst.Clip(r).Paint(child, ggui.Rct(r.Origin, ggui.Sz(r.Size.W, r.Size.H+tc.cut)))
+					},
+				)
+				return widget.FadeEdges(inner, 40, 0)
+			}, ggui.Sz(200, 200))
+			defer p.Close()
+			var latest []ggui.MotionLayer
+			p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
+				latest = slices.Clone(loops)
+				return true
+			})
+			p.SetMotionCaps(ggui.MotionCaps{Tracks: true, Frames: true, ClipFade: true})
+			p.Step(0)
+			if len(latest) != tc.loops {
+				t.Fatalf("%d loops, want %d", len(latest), tc.loops)
+			}
+			if tc.loops == 0 {
+				return
+			}
+			l := latest[0]
+			scale := float32(l.Scale)
+			want := ggui.MotionInsets{Top: 40 * scale, Bottom: 40 * scale}
+			if tc.cut > 0 {
+				want.Bottom = 0
+			}
+			if l.ClipFade != want || l.Clip.Min.Y != 0 || l.Clip.Max.Y != int(float32(200-tc.cut)*scale) {
+				t.Fatalf("clip %v faded %+v, want the list's faded %+v", l.Clip, l.ClipFade, want)
 			}
 		})
 	}

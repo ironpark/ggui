@@ -42,6 +42,10 @@ type MotionProperty = host.MotionProperty
 // MotionCaps is what of motion a surface's compositor runs.
 type MotionCaps = host.MotionCaps
 
+// MotionInsets are how far a MotionLayer's ClipFade fades in from each edge
+// of its clip, in physical pixels.
+type MotionInsets = host.MotionInsets
+
 // MotionCommit is when a surface shows the layers it is given.
 type MotionCommit = host.MotionCommit
 
@@ -229,9 +233,12 @@ func (c *Canvas) offload(r Rect, id uint64, build func(at, clip image.Rectangle)
 		shown = shown.Intersect(c.physical(Rect{Size: sz}))
 	}
 	if !c.window && !shown.In(c.clear) {
-		// Part of it would show through what the layer does to it.
-		c.refuseOffload("in a fade")
-		return false
+		// Part of it would show through what the layer does to it: a fade
+		// the compositor can do too, or nothing it can.
+		if c.fade == nil || !f.offloadCaps.ClipFade || !c.fade.apply(layers) {
+			c.refuseOffload("in a fade")
+			return false
+		}
 	}
 	g := offloadGroup{id: id, reach: reach, layers: layers}
 	// Deduplicate by ID (e.g. if one spans two damage rects during drawPartial).
@@ -242,6 +249,78 @@ func (c *Canvas) offload(r Rect, id uint64, build func(at, clip image.Rectangle)
 	}
 	f.loopWatches = append(f.loopWatches, loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: true})
 	return true
+}
+
+// fadeClip is a FadeEdges layer's fade, in the window's pixels: the
+// rectangle it shows, and how far in from its ends along the axis it fades
+// in from clear, lead at the start and trail at the end.
+type fadeClip struct {
+	rect        image.Rectangle
+	horizontal  bool
+	lead, trail float32
+}
+
+// apply clips the root layers to f's rectangle and fades them at its ends
+// as f fades what is painted there: the same smoothstep from the same
+// edges. False, changing nothing, where a layer's clip cuts into a band
+// short of its edge, where the compositor's fade would start from the cut
+// and not where the painted fade does.
+func (f *fadeClip) apply(layers []host.MotionLayer) bool {
+	type fit struct {
+		clip image.Rectangle
+		fade host.MotionInsets
+	}
+	fits := make([]fit, len(layers))
+	for i, l := range layers {
+		if l.Parent != 0 {
+			continue
+		}
+		clip := f.rect
+		if !l.Clip.Empty() {
+			clip = l.Clip.Intersect(f.rect)
+		}
+		if clip.Empty() {
+			return false
+		}
+		start, end := f.rect.Min.Y, f.rect.Max.Y
+		from, to := clip.Min.Y, clip.Max.Y
+		if f.horizontal {
+			start, end, from, to = f.rect.Min.X, f.rect.Max.X, clip.Min.X, clip.Max.X
+		}
+		lead, ok := band(from-start, f.lead)
+		if !ok {
+			return false
+		}
+		trail, ok := band(end-to, f.trail)
+		if !ok {
+			return false
+		}
+		fits[i].clip = clip
+		if f.horizontal {
+			fits[i].fade = host.MotionInsets{Left: lead, Right: trail}
+		} else {
+			fits[i].fade = host.MotionInsets{Top: lead, Bottom: trail}
+		}
+	}
+	for i := range layers {
+		if layers[i].Parent == 0 {
+			layers[i].Clip, layers[i].ClipFade = fits[i].clip, fits[i].fade
+		}
+	}
+	return true
+}
+
+// band is the fade a clip cut in from its edge takes at that edge: the
+// whole of length cut by nothing, none cut past it, and refused cut short
+// of it.
+func band(cut int, length float32) (float32, bool) {
+	switch {
+	case cut <= 0:
+		return length, true
+	case float32(cut) >= length:
+		return 0, true
+	}
+	return 0, false
 }
 
 func offloadIndex(groups []offloadGroup, id uint64) int {

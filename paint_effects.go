@@ -235,9 +235,13 @@ func (c *Canvas) FadeEdges(r Rect, horizontal bool, lead, trail float64, paint f
 			paint(dst)
 			return
 		}
-		// A layer within a layer reaches the window only where both do.
+		// A layer within a layer reaches the window only where both do, and
+		// fades as both do, which no one clip's fade is.
 		if c.window {
 			dst.clear = clear.Canon()
+			dst.fade = &fadeClip{rect: c.physical(r), horizontal: horizontal,
+				lead:  float32(c.px(min(lead, xutil.Pick(horizontal, r.Size.W, r.Size.H)))),
+				trail: float32(c.px(min(trail, xutil.Pick(horizontal, r.Size.W, r.Size.H))))}
 		} else {
 			dst.clear = clear.Canon().Intersect(c.clear)
 		}

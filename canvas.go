@@ -50,6 +50,11 @@ type Canvas struct {
 	// middle as drawn. A looping motion wholly in it can be handed to the
 	// compositor as one on the window's own image can. into clears it.
 	clear image.Rectangle
+	// fade is how the FadeEdges layer this Canvas draws into fades what
+	// lies past clear, where that layer goes straight onto the window: a
+	// compositor that fades a motion layer's clip fades motion there as the
+	// layer fades what the frames paint. nil otherwise; into clears it.
+	fade *fadeClip
 	// layerAt is the call site that opened the layer this Canvas draws
 	// into, where the window hands motion to the compositor: motion in a
 	// layer is painted by frames, and this tells which layer.
@@ -358,7 +363,7 @@ func (c *Canvas) derive() *Canvas {
 // such as a layer's.
 func (c *Canvas) into(img *ggfx.Image) *Canvas {
 	child := c.derive()
-	child.Image, child.window, child.clear, child.layerAt = img, false, image.Rectangle{}, 0
+	child.Image, child.window, child.clear, child.fade, child.layerAt = img, false, image.Rectangle{}, nil, 0
 	if child.fs().offloadEnabled {
 		child.layerAt = widgetCaller()
 	}
@@ -853,7 +858,7 @@ func (c *Canvas) clipInto(child *Canvas, r Rect) *Canvas {
 		scale: c.scale, inert: c.inert, explicitInert: c.explicitInert,
 		invisible: c.invisible, corner: c.corner, cornerSet: c.cornerSet,
 		scope: c.scope, group: c.group, space: c.space, enclosing: c.enclosing, window: c.window,
-		clear: c.clear, layerAt: c.layerAt,
+		clear: c.clear, fade: c.fade, layerAt: c.layerAt,
 	}
 	if c.clipped {
 		child.clip = c.clip.Intersect(r)
