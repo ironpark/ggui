@@ -251,36 +251,44 @@ func (w *Window) finishOffloads(fs *frameState, within image.Rectangle, setOfflo
 	if within.Empty() {
 		clear(w.coveredLoops)
 		w.activeOffloads = w.activeOffloads[:0]
-	} else {
-		w.retainOffloads(fs.offloads, within.Overlaps)
+		w.publishOffloads(fs, nil, setOffload)
+		return
 	}
-	w.publishOffloads(fs, setOffload)
+	w.publishOffloads(fs, []image.Rectangle{within}, setOffload)
 }
 
-// retainOffloads keeps groups outside the repaint in their original order.
-// A named group can move into the repaint from outside it.
-func (w *Window) retainOffloads(next []offloadGroup, repainted func(image.Rectangle) bool) {
-	kept := w.activeOffloads[:0]
-	for _, prev := range w.activeOffloads {
-		if prev.id != 0 && offloadIndex(next, prev.id) >= 0 || repainted(prev.reach) {
+// publishOffloads updates watched IDs and replaces groups in repainted
+// pixels. A whole frame has already cleared both coverage and groups.
+func (w *Window) publishOffloads(f *frameState, pixels []image.Rectangle, sink offloadSink) {
+	for _, lw := range f.loopWatches {
+		if w.coveredLoops[lw.id] == lw.covered {
 			continue
 		}
-		kept = append(kept, prev)
-	}
-	w.activeOffloads = kept
-}
-
-// publishOffloads updates only the IDs observed in this pass. A whole frame
-// starts with empty coverage and no retained groups.
-func (w *Window) publishOffloads(f *frameState, sink offloadSink) {
-	for _, lw := range f.loopWatches {
 		if lw.covered {
 			w.coverLoop(lw.id)
 		} else {
 			delete(w.coveredLoops, lw.id)
 		}
 	}
-	w.activeOffloads = append(w.activeOffloads, f.offloads...)
+	// A named group can move into the repaint from outside it.
+	kept := 0
+groups:
+	for i := range w.activeOffloads {
+		prev := &w.activeOffloads[i]
+		if prev.id != 0 && offloadIndex(f.offloads, prev.id) >= 0 {
+			continue
+		}
+		for _, r := range pixels {
+			if prev.reach.Overlaps(r) {
+				continue groups
+			}
+		}
+		if kept != i {
+			w.activeOffloads[kept] = *prev
+		}
+		kept++
+	}
+	w.activeOffloads = append(w.activeOffloads[:kept], f.offloads...)
 	w.flushOffloads(sink)
 }
 

@@ -2,9 +2,11 @@ package ggui
 
 import (
 	"image"
+	"image/color"
 	"maps"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestOffloadReplacement(t *testing.T) {
@@ -130,5 +132,39 @@ func BenchmarkWindowDrawOffloadMerge(b *testing.B) {
 	}
 	if len(w.activeOffloads) != 2 {
 		b.Fatal("unstable offload groups")
+	}
+}
+
+func TestPartialOffloadKeepsCoverageForWholeFallback(t *testing.T) {
+	var covered bool
+	var accepted, partial []bool
+	var published []int
+	r := Rct(Pt(10, 10), Sz(12, 12))
+	loop := FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(r.Size) }, func(dst *Canvas, r Rect) {
+		ok := dst.NativeLoop(r, NativeLoopSpec{ID: 1, Kind: NativeLoopRotate, Period: time.Second, Color: color.White})
+		accepted = append(accepted, ok)
+		partial = append(partial, dst.fs().partial)
+		if !ok {
+			dst.FillRect(r, color.White)
+		}
+	})
+	p := NewWindowProbe(func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(dst *Canvas, _ Rect) {
+			dst.Paint(loop, r)
+			if covered {
+				dst.FillRect(r, color.Black)
+			}
+		})
+	}, Sz(256, 256))
+	defer p.Close()
+	p.SetMotionHook(func(l []MotionLayer) bool { published = append(published, len(l)); return true })
+	p.Step(0)
+	covered = true
+	p.Window().RepaintRect(r)
+	frame := p.Step(0)
+	// The partial pass accepts the loop before seeing the covering fill.
+	// The first whole pass must already know to draw the fallback.
+	if frame.Painted != FrameWhole || !slices.Equal(partial, []bool{false, true, false}) || !slices.Equal(accepted, []bool{true, true, false}) || !slices.Equal(published, []int{1, 0}) {
+		t.Fatalf("frame %v, partial %v, accepted %v, published %v", frame.Painted, partial, accepted, published)
 	}
 }

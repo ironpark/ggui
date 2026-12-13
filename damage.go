@@ -645,15 +645,16 @@ func (w *Window) finishPartialOffloads(f *frameState, damage []Rect, setOffload 
 	if !f.offloadEnabled {
 		return
 	}
-	w.retainOffloads(f.offloads, func(reach image.Rectangle) bool {
-		for _, d := range damage {
-			if reach.Overlaps(w.canvas.physical(d)) {
-				return true
-			}
+	// Convert each region once, even when several groups survive it.
+	// The presentation sink is optional and clips its own copy to the target.
+	var buf [mostMotionRegions]image.Rectangle
+	pixels := buf[:0]
+	if len(w.activeOffloads) > 0 {
+		for _, r := range damage {
+			pixels = append(pixels, w.canvas.physical(r))
 		}
-		return false
-	})
-	w.publishOffloads(f, setOffload)
+	}
+	w.publishOffloads(f, pixels, setOffload)
 }
 
 // paintDamage paints the tree, inert, into each of damage over background,
