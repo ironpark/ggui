@@ -7,7 +7,7 @@ require (
 	github.com/ironpark/ggfx v0.11.0
 	github.com/ironpark/ggwd v0.7.0
 	github.com/ironpark/keychain v0.1.1
-	github.com/ironpark/svgx v0.1.1
+	github.com/ironpark/svgx v0.2.0
 	golang.org/x/image v0.46.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.43.0
