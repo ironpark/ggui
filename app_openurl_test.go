@@ -429,3 +429,59 @@ func TestAppOpenURLConcurrentEmitAndUnsubscribeRace(t *testing.T) {
 		}
 	}
 }
+
+// Run the same delivery scenarios for both streams, including callbacks
+// that change the subscriber list while an event is being delivered.
+func TestAppOpenDelivery(t *testing.T) {
+	for _, stream := range []string{"url", "files"} {
+		t.Run(stream, func(t *testing.T) {
+			a := New(Config{}, func() Widget { return sized(0, 0) })
+			defer a.Close()
+			s := a.openURLState()
+			subscribe := a.OnOpenURL
+			emit := func(v string) { a.emitOpenURL(s, v) }
+			if stream == "files" {
+				subscribe = func(f func(string)) func() { return a.OnOpenFiles(func(paths []string) { f(paths[0]) }) }
+				emit = func(v string) { paths := []string{v}; a.emitOpenFiles(s, paths); paths[0] = "mutated" }
+			}
+			for i := range openURLPendingCap + 1 {
+				emit(fmt.Sprint(i))
+			}
+			onAppOpenURLStarted(a)
+			var got []string
+			var stop func()
+			unsub := subscribe(func(v string) { stop(); got = append(got, v) })
+			stop = subscribe(func(string) { t.Fatal("unsubscribed listener called") })
+			a.runAppPosted()
+			if len(got) != openURLPendingCap {
+				t.Fatalf("got %d buffered events", len(got))
+			}
+			for i, v := range got {
+				if v != fmt.Sprint(i+1) {
+					t.Fatalf("event %d = %s", i, v)
+				}
+			}
+			unsub()
+
+			stop = subscribe(func(string) { panic("listener") })
+			emit("panic")
+			func() {
+				defer func() {
+					if v := recover(); v != "listener" {
+						t.Fatalf("unexpected panic %v", v)
+					}
+				}()
+				a.runAppPosted()
+			}()
+			stop()
+			closed := false
+			subscribe(func(string) { closed = true; a.Close() })
+			subscribe(func(string) { t.Fatal("listener called after close") })
+			emit("close")
+			a.runAppPosted()
+			if !closed {
+				t.Fatal("drain did not resume after panic")
+			}
+		})
+	}
+}
