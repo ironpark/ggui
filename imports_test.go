@@ -61,14 +61,14 @@ func TestEnginePackagesStayBelowTheUI(t *testing.T) {
 		"inspect":             {"github.com/ironpark/ggui/internal/a11y"},
 	}
 
-	// Query every engine package plus internal/reactive and inspect in one go list call.
-	targets := make([]string, 0, len(enginePackages)+2)
+	// Query engines and packages with their own dependency rules in one go list call.
+	targets := make([]string, 0, len(enginePackages)+3)
 	isEngine := make(map[string]bool, len(enginePackages))
 	for _, pkg := range enginePackages {
 		targets = append(targets, "./"+pkg)
 		isEngine[pkg] = true
 	}
-	targets = append(targets, "./internal/reactive", "./inspect")
+	targets = append(targets, "./internal/reactive", "./inspect", "./internal/placement")
 
 	args := append([]string{"list", "-f", `{{.ImportPath}} {{join .Deps " "}}`}, targets...)
 	out, err := exec.Command("go", args...).Output()
@@ -84,7 +84,21 @@ func TestEnginePackagesStayBelowTheUI(t *testing.T) {
 		seen++
 		rel := strings.TrimPrefix(fields[0], modPrefix)
 		deps := fields[1:]
-		if isEngine[rel] {
+		if rel == "internal/placement" {
+			// Placement uses geometry and local storage only. Keep platform
+			// discovery and developer overrides at the window boundary.
+			for _, prefix := range []string{
+				modPrefix + "internal/devstate", modPrefix + "internal/platform", modPrefix + "platform",
+				"github.com/ironpark/ggfx", "github.com/ironpark/ggwd",
+			} {
+				for _, dep := range deps {
+					if dep == prefix || strings.HasPrefix(dep, prefix+"/") {
+						t.Errorf("%s depends on %s", rel, dep)
+					}
+				}
+			}
+		}
+		if isEngine[rel] || rel == "internal/placement" {
 			for _, f := range uiForbidden {
 				if slices.Contains(deps, f) {
 					t.Errorf("%s depends on %s", rel, f)

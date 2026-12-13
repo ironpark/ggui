@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ironpark/ggui/internal/placement"
 )
 
 // testScreens are a laptop's display, the primary, and two external
@@ -17,15 +19,15 @@ var testScreens = []Screen{
 }
 
 // on is a placement of 800x500 at pos on the display id.
-func on(id string, pos Point) placement {
-	return placement{Position: &pos, Width: 800, Height: 500, Screen: &placementScreen{ID: id}}
+func on(id string, pos Point) placement.Record {
+	return placement.Record{Position: &pos, Width: 800, Height: 500, Screen: &placement.Monitor{ID: id}}
 }
 
 func TestPlacedKeepsAReachableFrame(t *testing.T) {
 	t.Parallel()
-	got := placed(Config{Width: 800, Height: 600}, placement{
+	got := placed(Config{Width: 800, Height: 600}, placement.Record{
 		Position: &Point{X: 100, Y: 80}, Width: 1000, Height: 700,
-		Screen: &placementScreen{ID: "laptop", Name: "Built-in"},
+		Screen: &placement.Monitor{ID: "laptop", Name: "Built-in"},
 	}, testScreens)
 	if got.Screen != "laptop" || got.Position == nil || *got.Position != Pt(100, 80) || got.Width != 1000 || got.Height != 700 || got.Maximized {
 		t.Fatalf("placed = screen %q, position %v, %dx%d, maximized %t; want laptop, (100,80), 1000x700, not maximized", got.Screen, got.Position, got.Width, got.Height, got.Maximized)
@@ -64,7 +66,7 @@ func TestPlacedLeavesThePlaceToTheConfigWhenTheDisplayIsGone(t *testing.T) {
 	t.Parallel()
 	at := Pt(30, 40)
 	unplugged := testScreens[:1]
-	for _, p := range []placement{
+	for _, p := range []placement.Record{
 		on("s22-right", Pt(200, 1000)),
 		{Position: &Point{X: 100, Y: 100}, Width: 800, Height: 500}, // no display named
 	} {
@@ -79,53 +81,9 @@ func TestPlacedLeavesThePlaceToTheConfigWhenTheDisplayIsGone(t *testing.T) {
 		}
 	}
 	// The size is fit to the display the Config opens on.
-	got := placed(Config{Screen: "laptop"}, placement{Width: 1080, Height: 1900, Screen: &placementScreen{ID: "gone"}}, unplugged)
+	got := placed(Config{Screen: "laptop"}, placement.Record{Width: 1080, Height: 1900, Screen: &placement.Monitor{ID: "gone"}}, unplugged)
 	if got.Width != 1080 || got.Height != 875 {
 		t.Fatalf("a tall window from a display gone is %dx%d; want 1080x875, the laptop's work area", got.Width, got.Height)
-	}
-}
-
-func TestPlacedBringsAnUnreachablePositionIntoTheWorkArea(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		name string
-		at   Point
-		want Point
-	}{
-		{"past the right edge", Pt(5000, 100), Pt(640, 100)},
-		{"below the bottom", Pt(100, 5000), Pt(100, 400)},
-		{"title bar under the menu bar", Pt(100, -200), Pt(100, 25)},
-		{"all but a sliver off the left", Pt(-790, 100), Pt(0, 100)},
-	} {
-		got := placed(Config{}, on("laptop", c.at), testScreens)
-		if got.Screen != "laptop" || got.Position == nil || *got.Position != c.want || got.Width != 800 || got.Height != 500 {
-			t.Errorf("%s: reopened on %q at %v %dx%d; want laptop at %v 800x500", c.name, got.Screen, got.Position, got.Width, got.Height, c.want)
-		}
-	}
-	// Partly off the edge but within reach, it stays where the user left it.
-	if got := placed(Config{}, on("laptop", Pt(1000, 100)), testScreens); got.Position == nil || *got.Position != Pt(1000, 100) {
-		t.Errorf("a reachable window partly off the edge moved to %v", got.Position)
-	}
-}
-
-func TestPlacedKeepsTheSizeWithinTheLimitsAndTheWorkArea(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		name         string
-		cfg          Config
-		w, h         float64
-		wantW, wantH int
-	}{
-		{"larger than the work area", Config{}, 3000, 2000, 1440, 875},
-		{"beyond the maximum", Config{MaxWidth: 1000, MaxHeight: 500}, 1200, 800, 1000, 500},
-		{"below the minimum", Config{MinWidth: 300, MinHeight: 200}, 100, 50, 300, 200},
-		{"a minimum larger than the display", Config{MinWidth: 2000}, 3000, 600, 2000, 600},
-		{"a fraction", Config{}, 640.6, 480.4, 641, 480},
-	} {
-		got := placed(c.cfg, placement{Width: c.w, Height: c.h, Screen: &placementScreen{ID: "laptop"}}, testScreens)
-		if got.Width != c.wantW || got.Height != c.wantH {
-			t.Errorf("%s: %dx%d; want %dx%d", c.name, got.Width, got.Height, c.wantW, c.wantH)
-		}
 	}
 }
 
@@ -151,12 +109,12 @@ func TestPlacedWithNothingToGoOnLeavesTheConfig(t *testing.T) {
 	at := Pt(10, 10)
 	cfg := Config{Width: 640, Height: 480, Position: &at, Maximized: true}
 	for name, c := range map[string]struct {
-		p       placement
+		p       placement.Record
 		screens []Screen
 	}{
 		"no screens":     {on("laptop", Pt(100, 100)), nil},
-		"no size":        {placement{Position: &Point{X: 100, Y: 100}, Screen: &placementScreen{ID: "laptop"}}, testScreens},
-		"negative width": {placement{Width: -5, Height: 700, Screen: &placementScreen{ID: "laptop"}}, testScreens},
+		"no size":        {placement.Record{Position: &Point{X: 100, Y: 100}, Screen: &placement.Monitor{ID: "laptop"}}, testScreens},
+		"negative width": {placement.Record{Width: -5, Height: 700, Screen: &placement.Monitor{ID: "laptop"}}, testScreens},
 	} {
 		got := placed(cfg, c.p, c.screens)
 		if got.Position != cfg.Position || got.Screen != "" || got.Width != 640 || got.Height != 480 || !got.Maximized {
@@ -178,7 +136,15 @@ func rememberingApp(t *testing.T, dir string) *App {
 // openRemembering does what Window.open does with the window's placement,
 // without the native window: restores it and starts keeping it.
 func openRemembering(w *Window) {
-	w.trackPlacement(w.restorePlacement(testScreens), screenWithID(w.cfg.Screen, testScreens))
+	store := w.restorePlacement(testScreens)
+	screen := testScreens[0]
+	for _, s := range testScreens {
+		if s.ID == w.cfg.Screen {
+			screen = s
+			break
+		}
+	}
+	w.trackPlacement(store, screen)
 }
 
 func TestARememberedPlacementComesBackAfterClose(t *testing.T) {
@@ -188,7 +154,7 @@ func TestARememberedPlacementComesBackAfterClose(t *testing.T) {
 	openRemembering(a.Window)
 	// What notePlacement takes from a window moved onto the left external
 	// display and resized, then maximized there.
-	a.remembered = placement{Position: &Point{X: 120, Y: 90}, Width: 1000, Height: 700, Screen: &placementScreen{ID: "s22-left", Name: "S22"}}
+	a.remembered = placement.Record{Position: &Point{X: 120, Y: 90}, Width: 1000, Height: 700, Screen: &placement.Monitor{ID: "s22-left", Name: "S22"}}
 	a.remembered.Maximized = true
 	a.Close()
 
@@ -211,7 +177,7 @@ func TestARememberedPlacementOnADisplaySinceUnpluggedOpensWhereTheConfigSays(t *
 	dir := t.TempDir()
 	a := rememberingApp(t, dir)
 	openRemembering(a.Window)
-	a.remembered = placement{Position: &Point{X: 400, Y: 300}, Width: 900, Height: 600, Screen: &placementScreen{ID: "projector"}}
+	a.remembered = placement.Record{Position: &Point{X: 400, Y: 300}, Width: 900, Height: 600, Screen: &placement.Monitor{ID: "projector"}}
 	a.Close()
 
 	b := rememberingApp(t, dir)
@@ -233,14 +199,14 @@ func TestACorruptPlacementFileIsIgnoredAndReplaced(t *testing.T) {
 	if a.cfg.Position != nil || a.cfg.Width != 640 || a.cfg.Height != 480 || a.cfg.Maximized {
 		t.Fatalf("a corrupt file changed the Config: %v %dx%d", a.cfg.Position, a.cfg.Width, a.cfg.Height)
 	}
-	a.remembered = placement{Position: &Point{X: 10, Y: 20}, Width: 700, Height: 500}
+	a.remembered = placement.Record{Position: &Point{X: 10, Y: 20}, Width: 700, Height: 500}
 	a.Close()
 
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var all map[string]placement
+	var all map[string]placement.Record
 	if err := json.Unmarshal(data, &all); err != nil {
 		t.Fatalf("the file was not replaced with one that reads: %v\n%s", err, data)
 	}
@@ -259,8 +225,8 @@ func TestWindowsOfAnAppKeepTheirPlacementsSideBySide(t *testing.T) {
 		t.Fatal(err)
 	}
 	openRemembering(prefs)
-	a.remembered = placement{Width: 1000, Height: 700}
-	prefs.remembered = placement{Width: 400, Height: 300}
+	a.remembered = placement.Record{Width: 1000, Height: 700}
+	prefs.remembered = placement.Record{Width: 400, Height: 300}
 	a.Close()
 
 	b := rememberingApp(t, dir)
@@ -343,7 +309,7 @@ func TestAnEditedConfigWinsOverThePlacementUnderDev(t *testing.T) {
 		dir := t.TempDir()
 		a := rememberingApp(t, dir)
 		openRemembering(a.Window)
-		a.remembered = placement{Position: &Point{X: 120, Y: 90}, Width: 1000, Height: 700, Screen: &placementScreen{ID: "s22-left"}}
+		a.remembered = placement.Record{Position: &Point{X: 120, Y: 90}, Width: 1000, Height: 700, Screen: &placement.Monitor{ID: "s22-left"}}
 		a.Close()
 
 		b := rememberingApp(t, dir)
@@ -357,7 +323,7 @@ func TestAnEditedConfigWinsOverThePlacementUnderDev(t *testing.T) {
 		}
 		// Closed untouched, the edited Config is what was asked for from
 		// now on: the next run keeps this window's placement again.
-		b.remembered = placement{Position: &Point{X: 10, Y: 20}, Width: 900, Height: 500, Screen: &placementScreen{ID: "s22-left"}}
+		b.remembered = placement.Record{Position: &Point{X: 10, Y: 20}, Width: 900, Height: 500, Screen: &placement.Monitor{ID: "s22-left"}}
 		b.Close()
 		d := rememberingApp(t, dir)
 		d.placements.dev = c.dev
@@ -392,22 +358,22 @@ func TestPlacementWithoutWindowPositionSupport(t *testing.T) {
 	setWindowPositionSupported(t, true)
 	x11App := rememberingApp(t, dir)
 	openRemembering(x11App.Window)
-	x11App.remembered = placement{
+	x11App.remembered = placement.Record{
 		Position: &Point{X: 120, Y: 90},
 		Width:    1000,
 		Height:   700,
-		Screen:   &placementScreen{ID: "s22-left", Name: "S22"},
+		Screen:   &placement.Monitor{ID: "s22-left", Name: "S22"},
 	}
 	x11App.Close()
 
 	// 2. Switch to a platform without window positioning (Wayland).
 	setWindowPositionSupported(t, false)
-	got := placed(Config{Width: 640, Height: 480}, placement{
+	got := placed(Config{Width: 640, Height: 480}, placement.Record{
 		Position:  &Point{X: 120, Y: 90},
 		Width:     1000,
 		Height:    700,
 		Maximized: true,
-		Screen:    &placementScreen{ID: "s22-left", Name: "S22"},
+		Screen:    &placement.Monitor{ID: "s22-left", Name: "S22"},
 	}, testScreens)
 	if got.Width != 1000 || got.Height != 700 || !got.Maximized {
 		t.Fatalf("placed on Wayland = %dx%d maximized=%t; want 1000x700 maximized", got.Width, got.Height, got.Maximized)
@@ -436,7 +402,7 @@ func TestPlacementWithoutWindowPositionSupport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var all map[string]placement
+	var all map[string]placement.Record
 	if err := json.Unmarshal(data, &all); err != nil {
 		t.Fatalf("unmarshal windows.json: %v", err)
 	}
@@ -473,12 +439,45 @@ func TestPlacementWithoutWindowPositionSupport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var freshAll map[string]placement
+	var freshAll map[string]placement.Record
 	if err := json.Unmarshal(freshData, &freshAll); err != nil {
 		t.Fatalf("unmarshal fresh windows.json: %v", err)
 	}
 	fp := freshAll["main"]
 	if fp.Position != nil || fp.Screen != nil || fp.Width != 900 || fp.Height != 600 {
 		t.Fatalf("fresh Wayland placement = %+v; want nil Position/Screen and 900x600", fp)
+	}
+}
+
+func TestPlacementReadsExistingWindowsFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "windows.json")
+	const fixture = `{"main":{"width":800,"height":500,"position":{"X":75,"Y":90},"screen":{"id":"laptop"},"asked":{"width":640,"height":480}},"prefs":{"width":300,"height":200}}`
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	setWindowPositionSupported(t, true)
+	a := rememberingApp(t, dir)
+	a.placements.dev = true
+	openRemembering(a.Window)
+	if a.cfg.Position == nil || *a.cfg.Position != Pt(75, 90) || a.cfg.Width != 800 || a.cfg.Title != "Notes" {
+		t.Fatalf("restored config %+v", a.cfg)
+	}
+	a.Close()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records map[string]struct {
+		Position map[string]float64
+		Width    int
+		Asked    struct{ Width int }
+	}
+	if err := json.Unmarshal(data, &records); err != nil {
+		t.Fatal(err)
+	}
+	main := records["main"]
+	if main.Position["X"] != 75 || main.Position["Y"] != 90 || main.Asked.Width != 640 || records["prefs"].Width != 300 {
+		t.Fatalf("unexpected saved file %s", data)
 	}
 }

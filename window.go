@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggfx/host"
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/placement"
 	"github.com/ironpark/ggui/internal/platform/a11ybridge"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/third_party/text"
@@ -118,8 +119,8 @@ type Window struct {
 	// Config.Remember; nil when it keeps none. remembered is the placement
 	// its events have left (see window_placement.go).
 	remember   *placementStore
-	remembered placement
-	asked      placementAsk // what the Config asked for, before a placement was applied
+	remembered placement.Record
+	asked      placement.Request // what the Config asked for, before a placement was applied
 
 	focused  *StateValue[bool]
 	viewport *StateValue[Size]
