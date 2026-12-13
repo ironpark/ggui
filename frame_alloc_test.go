@@ -23,7 +23,7 @@ func BenchmarkWindowDraw(b *testing.B) {
 	setDamage := func([]image.Rectangle) {}
 	b.ReportAllocs()
 	for b.Loop() {
-		w.draw(screen, 1, false, setDamage)
+		w.draw(screen, 1, false, setDamage, offloadSink{})
 	}
 }
 

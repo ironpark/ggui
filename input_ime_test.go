@@ -674,7 +674,7 @@ func TestDeferredKeyboardAfterPointerDownRequestFocusFinishesPointerUp(t *testin
 	if ups != 1 || taps != 1 || w.input.pressed != nil {
 		t.Fatalf("PointerUp did not complete in frame 1: ups=%d taps=%d pressed=%v", ups, taps, w.input.pressed)
 	}
-	if !w.wantsFrame(f1) {
+	if !w.wantsFrame(f1.drag) {
 		t.Fatal("wantsFrame returned false with deferred keyboard events pending")
 	}
 

@@ -2,96 +2,16 @@ package ggui
 
 import (
 	"image"
-	"time"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/host"
 	"github.com/ironpark/ggui/internal/framestats"
-	"github.com/ironpark/ggui/internal/idlemem"
 )
-
-// frameOn runs one frame into screen: all of runFrameEvent that needs no
-// native window, which a WindowProbe runs as well, so that a test sees the
-// frames a window paints and asks for, not ones like them. It reports
-// whether the next frame must run without waiting for input and, when it
-// need not, the instant a widget asked to be painted again at, or zero.
-// The cursor the frame leaves is w.cursor.
-func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle), setOffload offloadSink) (next bool, wake time.Time, err error) {
-	// Handlers dispatched below reach this window through CurrentHost.
-	w.beginFrame()
-	f := w.takeInput()
-	cf := w.canvas.fs()
-	moved := !cf.hasPointer || cf.pointer != f.pos
-	was, hadPointer := cf.pointer, cf.hasPointer
-	cf.pointerWas, cf.wasKnown = was, hadPointer
-	cf.pointer, cf.hasPointer = f.pos, true
-	hasUserInput := (hadPointer && moved) || len(f.keys) > 0 || f.text != "" || f.composed() ||
-		len(f.down) > 0 || len(f.up) > 0 || f.wheel != (Point{}) || f.wheelPx != (Point{}) ||
-		f.touch || f.drag || len(f.drop) > 0
-	var idleChanged bool
-	idleNow := w.world().frame.raw()
-	if hasUserInput {
-		idleChanged = w.frameLoop.noteUserInput(idleNow)
-	} else {
-		idleChanged = w.frameLoop.updateIdleMotion(idleNow)
-	}
-	if idleChanged {
-		w.dirty.Or(uint32(dirtyOther))
-	}
-	before := w.world().delivered
-	w.dispatchInput(f)
-	touched, touchedBy, placed := w.input.takeTouched()
-	switch {
-	case w.world().delivered != before:
-		w.dirty.Or(uint32(dirtyInput))
-	case !placed:
-		w.dirty.Or(uint32(dirtyEvent))
-	default:
-		// What a pointer event reached is painted again, and what lies
-		// beside it left as it was, unless a signal was written too.
-		w.addRepaints(touched, touchedBy)
-	}
-	if moved && cf.pointerRead {
-		w.pointerMoved(cf, was, hadPointer, f.pos)
-	}
-	if w.closed {
-		return false, time.Time{}, nil
-	}
-	if err := w.tick(false); err != nil {
-		return false, time.Time{}, err
-	}
-	w.frameSetOffload = setOffload
-	defer func() { w.frameSetOffload = offloadSink{} }()
-	w.draw(screen, scale, kept, setDamage)
-	if w.frameErr != nil {
-		return false, time.Time{}, w.frameErr
-	}
-	if w.drew != FrameSkipped {
-		framestats.Submitted(w.statsID, w.world().frame.raw())
-		idleRelease.Drew()
-	}
-	w.cursor = w.cursorAt(f.pos)
-	if w.closed {
-		return false, time.Time{}, nil
-	}
-	if w.endFrame(f) {
-		w.pacedStep.Store(int64(w.world().frame.takePacedStep()))
-		return true, time.Time{}, nil
-	}
-	wake, step := w.world().frame.takeWakeAligned(w.alignPacedStep)
-	w.pacedStep.Store(int64(step))
-	return false, wake, nil
-}
-
-// idleRelease gives the Go heap's spare memory back to the system once the
-// windows have gone a while without drawing: see idlemem.
-var idleRelease = idlemem.New(idlemem.After)
 
 // draw paints the tree to screen, which is in physical pixels at scale
 // pixels per logical pixel, so that a HiDPI monitor gets a sharp image while
 // widgets keep working in logical pixels.
-func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle)) {
-	setOffload := w.frameSetOffload
+func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle), setOffload offloadSink) {
 	dirtyBits := w.takeDirty(scale)
 	asked := w.takeRepaints()
 	pointer := w.pointerAsked

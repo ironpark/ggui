@@ -102,7 +102,7 @@ func BenchmarkWindowDrawRetained(b *testing.B) {
 				} else {
 					w.RepaintRect(r)
 				}
-				w.draw(screen, 1, true, nil)
+				w.draw(screen, 1, true, nil, offloadSink{})
 			}
 			draw()
 			if w.drew != mode {

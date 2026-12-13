@@ -19,7 +19,6 @@ import (
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/platform"
-	"github.com/ironpark/ggui/wdfx"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
 	"github.com/ironpark/keychain"
@@ -99,17 +98,16 @@ type Window struct {
 	// Motion the OS compositor runs over this window's surface, the layers
 	// last given it, and the offloads currently occluded by overlays
 	// (falling back to GPU).
-	frameSetOffload offloadSink // the surface's SetMotionLayers for the frame currently running
-	activeOffloads  []offloadGroup
-	offloadLayers   []host.MotionLayer // activeOffloads' layers, as last given the surface
-	hadOffloads     bool
-	coveredLoops    map[uint64]bool
-	dirty           atomic.Uint32
-	repaintMu       sync.Mutex
-	repaints        []Rect         // asked for by RepaintRect since the last frame
-	repaintsBy      []uintptr      // who asked for them, each once, for a frame they made whole
-	shown           []shownOverlay // the overlays the last whole frame painted, which one painted in part keeps
-	askedBy         []uintptr      // who asked for the regions the frame running paints
+	activeOffloads []offloadGroup
+	offloadLayers  []host.MotionLayer // activeOffloads' layers, as last given the surface
+	hadOffloads    bool
+	coveredLoops   map[uint64]bool
+	dirty          atomic.Uint32
+	repaintMu      sync.Mutex
+	repaints       []Rect         // asked for by RepaintRect since the last frame
+	repaintsBy     []uintptr      // who asked for them, each once, for a frame they made whole
+	shown          []shownOverlay // the overlays the last whole frame painted, which one painted in part keeps
+	askedBy        []uintptr      // who asked for the regions the frame running paints
 
 	// pointerAsked is that the pointer moved over widgets that read it,
 	// whose regions are among those asked for.
@@ -664,63 +662,6 @@ func (w *Window) SetInspector(o InspectorOptions) {
 	}
 }
 
-// runFrameEvent runs one frame: the OnFrame handlers and posted work, then
-// the input gathered since the last frame, then the reactive settle, layout
-// and paint. It asks for the next frame while something is still moving.
-func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
-	if w.frameErr != nil {
-		return w.frameErr
-	}
-	if w.closed {
-		return nil
-	}
-	start := time.Now()
-	w.drewNow = false
-	defer func() {
-		if w.drewNow {
-			framestats.FramePainted(paintKinds[w.drew], time.Since(start))
-		} else {
-			framestats.Frame(time.Since(start))
-		}
-	}()
-	cursor := w.cursor
-	view, _ := wdfx.Frame(ev)
-	next, wake, err := w.frameOn(view.Screen, ev.Scale, view.Kept, view.SetDamage, offloadSink{set: view.SetMotion, caps: view.Motion})
-	if err != nil {
-		return err
-	}
-	if w.closed {
-		return nil
-	}
-	w.syncTextInput()
-	// The regions just painted decide the cursor, so one a widget changed
-	// over this frame's input shows now rather than at the next event.
-	if w.cursor != cursor {
-		ev.Window.SetCursorShape(w.cursor)
-	}
-	w.stopWakeTimer()
-	if !w.Visible() || Untrack(w.state.Get) == WindowMinimized {
-		// Hidden or minimized windows are not shown on screen: do not keep
-		// firing animation timers or requesting frames until Show / restore.
-		return nil
-	}
-	if next {
-		ev.Window.RequestFrame()
-	} else if !wake.IsZero() {
-		// A caret or a delayed tooltip changes at a known time; sleep
-		// until then rather than painting every frame.
-		w.wakeTimer = time.AfterFunc(max(wake.Sub(FrameTime()), 0), w.wakeFrame)
-	}
-	return nil
-}
-
-func (w *Window) stopWakeTimer() {
-	if w.wakeTimer != nil {
-		w.wakeTimer.Stop()
-		w.wakeTimer = nil
-	}
-}
-
 // syncTextInput keeps native text input aligned with what this frame left
 // on screen: turning it off when nothing valid holds focus in the active
 // focus scope (for example when a focused input unmounts, becomes disabled,
@@ -850,116 +791,6 @@ func (w *Window) catchUp() error {
 	}
 	w.seenGen = layoutGen()
 	return nil
-}
-
-// endFrame closes a frame drawn with input f: it takes the layout the frame
-// left as seen, so the next is not painted again for it, and reports, as
-// wantsFrame does, whether the next frame must run without waiting for
-// input. It is all of a frame's end that needs no native window; asking for
-// that frame, or setting the timer that wakes the window instead, is left
-// to the caller, which tests are without.
-func (w *Window) endFrame(f frameInput) bool {
-	w.seenGen = layoutGen()
-	return w.wantsFrame(f)
-}
-
-// wantsFrame reports whether the next frame must run without waiting for
-// input: an animation or a momentum scroll is moving, a widget read the
-// clock while painting (a Motion, a caret blink), work is posted or runs
-// every frame, a touch is down or files are being dragged over.
-func (w *Window) wantsFrame(f frameInput) bool {
-	wd := w.world()
-	// A layout asked for since the tree was last laid out, by a widget as
-	// it painted or by the layout itself (a disclosure easing open asks
-	// there, through Motion.LayoutTo), is run in a frame of its own. Nothing else
-	// records it: seenGen takes the request as seen, and the frame would be
-	// skipped as one nothing changed for, leaving the widget where it stood
-	// until the next input. The frame is painted whole unless every such
-	// request was held within a scroll's viewport, which is then noted as
-	// contained; see Invalidate.
-	wants := frameWants{
-		relayout: w.root != nil && layoutGen() != w.laidGen,
-		anim:     wd.anims.active(),
-		callback: len(w.frame) > 0,
-		input:    f.drag || w.touch.active || w.touch.waiting || w.input.touchMotion.target != nil || len(w.input.deferred) > 0,
-	}
-	w.markWanted(wants, &wd.anims)
-	switch {
-	case wants.relayout:
-		framestats.For(framestats.Layout)
-	case wants.anim:
-		framestats.For(framestats.Animation)
-	case wd.frame.timeRead():
-		// Only what read the time changes: the frame may be painted in
-		// part. What else changes by then marks it dirty itself.
-		framestats.For(framestats.Time)
-	case wants.callback:
-		framestats.For(framestats.Callback)
-	case w.hasPosted() || (w.app != nil && w.app.hasAppPosted()):
-		framestats.For(framestats.Posted)
-	case wants.input:
-		framestats.For(framestats.Input)
-	default:
-		return false
-	}
-	return true
-}
-
-// frameWants is what, besides time read and posted work, wants the next
-// frame to run without waiting for input: a layout, an animation, work
-// run every frame, a touch or a drag in progress.
-type frameWants struct {
-	relayout, anim, callback, input bool
-}
-
-// markWanted marks the window dirty for each of wants, a layout only when
-// a request for it was not held within a scroll's viewport.
-func (w *Window) markWanted(wants frameWants, anims *animator) {
-	if wants.relayout && (freeGen() != w.laidFree || len(w.frameLoop.contained) == 0) {
-		w.dirty.Or(uint32(dirtyLayout))
-	}
-	if wants.anim {
-		w.dirty.Or(uint32(dirtyAnim))
-		anims.noteDirtiers()
-	}
-	if wants.callback {
-		w.dirty.Or(uint32(dirtyCallback))
-	}
-	if wants.input {
-		w.dirty.Or(uint32(dirtyInput))
-	}
-}
-
-// dispatchInput lets an existing app drag finish before the overlay can
-// take the pointer. Otherwise a release over the inspector's panel would
-// leave a slider or text selection captured indefinitely.
-func (w *Window) dispatchInput(f frameInput) {
-	w.deliver(f)
-	if w.inspect && w.panel.Closed() {
-		w.Inspector(false)
-	}
-}
-
-// takeInput turns the events gathered since the last frame into this frame's
-// input. Positions arrive in logical pixels already.
-func (w *Window) takeInput() frameInput {
-	f := w.pending
-	w.pending = frameInput{}
-	w.legacyIME.key = -1
-	f.pos = w.pos
-	// The union gathered from the frame's key presses, or the held keys
-	// alone when there were none.
-	f.mods = f.mods.Or(w.keyboard.Mods())
-	ids := make([]ggwd.TouchID, 0, len(w.touches))
-	for id := range w.touches {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	if w.touch.apply(&f, ids, func(id ggwd.TouchID) Point { return w.touches[id] }) {
-		f.touchEdges()
-	}
-	f.drag, f.dragAt = w.dragOver, w.dragAt
-	return f
 }
 
 // background is what the window clears to before painting.

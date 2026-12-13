@@ -246,7 +246,7 @@ func TestPostedWorkLeavesTheFrameFreeToBePaintedInPart(t *testing.T) {
 	if w.dirty.Load() != 0 {
 		t.Fatal("posting work asked for the whole window")
 	}
-	if !w.hasPosted() || !w.wantsFrame(frameInput{}) {
+	if !w.hasPosted() || !w.wantsFrame(false) {
 		t.Fatal("posted work does not get a frame")
 	}
 	if w.dirty.Load() != 0 {
@@ -544,19 +544,19 @@ func (passesPointer) HandlePointer(PointerEvent) bool { return false }
 func TestAFrameNothingChangedForPaintsNothing(t *testing.T) {
 	w := newWindow(nil, nil, Config{}, func() Widget { return sized(0, 0) })
 	screen := ggfx.NewImage(16, 16)
-	w.draw(screen, 1, false, nil)
+	w.draw(screen, 1, false, nil, offloadSink{})
 	skipped := func() int64 { return framestats.Read().Skipped }
 	before := skipped()
-	w.draw(screen, 1, true, nil)
+	w.draw(screen, 1, true, nil, offloadSink{})
 	if skipped() != before+1 {
 		t.Fatal("a frame nothing changed for was painted")
 	}
 	w.Repaint()
-	w.draw(screen, 1, true, nil)
+	w.draw(screen, 1, true, nil, offloadSink{})
 	if skipped() != before+1 {
 		t.Fatal("a frame after Repaint painted nothing")
 	}
-	w.draw(screen, 1, false, nil)
+	w.draw(screen, 1, false, nil, offloadSink{})
 	if skipped() != before+1 {
 		t.Fatal("a frame on a screen not kept painted nothing")
 	}
@@ -572,14 +572,14 @@ func TestAFrameAfterMotionNotPlacedIsPainted(t *testing.T) {
 	w.start()
 	setRunning(&w.frameLoop)
 	screen := ggfx.NewImage(16, 16)
-	w.draw(screen, 1, false, nil)
-	w.endFrame(frameInput{})
+	w.draw(screen, 1, false, nil, offloadSink{})
+	w.endFrame(false)
 	if !w.motionLost || len(w.motion) != 0 {
 		t.Fatalf("motion %v, lost %v: want motion no region says", w.motion, w.motionLost)
 	}
 	skipped := func() int64 { return framestats.Read().Skipped }
 	before := skipped()
-	w.draw(screen, 1, true, nil)
+	w.draw(screen, 1, true, nil, offloadSink{})
 	if skipped() != before {
 		t.Fatal("the frame after motion that could not be placed was skipped")
 	}
@@ -675,13 +675,13 @@ func TestPartialAbortPreservesRetainedAndSemanticsNotSkipped(t *testing.T) {
 	defer screen.Deallocate()
 
 	// Whole frame 1 stores 1.
-	w.draw(screen, 1, false, nil)
-	w.endFrame(frameInput{})
+	w.draw(screen, 1, false, nil, offloadSink{})
+	w.endFrame(false)
 	// Frame 2: partial aborts because an overlay opens, falling back to whole.
 	// Retained value in the fallback whole frame must still be 1 (not 2!).
 	openOverlay = true
-	w.draw(screen, 1, true, nil)
-	w.endFrame(frameInput{})
+	w.draw(screen, 1, true, nil, offloadSink{})
+	w.endFrame(false)
 	if sawInWhole != 1 {
 		t.Fatalf("aborted partial corrupted retained keeps: whole frame saw %d, want 1", sawInWhole)
 	}
@@ -738,7 +738,7 @@ func TestPartialAbortPreservesRetainedAndSemanticsNotSkipped(t *testing.T) {
 	w3.OnFrame(func() {})
 	w3.world().frame.animate()
 	w3.dirty.Store(0)
-	if !w3.wantsFrame(frameInput{}) {
+	if !w3.wantsFrame(false) {
 		t.Fatal("wantsFrame returned false")
 	}
 	if dirtyReason(w3.dirty.Load())&dirtyCallback == 0 {

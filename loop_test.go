@@ -839,11 +839,11 @@ func TestLayoutRerunsWhenScaleChangesAtSameLogicalSize(t *testing.T) {
 	s15 := ggfx.NewImage(150, 150)
 	defer s15.Deallocate()
 
-	w.draw(s1, 1, false, nil)
-	w.draw(s1, 1, false, nil) // same logical size and scale: must not re-layout
-	w.draw(s2, 2, true, nil)  // 100x100 logical at 2x scale: must re-layout
-	w.draw(s2, 2, false, nil) // same logical size and scale: must not re-layout
-	w.draw(s15, 1.5, true, nil)
+	w.draw(s1, 1, false, nil, offloadSink{})
+	w.draw(s1, 1, false, nil, offloadSink{}) // same logical size and scale: must not re-layout
+	w.draw(s2, 2, true, nil, offloadSink{})  // 100x100 logical at 2x scale: must re-layout
+	w.draw(s2, 2, false, nil, offloadSink{}) // same logical size and scale: must not re-layout
+	w.draw(s15, 1.5, true, nil, offloadSink{})
 	if want := []float64{1, 2, 1.5}; !slices.Equal(scales, want) {
 		t.Fatalf("Window.draw layout scales = %v, want %v", scales, want)
 	}
@@ -883,10 +883,10 @@ func TestCachedAndComponentRelayoutWhenScaleChangesAtSameLogicalSize(t *testing.
 	s2 := ggfx.NewImage(200, 200)
 	defer s2.Deallocate()
 
-	w.draw(s1, 1, false, nil)
-	w.draw(s1, 1, false, nil) // unchanged scale & logical size: cached
-	w.draw(s2, 2, true, nil)  // 100x100 logical at 2x: Cached/Component must re-layout
-	w.draw(s2, 2, false, nil) // unchanged scale & logical size: cached
+	w.draw(s1, 1, false, nil, offloadSink{})
+	w.draw(s1, 1, false, nil, offloadSink{}) // unchanged scale & logical size: cached
+	w.draw(s2, 2, true, nil, offloadSink{})  // 100x100 logical at 2x: Cached/Component must re-layout
+	w.draw(s2, 2, false, nil, offloadSink{}) // unchanged scale & logical size: cached
 	if want := []float64{1, 2}; !slices.Equal(scales, want) {
 		t.Fatalf("Window.draw Cached+Component layout scales = %v, want %v", scales, want)
 	}

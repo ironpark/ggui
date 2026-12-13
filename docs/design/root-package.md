@@ -100,6 +100,9 @@ Run `go test -race -run TestAppOpen .` including the new file delivery cases.
 
 ## Partial frames and follow-up work
 
+[Window frame scheduling](window-frame.md) documents the shared frame path,
+input routing, deadlines and WindowProbe measurements.
+
 Keep partial repaint traversal in ggui and region merging in
 [internal/shape](../../internal/shape/region.go). `Window.partialRegions`
 decides which regions to paint before settling. With no motion to combine

@@ -759,7 +759,7 @@ func TestAppDrainUpdatesAllSurvivingWindowsAndWantsFrame(t *testing.T) {
 
 	// App-posted signal change must mark wantsFrame true and catchUp BOTH windows on drain.
 	post(func() { sig.Set(42) })
-	if !a.Window.wantsFrame(frameInput{}) {
+	if !a.Window.wantsFrame(false) {
 		t.Fatal("wantsFrame ignored pending app-posted work")
 	}
 	if err := a.drain(); err != nil {

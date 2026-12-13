@@ -13,11 +13,10 @@ func (frameDeadlines) Paint(*Canvas, Rect) {
 }
 
 func TestWindowFrameDeadlines(t *testing.T) {
-	now := time.Unix(1000, 0)
-	defer SetClock(func() time.Time { return now })()
 	p := NewWindowProbe(func() Widget { return frameDeadlines{sized(10, 10)} }, Sz(32, 32))
 	defer p.Close()
 	w := p.w
+	w.world().frame.pinned = time.Unix(1000, 0)
 	// Work posted from posted work waits for the next frame.
 	w.Post(func() { w.Post(func() { w.Repaint() }) })
 	first := p.Step(0)
@@ -89,5 +88,131 @@ func BenchmarkWindowFrame(b *testing.B) {
 				b.Fatalf("got %v, want %v", p.w.drew, mode)
 			}
 		})
+	}
+}
+
+func TestWindowScheduleStopsPreviousTimer(t *testing.T) {
+	for _, mode := range []string{"hidden", "minimized", "idle"} {
+		t.Run(mode, func(t *testing.T) {
+			p := NewWindowProbe(func() Widget { return sized(10, 10) }, Sz(32, 32))
+			defer p.Close()
+			p.Step(0)
+			w := p.w
+			wake := FrameTime().Add(time.Hour)
+			w.scheduleFrame(nil, false, wake)
+			timer := w.wakeTimer
+			if timer == nil {
+				t.Fatal("visible window did not arm timer")
+			}
+			switch mode {
+			case "hidden":
+				w.cfg.Hidden = true
+			case "minimized":
+				w.state.Set(WindowMinimized)
+			case "idle":
+				wake = time.Time{}
+			}
+			w.scheduleFrame(nil, false, wake)
+			if timer.Stop() || w.wakeTimer != nil {
+				t.Fatal("window kept a wake timer")
+			}
+		})
+	}
+}
+
+func TestWindowFrameImmediateDoesNotExtendClock(t *testing.T) {
+	p := NewWindowProbe(func() Widget { return waiter{time.Second} }, Sz(32, 32))
+	defer p.Close()
+	p.w.world().frame.pinned = time.Unix(1000, 0)
+	p.w.Post(func() { p.w.Post(func() { p.w.Repaint() }) })
+	first := p.Step(0)
+	second := p.Step(2 * time.Second)
+	if !first.Next || second.At.Sub(first.At) != maxFrameStep {
+		t.Fatalf("immediate frame advanced from %+v to %+v", first, second)
+	}
+	third := p.Step(2 * time.Second)
+	if second.Next || !third.At.Equal(second.Wake) {
+		t.Fatalf("timed frame advanced from %+v to %+v", second, third)
+	}
+}
+
+type framePointer struct{ whole bool }
+
+func (h framePointer) HandlePointer(PointerEvent) bool {
+	if h.whole {
+		RepaintAll()
+	}
+	return true
+}
+
+func TestWindowFramePointerDamage(t *testing.T) {
+	for _, mode := range []string{"local", "all", "transformed"} {
+		t.Run(mode, func(t *testing.T) {
+			r := Rct(Pt(10, 10), Sz(12, 12))
+			p := NewWindowProbe(func() Widget {
+				return FromFuncs(sized(100, 100).Layout, func(dst *Canvas, _ Rect) {
+					hit := func(c *Canvas) { c.HitPointer(r, framePointer{whole: mode == "all"}) }
+					if mode == "transformed" {
+						dst.Transform(Affine{}.Translate(1, 1), hit)
+					} else {
+						hit(dst)
+					}
+				})
+			}, Sz(100, 100))
+			defer p.Close()
+			p.Step(0)
+			p.Move(Pt(15, 15))
+			fr := p.Step(time.Millisecond)
+			if mode == "local" {
+				if fr.Painted != FramePartial || len(fr.Damage) != 1 || !covers(fr.Damage[0], r) || fr.Damage[0].Size == Sz(100, 100) {
+					t.Fatalf("local repaint %+v", fr)
+				}
+			} else if fr.Painted != FrameWhole {
+				t.Fatalf("expected whole repaint, got %+v", fr)
+			}
+		})
+	}
+}
+
+func TestWindowFrameMarksAllReasons(t *testing.T) {
+	p := NewWindowProbe(func() Widget { return sized(10, 10) }, Sz(32, 32))
+	defer p.Close()
+	p.Step(0)
+	w := p.w
+	w.OnFrame(func() {})
+	w.dirty.Store(0)
+	w.dragOver = true
+	fr := p.Step(time.Millisecond)
+	want := dirtyCallback | dirtyInput
+	if got := dirtyReason(w.dirty.Load()); !fr.Next || got&want != want {
+		t.Fatalf("next %t, dirty %b, want callback and input", fr.Next, got)
+	}
+}
+
+func TestWindowFrameAlignedWakeKeepsRawPeriod(t *testing.T) {
+	probe := func(period time.Duration) *WindowProbe {
+		p := NewWindowProbe(func() Widget {
+			return FromFuncs(sized(10, 10).Layout, func(*Canvas, Rect) { Paced(period) })
+		}, Sz(32, 32))
+		p.w.world().frame.pinned = time.Unix(1000, 0)
+		return p
+	}
+	fast, slow := probe(20*time.Millisecond), probe(30*time.Millisecond)
+	defer fast.Close()
+	defer slow.Close()
+	// Share the sibling list while keeping each probe's clock deterministic.
+	app := &App{windows: []*Window{fast.w, slow.w}}
+	fast.w.app, slow.w.app = app, app
+	defer func() { fast.w.app, slow.w.app = nil, nil }()
+	fast.Step(0)
+	fr := slow.Step(0)
+	if fr.Next || !fr.Wake.Equal(fr.At.Truncate(40*time.Millisecond).Add(40*time.Millisecond)) || time.Duration(slow.w.pacedStep.Load()) != 30*time.Millisecond {
+		t.Fatalf("aligned frame %+v step %d", fr, slow.w.pacedStep.Load())
+	}
+	fast.w.Hide()
+	slow.w.Repaint()
+	fr = slow.Step(time.Millisecond)
+	if fr.Next || !fr.Wake.Equal(fr.At.Truncate(30*time.Millisecond).Add(30*time.Millisecond)) {
+		t.Fatalf("hidden sibling still set the pace: %+v", fr)
 	}
 }
