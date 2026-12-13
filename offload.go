@@ -220,7 +220,15 @@ func (c *Canvas) offload(r Rect, id uint64, build func(at, clip image.Rectangle)
 	if len(layers) == 0 {
 		return false
 	}
-	if !c.window && !reach.In(c.clear) {
+	// Of the reach only what shows counts: the compositor clips the rest,
+	// as of a row scrolled half out of a list that fades at its foot.
+	shown := reach
+	if !clip.Empty() {
+		shown = shown.Intersect(clip)
+	} else if sz := f.logical; sz.W > 0 && sz.H > 0 {
+		shown = shown.Intersect(c.physical(Rect{Size: sz}))
+	}
+	if !c.window && !shown.In(c.clear) {
 		// Part of it would show through what the layer does to it.
 		c.refuseOffload("in a fade")
 		return false

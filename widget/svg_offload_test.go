@@ -401,3 +401,40 @@ func TestAnSVGWhoseFlipBooksWouldBeTooBigPlaysByFrames(t *testing.T) {
 		t.Fatalf("the compositor was given %d layers over budget", len(layers))
 	}
 }
+
+// An SVG in a list that fades at its foot plays in the compositor while
+// it is clear of the fade, scrolled half out of the top as much as not:
+// what the list clips away the compositor clips too.
+func TestAnSVGScrolledHalfOutOfAFadingListPlaysInTheCompositor(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+	doc, err := ParseSVG([]byte(svgOffloadDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		rows := []ggui.Widget{SVG(doc).Size(40, 40)}
+		for range 30 {
+			rows = append(rows, Box().Height(40))
+		}
+		return FadeEdges(Scroll(Column(rows...)), 0, 0, 56, 0)
+	}, ggui.Sz(200, 400))
+	defer p.Close()
+	var layers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+	p.Step(0)
+	if len(layers) == 0 {
+		t.Fatal("an SVG at the top of a list fading at its foot is not in the compositor")
+	}
+	p.Scroll(ggui.Pt(100, 200), ggui.Pt(0, -0.25))
+	for range 3 {
+		now = now.Add(16 * time.Millisecond)
+		p.Step(16 * time.Millisecond)
+	}
+	if len(layers) == 0 {
+		t.Fatal("an SVG scrolled half out of the top of the list is not in the compositor")
+	}
+	if clip := layers[0].Clip; clip.Min.Y != 0 || layers[0].Frame.Min.Y >= 0 {
+		t.Fatalf("the SVG at %v clipped to %v, want it half above the list and cut at its top", layers[0].Frame, clip)
+	}
+}
