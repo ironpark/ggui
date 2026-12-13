@@ -93,3 +93,29 @@ func TestMultiFaceAdvance(t *testing.T) {
 		})
 	}
 }
+
+// The faces after the sizing ones draw what those lack, and leave the
+// metrics, and so the lines, as the sizing faces have them.
+func TestMultiFaceSizingFaces(t *testing.T) {
+	src, err := text.NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
+	if err != nil {
+		t.Fatal(err)
+	}
+	small := &text.GoTextFace{Source: src, Size: 14}
+	tall := &text.GoTextFace{Source: src, Size: 28}
+	f, err := text.NewMultiFace(small, tall)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.Metrics(), tall.Metrics(); got != want {
+		t.Errorf("the metrics of every face are %+v, want the tallest's %+v", got, want)
+	}
+	f.SetSizingFaces(1)
+	if got, want := f.Metrics(), small.Metrics(); got != want {
+		t.Errorf("the metrics are %+v with the first face sizing, want its %+v", got, want)
+	}
+	f.SetSizingFaces(0)
+	if got, want := f.Metrics(), tall.Metrics(); got != want {
+		t.Errorf("the metrics are %+v with no sizing faces set, want the tallest's %+v", got, want)
+	}
+}

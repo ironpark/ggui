@@ -481,6 +481,12 @@ func (f *Font) buildFace(spec chainSpec, fallbacks []*Font, size float64, weight
 			faces = append(faces, systemFallbackFace(size, weight, spacing, face))
 		}
 		if m, err := text.NewMultiFace(faces...); err == nil {
+			if fallbacks == nil {
+				// The fonts of the system that stand in for fallbacks of f's own draw
+				// what f lacks and do not size its lines: which of them a machine has
+				// would otherwise decide how tall all text is, drawn with them or not.
+				m.SetSizingFaces(1)
+			}
 			face = m
 		}
 	}
