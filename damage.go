@@ -645,36 +645,15 @@ func (w *Window) finishPartialOffloads(f *frameState, damage []Rect, setOffload 
 	if !f.offloadEnabled {
 		return
 	}
-	for _, lw := range f.loopWatches {
-		if lw.covered {
-			if w.coveredLoops == nil {
-				w.coveredLoops = map[uint64]bool{}
-			}
-			w.coveredLoops[lw.id] = true
-		} else if w.coveredLoops != nil {
-			delete(w.coveredLoops, lw.id)
-		}
-	}
-	// Retain previously active loops whose bounds miss every repainted damage
-	// rect and whose ID was not updated in this pass.
-	kept := w.activeOffloads[:0]
-	for _, prev := range w.activeOffloads {
-		if hasOffloadID(f.offloads, prev.id) {
-			continue
-		}
-		overlapped := false
+	w.retainOffloads(f.offloads, func(reach image.Rectangle) bool {
 		for _, d := range damage {
-			if prev.reach.Overlaps(w.canvas.physical(d)) {
-				overlapped = true
-				break
+			if reach.Overlaps(w.canvas.physical(d)) {
+				return true
 			}
 		}
-		if !overlapped {
-			kept = append(kept, prev)
-		}
-	}
-	w.activeOffloads = append(kept, f.offloads...)
-	w.flushOffloads(setOffload)
+		return false
+	})
+	w.publishOffloads(f, setOffload)
 }
 
 // paintDamage paints the tree, inert, into each of damage over background,

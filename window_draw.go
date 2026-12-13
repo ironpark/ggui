@@ -234,10 +234,7 @@ func (w *Window) recordNewlyCoveredLoops(fs *frameState) bool {
 	newlyCovered := false
 	for _, lw := range fs.loopWatches {
 		if lw.accepted && lw.covered {
-			if w.coveredLoops == nil {
-				w.coveredLoops = map[uint64]bool{}
-			}
-			w.coveredLoops[lw.id] = true
+			w.coverLoop(lw.id)
 			newlyCovered = true
 		}
 	}
@@ -251,47 +248,47 @@ func (w *Window) finishOffloads(fs *frameState, within image.Rectangle, setOfflo
 		w.clearOffloads(setOffload)
 		return
 	}
-	// Refresh coveredLoops from the watches observed in this pass.
 	if within.Empty() {
 		clear(w.coveredLoops)
+		w.activeOffloads = w.activeOffloads[:0]
+	} else {
+		w.retainOffloads(fs.offloads, within.Overlaps)
 	}
-	for _, lw := range fs.loopWatches {
+	w.publishOffloads(fs, setOffload)
+}
+
+// retainOffloads keeps groups outside the repaint in their original order.
+// A named group can move into the repaint from outside it.
+func (w *Window) retainOffloads(next []offloadGroup, repainted func(image.Rectangle) bool) {
+	kept := w.activeOffloads[:0]
+	for _, prev := range w.activeOffloads {
+		if prev.id != 0 && offloadIndex(next, prev.id) >= 0 || repainted(prev.reach) {
+			continue
+		}
+		kept = append(kept, prev)
+	}
+	w.activeOffloads = kept
+}
+
+// publishOffloads updates only the IDs observed in this pass. A whole frame
+// starts with empty coverage and no retained groups.
+func (w *Window) publishOffloads(f *frameState, sink offloadSink) {
+	for _, lw := range f.loopWatches {
 		if lw.covered {
-			if w.coveredLoops == nil {
-				w.coveredLoops = map[uint64]bool{}
-			}
-			w.coveredLoops[lw.id] = true
-		} else if w.coveredLoops != nil {
+			w.coverLoop(lw.id)
+		} else {
 			delete(w.coveredLoops, lw.id)
 		}
 	}
-	if within.Empty() {
-		w.activeOffloads = append(w.activeOffloads[:0], fs.offloads...)
-	} else {
-		// FrameContained: retain loops outside within that were not updated
-		// in this pass, and append loops registered inside within.
-		kept := w.activeOffloads[:0]
-		for _, prev := range w.activeOffloads {
-			if prev.reach.Overlaps(within) || hasOffloadID(fs.offloads, prev.id) {
-				continue
-			}
-			kept = append(kept, prev)
-		}
-		w.activeOffloads = append(kept, fs.offloads...)
-	}
-	w.flushOffloads(setOffload)
+	w.activeOffloads = append(w.activeOffloads, f.offloads...)
+	w.flushOffloads(sink)
 }
 
-func hasOffloadID(groups []offloadGroup, id uint64) bool {
-	if id == 0 {
-		return false
+func (w *Window) coverLoop(id uint64) {
+	if w.coveredLoops == nil {
+		w.coveredLoops = make(map[uint64]bool)
 	}
-	for i := range groups {
-		if groups[i].id == id {
-			return true
-		}
-	}
-	return false
+	w.coveredLoops[id] = true
 }
 
 func (w *Window) clearOffloads(setOffload offloadSink) {
