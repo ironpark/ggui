@@ -128,14 +128,12 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 		},
 	}
 	_, err := w.paint(pass)
-	if !d.filled {
-		// The loop closed or lost its root as it settled: what is
-		// presented is the background, not what the screen kept.
-		d.dst.Fill(w.background())
-	}
-	if err != nil {
+	if err != nil || w.closed {
 		w.frameErr = err
 		return
+	}
+	if !d.filled {
+		d.dst.Fill(w.background())
 	}
 	// If d.settled() upgraded a FrameContained pass to FrameWhole (d.dst == d.target),
 	// treat this as a full-window replacement so no stale/duplicate loops survive.

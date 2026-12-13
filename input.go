@@ -519,15 +519,19 @@ func (in *inputState) dispatch(f frameInput) {
 		f.events = append(in.deferred, f.events...)
 		in.deferred = nil
 	}
-	w := activeWorld()
+	loop := runningLoop()
+	w := loop.world()
 	prevMods := w.mods
 	w.mods = f.mods
 	defer func() { w.mods = prevMods }()
-	defer in.markBusyGroups()
+	defer in.markBusyGroups(w)
 	in.ime.beginDispatch()
 	in.updateTrap()
 	in.notifyObservers(f)
 	in.updateHover(f)
+	if loop != nil && loop.closed {
+		return
+	}
 	in.updateCursor(f.pos)
 	in.updateDrag(f)
 	in.panTouch(&f)
@@ -559,6 +563,9 @@ func (in *inputState) dispatch(f frameInput) {
 	if last < 0 {
 		in.updateAppDrag(f)
 	}
+	if loop != nil && loop.closed {
+		return
+	}
 	awaiting := false
 	for i := 0; i < len(f.events); i++ {
 		ev := &f.events[i]
@@ -582,6 +589,11 @@ func (in *inputState) dispatch(f frameInput) {
 			}
 		}
 		w.mods = f.mods
+		// A handler can close its window. The rest of the batch still
+		// targets the regions of the tree that was just disposed.
+		if loop != nil && loop.closed {
+			return
+		}
 		if i == last {
 			in.updateAppDrag(f)
 		}
@@ -822,8 +834,8 @@ func (in *inputState) cursorOver(o Overlay, p Point) CursorShape {
 
 // markBusyGroups records the groups holding focus or a pointer capture after
 // this dispatch, so EachKeyed.Retain leaves them be.
-func (in *inputState) markBusyGroups() {
-	busy := activeWorld().busy
+func (in *inputState) markBusyGroups(w *world) {
+	busy := w.busy
 	clear(busy)
 	for _, r := range []*hitRegion{in.focused, in.pressed, in.touchMotion.target} {
 		if r != nil && r.group != nil && isHashable(r.group) {

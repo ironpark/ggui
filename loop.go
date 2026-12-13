@@ -305,7 +305,7 @@ func setRunning(l *frameLoop) { reactive.SetRunningLoop(l) }
 // restoreRunning puts prev back as the running goroutine's loop, or clears cur
 // when no loop was active before.
 func restoreRunning(prev, cur *frameLoop) {
-	if prev != nil {
+	if prev != nil && !prev.closed {
 		setRunning(prev)
 		return
 	}
@@ -473,6 +473,9 @@ func (l *frameLoop) beginFrame() {
 	reactive.MarkUIThread(l.runtime())
 	for _, fn := range l.frame {
 		fn()
+		if l.closed {
+			return
+		}
 	}
 	l.runPosted()
 }

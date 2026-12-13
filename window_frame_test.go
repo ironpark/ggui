@@ -216,3 +216,24 @@ func TestWindowFrameAlignedWakeKeepsRawPeriod(t *testing.T) {
 		t.Fatalf("hidden sibling still set the pace: %+v", fr)
 	}
 }
+
+func BenchmarkWindowFramePaced(b *testing.B) {
+	const period = 40 * time.Millisecond
+	p := NewWindowProbe(func() Widget {
+		return FromFuncs(sized(10, 10).Layout, func(*Canvas, Rect) { Paced(period) })
+	}, Sz(128, 128))
+	defer p.Close()
+	p.w.world().frame.pinned = time.Unix(1000, 0)
+	p.Step(0)
+	check := func(fr WindowFrame) {
+		if fr.Next || fr.Painted == FrameSkipped || fr.Wake.Sub(fr.At) != period || time.Duration(p.w.pacedStep.Load()) != period {
+			b.Fatalf("unexpected paced frame %+v", fr)
+		}
+	}
+	check(p.Step(period))
+	b.ReportAllocs()
+	for b.Loop() {
+		p.Step(period)
+	}
+	check(p.last)
+}

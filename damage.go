@@ -595,7 +595,10 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 		w.frameErr = err
 		return true
 	}
-	if w.stateChanged() || w.frameLoop.unheld || w.closed || w.root == nil {
+	if w.closed {
+		return true // The target may already have been freed. Do not retry whole.
+	}
+	if w.stateChanged() || w.frameLoop.unheld || w.root == nil {
 		framestats.Refuse("state changed")
 		return false
 	}

@@ -23,7 +23,6 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 		return nil
 	}
 	start := time.Now()
-	w.drewNow = false
 	defer func() {
 		if w.drewNow {
 			framestats.FramePainted(paintKinds[w.drew], time.Since(start))
@@ -83,17 +82,27 @@ func (w *Window) stopWakeTimer() {
 // The cursor the frame leaves is w.cursor.
 func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle), setOffload offloadSink) (next bool, wake time.Time, err error) {
 	// Handlers dispatched below reach this window through CurrentHost.
+	w.drew, w.drewNow = FrameSkipped, false
 	w.beginFrame()
+	if w.closed {
+		return false, time.Time{}, nil
+	}
 	f := w.takeInput()
 	w.routeFrameInput(&f)
 	if w.closed {
 		return false, time.Time{}, nil
 	}
-	if err := w.tick(false); err != nil {
+	// A cycle is terminal in either flush. Both the native event loop
+	// and WindowProbe check frameErr before attempting another frame.
+	if err := w.tick(false); err != nil || w.closed {
+		w.frameErr = err
 		return false, time.Time{}, err
 	}
 	w.draw(screen, scale, kept, setDamage, setOffload)
-	if w.frameErr != nil {
+	if w.frameErr != nil || w.closed {
+		// A layout effect may close the window and drop its statistics
+		// after draw has already chosen the paint mode.
+		w.drew, w.drewNow = FrameSkipped, false
 		return false, time.Time{}, w.frameErr
 	}
 	if w.drew != FrameSkipped {
@@ -135,6 +144,9 @@ func (w *Window) routeFrameInput(f *frameInput) {
 	}
 	before := w.world().delivered
 	w.dispatchInput(*f)
+	if w.closed {
+		return
+	}
 	touched, touchedBy, placed := w.input.takeTouched()
 	switch {
 	case w.world().delivered != before:
@@ -156,7 +168,7 @@ func (w *Window) routeFrameInput(f *frameInput) {
 // leave a slider or text selection captured indefinitely.
 func (w *Window) dispatchInput(f frameInput) {
 	w.deliver(f)
-	if w.inspect && w.panel.Closed() {
+	if !w.closed && w.inspect && w.panel.Closed() {
 		w.Inspector(false)
 	}
 }

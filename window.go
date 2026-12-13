@@ -244,9 +244,7 @@ func (w *Window) release() {
 		w.panel.Release()
 	}
 	w.input.ime.close()
-	if w.wakeTimer != nil {
-		w.wakeTimer.Stop()
-	}
+	w.stopWakeTimer()
 	w.pacedStep.Store(0)
 	framestats.DropWindow(w.statsID)
 	w.ax.Close()
@@ -749,6 +747,10 @@ func (w *Window) presentBackdrop(screen, target *ggfx.Image) {
 }
 
 func (w *Window) finishBackdrop(screen, target *ggfx.Image, partial bool) {
+	// Close releases the backbuffer even during a layout effect.
+	if w.closed || w.frameErr != nil {
+		return
+	}
 	if target != screen {
 		screen.DrawImage(target, &ggfx.DrawImageOptions{Blend: ggfx.BlendCopy})
 	}
