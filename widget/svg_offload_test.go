@@ -1,8 +1,11 @@
 package widget
 
 import (
+	"errors"
+	"fmt"
 	"image"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,8 +43,37 @@ func offloadProbe(t *testing.T, src string) (*ggui.WindowProbe, *[]ggui.MotionLa
 	}, ggui.Sz(200, 200))
 	t.Cleanup(p.Close)
 	layers := new([]ggui.MotionLayer)
-	p.SetMotionHook(func(l []ggui.MotionLayer) bool { *layers = append((*layers)[:0], l...); return true })
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool {
+		for _, layer := range l {
+			for _, tr := range layer.Tracks {
+				if err := trackShape(tr); err != nil {
+					t.Errorf("layer %d: track of %v: %v", layer.ID, tr.Property, err)
+				}
+			}
+		}
+		*layers = append((*layers)[:0], l...)
+		return true
+	})
 	return p, layers, &now
+}
+
+// trackShape is what a compositor refuses in the keys of tr: times not
+// from 0 to 1 in order, one to each value, and an ease between each two.
+func trackShape(tr ggui.MotionTrack) error {
+	n := len(tr.Values)
+	switch {
+	case n == 0:
+		return errors.New("no values")
+	case n == 1:
+		return nil
+	case tr.Duration <= 0:
+		return fmt.Errorf("lasts %v", tr.Duration)
+	case tr.Times != nil && (len(tr.Times) != n || tr.Times[0] != 0 || tr.Times[n-1] != 1 || !slices.IsSorted(tr.Times)):
+		return fmt.Errorf("times %v for %d values", tr.Times, n)
+	case tr.Eases != nil && len(tr.Eases) != n-1:
+		return fmt.Errorf("%d eases for %d values", len(tr.Eases), n)
+	}
+	return nil
 }
 
 // An SVG that turns, moves and fades its groups plays in the compositor:
@@ -140,7 +172,17 @@ func compose(layers []ggui.MotionLayer, d time.Duration) *image.RGBA {
 		return mul(back, mul(rs, toAnchor)), op
 	}
 	for _, l := range layers[1:] {
-		if l.Content.Sprite == nil {
+		sp := l.Content.Sprite
+		if l.Content.Kind == ggui.MotionFrames {
+			j := 0
+			for _, tr := range l.Tracks {
+				if tr.Property == ggui.MotionFrame {
+					j = min(max(int(trackAt(tr, d)), 0), len(l.Content.Frames)-1)
+				}
+			}
+			sp = l.Content.Frames[j]
+		}
+		if sp == nil {
 			continue
 		}
 		m, alpha := local(l)
@@ -151,7 +193,6 @@ func compose(layers []ggui.MotionLayer, d time.Duration) *image.RGBA {
 		det := m.a*m.d - m.b*m.c
 		inv := affine{m.d / det, -m.b / det, -m.c / det, m.a / det, 0, 0}
 		inv.e, inv.f = -(inv.a*m.e + inv.c*m.f), -(inv.b*m.e + inv.d*m.f)
-		sp := l.Content.Sprite
 		for y := range out.Rect.Dy() {
 			for x := range out.Rect.Dx() {
 				px, py := float64(x)+0.5, float64(y)+0.5
@@ -174,18 +215,27 @@ func compose(layers []ggui.MotionLayer, d time.Duration) *image.RGBA {
 }
 
 // trackAt is tr's value d after it began, between keyframes in a straight
-// line.
+// line, and once played through its last if held, else its first.
 func trackAt(tr ggui.MotionTrack, d time.Duration) float64 {
 	if len(tr.Values) == 1 || tr.Duration <= 0 {
 		return float64(tr.Values[0])
 	}
 	f := math.Mod(d.Seconds()/tr.Duration.Seconds(), 1)
 	if !math.IsInf(tr.Repeat, 1) && d >= time.Duration(float64(tr.Duration)*max(tr.Repeat, 1)) {
+		if !tr.Hold {
+			return float64(tr.Values[0]) // played through, and let go
+		}
 		f = 1
 	}
 	for j := 1; j < len(tr.Values); j++ {
 		t0, t1 := float64(tr.Times[j-1]), float64(tr.Times[j])
 		if f <= t1 {
+			if len(tr.Eases) >= j && tr.Eases[j-1].Kind == ggui.MotionStep {
+				if f < t1 {
+					return float64(tr.Values[j-1])
+				}
+				continue
+			}
 			u := (f - t0) / (t1 - t0)
 			return float64(tr.Values[j-1]) + (float64(tr.Values[j])-float64(tr.Values[j-1]))*u
 		}
@@ -243,5 +293,111 @@ func TestAnSVGMovedByOverridesPlaysByFramesUntilTheyRest(t *testing.T) {
 	}
 	if len(layers) == 0 {
 		t.Fatal("with the cap at rest the compositor has no layers")
+	}
+}
+
+// flipDoc is the clock with a ribbon drawn on round the dial and swelling
+// as the hand turns, by dash and r: what only frames can draw.
+func flipDoc(dash, r string) string {
+	return strings.Replace(svgOffloadDoc, `  <circle cx="50" cy="50" r="9"`, `  <circle cx="50" cy="50" r="20" fill="none" stroke="#fff" stroke-width="6" stroke-dasharray="220" stroke-dashoffset="220">
+    <animate attributeName="stroke-dashoffset" `+dash+`/>
+    <animate attributeName="r" `+r+`/>
+  </circle>
+  <circle cx="50" cy="50" r="9"`, 1)
+}
+
+// The compositor plays what only frames can draw as a flip book, from
+// where the document is when it takes it, and holds its last frame once
+// played through.
+func TestWhatOnlyFramesDrawPlaysAsAFlipBook(t *testing.T) {
+	for _, tc := range []struct {
+		name, dash, r string
+		from          time.Duration // when the compositor takes it
+		frames        int
+		at            []time.Duration
+	}{
+		// Drawn on, at rest a while, and drawn off: a book of what it
+		// shows, the rest once.
+		{"looping",
+			`values="220;0;0;220" keyTimes="0;0.4;0.6;1" begin="0.5s" dur="2s" repeatCount="indefinite"`,
+			`values="20;35;35;20" keyTimes="0;0.4;0.6;1" begin="0.5s" dur="2s" repeatCount="indefinite"`,
+			500 * time.Millisecond, 2*svgFlipRate - 12 + 1,
+			[]time.Duration{500 * time.Millisecond, 900 * time.Millisecond, 1350 * time.Millisecond, 1700 * time.Millisecond, 2450 * time.Millisecond, 3100 * time.Millisecond}},
+		{"once", `values="220;0" dur="1s" fill="freeze"`, `values="20;35" dur="1s" fill="freeze"`, 0, svgFlipRate + 1,
+			[]time.Duration{0, 300 * time.Millisecond, 950 * time.Millisecond, 1500 * time.Millisecond, 2600 * time.Millisecond}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := flipDoc(tc.dash, tc.r)
+			p, layers, now := offloadProbe(t, src)
+			p.Step(0)
+			for *now = now.Add(16 * time.Millisecond); now.Sub(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)) <= tc.from; *now = now.Add(16 * time.Millisecond) {
+				p.Step(16 * time.Millisecond)
+			}
+			if fr := p.Step(16 * time.Millisecond); fr.Next {
+				t.Fatalf("an SVG with a flip book asked for the next frame, with %d layers", len(*layers))
+			}
+			var book ggui.MotionLayer
+			for _, l := range *layers {
+				if l.Content.Kind == ggui.MotionFrames {
+					book = l
+				}
+			}
+			if n := len(book.Content.Frames); n != tc.frames {
+				t.Fatalf("the ribbon's book has %d frames, want %d", n, tc.frames)
+			}
+			began := book.Tracks[0].Begin.Sub(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+			doc, _ := ParseSVG([]byte(src))
+			root := (*layers)[0]
+			k := float64(root.Frame.Dx()) / 120
+			for _, at := range tc.at {
+				if at < began {
+					continue
+				}
+				// Sampled and held: the book shows what was at its frame's
+				// start, the last after it ends.
+				held := began + (at - began).Truncate(time.Second/svgFlipRate)
+				want := image.NewRGBA(image.Rect(0, 0, root.Frame.Dx(), root.Frame.Dy()))
+				if err := doc.Draw(want, svgx.NewMatrix(k, 0, 0, k, 10*k, 10*k), &svgx.DrawOptions{Time: held}); err != nil {
+					t.Fatal(err)
+				}
+				got := compose(*layers, held-began+time.Millisecond) // off the frame's edge
+				if f := offPixels(got, want, 40); f > 0.005 {
+					t.Errorf("at %v %.2f%% of the compositor's pixels are off from the SVG's", at, 100*f)
+				}
+			}
+		})
+	}
+}
+
+// Where the compositor shows no flip books, such an SVG plays by frames.
+func TestWhereNoFlipBooksShowAnSVGThatNeedsThemPlaysByFrames(t *testing.T) {
+	p, layers, _ := offloadProbe(t, flipDoc(`values="220;0" dur="2s" repeatCount="indefinite"`, `values="20;35" dur="2s" repeatCount="indefinite"`))
+	p.SetMotionCaps(ggui.MotionCaps{Tracks: true})
+	if fr := p.Step(0); !fr.Next && fr.Wake.IsZero() {
+		t.Fatal("an SVG the compositor could not have asked for no frames")
+	}
+	if len(*layers) != 0 {
+		t.Fatalf("the compositor was given %d layers it cannot show", len(*layers))
+	}
+}
+
+// Flip books past what an SVG may keep of them play by frames instead.
+func TestAnSVGWhoseFlipBooksWouldBeTooBigPlaysByFrames(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+	doc, err := ParseSVG([]byte(flipDoc(`values="220;0" dur="4s" repeatCount="indefinite"`, `values="20;35" dur="4s" repeatCount="indefinite"`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The ribbon's 120 frames of some 330 pixels square: some 50 MB.
+	p := ggui.NewWindowProbe(func() ggui.Widget { return Align(SVG(doc).Size(800, 800)).At(0, 0) }, ggui.Sz(800, 800))
+	defer p.Close()
+	var layers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+	if fr := p.Step(0); !fr.Next && fr.Wake.IsZero() {
+		t.Fatal("an SVG too big for the compositor asked for no frames")
+	}
+	if len(layers) != 0 {
+		t.Fatalf("the compositor was given %d layers over budget", len(layers))
 	}
 }

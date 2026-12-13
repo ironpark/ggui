@@ -3,6 +3,7 @@ package widget
 import (
 	"image"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -48,6 +49,7 @@ type svgOffloadKey struct {
 	scale     float64
 	color     uint32
 	overrides uint64
+	flip      bool // whether the compositor shows flip books
 }
 
 // offloadable reports whether the SVG plays as authored, which layers can
@@ -97,7 +99,7 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 		if !ph.playing {
 			return false
 		}
-		off = w.buildOffload(key, ph.evalTime(tl), frame, now, dst.Scale())
+		off = w.buildOffload(key, ph.evalTime(tl), frame, now, key.flip)
 		w.slot.offload = off
 	}
 	if off.failed || !dst.Offload(r, off.spec) {
@@ -155,6 +157,7 @@ func (w *SVGWidget) offloadKey(dst *ggui.Canvas, r ggui.Rect, frame svgFrame) (s
 		at:        image.Pt(int(math.Round((at.Origin.X-r.Origin.X)*scale)), int(math.Round((at.Origin.Y-r.Origin.Y)*scale))),
 		color:     packRGBA8(frame.color),
 		overrides: w.slot.nodesRev,
+		flip:      dst.SupportsOffloadFrames(),
 	}, true
 }
 
@@ -166,7 +169,7 @@ type svgLayerPlan struct {
 
 // buildOffload builds the compositor's layers for the SVG at key, from
 // document time t, which wall time now is.
-func (w *SVGWidget) buildOffload(key svgOffloadKey, t time.Duration, frame svgFrame, now time.Time, scale float64) *svgOffload {
+func (w *SVGWidget) buildOffload(key svgOffloadKey, t time.Duration, frame svgFrame, now time.Time, flip bool) *svgOffload {
 	off := &svgOffload{key: key, t0: t, begin: now}
 	fail := func(retry time.Time) *svgOffload {
 		off.failed, off.retry = true, retry
@@ -192,36 +195,42 @@ func (w *SVGWidget) buildOffload(key svgOffloadKey, t time.Duration, frame svgFr
 		Frame: image.Rect(key.at.X, key.at.Y, key.at.X+key.w, key.at.Y+key.h),
 	}}
 	samples := svgSampler{m: m, opts: opts}
+	budget := svgMaxBookBytes
 	for i, l := range layers {
 		parent := root
 		if l.Parent >= 0 {
 			parent = plans[l.Parent].inner
 		}
-		if l.Frames {
-			return fail(time.Time{}) // frames the compositor cannot show yet
+		window, repeat := time.Duration(0), 1.0
+		if l.Frames || l.Group.Valid() {
+			tl := m.Timeline(i)
+			switch {
+			case tl.Infinite && (tl.Loop <= 0 || t < tl.LoopStart):
+				// Not looping yet, or not in a loop short enough to
+				// sample: frames until it is.
+				if tl.Loop > 0 {
+					return fail(now.Add(tl.LoopStart - t))
+				}
+				return fail(time.Time{})
+			case tl.Infinite:
+				window, repeat = tl.Loop, math.Inf(1)
+			case tl.End > t:
+				window = tl.End - t
+				off.end = later(off.end, now.Add(window))
+			}
 		}
 		if !l.Group.Valid() {
-			cl, ok := w.contentLayer(m, i, l, parent, k, vb, opts)
-			if ok {
+			if window > 0 && !flip {
+				return fail(time.Time{}) // a flip book the compositor cannot show
+			}
+			cl, ok := w.contentLayer(m, i, l, parent, k, vb, opts, window, repeat, now, &budget)
+			if !ok {
+				return fail(time.Time{})
+			}
+			if cl.ID != 0 {
 				out = append(out, cl)
 			}
 			continue
-		}
-		tl := m.Timeline(i)
-		window, repeat := time.Duration(0), 1.0
-		switch {
-		case tl.Infinite && (tl.Loop <= 0 || t < tl.LoopStart):
-			// Not looping yet, or not in a loop short enough to sample:
-			// frames until it is.
-			if tl.Loop > 0 {
-				return fail(now.Add(tl.LoopStart - t))
-			}
-			return fail(time.Time{})
-		case tl.Infinite:
-			window, repeat = tl.Loop, math.Inf(1)
-		case tl.End > t:
-			window = tl.End - t
-			off.end = later(off.end, now.Add(window))
 		}
 		states, ok := samples.over(t, window)
 		if !ok {
@@ -245,12 +254,40 @@ func later(a, b time.Time) time.Time {
 	return a
 }
 
-// contentLayer draws content layer i once into a sprite, in the pixels of
-// the group it is in, or of the picture.
-func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, parent uint64, k float64, vb svgx.Rect, opts svgx.DrawOptions) (ggui.MotionLayer, bool) {
-	b, ok := m.Bounds(i, &opts)
-	if !ok {
-		return ggui.MotionLayer{}, false
+// contentLayer draws content layer i, in the pixels of the group it is in
+// or of the picture: once into a sprite, or, changing over window, at
+// each of its frames into a flip book played over it repeat times. A
+// layer that draws nothing is a zero one, and false is a layer the
+// compositor cannot have.
+func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, parent uint64, k float64, vb svgx.Rect, opts svgx.DrawOptions, window time.Duration, repeat float64, begin time.Time, budget *int) (ggui.MotionLayer, bool) {
+	at := []time.Duration{opts.Time}
+	n := 0 // the frames' steps over window
+	if window > 0 {
+		n = max(2, int(math.Ceil(window.Seconds()*w.flipRate())))
+		last := n // a loop's last frame is its first again
+		if math.IsInf(repeat, 1) {
+			last = n - 1
+		}
+		at = make([]time.Duration, last+1)
+		for j := range at {
+			at[j] = opts.Time + time.Duration(float64(window)*float64(j)/float64(n))
+		}
+	}
+	var b svgx.Rect
+	drawn := false
+	for _, t := range at {
+		o := opts
+		o.Time = t
+		if bt, ok := m.Bounds(i, &o); ok {
+			if !drawn {
+				b, drawn = bt, true
+			} else {
+				b = unionRect(b, bt)
+			}
+		}
+	}
+	if !drawn {
+		return ggui.MotionLayer{}, true
 	}
 	ox, oy := 0.0, 0.0
 	if l.Parent < 0 {
@@ -263,16 +300,95 @@ func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, pare
 	if frame.Dx() <= 0 || frame.Dy() <= 0 || frame.Dx() > svgMaxSide || frame.Dy() > svgMaxSide {
 		return ggui.MotionLayer{}, false
 	}
-	sprite := image.NewRGBA(image.Rect(0, 0, frame.Dx(), frame.Dy()))
-	mat := svgx.NewMatrix(k, 0, 0, k, ox-float64(frame.Min.X), oy-float64(frame.Min.Y))
-	if err := m.Draw(sprite, i, mat, &opts); err != nil {
+	if n > 0 && !ggui.MotionFramesFit(frame.Dx(), frame.Dy(), len(at)) {
 		return ggui.MotionLayer{}, false
 	}
+	mat := svgx.NewMatrix(k, 0, 0, k, ox-float64(frame.Min.X), oy-float64(frame.Min.Y))
+	var book []*image.RGBA
+	shows := make([]int, len(at))
+	seen := make(map[string]int, len(at))
+	inked := false
+	var pic *image.RGBA
+	for j, t := range at {
+		if pic == nil {
+			pic = image.NewRGBA(image.Rect(0, 0, frame.Dx(), frame.Dy()))
+		} else {
+			clear(pic.Pix)
+		}
+		o := opts
+		o.Time = t
+		if err := m.Draw(pic, i, mat, &o); err != nil {
+			return ggui.MotionLayer{}, false
+		}
+		// Each picture once: a still stretch, or one come round again,
+		// is the frame it was.
+		idx, seenIt := seen[string(pic.Pix)]
+		if !seenIt {
+			if *budget -= len(pic.Pix); *budget < 0 {
+				return ggui.MotionLayer{}, false
+			}
+			idx = len(book)
+			book = append(book, pic)
+			seen[string(pic.Pix)] = idx
+			inked = inked || slices.ContainsFunc(pic.Pix, func(b uint8) bool { return b != 0 })
+			pic = nil
+		}
+		shows[j] = idx
+	}
+	if !inked {
+		return ggui.MotionLayer{}, true // draws nothing at any of them
+	}
 	id := ggui.NextNativeLoopID()
-	return ggui.MotionLayer{
-		ID: id, Parent: parent, Frame: frame,
-		Content: ggui.MotionContent{Kind: ggui.MotionSprite, SpriteID: id, SpriteVersion: 1, Sprite: sprite},
-	}, true
+	out := ggui.MotionLayer{ID: id, Parent: parent, Frame: frame}
+	if len(book) == 1 {
+		out.Content = ggui.MotionContent{Kind: ggui.MotionSprite, SpriteID: id, SpriteVersion: 1, Sprite: book[0]}
+		return out, true
+	}
+	out.Content = ggui.MotionContent{Kind: ggui.MotionFrames, SpriteID: id, SpriteVersion: 1, Frames: book}
+	out.Tracks = []ggui.MotionTrack{frameTrack(shows, n, window, repeat, begin)}
+	return out, true
+}
+
+// frameTrack shows book frame shows[j] from the jth of n steps of window to
+// the next, the last held at the end: a key where the frame changes.
+func frameTrack(shows []int, n int, window time.Duration, repeat float64, begin time.Time) ggui.MotionTrack {
+	tr := ggui.MotionTrack{Property: ggui.MotionFrame, Duration: window, Repeat: repeat, Begin: begin, Hold: true}
+	for j, at := range shows {
+		if j == 0 || at != shows[j-1] {
+			tr.Values = append(tr.Values, float32(at))
+			tr.Times = append(tr.Times, float32(j)/float32(n))
+		}
+	}
+	if tr.Times[len(tr.Times)-1] < 1 {
+		tr.Values = append(tr.Values, float32(shows[len(shows)-1]))
+		tr.Times = append(tr.Times, 1)
+	}
+	tr.Eases = make([]ggui.MotionEase, len(tr.Values)-1)
+	for i := range tr.Eases {
+		tr.Eases[i] = ggui.MotionEase{Kind: ggui.MotionStep}
+	}
+	return tr
+}
+
+// svgMaxBookBytes is the most pixels the flip books of one SVG keep,
+// here and again in the compositor: more, and it plays by frames.
+const svgMaxBookBytes = 24 << 20
+
+// svgFlipRate is how many frames a second a flip book has, unless MaxFPS
+// asks for fewer.
+const svgFlipRate = 30
+
+func (w *SVGWidget) flipRate() float64 {
+	if w.maxFPS > 0 && w.maxFPS < svgFlipRate {
+		return float64(w.maxFPS)
+	}
+	return svgFlipRate
+}
+
+func unionRect(a, b svgx.Rect) svgx.Rect {
+	x0, y0 := min(a.X, b.X), min(a.Y, b.Y)
+	x1, y1 := max(a.X+a.W, b.X+b.W), max(a.Y+a.H, b.Y+b.H)
+	return svgx.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
 }
 
 // svgSpritePad is the pixels a sprite has around what Bounds counts, for
