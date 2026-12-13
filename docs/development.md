@@ -260,6 +260,8 @@ those guides as historical measurements; rerun them on your target hardware.
 
 ## Repository layout
 
+See the [root package refactoring plan](design/root-package.md) for proposed changes.
+
 | Area | Source |
 | --- | --- |
 | Application, windows, and desktop | [app.go](../app.go), [loop.go](../loop.go), [window.go](../window.go), [window_config.go](../window_config.go) (`Config` and `WindowState`), [window_draw.go](../window_draw.go) (a window's frame), [screen.go](../screen.go), [window_placement.go](../window_placement.go), [menu.go](../menu.go), [notify.go](../notify.go), [appid.go](../appid.go) |
