@@ -370,3 +370,35 @@ func TestADashedBorderLiesInTheBandItsSolidOneFills(t *testing.T) {
 		}
 	}
 }
+
+// A circle outlined is a circle under every shape, as one filled is: the
+// ring a squircle theme draws is the ring a round one does, pixel for pixel,
+// and a ProgressRing's track is round under the arc that moves along it.
+func TestAnOutlinedCircleIsACircleUnderEveryShape(t *testing.T) {
+	size := ggui.Sz(60, 60)
+	for name, w := range map[string]func() ggui.Widget{
+		"ring": func() ggui.Widget {
+			return painter(func(dst *ggui.Canvas, _ ggui.Rect) { dst.StrokeCircle(ggui.Pt(30, 30), 24, 3, color.White) })
+		},
+		"progress track": func() ggui.Widget {
+			return ui.ProgressRing(ggui.Const(0.0)).Size(60).Stroke(4).Track(color.White)
+		},
+	} {
+		draw := func(shape ggui.CornerShape) func(x, y int) float64 {
+			alpha, _ := paintedAlpha(size, 2, ggui.Provide(ggui.CornerShapeKey, shape, w()))
+			return alpha
+		}
+		round, squircle := draw(ggui.CornerRound), draw(ggui.CornerSquircle)
+		for y := range 120 {
+			for x := range 120 {
+				if round(x, y) != squircle(x, y) {
+					t.Fatalf("%s: at %d,%d a squircle theme covers %.2f and a round one %.2f", name, x, y, squircle(x, y), round(x, y))
+				}
+			}
+		}
+		// Along the diagonal, past the circle, where a squircle's would reach.
+		if c := round(14, 14); c != 0 {
+			t.Fatalf("%s: the corner is covered %.2f", name, c)
+		}
+	}
+}

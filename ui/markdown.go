@@ -731,7 +731,7 @@ func (l *mdList) paintMark(dst *ggui.Canvas, r ggui.Rect, it *mdItem) {
 		case 0:
 			dst.FillCircle(c, d/2, l.ink)
 		case 1:
-			dst.StrokeRoundRect(ggui.Rct(ggui.Pt(c.X-d/2, c.Y-d/2), ggui.Sz(d, d)), d/2, max(1, d/5), l.ink)
+			dst.StrokeCircle(c, d/2, max(1, d/5), l.ink)
 		default:
 			dst.FillRect(ggui.Rct(ggui.Pt(c.X-d/2, c.Y-d/2), ggui.Sz(d, d)), l.ink)
 		}

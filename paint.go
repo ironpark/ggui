@@ -183,6 +183,25 @@ func (c *Canvas) FillCircle(center Point, radius float64, col color.Color) {
 	c.shade(r, render.Uniform(c.px(radius)), 0, col)
 }
 
+// StrokeCircle outlines the circle about center of radius in col, w
+// logical pixels wide inward from its edge: a circle whatever shape c
+// rounds corners in, as FillCircle's is, where a StrokeRoundRect rounded
+// by half its size takes that shape. A ring, a hollow bullet.
+func (c *Canvas) StrokeCircle(center Point, radius, w float64, col color.Color) {
+	if c == nil || c.Image == nil || col == nil || radius <= 0 || w <= 0 || c.Image.Bounds().Empty() {
+		return
+	}
+	r := Rct(center.Add(Pt(-radius, -radius)), Sz(2*radius, 2*radius))
+	if w >= radius {
+		c.FillCircle(center, radius, col)
+		return
+	}
+	if !c.visiblePaintBounds(r, w) {
+		return
+	}
+	c.shade(r, render.Uniform(c.px(radius)), w, col)
+}
+
 // StrokeLine draws a line of logical width w from a to b in col. The ends
 // are cut square, so a line drawn in pieces joins up.
 func (c *Canvas) StrokeLine(a, b Point, w float64, col color.Color) {

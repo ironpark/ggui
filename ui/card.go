@@ -975,8 +975,9 @@ func (p *ProgressRingWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	center := ggui.Pt(r.Origin.X+r.Size.W/2, r.Origin.Y+r.Size.H/2)
-	ring := ggui.Rct(ggui.Pt(center.X-d/2, center.Y-d/2), ggui.Sz(d, d))
-	dst.StrokeRoundRect(ring, d/2, p.stroke, pick[color.Color](p.track != nil, p.track, p.theme.Muted))
+	// The track's outer edge is half a stroke out from the arc's centre
+	// line, as the arc's is.
+	dst.StrokeCircle(center, (d+p.stroke)/2, p.stroke, pick[color.Color](p.track != nil, p.track, p.theme.Muted))
 	if v <= 0 {
 		return
 	}
