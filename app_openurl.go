@@ -12,14 +12,16 @@ import (
 
 const openURLPendingCap = 32
 
-type openURLSub struct {
+type openSubscriber[T any] struct {
 	id uint64
-	fn func(string)
+	fn func(T)
 }
 
-type openFilesSub struct {
-	id uint64
-	fn func([]string)
+// Each stream drains independently under the shared appOpenURLState mutex.
+type openStream[T any] struct {
+	subs     []openSubscriber[T]
+	pending  []T
+	draining bool
 }
 
 // appOpenURLState holds per-App deep-link and file-open subscriptions, bounded
@@ -31,14 +33,9 @@ type appOpenURLState struct {
 	closed bool
 
 	nextSubID  uint64
-	urlSubs    []openURLSub
-	filesSubs  []openFilesSub
+	urls       openStream[string]
+	files      openStream[[]string]
 	activeSubs map[uint64]bool
-
-	pendingURLs   []string
-	pendingFiles  [][]string
-	urlDraining   bool
-	filesDraining bool
 
 	platformCleanup func()
 
@@ -140,7 +137,7 @@ func onAppOpenURLStarted(a *App) {
 		s.mu.Unlock()
 		return
 	}
-	if s.coldArgsCaptured && !s.coldArgsClassified && (len(s.urlSubs) > 0 || len(s.filesSubs) > 0) {
+	if s.coldArgsCaptured && !s.coldArgsClassified && (len(s.urls.subs) > 0 || len(s.files.subs) > 0) {
 		s.coldArgsClassified = true
 		coldArgs, coldDir = s.coldArgs, s.coldBaseDir
 		s.coldArgs, s.coldBaseDir = nil, ""
@@ -157,15 +154,15 @@ func onAppOpenURLStarted(a *App) {
 		return
 	}
 	s.ready = true
-	drainURLs := scheduleURLDrainLocked(s)
-	drainFiles := scheduleFilesDrainLocked(s)
+	drainURLs := s.urls.scheduleLocked(s)
+	drainFiles := s.files.scheduleLocked(s)
 	s.mu.Unlock()
 
 	if drainURLs {
-		a.postApp(func() { a.drainOpenURLs(s) })
+		a.postApp(func() { s.urls.drain(a, s) })
 	}
 	if drainFiles {
-		a.postApp(func() { a.drainOpenFiles(s) })
+		a.postApp(func() { s.files.drain(a, s) })
 	}
 }
 
@@ -207,11 +204,9 @@ func onAppOpenURLClosed(a *App) {
 	}
 	s.mu.Lock()
 	s.closed = true
-	s.urlSubs = nil
-	s.filesSubs = nil
+	s.urls = openStream[string]{}
+	s.files = openStream[[]string]{}
 	clear(s.activeSubs)
-	s.pendingURLs = nil
-	s.pendingFiles = nil
 	s.coldArgs = nil
 	s.coldBaseDir = ""
 	cleanup := s.platformCleanup
@@ -234,49 +229,7 @@ func (a *App) OnOpenURL(fn func(rawURL string)) func() {
 	if s == nil {
 		return func() {}
 	}
-
-	var coldArgs []string
-	var coldDir string
-
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return func() {}
-	}
-	s.nextSubID++
-	id := s.nextSubID
-	s.urlSubs = append(s.urlSubs, openURLSub{id: id, fn: fn})
-	s.activeSubs[id] = true
-	if s.ready && s.coldArgsCaptured && !s.coldArgsClassified {
-		s.coldArgsClassified = true
-		coldArgs, coldDir = s.coldArgs, s.coldBaseDir
-		s.coldArgs, s.coldBaseDir = nil, ""
-	}
-	drain := scheduleURLDrainLocked(s)
-	s.mu.Unlock()
-
-	if len(coldArgs) > 0 {
-		a.classifyAndEmitOpen(s, coldArgs, coldDir, openurl.DefaultStat)
-	}
-	if drain {
-		a.postApp(func() { a.drainOpenURLs(s) })
-	}
-
-	var once sync.Once
-	unsub := func() {
-		once.Do(func() {
-			s.mu.Lock()
-			if s.activeSubs[id] {
-				delete(s.activeSubs, id)
-				s.urlSubs = slices.DeleteFunc(s.urlSubs, func(sub openURLSub) bool { return sub.id == id })
-			}
-			s.mu.Unlock()
-		})
-	}
-	if reactive.CurrentOwner() != nil {
-		OnCleanup(unsub)
-	}
-	return unsub
+	return s.urls.subscribe(a, s, fn)
 }
 
 // OnOpenFiles registers fn to run on the UI thread when the OS asks the app
@@ -291,7 +244,11 @@ func (a *App) OnOpenFiles(fn func(paths []string)) func() {
 	if s == nil {
 		return func() {}
 	}
+	// Give each subscriber a private copy, even during reentrant delivery.
+	return s.files.subscribe(a, s, func(paths []string) { fn(slices.Clone(paths)) })
+}
 
+func (q *openStream[T]) subscribe(a *App, s *appOpenURLState, fn func(T)) func() {
 	var coldArgs []string
 	var coldDir string
 
@@ -302,21 +259,21 @@ func (a *App) OnOpenFiles(fn func(paths []string)) func() {
 	}
 	s.nextSubID++
 	id := s.nextSubID
-	s.filesSubs = append(s.filesSubs, openFilesSub{id: id, fn: fn})
+	q.subs = append(q.subs, openSubscriber[T]{id: id, fn: fn})
 	s.activeSubs[id] = true
 	if s.ready && s.coldArgsCaptured && !s.coldArgsClassified {
 		s.coldArgsClassified = true
 		coldArgs, coldDir = s.coldArgs, s.coldBaseDir
 		s.coldArgs, s.coldBaseDir = nil, ""
 	}
-	drain := scheduleFilesDrainLocked(s)
+	drain := q.scheduleLocked(s)
 	s.mu.Unlock()
 
 	if len(coldArgs) > 0 {
 		a.classifyAndEmitOpen(s, coldArgs, coldDir, openurl.DefaultStat)
 	}
 	if drain {
-		a.postApp(func() { a.drainOpenFiles(s) })
+		a.postApp(func() { q.drain(a, s) })
 	}
 
 	var once sync.Once
@@ -325,7 +282,7 @@ func (a *App) OnOpenFiles(fn func(paths []string)) func() {
 			s.mu.Lock()
 			if s.activeSubs[id] {
 				delete(s.activeSubs, id)
-				s.filesSubs = slices.DeleteFunc(s.filesSubs, func(sub openFilesSub) bool { return sub.id == id })
+				q.subs = slices.DeleteFunc(q.subs, func(sub openSubscriber[T]) bool { return sub.id == id })
 			}
 			s.mu.Unlock()
 		})
@@ -350,88 +307,65 @@ func (a *App) emitOpenURL(s *appOpenURLState, rawURL string) {
 	if rawURL == "" || s == nil {
 		return
 	}
-	s.mu.Lock()
-	if s.closed || a.quit.Load() {
-		s.mu.Unlock()
-		return
-	}
-	if len(s.pendingURLs) >= openURLPendingCap {
-		copy(s.pendingURLs, s.pendingURLs[1:])
-		s.pendingURLs[len(s.pendingURLs)-1] = rawURL
-	} else {
-		s.pendingURLs = append(s.pendingURLs, rawURL)
-	}
-	drain := scheduleURLDrainLocked(s)
-	s.mu.Unlock()
-
-	if drain {
-		a.postApp(func() { a.drainOpenURLs(s) })
-	}
+	s.urls.emit(a, s, rawURL)
 }
 
 func (a *App) emitOpenFiles(s *appOpenURLState, paths []string) {
 	if len(paths) == 0 || s == nil {
 		return
 	}
-	batch := slices.Clone(paths)
+	s.files.emit(a, s, slices.Clone(paths))
+}
+
+func (q *openStream[T]) emit(a *App, s *appOpenURLState, value T) {
 	s.mu.Lock()
 	if s.closed || a.quit.Load() {
 		s.mu.Unlock()
 		return
 	}
-	if len(s.pendingFiles) >= openURLPendingCap {
-		copy(s.pendingFiles, s.pendingFiles[1:])
-		s.pendingFiles[len(s.pendingFiles)-1] = batch
+	if len(q.pending) >= openURLPendingCap {
+		copy(q.pending, q.pending[1:])
+		q.pending[len(q.pending)-1] = value
 	} else {
-		s.pendingFiles = append(s.pendingFiles, batch)
+		q.pending = append(q.pending, value)
 	}
-	drain := scheduleFilesDrainLocked(s)
+	drain := q.scheduleLocked(s)
 	s.mu.Unlock()
 
 	if drain {
-		a.postApp(func() { a.drainOpenFiles(s) })
+		a.postApp(func() { q.drain(a, s) })
 	}
 }
 
-func scheduleURLDrainLocked(s *appOpenURLState) bool {
-	if s.closed || !s.ready || len(s.urlSubs) == 0 || len(s.pendingURLs) == 0 || s.urlDraining {
+func (q *openStream[T]) scheduleLocked(s *appOpenURLState) bool {
+	if s.closed || !s.ready || len(q.subs) == 0 || len(q.pending) == 0 || q.draining {
 		return false
 	}
-	s.urlDraining = true
+	q.draining = true
 	return true
 }
 
-func scheduleFilesDrainLocked(s *appOpenURLState) bool {
-	if s.closed || !s.ready || len(s.filesSubs) == 0 || len(s.pendingFiles) == 0 || s.filesDraining {
-		return false
-	}
-	s.filesDraining = true
-	return true
-}
-
-func (a *App) drainOpenURLs(s *appOpenURLState) {
+func (q *openStream[T]) drain(a *App, s *appOpenURLState) {
 	cleared := false
 	defer func() {
 		if !cleared {
 			s.mu.Lock()
-			s.urlDraining = false
+			q.draining = false
 			s.mu.Unlock()
 		}
 	}()
 
 	for {
 		s.mu.Lock()
-		if s.closed || a.quit.Load() || len(s.pendingURLs) == 0 || len(s.urlSubs) == 0 {
-			s.urlDraining = false
+		if s.closed || a.quit.Load() || len(q.pending) == 0 || len(q.subs) == 0 {
+			q.draining = false
 			cleared = true
 			s.mu.Unlock()
 			return
 		}
-		rawURL := s.pendingURLs[0]
-		copy(s.pendingURLs, s.pendingURLs[1:])
-		s.pendingURLs[len(s.pendingURLs)-1] = ""
-		s.pendingURLs = s.pendingURLs[:len(s.pendingURLs)-1]
-		subs := slices.Clone(s.urlSubs)
+		value := q.pending[0]
+		q.pending = slices.Delete(q.pending, 0, 1)
+		subs := slices.Clone(q.subs)
 		s.mu.Unlock()
 
 		for _, sub := range subs {
@@ -441,44 +375,7 @@ func (a *App) drainOpenURLs(s *appOpenURLState) {
 			if !alive {
 				continue
 			}
-			sub.fn(rawURL)
-		}
-	}
-}
-
-func (a *App) drainOpenFiles(s *appOpenURLState) {
-	cleared := false
-	defer func() {
-		if !cleared {
-			s.mu.Lock()
-			s.filesDraining = false
-			s.mu.Unlock()
-		}
-	}()
-
-	for {
-		s.mu.Lock()
-		if s.closed || a.quit.Load() || len(s.pendingFiles) == 0 || len(s.filesSubs) == 0 {
-			s.filesDraining = false
-			cleared = true
-			s.mu.Unlock()
-			return
-		}
-		batch := s.pendingFiles[0]
-		copy(s.pendingFiles, s.pendingFiles[1:])
-		s.pendingFiles[len(s.pendingFiles)-1] = nil
-		s.pendingFiles = s.pendingFiles[:len(s.pendingFiles)-1]
-		subs := slices.Clone(s.filesSubs)
-		s.mu.Unlock()
-
-		for _, sub := range subs {
-			s.mu.Lock()
-			alive := !s.closed && !a.quit.Load() && s.activeSubs[sub.id]
-			s.mu.Unlock()
-			if !alive {
-				continue
-			}
-			sub.fn(slices.Clone(batch))
+			sub.fn(value)
 		}
 	}
 }
