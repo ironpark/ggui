@@ -799,3 +799,32 @@ func TestALayerIsCountedByTheWidgetThatMadeIt(t *testing.T) {
 		t.Fatalf("after its layers were freed, %+v kept", u)
 	}
 }
+
+// A pointer reader can draw beyond its previous bounds on hover. The
+// failed partial pass must leave the last committed value for the retry.
+func TestPartialSpillRestoresRetainedState(t *testing.T) {
+	slot := NewSlot[int]("spill")
+	var partial []bool
+	var values []int
+	p := NewWindowProbe(func() Widget {
+		return stack(FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(Sz(20, 20)) }, func(dst *Canvas, _ Rect) {
+			at := Anchor{Rect: Rct(Pt(5, 5), Sz(10, 10))}
+			v, _ := dst.Retained(at, slot)
+			values = append(values, v)
+			partial = append(partial, dst.fs().partial)
+			dst.Retain(at, slot, v+1)
+			r := at.Rect
+			if pt, _ := dst.Pointer(); pt.X > 0 {
+				r.Size.W = 180
+			}
+			dst.FillRect(r, color.White)
+		}))
+	}, Sz(400, 400))
+	defer p.Close()
+	p.Step(0)
+	p.Move(Pt(8, 8))
+	fr := p.Step(0)
+	if fr.Painted != FrameWhole || !slices.Equal(partial, []bool{false, true, false}) || !slices.Equal(values, []int{0, 1, 1}) {
+		t.Fatalf("frame %v, partial %v, retained %v", fr.Painted, partial, values)
+	}
+}

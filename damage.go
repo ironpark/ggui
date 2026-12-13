@@ -545,9 +545,28 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 	return w.canvas.physical(all).Intersect(target.Bounds())
 }
 
+// partialRegions decides what to repaint before settling the tree.
+// Report the reason at the caller, once per rejected attempt.
+func (w *Window) partialRegions(kept bool, asked []Rect, window Rect) ([]Rect, string) {
+	now := w.motion
+	if len(asked) > 0 {
+		now = motionRegions(slices.Concat(now, asked), window)
+	}
+	damage, why := repaintFor(kept, w.withOverlays(now, window), window)
+	if why == tooMuchChanged {
+		w.noteAskers()
+		w.noteMovers(window, asked)
+		return nil, tooMuchChangedBy(len(w.motion) > 0, len(asked) > 0)
+	}
+	if why == "" && w.paintsOverOverlay(damage) {
+		return nil, "overlay"
+	}
+	return damage, why
+}
+
 // drawPartial paints a frame that only time and RepaintRect asked for over
 // the last frame, which target holds when kept, within what changes now,
-// and reports false, painting nothing, when the frame must be painted
+// and reports false when the caller must repaint the frame
 // whole. It gives setDamage, when there is one, what changed.
 func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect, pointer bool, setDamage func([]image.Rectangle), setOffload offloadSink) bool {
 	if why := w.partialRefusal(target); why != "" {
@@ -560,23 +579,9 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 		return false
 	}
 	window := Rct(Point{}, logical)
-	now := w.motion
-	if len(asked) > 0 {
-		now = motionRegions(slices.Concat(w.motion, asked), window)
-	}
-	now = w.withOverlays(now, window)
-	damage, why := repaintFor(kept, now, window)
+	damage, why := w.partialRegions(kept, asked, window)
 	if why != "" {
-		if why == tooMuchChanged {
-			why = tooMuchChangedBy(len(w.motion) > 0, len(asked) > 0)
-			w.noteAskers()
-			w.noteMovers(window, asked)
-		}
 		framestats.Refuse(why)
-		return false
-	}
-	if w.paintsOverOverlay(damage) {
-		framestats.Refuse("overlay")
 		return false
 	}
 	setRunning(&w.frameLoop)
@@ -604,6 +609,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	defer func() {
 		f.partial, f.regions, f.moved = false, nil, false
 		if !committed {
+			// Keep coverage and diagnostics for the whole-frame retry.
 			f.retained.abortPartial()
 		}
 	}()
@@ -632,7 +638,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 		framestats.CountPointer()
 	}
 	w.setDrew(FramePartial)
-	w.reportDamage(target, now, setDamage)
+	w.reportDamage(target, damage, setDamage)
 	w.finishPartialOffloads(f, damage, setOffload)
 	w.noteMotion(target)
 	w.finishBackdrop(screen, target, true)
