@@ -53,12 +53,15 @@ func TestSpareCountsGarbage(t *testing.T) {
 	debug.FreeOSMemory()                             // nothing spare before
 	defer debug.SetGCPercent(debug.SetGCPercent(-1)) // no collection in between
 	before := spare()
-	var keep [][]byte
 	for range 64 {
-		keep = append(keep, make([]byte, 1<<20))
+		garbage = make([]byte, 1<<20) // the last made is garbage once the next is
 	}
-	keep = nil
+	garbage = nil
 	if got := spare(); got < before+60<<20 {
 		t.Fatalf("spare %d MB after 64 MB of garbage, %d MB before", got>>20, before>>20)
 	}
 }
+
+// garbage holds what a test allocates where the compiler cannot see it go
+// unused.
+var garbage []byte
