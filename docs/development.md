@@ -9,8 +9,14 @@ On macOS, install it with `brew install go-task`.
 With [Nix](https://nixos.org), `nix develop` gives a shell with Go, Task,
 `staticcheck`, `benchstat`, node and `wasm-opt`, and on Linux with the
 libraries a ggui app opens at run time. `nix build` builds the ggui command
-into `result/bin`, without cgo. When `cmd/ggui/go.sum` changes, `nix build`
-fails naming the new `vendorHash` to put in `flake.nix`.
+into `result/bin`, without cgo.
+
+With Go and Nix installed, run `git config --local core.hooksPath .githooks`
+once per clone to enable the pre-commit hook. When you stage changes to
+Go files, `go.mod` or `go.sum` under `cmd/ggui`, or to `flake.nix`, the hook
+runs `go mod vendor` on a temporary copy of the staged command. If the hash
+differs, copy the printed `vendorHash` into `flake.nix`, stage that change
+and retry the commit.
 
 ## On this page
 

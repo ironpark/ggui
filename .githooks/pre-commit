@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Imports can change the vendor tree even when go.mod and go.sum stay put.
+if git diff --cached --quiet -- flake.nix cmd/ggui/go.mod cmd/ggui/go.sum ':(glob)cmd/ggui/**/*.go'; then
+    exit 0
+fi
+
+if ! command -v nix >/dev/null; then
+    echo "Checking cmd/ggui vendorHash requires Nix." >&2
+    exit 1
+fi
+
+# Use only the index, including for partially staged changes to flake.nix.
+tmp=$(mktemp -d)
+trap 'find "$tmp" -delete' EXIT
+git ls-files -z -- cmd/ggui flake.nix | git checkout-index --prefix="$tmp/" -z --stdin
+(
+    cd "$tmp/cmd/ggui"
+    GOWORK=off go mod vendor
+)
+actual=$(nix hash path "$tmp/cmd/ggui/vendor")
+expected=$(sed -n 's/^[[:space:]]*vendorHash = "\([^"]*\)";.*/\1/p' "$tmp/flake.nix")
+if [[ "$actual" != "$expected" ]]; then
+    echo "The staged cmd/ggui dependencies do not match flake.nix." >&2
+    echo "Set the following in flake.nix and stage the change:" >&2
+    echo "  vendorHash = \"$actual\";" >&2
+    exit 1
+fi
