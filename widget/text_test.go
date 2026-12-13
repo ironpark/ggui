@@ -465,3 +465,40 @@ func TestSelectableTextColorUpdatesConcreteColor(t *testing.T) {
 		t.Fatalf("updated selectable color = %v, want blue", got)
 	}
 }
+
+// ascentSpy notes the ascent its Canvas gives a font.
+type ascentSpy struct {
+	font *ggui.Font
+	size float64
+	got  *float64
+}
+
+func (a ascentSpy) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
+	return c.Constrain(ggui.Sz(10, 10))
+}
+func (a ascentSpy) Paint(dst *ggui.Canvas, _ ggui.Rect) { *a.got = dst.TextAscent(a.font, a.size) }
+
+// Canvas.TextAscent is where a Text in the same font and size has its
+// baseline, at any scale: what a custom widget draws with DrawText that
+// far above a line's baseline stands on it, as the text beside it does.
+func TestCanvasTextAscentIsWhereATextHasItsBaseline(t *testing.T) {
+	t.Parallel()
+	font := ggui.MustFont(goregular.TTF).NoFallback()
+	for _, scale := range []float64{1, 1.5, 2} {
+		for _, size := range []float64{11, 14, 32} {
+			var got float64
+			text := Text("Hxg").Font(font).Size(size)
+			p := ggui.NewProbe(Column(text, ascentSpy{font, size, &got}), ggui.Sz(200, 100))
+			p.SetScale(scale)
+			p.Frame()
+			want, ok := ggui.BaselineOf(text)
+			p.Close()
+			if !ok || got <= 0 || math.Abs(got-want) > 0.01 {
+				t.Errorf("at scale %v the ascent at size %v is %v, and a Text's baseline %v", scale, size, got, want)
+			}
+			if got < 0.6*size || got > 1.2*size {
+				t.Errorf("at scale %v the ascent at size %v is %v, which is no ascent of a Latin font", scale, size, got)
+			}
+		}
+	}
+}

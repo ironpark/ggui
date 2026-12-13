@@ -188,3 +188,80 @@ func TestLinesOfTallWidgetSpansDoNotOverlap(t *testing.T) {
 		t.Fatalf("the widgets at %v and %v reach outside their paragraph, %v", a, b, rich.rect)
 	}
 }
+
+// A WidgetSpan with an Alt is copied as it: a formula drawn in a line is
+// copied as the source it was typeset from. A screen reader is still told
+// the text alone, for the widget describes itself.
+func TestAWidgetSpanIsCopiedAsItsAlt(t *testing.T) {
+	var at ggui.Rect
+	formula := WidgetSpan(spy{size: ggui.Sz(30, 12), painted: &at}).Alt(`$\pi r^2$`)
+	rich := RichText(Span("the area "), formula, Span(" of it")).Size(14).Selectable()
+	p := ggui.NewProbe(rich, ggui.Sz(300, 60))
+	defer p.Close()
+	p.Frame()
+	if got := formula.Plain(); got != `$\pi r^2$` {
+		t.Fatalf("the span is plainly %q, want its Alt", got)
+	}
+	rich.ed.SelectAll()
+	if got := rich.SelectedText(); got != `the area $\pi r^2$ of it` {
+		t.Fatalf("the selected text is %q, want the widget as its Alt", got)
+	}
+	if d := rich.Describe(); d.Name != "the area  of it" || d.SelEnd != len("the area  of it") {
+		t.Fatalf("read as %q selected to %d, want the text alone", d.Name, d.SelEnd)
+	}
+	// What is selected short of the widget, or past it, has none of the Alt.
+	rich.ed.MoveTo(0, false)
+	rich.ed.MoveTo(len("the area "), true)
+	if got := rich.SelectedText(); got != "the area " {
+		t.Fatalf("the text before the widget is selected as %q", got)
+	}
+	rich.ed.MoveTo(len(rich.para.Text)-len(" of it"), false)
+	rich.ed.MoveTo(len(rich.para.Text), true)
+	if got := rich.SelectedText(); got != " of it" {
+		t.Fatalf("the text after the widget is selected as %q", got)
+	}
+}
+
+// A SelectionArea finds a WidgetSpan by its Alt and selects the widget
+// whole, wherever in the Alt the match is and however far into the text
+// around it reaches; each match in the Alt counts, as it does in what is
+// copied, and the text after the widget is found where it is.
+func TestAWidgetSpanIsFoundByItsAlt(t *testing.T) {
+	var at ggui.Rect
+	formula := WidgetSpan(spy{size: ggui.Sz(30, 12), painted: &at}).Alt(`$\pi r^2$`)
+	rich := RichText(Span("the area "), formula, Span(" of it"), WidgetSpan(spy{size: ggui.Sz(5, 5), painted: new(ggui.Rect)}), Span(" all")).Size(14).Selectable()
+	area := SelectionArea(rich)
+	p := ggui.NewProbe(area, ggui.Sz(400, 60))
+	defer p.Close()
+	p.Frame()
+	for _, c := range []struct {
+		needle string
+		n      int
+		want   string // selected, as copied; "" for no match
+	}{
+		{"PI", 0, `$\pi r^2$`},
+		{"r", 0, "r"},             // of "area"
+		{"r", 1, `$\pi r^2$`},     // of "\pi r^2"
+		{"r", 2, ""},              // and no more
+		{"$", 1, `$\pi r^2$`},     // the Alt's second dollar is the widget again
+		{"a $", 0, `a $\pi r^2$`}, // from the text into the widget
+		{"2$ of", 0, `$\pi r^2$ of`},
+		{"of it", 0, "of it"},
+		{"it all", 0, "it all"}, // across a widget with no Alt
+		{"all", 0, "all"},
+	} {
+		found, ok := area.Find(c.needle, 0, c.n)
+		if ok != (c.want != "") {
+			t.Fatalf("Find(%q, %d) found: %v", c.needle, c.n, ok)
+		}
+		if !ok {
+			continue
+		}
+		if got := area.SelectedText(); got != c.want {
+			t.Fatalf("Find(%q, %d) selected %q, want %q", c.needle, c.n, got, c.want)
+		}
+		if c.want == `$\pi r^2$` && (math.Abs(found.Size.W-30) > 0.01 || math.Abs(found.Origin.X-at.Origin.X) > 0.01) {
+			t.Fatalf("Find(%q, %d) is at %v, want the widget's place %v", c.needle, c.n, found, at)
+		}
+	}
+}

@@ -286,6 +286,11 @@ letter; a widget with a baseline sits on the line's, one without is centred on
 the text's height, and the line grows for one taller than its text. Keep the
 widget and pass the same one each time the spans are rebuilt.
 
+A widget is no text: what is copied of the paragraph leaves it out, unless
+`.Alt(text)` gives the span words to stand for it there, as an image's alt
+text does. A formula drawn in the line is copied as its source, and
+`SelectionArea.Find` finds it by that and selects the widget whole.
+
 ```go
 caret := widget.Box().Size(2, 16).Fill(theme.Primary)
 widget.RichText().BindSpans(ggui.Derived(func() []widget.TextSpan {

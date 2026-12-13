@@ -27,6 +27,7 @@ type TextSpan struct {
 	onTap      func()
 	name       string
 	widget     ggui.Widget // set in the line in place of text; see WidgetSpan
+	alt        string      // what a WidgetSpan is copied and found as; see Alt
 }
 
 // spanBox is how a span's box is drawn, the one its Background fills and
@@ -73,13 +74,31 @@ func Span(s string) TextSpan { return TextSpan{text: s} }
 // line makes room for all of it, above and below as well as beside, and
 // the box of a span with no Pad is the widget's size with nothing past
 // it. In the paragraph's text the widget is one object replacement
-// character, U+FFFC. Keep the widget and pass the same one each time the
-// spans are rebuilt: a new one starts over.
+// character, U+FFFC, and in what is copied of it nothing, unless Alt
+// gives the widget words. Keep the widget and pass the same one each time
+// the spans are rebuilt: a new one starts over.
 func WidgetSpan(w ggui.Widget) TextSpan { return TextSpan{text: paragraph.ObjectText, widget: w} }
 
 // Text returns the span's text: for a WidgetSpan, the object replacement
 // character that stands for the widget.
 func (s TextSpan) Text() string { return s.text }
+
+// Alt sets the words that stand for a WidgetSpan where the paragraph is
+// copied and searched, as an image's alt text does: a formula drawn in
+// the line is copied as the source it was typeset from, and
+// SelectionArea.Find finds it by that. The widget is selected whole or
+// not at all. A screen reader is told nothing of them: the widget
+// describes itself. A span of text has no use for one.
+func (s TextSpan) Alt(text string) TextSpan { s.alt = text; return s }
+
+// Plain returns the span as it is copied: its Text, or for a WidgetSpan
+// its Alt.
+func (s TextSpan) Plain() string {
+	if s.widget != nil {
+		return s.alt
+	}
+	return s.text
+}
 
 // Style merges ts onto the span's style.
 func (s TextSpan) Style(ts ggui.TextStyle) TextSpan { s.style = s.style.Merge(ts); return s }
@@ -490,7 +509,7 @@ func (t *RichTextWidget) runStyle(i int) ggui.TextStyle {
 func sameSpan(a, b TextSpan) bool {
 	return a.text == b.text && xutil.Same(a.style, b.style) && a.underline == b.underline && a.strike == b.strike &&
 		xutil.Same(a.background, b.background) && a.box.same(b.box) && a.name == b.name && (a.onTap == nil) == (b.onTap == nil) &&
-		xutil.Same(a.widget, b.widget)
+		xutil.Same(a.widget, b.widget) && a.alt == b.alt
 }
 
 // Baseline implements Baseliner: the first line's baseline.
@@ -783,13 +802,75 @@ func (t *TextWidget) Selectable() *TextWidget {
 // when nothing is selected.
 func (t *RichTextWidget) Selection() (lo, hi int) { return t.ed.Selection() }
 
-// SelectedText returns the selected text: what is read and copied, without
-// the widgets set in it.
-func (t *RichTextWidget) SelectedText() string { return t.plain(t.ed.Selected()) }
+// SelectedText returns the selected text as it is copied: each widget set
+// in it as its span's Alt, which is nothing unless set.
+func (t *RichTextWidget) SelectedText() string {
+	lo, hi := t.ed.Selection()
+	return t.copied(lo, hi)
+}
+
+// copied is the paragraph's text from lo to hi as it is copied: the
+// character that stands in it for each WidgetSpan replaced by the span's
+// Alt.
+func (t *RichTextWidget) copied(lo, hi int) string {
+	s := t.para.Text
+	if !t.hasObjects {
+		return s[lo:hi]
+	}
+	var b strings.Builder
+	for i := range t.para.Runs {
+		r := &t.para.Runs[i]
+		if r.Object == nil || r.Start < lo || r.End > hi {
+			continue
+		}
+		b.WriteString(s[lo:r.Start])
+		b.WriteString(t.cur[r.Span].alt)
+		lo = r.End
+	}
+	b.WriteString(s[lo:hi])
+	return b.String()
+}
+
+// uncopied maps the range lo to hi of copied(0, len(Text)) back to the
+// paragraph's text: a range that reaches into a WidgetSpan's Alt takes in
+// the whole of the widget, which is selected whole or not at all.
+func (t *RichTextWidget) uncopied(lo, hi int) (int, int) {
+	if !t.hasObjects {
+		return lo, hi
+	}
+	grown := 0 // how much longer the copy is than the text, so far
+	from, to := lo, hi
+	fromSet, toSet := false, false
+	for i := range t.para.Runs {
+		r := &t.para.Runs[i]
+		if r.Object == nil {
+			continue
+		}
+		start := r.Start + grown // of the Alt, in the copy
+		end := start + len(t.cur[r.Span].alt)
+		if !fromSet && lo < end {
+			from, fromSet = min(lo, start)-grown, true
+		}
+		if !toSet && hi <= start {
+			to, toSet = hi-grown, true
+		}
+		if !toSet && hi <= end {
+			to, toSet = r.End, true
+		}
+		grown = end - r.End
+	}
+	if !fromSet {
+		from = lo - grown
+	}
+	if !toSet {
+		to = hi - grown
+	}
+	return from, to
+}
 
 // plain is s, the paragraph's text or a part of it, without the character
-// that stands in it for each WidgetSpan: a widget is no text to read or
-// copy, and describes itself.
+// that stands in it for each WidgetSpan: a widget is no text to read, and
+// describes itself.
 func (t *RichTextWidget) plain(s string) string {
 	if !t.hasObjects {
 		return s
