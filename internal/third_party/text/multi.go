@@ -37,6 +37,10 @@ var _ Face = (*MultiFace)(nil)
 type MultiFace struct {
 	faces []Face
 
+	// sizing is how many of the faces, from the first, give the MultiFace
+	// its metrics; zero is all of them. See SetSizingFaces.
+	sizing int
+
 	// splitTextCache memoizes per-text chunk decomposition. The decomposition
 	// depends on the faces' hasGlyph results. The results can change even after
 	// the faces' creation (e.g. by [LimitedFace.AddUnicodeRange] or by an
@@ -71,10 +75,23 @@ func NewMultiFace(faces ...Face) (*MultiFace, error) {
 	return m, nil
 }
 
-// Metrics implements Face.
+// SetSizingFaces makes the first n faces the ones Metrics reads, so that the
+// faces after them draw the glyphs those lack without sizing the lines around
+// them, as a FallbackFace's do not. Zero, the default, is every face.
+//
+// SetSizingFaces must be called before the MultiFace is used.
+func (m *MultiFace) SetSizingFaces(n int) {
+	m.sizing = max(0, min(n, len(m.faces)))
+}
+
+// Metrics implements Face. They are the largest of the sizing faces'.
 func (m *MultiFace) Metrics() Metrics {
+	faces := m.faces
+	if m.sizing > 0 {
+		faces = faces[:m.sizing]
+	}
 	var mt Metrics
-	for _, f := range m.faces {
+	for _, f := range faces {
 		mt1 := f.Metrics()
 		mt.HLineGap = max(mt.HLineGap, mt1.HLineGap)
 		mt.HAscent = max(mt.HAscent, mt1.HAscent)
