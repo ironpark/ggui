@@ -116,10 +116,8 @@ Before moving diagnostics, assert the actual reported widget or app call site.
 Review `freeWriter`, `(*callStack).outside`, `widgetCaller`, `framestats.Own` and
 fixed runtime.Callers skips in noteCaller, RepaintRect and canvas clipping.
 
-[TextInput](../../widget/textinput.go) belongs in a separate widget review.
-Compare Adopt with the binding effect, pending input and EditingState before
-deciding whether caret behavior should converge. Include Korean composition,
-same-frame submit and clear, replacement, undo and cancellation.
+[TextInput binding and IME synchronization](textinput-binding.md) records
+the separate widget review, regression tests and measurements.
 See [IME architecture](../ime-architecture.md).
 
 ## Verification for implementation PRs

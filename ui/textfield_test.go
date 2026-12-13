@@ -219,3 +219,26 @@ func TestTextFieldMultilineScrollsWithWheel(t *testing.T) {
 		t.Fatal("CaretRect() still visible after wheeling multiline TextField to top")
 	}
 }
+
+func TestTextFieldAdoptFirstFrameSelection(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("한글")
+	rebuild := ggui.State(false)
+	var input *widget.TextInputWidget
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			rebuild.Get()
+			field := ui.TextField(value).Key("field")
+			input = field.Input()
+			return field
+		})
+	}, ggui.Sz(200, 40))
+	defer p.Close()
+	p.Frame()
+	input.Select(0, len("한"))
+	rebuild.Set(true)
+	node, ok := p.Semantics().Find(ggui.RoleTextField, "")
+	if !ok || node.SelStart != 0 || node.SelEnd != len("한") {
+		t.Fatalf("first frame selection [%d,%d], editor %+v", node.SelStart, node.SelEnd, input.EditingState())
+	}
+}

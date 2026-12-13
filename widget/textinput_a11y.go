@@ -145,7 +145,7 @@ func (t *TextInputWidget) Act(a ggui.Action) bool {
 	}
 	switch a.Kind {
 	case ggui.ActionSetValue:
-		t.syncFromBindingIfPending()
+		t.syncBeforeEdit()
 		if t.composition != "" {
 			t.imeReplaced = false
 			t.ime.Cancel()
@@ -155,7 +155,7 @@ func (t *TextInputWidget) Act(a ggui.Action) bool {
 		t.rebaseIME()
 		return true
 	case ggui.ActionSetSelection:
-		t.syncFromBindingIfPending()
+		t.syncBeforeEdit()
 		t.confirmComposition()
 		t.ed.MoveTo(t.fromDisplay(a.SelStart), false)
 		t.ed.MoveTo(t.fromDisplay(a.SelEnd), true)

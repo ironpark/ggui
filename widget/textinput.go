@@ -169,23 +169,10 @@ func TextInput(value ggui.Binding[string]) *TextInputWidget {
 		if v == t.ed.Text {
 			return
 		}
-		if t.composition != "" || (v == "" && t.Focused()) {
-			t.imeReplaced = false
-			t.ime.Cancel() // the write replaces what was being composed or clears the field
-		}
-		atEnd := t.keepsCaretAtEnd()
-		t.ed.SetText(v)
-		if atEnd {
-			t.ed.MoveTo(len(v), false)
-		}
-		t.freeScroll = false
+		t.cancelForBinding(v)
+		t.applyBinding(v)
 		ggui.Invalidate(t.env)
-		// The IME's next edit applies to the new text, and an IME that
-		// rewrites what it committed, as the Korean one does each
-		// syllable, reads it back.
-		lo, hi := t.ed.Selection()
-		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
-		t.ime.Rebase(t.ed.Text[:lo], t.ed.Text[hi:])
+		t.rebaseIME()
 	})
 	return t
 }
@@ -297,7 +284,7 @@ func (t *TextInputWidget) Replace(s string) {
 	if t.IsDisabled() {
 		return
 	}
-	t.syncFromBindingIfPending()
+	t.syncBeforeEdit()
 	t.ime.Confirm()
 	t.ed.Replace(s)
 	t.commit()
@@ -695,21 +682,20 @@ func (t *TextInputWidget) commit() {
 // next one: confirming it there would commit its first letter alone.
 func (t *TextInputWidget) Adopt(prev any) {
 	p, ok := prev.(*TextInputWidget)
-	if !ok {
+	if !ok || p == t || p.imeFor == nil {
 		return
 	}
-	// The IME moves over, once however often the regions ask: the editor
-	// left behind keeps one that does nothing, so nothing it still runs,
-	// as its binding's effect, reaches the IME in use.
-	if p.imeFor != nil {
-		t.ime.Cancel() // its own, which never started a session
-		t.ime, t.imeFor = p.ime, p.imeFor
-		t.imeFor.t = t
-		t.composition, t.compCaret, t.imeStart, t.imeEnd, t.imeReplaced = p.composition, p.compCaret, p.imeStart, p.imeEnd, p.imeReplaced
-		p.ime, p.imeFor, p.composition, p.imeReplaced = noIME{}, nil, "", false
-	}
+	// Move the session and history once, even if several regions adopt.
+	t.ime.Cancel()
+	t.ime, t.imeFor = p.ime, p.imeFor
+	t.imeFor.t = t
+	t.composition, t.compCaret, t.imeStart, t.imeEnd, t.imeReplaced = p.composition, p.compCaret, p.imeStart, p.imeEnd, p.imeReplaced
+	p.ime, p.imeFor, p.composition, p.imeReplaced = noIME{}, nil, "", false
 	t.Interactive.Adopt(prev)
 	t.ed, t.scroll, t.scrollX, t.width = p.ed, p.scroll, p.scrollX, p.width
+	// A late write to the previous binding must not clear the new
+	// editor's redo entries through a shared backing array.
+	p.ed = textedit.Editor{Text: p.ed.Text, Anchor: p.ed.Anchor, Caret: p.ed.Caret, Now: p.ed.Now}
 	t.freeScroll, t.scrollText, t.scrollCaret = p.freeScroll, p.scrollText, p.scrollCaret
 	t.contentH, t.contentW = p.contentH, p.contentW
 	t.thumbHovered, t.thumbDragging = p.thumbHovered, p.thumbDragging
@@ -717,16 +703,9 @@ func (t *TextInputWidget) Adopt(prev any) {
 	t.caretBounds, t.caretRect = p.caretBounds, p.caretRect
 	t.clicks = p.clicks
 	t.blink, t.winBlurred = p.blink, p.winBlurred
-	if v := ggui.Untrack(t.value.Get); p.ed.Text != v {
-		// Written from outside meanwhile: what was composed was for text
-		// that is gone, as the binding's own effect drops it.
-		if t.composition != "" || (v == "" && t.Focused()) {
-			t.imeReplaced = false
-			t.ime.Cancel()
-		}
-		t.ed.SetText(v)
-		t.freeScroll = false
-		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
+	if v := ggui.Untrack(t.value.Get); t.ed.Text != v {
+		t.cancelForBinding(v)
+		t.applyBinding(v)
 		if t.Focused() {
 			t.rebaseIME()
 		}
@@ -764,12 +743,7 @@ func (t *TextInputWidget) Filter(fn func(string) string) *TextInputWidget {
 // text the editor is about to hold rather than the text it held.
 func (t *TextInputWidget) EditingState() TextInputState {
 	if v, ok := t.pendingWrite(); ok {
-		atEnd := t.keepsCaretAtEnd()
-		next := textedit.Editor{Text: v}
-		a, c := next.Snap(t.ed.Anchor), next.Snap(t.ed.Caret)
-		if atEnd {
-			a, c = len(v), len(v)
-		}
+		a, c := t.bindingSelection(v)
 		return TextInputState{Text: v, Anchor: a, Caret: c, Focused: t.Focused()}
 	}
 	s, caret := t.rendered()
@@ -801,7 +775,7 @@ func (t *TextInputWidget) Select(anchor, caret int) {
 	if t.IsDisabled() {
 		return
 	}
-	t.syncFromBindingIfPending()
+	t.syncBeforeEdit()
 	t.ime.Confirm()
 	t.ed.MoveTo(anchor, false)
 	t.ed.MoveTo(caret, true)

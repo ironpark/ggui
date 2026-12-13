@@ -89,13 +89,14 @@ func (t *TextInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if dst != nil {
 		t.scale = dst.Scale()
 	}
-	// A disabled editor takes no input but is still read out.
-	dst.Describe(r, t)
 	if !t.IsDisabled() {
 		dst.HitPointer(r, t)
 		dst.HitKey(r, t)
 		dst.HitCursor(r, ggui.CursorShapeText)
 	}
+	// Hit registration adopts the previous selection. Describe it in
+	// this frame, and keep disabled editors readable as well.
+	dst.Describe(r, t)
 	if t.multiline {
 		t.paintLines(dst, r)
 		return

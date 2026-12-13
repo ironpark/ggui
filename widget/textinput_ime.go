@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/textedit"
 )
 
 // IME callbacks, the editor's ggui.IMEHandler, after examples/textinput in
@@ -55,35 +56,57 @@ func (t *TextInputWidget) rebaseIME() {
 	t.ime.Rebase(t.ed.Text[:lo], t.ed.Text[hi:])
 }
 
-// syncFromBindingIfPending takes in a write to the binding made earlier in the
-// same frame, which the binding's effect only reaches the editor with after the
-// frame's input: an OnSubmit that clears the field, followed in the frame by
-// the next syllable the input method commits, has that syllable land in the
-// cleared field rather than after the text submitted. The effect then finds
-// the editor holding the binding's value already and does nothing, avoiding a
-// double Reset. It waits while a composition shows: the write cancels that one,
-// as the effect does.
+// IME callbacks may pick up a same-frame write (such as a submit that
+// cleared the field) but must never cancel a composition reentrantly.
 func (t *TextInputWidget) syncFromBindingIfPending() {
-	v, ok := t.pendingWrite()
-	if !ok {
-		return
+	if t.composition == "" {
+		t.syncBeforeEdit()
 	}
-	atEnd := t.keepsCaretAtEnd()
-	t.ed.SetText(v)
-	if atEnd {
-		t.ed.MoveTo(len(v), false)
-	}
-	t.freeScroll = false
-	ggui.Invalidate(t.env)
-	t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 }
 
-// keepsCaretAtEnd reports whether a caret at the end stays there when the
-// binding is written from outside, after a path appended or a message
-// recalled into the field. Text loaded into an empty field not being typed
-// in, as a file opened, is read from its start.
-func (t *TextInputWidget) keepsCaretAtEnd() bool {
-	return !t.ed.HasSelection() && t.ed.Caret == len(t.ed.Text) && (t.ed.Text != "" || t.Focused())
+// Direct input may confirm a preedit before the binding observer runs.
+// Cancel a stale preedit first so it cannot overwrite the external write.
+func (t *TextInputWidget) syncBeforeEdit() {
+	v := ggui.Untrack(t.value.Get)
+	if v == t.ed.Text {
+		return
+	}
+	if t.composition != "" {
+		t.cancelForBinding(v)
+	}
+	t.applyBinding(v)
+	ggui.Invalidate(t.env)
+}
+
+// cancelForBinding runs outside the IME callbacks. A marked replacement
+// temporarily selects the replaced span. Cancel it without deleting that
+// span or carrying the IME's selection into the new text.
+func (t *TextInputWidget) cancelForBinding(v string) {
+	if t.composition != "" || (v == "" && t.Focused()) {
+		t.collapseReplacement()
+		t.ime.Cancel()
+	}
+}
+
+// bindingSelection predicts the selection without sharing undo or redo
+// storage with the live editor. An empty, unfocused field opens at the
+// beginning. A collapsed caret at the end otherwise follows the text.
+func (t *TextInputWidget) bindingSelection(v string) (anchor, caret int) {
+	if !t.ed.HasSelection() && t.ed.Caret == len(t.ed.Text) && (t.ed.Text != "" || t.Focused()) {
+		return len(v), len(v)
+	}
+	next := textedit.Editor{Text: v}
+	return next.Snap(t.ed.Anchor), next.Snap(t.ed.Caret)
+}
+
+// applyBinding updates only local state. A session callback may call this
+// while the IME is reading its context, so the caller owns any Rebase.
+func (t *TextInputWidget) applyBinding(v string) {
+	a, c := t.bindingSelection(v)
+	t.ed.SetText(v)
+	t.ed.Anchor, t.ed.Caret = a, c
+	t.freeScroll = false
+	t.imeStart, t.imeEnd = 0, len(v)
 }
 
 // pendingWrite is a value written to the binding that the editor has not
@@ -141,11 +164,15 @@ func (t *TextInputWidget) imeComposition(text string, caret int) {
 // surrounding text leaves that text as it was, the selection holding it
 // collapsed to its end, where Escape leaves it.
 func (t *TextInputWidget) imeCancelComposition() {
+	t.collapseReplacement()
+	t.imeComposition("", 0)
+}
+
+func (t *TextInputWidget) collapseReplacement() {
 	if t.imeReplaced {
 		t.imeReplaced = false
 		t.ed.MoveTo(t.ed.Caret, false)
 	}
-	t.imeComposition("", 0)
 }
 
 // imeReplaceComposition selects the surrounding-text span replaced by a marked
@@ -214,6 +241,9 @@ func (t *TextInputWidget) imeReplace(before, text, after string) {
 // HandleTick implements TickHandler: it runs the IME while focused.
 func (t *TextInputWidget) HandleTick() bool {
 	if !t.Focused() || t.IsDisabled() {
+		if t.composition != "" {
+			t.syncBeforeEdit()
+		}
 		t.ime.Confirm()
 		return false
 	}

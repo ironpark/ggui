@@ -183,13 +183,12 @@ func (s *Interactive) Hit(dst *Canvas, r Rect, h Control, cursor CursorShape) {
 // other neither leaves nor enters. An empty reach adds nothing.
 func (s *Interactive) HitReach(dst *Canvas, r, reach Rect, h Control, cursor CursorShape) {
 	s.Sync()
-	dst.Describe(r, h)
-	if s.IsInert() {
-		return
+	if !s.IsInert() {
+		// Register all three handlers together so adoption runs once.
+		dst.add(dst.region(r, h, hitRegion{pointer: h, key: h, cursor: cursor, shaped: true, reach: reach}))
 	}
-	// One region with all three, as the three registrations would merge
-	// into: the identity, semantics and handoff are looked up once.
-	dst.add(dst.region(r, h, hitRegion{pointer: h, key: h, cursor: cursor, shaped: true, reach: reach}))
+	// Describe the adopted state, including a rebuilt field's selection.
+	dst.Describe(r, h)
 }
 
 // Pointer tracks hover and press and calls onTap on a left click. Press is

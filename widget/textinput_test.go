@@ -2825,6 +2825,8 @@ func TestTextInputAppOriginContextPushAudit(t *testing.T) {
 	}
 	// Changed text while focused calls Rebase once with the updated surrounding text.
 	newW2.Interactive.Focused = true
+	// Exercise a caret inside the text. A caret at the end follows the write.
+	newW2.ed.MoveTo(4, false)
 	val4.Set("updated")
 	newW3 := TextInput(val4)
 	newW3.Adopt(newW2)
