@@ -61,7 +61,7 @@ func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage
 		return false, time.Time{}, err
 	}
 	w.frameSetOffload = setOffload
-	defer func() { w.frameSetOffload = nil }()
+	defer func() { w.frameSetOffload = offloadSink{} }()
 	w.draw(screen, scale, kept, setDamage)
 	if w.frameErr != nil {
 		return false, time.Time{}, w.frameErr
@@ -186,7 +186,8 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	}
 	d.tracing = w.inspect || len(w.sinks) > 0
 	fs := w.canvas.fs()
-	fs.offloadEnabled = setOffload != nil && !d.tracing && target == screen
+	fs.offloadEnabled = setOffload.set != nil && !d.tracing && target == screen
+	fs.offloadCaps = setOffload.caps
 	fs.coveredLoops = w.coveredLoops
 	pass := paintPass{
 		size:    logical,
@@ -300,7 +301,7 @@ func (w *Window) clearOffloads(setOffload offloadSink) {
 }
 
 func (w *Window) flushOffloads(setOffload offloadSink) {
-	if setOffload == nil {
+	if setOffload.set == nil {
 		w.hadOffloads = false
 		return
 	}
@@ -311,7 +312,7 @@ func (w *Window) flushOffloads(setOffload offloadSink) {
 	for _, g := range w.activeOffloads {
 		w.offloadLayers = append(w.offloadLayers, g.layers...)
 	}
-	setOffload(w.offloadLayers, host.MotionWithFrame)
+	setOffload.set(w.offloadLayers, host.MotionWithFrame)
 	w.hadOffloads = len(w.activeOffloads) > 0
 }
 

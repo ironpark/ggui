@@ -39,6 +39,9 @@ type (
 // MotionProperty is what of a MotionLayer a MotionTrack moves.
 type MotionProperty = host.MotionProperty
 
+// MotionCaps is what of motion a surface's compositor runs.
+type MotionCaps = host.MotionCaps
+
 // MotionCommit is when a surface shows the layers it is given.
 type MotionCommit = host.MotionCommit
 
@@ -50,6 +53,7 @@ const (
 	MotionScaleX     = host.MotionScaleX
 	MotionScaleY     = host.MotionScaleY
 	MotionRotate     = host.MotionRotate
+	MotionFrame      = host.MotionFrame
 
 	MotionLinear = host.MotionLinear
 	MotionStep   = host.MotionStep
@@ -58,10 +62,19 @@ const (
 	MotionNone   = host.MotionNone
 	MotionRect   = host.MotionRect
 	MotionSprite = host.MotionSprite
+	MotionFrames = host.MotionFrames
 )
 
-// offloadSink is a surface's SetMotionLayers.
-type offloadSink = func([]host.MotionLayer, host.MotionCommit) bool
+// MotionFramesFit reports whether n frames of w by h pixels can be a
+// layer of MotionFrames.
+func MotionFramesFit(w, h, n int) bool { return host.MotionFramesFit(w, h, n) }
+
+// offloadSink is a surface's SetMotionLayers, and what of motion its
+// compositor runs; zero for a surface whose compositor runs none.
+type offloadSink struct {
+	set  func([]host.MotionLayer, host.MotionCommit) bool
+	caps host.MotionCaps
+}
 
 // offloadGroup is what one Offload handed the compositor: its layers, the
 // first the root of the rest, and all the window's pixels they reach as
@@ -83,6 +96,13 @@ type OffloadSpec struct {
 	// Reach is all of the Rect's pixels the layers reach as they move,
 	// from its top left corner; empty for the Rect itself.
 	Reach image.Rectangle
+}
+
+// SupportsOffloadFrames reports whether the compositor Offload hands
+// motion to shows layers of MotionFrames: flip books, played by a track
+// of MotionFrame. Ask it once SupportsOffload says yes.
+func (c *Canvas) SupportsOffloadFrames() bool {
+	return c != nil && c.fs().offloadCaps.Frames
 }
 
 // SupportsOffload reports whether c can hand motion to the OS compositor

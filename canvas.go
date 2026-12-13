@@ -103,6 +103,7 @@ type passState struct {
 	// Motion handed to the OS compositor during this paint pass, watched
 	// against later overlapping draws (popups, menus, toasts) via noteCover.
 	offloadEnabled bool
+	offloadCaps    MotionCaps // what of motion the compositor runs
 	coveredLoops   map[uint64]bool
 	offloads       []offloadGroup
 	loopWatches    []loopWatch

@@ -120,10 +120,13 @@ func (p *WindowProbe) SetFocused(focused bool) {
 // whose compositor runs none.
 func (p *WindowProbe) SetMotionHook(fn func([]MotionLayer) bool) {
 	if fn == nil {
-		p.setOffload = nil
+		p.setOffload = offloadSink{}
 		return
 	}
-	p.setOffload = func(layers []MotionLayer, _ MotionCommit) bool { return fn(layers) }
+	p.setOffload = offloadSink{
+		set:  func(layers []MotionLayer, _ MotionCommit) bool { return fn(layers) },
+		caps: MotionCaps{Tracks: true, Frames: true},
+	}
 }
 
 // Screen returns the image the window paints its frames into, which keeps
@@ -243,6 +246,12 @@ func (p *WindowProbe) Find(label string) (Found, bool) {
 // Move puts the pointer at pos, for the next frame.
 func (p *WindowProbe) Move(pos Point) {
 	p.handle(ggwd.MouseMoveEvent{X: pos.X, Y: pos.Y})
+}
+
+// SetMotionCaps sets what of motion the compositor SetMotionHook stands
+// for runs: by default all of it.
+func (p *WindowProbe) SetMotionCaps(caps MotionCaps) {
+	p.setOffload.caps = caps
 }
 
 // Press pushes the left button down at pos, for the next frame.

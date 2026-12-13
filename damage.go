@@ -592,7 +592,8 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	w.aim(target)
 	f := w.beginPaint(c)
 	defer endPaint(f)
-	f.offloadEnabled = setOffload != nil && !w.inspect && len(w.sinks) == 0 && target == screen
+	f.offloadEnabled = setOffload.set != nil && !w.inspect && len(w.sinks) == 0 && target == screen
+	f.offloadCaps = setOffload.caps
 	f.coveredLoops = w.coveredLoops
 	// Painted inert, nothing registers input, requests focus or a reveal,
 	// observes input or listens for a shortcut: what the last whole frame

@@ -34,6 +34,8 @@ type View struct {
 	// SetMotion gives the OS compositor the layers it moves over the
 	// surface. It is nil when the surface's compositor runs none.
 	SetMotion func(layers []host.MotionLayer, commit host.MotionCommit) bool
+	// Motion is what of motion SetMotion takes.
+	Motion host.MotionCaps
 }
 
 // Frame returns the view prepared for ev. It returns a zero View and false
@@ -43,5 +45,5 @@ func Frame(ev ggwd.FrameEvent) (View, bool) {
 	if !ok || s.screen == nil {
 		return View{}, false
 	}
-	return View{Screen: s.screen, Kept: s.hs.Kept(), SetDamage: s.setDamage, SetMotion: s.setMotion}, true
+	return View{Screen: s.screen, Kept: s.hs.Kept(), SetDamage: s.setDamage, SetMotion: s.setMotion, Motion: s.motion}, true
 }

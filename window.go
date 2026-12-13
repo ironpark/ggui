@@ -684,7 +684,7 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 	}()
 	cursor := w.cursor
 	view, _ := wdfx.Frame(ev)
-	next, wake, err := w.frameOn(view.Screen, ev.Scale, view.Kept, view.SetDamage, view.SetMotion)
+	next, wake, err := w.frameOn(view.Screen, ev.Scale, view.Kept, view.SetDamage, offloadSink{set: view.SetMotion, caps: view.Motion})
 	if err != nil {
 		return err
 	}
