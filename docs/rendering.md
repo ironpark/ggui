@@ -469,7 +469,9 @@ type Overlay interface {
 
 `Paint` draws imperatively with the Canvas shape and path methods, and with
 `DrawText` and `TextWidth`, which draw and measure one line in a `Font` at
-a logical size; a nil font is `DefaultFont()`. `Physical` gives a Rect in
+a logical size; a nil font is `DefaultFont()`. `DrawText` takes the line's
+top-left corner, and `TextAscent` says how far under it the baseline is, for
+text that is set by its baseline. `Physical` gives a Rect in
 image pixels for an overlay that keeps an image of its own. `Input` returns
 true to keep the frame's input from the widgets; it is not offered while a
 widget holds a press, so a drag that began in the app finishes there.

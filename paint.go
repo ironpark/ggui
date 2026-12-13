@@ -577,6 +577,18 @@ func (c *Canvas) TextWidth(s string, font *Font, size float64) float64 {
 	return c.dp(textlayout.Width(textlayout.OneLine(s), font.face(c.px(size), 0)))
 }
 
+// TextAscent is how far under the top of a line DrawText draws in font at
+// size its baseline is, in logical pixels: DrawText takes the line's
+// top-left corner, and what is set by its baseline, as a glyph of a
+// formula or a label beside text of another size, is drawn that far
+// above it. It is the font's own ascent, whatever fonts it falls back to.
+func (c *Canvas) TextAscent(font *Font, size float64) float64 {
+	if font == nil {
+		font = fallbackFont()
+	}
+	return c.dp(font.face(c.px(size), 0).Metrics().HAscent)
+}
+
 // DrawTextStyle is DrawText in a whole TextStyle: its Font, Size, Color
 // and Tracking, and its Weight, drawn with the font's face nearest it or
 // along the weight axis of a variable font. A label kept from Env.ResolveText keeps its
