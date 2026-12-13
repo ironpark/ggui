@@ -4,17 +4,17 @@ go 1.27.0
 
 require (
 	github.com/ebitengine/purego v0.11.3
-	github.com/ironpark/ggfx v0.12.0
-	github.com/ironpark/ggwd v0.7.0
+	github.com/ironpark/ggfx v0.13.0
+	github.com/ironpark/ggwd v0.8.1
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/svgx v0.2.0
-	golang.org/x/image v0.46.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/text v0.43.0
+	golang.org/x/image v0.49.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.45.0
 )
 
 require (
 	github.com/ebitengine/hideconsole v1.0.0 // indirect
-	github.com/gogpu/naga v0.21.10 // indirect
-	golang.org/x/sync v0.24.0 // indirect
+	github.com/gogpu/naga v0.22.8 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 )
