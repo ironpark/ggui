@@ -230,7 +230,8 @@ func (a *SelectionAreaWidget) textAt(at ggui.Point) (*RichTextWidget, int) {
 // where it is painted, in window coordinates: a page's find, for a page
 // whose rows are laid out only near the window. Case is ignored. ok is
 // false, and the selection is left as it was, when there are no more than
-// n matches.
+// n matches. A widget set in a text is found by its span's Alt, and is
+// selected whole: every match in the Alt counts, and each is the widget.
 func (a *SelectionAreaWidget) Find(needle string, top float64, n int) (at ggui.Rect, ok bool) {
 	if needle == "" || n < 0 {
 		return ggui.Rect{}, false
@@ -239,7 +240,7 @@ func (a *SelectionAreaWidget) Find(needle string, top float64, n int) (at ggui.R
 		if t.rect.Origin.Y+t.rect.Size.H <= top {
 			continue
 		}
-		text := t.ed.Text
+		text := t.copied(0, len(t.para.Text))
 		for i := 0; ; {
 			lo, hi := textedit.IndexFold(text, needle, i)
 			if lo < 0 {
@@ -250,6 +251,7 @@ func (a *SelectionAreaWidget) Find(needle string, top float64, n int) (at ggui.R
 				i = hi
 				continue
 			}
+			lo, hi = t.uncopied(lo, hi)
 			a.clear(t)
 			t.ed.MoveTo(lo, false)
 			t.ed.MoveTo(hi, true)
