@@ -1,0 +1,441 @@
+package widget
+
+import (
+	"image"
+	"math"
+	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/svgx"
+)
+
+// An animated SVG that plays as authored is handed to the OS compositor
+// where the window can: svgx splits the picture into groups that move,
+// turn, scale and fade and the content between them, each content layer
+// is drawn once, and each group's motion over its loop is sampled into
+// keyframes the compositor runs, so the window draws nothing while it
+// plays. What cannot be carried so, and an SVG the user drives, plays by
+// frames as before.
+
+// svgSampleRate is how often a group's motion is sampled over its loop:
+// keyframes as close as a display's frames, between which the compositor
+// moves it in a straight line.
+const svgSampleRate = 60
+
+// svgMaxSamples bounds the samples of one loop, so a long loop is sampled
+// more sparsely rather than without end.
+const svgMaxSamples = 1200
+
+// svgOffload is an SVG handed to the compositor, or found not to be.
+type svgOffload struct {
+	key   svgOffloadKey
+	spec  ggui.OffloadSpec
+	begin time.Time     // when the layers' loops start, at document time t0
+	t0    time.Duration // the document time the layers were built at
+	end   time.Time     // when the last finite motion ends; zero if none does
+	// failed is set when the SVG at key cannot be offloaded; until retry,
+	// when a loop not yet reached may start, it is not tried again.
+	failed bool
+	retry  time.Time
+}
+
+// svgOffloadKey is what the layers depend on: they are built again when
+// any of it changes.
+type svgOffloadKey struct {
+	doc       *svgx.Document
+	w, h      int
+	at        image.Point // the picture's corner in the Rect's pixels
+	scale     float64
+	color     uint32
+	overrides uint64
+}
+
+// offloadable reports whether the SVG plays as authored, which layers can
+// carry: playing at its own pace, once through or round its own loop,
+// with nothing driving its time and nothing pausing it.
+func (w *SVGWidget) offloadable(ph *svgPlayhead, tl svgx.Timeline) bool {
+	switch {
+	case !ph.playing, w.reduced, w.speed != 1, w.loop != 0, w.alternate:
+		return false
+	case w.drive != svgDriveNone && (w.ctrl == nil || !w.ctrl.releasedBound):
+		return false
+	case w.isDecorative(tl) && w.env.DecorativePausedOr(ggui.DecorativePaused()):
+		return false
+	}
+	return w.testTimeline == nil
+}
+
+// playOffloaded hands the SVG playing at r to the compositor and reports
+// true when it took it: the playhead then follows the wall clock, and
+// nothing is painted or paced. Otherwise the playhead is left to frames,
+// from where the compositor had it.
+func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead, tl svgx.Timeline, frame svgFrame, now time.Time) bool {
+	off := w.slot.offload
+	// Overrides that change from paint to paint, as a gaze following the
+	// pointer, play by frames: the layers would be built anew at each.
+	settled := w.slot.nodesRev == w.slot.lastRev
+	w.slot.lastRev = w.slot.nodesRev
+	if !settled || !w.offloadable(ph, tl) || dst.Image == nil || !dst.SupportsOffload() {
+		w.leaveOffload(ph, now)
+		return false
+	}
+	key, ok := w.offloadKey(dst, r, frame)
+	if !ok {
+		w.leaveOffload(ph, now)
+		return false
+	}
+	if off == nil || off.key != key || (off.failed && !off.retry.IsZero() && !now.Before(off.retry)) {
+		w.leaveOffload(ph, now)
+		// Bring the playhead to now, as a frame would, without asking
+		// for the next.
+		if !ph.anchor.IsZero() && now.After(ph.anchor) {
+			if ph.advance(now.Sub(ph.anchor), tl, w.loop, w.alternate) {
+				ph.markDone()
+			}
+		}
+		ph.anchor = time.Time{}
+		if !ph.playing {
+			return false
+		}
+		off = w.buildOffload(key, ph.evalTime(tl), frame, now, dst.Scale())
+		w.slot.offload = off
+	}
+	if off.failed || !dst.Offload(r, off.spec) {
+		if !off.failed {
+			w.leaveOffload(ph, now)
+		}
+		return false
+	}
+	// Where the frames would have it now.
+	ph.pos = off.t0 + now.Sub(off.begin)
+	ph.anchor = time.Time{}
+	if !off.end.IsZero() {
+		if now.Before(off.end) {
+			ggui.WakeAt(off.end)
+		} else if !tl.Infinite {
+			// Played through: a frame paints where it rests and tells
+			// OnDone.
+			w.leaveOffload(ph, now)
+			return false
+		}
+	}
+	return true
+}
+
+// leaveOffload hands the playhead back to frames from where the
+// compositor had it, if it had it.
+func (w *SVGWidget) leaveOffload(ph *svgPlayhead, now time.Time) {
+	off := w.slot.offload
+	if off == nil || off.failed {
+		return
+	}
+	w.slot.offload = nil
+	if ph.playing && ph.anchor.IsZero() {
+		ph.pos = off.t0 + now.Sub(off.begin)
+		ph.anchor = now
+	}
+}
+
+func (w *SVGWidget) offloadKey(dst *ggui.Canvas, r ggui.Rect, frame svgFrame) (svgOffloadKey, bool) {
+	nat := w.natural()
+	if nat.W <= 0 || nat.H <= 0 {
+		return svgOffloadKey{}, false
+	}
+	at := w.fit.Place(nat, r)
+	if at != r && at.Intersect(r) != at {
+		return svgOffloadKey{}, false // the picture overflows its Rect, which no layer clips to
+	}
+	scale := dst.Scale()
+	pw, ph := svgPixelSize(at.Size, scale)
+	if pw <= 0 || ph <= 0 {
+		return svgOffloadKey{}, false
+	}
+	return svgOffloadKey{
+		doc: w.doc, w: pw, h: ph, scale: scale,
+		at:        image.Pt(int(math.Round((at.Origin.X-r.Origin.X)*scale)), int(math.Round((at.Origin.Y-r.Origin.Y)*scale))),
+		color:     packRGBA8(frame.color),
+		overrides: w.slot.nodesRev,
+	}, true
+}
+
+// svgLayerPlan is a Motion's layer as the compositor gets it: the IDs it
+// goes by, and for a group the parent IDs its children take.
+type svgLayerPlan struct {
+	outer, inner uint64 // a group turned and scaled unevenly is two layers
+}
+
+// buildOffload builds the compositor's layers for the SVG at key, from
+// document time t, which wall time now is.
+func (w *SVGWidget) buildOffload(key svgOffloadKey, t time.Duration, frame svgFrame, now time.Time, scale float64) *svgOffload {
+	off := &svgOffload{key: key, t0: t, begin: now}
+	fail := func(retry time.Time) *svgOffload {
+		off.failed, off.retry = true, retry
+		return off
+	}
+	vb := w.doc.ViewBox()
+	kx, ky := float64(key.w)/vb.W, float64(key.h)/vb.H
+	if math.Abs(kx-ky) > 1e-3*max(kx, ky) {
+		return fail(time.Time{}) // stretched: a turn would skew
+	}
+	k := kx
+	opts := svgx.DrawOptions{Time: t, CurrentColor: frame.color, Overrides: w.slot.overrides}
+	m, err := w.doc.Motion(t, w.slot.overrides)
+	if err != nil {
+		return fail(time.Time{})
+	}
+	layers := m.Layers()
+	plans := make([]svgLayerPlan, len(layers))
+	root := ggui.NextNativeLoopID()
+	off.spec = ggui.OffloadSpec{ID: ggui.NextNativeLoopID()}
+	out := []ggui.MotionLayer{{
+		ID:    root,
+		Frame: image.Rect(key.at.X, key.at.Y, key.at.X+key.w, key.at.Y+key.h),
+	}}
+	samples := svgSampler{m: m, opts: opts}
+	for i, l := range layers {
+		parent := root
+		if l.Parent >= 0 {
+			parent = plans[l.Parent].inner
+		}
+		if l.Frames {
+			return fail(time.Time{}) // frames the compositor cannot show yet
+		}
+		if !l.Group.Valid() {
+			cl, ok := w.contentLayer(m, i, l, parent, k, vb, opts)
+			if ok {
+				out = append(out, cl)
+			}
+			continue
+		}
+		tl := m.Timeline(i)
+		window, repeat := time.Duration(0), 1.0
+		switch {
+		case tl.Infinite && (tl.Loop <= 0 || t < tl.LoopStart):
+			// Not looping yet, or not in a loop short enough to sample:
+			// frames until it is.
+			if tl.Loop > 0 {
+				return fail(now.Add(tl.LoopStart - t))
+			}
+			return fail(time.Time{})
+		case tl.Infinite:
+			window, repeat = tl.Loop, math.Inf(1)
+		case tl.End > t:
+			window = tl.End - t
+			off.end = later(off.end, now.Add(window))
+		}
+		states, ok := samples.over(t, window)
+		if !ok {
+			return fail(time.Time{})
+		}
+		group, ok := groupLayers(states, i, parent, l.Parent < 0, k, vb, window, repeat, now)
+		if !ok {
+			return fail(time.Time{})
+		}
+		plans[i] = svgLayerPlan{outer: group[0].ID, inner: group[len(group)-1].ID}
+		out = append(out, group...)
+	}
+	off.spec.Layers = out
+	return off
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// contentLayer draws content layer i once into a sprite, in the pixels of
+// the group it is in, or of the picture.
+func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, parent uint64, k float64, vb svgx.Rect, opts svgx.DrawOptions) (ggui.MotionLayer, bool) {
+	b, ok := m.Bounds(i, &opts)
+	if !ok {
+		return ggui.MotionLayer{}, false
+	}
+	ox, oy := 0.0, 0.0
+	if l.Parent < 0 {
+		ox, oy = -vb.X*k, -vb.Y*k // the picture's pixels start at the viewBox's corner
+	}
+	frame := image.Rect(
+		int(math.Floor(b.X*k+ox))-svgSpritePad, int(math.Floor(b.Y*k+oy))-svgSpritePad,
+		int(math.Ceil((b.X+b.W)*k+ox))+svgSpritePad, int(math.Ceil((b.Y+b.H)*k+oy))+svgSpritePad,
+	)
+	if frame.Dx() <= 0 || frame.Dy() <= 0 || frame.Dx() > svgMaxSide || frame.Dy() > svgMaxSide {
+		return ggui.MotionLayer{}, false
+	}
+	sprite := image.NewRGBA(image.Rect(0, 0, frame.Dx(), frame.Dy()))
+	mat := svgx.NewMatrix(k, 0, 0, k, ox-float64(frame.Min.X), oy-float64(frame.Min.Y))
+	if err := m.Draw(sprite, i, mat, &opts); err != nil {
+		return ggui.MotionLayer{}, false
+	}
+	id := ggui.NextNativeLoopID()
+	return ggui.MotionLayer{
+		ID: id, Parent: parent, Frame: frame,
+		Content: ggui.MotionContent{Kind: ggui.MotionSprite, SpriteID: id, SpriteVersion: 1, Sprite: sprite},
+	}, true
+}
+
+// svgSpritePad is the pixels a sprite has around what Bounds counts, for
+// strokes, counted by their centre lines, and antialiasing.
+const svgSpritePad = 8
+
+// svgSampler evaluates a Motion's groups at the moments of a loop, each
+// loop once whichever groups share it.
+type svgSampler struct {
+	m     *svgx.Motion
+	opts  svgx.DrawOptions
+	cache map[[2]time.Duration][][]svgx.MotionState
+}
+
+// over returns the groups' states at the samples of window from t: the
+// first at t, the last at t+window; one sample for an empty window.
+func (s *svgSampler) over(t, window time.Duration) ([][]svgx.MotionState, bool) {
+	key := [2]time.Duration{t, window}
+	if got, ok := s.cache[key]; ok {
+		return got, true
+	}
+	n := 0
+	if window > 0 {
+		n = min(svgMaxSamples, max(2, int(math.Ceil(window.Seconds()*svgSampleRate))))
+	}
+	states := make([][]svgx.MotionState, n+1)
+	for j := range states {
+		opts := s.opts
+		if n > 0 {
+			opts.Time = t + time.Duration(float64(window)*float64(j)/float64(n))
+		}
+		var err error
+		if states[j], err = s.m.At(nil, &opts); err != nil {
+			return nil, false
+		}
+	}
+	if s.cache == nil {
+		s.cache = map[[2]time.Duration][][]svgx.MotionState{}
+	}
+	s.cache[key] = states
+	return states, true
+}
+
+// groupLayers turns group i's sampled states into its layer, or two when
+// it is both turned and scaled unevenly: the outer turning and moving, the
+// inner scaling, so neither order of the two is assumed. A group of the
+// picture is moved from the viewBox's corner.
+func groupLayers(states [][]svgx.MotionState, i int, parent uint64, top bool, k float64, vb svgx.Rect, window time.Duration, repeat float64, begin time.Time) ([]ggui.MotionLayer, bool) {
+	n := len(states)
+	tx, ty := make([]float64, n), make([]float64, n)
+	rot, sx, sy, op := make([]float64, n), make([]float64, n), make([]float64, n), make([]float64, n)
+	uneven, turned := false, false
+	for j, st := range states {
+		s := st[i]
+		x0, y0 := s.Transform.Apply(0, 0)
+		ax, ay := s.Transform.Apply(1, 0)
+		bx, by := s.Transform.Apply(0, 1)
+		a, c := ax-x0, ay-y0 // the x axis's image
+		b, d := bx-x0, by-y0 // the y axis's image
+		scx := math.Hypot(a, c)
+		if scx < 1e-9 {
+			return nil, false
+		}
+		scy := (a*d - b*c) / scx
+		if math.Abs(a*b+c*d) > 1e-3*scx*max(math.Abs(scy), 1e-9) {
+			return nil, false // skewed
+		}
+		r := math.Atan2(c, a)
+		if j > 0 { // the nearer way round from the last
+			r = rot[j-1] + math.Remainder(r-rot[j-1], 2*math.Pi)
+		}
+		if top {
+			x0, y0 = x0-vb.X, y0-vb.Y
+		}
+		tx[j], ty[j], rot[j], sx[j], sy[j], op[j] = x0*k, y0*k, r, scx, scy, s.Opacity
+		uneven = uneven || math.Abs(scx-scy) > 1e-4*max(math.Abs(scx), math.Abs(scy))
+		turned = turned || math.Abs(r) > 1e-6
+	}
+	track := func(p ggui.MotionProperty, v []float64, tol float64) ggui.MotionTrack {
+		return svgTrack(p, v, tol, window, repeat, begin)
+	}
+	outer := ggui.MotionLayer{ID: ggui.NextNativeLoopID(), Parent: parent}
+	outer.Tracks = append(outer.Tracks,
+		track(ggui.MotionTranslateX, tx, svgTolPixels),
+		track(ggui.MotionTranslateY, ty, svgTolPixels),
+		track(ggui.MotionOpacity, op, svgTolOpacity))
+	if turned {
+		outer.Tracks = append(outer.Tracks, track(ggui.MotionRotate, rot, svgTolRadians))
+	}
+	if !uneven {
+		outer.Tracks = append(outer.Tracks, track(ggui.MotionScale, sx, svgTolScale))
+		return []ggui.MotionLayer{outer}, true
+	}
+	inner := ggui.MotionLayer{ID: ggui.NextNativeLoopID(), Parent: outer.ID}
+	inner.Tracks = []ggui.MotionTrack{track(ggui.MotionScaleX, sx, svgTolScale), track(ggui.MotionScaleY, sy, svgTolScale)}
+	if !turned {
+		outer.Tracks = append(outer.Tracks, inner.Tracks...)
+		return []ggui.MotionLayer{outer}, true
+	}
+	return []ggui.MotionLayer{outer, inner}, true
+}
+
+// How far a keyframe track may stray from the samples it was made from.
+const (
+	svgTolPixels  = 0.2
+	svgTolRadians = 0.002
+	svgTolScale   = 0.001
+	svgTolOpacity = 0.003
+)
+
+// svgTrack makes a track of property p through samples v, evenly spaced
+// over window, keeping the fewest of them that straight lines between
+// stray no further than tol from the rest: a still property is one value.
+func svgTrack(p ggui.MotionProperty, v []float64, tol float64, window time.Duration, repeat float64, begin time.Time) ggui.MotionTrack {
+	keep := simplifySamples(v, tol)
+	if len(keep) == 1 || window <= 0 {
+		return ggui.MotionTrack{Property: p, Values: []float32{float32(v[0])}}
+	}
+	tr := ggui.MotionTrack{
+		Property: p, Duration: window, Repeat: repeat, Begin: begin, Hold: true,
+		Values: make([]float32, len(keep)), Times: make([]float32, len(keep)),
+	}
+	last := float64(len(v) - 1)
+	for j, at := range keep {
+		tr.Values[j] = float32(v[at])
+		tr.Times[j] = float32(float64(at) / last)
+	}
+	return tr
+}
+
+// simplifySamples returns the indices of v to keep, the first and the last
+// among them, such that between each kept pair every sample lies within
+// tol of the straight line joining them; all of v the same within tol
+// keeps only the first.
+func simplifySamples(v []float64, tol float64) []int {
+	lo, hi := v[0], v[0]
+	for _, x := range v {
+		lo, hi = min(lo, x), max(hi, x)
+	}
+	if hi-lo <= tol {
+		return []int{0}
+	}
+	keep := []int{0}
+	from := 0
+	for from < len(v)-1 {
+		to := from + 1
+		for next := to + 1; next < len(v) && fits(v, from, next, tol); next++ {
+			to = next
+		}
+		keep = append(keep, to)
+		from = to
+	}
+	return keep
+}
+
+// fits reports whether the samples strictly between i and j lie within tol
+// of the line from v[i] to v[j].
+func fits(v []float64, i, j int, tol float64) bool {
+	for m := i + 1; m < j; m++ {
+		f := float64(m-i) / float64(j-i)
+		if math.Abs(v[i]+(v[j]-v[i])*f-v[m]) > tol {
+			return false
+		}
+	}
+	return true
+}

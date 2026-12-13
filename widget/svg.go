@@ -58,6 +58,8 @@ type svgSlotState struct {
 	overrides  svgx.Overrides
 	nodesRev   uint64
 	firedEpoch uint64
+	offload    *svgOffload // the layers the compositor plays it by
+	lastRev    uint64      // nodesRev at the last paint
 }
 
 var svgSlot = ggui.NewSlot[*svgSlotState]("svg state")
@@ -420,11 +422,16 @@ func (w *SVGWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	ph.markVisible(frameNow)
+	frame := w.resolveFrame(ph.evalTime(tl))
+	if dst != nil && w.playOffloaded(dst, r, ph, tl, frame, frameNow) {
+		postDone = w.deliverDone(ph)
+		return
+	}
 	w.advancePlayhead(ph, tl, frameNow)
 
 	postDone = w.deliverDone(ph)
 
-	frame := w.resolveFrame(ph.evalTime(tl))
+	frame.t = ph.evalTime(tl)
 
 	// Headless probes without RenderTo still run clock, state and semantics
 	// above, but skip GPU rasterization and texture allocation.
