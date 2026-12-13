@@ -550,7 +550,13 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 func (w *Window) partialRegions(kept bool, asked []Rect, window Rect) ([]Rect, string) {
 	now := w.motion
 	if len(asked) > 0 {
-		now = motionRegions(slices.Concat(now, asked), window)
+		// MergeRegions leaves its input untouched. A repaint request alone
+		// can use the window's request slice directly.
+		regions := asked
+		if len(now) > 0 {
+			regions = slices.Concat(now, asked)
+		}
+		now = motionRegions(regions, window)
 	}
 	damage, why := repaintFor(kept, w.withOverlays(now, window), window)
 	if why == tooMuchChanged {

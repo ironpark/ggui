@@ -1,12 +1,12 @@
 # Refactoring the ggui root package
 
-**Proposal** · Baseline `9108290` · [Repository layout](../development.md#repository-layout) · [Compositor motion](compositor-motion.md)
+**Implemented in ggui** · Baseline `9108290` · [Repository layout](../development.md#repository-layout) · [Compositor motion](compositor-motion.md)
 
-The root has 62 implementation files and 47 test files. Start with the two
-implementations of compositor updates. A change to which layers survive a
-repaint should have one implementation and a direct test for each frame mode.
-Then isolate window restoration from platform dependencies and share the
-delivery rules for URL and file events.
+The baseline had 62 implementation files and 47 test files in the root.
+The refactor gave compositor updates one implementation, isolated window
+restoration from platform dependencies and unified URL and file delivery.
+Public methods remain in ggui. The sections below record the boundaries
+and checks for future changes.
 
 Keep the public import path, types, method sets and behavior stable. Each
 step should be independently reviewable and reversible. Keep behavior fixes
@@ -15,11 +15,10 @@ count alone does not justify new packages or conversion layers.
 
 ## 1. Test and unify compositor updates
 
-The first PR should start with a test-only commit. [Native loop tests](../../ui/native_loop_test.go)
-exercise visible behavior, but the root tests do not directly check the
-state left by [finishOffloads](../../window_draw.go) and
-[finishPartialOffloads](../../damage.go). Run the new tests against both
-implementations before extracting a private helper in ggui.
+[Native loop tests](../../ui/native_loop_test.go) exercise visible behavior.
+[Root tests](../../window_offload_test.go) check the state left by
+[finishOffloads](../../window_draw.go) and [finishPartialOffloads](../../damage.go).
+Both paths call Window.publishOffloads with physical repaint rectangles.
 
 | Effective frame | Previously covered loop IDs | Previously active groups | Offload disabled |
 | --- | --- | --- | --- |
@@ -47,17 +46,17 @@ needed for this change.
 ## 2. Isolate placement from platform dependencies
 
 [TestPlaced cases](../../window_placement_test.go) already exercise restoration
-without a frame. The benefit of extracting `internal/placement` is a checkable
-dependency boundary. Move the saved record, display matching, bounds
-calculations and JSON storage from [window_placement.go](../../window_placement.go).
+without a frame. [internal/placement](../../internal/placement/) owns the saved record,
+display matching, bounds calculations and JSON storage. The
+[window adapter](../../window_placement.go) supplies platform details.
 Use layout geometry, display IDs and usable areas, limits and a position
 support flag. Avoid mirroring all of Config or Screen. Reconsider extraction
 if conversion code would duplicate the restoration policy.
 
 Keep App identity, path selection, display discovery, developer overrides,
 remote session policy, Window lifecycle and both process-wide warning guards
-in ggui. Pass a path to storage and report errors to the caller. Test these
-contracts before moving the code.
+in ggui. Pass a path to storage and report errors to the caller. Preserve the
+following contracts.
 
 - With no displays or an invalid saved size, leave Config untouched. With a
   disconnected display or unsupported positioning, restore constrained size
@@ -72,20 +71,20 @@ contracts before moving the code.
   atomic replacement with mode `0o600` and recovery from corrupt data.
   Warn once per process for storage problems and separately for edited defaults.
 
-Move pure tests with the implementation. Keep app lifecycle and platform
+Keep pure tests with the implementation. Keep app lifecycle and platform
 tests at the root. In [imports_test.go](../../imports_test.go), add placement
 to the explicit targets of `TestEnginePackagesStayBelowTheUI` and check its
 transitive dependencies separately. Forbid ggui, property, internal/reactive,
 internal/devstate, internal/platform, platform, ggwd and ggfx, including
 platform and driver subpackages. Keep placement outside `enginePackages` and
 the Taskfile benchmark list while it has no benchmarks. Verify with
-`go test ./internal/placement .` after extraction.
+`go test ./internal/placement .` when changing this boundary.
 
 ## 3. Share URL and file delivery rules
 
-In [app_openurl.go](../../app_openurl.go), cover both streams with the same
-tests before sharing the bounded FIFO and scheduling rules in a private
-generic helper. Keep startup, posting work and owner cleanup in ggui.
+In [app_openurl.go](../../app_openurl.go), openStream[T] owns the bounded FIFO
+and scheduling rules. [Delivery tests](../../app_openurl_test.go) exercise
+the same scenarios for both streams. Keep startup, posting work and owner cleanup in ggui.
 Defer a separate event package until another consumer needs these semantics.
 
 - Share the lock, subscriber ID sequence and active set. Classify cold-start
@@ -99,13 +98,17 @@ Defer a separate event package until another consumer needs these semantics.
 
 Run `go test -race -run TestAppOpen .` including the new file delivery cases.
 
-## Reassess after the first PR
+## Partial frames and follow-up work
 
 Keep partial repaint traversal in ggui and region merging in
-[internal/shape](../../internal/shape/region.go). Only split decision and
-commit logic if tests can demonstrate the following behavior for a rejected
-partial frame. Clear temporary partial state and abort retained changes,
-preserve diagnostic counters and keep newly covered IDs for the whole-frame
+[internal/shape](../../internal/shape/region.go). `Window.partialRegions`
+decides which regions to paint before settling. With no motion to combine
+with explicit requests, it passes the request slice directly to MergeRegions,
+which leaves its input untouched.
+
+`Window.drawPartial` checks again after settling and owns rollback. On a
+failed attempt, clear temporary partial state and abort retained changes.
+Preserve diagnostic counters and newly covered IDs for the whole-frame
 fallback. Losing those IDs can cause another paint retry. Check overlay
 changes, spills and changes during settling in [damage tests](../../damage_test.go).
 
@@ -127,9 +130,9 @@ See [IME architecture](../ime-architecture.md).
   lint, reviewing any formatting changes. Build `GOOS=js GOARCH=wasm go build .`.
 - Compare `go doc -all .` output for the parent and candidate, checking exported
   signatures and aliases. Run the public-surface tests in `internal/apitest`.
-- For rendering PRs, add benchmarks for retained partial and contained frames
-  and active offload merging in the test-only commit. Assert the expected
-  frame mode in setup. Compare that commit and the refactor on the same
+- For rendering PRs, measure retained partial and contained frames
+  and active offload merging before and after the change. Assert the expected
+  frame mode in setup. Compare both versions on the same
   machine and toolchain. Capture separate outputs and compare with benchstat.
 
 ```sh
@@ -137,10 +140,19 @@ go test -run '^$' -bench '^BenchmarkWindowDraw' -benchmem -count=10 .
 go test -count=1 -run 'NativeLoop|Offload|Partial|Contained|Allocate' . ./ui
 ```
 
-Use the BenchmarkWindowDraw prefix for the new cases. The existing whole-frame
-benchmark uses an unretained screen and no active offloads. At `9108290`
-on Apple M5 Ultra, darwin/arm64, Go 1.27.4, it measured 3 allocs/op in all
-ten runs. Require no added steady-state allocations in each measured path.
-Keep existing zero-allocation assertions such as TestDerivedCanvasesAllocateNothing.
+The old BenchmarkWindowDraw measured an unmounted window. Its 3 allocs/op
+do not represent a frame with a widget tree. The corrected benchmark starts
+a WindowProbe and checks that the tree is mounted. Using that harness with
+both versions of the rendering code gave these results on Apple M5 Ultra,
+darwin/arm64, Go 1.27.4. Each comparison used ten alternating runs.
+
+| Case | Original allocs/op | Refactored allocs/op |
+| --- | ---: | ---: |
+| Whole frame | 6 | 6 |
+| Partial frame with RepaintRect alone | 7 | 6 |
+| Contained frame | 6 | 6 |
+| Offload merge | 0 | 0 |
+
+Keep the zero-allocation assertions such as TestDerivedCanvasesAllocateNothing.
 Investigate timing regressions and verify rendered output and diagnostic
 attribution before merging.

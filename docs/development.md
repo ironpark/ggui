@@ -260,7 +260,7 @@ those guides as historical measurements; rerun them on your target hardware.
 
 ## Repository layout
 
-See the [root package refactoring plan](design/root-package.md) for proposed changes.
+See [root package boundaries](design/root-package.md) for the design and regression checks.
 
 | Area | Source |
 | --- | --- |
