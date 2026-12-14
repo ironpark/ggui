@@ -441,3 +441,33 @@ func TestTableRowHoverEndsAsThePointerLeaves(t *testing.T) {
 		t.Fatal("the row is still hovered after the pointer left it")
 	}
 }
+
+func TestKeyboardTooltipStaysOpenDuringPartialPaint(t *testing.T) {
+	tip := Tooltip(Button("Agent", func() {}), "Switch agent")
+	p := ggui.NewWindowProbe(func() ggui.Widget { return widget.Center(tip) }, ggui.Sz(640, 320))
+	defer p.Close()
+	p.Step(0)
+	p.Key("tab")
+	partial := false
+	for i := range 60 {
+		frame := p.Step(16 * time.Millisecond)
+		partial = partial || frame.Painted == ggui.FramePartial
+		if !tip.open {
+			t.Fatalf("focused tooltip closed on frame %d (%v)", i, frame.Painted)
+		}
+		if !frame.Next {
+			break
+		}
+		if i == 59 {
+			t.Fatal("tooltip never settled")
+		}
+	}
+	if !partial {
+		t.Fatal("expected a partial paint during tooltip reveal")
+	}
+	p.Key("escape")
+	p.Step(16 * time.Millisecond)
+	if tip.open {
+		t.Fatal("Escape did not dismiss the focused tooltip")
+	}
+}
