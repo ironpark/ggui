@@ -43,12 +43,12 @@ func (n *widthProbeNode) Paint(pc *ggui.Paint) {
 	pc.Canvas().FillRect(pc.Rect(), color.NRGBA{R: uint8(50 * n.id), G: 100, B: 200, A: 255})
 }
 
-// TestStage1RowExpandedReusedCustomIdentityAndPerSlotBaseline verifies that
+// TestRowExpandedReusedCustomIdentityAndPerSlotBaseline verifies that
 // Row(Expanded(sep), sep) mounts two distinct instances of the same Custom
 // blueprint, matches each instance's Layout and Paint widths even though Flow
 // measures rigid child 1 before flex child 0, and preserves per-slot Baseline
 // and Vacant queries.
-func TestStage1RowExpandedReusedCustomIdentityAndPerSlotBaseline(t *testing.T) {
+func TestRowExpandedReusedCustomIdentityAndPerSlotBaseline(t *testing.T) {
 	t.Parallel()
 
 	var nodes []*widthProbeNode
@@ -101,10 +101,10 @@ func TestStage1RowExpandedReusedCustomIdentityAndPerSlotBaseline(t *testing.T) {
 	}
 }
 
-// TestStage1StackUnderCustomIdentityMatches verifies Stack(fg).Under(bg) matches
+// TestStackUnderCustomIdentityMatches verifies Stack(fg).Under(bg) matches
 // layout and paint mount identity even though Stack lays out children->under
 // and paints under->children.
-func TestStage1StackUnderCustomIdentityMatches(t *testing.T) {
+func TestStackUnderCustomIdentityMatches(t *testing.T) {
 	t.Parallel()
 
 	var nodes []*widthProbeNode
@@ -141,11 +141,11 @@ func TestStage1StackUnderCustomIdentityMatches(t *testing.T) {
 	}
 }
 
-// TestStage1StableRowSiblingComponentCacheHit verifies that inside
+// TestStableRowSiblingComponentCacheHit verifies that inside
 // Stable(Row(Component(customA), Component(customB))), when only Component B
 // re-lays out and Component A hits its layout cache, Component A's Custom mount
 // is neither collided with nor swept by Row's EndParentLayout.
-func TestStage1StableRowSiblingComponentCacheHit(t *testing.T) {
+func TestStableRowSiblingComponentCacheHit(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -197,10 +197,10 @@ func TestStage1StableRowSiblingComponentCacheHit(t *testing.T) {
 	}
 }
 
-// TestStage1PopupCustomNoRemountAcrossFrames verifies that
+// TestPopupCustomNoRemountAcrossFrames verifies that
 // Popup(anchor, Column(customA, customB)) mounts each Custom node ONCE across
 // 10 consecutive frames with 0 cleanups and 0 remounts.
-func TestStage1PopupCustomNoRemountAcrossFrames(t *testing.T) {
+func TestPopupCustomNoRemountAcrossFrames(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -238,11 +238,11 @@ func TestStage1PopupCustomNoRemountAcrossFrames(t *testing.T) {
 	}
 }
 
-// TestStage1SameFrameBindFillAndLegacyPaintReader verifies that mutating BOTH
+// TestSameFrameBindFillAndLegacyPaintReader verifies that mutating BOTH
 // Box.BindFill(col) AND a legacy Paint reader (ui.Progress AND a custom Paint
 // .Get() widget) in the same frame updates BOTH with no stale pixels and passes
 // Probe.Strict().
-func TestStage1SameFrameBindFillAndLegacyPaintReader(t *testing.T) {
+func TestSameFrameBindFillAndLegacyPaintReader(t *testing.T) {
 	t.Parallel()
 
 	t.Run("BoxBindFillAndUIProgress", func(t *testing.T) {
@@ -315,11 +315,11 @@ func TestStage1SameFrameBindFillAndLegacyPaintReader(t *testing.T) {
 	})
 }
 
-// TestStage1TransformBoxBindFillWindowDamageAndShadowMargin verifies:
+// TestTransformBoxBindFillWindowDamageAndShadowMargin verifies:
 //   - Transform(Box.BindFill(col)).Translate(100, 100) records partial damage in
 //     window coordinates (x+100, y+100) and passes Probe.Strict() with 0 layouts.
 //   - Box with Shadow + BindRadius expands partial damage to cover the shadow margin.
-func TestStage1TransformBoxBindFillWindowDamageAndShadowMargin(t *testing.T) {
+func TestTransformBoxBindFillWindowDamageAndShadowMargin(t *testing.T) {
 	t.Parallel()
 
 	t.Run("TransformTranslateWindowDamage", func(t *testing.T) {
@@ -390,10 +390,10 @@ func TestStage1TransformBoxBindFillWindowDamageAndShadowMargin(t *testing.T) {
 	})
 }
 
-// TestStage1OffscreenScrolledBoxNoDirtyLoop verifies that mutating BindFill on
+// TestOffscreenScrolledBoxNoDirtyLoop verifies that mutating BindFill on
 // a Box scrolled completely off-screen does NOT cause a permanent partial-repaint
 // dirty loop on subsequent idle frames.
-func TestStage1OffscreenScrolledBoxNoDirtyLoop(t *testing.T) {
+func TestOffscreenScrolledBoxNoDirtyLoop(t *testing.T) {
 	t.Parallel()
 
 	col := ggui.State[color.Color](color.NRGBA{R: 255, A: 255})
@@ -424,10 +424,10 @@ func TestStage1OffscreenScrolledBoxNoDirtyLoop(t *testing.T) {
 	}
 }
 
-// TestStage1TextWidgetStrictHeadlessDrawVerification verifies that TextWidget
+// TestTextWidgetStrictHeadlessDrawVerification verifies that TextWidget
 // records headless text draws via Canvas.RecordStrictText so Probe.Strict()
 // catches color/text mismatches even without a GPU image.
-func TestStage1TextWidgetStrictHeadlessDrawVerification(t *testing.T) {
+func TestTextWidgetStrictHeadlessDrawVerification(t *testing.T) {
 	t.Parallel()
 
 	// Positive: Text.BindColor partial paint passes Probe.Strict() with 0 layouts.

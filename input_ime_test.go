@@ -578,7 +578,7 @@ func TestWindowInspectorChordAndOverlaySummary(t *testing.T) {
 	}
 }
 
-// H1: syncTextInput disables native IME when focus leaves an editor for a button,
+// syncTextInput disables native IME when focus leaves an editor for a button,
 // and immediately enables native IME when focus moves during draw() to a newly mounted editor.
 func TestSyncTextInputEditorToButtonAndNewMountedEditor(t *testing.T) {
 	t.Run("editor to button disables native IME", func(t *testing.T) {
@@ -646,7 +646,7 @@ func TestSyncTextInputEditorToButtonAndNewMountedEditor(t *testing.T) {
 	})
 }
 
-// H2: Deferred keyboard/IME events after unmounted RequestFocus schedule next frame via wantsFrame,
+// Deferred keyboard/IME events after unmounted RequestFocus schedule next frame via wantsFrame,
 // while PointerUp finishes in the current frame without spurious PointerDrag next frame.
 func TestDeferredKeyboardAfterPointerDownRequestFocusFinishesPointerUp(t *testing.T) {
 	target := &fakeIMETarget{}
@@ -726,7 +726,7 @@ func (p *pointerRecorder) HandlePointer(ev PointerEvent) bool {
 
 func (p *pointerRecorder) HandleKey(KeyEvent) {}
 
-// M1: When textEnabled == false (non-editor focused), unstamped SetCharCallback TextEvent(Seq:0)
+// When textEnabled == false (non-editor focused), unstamped SetCharCallback TextEvent(Seq:0)
 // keeps KeyPress -> Text order and consumedByIME == false so shortcuts run before KeyText.
 func TestDisabledTextInputPreservesKeyBeforeTextOrder(t *testing.T) {
 	target := &fakeIMETarget{} // target.enabled == false
@@ -763,7 +763,7 @@ func (r *nonEditorKeyRecorder) HandleKey(ev KeyEvent) {
 	}
 }
 
-// M3: End-to-end Window.handle -> dispatch -> nativeIME coverage for mergedIntoText,
+// End-to-end Window.handle -> dispatch -> nativeIME coverage for mergedIntoText,
 // deletedByKey vs cancel Done, and mid-composition multi-field click + stale Done.
 func TestEndToEndMergedDoneDeletedByKeyAndComposingFieldSwitch(t *testing.T) {
 	t.Run("mergedIntoText applies ReplaceComposition + Done + Text in one change", func(t *testing.T) {
@@ -877,7 +877,7 @@ func TestEndToEndMergedDoneDeletedByKeyAndComposingFieldSwitch(t *testing.T) {
 	})
 }
 
-// Step 3b: ReplacedText mismatch guard in same-frame [Backspace, Text(Repl, ReplacedText)]
+// ReplacedText mismatch guard in same-frame [Backspace, Text(Repl, ReplacedText)]
 // and KeyEvent.IMEInputSource propagation to OnKey, HandleKey, and HandleKeyRelease.
 func TestOrderedStreamReplacedTextMismatchAndIMEInputSource(t *testing.T) {
 	t.Run("same-frame Backspace then stale-Replacement Text preserves earlier rune", func(t *testing.T) {

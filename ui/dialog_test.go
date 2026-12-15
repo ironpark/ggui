@@ -65,7 +65,7 @@ func TestDialogPreservesFocusAcrossParentRebuilds(t *testing.T) {
 	}
 }
 
-func TestStage24DialogReopenWithViewBodyUpdatesLiveWithoutLeaks(t *testing.T) {
+func TestDialogReopenWithViewBodyUpdatesLiveWithoutLeaks(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(false)
 	count := ggui.State(0)

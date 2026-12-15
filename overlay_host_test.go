@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
-func TestPhase3OverlayDoesNotImplementWidget(t *testing.T) {
+func TestOverlayDoesNotImplementWidget(t *testing.T) {
 	t.Parallel()
 	overlayType := reflect.TypeFor[Overlay]()
 	widgetType := reflect.TypeFor[Widget]()
@@ -27,7 +27,7 @@ func TestPhase3OverlayDoesNotImplementWidget(t *testing.T) {
 	}
 }
 
-func TestPhase3OverlayFiveLayerZOrderRegardlessOfInsertionOrder(t *testing.T) {
+func TestOverlayFiveLayerZOrderRegardlessOfInsertionOrder(t *testing.T) {
 	t.Parallel()
 
 	var painted []OverlayLayer
@@ -64,7 +64,7 @@ func TestPhase3OverlayFiveLayerZOrderRegardlessOfInsertionOrder(t *testing.T) {
 	}
 }
 
-func TestPhase3LayerInspectorIsolatedAboveUserOverlays(t *testing.T) {
+func TestLayerInspectorIsolatedAboveUserOverlays(t *testing.T) {
 	panel := withPanel(t)
 	var paintOrder []string
 
@@ -139,10 +139,10 @@ func (o *orderedCanvasOverlay) Cursor(Point) (CursorShape, bool) {
 	return CursorShapeDefault, false
 }
 
-func TestPhase3BuildPresentLifecycleLiveEnvEscScrimAndUnmount(t *testing.T) {
+func TestBuildPresentLifecycleLiveEnvEscScrimAndUnmount(t *testing.T) {
 	t.Parallel()
 
-	envKey := NewEnvKey[string]("phase3-test-env")
+	envKey := NewEnvKey[string]("overlay-env")
 	envSig := State("initial")
 	mounted := State(true)
 	open := State(false)
@@ -258,7 +258,7 @@ func TestPhase3BuildPresentLifecycleLiveEnvEscScrimAndUnmount(t *testing.T) {
 	}
 }
 
-func TestPhase3UIPresentOneShotCleanupAndFrameClockExpiration(t *testing.T) {
+func TestUIPresentOneShotCleanupAndFrameClockExpiration(t *testing.T) {
 	t.Parallel()
 
 	p := NewProbe(sized(300, 200), Sz(300, 200))
@@ -357,7 +357,7 @@ func (c *testFocusableControl) HandleKey(ev KeyEvent) {
 	}
 }
 
-func TestPhase3ModalPointerOcclusionAndSameFrameFocusTrapConvergence(t *testing.T) {
+func TestModalPointerOcclusionAndSameFrameFocusTrapConvergence(t *testing.T) {
 	t.Parallel()
 
 	outside := &testFocusableControl{name: "Outside", size: Sz(100, 40)}
@@ -452,7 +452,7 @@ func TestPhase3ModalPointerOcclusionAndSameFrameFocusTrapConvergence(t *testing.
 	}
 }
 
-func TestPhase3HigherLayerNonTrapEscDismissesBeforeLowerModal(t *testing.T) {
+func TestHigherLayerNonTrapEscDismissesBeforeLowerModal(t *testing.T) {
 	t.Parallel()
 
 	modalOpen := State(true)
@@ -502,7 +502,7 @@ func TestPhase3HigherLayerNonTrapEscDismissesBeforeLowerModal(t *testing.T) {
 	}
 }
 
-func TestPhase3FocusTrapClearsStaleFocusWithNilReturnAndMidTrapUnmount(t *testing.T) {
+func TestFocusTrapClearsStaleFocusWithNilReturnAndMidTrapUnmount(t *testing.T) {
 	t.Parallel()
 
 	showFirst := State(true)
@@ -556,7 +556,7 @@ func TestPhase3FocusTrapClearsStaleFocusWithNilReturnAndMidTrapUnmount(t *testin
 	}
 }
 
-func TestPhase3OverlayValidationPanics(t *testing.T) {
+func TestOverlayValidationPanics(t *testing.T) {
 	t.Parallel()
 
 	mustPanic := func(name string, fn func()) {

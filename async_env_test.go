@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 )
 
-func TestStage1PortPostConcurrentUnmountRace(t *testing.T) {
+func TestPortPostConcurrentUnmountRace(t *testing.T) {
 	t.Parallel()
 
 	for round := 0; round < 10; round++ {
@@ -71,7 +71,7 @@ func TestStage1PortPostConcurrentUnmountRace(t *testing.T) {
 	}
 }
 
-func TestStage1UIAsyncBoundedCleanupsAndContextCancel(t *testing.T) {
+func TestUIAsyncBoundedCleanupsAndContextCancel(t *testing.T) {
 	t.Parallel()
 
 	var owner *reactive.Computation
@@ -88,7 +88,7 @@ func TestStage1UIAsyncBoundedCleanupsAndContextCancel(t *testing.T) {
 	p.Frame()
 
 	if owner == nil {
-		t.Fatal("expected mounted ComponentB owner")
+		t.Fatal("expected mounted Component owner")
 	}
 
 	const total = 200
@@ -160,7 +160,7 @@ func TestStage1UIAsyncBoundedCleanupsAndContextCancel(t *testing.T) {
 	}
 }
 
-func TestStage1RepeatedAsyncBoundedCleanups(t *testing.T) {
+func TestRepeatedAsyncBoundedCleanups(t *testing.T) {
 	t.Parallel()
 
 	var owner *reactive.Computation
@@ -212,10 +212,10 @@ func TestStage1RepeatedAsyncBoundedCleanups(t *testing.T) {
 	}
 }
 
-func TestStage1BuildEffectAndWatchSubtreeEnv(t *testing.T) {
+func TestBuildEffectAndWatchSubtreeEnv(t *testing.T) {
 	t.Parallel()
 
-	valKey := NewEnvKey[int]("stage1-val")
+	valKey := NewEnvKey[int]("effect-value")
 	liftedVal := NewLift(func(r Read, _ struct{}) int {
 		v, _ := r.Env().Get(valKey)
 		return v
@@ -310,10 +310,10 @@ func TestStage1BuildEffectAndWatchSubtreeEnv(t *testing.T) {
 	})
 }
 
-func TestStage1DerivedEnvSubtreeIsolation(t *testing.T) {
+func TestDerivedEnvSubtreeIsolation(t *testing.T) {
 	t.Parallel()
 
-	k := NewEnvKey[int]("stage1-derived-k")
+	k := NewEnvKey[int]("derived-value")
 	bonus := State(0)
 	rightSig := State(2)
 
@@ -441,7 +441,7 @@ func TestStage1DerivedEnvSubtreeIsolation(t *testing.T) {
 	}
 }
 
-func TestStage1UIPresentAppPortWithZeroOpenWindows(t *testing.T) {
+func TestUIPresentAppPortWithZeroOpenWindows(t *testing.T) {
 	t.Parallel()
 
 	ov := NewOverlay(OverlaySpec{
@@ -491,7 +491,7 @@ func TestStage1UIPresentAppPortWithZeroOpenWindows(t *testing.T) {
 	}
 }
 
-func TestStage1AwaitPaintUsesCanvasPaint(t *testing.T) {
+func TestAwaitPaintUsesCanvasPaint(t *testing.T) {
 	t.Parallel()
 
 	res := State(AsyncState[string]{RequestID: 1, Status: Ready, Value: "loaded"})

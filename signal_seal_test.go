@@ -15,7 +15,7 @@ import (
 	"github.com/ironpark/ggui"
 )
 
-func TestStage32SealedSignals(t *testing.T) {
+func TestSealedSignals(t *testing.T) {
 	for _, typ := range []reflect.Type{
 		reflect.TypeFor[ggui.Source[int]](), reflect.TypeFor[ggui.Binding[int]](),
 		reflect.TypeFor[*ggui.StateValue[int]](), reflect.TypeFor[*ggui.DerivedValue[int]](),
@@ -32,7 +32,7 @@ func TestStage32SealedSignals(t *testing.T) {
 	}
 }
 
-func TestStage32PackageExports(t *testing.T) {
+func TestPackageExports(t *testing.T) {
 	// Check the compiled package as imported by an application, excluding test files.
 	const path = "github.com/ironpark/ggui"
 	out, err := exec.Command("go", "list", "-export", "-f", "{{.Export}}", path).Output()
@@ -51,7 +51,7 @@ func TestStage32PackageExports(t *testing.T) {
 	}
 }
 
-func TestStage32ProbeCapabilities(t *testing.T) {
+func TestProbeCapabilities(t *testing.T) {
 	p := ggui.NewProbe(ggui.Empty(), ggui.Sz(40, 40))
 	defer p.Close()
 	n := ggui.State(1)
@@ -79,7 +79,7 @@ func TestStage32ProbeCapabilities(t *testing.T) {
 	escaped.Set(n, 0)
 }
 
-func TestStage32ExternalConsumer(t *testing.T) {
+func TestExternalConsumer(t *testing.T) {
 	root, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

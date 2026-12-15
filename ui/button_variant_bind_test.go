@@ -19,7 +19,7 @@ func assertButtonBindPanics(t *testing.T, label string, fn func()) {
 	fn()
 }
 
-func TestPhase3ButtonBindVariantNilPanics(t *testing.T) {
+func TestButtonBindVariantNilPanics(t *testing.T) {
 	t.Parallel()
 	var nilVariantSrc *ggui.StateValue[*ButtonVariant]
 	assertButtonBindPanics(t, "Button.BindVariant(nil)", func() {
@@ -30,7 +30,7 @@ func TestPhase3ButtonBindVariantNilPanics(t *testing.T) {
 	})
 }
 
-func TestPhase3ButtonBindVariantReactive(t *testing.T) {
+func TestButtonBindVariantReactive(t *testing.T) {
 	t.Parallel()
 
 	variantSig := ggui.State(ButtonPrimary)
@@ -86,7 +86,7 @@ func TestPhase3ButtonBindVariantReactive(t *testing.T) {
 	}
 }
 
-func TestPhase3ButtonBindVariantStaticOverride(t *testing.T) {
+func TestButtonBindVariantStaticOverride(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {

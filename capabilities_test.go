@@ -33,7 +33,7 @@ func expectPanic3A(t *testing.T, label, wantSubstr string, fn func()) {
 	fn()
 }
 
-func TestStage3AButtonDeclarativeHelpersAndAllUICapabilities(t *testing.T) {
+func TestButtonDeclarativeHelpersAndAllUICapabilities(t *testing.T) {
 	t.Parallel()
 
 	count := ggui.State(0)
@@ -158,7 +158,7 @@ func TestStage3AButtonDeclarativeHelpersAndAllUICapabilities(t *testing.T) {
 	}
 }
 
-func TestStage3AInteractiveCallbacksAndCustomHandlersDeliverUI(t *testing.T) {
+func TestInteractiveCallbacksAndCustomHandlersDeliverUI(t *testing.T) {
 	t.Parallel()
 
 	tapped := ggui.State(0)
@@ -168,7 +168,7 @@ func TestStage3AInteractiveCallbacksAndCustomHandlersDeliverUI(t *testing.T) {
 	customActivated := ggui.State(0)
 	customKey := ggui.State(0)
 
-	customNode := ggui.Custom(func(m *ggui.Mount) *stage3ACustomNode {
+	customNode := ggui.Custom(func(m *ggui.Mount) *capabilityCustomNode {
 		m.Handle(ggui.Handlers{
 			Pointer: func(u ggui.UI, ev ggui.PointerEvent) bool {
 				if ev.Kind == ggui.PointerDown {
@@ -191,7 +191,7 @@ func TestStage3AInteractiveCallbacksAndCustomHandlersDeliverUI(t *testing.T) {
 				return ggui.Semantics{Role: ggui.RoleButton, Name: "CustomAct"}
 			},
 		})
-		return &stage3ACustomNode{}
+		return &capabilityCustomNode{}
 	})
 
 	query := ggui.State("")
@@ -275,16 +275,16 @@ func TestStage3AInteractiveCallbacksAndCustomHandlersDeliverUI(t *testing.T) {
 	}
 }
 
-type stage3ACustomNode struct{}
+type capabilityCustomNode struct{}
 
-func (*stage3ACustomNode) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+func (*capabilityCustomNode) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
 	lc.Present()
 	return c.Constrain(ggui.Sz(100, 28))
 }
 
-func (*stage3ACustomNode) Paint(*ggui.Paint) {}
+func (*capabilityCustomNode) Paint(*ggui.Paint) {}
 
-func TestStage3ANewAppRequiresNonEmptyIDAndPassesBuild(t *testing.T) {
+func TestNewAppRequiresNonEmptyIDAndPassesBuild(t *testing.T) {
 	t.Parallel()
 
 	expectPanic3A(t, "empty ID", "ID", func() {
@@ -298,8 +298,8 @@ func TestStage3ANewAppRequiresNonEmptyIDAndPassesBuild(t *testing.T) {
 	})
 
 	app := ggui.NewApp(ggui.AppConfig{
-		ID:    "com.example.stage3a",
-		Title: "Stage 3A",
+		ID:    "com.example.capabilities",
+		Title: "App Capabilities",
 		Width: 400,
 	}, func(b ggui.Build) ggui.Widget {
 		return widget.Text("ok")
@@ -310,7 +310,7 @@ func TestStage3ANewAppRequiresNonEmptyIDAndPassesBuild(t *testing.T) {
 	}
 }
 
-func TestStage3ACanonicalBuildersPassLiveBuildWithUnmountCleanups(t *testing.T) {
+func TestCanonicalBuildersPassLiveBuildWithUnmountCleanups(t *testing.T) {
 	t.Parallel()
 
 	t.Run("Component and Remount", func(t *testing.T) {

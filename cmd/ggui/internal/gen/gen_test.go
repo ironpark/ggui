@@ -243,7 +243,7 @@ func (t ToggleWidget) Disabled(v bool) ToggleWidget {
 		t.Fatalf("expected valid ToggleWidget to pass type-check, got: %v\n%s", err, goodGen)
 	}
 
-	// Bad (U-4): ToggleWidget embeds ButtonWidget so promoted Disabled(bool)
+	// ToggleWidget embeds ButtonWidget so promoted Disabled(bool)
 	// degrades return type to ButtonWidget instead of ToggleWidget!
 	badSrc := `package ggui
 
@@ -271,7 +271,7 @@ type ToggleWidget struct {
 		"zz_gguigen.go": badGen,
 	})
 	if err == nil {
-		t.Fatalf("expected U-4 return-type degradation compile error, but type-check passed!\n--- generated ---\n%s", badGen)
+		t.Fatalf("expected a compile error for the promoted setter return type, but type checking passed\n--- generated ---\n%s", badGen)
 	}
 	if !strings.Contains(err.Error(), "Disabled") {
 		t.Fatalf("expected error mentioning Disabled, got: %v", err)

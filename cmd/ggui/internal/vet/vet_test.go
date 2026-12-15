@@ -1506,8 +1506,6 @@ func f(env Env, c Constraints, m Message, t Tokens, e TabEntry) {
 	}
 }
 
-// --- Stage 5.1 regression tests ---
-
 func TestExternalModuleReplacePointerSetters(t *testing.T) {
 	t.Parallel()
 

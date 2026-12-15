@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 )
 
-func assertPanicsPhase1(t *testing.T, name string, fn func()) {
+func assertContextPanic(t *testing.T, name string, fn func()) {
 	t.Helper()
 	defer func() {
 		if r := recover(); r == nil {
@@ -19,25 +19,25 @@ func assertPanicsPhase1(t *testing.T, name string, fn func()) {
 	fn()
 }
 
-func TestPhase1TurnTokenPanicsOnZeroAndExpiredContexts(t *testing.T) {
+func TestTurnTokenPanicsOnZeroAndExpiredContexts(t *testing.T) {
 	t.Parallel()
 
 	s := State(1)
 	st := NewStore(struct{ N int }{N: 1})
 
 	// Zero-value capability contexts must panic immediately.
-	assertPanicsPhase1(t, "zero Read.Get", func() { (Read{}).Get(s) })
-	assertPanicsPhase1(t, "zero Read.Env", func() { _ = (Read{}).Env() })
-	assertPanicsPhase1(t, "zero UI.Peek", func() { (UI{}).Peek(s) })
-	assertPanicsPhase1(t, "zero UI.Set", func() { (UI{}).Set(s, 2) })
-	assertPanicsPhase1(t, "zero UI.Update", func() { (UI{}).Update(s, func(n int) int { return n + 1 }) })
-	assertPanicsPhase1(t, "zero UI.Edit", func() { (UI{}).Edit(st, func(m *struct{ N int }) { m.N++ }) })
-	assertPanicsPhase1(t, "zero UI.Post", func() { (UI{}).Post(func(UI) {}) })
-	assertPanicsPhase1(t, "zero Build.Effect", func() { (Build{}).Effect(func(Read) Cleanup { return nil }) })
-	assertPanicsPhase1(t, "zero Build.Watch", func() { (Build{}).Watch(s, func(UI, int) Cleanup { return nil }) })
-	assertPanicsPhase1(t, "zero Build.OnCleanup", func() { (Build{}).OnCleanup(func() {}) })
-	assertPanicsPhase1(t, "zero Build.Port", func() { _ = (Build{}).Port() })
-	assertPanicsPhase1(t, "zero Build.Store", func() { _ = (Build{}).Store(0) })
+	assertContextPanic(t, "zero Read.Get", func() { (Read{}).Get(s) })
+	assertContextPanic(t, "zero Read.Env", func() { _ = (Read{}).Env() })
+	assertContextPanic(t, "zero UI.Peek", func() { (UI{}).Peek(s) })
+	assertContextPanic(t, "zero UI.Set", func() { (UI{}).Set(s, 2) })
+	assertContextPanic(t, "zero UI.Update", func() { (UI{}).Update(s, func(n int) int { return n + 1 }) })
+	assertContextPanic(t, "zero UI.Edit", func() { (UI{}).Edit(st, func(m *struct{ N int }) { m.N++ }) })
+	assertContextPanic(t, "zero UI.Post", func() { (UI{}).Post(func(UI) {}) })
+	assertContextPanic(t, "zero Build.Effect", func() { (Build{}).Effect(func(Read) Cleanup { return nil }) })
+	assertContextPanic(t, "zero Build.Watch", func() { (Build{}).Watch(s, func(UI, int) Cleanup { return nil }) })
+	assertContextPanic(t, "zero Build.OnCleanup", func() { (Build{}).OnCleanup(func() {}) })
+	assertContextPanic(t, "zero Build.Port", func() { _ = (Build{}).Port() })
+	assertContextPanic(t, "zero Build.Store", func() { _ = (Build{}).Store(0) })
 
 	// Captured/expired Build, Read, and UI tokens must panic after their turn ends.
 	var escapedBuild Build
@@ -62,15 +62,15 @@ func TestPhase1TurnTokenPanicsOnZeroAndExpiredContexts(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	assertPanicsPhase1(t, "expired Build.OnCleanup", func() { escapedBuild.OnCleanup(func() {}) })
-	assertPanicsPhase1(t, "expired Read.Get", func() { _ = escapedRead.Get(s) })
-	assertPanicsPhase1(t, "expired Read.Env", func() { _ = escapedRead.Env() })
-	assertPanicsPhase1(t, "expired UI.Peek", func() { _ = escapedUI.Peek(s) })
-	assertPanicsPhase1(t, "expired UI.Set", func() { escapedUI.Set(s, 99) })
-	assertPanicsPhase1(t, "expired UI.Edit", func() { escapedUI.Edit(st, func(m *struct{ N int }) { m.N = 9 }) })
+	assertContextPanic(t, "expired Build.OnCleanup", func() { escapedBuild.OnCleanup(func() {}) })
+	assertContextPanic(t, "expired Read.Get", func() { _ = escapedRead.Get(s) })
+	assertContextPanic(t, "expired Read.Env", func() { _ = escapedRead.Env() })
+	assertContextPanic(t, "expired UI.Peek", func() { _ = escapedUI.Peek(s) })
+	assertContextPanic(t, "expired UI.Set", func() { escapedUI.Set(s, 99) })
+	assertContextPanic(t, "expired UI.Edit", func() { escapedUI.Edit(st, func(m *struct{ N int }) { m.N = 9 }) })
 }
 
-func TestPhase1BuildWatchUntrackedCleanupAndPortLifetime(t *testing.T) {
+func TestBuildWatchUntrackedCleanupAndPortLifetime(t *testing.T) {
 	t.Parallel()
 
 	show := State(true)
@@ -142,7 +142,7 @@ func TestPhase1BuildWatchUntrackedCleanupAndPortLifetime(t *testing.T) {
 	}
 }
 
-func TestPhase1UIActionHelpersAndStoreValueEdit(t *testing.T) {
+func TestUIActionHelpersAndStoreValueEdit(t *testing.T) {
 	t.Parallel()
 
 	type counterModel struct {
@@ -173,7 +173,7 @@ func TestPhase1UIActionHelpersAndStoreValueEdit(t *testing.T) {
 	}
 }
 
-func TestPhase1AsyncCancelsOnUnmountAndSuppressesDone(t *testing.T) {
+func TestAsyncCancelsOnUnmountAndSuppressesDone(t *testing.T) {
 	t.Parallel()
 
 	show := State(true)
@@ -216,7 +216,7 @@ func TestPhase1AsyncCancelsOnUnmountAndSuppressesDone(t *testing.T) {
 	}
 }
 
-func TestPhase1ComponentAsyncCancelsOnCleanupAndOwnerDispose(t *testing.T) {
+func TestComponentAsyncCancelsOnCleanupAndOwnerDispose(t *testing.T) {
 	t.Parallel()
 
 	show := State(true)
@@ -257,10 +257,10 @@ func TestPhase1ComponentAsyncCancelsOnCleanupAndOwnerDispose(t *testing.T) {
 	}
 }
 
-func TestPhase1NewLiftComparabilityAndEnvSubtreeIsolation(t *testing.T) {
+func TestNewLiftComparabilityAndEnvSubtreeIsolation(t *testing.T) {
 	t.Parallel()
 
-	prefixKey := NewEnvKey[string]("phase1-prefix")
+	prefixKey := NewEnvKey[string]("lift-prefix")
 	eval := NewLift(func(r Read, suffix string) string {
 		prefix, _ := r.Env().Get(prefixKey)
 		return prefix + ":" + suffix
@@ -275,8 +275,8 @@ func TestPhase1NewLiftComparabilityAndEnvSubtreeIsolation(t *testing.T) {
 
 	// Zero-value Lifted must panic on read and fail ValidateFormatArgs.
 	var zeroLifted Lifted[string, string]
-	assertPanicsPhase1(t, "zero Lifted.Get", func() { _ = reactive.Get(zeroLifted) })
-	assertPanicsPhase1(t, "Sprintf zero Lifted", func() { _ = Sprintf("%s", zeroLifted) })
+	assertContextPanic(t, "zero Lifted.Get", func() { _ = reactive.Get(zeroLifted) })
+	assertContextPanic(t, "Sprintf zero Lifted", func() { _ = Sprintf("%s", zeroLifted) })
 
 	// Reading the exact same Lifted source under two sibling Provide subtrees
 	// via FormatEnv resolves each subtree's Env without cross-contamination.
@@ -299,11 +299,11 @@ func TestPhase1NewLiftComparabilityAndEnvSubtreeIsolation(t *testing.T) {
 	}
 }
 
-func TestPhase1RemountAndTweenFloat64AndSprintfValidation(t *testing.T) {
+func TestRemountAndTweenFloat64AndSprintfValidation(t *testing.T) {
 	t.Parallel()
 
 	// Remount panics on nil key.
-	assertPanicsPhase1(t, "Remount nil key", func() {
+	assertContextPanic(t, "Remount nil key", func() {
 		_ = Remount[int](nil, func(Build, int) Widget { return Empty() })
 	})
 
@@ -321,16 +321,16 @@ func TestPhase1RemountAndTweenFloat64AndSprintfValidation(t *testing.T) {
 	// Sprintf rejects invalid args at construction time.
 	var nilState *StateValue[int]
 	st := NewStore(struct{}{})
-	assertPanicsPhase1(t, "Sprintf typed-nil State", func() { _ = Sprintf("%d", nilState) })
-	assertPanicsPhase1(t, "Sprintf Widget", func() { _ = Sprintf("%v", Empty()) })
-	assertPanicsPhase1(t, "Sprintf Store", func() { _ = Sprintf("%v", st) })
-	assertPanicsPhase1(t, "Sprintf Build", func() { _ = Sprintf("%v", Build{}) })
-	assertPanicsPhase1(t, "Sprintf Read", func() { _ = Sprintf("%v", Read{}) })
-	assertPanicsPhase1(t, "Sprintf UI", func() { _ = Sprintf("%v", UI{}) })
-	assertPanicsPhase1(t, "Sprintf Port", func() { _ = Sprintf("%v", Port{}) })
+	assertContextPanic(t, "Sprintf typed-nil State", func() { _ = Sprintf("%d", nilState) })
+	assertContextPanic(t, "Sprintf Widget", func() { _ = Sprintf("%v", Empty()) })
+	assertContextPanic(t, "Sprintf Store", func() { _ = Sprintf("%v", st) })
+	assertContextPanic(t, "Sprintf Build", func() { _ = Sprintf("%v", Build{}) })
+	assertContextPanic(t, "Sprintf Read", func() { _ = Sprintf("%v", Read{}) })
+	assertContextPanic(t, "Sprintf UI", func() { _ = Sprintf("%v", UI{}) })
+	assertContextPanic(t, "Sprintf Port", func() { _ = Sprintf("%v", Port{}) })
 }
 
-func TestPhase1RemountBRebuildsOnKeyChange(t *testing.T) {
+func TestRemountRebuildsOnKeyChange(t *testing.T) {
 	t.Parallel()
 
 	key := State("a")

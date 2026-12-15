@@ -11,7 +11,7 @@ import (
 func TestFlowProvideComponentSeesProvidedEnvDuringSetup(t *testing.T) {
 	t.Parallel()
 
-	envKey := ggui.NewEnvKey[int]("stage1-flow-key")
+	envKey := ggui.NewEnvKey[int]("flow-key")
 
 	t.Run("Column", func(t *testing.T) {
 		got := 0

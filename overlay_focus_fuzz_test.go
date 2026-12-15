@@ -52,7 +52,7 @@ func newFuzzFocusable(state *fuzzFocusable) Widget {
 
 // FuzzInputOcclusionAndFocusTrap verifies OverlayHost occlusion, nested
 // FocusTrap convergence, Esc dismissal, mid-press capture, and
-// FrameClock notice expiration invariants (C-2, D7).
+// FrameClock notice expiration invariants.
 func FuzzInputOcclusionAndFocusTrap(f *testing.F) {
 	f.Add([]byte{7, 7, 3, 15})
 	f.Add([]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11})

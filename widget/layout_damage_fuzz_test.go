@@ -15,7 +15,7 @@ import (
 
 func isFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-// FuzzTreeLayoutMetamorphic verifies the metamorphic invariant (L-3, L-1):
+// FuzzTreeLayoutMetamorphic verifies the metamorphic invariant:
 // inserting transparent proxies (If(true), Opacity(1), Tap, Component, Stable)
 // at arbitrary positions in a widget tree (including around Flex/Expanded items
 // inside Row/Column) produces IDENTICAL layout rects for every leaf and keeps
@@ -258,7 +258,7 @@ func FuzzEachKeyedVirtualization(f *testing.F) {
 // (Probe.Strict()) across arbitrary sequences of Paint-channel signal changes,
 // Layout-channel signal changes, pointer events, and clock advances:
 //   - Incremental / skipped / partial-damage frames MUST match a fresh full
-//     layout + paint pass (M-1, M-2).
+//     layout + paint pass.
 //   - Pure Paint-channel updates (Box.BindFill / Text.BindColor) MUST trigger
 //     0 layouts!
 func FuzzMountedSettersAndDamage(f *testing.F) {

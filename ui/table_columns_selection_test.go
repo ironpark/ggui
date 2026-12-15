@@ -14,34 +14,34 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-type stage2Row struct {
+type columnSelectionRow struct {
 	ID   int
 	Name string
 	Role string
 	H    float64
 }
 
-func TestStage2TableBindColumnsNoLeak(t *testing.T) {
+func TestTableBindColumnsNoLeak(t *testing.T) {
 	t.Parallel()
-	rows := ggui.State([]stage2Row{
+	rows := ggui.State([]columnSelectionRow{
 		{ID: 1, Name: "Ada", Role: "Engineer"},
 		{ID: 2, Name: "Grace", Role: "Admiral"},
 		{ID: 3, Name: "Linus", Role: "Maintainer"},
 	})
-	colsA := func() []ui.ColumnEntry[stage2Row] {
-		return []ui.ColumnEntry[stage2Row]{
-			ui.TextCol("Name", func(r stage2Row) string { return r.Name }),
-			ui.TextCol("Role", func(r stage2Row) string { return r.Role }),
+	colsA := func() []ui.ColumnEntry[columnSelectionRow] {
+		return []ui.ColumnEntry[columnSelectionRow]{
+			ui.TextCol("Name", func(r columnSelectionRow) string { return r.Name }),
+			ui.TextCol("Role", func(r columnSelectionRow) string { return r.Role }),
 		}
 	}
-	colsB := func() []ui.ColumnEntry[stage2Row] {
-		return []ui.ColumnEntry[stage2Row]{
-			ui.TextCol("Role", func(r stage2Row) string { return r.Role }),
-			ui.TextCol("Name", func(r stage2Row) string { return r.Name }),
+	colsB := func() []ui.ColumnEntry[columnSelectionRow] {
+		return []ui.ColumnEntry[columnSelectionRow]{
+			ui.TextCol("Role", func(r columnSelectionRow) string { return r.Role }),
+			ui.TextCol("Name", func(r columnSelectionRow) string { return r.Name }),
 		}
 	}
 	cols := ggui.State(colsA())
-	tbl := ui.Table(rows, func(r stage2Row) int { return r.ID }).BindColumns(cols)
+	tbl := ui.Table(rows, func(r columnSelectionRow) int { return r.ID }).BindColumns(cols)
 	p := ggui.NewProbe(tbl, ggui.Sz(400, 300))
 	p.Frame()
 	baseline := p.LiveComputations()
@@ -62,24 +62,24 @@ func TestStage2TableBindColumnsNoLeak(t *testing.T) {
 	p.AssertCleanClose(t)
 }
 
-func TestStage2TableBindColumnsUnmountCleanup(t *testing.T) {
+func TestTableBindColumnsUnmountCleanup(t *testing.T) {
 	t.Parallel()
 	show := ggui.State(true)
-	rows := ggui.State([]stage2Row{{ID: 1, Name: "Ada", Role: "Engineer"}})
-	cols := ggui.State([]ui.ColumnEntry[stage2Row]{
-		ui.TextCol("Name", func(r stage2Row) string { return r.Name }),
+	rows := ggui.State([]columnSelectionRow{{ID: 1, Name: "Ada", Role: "Engineer"}})
+	cols := ggui.State([]ui.ColumnEntry[columnSelectionRow]{
+		ui.TextCol("Name", func(r columnSelectionRow) string { return r.Name }),
 	})
 	root := ggui.View(show, func(on bool) ggui.Widget {
 		if !on {
 			return widget.EmptyBox()
 		}
-		return ui.Table(rows, func(r stage2Row) int { return r.ID }).BindColumns(cols)
+		return ui.Table(rows, func(r columnSelectionRow) int { return r.ID }).BindColumns(cols)
 	})
 	p := ggui.NewProbe(root, ggui.Sz(400, 300))
 	p.Frame()
 	mounted := p.LiveComputations()
-	reactive.Set(cols, []ui.ColumnEntry[stage2Row]{
-		ui.TextCol("Role", func(r stage2Row) string { return r.Role }),
+	reactive.Set(cols, []ui.ColumnEntry[columnSelectionRow]{
+		ui.TextCol("Role", func(r columnSelectionRow) string { return r.Role }),
 	})
 	p.Frame()
 	if got := p.LiveComputations(); got > mounted {
@@ -93,16 +93,16 @@ func TestStage2TableBindColumnsUnmountCleanup(t *testing.T) {
 	p.AssertCleanClose(t)
 }
 
-func TestStage2TableColumnSwapSameTitleAndFactoryUpdatesCells(t *testing.T) {
+func TestTableColumnSwapSameTitleAndFactoryUpdatesCells(t *testing.T) {
 	t.Parallel()
-	rows := ggui.State([]stage2Row{
+	rows := ggui.State([]columnSelectionRow{
 		{ID: 1, Name: "Ada", Role: "Engineer"},
 		{ID: 2, Name: "Grace", Role: "Admiral"},
 	})
-	cols := ggui.State([]ui.ColumnEntry[stage2Row]{
-		ui.TextCol("Value", func(r stage2Row) string { return r.Name }),
+	cols := ggui.State([]ui.ColumnEntry[columnSelectionRow]{
+		ui.TextCol("Value", func(r columnSelectionRow) string { return r.Name }),
 	})
-	tbl := ui.Table(rows, func(r stage2Row) int { return r.ID }).BindColumns(cols)
+	tbl := ui.Table(rows, func(r columnSelectionRow) int { return r.ID }).BindColumns(cols)
 	p := ggui.NewProbe(tbl, ggui.Sz(320, 200))
 	defer p.AssertCleanClose(t)
 
@@ -112,8 +112,8 @@ func TestStage2TableColumnSwapSameTitleAndFactoryUpdatesCells(t *testing.T) {
 	}
 
 	// Swap to a new TextCol with the exact same title and same factory function PC.
-	reactive.Set(cols, []ui.ColumnEntry[stage2Row]{
-		ui.TextCol("Value", func(r stage2Row) string { return r.Role }),
+	reactive.Set(cols, []ui.ColumnEntry[columnSelectionRow]{
+		ui.TextCol("Value", func(r columnSelectionRow) string { return r.Role }),
 	})
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Engineer"); !ok {
@@ -124,8 +124,8 @@ func TestStage2TableColumnSwapSameTitleAndFactoryUpdatesCells(t *testing.T) {
 	}
 
 	// Static Columns(...) swap with same title also updates.
-	tbl.Columns([]ui.ColumnEntry[stage2Row]{
-		ui.TextCol("Value", func(r stage2Row) string { return r.Name }),
+	tbl.Columns([]ui.ColumnEntry[columnSelectionRow]{
+		ui.TextCol("Value", func(r columnSelectionRow) string { return r.Name }),
 	})
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Ada"); !ok {
@@ -133,18 +133,18 @@ func TestStage2TableColumnSwapSameTitleAndFactoryUpdatesCells(t *testing.T) {
 	}
 }
 
-func TestStage2TableMeasureNaturalRowHeightReactiveAndNoLeak(t *testing.T) {
+func TestTableMeasureNaturalRowHeightReactiveAndNoLeak(t *testing.T) {
 	t.Parallel()
-	rows := ggui.State([]stage2Row{
+	rows := ggui.State([]columnSelectionRow{
 		{ID: 1, Name: "Row1", H: 16},
 		{ID: 2, Name: "Row2", H: 16},
 	})
-	tbl := ui.Table(rows, func(r stage2Row) int { return r.ID },
-		ui.Col("Item", func(r ggui.Readable[stage2Row]) ggui.Widget {
-			h := ggui.Map(r, func(x stage2Row) float64 { return x.H })
+	tbl := ui.Table(rows, func(r columnSelectionRow) int { return r.ID },
+		ui.Col("Item", func(r ggui.Readable[columnSelectionRow]) ggui.Widget {
+			h := ggui.Map(r, func(x columnSelectionRow) float64 { return x.H })
 			return widget.EmptyBox().BindHeight(h)
 		}),
-	).RowName(func(r stage2Row) string { return r.Name }).MaxRows(5)
+	).RowName(func(r columnSelectionRow) string { return r.Name }).MaxRows(5)
 
 	p := ggui.NewProbe(tbl, ggui.Sz(300, 400))
 	p.Frame()
@@ -156,7 +156,7 @@ func TestStage2TableMeasureNaturalRowHeightReactiveAndNoLeak(t *testing.T) {
 	baseline := p.LiveComputations()
 
 	// Update row 0 to a taller natural height; ggui.Map inside measureNaturalRowHeight must react.
-	reactive.Set(rows, []stage2Row{
+	reactive.Set(rows, []columnSelectionRow{
 		{ID: 1, Name: "Row1", H: 64},
 		{ID: 2, Name: "Row2", H: 64},
 	})
@@ -171,7 +171,7 @@ func TestStage2TableMeasureNaturalRowHeightReactiveAndNoLeak(t *testing.T) {
 
 	// Repeated updates must not accumulate sample-row computations.
 	for i := range 10 {
-		reactive.Set(rows, []stage2Row{
+		reactive.Set(rows, []columnSelectionRow{
 			{ID: 1, Name: "Row1", H: 20 + float64(i)*4},
 			{ID: 2, Name: "Row2", H: 20 + float64(i)*4},
 		})
@@ -183,17 +183,17 @@ func TestStage2TableMeasureNaturalRowHeightReactiveAndNoLeak(t *testing.T) {
 	p.AssertCleanClose(t)
 }
 
-func TestStage2TableDuplicateKeyRowSelectionMatchesClickedRow(t *testing.T) {
+func TestTableDuplicateKeyRowSelectionMatchesClickedRow(t *testing.T) {
 	t.Parallel()
-	rows := ggui.State([]stage2Row{
+	rows := ggui.State([]columnSelectionRow{
 		{ID: 1, Name: "Alpha"},
 		{ID: 1, Name: "Alpha-dup"},
 		{ID: 2, Name: "Beta"},
 	})
 	sel := ggui.State(map[int]bool{})
-	tbl := ui.Table(rows, func(r stage2Row) int { return r.ID },
-		ui.TextCol("Name", func(r stage2Row) string { return r.Name }),
-	).RowName(func(r stage2Row) string { return r.Name }).BindSelection(sel)
+	tbl := ui.Table(rows, func(r columnSelectionRow) int { return r.ID },
+		ui.TextCol("Name", func(r columnSelectionRow) string { return r.Name }),
+	).RowName(func(r columnSelectionRow) string { return r.Name }).BindSelection(sel)
 
 	p := ggui.NewProbe(tbl, ggui.Sz(320, 200)).ExpectDiagnostics("duplicate-key")
 	defer p.AssertCleanClose(t)
@@ -238,9 +238,9 @@ func TestStage2TableDuplicateKeyRowSelectionMatchesClickedRow(t *testing.T) {
 	}
 }
 
-func TestStage2TableSelectionBindingsDetachConflictingSelection(t *testing.T) {
+func TestTableSelectionBindingsDetachConflictingSelection(t *testing.T) {
 	t.Parallel()
-	rows := ggui.State([]stage2Row{
+	rows := ggui.State([]columnSelectionRow{
 		{ID: 1, Name: "Ada"},
 		{ID: 2, Name: "Grace"},
 		{ID: 3, Name: "Linus"},
@@ -257,9 +257,9 @@ func TestStage2TableSelectionBindingsDetachConflictingSelection(t *testing.T) {
 
 	// 1. BindSelection -> Selected must detach BindSelection and clear its highlight/write path.
 	multi := ggui.State(map[int]bool{1: true})
-	tbl := ui.Table(rows, func(r stage2Row) int { return r.ID },
-		ui.TextCol("Name", func(r stage2Row) string { return r.Name }),
-	).RowName(func(r stage2Row) string { return r.Name }).BindSelection(multi).Selected(2)
+	tbl := ui.Table(rows, func(r columnSelectionRow) int { return r.ID },
+		ui.TextCol("Name", func(r columnSelectionRow) string { return r.Name }),
+	).RowName(func(r columnSelectionRow) string { return r.Name }).BindSelection(multi).Selected(2)
 	p := ggui.NewProbe(tbl, ggui.Sz(300, 200))
 	p.Frame()
 	if got := selectedNames(p); !slices.Equal(got, []string{"Grace"}) {
@@ -278,9 +278,9 @@ func TestStage2TableSelectionBindingsDetachConflictingSelection(t *testing.T) {
 	// 2. BindSelected -> BindSelection must detach BindSelected and clear its highlight/write path.
 	single := ggui.State(1)
 	multi2 := ggui.State(map[int]bool{2: true})
-	tbl2 := ui.Table(rows, func(r stage2Row) int { return r.ID },
-		ui.TextCol("Name", func(r stage2Row) string { return r.Name }),
-	).RowName(func(r stage2Row) string { return r.Name }).BindSelected(single).BindSelection(multi2)
+	tbl2 := ui.Table(rows, func(r columnSelectionRow) int { return r.ID },
+		ui.TextCol("Name", func(r columnSelectionRow) string { return r.Name }),
+	).RowName(func(r columnSelectionRow) string { return r.Name }).BindSelected(single).BindSelection(multi2)
 	p2 := ggui.NewProbe(tbl2, ggui.Sz(300, 200))
 	p2.Frame()
 	if got := selectedNames(p2); !slices.Equal(got, []string{"Grace"}) {
@@ -299,9 +299,9 @@ func TestStage2TableSelectionBindingsDetachConflictingSelection(t *testing.T) {
 	// 3. BindSelection -> BindSelectedRows must detach BindSelection's write path.
 	multi3 := ggui.State(map[int]bool{1: true})
 	readOnly := ggui.State(map[int]bool{2: true})
-	tbl3 := ui.Table(rows, func(r stage2Row) int { return r.ID },
-		ui.TextCol("Name", func(r stage2Row) string { return r.Name }),
-	).RowName(func(r stage2Row) string { return r.Name }).BindSelection(multi3).BindSelectedRows(readOnly)
+	tbl3 := ui.Table(rows, func(r columnSelectionRow) int { return r.ID },
+		ui.TextCol("Name", func(r columnSelectionRow) string { return r.Name }),
+	).RowName(func(r columnSelectionRow) string { return r.Name }).BindSelection(multi3).BindSelectedRows(readOnly)
 	p3 := ggui.NewProbe(tbl3, ggui.Sz(300, 200))
 	p3.Frame()
 	p3.Tap("Linus")
@@ -312,7 +312,7 @@ func TestStage2TableSelectionBindingsDetachConflictingSelection(t *testing.T) {
 	p3.AssertCleanClose(t)
 }
 
-func TestStage2ButtonInvalidOnMountedMarksDirty(t *testing.T) {
+func TestButtonInvalidOnMountedMarksDirty(t *testing.T) {
 	t.Parallel()
 	b := ui.Button("Submit", nil).Outline()
 	p := ggui.NewProbe(b, ggui.Sz(160, 60))
@@ -360,7 +360,7 @@ func TestStage2ButtonInvalidOnMountedMarksDirty(t *testing.T) {
 	b.BindInvalid(nil)
 }
 
-func TestStage2InputGroupRejectsTypedNilAddons(t *testing.T) {
+func TestInputGroupRejectsTypedNilAddons(t *testing.T) {
 	t.Parallel()
 	var nilText *widget.TextWidget
 	cases := []struct {
@@ -395,7 +395,7 @@ func TestStage2InputGroupRejectsTypedNilAddons(t *testing.T) {
 	p.AssertCleanClose(t)
 }
 
-func TestStage2FieldErrorUnifiedSlot(t *testing.T) {
+func TestFieldErrorUnifiedSlot(t *testing.T) {
 	t.Parallel()
 	errs := ggui.State([]string{"Too short", "Missing digit"})
 	single := ggui.State("Single error")
@@ -437,7 +437,7 @@ func TestStage2FieldErrorUnifiedSlot(t *testing.T) {
 	}
 }
 
-func TestStage2UnembeddedInteractiveAndSwitchPublicSurface(t *testing.T) {
+func TestUnembeddedInteractiveAndSwitchPublicSurface(t *testing.T) {
 	t.Parallel()
 	forbiddenMethods := []string{"SetKey", "SetInert", "AutoKey", "Sync", "Hit", "HitReach", "BindInert", "IsInert", "Anchor", "Pointer", "Keyboard", "FocusRing"}
 	types := []reflect.Type{

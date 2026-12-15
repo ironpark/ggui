@@ -10,8 +10,6 @@ import (
 	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
-// --- Helpers for Phase 2 Engine Tests ---
-
 type testRowNode struct {
 	slots []ChildSlot
 	gap   float64

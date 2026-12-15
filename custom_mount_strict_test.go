@@ -9,16 +9,16 @@ import (
 	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
-// TestStage1DirectCustomInOverlayDisposesImmediatelyAndMountBuildEnv verifies:
+// TestDirectCustomInOverlayDisposesImmediatelyAndMountBuildEnv verifies:
 //   - A direct Custom widget mounted inside UI.Present(overlay) belongs to the
 //     overlay's entryOwner and is immediately destroyed when the overlay closes
 //     (cleanup == 1, m.Port().Post(...) == false).
 //   - Mount.Build() threads the custom node's live subtree Env so Effects and
 //     Present overlays created from Mount.Build() inherit subtree Env values.
-func TestStage1DirectCustomInOverlayDisposesImmediatelyAndMountBuildEnv(t *testing.T) {
+func TestDirectCustomInOverlayDisposesImmediatelyAndMountBuildEnv(t *testing.T) {
 	t.Parallel()
 
-	themeTagKey := NewEnvKey[string]("stage1-theme-tag")
+	themeTagKey := NewEnvKey[string]("mount-theme-tag")
 
 	t.Run("DirectCustomInPresentOverlay", func(t *testing.T) {
 		var (
@@ -126,11 +126,11 @@ func TestStage1DirectCustomInOverlayDisposesImmediatelyAndMountBuildEnv(t *testi
 	})
 }
 
-// TestStage1StableSiblingComponentCacheHitPreservesCustomMount verifies that
+// TestStableSiblingComponentCacheHitPreservesCustomMount verifies that
 // inside Stable, when sibling Component 0 hits its layout cache while sibling
 // Component 1 re-measures, sibling 1 NEVER collides with or destroys sibling 0's
 // Custom mount (even inside an unslotted container).
-func TestStage1StableSiblingComponentCacheHitPreservesCustomMount(t *testing.T) {
+func TestStableSiblingComponentCacheHitPreservesCustomMount(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -226,14 +226,14 @@ func (r *dynamicSlotRow) Paint(dst *Canvas, rect Rect) {
 	}
 }
 
-// TestStage1UnvisitedMountSweepAndKeepNonBleed verifies:
+// TestUnvisitedMountSweepAndKeepNonBleed verifies:
 //   - When a parent stops visiting a child slot, EndParentLayout immediately
 //     destroys the unvisited Custom mount (cleanups run, Port rejects posts).
 //   - When sibling 0 disappears and sibling 1 shifts into slot 0, sibling 1
 //     NEVER inherits sibling 0's Mount.Keep state (both for distinct Custom
 //     literals AND for blueprints made by a shared helper closure).
 //   - CustomWidget.Key(k) preserves mount identity and Keep state across shifts.
-func TestStage1UnvisitedMountSweepAndKeepNonBleed(t *testing.T) {
+func TestUnvisitedMountSweepAndKeepNonBleed(t *testing.T) {
 	t.Parallel()
 
 	t.Run("SweepAndKeepNonBleedDistinctBlueprints", func(t *testing.T) {
@@ -355,10 +355,10 @@ func TestStage1UnvisitedMountSweepAndKeepNonBleed(t *testing.T) {
 	})
 }
 
-// TestStage1ZeroBoundsPaintOnlyStillRunsUserEffect verifies that when a 0x0
+// TestZeroBoundsPaintOnlyStillRunsUserEffect verifies that when a 0x0
 // bounds widget's Paint-only signal changes, user Effect callbacks attached to
 // that signal STILL run in both Probe.Frame and Window.frameOn.
-func TestStage1ZeroBoundsPaintOnlyStillRunsUserEffect(t *testing.T) {
+func TestZeroBoundsPaintOnlyStillRunsUserEffect(t *testing.T) {
 	t.Parallel()
 
 	t.Run("Probe", func(t *testing.T) {
@@ -452,12 +452,12 @@ func TestStage1ZeroBoundsPaintOnlyStillRunsUserEffect(t *testing.T) {
 	})
 }
 
-// TestStage1ProbeStrictIncrementalLayoutAndZOrder verifies:
+// TestProbeStrictIncrementalLayoutAndZOrder verifies:
 //   - Probe.Strict() catches a stale incremental-layout bug even on a frame
 //     where p.laidThisFrame == true (root re-laid out, nested cache was stale).
 //   - diffStrictDraws catches z-order inversions on overlapping draws
 //     (red-over-blue vs blue-over-red) while still allowing disjoint reorderings.
-func TestStage1ProbeStrictIncrementalLayoutAndZOrder(t *testing.T) {
+func TestProbeStrictIncrementalLayoutAndZOrder(t *testing.T) {
 	t.Parallel()
 
 	t.Run("CatchesStaleIncrementalLayoutOnLaidFrame", func(t *testing.T) {

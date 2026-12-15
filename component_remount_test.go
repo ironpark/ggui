@@ -9,8 +9,8 @@ import (
 func TestRoleOfInThreadsProvideEnvToComponentSetup(t *testing.T) {
 	t.Parallel()
 
-	k1 := NewEnvKey[int]("stage1-k1")
-	k2 := NewEnvKey[string]("stage1-k2")
+	k1 := NewEnvKey[int]("component-int")
+	k2 := NewEnvKey[string]("component-string")
 	role := NewRole[string]()
 
 	var got1 int

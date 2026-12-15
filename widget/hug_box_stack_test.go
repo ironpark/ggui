@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 )
 
-func TestPhase2HugAndAlignBehavior(t *testing.T) {
+func TestHugAndAlignBehavior(t *testing.T) {
 	t.Parallel()
 
 	t.Run("Column Center header does not crush body", func(t *testing.T) {
@@ -101,7 +101,7 @@ func TestPhase2HugAndAlignBehavior(t *testing.T) {
 	})
 }
 
-func TestPhase2NilAndTypedNilChildPanics(t *testing.T) {
+func TestNilAndTypedNilChildPanics(t *testing.T) {
 	t.Parallel()
 
 	ok := EmptyBox()
@@ -199,7 +199,7 @@ func TestPhase2NilAndTypedNilChildPanics(t *testing.T) {
 	assertPanics(t, "Text.BindColor(typedNil)", func() { Text("hi").BindColor(nilColorSrc) })
 }
 
-func TestPhase2BoxBorderInsetOutlineLimitsAndZeroLength(t *testing.T) {
+func TestBoxBorderInsetOutlineLimitsAndZeroLength(t *testing.T) {
 	t.Parallel()
 
 	t.Run("Border reserves border-box inset and shifts child and baseline", func(t *testing.T) {
@@ -313,7 +313,7 @@ func TestPhase2BoxBorderInsetOutlineLimitsAndZeroLength(t *testing.T) {
 	})
 }
 
-func TestPhase2PaintChannelZeroLayoutsAndPartialDamage(t *testing.T) {
+func TestPaintChannelZeroLayoutsAndPartialDamage(t *testing.T) {
 	t.Parallel()
 
 	fillSig := ggui.State[color.Color](color.NRGBA{R: 255, G: 0, B: 0, A: 255})
@@ -402,7 +402,7 @@ func TestPhase2PaintChannelZeroLayoutsAndPartialDamage(t *testing.T) {
 	}
 }
 
-func TestPhase2StackOverAndUnderOrderAndInsets(t *testing.T) {
+func TestStackOverAndUnderOrderAndInsets(t *testing.T) {
 	t.Parallel()
 
 	var order []string
@@ -447,7 +447,7 @@ func TestPhase2StackOverAndUnderOrderAndInsets(t *testing.T) {
 	}
 }
 
-func TestPhase2FlowRoleProxyPassThroughAndMisplacedPanic(t *testing.T) {
+func TestFlowRoleProxyPassThroughAndMisplacedPanic(t *testing.T) {
 	t.Parallel()
 
 	// Compile-time assertions on FlexItem value type.

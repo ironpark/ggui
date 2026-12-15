@@ -22,7 +22,7 @@ func catchOffThreadPanic(fn func()) any {
 	return <-ch
 }
 
-func TestStage31TurnTokenCrossGoroutinePanicsWhileOuterStillRunning(t *testing.T) {
+func TestTurnTokenCrossGoroutinePanicsWhileOuterStillRunning(t *testing.T) {
 	t.Parallel()
 
 	s := State(0)
@@ -71,11 +71,11 @@ func TestStage31TurnTokenCrossGoroutinePanicsWhileOuterStillRunning(t *testing.T
 
 	// 4. Mount / Layout / Paint capabilities while still running inside a Probe frame.
 	var mountPanic, layoutPanic, paintPanic any
-	node := Custom(func(m *Mount) *stage31Node {
+	node := Custom(func(m *Mount) *turnScopeNode {
 		mountPanic = catchOffThreadPanic(func() {
 			_ = m.Port()
 		})
-		return &stage31Node{
+		return &turnScopeNode{
 			onLayout: func(lc *Layout) {
 				layoutPanic = catchOffThreadPanic(func() {
 					_ = lc.Env()
@@ -103,14 +103,14 @@ func TestStage31TurnTokenCrossGoroutinePanicsWhileOuterStillRunning(t *testing.T
 	}
 }
 
-type stage31Node struct {
+type turnScopeNode struct {
 	onLayout func(*Layout)
 	onPaint  func(*Paint)
 	seenLCSc *reactive.Scope
 	seenPCSc *reactive.Scope
 }
 
-func (n *stage31Node) Layout(lc *Layout, c Constraints) Size {
+func (n *turnScopeNode) Layout(lc *Layout, c Constraints) Size {
 	n.seenLCSc = lc.sc
 	if n.onLayout != nil {
 		n.onLayout(lc)
@@ -119,14 +119,14 @@ func (n *stage31Node) Layout(lc *Layout, c Constraints) Size {
 	return c.Constrain(Sz(20, 20))
 }
 
-func (n *stage31Node) Paint(pc *Paint) {
+func (n *turnScopeNode) Paint(pc *Paint) {
 	n.seenPCSc = pc.sc
 	if n.onPaint != nil {
 		n.onPaint(pc)
 	}
 }
 
-func TestStage31ExplicitScopeThreadedThroughContexts(t *testing.T) {
+func TestExplicitScopeThreadedThroughContexts(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -134,7 +134,7 @@ func TestStage31ExplicitScopeThreadedThroughContexts(t *testing.T) {
 		readSc  *reactive.Scope
 		uiSc    *reactive.Scope
 		mountSc *reactive.Scope
-		node    *stage31Node
+		node    *turnScopeNode
 	)
 	val := State(1)
 	comp := Component(func(b Build) Widget {
@@ -148,9 +148,9 @@ func TestStage31ExplicitScopeThreadedThroughContexts(t *testing.T) {
 			uiSc = u.sc
 			return nil
 		})
-		return Custom(func(m *Mount) *stage31Node {
+		return Custom(func(m *Mount) *turnScopeNode {
 			mountSc = m.sc
-			node = &stage31Node{}
+			node = &turnScopeNode{}
 			return node
 		})
 	})
@@ -183,7 +183,7 @@ func TestStage31ExplicitScopeThreadedThroughContexts(t *testing.T) {
 	}
 }
 
-func TestStage31ProbesLeaveZeroActiveScopes(t *testing.T) {
+func TestProbesLeaveZeroActiveScopes(t *testing.T) {
 	// Not t.Parallel: verifies closed Probes on short-lived goroutines add zero
 	// permanent entries to the active scope table.
 	before := reactive.ActiveScopeCount()
@@ -213,7 +213,7 @@ func TestStage31ProbesLeaveZeroActiveScopes(t *testing.T) {
 	}
 }
 
-func TestStage31ZeroGoidAndUnexportedAmbientEnvContract(t *testing.T) {
+func TestZeroGoidAndUnexportedAmbientEnvContract(t *testing.T) {
 	t.Parallel()
 
 	// 1. internal/reactive/goid must not exist.

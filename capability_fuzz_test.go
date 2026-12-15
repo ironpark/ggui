@@ -8,10 +8,10 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-func FuzzD1CapabilityLifecycle(f *testing.F) {
+func FuzzCapabilityLifecycle(f *testing.F) {
 	f.Add([]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 7, 6, 5, 4})
 	f.Add([]byte{8, 6, 4, 7, 2, 5, 7, 4, 6, 9, 10})
-	tag := ggui.NewEnvKey[int]("fuzz-d1-tag")
+	tag := ggui.NewEnvKey[int]("capability-offset")
 	f.Fuzz(func(t *testing.T, ops []byte) {
 		visible, open := ggui.State(true), ggui.State(false)
 		key, n := ggui.State(0), ggui.State(0)

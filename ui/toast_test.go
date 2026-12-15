@@ -120,7 +120,7 @@ func TestToastLifecycleAndNonmodalActions(t *testing.T) {
 	}
 }
 
-func TestStage24ToastVariableHeightNonOverlap(t *testing.T) {
+func TestToastVariableHeightNonOverlap(t *testing.T) {
 	t.Parallel()
 	p := ggui.NewProbe(widget.EmptyBox().Size(600, 600), ggui.Sz(600, 600))
 	defer p.Close()
@@ -150,7 +150,7 @@ func TestStage24ToastVariableHeightNonOverlap(t *testing.T) {
 	}
 }
 
-func TestStage24ToastSevenToastStackingNeverCollides(t *testing.T) {
+func TestToastSevenToastStackingNeverCollides(t *testing.T) {
 	t.Parallel()
 	// 1. Tall viewport: all 7 toasts visible and non-overlapping.
 	pTall := ggui.NewProbe(widget.EmptyBox().Size(600, 900), ggui.Sz(600, 900))
@@ -219,7 +219,7 @@ func TestStage24ToastSevenToastStackingNeverCollides(t *testing.T) {
 	}
 }
 
-func TestStage24ToastCountdownDrawsProgressBarAndExpires(t *testing.T) {
+func TestToastCountdownDrawsProgressBarAndExpires(t *testing.T) {
 	t.Parallel()
 	// Verify Countdown paints a bottom progress bar that shrinks with FrameClock
 	// time and expires cleanly on schedule.

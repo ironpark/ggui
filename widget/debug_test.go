@@ -31,7 +31,7 @@ func TestDebugReportsMisplacedFlexAndUnboundedScroll(t *testing.T) {
 		t.Fatalf("valid flex/scroll layout logged unexpected diagnostics:\n%s", out.String())
 	}
 
-	// Misplaced Flex inside Box panics immediately in Phase 2.
+	// Misplaced Flex inside Box panics immediately.
 	func() {
 		defer func() {
 			r := recover()

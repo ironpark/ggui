@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui/ui/chat"
 )
 
-func TestPhase4QuestionnaireFluentSettersAndNilChecks(t *testing.T) {
+func TestQuestionnaireFluentSettersAndNilChecks(t *testing.T) {
 	t.Parallel()
 
 	// Entry builders create clean values without mutating originals.
@@ -99,7 +99,7 @@ func TestPhase4QuestionnaireFluentSettersAndNilChecks(t *testing.T) {
 	})
 }
 
-func TestPhase4TraceConstructionTimeValidation(t *testing.T) {
+func TestTraceConstructionTimeValidation(t *testing.T) {
 	t.Parallel()
 
 	// Invalid step IDs must panic immediately at construction time — NOT deferred to Layout!

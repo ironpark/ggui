@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-func TestPhase3UIOverlaysAreNotWidgets(t *testing.T) {
+func TestUIOverlaysAreNotWidgets(t *testing.T) {
 	t.Parallel()
 
 	widgetType := reflect.TypeFor[ggui.Widget]()
@@ -42,7 +42,7 @@ func TestPhase3UIOverlaysAreNotWidgets(t *testing.T) {
 	}
 }
 
-func TestPhase3ToastShowFrameClockExpirationWithoutIntermediateRepaints(t *testing.T) {
+func TestToastShowFrameClockExpirationWithoutIntermediateRepaints(t *testing.T) {
 	t.Parallel()
 
 	taps := 0
@@ -97,7 +97,7 @@ func TestPhase3ToastShowFrameClockExpirationWithoutIntermediateRepaints(t *testi
 	}
 }
 
-func TestPhase3ModalAlertSheetDrawerOverlays(t *testing.T) {
+func TestModalAlertSheetDrawerOverlays(t *testing.T) {
 	t.Parallel()
 
 	modalOpen := ggui.State(false)
@@ -180,7 +180,7 @@ func TestPhase3ModalAlertSheetDrawerOverlays(t *testing.T) {
 	}
 }
 
-func TestPhase3TooltipPreservesHoverStateAcrossTriggerRectShift(t *testing.T) {
+func TestTooltipPreservesHoverStateAcrossTriggerRectShift(t *testing.T) {
 	t.Parallel()
 
 	offsetY := ggui.State(0.0)
@@ -213,7 +213,7 @@ func TestPhase3TooltipPreservesHoverStateAcrossTriggerRectShift(t *testing.T) {
 	}
 }
 
-func TestPhase3HoverCardPreservesOpenStateAcrossTriggerRectShift(t *testing.T) {
+func TestHoverCardPreservesOpenStateAcrossTriggerRectShift(t *testing.T) {
 	t.Parallel()
 
 	offsetY := ggui.State(0.0)
@@ -242,7 +242,7 @@ func TestPhase3HoverCardPreservesOpenStateAcrossTriggerRectShift(t *testing.T) {
 	}
 }
 
-func TestPhase3PopoverPreservesOpenStateAcrossTriggerRectShift(t *testing.T) {
+func TestPopoverPreservesOpenStateAcrossTriggerRectShift(t *testing.T) {
 	t.Parallel()
 
 	offsetY := ggui.State(0.0)

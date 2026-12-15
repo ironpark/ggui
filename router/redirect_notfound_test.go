@@ -28,7 +28,7 @@ func envProbeWidget(dst **router.Router, found *bool) ggui.Widget {
 	)
 }
 
-func TestPhase4EnvProvideAndAutomaticViewProvision(t *testing.T) {
+func TestEnvProvideAndAutomaticViewProvision(t *testing.T) {
 	t.Parallel()
 
 	// Empty Env has no Router.
@@ -95,7 +95,7 @@ func TestPhase4EnvProvideAndAutomaticViewProvision(t *testing.T) {
 	}
 }
 
-func TestPhase4ActiveExactAndActivePrefix(t *testing.T) {
+func TestActiveExactAndActivePrefix(t *testing.T) {
 	t.Parallel()
 
 	r := router.New(
@@ -156,7 +156,7 @@ func TestPhase4ActiveExactAndActivePrefix(t *testing.T) {
 	check("/projects2", false, true, false, false, false)
 }
 
-func TestPhase4LocationSourceAndQuerySource(t *testing.T) {
+func TestLocationSourceAndQuerySource(t *testing.T) {
 	t.Parallel()
 
 	var ctx *router.Context
@@ -228,7 +228,7 @@ func TestPhase4LocationSourceAndQuerySource(t *testing.T) {
 	}
 }
 
-func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
+func TestParamRedirectQueryPreservationAndLoop(t *testing.T) {
 	t.Parallel()
 
 	var gotOrg, gotID, gotRest string
@@ -335,7 +335,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 	}
 }
 
-func TestPhase4ImmutableRouteTableReuseConcurrent(t *testing.T) {
+func TestImmutableRouteTableReuseConcurrent(t *testing.T) {
 	t.Parallel()
 
 	homeRoute := router.Page("/", textPage("home"))
@@ -427,7 +427,7 @@ func TestPhase4ImmutableRouteTableReuseConcurrent(t *testing.T) {
 	}
 }
 
-func TestPhase4PerLayoutNodeNotFound(t *testing.T) {
+func TestPerLayoutNodeNotFound(t *testing.T) {
 	t.Parallel()
 
 	var appMounts, projMounts, settingsMounts int
@@ -527,7 +527,7 @@ func TestPhase4PerLayoutNodeNotFound(t *testing.T) {
 	}
 }
 
-func TestPhase4CrossPlatformHistoryConstructors(t *testing.T) {
+func TestCrossPlatformHistoryConstructors(t *testing.T) {
 	t.Parallel()
 
 	histories := []struct {
@@ -583,7 +583,7 @@ func TestPhase4CrossPlatformHistoryConstructors(t *testing.T) {
 	}()
 }
 
-func TestStage23RedirectCompileValidationRegressions(t *testing.T) {
+func TestRedirectCompileValidationRegressions(t *testing.T) {
 	t.Parallel()
 
 	// (a) Static-target :param Redirect must not panic at compile time.
@@ -732,7 +732,7 @@ func TestStage23RedirectCompileValidationRegressions(t *testing.T) {
 	})
 }
 
-func TestStage23PathlessNestedLayoutNotFound(t *testing.T) {
+func TestPathlessNestedLayoutNotFound(t *testing.T) {
 	t.Parallel()
 
 	// Nested pathless layouts can each declare their own NotFound without colliding.

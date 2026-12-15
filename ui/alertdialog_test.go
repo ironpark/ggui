@@ -41,7 +41,7 @@ func TestAlertDialogPreservesButtonFocusAcrossPageRebuilds(t *testing.T) {
 	}
 }
 
-func TestStage24AlertDialogEscCancelConfirmAndNoMidLayoutMutation(t *testing.T) {
+func TestAlertDialogEscCancelConfirmAndNoMidLayoutMutation(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(true)
 	var confirms, cancels, dismisses int

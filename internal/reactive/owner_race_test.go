@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestStage1ComputationDisposedAtomicRace(t *testing.T) {
+func TestComputationDisposedAtomicRace(t *testing.T) {
 	t.Parallel()
 
 	for iter := 0; iter < 50; iter++ {
@@ -47,7 +47,7 @@ func TestStage1ComputationDisposedAtomicRace(t *testing.T) {
 	}
 }
 
-func TestStage1OnCleanupTicketCompactionOrderAndRace(t *testing.T) {
+func TestOnCleanupTicketCompactionOrderAndRace(t *testing.T) {
 	t.Parallel()
 
 	// Panics outside an owner.

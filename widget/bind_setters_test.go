@@ -21,7 +21,7 @@ func assertBindPanics(t *testing.T, label string, fn func()) {
 	fn()
 }
 
-func TestPhase3BindNilPanics(t *testing.T) {
+func TestBindNilPanics(t *testing.T) {
 	t.Parallel()
 	var nilFloatSrc *ggui.StateValue[float64]
 	var nilInsetsSrc *ggui.StateValue[ggui.EdgeInsets]
@@ -36,7 +36,7 @@ func TestPhase3BindNilPanics(t *testing.T) {
 	assertBindPanics(t, "AnimatedBox.BindBorderWidth(typedNil)", func() { AnimatedBox().BindBorderWidth(nilFloatSrc) })
 }
 
-func TestPhase3WidgetStructSizeLimits(t *testing.T) {
+func TestWidgetStructSizeLimits(t *testing.T) {
 	t.Parallel()
 	if got := unsafe.Sizeof(BoxWidget{}); got > 288 {
 		t.Fatalf("BoxWidget size = %d bytes, want <= 288", got)
@@ -46,7 +46,7 @@ func TestPhase3WidgetStructSizeLimits(t *testing.T) {
 	}
 }
 
-func TestPhase3BoxBindBorderWidth(t *testing.T) {
+func TestBoxBindBorderWidth(t *testing.T) {
 	t.Parallel()
 
 	bwSig := ggui.State(2.0)
@@ -111,7 +111,7 @@ func TestPhase3BoxBindBorderWidth(t *testing.T) {
 	}
 }
 
-func TestPhase3BoxBindPadding(t *testing.T) {
+func TestBoxBindPadding(t *testing.T) {
 	t.Parallel()
 
 	padSig := ggui.State(ggui.Insets(6))
@@ -166,7 +166,7 @@ func TestPhase3BoxBindPadding(t *testing.T) {
 	}
 }
 
-func TestPhase3TextBindSize(t *testing.T) {
+func TestTextBindSize(t *testing.T) {
 	t.Parallel()
 
 	sizeSig := ggui.State(12.0)
@@ -217,7 +217,7 @@ func TestPhase3TextBindSize(t *testing.T) {
 	}
 }
 
-func TestPhase3AnimatedBoxBorderWidth(t *testing.T) {
+func TestAnimatedBoxBorderWidth(t *testing.T) {
 	t.Parallel()
 
 	t.Run("smooth interpolation preserves BindBorderColor and border-box inset", func(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/ui/theme"
 )
 
-func TestPhase4CartesianAndRadialAreDistinctTypes(t *testing.T) {
+func TestCartesianAndRadialAreDistinctTypes(t *testing.T) {
 	t.Parallel()
 
 	data := chartTestData()
@@ -94,7 +94,7 @@ func TestPhase4CartesianAndRadialAreDistinctTypes(t *testing.T) {
 	}
 }
 
-func TestPhase4ZeroBasedColorIndex(t *testing.T) {
+func TestZeroBasedColorIndex(t *testing.T) {
 	t.Parallel()
 
 	th := theme.Default()
@@ -223,7 +223,7 @@ func TestPhase4ZeroBasedColorIndex(t *testing.T) {
 	}
 }
 
-func TestPhase4AngleDegAndRadStartAngle(t *testing.T) {
+func TestAngleDegAndRadStartAngle(t *testing.T) {
 	t.Parallel()
 
 	data := []Datum{
@@ -277,7 +277,7 @@ func TestPhase4AngleDegAndRadStartAngle(t *testing.T) {
 	}
 }
 
-func TestPhase4BindDataReactiveWithoutRebuildOrReplay(t *testing.T) {
+func TestBindDataReactiveWithoutRebuildOrReplay(t *testing.T) {
 	t.Parallel()
 
 	initial := []Datum{
@@ -371,7 +371,7 @@ func TestPhase4BindDataReactiveWithoutRebuildOrReplay(t *testing.T) {
 	})
 }
 
-func TestPhase4BindDataPanicsOnNilAndTypedNil(t *testing.T) {
+func TestBindDataPanicsOnNilAndTypedNil(t *testing.T) {
 	t.Parallel()
 
 	var typedNil *ggui.StateValue[[]Datum]

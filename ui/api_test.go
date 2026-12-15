@@ -650,11 +650,11 @@ func assertPanicsAPI(t *testing.T, name string, fn func()) {
 	fn()
 }
 
-// TestPhase4EntryTypesAreNotWidgets verifies U-1 / D6: none of the Entry
+// TestEntryTypesAreNotWidgets verifies that none of the Entry
 // description types or MenuEntry constructors implement ggui.Widget (neither
 // value nor pointer), and no exported *Entry struct across ui/, ui/chart/,
 // and ui/chat/ declares Layout or Paint.
-func TestPhase4EntryTypesAreNotWidgets(t *testing.T) {
+func TestEntryTypesAreNotWidgets(t *testing.T) {
 	t.Parallel()
 	widgetIface := reflect.TypeFor[ggui.Widget]()
 	menuEntryIface := reflect.TypeFor[ui.MenuEntry]()
@@ -752,8 +752,8 @@ func TestPhase4EntryTypesAreNotWidgets(t *testing.T) {
 	}
 }
 
-// TestAutoDiscoverNoExportedWidgetEmbedsInteractiveOrWidget scans ui/,
-// ui/chart/, ui/chat/, and widget/ via go/parser and verifies U-4:
+// TestAutoDiscoverWidgetAndEntryAPIs scans ui/,
+// ui/chart/, ui/chat/, and widget/ via go/parser and checks these rules.
 //  1. Zero exported *Widget structs anonymously embed ggui.Interactive or
 //     another *Widget struct (directly or transitively via unexported helpers).
 //  2. Zero exported *Widget structs expose leaked ggui.Interactive methods.
@@ -924,9 +924,9 @@ func TestAutoDiscoverWidgetAndEntryAPIs(t *testing.T) {
 	}
 }
 
-// TestPhase4FluentSettersReturnConcreteReceiver verifies U-4 via reflection on
+// TestFluentSettersReturnConcreteReceiver uses reflection to check
 // concrete *Widget, ...Entry, and ...Overlay types.
-func TestPhase4FluentSettersReturnConcreteReceiver(t *testing.T) {
+func TestFluentSettersReturnConcreteReceiver(t *testing.T) {
 	t.Parallel()
 	widgetIface := reflect.TypeFor[ggui.Widget]()
 	allowedNonSelf := map[string]bool{
@@ -1007,11 +1007,11 @@ func TestPhase4FluentSettersReturnConcreteReceiver(t *testing.T) {
 	}
 }
 
-// TestPhase4InputControlsImplementInvalidAndBindInvalid verifies U-3: all 11
+// TestInputControlsImplementInvalidAndBindInvalid verifies that all
 // input controls implement Invalid(bool) and BindInvalid(Readable[bool])
 // (accepting Source[bool]) returning their exact concrete receiver type, and
 // BindInvalid panics immediately on nil and typed-nil sources.
-func TestPhase4InputControlsImplementInvalidAndBindInvalid(t *testing.T) {
+func TestInputControlsImplementInvalidAndBindInvalid(t *testing.T) {
 	t.Parallel()
 	boolType := reflect.TypeFor[bool]()
 	sourceBoolType := reflect.TypeFor[ggui.Source[bool]]()
@@ -1112,9 +1112,9 @@ func TestPhase4InputControlsImplementInvalidAndBindInvalid(t *testing.T) {
 	}
 }
 
-// TestPhase4ConstructorsPanicOnNilAndTypedNil verifies U-3: all control
+// TestConstructorsPanicOnNilAndTypedNil verifies that all control
 // constructors panic immediately on nil or typed-nil bindings/sources.
-func TestPhase4ConstructorsPanicOnNilAndTypedNil(t *testing.T) {
+func TestConstructorsPanicOnNilAndTypedNil(t *testing.T) {
 	t.Parallel()
 	var (
 		nilStr      *ggui.StateValue[string]
@@ -1210,11 +1210,11 @@ func TestPhase4ConstructorsPanicOnNilAndTypedNil(t *testing.T) {
 	}
 }
 
-// TestPhase4TypeSeparationAndInputGroupSafety verifies U-2 and U-5:
+// TestTypeSeparationAndInputGroupSafety checks these API boundaries.
 // - *TextFieldWidget does not implement ui.GroupInput (rejected at compile time)
 // - DrawerOverlay != SheetOverlay with disjoint mode-specific setters and neither implementing ggui.Widget
 // - DateRangePickerWidget != DatePickerWidget with disjoint mode-specific setters
-func TestPhase4TypeSeparationAndInputGroupSafety(t *testing.T) {
+func TestTypeSeparationAndInputGroupSafety(t *testing.T) {
 	t.Parallel()
 	groupInputIface := reflect.TypeFor[ui.GroupInput]()
 	if reflect.TypeFor[*ui.TextFieldWidget]().Implements(groupInputIface) {
@@ -1272,9 +1272,7 @@ func TestPhase4TypeSeparationAndInputGroupSafety(t *testing.T) {
 	}
 }
 
-// TestPhase4MenuEntriesComboboxClearToFieldUnifiedErrorAndTable exercises the
-// new Phase 4 Step 4 runtime behaviors.
-func TestPhase4MenuEntriesComboboxClearToFieldUnifiedErrorAndTable(t *testing.T) {
+func TestMenuEntriesComboboxClearToFieldUnifiedErrorAndTable(t *testing.T) {
 	t.Parallel()
 
 	t.Run("MenuEntries", func(t *testing.T) {

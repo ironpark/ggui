@@ -9,11 +9,11 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 )
 
-func TestPhase3NewEnvKeyComparableAndFunc(t *testing.T) {
+func TestNewEnvKeyComparableAndFunc(t *testing.T) {
 	t.Parallel()
 
 	// Comparable keys use NewEnvKey[T comparable] and preserve revisions on equal writes.
-	kInt := NewEnvKey[int]("phase3-int")
+	kInt := NewEnvKey[int]("env-int")
 	base := Env{}.With(kInt, 42)
 	if same := base.With(kInt, 42); same.rev != base.rev {
 		t.Fatalf("comparable EnvKey changed revision on equal value: %d -> %d", base.rev, same.rev)
@@ -24,7 +24,7 @@ func TestPhase3NewEnvKeyComparableAndFunc(t *testing.T) {
 
 	// Non-comparable types use NewEnvKeyFunc with custom equality and preserve revisions.
 	type sliceBox struct{ items []string }
-	kBox := NewEnvKeyFunc("phase3-slice-box", func(a, b sliceBox) bool {
+	kBox := NewEnvKeyFunc("env-slice-box", func(a, b sliceBox) bool {
 		return slices.Equal(a.items, b.items)
 	})
 	e1 := base.With(kBox, sliceBox{items: []string{"a", "b"}})
@@ -41,7 +41,7 @@ func TestPhase3NewEnvKeyComparableAndFunc(t *testing.T) {
 	}
 }
 
-func TestPhase3InertCumulativeVsDisabledOverridable(t *testing.T) {
+func TestInertCumulativeVsDisabledOverridable(t *testing.T) {
 	t.Parallel()
 
 	// InertKey is cumulative OR: once true in an ancestor, a descendant cannot clear it.
@@ -103,7 +103,7 @@ func TestPhase3InertCumulativeVsDisabledOverridable(t *testing.T) {
 	}
 }
 
-func TestPhase3ThreeStateTextStyleItalic(t *testing.T) {
+func TestThreeStateTextStyleItalic(t *testing.T) {
 	t.Parallel()
 
 	upright, italic := wrapFont(builtinFont().f), wrapFont(builtinFont().f)
@@ -135,7 +135,7 @@ func TestPhase3ThreeStateTextStyleItalic(t *testing.T) {
 	}
 }
 
-func TestPhase3LookupWindow(t *testing.T) {
+func TestLookupWindow(t *testing.T) {
 	t.Parallel()
 
 	// Bare Env has no window.
@@ -183,7 +183,7 @@ func TestPhase3LookupWindow(t *testing.T) {
 	}
 }
 
-func TestPhase3ReducedMotionAutoWiringProbeAndApp(t *testing.T) {
+func TestReducedMotionAutoWiringProbeAndApp(t *testing.T) {
 	t.Run("probe_auto_wires_and_explicit_wins", func(t *testing.T) {
 		t.Parallel()
 		var gotRoot, gotOverride bool
@@ -260,7 +260,7 @@ func TestPhase3ReducedMotionAutoWiringProbeAndApp(t *testing.T) {
 	})
 }
 
-func TestPhase3AnimationsSnapUnderReducedMotionAndExposeReactiveSources(t *testing.T) {
+func TestAnimationsSnapUnderReducedMotionAndExposeReactiveSources(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -363,7 +363,7 @@ func TestPhase3AnimationsSnapUnderReducedMotionAndExposeReactiveSources(t *testi
 	}
 }
 
-func TestPhase3InvokeMenuItemCrossPlatformEditRouting(t *testing.T) {
+func TestInvokeMenuItemCrossPlatformEditRouting(t *testing.T) {
 	t.Parallel()
 
 	value := State("hello")

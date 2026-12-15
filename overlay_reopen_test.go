@@ -8,7 +8,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 )
 
-func TestStage24OverlaySynchronousCloseDuringBuild(t *testing.T) {
+func TestOverlaySynchronousCloseDuringBuild(t *testing.T) {
 	t.Parallel()
 
 	// 1. UI.Present with synchronous close() inside spec.Build(close).
@@ -90,7 +90,7 @@ func TestStage24OverlaySynchronousCloseDuringBuild(t *testing.T) {
 	p2.AssertCleanClose(t)
 }
 
-func TestStage24PresentReopenWithReactiveViewBody(t *testing.T) {
+func TestPresentReopenWithReactiveViewBody(t *testing.T) {
 	t.Parallel()
 
 	open := State(false)
@@ -170,7 +170,7 @@ func TestStage24PresentReopenWithReactiveViewBody(t *testing.T) {
 	p.AssertCleanClose(t)
 }
 
-func TestStage24MinimizedAndHiddenWindowExpiresTimedOverlay(t *testing.T) {
+func TestMinimizedAndHiddenWindowExpiresTimedOverlay(t *testing.T) {
 	for _, mode := range []string{"minimized", "hidden"} {
 		t.Run(mode, func(t *testing.T) {
 			p := NewWindowProbe(func() Widget { return sized(100, 100) }, Sz(200, 200))

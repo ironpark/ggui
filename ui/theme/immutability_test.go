@@ -15,10 +15,10 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-// TestPhase3NoInitSideEffect verifies that importing ui/theme does not mutate
+// TestNoInitSideEffect verifies that importing ui/theme does not mutate
 // ggui.UseEnv() or ggui.CurrentEnv() via a package init() side effect, while
 // theme.Of and ui text helpers still fall back cleanly.
-func TestPhase3NoInitSideEffect(t *testing.T) {
+func TestNoInitSideEffect(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("spawns clean go run process")
@@ -73,7 +73,7 @@ func main() {
 	}
 }
 
-func TestPhase3DeriveImmutabilityAndEqual(t *testing.T) {
+func TestDeriveImmutabilityAndEqual(t *testing.T) {
 	t.Parallel()
 	brand := color.NRGBA{0x25, 0x63, 0xeb, 0xff}
 	base := theme.Default()
@@ -132,7 +132,7 @@ func TestPhase3DeriveImmutabilityAndEqual(t *testing.T) {
 	}
 }
 
-func TestPhase3ZeroRadiusPreservedAcrossNewDeriveOverrideAndResolve(t *testing.T) {
+func TestZeroRadiusPreservedAcrossNewDeriveOverrideAndResolve(t *testing.T) {
 	t.Parallel()
 	// 1. New with explicit RadiusLg = Px(0) preserves 0px while other radii keep defaults.
 	fromNew := theme.New(theme.Tokens{
@@ -200,7 +200,7 @@ func TestPhase3ZeroRadiusPreservedAcrossNewDeriveOverrideAndResolve(t *testing.T
 	}
 }
 
-func TestPhase3ResolveIdempotence(t *testing.T) {
+func TestResolveIdempotence(t *testing.T) {
 	t.Parallel()
 	cases := []*theme.Theme{
 		theme.Default(),
@@ -232,7 +232,7 @@ func TestPhase3ResolveIdempotence(t *testing.T) {
 	}
 }
 
-func TestPhase3MenuDoesNotExposeSharedMutableGlobalCache(t *testing.T) {
+func TestMenuDoesNotExposeSharedMutableGlobalCache(t *testing.T) {
 	t.Parallel()
 	c := theme.Config{Preset: theme.Preset{Accent: theme.AccentBlue}, MenuColor: theme.MenuColorInverted}
 	a := c.Light()
@@ -253,7 +253,7 @@ func TestPhase3MenuDoesNotExposeSharedMutableGlobalCache(t *testing.T) {
 	}
 }
 
-func TestPhase3ProvideReactiveWithoutRebuildingChild(t *testing.T) {
+func TestProvideReactiveWithoutRebuildingChild(t *testing.T) {
 	t.Parallel()
 	themeSig := ggui.State(theme.Default())
 	builds := 0
@@ -305,7 +305,7 @@ func TestPhase3ProvideReactiveWithoutRebuildingChild(t *testing.T) {
 	}
 }
 
-func TestPhase3ReactiveOverrideTracksSignalsInsideCallback(t *testing.T) {
+func TestReactiveOverrideTracksSignalsInsideCallback(t *testing.T) {
 	t.Parallel()
 	accent := ggui.State[color.Color](color.NRGBA{0x25, 0x63, 0xeb, 0xff})
 	sharp := ggui.State(false)
@@ -377,7 +377,7 @@ func TestPhase3ReactiveOverrideTracksSignalsInsideCallback(t *testing.T) {
 	}
 }
 
-func TestT1OfReturnsUnaddressableValueCompileContract(t *testing.T) {
+func TestOfReturnsUnaddressableValueCompileContract(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("spawns go build subprocesses")
@@ -462,7 +462,7 @@ func main() {
 	}
 }
 
-func TestT1MutatingLocalOfCopyDoesNotAffectEnvOrSiblingWindows(t *testing.T) {
+func TestMutatingLocalOfCopyDoesNotAffectEnvOrSiblingWindows(t *testing.T) {
 	t.Parallel()
 	// 1. Mutating a local copy from the zero Env must not corrupt the default singleton.
 	origDefault := theme.Of(ggui.Env{}).Primary
@@ -515,7 +515,7 @@ func TestT1MutatingLocalOfCopyDoesNotAffectEnvOrSiblingWindows(t *testing.T) {
 	}
 }
 
-func TestT1MutatingThemeAfterProvideConstDoesNotAffectChild(t *testing.T) {
+func TestMutatingThemeAfterProvideConstDoesNotAffectChild(t *testing.T) {
 	t.Parallel()
 	th := theme.Default()
 	origPrimary := th.Primary
@@ -547,7 +547,7 @@ func TestT1MutatingThemeAfterProvideConstDoesNotAffectChild(t *testing.T) {
 	}
 }
 
-func TestT1EqualDetectsClonedAndMutatedFields(t *testing.T) {
+func TestEqualDetectsClonedAndMutatedFields(t *testing.T) {
 	t.Parallel()
 	a := theme.Default()
 	b := a.Clone()
