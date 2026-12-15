@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -265,6 +266,7 @@ func FuzzMountedSettersAndDamage(f *testing.F) {
 	f.Add([]byte{1, 1, 1, 2, 2, 3, 0, 4, 1, 2})
 	f.Add([]byte{3, 4, 0, 1, 2, 3, 4, 0, 1, 2})
 
+	f.Add([]byte{7, 5, 6, 8, 0, 1, 7, 7, 5, 7})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) < 2 {
 			return
@@ -279,6 +281,27 @@ func FuzzMountedSettersAndDamage(f *testing.F) {
 		textColSig := ggui.State[color.Color](palette[1])
 		radiusSig := ggui.State(4.0)
 		widthSig := ggui.State(80.0)
+		pad := ggui.State(ggui.Insets(8))
+		progress := ggui.State(0.25)
+		translated := ggui.State[color.Color](palette[1])
+		dx, dy := float64(int8(data[0]))/2, float64(int8(data[1]))/3
+		open := ggui.State(false)
+		mounts, cleanups, expected := 0, 0, 0
+		content := ggui.Custom(func(m *ggui.Mount) *widthProbeNode {
+			mounts++
+			m.OnCleanup(func() { cleanups++ })
+			return &widthProbeNode{id: 1}
+		})
+		// A hidden Popup retains its content. Give it an explicit lifetime
+		// so that each close disposes both instances of the same blueprint.
+		rev := ggui.State(0)
+		popup := widget.Popup(widget.Textf("anchor %d", rev), ggui.If(open, func() ggui.Widget { return widget.Row(content, content) })).BindOpen(open).Animated(false)
+		pp := ggui.NewProbe(popup, ggui.Sz(240, 160)).Loose()
+		defer pp.Close()
+		pp.Frame()
+		tr := ggui.NewProbe(widget.Center(widget.Transform(widget.EmptyBox().Size(24, 12).BindFill(translated)).Translate(dx, dy)), ggui.Sz(240, 160)).Strict()
+		defer tr.Close()
+		tr.Frame()
 		clicks := ggui.State(0)
 
 		p := ggui.ProbeBuilder(func() ggui.Widget {
@@ -287,39 +310,96 @@ func FuzzMountedSettersAndDamage(f *testing.F) {
 					widget.Textf("n=%d", clicks).BindColor(textColSig),
 					widget.EmptyBox().BindWidth(widthSig).Height(20).BindFill(fillSig).BindRadius(radiusSig),
 				).Gap(6),
-			).Pad(8).Border(1, color.NRGBA{R: 80, G: 80, B: 80, A: 255}).BindFill(fillSig).BindRadius(radiusSig)
-			return widget.Center(widget.Tap(card, func(ggui.UI) {
-				reactive.Add(clicks, 1)
-			}))
+			).BindPadding(pad).Border(1, color.NRGBA{R: 80, G: 80, B: 80, A: 255}).BindFill(fillSig).BindRadius(radiusSig)
+			return widget.Column(widget.Expanded(widget.Center(widget.Tap(card, ggui.AddBy(clicks, 1)))), ui.Progress(progress))
 		}, ggui.Sz(240, 160)).Strict()
 		defer p.Close()
 		p.Frame()
 
-		for _, b := range data {
-			switch b % 5 {
+		checkPopup := func() {
+			live := 0
+			if pp.Read(open) {
+				live = 2
+			}
+			if mounts != expected || cleanups != expected-live {
+				t.Fatalf("popup mounts=%d cleanups=%d want %d/%d", mounts, cleanups, expected, expected-live)
+			}
+		}
+		for _, b := range data[:min(len(data), 64)] {
+			switch b % 9 {
 			case 0: // Paint-only fill change -> 0 layouts!
 				before := p.LayoutCount()
-				reactive.Set(fillSig, palette[int(b>>3)%len(palette)])
+				p.Set(fillSig, palette[int(b>>3)%len(palette)])
 				p.Frame()
 				if p.LayoutCount() != before {
 					t.Fatalf("Paint-only BindFill change triggered layout: before=%d after=%d", before, p.LayoutCount())
 				}
 			case 1: // Paint-only text color + radius change -> 0 layouts!
 				before := p.LayoutCount()
-				reactive.Set(textColSig, palette[int(b>>3)%len(palette)])
-				reactive.Set(radiusSig, float64((b>>3)%12+1))
+				p.Set(textColSig, palette[int(b>>3)%len(palette)])
+				p.Set(radiusSig, float64((b>>3)%12+1))
 				p.Frame()
 				if p.LayoutCount() != before {
 					t.Fatalf("Paint-only BindColor/BindRadius change triggered layout: before=%d after=%d", before, p.LayoutCount())
 				}
 			case 2: // Layout-channel width change
-				reactive.Set(widthSig, float64(40+int(b>>3)*4))
+				p.Set(widthSig, float64(40+int(b>>3)*4))
 				p.Frame()
 			case 3: // Pointer click on center
 				p.Click(ggui.Pt(120, 80))
 			case 4: // Clock advance
 				p.Advance(16 * time.Millisecond)
+			case 5, 8: // Legacy Paint read with and without explicit layout changes.
+				before := p.LayoutCount()
+				next := int(b/9) % len(palette)
+				if palette[next] == p.Read(fillSig) {
+					next = (next + 1) % len(palette)
+				}
+				p.Set(fillSig, palette[next])
+				p.Set(textColSig, palette[(int(b)/9+2)%4])
+				value := float64(b) / 255
+				if value == p.Read(progress) {
+					value = 1 - value
+				}
+				p.Set(progress, value)
+				if b%9 == 5 {
+					p.Set(pad, ggui.Insets(float64(b%12+1)))
+					width := float64(50 + b%100)
+					if width == p.Read(widthSig) {
+						width++
+					}
+					p.Set(widthSig, width)
+				}
+				p.Frame()
+				if b%9 == 5 && p.LayoutCount() == before {
+					t.Fatal("mixed update skipped layout")
+				}
+				if sem, ok := p.Semantics().Find(ggui.RoleProgress, ""); !ok || sem.Node.Now != p.Read(progress) {
+					t.Fatal("stale progress after mixed update")
+				}
+			case 6:
+				before := tr.LayoutCount()
+				tr.Set(translated, palette[int(b/9)%4])
+				tr.Frame()
+				if tr.LayoutCount() != before {
+					t.Fatal("translated fill triggered layout")
+				}
+			case 7:
+				if !pp.Read(open) {
+					expected += 2
+				}
+				pp.Set(open, !pp.Read(open))
 			}
+			pp.Update(rev, func(v int) int { return v + 1 })
+			pp.Frame()
+			checkPopup()
 		}
+		pp.Set(open, false)
+		pp.Update(rev, func(v int) int { return v + 1 })
+		pp.Frame()
+		checkPopup()
+		pp.AssertCleanClose(t)
+		tr.AssertCleanClose(t)
+		p.AssertCleanClose(t)
 	})
 }
