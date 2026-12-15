@@ -53,6 +53,9 @@ func (p *PopoverWidget) init(content ggui.Widget) {
 	p.content = content
 	p.panel = widget.Box(widget.HugY(widget.Scroll(popoverBody{p})))
 	p.popup = widget.Popup(p.button, popoverPanel{p}).Owner(p.button).Modal(false).Align(widget.PopupCenter)
+	if p.popup.HitID() == nil {
+		p.popup.Key(childKey{owner: p, part: "popover"})
+	}
 	p.button.Expands(p.popup.IsOpen).Opens(p)
 }
 

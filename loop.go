@@ -133,9 +133,11 @@ func (l *listenerList[F]) empty() bool {
 // which lets a still frame skip layout, and what a frame paints into and
 // routes input with.
 type frameLoop struct {
-	canvas  Canvas // also holds the frame's screen-pixels-per-logical-pixel scale
-	input   inputState
-	overlay Overlay // drawn over every frame and offered input first; a window's inspector while it is on
+	canvas    Canvas // also holds the frame's screen-pixels-per-logical-pixel scale
+	input     inputState
+	overlays  overlayHost   // built-in 5-layer OverlayHost (LayerPopover..LayerInspector)
+	overlay   CanvasOverlay // user SetOverlay slot
+	inspector CanvasOverlay // LayerInspector (50) slot for Window.Inspector; isolated from user overlays
 
 	// contained are the window regions changes made in reactive.Contained
 	// since the last frame show in; see damage.go.
@@ -165,12 +167,13 @@ type frameLoop struct {
 
 	closeRequests listenerList[func() bool] // OnCloseRequest handlers, in order
 
-	laidSize  Size
-	laidScale float64
-	laidGen   uint64
-	laidFree  uint64 // freeGen at that layout
-	rootSize  Size
-	settles   uint64 // counts the settles, for a layout boundary's checks
+	laidSize       Size
+	laidScale      float64
+	laidGen        uint64
+	laidFree       uint64 // freeGen at that layout
+	laidOverlayRev uint64
+	rootSize       Size
+	settles        uint64 // counts the settles, for a layout boundary's checks
 	// unheld is that a layout boundary found, as it was laid out, that a
 	// layout it held moved what lies around it: the frame is painted whole.
 	unheld bool
@@ -327,18 +330,20 @@ func (l *frameLoop) OnDrop(fn func(DropEvent)) Cleanup {
 	return l.input.drops.add(fn)
 }
 
-// deliver routes a frame's input to the regions the last paint left, the
-// overlay offered it first.
+// deliver routes a frame's input to the regions the last paint left, with
+// LayerInspector and any user CanvasOverlay offered input first.
 func (l *frameLoop) deliver(f frameInput) {
 	prev := runningLoop()
 	setRunning(l)
 	defer restoreRunning(prev, l)
-	l.input.dispatchOver(l.overlay, f)
+	l.input.dispatchOver(l.inspector, l.overlay, f)
 }
 
-// cursorAt returns the cursor shape the pointer at pos takes, over the
-// overlay or the regions the last paint left.
-func (l *frameLoop) cursorAt(pos Point) CursorShape { return l.input.cursorOver(l.overlay, pos) }
+// cursorAt returns the cursor shape the pointer at pos takes, over
+// LayerInspector, user CanvasOverlay, or the regions the last paint left.
+func (l *frameLoop) cursorAt(pos Point) CursorShape {
+	return l.input.cursorOver(l.inspector, l.overlay, pos)
+}
 
 // publishSemantics freezes what the frame just painted into a tree and
 // makes it the one readers see. focused is the region holding keyboard
@@ -481,6 +486,7 @@ func (l *frameLoop) world() *world {
 // init makes l the loop of host, which builds its tree with build in rt.
 func (l *frameLoop) init(host Host, rt *reactive.Runtime, build Builder) {
 	l.host, l.rt, l.build = host, rt, build
+	l.overlays.init(l)
 }
 
 // headless gives a loop no platform runs, a Probe's or a WindowProbe's, a
@@ -505,6 +511,7 @@ func (l *frameLoop) start() {
 	if l.dispose != nil || l.closed {
 		return
 	}
+	l.overlays.init(l)
 	l.started = true
 	prev := runningLoop()
 	setRunning(l)
@@ -546,6 +553,7 @@ func (l *frameLoop) close() {
 	l.posted, l.notices = nil, nil
 	l.postMu.Unlock()
 	reactive.ClearRunningLoop(l)
+	l.overlays.close()
 	if l.dispose != nil {
 		l.dispose()
 	}
@@ -648,6 +656,10 @@ func (l *frameLoop) tick(exact bool) error {
 	clk.fireWake(now)
 	reactive.CheckStores()
 	l.world().fireTimers(clk.raw())
+	l.overlays.expire(clk.raw())
+	if exp := l.overlays.nextExpiry(); !exp.IsZero() {
+		clk.requestWake(exp)
+	}
 	w := l.world()
 	w.anims.step(now)
 	if w.parent != nil && w.parent != defaultWorld {
@@ -727,6 +739,9 @@ func (l *frameLoop) checkPaintDeps() bool {
 // from Paint-channel dependencies with zero Layout-channel or structural
 // changes.
 func (l *frameLoop) paintOnlyChange(logical Size) bool {
+	if l.overlays.active() || l.overlays.rev != l.laidOverlayRev {
+		return false
+	}
 	scale := l.canvas.Scale()
 	env := l.layoutEnv()
 	if logical != l.laidSize || scale != l.laidScale ||
@@ -757,7 +772,7 @@ func (l *frameLoop) paintOnlyChange(logical Size) bool {
 func (l *frameLoop) needsLayout(logical Size) bool {
 	gen := layoutGen()
 	scale := l.canvas.Scale()
-	if logical == l.laidSize && scale == l.laidScale && gen == l.laidGen {
+	if logical == l.laidSize && scale == l.laidScale && gen == l.laidGen && l.overlays.rev == l.laidOverlayRev {
 		return false
 	}
 	if l.paintOnlyChange(logical) {
@@ -765,6 +780,7 @@ func (l *frameLoop) needsLayout(logical Size) bool {
 		return false
 	}
 	l.laidSize, l.laidScale, l.laidGen, l.laidFree = logical, scale, gen, freeGen()
+	l.laidOverlayRev = l.overlays.rev
 	return true
 }
 
@@ -782,13 +798,16 @@ func (l *frameLoop) paintTree(c *Canvas) {
 		l.paintDeps = l.paintDeps[:0]
 		l.paintedLayoutCount = l.layoutCount
 	}
+	baseEnv := l.layoutEnv()
 	c.Paint(l.root, Rect{Size: l.rootSize})
 	if l.owner != nil {
 		reactive.WithOwner(l.owner, func() {
 			c.paintOverlays()
+			l.overlays.paint(c, baseEnv)
 		})
 	} else {
 		c.paintOverlays()
+		l.overlays.paint(c, baseEnv)
 	}
 }
 
@@ -819,7 +838,7 @@ type paintHooks interface {
 // accessibility tree, then paint the overlay. It reports false, painting
 // nothing, when the loop closed or had no root by the time it settled.
 func (l *frameLoop) paint(p paintPass) (bool, error) {
-	c, in, overlay := &l.canvas, &l.input, l.overlay
+	c, in, overlay, inspector := &l.canvas, &l.input, l.overlay, l.inspector
 	f := l.beginPaint(c)
 	defer endPaint(f)
 	// Last frame's regions stay readable while this frame paints, for
@@ -871,6 +890,9 @@ func (l *frameLoop) paint(p paintPass) (bool, error) {
 	}
 	if overlay != nil {
 		overlay.Paint(c)
+	}
+	if inspector != nil {
+		inspector.Paint(c)
 	}
 	return true, nil
 }
@@ -933,7 +955,10 @@ func (l *frameLoop) settle(size Size) (err error) {
 				defer reactive.EnterLayout()()
 				w.beginLayoutPass()
 				defer w.endLayoutPass()
-				l.rootSize = l.rootCache.Layout(Tight(size), l.layoutEnv())
+				env := l.layoutEnv()
+				l.rootSize = l.rootCache.Layout(Tight(size), env)
+				l.overlays.layout(size, env)
+				l.laidOverlayRev = l.overlays.rev
 			})
 			if reactive.Debug {
 				if depthAfter := reactive.LayoutDepth(); depthAfter != depthBefore {
@@ -1533,6 +1558,17 @@ func (f *frameClock) fireWake(now time.Time) {
 	if due && sig != nil {
 		sig.Update(func(v uint64) uint64 { return v + 1 })
 	}
+}
+
+func (f *frameClock) requestWake(t time.Time) {
+	if t.IsZero() {
+		return
+	}
+	f.mu.Lock()
+	if f.wake.IsZero() || t.Before(f.wake) {
+		f.wake = t
+	}
+	f.mu.Unlock()
 }
 
 // WakeAt asks for a frame at t, for a look that changes at a known time

@@ -56,9 +56,9 @@ type Probe struct {
 	lastWholeDraws    []strictDrawOp
 }
 
-// SetOverlay installs o over the probe's window, as App.SetOverlay does:
+// SetOverlay installs o over the probe's window, as Window.SetOverlay does:
 // it paints after every frame and is offered input first.
-func (p *Probe) SetOverlay(o Overlay) { p.overlay = o }
+func (p *Probe) SetOverlay(o CanvasOverlay) { p.overlay = o }
 
 // SetDialogs replaces the probe's file and message dialogs. A nil p
 // restores a fresh *platform.StubFilePicker.
@@ -376,7 +376,7 @@ func (p *Probe) Frame() Size {
 
 	// 2-channel Paint-only fast path: skip Layout and paint only damaged regions
 	// when the last whole paint already reflects the latest layout.
-	if p.hasWholeFrame && p.paintedLayoutCount == p.layoutCount && len(p.sinks) == 0 && p.paintOnlyChange(p.size) {
+	if p.hasWholeFrame && p.paintedLayoutCount == p.layoutCount && len(p.sinks) == 0 && !p.overlays.active() && p.paintOnlyChange(p.size) {
 		if err := p.settle(p.size); err != nil {
 			panic(err)
 		}
@@ -483,7 +483,9 @@ func (p *Probe) verifyStrict(wasPartial bool, damage []Rect) {
 		defer w.endLayoutPass()
 		p.rootCache.child = p.root
 		p.rootCache.scopeOwner = p.owner
-		refSize = p.rootCache.Layout(Tight(p.size), p.layoutEnv())
+		env := p.layoutEnv()
+		refSize = p.rootCache.Layout(Tight(p.size), env)
+		p.overlays.layout(p.size, env)
 	})
 	if refSize != savedRootSize {
 		panic(fmt.Sprintf("ggui: Probe.Strict mismatch: root size incremental=%v reference=%v", savedRootSize, refSize))

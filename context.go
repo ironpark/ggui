@@ -102,6 +102,19 @@ func (u UI) resolvePost() func(func()) bool {
 	return nil
 }
 
+func (u UI) resolveLoop() *frameLoop {
+	if l := loopOf(u.owner); l != nil {
+		if l.closed {
+			return nil
+		}
+		return l
+	}
+	if l := runningLoop(); l != nil && !l.closed {
+		return l
+	}
+	return nil
+}
+
 // Peek reads src without subscribing any computation.
 func (u UI) Peek[T any](src Source[T]) T {
 	u.tok.mustValid("UI")
@@ -203,6 +216,37 @@ func (u UI) Async[In, Out any](in In, work func(context.Context, In) (Out, error
 	return stop
 }
 
+// Present imperatively pushes a one-shot Overlay onto the active window or
+// probe's built-in 5-layer OverlayHost and returns an idempotent Cleanup that
+// dismisses it.
+func (u UI) Present(o Overlay) Cleanup {
+	u.tok.mustValid("UI")
+	if o == nil {
+		panic("ggui: UI.Present requires a non-nil Overlay")
+	}
+	spec := o.OverlaySpec()
+	if spec.Build == nil {
+		panic("ggui: UI.Present requires an Overlay with a non-nil Build function")
+	}
+	if u.owner != nil && u.owner.Disposed() {
+		return func() {}
+	}
+	l := u.resolveLoop()
+	if l == nil {
+		if loopOf(u.owner) != nil {
+			return func() {}
+		}
+		panic("ggui: UI.Present requires an active window or probe")
+	}
+	var fallbackEnv Env
+	hasFallback := false
+	if w := l.world(); w.envSet {
+		fallbackEnv, hasFallback = w.envAt, true
+	}
+	entry := l.overlays.push(spec, nil, fallbackEnv, hasFallback, nil)
+	return entry.dismiss
+}
+
 // Port is a goroutine-safe handle for posting work back to the UI thread.
 type Port struct {
 	owner *reactive.Computation
@@ -232,14 +276,104 @@ func (p Port) Post(fn func(UI)) bool {
 type Build struct {
 	tok   turnToken
 	owner *reactive.Computation
+	env   func() (Env, bool)
 }
 
 func (Build) isUnformattableHandle() {}
 
-func withBuild[T any](owner *reactive.Computation, fn func(Build) T) T {
+func withBuild[T any](owner *reactive.Computation, envFn func() (Env, bool), fn func(Build) T) T {
 	tok := newTurnToken()
 	defer tok.expire()
-	return fn(Build{tok: tok, owner: owner})
+	return fn(Build{tok: tok, owner: owner, env: envFn})
+}
+
+func (b Build) resolveLoop() *frameLoop {
+	if l := loopOf(b.owner); l != nil && !l.closed {
+		return l
+	}
+	if l := runningLoop(); l != nil && !l.closed {
+		return l
+	}
+	return nil
+}
+
+// Present declaratively mounts o onto the active window or probe's built-in
+// 5-layer OverlayHost while open is true. The overlay inherits b's live Env,
+// closes immediately when open becomes false or b unmounts, and sets
+// open.Set(false) when dismissed via Esc, scrim click, or close callback.
+func (b Build) Present(open Binding[bool], o Overlay) {
+	b.tok.mustValid("Build")
+	if open == nil {
+		panic("ggui: Build.Present requires a non-nil open Binding")
+	}
+	if o == nil {
+		panic("ggui: Build.Present requires a non-nil Overlay")
+	}
+	spec := o.OverlaySpec()
+	if spec.Build == nil {
+		panic("ggui: Build.Present requires an Overlay with a non-nil Build function")
+	}
+	owner := b.owner
+	envFn := b.env
+	loop := b.resolveLoop()
+	var fallbackEnv Env
+	hasFallback := false
+	if envFn != nil {
+		if live, ok := envFn(); ok {
+			fallbackEnv, hasFallback = live, true
+		}
+	}
+	if !hasFallback && loop != nil {
+		if w := loop.world(); w.envSet {
+			fallbackEnv, hasFallback = w.envAt, true
+		}
+	}
+	reactive.WithOwner(owner, func() {
+		var active *overlayEntry
+		OnCleanup(func() {
+			if active != nil {
+				cur := active
+				active = nil
+				cur.host.remove(cur, false, false)
+			}
+		})
+		reactive.Observe(func() {
+			want := open.Get()
+			UntrackDo(func() {
+				if !want {
+					if active != nil {
+						cur := active
+						active = nil
+						cur.host.remove(cur, false, false)
+					}
+					return
+				}
+				if active != nil && !active.dismissed {
+					return
+				}
+				l := loop
+				if l == nil {
+					l = loopOf(owner)
+				}
+				if l == nil {
+					l = runningLoop()
+				}
+				if l == nil || l.closed {
+					return
+				}
+				var entry *overlayEntry
+				entry = l.overlays.push(spec, envFn, fallbackEnv, hasFallback, func() {
+					if active == entry {
+						active = nil
+					}
+					if Untrack(open.Get) {
+						open.Set(false)
+					}
+				})
+				active = entry
+			})
+		})
+	})
 }
 
 // Effect runs fn under this mount's owner and re-runs it whenever any Source
@@ -371,9 +505,11 @@ func ComponentB(setup func(b Build) Widget) *ComponentWidget {
 	if setup == nil {
 		panic("ggui: ComponentB requires a non-nil setup")
 	}
-	return Component(func() Widget {
-		return withBuild(reactive.CurrentOwner(), setup)
+	var comp *ComponentWidget
+	comp = Component(func() Widget {
+		return withBuild(reactive.CurrentOwner(), comp.liveEnvOf, setup)
 	})
+	return comp
 }
 
 // RemountB recreates a subtree whenever key changes, passing a Build capability
@@ -385,11 +521,13 @@ func RemountB[K comparable](key Source[K], build func(b Build, k K) Widget) *Com
 	if build == nil {
 		panic("ggui: RemountB requires a non-nil build")
 	}
-	return Remount(key, func(k K) Widget {
-		return withBuild(reactive.CurrentOwner(), func(b Build) Widget {
+	var comp *ComponentWidget
+	comp = Remount(key, func(k K) Widget {
+		return withBuild(reactive.CurrentOwner(), comp.liveEnvOf, func(b Build) Widget {
 			return build(b, k)
 		})
 	})
+	return comp
 }
 
 // SetTo returns a UIAction that sets dst to v.

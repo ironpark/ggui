@@ -138,6 +138,147 @@ func (t ToastMessage) Action(label string, fn func()) ToastMessage {
 	return t
 }
 
+// Overlay returns a non-Widget ggui.Overlay hosted on LayerNotice (40) with
+// FrameClock-driven auto-expiration when Duration > 0.
+func (t ToastMessage) Overlay() ggui.Overlay {
+	msg := t
+	return ggui.NewOverlay(ggui.OverlaySpec{
+		Layer:          ggui.LayerNotice,
+		Modal:          false,
+		TrapFocus:      false,
+		DismissOnEsc:   false,
+		DismissOnScrim: false,
+		Duration:       msg.duration,
+		Build: func(close func()) ggui.Widget {
+			return newToastOverlayWidget(msg, close)
+		},
+	})
+}
+
+// Show pushes the toast directly onto the active Window or Probe's built-in
+// OverlayHost on LayerNotice (40) with FrameClock-driven expiration — no
+// NewToaster, OnCleanup, or tree mounting required. It returns an idempotent
+// Cleanup that dismisses the toast early.
+func (t ToastMessage) Show(u ggui.UI) ggui.Cleanup {
+	return u.Present(t.Overlay())
+}
+
+type toastOverlayWidget struct {
+	msg        ToastMessage
+	close      func()
+	title      *widget.TextWidget
+	desc       *widget.TextWidget
+	closeIcon  *icons.Widget
+	dismissBtn *ButtonWidget
+	actionBtn  *ButtonWidget
+	body       *widget.BoxWidget
+	rowFlow    *widget.RowWidget
+	column     *widget.ColumnWidget
+	cardSize   ggui.Size
+	stackIdx   int
+	env        ggui.Env
+	theme      *theme.Theme
+}
+
+func newToastOverlayWidget(msg ToastMessage, close func()) *toastOverlayWidget {
+	w := &toastOverlayWidget{
+		msg:       msg,
+		close:     close,
+		title:     widget.Text(msg.title),
+		closeIcon: Icon(icons.Close),
+	}
+	if msg.description != "" {
+		w.desc = widget.Text(msg.description)
+	}
+	w.dismissBtn = ButtonWith(w.closeIcon, close).Variant(toastClose).Size(ButtonIconSmall)
+	if msg.actionLabel != "" {
+		w.actionBtn = Button(msg.actionLabel, func() {
+			close()
+			if msg.action != nil {
+				msg.action()
+			}
+		}).Outline().Size(ButtonSmall)
+	}
+	texts := []ggui.Widget{w.title}
+	if w.desc != nil {
+		texts = append(texts, w.desc)
+	}
+	w.column = widget.Column(texts...).Align(widget.AlignStretch)
+	var parts []ggui.Widget
+	if msg.kind != ToastPlain {
+		parts = append(parts, &toastMark{kind: msg.kind})
+	}
+	parts = append(parts, widget.Expanded(w.column))
+	if w.actionBtn != nil {
+		parts = append(parts, w.actionBtn)
+	}
+	parts = append(parts, w.dismissBtn)
+	w.rowFlow = widget.Row(parts...).Align(widget.AlignCenter)
+	w.body = widget.Box(w.rowFlow)
+	return w
+}
+
+func (w *toastOverlayWidget) HitID() any { return w }
+
+func (w *toastOverlayWidget) Semantics() (ggui.Role, string) {
+	return ggui.RoleStatus, w.msg.title
+}
+
+func (w *toastOverlayWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	return ev.Kind != ggui.PointerScroll
+}
+
+func (w *toastOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	w.env = env
+	w.theme = theme.Of(env)
+	w.stackIdx = ggui.OverlayLayerIndex(env)
+	t := w.theme
+	w.dismissBtn.Name(fmt.Sprintf(stringsOf(env).DismissFormat, w.msg.title))
+	w.title.Style(t.Text.Merge(t.Label)).Color(t.PopoverFg)
+	if w.desc != nil {
+		w.desc.Style(t.Text).Color(t.MutedFg)
+	}
+	w.closeIcon.Size(t.IconSize)
+	w.column.Gap(t.Space / 2)
+	w.rowFlow.Gap(t.Space * 1.5)
+	w.body.Pad(t.Space * 2)
+
+	margin := t.Space * 2
+	maxW := float64(toastWidth)
+	maxH := ggui.Unbounded
+	hasViewport := c.MaxW < ggui.Unbounded && c.MaxH < ggui.Unbounded
+	if hasViewport {
+		maxW = min(maxW, max(0, c.MaxW-margin*2))
+		maxH = max(0, c.MaxH-margin*2)
+	}
+	cs := ggui.Constraints{MinW: maxW, MaxW: maxW, MaxH: maxH}
+	w.cardSize = w.body.Layout(cs, env.WithText(ggui.TextStyle{Color: t.PopoverFg}))
+	if hasViewport {
+		return c.Constrain(c.Max())
+	}
+	return c.Constrain(w.cardSize)
+}
+
+func (w *toastOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	t := w.theme
+	if t == nil {
+		t = theme.Of(w.env)
+	}
+	margin := t.Space * 2
+	gap := t.Space * 1.5
+	x := r.Origin.X + max(0, r.Size.W-margin-w.cardSize.W)
+	y := r.Origin.Y + max(0, r.Size.H-margin-w.cardSize.H-float64(w.stackIdx)*(w.cardSize.H+gap))
+	card := ggui.Rct(ggui.Pt(x, y), w.cardSize)
+	controlkit.PaintShadows(dst, card, t.RadiusXl, t.OverlayShadow, t.OverlayContact)
+	dst.FillRoundRect(card, t.RadiusXl, t.Popover)
+	dst.StrokeRoundRect(card, t.RadiusXl, t.BorderWidth, t.Border)
+	dst.HitPointer(card, w)
+	dst.HitCursor(card, ggui.CursorShapeDefault)
+	dst.DescribeNode(card, w, func(dst *ggui.Canvas) {
+		dst.Paint(w.body, card)
+	})
+}
+
 // ToastID identifies a notification within its Toaster. Zero is never assigned.
 type ToastID uint64
 

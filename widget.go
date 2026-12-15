@@ -44,6 +44,9 @@ type ComponentWidget struct {
 	cw    CachedWidget
 	mount func() // runs setup at the first Layout; nil once mounted
 
+	liveEnv    Env
+	hasLiveEnv bool
+
 	// For the inspector: how many times Reactive built the subtree, and in
 	// a ggui_debug build where the Reactive or View was made.
 	builds int
@@ -428,9 +431,19 @@ func (c *ComponentWidget) ProxyChild() Widget {
 	return c.child
 }
 
+// liveEnvOf returns the most recent Env passed to c.Layout, if any.
+func (c *ComponentWidget) liveEnvOf() (Env, bool) {
+	if c == nil || !c.hasLiveEnv {
+		return Env{}, false
+	}
+	return c.liveEnv, true
+}
+
 // Layout implements Widget.
 func (c *ComponentWidget) Layout(cs Constraints, env Env) Size {
 	c.cw.outer, _ = env.Get(cacheOwner)
+	c.liveEnv = env
+	c.hasLiveEnv = true
 	c.ensureMounted()
 	if c.child == nil {
 		return cs.Constrain(Size{})

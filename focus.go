@@ -55,10 +55,13 @@ func (in *inputState) pruneTraps() {
 	in.trapStack = in.trapStack[:w]
 }
 
-// updateTrap notices a focus scope appearing or going. When one appears,
-// focus that is outside it moves to its first key region and where focus
-// was is remembered on trapStack; when it goes, focus returns to where it
-// was before that scope appeared (including inside an outer modal).
+// updateTrap notices a focus scope appearing, persisting, or going and
+// converges focus in the same frame right after paint. When a scope appears,
+// focus outside it moves to its first key region and where focus was is
+// remembered on trapStack; while a scope remains active, stale or escaped
+// focus converges back inside it; when it goes, focus returns to where it was
+// before that scope appeared (including inside an outer modal) or clears stale
+// focus if the return target is gone.
 func (in *inputState) updateTrap() {
 	in.pruneTraps()
 	var owner any
@@ -66,6 +69,18 @@ func (in *inputState) updateTrap() {
 		owner = s.owner
 	}
 	if xutil.Same(owner, in.trap) {
+		if owner != nil && in.focused != nil {
+			inside := func(r *hitRegion) bool { return r.scope != nil && xutil.Same(r.scope.owner, owner) }
+			if cur := in.findKeyRegion(in.focused); cur == nil || !inside(cur) {
+				for i := range in.regions {
+					if r := &in.regions[i]; r.key != nil && inside(r) {
+						in.focus(r, in.focusVisible)
+						return
+					}
+				}
+				in.focus(nil, false)
+			}
+		}
 		return
 	}
 	if owner == nil {
@@ -77,9 +92,11 @@ func (in *inputState) updateTrap() {
 		}
 		in.trap = nil
 		if in.focused == nil || in.findKeyRegion(in.focused) == nil {
+			var target *hitRegion
 			if ret != nil {
-				in.focus(in.findKeyRegion(ret), false)
+				target = in.findKeyRegion(ret)
 			}
+			in.focus(target, false)
 		}
 		return
 	}

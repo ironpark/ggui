@@ -200,6 +200,9 @@ func (w *Window) takeInput() frameInput {
 // Only the waiting path updates the clock's wake deadline.
 func (w *Window) endFrame(drag bool) (bool, time.Time) {
 	w.seenGen = layoutGen()
+	if exp := w.overlays.nextExpiry(); !exp.IsZero() {
+		w.world().frame.requestWake(exp)
+	}
 	if w.wantsFrame(drag) {
 		w.pacedStep.Store(int64(w.world().frame.takePacedStep()))
 		return true, time.Time{}

@@ -379,7 +379,7 @@ func (w *Window) noteMotion(target *ggfx.Image) {
 	switch {
 	case f.motionLost:
 		w.motionWhy = "unplaced"
-	case w.overlay != nil || w.inspect || len(w.sinks) > 0 || !w.frame.empty():
+	case w.overlay != nil || w.inspector != nil || w.inspect || w.overlays.active() || len(w.sinks) > 0 || !w.frame.empty():
 		w.motionWhy = "inspected"
 	default:
 		w.motionWhy = "ok"

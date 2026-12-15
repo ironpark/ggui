@@ -30,11 +30,12 @@ import (
 // state, so an app with neither pays one branch per painted widget.
 var inspectorEnabled atomic.Bool
 
-// InspectorPanel is what an inspector implementation provides: an Overlay
-// that shows the frames it is handed. ggui/inspect/panel is one; importing it
-// registers it, and App.Inspector then turns it on and off.
+// InspectorPanel is what an inspector implementation provides: a CanvasOverlay
+// mounted on LayerInspector (50) that shows the frames it is handed.
+// ggui/inspect/panel is one; importing it registers it, and Window.Inspector
+// then turns it on and off.
 type InspectorPanel interface {
-	Overlay
+	CanvasOverlay
 	// Frame hands over the frame just painted, for the next Paint.
 	Frame(fr *inspect.Frame)
 	// Apply changes the docking and outline settings.

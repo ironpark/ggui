@@ -163,6 +163,7 @@ type paintedShortcut struct {
 type paintedEscape struct {
 	fn    func()
 	scope *focusScope
+	hitAt int // hit index at registration for OverlayHost layers; -1 otherwise
 }
 
 type inputObserver struct {
@@ -242,7 +243,15 @@ func (c *Canvas) OnEscape(fn func()) {
 		return
 	}
 	f := c.fs()
-	f.escapes = append(f.escapes, paintedEscape{fn, c.scope})
+	f.escapes = append(f.escapes, paintedEscape{fn: fn, scope: c.scope, hitAt: -1})
+}
+
+func (c *Canvas) onOverlayEscape(fn func()) {
+	if c == nil || c.inert || fn == nil {
+		return
+	}
+	f := c.fs()
+	f.escapes = append(f.escapes, paintedEscape{fn: fn, scope: c.scope, hitAt: len(f.hits)})
 }
 
 // ObserveInput is notified before a pointer press, wheel or keyboard input in

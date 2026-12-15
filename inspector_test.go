@@ -141,9 +141,14 @@ func TestInspectorDrivesTheRegisteredPanel(t *testing.T) {
 	if panel.opts.Dock != InspectorRight {
 		t.Fatal("options set before the panel opened were lost")
 	}
+	userOverlay := &recorder{rect: Rct(Pt(0, 0), Sz(10, 10))}
+	a.SetOverlay(userOverlay)
 	a.Inspector(true)
-	if !a.inspect || a.overlay != a.panel || a.panel != InspectorPanel(panel) {
-		t.Fatal("turning the inspector on did not install the registered panel as the overlay")
+	if !a.inspect || a.inspector != a.panel || a.panel != InspectorPanel(panel) {
+		t.Fatal("turning the inspector on did not install the registered panel on LayerInspector")
+	}
+	if a.overlay != userOverlay {
+		t.Fatal("turning the inspector on overwrote the user SetOverlay")
 	}
 	c := inspectorCanvas(around(100, 20, labelled("hello")), Sz(800, 600))
 	a.publishInspect(c, buildSemTree(c, nil, nil, new(a11y.Builder)))
@@ -152,8 +157,11 @@ func TestInspectorDrivesTheRegisteredPanel(t *testing.T) {
 	}
 	panel.closed = true
 	a.dispatchInput(frameInput{pos: Pt(1, 1)})
-	if a.inspect || a.overlay != nil || panel.resets != 1 {
+	if a.inspect || a.inspector != nil || panel.resets != 1 {
 		t.Fatal("a panel that closed itself was not turned off")
+	}
+	if a.overlay != userOverlay {
+		t.Fatal("closing the inspector cleared the user SetOverlay")
 	}
 	a.publishInspect(c, buildSemTree(c, nil, nil, new(a11y.Builder)))
 	if panel.frames != 1 {
@@ -173,7 +181,7 @@ func TestInspectorWithoutARegisteredPanelStaysOff(t *testing.T) {
 	a := &Window{}
 	a.Inspector(true)
 	a.SetInspector(InspectorOptions{})
-	if a.inspect || a.overlay != nil || a.panel != nil {
+	if a.inspect || a.inspector != nil || a.overlay != nil || a.panel != nil {
 		t.Fatal("Inspector(true) did something with no panel registered")
 	}
 }
@@ -200,7 +208,7 @@ func TestOnInspectReceivesFramesWithThePanelClosed(t *testing.T) {
 	if frames != 1 || !slices.Equal(names, []string{"block", "label"}) {
 		t.Fatalf("frames = %d, names = %v", frames, names)
 	}
-	if a.overlay != nil {
+	if a.inspector != nil || a.overlay != nil {
 		t.Fatal("observing frames should not install the panel")
 	}
 	a.Inspector(true)

@@ -693,11 +693,11 @@ func (w *Window) SetKeychain(k keychain.Store) *Window {
 	return w
 }
 
-// Inspector turns the widget inspector on or off: an overlay that outlines
-// the selected widget painted through Canvas.Paint and names the one under the
-// cursor with its size and position. Config.Inspector binds it to a key.
-// On, it takes the window's one overlay slot, replacing whatever SetOverlay
-// installed; off, it leaves the slot empty.
+// Inspector turns the widget inspector on or off: an overlay isolated on
+// LayerInspector (50) above all user overlays (including modals, toasts, and
+// SetOverlay) that outlines the selected widget painted through Canvas.Paint
+// and names the one under the cursor with its size and position.
+// Config.Inspector binds it to a key.
 //
 // The panel is the one registered with RegisterInspector, which importing
 // ggui/inspect/panel does, and that package ships only in builds tagged
@@ -707,13 +707,13 @@ func (w *Window) Inspector(on bool) {
 	panel := w.inspectorPanel()
 	w.inspect = on && panel != nil
 	if w.inspect {
-		w.overlay = panel
+		w.inspector = panel
 		return
 	}
 	if panel != nil {
 		panel.Reset()
-		if w.overlay == panel {
-			w.overlay = nil
+		if w.inspector == panel {
+			w.inspector = nil
 		}
 	}
 }

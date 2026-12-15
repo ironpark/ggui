@@ -226,8 +226,9 @@ func (in *inputState) afterFocused(ev KeyEvent) {
 	}
 	if ev.Key == KeyEscape && ev.Mods == (Mods{}) {
 		scope := in.activeScope()
+		scopeAt := in.index().scopeAt
 		for j := len(in.escapes) - 1; j >= 0; j-- {
-			if e := in.escapes[j]; scope == nil || e.scope == scope {
+			if e := in.escapes[j]; scope == nil || e.scope == scope || (e.hitAt >= 0 && e.hitAt > scopeAt) {
 				e.fn()
 				return
 			}

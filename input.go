@@ -817,21 +817,35 @@ func RequestFocus(h KeyHandler) {
 	}
 }
 
-// dispatchOver offers f to the overlay before the widgets, unless a widget
-// holds a press or an in-app drag is active, so that a drag that began in the
-// app finishes there.
-func (in *inputState) dispatchOver(o Overlay, f frameInput) {
-	if o == nil || in.pressed != nil || in.drag != nil || !o.Input(overlayInput(f)) {
-		in.dispatch(f)
+// dispatchOver offers f to the inspector (LayerInspector) and then any user
+// CanvasOverlay before the widgets, unless a widget holds a press or an in-app
+// drag is active, so that a drag that began in the app finishes there.
+func (in *inputState) dispatchOver(inspector, user CanvasOverlay, f frameInput) {
+	if in.pressed == nil && in.drag == nil {
+		oi := overlayInput(f)
+		if inspector != nil && inspector.Input(oi) {
+			return
+		}
+		if user != nil && user.Input(oi) {
+			return
+		}
 	}
+	in.dispatch(f)
 }
 
-// cursorOver is the cursor at p: the overlay's when it wants one and no
-// widget holds a press, else what the widgets asked for.
-func (in *inputState) cursorOver(o Overlay, p Point) CursorShape {
-	if o != nil && in.pressed == nil {
-		if shape, ok := o.Cursor(p); ok {
-			return shape
+// cursorOver is the cursor at p: LayerInspector first, then user CanvasOverlay,
+// else what the widgets asked for.
+func (in *inputState) cursorOver(inspector, user CanvasOverlay, p Point) CursorShape {
+	if in.pressed == nil {
+		if inspector != nil {
+			if shape, ok := inspector.Cursor(p); ok {
+				return shape
+			}
+		}
+		if user != nil {
+			if shape, ok := user.Cursor(p); ok {
+				return shape
+			}
 		}
 	}
 	return in.cursor

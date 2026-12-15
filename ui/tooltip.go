@@ -40,10 +40,24 @@ type TooltipWidget struct {
 	// as a whole, opens the shown tab's.
 	focusOpens func(dst *ggui.Canvas, r ggui.Rect) bool
 
-	box    *widget.BoxWidget
-	effect *widget.TransitionWidget
-	env    ggui.Env
-	theme  *theme.Theme
+	box     *widget.BoxWidget
+	effect  *widget.TransitionWidget
+	env     ggui.Env
+	theme   *theme.Theme
+	userKey any
+	autoID  any
+}
+
+type tooltipAnchorKey struct{ id any }
+
+func (t *TooltipWidget) anchor() ggui.Anchor {
+	if t.userKey != nil && comparableKey(t.userKey) {
+		return ggui.Anchor{ID: tooltipAnchorKey{id: t.userKey}}
+	}
+	if t.autoID != nil && comparableKey(t.autoID) {
+		return ggui.Anchor{ID: tooltipAnchorKey{id: t.autoID}}
+	}
+	return ggui.Anchor{ID: t}
 }
 
 // tooltipHover is the hover timer, retained on the Canvas by Rect so a
@@ -130,9 +144,16 @@ var tooltipSlot = ggui.NewSlot[tooltipHover]("tooltip hover")
 // gives the child does not open it, as focus moved with the keyboard does. It registers no hit
 // region, so the child gets every event, and paints through Canvas.Overlay.
 func Tooltip(child ggui.Widget, text string) *TooltipWidget {
-	t := &TooltipWidget{child: child, tip: widget.Text(text), delay: 0, arrow: true, side: widget.PopupTop, placed: widget.PopupTop, align: widget.PopupCenter}
+	t := &TooltipWidget{child: child, tip: widget.Text(text), delay: 0, arrow: true, side: widget.PopupTop, placed: widget.PopupTop, align: widget.PopupCenter, autoID: autoKey()}
 	t.box = widget.Box(t.tip)
 	t.effect = widget.PopIn(tooltipSurface{t})
+	return t
+}
+
+// Key gives the tooltip an explicit mount identity so its hover and open state
+// survive both rebuilds and trigger rect changes (such as scrolling).
+func (t *TooltipWidget) Key(k any) *TooltipWidget {
+	t.userKey = k
 	return t
 }
 
@@ -288,7 +309,7 @@ func (t *TooltipWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !t.delaySet {
 		cue.delay = t.theme.TooltipDelay
 	}
-	at := ggui.Anchor{Rect: r}
+	at := t.anchor()
 	state, kept := dst.Retained(at, tooltipSlot)
 	if !kept {
 		// An idle tooltip keeps nothing: it comes back closed, so that

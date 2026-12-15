@@ -256,6 +256,22 @@ func (p *PopupWidget) ConsumesKey(e ggui.KeyEvent) bool {
 	return e.Kind == ggui.KeyPress && e.Key == ggui.KeyEscape
 }
 
+// popupKeyFallback registers the content's fallback KeyHandler under its own
+// identity so it never overwrites the anchor region's prevByID slot used for
+// PopupWidget.Adopt across rebuilds and rect shifts.
+type popupKeyFallback struct{ p *PopupWidget }
+
+type popupFallbackKey struct{ id any }
+
+func (k popupKeyFallback) HandleKey(e ggui.KeyEvent)        { k.p.HandleKey(e) }
+func (k popupKeyFallback) ConsumesKey(e ggui.KeyEvent) bool { return k.p.ConsumesKey(e) }
+func (k popupKeyFallback) HitID() any {
+	if k.p.id != nil {
+		return popupFallbackKey{id: k.p.id}
+	}
+	return nil
+}
+
 // Keys registers h as the key handler over the content, so a click inside
 // the popup keeps keyboard focus on h (the widget that opened it) instead
 // of blurring it.
@@ -479,8 +495,9 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 		dst.Paint(p.effect, p.rect)
 		p.contentKeys = dst.KeysSince(mark, p.contentKeys[:0])
 		if p.nonmodal && len(p.contentKeys) == 0 {
-			dst.HitKey(p.rect, p)
-			p.contentKeys = append(p.contentKeys, p)
+			fb := popupKeyFallback{p: p}
+			dst.HitKey(p.rect, fb)
+			p.contentKeys = append(p.contentKeys, fb)
 		}
 		if p.nonmodal && p.focusContent {
 			p.focusContent = false

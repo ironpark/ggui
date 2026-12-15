@@ -28,11 +28,25 @@ type HoverCardWidget struct {
 	align           widget.PopupAlignment
 	alignOffset     float64
 
-	panel  *widget.BoxWidget
-	effect *widget.TransitionWidget
-	env    ggui.Env
-	theme  *theme.Theme
-	size   ggui.Size
+	panel   *widget.BoxWidget
+	effect  *widget.TransitionWidget
+	env     ggui.Env
+	theme   *theme.Theme
+	size    ggui.Size
+	userKey any
+	autoID  any
+}
+
+type hoverCardAnchorKey struct{ id any }
+
+func (h *HoverCardWidget) anchorKey() ggui.Anchor {
+	if h.userKey != nil && comparableKey(h.userKey) {
+		return ggui.Anchor{ID: hoverCardAnchorKey{id: h.userKey}}
+	}
+	if h.autoID != nil && comparableKey(h.autoID) {
+		return ggui.Anchor{ID: hoverCardAnchorKey{id: h.autoID}}
+	}
+	return ggui.Anchor{ID: h}
 }
 
 // hoverCardState is the open timer and the panel's last place, retained on
@@ -63,7 +77,14 @@ const hoverCardAlignOffset = 4
 //		Title("Ada Lovelace"), Caption("Joined 1843"),
 //	).Gap(4))
 func HoverCard(anchor, content ggui.Widget) *HoverCardWidget {
-	return &HoverCardWidget{anchor: anchor, content: content, delay: 600 * time.Millisecond, closeDelay: 300 * time.Millisecond, width: hoverCardWidth, align: widget.PopupCenter, alignOffset: hoverCardAlignOffset}
+	return &HoverCardWidget{anchor: anchor, content: content, delay: 600 * time.Millisecond, closeDelay: 300 * time.Millisecond, width: hoverCardWidth, align: widget.PopupCenter, alignOffset: hoverCardAlignOffset, autoID: autoKey()}
+}
+
+// Key gives the hover card an explicit mount identity so its hover and open
+// state survive both rebuilds and trigger rect changes (such as scrolling).
+func (h *HoverCardWidget) Key(k any) *HoverCardWidget {
+	h.userKey = k
+	return h
 }
 
 // Delay sets how long the cursor must rest before the card appears.
@@ -131,7 +152,7 @@ func (h *HoverCardWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Paint implements ggui.Widget.
 func (h *HoverCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(h.anchor, r)
-	at := ggui.Anchor{Rect: r}
+	at := h.anchorKey()
 	state, _ := dst.Retained(at, hoverCardSlot)
 	now := ggui.FrameTime()
 	// Include the small gap, so moving from the anchor into its preview
