@@ -1,28 +1,39 @@
 package goid
 
 import (
-	"sync"
+	"runtime"
 	"testing"
 )
 
 func TestIDMatchesTheStack(t *testing.T) {
-	if shared {
-		t.Skip("every goroutine shares one id here")
+	switch runtime.GOARCH {
+	case "amd64", "arm64", "386", "arm", "wasm":
+		if !Fast() || offset < 0 {
+			t.Fatalf("goroutine ID verification failed on %s (offset %d)", runtime.GOARCH, offset)
+		}
+		t.Logf("verified goroutine ID offset %d on %s", offset, runtime.GOARCH)
 	}
-	if !Fast() {
-		t.Log("fast path unavailable; ID parses the stack")
+	if Shared() {
+		t.Fatal("goroutines share an ID")
 	}
-	var wg sync.WaitGroup
+	check := func() int64 {
+		id, gid, want := ID(), GoroutineID(), slowID()
+		if want <= 0 || id != want || gid != want {
+			t.Errorf("ID = %d, GoroutineID = %d, stack ID = %d", id, gid, want)
+		}
+		return id
+	}
+	seen := map[int64]bool{check(): true}
+	ids := make(chan int64)
 	for range 64 {
-		wg.Go(func() {
-			if got, want := ID(), slowID(); got != want {
-				t.Errorf("ID = %d, want %d", got, want)
-			}
-		})
+		go func() { ids <- check() }()
 	}
-	wg.Wait()
-	if got, want := ID(), slowID(); got != want {
-		t.Fatalf("ID = %d, want %d", got, want)
+	for range 64 {
+		id := <-ids
+		if seen[id] {
+			t.Errorf("duplicate goroutine ID %d", id)
+		}
+		seen[id] = true
 	}
 }
 

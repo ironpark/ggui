@@ -228,7 +228,7 @@ func TestFastGoidActiveOnlyScopesAndUnexportedAmbientEnvContract(t *testing.T) {
 		return
 	}
 	switch runtime.GOARCH {
-	case "amd64", "arm64", "386", "arm":
+	case "amd64", "arm64", "386", "arm", "wasm":
 		if !goid.Fast() {
 			t.Fatal("goroutine ID verification failed")
 		}

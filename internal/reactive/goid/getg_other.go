@@ -1,4 +1,4 @@
-//go:build !amd64 && !arm64 && !386 && !arm
+//go:build !amd64 && !arm64 && !386 && !arm && !wasm
 
 package goid
 

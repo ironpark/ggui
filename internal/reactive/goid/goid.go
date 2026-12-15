@@ -10,41 +10,32 @@
 // architecture without the few lines of assembly that find the record or a
 // runtime whose layout no longer matches, ID parses runtime.Stack instead:
 // slower, and never wrong.
-//
-// On WebAssembly ID returns a shared constant. Scope and ownership checks
-// use GoroutineID instead because even single-threaded goroutines interleave.
 package goid
 
 import (
 	"bytes"
+	"math"
 	"runtime"
-	"strconv"
 	"sync"
 	"unsafe"
 )
 
-// ID returns the running goroutine's ID, or 1 on WebAssembly.
+// ID returns the running goroutine's ID.
 func ID() int64 {
 	if offset >= 0 {
 		return *(*int64)(unsafe.Add(getg(), offset))
 	}
-	if shared {
-		return 1
-	}
 	return slowID()
 }
 
-// Fast reports whether ID is cheap: it reads the runtime's record, or is
-// shared, rather than parsing a stack trace.
-func Fast() bool { return offset >= 0 || shared }
+// GoroutineID returns the same per-goroutine ID as ID.
+func GoroutineID() int64 { return ID() }
 
-// shared reports that every goroutine gets the same id; see the package
-// doc.
-const shared = runtime.GOARCH == "wasm"
+// Fast reports whether ID reads the verified runtime field directly.
+func Fast() bool { return offset >= 0 }
 
-// Shared reports whether every goroutine gets the same id, for a test that
-// tells goroutines apart.
-func Shared() bool { return shared }
+// Shared reports whether all goroutines share one ID.
+func Shared() bool { return false }
 
 // offset is where the id sits in the runtime's record of a goroutine, or -1
 // when ID has to parse the stack.
@@ -62,6 +53,9 @@ func find() int {
 	}
 	candidates := matches(nil)
 	for range 2 {
+		if len(candidates) == 0 {
+			return -1
+		}
 		done := make(chan []uintptr)
 		go func() { done <- matches(candidates) }()
 		candidates = <-done
@@ -94,14 +88,6 @@ func matches(within []uintptr) []uintptr {
 	return out
 }
 
-// GoroutineID preserves goroutine isolation even on WebAssembly.
-func GoroutineID() int64 {
-	if shared {
-		return slowID()
-	}
-	return ID()
-}
-
 // Reuse the traceback buffer even on targets without getg.
 var stackMu sync.Mutex
 var buf [64]byte
@@ -113,10 +99,17 @@ func slowID() int64 {
 	defer stackMu.Unlock()
 	b := buf[:runtime.Stack(buf[:], false)]
 	b = bytes.TrimPrefix(b, []byte("goroutine "))
-	if i := bytes.IndexByte(b, ' '); i >= 0 {
-		if n, err := strconv.ParseInt(string(b[:i]), 10, 64); err == nil {
-			return n
-		}
+	i := bytes.IndexByte(b, ' ')
+	if i < 0 {
+		return 0
 	}
-	return 0
+	var id int64
+	for _, c := range b[:i] {
+		digit := int64(c - '0')
+		if digit > 9 || id > (math.MaxInt64-digit)/10 {
+			return 0
+		}
+		id = id*10 + digit
+	}
+	return id
 }

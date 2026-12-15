@@ -33,11 +33,12 @@ shares the same token. Capture `b.Port()` before starting a worker.
 
 Ambient lookups and callback ownership checks use
 [`internal/reactive/goid`](../../internal/reactive/goid). On amd64, arm64,
-386 and arm, assembly reads the runtime goroutine pointer. At startup the
+386, arm and wasm, assembly reads the runtime goroutine pointer. At startup the
 package verifies the ID offset against `runtime.Stack` on three goroutines.
+On WebAssembly the pointer comes from the `g` global. Once verified,
+both `ID()` and `GoroutineID()` read the field directly, so interleaved
+goroutines retain distinct IDs without further stack traces.
 Unsupported architectures and unrecognized layouts use stack parsing.
-On WebAssembly `goid.ID()` returns 1, so ownership and scope checks use
-the stack parser there to distinguish interleaved goroutines.
 
 The `activeByGID` table binds a scope only while it is active or has an
 attachment such as a loop, world or watcher. Once nesting ends and the
