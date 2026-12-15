@@ -160,15 +160,29 @@ func newWindow(app *App, rt *reactive.Runtime, cfg Config, build Builder) *Windo
 	return w
 }
 
+// prepareStart restores any remembered placement, synchronizes the window's
+// initial Viewport and State signals to the restored geometry, and runs Setup
+// and the initial tree build.
+func (w *Window) prepareStart(screens []Screen) *placementStore {
+	placements := w.restorePlacement(screens)
+	w.viewport.Set(Sz(float64(w.cfg.Width), float64(w.cfg.Height)))
+	if w.cfg.Maximized {
+		w.state.Set(WindowMaximized)
+	} else {
+		w.state.Set(WindowNormal)
+	}
+	w.start()
+	return placements
+}
+
 // open builds the tree and creates the native window. It runs on the UI
 // thread while the engine runs, from inside an event.
 func (w *Window) open() error {
 	if w.app != nil {
 		w.app.startSetup()
 	}
-	w.start()
+	placements := w.prepareStart(Screens())
 	w.ax.Start(w.PerformAction, w.cfg.Accessibility)
-	placements := w.restorePlacement(Screens())
 	o := w.cfg.options()
 	if !windowPositionSupported() {
 		o.Position = nil

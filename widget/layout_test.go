@@ -852,21 +852,21 @@ func TestGapClearsSpaceAndWrapGridLayoutDoesNotMutateGap(t *testing.T) {
 	}
 	wrap := Wrap(Box().Size(10, 10), Box().Size(10, 10)).Gap(2).Space(3)
 	wrap.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})
-	if wrap.gap != 2 || wrap.runGap != 2 {
-		t.Fatalf("Wrap.Layout mutated gap/runGap to %v/%v", wrap.gap, wrap.runGap)
+	if wrap.gap != spaceGap(3) || wrap.runGap != spaceGap(3) {
+		t.Fatalf("Wrap.Layout mutated gap/runGap to %+v/%+v", wrap.gap, wrap.runGap)
 	}
 	wrap.Gap(5)
-	if wrap.space != 0 {
-		t.Fatalf("Wrap.Gap did not clear space=%v", wrap.space)
+	if wrap.gap != pxGap(5) || wrap.runGap != pxGap(5) {
+		t.Fatalf("Wrap.Gap did not clear space: gap=%+v runGap=%+v", wrap.gap, wrap.runGap)
 	}
 	grid := Grid(2, Box().Size(10, 10), Box().Size(10, 10)).Gap(2).Space(3)
 	grid.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})
-	if grid.gap != 2 || grid.rowGap != 2 {
-		t.Fatalf("Grid.Layout mutated gap/rowGap to %v/%v", grid.gap, grid.rowGap)
+	if grid.gap != spaceGap(3) || grid.rowGap != spaceGap(3) {
+		t.Fatalf("Grid.Layout mutated gap/rowGap to %+v/%+v", grid.gap, grid.rowGap)
 	}
 	grid.Gap(5)
-	if grid.space != 0 {
-		t.Fatalf("Grid.Gap did not clear space=%v", grid.space)
+	if grid.gap != pxGap(5) || grid.rowGap != pxGap(5) {
+		t.Fatalf("Grid.Gap did not clear space: gap=%+v rowGap=%+v", grid.gap, grid.rowGap)
 	}
 }
 

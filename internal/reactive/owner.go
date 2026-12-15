@@ -202,10 +202,18 @@ func (e *Computation) dispose() {
 	e.reset()
 }
 
-// Watch runs fn with src's value after layout, and after changes. It returns
-// a dispose function, like Effect.
+// Watch runs fn with src's value after layout, and after changes. Reads made
+// inside fn are untracked so Watch subscribes only to src. It returns a
+// dispose function, like Effect.
 func Watch[T any](src Readable[T], fn func(T)) (dispose func()) {
-	return Effect(func() Cleanup { fn(src.Get()); return nil })
+	return Effect(func() Cleanup {
+		v := src.Get()
+		Untrack(func() struct{} {
+			fn(v)
+			return struct{}{}
+		})
+		return nil
+	})
 }
 
 // Observe runs fn now and again when what it read changes, without making

@@ -294,8 +294,9 @@ func (col *ColumnWidget) Gap(v float64) *ColumnWidget {
 
 // Space sets the gap to n times the environment spacing unit, resolved at layout.
 func (col *ColumnWidget) Space(n float64) *ColumnWidget {
+	defer property.Watch(&col.props, &col.gap)()
 	defer property.Watch(&col.props, &col.space)()
-	col.space = n
+	col.gap, col.space = 0, n
 	return col
 }
 
@@ -357,8 +358,9 @@ func (row *RowWidget) Gap(v float64) *RowWidget {
 
 // Space sets the gap to n times the environment spacing unit, resolved at layout.
 func (row *RowWidget) Space(n float64) *RowWidget {
+	defer property.Watch(&row.props, &row.gap)()
 	defer property.Watch(&row.props, &row.space)()
-	row.space = n
+	row.gap, row.space = 0, n
 	return row
 }
 
@@ -705,6 +707,24 @@ func List[T any](items []T, item func(T) ggui.Widget) *ColumnWidget {
 	return Column(ggui.Children(items, item)...)
 }
 
+// axisGap stores a single axis gap in either logical pixels or environment
+// spacing units so Gap, RunGap/RowGap and Space follow last-assignment-wins
+// independently per axis.
+type axisGap struct {
+	value   float64
+	inSpace bool
+}
+
+func pxGap(v float64) axisGap    { return axisGap{value: v} }
+func spaceGap(n float64) axisGap { return axisGap{value: n, inSpace: true} }
+
+func (g axisGap) resolve(env ggui.Env) float64 {
+	if g.inSpace {
+		return g.value * env.Spacing()
+	}
+	return g.value
+}
+
 // WrapWidget lines its children up like a Row and starts a new line when
 // the next child would not fit. Build one with Wrap.
 type WrapWidget struct {
@@ -712,9 +732,8 @@ type WrapWidget struct {
 
 	props    property.Owner
 	children []ggui.Widget
-	gap      float64 // between children on a line
-	runGap   float64 // between lines
-	space    float64 // both, in environment spacing units, when set
+	gap      axisGap // between children on a line
+	runGap   axisGap // between lines
 	align    CrossAlign
 
 	rects []ggui.Rect // borrowed from engine
@@ -731,22 +750,22 @@ func Wrap(children ...ggui.Widget) *WrapWidget {
 func (w *WrapWidget) Gap(v float64) *WrapWidget {
 	defer property.Watch(&w.props, &w.gap)()
 	defer property.Watch(&w.props, &w.runGap)()
-	defer property.Watch(&w.props, &w.space)()
-	w.gap, w.runGap, w.space = v, v, 0
+	w.gap, w.runGap = pxGap(v), pxGap(v)
 	return w
 }
 
 // RunGap sets the space between lines alone.
 func (w *WrapWidget) RunGap(v float64) *WrapWidget {
 	defer property.Watch(&w.props, &w.runGap)()
-	w.runGap = v
+	w.runGap = pxGap(v)
 	return w
 }
 
 // Space sets both gaps to n times the environment spacing unit, resolved at layout.
 func (w *WrapWidget) Space(n float64) *WrapWidget {
-	defer property.Watch(&w.props, &w.space)()
-	w.space = n
+	defer property.Watch(&w.props, &w.gap)()
+	defer property.Watch(&w.props, &w.runGap)()
+	w.gap, w.runGap = spaceGap(n), spaceGap(n)
 	return w
 }
 
@@ -760,12 +779,7 @@ func (w *WrapWidget) Align(a CrossAlign) *WrapWidget {
 // Layout implements Widget.
 func (w *WrapWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer w.props.Layout().EndLayout()
-	gap, runGap := w.gap, w.runGap
-	if w.space > 0 {
-		gap = w.space * env.Spacing()
-		runGap = gap
-	}
-	result := w.engine.Wrap(c, layout.WrapStyle{Gap: gap, RunGap: runGap, Align: w.align}, len(w.children), measureChildren(w.children, env))
+	result := w.engine.Wrap(c, layout.WrapStyle{Gap: w.gap.resolve(env), RunGap: w.runGap.resolve(env), Align: w.align}, len(w.children), measureChildren(w.children, env))
 	w.rects = result.Children
 	return result.Size
 }
@@ -775,7 +789,7 @@ func (w *WrapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { paintRects(dst, r, w
 
 // InspectFields implements inspect.Fielder.
 func (w *WrapWidget) InspectFields() []inspect.Field {
-	return []inspect.Field{{Key: "Wrapping layout"}, {Key: "gap", Value: inspect.Num(w.gap) + " px", Number: true}, {Key: "run gap", Value: inspect.Num(w.runGap) + " px", Number: true}}
+	return []inspect.Field{{Key: "Wrapping layout"}, {Key: "gap", Value: inspect.Num(w.gap.value) + " px", Number: true}, {Key: "run gap", Value: inspect.Num(w.runGap.value) + " px", Number: true}}
 }
 
 // InspectKind implements inspect.Kinder.
@@ -789,9 +803,8 @@ type GridWidget struct {
 	props    property.Owner
 	cols     int
 	children []ggui.Widget
-	gap      float64
-	rowGap   float64
-	space    float64 // both, in environment spacing units, when set
+	gap      axisGap
+	rowGap   axisGap
 
 	rects []ggui.Rect // borrowed from engine
 	cellW float64
@@ -810,34 +823,29 @@ func Grid(cols int, children ...ggui.Widget) *GridWidget {
 func (g *GridWidget) Gap(v float64) *GridWidget {
 	defer property.Watch(&g.props, &g.gap)()
 	defer property.Watch(&g.props, &g.rowGap)()
-	defer property.Watch(&g.props, &g.space)()
-	g.gap, g.rowGap, g.space = v, v, 0
+	g.gap, g.rowGap = pxGap(v), pxGap(v)
 	return g
 }
 
 // RowGap sets the space between rows alone.
 func (g *GridWidget) RowGap(v float64) *GridWidget {
 	defer property.Watch(&g.props, &g.rowGap)()
-	g.rowGap = v
+	g.rowGap = pxGap(v)
 	return g
 }
 
 // Space sets both gaps to n times the environment spacing unit, resolved at layout.
 func (g *GridWidget) Space(n float64) *GridWidget {
-	defer property.Watch(&g.props, &g.space)()
-	g.space = n
+	defer property.Watch(&g.props, &g.gap)()
+	defer property.Watch(&g.props, &g.rowGap)()
+	g.gap, g.rowGap = spaceGap(n), spaceGap(n)
 	return g
 }
 
 // Layout implements Widget.
 func (g *GridWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer g.props.Layout().EndLayout()
-	gap, rowGap := g.gap, g.rowGap
-	if g.space > 0 {
-		gap = g.space * env.Spacing()
-		rowGap = gap
-	}
-	result := g.engine.Grid(c, layout.GridStyle{Columns: g.cols, Gap: gap, RowGap: rowGap}, len(g.children), measureChildren(g.children, env))
+	result := g.engine.Grid(c, layout.GridStyle{Columns: g.cols, Gap: g.gap.resolve(env), RowGap: g.rowGap.resolve(env)}, len(g.children), measureChildren(g.children, env))
 	g.rects, g.cellW = result.Children, result.CellWidth
 	return result.Size
 }
@@ -847,7 +855,7 @@ func (g *GridWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { paintRects(dst, r, g
 
 // InspectFields implements inspect.Fielder.
 func (g *GridWidget) InspectFields() []inspect.Field {
-	return []inspect.Field{{Key: "Grid layout"}, {Key: "columns", Value: strconv.Itoa(g.cols), Number: true}, {Key: "column width", Value: inspect.Num(g.cellW) + " px", Number: true}, {Key: "column gap", Value: inspect.Num(g.gap) + " px", Number: true}, {Key: "row gap", Value: inspect.Num(g.rowGap) + " px", Number: true}}
+	return []inspect.Field{{Key: "Grid layout"}, {Key: "columns", Value: strconv.Itoa(g.cols), Number: true}, {Key: "column width", Value: inspect.Num(g.cellW) + " px", Number: true}, {Key: "column gap", Value: inspect.Num(g.gap.value) + " px", Number: true}, {Key: "row gap", Value: inspect.Num(g.rowGap.value) + " px", Number: true}}
 }
 
 // InspectKind implements inspect.Kinder.

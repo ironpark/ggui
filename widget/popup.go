@@ -523,8 +523,14 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 		minW = 0
 	}
 	maxW := max(screen.W-2*edge, minW)
-	natural := p.effect.Layout(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: ggui.Unbounded}, p.env)
 	room, other := popupRoom(screen, anchor, side, p.gap, edge)
+	probeH := ggui.Unbounded
+	if screen.H != ggui.Unbounded {
+		// Measure within the largest available vertical side so virtualized
+		// lists inside a scrolling popup never see an unbounded viewport.
+		probeH = max(room, other, 0)
+	}
+	natural := p.effect.Layout(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: probeH}, p.env)
 	if natural.H > room && other > room {
 		room, side = other, popupOppositeSide(side)
 	}
@@ -547,19 +553,18 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 // placeBeside is placeBelow for a popup to the left or right of its anchor.
 func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side PopupSide) (ggui.Size, ggui.Point, float64, PopupSide) {
 	edge := p.edge
-	natural := p.effect.Layout(ggui.Constraints{MaxW: max(screen.W-2*edge, 0), MaxH: ggui.Unbounded}, p.env)
+	maxH := ggui.Unbounded
+	if screen.H != ggui.Unbounded {
+		maxH = max(screen.H-2*edge, 0)
+	}
+	natural := p.effect.Layout(ggui.Constraints{MaxW: max(screen.W-2*edge, 0), MaxH: maxH}, p.env)
 	room, other := popupRoom(screen, anchor, side, p.gap, edge)
 	if natural.W > room && other > room {
 		room, side = other, popupOppositeSide(side)
 	}
-	// A height is given only to content that has to be held to one: a
-	// scrolling panel takes all of the height it is offered.
 	size, maxW := natural, max(screen.W-2*edge, 0)
 	if size.W > room {
 		maxW = max(room, 0)
-		size = p.effect.Layout(ggui.Constraints{MaxW: maxW, MaxH: ggui.Unbounded}, p.env)
-	}
-	if maxH := max(screen.H-2*edge, 0); size.H > maxH {
 		size = p.effect.Layout(ggui.Constraints{MaxW: maxW, MaxH: maxH}, p.env)
 	}
 	x := anchor.Origin.X + anchor.Size.W + p.gap

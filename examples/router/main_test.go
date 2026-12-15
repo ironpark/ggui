@@ -30,8 +30,13 @@ func TestRouter(t *testing.T) {
 		if got := ggui.Untrack(r.Location).String(); got != s.want {
 			t.Fatalf("after tapping %q: %s, want %s", s.tap, got, s.want)
 		}
+		if s.want == "/nowhere" {
+			if _, ok := p.FindText("No page at /nowhere."); !ok {
+				t.Fatalf("after tapping %q: expected not-found text to be rendered", s.tap)
+			}
+		}
 	}
-	if _, ok := p.Find("No page at /nowhere."); ok {
+	if _, ok := p.FindText("No page at /nowhere."); ok {
 		t.Fatal("not-found screen still showing on /")
 	}
 }

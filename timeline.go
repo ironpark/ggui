@@ -234,16 +234,19 @@ func (tl *TimelineValue) step(now time.Time) bool {
 }
 
 // nextCycle sets the run up for the cycle after the one that ended at end:
-// back from end when it alternates, else from the start again. When no
-// OnDone callback needs to fire for each cycle, it fast-forwards over the
-// full cycles that now is past, preventing UI freezes after a long pause.
+// back from end when it alternates, else from the start again. It fast-forwards
+// over skipped full cycles when no OnDone callback is registered, when the
+// timeline repeats forever (so a clock jump after a long pause never spins the
+// UI thread), or when a finite jump exceeds maxDoneCallbacksPerStep.
+const maxDoneCallbacksPerStep = 64
+
 func (tl *TimelineValue) nextCycle(end float64, now time.Time) {
 	if tl.alternate {
 		tl.from, tl.dir = end, -tl.dir
 	} else {
 		tl.from = 1 - end
 	}
-	if len(tl.done) != 0 || tl.left == 0 {
+	if tl.left == 0 {
 		return
 	}
 	rem := now.Sub(tl.start)
@@ -251,6 +254,9 @@ func (tl *TimelineValue) nextCycle(end float64, now time.Time) {
 		return
 	}
 	cycles := int64(rem / tl.duration)
+	if len(tl.done) != 0 && tl.left > 0 && cycles <= maxDoneCallbacksPerStep {
+		return
+	}
 	if tl.left > 0 && cycles > int64(tl.left) {
 		cycles = int64(tl.left)
 	}

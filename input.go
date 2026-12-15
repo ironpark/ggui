@@ -707,7 +707,11 @@ func (in *inputState) pointerDown(ev *frameEvent) {
 	prevStolen := in.pressStolen
 	in.dispatchingLeftDown = ev.button == MouseButtonLeft
 	in.pressStolen = false
-	pressed := in.send(pe)
+	pressedIdx := in.sendAt(pe)
+	var pressed *hitRegion
+	if pressedIdx >= 0 {
+		pressed = &in.regions[pressedIdx]
+	}
 	stolen := in.pressStolen
 	in.dispatchingLeftDown = prevLeft
 	in.pressStolen = prevStolen
@@ -717,7 +721,7 @@ func (in *inputState) pointerDown(ev *frameEvent) {
 		}
 		in.pressed, in.pressedBtn = keep(pressed), ev.button
 	}
-	in.setFocus(in.findKey(ev.pos))
+	in.setFocus(in.focusTargetAt(ev.pos, pressedIdx))
 }
 
 // pointerUp sends a release: of the button pressed, to the region holding

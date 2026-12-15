@@ -112,10 +112,21 @@ func ComparableEqual[T any]() func(a, b T) bool {
 	if t.Implements(reflect.TypeFor[equaler[T]]()) {
 		if k := t.Kind(); k == reflect.Pointer || k == reflect.Interface {
 			return func(a, b T) bool {
-				// A nil pointer or interface has no receiver to ask.
+				// Guard both nil receivers and nil arguments (including typed-nil
+				// pointers wrapped in interfaces) so Equal implementations cannot
+				// dereference nil and equality stays symmetric.
 				av := reflect.ValueOf(&a).Elem()
-				if av.IsNil() {
-					return reflect.ValueOf(&b).Elem().IsNil()
+				bv := reflect.ValueOf(&b).Elem()
+				aNil, bNil := av.IsNil(), bv.IsNil()
+				if aNil || bNil {
+					return aNil && bNil
+				}
+				if k == reflect.Interface {
+					ae, be := av.Elem(), bv.Elem()
+					aeNil, beNil := isNilRef(ae), isNilRef(be)
+					if aeNil || beNil {
+						return aeNil && beNil && ae.Type() == be.Type()
+					}
 				}
 				return any(a).(equaler[T]).Equal(b)
 			}
@@ -128,6 +139,17 @@ func ComparableEqual[T any]() func(a, b T) bool {
 		return nil
 	}
 	return func(a, b T) bool { return any(a) == any(b) }
+}
+
+// isNilRef reports whether a concrete value wrapped inside an interface is a nil
+// reference (e.g., a typed-nil pointer receiver).
+func isNilRef(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func, reflect.Interface:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
 
 // safeComparable reports whether == on two values of t can never panic at

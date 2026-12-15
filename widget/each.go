@@ -310,8 +310,9 @@ func (f *EachWidget[T, K]) Gap(v float64) *EachWidget[T, K] {
 
 // Space sets the gap to n times the environment spacing unit, resolved at layout.
 func (f *EachWidget[T, K]) Space(n float64) *EachWidget[T, K] {
+	defer property.Watch(&f.props, &f.gap)()
 	defer property.Watch(&f.props, &f.space)()
-	f.space = n
+	f.gap, f.space = 0, n
 	return f
 }
 

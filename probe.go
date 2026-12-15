@@ -448,6 +448,25 @@ func (p *Probe) FindRole(role Role, label string) (Found, bool) {
 	return Found{}, false
 }
 
+// FindSemantics returns the first node in the semantic tree with role and name;
+// either may be empty to match any. Unlike Find and FindRole, this includes
+// disabled controls and non-interactive text nodes.
+func (p *Probe) FindSemantics(role Role, name string) (SemNode, bool) {
+	return p.Semantics().Find(role, name)
+}
+
+// FindText returns the first semantic node whose Name or Value equals text,
+// covering plain text widgets, headings, alerts, and controls.
+func (p *Probe) FindText(text string) (SemNode, bool) {
+	sem := p.Semantics()
+	for _, n := range sem.All() {
+		if n.Name == text || n.Value == text {
+			return n, true
+		}
+	}
+	return SemNode{}, false
+}
+
 // FindAll returns every region painted with role, in paint order, or every
 // region with a role when role is empty.
 func (p *Probe) FindAll(role Role) []Found {

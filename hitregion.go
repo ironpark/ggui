@@ -322,6 +322,45 @@ func (in *inputState) findKey(p Point) *hitRegion {
 	return in.topmost(func(r *hitRegion) bool { return r.key != nil && r.contains(p) })
 }
 
+// isAncestorOf reports whether region index ancestor encloses descendant
+// through hitRegion.parent links.
+func (in *inputState) isAncestorOf(ancestor, descendant int32) bool {
+	if ancestor < 0 || descendant < 0 || int(descendant) >= len(in.regions) {
+		return false
+	}
+	for cur := descendant; cur >= 0; {
+		p := in.regions[cur].parent
+		if p == 0 {
+			return false
+		}
+		pIdx := p - 1
+		if pIdx == ancestor {
+			return true
+		}
+		cur = pIdx
+	}
+	return false
+}
+
+// focusTargetAt returns the topmost focusable region under p that is inside
+// the active focus trap (if any) and not occluded by blockerIdx, the region
+// that consumed PointerDown (except when the focusable region is an ancestor
+// enclosing the blocker, such as a Focus wrapper around a clickable label).
+func (in *inputState) focusTargetAt(p Point, blockerIdx int32) *hitRegion {
+	scope := in.activeScope()
+	for i := len(in.regions) - 1; i >= 0; i-- {
+		r := &in.regions[i]
+		if r.key == nil || !r.contains(p) || !r.inScope(scope) {
+			continue
+		}
+		if blockerIdx >= 0 && int32(i) < blockerIdx && !in.isAncestorOf(int32(i), blockerIdx) {
+			continue
+		}
+		return r
+	}
+	return nil
+}
+
 // findPointer returns the region that continues p this frame by its
 // pointer handler; see continuing.
 func (in *inputState) findPointer(p *hitRegion) *hitRegion { return in.continuing(p, false) }
