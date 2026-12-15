@@ -891,7 +891,7 @@ type world struct {
 	ime         func(IMEHandler) IME // see SetIME; nil inherits
 }
 
-var defaultWorld = &world{busy: map[any]bool{}}
+var defaultWorld = &world{busy: map[any]bool{}, env: State(Env{}).WithEqual(nil)}
 
 func unattachedWorld() *world {
 	return reactive.DefaultWorld(func() any {
