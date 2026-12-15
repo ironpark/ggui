@@ -216,8 +216,9 @@ goroutine instead, shows `.Placeholder(widget)` until it is ready (and
 `.Fallback(widget)` if it fails), then lays out and paints as `widget.Image` does,
 with the same `.Fit`, `.Size`, `.Width`, `.Height`, `.Pixelated` and `.Alt`.
 `.BindSrc(r)` follows a signal; a new src cancels the old load through its
-`context`. `.Loader(fn)` replaces the file read, `.MaxSize(px)` downscales
-before upload, and `.Status()` / `.Err()` report the state.
+`context`, and with `.KeepPrevious()` the image it replaces stays on screen
+until the new one is ready. `.Loader(fn)` replaces the file read, `.MaxSize(px)`
+downscales before upload, and `.Status()` / `.Err()` report the state.
 
 ```go
 widget.AsyncImage(photo.Path).MaxSize(256).Size(96, 96).Fit(ggui.FitCover).

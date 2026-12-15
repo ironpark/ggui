@@ -231,6 +231,7 @@ type AsyncImageWidget struct {
 	src         property.Value[string]
 	loader      ImageLoader
 	maxSize     int // a MaxSize, 0 to decode for the display, or fullSize
+	keep        bool
 	placeholder ggui.Widget
 	fallback    ggui.Widget
 	inner       *ImageWidget
@@ -377,6 +378,19 @@ func (a *AsyncImageWidget) Placeholder(w ggui.Widget) *AsyncImageWidget {
 	return a
 }
 
+// KeepPrevious leaves the image on screen when Src changes, until the new
+// one is ready, where the Placeholder would show in between: for a src
+// that is another drawing of the same picture, as a page rasterized again
+// for a closer zoom is, or a slideshow that should not blink. The image
+// kept is placed as the new one will be, so give the widget a Size when
+// the two differ in theirs. Status stays Ready meanwhile, and a new src
+// that fails takes the image's place as any failure does.
+func (a *AsyncImageWidget) KeepPrevious() *AsyncImageWidget {
+	defer property.Watch(&a.props, &a.keep)()
+	a.keep = true
+	return a
+}
+
 // Fallback shows w in place of an image that failed to load.
 func (a *AsyncImageWidget) Fallback(w ggui.Widget) *AsyncImageWidget {
 	defer property.Watch(&a.props, &a.fallback)()
@@ -514,12 +528,17 @@ func (a *AsyncImageWidget) sync(c ggui.Constraints) {
 		want = displayKey(src, a.box, scale)
 	}
 	switch {
-	case !fixed && a.hs.curKey.Src != src:
-		a.adopt(want)
-	case fixed && a.hs.curKey != want:
+	case fixed:
 		a.retarget(want)
-	default:
+	case a.hs.curKey.Src == src:
+		if a.hs.nextKey.Src != src {
+			a.hs.dropNext() // another src was loading behind this one
+		}
 		a.promote()
+	case a.hs.nextKey.Src == src: // loading behind the image kept
+		a.promote()
+	default:
+		a.adopt(want)
 	}
 	a.read()
 }
@@ -545,15 +564,17 @@ func (a *AsyncImageWidget) adopt(want imgcache.Key) {
 }
 
 // retarget moves the image to the entry for k. While the one shown is
-// ready it stays on screen, and k loads in next until promote can swap
-// them; otherwise k is loaded in its place.
+// ready and of the same src, or kept by KeepPrevious, it stays on screen,
+// and k loads in next until promote can swap them; otherwise k is loaded
+// in its place.
 func (a *AsyncImageWidget) retarget(k imgcache.Key) {
 	hs := a.hs
 	if k == hs.curKey {
 		hs.dropNext()
 		return
 	}
-	if st, _, _, ok := hs.cur.Get(a.cache, hs.curKey); !ok || st != imgcache.Ready || k.Src != hs.curKey.Src {
+	stays := k.Src == hs.curKey.Src || a.keep
+	if st, _, _, ok := hs.cur.Get(a.cache, hs.curKey); !ok || st != imgcache.Ready || !stays {
 		hs.dropNext()
 		hs.setCur(k)
 		hs.cur.Acquire(a.cache, k, imgcache.Loader(a.loader), a.notifier())
@@ -568,16 +589,17 @@ func (a *AsyncImageWidget) retarget(k imgcache.Key) {
 
 // promote swaps in the copy next was loading, once it is ready. One that
 // failed stays held, so that it is not asked for again while the image it
-// was to replace still shows.
+// was to replace still shows; unless it is of another src, whose failure
+// is what there is to show for it.
 func (a *AsyncImageWidget) promote() {
 	hs := a.hs
 	if hs.nextKey == (imgcache.Key{}) {
 		return
 	}
-	if st, _, _, ok := hs.next.Get(a.cache, hs.nextKey); !ok || st != imgcache.Ready {
-		return
+	st, _, _, ok := hs.next.Get(a.cache, hs.nextKey)
+	if ok && (st == imgcache.Ready || st == imgcache.Failed && hs.nextKey.Src != hs.curKey.Src) {
+		hs.swap()
 	}
-	hs.swap()
 }
 
 // read takes what the entry shown has, asking for it again when the
@@ -672,15 +694,20 @@ func (a *AsyncImageWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 func (a *AsyncImageWidget) resize(scale float64) {
 	a.scale = scale
 	hs := a.hs
-	src := hs.curKey.Src
-	if src == "" {
+	// What is sized is the src asked for: the one shown, or the one
+	// loading behind an image of another src that KeepPrevious kept.
+	at, behind := hs.curKey, false
+	if hs.nextKey.Src != "" && hs.nextKey.Src != at.Src {
+		at, behind = hs.nextKey, true
+	}
+	if at.Src == "" {
 		return
 	}
-	if _, fixed := a.fixedKey(src); fixed {
+	if _, fixed := a.fixedKey(at.Src); fixed {
 		return
 	}
-	k := grownKey(hs.curKey, displayKey(src, a.box, scale))
-	if k == hs.curKey && hs.nextKey == (imgcache.Key{}) {
+	k := grownKey(at, displayKey(at.Src, a.box, scale))
+	if k == at && (behind || hs.nextKey == (imgcache.Key{})) {
 		return
 	}
 	before, img := a.status, a.inner.img

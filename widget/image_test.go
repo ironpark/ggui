@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -647,6 +648,166 @@ func BenchmarkUploadImage(b *testing.B) {
 			for b.Loop() {
 				img, _ := uploadImage(bb.img)
 				freeImage(img)
+			}
+		})
+	}
+}
+
+// gated is a loader of a w by h image for "first" and of one twice as large for any
+// other src, which waits for gate, fails with err when it is set, and
+// counts the loads of each src.
+func gated(w, h int, gate chan struct{}, err error, calls *sync.Map) ImageLoader {
+	return func(ctx context.Context, src string) (image.Image, error) {
+		n, _ := calls.LoadOrStore(src, new(atomic.Int32))
+		n.(*atomic.Int32).Add(1)
+		if src == "first" {
+			return image.NewRGBA(image.Rect(0, 0, w, h)), nil
+		}
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, err
+		}
+		return image.NewRGBA(image.Rect(0, 0, 2*w, 2*h)), nil
+	}
+}
+
+func loads(calls *sync.Map, src string) int32 {
+	n, ok := calls.Load(src)
+	if !ok {
+		return 0
+	}
+	return n.(*atomic.Int32).Load()
+}
+
+// With KeepPrevious the image of the src before stays on screen while a
+// new src loads, whether the image is decoded for its display or at a
+// fixed size, and the new src is loaded once however many frames pass.
+func TestAsyncImageKeepPreviousShowsTheOldImageUntilTheNewIsReady(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		setup func(*AsyncImageWidget)
+	}{
+		{"display", func(*AsyncImageWidget) {}},
+		{"full resolution", func(a *AsyncImageWidget) { a.FullResolution() }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var calls sync.Map
+			gate := make(chan struct{})
+			src := ggui.State("first")
+			a := AsyncImage("").BindSrc(src).Loader(gated(40, 20, gate, nil, &calls)).
+				KeepPrevious().Placeholder(EmptyBox().Size(7, 7))
+			tt.setup(a)
+			a.cache = newImageCache(1 << 20)
+			p, size := measure(a, ggui.Sz(300, 300))
+			defer p.Close()
+			pumpUntil(t, p, func() bool { return a.Status() == ggui.Ready })
+			old := a.inner.img
+
+			p.Set(src, "second")
+			for range 5 {
+				if got := size(); got != ggui.Sz(40, 20) || a.Status() != ggui.Ready || a.inner.img != old {
+					t.Fatalf("while loading: size %v status %v, want the first image kept", got, a.Status())
+				}
+				time.Sleep(time.Millisecond)
+			}
+			close(gate)
+			pumpUntil(t, p, func() bool { return a.inner.img != old })
+			if got := size(); got != ggui.Sz(80, 40) || a.Status() != ggui.Ready {
+				t.Fatalf("loaded: size %v status %v, want the second image", got, a.Status())
+			}
+			if n := loads(&calls, "second"); n != 1 {
+				t.Fatalf("the new src was loaded %d times, want once", n)
+			}
+		})
+	}
+}
+
+// Without KeepPrevious a new src shows the placeholder while it loads.
+func TestAsyncImageSrcChangeShowsThePlaceholder(t *testing.T) {
+	t.Parallel()
+	var calls sync.Map
+	gate := make(chan struct{})
+	defer close(gate)
+	src := ggui.State("first")
+	a := AsyncImage("").BindSrc(src).Loader(gated(40, 20, gate, nil, &calls)).Placeholder(EmptyBox().Size(7, 7))
+	a.cache = newImageCache(1 << 20)
+	p, size := measure(a, ggui.Sz(300, 300))
+	defer p.Close()
+	pumpUntil(t, p, func() bool { return a.Status() == ggui.Ready })
+	p.Set(src, "second")
+	if got := size(); got != ggui.Sz(7, 7) || a.Status() != ggui.Pending {
+		t.Fatalf("while loading: size %v status %v, want the placeholder", got, a.Status())
+	}
+}
+
+// A new src that fails takes the place of the image kept for it.
+func TestAsyncImageKeepPreviousShowsAFailure(t *testing.T) {
+	t.Parallel()
+	var calls sync.Map
+	gate := make(chan struct{})
+	src := ggui.State("first")
+	a := AsyncImage("").BindSrc(src).Loader(gated(40, 20, gate, errors.New("nope"), &calls)).
+		KeepPrevious().Fallback(EmptyBox().Size(9, 3))
+	a.cache = newImageCache(1 << 20)
+	p, size := measure(a, ggui.Sz(300, 300))
+	defer p.Close()
+	pumpUntil(t, p, func() bool { return a.Status() == ggui.Ready })
+	p.Set(src, "second")
+	if got := size(); got != ggui.Sz(40, 20) {
+		t.Fatalf("while loading: size %v, want the first image kept", got)
+	}
+	close(gate)
+	pumpUntil(t, p, func() bool { return a.Status() == ggui.Failed })
+	if got := size(); got != ggui.Sz(9, 3) || a.Err() == nil {
+		t.Fatalf("failed: size %v err %v, want the fallback", got, a.Err())
+	}
+}
+
+// Going back to the src shown while another loads behind it drops that
+// load, and the image never changes.
+func TestAsyncImageKeepPreviousGoesBackToTheSrcShown(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		setup func(*AsyncImageWidget)
+	}{
+		{"display", func(*AsyncImageWidget) {}},
+		{"full resolution", func(a *AsyncImageWidget) { a.FullResolution() }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var calls sync.Map
+			gate := make(chan struct{})
+			src := ggui.State("first")
+			a := AsyncImage("").BindSrc(src).Loader(gated(40, 20, gate, nil, &calls)).KeepPrevious()
+			tt.setup(a)
+			a.cache = newImageCache(1 << 20)
+			p, size := measure(a, ggui.Sz(300, 300))
+			defer p.Close()
+			pumpUntil(t, p, func() bool { return a.Status() == ggui.Ready })
+			old := a.inner.img
+			p.Set(src, "second")
+			p.Frame()
+			p.Set(src, "first")
+			p.Frame()
+			close(gate)
+			for range 20 {
+				if got := size(); got != ggui.Sz(40, 20) || a.inner.img != old {
+					t.Fatalf("size %v, want the first image still", got)
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if a.hs.nextKey != (imgcache.Key{}) {
+				t.Fatalf("still holding %v behind the image", a.hs.nextKey)
+			}
+			if n := loads(&calls, "first"); n != 1 {
+				t.Fatalf("the src shown was loaded %d times, want once", n)
 			}
 		})
 	}
