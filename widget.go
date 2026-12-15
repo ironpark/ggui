@@ -90,11 +90,11 @@ func Component(setup func() Widget) *ComponentWidget {
 		c.child, _ = Scope{owner}.MountAs(c, "", func() Widget {
 			c.cw.scopeOwner = reactive.CurrentOwner()
 			OnCleanup(func() {
-				c.child = nil
-				c.cw.child = nil
-				c.cw.valid = false
 				c.cw.scopeOwner = nil
 				if c.capturedOwner == nil || !c.capturedOwner.Disposed() {
+					c.child = nil
+					c.cw.child = nil
+					c.cw.valid = false
 					c.mount = mount
 				} else {
 					c.mount = nil
@@ -139,11 +139,11 @@ func Reactive[W Widget](build func() W) *ComponentWidget {
 				b = newBoundary()
 			}
 			OnCleanup(func() {
-				c.child = nil
-				c.cw.child = nil
-				c.cw.valid = false
 				c.cw.scopeOwner = nil
 				if c.capturedOwner == nil || !c.capturedOwner.Disposed() {
+					c.child = nil
+					c.cw.child = nil
+					c.cw.valid = false
 					c.mount = mount
 				} else {
 					c.mount = nil
