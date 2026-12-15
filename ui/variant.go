@@ -26,7 +26,13 @@ type Variant[S any] struct {
 //	})
 //	ui.Button("Upgrade", upgrade).Variant(ButtonBrand)
 func NewVariant[S any](name string, style func(*theme.Theme) S) *Variant[S] {
-	return &Variant[S]{name: name, key: ggui.NewEnvKey[func(*theme.Theme) S]("ui variant " + name), base: style}
+	return &Variant[S]{
+		name: name,
+		key: ggui.NewEnvKeyFunc("ui variant "+name, func(a, b func(*theme.Theme) S) bool {
+			return a == nil && b == nil
+		}),
+		base: style,
+	}
 }
 
 // Style is v's look under t: the one Restyle gave it there, or its own.

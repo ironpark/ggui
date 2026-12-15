@@ -436,7 +436,7 @@ func (f *comboboxField) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	f.motion = env.Motion(t.MotionFast)
 	f.sides, env = takeJoinedSides(env)
 	f.invalid, _ = env.Get(fieldInvalid)
-	inherited, _ := env.Get(ggui.InputDisabledKey)
+	inherited := env.Inert()
 	env = env.With(ggui.InputDisabledKey, f.IsInert() || inherited)
 	// shadcn's input keeps its px-2.5 at the start and pr-1.5 before the
 	// addon, which sits pr-2 less its button's 0.3rem from the end: a
@@ -534,7 +534,7 @@ type comboboxAddon struct {
 func (a *comboboxAddon) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	a.Sync()
 	a.theme, a.env = theme.Of(env), env
-	disabled, _ := env.Get(ggui.InputDisabledKey)
+	disabled := env.Inert()
 	a.inert = a.IsInert() || disabled
 	return cs.Constrain(ggui.Sz(cs.MaxW, cs.MaxH))
 }

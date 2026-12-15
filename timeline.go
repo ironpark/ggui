@@ -42,6 +42,7 @@ type TimelineValue struct {
 
 	decorative    bool
 	decorativeSet bool
+	runningSig    *StateValue[bool]
 }
 
 // Timeline creates a TimelineValue at zero that takes d to play through.
@@ -51,13 +52,21 @@ func Timeline(d time.Duration) *TimelineValue {
 	tl := &TimelineValue{w: boundWorld(), owner: runningLoop(), sig: State(0.0), duration: d, dir: 1}
 	if reactive.CurrentOwner() != nil {
 		OnCleanup(func() {
-			tl.disposed, tl.running = true, false
+			tl.disposed = true
+			tl.setRunning(false)
 			if tl.w != nil {
 				tl.w.anims.remove(tl)
 			}
 		})
 	}
 	return tl
+}
+
+func (tl *TimelineValue) setRunning(v bool) {
+	tl.running = v
+	if tl.runningSig != nil {
+		tl.runningSig.Set(v)
+	}
 }
 
 func (tl *TimelineValue) resolveWorld() *world {
@@ -124,6 +133,15 @@ func (tl *TimelineValue) GetAny() any { return tl.Get() }
 // Running reports whether the timeline is playing, without subscribing.
 func (tl *TimelineValue) Running() bool { return tl.running }
 
+// RunningSource returns a reactive Source tracking whether the timeline is
+// currently playing.
+func (tl *TimelineValue) RunningSource() Source[bool] {
+	if tl.runningSig == nil {
+		tl.runningSig = State(tl.running)
+	}
+	return tl.runningSig
+}
+
 // Play runs the progress forward to one from where it is, or from zero
 // when it is already there.
 func (tl *TimelineValue) Play() { tl.run(1) }
@@ -134,7 +152,7 @@ func (tl *TimelineValue) Reverse() { tl.run(-1) }
 
 // Stop freezes the progress where it is.
 func (tl *TimelineValue) Stop() {
-	tl.running = false
+	tl.setRunning(false)
 	tl.pausedAt = time.Time{}
 	tl.resolveWorld().anims.remove(tl)
 }
@@ -154,7 +172,7 @@ func (tl *TimelineValue) run(dir float64) {
 	}
 	end := xutil.Pick(dir > 0, 1.0, 0.0)
 	w := tl.resolveWorld()
-	if tl.duration <= 0 || Untrack(w.environment().Get).ReducedMotion() {
+	if tl.duration <= 0 || w.reducedMotionActive() {
 		tl.Seek(end)
 		tl.finish()
 		return
@@ -169,7 +187,7 @@ func (tl *TimelineValue) run(dir float64) {
 	tl.from, tl.dir, tl.left = p, dir, tl.repeats
 	tl.start = time.Time{} // taken from the first step
 	tl.pausedAt = time.Time{}
-	tl.running = true
+	tl.setRunning(true)
 	w.anims.add(tl)
 }
 
@@ -201,10 +219,11 @@ func (tl *TimelineValue) step(now time.Time) bool {
 		}
 		tl.pausedAt = time.Time{}
 	}
-	if tl.duration <= 0 {
-		// Duration was cut to zero mid-run: no cycle would ever advance the
-		// clock, so land on the end as run does, rather than loop for ever.
-		tl.running = false
+	if tl.duration <= 0 || (tl.repeats >= 0 && tl.w.reducedMotionActive()) {
+		// Duration was cut to zero (or reduced motion became active for a
+		// finite timeline) mid-run: land on the end as run does, rather than
+		// loop for ever.
+		tl.setRunning(false)
 		tl.sig.Set(tl.end())
 		tl.finish()
 		return false
@@ -222,7 +241,7 @@ func (tl *TimelineValue) step(now time.Time) bool {
 			return true
 		}
 		if tl.left == 0 {
-			tl.running = false
+			tl.setRunning(false)
 			tl.sig.Set(end)
 			tl.finish()
 			return false

@@ -343,6 +343,17 @@ func IsEnvColor(c color.Color) bool {
 // from, the way CSS inherits font and color. Design systems can provide
 // additional typed values through EnvKey without coupling the core to them.
 
+// ItalicState controls font slant on a TextStyle. The zero value
+// (ItalicInherit) inherits from the parent style; ItalicNormal explicitly
+// clears an inherited italic; ItalicOn enables italic.
+type ItalicState uint8
+
+const (
+	ItalicInherit ItalicState = iota
+	ItalicNormal
+	ItalicOn
+)
+
 // TextStyle describes how text is drawn. The zero value of a field means
 // "inherit": Merge lets a set field win over an unset one, and Text resolves
 // what is still unset from the Env and then from built-in defaults.
@@ -362,10 +373,11 @@ type TextStyle struct {
 	// 0.1 a shortcut hint wide. Text is measured, wrapped, hit and drawn
 	// with it. Zero inherits.
 	Tracking float64
-	// Italic draws the text in its font's italic (see Font.WithItalic), as
-	// CSS font-style: italic does. Set, it is inherited; a descendant
-	// cannot set it back.
-	Italic bool
+	// Italic controls whether the text is drawn in its font's italic (see
+	// Font.WithItalic), as CSS font-style does. Zero (ItalicInherit) inherits
+	// from the parent style; ItalicNormal forces upright; ItalicOn selects
+	// italic.
+	Italic ItalicState
 }
 
 // equalColor compares two colors: EnvColors compare by token identity rather
@@ -434,7 +446,9 @@ func (s TextStyle) Merge(o TextStyle) TextStyle {
 	if o.Tracking != 0 {
 		s.Tracking = o.Tracking
 	}
-	s.Italic = s.Italic || o.Italic
+	if o.Italic != ItalicInherit {
+		s.Italic = o.Italic
+	}
 	return s
 }
 
@@ -443,7 +457,7 @@ func (s TextStyle) resolved() TextStyle {
 	if s.Font == nil {
 		s.Font = fallbackFont()
 	}
-	if s.Italic {
+	if s.Italic == ItalicOn {
 		s.Font = s.Font.italicFace()
 	}
 	if s.Size == 0 {
@@ -531,6 +545,56 @@ var TextScaleKey = NewEnvKey[float64]("text scale")
 // and local values with OR; false must not enable an already-disabled ancestor.
 var InputDisabledKey = NewEnvKey[bool]("input disabled")
 
+// InertKey forcibly suppresses input and focus in a subtree. Like
+// InputDisabledKey, it is cumulative OR: once true in an ancestor, a
+// descendant cannot clear it. Wrap a subtree with Inert(w) and read it via
+// Env.Inert().
+var InertKey = NewEnvKey[bool]("inert")
+
+// DisabledKey carries overridable visual/control disabled state down a
+// subtree. Unlike InertKey and InputDisabledKey, a descendant may explicitly
+// override DisabledKey back to false. Read it via Env.Disabled().
+var DisabledKey = NewEnvKey[bool]("disabled")
+
+// WindowKey holds the active *Window when a tree lays out inside a Window or
+// WindowProbe. Read it safely with LookupWindow(env).
+var WindowKey = NewEnvKey[*Window]("window")
+
+// Inert wraps w so that input and focus are forcibly suppressed for its entire
+// subtree. Once Inert is applied to an ancestor, descendants cannot clear it.
+func Inert(w Widget) Widget {
+	return Provide(InertKey, true, w)
+}
+
+// Inert reports whether input and focus are forcibly suppressed for the subtree
+// under e via either InertKey or InputDisabledKey.
+func (e Env) Inert() bool {
+	if v, _ := e.Get(InertKey); v {
+		return true
+	}
+	v, _ := e.Get(InputDisabledKey)
+	return v
+}
+
+// Disabled reports whether controls under e inherit a disabled state via
+// DisabledKey. Unlike Inert, DisabledKey is overridable by descendants.
+func (e Env) Disabled() bool {
+	v, _ := e.Get(DisabledKey)
+	return v
+}
+
+// LookupWindow returns the *Window stored in env, if any. Inside a Window or
+// WindowProbe layout pass, frameLoop provides WindowKey automatically; outside
+// a window context (such as a headless Probe or a bare Env) it returns
+// (nil, false).
+func LookupWindow(env Env) (*Window, bool) {
+	w, ok := env.Get(WindowKey)
+	if !ok || w == nil {
+		return nil, false
+	}
+	return w, true
+}
+
 // ReducedMotionKey asks widgets not to animate: transitions land at once,
 // eased motions jump. Provide it above the tree; Env.Motion reads it.
 var ReducedMotionKey = NewEnvKey[bool]("reduced motion")
@@ -592,8 +656,10 @@ type EnvKey[T any] struct {
 	safeHash bool        // T is always safely comparable as a map key without runtime inspection
 }
 
-// NewEnvKey creates a distinct EnvKey; name is for messages only.
-func NewEnvKey[T any](name string) EnvKey[T] {
+// NewEnvKey creates a distinct EnvKey for a comparable value type; name is for
+// messages only. For non-comparable types (slices, maps, funcs), use
+// NewEnvKeyFunc.
+func NewEnvKey[T comparable](name string) EnvKey[T] {
 	return EnvKey[T]{
 		id:       new(byte),
 		name:     name,
@@ -627,11 +693,17 @@ func (k EnvKey[T]) equal(a, b T) bool {
 // With returns e with v stored under k for the subtree below. Storing the
 // value already there, by ==, leaves e unchanged, and storing the value
 // stored last frame under the same parent yields the same revision, so
-// caches below a Provide rebuilt every frame hold. InputDisabledKey is cumulative:
-// once true in an ancestor, a descendant cannot clear it.
+// caches below a Provide rebuilt every frame hold. InputDisabledKey and
+// InertKey are cumulative: once true in an ancestor, a descendant cannot clear
+// them.
 func (e Env) With[T any](k EnvKey[T], v T) Env {
 	if k.id == InputDisabledKey.id {
 		if disabled, _ := e.Get(InputDisabledKey); disabled {
+			return e
+		}
+	}
+	if k.id == InertKey.id {
+		if inert, _ := e.Get(InertKey); inert {
 			return e
 		}
 	}

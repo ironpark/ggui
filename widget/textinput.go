@@ -639,7 +639,7 @@ func (t *TextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 	}
 	t.Sync()
-	t.inheritedDisabled, _ = env.Get(ggui.InputDisabledKey)
+	t.inheritedDisabled = env.Inert()
 	t.resolved = env.ResolveText(t.style)
 	t.lang = env.Language()
 	t.env = env

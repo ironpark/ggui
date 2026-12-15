@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"image/color"
+	"slices"
 	"testing"
 
 	"github.com/ironpark/ggui/internal/reactive"
@@ -260,10 +261,10 @@ func TestEqualColorHandlesEnvColorAndTypedNilAndEnvMemoNonComparable(t *testing.
 		t.Fatal("TextStyle.Equal treated distinct EnvColors as equal")
 	}
 
-	// Non-comparable Env values (including structs with uncomparable interfaces)
-	// must not panic in Env.With / Env.memo.
+	// Non-comparable Env values (via NewEnvKeyFunc, and comparable structs
+	// holding uncomparable dynamic interface values) must not panic in Env.With / Env.memo.
 	type wrap struct{ V any }
-	kSlice := NewEnvKey[[]int]("slice")
+	kSlice := NewEnvKeyFunc("slice", slices.Equal[[]int])
 	kWrap := NewEnvKey[wrap]("wrap")
 	e := Env{}.With(kSlice, []int{1, 2}).With(kWrap, wrap{V: []int{3}})
 	if got, ok := e.Get(kSlice); !ok || len(got) != 2 {

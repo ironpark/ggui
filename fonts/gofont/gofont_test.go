@@ -28,7 +28,7 @@ func TestEnableDrawsBoldInTheGoFonts(t *testing.T) {
 func TestEnableItalicSlantsItalicText(t *testing.T) {
 	upright := ggui.TextStyle{Font: gofont.Font(), Size: 20}
 	italic := upright
-	italic.Italic = true
+	italic.Italic = ggui.ItalicOn
 	before := ggui.RenderText("Slant", italic, 0)
 	if !bytes.Equal(before.Pix, ggui.RenderText("Slant", upright, 0).Pix) {
 		t.Fatal("italic text is slanted before EnableItalic")

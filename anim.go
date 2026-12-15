@@ -256,11 +256,36 @@ type TweenValue[T any] struct {
 	ease     Easing
 	lerp     func(a, b T, t float64) T
 
-	from, to T
-	start    time.Time
-	running  bool
-	disposed bool
-	place    animSlot
+	from, to   T
+	start      time.Time
+	running    bool
+	disposed   bool
+	place      animSlot
+	targetSig  *StateValue[T]
+	runningSig *StateValue[bool]
+}
+
+// reducedMotionActive reports whether animations on w should snap immediately
+// because reduced motion is requested either in the active/root environment
+// (ReducedMotionKey) or by the host's system preference (SystemReducedMotion).
+func (w *world) reducedMotionActive() bool {
+	if w != nil && w.envSet {
+		if v, explicit := w.envAt.Get(ReducedMotionKey); explicit {
+			return v
+		}
+	}
+	if w != nil {
+		if v, explicit := Untrack(w.environment().Get).Get(ReducedMotionKey); explicit {
+			return v
+		}
+	}
+	if p, ok := lookupProbe(); ok {
+		if w == nil || w == p.world() {
+			return Untrack(p.reducedMotionSignal().Get)
+		}
+		return false
+	}
+	return Untrack(systemReducedMotion.Get)
 }
 
 // Tween creates a TweenValue at v that takes d to reach each new target, with
@@ -281,7 +306,8 @@ func TweenWith[T any](v T, d time.Duration, lerp func(a, b T, t float64) T) *Twe
 	t := &TweenValue[T]{w: boundWorld(), sig: State(v), duration: d, ease: EaseOut, lerp: lerp, from: v, to: v}
 	if reactive.CurrentOwner() != nil {
 		OnCleanup(func() {
-			t.disposed, t.running = true, false
+			t.disposed = true
+			t.setRunning(false)
 			if t.w != nil {
 				t.w.anims.remove(t)
 			}
@@ -352,27 +378,64 @@ func (t *TweenValue[T]) Get() T {
 // GetAny returns the value as any and subscribes, for Sprintf.
 func (t *TweenValue[T]) GetAny() any { return t.Get() }
 
-// Target returns where the value is heading.
+func (t *TweenValue[T]) setRunning(v bool) {
+	t.running = v
+	if t.runningSig != nil {
+		t.runningSig.Set(v)
+	}
+}
+
+func (t *TweenValue[T]) setTarget(v T) {
+	t.to = v
+	if t.targetSig != nil {
+		t.targetSig.Set(v)
+	}
+}
+
+// Target returns where the value is heading, without subscribing.
 func (t *TweenValue[T]) Target() T { return t.to }
 
-// Set starts moving from the current value to target.
+// Running reports whether the tween is currently animating, without subscribing.
+func (t *TweenValue[T]) Running() bool { return t.running }
+
+// TargetSource returns a reactive Source tracking where the tween is heading.
+func (t *TweenValue[T]) TargetSource() Source[T] {
+	if t.targetSig == nil {
+		t.targetSig = State(t.to)
+	}
+	return t.targetSig
+}
+
+// RunningSource returns a reactive Source tracking whether the tween is
+// currently animating.
+func (t *TweenValue[T]) RunningSource() Source[bool] {
+	if t.runningSig == nil {
+		t.runningSig = State(t.running)
+	}
+	return t.runningSig
+}
+
+// Set starts moving from the current value to target. Under reduced motion,
+// it snaps immediately to target without animating.
 func (t *TweenValue[T]) Set(target T) {
 	if t.disposed {
 		return
 	}
-	if t.running && property.Equal(t.to, target) {
+	w := t.resolveWorld()
+	reduced := w.reducedMotionActive()
+	if t.running && property.Equal(t.to, target) && !reduced {
 		return
 	}
-	t.from, t.to = Untrack(t.sig.Get), target
-	w := t.resolveWorld()
-	if t.duration <= 0 && t.delay <= 0 || property.Equal(t.from, t.to) {
+	t.from = Untrack(t.sig.Get)
+	t.setTarget(target)
+	if (t.duration <= 0 && t.delay <= 0) || reduced || property.Equal(t.from, t.to) {
 		t.sig.Set(target)
-		t.running = false
+		t.setRunning(false)
 		w.anims.remove(t)
 		return
 	}
 	t.start = time.Time{} // taken from the first step
-	t.running = true
+	t.setRunning(true)
 	w.anims.add(t)
 }
 
@@ -381,7 +444,9 @@ func (t *TweenValue[T]) Jump(v T) {
 	if t.disposed {
 		return
 	}
-	t.from, t.to, t.running = v, v, false
+	t.from = v
+	t.setTarget(v)
+	t.setRunning(false)
 	t.resolveWorld().anims.remove(t)
 	t.sig.Set(v)
 }
@@ -405,7 +470,7 @@ func (t *TweenValue[T]) step(now time.Time) bool {
 	}
 	if p >= 1 {
 		t.sig.Set(t.to)
-		t.running = false
+		t.setRunning(false)
 		return false
 	}
 	ease := t.ease
@@ -429,15 +494,17 @@ func lerpNumber[T Number](a, b T, t float64) T { return T(float64(a) + (float64(
 // number.
 type SpringValue[T any] struct {
 	reactive.SourceSeal
-	w        *world // whose frames step it, from creation
-	sig      *StateValue[T]
-	vec      Vector[T]
-	k        [4]kinetics.Spring // one for each number vec splits T into
-	goal     T                  // the target as given, which the spring lands on exactly
-	last     time.Time
-	running  bool
-	disposed bool
-	place    animSlot
+	w          *world // whose frames step it, from creation
+	sig        *StateValue[T]
+	vec        Vector[T]
+	k          [4]kinetics.Spring // one for each number vec splits T into
+	goal       T                  // the target as given, which the spring lands on exactly
+	last       time.Time
+	running    bool
+	disposed   bool
+	place      animSlot
+	targetSig  *StateValue[T]
+	runningSig *StateValue[bool]
 }
 
 // Spring creates a SpringValue at v. Stiffness and Damping tune the motion; the
@@ -466,7 +533,8 @@ func SpringWith[T any](v T, vec Vector[T]) *SpringValue[T] {
 	}
 	if reactive.CurrentOwner() != nil {
 		OnCleanup(func() {
-			s.disposed, s.running = true, false
+			s.disposed = true
+			s.setRunning(false)
 			if s.w != nil {
 				s.w.anims.remove(s)
 			}
@@ -516,12 +584,52 @@ func (s *SpringValue[T]) Get() T {
 // GetAny returns the value as any and subscribes, for Sprintf.
 func (s *SpringValue[T]) GetAny() any { return s.Get() }
 
-// Target returns where the value is heading.
+func (s *SpringValue[T]) setRunning(v bool) {
+	s.running = v
+	if s.runningSig != nil {
+		s.runningSig.Set(v)
+	}
+}
+
+func (s *SpringValue[T]) setTarget(v T) {
+	s.goal = v
+	if s.targetSig != nil {
+		s.targetSig.Set(v)
+	}
+}
+
+// Target returns where the value is heading, without subscribing.
 func (s *SpringValue[T]) Target() T { return s.goal }
 
-// Set retargets the spring; motion already under way carries over.
+// Running reports whether the spring is currently animating, without subscribing.
+func (s *SpringValue[T]) Running() bool { return s.running }
+
+// TargetSource returns a reactive Source tracking where the spring is heading.
+func (s *SpringValue[T]) TargetSource() Source[T] {
+	if s.targetSig == nil {
+		s.targetSig = State(s.goal)
+	}
+	return s.targetSig
+}
+
+// RunningSource returns a reactive Source tracking whether the spring is
+// currently animating.
+func (s *SpringValue[T]) RunningSource() Source[bool] {
+	if s.runningSig == nil {
+		s.runningSig = State(s.running)
+	}
+	return s.runningSig
+}
+
+// Set retargets the spring; motion already under way carries over. Under
+// reduced motion, it snaps immediately to target without animating.
 func (s *SpringValue[T]) Set(target T) {
 	if s.disposed {
+		return
+	}
+	w := s.resolveWorld()
+	if w.reducedMotionActive() {
+		s.Jump(target)
 		return
 	}
 	to := s.vec.Split(target)
@@ -537,14 +645,14 @@ func (s *SpringValue[T]) Set(target T) {
 			return
 		}
 	}
-	s.goal = target
+	s.setTarget(target)
 	for i, v := range to {
 		s.k[i].To = v
 	}
 	if !s.running {
 		s.last = time.Time{}
-		s.running = true
-		s.resolveWorld().anims.add(s)
+		s.setRunning(true)
+		w.anims.add(s)
 	}
 }
 
@@ -554,7 +662,8 @@ func (s *SpringValue[T]) Jump(v T) {
 		return
 	}
 	c := s.vec.Split(v)
-	s.goal, s.running = v, false
+	s.setTarget(v)
+	s.setRunning(false)
 	for i := range s.k {
 		s.k[i].Pos, s.k[i].Vel, s.k[i].To = c[i], 0, c[i]
 	}
@@ -582,7 +691,7 @@ func (s *SpringValue[T]) step(now time.Time) bool {
 		pos[i] = s.k[i].Pos
 	}
 	if rest {
-		s.running = false
+		s.setRunning(false)
 		s.sig.Set(s.goal)
 		return false
 	}

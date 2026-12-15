@@ -302,7 +302,7 @@ func (n *NumberInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	t := theme.Of(env)
 	n.theme = t
-	inherited, _ := env.Get(ggui.InputDisabledKey)
+	inherited := env.Inert()
 	n.disabled = n.IsInert() || inherited
 	n.invalid, _ = env.Get(fieldInvalid)
 	n.motion = env.Motion(t.MotionFast)

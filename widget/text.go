@@ -295,7 +295,15 @@ func (t *TextWidget) Weight(w ggui.FontWeight) *TextWidget {
 // Italic draws the text in its font's italic; see ggui.TextStyle.Italic.
 func (t *TextWidget) Italic() *TextWidget {
 	defer property.Watch(&t.props, &t.style)()
-	t.style.Italic = true
+	t.style.Italic = ggui.ItalicOn
+	return t
+}
+
+// Normal draws the text upright, overriding any inherited italic style;
+// see ggui.TextStyle.Italic.
+func (t *TextWidget) Normal() *TextWidget {
+	defer property.Watch(&t.props, &t.style)()
+	t.style.Italic = ggui.ItalicNormal
 	return t
 }
 

@@ -359,7 +359,7 @@ func (f *comboboxChips[T]) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	f.theme = t
 	f.motion = env.Motion(t.MotionFast)
 	f.invalid, _ = env.Get(fieldInvalid)
-	inherited, _ := env.Get(ggui.InputDisabledKey)
+	inherited := env.Inert()
 	env = env.With(ggui.InputDisabledKey, f.IsInert() || inherited)
 	c := f.c
 	pad, gap := f.pad(t), t.Space/2

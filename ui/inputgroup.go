@@ -188,7 +188,7 @@ func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 
 	g.Sync()
-	inherited, _ := env.Get(ggui.InputDisabledKey)
+	inherited := env.Inert()
 	g.effectiveDisabled = g.IsInert() || inherited
 	t := theme.Of(env)
 	g.theme = t

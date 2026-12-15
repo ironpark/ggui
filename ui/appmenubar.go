@@ -45,15 +45,16 @@ func menuEntries(items []ggui.MenuItem) []ggui.Widget {
 			}
 			out = append(out, sub)
 		default:
-			it := MenuItem(m.Label, m.Run)
-			if m.Chord != "" {
-				it.Shortcut(ggui.MustChord(m.Chord).Label())
+			item := m
+			it := MenuItem(item.Label, func() { ggui.InvokeMenuItem(item) })
+			if item.Chord != "" {
+				it.Shortcut(ggui.MustChord(item.Chord).Label())
 			}
-			if m.Enabled != nil {
-				it.BindDisabled(notReader{m.Enabled})
+			if item.Enabled != nil {
+				it.BindDisabled(notReader{item.Enabled})
 			}
-			if m.Checked != nil {
-				it.BindChecked(m.Checked)
+			if item.Checked != nil {
+				it.BindChecked(item.Checked)
 			}
 			out = append(out, it)
 		}

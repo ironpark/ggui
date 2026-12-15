@@ -1375,10 +1375,19 @@ func FrameTime() time.Time { return activeWorld().frame.peek() }
 // so that a test steps it with Advance as it does an animation.
 func ClockTime() time.Time { return activeWorld().frame.raw() }
 
-// layoutEnv returns the root Env for this loop's layout pass, applying the
-// window's decorative-motion pause flag when active.
+// layoutEnv returns the root Env for this loop's layout pass, wiring WindowKey
+// (when hosted by a *Window), SystemReducedMotion (when ReducedMotionKey was
+// not explicitly set), and the window's decorative-motion pause flag.
 func (l *frameLoop) layoutEnv() Env {
 	env := rootEnv()
+	if w, ok := l.host.(*Window); ok && w != nil {
+		if _, explicit := env.Get(WindowKey); !explicit {
+			env = env.With(WindowKey, w)
+		}
+	}
+	if _, explicit := env.Get(ReducedMotionKey); !explicit {
+		env = env.With(ReducedMotionKey, SystemReducedMotion().Get())
+	}
 	if l.decorativePaused {
 		if _, explicit := env.Get(DecorativePausedKey); !explicit {
 			env = env.With(DecorativePausedKey, true)

@@ -238,10 +238,32 @@ func (a *App) runActionIn(w *Window, id int) {
 	if !ok {
 		return
 	}
+	var in *inputState
+	if w != nil {
+		in = &w.input
+	}
+	invokeMenuItem(in, m)
+}
+
+// InvokeMenuItem dispatches m using the same focused-control routing as a
+// native menu bar item on every platform: when m carries a chord that the
+// currently focused control claims (such as Undo, Redo, Cut, Copy, Paste, or
+// Select All in a text field), the chord is delivered to that control;
+// otherwise m.Run runs unless m is disabled.
+func InvokeMenuItem(m MenuItem) {
+	var in *inputState
+	if l := runningLoop(); l != nil {
+		in = &l.input
+	}
+	invokeMenuItem(in, m)
+}
+
+func invokeMenuItem(in *inputState, m MenuItem) {
 	if m.Chord != "" {
-		c := MustChord(m.Chord)
-		if w != nil && w.input.sendClaimed(KeyEvent{Kind: KeyPress, Key: c.Key, Mods: c.held()}) {
-			return
+		if c, err := ParseChord(m.Chord); err == nil {
+			if in != nil && in.sendClaimed(KeyEvent{Kind: KeyPress, Key: c.Key, Mods: c.held()}) {
+				return
+			}
 		}
 	}
 	if m.Run == nil || (m.Enabled != nil && !Untrack(m.Enabled.Get)) {

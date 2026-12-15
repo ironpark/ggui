@@ -205,7 +205,7 @@ func (o *InputOTPWidget) Layout(c ggui.Constraints, e ggui.Env) ggui.Size {
 	defer o.props.Layout().EndLayout()
 	o.Sync()
 	o.env, o.theme, o.reduced = e, theme.Of(e), e.ReducedMotion()
-	inherited, _ := e.Get(ggui.InputDisabledKey)
+	inherited := e.Inert()
 	o.disabled = o.IsInert() || inherited
 	if o.invalidWhen != nil {
 		o.invalid = o.invalidWhen.Get()

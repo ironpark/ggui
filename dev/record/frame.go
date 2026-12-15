@@ -517,7 +517,7 @@ func (f *framer) drawTitle(dst *image.RGBA, ch chrome, text ggui.TextStyle) {
 		st.Color = c
 		st.LineHeight = 0
 		st.Tracking = 0
-		st.Italic = false
+		st.Italic = ggui.ItalicNormal
 		return st
 	}
 	render := func(str string, st ggui.TextStyle) *image.RGBA {

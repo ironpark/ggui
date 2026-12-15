@@ -72,7 +72,7 @@ func (a *AutoFocusWidget) BindDisabled(r ggui.Readable[bool]) *AutoFocusWidget {
 // Layout implements ggui.Widget.
 func (a *AutoFocusWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	inherited, _ := env.Get(ggui.InputDisabledKey)
+	inherited := env.Inert()
 	a.disabled = a.disabledProp.Get() || inherited
 	a.laidOut = true
 	return a.child.Layout(c, env)
