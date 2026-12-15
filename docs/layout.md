@@ -112,6 +112,18 @@ and `.ShrinkHeight()` hug the child on one or both axes instead of expanding.
 strokes a dashed rounded border, and `widget.FadeEdges(w, sides...)` fades
 content edges to transparency using CSS inset shorthand without changing layout.
 
+`widget.Measured(child, size)` lays `child` out unchanged and writes the size
+it takes to the `size` binding, for state only a layout knows: how many rows
+fit a list's window, whether a toolbar has room for its labels. The size is
+written in the layout that found it, so what reads it is current in the same
+frame; it must not decide the child's size in turn.
+
+```go
+room := ggui.State(ggui.Size{})
+list := widget.Measured(widget.Scroll(rows), room)
+fits := ggui.Map(room, func(s ggui.Size) int { return int(s.H / rowHeight) })
+```
+
 `ggui.Sz(w, h)` and `ggui.Pt(x, y)` accept ints or floats without casts.
 
 ## Rows, columns, and flex
