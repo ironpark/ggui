@@ -135,7 +135,7 @@ func TestSelectTypeaheadStartsAfterTheChosenOption(t *testing.T) {
 func TestMenuTypeaheadResetsAfterHalfASecond(t *testing.T) {
 	t.Parallel()
 	ran := ""
-	item := func(label string) *ui.MenuItemWidget { return ui.MenuItem(label, func() { ran = label }) }
+	item := func(label string) ui.MenuItemEntry { return ui.MenuItem(label, func() { ran = label }) }
 	menu := ui.Menu("File", item("Save"), item("Save as"), item("Aardvark"), item("Print"))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(menu)), ggui.Sz(400, 400))
 	defer p.Close()
@@ -165,8 +165,8 @@ func TestMenuTypeaheadResetsAfterHalfASecond(t *testing.T) {
 func TestMenusExpandedByAnActionStartOnTheFirstRow(t *testing.T) {
 	t.Parallel()
 	ran := ""
-	entries := func() []ggui.Widget {
-		return []ggui.Widget{ui.MenuItem("Open", func() { ran = "open" }), ui.MenuItem("Save", func() { ran = "save" })}
+	entries := func() []ui.MenuEntry {
+		return []ui.MenuEntry{ui.MenuItem("Open", func() { ran = "open" }), ui.MenuItem("Save", func() { ran = "save" })}
 	}
 	menu := ui.Menu("File", entries()...)
 	ctx := ui.ContextMenu(widget.Box(widget.Text("Target")).Size(100, 40), entries()...).Name("Target actions")

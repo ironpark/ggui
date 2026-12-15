@@ -182,7 +182,7 @@ func OverflowTooltip(text *widget.TextWidget) *TooltipWidget {
 }
 
 // Shortcut shows a key hint after the text, written the way
-// MenuItemWidget.Shortcut writes it: "Undo ⌘Z". Around a Button with a
+// MenuItemEntry.Shortcut writes it: "Undo ⌘Z". Around a Button with a
 // Shortcut, the tip shows the button's chord without this.
 func (t *TooltipWidget) Shortcut(s string) *TooltipWidget {
 	defer property.Watch(&t.props, &t.hint)()

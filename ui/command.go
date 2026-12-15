@@ -34,12 +34,13 @@ func CommandItem(label string, run func()) CommandEntry { return CommandEntry{la
 // once a query filters the list.
 func CommandSeparator() CommandEntry { return CommandEntry{line: true, disabled: true} }
 
-// Icon puts w, usually an Icon, before the label.
-func (e CommandEntry) Icon(w ggui.Widget) CommandEntry { e.icon = w; return e }
-
-// IconSpec puts an icon from spec before the label.
-func (e CommandEntry) IconSpec(spec icons.Spec) CommandEntry {
-	e.icon = IconFromSpec(spec)
+// Icon puts an icon from spec before the label. A zero Spec removes it.
+func (e CommandEntry) Icon(spec icons.Spec) CommandEntry {
+	if ic := IconFromSpec(spec); ic != nil {
+		e.icon = ic
+	} else {
+		e.icon = nil
+	}
 	return e
 }
 
@@ -50,7 +51,7 @@ func (e CommandEntry) Leading(w ggui.Widget) CommandEntry { e.icon = w; return e
 func (e CommandEntry) Group(name string) CommandEntry { e.group = name; return e }
 
 // Shortcut displays a key hint without registering a global shortcut; a
-// chord shows as MenuItemWidget.Shortcut shows it.
+// chord shows as MenuItemEntry.Shortcut shows it.
 func (e CommandEntry) Shortcut(s string) CommandEntry { e.shortcut = s; return e }
 
 // Keywords adds search terms that are not displayed.
@@ -75,7 +76,7 @@ type CommandWidget struct {
 	props              property.Owner
 	query              ggui.Binding[string]
 	entries            []CommandEntry
-	items              []*MenuItemWidget
+	items              []*menuItemWidget
 	field              *TextFieldWidget
 	results            *commandResults
 	scroll             *widget.ScrollWidget
@@ -170,9 +171,9 @@ func (c *CommandWidget) setEntries(entries []CommandEntry) {
 		}
 	}
 	for i, e := range entries {
-		item := MenuItem(e.label, func() { c.choose(i) }).Disabled(e.disabled)
+		item := newMenuItem(e.label, func() { c.choose(i) }).Disabled(e.disabled)
 		item.style = commandStyle
-		item.SetKey(item)
+		item.Key(item)
 		if e.shortcut != "" {
 			item.Shortcut(e.shortcut)
 		}
@@ -529,8 +530,8 @@ type commandSearch struct{ c *CommandWidget }
 
 func (w *commandSearch) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	f := w.c.field
-	f.Sync()
-	return w.c.searchBox.Layout(cs, env.With(ggui.InputDisabledKey, f.IsInert()))
+	f.inter.Sync()
+	return w.c.searchBox.Layout(cs, env.With(ggui.InputDisabledKey, f.inter.IsInert()))
 }
 
 func (w *commandSearch) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -538,7 +539,7 @@ func (w *commandSearch) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if f.input.IsDisabled() {
 		dst.Describe(r, f.input)
 	} else {
-		f.Hit(dst, r, f.input, ggui.CursorShapeText)
+		f.inter.Hit(dst, r, f.input, ggui.CursorShapeText)
 	}
 	dst.Paint(w.c.searchBox, r)
 }

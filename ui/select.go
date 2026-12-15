@@ -16,8 +16,8 @@ import (
 // SelectWidget is a dropdown that picks one of a list of values into a
 // signal. Build one with Select.
 type SelectWidget[T comparable] struct {
-	props property.Owner
-	ggui.Interactive
+	props         property.Owner
+	inter         ggui.Interactive
 	value         ggui.Binding[T]
 	options       []T
 	optionProp    property.Value[[]T]
@@ -67,8 +67,8 @@ type SelectWidget[T comparable] struct {
 func Select[T comparable](value ggui.Binding[T]) *SelectWidget[T] {
 	property.Require(value, "Select")
 	s := &SelectWidget[T]{value: value, label: sprint[T], highlight: -1, selectedIndex: -1, alignItem: true}
-	s.Role = ggui.RoleSelect
-	s.AutoKey()
+	s.inter.Role = ggui.RoleSelect
+	s.inter.AutoKey()
 	s.box = widget.EmptyBox()
 	s.text = widget.Text("").NoWrap()
 	column := newMenuColumn(nil)
@@ -90,7 +90,7 @@ func NativeSelect[T comparable](value ggui.Binding[T]) *SelectWidget[T] {
 func (s *SelectWidget[T]) Native(v bool) *SelectWidget[T] { s.native = v; return s }
 
 func (s *SelectWidget[T]) show() {
-	if s.IsInert() {
+	if s.inter.IsInert() {
 		return
 	}
 	if s.native {
@@ -98,7 +98,7 @@ func (s *SelectWidget[T]) show() {
 		selected := ggui.Untrack(s.value.Get)
 		for j, value := range s.options {
 			entries[j] = ggui.MenuAction(s.label(value), "", func() {
-				if !s.IsInert() {
+				if !s.inter.IsInert() {
 					setChanged(s.value, value, s.onChange)
 				}
 			}).BindChecked(ggui.Const(value == selected))
@@ -156,10 +156,10 @@ func (s *SelectWidget[T]) build() {
 		if s.group != nil {
 			group := s.group(value)
 			if i > 0 && group != previous {
-				rows = append(rows, MenuSeparator())
+				rows = append(rows, &menuDivider{})
 			}
 			if group != "" && (i == 0 || group != previous) {
-				rows = append(rows, &MenuLabelWidget{text: Caption(group).NoWrap()})
+				rows = append(rows, &menuLabelWidget{text: Caption(group).NoWrap()})
 			}
 			previous = group
 		}
@@ -269,10 +269,10 @@ func (s *SelectWidget[T]) radius(t *theme.Theme) float64 {
 func (s *SelectWidget[T]) Describe() ggui.SemanticsNode {
 	return ggui.SemanticsNode{
 		Role:     ggui.RoleSelect,
-		Name:     s.SemanticName(),
+		Name:     s.inter.SemanticName(),
 		Value:    s.label(ggui.Untrack(s.value.Get)),
 		Expanded: ggui.Expandable(s.popup.IsOpen()),
-		Disabled: s.IsInert(),
+		Disabled: s.inter.IsInert(),
 		Actions: ggui.ActionPress | ggui.ActionFocus | ggui.ActionSelect |
 			pick(s.popup.IsOpen(), ggui.ActionCollapse, ggui.ActionExpand),
 	}
@@ -281,7 +281,7 @@ func (s *SelectWidget[T]) Describe() ggui.SemanticsNode {
 // Act implements ggui.Actor: opening and closing the list, and choosing
 // the option a Select action names by value.
 func (s *SelectWidget[T]) Act(a ggui.Action) bool {
-	if s.IsInert() {
+	if s.inter.IsInert() {
 		return false
 	}
 	switch a.Kind {
@@ -306,7 +306,19 @@ func (s *SelectWidget[T]) Act(a ggui.Action) bool {
 }
 
 // Name names the dropdown for Probe.Find and the inspector.
-func (s *SelectWidget[T]) Name(name string) *SelectWidget[T] { s.SetName(name); return s }
+func (s *SelectWidget[T]) Name(name string) *SelectWidget[T] { s.inter.SetName(name); return s }
+
+// SetName implements Named.
+func (s *SelectWidget[T]) SetName(name string) { s.inter.SetName(name) }
+
+// HasName implements Named.
+func (s *SelectWidget[T]) HasName() bool { return s.inter.HasName() }
+
+// Semantics implements ggui.Semantic.
+func (s *SelectWidget[T]) Semantics() (ggui.Role, string) { return s.inter.Semantics() }
+
+// HitID implements ggui.Identified.
+func (s *SelectWidget[T]) HitID() any { return s.inter.HitID() }
 
 // ConsumesKey implements ggui.KeyConsumer: Up and Down open the list or
 // move through it, and Home and End go to its ends while it is open.
@@ -324,11 +336,11 @@ func (s *SelectWidget[T]) ConsumesKey(ev ggui.KeyEvent) bool {
 }
 
 // Disabled greys the dropdown out and ignores input while v is true.
-func (s *SelectWidget[T]) Disabled(v bool) *SelectWidget[T] { s.SetInert(v); return s }
+func (s *SelectWidget[T]) Disabled(v bool) *SelectWidget[T] { s.inter.SetInert(v); return s }
 
 // BindDisabled follows r for Disabled without a rebuild.
 func (s *SelectWidget[T]) BindDisabled(r ggui.Readable[bool]) *SelectWidget[T] {
-	s.BindInert(r)
+	s.inter.BindInert(r)
 	return s
 }
 
@@ -375,8 +387,8 @@ func (s *SelectWidget[T]) Popup() *widget.PopupWidget { return s.popup }
 func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
 	s.setOptions(s.optionProp.Get())
-	s.Sync()
-	inert := s.IsInert()
+	s.inter.Sync()
+	inert := s.inter.IsInert()
 	if inert {
 		s.popup.Hide()
 	}
@@ -475,14 +487,14 @@ var selectHoverSlot = ggui.NewSlot[*ggui.Motion]("select hover")
 // what the popup's anchor draws.
 func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
 	t := &s.theme
-	inert := s.IsInert()
+	inert := s.inter.IsInert()
 	s.anchorRect = r
-	s.Hit(dst, r, s, ggui.CursorShapeDefault)
+	s.inter.Hit(dst, r, s, ggui.CursorShapeDefault)
 	s.positionList(dst, r)
 	radius := s.radius(t)
 	// On a dark theme the field lightens under the pointer.
 	fill := t.Input
-	if hover := controlkit.Ease(dst, &s.theme, s.Anchor(r), selectHoverSlot, pick(s.Hovered && !inert && controlkit.IsDark(t.Bg), 1.0, 0.0), s.motion); hover > 0 {
+	if hover := controlkit.Ease(dst, &s.theme, s.inter.Anchor(r), selectHoverSlot, pick(s.inter.Hovered && !inert && controlkit.IsDark(t.Bg), 1.0, 0.0), s.motion); hover > 0 {
 		fill = mix(fill, fade(t.InputBorder, .5), hover)
 	}
 	// The border keeps the InputBorder while the list is open or the field
@@ -526,7 +538,7 @@ func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
 		controlkit.PaintIconAt(dst, s.env, controlkit.IconMark{Role: icons.ChevronDown, Center: center, Size: t.IconSize, Color: muted})
 	}
 	if !s.shownInvalid && !sides.Any() {
-		FocusRing(dst, &s.Interactive, Ring{Theme: t, Rect: r, Radius: radius, Color: t.Ring, Motion: s.motion})
+		FocusRing(dst, &s.inter, Ring{Theme: t, Rect: r, Radius: radius, Color: t.Ring, Motion: s.motion})
 	}
 }
 
@@ -540,7 +552,7 @@ func (s *SelectWidget[T]) ringJoined(dst *ggui.Canvas, shape joinedBox, border c
 	switch {
 	case s.shownInvalid:
 		ring.line, ring.halo = border, t.Halo(fieldRing(t, true))
-	case s.Focused && s.FocusVisible:
+	case s.inter.Focused && s.inter.FocusVisible:
 		ring.line, ring.halo = t.Ring, t.Halo(t.Ring)
 	default:
 		return
@@ -649,10 +661,10 @@ func (s *SelectWidget[T]) toggle() {
 
 // HandleKey implements KeyHandler.
 func (s *SelectWidget[T]) HandleKey(ev ggui.KeyEvent) {
-	if s.IsInert() {
+	if s.inter.IsInert() {
 		return
 	}
-	s.Keyboard(ev, nil)
+	s.inter.Keyboard(ev, nil)
 	if ev.Kind == ggui.KeyBlur {
 		s.popup.Hide()
 		s.search.clear()
@@ -744,8 +756,8 @@ func (s *SelectWidget[T]) typeahead(text string) {
 
 // Adopt implements ggui.Adopter: an open list carries across a rebuild.
 func (s *SelectWidget[T]) Adopt(prev any) {
-	s.Interactive.Adopt(prev)
 	if p, ok := prev.(*SelectWidget[T]); ok {
+		s.inter.Adopt(&p.inter)
 		if p.highlight < 0 || len(s.options) == 0 {
 			s.highlight = -1
 		} else {
@@ -761,13 +773,15 @@ func (s *SelectWidget[T]) Adopt(prev any) {
 		if p.popup.IsOpen() {
 			s.popup.Show()
 		}
+		return
 	}
+	s.inter.Adopt(prev)
 }
 
 // HandlePointer implements PointerHandler.
 func (s *SelectWidget[T]) HandlePointer(ev ggui.PointerEvent) bool {
-	if s.IsInert() {
+	if s.inter.IsInert() {
 		return false
 	}
-	return s.Pointer(ev, s.toggle)
+	return s.inter.Pointer(ev, s.toggle)
 }

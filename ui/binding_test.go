@@ -17,8 +17,8 @@ func TestBindDisabledFollowsSignalWithoutRebuild(t *testing.T) {
 	p.Click(ggui.Pt(10, 10))
 	busy.Set(true)
 	p.Click(ggui.Pt(10, 10))
-	if taps != 1 || !b.IsInert() {
-		t.Fatalf("taps = %d, inert = %v; want 1 and true", taps, b.IsInert())
+	if taps != 1 || !b.Describe().Disabled {
+		t.Fatalf("taps = %d, disabled = %v; want 1 and true", taps, b.Describe().Disabled)
 	}
 }
 

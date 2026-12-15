@@ -15,15 +15,15 @@ import (
 const menuSubDelay = 100 * time.Millisecond
 
 // MenuWidget is a button that opens a list of actions. Build one with Menu
-// or MenuWith, with MenuItem, MenuCheckbox, MenuRadioGroup, MenuSub, MenuLabel
-// and MenuSeparator as the entries.
+// or MenuWith, with MenuItem, MenuCheck, MenuRadio, MenuRadioGroup, Submenu,
+// MenuLabel and MenuSeparator as the entries.
 type MenuWidget struct {
 	props    property.Owner
 	button   *ButtonWidget
 	popup    *widget.PopupWidget
 	panel    *widget.BoxWidget
 	body     *menuBody
-	items    []*MenuItemWidget
+	items    []*menuItemWidget
 	current  int // the item the keyboard is on while open, or -1
 	width    float64
 	widthSet bool
@@ -40,8 +40,8 @@ type MenuWidget struct {
 	// keys is the handler that has the keyboard while the menu is open: the
 	// menu itself, or the context menu or menubar showing its panel.
 	keys   ggui.KeyHandler
-	parent *MenuItemWidget // the row this submenu opens from, nil for a top menu
-	sub    *MenuItemWidget // the row whose submenu is showing, if any
+	parent *menuItemWidget // the row this submenu opens from, nil for a top menu
+	sub    *menuItemWidget // the row whose submenu is showing, if any
 
 	hover   int       // the row the pointer came to and has not been acted on, or -1
 	hoverAt time.Time // when it came there
@@ -56,20 +56,20 @@ type MenuWidget struct {
 // items, Enter runs one and Escape closes it. Right or Enter opens a
 // submenu, and Left or Escape closes just that submenu. Typing moves to the
 // next row whose label starts with what was typed.
-func Menu(label string, entries ...ggui.Widget) *MenuWidget {
+func Menu(label string, entries ...MenuEntry) *MenuWidget {
 	m := newMenu()
 	m.button = Button(label, m.toggle).Outline()
-	m.button.Role = ggui.RoleMenu
-	m.init(entries)
+	m.button.inter.Role = ggui.RoleMenu
+	m.init(menuEntriesToWidgets(entries))
 	return m
 }
 
 // MenuWith is Menu with any content as the button's face.
-func MenuWith(content ggui.Widget, entries ...ggui.Widget) *MenuWidget {
+func MenuWith(content ggui.Widget, entries ...MenuEntry) *MenuWidget {
 	m := newMenu()
 	m.button = ButtonWith(content, m.toggle).Outline()
-	m.button.Role = ggui.RoleMenu
-	m.init(entries)
+	m.button.inter.Role = ggui.RoleMenu
+	m.init(menuEntriesToWidgets(entries))
 	return m
 }
 
@@ -119,24 +119,17 @@ func (m *MenuWidget) init(entries []ggui.Widget) {
 	m.button.Expands(m.popup.IsOpen).Opens(m)
 }
 
-// menuGroup is an entry that stands for several: a radio group. The menu
-// takes the rows it lists as its own, so the keyboard moves through them.
-type menuGroup interface{ menuEntries() []ggui.Widget }
-
-// adopt makes the item rows among entries, and inside the groups among
-// them, m's own.
+// adopt makes the item rows among entries m's own.
 func (m *MenuWidget) adopt(entries []ggui.Widget) {
 	for _, e := range entries {
 		switch e := e.(type) {
-		case *MenuItemWidget:
+		case *menuItemWidget:
 			e.menu = m
 			index := len(m.items)
 			e.onHover = func() { m.pointAt(index) }
 			m.items = append(m.items, e)
-		case *MenuLabelWidget:
+		case *menuLabelWidget:
 			e.menu = m
-		case menuGroup:
-			m.adopt(e.menuEntries())
 		}
 	}
 }
@@ -201,7 +194,7 @@ func (m *MenuWidget) Trigger() *ButtonWidget { return m.button }
 func (m *MenuWidget) Popup() *widget.PopupWidget { return m.popup }
 
 func (m *MenuWidget) toggle() {
-	if m.button != nil && m.button.IsInert() {
+	if m.button != nil && m.button.inter.IsInert() {
 		return
 	}
 	if m.popup.IsOpen() {
@@ -217,7 +210,7 @@ func (m *MenuWidget) toggle() {
 // Act implements ggui.Actor. The node is the button's, so the button hands
 // the action on to the menu that owns it.
 func (m *MenuWidget) Act(a ggui.Action) bool {
-	if m.button.IsInert() {
+	if m.button.inter.IsInert() {
 		return false
 	}
 	switch a.Kind {
@@ -241,8 +234,8 @@ func (m *MenuWidget) Act(a ggui.Action) bool {
 // Layout implements Widget.
 func (m *MenuWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer m.props.Layout().EndLayout()
-	m.button.Sync()
-	if m.button.IsInert() {
+	m.button.inter.Sync()
+	if m.button.inter.IsInert() {
 		m.hide()
 	}
 	m.theme = theme.Of(env)
@@ -256,7 +249,7 @@ func (m *MenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		m.closeSub()
 	}
 	dst.Paint(m.popup, r)
-	if !m.button.IsInert() {
+	if !m.button.inter.IsInert() {
 		// On top of the button's own region, so the arrow keys reach the
 		// menu; everything else is passed on to the button.
 		dst.HitKey(r, m)
@@ -330,7 +323,7 @@ func (m *MenuWidget) chrome(t *theme.Theme) *widget.BoxWidget {
 }
 
 // enabled reports whether item i can take the highlight.
-func (m *MenuWidget) enabled(i int) bool { return !m.items[i].IsInert() }
+func (m *MenuWidget) enabled(i int) bool { return !m.items[i].inter.IsInert() }
 
 // navigate moves the highlight for Up, Down, Home or End, wrapping and
 // skipping disabled items, and reports whether ev was one of them.
@@ -357,7 +350,7 @@ func (m *MenuWidget) reopen(first bool) {
 	m.hover, m.current = -1, -1
 	m.search.clear()
 	for _, it := range m.items {
-		it.Sync()
+		it.inter.Sync()
 	}
 	if first {
 		m.jumpFirst()
@@ -383,7 +376,7 @@ func (m *MenuWidget) root() *MenuWidget {
 }
 
 // showing is the row of m whose submenu is open, or nil.
-func (m *MenuWidget) showing() *MenuItemWidget {
+func (m *MenuWidget) showing() *menuItemWidget {
 	if m.sub != nil && m.sub.subPopup.IsOpen() {
 		return m.sub
 	}
@@ -432,7 +425,7 @@ func (m *MenuWidget) consumes(ev ggui.KeyEvent) bool {
 
 // opens reports whether the highlighted row of m opens a submenu.
 func (m *MenuWidget) opens() bool {
-	return m.current >= 0 && m.current < len(m.items) && m.items[m.current].sub != nil && !m.items[m.current].IsInert()
+	return m.current >= 0 && m.current < len(m.items) && m.items[m.current].sub != nil && !m.items[m.current].inter.IsInert()
 }
 
 // typing reports whether a search by typing is under way in m.
@@ -518,7 +511,7 @@ func (m *MenuWidget) pointAt(i int) {
 // and takes the highlight off the row if the pointer gave it: a row is lit
 // under the pointer, not where the pointer last was. The row of an open
 // submenu stays lit through that submenu.
-func (m *MenuWidget) pointLeft(it *MenuItemWidget) {
+func (m *MenuWidget) pointLeft(it *menuItemWidget) {
 	if m.hover >= 0 && m.hover < len(m.items) && m.items[m.hover] == it {
 		m.hover = -1
 	}
@@ -541,7 +534,7 @@ func (m *MenuWidget) settle() {
 	it := m.items[m.hover]
 	m.hover = -1
 	switch {
-	case it.sub != nil && !it.IsInert():
+	case it.sub != nil && !it.inter.IsInert():
 		if m.showing() != it {
 			it.openSub(false)
 		}
@@ -607,12 +600,8 @@ func menuInset(t *theme.Theme) float64 { return t.ItemPad.Left + t.IconSize + me
 // menuMarkRoom is the right padding of a row that can carry a check mark.
 func menuMarkRoom(t *theme.Theme) float64 { return t.IconSize + 2*t.Space }
 
-// MenuSeparator is a line between groups of items, from one edge of the
-// panel to the other.
-func MenuSeparator() ggui.Widget { return &menuDivider{} }
-
-// menuDivider is MenuSeparator's line. The panel's padding is around the
-// rows, so the line paints across it to reach the panel's edges.
+// menuDivider is MenuSeparator's internal line widget. The panel's padding is
+// around the rows, so the line paints across it to reach the panel's edges.
 type menuDivider struct{ theme theme.Theme }
 
 func (d *menuDivider) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -628,9 +617,8 @@ func (d *menuDivider) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		ggui.Sz(r.Size.W+t.PanelPad.Horizontal(), t.BorderWidth)), t.Border)
 }
 
-// MenuLabelWidget is a heading over a group of menu entries. Build one
-// with MenuLabel.
-type MenuLabelWidget struct {
+// menuLabelWidget is an internal heading widget over a group of menu entries.
+type menuLabelWidget struct {
 	props property.Owner
 	text  *widget.TextWidget
 	menu  *MenuWidget // the menu the heading is in, which sets its size
@@ -639,22 +627,19 @@ type MenuLabelWidget struct {
 	size  ggui.Size
 }
 
-// MenuLabel creates a small, muted heading for the entries after it. It
-// takes no input and the keyboard passes over it. In a Menubar's menu it
-// is set at the size of the rows.
-func MenuLabel(label string) *MenuLabelWidget {
-	return &MenuLabelWidget{text: Caption(label).Weight(ggui.WeightMedium).NoWrap()}
+func newMenuLabel(label string) *menuLabelWidget {
+	return &menuLabelWidget{text: Caption(label).Weight(ggui.WeightMedium).NoWrap()}
 }
 
 // Inset starts the heading where an inset row's label starts.
-func (l *MenuLabelWidget) Inset() *MenuLabelWidget {
+func (l *menuLabelWidget) Inset() *menuLabelWidget {
 	defer property.Watch(&l.props, &l.inset)()
 	l.inset = true
 	return l
 }
 
 // Layout implements Widget.
-func (l *MenuLabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+func (l *menuLabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
 	t := theme.Of(env)
 	l.pad = t.ItemPad
@@ -671,79 +656,9 @@ func (l *MenuLabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 // Paint implements Widget.
-func (l *MenuLabelWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+func (l *menuLabelWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Clip(r).Paint(l.text, ggui.Rct(ggui.Pt(r.Origin.X+l.pad.Left, r.Origin.Y+(r.Size.H-l.size.H)/2), l.size))
 }
-
-// MenuRadioGroupWidget is a run of menu rows of which one is chosen. Build
-// one with MenuRadioGroup.
-type MenuRadioGroupWidget[T comparable] struct {
-	value    ggui.Binding[T]
-	options  []T
-	rows     []*MenuItemWidget
-	entries  []ggui.Widget
-	column   *menuColumn
-	onChange func(T)
-}
-
-// MenuRadioGroup creates one row per option, with a check mark on the one
-// value holds. Choosing a row writes its option to value and leaves the
-// menu open. The rows show each option through fmt.Sprint until Format
-// says otherwise.
-func MenuRadioGroup[T comparable](value ggui.Binding[T], options ...T) *MenuRadioGroupWidget[T] {
-	property.Require(value, "MenuRadioGroup")
-	g := &MenuRadioGroupWidget[T]{value: value, options: append([]T(nil), options...)}
-	for _, option := range g.options {
-		row := MenuItem(sprint(option), func() { setChanged(value, option, g.onChange) }).
-			BindChecked(equalsReader[T]{r: value, v: option})
-		row.stay = true
-		g.rows = append(g.rows, row)
-		g.entries = append(g.entries, row)
-	}
-	g.column = newMenuColumn(g.entries)
-	return g
-}
-
-// Format sets how each option is shown.
-func (g *MenuRadioGroupWidget[T]) Format(fn func(T) string) *MenuRadioGroupWidget[T] {
-	if fn == nil {
-		fn = sprint[T]
-	}
-	for i, row := range g.rows {
-		row.label = fn(g.options[i])
-		row.text.Content(row.label)
-		row.SetName(row.label)
-	}
-	return g
-}
-
-// Inset starts every row's label where it would start after an icon.
-func (g *MenuRadioGroupWidget[T]) Inset() *MenuRadioGroupWidget[T] {
-	for _, row := range g.rows {
-		row.Inset()
-	}
-	return g
-}
-
-// OnChange fires with the new value after the user picks a different row.
-func (g *MenuRadioGroupWidget[T]) OnChange(fn func(T)) *MenuRadioGroupWidget[T] {
-	g.onChange = fn
-	return g
-}
-
-// Items returns the group's rows in option order, to give one an icon or
-// disable it.
-func (g *MenuRadioGroupWidget[T]) Items() []*MenuItemWidget { return g.rows }
-
-func (g *MenuRadioGroupWidget[T]) menuEntries() []ggui.Widget { return g.entries }
-
-// Layout implements Widget.
-func (g *MenuRadioGroupWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return g.column.Layout(c, env)
-}
-
-// Paint implements Widget.
-func (g *MenuRadioGroupWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(g.column, r) }
 
 // SetName names the trigger for Field.
 func (m *MenuWidget) SetName(s string) { m.Name(s) }

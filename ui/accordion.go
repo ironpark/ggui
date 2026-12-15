@@ -42,8 +42,8 @@ func (s AccordionEntry) Disabled(v bool) AccordionEntry { s.disabled = v; return
 // AccordionWidget gives each enabled header a keyboard tab stop.
 // Space/Enter toggle it; arrow navigation is also supported. Open content remains tabbable.
 type AccordionWidget struct {
-	props property.Owner
-	ggui.Interactive
+	props       property.Owner
+	inter       ggui.Interactive
 	laidOpen    []string
 	open        ggui.Binding[[]string]
 	items       []AccordionEntry
@@ -64,11 +64,11 @@ type AccordionWidget struct {
 func Accordion(open ggui.Binding[[]string], items ...AccordionEntry) *AccordionWidget {
 	property.Require(open, "Accordion")
 	a := &AccordionWidget{open: open, items: append([]AccordionEntry(nil), items...), active: -1}
-	a.Role = ggui.RoleAccordion
-	a.AutoKey()
-	auto := a.HitID()
+	a.inter.Role = ggui.RoleAccordion
+	a.inter.AutoKey()
+	auto := a.inter.HitID()
 	if auto == nil {
-		a.Interactive.SetKey(a)
+		a.inter.SetKey(a)
 	}
 	seen := map[string]bool{}
 	for i, item := range items {
@@ -123,7 +123,16 @@ func (a *AccordionWidget) Multiple() *AccordionWidget {
 }
 
 // Name names the group keyboard target.
-func (a *AccordionWidget) Name(s string) *AccordionWidget { a.SetName(s); return a }
+func (a *AccordionWidget) Name(s string) *AccordionWidget { a.inter.SetName(s); return a }
+
+// SetName implements Named.
+func (a *AccordionWidget) SetName(s string) { a.inter.SetName(s) }
+
+// HasName implements Named.
+func (a *AccordionWidget) HasName() bool { return a.inter.HasName() }
+
+// HitID implements ggui.Identified.
+func (a *AccordionWidget) HitID() any { return a.inter.HitID() }
 
 // OnChange reports a copy of the open keys after a user toggles a header.
 func (a *AccordionWidget) OnChange(fn func([]string)) *AccordionWidget { a.onChange = fn; return a }
@@ -155,7 +164,7 @@ func (a *AccordionWidget) ConsumesKey(ev ggui.KeyEvent) bool {
 
 // HandleKey implements ggui.KeyHandler.
 func (a *AccordionWidget) HandleKey(ev ggui.KeyEvent) {
-	a.Keyboard(ev, func() { a.toggle(a.active) })
+	a.inter.Keyboard(ev, func() { a.toggle(a.active) })
 	enabled := func(i int) bool { return !a.items[i].disabled }
 	if i, ok := navIndex(ev, navVertical, a.active, len(a.items), enabled); ok {
 		a.active = i
@@ -165,8 +174,13 @@ func (a *AccordionWidget) HandleKey(ev ggui.KeyEvent) {
 
 // Adopt keeps the active header when the group is rebuilt.
 func (a *AccordionWidget) Adopt(prev any) {
-	a.Interactive.Adopt(prev)
-	if p, ok := prev.(*AccordionWidget); ok && p.active >= 0 && p.active < len(p.items) {
+	p, ok := prev.(*AccordionWidget)
+	if !ok {
+		a.inter.Adopt(prev)
+		return
+	}
+	a.inter.Adopt(&p.inter)
+	if p.active >= 0 && p.active < len(p.items) {
 		key := p.items[p.active].key
 		for i, item := range a.items {
 			if item.key == key && !item.disabled {
@@ -375,11 +389,11 @@ func (h *accordionHeader) HandlePointer(ev ggui.PointerEvent) bool {
 }
 
 func (a *AccordionWidget) name() string {
-	return pick(a.SemanticName() != "", a.SemanticName(), stringsOf(a.env).AccordionName)
+	return pick(a.inter.SemanticName() != "", a.inter.SemanticName(), stringsOf(a.env).AccordionName)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (a *AccordionWidget) Semantics() (ggui.Role, string) { return a.Role, a.name() }
+func (a *AccordionWidget) Semantics() (ggui.Role, string) { return a.inter.Role, a.name() }
 
 func (h *accordionHeader) HandleKey(ev ggui.KeyEvent) {
 	h.owner.active = h.index

@@ -79,7 +79,7 @@ func TestButtonInlineIconsTakeTheSizesGapAndPadding(t *testing.T) {
 		{ButtonDefault, 16, 6, 10, 8}, {ButtonLarge, 16, 6, 10, 8}, {ButtonSmall, 14, 4, 10, 6}, {ButtonExtraSmall, 12, 4, 8, 6},
 	} {
 		plain := Button("Branch", nil).Size(tc.size).Layout(c, env)
-		lead := Button("Branch", nil).Size(tc.size).Icon(Icon(icons.Plus))
+		lead := Button("Branch", nil).Size(tc.size).Icon(icons.RoleSpec(icons.Plus))
 		got := lead.Layout(c, env)
 		if want := plain.W + tc.icon + tc.gap - (tc.pad - tc.iconPad); got.W != want || got.H != plain.H {
 			t.Errorf("%s with an icon: %v, want width %v and height %v", tc.size, got, want, plain.H)
@@ -87,14 +87,14 @@ func TestButtonInlineIconsTakeTheSizesGapAndPadding(t *testing.T) {
 		if lead.pad.Left != tc.iconPad || lead.pad.Right != tc.pad {
 			t.Errorf("%s with an icon: padding %+v, want %v before and %v after", tc.size, lead.pad, tc.iconPad, tc.pad)
 		}
-		both := Button("Branch", nil).Size(tc.size).Icon(Icon(icons.Plus)).TrailingIcon(Icon(icons.ChevronDown)).Layout(c, env)
+		both := Button("Branch", nil).Size(tc.size).Icon(icons.RoleSpec(icons.Plus)).TrailingIcon(icons.RoleSpec(icons.ChevronDown)).Layout(c, env)
 		if want := plain.W + 2*(tc.icon+tc.gap) - 2*(tc.pad-tc.iconPad); both.W != want {
 			t.Errorf("%s with both icons: width %v, want %v", tc.size, both.W, want)
 		}
 	}
 	// The narrow side follows the icon to the other edge when reading
 	// right to left.
-	rtl := Button("Branch", nil).Icon(Icon(icons.Plus))
+	rtl := Button("Branch", nil).Icon(icons.RoleSpec(icons.Plus))
 	rtl.Layout(c, env.With(ggui.DirectionKey, ggui.DirRTL))
 	if rtl.pad.Right != 8 || rtl.pad.Left != 10 {
 		t.Errorf("right to left: padding %+v", rtl.pad)

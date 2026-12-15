@@ -68,8 +68,8 @@ func (w *CarouselContentWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
 // Its binding selects a scroll snap (not necessarily an individual slide when
 // several slides fit). Only visible slides paint or register input regions.
 type CarouselWidget struct {
-	props property.Owner
-	ggui.Interactive
+	props                                      property.Owner
+	inter                                      ggui.Interactive
 	words                                      *Strings // the Strings of the last layout
 	selected                                   ggui.Binding[int]
 	items                                      []*CarouselItemWidget
@@ -102,8 +102,8 @@ type CarouselWidget struct {
 func Carousel(selected ggui.Binding[int], items ...ggui.Widget) *CarouselWidget {
 	property.Require(selected, "Carousel")
 	c := &CarouselWidget{selected: selected, height: 240, gap: 16, align: .5, controls: true, dragEnabled: true, duration: 1800 * time.Millisecond, stopOnInteraction: true}
-	c.Role = ggui.RoleGroup
-	c.AutoKey()
+	c.inter.Role = ggui.RoleGroup
+	c.inter.AutoKey()
 	var add func(ggui.Widget)
 	add = func(w ggui.Widget) {
 		if w == nil {
@@ -127,7 +127,16 @@ func Carousel(selected ggui.Binding[int], items ...ggui.Widget) *CarouselWidget 
 	c.prev, c.next = CarouselPrevious(c), CarouselNext(c)
 	return c
 }
-func (c *CarouselWidget) Name(s string) *CarouselWidget { c.SetName(s); return c }
+func (c *CarouselWidget) Name(s string) *CarouselWidget { c.inter.SetName(s); return c }
+
+// SetName implements Named.
+func (c *CarouselWidget) SetName(s string) { c.inter.SetName(s) }
+
+// HasName implements Named.
+func (c *CarouselWidget) HasName() bool { return c.inter.HasName() }
+
+// HitID implements ggui.Identified.
+func (c *CarouselWidget) HitID() any { return c.inter.HitID() }
 func (c *CarouselWidget) Height(h float64) *CarouselWidget {
 	defer property.Watch(&c.props, &c.height)()
 	c.height = max(0, h)
@@ -177,9 +186,9 @@ func (c *CarouselWidget) Animation(d time.Duration) *CarouselWidget {
 	c.duration = max(0, d)
 	return c
 }
-func (c *CarouselWidget) Disabled(v bool) *CarouselWidget { c.SetInert(v); return c }
+func (c *CarouselWidget) Disabled(v bool) *CarouselWidget { c.inter.SetInert(v); return c }
 func (c *CarouselWidget) BindDisabled(r ggui.Readable[bool]) *CarouselWidget {
-	c.BindInert(r)
+	c.inter.BindInert(r)
 	return c
 }
 func (c *CarouselWidget) OnChange(fn func(int)) *CarouselWidget { c.onChange = fn; return c }
@@ -206,10 +215,10 @@ func (c *CarouselWidget) Selected() int {
 	return max(0, min(ggui.Untrack(c.selected.Get), len(c.snaps)-1))
 }
 func (c *CarouselWidget) CanPrevious() bool {
-	return !c.IsInert() && len(c.snaps) > 1 && (c.canLoop || c.Selected() > 0)
+	return !c.inter.IsInert() && len(c.snaps) > 1 && (c.canLoop || c.Selected() > 0)
 }
 func (c *CarouselWidget) CanNext() bool {
-	return !c.IsInert() && len(c.snaps) > 1 && (c.canLoop || c.Selected() < len(c.snaps)-1)
+	return !c.inter.IsInert() && len(c.snaps) > 1 && (c.canLoop || c.Selected() < len(c.snaps)-1)
 }
 func (c *CarouselWidget) Previous()          { c.scroll(c.Selected()-1, -1, true) }
 func (c *CarouselWidget) Next()              { c.scroll(c.Selected()+1, 1, true) }
@@ -230,7 +239,7 @@ func (c *CarouselWidget) interact() {
 	c.lastAuto = ggui.Now()
 }
 func (c *CarouselWidget) scroll(i, dir int, user bool) {
-	if c.IsInert() || len(c.snaps) == 0 {
+	if c.inter.IsInert() || len(c.snaps) == 0 {
 		return
 	}
 	if user {
@@ -302,7 +311,7 @@ func (c *CarouselWidget) position() float64 {
 }
 func (c *CarouselWidget) Layout(con ggui.Constraints, e ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
-	c.Sync()
+	c.inter.Sync()
 	c.env, c.theme, c.reduced = e, theme.Of(e), e.ReducedMotion()
 	c.words = stringsOf(e)
 	if !c.rtlSet {
@@ -408,7 +417,7 @@ func (c *CarouselWidget) placeSnaps() {
 	}
 }
 func (c *CarouselWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
-	c.Sync()
+	c.inter.Sync()
 	v := c.viewport
 	v.Origin = v.Origin.Add(r.Origin)
 	if i := c.Selected(); i >= 0 && !c.dragging {
@@ -420,12 +429,12 @@ func (c *CarouselWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
 	c.offset = c.position()
 	c.runAutoplay(d, r)
 	d.DescribeNode(r, c, func(d *ggui.Canvas) {
-		if !c.IsInert() {
+		if !c.inter.IsInert() {
 			d.HitPointer(v, c)
 			d.HitKey(v, c)
 		}
 		c.paintSlides(d, v)
-		c.FocusRing(d, v, c.theme.Radius, c.theme.Ring)
+		c.inter.FocusRing(d, v, c.theme.Radius, c.theme.Ring)
 		c.paintButtons(d, r)
 	})
 }
@@ -437,7 +446,7 @@ func (c *CarouselWidget) runAutoplay(d *ggui.Canvas, r ggui.Rect) {
 	// rest needs none, and autoplay needs one only when its interval ends.
 	now := ggui.FrameTime()
 	paused := c.autoplayWaits(d, r)
-	if c.autoplay > 0 && !c.IsInert() {
+	if c.autoplay > 0 && !c.inter.IsInert() {
 		d.ObserveInput(r, c.interact)
 	}
 	// A pause holds the interval at its start. No frame comes while one
@@ -465,7 +474,7 @@ func (c *CarouselWidget) runAutoplay(d *ggui.Canvas, r ggui.Rect) {
 // focus is on the carousel in r.
 func (c *CarouselWidget) autoplayWaits(d *ggui.Canvas, r ggui.Rect) bool {
 	hover := d.PointerIn(r)
-	return c.IsInert() || c.reduced || c.env.DecorativePausedOr(ggui.DecorativePaused()) || c.dragging || hover || d.FocusWithin(r) || c.Focused || c.prev.Focused || c.next.Focused
+	return c.inter.IsInert() || c.reduced || c.env.DecorativePausedOr(ggui.DecorativePaused()) || c.dragging || hover || d.FocusWithin(r) || c.inter.Focused || c.prev.inter.Focused || c.next.inter.Focused
 }
 
 // paintSlides paints the slides that show in the view v, each a group
@@ -539,17 +548,17 @@ func (c *CarouselWidget) paintButtons(d *ggui.Canvas, r ggui.Rect) {
 	d.Paint(c.next, b)
 }
 func (c *CarouselWidget) name() string {
-	return pick(c.SemanticName() != "", c.SemanticName(), c.words.orDefault().CarouselName)
+	return pick(c.inter.SemanticName() != "", c.inter.SemanticName(), c.words.orDefault().CarouselName)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (c *CarouselWidget) Semantics() (ggui.Role, string) { return c.Role, c.name() }
+func (c *CarouselWidget) Semantics() (ggui.Role, string) { return c.inter.Role, c.name() }
 
 func (c *CarouselWidget) Describe() ggui.SemanticsNode {
-	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Value: fmt.Sprintf(c.words.orDefault().SlideFormat, c.Selected()+1, len(c.snaps)), Disabled: c.IsInert(), Min: 0, Max: float64(max(0, len(c.snaps)-1)), Now: float64(max(0, c.Selected())), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
+	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Value: fmt.Sprintf(c.words.orDefault().SlideFormat, c.Selected()+1, len(c.snaps)), Disabled: c.inter.IsInert(), Min: 0, Max: float64(max(0, len(c.snaps)-1)), Now: float64(max(0, c.Selected())), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
 }
 func (c *CarouselWidget) Act(a ggui.Action) bool {
-	if c.IsInert() {
+	if c.inter.IsInert() {
 		return false
 	}
 	switch a.Kind {
@@ -571,8 +580,8 @@ func (c *CarouselWidget) ConsumesKey(e ggui.KeyEvent) bool {
 	return navConsumes(e, pick(c.vertical, navVertical, navHorizontal))
 }
 func (c *CarouselWidget) HandleKey(e ggui.KeyEvent) {
-	c.Keyboard(e, nil)
-	if c.IsInert() || !c.ConsumesKey(e) {
+	c.inter.Keyboard(e, nil)
+	if c.inter.IsInert() || !c.ConsumesKey(e) {
 		return
 	}
 	switch e.Key {
@@ -593,14 +602,14 @@ func (c *CarouselWidget) HandleKey(e ggui.KeyEvent) {
 	}
 }
 func (c *CarouselWidget) CaptureTouchDrag() bool {
-	return !c.IsInert() && c.dragEnabled && len(c.snaps) > 1
+	return !c.inter.IsInert() && c.dragEnabled && len(c.snaps) > 1
 }
 
 // CaptureDrag implements ggui.DragCapturer: a carousel dragged by the mouse
 // moves its slides, not a drag source around it.
 func (c *CarouselWidget) CaptureDrag() bool { return c.CaptureTouchDrag() }
 func (c *CarouselWidget) HandlePointer(e ggui.PointerEvent) bool {
-	if c.IsInert() {
+	if c.inter.IsInert() {
 		return false
 	}
 	switch e.Kind {
@@ -620,7 +629,7 @@ func (c *CarouselWidget) HandlePointer(e ggui.PointerEvent) bool {
 			c.release()
 		}
 	}
-	return c.Pointer(e, nil)
+	return c.inter.Pointer(e, nil)
 }
 
 // startDrag takes hold of the slides where they are, the pointer at p
@@ -690,21 +699,24 @@ func (c *CarouselWidget) release() {
 	c.scroll(best, dir, false)
 }
 func (c *CarouselWidget) Adopt(prev any) {
-	c.Interactive.Adopt(prev)
-	if p, ok := prev.(*CarouselWidget); ok {
-		c.offset, c.from, c.target, c.began = p.offset, p.from, p.target, p.began
-		c.ready = p.ready
-		c.view = p.view
-		c.lastAuto, c.stopped = p.lastAuto, p.stopped
-		c.dragging, c.dragStart, c.dragOffset, c.lastDrag, c.velocity, c.dragTime = p.dragging, p.dragStart, p.dragOffset, p.lastDrag, p.velocity, p.dragTime
+	p, ok := prev.(*CarouselWidget)
+	if !ok {
+		c.inter.Adopt(prev)
+		return
 	}
+	c.inter.Adopt(&p.inter)
+	c.offset, c.from, c.target, c.began = p.offset, p.from, p.target, p.began
+	c.ready = p.ready
+	c.view = p.view
+	c.lastAuto, c.stopped = p.lastAuto, p.stopped
+	c.dragging, c.dragStart, c.dragOffset, c.lastDrag, c.velocity, c.dragTime = p.dragging, p.dragStart, p.dragOffset, p.lastDrag, p.velocity, p.dragTime
 }
 
 // CarouselNavigationWidget is a standalone previous/next control: a round
 // outline button of the small icon size. Use Controls(false) when placing
 // these elsewhere in an application layout.
 type CarouselNavigationWidget struct {
-	ggui.Interactive
+	inter    ggui.Interactive
 	carousel *CarouselWidget
 	previous bool
 	env      ggui.Env
@@ -725,21 +737,39 @@ func CarouselPrevious(c *CarouselWidget) *CarouselNavigationWidget {
 func CarouselNext(c *CarouselWidget) *CarouselNavigationWidget { return carouselNavigation(c, false) }
 func carouselNavigation(c *CarouselWidget, prev bool) *CarouselNavigationWidget {
 	b := &CarouselNavigationWidget{carousel: c, previous: prev}
-	b.Role = ggui.RoleButton
+	b.inter.Role = ggui.RoleButton
 	return b
+}
+
+// SetName implements Named.
+func (b *CarouselNavigationWidget) SetName(s string) { b.inter.SetName(s) }
+
+// HasName implements Named.
+func (b *CarouselNavigationWidget) HasName() bool { return b.inter.HasName() }
+
+// HitID implements ggui.Identified.
+func (b *CarouselNavigationWidget) HitID() any { return b.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (b *CarouselNavigationWidget) Adopt(prev any) {
+	if p, ok := prev.(*CarouselNavigationWidget); ok {
+		b.inter.Adopt(&p.inter)
+		return
+	}
+	b.inter.Adopt(prev)
 }
 
 // name is the button's name, or the Strings' PreviousSlide or NextSlide.
 func (b *CarouselNavigationWidget) name() string {
-	if b.SemanticName() != "" {
-		return b.SemanticName()
+	if b.inter.SemanticName() != "" {
+		return b.inter.SemanticName()
 	}
 	words := stringsOf(b.env)
 	return pick(b.previous, words.PreviousSlide, words.NextSlide)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (b *CarouselNavigationWidget) Semantics() (ggui.Role, string) { return b.Role, b.name() }
+func (b *CarouselNavigationWidget) Semantics() (ggui.Role, string) { return b.inter.Role, b.name() }
 func (b *CarouselNavigationWidget) Layout(c ggui.Constraints, e ggui.Env) ggui.Size {
 	b.env, b.theme = e, theme.Of(e)
 	b.style, b.motion = ButtonOutline.Style(&b.theme), e.Motion(b.theme.MotionFast)
@@ -763,13 +793,13 @@ func (b *CarouselNavigationWidget) activate() {
 	}
 }
 func (b *CarouselNavigationWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
-	b.SetInert(!b.enabled())
-	b.Hit(d, r, b, ggui.CursorShapeDefault)
+	b.inter.SetInert(!b.enabled())
+	b.inter.Hit(d, r, b, ggui.CursorShapeDefault)
 	t, st := &b.theme, b.style
 	fill, col, border := st.Fill, st.Label, st.Border
-	hover := controlkit.Ease(d, &b.theme, ggui.Anchor{Rect: r, ID: b.HitID()}, carouselHoverSlot, pick(b.Hovered && !b.IsInert(), 1.0, 0.0), b.motion)
+	hover := controlkit.Ease(d, &b.theme, ggui.Anchor{Rect: r, ID: b.HitID()}, carouselHoverSlot, pick(b.inter.Hovered && !b.inter.IsInert(), 1.0, 0.0), b.motion)
 	// An outline Button to shadcn, which sets a pressed one a pixel lower.
-	if b.Pressed && b.Hovered && !b.IsInert() {
+	if b.inter.Pressed && b.inter.Hovered && !b.inter.IsInert() {
 		r.Origin.Y++
 	}
 	if hover >= 1 {
@@ -777,7 +807,7 @@ func (b *CarouselNavigationWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
 	} else if hover > 0 {
 		fill = mix(fill, st.Hover, hover)
 	}
-	if b.IsInert() {
+	if b.inter.IsInert() {
 		fill, col, border = t.Disabled(fill), t.Disabled(col), t.Disabled(border)
 	}
 	d.FillRoundRect(r, min(r.Size.W, r.Size.H)/2, fill)
@@ -793,13 +823,13 @@ func (b *CarouselNavigationWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
 		angle = math.Pi
 	}
 	controlkit.PaintIconAt(d, b.env, controlkit.IconMark{Role: role, Center: r.Center(), Size: t.IconSize, Color: col, Rotation: angle})
-	FocusRing(d, &b.Interactive, Ring{Theme: t, Rect: r, Radius: min(r.Size.W, r.Size.H) / 2, Color: t.Ring, Motion: b.motion})
+	FocusRing(d, &b.inter, Ring{Theme: t, Rect: r, Radius: min(r.Size.W, r.Size.H) / 2, Color: t.Ring, Motion: b.motion})
 }
 func (b *CarouselNavigationWidget) HandlePointer(e ggui.PointerEvent) bool {
-	return b.Pointer(e, b.activate)
+	return b.inter.Pointer(e, b.activate)
 }
 func (b *CarouselNavigationWidget) HandleKey(e ggui.KeyEvent) {
-	b.Keyboard(e, b.activate)
+	b.inter.Keyboard(e, b.activate)
 	if b.carousel.ConsumesKey(e) {
 		b.carousel.HandleKey(e)
 	}

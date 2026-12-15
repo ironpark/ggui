@@ -423,7 +423,6 @@ func TestDisabledSettingsAcrossControls(t *testing.T) {
 		checkDisabled(t, ui.DatePicker(ggui.State(time.Time{})), ggui.RoleButton, "Choose date")
 	})
 	t.Run("menu", func(t *testing.T) { checkDisabled(t, ui.Menu("M", ui.MenuItem("Open", nil)), ggui.RoleMenu, "M") })
-	t.Run("menu item", func(t *testing.T) { checkDisabled(t, ui.MenuItem("Open", nil), ggui.RoleMenuItem, "Open") })
 	t.Run("contextmenu", func(t *testing.T) {
 		checkDisabled(t, ui.ContextMenu(widget.Text("Content"), ui.MenuItem("Open", nil)), ggui.RoleMenu, "Context menu")
 	})
@@ -650,17 +649,27 @@ func assertPanicsAPI(t *testing.T, name string, fn func()) {
 	fn()
 }
 
-// TestPhase4EntryTypesAreNotWidgets verifies U-1 / D6: none of the 7 immutable
-// Entry description types implement ggui.Widget (neither value nor pointer).
+// TestPhase4EntryTypesAreNotWidgets verifies U-1 / D6: none of the Entry
+// description types or MenuEntry constructors implement ggui.Widget (neither
+// value nor pointer), and no exported *Entry struct across ui/, ui/chart/,
+// and ui/chat/ declares Layout or Paint.
 func TestPhase4EntryTypesAreNotWidgets(t *testing.T) {
 	t.Parallel()
 	widgetIface := reflect.TypeFor[ggui.Widget]()
+	menuEntryIface := reflect.TypeFor[ui.MenuEntry]()
+
 	entries := []struct {
 		name string
 		typ  reflect.Type
 	}{
 		{"TabEntry", reflect.TypeFor[ui.TabEntry]()},
 		{"MenuEntry", reflect.TypeFor[ui.MenuEntry]()},
+		{"MenuItemEntry", reflect.TypeFor[ui.MenuItemEntry]()},
+		{"MenuLabelEntry", reflect.TypeFor[ui.MenuLabelEntry]()},
+		{"SubmenuEntry", reflect.TypeFor[ui.SubmenuEntry]()},
+		{"MenuCheckEntry", reflect.TypeFor[ui.MenuCheckEntry]()},
+		{"MenuRadioEntry", reflect.TypeFor[ui.MenuRadioEntry[int]]()},
+		{"MenuRadioGroupEntry", reflect.TypeFor[ui.MenuRadioGroupEntry[int]]()},
 		{"CommandEntry", reflect.TypeFor[ui.CommandEntry]()},
 		{"SidebarEntry", reflect.TypeFor[ui.SidebarEntry]()},
 		{"AccordionEntry", reflect.TypeFor[ui.AccordionEntry]()},
@@ -675,12 +684,247 @@ func TestPhase4EntryTypesAreNotWidgets(t *testing.T) {
 			t.Errorf("*%s must not implement ggui.Widget", tc.name)
 		}
 	}
+
+	// Verify every MenuEntry constructor produces a MenuEntry that is NOT a ggui.Widget.
+	checkState := ggui.State(false)
+	radioState := ggui.State("a")
+	menuConstructors := []struct {
+		name string
+		val  any
+	}{
+		{"MenuItem", ui.MenuItem("Open", nil)},
+		{"MenuSeparator", ui.MenuSeparator()},
+		{"MenuLabel", ui.MenuLabel("Section")},
+		{"Submenu", ui.Submenu("More", ui.MenuItem("Sub", nil))},
+		{"MenuCheck", ui.MenuCheck("Grid", checkState)},
+		{"MenuRadio", ui.MenuRadio("Alpha", radioState, "a")},
+		{"MenuRadioGroup", ui.MenuRadioGroup(radioState, "a", "b")},
+	}
+	for _, tc := range menuConstructors {
+		rt := reflect.TypeOf(tc.val)
+		if !rt.Implements(menuEntryIface) {
+			t.Errorf("%s (%s) must implement ui.MenuEntry", tc.name, rt)
+		}
+		if rt.Implements(widgetIface) || reflect.PointerTo(rt).Implements(widgetIface) {
+			t.Errorf("%s (%s) must not implement ggui.Widget", tc.name, rt)
+		}
+	}
+
+	// Auto-discover every exported *Entry struct across ui/, ui/chart/, ui/chat/
+	// and verify none declare Layout or Paint.
+	discovered := 0
+	for _, dir := range controlDirs {
+		fset := token.NewFileSet()
+		entryStructs := map[string]bool{}
+		methods := map[string][]string{}
+		for _, file := range parseSourcesIn(t, dir, fset, 0, false) {
+			for _, decl := range file.Decls {
+				switch d := decl.(type) {
+				case *ast.GenDecl:
+					for _, spec := range d.Specs {
+						ts, ok := spec.(*ast.TypeSpec)
+						if !ok || !ast.IsExported(ts.Name.Name) || !strings.HasSuffix(ts.Name.Name, "Entry") {
+							continue
+						}
+						if _, ok := ts.Type.(*ast.StructType); ok {
+							entryStructs[ts.Name.Name] = true
+						}
+					}
+				case *ast.FuncDecl:
+					if recv := receiverType(d); recv != "" {
+						methods[recv] = append(methods[recv], d.Name.Name)
+					}
+				}
+			}
+		}
+		for name := range entryStructs {
+			discovered++
+			for _, m := range methods[name] {
+				if m == "Layout" || m == "Paint" {
+					t.Errorf("%s/%s is an Entry type and must not implement %s (ggui.Widget)", dir, name, m)
+				}
+			}
+		}
+	}
+	if discovered < 10 {
+		t.Fatalf("expected >= 10 exported *Entry structs, discovered %d", discovered)
+	}
 }
 
-// TestPhase4FluentSettersReturnConcreteReceiver verifies U-4 via reflection:
-// every fluent setter on concrete *Widget and ...Entry types returns its exact
-// concrete receiver type, and ToggleWidget / NavigationMenuItemWidget have no
-// anonymous *ButtonWidget struct embedding.
+// TestAutoDiscoverNoExportedWidgetEmbedsInteractiveOrWidget scans ui/,
+// ui/chart/, ui/chat/, and widget/ via go/parser and verifies U-4:
+//  1. Zero exported *Widget structs anonymously embed ggui.Interactive or
+//     another *Widget struct (directly or transitively via unexported helpers).
+//  2. Zero exported *Widget structs expose leaked ggui.Interactive methods.
+//  3. Every fluent setter method on every exported *Widget, *Entry, and
+//     *Overlay struct returns its exact concrete receiver type.
+func TestAutoDiscoverWidgetAndEntryAPIs(t *testing.T) {
+	t.Parallel()
+	allDirs := []string{".", "chart", "chat", "../widget"}
+
+	leakedInteractive := map[string]bool{
+		"SetKey": true, "SetInert": true, "BindInert": true, "IsInert": true,
+		"AutoKey": true, "Sync": true, "Hit": true, "HitReach": true,
+		"Anchor": true, "Pointer": true, "Keyboard": true, "FocusRing": true,
+	}
+	// Accessor methods that legitimately return a sub-widget or interface.
+	allowedNonSelfWidget := map[string]bool{
+		"Input": true, "Trigger": true, "Popup": true, "Calendar": true,
+		"Overlay": true, "Child": true, "ProxyChild": true, "Header": true,
+		"Content": true, "Footer": true, "Actions": true,
+	}
+	// Non-fluent methods on Entry / Overlay value types.
+	allowedNonSelfEntry := map[string]bool{
+		"OverlaySpec": true, "Overlay": true, "Show": true, "Action": true,
+	}
+
+	var exprBase func(ast.Expr) string
+	exprBase = func(e ast.Expr) string {
+		switch e := e.(type) {
+		case *ast.Ident:
+			return e.Name
+		case *ast.StarExpr:
+			return exprBase(e.X)
+		case *ast.IndexExpr:
+			return exprBase(e.X)
+		case *ast.IndexListExpr:
+			return exprBase(e.X)
+		case *ast.SelectorExpr:
+			return exprBase(e.X) + "." + e.Sel.Name
+		}
+		return ""
+	}
+
+	widgetsChecked, entriesChecked, settersChecked := 0, 0, 0
+	for _, dir := range allDirs {
+		fset := token.NewFileSet()
+		printed := func(n ast.Node) string {
+			var b bytes.Buffer
+			if err := format.Node(&b, fset, n); err != nil {
+				t.Fatal(err)
+			}
+			return b.String()
+		}
+		structs := map[string]*ast.StructType{}
+		methods := map[string][]*ast.FuncDecl{}
+		for _, file := range parseSourcesIn(t, dir, fset, 0, false) {
+			for _, decl := range file.Decls {
+				switch d := decl.(type) {
+				case *ast.GenDecl:
+					for _, spec := range d.Specs {
+						ts, ok := spec.(*ast.TypeSpec)
+						if !ok {
+							continue
+						}
+						if st, ok := ts.Type.(*ast.StructType); ok {
+							structs[ts.Name.Name] = st
+						}
+					}
+				case *ast.FuncDecl:
+					if recv := receiverType(d); recv != "" && ast.IsExported(d.Name.Name) {
+						methods[recv] = append(methods[recv], d)
+					}
+				}
+			}
+		}
+
+		// 1. Check anonymous embeddings on every exported *Widget struct (directly and transitively).
+		var checkEmbeds func(root, cur string, visiting map[string]bool)
+		checkEmbeds = func(root, cur string, visiting map[string]bool) {
+			if visiting[cur] {
+				return
+			}
+			visiting[cur] = true
+			st := structs[cur]
+			if st == nil || st.Fields == nil {
+				return
+			}
+			for _, f := range st.Fields.List {
+				if len(f.Names) != 0 {
+					continue
+				}
+				emb := exprBase(f.Type)
+				if emb == "ggui.Interactive" || emb == "Interactive" {
+					t.Errorf("%s/%s embeds %s (via %s); must use unexported field inter", dir, root, emb, cur)
+					continue
+				}
+				if strings.HasSuffix(emb, "Widget") {
+					t.Errorf("%s/%s anonymously embeds widget %s (via %s); must use named field", dir, root, emb, cur)
+					continue
+				}
+				if structs[emb] != nil {
+					checkEmbeds(root, emb, visiting)
+				}
+			}
+		}
+
+		for name := range structs {
+			if !ast.IsExported(name) {
+				continue
+			}
+			isWidget := strings.HasSuffix(name, "Widget")
+			isEntry := strings.HasSuffix(name, "Entry")
+			isOverlay := strings.HasSuffix(name, "Overlay")
+
+			if isWidget {
+				widgetsChecked++
+				checkEmbeds(name, name, map[string]bool{})
+				for _, m := range methods[name] {
+					if leakedInteractive[m.Name.Name] {
+						t.Errorf("%s/%s exposes internal Interactive method %s", dir, name, m.Name.Name)
+					}
+					if allowedNonSelfWidget[m.Name.Name] || m.Type.Results == nil || len(m.Type.Results.List) != 1 {
+						continue
+					}
+					retExpr := m.Type.Results.List[0].Type
+					retBase := exprBase(retExpr)
+					if strings.HasSuffix(retBase, "Widget") || retBase == "ggui.Widget" {
+						settersChecked++
+						recvStr := printed(m.Recv.List[0].Type)
+						retStr := printed(retExpr)
+						if retStr != recvStr {
+							t.Errorf("%s/%s.%s returns %s, want concrete receiver %s", dir, name, m.Name.Name, retStr, recvStr)
+						}
+					}
+				}
+			}
+
+			if isEntry || isOverlay {
+				entriesChecked++
+				for _, m := range methods[name] {
+					if allowedNonSelfEntry[m.Name.Name] {
+						continue
+					}
+					if m.Type.Results == nil || len(m.Type.Results.List) != 1 {
+						continue
+					}
+					settersChecked++
+					recvStr := printed(m.Recv.List[0].Type)
+					retStr := printed(m.Type.Results.List[0].Type)
+					if strings.HasPrefix(recvStr, "*") {
+						t.Errorf("%s/%s.%s must have value receiver, got %s", dir, name, m.Name.Name, recvStr)
+					}
+					if retStr != recvStr {
+						t.Errorf("%s/%s.%s returns %s, want exact value receiver %s", dir, name, m.Name.Name, retStr, recvStr)
+					}
+				}
+			}
+		}
+	}
+
+	if widgetsChecked < 50 {
+		t.Fatalf("expected >= 50 exported *Widget structs across %v, checked %d", allDirs, widgetsChecked)
+	}
+	if entriesChecked < 12 {
+		t.Fatalf("expected >= 12 exported *Entry/*Overlay structs, checked %d", entriesChecked)
+	}
+	if settersChecked < 200 {
+		t.Fatalf("expected >= 200 fluent setters checked, got %d", settersChecked)
+	}
+}
+
+// TestPhase4FluentSettersReturnConcreteReceiver verifies U-4 via reflection on
+// concrete *Widget, ...Entry, and ...Overlay types.
 func TestPhase4FluentSettersReturnConcreteReceiver(t *testing.T) {
 	t.Parallel()
 	widgetIface := reflect.TypeFor[ggui.Widget]()
@@ -706,6 +950,7 @@ func TestPhase4FluentSettersReturnConcreteReceiver(t *testing.T) {
 		reflect.TypeFor[*ui.ComboboxWidget[int]](),
 		reflect.TypeFor[*ui.NumberInputWidget](),
 		reflect.TypeFor[*ui.SliderWidget](),
+		reflect.TypeFor[*ui.RangeSliderWidget](),
 		reflect.TypeFor[*ui.CheckboxWidget](),
 		reflect.TypeFor[*ui.SwitchWidget](),
 		reflect.TypeFor[*ui.RadioGroupWidget[int]](),
@@ -727,23 +972,15 @@ func TestPhase4FluentSettersReturnConcreteReceiver(t *testing.T) {
 		}
 	}
 
-	// Verify ToggleWidget and NavigationMenuItemWidget do not publicly embed *ButtonWidget.
-	for _, st := range []reflect.Type{
-		reflect.TypeFor[ui.ToggleWidget](),
-		reflect.TypeFor[ui.NavigationMenuItemWidget](),
-	} {
-		for i := range st.NumField() {
-			f := st.Field(i)
-			if f.Anonymous && f.Type == reflect.TypeFor[*ui.ButtonWidget]() {
-				t.Errorf("%s must not embed *ButtonWidget", st.Name())
-			}
-		}
-	}
-
 	// Every fluent setter on the value Entry and Overlay types returns its exact value type.
 	entryTypes := []reflect.Type{
 		reflect.TypeFor[ui.TabEntry](),
-		reflect.TypeFor[ui.MenuEntry](),
+		reflect.TypeFor[ui.MenuItemEntry](),
+		reflect.TypeFor[ui.MenuLabelEntry](),
+		reflect.TypeFor[ui.SubmenuEntry](),
+		reflect.TypeFor[ui.MenuCheckEntry](),
+		reflect.TypeFor[ui.MenuRadioEntry[int]](),
+		reflect.TypeFor[ui.MenuRadioGroupEntry[int]](),
 		reflect.TypeFor[ui.CommandEntry](),
 		reflect.TypeFor[ui.SidebarEntry](),
 		reflect.TypeFor[ui.AccordionEntry](),
@@ -758,7 +995,7 @@ func TestPhase4FluentSettersReturnConcreteReceiver(t *testing.T) {
 	for _, et := range entryTypes {
 		for i := range et.NumMethod() {
 			m := et.Method(i)
-			if allowedNonSelf[m.Name] {
+			if !m.IsExported() || allowedNonSelf[m.Name] {
 				continue
 			}
 			mt := m.Type
@@ -793,6 +1030,42 @@ func TestPhase4InputControlsImplementInvalidAndBindInvalid(t *testing.T) {
 		{"CheckboxWidget", func() any { return ui.Checkbox(ggui.State(false), "C") }},
 		{"SwitchWidget", func() any { return ui.Switch(ggui.State(false), "S") }},
 		{"RadioGroupWidget", func() any { return ui.RadioGroup(ggui.State(1)) }},
+		{"RangeSliderWidget", func() any { return ui.RangeSlider(ggui.State([]float64{2, 8}), 0, 10) }},
+		{"ComboboxMultipleWidget", func() any { return ui.ComboboxMultiple(ggui.State([]int{1})) }},
+		{"InputOTPWidget", func() any { return ui.InputOTP(ggui.State(""), 6) }},
+		{"InputGroupWidget", func() any { return ui.InputGroup(ui.BareTextInput(ggui.State(""))) }},
+	}
+
+	// Also auto-discover every exported *Widget in ui/ declaring Invalid or
+	// BindInvalid and assert they always appear as a symmetric pair.
+	fset := token.NewFileSet()
+	invPairs := map[string]map[string]*ast.FuncDecl{}
+	for _, file := range parseSourcesIn(t, ".", fset, 0, false) {
+		for _, decl := range file.Decls {
+			f, ok := decl.(*ast.FuncDecl)
+			if !ok || (f.Name.Name != "Invalid" && f.Name.Name != "BindInvalid") {
+				continue
+			}
+			recv := receiverType(f)
+			if recv == "" || !ast.IsExported(recv) {
+				continue
+			}
+			if invPairs[recv] == nil {
+				invPairs[recv] = map[string]*ast.FuncDecl{}
+			}
+			invPairs[recv][f.Name.Name] = f
+		}
+	}
+	if len(invPairs) < 15 {
+		t.Fatalf("expected >= 15 controls with Invalid/BindInvalid, found %d", len(invPairs))
+	}
+	for recv, pair := range invPairs {
+		if pair["Invalid"] == nil {
+			t.Errorf("ui/%s has BindInvalid without Invalid", recv)
+		}
+		if pair["BindInvalid"] == nil {
+			t.Errorf("ui/%s has Invalid without BindInvalid", recv)
+		}
 	}
 
 	var nilSrc ggui.Source[bool]
@@ -923,6 +1196,12 @@ func TestPhase4ConstructorsPanicOnNilAndTypedNil(t *testing.T) {
 		{"Pagination(nil pages)", func() { _ = ui.Pagination(ggui.State(1), nil) }},
 		{"Carousel(nil)", func() { _ = ui.Carousel(nil) }},
 		{"Resizable(nil)", func() { _ = ui.Resizable(nil, widget.Text("A"), widget.Text("B")) }},
+		{"MenuCheck(nil)", func() { _ = ui.MenuCheck("Grid", nil) }},
+		{"MenuCheck(typed-nil)", func() { _ = ui.MenuCheck("Grid", nilBool) }},
+		{"MenuRadio(nil)", func() { _ = ui.MenuRadio("A", nil, 1) }},
+		{"MenuRadio(typed-nil)", func() { _ = ui.MenuRadio("A", nilInt, 1) }},
+		{"MenuRadioGroup(nil)", func() { _ = ui.MenuRadioGroup[int](nil, 1, 2) }},
+		{"MenuRadioGroup(typed-nil)", func() { _ = ui.MenuRadioGroup[int](nilInt, 1, 2) }},
 	}
 
 	for _, tc := range cases {
@@ -997,22 +1276,30 @@ func TestPhase4TypeSeparationAndInputGroupSafety(t *testing.T) {
 func TestPhase4MenuEntriesComboboxClearToFieldUnifiedErrorAndTable(t *testing.T) {
 	t.Parallel()
 
-	t.Run("MenuFromEntries", func(t *testing.T) {
+	t.Run("MenuEntries", func(t *testing.T) {
 		ran := 0
 		disabled := ggui.State(false)
 		checked := ggui.State(true)
-		base := ui.MenuEntryItem("Save", func() { ran++ })
+		radio := ggui.State("a")
+		base := ui.MenuItem("Save", func() { ran++ })
 		modified := base.Shortcut("cmd+s").BindDisabled(disabled).BindChecked(checked).Icon(icons.RoleSpec(icons.Check))
 		// Immutability check: disabling a derived copy must not affect base.
 		_ = base.Disabled(true)
-		m := ui.MenuFromEntries("File",
+		m := ui.Menu("File",
 			modified,
-			ui.MenuEntrySeparator(),
-			ui.SubmenuEntry("More", ui.MenuEntryItem("Delete", func() {}).Destructive()),
+			ui.MenuSeparator(),
+			ui.MenuLabel("Mode"),
+			ui.MenuRadio("Alpha", radio, "a"),
+			ui.MenuRadio("Beta", radio, "b"),
+			ui.Submenu("More", ui.MenuItem("Delete", func() {}).Destructive()),
 		)
 		p := ggui.NewProbe(widget.Column(m), ggui.Sz(320, 260))
 		defer p.Close()
 		openMenu(p, "File")
+		p.Tap("Beta")
+		if got := ggui.Untrack(radio.Get); got != "b" {
+			t.Fatalf("MenuRadio value = %q, want %q", got, "b")
+		}
 		p.Tap("Save")
 		if ran != 1 {
 			t.Fatalf("ran = %d, want 1", ran)
@@ -1020,7 +1307,7 @@ func TestPhase4MenuEntriesComboboxClearToFieldUnifiedErrorAndTable(t *testing.T)
 		disabled.Set(true)
 		openMenu(p, "File")
 		if n := node(t, p.Semantics(), ggui.RoleMenuItem, "Save"); !n.Disabled {
-			t.Fatal("MenuEntry.BindDisabled did not propagate")
+			t.Fatal("MenuItemEntry.BindDisabled did not propagate")
 		}
 	})
 
@@ -1100,7 +1387,7 @@ func TestPhase4MenuEntriesComboboxClearToFieldUnifiedErrorAndTable(t *testing.T)
 
 	t.Run("ButtonLeadingTrailingIconSpec", func(t *testing.T) {
 		b := ui.Button("Go", nil).
-			IconSpec(icons.RoleSpec(icons.Check)).
+			Icon(icons.RoleSpec(icons.Check)).
 			Trailing(widget.Text("→"))
 		p := ggui.NewProbe(b, ggui.Sz(200, 60))
 		defer p.Close()

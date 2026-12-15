@@ -217,7 +217,7 @@ func TestCardWithOnTapIsAButton(t *testing.T) {
 	}
 	p.Move(center(a.at))
 	p.Frame()
-	if p.Cursor() == ggui.CursorShapePointer || plain.Hovered {
+	if p.Cursor() == ggui.CursorShapePointer || plain.inter.Hovered {
 		t.Fatal("a card without OnTap took the pointer")
 	}
 	if f, ok := p.FindRole(ggui.RoleButton, "Project"); !ok || f.Rect != b.at {
@@ -244,7 +244,7 @@ func TestCardWithOnTapIsAButton(t *testing.T) {
 	p.Move(ggui.Pt(1, 399))
 	p.Type(ggui.Mods{}, ggui.KeyTab)
 	p.Frame()
-	if !tappable.Focused || !tappable.FocusVisible {
+	if !tappable.inter.Focused || !tappable.inter.FocusVisible {
 		t.Fatal("Tab did not bring the focus to the card")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)

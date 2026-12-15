@@ -14,7 +14,7 @@ import (
 // RangeSliderWidget edits an ordered slice of values. Each thumb has its own
 // stable identity, Tab stop and accessible range; thumbs never cross.
 type RangeSliderWidget struct {
-	ggui.Interactive
+	inter               ggui.Interactive
 	props               property.Owner
 	value               ggui.Binding[[]float64]
 	min, max, step, gap float64
@@ -43,23 +43,35 @@ func RangeSlider(value ggui.Binding[[]float64], lo, hi float64) *RangeSliderWidg
 		panic("ui: RangeSlider requires finite bounds")
 	}
 	s := &RangeSliderWidget{value: value, min: min(lo, hi), max: max(lo, hi), step: 1, largeStep: 10, active: -1}
-	s.Role = ggui.RoleGroup
-	s.AutoKey()
+	s.inter.Role = ggui.RoleGroup
+	s.inter.AutoKey()
 	return s
 }
 
-func (s *RangeSliderWidget) Name(name string) *RangeSliderWidget { s.SetName(name); return s }
+func (s *RangeSliderWidget) Name(name string) *RangeSliderWidget { s.inter.SetName(name); return s }
+
+// SetName implements Named.
+func (s *RangeSliderWidget) SetName(name string) { s.inter.SetName(name) }
+
+// HasName implements Named.
+func (s *RangeSliderWidget) HasName() bool { return s.inter.HasName() }
+
+// Semantics implements ggui.Semantic.
+func (s *RangeSliderWidget) Semantics() (ggui.Role, string) { return s.inter.Semantics() }
+
+// HitID implements ggui.Identified.
+func (s *RangeSliderWidget) HitID() any { return s.inter.HitID() }
 
 // BindName follows an accessible group name without rebuilding.
 func (s *RangeSliderWidget) BindName(name ggui.Readable[string]) *RangeSliderWidget {
-	s.Interactive.BindName(name)
+	s.inter.BindName(name)
 	return s
 }
 
-func (s *RangeSliderWidget) Key(key any) *RangeSliderWidget     { s.SetKey(key); return s }
-func (s *RangeSliderWidget) Disabled(v bool) *RangeSliderWidget { s.SetInert(v); return s }
+func (s *RangeSliderWidget) Key(key any) *RangeSliderWidget     { s.inter.SetKey(key); return s }
+func (s *RangeSliderWidget) Disabled(v bool) *RangeSliderWidget { s.inter.SetInert(v); return s }
 func (s *RangeSliderWidget) BindDisabled(r ggui.Readable[bool]) *RangeSliderWidget {
-	s.BindInert(r)
+	s.inter.BindInert(r)
 	return s
 }
 
@@ -177,7 +189,7 @@ func (s *RangeSliderWidget) limits(vs []float64, i int) (float64, float64) {
 
 func (s *RangeSliderWidget) set(i int, v float64) {
 	vs := s.values()
-	if s.IsInert() || i < 0 || i >= len(vs) || math.IsNaN(v) {
+	if s.inter.IsInert() || i < 0 || i >= len(vs) || math.IsNaN(v) {
 		return
 	}
 	lo, hi := s.limits(vs, i)
@@ -215,7 +227,7 @@ func (s *RangeSliderWidget) keyStep() float64 {
 
 func (s *RangeSliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
-	s.Sync()
+	s.inter.Sync()
 	s.env, s.theme = env, theme.Of(env)
 	s.rtl = env.Direction() == ggui.DirRTL
 	s.fieldInvalid, _ = env.Get(fieldInvalid)
@@ -230,14 +242,14 @@ func (s *RangeSliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	s.thumbs = s.thumbs[:n]
 	for i, h := range s.thumbs {
-		h.SetInert(s.IsInert())
-		if s.IsInert() {
+		h.SetInert(s.inter.IsInert())
+		if s.inter.IsInert() {
 			h.Pressed = false
-			s.Pressed = false
+			s.inter.Pressed = false
 			s.active = -1
 		}
 		words := stringsOf(env)
-		name := s.SemanticName()
+		name := s.inter.SemanticName()
 		if name == "" {
 			name = words.SliderValue
 		}
@@ -249,7 +261,7 @@ func (s *RangeSliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	if s.active >= n {
 		s.active = -1
-		s.Pressed = false
+		s.inter.Pressed = false
 	}
 	if s.vertical {
 		return c.Constrain(ggui.Sz(s.theme.ControlSize+4, bounded(c.MaxH, defaultStripe)))
@@ -273,19 +285,19 @@ func (s *RangeSliderWidget) setFromPosition(i int, pos ggui.Point) {
 }
 
 func (s *RangeSliderWidget) Describe() ggui.SemanticsNode {
-	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: s.SemanticName(), Disabled: s.IsInert()}
+	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: s.inter.SemanticName(), Disabled: s.inter.IsInert()}
 }
 
 func (s *RangeSliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	s.rect = r
 	dst.DescribeNode(r, s, func(dst *ggui.Canvas) {
-		if !s.IsInert() {
+		if !s.inter.IsInert() {
 			dst.HitPointer(r, s)
 			dst.HitCursor(r, ggui.CursorShapeDefault)
 		}
 		t, vs := &s.theme, s.values()
 		g := s.geometry()
-		inert := s.IsInert()
+		inert := s.inter.IsInert()
 		invalid := s.invalidProp.Get() || s.fieldInvalid
 		dst.FillRoundRect(g.track(0, 1), g.thick/2, sliderTone(t, t.Muted, inert))
 		if len(vs) > 0 {
@@ -320,14 +332,14 @@ func (s *RangeSliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // CaptureTouchDrag keeps a thumb or track drag from becoming a scroll gesture.
-func (s *RangeSliderWidget) CaptureTouchDrag() bool { return !s.IsInert() }
+func (s *RangeSliderWidget) CaptureTouchDrag() bool { return !s.inter.IsInert() }
 
 // CaptureDrag implements ggui.DragCapturer, as CaptureTouchDrag.
-func (s *RangeSliderWidget) CaptureDrag() bool { return !s.IsInert() }
+func (s *RangeSliderWidget) CaptureDrag() bool { return !s.inter.IsInert() }
 
 func (s *RangeSliderWidget) HandlePointer(ev ggui.PointerEvent) bool {
-	if s.IsInert() {
-		s.Pressed = false
+	if s.inter.IsInert() {
+		s.inter.Pressed = false
 		return false
 	}
 	switch ev.Kind {
@@ -349,24 +361,27 @@ func (s *RangeSliderWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		s.active, s.focusThumb = best, true
 		s.setFromPosition(best, ev.Pos)
 	case ggui.PointerDrag:
-		if s.Pressed {
+		if s.inter.Pressed {
 			s.setFromPosition(s.active, ev.Pos)
 		}
 	case ggui.PointerUp:
-		if s.Pressed {
+		if s.inter.Pressed {
 			s.setFromPosition(s.active, ev.Pos)
 			s.commit()
 		}
 	}
-	return s.Pointer(ev, nil)
+	return s.inter.Pointer(ev, nil)
 }
 
 func (s *RangeSliderWidget) Adopt(prev any) {
-	s.Interactive.Adopt(prev)
-	if p, ok := prev.(*RangeSliderWidget); ok {
-		s.active = p.active
-		s.focusThumb = p.focusThumb
+	p, ok := prev.(*RangeSliderWidget)
+	if !ok {
+		s.inter.Adopt(prev)
+		return
 	}
+	s.inter.Adopt(&p.inter)
+	s.active = p.active
+	s.focusThumb = p.focusThumb
 }
 
 type rangeSliderThumb struct {
@@ -375,17 +390,17 @@ type rangeSliderThumb struct {
 	index int
 }
 
-func (h *rangeSliderThumb) CaptureTouchDrag() bool { return !h.owner.IsInert() }
+func (h *rangeSliderThumb) CaptureTouchDrag() bool { return !h.owner.inter.IsInert() }
 
 // CaptureDrag implements ggui.DragCapturer, as CaptureTouchDrag.
-func (h *rangeSliderThumb) CaptureDrag() bool { return !h.owner.IsInert() }
+func (h *rangeSliderThumb) CaptureDrag() bool { return !h.owner.inter.IsInert() }
 func (h *rangeSliderThumb) Describe() ggui.SemanticsNode {
 	s, vs := h.owner, h.owner.values()
 	if h.index >= len(vs) {
 		return ggui.SemanticsNode{Role: ggui.RoleSlider, Name: h.SemanticName(), Disabled: true}
 	}
 	lo, hi := s.limits(vs, h.index)
-	return ggui.SemanticsNode{Role: ggui.RoleSlider, Name: h.SemanticName(), Min: lo, Max: hi, Now: vs[h.index], Disabled: s.IsInert(), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
+	return ggui.SemanticsNode{Role: ggui.RoleSlider, Name: h.SemanticName(), Min: lo, Max: hi, Now: vs[h.index], Disabled: s.inter.IsInert(), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
 }
 func (h *rangeSliderThumb) ConsumesKey(ev ggui.KeyEvent) bool {
 	return sliderConsumesKey(ev)
@@ -393,7 +408,7 @@ func (h *rangeSliderThumb) ConsumesKey(ev ggui.KeyEvent) bool {
 func (h *rangeSliderThumb) HandleKey(ev ggui.KeyEvent) {
 	h.Keyboard(ev, nil)
 	s, vs := h.owner, h.owner.values()
-	if s.IsInert() || ev.Kind != ggui.KeyPress || h.index >= len(vs) {
+	if s.inter.IsInert() || ev.Kind != ggui.KeyPress || h.index >= len(vs) {
 		return
 	}
 	step := s.keyStep()
@@ -420,7 +435,7 @@ func (h *rangeSliderThumb) HandleKey(ev ggui.KeyEvent) {
 }
 func (h *rangeSliderThumb) Act(a ggui.Action) bool {
 	s, vs := h.owner, h.owner.values()
-	if s.IsInert() || h.index >= len(vs) {
+	if s.inter.IsInert() || h.index >= len(vs) {
 		return false
 	}
 	v := vs[h.index]
@@ -440,7 +455,7 @@ func (h *rangeSliderThumb) Act(a ggui.Action) bool {
 }
 func (h *rangeSliderThumb) HandlePointer(ev ggui.PointerEvent) bool {
 	s := h.owner
-	if s.IsInert() {
+	if s.inter.IsInert() {
 		h.Pressed = false
 		return false
 	}

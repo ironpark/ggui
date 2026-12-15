@@ -35,7 +35,7 @@ type ToggleGroupWidget[T comparable] struct {
 	optionsVersion uint64
 
 	props            property.Owner
-	ggui.Interactive // hover holds the segment under the pointer instead
+	inter            ggui.Interactive // hover holds the segment under the pointer instead
 	value            ggui.Binding[T]
 	multiple         ggui.Binding[[]T]
 	onMultipleChange func([]T)
@@ -92,9 +92,9 @@ type ToggleGroupWidget[T comparable] struct {
 //	ui.ToggleGroup(align).Options([]string{"left", "center", "right"})
 func newToggleGroup[T comparable]() *ToggleGroupWidget[T] {
 	g := &ToggleGroupWidget[T]{label: sprint[T], hover: -1, active: -1, variant: ToggleDefault, size: ButtonDefault, spacing: 2}
-	g.Role = ggui.RoleGroup
-	g.AutoKey()
-	if g.HitID() == nil {
+	g.inter.Role = ggui.RoleGroup
+	g.inter.AutoKey()
+	if g.inter.HitID() == nil {
 		g.Key(g)
 	}
 	return g
@@ -244,7 +244,16 @@ func (g *ToggleGroupWidget[T]) relabel(fn func(T) string) {
 }
 
 // Name sets the accessible name of the group.
-func (g *ToggleGroupWidget[T]) Name(s string) *ToggleGroupWidget[T] { g.SetName(s); return g }
+func (g *ToggleGroupWidget[T]) Name(s string) *ToggleGroupWidget[T] { g.inter.SetName(s); return g }
+
+// SetName implements Named.
+func (g *ToggleGroupWidget[T]) SetName(s string) { g.inter.SetName(s) }
+
+// HasName implements Named.
+func (g *ToggleGroupWidget[T]) HasName() bool { return g.inter.HasName() }
+
+// HitID implements ggui.Identified.
+func (g *ToggleGroupWidget[T]) HitID() any { return g.inter.HitID() }
 
 // Vertical stacks the segments instead of lining them up.
 func (g *ToggleGroupWidget[T]) Vertical() *ToggleGroupWidget[T] { g.vertical = true; return g }
@@ -280,11 +289,11 @@ func (g *ToggleGroupWidget[T]) Spacing(units float64) *ToggleGroupWidget[T] {
 }
 
 // Disabled greys every segment out and ignores input while v is true.
-func (g *ToggleGroupWidget[T]) Disabled(v bool) *ToggleGroupWidget[T] { g.SetInert(v); return g }
+func (g *ToggleGroupWidget[T]) Disabled(v bool) *ToggleGroupWidget[T] { g.inter.SetInert(v); return g }
 
 // BindDisabled follows r for Disabled without a rebuild.
 func (g *ToggleGroupWidget[T]) BindDisabled(r ggui.Readable[bool]) *ToggleGroupWidget[T] {
-	g.BindInert(r)
+	g.inter.BindInert(r)
 	return g
 }
 
@@ -319,7 +328,7 @@ func (g *ToggleGroupWidget[T]) chosenIndex() int {
 }
 
 func (g *ToggleGroupWidget[T]) pick(i int) {
-	if i >= 0 && i < len(g.options) && !g.IsInert() {
+	if i >= 0 && i < len(g.options) && !g.inter.IsInert() {
 		g.active = i
 		if g.multiple != nil {
 			current := ggui.Untrack(g.multiple.Get)
@@ -356,7 +365,7 @@ func (g *ToggleGroupWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 			}
 		}
 	}
-	g.Sync()
+	g.inter.Sync()
 	g.theme = theme.Of(env)
 	t := &g.theme
 	size := g.size.Style(t)
@@ -370,7 +379,7 @@ func (g *ToggleGroupWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 	g.radius = pick(size.Radius > 0, size.Radius, t.Radius)
 	g.iconGap = t.Space / 2
 	g.iconSize = pick(size.IconSize > 0, size.IconSize, t.IconSize)
-	fg := pick(g.IsInert(), t.Disabled(g.style.Label), g.style.Label)
+	fg := pick(g.inter.IsInert(), t.Disabled(g.style.Label), g.style.Label)
 	text := t.Text.Merge(t.Label).Merge(ggui.TextStyle{Color: fg})
 	if size.TextSize > 0 {
 		text.Size, text.LineHeight = size.TextSize, size.LineHeight
@@ -402,7 +411,7 @@ func (g *ToggleGroupWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 			main, cross = main+o.W, max(cross, o.H)
 		}
 	}
-	inert := g.IsInert()
+	inert := g.inter.IsInert()
 	for i, tip := range g.tips {
 		tip.Disabled(inert)
 		tip.Layout(ggui.Tight(g.outer(g.sizes[i])), env)
@@ -452,7 +461,7 @@ var toggleSegmentSlot = ggui.NewSlot[*ggui.Motion]("toggle group segment")
 
 func (g *ToggleGroupWidget[T]) paint(dst *ggui.Canvas, r ggui.Rect) {
 	t, st := g.theme, g.style
-	inert := g.IsInert()
+	inert := g.inter.IsInert()
 	// Layout is skipped on a still frame, so the segment the keyboard is
 	// on is found here, where the segments' own nodes read it back.
 	g.cur = g.index()
@@ -524,8 +533,8 @@ func (g *ToggleGroupWidget[T]) paintContent(dst *ggui.Canvas, i int, seg ggui.Re
 // over the group's motion, as a Toggle's does.
 func (g *ToggleGroupWidget[T]) paintFocusRing(dst *ggui.Canvas, r ggui.Rect) {
 	t, st, cur := g.theme, g.style, g.cur
-	focused := cur >= 0 && g.Focused && g.FocusVisible && !g.IsInert()
-	if k := controlkit.Ease(dst, &g.theme, g.Anchor(r), focusRingSlot, pick(focused, 1.0, 0.0), g.motion); k > 0 && cur >= 0 {
+	focused := cur >= 0 && g.inter.Focused && g.inter.FocusVisible && !g.inter.IsInert()
+	if k := controlkit.Ease(dst, &g.theme, g.inter.Anchor(r), focusRingSlot, pick(focused, 1.0, 0.0), g.motion); k > 0 && cur >= 0 {
 		ring := controlkit.ColorOr(st.Ring, t.Ring)
 		f := joinedFocus{rect: g.rects[cur], radius: g.radius, sides: g.sidesAt(cur), width: t.BorderWidth, line: fade(controlkit.ColorOr(st.FocusBorder, ring), k), halo: fade(t.Halo(ring), k)}
 		f.paint(dst)
@@ -542,8 +551,8 @@ func (g *ToggleGroupWidget[T]) middle(seg ggui.Rect, x float64, size ggui.Size) 
 // and End move the keyboard from option to option without pressing any,
 // and Space or Enter presses the one it is on.
 func (g *ToggleGroupWidget[T]) HandleKey(ev ggui.KeyEvent) {
-	g.Keyboard(ev, func() { g.pick(g.index()) })
-	if g.IsInert() || ev.Kind != ggui.KeyPress || len(g.options) == 0 {
+	g.inter.Keyboard(ev, func() { g.pick(g.index()) })
+	if g.inter.IsInert() || ev.Kind != ggui.KeyPress || len(g.options) == 0 {
 		return
 	}
 	if i, ok := navIndex(controlkit.DirectionalKey(ev, g.rtl && !g.vertical), g.axis(), g.index(), len(g.options), nil); ok {
@@ -561,16 +570,19 @@ func (g *ToggleGroupWidget[T]) ConsumesKey(ev ggui.KeyEvent) bool {
 	if navMoveOf(ev.Key, g.axis()) != navNone {
 		return ev.Kind == ggui.KeyPress
 	}
-	return g.Interactive.ConsumesKey(ev)
+	return g.inter.ConsumesKey(ev)
 }
 
 // Adopt implements ggui.Adopter.
 func (g *ToggleGroupWidget[T]) Adopt(prev any) {
-	g.Interactive.Adopt(prev)
-	if p, ok := prev.(*ToggleGroupWidget[T]); ok {
-		g.hover = p.hover
-		g.active = p.active
+	p, ok := prev.(*ToggleGroupWidget[T])
+	if !ok {
+		g.inter.Adopt(prev)
+		return
 	}
+	g.inter.Adopt(&p.inter)
+	g.hover = p.hover
+	g.active = p.active
 }
 
 // segment returns segment i's handler for the options' current version.
@@ -614,7 +626,7 @@ func (s toggleSegment[T]) Describe() ggui.SemanticsNode {
 		Name:     s.g.names[s.i],
 		Checked:  ggui.Tri(chosen),
 		Selected: chosen,
-		Disabled: s.g.IsInert(),
+		Disabled: s.g.inter.IsInert(),
 		Actions:  ggui.ActionSelect | ggui.ActionPress | ggui.ActionFocus,
 	}
 }
@@ -624,7 +636,7 @@ func (s toggleSegment[T]) Act(a ggui.Action) bool {
 	if !s.valid() {
 		return false
 	}
-	if s.g.IsInert() || (a.Kind != ggui.ActionSelect && a.Kind != ggui.ActionPress) {
+	if s.g.inter.IsInert() || (a.Kind != ggui.ActionSelect && a.Kind != ggui.ActionPress) {
 		return false
 	}
 	s.g.pick(s.i)
@@ -640,7 +652,7 @@ func (s toggleSegment[T]) HandlePointer(ev ggui.PointerEvent) bool {
 
 func (s toggleSegment[T]) Adopt(prev any) {
 	if p, ok := prev.(*toggleSegment[T]); ok && s.valid() && p.valid() {
-		s.g.Interactive.Adopt(p.g)
+		s.g.inter.Adopt(&p.g.inter)
 		s.g.active = p.g.active
 		if p.g.hover == p.i {
 			s.g.hover = s.i
@@ -649,8 +661,8 @@ func (s toggleSegment[T]) Adopt(prev any) {
 }
 
 func (g *ToggleGroupWidget[T]) name() string {
-	if g.SemanticName() != "" {
-		return g.SemanticName()
+	if g.inter.SemanticName() != "" {
+		return g.inter.SemanticName()
 	}
 	words := g.words.orDefault()
 	if g.defaultName != nil {
@@ -660,7 +672,17 @@ func (g *ToggleGroupWidget[T]) name() string {
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (g *ToggleGroupWidget[T]) Semantics() (ggui.Role, string) { return g.Role, g.name() }
+func (g *ToggleGroupWidget[T]) Semantics() (ggui.Role, string) { return g.inter.Role, g.name() }
+
+// Describe implements ggui.Describer.
+func (g *ToggleGroupWidget[T]) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
+		Role:     g.inter.Role,
+		Name:     g.name(),
+		Disabled: g.inter.IsInert(),
+		Actions:  ggui.ActionPress | ggui.ActionFocus,
+	}
+}
 
 func (s *toggleSegment[T]) TabStop() bool {
 	return s.valid() && s.i == s.g.index()
@@ -684,7 +706,7 @@ func (s *toggleSegment[T]) HandleKey(ev ggui.KeyEvent) {
 
 // Act forwards the group's focus to its roving option.
 func (g *ToggleGroupWidget[T]) Act(a ggui.Action) bool {
-	if a.Kind != ggui.ActionFocus || g.IsInert() || g.index() < 0 {
+	if a.Kind != ggui.ActionFocus || g.inter.IsInert() || g.index() < 0 {
 		return false
 	}
 	g.focusPending = true

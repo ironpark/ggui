@@ -11,7 +11,7 @@ import (
 // a control. Associated labels name unnamed controls and activate or focus them
 // on click. Build one with FormLabel.
 type FormLabelWidget struct {
-	ggui.Interactive
+	inter   ggui.Interactive
 	props   property.Owner
 	text    *widget.TextWidget
 	content string
@@ -23,9 +23,9 @@ type FormLabelWidget struct {
 // FormLabel creates a medium-weight form label. For associates it with a control.
 func FormLabel(text string) *FormLabelWidget {
 	l := &FormLabelWidget{text: widget.Text(text), content: text}
-	l.Role = ggui.RoleText
-	l.SetName(text)
-	l.AutoKey()
+	l.inter.Role = ggui.RoleText
+	l.inter.SetName(text)
+	l.inter.AutoKey()
 	return l
 }
 
@@ -71,28 +71,51 @@ func (l *FormLabelWidget) For(target ggui.Widget) *FormLabelWidget {
 }
 
 // Disabled dims the label and prevents activation.
-func (l *FormLabelWidget) Disabled(v bool) *FormLabelWidget { l.SetInert(v); return l }
+func (l *FormLabelWidget) Disabled(v bool) *FormLabelWidget { l.inter.SetInert(v); return l }
 
 // BindDisabled follows the disabled state of a form.
 func (l *FormLabelWidget) BindDisabled(r ggui.Readable[bool]) *FormLabelWidget {
-	l.BindInert(r)
+	l.inter.BindInert(r)
 	return l
 }
 
-func (l *FormLabelWidget) disabled() bool {
-	if l.IsInert() {
-		return true
+// widgetDisabled reports whether w is disabled, handling both controls with
+// Describer and composite fields whose disabled state lives on their editor.
+func widgetDisabled(w ggui.Widget) bool {
+	if w == nil {
+		return false
 	}
-	if n, ok := l.target.(interface{ IsInert() bool }); ok {
+	switch t := w.(type) {
+	case *TextFieldWidget:
+		return t.inter.IsInert() || t.input.IsDisabled()
+	case *NumberInputWidget:
+		return t.inter.IsInert() || t.input.IsDisabled()
+	case *InputGroupWidget:
+		return t.inter.IsInert() || t.effectiveDisabled
+	}
+	if d, ok := w.(interface{ IsDisabled() bool }); ok {
+		return d.IsDisabled()
+	}
+	if d, ok := w.(ggui.Describer); ok {
+		return d.Describe().Disabled
+	}
+	if n, ok := w.(interface{ IsInert() bool }); ok {
 		return n.IsInert()
 	}
 	return false
 }
 
+func (l *FormLabelWidget) disabled() bool {
+	if l.inter.IsInert() {
+		return true
+	}
+	return widgetDisabled(l.target)
+}
+
 // Layout implements ggui.Widget.
 func (l *FormLabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
-	l.Sync()
+	l.inter.Sync()
 	l.theme = theme.Of(env)
 	// A disabled label is the foreground at half strength, as shadcn's
 	// opacity-50, and the label of an invalid Field turns destructive.
@@ -172,11 +195,26 @@ func (l *FormLabelWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	if l.disabled() || l.target == nil {
 		return false
 	}
-	return l.Pointer(ev, func() {
+	return l.inter.Pointer(ev, func() {
 		l.pending = true
 		pressLabelTarget(l.target)
 	})
 }
 
 // Key assigns input identity to an associated label across rebuilds.
-func (l *FormLabelWidget) Key(key any) *FormLabelWidget { l.SetKey(key); return l }
+func (l *FormLabelWidget) Key(key any) *FormLabelWidget { l.inter.SetKey(key); return l }
+
+// HitID implements ggui.Identified.
+func (l *FormLabelWidget) HitID() any { return l.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (l *FormLabelWidget) Adopt(prev any) {
+	if p, ok := prev.(*FormLabelWidget); ok {
+		l.inter.Adopt(&p.inter)
+		return
+	}
+	l.inter.Adopt(prev)
+}
+
+// Semantics implements ggui.Semantic.
+func (l *FormLabelWidget) Semantics() (ggui.Role, string) { return l.inter.Semantics() }

@@ -333,29 +333,29 @@ func DataTable[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 // not the Table's own Toolbar, which sits inside it.
 func dataTableToolbar[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 	search := TextField(ggui.Bind(m.Query, m.SetQuery))
-	entries := make([]ggui.Widget, 0, len(m.cols))
-	items := make([]*MenuItemWidget, 0, len(m.cols))
+	entries := make([]MenuEntry, 0, len(m.cols))
 	titles := make([]string, 0, len(m.cols))
 	for _, c := range m.cols {
+		colID := c.ID
 		title := c.Title
 		if title == "" {
-			title = c.ID
+			title = colID
 		}
-		item := MenuItem(title, func() { m.SetColumnVisible(c.ID, !m.ColumnVisible(c.ID)) }).
-			BindChecked(ggui.Derived(func(ggui.Read) bool { return m.ColumnVisible(c.ID) }))
+		item := MenuItem(title, func() { m.SetColumnVisible(colID, !m.ColumnVisible(colID)) }).
+			BindChecked(ggui.Derived(func(ggui.Read) bool { return m.ColumnVisible(colID) }))
 		entries = append(entries, item)
-		items, titles = append(items, item), append(titles, title)
+		titles = append(titles, title)
 	}
 	// shadcn opens the column menu with align="end", under the button's
 	// trailing edge, so it does not run past the table's.
 	columns := Menu("", entries...)
-	columns.button.TrailingIcon(Icon(icons.ChevronDown))
+	columns.button.TrailingIcon(icons.RoleSpec(icons.ChevronDown))
 	columns.Popup().Align(widget.PopupEnd)
 	return localize(widget.Row(widget.Expanded(search), columns).Gap(12), func(s *Strings) {
 		search.Placeholder(s.FilterRowsHint).Name(s.FilterRows)
 		columns.button.relabel(s.Columns)
-		for i, item := range items {
-			item.SetName(fmt.Sprintf(s.ShowColumnFormat, titles[i]))
+		for i, item := range columns.items {
+			item.Name(fmt.Sprintf(s.ShowColumnFormat, titles[i]))
 		}
 	})
 }

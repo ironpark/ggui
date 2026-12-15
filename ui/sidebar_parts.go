@@ -96,7 +96,7 @@ type sidebarRail struct{ s *SidebarWidget }
 
 // Describe implements ggui.Describer.
 func (h sidebarRail) Describe() ggui.SemanticsNode {
-	return ggui.SemanticsNode{Role: ggui.RoleButton, Name: stringsOf(h.s.env).ToggleSidebar, Disabled: h.s.IsInert(), Actions: ggui.ActionPress}
+	return ggui.SemanticsNode{Role: ggui.RoleButton, Name: stringsOf(h.s.env).ToggleSidebar, Disabled: h.s.inter.IsInert(), Actions: ggui.ActionPress}
 }
 
 // Semantics implements ggui.Semantic.
@@ -106,7 +106,7 @@ func (h sidebarRail) Semantics() (ggui.Role, string) {
 
 // Act implements ggui.Actor.
 func (h sidebarRail) Act(a ggui.Action) bool {
-	if a.Kind != ggui.ActionPress || h.s.IsInert() {
+	if a.Kind != ggui.ActionPress || h.s.inter.IsInert() {
 		return false
 	}
 	h.s.Toggle()
@@ -137,7 +137,7 @@ func (s *SidebarWidget) paintRail(dst *ggui.Canvas, r ggui.Rect, right bool) {
 	strip := ggui.Rct(ggui.Pt(pick(right, r.Origin.X, r.Origin.X+r.Size.W-w), r.Origin.Y), ggui.Sz(w, r.Size.H))
 	h := sidebarRail{s}
 	dst.Describe(strip, h)
-	if s.IsInert() {
+	if s.inter.IsInert() {
 		return
 	}
 	dst.HitPointer(strip, h)
@@ -199,12 +199,12 @@ func (s *sidebarTipSurface) Paint(dst *ggui.Canvas, r ggui.Rect) {
 func (s *SidebarWidget) paintTip(dst *ggui.Canvas, right bool) {
 	t, tip := s.theme, &s.tip
 	want := -1
-	if s.railed() && !s.IsInert() {
+	if s.railed() && !s.inter.IsInert() {
 		tipped := func(i int) bool { return i >= 0 && i < len(s.rows) && s.rows[i].e.tooltip != "" }
 		switch {
 		case tipped(s.hover):
 			want = s.hover
-		case s.Focused && s.FocusVisible && tipped(s.active):
+		case s.inter.Focused && s.inter.FocusVisible && tipped(s.active):
 			want = s.active
 		}
 	}

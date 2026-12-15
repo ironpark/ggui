@@ -392,7 +392,7 @@ func TestDisclosureHoverMotion(t *testing.T) {
 				w = c
 				anchor = func(r ggui.Rect) ggui.Anchor {
 					r.Size.H = c.headerH
-					return c.Anchor(r)
+					return c.inter.Anchor(r)
 				}
 			}
 			var amount float64

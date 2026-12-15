@@ -145,14 +145,17 @@ func (p *PopoverWidget) Gap(v float64) *PopoverWidget { p.popup.Gap(v); return p
 func (p *PopoverWidget) BindOpen(v ggui.Binding[bool]) *PopoverWidget { p.popup.BindOpen(v); return p }
 
 // Open sets visibility and detaches a previous visibility binding.
-func (p *PopoverWidget) Open(v bool) *PopoverWidget { p.popup.Open(v && !p.button.IsInert()); return p }
+func (p *PopoverWidget) Open(v bool) *PopoverWidget {
+	p.popup.Open(v && !p.button.inter.IsInert())
+	return p
+}
 
 // IsOpen reports whether the panel is open.
 func (p *PopoverWidget) IsOpen() bool { return p.popup.IsOpen() }
 
 // Show opens the panel unless its trigger is disabled.
 func (p *PopoverWidget) Show() {
-	if !p.button.IsInert() {
+	if !p.button.inter.IsInert() {
 		p.popup.Show()
 	}
 }
@@ -162,7 +165,7 @@ func (p *PopoverWidget) Hide() { p.popup.Hide() }
 
 // Toggle opens or closes the panel unless its trigger is disabled.
 func (p *PopoverWidget) Toggle() {
-	if !p.button.IsInert() {
+	if !p.button.inter.IsInert() {
 		p.popup.Toggle()
 	}
 }
@@ -187,7 +190,7 @@ func (p *PopoverWidget) BindDisabled(v ggui.Readable[bool]) *PopoverWidget {
 
 // Act supports accessible expand and collapse actions on the trigger.
 func (p *PopoverWidget) Act(a ggui.Action) bool {
-	if p.button.IsInert() {
+	if p.button.inter.IsInert() {
 		return false
 	}
 	switch a.Kind {
@@ -204,8 +207,8 @@ func (p *PopoverWidget) Act(a ggui.Action) bool {
 // Layout implements ggui.Widget.
 func (p *PopoverWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer p.props.Layout().EndLayout()
-	p.button.Sync()
-	if p.button.IsInert() {
+	p.button.inter.Sync()
+	if p.button.inter.IsInert() {
 		p.Hide()
 	}
 	t := theme.Of(env)

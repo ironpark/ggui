@@ -22,7 +22,7 @@ var fieldDisabled = ggui.NewEnvKey[bool]("field disabled")
 // FieldCardWidget is a choice card: a bordered label around a checkbox, a
 // radio or a switch and what describes it. Build one with FieldCard.
 type FieldCardWidget struct {
-	ggui.Interactive
+	inter        ggui.Interactive
 	props        property.Owner
 	control      ggui.Widget
 	target       ggui.Widget // control unwrapped through single-child layout wrappers
@@ -55,7 +55,7 @@ type FieldCardWidget struct {
 func FieldCard(control, content ggui.Widget) *FieldCardWidget {
 	target := unwrapControl(control)
 	c := &FieldCardWidget{control: control, target: target, content: content}
-	c.AutoKey()
+	c.inter.AutoKey()
 	if n, ok := target.(Named); ok && !n.HasName() {
 		if title := fieldTitleOf(content); title != "" {
 			n.SetName(title)
@@ -88,12 +88,23 @@ func (c *FieldCardWidget) ControlFirst() *FieldCardWidget {
 }
 
 // Key gives the card an identity across rebuilds.
-func (c *FieldCardWidget) Key(key any) *FieldCardWidget { c.SetKey(key); return c }
+func (c *FieldCardWidget) Key(key any) *FieldCardWidget { c.inter.SetKey(key); return c }
+
+// HitID implements ggui.Identified.
+func (c *FieldCardWidget) HitID() any { return c.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (c *FieldCardWidget) Adopt(prev any) {
+	if p, ok := prev.(*FieldCardWidget); ok {
+		c.inter.Adopt(&p.inter)
+		return
+	}
+	c.inter.Adopt(prev)
+}
 
 // disabled reports whether the card's control takes no input.
 func (c *FieldCardWidget) disabled() bool {
-	n, ok := c.target.(interface{ IsInert() bool })
-	return ok && n.IsInert()
+	return widgetDisabled(c.target)
 }
 
 // checked reports whether the card's control is on.
@@ -144,7 +155,7 @@ func (c *FieldCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dark := controlkit.IsDark(t.Bg)
 	// The control is painted inside the card's region, so the card is
 	// hovered while the pointer is over it too.
-	hovered := c.Hovered
+	hovered := c.inter.Hovered
 	focused := !inert && dst.FocusVisibleWithin(r)
 	// The states have no transition in shadcn's FieldLabel: they switch.
 	var fill color.Color
@@ -184,7 +195,7 @@ func (c *FieldCardWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	if c.disabled() {
 		return false
 	}
-	return c.Pointer(ev, func() {
+	return c.inter.Pointer(ev, func() {
 		c.pending = true
 		pressLabelTarget(c.target)
 	})

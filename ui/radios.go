@@ -18,8 +18,8 @@ type RadiosWidget[T comparable] struct {
 	label      func(T) string
 	onChange   func(T)
 
-	props property.Owner
-	ggui.Interactive
+	props       property.Owner
+	inter       ggui.Interactive
 	radios      []*RadioWidget[T]
 	row         *widget.RowWidget
 	column      *widget.ColumnWidget
@@ -51,9 +51,9 @@ func RadioGroup[T comparable](selected ggui.Binding[T]) *RadioGroupWidget[T] {
 func Radios[T comparable](selected ggui.Binding[T]) *RadiosWidget[T] {
 	property.Require(selected, "Radios")
 	g := &RadiosWidget[T]{selected: selected, label: sprint[T]}
-	g.Role = ggui.RoleGroup
+	g.inter.Role = ggui.RoleGroup
 	g.row, g.column = widget.Row(), widget.Column()
-	g.AutoKey()
+	g.inter.AutoKey()
 	return g
 }
 
@@ -99,7 +99,7 @@ func (g *RadiosWidget[T]) setOptions(options []T) bool {
 	for _, rs := range remaining {
 		for _, r := range rs {
 			r.onTap = nil
-			r.SetInert(true)
+			r.inter.SetInert(true)
 		}
 	}
 	g.options = slices.Clone(options)
@@ -116,7 +116,7 @@ func (g *RadiosWidget[T]) stop() *RadioWidget[T] {
 	selected := ggui.Untrack(g.selected.Get)
 	var first *RadioWidget[T]
 	for _, r := range g.radios {
-		if r.IsInert() {
+		if r.inter.IsInert() {
 			continue
 		}
 		if r.value == selected {
@@ -133,7 +133,7 @@ func (g *RadiosWidget[T]) stop() *RadioWidget[T] {
 // past disabled ones and around the ends, is chosen and takes the
 // keyboard, as Base UI's RadioGroup has it.
 func (g *RadiosWidget[T]) move(from *RadioWidget[T], ev ggui.KeyEvent) {
-	i, ok := navIndex(ev, navBoth, slices.Index(g.radios, from), len(g.radios), func(i int) bool { return !g.radios[i].IsInert() })
+	i, ok := navIndex(ev, navBoth, slices.Index(g.radios, from), len(g.radios), func(i int) bool { return !g.radios[i].inter.IsInert() })
 	if !ok || i < 0 || g.radios[i] == from {
 		return
 	}
@@ -193,13 +193,13 @@ func (g *RadiosWidget[T]) Gap(v float64) *RadiosWidget[T] {
 
 // Disabled greys every option out and ignores input while v is true.
 func (g *RadiosWidget[T]) Disabled(v bool) *RadiosWidget[T] {
-	g.SetInert(v)
+	g.inter.SetInert(v)
 	return g
 }
 
 // BindDisabled follows r for Disabled without a rebuild.
 func (g *RadiosWidget[T]) BindDisabled(r ggui.Readable[bool]) *RadiosWidget[T] {
-	g.BindInert(r)
+	g.inter.BindInert(r)
 	return g
 }
 
@@ -234,13 +234,13 @@ func (g *RadiosWidget[T]) OnChange(fn func(T)) *RadiosWidget[T] {
 func (g *RadiosWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer g.props.Layout().EndLayout()
 	g.setOptions(g.optionProp.Get())
-	g.Sync()
+	g.inter.Sync()
 	// Each option is keyed by the group and its value, and by how many
 	// options before it share that value.
-	owner, seen := ownerOf(&g.Interactive, g), map[T]int{}
+	owner, seen := ownerOf(&g.inter, g), map[T]int{}
 	invalid := g.invalidProp.Get()
 	for _, r := range g.radios {
-		r.Disabled(g.IsInert())
+		r.Disabled(g.inter.IsInert())
 		r.Invalid(invalid)
 		r.Key(childKey{owner, radioPart[T]{r.value, seen[r.value]}})
 		seen[r.value]++
@@ -255,7 +255,7 @@ func (g *RadiosWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Paint implements Widget. The options are one group, so a screen reader
 // says how many there are and which of them is chosen.
 func (g *RadiosWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: g.SemanticName(), Disabled: g.IsInert(), Min: 1, Max: float64(len(g.radios))}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: g.inter.SemanticName(), Disabled: g.inter.IsInert(), Min: 1, Max: float64(len(g.radios))}, func(dst *ggui.Canvas) {
 		if g.horizontal {
 			dst.Paint(g.row, r)
 			return
@@ -265,4 +265,25 @@ func (g *RadiosWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // Name sets the accessible name of the radio group, without renaming its options.
-func (g *RadiosWidget[T]) Name(s string) *RadiosWidget[T] { g.SetName(s); return g }
+func (g *RadiosWidget[T]) Name(s string) *RadiosWidget[T] { g.inter.SetName(s); return g }
+
+// SetName implements Named.
+func (g *RadiosWidget[T]) SetName(s string) { g.inter.SetName(s) }
+
+// HasName implements Named.
+func (g *RadiosWidget[T]) HasName() bool { return g.inter.HasName() }
+
+// Semantics implements ggui.Semantic.
+func (g *RadiosWidget[T]) Semantics() (ggui.Role, string) { return g.inter.Semantics() }
+
+// HitID implements ggui.Identified.
+func (g *RadiosWidget[T]) HitID() any { return g.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (g *RadiosWidget[T]) Adopt(prev any) {
+	if p, ok := prev.(*RadiosWidget[T]); ok {
+		g.inter.Adopt(&p.inter)
+		return
+	}
+	g.inter.Adopt(prev)
+}

@@ -14,8 +14,8 @@ import (
 // SliderWidget picks a number in a range by dragging a knob. Build one with
 // Slider.
 type SliderWidget struct {
-	props property.Owner
-	ggui.Interactive
+	props           property.Owner
+	inter           ggui.Interactive
 	value           ggui.Binding[float64]
 	min, max        float64
 	step, largeStep float64
@@ -39,13 +39,34 @@ func Slider(value ggui.Binding[float64], lo, hi float64) *SliderWidget {
 		lo, hi = hi, lo
 	}
 	s := &SliderWidget{value: value, min: lo, max: hi, step: 1, largeStep: 10}
-	s.Role = ggui.RoleSlider
-	s.AutoKey()
+	s.inter.Role = ggui.RoleSlider
+	s.inter.AutoKey()
 	return s
 }
 
 // Name names the slider for Probe.Find and the inspector.
-func (s *SliderWidget) Name(name string) *SliderWidget { s.SetName(name); return s }
+func (s *SliderWidget) Name(name string) *SliderWidget { s.inter.SetName(name); return s }
+
+// SetName implements Named.
+func (s *SliderWidget) SetName(name string) { s.inter.SetName(name) }
+
+// HasName implements Named.
+func (s *SliderWidget) HasName() bool { return s.inter.HasName() }
+
+// Semantics implements ggui.Semantic.
+func (s *SliderWidget) Semantics() (ggui.Role, string) { return s.inter.Semantics() }
+
+// HitID implements ggui.Identified.
+func (s *SliderWidget) HitID() any { return s.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (s *SliderWidget) Adopt(prev any) {
+	if p, ok := prev.(*SliderWidget); ok {
+		s.inter.Adopt(&p.inter)
+		return
+	}
+	s.inter.Adopt(prev)
+}
 
 // ConsumesKey implements ggui.KeyConsumer: the arrow keys move the value.
 func (s *SliderWidget) ConsumesKey(ev ggui.KeyEvent) bool { return sliderConsumesKey(ev) }
@@ -111,10 +132,13 @@ func (s *SliderWidget) commit() {
 }
 
 // Disabled greys the slider out and ignores the pointer while v is true.
-func (s *SliderWidget) Disabled(v bool) *SliderWidget { s.SetInert(v); return s }
+func (s *SliderWidget) Disabled(v bool) *SliderWidget { s.inter.SetInert(v); return s }
 
 // BindDisabled follows r for Disabled without a rebuild.
-func (s *SliderWidget) BindDisabled(r ggui.Readable[bool]) *SliderWidget { s.BindInert(r); return s }
+func (s *SliderWidget) BindDisabled(r ggui.Readable[bool]) *SliderWidget {
+	s.inter.BindInert(r)
+	return s
+}
 
 // Invalid marks the slider as failing validation: a Destructive fill and thumb
 // border. A Slider inside a Field holding an error is invalid without it.
@@ -135,11 +159,11 @@ func (s *SliderWidget) BindInvalid(r ggui.Readable[bool]) *SliderWidget {
 func (s *SliderWidget) Describe() ggui.SemanticsNode {
 	return ggui.SemanticsNode{
 		Role:     ggui.RoleSlider,
-		Name:     s.SemanticName(),
+		Name:     s.inter.SemanticName(),
 		Min:      min(s.min, s.max),
 		Max:      max(s.min, s.max),
 		Now:      ggui.Untrack(s.value.Get),
-		Disabled: s.IsInert(),
+		Disabled: s.inter.IsInert(),
 		Actions:  ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue | ggui.ActionFocus,
 	}
 }
@@ -147,7 +171,7 @@ func (s *SliderWidget) Describe() ggui.SemanticsNode {
 // Act implements ggui.Actor: an assistive technology steps the value or
 // sets it outright, and each ends with the commit a key press would.
 func (s *SliderWidget) Act(a ggui.Action) bool {
-	if s.IsInert() {
+	if s.inter.IsInert() {
 		return false
 	}
 	step := sliderKeyStep(s.step, s.min, s.max)
@@ -168,9 +192,9 @@ func (s *SliderWidget) Act(a ggui.Action) bool {
 // Layout implements Widget.
 func (s *SliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
-	s.Sync()
-	if s.IsInert() {
-		s.Pressed = false
+	s.inter.Sync()
+	if s.inter.IsInert() {
+		s.inter.Pressed = false
 	}
 	s.theme = theme.Of(env)
 	s.motion = env.Motion(s.theme.MotionFast)
@@ -214,20 +238,20 @@ func (s *SliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := &s.theme
 	s.rect = r
 	g := s.geometry()
-	inert := s.IsInert()
+	inert := s.inter.IsInert()
 	f := s.fraction()
 	// The thumb is taken from a little outside the slider too, as shadcn's
 	// after:-inset-2 has it.
-	s.HitReach(dst, r, g.knobReach(f, t.Space), s, ggui.CursorShapeDefault)
+	s.inter.HitReach(dst, r, g.knobReach(f, t.Space), s, ggui.CursorShapeDefault)
 	invalid := s.invalidProp.Get() || s.fieldInvalid
 	fillCol := pick(invalid, invalidBorder(t), t.Primary)
 	dst.FillRoundRect(g.track(0, 1), g.thick/2, sliderTone(t, t.Muted, inert))
 	dst.FillRoundRect(g.track(0, f), g.thick/2, sliderTone(t, fillCol, inert))
 	// The halo belongs to the thumb, as shadcn's hover:ring-3 does: the
 	// pointer elsewhere on the track leaves it alone.
-	over := s.Hovered && (g.thumbReach(f, t.Space).Contains(s.pointer) || g.knobReach(f, t.Space).Contains(s.pointer))
-	active := !inert && (over || s.Pressed || (s.Focused && s.FocusVisible))
-	g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, &s.theme, s.Anchor(r), sliderHaloSlot, pick(active, 1.0, 0.0), s.motion), invalid)
+	over := s.inter.Hovered && (g.thumbReach(f, t.Space).Contains(s.pointer) || g.knobReach(f, t.Space).Contains(s.pointer))
+	active := !inert && (over || s.inter.Pressed || (s.inter.Focused && s.inter.FocusVisible))
+	g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, &s.theme, s.inter.Anchor(r), sliderHaloSlot, pick(active, 1.0, 0.0), s.motion), invalid)
 }
 
 // sliderHaloSlot eases the halo of a slider's thumb.
@@ -236,8 +260,8 @@ var sliderHaloSlot = ggui.NewSlot[*ggui.Motion]("slider halo")
 // HandleKey implements KeyHandler: the arrow keys nudge the value by one
 // step (1 by default), or a hundredth of the range with Step(0).
 func (s *SliderWidget) HandleKey(ev ggui.KeyEvent) {
-	s.Keyboard(ev, nil)
-	if s.IsInert() || ev.Kind != ggui.KeyPress {
+	s.inter.Keyboard(ev, nil)
+	if s.inter.IsInert() || ev.Kind != ggui.KeyPress {
 		return
 	}
 	step := sliderKeyStep(s.step, s.min, s.max)
@@ -265,17 +289,17 @@ func (s *SliderWidget) HandleKey(ev ggui.KeyEvent) {
 }
 
 // CaptureTouchDrag keeps slider gestures from being taken by a parent scroll.
-func (s *SliderWidget) CaptureTouchDrag() bool { return !s.IsInert() }
+func (s *SliderWidget) CaptureTouchDrag() bool { return !s.inter.IsInert() }
 
 // CaptureDrag implements ggui.DragCapturer: a slider in a row that drags
 // keeps its own drag.
-func (s *SliderWidget) CaptureDrag() bool { return !s.IsInert() }
+func (s *SliderWidget) CaptureDrag() bool { return !s.inter.IsInert() }
 
 // HandlePointer implements PointerHandler: a left press jumps to the
 // pointer and a drag from there follows it, past the ends included.
 func (s *SliderWidget) HandlePointer(ev ggui.PointerEvent) bool {
-	if s.IsInert() {
-		s.Pressed = false
+	if s.inter.IsInert() {
+		s.inter.Pressed = false
 		return false
 	}
 	switch ev.Kind {
@@ -289,17 +313,17 @@ func (s *SliderWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		s.setFromPosition(ev.Pos)
 	case ggui.PointerDrag:
 		s.pointer = ev.Pos
-		if s.Pressed {
+		if s.inter.Pressed {
 			s.setFromPosition(ev.Pos)
 		}
 	case ggui.PointerUp:
 		s.pointer = ev.Pos
-		if s.Pressed {
+		if s.inter.Pressed {
 			s.setFromPosition(ev.Pos)
 			s.commit()
 		}
 	}
-	return s.Pointer(ev, nil)
+	return s.inter.Pointer(ev, nil)
 }
 
 // sliderGeometry keeps pointer mapping, track fill and thumb placement in the

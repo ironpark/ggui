@@ -474,7 +474,7 @@ func (s *SidebarWidget) paintHeading(column sidebarColumn, n *sidebarNode, row g
 	if n.e.collapsible && trails {
 		item := sidebarItem{s, n.index}
 		column.dst.Describe(row, item)
-		if !s.IsInert() && !n.e.disabled {
+		if !s.inter.IsInert() && !n.e.disabled {
 			column.dst.HitPointer(row, item)
 			column.dst.HitCursor(row, ggui.CursorShapePointer)
 			if n.index == s.hover {
@@ -554,7 +554,7 @@ func (s *SidebarWidget) paintItem(dst, face *ggui.Canvas, n *sidebarNode, row gg
 // the row shows and whether n is disabled.
 func (s *SidebarWidget) paintRowSurface(dst *ggui.Canvas, n *sidebarNode, row ggui.Rect) (fg color.Color, disabled bool) {
 	t := &s.theme
-	inert := s.IsInert()
+	inert := s.inter.IsInert()
 	disabled = n.e.disabled || inert
 	item := sidebarItem{s, n.index}
 	dst.Describe(row, item)
@@ -614,7 +614,7 @@ const sidebarRing = 2
 // focus-visible:ring-2 in the sidebar's ring color: a solid line around the
 // row, at once, in place of the soft halo the page's controls have.
 func (s *SidebarWidget) focusRing(dst *ggui.Canvas, row ggui.Rect) {
-	if !s.Focused || !s.FocusVisible || s.IsInert() {
+	if !s.inter.Focused || !s.inter.FocusVisible || s.inter.IsInert() {
 		return
 	}
 	dst.StrokeRoundRect(row.Grow(sidebarRing), s.theme.RadiusSm+sidebarRing, sidebarRing, s.theme.Ring)
@@ -625,7 +625,7 @@ func (s *SidebarWidget) focusRing(dst *ggui.Canvas, row ggui.Rect) {
 // which is painted inside the row's region, the keyboard is on it, or the
 // action itself has the keyboard.
 func (s *SidebarWidget) showsAction(dst *ggui.Canvas, n *sidebarNode, at ggui.Rect) bool {
-	if !n.e.actionOnHover || n.index == s.hover || (n.index == s.active && s.Focused && s.FocusVisible) {
+	if !n.e.actionOnHover || n.index == s.hover || (n.index == s.active && s.inter.Focused && s.inter.FocusVisible) {
 		return true
 	}
 	return dst.FocusWithin(at)
@@ -680,7 +680,7 @@ func (it sidebarItem) Describe() ggui.SemanticsNode {
 		Role:        it.role(),
 		Name:        e.label,
 		Description: e.detail,
-		Disabled:    e.disabled || it.s.IsInert(),
+		Disabled:    e.disabled || it.s.inter.IsInert(),
 		Level:       n.depth + 1,
 		Actions:     ggui.ActionPress | ggui.ActionFocus,
 	}
@@ -709,7 +709,7 @@ func (it sidebarItem) Act(a ggui.Action) bool {
 	case ggui.ActionSelect, ggui.ActionPress:
 		it.s.activate(it.i)
 	case ggui.ActionExpand, ggui.ActionCollapse:
-		if !n.e.collapsible || !it.s.enabled(it.i) || it.s.IsInert() {
+		if !n.e.collapsible || !it.s.enabled(it.i) || it.s.inter.IsInert() {
 			return false
 		}
 		it.s.setOpen(n, a.Kind == ggui.ActionExpand)

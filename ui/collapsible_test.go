@@ -37,7 +37,10 @@ func TestCollapsibleWithTogglesFromItsTrigger(t *testing.T) {
 func TestACollapsiblesHeaderIsNotHoveredOverItsBody(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(true)
-	apply := ui.Button("Apply", nil)
+	applyHovered := false
+	applyTapped := 0
+	apply := widget.Within(ui.Button("Apply", func() { applyTapped++ })).
+		OnHover(func(on bool) { applyHovered = on })
 	c := ui.Collapsible(open, "Filters", apply)
 	p := ggui.NewProbe(widget.Column(c), ggui.Sz(300, 300))
 	defer p.Close()
@@ -51,12 +54,16 @@ func TestACollapsiblesHeaderIsNotHoveredOverItsBody(t *testing.T) {
 		t.Fatal("no button in the body")
 	}
 	p.Move(ggui.Pt(h.Rect.Origin.X+10, h.Rect.Origin.Y+10))
-	if !c.Hovered {
-		t.Fatal("the header is not hovered under the pointer")
+	if p.Cursor() != ggui.CursorShapePointer || applyHovered {
+		t.Fatalf("over header: cursor=%v applyHovered=%v; want pointer and false", p.Cursor(), applyHovered)
 	}
 	p.Move(b.Center())
-	if c.Hovered || !apply.Hovered {
-		t.Fatalf("over the body's button: header hovered %v, button hovered %v; want the button alone", c.Hovered, apply.Hovered)
+	if p.Cursor() != ggui.CursorShapeDefault || !applyHovered {
+		t.Fatalf("over the body's button: cursor=%v button hovered=%v; want default and true", p.Cursor(), applyHovered)
+	}
+	p.Click(b.Center())
+	if applyTapped != 1 || !ggui.Untrack(open.Get) {
+		t.Fatalf("clicking body button: applyTapped=%d open=%v; want 1 and true", applyTapped, ggui.Untrack(open.Get))
 	}
 }
 

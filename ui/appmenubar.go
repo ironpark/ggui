@@ -13,7 +13,7 @@ import (
 //
 //	widget.Column(ui.AppMenubar(app.Menu()), widget.Expanded(content))
 //
-// A submenu opens beside its row, as MenuSub's does.
+// A submenu opens beside its row, as Submenu's does.
 func AppMenubar(menus []ggui.MenuItem) ggui.Widget {
 	if ggui.NativeMenuSupported() || len(menus) == 0 {
 		return widget.EmptyBox()
@@ -31,30 +31,30 @@ type notReader struct{ r ggui.Readable[bool] }
 
 func (n notReader) Get() bool { return !n.r.Get() }
 
-// menuEntries turns entries of the app's menu model into menu widgets.
-func menuEntries(items []ggui.MenuItem) []ggui.Widget {
-	var out []ggui.Widget
+// menuEntries turns entries of the app's menu model into immutable MenuEntry values.
+func menuEntries(items []ggui.MenuItem) []MenuEntry {
+	var out []MenuEntry
 	for _, m := range items {
 		switch {
 		case m.Separator:
 			out = append(out, MenuSeparator())
 		case len(m.Items) > 0:
-			sub := MenuSub(m.Label, menuEntries(m.Items)...)
+			sub := Submenu(m.Label, menuEntries(m.Items)...)
 			if m.Enabled != nil {
-				sub.BindDisabled(notReader{m.Enabled})
+				sub = sub.BindDisabled(notReader{m.Enabled})
 			}
 			out = append(out, sub)
 		default:
 			item := m
 			it := MenuItem(item.Label, func() { ggui.InvokeMenuItem(item) })
 			if item.Chord != "" {
-				it.Shortcut(ggui.MustChord(item.Chord).Label())
+				it = it.Shortcut(ggui.MustChord(item.Chord).Label())
 			}
 			if item.Enabled != nil {
-				it.BindDisabled(notReader{item.Enabled})
+				it = it.BindDisabled(notReader{item.Enabled})
 			}
 			if item.Checked != nil {
-				it.BindChecked(item.Checked)
+				it = it.BindChecked(item.Checked)
 			}
 			out = append(out, it)
 		}

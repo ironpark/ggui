@@ -26,9 +26,9 @@ type RadioWidget[T comparable] struct {
 func Radio[T comparable](selected ggui.Binding[T], value T, label string) *RadioWidget[T] {
 	property.Require(selected, "Radio")
 	r := &RadioWidget[T]{selected: selected, value: value}
-	r.Role = ggui.RoleRadio
-	r.SetName(label)
-	r.AutoKey()
+	r.inter.Role = ggui.RoleRadio
+	r.inter.SetName(label)
+	r.inter.AutoKey()
 	if label != "" {
 		r.label = widget.Text(label)
 	}
@@ -40,11 +40,11 @@ func Radio[T comparable](selected ggui.Binding[T], value T, label string) *Radio
 func (r *RadioWidget[T]) OnChange(fn func(T)) *RadioWidget[T] { r.onChange = fn; return r }
 
 // Disabled greys the option out and ignores the pointer while v is true.
-func (r *RadioWidget[T]) Disabled(v bool) *RadioWidget[T] { r.SetInert(v); return r }
+func (r *RadioWidget[T]) Disabled(v bool) *RadioWidget[T] { r.inter.SetInert(v); return r }
 
 // BindDisabled follows r for Disabled without a rebuild.
 func (r *RadioWidget[T]) BindDisabled(when ggui.Readable[bool]) *RadioWidget[T] {
-	r.BindInert(when)
+	r.inter.BindInert(when)
 	return r
 }
 
@@ -65,10 +65,10 @@ func (r *RadioWidget[T]) Describe() ggui.SemanticsNode {
 	on := ggui.Untrack(r.selected.Get) == r.value
 	return ggui.SemanticsNode{
 		Role:     ggui.RoleRadio,
-		Name:     r.SemanticName(),
+		Name:     r.inter.SemanticName(),
 		Checked:  ggui.Tri(on),
 		Selected: on,
-		Disabled: r.IsInert(),
+		Disabled: r.inter.IsInert(),
 		Actions:  ggui.ActionPress | ggui.ActionSelect | ggui.ActionFocus,
 	}
 }
@@ -76,7 +76,7 @@ func (r *RadioWidget[T]) Describe() ggui.SemanticsNode {
 // Act implements ggui.Actor: assistive technology can select the option through
 // ActionSelect in addition to ActionPress.
 func (r *RadioWidget[T]) Act(act ggui.Action) bool {
-	if act.Kind == ggui.ActionSelect && !r.IsInert() {
+	if act.Kind == ggui.ActionSelect && !r.inter.IsInert() {
 		r.onTap()
 		return true
 	}
@@ -106,7 +106,7 @@ func (r *RadioWidget[T]) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	if on {
 		border, fill = t.Primary, t.Primary
 	}
-	if r.IsInert() {
+	if r.inter.IsInert() {
 		border, fill, dot = t.Disabled(border), t.Disabled(fill), t.Disabled(dot)
 	}
 	// The border is stroked over the fill rather than filled under it, so
@@ -137,7 +137,7 @@ func (r *RadioWidget[T]) ConsumesKey(ev ggui.KeyEvent) bool {
 // and in a Radios the arrows move to the option before or after it.
 func (r *RadioWidget[T]) HandleKey(ev ggui.KeyEvent) {
 	r.toggle.HandleKey(ev)
-	if r.group != nil && !r.IsInert() && r.ConsumesKey(ev) && !ggui.Activates(ev) {
+	if r.group != nil && !r.inter.IsInert() && r.ConsumesKey(ev) && !ggui.Activates(ev) {
 		r.group.move(r, controlkit.DirectionalKey(ev, r.env.Direction() == ggui.DirRTL))
 	}
 }

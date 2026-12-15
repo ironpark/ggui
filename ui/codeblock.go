@@ -36,7 +36,7 @@ const codeCopiedFor = 2 * time.Second
 // top end corner and shows while the pointer or focus is in the block. Build
 // one with CodeBlock.
 type CodeBlockWidget struct {
-	ggui.Interactive
+	inter                    ggui.Interactive
 	wrap                     bool
 	rtl                      bool
 	viewportW                float64
@@ -81,8 +81,8 @@ type CodeBlockWidget struct {
 // string, without the optional line numbers, to the current window's clipboard.
 func CodeBlock(code string) *CodeBlockWidget {
 	c := &CodeBlockWidget{copyButton: true, height: 320, startLine: 1}
-	c.Role = ggui.RoleGroup
-	c.AutoKey()
+	c.inter.Role = ggui.RoleGroup
+	c.inter.AutoKey()
 	c.code.Set(code)
 	c.text = widget.RichText().Selectable()
 	c.title = widget.Text("").NoWrap().Ellipsis()
@@ -100,7 +100,25 @@ func CodeBlock(code string) *CodeBlockWidget {
 func CodeBlockOf(code ggui.Readable[string]) *CodeBlockWidget { return CodeBlock("").BindCode(code) }
 
 // Key gives the focusable viewport a stable identity across rebuilds.
-func (c *CodeBlockWidget) Key(key any) *CodeBlockWidget { c.SetKey(key); return c }
+func (c *CodeBlockWidget) Key(key any) *CodeBlockWidget { c.inter.SetKey(key); return c }
+
+// HitID implements ggui.Identified.
+func (c *CodeBlockWidget) HitID() any { return c.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (c *CodeBlockWidget) Adopt(prev any) {
+	if p, ok := prev.(*CodeBlockWidget); ok {
+		c.inter.Adopt(&p.inter)
+		return
+	}
+	c.inter.Adopt(prev)
+}
+
+// SetName implements Named.
+func (c *CodeBlockWidget) SetName(s string) { c.inter.SetName(s) }
+
+// HasName implements Named.
+func (c *CodeBlockWidget) HasName() bool { return c.inter.HasName() }
 
 // Wrap wraps long source lines to the viewport width. Gutter numbers and diff
 // markers remain aligned to the first visual row of each logical source line.
@@ -234,11 +252,11 @@ func (c *CodeBlockWidget) caption() string {
 // viewportName is what the focusable viewport is called: its name, or the
 // Strings' CodeContent.
 func (c *CodeBlockWidget) viewportName() string {
-	return pick(c.SemanticName() != "", c.SemanticName(), c.words.orDefault().CodeContent)
+	return pick(c.inter.SemanticName() != "", c.inter.SemanticName(), c.words.orDefault().CodeContent)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (c *CodeBlockWidget) Semantics() (ggui.Role, string) { return c.Role, c.viewportName() }
+func (c *CodeBlockWidget) Semantics() (ggui.Role, string) { return c.inter.Role, c.viewportName() }
 
 // ink is the color of the code and the title.
 func (c *CodeBlockWidget) ink() color.Color {
@@ -339,7 +357,7 @@ func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// The floating action shows while the pointer or focus is in the block.
 	shown := 1.0
 	if c.copyButton && !c.hasHeader {
-		shown = controlkit.Ease(dst, &c.theme, c.Anchor(r), codeActionsSlot, pick(dst.PointerIn(r) || dst.FocusWithin(r), 1.0, 0.0), c.motion)
+		shown = controlkit.Ease(dst, &c.theme, c.inter.Anchor(r), codeActionsSlot, pick(dst.PointerIn(r) || dst.FocusWithin(r), 1.0, 0.0), c.motion)
 	}
 	border := t.InputBorder
 	if c.destructive {
@@ -356,7 +374,7 @@ func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleStatus, Name: c.words.orDefault().CodeCopied})
 		}
 		viewport := ggui.Rct(r.Origin.Add(ggui.Pt(0, c.headerH)), ggui.Sz(r.Size.W, c.bodySize.H))
-		c.Hit(dst, viewport, c, ggui.CursorShapeDefault)
+		c.inter.Hit(dst, viewport, c, ggui.CursorShapeDefault)
 		// shadcn's scroll-fade-x, and scroll-fade-y for wrapped code: the
 		// code fades out toward an end there is more beyond, by as much as
 		// there is, as a mask over whatever the block stands on.
@@ -374,7 +392,7 @@ func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			c.paintCopy(dst, r, line, shown)
 		}
 	})
-	focused := c.Focused && c.FocusVisible && !c.IsInert()
+	focused := c.inter.Focused && c.inter.FocusVisible && !c.inter.IsInert()
 	outer.StrokeRoundRect(r, t.Radius, t.BorderWidth, pick(focused && !c.destructive, t.Ring, border))
 	if focused {
 		controlkit.FieldHalo(outer, t, r, t.Radius, pick(c.destructive, destructiveRing(t), t.Ring))
@@ -413,7 +431,7 @@ func (c *CodeBlockWidget) paintCopy(dst *ggui.Canvas, r ggui.Rect, line, shown f
 	at := ggui.Rct(r.Origin.Add(ggui.Pt(c.side(r, r.Size.W-inset-c.copySize.W, c.copySize.W), inset)), c.copySize)
 	if shown <= 0 {
 		// Out of sight it still takes Tab and a click, which bring it back.
-		c.copy.Hit(dst, at, c.copy, ggui.CursorShapeDefault)
+		c.copy.inter.Hit(dst, at, c.copy, ggui.CursorShapeDefault)
 		return
 	}
 	float := func(dst *ggui.Canvas) {
@@ -455,12 +473,12 @@ func (c *CodeBlockWidget) Describe() ggui.SemanticsNode {
 
 // HandlePointer focuses empty space in the code viewport; the selectable text
 // and scrollbars paint above it and keep their own pointer behavior.
-func (c *CodeBlockWidget) HandlePointer(ev ggui.PointerEvent) bool { return c.Pointer(ev, nil) }
+func (c *CodeBlockWidget) HandlePointer(ev ggui.PointerEvent) bool { return c.inter.Pointer(ev, nil) }
 
 // HandleKey scrolls the viewport. Copy and select-all use the RichText selection;
 // Shift-arrow keeps selecting text.
 func (c *CodeBlockWidget) HandleKey(ev ggui.KeyEvent) {
-	c.Keyboard(ev, nil)
+	c.inter.Keyboard(ev, nil)
 	if ev.Kind != ggui.KeyPress || ev.Mods.Shift {
 		c.text.HandleKey(ev)
 		return
@@ -505,7 +523,7 @@ func (g *codeCopyGlyph) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	c := g.owner
 	// In a header the action is muted until the pointer or focus is on it.
 	ink := c.ink()
-	if c.hasHeader && !c.destructive && !c.copy.Hovered && !c.copy.Focused {
+	if c.hasHeader && !c.destructive && !c.copy.inter.Hovered && !c.copy.inter.Focused {
 		ink = c.theme.MutedFg
 	}
 	PaintIcon(dst, g.env, pick(c.copied, icons.Check, icons.Copy), r, ink, 0)

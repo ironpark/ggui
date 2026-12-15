@@ -231,7 +231,7 @@ func TestItemWithAnActionIsALinkAndOneWithoutTakesNoInput(t *testing.T) {
 	p.Frame()
 	p.Move(center(a.at))
 	p.Frame()
-	if p.Cursor() == ggui.CursorShapePointer || plain.Hovered {
+	if p.Cursor() == ggui.CursorShapePointer || plain.inter.Hovered {
 		t.Fatal("an item with no action took the pointer")
 	}
 	if _, ok := p.FindRole(ggui.RoleLink, "Backups"); ok {
@@ -260,7 +260,7 @@ func TestItemWithAnActionIsALinkAndOneWithoutTakesNoInput(t *testing.T) {
 	}
 	p.Type(ggui.Mods{}, ggui.KeyTab)
 	p.Frame()
-	if !link.Focused || !link.FocusVisible {
+	if !link.inter.Focused || !link.inter.FocusVisible {
 		t.Fatal("Tab did not bring the focus to the row")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
@@ -277,9 +277,11 @@ func TestMenuLabelInAMenubarIsTheSizeOfARow(t *testing.T) {
 	th := theme.Default()
 	env := th.Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(400, 400))
-	inMenu, inBar := MenuLabel("Appearance"), MenuLabel("Appearance")
-	Menu("View", inMenu, MenuItem("Zoom", nil))
-	Menubar(Menu("View", inBar, MenuItem("Zoom", nil)))
+	m1 := Menu("View", MenuLabel("Appearance"), MenuItem("Zoom", nil))
+	m2 := Menu("View", MenuLabel("Appearance"), MenuItem("Zoom", nil))
+	Menubar(m2)
+	inMenu := m1.body.content.(*menuColumn).entries[0]
+	inBar := m2.body.content.(*menuColumn).entries[0]
 	small, large := inMenu.Layout(c, env), inBar.Layout(c, env)
 	rows := th.ItemPad.Top + th.ItemPad.Bottom
 	body := widget.Text("Appearance").Style(th.Text).Layout(c, env).H

@@ -79,7 +79,7 @@ func TestContextMenuPointerKeyboardAndAccessibility(t *testing.T) {
 
 func TestContextMenuNoEnabledActions(t *testing.T) {
 	t.Parallel()
-	for _, entries := range [][]ggui.Widget{nil, {ui.MenuItem("Disabled", func() { t.Fatal("disabled action ran") }).Disabled(true)}} {
+	for _, entries := range [][]ui.MenuEntry{nil, {ui.MenuItem("Disabled", func() { t.Fatal("disabled action ran") }).Disabled(true)}} {
 		menu := ui.ContextMenu(widget.Text("Target"), entries...).Name("Actions")
 		p := ggui.NewProbe(menu, ggui.Sz(300, 200))
 		act(t, p, ggui.RoleMenu, "Actions", ggui.Action{Kind: ggui.ActionExpand})
@@ -125,9 +125,9 @@ func TestContextMenuFuncMakesEntriesAsItOpens(t *testing.T) {
 	var menu *ui.ContextMenuWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		_ = version.Get()
-		menu = ui.ContextMenuFunc(widget.EmptyBox().Size(300, 200), func() []ggui.Widget {
+		menu = ui.ContextMenuFunc(widget.EmptyBox().Size(300, 200), func() []ui.MenuEntry {
 			made++
-			return []ggui.Widget{
+			return []ui.MenuEntry{
 				ui.MenuItem("Copy", func() { picked = "copy" }), ui.MenuSeparator(),
 				ui.MenuItem("Delete", func() { picked = "delete" }),
 			}

@@ -45,8 +45,8 @@ type otpGroup struct{ rect ggui.Rect }
 // InputOTPWidget presents one editor as individually focused character slots.
 // It retains native IME, clipboard, undo, selection and accessibility editing.
 type InputOTPWidget struct {
-	props property.Owner
-	ggui.Interactive
+	props                property.Owner
+	inter                ggui.Interactive
 	input                *widget.TextInputWidget
 	maxLength            int
 	parts                []InputOTPPart
@@ -83,8 +83,8 @@ type InputOTPWidget struct {
 func InputOTP(value ggui.Binding[string], maxLength int, parts ...InputOTPPart) *InputOTPWidget {
 	property.Require(value, "InputOTP")
 	o := &InputOTPWidget{maxLength: max(1, maxLength), parts: append([]InputOTPPart(nil), parts...), lastText: "\x00"}
-	o.Role = ggui.RoleTextField
-	o.AutoKey()
+	o.inter.Role = ggui.RoleTextField
+	o.inter.AutoKey()
 	o.accept = func(r rune) bool { return r >= '0' && r <= '9' }
 	o.input = widget.TextInput(value).Filter(o.normalize).OnChange(func(s string) {
 		o.blink = ggui.Now()
@@ -135,10 +135,12 @@ func (o *InputOTPWidget) Groups(counts ...int) *InputOTPWidget {
 	return o
 }
 func (o *InputOTPWidget) Name(s string) *InputOTPWidget   { o.SetName(s); return o }
-func (o *InputOTPWidget) SetName(s string)                { o.Interactive.SetName(s); o.input.Name(s) }
-func (o *InputOTPWidget) Disabled(v bool) *InputOTPWidget { o.SetInert(v); return o }
+func (o *InputOTPWidget) SetName(s string)                { o.inter.SetName(s); o.input.Name(s) }
+func (o *InputOTPWidget) HasName() bool                   { return o.inter.HasName() }
+func (o *InputOTPWidget) HitID() any                      { return o.inter.HitID() }
+func (o *InputOTPWidget) Disabled(v bool) *InputOTPWidget { o.inter.SetInert(v); return o }
 func (o *InputOTPWidget) BindDisabled(r ggui.Readable[bool]) *InputOTPWidget {
-	o.BindInert(r)
+	o.inter.BindInert(r)
 	return o
 }
 func (o *InputOTPWidget) Invalid(v bool) *InputOTPWidget {
@@ -204,10 +206,10 @@ func (o *InputOTPWidget) Accept(fn func(rune) bool) *InputOTPWidget { o.accept =
 func (o *InputOTPWidget) Input() *widget.TextInputWidget { return o.input }
 func (o *InputOTPWidget) Layout(c ggui.Constraints, e ggui.Env) ggui.Size {
 	defer o.props.Layout().EndLayout()
-	o.Sync()
+	o.inter.Sync()
 	o.env, o.theme, o.reduced = e, theme.Of(e), e.ReducedMotion()
 	inherited := e.Inert()
-	o.disabled = o.IsInert() || inherited
+	o.disabled = o.inter.IsInert() || inherited
 	if o.invalidWhen != nil {
 		o.invalid = o.invalidWhen.Get()
 	}
@@ -218,7 +220,7 @@ func (o *InputOTPWidget) Layout(c ggui.Constraints, e ggui.Env) ggui.Size {
 	// the tokens a text field and an icon take theirs from.
 	o.slot = pick(o.slotSize > 0, o.slotSize, 20+t.FieldPad.Top+t.FieldPad.Bottom)
 	o.gap, o.sepWidth = t.Space, t.IconSize
-	if owner := ownerOf(&o.Interactive, o); len(o.anchors) != o.maxLength || owner != o.anchorOwner {
+	if owner := ownerOf(&o.inter, o); len(o.anchors) != o.maxLength || owner != o.anchorOwner {
 		o.anchors, o.anchorOwner = make([]ggui.Anchor, o.maxLength), owner
 		for i := range o.anchors {
 			o.anchors[i] = ggui.Anchor{ID: childKey{owner, i}}
@@ -309,7 +311,7 @@ func (o *InputOTPWidget) arrangeGroup(part InputOTPGroupSpec, x float64, seen []
 	return x
 }
 func (o *InputOTPWidget) Semantics() (ggui.Role, string) {
-	return ggui.RoleTextField, pick(o.SemanticName() != "", o.SemanticName(), stringsOf(o.env).OneTimePassword)
+	return ggui.RoleTextField, pick(o.inter.SemanticName() != "", o.inter.SemanticName(), stringsOf(o.env).OneTimePassword)
 }
 func (o *InputOTPWidget) Describe() ggui.SemanticsNode {
 	n := o.input.Describe()
@@ -325,7 +327,7 @@ func (o *InputOTPWidget) Describe() ggui.SemanticsNode {
 }
 func (o *InputOTPWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
 	o.rect = r
-	o.Sync()
+	o.inter.Sync()
 	if o.invalidWhen != nil {
 		o.invalid = o.invalidWhen.Get()
 	}
@@ -387,7 +389,7 @@ type slotInk struct {
 func (o *InputOTPWidget) ink(d *ggui.Canvas, r ggui.Rect) slotInk {
 	t := &o.theme
 	// The border and the halo of an invalid code ease in and out together.
-	invalid := controlkit.Ease(d, &o.theme, o.Anchor(r), fieldInvalidSlot, pick(o.invalid, 1.0, 0.0), o.motion)
+	invalid := controlkit.Ease(d, &o.theme, o.inter.Anchor(r), fieldInvalidSlot, pick(o.invalid, 1.0, 0.0), o.motion)
 	ink := slotInk{fg: t.Fg, border: mix(t.InputBorder, t.Destructive, invalid), fill: t.Input, invalid: invalid}
 	if o.disabled {
 		ink.fg, ink.border, ink.fill = t.Disabled(ink.fg), t.Disabled(ink.border), t.Disabled(ink.fill)
@@ -549,15 +551,15 @@ func (o *InputOTPWidget) HandlePointer(e ggui.PointerEvent) bool {
 		o.input.Select(o.byteAt(i), o.byteAt(i+1))
 		o.blink = ggui.Now()
 	case ggui.PointerDrag:
-		if o.Pressed {
+		if o.inter.Pressed {
 			i := o.slotAt(e.Pos)
 			o.input.Select(o.byteAt(min(i, o.dragAnchor)), o.byteAt(max(i, o.dragAnchor)+1))
 		}
 	}
-	return o.Pointer(e, nil)
+	return o.inter.Pointer(e, nil)
 }
 func (o *InputOTPWidget) HandleKey(e ggui.KeyEvent) {
-	o.Keyboard(e, nil)
+	o.inter.Keyboard(e, nil)
 	if o.rtl && e.Kind == ggui.KeyPress {
 		if e.Key == ggui.KeyArrowLeft {
 			e.Key = ggui.KeyArrowRight
@@ -586,12 +588,15 @@ func (o *InputOTPWidget) CaptureTouchDrag() bool           { return !o.disabled 
 func (o *InputOTPWidget) CaptureDrag() bool      { return !o.disabled }
 func (o *InputOTPWidget) Act(a ggui.Action) bool { return o.input.Act(a) }
 func (o *InputOTPWidget) Adopt(prev any) {
-	o.Interactive.Adopt(prev)
-	if p, ok := prev.(*InputOTPWidget); ok {
-		o.input.Adopt(p.input)
-		o.dragAnchor = p.dragAnchor
-		o.blink, o.winBlurred = p.blink, p.winBlurred
+	p, ok := prev.(*InputOTPWidget)
+	if !ok {
+		o.inter.Adopt(prev)
+		return
 	}
+	o.inter.Adopt(&p.inter)
+	o.input.Adopt(p.input)
+	o.dragAnchor = p.dragAnchor
+	o.blink, o.winBlurred = p.blink, p.winBlurred
 }
 
 // slotBorderSpec is a line of width and color around one InputOTP slot in
@@ -620,7 +625,7 @@ func otpSlotBorder(d *ggui.Canvas, b slotBorderSpec) {
 
 // BindName follows the accessible name on the same targets as Name.
 func (o *InputOTPWidget) BindName(r ggui.Readable[string]) *InputOTPWidget {
-	o.Interactive.BindName(r)
+	o.inter.BindName(r)
 	o.input.BindName(r)
 	return o
 }

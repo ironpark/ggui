@@ -143,7 +143,7 @@ func (w *GroupTextInputWidget) Semantics() (ggui.Role, string)      { return w.i
 func (w *GroupTextInputWidget) Focused() bool                       { return w.input.Focused() }
 func (w *GroupTextInputWidget) IsDisabled() bool                    { return w.input.IsDisabled() }
 func (w *GroupTextInputWidget) HitID() any                          { return w.input.HitID() }
-func (w *GroupTextInputWidget) SetKey(k any)                        { w.input.Key(k) }
+func (w *GroupTextInputWidget) setKey(k any)                        { w.input.Key(k) }
 func (w *GroupTextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	return w.input.HandlePointer(ev)
 }
@@ -313,6 +313,17 @@ func (g *InputGroupWidget) Semantics() (ggui.Role, string) {
 	return g.inter.Semantics()
 }
 
+// Describe implements ggui.Describer.
+func (g *InputGroupWidget) Describe() ggui.SemanticsNode {
+	role, name := g.Semantics()
+	return ggui.SemanticsNode{
+		Role:     role,
+		Name:     name,
+		Disabled: g.effectiveDisabled || g.inter.IsInert(),
+		Actions:  ggui.ActionPress | ggui.ActionFocus,
+	}
+}
+
 // Disabled greys the group out and disables its editor. Addon controls remain
 // independent. The editor's own Disabled and BindDisabled settings are preserved.
 func (g *InputGroupWidget) Disabled(v bool) *InputGroupWidget { g.inter.SetInert(v); return g }
@@ -339,7 +350,7 @@ func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// group's.
 	if in, ok := g.input.(keyed); ok {
 		if id := g.HitID(); id != nil && (g.keyChild || in.HitID() == nil) {
-			in.SetKey(childKey{id, nil})
+			in.setKey(childKey{id, nil})
 			g.keyChild = true
 		}
 	}

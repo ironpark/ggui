@@ -14,7 +14,7 @@ import (
 // toggle is the shared body of Checkbox, Radio and Switch: a glyph, an
 // optional label, hover and tap.
 type toggle struct {
-	ggui.Interactive
+	inter ggui.Interactive
 	label *widget.TextWidget
 	onTap func()
 
@@ -39,7 +39,7 @@ func (g *toggle) invalid() bool { return g.invalidProp.Get() || g.fieldInvalid }
 // invalidAmount is how far the control is into the invalid state, from 0
 // to 1, eased over the control's motion: what its border and halo follow.
 func (g *toggle) invalidAmount(dst *ggui.Canvas, box ggui.Rect) float64 {
-	return controlkit.Ease(dst, &g.theme, g.Anchor(box), toggleInvalidSlot, pick(g.invalid(), 1.0, 0.0), g.motion)
+	return controlkit.Ease(dst, &g.theme, g.inter.Anchor(box), toggleInvalidSlot, pick(g.invalid(), 1.0, 0.0), g.motion)
 }
 
 // stateRing draws what surrounds the glyph in box, over it: the destructive
@@ -47,20 +47,20 @@ func (g *toggle) invalidAmount(dst *ggui.Canvas, box ggui.Rect) float64 {
 // focus ring, which is destructive too while invalid.
 func (g *toggle) stateRing(dst *ggui.Canvas, box ggui.Rect, radius, invalid float64) {
 	t := &g.theme
-	if invalid > 0 && !g.IsInert() {
+	if invalid > 0 && !g.inter.IsInert() {
 		controlkit.HaloStroke(dst, box, radius, fade(t.Halo(destructiveRing(t)), invalid))
 	}
 	// In a FieldCard the ring is the card's, and the glyph keeps its
 	// border: shadcn's group-has-[:focus-visible]/field-label:ring-0.
 	if !g.inCard {
-		FocusRing(dst, &g.Interactive, Ring{Theme: t, Rect: box, Radius: radius, Color: fieldRing(t, g.invalid()), Motion: g.motion})
+		FocusRing(dst, &g.inter, Ring{Theme: t, Rect: box, Radius: radius, Color: fieldRing(t, g.invalid()), Motion: g.motion})
 	}
 }
 
 // layout takes the glyph size because each embedder sizes its own: a
 // checkbox and a radio are square control glyphs, a switch is a track.
 func (g *toggle) layout(c ggui.Constraints, env ggui.Env, glyph ggui.Size) ggui.Size {
-	g.Sync()
+	g.inter.Sync()
 	g.theme = theme.Of(env)
 	g.env = env
 	g.motion = env.Motion(g.theme.MotionFast)
@@ -73,7 +73,7 @@ func (g *toggle) layout(c ggui.Constraints, env ggui.Env, glyph ggui.Size) ggui.
 		// everything in shadcn's does.
 		var col color.Color
 		switch {
-		case g.IsInert():
+		case g.inter.IsInert():
 			col = g.theme.Disabled(g.theme.Fg)
 		case g.fieldInvalid:
 			col = g.theme.Destructive
@@ -92,7 +92,7 @@ func (g *toggle) layout(c ggui.Constraints, env ggui.Env, glyph ggui.Size) ggui.
 // has it: 12px to either side and 8px above and below.
 func (g *toggle) paint(dst *ggui.Canvas, r ggui.Rect, handler ggui.Control) ggui.Rect {
 	glyph := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+(r.Size.H-g.glyph.H)/2), g.glyph), r, g.env.Direction() == ggui.DirRTL)
-	g.HitReach(dst, r, outset(glyph, 1.5*g.theme.Space, g.theme.Space), handler, ggui.CursorShapeDefault)
+	g.inter.HitReach(dst, r, outset(glyph, 1.5*g.theme.Space, g.theme.Space), handler, ggui.CursorShapeDefault)
 	if g.label != nil {
 		at := ggui.Pt(r.Origin.X+g.glyph.W+g.theme.ControlGap, r.Origin.Y+(r.Size.H-g.labelSize.H)/2)
 		dst.Paint(g.label, mirrorHorizontal(ggui.Rct(at, g.labelSize), r, g.env.Direction() == ggui.DirRTL))
@@ -105,8 +105,34 @@ func outset(r ggui.Rect, x, y float64) ggui.Rect {
 	return ggui.Rct(ggui.Pt(r.Origin.X-x, r.Origin.Y-y), ggui.Sz(r.Size.W+2*x, r.Size.H+2*y))
 }
 
+func (g *toggle) toggleInter() *ggui.Interactive { return &g.inter }
+
+// HitID implements ggui.Identified.
+func (g *toggle) HitID() any { return g.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (g *toggle) Adopt(prev any) {
+	if p, ok := prev.(interface{ toggleInter() *ggui.Interactive }); ok {
+		g.inter.Adopt(p.toggleInter())
+		return
+	}
+	g.inter.Adopt(prev)
+}
+
+// Semantics implements ggui.Semantic.
+func (g *toggle) Semantics() (ggui.Role, string) { return g.inter.Semantics() }
+
+// SetName implements Named.
+func (g *toggle) SetName(name string) { g.inter.SetName(name) }
+
+// HasName implements Named.
+func (g *toggle) HasName() bool { return g.inter.HasName() }
+
+// ConsumesKey implements ggui.KeyConsumer.
+func (g *toggle) ConsumesKey(ev ggui.KeyEvent) bool { return g.inter.ConsumesKey(ev) }
+
 // HandleKey implements KeyHandler: Space or Enter toggles.
-func (g *toggle) HandleKey(ev ggui.KeyEvent) { g.Keyboard(ev, g.onTap) }
+func (g *toggle) HandleKey(ev ggui.KeyEvent) { g.inter.Keyboard(ev, g.onTap) }
 
 // HandlePointer implements PointerHandler.
-func (g *toggle) HandlePointer(ev ggui.PointerEvent) bool { return g.Pointer(ev, g.onTap) }
+func (g *toggle) HandlePointer(ev ggui.PointerEvent) bool { return g.inter.Pointer(ev, g.onTap) }

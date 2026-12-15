@@ -203,31 +203,31 @@ func (e SidebarEntry) OnTap(fn func()) SidebarEntry { e.onTap = fn; return e }
 // down to a rail of icons whose items show a Tooltip. Rail, SidebarTrigger
 // and Shortcut toggle it.
 type SidebarWidget struct {
-	props            property.Owner
-	ggui.Interactive // hover holds the item under the pointer instead
-	selected         ggui.Binding[string]
-	parts            [3][]SidebarEntry // header items, the groups, footer items
-	lists            [3]*sidebarList
-	rows             []*sidebarNode // every entry given, in the order the arrow keys walk
-	scroll           *widget.ScrollWidget
-	onChange         func(string)
-	header, footer   ggui.Widget
-	width            float64
-	collapsed        property.Value[bool]
-	collapsedBind    ggui.Binding[bool] // what Toggle writes, when BindCollapsed was given one
-	toggled          bool               // Toggle moved the sidebar's own state
-	configured       bool               // what Collapsed last said, which Toggle leaves alone
-	mode             SidebarCollapse
-	variant          SidebarVariant
-	side             SidebarSide
-	rail             bool
-	chord            ggui.Chord
-	chorded          bool
-	active           int
-	hover            int
-	railHover        bool
-	pageFg           color.Color // the page's text color, which the palette here replaces
-	reveal           bool        // the highlight moved by key: bring it into view
+	props          property.Owner
+	inter          ggui.Interactive // hover holds the item under the pointer instead
+	selected       ggui.Binding[string]
+	parts          [3][]SidebarEntry // header items, the groups, footer items
+	lists          [3]*sidebarList
+	rows           []*sidebarNode // every entry given, in the order the arrow keys walk
+	scroll         *widget.ScrollWidget
+	onChange       func(string)
+	header, footer ggui.Widget
+	width          float64
+	collapsed      property.Value[bool]
+	collapsedBind  ggui.Binding[bool] // what Toggle writes, when BindCollapsed was given one
+	toggled        bool               // Toggle moved the sidebar's own state
+	configured     bool               // what Collapsed last said, which Toggle leaves alone
+	mode           SidebarCollapse
+	variant        SidebarVariant
+	side           SidebarSide
+	rail           bool
+	chord          ggui.Chord
+	chorded        bool
+	active         int
+	hover          int
+	railHover      bool
+	pageFg         color.Color // the page's text color, which the palette here replaces
+	reveal         bool        // the highlight moved by key: bring it into view
 
 	theme                  theme.Theme
 	env                    ggui.Env
@@ -283,15 +283,15 @@ type sidebarState struct {
 func Sidebar(selected ggui.Binding[string], entries ...SidebarEntry) *SidebarWidget {
 	property.Require(selected, "Sidebar")
 	s := &SidebarWidget{selected: selected, width: 256, active: -1, hover: -1, cur: -1, laidCur: -1, token: new(byte)}
-	s.Role = ggui.RoleTabs
-	s.AutoKey()
-	if id := s.HitID(); id != nil {
+	s.inter.Role = ggui.RoleTabs
+	s.inter.AutoKey()
+	if id := s.inter.HitID(); id != nil {
 		s.rem = ggui.Remember(sidebarMemoKey{id: id}, func() *sidebarState { return &sidebarState{} })
 	} else {
 		// Outside any keyed builder owner, keep distinct Sidebar instances
 		// isolated so swapping unrelated sidebars in the same Rect never
 		// transfers hover, focus, or fold state.
-		s.Interactive.SetKey(s)
+		s.inter.SetKey(s)
 	}
 	for i := range s.lists {
 		s.lists[i] = &sidebarList{s: s}
@@ -303,7 +303,7 @@ func Sidebar(selected ggui.Binding[string], entries ...SidebarEntry) *SidebarWid
 }
 
 func (s *SidebarWidget) setKey(k any) {
-	s.Interactive.SetKey(k)
+	s.inter.SetKey(k)
 	if k != nil && comparableKey(k) {
 		s.rem = ggui.Remember(sidebarMemoKey{id: k}, func() *sidebarState { return &sidebarState{} })
 	} else {
@@ -369,7 +369,16 @@ func (s *SidebarWidget) Width(w float64) *SidebarWidget {
 }
 
 // Name sets the accessible name of the column.
-func (s *SidebarWidget) Name(name string) *SidebarWidget { s.SetName(name); return s }
+func (s *SidebarWidget) Name(name string) *SidebarWidget { s.inter.SetName(name); return s }
+
+// SetName implements Named.
+func (s *SidebarWidget) SetName(name string) { s.inter.SetName(name) }
+
+// HasName implements Named.
+func (s *SidebarWidget) HasName() bool { return s.inter.HasName() }
+
+// HitID implements ggui.Identified.
+func (s *SidebarWidget) HitID() any { return s.inter.HitID() }
 
 // Header places a widget above the items: a product name, a search box. It
 // stays in place while the groups scroll, and an icon rail, which has no
@@ -505,7 +514,7 @@ func (s *SidebarWidget) Toggle() {
 }
 
 // Disabled greys the column out and ignores input while v is true.
-func (s *SidebarWidget) Disabled(v bool) *SidebarWidget { s.SetInert(v); return s }
+func (s *SidebarWidget) Disabled(v bool) *SidebarWidget { s.inter.SetInert(v); return s }
 
 // OnChange fires with the key after the user went to another destination.
 func (s *SidebarWidget) OnChange(fn func(string)) *SidebarWidget { s.onChange = fn; return s }
@@ -541,7 +550,7 @@ func (s *SidebarWidget) enabled(i int) bool {
 // activate does what choosing row i does: folds a collapsible row, runs an
 // OnTap, or goes to the destination.
 func (s *SidebarWidget) activate(i int) {
-	if i < 0 || i >= len(s.rows) || !s.enabled(i) || s.IsInert() {
+	if i < 0 || i >= len(s.rows) || !s.enabled(i) || s.inter.IsInert() {
 		return
 	}
 	s.active = i
@@ -602,7 +611,7 @@ func (s *SidebarWidget) chrome(t *theme.Theme) float64 {
 // Layout implements ggui.Widget.
 func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
-	s.Sync()
+	s.inter.Sync()
 	// Children see the sidebar palette in place of the page's, so a button
 	// or badge inside an item paints against the sidebar surface, and the
 	// tokens that follow these follow them here too.
@@ -680,7 +689,7 @@ var sidebarStateSlot = ggui.NewSlot[*sidebarState]("sidebar state")
 // destination each, which the hit regions alone could not say.
 func (s *SidebarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	defer func() { s.adoptedThisFrame = false }()
-	if s.chorded && !s.IsInert() && s.mode != SidebarCollapseNone {
+	if s.chorded && !s.inter.IsInert() && s.mode != SidebarCollapseNone {
 		dst.Shortcut(s.chord, s.Toggle)
 	}
 	if id := s.HitID(); id != nil && dst != nil {
@@ -718,7 +727,7 @@ func (s *SidebarWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	panel := s.paintSurface(dst, outer)
 	dst = dst.Clip(panel)
-	if !s.IsInert() && s.active >= 0 {
+	if !s.inter.IsInert() && s.active >= 0 {
 		dst.HitKey(panel, s)
 	}
 	// Layout is skipped on a still frame, so the current destination is
@@ -810,7 +819,7 @@ func (s *SidebarWidget) folding(dst *ggui.Canvas, r ggui.Rect) *ggui.Canvas {
 // Space and Enter go where it is, and Right and Left open and close a
 // collapsible row, Left on a sub-item going up to the row over it.
 func (s *SidebarWidget) HandleKey(ev ggui.KeyEvent) {
-	s.Keyboard(ev, func() { s.activate(s.active) })
+	s.inter.Keyboard(ev, func() { s.activate(s.active) })
 	if ev.Kind != ggui.KeyPress || len(s.rows) == 0 {
 		return
 	}
@@ -855,7 +864,7 @@ func (s *SidebarWidget) ConsumesKey(ev ggui.KeyEvent) bool {
 		n := s.rows[s.active]
 		return ev.Kind == ggui.KeyPress && (n.e.collapsible || (n.parent != nil && n.parent.index >= 0))
 	}
-	return s.Interactive.ConsumesKey(ev)
+	return s.inter.ConsumesKey(ev)
 }
 
 func (s *SidebarWidget) saveState(st *sidebarState) {
@@ -951,12 +960,16 @@ func (s *SidebarWidget) adoptState(st *sidebarState, invalidate bool) {
 // item they were on, by key, across a rebuild, a row folded open or shut
 // stays so, and a sidebar Toggle collapsed stays collapsed.
 func (s *SidebarWidget) Adopt(prev any) {
-	s.Interactive.Adopt(prev)
 	if s.adoptedThisFrame {
 		return
 	}
 	p, ok := prev.(*SidebarWidget)
-	if !ok || p == s {
+	if !ok {
+		s.inter.Adopt(prev)
+		return
+	}
+	s.inter.Adopt(&p.inter)
+	if p == s {
 		return
 	}
 	s.adoptedThisFrame = true
@@ -964,11 +977,24 @@ func (s *SidebarWidget) Adopt(prev any) {
 }
 
 // BindDisabled follows r for Disabled without rebuilding the control.
-func (s *SidebarWidget) BindDisabled(r ggui.Readable[bool]) *SidebarWidget { s.BindInert(r); return s }
+func (s *SidebarWidget) BindDisabled(r ggui.Readable[bool]) *SidebarWidget {
+	s.inter.BindInert(r)
+	return s
+}
 
 func (s *SidebarWidget) name() string {
-	return pick(s.SemanticName() != "", s.SemanticName(), stringsOf(s.env).SidebarName)
+	return pick(s.inter.SemanticName() != "", s.inter.SemanticName(), stringsOf(s.env).SidebarName)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (s *SidebarWidget) Semantics() (ggui.Role, string) { return s.Role, s.name() }
+func (s *SidebarWidget) Semantics() (ggui.Role, string) { return s.inter.Role, s.name() }
+
+// Describe implements ggui.Describer.
+func (s *SidebarWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
+		Role:     s.inter.Role,
+		Name:     s.name(),
+		Disabled: s.inter.IsInert(),
+		Actions:  ggui.ActionPress | ggui.ActionFocus,
+	}
+}

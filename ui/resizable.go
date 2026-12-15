@@ -22,8 +22,8 @@ import (
 // change of size inside one, a disclosure easing open, is painted within
 // that pane alone.
 type ResizableWidget struct {
-	props property.Owner
-	ggui.Interactive
+	props                               property.Owner
+	inter                               ggui.Interactive
 	laidFraction                        float64
 	fraction                            ggui.Binding[float64]
 	first, second                       ggui.Widget
@@ -46,9 +46,9 @@ type ResizableWidget struct {
 func Resizable(fraction ggui.Binding[float64], first, second ggui.Widget) *ResizableWidget {
 	property.Require(fraction, "Resizable")
 	r := &ResizableWidget{fraction: fraction, first: widget.Contain(first), second: widget.Contain(second)}
-	r.Role = ggui.RoleSeparator
-	r.AutoKey()
-	if r.HitID() == nil {
+	r.inter.Role = ggui.RoleSeparator
+	r.inter.AutoKey()
+	if r.inter.HitID() == nil {
 		r.Key(r)
 	}
 	return r
@@ -97,10 +97,19 @@ func (r *ResizableWidget) MinSizes(first, second float64) *ResizableWidget {
 }
 
 // Name names the divider for tests and the inspector.
-func (r *ResizableWidget) Name(s string) *ResizableWidget { r.SetName(s); return r }
+func (r *ResizableWidget) Name(s string) *ResizableWidget { r.inter.SetName(s); return r }
+
+// SetName implements Named.
+func (r *ResizableWidget) SetName(s string) { r.inter.SetName(s) }
+
+// HasName implements Named.
+func (r *ResizableWidget) HasName() bool { return r.inter.HasName() }
+
+// HitID implements ggui.Identified.
+func (r *ResizableWidget) HitID() any { return r.inter.HitID() }
 
 // Disabled prevents dragging and keyboard resizing.
-func (r *ResizableWidget) Disabled(v bool) *ResizableWidget { r.SetInert(v); return r }
+func (r *ResizableWidget) Disabled(v bool) *ResizableWidget { r.inter.SetInert(v); return r }
 
 // OnChange reports the new fraction after a drag or keyboard resize.
 func (r *ResizableWidget) OnChange(fn func(float64)) *ResizableWidget { r.onChange = fn; return r }
@@ -125,7 +134,7 @@ func (r *ResizableWidget) axis(p ggui.Point) float64 {
 // Layout implements ggui.Widget.
 func (r *ResizableWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer r.props.Layout().EndLayout()
-	r.Sync()
+	r.inter.Sync()
 	r.env, r.theme = env, theme.Of(env)
 	r.stacked = !r.vertical && r.breakpoint > 0 && c.MaxW < r.breakpoint
 	vert := r.isVertical()
@@ -188,7 +197,7 @@ func (r *ResizableWidget) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	vert := r.isVertical()
 	handle := r.handle
 	handle.Origin = handle.Origin.Add(rect.Origin)
-	r.Hit(dst, handle, r, pick(vert, ggui.CursorShapeNSResize, ggui.CursorShapeEWResize))
+	r.inter.Hit(dst, handle, r, pick(vert, ggui.CursorShapeNSResize, ggui.CursorShapeEWResize))
 	// The line is the gap between the panes, wherever the grab area was
 	// clamped to.
 	t := &r.theme
@@ -198,7 +207,7 @@ func (r *ResizableWidget) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		line = ggui.Rct(ggui.Pt(rect.Origin.X, rect.Origin.Y+r.firstRect.Size.H), ggui.Sz(rect.Size.W, width))
 	}
 	line = mirrorHorizontal(line, rect, r.mirrored())
-	if r.Focused && r.FocusVisible && !r.IsInert() {
+	if r.inter.Focused && r.inter.FocusVisible && !r.inter.IsInert() {
 		// shadcn's ring-1: the ring color for the border's width on
 		// either side of the line.
 		ring := ggui.Rct(line.Origin.Add(ggui.Pt(-t.BorderWidth, 0)), ggui.Sz(line.Size.W+2*t.BorderWidth, line.Size.H))
@@ -231,8 +240,8 @@ func (r *ResizableWidget) ConsumesKey(ev ggui.KeyEvent) bool {
 
 // HandleKey implements ggui.KeyHandler.
 func (r *ResizableWidget) HandleKey(ev ggui.KeyEvent) {
-	r.Keyboard(ev, nil)
-	if r.IsInert() || !r.ConsumesKey(ev) {
+	r.inter.Keyboard(ev, nil)
+	if r.inter.IsInert() || !r.ConsumesKey(ev) {
 		return
 	}
 	// react-resizable-panels moves a separator 5 of the group's 100 for an
@@ -255,15 +264,15 @@ func (r *ResizableWidget) HandleKey(ev ggui.KeyEvent) {
 }
 
 // CaptureTouchDrag keeps divider drags from panning an enclosing scroller.
-func (r *ResizableWidget) CaptureTouchDrag() bool { return !r.IsInert() }
+func (r *ResizableWidget) CaptureTouchDrag() bool { return !r.inter.IsInert() }
 
 // CaptureDrag implements ggui.DragCapturer: a divider dragged in a panel
 // that drags keeps its own drag.
-func (r *ResizableWidget) CaptureDrag() bool { return !r.IsInert() }
+func (r *ResizableWidget) CaptureDrag() bool { return !r.inter.IsInert() }
 
 // HandlePointer implements ggui.PointerHandler; captures drag past the divider.
 func (r *ResizableWidget) HandlePointer(ev ggui.PointerEvent) bool {
-	if r.IsInert() {
+	if r.inter.IsInert() {
 		return false
 	}
 	switch ev.Kind {
@@ -273,33 +282,46 @@ func (r *ResizableWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		}
 		r.dragOffset = r.pointerAxis(ev.Pos) - r.available*r.value()
 	case ggui.PointerDrag:
-		if r.Pressed && r.available > 0 {
+		if r.inter.Pressed && r.available > 0 {
 			r.set((r.pointerAxis(ev.Pos) - r.dragOffset) / r.available)
 		}
 	}
-	return r.Pointer(ev, nil)
+	return r.inter.Pointer(ev, nil)
 }
 
 // Adopt keeps an in-progress drag across a rebuild.
 func (r *ResizableWidget) Adopt(prev any) {
-	r.Interactive.Adopt(prev)
-	if p, ok := prev.(*ResizableWidget); ok {
-		r.dragOffset = p.dragOffset
+	p, ok := prev.(*ResizableWidget)
+	if !ok {
+		r.inter.Adopt(prev)
+		return
 	}
+	r.inter.Adopt(&p.inter)
+	r.dragOffset = p.dragOffset
 }
 
 // BindDisabled follows r for Disabled without rebuilding the control.
 func (r *ResizableWidget) BindDisabled(when ggui.Readable[bool]) *ResizableWidget {
-	r.BindInert(when)
+	r.inter.BindInert(when)
 	return r
 }
 
 func (r *ResizableWidget) name() string {
-	return pick(r.SemanticName() != "", r.SemanticName(), stringsOf(r.env).ResizablePanels)
+	return pick(r.inter.SemanticName() != "", r.inter.SemanticName(), stringsOf(r.env).ResizablePanels)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (r *ResizableWidget) Semantics() (ggui.Role, string) { return r.Role, r.name() }
+func (r *ResizableWidget) Semantics() (ggui.Role, string) { return r.inter.Role, r.name() }
+
+// Describe implements ggui.Describer.
+func (r *ResizableWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
+		Role:     r.inter.Role,
+		Name:     r.name(),
+		Disabled: r.inter.IsInert(),
+		Actions:  ggui.ActionPress | ggui.ActionFocus,
+	}
+}
 
 // grabArea widens the divider's line to the 8 logical pixels it is grabbed
 // across, centred on it and kept within size.

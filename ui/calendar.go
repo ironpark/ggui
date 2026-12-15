@@ -22,8 +22,8 @@ import (
 // month and with Up or Down by year. They pass over dates that cannot be
 // chosen.
 type CalendarWidget struct {
-	props property.Owner
-	ggui.Interactive
+	props                                          property.Owner
+	inter                                          ggui.Interactive
 	value                                          ggui.Binding[time.Time]
 	rangeValue                                     ggui.Binding[DateRange]
 	multipleValue                                  ggui.Binding[[]time.Time]
@@ -111,8 +111,8 @@ func newCalendar() *CalendarWidget {
 	// The weekday and month names, the month's caption and the buttons'
 	// names come from the Strings at layout, unless a setter gave them.
 	c := &CalendarWidget{location: time.Local, weekStart: time.Sunday, count: 1}
-	c.Role = ggui.RoleGroup
-	c.AutoKey()
+	c.inter.Role = ggui.RoleGroup
+	c.inter.AutoKey()
 	c.previousIcon, c.nextIcon = Icon(icons.ChevronLeft), Icon(icons.ChevronRight)
 	c.previous = ButtonWith(c.previousIcon, func() { c.moveMonth(-1) }).Ghost().Size(ButtonIconSmall)
 	c.next = ButtonWith(c.nextIcon, func() { c.moveMonth(1) }).Ghost().Size(ButtonIconSmall)
@@ -137,7 +137,16 @@ func (c *CalendarWidget) setPanes(n int) {
 }
 
 // Name sets the calendar's accessible name.
-func (c *CalendarWidget) Name(s string) *CalendarWidget { c.SetName(s); return c }
+func (c *CalendarWidget) Name(s string) *CalendarWidget { c.inter.SetName(s); return c }
+
+// SetName implements Named.
+func (c *CalendarWidget) SetName(s string) { c.inter.SetName(s) }
+
+// HasName implements Named.
+func (c *CalendarWidget) HasName() bool { return c.inter.HasName() }
+
+// HitID implements ggui.Identified.
+func (c *CalendarWidget) HitID() any { return c.inter.HitID() }
 
 // Location sets the timezone used to interpret dates. Nil means time.Local.
 func (c *CalendarWidget) Location(l *time.Location) *CalendarWidget {
@@ -248,7 +257,7 @@ func (c *CalendarWidget) DisabledDate(fn func(time.Time) bool) *CalendarWidget {
 }
 
 // Disabled disables navigation and date selection.
-func (c *CalendarWidget) Disabled(v bool) *CalendarWidget { c.SetInert(v); return c }
+func (c *CalendarWidget) Disabled(v bool) *CalendarWidget { c.inter.SetInert(v); return c }
 
 // OnChange runs only after a user selects a different civil date.
 func (c *CalendarWidget) OnChange(fn func(time.Time)) *CalendarWidget { c.onChange = fn; return c }
@@ -260,7 +269,7 @@ func (c *CalendarWidget) date(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, c.location)
 }
 func (c *CalendarWidget) enabled(t time.Time) bool {
-	return !c.IsInert() && (c.lowest.IsZero() || !t.Before(c.lowest)) && (c.highest.IsZero() || !t.After(c.highest)) && (c.disabledDate == nil || !c.disabledDate(t))
+	return !c.inter.IsInert() && (c.lowest.IsZero() || !t.Before(c.lowest)) && (c.highest.IsZero() || !t.After(c.highest)) && (c.disabledDate == nil || !c.disabledDate(t))
 }
 
 // month is the first of the browsed month.
@@ -298,7 +307,7 @@ func (c *CalendarWidget) syncView() {
 // moveMonth browses n months on, keeping the day of the month where the
 // month is long enough, and slides the months shown along with it.
 func (c *CalendarWidget) moveMonth(n int) {
-	if c.IsInert() || n == 0 {
+	if c.inter.IsInert() || n == 0 {
 		return
 	}
 	c.syncDate()
@@ -415,8 +424,8 @@ func (c *CalendarWidget) layoutDropdown(p *calendarPane, index int, cs ggui.Cons
 		p.yearFrom, p.yearTo = from, to
 		p.year.Options(c.years)
 	}
-	p.month.Name(c.words.MonthSelect).Disabled(c.IsInert())
-	p.year.Name(c.words.YearSelect).Disabled(c.IsInert())
+	p.month.Name(c.words.MonthSelect).Disabled(c.inter.IsInert())
+	p.year.Name(c.words.YearSelect).Disabled(c.inter.IsInert())
 	p.monthSize = p.month.Layout(cs, env)
 	p.yearSize = p.year.Layout(cs, env)
 }
@@ -448,7 +457,7 @@ func (f *calendarCaptionFace) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	textRect := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X+t.Space/4, r.Origin.Y+(r.Size.H-f.size.H)/2), f.size), r, rtl)
 	dst.Paint(f.text, textRect)
 	chevRect := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X+r.Size.W-calendarCaptionChevron, r.Origin.Y+(r.Size.H-calendarCaptionChevron)/2), ggui.Sz(calendarCaptionChevron, calendarCaptionChevron)), r, rtl)
-	controlkit.PaintIconAt(dst, f.env, controlkit.IconMark{Role: icons.ChevronDown, Center: chevRect.Center(), Size: calendarCaptionChevron, Color: pick(f.owner.IsInert(), t.Disabled(t.MutedFg), t.MutedFg)})
+	controlkit.PaintIconAt(dst, f.env, controlkit.IconMark{Role: icons.ChevronDown, Center: chevRect.Center(), Size: calendarCaptionChevron, Color: pick(f.owner.inter.IsInert(), t.Disabled(t.MutedFg), t.MutedFg)})
 }
 
 // calendarCaptionChevron is the side of a caption dropdown's chevron.
@@ -476,7 +485,7 @@ func (c *CalendarWidget) syncYears() {
 // Layout implements ggui.Widget.
 func (c *CalendarWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
-	c.Sync()
+	c.inter.Sync()
 	c.env = env
 	c.localize(env)
 	angle := pick(env.Direction() == ggui.DirRTL, math.Pi, 0.0)
@@ -492,8 +501,8 @@ func (c *CalendarWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.resolveSelection()
 	// As react-day-picker's start and end months do, the bounds end the
 	// browsing: a button that would show only months outside them is off.
-	c.previous.Disabled(c.IsInert() || !c.canBrowse(-1))
-	c.next.Disabled(c.IsInert() || !c.canBrowse(1))
+	c.previous.Disabled(c.inter.IsInert() || !c.canBrowse(-1))
+	c.next.Disabled(c.inter.IsInert() || !c.canBrowse(1))
 
 	m := &c.metrics
 	m.pad, m.cell, m.rowGap, m.monthGap, m.captionGap = t.Space, 3.5*t.Space, t.Space, 2*t.Space, 2*t.Space
@@ -663,14 +672,14 @@ func (m *calendarMetrics) fill(day ggui.Rect) ggui.Rect {
 
 // Paint implements ggui.Widget.
 func (c *CalendarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Disabled: c.IsInert()}, func(dst *ggui.Canvas) {
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Disabled: c.inter.IsInert()}, func(dst *ggui.Canvas) {
 		m, t := &c.metrics, &c.theme
 		rtl := c.env.Direction() == ggui.DirRTL
 		head, tail := m.paneRect(0, r), m.paneRect(m.perRow-1, r)
 		navY := head.Origin.Y + (m.caption-m.nav.H)/2
 		dst.Paint(c.previous, mirrorHorizontal(ggui.Rct(ggui.Pt(head.Origin.X, navY), m.nav), r, rtl))
 		dst.Paint(c.next, mirrorHorizontal(ggui.Rct(ggui.Pt(tail.Origin.X+tail.Size.W-m.nav.W, navY), m.nav), r, rtl))
-		if !c.IsInert() {
+		if !c.inter.IsInert() {
 			top := m.gridTop(head)
 			dst.HitKey(ggui.Rct(ggui.Pt(r.Origin.X+m.pad, top), ggui.Sz(r.Size.W-2*m.pad, r.Origin.Y+r.Size.H-m.pad-top)), c)
 		}
@@ -702,14 +711,14 @@ func (c *CalendarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		// Last, so the halo lies over the neighbouring days' fills.
 		if focus.Size.W > 0 {
-			FocusRing(dst, &c.Interactive, Ring{Theme: t, Rect: focus, Radius: t.RadiusSm, Color: t.Ring, Motion: c.env.Motion(t.MotionFast)})
+			FocusRing(dst, &c.inter, Ring{Theme: t, Rect: focus, Radius: t.RadiusSm, Color: t.Ring, Motion: c.env.Motion(t.MotionFast)})
 		}
 	})
 }
 
 // ConsumesKey implements ggui.KeyConsumer.
 func (c *CalendarWidget) ConsumesKey(e ggui.KeyEvent) bool {
-	if c.IsInert() || e.Kind != ggui.KeyPress {
+	if c.inter.IsInert() || e.Kind != ggui.KeyPress {
 		return false
 	}
 	switch e.Key {
@@ -725,14 +734,14 @@ func (c *CalendarWidget) ConsumesKey(e ggui.KeyEvent) bool {
 // PageDown, Up and Down move by year. The days that cannot be chosen are
 // passed over.
 func (c *CalendarWidget) HandleKey(e ggui.KeyEvent) {
-	c.Keyboard(e, nil)
-	if c.IsInert() || e.Kind != ggui.KeyPress {
+	c.inter.Keyboard(e, nil)
+	if c.inter.IsInert() || e.Kind != ggui.KeyPress {
 		return
 	}
 	c.syncDate()
 	e = controlkit.DirectionalKey(e, c.env.Direction() == ggui.DirRTL)
 	if n, ok := calendarMonthStep(e); ok {
-		c.FocusVisible = true
+		c.inter.FocusVisible = true
 		c.step(true, func(d time.Time) time.Time { return c.addMonths(d, n) })
 		return
 	}
@@ -743,7 +752,7 @@ func (c *CalendarWidget) HandleKey(e ggui.KeyEvent) {
 		return
 	}
 	// A grid focused by a click shows no ring until the keys browse it.
-	c.FocusVisible = true
+	c.inter.FocusVisible = true
 	c.step(false, func(d time.Time) time.Time {
 		n, _ := c.dayStep(e.Key, d)
 		return d.AddDate(0, 0, n)
@@ -791,8 +800,13 @@ func (c *CalendarWidget) dayStep(key ggui.KeyboardKey, d time.Time) (int, bool) 
 
 // Adopt preserves the browsed month across rebuilds; binding changes still win.
 func (c *CalendarWidget) Adopt(prev any) {
-	c.Interactive.Adopt(prev)
-	if p, ok := prev.(*CalendarWidget); ok && p.location == c.location {
+	p, ok := prev.(*CalendarWidget)
+	if !ok {
+		c.inter.Adopt(prev)
+		return
+	}
+	c.inter.Adopt(&p.inter)
+	if p.location == c.location {
 		c.active, c.last, c.first = p.active, p.last, p.first
 		c.syncDate()
 	}
@@ -901,13 +915,13 @@ func (d *calendarDay) paintMark(dst *ggui.Canvas, r, fill ggui.Rect, hover float
 
 // BindDisabled follows r for Disabled without rebuilding the control.
 func (c *CalendarWidget) BindDisabled(r ggui.Readable[bool]) *CalendarWidget {
-	c.BindInert(r)
+	c.inter.BindInert(r)
 	return c
 }
 
 func (c *CalendarWidget) name() string {
-	return pick(c.SemanticName() != "", c.SemanticName(), c.words.orDefault().CalendarName)
+	return pick(c.inter.SemanticName() != "", c.inter.SemanticName(), c.words.orDefault().CalendarName)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (c *CalendarWidget) Semantics() (ggui.Role, string) { return c.Role, c.name() }
+func (c *CalendarWidget) Semantics() (ggui.Role, string) { return c.inter.Role, c.name() }

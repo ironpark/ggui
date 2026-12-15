@@ -79,7 +79,8 @@ func TestChoiceReachStaysWithTheGlyph(t *testing.T) {
 func TestSliderThumbIsHitAroundIt(t *testing.T) {
 	t.Parallel()
 	v := ggui.State(0.0)
-	s := ui.Slider(v, 0, 100).Name("Volume")
+	hovered := false
+	s := widget.Within(ui.Slider(v, 0, 100).Name("Volume")).OnHover(func(on bool) { hovered = on })
 	p := ggui.NewProbe(widget.Box(s).Padding(ggui.Insets(40)), ggui.Sz(320, 120))
 	defer p.Close()
 	f, _ := p.FindRole(ggui.RoleSlider, "Volume")
@@ -88,11 +89,11 @@ func TestSliderThumbIsHitAroundIt(t *testing.T) {
 	}
 	above := ggui.Pt(f.Rect.Origin.X+6, f.Rect.Origin.Y-3)
 	p.Move(above)
-	if !s.Hovered {
+	if !hovered {
 		t.Fatal("the thumb is not hovered 3px above the slider")
 	}
 	p.Move(ggui.Pt(f.Rect.Origin.X+60, f.Rect.Origin.Y-3))
-	if s.Hovered {
+	if hovered {
 		t.Fatal("the track is hit above the slider away from the thumb")
 	}
 	p.Press(ggui.Pt(f.Rect.Origin.X-6, f.Rect.Center().Y))

@@ -19,8 +19,8 @@ func TestButtonAndToggleInvalid(t *testing.T) {
 	g := Toggle(ggui.State(false), "Bold").Outline().Invalid(true)
 	var button, toggle float64
 	root := widget.Column(
-		watched(b, &b.Interactive, buttonInvalidSlot, &button),
-		watched(g, &g.btn.Interactive, buttonInvalidSlot, &toggle),
+		watched(b, &b.inter, buttonInvalidSlot, &button),
+		watched(g, &g.btn.inter, buttonInvalidSlot, &toggle),
 	).Gap(12).Align(widget.AlignStart)
 	p := ggui.NewProbe(root, ggui.Sz(240, 120))
 	defer p.Close()

@@ -34,21 +34,21 @@ func newPartPreviews(showToast func(ui.ToastEntry)) func() []ggui.Widget {
 		Cancel("Not now").OnCancel(func() { allowed.Set("Notifications declined") })
 	menu := ui.Menu("Open menu",
 		ui.MenuLabel("My account"),
-		ui.MenuItem("Profile", nil).Icon(ui.Icon(icons.File)).Shortcut("cmd+p"),
-		ui.MenuItem("Downloads", nil).Icon(ui.Icon(icons.Download)),
-		ui.MenuSub("Invite users",
+		ui.MenuItem("Profile", nil).Icon(icons.RoleSpec(icons.File)).Shortcut("cmd+p"),
+		ui.MenuItem("Downloads", nil).Icon(icons.RoleSpec(icons.Download)),
+		ui.Submenu("Invite users",
 			ui.MenuItem("By email", func() { showToast(ui.Toast("Invitation sent", "An email is on its way.").Success()) }),
 			ui.MenuItem("By link", func() { showToast(ui.Toast("Link copied", "Paste it anywhere.").Info()) }),
-		).Icon(ui.Icon(icons.Plus)),
+		).Icon(icons.RoleSpec(icons.Plus)),
 		ui.MenuSeparator(),
 		ui.MenuLabel("Appearance").Inset(),
-		ui.MenuCheckbox("Status bar", showStatus).Inset(),
-		ui.MenuCheckbox("Activity panel", showPanel).Inset(),
+		ui.MenuCheck("Status bar", showStatus).Inset(),
+		ui.MenuCheck("Activity panel", showPanel).Inset(),
 		ui.MenuSeparator(),
 		ui.MenuLabel("Sort by").Inset(),
 		ui.MenuRadioGroup(sortBy, "Newest", "Oldest", "Name").Inset(),
 		ui.MenuSeparator(),
-		ui.MenuItem("Log out", nil).Icon(ui.Icon(icons.Close)).Destructive().Shortcut("cmd+shift+q"),
+		ui.MenuItem("Log out", nil).Icon(icons.RoleSpec(icons.Close)).Destructive().Shortcut("cmd+shift+q"),
 	)
 	return func() []ggui.Widget {
 		return []ggui.Widget{

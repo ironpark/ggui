@@ -38,13 +38,13 @@ type TabsWidget struct {
 	tabs            []TabEntry
 	onChange        func(int)
 
-	ggui.Interactive                      // hovered is unused; hover holds the label instead
-	boxes            []*widget.BoxWidget  // each label, padded
-	heads            []ggui.Widget        // each box, in its Tooltip if it has one
-	labels           []*widget.TextWidget // each label's own text, nil under a Header
-	headShown        []float64            // how far a Header's color was toward the text color when laid out
-	labelSize        []ggui.Size          // padding included
-	hover            int                  // the label under the pointer, or -1
+	inter     ggui.Interactive     // hovered is unused; hover holds the label instead
+	boxes     []*widget.BoxWidget  // each label, padded
+	heads     []ggui.Widget        // each box, in its Tooltip if it has one
+	labels    []*widget.TextWidget // each label's own text, nil under a Header
+	headShown []float64            // how far a Header's color was toward the text color when laid out
+	labelSize []ggui.Size          // padding included
+	hover     int                  // the label under the pointer, or -1
 
 	theme     theme.Theme
 	env       ggui.Env // of the last layout, for the one a Header's color asks for
@@ -118,8 +118,8 @@ func (p TabEntry) Tooltip(s string) TabEntry { p.tooltip = s; return p }
 func Tabs(selected ggui.Binding[int], tabs ...TabEntry) *TabsWidget {
 	property.Require(selected, "Tabs")
 	t := &TabsWidget{selected: selected, tabs: append([]TabEntry(nil), tabs...), hover: -1, active: -1}
-	t.Role = ggui.RoleTabs
-	t.AutoKey()
+	t.inter.Role = ggui.RoleTabs
+	t.inter.AutoKey()
 	for i, tab := range tabs {
 		var head ggui.Widget
 		if tab.header != nil {
@@ -210,7 +210,19 @@ func (t *TabsWidget) focusIndex() int {
 
 // Disabled greys the strip out and ignores input while v is true; the
 // selected page stays.
-func (t *TabsWidget) Disabled(v bool) *TabsWidget { t.SetInert(v); return t }
+func (t *TabsWidget) Disabled(v bool) *TabsWidget { t.inter.SetInert(v); return t }
+
+// SetName implements Named.
+func (t *TabsWidget) SetName(s string) { t.inter.SetName(s) }
+
+// HasName implements Named.
+func (t *TabsWidget) HasName() bool { return t.inter.HasName() }
+
+// Semantics implements ggui.Semantic.
+func (t *TabsWidget) Semantics() (ggui.Role, string) { return t.inter.Semantics() }
+
+// HitID implements ggui.Identified.
+func (t *TabsWidget) HitID() any { return t.inter.HitID() }
 
 // OnChange fires with the new index after the user picks a page.
 func (t *TabsWidget) OnChange(fn func(int)) *TabsWidget { t.onChange = fn; return t }
@@ -230,7 +242,7 @@ func (t *TabsWidget) index() int {
 }
 
 func (t *TabsWidget) pick(i int) {
-	if t.enabled(i) && !t.IsInert() {
+	if t.enabled(i) && !t.inter.IsInert() {
 		t.active = i
 		t.focusPending = true
 		setChanged(t.selected, i, t.onChange)
@@ -240,7 +252,7 @@ func (t *TabsWidget) pick(i int) {
 // Layout implements Widget.
 func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
-	t.Sync()
+	t.inter.Sync()
 	th := theme.Of(env)
 	t.theme, t.env, t.rtl = th, env, env.Direction() == ggui.DirRTL
 	t.motion = env.Motion(th.MotionFast)
@@ -265,7 +277,7 @@ func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			case t.motion == 0:
 				// Nothing eases: this is the color Paint would come to,
 				// a frame sooner.
-				if i == t.hover && !t.IsInert() && t.enabled(i) {
+				if i == t.hover && !t.inter.IsInert() && t.enabled(i) {
 					shown = 1
 				}
 			case i < len(t.headShown):
@@ -356,7 +368,7 @@ func (t *TabsWidget) labelColor(i int, k float64) color.Color {
 			fg = mix(rest, th.Fg, k)
 		}
 	}
-	if t.IsInert() || !t.enabled(i) {
+	if t.inter.IsInert() || !t.enabled(i) {
 		fg = th.Disabled(fg)
 	}
 	return fg
@@ -399,7 +411,7 @@ func (t *TabsWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 		t.focusPending = false
 	}
 	if focus := t.focusIndex(); focus >= 0 {
-		FocusRing(dst, &t.Interactive, Ring{Theme: th, Rect: t.labelRect[focus], Radius: th.RadiusSm, Color: th.Ring, Motion: t.motion})
+		FocusRing(dst, &t.inter, Ring{Theme: th, Rect: t.labelRect[focus], Radius: th.RadiusSm, Color: th.Ring, Motion: t.motion})
 	}
 	if cur >= 0 && t.tabs[cur].Content != nil {
 		at := ggui.Pt(r.Origin.X, r.Origin.Y+t.headerH)
@@ -460,12 +472,12 @@ func (t *TabsWidget) paintStrip(dst *ggui.Canvas, strip ggui.Rect) {
 func (t *TabsWidget) paintLabels(dst *ggui.Canvas, header ggui.Rect, cur int) {
 	for i, lr := range t.labelRect {
 		dst.Describe(lr, tabLabel{t, i})
-		if !t.IsInert() && t.enabled(i) {
+		if !t.inter.IsInert() && t.enabled(i) {
 			dst.HitPointer(lr, tabLabel{t, i})
 			dst.HitKey(lr, tabLabel{t, i})
 			dst.HitCursor(lr, ggui.CursorShapeDefault)
 		}
-		over := i == t.hover && i != cur && !t.IsInert() && t.enabled(i)
+		over := i == t.hover && i != cur && !t.inter.IsInert() && t.enabled(i)
 		hover := controlkit.Ease(dst, &t.theme, ggui.Anchor{Rect: header, ID: i}, tabHoverSlot, pick(over, 1.0, 0.0), t.motion)
 		if label := t.labels[i]; label != nil {
 			label.Color(t.labelColor(i, max(hover, t.shown[i])))
@@ -502,7 +514,7 @@ func (t *TabsWidget) paintUnderlines(dst *ggui.Canvas, strip ggui.Rect) {
 		// The bar by the shown label is the text color whatever the accent,
 		// and nothing is ruled along the rest of the strip. It fades in
 		// and out with its label, shadcn's after:transition-opacity.
-		bar := fade(pick(t.IsInert() || !t.enabled(i), th.Disabled(th.Fg), th.Fg), k)
+		bar := fade(pick(t.inter.IsInert() || !t.enabled(i), th.Disabled(th.Fg), th.Fg), k)
 		at := t.barRect(strip, lr)
 		if s := dst.Scale(); s > 0 && !t.vertical {
 			// On whole device pixels, as a browser snaps a box it paints:
@@ -515,9 +527,9 @@ func (t *TabsWidget) paintUnderlines(dst *ggui.Canvas, strip ggui.Rect) {
 
 // HandleKey implements KeyHandler: Left and Right move between pages.
 func (t *TabsWidget) HandleKey(ev ggui.KeyEvent) {
-	t.Keyboard(ev, nil)
+	t.inter.Keyboard(ev, nil)
 
-	if t.IsInert() || ev.Kind != ggui.KeyPress || len(t.tabs) == 0 {
+	if t.inter.IsInert() || ev.Kind != ggui.KeyPress || len(t.tabs) == 0 {
 		return
 	}
 	if ggui.Activates(ev) {
@@ -541,13 +553,16 @@ func (t *TabsWidget) ConsumesKey(ev ggui.KeyEvent) bool {
 
 // Adopt implements ggui.Adopter.
 func (t *TabsWidget) Adopt(prev any) {
-	t.Interactive.Adopt(prev)
-	if p, ok := prev.(*TabsWidget); ok {
-		t.hover = p.hover
-		t.active = p.active
-		if len(p.headShown) == len(t.tabs) {
-			t.headShown = p.headShown
-		}
+	p, ok := prev.(*TabsWidget)
+	if !ok {
+		t.inter.Adopt(prev)
+		return
+	}
+	t.inter.Adopt(&p.inter)
+	t.hover = p.hover
+	t.active = p.active
+	if len(p.headShown) == len(t.tabs) {
+		t.headShown = p.headShown
 	}
 }
 
@@ -571,7 +586,7 @@ func (b *tabBadgeWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	th := theme.Of(env)
 	col := th.MutedFg
-	if b.tabs.IsInert() || !b.tabs.enabled(b.index) {
+	if b.tabs.inter.IsInert() || !b.tabs.enabled(b.index) {
 		col = th.Disabled(col)
 	}
 	b.color = col
@@ -616,14 +631,14 @@ func (l tabLabel) Describe() ggui.SemanticsNode {
 		Role:     ggui.RoleTab,
 		Name:     l.t.tabs[l.i].Label,
 		Selected: l.i == l.t.index(),
-		Disabled: l.t.IsInert() || !l.t.enabled(l.i),
+		Disabled: l.t.inter.IsInert() || !l.t.enabled(l.i),
 		Actions:  ggui.ActionSelect | ggui.ActionPress | ggui.ActionFocus,
 	}
 }
 
 // Act implements ggui.Actor: showing this tab's page.
 func (l tabLabel) Act(a ggui.Action) bool {
-	if l.t.IsInert() || !l.t.enabled(l.i) || (a.Kind != ggui.ActionSelect && a.Kind != ggui.ActionPress) {
+	if l.t.inter.IsInert() || !l.t.enabled(l.i) || (a.Kind != ggui.ActionSelect && a.Kind != ggui.ActionPress) {
 		return false
 	}
 	l.t.pick(l.i)
@@ -631,7 +646,7 @@ func (l tabLabel) Act(a ggui.Action) bool {
 }
 
 func (l tabLabel) HandlePointer(ev ggui.PointerEvent) bool {
-	if l.t.IsInert() || !l.t.enabled(l.i) {
+	if l.t.inter.IsInert() || !l.t.enabled(l.i) {
 		return false
 	}
 	return hoverPick(ev, l.i, &l.t.hover, func() { l.t.pick(l.i) })
@@ -639,7 +654,7 @@ func (l tabLabel) HandlePointer(ev ggui.PointerEvent) bool {
 
 func (l tabLabel) Adopt(prev any) {
 	if p, ok := prev.(tabLabel); ok {
-		l.t.Interactive.Adopt(p.t)
+		l.t.inter.Adopt(&p.t.inter)
 		l.t.active = p.t.active
 		if p.t.hover == p.i {
 			l.t.hover = l.i
@@ -653,7 +668,7 @@ func (l tabLabel) Adopt(prev any) {
 }
 
 // BindDisabled follows r for Disabled without rebuilding the control.
-func (t *TabsWidget) BindDisabled(r ggui.Readable[bool]) *TabsWidget { t.BindInert(r); return t }
+func (t *TabsWidget) BindDisabled(r ggui.Readable[bool]) *TabsWidget { t.inter.BindInert(r); return t }
 
 // Each tab is an accessibility focus target; only the roving tab is a Tab stop.
 func (l tabLabel) TabStop() bool { return l.t.enabled(l.i) && l.i == l.t.focusIndex() }
@@ -674,12 +689,12 @@ func (l tabLabel) HandleKey(ev ggui.KeyEvent) {
 // Describe keeps the named list available as a focus shortcut; focus itself
 // belongs to its roving child so assistive technology announces the active tab.
 func (t *TabsWidget) Describe() ggui.SemanticsNode {
-	return ggui.SemanticsNode{Role: ggui.RoleTabs, Name: t.SemanticName(), Disabled: t.IsInert(), Actions: ggui.ActionFocus}
+	return ggui.SemanticsNode{Role: ggui.RoleTabs, Name: t.inter.SemanticName(), Disabled: t.inter.IsInert(), Actions: ggui.ActionFocus}
 }
 
 // Act forwards a request to focus the list to its roving tab.
 func (t *TabsWidget) Act(a ggui.Action) bool {
-	if a.Kind != ggui.ActionFocus || t.IsInert() || t.focusIndex() < 0 {
+	if a.Kind != ggui.ActionFocus || t.inter.IsInert() || t.focusIndex() < 0 {
 		return false
 	}
 	t.focusPending = true

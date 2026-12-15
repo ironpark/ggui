@@ -35,7 +35,7 @@ func TestFocusRingEasesIn(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		box := Checkbox(ggui.State(false), "").Name("Agree")
 		var ring float64
-		root := ggui.Provide(ggui.ReducedMotionKey, reduced, watchMotion(box, &box.Interactive, focusRingSlot, &ring))
+		root := ggui.Provide(ggui.ReducedMotionKey, reduced, watchMotion(box, &box.inter, focusRingSlot, &ring))
 		p := ggui.NewProbe(root, ggui.Sz(200, 60))
 		p.Advance(0)
 		p.Advance(0)
@@ -67,7 +67,7 @@ func TestButtonFocusRingEasesIn(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		b := Button("Save", nil)
 		var ring float64
-		root := ggui.Provide(ggui.ReducedMotionKey, reduced, watchMotion(b, &b.Interactive, focusRingSlot, &ring))
+		root := ggui.Provide(ggui.ReducedMotionKey, reduced, watchMotion(b, &b.inter, focusRingSlot, &ring))
 		p := ggui.NewProbe(root, ggui.Sz(200, 60))
 		p.Advance(0)
 		p.Advance(0)
@@ -97,7 +97,7 @@ func TestToggleGroupFocusRingEasesIn(t *testing.T) {
 	t.Parallel()
 	g := ToggleGroup(ggui.State("left")).Options([]string{"left", "center", "right"}).Name("Align")
 	var ring float64
-	p := ggui.NewProbe(watchMotion(g, &g.Interactive, focusRingSlot, &ring), ggui.Sz(300, 60))
+	p := ggui.NewProbe(watchMotion(g, &g.inter, focusRingSlot, &ring), ggui.Sz(300, 60))
 	defer p.Close()
 	p.Advance(0)
 	p.Advance(0)
@@ -122,7 +122,7 @@ func TestCheckboxFillEases(t *testing.T) {
 	on := ggui.State(false)
 	box := Checkbox(on, "").Name("Agree")
 	var fill float64
-	p := ggui.NewProbe(watchMotion(box, &box.Interactive, checkSlot, &fill), ggui.Sz(200, 60))
+	p := ggui.NewProbe(watchMotion(box, &box.inter, checkSlot, &fill), ggui.Sz(200, 60))
 	defer p.Close()
 	p.Advance(0)
 	on.Set(true)
@@ -381,7 +381,7 @@ func TestSliderTrackAndThumbHalo(t *testing.T) {
 
 	s := Slider(ggui.State(0.0), 0, 100)
 	var halo float64
-	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, watched(s, &s.Interactive, sliderHaloSlot, &halo)), ggui.Sz(200, 20))
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, watched(s, &s.inter, sliderHaloSlot, &halo)), ggui.Sz(200, 20))
 	defer p.Close()
 	p.Move(ggui.Pt(150, 10))
 	p.Frame()

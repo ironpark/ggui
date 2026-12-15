@@ -15,8 +15,8 @@ import (
 // PaginationWidget navigates a one-based page binding. It does not slice data.
 // At most five numbered buttons are shown, plus Previous, Next and ellipses for hidden pages.
 type PaginationWidget struct {
-	props property.Owner
-	ggui.Interactive
+	props                    property.Owner
+	inter                    ggui.Interactive
 	page                     ggui.Binding[int]
 	pages                    ggui.Readable[int]
 	previous, next           *ButtonWidget
@@ -87,8 +87,35 @@ func (p *PaginationWidget) word() {
 
 // Disabled disables all navigation.
 func (p *PaginationWidget) Disabled(v bool) *PaginationWidget {
-	p.SetInert(v)
+	p.inter.SetInert(v)
 	return p
+}
+
+// SetName implements Named.
+func (p *PaginationWidget) SetName(s string) { p.inter.SetName(s) }
+
+// HasName implements Named.
+func (p *PaginationWidget) HasName() bool { return p.inter.HasName() }
+
+// HitID implements ggui.Identified.
+func (p *PaginationWidget) HitID() any { return p.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (p *PaginationWidget) Adopt(prev any) {
+	if q, ok := prev.(*PaginationWidget); ok {
+		p.inter.Adopt(&q.inter)
+		return
+	}
+	p.inter.Adopt(prev)
+}
+
+// Semantics implements ggui.Semantic.
+func (p *PaginationWidget) Semantics() (ggui.Role, string) {
+	name := p.inter.SemanticName()
+	if name == "" {
+		name = p.words.orDefault().PaginationName
+	}
+	return ggui.RoleGroup, name
 }
 
 // OnChange runs after a user selects a different page.
@@ -100,7 +127,7 @@ func (p *PaginationWidget) current(n int) int {
 func (p *PaginationWidget) move(delta int) { p.selectPage(p.current(max(p.pages.Get(), 0)) + delta) }
 func (p *PaginationWidget) selectPage(page int) {
 	n := max(p.pages.Get(), 0)
-	if !p.IsInert() && page >= 1 && page <= n {
+	if !p.inter.IsInert() && page >= 1 && page <= n {
 		setChanged(p.page, page, p.onChange)
 	}
 }
@@ -108,7 +135,7 @@ func (p *PaginationWidget) selectPage(page int) {
 // Layout implements ggui.Widget.
 func (p *PaginationWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer p.props.Layout().EndLayout()
-	p.Sync()
+	p.inter.Sync()
 	p.words = stringsOf(env)
 	p.word()
 	t := theme.Of(env)
@@ -127,8 +154,8 @@ func (p *PaginationWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	p.nextIcon.Rotate(angle)
 	n := max(p.pages.Get(), 0)
 	current := min(max(p.page.Get(), 1), max(n, 1))
-	p.previous.Disabled(p.IsInert() || n == 0 || current == 1)
-	p.next.Disabled(p.IsInert() || n == 0 || current == n)
+	p.previous.Disabled(p.inter.IsInert() || n == 0 || current == 1)
+	p.next.Disabled(p.inter.IsInert() || n == 0 || current == n)
 	start := max(1, min(current-2, n-4))
 	shape := paginationShape{lead: start > 1, trail: start+len(p.numbers) <= n, numbers: min(n, len(p.numbers))}
 	for i := range shape.numbers {
@@ -145,7 +172,7 @@ func (p *PaginationWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		} else {
 			b.Ghost()
 		}
-		b.Disabled(p.IsInert())
+		b.Disabled(p.inter.IsInert())
 	}
 	if p.row == nil || shape != p.shape {
 		children := append(p.children[:0], p.previous)
@@ -168,7 +195,7 @@ func (p *PaginationWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // or else the Strings' PaginationName, so a screen reader reads them as one
 // navigation.
 func (p *PaginationWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	name := p.SemanticName()
+	name := p.inter.SemanticName()
 	if name == "" {
 		name = p.words.orDefault().PaginationName
 	}
@@ -179,6 +206,6 @@ func (p *PaginationWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // BindDisabled follows r for all navigation buttons without rebuilding.
 func (p *PaginationWidget) BindDisabled(r ggui.Readable[bool]) *PaginationWidget {
-	p.BindInert(r)
+	p.inter.BindInert(r)
 	return p
 }

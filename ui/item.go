@@ -38,7 +38,7 @@ const (
 // widget given to Action keeps its own keyboard and pointer behavior,
 // unless OnTap makes the whole row a link.
 type ItemWidget struct {
-	ggui.Interactive
+	inter              ggui.Interactive
 	props              property.Owner
 	onTap              func()
 	motion             time.Duration
@@ -63,9 +63,9 @@ type ItemWidget struct {
 //		Action(ui.Button("Run", run).Outline())
 func Item(title, description string) *ItemWidget {
 	i := &ItemWidget{title: widget.Text(title).MaxLines(1)}
-	i.Role = ggui.RoleLink
-	i.SetName(title)
-	i.AutoKey()
+	i.inter.Role = ggui.RoleLink
+	i.inter.SetName(title)
+	i.inter.AutoKey()
 	if description != "" {
 		i.description = widget.Text(description).MaxLines(2)
 	}
@@ -250,7 +250,7 @@ func (i *ItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	i.hover = 0
 	if i.onTap != nil {
 		// shadcn's [a]:hover:bg-muted, whatever the row's own surface.
-		i.hover = controlkit.Ease(dst, t, i.Anchor(r), itemHoverSlot, pick(i.Hovered && !i.IsInert(), 1.0, 0.0), i.motion)
+		i.hover = controlkit.Ease(dst, t, i.inter.Anchor(r), itemHoverSlot, pick(i.inter.Hovered && !i.inter.IsInert(), 1.0, 0.0), i.motion)
 	}
 	var fill color.Color
 	if i.look == itemMuted {
@@ -270,7 +270,7 @@ func (i *ItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		if i.onTap != nil {
 			// Registered before the parts, which are painted over it and
 			// so keep their own input.
-			i.Hit(dst, r, i, ggui.CursorShapePointer)
+			i.inter.Hit(dst, r, i, ggui.CursorShapePointer)
 		}
 		if i.header != nil {
 			dst.Paint(i.header, at(i.headerAt))
@@ -292,23 +292,47 @@ func (i *ItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	})
 	if i.onTap != nil {
 		// The ring is a shadow, which transition-colors does not ease.
-		FocusRing(dst, &i.Interactive, Ring{Theme: t, Rect: r, Radius: t.Radius, Color: t.Ring, Motion: 0})
+		FocusRing(dst, &i.inter, Ring{Theme: t, Rect: r, Radius: t.Radius, Color: t.Ring, Motion: 0})
 	}
 }
 
 // itemHoverSlot keeps a tappable item's easing onto its hover surface.
 var itemHoverSlot = ggui.NewSlot[*ggui.Motion]("item hover")
 
+// HitID implements ggui.Identified.
+func (i *ItemWidget) HitID() any { return i.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (i *ItemWidget) Adopt(prev any) {
+	if p, ok := prev.(*ItemWidget); ok {
+		i.inter.Adopt(&p.inter)
+		return
+	}
+	i.inter.Adopt(prev)
+}
+
+// Semantics implements ggui.Semantic.
+func (i *ItemWidget) Semantics() (ggui.Role, string) { return i.inter.Semantics() }
+
+// SetName implements Named.
+func (i *ItemWidget) SetName(s string) { i.inter.SetName(s) }
+
+// HasName implements Named.
+func (i *ItemWidget) HasName() bool { return i.inter.HasName() }
+
+// ConsumesKey implements ggui.KeyConsumer.
+func (i *ItemWidget) ConsumesKey(ev ggui.KeyEvent) bool { return i.inter.ConsumesKey(ev) }
+
 // HandlePointer implements ggui.PointerHandler, for an item made a link.
-func (i *ItemWidget) HandlePointer(ev ggui.PointerEvent) bool { return i.Pointer(ev, i.onTap) }
+func (i *ItemWidget) HandlePointer(ev ggui.PointerEvent) bool { return i.inter.Pointer(ev, i.onTap) }
 
 // HandleKey implements ggui.KeyHandler: Space or Enter runs the action.
-func (i *ItemWidget) HandleKey(ev ggui.KeyEvent) { i.Keyboard(ev, i.onTap) }
+func (i *ItemWidget) HandleKey(ev ggui.KeyEvent) { i.inter.Keyboard(ev, i.onTap) }
 
 // Describe implements ggui.Describer: an item with an action is a link
 // named by its title.
 func (i *ItemWidget) Describe() ggui.SemanticsNode {
-	return ggui.SemanticsNode{Role: i.Role, Name: i.SemanticName(), Actions: ggui.ActionFocus | ggui.ActionPress}
+	return ggui.SemanticsNode{Role: i.inter.Role, Name: i.inter.SemanticName(), Actions: ggui.ActionFocus | ggui.ActionPress}
 }
 
 // Act implements ggui.Actor: a press runs the action.

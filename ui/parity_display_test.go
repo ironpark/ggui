@@ -124,8 +124,8 @@ func TestAccordionHeaderIsNotHoveredOverItsContent(t *testing.T) {
 		t.Fatal("the header is not hovered under the pointer")
 	}
 	p.Move(b.Center())
-	if h.Hovered || !more.Hovered {
-		t.Fatalf("over the section's button: header hovered %v, button hovered %v; want the button alone", h.Hovered, more.Hovered)
+	if h.Hovered || !more.inter.Hovered {
+		t.Fatalf("over the section's button: header hovered %v, button hovered %v; want the button alone", h.Hovered, more.inter.Hovered)
 	}
 }
 

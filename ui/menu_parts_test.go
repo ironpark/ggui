@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -15,7 +16,7 @@ func TestMenuSubOpensBesideItsRowFromTheKeyboard(t *testing.T) {
 	ran := ""
 	menu := ui.Menu("File",
 		ui.MenuItem("New", func() { ran = "new" }),
-		ui.MenuSub("Share",
+		ui.Submenu("Share",
 			ui.MenuItem("Email", func() { ran = "email" }),
 			ui.MenuItem("Message", func() { ran = "message" })),
 		ui.MenuItem("Close", func() { ran = "close" }))
@@ -70,7 +71,7 @@ func TestMenuSubOpensWhereThePointerRestsAndOnAClick(t *testing.T) {
 	ran := ""
 	menu := ui.ContextMenu(ui.Button("Target", nil),
 		ui.MenuItem("Open", func() { ran = "open" }),
-		ui.MenuSub("More", ui.MenuItem("Rename", func() { ran = "rename" })),
+		ui.Submenu("More", ui.MenuItem("Rename", func() { ran = "rename" })),
 	)
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(menu)), ggui.Sz(600, 400))
 	defer p.Close()
@@ -102,7 +103,7 @@ func TestMenuSubOpensWhereThePointerRestsAndOnAClick(t *testing.T) {
 func TestMenubarKeepsLeftAndRightForAnOpenSubmenu(t *testing.T) {
 	t.Parallel()
 	bar := ui.Menubar(
-		ui.Menu("File", ui.MenuSub("Recent", ui.MenuItem("notes.txt", nil)), ui.MenuItem("Quit", nil)),
+		ui.Menu("File", ui.Submenu("Recent", ui.MenuItem("notes.txt", nil)), ui.MenuItem("Quit", nil)),
 		ui.Menu("Edit", ui.MenuItem("Undo", nil)))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(bar)), ggui.Sz(600, 400))
 	defer p.Close()
@@ -129,10 +130,10 @@ func TestMenuCheckboxAndRadioRowsKeepTheMenuOpen(t *testing.T) {
 	changes := 0
 	menu := ui.Menu("View",
 		ui.MenuLabel("Appearance"),
-		ui.MenuCheckbox("Grid", grid),
+		ui.MenuCheck("Grid", grid),
 		ui.MenuSeparator(),
 		ui.MenuRadioGroup(zoom, "50%", "100%", "200%").OnChange(func(string) { changes++ }),
-		ui.MenuItem("Delete", nil).Destructive().Icon(ui.Icon("close")))
+		ui.MenuItem("Delete", nil).Destructive().Icon(icons.RoleSpec(icons.Close)))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Row(menu)), ggui.Sz(400, 400))
 	defer p.Close()
 	p.Tap("View")
@@ -183,8 +184,8 @@ func TestMenuPanelsFitTheirEntriesAndTheDividerBleeds(t *testing.T) {
 func TestMenusStartOnARowOnlyFromTheKeyboard(t *testing.T) {
 	t.Parallel()
 	ran := ""
-	entries := func() []ggui.Widget {
-		return []ggui.Widget{ui.MenuItem("Open", func() { ran = "open" }), ui.MenuItem("Save", func() { ran = "save" })}
+	entries := func() []ui.MenuEntry {
+		return []ui.MenuEntry{ui.MenuItem("Open", func() { ran = "open" }), ui.MenuItem("Save", func() { ran = "save" })}
 	}
 	menu := ui.Menu("File", entries()...)
 	bar := ui.Menubar(ui.Menu("Edit", entries()...), ui.Menu("View", ui.MenuItem("Zoom", func() { ran = "zoom" })))
@@ -236,9 +237,9 @@ func TestMenusStartOnARowOnlyFromTheKeyboard(t *testing.T) {
 func TestMenuTypeaheadMovesToTheRowTyped(t *testing.T) {
 	t.Parallel()
 	ran := ""
-	item := func(label string) *ui.MenuItemWidget { return ui.MenuItem(label, func() { ran = label }) }
-	entries := func() []ggui.Widget {
-		return []ggui.Widget{item("Open"), item("Save"), item("Share").Disabled(true), item("Save as"), item("Print")}
+	item := func(label string) ui.MenuItemEntry { return ui.MenuItem(label, func() { ran = label }) }
+	entries := func() []ui.MenuEntry {
+		return []ui.MenuEntry{item("Open"), item("Save"), item("Share").Disabled(true), item("Save as"), item("Print")}
 	}
 	menu := ui.Menu("File", entries()...)
 	ctx := ui.ContextMenu(widget.Box(widget.Text("Target")).Size(100, 40), entries()...).Name("Target actions")
@@ -303,7 +304,7 @@ func TestMenuRowLosesThePointersHighlightWhenThePointerLeaves(t *testing.T) {
 	ran := ""
 	menu := ui.Menu("File",
 		ui.MenuItem("Open", func() { ran = "open" }),
-		ui.MenuSub("Recent", ui.MenuItem("notes.txt", func() { ran = "notes" })),
+		ui.Submenu("Recent", ui.MenuItem("notes.txt", func() { ran = "notes" })),
 		ui.MenuItem("Save", func() { ran = "save" }))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(menu)), ggui.Sz(500, 400))
 	defer p.Close()

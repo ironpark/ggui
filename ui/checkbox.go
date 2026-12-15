@@ -23,9 +23,9 @@ type CheckboxWidget struct {
 func Checkbox(checked ggui.Binding[bool], label string) *CheckboxWidget {
 	property.Require(checked, "Checkbox")
 	c := &CheckboxWidget{checked: checked}
-	c.Role = ggui.RoleCheckbox
-	c.SetName(label)
-	c.AutoKey()
+	c.inter.Role = ggui.RoleCheckbox
+	c.inter.SetName(label)
+	c.inter.AutoKey()
 	if label != "" {
 		c.label = widget.Text(label)
 	}
@@ -34,11 +34,11 @@ func Checkbox(checked ggui.Binding[bool], label string) *CheckboxWidget {
 }
 
 // Disabled greys the box out and ignores the pointer while v is true.
-func (c *CheckboxWidget) Disabled(v bool) *CheckboxWidget { c.SetInert(v); return c }
+func (c *CheckboxWidget) Disabled(v bool) *CheckboxWidget { c.inter.SetInert(v); return c }
 
 // BindDisabled follows r for Disabled without a rebuild.
 func (c *CheckboxWidget) BindDisabled(r ggui.Readable[bool]) *CheckboxWidget {
-	c.BindInert(r)
+	c.inter.BindInert(r)
 	return c
 }
 
@@ -75,9 +75,9 @@ func (c *CheckboxWidget) OnChange(fn func(bool)) *CheckboxWidget { c.onChange = 
 func (c *CheckboxWidget) Describe() ggui.SemanticsNode {
 	n := ggui.SemanticsNode{
 		Role:     ggui.RoleCheckbox,
-		Name:     c.SemanticName(),
+		Name:     c.inter.SemanticName(),
 		Checked:  ggui.Tri(ggui.Untrack(c.checked.Get)),
-		Disabled: c.IsInert(),
+		Disabled: c.inter.IsInert(),
 		Actions:  ggui.ActionPress | ggui.ActionFocus,
 	}
 	if c.mixed != nil && ggui.Untrack(c.mixed.Get) {
@@ -106,11 +106,11 @@ func (c *CheckboxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	invalid := c.invalidAmount(dst, box)
 	// The surface and the border ease to Primary as shadcn's
 	// transition-colors does; the mark itself appears at once.
-	k := controlkit.Ease(dst, &c.theme, c.Anchor(box), checkSlot, pick(on || mixed, 1.0, 0.0), c.motion)
+	k := controlkit.Ease(dst, &c.theme, c.inter.Anchor(box), checkSlot, pick(on || mixed, 1.0, 0.0), c.motion)
 	fill := mix(t.Input, t.Primary, k)
 	border := mix(mix(t.InputBorder, invalidBorder(t), invalid), t.Primary, k)
 	mark := t.PrimaryFg
-	if c.IsInert() {
+	if c.inter.IsInert() {
 		fill, border, mark = t.Disabled(fill), t.Disabled(border), t.Disabled(mark)
 	}
 	dst.FillRoundRect(box, radius, fill)

@@ -34,8 +34,8 @@ import (
 // edges inside its rounded corners.
 func Card(children ...ggui.Widget) *CardWidget {
 	c := &CardWidget{radius: -1, borderWidth: -1, sectioned: len(children) != 1}
-	c.Role = ggui.RoleGroup
-	c.AutoKey()
+	c.inter.Role = ggui.RoleGroup
+	c.inter.AutoKey()
 	for _, w := range children {
 		if _, ok := w.(cardSection); ok {
 			c.sectioned = true
@@ -64,7 +64,7 @@ func Card(children ...ggui.Widget) *CardWidget {
 
 // CardWidget is a themed panel. Build one with Card.
 type CardWidget struct {
-	ggui.Interactive
+	inter       ggui.Interactive
 	props       property.Owner
 	onTap       func()
 	motion      time.Duration
@@ -171,7 +171,7 @@ func (c *CardWidget) Clip() *CardWidget {
 func (c *CardWidget) OnTap(fn func()) *CardWidget {
 	defer property.Watch(&c.props, &c.onTap)()
 	c.onTap = fn
-	c.Role = pick(fn != nil, ggui.RoleButton, ggui.RoleGroup)
+	c.inter.Role = pick(fn != nil, ggui.RoleButton, ggui.RoleGroup)
 	return c
 }
 
@@ -257,34 +257,58 @@ func (c *CardWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 // card with OnTap is a button holding it instead.
 func (c *CardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if c.onTap == nil {
-		dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.SemanticName()}, func(dst *ggui.Canvas) { dst.Paint(c.box, r) })
+		dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.inter.SemanticName()}, func(dst *ggui.Canvas) { dst.Paint(c.box, r) })
 		return
 	}
 	t := &c.theme
-	c.hover = controlkit.Ease(dst, t, c.Anchor(r), cardHoverSlot, pick(c.Hovered && !c.IsInert(), 1.0, 0.0), c.motion)
+	c.hover = controlkit.Ease(dst, t, c.inter.Anchor(r), cardHoverSlot, pick(c.inter.Hovered && !c.inter.IsInert(), 1.0, 0.0), c.motion)
 	c.box.Fill(pick(c.hover > 0, mix(c.rest, t.Muted, c.hover), c.rest))
 	dst.DescribeNode(r, c, func(dst *ggui.Canvas) {
 		// Registered before the content, which is painted over it and so
 		// keeps its own input.
-		c.Hit(dst, r, c, ggui.CursorShapePointer)
+		c.inter.Hit(dst, r, c, ggui.CursorShapePointer)
 		dst.Paint(c.box, r)
 	})
-	FocusRing(dst, &c.Interactive, Ring{Theme: t, Rect: r, Radius: c.shownRadius, Color: t.Ring, Motion: 0})
+	FocusRing(dst, &c.inter, Ring{Theme: t, Rect: r, Radius: c.shownRadius, Color: t.Ring, Motion: 0})
 }
 
 // cardHoverSlot keeps a tappable card's easing onto its hover surface.
 var cardHoverSlot = ggui.NewSlot[*ggui.Motion]("card hover")
 
+// SetName implements Named.
+func (c *CardWidget) SetName(s string) { c.inter.SetName(s) }
+
+// HasName implements Named.
+func (c *CardWidget) HasName() bool { return c.inter.HasName() }
+
+// Semantics implements ggui.Semantic.
+func (c *CardWidget) Semantics() (ggui.Role, string) { return c.inter.Semantics() }
+
+// HitID implements ggui.Identified.
+func (c *CardWidget) HitID() any { return c.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (c *CardWidget) Adopt(prev any) {
+	if p, ok := prev.(*CardWidget); ok {
+		c.inter.Adopt(&p.inter)
+		return
+	}
+	c.inter.Adopt(prev)
+}
+
+// ConsumesKey implements ggui.KeyConsumer.
+func (c *CardWidget) ConsumesKey(ev ggui.KeyEvent) bool { return c.inter.ConsumesKey(ev) }
+
 // HandlePointer implements ggui.PointerHandler, for a card with OnTap.
-func (c *CardWidget) HandlePointer(ev ggui.PointerEvent) bool { return c.Pointer(ev, c.onTap) }
+func (c *CardWidget) HandlePointer(ev ggui.PointerEvent) bool { return c.inter.Pointer(ev, c.onTap) }
 
 // HandleKey implements ggui.KeyHandler: Space or Enter runs OnTap's fn.
-func (c *CardWidget) HandleKey(ev ggui.KeyEvent) { c.Keyboard(ev, c.onTap) }
+func (c *CardWidget) HandleKey(ev ggui.KeyEvent) { c.inter.Keyboard(ev, c.onTap) }
 
 // Describe implements ggui.Describer: a card with OnTap is a button named
 // by Name.
 func (c *CardWidget) Describe() ggui.SemanticsNode {
-	return ggui.SemanticsNode{Role: c.Role, Name: c.SemanticName(), Actions: ggui.ActionFocus | ggui.ActionPress}
+	return ggui.SemanticsNode{Role: c.inter.Role, Name: c.inter.SemanticName(), Actions: ggui.ActionFocus | ggui.ActionPress}
 }
 
 // Act implements ggui.Actor: a press runs OnTap's fn.
@@ -532,7 +556,7 @@ var (
 // so a badge inside a button or a tab leaves the hover and the click to
 // what it sits in.
 type BadgeWidget struct {
-	ggui.Interactive
+	inter          ggui.Interactive
 	props          property.Owner
 	action         func()
 	motion         time.Duration
@@ -556,9 +580,9 @@ type BadgeWidget struct {
 // Secondary, Outline, Destructive, Ghost and Link, change its look.
 func Badge(s string) *BadgeWidget {
 	b := &BadgeWidget{text: widget.Text(s).NoWrap(), variant: BadgePrimary, radius: -1}
-	b.Role = ggui.RoleLink
-	b.SetName(s)
-	b.AutoKey()
+	b.inter.Role = ggui.RoleLink
+	b.inter.SetName(s)
+	b.inter.AutoKey()
 	return b
 }
 
@@ -671,7 +695,7 @@ func (b *BadgeWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		overFill, overLabel = controlkit.ColorOr(st.LinkFill, overFill), controlkit.ColorOr(st.LinkLabel, overLabel)
 	}
 	fill, label := st.Fill, st.Label
-	b.hover = controlkit.Ease(dst, &b.theme, b.Anchor(r), badgeHoverSlot, pick(hovered, 1.0, 0.0), b.motion)
+	b.hover = controlkit.Ease(dst, &b.theme, b.inter.Anchor(r), badgeHoverSlot, pick(hovered, 1.0, 0.0), b.motion)
 	if k := b.hover; k > 0 {
 		if overFill != nil {
 			fill = pick(fill == nil, fade(overFill, k), mix(controlkit.ColorOr(fill, overFill), overFill, k))
@@ -689,7 +713,7 @@ func (b *BadgeWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	b.paintLabel(dst, r, label)
 	if b.action != nil {
-		FocusRing(dst, &b.Interactive, Ring{Theme: &b.theme, Rect: r, Radius: radius, Color: b.theme.Ring, Motion: b.motion})
+		FocusRing(dst, &b.inter, Ring{Theme: &b.theme, Rect: r, Radius: radius, Color: b.theme.Ring, Motion: b.motion})
 	}
 }
 
@@ -700,8 +724,8 @@ func (b *BadgeWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 func (b *BadgeWidget) takeHover(dst *ggui.Canvas, r ggui.Rect) bool {
 	st := b.style
 	if b.action != nil {
-		b.Hit(dst, r, b, ggui.CursorShapePointer)
-		return b.Hovered && !b.IsInert()
+		b.inter.Hit(dst, r, b, ggui.CursorShapePointer)
+		return b.inter.Hovered && !b.inter.IsInert()
 	}
 	if st.HoverFill == nil && st.HoverLabel == nil && !st.Underline {
 		return false
@@ -735,16 +759,34 @@ func (b *BadgeWidget) paintLabel(dst *ggui.Canvas, r ggui.Rect, label color.Colo
 // badgeHoverSlot keeps a badge's easing into its look under the pointer.
 var badgeHoverSlot = ggui.NewSlot[*ggui.Motion]("badge hover")
 
+// HitID implements ggui.Identified.
+func (b *BadgeWidget) HitID() any { return b.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (b *BadgeWidget) Adopt(prev any) {
+	if p, ok := prev.(*BadgeWidget); ok {
+		b.inter.Adopt(&p.inter)
+		return
+	}
+	b.inter.Adopt(prev)
+}
+
+// Semantics implements ggui.Semantic.
+func (b *BadgeWidget) Semantics() (ggui.Role, string) { return b.inter.Semantics() }
+
+// ConsumesKey implements ggui.KeyConsumer.
+func (b *BadgeWidget) ConsumesKey(ev ggui.KeyEvent) bool { return b.inter.ConsumesKey(ev) }
+
 // HandlePointer implements ggui.PointerHandler, for a badge with an action.
-func (b *BadgeWidget) HandlePointer(ev ggui.PointerEvent) bool { return b.Pointer(ev, b.action) }
+func (b *BadgeWidget) HandlePointer(ev ggui.PointerEvent) bool { return b.inter.Pointer(ev, b.action) }
 
 // HandleKey implements ggui.KeyHandler: Space or Enter runs the action.
-func (b *BadgeWidget) HandleKey(ev ggui.KeyEvent) { b.Keyboard(ev, b.action) }
+func (b *BadgeWidget) HandleKey(ev ggui.KeyEvent) { b.inter.Keyboard(ev, b.action) }
 
 // Describe implements ggui.Describer: a badge with an action is a link
 // named by its label.
 func (b *BadgeWidget) Describe() ggui.SemanticsNode {
-	return ggui.SemanticsNode{Role: b.Role, Name: b.SemanticName(), Actions: ggui.ActionFocus | ggui.ActionPress}
+	return ggui.SemanticsNode{Role: b.inter.Role, Name: b.inter.SemanticName(), Actions: ggui.ActionFocus | ggui.ActionPress}
 }
 
 // Act implements ggui.Actor: a press runs the action.

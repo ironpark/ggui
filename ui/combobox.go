@@ -137,7 +137,7 @@ func (c *ComboboxWidget[T]) setOptions(options []T) bool {
 	}
 	c.search.setEntries(entries)
 	for i, v := range c.options {
-		c.search.items[i].Role = ggui.RoleOption
+		c.search.items[i].inter.Role = ggui.RoleOption
 		c.search.items[i].BindChecked(equalsReader[T]{r: c.value, v: v})
 	}
 	return true
@@ -153,7 +153,7 @@ func (c *ComboboxWidget[T]) Format(fn func(T) string) *ComboboxWidget[T] {
 		label := fn(v)
 		c.search.entries[i].label = label
 		c.search.items[i].text.Content(label)
-		c.search.items[i].SetName(label)
+		c.search.items[i].inter.SetName(label)
 	}
 	c.search.initialized = false
 	c.props.Changed()

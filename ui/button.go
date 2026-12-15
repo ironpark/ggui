@@ -161,7 +161,7 @@ var buttonDefaultsKey = ggui.NewEnvKey[buttonDefaults]("button defaults")
 type ButtonWidget struct {
 	toggleValue func() bool
 	props       property.Owner
-	ggui.Interactive
+	inter       ggui.Interactive
 	label       *widget.TextWidget
 	box         *widget.BoxWidget
 	content     *buttonContent
@@ -221,9 +221,9 @@ func Button(label string, onTap func()) *ButtonWidget {
 	b := &ButtonWidget{onTap: onTap, label: widget.Text(label).NoWrap(), variant: ButtonPrimary, size: ButtonDefault, radius: -1}
 	b.content = &buttonContent{child: b.label}
 	b.box = widget.Box(b.content)
-	b.Role = ggui.RoleButton
-	b.SetName(label)
-	b.AutoKey()
+	b.inter.Role = ggui.RoleButton
+	b.inter.SetName(label)
+	b.inter.AutoKey()
 	return b
 }
 
@@ -234,37 +234,34 @@ func Button(label string, onTap func()) *ButtonWidget {
 func ButtonWith(child ggui.Widget, onTap func()) *ButtonWidget {
 	b := &ButtonWidget{onTap: onTap, content: &buttonContent{child: child}, variant: ButtonPrimary, size: ButtonDefault, radius: -1}
 	b.box = widget.Box(b.content)
-	b.Role = ggui.RoleButton
-	b.AutoKey()
+	b.inter.Role = ggui.RoleButton
+	b.inter.AutoKey()
 	return b
 }
 
-// Icon puts an icon before the label, at the size variant's icon size and
-// gap and tinted as the label is, and narrows the padding on that side as
-// shadcn/ui does for an inline-start icon. Nil removes it. For a button
-// holding nothing but an icon use ButtonWith with one of the ButtonIcon sizes.
+// Icon puts an icon described by spec before the label, at the size variant's
+// icon size and gap and tinted as the label is, and narrows the padding on
+// that side as shadcn/ui does for an inline-start icon. A zero Spec removes it.
+// For a button holding nothing but an icon use ButtonWith with one of the
+// ButtonIcon sizes. For an arbitrary decoration widget, use Leading.
 //
-//	ui.Button("New branch", create).Outline().Icon(ui.Icon(icons.Plus))
-func (b *ButtonWidget) Icon(icon *icons.Widget) *ButtonWidget {
-	if !property.Same(b.content.lead, icon) {
-		b.content.lead = icon
-		b.props.Changed()
+//	ui.Button("New branch", create).Outline().Icon(icons.RoleSpec(icons.Plus))
+func (b *ButtonWidget) Icon(spec icons.Spec) *ButtonWidget {
+	var w ggui.Widget
+	if ic := IconFromSpec(spec); ic != nil {
+		w = ic
 	}
-	return b
+	return b.Leading(w)
 }
 
-// IconSpec puts an icon described by spec before the label. A zero Spec removes it.
-func (b *ButtonWidget) IconSpec(spec icons.Spec) *ButtonWidget {
-	return b.Icon(IconFromSpec(spec))
-}
-
-// TrailingIcon puts an icon after the label, as Icon puts one before it.
-func (b *ButtonWidget) TrailingIcon(icon *icons.Widget) *ButtonWidget {
-	if !property.Same(b.content.trail, icon) {
-		b.content.trail = icon
-		b.props.Changed()
+// TrailingIcon puts an icon described by spec after the label, as Icon puts
+// one before it. A zero Spec removes it. For an arbitrary widget, use Trailing.
+func (b *ButtonWidget) TrailingIcon(spec icons.Spec) *ButtonWidget {
+	var w ggui.Widget
+	if ic := IconFromSpec(spec); ic != nil {
+		w = ic
 	}
-	return b
+	return b.Trailing(w)
 }
 
 // Leading places an arbitrary decoration widget before the button's label.
@@ -289,11 +286,32 @@ func (b *ButtonWidget) Trailing(w ggui.Widget) *ButtonWidget {
 
 // Name names the button for Probe.Find and the inspector; Button takes
 // its text, ButtonWith needs one.
-func (b *ButtonWidget) Name(s string) *ButtonWidget { b.SetName(s); return b }
+func (b *ButtonWidget) Name(s string) *ButtonWidget { b.inter.SetName(s); return b }
+
+// SetName implements Named.
+func (b *ButtonWidget) SetName(s string) { b.inter.SetName(s) }
+
+// HasName implements Named.
+func (b *ButtonWidget) HasName() bool { return b.inter.HasName() }
+
+// HitID implements ggui.Identified.
+func (b *ButtonWidget) HitID() any { return b.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (b *ButtonWidget) Adopt(prev any) {
+	if p, ok := prev.(*ButtonWidget); ok {
+		b.inter.Adopt(&p.inter)
+		return
+	}
+	b.inter.Adopt(prev)
+}
+
+// ConsumesKey implements ggui.KeyConsumer.
+func (b *ButtonWidget) ConsumesKey(ev ggui.KeyEvent) bool { return b.inter.ConsumesKey(ev) }
 
 // BindName binds the button's name to r; see ggui.Interactive.BindName.
 func (b *ButtonWidget) BindName(r ggui.Readable[string]) *ButtonWidget {
-	b.Interactive.BindName(r)
+	b.inter.BindName(r)
 	return b
 }
 
@@ -324,7 +342,7 @@ func (b *ButtonWidget) Opens(a ggui.Actor) *ButtonWidget {
 
 // Act implements ggui.Actor.
 func (b *ButtonWidget) Act(a ggui.Action) bool {
-	if b.IsInert() {
+	if b.inter.IsInert() {
 		return false
 	}
 	if b.opener != nil && b.opener.Act(a) {
@@ -340,9 +358,9 @@ func (b *ButtonWidget) Act(a ggui.Action) bool {
 // Describe implements ggui.Describer.
 func (b *ButtonWidget) Describe() ggui.SemanticsNode {
 	n := ggui.SemanticsNode{
-		Role:     b.Role,
+		Role:     b.inter.Role,
 		Name:     b.name(),
-		Disabled: b.IsInert(),
+		Disabled: b.inter.IsInert(),
 		Selected: b.selected,
 		Actions:  ggui.ActionPress | ggui.ActionFocus,
 	}
@@ -428,10 +446,13 @@ func (b *ButtonWidget) Radius(r float64) *ButtonWidget {
 }
 
 // Disabled greys the button out and ignores the pointer while v is true.
-func (b *ButtonWidget) Disabled(v bool) *ButtonWidget { b.SetInert(v); return b }
+func (b *ButtonWidget) Disabled(v bool) *ButtonWidget { b.inter.SetInert(v); return b }
 
 // BindDisabled follows r for Disabled without a rebuild.
-func (b *ButtonWidget) BindDisabled(r ggui.Readable[bool]) *ButtonWidget { b.BindInert(r); return b }
+func (b *ButtonWidget) BindDisabled(r ggui.Readable[bool]) *ButtonWidget {
+	b.inter.BindInert(r)
+	return b
+}
 
 // Pad overrides the theme's padding, with the shorthand Insets accepts.
 func (b *ButtonWidget) Pad(sides ...float64) *ButtonWidget {
@@ -455,7 +476,7 @@ func (b *ButtonWidget) Start() *ButtonWidget {
 // Layout implements Widget.
 func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer b.props.Layout().EndLayout()
-	b.Sync()
+	b.inter.Sync()
 	if b.defaultWords != nil {
 		b.defaultName = b.defaultWords(stringsOf(env))
 	}
@@ -537,7 +558,7 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (b *ButtonWidget) labelEnv(env ggui.Env, size *ButtonSize) ggui.Env {
 	t := &b.theme
 	label := b.style.Label
-	if b.IsInert() {
+	if b.inter.IsInert() {
 		label = t.Disabled(label)
 	}
 	if b.label != nil {
@@ -619,7 +640,7 @@ func (b *ButtonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if effVar == nil {
 		effVar = b.variant
 	}
-	k := buttonPaint{inert: b.IsInert(), toggle: b.toggleValue != nil}
+	k := buttonPaint{inert: b.inter.IsInert(), toggle: b.toggleValue != nil}
 	b.easeHover(dst, r, &k)
 	if k.inert {
 		k.fill, k.label = t.Disabled(k.fill), t.Disabled(k.label)
@@ -630,12 +651,12 @@ func (b *ButtonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b.content.tint(k.label)
 	b.easeInvalid(dst, &k)
 
-	b.Hit(dst, r, b, pick(effVar == ButtonLink, ggui.CursorShapePointer, ggui.CursorShapeDefault))
+	b.inter.Hit(dst, r, b, pick(effVar == ButtonLink, ggui.CursorShapePointer, ggui.CursorShapeDefault))
 	if b.chorded && !k.inert && b.onTap != nil {
 		dst.Shortcut(b.chord, b.onTap)
 	}
 	// A menu trigger and a toggle stay put: shadcn nudges neither.
-	if b.Pressed && b.Hovered && !k.inert && b.expands == nil && !k.toggle {
+	if b.inter.Pressed && b.inter.Hovered && !k.inert && b.expands == nil && !k.toggle {
 		r.Origin.Y++
 	}
 	k.shape.rect = r
@@ -659,8 +680,8 @@ func (b *ButtonWidget) easeHover(dst *ggui.Canvas, r ggui.Rect, k *buttonPaint) 
 		effVar = b.variant
 	}
 	expanded := b.expands != nil && b.expands() && (effVar == ButtonOutline || effVar == ButtonGhost)
-	k.anchor = b.Anchor(r)
-	k.hover = controlkit.Ease(dst, &b.theme, k.anchor, buttonHoverSlot, pick((b.Hovered || expanded) && !k.inert, 1.0, 0.0), b.motion)
+	k.anchor = b.inter.Anchor(r)
+	k.hover = controlkit.Ease(dst, &b.theme, k.anchor, buttonHoverSlot, pick((b.inter.Hovered || expanded) && !k.inert, 1.0, 0.0), b.motion)
 	if k.hover >= 1 {
 		k.fill = st.Hover
 	} else if k.hover > 0 {
@@ -751,7 +772,7 @@ func (b *ButtonWidget) paintUnderline(dst *ggui.Canvas, k *buttonPaint) {
 // out around the button that lost the focus beside the one coming in.
 func (b *ButtonWidget) paintFocusRing(dst *ggui.Canvas, k *buttonPaint) {
 	t, st := &b.theme, b.style
-	focused := b.Focused && b.FocusVisible && !k.inert
+	focused := b.inter.Focused && b.inter.FocusVisible && !k.inert
 	if e := controlkit.Ease(dst, &b.theme, k.anchor, focusRingSlot, pick(focused, 1.0, 0.0), b.motion); e > 0 {
 		ring := controlkit.ColorOr(st.Ring, t.Ring)
 		line := controlkit.ColorOr(st.FocusBorder, ring)
@@ -770,15 +791,15 @@ func (b *ButtonWidget) paintFocusRing(dst *ggui.Canvas, k *buttonPaint) {
 var buttonHoverSlot = ggui.NewSlot[*ggui.Motion]("button hover")
 
 // HandleKey implements KeyHandler: Space or Enter presses the button.
-func (b *ButtonWidget) HandleKey(ev ggui.KeyEvent) { b.Keyboard(ev, b.onTap) }
+func (b *ButtonWidget) HandleKey(ev ggui.KeyEvent) { b.inter.Keyboard(ev, b.onTap) }
 
 // HandlePointer implements PointerHandler.
 func (b *ButtonWidget) HandlePointer(ev ggui.PointerEvent) bool {
-	if ev.Kind == ggui.PointerMove && b.Hovered {
+	if ev.Kind == ggui.PointerMove && b.inter.Hovered {
 		// A move over a button it hovers already changes nothing it shows.
 		ggui.NoRepaint()
 	}
-	return b.Pointer(ev, b.onTap)
+	return b.inter.Pointer(ev, b.onTap)
 }
 
 // relabel puts s on a text button and names it with it, as Button does:
@@ -788,18 +809,18 @@ func (b *ButtonWidget) Relabel(s string) *ButtonWidget {
 	if b.label != nil {
 		b.label.Content(s)
 	}
-	b.SetName(s)
+	b.inter.SetName(s)
 	return b
 }
 
 func (b *ButtonWidget) relabel(s string) { b.Relabel(s) }
 
 func (b *ButtonWidget) name() string {
-	return pick(b.SemanticName() != "", b.SemanticName(), b.defaultName)
+	return pick(b.inter.SemanticName() != "", b.inter.SemanticName(), b.defaultName)
 }
 
 // Semantics implements ggui.Semantic, including a composite trigger's fallback.
-func (b *ButtonWidget) Semantics() (ggui.Role, string) { return b.Role, b.name() }
+func (b *ButtonWidget) Semantics() (ggui.Role, string) { return b.inter.Role, b.name() }
 
 // buttonContent is what a button holds: its label or child, with optional
 // leading and trailing icons or arbitrary widgets. It centers them without

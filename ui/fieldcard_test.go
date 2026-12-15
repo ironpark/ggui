@@ -33,7 +33,7 @@ func TestFieldCardActsAsItsControlsLabel(t *testing.T) {
 	}
 	text := ggui.Pt(60, radio.Rect.Center().Y+20)
 	p.Move(text)
-	if !pro.Hovered {
+	if !pro.inter.Hovered {
 		t.Fatal("the card is not hovered over its description")
 	}
 	p.Click(text)
@@ -42,7 +42,7 @@ func TestFieldCardActsAsItsControlsLabel(t *testing.T) {
 	}
 	p.Move(radio.Rect.Center())
 	r := pro.control.(*RadioWidget[string])
-	if !r.Hovered {
+	if !r.inter.Hovered {
 		t.Fatal("the radio in the card is not hovered under the pointer")
 	}
 	if _, ok := p.FindRole(ggui.RoleRadio, "Free"); !ok {
@@ -72,15 +72,15 @@ func TestAFieldCardIsHoveredOverItsControl(t *testing.T) {
 		t.Fatal("no switch")
 	}
 	p.Move(x.Rect.Center())
-	if !card.card.Hovered || !sw.Hovered {
-		t.Fatalf("over the switch: card hovered %v, switch hovered %v; want both", card.card.Hovered, sw.Hovered)
+	if !card.card.inter.Hovered || !sw.inter.Hovered {
+		t.Fatalf("over the switch: card hovered %v, switch hovered %v; want both", card.card.inter.Hovered, sw.inter.Hovered)
 	}
 	p.Move(ggui.Pt(40, 40))
-	if !card.card.Hovered || sw.Hovered {
-		t.Fatalf("over the card's text: card hovered %v, switch hovered %v; want the card alone", card.card.Hovered, sw.Hovered)
+	if !card.card.inter.Hovered || sw.inter.Hovered {
+		t.Fatalf("over the card's text: card hovered %v, switch hovered %v; want the card alone", card.card.inter.Hovered, sw.inter.Hovered)
 	}
 	p.Move(ggui.Pt(5, 5))
-	if card.card.Hovered {
+	if card.card.inter.Hovered {
 		t.Fatal("the card is still hovered after the pointer left it")
 	}
 }
@@ -93,7 +93,7 @@ func TestFieldCardFollowsADisabledControl(t *testing.T) {
 	p := ggui.NewProbe(widget.Box(card).Padding(ggui.Insets(20)), ggui.Sz(360, 120))
 	defer p.Close()
 	p.Click(ggui.Pt(60, 40))
-	if on.Get() || card.card.Hovered {
+	if on.Get() || card.card.inter.Hovered {
 		t.Fatal("a card around a disabled switch reacted to the pointer")
 	}
 }

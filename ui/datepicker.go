@@ -203,7 +203,7 @@ func (d *DatePickerWidget) BindInvalid(r ggui.Readable[bool]) *DatePickerWidget 
 
 // Act implements ggui.Actor for the trigger's expand/collapse actions.
 func (d *DatePickerWidget) Act(a ggui.Action) bool {
-	if d.button.IsInert() {
+	if d.button.inter.IsInert() {
 		return false
 	}
 	switch a.Kind {
@@ -222,11 +222,11 @@ func (d *DatePickerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer d.props.Layout().EndLayout()
 	d.words = stringsOf(env)
 	d.button.defaultName = d.emptyText()
-	d.button.Sync()
-	if d.button.IsInert() {
+	d.button.inter.Sync()
+	if d.button.inter.IsInert() {
 		d.popup.Hide()
 	}
-	d.calendar.Disabled(d.button.IsInert())
+	d.calendar.Disabled(d.button.inter.IsInert())
 	t := theme.Of(env)
 	// panelBox's surface without its padding: the calendar brings its own,
 	// as shadcn's date picker sets p-0 on the popover around it.

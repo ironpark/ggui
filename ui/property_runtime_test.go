@@ -43,7 +43,7 @@ func selectionPropertyFixture(kind string, value ggui.Binding[string], changed f
 		return selectionProperties{w, func(v []string) { w.Options(v) }, func(r ggui.Readable[[]string]) { w.BindOptions(r) }, func() []string { return w.options }, func() []string {
 			out := []string{}
 			for _, it := range w.radios {
-				out = append(out, it.SemanticName())
+				out = append(out, it.inter.SemanticName())
 			}
 			return out
 		}}
@@ -112,7 +112,7 @@ func TestRadiosKeepDuplicateOccurrenceIdentityAndFocus(t *testing.T) {
 	first, second := w.radios[0], w.radios[1]
 	w.Options([]string{"b", "a", "a", "c"})
 	p.Frame()
-	if w.radios[1] != first || w.radios[2] != second || !first.Focused {
+	if w.radios[1] != first || w.radios[2] != second || !first.inter.Focused {
 		t.Fatal("surviving duplicate identities or focus lost")
 	}
 	b, ok := p.Find("b")

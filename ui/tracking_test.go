@@ -16,7 +16,7 @@ func TestShortcutHintsAndTheEmptyTitleAreTracked(t *testing.T) {
 	env := th.Apply(ggui.Env{})
 	room := ggui.Loose(ggui.Sz(400, 300))
 
-	item := MenuItem("Save", nil).Shortcut("ABCD")
+	item := MenuItem("Save", nil).Shortcut("ABCD").toMenuWidgets()[0].(*menuItemWidget)
 	item.Layout(room, env)
 	plain := Caption("ABCD").NoWrap().Layout(room, env).W
 	if got, want := item.shortcutSize.W, plain+4*0.1*12; math.Abs(got-want) > 0.1 {

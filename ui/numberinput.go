@@ -21,8 +21,8 @@ import (
 // spin button with its range, which is the editor: its caret and characters
 // read as any field's do. Build one with NumberInput.
 type NumberInputWidget struct {
-	props property.Owner
-	ggui.Interactive
+	props     property.Owner
+	inter     ggui.Interactive
 	value     ggui.Binding[float64]
 	text      *ggui.StateValue[string]
 	syncedVal float64 // last value synced into text
@@ -111,12 +111,20 @@ func (n *NumberInputWidget) BindName(r ggui.Readable[string]) *NumberInputWidget
 // its caret and focus.
 func (n *NumberInputWidget) Key(k any) *NumberInputWidget { n.input.Key(k); return n }
 
+// HitID implements ggui.Identified.
+func (n *NumberInputWidget) HitID() any { return n.input.HitID() }
+
+// Semantics reports the same name and role as the editor.
+func (n *NumberInputWidget) Semantics() (ggui.Role, string) {
+	return ggui.RoleSpinButton, n.input.SemanticName()
+}
+
 // Disabled greys the field out and ignores input while v is true.
-func (n *NumberInputWidget) Disabled(v bool) *NumberInputWidget { n.SetInert(v); return n }
+func (n *NumberInputWidget) Disabled(v bool) *NumberInputWidget { n.inter.SetInert(v); return n }
 
 // BindDisabled follows r for Disabled without a rebuild.
 func (n *NumberInputWidget) BindDisabled(r ggui.Readable[bool]) *NumberInputWidget {
-	n.BindInert(r)
+	n.inter.BindInert(r)
 	return n
 }
 
@@ -231,7 +239,7 @@ func (n *NumberInputWidget) current() float64 {
 
 // canStep reports whether a step in dir would move the value.
 func (n *NumberInputWidget) canStep(dir int) bool {
-	if n.disabled || n.IsInert() {
+	if n.disabled || n.inter.IsInert() {
 		return false
 	}
 	v := ggui.Untrack(n.value.Get)
@@ -308,7 +316,7 @@ func (n *NumberInputWidget) act(a ggui.Action) bool {
 // Layout implements ggui.Widget.
 func (n *NumberInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer n.props.Layout().EndLayout()
-	n.Sync()
+	n.inter.Sync()
 	if v := n.value.Get(); !n.synced || (v != n.syncedVal && !(math.IsNaN(v) && math.IsNaN(n.syncedVal))) {
 		n.syncedVal, n.synced = v, true
 		if formatted := n.format(v); ggui.Untrack(n.text.Get) != formatted {
@@ -318,7 +326,7 @@ func (n *NumberInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	n.theme = theme.Of(env)
 	t := &n.theme
 	inherited := env.Inert()
-	n.disabled = n.IsInert() || inherited
+	n.disabled = n.inter.IsInert() || inherited
 	fieldInv, _ := env.Get(fieldInvalid)
 	n.invalid = n.invalidProp.Get() || fieldInv
 	n.motion = env.Motion(t.MotionFast)
@@ -340,13 +348,13 @@ func (n *NumberInputWidget) Baseline() (float64, bool) { return n.box.Baseline()
 
 // Paint implements ggui.Widget.
 func (n *NumberInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	n.Sync()
+	n.inter.Sync()
 	// The whole box, padding included, focuses and clicks into the editor,
 	// which is the element: it describes itself as the spin button.
 	if n.disabled {
 		dst.Describe(r, n.input)
 	} else {
-		n.Hit(dst, r, n.input, ggui.CursorShapeText)
+		n.inter.Hit(dst, r, n.input, ggui.CursorShapeText)
 	}
 	at := ggui.Anchor{Rect: r, ID: n.input.HitID()}
 	fieldChromeJoined(dst, at, n.box, r, fieldLook{theme: &n.theme, focused: n.input.Focused(), invalid: n.invalid, inert: n.disabled, motion: n.motion, sides: n.sides.within(dst)})

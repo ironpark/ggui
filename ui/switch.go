@@ -20,9 +20,9 @@ type SwitchWidget struct {
 func Switch(on ggui.Binding[bool], label string) *SwitchWidget {
 	property.Require(on, "Switch")
 	s := &SwitchWidget{on: on}
-	s.Role = ggui.RoleSwitch
-	s.SetName(label)
-	s.AutoKey()
+	s.inter.Role = ggui.RoleSwitch
+	s.inter.SetName(label)
+	s.inter.AutoKey()
 	if label != "" {
 		s.label = widget.Text(label)
 	}
@@ -36,10 +36,13 @@ var knobSlot = ggui.NewSlot[*ggui.Motion]("knobSlot")
 func (s *SwitchWidget) OnChange(fn func(bool)) *SwitchWidget { s.onChange = fn; return s }
 
 // Disabled greys the switch out and ignores the pointer while v is true.
-func (s *SwitchWidget) Disabled(v bool) *SwitchWidget { s.SetInert(v); return s }
+func (s *SwitchWidget) Disabled(v bool) *SwitchWidget { s.inter.SetInert(v); return s }
 
 // BindDisabled follows r for Disabled without a rebuild.
-func (s *SwitchWidget) BindDisabled(r ggui.Readable[bool]) *SwitchWidget { s.BindInert(r); return s }
+func (s *SwitchWidget) BindDisabled(r ggui.Readable[bool]) *SwitchWidget {
+	s.inter.BindInert(r)
+	return s
+}
 
 // Small draws shadcn's sm switch: a 24 by 14 track with a 12px thumb, at
 // the theme's default ControlSize.
@@ -60,9 +63,9 @@ func (s *SwitchWidget) BindInvalid(r ggui.Readable[bool]) *SwitchWidget {
 func (s *SwitchWidget) Describe() ggui.SemanticsNode {
 	return ggui.SemanticsNode{
 		Role:     ggui.RoleSwitch,
-		Name:     s.SemanticName(),
+		Name:     s.inter.SemanticName(),
 		Checked:  ggui.Tri(ggui.Untrack(s.on.Get)),
-		Disabled: s.IsInert(),
+		Disabled: s.inter.IsInert(),
 		Actions:  ggui.ActionPress | ggui.ActionFocus,
 	}
 }
@@ -83,7 +86,7 @@ func (s *SwitchWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := &s.theme
 	box := s.paint(dst, r, s)
 	on := ggui.Untrack(s.on.Get)
-	k := controlkit.Ease(dst, &s.theme, s.Anchor(box), knobSlot, pick(on, 1.0, 0.0), s.motion)
+	k := controlkit.Ease(dst, &s.theme, s.inter.Anchor(box), knobSlot, pick(on, 1.0, 0.0), s.motion)
 	invalid := s.invalidAmount(dst, box)
 	// As shadcn's: the page's background on a light page, and on a dark one
 	// the foreground, or PrimaryFg once on.
@@ -95,7 +98,7 @@ func (s *SwitchWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	track := mix(off, t.Primary, k)
 	thumb := mix(pick(dark, t.Fg, t.Bg), pick(dark, t.PrimaryFg, t.Bg), k)
 	edge := fade(invalidBorder(t), invalid)
-	if s.IsInert() {
+	if s.inter.IsInert() {
 		track, thumb, edge = t.Disabled(track), t.Disabled(thumb), t.Disabled(edge)
 	}
 	dst.FillRoundRect(box, box.Size.H/2, track)

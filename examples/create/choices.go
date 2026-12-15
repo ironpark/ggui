@@ -55,20 +55,25 @@ func choice[T comparable](m *model, slot int, label string, value ggui.Binding[T
 		return "Keep " + label + " when shuffling"
 	})
 	var hoverInk color.Color
-	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+	hovered := ggui.State(false)
+	focused := ggui.State(false)
+	tile := ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 		hoverInk = theme.Fade(theme.Of(env).Fg, .045)
 		size := styled.Layout(c, env)
 		tooltip.Layout(ggui.Tight(ggui.Sz(24, 24)), env)
 		return size
 	}, func(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(styled, r)
-		if selectWidget.Hovered {
+		h := hovered.Get()
+		f := focused.Get()
+		if h {
 			dst.FillRoundRect(r, 10, hoverInk)
 		}
-		if selectWidget.Hovered || selectWidget.Focused || lock.Hovered || lock.Focused || ggui.Peek(m.locked)[slot] {
+		if h || f || ggui.Peek(m.locked)[slot] {
 			dst.Paint(tooltip, ggui.Rct(ggui.Pt(r.Origin.X+r.Size.W-52, r.Origin.Y+(r.Size.H-24)/2), ggui.Sz(24, 24)))
 		}
 	})
+	return widget.Within(tile).OnHover(hovered.Set).OnFocus(focused.Set)
 }
 
 func tileMark(m *model, slot int) ggui.Widget {

@@ -19,11 +19,12 @@ const (
 	commandStyle               // taller, with a muted highlight
 )
 
-// MenuItemWidget is one row in a Menu: an action, a checkable action or the
-// trigger of a submenu. Build one with MenuItem, MenuCheckbox or MenuSub.
-type MenuItemWidget struct {
-	props property.Owner
-	ggui.Interactive
+// menuItemWidget is one internal rendering row in a Menu: an action, a
+// checkable action or the trigger of a submenu. Constructed from MenuEntry
+// values inside menuPanel, or internally by CommandWidget.
+type menuItemWidget struct {
+	props        property.Owner
+	inter        ggui.Interactive
 	text         *widget.TextWidget
 	label        string
 	onTap        func()
@@ -56,30 +57,18 @@ type MenuItemWidget struct {
 	popup    *widget.PopupWidget
 }
 
-// MenuItem creates an entry that runs onTap and closes the menu.
-func MenuItem(label string, onTap func()) *MenuItemWidget {
-	it := &MenuItemWidget{text: widget.Text(label).NoWrap(), label: label, onTap: onTap}
-	it.Role = ggui.RoleMenuItem
-	it.SetName(label)
-	it.AutoKey()
+// newMenuItem creates an internal row widget that runs onTap and closes the menu.
+func newMenuItem(label string, onTap func()) *menuItemWidget {
+	it := &menuItemWidget{text: widget.Text(label).NoWrap(), label: label, onTap: onTap}
+	it.inter.Role = ggui.RoleMenuItem
+	it.inter.SetName(label)
+	it.inter.AutoKey()
 	return it
 }
 
-// MenuCheckbox creates an entry that toggles checked and shows a check
-// mark while it is true. Choosing it leaves the menu open.
-func MenuCheckbox(label string, checked ggui.Binding[bool]) *MenuItemWidget {
-	property.Require(checked, "MenuCheckbox")
-	it := MenuItem(label, func() { checked.Set(!ggui.Untrack(checked.Get)) }).BindChecked(checked)
-	it.stay = true
-	return it
-}
-
-// MenuSub creates an entry that opens entries as a submenu beside it. The
-// submenu opens when the pointer rests on the row, on a click, and on
-// Right, Enter or Space; Left or Escape closes it and leaves the menu
-// around it open.
-func MenuSub(label string, entries ...ggui.Widget) *MenuItemWidget {
-	it := MenuItem(label, nil)
+// newMenuSub creates an internal row widget that opens entries as a submenu beside it.
+func newMenuSub(label string, entries ...ggui.Widget) *menuItemWidget {
+	it := newMenuItem(label, nil)
 	it.sub = newMenu()
 	it.sub.fit, it.sub.parent = true, it
 	it.sub.body.content = it.sub.column(entries)
@@ -96,7 +85,7 @@ const shortcutTracking = 0.1
 // shortcut. A chord such as "cmd+shift+z" shows as the platform writes it,
 // "⇧⌘Z" on macOS and "Ctrl+Shift+Z" elsewhere; other text, such as "⌘N",
 // shows as it is.
-func (it *MenuItemWidget) Shortcut(s string) *MenuItemWidget {
+func (it *menuItemWidget) Shortcut(s string) *menuItemWidget {
 	defer property.Watch(&it.props, &it.shortcut)()
 	s = shortcutLabel(s)
 	if it.shortcut == nil {
@@ -109,7 +98,7 @@ func (it *MenuItemWidget) Shortcut(s string) *MenuItemWidget {
 
 // Icon puts w, usually an Icon, before the label. It is drawn in the
 // row's text color.
-func (it *MenuItemWidget) Icon(w ggui.Widget) *MenuItemWidget {
+func (it *menuItemWidget) Icon(w ggui.Widget) *menuItemWidget {
 	if !property.Same(it.icon, w) {
 		it.icon = w
 		it.props.Changed()
@@ -119,7 +108,7 @@ func (it *MenuItemWidget) Icon(w ggui.Widget) *MenuItemWidget {
 
 // Inset starts the label where it would start after an icon, so a row
 // without one lines up with the rows that have one.
-func (it *MenuItemWidget) Inset() *MenuItemWidget {
+func (it *menuItemWidget) Inset() *menuItemWidget {
 	defer property.Watch(&it.props, &it.inset)()
 	it.inset = true
 	return it
@@ -127,28 +116,55 @@ func (it *MenuItemWidget) Inset() *MenuItemWidget {
 
 // Destructive draws the row in the theme's Destructive color, for an
 // action that deletes or cannot be undone.
-func (it *MenuItemWidget) Destructive() *MenuItemWidget {
+func (it *menuItemWidget) Destructive() *menuItemWidget {
 	defer property.Watch(&it.props, &it.destructive)()
 	it.destructive = true
 	return it
 }
 
 // Disabled greys the item out and ignores it while v is true.
-func (it *MenuItemWidget) Disabled(v bool) *MenuItemWidget { it.SetInert(v); return it }
+func (it *menuItemWidget) Disabled(v bool) *menuItemWidget { it.inter.SetInert(v); return it }
 
 // BindDisabled follows r for Disabled without a rebuild.
-func (it *MenuItemWidget) BindDisabled(r ggui.Readable[bool]) *MenuItemWidget {
-	it.BindInert(r)
+func (it *menuItemWidget) BindDisabled(r ggui.Readable[bool]) *menuItemWidget {
+	it.inter.BindInert(r)
 	return it
 }
+
+// Name sets the accessible name.
+func (it *menuItemWidget) Name(name string) *menuItemWidget { it.inter.SetName(name); return it }
+
+// BindName follows a non-nil accessible-name reader.
+func (it *menuItemWidget) BindName(r ggui.Readable[string]) *menuItemWidget {
+	it.inter.BindName(r)
+	return it
+}
+
+// Key assigns an input identity.
+func (it *menuItemWidget) Key(k any) *menuItemWidget { it.inter.SetKey(k); return it }
+
+// HitID implements ggui.Identified.
+func (it *menuItemWidget) HitID() any { return it.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (it *menuItemWidget) Adopt(prev any) {
+	if p, ok := prev.(*menuItemWidget); ok {
+		it.inter.Adopt(&p.inter)
+		return
+	}
+	it.inter.Adopt(prev)
+}
+
+// Semantics implements ggui.Semantic.
+func (it *menuItemWidget) Semantics() (ggui.Role, string) { return it.inter.Semantics() }
 
 // Checked makes the row checkable and shows a check mark at its right
 // edge while v is true. A checkable row keeps room for the mark either
 // way, so the label does not move as it comes and goes.
-func (it *MenuItemWidget) Checked(v bool) *MenuItemWidget { return it.BindChecked(ggui.Const(v)) }
+func (it *menuItemWidget) Checked(v bool) *menuItemWidget { return it.BindChecked(ggui.Const(v)) }
 
 // BindChecked is Checked following r.
-func (it *MenuItemWidget) BindChecked(r ggui.Readable[bool]) *MenuItemWidget {
+func (it *menuItemWidget) BindChecked(r ggui.Readable[bool]) *menuItemWidget {
 	property.Require(r, "BindChecked")
 	defer property.Watch(&it.props, &it.checkable)()
 	it.checked, it.checkable = r, true
@@ -156,18 +172,18 @@ func (it *MenuItemWidget) BindChecked(r ggui.Readable[bool]) *MenuItemWidget {
 }
 
 // isChecked reports whether the row shows its check mark.
-func (it *MenuItemWidget) isChecked() bool {
+func (it *menuItemWidget) isChecked() bool {
 	return it.checked != nil && ggui.Untrack(it.checked.Get)
 }
 
 // Describe implements ggui.Describer: whether a checkable row is checked
 // and whether a submenu is showing.
-func (it *MenuItemWidget) Describe() ggui.SemanticsNode {
-	n := ggui.SemanticsNode{Role: it.Role, Name: it.SemanticName(), Disabled: it.IsInert(), Actions: ggui.ActionPress | ggui.ActionFocus}
+func (it *menuItemWidget) Describe() ggui.SemanticsNode {
+	n := ggui.SemanticsNode{Role: it.inter.Role, Name: it.inter.SemanticName(), Disabled: it.inter.IsInert(), Actions: ggui.ActionPress | ggui.ActionFocus}
 	if it.checkable {
 		n.Checked = ggui.Tri(it.isChecked())
 		// A combobox's option is selected, as a Select's is, when checked.
-		n.Selected = it.Role == ggui.RoleOption && it.isChecked()
+		n.Selected = it.inter.Role == ggui.RoleOption && it.isChecked()
 	}
 	if it.sub != nil {
 		open := it.subPopup.IsOpen()
@@ -179,8 +195,8 @@ func (it *MenuItemWidget) Describe() ggui.SemanticsNode {
 
 // Act implements ggui.Actor: pressing the row, and opening or closing its
 // submenu.
-func (it *MenuItemWidget) Act(a ggui.Action) bool {
-	if it.IsInert() {
+func (it *menuItemWidget) Act(a ggui.Action) bool {
+	if it.inter.IsInert() {
 		return false
 	}
 	switch {
@@ -198,7 +214,7 @@ func (it *MenuItemWidget) Act(a ggui.Action) bool {
 
 // dismiss closes the popup the row is in, and every menu it is a submenu
 // of.
-func (it *MenuItemWidget) dismiss() {
+func (it *menuItemWidget) dismiss() {
 	for it != nil {
 		if it.menu != nil {
 			it.menu.closeSub()
@@ -213,8 +229,8 @@ func (it *MenuItemWidget) dismiss() {
 	}
 }
 
-func (it *MenuItemWidget) run() {
-	if it.IsInert() {
+func (it *menuItemWidget) run() {
+	if it.inter.IsInert() {
 		return
 	}
 	if it.sub != nil {
@@ -234,8 +250,8 @@ func (it *MenuItemWidget) run() {
 // openSub shows the row's submenu, closing any other its menu was showing.
 // first highlights the submenu's first item, as opening from the keyboard
 // does.
-func (it *MenuItemWidget) openSub(first bool) {
-	if it.sub == nil || it.IsInert() {
+func (it *menuItemWidget) openSub(first bool) {
+	if it.sub == nil || it.inter.IsInert() {
 		return
 	}
 	if it.menu != nil {
@@ -249,7 +265,7 @@ func (it *MenuItemWidget) openSub(first bool) {
 	it.sub.current, it.sub.hover = -1, -1
 	it.sub.search.clear()
 	for _, row := range it.sub.items {
-		row.Sync()
+		row.inter.Sync()
 	}
 	if first {
 		it.sub.jumpFirst()
@@ -260,19 +276,19 @@ func (it *MenuItemWidget) openSub(first bool) {
 // placeSub closes an open submenu whose menu has closed. The popup itself
 // keeps it beside the row: at the end of it in the reading direction, or
 // at the start where the window has no room, entering from that side.
-func (it *MenuItemWidget) placeSub() {
+func (it *menuItemWidget) placeSub() {
 	if !it.subPopup.IsOpen() {
 		return
 	}
 	// A submenu goes with the menu it is in.
-	if it.popup != nil && !it.popup.IsOpen() || it.IsInert() {
+	if it.popup != nil && !it.popup.IsOpen() || it.inter.IsInert() {
 		it.sub.closeSub()
 		it.subPopup.Hide()
 	}
 }
 
 // menuItemFace is a submenu row as its popup's anchor: the row itself.
-type menuItemFace struct{ it *MenuItemWidget }
+type menuItemFace struct{ it *menuItemWidget }
 
 func (f menuItemFace) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return f.it.layoutRow(c, env)
@@ -280,9 +296,9 @@ func (f menuItemFace) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (f menuItemFace) Paint(dst *ggui.Canvas, r ggui.Rect) { f.it.paintRow(dst, r) }
 
 // Layout implements Widget.
-func (it *MenuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+func (it *menuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer it.props.Layout().EndLayout()
-	it.Sync()
+	it.inter.Sync()
 	it.theme = theme.Of(env)
 	it.env = env
 	it.popup, _ = widget.PopupOf(env)
@@ -305,7 +321,7 @@ func (it *MenuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 // ink is the color the row's label, icon and marks are drawn in.
-func (it *MenuItemWidget) ink(lit bool) color.Color {
+func (it *menuItemWidget) ink(lit bool) color.Color {
 	t := &it.theme
 	var c color.Color = t.PopoverFg
 	switch {
@@ -316,7 +332,7 @@ func (it *MenuItemWidget) ink(lit bool) color.Color {
 	case lit:
 		c = t.AccentFg
 	}
-	if it.IsInert() {
+	if it.inter.IsInert() {
 		c = t.Disabled(c)
 	}
 	return c
@@ -324,7 +340,7 @@ func (it *MenuItemWidget) ink(lit bool) color.Color {
 
 // layoutRow measures the row: an icon, the label, and a shortcut, a check
 // mark or a submenu's chevron at the right edge.
-func (it *MenuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size {
+func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t := &it.theme
 	it.pad = t.ItemPad
 	if it.style == commandStyle {
@@ -349,7 +365,7 @@ func (it *MenuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 	}
 	it.shortcutSize = ggui.Size{}
 	if it.shortcut != nil {
-		it.shortcut.Color(pick(it.IsInert(), t.Disabled(t.MutedFg), t.MutedFg))
+		it.shortcut.Color(pick(it.inter.IsInert(), t.Disabled(t.MutedFg), t.MutedFg))
 		it.shortcutSize = it.shortcut.Layout(inner, env)
 		trail = it.shortcutSize.W + t.Space*3
 	}
@@ -363,7 +379,7 @@ func (it *MenuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 }
 
 // Paint implements Widget.
-func (it *MenuItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+func (it *menuItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if it.sub == nil {
 		it.paintRow(dst, r)
 		return
@@ -373,7 +389,7 @@ func (it *MenuItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // paintRow paints the row and registers its input.
-func (it *MenuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
+func (it *menuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
 	t := &it.theme
 	// A disabled item takes no input but is still part of the menu.
 	dst.Describe(r, it)
@@ -399,7 +415,7 @@ func (it *MenuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
 		right -= t.IconSize + menuGap(t)
 	}
 	if it.shortcut != nil {
-		if !it.IsInert() {
+		if !it.inter.IsInert() {
 			it.shortcut.Color(pick(lit, pick(it.style == commandStyle, t.Fg, t.AccentFg), t.MutedFg))
 		}
 		dst.Paint(it.shortcut, ggui.Rct(ggui.Pt(right-it.shortcutSize.W, r.Origin.Y+(r.Size.H-it.shortcutSize.H)/2), it.shortcutSize))
@@ -415,12 +431,12 @@ func (it *MenuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
 // paintHighlight registers the row's pointer input and paints the
 // highlight under it while it is active or hovered, and reports whether
 // it is lit.
-func (it *MenuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
-	if it.IsInert() {
+func (it *menuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
+	if it.inter.IsInert() {
 		return false
 	}
 	dst.HitPointer(r, it)
-	if lit := it.active || (it.onHover == nil && it.Hovered); !lit {
+	if lit := it.active || (it.onHover == nil && it.inter.Hovered); !lit {
 		return false
 	}
 	t := &it.theme
@@ -437,12 +453,12 @@ func (it *MenuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
 }
 
 // HandlePointer implements PointerHandler.
-func (it *MenuItemWidget) HandlePointer(ev ggui.PointerEvent) bool {
-	if ev.Kind == ggui.PointerMove && it.motion.Moved(ev.Pos) && !it.IsInert() && it.onHover != nil {
+func (it *menuItemWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerMove && it.motion.Moved(ev.Pos) && !it.inter.IsInert() && it.onHover != nil {
 		it.onHover()
 	}
 	if ev.Kind == ggui.PointerExit && it.menu != nil {
 		it.menu.pointLeft(it)
 	}
-	return it.Pointer(ev, it.run)
+	return it.inter.Pointer(ev, it.run)
 }

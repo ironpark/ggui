@@ -221,14 +221,14 @@ func TestContextMenuAtLocalCoordinatesReevaluationAndEmptySuppression(t *testing
 
 	p := ggui.NewProbe(ggui.Reactive(func() ggui.Widget {
 		v := version.Get()
-		ctx = ui.ContextMenuAt(canvas, func(at ggui.Point) []ggui.Widget {
+		ctx = ui.ContextMenuAt(canvas, func(at ggui.Point) []ui.MenuEntry {
 			seenAt = append(seenAt, at)
 			// Right half (X >= 100) represents empty canvas space -> suppress menu.
 			if at.X >= 100 {
 				return nil
 			}
 			label := fmt.Sprintf("Inspect %.0f,%.0f v%d", at.X, at.Y, v)
-			return []ggui.Widget{ui.MenuItem(label, func() { chosen = label })}
+			return []ui.MenuEntry{ui.MenuItem(label, func() { chosen = label })}
 		}).Name("Canvas menu").Key("canvas-ctx")
 		// Offset by (40, 50) inside the window so local != window coordinates.
 		return widget.Box(ctx).Padding(ggui.EdgeInsets{Left: 40, Top: 50})
@@ -301,11 +301,11 @@ func TestNativeContextMenuAtAndFuncEmptySuppression(t *testing.T) {
 	var nativePicked string
 	var nativeAt ggui.Point
 
-	cmFunc := ui.ContextMenuFunc(funcProbe, func() []ggui.Widget {
+	cmFunc := ui.ContextMenuFunc(funcProbe, func() []ui.MenuEntry {
 		if !allowFunc {
-			return []ggui.Widget{}
+			return []ui.MenuEntry{}
 		}
-		return []ggui.Widget{ui.MenuItem("Act", nil)}
+		return []ui.MenuEntry{ui.MenuItem("Act", nil)}
 	}).Name("Func menu")
 
 	cmNative := ui.NativeContextMenuAt(nativeProbe, func(at ggui.Point) []ggui.MenuItem {
@@ -590,7 +590,7 @@ func TestButtonStartAlignsContentInLTRAndRTL(t *testing.T) {
 
 		centered := ui.ButtonWith(measureChild(&cText), nil).Name("Centered")
 		started := ui.ButtonWith(measureChild(&sText), nil).Name("Started").Start()
-		iconStarted := ui.ButtonWith(measureChild(&iText), nil).Name("IconStarted").Icon(ui.Icon(icons.Plus)).Start()
+		iconStarted := ui.ButtonWith(measureChild(&iText), nil).Name("IconStarted").Icon(icons.RoleSpec(icons.Plus)).Start()
 
 		col := widget.Column(centered, started, iconStarted).Align(widget.AlignStretch).Gap(8)
 		p := ggui.NewProbe(ggui.Provide(ggui.DirectionKey, dir, col), ggui.Sz(300, 200))

@@ -1273,8 +1273,8 @@ func f(w ggui.Widget, fn func()) {
 	ui.Column[Row]("Name", nil).Sortable(nil)
 	ui.Toast("Saved", "Changes applied").Success()
 	ui.Toast("Saved", "Forgotten show")
-	ui.MenuEntryItem("Copy", fn).Disabled(true)
-	ui.SubmenuEntry("More").Icon(w)
+	ui.MenuItem("Copy", fn).Disabled(true)
+	ui.Submenu("More").Icon(w)
 }
 `,
 			want: 10,

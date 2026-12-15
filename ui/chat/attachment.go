@@ -48,7 +48,7 @@ type AttachmentWidget struct {
 	image                                *ggfx.Image
 	imageAlt                             string
 	actions                              []ggui.Widget
-	trigger                              *ui.ButtonWidget
+	trigger                              *attachmentTrigger
 	state                                AttachmentState
 	words                                *ui.Strings // the Strings of the last layout
 	stateReader                          ggui.Readable[AttachmentState]
@@ -96,13 +96,42 @@ func (a *AttachmentWidget) Actions(actions ...ggui.Widget) *AttachmentWidget {
 	return a
 }
 
+type attachmentTrigger struct {
+	ggui.Interactive
+	onTap func()
+}
+
+func (t *attachmentTrigger) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
+		Role:     t.Role,
+		Name:     t.SemanticName(),
+		Disabled: t.IsInert(),
+		Actions:  ggui.ActionPress | ggui.ActionFocus,
+	}
+}
+
+func (t *attachmentTrigger) Act(a ggui.Action) bool {
+	if t.IsInert() || a.Kind != ggui.ActionPress || t.onTap == nil {
+		return false
+	}
+	t.onTap()
+	return true
+}
+
+func (t *attachmentTrigger) HandleKey(ev ggui.KeyEvent)              { t.Keyboard(ev, t.onTap) }
+func (t *attachmentTrigger) HandlePointer(ev ggui.PointerEvent) bool { return t.Pointer(ev, t.onTap) }
+
 // Trigger makes the whole card activatable. Give the action a descriptive name,
 // e.g. "Preview report.pdf". Passing nil removes the trigger.
 func (a *AttachmentWidget) Trigger(name string, fn func()) *AttachmentWidget {
 	if fn == nil {
 		a.trigger = nil
 	} else {
-		a.trigger = ui.ButtonWith(widget.EmptyBox(), fn).Name(name).Ghost().Pad(0)
+		tr := &attachmentTrigger{onTap: fn}
+		tr.Role = ggui.RoleButton
+		tr.SetName(name)
+		tr.AutoKey()
+		a.trigger = tr
 	}
 	return a
 }
@@ -208,7 +237,7 @@ func (a *AttachmentWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	a.descriptionRect = ggui.Rct(ggui.Pt(at.X, at.Y+m.title.H+2), ggui.Sz(m.textW, m.desc.H))
 	a.layoutMedia(env)
 	if a.trigger != nil {
-		a.trigger.Layout(ggui.Loose(ggui.Sz(m.w, m.h)), env)
+		a.trigger.Sync()
 	}
 	return c.Constrain(ggui.Sz(m.w, m.h))
 }

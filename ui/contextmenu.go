@@ -9,7 +9,7 @@ import (
 // ContextMenuWidget wraps content with a secondary-click action menu.
 // Keep the widget alive or assign a Key when rebuilding it.
 type ContextMenuWidget struct {
-	ggui.Interactive
+	inter     ggui.Interactive
 	content   ggui.Widget
 	menu      *MenuWidget
 	rect      ggui.Rect
@@ -21,7 +21,7 @@ type ContextMenuWidget struct {
 
 	// entries makes a ContextMenuAt or ContextMenuFunc's entries into lazy as the menu opens.
 	nativeEntries func(ggui.Point) []ggui.MenuItem
-	entries       func(ggui.Point) []ggui.Widget
+	entries       func(ggui.Point) []MenuEntry
 	lazy          *lazyEntries
 
 	// inner are where the context menus inside content were painted last,
@@ -32,9 +32,9 @@ type ContextMenuWidget struct {
 // ContextMenu opens entries at the right-click position. Tab focuses the
 // wrapper; Shift+F10, Enter or Space opens it from the keyboard. Entries are
 // those of Menu, with the same arrow navigation and submenus.
-func ContextMenu(content ggui.Widget, entries ...ggui.Widget) *ContextMenuWidget {
+func ContextMenu(content ggui.Widget, entries ...MenuEntry) *ContextMenuWidget {
 	m := panelMenu()
-	m.body.content = m.column(entries)
+	m.body.content = m.column(menuEntriesToWidgets(entries))
 	return newContextMenu(content, m)
 }
 
@@ -54,8 +54,8 @@ func panelMenu() *MenuWidget {
 // its menu opens, such as a row in a list that follows live state, whose
 // entries would otherwise be made with every rebuild. Returning an empty slice
 // suppresses the menu.
-func ContextMenuFunc(content ggui.Widget, entries func() []ggui.Widget) *ContextMenuWidget {
-	return ContextMenuAt(content, func(ggui.Point) []ggui.Widget {
+func ContextMenuFunc(content ggui.Widget, entries func() []MenuEntry) *ContextMenuWidget {
+	return ContextMenuAt(content, func(ggui.Point) []MenuEntry {
 		if entries == nil {
 			return nil
 		}
@@ -68,13 +68,13 @@ func ContextMenuFunc(content ggui.Widget, entries func() []ggui.Widget) *Context
 // (0, content.H) when opened from the keyboard or accessibility). Returning an
 // empty slice suppresses the menu and leaves secondary pointer presses
 // unconsumed.
-func ContextMenuAt(content ggui.Widget, entries func(at ggui.Point) []ggui.Widget) *ContextMenuWidget {
+func ContextMenuAt(content ggui.Widget, entries func(at ggui.Point) []MenuEntry) *ContextMenuWidget {
 	m := panelMenu()
 	lazy := &lazyEntries{}
 	m.body.content = lazy
 	c := newContextMenu(content, m)
 	if entries == nil {
-		entries = func(ggui.Point) []ggui.Widget { return nil }
+		entries = func(ggui.Point) []MenuEntry { return nil }
 	}
 	c.entries, c.lazy = entries, lazy
 	return c
@@ -105,7 +105,7 @@ func NativeContextMenuAt(content ggui.Widget, entries func(at ggui.Point) []ggui
 	if entries == nil {
 		entries = func(ggui.Point) []ggui.MenuItem { return nil }
 	}
-	c := ContextMenuAt(content, func(at ggui.Point) []ggui.Widget { return menuEntries(entries(at)) })
+	c := ContextMenuAt(content, func(at ggui.Point) []MenuEntry { return menuEntries(entries(at)) })
 	c.nativeEntries = entries
 	return c
 }
@@ -116,8 +116,8 @@ const contextMenuDrop = 4
 
 func newContextMenu(content ggui.Widget, m *MenuWidget) *ContextMenuWidget {
 	c := &ContextMenuWidget{content: content, menu: m}
-	c.Role = ggui.RoleMenu
-	c.AutoKey()
+	c.inter.Role = ggui.RoleMenu
+	c.inter.AutoKey()
 	c.menu.keys = c
 	// shadcn's side="right" sideOffset=0 align="start" alignOffset=4 about
 	// the point pressed: the panel's corner is at the pointer and four
@@ -133,7 +133,7 @@ func (c *ContextMenuWidget) build() {
 	if c.entries == nil || c.lazy.col != nil {
 		return
 	}
-	entries := c.entries(c.localAt)
+	entries := menuEntriesToWidgets(c.entries(c.localAt))
 	if len(entries) == 0 {
 		c.menu.hide()
 		return
@@ -158,11 +158,20 @@ func (e *lazyEntries) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // Name sets the accessible name of the context-menu target.
-func (c *ContextMenuWidget) Name(name string) *ContextMenuWidget { c.SetName(name); return c }
+func (c *ContextMenuWidget) Name(name string) *ContextMenuWidget { c.inter.SetName(name); return c }
+
+// SetName implements Named.
+func (c *ContextMenuWidget) SetName(name string) { c.inter.SetName(name) }
+
+// HasName implements Named.
+func (c *ContextMenuWidget) HasName() bool { return c.inter.HasName() }
+
+// HitID implements ggui.Identified.
+func (c *ContextMenuWidget) HitID() any { return c.inter.HitID() }
 
 // Disabled disables menu invocation while leaving the wrapped content usable.
 func (c *ContextMenuWidget) Disabled(v bool) *ContextMenuWidget {
-	c.SetInert(v)
+	c.inter.SetInert(v)
 	if v {
 		c.menu.hide()
 	}
@@ -173,7 +182,7 @@ func (c *ContextMenuWidget) Disabled(v bool) *ContextMenuWidget {
 func (c *ContextMenuWidget) Popup() *widget.PopupWidget { return c.menu.popup }
 
 func (c *ContextMenuWidget) open(at, localAt ggui.Point, first bool) bool {
-	if c.IsInert() {
+	if c.inter.IsInert() {
 		return false
 	}
 	c.localAt = localAt
@@ -188,11 +197,11 @@ func (c *ContextMenuWidget) open(at, localAt ggui.Point, first bool) bool {
 		}
 		// Rebuild the fallback from this invocation's snapshot.
 		c.menu.items = nil
-		c.lazy.col = c.menu.column(menuEntries(entries))
+		c.lazy.col = c.menu.column(menuEntriesToWidgets(menuEntries(entries)))
 	} else if c.entries != nil {
 		c.lazy.col = nil
 		c.menu.items = nil
-		entries := c.entries(localAt)
+		entries := menuEntriesToWidgets(c.entries(localAt))
 		if len(entries) == 0 {
 			c.menu.hide()
 			return false
@@ -207,14 +216,14 @@ func (c *ContextMenuWidget) open(at, localAt ggui.Point, first bool) bool {
 
 // Describe exposes menu invocation to accessibility clients.
 func (c *ContextMenuWidget) Describe() ggui.SemanticsNode {
-	return ggui.SemanticsNode{Role: c.Role, Name: c.name(), Disabled: c.IsInert(),
+	return ggui.SemanticsNode{Role: c.inter.Role, Name: c.name(), Disabled: c.inter.IsInert(),
 		Expanded: ggui.Expandable(c.Popup().IsOpen()),
 		Actions:  ggui.ActionFocus | ggui.ActionPress | ggui.ActionExpand | ggui.ActionCollapse}
 }
 
 // Act implements ggui.Actor.
 func (c *ContextMenuWidget) Act(a ggui.Action) bool {
-	if c.IsInert() {
+	if c.inter.IsInert() {
 		return false
 	}
 	switch a.Kind {
@@ -231,8 +240,8 @@ func (c *ContextMenuWidget) Act(a ggui.Action) bool {
 
 // Layout implements ggui.Widget.
 func (c *ContextMenuWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	c.Sync()
-	if c.IsInert() {
+	c.inter.Sync()
+	if c.inter.IsInert() {
 		c.menu.hide()
 	}
 	if c.Popup().IsOpen() {
@@ -252,13 +261,13 @@ func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	c.rect = r
 	dst.Describe(r, c)
-	if !c.IsInert() {
+	if !c.inter.IsInert() {
 		dst.HitKey(r, c)
 	}
 	// A context menu inside another tells it where it is, in a frame whose
 	// regions take input; one painted in part keeps the last whole frame's.
 	if dst.TakesInput() {
-		if outer, ok := dst.Enclosing().(*ContextMenuWidget); ok && !c.IsInert() {
+		if outer, ok := dst.Enclosing().(*ContextMenuWidget); ok && !c.inter.IsInert() {
 			outer.inner = append(outer.inner, dst.Visible(r))
 		}
 		c.inner = c.inner[:0]
@@ -267,15 +276,15 @@ func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// Secondary clicks take precedence over child controls, though not over
 	// a context menu inside this one, as a row's in a list that has its own;
 	// other events pass on.
-	if !c.IsInert() {
+	if !c.inter.IsInert() {
 		dst.HitPointer(r, c)
 	}
-	c.FocusRing(dst, r, c.theme.Radius, c.theme.Ring)
+	c.inter.FocusRing(dst, r, c.theme.Radius, c.theme.Ring)
 }
 
 // HandlePointer implements ggui.PointerHandler.
 func (c *ContextMenuWidget) HandlePointer(ev ggui.PointerEvent) bool {
-	if c.IsInert() || ev.Button != ggui.MouseButtonRight {
+	if c.inter.IsInert() || ev.Button != ggui.MouseButtonRight {
 		return false
 	}
 	for _, r := range c.inner {
@@ -295,7 +304,7 @@ func (c *ContextMenuWidget) HandlePointer(ev ggui.PointerEvent) bool {
 
 // ConsumesKey implements ggui.KeyConsumer.
 func (c *ContextMenuWidget) ConsumesKey(ev ggui.KeyEvent) bool {
-	if c.IsInert() || ev.Kind != ggui.KeyPress {
+	if c.inter.IsInert() || ev.Kind != ggui.KeyPress {
 		return false
 	}
 	return ggui.Activates(ev) || (ev.Key == ggui.KeyF10 && ev.Mods.Shift) ||
@@ -304,12 +313,12 @@ func (c *ContextMenuWidget) ConsumesKey(ev ggui.KeyEvent) bool {
 
 // HandleKey implements ggui.KeyHandler.
 func (c *ContextMenuWidget) HandleKey(ev ggui.KeyEvent) {
-	c.Keyboard(ev, nil)
-	if ev.Kind == ggui.KeyText && !c.IsInert() && c.Popup().IsOpen() {
+	c.inter.Keyboard(ev, nil)
+	if ev.Kind == ggui.KeyText && !c.inter.IsInert() && c.Popup().IsOpen() {
 		c.menu.typeahead(ev.Text)
 		return
 	}
-	if c.IsInert() || ev.Kind != ggui.KeyPress {
+	if c.inter.IsInert() || ev.Kind != ggui.KeyPress {
 		return
 	}
 	if !c.Popup().IsOpen() {
@@ -328,33 +337,37 @@ func (c *ContextMenuWidget) HandleKey(ev ggui.KeyEvent) {
 
 // Adopt retains an open menu and its position across keyed rebuilds.
 func (c *ContextMenuWidget) Adopt(prev any) {
-	c.Interactive.Adopt(prev)
-	if p, ok := prev.(*ContextMenuWidget); ok && !c.IsInert() {
-		c.tookPress = p.tookPress
-		if p.Popup().IsOpen() && p.at != nil {
-			c.at = p.at
-			c.localAt = p.localAt
-			c.build()
-			if c.entries == nil || c.lazy.col != nil {
-				c.Popup().ShowAt(*c.at)
+	if p, ok := prev.(*ContextMenuWidget); ok {
+		c.inter.Adopt(&p.inter)
+		if !c.inter.IsInert() {
+			c.tookPress = p.tookPress
+			if p.Popup().IsOpen() && p.at != nil {
+				c.at = p.at
+				c.localAt = p.localAt
+				c.build()
+				if c.entries == nil || c.lazy.col != nil {
+					c.Popup().ShowAt(*c.at)
+				}
+			}
+			c.menu.current = p.menu.current
+			if c.menu.current >= len(c.menu.items) {
+				c.menu.current = -1
 			}
 		}
-		c.menu.current = p.menu.current
-		if c.menu.current >= len(c.menu.items) {
-			c.menu.current = -1
-		}
+		return
 	}
+	c.inter.Adopt(prev)
 }
 
 // BindDisabled follows r for Disabled without rebuilding the control.
 func (c *ContextMenuWidget) BindDisabled(r ggui.Readable[bool]) *ContextMenuWidget {
-	c.BindInert(r)
+	c.inter.BindInert(r)
 	return c
 }
 
 func (c *ContextMenuWidget) name() string {
-	return pick(c.SemanticName() != "", c.SemanticName(), c.words.orDefault().ContextMenuName)
+	return pick(c.inter.SemanticName() != "", c.inter.SemanticName(), c.words.orDefault().ContextMenuName)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (c *ContextMenuWidget) Semantics() (ggui.Role, string) { return c.Role, c.name() }
+func (c *ContextMenuWidget) Semantics() (ggui.Role, string) { return c.inter.Role, c.name() }

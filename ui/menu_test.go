@@ -21,31 +21,39 @@ func TestMenuItemCheckMarksFollowTheirBinding(t *testing.T) {
 	// A checkable item keeps room for the mark at its right edge whether or
 	// not it is checked, so its label never moves.
 	th := theme.Default()
-	env := th.Apply(ggui.Env{})
-	width := func(it *ui.MenuItemWidget) float64 {
-		return it.Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, 100)), env).W
+	const label = "Show grid overlay lines on canvas"
+	width := func(entry ui.MenuEntry) float64 {
+		cm := ui.ContextMenu(ui.Button("Target", nil), entry)
+		p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, cm), ggui.Sz(600, 300))
+		defer p.Close()
+		p.ClickButton(find(t, p, ggui.RoleButton, "Target").Center(), ggui.MouseButtonRight)
+		return find(t, p, ggui.RoleMenuItem, label).Rect.Size.W
 	}
-	plain := width(ui.MenuItem("Grid", nil))
+	plain := width(ui.MenuItem(label, nil))
 	room := th.IconSize + 2*th.Space - th.ItemPad.Right
-	if checked := width(ui.MenuItem("Grid", nil).Checked(true)); checked != plain+room {
+	if checked := width(ui.MenuItem(label, nil).Checked(true)); checked != plain+room {
 		t.Fatalf("a checked item is %v wide, want the plain %v and %v for the mark", checked, plain, room)
 	}
-	if cleared := width(ui.MenuItem("Grid", nil).Checked(true).Checked(false)); cleared != plain+room {
+	if cleared := width(ui.MenuItem(label, nil).Checked(true).Checked(false)); cleared != plain+room {
 		t.Fatalf("an unchecked item is %v wide, want the same %v as a checked one", cleared, plain+room)
 	}
 	grid := ggui.State(false)
-	bound := ui.MenuItem("Grid", nil).BindChecked(grid)
-	off := width(bound)
+	cm := ui.ContextMenu(ui.Button("Target", nil), ui.MenuItem(label, nil).BindChecked(grid))
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, cm), ggui.Sz(600, 300))
+	defer p.Close()
+	p.ClickButton(find(t, p, ggui.RoleButton, "Target").Center(), ggui.MouseButtonRight)
+	off := find(t, p, ggui.RoleMenuItem, label).Rect.Size.W
 	grid.Set(true)
-	if on := width(bound); on != off || on != plain+room {
+	p.Frame()
+	if on := find(t, p, ggui.RoleMenuItem, label).Rect.Size.W; on != off || on != plain+room {
 		t.Fatalf("a bound item is %v wide unchecked and %v checked, want %v both ways", off, on, plain+room)
 	}
 	menu := ui.Menu("View", ui.MenuItem("Grid", nil).Checked(true))
-	p := ggui.NewProbe(menu, ggui.Sz(300, 300))
-	defer p.Close()
-	openMenu(p, "View")
-	if _, ok := p.Semantics().Find(ggui.RoleMenuItem, "Grid"); !ok {
-		t.Fatalf("the check mark leaked into the item's accessible name:\n%s", p.Semantics())
+	mp := ggui.NewProbe(menu, ggui.Sz(300, 300))
+	defer mp.Close()
+	openMenu(mp, "View")
+	if _, ok := mp.Semantics().Find(ggui.RoleMenuItem, "Grid"); !ok {
+		t.Fatalf("the check mark leaked into the item's accessible name:\n%s", mp.Semantics())
 	}
 }
 

@@ -312,7 +312,7 @@ func (c *ComboboxMultipleWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) gg
 		}
 		c.search.Entries(entries...)
 		for j, v := range c.options {
-			c.search.items[j].Role = ggui.RoleOption
+			c.search.items[j].inter.Role = ggui.RoleOption
 			c.search.items[j].BindChecked(containsReader[T]{r: c.values, v: v})
 		}
 	}
@@ -424,7 +424,7 @@ func (f *comboboxChips[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	inert := c.input.IsDisabled()
 	focused := c.input.Focused()
 	for _, chip := range c.chips {
-		focused = focused || chip.remove.Focused && chip.remove.FocusVisible
+		focused = focused || chip.remove.inter.Focused && chip.remove.inter.FocusVisible
 	}
 	// The whole field focuses and clicks into the input, and a press
 	// anywhere in it opens the list; the chips' buttons sit over both.
@@ -462,7 +462,7 @@ type comboboxChip struct {
 func (ch *comboboxChip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t := theme.Of(env)
 	ch.theme, ch.env = t, env
-	ink := pick(ch.remove.IsInert(), t.Disabled(t.Fg), t.Fg)
+	ink := pick(ch.remove.inter.IsInert(), t.Disabled(t.Fg), t.Fg)
 	ch.textSize = ch.text.Color(ink).Layout(ggui.Loose(ggui.Sz(max(0, c.MaxW-comboboxChipHeight-t.Space*.75), c.MaxH)), env)
 	ch.remove.Layout(ggui.Tight(ggui.Sz(comboboxChipHeight, comboboxChipHeight)), env)
 	return c.Constrain(ggui.Sz(t.Space*.75+ch.textSize.W+comboboxChipHeight, comboboxChipHeight))
@@ -470,13 +470,13 @@ func (ch *comboboxChip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (ch *comboboxChip) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := &ch.theme
-	inert := ch.remove.IsInert()
+	inert := ch.remove.inter.IsInert()
 	dst.FillRoundRect(r, t.Radius*.6, pick(inert, t.Disabled(t.Muted), t.Muted))
 	dst.Paint(ch.text, ggui.Rct(ggui.Pt(r.Origin.X+t.Space*.75, r.Origin.Y+(r.Size.H-ch.textSize.H)/2), ch.textSize))
 	// The cross is half strength until the pointer is on it.
 	at := ggui.Rct(ggui.Pt(r.Origin.X+r.Size.W-comboboxChipHeight, r.Origin.Y), ggui.Sz(comboboxChipHeight, comboboxChipHeight))
 	dst.Paint(ch.remove, at)
-	ink := fade(t.Fg, pick(ch.remove.Hovered && !inert, 1.0, .5))
+	ink := fade(t.Fg, pick(ch.remove.inter.Hovered && !inert, 1.0, .5))
 	if inert {
 		ink = t.Disabled(fade(t.Fg, .5))
 	}

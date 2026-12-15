@@ -22,7 +22,7 @@ type CollapsibleWidget struct {
 	reveal   *ggui.Motion // remembered by the section's identity, if it has one
 	progress float64
 	laidOpen bool // open, as the last layout read it
-	ggui.Interactive
+	inter    ggui.Interactive
 
 	theme     theme.Theme
 	env       ggui.Env
@@ -39,10 +39,10 @@ type CollapsibleWidget struct {
 func Collapsible(open ggui.Binding[bool], title string, content ggui.Widget) *CollapsibleWidget {
 	property.Require(open, "Collapsible")
 	c := &CollapsibleWidget{open: open, title: widget.Text(title).NoWrap(), content: content}
-	c.Role = ggui.RoleDisclosure
-	c.SetName(title)
-	c.AutoKey()
-	c.remember(c.HitID())
+	c.inter.Role = ggui.RoleDisclosure
+	c.inter.SetName(title)
+	c.inter.AutoKey()
+	c.remember(c.inter.HitID())
 	return c
 }
 
@@ -55,9 +55,9 @@ func Collapsible(open ggui.Binding[bool], title string, content ggui.Widget) *Co
 //	ui.CollapsibleWith(open, widget.Row(widget.Text("Filters"), widget.Spacer(), chevron), filters).Name("Filters")
 func CollapsibleWith(open ggui.Binding[bool], trigger, content ggui.Widget) *CollapsibleWidget {
 	c := &CollapsibleWidget{open: open, trigger: trigger, content: content}
-	c.Role = ggui.RoleDisclosure
-	c.AutoKey()
-	c.remember(c.HitID())
+	c.inter.Role = ggui.RoleDisclosure
+	c.inter.AutoKey()
+	c.remember(c.inter.HitID())
 	return c
 }
 
@@ -83,13 +83,37 @@ func (c *CollapsibleWidget) remember(k any) {
 func (c *CollapsibleWidget) Progress() float64 { return c.progress }
 
 // Disabled greys the header out and ignores input while v is true.
-func (c *CollapsibleWidget) Disabled(v bool) *CollapsibleWidget { c.SetInert(v); return c }
+func (c *CollapsibleWidget) Disabled(v bool) *CollapsibleWidget { c.inter.SetInert(v); return c }
 
 // BindDisabled follows r for Disabled without a rebuild.
 func (c *CollapsibleWidget) BindDisabled(r ggui.Readable[bool]) *CollapsibleWidget {
-	c.BindInert(r)
+	c.inter.BindInert(r)
 	return c
 }
+
+// SetName implements Named.
+func (c *CollapsibleWidget) SetName(s string) { c.inter.SetName(s) }
+
+// HasName implements Named.
+func (c *CollapsibleWidget) HasName() bool { return c.inter.HasName() }
+
+// Semantics implements ggui.Semantic.
+func (c *CollapsibleWidget) Semantics() (ggui.Role, string) { return c.inter.Semantics() }
+
+// HitID implements ggui.Identified.
+func (c *CollapsibleWidget) HitID() any { return c.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (c *CollapsibleWidget) Adopt(prev any) {
+	if p, ok := prev.(*CollapsibleWidget); ok {
+		c.inter.Adopt(&p.inter)
+		return
+	}
+	c.inter.Adopt(prev)
+}
+
+// ConsumesKey implements ggui.KeyConsumer.
+func (c *CollapsibleWidget) ConsumesKey(ev ggui.KeyEvent) bool { return c.inter.ConsumesKey(ev) }
 
 func (c *CollapsibleWidget) toggle() { c.open.Set(!ggui.Untrack(c.open.Get)) }
 
@@ -99,9 +123,9 @@ func (c *CollapsibleWidget) Describe() ggui.SemanticsNode {
 	open := ggui.Untrack(c.open.Get)
 	return ggui.SemanticsNode{
 		Role:     ggui.RoleDisclosure,
-		Name:     c.SemanticName(),
+		Name:     c.inter.SemanticName(),
 		Expanded: ggui.Expandable(open),
-		Disabled: c.IsInert(),
+		Disabled: c.inter.IsInert(),
 		Actions:  ggui.ActionPress | ggui.ActionFocus | pick(open, ggui.ActionCollapse, ggui.ActionExpand),
 	}
 }
@@ -109,7 +133,7 @@ func (c *CollapsibleWidget) Describe() ggui.SemanticsNode {
 // Act implements ggui.Actor: expanding and collapsing say which way to go,
 // where pressing only says to change.
 func (c *CollapsibleWidget) Act(a ggui.Action) bool {
-	if c.IsInert() {
+	if c.inter.IsInert() {
 		return false
 	}
 	switch a.Kind {
@@ -125,7 +149,7 @@ func (c *CollapsibleWidget) Act(a ggui.Action) bool {
 
 // Layout implements Widget.
 func (c *CollapsibleWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	c.Sync()
+	c.inter.Sync()
 	t := theme.Of(env)
 	c.theme = t
 	c.env = env
@@ -136,7 +160,7 @@ func (c *CollapsibleWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 		return c.layoutTrigger(cs, env, open)
 	}
 	c.pad = t.FieldPad
-	c.title.Color(pick(c.IsInert(), t.MutedFg, t.Fg))
+	c.title.Color(pick(c.inter.IsInert(), t.MutedFg, t.Fg))
 	c.titleSize = c.title.Layout(ggui.Loose(ggui.Sz(max(cs.MaxW-c.pad.Left-c.pad.Right-t.ControlSize-t.ControlGap, 0), cs.MaxH)), env)
 	c.headerH = c.titleSize.H + c.pad.Top + c.pad.Bottom
 	body := ggui.Constraints{MinW: cs.MinW, MaxW: cs.MaxW, MaxH: max(cs.MaxH-c.headerH, 0)}
@@ -173,14 +197,14 @@ func (c *CollapsibleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if c.trigger != nil {
 		// The header's region first, so a control inside the trigger sits
 		// above it and keeps its input.
-		c.Hit(dst, header, c, ggui.CursorShapePointer)
+		c.inter.Hit(dst, header, c, ggui.CursorShapePointer)
 		dst.Paint(c.trigger, header)
-		FocusRing(dst, &c.Interactive, Ring{Theme: t, Rect: header, Radius: t.RadiusSm, Color: t.Ring, Motion: c.env.Motion(t.MotionFast)})
+		FocusRing(dst, &c.inter, Ring{Theme: t, Rect: header, Radius: t.RadiusSm, Color: t.Ring, Motion: c.env.Motion(t.MotionFast)})
 		controlkit.PaintDisclosure(dst, c.content, controlkit.Disclosure{At: ggui.Pt(r.Origin.X, r.Origin.Y+c.headerH), Width: r.Size.W, Size: c.bodySize, Progress: c.progress, Open: open})
 		return
 	}
-	c.Hit(dst, header, c, ggui.CursorShapePointer)
-	hover := controlkit.Ease(dst, &c.theme, c.Anchor(header), disclosureHoverSlot, pick(c.Hovered && !c.IsInert(), 1.0, 0.0), c.env.Motion(t.MotionFast))
+	c.inter.Hit(dst, header, c, ggui.CursorShapePointer)
+	hover := controlkit.Ease(dst, &c.theme, c.inter.Anchor(header), disclosureHoverSlot, pick(c.inter.Hovered && !c.inter.IsInert(), 1.0, 0.0), c.env.Motion(t.MotionFast))
 	if hover > 0 {
 		dst.FillRoundRect(header, t.Radius, fade(t.Muted, hover))
 	}
@@ -190,12 +214,12 @@ func (c *CollapsibleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	cx, cy := r.Origin.X+c.pad.Left+t.ControlSize*0.4, r.Origin.Y+c.headerH/2
 	controlkit.PaintIconAt(dst, c.env, controlkit.IconMark{Role: icons.ChevronRight, Center: ggui.Pt(cx, cy), Size: t.IconSize, Color: t.MutedFg, Rotation: v * math.Pi / 2})
 	dst.Paint(c.title, ggui.Rct(ggui.Pt(r.Origin.X+c.pad.Left+t.ControlSize+t.ControlGap, r.Origin.Y+c.pad.Top), c.titleSize))
-	FocusRing(dst, &c.Interactive, Ring{Theme: t, Rect: header, Radius: t.Radius, Color: t.Ring, Motion: c.env.Motion(t.MotionFast)})
+	FocusRing(dst, &c.inter, Ring{Theme: t, Rect: header, Radius: t.Radius, Color: t.Ring, Motion: c.env.Motion(t.MotionFast)})
 	controlkit.PaintDisclosure(dst, c.content, controlkit.Disclosure{At: ggui.Pt(r.Origin.X, r.Origin.Y+c.headerH), Width: r.Size.W, Size: c.bodySize, Progress: c.progress, Open: open})
 }
 
 // HandleKey implements KeyHandler: Space or Enter toggles.
-func (c *CollapsibleWidget) HandleKey(ev ggui.KeyEvent) { c.Keyboard(ev, c.toggle) }
+func (c *CollapsibleWidget) HandleKey(ev ggui.KeyEvent) { c.inter.Keyboard(ev, c.toggle) }
 
 // HandlePointer implements PointerHandler. The body is not the header: a
 // move over a control in it passes.
@@ -203,5 +227,5 @@ func (c *CollapsibleWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	if controlkit.Beyond(ev, c.headerAt) {
 		return false
 	}
-	return c.Pointer(ev, c.toggle)
+	return c.inter.Pointer(ev, c.toggle)
 }

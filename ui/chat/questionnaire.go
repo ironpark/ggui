@@ -793,7 +793,19 @@ type questionButton struct {
 
 func (b *questionButton) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b.ButtonWidget.Paint(dst.Inert(), r)
-	b.Hit(dst, r, b, ggui.CursorShapePointer)
+	if !b.ButtonWidget.Describe().Disabled {
+		dst.HitPointer(r, b)
+		dst.HitKey(r, b)
+		dst.HitCursor(r, ggui.CursorShapePointer)
+	}
+	dst.Describe(r, b)
+}
+func (b *questionButton) Adopt(prev any) {
+	if p, ok := prev.(*questionButton); ok {
+		b.ButtonWidget.Adopt(p.ButtonWidget)
+		return
+	}
+	b.ButtonWidget.Adopt(prev)
 }
 func (b *questionButton) HandleKey(ev ggui.KeyEvent) {
 	if b.q.shortcut(ev) {

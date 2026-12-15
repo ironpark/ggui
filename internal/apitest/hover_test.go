@@ -19,7 +19,9 @@ func TestARowHearsHoverOverAButtonInsideIt(t *testing.T) {
 		t.Run(start, func(t *testing.T) {
 			t.Parallel()
 			var hover []bool
-			closeBtn := ui.ButtonWith(ui.Icon(icons.Plus), func() {}).Ghost().Name("Close")
+			btnHovered := false
+			closeBtn := widget.Within(ui.ButtonWith(ui.Icon(icons.Plus), func() {}).Ghost().Name("Close")).
+				OnHover(func(on bool) { btnHovered = on })
 			row := widget.Pointer(widget.Row(widget.EmptyBox().Size(100, 30), closeBtn)).
 				OnHover(func(on bool) { hover = append(hover, on) })
 			p := ggui.NewProbe(widget.Column(row, widget.EmptyBox().Size(100, 30)), ggui.Sz(200, 100))
@@ -35,12 +37,12 @@ func TestARowHearsHoverOverAButtonInsideIt(t *testing.T) {
 				}
 			}
 			p.Move(x.Center()) // the button
-			if !slices.Equal(hover, []bool{true}) || !closeBtn.Hovered {
-				t.Fatalf("over the button: hover %v, button hovered %v; want [true] and hovered", hover, closeBtn.Hovered)
+			if !slices.Equal(hover, []bool{true}) || !btnHovered {
+				t.Fatalf("over the button: hover %v, button hovered %v; want [true] and hovered", hover, btnHovered)
 			}
 			p.Move(ggui.Pt(10, 10))
-			if !slices.Equal(hover, []bool{true}) || closeBtn.Hovered {
-				t.Fatalf("back on the row: hover %v, button hovered %v; want [true] and not hovered", hover, closeBtn.Hovered)
+			if !slices.Equal(hover, []bool{true}) || btnHovered {
+				t.Fatalf("back on the row: hover %v, button hovered %v; want [true] and not hovered", hover, btnHovered)
 			}
 			p.Move(ggui.Pt(10, 80))
 			if !slices.Equal(hover, []bool{true, false}) {
@@ -58,14 +60,14 @@ func TestAButtonShownOnHoverStaysWhileThePointerIsOverIt(t *testing.T) {
 	t.Parallel()
 	hover := ggui.State(false)
 	closed, opened := 0, 0
-	var closeBtn *ui.ButtonWidget
+	btnHovered := false
 	shown := ggui.View(hover, func(on bool) ggui.Widget {
 		if !on {
-			closeBtn = nil
+			btnHovered = false
 			return widget.EmptyBox().Size(24, 24)
 		}
-		closeBtn = ui.ButtonWith(ui.Icon(icons.Plus), func() { closed++ }).Ghost().Name("Close")
-		return closeBtn
+		return widget.Within(ui.ButtonWith(ui.Icon(icons.Plus), func() { closed++ }).Ghost().Name("Close")).
+			OnHover(func(h bool) { btnHovered = h })
 	})
 	tab := widget.Pointer(ui.ButtonWith(widget.Row(widget.EmptyBox().Size(80, 24), shown), func() { opened++ }).Ghost().Name("Tab")).
 		OnHover(hover.Set)
@@ -84,8 +86,8 @@ func TestAButtonShownOnHoverStaysWhileThePointerIsOverIt(t *testing.T) {
 	for range 3 {
 		p.Frame()
 	}
-	if _, ok := p.FindRole(ggui.RoleButton, "Close"); !ok || closeBtn == nil || !closeBtn.Hovered {
-		t.Fatalf("over the close button: found %v, hovered %v", ok, closeBtn != nil && closeBtn.Hovered)
+	if _, ok := p.FindRole(ggui.RoleButton, "Close"); !ok || !btnHovered {
+		t.Fatalf("over the close button: found %v, hovered %v", ok, btnHovered)
 	}
 	p.Click(x.Center())
 	p.Frame()

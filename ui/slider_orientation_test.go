@@ -145,21 +145,26 @@ func TestSliderDisableDuringDragCancelsPressAndCommit(t *testing.T) {
 	p.Release(ggui.Pt(218, 10))
 	disabled.Set(false)
 	p.Frame()
-	if s.Pressed || commits != 0 || ggui.Peek(value) != before {
-		t.Fatalf("cancel: pressed=%v commits=%d value=%v", s.Pressed, commits, ggui.Peek(value))
+	if commits != 0 || ggui.Peek(value) != before {
+		t.Fatalf("cancel: commits=%d value=%v", commits, ggui.Peek(value))
+	}
+	// A stray drag without a new press must not move the slider after cancel.
+	s.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerDrag, Button: ggui.MouseButtonLeft, Pos: ggui.Pt(218, 10)})
+	if ggui.Peek(value) != before {
+		t.Fatalf("cancel left drag pressed: value=%v, want %v", ggui.Peek(value), before)
 	}
 	// A new gesture must still be usable after the cancelled capture.
 	p.Press(ggui.Pt(60, 10))
 	p.Release(ggui.Pt(218, 10))
-	if s.Pressed || commits != 1 || ggui.Peek(value) != 100 {
-		t.Fatalf("next gesture: pressed=%v commits=%d value=%v", s.Pressed, commits, ggui.Peek(value))
+	if commits != 1 || ggui.Peek(value) != 100 {
+		t.Fatalf("next gesture: commits=%d value=%v", commits, ggui.Peek(value))
 	}
 	// Direct handlers also cancel when there has been no intervening Layout.
 	s.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerDown, Button: ggui.MouseButtonLeft, Pos: ggui.Pt(60, 10)})
 	s.Disabled(true)
 	s.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerUp, Button: ggui.MouseButtonLeft, Pos: ggui.Pt(218, 10)})
-	if s.Pressed || commits != 1 {
-		t.Fatalf("direct inert release: pressed=%v commits=%d", s.Pressed, commits)
+	if commits != 1 {
+		t.Fatalf("direct inert release: commits=%d", commits)
 	}
 }
 

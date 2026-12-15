@@ -8,7 +8,7 @@ import "github.com/ironpark/ggui"
 // keyed is a control whose identity can be read and given.
 type keyed interface {
 	HitID() any
-	SetKey(any)
+	setKey(any)
 }
 
 // childKey identifies a control a composite builds for itself, such as an
@@ -31,160 +31,157 @@ func ownerOf(i *ggui.Interactive, self any) any {
 
 // Key assigns this control an input identity. Configure it before mount.
 func (w *AccordionWidget) Key(k any) *AccordionWidget {
-	w.Interactive.SetKey(k)
+	w.inter.SetKey(k)
 	w.remember(k)
 	return w
 }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *BadgeWidget) Key(k any) *BadgeWidget { w.Interactive.SetKey(k); return w }
+func (w *BadgeWidget) Key(k any) *BadgeWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *ButtonWidget) Key(k any) *ButtonWidget { w.Interactive.SetKey(k); return w }
+func (w *ButtonWidget) Key(k any) *ButtonWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *CalendarWidget) Key(k any) *CalendarWidget { w.Interactive.SetKey(k); return w }
+func (w *CalendarWidget) Key(k any) *CalendarWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *CardWidget) Key(k any) *CardWidget { w.Interactive.SetKey(k); return w }
+func (w *CardWidget) Key(k any) *CardWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *CarouselWidget) Key(k any) *CarouselWidget { w.Interactive.SetKey(k); return w }
+func (w *CarouselWidget) Key(k any) *CarouselWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
 func (w *CarouselNavigationWidget) Key(k any) *CarouselNavigationWidget {
-	w.Interactive.SetKey(k)
+	w.inter.SetKey(k)
 	return w
 }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *CheckboxWidget) Key(k any) *CheckboxWidget { w.Interactive.SetKey(k); return w }
+func (w *CheckboxWidget) Key(k any) *CheckboxWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
 func (w *CollapsibleWidget) Key(k any) *CollapsibleWidget {
-	w.Interactive.SetKey(k)
+	w.inter.SetKey(k)
 	w.remember(k)
 	return w
 }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *ContextMenuWidget) Key(k any) *ContextMenuWidget { w.Interactive.SetKey(k); return w }
+func (w *ContextMenuWidget) Key(k any) *ContextMenuWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *ToggleGroupWidget[T]) Key(k any) *ToggleGroupWidget[T] { w.Interactive.SetKey(k); return w }
+func (w *ToggleGroupWidget[T]) Key(k any) *ToggleGroupWidget[T] { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
 func (w *InputGroupWidget) Key(k any) *InputGroupWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *InputOTPWidget) Key(k any) *InputOTPWidget { w.Interactive.SetKey(k); return w }
+func (w *InputOTPWidget) Key(k any) *InputOTPWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *ItemWidget) Key(k any) *ItemWidget { w.Interactive.SetKey(k); return w }
+func (w *ItemWidget) Key(k any) *ItemWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *MenuItemWidget) Key(k any) *MenuItemWidget { w.Interactive.SetKey(k); return w }
+func (w *MenubarWidget) Key(k any) *MenubarWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *MenubarWidget) Key(k any) *MenubarWidget { w.Interactive.SetKey(k); return w }
+func (w *PaginationWidget) Key(k any) *PaginationWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *PaginationWidget) Key(k any) *PaginationWidget { w.Interactive.SetKey(k); return w }
+func (w *RadioWidget[T]) Key(k any) *RadioWidget[T] { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *RadioWidget[T]) Key(k any) *RadioWidget[T] { w.Interactive.SetKey(k); return w }
+func (w *RadiosWidget[T]) Key(k any) *RadiosWidget[T] { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *RadiosWidget[T]) Key(k any) *RadiosWidget[T] { w.Interactive.SetKey(k); return w }
+func (w *ResizableWidget) Key(k any) *ResizableWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *ResizableWidget) Key(k any) *ResizableWidget { w.Interactive.SetKey(k); return w }
-
-// Key assigns this control an input identity. Configure it before mount.
-func (w *SelectWidget[T]) Key(k any) *SelectWidget[T] { w.Interactive.SetKey(k); return w }
+func (w *SelectWidget[T]) Key(k any) *SelectWidget[T] { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
 func (w *SidebarWidget) Key(k any) *SidebarWidget { w.setKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *SliderWidget) Key(k any) *SliderWidget { w.Interactive.SetKey(k); return w }
+func (w *SliderWidget) Key(k any) *SliderWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *SwitchWidget) Key(k any) *SwitchWidget { w.Interactive.SetKey(k); return w }
+func (w *SwitchWidget) Key(k any) *SwitchWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *TabsWidget) Key(k any) *TabsWidget { w.Interactive.SetKey(k); return w }
+func (w *TabsWidget) Key(k any) *TabsWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
 func (w *ThemeSwitchWidget) Key(k any) *ThemeSwitchWidget { w.sw.Key(k); return w }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *AccordionWidget) BindName(r ggui.Readable[string]) *AccordionWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // Name sets the accessible name: of the button a card with OnTap is, or of
 // the group a card is without it.
-func (w *CardWidget) Name(name string) *CardWidget { w.SetName(name); return w }
+func (w *CardWidget) Name(name string) *CardWidget { w.inter.SetName(name); return w }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *CardWidget) BindName(r ggui.Readable[string]) *CardWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *CalendarWidget) BindName(r ggui.Readable[string]) *CalendarWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *CarouselWidget) BindName(r ggui.Readable[string]) *CarouselWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // Name sets the accessible name.
 func (w *CarouselNavigationWidget) Name(name string) *CarouselNavigationWidget {
-	w.SetName(name)
+	w.inter.SetName(name)
 	return w
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *CarouselNavigationWidget) BindName(r ggui.Readable[string]) *CarouselNavigationWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // Name sets the accessible name.
-func (w *CheckboxWidget) Name(name string) *CheckboxWidget { w.SetName(name); return w }
+func (w *CheckboxWidget) Name(name string) *CheckboxWidget { w.inter.SetName(name); return w }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *CheckboxWidget) BindName(r ggui.Readable[string]) *CheckboxWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // Name sets the accessible name.
-func (w *CollapsibleWidget) Name(name string) *CollapsibleWidget { w.SetName(name); return w }
+func (w *CollapsibleWidget) Name(name string) *CollapsibleWidget { w.inter.SetName(name); return w }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *CollapsibleWidget) BindName(r ggui.Readable[string]) *CollapsibleWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *ContextMenuWidget) BindName(r ggui.Readable[string]) *ContextMenuWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *ToggleGroupWidget[T]) BindName(r ggui.Readable[string]) *ToggleGroupWidget[T] {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
@@ -197,84 +194,75 @@ func (w *InputGroupWidget) BindName(r ggui.Readable[string]) *InputGroupWidget {
 	return w
 }
 
-// Name sets the accessible name.
-func (w *MenuItemWidget) Name(name string) *MenuItemWidget { w.SetName(name); return w }
-
-// BindName follows a non-nil accessible-name reader.
-func (w *MenuItemWidget) BindName(r ggui.Readable[string]) *MenuItemWidget {
-	w.Interactive.BindName(r)
-	return w
-}
-
 // BindName follows a non-nil accessible-name reader.
 func (w *MenubarWidget) BindName(r ggui.Readable[string]) *MenubarWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // Name sets the accessible name.
-func (w *PaginationWidget) Name(name string) *PaginationWidget { w.SetName(name); return w }
+func (w *PaginationWidget) Name(name string) *PaginationWidget { w.inter.SetName(name); return w }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *PaginationWidget) BindName(r ggui.Readable[string]) *PaginationWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // Name sets the accessible name.
-func (w *RadioWidget[T]) Name(name string) *RadioWidget[T] { w.SetName(name); return w }
+func (w *RadioWidget[T]) Name(name string) *RadioWidget[T] { w.inter.SetName(name); return w }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *RadioWidget[T]) BindName(r ggui.Readable[string]) *RadioWidget[T] {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *RadiosWidget[T]) BindName(r ggui.Readable[string]) *RadiosWidget[T] {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *ResizableWidget) BindName(r ggui.Readable[string]) *ResizableWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *SelectWidget[T]) BindName(r ggui.Readable[string]) *SelectWidget[T] {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *SidebarWidget) BindName(r ggui.Readable[string]) *SidebarWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *SliderWidget) BindName(r ggui.Readable[string]) *SliderWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // Name sets the accessible name.
-func (w *SwitchWidget) Name(name string) *SwitchWidget { w.SetName(name); return w }
+func (w *SwitchWidget) Name(name string) *SwitchWidget { w.inter.SetName(name); return w }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *SwitchWidget) BindName(r ggui.Readable[string]) *SwitchWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 
 // Name sets the accessible name.
-func (w *TabsWidget) Name(name string) *TabsWidget { w.SetName(name); return w }
+func (w *TabsWidget) Name(name string) *TabsWidget { w.inter.SetName(name); return w }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *TabsWidget) BindName(r ggui.Readable[string]) *TabsWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	return w
 }
 

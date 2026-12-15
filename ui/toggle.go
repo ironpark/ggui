@@ -122,15 +122,12 @@ func (t *ToggleWidget) Size(size *ButtonSizeVariant) *ToggleWidget {
 	return t
 }
 
-// Icon puts an icon before the label; see ButtonWidget.Icon.
-func (t *ToggleWidget) Icon(icon *icons.Widget) *ToggleWidget { t.btn.Icon(icon); return t }
+// Icon puts an icon described by spec before the label; see ButtonWidget.Icon.
+func (t *ToggleWidget) Icon(spec icons.Spec) *ToggleWidget { t.btn.Icon(spec); return t }
 
-// IconSpec puts an icon described by spec before the label.
-func (t *ToggleWidget) IconSpec(spec icons.Spec) *ToggleWidget { t.btn.IconSpec(spec); return t }
-
-// TrailingIcon puts an icon after the label; see ButtonWidget.TrailingIcon.
-func (t *ToggleWidget) TrailingIcon(icon *icons.Widget) *ToggleWidget {
-	t.btn.TrailingIcon(icon)
+// TrailingIcon puts an icon described by spec after the label; see ButtonWidget.TrailingIcon.
+func (t *ToggleWidget) TrailingIcon(spec icons.Spec) *ToggleWidget {
+	t.btn.TrailingIcon(spec)
 	return t
 }
 
@@ -203,11 +200,5 @@ func (t *ToggleWidget) SetName(s string) { t.btn.SetName(s) }
 // HasName implements Named.
 func (t *ToggleWidget) HasName() bool { return t.btn.HasName() }
 
-// IsInert reports whether the toggle is disabled.
-func (t *ToggleWidget) IsInert() bool { return t.btn.IsInert() }
-
-// SetKey implements keyed.
-func (t *ToggleWidget) SetKey(k any) { t.btn.SetKey(k) }
-
-// HitID implements keyed.
+// HitID implements ggui.Identified.
 func (t *ToggleWidget) HitID() any { return t.btn.HitID() }

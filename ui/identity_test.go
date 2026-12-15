@@ -183,9 +183,6 @@ var keyedControls = []struct {
 	{name: "InputOTP", build: func(k any, n ggui.Readable[string]) (ggui.Widget, ggui.Widget, bool) {
 		return keyed(ui.InputOTP(ggui.State(""), 4), k, n)
 	}},
-	{name: "MenuItem", build: func(k any, n ggui.Readable[string]) (ggui.Widget, ggui.Widget, bool) {
-		return keyed(ui.MenuItem("Open", nil), k, n)
-	}, unfocused: "its menu holds the focus"},
 	{name: "Menubar", build: func(k any, n ggui.Readable[string]) (ggui.Widget, ggui.Widget, bool) {
 		return keyed(ui.Menubar(ui.Menu("File", ui.MenuItem("Open", nil))), k, n)
 	}},
@@ -457,10 +454,6 @@ func TestNameSettersReachSemantics(t *testing.T) {
 		}},
 		{"Menubar", func(name string) (ggui.Widget, bool) {
 			w := ui.Menubar(ui.Menu("File", ui.MenuItem("Open", nil)))
-			return w, w.Name(name) == w
-		}},
-		{"MenuItem", func(name string) (ggui.Widget, bool) {
-			w := ui.MenuItem("Open", nil)
 			return w, w.Name(name) == w
 		}},
 		{"Radio", func(name string) (ggui.Widget, bool) {

@@ -484,7 +484,7 @@ func (p *previewModel) accessCard() ggui.Widget {
 			ui.TextField(password).Password().Name("Current password").MinWidth(0).Key(p.key("access-password")),
 		).Gap(8).Stretch(),
 	).Gap(16).Stretch(), widget.Column(
-		ui.Button("Update Security", func() { p.say("Credentials are not stored or sent by this preview.") }).Icon(glyph("lock")).Key(p.key("update-security")),
+		ui.Button("Update Security", func() { p.say("Credentials are not stored or sent by this preview.") }).Leading(glyph("lock")).Key(p.key("update-security")),
 		danger,
 	).Gap(12).Stretch())
 }

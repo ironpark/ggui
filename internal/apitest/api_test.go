@@ -97,7 +97,7 @@ func TestKeyedIdentityAcrossParentsAndRemount(t *testing.T) {
 	}
 	p.Tap("Left")
 	p.Frame()
-	if !controls[0].Focused || controls[1].Focused {
+	if focused, ok := p.Semantics().Focused(); !ok || focused.Name != "Left" {
 		t.Fatal("static paint transferred focus between mounts")
 	}
 	p.Type(ggui.Mods{}, ggui.KeySpace)

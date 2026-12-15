@@ -13,18 +13,18 @@ import (
 // border that turns Accent while focused, the theme's padding and radius.
 // Build one with TextField.
 type TextFieldWidget struct {
-	props            property.Owner
-	multiline        bool
-	ggui.Interactive // only disabled is used; the editor tracks its own focus
-	input            *widget.TextInputWidget
-	box              *widget.BoxWidget
-	theme            theme.Theme
-	plain            bool
-	ghost            bool
-	invalidProp      property.Value[bool]
-	invalid          bool
-	motion           time.Duration // MotionFast, or zero under reduced motion
-	sides            JoinedSides   // the sides a ButtonGroup joins it on
+	props       property.Owner
+	multiline   bool
+	inter       ggui.Interactive // only disabled is used; the editor tracks its own focus
+	input       *widget.TextInputWidget
+	box         *widget.BoxWidget
+	theme       theme.Theme
+	plain       bool
+	ghost       bool
+	invalidProp property.Value[bool]
+	invalid     bool
+	motion      time.Duration // MotionFast, or zero under reduced motion
+	sides       JoinedSides   // the sides a ButtonGroup joins it on
 }
 
 // TextAreaWidget is a multiline TextFieldWidget. Build one with TextArea.
@@ -59,13 +59,13 @@ func (f *TextFieldWidget) BindInvalid(r ggui.Readable[bool]) *TextFieldWidget {
 
 // Disabled greys the field out and ignores input while v is true.
 func (f *TextFieldWidget) Disabled(v bool) *TextFieldWidget {
-	f.SetInert(v)
+	f.inter.SetInert(v)
 	return f
 }
 
 // BindDisabled follows r for Disabled without a rebuild.
 func (f *TextFieldWidget) BindDisabled(r ggui.Readable[bool]) *TextFieldWidget {
-	f.BindInert(r)
+	f.inter.BindInert(r)
 	return f
 }
 
@@ -173,6 +173,9 @@ func (f *TextFieldWidget) OnAction(fn func(ggui.Action) bool) *TextFieldWidget {
 // its identity is the one that counts, not Interactive's.
 func (f *TextFieldWidget) Key(k any) *TextFieldWidget { f.input.Key(k); return f }
 
+// HitID implements ggui.Identified.
+func (f *TextFieldWidget) HitID() any { return f.input.HitID() }
+
 // Filter installs a prefix-preserving function every edit passes through;
 // see widget.TextInputWidget.Filter.
 func (f *TextFieldWidget) Filter(fn func(string) string) *TextFieldWidget {
@@ -200,7 +203,7 @@ func (f *TextFieldWidget) CaretRect() (ggui.Rect, bool) { return f.input.CaretRe
 // Layout implements Widget.
 func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer f.props.Layout().EndLayout()
-	f.Sync()
+	f.inter.Sync()
 	f.theme = theme.Of(env)
 	t := &f.theme
 	f.motion = env.Motion(t.MotionFast)
@@ -211,7 +214,7 @@ func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		// A bare editor is padded by a field's side padding above and
 		// below, and by the theme's Space left and right.
 		f.box.Fill(nil).Padding(ggui.Insets(t.FieldPad.Left, t.Space)).Radius(t.Radius).Border(0, nil)
-		return f.box.Layout(c, env.With(ggui.InputDisabledKey, f.IsInert()))
+		return f.box.Layout(c, env.With(ggui.InputDisabledKey, f.inter.IsInert()))
 	}
 	pad := t.FieldPad
 	if f.multiline {
@@ -226,7 +229,7 @@ func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// A line of text and the padding, or shadcn's four-line minimum of a
 	// textarea: eight of the theme's Space.
 	c.MinH = min(c.MaxH, max(c.MinH, pick(f.multiline, t.Space*8, 20+t.FieldPad.Top+t.FieldPad.Bottom)))
-	return f.box.Layout(c, env.With(ggui.InputDisabledKey, f.IsInert()))
+	return f.box.Layout(c, env.With(ggui.InputDisabledKey, f.inter.IsInert()))
 }
 
 // Baseline implements ggui.Baseliner: the editor's, inside the padding.
@@ -239,7 +242,7 @@ func (f *TextFieldWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if inert {
 		dst.Describe(r, f.input)
 	} else {
-		f.Hit(dst, r, f.input, ggui.CursorShapeText)
+		f.inter.Hit(dst, r, f.input, ggui.CursorShapeText)
 	}
 	if f.ghost {
 		f.box.Fill(nil).Outline(0, nil)

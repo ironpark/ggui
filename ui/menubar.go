@@ -11,8 +11,8 @@ import (
 // MenubarWidget coordinates Menu triggers through one popup and one tab stop.
 // Menus belong exclusively to the bar; do not also paint them independently.
 type MenubarWidget struct {
-	props property.Owner
-	ggui.Interactive
+	props        property.Owner
+	inter        ggui.Interactive
 	menus        []*MenuWidget
 	active       int
 	popup        *widget.PopupWidget
@@ -42,8 +42,8 @@ type MenubarWidget struct {
 // Up/Down and Enter/Space open actions. Escape closes without invoking an action.
 func Menubar(menus ...*MenuWidget) *MenubarWidget {
 	b := &MenubarWidget{menus: menus, active: 0, left: -1, sizes: make([]ggui.Size, len(menus)), rects: make([]ggui.Rect, len(menus))}
-	b.Role = ggui.RoleToolbar
-	b.AutoKey()
+	b.inter.Role = ggui.RoleToolbar
+	b.inter.AutoKey()
 	b.swap = widget.PopIn(menuSurface(menubarPanel{b}))
 	b.ghost = widget.PopIn(menuSurface(menubarGhost{b}))
 	b.popup = widget.Popup(menubarAnchor{b}, b.swap).Keys(b).Owner(b)
@@ -56,7 +56,16 @@ func Menubar(menus ...*MenuWidget) *MenubarWidget {
 }
 
 // Name sets the accessible name of the menu strip.
-func (b *MenubarWidget) Name(s string) *MenubarWidget { b.SetName(s); return b }
+func (b *MenubarWidget) Name(s string) *MenubarWidget { b.inter.SetName(s); return b }
+
+// SetName implements Named.
+func (b *MenubarWidget) SetName(s string) { b.inter.SetName(s) }
+
+// HasName implements Named.
+func (b *MenubarWidget) HasName() bool { return b.inter.HasName() }
+
+// HitID implements ggui.Identified.
+func (b *MenubarWidget) HitID() any { return b.inter.HitID() }
 
 // Compact paints the menu strip at its content width, even in a stretched layout.
 func (b *MenubarWidget) Compact() *MenubarWidget {
@@ -68,7 +77,7 @@ func (b *MenubarWidget) Compact() *MenubarWidget {
 // Popup returns the shared popup.
 func (b *MenubarWidget) Popup() *widget.PopupWidget { return b.popup }
 func (b *MenubarWidget) open(i int, first bool) {
-	if b.IsInert() || i < 0 || i >= len(b.menus) || b.menus[i].button.IsInert() {
+	if b.inter.IsInert() || i < 0 || i >= len(b.menus) || b.menus[i].button.inter.IsInert() {
 		return
 	}
 	if b.popup.IsOpen() && b.shown != i && b.shown >= 0 && b.shown < len(b.menus) {
@@ -109,12 +118,12 @@ func (b *MenubarWidget) toggle(i int, first bool) {
 func (b *MenubarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer b.props.Layout().EndLayout()
 	for _, m := range b.menus {
-		m.button.Sync()
+		m.button.inter.Sync()
 	}
 	b.theme, b.env = theme.Of(env), env
 	t := &b.theme
 	b.popup.Gap(t.Space)
-	if len(b.menus) > 0 && (b.active < 0 || b.active >= len(b.menus) || b.menus[b.active].button.IsInert()) {
+	if len(b.menus) > 0 && (b.active < 0 || b.active >= len(b.menus) || b.menus[b.active].button.inter.IsInert()) {
 		b.hide()
 		b.active = controlkit.StepIndex(max(b.active, -1), 1, len(b.menus), b.enabled)
 	}
@@ -123,8 +132,13 @@ func (b *MenubarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Adopt retains the active menu and highlighted action across keyed rebuilds.
 func (b *MenubarWidget) Adopt(prev any) {
-	b.Interactive.Adopt(prev)
-	if p, ok := prev.(*MenubarWidget); ok && p.active < len(b.menus) && p.active >= 0 && !b.menus[p.active].button.IsInert() {
+	p, ok := prev.(*MenubarWidget)
+	if !ok {
+		b.inter.Adopt(prev)
+		return
+	}
+	b.inter.Adopt(&p.inter)
+	if p.active < len(b.menus) && p.active >= 0 && !b.menus[p.active].button.inter.IsInert() {
 		b.active = p.active
 		b.motion = p.motion
 		if p.popup.IsOpen() {
@@ -196,12 +210,12 @@ func (b *MenubarWidget) inset() float64 { return b.theme.BorderWidth + b.theme.S
 func (b *MenubarWidget) gap() float64 { return b.theme.Space / 4 }
 
 // enabled reports whether menu i can take the keyboard.
-func (b *MenubarWidget) enabled(i int) bool { return !b.menus[i].button.IsInert() }
+func (b *MenubarWidget) enabled(i int) bool { return !b.menus[i].button.inter.IsInert() }
 
 // HandleKey implements ggui.KeyHandler.
 func (b *MenubarWidget) HandleKey(e ggui.KeyEvent) {
-	b.Keyboard(e, nil)
-	if b.IsInert() {
+	b.inter.Keyboard(e, nil)
+	if b.inter.IsInert() {
 		return
 	}
 	m, open := b.activeMenu(), b.popup.IsOpen()
@@ -311,7 +325,7 @@ func (a menubarAnchor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	for i, m := range b.menus {
 		rr := ggui.Rct(ggui.Pt(x, r.Origin.Y+inset), ggui.Sz(b.sizes[i].W, max(0, r.Size.H-2*inset)))
 		b.rects[i] = rr
-		lit := (b.popup.IsOpen() && b.active == i) || m.button.Hovered
+		lit := (b.popup.IsOpen() && b.active == i) || m.button.inter.Hovered
 		if lit {
 			dst.FillRoundRect(rr, radius, b.theme.Muted)
 		}
@@ -322,10 +336,10 @@ func (a menubarAnchor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			ggui.Sz(max(0, rr.Size.W-pad.Left-pad.Right), max(0, rr.Size.H-pad.Top-pad.Bottom)),
 		)
 		dst.Paint(m.button.content, inner)
-		if !m.button.IsInert() {
+		if !m.button.inter.IsInert() {
 			dst.HitPointer(rr, menubarTarget{b, i})
 		}
-		if b.Focused && b.FocusVisible && i == b.active {
+		if b.inter.Focused && b.inter.FocusVisible && i == b.active {
 			dst.StrokeRoundRect(rr, radius, b.theme.BorderWidth, b.theme.Ring)
 			controlkit.FieldHalo(dst, &b.theme, rr, radius, b.theme.Ring)
 		}
@@ -353,7 +367,7 @@ func (p menubarPanel) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	dst.Paint(b.menus[b.active].panel, r)
 	for i, rr := range b.rects {
-		if !b.menus[i].button.IsInert() {
+		if !b.menus[i].button.inter.IsInert() {
 			dst.HitPointer(rr, menubarTarget{b, i})
 		}
 	}
@@ -383,15 +397,15 @@ type menubarTarget struct {
 }
 
 func (t menubarTarget) HandlePointer(e ggui.PointerEvent) bool {
-	if t.b.menus[t.i].button.IsInert() {
+	if t.b.menus[t.i].button.inter.IsInert() {
 		return false
 	}
 	switch e.Kind {
 	case ggui.PointerEnter:
-		t.b.menus[t.i].button.Hovered = true
+		t.b.menus[t.i].button.inter.Hovered = true
 		return true
 	case ggui.PointerExit:
-		t.b.menus[t.i].button.Hovered = false
+		t.b.menus[t.i].button.inter.Hovered = false
 		return true
 	case ggui.PointerMove:
 		if t.b.motion.Drifted(e.Pos) && t.b.popup.IsOpen() && t.b.active != t.i {
@@ -412,8 +426,18 @@ func (t menubarTarget) HandlePointer(e ggui.PointerEvent) bool {
 func (t menubarTarget) Semantics() (ggui.Role, string) { return t.b.menus[t.i].button.Semantics() }
 
 func (b *MenubarWidget) name() string {
-	return pick(b.SemanticName() != "", b.SemanticName(), stringsOf(b.env).MenubarName)
+	return pick(b.inter.SemanticName() != "", b.inter.SemanticName(), stringsOf(b.env).MenubarName)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (b *MenubarWidget) Semantics() (ggui.Role, string) { return b.Role, b.name() }
+func (b *MenubarWidget) Semantics() (ggui.Role, string) { return b.inter.Role, b.name() }
+
+// Describe implements ggui.Describer.
+func (b *MenubarWidget) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{
+		Role:     b.inter.Role,
+		Name:     b.name(),
+		Disabled: b.inter.IsInert(),
+		Actions:  ggui.ActionPress | ggui.ActionFocus,
+	}
+}
