@@ -74,22 +74,13 @@ func (r *Router) History(h History) *Router {
 	return r
 }
 
-// Keep has ggui dev keep the router's location across the restart that
-// follows each rebuild, under key, so that the app comes back on the page
-// it showed rather than on its first: one line that saves clicking back
-// to the screen being worked on after every save. Call it before View.
+// DevKeep has ggui dev keep the router's location across the restart that
+// follows each rebuild, under key. Call it before View.
 //
-//	r := router.New(routes...).Keep("router")
-//
-// The location is kept as its URL, as StateValue.Keep keeps a value. When
-// View mounts with one handed over, that URL replaces the history's first
-// entry and is the page the first frame shows; the history behind it is
-// not kept. A URL that no route matches any more shows the not-found
-// screen, as it would if navigated to. Without ggui dev Keep does nothing,
-// and in a browser a reload keeps the location already, in the URL.
-func (r *Router) Keep(key string) *Router {
+//	r := router.New(routes...).DevKeep("router")
+func (r *Router) DevKeep(key string) *Router {
 	if r.viewMade {
-		panic("router: Keep configured after View")
+		panic("router: DevKeep configured after View")
 	}
 	r.keep = key
 	return r
@@ -131,7 +122,7 @@ func (r *Router) start() Entry {
 	if r.keep == "" || !ggui.DevKeepActive() {
 		return e
 	}
-	r.kept = ggui.State(e.URL).Keep(r.keep)
+	r.kept = ggui.State(e.URL).DevKeep(r.keep)
 	if url := ggui.Peek(r.kept); url != e.URL {
 		if next, err := r.history.Replace(url); err == nil {
 			e = next

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"image/color"
@@ -434,7 +435,14 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 				ui.Button("Warning", func() { toasts.Push(ui.Toast("Storage almost full", "Free some space soon.").Warning()) }).Outline(),
 				ui.Button("Loading", func() {
 					id := toasts.Push(ui.Toast("Uploading", "Sending the file…").Loading())
-					ggui.Async(func() (bool, error) { time.Sleep(1500 * time.Millisecond); return true, nil }, func(bool, error) {
+					ggui.Async(func(ctx context.Context) (bool, error) {
+						select {
+						case <-ctx.Done():
+							return false, ctx.Err()
+						case <-time.After(1500 * time.Millisecond):
+							return true, nil
+						}
+					}, func(bool, error) {
 						toasts.Update(id, ui.Toast("Uploaded", "The file is stored.").Success())
 					})
 				}).Outline(),

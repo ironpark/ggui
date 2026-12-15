@@ -46,7 +46,7 @@ type keptForm struct {
 // Without ggui dev Keep returns the state as it was and keeps nothing.
 func TestKeepWithoutDev(t *testing.T) {
 	s := State(3)
-	if got := s.Keep("keep.off"); got != s || Untrack(s.Get) != 3 {
+	if got := s.DevKeep("keep.off"); got != s || Untrack(s.Get) != 3 {
 		t.Fatalf("Keep without a session = %p holding %d, want %p holding 3", got, Untrack(got.Get), s)
 	}
 	if st := devstate.Snapshot(); st != nil {
@@ -58,12 +58,12 @@ func TestKeepWithoutDev(t *testing.T) {
 // returns; what the state holds afterwards is what is handed on.
 func TestKeepRestoresAndSaves(t *testing.T) {
 	handOver(t, map[string]string{"count": "5", "form": `{"Name":"Ada","Notes":["a"]}`})
-	count := State(0).Keep("count")
+	count := State(0).DevKeep("count")
 	if v := Untrack(count.Get); v != 5 {
 		t.Fatalf("count kept as 5 restored as %d", v)
 	}
 	// A field the new build added keeps its initial value.
-	form := State(keptForm{Age: 36}).Keep("form")
+	form := State(keptForm{Age: 36}).DevKeep("form")
 	if f := Untrack(form.Get); f.Name != "Ada" || f.Age != 36 || len(f.Notes) != 1 {
 		t.Fatalf("form restored as %+v, want Ada with the initial Age 36", f)
 	}
@@ -79,7 +79,7 @@ func TestKeepRestoresAndSaves(t *testing.T) {
 func TestKeepClaimsOnce(t *testing.T) {
 	handOver(t, map[string]string{"tab": `"advanced"`})
 	dispose := NewRuntime().Root(func() {
-		if v := Untrack(State("general").Keep("tab").Get); v != "advanced" {
+		if v := Untrack(State("general").DevKeep("tab").Get); v != "advanced" {
 			t.Errorf("tab restored as %q", v)
 		}
 	})
@@ -87,7 +87,7 @@ func TestKeepClaimsOnce(t *testing.T) {
 	if _, ok := snapshot(t)["tab"]; ok {
 		t.Error("a state disposed with its owner is still kept")
 	}
-	if v := Untrack(State("general").Keep("tab").Get); v != "general" {
+	if v := Untrack(State("general").DevKeep("tab").Get); v != "general" {
 		t.Errorf("the second Keep of a claimed key restored %q, want its initial value", v)
 	}
 }
@@ -100,7 +100,7 @@ func TestKeepTypeChange(t *testing.T) {
 		"keep.changed": `"seven"`,
 		"keep.later":   `{"Name":"Grace"}`,
 	})
-	n := State(1).Keep("keep.changed")
+	n := State(1).DevKeep("keep.changed")
 	if v := Untrack(n.Get); v != 1 {
 		t.Errorf("a value that does not decode set the state to %d", v)
 	}
@@ -115,7 +115,7 @@ func TestKeepTypeChange(t *testing.T) {
 		t.Errorf("an unclaimed value was not handed on: %v", got)
 	}
 	// It is still there for a component that mounts later.
-	later := State(keptForm{}).Keep("keep.later")
+	later := State(keptForm{}).DevKeep("keep.later")
 	if Untrack(later.Get).Name != "Grace" {
 		t.Errorf("a Keep after startup restored %+v", Untrack(later.Get))
 	}
@@ -125,8 +125,8 @@ func TestKeepTypeChange(t *testing.T) {
 // kept.
 func TestKeepEncodeFailure(t *testing.T) {
 	errs := handOver(t, nil)
-	State(func() {}).Keep("keep.func")
-	State("ok").Keep("keep.fine")
+	State(func() {}).DevKeep("keep.func")
+	State("ok").DevKeep("keep.fine")
 	got := snapshot(t)
 	if _, ok := got["keep.func"]; ok || got["keep.fine"] != `"ok"` {
 		t.Errorf("snapshot = %v, want keep.fine alone", got)
@@ -141,8 +141,8 @@ func TestKeepEncodeFailure(t *testing.T) {
 func TestKeepDuplicateKeyLastWins(t *testing.T) {
 	handOver(t, map[string]string{"dup": "1"})
 	var first *StateValue[int]
-	disposeFirst := NewRuntime().Root(func() { first = State(0).Keep("dup") })
-	second := State(0).Keep("dup")
+	disposeFirst := NewRuntime().Root(func() { first = State(0).DevKeep("dup") })
+	second := State(0).DevKeep("dup")
 	if Untrack(first.Get) != 1 || Untrack(second.Get) != 0 {
 		t.Errorf("restored %d and %d, want the value to the first Keep alone", Untrack(first.Get), Untrack(second.Get))
 	}
@@ -158,7 +158,7 @@ func TestKeepDuplicateKeyLastWins(t *testing.T) {
 func TestKeepRestoreCopies(t *testing.T) {
 	handOver(t, map[string]string{"keep.slice": `["x","y"]`})
 	initial := []string{"a", "b"}
-	s := State(initial).Keep("keep.slice")
+	s := State(initial).DevKeep("keep.slice")
 	if initial[0] != "a" || initial[1] != "b" {
 		t.Errorf("restoring wrote into the initial slice: %v", initial)
 	}

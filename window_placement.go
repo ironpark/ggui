@@ -162,7 +162,7 @@ var placementEdited sync.Once
 // and returns the store to keep its placement in when it closes: nil when
 // it keeps none, as under a WindowProbe, which belongs to no app.
 func (w *Window) restorePlacement(screens []Screen) *placementStore {
-	if w.cfg.Remember == "" || w.app == nil {
+	if w.cfg.PlacementKey == "" || w.app == nil {
 		return nil
 	}
 	if remotedisplay.On() {
@@ -176,10 +176,10 @@ func (w *Window) restorePlacement(screens []Screen) *placementStore {
 	}
 	w.asked = askOf(w.cfg)
 	w.asked.Position = clonePosition(w.asked.Position)
-	if p, ok := store.load(w.cfg.Remember); ok {
+	if p, ok := store.load(w.cfg.PlacementKey); ok {
 		if store.dev && p.Asked != nil && !p.Asked.Same(w.asked) {
 			placementEdited.Do(func() {
-				fmt.Fprintf(os.Stderr, "ggui: the window %q opens as its Config now says, not where it was last closed: the Config was edited\n", w.cfg.Remember)
+				fmt.Fprintf(os.Stderr, "ggui: the window %q opens as its Config now says, not where it was last closed: the Config was edited\n", w.cfg.PlacementKey)
 			})
 		} else {
 			w.cfg = placed(w.cfg, p, screens)
@@ -198,7 +198,7 @@ func (w *Window) trackPlacement(store *placementStore, screen Screen) {
 	w.remember = store
 	w.remembered = placement.Record{Width: float64(w.cfg.Width), Height: float64(w.cfg.Height), Maximized: w.cfg.Maximized}
 	if !windowPositionSupported() {
-		if prev, ok := store.load(w.cfg.Remember); ok {
+		if prev, ok := store.load(w.cfg.PlacementKey); ok {
 			w.remembered.Position = clonePosition(prev.Position)
 			w.remembered.Screen = clonePlacementScreen(prev.Screen)
 		}
@@ -287,7 +287,7 @@ func (w *Window) savePlacement() {
 	// The last move may not have reached the window as an event yet.
 	w.notePlacement()
 	if !windowPositionSupported() {
-		if prev, ok := w.remember.load(w.cfg.Remember); ok {
+		if prev, ok := w.remember.load(w.cfg.PlacementKey); ok {
 			w.remembered.Position = clonePosition(prev.Position)
 			w.remembered.Screen = clonePlacementScreen(prev.Screen)
 		} else {
@@ -297,7 +297,7 @@ func (w *Window) savePlacement() {
 	}
 	asked := w.asked
 	w.remembered.Asked = &asked
-	if err := placement.Save(w.remember.path, w.cfg.Remember, w.remembered); err != nil {
+	if err := placement.Save(w.remember.path, w.cfg.PlacementKey, w.remembered); err != nil {
 		placementTrouble(err)
 	}
 	w.remember = nil

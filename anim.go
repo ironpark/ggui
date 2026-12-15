@@ -264,8 +264,10 @@ type TweenValue[T any] struct {
 }
 
 // Tween creates a TweenValue at v that takes d to reach each new target, with
-// EaseOut. T is inferred from v, so write Tween(0.0, d) for a float64.
-func Tween[T Number](v T, d time.Duration) *TweenValue[T] { return TweenWith(v, d, lerpNumber[T]) }
+// EaseOut. Custom types use TweenWith.
+func Tween(v float64, d time.Duration) *TweenValue[float64] {
+	return TweenWith(v, d, lerpNumber[float64])
+}
 
 // TweenWith creates a TweenValue at v for any type, moved between targets by
 // lerp: LerpColor, LerpPoint, LerpSize, LerpRect, LerpInsets, or a func of
@@ -314,7 +316,7 @@ func (t *TweenValue[T]) resolveWorld() *world {
 // owner: create it in App.Setup or component setup.
 //
 //	bar := ui.Progress(ggui.TweenOf(fraction, 300*time.Millisecond))
-func TweenOf[T Number](src Readable[T], d time.Duration) *TweenValue[T] {
+func TweenOf(src Readable[float64], d time.Duration) *TweenValue[float64] {
 	t := Tween(Untrack(src.Get), d)
 	t.place.follows = followSite()
 	Watch(src, t.Set)
@@ -440,10 +442,11 @@ type SpringValue[T any] struct {
 
 // Spring creates a SpringValue at v. Stiffness and Damping tune the motion; the
 // defaults settle in a few hundred milliseconds with a slight overshoot.
-func Spring[T Number](v T) *SpringValue[T] {
-	return SpringWith(v, Vector[T]{
-		Split: func(v T) [4]float64 { return [4]float64{float64(v)} },
-		Join:  func(c [4]float64) T { return T(c[0]) },
+// Custom types use SpringWith.
+func Spring(v float64) *SpringValue[float64] {
+	return SpringWith(v, Vector[float64]{
+		Split: func(v float64) [4]float64 { return [4]float64{v} },
+		Join:  func(c [4]float64) float64 { return c[0] },
 	})
 }
 
@@ -479,7 +482,7 @@ func (s *SpringValue[T]) resolveWorld() *world {
 
 // SpringOf creates a SpringValue that follows src, as TweenOf does for a tween.
 // It needs an owner, like Watch.
-func SpringOf[T Number](src Readable[T]) *SpringValue[T] {
+func SpringOf(src Readable[float64]) *SpringValue[float64] {
 	s := Spring(Untrack(src.Get))
 	s.place.follows = followSite()
 	Watch(src, s.Set)

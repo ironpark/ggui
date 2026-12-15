@@ -40,7 +40,7 @@ type Config struct {
 	// Position. Each window of an app needs a name of its own. Empty, the
 	// default, keeps nothing. A browser, and the viewer of ggui dev, keep
 	// nothing either.
-	Remember string
+	PlacementKey string
 
 	Resizable bool
 	// Frameless opens the window without its title bar and border.
@@ -131,7 +131,7 @@ func (c Config) options() *ggwd.WindowOptions {
 		MinHeight:   float64(c.MinHeight),
 		MaxWidth:    float64(c.MaxWidth),
 		MaxHeight:   float64(c.MaxHeight),
-		Identity:    c.Remember,
+		Identity:    c.PlacementKey,
 	}
 	if c.Position != nil {
 		o.Position = &ggwd.Point{X: c.Position.X, Y: c.Position.Y}

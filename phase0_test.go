@@ -193,7 +193,7 @@ func TestRestorePlacementSyncsSignalsBeforeStart(t *testing.T) {
 	var seenViewport Size
 	var seenState WindowState
 	var app *App
-	app = New(Config{Title: "Notes", Width: 640, Height: 480, Remember: "main"}, func() Widget {
+	app = New(Config{Title: "Notes", Width: 640, Height: 480, PlacementKey: "main"}, func() Widget {
 		seenViewport = Untrack(app.Viewport().Get)
 		seenState = Untrack(app.State().Get)
 		return sized(0, 0)

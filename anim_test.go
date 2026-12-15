@@ -341,12 +341,12 @@ func TestTweenWithMovesAnyType(t *testing.T) {
 		t.Fatal("a color tween must land on its target itself")
 	}
 
-	n := Tween(0, time.Second).Easing(EaseLinear) // ints still tween
+	n := Tween(0, time.Second).Easing(EaseLinear) // untyped 0 infers float64
 	n.Set(10)
 	activeWorld().anims.step(t0)
 	activeWorld().anims.step(t0.Add(500 * time.Millisecond))
-	if Untrack(n.Get) != 5 {
-		t.Fatalf("int at 500ms = %v", Untrack(n.Get))
+	if Untrack(n.Get) != 5.0 {
+		t.Fatalf("float at 500ms = %v", Untrack(n.Get))
 	}
 	n.Jump(0)
 }

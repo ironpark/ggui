@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/ggui/internal/devstate"
@@ -799,31 +800,40 @@ func (w *AwaitWidget[T]) Paint(dst *Canvas, r Rect)          { w.comp.Paint(dst,
 // vacant widget.
 func (w *AwaitWidget[T]) Vacant() bool { return isEmptyChild(w.comp) }
 
-// Async runs work on a goroutine and hands what it returns to done on the
-// UI thread, before the next frame of the window or probe that called it.
-// It is the shape of every slow call a handler makes: a file dialog, a
-// request, a query. done may write signals; work must not. If the window
-// closes first, done never runs.
-//
-//	ui.Button("Open…", func() {
-//		host := ggui.CurrentHost()
-//		ggui.Async(func() (string, error) {
-//			return host.Dialogs().OpenFile(platform.FileDialog{})
-//		}, func(path string, err error) {
-//			if err == nil {
-//				m.Path.Set(path)
-//			}
-//		})
-//	})
-//
-// Resource is the form for a value that follows a signal and is cancelled
-// when it changes; Async is for a one-off action.
-func Async[T any](work func() (T, error), done func(T, error)) {
+// Async runs work on a goroutine with a cancellable context and hands what it
+// returns to done on the UI thread, before the next frame of the window or
+// probe that called it. Calling the returned Cleanup or disposing the active
+// reactive owner cancels ctx and suppresses done.
+func Async[T any](work func(context.Context) (T, error), done func(T, error)) Cleanup {
+	if work == nil {
+		panic("ggui: Async requires a non-nil work function")
+	}
 	post := CurrentHost().Post
+	owner := reactive.CurrentOwner()
+	ctx, cancel := context.WithCancel(context.Background())
+	var cancelled atomic.Bool
+	stop := func() {
+		cancelled.Store(true)
+		cancel()
+	}
+	if owner != nil {
+		OnCleanup(stop)
+	}
 	go func() {
-		v, err := work()
-		post(func() { done(v, err) })
+		v, err := work(ctx)
+		if cancelled.Load() || ctx.Err() != nil {
+			return
+		}
+		post(func() {
+			if cancelled.Load() || ctx.Err() != nil || (owner != nil && owner.Disposed()) {
+				return
+			}
+			if done != nil {
+				done(v, err)
+			}
+		})
 	}()
+	return stop
 }
 
 // Debounced follows r, but late: it takes r's value at once the first time,

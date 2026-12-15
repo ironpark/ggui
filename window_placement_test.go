@@ -127,7 +127,7 @@ func TestPlacedWithNothingToGoOnLeavesTheConfig(t *testing.T) {
 // "main", in a file under dir.
 func rememberingApp(t *testing.T, dir string) *App {
 	t.Helper()
-	a := New(Config{Title: "Notes", Width: 640, Height: 480, Remember: "main"}, func() Widget { return sized(0, 0) })
+	a := New(Config{Title: "Notes", Width: 640, Height: 480, PlacementKey: "main"}, func() Widget { return sized(0, 0) })
 	a.placements = &placementStore{path: filepath.Join(dir, "windows.json")}
 	t.Cleanup(a.Close)
 	return a
@@ -220,7 +220,7 @@ func TestWindowsOfAnAppKeepTheirPlacementsSideBySide(t *testing.T) {
 	dir := t.TempDir()
 	a := rememberingApp(t, dir)
 	openRemembering(a.Window)
-	prefs, err := a.OpenWindow(Config{Title: "Preferences", Remember: "prefs"}, func() Widget { return sized(0, 0) })
+	prefs, err := a.OpenWindow(Config{Title: "Preferences", PlacementKey: "prefs"}, func() Widget { return sized(0, 0) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestWindowsOfAnAppKeepTheirPlacementsSideBySide(t *testing.T) {
 
 	b := rememberingApp(t, dir)
 	openRemembering(b.Window)
-	other, err := b.OpenWindow(Config{Title: "Preferences", Remember: "prefs"}, func() Widget { return sized(0, 0) })
+	other, err := b.OpenWindow(Config{Title: "Preferences", PlacementKey: "prefs"}, func() Widget { return sized(0, 0) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestOnlyAnAppsWindowRemembersItsPlacement(t *testing.T) {
 	t.Parallel()
 	p := NewWindowProbe(func() Widget { return sized(0, 0) }, Sz(100, 100))
 	defer p.Close()
-	p.Window().cfg.Remember = "main"
+	p.Window().cfg.PlacementKey = "main"
 	if p.Window().restorePlacement(testScreens) != nil {
 		t.Fatal("a WindowProbe's window keeps a placement")
 	}

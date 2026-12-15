@@ -90,7 +90,7 @@ func TestAsyncDeliversOnTheUIThread(t *testing.T) {
 	p.Frame()
 	started := make(chan struct{})
 	p.Post(func() {
-		Async(func() (string, error) { <-started; return "done", nil }, func(s string, _ error) { result.Set(s) })
+		Async(func(context.Context) (string, error) { <-started; return "done", nil }, func(s string, _ error) { result.Set(s) })
 	})
 	p.Frame()
 	close(started)

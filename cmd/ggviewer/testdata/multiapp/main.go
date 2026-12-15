@@ -51,11 +51,11 @@ func main() {
 	}
 
 	app := ggui.New(ggui.Config{
-		Title:     mainTitle,
-		Remember:  "main-win",
-		Width:     360,
-		Height:    260,
-		Resizable: true,
+		Title:        mainTitle,
+		PlacementKey: "main-win",
+		Width:        360,
+		Height:       260,
+		Resizable:    true,
 	}, pane(mainTitle, mainBG))
 
 	var w2 *ggui.Window
@@ -63,11 +63,11 @@ func main() {
 	if mode == "two" {
 		var err error
 		w2, err = app.OpenWindow(ggui.Config{
-			Title:     "Inspector",
-			Remember:  "insp-win",
-			Width:     300,
-			Height:    220,
-			Resizable: true,
+			Title:        "Inspector",
+			PlacementKey: "insp-win",
+			Width:        300,
+			Height:       220,
+			Resizable:    true,
 		}, pane("Inspector", inspBG))
 		if err != nil {
 			log.Fatalf("OpenWindow pre-Run: %v", err)
@@ -86,11 +86,11 @@ func main() {
 		}
 		var err error
 		w3, err = app.OpenWindow(ggui.Config{
-			Title:     "Dynamic",
-			Remember:  "dyn-win",
-			Width:     280,
-			Height:    200,
-			Resizable: true,
+			Title:        "Dynamic",
+			PlacementKey: "dyn-win",
+			Width:        280,
+			Height:       200,
+			Resizable:    true,
 		}, pane("Dynamic", dynBG))
 		if err != nil {
 			log.Printf("OpenWindow during Run failed: %v", err)

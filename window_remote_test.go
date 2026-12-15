@@ -59,7 +59,7 @@ func TestRemoteMenuAndWindowConfig(t *testing.T) {
 		Hidden:         true,
 		Maximized:      true,
 		Unfocused:      true,
-		Remember:       "editor",
+		PlacementKey:   "editor",
 	}
 	o := cfg.options()
 	if o.Identity != "editor" {

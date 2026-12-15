@@ -14,7 +14,7 @@ import (
 func TestKeepRestoresTheLocation(t *testing.T) {
 	defer devstate.Begin(devstate.State{"nav": json.RawMessage(`"/a?tab=2"`)})()
 	h := Memory("/")
-	r := New(Page("/", text("home")), Page("/a", text("a")), Page("/b", text("b"))).History(h).Keep("nav")
+	r := New(Page("/", text("home")), Page("/a", text("a")), Page("/b", text("b"))).History(h).DevKeep("nav")
 	p := ggui.NewProbe(r.View(), ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
@@ -38,7 +38,7 @@ func TestKeepRestoresTheLocation(t *testing.T) {
 
 // Without ggui dev, Keep changes nothing.
 func TestKeepWithoutDevStartsOnTheHistory(t *testing.T) {
-	r := New(Page("/", text("home")), Page("/a", text("a"))).History(Memory("/a")).Keep("nav")
+	r := New(Page("/", text("home")), Page("/a", text("a"))).History(Memory("/a")).DevKeep("nav")
 	p := ggui.NewProbe(r.View(), ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
