@@ -101,6 +101,7 @@ type MessageScrollerWidget struct {
 // three spaces between rows until Gap says otherwise. A round icon button
 // eases in at an edge the reader has scrolled away from and scrolls back to it.
 func MessageScroller(items ggui.Readable[[]MessageEntry]) *MessageScrollerWidget {
+	property.Require(items, "chat.MessageScroller")
 	s := &MessageScrollerWidget{source: items, height: 320, gap: -1, peek: 64, threshold: 8, opening: ScrollEnd, duration: 200 * time.Millisecond}
 	s.Role = ggui.RoleGroup
 	s.AutoKey()

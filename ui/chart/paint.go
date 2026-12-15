@@ -35,7 +35,7 @@ type chartText struct {
 	layout uint64 // the chart's textLayout this was measured at
 }
 
-func (c *Widget) text(dst *ggui.Canvas, text string, p ggui.Point, size float64, col color.Color, align float64) {
+func (c *chartCore) text(dst *ggui.Canvas, text string, p ggui.Point, size float64, col color.Color, align float64) {
 	if col == nil {
 		return
 	}
@@ -45,17 +45,17 @@ func (c *Widget) text(dst *ggui.Canvas, text string, p ggui.Point, size float64,
 
 // textMiddle is text in face, centered vertically on p.Y: the rows of a
 // tooltip and a legend place their labels by the middle of the row.
-func (c *Widget) textMiddle(dst *ggui.Canvas, text string, p ggui.Point, face chartFace, col color.Color, align float64) {
+func (c *chartCore) textMiddle(dst *ggui.Canvas, text string, p ggui.Point, face chartFace, col color.Color, align float64) {
 	if col == nil {
 		return
 	}
 	t := c.measuredFace(text, 12, col, face)
 	dst.Paint(t.widget, ggui.Rct(ggui.Pt(p.X-align*t.size.W, p.Y-t.size.H/2), t.size))
 }
-func (c *Widget) measuredText(text string, size float64, col color.Color) *chartText {
+func (c *chartCore) measuredText(text string, size float64, col color.Color) *chartText {
 	return c.measuredFace(text, size, col, chartRegular)
 }
-func (c *Widget) measuredFace(text string, size float64, col color.Color, face chartFace) *chartText {
+func (c *chartCore) measuredFace(text string, size float64, col color.Color, face chartFace) *chartText {
 	if col == nil {
 		col = color.Transparent
 	}
@@ -114,7 +114,7 @@ func chartDrawPath(dst *ggui.Canvas, path *ggui.Path, fill, stroke color.Color, 
 	dst.FillPath(path, fill)
 	dst.StrokePath(path, width, stroke)
 }
-func (c *Widget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+func (c *chartCore) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	c.Hit(dst, r, c, ggui.CursorShapeDefault)
 	if r.Empty() {
 		return
@@ -148,7 +148,7 @@ func (c *Widget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // axes, and returns the legend's height. Measuring the legend shapes every
 // label, so it is done once and the height reused for both the plot inset
 // and the legend rect.
-func (c *Widget) placePlot(r ggui.Rect) float64 {
+func (c *chartCore) placePlot(r ggui.Rect) float64 {
 	c.plot = ggui.Rct(r.Origin.Add(ggui.Pt(12., 12.)), ggui.Sz(max(0, r.Size.W-24), max(0, r.Size.H-24)))
 	if c.kind.polar() {
 		c.plot = r
@@ -173,7 +173,7 @@ func (c *Widget) placePlot(r ggui.Rect) float64 {
 
 // paintBars draws one series of bars. Bars and curves are unrelated algorithms,
 // so paintCartesian dispatches here rather than inlining both in one loop.
-func (c *Widget) paintBars(dst, clipped *ggui.Canvas, j int, progress float64) {
+func (c *chartCore) paintBars(dst, clipped *ggui.Canvas, j int, progress float64) {
 	r := c.plot
 	s := c.geometry.series[j]
 	n := len(c.data)
@@ -217,7 +217,7 @@ func (c *Widget) paintBars(dst, clipped *ggui.Canvas, j int, progress float64) {
 	}
 }
 
-func (c *Widget) paintAxes(dst *ggui.Canvas) {
+func (c *chartCore) paintAxes(dst *ggui.Canvas) {
 	r := c.plot
 	g := c.geometry
 	for k := 0; k <= 4; k++ {
@@ -246,7 +246,7 @@ func (c *Widget) paintAxes(dst *ggui.Canvas) {
 
 // paintCategoryAxis names the categories along the axis, every one that
 // fits, evenly apart.
-func (c *Widget) paintCategoryAxis(dst *ggui.Canvas) {
+func (c *chartCore) paintCategoryAxis(dst *ggui.Canvas) {
 	r := c.plot
 	span := r.Size.W
 	if c.horizontal {
@@ -288,11 +288,11 @@ func (c *Widget) paintCategoryAxis(dst *ggui.Canvas) {
 		}
 	}
 }
-func (c *Widget) context(i, j int, p ggui.Point) PointContext {
+func (c *chartCore) context(i, j int, p ggui.Point) PointContext {
 	v, _ := c.value(i, j)
 	return PointContext{c.plot, c.env, i, j, c.data[i], c.config[j], v, p, c.pointColor(i, j), c.active == i || c.selected == i}
 }
-func (c *Widget) paintLabel(dst *ggui.Canvas, ctx PointContext) {
+func (c *chartCore) paintLabel(dst *ggui.Canvas, ctx PointContext) {
 	if c.labelPaint != nil {
 		c.labelPaint(dst, ctx)
 		return
@@ -307,7 +307,7 @@ func (c *Widget) paintLabel(dst *ggui.Canvas, ctx PointContext) {
 		c.text(dst, label, ctx.Position.Add(ggui.Pt(0., -22.)), 12, c.theme.Fg, .5)
 	}
 }
-func (c *Widget) paintDot(dst *ggui.Canvas, ctx PointContext) {
+func (c *chartCore) paintDot(dst *ggui.Canvas, ctx PointContext) {
 	if c.dotPaint != nil {
 		c.dotPaint(dst, ctx)
 		return
@@ -318,7 +318,7 @@ func (c *Widget) paintDot(dst *ggui.Canvas, ctx PointContext) {
 		dst.FillCircle(ctx.Position, 3.5, ctx.Color)
 	}
 }
-func (c *Widget) paintCartesian(dst *ggui.Canvas, progress float64) {
+func (c *chartCore) paintCartesian(dst *ggui.Canvas, progress float64) {
 	c.paintCursor(dst)
 	if c.kind != KindBar {
 		c.prepareCurves()
@@ -335,7 +335,7 @@ func (c *Widget) paintCartesian(dst *ggui.Canvas, progress float64) {
 
 // paintCursor marks the active category behind the series: a muted band
 // across a bar chart, a line across any other.
-func (c *Widget) paintCursor(dst *ggui.Canvas) {
+func (c *chartCore) paintCursor(dst *ggui.Canvas) {
 	r := c.plot
 	n := len(c.data)
 	if c.active < 0 || c.active >= n || !c.tooltipCursor {
@@ -365,7 +365,7 @@ func (c *Widget) paintCursor(dst *ggui.Canvas) {
 
 // paintCurveSeries draws series j's line or area, as much of it as the
 // entrance at progress has revealed, and its dots and labels.
-func (c *Widget) paintCurveSeries(dst, clipped *ggui.Canvas, j int, progress float64) {
+func (c *chartCore) paintCurveSeries(dst, clipped *ggui.Canvas, j int, progress float64) {
 	r := c.plot
 	reveal := clipped
 	if progress < 1 && c.kind == KindArea {
@@ -386,7 +386,7 @@ func (c *Widget) paintCurveSeries(dst, clipped *ggui.Canvas, j int, progress flo
 
 // strokeLineEntrance strokes the share progress of a line's length, chunk
 // by chunk from its start, as a line chart's entrance draws it.
-func (c *Widget) strokeLineEntrance(dst *ggui.Canvas, chunks []chartCurvePaths, progress float64, col color.Color) {
+func (c *chartCore) strokeLineEntrance(dst *ggui.Canvas, chunks []chartCurvePaths, progress float64, col color.Color) {
 	total := 0.
 	for k := range chunks {
 		total += chunks[k].length
@@ -408,7 +408,7 @@ func (c *Widget) strokeLineEntrance(dst *ggui.Canvas, chunks []chartCurvePaths, 
 
 // paintCurveMarks draws series j's dots and labels once the entrance is
 // over, and the active point's dot throughout.
-func (c *Widget) paintCurveMarks(dst *ggui.Canvas, j int, progress float64) {
+func (c *chartCore) paintCurveMarks(dst *ggui.Canvas, j int, progress float64) {
 	r := c.plot
 	s := c.geometry.series[j]
 	if progress == 1 && (c.dots || c.labels) {
@@ -567,7 +567,7 @@ type chartCurvePaths struct {
 	length              float64
 }
 
-func (c *Widget) prepareCurves() {
+func (c *chartCore) prepareCurves() {
 	if c.curves != nil && c.curveSize == c.plot.Size {
 		return
 	}
@@ -594,7 +594,7 @@ func (c *Widget) prepareCurves() {
 // stretch of the series s's sampled points. Chunks bound stencil winding
 // complexity for dense, oscillating curves; adjacent chunks share their
 // endpoint so the chart stays continuous.
-func (c *Widget) appendCurveRun(chunks []chartCurvePaths, s chartSeriesGeometry, run []int) []chartCurvePaths {
+func (c *chartCore) appendCurveRun(chunks []chartCurvePaths, s chartSeriesGeometry, run []int) []chartCurvePaths {
 	localPlot := ggui.Rct(ggui.Pt(0, 0), c.plot.Size)
 	for first := 0; first < len(run)-1; {
 		last := min(first+25, len(run))
@@ -624,7 +624,7 @@ func (c *Widget) appendCurveRun(chunks []chartCurvePaths, s chartSeriesGeometry,
 	}
 	return chunks
 }
-func (c *Widget) paintCurvePaths(dst *ggui.Canvas, paths *chartCurvePaths, col color.Color, opacity float64) {
+func (c *chartCore) paintCurvePaths(dst *ggui.Canvas, paths *chartCurvePaths, col color.Color, opacity float64) {
 	if c.kind == KindArea {
 		if c.gradient {
 			dst.FillPathGradient(&paths.fill, ggui.Rct(ggui.Pt(0, 0), c.plot.Size), fade(col, .8), fade(col, .05))
@@ -635,7 +635,7 @@ func (c *Widget) paintCurvePaths(dst *ggui.Canvas, paths *chartCurvePaths, col c
 	dst.StrokePath(&paths.line, c.stroke, col)
 }
 
-func (c *Widget) paintBar(dst *ggui.Canvas, bar ggui.Rect, i, j int, col color.Color) {
+func (c *chartCore) paintBar(dst *ggui.Canvas, bar ggui.Rect, i, j int, col color.Color) {
 	radius := min(c.corner, bar.Size.W/2, bar.Size.H/2)
 	dst.FillRoundRect(bar, radius, col)
 	if c.stack == StackUnstacked || radius <= 0 {
@@ -668,7 +668,7 @@ func (c *Widget) paintBar(dst *ggui.Canvas, bar ggui.Rect, i, j int, col color.C
 // stackNeighbours reports whether category i holds, in a series before j
 // and in one after it, a nonzero value whose sign does not oppose v's: the
 // bars stacked against bar (i, j) on either side.
-func (c *Widget) stackNeighbours(i, j int, v float64) (before, after bool) {
+func (c *chartCore) stackNeighbours(i, j int, v float64) (before, after bool) {
 	for k := range c.config {
 		other, ok := c.value(i, k)
 		if !ok || other == 0 || v*other < 0 {

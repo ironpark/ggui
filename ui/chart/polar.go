@@ -83,7 +83,7 @@ func chartSector(dst *ggui.Canvas, s sectorSpec, col color.Color, separator colo
 	path.Close()
 	chartDrawPath(dst, &path, col, separator, 2)
 }
-func (c *Widget) paintPolar(dst *ggui.Canvas, progress float64) {
+func (c *chartCore) paintPolar(dst *ggui.Canvas, progress float64) {
 	frame := c.polarFrame()
 	if frame.radius <= 0 {
 		return
@@ -111,7 +111,7 @@ type pieRing struct {
 
 // pieRingFor places series j's ring: the series split the disc's band
 // evenly, the first outermost, unless a series sets its own radii.
-func (c *Widget) pieRingFor(j int, frame polarFrame) pieRing {
+func (c *chartCore) pieRingFor(j int, frame polarFrame) pieRing {
 	radius := frame.radius
 	rings := len(c.config)
 	outer := radius - float64(j)*(radius*(1-c.inner))/float64(rings)
@@ -126,7 +126,7 @@ func (c *Widget) pieRingFor(j int, frame polarFrame) pieRing {
 	}
 	return pieRing{series: j, inner: inner, outer: outer, total: c.positiveTotal(j)}
 }
-func (c *Widget) paintPie(dst *ggui.Canvas, frame polarFrame, progress float64) {
+func (c *chartCore) paintPie(dst *ggui.Canvas, frame polarFrame, progress float64) {
 	for j := range c.config {
 		if ring := c.pieRingFor(j, frame); ring.total > 0 {
 			c.paintPieRing(dst, frame, ring, progress)
@@ -136,19 +136,20 @@ func (c *Widget) paintPie(dst *ggui.Canvas, frame polarFrame, progress float64) 
 
 // paintPieRing draws a ring's slices, the selected one pulled out and, with
 // an active ring, circled, and their labels once the entrance is over.
-func (c *Widget) paintPieRing(dst *ggui.Canvas, frame polarFrame, ring pieRing, progress float64) {
+func (c *chartCore) paintPieRing(dst *ggui.Canvas, frame polarFrame, ring pieRing, progress float64) {
 	j := ring.series
 	var sep color.Color
 	if c.separators {
 		sep = c.theme.Card
 	}
-	angle := c.startAngle
+	startDeg, endDeg := c.startAngle.Degrees(), c.endAngle.Degrees()
+	angle := startDeg
 	for i := range c.data {
 		v, ok := c.value(i, j)
 		if !ok || v <= 0 {
 			continue
 		}
-		sweep := (c.endAngle - c.startAngle) * v / ring.total * progress
+		sweep := (endDeg - startDeg) * v / ring.total * progress
 		end := angle + sweep
 		slice := sectorSpec{center: frame.center, inner: ring.inner, outer: ring.outer, start: angle, end: end}
 		if i == c.selected {
@@ -170,7 +171,7 @@ func (c *Widget) paintPieRing(dst *ggui.Canvas, frame polarFrame, ring pieRing, 
 		angle = end
 	}
 }
-func (c *Widget) paintRadial(dst *ggui.Canvas, frame polarFrame, progress float64) {
+func (c *chartCore) paintRadial(dst *ggui.Canvas, frame polarFrame, progress float64) {
 	if c.grid {
 		for k := 1; k <= 5; k++ {
 			chartPath(dst, circlePoints(frame.center, frame.radius*float64(k)/5), nil, c.theme.Border, 1)
@@ -185,8 +186,9 @@ func (c *Widget) paintRadial(dst *ggui.Canvas, frame polarFrame, progress float6
 
 // paintRadialStacks gives each category a band of its own, its sweep split
 // among the series in proportion to their positive values.
-func (c *Widget) paintRadialStacks(dst *ggui.Canvas, frame polarFrame, progress float64) {
+func (c *chartCore) paintRadialStacks(dst *ggui.Canvas, frame polarFrame, progress float64) {
 	band := (frame.radius - frame.inner) / float64(len(c.data))
+	startDeg, endDeg := c.startAngle.Degrees(), c.endAngle.Degrees()
 	for i := range c.data {
 		total := 0.
 		for j := range c.config {
@@ -197,7 +199,7 @@ func (c *Widget) paintRadialStacks(dst *ggui.Canvas, frame polarFrame, progress 
 		if total == 0 {
 			continue
 		}
-		angle := c.startAngle
+		angle := startDeg
 		in := frame.inner + float64(i)*band
 		out := in + band*.8
 		if c.radialTrack {
@@ -208,7 +210,7 @@ func (c *Widget) paintRadialStacks(dst *ggui.Canvas, frame polarFrame, progress 
 			if !ok || v <= 0 {
 				continue
 			}
-			end := angle + (c.endAngle-c.startAngle)*v/total*progress
+			end := angle + (endDeg-startDeg)*v/total*progress
 			chartSector(dst, sectorSpec{center: frame.center, inner: in, outer: out, start: angle, end: end, rounded: c.corner}, c.seriesColor(j), nil)
 			angle = end
 		}
@@ -217,7 +219,7 @@ func (c *Widget) paintRadialStacks(dst *ggui.Canvas, frame polarFrame, progress 
 
 // radialMaximum is the value a full sweep of an unstacked radial chart
 // stands for: the domain's maximum when set, else the largest value shown.
-func (c *Widget) radialMaximum() float64 {
+func (c *chartCore) radialMaximum() float64 {
 	if c.domainSet {
 		return c.domainMax
 	}
@@ -240,12 +242,13 @@ func (c *Widget) radialMaximum() float64 {
 
 // paintRadialBands gives each category's first-series value an arc on a
 // band of its own, over a track, and labels the bands along their arcs.
-func (c *Widget) paintRadialBands(dst *ggui.Canvas, frame polarFrame, progress float64) {
+func (c *chartCore) paintRadialBands(dst *ggui.Canvas, frame polarFrame, progress float64) {
 	maximum := c.radialMaximum()
 	if maximum <= 0 {
 		return
 	}
 	band := (frame.radius - frame.inner) / float64(len(c.data))
+	startDeg, endDeg := c.startAngle.Degrees(), c.endAngle.Degrees()
 	for i := range c.data {
 		v, ok := c.value(i, 0)
 		if !ok || v <= 0 {
@@ -256,19 +259,19 @@ func (c *Widget) paintRadialBands(dst *ggui.Canvas, frame polarFrame, progress f
 		if c.radialTrack {
 			chartSector(dst, sectorSpec{center: frame.center, inner: in, outer: out, start: 0, end: 360}, c.theme.Muted, nil)
 		}
-		end := c.startAngle + (c.endAngle-c.startAngle)*clamp(v/maximum, 0, 1)*progress
-		chartSector(dst, sectorSpec{center: frame.center, inner: in, outer: out, start: c.startAngle, end: end, rounded: c.corner}, c.pointColor(i, 0), nil)
+		end := startDeg + (endDeg-startDeg)*clamp(v/maximum, 0, 1)*progress
+		chartSector(dst, sectorSpec{center: frame.center, inner: in, outer: out, start: startDeg, end: end, rounded: c.corner}, c.pointColor(i, 0), nil)
 		if c.labels && progress == 1 {
 			label := c.data[i].Label
-			ctx := c.context(i, 0, polarPoint(frame.center, (in+out)/2, c.startAngle))
+			ctx := c.context(i, 0, polarPoint(frame.center, (in+out)/2, startDeg))
 			if c.labelFormat != nil {
 				label = c.labelFormat(ctx)
 			}
-			c.arcLabel(dst, label, frame.center, (in+out)/2, c.startAngle, c.theme.Fg)
+			c.arcLabel(dst, label, frame.center, (in+out)/2, startDeg, c.theme.Fg)
 		}
 	}
 }
-func (c *Widget) paintRadar(dst *ggui.Canvas, frame polarFrame, progress float64) {
+func (c *chartCore) paintRadar(dst *ggui.Canvas, frame polarFrame, progress float64) {
 	if len(c.data) < 3 {
 		return
 	}
@@ -294,7 +297,7 @@ func (c *Widget) paintRadar(dst *ggui.Canvas, frame polarFrame, progress float64
 
 // paintRadarGrid draws the radar's rings, the outermost first, as circles or
 // as polygons through the spokes, and then the spokes, as PolarGrid asks.
-func (c *Widget) paintRadarGrid(dst *ggui.Canvas, frame polarFrame, rings int) {
+func (c *chartCore) paintRadarGrid(dst *ggui.Canvas, frame polarFrame, rings int) {
 	grid := c.polarGrid
 	n := len(c.data)
 	if !grid.HideRings {
@@ -323,7 +326,7 @@ func (c *Widget) paintRadarGrid(dst *ggui.Canvas, frame polarFrame, rings int) {
 
 // paintRadarCategories names each spoke past the rim: through the tick
 // painter when set, else with the category's icon, else with its label.
-func (c *Widget) paintRadarCategories(dst *ggui.Canvas, frame polarFrame) {
+func (c *chartCore) paintRadarCategories(dst *ggui.Canvas, frame polarFrame) {
 	n := len(c.data)
 	for i, d := range c.data {
 		angle := radarAngle(i, n)
@@ -344,7 +347,7 @@ func (c *Widget) paintRadarCategories(dst *ggui.Canvas, frame polarFrame) {
 
 // paintRadarSeries draws series j's polygon, grown out from the center by
 // progress, and once it is whole, its dots and labels.
-func (c *Widget) paintRadarSeries(dst *ggui.Canvas, frame polarFrame, j int, progress float64) {
+func (c *chartCore) paintRadarSeries(dst *ggui.Canvas, frame polarFrame, j int, progress float64) {
 	n := len(c.data)
 	points := make([]ggui.Point, n)
 	for i := range c.data {
@@ -374,7 +377,7 @@ func (c *Widget) paintRadarSeries(dst *ggui.Canvas, frame polarFrame, j int, pro
 	}
 }
 
-func (c *Widget) arcLabel(dst *ggui.Canvas, label string, center ggui.Point, radius, start float64, col color.Color) {
+func (c *chartCore) arcLabel(dst *ggui.Canvas, label string, center ggui.Point, radius, start float64, col color.Color) {
 	angle := start + 4
 	for _, r := range label {
 		text := c.measuredText(string(r), 10, col)

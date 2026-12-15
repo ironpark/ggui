@@ -77,21 +77,29 @@ type TraceWidget struct {
 // collapsed. Expanded or BindExpanded controls the open step IDs. Tab reaches
 // each disclosure and its visible detail controls; Enter and Space toggle it.
 // Wrap the trace in widget.Scroll when the execution history needs a viewport.
+// Panics immediately if any step or descendant has an empty or duplicate ID.
 func Trace(steps ...TraceStep) *TraceWidget {
+	validateTraceSteps(steps)
 	t := &TraceWidget{expanded: ggui.State(map[string]bool{}), rows: make(map[string]*traceRow)}
 	t.steps.Set(cloneTraceSteps(steps))
 	return t
 }
 
 // Steps replaces the hierarchy and detaches any BindSteps reader.
+// Panics immediately if any step or descendant has an empty or duplicate ID.
 func (t *TraceWidget) Steps(steps []TraceStep) *TraceWidget {
+	validateTraceSteps(steps)
 	property.Set(&t.props, &t.steps, cloneTraceSteps(steps))
 	return t
 }
 
 // BindSteps follows execution updates without rebuilding the trace. Treat each
 // published slice and its descendants as immutable, as for other GGUI readers.
+// Panics immediately if steps is nil/typed-nil or its current steps contain an
+// empty or duplicate ID.
 func (t *TraceWidget) BindSteps(steps ggui.Readable[[]TraceStep]) *TraceWidget {
+	property.Require(steps, "BindSteps")
+	validateTraceSteps(ggui.Untrack(steps.Get))
 	property.Bind(&t.props, &t.steps, steps, "BindSteps")
 	return t
 }
@@ -121,6 +129,23 @@ func (t *TraceWidget) Expanded(open map[string]bool) *TraceWidget {
 
 // OnToggle runs after a user expands or collapses a step.
 func (t *TraceWidget) OnToggle(fn func(id string, open bool)) *TraceWidget { t.onToggle = fn; return t }
+
+func validateTraceSteps(steps []TraceStep) {
+	seen := make(map[string]bool, len(steps))
+	var walk func([]TraceStep)
+	walk = func(list []TraceStep) {
+		for _, step := range list {
+			if step.ID == "" || seen[step.ID] {
+				panic("chat: Trace requires nonempty, globally unique step IDs")
+			}
+			seen[step.ID] = true
+			if len(step.Children) > 0 {
+				walk(step.Children)
+			}
+		}
+	}
+	walk(steps)
+}
 
 func cloneTraceSteps(steps []TraceStep) []TraceStep {
 	out := slices.Clone(steps)

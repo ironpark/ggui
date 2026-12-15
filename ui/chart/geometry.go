@@ -37,7 +37,7 @@ func (l stackLevels) push(i int, v float64) float64 {
 
 // geometryFor prepares normalized points once per data/size change. Paint only
 // transforms those points; input lookup never scans Cartesian data.
-func (c *Widget) geometryFor(size ggui.Size) {
+func (c *chartCore) geometryFor(size ggui.Size) {
 	if c.cacheSize == size && c.cacheRevision == c.revision {
 		return
 	}
@@ -72,7 +72,7 @@ func (c *Widget) geometryFor(size ggui.Size) {
 
 // sumMagnitudes adds each category's total magnitude across the series to
 // sums, which an expanded stack divides its values by.
-func (c *Widget) sumMagnitudes(sums []float64) {
+func (c *chartCore) sumMagnitudes(sums []float64) {
 	for i := range c.data {
 		for j := range c.config {
 			if v, ok := c.value(i, j); ok {
@@ -84,7 +84,7 @@ func (c *Widget) sumMagnitudes(sums []float64) {
 
 // seriesGeometry places series j's values on their categories, stacked on
 // levels, and widens g's lo and hi to cover them.
-func (c *Widget) seriesGeometry(j int, levels stackLevels, g *chartGeometry) chartSeriesGeometry {
+func (c *chartCore) seriesGeometry(j int, levels stackLevels, g *chartGeometry) chartSeriesGeometry {
 	n := len(c.data)
 	s := chartSeriesGeometry{top: make([]ggui.Point, n), base: make([]ggui.Point, n), valid: make([]bool, n)}
 	for i := range c.data {
@@ -112,7 +112,7 @@ func (c *Widget) seriesGeometry(j int, levels stackLevels, g *chartGeometry) cha
 // valueDomain is the value range the plot spans, given the data's lo and hi:
 // the domain set on the chart, the unit range of an expanded stack, or the
 // data's range widened to round steps.
-func (c *Widget) valueDomain(lo, hi float64) (float64, float64) {
+func (c *chartCore) valueDomain(lo, hi float64) (float64, float64) {
 	switch {
 	case c.domainSet:
 		lo, hi = c.domainMin, c.domainMax
@@ -253,7 +253,7 @@ func radarAngle(i, n int) float64 { return 90 - float64(i)*360/float64(n) }
 
 // positiveTotal sums the positive values of one series. Pie and radial share it
 // with the hit test, so painting and hovering agree on what counts.
-func (c *Widget) positiveTotal(j int) float64 {
+func (c *chartCore) positiveTotal(j int) float64 {
 	total := 0.
 	for i := range c.data {
 		if v, ok := c.value(i, j); ok && v > 0 {
@@ -266,7 +266,7 @@ func (c *Widget) positiveTotal(j int) float64 {
 // categoryFraction maps a category index to its 0..1 position across the plot.
 // Bars sit at the center of their band; every other kind sits on the gridline.
 // categoryIndex inverts it, so geometry, axis ticks and hit-testing cannot drift.
-func (c *Widget) categoryFraction(i int) float64 {
+func (c *chartCore) categoryFraction(i int) float64 {
 	n := len(c.data)
 	if c.kind == KindBar {
 		return (float64(i) + .5) / float64(n)
@@ -277,7 +277,7 @@ func (c *Widget) categoryFraction(i int) float64 {
 	return .5
 }
 
-func (c *Widget) categoryIndex(f float64) int {
+func (c *chartCore) categoryIndex(f float64) int {
 	n := len(c.data)
 	i := int(math.Round(f * float64(n-1)))
 	if c.kind == KindBar {
@@ -293,14 +293,14 @@ type polarFrame struct {
 	radius, inner float64
 }
 
-func (c *Widget) polarBounds() (ggui.Point, float64) {
+func (c *chartCore) polarBounds() (ggui.Point, float64) {
 	return c.plot.Center(), max(0, min(c.plot.Size.W, c.plot.Size.H)/2*c.outer)
 }
-func (c *Widget) polarFrame() polarFrame {
+func (c *chartCore) polarFrame() polarFrame {
 	center, radius := c.polarBounds()
 	return polarFrame{center: center, radius: radius, inner: radius * c.inner}
 }
-func (c *Widget) hitIndex(p ggui.Point) int {
+func (c *chartCore) hitIndex(p ggui.Point) int {
 	if !c.plot.Contains(p) || len(c.data) == 0 || len(c.config) == 0 {
 		return -1
 	}
@@ -316,7 +316,7 @@ func (c *Widget) hitIndex(p ggui.Point) int {
 
 // polarHitIndex is the category under p on a polar chart: a radar's nearest
 // spoke, or the slice or band p falls in, or -1 outside them.
-func (c *Widget) polarHitIndex(p ggui.Point) int {
+func (c *chartCore) polarHitIndex(p ggui.Point) int {
 	n := len(c.data)
 	frame := c.polarFrame()
 	dx, dy := p.X-frame.center.X, frame.center.Y-p.Y
@@ -331,11 +331,12 @@ func (c *Widget) polarHitIndex(p ggui.Point) int {
 	if distance < frame.inner {
 		return -1
 	}
-	sweep := c.endAngle - c.startAngle
+	startDeg, endDeg := c.startAngle.Degrees(), c.endAngle.Degrees()
+	sweep := endDeg - startDeg
 	if sweep == 0 {
 		return -1
 	}
-	offset := math.Mod((angle-c.startAngle)*math.Copysign(1, sweep), 360)
+	offset := math.Mod((angle-startDeg)*math.Copysign(1, sweep), 360)
 	if offset < 0 {
 		offset += 360
 	}
@@ -350,7 +351,7 @@ func (c *Widget) polarHitIndex(p ggui.Point) int {
 
 // sliceAt is the category whose slice of the first series covers the share f
 // of the series' positive total, or -1.
-func (c *Widget) sliceAt(f float64) int {
+func (c *chartCore) sliceAt(f float64) int {
 	target := f * c.positiveTotal(0)
 	sum := 0.
 	for i := range c.data {

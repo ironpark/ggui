@@ -12,49 +12,58 @@ import (
 
 // TooltipContent is reusable tooltip content configured for a chart. It
 // uses the same data/config labels, colors, icons and formatters as hover.
-func TooltipContent(c *Widget, index int) ggui.Widget {
+func TooltipContent(c Chart, index int) ggui.Widget {
 	return &chartContent{chart: c, index: index}
 }
 
 // Tooltip is the standalone form of TooltipContent. The chart's
 // Tooltip setter controls the built-in floating tooltip.
-func Tooltip(c *Widget, index int) ggui.Widget {
+func Tooltip(c Chart, index int) ggui.Widget {
 	return TooltipContent(c, index)
 }
 
 // LegendContent renders the chart's series or category legend on its own.
-func LegendContent(c *Widget) ggui.Widget {
+func LegendContent(c Chart) ggui.Widget {
 	return &chartContent{chart: c, legend: true}
 }
 
 // Legend renders the chart's series or category legend on its own.
-func Legend(c *Widget) ggui.Widget { return LegendContent(c) }
+func Legend(c Chart) ggui.Widget { return LegendContent(c) }
 
 type chartContent struct {
-	chart   *Widget
+	chart   Chart
 	index   int
 	legend  bool
-	context Widget
+	context chartCore
 	rows    []chartContentRow
 }
 
 func (w *chartContent) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	// The legend and tooltip renderers are Widget methods, but they read
-	// only the fields below. Listing them beats copying the whole widget: the
+	if w.chart == nil || w.chart.chartCore() == nil {
+		return ggui.Size{}
+	}
+	// The legend and tooltip renderers are chartCore methods, but they read
+	// only the fields below. Listing them beats copying the whole core: the
 	// standalone content then shares no interaction, animation or geometry
-	// state with the live chart, and a new Widget field cannot silently
+	// state with the live chart, and a new chartCore field cannot silently
 	// join the copy.
-	c := w.chart
-	w.context = Widget{
-		kind:           c.kind,
-		data:           c.data,
-		config:         c.config,
-		tooltip:        c.tooltip,
-		categoryColors: c.categoryColors,
-		active:         c.active,
-		words:          ui.StringsOf(env),
-		env:            env,
-		theme:          theme.Of(env),
+	c := w.chart.chartCore()
+	data := c.data
+	if c.dataProp.Bound() {
+		data = cloneData(c.dataProp.Get())
+	}
+	w.context = chartCore{
+		kind:                c.kind,
+		data:                data,
+		config:              c.config,
+		hasSeriesColorIndex: c.hasSeriesColorIndex,
+		hasDatumColorIndex:  hasExplicitDatumColor(data),
+		tooltip:             c.tooltip,
+		categoryColors:      c.categoryColors,
+		active:              c.active,
+		words:               ui.StringsOf(env),
+		env:                 env,
+		theme:               theme.Of(env),
 		// The labels measured at the last layout carry over, to re-measure
 		// under this one as Layout has them do on the chart itself.
 		textCache:  w.context.textCache,
@@ -68,6 +77,9 @@ func (w *chartContent) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	return cs.Constrain(size)
 }
 func (w *chartContent) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if w.chart == nil || w.chart.chartCore() == nil {
+		return
+	}
 	if w.legend {
 		w.context.paintLegend(dst, r)
 	} else {
@@ -77,7 +89,7 @@ func (w *chartContent) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // categoryLegend reports whether the legend and tooltip name categories rather
 // than series, which pie and radial charts do when colored per category.
-func (c *Widget) categoryLegend() bool {
+func (c *chartCore) categoryLegend() bool {
 	return c.categoryColors && (c.kind == KindPie || c.kind == KindRadial)
 }
 
@@ -87,7 +99,7 @@ type chartContentRow struct {
 	icon         icons.Role
 }
 
-func (c *Widget) legendRows() []chartContentRow {
+func (c *chartCore) legendRows() []chartContentRow {
 	rows := make([]chartContentRow, 0, len(c.config))
 	if c.categoryLegend() {
 		for i, d := range c.data {
@@ -102,7 +114,7 @@ func (c *Widget) legendRows() []chartContentRow {
 	}
 	return rows
 }
-func (c *Widget) legendHeight(width float64) float64 {
+func (c *chartCore) legendHeight(width float64) float64 {
 	x := 0.
 	lines := 1
 	for _, row := range c.legendRows() {
@@ -142,7 +154,7 @@ func chartIndicatorWidth(kind Indicator, icon bool) float64 {
 	}
 	return 10
 }
-func (c *Widget) paintLegend(dst *ggui.Canvas, r ggui.Rect) {
+func (c *chartCore) paintLegend(dst *ggui.Canvas, r ggui.Rect) {
 	rows := c.legendRows()
 	widths := make([]float64, len(rows))
 	for i, row := range rows {
@@ -170,7 +182,7 @@ func (c *Widget) paintLegend(dst *ggui.Canvas, r ggui.Rect) {
 		start = end
 	}
 }
-func (c *Widget) tooltipRows(index int) ([]chartContentRow, ggui.Size) {
+func (c *chartCore) tooltipRows(index int) ([]chartContentRow, ggui.Size) {
 	if index < 0 || index >= len(c.data) {
 		return nil, ggui.Size{}
 	}
@@ -210,7 +222,7 @@ func (c *Widget) tooltipRows(index int) ([]chartContentRow, ggui.Size) {
 	}
 	return rows, ggui.Sz(width, height)
 }
-func (c *Widget) tooltipLabel(index int) string {
+func (c *chartCore) tooltipLabel(index int) string {
 	label := c.data[index].Label
 	if c.tooltip.Label != "" {
 		label = c.tooltip.Label
@@ -223,7 +235,7 @@ func (c *Widget) tooltipLabel(index int) string {
 
 // paintTooltipContent draws rows, which the caller sized with tooltipRows.
 // Taking them as a parameter keeps that measuring pass to once per frame.
-func (c *Widget) paintTooltipContent(dst *ggui.Canvas, r ggui.Rect, index int, rows []chartContentRow) {
+func (c *chartCore) paintTooltipContent(dst *ggui.Canvas, r ggui.Rect, index int, rows []chartContentRow) {
 	if len(rows) == 0 {
 		return
 	}
@@ -255,7 +267,7 @@ func (c *Widget) paintTooltipContent(dst *ggui.Canvas, r ggui.Rect, index int, r
 // paintIndicator draws the mark before a tooltip row whose line starts at
 // top: the row's icon, or the swatch the tooltip's Indicator names. It
 // returns the mark's width.
-func (c *Widget) paintIndicator(dst *ggui.Canvas, row chartContentRow, top ggui.Point) float64 {
+func (c *chartCore) paintIndicator(dst *ggui.Canvas, row chartContentRow, top ggui.Point) float64 {
 	x, y := top.X, top.Y
 	mid := y + chartTipRow/2
 	w := chartIndicatorWidth(c.tooltip.Indicator, row.icon != "")
@@ -276,7 +288,7 @@ func (c *Widget) paintIndicator(dst *ggui.Canvas, row chartContentRow, top ggui.
 
 // paintTooltipTotal draws the tooltip's total row under a rule at y, the
 // label from left and the summed value up to right.
-func (c *Widget) paintTooltipTotal(dst *ggui.Canvas, index int, left, right, y float64) {
+func (c *chartCore) paintTooltipTotal(dst *ggui.Canvas, index int, left, right, y float64) {
 	t := c.theme
 	dst.StrokeLine(ggui.Pt(left, y), ggui.Pt(right, y), t.BorderWidth, fade(t.Border, .5))
 	y += chartTipGap
@@ -297,7 +309,7 @@ func (c *Widget) paintTooltipTotal(dst *ggui.Canvas, index int, left, right, y f
 	c.textMiddle(dst, label, ggui.Pt(left, y+chartTipRow/2), chartMedium, t.Fg, 0)
 	c.textMiddle(dst, value, ggui.Pt(right, y+chartTipRow/2), chartMono, t.Fg, 1)
 }
-func (c *Widget) paintTooltip(dst *ggui.Canvas, r ggui.Rect) {
+func (c *chartCore) paintTooltip(dst *ggui.Canvas, r ggui.Rect) {
 	index := c.active
 	rows, size := c.tooltipRows(index)
 	var custom ggui.Widget

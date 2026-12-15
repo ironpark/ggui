@@ -69,7 +69,9 @@ const (
 // Series describes one numeric data key. Zero-valued colors use Theme.Chart.
 // Icon is optional and is shared by tooltip and legend.
 type Series struct {
-	// ColorIndex is a 1-based Theme.Chart token; zero uses the series order.
+	// ColorIndex is a 0-based Theme.Chart palette index (0 = first chart color,
+	// 1 = second, etc.). Negative values wrap cleanly. When every Series in a
+	// Config leaves ColorIndex at 0, series follow their order in Config.
 	ColorIndex int
 	ThemeColor func(*theme.Theme) color.Color
 	// Optional per-series polar radii are fractions of the chart radius.
@@ -86,6 +88,9 @@ type Config []Series
 // Datum is a category and its keyed values. Missing/non-finite values are
 // gaps, never zero. Color and Icon optionally override a category's appearance.
 type Datum struct {
+	// ColorIndex is a 0-based Theme.Chart palette index. Negative values wrap
+	// cleanly. When every Datum leaves ColorIndex at 0, categoryColors or the
+	// series color applies.
 	ColorIndex int
 	Label      string
 	Values     map[string]float64
@@ -135,17 +140,26 @@ type PointContext struct {
 	Active             bool
 }
 
-// Widget renders charts directly through ggui's GPU canvas. It owns a
-// snapshot of data; Data replaces it and invalidates cached geometry. Configure
-// a widget before mounting, or use a reactive boundary to replace its options.
-type Widget struct {
-	props       property.Owner
-	words       *ui.Strings // the Strings of the last layout
-	pointer     controlkit.PointerMotion
-	tickPaint   func(*ggui.Canvas, PointContext)
-	activeRing  bool
-	radialTrack bool
-	labelInside bool
+// Chart is implemented by CartesianChartWidget and RadialChartWidget, allowing
+// standalone helpers such as Legend and Tooltip to accept either chart type.
+type Chart interface {
+	ggui.Widget
+	chartCore() *chartCore
+}
+
+// chartCore holds the shared layout, geometry, painting, input, and animation
+// state behind CartesianChartWidget and RadialChartWidget.
+type chartCore struct {
+	props               property.Owner
+	dataProp            property.Value[[]Datum]
+	words               *ui.Strings // the Strings of the last layout
+	pointer             controlkit.PointerMotion
+	tickPaint           func(*ggui.Canvas, PointContext)
+	activeRing          bool
+	radialTrack         bool
+	labelInside         bool
+	hasSeriesColorIndex bool
+	hasDatumColorIndex  bool
 	ggui.Interactive
 	kind                                                           Kind
 	data                                                           []Datum
@@ -156,7 +170,8 @@ type Widget struct {
 	stack                                                          Stack
 	horizontal, grid, xAxis, yAxis, legend, dots, labels, gradient bool
 	categoryColors, separators, tooltipCursor                      bool
-	inner, outer, startAngle, endAngle, corner, stroke, opacity    float64
+	inner, outer, corner, stroke, opacity                          float64
+	startAngle, endAngle                                           ggui.Angle
 	domainMin, domainMax                                           float64
 	domainSet                                                      bool
 	centerValue, centerLabel                                       string
@@ -185,13 +200,31 @@ type Widget struct {
 	curveSize                                                      ggui.Size
 }
 
-// Container creates a responsive chart. The default height is 240 logical
-// pixels; an unbounded width falls back to 400. Constructors below select a kind.
-func Container(kind Kind, data []Datum, config Config) *Widget {
-	c := &Widget{kind: kind, config: append(Config(nil), config...), height: 240,
-		radialTrack: true, grid: true, xAxis: true, curve: CurveNatural, inner: 0, outer: .8, startAngle: 0, endAngle: 360,
-		corner: 4, stroke: 2, opacity: .4, separators: true, tooltipCursor: true, duration: 1500 * time.Millisecond,
-		active: -1, selected: -1, cacheRevision: ^uint64(0)}
+func newChartCore(kind Kind, data []Datum, config Config) *chartCore {
+	cfg := append(Config(nil), config...)
+	c := &chartCore{
+		kind:                kind,
+		config:              cfg,
+		hasSeriesColorIndex: hasExplicitSeriesColor(cfg),
+		height:              240,
+		radialTrack:         true,
+		grid:                true,
+		xAxis:               true,
+		curve:               CurveNatural,
+		inner:               0,
+		outer:               .8,
+		startAngle:          ggui.Deg(0),
+		endAngle:            ggui.Deg(360),
+		corner:              4,
+		stroke:              2,
+		opacity:             .4,
+		separators:          true,
+		tooltipCursor:       true,
+		duration:            1500 * time.Millisecond,
+		active:              -1,
+		selected:            -1,
+		cacheRevision:       ^uint64(0),
+	}
 	c.Role = ggui.RoleGroup
 	c.AutoKey()
 	switch kind {
@@ -204,173 +237,735 @@ func Container(kind Kind, data []Datum, config Config) *Widget {
 	case KindRadar:
 		c.opacity = .6
 	}
-	c.Data(data)
+	c.setData(data)
 	return c
+}
+
+// CartesianChartWidget renders area, bar, and line charts on x/y axes.
+// Radial-only configuration methods (StartAngle, InnerRadius, Donut, etc.) are
+// absent at compile time.
+type CartesianChartWidget struct {
+	core *chartCore
+}
+
+// RadialChartWidget renders pie, donut, radar, and radial charts around a
+// center. Cartesian-only configuration methods (XAxis, YAxis, Grid, Stack,
+// Curve, Horizontal, etc.) are absent at compile time.
+type RadialChartWidget struct {
+	core *chartCore
+}
+
+func (c *CartesianChartWidget) chartCore() *chartCore { return c.core }
+func (c *RadialChartWidget) chartCore() *chartCore    { return c.core }
+
+// Container creates a responsive chart of any kind, returning a
+// *CartesianChartWidget for cartesian kinds and a *RadialChartWidget for polar
+// kinds. Prefer the typed constructors (Area, Bar, Line, Pie, Donut, Radar,
+// Radial) when configuring mode-specific setters.
+func Container(kind Kind, data []Datum, config Config) Chart {
+	if kind.polar() {
+		return &RadialChartWidget{core: newChartCore(kind, data, config)}
+	}
+	return &CartesianChartWidget{core: newChartCore(kind, data, config)}
+}
+
+// Cartesian creates a cartesian chart (KindArea, KindBar, or KindLine).
+// It panics if kind is a polar/radial chart kind.
+func Cartesian(kind Kind, data []Datum, config Config) *CartesianChartWidget {
+	if kind.polar() || kind > KindRadial {
+		panic("chart.Cartesian: kind must be KindArea, KindBar, or KindLine")
+	}
+	return &CartesianChartWidget{core: newChartCore(kind, data, config)}
 }
 
 // Area creates an area chart.
-func Area(data []Datum, config Config) *Widget {
-	return Container(KindArea, data, config)
+func Area(data []Datum, config Config) *CartesianChartWidget {
+	return Cartesian(KindArea, data, config)
 }
 
 // Bar creates a bar chart.
-func Bar(data []Datum, config Config) *Widget {
-	return Container(KindBar, data, config)
+func Bar(data []Datum, config Config) *CartesianChartWidget {
+	return Cartesian(KindBar, data, config)
 }
 
 // Line creates a line chart.
-func Line(data []Datum, config Config) *Widget {
-	return Container(KindLine, data, config)
+func Line(data []Datum, config Config) *CartesianChartWidget {
+	return Cartesian(KindLine, data, config)
 }
 
 // Pie creates a pie chart with category colors enabled.
-func Pie(data []Datum, config Config) *Widget {
-	return Container(KindPie, data, config).CategoryColors(true)
+func Pie(data []Datum, config Config) *RadialChartWidget {
+	return (&RadialChartWidget{core: newChartCore(KindPie, data, config)}).CategoryColors(true)
+}
+
+// Donut creates a donut chart (a pie chart with a 0.6 inner radius and category
+// colors enabled).
+func Donut(data []Datum, config Config) *RadialChartWidget {
+	return Pie(data, config).InnerRadius(.6)
 }
 
 // Radar creates a radar chart.
-func Radar(data []Datum, config Config) *Widget {
-	return Container(KindRadar, data, config)
+func Radar(data []Datum, config Config) *RadialChartWidget {
+	return &RadialChartWidget{core: newChartCore(KindRadar, data, config)}
 }
 
-// Radial creates a radial bar chart with a 0.25 inner radius and category colors enabled.
-func Radial(data []Datum, config Config) *Widget {
-	return Container(KindRadial, data, config).InnerRadius(.25).CategoryColors(true)
+// Radial creates a radial bar chart with a 0.25 inner radius and category
+// colors enabled.
+func Radial(data []Datum, config Config) *RadialChartWidget {
+	return (&RadialChartWidget{core: newChartCore(KindRadial, data, config)}).InnerRadius(.25).CategoryColors(true)
 }
+
+// --- CartesianChartWidget shared fluent setters ---
 
 // Key assigns this control an input identity. Configure it before mount.
-func (c *Widget) Key(k any) *Widget { c.Interactive.SetKey(k); return c }
-
-// Name sets the accessible name.
-func (c *Widget) Name(s string) *Widget { c.SetName(s); return c }
-
-// BindName follows a non-nil accessible-name reader.
-func (c *Widget) BindName(r ggui.Readable[string]) *Widget {
-	c.Interactive.BindName(r)
+func (c *CartesianChartWidget) Key(k any) *CartesianChartWidget {
+	c.core.Interactive.SetKey(k)
 	return c
 }
 
-// Data copies input, preventing caller mutation from corrupting geometry caches.
-func (c *Widget) Data(data []Datum) *Widget {
+// Name sets the accessible name.
+func (c *CartesianChartWidget) Name(s string) *CartesianChartWidget {
+	c.core.SetName(s)
+	return c
+}
+
+// BindName follows a non-nil accessible-name reader.
+func (c *CartesianChartWidget) BindName(r ggui.Readable[string]) *CartesianChartWidget {
+	c.core.Interactive.BindName(r)
+	return c
+}
+
+// Data copies input, preventing caller mutation from corrupting geometry caches,
+// and detaches any BindData source.
+func (c *CartesianChartWidget) Data(data []Datum) *CartesianChartWidget {
+	c.core.setData(data)
+	return c
+}
+
+// BindData follows a non-nil reactive data source without rebuilding the chart
+// widget or replaying its entrance animation. Panics if src is nil or typed-nil.
+func (c *CartesianChartWidget) BindData(src ggui.Source[[]Datum]) *CartesianChartWidget {
+	c.core.bindData(src)
+	return c
+}
+
+func (c *CartesianChartWidget) Height(v float64) *CartesianChartWidget {
+	c.core.setHeight(v)
+	return c
+}
+func (c *CartesianChartWidget) Legend(v bool) *CartesianChartWidget {
+	c.core.setLegend(v)
+	return c
+}
+func (c *CartesianChartWidget) Dots(v bool) *CartesianChartWidget {
+	c.core.setDots(v)
+	return c
+}
+func (c *CartesianChartWidget) Labels(v bool) *CartesianChartWidget {
+	c.core.setLabels(v)
+	return c
+}
+func (c *CartesianChartWidget) CategoryColors(v bool) *CartesianChartWidget {
+	c.core.setCategoryColors(v)
+	return c
+}
+func (c *CartesianChartWidget) CornerRadius(v float64) *CartesianChartWidget {
+	c.core.setCornerRadius(v)
+	return c
+}
+func (c *CartesianChartWidget) StrokeWidth(v float64) *CartesianChartWidget {
+	c.core.setStrokeWidth(v)
+	return c
+}
+func (c *CartesianChartWidget) FillOpacity(v float64) *CartesianChartWidget {
+	c.core.setFillOpacity(v)
+	return c
+}
+func (c *CartesianChartWidget) Domain(lo, hi float64) *CartesianChartWidget {
+	c.core.setDomain(lo, hi)
+	return c
+}
+func (c *CartesianChartWidget) Tooltip(v TooltipOptions) *CartesianChartWidget {
+	c.core.setTooltip(v)
+	return c
+}
+func (c *CartesianChartWidget) TickFormatter(fn func(string) string) *CartesianChartWidget {
+	c.core.tickFormat = fn
+	return c
+}
+func (c *CartesianChartWidget) LabelFormatter(fn func(PointContext) string) *CartesianChartWidget {
+	c.core.labelFormat = fn
+	c.core.labels = true
+	return c
+}
+func (c *CartesianChartWidget) DotPainter(fn func(*ggui.Canvas, PointContext)) *CartesianChartWidget {
+	c.core.dotPaint = fn
+	c.core.dots = true
+	return c
+}
+func (c *CartesianChartWidget) LabelPainter(fn func(*ggui.Canvas, PointContext)) *CartesianChartWidget {
+	c.core.labelPaint = fn
+	c.core.labels = true
+	return c
+}
+func (c *CartesianChartWidget) OnSelect(fn func(int, Datum)) *CartesianChartWidget {
+	c.core.onSelect = fn
+	return c
+}
+
+// ActiveIndex selects a persistent shape, independent of transient hover.
+func (c *CartesianChartWidget) ActiveIndex(index int) *CartesianChartWidget {
+	c.core.setActiveIndex(index)
+	return c
+}
+func (c *CartesianChartWidget) DefaultTooltipIndex(i int) *CartesianChartWidget {
+	c.core.setDefaultTooltipIndex(i)
+	return c
+}
+func (c *CartesianChartWidget) Animation(d time.Duration) *CartesianChartWidget {
+	c.core.setAnimation(d)
+	return c
+}
+
+// AnimationDelay overrides the entrance delay (400ms for pies, zero otherwise).
+func (c *CartesianChartWidget) AnimationDelay(d time.Duration) *CartesianChartWidget {
+	c.core.setAnimationDelay(d)
+	return c
+}
+
+// --- CartesianChartWidget cartesian-only setters ---
+
+func (c *CartesianChartWidget) Curve(v Curve) *CartesianChartWidget {
+	c.core.setCurve(v)
+	return c
+}
+func (c *CartesianChartWidget) Stack(v Stack) *CartesianChartWidget {
+	c.core.setStack(v)
+	return c
+}
+
+// Stacked toggles series stacking (StackStacked when true, StackUnstacked when false).
+func (c *CartesianChartWidget) Stacked(v bool) *CartesianChartWidget {
+	if v {
+		c.core.setStack(StackStacked)
+	} else {
+		c.core.setStack(StackUnstacked)
+	}
+	return c
+}
+func (c *CartesianChartWidget) Horizontal(v bool) *CartesianChartWidget {
+	c.core.setHorizontal(v)
+	return c
+}
+func (c *CartesianChartWidget) Grid(v bool) *CartesianChartWidget {
+	c.core.setGrid(v)
+	return c
+}
+func (c *CartesianChartWidget) Axes(x, y bool) *CartesianChartWidget {
+	c.core.setAxes(x, y)
+	return c
+}
+func (c *CartesianChartWidget) XAxis(v bool) *CartesianChartWidget {
+	c.core.setXAxis(v)
+	return c
+}
+func (c *CartesianChartWidget) YAxis(v bool) *CartesianChartWidget {
+	c.core.setYAxis(v)
+	return c
+}
+func (c *CartesianChartWidget) Gradient(v bool) *CartesianChartWidget {
+	c.core.setGradient(v)
+	return c
+}
+func (c *CartesianChartWidget) TooltipCursor(v bool) *CartesianChartWidget {
+	c.core.setTooltipCursor(v)
+	return c
+}
+
+// --- CartesianChartWidget Widget & interaction forwarding ---
+
+func (c *CartesianChartWidget) Replay() { c.core.Replay() }
+func (c *CartesianChartWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	return c.core.Layout(cs, env)
+}
+func (c *CartesianChartWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { c.core.Paint(dst, r) }
+func (c *CartesianChartWidget) Semantics() (ggui.Role, string)      { return c.core.Semantics() }
+func (c *CartesianChartWidget) Describe() ggui.SemanticsNode        { return c.core.Describe() }
+func (c *CartesianChartWidget) Act(a ggui.Action) bool              { return c.core.Act(a) }
+func (c *CartesianChartWidget) ConsumesKey(ev ggui.KeyEvent) bool   { return c.core.ConsumesKey(ev) }
+func (c *CartesianChartWidget) HandleKey(ev ggui.KeyEvent)          { c.core.HandleKey(ev) }
+func (c *CartesianChartWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	return c.core.HandlePointer(ev)
+}
+func (c *CartesianChartWidget) HitID() any       { return c.core.HitID() }
+func (c *CartesianChartWidget) HasName() bool    { return c.core.HasName() }
+func (c *CartesianChartWidget) SetName(s string) { c.core.SetName(s) }
+
+// --- RadialChartWidget shared fluent setters ---
+
+// Key assigns this control an input identity. Configure it before mount.
+func (c *RadialChartWidget) Key(k any) *RadialChartWidget {
+	c.core.Interactive.SetKey(k)
+	return c
+}
+
+// Name sets the accessible name.
+func (c *RadialChartWidget) Name(s string) *RadialChartWidget {
+	c.core.SetName(s)
+	return c
+}
+
+// BindName follows a non-nil accessible-name reader.
+func (c *RadialChartWidget) BindName(r ggui.Readable[string]) *RadialChartWidget {
+	c.core.Interactive.BindName(r)
+	return c
+}
+
+// Data copies input, preventing caller mutation from corrupting geometry caches,
+// and detaches any BindData source.
+func (c *RadialChartWidget) Data(data []Datum) *RadialChartWidget {
+	c.core.setData(data)
+	return c
+}
+
+// BindData follows a non-nil reactive data source without rebuilding the chart
+// widget or replaying its entrance animation. Panics if src is nil or typed-nil.
+func (c *RadialChartWidget) BindData(src ggui.Source[[]Datum]) *RadialChartWidget {
+	c.core.bindData(src)
+	return c
+}
+
+func (c *RadialChartWidget) Height(v float64) *RadialChartWidget {
+	c.core.setHeight(v)
+	return c
+}
+func (c *RadialChartWidget) Legend(v bool) *RadialChartWidget {
+	c.core.setLegend(v)
+	return c
+}
+func (c *RadialChartWidget) Dots(v bool) *RadialChartWidget {
+	c.core.setDots(v)
+	return c
+}
+func (c *RadialChartWidget) Labels(v bool) *RadialChartWidget {
+	c.core.setLabels(v)
+	return c
+}
+func (c *RadialChartWidget) CategoryColors(v bool) *RadialChartWidget {
+	c.core.setCategoryColors(v)
+	return c
+}
+func (c *RadialChartWidget) CornerRadius(v float64) *RadialChartWidget {
+	c.core.setCornerRadius(v)
+	return c
+}
+func (c *RadialChartWidget) StrokeWidth(v float64) *RadialChartWidget {
+	c.core.setStrokeWidth(v)
+	return c
+}
+func (c *RadialChartWidget) FillOpacity(v float64) *RadialChartWidget {
+	c.core.setFillOpacity(v)
+	return c
+}
+func (c *RadialChartWidget) Domain(lo, hi float64) *RadialChartWidget {
+	c.core.setDomain(lo, hi)
+	return c
+}
+func (c *RadialChartWidget) Tooltip(v TooltipOptions) *RadialChartWidget {
+	c.core.setTooltip(v)
+	return c
+}
+func (c *RadialChartWidget) TickFormatter(fn func(string) string) *RadialChartWidget {
+	c.core.tickFormat = fn
+	return c
+}
+func (c *RadialChartWidget) LabelFormatter(fn func(PointContext) string) *RadialChartWidget {
+	c.core.labelFormat = fn
+	c.core.labels = true
+	return c
+}
+func (c *RadialChartWidget) DotPainter(fn func(*ggui.Canvas, PointContext)) *RadialChartWidget {
+	c.core.dotPaint = fn
+	c.core.dots = true
+	return c
+}
+func (c *RadialChartWidget) LabelPainter(fn func(*ggui.Canvas, PointContext)) *RadialChartWidget {
+	c.core.labelPaint = fn
+	c.core.labels = true
+	return c
+}
+func (c *RadialChartWidget) OnSelect(fn func(int, Datum)) *RadialChartWidget {
+	c.core.onSelect = fn
+	return c
+}
+
+// ActiveIndex selects a persistent shape, independent of transient hover.
+func (c *RadialChartWidget) ActiveIndex(index int) *RadialChartWidget {
+	c.core.setActiveIndex(index)
+	return c
+}
+func (c *RadialChartWidget) DefaultTooltipIndex(i int) *RadialChartWidget {
+	c.core.setDefaultTooltipIndex(i)
+	return c
+}
+func (c *RadialChartWidget) Animation(d time.Duration) *RadialChartWidget {
+	c.core.setAnimation(d)
+	return c
+}
+
+// AnimationDelay overrides the entrance delay (400ms for pies, zero otherwise).
+func (c *RadialChartWidget) AnimationDelay(d time.Duration) *RadialChartWidget {
+	c.core.setAnimationDelay(d)
+	return c
+}
+
+// --- RadialChartWidget radial-only setters ---
+
+func (c *RadialChartWidget) InnerRadius(fraction float64) *RadialChartWidget {
+	c.core.setInnerRadius(fraction)
+	return c
+}
+func (c *RadialChartWidget) OuterRadius(fraction float64) *RadialChartWidget {
+	c.core.setOuterRadius(fraction)
+	return c
+}
+
+// Donut sets the inner hole radius fraction (0..0.95) for pie/donut charts.
+func (c *RadialChartWidget) Donut(innerFraction float64) *RadialChartWidget {
+	c.core.setInnerRadius(innerFraction)
+	return c
+}
+
+// StartAngle sets the starting angle (counter-clockwise from three o'clock)
+// while preserving the current sweep angle. Construct angles with ggui.Deg or
+// ggui.Rad.
+func (c *RadialChartWidget) StartAngle(a ggui.Angle) *RadialChartWidget {
+	c.core.setStartAngle(a)
+	return c
+}
+
+// EndAngle sets the ending angle relative to the current start angle (clamped
+// to a full ±360° sweep). Construct angles with ggui.Deg or ggui.Rad.
+func (c *RadialChartWidget) EndAngle(a ggui.Angle) *RadialChartWidget {
+	c.core.setEndAngle(a)
+	return c
+}
+
+// SweepAngle sets the sweep angle from the current start angle (clamped to
+// ±360°). Construct angles with ggui.Deg or ggui.Rad.
+func (c *RadialChartWidget) SweepAngle(a ggui.Angle) *RadialChartWidget {
+	c.core.setSweepAngle(a)
+	return c
+}
+
+// Angles sets both start and end angles (counter-clockwise from three o'clock).
+// Construct angles with ggui.Deg or ggui.Rad.
+func (c *RadialChartWidget) Angles(start, end ggui.Angle) *RadialChartWidget {
+	c.core.setAngles(start, end)
+	return c
+}
+func (c *RadialChartWidget) Separators(v bool) *RadialChartWidget {
+	c.core.setSeparators(v)
+	return c
+}
+func (c *RadialChartWidget) CenterText(value, label string) *RadialChartWidget {
+	c.core.setCenterText(value, label)
+	return c
+}
+func (c *RadialChartWidget) PolarGrid(v PolarGrid) *RadialChartWidget {
+	c.core.setPolarGrid(v)
+	return c
+}
+
+// RadialGrid toggles concentric grid rings on radial and radar charts.
+func (c *RadialChartWidget) RadialGrid(v bool) *RadialChartWidget {
+	c.core.setGrid(v)
+	return c
+}
+
+// RadiusAxis toggles numeric ring labels along a radar chart's radius axis.
+func (c *RadialChartWidget) RadiusAxis(v bool) *RadialChartWidget {
+	c.core.setYAxis(v)
+	return c
+}
+
+// RadialStacked toggles series stacking along each radial bar arc.
+func (c *RadialChartWidget) RadialStacked(v bool) *RadialChartWidget {
+	if v {
+		c.core.setStack(StackStacked)
+	} else {
+		c.core.setStack(StackUnstacked)
+	}
+	return c
+}
+
+// TickPainter customizes polar category labels, including icons and multiple lines.
+func (c *RadialChartWidget) TickPainter(fn func(*ggui.Canvas, PointContext)) *RadialChartWidget {
+	c.core.tickPaint = fn
+	return c
+}
+
+// ActiveRing draws an additional outer ring around a selected pie sector.
+func (c *RadialChartWidget) ActiveRing(v bool) *RadialChartWidget {
+	c.core.setActiveRing(v)
+	return c
+}
+
+// RadialTrack toggles the muted full-circle track behind radial bars.
+func (c *RadialChartWidget) RadialTrack(v bool) *RadialChartWidget {
+	c.core.setRadialTrack(v)
+	return c
+}
+
+// InsideLabels places pie labels inside sectors; otherwise labels sit outside.
+func (c *RadialChartWidget) InsideLabels(v bool) *RadialChartWidget {
+	c.core.setInsideLabels(v)
+	return c
+}
+
+// --- RadialChartWidget Widget & interaction forwarding ---
+
+func (c *RadialChartWidget) Replay() { c.core.Replay() }
+func (c *RadialChartWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	return c.core.Layout(cs, env)
+}
+func (c *RadialChartWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { c.core.Paint(dst, r) }
+func (c *RadialChartWidget) Semantics() (ggui.Role, string)      { return c.core.Semantics() }
+func (c *RadialChartWidget) Describe() ggui.SemanticsNode        { return c.core.Describe() }
+func (c *RadialChartWidget) Act(a ggui.Action) bool              { return c.core.Act(a) }
+func (c *RadialChartWidget) ConsumesKey(ev ggui.KeyEvent) bool   { return c.core.ConsumesKey(ev) }
+func (c *RadialChartWidget) HandleKey(ev ggui.KeyEvent)          { c.core.HandleKey(ev) }
+func (c *RadialChartWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	return c.core.HandlePointer(ev)
+}
+func (c *RadialChartWidget) HitID() any       { return c.core.HitID() }
+func (c *RadialChartWidget) HasName() bool    { return c.core.HasName() }
+func (c *RadialChartWidget) SetName(s string) { c.core.SetName(s) }
+
+// --- chartCore internal helpers and setters ---
+
+func cloneData(data []Datum) []Datum {
+	out := make([]Datum, len(data))
+	for i, d := range data {
+		out[i] = d
+		out[i].Values = make(map[string]float64, len(d.Values))
+		maps.Copy(out[i].Values, d.Values)
+	}
+	return out
+}
+
+func hasExplicitSeriesColor(cfg Config) bool {
+	for _, s := range cfg {
+		if s.ColorIndex != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func hasExplicitDatumColor(data []Datum) bool {
+	for _, d := range data {
+		if d.ColorIndex != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func dataEqual(a, b []Datum) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Label != b[i].Label || a[i].ColorIndex != b[i].ColorIndex || a[i].Icon != b[i].Icon {
+			return false
+		}
+		if !property.Equal(a[i].Color, b[i].Color) {
+			return false
+		}
+		if len(a[i].Values) != len(b[i].Values) {
+			return false
+		}
+		for k, av := range a[i].Values {
+			bv, ok := b[i].Values[k]
+			if !ok {
+				return false
+			}
+			if av != bv && !(math.IsNaN(av) && math.IsNaN(bv)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (c *chartCore) setData(data []Datum) {
+	c.dataProp.Set(nil)
 	defer property.Watch(&c.props, &c.active)()
 	defer property.Watch(&c.props, &c.data)()
 	defer property.Watch(&c.props, &c.selected)()
 	defer property.Watch(&c.props, &c.started)()
 	defer property.Watch(&c.props, &c.textCache)()
-	c.data = make([]Datum, len(data))
-	for i, d := range data {
-		c.data[i] = d
-		c.data[i].Values = make(map[string]float64, len(d.Values))
-		maps.Copy(c.data[i].Values, d.Values)
-	}
+	c.data = cloneData(data)
+	c.hasDatumColorIndex = hasExplicitDatumColor(c.data)
 	c.revision++
 	c.started = time.Time{}
 	c.active = -1
 	c.selected = -1
 	c.textCache = nil
-	return c
 }
-func (c *Widget) Height(v float64) *Widget {
+
+func (c *chartCore) bindData(src ggui.Source[[]Datum]) {
+	property.Require(src, "BindData")
+	if property.Bind(&c.props, &c.dataProp, src, "BindData") {
+		c.applyBoundData(ggui.Untrack(src.Get))
+	}
+}
+
+func (c *chartCore) applyBoundData(raw []Datum) {
+	if dataEqual(c.data, raw) {
+		return
+	}
+	c.data = cloneData(raw)
+	c.hasDatumColorIndex = hasExplicitDatumColor(c.data)
+	c.revision++
+	c.textCache = nil
+	if c.active >= len(c.data) {
+		c.active = -1
+	}
+	if c.selected >= len(c.data) {
+		c.selected = -1
+	}
+}
+
+func (c *chartCore) syncBoundData() {
+	if c.dataProp.Bound() {
+		c.applyBoundData(c.dataProp.Get())
+	}
+}
+
+func (c *chartCore) setHeight(v float64) {
 	defer property.Watch(&c.props, &c.height)()
 	defer property.Watch(&c.props, &c.heightSet)()
 	c.height = max(0, v)
 	c.heightSet = true
-	return c
 }
-func (c *Widget) Curve(v Curve) *Widget {
+func (c *chartCore) setCurve(v Curve) {
 	defer property.Watch(&c.props, &c.curve)()
 	c.curve = v
 	c.revision++
-	return c
 }
-func (c *Widget) Stack(v Stack) *Widget {
+func (c *chartCore) setStack(v Stack) {
 	defer property.Watch(&c.props, &c.stack)()
 	c.stack = v
 	c.revision++
-	return c
 }
-func (c *Widget) Horizontal(v bool) *Widget { c.horizontal = v; c.revision++; return c }
-func (c *Widget) Grid(v bool) *Widget {
+func (c *chartCore) setHorizontal(v bool) {
+	defer property.Watch(&c.props, &c.horizontal)()
+	c.horizontal = v
+	c.revision++
+}
+func (c *chartCore) setGrid(v bool) {
 	defer property.Watch(&c.props, &c.grid)()
 	c.grid = v
-	return c
 }
-func (c *Widget) Axes(x, y bool) *Widget {
+func (c *chartCore) setAxes(x, y bool) {
 	defer property.Watch(&c.props, &c.xAxis)()
 	defer property.Watch(&c.props, &c.yAxis)()
 	c.xAxis = x
 	c.yAxis = y
 	c.revision++
-	return c
 }
-func (c *Widget) Legend(v bool) *Widget {
+func (c *chartCore) setXAxis(v bool) {
+	defer property.Watch(&c.props, &c.xAxis)()
+	c.xAxis = v
+	c.revision++
+}
+func (c *chartCore) setYAxis(v bool) {
+	defer property.Watch(&c.props, &c.yAxis)()
+	c.yAxis = v
+	c.revision++
+}
+func (c *chartCore) setLegend(v bool) {
 	defer property.Watch(&c.props, &c.legend)()
 	c.legend = v
 	c.revision++
-	return c
 }
-func (c *Widget) Dots(v bool) *Widget {
+func (c *chartCore) setDots(v bool) {
 	defer property.Watch(&c.props, &c.dots)()
 	c.dots = v
-	return c
 }
-func (c *Widget) Labels(v bool) *Widget {
+func (c *chartCore) setLabels(v bool) {
 	defer property.Watch(&c.props, &c.labels)()
 	c.labels = v
-	return c
 }
-func (c *Widget) Gradient(v bool) *Widget {
+func (c *chartCore) setGradient(v bool) {
 	defer property.Watch(&c.props, &c.gradient)()
 	c.gradient = v
-	return c
 }
-func (c *Widget) CategoryColors(v bool) *Widget {
+func (c *chartCore) setCategoryColors(v bool) {
 	defer property.Watch(&c.props, &c.categoryColors)()
 	c.categoryColors = v
-	return c
 }
-func (c *Widget) Separators(v bool) *Widget {
+func (c *chartCore) setSeparators(v bool) {
 	defer property.Watch(&c.props, &c.separators)()
 	c.separators = v
-	return c
 }
-func (c *Widget) InnerRadius(fraction float64) *Widget {
+func (c *chartCore) setInnerRadius(fraction float64) {
 	defer property.Watch(&c.props, &c.inner)()
 	c.inner = clamp(fraction, 0, .95)
-	return c
 }
-func (c *Widget) OuterRadius(fraction float64) *Widget {
+func (c *chartCore) setOuterRadius(fraction float64) {
 	defer property.Watch(&c.props, &c.outer)()
 	c.outer = clamp(fraction, .05, 1)
-	return c
 }
-
-// Angles are degrees, counter-clockwise from three o'clock, like Recharts.
-func (c *Widget) Angles(start, end float64) *Widget {
+func (c *chartCore) setAngles(start, end ggui.Angle) {
 	defer property.Watch(&c.props, &c.endAngle)()
 	defer property.Watch(&c.props, &c.startAngle)()
-	if finite(start) && finite(end) {
+	s, e := start.Degrees(), end.Degrees()
+	if finite(s) && finite(e) {
 		c.startAngle = start
-		c.endAngle = start + clamp(end-start, -360, 360)
+		c.endAngle = ggui.Deg(s + clamp(e-s, -360, 360))
 	}
-	return c
 }
-func (c *Widget) CornerRadius(v float64) *Widget {
+func (c *chartCore) setStartAngle(start ggui.Angle) {
+	defer property.Watch(&c.props, &c.endAngle)()
+	defer property.Watch(&c.props, &c.startAngle)()
+	s := start.Degrees()
+	if finite(s) {
+		sweep := c.endAngle.Degrees() - c.startAngle.Degrees()
+		c.startAngle = start
+		c.endAngle = ggui.Deg(s + clamp(sweep, -360, 360))
+	}
+}
+func (c *chartCore) setEndAngle(end ggui.Angle) {
+	defer property.Watch(&c.props, &c.endAngle)()
+	e := end.Degrees()
+	if finite(e) {
+		s := c.startAngle.Degrees()
+		c.endAngle = ggui.Deg(s + clamp(e-s, -360, 360))
+	}
+}
+func (c *chartCore) setSweepAngle(sweep ggui.Angle) {
+	defer property.Watch(&c.props, &c.endAngle)()
+	sw := sweep.Degrees()
+	if finite(sw) {
+		c.endAngle = ggui.Deg(c.startAngle.Degrees() + clamp(sw, -360, 360))
+	}
+}
+func (c *chartCore) setCornerRadius(v float64) {
 	defer property.Watch(&c.props, &c.corner)()
 	c.corner = max(0, v)
-	return c
 }
-func (c *Widget) StrokeWidth(v float64) *Widget {
+func (c *chartCore) setStrokeWidth(v float64) {
 	defer property.Watch(&c.props, &c.stroke)()
 	c.stroke = max(0, v)
-	return c
 }
-func (c *Widget) FillOpacity(v float64) *Widget {
+func (c *chartCore) setFillOpacity(v float64) {
 	defer property.Watch(&c.props, &c.opacity)()
 	c.opacity = clamp(v, 0, 1)
-	return c
 }
-func (c *Widget) Domain(lo, hi float64) *Widget {
+func (c *chartCore) setDomain(lo, hi float64) {
 	defer property.Watch(&c.props, &c.domainMax)()
 	defer property.Watch(&c.props, &c.domainMin)()
 	defer property.Watch(&c.props, &c.domainSet)()
@@ -378,74 +973,62 @@ func (c *Widget) Domain(lo, hi float64) *Widget {
 	c.domainMin = lo
 	c.domainMax = hi
 	c.revision++
-	return c
 }
-func (c *Widget) CenterText(value, label string) *Widget {
+func (c *chartCore) setCenterText(value, label string) {
 	defer property.Watch(&c.props, &c.centerLabel)()
 	defer property.Watch(&c.props, &c.centerValue)()
 	c.centerValue = value
 	c.centerLabel = label
-	return c
 }
-func (c *Widget) PolarGrid(v PolarGrid) *Widget {
+func (c *chartCore) setPolarGrid(v PolarGrid) {
 	defer property.Watch(&c.props, &c.polarGrid)()
 	c.polarGrid = v
-	return c
 }
-func (c *Widget) Tooltip(v TooltipOptions) *Widget {
+func (c *chartCore) setTooltip(v TooltipOptions) {
 	defer property.Watch(&c.props, &c.tooltip)()
 	c.tooltip = v
-	return c
 }
-func (c *Widget) TooltipCursor(v bool) *Widget {
+func (c *chartCore) setTooltipCursor(v bool) {
 	defer property.Watch(&c.props, &c.tooltipCursor)()
 	c.tooltipCursor = v
-	return c
 }
-func (c *Widget) TickFormatter(fn func(string) string) *Widget { c.tickFormat = fn; return c }
-func (c *Widget) LabelFormatter(fn func(PointContext) string) *Widget {
-	c.labelFormat = fn
-	c.labels = true
-	return c
-}
-func (c *Widget) DotPainter(fn func(*ggui.Canvas, PointContext)) *Widget {
-	c.dotPaint = fn
-	c.dots = true
-	return c
-}
-func (c *Widget) LabelPainter(fn func(*ggui.Canvas, PointContext)) *Widget {
-	c.labelPaint = fn
-	c.labels = true
-	return c
-}
-func (c *Widget) OnSelect(fn func(int, Datum)) *Widget { c.onSelect = fn; return c }
-
-// ActiveIndex selects a persistent shape, independent of transient hover.
-func (c *Widget) ActiveIndex(index int) *Widget {
+func (c *chartCore) setActiveIndex(index int) {
 	defer property.Watch(&c.props, &c.selected)()
 	c.selected = index
-	return c
 }
-func (c *Widget) Animation(d time.Duration) *Widget {
+func (c *chartCore) setAnimation(d time.Duration) {
 	defer property.Watch(&c.props, &c.duration)()
 	c.duration = max(0, d)
-	return c
 }
-
-// AnimationDelay overrides the entrance delay (400ms for pies, zero otherwise).
-func (c *Widget) AnimationDelay(d time.Duration) *Widget {
+func (c *chartCore) setAnimationDelay(d time.Duration) {
 	defer property.Watch(&c.props, &c.delay)()
 	c.delay = max(0, d)
-	return c
+}
+func (c *chartCore) setActiveRing(v bool) {
+	defer property.Watch(&c.props, &c.activeRing)()
+	c.activeRing = v
+}
+func (c *chartCore) setRadialTrack(v bool) {
+	defer property.Watch(&c.props, &c.radialTrack)()
+	c.radialTrack = v
+}
+func (c *chartCore) setInsideLabels(v bool) {
+	defer property.Watch(&c.props, &c.labelInside)()
+	c.labelInside = v
+}
+func (c *chartCore) setDefaultTooltipIndex(i int) {
+	defer property.Watch(&c.props, &c.active)()
+	c.active = i
 }
 
 // Replay restarts the entrance without rebuilding or copying the data.
-func (c *Widget) Replay() {
+func (c *chartCore) Replay() {
 	c.started = time.Time{}
 	ggui.Invalidate(c.env)
 }
-func (c *Widget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+func (c *chartCore) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
+	c.syncBoundData()
 	c.env = env
 	c.words = ui.StringsOf(env)
 	c.theme = theme.Of(env)
@@ -459,86 +1042,61 @@ func (c *Widget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	return cs.Constrain(ggui.Sz(bounded(cs.MaxW, 400), h))
 }
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-func (c *Widget) value(i, j int) (float64, bool) {
+func (c *chartCore) value(i, j int) (float64, bool) {
 	if i < 0 || i >= len(c.data) || j < 0 || j >= len(c.config) {
 		return 0, false
 	}
 	v, ok := c.data[i].Values[c.config[j].Key]
 	return v, ok && finite(v)
 }
-func (c *Widget) seriesColor(j int) color.Color {
+func (c *chartCore) themeOrDefault() *theme.Theme {
+	if c.theme != nil {
+		return c.theme
+	}
+	return theme.Default()
+}
+func (c *chartCore) seriesColor(j int) color.Color {
 	s := c.config[j]
 	if s.ThemeColor != nil {
-		if col := s.ThemeColor(c.theme); col != nil {
+		if col := s.ThemeColor(c.themeOrDefault()); col != nil {
 			return col
 		}
 	}
 	index := j
-	if s.ColorIndex > 0 {
-		index = s.ColorIndex - 1
+	if c.hasSeriesColorIndex {
+		index = s.ColorIndex
 	}
 	return controlkit.ColorOr(s.Color, c.chartToken(index))
 }
 
-// chartToken picks the i'th palette token, wrapping, and falls back to the
-// primary color when the theme leaves the slot unset.
-func (c *Widget) chartToken(i int) color.Color {
-	return controlkit.ColorOr(c.theme.Chart[i%len(c.theme.Chart)], c.theme.Primary)
+// chartToken picks the 0-based i'th palette token, wrapping cleanly for any
+// index (including negative values), and falls back to Primary when unset.
+func (c *chartCore) chartToken(i int) color.Color {
+	t := c.themeOrDefault()
+	n := len(t.Chart)
+	idx := ((i % n) + n) % n
+	return controlkit.ColorOr(t.Chart[idx], t.Primary)
 }
-func (c *Widget) pointColor(i, j int) color.Color {
+func (c *chartCore) pointColor(i, j int) color.Color {
 	d := c.data[i]
 	if d.Color != nil {
 		return d.Color
 	}
-	if d.ColorIndex > 0 {
-		return c.chartToken(d.ColorIndex - 1)
+	if c.hasDatumColorIndex {
+		return c.chartToken(d.ColorIndex)
 	}
 	if c.categoryColors {
 		return c.chartToken(i)
 	}
 	return c.seriesColor(j)
 }
-func (c *Widget) seriesOpacity(j int) float64 {
+func (c *chartCore) seriesOpacity(j int) float64 {
 	if c.config[j].FillOpacity != nil {
 		return clamp(*c.config[j].FillOpacity, 0, 1)
 	}
 	return c.opacity
 }
-
-// TickPainter customizes polar category labels, including icons and multiple lines.
-func (c *Widget) TickPainter(fn func(*ggui.Canvas, PointContext)) *Widget {
-	c.tickPaint = fn
-	return c
-}
-
-// ActiveRing draws an additional outer ring around a selected pie sector.
-func (c *Widget) ActiveRing(v bool) *Widget {
-	defer property.Watch(&c.props, &c.activeRing)()
-	c.activeRing = v
-	return c
-}
-
-// RadialTrack toggles the muted full-circle track behind radial bars.
-func (c *Widget) RadialTrack(v bool) *Widget {
-	defer property.Watch(&c.props, &c.radialTrack)()
-	c.radialTrack = v
-	return c
-}
-
-// InsideLabels places pie labels inside sectors; otherwise labels sit outside.
-func (c *Widget) InsideLabels(v bool) *Widget {
-	defer property.Watch(&c.props, &c.labelInside)()
-	c.labelInside = v
-	return c
-}
-
-// DefaultTooltipIndex sets initial tooltip state without selecting a shape.
-func (c *Widget) DefaultTooltipIndex(i int) *Widget {
-	defer property.Watch(&c.props, &c.active)()
-	c.active = i
-	return c
-}
-func (c *Widget) formatValue(i, j int, v float64) string {
+func (c *chartCore) formatValue(i, j int, v float64) string {
 	if c.tooltip.FormatValue != nil {
 		return c.tooltip.FormatValue(v, c.config[j], c.data[i])
 	}
@@ -550,14 +1108,14 @@ func seriesLabel(s Series) string {
 	}
 	return s.Key
 }
-func (c *Widget) name() string {
+func (c *chartCore) name() string {
 	return pick(c.SemanticName() != "", c.SemanticName(), c.words.OrDefault().ChartName)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (c *Widget) Semantics() (ggui.Role, string) { return c.Role, c.name() }
+func (c *chartCore) Semantics() (ggui.Role, string) { return c.Role, c.name() }
 
-func (c *Widget) Describe() ggui.SemanticsNode {
+func (c *chartCore) Describe() ggui.SemanticsNode {
 	var b strings.Builder
 	i := c.active
 	if i < 0 {
@@ -575,7 +1133,7 @@ func (c *Widget) Describe() ggui.SemanticsNode {
 }
 
 // Act lets assistive technologies explore chart categories without a pointer.
-func (c *Widget) Act(a ggui.Action) bool {
+func (c *chartCore) Act(a ggui.Action) bool {
 	if len(c.data) == 0 {
 		return false
 	}
@@ -594,14 +1152,14 @@ func (c *Widget) Act(a ggui.Action) bool {
 	}
 	return true
 }
-func (c *Widget) ConsumesKey(ev ggui.KeyEvent) bool {
+func (c *chartCore) ConsumesKey(ev ggui.KeyEvent) bool {
 	switch ev.Key {
 	case ggui.KeyArrowLeft, ggui.KeyArrowRight, ggui.KeyArrowUp, ggui.KeyArrowDown, ggui.KeyHome, ggui.KeyEnd, ggui.KeyEscape, ggui.KeyEnter:
 		return ev.Kind == ggui.KeyPress
 	}
 	return false
 }
-func (c *Widget) HandleKey(ev ggui.KeyEvent) {
+func (c *chartCore) HandleKey(ev ggui.KeyEvent) {
 	c.Keyboard(ev, nil)
 	if ev.Kind != ggui.KeyPress || len(c.data) == 0 {
 		return
@@ -621,7 +1179,7 @@ func (c *Widget) HandleKey(ev ggui.KeyEvent) {
 		c.selectActive()
 	}
 }
-func (c *Widget) selectActive() {
+func (c *chartCore) selectActive() {
 	if c.active >= 0 && c.active < len(c.data) {
 		c.selected = c.active
 		if c.onSelect != nil {
@@ -629,7 +1187,7 @@ func (c *Widget) selectActive() {
 		}
 	}
 }
-func (c *Widget) HandlePointer(ev ggui.PointerEvent) bool {
+func (c *chartCore) HandlePointer(ev ggui.PointerEvent) bool {
 	if ev.Kind == ggui.PointerScroll {
 		return false
 	}
@@ -662,7 +1220,7 @@ func (c *Widget) HandlePointer(ev ggui.PointerEvent) bool {
 	}
 	return true
 }
-func (c *Widget) progress() float64 {
+func (c *chartCore) progress() float64 {
 	if c.reduced || c.duration <= 0 {
 		return 1
 	}

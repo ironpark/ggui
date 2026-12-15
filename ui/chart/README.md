@@ -11,8 +11,8 @@ import (
 )
 
 config := chart.Config{
-	{Key: "desktop", Label: "Desktop", ColorIndex: 1},
-	{Key: "mobile", Label: "Mobile", ColorIndex: 2},
+	{Key: "desktop", Label: "Desktop", ColorIndex: 0},
+	{Key: "mobile", Label: "Mobile", ColorIndex: 1},
 }
 data := []chart.Datum{
 	{Label: "January", Values: map[string]float64{"desktop": 186, "mobile": 80}},
@@ -28,17 +28,18 @@ bars := chart.Bar(data, config).
 
 ## Chart kinds
 
-`chart.Container(kind, data, config)` creates any kind; convenience constructors
-set kind-appropriate defaults:
+Cartesian charts (`*CartesianChartWidget`) and radial charts (`*RadialChartWidget`)
+are distinct concrete types so mode-specific setters are checked at compile time:
 
-| Constructor | Kind | Defaults |
-| --- | --- | --- |
-| `chart.Area(data, config)` | `KindArea` | 1px stroke, natural curve, 0.4 fill opacity |
-| `chart.Bar(data, config)` | `KindBar` | 400ms entrance, 4px corner radius |
-| `chart.Line(data, config)` | `KindLine` | 2px stroke, natural curve |
-| `chart.Pie(data, config)` | `KindPie` | category colors, 400ms entrance delay |
-| `chart.Radar(data, config)` | `KindRadar` | 0.6 fill opacity, 5-ring polygon grid |
-| `chart.Radial(data, config)` | `KindRadial` | 0.25 inner radius, category colors, background track |
+| Constructor | Return Type | Kind | Defaults |
+| --- | --- | --- | --- |
+| `chart.Area(data, config)` | `*CartesianChartWidget` | `KindArea` | 1px stroke, natural curve, 0.4 fill opacity |
+| `chart.Bar(data, config)` | `*CartesianChartWidget` | `KindBar` | 400ms entrance, 4px corner radius |
+| `chart.Line(data, config)` | `*CartesianChartWidget` | `KindLine` | 2px stroke, natural curve |
+| `chart.Pie(data, config)` | `*RadialChartWidget` | `KindPie` | category colors, 400ms entrance delay |
+| `chart.Donut(data, config)` | `*RadialChartWidget` | `KindPie` | 0.6 inner radius, category colors, 400ms entrance delay |
+| `chart.Radar(data, config)` | `*RadialChartWidget` | `KindRadar` | 0.6 fill opacity, 5-ring polygon grid |
+| `chart.Radial(data, config)` | `*RadialChartWidget` | `KindRadial` | 0.25 inner radius, category colors, background track |
 
 Standalone legend and tooltip widgets reuse the chart's labels, colors, icons,
 and formatters without sharing interactive or animation state:

@@ -28,6 +28,23 @@ type QuestionOption struct {
 	Disabled                  bool
 }
 
+// NewQuestionOption constructs a choice entry with the given value and label.
+func NewQuestionOption(value, label string) QuestionOption {
+	return QuestionOption{Value: value, Label: label}
+}
+
+// WithDescription returns a copy of o with Description set.
+func (o QuestionOption) WithDescription(description string) QuestionOption {
+	o.Description = description
+	return o
+}
+
+// WithDisabled returns a copy of o with Disabled set.
+func (o QuestionOption) WithDisabled(disabled bool) QuestionOption {
+	o.Disabled = disabled
+	return o
+}
+
 // Question defines an ordered step. Optional steps still need an answer or an
 // explicit Skip before advancing. Disabled steps and choices never serialize.
 type Question struct {
@@ -37,6 +54,55 @@ type Question struct {
 	InputLabel, Placeholder      string
 	Validate                     func(QuestionAnswer) string
 }
+
+// NewQuestion constructs a question step with the given stable name and title.
+func NewQuestion(name, title string) Question {
+	return Question{Name: name, Title: title}
+}
+
+// WithDescription returns a copy of q with Description set.
+func (q Question) WithDescription(description string) Question {
+	q.Description = description
+	return q
+}
+
+// WithChoices returns a copy of q with Choices replaced by a clone of choices.
+func (q Question) WithChoices(choices ...QuestionOption) Question {
+	q.Choices = slices.Clone(choices)
+	return q
+}
+
+// WithRequired returns a copy of q with Required set.
+func (q Question) WithRequired(required bool) Question {
+	q.Required = required
+	return q
+}
+
+// WithMultiple returns a copy of q with Multiple set.
+func (q Question) WithMultiple(multiple bool) Question {
+	q.Multiple = multiple
+	return q
+}
+
+// WithDisabled returns a copy of q with Disabled set.
+func (q Question) WithDisabled(disabled bool) Question {
+	q.Disabled = disabled
+	return q
+}
+
+// WithInput returns a copy of q with freeform InputLabel and Placeholder set.
+func (q Question) WithInput(label, placeholder string) Question {
+	q.InputLabel = label
+	q.Placeholder = placeholder
+	return q
+}
+
+// WithValidate returns a copy of q with Validate set.
+func (q Question) WithValidate(fn func(QuestionAnswer) string) Question {
+	q.Validate = fn
+	return q
+}
+
 type QuestionStatus string
 
 const (
@@ -83,20 +149,13 @@ type QuestionnaireWidget struct {
 }
 
 func Questionnaire(answers ggui.Binding[QuestionAnswers], items ...Question) *QuestionnaireWidget {
+	property.Require(answers, "chat.Questionnaire")
 	q := &QuestionnaireWidget{answers: answers, initial: cloneAnswers(ggui.Untrack(answers.Get)), revision: ggui.State(0), errors: map[string]string{}, externalErrors: map[string]string{}, focusChoice: -1}
 	q.Role = ggui.RoleGroup
 	q.AutoKey()
-	q.SetItems(items...)
-	first := ""
-	for _, item := range items {
-		if !item.Disabled {
-			first = item.Name
-			break
-		}
-	}
-	q.localActive = ggui.State(first)
+	q.localActive = ggui.State("")
 	q.active = q.localActive
-	q.initialItem = first
+	q.Items(items...)
 	q.view = ggui.Reactive(q.build)
 	return q
 }
@@ -162,9 +221,10 @@ func (q *QuestionnaireWidget) OnStatusChange(fn func(string, QuestionStatus)) *Q
 	return q
 }
 
-// SetItems replaces conditional steps. Answers remain stored, but disabled or
-// removed steps are excluded from validation, progress and submitted answers.
-func (q *QuestionnaireWidget) SetItems(items ...Question) {
+// Items replaces conditional steps and returns the questionnaire for chaining.
+// Answers remain stored, but disabled or removed steps are excluded from
+// validation, progress and submitted answers.
+func (q *QuestionnaireWidget) Items(items ...Question) *QuestionnaireWidget {
 	seen := map[string]bool{}
 	for _, item := range items {
 		if item.Name == "" || seen[item.Name] {
@@ -183,7 +243,22 @@ func (q *QuestionnaireWidget) SetItems(items ...Question) {
 	for i := range q.items {
 		q.items[i].Choices = slices.Clone(q.items[i].Choices)
 	}
+	if q.localActive != nil && q.active == q.localActive && ggui.Untrack(q.localActive.Get) == "" {
+		for _, item := range q.items {
+			if !item.Disabled {
+				q.localActive.Set(item.Name)
+				q.initialItem = item.Name
+				break
+			}
+		}
+	}
 	q.changed()
+	return q
+}
+
+// SetItems replaces conditional steps. It is an alias for Items.
+func (q *QuestionnaireWidget) SetItems(items ...Question) *QuestionnaireWidget {
+	return q.Items(items...)
 }
 func (q *QuestionnaireWidget) changed() {
 	if q.revision != nil {
@@ -388,16 +463,17 @@ func (q *QuestionnaireWidget) Reset() {
 }
 
 // SetError supports a host/schema validation error and returns to its step.
-func (q *QuestionnaireWidget) SetError(name, message string) {
+func (q *QuestionnaireWidget) SetError(name, message string) *QuestionnaireWidget {
 	q.errors[name] = message
 	q.externalErrors[name] = message
 	for i, item := range q.items {
 		if item.Name == name {
 			q.move(i)
-			return
+			return q
 		}
 	}
 	q.changed()
+	return q
 }
 
 // Error returns the message the question named name shows, or "" for none.

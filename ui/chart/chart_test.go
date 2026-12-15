@@ -28,20 +28,20 @@ func TestChartStackDomainAndSnapshot(t *testing.T) {
 	data := chartTestData()
 	c := Bar(data, chartTestConfig).Stack(StackStacked)
 	data[0].Values["a"] = 900
-	c.geometryFor(ggui.Sz(400, 240))
-	if c.geometry.lo != -10 || c.geometry.hi != 30 {
-		t.Fatalf("domain %v..%v", c.geometry.lo, c.geometry.hi)
+	c.core.geometryFor(ggui.Sz(400, 240))
+	if c.core.geometry.lo != -10 || c.core.geometry.hi != 30 {
+		t.Fatalf("domain %v..%v", c.core.geometry.lo, c.core.geometry.hi)
 	}
-	s := c.geometry.series[1]
+	s := c.core.geometry.series[1]
 	if got := s.top[0].Y; math.Abs(got-.625) > 1e-9 {
 		t.Fatalf("stack top %v", got)
 	}
 	c.Stack(StackExpanded)
-	c.geometryFor(ggui.Sz(400, 240))
-	if c.geometry.lo != -1 || c.geometry.hi != 1 {
+	c.core.geometryFor(ggui.Sz(400, 240))
+	if c.core.geometry.lo != -1 || c.core.geometry.hi != 1 {
 		t.Fatal("expanded domain")
 	}
-	if c.geometry.series[1].top[0].Y != 1 || c.geometry.series[1].top[1].Y != 0 {
+	if c.core.geometry.series[1].top[0].Y != 1 || c.core.geometry.series[1].top[1].Y != 0 {
 		t.Fatal("expanded totals")
 	}
 }
@@ -57,7 +57,7 @@ func TestChartEmptyMissingInvalidAndNarrow(t *testing.T) {
 			p.Advance(2 * time.Second)
 			p.Frame()
 			p.Close()
-			for _, s := range c.geometry.series {
+			for _, s := range c.chartCore().geometry.series {
 				for _, point := range s.top {
 					if !finite(point.X) || !finite(point.Y) {
 						t.Fatalf("kind %v: nonfinite geometry", kind)
@@ -74,13 +74,13 @@ func TestChartKeyboardPointerSelection(t *testing.T) {
 	p := ggui.NewProbe(c, ggui.Sz(400, 240))
 	defer p.Close()
 	p.Frame()
-	p.Click(c.plot.Origin.Add(ggui.Pt(20., 20.)))
-	if c.active != 0 || selected != 0 {
-		t.Fatalf("pointer: active=%d selected=%d", c.active, selected)
+	p.Click(c.core.plot.Origin.Add(ggui.Pt(20., 20.)))
+	if c.core.active != 0 || selected != 0 {
+		t.Fatalf("pointer: active=%d selected=%d", c.core.active, selected)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight)
-	if c.active != 1 {
-		t.Fatalf("keyboard active=%d", c.active)
+	if c.core.active != 1 {
+		t.Fatalf("keyboard active=%d", c.core.active)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	if selected != 1 {
@@ -90,11 +90,11 @@ func TestChartKeyboardPointerSelection(t *testing.T) {
 		t.Fatal(c.Describe().Value)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnd)
-	if c.active != 2 {
+	if c.core.active != 2 {
 		t.Fatal("end")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
-	if c.active != -1 {
+	if c.core.active != -1 {
 		t.Fatal("escape")
 	}
 }
@@ -104,23 +104,23 @@ func TestChartMotionAndReducedMotion(t *testing.T) {
 	now := time.Unix(100, 0)
 	restore := ggui.SetClock(func() time.Time { return now })
 	defer restore()
-	if c.progress() != 0 {
+	if c.core.progress() != 0 {
 		t.Fatal("entrance starts at zero")
 	}
 	now = now.Add(750 * time.Millisecond)
-	if p := c.progress(); p < .75 || p > .85 {
+	if p := c.core.progress(); p < .75 || p > .85 {
 		t.Fatalf("ease midpoint %v", p)
 	}
 	now = now.Add(time.Second)
-	if c.progress() != 1 {
+	if c.core.progress() != 1 {
 		t.Fatal("entrance completes")
 	}
 	c.Replay()
-	if c.progress() != 0 {
+	if c.core.progress() != 0 {
 		t.Fatal("replay")
 	}
-	c.reduced = true
-	if c.progress() != 1 {
+	c.core.reduced = true
+	if c.core.progress() != 1 {
 		t.Fatal("reduced motion")
 	}
 }
@@ -162,20 +162,20 @@ func TestChartGeometryAndCurveCaches(t *testing.T) {
 	p.Frame()
 	p.Advance(2 * time.Second)
 	p.Frame()
-	old := &c.geometry.series[0].top[0]
-	curve := &c.curves[0][0]
+	old := &c.core.geometry.series[0].top[0]
+	curve := &c.core.curves[0][0]
 	p.Frame()
-	if old != &c.geometry.series[0].top[0] || curve != &c.curves[0][0] {
+	if old != &c.core.geometry.series[0].top[0] || curve != &c.core.curves[0][0] {
 		t.Fatal("unchanged frame rebuilt geometry")
 	}
 	c.Data([]Datum{{Values: map[string]float64{"a": 2}}, {Values: map[string]float64{"a": 3}}})
 	p.Frame()
-	if c.geometry.hi < 3 || old == &c.geometry.series[0].top[0] {
+	if c.core.geometry.hi < 3 || old == &c.core.geometry.series[0].top[0] {
 		t.Fatal("data invalidation")
 	}
 	p.Resize(ggui.Sz(600, 240))
 	p.Frame()
-	if c.cacheSize.W != 600 {
+	if c.core.cacheSize.W != 600 {
 		t.Fatal("resize invalidation")
 	}
 }
@@ -185,15 +185,15 @@ func TestChartPolarHitTesting(t *testing.T) {
 	p := ggui.NewProbe(c, ggui.Sz(300, 300))
 	defer p.Close()
 	p.Frame()
-	center, radius := c.polarBounds()
-	if c.hitIndex(center) != -1 {
+	center, radius := c.core.polarBounds()
+	if c.core.hitIndex(center) != -1 {
 		t.Fatal("donut hole hit")
 	}
-	if c.hitIndex(polarPoint(center, radius*.75, 90)) != 0 || c.hitIndex(polarPoint(center, radius*.75, 270)) != 1 {
+	if c.core.hitIndex(polarPoint(center, radius*.75, 90)) != 0 || c.core.hitIndex(polarPoint(center, radius*.75, 270)) != 1 {
 		t.Fatal("sectors")
 	}
-	c.Angles(180, 0)
-	if c.hitIndex(polarPoint(center, radius*.75, 270)) != -1 {
+	c.Angles(ggui.Deg(180), ggui.Deg(0))
+	if c.core.hitIndex(polarPoint(center, radius*.75, 270)) != -1 {
 		t.Fatal("outside semicircle")
 	}
 }
@@ -204,11 +204,11 @@ func BenchmarkChartCachedGeometry100K(b *testing.B) {
 	}
 	c := Line(data, chartTestConfig[:1])
 	size := ggui.Sz(800, 240)
-	c.geometryFor(size)
+	c.core.geometryFor(size)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		c.geometryFor(size)
+		c.core.geometryFor(size)
 	}
 }
 func BenchmarkChartCachedPaint100K(b *testing.B) {
@@ -231,17 +231,17 @@ func TestChartTooltipFormatsTotalAndLegendWrap(t *testing.T) {
 	t.Parallel()
 	c := Bar(chartTestData(), chartTestConfig).Tooltip(TooltipOptions{ShowTotal: true, Label: "Total visits in the selected month", FormatValue: func(v float64, _ Series, _ Datum) string { return fmt.Sprintf("%.0f visitors", v) }})
 	c.Layout(ggui.Loose(ggui.Sz(400, 240)), theme.Default().Apply(ggui.Env{}))
-	rows, size := c.tooltipRows(0)
+	rows, size := c.core.tooltipRows(0)
 	if len(rows) != 2 || rows[0].value != "10 visitors" || size.H != 88 || size.W < 128 {
 		t.Fatalf("tooltip rows/size %v %v", rows, size)
 	}
-	if c.legendHeight(70) <= c.legendHeight(400) {
+	if c.core.legendHeight(70) <= c.core.legendHeight(400) {
 		t.Fatal("legend did not wrap")
 	}
 	standalone := TooltipContent(c, 0)
 	dark := theme.Dark()
 	standalone.Layout(ggui.Loose(ggui.Sz(400, 240)), dark.Apply(ggui.Env{}))
-	if c.theme.Bg == dark.Bg {
+	if c.core.theme.Bg == dark.Bg {
 		t.Fatal("standalone content changed chart's theme")
 	}
 }
@@ -252,18 +252,18 @@ func TestChartMotionThroughProbe(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	p.Advance(150 * time.Millisecond)
-	early := c.progress()
+	early := c.core.progress()
 	p.Advance(600 * time.Millisecond)
-	middle := c.progress()
+	middle := c.core.progress()
 	p.Advance(850 * time.Millisecond)
-	if !(early > 0 && early < middle && middle < 1 && c.progress() == 1) {
-		t.Fatalf("motion %v %v %v", early, middle, c.progress())
+	if !(early > 0 && early < middle && middle < 1 && c.core.progress() == 1) {
+		t.Fatalf("motion %v %v %v", early, middle, c.core.progress())
 	}
 	reduced := Area(chartTestData(), chartTestConfig)
 	r := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, reduced), ggui.Sz(400, 240))
 	defer r.Close()
 	r.Frame()
-	if reduced.progress() != 1 {
+	if reduced.core.progress() != 1 {
 		t.Fatal("reduced motion env ignored")
 	}
 }
@@ -283,21 +283,21 @@ func BenchmarkChartPrepare100K(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		c.revision++
-		c.geometryFor(ggui.Sz(800, 240))
+		c.core.revision++
+		c.core.geometryFor(ggui.Sz(800, 240))
 	}
 }
 
 func TestChartAssistiveActions(t *testing.T) {
 	t.Parallel()
 	c := Line(chartTestData(), chartTestConfig)
-	if !c.Act(ggui.Action{Kind: ggui.ActionIncrement}) || c.active != 0 {
+	if !c.Act(ggui.Action{Kind: ggui.ActionIncrement}) || c.core.active != 0 {
 		t.Fatal("increment")
 	}
-	if !c.Act(ggui.Action{Kind: ggui.ActionSetValue, Num: 2}) || c.active != 2 {
+	if !c.Act(ggui.Action{Kind: ggui.ActionSetValue, Num: 2}) || c.core.active != 2 {
 		t.Fatal("set value")
 	}
-	if !c.Act(ggui.Action{Kind: ggui.ActionDecrement}) || c.active != 1 {
+	if !c.Act(ggui.Action{Kind: ggui.ActionDecrement}) || c.core.active != 1 {
 		t.Fatal("decrement")
 	}
 	if c.Act(ggui.Action{Kind: ggui.ActionSetValue, Num: math.NaN()}) {
@@ -314,9 +314,9 @@ func TestChartStackSamplingPreservesBaselineSpikes(t *testing.T) {
 	data[4567].Values["a"] = 9
 	data[4567].Values["b"] = 1
 	c := Area(data, chartTestConfig).Stack(StackStacked)
-	c.geometryFor(ggui.Sz(300, 240))
+	c.core.geometryFor(ggui.Sz(300, 240))
 	found := false
-	for _, i := range c.geometry.series[1].indices {
+	for _, i := range c.core.geometry.series[1].indices {
 		if i == 4567 {
 			found = true
 		}
@@ -329,25 +329,25 @@ func TestChartReferenceAnimationTimings(t *testing.T) {
 	t.Parallel()
 	bar := Bar(chartTestData(), chartTestConfig)
 	pie := Pie(chartTestData(), chartTestConfig[:1])
-	if bar.duration != 400*time.Millisecond || pie.delay != 400*time.Millisecond {
+	if bar.core.duration != 400*time.Millisecond || pie.core.delay != 400*time.Millisecond {
 		t.Fatal("reference timing defaults")
 	}
 	now := time.Unix(100, 0)
 	restore := ggui.SetClock(func() time.Time { return now })
 	defer restore()
-	pie.progress()
+	pie.core.progress()
 	now = now.Add(200 * time.Millisecond)
-	if pie.progress() != 0 {
+	if pie.core.progress() != 0 {
 		t.Fatal("pie started before delay")
 	}
 	now = now.Add(2 * time.Second)
-	if pie.progress() != 1 {
+	if pie.core.progress() != 1 {
 		t.Fatal("pie did not complete")
 	}
 }
 
 // settledChart mounts c at size and runs its entrance to the end.
-func settledChart(t *testing.T, c *Widget, size ggui.Size) *ggui.Probe {
+func settledChart(t *testing.T, c Chart, size ggui.Size) *ggui.Probe {
 	t.Helper()
 	p := ggui.NewProbe(c, size)
 	t.Cleanup(p.Close)
@@ -444,7 +444,7 @@ func TestChartRadarTickPainterRunsOncePerCategoryAroundTheRim(t *testing.T) {
 	if len(ticks) != len(data) {
 		t.Fatalf("TickPainter ran %d times, want once per category (%d)", len(ticks), len(data))
 	}
-	center, radius := c.polarBounds()
+	center, radius := c.core.polarBounds()
 	for i, ctx := range ticks {
 		if ctx.Index != i {
 			t.Errorf("tick %d painted category %d", i, ctx.Index)
@@ -452,7 +452,7 @@ func TestChartRadarTickPainterRunsOncePerCategoryAroundTheRim(t *testing.T) {
 		if d := math.Hypot(ctx.Position.X-center.X, ctx.Position.Y-center.Y); math.Abs(d-(radius+16)) > 1e-6 {
 			t.Errorf("tick %d sits %v from the center, want just outside the rim (%v)", i, d, radius+16)
 		}
-		if got := c.hitIndex(polarPoint(center, radius/2, radarAngle(i, len(data)))); got != i {
+		if got := c.core.hitIndex(polarPoint(center, radius/2, radarAngle(i, len(data)))); got != i {
 			t.Errorf("the spoke of category %d hit-tests as %d", i, got)
 		}
 	}
@@ -463,14 +463,14 @@ func TestChartHorizontalBarsHitTestAlongTheVerticalAxis(t *testing.T) {
 	selected := -1
 	c := Bar(chartTestData(), chartTestConfig).Animation(0).Horizontal(true).OnSelect(func(i int, _ Datum) { selected = i })
 	p := settledChart(t, c, ggui.Sz(400, 300))
-	band := c.plot.Size.H / 3
+	band := c.core.plot.Size.H / 3
 	for i := range 3 {
-		at := ggui.Pt(c.plot.Origin.X+c.plot.Size.W/2, c.plot.Origin.Y+band*(float64(i)+.5))
-		if got := c.hitIndex(at); got != i {
+		at := ggui.Pt(c.core.plot.Origin.X+c.core.plot.Size.W/2, c.core.plot.Origin.Y+band*(float64(i)+.5))
+		if got := c.core.hitIndex(at); got != i {
 			t.Errorf("band %d hit-tests as %d", i, got)
 		}
 	}
-	p.Click(ggui.Pt(c.plot.Origin.X+10, c.plot.Origin.Y+band*2.5))
+	p.Click(ggui.Pt(c.core.plot.Origin.X+10, c.core.plot.Origin.Y+band*2.5))
 	if selected != 2 {
 		t.Fatalf("clicking the third band selected %d", selected)
 	}
@@ -479,19 +479,19 @@ func TestChartHorizontalBarsHitTestAlongTheVerticalAxis(t *testing.T) {
 func TestChartDomainOverridesTheDataRangeOnlyWhenValid(t *testing.T) {
 	t.Parallel()
 	c := Line(chartTestData(), chartTestConfig).Domain(0, 100)
-	c.geometryFor(ggui.Sz(400, 240))
-	if c.geometry.lo != 0 || c.geometry.hi != 100 {
-		t.Fatalf("Domain(0, 100) gave %v..%v", c.geometry.lo, c.geometry.hi)
+	c.core.geometryFor(ggui.Sz(400, 240))
+	if c.core.geometry.lo != 0 || c.core.geometry.hi != 100 {
+		t.Fatalf("Domain(0, 100) gave %v..%v", c.core.geometry.lo, c.core.geometry.hi)
 	}
 	// Mar's 20 sits a fifth of the way up a 0..100 domain.
-	if y := c.geometry.series[0].top[2].Y; math.Abs(y-.2) > 1e-9 {
+	if y := c.core.geometry.series[0].top[2].Y; math.Abs(y-.2) > 1e-9 {
 		t.Fatalf("20 of 0..100 normalized to %v, want 0.2", y)
 	}
 	for _, bad := range [][2]float64{{5, 1}, {3, 3}, {math.NaN(), 1}, {0, math.Inf(1)}} {
 		c.Domain(bad[0], bad[1])
-		c.geometryFor(ggui.Sz(400, 240))
-		if c.geometry.lo > -6 || c.geometry.hi < 20 {
-			t.Fatalf("invalid Domain%v was used: %v..%v does not cover the data", bad, c.geometry.lo, c.geometry.hi)
+		c.core.geometryFor(ggui.Sz(400, 240))
+		if c.core.geometry.lo > -6 || c.core.geometry.hi < 20 {
+			t.Fatalf("invalid Domain%v was used: %v..%v does not cover the data", bad, c.core.geometry.lo, c.core.geometry.hi)
 		}
 	}
 }
@@ -500,15 +500,15 @@ func TestChartSettersClampOutOfRangeValues(t *testing.T) {
 	t.Parallel()
 	c := Pie(chartTestData(), chartTestConfig).OuterRadius(3).FillOpacity(2).CornerRadius(-4).StrokeWidth(-1).Height(-10)
 	settledChart(t, c, ggui.Sz(300, 300))
-	if _, radius := c.polarBounds(); radius != 150 {
+	if _, radius := c.core.polarBounds(); radius != 150 {
 		t.Fatalf("OuterRadius(3) gave radius %v, want the full 150", radius)
 	}
 	c.OuterRadius(0)
-	if _, radius := c.polarBounds(); radius != 150*.05 {
+	if _, radius := c.core.polarBounds(); radius != 150*.05 {
 		t.Fatalf("OuterRadius(0) gave radius %v, want the 5%% minimum", radius)
 	}
-	if c.seriesOpacity(0) != 1 || c.corner != 0 || c.stroke != 0 {
-		t.Fatalf("opacity %v, corner %v, stroke %v; want 1, 0, 0", c.seriesOpacity(0), c.corner, c.stroke)
+	if c.core.seriesOpacity(0) != 1 || c.core.corner != 0 || c.core.stroke != 0 {
+		t.Fatalf("opacity %v, corner %v, stroke %v; want 1, 0, 0", c.core.seriesOpacity(0), c.core.corner, c.core.stroke)
 	}
 	if size := c.Layout(ggui.Loose(ggui.Sz(300, 300)), ggui.Env{}); size.H != 0 {
 		t.Fatalf("Height(-10) laid out %v tall, want 0", size.H)
@@ -525,8 +525,8 @@ func TestChartLegendTakesRoomFromThePlot(t *testing.T) {
 	legend := Bar(chartTestData(), chartTestConfig).Animation(0).Legend(true)
 	settledChart(t, plain, ggui.Sz(400, 240))
 	settledChart(t, legend, ggui.Sz(400, 240))
-	if legend.plot.Size.H >= plain.plot.Size.H {
-		t.Fatalf("plot is %v tall with a legend and %v without", legend.plot.Size.H, plain.plot.Size.H)
+	if legend.core.plot.Size.H >= plain.core.plot.Size.H {
+		t.Fatalf("plot is %v tall with a legend and %v without", legend.core.plot.Size.H, plain.core.plot.Size.H)
 	}
 }
 
@@ -536,22 +536,22 @@ func TestChartAnimationDelayHoldsTheEntrance(t *testing.T) {
 	now := time.Unix(100, 0)
 	restore := ggui.SetClock(func() time.Time { return now })
 	defer restore()
-	c.progress()
+	c.core.progress()
 	now = now.Add(400 * time.Millisecond)
-	if got := c.progress(); got != 0 {
+	if got := c.core.progress(); got != 0 {
 		t.Fatalf("progress %v before the delay ran out, want 0", got)
 	}
 	now = now.Add(600 * time.Millisecond)
-	if got := c.progress(); got <= 0 || got >= 1 {
+	if got := c.core.progress(); got <= 0 || got >= 1 {
 		t.Fatalf("progress %v midway, want strictly between 0 and 1", got)
 	}
 	now = now.Add(time.Second)
-	if got := c.progress(); got != 1 {
+	if got := c.core.progress(); got != 1 {
 		t.Fatalf("progress %v after delay and duration, want 1", got)
 	}
 	c.AnimationDelay(-time.Second).Animation(-time.Second)
 	c.Replay()
-	if got := c.progress(); got != 1 {
+	if got := c.core.progress(); got != 1 {
 		t.Fatalf("negative durations were not treated as none: progress %v", got)
 	}
 }
@@ -565,7 +565,7 @@ func TestChartDefaultTooltipIndexDescribesWithoutSelecting(t *testing.T) {
 	if d.Now != 2 || d.Value != "Mar, Desktop: 20, Mobile: 8" {
 		t.Fatalf("described %v %q, want category 2", d.Now, d.Value)
 	}
-	if selected != -1 || c.selected != -1 {
+	if selected != -1 || c.core.selected != -1 {
 		t.Fatal("DefaultTooltipIndex selected a category")
 	}
 }
@@ -619,21 +619,39 @@ func TestChartEveryOptionPaintsFiniteGeometry(t *testing.T) {
 	t.Parallel()
 	data := append(chartTestData(), Datum{Label: "Apr", Values: map[string]float64{"a": 7, "b": math.NaN()}}, Datum{Label: "May", Icon: "star", Values: map[string]float64{"a": 12, "b": 2}})
 	for kind := KindArea; kind <= KindRadial; kind++ {
-		for _, curve := range []Curve{CurveNatural, CurveLinear, CurveStep, CurveMonotone} {
-			for _, stack := range []Stack{StackUnstacked, StackStacked, StackExpanded} {
-				c := Container(kind, data, chartTestConfig).Curve(curve).Stack(stack).
-					Grid(false).Axes(true, true).Legend(true).Dots(true).Labels(true).Gradient(true).
-					Separators(false).TooltipCursor(false).CenterText("42", "total").ActiveRing(true).
-					RadialTrack(false).InsideLabels(true).ActiveIndex(1).DefaultTooltipIndex(3).
-					PolarGrid(PolarGrid{HideSpokes: true, HideRings: true})
-				settledChart(t, c, ggui.Sz(420, 300))
-				c.Grid(true).Horizontal(true).Separators(true).RadialTrack(true).InsideLabels(false)
-				c.Paint(nil, ggui.Rct(ggui.Point{}, ggui.Sz(420, 300)))
-				for _, s := range c.geometry.series {
-					for i := range s.top {
-						if !finite(s.top[i].Y) || !finite(s.base[i].Y) {
-							t.Fatalf("kind %v curve %v stack %v: point %d is not finite", kind, curve, stack, i)
+		if !kind.polar() {
+			for _, curve := range []Curve{CurveNatural, CurveLinear, CurveStep, CurveMonotone} {
+				for _, stack := range []Stack{StackUnstacked, StackStacked, StackExpanded} {
+					c := Cartesian(kind, data, chartTestConfig).Curve(curve).Stack(stack).
+						Grid(false).Axes(true, true).Legend(true).Dots(true).Labels(true).Gradient(true).
+						TooltipCursor(false).ActiveIndex(1).DefaultTooltipIndex(3)
+					settledChart(t, c, ggui.Sz(420, 300))
+					c.Grid(true).Horizontal(true)
+					c.Paint(nil, ggui.Rct(ggui.Point{}, ggui.Sz(420, 300)))
+					for _, s := range c.core.geometry.series {
+						for i := range s.top {
+							if !finite(s.top[i].Y) || !finite(s.base[i].Y) {
+								t.Fatalf("kind %v curve %v stack %v: point %d is not finite", kind, curve, stack, i)
+							}
 						}
+					}
+				}
+			}
+			continue
+		}
+		for _, stacked := range []bool{false, true} {
+			c := Container(kind, data, chartTestConfig).(*RadialChartWidget).
+				RadialStacked(stacked).RadialGrid(false).RadiusAxis(true).Legend(true).
+				Dots(true).Labels(true).Separators(false).CenterText("42", "total").
+				ActiveRing(true).RadialTrack(false).InsideLabels(true).ActiveIndex(1).
+				DefaultTooltipIndex(3).PolarGrid(PolarGrid{HideSpokes: true, HideRings: true})
+			settledChart(t, c, ggui.Sz(420, 300))
+			c.RadialGrid(true).Separators(true).RadialTrack(true).InsideLabels(false)
+			c.Paint(nil, ggui.Rct(ggui.Point{}, ggui.Sz(420, 300)))
+			for _, s := range c.core.geometry.series {
+				for i := range s.top {
+					if !finite(s.top[i].Y) || !finite(s.base[i].Y) {
+						t.Fatalf("kind %v stacked %v: point %d is not finite", kind, stacked, i)
 					}
 				}
 			}
@@ -677,8 +695,8 @@ func FuzzChartDomainCoversData(f *testing.F) {
 			data[i/2].Values[chartTestConfig[i%2].Key] = v
 		}
 		c := Line(data, chartTestConfig).Stack(Stack(stack % 3))
-		c.geometryFor(ggui.Sz(300, 200))
-		g := c.geometry
+		c.core.geometryFor(ggui.Sz(300, 200))
+		g := c.core.geometry
 		if !finite(g.lo) || !finite(g.hi) || g.lo >= g.hi {
 			t.Fatalf("domain %v..%v is not a finite, increasing range", g.lo, g.hi)
 		}
@@ -690,20 +708,20 @@ func FuzzChartDomainCoversData(f *testing.F) {
 		for i := range data {
 			pos, neg, sum := 0., 0., 0.
 			for j := range chartTestConfig {
-				if v, ok := c.value(i, j); ok {
+				if v, ok := c.core.value(i, j); ok {
 					sum += math.Abs(v)
 				}
 			}
 			for j := range chartTestConfig {
-				v, ok := c.value(i, j)
+				v, ok := c.core.value(i, j)
 				if !ok {
 					continue
 				}
-				if c.stack == StackExpanded && sum > 0 {
+				if c.core.stack == StackExpanded && sum > 0 {
 					v /= sum
 				}
 				switch {
-				case c.stack == StackUnstacked:
+				case c.core.stack == StackUnstacked:
 					lo, hi = min(lo, v), max(hi, v)
 				case v >= 0:
 					pos += v
@@ -714,7 +732,7 @@ func FuzzChartDomainCoversData(f *testing.F) {
 				}
 			}
 		}
-		if c.stack != StackExpanded && hi > lo && g.hi-g.lo > 2*(hi-lo)*(1+1e-9) {
+		if c.core.stack != StackExpanded && hi > lo && g.hi-g.lo > 2*(hi-lo)*(1+1e-9) {
 			t.Fatalf("domain %v..%v is more than twice the data's %v..%v", g.lo, g.hi, lo, hi)
 		}
 		for j, s := range g.series {
@@ -929,29 +947,30 @@ func FuzzChartPolarHitMatchesPaint(f *testing.F) {
 			data[i] = Datum{Values: map[string]float64{"a": v}}
 		}
 		config := chartTestConfig[:1]
-		pie := Pie(data, config).Angles(float64(start), float64(end)).InnerRadius(float64(inner%95) / 100)
-		pie.plot = ggui.Rct(ggui.Point{}, ggui.Sz(300, 300))
-		center, radius := pie.polarBounds()
-		mid := radius * (1 + pie.inner) / 2
-		total := pie.positiveTotal(0)
-		angle := pie.startAngle
+		pie := Pie(data, config).Angles(ggui.Deg(float64(start)), ggui.Deg(float64(end))).InnerRadius(float64(inner%95) / 100)
+		pie.core.plot = ggui.Rct(ggui.Point{}, ggui.Sz(300, 300))
+		center, radius := pie.core.polarBounds()
+		mid := radius * (1 + pie.core.inner) / 2
+		total := pie.core.positiveTotal(0)
+		startDeg, endDeg := pie.core.startAngle.Degrees(), pie.core.endAngle.Degrees()
+		angle := startDeg
 		for i := range data {
-			v, ok := pie.value(i, 0)
+			v, ok := pie.core.value(i, 0)
 			if !ok || v <= 0 {
 				continue
 			}
-			sweep := (pie.endAngle - pie.startAngle) * v / total
+			sweep := (endDeg - startDeg) * v / total
 			if math.Abs(sweep) > 1e-6 {
-				if got := pie.hitIndex(polarPoint(center, mid, angle+sweep/2)); got != i {
+				if got := pie.core.hitIndex(polarPoint(center, mid, angle+sweep/2)); got != i {
 					t.Fatalf("middle of sector %d (%v..%v degrees) hit-tests as %d", i, angle, angle+sweep, got)
 				}
 			}
 			angle += sweep
 		}
 		radar := Radar(data, config)
-		radar.plot = pie.plot
+		radar.core.plot = pie.core.plot
 		for i := range data {
-			if got := radar.hitIndex(polarPoint(center, radius/2, radarAngle(i, len(data)))); got != i {
+			if got := radar.core.hitIndex(polarPoint(center, radius/2, radarAngle(i, len(data)))); got != i {
 				t.Fatalf("spoke %d of %d hit-tests as %d", i, len(data), got)
 			}
 		}
@@ -961,11 +980,11 @@ func FuzzChartPolarHitMatchesPaint(f *testing.F) {
 func TestChartPieHitTestAcceptsAnyStartAngle(t *testing.T) {
 	t.Parallel()
 	data := []Datum{{Values: map[string]float64{"a": 1}}, {Values: map[string]float64{"a": 1}}}
-	c := Pie(data, chartTestConfig[:1]).Angles(900, 1260)
-	c.plot = ggui.Rct(ggui.Point{}, ggui.Sz(300, 300))
-	center, radius := c.polarBounds()
+	c := Pie(data, chartTestConfig[:1]).Angles(ggui.Deg(900), ggui.Deg(1260))
+	c.core.plot = ggui.Rct(ggui.Point{}, ggui.Sz(300, 300))
+	center, radius := c.core.polarBounds()
 	// The second sector spans 1080..1260 degrees; its middle, 1170, points straight up.
-	if got := c.hitIndex(polarPoint(center, radius/2, 1170)); got != 1 {
+	if got := c.core.hitIndex(polarPoint(center, radius/2, 1170)); got != 1 {
 		t.Fatalf("middle of the second sector hit-tests as %d, want 1", got)
 	}
 }
@@ -975,19 +994,19 @@ func TestChartTooltipAndLegendUseShadcnMetrics(t *testing.T) {
 	c := Bar(chartTestData(), chartTestConfig)
 	c.Layout(ggui.Loose(ggui.Sz(400, 240)), theme.Default().Apply(ggui.Env{}))
 	// A 16px heading and two 12px rows, 6px apart, inside 6px of padding.
-	if rows, size := c.tooltipRows(0); len(rows) != 2 || size.H != 6+16+6+12+6+12+6 || size.W < 128 {
+	if rows, size := c.core.tooltipRows(0); len(rows) != 2 || size.H != 6+16+6+12+6+12+6 || size.W < 128 {
 		t.Fatalf("tooltip %v for %d rows, want 64 tall and at least 128 wide", size, len(rows))
 	}
 	c.Tooltip(TooltipOptions{HideLabel: true})
-	if _, size := c.tooltipRows(0); size.H != 6+12+6+12+6 {
+	if _, size := c.core.tooltipRows(0); size.H != 6+12+6+12+6 {
 		t.Fatalf("tooltip without a heading is %v tall, want 42", size.H)
 	}
 	// One 16px line of legend, 12px under the plot.
-	if h := c.legendHeight(400); h != 28 {
+	if h := c.core.legendHeight(400); h != 28 {
 		t.Fatalf("one line of legend is %v tall, want 28", h)
 	}
 	// The grid is drawn at half the border.
-	if _, _, _, a := c.gridLine.RGBA(); a == 0 || a == 0xffff {
+	if _, _, _, a := c.core.gridLine.RGBA(); a == 0 || a == 0xffff {
 		t.Fatalf("grid line alpha %#x, want the border at half strength", a)
 	}
 }
@@ -998,19 +1017,19 @@ func TestChartCachedLabelsRemeasureUnderANewEnv(t *testing.T) {
 	cs := ggui.Loose(ggui.Sz(400, 240))
 	env := theme.Default().Apply(ggui.Env{})
 	c.Layout(cs, env)
-	first := c.measuredText("Jan", 12, c.theme.Fg)
+	first := c.core.measuredText("Jan", 12, c.core.theme.Fg)
 	small := first.size
 	c.Layout(cs, env)
-	if c.measuredText("Jan", 12, c.theme.Fg) != first {
+	if c.core.measuredText("Jan", 12, c.core.theme.Fg) != first {
 		t.Fatal("a relayout dropped the measured label")
 	}
 	c.Layout(cs, env.With(ggui.TextScaleKey, 2.))
-	if got := c.measuredText("Jan", 12, c.theme.Fg).size; got.W < small.W*1.5 || got.H < small.H*1.5 {
+	if got := c.core.measuredText("Jan", 12, c.core.theme.Fg).size; got.W < small.W*1.5 || got.H < small.H*1.5 {
 		t.Fatalf("label kept its measurement under a larger text scale: %v, was %v", got, small)
 	}
 	dark := theme.Dark().Apply(ggui.Env{})
 	c.Layout(cs, dark)
-	if got := c.measuredText("Jan", 12, c.theme.Fg).size; got != small {
+	if got := c.core.measuredText("Jan", 12, c.core.theme.Fg).size; got != small {
 		t.Fatalf("label after a theme switch measured %v, want %v", got, small)
 	}
 }
@@ -1113,8 +1132,8 @@ func TestChartValueTicksRound(t *testing.T) {
 	t.Parallel()
 	data := []Datum{{Label: "a", Values: map[string]float64{"v": 0.1}}, {Label: "b", Values: map[string]float64{"v": 0.25}}}
 	c := Area(data, Config{{Key: "v", Label: "CPU"}})
-	c.geometryFor(ggui.Sz(400, 240))
-	g := c.geometry
+	c.core.geometryFor(ggui.Sz(400, 240))
+	g := c.core.geometry
 	var got []string
 	for k := 0; k <= 4; k++ {
 		got = append(got, chartNumber(g.lo+(g.hi-g.lo)*float64(k)/4))

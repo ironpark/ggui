@@ -3,7 +3,7 @@ package main
 import "github.com/ironpark/ggui/ui/chart"
 
 // chartPreview adapts the shadcn/ui gradient area chart (see CHART-NOTICE).
-func chartPreview() *chart.Widget {
+func chartPreview() *chart.CartesianChartWidget {
 	data := []chart.Datum{
 		{Label: "January", Values: map[string]float64{"desktop": 186, "mobile": 80}},
 		{Label: "February", Values: map[string]float64{"desktop": 305, "mobile": 200}},
@@ -14,10 +14,10 @@ func chartPreview() *chart.Widget {
 	}
 	opacity := .4
 	config := chart.Config{
-		{Key: "mobile", Label: "Mobile", ColorIndex: 2, FillOpacity: &opacity},
-		{Key: "desktop", Label: "Desktop", ColorIndex: 1, FillOpacity: &opacity},
+		{Key: "mobile", Label: "Mobile", ColorIndex: 1, FillOpacity: &opacity},
+		{Key: "desktop", Label: "Desktop", ColorIndex: 0, FillOpacity: &opacity},
 	}
-	return chart.Container(chart.KindArea, data, config).
+	return chart.Area(data, config).
 		Name("Area Chart - Gradient").Height(240).
 		TickFormatter(func(s string) string {
 			if len(s) > 3 {
