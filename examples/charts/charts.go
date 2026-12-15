@@ -92,7 +92,7 @@ func buildChart(e chartExample) chart.Chart {
 	for i, k := range e.Keys {
 		config[i] = chart.Series{Key: k, Label: title(k)}
 		if idx, ok := e.Colors[k]; ok && idx > 0 {
-			config[i].ColorIndex = idx - 1
+			config[i] = config[i].WithColorIndex(idx - 1)
 		}
 		if opacity, ok := e.Opacities[k]; ok {
 			config[i].FillOpacity = &opacity
@@ -124,9 +124,9 @@ func buildChart(e chartExample) chart.Chart {
 	if has("bar-negative") {
 		for i := range data {
 			if data[i].Values[e.Keys[0]] < 0 {
-				data[i].ColorIndex = 1
+				data[i] = data[i].WithColorIndex(1)
 			} else {
-				data[i].ColorIndex = 0
+				data[i] = data[i].WithColorIndex(0)
 			}
 		}
 	}
@@ -439,7 +439,7 @@ func nextData(e chartExample) []chart.Datum {
 				} else {
 					key := strings.TrimSuffix(strings.TrimPrefix(v, "var(--color-"), ")")
 					if idx, ok := e.Colors[key]; ok && idx > 0 {
-						data[i].ColorIndex = idx - 1
+						data[i] = data[i].WithColorIndex(idx - 1)
 					}
 				}
 			}

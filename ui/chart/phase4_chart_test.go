@@ -102,7 +102,7 @@ func TestPhase4ZeroBasedColorIndex(t *testing.T) {
 	// Explicit 0-based Series.ColorIndex (0 = Theme.Chart[0], 1 = Theme.Chart[1]).
 	cfg := Config{
 		{Key: "a", Label: "A", ColorIndex: 1},
-		{Key: "b", Label: "B", ColorIndex: 0},
+		Series{Key: "b", Label: "B"}.WithColorIndex(0),
 		{Key: "c", Label: "C", ColorIndex: 4},
 		{Key: "d", Label: "D", ColorIndex: 5},  // wraps to 0
 		{Key: "e", Label: "E", ColorIndex: -1}, // wraps cleanly to 4
@@ -115,11 +115,11 @@ func TestPhase4ZeroBasedColorIndex(t *testing.T) {
 		got := c.core.seriesColor(j)
 		want := th.Chart[wantIdx]
 		if got != want {
-			t.Errorf("series %d (ColorIndex=%d): got %v, want Theme.Chart[%d]=%v", j, cfg[j].ColorIndex, got, wantIdx, want)
+			t.Errorf("series %d (ColorIndex=%d, UseColorIndex=%v): got %v, want Theme.Chart[%d]=%v", j, cfg[j].ColorIndex, cfg[j].UseColorIndex, got, wantIdx, want)
 		}
 	}
 
-	// Unspecified ColorIndex (all 0) falls back to series order.
+	// Unspecified ColorIndex (all 0, UseColorIndex=false) falls back to series order.
 	auto := Bar(chartTestData(), Config{{Key: "a"}, {Key: "b"}, {Key: "c"}})
 	auto.Layout(ggui.Loose(ggui.Sz(400, 240)), env)
 	for j := range 3 {
@@ -128,9 +128,39 @@ func TestPhase4ZeroBasedColorIndex(t *testing.T) {
 		}
 	}
 
+	// Edge case (a): mixing unset and explicit Series.ColorIndex never forces
+	// other unset series onto Chart[0]; unset series continue auto-cycling.
+	mixed := Bar(chartTestData(), Config{
+		{Key: "a"},
+		{Key: "b", ColorIndex: 2},
+		{Key: "c"},
+		{Key: "d"},
+	})
+	mixed.Layout(ggui.Loose(ggui.Sz(400, 240)), env)
+	wantMixed := []int{0, 2, 2, 3}
+	for j, wantIdx := range wantMixed {
+		if got := mixed.core.seriesColor(j); got != th.Chart[wantIdx] {
+			t.Errorf("mixed series %d: got %v, want Theme.Chart[%d]=%v", j, got, wantIdx, th.Chart[wantIdx])
+		}
+	}
+
+	// Edge case (b): pinning ALL series explicitly to Chart[0] via WithColorIndex(0)
+	// or UseColorIndex: true resolves every series to Theme.Chart[0].
+	allZero := Bar(chartTestData(), Config{
+		Series{Key: "a"}.WithColorIndex(0),
+		Series{Key: "b"}.WithColorIndex(0),
+		{Key: "c", ColorIndex: 0, UseColorIndex: true},
+	})
+	allZero.Layout(ggui.Loose(ggui.Sz(400, 240)), env)
+	for j := range 3 {
+		if got := allZero.core.seriesColor(j); got != th.Chart[0] {
+			t.Errorf("all-zero series %d: got %v, want Theme.Chart[0]=%v", j, got, th.Chart[0])
+		}
+	}
+
 	// Datum.ColorIndex is also 0-based and wraps negative indices cleanly.
 	datumData := []Datum{
-		{Label: "Zero", ColorIndex: 0, Values: map[string]float64{"a": 10}},
+		Datum{Label: "Zero", Values: map[string]float64{"a": 10}}.WithColorIndex(0),
 		{Label: "One", ColorIndex: 1, Values: map[string]float64{"a": 20}},
 		{Label: "Neg", ColorIndex: -1, Values: map[string]float64{"a": 30}},
 	}
@@ -139,8 +169,56 @@ func TestPhase4ZeroBasedColorIndex(t *testing.T) {
 	wantDatum := []int{0, 1, 4}
 	for i, wantIdx := range wantDatum {
 		if got := dc.core.pointColor(i, 0); got != th.Chart[wantIdx] {
-			t.Errorf("datum %d (ColorIndex=%d): got %v, want Theme.Chart[%d]=%v", i, datumData[i].ColorIndex, got, wantIdx, th.Chart[wantIdx])
+			t.Errorf("datum %d (ColorIndex=%d, UseColorIndex=%v): got %v, want Theme.Chart[%d]=%v", i, datumData[i].ColorIndex, datumData[i].UseColorIndex, got, wantIdx, th.Chart[wantIdx])
 		}
+	}
+
+	// Datum edge case (a): setting ColorIndex on one datum leaves unset datums
+	// falling back to seriesColor (cartesian) or category index (pie/radial).
+	mixedDatum := []Datum{
+		{Label: "Unset0", Values: map[string]float64{"a": 10}},
+		{Label: "Explicit2", ColorIndex: 2, Values: map[string]float64{"a": 20}},
+		{Label: "Unset2", Values: map[string]float64{"a": 30}},
+	}
+	mixedBar := Bar(mixedDatum, Config{{Key: "a", ColorIndex: 3}})
+	mixedBar.Layout(ggui.Loose(ggui.Sz(400, 240)), env)
+	for i, wantIdx := range []int{3, 2, 3} {
+		if got := mixedBar.core.pointColor(i, 0); got != th.Chart[wantIdx] {
+			t.Errorf("mixed bar datum %d: got %v, want Theme.Chart[%d]=%v", i, got, wantIdx, th.Chart[wantIdx])
+		}
+	}
+	mixedPie := Pie(mixedDatum, Config{{Key: "a"}})
+	mixedPie.Layout(ggui.Loose(ggui.Sz(300, 300)), env)
+	for i, wantIdx := range []int{0, 2, 2} {
+		if got := mixedPie.core.pointColor(i, 0); got != th.Chart[wantIdx] {
+			t.Errorf("mixed pie datum %d: got %v, want Theme.Chart[%d]=%v", i, got, wantIdx, th.Chart[wantIdx])
+		}
+	}
+
+	// Datum edge case (b): pinning all datums explicitly to Chart[0] overrides
+	// both seriesColor and categoryColors.
+	allZeroDatum := []Datum{
+		Datum{Label: "A", Values: map[string]float64{"a": 10}}.WithColorIndex(0),
+		Datum{Label: "B", Values: map[string]float64{"a": 20}}.WithColorIndex(0),
+	}
+	zeroBar := Bar(allZeroDatum, Config{{Key: "a", ColorIndex: 3}})
+	zeroBar.Layout(ggui.Loose(ggui.Sz(400, 240)), env)
+	zeroPie := Pie(allZeroDatum, Config{{Key: "a"}})
+	zeroPie.Layout(ggui.Loose(ggui.Sz(300, 300)), env)
+	for i := range 2 {
+		if got := zeroBar.core.pointColor(i, 0); got != th.Chart[0] {
+			t.Errorf("all-zero bar datum %d: got %v, want Theme.Chart[0]=%v", i, got, th.Chart[0])
+		}
+		if got := zeroPie.core.pointColor(i, 0); got != th.Chart[0] {
+			t.Errorf("all-zero pie datum %d: got %v, want Theme.Chart[0]=%v", i, got, th.Chart[0])
+		}
+	}
+
+	// dataEqual distinguishes unset ColorIndex: 0 from explicit WithColorIndex(0).
+	unsetSlice := []Datum{{Label: "A", Values: map[string]float64{"a": 10}}}
+	explicitZeroSlice := []Datum{Datum{Label: "A", Values: map[string]float64{"a": 10}}.WithColorIndex(0)}
+	if dataEqual(unsetSlice, explicitZeroSlice) {
+		t.Error("dataEqual treated unset Datum and WithColorIndex(0) Datum as equal")
 	}
 }
 

@@ -53,17 +53,15 @@ func (w *chartContent) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		data = cloneData(c.dataProp.Get())
 	}
 	w.context = chartCore{
-		kind:                c.kind,
-		data:                data,
-		config:              c.config,
-		hasSeriesColorIndex: c.hasSeriesColorIndex,
-		hasDatumColorIndex:  hasExplicitDatumColor(data),
-		tooltip:             c.tooltip,
-		categoryColors:      c.categoryColors,
-		active:              c.active,
-		words:               ui.StringsOf(env),
-		env:                 env,
-		theme:               theme.Of(env),
+		kind:           c.kind,
+		data:           data,
+		config:         c.config,
+		tooltip:        c.tooltip,
+		categoryColors: c.categoryColors,
+		active:         c.active,
+		words:          ui.StringsOf(env),
+		env:            env,
+		theme:          theme.Of(env),
 		// The labels measured at the last layout carry over, to re-measure
 		// under this one as Layout has them do on the chart itself.
 		textCache:  w.context.textCache,

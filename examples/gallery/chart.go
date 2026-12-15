@@ -14,8 +14,8 @@ func chartPreview() *chart.CartesianChartWidget {
 	}
 	opacity := .4
 	config := chart.Config{
-		{Key: "mobile", Label: "Mobile", ColorIndex: 1, FillOpacity: &opacity},
-		{Key: "desktop", Label: "Desktop", ColorIndex: 0, FillOpacity: &opacity},
+		chart.Series{Key: "mobile", Label: "Mobile", FillOpacity: &opacity}.WithColorIndex(1),
+		chart.Series{Key: "desktop", Label: "Desktop", FillOpacity: &opacity}.WithColorIndex(0),
 	}
 	return chart.Area(data, config).
 		Name("Area Chart - Gradient").Height(240).

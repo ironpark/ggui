@@ -70,16 +70,28 @@ const (
 // Icon is optional and is shared by tooltip and legend.
 type Series struct {
 	// ColorIndex is a 0-based Theme.Chart palette index (0 = first chart color,
-	// 1 = second, etc.). Negative values wrap cleanly. When every Series in a
-	// Config leaves ColorIndex at 0, series follow their order in Config.
-	ColorIndex int
-	ThemeColor func(*theme.Theme) color.Color
+	// 1 = second, etc.). Negative values wrap cleanly. Leaving ColorIndex at 0
+	// with UseColorIndex false auto-assigns this series to its order in Config;
+	// set UseColorIndex (or call WithColorIndex(0)) to explicitly pin a series
+	// to Theme.Chart[0]. Setting ColorIndex to any non-zero value applies only
+	// to this series and never alters other series.
+	ColorIndex    int
+	UseColorIndex bool
+	ThemeColor    func(*theme.Theme) color.Color
 	// Optional per-series polar radii are fractions of the chart radius.
 	InnerRadius, OuterRadius float64
 	FillOpacity              *float64
 	Key, Label               string
 	Color                    color.Color
 	Icon                     icons.Role
+}
+
+// WithColorIndex returns a copy of s explicitly pinned to the 0-based
+// Theme.Chart palette index i (including 0).
+func (s Series) WithColorIndex(i int) Series {
+	s.ColorIndex = i
+	s.UseColorIndex = true
+	return s
 }
 
 // Config is an ordered list of chart series.
@@ -89,13 +101,24 @@ type Config []Series
 // gaps, never zero. Color and Icon optionally override a category's appearance.
 type Datum struct {
 	// ColorIndex is a 0-based Theme.Chart palette index. Negative values wrap
-	// cleanly. When every Datum leaves ColorIndex at 0, categoryColors or the
-	// series color applies.
-	ColorIndex int
-	Label      string
-	Values     map[string]float64
-	Color      color.Color
-	Icon       icons.Role
+	// cleanly. Leaving ColorIndex at 0 with UseColorIndex false falls back to
+	// categoryColors or the series color; set UseColorIndex (or call
+	// WithColorIndex(0)) to explicitly pin this datum to Theme.Chart[0].
+	// Setting ColorIndex on one datum never overrides unset datums.
+	ColorIndex    int
+	UseColorIndex bool
+	Label         string
+	Values        map[string]float64
+	Color         color.Color
+	Icon          icons.Role
+}
+
+// WithColorIndex returns a copy of d explicitly pinned to the 0-based
+// Theme.Chart palette index i (including 0).
+func (d Datum) WithColorIndex(i int) Datum {
+	d.ColorIndex = i
+	d.UseColorIndex = true
+	return d
 }
 
 // TooltipOptions customize the built-in content without affecting hit tests.
@@ -150,16 +173,14 @@ type Chart interface {
 // chartCore holds the shared layout, geometry, painting, input, and animation
 // state behind CartesianChartWidget and RadialChartWidget.
 type chartCore struct {
-	props               property.Owner
-	dataProp            property.Value[[]Datum]
-	words               *ui.Strings // the Strings of the last layout
-	pointer             controlkit.PointerMotion
-	tickPaint           func(*ggui.Canvas, PointContext)
-	activeRing          bool
-	radialTrack         bool
-	labelInside         bool
-	hasSeriesColorIndex bool
-	hasDatumColorIndex  bool
+	props       property.Owner
+	dataProp    property.Value[[]Datum]
+	words       *ui.Strings // the Strings of the last layout
+	pointer     controlkit.PointerMotion
+	tickPaint   func(*ggui.Canvas, PointContext)
+	activeRing  bool
+	radialTrack bool
+	labelInside bool
 	ggui.Interactive
 	kind                                                           Kind
 	data                                                           []Datum
@@ -203,27 +224,26 @@ type chartCore struct {
 func newChartCore(kind Kind, data []Datum, config Config) *chartCore {
 	cfg := append(Config(nil), config...)
 	c := &chartCore{
-		kind:                kind,
-		config:              cfg,
-		hasSeriesColorIndex: hasExplicitSeriesColor(cfg),
-		height:              240,
-		radialTrack:         true,
-		grid:                true,
-		xAxis:               true,
-		curve:               CurveNatural,
-		inner:               0,
-		outer:               .8,
-		startAngle:          ggui.Deg(0),
-		endAngle:            ggui.Deg(360),
-		corner:              4,
-		stroke:              2,
-		opacity:             .4,
-		separators:          true,
-		tooltipCursor:       true,
-		duration:            1500 * time.Millisecond,
-		active:              -1,
-		selected:            -1,
-		cacheRevision:       ^uint64(0),
+		kind:          kind,
+		config:        cfg,
+		height:        240,
+		radialTrack:   true,
+		grid:          true,
+		xAxis:         true,
+		curve:         CurveNatural,
+		inner:         0,
+		outer:         .8,
+		startAngle:    ggui.Deg(0),
+		endAngle:      ggui.Deg(360),
+		corner:        4,
+		stroke:        2,
+		opacity:       .4,
+		separators:    true,
+		tooltipCursor: true,
+		duration:      1500 * time.Millisecond,
+		active:        -1,
+		selected:      -1,
+		cacheRevision: ^uint64(0),
 	}
 	c.Role = ggui.RoleGroup
 	c.AutoKey()
@@ -762,30 +782,12 @@ func cloneData(data []Datum) []Datum {
 	return out
 }
 
-func hasExplicitSeriesColor(cfg Config) bool {
-	for _, s := range cfg {
-		if s.ColorIndex != 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func hasExplicitDatumColor(data []Datum) bool {
-	for _, d := range data {
-		if d.ColorIndex != 0 {
-			return true
-		}
-	}
-	return false
-}
-
 func dataEqual(a, b []Datum) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for i := range a {
-		if a[i].Label != b[i].Label || a[i].ColorIndex != b[i].ColorIndex || a[i].Icon != b[i].Icon {
+		if a[i].Label != b[i].Label || a[i].ColorIndex != b[i].ColorIndex || a[i].UseColorIndex != b[i].UseColorIndex || a[i].Icon != b[i].Icon {
 			return false
 		}
 		if !property.Equal(a[i].Color, b[i].Color) {
@@ -815,7 +817,6 @@ func (c *chartCore) setData(data []Datum) {
 	defer property.Watch(&c.props, &c.started)()
 	defer property.Watch(&c.props, &c.textCache)()
 	c.data = cloneData(data)
-	c.hasDatumColorIndex = hasExplicitDatumColor(c.data)
 	c.revision++
 	c.started = time.Time{}
 	c.active = -1
@@ -835,7 +836,6 @@ func (c *chartCore) applyBoundData(raw []Datum) {
 		return
 	}
 	c.data = cloneData(raw)
-	c.hasDatumColorIndex = hasExplicitDatumColor(c.data)
 	c.revision++
 	c.textCache = nil
 	if c.active >= len(c.data) {
@@ -1071,7 +1071,7 @@ func (c *chartCore) seriesColor(j int) color.Color {
 		}
 	}
 	index := j
-	if c.hasSeriesColorIndex {
+	if s.UseColorIndex || s.ColorIndex != 0 {
 		index = s.ColorIndex
 	}
 	return controlkit.ColorOr(s.Color, c.chartToken(index))
@@ -1090,7 +1090,7 @@ func (c *chartCore) pointColor(i, j int) color.Color {
 	if d.Color != nil {
 		return d.Color
 	}
-	if c.hasDatumColorIndex {
+	if d.UseColorIndex || d.ColorIndex != 0 {
 		return c.chartToken(d.ColorIndex)
 	}
 	if c.categoryColors {
