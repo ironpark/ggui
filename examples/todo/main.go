@@ -53,7 +53,7 @@ func composer(m *model) ggui.Widget {
 func list(m *model) ggui.Widget {
 	return widget.EachKeyed(m.Visible,
 		func(td *Todo) int { return td.ID },
-		func(item widget.EachItem[*Todo]) ggui.Widget { return row(m, item.Initial()) },
+		func(_ int, item widget.EachItem[*Todo]) ggui.Widget { return row(m, ggui.Peek(item.Value)) },
 	).Space(0.5).
 		Transition(func(w ggui.Widget) *widget.TransitionWidget { return widget.Transition(w).Fade().Slide(-16, 0) }).
 		Else(func() ggui.Widget { return ui.EmptyState("Nothing here", "Add an item above, or pick another filter.") })

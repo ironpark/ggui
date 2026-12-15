@@ -379,8 +379,7 @@ func TestEachStickyHeadersPinInPlainAndVirtualLists(t *testing.T) {
 		}
 		items := ggui.State(list)
 		painted := map[int]ggui.Rect{}
-		each := EachKeyed(items, func(v int) int { return v }, func(it EachItem[int]) ggui.Widget {
-			v := it.Initial()
+		each := EachKeyed(items, func(v int) int { return v }, func(v int, _ EachItem[int]) ggui.Widget {
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
 				func(_ *ggui.Canvas, r ggui.Rect) { painted[v] = r },
@@ -469,7 +468,7 @@ func TestScrollControllerScrollsToAKeyedRow(t *testing.T) {
 		for i := range list {
 			list[i] = i * 7
 		}
-		each := EachKeyed(ggui.State(list), func(v int) int { return v }, func(EachItem[int]) ggui.Widget { return Box().Size(100, 20) })
+		each := EachKeyed(ggui.State(list), func(v int) int { return v }, func(int, EachItem[int]) ggui.Widget { return Box().Size(100, 20) })
 		if virtual {
 			each.ItemExtent(20)
 		}
@@ -1082,7 +1081,7 @@ func TestRetainKeepsTheFocusedRow(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
 	built := map[int]int{}
-	list := EachKeyed(items, func(i int) int { return i }, func(rowItem EachItem[int]) ggui.Widget {
+	list := EachKeyed(items, func(i int) int { return i }, func(_ int, rowItem EachItem[int]) ggui.Widget {
 		r := rowItem.Value
 		built[r.Get()]++
 		return Focus(Box().Size(50, 10))
@@ -1346,8 +1345,8 @@ func TestScrollEasingThroughRowsMeasuredAsTheyComeSettles(t *testing.T) {
 	items := ggui.State(keys)
 	offset := ggui.State(0.0)
 	sc := &ScrollController{}
-	list := EachKeyed(items, func(k int) int { return k }, func(row EachItem[int]) ggui.Widget {
-		return Box().Size(50, float64(40+row.Initial()%7*30))
+	list := EachKeyed(items, func(k int) int { return k }, func(k int, _ EachItem[int]) ggui.Widget {
+		return Box().Size(50, float64(40+k%7*30))
 	}).Gap(6).Stretch().EstimatedExtent(12)
 	s := Scroll(Box(Column(list).Stretch()).Pad(18, 0)).FollowEnd().Controller(sc).BindOffset(offset)
 	p := ggui.NewProbe(s, ggui.Sz(300, 400))

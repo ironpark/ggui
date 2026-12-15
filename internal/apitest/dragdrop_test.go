@@ -110,8 +110,7 @@ func TestAListReordersByDraggingItsRows(t *testing.T) {
 		Name string
 	}
 	items := ggui.State([]item{{1, "a"}, {2, "b"}, {3, "c"}})
-	list := widget.EachKeyed(items, func(it item) int { return it.ID }, func(row widget.EachItem[item]) ggui.Widget {
-		id := ggui.Untrack(row.Value.Get).ID
+	list := widget.EachKeyed(items, func(it item) int { return it.ID }, func(id int, row widget.EachItem[item]) ggui.Widget {
 		return widget.DropZone(widget.DragSource(widget.Box().Size(100, 30), id), func(d widget.Dropped[int]) {
 			list := ggui.Untrack(items.Get)
 			from := slices.IndexFunc(list, func(it item) bool { return it.ID == d.Value })
@@ -363,7 +362,7 @@ func TestDragHoverFollowsTheZoneUnderTheCursor(t *testing.T) {
 // in painted, keyed by item.
 func reorderFixture(items *ggui.StateValue[[]string], painted map[string]ggui.Rect, handle bool) *widget.ReorderableWidget[string, string] {
 	return widget.Reorderable(items, func(s string) string { return s }, func(it widget.EachItem[string]) ggui.Widget {
-		v := it.Initial()
+		v := ggui.Peek(it.Value)
 		row := ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(80, 30)) },
 			func(_ *ggui.Canvas, r ggui.Rect) { painted[v] = r },
@@ -682,7 +681,8 @@ func TestAReorderableRowWithASliderStillReorders(t *testing.T) {
 	items := ggui.State([]string{"a", "b", "c"})
 	values := map[string]*ggui.StateValue[float64]{"a": ggui.State(50.0), "b": ggui.State(50.0), "c": ggui.State(50.0)}
 	l := widget.Reorderable(items, func(s string) string { return s }, func(it widget.EachItem[string]) ggui.Widget {
-		return widget.Row(widget.Box().Size(60, 30), widget.Box(ui.Slider(values[it.Initial()], 0, 100).Name("Slide "+it.Initial())).Size(120, 30))
+		v := ggui.Peek(it.Value)
+		return widget.Row(widget.Box().Size(60, 30), widget.Box(ui.Slider(values[v], 0, 100).Name("Slide "+v)).Size(120, 30))
 	})
 	p := ggui.NewProbe(l, ggui.Sz(200, 200))
 	defer p.Close()
@@ -720,7 +720,7 @@ func TestReorderableHasItsFirstRowsBaseline(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]string{"a", "b"})
 	l := widget.Reorderable(items, func(s string) string { return s }, func(it widget.EachItem[string]) ggui.Widget {
-		return widget.Box(widget.Text(it.Initial())).Pad(7, 0)
+		return widget.Box(widget.Text(ggui.Peek(it.Value))).Pad(7, 0)
 	})
 	col := widget.Column(l, widget.Box(widget.Text("after")).Pad(40, 0))
 	p := ggui.NewProbe(col, ggui.Sz(200, 200))

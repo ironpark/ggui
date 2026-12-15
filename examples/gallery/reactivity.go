@@ -50,7 +50,7 @@ func reactivityPreview() ggui.Widget {
 			}
 			return matches, nil
 		})
-		row := func(item widget.EachItem[reactivePerson]) ggui.Widget {
+		row := func(_ int, item widget.EachItem[reactivePerson]) ggui.Widget {
 			selected := ggui.State(false)
 			label := ggui.Derived(func(ggui.Read) string {
 				return fmt.Sprintf("%d. %s", item.Index.Get()+1, item.Value.Get().Name)
@@ -66,7 +66,7 @@ func reactivityPreview() ggui.Widget {
 			ggui.Await(results).
 				Pending(func() ggui.Widget { return widget.Text("Searching…") }).
 				Then(func(value ggui.Readable[[]reactivePerson]) ggui.Widget {
-					return widget.EachKeyed(value, func(p reactivePerson) int { return p.ID }, func(item widget.EachItem[reactivePerson]) ggui.Widget {
+					return widget.EachKeyed(value, func(p reactivePerson) int { return p.ID }, func(_ int, item widget.EachItem[reactivePerson]) ggui.Widget {
 						return widget.TextOf(ggui.Map(item.Value, func(p reactivePerson) string { return p.Name }))
 					}).Else(func() ggui.Widget { return widget.Text("No matches") })
 				}).Catch(func(err ggui.Readable[error]) ggui.Widget { return widget.Textf("%v", err) }),

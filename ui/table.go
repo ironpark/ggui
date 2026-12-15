@@ -167,7 +167,7 @@ func Table[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, cols ...
 	}
 	t.head = widget.Row(heads...).Align(widget.AlignStretch)
 	t.headBox = widget.Box(ggui.WithEnv(tableLabelText, t.head))
-	t.body = widget.EachKeyed(rows, key, func(row widget.EachItem[T]) ggui.Widget { return t.row(row) }).Gap(0).Align(widget.AlignStretch).ItemExtent(t.rowH).Unlisted()
+	t.body = widget.EachKeyed(rows, key, func(_ K, row widget.EachItem[T]) ggui.Widget { return t.row(row) }).Gap(0).Align(widget.AlignStretch).ItemExtent(t.rowH).Unlisted()
 	t.offset = ggui.State(0.0)
 	t.scroll = widget.Scroll(t.body).BindOffset(t.offset)
 	t.compose()

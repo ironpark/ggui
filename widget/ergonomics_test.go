@@ -163,8 +163,7 @@ func TestEstimatedExtentJumpAndScrollToKeyConvergence(t *testing.T) {
 	t.Run("JumpToKey converges onto row 150 from cold start", func(t *testing.T) {
 		painted := map[int]ggui.Rect{}
 		built := 0
-		each := EachKeyed(ggui.State(items), func(v int) int { return v }, func(it EachItem[int]) ggui.Widget {
-			id := it.Initial()
+		each := EachKeyed(ggui.State(items), func(v int) int { return v }, func(id int, _ EachItem[int]) ggui.Widget {
 			built++
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(180, heightOf(id))) },
@@ -223,8 +222,7 @@ func TestEstimatedExtentJumpAndScrollToKeyConvergence(t *testing.T) {
 
 	t.Run("JumpToKey lands on exact cumulative pixel offset when rows measured", func(t *testing.T) {
 		painted := map[int]ggui.Rect{}
-		each := EachKeyed(ggui.State(items), func(v int) int { return v }, func(it EachItem[int]) ggui.Widget {
-			id := it.Initial()
+		each := EachKeyed(ggui.State(items), func(v int) int { return v }, func(id int, _ EachItem[int]) ggui.Widget {
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(180, heightOf(id))) },
 				func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },
@@ -266,8 +264,7 @@ func TestEstimatedExtentJumpAndScrollToKeyConvergence(t *testing.T) {
 
 	t.Run("ScrollToKey animates and converges; user input cancels convergence", func(t *testing.T) {
 		painted := map[int]ggui.Rect{}
-		each := EachKeyed(ggui.State(items), func(v int) int { return v }, func(it EachItem[int]) ggui.Widget {
-			id := it.Initial()
+		each := EachKeyed(ggui.State(items), func(v int) int { return v }, func(id int, _ EachItem[int]) ggui.Widget {
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(180, heightOf(id))) },
 				func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },

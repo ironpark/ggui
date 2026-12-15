@@ -120,7 +120,8 @@ func (f *EachWidget[T, K]) layoutPinned(pitch, gap, crossMin, crossMax float64, 
 		return
 	}
 	e := f.entry(h)
-	e.seen = f.frame
+	f.touch++
+	e.seen, e.touch = f.frame, f.touch
 	f.pin.size = e.widget.Layout(f.constraints(f.extent, f.extent, crossMin, crossMax), env)
 }
 

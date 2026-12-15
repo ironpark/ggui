@@ -77,9 +77,9 @@ func (m *model) build() ggui.Widget {
 		widget.Expanded(widget.Scroll(
 			// Each row keeps a checkbox of its own; Retain bounds how many
 			// offscreen rows keep that state before being rebuilt.
-			widget.EachKeyed(m.Items, func(it item) int { return it.ID }, func(row widget.EachItem[item]) ggui.Widget {
+			widget.EachKeyed(m.Items, func(it item) int { return it.ID }, func(_ int, row widget.EachItem[item]) ggui.Widget {
 				picked := ggui.State(false)
-				return ui.Checkbox(picked, row.Initial().Name)
+				return ui.Checkbox(picked, ggui.Peek(row.Value).Name)
 			}).ItemExtent(rowHeight).Retain(24),
 		).BindOffset(m.Scroll)),
 	).Space(1.5).Stretch()).Pad(24)

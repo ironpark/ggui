@@ -95,7 +95,7 @@ func TestPopupVirtualListMountsBoundedRows(t *testing.T) {
 
 	var built atomic.Int64
 	list := Scroll(
-		EachKeyed(src, func(n int) int { return n }, func(item EachItem[int]) ggui.Widget {
+		EachKeyed(src, func(n int) int { return n }, func(_ int, item EachItem[int]) ggui.Widget {
 			built.Add(1)
 			return Box().Size(160, 32)
 		}).ItemExtent(32),

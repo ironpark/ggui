@@ -326,8 +326,8 @@ func Reorderable[T any, K comparable](items ggui.Binding[[]T], key func(T) K, bu
 		shift: map[K]*ggui.Motion{}, painted: map[K]float64{},
 	}}
 	l.st.owner = l
-	l.list = EachKeyed(items, key, func(it EachItem[T]) ggui.Widget {
-		return &reorderRow[T, K]{list: l, key: key(it.Initial()), child: build(it)}
+	l.list = EachKeyed(items, key, func(k K, it EachItem[T]) ggui.Widget {
+		return &reorderRow[T, K]{list: l, key: k, child: build(it)}
 	}).Unlisted()
 	return l
 }

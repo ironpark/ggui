@@ -276,7 +276,7 @@ func TestSemanticsScrolledRowsStayWithTheirBounds(t *testing.T) {
 	for i := range rows {
 		rows[i] = "row " + strconv.Itoa(i)
 	}
-	list := widget.Each(ggui.State(rows), func(rowItem widget.EachItem[string]) ggui.Widget {
+	list := widget.Each(ggui.State(rows), func(_ int, rowItem widget.EachItem[string]) ggui.Widget {
 		s := rowItem.Value
 		return ui.Button(s.Get(), nil)
 	}).ItemExtent(20)

@@ -1033,7 +1033,7 @@ func TestEachPositionKeyIndexAndEmptyLifetime(t *testing.T) {
 	source := ggui.State([]item{{1, "a"}, {2, "b"}})
 	var rows []widget.EachItem[item]
 	created, cleaned, empty := 0, 0, 0
-	keyed := widget.EachKeyed(source, func(v item) int { return v.ID }, func(row widget.EachItem[item]) ggui.Widget {
+	keyed := widget.EachKeyed(source, func(v item) int { return v.ID }, func(_ int, row widget.EachItem[item]) ggui.Widget {
 		rows = append(rows, row)
 		created++
 		ggui.OnCleanup(func() { cleaned++ })
@@ -1059,7 +1059,7 @@ func TestEachPositionKeyIndexAndEmptyLifetime(t *testing.T) {
 	}
 	values := ggui.State([]string{"x", "x"})
 	var positional []widget.EachItem[string]
-	q := ggui.NewProbe(widget.Each(values, func(row widget.EachItem[string]) ggui.Widget {
+	q := ggui.NewProbe(widget.Each(values, func(_ int, row widget.EachItem[string]) ggui.Widget {
 		positional = append(positional, row)
 		return widget.TextOf(row.Value)
 	}), ggui.Sz(100, 50))
@@ -1132,7 +1132,7 @@ func TestEachEmptyBranchLaidOutAfterExitTransition(t *testing.T) {
 	items := ggui.State([]int{1})
 	cleaned := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.EachKeyed(items, func(n int) int { return n }, func(widget.EachItem[int]) ggui.Widget {
+		return widget.EachKeyed(items, func(n int) int { return n }, func(int, widget.EachItem[int]) ggui.Widget {
 			ggui.OnCleanup(func() { cleaned++ })
 			return widget.Box().Size(10, 10)
 		}).Transition(func(w ggui.Widget) *widget.TransitionWidget {

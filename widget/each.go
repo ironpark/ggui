@@ -13,6 +13,12 @@ import (
 	"github.com/ironpark/ggui/widget/internal/virtual"
 )
 
+// DefaultVirtualRetain is the default maximum number of offscreen rows kept
+// mounted by virtualized lists (VirtualList, and EachKeyed/Each with
+// ItemExtent or EstimatedExtent) before least-recently-seen offscreen rows
+// are evicted and disposed.
+const DefaultVirtualRetain = 32
+
 // EachWidget is a keyed, reactive list: it watches a Readable of items, keeps one
 // child per key across changes, and hands each child its item as a StateValue so
 // the child can react to updates on its own. Build one with EachKeyed.
@@ -25,10 +31,13 @@ type EachWidget[T any, K comparable] struct {
 	empty        ggui.Widget
 	emptyDispose ggui.Cleanup
 	key          func(int, T) K
-	build        func(EachItem[T]) ggui.Widget
-	retain       int               // offscreen rows kept mounted with ItemExtent; 0 keeps all
+	build        func(K, EachItem[T]) ggui.Widget
+	retain       int               // offscreen rows kept mounted when virtualized (LRU limit)
+	retainAll    bool              // when true, never evicts offscreen rows
 	itemEq       func(a, b T) bool // how a row's item is compared; see ItemEqual
+	origin       string            // where the list was constructed, in a ggui_debug build
 	frame        uint64
+	touch        uint64
 	scope        ggui.Scope // the rows and the empty branch are mounted in
 	items        []T
 	keys         []K
@@ -77,6 +86,7 @@ type eachEntry[T any] struct {
 	widget   ggui.Widget
 	dispose  func()
 	seen     uint64 // the last frame the entry was laid out
+	touch    uint64 // monotonic LRU sequence updated on each layout visit
 
 	// While leaving: the row's last index, and when it was removed.
 	index int
@@ -91,38 +101,53 @@ func (e *eachEntry[T]) transition() *TransitionWidget {
 
 // EachItem exposes a row's current value and position without rebuilding it.
 type EachItem[T any] struct {
-	Value   ggui.Readable[T]
-	Index   ggui.Readable[int]
-	initial T
+	Value ggui.Readable[T]
+	Index ggui.Readable[int]
 }
 
-// Initial returns the mount-time snapshot of the item the row was first built
-// for. It does not update when the list changes (and in positional Each, stays
-// the value from when that slot was first mounted): use it for immutable keys
-// such as an ID, and bind reactive UI fields to Value instead.
-func (i EachItem[T]) Initial() T { return i.initial }
-
 // EachKeyed reuses rows by a unique key and preserves their local state while
-// values and indices change. Factories run untracked once per row instance.
-// Rows lay out vertically unless Horizontal is set. ItemExtent virtualizes
-// fixed-size rows inside Scroll; Else mounts an empty-list branch.
+// values and indices change. The immutable row key is passed directly to build
+// alongside the reactive EachItem. Factories run untracked once per row
+// instance. Rows lay out vertically unless Horizontal is set. ItemExtent
+// virtualizes fixed-size rows inside Scroll; Else mounts an empty-list branch.
+//
+// Panics at construction time if items, key, or build is nil.
 //
 // When the list changes, each kept row's Value is told of its item only if
 // the item differs from the one it held, by T's Equal method or by ==. A T
 // with neither, such as a struct holding a slice, cannot be compared, so
 // every kept row is told and whatever reads its Value runs again, for any
 // change to the list; ItemEqual supplies the comparison.
-func EachKeyed[T any, K comparable](items ggui.Readable[[]T], key func(T) K, build func(EachItem[T]) ggui.Widget) *EachWidget[T, K] {
+func EachKeyed[T any, K comparable](items ggui.Readable[[]T], key func(T) K, build func(key K, item EachItem[T]) ggui.Widget) *EachWidget[T, K] {
+	property.Require(items, "EachKeyed")
+	if key == nil {
+		panic("widget: EachKeyed requires non-nil key")
+	}
+	if build == nil {
+		panic("widget: EachKeyed requires non-nil build")
+	}
 	return each(items, func(_ int, value T) K { return key(value) }, build)
 }
 
-// Each reuses rows by position. Duplicate values are allowed.
-func Each[T any](items ggui.Readable[[]T], build func(EachItem[T]) ggui.Widget) *EachWidget[T, int] {
+// Each reuses rows by position, passing the slot's index and reactive EachItem
+// to build. Duplicate values are allowed. Panics if items or build is nil.
+func Each[T any](items ggui.Readable[[]T], build func(index int, item EachItem[T]) ggui.Widget) *EachWidget[T, int] {
+	property.Require(items, "Each")
+	if build == nil {
+		panic("widget: Each requires non-nil build")
+	}
 	return each(items, func(index int, _ T) int { return index }, build)
 }
 
-func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, build func(EachItem[T]) ggui.Widget) *EachWidget[T, K] {
-	f := &EachWidget[T, K]{key: key, build: build, entries: map[K]*eachEntry[T]{}, itemEq: reactive.ComparableEqual[T]()}
+func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, build func(K, EachItem[T]) ggui.Widget) *EachWidget[T, K] {
+	f := &EachWidget[T, K]{
+		key:     key,
+		build:   build,
+		retain:  DefaultVirtualRetain,
+		entries: map[K]*eachEntry[T]{},
+		itemEq:  reactive.ComparableEqual[T](),
+		origin:  reactive.Origin(),
+	}
 	f.mount = ggui.Component(func() ggui.Widget {
 		f.mounted = true
 		f.scope = ggui.CurrentScope()
@@ -149,45 +174,64 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 // setItems takes the list the items now are: rows whose keys are gone are
 // removed, rows on their way out whose keys came back return, every row
 // is told its item and place, and the empty branch follows the list.
+// Duplicate keys are deterministically isolated (first occurrence wins) and
+// reported via ggui.ReportDiagnostic without panicking.
 func (f *EachWidget[T, K]) setItems(list []T) {
 	seen := make(map[K]bool, len(list))
-	keys := f.keysOf(list, seen)
+	items, keys := f.keysOf(list, seen)
 	f.removeGone(seen)
 	f.returnLeaving(seen)
 	for i, k := range keys {
 		if e := f.entries[k]; e != nil {
-			e.item.Set(list[i])
+			e.item.Set(items[i])
 			e.position.Set(i)
 		}
 	}
-	if len(list) != 0 && f.emptyDispose != nil {
+	if len(items) != 0 && f.emptyDispose != nil {
 		f.emptyDispose()
 		f.emptyDispose, f.empty = nil, nil
 	}
-	if len(list) == 0 && f.emptyBuild != nil && f.emptyDispose == nil {
+	if len(items) == 0 && f.emptyBuild != nil && f.emptyDispose == nil {
 		f.empty, f.emptyDispose = f.scope.Mount(f.emptyBuild)
 	}
-	f.items, f.keys, f.stale = list, keys, true
+	f.items, f.keys, f.stale = items, keys, true
 	f.itemsGen++
 	// A whole layout, not one the Scroll around holds: Invalidate
 	// would have that Scroll check its size by it.
 	ggui.Relayout(f.env)
 }
 
-// keysOf returns the key of each item of list, adding each to seen. It
-// validates before any row changes, so duplicate keys cannot partially
-// apply.
-func (f *EachWidget[T, K]) keysOf(list []T, seen map[K]bool) []K {
-	keys := make([]K, len(list))
+// keysOf returns the deduplicated items and keys of list, adding each unique
+// key to seen. If a key repeats, the first occurrence is kept at its index,
+// subsequent duplicates are skipped, and a structured "duplicate-key"
+// diagnostic is reported instead of panicking.
+func (f *EachWidget[T, K]) keysOf(list []T, seen map[K]bool) ([]T, []K) {
+	keys := make([]K, 0, len(list))
+	var uniqueItems []T
 	for i, value := range list {
 		k := f.key(i, value)
 		if seen[k] {
-			prev := slices.Index(keys[:i], k)
-			panic(fmt.Sprintf("ggui: EachKeyed saw duplicate key %v at index %d and %d", k, prev, i))
+			if uniqueItems == nil {
+				uniqueItems = make([]T, 0, len(list)-1)
+				uniqueItems = append(uniqueItems, list[:i]...)
+			}
+			ggui.ReportDiagnostic(ggui.Diagnostic{
+				Kind:    "duplicate-key",
+				Message: fmt.Sprintf("widget: duplicate key %v in list at index %d", k, i),
+				Origin:  f.origin,
+			})
+			continue
 		}
-		seen[k], keys[i] = true, k
+		seen[k] = true
+		keys = append(keys, k)
+		if uniqueItems != nil {
+			uniqueItems = append(uniqueItems, value)
+		}
 	}
-	return keys
+	if uniqueItems != nil {
+		return uniqueItems, keys
+	}
+	return list, keys
 }
 
 // removeGone removes the rows whose keys are not in seen. Where each
@@ -352,11 +396,28 @@ func (f *EachWidget[T, K]) ItemExtent(v float64) *EachWidget[T, K] {
 	return f
 }
 
-// Retain keeps at most n rows that are out of view mounted, with
-// ItemExtent inside a Scroll; the rest are disposed and rebuilt, with fresh
-// local state, when they scroll back in. Without it every row once built
-// stays. A row holding focus or a pointer capture is never evicted.
-func (f *EachWidget[T, K]) Retain(n int) *EachWidget[T, K] { f.checkConfig(); f.retain = n; return f }
+// Retain keeps at most n rows that are out of view mounted when virtualized
+// inside a Scroll (defaults to DefaultVirtualRetain); negative values clamp
+// to 0. Evicted rows are disposed and rebuilt, with fresh local state, when
+// they scroll back in. A row holding focus or a pointer capture is never
+// evicted. Use RetainAll to keep every built offscreen row mounted.
+func (f *EachWidget[T, K]) Retain(n int) *EachWidget[T, K] {
+	f.checkConfig()
+	if n < 0 {
+		n = 0
+	}
+	f.retain = n
+	f.retainAll = false
+	return f
+}
+
+// RetainAll disables LRU offscreen eviction for virtualized lists so every
+// built row stays mounted until its key is removed or the list is disposed.
+func (f *EachWidget[T, K]) RetainAll() *EachWidget[T, K] {
+	f.checkConfig()
+	f.retainAll = true
+	return f
+}
 
 // ItemEqual compares a row's item with the one it held when the list
 // changes, so that a row whose item is the same is not told of it, for an
@@ -387,7 +448,7 @@ func (f *EachWidget[T, K]) entry(i int) *eachEntry[T] {
 		e = &eachEntry[T]{item: ggui.State(f.items[i]), position: ggui.State(i)}
 		e.item.WithEqual(f.itemEq) // nil, as for State, tells the row of every write
 		e.widget, e.dispose = f.scope.MountAs(e, fmt.Sprint(k), func() ggui.Widget {
-			w := f.build(EachItem[T]{Value: e.item, Index: e.position, initial: f.items[i]})
+			w := f.build(k, EachItem[T]{Value: e.item, Index: e.position})
 			if f.transition == nil {
 				return w
 			}
@@ -462,7 +523,8 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 	var crossUsed float64
 	for j := range shown {
 		e := f.entry(f.first + j)
-		e.seen = f.frame
+		f.touch++
+		e.seen, e.touch = f.frame, f.touch
 		w := e.widget
 		f.visible[j] = w
 		f.rects[j].Size = w.Layout(f.constraints(f.extent, f.extent, crossMin, crossMax), env)
@@ -544,26 +606,31 @@ func (f *EachWidget[T, K]) placeLeaving(env ggui.Env) {
 	}
 }
 
-// evict disposes offscreen entries beyond Retain, oldest first.
+// evict disposes offscreen entries beyond Retain, least-recently-seen first.
 func (f *EachWidget[T, K]) evict() {
-	if f.retain <= 0 {
+	if f.retainAll || len(f.entries) <= f.retain {
 		return
 	}
-	var out []K
-	for k, e := range f.entries {
+	offscreen := 0
+	for _, e := range f.entries {
 		if e.seen != f.frame {
+			offscreen++
+		}
+	}
+	if offscreen <= f.retain {
+		return
+	}
+	// A row holding the focus or a capture stays, off screen or not.
+	out := make([]K, 0, offscreen)
+	for k, e := range f.entries {
+		if e.seen != f.frame && !ggui.GroupBusy(e) {
 			out = append(out, k)
 		}
 	}
 	if len(out) <= f.retain {
 		return
 	}
-	// A row holding the focus or a capture stays, off screen or not.
-	out = slices.DeleteFunc(out, func(k K) bool { return ggui.GroupBusy(f.entries[k]) })
-	if len(out) <= f.retain {
-		return
-	}
-	slices.SortFunc(out, func(a, b K) int { return cmp.Compare(f.entries[a].seen, f.entries[b].seen) })
+	slices.SortFunc(out, func(a, b K) int { return cmp.Compare(f.entries[a].touch, f.entries[b].touch) })
 	for _, k := range out[:len(out)-f.retain] {
 		f.entries[k].dispose()
 		delete(f.entries, k)
@@ -721,7 +788,8 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 	i, resized := f.first, false
 	for ; i < n && (!windowed || at < lo+vp.Extent+reach); i++ {
 		e := f.entry(i)
-		e.seen = f.frame
+		f.touch++
+		e.seen, e.touch = f.frame, f.touch
 		s := e.widget.Layout(f.constraints(0, ggui.Unbounded, crossMin, crossMax), env)
 		resized = est.MeasureAt(i, f.keys[i], f.main(s)) || resized
 		f.visible = append(f.visible, e.widget)
