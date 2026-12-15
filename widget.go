@@ -41,8 +41,10 @@ type ComponentWidget struct {
 	// inherited Env change, or when something inside calls Invalidate.
 	// Without it every StateValue write re-measured the whole tree, since the
 	// runtime lays out from the root whenever anything was written.
-	cw    CachedWidget
-	mount func() // runs setup at the first Layout; nil once mounted
+	cw            CachedWidget
+	mount         func()                // runs setup at mount; nil while mounted, restored on scope cleanup
+	capturedOwner *reactive.Computation // owner active at construction, if any
+	ephemeral     bool                  // mounted via a disposed ephemeral runtime during bare Layout
 
 	liveEnv    Env
 	hasLiveEnv bool
@@ -59,34 +61,46 @@ type ComponentWidget struct {
 // Component runs setup once when mounted. Reads in setup are untracked;
 // use bindings, View, Reactive or control-flow blocks for later changes.
 func Component(setup func() Widget) *ComponentWidget {
-	c := &ComponentWidget{}
-	owner := reactive.CurrentOwner()
-	c.mount = func() {
-		if owner != nil && owner.Disposed() {
+	c := &ComponentWidget{capturedOwner: reactive.CurrentOwner()}
+	var mount func()
+	mount = func() {
+		owner, blocked := c.resolveOwner()
+		if blocked {
 			return
 		}
 		if owner == nil {
-			owner = reactive.CurrentOwner()
-		}
-		if owner == nil {
-			// Bare .Layout() without a Probe/Window/Root: mount in an isolated ephemeral Runtime.
+			// Bare mount outside any Probe/Window/Root: run setup under an
+			// ephemeral Runtime and dispose it immediately so nothing leaks in
+			// liveTracker, while keeping the built child for bare inspection.
 			rt := reactive.NewRuntime()
-			rt.RootWith(c, func() {
-				owner = reactive.CurrentOwner()
-				c.child, _ = Scope{owner}.MountAs(c, "", func() Widget {
-					c.cw.scopeOwner = reactive.CurrentOwner()
-					return setup()
-				})
+			var built Widget
+			dispose := rt.RootWith(c, func() {
+				rootOwner := reactive.CurrentOwner()
+				built, _ = Scope{rootOwner}.MountAs(c, "", setup)
 			})
-			c.cw.child = c.child
+			dispose()
+			c.child = built
+			c.cw.child = built
+			c.cw.scopeOwner = nil
+			c.ephemeral = true
+			c.mount = mount
 			return
 		}
+		c.ephemeral = false
 		c.child, _ = Scope{owner}.MountAs(c, "", func() Widget {
 			c.cw.scopeOwner = reactive.CurrentOwner()
+			OnCleanup(func() {
+				c.child = nil
+				c.cw.child = nil
+				c.cw.valid = false
+				c.cw.scopeOwner = nil
+				c.mount = mount
+			})
 			return setup()
 		})
 		c.cw.child = c.child
 	}
+	c.mount = mount
 	return c
 }
 
@@ -94,24 +108,39 @@ func Component(setup func() Widget) *ComponentWidget {
 // change, this subtree rebuilds and the parent does not. Use it to keep a
 // parent's Builder static so the components it holds survive.
 func Reactive[W Widget](build func() W) *ComponentWidget {
-	c := &ComponentWidget{origin: reactive.Origin(), made: callerStack()}
-	owner := reactive.CurrentOwner()
+	c := &ComponentWidget{
+		origin:        reactive.Origin(),
+		made:          callerStack(),
+		capturedOwner: reactive.CurrentOwner(),
+	}
 	b := newBoundary()
-	c.mount = func() {
-		if owner != nil && owner.Disposed() {
+	var mount func()
+	mount = func() {
+		owner, blocked := c.resolveOwner()
+		if blocked {
 			return
-		}
-		if owner == nil {
-			owner = reactive.CurrentOwner()
 		}
 		if owner == nil {
 			c.builds++
 			c.child = normalizeChild(b.build(func() Widget { return build() }), c.origin)
 			c.cw.child = c.child
+			c.ephemeral = true
+			c.mount = mount
 			return
 		}
+		c.ephemeral = false
 		c.cw.scopeOwner = owner
 		reactive.WithOwner(owner, func() {
+			if b != nil && b.disposed {
+				b = newBoundary()
+			}
+			OnCleanup(func() {
+				c.child = nil
+				c.cw.child = nil
+				c.cw.valid = false
+				c.cw.scopeOwner = nil
+				c.mount = mount
+			})
 			mounted := false
 			reactive.Observe(func() {
 				c.builds++
@@ -125,6 +154,7 @@ func Reactive[W Widget](build func() W) *ComponentWidget {
 			})
 		})
 	}
+	c.mount = mount
 	return c
 }
 
@@ -408,11 +438,36 @@ func (w *IfWidget) Layout(c Constraints, env Env) Size {
 	return size
 }
 
-// Paint implements Widget. The component paints directly, so the inspector
-// lists the branch under the If rather than under an extra Component.
-func (w *IfWidget) Paint(dst *Canvas, r Rect) { w.comp.Paint(dst, r) }
+// Paint implements Widget.
+func (w *IfWidget) Paint(dst *Canvas, r Rect) { dst.Paint(w.comp, r) }
 
-// ensureMounted runs c's deferred setup at most once.
+// needsEphemeralOwner reports whether mounting c right now has neither a live
+// construction-time owner nor a live current owner.
+func (c *ComponentWidget) needsEphemeralOwner() bool {
+	if c.capturedOwner != nil && !c.capturedOwner.Disposed() {
+		return false
+	}
+	cur := reactive.CurrentOwner()
+	return cur == nil || cur.Disposed()
+}
+
+// resolveOwner picks the live reactive owner to mount c under. If c was built
+// under an owner that has since been disposed and no new live owner is active,
+// blocked is true so mounting is skipped.
+func (c *ComponentWidget) resolveOwner() (owner *reactive.Computation, blocked bool) {
+	if c.capturedOwner != nil && !c.capturedOwner.Disposed() {
+		return c.capturedOwner, false
+	}
+	if cur := reactive.CurrentOwner(); cur != nil && !cur.Disposed() {
+		return cur, false
+	}
+	if c.capturedOwner != nil && c.capturedOwner.Disposed() {
+		return nil, true
+	}
+	return nil, false
+}
+
+// ensureMounted runs c's deferred setup at most once per mount lifecycle.
 func (c *ComponentWidget) ensureMounted() {
 	if c != nil && c.mount != nil {
 		m := c.mount
@@ -421,14 +476,41 @@ func (c *ComponentWidget) ensureMounted() {
 	}
 }
 
+// ensureMountedIn mounts c with env installed as CurrentEnv.
+func (c *ComponentWidget) ensureMountedIn(env Env) {
+	if c == nil || c.mount == nil {
+		return
+	}
+	defer enterEnv(env).leave()
+	c.ensureMounted()
+}
+
 // ProxyChild implements ProxyWidget so RoleOf transparently sees through
 // Component, Reactive, View, and Remount boundaries.
 func (c *ComponentWidget) ProxyChild() Widget {
 	if c == nil {
 		return nil
 	}
+	if c.mount != nil && c.needsEphemeralOwner() {
+		return c.child
+	}
 	c.ensureMounted()
 	return c.child
+}
+
+// ProxyChildIn implements EnvProxyWidget so RoleOfIn mounts c under the
+// resolved env rather than an ancestor CurrentEnv.
+func (c *ComponentWidget) ProxyChildIn(env Env) (Widget, Env) {
+	if c == nil {
+		return nil, env
+	}
+	c.liveEnv = env
+	c.hasLiveEnv = true
+	if c.mount != nil && (!c.ephemeral || !c.needsEphemeralOwner()) {
+		c.ephemeral = false
+		c.ensureMountedIn(env)
+	}
+	return c.child, env
 }
 
 // liveEnvOf returns the most recent Env passed to c.Layout, if any.
@@ -444,7 +526,34 @@ func (c *ComponentWidget) Layout(cs Constraints, env Env) Size {
 	c.cw.outer, _ = env.Get(cacheOwner)
 	c.liveEnv = env
 	c.hasLiveEnv = true
-	c.ensureMounted()
+	if c.mount != nil {
+		if c.ephemeral && c.needsEphemeralOwner() {
+			// Already ran a bare ephemeral mount and still have no real owner;
+			// reuse the built child without allocating another ephemeral Runtime.
+		} else if c.needsEphemeralOwner() {
+			rt := reactive.NewRuntime()
+			var size Size
+			var built Widget
+			dispose := rt.RootWith(c, func() {
+				c.ensureMountedIn(env)
+				built = c.child
+				if c.child == nil {
+					size = cs.Constrain(Size{})
+					return
+				}
+				size = c.cw.Layout(cs, env)
+			})
+			dispose()
+			c.child = built
+			c.cw.child = built
+			c.cw.scopeOwner = nil
+			c.ephemeral = true
+			return size
+		} else {
+			c.ephemeral = false
+			c.ensureMountedIn(env)
+		}
+	}
 	if c.child == nil {
 		return cs.Constrain(Size{})
 	}

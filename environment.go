@@ -299,6 +299,18 @@ func (e *EnvWidget) ProxyChild() Widget {
 	return e.child
 }
 
+// ProxyChildIn implements EnvProxyWidget so RoleOfIn applies this widget's
+// environment transform before descending into its child.
+func (e *EnvWidget) ProxyChildIn(env Env) (Widget, Env) {
+	if e == nil {
+		return nil, env
+	}
+	if e.with != nil {
+		env = e.with(env)
+	}
+	return e.child, env
+}
+
 // Paint implements Widget.
 func (e *EnvWidget) Paint(dst *Canvas, r Rect) {
 	if e.laid {

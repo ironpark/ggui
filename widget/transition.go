@@ -586,7 +586,7 @@ func (s *SwitcherWidget[K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 // Paint implements Widget.
-func (s *SwitcherWidget[K]) Paint(dst *ggui.Canvas, r ggui.Rect) { s.comp.Paint(dst, r) }
+func (s *SwitcherWidget[K]) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(s.comp, r) }
 
 // Baseline implements Baseliner: the current subtree's.
 func (s *SwitcherWidget[K]) Baseline() (float64, bool) { return s.comp.Baseline() }
@@ -768,8 +768,15 @@ func (a *AnimatedBoxWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return a.size
 }
 
+func (a *AnimatedBoxWidget) renderedRect(r ggui.Rect) ggui.Rect {
+	if a == nil {
+		return r
+	}
+	return a.box.renderedRect(r)
+}
+
 // Paint implements Widget.
-func (a *AnimatedBoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { a.box.Paint(dst, r) }
+func (a *AnimatedBoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(a.box, r) }
 
 // Baseline implements Baseliner: the child's, below the top padding.
 func (a *AnimatedBoxWidget) Baseline() (float64, bool) { return a.box.Baseline() }

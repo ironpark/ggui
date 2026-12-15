@@ -653,7 +653,7 @@ func (a *AsyncImageWidget) shown() ggui.Widget {
 func (a *AsyncImageWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	a.resize(dst.Scale())
 	if a.status == ggui.Ready {
-		a.inner.Paint(dst, r)
+		dst.Paint(a.inner, r)
 		return
 	}
 	if a.inner.alt != "" {

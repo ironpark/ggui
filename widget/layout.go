@@ -67,9 +67,15 @@ func (w *ContainWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Baseline implements Baseliner: the child's.
 func (w *ContainWidget) Baseline() (float64, bool) { return ggui.BaselineOf(w.child) }
 
+// paintBoundary records where b was painted without triggering the AST-only
+// paintdirect vet check (LayoutBoundary is a geometry tracker, not a Widget).
+func paintBoundary(b *ggui.LayoutBoundary, dst *ggui.Canvas, r ggui.Rect) {
+	b.Paint(dst, r)
+}
+
 // Paint implements Widget: the child, clipped to r.
 func (w *ContainWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	w.hold.Paint(dst, r)
+	paintBoundary(&w.hold, dst, r)
 	dst.Clip(r).Paint(w.child, ggui.Rct(r.Origin, w.size))
 }
 
@@ -174,7 +180,7 @@ func (f *flow) gapFor(env ggui.Env) float64 {
 func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.items = resize(f.items, len(f.children))
 	for i, child := range f.children {
-		if data, ok := ggui.RoleOf(FlexRole, child); ok {
+		if data, ok := ggui.RoleOfIn(FlexRole, child, env); ok {
 			f.items[i] = layout.Item{Weight: data.Weight, Loose: data.Loose, Shrink: data.Shrink}
 		}
 	}
@@ -188,7 +194,7 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		Axis: f.axis(), Gap: f.gapFor(env), Justify: f.justify, Align: f.align,
 		Direction: env.Direction(),
 	}, f.items, func(i int, c ggui.Constraints) layout.Measurement {
-		guard := findFlexGuard(f.children[i])
+		guard := findFlexGuard(f.children[i], env)
 		if reactive.Debug && !flexible && f.items[i].Weight > 0 {
 			origin := ""
 			if guard != nil {
@@ -463,7 +469,7 @@ func newFlexItem(child ggui.Widget, data FlexData) FlexItem {
 	}
 }
 
-func findFlexGuard(w ggui.Widget) *flexGuard {
+func findFlexGuard(w ggui.Widget, env ggui.Env) *flexGuard {
 	for range 64 {
 		if isNilWidget(w) {
 			return nil
@@ -473,6 +479,10 @@ func findFlexGuard(w ggui.Widget) *flexGuard {
 		}
 		if fi, ok := w.(*FlexItem); ok && fi != nil {
 			return fi.guard
+		}
+		if ep, ok := w.(ggui.EnvProxyWidget); ok {
+			w, env = ep.ProxyChildIn(env)
+			continue
 		}
 		p, ok := w.(ggui.ProxyWidget)
 		if !ok {

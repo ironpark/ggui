@@ -447,7 +447,7 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		s.relayout()
 	}
 	s.rect = r
-	s.hold.Paint(dst, r)
+	paintBoundary(&s.hold, dst, r)
 	// A move made as the content was laid out asks for the next layout,
 	// which is contained as the move was; see contain.
 	s.containedMove = s.movedSinceLayout

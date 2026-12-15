@@ -39,6 +39,9 @@ func (a *AutoFocusWidget) Child() ggui.Widget {
 	return a.child
 }
 
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through AutoFocus.
+func (a *AutoFocusWidget) ProxyChild() ggui.Widget { return a.Child() }
+
 // Key assigns a stable identity so a rebuilt AutoFocus that also moves does
 // not request focus a second time.
 func (a *AutoFocusWidget) Key(k any) *AutoFocusWidget {
@@ -148,6 +151,9 @@ func (s *ShortcutWidget) Child() ggui.Widget {
 	return s.child
 }
 
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Shortcut.
+func (s *ShortcutWidget) ProxyChild() ggui.Widget { return s.Child() }
+
 // Add appends another chord binding to this wrapper.
 func (s *ShortcutWidget) Add(chord ggui.Chord, fn func()) *ShortcutWidget {
 	s.extra = append(s.extra, shortcutEntry{chord: chord, fn: fn})
@@ -199,6 +205,9 @@ func (f *FadeEdgesWidget) Child() ggui.Widget {
 	}
 	return f.child
 }
+
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through FadeEdges.
+func (f *FadeEdgesWidget) ProxyChild() ggui.Widget { return f.Child() }
 
 // Sides updates the fade widths using the CSS shorthand ggui.Insets accepts.
 func (f *FadeEdgesWidget) Sides(sides ...float64) *FadeEdgesWidget {
@@ -263,6 +272,9 @@ func (s *SemanticsWidget) Child() ggui.Widget {
 	}
 	return s.child
 }
+
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Semantics.
+func (s *SemanticsWidget) ProxyChild() ggui.Widget { return s.Child() }
 
 // Role sets the node's accessibility role.
 func (s *SemanticsWidget) Role(role ggui.Role) *SemanticsWidget {

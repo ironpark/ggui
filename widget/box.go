@@ -543,12 +543,41 @@ func (b *BoxWidget) Baseline() (float64, bool) {
 	return baselineAt(b.child, b.padding.Top+b.borderInset())
 }
 
+// renderedRecter is implemented by widgets whose painted bounds can be smaller
+// than the layout slot they returned (such as BoxWidget under the two-layer
+// cap invariant). Input wrappers like Pointer/Tap/Focus use it so hit regions
+// match rendered bounds rather than extending into empty slot space.
+type renderedRecter interface {
+	renderedRect(slot ggui.Rect) ggui.Rect
+}
+
+func hitRectOf(w ggui.Widget, slot ggui.Rect) ggui.Rect {
+	for range 64 {
+		if isNilWidget(w) {
+			return slot
+		}
+		if rr, ok := w.(renderedRecter); ok {
+			return rr.renderedRect(slot)
+		}
+		p, ok := w.(ggui.ProxyWidget)
+		if !ok {
+			return slot
+		}
+		w = p.ProxyChild()
+	}
+	return slot
+}
+
+func (b *BoxWidget) renderedRect(r ggui.Rect) ggui.Rect {
+	if b != nil && b.laidOut && b.hasExplicitCap() {
+		return ggui.Rct(r.Origin, ggui.Sz(min(r.Size.W, b.renderSize.W), min(r.Size.H, b.renderSize.H)))
+	}
+	return r
+}
+
 // Paint implements Widget.
 func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	boxRect := r
-	if b.laidOut && b.hasExplicitCap() {
-		boxRect = ggui.Rct(r.Origin, ggui.Sz(min(r.Size.W, b.renderSize.W), min(r.Size.H, b.renderSize.H)))
-	}
+	boxRect := b.renderedRect(r)
 	fillCol := b.fill.shown
 	borderW := b.borderWidth
 	borderCol := b.borderColor.shown

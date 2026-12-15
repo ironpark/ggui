@@ -41,6 +41,14 @@ func (b *BlurWidget) BindSigma(r ggui.Readable[float64]) *BlurWidget {
 	return b
 }
 
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Blur.
+func (b *BlurWidget) ProxyChild() ggui.Widget {
+	if b == nil {
+		return nil
+	}
+	return b.child
+}
+
 // Baseline implements Baseliner: the child's.
 func (b *BlurWidget) Baseline() (float64, bool) { return ggui.BaselineOf(b.child) }
 
@@ -94,6 +102,14 @@ func (b *BackdropBlurWidget) BindSigma(r ggui.Readable[float64]) *BackdropBlurWi
 func (b *BackdropBlurWidget) Radius(r float64) *BackdropBlurWidget {
 	b.radius = r
 	return b
+}
+
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through BackdropBlur.
+func (b *BackdropBlurWidget) ProxyChild() ggui.Widget {
+	if b == nil {
+		return nil
+	}
+	return b.child
 }
 
 // Baseline implements Baseliner: the child's.
@@ -310,6 +326,14 @@ func (t *TransformWidget) Matrix(m ggui.Affine) *TransformWidget {
 	defer property.Watch(&t.props, &t.matrix)()
 	t.matrix = m
 	return t
+}
+
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Transform.
+func (t *TransformWidget) ProxyChild() ggui.Widget {
+	if t == nil {
+		return nil
+	}
+	return t.child
 }
 
 // Baseline implements Baseliner: the child's, where layout put it. A

@@ -227,9 +227,10 @@ func (p *PointerWidget) Baseline() (float64, bool) { return ggui.BaselineOf(p.ch
 
 // Paint implements Widget.
 func (p *PointerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.HitPointer(r, p)
+	hit := hitRectOf(p.child, r)
+	dst.HitPointer(hit, p)
 	if p.shaped {
-		dst.HitCursor(r, p.cursor)
+		dst.HitCursor(hit, p.cursor)
 	}
 	dst.Paint(p.child, r)
 }
@@ -281,6 +282,14 @@ func (f *FocusWidget) HandleKey(ev ggui.KeyEvent) {
 	}
 }
 
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Focus.
+func (f *FocusWidget) ProxyChild() ggui.Widget {
+	if f == nil {
+		return nil
+	}
+	return f.child
+}
+
 // Layout implements Widget.
 func (f *FocusWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return f.child.Layout(c, env)
@@ -291,6 +300,6 @@ func (f *FocusWidget) Baseline() (float64, bool) { return ggui.BaselineOf(f.chil
 
 // Paint implements Widget.
 func (f *FocusWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.HitKey(r, f)
+	dst.HitKey(hitRectOf(f.child, r), f)
 	dst.Paint(f.child, r)
 }

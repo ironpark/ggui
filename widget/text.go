@@ -587,7 +587,7 @@ func (t *TextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// already painted as its own label is that control's name, not an
 	// element of its own, so it stays quiet there.
 	if t.rich != nil {
-		t.rich.w.Paint(dst, r)
+		dst.Paint(&t.rich.w, r)
 		return
 	}
 	t.paintLines(dst, r, true, func(op *text.DrawOptions, x, y float64) {
@@ -762,6 +762,23 @@ func (s *StyledWidget) Tracking(em float64) *StyledWidget {
 	defer property.Watch(&s.props, &s.style)()
 	s.style.Tracking = em
 	return s
+}
+
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Styled.
+func (s *StyledWidget) ProxyChild() ggui.Widget {
+	if s == nil {
+		return nil
+	}
+	return s.child
+}
+
+// ProxyChildIn implements ggui.EnvProxyWidget so ggui.RoleOfIn applies the
+// styled text environment before descending into s.child.
+func (s *StyledWidget) ProxyChildIn(env ggui.Env) (ggui.Widget, ggui.Env) {
+	if s == nil {
+		return nil, env
+	}
+	return s.child, env.WithText(s.style)
 }
 
 // Layout implements Widget.

@@ -19,7 +19,8 @@ import (
 // intentionally absent from VirtualListWidget so invalid combinations are
 // compile-time errors.
 type VirtualListWidget[T any, K comparable] struct {
-	list *EachWidget[T, K]
+	list            *EachWidget[T, K]
+	warnedUnbounded bool
 }
 
 // VirtualList constructs a virtualized, keyed list. It panics immediately if
@@ -171,10 +172,26 @@ func (v *VirtualListWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.
 	if !v.list.virtual() {
 		panic("widget: VirtualList requires ItemExtent or EstimatedExtent before mount")
 	}
-	return v.list.Layout(c, env)
+	size := v.list.Layout(c, env)
+	if len(v.list.items) > 0 && !v.warnedUnbounded {
+		vp, hasViewport := viewportAlong(env, v.list.horizontal)
+		if !hasViewport || math.IsInf(vp.Extent, 1) || math.IsNaN(vp.Extent) {
+			v.warnedUnbounded = true
+			axis := "vertical"
+			if v.list.horizontal {
+				axis = "horizontal"
+			}
+			ggui.ReportDiagnostic(ggui.Diagnostic{
+				Kind:    "virtual-list-unbounded",
+				Message: fmt.Sprintf("widget: %s VirtualList laid out outside a bounded same-axis Scroll; all %d rows will be mounted", axis, len(v.list.items)),
+				Origin:  v.list.origin,
+			})
+		}
+	}
+	return size
 }
 
 // Paint implements ggui.Widget.
 func (v *VirtualListWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	v.list.Paint(dst, r)
+	dst.Paint(v.list, r)
 }

@@ -1,6 +1,10 @@
 package ggui
 
-import "reflect"
+import (
+	"reflect"
+
+	"github.com/ironpark/ggui/internal/reactive"
+)
 
 // RoleTag uniquely identifies a typed parent-child role contract (such as flex
 // weight/shrink data for Row/Column). Construct one at package scope with
@@ -20,6 +24,14 @@ func NewRole[D any]() RoleTag[D] {
 // typed role metadata attached to the wrapped child.
 type ProxyWidget interface {
 	ProxyChild() Widget
+}
+
+// EnvProxyWidget is implemented by transparent wrapper widgets that modify
+// the inherited Env (such as EnvWidget) or lazily mount a subtree under the
+// inherited Env (such as ComponentWidget). RoleOfIn calls ProxyChildIn so
+// early role inspection threads the resolved Env down to mounted components.
+type EnvProxyWidget interface {
+	ProxyChildIn(env Env) (Widget, Env)
 }
 
 // RoleWidget is an immutable wrapper attaching typed role metadata to a child
@@ -74,6 +86,14 @@ const maxRoleProxyDepth = 64
 // ComponentWidget, StableWidget, CachedWidget, EnvWidget, and any ProxyWidget
 // until it finds a matching RoleTag[D] or reaches a non-proxy leaf.
 func RoleOf[D any](tag RoleTag[D], w Widget) (D, bool) {
+	return RoleOfIn(tag, w, CurrentEnv())
+}
+
+// RoleOfIn inspects w under env and transparently unwraps through RoleWidget,
+// EnvProxyWidget, and ProxyWidget until it finds a matching RoleTag[D] or
+// reaches a non-proxy leaf. Env-transforming proxies update env before
+// descending, and lazily mounted components mount under that resolved env.
+func RoleOfIn[D any](tag RoleTag[D], w Widget, env Env) (D, bool) {
 	var zero D
 	if tag.id == nil {
 		return zero, false
@@ -88,11 +108,24 @@ func RoleOf[D any](tag RoleTag[D], w Widget) (D, bool) {
 		if rw, ok := w.(*RoleWidget[D]); ok && rw != nil && rw.tag == tag {
 			return rw.data, true
 		}
-		p, ok := w.(ProxyWidget)
-		if !ok {
+		var next Widget
+		if ep, ok := w.(EnvProxyWidget); ok {
+			if cw, isComp := w.(*ComponentWidget); isComp && cw != nil && cw.mount != nil && cw.needsEphemeralOwner() {
+				var out D
+				var found bool
+				rt := reactive.NewRuntime()
+				dispose := rt.Root(func() {
+					out, found = RoleOfIn(tag, w, env)
+				})
+				dispose()
+				return out, found
+			}
+			next, env = ep.ProxyChildIn(env)
+		} else if p, ok := w.(ProxyWidget); ok {
+			next = p.ProxyChild()
+		} else {
 			return zero, false
 		}
-		next := p.ProxyChild()
 		if isNilWidget(next) {
 			return zero, false
 		}

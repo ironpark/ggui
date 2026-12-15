@@ -649,9 +649,66 @@ func (l *ReorderableWidget[T, K]) commit(from, to int) {
 	if from == to || from+1 == to {
 		return
 	}
-	l.items.Set(MoveItem(ggui.Peek(l.items), from, to))
+	raw := ggui.Peek(l.items)
+	keys := l.list.keys
+	if len(raw) == len(keys) {
+		l.items.Set(MoveItem(raw, from, to))
+		if l.onReorder != nil {
+			l.onReorder(from, to)
+		}
+		return
+	}
+	// EachKeyed deduplicates repeated keys (first occurrence wins). Map the
+	// visible row indices back to the raw slice by key and move every raw
+	// entry sharing fromKey as a group so the visible order updates as dragged
+	// without shifting unrelated elements or dropping duplicate entries.
+	if from < 0 || from >= len(keys) || to < 0 || to > len(keys) {
+		return
+	}
+	fromKey := keys[from]
+	hasToKey := to < len(keys)
+	var toKey K
+	if hasToKey {
+		toKey = keys[to]
+	}
+	rawFrom := -1
+	rawTo := len(raw)
+	seen := make(map[K]bool, len(keys))
+	for i, item := range raw {
+		k := l.list.key(i, item)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		if k == fromKey {
+			rawFrom = i
+		}
+		if hasToKey && k == toKey {
+			rawTo = i
+		}
+	}
+	if rawFrom < 0 {
+		return
+	}
+	var moved, rest []T
+	insertAt := 0
+	for i, item := range raw {
+		if l.list.key(i, item) == fromKey {
+			moved = append(moved, item)
+			continue
+		}
+		if i < rawTo {
+			insertAt++
+		}
+		rest = append(rest, item)
+	}
+	out := make([]T, 0, len(raw))
+	out = append(out, rest[:insertAt]...)
+	out = append(out, moved...)
+	out = append(out, rest[insertAt:]...)
+	l.items.Set(out)
 	if l.onReorder != nil {
-		l.onReorder(from, to)
+		l.onReorder(rawFrom, rawTo)
 	}
 }
 
