@@ -3,7 +3,53 @@ package reactive
 import (
 	"slices"
 	"strconv"
+	"sync"
 )
+
+var liveTracker struct {
+	mu     sync.Mutex
+	counts map[*Runtime]int
+}
+
+func trackLive(rt *Runtime) {
+	if rt == nil {
+		return
+	}
+	liveTracker.mu.Lock()
+	if liveTracker.counts == nil {
+		liveTracker.counts = make(map[*Runtime]int)
+	}
+	liveTracker.counts[rt]++
+	liveTracker.mu.Unlock()
+}
+
+func untrackLive(rt *Runtime) {
+	if rt == nil {
+		return
+	}
+	liveTracker.mu.Lock()
+	if liveTracker.counts != nil {
+		n := liveTracker.counts[rt] - 1
+		if n <= 0 {
+			delete(liveTracker.counts, rt)
+		} else {
+			liveTracker.counts[rt] = n
+		}
+	}
+	liveTracker.mu.Unlock()
+}
+
+// Live returns the number of live (non-disposed) computations and roots
+// currently owned by rt. A nil runtime returns 0.
+func (rt *Runtime) Live() int {
+	if rt == nil {
+		return 0
+	}
+	liveTracker.mu.Lock()
+	n := liveTracker.counts[rt]
+	liveTracker.mu.Unlock()
+	return n
+}
 
 // An Computation is clean, or it may be stale. A StateValue write marks its direct
 // subscribers dirty and everything downstream of a memo check: check means
@@ -48,8 +94,9 @@ type Computation struct {
 
 	// registered is whether the runtime counts the computation; sources
 	// are the signals it read when it last ran.
-	registered bool
-	sources    []source
+	registered  bool
+	liveTracked bool
+	sources     []source
 
 	// order is the computation's place in its runtime's creation order,
 	// which is the order a flush runs them in: an owner before what it
@@ -209,6 +256,10 @@ func (e *Computation) dispose() {
 		return
 	}
 	e.disposed = true
+	if e.liveTracked {
+		e.liveTracked = false
+		untrackLive(e.rt)
+	}
 	e.detach()
 	if e.rt != nil {
 		defer e.rt.effects.remove(e)
@@ -283,6 +334,8 @@ func newComputation(fn func(), user bool) *Computation {
 	e.attach(owner)
 	e.place(owner, "")
 	e.rt.effects.add(e)
+	e.liveTracked = true
+	trackLive(e.rt)
 	return e
 }
 
@@ -383,6 +436,10 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 	}
 	if rt != nil {
 		r.rt = rt
+	}
+	if !r.disposed && r.rt != nil {
+		r.liveTracked = true
+		trackLive(r.rt)
 	}
 	fn()
 	ok = true

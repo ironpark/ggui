@@ -1246,3 +1246,265 @@ func f(x any) any { return Box(Expanded(x)) }
 		t.Fatalf("expected 0 misplacedrole diagnostics for non-ggui package, got %+v", diags)
 	}
 }
+
+func TestDiscardedFluentPositive(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{
+			name: "ui entry constructors and fluent chains",
+			src: `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+)
+type Row struct{ Name string }
+func f(w ggui.Widget, fn func()) {
+	ui.Tab("General", w).Disabled(true)
+	ui.CommandItem("Open", fn).Shortcut("cmd+o")
+	ui.SidebarItem("home", "Home").Open(true)
+	ui.AccordionItem("a", "Section", w).Disabled(true)
+	ui.Col[Row]("Name", nil).Right()
+	ui.Column[Row]("Name", nil).Sortable(nil)
+	ui.Toast("Saved", "Changes applied").Success()
+	ui.Toast("Saved", "Forgotten show")
+	ui.MenuEntryItem("Copy", fn).Disabled(true)
+	ui.SubmenuEntry("More").Icon(w)
+}
+`,
+			want: 10,
+		},
+		{
+			name: "ui entry value variables and params",
+			src: `package p
+import "github.com/ironpark/ggui/ui"
+type Row struct{}
+func f(
+	te ui.TabEntry,
+	tp ui.TabPage,
+	me ui.MenuEntry,
+	ce ui.CommandEntry,
+	se ui.SidebarEntry,
+	ae ui.AccordionEntry,
+	cole ui.ColumnEntry[Row],
+	tc ui.TableColumn[Row],
+	toe ui.ToastEntry,
+	tm ui.ToastMessage,
+) {
+	te.Disabled(true)
+	tp.Badge("3")
+	me.Disabled(true)
+	ce.Group("File")
+	se.Collapsible()
+	ae.Disabled(true)
+	cole.Right()
+	tc.Center()
+	toe.Success()
+	tm.Error()
+}
+`,
+			want: 10,
+		},
+		{
+			name: "theme Tokens and Theme Derive",
+			src: `package p
+import (
+	"image/color"
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui/theme"
+)
+func f(tk theme.Tokens, th *theme.Theme, env ggui.Env, k ggui.EnvKey[int], c color.Color) {
+	tk.WithPrimary(c)
+	theme.Default().Derive(func(t *theme.Tokens) {
+		t.Bg = c
+	})
+	theme.Dark().Derive(func(t *theme.Tokens) {})
+	th.Derive(func(t *theme.Tokens) {})
+	th.Set(k, 1)
+	th.SetColor(theme.Primary, c)
+	th.Apply(env)
+	theme.Default().Tokens().WithRadius(8)
+	theme.Preset{}.Light().Derive(func(t *theme.Tokens) {})
+}
+`,
+			want: 9,
+		},
+		{
+			name: "i18n Message Context",
+			src: `package p
+import "github.com/ironpark/ggui/i18n"
+func f(m i18n.Message, n int) {
+	m.Context("verb")
+	i18n.T("Open").Context("verb")
+	i18n.N(n, "%d item", "%d items").Context("list")
+	msg := i18n.T("Save")
+	msg.Context("button")
+}
+`,
+			want: 4,
+		},
+		{
+			name: "ggui Env and Constraints and layout Constraints",
+			src: `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/layout"
+)
+func f(env ggui.Env, gc ggui.Constraints, lc layout.Constraints, r ggui.Read, k ggui.EnvKey[int], ts ggui.TextStyle, sz ggui.Size) {
+	env.With(k, 42)
+	env.WithText(ts)
+	env.WithTextReplaced(ts)
+	ggui.UseEnv().With(k, 1)
+	r.Env().WithText(ts)
+	gc.Hugging(ggui.AxisX)
+	gc.Expanding(ggui.AxisY)
+	gc.Loosen()
+	lc.Hugging(layout.AxisBoth)
+	lc.Expanding(layout.AxisX)
+	lc.Loosen()
+	ggui.Tight(sz).Loosen()
+	layout.Loose(sz).Hugging(layout.AxisX)
+}
+`,
+			want: 13,
+		},
+		{
+			name: "aliased imports and nested closure",
+			src: `package p
+import (
+	g "github.com/ironpark/ggui"
+	tr "github.com/ironpark/ggui/i18n"
+	l "github.com/ironpark/ggui/layout"
+	u "github.com/ironpark/ggui/ui"
+	th "github.com/ironpark/ggui/ui/theme"
+)
+func f(k g.EnvKey[int], sz l.Size) {
+	fn := func(env g.Env, c l.Constraints) {
+		env.With(k, 1)
+		c.Loosen()
+		tr.T("Open").Context("verb")
+		th.Default().Derive(func(tk *th.Tokens) {})
+		u.Toast("Hi", "Body").Warning()
+	}
+	_ = fn
+}
+`,
+			want: 5,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			diags := filterCheck(checkSrc(t, tc.src), "discardedfluent")
+			if len(diags) != tc.want {
+				t.Fatalf("got %d discardedfluent diagnostics (%+v), want %d", len(diags), diags, tc.want)
+			}
+		})
+	}
+}
+
+func TestDiscardedFluentNegative(t *testing.T) {
+	t.Parallel()
+
+	good := `package p
+import (
+	"image/color"
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/i18n"
+	"github.com/ironpark/ggui/layout"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/theme"
+)
+
+type httpReq struct{}
+func (r *httpReq) Context() int { return 0 }
+
+func derivedTheme(base *theme.Theme, c color.Color) *theme.Theme {
+	return base.Derive(func(tk *theme.Tokens) {
+		tk.Primary = c
+	})
+}
+
+func useAll(
+	u ggui.UI,
+	w ggui.Widget,
+	env ggui.Env,
+	gc ggui.Constraints,
+	lc layout.Constraints,
+	m i18n.Message,
+	k ggui.EnvKey[int],
+	ts ggui.TextStyle,
+	ptrEntry *ui.TabEntry,
+	ptrTokens *theme.Tokens,
+	req *httpReq,
+) (ggui.Env, ggui.Constraints, i18n.Message) {
+	// Assigned and reassigned calls.
+	m = m.Context("verb")
+	m2 := i18n.T("Open").Context("verb")
+	_ = m2
+
+	e := ui.Toast("a", "b").Success()
+	e = e.Countdown()
+	// Terminal imperative .Show(u) on Toast is allowed.
+	e.Show(u)
+	ui.Toast("a", "b").Show(u)
+	ui.Toast("a", "b").Success().Show(u)
+
+	tab := ui.Tab("General", w).Disabled(true)
+	_ = tab
+
+	th := theme.Default().Derive(func(tk *theme.Tokens) {
+		tk.Radius = layout.Px(8)
+	})
+	// Package-level theme.Set is imperative and allowed.
+	theme.Set(th)
+
+	env = env.With(k, 1).WithText(ts)
+	gc = gc.Loosen().Hugging(ggui.AxisX).Expanding(ggui.AxisY)
+	lc = lc.Loosen()
+	_ = lc
+
+	// Pointer variables (mutable in place) are not flagged.
+	ptrEntry.Disabled(true)
+	_ = ptrTokens
+
+	// Unrelated .Context() on non-i18n type is not flagged.
+	req.Context()
+
+	return env.With(k, 2), gc.Loosen(), m.Context("noun")
+}
+`
+	if diags := filterCheck(checkSrc(t, good), "discardedfluent"); len(diags) != 0 {
+		t.Fatalf("expected 0 discardedfluent diagnostics, got %+v", diags)
+	}
+
+	// Non-ggui package with identically named types must not be flagged.
+	otherPkg := `package other
+type Env struct{}
+func (e Env) With(k, v int) Env { return e }
+type Constraints struct{}
+func (c Constraints) Loosen() Constraints { return c }
+type Message struct{}
+func (m Message) Context(s string) Message { return m }
+type Tokens struct{}
+func (t Tokens) Derive() Tokens { return t }
+type TabEntry struct{}
+func (e TabEntry) Disabled(v bool) TabEntry { return e }
+
+func f(env Env, c Constraints, m Message, t Tokens, e TabEntry) {
+	env.With(1, 2)
+	c.Loosen()
+	m.Context("x")
+	t.Derive()
+	e.Disabled(true)
+}
+`
+	if diags := filterCheck(checkSrc(t, otherPkg), "discardedfluent"); len(diags) != 0 {
+		t.Fatalf("expected 0 discardedfluent diagnostics for non-ggui package, got %+v", diags)
+	}
+}

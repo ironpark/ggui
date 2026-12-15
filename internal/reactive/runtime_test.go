@@ -214,3 +214,75 @@ func TestRerunDropsReadsItNoLongerMakes(t *testing.T) {
 		t.Fatalf("runs %d and cleanups %d after a write, want 1 and 2", runs, cleaned)
 	}
 }
+
+func TestRuntimeLiveTracksRootsAndComputations(t *testing.T) {
+	var nilRT *Runtime
+	if got := nilRT.Live(); got != 0 {
+		t.Fatalf("nil Runtime.Live() = %d, want 0", got)
+	}
+
+	rt := NewRuntime()
+	if got := rt.Live(); got != 0 {
+		t.Fatalf("fresh Runtime.Live() = %d, want 0", got)
+	}
+
+	s := State(0)
+	var disposeEffect func()
+	var disposeNested func()
+	disposeRoot := rt.Root(func() {
+		// 1 (root)
+		if got := rt.Live(); got != 1 {
+			t.Fatalf("inside empty root, Live() = %d, want 1", got)
+		}
+		disposeEffect = Effect(func() Cleanup {
+			_ = s.Get()
+			return nil
+		})
+		// 2 (root + effect)
+		Observe(func() {
+			_ = s.Get()
+		})
+		// 3 (root + effect + observe)
+		disposeNested = Root(func() {
+			Watch(s, func(int) {})
+		})
+		// 5 (root + effect + observe + nested root + watch)
+	})
+
+	if got := rt.Live(); got != 5 {
+		t.Fatalf("after mounting tree, Live() = %d, want 5", got)
+	}
+
+	// Disposing an effect decrements once; double-dispose must not underflow.
+	disposeEffect()
+	disposeEffect()
+	if got := rt.Live(); got != 4 {
+		t.Fatalf("after double-disposing effect, Live() = %d, want 4", got)
+	}
+
+	// Disposing nested root tears down both nested root and its child watch.
+	disposeNested()
+	disposeNested()
+	if got := rt.Live(); got != 2 {
+		t.Fatalf("after double-disposing nested root, Live() = %d, want 2", got)
+	}
+
+	// Disposing top root drops Live() to 0; double-dispose stays 0.
+	disposeRoot()
+	disposeRoot()
+	if got := rt.Live(); got != 0 {
+		t.Fatalf("after disposing root, Live() = %d, want 0", got)
+	}
+
+	// Panic inside rt.Root cleans up the root and any children created before panic.
+	func() {
+		defer func() { _ = recover() }()
+		rt.Root(func() {
+			Observe(func() {})
+			panic("boom")
+		})
+	}()
+	if got := rt.Live(); got != 0 {
+		t.Fatalf("after panicking Root, Live() = %d, want 0", got)
+	}
+}

@@ -151,6 +151,18 @@ func NewProbe(w Widget, size Size) *Probe {
 	return ProbeBuilder(func() Widget { return w }, size)
 }
 
+// ProbeApp creates a Probe from a Builder with Window-identical Tight root
+// constraints, matching how a real Window lays out its root tree.
+func ProbeApp(build Builder, size Size) *Probe {
+	return ProbeBuilder(build, size)
+}
+
+// ProbeWidget creates a Probe for a single widget with Loose root constraints
+// so Frame measures the widget at its natural or clamped size up to size.
+func ProbeWidget(w Widget, size Size) *Probe {
+	return NewProbe(w, size).Loose()
+}
+
 // ProbeBuilder creates a Probe from a Builder, as New does for an App: build
 // runs once under a root owner, and
 // setup functions run first.
@@ -343,6 +355,27 @@ func (p *Probe) StrictDiagnostics(t testing.TB) {
 			t.Fatalf("ggui: unexpected diagnostic: %s", d.String())
 		}
 	}
+}
+
+// LiveComputations returns the count of currently live (non-disposed) reactive
+// computations owned by p's runtime, or 0 if p has no runtime.
+func (p *Probe) LiveComputations() int {
+	if p == nil || p.rt == nil {
+		return 0
+	}
+	return p.rt.Live()
+}
+
+// AssertCleanClose closes p and fails t if any reactive computation remains
+// live in p's runtime or if any unexpected Diagnostic (not listed via
+// ExpectDiagnostics) was recorded.
+func (p *Probe) AssertCleanClose(t testing.TB) {
+	t.Helper()
+	p.Close()
+	if live := p.LiveComputations(); live != 0 {
+		t.Fatalf("ggui: Probe.AssertCleanClose leaked %d live computations after Close", live)
+	}
+	p.StrictDiagnostics(t)
 }
 
 // Strict enables differential rendering oracle mode and strict diagnostic

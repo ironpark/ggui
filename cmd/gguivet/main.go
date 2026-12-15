@@ -14,6 +14,9 @@
 //     argument count mismatches, and verb vs unwrapped Source[T] type mismatches.
 //   - discardedwidget: expression statements calling fluent widget/entry builder
 //     constructors or value-type fluent setters whose returned value is discarded.
+//   - discardedfluent: expression statements discarding immutable value-fluent
+//     results on UI Entry types/constructors, theme.Tokens/*theme.Theme,
+//     i18n.Message, ggui.Env, and ggui.Constraints/layout.Constraints.
 //   - misplacedrole: Expanded/Flexible/Flex/Shrinkable/Spacer placed directly or
 //     via transparent proxies inside non-Flow containers instead of Row/Column.
 package main
@@ -158,6 +161,7 @@ func analyzeSourceWithResolver(fset *token.FileSet, filename string, src []byte,
 	checkCtxEscape(fset, file, &diags)
 	checkSourceFmt(fset, file, &diags)
 	checkDiscardedWidget(fset, file, resolver, &diags)
+	checkDiscardedFluent(fset, file, &diags)
 	checkMisplacedRole(fset, file, &diags)
 	return diags, nil
 }
