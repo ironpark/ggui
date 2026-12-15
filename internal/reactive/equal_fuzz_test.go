@@ -1,6 +1,11 @@
 package reactive
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/ironpark/homun"
+	"github.com/ironpark/homun/gen"
+)
 
 func TestWatchDoesNotTrackReadsInsideCallback(t *testing.T) {
 	t.Parallel()
@@ -120,33 +125,43 @@ func TestComparableEqualGuardsBothNil(t *testing.T) {
 	}
 }
 
-func FuzzComparableEqualNilSafety(f *testing.F) {
-	f.Add(false, 0, false, 0)
-	f.Add(true, 1, false, 0)
-	f.Add(false, 0, true, 1)
-	f.Add(true, 5, true, 5)
-	f.Add(true, 5, true, 6)
+func TestComparableEqualNilSafetyPBT(t *testing.T) {
+	homun.Check(t, comparableEqualNilSafety, homun.WithChecks(300))
+}
 
+func FuzzComparableEqualNilSafety(f *testing.F) {
+	homun.Fuzz(f, comparableEqualNilSafety)
+}
+
+func comparableEqualNilSafety(t *homun.T) {
+	aSet, bSet := t.Draw("a set", gen.Bool()), t.Draw("b set", gen.Bool())
+	aID, bID := t.Draw("a", gen.Int()), t.Draw("b", gen.Int())
+	if t.Draw("same ID", gen.Bool()) {
+		bID = aID
+	}
+	t.Cover("both nil", 5, !aSet && !bSet)
+	t.Cover("nil left", 5, !aSet && bSet)
+	t.Cover("nil right", 5, aSet && !bSet)
+	t.Cover("equal values", 2, aSet && bSet && aID == bID)
+	t.Cover("different values", 2, aSet && bSet && aID != bID)
 	eq := ComparableEqual[*ptrEqualItem]()
-	f.Fuzz(func(t *testing.T, aSet bool, aID int, bSet bool, bID int) {
-		var a, b *ptrEqualItem
-		if aSet {
-			a = &ptrEqualItem{id: aID}
-		}
-		if bSet {
-			b = &ptrEqualItem{id: bID}
-		}
-		ab := eq(a, b)
-		ba := eq(b, a)
-		if ab != ba {
-			t.Fatalf("symmetry violated: eq(%v, %v)=%v != eq(%v, %v)=%v", a, b, ab, b, a, ba)
-		}
-		if !eq(a, a) || !eq(b, b) {
-			t.Fatalf("reflexivity violated for a=%v b=%v", a, b)
-		}
-		want := (!aSet && !bSet) || (aSet && bSet && aID == bID)
-		if ab != want {
-			t.Fatalf("eq(%v, %v) = %v, want %v", a, b, ab, want)
-		}
-	})
+	var a, b *ptrEqualItem
+	if aSet {
+		a = &ptrEqualItem{id: aID}
+	}
+	if bSet {
+		b = &ptrEqualItem{id: bID}
+	}
+	ab := eq(a, b)
+	ba := eq(b, a)
+	if ab != ba {
+		t.Fatalf("symmetry violated: eq(%v, %v)=%v != eq(%v, %v)=%v", a, b, ab, b, a, ba)
+	}
+	if !eq(a, a) || !eq(b, b) {
+		t.Fatalf("reflexivity violated for a=%v b=%v", a, b)
+	}
+	want := (!aSet && !bSet) || (aSet && bSet && aID == bID)
+	if ab != want {
+		t.Fatalf("eq(%v, %v) = %v, want %v", a, b, ab, want)
+	}
 }

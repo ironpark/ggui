@@ -11,6 +11,7 @@ See [example conventions](README.md#start-here) before copying snippets.
 
 - [State, layout, and semantic actions](#state-layout-and-semantic-actions)
 - [Writes from the wrong goroutine](#writes-from-the-wrong-goroutine)
+- [Property tests and replay](#property-tests-and-replay)
 - [Pixels](#pixels)
 
 `Probe` drives layout and input without opening a window. It uses the app's frame
@@ -143,6 +144,33 @@ So:
   frame starts it again on the goroutine that runs that probe.
 
 The release build carries none of this.
+
+## Property tests and replay
+
+Use `homun.Check` to run generated cases under `go test` and `homun.Fuzz`
+to exercise the same property with Go fuzzing. For lifecycle tests,
+`stateful.Run` compares each action against a reference model. Pass
+`stateful.Property(cfg)` to `homun.Fuzz` to reuse the model.
+
+`stateful.RunParallel` checks whether concurrent calls admit a sequential
+ordering consistent with their results and the final snapshot. Keep probe
+frames on the UI goroutine while workers call `Port.Post`. For timer and
+cancellation tests, run `homun.Check` inside `synctest.Test` and use
+`synctest.Wait()` to let workers settle before checking results.
+
+Enable `Probe.Strict()` to compare incremental frames with a full layout
+and paint pass and catch unexpected diagnostics. Use `p.AssertCleanClose(t)`
+to check for live computations and diagnostics at teardown.
+
+To reproduce a failure, copy the token from Homun's output and run the
+matching test in its package. For example, from the repository root run
+
+```sh
+HOMUN_REPLAY='<token>' go test -count=1 -run '^TestReactiveLifecycleStateful$' ./internal/reactive
+```
+
+CI sets `HOMUN_CORPUS_STRICT=1` to validate committed
+`testdata/homun/*.replay` files.
 
 ## Pixels
 

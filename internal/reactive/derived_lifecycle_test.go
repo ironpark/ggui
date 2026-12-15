@@ -6,6 +6,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/ironpark/homun"
+	"github.com/ironpark/homun/gen"
+	"github.com/ironpark/homun/stateful"
 )
 
 func stateSubCount[T any](s *StateValue[T]) int {
@@ -658,383 +662,273 @@ func TestOwnerlessRootAndEffectPanic(t *testing.T) {
 	}
 }
 
-// FuzzReactiveLifecycle exercises randomized sequences of state writes, grouped
-// batch writes, diamond/chain/dynamic-branch Derived reads, Root/Observe/Effect/
-// Watch mount & dispose churn, cleanup accounting, and intentional cycle detection.
-func FuzzReactiveLifecycle(f *testing.F) {
-	// Seed 1: empty
-	f.Add([]byte{})
-	// Seed 2: diamond mount, batch writes, flush, read, dispose
-	f.Add([]byte{3, 0, 3, 2, 1, 3, 0, 5, 1, 7, 2, 4, 5, 2, 4, 4, 0, 5})
-	// Seed 3: mount/dispose churn across Observe, Effect, Watch, dynamic switch
-	f.Add([]byte{3, 0, 3, 1, 3, 2, 3, 3, 0, 0, 3, 0, 3, 1, 5, 4, 1, 0, 1, 9, 5, 4, 0, 4, 0, 5})
-	// Seed 4: dynamic branch switching back and forth with unobserved reads
-	f.Add([]byte{3, 3, 0, 0, 2, 5, 0, 3, 1, 5, 0, 0, 8, 5, 0, 1, 12, 5, 0, 3, 0, 5, 2, 6, 4, 0})
-	// Seed 5: intentional cycle creation followed by normal updates
-	f.Add([]byte{3, 0, 6, 0, 0, 4, 5, 6, 1, 2, 0, 2, 1, 3, 5, 4, 0})
-	// Seed 6: dense batching + repeated cycles + churn
-	f.Add([]byte{3, 2, 3, 3, 1, 4, 0, 11, 1, 22, 2, 33, 3, 44, 5, 6, 4, 0, 2, 5, 1, 2, 0, 99, 3, 1, 5})
+type dagModel struct {
+	inputs  [4]int
+	targets []int
+}
 
-	f.Fuzz(func(t *testing.T, data []byte) {
-		if len(data) > 256 {
-			data = data[:256]
+func (m dagModel) values() [7]int {
+	x, y, z, branch := m.inputs[0], m.inputs[1], m.inputs[2], m.inputs[3]
+	selected := 2*x + 1
+	if branch&1 != 0 {
+		selected = y + 7
+	}
+	return [7]int{2*x + 1, 3*x - 1, y + 7, z & 1, 5 * x, 5*x + y + 7 + (z & 1), selected}
+}
+
+type dagRoot struct {
+	dispose    func()
+	seen, runs int
+	hasSeen    bool
+	disposed   bool
+	pending    int
+}
+
+func (r *dagRoot) cleanup() Cleanup {
+	r.pending++
+	called := false
+	return func() {
+		if called {
+			panic("duplicate cleanup")
 		}
-		pos := 0
-		next := func() byte {
-			if pos >= len(data) {
-				return 0
-			}
-			b := data[pos]
-			pos++
-			return b
+		called = true
+		r.pending--
+	}
+}
+
+func (r *dagRoot) detach() {
+	r.disposed = true
+	r.dispose()
+	r.dispose()
+	if r.pending != 0 {
+		panic("missing cleanup on detach")
+	}
+}
+
+type dagHarness struct {
+	rt       *Runtime
+	inputs   [4]*StateValue[int]
+	nodes    [7]*DerivedValue[int]
+	roots    []*dagRoot
+	computes int
+}
+
+func newDAG() *dagHarness {
+	h := &dagHarness{rt: NewRuntime()}
+	for i := range h.inputs {
+		h.inputs[i] = State(i + 1)
+	}
+	node := func(fn func() int) *DerivedValue[int] { return Derived(func() int { h.computes++; return fn() }) }
+	s, d := h.inputs, &h.nodes
+	d[0] = node(func() int { return Get(s[0])*2 + 1 })
+	d[1] = node(func() int { return Get(s[0])*3 - 1 })
+	d[2] = node(func() int { return Get(s[1]) + 7 })
+	d[3] = node(func() int { return Get(s[2]) & 1 })
+	d[4] = node(func() int {
+		a, b := Get(d[0]), Get(d[1])
+		if (a-1)*3 != (b+1)*2 {
+			panic(fmt.Sprintf("diamond glitch: %d, %d", a, b))
 		}
-
-		rt := NewRuntime()
-		const numStates = 4
-		states := make([]*StateValue[int], numStates)
-		model := make([]int, numStates)
-		for i := range numStates {
-			states[i] = State(i + 1)
-			model[i] = i + 1
+		return a + b
+	})
+	d[5] = node(func() int { return Get(d[4]) + Get(d[2]) + Get(d[3]) })
+	d[6] = node(func() int {
+		if Get(s[3])&1 == 0 {
+			return Get(d[0])
 		}
+		return Get(d[2])
+	})
+	return h
+}
 
-		// Ground-truth pure reference model for the fixed DAG of ownerless Deriveds.
-		wantA0 := func() int { return model[0]*2 + 1 }
-		wantA1 := func() int { return model[0]*3 - 1 }
-		wantB0 := func() int { return model[1] + 7 }
-		wantParity := func() int { return model[2] & 1 }
-		wantDiamond := func() int { return wantA0() + wantA1() }
-		wantChain := func() int { return wantDiamond() + wantB0() + wantParity() }
-		wantSwitch := func() int {
-			if model[3]&1 == 0 {
-				return wantA0()
-			}
-			return wantB0()
+func (h *dagHarness) mount(kind string, target int) {
+	r := &dagRoot{}
+	h.roots = append(h.roots, r)
+	record := func(v int) {
+		if r.disposed || r.pending != 1 {
+			panic("disposed callback or missing rerun cleanup")
 		}
-
-		var derivedComputes [7]int
-		dA0 := Derived(func() int {
-			derivedComputes[0]++
-			return Get(states[0])*2 + 1
-		})
-		dA1 := Derived(func() int {
-			derivedComputes[1]++
-			return Get(states[0])*3 - 1
-		})
-		dB0 := Derived(func() int {
-			derivedComputes[2]++
-			return Get(states[1]) + 7
-		})
-		dParity := Derived(func() int {
-			derivedComputes[3]++
-			return Get(states[2]) & 1
-		})
-		dDiamond := Derived(func() int {
-			derivedComputes[4]++
-			a0, a1 := Get(dA0), Get(dA1)
-			// Glitch-free invariant: a0 = 2*s0+1 and a1 = 3*s0-1 must derive from the same s0.
-			if (a0-1)*3 != (a1+1)*2 {
-				t.Fatalf("diamond glitch: a0=%d a1=%d (stale/fresh mix)", a0, a1)
-			}
-			return a0 + a1
-		})
-		dChain := Derived(func() int {
-			derivedComputes[5]++
-			return Get(dDiamond) + Get(dB0) + Get(dParity)
-		})
-		dSwitch := Derived(func() int {
-			derivedComputes[6]++
-			if Get(states[3])&1 == 0 {
-				return Get(dA0)
-			}
-			return Get(dB0)
-		})
-		allDerived := []*DerivedValue[int]{dA0, dA1, dB0, dParity, dDiamond, dChain, dSwitch}
-		wantDerived := []func() int{wantA0, wantA1, wantB0, wantParity, wantDiamond, wantChain, wantSwitch}
-		defer func() {
-			for i := len(allDerived) - 1; i >= 0; i-- {
-				allDerived[i].Dispose()
-			}
-		}()
-
-		// Track every registered cleanup to enforce "runs exactly once on re-run/disposal".
-		var cleanupRuns []int
-		registerCleanup := func() func() {
-			id := len(cleanupRuns)
-			cleanupRuns = append(cleanupRuns, 0)
-			return func() {
-				cleanupRuns[id]++
-				if cleanupRuns[id] > 1 {
-					t.Fatalf("cleanup %d ran %d times, want at most 1", id, cleanupRuns[id])
-				}
-			}
-		}
-
-		type liveRoot struct {
-			kind        int // 0=Observe(diamond/chain), 1=Effect, 2=Watch, 3=DynamicSwitchObserve
-			dispose     func()
-			disposed    bool
-			seen        int
-			hasSeen     bool
-			runsInFlush int
-			target      int // index into allDerived for kinds 0..2
-			cleanupIDs  []int
-		}
-
-		var roots []*liveRoot
-		const maxRoots = 12
-
-		disposeRoot := func(r *liveRoot) {
-			if r.disposed {
-				return
-			}
-			r.disposed = true
-			r.dispose()
-			// Calling dispose twice must be an idempotent no-op.
-			r.dispose()
-			for _, cid := range r.cleanupIDs {
-				if cleanupRuns[cid] != 1 {
-					t.Fatalf("after root dispose, cleanup %d ran %d times, want 1", cid, cleanupRuns[cid])
-				}
-			}
-		}
-
-		flushAndVerify := func() {
-			for _, r := range roots {
-				r.runsInFlush = 0
-			}
-			if !rt.Flush() {
-				t.Fatal("acyclic graph Flush did not settle")
-			}
-			rt.FlushUsers(nil)
-			// Second FlushUsers must be a no-op when effects didn't write state.
-			if rt.FlushUsers(nil) {
-				t.Fatal("second FlushUsers unexpectedly ran work")
-			}
-			for idx, r := range roots {
-				if r.disposed {
-					if r.runsInFlush != 0 {
-						t.Fatalf("disposed root %d executed %d times during flush", idx, r.runsInFlush)
-					}
-					continue
-				}
-				if r.runsInFlush > 1 {
-					t.Fatalf("root %d (kind=%d) ran %d times in a single flush, want <= 1", idx, r.kind, r.runsInFlush)
-				}
-				var want int
-				if r.kind == 3 {
-					want = wantSwitch()
-				} else {
-					want = wantDerived[r.target]()
-				}
-				if !r.hasSeen || r.seen != want {
-					t.Fatalf("root %d (kind=%d target=%d): seen=%d (hasSeen=%v), want %d",
-						idx, r.kind, r.target, r.seen, r.hasSeen, want)
-				}
-			}
-		}
-
-		// Dedicated states for intentional cycle testing (isolated from acyclic model).
-		cycleX, cycleY := State(0), State(0)
-
-		for pos < len(data) {
-			op := next() % 7
-			switch op {
-			case 0: // State.Set
-				si := int(next()) % numStates
-				v := int(int8(next()))
-				Set(states[si], v)
-				model[si] = v
-
-			case 1: // Grouped batch writes (multiple Set calls before a single Flush)
-				count := int(next())%3 + 2
-				for range count {
-					si := int(next()) % numStates
-					v := int(int8(next()))
-					Set(states[si], v)
-					model[si] = v
-				}
-				flushAndVerify()
-
-			case 2: // Unobserved / direct Derived read & equality check vs reference model
-				di := int(next()) % len(allDerived)
-				got := Peek(allDerived[di])
-				want := wantDerived[di]()
-				if got != want {
-					t.Fatalf("Derived[%d].Get() = %d, want %d (model=%v)", di, got, want, model)
-				}
-
-			case 3: // Mount a new Root with Observe / Effect / Watch / DynamicSwitch
-				if len(roots) >= maxRoots {
-					// Recycle an existing live root if at capacity.
-					for _, r := range roots {
-						if !r.disposed {
-							disposeRoot(r)
-							break
-						}
-					}
-				}
-				kind := int(next()) % 4
-				target := int(next()) % len(allDerived)
-				r := &liveRoot{kind: kind, target: target}
-				r.dispose = rt.Root(func() {
-					// Register a root-level cleanup.
-					cid := len(cleanupRuns)
-					r.cleanupIDs = append(r.cleanupIDs, cid)
-					OnCleanup(registerCleanup())
-
-					switch kind {
-					case 0: // Observe on a Derived (exercises diamond/chain/cutoff)
-						Observe(func() {
-							if r.disposed {
-								t.Fatalf("disposed Observe ran")
-							}
-							r.runsInFlush++
-							r.seen = Get(allDerived[target])
-							r.hasSeen = true
-							cid := len(cleanupRuns)
-							r.cleanupIDs = append(r.cleanupIDs, cid)
-							OnCleanup(registerCleanup())
-						})
-					case 1: // Effect with returned Cleanup
-						Effect(func() Cleanup {
-							if r.disposed {
-								t.Fatalf("disposed Effect ran")
-							}
-							r.runsInFlush++
-							r.seen = Get(allDerived[target])
-							r.hasSeen = true
-							cid := len(cleanupRuns)
-							r.cleanupIDs = append(r.cleanupIDs, cid)
-							return registerCleanup()
-						})
-					case 2: // Watch on a Derived
-						Watch(allDerived[target], func(v int) {
-							if r.disposed {
-								t.Fatalf("disposed Watch ran")
-							}
-							r.runsInFlush++
-							r.seen = v
-							r.hasSeen = true
-						})
-					case 3: // Dynamic branch-switching Observe (dA0 <-> dB0 based on s3)
-						Observe(func() {
-							if r.disposed {
-								t.Fatalf("disposed dynamic Observe ran")
-							}
-							r.runsInFlush++
-							if Get(states[3])&1 == 0 {
-								r.seen = Get(dA0)
-							} else {
-								r.seen = Get(dB0)
-							}
-							r.hasSeen = true
-							cid := len(cleanupRuns)
-							r.cleanupIDs = append(r.cleanupIDs, cid)
-							OnCleanup(registerCleanup())
-						})
-					}
-				})
-				roots = append(roots, r)
-
-			case 4: // Dispose a live root
-				if len(roots) == 0 {
-					continue
-				}
-				idx := int(next()) % len(roots)
-				disposeRoot(roots[idx])
-
-			case 5: // Flush and verify against pure reference model
-				flushAndVerify()
-
-			case 6: // Intentional cycle test: verify !rt.Flush(), then dispose cycle cleanly
-				// Settle acyclic graph first so only the cycle prevents settling.
-				flushAndVerify()
-				cid := len(cleanupRuns)
-				cycleDispose := rt.Root(func() {
-					OnCleanup(registerCleanup())
-					Observe(func() { Set(cycleY, Get(cycleX)+1) })
-					Observe(func() { Set(cycleX, Get(cycleY)+1) })
-				})
-				if rt.Flush() {
-					cycleDispose()
-					t.Fatal("intentional cycle settled unexpectedly")
-				}
-				stuck, _ := rt.Unsettled()
-				if len(stuck) == 0 {
-					cycleDispose()
-					t.Fatal("unsettled cycle reported 0 stuck computations")
-				}
-				cycleDispose()
-				if cleanupRuns[cid] != 1 {
-					t.Fatalf("cycle root cleanup ran %d times, want 1", cleanupRuns[cid])
-				}
-				if stateSubCount(cycleX) != 0 || stateSubCount(cycleY) != 0 {
-					t.Fatalf("cycle states retained subs after dispose: x=%d y=%d",
-						stateSubCount(cycleX), stateSubCount(cycleY))
-				}
-				if !rt.Flush() {
-					t.Fatal("Flush did not settle after disposing cycle root")
-				}
-			}
-		}
-
-		// Final settle & verify before teardown.
-		flushAndVerify()
-
-		// Dispose all live roots.
-		for _, r := range roots {
-			disposeRoot(r)
-		}
-
-		// Every cleanup ever registered must have executed exactly once.
-		for id, count := range cleanupRuns {
-			if count != 1 {
-				t.Fatalf("cleanup %d ran %d times at end of fuzz iteration, want 1", id, count)
-			}
-		}
-
-		// Zero leaked computations in runtime.
-		if rt.Count() != 0 {
-			t.Fatalf("after disposing all roots, rt.Count() = %d, want 0", rt.Count())
-		}
-
-		// Zero leaked subscribers on all States and all Derived nodes detached.
-		for i, s := range states {
-			if n := stateSubCount(s); n != 0 {
-				t.Fatalf("after disposing all roots, states[%d] has %d leaked subscribers", i, n)
-			}
-		}
-		if n := stateSubCount(cycleX); n != 0 {
-			t.Fatalf("cycleX has %d leaked subscribers", n)
-		}
-		if n := stateSubCount(cycleY); n != 0 {
-			t.Fatalf("cycleY has %d leaked subscribers", n)
-		}
-		for i, d := range allDerived {
-			if d.connected {
-				t.Fatalf("after disposing all roots, Derived[%d] is still connected", i)
-			}
-			if n := stateSubCount(d.sig); n != 0 {
-				t.Fatalf("after disposing all roots, Derived[%d].sig has %d leaked subscribers", i, n)
-			}
-			if len(d.eff.sources) != 0 {
-				t.Fatalf("after disposing all roots, Derived[%d].eff still holds %d upstream sources", i, len(d.eff.sources))
-			}
-		}
-
-		// Post-teardown writes must trigger 0 Derived recomputations and 0 disposed callbacks.
-		before := derivedComputes
-		for i, s := range states {
-			model[i] += 13
-			Set(s, model[i])
-		}
-		if !rt.Flush() {
-			t.Fatal("post-teardown Flush did not settle")
-		}
-		rt.FlushUsers(nil)
-		if derivedComputes != before {
-			t.Fatalf("detached Derived recomputed after teardown: before=%v after=%v", before, derivedComputes)
+		r.seen = v
+		r.hasSeen = true
+		r.runs++
+	}
+	d := h.nodes[target]
+	r.dispose = h.rt.Root(func() {
+		OnCleanup(r.cleanup())
+		switch kind {
+		case "observe":
+			Observe(func() { record(Get(d)); OnCleanup(r.cleanup()) })
+		case "effect":
+			Effect(func() Cleanup { record(Get(d)); return r.cleanup() })
+		case "watch":
+			Watch(d, record)
 		}
 	})
+}
+
+func (h *dagHarness) detached() error {
+	if h.rt.Count() != 0 {
+		return fmt.Errorf("%d computations after detach", h.rt.Count())
+	}
+	for i, s := range h.inputs {
+		if n := stateSubCount(s); n != 0 {
+			return fmt.Errorf("input %d retained %d subscribers", i, n)
+		}
+	}
+	for i, d := range h.nodes {
+		if d.connected || stateSubCount(d.sig) != 0 || len(d.eff.sources) != 0 {
+			return fmt.Errorf("node %d still connected", i)
+		}
+	}
+	return nil
+}
+
+func (h *dagHarness) close() {
+	for _, r := range h.roots {
+		r.detach()
+	}
+	if err := h.detached(); err != nil {
+		panic(err)
+	}
+	before := h.computes
+	for _, s := range h.inputs {
+		Set(s, Peek(s)+13)
+	}
+	if !h.rt.Flush() || h.rt.FlushUsers(nil) || h.computes != before {
+		panic("work after teardown")
+	}
+	for i := len(h.nodes) - 1; i >= 0; i-- {
+		h.nodes[i].Dispose()
+	}
+}
+
+type dagWrite struct{ index, value int }
+type dagAction struct {
+	stateful.AlwaysPre[dagModel]
+	kind   string
+	index  int
+	writes []dagWrite
+}
+
+func (a dagAction) String() string { return fmt.Sprintf("%s(%d,%v)", a.kind, a.index, a.writes) }
+func (a dagAction) Invoke(h *dagHarness) stateful.Observation[dagModel] {
+	for _, r := range h.roots {
+		r.runs = 0
+	}
+	var read int
+	switch a.kind {
+	case "write", "batch":
+		for _, w := range a.writes {
+			Set(h.inputs[w.index], w.value)
+		}
+	case "peek":
+		read = Peek(h.nodes[a.index])
+	case "observe", "effect", "watch":
+		h.mount(a.kind, a.index)
+	case "detach":
+		if len(h.roots) > 0 {
+			h.roots[a.index].detach()
+			h.roots = slices.Delete(h.roots, a.index, a.index+1)
+		}
+	case "cycle":
+		x, y := State(0), State(0)
+		dispose := h.rt.Root(func() {
+			Observe(func() { Set(y, Get(x)+1) })
+			Observe(func() { Set(x, Get(y)+1) })
+		})
+		settled := h.rt.Flush()
+		stuck, _ := h.rt.Unsettled()
+		dispose()
+		if settled || len(stuck) == 0 || stateSubCount(x)+stateSubCount(y) != 0 {
+			panic("cycle detection or disposal failed")
+		}
+	}
+	return stateful.Observe(a.kind, func(m *dagModel) error {
+		switch a.kind {
+		case "write", "batch":
+			for _, w := range a.writes {
+				m.inputs[w.index] = w.value
+			}
+		case "peek":
+			if want := m.values()[a.index]; read != want {
+				return fmt.Errorf("peek=%d want %d", read, want)
+			}
+		case "observe", "effect", "watch":
+			m.targets = append(m.targets, a.index)
+		case "detach":
+			if len(m.targets) > 0 {
+				m.targets = slices.Delete(m.targets, a.index, a.index+1)
+			}
+		}
+		return nil
+	})
+}
+
+func reactiveLifecycleConfig() stateful.Config[*dagHarness, dagModel] {
+	cfg := stateful.Config[*dagHarness, dagModel]{
+		MaxSteps: 32,
+		NewSUT:   newDAG,
+		CloseSUT: (*dagHarness).close,
+		NewModel: func() dagModel { return dagModel{inputs: [4]int{1, 2, 3, 4}} },
+		CheckInvariant: func(h *dagHarness, m dagModel) error {
+			if !h.rt.Flush() {
+				return fmt.Errorf("acyclic flush did not settle")
+			}
+			h.rt.FlushUsers(nil)
+			if h.rt.FlushUsers(nil) {
+				return fmt.Errorf("extra user pass")
+			}
+			if len(h.roots) != len(m.targets) {
+				return fmt.Errorf("root count mismatch")
+			}
+			if len(h.roots) == 0 {
+				return h.detached()
+			}
+			want := m.values()
+			for i, r := range h.roots {
+				if !r.hasSeen || r.runs > 1 || r.seen != want[m.targets[i]] {
+					return fmt.Errorf("root %d ran %d times, saw %d want %d", i, r.runs, r.seen, want[m.targets[i]])
+				}
+			}
+			return nil
+		},
+	}
+	write := homun.Custom(func(s *homun.Source) dagWrite {
+		return dagWrite{s.Draw(gen.IntRange(0, 3)), s.Draw(gen.IntRange(-128, 127))}
+	})
+	for _, kind := range []string{"write", "batch", "peek", "observe", "effect", "watch", "detach", "cycle"} {
+		weight := 2
+		switch kind {
+		case "cycle":
+			weight = 1
+		case "detach", "write", "batch":
+			weight = 5
+		}
+		cfg.Actions = append(cfg.Actions, stateful.Spec[*dagHarness, dagModel](kind, weight, func(m dagModel) homun.Gen[dagAction] {
+			return homun.Custom(func(s *homun.Source) dagAction {
+				a := dagAction{kind: kind}
+				switch kind {
+				case "write":
+					a.writes = []dagWrite{s.Draw(write)}
+				case "batch":
+					a.writes = s.Draw(gen.SliceOf(write, 2, 4))
+				case "detach":
+					a.index = s.Draw(gen.IntRange(0, max(0, len(m.targets)-1)))
+				case "cycle":
+				default:
+					a.index = s.Draw(gen.IntRange(0, 6))
+				}
+				return a
+			})
+		}))
+	}
+	return cfg
+}
+
+func TestReactiveLifecycleStateful(t *testing.T) {
+	stateful.Run(t, reactiveLifecycleConfig(), homun.WithChecks(60))
+}
+
+func FuzzReactiveLifecycle(f *testing.F) {
+	homun.Fuzz(f, stateful.Property(reactiveLifecycleConfig()))
 }

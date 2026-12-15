@@ -136,6 +136,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   test:
+    env:
+      HOMUN_CORPUS_STRICT: "1"
     name: test (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.lib == 'true'
