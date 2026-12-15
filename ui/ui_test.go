@@ -24,7 +24,7 @@ func find(t *testing.T, p *ggui.Probe, role ggui.Role, label string) ggui.Found 
 func TestButtonTapsAndDisables(t *testing.T) {
 	t.Parallel()
 	taps := 0
-	b := ui.Button("go", func() { taps++ })
+	b := ui.Button("go", func(ggui.UI) { taps++ })
 	p := ggui.NewProbe(b, ggui.Sz(100, 40))
 	defer p.Close()
 	p.Tap("go")
@@ -239,7 +239,7 @@ func TestControlsWorkFromTheKeyboard(t *testing.T) {
 	on := ggui.State(false)
 	v := ggui.State(50.0)
 	tree := widget.Column(
-		ui.Button("go", func() { taps++ }),
+		ui.Button("go", func(ggui.UI) { taps++ }),
 		ui.Checkbox(on, "c"),
 		ui.Slider(v, 0, 100).Step(5),
 	).Gap(4)
@@ -331,7 +331,7 @@ func TestSelectOpensPicksAndClosesWithPointerAndKeys(t *testing.T) {
 func TestMenuRunsItemsAndClosesOnEscape(t *testing.T) {
 	t.Parallel()
 	ran := ""
-	m := ui.Menu("File", ui.MenuItem("New", func() { ran = "new" }), ui.MenuSeparator(), ui.MenuItem("Quit", func() { ran = "quit" }))
+	m := ui.Menu("File", ui.MenuItem("New", func(ggui.UI) { ran = "new" }), ui.MenuSeparator(), ui.MenuItem("Quit", func(ggui.UI) { ran = "quit" }))
 	p := ggui.NewProbe(widget.Column(m), ggui.Sz(300, 300))
 	defer p.Close()
 	button := find(t, p, ggui.RoleMenu, "File")
@@ -460,9 +460,9 @@ func TestMenuKeysSkipDisabledItems(t *testing.T) {
 	t.Parallel()
 	ran := ""
 	m := ui.Menu("File",
-		ui.MenuItem("New", func() { ran = "new" }).Disabled(true),
-		ui.MenuItem("Open", func() { ran = "open" }),
-		ui.MenuItem("Quit", func() { ran = "quit" }).Disabled(true),
+		ui.MenuItem("New", func(ggui.UI) { ran = "new" }).Disabled(true),
+		ui.MenuItem("Open", func(ggui.UI) { ran = "open" }),
+		ui.MenuItem("Quit", func(ggui.UI) { ran = "quit" }).Disabled(true),
 	)
 	p := ggui.NewProbe(widget.Column(m), ggui.Sz(300, 300))
 	defer p.Close()
@@ -528,13 +528,13 @@ func TestDialogKeyboardFlow(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(false)
 	deleted := false
-	tree := ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+	tree := ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(open, ui.Dialog("Confirm", widget.Row(
-			ui.Button("Delete", func() { deleted = true; open.Set(false) }),
-			ui.Button("Cancel", func() { open.Set(false) }).Outline(),
+			ui.Button("Delete", func(ggui.UI) { deleted = true; open.Set(false) }),
+			ui.Button("Cancel", func(ggui.UI) { open.Set(false) }).Outline(),
 		)).CloseButton(false))
 		return widget.Column(
-			ui.Button("Open", func() { open.Set(true) }),
+			ui.Button("Open", func(ggui.UI) { open.Set(true) }),
 			ui.Button("Other", nil),
 		)
 	})

@@ -68,7 +68,7 @@ func TestMaskFillsTextWithAGradient(t *testing.T) {
 func TestMaskKeepsWhatItsPartsRegister(t *testing.T) {
 	tapped := 0
 	shape := widget.Text("Send").Size(20)
-	fill := widget.Tap(widget.EmptyBox().Fill(color.White), func() { tapped++ })
+	fill := widget.Tap(widget.EmptyBox().Fill(color.White), func(ggui.UI) { tapped++ })
 	p := ggui.NewProbe(widget.Row(widget.Mask(shape, fill)), ggui.Sz(120, 40))
 	defer p.Close()
 	read := func() bool { _, ok := p.Semantics().Find(ggui.RoleText, "Send"); return ok }

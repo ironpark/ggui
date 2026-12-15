@@ -721,7 +721,7 @@ func TestPartialAbortPreservesRetainedAndSemanticsNotSkipped(t *testing.T) {
 	}, Sz(60, 60))
 	defer p2.Close()
 	p2.Step(0) // initial frame with semOff=true
-	p2.w.PerformAction(NodeID{Role: RoleButton, Rect: Rct(Pt(0, 0), Sz(20, 20))}, Action{Kind: ActionPress})
+	p2.w.PerformAction(NodeID{Role: RoleButton, Rect: Rct(Pt(0, 0), Sz(20, 20))}, SemanticsAction{Kind: ActionPress})
 	f1 := p2.Step(0)
 	if f1.Painted == FrameSkipped {
 		t.Fatal("first frame after PerformAction() with semOff=true was skipped")

@@ -37,7 +37,7 @@ func TestSelectDisabledOptionsAreSkippedAndCannotBeChosen(t *testing.T) {
 	if value.Get() != "Alpha" {
 		t.Fatalf("Up from Gamma chose %q, want Alpha", value.Get())
 	}
-	if box.Act(ggui.Action{Kind: ggui.ActionSelect, Text: "Beta"}) || value.Get() != "Alpha" {
+	if box.Act(ggui.SemanticsAction{Kind: ggui.ActionSelect, Text: "Beta"}) || value.Get() != "Alpha" {
 		t.Fatal("a Select action chose a disabled option")
 	}
 }

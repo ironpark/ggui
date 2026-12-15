@@ -126,7 +126,7 @@ func TestPhase2NilAndTypedNilChildPanics(t *testing.T) {
 		{"HugY", func(w ggui.Widget) { HugY(w) }},
 		{"Scroll", func(w ggui.Widget) { Scroll(w) }},
 		{"Pointer", func(w ggui.Widget) { Pointer(w) }},
-		{"Tap", func(w ggui.Widget) { Tap(w, func() {}) }},
+		{"Tap", func(w ggui.Widget) { Tap(w, func(ggui.UI) {}) }},
 		{"Focus", func(w ggui.Widget) { Focus(w) }},
 		{"Styled", func(w ggui.Widget) { Styled(w) }},
 		{"Opacity", func(w ggui.Widget) { Opacity(w, 0.5) }},
@@ -464,8 +464,8 @@ func TestPhase2FlowRoleProxyPassThroughAndMisplacedPanic(t *testing.T) {
 		row := Row(
 			ggui.If(show, func() ggui.Widget { return Expanded(probe(1, 20, &rIf)) }),
 			Opacity(Expanded(probe(1, 20, &rOp)), 0.5),
-			Tap(Expanded(probe(1, 20, &rTap)), func() {}),
-			ggui.Component(func() ggui.Widget { return Expanded(probe(1, 20, &rComp)) }),
+			Tap(Expanded(probe(1, 20, &rTap)), func(ggui.UI) {}),
+			ggui.Component(func(ggui.Build) ggui.Widget { return Expanded(probe(1, 20, &rComp)) }),
 			ggui.Stable(Expanded(probe(1, 20, &rStable))),
 			Hug(Expanded(probe(1, 20, &rHug))),
 			ggui.Cached(Expanded(probe(1, 20, &rCached))),
@@ -504,9 +504,9 @@ func TestPhase2FlowRoleProxyPassThroughAndMisplacedPanic(t *testing.T) {
 		}
 
 		// Deeply nested proxies preserve Flex weight.
-		nested := Opacity(Tap(ggui.Stable(ggui.Component(func() ggui.Widget {
+		nested := Opacity(Tap(ggui.Stable(ggui.Component(func(ggui.Build) ggui.Widget {
 			return Flex(EmptyBox(), 3)
-		})), func() {}), 0.8)
+		})), func(ggui.UI) {}), 0.8)
 		data, ok := ggui.RoleOf(FlexRole, nested)
 		if !ok || data.Weight != 3 {
 			t.Fatalf("RoleOf(FlexRole, nested) = (%+v, %v), want Weight=3, true", data, ok)

@@ -13,6 +13,13 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
+func toSource[T any](r ggui.Readable[T]) ggui.Source[T] {
+	if s, ok := r.(ggui.Source[T]); ok {
+		return s
+	}
+	return ggui.Derived(func(ggui.Read) T { return r.Get() })
+}
+
 var tableColSeq atomic.Uint64
 
 // ColumnEntry is an immutable value description of one column of a Table. It
@@ -155,7 +162,9 @@ type TableWidget[T any, K comparable] struct {
 	bodyH  float64
 	widths []*ggui.StateValue[float64] // a Resizable column's width
 
-	body    *widget.EachWidget[T, K]
+	vbody   *widget.VirtualListWidget[T, K]
+	ebody   *widget.EachWidget[T, K]
+	idxMap  map[K]int
 	head    *widget.RowWidget
 	headBox *widget.BoxWidget
 	foot    *widget.RowWidget  // the footer's cells, nil without Footer
@@ -225,8 +234,19 @@ func (t *TableWidget[T, K]) disposeColumns() {
 
 func (t *TableWidget[T, K]) rebuildBody() {
 	t.disposeColumns()
+	src := toSource(t.rows)
 	makeBody := func() {
-		t.body = widget.EachKeyed(t.rows, t.key, func(_ K, row widget.EachItem[T]) ggui.Widget { return t.row(row) }).Gap(0).Align(widget.AlignStretch).ItemExtent(t.rowH).Unlisted()
+		if t.scrolls() {
+			t.vbody = widget.VirtualList(src, t.key, func(_ ggui.Build, k K, item ggui.Source[T]) ggui.Widget {
+				return t.row(k, item)
+			}).Gap(0).Align(widget.AlignStretch).ItemExtent(t.rowH).Unlisted()
+			t.ebody = nil
+		} else {
+			t.ebody = widget.EachKeyed(src, t.key, func(_ ggui.Build, k K, item ggui.Source[T]) ggui.Widget {
+				return t.row(k, item)
+			}).Gap(0).Align(widget.AlignStretch).Unlisted()
+			t.vbody = nil
+		}
 	}
 	ownerScope := t.scope
 	if ownerScope.IsZero() {
@@ -242,7 +262,11 @@ func (t *TableWidget[T, K]) rebuildBody() {
 	} else {
 		makeBody()
 	}
-	t.scroll = widget.Scroll(t.body).BindOffset(t.offset)
+	if t.vbody != nil {
+		t.scroll = widget.Scroll(t.vbody).BindOffset(t.offset)
+	} else {
+		t.scroll = nil
+	}
 }
 
 func (t *TableWidget[T, K]) rebuildColumns(cols []TableColumn[T]) {
@@ -372,10 +396,11 @@ func (t *TableWidget[T, K]) measureNaturalRowHeight(item T, c ggui.Constraints, 
 // a Height or a maximum), then the footer where there is one. The toolbar
 // and the caption are laid out apart, above and under the column.
 func (t *TableWidget[T, K]) compose() {
-	parts := []ggui.Widget{t.headBox, t.body}
+	var body ggui.Widget = t.ebody
 	if t.scrolls() {
-		parts[1] = widget.Expanded(t.scroll)
+		body = widget.Expanded(t.scroll)
 	}
+	parts := []ggui.Widget{t.headBox, body}
 	if t.footBox != nil {
 		parts = append(parts, t.footBox)
 	}
@@ -503,7 +528,9 @@ func (t *TableWidget[T, K]) RowHeight(h float64) *TableWidget[T, K] {
 	defer property.Watch(&t.props, &t.rowH)()
 	h = max(1, h)
 	t.rowH, t.rowSet = h, true
-	t.body.ItemExtent(h)
+	if t.vbody != nil {
+		t.vbody.ItemExtent(h)
+	}
 	return t
 }
 
@@ -541,6 +568,7 @@ func (t *TableWidget[T, K]) bound(set func()) *TableWidget[T, K] {
 	was := t.scrolls()
 	set()
 	if was != t.scrolls() {
+		t.rebuildBody()
 		t.compose()
 	}
 	return t
@@ -624,12 +652,43 @@ func (t *TableWidget[T, K]) uniqueRows(rows []T) []T {
 }
 
 func (t *TableWidget[T, K]) rowCount() int {
-	if t.body != nil {
-		if n := t.body.Len(); n > 0 {
+	if t.vbody != nil {
+		if n := t.vbody.Len(); n > 0 {
+			return n
+		}
+	} else if t.ebody != nil {
+		if n := t.ebody.Len(); n > 0 {
 			return n
 		}
 	}
 	return len(t.uniqueRows(t.rows.Get()))
+}
+
+func (t *TableWidget[T, K]) syncRowIndex(rows []T) {
+	uniq := t.uniqueRows(rows)
+	if t.idxMap == nil {
+		t.idxMap = make(map[K]int, len(uniq))
+	} else {
+		clear(t.idxMap)
+	}
+	for i, item := range uniq {
+		t.idxMap[t.key(item)] = i
+	}
+}
+
+func (t *TableWidget[T, K]) rowIndex(key K) int {
+	if t.idxMap != nil {
+		if i, ok := t.idxMap[key]; ok {
+			return i
+		}
+	}
+	uniq := t.uniqueRows(ggui.Untrack(t.rows.Get))
+	for i, item := range uniq {
+		if t.key(item) == key {
+			return i
+		}
+	}
+	return 0
 }
 
 // move takes the keyboard to row i, clamped to the rows: it becomes the
@@ -705,14 +764,13 @@ func (t *TableWidget[T, K]) cell(i int, w ggui.Widget, role ggui.Role) ggui.Widg
 	return widget.Flex(w, pick(c.Flex > 0, c.Flex, 1))
 }
 
-func (t *TableWidget[T, K]) row(row widget.EachItem[T]) ggui.Widget {
-	item := row.Value
+func (t *TableWidget[T, K]) row(key K, item ggui.Source[T]) ggui.Widget {
 	cells := make([]ggui.Widget, len(t.cols))
 	for i, c := range t.cols {
 		cells[i] = t.cell(i, c.Cell(item), ggui.RoleCell)
 	}
 	first := ggui.Untrack(item.Get)
-	r := &tableRow[T, K]{table: t, item: item, index: row.Index, key: t.key(first), cells: widget.Row(cells...)}
+	r := &tableRow[T, K]{table: t, item: item, key: key, cells: widget.Row(cells...)}
 	r.Role = ggui.RoleRow
 	r.SetName(t.label(first))
 	r.AutoKey()
@@ -739,17 +797,20 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.theme = theme.Of(env)
 	th := &t.theme
 	t.head.Gap(0)
+	curRows := t.rows.Get()
+	t.syncRowIndex(curRows)
 	if !t.rowSet {
 		baseH := tableRowHeight(th)
 		if t.scrolls() {
-			if rows := t.rows.Get(); len(rows) > 0 && len(t.cols) > 0 {
-				baseH = max(baseH, t.measureNaturalRowHeight(rows[0], c, env))
+			if len(curRows) > 0 && len(t.cols) > 0 {
+				baseH = max(baseH, t.measureNaturalRowHeight(curRows[0], c, env))
 			}
 		}
 		t.rowH = baseH
 	}
-	// Rows of one height where it is fixed; otherwise each takes its own.
-	t.body.ItemExtent(pick(t.fixedRows(), t.rowH, 0))
+	if t.vbody != nil {
+		t.vbody.ItemExtent(t.rowH)
+	}
 	// shadcn's h-10 heading row, and a footer row as tall as the others.
 	t.headH, t.footH, t.capH = 5*th.Space, 0, 0
 	t.headBox.Height(t.headH)
@@ -837,7 +898,6 @@ type tableRow[T any, K comparable] struct {
 	table  *TableWidget[T, K]
 	item   ggui.Readable[T]
 	key    K
-	index  ggui.Readable[int]
 	motion time.Duration
 	cells  *widget.RowWidget
 	box    *widget.BoxWidget
@@ -856,6 +916,7 @@ func (r *tableRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	if r.table.fixedRows() {
 		r.box.Height(r.table.rowH)
+		c.MinH, c.MaxH = r.table.rowH, r.table.rowH
 	} else {
 		// At least a row of text, and as tall as the tallest cell: the
 		// cells' Align would take all the height it is offered.
@@ -873,7 +934,7 @@ func (r *tableRow[T, K]) chosen() bool {
 // selected one. Its cells describe themselves inside it.
 func (r *tableRow[T, K]) Describe() ggui.SemanticsNode {
 	n := ggui.SemanticsNode{Role: ggui.RoleRow, Name: r.SemanticName(), Selected: r.chosen(), Disabled: r.IsInert(),
-		Min: 1, Now: float64(r.index.Get() + 1), Max: float64(r.table.rowCount())}
+		Min: 1, Now: float64(r.table.rowIndex(r.key) + 1), Max: float64(r.table.rowCount())}
 	if r.table.selectable() {
 		n.Actions = ggui.ActionSelect | ggui.ActionPress | ggui.ActionFocus
 	}
@@ -905,7 +966,7 @@ func (r *tableRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 		dst.FillRect(rc, fade(th.Muted, amount))
 	}
 	dst.Clip(rc).Paint(r.box, rc)
-	if r.index.Get() < r.table.rowCount()-1 {
+	if r.table.rowIndex(r.key) < r.table.rowCount()-1 {
 		dst.FillRect(ggui.Rct(ggui.Pt(rc.Origin.X, rc.Origin.Y+rc.Size.H-th.BorderWidth), ggui.Sz(rc.Size.W, th.BorderWidth)), th.Border)
 	}
 	FocusRing(dst, &r.Interactive, Ring{Theme: th, Rect: rc, Radius: th.Radius, Color: th.Ring, Motion: r.motion})
@@ -939,7 +1000,7 @@ func (r *tableRow[T, K]) click(mods ggui.Mods) {
 }
 
 // Act implements ggui.Actor: selecting the row.
-func (r *tableRow[T, K]) Act(a ggui.Action) bool {
+func (r *tableRow[T, K]) Act(a ggui.SemanticsAction) bool {
 	if r.IsInert() || !r.table.selectable() || (a.Kind != ggui.ActionSelect && a.Kind != ggui.ActionPress) {
 		return false
 	}

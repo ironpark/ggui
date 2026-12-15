@@ -86,7 +86,7 @@ func (it *selectItem[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // Act implements ggui.Actor: choosing this option.
-func (it *selectItem[T]) Act(a ggui.Action) bool {
+func (it *selectItem[T]) Act(a ggui.SemanticsAction) bool {
 	if it.IsInert() || (a.Kind != ggui.ActionSelect && a.Kind != ggui.ActionPress) {
 		return false
 	}

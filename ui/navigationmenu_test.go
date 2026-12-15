@@ -108,7 +108,7 @@ func TestNavigationMenuAccessibleActionsAndRebuild(t *testing.T) {
 		return widget.Column(nav)
 	}, ggui.Sz(300, 250))
 	defer p.Close()
-	act(t, p, ggui.RoleButton, "Browse", ggui.Action{Kind: ggui.ActionExpand})
+	act(t, p, ggui.RoleButton, "Browse", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	p.Advance(time.Second)
 	revision.Set(1)
 	p.Frame()

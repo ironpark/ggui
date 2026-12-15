@@ -45,7 +45,7 @@ func TestSheetThatIsNotDismissibleStillClosesOnEscape(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(true)
 	closed := 0
-	s := ui.Sheet(ui.SheetRight, ui.Button("Save", func() {})).Title("Filters").Extent(200).Dismissible(false).OnDismiss(func() { closed++ })
+	s := ui.Sheet(ui.SheetRight, ui.Button("Save", func(ggui.UI) {})).Title("Filters").Extent(200).Dismissible(false).OnDismiss(func() { closed++ })
 	p := openSheet(t, open, s)
 	p.Click(ggui.Pt(20, 150))
 	if !ggui.Untrack(open.Get) || closed != 0 {
@@ -68,7 +68,7 @@ func TestSheetThatIsNotDismissibleStillClosesOnEscape(t *testing.T) {
 func TestSheetCompactDropsThePanelPadding(t *testing.T) {
 	t.Parallel()
 	x := func(compact bool) float64 {
-		s := ui.Sheet(ui.SheetLeft, ui.Button("Save", func() {})).Name("Panel").Extent(200)
+		s := ui.Sheet(ui.SheetLeft, ui.Button("Save", func(ggui.UI) {})).Name("Panel").Extent(200)
 		if compact {
 			s = s.Compact()
 		}
@@ -94,7 +94,7 @@ func TestSheetFooterStaysBelowFlexingContent(t *testing.T) {
 		widget.Expanded(widget.Scroll(widget.Column(rows...))),
 	).Stretch()
 	s := ui.Sheet(ui.SheetRight, content).Name("Panel").Extent(200).
-		Footer(ui.Button("Save", func() {}))
+		Footer(ui.Button("Save", func(ggui.UI) {}))
 	p := openSheet(t, ggui.State(true), s)
 	panel, ok := p.Semantics().Find(ggui.RoleDialog, "Panel")
 	if !ok {
@@ -111,7 +111,7 @@ func TestSheetFooterStaysBelowFlexingContent(t *testing.T) {
 
 	// Content shorter than the room leaves the footer at the foot too.
 	short := ui.Sheet(ui.SheetRight, widget.Text("Short")).Name("Short").Extent(200).
-		Footer(ui.Button("Done", func() {}))
+		Footer(ui.Button("Done", func(ggui.UI) {}))
 	p = openSheet(t, ggui.State(true), short)
 	done, _ := p.Semantics().Find(ggui.RoleButton, "Done")
 	panel, _ = p.Semantics().Find(ggui.RoleDialog, "Short")
@@ -133,7 +133,7 @@ func TestRadioHandlesActionSelect(t *testing.T) {
 	if !ok {
 		t.Fatal("Beta radio not found")
 	}
-	p.PerformAction(beta.ID, ggui.Action{Kind: ggui.ActionSelect})
+	p.PerformAction(beta.ID, ggui.SemanticsAction{Kind: ggui.ActionSelect})
 	if got := ggui.Untrack(choice.Get); got != "b" {
 		t.Fatalf("choice = %q after ActionSelect, want %q", got, "b")
 	}

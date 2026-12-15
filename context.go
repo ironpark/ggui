@@ -119,17 +119,81 @@ func (r Read) peekEnv() Env {
 // callbacks, Port.Post callbacks, and Async completions. Tracked reads are
 // absent from UI at compile time.
 type UI struct {
-	tok   turnToken
-	owner *reactive.Computation
-	post  func(func()) bool
+	tok    turnToken
+	owner  *reactive.Computation
+	post   func(func()) bool
+	env    Env
+	hasEnv bool
 }
 
 func (UI) isUnformattableHandle() {}
 
 func withUI(owner *reactive.Computation, post func(func()) bool, fn func(UI)) {
+	withUIEnv(owner, post, Env{}, false, fn)
+}
+
+func withUIEnv(owner *reactive.Computation, post func(func()) bool, env Env, hasEnv bool, fn func(UI)) {
 	tok := newTurnToken()
 	defer tok.expire()
-	fn(UI{tok: tok, owner: owner, post: post})
+	fn(UI{tok: tok, owner: owner, post: post, env: env, hasEnv: hasEnv})
+}
+
+// RunAction invokes fn with a live UI capability bound to the active window or
+// probe loop and current reactive owner (falling back to the loop's root owner).
+// Does nothing if fn is nil.
+func RunAction(fn Action) {
+	if fn == nil {
+		return
+	}
+	owner := reactive.CurrentOwner()
+	if owner != nil && owner.Disposed() {
+		owner = nil
+	}
+	if owner == nil {
+		if l := runningLoop(); l != nil && !l.closed {
+			owner = l.owner
+		}
+	}
+	var post func(func()) bool
+	if p := loopTryPost(owner); p != nil {
+		post = p
+	} else if l := runningLoop(); l != nil && !l.closed {
+		post = l.tryPost
+	}
+	withUI(owner, post, fn)
+}
+
+// InvokeAction invokes fn with a live UI capability resolved from env (preferring
+// the subtree's mount owner if live, else the active window or probe loop's root
+// owner). Does nothing if fn is nil.
+func InvokeAction(env Env, fn Action) {
+	if fn == nil {
+		return
+	}
+	var owner *reactive.Computation
+	if ov, ok := env.Get(overlayMountKey); ok && ov.owner != nil && !ov.owner.Disposed() {
+		owner = ov.owner
+	} else if cw, ok := env.Get(cacheOwner); ok && cw != nil && cw.scopeOwner != nil && !cw.scopeOwner.Disposed() {
+		owner = cw.scopeOwner
+	}
+	if owner == nil {
+		if cur := reactive.CurrentOwner(); cur != nil && !cur.Disposed() {
+			owner = cur
+		}
+	}
+	if owner == nil {
+		if l := runningLoop(); l != nil && !l.closed {
+			owner = l.owner
+		}
+	}
+	var post func(func()) bool
+	if p := loopTryPost(owner); p != nil {
+		post = p
+	} else if l := runningLoop(); l != nil && !l.closed {
+		post = l.tryPost
+	}
+	hasEnv := env.rev != 0
+	withUIEnv(owner, post, env, hasEnv, fn)
 }
 
 func (u UI) resolvePost() func(func()) bool {
@@ -295,7 +359,9 @@ func (u UI) Present(o Overlay) Cleanup {
 	}
 	var fallbackEnv Env
 	hasFallback := false
-	if w := l.world(); w.envSet {
+	if u.hasEnv {
+		fallbackEnv, hasFallback = u.env, true
+	} else if w := l.world(); w.envSet {
 		fallbackEnv, hasFallback = w.envAt, true
 	}
 	entry := l.overlays.push(spec, nil, fallbackEnv, hasFallback, nil)
@@ -327,7 +393,8 @@ func (p Port) Post(fn func(UI)) bool {
 	})
 }
 
-// Build is a mount-time setup capability passed to ComponentB and RemountB.
+// Build is a mount-time setup capability passed to Component, Remount, NewApp,
+// EachKeyed, and VirtualList builders.
 type Build struct {
 	tok         turnToken
 	owner       *reactive.Computation
@@ -650,46 +717,34 @@ func buildWithLiveEnv(comp *ComponentWidget, setup func(b Build) Widget) Widget 
 	}
 }
 
-// ComponentB runs setup once when mounted, passing a Build capability.
-func ComponentB(setup func(b Build) Widget) *ComponentWidget {
-	if setup == nil {
-		panic("ggui: ComponentB requires a non-nil setup")
-	}
-	var comp *ComponentWidget
-	comp = Component(func() Widget {
-		return buildWithLiveEnv(comp, setup)
-	})
-	return comp
-}
-
-// RemountB recreates a subtree whenever key changes, passing a Build capability
-// for the new subtree.
-func RemountB[K comparable](key Source[K], build func(b Build, k K) Widget) *ComponentWidget {
-	if key == nil {
-		panic("ggui: RemountB requires a non-nil key")
-	}
+// MountBuildAs mounts a subtree under s with identity id and debug name,
+// passing a live Build capability bound to the new subtree's mount owner and
+// live envFn.
+func (s Scope) MountBuildAs(id any, name string, envFn func() (Env, bool), build func(b Build) Widget) (child Widget, dispose Cleanup) {
 	if build == nil {
-		panic("ggui: RemountB requires a non-nil build")
+		panic("ggui: Scope.MountBuildAs requires a non-nil build")
 	}
-	var comp *ComponentWidget
-	comp = Remount(key, func(k K) Widget {
-		return buildWithLiveEnv(comp, func(b Build) Widget {
-			return build(b, k)
+	reactive.WithOwner(s.owner, func() {
+		dispose = reactive.RootWith(id, name, func() {
+			owner := reactive.CurrentOwner()
+			child = normalizeChild(remembering(func() Widget {
+				return withBuild(owner, envFn, build)
+			}), "")
 		})
 	})
-	return comp
+	return child, dispose
 }
 
-// SetTo returns a UIAction that sets dst to v.
-func SetTo[T any](dst interface{ Set(T) }, v T) UIAction {
+// SetTo returns an Action that sets dst to v.
+func SetTo[T any](dst interface{ Set(T) }, v T) Action {
 	if dst == nil {
 		panic("ggui: SetTo requires a non-nil target")
 	}
 	return func(u UI) { u.Set(dst, v) }
 }
 
-// AddBy returns a UIAction that adds delta to dst.
-func AddBy[T Number](dst *StateValue[T], delta T) UIAction {
+// AddBy returns an Action that adds delta to dst.
+func AddBy[T Number](dst *StateValue[T], delta T) Action {
 	if dst == nil {
 		panic("ggui: AddBy requires a non-nil StateValue")
 	}
@@ -698,8 +753,8 @@ func AddBy[T Number](dst *StateValue[T], delta T) UIAction {
 	}
 }
 
-// ToggleOn returns a UIAction that inverts dst.
-func ToggleOn(dst Binding[bool]) UIAction {
+// ToggleOn returns an Action that inverts dst.
+func ToggleOn(dst Binding[bool]) Action {
 	if dst == nil {
 		panic("ggui: ToggleOn requires a non-nil Binding")
 	}
@@ -708,8 +763,8 @@ func ToggleOn(dst Binding[bool]) UIAction {
 	}
 }
 
-// StoreAction returns a UIAction that edits s via fn.
-func StoreAction[M any](s *Store[M], fn func(*M)) UIAction {
+// StoreAction returns an Action that edits s via fn.
+func StoreAction[M any](s *Store[M], fn func(*M)) Action {
 	if s == nil || fn == nil {
 		panic("ggui: StoreAction requires non-nil store and fn")
 	}

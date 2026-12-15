@@ -24,18 +24,18 @@ type VirtualListWidget[T any, K comparable] struct {
 }
 
 // VirtualList constructs a virtualized, keyed list. It panics immediately if
-// items, key, or build is nil. Call ItemExtent or EstimatedExtent before mount
+// src, keyFn, or build is nil. Call ItemExtent or EstimatedExtent before mount
 // or layout; mounting without an extent panics.
-func VirtualList[T any, K comparable](items ggui.Readable[[]T], key func(T) K, build func(key K, item EachItem[T]) ggui.Widget) *VirtualListWidget[T, K] {
-	property.Require(items, "VirtualList")
-	if key == nil {
+func VirtualList[T any, K comparable](src ggui.Source[[]T], keyFn func(T) K, build func(b ggui.Build, key K, item ggui.Source[T]) ggui.Widget) *VirtualListWidget[T, K] {
+	property.Require(src, "VirtualList")
+	if keyFn == nil {
 		panic("widget: VirtualList requires non-nil key")
 	}
 	if build == nil {
 		panic("widget: VirtualList requires non-nil build")
 	}
 	return &VirtualListWidget[T, K]{
-		list: EachKeyed(items, key, build),
+		list: EachKeyed(src, keyFn, build),
 	}
 }
 
@@ -49,7 +49,7 @@ func validateVirtualExtent(method string, size float64) {
 // Panics if size <= 0, NaN, or Inf.
 func (v *VirtualListWidget[T, K]) ItemExtent(size float64) *VirtualListWidget[T, K] {
 	validateVirtualExtent("ItemExtent", size)
-	v.list.ItemExtent(size).EstimatedExtent(0)
+	v.list.setItemExtent(size).setEstimatedExtent(0)
 	return v
 }
 
@@ -58,7 +58,7 @@ func (v *VirtualListWidget[T, K]) ItemExtent(size float64) *VirtualListWidget[T,
 // Panics if size <= 0, NaN, or Inf.
 func (v *VirtualListWidget[T, K]) EstimatedExtent(size float64) *VirtualListWidget[T, K] {
 	validateVirtualExtent("EstimatedExtent", size)
-	v.list.ItemExtent(0).EstimatedExtent(size)
+	v.list.setItemExtent(0).setEstimatedExtent(size)
 	return v
 }
 
@@ -67,14 +67,14 @@ func (v *VirtualListWidget[T, K]) EstimatedExtent(size float64) *VirtualListWidg
 // cleanups and are rebuilt with fresh local state if scrolled back into view.
 // Rows holding focus or pointer capture are never evicted.
 func (v *VirtualListWidget[T, K]) Retain(n int) *VirtualListWidget[T, K] {
-	v.list.Retain(n)
+	v.list.setRetain(n)
 	return v
 }
 
 // RetainAll explicitly opts into unlimited offscreen row retention, disabling
 // LRU eviction.
 func (v *VirtualListWidget[T, K]) RetainAll() *VirtualListWidget[T, K] {
-	v.list.RetainAll()
+	v.list.setRetainAll()
 	return v
 }
 

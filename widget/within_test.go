@@ -15,7 +15,7 @@ func TestWithinCallsItsCallbacks(t *testing.T) {
 	var hover, focus []bool
 	var downs, rowHover []int
 	tapped := 0
-	inner := Pointer(Tap(EmptyBox().Size(40, 40), func() { tapped++ })).OnHover(func(on bool) {
+	inner := Pointer(Tap(EmptyBox().Size(40, 40), func(ggui.UI) { tapped++ })).OnHover(func(on bool) {
 		if on {
 			rowHover = append(rowHover, 1)
 		} else {

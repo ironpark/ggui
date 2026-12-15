@@ -432,9 +432,9 @@ func (d *demoApp) buildUI() ggui.Widget {
 				widget.Spacer(),
 			).Space(1).Align(widget.AlignCenter),
 			widget.Row(
-				ui.Button("Check for Updates…", d.checkNow).Icon(icons.RoleSpec(icons.Download)),
-				ui.Button("Simulate Background Check", d.checkSilent).Outline(),
-				ui.Button("Clear Skipped Version", d.clearSkipped).Outline(),
+				ui.Button("Check for Updates…", func(ggui.UI) { d.checkNow() }).Icon(icons.RoleSpec(icons.Download)),
+				ui.Button("Simulate Background Check", func(ggui.UI) { d.checkSilent() }).Outline(),
+				ui.Button("Clear Skipped Version", func(ggui.UI) { d.clearSkipped() }).Outline(),
 			).Space(1),
 		).Space(1.25).Align(widget.AlignStretch)),
 	)

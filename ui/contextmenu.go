@@ -222,7 +222,7 @@ func (c *ContextMenuWidget) Describe() ggui.SemanticsNode {
 }
 
 // Act implements ggui.Actor.
-func (c *ContextMenuWidget) Act(a ggui.Action) bool {
+func (c *ContextMenuWidget) Act(a ggui.SemanticsAction) bool {
 	if c.inter.IsInert() {
 		return false
 	}

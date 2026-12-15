@@ -26,7 +26,7 @@ func TestCachedNestsAndFollowsScrollAndFor(t *testing.T) {
 	var list ggui.Widget
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
-			list = EachKeyed(items, func(t todo) int { return t.ID }, func(int, EachItem[todo]) ggui.Widget { return leaf })
+			list = EachKeyed(items, func(t todo) int { return t.ID }, func(ggui.Build, int, ggui.Source[todo]) ggui.Widget { return leaf })
 		})
 	})
 	defer dispose()
@@ -131,8 +131,8 @@ func TestADeepReadReachesTheRootThroughEveryCache(t *testing.T) {
 			tree = ggui.Cached(Column(
 				ggui.View(other, func(int) ggui.Widget { return EmptyBox().Size(5, 5) }),
 				ggui.If(show, func() ggui.Widget {
-					return ggui.Remount(key, func(int) ggui.Widget {
-						return ggui.Cached(Column(EachKeyed(rows, func(t todo) int { return t.ID }, func(int, EachItem[todo]) ggui.Widget {
+					return ggui.Remount(key, func(ggui.Build, int) ggui.Widget {
+						return ggui.Cached(Column(EachKeyed(rows, func(t todo) int { return t.ID }, func(ggui.Build, int, ggui.Source[todo]) ggui.Widget {
 							return ggui.View(rows, func([]todo) ggui.Widget { return ggui.Cached(Row(leaf)) })
 						})))
 					})

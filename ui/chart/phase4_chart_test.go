@@ -329,7 +329,7 @@ func TestPhase4BindDataReactiveWithoutRebuildOrReplay(t *testing.T) {
 		if c.core.active != -1 {
 			t.Fatalf("active index %d not cleared when bound data shrank", c.core.active)
 		}
-		c.Act(ggui.Action{Kind: ggui.ActionIncrement})
+		c.Act(ggui.SemanticsAction{Kind: ggui.ActionIncrement})
 		if got := c.Describe().Value; got != "Mar, Desktop: 50" {
 			t.Fatalf("updated Describe().Value = %q, want %q", got, "Mar, Desktop: 50")
 		}

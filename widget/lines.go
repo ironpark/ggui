@@ -114,15 +114,17 @@ func Lines[T any](items ggui.Readable[[]T], line func(T) []TextSpan) *LinesWidge
 func LinesKeyed[T any, K comparable](items ggui.Readable[[]T], key func(T) K, line func(T) []TextSpan) *LinesWidget[T, K] {
 	property.Require(items, "Lines")
 	return lines(items, func(_ int, v T) K { return key(v) }, line,
-		EachKeyed(items, key, func(_ K, it EachItem[T]) ggui.Widget { return nil }))
+		each(items, func(_ int, v T) K { return key(v) }, func(ggui.Build, K, *ggui.StateValue[T], *ggui.StateValue[int]) ggui.Widget { return nil }))
 }
 
 func lines[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, line func(T) []TextSpan, list *EachWidget[T, K]) *LinesWidget[T, K] {
 	property.Require(items, "Lines")
 	w := &LinesWidget[T, K]{items: items, key: key, line: line, list: list}
-	list.build = func(_ K, it EachItem[T]) ggui.Widget { return &lineRow[T, K]{host: w, item: it} }
+	list.build = func(_ ggui.Build, _ K, item *ggui.StateValue[T], pos *ggui.StateValue[int]) ggui.Widget {
+		return &lineRow[T, K]{host: w, item: EachItem[T]{Value: item, Index: pos}}
+	}
 	// A line reads as text, not as an item of a list of thousands.
-	list.Unlisted().Retain(linesRetain)
+	list.Unlisted().setRetain(linesRetain)
 	return w
 }
 
@@ -351,9 +353,9 @@ func (w *LinesWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		w.last = w.key(n-1, items[n-1])
 	}
 	if wrap {
-		w.list.ItemExtent(0).EstimatedExtent(pitch)
+		w.list.setItemExtent(0).setEstimatedExtent(pitch)
 	} else {
-		w.list.ItemExtent(pitch)
+		w.list.setItemExtent(pitch)
 	}
 	size := w.list.Layout(c, env)
 	if !wrap {

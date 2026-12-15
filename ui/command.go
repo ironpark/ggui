@@ -15,7 +15,7 @@ import (
 // CommandEntry describes an action in a searchable command list.
 type CommandEntry struct {
 	label    string
-	run      func()
+	run      ggui.Action
 	keywords []string
 	disabled bool
 	shortcut string
@@ -27,7 +27,9 @@ type CommandEntry struct {
 }
 
 // CommandItem creates an action. Labels need not be unique.
-func CommandItem(label string, run func()) CommandEntry { return CommandEntry{label: label, run: run} }
+func CommandItem(label string, run ggui.Action) CommandEntry {
+	return CommandEntry{label: label, run: run}
+}
 
 // CommandSeparator creates a line between entries, from one edge of the
 // list to the other. It is shown while the search is empty and hidden
@@ -171,7 +173,7 @@ func (c *CommandWidget) setEntries(entries []CommandEntry) {
 		}
 	}
 	for i, e := range entries {
-		item := newMenuItem(e.label, func() { c.choose(i) }).Disabled(e.disabled)
+		item := newMenuItem(e.label, func(ggui.UI) { c.choose(i) }).Disabled(e.disabled)
 		item.style = commandStyle
 		item.Key(item)
 		if e.shortcut != "" {
@@ -384,7 +386,7 @@ func (c *CommandWidget) choose(index int) {
 		}
 	}
 	if fn := c.entries[index].run; fn != nil {
-		fn()
+		ggui.RunAction(fn)
 	}
 }
 

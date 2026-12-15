@@ -276,7 +276,7 @@ func TestAWindowBuildsTheTreeOnlyOnceSomethingReadsIt(t *testing.T) {
 		t.Fatal("a frame with the tree off recorded a node")
 	}
 	w.canvas.fs().semOff = true
-	w.PerformAction(NodeID{Role: RoleButton}, Action{Kind: ActionPress})
+	w.PerformAction(NodeID{Role: RoleButton}, SemanticsAction{Kind: ActionPress})
 	if w.performs.Load() != 1 {
 		t.Fatal("a pending PerformAction does not keep the tree on")
 	}

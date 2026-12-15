@@ -137,7 +137,7 @@ func TestEstimatedExtentJumpAndScrollToKeyConvergence(t *testing.T) {
 	t.Run("JumpToKey converges onto row 150 from cold start", func(t *testing.T) {
 		painted := map[int]ggui.Rect{}
 		built := 0
-		each := EachKeyed(ggui.State(items), func(v int) int { return v }, func(id int, _ EachItem[int]) ggui.Widget {
+		each := VirtualList(ggui.State(items), func(v int) int { return v }, func(_ ggui.Build, id int, _ ggui.Source[int]) ggui.Widget {
 			built++
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(180, heightOf(id))) },
@@ -165,7 +165,7 @@ func TestEstimatedExtentJumpAndScrollToKeyConvergence(t *testing.T) {
 		if math.Abs(r150.Origin.Y) > 1e-6 {
 			t.Fatalf("row 150 Origin.Y = %v, want 0 (top of viewport)", r150.Origin.Y)
 		}
-		wantPlaced, _ := each.est.Start(150)
+		wantPlaced, _ := each.list.est.Start(150)
 		if math.Abs(sc.Offset()-wantPlaced) > 1e-6 {
 			t.Fatalf("sc.Offset() = %v, want exact placed offset %v", sc.Offset(), wantPlaced)
 		}
@@ -196,7 +196,7 @@ func TestEstimatedExtentJumpAndScrollToKeyConvergence(t *testing.T) {
 
 	t.Run("JumpToKey lands on exact cumulative pixel offset when rows measured", func(t *testing.T) {
 		painted := map[int]ggui.Rect{}
-		each := EachKeyed(ggui.State(items), func(v int) int { return v }, func(id int, _ EachItem[int]) ggui.Widget {
+		each := VirtualList(ggui.State(items), func(v int) int { return v }, func(_ ggui.Build, id int, _ ggui.Source[int]) ggui.Widget {
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(180, heightOf(id))) },
 				func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },
@@ -238,7 +238,7 @@ func TestEstimatedExtentJumpAndScrollToKeyConvergence(t *testing.T) {
 
 	t.Run("ScrollToKey animates and converges; user input cancels convergence", func(t *testing.T) {
 		painted := map[int]ggui.Rect{}
-		each := EachKeyed(ggui.State(items), func(v int) int { return v }, func(id int, _ EachItem[int]) ggui.Widget {
+		each := VirtualList(ggui.State(items), func(v int) int { return v }, func(_ ggui.Build, id int, _ ggui.Source[int]) ggui.Widget {
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(180, heightOf(id))) },
 				func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },

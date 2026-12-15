@@ -22,7 +22,7 @@ func TestPointerCallsItsCallbacks(t *testing.T) {
 	var hover []bool
 	var scrolled ggui.Point
 	w := Column(
-		Pointer(Tap(EmptyBox().Size(50, 50), func() { taps++ })).OnScroll(func(d ggui.Point) { scrolled = d }),
+		Pointer(Tap(EmptyBox().Size(50, 50), func(ggui.UI) { taps++ })).OnScroll(func(d ggui.Point) { scrolled = d }),
 		Pointer(EmptyBox().Size(50, 50)).
 			OnHover(func(on bool) { hover = append(hover, on) }).
 			OnDrag(func(ggui.PointerEvent) { drags++ }).

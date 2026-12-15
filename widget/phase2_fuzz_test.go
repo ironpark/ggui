@@ -41,9 +41,9 @@ func FuzzTreeLayoutMetamorphic(f *testing.F) {
 			case 1:
 				return widget.Opacity(w, 1)
 			case 2:
-				return widget.Tap(w, func() {})
+				return widget.Tap(w, func(ggui.UI) {})
 			case 3:
-				return ggui.Component(func() ggui.Widget { return w })
+				return ggui.Component(func(ggui.Build) ggui.Widget { return w })
 			default:
 				return ggui.Stable(w)
 			}
@@ -165,7 +165,7 @@ func FuzzEachKeyedVirtualization(f *testing.F) {
 		var cleanups atomic.Int64
 		var mounts atomic.Int64
 
-		vl := widget.VirtualList(items, func(v int) int { return v }, func(k int, _ widget.EachItem[int]) ggui.Widget {
+		vl := widget.VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, k int, _ ggui.Source[int]) ggui.Widget {
 			mounts.Add(1)
 			live.Add(1)
 			var once atomic.Bool
@@ -287,7 +287,7 @@ func FuzzMountedSettersAndDamage(f *testing.F) {
 					widget.EmptyBox().BindWidth(widthSig).Height(20).BindFill(fillSig).BindRadius(radiusSig),
 				).Gap(6),
 			).Pad(8).Border(1, color.NRGBA{R: 80, G: 80, B: 80, A: 255}).BindFill(fillSig).BindRadius(radiusSig)
-			return widget.Center(widget.Tap(card, func() {
+			return widget.Center(widget.Tap(card, func(ggui.UI) {
 				ggui.Add(clicks, 1)
 			}))
 		}, ggui.Sz(240, 160)).Strict()

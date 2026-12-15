@@ -43,7 +43,7 @@ func TestPhase1TurnTokenPanicsOnZeroAndExpiredContexts(t *testing.T) {
 	var escapedUI UI
 
 	p := ProbeBuilder(func() Widget {
-		return ComponentB(func(b Build) Widget {
+		return Component(func(b Build) Widget {
 			escapedBuild = b
 			b.Effect(func(r Read) Cleanup {
 				escapedRead = r
@@ -80,7 +80,7 @@ func TestPhase1BuildWatchUntrackedCleanupAndPortLifetime(t *testing.T) {
 
 	p := ProbeBuilder(func() Widget {
 		return If(show, func() Widget {
-			return ComponentB(func(b Build) Widget {
+			return Component(func(b Build) Widget {
 				gotPort = b.Port()
 				b.Watch(tracked, func(u UI, v int) Cleanup {
 					watchCalls++
@@ -181,7 +181,7 @@ func TestPhase1AsyncCancelsOnUnmountAndSuppressesDone(t *testing.T) {
 
 	p := ProbeBuilder(func() Widget {
 		return If(show, func() Widget {
-			return ComponentB(func(b Build) Widget {
+			return Component(func(b Build) Widget {
 				b.Watch(State(0), func(u UI, _ int) Cleanup {
 					return u.Async("job", func(ctx context.Context, _ string) (string, error) {
 						close(started)
@@ -224,7 +224,7 @@ func TestPhase1TopLevelAsyncCancelsOnCleanupAndOwnerDispose(t *testing.T) {
 
 	p := ProbeBuilder(func() Widget {
 		return If(show, func() Widget {
-			return Component(func() Widget {
+			return Component(func(Build) Widget {
 				Async(func(ctx context.Context) (int, error) {
 					close(started)
 					<-ctx.Done()
@@ -302,7 +302,7 @@ func TestPhase1RemountAndTweenFloat64AndSprintfValidation(t *testing.T) {
 
 	// Remount panics on nil key.
 	assertPanicsPhase1(t, "Remount nil key", func() {
-		_ = Remount[int](nil, func(int) Widget { return Empty() })
+		_ = Remount[int](nil, func(Build, int) Widget { return Empty() })
 	})
 
 	// Tween(0, d) infers float64 cleanly without truncating intermediate values.
@@ -336,7 +336,7 @@ func TestPhase1RemountBRebuildsOnKeyChange(t *testing.T) {
 	var cleaned []string
 
 	p := ProbeBuilder(func() Widget {
-		return RemountB(key, func(b Build, k string) Widget {
+		return Remount(key, func(b Build, k string) Widget {
 			mounted = append(mounted, k)
 			b.OnCleanup(func() { cleaned = append(cleaned, k) })
 			return sized(10, 10)

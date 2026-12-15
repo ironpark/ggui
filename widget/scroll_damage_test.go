@@ -34,7 +34,7 @@ func containedWindowBeside(t *testing.T, beside ggui.Widget) (*ggui.WindowProbe,
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		rows := make([]ggui.Widget, 40)
 		for i := range rows {
-			rows[i] = Tap(EmptyBox().Size(100, 20), func() { *taps++ })
+			rows[i] = Tap(EmptyBox().Size(100, 20), func(ggui.UI) { *taps++ })
 		}
 		side := beside
 		if side == nil {
@@ -119,10 +119,10 @@ func TestAScrollMountingRowsItGuessedWrongStaysContained(t *testing.T) {
 		items.Get()[i] = i
 	}
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		list := EachKeyed(items, func(i int) int { return i }, func(_ int, row EachItem[int]) ggui.Widget {
+		list := VirtualList(items, func(i int) int { return i }, func(_ ggui.Build, _ int, row ggui.Source[int]) ggui.Widget {
 			// A row learns its height as it is laid out, as a chat's turn
 			// does: the frame lays the list out again.
-			return ggui.View(row.Value, func(i int) ggui.Widget {
+			return ggui.View(row, func(i int) ggui.Widget {
 				h := ggui.State(20.0)
 				want := float64(30 + i%3*20)
 				return ggui.View(h, func(got float64) ggui.Widget {
@@ -203,7 +203,7 @@ func TestALayoutEasedInsideAScrollPaintsWithinItsViewport(t *testing.T) {
 	grows, laid, painted := disclosure(steps)
 	taps := 0
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return Row(Box(Scroll(Column(grows, Tap(EmptyBox().Size(100, 400), func() { taps++ })))).Size(100, 100), EmptyBox().Size(100, 100))
+		return Row(Box(Scroll(Column(grows, Tap(EmptyBox().Size(100, 400), func(ggui.UI) { taps++ })))).Size(100, 100), EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Step(0)
@@ -286,8 +286,8 @@ func scrolledList(sc *ScrollController, config func(*ScrollWidget)) *ggui.Window
 	for i := range items {
 		items[i] = i
 	}
-	list := EachKeyed(ggui.State(items), func(i int) int { return i }, func(int, EachItem[int]) ggui.Widget { return EmptyBox().Size(100, 20) }).
-		EstimatedExtent(20).StickyHeaders(func(i int) bool { return i%10 == 0 })
+	list := VirtualList(ggui.State(items), func(i int) int { return i }, func(ggui.Build, int, ggui.Source[int]) ggui.Widget { return EmptyBox().Size(100, 20) }).
+		EstimatedExtent(20)
 	return ggui.NewWindowProbe(func() ggui.Widget {
 		s := Scroll(list).Controller(sc)
 		if config != nil {
@@ -412,7 +412,7 @@ func TestAScrollFollowingTheEndMovesWithinItsViewport(t *testing.T) {
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		// A line learns its height as it is laid out, as a chat's turn does:
 		// one mounting writes it.
-		line := func(int, EachItem[int]) ggui.Widget {
+		line := func(ggui.Build, int, ggui.Source[int]) ggui.Widget {
 			h := ggui.State(10.0)
 			return ggui.View(h, func(got float64) ggui.Widget {
 				return ggui.FromFuncs(func(ggui.Constraints, ggui.Env) ggui.Size {
@@ -421,7 +421,7 @@ func TestAScrollFollowingTheEndMovesWithinItsViewport(t *testing.T) {
 				}, func(*ggui.Canvas, ggui.Rect) {})
 			})
 		}
-		log := EachKeyed(lines, func(i int) int { return i }, line).EstimatedExtent(20)
+		log := VirtualList(lines, func(i int) int { return i }, line).EstimatedExtent(20)
 		return Row(Box(Scroll(log).FollowEnd().Controller(&sc)).Size(100, 100), EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 	defer p.Close()

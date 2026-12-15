@@ -192,7 +192,11 @@ func existingFiles(dir string) []string {
 func planFiles(o Options, r *Result) (map[string][]byte, error) {
 	base := filepath.Base(r.Dir)
 	var main bytes.Buffer
-	if err := mainTmpl.Execute(&main, map[string]string{"Name": r.Name, "Executable": base}); err != nil {
+	if err := mainTmpl.Execute(&main, map[string]string{
+		"ID":         project.DefaultID(r.Module),
+		"Name":       r.Name,
+		"Executable": base,
+	}); err != nil {
 		return nil, err
 	}
 	gomod := fmt.Sprintf("module %s\n\ngo %s\n", r.Module, goDirective)

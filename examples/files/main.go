@@ -114,11 +114,11 @@ func (m *model) build() ggui.Widget {
 		list,
 	).Space(1).Stretch()).Pad(24)).OnDrop(m.accept)
 	buttons := widget.Wrap(
-		ui.Button("Open…", m.open),
-		ui.Button("Open several…", m.openMany),
-		ui.Button("Choose folder…", m.folder),
-		ui.Button("Save…", m.save),
-		ui.Button("Clear", m.clear),
+		ui.Button("Open…", func(ggui.UI) { m.open() }),
+		ui.Button("Open several…", func(ggui.UI) { m.openMany() }),
+		ui.Button("Choose folder…", func(ggui.UI) { m.folder() }),
+		ui.Button("Save…", func(ggui.UI) { m.save() }),
+		ui.Button("Clear", func(ggui.UI) { m.clear() }),
 	).Gap(8)
 	return widget.Box(widget.Column(
 		widget.Expanded(zone),

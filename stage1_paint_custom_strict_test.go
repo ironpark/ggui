@@ -37,7 +37,7 @@ func TestStage1DirectCustomInOverlayDisposesImmediatelyAndMountBuildEnv(t *testi
 			}
 		})
 
-		root := ComponentB(func(b Build) Widget {
+		root := Component(func(b Build) Widget {
 			open := State(true)
 			b.Present(open, NewOverlay(OverlaySpec{
 				Layer: LayerModal,
@@ -165,8 +165,8 @@ func TestStage1StableSiblingComponentCacheHitPreservesCustomMount(t *testing.T) 
 		}
 	})
 
-	compA := Component(func() Widget { return customA })
-	compB := Component(func() Widget { return customB })
+	compA := Component(func(Build) Widget { return customA })
+	compB := Component(func(Build) Widget { return customB })
 	// Deliberately use unslotted legacyRowWidget inside Stable to test the hardest case.
 	scene := Stable(&legacyRowWidget{gap: 8, children: []Widget{compA, compB}})
 
@@ -371,7 +371,7 @@ func TestStage1ZeroBoundsPaintOnlyStillRunsUserEffect(t *testing.T) {
 			},
 		)
 
-		root := ComponentB(func(b Build) Widget {
+		root := Component(func(b Build) Widget {
 			b.Effect(func(r Read) Cleanup {
 				effectSeen = append(effectSeen, r.Get(sig))
 				return nil
@@ -412,7 +412,7 @@ func TestStage1ZeroBoundsPaintOnlyStillRunsUserEffect(t *testing.T) {
 		)
 
 		wp := NewWindowProbe(func() Widget {
-			return ComponentB(func(b Build) Widget {
+			return Component(func(b Build) Widget {
 				b.Effect(func(r Read) Cleanup {
 					effectSeen = append(effectSeen, r.Get(sig))
 					return nil
@@ -460,7 +460,7 @@ func TestStage1ProbeStrictIncrementalLayoutAndZOrder(t *testing.T) {
 		buggyW := 40.0
 		siblingSig := State(30.0)
 
-		staleCached := Component(func() Widget {
+		staleCached := Component(func(Build) Widget {
 			return Leaf(
 				func(lc *Layout, c Constraints) Size {
 					lc.Present()

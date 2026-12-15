@@ -433,7 +433,7 @@ func (h *rangeSliderThumb) HandleKey(ev ggui.KeyEvent) {
 	s.set(h.index, v)
 	s.commit()
 }
-func (h *rangeSliderThumb) Act(a ggui.Action) bool {
+func (h *rangeSliderThumb) Act(a ggui.SemanticsAction) bool {
 	s, vs := h.owner, h.owner.values()
 	if s.inter.IsInert() || h.index >= len(vs) {
 		return false

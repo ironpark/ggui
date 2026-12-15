@@ -433,8 +433,8 @@ func focusedNode(c *Canvas, focused *hitRegion) int {
 // one, so that a bridge raises the same types the app acts on rather than
 // copies of them. These are those types under these names.
 type (
-	// Action is one request aimed at a node.
-	Action = a11y.Action
+	// SemanticsAction is one accessibility request aimed at a node.
+	SemanticsAction = a11y.Action
 
 	// Politeness says how urgent an announcement is.
 	Politeness = a11y.Politeness
@@ -470,7 +470,7 @@ const (
 // the runtime's to arrange. Return false for an action the widget does not
 // handle, and the fallback runs instead.
 type Actor interface {
-	Act(a Action) bool
+	Act(a SemanticsAction) bool
 }
 
 // Announce queues text to be spoken. A tree diff cannot express "say this
@@ -498,7 +498,7 @@ func (p *Probe) Announce(text string, politeness Politeness) {
 // while something reads it. A pending PerformAction is such a reader: while one
 // waits, every frame builds the tree, and once it is carried out the window
 // goes back to building it only when asked.
-func (w *Window) PerformAction(id NodeID, act Action) {
+func (w *Window) PerformAction(id NodeID, act SemanticsAction) {
 	w.performs.Add(1)
 	var run func()
 	run = func() {
@@ -520,14 +520,14 @@ func (w *Window) PerformAction(id NodeID, act Action) {
 // PerformAction queues act as App.PerformAction does and then runs a frame, so that a
 // test sees what came of it without having to drive the loop by hand. The
 // queueing is the same, so the path under test is the real one.
-func (p *Probe) PerformAction(id NodeID, act Action) {
+func (p *Probe) PerformAction(id NodeID, act SemanticsAction) {
 	p.Post(func() { perform(&p.canvas, &p.input, id, act) })
 	p.Frame()
 }
 
 // perform routes act to the widget that described the node. It runs on the
 // UI goroutine, against the regions and the tree the last frame left.
-func perform(c *Canvas, in *inputState, id NodeID, act Action) {
+func perform(c *Canvas, in *inputState, id NodeID, act SemanticsAction) {
 	e := findSemNode(c, id)
 	if e == nil {
 		return

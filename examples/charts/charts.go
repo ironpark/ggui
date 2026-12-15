@@ -399,7 +399,7 @@ func chartCard(e chartExample) ggui.Widget {
 			mobile := e
 			mobile.Keys = []string{"mobile"}
 			selection := ggui.State("desktop")
-			widgets = append(widgets, widget.Row(ui.Button("Desktop", func() { selection.Set("desktop") }), ui.Button("Mobile", func() { selection.Set("mobile") })).Gap(8))
+			widgets = append(widgets, widget.Row(ui.Button("Desktop", func(ggui.UI) { selection.Set("desktop") }), ui.Button("Mobile", func(ggui.UI) { selection.Set("mobile") })).Gap(8))
 			widgets = append(widgets, ggui.View(selection, func(s string) chart.Chart {
 				if s == "mobile" {
 					return buildChart(mobile)

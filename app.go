@@ -1,6 +1,8 @@
 package ggui
 
 import (
+	"image"
+	"image/color"
 	"slices"
 	"strings"
 	"sync"
@@ -62,15 +64,71 @@ func (s *clipboardSlot) store(c platform.Clipboard) {
 	s.ptr.Store(&clipboardHolder{clipboard: c})
 }
 
-// AppConfig configures application-wide properties independent of any single
-// window.
+// AppConfig configures application-wide properties and the main window opened
+// by NewApp. ID is required and must be non-empty.
 type AppConfig struct {
-	// ID is the stable application identifier (e.g. "com.example.editor") used
-	// for persisted window placements and platform identification.
+	// ID is the required stable application identifier (e.g. "com.example.editor")
+	// used for persisted window placements and platform identification.
 	ID string
 	// Env optionally transforms the app's initial root environment (for example
 	// theme.Default().Apply) during app setup before the first frame.
 	Env func(Env) Env
+
+	// Main window configuration (mirrors Config).
+	Title          string
+	Width          int
+	Height         int
+	MinWidth       int
+	MinHeight      int
+	MaxWidth       int
+	MaxHeight      int
+	Position       *Point
+	Screen         string
+	PlacementKey   string
+	Resizable      bool
+	Frameless      bool
+	TitlebarHidden bool
+	TrafficLights  *Point
+	AlwaysOnTop    bool
+	Transparent    bool
+	Hidden         bool
+	Maximized      bool
+	Unfocused      bool
+	Icon           []image.Image
+	Background     color.Color
+	Inspector      string
+	Accessibility  AccessibilityMode
+	IdleMotion     IdleMotion
+}
+
+func (c AppConfig) windowConfig() Config {
+	return Config{
+		AppID:          c.ID,
+		Title:          c.Title,
+		Width:          c.Width,
+		Height:         c.Height,
+		MinWidth:       c.MinWidth,
+		MinHeight:      c.MinHeight,
+		MaxWidth:       c.MaxWidth,
+		MaxHeight:      c.MaxHeight,
+		Position:       c.Position,
+		Screen:         c.Screen,
+		PlacementKey:   c.PlacementKey,
+		Resizable:      c.Resizable,
+		Frameless:      c.Frameless,
+		TitlebarHidden: c.TitlebarHidden,
+		TrafficLights:  c.TrafficLights,
+		AlwaysOnTop:    c.AlwaysOnTop,
+		Transparent:    c.Transparent,
+		Hidden:         c.Hidden,
+		Maximized:      c.Maximized,
+		Unfocused:      c.Unfocused,
+		Icon:           c.Icon,
+		Background:     c.Background,
+		Inspector:      c.Inspector,
+		Accessibility:  c.Accessibility,
+		IdleMotion:     c.IdleMotion,
+	}
 }
 
 // App is the process's GUI: the event loop and the windows it drives. New and
@@ -140,9 +198,31 @@ type App struct {
 	closedHookOnce  sync.Once
 }
 
-// NewApp creates an App configured by appCfg whose main window uses winCfg and
-// renders the tree returned by build.
-func NewApp(appCfg AppConfig, winCfg Config, build Builder) *App {
+// NewApp creates an App configured by cfg whose main window renders the tree
+// returned by build, passing a live Build capability bound to the main window's
+// root owner. Panics immediately if cfg.ID is empty/whitespace or build is nil.
+func NewApp(cfg AppConfig, build func(b Build) Widget) *App {
+	if strings.TrimSpace(cfg.ID) == "" {
+		panic("ggui: NewApp requires a non-empty AppConfig.ID")
+	}
+	if build == nil {
+		panic("ggui: NewApp requires a non-nil build function")
+	}
+	return newApp(cfg, cfg.windowConfig(), func() Widget {
+		owner := reactive.CurrentOwner()
+		envFn := func() (Env, bool) {
+			if l := loopOf(owner); l != nil {
+				if w := l.world(); w.envSet {
+					return w.envAt, true
+				}
+			}
+			return CurrentEnv(), true
+		}
+		return withBuild(owner, envFn, build)
+	})
+}
+
+func newApp(appCfg AppConfig, winCfg Config, build Builder) *App {
 	// Every window of the app builds in one reactive runtime, made beside
 	// the Base of the goroutine that called New, so that state and widgets
 	// main built before Run are flushed by the app's frames.
@@ -176,7 +256,7 @@ func NewApp(appCfg AppConfig, winCfg Config, build Builder) *App {
 
 // New creates an App whose main window renders the tree returned by build.
 func New(cfg Config, build Builder) *App {
-	return NewApp(AppConfig{ID: cfg.AppID}, cfg, build)
+	return newApp(AppConfig{ID: cfg.AppID}, cfg, build)
 }
 
 // MainWindow returns the main window created by New or NewApp.
@@ -1202,7 +1282,7 @@ var systemClipboard = platform.NativeClipboard()
 // tree.
 type SemanticsHost interface {
 	// PerformAction carries out an accessibility action on a node.
-	PerformAction(id NodeID, act Action)
+	PerformAction(id NodeID, act SemanticsAction)
 	// Announce queues text for assistive technology to speak.
 	Announce(text string, politeness Politeness)
 	// Semantics returns the accessibility tree the last frame published.

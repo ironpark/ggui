@@ -31,7 +31,7 @@ type EachWidget[T any, K comparable] struct {
 	empty        ggui.Widget
 	emptyDispose ggui.Cleanup
 	key          func(int, T) K
-	build        func(K, EachItem[T]) ggui.Widget
+	build        func(ggui.Build, K, *ggui.StateValue[T], *ggui.StateValue[int]) ggui.Widget
 	retain       int               // offscreen rows kept mounted when virtualized (LRU limit)
 	retainAll    bool              // when true, never evicts offscreen rows
 	itemEq       func(a, b T) bool // how a row's item is compared; see ItemEqual
@@ -106,27 +106,24 @@ type EachItem[T any] struct {
 }
 
 // EachKeyed reuses rows by a unique key and preserves their local state while
-// values and indices change. The immutable row key is passed directly to build
-// alongside the reactive EachItem. Factories run untracked once per row
-// instance. Rows lay out vertically unless Horizontal is set. ItemExtent
-// virtualizes fixed-size rows inside Scroll; Else mounts an empty-list branch.
+// values and indices change. Each row receives a live ggui.Build capability
+// bound to the row's mount lifetime, the immutable row key, and a reactive
+// ggui.Source[T] for the item's value. Factories run untracked once per row
+// instance. Rows lay out vertically unless Horizontal is set; Else mounts an
+// empty-list branch. For virtualized large lists, use VirtualList.
 //
-// Panics at construction time if items, key, or build is nil.
-//
-// When the list changes, each kept row's Value is told of its item only if
-// the item differs from the one it held, by T's Equal method or by ==. A T
-// with neither, such as a struct holding a slice, cannot be compared, so
-// every kept row is told and whatever reads its Value runs again, for any
-// change to the list; ItemEqual supplies the comparison.
-func EachKeyed[T any, K comparable](items ggui.Readable[[]T], key func(T) K, build func(key K, item EachItem[T]) ggui.Widget) *EachWidget[T, K] {
-	property.Require(items, "EachKeyed")
-	if key == nil {
+// Panics at construction time if src, keyFn, or build is nil.
+func EachKeyed[T any, K comparable](src ggui.Source[[]T], keyFn func(T) K, build func(b ggui.Build, key K, item ggui.Source[T]) ggui.Widget) *EachWidget[T, K] {
+	property.Require(src, "EachKeyed")
+	if keyFn == nil {
 		panic("widget: EachKeyed requires non-nil key")
 	}
 	if build == nil {
 		panic("widget: EachKeyed requires non-nil build")
 	}
-	return each(items, func(_ int, value T) K { return key(value) }, build)
+	return each(src, func(_ int, value T) K { return keyFn(value) }, func(b ggui.Build, k K, item *ggui.StateValue[T], _ *ggui.StateValue[int]) ggui.Widget {
+		return build(b, k, item)
+	})
 }
 
 // Each reuses rows by position, passing the slot's index and reactive EachItem
@@ -136,10 +133,12 @@ func Each[T any](items ggui.Readable[[]T], build func(index int, item EachItem[T
 	if build == nil {
 		panic("widget: Each requires non-nil build")
 	}
-	return each(items, func(index int, _ T) int { return index }, build)
+	return each(items, func(index int, _ T) int { return index }, func(_ ggui.Build, k int, item *ggui.StateValue[T], pos *ggui.StateValue[int]) ggui.Widget {
+		return build(k, EachItem[T]{Value: item, Index: pos})
+	})
 }
 
-func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, build func(K, EachItem[T]) ggui.Widget) *EachWidget[T, K] {
+func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, build func(ggui.Build, K, *ggui.StateValue[T], *ggui.StateValue[int]) ggui.Widget) *EachWidget[T, K] {
 	f := &EachWidget[T, K]{
 		key:     key,
 		build:   build,
@@ -148,7 +147,7 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 		itemEq:  reactive.ComparableEqual[T](),
 		origin:  reactive.Origin(),
 	}
-	f.mount = ggui.Component(func() ggui.Widget {
+	f.mount = ggui.Component(func(ggui.Build) ggui.Widget {
 		f.mounted = true
 		f.scope = ggui.CurrentScope()
 		ggui.OnCleanup(func() {
@@ -386,22 +385,15 @@ func (f *EachWidget[T, K]) Unlisted() *EachWidget[T, K] {
 	return f
 }
 
-// ItemExtent fixes every child's height (width, with Horizontal) to v. The
-// list's size then follows from the count alone, and inside a Scroll only
-// the children in view are built, laid out and painted: a list of tens of
-// thousands of rows costs what the visible ones do.
-func (f *EachWidget[T, K]) ItemExtent(v float64) *EachWidget[T, K] {
+// setItemExtent configures fixed main-axis virtualization (exposed via VirtualList).
+func (f *EachWidget[T, K]) setItemExtent(v float64) *EachWidget[T, K] {
 	defer property.Watch(&f.props, &f.extent)()
 	f.extent = v
 	return f
 }
 
-// Retain keeps at most n rows that are out of view mounted when virtualized
-// inside a Scroll (defaults to DefaultVirtualRetain); negative values clamp
-// to 0. Evicted rows are disposed and rebuilt, with fresh local state, when
-// they scroll back in. A row holding focus or a pointer capture is never
-// evicted. Use RetainAll to keep every built offscreen row mounted.
-func (f *EachWidget[T, K]) Retain(n int) *EachWidget[T, K] {
+// setRetain configures LRU offscreen retention (exposed via VirtualList).
+func (f *EachWidget[T, K]) setRetain(n int) *EachWidget[T, K] {
 	f.checkConfig()
 	if n < 0 {
 		n = 0
@@ -411,9 +403,8 @@ func (f *EachWidget[T, K]) Retain(n int) *EachWidget[T, K] {
 	return f
 }
 
-// RetainAll disables LRU offscreen eviction for virtualized lists so every
-// built row stays mounted until its key is removed or the list is disposed.
-func (f *EachWidget[T, K]) RetainAll() *EachWidget[T, K] {
+// setRetainAll disables LRU offscreen eviction (exposed via VirtualList).
+func (f *EachWidget[T, K]) setRetainAll() *EachWidget[T, K] {
 	f.checkConfig()
 	f.retainAll = true
 	return f
@@ -447,8 +438,9 @@ func (f *EachWidget[T, K]) entry(i int) *eachEntry[T] {
 	if e == nil {
 		e = &eachEntry[T]{item: ggui.State(f.items[i]), position: ggui.State(i)}
 		e.item.WithEqual(f.itemEq) // nil, as for State, tells the row of every write
-		e.widget, e.dispose = f.scope.MountAs(e, fmt.Sprint(k), func() ggui.Widget {
-			w := f.build(k, EachItem[T]{Value: e.item, Index: e.position})
+		envFn := func() (ggui.Env, bool) { return f.env, true }
+		e.widget, e.dispose = f.scope.MountBuildAs(e, fmt.Sprint(k), envFn, func(b ggui.Build) ggui.Widget {
+			w := f.build(b, k, e.item, e.position)
 			if f.transition == nil {
 				return w
 			}
@@ -732,16 +724,8 @@ func (f *EachWidget[T, K]) checkConfig() {
 	}
 }
 
-// EstimatedExtent virtualizes rows of any size inside a Scroll: only the
-// rows in view, and some way either side, are built, laid out and
-// painted. A row is v long, along the list's axis, until it has been laid
-// out, and as long as it was after. As the size of rows above the window
-// comes to be known, or rows come in above it, the Scroll moves by as much,
-// so what is in view stays where it is. ItemExtent, for rows all of one
-// size, takes precedence. StickyHeaders keep to their rows.
-//
-//	widget.EachKeyed(messages, Message.ID, bubble).EstimatedExtent(120)
-func (f *EachWidget[T, K]) EstimatedExtent(v float64) *EachWidget[T, K] {
+// setEstimatedExtent configures variable-size virtualization (exposed via VirtualList).
+func (f *EachWidget[T, K]) setEstimatedExtent(v float64) *EachWidget[T, K] {
 	defer property.Watch(&f.props, &f.estimate)()
 	f.estimate = v
 	return f

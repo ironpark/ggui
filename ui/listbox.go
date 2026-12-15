@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -47,7 +48,7 @@ type ListBoxWidget[T any, K comparable] struct {
 func ListBox[T any, K comparable](items ggui.Readable[[]T], key func(T) K, row func(ggui.Readable[T]) ggui.Widget) *ListBoxWidget[T, K] {
 	l := &ListBoxWidget[T, K]{items: items, key: key}
 	l.label = func(item T) string { return sprint(key(item)) }
-	l.body = widget.EachKeyed(items, key, func(_ K, it widget.EachItem[T]) ggui.Widget { return l.row(it, row) }).
+	l.body = widget.EachKeyed(toSource(items), key, func(_ ggui.Build, k K, it ggui.Source[T]) ggui.Widget { return l.row(k, it, row) }).
 		Gap(2).Align(widget.AlignStretch).Unlisted()
 	return l
 }
@@ -148,10 +149,10 @@ func (l *ListBoxWidget[T, K]) activate(item T, k K) {
 	}
 }
 
-func (l *ListBoxWidget[T, K]) row(it widget.EachItem[T], content func(ggui.Readable[T]) ggui.Widget) ggui.Widget {
-	item := ggui.Untrack(it.Value.Get)
-	r := &listRow[T, K]{list: l, item: it.Value, index: it.Index, key: l.key(item)}
-	r.box = widget.Box(content(it.Value))
+func (l *ListBoxWidget[T, K]) row(key K, it ggui.Source[T], content func(ggui.Readable[T]) ggui.Widget) ggui.Widget {
+	item := ggui.Untrack(it.Get)
+	r := &listRow[T, K]{list: l, item: it, key: key}
+	r.box = widget.Box(content(it))
 	r.Role = ggui.RoleOption
 	r.SetName(l.label(item))
 	r.AutoKey()
@@ -163,7 +164,6 @@ type listRow[T any, K comparable] struct {
 	ggui.Interactive
 	list   *ListBoxWidget[T, K]
 	item   ggui.Readable[T]
-	index  ggui.Readable[int]
 	key    K
 	box    *widget.BoxWidget
 	theme  theme.Theme
@@ -241,7 +241,7 @@ func (r *listRow[T, K]) TabStop() bool {
 }
 
 // Act implements ggui.Actor: selecting the row.
-func (r *listRow[T, K]) Act(a ggui.Action) bool {
+func (r *listRow[T, K]) Act(a ggui.SemanticsAction) bool {
 	if r.IsInert() || (a.Kind != ggui.ActionSelect && a.Kind != ggui.ActionPress) {
 		return false
 	}
@@ -271,7 +271,11 @@ func (r *listRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 	if !r.ConsumesKey(ev) || ggui.Activates(ev) {
 		return
 	}
-	list, i := ggui.Untrack(l.items.Get), ggui.Untrack(r.index.Get)
+	list := ggui.Untrack(l.items.Get)
+	i := slices.IndexFunc(list, func(x T) bool { return l.key(x) == r.key })
+	if i < 0 {
+		return
+	}
 	if to, ok := navTarget(ev.Key, navVertical, i, len(list)); ok {
 		l.moveTo(list, to)
 	}

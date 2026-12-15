@@ -117,8 +117,8 @@ func TestVerticalAttachmentIsNarrowerWithNoText(t *testing.T) {
 func TestBubbleMessageAndMarkerComposition(t *testing.T) {
 	t.Parallel()
 	pressed, reactions := 0, 0
-	b := chat.Bubble(widget.Text("Choose this reply")).End().Outline().Action("Reply", func() { pressed++ }).Reactions(ui.Button("Like", func() { reactions++ }).Ghost()).ReactionsTop()
-	msg := chat.Message(b).Avatar(ui.Avatar("Ada").Size(32)).Header(widget.Text("Ada")).Footer(ui.Button("Retry", func() {}).Ghost()).End()
+	b := chat.Bubble(widget.Text("Choose this reply")).End().Outline().Action("Reply", func() { pressed++ }).Reactions(ui.Button("Like", func(ggui.UI) { reactions++ }).Ghost()).ReactionsTop()
+	msg := chat.Message(b).Avatar(ui.Avatar("Ada").Size(32)).Header(widget.Text("Ada")).Footer(ui.Button("Retry", func(ggui.UI) {}).Ghost()).End()
 	p := ggui.NewProbe(widget.Padding(widget.Column(msg, chat.Marker(widget.Text("Today")).Separator(), chat.Marker(widget.Text("Saved")).Border()).Gap(30), 24), ggui.Sz(500, 300))
 	defer p.Close()
 	p.Tap("Reply")
@@ -175,7 +175,7 @@ func TestMessageScrollerOpeningFollowingAndReaderIntent(t *testing.T) {
 	}
 	// A click on a descendant must pause following, even when it consumes input.
 	data := transcript(9)
-	data[8].Content = ui.Button("Select text action", func() {})
+	data[8].Content = ui.Button("Select text action", func(ggui.UI) {})
 	rows.Set(data)
 	p.Frame()
 	s.ScrollToEnd()

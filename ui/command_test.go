@@ -15,9 +15,9 @@ func TestGroupedCommandFilteringAndNavigation(t *testing.T) {
 	query := ggui.State("")
 	picked := ""
 	command := ui.Command(query,
-		ui.CommandItem("Alpha", func() { picked = "Alpha" }).Group("First"),
+		ui.CommandItem("Alpha", func(ggui.UI) { picked = "Alpha" }).Group("First"),
 		ui.CommandItem("Disabled", nil).Group("First").Disabled(true),
-		ui.CommandItem("Beta", func() { picked = "Beta" }).Group("Second"),
+		ui.CommandItem("Beta", func(ggui.UI) { picked = "Beta" }).Group("Second"),
 	).Height(220).InsetSearch()
 	dialog := presentOverlay(ggui.State(true), ui.CommandDialog(command))
 	p := ggui.NewProbe(dialog, ggui.Sz(500, 400))
@@ -45,7 +45,7 @@ func TestCommandDialogClosesOnChoosingAndTakesNewEntries(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(true)
 	picked := ""
-	command := ui.Command(ggui.State(""), ui.CommandItem("Alpha", func() { picked = "Alpha" })).
+	command := ui.Command(ggui.State(""), ui.CommandItem("Alpha", func(ggui.UI) { picked = "Alpha" })).
 		Empty("Nothing here").Hints().HintLabels("Move", "Run")
 	p := ggui.NewProbe(presentOverlay(open, ui.CommandDialog(command)), ggui.Sz(500, 400))
 	defer p.Close()
@@ -56,7 +56,7 @@ func TestCommandDialogClosesOnChoosingAndTakesNewEntries(t *testing.T) {
 	if picked != "Alpha" || ggui.Peek(open) {
 		t.Fatalf("picked %q, open %v", picked, ggui.Peek(open))
 	}
-	command.Entries(ui.CommandItem("Beta", func() { picked = "Beta" }))
+	command.Entries(ui.CommandItem("Beta", func(ggui.UI) { picked = "Beta" }))
 	open.Set(true)
 	p.Frame()
 	if _, ok := p.Find("Alpha"); ok {
@@ -149,7 +149,7 @@ func TestCommandStopsAtItsEndsUnlessItLoops(t *testing.T) {
 	entries := func() []ui.CommandEntry {
 		var out []ui.CommandEntry
 		for _, name := range []string{"Alpha", "Beta", "Gamma"} {
-			out = append(out, ui.CommandItem(name, func() { picked = name }))
+			out = append(out, ui.CommandItem(name, func(ggui.UI) { picked = name }))
 		}
 		return out
 	}
@@ -178,9 +178,9 @@ func TestCommandFiltersAndSkipsDisabled(t *testing.T) {
 	query := ggui.State("")
 	picked := ""
 	cmd := ui.Command(query,
-		ui.CommandItem("Unavailable", func() { t.Fatal("disabled action ran") }).Disabled(true),
-		ui.CommandItem("Open", func() { picked = "open" }).Keywords("file", "문서"),
-		ui.CommandItem("Save", func() { picked = "save" }),
+		ui.CommandItem("Unavailable", func(ggui.UI) { t.Fatal("disabled action ran") }).Disabled(true),
+		ui.CommandItem("Open", func(ggui.UI) { picked = "open" }).Keywords("file", "문서"),
+		ui.CommandItem("Save", func(ggui.UI) { picked = "save" }),
 	)
 	p := ggui.NewProbe(widget.Column(cmd), ggui.Sz(300, 260))
 	defer p.Close()
@@ -224,7 +224,7 @@ func TestCommandScrollsKeyboardHighlight(t *testing.T) {
 	picked := -1
 	entries := make([]ui.CommandEntry, 20)
 	for i := range entries {
-		entries[i] = ui.CommandItem(fmt.Sprintf("Action %d", i), func() { picked = i })
+		entries[i] = ui.CommandItem(fmt.Sprintf("Action %d", i), func(ggui.UI) { picked = i })
 	}
 	p := ggui.NewProbe(widget.Column(ui.Command(query, entries...).Height(60)), ggui.Sz(300, 160))
 	defer p.Close()

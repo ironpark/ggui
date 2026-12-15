@@ -46,7 +46,7 @@ func menuEntries(items []ggui.MenuItem) []MenuEntry {
 			out = append(out, sub)
 		default:
 			item := m
-			it := MenuItem(item.Label, func() { ggui.InvokeMenuItem(item) })
+			it := MenuItem(item.Label, func(ggui.UI) { ggui.InvokeMenuItem(item) })
 			if item.Chord != "" {
 				it = it.Shortcut(ggui.MustChord(item.Chord).Label())
 			}

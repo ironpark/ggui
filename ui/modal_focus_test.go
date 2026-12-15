@@ -15,9 +15,9 @@ func TestDialogAndSheetKeepSeparateFocusTraps(t *testing.T) {
 	dlgClicks, sheetClicks := 0, 0
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
-			b.Present(sheetOpen, ui.Sheet(ui.SheetRight, ui.Button("SheetBtn", func() { sheetClicks++ })).CloseButton(false))
-			b.Present(dlgOpen, ui.Dialog("", ui.Button("DlgBtn", func() { dlgClicks++ })).CloseButton(false))
+		return ggui.Component(func(b ggui.Build) ggui.Widget {
+			b.Present(sheetOpen, ui.Sheet(ui.SheetRight, ui.Button("SheetBtn", func(ggui.UI) { sheetClicks++ })).CloseButton(false))
+			b.Present(dlgOpen, ui.Dialog("", ui.Button("DlgBtn", func(ggui.UI) { dlgClicks++ })).CloseButton(false))
 			return ggui.Empty()
 		})
 	}, ggui.Sz(480, 320))
@@ -39,18 +39,18 @@ func TestNestedModalEscapeRestoresOuterOpenerFocus(t *testing.T) {
 	var clicks []string
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		return ggui.Component(func(b ggui.Build) ggui.Widget {
 			b.Present(outerOpen, ui.Dialog("", widget.Column(
-				ui.Button("First", func() { clicks = append(clicks, "first") }),
-				ui.Button("Open Inner", func() {
+				ui.Button("First", func(ggui.UI) { clicks = append(clicks, "first") }),
+				ui.Button("Open Inner", func(ggui.UI) {
 					clicks = append(clicks, "opener")
 					innerOpen.Set(true)
 				}),
 			)).Name("Outer").CloseButton(false))
-			b.Present(innerOpen, ui.Dialog("", ui.Button("Inner Action", func() {
+			b.Present(innerOpen, ui.Dialog("", ui.Button("Inner Action", func(ggui.UI) {
 				clicks = append(clicks, "inner")
 			})).Name("Inner").CloseButton(false))
-			return ui.Button("Open Outer", func() {
+			return ui.Button("Open Outer", func(ggui.UI) {
 				clicks = append(clicks, "page")
 				outerOpen.Set(true)
 			})

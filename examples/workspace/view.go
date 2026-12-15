@@ -8,7 +8,7 @@ import (
 )
 
 func build(m *model) ggui.Widget {
-	return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
 		port := b.Port()
 		var lastToast ggui.Cleanup
 		showToast := func(t ui.ToastEntry) {
@@ -26,7 +26,7 @@ func build(m *model) ggui.Widget {
 			}
 		}))
 		b.Present(m.Confirm, ui.AlertDialog("Delete selected task?", "This removes the task from this workspace.").
-			Confirm("Delete task", func() {
+			Confirm("Delete task", func(ggui.UI) {
 				m.delete()
 				showToast(ui.Toast("Task deleted", "The remaining tasks are unchanged."))
 			}).Destructive())
@@ -61,7 +61,7 @@ func header(m *model) ggui.Widget {
 	).Gap(8)
 	actions := widget.Row(
 		ui.ThemeSwitch(m.Dark),
-		ui.Tooltip(ui.Button("New task", m.create), "Create a task (⌘/Ctrl+N)"),
+		ui.Tooltip(ui.Button("New task", func(ggui.UI) { m.create() }), "Create a task (⌘/Ctrl+N)"),
 	).Gap(12).Align(widget.AlignCenter)
 	return widget.Responsive(680,
 		widget.Row(widget.Expanded(title), actions).Gap(24).Align(widget.AlignCenter),
@@ -112,13 +112,13 @@ func taskList(m *model) ggui.Widget {
 	).BindSelected(m.Selected).RowName(func(item task) string { return item.Title }).Height(210)
 
 	compactList := widget.EachKeyed(m.Visible, func(item task) int { return item.ID },
-		func(id int, row widget.EachItem[task]) ggui.Widget {
-			label := ggui.Map(row.Value, func(item task) string { return item.Title })
-			detail := ggui.Map(row.Value, func(item task) string { return item.Assignee + " · " + item.Status })
+		func(_ ggui.Build, id int, row ggui.Source[task]) ggui.Widget {
+			label := ggui.Map(row, func(item task) string { return item.Title })
+			detail := ggui.Map(row, func(item task) string { return item.Assignee + " · " + item.Status })
 			return ui.ButtonWith(widget.Column(
 				widget.TextOf(label),
 				ui.CaptionOf(detail),
-			).Gap(4).Stretch(), func() { m.Selected.Set(id) }).
+			).Gap(4).Stretch(), ggui.SetTo(m.Selected, id)).
 				BindName(label).Outline().Pad(12)
 		},
 	).Gap(8)
@@ -132,8 +132,8 @@ func taskList(m *model) ggui.Widget {
 	)
 	selection := ui.CaptionOf(selectedTitle)
 	actions := widget.Wrap(
-		ui.Button("Edit selected", m.edit).Outline().BindDisabled(noSelection),
-		ui.Button("Delete selected", m.askDelete).Outline().BindDisabled(noSelection),
+		ui.Button("Edit selected", func(ggui.UI) { m.edit() }).Outline().BindDisabled(noSelection),
+		ui.Button("Delete selected", func(ggui.UI) { m.askDelete() }).Outline().BindDisabled(noSelection),
 	).Gap(8)
 	selectionBar := widget.Responsive(760,
 		widget.Row(widget.Expanded(selection), actions).Gap(16).Align(widget.AlignCenter),
@@ -152,7 +152,7 @@ func taskList(m *model) ggui.Widget {
 			func() ggui.Widget { return rows },
 		).Else(func() ggui.Widget {
 			return ui.EmptyState("No matching tasks", "Try another search or create a task.").
-				Action(ui.Button("Clear filters", func() {
+				Action(ui.Button("Clear filters", func(ggui.UI) {
 					m.Query.Set("")
 					m.Filter.Set("All")
 				}).Outline())
@@ -174,8 +174,8 @@ func taskEditor(m *model, save func()) ui.DialogOverlay {
 		ui.Field("Assignee", ui.Combobox(assignee).BindOptions(m.Team).Name("Task assignee")),
 		ui.Field("Status", ui.Select(status).Options(statuses).Name("Task status")),
 		widget.Row(
-			ui.Button("Cancel edit", func() { m.Editing.Set(false) }).Outline(),
-			ui.Button("Save task", save).BindDisabled(invalid),
+			ui.Button("Cancel edit", func(ggui.UI) { m.Editing.Set(false) }).Outline(),
+			ui.Button("Save task", func(ggui.UI) { save() }).BindDisabled(invalid),
 		).Gap(8).Justify(widget.JustifyEnd),
 	).Gap(16).Stretch()).Width(440)
 }

@@ -204,7 +204,7 @@ func newCenteredModalWidget(spec DialogOverlay, close func()) *centeredModalWidg
 		sections = append(sections, w.footerRow)
 	}
 	if !spec.hideClose {
-		w.closeBtn = ButtonWith(Icon(icons.Close), close).Ghost().Size(ButtonIconSmall)
+		w.closeBtn = ButtonWith(Icon(icons.Close), func(ggui.UI) { close() }).Ghost().Size(ButtonIconSmall)
 		w.closeBtn.defaultWords = func(s *Strings) string { return s.Close }
 	}
 	w.col = widget.Column(sections...).Align(widget.AlignStretch)

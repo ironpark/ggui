@@ -26,7 +26,7 @@ func TestDragFromASourceDropsOnAZoneThatTakesIt(t *testing.T) {
 	taps, ended := 0, []bool{}
 	var got []widget.Dropped[int]
 	var hovers []bool
-	source := widget.DragSource(widget.Tap(widget.EmptyBox().Size(100, 40), func() { taps++ }), 7).OnDragEnd(func(d bool) { ended = append(ended, d) })
+	source := widget.DragSource(widget.Tap(widget.EmptyBox().Size(100, 40), func(ggui.UI) { taps++ }), 7).OnDragEnd(func(d bool) { ended = append(ended, d) })
 	strings := widget.DropZone(widget.EmptyBox().Size(100, 40), func(widget.Dropped[string]) { t.Fatal("a zone for strings took an int") })
 	zone := widget.DropZone(widget.EmptyBox().Size(100, 40), func(d widget.Dropped[int]) { got = append(got, d) }).OnHover(func(over bool) { hovers = append(hovers, over) })
 	p := ggui.NewProbe(widget.Column(source, widget.Stack(zone, strings)), ggui.Sz(100, 120))
@@ -110,11 +110,11 @@ func TestAListReordersByDraggingItsRows(t *testing.T) {
 		Name string
 	}
 	items := ggui.State([]item{{1, "a"}, {2, "b"}, {3, "c"}})
-	list := widget.EachKeyed(items, func(it item) int { return it.ID }, func(id int, row widget.EachItem[item]) ggui.Widget {
+	list := widget.EachKeyed(items, func(it item) int { return it.ID }, func(_ ggui.Build, id int, _ ggui.Source[item]) ggui.Widget {
 		return widget.DropZone(widget.DragSource(widget.EmptyBox().Size(100, 30), id), func(d widget.Dropped[int]) {
 			list := ggui.Untrack(items.Get)
 			from := slices.IndexFunc(list, func(it item) bool { return it.ID == d.Value })
-			to := ggui.Untrack(row.Index.Get)
+			to := slices.IndexFunc(list, func(it item) bool { return it.ID == id })
 			if !d.Before() {
 				to++
 			}
@@ -297,7 +297,7 @@ func TestZoneWithoutOnDropLetsTheDropFallThrough(t *testing.T) {
 	t.Parallel()
 	var outer, host int
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		inner := widget.Pointer(widget.Box(widget.Text("tap only")).Size(50, 50)).OnTap(func() {})
+		inner := widget.Pointer(widget.Box(widget.Text("tap only")).Size(50, 50)).OnTap(func(ggui.UI) {})
 		return widget.Pointer(widget.Box(inner).Size(200, 200)).OnDrop(func(ggui.DropEvent) { outer++ })
 	}, ggui.Sz(200, 200))
 	defer p.Close()
@@ -476,7 +476,7 @@ func TestReorderableOffersMoveActions(t *testing.T) {
 	if len(listItems) != 3 || listItems[0].Now != 1 || listItems[0].Max != 3 || listItems[0].Actions&ggui.ActionIncrement == 0 {
 		t.Fatalf("list items %+v; want three that know their place and can move", listItems)
 	}
-	p.PerformAction(listItems[0].ID, ggui.Action{Kind: ggui.ActionIncrement})
+	p.PerformAction(listItems[0].ID, ggui.SemanticsAction{Kind: ggui.ActionIncrement})
 	if got := ggui.Peek(items); !slices.Equal(got, []string{"b", "a", "c"}) {
 		t.Fatalf("increment on the first row: %v, want [b a c]", got)
 	}
@@ -484,7 +484,7 @@ func TestReorderableOffersMoveActions(t *testing.T) {
 	if !ok || handle.Actions&ggui.ActionDecrement == 0 {
 		t.Fatalf("handle %+v ok %v", handle, ok)
 	}
-	p.PerformAction(handle.ID, ggui.Action{Kind: ggui.ActionDecrement})
+	p.PerformAction(handle.ID, ggui.SemanticsAction{Kind: ggui.ActionDecrement})
 	if got := ggui.Peek(items); !slices.Equal(got, []string{"b", "c", "a"}) {
 		t.Fatalf("decrement on c's handle: %v, want [b c a]", got)
 	}
@@ -573,7 +573,7 @@ func BenchmarkReorderableFrame(b *testing.B) {
 func TestAButtonInASourceClicksOrDrags(t *testing.T) {
 	t.Parallel()
 	clicks := 0
-	source := widget.DragSource(widget.Row(widget.EmptyBox().Size(60, 40), ui.Button("Close", func() { clicks++ })), 1)
+	source := widget.DragSource(widget.Row(widget.EmptyBox().Size(60, 40), ui.Button("Close", func(ggui.UI) { clicks++ })), 1)
 	p := ggui.NewProbe(widget.Column(source), ggui.Sz(200, 100))
 	defer p.Close()
 	x, ok := p.FindRole(ggui.RoleButton, "Close")
@@ -603,7 +603,7 @@ func TestAPressThatFallsThroughASourceStillDragsIt(t *testing.T) {
 	t.Parallel()
 	taps := 0
 	source := widget.DragSource(widget.EmptyBox().Size(100, 40), 1)
-	p := ggui.NewProbe(widget.Column(widget.Pointer(source).OnTap(func() { taps++ })), ggui.Sz(200, 100))
+	p := ggui.NewProbe(widget.Column(widget.Pointer(source).OnTap(func(ggui.UI) { taps++ })), ggui.Sz(200, 100))
 	defer p.Close()
 	p.Click(ggui.Pt(20, 20))
 	if taps != 1 {
@@ -623,7 +623,7 @@ func TestAPressThatFallsThroughASourceStillDragsIt(t *testing.T) {
 func TestAPressOnAPopupOverASourceDragsNothing(t *testing.T) {
 	t.Parallel()
 	picked := 0
-	menu := widget.Popup(widget.EmptyBox().Size(20, 20), ui.Button("Pick", func() { picked++ })).Modal(false)
+	menu := widget.Popup(widget.EmptyBox().Size(20, 20), ui.Button("Pick", func(ggui.UI) { picked++ })).Modal(false)
 	source := widget.DragSource(widget.EmptyBox().Size(200, 200), 1)
 	p := ggui.NewProbe(widget.Stack(source, menu), ggui.Sz(300, 300))
 	defer p.Close()

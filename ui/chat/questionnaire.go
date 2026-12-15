@@ -657,7 +657,11 @@ func (q *QuestionnaireWidget) answerInput(item Question) *questionInput {
 
 // button makes an action button, worded at layout.
 func (q *QuestionnaireWidget) button(fn func(), outline bool) *questionButton {
-	b := ui.Button("", fn)
+	var onTap ggui.Action
+	if fn != nil {
+		onTap = func(ggui.UI) { fn() }
+	}
+	b := ui.Button("", onTap)
 	if outline {
 		b.Outline()
 	}
@@ -1000,7 +1004,7 @@ func (c *questionChoice) ConsumesKey(ev ggui.KeyEvent) bool {
 func (c *questionChoice) Describe() ggui.SemanticsNode {
 	return ggui.SemanticsNode{Role: c.Role, Name: c.SemanticName(), Description: c.option.Description, Checked: ggui.Tri(c.selected()), Disabled: c.IsInert(), Actions: ggui.ActionPress | ggui.ActionSelect | ggui.ActionFocus}
 }
-func (c *questionChoice) Act(a ggui.Action) bool {
+func (c *questionChoice) Act(a ggui.SemanticsAction) bool {
 	if c.IsInert() || (a.Kind != ggui.ActionPress && a.Kind != ggui.ActionSelect) {
 		return false
 	}

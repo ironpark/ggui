@@ -65,7 +65,7 @@ func TestAdvancedBindingsInvalidateCachedLayout(t *testing.T) {
 	fraction := ggui.State(.5)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Column(
-			ggui.Cached(ui.Accordion(open, ui.AccordionItem("a", "Header", ui.Button("Content", func() {})))),
+			ggui.Cached(ui.Accordion(open, ui.AccordionItem("a", "Header", ui.Button("Content", func(ggui.UI) {})))),
 			widget.Box(ggui.Cached(ui.Resizable(fraction, widget.EmptyBox(), widget.EmptyBox()))).Height(100),
 		)
 	}, ggui.Sz(201, 300))

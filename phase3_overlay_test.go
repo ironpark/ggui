@@ -42,7 +42,7 @@ func TestPhase3OverlayFiveLayerZOrderRegardlessOfInsertionOrder(t *testing.T) {
 
 	// Insert intentionally out of order: Inspector, Modal, Popover, Notice, Sheet.
 	p := ProbeBuilder(func() Widget {
-		return ComponentB(func(b Build) Widget {
+		return Component(func(b Build) Widget {
 			open := State(true)
 			b.Present(open, makeLayer(LayerInspector))
 			b.Present(open, makeLayer(LayerModal))
@@ -67,7 +67,7 @@ func TestPhase3LayerInspectorIsolatedAboveUserOverlays(t *testing.T) {
 
 	w := &Window{}
 	w.init(w, nil, func() Widget {
-		return ComponentB(func(b Build) Widget {
+		return Component(func(b Build) Widget {
 			open := State(true)
 			b.Present(open, NewOverlay(OverlaySpec{
 				Layer: LayerModal,
@@ -151,7 +151,7 @@ func TestPhase3BuildPresentLifecycleLiveEnvEscScrimAndUnmount(t *testing.T) {
 		return WithEnv(func(env Env) Env {
 			return env.With(envKey, envSig.Get())
 		}, If(mounted, func() Widget {
-			return ComponentB(func(b Build) Widget {
+			return Component(func(b Build) Widget {
 				b.Present(open, NewOverlay(OverlaySpec{
 					Layer:          LayerModal,
 					Modal:          true,
@@ -363,7 +363,7 @@ func TestPhase3ModalPointerOcclusionAndSameFrameFocusTrapConvergence(t *testing.
 	showOutside := State(true)
 
 	p := ProbeBuilder(func() Widget {
-		return ComponentB(func(b Build) Widget {
+		return Component(func(b Build) Widget {
 			b.Present(open, NewOverlay(OverlaySpec{
 				Layer:          LayerModal,
 				Modal:          true,
@@ -455,7 +455,7 @@ func TestPhase3HigherLayerNonTrapEscDismissesBeforeLowerModal(t *testing.T) {
 	noticeOpen := State(true)
 
 	p := ProbeBuilder(func() Widget {
-		return ComponentB(func(b Build) Widget {
+		return Component(func(b Build) Widget {
 			b.Present(modalOpen, NewOverlay(OverlaySpec{
 				Layer:        LayerModal,
 				Modal:        true,
@@ -507,7 +507,7 @@ func TestPhase3FocusTrapClearsStaleFocusWithNilReturnAndMidTrapUnmount(t *testin
 	open := State(false)
 
 	p := ProbeBuilder(func() Widget {
-		return ComponentB(func(b Build) Widget {
+		return Component(func(b Build) Widget {
 			b.Present(open, NewOverlay(OverlaySpec{
 				Layer:     LayerModal,
 				Modal:     true,
@@ -571,7 +571,7 @@ func TestPhase3OverlayValidationPanics(t *testing.T) {
 	var expiredB Build
 	var expiredU UI
 	p := ProbeBuilder(func() Widget {
-		return ComponentB(func(b Build) Widget {
+		return Component(func(b Build) Widget {
 			expiredB = b
 			mustPanic("Build.Present(nil open)", func() { b.Present(nil, validOv) })
 			mustPanic("Build.Present(nil overlay)", func() { b.Present(State(false), nil) })

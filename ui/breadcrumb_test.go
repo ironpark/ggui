@@ -77,7 +77,7 @@ func TestBreadcrumbLinkTakesKeyboardAndAccessibleActivation(t *testing.T) {
 		t.Fatalf("Tab focused %+v, want the Home link", focused)
 	}
 	p.Key("enter")
-	act(t, p, ggui.RoleLink, "Home", ggui.Action{Kind: ggui.ActionPress})
+	act(t, p, ggui.RoleLink, "Home", ggui.SemanticsAction{Kind: ggui.ActionPress})
 	if home != 2 {
 		t.Fatalf("the link ran %d times, want once for Enter and once for the press action", home)
 	}

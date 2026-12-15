@@ -949,7 +949,7 @@ func (t *RichTextWidget) Describe() ggui.SemanticsNode {
 }
 
 // Act implements Actor: a screen reader moves the selection.
-func (t *RichTextWidget) Act(a ggui.Action) bool {
+func (t *RichTextWidget) Act(a ggui.SemanticsAction) bool {
 	if a.Kind != ggui.ActionSetSelection || !t.selectable {
 		return false
 	}

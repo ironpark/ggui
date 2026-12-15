@@ -74,7 +74,7 @@ func TestKeyedIdentityAcrossParentsAndRemount(t *testing.T) {
 	show := ggui.State(true)
 	var controls [2]*ui.CheckboxWidget
 	panel := func(index int, value *ggui.StateValue[bool], label string) ggui.Widget {
-		return ggui.Component(func() ggui.Widget {
+		return ggui.Component(func(ggui.Build) ggui.Widget {
 			visible := ggui.Derived(func(ggui.Read) bool { parent.Get(); return index != 0 || show.Get() })
 			return ggui.If(visible, func() ggui.Widget {
 				return ggui.Reactive(func() ggui.Widget {
@@ -147,7 +147,7 @@ func (w *focusRequester) Paint(dst *ggui.Canvas, r ggui.Rect) {
 func TestCompositeFocusRequestAndInputObserver(t *testing.T) {
 	t.Parallel()
 	actions, observed := 0, 0
-	b := ui.Button("Child", func() { actions++ })
+	b := ui.Button("Child", func(ggui.UI) { actions++ })
 	w := &focusRequester{child: b, target: b, request: true, observed: &observed}
 	p := ggui.NewProbe(w, ggui.Sz(200, 100))
 	defer p.Close()
@@ -176,9 +176,9 @@ func TestInputObserversRespectModalScope(t *testing.T) {
 	t.Parallel()
 	observed := 0
 	open := ggui.State(true)
-	background := &focusRequester{child: ui.Button("Background", func() {}), observed: &observed}
-	root := ggui.ComponentB(func(b ggui.Build) ggui.Widget {
-		b.Present(open, ui.Dialog("", ui.Button("Modal", func() {})))
+	background := &focusRequester{child: ui.Button("Background", func(ggui.UI) {}), observed: &observed}
+	root := ggui.Component(func(b ggui.Build) ggui.Widget {
+		b.Present(open, ui.Dialog("", ui.Button("Modal", func(ggui.UI) {})))
 		return background
 	})
 	p := ggui.NewProbe(root, ggui.Sz(400, 300))
@@ -196,7 +196,7 @@ func TestComponentGivesControlsStableIdentity(t *testing.T) {
 	rebuild := ggui.State(0)
 	var input *widget.TextInputWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Component(func() ggui.Widget {
+		return ggui.Component(func(ggui.Build) ggui.Widget {
 			return ggui.Reactive(func() ggui.Widget { rebuild.Get(); input = widget.TextInput(value); return input })
 		})
 	}, ggui.Sz(200, 100))

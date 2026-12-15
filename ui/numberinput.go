@@ -292,7 +292,7 @@ func (n *NumberInputWidget) describe(node *ggui.SemanticsNode) {
 
 // act increments, decrements and sets the value, from a number or from
 // text; moving the caret is the editor's.
-func (n *NumberInputWidget) act(a ggui.Action) bool {
+func (n *NumberInputWidget) act(a ggui.SemanticsAction) bool {
 	switch a.Kind {
 	case ggui.ActionIncrement:
 		n.stepBy(1)

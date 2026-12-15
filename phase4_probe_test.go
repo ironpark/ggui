@@ -78,7 +78,7 @@ func TestProbeLiveComputationsAndAssertCleanClose(t *testing.T) {
 		Watch(n, func(v int) {
 			watchVal = v
 		})
-		return Component(func() Widget {
+		return Component(func(Build) Widget {
 			Effect(func() Cleanup {
 				_ = n.Get()
 				return nil

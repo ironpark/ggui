@@ -145,7 +145,7 @@ func galleryPage(dark ggui.Binding[bool], search, category *ggui.StateValue[stri
 	filters := ggui.View(category, func(selected string) *widget.WrapWidget {
 		var buttons []ggui.Widget
 		for _, label := range []string{"All", "Inputs", "Navigation", "Feedback", "Layout", "Data"} {
-			button := ui.Button(fmt.Sprintf("%s  %d", label, counts[label]), func() {
+			button := ui.Button(fmt.Sprintf("%s  %d", label, counts[label]), func(ggui.UI) {
 				category.Set(label)
 				scroll.Set(0)
 			}).Name(label)
@@ -160,12 +160,12 @@ func galleryPage(dark ggui.Binding[bool], search, category *ggui.StateValue[stri
 	header := widget.Box(widget.Column(
 		widget.Row(ui.Title("Component gallery").Size(28), widget.Spacer(), ui.ThemeSwitch(dark)).Gap(16),
 		ui.Caption("Explore the building blocks. Try an interaction, adjust the theme, make it yours."),
-		widget.Row(widget.Expanded(field), ui.Button("Commands", commands).Outline()).Gap(12),
+		widget.Row(widget.Expanded(field), ui.Button("Commands", func(ggui.UI) { commands() }).Outline()).Gap(12),
 		filters,
 	).Gap(14).Stretch()).Pad(24, 28).Fill(theme.Card)
 	content := ggui.View(shown, func(cards []ggui.Widget) ggui.Widget {
 		if len(cards) == 0 {
-			return ui.EmptyState("No matching components", "Try a different search or explore another category.").Action(ui.Button("Clear filters", reset))
+			return ui.EmptyState("No matching components", "Try a different search or explore another category.").Action(ui.Button("Clear filters", func(ggui.UI) { reset() }))
 		}
 		return previewGrid(cards)
 	})

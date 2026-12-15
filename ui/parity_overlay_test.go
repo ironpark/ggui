@@ -38,7 +38,7 @@ func TestDialogDescriptionAndFooterBand(t *testing.T) {
 	saved := 0
 	d := ui.Dialog("Edit profile", widget.Text("Body")).
 		Description("Make changes to your profile here.").
-		Footer(ui.Button("Cancel", nil).Outline(), ui.Button("Save", func() { saved++ }))
+		Footer(ui.Button("Cancel", nil).Outline(), ui.Button("Save", func(ggui.UI) { saved++ }))
 	p := openModal(t, d, ggui.Sz(640, 480))
 	panel := sem(t, p, ggui.RoleDialog, "Edit profile")
 	title := sem(t, p, ggui.RoleHeading, "Edit profile")

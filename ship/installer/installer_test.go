@@ -491,8 +491,8 @@ func TestCustomBuildUIAndPreviewMode(t *testing.T) {
 		BuildUI: func(ctx *Context) ggui.Widget {
 			return widget.Column(
 				ui.Title("One-Click "+ctx.Meta().Name),
-				ui.Button("Install Now", ctx.StartInstall),
-				ui.Button("Done", ctx.Finish),
+				ui.Button("Install Now", func(ggui.UI) { ctx.StartInstall() }),
+				ui.Button("Done", func(ggui.UI) { ctx.Finish() }),
 			).Space(1)
 		},
 	}

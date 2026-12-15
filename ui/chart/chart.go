@@ -515,7 +515,7 @@ func (c *CartesianChartWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 func (c *CartesianChartWidget) Semantics() (ggui.Role, string)    { return c.core.Semantics() }
 func (c *CartesianChartWidget) Describe() ggui.SemanticsNode      { return c.core.Describe() }
-func (c *CartesianChartWidget) Act(a ggui.Action) bool            { return c.core.Act(a) }
+func (c *CartesianChartWidget) Act(a ggui.SemanticsAction) bool   { return c.core.Act(a) }
 func (c *CartesianChartWidget) ConsumesKey(ev ggui.KeyEvent) bool { return c.core.ConsumesKey(ev) }
 func (c *CartesianChartWidget) HandleKey(ev ggui.KeyEvent)        { c.core.HandleKey(ev) }
 func (c *CartesianChartWidget) HandlePointer(ev ggui.PointerEvent) bool {
@@ -760,7 +760,7 @@ func (c *RadialChartWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 func (c *RadialChartWidget) Semantics() (ggui.Role, string)    { return c.core.Semantics() }
 func (c *RadialChartWidget) Describe() ggui.SemanticsNode      { return c.core.Describe() }
-func (c *RadialChartWidget) Act(a ggui.Action) bool            { return c.core.Act(a) }
+func (c *RadialChartWidget) Act(a ggui.SemanticsAction) bool   { return c.core.Act(a) }
 func (c *RadialChartWidget) ConsumesKey(ev ggui.KeyEvent) bool { return c.core.ConsumesKey(ev) }
 func (c *RadialChartWidget) HandleKey(ev ggui.KeyEvent)        { c.core.HandleKey(ev) }
 func (c *RadialChartWidget) HandlePointer(ev ggui.PointerEvent) bool {
@@ -1151,7 +1151,7 @@ func (c *chartCore) Describe() ggui.SemanticsNode {
 }
 
 // Act lets assistive technologies explore chart categories without a pointer.
-func (c *chartCore) Act(a ggui.Action) bool {
+func (c *chartCore) Act(a ggui.SemanticsAction) bool {
 	if len(c.data) == 0 {
 		return false
 	}

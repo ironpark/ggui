@@ -21,7 +21,7 @@ func TestStage1PortPostConcurrentUnmountRace(t *testing.T) {
 
 		p := ProbeBuilder(func() Widget {
 			return If(show, func() Widget {
-				return ComponentB(func(b Build) Widget {
+				return Component(func(b Build) Widget {
 					port = b.Port()
 					mounted.Store(true)
 					b.OnCleanup(func() { mounted.Store(false) })
@@ -78,7 +78,7 @@ func TestStage1UIAsyncBoundedCleanupsAndContextCancel(t *testing.T) {
 	var port Port
 
 	p := ProbeBuilder(func() Widget {
-		return ComponentB(func(b Build) Widget {
+		return Component(func(b Build) Widget {
 			owner = reactive.CurrentOwner()
 			port = b.Port()
 			return sized(10, 10)
@@ -167,7 +167,7 @@ func TestStage1TopLevelAsyncBoundedCleanups(t *testing.T) {
 	var runNext func(int, chan<- struct{})
 
 	p := ProbeBuilder(func() Widget {
-		return Component(func() Widget {
+		return Component(func(Build) Widget {
 			owner = reactive.CurrentOwner()
 			runNext = func(i int, doneCh chan<- struct{}) {
 				reactive.WithOwner(owner, func() {
@@ -222,7 +222,7 @@ func TestStage1BuildEffectAndWatchSubtreeEnv(t *testing.T) {
 	t.Run("static Provide(key, 42)", func(t *testing.T) {
 		var effectGot, watchGot int
 		p := ProbeBuilder(func() Widget {
-			return Provide(valKey, 42, ComponentB(func(b Build) Widget {
+			return Provide(valKey, 42, Component(func(b Build) Widget {
 				b.Effect(func(r Read) Cleanup {
 					effectGot, _ = r.Env().Get(valKey)
 					return nil
@@ -252,7 +252,7 @@ func TestStage1BuildEffectAndWatchSubtreeEnv(t *testing.T) {
 		p := ProbeBuilder(func() Widget {
 			return WithEnv(func(e Env) Env {
 				return e.With(valKey, envSig.Get())
-			}, ComponentB(func(b Build) Widget {
+			}, Component(func(b Build) Widget {
 				b.Effect(func(r Read) Cleanup {
 					v, _ := r.Env().Get(valKey)
 					effectVals = append(effectVals, v)
@@ -355,7 +355,7 @@ func TestStage1DerivedEnvSubtreeIsolation(t *testing.T) {
 		return column(
 			Provide(k, 1, column(
 				layoutReader(&layoutLeft, &nonEnvLeft, &formatLeft),
-				ComponentB(func(b Build) Widget {
+				Component(func(b Build) Widget {
 					b.Watch(d, func(_ UI, v int) Cleanup { watchLeft = v; return nil })
 					b.Effect(func(r Read) Cleanup {
 						effectLeft = r.Get(d)
@@ -369,7 +369,7 @@ func TestStage1DerivedEnvSubtreeIsolation(t *testing.T) {
 				return e.With(k, rightSig.Get())
 			}, column(
 				layoutReader(&layoutRight, &nonEnvRight, &formatRight),
-				ComponentB(func(b Build) Widget {
+				Component(func(b Build) Widget {
 					b.Watch(d, func(_ UI, v int) Cleanup { watchRight = v; return nil })
 					b.Effect(func(r Read) Cleanup {
 						effectRight = r.Get(d)

@@ -328,8 +328,8 @@ func Reorderable[T any, K comparable](items ggui.Binding[[]T], key func(T) K, bu
 		shift: map[K]*ggui.Motion{}, painted: map[K]float64{},
 	}}
 	l.st.owner = l
-	l.list = EachKeyed(items, key, func(k K, it EachItem[T]) ggui.Widget {
-		return &reorderRow[T, K]{list: l, key: k, child: build(it)}
+	l.list = each(items, func(_ int, v T) K { return key(v) }, func(_ ggui.Build, k K, item *ggui.StateValue[T], pos *ggui.StateValue[int]) ggui.Widget {
+		return &reorderRow[T, K]{list: l, key: k, child: build(EachItem[T]{Value: item, Index: pos})}
 	}).Unlisted()
 	return l
 }
@@ -760,10 +760,10 @@ func (w *reorderRow[T, K]) Describe() ggui.SemanticsNode {
 
 // Act implements Actor: an assistive technology moves the row down with
 // increment and up with decrement.
-func (w *reorderRow[T, K]) Act(a ggui.Action) bool { return reorderAct(w, a) }
+func (w *reorderRow[T, K]) Act(a ggui.SemanticsAction) bool { return reorderAct(w, a) }
 
 // reorderAct moves t down for increment and up for decrement.
-func reorderAct(t reorderTarget, a ggui.Action) bool {
+func reorderAct(t reorderTarget, a ggui.SemanticsAction) bool {
 	switch a.Kind {
 	case ggui.ActionIncrement:
 		return t.moveBy(1)
@@ -914,7 +914,7 @@ func (h *ReorderHandleWidget) Describe() ggui.SemanticsNode {
 }
 
 // Act implements Actor: increment moves the row down, decrement up.
-func (h *ReorderHandleWidget) Act(a ggui.Action) bool {
+func (h *ReorderHandleWidget) Act(a ggui.SemanticsAction) bool {
 	if h.row == nil || h.inter.IsInert() {
 		return false
 	}

@@ -15,7 +15,7 @@ func TestPopoverFocusDismissalAndBinding(t *testing.T) {
 	disabled := ggui.State(false)
 	closes, outside := 0, 0
 	pover := ui.Popover("Settings", widget.Column(ui.Button("First", nil), ui.Button("Second", nil))).Modal(true).BindOpen(open).BindDisabled(disabled).OnClose(func() { closes++ })
-	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(pover, widget.EmptyBox().Height(160), ui.Button("Outside", func() { outside++ }))), ggui.Sz(440, 380))
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(pover, widget.EmptyBox().Height(160), ui.Button("Outside", func(ggui.UI) { outside++ }))), ggui.Sz(440, 380))
 	defer p.Close()
 	p.Key("tab")
 	p.Key("enter")
@@ -62,7 +62,7 @@ func TestPopoverKeyedRebuildAndComposition(t *testing.T) {
 	var pop *ui.PopoverWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		_ = revision.Get()
-		pop = ui.PopoverWith(widget.Text("Open custom"), ui.Button("Close content", func() { pop.Hide() })).Name("Custom").Key("custom").Width(240).Pad(12)
+		pop = ui.PopoverWith(widget.Text("Open custom"), ui.Button("Close content", func(ggui.UI) { pop.Hide() })).Name("Custom").Key("custom").Width(240).Pad(12)
 		return widget.Column(pop)
 	}, ggui.Sz(360, 320))
 	defer p.Close()
@@ -87,13 +87,13 @@ func TestPopoverAccessibleActionsAndSmallViewport(t *testing.T) {
 	pop := ui.Popover("Open", widget.Column(ui.Button("A", nil), widget.EmptyBox().Height(500), ui.Button("Z", nil)))
 	p := ggui.NewProbe(widget.Column(widget.EmptyBox().Height(140), pop), ggui.Sz(180, 180))
 	defer p.Close()
-	act(t, p, ggui.RoleButton, "Open", ggui.Action{Kind: ggui.ActionExpand})
+	act(t, p, ggui.RoleButton, "Open", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	p.Advance(time.Second)
 	r := pop.Popup().Rect()
 	if r.Origin.X < 0 || r.Origin.Y < 0 || r.Origin.X+r.Size.W > 180 || r.Origin.Y+r.Size.H > 180 {
 		t.Fatalf("popup outside viewport: %v", r)
 	}
-	act(t, p, ggui.RoleButton, "Open", ggui.Action{Kind: ggui.ActionCollapse})
+	act(t, p, ggui.RoleButton, "Open", ggui.SemanticsAction{Kind: ggui.ActionCollapse})
 	if pop.IsOpen() {
 		t.Fatal("accessible collapse failed")
 	}
@@ -103,7 +103,7 @@ func TestPopoverDefaultsAreNonmodalAndCentered(t *testing.T) {
 	t.Parallel()
 	clicks := 0
 	pop := ui.Popover("Open", ui.Button("Inside", nil))
-	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Padding(pop, 0, 200), widget.EmptyBox().Height(150), ui.Button("Outside", func() { clicks++ }))), ggui.Sz(600, 350))
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Padding(pop, 0, 200), widget.EmptyBox().Height(150), ui.Button("Outside", func(ggui.UI) { clicks++ }))), ggui.Sz(600, 350))
 	defer p.Close()
 	p.Tap("Open")
 	p.Frame()

@@ -36,7 +36,7 @@ func (w sidebarTriggerIcon) Paint(dst *ggui.Canvas, r ggui.Rect) {
 //	top := widget.Row(ui.SidebarTrigger(collapsed), title)
 func SidebarTrigger(collapsed ggui.Binding[bool]) *ButtonWidget {
 	icon := sidebarTriggerIcon{Icon(icons.PanelLeft)}
-	b := ButtonWith(icon, func() { collapsed.Set(!ggui.Untrack(collapsed.Get)) }).Ghost().Pad(6)
+	b := ButtonWith(icon, func(ggui.UI) { collapsed.Set(!ggui.Untrack(collapsed.Get)) }).Ghost().Pad(6)
 	b.defaultWords = func(s *Strings) string { return s.ToggleSidebar }
 	return b
 }
@@ -105,7 +105,7 @@ func (h sidebarRail) Semantics() (ggui.Role, string) {
 }
 
 // Act implements ggui.Actor.
-func (h sidebarRail) Act(a ggui.Action) bool {
+func (h sidebarRail) Act(a ggui.SemanticsAction) bool {
 	if a.Kind != ggui.ActionPress || h.s.inter.IsInert() {
 		return false
 	}

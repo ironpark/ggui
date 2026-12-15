@@ -315,7 +315,7 @@ func TestProbeLooseNaturalSizingClampingAndHitTesting(t *testing.T) {
 
 	// With Loose(), Frame() returns natural size and paints hit regions at that size.
 	taps := 0
-	btn := widget.Tap(widget.EmptyBox().Size(90, 36), func() { taps++ })
+	btn := widget.Tap(widget.EmptyBox().Size(90, 36), func(ggui.UI) { taps++ })
 	looseProbe := ggui.NewProbe(btn, ggui.Sz(400, 300)).Loose()
 	defer looseProbe.Close()
 

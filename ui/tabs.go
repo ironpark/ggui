@@ -637,7 +637,7 @@ func (l tabLabel) Describe() ggui.SemanticsNode {
 }
 
 // Act implements ggui.Actor: showing this tab's page.
-func (l tabLabel) Act(a ggui.Action) bool {
+func (l tabLabel) Act(a ggui.SemanticsAction) bool {
 	if l.t.inter.IsInert() || !l.t.enabled(l.i) || (a.Kind != ggui.ActionSelect && a.Kind != ggui.ActionPress) {
 		return false
 	}
@@ -693,7 +693,7 @@ func (t *TabsWidget) Describe() ggui.SemanticsNode {
 }
 
 // Act forwards a request to focus the list to its roving tab.
-func (t *TabsWidget) Act(a ggui.Action) bool {
+func (t *TabsWidget) Act(a ggui.SemanticsAction) bool {
 	if a.Kind != ggui.ActionFocus || t.inter.IsInert() || t.focusIndex() < 0 {
 		return false
 	}

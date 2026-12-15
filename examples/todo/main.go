@@ -24,9 +24,9 @@ import (
 // from the Env at layout, and every part that changes is bound to a signal
 // or a derived value on the model.
 func build(m *model) ggui.Widget {
-	return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(m.Confirm, ui.AlertDialog("Clear done?", "Every finished item is removed.").
-			Confirm("Remove", m.clearDone).Destructive())
+			Confirm("Remove", func(ggui.UI) { m.clearDone() }).Destructive())
 		content := widget.Column(
 			widget.Row(ui.Title("todo"), widget.Spacer(), ui.Switch(m.Dark, "Dark")),
 			composer(m),
@@ -44,7 +44,7 @@ func composer(m *model) ggui.Widget {
 	input := ui.TextField(m.Draft).Placeholder("What needs doing?").OnSubmit(func(string) { m.add() })
 	return ui.Field("New item", widget.Row(
 		widget.Expanded(input),
-		ui.Button("Add", m.add),
+		ui.Button("Add", func(ggui.UI) { m.add() }),
 	).Space(1)).Help("Enter adds it").BindError(m.DraftError)
 }
 
@@ -53,7 +53,7 @@ func composer(m *model) ggui.Widget {
 func list(m *model) ggui.Widget {
 	return widget.EachKeyed(m.Visible,
 		func(td *Todo) int { return td.ID },
-		func(_ int, item widget.EachItem[*Todo]) ggui.Widget { return row(m, ggui.Peek(item.Value)) },
+		func(_ ggui.Build, _ int, item ggui.Source[*Todo]) ggui.Widget { return row(m, ggui.Peek(item)) },
 	).Space(0.5).
 		Transition(func(w ggui.Widget) *widget.TransitionWidget { return widget.Transition(w).Fade().Slide(-16, 0) }).
 		Else(func() ggui.Widget { return ui.EmptyState("Nothing here", "Add an item above, or pick another filter.") })
@@ -66,7 +66,7 @@ func row(m *model, td *Todo) ggui.Widget {
 	editing := ggui.State(false)
 	check := ui.Checkbox(td.Done, "")
 	check.BindName(ggui.Sprintf("Done: %s", td.Title)) // Checkbox names itself after its label; this one has none
-	remove := ui.Button("×", func() { m.remove(td.ID) }).BindName(ggui.Sprintf("Remove %s", td.Title)).Outline().Pad(2, 8)
+	remove := ui.Button("×", func(ggui.UI) { m.remove(td.ID) }).BindName(ggui.Sprintf("Remove %s", td.Title)).Outline().Pad(2, 8)
 	return widget.Row(check, widget.Expanded(title(td, editing)), remove).Space(1)
 }
 
@@ -83,13 +83,13 @@ func title(td *Todo, editing *ggui.StateValue[bool]) ggui.Widget {
 			return ui.CaptionOf(td.Title)
 		}).
 			Else(func() ggui.Widget { return widget.TextOf(td.Title) })
-		return widget.Tap(text, func() { editing.Set(true) })
+		return widget.Tap(text, func(ggui.UI) { editing.Set(true) })
 	})
 }
 
 // footer shows what is left, the filter, and the clear action.
 func footer(m *model) ggui.Widget {
-	clear := ui.Button("Clear done", m.askClearDone).Outline().BindDisabled(m.NoneDone)
+	clear := ui.Button("Clear done", func(ggui.UI) { m.askClearDone() }).Outline().BindDisabled(m.NoneDone)
 	return widget.Row(
 		ui.Captionf("%d left", m.Left).NoWrap(),
 		widget.Spacer(),

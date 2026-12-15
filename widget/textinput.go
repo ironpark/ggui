@@ -61,7 +61,7 @@ type TextInputWidget struct {
 	claims            func(ggui.KeyEvent) bool
 	onPasteImage      func(png []byte) bool
 	onDescribe        func(*ggui.SemanticsNode)
-	onAction          func(ggui.Action) bool
+	onAction          func(ggui.SemanticsAction) bool
 	filter            func(string) string
 	escapeUsed        bool
 	inheritedDisabled bool
@@ -375,7 +375,7 @@ func (t *TextInputWidget) OnDescribe(fn func(*ggui.SemanticsNode)) *TextInputWid
 // at the editor: one it returns true for is done, and any other the editor
 // carries out as it would without it. It is not called while the editor is
 // disabled.
-func (t *TextInputWidget) OnAction(fn func(ggui.Action) bool) *TextInputWidget {
+func (t *TextInputWidget) OnAction(fn func(ggui.SemanticsAction) bool) *TextInputWidget {
 	t.onAction = fn
 	return t
 }

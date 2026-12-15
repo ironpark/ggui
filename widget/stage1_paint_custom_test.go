@@ -174,8 +174,8 @@ func TestStage1StableRowSiblingComponentCacheHit(t *testing.T) {
 	})
 
 	scene := ggui.Stable(widget.Row(
-		ggui.Component(func() ggui.Widget { return customA }),
-		ggui.Component(func() ggui.Widget { return widget.Row(trackedB, customB) }),
+		ggui.Component(func(ggui.Build) ggui.Widget { return customA }),
+		ggui.Component(func(ggui.Build) ggui.Widget { return widget.Row(trackedB, customB) }),
 	).Gap(8))
 
 	p := ggui.NewProbe(scene, ggui.Sz(300, 80)).Loose().Strict()

@@ -92,7 +92,7 @@ func TestPlacementsAreNamedForTheLinkedID(t *testing.T) {
 
 	// Explicit AppConfig.ID / Config.AppID takes precedence over linked/executable IDs.
 	setAppID(t, "com.example.linked", "")
-	explicit := NewApp(AppConfig{ID: "com.example.explicit"}, Config{Title: "Notes"}, func() Widget { return sized(0, 0) })
+	explicit := NewApp(AppConfig{ID: "com.example.explicit", Title: "Notes"}, func(Build) Widget { return sized(0, 0) })
 	defer explicit.Close()
 	if got := explicit.identity(); got != "com.example.explicit" {
 		t.Errorf("explicit AppConfig.ID identity = %q; want %q", got, "com.example.explicit")

@@ -17,11 +17,11 @@ type AlertDialogOverlay struct {
 	title          string
 	desc           string
 	confirmLabel   string
-	onConfirm      func()
+	onConfirm      ggui.Action
 	secondaryLabel string
-	onSecondary    func()
+	onSecondary    ggui.Action
 	cancelLabel    string
-	onCancel       func()
+	onCancel       ggui.Action
 	destructive    bool
 	small          bool
 	media          ggui.Widget
@@ -42,7 +42,7 @@ func AlertDialog(title, desc string) AlertDialogOverlay {
 
 // Confirm configures the confirming action label and callback. The dialog
 // closes before fn runs, so fn may open another overlay.
-func (a AlertDialogOverlay) Confirm(label string, fn func()) AlertDialogOverlay {
+func (a AlertDialogOverlay) Confirm(label string, fn ggui.Action) AlertDialogOverlay {
 	a.confirmLabel = label
 	a.onConfirm = fn
 	return a
@@ -50,7 +50,7 @@ func (a AlertDialogOverlay) Confirm(label string, fn func()) AlertDialogOverlay 
 
 // Secondary adds an optional outline action button between Cancel and Confirm.
 // Passing an empty label removes it.
-func (a AlertDialogOverlay) Secondary(label string, fn func()) AlertDialogOverlay {
+func (a AlertDialogOverlay) Secondary(label string, fn ggui.Action) AlertDialogOverlay {
 	a.secondaryLabel = label
 	a.onSecondary = fn
 	return a
@@ -70,7 +70,7 @@ func (a AlertDialogOverlay) Cancel(label string) AlertDialogOverlay {
 
 // OnCancel registers a callback invoked once when the alert is cancelled by the
 // Cancel button or by pressing Escape.
-func (a AlertDialogOverlay) OnCancel(fn func()) AlertDialogOverlay {
+func (a AlertDialogOverlay) OnCancel(fn ggui.Action) AlertDialogOverlay {
 	a.onCancel = fn
 	return a
 }
@@ -120,7 +120,7 @@ func (a AlertDialogOverlay) OverlaySpec() ggui.OverlaySpec {
 		DismissOnScrim: false,
 		OnDismiss: func() {
 			if !answered && spec.onCancel != nil {
-				spec.onCancel()
+				ggui.RunAction(spec.onCancel)
 			}
 			if spec.onDismiss != nil {
 				spec.onDismiss()
@@ -128,14 +128,12 @@ func (a AlertDialogOverlay) OverlaySpec() ggui.OverlaySpec {
 		},
 		Build: func(close func()) ggui.Widget {
 			answered = false
-			finish := func(answer func()) {
+			finish := func(answer ggui.Action) {
 				answered = true
 				close()
-				if answer != nil {
-					answer()
-				}
+				ggui.RunAction(answer)
 			}
-			cancel := func() {
+			cancel := func(ggui.UI) {
 				// Let OnDismiss invoke spec.onCancel exactly once, matching
 				// Escape dismissal order.
 				close()
@@ -158,7 +156,7 @@ type alertModalWidget struct {
 	inner        *centeredModalWidget
 }
 
-func newAlertModalWidget(spec AlertDialogOverlay, close func(), onCancel func(), onAnswer func(func())) *alertModalWidget {
+func newAlertModalWidget(spec AlertDialogOverlay, close func(), onCancel ggui.Action, onAnswer func(ggui.Action)) *alertModalWidget {
 	a := &alertModalWidget{spec: spec}
 
 	if spec.cancelLabel != "" {
@@ -169,13 +167,13 @@ func newAlertModalWidget(spec AlertDialogOverlay, close func(), onCancel func(),
 	}
 
 	if spec.secondaryLabel != "" {
-		a.secondaryBtn = Button(spec.secondaryLabel, func() { onAnswer(spec.onSecondary) }).Outline()
+		a.secondaryBtn = Button(spec.secondaryLabel, func(ggui.UI) { onAnswer(spec.onSecondary) }).Outline()
 	}
 
 	if spec.confirmLabel != "" {
-		a.confirmBtn = Button(spec.confirmLabel, func() { onAnswer(spec.onConfirm) })
+		a.confirmBtn = Button(spec.confirmLabel, func(ggui.UI) { onAnswer(spec.onConfirm) })
 	} else {
-		a.confirmBtn = ButtonWith(newLocalizedLabel(func(s *Strings) string { return s.AlertContinue }), func() { onAnswer(spec.onConfirm) })
+		a.confirmBtn = ButtonWith(newLocalizedLabel(func(s *Strings) string { return s.AlertContinue }), func(ggui.UI) { onAnswer(spec.onConfirm) })
 		a.confirmBtn.defaultWords = func(s *Strings) string { return s.AlertContinue }
 	}
 	if spec.destructive {

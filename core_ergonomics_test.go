@@ -11,7 +11,7 @@ import (
 
 func TestCurrentModsDuringTapAndShortcut(t *testing.T) {
 	var seen ggui.Mods
-	btn := ui.Button("Close", func() {
+	btn := ui.Button("Close", func(ggui.UI) {
 		seen = ggui.CurrentMods()
 	})
 	p := ggui.NewProbe(btn, ggui.Sz(200, 80))

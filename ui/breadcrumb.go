@@ -271,7 +271,7 @@ func (l *breadcrumbLink) Describe() ggui.SemanticsNode {
 }
 
 // Act implements ggui.Actor: following the link.
-func (l *breadcrumbLink) Act(a ggui.Action) bool {
+func (l *breadcrumbLink) Act(a ggui.SemanticsAction) bool {
 	if l.IsInert() || a.Kind != ggui.ActionPress || l.onTap == nil {
 		return false
 	}

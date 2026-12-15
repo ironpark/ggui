@@ -291,16 +291,16 @@ func BenchmarkChartPrepare100K(b *testing.B) {
 func TestChartAssistiveActions(t *testing.T) {
 	t.Parallel()
 	c := Line(chartTestData(), chartTestConfig)
-	if !c.Act(ggui.Action{Kind: ggui.ActionIncrement}) || c.core.active != 0 {
+	if !c.Act(ggui.SemanticsAction{Kind: ggui.ActionIncrement}) || c.core.active != 0 {
 		t.Fatal("increment")
 	}
-	if !c.Act(ggui.Action{Kind: ggui.ActionSetValue, Num: 2}) || c.core.active != 2 {
+	if !c.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: 2}) || c.core.active != 2 {
 		t.Fatal("set value")
 	}
-	if !c.Act(ggui.Action{Kind: ggui.ActionDecrement}) || c.core.active != 1 {
+	if !c.Act(ggui.SemanticsAction{Kind: ggui.ActionDecrement}) || c.core.active != 1 {
 		t.Fatal("decrement")
 	}
-	if c.Act(ggui.Action{Kind: ggui.ActionSetValue, Num: math.NaN()}) {
+	if c.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: math.NaN()}) {
 		t.Fatal("accepted nonfinite index")
 	}
 }
@@ -574,7 +574,7 @@ func TestChartEmptyChartIgnoresAssistiveActions(t *testing.T) {
 	t.Parallel()
 	c := Line(nil, chartTestConfig)
 	for _, kind := range []ggui.ActionSet{ggui.ActionIncrement, ggui.ActionDecrement, ggui.ActionSetValue} {
-		if c.Act(ggui.Action{Kind: kind, Num: 0}) {
+		if c.Act(ggui.SemanticsAction{Kind: kind, Num: 0}) {
 			t.Errorf("empty chart accepted %v", kind)
 		}
 	}

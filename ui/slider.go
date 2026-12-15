@@ -170,7 +170,7 @@ func (s *SliderWidget) Describe() ggui.SemanticsNode {
 
 // Act implements ggui.Actor: an assistive technology steps the value or
 // sets it outright, and each ends with the commit a key press would.
-func (s *SliderWidget) Act(a ggui.Action) bool {
+func (s *SliderWidget) Act(a ggui.SemanticsAction) bool {
 	if s.inter.IsInert() {
 		return false
 	}

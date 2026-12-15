@@ -52,7 +52,7 @@ func TestStage24OverlaySynchronousCloseDuringBuild(t *testing.T) {
 	open := State(false)
 	cleaned2 := 0
 	dismissed2 := 0
-	p2 := NewProbe(ComponentB(func(b Build) Widget {
+	p2 := NewProbe(Component(func(b Build) Widget {
 		b.Present(open, NewOverlay(OverlaySpec{
 			Layer: LayerModal,
 			OnDismiss: func() {
@@ -102,7 +102,7 @@ func TestStage24PresentReopenWithReactiveViewBody(t *testing.T) {
 		)
 	}
 
-	root := ComponentB(func(b Build) Widget {
+	root := Component(func(b Build) Widget {
 		body := View(count, func(n int) Widget {
 			viewBuilds++
 			return labelWidget(fmt.Sprintf("Count=%d", n))

@@ -38,7 +38,7 @@ func choice[T comparable](m *model, slot int, label string, value ggui.Binding[T
 		t.FieldPad = ggui.Insets(8, 10)
 		t.Radius = ggui.Px(10)
 	}, selectWidget)
-	lock := ui.ButtonWith(lockMark(m, slot), func() {
+	lock := ui.ButtonWith(lockMark(m, slot), func(ggui.UI) {
 		v := ggui.Peek(m.locked)
 		v[slot] = !v[slot]
 		m.locked.Set(v)

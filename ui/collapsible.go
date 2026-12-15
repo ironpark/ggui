@@ -132,7 +132,7 @@ func (c *CollapsibleWidget) Describe() ggui.SemanticsNode {
 
 // Act implements ggui.Actor: expanding and collapsing say which way to go,
 // where pressing only says to change.
-func (c *CollapsibleWidget) Act(a ggui.Action) bool {
+func (c *CollapsibleWidget) Act(a ggui.SemanticsAction) bool {
 	if c.inter.IsInert() {
 		return false
 	}

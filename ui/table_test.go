@@ -139,7 +139,7 @@ func TestTableOnSelectAloneMakesRowsSelectable(t *testing.T) {
 	p.Tap("Grace")
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	row, _ := p.Semantics().Find(ggui.RoleRow, "Linus")
-	p.PerformAction(row.ID, ggui.Action{Kind: ggui.ActionSelect})
+	p.PerformAction(row.ID, ggui.SemanticsAction{Kind: ggui.ActionSelect})
 	if want := []string{"Grace", "Grace", "Linus"}; !slices.Equal(picked, want) {
 		t.Fatalf("OnSelect saw %q, want %q", picked, want)
 	}
@@ -362,7 +362,7 @@ func TestTableIsOneTabStop(t *testing.T) {
 	t.Parallel()
 	tbl, chosen := table(people())
 	chosen.Set(2)
-	p := ggui.NewProbe(widget.Column(ui.Button("before", func() {}), tbl, ui.Button("after", func() {})), ggui.Sz(300, 300))
+	p := ggui.NewProbe(widget.Column(ui.Button("before", func(ggui.UI) {}), tbl, ui.Button("after", func(ggui.UI) {})), ggui.Sz(300, 300))
 	defer p.Close()
 	var stops []string
 	for range 3 {

@@ -12,7 +12,7 @@ import (
 func TestButtonGroupVerticalStacksAndNamesTheToolbar(t *testing.T) {
 	t.Parallel()
 	name := ggui.State("Clipboard")
-	group := ui.ButtonGroup(ui.Button("Copy", func() {}).Ghost(), ui.Button("Paste", func() {}).Ghost()).Vertical().BindName(name)
+	group := ui.ButtonGroup(ui.Button("Copy", func(ggui.UI) {}).Ghost(), ui.Button("Paste", func(ggui.UI) {}).Ghost()).Vertical().BindName(name)
 	p := ggui.NewProbe(widget.Row(group), ggui.Sz(300, 200))
 	defer p.Close()
 	copyB := find(t, p, ggui.RoleButton, "Copy").Rect
@@ -54,7 +54,7 @@ func TestToggleGroupVerticalMovesWithUpAndDown(t *testing.T) {
 	if !ok {
 		t.Fatalf("no group named Align:\n%s", p.Semantics())
 	}
-	p.PerformAction(group.ID, ggui.Action{Kind: ggui.ActionFocus})
+	p.PerformAction(group.ID, ggui.SemanticsAction{Kind: ggui.ActionFocus})
 	for _, step := range []struct {
 		key  ggui.KeyboardKey
 		want string

@@ -39,7 +39,7 @@ func TestACollapsiblesHeaderIsNotHoveredOverItsBody(t *testing.T) {
 	open := ggui.State(true)
 	applyHovered := false
 	applyTapped := 0
-	apply := widget.Within(ui.Button("Apply", func() { applyTapped++ })).
+	apply := widget.Within(ui.Button("Apply", func(ggui.UI) { applyTapped++ })).
 		OnHover(func(on bool) { applyHovered = on })
 	c := ui.Collapsible(open, "Filters", apply)
 	p := ggui.NewProbe(widget.Column(c), ggui.Sz(300, 300))

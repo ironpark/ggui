@@ -14,10 +14,10 @@ func TestWithinHearsEveryPressInAPane(t *testing.T) {
 	t.Parallel()
 	downs, taps := 0, 0
 	pane := widget.Within(widget.Column(
-		ui.Button("Run", func() { taps++ }),
+		ui.Button("Run", func(ggui.UI) { taps++ }),
 		widget.EmptyBox().Size(100, 50),
 	)).OnDown(func(ggui.PointerEvent) { downs++ })
-	p := ggui.NewProbe(widget.Row(pane, ui.Button("Other", func() {})).Align(widget.AlignStart), ggui.Sz(300, 120))
+	p := ggui.NewProbe(widget.Row(pane, ui.Button("Other", func(ggui.UI) {})).Align(widget.AlignStart), ggui.Sz(300, 120))
 	defer p.Close()
 	run, ok := p.FindRole(ggui.RoleButton, "Run")
 	if !ok {
@@ -48,8 +48,8 @@ func TestWithinDoesNotHearAPressOnAPopupItOpened(t *testing.T) {
 	downs, picked := 0, 0
 	open := ggui.State(false)
 	menu := widget.Popup(
-		ui.Button("Run", func() { open.Set(true) }),
-		ui.Button("Pick", func() { picked++ }),
+		ui.Button("Run", func(ggui.UI) { open.Set(true) }),
+		ui.Button("Pick", func(ggui.UI) { picked++ }),
 	).BindOpen(open).Modal(false)
 	pane := widget.Within(widget.Column(menu, widget.EmptyBox().Size(200, 150))).
 		OnDown(func(ggui.PointerEvent) { downs++ })
@@ -86,9 +86,9 @@ func TestWithinShowsAButtonOnHoverOrFocus(t *testing.T) {
 	closed := 0
 	tab := widget.Within(widget.Row(
 		widget.EmptyBox().Size(80, 24),
-		widget.Opacity(ui.Button("Close", func() { closed++ }), 0).BindOpacity(shown),
+		widget.Opacity(ui.Button("Close", func(ggui.UI) { closed++ }), 0).BindOpacity(shown),
 	)).OnHover(hover.Set).OnFocus(focus.Set)
-	p := ggui.NewProbe(widget.Column(tab, ui.Button("Other", func() {})).Align(widget.AlignStart), ggui.Sz(300, 120))
+	p := ggui.NewProbe(widget.Column(tab, ui.Button("Other", func(ggui.UI) {})).Align(widget.AlignStart), ggui.Sz(300, 120))
 	defer p.Close()
 	if _, ok := p.Semantics().Find(ggui.RoleButton, "Close"); !ok {
 		t.Fatal("the hidden close button is not in the accessibility tree")

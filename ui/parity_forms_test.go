@@ -288,7 +288,7 @@ func TestInputGroupBlockAddons(t *testing.T) {
 	taps := 0
 	value := ggui.State("")
 	input := widget.TextInput(value).Name("Message")
-	p := ggui.NewProbe(InputGroup(GroupTextInput(input)).Multiline().Top(widget.Text("Context")).Bottom(Button("Send", func() { taps++ })), ggui.Sz(400, 300))
+	p := ggui.NewProbe(InputGroup(GroupTextInput(input)).Multiline().Top(widget.Text("Context")).Bottom(Button("Send", func(ggui.UI) { taps++ })), ggui.Sz(400, 300))
 	defer p.Close()
 	p.Tap("Send")
 	if taps != 1 {

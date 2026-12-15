@@ -33,13 +33,14 @@ func TestEachAndVirtualListConstructorNilGuards(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]int{1, 2, 3})
 	keyFn := func(v int) int { return v }
-	buildFn := func(_ int, _ EachItem[int]) ggui.Widget { return EmptyBox().Size(10, 10) }
+	buildFn := func(_ ggui.Build, _ int, _ ggui.Source[int]) ggui.Widget { return EmptyBox().Size(10, 10) }
 
 	expectPanicContains(t, "non-nil", func() { EachKeyed[int, int](nil, keyFn, buildFn) })
 	expectPanicContains(t, "key", func() { EachKeyed(items, nil, buildFn) })
 	expectPanicContains(t, "build", func() { EachKeyed(items, keyFn, nil) })
 
-	expectPanicContains(t, "non-nil", func() { Each[int](nil, buildFn) })
+	eachBuildFn := func(_ int, _ EachItem[int]) ggui.Widget { return EmptyBox().Size(10, 10) }
+	expectPanicContains(t, "non-nil", func() { Each[int](nil, eachBuildFn) })
 	expectPanicContains(t, "build", func() { Each(items, nil) })
 
 	expectPanicContains(t, "non-nil", func() { VirtualList[int, int](nil, keyFn, buildFn) })
@@ -50,7 +51,7 @@ func TestEachAndVirtualListConstructorNilGuards(t *testing.T) {
 func TestVirtualListRequiresExtentBeforeMount(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]int{1, 2, 3})
-	vl := VirtualList(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
+	vl := VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, _ int, _ ggui.Source[int]) ggui.Widget {
 		return EmptyBox().Size(50, 20)
 	})
 	expectPanicContains(t, "widget: VirtualList requires ItemExtent or EstimatedExtent before mount", func() {
@@ -62,7 +63,7 @@ func TestVirtualListInvalidExtentPanics(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]int{1, 2, 3})
 	makeList := func() *VirtualListWidget[int, int] {
-		return VirtualList(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
+		return VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, _ int, _ ggui.Source[int]) ggui.Widget {
 			return EmptyBox().Size(50, 20)
 		})
 	}
@@ -95,7 +96,7 @@ func TestVirtualListFixedExtentDefaultLRURetainAndCleanup(t *testing.T) {
 	cleanupCount := map[int]int{}
 	created := 0
 	cleaned := 0
-	vl := VirtualList(items, func(v int) int { return v }, func(key int, _ EachItem[int]) ggui.Widget {
+	vl := VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, key int, _ ggui.Source[int]) ggui.Widget {
 		created++
 		ggui.OnCleanup(func() {
 			cleaned++
@@ -159,7 +160,7 @@ func TestVirtualListEstimatedExtentDefaultLRURetain(t *testing.T) {
 	items := ggui.State(data)
 
 	created, cleaned := 0, 0
-	vl := VirtualList(items, func(v int) int { return v }, func(key int, _ EachItem[int]) ggui.Widget {
+	vl := VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, key int, _ ggui.Source[int]) ggui.Widget {
 		created++
 		ggui.OnCleanup(func() { cleaned++ })
 		h := float64(18 + (key%4)*8)
@@ -199,7 +200,7 @@ func TestVirtualListRetainAllAndRetainZero(t *testing.T) {
 	t.Run("RetainAll keeps offscreen rows mounted", func(t *testing.T) {
 		items := ggui.State(data)
 		cleaned := 0
-		vl := VirtualList(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
+		vl := VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, _ int, _ ggui.Source[int]) ggui.Widget {
 			ggui.OnCleanup(func() { cleaned++ })
 			return EmptyBox().Size(100, 20)
 		}).ItemExtent(20).RetainAll()
@@ -224,7 +225,7 @@ func TestVirtualListRetainAllAndRetainZero(t *testing.T) {
 		for _, n := range []int{0, -10} {
 			items := ggui.State(data)
 			cleaned := 0
-			vl := VirtualList(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
+			vl := VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, _ int, _ ggui.Source[int]) ggui.Widget {
 				ggui.OnCleanup(func() { cleaned++ })
 				return EmptyBox().Size(100, 20)
 			}).ItemExtent(20).Retain(n)
@@ -245,32 +246,13 @@ func TestVirtualListRetainAllAndRetainZero(t *testing.T) {
 	})
 }
 
-func TestEachKeyedVirtualizedDefaultLRURetain(t *testing.T) {
+func TestEachKeyedExcludesVirtualizationMethodsAtCompileTime(t *testing.T) {
 	t.Parallel()
-	data := make([]int, 400)
-	for i := range data {
-		data[i] = i
-	}
-	items := ggui.State(data)
-	cleaned := 0
-	each := EachKeyed(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
-		ggui.OnCleanup(func() { cleaned++ })
-		return EmptyBox().Size(100, 20)
-	}).ItemExtent(20)
-
-	offset := ggui.State(0.0)
-	p := ggui.NewProbe(Scroll(each).BindOffset(offset), ggui.Sz(100, 100))
-	defer p.Close()
-
-	for step := 0; step < 20; step++ {
-		offset.Set(float64(step * 5 * 20))
-		p.Frame()
-		if got := len(each.entries); got > 5+DefaultVirtualRetain {
-			t.Fatalf("step %d: EachKeyed virtualized mounted=%d, want <= %d", step, got, 5+DefaultVirtualRetain)
+	typ := reflect.TypeOf((*EachWidget[int, int])(nil))
+	for _, name := range []string{"ItemExtent", "EstimatedExtent", "Overscan", "Retain", "RetainAll", "ScrollOffset"} {
+		if _, ok := typ.MethodByName(name); ok {
+			t.Fatalf("EachWidget must not expose virtualization method %s (belongs exclusively on VirtualList)", name)
 		}
-	}
-	if cleaned == 0 {
-		t.Fatal("expected virtualized EachKeyed to evict offscreen rows past DefaultVirtualRetain")
 	}
 }
 
@@ -281,8 +263,8 @@ func TestVirtualListScrollToKeyAndOptions(t *testing.T) {
 		data[i] = i * 10
 	}
 	items := ggui.State(data)
-	vl := VirtualList(items, func(v int) int { return v }, func(key int, it EachItem[int]) ggui.Widget {
-		return TextOf(ggui.Sprintf("row %d", it.Value))
+	vl := VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, key int, it ggui.Source[int]) ggui.Widget {
+		return TextOf(ggui.Sprintf("row %d", it))
 	}).ItemExtent(20).Gap(4).Stretch().Unlisted()
 
 	if vl.ScrollToKey(100) {
@@ -312,7 +294,7 @@ func TestVirtualListScrollToKeyAndOptions(t *testing.T) {
 
 	// Also works without a ScrollController (direct BindOffset).
 	offset := ggui.State(0.0)
-	vl2 := VirtualList(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
+	vl2 := VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, _ int, _ ggui.Source[int]) ggui.Widget {
 		return EmptyBox().Size(100, 20)
 	}).ItemExtent(20).Gap(5)
 	p2 := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, Scroll(vl2).BindOffset(offset)), ggui.Sz(200, 100))
@@ -351,11 +333,11 @@ func TestDuplicateKeyDeterministicIsolationAndCleanup(t *testing.T) {
 			})
 			var painted []string
 			cleanups := map[int]int{}
-			build := func(key int, it EachItem[row]) ggui.Widget {
+			build := func(_ ggui.Build, key int, it ggui.Source[row]) ggui.Widget {
 				ggui.OnCleanup(func() { cleanups[key]++ })
 				return ggui.FromFuncs(
 					func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
-					func(*ggui.Canvas, ggui.Rect) { painted = append(painted, it.Value.Get().Name) },
+					func(*ggui.Canvas, ggui.Rect) { painted = append(painted, it.Get().Name) },
 				)
 			}
 
@@ -430,11 +412,11 @@ func TestEachKeyedDirectImmutableKeyWithoutInitial(t *testing.T) {
 	keysSeen := map[string]int{}
 	latestNames := map[string]string{}
 
-	list := EachKeyed(items, func(p person) string { return p.ID }, func(key string, item EachItem[person]) ggui.Widget {
+	list := EachKeyed(items, func(p person) string { return p.ID }, func(_ ggui.Build, key string, item ggui.Source[person]) ggui.Widget {
 		keysSeen[key]++
 		return ggui.Reactive(func() ggui.Widget {
-			latestNames[key] = item.Value.Get().Name
-			return Text(key + ":" + item.Value.Get().Name)
+			latestNames[key] = item.Get().Name
+			return Text(key + ":" + item.Get().Name)
 		})
 	})
 

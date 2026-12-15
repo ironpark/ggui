@@ -336,7 +336,7 @@ func (i *ItemWidget) Describe() ggui.SemanticsNode {
 }
 
 // Act implements ggui.Actor: a press runs the action.
-func (i *ItemWidget) Act(a ggui.Action) bool {
+func (i *ItemWidget) Act(a ggui.SemanticsAction) bool {
 	if a.Kind != ggui.ActionPress || i.onTap == nil {
 		return false
 	}

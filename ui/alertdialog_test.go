@@ -15,9 +15,9 @@ func TestAlertDialogPreservesButtonFocusAcrossPageRebuilds(t *testing.T) {
 	confirmed := false
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		return ggui.Component(func(b ggui.Build) ggui.Widget {
 			b.Present(open, ui.AlertDialog("Delete?", "Cannot be undone.").
-				Confirm("Delete", func() { confirmed = true }).
+				Confirm("Delete", func(ggui.UI) { confirmed = true }).
 				Destructive())
 			return ggui.Reactive(func() ggui.Widget {
 				_ = rev.Get()
@@ -46,10 +46,10 @@ func TestStage24AlertDialogEscCancelConfirmAndNoMidLayoutMutation(t *testing.T) 
 	var confirms, cancels, dismisses int
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		return ggui.Component(func(b ggui.Build) ggui.Widget {
 			b.Present(open, ui.AlertDialog("Delete item?", "Cannot be undone.").
-				Confirm("Delete", func() { confirms++ }).
-				OnCancel(func() { cancels++ }).
+				Confirm("Delete", func(ggui.UI) { confirms++ }).
+				OnCancel(func(ggui.UI) { cancels++ }).
 				OnDismiss(func() { dismisses++ }).
 				Destructive())
 			return widget.Text("page")

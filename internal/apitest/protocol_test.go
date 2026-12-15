@@ -315,7 +315,7 @@ type switched struct {
 
 func newSwitcher(key ggui.Readable[string], build func(string) ggui.Widget) *switcher {
 	s := &switcher{}
-	s.comp = ggui.Component(func() ggui.Widget {
+	s.comp = ggui.Component(func(ggui.Build) ggui.Widget {
 		scope := ggui.CurrentScope()
 		ggui.OnCleanup(func() {
 			for _, m := range s.mounts {

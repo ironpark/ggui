@@ -13,7 +13,7 @@ import (
 // effectsDemo shows the painting effects: a card that turns and still takes
 // clicks where it is drawn, gradient fills, shape clips and blurs.
 func effectsDemo() ggui.Widget {
-	return ggui.Component(func() ggui.Widget {
+	return ggui.Component(func(ggui.Build) ggui.Widget {
 		turned := ggui.State(false)
 		angle := ggui.Tween(0.0, 300*time.Millisecond)
 		sigma := ggui.State(3.0)
@@ -29,8 +29,8 @@ func effectsDemo() ggui.Widget {
 		)
 		return widget.Column(
 			widget.Wrap(
-				widget.Transform(ui.Button("Click me", func() { clicks.Set(clicks.Get() + 1) })).BindRotate(angle),
-				ui.Button("Turn", func() {
+				widget.Transform(ui.Button("Click me", func(ggui.UI) { clicks.Set(clicks.Get() + 1) })).BindRotate(angle),
+				ui.Button("Turn", func(ggui.UI) {
 					turned.Set(!turned.Get())
 					target := 0.0
 					if turned.Get() {

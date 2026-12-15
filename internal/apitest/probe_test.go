@@ -59,7 +59,7 @@ func TestProbeOnFrameRunsBeforeEachFrame(t *testing.T) {
 func TestProbePressAndReleaseTapOnlyInside(t *testing.T) {
 	t.Parallel()
 	taps := 0
-	p := ggui.NewProbe(widget.Column(widget.Tap(widget.EmptyBox().Size(50, 50), func() { taps++ }), widget.EmptyBox().Size(50, 50)), ggui.Sz(50, 100))
+	p := ggui.NewProbe(widget.Column(widget.Tap(widget.EmptyBox().Size(50, 50), func(ggui.UI) { taps++ }), widget.EmptyBox().Size(50, 50)), ggui.Sz(50, 100))
 	defer p.Close()
 	p.Press(ggui.Pt(10, 10))
 	if taps != 0 {

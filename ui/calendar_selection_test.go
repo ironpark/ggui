@@ -186,7 +186,7 @@ func TestCalendarSelectionControlledRejectionAndDisabled(t *testing.T) {
 	disabled := ggui.State(false)
 	c := ui.CalendarMultiple(ggui.Controlled(dates, func(v []time.Time) { requestedDates = v })).Location(time.UTC).BindDisabled(disabled)
 	q := calendarProbe(t, c)
-	act(t, q, ggui.RoleOption, "2026-07-15", ggui.Action{Kind: ggui.ActionSelect})
+	act(t, q, ggui.RoleOption, "2026-07-15", ggui.SemanticsAction{Kind: ggui.ActionSelect})
 	if len(requestedDates) != 2 || !requestedDates[1].Equal(civil(2026, time.July, 15)) {
 		t.Fatalf("requested dates=%v", requestedDates)
 	}

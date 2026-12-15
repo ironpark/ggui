@@ -80,7 +80,7 @@ func TestToastPositionAnchorsNotices(t *testing.T) {
 func TestToastLifecycleAndNonmodalActions(t *testing.T) {
 	t.Parallel()
 	clicks := 0
-	p := ggui.NewProbe(Button("Background", func() { clicks++ }), ggui.Sz(500, 500))
+	p := ggui.NewProbe(Button("Background", func(ggui.UI) { clicks++ }), ggui.Sz(500, 500))
 	defer p.Close()
 	p.Advance(0)
 
@@ -99,7 +99,7 @@ func TestToastLifecycleAndNonmodalActions(t *testing.T) {
 	}
 
 	p.Port().Post(func(u ggui.UI) {
-		Toast("Persistent", "Undo available").Duration(0).Action("Undo", func() { clicks += 10 }).Show(u)
+		Toast("Persistent", "Undo available").Duration(0).Action("Undo", func(ggui.UI) { clicks += 10 }).Show(u)
 	})
 	p.Frame()
 	p.Tap("Undo")

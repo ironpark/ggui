@@ -49,7 +49,7 @@ func Menubar(menus ...*MenuWidget) *MenubarWidget {
 	b.popup = widget.Popup(menubarAnchor{b}, b.swap).Keys(b).Owner(b)
 	for i, m := range menus {
 		m.fit, m.checkLeft, m.keys = true, true, b
-		m.button.onTap = func() { b.toggle(i, false) }
+		m.button.onTap = func(ggui.UI) { b.toggle(i, false) }
 		m.button.Expands(func() bool { return b.popup.IsOpen() && b.active == i }).Opens(menubarAction{b, i})
 	}
 	return b
@@ -283,7 +283,7 @@ type menubarAction struct {
 	i int
 }
 
-func (a menubarAction) Act(e ggui.Action) bool {
+func (a menubarAction) Act(e ggui.SemanticsAction) bool {
 	switch e.Kind {
 	case ggui.ActionExpand:
 		a.b.open(a.i, true)

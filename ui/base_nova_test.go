@@ -50,7 +50,7 @@ func TestBaseNovaModalCloseAction(t *testing.T) {
 		if sheet {
 			ov = Sheet(SheetRight, widget.Text("Body"))
 		}
-		p := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		p := ggui.NewProbe(ggui.Component(func(b ggui.Build) ggui.Widget {
 			b.Present(open, ov)
 			return ggui.Empty()
 		}), ggui.Sz(800, 600))

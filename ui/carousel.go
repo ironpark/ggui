@@ -557,7 +557,7 @@ func (c *CarouselWidget) Semantics() (ggui.Role, string) { return c.inter.Role, 
 func (c *CarouselWidget) Describe() ggui.SemanticsNode {
 	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Value: fmt.Sprintf(c.words.orDefault().SlideFormat, c.Selected()+1, len(c.snaps)), Disabled: c.inter.IsInert(), Min: 0, Max: float64(max(0, len(c.snaps)-1)), Now: float64(max(0, c.Selected())), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
 }
-func (c *CarouselWidget) Act(a ggui.Action) bool {
+func (c *CarouselWidget) Act(a ggui.SemanticsAction) bool {
 	if c.inter.IsInert() {
 		return false
 	}
@@ -840,7 +840,7 @@ func (b *CarouselNavigationWidget) ConsumesKey(e ggui.KeyEvent) bool {
 func (b *CarouselNavigationWidget) Describe() ggui.SemanticsNode {
 	return ggui.SemanticsNode{Role: ggui.RoleButton, Name: b.name(), Disabled: !b.enabled(), Actions: ggui.ActionPress | ggui.ActionFocus}
 }
-func (b *CarouselNavigationWidget) Act(a ggui.Action) bool {
+func (b *CarouselNavigationWidget) Act(a ggui.SemanticsAction) bool {
 	if a.Kind != ggui.ActionPress || !b.enabled() {
 		return false
 	}

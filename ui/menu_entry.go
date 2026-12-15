@@ -20,7 +20,7 @@ type MenuEntry interface {
 // MenuItemEntry is an immutable value description of an action row in a menu.
 type MenuItemEntry struct {
 	label        string
-	action       func()
+	action       ggui.Action
 	shortcut     string
 	iconSpec     icons.Spec
 	leading      ggui.Widget
@@ -41,7 +41,7 @@ func (MenuItemEntry) menuEntry() {}
 
 // MenuItem creates an immutable action entry that runs action and closes the
 // menu when activated.
-func MenuItem(label string, action func()) MenuItemEntry {
+func MenuItem(label string, action ggui.Action) MenuItemEntry {
 	return MenuItemEntry{label: label, action: action}
 }
 
@@ -372,7 +372,7 @@ func (e MenuCheckEntry) Key(k any) MenuCheckEntry {
 func (e MenuCheckEntry) toMenuWidgets() []ggui.Widget {
 	checked := e.checked
 	onChange := e.onChange
-	it := newMenuItem(e.label, func() {
+	it := newMenuItem(e.label, func(ggui.UI) {
 		setChanged(checked, !ggui.Untrack(checked.Get), onChange)
 	}).BindChecked(checked)
 	it.stay = true
@@ -479,7 +479,7 @@ func (e MenuRadioEntry[T]) Key(k any) MenuRadioEntry[T] {
 
 func (e MenuRadioEntry[T]) toMenuWidgets() []ggui.Widget {
 	sel, val, onChange := e.sel, e.val, e.onChange
-	it := newMenuItem(e.label, func() {
+	it := newMenuItem(e.label, func(ggui.UI) {
 		setChanged(sel, val, onChange)
 	}).BindChecked(equalsReader[T]{r: sel, v: val})
 	it.stay = true
@@ -552,7 +552,7 @@ func (e MenuRadioGroupEntry[T]) toMenuWidgets() []ggui.Widget {
 	out := make([]ggui.Widget, 0, len(e.options))
 	for _, option := range e.options {
 		opt := option
-		row := newMenuItem(fn(opt), func() { setChanged(e.value, opt, e.onChange) }).
+		row := newMenuItem(fn(opt), func(ggui.UI) { setChanged(e.value, opt, e.onChange) }).
 			BindChecked(equalsReader[T]{r: e.value, v: opt})
 		row.stay = true
 		if e.inset {

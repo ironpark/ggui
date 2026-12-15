@@ -45,7 +45,7 @@ func TestPhase3ToastShowFrameClockExpirationWithoutIntermediateRepaints(t *testi
 	t.Parallel()
 
 	taps := 0
-	p := ggui.NewProbe(ui.Button("Background", func() { taps++ }), ggui.Sz(500, 300))
+	p := ggui.NewProbe(ui.Button("Background", func(ggui.UI) { taps++ }), ggui.Sz(500, 300))
 	defer p.Close()
 	p.Advance(0) // pin clock
 
@@ -53,7 +53,7 @@ func TestPhase3ToastShowFrameClockExpirationWithoutIntermediateRepaints(t *testi
 	p.Port().Post(func(u ggui.UI) {
 		ui.Toast("Saved", "All changes synced.").
 			Duration(4*time.Second).
-			Action("Undo", func() { actionRan = true }).
+			Action("Undo", func(ggui.UI) { actionRan = true }).
 			Show(u)
 	})
 	p.Frame()
@@ -106,10 +106,10 @@ func TestPhase3ModalAlertSheetDrawerOverlays(t *testing.T) {
 	var confirmed bool
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		return ggui.Component(func(b ggui.Build) ggui.Widget {
 			b.Present(modalOpen, ui.Dialog("Edit Item", widget.Text("Modal body")))
 			b.Present(alertOpen, ui.AlertDialog("Delete item?", "This cannot be undone.").
-				Confirm("Delete", func() { confirmed = true }).
+				Confirm("Delete", func(ggui.UI) { confirmed = true }).
 				Destructive())
 			b.Present(sheetOpen, ui.Sheet(ui.SheetRight, widget.Text("Sheet content")).Title("Filters"))
 			b.Present(drawerOpen, ui.Drawer(ui.DrawerBottom, widget.Text("Drawer content")).Title("Actions"))

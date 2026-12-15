@@ -500,7 +500,7 @@ func TestInputGroupPreservesEditorBindingAndAddon(t *testing.T) {
 	childDisabled, groupDisabled := ggui.State(false), ggui.State(false)
 	editor := widget.TextInput(value).Name("Editor").BindDisabled(childDisabled)
 	clicks := 0
-	group := ui.InputGroup(ui.GroupTextInput(editor)).BindDisabled(groupDisabled).Trailing(ui.Button("Addon", func() { clicks++ }))
+	group := ui.InputGroup(ui.GroupTextInput(editor)).BindDisabled(groupDisabled).Trailing(ui.Button("Addon", func(ggui.UI) { clicks++ }))
 	p := ggui.NewProbe(group, ggui.Sz(400, 50))
 	defer p.Close()
 	p.Tap("Editor")
@@ -514,7 +514,7 @@ func TestInputGroupPreservesEditorBindingAndAddon(t *testing.T) {
 	}
 	p.Click(ggui.Pt(2, 20))
 	p.Type(ggui.Mods{}, ggui.KeyDelete)
-	p.PerformAction(n.ID, ggui.Action{Kind: ggui.ActionSetValue, Text: "changed"})
+	p.PerformAction(n.ID, ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "changed"})
 	if ggui.Untrack(value.Get) != "abc" {
 		t.Fatal("disabled editor accepted input")
 	}
@@ -1281,7 +1281,7 @@ func TestPhase4MenuEntriesComboboxClearToFieldUnifiedErrorAndTable(t *testing.T)
 		disabled := ggui.State(false)
 		checked := ggui.State(true)
 		radio := ggui.State("a")
-		base := ui.MenuItem("Save", func() { ran++ })
+		base := ui.MenuItem("Save", func(ggui.UI) { ran++ })
 		modified := base.Shortcut("cmd+s").BindDisabled(disabled).BindChecked(checked).Icon(icons.RoleSpec(icons.Check))
 		// Immutability check: disabling a derived copy must not affect base.
 		_ = base.Disabled(true)
@@ -1291,7 +1291,7 @@ func TestPhase4MenuEntriesComboboxClearToFieldUnifiedErrorAndTable(t *testing.T)
 			ui.MenuLabel("Mode"),
 			ui.MenuRadio("Alpha", radio, "a"),
 			ui.MenuRadio("Beta", radio, "b"),
-			ui.Submenu("More", ui.MenuItem("Delete", func() {}).Destructive()),
+			ui.Submenu("More", ui.MenuItem("Delete", func(ggui.UI) {}).Destructive()),
 		)
 		p := ggui.NewProbe(widget.Column(m), ggui.Sz(320, 260))
 		defer p.Close()
@@ -1368,7 +1368,7 @@ func TestPhase4MenuEntriesComboboxClearToFieldUnifiedErrorAndTable(t *testing.T)
 
 	t.Run("PopoverWithButtonNoNesting", func(t *testing.T) {
 		taps := 0
-		btn := ui.Button("Open Pop", func() { taps++ }).Secondary()
+		btn := ui.Button("Open Pop", func(ggui.UI) { taps++ }).Secondary()
 		pop := ui.PopoverWith(btn, widget.Text("Body"))
 		if pop.Trigger() != btn {
 			t.Fatal("PopoverWith wrapped *ButtonWidget in a nested button instead of using it directly")

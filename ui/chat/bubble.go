@@ -354,7 +354,7 @@ func (b *BubbleWidget) Describe() ggui.SemanticsNode {
 }
 
 // Act implements ggui.Actor: a press runs the action.
-func (b *BubbleWidget) Act(a ggui.Action) bool {
+func (b *BubbleWidget) Act(a ggui.SemanticsAction) bool {
 	if a.Kind != ggui.ActionPress || b.inter.IsInert() || b.action == nil {
 		return false
 	}

@@ -15,7 +15,7 @@ func TestDisclosureHeightMotionAndLeavingInput(t *testing.T) {
 			on := ggui.State(false)
 			keys := ggui.State([]string{})
 			clicked := 0
-			body := widget.Box(Button("Inside", func() { clicked++ })).Height(100)
+			body := widget.Box(Button("Inside", func(ggui.UI) { clicked++ })).Height(100)
 			var w ggui.Widget
 			if accordion {
 				w = Accordion(keys, AccordionItem("a", "Reveal", body))
@@ -82,7 +82,7 @@ func TestDisclosureReducedMotionImmediate(t *testing.T) {
 func TestDialogOpenCloseReopenLifecycle(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(false)
-	p := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+	p := ggui.NewProbe(ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(open, Dialog("Motion", Button("Inside", nil)))
 		return ggui.Empty()
 	}), ggui.Sz(500, 400))
@@ -219,7 +219,7 @@ func TestTableRowSelectionMotion(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		selected := ggui.State(0)
 		tbl := Table(ggui.State([]int{1}), func(v int) int { return v }, TextCol("ID", func(int) string { return "one" })).BindSelected(selected)
-		row := tbl.row(widget.EachItem[int]{Value: ggui.State(1), Index: ggui.State(0)}).(*tableRow[int, int])
+		row := tbl.row(1, ggui.State(1)).(*tableRow[int, int])
 		var amount float64
 		watch := ggui.FromFuncs(row.Layout, func(dst *ggui.Canvas, rc ggui.Rect) {
 			dst.Paint(row, rc)
@@ -305,7 +305,7 @@ func TestDialogTopHoldsItsPanelAsItGrows(t *testing.T) {
 	body := ggui.Reactive(func() ggui.Widget {
 		return widget.Box(Button("Inside", nil)).Height(pick(tall.Get(), 200.0, 60.0))
 	})
-	p := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+	p := ggui.NewProbe(ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(open, Dialog("", body).Name("TopDlg").Compact().Top(80))
 		return ggui.Empty()
 	}), ggui.Sz(500, 400))
@@ -327,7 +327,7 @@ func TestDialogTopHoldsItsPanelAsItGrows(t *testing.T) {
 		t.Fatalf("tall panel at %v", y)
 	}
 	// A panel taller than the room below its top rises to fit.
-	p2 := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+	p2 := ggui.NewProbe(ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(ggui.State(true), Dialog("", widget.Box(Button("Inside", nil)).Height(200)).Name("TopDlg").Compact().Top(300))
 		return ggui.Empty()
 	}), ggui.Sz(500, 400))
@@ -337,7 +337,7 @@ func TestDialogTopHoldsItsPanelAsItGrows(t *testing.T) {
 		t.Fatalf("panel %v leaves the window", r)
 	}
 	// Top(0) centers vertically again.
-	p3 := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+	p3 := ggui.NewProbe(ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(ggui.State(true), Dialog("", widget.Box(Button("Inside", nil)).Height(200)).Name("TopDlg").Compact().Top(0))
 		return ggui.Empty()
 	}), ggui.Sz(500, 400))
@@ -431,8 +431,8 @@ func TestTableRowHoverEndsAsThePointerLeaves(t *testing.T) {
 	t.Parallel()
 	tbl := Table(ggui.State([]int{1}), func(v int) int { return v },
 		TextCol("ID", func(int) string { return "one" }),
-		Col("Act", func(ggui.Readable[int]) ggui.Widget { return Button("Go", func() {}) }))
-	row := tbl.row(widget.EachItem[int]{Value: ggui.State(1), Index: ggui.State(0)}).(*tableRow[int, int])
+		Col("Act", func(ggui.Readable[int]) ggui.Widget { return Button("Go", func(ggui.UI) {}) }))
+	row := tbl.row(1, ggui.State(1)).(*tableRow[int, int])
 	p := ggui.NewProbe(widget.Column(row, widget.EmptyBox().Size(200, 40)), ggui.Sz(300, 120))
 	defer p.Close()
 	go_, ok := p.FindRole(ggui.RoleButton, "Go")

@@ -86,13 +86,13 @@ func newModel() *model {
 		ui.Caption("Use this theme in any GGUI application."),
 		ui.CodeBlockOf(m.source).Language("go").LineNumbers(true).Height(340),
 		ui.CaptionOf(m.status).Role(ggui.RoleStatus),
-		widget.Row(ui.Button("Copy Go code", m.copyCode), ui.Button("Done", func() { m.codeOpen.Set(false) }).Outline()).Gap(8),
+		widget.Row(ui.Button("Copy Go code", func(ggui.UI) { m.copyCode() }), ui.Button("Done", func(ggui.UI) { m.codeOpen.Set(false) }).Outline()).Gap(8),
 	).Gap(16).Stretch()).Width(680)
 	m.presetDialog = ui.Dialog("Open preset", widget.Column(
 		ui.Caption("Paste a preset copied from this playground."),
 		ui.TextField(m.presetText).Name("Preset JSON").Multiline().Lines(8),
 		ui.CaptionOf(m.presetError),
-		widget.Row(ui.Button("Apply preset", m.importPreset), ui.Button("Cancel", func() { m.presetOpen.Set(false) }).Outline()).Gap(8),
+		widget.Row(ui.Button("Apply preset", func(ggui.UI) { m.importPreset() }), ui.Button("Cancel", func(ggui.UI) { m.presetOpen.Set(false) }).Outline()).Gap(8),
 	).Gap(12).Stretch()).Width(560)
 	return m
 }
@@ -186,26 +186,26 @@ func (m *model) customizer() ggui.Widget {
 		),
 	).Gap(0).Stretch()
 	menu := ui.MenuWith(widget.Row(widget.Text("Menu"), widget.Spacer(), menuMark()).Gap(12),
-		ui.MenuItem("Reset", m.reset),
-		ui.MenuItem("Shuffle", m.shuffle),
-		ui.MenuItem("Light", func() { m.setMode(theme.ModeLight) }),
-		ui.MenuItem("Dark", func() { m.setMode(theme.ModeDark) }),
-		ui.MenuItem("System", func() { m.setMode(theme.ModeSystem) }),
+		ui.MenuItem("Reset", func(ggui.UI) { m.reset() }),
+		ui.MenuItem("Shuffle", func(ggui.UI) { m.shuffle() }),
+		ui.MenuItem("Light", func(ggui.UI) { m.setMode(theme.ModeLight) }),
+		ui.MenuItem("Dark", func(ggui.UI) { m.setMode(theme.ModeDark) }),
+		ui.MenuItem("System", func(ggui.UI) { m.setMode(theme.ModeSystem) }),
 		ui.MenuSeparator(),
-		ui.MenuItem("Open preset", m.openPreset),
-		ui.MenuItem("Copy preset", m.copyPreset),
-		ui.MenuItem("Get Code", func() { m.codeOpen.Set(true) }),
+		ui.MenuItem("Open preset", func(ggui.UI) { m.openPreset() }),
+		ui.MenuItem("Copy preset", func(ggui.UI) { m.copyPreset() }),
+		ui.MenuItem("Get Code", func(ggui.UI) { m.codeOpen.Set(true) }),
 	).Name("Menu").Width(224)
 	return widget.Column(
 		widget.Padding(menu, 12), ui.Divider(),
 		widget.Expanded(widget.Scroll(fields).Key("settings-scroll")),
 		ui.Divider(),
 		widget.Padding(widget.Column(
-			ui.Button("Copy preset", m.copyPreset).Outline(),
-			ui.Button("Open Preset", m.openPreset).Name("Open preset").Outline(),
-			ui.Button("Shuffle", m.shuffle).Outline(),
+			ui.Button("Copy preset", func(ggui.UI) { m.copyPreset() }).Outline(),
+			ui.Button("Open Preset", func(ggui.UI) { m.openPreset() }).Name("Open preset").Outline(),
+			ui.Button("Shuffle", func(ggui.UI) { m.shuffle() }).Outline(),
 		).Gap(8).Stretch(), 12), ui.Divider(),
-		widget.Padding(widget.Column(ui.Button("Get Code", func() { m.codeOpen.Set(true) })).Stretch(), 12),
+		widget.Padding(widget.Column(ui.Button("Get Code", func(ggui.UI) { m.codeOpen.Set(true) })).Stretch(), 12),
 	).Gap(0).Stretch()
 }
 
@@ -410,22 +410,22 @@ func (m *model) build() ggui.Widget {
 	if !dark {
 		modeRole = icons.Moon
 	}
-	mode := ui.ButtonWith(icon(modeRole), m.toggleAppearance).Ghost().Name("Toggle appearance").Key("toggle-appearance")
+	mode := ui.ButtonWith(icon(modeRole), func(ggui.UI) { m.toggleAppearance() }).Ghost().Name("Toggle appearance").Key("toggle-appearance")
 	brand := widget.Row(widget.Text("//").Size(24).Weight(ggui.WeightSemibold), widget.Text("ggui").Weight(ggui.WeightSemibold), ui.Caption("/"), widget.Text("Create")).Gap(12)
-	getCode := ui.Button("Get Code", func() { m.codeOpen.Set(true) })
+	getCode := ui.Button("Get Code", func(ggui.UI) { m.codeOpen.Set(true) })
 	wideHeader := widget.Row(brand, widget.Spacer(), ui.CaptionOf(m.status), mode, getCode).Gap(16)
 	narrowHeader := widget.Row(widget.Text("ggui / Create").Weight(ggui.WeightSemibold), widget.Spacer(), mode, getCode).Gap(8)
 	header := widget.Padding(widget.Responsive(760, wideHeader, narrowHeader), 16, 24)
 	body := widget.Responsive(760,
 		widget.Row(panel, widget.Expanded(previewFrame)).Gap(24).Stretch(),
-		widget.Column(widget.Row(ui.Button("Customize", func() { m.settingsOpen.Set(true) }).Outline(), widget.Spacer(), ui.Caption("Live preview")).Gap(8), widget.Expanded(previewFrame)).Gap(12).Stretch(),
+		widget.Column(widget.Row(ui.Button("Customize", func(ggui.UI) { m.settingsOpen.Set(true) }).Outline(), widget.Spacer(), ui.Caption("Live preview")).Gap(8), widget.Expanded(previewFrame)).Gap(12).Stretch(),
 	)
 	page := widget.Column(header, widget.Expanded(widget.Padding(body, 0, 24, 24, 24))).Gap(0).Stretch()
-	settingsOverlay := ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+	settingsOverlay := ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(m.settingsOpen, m.settingsSheet)
 		return ggui.Empty()
 	})
-	return theme.ProvideStatic(shell, ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+	return theme.ProvideStatic(shell, ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(m.codeOpen, m.codeDialog)
 		b.Present(m.presetOpen, m.presetDialog)
 		return widget.Stack(widget.Box(page).Fill(shell.Bg), widget.Responsive(760, widget.EmptyBox(), settingsOverlay))

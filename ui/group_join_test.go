@@ -123,7 +123,7 @@ func TestButtonGroupGivesATextFieldTheSpareWidth(t *testing.T) {
 func TestButtonGroupChildrenKeepTheirOwnFocus(t *testing.T) {
 	t.Parallel()
 	taps := 0
-	g := ui.ButtonGroup(ui.Button("One", nil).Outline(), ui.Button("Two", func() { taps++ }).Outline(), ui.Button("Three", nil).Outline())
+	g := ui.ButtonGroup(ui.Button("One", nil).Outline(), ui.Button("Two", func(ggui.UI) { taps++ }).Outline(), ui.Button("Three", nil).Outline())
 	p := ggui.NewProbe(widget.Row(g, widget.Spacer()), ggui.Sz(500, 100))
 	defer p.Close()
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyTab)

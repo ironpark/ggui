@@ -52,13 +52,13 @@ func (g *controlsRender) step() (done bool, err error) {
 				demo.Carousel.Next()
 			}
 			if demo.OTP != nil {
-				demo.OTP.Act(ggui.Action{Kind: ggui.ActionSetValue, Text: "12"})
+				demo.OTP.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "12"})
 				demo.OTP.HandleKey(ggui.KeyEvent{Kind: ggui.KeyFocus})
 				demo.OTP.Input().Select(2, 2)
 			}
 		}
 		if i == 2 && demo.OTP != nil {
-			demo.OTP.Act(ggui.Action{Kind: ggui.ActionSetValue, Text: "123456"})
+			demo.OTP.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "123456"})
 		}
 		if i == 3 {
 			if demo.Carousel != nil {

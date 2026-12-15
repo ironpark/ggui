@@ -50,7 +50,7 @@ func buildClient(m *model) ggui.Widget {
 			return ui.Badge("READ ONLY")
 		}),
 		ggui.If(m.Connected, func() ggui.Widget {
-			return ui.Button("Open database", m.choose).Outline().BindDisabled(m.Busy)
+			return ui.Button("Open database", func(ggui.UI) { m.choose() }).Outline().BindDisabled(m.Busy)
 		}),
 		ui.ThemeSwitch(m.Dark),
 	).Gap(10).Align(widget.AlignCenter), 7, 12)
@@ -80,8 +80,8 @@ func buildClient(m *model) ggui.Widget {
 	).Stretch()
 	confirmDelete := ui.AlertDialog("Delete selected row?",
 		"This permanently removes the selected row. This action cannot be undone here.").
-		Confirm("Delete", m.delete).Destructive()
-	return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		Confirm("Delete", func(ggui.UI) { m.delete() }).Destructive()
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(m.HistoryOpen, historyDialog(m))
 		b.Present(m.Editing, cellEditor(m))
 		b.Present(m.Adding, rowEditor(m))
@@ -98,7 +98,7 @@ func errorBanner(m *model) ggui.Widget {
 			return nil
 		}
 		alert := ui.Alert("Operation failed", message).Destructive()
-		dismiss := ui.Button("Dismiss", func() { m.Error.Set("") }).Ghost()
+		dismiss := ui.Button("Dismiss", func(ggui.UI) { m.Error.Set("") }).Ghost()
 		return widget.Padding(widget.Row(widget.Expanded(alert), dismiss).Gap(8), 8, 16)
 	})
 }
@@ -106,7 +106,7 @@ func errorBanner(m *model) ggui.Widget {
 // statusBar reports what the client is doing, and offers to cancel it.
 func statusBar(m *model) ggui.Widget {
 	action := ggui.If(m.Busy, func() ggui.Widget {
-		return ui.Button("Cancel operation", m.stop).Ghost()
+		return ui.Button("Cancel operation", func(ggui.UI) { m.stop() }).Ghost()
 	}).ElseIf(m.DropHover, func() ggui.Widget {
 		return ui.Caption("Release to open the database").Color(theme.Primary)
 	}).Else(func() ggui.Widget {
@@ -148,7 +148,7 @@ func sidebarView(m *model) ggui.Widget {
 				// Only the rows whose selection changes rebuild.
 				selected := m.Table.Map(func(s string) bool { return s == name })
 				group = append(group, ggui.View(selected, func(selected bool) ggui.Widget {
-					b := ui.ButtonWith(label, func() { m.selectTable(name) }).Name(name).BindDisabled(m.Busy).Pad(6, 8)
+					b := ui.ButtonWith(label, func(ggui.UI) { m.selectTable(name) }).Name(name).BindDisabled(m.Busy).Pad(6, 8)
 					if selected {
 						return widget.Box(widget.Row(widget.EmptyBox().Width(2).Fill(theme.Primary), widget.Expanded(b.Secondary())).Stretch())
 					}
@@ -186,7 +186,7 @@ func welcomeView(m *model) ggui.Widget {
 				lucideset.Icon("file").Size(28).Color(theme.MutedFg),
 				widget.Text(title),
 				ui.Caption(".db · .sqlite · .sqlite3"),
-				ui.Button("Open database", m.choose).BindDisabled(m.Busy),
+				ui.Button("Open database", func(ggui.UI) { m.choose() }).BindDisabled(m.Busy),
 			).Gap(16).Align(widget.AlignCenter)).Justify(widget.JustifyCenter)).Pad(52, 32).Border(1, border).Radius(8).Fill(fill)
 		}),
 		ui.Checkbox(m.ReadOnly, "Open read-only").BindDisabled(m.Busy),
@@ -212,7 +212,7 @@ func dataView(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 func dataToolbar(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 	filter := ui.TextField(m.Filter).Name("Filter rows").Placeholder("Filter rows…").
 		OnSubmit(func(string) { m.apply() }).BindDisabled(unavailable)
-	clearFilters := func() {
+	clearFilters := func(ggui.UI) {
 		m.Filter.Set("")
 		m.Sort.Set("")
 		m.Desc.Set(false)
@@ -220,16 +220,16 @@ func dataToolbar(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 	}
 	more := ui.Menu("More",
 		ui.MenuItem("Clear filters", clearFilters),
-		ui.MenuItem("Export CSV", func() { m.export(false) }),
-		ui.MenuItem("Query table", m.queryTable),
+		ui.MenuItem("Export CSV", func(ggui.UI) { m.export(false) }),
+		ui.MenuItem("Query table", func(ggui.UI) { m.queryTable() }),
 	).BindDisabled(unavailable)
 	return widget.Row(
 		widget.Expanded(filter),
-		ui.Button("Apply", m.apply).Ghost().BindDisabled(unavailable),
-		ui.Button("Sort", func() { ggui.Toggle(m.FilterOpen) }).Outline().BindDisabled(unavailable),
-		ui.Button("↻", m.browse).Name("Refresh").Outline().BindDisabled(unavailable),
+		ui.Button("Apply", func(ggui.UI) { m.apply() }).Ghost().BindDisabled(unavailable),
+		ui.Button("Sort", func(ggui.UI) { ggui.Toggle(m.FilterOpen) }).Outline().BindDisabled(unavailable),
+		ui.Button("↻", func(ggui.UI) { m.browse() }).Name("Refresh").Outline().BindDisabled(unavailable),
 		more,
-		ui.Button("Add row", m.add).BindDisabled(ggui.Or(ggui.Not(m.Insertable), m.Busy)),
+		ui.Button("Add row", func(ggui.UI) { m.add() }).BindDisabled(ggui.Or(ggui.Not(m.Insertable), m.Busy)),
 	).Gap(8).Align(widget.AlignCenter)
 }
 
@@ -246,7 +246,7 @@ func sortBar(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 		ui.Caption("Sort by"),
 		widget.Expanded(column),
 		ui.Checkbox(m.Desc, "Descending"),
-		ui.Button("Sort", m.apply).Outline().BindDisabled(unavailable),
+		ui.Button("Sort", func(ggui.UI) { m.apply() }).Outline().BindDisabled(unavailable),
 	).Gap(10)
 }
 
@@ -258,10 +258,10 @@ func selectionBar(m *model) ggui.Widget {
 	return ggui.If(count.Map(func(n int) bool { return n > 0 }), func() ggui.Widget {
 		return widget.Row(
 			ui.Captionf("%d rows selected", count),
-			ui.Button("View / edit cell", m.edit).Outline().BindDisabled(ggui.Or(m.Busy, notOne)),
-			ui.Button("Delete row", m.askDelete).Destructive().BindDisabled(ggui.Or(cannotEdit, m.Busy)),
+			ui.Button("View / edit cell", func(ggui.UI) { m.edit() }).Outline().BindDisabled(ggui.Or(m.Busy, notOne)),
+			ui.Button("Delete row", func(ggui.UI) { m.askDelete() }).Destructive().BindDisabled(ggui.Or(cannotEdit, m.Busy)),
 			widget.Spacer(),
-			ui.Button("Deselect", m.clearSelection).Ghost(),
+			ui.Button("Deselect", func(ggui.UI) { m.clearSelection() }).Ghost(),
 		).Gap(8)
 	})
 }
@@ -337,19 +337,19 @@ func sqlView(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 	header := widget.Row(
 		ui.Caption("SQL EDITOR"),
 		widget.Spacer(),
-		ui.Button("Recent queries", func() { m.HistoryOpen.Set(true) }).Ghost(),
+		ui.Button("Recent queries", func(ggui.UI) { m.HistoryOpen.Set(true) }).Ghost(),
 		ui.Caption("⌘/Ctrl + Enter"),
 	).Gap(10)
 	run := widget.Row(
-		ui.Button("Run SQL", m.execute).BindDisabled(unavailable),
-		ui.Button("Cancel query", m.stop).Ghost().BindDisabled(ggui.Not(m.Busy)),
+		ui.Button("Run SQL", func(ggui.UI) { m.execute() }).BindDisabled(unavailable),
+		ui.Button("Cancel query", func(ggui.UI) { m.stop() }).Ghost().BindDisabled(ggui.Not(m.Busy)),
 		widget.Spacer(),
 		ui.Caption("One statement · Auto-commit on success"),
 	).Gap(8)
 	results := widget.Row(
 		widget.Text("Results"),
 		widget.Expanded(ui.CaptionOf(m.QueryStatus)),
-		ui.Button("Export loaded results", func() { m.export(true) }).Outline().BindDisabled(unavailable),
+		ui.Button("Export loaded results", func(ggui.UI) { m.export(true) }).Outline().BindDisabled(unavailable),
 	).Gap(12)
 	return widget.Column(
 		header,
@@ -369,7 +369,7 @@ func historyDialog(m *model) ui.DialogOverlay {
 		rows := []ggui.Widget{}
 		for _, text := range history {
 			label := truncate(strings.Join(strings.Fields(text), " "), 90)
-			rows = append(rows, ui.Button(label, func() { m.SQL.Set(text); m.HistoryOpen.Set(false); m.Tab.Set(2) }).Ghost().BindDisabled(m.Busy))
+			rows = append(rows, ui.Button(label, func(ggui.UI) { m.SQL.Set(text); m.HistoryOpen.Set(false); m.Tab.Set(2) }).Ghost().BindDisabled(m.Busy))
 		}
 		return widget.Column(rows...).Gap(8).Stretch()
 	}))).Height(360)).Width(700)
@@ -399,7 +399,7 @@ func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
 			if meta.PK > 0 {
 				label = widget.Row(widget.Text("◆").Color(theme.Primary), label).Gap(6)
 			}
-			cols[i].Header = ui.ButtonWith(label, func() { m.sortColumn(name) }).Name("Sort by "+name).Ghost().Pad(0, 0).BindDisabled(m.Busy)
+			cols[i].Header = ui.ButtonWith(label, func(ggui.UI) { m.sortColumn(name) }).Name("Sort by "+name).Ghost().Pad(0, 0).BindDisabled(m.Busy)
 		}
 		selectRow := ui.Col("", func(row ggui.Readable[record]) ggui.Widget {
 			id := ggui.Peek(row).ID
@@ -496,8 +496,8 @@ func cellEditor(m *model) ui.DialogOverlay {
 		return !ok || c.Hidden != 0
 	})
 	actions := widget.Row(
-		ui.Button("Cancel", func() { m.Editing.Set(false) }).Outline().BindDisabled(m.Busy),
-		ui.Button("Save cell", m.save).BindDisabled(ggui.Or(readOnly, m.Busy)),
+		ui.Button("Cancel", func(ggui.UI) { m.Editing.Set(false) }).Outline().BindDisabled(m.Busy),
+		ui.Button("Save cell", func(ggui.UI) { m.save() }).BindDisabled(ggui.Or(readOnly, m.Busy)),
 	).Gap(8).Justify(widget.JustifyEnd)
 	return ui.Dialog("Cell details", widget.Column(
 		ui.Field("Column", column),
@@ -517,8 +517,8 @@ func rowEditor(m *model) ui.DialogOverlay {
 		return widget.Column(rows...).Gap(16).Stretch()
 	})
 	actions := widget.Row(
-		ui.Button("Cancel insert", func() { m.Adding.Set(false) }).Outline().BindDisabled(m.Busy),
-		ui.Button("Insert row", m.insert).BindDisabled(m.Busy),
+		ui.Button("Cancel insert", func(ggui.UI) { m.Adding.Set(false) }).Outline().BindDisabled(m.Busy),
+		ui.Button("Insert row", func(ggui.UI) { m.insert() }).BindDisabled(m.Busy),
 	).Gap(8).Justify(widget.JustifyEnd)
 	return ui.Dialog("Add row", widget.Column(
 		ui.Caption("DEFAULT omits the column so SQLite supplies its default or generated ID."),

@@ -72,7 +72,7 @@ func Dialog(ctrl *Controller) ggui.Widget {
 	if h, ok := ggui.LookupHost(); ok {
 		ctrl.ensurePost(h.Post)
 	}
-	return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
 		if h, ok := ggui.LookupHost(); ok {
 			ctrl.ensurePost(h.Post)
 		}
@@ -80,7 +80,7 @@ func Dialog(ctrl *Controller) ggui.Widget {
 			p := r.Get(ctrl.Phase)
 			return p != PhaseDownloading && p != PhaseInstalling
 		})
-		return ggui.RemountB(canDismiss, func(b ggui.Build, dismissible bool) ggui.Widget {
+		return ggui.Remount(canDismiss, func(b ggui.Build, dismissible bool) ggui.Widget {
 			b.Present(ctrl.Open, ui.Dialog("", Panel(ctrl)).
 				Width(500).
 				Compact().
@@ -180,8 +180,8 @@ func buildIdlePanel(ctrl *Controller) ggui.Widget {
 
 	footer := widget.Row(
 		widget.Spacer(),
-		ui.Button(ctrl.tr("Close"), ctrl.Dismiss).Outline(),
-		ui.Button(ctrl.tr("Check for Updates"), ctrl.CheckNow),
+		ui.Button(ctrl.tr("Close"), func(ggui.UI) { ctrl.Dismiss() }).Outline(),
+		ui.Button(ctrl.tr("Check for Updates"), func(ggui.UI) { ctrl.CheckNow() }),
 	).Space(1)
 
 	return panelFrame(body, footer)
@@ -199,7 +199,7 @@ func buildCheckingPanel(ctrl *Controller) ggui.Widget {
 
 	footer := widget.Row(
 		widget.Spacer(),
-		ui.Button(ctrl.tr("Cancel"), ctrl.Dismiss).Outline(),
+		ui.Button(ctrl.tr("Cancel"), func(ggui.UI) { ctrl.Dismiss() }).Outline(),
 	).Space(1)
 
 	return panelFrame(body, footer)
@@ -224,7 +224,7 @@ func buildUpToDatePanel(ctrl *Controller) ggui.Widget {
 
 	footer := widget.Row(
 		widget.Spacer(),
-		ui.Button(ctrl.tr("OK"), ctrl.Dismiss),
+		ui.Button(ctrl.tr("OK"), func(ggui.UI) { ctrl.Dismiss() }),
 	).Space(1)
 
 	return panelFrame(body, footer)
@@ -295,7 +295,7 @@ func buildAvailablePanel(ctrl *Controller, rel *Release) ggui.Widget {
 		if parsed, err := validateURLString(link, cfg.AllowInsecureHTTP); err == nil {
 			safeURL := parsed.String()
 			bodyItems = append(bodyItems, widget.Row(
-				ui.Button(ctrl.tr("View full release notes"), func() { openLink(safeURL) }).
+				ui.Button(ctrl.tr("View full release notes"), func(ggui.UI) { openLink(safeURL) }).
 					Link().
 					Pad(2, 0),
 				widget.Spacer(),
@@ -312,11 +312,11 @@ func buildAvailablePanel(ctrl *Controller, rel *Release) ggui.Widget {
 
 	var footerItems []ggui.Widget
 	if !critical {
-		footerItems = append(footerItems, ui.Button(ctrl.tr("Skip This Version"), ctrl.Skip).Outline())
+		footerItems = append(footerItems, ui.Button(ctrl.tr("Skip This Version"), func(ggui.UI) { ctrl.Skip() }).Outline())
 	}
 	footerItems = append(footerItems,
 		widget.Spacer(),
-		ui.Button(ctrl.tr("Remind Me Later"), ctrl.RemindLater).Outline(),
+		ui.Button(ctrl.tr("Remind Me Later"), func(ggui.UI) { ctrl.RemindLater() }).Outline(),
 	)
 	if ext != nil {
 		label := strings.TrimSpace(ext.ActionLabel)
@@ -331,9 +331,9 @@ func buildAvailablePanel(ctrl *Controller, rel *Release) ggui.Widget {
 		if onAction == nil {
 			onAction = ctrl.Dismiss
 		}
-		footerItems = append(footerItems, ui.Button(label, onAction))
+		footerItems = append(footerItems, ui.Button(label, func(ggui.UI) { onAction() }))
 	} else {
-		footerItems = append(footerItems, ui.Button(ctrl.tr("Install Update"), ctrl.Download))
+		footerItems = append(footerItems, ui.Button(ctrl.tr("Install Update"), func(ggui.UI) { ctrl.Download() }))
 	}
 	footer := widget.Row(footerItems...).Space(1)
 
@@ -355,7 +355,7 @@ func buildDownloadingPanel(ctrl *Controller, rel *Release) ggui.Widget {
 
 	footer := widget.Row(
 		widget.Spacer(),
-		ui.Button(ctrl.tr("Cancel"), ctrl.CancelDownload).Outline(),
+		ui.Button(ctrl.tr("Cancel"), func(ggui.UI) { ctrl.CancelDownload() }).Outline(),
 	).Space(1)
 
 	return panelFrame(body, footer)
@@ -400,8 +400,8 @@ func buildReadyPanel(ctrl *Controller, rel *Release, upd *DownloadedUpdate) ggui
 
 	footer := widget.Row(
 		widget.Spacer(),
-		ui.Button(ctrl.tr("Later"), ctrl.Dismiss).Outline(),
-		ui.Button(ctrl.tr("Install and Relaunch"), ctrl.Install),
+		ui.Button(ctrl.tr("Later"), func(ggui.UI) { ctrl.Dismiss() }).Outline(),
+		ui.Button(ctrl.tr("Install and Relaunch"), func(ggui.UI) { ctrl.Install() }),
 	).Space(1)
 
 	return panelFrame(body, footer)
@@ -430,8 +430,8 @@ func buildErrorPanel(ctrl *Controller, errText string) ggui.Widget {
 
 	footer := widget.Row(
 		widget.Spacer(),
-		ui.Button(ctrl.tr("Close"), ctrl.Dismiss).Outline(),
-		ui.Button(ctrl.tr("Retry"), ctrl.Retry),
+		ui.Button(ctrl.tr("Close"), func(ggui.UI) { ctrl.Dismiss() }).Outline(),
+		ui.Button(ctrl.tr("Retry"), func(ggui.UI) { ctrl.Retry() }),
 	).Space(1)
 
 	return panelFrame(body, footer)

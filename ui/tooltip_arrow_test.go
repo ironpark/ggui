@@ -51,7 +51,7 @@ func TestTooltipEscapeAndDisabledKeepChildInteractive(t *testing.T) {
 	t.Parallel()
 	calls := 0
 	disabled := ggui.State(false)
-	tip := Tooltip(Button("Target", func() { calls++ }), "Help").BindDisabled(disabled)
+	tip := Tooltip(Button("Target", func(ggui.UI) { calls++ }), "Help").BindDisabled(disabled)
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(tip)), ggui.Sz(180, 180))
 	defer p.Close()
 	p.Move(ggui.Pt(20, 10))

@@ -40,7 +40,7 @@ func (p *previewModel) scanCard() ggui.Widget {
 			ui.Heading("Scan to connect your mobile device").Size(16).Weight(ggui.WeightMedium).Align(.5),
 			previewDescription("Open the Ledger mobile app and scan this code to link your device.").Align(.5),
 		).Gap(4).Stretch(),
-	).Gap(20).Stretch(), ui.Button("Got it", func() {
+	).Gap(20).Stretch(), ui.Button("Got it", func(ggui.UI) {
 		p.say("No device was linked: the code is a sample.")
 	}).Secondary().Key(p.key("scan-done")))
 }
@@ -134,7 +134,7 @@ func (p *previewModel) averagingCard() ggui.Widget {
 func (p *previewModel) syncingCard() ggui.Widget {
 	return previewEmpty(ui.Spinner().Size(16), "Syncing your accounts",
 		"We're pulling in your latest transactions. This usually takes a few seconds.",
-		ui.Button("Cancel", func() { p.say("Nothing is syncing: the preview has no accounts.") }).Outline().Name("Cancel sync").Key(p.key("cancel-sync")))
+		ui.Button("Cancel", func(ggui.UI) { p.say("Nothing is syncing: the preview has no accounts.") }).Outline().Name("Cancel sync").Key(p.key("cancel-sync")))
 }
 
 func (p *previewModel) preferencesCard() ggui.Widget {
@@ -153,14 +153,14 @@ func (p *previewModel) preferencesCard() ggui.Widget {
 			toggle("Email Notifications", "Monthly royalty reports and distribution updates", p.emailUpdates),
 		).Gap(14).Stretch(),
 		widget.Row(
-			ui.Button("Reset", func() {
+			ui.Button("Reset", func(ggui.UI) {
 				p.emailUpdates.Set(true)
 				p.publicStats.Set(true)
 				p.preferredCurrency.Set("USD")
 				p.announce(p.preferencesFeedback, "Default preferences restored.")
 			}).Name("Reset preferences").Key(p.key("reset-preferences")).Outline(),
 			widget.Spacer(),
-			ui.Button("Save Preferences", func() { p.announce(p.preferencesFeedback, "Preferences saved in this preview.") }).Key(p.key("save-preferences")),
+			ui.Button("Save Preferences", func(ggui.UI) { p.announce(p.preferencesFeedback, "Preferences saved in this preview.") }).Key(p.key("save-preferences")),
 		).Gap(8).Align(widget.AlignCenter))
 }
 
@@ -231,7 +231,7 @@ func (p *previewModel) buyCard() ggui.Widget {
 			value("Buying Power", previewLabel("$12,450.00")),
 		).Gap(10).Stretch(),
 	).Gap(16).Stretch(), widget.Column(
-		ui.Button("Review Order", func() {
+		ui.Button("Review Order", func(ggui.UI) {
 			p.say(fmt.Sprintf("%s for $%s: about %s shares. No order was placed.", ggui.Peek(order), ggui.Peek(amount), ggui.Peek(shares)))
 		}).Key(p.key("review-order")),
 		ui.Caption("Trades are typically executed within minutes during market hours.").Size(12).Align(.5),
@@ -260,7 +260,7 @@ func (p *previewModel) transactionsCard() ggui.Widget {
 		}
 		media := widget.Box(glyph(row.icon).Size(18)).Pad(11).Fill(previewMuted).Radius(8)
 		title := widget.Column(previewLabel(row.name).NoWrap().Ellipsis(), ui.Caption(row.note).Size(14)).Gap(2)
-		more := ui.ButtonWith(ui.Icon(icons.MoreHorizontal), func() {
+		more := ui.ButtonWith(ui.Icon(icons.MoreHorizontal), func(ggui.UI) {
 			p.say(row.name + " · " + row.note + " · " + row.when + " · " + row.amount)
 		}).Ghost().Size(ui.ButtonIconSmall).Name("More about " + row.name).Key(p.key("more-" + row.name))
 		// A wide card is a table with a date column and a menu; a narrow one
@@ -284,7 +284,7 @@ func (p *previewModel) transactionsCard() ggui.Widget {
 			return "Show Less"
 		}
 		return "View All"
-	})), func() { p.showAllTransactions.Set(!ggui.Peek(p.showAllTransactions)) }).
+	})), ggui.ToggleOn(p.showAllTransactions)).
 		BindName(label).Key(p.key("transactions-toggle")).Outline().Size(ui.ButtonSmall)
 	more := widget.Column(items[shown:]...).Gap(8).Stretch()
 	return previewPlainCard(
@@ -341,7 +341,7 @@ func previewNavItem(current *ggui.StateValue[string], icon, label string) *ui.Bu
 		}
 		dst.Paint(face, r)
 	})
-	return ui.ButtonWith(chosen, func() { current.Set(label) }).Ghost().Size(ui.ButtonSmall).Name(label)
+	return ui.ButtonWith(chosen, func(ggui.UI) { current.Set(label) }).Ghost().Size(ui.ButtonSmall).Name(label)
 }
 
 func (p *previewModel) faqCard() ggui.Widget {
@@ -366,14 +366,14 @@ func (p *previewModel) faqCard() ggui.Widget {
 			[2]string{"Can a goal draw from several accounts?", "Yes. Link any number of accounts to a goal and weight each one's share."},
 			[2]string{"What happens when I reach a goal?", "It is marked complete and its automatic transfers pause until you choose what comes next."})),
 	).Name("Help topics").Key(p.key("faq-tabs"))
-	return previewFooterCard(nil, tabs, ui.Button("Contact Support", func() {
+	return previewFooterCard(nil, tabs, ui.Button("Contact Support", func(ggui.UI) {
 		p.say("Support is not connected in this preview.")
 	}).Outline().Key(p.key("contact-support")))
 }
 
 func (p *previewModel) shortcutsCard() ggui.Widget {
 	shortcut := func(icon, title, description string) ggui.Widget {
-		open := ui.ButtonWith(ui.Icon(icons.ChevronRight), func() { p.say(title + ": " + description) }).
+		open := ui.ButtonWith(ui.Icon(icons.ChevronRight), func(ggui.UI) { p.say(title + ": " + description) }).
 			Ghost().Size(ui.ButtonIconSmall).Name(title).Key(p.key("shortcut-" + title))
 		return previewTile(widget.Row(
 			widget.Padding(glyph(icon), 2, 0, 0, 0),
@@ -469,12 +469,12 @@ func (p *previewModel) holdingsCard() ggui.Widget {
 
 func (p *previewModel) accessCard() ggui.Widget {
 	email, password := ggui.State("artist@studio.inc"), ggui.State("correct horse")
-	forgot := ui.Button("FORGOT?", func() { p.say("A reset link would be sent to " + ggui.Peek(email) + ".") }).
+	forgot := ui.Button("FORGOT?", func(ggui.UI) { p.say("A reset link would be sent to " + ggui.Peek(email) + ".") }).
 		Link().Size(ui.ButtonExtraSmall).Name("Forgot password").Key(p.key("forgot-password"))
 	danger := previewTile(widget.Row(
 		widget.Padding(glyph("circle-alert").Color(theme.Destructive), 2, 0, 0, 0),
 		widget.Expanded(widget.Column(previewLabel("Danger Zone"), previewDescription("Archive account and remove catalog")).Gap(2)),
-		ui.ButtonWith(glyph("arrow-right"), func() { p.say("Nothing was archived: this account is a sample.") }).
+		ui.ButtonWith(glyph("arrow-right"), func(ggui.UI) { p.say("Nothing was archived: this account is a sample.") }).
 			Ghost().Size(ui.ButtonIconSmall).Name("Danger Zone").Key(p.key("danger-zone")),
 	).Gap(10).Align(widget.AlignCenter))
 	return previewFooterCard(previewHeader("Account Access", "Update your credentials or re-authenticate."), widget.Column(
@@ -484,7 +484,7 @@ func (p *previewModel) accessCard() ggui.Widget {
 			ui.TextField(password).Password().Name("Current password").MinWidth(0).Key(p.key("access-password")),
 		).Gap(8).Stretch(),
 	).Gap(16).Stretch(), widget.Column(
-		ui.Button("Update Security", func() { p.say("Credentials are not stored or sent by this preview.") }).Leading(glyph("lock")).Key(p.key("update-security")),
+		ui.Button("Update Security", func(ggui.UI) { p.say("Credentials are not stored or sent by this preview.") }).Leading(glyph("lock")).Key(p.key("update-security")),
 		danger,
 	).Gap(12).Stretch())
 }
@@ -501,7 +501,7 @@ func (p *previewModel) summaryCards() ggui.Widget {
 	return widget.Column(
 		widget.Row(
 			widget.Expanded(figure("Card Balance", "US$12.94", previewDescription("US$11,337.06 Available"))),
-			widget.Expanded(figure("Payment Due", "1 Apr", widget.EmptyBox().Height(2), ui.Button("Pay Early", func() {
+			widget.Expanded(figure("Payment Due", "1 Apr", widget.EmptyBox().Height(2), ui.Button("Pay Early", func(ggui.UI) {
 				p.say("No payment was made: the card is a sample.")
 			}).Outline().Size(ui.ButtonSmall).Key(p.key("pay-early")))),
 		).Gap(12).Stretch(),
@@ -529,7 +529,7 @@ func (p *previewModel) transferCard() ggui.Widget {
 				widget.Row(widget.Expanded(previewLabel("Total amount")), widget.TextOf(total).Size(14).Weight(ggui.WeightSemibold).NoWrap()).Gap(8),
 			).Gap(12).Stretch()),
 		).Gap(16).Stretch(),
-		ui.Button("Confirm Transfer", func() {
+		ui.Button("Confirm Transfer", func(ggui.UI) {
 			if ggui.Peek(from) == ggui.Peek(to) {
 				p.say("Choose two different accounts.")
 				return
@@ -541,7 +541,7 @@ func (p *previewModel) transferCard() ggui.Widget {
 func (p *previewModel) coverCard() ggui.Widget {
 	frame := widget.AspectRatio(1, widget.Box(widget.Center(glyph("image").Size(32).Color(theme.MutedFg))).Border(1, theme.Border).Radius(8))
 	return previewFooterCard(ui.Caption("COVER ART").Size(12), frame, widget.Column(
-		ui.Button("Upload Artwork", func() { p.say("File uploads are not connected in this preview.") }).Secondary().Key(p.key("upload-artwork")),
+		ui.Button("Upload Artwork", func(ggui.UI) { p.say("File uploads are not connected in this preview.") }).Secondary().Key(p.key("upload-artwork")),
 		ui.Caption("Minimum 3000 × 3000px\nJPEG or PNG only").Size(12).Align(.5),
 	).Gap(12).Stretch())
 }
@@ -578,7 +578,7 @@ func (p *previewModel) methodCard() ggui.Widget {
 			widget.Expanded(option("paypal", "PayPal", "Instant Payout")),
 		).Gap(12).Stretch()).Gap(8).Stretch(),
 		ui.Field("IBAN / Account Number", ui.TextField(iban).Name("IBAN or account number").MinWidth(0).Placeholder("DE89 3704 0044 ….").Key(p.key("method-iban"))),
-	).Gap(16).Stretch(), ui.Button("Save Payout Settings", func() {
+	).Gap(16).Stretch(), ui.Button("Save Payout Settings", func(ggui.UI) {
 		p.say("Payout settings saved in this preview for " + ggui.Peek(holder) + ".")
 	}).BindDisabled(ggui.Combine(method, iban, func(method, iban string) bool {
 		return method == "bank" && strings.TrimSpace(iban) == ""
@@ -604,7 +604,7 @@ func (p *previewModel) powerCard() ggui.Widget {
 func (p *previewModel) bankCard() ggui.Widget {
 	return previewEmpty(glyph("card"), "Connect Bank",
 		"Link your payout method to receive monthly royalty distributions automatically.",
-		ui.Button("Set Up Payouts", func() {
+		ui.Button("Set Up Payouts", func(ggui.UI) {
 			p.announce(p.balanceFeedback, "Bank connections are not available in this local preview. No account was connected and no funds were transferred.")
 		}).Key(p.key("connect-bank")))
 }
@@ -642,7 +642,7 @@ func (p *previewModel) shadesCard() ggui.Widget {
 		dst.StrokeRoundRect(r, radius, 1, border)
 	})
 	set := func(label string, to float64) ggui.Widget {
-		return widget.Expanded(ui.Button(label, func() { closed.Set(to) }).Outline().Name(label + " shades").Key(p.key("shades-" + label)))
+		return widget.Expanded(ui.Button(label, func(ggui.UI) { closed.Set(to) }).Outline().Name(label + " shades").Key(p.key("shades-" + label)))
 	}
 	return previewFooterCard(previewHeader("Living Room", "Roller Shades"), widget.Column(
 		window,
@@ -678,7 +678,7 @@ func (p *previewModel) stockCard() ggui.Widget {
 func (p *previewModel) catalogCard() ggui.Widget {
 	return previewEmpty(glyph("audio"), "Explore Catalog",
 		"Check your ISRC codes, metadata, and visual assets before going live.",
-		ui.Button("View Catalog", func() { p.say("The catalog is empty in this preview.") }).Key(p.key("view-catalog")))
+		ui.Button("View Catalog", func(ggui.UI) { p.say("The catalog is empty in this preview.") }).Key(p.key("view-catalog")))
 }
 
 func (p *previewModel) milestoneCard() ggui.Widget {
@@ -690,7 +690,7 @@ func (p *previewModel) milestoneCard() ggui.Widget {
 			widget.Expanded(ui.Field("Target Date", ui.TextField(date).Name("Target date").MinWidth(0).Key(p.key("milestone-date")))),
 		).Gap(12).Align(widget.AlignStart),
 	).Gap(16).Stretch(), widget.Column(
-		ui.Button("Create Goal", func() {
+		ui.Button("Create Goal", func(ggui.UI) {
 			goal := strings.TrimSpace(ggui.Peek(name))
 			if goal == "" {
 				p.say("Name the goal to create it.")
@@ -698,7 +698,7 @@ func (p *previewModel) milestoneCard() ggui.Widget {
 			}
 			p.say(goal + ": " + ggui.Peek(amount) + " by " + ggui.Peek(date) + ". Saved in this preview.")
 		}).Key(p.key("create-goal")),
-		ui.Button("Cancel", func() { name.Set(""); amount.Set("$15,000"); date.Set("Dec 2025") }).Outline().Name("Cancel goal").Key(p.key("cancel-goal")),
+		ui.Button("Cancel", func(ggui.UI) { name.Set(""); amount.Set("$15,000"); date.Set("Dec 2025") }).Outline().Name("Cancel goal").Key(p.key("cancel-goal")),
 	).Gap(8).Stretch())
 }
 
@@ -722,12 +722,12 @@ func (p *previewModel) socialCard() ggui.Widget {
 	}
 	return previewFooterCard(ui.Heading("Social Links").Size(16).Weight(ggui.WeightMedium), widget.Column(fields...).Gap(16).Stretch(),
 		widget.Row(widget.Spacer(),
-			ui.Button("Discard", func() {
+			ui.Button("Discard", func(ggui.UI) {
 				for _, l := range links {
 					l.value.Set(l.seed)
 				}
 			}).Secondary().Name("Discard social links").Key(p.key("discard-social")),
-			ui.Button("Save Changes", func() {
+			ui.Button("Save Changes", func(ggui.UI) {
 				n := 0
 				for _, l := range links {
 					if strings.TrimSpace(ggui.Peek(l.value)) != "" {
@@ -781,7 +781,7 @@ func (p *previewModel) notificationsCard() ggui.Widget {
 	}
 	return previewFooterCard(previewHeader("Notifications", "Choose what you want to be notified about."),
 		widget.Column(rows...).Gap(14).Stretch(),
-		ui.Button("Save Preferences", func() {
+		ui.Button("Save Preferences", func(ggui.UI) {
 			p.announce(p.notificationsFeedback, fmt.Sprintf("Saved: %d of %d notifications enabled.", count(ggui.Peek[bool]), len(topics)))
 		}).Name("Save notifications").Key(p.key("save-notifications")))
 }

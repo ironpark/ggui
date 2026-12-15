@@ -106,7 +106,7 @@ func TestDebouncedStopsWithItsOwner(t *testing.T) {
 	var q *DebouncedValue[int]
 	p := ProbeBuilder(func() Widget {
 		return If(show, func() Widget {
-			return Component(func() Widget {
+			return Component(func(Build) Widget {
 				q = Debounced(query, 100*time.Millisecond)
 				return sized(0, 0)
 			})

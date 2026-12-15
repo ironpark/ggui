@@ -50,8 +50,8 @@ func (m model) build() ggui.Widget {
 		}
 	})
 	buttons := widget.Row(
-		ui.Button("-", m.sub).Pad(6, 16),
-		ui.Button("+", m.add).Pad(6, 16),
+		ui.Button("-", func(ggui.UI) { m.sub() }).Pad(6, 16),
+		ui.Button("+", func(ggui.UI) { m.add() }).Pad(6, 16),
 	).Space(1).Justify(widget.JustifyCenter)
 	help := ggui.View(hints, func(lines []string) *widget.ColumnWidget {
 		return widget.List(lines, func(line string) ggui.Widget {

@@ -15,7 +15,7 @@ func TestAccordionSelectionAndKeyboard(t *testing.T) {
 	open := ggui.State([]string{})
 	calls := 0
 	a := ui.Accordion(open,
-		ui.AccordionItem("a", "Alpha", ui.Button("Inside Alpha", func() { calls++ })),
+		ui.AccordionItem("a", "Alpha", ui.Button("Inside Alpha", func(ggui.UI) { calls++ })),
 		ui.AccordionItem("b", "Disabled", widget.Text("Hidden")).Disabled(true),
 		ui.AccordionItem("c", "Charlie", widget.Text("Content")),
 	)

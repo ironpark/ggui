@@ -137,7 +137,7 @@ func TestCarouselVerticalRTLDisabledEmpty(t *testing.T) {
 		c.Disabled(true)
 		p.Frame()
 		c.Next()
-		c.Act(ggui.Action{Kind: ggui.ActionSetValue, Num: 2})
+		c.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: 2})
 		if c.Selected() != 1 {
 			t.Fatal("disabled")
 		}
@@ -226,7 +226,7 @@ func BenchmarkCarouselVisiblePaint10000(b *testing.B) {
 
 func TestCarouselAutoplayPausesForFocusedSlideChild(t *testing.T) {
 	t.Parallel()
-	child := Button("Inside", func() {})
+	child := Button("Inside", func(ggui.UI) {})
 	c := Carousel(ggui.State(0), child, widget.Text("Second")).Autoplay(time.Second).StopOnInteraction(false)
 	p := ggui.NewProbe(c, ggui.Sz(416, 240))
 	defer p.Close()
@@ -383,16 +383,16 @@ func TestCarouselAssistiveActionsClampAndRespectDisabled(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	steps := []struct {
-		act  ggui.Action
+		act  ggui.SemanticsAction
 		ok   bool
 		want int
 	}{
-		{ggui.Action{Kind: ggui.ActionIncrement}, true, 1},
-		{ggui.Action{Kind: ggui.ActionSetValue, Num: 99}, true, 4},
-		{ggui.Action{Kind: ggui.ActionDecrement}, true, 3},
-		{ggui.Action{Kind: ggui.ActionSetValue, Num: -7}, true, 0},
-		{ggui.Action{Kind: ggui.ActionSetValue, Num: math.Inf(1)}, false, 0},
-		{ggui.Action{Kind: ggui.ActionPress}, false, 0},
+		{ggui.SemanticsAction{Kind: ggui.ActionIncrement}, true, 1},
+		{ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: 99}, true, 4},
+		{ggui.SemanticsAction{Kind: ggui.ActionDecrement}, true, 3},
+		{ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: -7}, true, 0},
+		{ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: math.Inf(1)}, false, 0},
+		{ggui.SemanticsAction{Kind: ggui.ActionPress}, false, 0},
 	}
 	for _, s := range steps {
 		if got := c.Act(s.act); got != s.ok || ggui.Untrack(value.Get) != s.want {
@@ -406,7 +406,7 @@ func TestCarouselAssistiveActionsClampAndRespectDisabled(t *testing.T) {
 	}
 	c.Disabled(true)
 	p.Frame()
-	if c.Act(ggui.Action{Kind: ggui.ActionIncrement}) || ggui.Untrack(value.Get) != 2 {
+	if c.Act(ggui.SemanticsAction{Kind: ggui.ActionIncrement}) || ggui.Untrack(value.Get) != 2 {
 		t.Fatal("a disabled carousel accepted an assistive action")
 	}
 }
@@ -455,7 +455,7 @@ func TestCarouselStandaloneNavigationButtons(t *testing.T) {
 	if !ok || next.Disabled {
 		t.Fatalf("Next slide missing or disabled:\n%s", p.Semantics())
 	}
-	p.PerformAction(next.ID, ggui.Action{Kind: ggui.ActionPress})
+	p.PerformAction(next.ID, ggui.SemanticsAction{Kind: ggui.ActionPress})
 	if ggui.Untrack(value.Get) != 1 {
 		t.Fatalf("pressing Next slide selected %d, want 1", ggui.Untrack(value.Get))
 	}

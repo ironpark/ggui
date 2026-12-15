@@ -29,8 +29,8 @@ func newFuzzFocusable(state *fuzzFocusable) Widget {
 	return Custom(func(m *Mount) *fuzzFocusableNode {
 		m.Handle(Handlers{
 			Focus: func(focused bool) { state.focused = focused },
-			Key:   func(KeyEvent) bool { return false },
-			Pointer: func(e PointerEvent) bool {
+			Key:   func(UI, KeyEvent) bool { return false },
+			Pointer: func(_ UI, e PointerEvent) bool {
 				switch e.Kind {
 				case PointerDown:
 					state.pressed = true
@@ -71,7 +71,7 @@ func FuzzInputOcclusionAndFocusTrap(f *testing.F) {
 		var uiCap Port
 
 		p := ProbeBuilder(func() Widget {
-			return ComponentB(func(b Build) Widget {
+			return Component(func(b Build) Widget {
 				uiCap = b.Port()
 				b.Present(sheetOpen, NewOverlay(OverlaySpec{
 					Layer:          LayerSheet,

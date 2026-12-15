@@ -144,7 +144,7 @@ func TestCustomImmutableBlueprintReuse(t *testing.T) {
 		n := &sepNode{id: len(nodes) + 1}
 		nodes = append(nodes, n)
 		m.Handle(Handlers{
-			Pointer: func(ev PointerEvent) bool {
+			Pointer: func(_ UI, ev PointerEvent) bool {
 				if ev.Kind == PointerTap {
 					n.clicks++
 				}
@@ -525,7 +525,7 @@ func TestCustomHandlersAndMountCapabilities(t *testing.T) {
 		focusLog   []bool
 		keysSeen   []KeyboardKey
 		scrollSeen []ScrollEvent
-		actions    []Action
+		actions    []SemanticsAction
 		cleanedUp  int
 		effectRuns int
 		port       Port
@@ -551,7 +551,7 @@ func TestCustomHandlersAndMountCapabilities(t *testing.T) {
 			return nil
 		})
 		m.Handle(Handlers{
-			Pointer: func(ev PointerEvent) bool {
+			Pointer: func(_ UI, ev PointerEvent) bool {
 				if ev.Kind == PointerTap {
 					taps++
 				}
@@ -559,7 +559,7 @@ func TestCustomHandlersAndMountCapabilities(t *testing.T) {
 			},
 			Hover: func(h bool) { hoverLog = append(hoverLog, h) },
 			Focus: func(f bool) { focusLog = append(focusLog, f) },
-			Key: func(ev KeyEvent) bool {
+			Key: func(_ UI, ev KeyEvent) bool {
 				if ev.Kind == KeyPress {
 					keysSeen = append(keysSeen, ev.Key)
 				}
@@ -577,7 +577,7 @@ func TestCustomHandlersAndMountCapabilities(t *testing.T) {
 					Actions: ActionIncrement | ActionDecrement,
 				}
 			},
-			OnAction: func(a Action) bool {
+			OnAction: func(a SemanticsAction) bool {
 				actions = append(actions, a)
 				return true
 			},
@@ -641,7 +641,7 @@ func TestCustomHandlersAndMountCapabilities(t *testing.T) {
 	}
 
 	// OnAction via PerformAction.
-	p.PerformAction(semNode.ID, Action{Kind: ActionIncrement})
+	p.PerformAction(semNode.ID, SemanticsAction{Kind: ActionIncrement})
 	if len(actions) != 1 || actions[0].Kind != ActionIncrement {
 		t.Fatalf("expected ActionIncrement, got %+v", actions)
 	}
@@ -798,7 +798,7 @@ func TestStablePreservesIdentityStateAndFocusAcrossDepthChange(t *testing.T) {
 					blurCount++
 				}
 			},
-			Key: func(ev KeyEvent) bool {
+			Key: func(_ UI, ev KeyEvent) bool {
 				if ev.Kind == KeyPress {
 					typed = append(typed, ev.Key)
 				}
@@ -917,7 +917,7 @@ func TestRoleTransparentProxyUnwrap(t *testing.T) {
 	want := testFlexData{weight: 2.5, shrink: 0.5}
 	// Wrap through EVERY proxy type: If -> Component -> Stable -> Cached -> Provide -> WithRole(other) -> customProxy -> WithRole(flexRole)
 	wrapped := If(Const(true), func() Widget {
-		return Component(func() Widget {
+		return Component(func(Build) Widget {
 			return Stable(
 				Cached(
 					Provide(envKey, 123,

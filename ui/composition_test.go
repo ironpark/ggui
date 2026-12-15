@@ -15,7 +15,7 @@ func TestItemGroupsItsTextAndKeepsTheActionLive(t *testing.T) {
 	runs := 0
 	item := ui.Item("Backups", "Last run 2 hours ago").
 		Media(ui.Avatar("Ada Lovelace").Size(24)).
-		Action(ui.Button("Run", func() { runs++ }))
+		Action(ui.Button("Run", func(ggui.UI) { runs++ }))
 	p := ggui.NewProbe(item, ggui.Sz(360, 80))
 	defer p.Close()
 	p.Tap("Run")
@@ -108,7 +108,7 @@ func TestInputGroupFocusesTheEditorFromItsPadding(t *testing.T) {
 	visits := 0
 	group := ui.InputGroup(ui.BareTextInput(value).Name("Site")).
 		Leading(widget.Text("https://")).
-		Trailing(ui.Button("Go", func() { visits++ }).Ghost())
+		Trailing(ui.Button("Go", func(ggui.UI) { visits++ }).Ghost())
 	p := ggui.NewProbe(group, ggui.Sz(320, 44))
 	defer p.Close()
 	// The chrome beside the editor belongs to the editor: the click focuses
@@ -185,7 +185,7 @@ func TestTooltipAppearsAfterHover(t *testing.T) {
 func TestTooltipStaysClosedAfterAClick(t *testing.T) {
 	t.Parallel()
 	taps := 0
-	tip := ui.Tooltip(ui.Button("Toggle", func() { taps++ }), "hint").Delay(0)
+	tip := ui.Tooltip(ui.Button("Toggle", func(ggui.UI) { taps++ }), "hint").Delay(0)
 	p := ggui.NewProbe(widget.Column(tip, widget.Spacer()), ggui.Sz(200, 200))
 	defer p.Close()
 	shown := func() bool {
@@ -219,8 +219,8 @@ func TestButtonGroupJoinsChildrenWithoutTakingTheirInput(t *testing.T) {
 	t.Parallel()
 	copies, pastes := 0, 0
 	g := ui.ButtonGroup(
-		ui.Button("Copy", func() { copies++ }).Ghost(),
-		ui.Button("Paste", func() { pastes++ }).Ghost(),
+		ui.Button("Copy", func(ggui.UI) { copies++ }).Ghost(),
+		ui.Button("Paste", func(ggui.UI) { pastes++ }).Ghost(),
 	)
 	p := ggui.NewProbe(widget.Row(g, widget.Spacer()), ggui.Sz(400, 60))
 	defer p.Close()
@@ -294,8 +294,8 @@ func TestToggleGroupPicksWithThePointerAndTheArrows(t *testing.T) {
 func TestSheetSlidesInFromItsEdgeAndClosesOnTheScrim(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(false)
-	sheet := ui.Sheet(ui.SheetRight, ui.Button("Save", func() {})).Title("Filters").Extent(200)
-	p := ggui.NewProbe(presentOverlay(open, sheet, ui.Button("Open", func() { open.Set(true) })), ggui.Sz(400, 300))
+	sheet := ui.Sheet(ui.SheetRight, ui.Button("Save", func(ggui.UI) {})).Title("Filters").Extent(200)
+	p := ggui.NewProbe(presentOverlay(open, sheet, ui.Button("Open", func(ggui.UI) { open.Set(true) })), ggui.Sz(400, 300))
 	defer p.Close()
 	p.Frame()
 	if _, ok := p.Find("Save"); ok {
@@ -320,7 +320,7 @@ func TestSheetSlidesInFromItsEdgeAndClosesOnTheScrim(t *testing.T) {
 func TestDrawerRisesFromTheBottom(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(true)
-	p := ggui.NewProbe(presentOverlay(open, ui.Drawer(ui.DrawerBottom, ui.Button("Share", func() {})).Extent(120)), ggui.Sz(400, 300))
+	p := ggui.NewProbe(presentOverlay(open, ui.Drawer(ui.DrawerBottom, ui.Button("Share", func(ggui.UI) {})).Extent(120)), ggui.Sz(400, 300))
 	defer p.Close()
 	p.Frame()
 	share := find(t, p, ggui.RoleButton, "Share").Rect
@@ -372,9 +372,9 @@ func TestAlertDialogHasToBeAnswered(t *testing.T) {
 	open := ggui.State(true)
 	deleted, cancelled := 0, 0
 	d := ui.AlertDialog("Delete the file?", "This cannot be undone.").
-		Confirm("Delete", func() { deleted++ }).
+		Confirm("Delete", func(ggui.UI) { deleted++ }).
 		Cancel("Keep").
-		OnCancel(func() { cancelled++ }).
+		OnCancel(func(ggui.UI) { cancelled++ }).
 		Destructive()
 	p := ggui.NewProbe(presentOverlay(open, d), ggui.Sz(400, 300))
 	defer p.Close()

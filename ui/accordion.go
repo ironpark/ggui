@@ -361,7 +361,7 @@ func (h *accordionHeader) Describe() ggui.SemanticsNode {
 }
 
 // Act implements ggui.Actor.
-func (h *accordionHeader) Act(a ggui.Action) bool {
+func (h *accordionHeader) Act(a ggui.SemanticsAction) bool {
 	if h.IsInert() {
 		return false
 	}

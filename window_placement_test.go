@@ -273,7 +273,7 @@ func TestOnlyAnAppsWindowRemembersItsPlacement(t *testing.T) {
 
 func TestThePlacementsDirectoryIsNamedForTheApp(t *testing.T) {
 	t.Parallel()
-	a := NewApp(AppConfig{ID: "com.example.explicit"}, Config{Title: "Notes"}, func() Widget { return sized(0, 0) })
+	a := NewApp(AppConfig{ID: "com.example.explicit", Title: "Notes"}, func(Build) Widget { return sized(0, 0) })
 	defer a.Close()
 	a.MainWindow().SetTitle("draft.txt — Notes")
 	if got := a.identity(); got != "com.example.explicit" {

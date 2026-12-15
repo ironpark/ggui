@@ -14,7 +14,7 @@ func TestButtonShortcutPressesAndLabelsTheTooltip(t *testing.T) {
 	disabled := ggui.State(false)
 	undos := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return Tooltip(Button("Undo", func() { undos++ }).Shortcut("cmd+z").BindDisabled(disabled), "Undo last change")
+		return Tooltip(Button("Undo", func(ggui.UI) { undos++ }).Shortcut("cmd+z").BindDisabled(disabled), "Undo last change")
 	}, ggui.Sz(300, 200))
 	defer p.Close()
 	p.Frame()

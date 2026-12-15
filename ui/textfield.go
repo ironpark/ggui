@@ -163,7 +163,7 @@ func (f *TextFieldWidget) OnDescribe(fn func(*ggui.SemanticsNode)) *TextFieldWid
 
 // OnAction gives fn the first say on an assistive technology's action; see
 // widget.TextInputWidget.OnAction.
-func (f *TextFieldWidget) OnAction(fn func(ggui.Action) bool) *TextFieldWidget {
+func (f *TextFieldWidget) OnAction(fn func(ggui.SemanticsAction) bool) *TextFieldWidget {
 	f.input.OnAction(fn)
 	return f
 }

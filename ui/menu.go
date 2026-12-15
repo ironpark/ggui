@@ -58,7 +58,7 @@ type MenuWidget struct {
 // next row whose label starts with what was typed.
 func Menu(label string, entries ...MenuEntry) *MenuWidget {
 	m := newMenu()
-	m.button = Button(label, m.toggle).Outline()
+	m.button = Button(label, func(ggui.UI) { m.toggle() }).Outline()
 	m.button.inter.Role = ggui.RoleMenu
 	m.init(menuEntriesToWidgets(entries))
 	return m
@@ -67,7 +67,7 @@ func Menu(label string, entries ...MenuEntry) *MenuWidget {
 // MenuWith is Menu with any content as the button's face.
 func MenuWith(content ggui.Widget, entries ...MenuEntry) *MenuWidget {
 	m := newMenu()
-	m.button = ButtonWith(content, m.toggle).Outline()
+	m.button = ButtonWith(content, func(ggui.UI) { m.toggle() }).Outline()
 	m.button.inter.Role = ggui.RoleMenu
 	m.init(menuEntriesToWidgets(entries))
 	return m
@@ -209,7 +209,7 @@ func (m *MenuWidget) toggle() {
 
 // Act implements ggui.Actor. The node is the button's, so the button hands
 // the action on to the menu that owns it.
-func (m *MenuWidget) Act(a ggui.Action) bool {
+func (m *MenuWidget) Act(a ggui.SemanticsAction) bool {
 	if m.button.inter.IsInert() {
 		return false
 	}

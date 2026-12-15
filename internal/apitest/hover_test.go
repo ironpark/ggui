@@ -20,7 +20,7 @@ func TestARowHearsHoverOverAButtonInsideIt(t *testing.T) {
 			t.Parallel()
 			var hover []bool
 			btnHovered := false
-			closeBtn := widget.Within(ui.ButtonWith(ui.Icon(icons.Plus), func() {}).Ghost().Name("Close")).
+			closeBtn := widget.Within(ui.ButtonWith(ui.Icon(icons.Plus), func(ggui.UI) {}).Ghost().Name("Close")).
 				OnHover(func(on bool) { btnHovered = on })
 			row := widget.Pointer(widget.Row(widget.EmptyBox().Size(100, 30), closeBtn)).
 				OnHover(func(on bool) { hover = append(hover, on) })
@@ -66,10 +66,10 @@ func TestAButtonShownOnHoverStaysWhileThePointerIsOverIt(t *testing.T) {
 			btnHovered = false
 			return widget.EmptyBox().Size(24, 24)
 		}
-		return widget.Within(ui.ButtonWith(ui.Icon(icons.Plus), func() { closed++ }).Ghost().Name("Close")).
+		return widget.Within(ui.ButtonWith(ui.Icon(icons.Plus), func(ggui.UI) { closed++ }).Ghost().Name("Close")).
 			OnHover(func(h bool) { btnHovered = h })
 	})
-	tab := widget.Pointer(ui.ButtonWith(widget.Row(widget.EmptyBox().Size(80, 24), shown), func() { opened++ }).Ghost().Name("Tab")).
+	tab := widget.Pointer(ui.ButtonWith(widget.Row(widget.EmptyBox().Size(80, 24), shown), func(ggui.UI) { opened++ }).Ghost().Name("Tab")).
 		OnHover(hover.Set)
 	p := ggui.NewProbe(widget.Column(tab, widget.EmptyBox().Size(100, 40)), ggui.Sz(200, 120))
 	defer p.Close()

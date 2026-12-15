@@ -70,16 +70,16 @@ func (m *model) build() ggui.Widget {
 		widget.Row(
 			ui.Captionf("%d rows", m.Items.Map(func(it []item) int { return len(it) })),
 			widget.Spacer(),
-			ui.Button("Top", func() { m.jump(0) }).Outline(),
-			ui.Button("Middle", func() { m.jump(rowCount / 2) }).Outline(),
-			ui.Button("End", func() { m.jump(rowCount) }).Outline(),
+			ui.Button("Top", func(ggui.UI) { m.jump(0) }).Outline(),
+			ui.Button("Middle", func(ggui.UI) { m.jump(rowCount / 2) }).Outline(),
+			ui.Button("End", func(ggui.UI) { m.jump(rowCount) }).Outline(),
 		).Space(1),
 		widget.Expanded(widget.Scroll(
 			// Each row keeps a checkbox of its own; Retain bounds how many
 			// offscreen rows keep that state before being rebuilt.
-			widget.EachKeyed(m.Items, func(it item) int { return it.ID }, func(_ int, row widget.EachItem[item]) ggui.Widget {
+			widget.VirtualList(m.Items, func(it item) int { return it.ID }, func(_ ggui.Build, _ int, row ggui.Source[item]) ggui.Widget {
 				picked := ggui.State(false)
-				return ui.Checkbox(picked, ggui.Peek(row.Value).Name)
+				return ui.Checkbox(picked, ggui.Peek(row).Name)
 			}).ItemExtent(rowHeight).Retain(24),
 		).BindOffset(m.Scroll)),
 	).Space(1.5).Stretch()).Pad(24)

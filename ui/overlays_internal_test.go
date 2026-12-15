@@ -76,7 +76,7 @@ func TestCommandListsTheBestMatchFirst(t *testing.T) {
 	t.Parallel()
 	query := ggui.State("")
 	picked := ""
-	item := func(label string) CommandEntry { return CommandItem(label, func() { picked = label }) }
+	item := func(label string) CommandEntry { return CommandItem(label, func(ggui.UI) { picked = label }) }
 	c := Command(query,
 		item("Drag marker").Group("Files"),
 		item("Rename"),

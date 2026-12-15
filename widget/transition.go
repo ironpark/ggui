@@ -250,7 +250,7 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 	if !ok {
 		t = Transition(child).Fade()
 	}
-	return ggui.Component(func() ggui.Widget {
+	return ggui.Component(func(ggui.Build) ggui.Widget {
 		var initial float64
 		ggui.UntrackDo(func() {
 			if show.Get() {
@@ -377,7 +377,7 @@ func (e *switchEntry) progress(now time.Time) float64 {
 //	widget.Switcher(tab, func(t Tab) ggui.Widget { return page(t) }).Slide(0, 8)
 func Switcher[K comparable](key ggui.Readable[K], build func(K) ggui.Widget) *SwitcherWidget[K] {
 	s := &SwitcherWidget[K]{key: key, build: build, leave: 200 * time.Millisecond, enter: 200 * time.Millisecond, ease: ggui.EaseOut}
-	s.comp = ggui.Component(func() ggui.Widget {
+	s.comp = ggui.Component(func(ggui.Build) ggui.Widget {
 		scope := ggui.CurrentScope()
 		ggui.OnCleanup(func() {
 			for _, e := range s.entries {

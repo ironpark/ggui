@@ -77,20 +77,18 @@ var nonFlowStackMethods = map[string]childArgSpec{
 // hold child widgets or child-returning closures whose Flow role propagates to
 // the enclosing container.
 var transparentProxyFuncs = map[string]childArgSpec{
-	"If":         childArgFromSecond,
-	"Opacity":    childArgFirst,
-	"Tap":        childArgFirst,
-	"Component":  childArgFirst,
-	"ComponentB": childArgFirst,
-	"Remount":    childArgSecond,
-	"RemountB":   childArgSecond,
-	"Stable":     childArgAll,
-	"Hug":        childArgFirst,
-	"HugX":       childArgFirst,
-	"HugY":       childArgFirst,
-	"Cached":     childArgFirst,
-	"Provide":    childArgLast,
-	"WithEnv":    childArgLast,
+	"If":        childArgFromSecond,
+	"Opacity":   childArgFirst,
+	"Tap":       childArgFirst,
+	"Component": childArgFirst,
+	"Remount":   childArgSecond,
+	"Stable":    childArgAll,
+	"Hug":       childArgFirst,
+	"HugX":      childArgFirst,
+	"HugY":      childArgFirst,
+	"Cached":    childArgFirst,
+	"Provide":   childArgLast,
+	"WithEnv":   childArgLast,
 }
 
 // transparentProxyMethods are chained methods on transparent proxies

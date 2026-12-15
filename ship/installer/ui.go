@@ -240,9 +240,9 @@ func (c *Context) defaultHeader() ggui.Widget {
 func (c *Context) defaultFooter(st Step) ggui.Widget {
 	var left []ggui.Widget
 	if c.HasPrev() {
-		left = append(left, ui.Button("Back", c.Back).Outline())
+		left = append(left, ui.Button("Back", func(ggui.UI) { c.Back() }).Outline())
 	}
-	left = append(left, ui.Button("Cancel", c.Close).Outline())
+	left = append(left, ui.Button("Cancel", func(ggui.UI) { c.Close() }).Outline())
 
 	label := "Next"
 	if st.NextLabel != nil {
@@ -259,7 +259,7 @@ func (c *Context) defaultFooter(st Step) ggui.Widget {
 		}
 	}
 
-	nextBtn := ui.Button(label, c.Next)
+	nextBtn := ui.Button(label, func(ggui.UI) { c.Next() })
 	if st.CanContinue != nil {
 		if ok := st.CanContinue(c); ok != nil {
 			nextBtn = nextBtn.BindDisabled(ggui.Not(ok))
@@ -280,9 +280,9 @@ func (c *Context) buildErrorPage() ggui.Widget {
 		ui.Alert(title, ggui.Peek(c.ErrText)).Destructive().Icon(icons.Alert),
 	).Space(1).Align(widget.AlignStretch)
 	footer := widget.Row(
-		ui.Button("Close", c.Close).Outline(),
+		ui.Button("Close", func(ggui.UI) { c.Close() }).Outline(),
 		widget.Spacer(),
-		ui.Button("Retry", c.Retry),
+		ui.Button("Retry", func(ggui.UI) { c.Retry() }),
 	).Space(1)
 	return c.page(content, footer)
 }

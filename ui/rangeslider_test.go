@@ -97,7 +97,7 @@ func TestRangeSliderControlledBindingCanRejectEdits(t *testing.T) {
 	var requested, committed []float64
 	s := ui.RangeSlider(ggui.Controlled(stored, func(v []float64) { requested = v }), 0, 100).ThumbNames("Low", "High").Step(5).OnCommit(func(v []float64) { committed = v })
 	p := rangeProbe(t, s)
-	act(t, p, ggui.RoleSlider, "Low", ggui.Action{Kind: ggui.ActionSetValue, Num: 43})
+	act(t, p, ggui.RoleSlider, "Low", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: 43})
 	if !slices.Equal(requested, []float64{45, 80}) || !slices.Equal(committed, stored) {
 		t.Fatalf("requested=%v committed=%v", requested, committed)
 	}
@@ -124,7 +124,7 @@ func TestRangeSliderDisabledEmptyAndChangingThumbCount(t *testing.T) {
 	values.Set([]float64{20, 80})
 	disabled.Set(true)
 	p.Click(rangePoint(50))
-	act(t, p, ggui.RoleSlider, "Value 1", ggui.Action{Kind: ggui.ActionIncrement})
+	act(t, p, ggui.RoleSlider, "Value 1", ggui.SemanticsAction{Kind: ggui.ActionIncrement})
 	if !slices.Equal(ggui.Peek(values), []float64{20, 80}) {
 		t.Fatal("disabled edit accepted")
 	}
@@ -154,7 +154,7 @@ func TestRangeSliderImpossibleGapAndInvalidExternalValues(t *testing.T) {
 	if !math.IsNaN(ggui.Peek(values)[0]) {
 		t.Fatal("display wrote source")
 	}
-	act(t, p, ggui.RoleSlider, "Value 2", ggui.Action{Kind: ggui.ActionSetValue, Num: 90})
+	act(t, p, ggui.RoleSlider, "Value 2", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: 90})
 	if !slices.Equal(ggui.Peek(values), []float64{0, 50, 100}) {
 		t.Fatalf("gap infeasible: %v", ggui.Peek(values))
 	}
@@ -164,11 +164,11 @@ func TestRangeSliderStepAndNonMultipleGap(t *testing.T) {
 	t.Parallel()
 	values := ggui.State([]float64{20, 50})
 	p := rangeProbe(t, ui.RangeSlider(values, 0, 100).Step(10).MinGap(15))
-	act(t, p, ggui.RoleSlider, "Value 1", ggui.Action{Kind: ggui.ActionSetValue, Num: 50})
+	act(t, p, ggui.RoleSlider, "Value 1", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: 50})
 	if !slices.Equal(ggui.Peek(values), []float64{30, 50}) {
 		t.Fatalf("gap or step: %v", ggui.Peek(values))
 	}
-	act(t, p, ggui.RoleSlider, "Value 2", ggui.Action{Kind: ggui.ActionSetValue, Num: -100})
+	act(t, p, ggui.RoleSlider, "Value 2", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: -100})
 	if !slices.Equal(ggui.Peek(values), []float64{30, 50}) {
 		t.Fatalf("gap or step: %v", ggui.Peek(values))
 	}

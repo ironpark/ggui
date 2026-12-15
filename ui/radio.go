@@ -75,7 +75,7 @@ func (r *RadioWidget[T]) Describe() ggui.SemanticsNode {
 
 // Act implements ggui.Actor: assistive technology can select the option through
 // ActionSelect in addition to ActionPress.
-func (r *RadioWidget[T]) Act(act ggui.Action) bool {
+func (r *RadioWidget[T]) Act(act ggui.SemanticsAction) bool {
 	if act.Kind == ggui.ActionSelect && !r.inter.IsInert() {
 		r.onTap()
 		return true

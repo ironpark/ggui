@@ -15,7 +15,7 @@ import (
 func TestAWidgetSpanSetsAWidgetInTheLine(t *testing.T) {
 	pressed := 0
 	var at ggui.Rect
-	caret := Tap(spy{size: ggui.Sz(9, 12), painted: &at}, func() { pressed++ })
+	caret := Tap(spy{size: ggui.Sz(9, 12), painted: &at}, func(ggui.UI) { pressed++ })
 	plain := RichText(Span("streaming text")).Size(14)
 	rich := RichText(Span("streaming text"), WidgetSpan(caret)).Size(14)
 	loose := ggui.Loose(ggui.Sz(1000, 1000))
@@ -125,7 +125,7 @@ func TestAWidgetSpanIsLeftOutOfSelectedAndReadText(t *testing.T) {
 		t.Fatalf("read as %q selected %d:%d, want the text alone, all of it selected", d.Name, d.SelStart, d.SelEnd)
 	}
 	// A screen reader selects " hard", which is past the widget.
-	rich.Act(ggui.Action{Kind: ggui.ActionSetSelection, SelStart: len("Thinking"), SelEnd: len("Thinking hard")})
+	rich.Act(ggui.SemanticsAction{Kind: ggui.ActionSetSelection, SelStart: len("Thinking"), SelEnd: len("Thinking hard")})
 	if got := rich.SelectedText(); got != " hard" {
 		t.Fatalf("the screen reader selected %q, want \" hard\"", got)
 	}

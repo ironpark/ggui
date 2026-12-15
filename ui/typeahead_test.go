@@ -135,7 +135,7 @@ func TestSelectTypeaheadStartsAfterTheChosenOption(t *testing.T) {
 func TestMenuTypeaheadResetsAfterHalfASecond(t *testing.T) {
 	t.Parallel()
 	ran := ""
-	item := func(label string) ui.MenuItemEntry { return ui.MenuItem(label, func() { ran = label }) }
+	item := func(label string) ui.MenuItemEntry { return ui.MenuItem(label, func(ggui.UI) { ran = label }) }
 	menu := ui.Menu("File", item("Save"), item("Save as"), item("Aardvark"), item("Print"))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(menu)), ggui.Sz(400, 400))
 	defer p.Close()
@@ -166,15 +166,15 @@ func TestMenusExpandedByAnActionStartOnTheFirstRow(t *testing.T) {
 	t.Parallel()
 	ran := ""
 	entries := func() []ui.MenuEntry {
-		return []ui.MenuEntry{ui.MenuItem("Open", func() { ran = "open" }), ui.MenuItem("Save", func() { ran = "save" })}
+		return []ui.MenuEntry{ui.MenuItem("Open", func(ggui.UI) { ran = "open" }), ui.MenuItem("Save", func(ggui.UI) { ran = "save" })}
 	}
 	menu := ui.Menu("File", entries()...)
 	ctx := ui.ContextMenu(widget.Box(widget.Text("Target")).Size(100, 40), entries()...).Name("Target actions")
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(menu, ctx)), ggui.Sz(400, 400))
 	defer p.Close()
 	for name, expand := range map[string]func() bool{
-		"dropdown": func() bool { return menu.Act(ggui.Action{Kind: ggui.ActionExpand}) },
-		"context":  func() bool { return ctx.Act(ggui.Action{Kind: ggui.ActionExpand}) },
+		"dropdown": func() bool { return menu.Act(ggui.SemanticsAction{Kind: ggui.ActionExpand}) },
+		"context":  func() bool { return ctx.Act(ggui.SemanticsAction{Kind: ggui.ActionExpand}) },
 	} {
 		ran = ""
 		if !expand() {
@@ -196,7 +196,7 @@ func TestMenusExpandedByAnActionStartOnTheFirstRow(t *testing.T) {
 func TestMenubarOpensOnDownAndNotOnUp(t *testing.T) {
 	t.Parallel()
 	ran := ""
-	bar := ui.Menubar(ui.Menu("Edit", ui.MenuItem("Undo", func() { ran = "undo" }), ui.MenuItem("Redo", func() { ran = "redo" })))
+	bar := ui.Menubar(ui.Menu("Edit", ui.MenuItem("Undo", func(ggui.UI) { ran = "undo" }), ui.MenuItem("Redo", func(ggui.UI) { ran = "redo" })))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(bar)), ggui.Sz(400, 300))
 	defer p.Close()
 	p.Key("tab", "up")

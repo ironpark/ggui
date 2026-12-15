@@ -224,7 +224,7 @@ func TestItemWithAnActionIsALinkAndOneWithoutTakesNoInput(t *testing.T) {
 	t.Parallel()
 	taps, runs := 0, 0
 	plain := Item("Backups", "Last run 2 hours ago")
-	link := Item("Changelog", "What is new").Action(Button("Run", func() { runs++ })).OnTap(func() { taps++ })
+	link := Item("Changelog", "What is new").Action(Button("Run", func(ggui.UI) { runs++ })).OnTap(func() { taps++ })
 	a, b := &placed{Widget: plain}, &placed{Widget: link}
 	p := ggui.NewProbe(widget.Column(a, b).Align(widget.AlignStretch), ggui.Sz(320, 300))
 	defer p.Close()

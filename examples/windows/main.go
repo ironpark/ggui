@@ -42,8 +42,8 @@ func (m *model) main() ggui.Widget {
 		),
 		ui.Caption("Right-click the count for native actions"),
 		widget.Row(
-			ui.Button("+1", func() { ggui.Add(m.Count, 1) }),
-			ui.Button("Open inspector", func() { m.open(w.App()) }),
+			ui.Button("+1", func(ggui.UI) { ggui.Add(m.Count, 1) }),
+			ui.Button("Open inspector", func(ggui.UI) { m.open(w.App()) }),
 		).Space(1),
 		widget.Textf("windows opened: %d", m.Opened),
 		describe(w),
@@ -77,8 +77,8 @@ func (m *model) inspector() ggui.Widget {
 	return theme.Provide(m.Theme, widget.Center(widget.Column(
 		widget.Textf("shared count: %d", m.Count),
 		widget.Row(
-			ui.Button("-1", func() { ggui.Add(m.Count, -1) }),
-			ui.Button("Close", w.Close),
+			ui.Button("-1", func(ggui.UI) { ggui.Add(m.Count, -1) }),
+			ui.Button("Close", func(ggui.UI) { w.Close() }),
 		).Space(1),
 		describe(w),
 	).Space(1)))

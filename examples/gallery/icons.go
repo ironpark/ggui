@@ -24,7 +24,7 @@ func iconPreview() ggui.Widget {
 		ui.Select(selected).Options([]string{"Lucide", "Tabler", "Heroicons"}).Name("Icon library"),
 		// Keyed remounts the subtree when the library changes: the checkbox
 		// inside is rebuilt on purpose, so it picks up the new check glyph.
-		ggui.Remount(selected, func(library string) ggui.Widget {
+		ggui.Remount(selected, func(_ ggui.Build, library string) ggui.Widget {
 			var set icons.Set = lucideset.Set()
 			switch library {
 			case "Tabler":
@@ -42,7 +42,7 @@ func iconPreview() ggui.Widget {
 			).Gap(14))
 		}),
 		ui.Switch(alternate, "Replace check with plus"),
-		ggui.Remount(alternate, func(replaced bool) ggui.Widget {
+		ggui.Remount(alternate, func(_ ggui.Build, replaced bool) ggui.Widget {
 			var set icons.Set = lucideset.Set()
 			if replaced {
 				set = custom

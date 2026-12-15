@@ -481,15 +481,15 @@ func TestEventListenersReturnCleanupAndAutoDispose(t *testing.T) {
 
 func TestNewAppAndConfigAppIDPrecedence(t *testing.T) {
 	t.Parallel()
-	a := NewApp(AppConfig{ID: "com.example.from-app"}, Config{AppID: "com.example.from-cfg", Title: "My Title"}, func() Widget { return sized(10, 10) })
+	a := NewApp(AppConfig{ID: "com.example.from-app", Title: "My Title"}, func(Build) Widget { return sized(10, 10) })
 	defer a.Close()
 	if got := a.identity(); got != "com.example.from-app" {
 		t.Fatalf("NewApp AppConfig.ID identity = %q, want %q", got, "com.example.from-app")
 	}
 
-	b := NewApp(AppConfig{}, Config{AppID: "com.example.from-cfg", Title: "My Title"}, func() Widget { return sized(10, 10) })
+	b := New(Config{AppID: "com.example.from-cfg", Title: "My Title"}, func() Widget { return sized(10, 10) })
 	defer b.Close()
 	if got := b.identity(); got != "com.example.from-cfg" {
-		t.Fatalf("NewApp fallback Config.AppID identity = %q, want %q", got, "com.example.from-cfg")
+		t.Fatalf("New Config.AppID identity = %q, want %q", got, "com.example.from-cfg")
 	}
 }

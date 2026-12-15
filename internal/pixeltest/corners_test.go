@@ -276,7 +276,7 @@ func TestAThemeRoundsItsControlsInItsCornerShape(t *testing.T) {
 	button := func(shape ggui.CornerShape) (func(x, y int) color.RGBA, image.Rectangle) {
 		th := theme.Dark()
 		th.Radius, th.CornerShape = 18, shape
-		w := theme.ProvideStatic(th, widget.Box(ui.Button("Send", func() {})).Size(size.W, size.H))
+		w := theme.ProvideStatic(th, widget.Box(ui.Button("Send", func(ggui.UI) {})).Size(size.W, size.H))
 		p := ggui.NewProbe(w, size)
 		defer p.Close()
 		img := uitest.Render(p, size, 2)

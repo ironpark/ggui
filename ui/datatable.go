@@ -46,7 +46,7 @@ func (s TableSort) Mark(id string) string {
 // and reads its direction, in the Strings it is laid out under.
 func sortHeading(title string, sort ggui.Readable[TableSort], id string, toggle func()) ggui.Widget {
 	face := widget.Row(widget.Text(title).NoWrap(), &sortMark{sort: sort, id: id}).Gap(4).Align(widget.AlignCenter)
-	b := ButtonWith(face, toggle).Ghost().Pad(0, 0)
+	b := ButtonWith(face, func(ggui.UI) { toggle() }).Ghost().Pad(0, 0)
 	var words *Strings
 	b.value = func() string {
 		if s := ggui.Untrack(sort.Get); s.Column == id {
@@ -318,7 +318,7 @@ func (m *TableModel[T, K]) pageSelection() pageSelection {
 // native controls. Columns may use arbitrary Col cells for row menus, badges or
 // actions. Keep the model outside reactive presentation rebuilds.
 func DataTable[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
-	return ggui.Component(func() ggui.Widget {
+	return ggui.Component(func(ggui.Build) ggui.Widget {
 		// What the table says of itself is worded at layout, in the
 		// Strings it is laid out under: see localize.
 		toolbar := dataTableToolbar(m)
@@ -341,7 +341,7 @@ func dataTableToolbar[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 		if title == "" {
 			title = colID
 		}
-		item := MenuItem(title, func() { m.SetColumnVisible(colID, !m.ColumnVisible(colID)) }).
+		item := MenuItem(title, func(ggui.UI) { m.SetColumnVisible(colID, !m.ColumnVisible(colID)) }).
 			BindChecked(ggui.Derived(func(ggui.Read) bool { return m.ColumnVisible(colID) }))
 		entries = append(entries, item)
 		titles = append(titles, title)
@@ -408,8 +408,8 @@ func dataTableBody[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 func dataTableFooter[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 	summary := widget.Text("")
 	pageLabel := widget.Text("").NoWrap()
-	previous := Button("", func() { m.SetPage(m.Page() - 1) }).Outline().Size(ButtonSmall).BindDisabled(ggui.Derived(func(ggui.Read) bool { return m.Page() <= 1 }))
-	next := Button("", func() { m.SetPage(m.Page() + 1) }).Outline().Size(ButtonSmall).BindDisabled(ggui.Derived(func(ggui.Read) bool { return m.Page() >= m.PageCount() }))
+	previous := Button("", func(ggui.UI) { m.SetPage(m.Page() - 1) }).Outline().Size(ButtonSmall).BindDisabled(ggui.Derived(func(ggui.Read) bool { return m.Page() <= 1 }))
+	next := Button("", func(ggui.UI) { m.SetPage(m.Page() + 1) }).Outline().Size(ButtonSmall).BindDisabled(ggui.Derived(func(ggui.Read) bool { return m.Page() >= m.PageCount() }))
 	sizes := Select(ggui.Bind(m.PageSize, m.SetPageSize)).Options([]int{5, 10, 20, 50})
 	size := widget.Box(sizes).Width(72)
 	sizeLabel := widget.Text("").NoWrap()

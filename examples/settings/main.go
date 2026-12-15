@@ -113,8 +113,8 @@ func (m *model) build(post func(func())) ggui.Widget {
 		ui.Switch(notify, "Email me about activity"),
 		ui.Divider(),
 		widget.Row(
-			ui.Button("Save", func() { m.save(post) }).BindDisabled(cannotSave),
-			ui.Button("Reset", m.reset).Outline().BindDisabled(cannotReset),
+			ui.Button("Save", func(ggui.UI) { m.save(post) }).BindDisabled(cannotSave),
+			ui.Button("Reset", func(ggui.UI) { m.reset() }).Outline().BindDisabled(cannotReset),
 			widget.Spacer(),
 			ui.CaptionOf(m.Status).NoWrap(),
 		).Space(1),

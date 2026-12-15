@@ -17,7 +17,7 @@ func TestRoleOfInThreadsProvideEnvToComponentSetup(t *testing.T) {
 	var got2 string
 	w := Provide(k1, 42,
 		Provide(k2, "hello",
-			Component(func() Widget {
+			Component(func(Build) Widget {
 				got1, _ = CurrentEnv().Get(k1)
 				got2, _ = CurrentEnv().Get(k2)
 				return WithRole(role, "found", Empty())
@@ -41,7 +41,7 @@ func TestRoleOfInThreadsProvideEnvToComponentSetup(t *testing.T) {
 
 	// RoleOf delegates via CurrentEnv() and also threads Provide env.
 	var got3 int
-	w2 := Provide(k1, 99, Component(func() Widget {
+	w2 := Provide(k1, 99, Component(func(Build) Widget {
 		got3, _ = CurrentEnv().Get(k1)
 		return WithRole(role, "via-roleof", Empty())
 	}))
@@ -61,7 +61,7 @@ func TestBareComponentLayoutAndRoleOfDisposeEphemeralRuntime(t *testing.T) {
 	cleanups := 0
 	setupRuns := 0
 
-	comp := Component(func() Widget {
+	comp := Component(func(Build) Widget {
 		setupRuns++
 		OnCleanup(func() { cleanups++ })
 		_ = Derived(func(Read) int { return 7 })
@@ -133,7 +133,7 @@ func TestComponentViewReactiveIfRemountAfterOwnerDispose(t *testing.T) {
 	remountKey := State("a")
 
 	compSetups, compCleanups := 0, 0
-	comp := Component(func() Widget {
+	comp := Component(func(Build) Widget {
 		compSetups++
 		OnCleanup(func() { compCleanups++ })
 		return View(count, func(n int) Widget { return sized(float64(n*10), 10) })
@@ -142,7 +142,7 @@ func TestComponentViewReactiveIfRemountAfterOwnerDispose(t *testing.T) {
 	viewW := View(count, func(n int) Widget { return sized(float64(n*5), 10) })
 	reactiveW := Reactive(func() Widget { return sized(float64(count.Get()*3), 10) })
 	ifW := If(show, func() Widget { return sized(40, 10) }).Else(func() Widget { return sized(12, 10) })
-	remountW := Remount(remountKey, func(k string) Widget { return sized(float64(len(k)*10), 10) })
+	remountW := Remount(remountKey, func(_ Build, k string) Widget { return sized(float64(len(k)*10), 10) })
 
 	root := column(comp, viewW, reactiveW, ifW, remountW)
 

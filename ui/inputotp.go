@@ -585,8 +585,8 @@ func (o *InputOTPWidget) CaptureTouchDrag() bool           { return !o.disabled 
 
 // CaptureDrag implements ggui.DragCapturer: a selection dragged across the
 // slots is not a drag source's around it.
-func (o *InputOTPWidget) CaptureDrag() bool      { return !o.disabled }
-func (o *InputOTPWidget) Act(a ggui.Action) bool { return o.input.Act(a) }
+func (o *InputOTPWidget) CaptureDrag() bool               { return !o.disabled }
+func (o *InputOTPWidget) Act(a ggui.SemanticsAction) bool { return o.input.Act(a) }
 func (o *InputOTPWidget) Adopt(prev any) {
 	p, ok := prev.(*InputOTPWidget)
 	if !ok {

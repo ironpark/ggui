@@ -13,11 +13,12 @@ import (
 type PointerWidget struct {
 	props       property.Owner
 	child       ggui.Widget
+	env         ggui.Env
 	cursor      ggui.CursorShape
 	shaped      bool // Cursor was called: the region asks for cursor
 	onDown      func(ggui.PointerEvent)
 	onUp        func(ggui.PointerEvent)
-	onTap       func()
+	onTap       ggui.Action
 	onMove      func(ggui.PointerEvent)
 	onDrag      func(ggui.PointerEvent)
 	onEnter     func()
@@ -36,9 +37,9 @@ func Pointer(child ggui.Widget) *PointerWidget {
 }
 
 // Tap is Pointer with an OnTap callback.
-func Tap(child ggui.Widget, fn func()) *PointerWidget {
+func Tap(child ggui.Widget, onTap ggui.Action) *PointerWidget {
 	mustChild("Tap", child)
-	return (&PointerWidget{child: child}).OnTap(fn)
+	return (&PointerWidget{child: child}).OnTap(onTap)
 }
 
 // ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Pointer/Tap.
@@ -50,7 +51,7 @@ func (p *PointerWidget) ProxyChild() ggui.Widget {
 }
 
 // OnTap fires when a button goes down and comes up inside the child.
-func (p *PointerWidget) OnTap(fn func()) *PointerWidget { p.onTap = fn; return p }
+func (p *PointerWidget) OnTap(fn ggui.Action) *PointerWidget { p.onTap = fn; return p }
 
 // OnDown fires when a button goes down inside the child.
 func (p *PointerWidget) OnDown(fn func(ggui.PointerEvent)) *PointerWidget { p.onDown = fn; return p }
@@ -184,7 +185,7 @@ func (p *PointerWidget) pointerPress(ev ggui.PointerEvent) bool {
 		return p.onDrag != nil
 	case ggui.PointerTap:
 		if p.onTap != nil {
-			p.onTap()
+			ggui.InvokeAction(p.env, p.onTap)
 		}
 		return p.onTap != nil
 	}
@@ -219,6 +220,7 @@ func (p *PointerWidget) pointerHover(ev ggui.PointerEvent) bool {
 // Layout implements Widget.
 func (p *PointerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer p.props.Layout().EndLayout()
+	p.env = env
 	return p.child.Layout(c, env)
 }
 

@@ -184,7 +184,7 @@ func TestTextInputExternalWriteBeforeDirectInput(t *testing.T) {
 	}{
 		{"replace", func(w *TextInputWidget) { w.Replace("!") }, "새!"},
 		{"select", func(w *TextInputWidget) { w.Select(0, 0) }, "새"},
-		{"accessibility", func(w *TextInputWidget) { w.Act(ggui.Action{Kind: ggui.ActionSetSelection}) }, "새"},
+		{"accessibility", func(w *TextInputWidget) { w.Act(ggui.SemanticsAction{Kind: ggui.ActionSetSelection}) }, "새"},
 		{"enter", func(w *TextInputWidget) { w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyEnter}) }, "새"},
 		{"blur", func(w *TextInputWidget) { w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyBlur}) }, "새"},
 		{"pointer", func(w *TextInputWidget) {

@@ -147,7 +147,7 @@ func TestShuffleRespectsTileLocks(t *testing.T) {
 	if style.Full.Size.H < 48 {
 		t.Fatal("setting is not a two-line tile", style.Full)
 	}
-	p.PerformAction(style.ID, ggui.Action{Kind: ggui.ActionFocus})
+	p.PerformAction(style.ID, ggui.SemanticsAction{Kind: ggui.ActionFocus})
 	settle()
 	p.Tap("Lock Style")
 	settle()

@@ -147,7 +147,7 @@ func TestMenuTriggerCustomizationPreservesMenuBehavior(t *testing.T) {
 	ran := 0
 	busy := ggui.State(false)
 	plain := ui.Menu("Actions", ui.MenuItem("Run", nil)).Name("PlainMenu")
-	custom := ui.Menu("Actions", ui.MenuItem("Run", func() { ran++ })).Name("Actions").BindDisabled(busy)
+	custom := ui.Menu("Actions", ui.MenuItem("Run", func(ggui.UI) { ran++ })).Name("Actions").BindDisabled(busy)
 	if custom.Trigger() == nil {
 		t.Fatal("Menu.Trigger() returned nil")
 	}
@@ -179,7 +179,7 @@ func TestMenuTriggerCustomizationPreservesMenuBehavior(t *testing.T) {
 	}
 
 	// Accessibility expand + reactive BindDisabled close and block reopening.
-	act(t, p, ggui.RoleMenu, "More actions", ggui.Action{Kind: ggui.ActionExpand})
+	act(t, p, ggui.RoleMenu, "More actions", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	if !custom.Popup().IsOpen() {
 		t.Fatal("ActionExpand did not open customized menu")
 	}
@@ -228,7 +228,7 @@ func TestContextMenuAtLocalCoordinatesReevaluationAndEmptySuppression(t *testing
 				return nil
 			}
 			label := fmt.Sprintf("Inspect %.0f,%.0f v%d", at.X, at.Y, v)
-			return []ui.MenuEntry{ui.MenuItem(label, func() { chosen = label })}
+			return []ui.MenuEntry{ui.MenuItem(label, func(ggui.UI) { chosen = label })}
 		}).Name("Canvas menu").Key("canvas-ctx")
 		// Offset by (40, 50) inside the window so local != window coordinates.
 		return widget.Box(ctx).Padding(ggui.EdgeInsets{Left: 40, Top: 50})
@@ -282,7 +282,7 @@ func TestContextMenuAtLocalCoordinatesReevaluationAndEmptySuppression(t *testing
 	}
 
 	// 4. Keyboard Shift+F10 and accessibility ActionExpand pass (0, content.H) = (0, 120).
-	act(t, p, ggui.RoleMenu, "Canvas menu", ggui.Action{Kind: ggui.ActionExpand})
+	act(t, p, ggui.RoleMenu, "Canvas menu", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	if got := seenAt[len(seenAt)-1]; got != ggui.Pt(0, 120) {
 		t.Fatalf("ActionExpand localAt = %v, want (0, 120)", got)
 	}
@@ -365,8 +365,8 @@ func TestDialogArrowKeyFocusSteppingAndSingleLineTextFieldRetention(t *testing.T
 	field := ui.TextField(text).Name("Name")
 	check := ui.Checkbox(checked, "Agree")
 	sw := ui.Switch(toggled, "Notify")
-	cancelBtn := ui.Button("Cancel", func() { pressed = "cancel" }).Outline()
-	saveBtn := ui.Button("Save", func() { pressed = "save" })
+	cancelBtn := ui.Button("Cancel", func(ggui.UI) { pressed = "cancel" }).Outline()
+	saveBtn := ui.Button("Save", func(ggui.UI) { pressed = "save" })
 
 	dlg := ui.Dialog("Settings", widget.Column(field, check, sw).Gap(8)).
 		CloseButton(false).
@@ -431,8 +431,8 @@ func TestSheetDrawerAndRTLModalArrowKeyFocusStepping(t *testing.T) {
 	rtlDlg := ui.Dialog("", widget.Text("RTL body")).
 		CloseButton(false).
 		Footer(
-			ui.Button("Cancel", func() { rtlPicked = "cancel" }).Outline(),
-			ui.Button("Save", func() { rtlPicked = "save" }),
+			ui.Button("Cancel", func(ggui.UI) { rtlPicked = "cancel" }).Outline(),
+			ui.Button("Save", func(ggui.UI) { rtlPicked = "save" }),
 		)
 	pRTL := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, ggui.Provide(ggui.DirectionKey, ggui.DirRTL, presentOverlay(openRTL, rtlDlg))), ggui.Sz(480, 320))
 	pRTL.Frame()
@@ -450,8 +450,8 @@ func TestSheetDrawerAndRTLModalArrowKeyFocusStepping(t *testing.T) {
 		Title("Panel").
 		CloseButton(false).
 		Footer(
-			ui.Button("Apply", func() { sheetPicked = "apply" }),
-			ui.Button("Reset", func() { sheetPicked = "reset" }).Outline(),
+			ui.Button("Apply", func(ggui.UI) { sheetPicked = "apply" }),
+			ui.Button("Reset", func(ggui.UI) { sheetPicked = "reset" }).Outline(),
 		)
 	pSheet := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, presentOverlay(openSheet, sh)), ggui.Sz(500, 360))
 	pSheet.Frame()
@@ -471,12 +471,12 @@ func TestAlertDialogSecondaryActionAndArrowStepping(t *testing.T) {
 
 	ad := ui.AlertDialog("Unsaved changes", "Save changes before closing?").
 		Cancel("Keep Editing").
-		Secondary("Don't Save", func() {
+		Secondary("Don't Save", func(ggui.UI) {
 			closedOnSecondary = !ggui.Untrack(open.Get)
 			events = append(events, "secondary")
 		}).
-		Confirm("Save", func() { events = append(events, "confirm") }).
-		OnCancel(func() { events = append(events, "cancel") })
+		Confirm("Save", func(ggui.UI) { events = append(events, "confirm") }).
+		OnCancel(func(ggui.UI) { events = append(events, "cancel") })
 
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, presentOverlay(open, ad)), ggui.Sz(520, 360))
 	defer p.Close()

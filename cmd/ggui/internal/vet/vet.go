@@ -244,12 +244,14 @@ func typeBaseName(expr ast.Expr) string {
 // untrackedBuilders are constructors whose Widget-returning builder func literal
 // runs once untracked unless values are read inside a reactive/binding closure.
 var untrackedBuilders = map[string]bool{
-	"Component": true,
-	"View":      true,
-	"If":        true,
-	"Keyed":     true,
-	"Each":      true,
-	"EachKeyed": true,
+	"Component":   true,
+	"View":        true,
+	"If":          true,
+	"Remount":     true,
+	"Each":        true,
+	"EachKeyed":   true,
+	"VirtualList": true,
+	"NewApp":      true,
 }
 
 // checkSnapshotRead flags direct .Get() calls inside untracked builder func

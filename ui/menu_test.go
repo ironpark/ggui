@@ -86,7 +86,7 @@ func TestMenuStaysOpenAcrossARebuild(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			tick.Get()
-			return ui.Menu("File", ui.MenuItem("Open", func() { ran = "open" }), ui.MenuItem("Save", func() { ran = "save" }))
+			return ui.Menu("File", ui.MenuItem("Open", func(ggui.UI) { ran = "open" }), ui.MenuItem("Save", func(ggui.UI) { ran = "save" }))
 		})
 	}, ggui.Sz(300, 300))
 	defer p.Close()

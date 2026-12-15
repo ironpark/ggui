@@ -280,7 +280,7 @@ func (s *SelectWidget[T]) Describe() ggui.SemanticsNode {
 
 // Act implements ggui.Actor: opening and closing the list, and choosing
 // the option a Select action names by value.
-func (s *SelectWidget[T]) Act(a ggui.Action) bool {
+func (s *SelectWidget[T]) Act(a ggui.SemanticsAction) bool {
 	if s.inter.IsInert() {
 		return false
 	}

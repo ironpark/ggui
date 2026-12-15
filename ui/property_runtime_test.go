@@ -59,7 +59,7 @@ func TestSelectionPropertySnapshotsAndBindingReplacement(t *testing.T) {
 			value := ggui.State("missing")
 			changes := 0
 			w := selectionPropertyFixture(kind, value, func(string) { changes++ })
-			p := ggui.NewProbe(ggui.Component(func() ggui.Widget { return widget.Column(ggui.Cached(w.widget)) }), ggui.Sz(400, 300))
+			p := ggui.NewProbe(ggui.Component(func(ggui.Build) ggui.Widget { return widget.Column(ggui.Cached(w.widget)) }), ggui.Sz(400, 300))
 			defer p.Close()
 			p.Frame()
 			if len(w.values()) != 0 {
@@ -138,7 +138,7 @@ func TestToggleOptionsRejectStaleSegmentsAndKeepFocus(t *testing.T) {
 	old := toggleSegment[string]{g: w, i: 0, version: w.optionsVersion}
 	w.Options([]string{"c", "d"})
 	p.Frame()
-	if old.Act(ggui.Action{Kind: ggui.ActionSelect}) || value.Get() != "a" {
+	if old.Act(ggui.SemanticsAction{Kind: ggui.ActionSelect}) || value.Get() != "a" {
 		t.Fatal("old segment selected replacement")
 	}
 	if !old.Describe().Disabled {
@@ -496,7 +496,7 @@ func TestModalTitleFallbackAndExplicitNamePriority(t *testing.T) {
 
 	t.Run("dialog title fallback and explicit name override", func(t *testing.T) {
 		t.Parallel()
-		p := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		p := ggui.NewProbe(ggui.Component(func(b ggui.Build) ggui.Widget {
 			b.Present(ggui.State(true), Dialog("Confirm", widget.Text("body")))
 			return ggui.Empty()
 		}), ggui.Sz(400, 300))
@@ -506,7 +506,7 @@ func TestModalTitleFallbackAndExplicitNamePriority(t *testing.T) {
 			t.Fatalf("Dialog title did not serve as fallback accessible name:\n%s", p.Semantics())
 		}
 
-		p2 := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		p2 := ggui.NewProbe(ggui.Component(func(b ggui.Build) ggui.Widget {
 			b.Present(ggui.State(true), Dialog("Heading", widget.Text("body")).Name("Custom"))
 			return ggui.Empty()
 		}), ggui.Sz(400, 300))
@@ -519,7 +519,7 @@ func TestModalTitleFallbackAndExplicitNamePriority(t *testing.T) {
 
 	t.Run("sheet and drawer title fallback and explicit name override", func(t *testing.T) {
 		t.Parallel()
-		p := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		p := ggui.NewProbe(ggui.Component(func(b ggui.Build) ggui.Widget {
 			b.Present(ggui.State(true), Sheet(SheetRight, widget.Text("body")).Title("Filters"))
 			return ggui.Empty()
 		}), ggui.Sz(400, 300))
@@ -529,7 +529,7 @@ func TestModalTitleFallbackAndExplicitNamePriority(t *testing.T) {
 			t.Fatalf("Sheet.Title did not serve as fallback accessible name:\n%s", p.Semantics())
 		}
 
-		pd := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		pd := ggui.NewProbe(ggui.Component(func(b ggui.Build) ggui.Widget {
 			b.Present(ggui.State(true), Drawer(DrawerBottom, widget.Text("body")).Title("Share").Name("Inspect").Extent(200))
 			return ggui.Empty()
 		}), ggui.Sz(400, 300))

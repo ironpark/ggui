@@ -119,7 +119,7 @@ func (g *galleryAudit) step() (bool, error) {
 		if node.Actions&ggui.ActionExpand != 0 {
 			action = ggui.ActionExpand
 		}
-		app.PerformAction(node.ID, ggui.Action{Kind: action})
+		app.PerformAction(node.ID, ggui.SemanticsAction{Kind: action})
 	}
 
 	if target, ok := hoverNames[name]; ok {
@@ -155,7 +155,7 @@ func (g *galleryAudit) step() (bool, error) {
 	save("exit")
 
 	if name == "Data Table" {
-		perform := func(label string, action ggui.Action) {
+		perform := func(label string, action ggui.SemanticsAction) {
 			node, ok := app.Semantics().Find("", label)
 			if !ok {
 				if err == nil {
@@ -168,15 +168,15 @@ func (g *galleryAudit) step() (bool, error) {
 			now = now.Add(time.Second)
 			draw()
 		}
-		perform("Sort Email", ggui.Action{Kind: ggui.ActionPress})
+		perform("Sort Email", ggui.SemanticsAction{Kind: ggui.ActionPress})
 		save("sorted")
-		perform("Filter rows", ggui.Action{Kind: ggui.ActionSetValue, Text: "missing"})
+		perform("Filter rows", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "missing"})
 		save("empty")
-		perform("Filter rows", ggui.Action{Kind: ggui.ActionSetValue, Text: "example"})
+		perform("Filter rows", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "example"})
 		save("filtered")
-		perform("Next", ggui.Action{Kind: ggui.ActionPress})
+		perform("Next", ggui.SemanticsAction{Kind: ggui.ActionPress})
 		save("next-page")
-		perform("Columns", ggui.Action{Kind: ggui.ActionExpand})
+		perform("Columns", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 		save("columns")
 	}
 

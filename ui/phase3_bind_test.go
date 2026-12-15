@@ -34,7 +34,7 @@ func TestPhase3ButtonBindVariantReactive(t *testing.T) {
 
 	variantSig := ggui.State(ButtonPrimary)
 	taps := 0
-	btn := Button("Action", func() { taps++ }).BindVariant(variantSig)
+	btn := Button("Action", func(ggui.UI) { taps++ }).BindVariant(variantSig)
 	root := widget.Column(btn).Align(widget.AlignStart)
 
 	p := ggui.NewProbe(root, ggui.Sz(240, 100))
@@ -80,7 +80,7 @@ func TestPhase3ButtonBindVariantReactive(t *testing.T) {
 	checkVariant(ButtonPrimary)
 
 	// Button remained the exact same instance and is still interactive.
-	if !btn.Act(ggui.Action{Kind: ggui.ActionPress}) || taps != 1 {
+	if !btn.Act(ggui.SemanticsAction{Kind: ggui.ActionPress}) || taps != 1 {
 		t.Fatalf("button press after variant switches failed: taps=%d", taps)
 	}
 }

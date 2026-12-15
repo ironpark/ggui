@@ -44,7 +44,7 @@ func TestComponentSetupIsStable(t *testing.T) {
 	setups := 0
 	var local *StateValue[int]
 	p := ProbeBuilder(func() Widget {
-		return Component(func() Widget {
+		return Component(func(Build) Widget {
 			setups++
 			dep.Get()
 			local = State(3)
@@ -66,7 +66,7 @@ func TestKeyDisposesAndRecreates(t *testing.T) {
 	key := State(1)
 	setups, cleanups := 0, 0
 	p := ProbeBuilder(func() Widget {
-		return Remount(key, func(int) Widget {
+		return Remount(key, func(Build, int) Widget {
 			setups++
 			OnCleanup(func() { cleanups++ })
 			return sized(0, 0)
@@ -94,7 +94,7 @@ func TestComponentPropsAreReadable(t *testing.T) {
 	n := State(1)
 	var seen []int
 	p := ProbeBuilder(func() Widget {
-		return Component(func() Widget {
+		return Component(func(Build) Widget {
 			return View(n, func(value int) Widget { seen = append(seen, value); return sized(0, 0) })
 		})
 	}, Sz(10, 10))

@@ -632,7 +632,7 @@ func (s toggleSegment[T]) Describe() ggui.SemanticsNode {
 }
 
 // Act implements ggui.Actor.
-func (s toggleSegment[T]) Act(a ggui.Action) bool {
+func (s toggleSegment[T]) Act(a ggui.SemanticsAction) bool {
 	if !s.valid() {
 		return false
 	}
@@ -705,7 +705,7 @@ func (s *toggleSegment[T]) HandleKey(ev ggui.KeyEvent) {
 }
 
 // Act forwards the group's focus to its roving option.
-func (g *ToggleGroupWidget[T]) Act(a ggui.Action) bool {
+func (g *ToggleGroupWidget[T]) Act(a ggui.SemanticsAction) bool {
 	if a.Kind != ggui.ActionFocus || g.inter.IsInert() || g.index() < 0 {
 		return false
 	}

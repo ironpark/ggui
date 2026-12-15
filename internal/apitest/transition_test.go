@@ -44,7 +44,7 @@ func TestPresenceKeepsChildInertWhileLeaving(t *testing.T) {
 	show := ggui.State(true)
 	taps := 0
 	var got ggui.Rect
-	child := widget.Tap(probe(50, 20, &got), func() { taps++ })
+	child := widget.Tap(probe(50, 20, &got), func(ggui.UI) { taps++ })
 	tree := widget.Column(widget.Presence(show, widget.Transition(child).Slide(0, 40).Easing(ggui.EaseLinear).Duration(100*time.Millisecond)))
 	p := ggui.NewProbe(tree, ggui.Sz(100, 100))
 	defer p.Close()
@@ -107,7 +107,7 @@ func TestSwitcherCrossFadesAndDisposesTheOldSubtree(t *testing.T) {
 	disposed := [3]bool{}
 	sw := widget.Switcher(key, func(k int) ggui.Widget {
 		ggui.OnCleanup(func() { disposed[k] = true })
-		return widget.Tap(probe(50, 20, &rects[k]), func() { taps[k]++ })
+		return widget.Tap(probe(50, 20, &rects[k]), func(ggui.UI) { taps[k]++ })
 	}).Slide(0, 10).Easing(ggui.EaseLinear).Duration(100 * time.Millisecond)
 	p := ggui.NewProbe(widget.Column(sw), ggui.Sz(100, 100))
 	defer p.Close()
@@ -163,7 +163,7 @@ func newSequentialSwitcher() (*sequentialSwitcher, *ggui.Probe) {
 		s.built[k]++
 		s.disposed[k] = false
 		ggui.OnCleanup(func() { s.disposed[k] = true })
-		return widget.Tap(probe(50, float64(20+20*(k%2)), &s.rects[k]), func() { s.taps[k]++ })
+		return widget.Tap(probe(50, float64(20+20*(k%2)), &s.rects[k]), func(ggui.UI) { s.taps[k]++ })
 	}).Sequential().Slide(0, 10).Easing(ggui.EaseLinear).Durations(100*time.Millisecond, 200*time.Millisecond)
 	sized := ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 		s.size = s.sw.Layout(c, env)

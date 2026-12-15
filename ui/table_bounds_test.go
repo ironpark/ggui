@@ -96,7 +96,7 @@ func buttonTable(rows ggui.Readable[[]person]) *ui.TableWidget[person, int] {
 	return ui.Table(rows, func(p person) int { return p.ID },
 		ui.TextCol("Name", func(p person) string { return p.Name }),
 		ui.Col("", func(r ggui.Readable[person]) ggui.Widget {
-			return ui.Button("Edit "+ggui.Untrack(r.Get).Name, func() {})
+			return ui.Button("Edit "+ggui.Untrack(r.Get).Name, func(ggui.UI) {})
 		}).W(120),
 	).RowName(func(p person) string { return p.Name })
 }
@@ -105,7 +105,7 @@ func TestTableRowGrowsToAButtonInACell(t *testing.T) {
 	t.Parallel()
 	p := ggui.NewProbe(buttonTable(people()), ggui.Sz(400, 500))
 	defer p.Close()
-	natural := ggui.NewProbe(widget.Column(ui.Button("Edit Ada", func() {})), ggui.Sz(400, 500))
+	natural := ggui.NewProbe(widget.Column(ui.Button("Edit Ada", func(ggui.UI) {})), ggui.Sz(400, 500))
 	want := semNode(t, natural, ggui.RoleButton, "Edit Ada").Rect.Size.H
 	natural.Close()
 	button := semNode(t, p, ggui.RoleButton, "Edit Ada")
@@ -129,7 +129,7 @@ func TestTableScrollingRowsKeepOneHeight(t *testing.T) {
 	defer p.Close()
 	// Under a scrolling body without RowHeight, rows automatically measure
 	// natural row height so tall controls (like buttons) are not clipped.
-	natural := ggui.NewProbe(widget.Column(ui.Button("Edit Ada", func() {})), ggui.Sz(400, 500))
+	natural := ggui.NewProbe(widget.Column(ui.Button("Edit Ada", func(ggui.UI) {})), ggui.Sz(400, 500))
 	wantNatural := semNode(t, natural, ggui.RoleButton, "Edit Ada").Rect.Size.H + 16
 	natural.Close()
 	if ada := semNode(t, p, ggui.RoleRow, "Ada"); ada.Rect.Size.H != wantNatural {
@@ -190,7 +190,7 @@ func TestTableToolbarSitsAboveTheHeadingAndStays(t *testing.T) {
 func TestTableToolbarTakesInput(t *testing.T) {
 	t.Parallel()
 	taps := 0
-	tbl := footedTable(people()).Toolbar(widget.Row(ui.Button("Add", func() { taps++ })))
+	tbl := footedTable(people()).Toolbar(widget.Row(ui.Button("Add", func(ggui.UI) { taps++ })))
 	p := ggui.NewProbe(tbl, ggui.Sz(300, 500))
 	defer p.Close()
 	p.Tap("Add")

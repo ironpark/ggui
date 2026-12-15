@@ -39,8 +39,8 @@ func routes() *router.Router {
 // appLayout is the persistent chrome: history buttons, the sidebar and the
 // outlet. It is built once; only the outlet's content switches.
 func appLayout(r *router.Router, page ggui.Widget) ggui.Widget {
-	back := ui.Button("‹ Back", r.Back).Ghost().BindDisabled(ggui.Not(r.CanBack()))
-	forward := ui.Button("Forward ›", r.Forward).Ghost().BindDisabled(ggui.Not(r.CanForward()))
+	back := ui.Button("‹ Back", func(ggui.UI) { r.Back() }).Ghost().BindDisabled(ggui.Not(r.CanBack()))
+	forward := ui.Button("Forward ›", func(ggui.UI) { r.Forward() }).Ghost().BindDisabled(ggui.Not(r.CanForward()))
 	path := ggui.Derived(func(rd ggui.Read) string { return rd.Get(r.Location()).String() })
 	toolbar := widget.Row(back, forward, widget.TextOf(path)).Space(1).Align(widget.AlignCenter)
 
@@ -63,7 +63,7 @@ func appLayout(r *router.Router, page ggui.Widget) ggui.Widget {
 
 // navLink is a sidebar entry that stays highlighted while active.
 func navLink(r *router.Router, label, url string, active ggui.Readable[bool]) ggui.Widget {
-	go_ := func() {
+	go_ := func(ggui.UI) {
 		if err := r.Navigate(url); err != nil {
 			log.Print(err)
 		}
@@ -90,7 +90,7 @@ func projectLayout(c *router.Context, page ggui.Widget) ggui.Widget {
 		return nil
 	})
 	tab := func(label, url string) ggui.Widget {
-		return ui.Button(label, func() { _ = c.Navigate(url) }).Outline()
+		return ui.Button(label, func(ggui.UI) { _ = c.Navigate(url) }).Outline()
 	}
 	return widget.Column(
 		ui.Title("Project "+id),
@@ -122,7 +122,7 @@ func notFoundPage(c *router.Context) ggui.Widget {
 	return widget.Column(
 		ui.Title("Not found"),
 		widget.TextOf(ggui.Map(c.Location(), func(l router.Location) string { return "No page at " + l.Path + "." })),
-		ui.Button("Go home", func() { _ = c.Navigate("/") }),
+		ui.Button("Go home", func(ggui.UI) { _ = c.Navigate("/") }),
 	).Space(1)
 }
 

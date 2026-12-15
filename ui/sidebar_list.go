@@ -700,7 +700,7 @@ func (it sidebarItem) Describe() ggui.SemanticsNode {
 }
 
 // Act implements ggui.Actor.
-func (it sidebarItem) Act(a ggui.Action) bool {
+func (it sidebarItem) Act(a ggui.SemanticsAction) bool {
 	n := it.node()
 	if n == nil {
 		return false

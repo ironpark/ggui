@@ -227,7 +227,7 @@ func TestUIThreadCarriesAResultBackIntoAComponent(t *testing.T) {
 	done := make(chan struct{})
 	var text *StateValue[string]
 	p := ProbeBuilder(func() Widget {
-		return Component(func() Widget {
+		return Component(func(Build) Widget {
 			loaded := State("loading")
 			text = loaded
 			post := UIThread()
@@ -587,7 +587,7 @@ func TestComponentRunsSetupOnceAndKeepsState(t *testing.T) {
 	var c *ComponentWidget
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
-			c = Component(func() Widget {
+			c = Component(func(Build) Widget {
 				setups++
 				local = State(0)
 				return Reactive(func() Widget { builds++; return sized(float64(local.Get()), 1) })
@@ -615,7 +615,7 @@ func TestComponentSetupDoesNotSubscribeParent(t *testing.T) {
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
 			parentBuilds++
-			c = Component(func() Widget {
+			c = Component(func(Build) Widget {
 				dep.Get() // read during setup
 				return Reactive(func() Widget { return sized(0, 0) })
 			})
@@ -639,7 +639,7 @@ func TestComponentDisposedWithParent(t *testing.T) {
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
 			parentDep.Get()
-			c = Component(func() Widget {
+			c = Component(func(Build) Widget {
 				setups++
 				return Reactive(func() Widget { builds++; leaf.Get(); return sized(0, 0) })
 			})
@@ -902,7 +902,7 @@ func TestCachedAndComponentRelayoutWhenScaleChangesAtSameLogicalSize(t *testing.
 	}, func(*Canvas, Rect) {})
 
 	build := func() Widget {
-		return Cached(Component(func() Widget { return Cached(leaf) }))
+		return Cached(Component(func(Build) Widget { return Cached(leaf) }))
 	}
 
 	w := newWindow(nil, nil, Config{Width: 100, Height: 100}, build)

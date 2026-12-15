@@ -84,7 +84,7 @@ type ToastEntry struct {
 	position           ToastPosition
 	countdown          bool
 	actionLabel        string
-	action             func()
+	action             ggui.Action
 }
 
 // ToastMessage is an alias for ToastEntry kept for compatibility.
@@ -131,7 +131,7 @@ func (t ToastEntry) Destructive() ToastEntry { return t.Error() }
 func (t ToastEntry) Countdown() ToastEntry { t.countdown = true; return t }
 
 // Action adds a button that dismisses the toast before running fn.
-func (t ToastEntry) Action(label string, fn func()) ToastEntry {
+func (t ToastEntry) Action(label string, fn ggui.Action) ToastEntry {
 	t.actionLabel, t.action = label, fn
 	return t
 }
@@ -195,14 +195,12 @@ func newToastOverlayWidget(msg ToastEntry, close func()) *toastOverlayWidget {
 	if msg.description != "" {
 		w.desc = widget.Text(msg.description)
 	}
-	w.dismissBtn = ButtonWith(w.closeIcon, close).Variant(toastClose).Size(ButtonIconSmall)
+	w.dismissBtn = ButtonWith(w.closeIcon, func(ggui.UI) { close() }).Variant(toastClose).Size(ButtonIconSmall)
 	w.dismissBtn.defaultWords = func(s *Strings) string { return fmt.Sprintf(s.DismissFormat, msg.title) }
 	if msg.actionLabel != "" {
-		w.actionBtn = Button(msg.actionLabel, func() {
+		w.actionBtn = Button(msg.actionLabel, func(ggui.UI) {
 			close()
-			if msg.action != nil {
-				msg.action()
-			}
+			ggui.RunAction(msg.action)
 		}).Outline().Size(ButtonSmall)
 	}
 	texts := []ggui.Widget{w.title}

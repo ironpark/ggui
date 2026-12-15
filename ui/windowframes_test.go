@@ -387,7 +387,7 @@ func TestAMessageScrollerEasesAWheelsNotchAndFollowsATrackpad(t *testing.T) {
 // so the button shows what it showed.
 func TestASpinnerBesideATooltipIsPaintedInPart(t *testing.T) {
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return widget.Row(ui.Spinner(), ui.Tooltip(ui.Button("Stop", func() {}), "Stop the work")).Gap(8)
+		return widget.Row(ui.Spinner(), ui.Tooltip(ui.Button("Stop", func(ggui.UI) {}), "Stop the work")).Gap(8)
 	}, ggui.Sz(400, 300))
 	defer p.Close()
 	p.Move(ggui.Pt(300, 200))

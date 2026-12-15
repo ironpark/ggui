@@ -441,7 +441,7 @@ func TestPerformDoesNotWaitForTheUIGoroutine(t *testing.T) {
 	w := a.MainWindow()
 	done := make(chan struct{})
 	go func() {
-		w.PerformAction(NodeID{Rect: Rct(Pt(0, 0), Sz(10, 10))}, Action{Kind: ActionPress})
+		w.PerformAction(NodeID{Rect: Rct(Pt(0, 0), Sz(10, 10))}, SemanticsAction{Kind: ActionPress})
 		close(done)
 	}()
 	<-done
@@ -488,7 +488,7 @@ func TestAXPressRingsTheWidget(t *testing.T) {
 	if !node.Actions.Has(ActionPress) {
 		t.Fatal("the button does not offer a press")
 	}
-	p.PerformAction(node.ID, Action{Kind: ActionPress})
+	p.PerformAction(node.ID, SemanticsAction{Kind: ActionPress})
 	if w.rung != 1 {
 		t.Errorf("rung %d times, want 1", w.rung)
 	}

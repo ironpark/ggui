@@ -114,7 +114,7 @@ func (r *Router) View() ggui.Widget {
 	if r.history == nil {
 		r.history = defaultHistory()
 	}
-	return Provide(r, ggui.Component(func() ggui.Widget {
+	return Provide(r, ggui.Component(func(ggui.Build) ggui.Widget {
 		if r.mounted {
 			panic("router: View is already mounted")
 		}
@@ -355,7 +355,7 @@ func (r *Router) reconcile(next []instance) {
 }
 
 // build mounts one entry under the Scope its outlet's Remount provides.
-func (r *Router) build(e *entry) ggui.Widget {
+func (r *Router) build(_ ggui.Build, e *entry) ggui.Widget {
 	if e == nil {
 		return nil
 	}

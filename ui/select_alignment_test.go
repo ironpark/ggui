@@ -124,7 +124,7 @@ func TestNativeSelectFallsBackWithoutNativeWindow(t *testing.T) {
 		t.Fatal("fallback selection did not update binding")
 	}
 	box.Disabled(true)
-	if box.Act(ggui.Action{Kind: ggui.ActionExpand}) {
+	if box.Act(ggui.SemanticsAction{Kind: ggui.ActionExpand}) {
 		t.Fatal("disabled native select accepted expansion")
 	}
 }

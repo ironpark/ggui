@@ -104,7 +104,7 @@ func queryResultTable(source ggui.Readable[result]) ggui.Widget {
 		if len(r.Columns) == 0 {
 			return widget.Padding(ui.EmptyState("No result set", "Run a SELECT statement to explore rows here."), 24)
 		}
-		return ggui.Component(func() ggui.Widget {
+		return ggui.Component(func(ggui.Build) ggui.Widget {
 			cols := make([]ui.TableColumn[record], len(r.Columns))
 			for i, name := range r.Columns {
 				width := 160.0

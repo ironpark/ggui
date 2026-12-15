@@ -12,7 +12,7 @@ func TestBindDisabledFollowsSignalWithoutRebuild(t *testing.T) {
 	t.Parallel()
 	busy := ggui.State(false)
 	taps := 0
-	b := ui.Button("x", func() { taps++ }).BindDisabled(busy)
+	b := ui.Button("x", func(ggui.UI) { taps++ }).BindDisabled(busy)
 	p := ggui.NewProbe(b, ggui.Sz(100, 40))
 	p.Click(ggui.Pt(10, 10))
 	busy.Set(true)

@@ -3,6 +3,7 @@ package ui
 import (
 	"maps"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -35,7 +36,9 @@ type TreeWidget[T any, K comparable] struct {
 	height        float64
 
 	flat    *ggui.DerivedValue[[]treeEntry[T, K]]
-	body    *widget.EachWidget[treeEntry[T, K], K]
+	labelFn func(ggui.Readable[T]) ggui.Widget
+	vbody   *widget.VirtualListWidget[treeEntry[T, K], K]
+	ebody   *widget.EachWidget[treeEntry[T, K], K]
 	scroll  *widget.ScrollWidget
 	offset  *ggui.StateValue[float64]
 	content ggui.Widget
@@ -65,17 +68,31 @@ type treeEntry[T any, K comparable] struct {
 //		},
 //	).RowName(func(f File) string { return f.Name }).BindSelected(chosen).Height(320)
 func Tree[T any, K comparable](roots ggui.Readable[[]T], key func(T) K, children func(T) []T, label func(ggui.Readable[T]) ggui.Widget) *TreeWidget[T, K] {
-	t := &TreeWidget[T, K]{key: key, children: children, rowH: 32, indent: 16}
+	t := &TreeWidget[T, K]{key: key, children: children, labelFn: label, rowH: 32, indent: 16}
 	t.label = func(item T) string { return sprint(key(item)) }
 	t.expanded = ggui.State[ggui.Binding[map[K]bool]](ggui.State(map[K]bool{}))
 	t.flat = ggui.Derived(func(ggui.Read) []treeEntry[T, K] { return t.flatten(roots.Get(), t.expanded.Get().Get()) })
-	t.body = widget.EachKeyed(t.flat, func(e treeEntry[T, K]) K { return e.key }, func(_ K, row widget.EachItem[treeEntry[T, K]]) ggui.Widget {
-		return t.row(row, label)
-	}).Gap(0).Align(widget.AlignStretch).Unlisted().ItemExtent(t.rowH)
 	t.offset = ggui.State(0.0)
-	t.scroll = widget.Scroll(t.body).BindOffset(t.offset)
-	t.content = t.body
+	t.rebuildBody()
 	return t
+}
+
+func (t *TreeWidget[T, K]) rebuildBody() {
+	keyFn := func(e treeEntry[T, K]) K { return e.key }
+	buildFn := func(_ ggui.Build, k K, row ggui.Source[treeEntry[T, K]]) ggui.Widget {
+		return t.row(k, row, t.labelFn)
+	}
+	if t.height > 0 {
+		t.vbody = widget.VirtualList(t.flat, keyFn, buildFn).Gap(0).Align(widget.AlignStretch).Unlisted().ItemExtent(t.rowH)
+		t.ebody = nil
+		t.scroll = widget.Scroll(t.vbody).BindOffset(t.offset)
+		t.content = t.scroll
+	} else {
+		t.ebody = widget.EachKeyed(t.flat, keyFn, buildFn).Gap(0).Align(widget.AlignStretch).Unlisted()
+		t.vbody = nil
+		t.scroll = nil
+		t.content = t.ebody
+	}
 }
 
 // flatten lists the visible items depth first: every root, and the
@@ -185,7 +202,9 @@ func (t *TreeWidget[T, K]) Name(name string) *TreeWidget[T, K] {
 func (t *TreeWidget[T, K]) RowHeight(h float64) *TreeWidget[T, K] {
 	defer property.Watch(&t.props, &t.rowH)()
 	t.rowH = max(1, h)
-	t.body.ItemExtent(t.rowH)
+	if t.vbody != nil {
+		t.vbody.ItemExtent(t.rowH)
+	}
 	return t
 }
 
@@ -210,15 +229,18 @@ func (t *TreeWidget[T, K]) Chevrons(show bool) *TreeWidget[T, K] {
 // tall as its visible rows.
 func (t *TreeWidget[T, K]) Height(h float64) *TreeWidget[T, K] {
 	defer property.Watch(&t.props, &t.height)()
+	was := t.height > 0
 	t.height = h
-	t.content = pick[ggui.Widget](h > 0, t.scroll, t.body)
+	if was != (h > 0) {
+		t.rebuildBody()
+	}
 	return t
 }
 
-func (t *TreeWidget[T, K]) row(row widget.EachItem[treeEntry[T, K]], label func(ggui.Readable[T]) ggui.Widget) ggui.Widget {
-	item := ggui.Map(row.Value, func(e treeEntry[T, K]) T { return e.item })
-	e := ggui.Untrack(row.Value.Get)
-	r := &treeRow[T, K]{tree: t, entry: row.Value, index: row.Index, key: e.key, label: widget.Align(label(item)).At(0, .5)}
+func (t *TreeWidget[T, K]) row(key K, entry ggui.Source[treeEntry[T, K]], label func(ggui.Readable[T]) ggui.Widget) ggui.Widget {
+	item := ggui.Map(entry, func(e treeEntry[T, K]) T { return e.item })
+	e := ggui.Untrack(entry.Get)
+	r := &treeRow[T, K]{tree: t, entry: entry, key: key, label: widget.Align(label(item)).At(0, .5)}
 	r.toggle.row = r
 	r.box = widget.Box(r.label)
 	r.Role = ggui.RoleTreeItem
@@ -406,7 +428,7 @@ func (r *treeRow[T, K]) TabStop() bool {
 }
 
 // Act implements ggui.Actor: expanding, collapsing and selecting the row.
-func (r *treeRow[T, K]) Act(a ggui.Action) bool {
+func (r *treeRow[T, K]) Act(a ggui.SemanticsAction) bool {
 	if r.IsInert() {
 		return false
 	}
@@ -446,7 +468,8 @@ func (r *treeRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 	if !r.ConsumesKey(ev) || ggui.Activates(ev) {
 		return
 	}
-	list, i := ggui.Untrack(t.flat.Get), ggui.Untrack(r.index.Get)
+	list := ggui.Untrack(t.flat.Get)
+	i := slices.IndexFunc(list, func(e treeEntry[T, K]) bool { return e.key == r.key })
 	if i < 0 || i >= len(list) {
 		return
 	}

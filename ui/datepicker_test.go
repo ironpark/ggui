@@ -42,21 +42,21 @@ func TestDatePickerExpandAndCollapseActions(t *testing.T) {
 	p := ggui.NewProbe(widget.Column(d), ggui.Sz(380, 450))
 	defer p.Close()
 	trigger, _ := p.Semantics().Find(ggui.RoleButton, "Due")
-	p.PerformAction(trigger.ID, ggui.Action{Kind: ggui.ActionExpand})
+	p.PerformAction(trigger.ID, ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	if !d.Popup().IsOpen() {
 		t.Fatal("ActionExpand did not open the calendar")
 	}
-	p.PerformAction(trigger.ID, ggui.Action{Kind: ggui.ActionCollapse})
+	p.PerformAction(trigger.ID, ggui.SemanticsAction{Kind: ggui.ActionCollapse})
 	if d.Popup().IsOpen() {
 		t.Fatal("ActionCollapse did not close the calendar")
 	}
-	if d.Act(ggui.Action{Kind: ggui.ActionScrollIntoView}) {
+	if d.Act(ggui.SemanticsAction{Kind: ggui.ActionScrollIntoView}) {
 		t.Fatal("the picker claimed an action it does not handle")
 	}
 	disabled := ggui.State(true)
 	d.BindDisabled(disabled)
 	p.Frame()
-	if d.Act(ggui.Action{Kind: ggui.ActionExpand}) || d.Popup().IsOpen() {
+	if d.Act(ggui.SemanticsAction{Kind: ggui.ActionExpand}) || d.Popup().IsOpen() {
 		t.Fatal("a disabled picker opened")
 	}
 }

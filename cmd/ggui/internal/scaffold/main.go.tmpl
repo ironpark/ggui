@@ -16,20 +16,21 @@ func main() {
 	// the count over to the build it restarts the app on after each save.
 	count := ggui.State(0).DevKeep("count")
 
-	app := ggui.New(ggui.Config{
+	app := ggui.NewApp(ggui.AppConfig{
+		ID:        {{printf "%q" .ID}},
 		Title:     {{printf "%q" .Name}},
 		Width:     480,
 		Height:    320,
 		Resizable: true,
 		// F1 toggles the widget inspector in a ggui dev build.
 		Inspector: "f1",
-	}, func() ggui.Widget {
+	}, func(b ggui.Build) ggui.Widget {
 		return widget.Center(
 			widget.Column(
 				ui.Titlef("Count: %d", count),
 				widget.Row(
-					ui.Button("-", func() { ggui.Add(count, -1) }),
-					ui.Button("+", func() { ggui.Add(count, 1) }),
+					ui.Button("-", ggui.AddBy(count, -1)),
+					ui.Button("+", ggui.AddBy(count, 1)),
 				).Space(1),
 			).Space(1.5).Align(widget.AlignCenter),
 		)

@@ -28,22 +28,23 @@ type ScrollEvent struct {
 // Handlers is a single-record event and accessibility registration passed once
 // at mount time via Mount.Handle, incurring zero per-frame allocations.
 type Handlers struct {
-	Pointer     func(PointerEvent) bool
-	Key         func(KeyEvent) bool
+	Pointer     func(UI, PointerEvent) bool
+	Key         func(UI, KeyEvent) bool
+	Activate    func(UI)
 	Focus       func(focused bool)
 	Hover       func(hovered bool)
 	Scroll      func(ScrollEvent) bool
 	CaptureDrag bool
 	Describe    func() Semantics
-	OnAction    func(Action) bool
+	OnAction    func(SemanticsAction) bool
 }
 
 func (h Handlers) hasPointer() bool {
-	return h.Pointer != nil || h.Hover != nil || h.Scroll != nil
+	return h.Pointer != nil || h.Hover != nil || h.Scroll != nil || h.Activate != nil
 }
 
 func (h Handlers) hasKey() bool {
-	return h.Key != nil || h.Focus != nil
+	return h.Key != nil || h.Focus != nil || h.Activate != nil
 }
 
 func (h Handlers) hasAny() bool {
@@ -121,8 +122,9 @@ func (m *Mount) Handle(h Handlers) {
 		return
 	}
 	if m.node.handler == nil {
-		m.node.handler = &customHandler{id: m.node.key}
+		m.node.handler = &customHandler{id: m.node.key, cm: m.node}
 	}
+	m.node.handler.cm = m.node
 	m.node.handler.h = h
 }
 
@@ -937,10 +939,61 @@ func (e *customSlotEntry) paint(dst *Canvas, r Rect) {
 
 type customHandler struct {
 	id              any
+	cm              *customMount
 	h               Handlers
 	hovered         bool
 	focused         bool
 	lastKeyConsumed bool
+}
+
+func (ch *customHandler) runUI(fn func(UI)) {
+	var owner *reactive.Computation
+	var env Env
+	hasEnv := false
+	if ch.cm != nil {
+		if ch.cm.mountOwner != nil && !ch.cm.mountOwner.Disposed() {
+			owner = ch.cm.mountOwner
+		} else if ch.cm.scopeOwner != nil && !ch.cm.scopeOwner.Disposed() {
+			owner = ch.cm.scopeOwner
+		}
+		if ch.cm.hasEnv {
+			env, hasEnv = ch.cm.lastEnv, true
+		}
+	}
+	if owner == nil {
+		if l := runningLoop(); l != nil && !l.closed {
+			owner = l.owner
+		}
+	}
+	var post func(func()) bool
+	if p := loopTryPost(owner); p != nil {
+		post = p
+	} else if l := runningLoop(); l != nil && !l.closed {
+		post = l.tryPost
+	}
+	withUIEnv(owner, post, env, hasEnv, fn)
+}
+
+func (ch *customHandler) callPointer(ev PointerEvent) bool {
+	var handled bool
+	ch.runUI(func(u UI) {
+		handled = ch.h.Pointer(u, ev)
+	})
+	return handled
+}
+
+func (ch *customHandler) callKey(ev KeyEvent) bool {
+	var consumed bool
+	ch.runUI(func(u UI) {
+		consumed = ch.h.Key(u, ev)
+	})
+	return consumed
+}
+
+func (ch *customHandler) callActivate() {
+	ch.runUI(func(u UI) {
+		ch.h.Activate(u)
+	})
 }
 
 var (
@@ -970,7 +1023,7 @@ func (ch *customHandler) HandlePointer(ev PointerEvent) bool {
 			}
 		}
 		if ch.h.Pointer != nil {
-			if ch.h.Pointer(ev) {
+			if ch.callPointer(ev) {
 				return true
 			}
 		}
@@ -983,12 +1036,12 @@ func (ch *customHandler) HandlePointer(ev PointerEvent) bool {
 			}
 		}
 		if ch.h.Pointer != nil {
-			return ch.h.Pointer(ev)
+			return ch.callPointer(ev)
 		}
 		return ch.h.Hover != nil
 	case PointerMove:
 		if ch.h.Pointer != nil {
-			if ch.h.Pointer(ev) {
+			if ch.callPointer(ev) {
 				return true
 			}
 		}
@@ -1010,12 +1063,30 @@ func (ch *customHandler) HandlePointer(ev PointerEvent) bool {
 			}
 		}
 		if ch.h.Pointer != nil {
-			return ch.h.Pointer(ev)
+			return ch.callPointer(ev)
+		}
+		return false
+	case PointerDown, PointerUp:
+		if ch.h.Pointer != nil {
+			if ch.callPointer(ev) {
+				return true
+			}
+		}
+		return ch.h.Activate != nil
+	case PointerTap:
+		if ch.h.Pointer != nil {
+			if ch.callPointer(ev) {
+				return true
+			}
+		}
+		if ch.h.Activate != nil {
+			ch.callActivate()
+			return true
 		}
 		return false
 	default:
 		if ch.h.Pointer != nil {
-			return ch.h.Pointer(ev)
+			return ch.callPointer(ev)
 		}
 		return false
 	}
@@ -1040,7 +1111,11 @@ func (ch *customHandler) HandleKey(ev KeyEvent) {
 		}
 	default:
 		if ch.h.Key != nil {
-			ch.lastKeyConsumed = ch.h.Key(ev)
+			ch.lastKeyConsumed = ch.callKey(ev)
+		}
+		if !ch.lastKeyConsumed && ch.h.Activate != nil && ev.Kind == KeyPress && (ev.Key == KeyEnter || ev.Key == KeyNumpadEnter || ev.Key == KeySpace) {
+			ch.callActivate()
+			ch.lastKeyConsumed = true
 		}
 	}
 }
@@ -1064,9 +1139,13 @@ func (ch *customHandler) Semantics() (Role, string) {
 	return "", ""
 }
 
-func (ch *customHandler) Act(a Action) bool {
-	if ch.h.OnAction != nil {
-		return ch.h.OnAction(a)
+func (ch *customHandler) Act(a SemanticsAction) bool {
+	if ch.h.OnAction != nil && ch.h.OnAction(a) {
+		return true
+	}
+	if a.Kind == ActionPress && ch.h.Activate != nil {
+		ch.callActivate()
+		return true
 	}
 	return false
 }

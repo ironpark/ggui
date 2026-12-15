@@ -12,7 +12,7 @@ import (
 func tall(taps *int, painted *[3]ggui.Rect) ggui.Widget {
 	return Column(
 		probe(100, 100, &painted[0]),
-		Tap(probe(100, 100, &painted[1]), func() { *taps++ }),
+		Tap(probe(100, 100, &painted[1]), func(ggui.UI) { *taps++ }),
 		probe(100, 100, &painted[2]),
 	)
 }
@@ -158,7 +158,7 @@ func TestScrollThumbDrag(t *testing.T) {
 		if horizontal {
 			content = ggui.Sz(500, 100)
 		}
-		s := Scroll(Tap(EmptyBox().Size(content.W, content.H), func() { taps++ })).BindOffset(offset)
+		s := Scroll(Tap(EmptyBox().Size(content.W, content.H), func(ggui.UI) { taps++ })).BindOffset(offset)
 		if horizontal {
 			s.Horizontal()
 		}
@@ -379,14 +379,14 @@ func TestEachStickyHeadersPinInPlainAndVirtualLists(t *testing.T) {
 		}
 		items := ggui.State(list)
 		painted := map[int]ggui.Rect{}
-		each := EachKeyed(items, func(v int) int { return v }, func(v int, _ EachItem[int]) ggui.Widget {
+		each := EachKeyed(items, func(v int) int { return v }, func(_ ggui.Build, v int, _ ggui.Source[int]) ggui.Widget {
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
 				func(_ *ggui.Canvas, r ggui.Rect) { painted[v] = r },
 			)
 		}).StickyHeaders(func(v int) bool { return v%10 == 0 })
 		if virtual {
-			each.ItemExtent(20)
+			each.setItemExtent(20)
 		}
 		offset := ggui.State(250.0)
 		p := ggui.NewProbe(Scroll(each).BindOffset(offset), ggui.Sz(100, 60))
@@ -468,13 +468,15 @@ func TestScrollControllerScrollsToAKeyedRow(t *testing.T) {
 		for i := range list {
 			list[i] = i * 7
 		}
-		each := EachKeyed(ggui.State(list), func(v int) int { return v }, func(int, EachItem[int]) ggui.Widget { return EmptyBox().Size(100, 20) })
+		var listWidget ggui.Widget
 		if virtual {
-			each.ItemExtent(20)
+			listWidget = VirtualList(ggui.State(list), func(v int) int { return v }, func(ggui.Build, int, ggui.Source[int]) ggui.Widget { return EmptyBox().Size(100, 20) }).ItemExtent(20)
+		} else {
+			listWidget = EachKeyed(ggui.State(list), func(v int) int { return v }, func(ggui.Build, int, ggui.Source[int]) ggui.Widget { return EmptyBox().Size(100, 20) })
 		}
 		var head ggui.Rect
 		var sc ScrollController
-		p := ggui.NewProbe(Scroll(Column(probe(100, 50, &head), each)).Controller(&sc), ggui.Sz(100, 100))
+		p := ggui.NewProbe(Scroll(Column(probe(100, 50, &head), listWidget)).Controller(&sc), ggui.Sz(100, 100))
 		p.Frame()
 		sc.ScrollToKey(70) // the eleventh row, at 50 + 10*20
 		p.Frame()
@@ -1081,9 +1083,8 @@ func TestRetainKeepsTheFocusedRow(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
 	built := map[int]int{}
-	list := EachKeyed(items, func(i int) int { return i }, func(_ int, rowItem EachItem[int]) ggui.Widget {
-		r := rowItem.Value
-		built[r.Get()]++
+	list := VirtualList(items, func(i int) int { return i }, func(_ ggui.Build, _ int, rowItem ggui.Source[int]) ggui.Widget {
+		built[rowItem.Get()]++
 		return Focus(EmptyBox().Size(50, 10))
 	}).ItemExtent(10).Retain(1)
 	sc := Scroll(list)
@@ -1208,7 +1209,7 @@ func TestPerformFocusesAndScrollsIntoView(t *testing.T) {
 	if !field.Offscreen {
 		t.Fatal("the field should start out of view")
 	}
-	p.PerformAction(field.ID, ggui.Action{Kind: ggui.ActionFocus})
+	p.PerformAction(field.ID, ggui.SemanticsAction{Kind: ggui.ActionFocus})
 	if !p.Focused() {
 		t.Fatal("the field did not take focus")
 	}
@@ -1226,7 +1227,7 @@ func TestPerformFocusesAndScrollsIntoView(t *testing.T) {
 func TestScrollFollowsATouchPan(t *testing.T) {
 	t.Parallel()
 	taps, ups, drags := 0, 0, 0
-	child := Pointer(EmptyBox().Size(100, 400)).OnTap(func() { taps++ }).OnUp(func(ggui.PointerEvent) { ups++ }).OnDrag(func(ggui.PointerEvent) { drags++ })
+	child := Pointer(EmptyBox().Size(100, 400)).OnTap(func(ggui.UI) { taps++ }).OnUp(func(ggui.PointerEvent) { ups++ }).OnDrag(func(ggui.PointerEvent) { drags++ })
 	s := Scroll(child).Speed(99)
 	p := ggui.NewProbe(s, ggui.Sz(100, 100))
 	defer p.Close()
@@ -1345,7 +1346,7 @@ func TestScrollEasingThroughRowsMeasuredAsTheyComeSettles(t *testing.T) {
 	items := ggui.State(keys)
 	offset := ggui.State(0.0)
 	sc := &ScrollController{}
-	list := EachKeyed(items, func(k int) int { return k }, func(k int, _ EachItem[int]) ggui.Widget {
+	list := VirtualList(items, func(k int) int { return k }, func(_ ggui.Build, k int, _ ggui.Source[int]) ggui.Widget {
 		return EmptyBox().Size(50, float64(40+k%7*30))
 	}).Gap(6).Stretch().EstimatedExtent(12)
 	s := Scroll(Box(Column(list).Stretch()).Pad(18, 0)).FollowEnd().Controller(sc).BindOffset(offset)

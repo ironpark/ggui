@@ -20,7 +20,7 @@ type disclosure struct {
 
 func newDisclosure(title string, body ggui.Widget) *disclosure {
 	d := &disclosure{body: body}
-	d.header = widget.Tap(widget.Row(widget.Text(title), widget.Spacer(), ui.Caption("tap to toggle")).Space(1), d.toggle)
+	d.header = widget.Tap(widget.Row(widget.Text(title), widget.Spacer(), ui.Caption("tap to toggle")).Space(1), func(ggui.UI) { d.toggle() })
 	return d
 }
 

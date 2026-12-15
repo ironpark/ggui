@@ -13,7 +13,7 @@ func TestDrawerDismissesOnScrimAndReturnsFocus(t *testing.T) {
 	open := ggui.State(false)
 	closed := 0
 	d := ui.Drawer(ui.DrawerBottom, widget.Text("Content")).Name("Details").Extent(200).OnDismiss(func() { closed++ })
-	p := ggui.NewProbe(presentOverlay(open, d, ui.Button("Show", func() { open.Set(true) })), ggui.Sz(400, 300))
+	p := ggui.NewProbe(presentOverlay(open, d, ui.Button("Show", func(ggui.UI) { open.Set(true) })), ggui.Sz(400, 300))
 	defer p.Close()
 	p.Key("tab", "enter")
 	p.Frame()
@@ -56,7 +56,7 @@ func TestDrawerContentActionReceivesClicks(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(true)
 	clicks := 0
-	d := ui.Drawer(ui.DrawerBottom, ui.Button("Save", func() { clicks++ })).Extent(200)
+	d := ui.Drawer(ui.DrawerBottom, ui.Button("Save", func(ggui.UI) { clicks++ })).Extent(200)
 	p := openSheet(t, open, d)
 	p.Tap("Save")
 	if clicks != 1 {

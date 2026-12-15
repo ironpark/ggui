@@ -74,7 +74,7 @@ func TestRememberScopesByComponentAndType(t *testing.T) {
 	gone := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		cell := func(i int) ggui.Widget {
-			return ggui.Component(func() ggui.Widget {
+			return ggui.Component(func(ggui.Build) ggui.Widget {
 				ints[i] = ggui.Remember("k", func() *ggui.StateValue[int] {
 					ggui.OnCleanup(func() { gone++ })
 					return ggui.State(i)
@@ -1031,21 +1031,21 @@ func TestEachPositionKeyIndexAndEmptyLifetime(t *testing.T) {
 		Label string
 	}
 	source := ggui.State([]item{{1, "a"}, {2, "b"}})
-	var rows []widget.EachItem[item]
+	var rows []ggui.Source[item]
 	created, cleaned, empty := 0, 0, 0
-	keyed := widget.EachKeyed(source, func(v item) int { return v.ID }, func(_ int, row widget.EachItem[item]) ggui.Widget {
+	keyed := widget.EachKeyed(source, func(v item) int { return v.ID }, func(b ggui.Build, _ int, row ggui.Source[item]) ggui.Widget {
 		rows = append(rows, row)
 		created++
-		ggui.OnCleanup(func() { cleaned++ })
-		return widget.Textf("%v", row.Value)
+		b.OnCleanup(func() { cleaned++ })
+		return widget.Textf("%v", row)
 	}).Else(func() ggui.Widget { empty++; return widget.Text("empty") })
 	p := ggui.NewProbe(keyed, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Frame()
 	source.Set([]item{{2, "B"}, {1, "A"}})
 	p.Frame()
-	if created != 2 || rows[0].Index.Get() != 1 || rows[0].Value.Get().Label != "A" {
-		t.Fatal("key/index reuse incorrect")
+	if created != 2 || rows[0].Get().Label != "A" {
+		t.Fatal("key/value reuse incorrect")
 	}
 	source.Set(nil)
 	p.Frame()
@@ -1132,8 +1132,8 @@ func TestEachEmptyBranchLaidOutAfterExitTransition(t *testing.T) {
 	items := ggui.State([]int{1})
 	cleaned := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.EachKeyed(items, func(n int) int { return n }, func(int, widget.EachItem[int]) ggui.Widget {
-			ggui.OnCleanup(func() { cleaned++ })
+		return widget.EachKeyed(items, func(n int) int { return n }, func(b ggui.Build, _ int, _ ggui.Source[int]) ggui.Widget {
+			b.OnCleanup(func() { cleaned++ })
 			return widget.EmptyBox().Size(10, 10)
 		}).Transition(func(w ggui.Widget) *widget.TransitionWidget {
 			return widget.Transition(w).Fade().Duration(time.Millisecond)

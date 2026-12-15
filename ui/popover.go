@@ -34,7 +34,7 @@ const popoverWidth = 288
 // Content can close the panel through PopupOf(env), or through Hide.
 func Popover(label string, content ggui.Widget) *PopoverWidget {
 	p := &PopoverWidget{width: popoverWidth}
-	p.button = Button(label, p.Toggle).Outline()
+	p.button = Button(label, func(ggui.UI) { p.Toggle() }).Outline()
 	p.init(content)
 	return p
 }
@@ -47,15 +47,15 @@ func PopoverWith(trigger, content ggui.Widget) *PopoverWidget {
 	p := &PopoverWidget{width: popoverWidth}
 	if b, ok := trigger.(*ButtonWidget); ok && b != nil {
 		prev := b.onTap
-		b.onTap = func() {
+		b.onTap = func(u ggui.UI) {
 			if prev != nil {
-				prev()
+				prev(u)
 			}
 			p.Toggle()
 		}
 		p.button = b
 	} else {
-		p.button = ButtonWith(trigger, p.Toggle).Outline()
+		p.button = ButtonWith(trigger, func(ggui.UI) { p.Toggle() }).Outline()
 	}
 	p.init(content)
 	return p
@@ -189,7 +189,7 @@ func (p *PopoverWidget) BindDisabled(v ggui.Readable[bool]) *PopoverWidget {
 }
 
 // Act supports accessible expand and collapse actions on the trigger.
-func (p *PopoverWidget) Act(a ggui.Action) bool {
+func (p *PopoverWidget) Act(a ggui.SemanticsAction) bool {
 	if p.button.inter.IsInert() {
 		return false
 	}

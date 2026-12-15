@@ -196,7 +196,7 @@ func (c *ComboboxMultipleWidget[T]) OnValuesChange(fn func([]T)) *ComboboxMultip
 func (c *ComboboxMultipleWidget[T]) Popup() *widget.PopupWidget { return c.popup }
 
 // Act supports accessible expansion and collapse.
-func (c *ComboboxMultipleWidget[T]) Act(a ggui.Action) bool {
+func (c *ComboboxMultipleWidget[T]) Act(a ggui.SemanticsAction) bool {
 	if c.inert() {
 		return false
 	}
@@ -306,7 +306,7 @@ func (c *ComboboxMultipleWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) gg
 		c.options = slices.Clone(options)
 		entries := make([]CommandEntry, len(options))
 		for j, v := range c.options {
-			entries[j] = CommandItem(c.label(v), func() {
+			entries[j] = CommandItem(c.label(v), func(ggui.UI) {
 				c.selectValue(v, !slices.Contains(ggui.Untrack(c.values.Get), v))
 			})
 		}
@@ -322,7 +322,7 @@ func (c *ComboboxMultipleWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) gg
 		c.chips = c.chips[:0]
 		for j, v := range values {
 			label := c.label(v)
-			remove := ButtonWith(widget.EmptyBox(), func() { c.selectValue(v, false) }).Ghost().Size(ButtonIconExtraSmall)
+			remove := ButtonWith(widget.EmptyBox(), func(ggui.UI) { c.selectValue(v, false) }).Ghost().Size(ButtonIconExtraSmall)
 			if c.key != nil {
 				remove.Key(childKey{owner: c.key, part: j})
 			}

@@ -15,7 +15,7 @@ func (k *counted) widget() ggui.Widget {
 	return Tap(ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size {
 		k.laid++
 		return c.Constrain(ggui.Sz(80, 40))
-	}, func(*ggui.Canvas, ggui.Rect) { k.painted++ }), func() { k.taps++ })
+	}, func(*ggui.Canvas, ggui.Rect) { k.painted++ }), func(ggui.UI) { k.taps++ })
 }
 
 // atTopLeft aligns w to the top-left corner of the room it is given.

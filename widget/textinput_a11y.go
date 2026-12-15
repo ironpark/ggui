@@ -136,7 +136,7 @@ func (t *TextInputWidget) measureRuns() []ggui.TextRun {
 // Act implements Actor: the platform's text API replaces the contents
 // outright, which is what a dictation or a braille display does, and moves
 // the caret, which is what a screen reader does as it reads along.
-func (t *TextInputWidget) Act(a ggui.Action) bool {
+func (t *TextInputWidget) Act(a ggui.SemanticsAction) bool {
 	if t.IsDisabled() {
 		return false
 	}

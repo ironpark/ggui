@@ -271,7 +271,7 @@ func TestComboboxSelectionAndEscape(t *testing.T) {
 	value := ggui.State("Apple")
 	changes := 0
 	c := ui.Combobox(value).Options([]string{"Apple", "Banana", "Cherry"}).Name("Fruit").OnChange(func(string) { changes++ })
-	p := ggui.NewProbe(widget.Column(c, ui.Button("Outside", func() {})), ggui.Sz(360, 320))
+	p := ggui.NewProbe(widget.Column(c, ui.Button("Outside", func(ggui.UI) {})), ggui.Sz(360, 320))
 	defer p.Close()
 	p.Tap("Fruit")
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)

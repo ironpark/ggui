@@ -52,7 +52,7 @@ func TestSelectTriggerContentPreservesSemanticsAndInput(t *testing.T) {
 	for _, native := range []bool{false, true} {
 		value := ggui.State("alpha")
 		changes, childActions := 0, 0
-		face := ui.Button("Decorative button", func() { childActions++ })
+		face := ui.Button("Decorative button", func(ggui.UI) { childActions++ })
 		control := ui.Select(value).Native(native).Options([]string{"alpha", "beta", "gamma"}).Format(strings.ToUpper).
 			TriggerContent(face).Name("Choice").AlignItemWithTrigger(false).OnChange(func(string) { changes++ })
 		p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(control, ui.Button("After", nil))), ggui.Sz(350, 300))

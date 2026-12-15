@@ -57,7 +57,7 @@ func TestBuildersReportASnapshotRead(t *testing.T) {
 		return column(
 			Reactive(func() Widget { count.Get(); return sized(0, 0) }),
 			View(count, func(int) Widget { return labelled("x") }),
-			Component(func() Widget {
+			Component(func(Build) Widget {
 				for range 2 {
 					count.Get() // reported once
 				}
@@ -135,7 +135,7 @@ type silentActorStepper struct{}
 func (*silentActorStepper) Describe() SemanticsNode {
 	return SemanticsNode{Role: RoleSlider, Name: "SilentActor", Actions: ActionDecrement | ActionFocus}
 }
-func (*silentActorStepper) Act(Action) bool { return false }
+func (*silentActorStepper) Act(SemanticsAction) bool { return false }
 
 func TestDebugReportsUnhandledAdvertisedA11yActions(t *testing.T) {
 	var out bytes.Buffer
@@ -164,7 +164,7 @@ func TestDebugReportsUnhandledAdvertisedA11yActions(t *testing.T) {
 	if !ok {
 		t.Fatal("SilentActor node not found")
 	}
-	p.PerformAction(node.ID, Action{Kind: ActionDecrement})
+	p.PerformAction(node.ID, SemanticsAction{Kind: ActionDecrement})
 	if !strings.Contains(out.String(), "did not handle it in Actor.Act") || !strings.Contains(out.String(), "decrement") {
 		t.Fatalf("expected unhandled Actor.Act diagnostic for decrement, got:\n%s", out.String())
 	}

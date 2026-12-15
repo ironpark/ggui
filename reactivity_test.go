@@ -633,7 +633,7 @@ func TestValidateFormatArgsAndSprintf(t *testing.T) {
 	var zeroLifted Lifted[string, int]
 	var nilLifted *Lifted[string, int]
 	var nilWidget *ComponentWidget
-	realWidget := Component(func() Widget { return nil })
+	realWidget := Component(func(Build) Widget { return nil })
 	realStore := NewStore(42)
 
 	badArgs := []struct {

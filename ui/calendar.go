@@ -114,8 +114,8 @@ func newCalendar() *CalendarWidget {
 	c.inter.Role = ggui.RoleGroup
 	c.inter.AutoKey()
 	c.previousIcon, c.nextIcon = Icon(icons.ChevronLeft), Icon(icons.ChevronRight)
-	c.previous = ButtonWith(c.previousIcon, func() { c.moveMonth(-1) }).Ghost().Size(ButtonIconSmall)
-	c.next = ButtonWith(c.nextIcon, func() { c.moveMonth(1) }).Ghost().Size(ButtonIconSmall)
+	c.previous = ButtonWith(c.previousIcon, func(ggui.UI) { c.moveMonth(-1) }).Ghost().Size(ButtonIconSmall)
+	c.next = ButtonWith(c.nextIcon, func(ggui.UI) { c.moveMonth(1) }).Ghost().Size(ButtonIconSmall)
 	c.setPanes(1)
 	return c
 }
@@ -829,7 +829,7 @@ func (d *calendarDay) Layout(cs ggui.Constraints, _ ggui.Env) ggui.Size { return
 func (d *calendarDay) Describe() ggui.SemanticsNode {
 	return ggui.SemanticsNode{Role: ggui.RoleOption, Name: d.SemanticName(), Selected: d.mark != calendarUnmarked, Disabled: d.IsInert(), Actions: ggui.ActionPress | ggui.ActionSelect}
 }
-func (d *calendarDay) Act(a ggui.Action) bool {
+func (d *calendarDay) Act(a ggui.SemanticsAction) bool {
 	if !d.owner.enabled(d.date) || (a.Kind != ggui.ActionPress && a.Kind != ggui.ActionSelect) {
 		return false
 	}

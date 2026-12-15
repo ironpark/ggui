@@ -312,7 +312,7 @@ func (c *CardWidget) Describe() ggui.SemanticsNode {
 }
 
 // Act implements ggui.Actor: a press runs OnTap's fn.
-func (c *CardWidget) Act(a ggui.Action) bool {
+func (c *CardWidget) Act(a ggui.SemanticsAction) bool {
 	if a.Kind != ggui.ActionPress || c.onTap == nil {
 		return false
 	}
@@ -790,7 +790,7 @@ func (b *BadgeWidget) Describe() ggui.SemanticsNode {
 }
 
 // Act implements ggui.Actor: a press runs the action.
-func (b *BadgeWidget) Act(a ggui.Action) bool {
+func (b *BadgeWidget) Act(a ggui.SemanticsAction) bool {
 	if a.Kind != ggui.ActionPress || b.action == nil {
 		return false
 	}

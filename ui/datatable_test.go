@@ -126,7 +126,7 @@ func TestDataTableControls(t *testing.T) {
 		t.Fatal("sort button")
 	}
 	p.Tap("Filter rows")
-	act(t, p, ggui.RoleTextField, "Filter rows", ggui.Action{Kind: ggui.ActionSetValue, Text: "Linus"})
+	act(t, p, ggui.RoleTextField, "Filter rows", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "Linus"})
 	if len(m.Rows().Get()) != 1 || m.Rows().Get()[0].ID != 3 {
 		t.Fatalf("search editor: query %q rows %+v", m.Query(), m.Rows().Get())
 	}

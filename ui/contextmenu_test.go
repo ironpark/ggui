@@ -12,11 +12,11 @@ import (
 func TestContextMenuPointerKeyboardAndAccessibility(t *testing.T) {
 	t.Parallel()
 	clicks, picked := 0, ""
-	menu := ui.ContextMenu(ui.Button("Content", func() { clicks++ }),
-		ui.MenuItem("Unavailable", func() { t.Fatal("disabled action") }).Disabled(true),
-		ui.MenuItem("Copy", func() { picked = "copy" }), ui.MenuSeparator(),
-		ui.MenuItem("Delete", func() { picked = "delete" })).Name("File actions")
-	p := ggui.NewProbe(widget.Column(menu, ui.Button("Outside", func() { clicks++ })), ggui.Sz(320, 300))
+	menu := ui.ContextMenu(ui.Button("Content", func(ggui.UI) { clicks++ }),
+		ui.MenuItem("Unavailable", func(ggui.UI) { t.Fatal("disabled action") }).Disabled(true),
+		ui.MenuItem("Copy", func(ggui.UI) { picked = "copy" }), ui.MenuSeparator(),
+		ui.MenuItem("Delete", func(ggui.UI) { picked = "delete" })).Name("File actions")
+	p := ggui.NewProbe(widget.Column(menu, ui.Button("Outside", func(ggui.UI) { clicks++ })), ggui.Sz(320, 300))
 	defer p.Close()
 	p.Tap("Content")
 	if clicks != 1 || menu.Popup().IsOpen() {
@@ -37,7 +37,7 @@ func TestContextMenuPointerKeyboardAndAccessibility(t *testing.T) {
 	if picked != "copy" || menu.Popup().IsOpen() {
 		t.Fatal("initial enabled action", picked)
 	}
-	act(t, p, ggui.RoleMenu, "File actions", ggui.Action{Kind: ggui.ActionExpand})
+	act(t, p, ggui.RoleMenu, "File actions", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	p.Type(ggui.Mods{}, ggui.KeyEnd, ggui.KeyEnter)
 	if picked != "delete" {
 		t.Fatal("End navigation", picked)
@@ -50,18 +50,18 @@ func TestContextMenuPointerKeyboardAndAccessibility(t *testing.T) {
 	if picked != "delete" {
 		t.Fatal("wrap navigation")
 	}
-	act(t, p, ggui.RoleMenu, "File actions", ggui.Action{Kind: ggui.ActionExpand})
+	act(t, p, ggui.RoleMenu, "File actions", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
 	if menu.Popup().IsOpen() {
 		t.Fatal("Escape")
 	}
-	act(t, p, ggui.RoleMenu, "File actions", ggui.Action{Kind: ggui.ActionExpand})
+	act(t, p, ggui.RoleMenu, "File actions", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	p.Click(ggui.Pt(310, 290))
 	if menu.Popup().IsOpen() || clicks != 1 {
 		t.Fatal("outside click")
 	}
-	act(t, p, ggui.RoleMenu, "File actions", ggui.Action{Kind: ggui.ActionExpand})
-	act(t, p, ggui.RoleMenuItem, "Copy", ggui.Action{Kind: ggui.ActionPress})
+	act(t, p, ggui.RoleMenu, "File actions", ggui.SemanticsAction{Kind: ggui.ActionExpand})
+	act(t, p, ggui.RoleMenuItem, "Copy", ggui.SemanticsAction{Kind: ggui.ActionPress})
 	if picked != "copy" || menu.Popup().IsOpen() {
 		t.Fatal("accessible item activation")
 	}
@@ -79,10 +79,10 @@ func TestContextMenuPointerKeyboardAndAccessibility(t *testing.T) {
 
 func TestContextMenuNoEnabledActions(t *testing.T) {
 	t.Parallel()
-	for _, entries := range [][]ui.MenuEntry{nil, {ui.MenuItem("Disabled", func() { t.Fatal("disabled action ran") }).Disabled(true)}} {
+	for _, entries := range [][]ui.MenuEntry{nil, {ui.MenuItem("Disabled", func(ggui.UI) { t.Fatal("disabled action ran") }).Disabled(true)}} {
 		menu := ui.ContextMenu(widget.Text("Target"), entries...).Name("Actions")
 		p := ggui.NewProbe(menu, ggui.Sz(300, 200))
-		act(t, p, ggui.RoleMenu, "Actions", ggui.Action{Kind: ggui.ActionExpand})
+		act(t, p, ggui.RoleMenu, "Actions", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 		p.Type(ggui.Mods{}, ggui.KeyArrowUp, ggui.KeyArrowDown, ggui.KeyHome, ggui.KeyEnd, ggui.KeyEnter)
 		p.Type(ggui.Mods{}, ggui.KeyEscape)
 		if menu.Popup().IsOpen() {
@@ -128,8 +128,8 @@ func TestContextMenuFuncMakesEntriesAsItOpens(t *testing.T) {
 		menu = ui.ContextMenuFunc(widget.EmptyBox().Size(300, 200), func() []ui.MenuEntry {
 			made++
 			return []ui.MenuEntry{
-				ui.MenuItem("Copy", func() { picked = "copy" }), ui.MenuSeparator(),
-				ui.MenuItem("Delete", func() { picked = "delete" }),
+				ui.MenuItem("Copy", func(ggui.UI) { picked = "copy" }), ui.MenuSeparator(),
+				ui.MenuItem("Delete", func(ggui.UI) { picked = "delete" }),
 			}
 		}).Name("Actions")
 		menu.Key("context")
@@ -151,14 +151,14 @@ func TestContextMenuFuncMakesEntriesAsItOpens(t *testing.T) {
 	if picked != "delete" || menu.Popup().IsOpen() {
 		t.Fatal("keyboard in a made menu", picked)
 	}
-	act(t, p, ggui.RoleMenu, "Actions", ggui.Action{Kind: ggui.ActionExpand})
+	act(t, p, ggui.RoleMenu, "Actions", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	// Rebuilt while open, the menu makes its entries again and shows them.
 	version.Set(4)
 	p.Frame()
 	if !menu.Popup().IsOpen() {
 		t.Fatal("rebuilt menu closed")
 	}
-	act(t, p, ggui.RoleMenuItem, "Copy", ggui.Action{Kind: ggui.ActionPress})
+	act(t, p, ggui.RoleMenuItem, "Copy", ggui.SemanticsAction{Kind: ggui.ActionPress})
 	if picked != "copy" {
 		t.Fatal("item of a menu rebuilt open", picked)
 	}
@@ -182,7 +182,7 @@ func TestNativeContextMenuFallback(t *testing.T) {
 	if builds != 0 {
 		t.Fatal("entries built before invocation")
 	}
-	act(t, p, ggui.RoleMenu, "Native actions", ggui.Action{Kind: ggui.ActionExpand})
+	act(t, p, ggui.RoleMenu, "Native actions", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	if !menu.Popup().IsOpen() || builds != 1 {
 		t.Fatalf("fallback open=%v builds=%d", menu.Popup().IsOpen(), builds)
 	}
@@ -199,7 +199,7 @@ func TestNativeContextMenuFallback(t *testing.T) {
 		t.Fatalf("stale menu action: runs=%d", runs)
 	}
 	menu.Disabled(true)
-	actResult := menu.Act(ggui.Action{Kind: ggui.ActionExpand})
+	actResult := menu.Act(ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	if actResult || builds != 2 {
 		t.Fatal("disabled native menu invoked")
 	}
@@ -210,8 +210,8 @@ func TestNativeContextMenuFallback(t *testing.T) {
 func TestContextMenuNested(t *testing.T) {
 	t.Parallel()
 	picked := ""
-	row := ui.ContextMenu(widget.Box(widget.Text("Row")).Size(200, 40), ui.MenuItem("Open row", func() { picked = "row" })).Name("Row actions")
-	list := ui.ContextMenu(widget.Column(row, widget.EmptyBox().Size(200, 200)), ui.MenuItem("New file", func() { picked = "list" })).Name("List actions")
+	row := ui.ContextMenu(widget.Box(widget.Text("Row")).Size(200, 40), ui.MenuItem("Open row", func(ggui.UI) { picked = "row" })).Name("Row actions")
+	list := ui.ContextMenu(widget.Column(row, widget.EmptyBox().Size(200, 200)), ui.MenuItem("New file", func(ggui.UI) { picked = "list" })).Name("List actions")
 	p := ggui.NewProbe(list, ggui.Sz(320, 300))
 	defer p.Close()
 	target, _ := p.Find("Row")

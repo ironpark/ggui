@@ -15,11 +15,11 @@ func TestMenuSubOpensBesideItsRowFromTheKeyboard(t *testing.T) {
 	t.Parallel()
 	ran := ""
 	menu := ui.Menu("File",
-		ui.MenuItem("New", func() { ran = "new" }),
+		ui.MenuItem("New", func(ggui.UI) { ran = "new" }),
 		ui.Submenu("Share",
-			ui.MenuItem("Email", func() { ran = "email" }),
-			ui.MenuItem("Message", func() { ran = "message" })),
-		ui.MenuItem("Close", func() { ran = "close" }))
+			ui.MenuItem("Email", func(ggui.UI) { ran = "email" }),
+			ui.MenuItem("Message", func(ggui.UI) { ran = "message" })),
+		ui.MenuItem("Close", func(ggui.UI) { ran = "close" }))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Row(menu)), ggui.Sz(600, 400))
 	defer p.Close()
 	p.Tap("File")
@@ -70,8 +70,8 @@ func TestMenuSubOpensWhereThePointerRestsAndOnAClick(t *testing.T) {
 	t.Parallel()
 	ran := ""
 	menu := ui.ContextMenu(ui.Button("Target", nil),
-		ui.MenuItem("Open", func() { ran = "open" }),
-		ui.Submenu("More", ui.MenuItem("Rename", func() { ran = "rename" })),
+		ui.MenuItem("Open", func(ggui.UI) { ran = "open" }),
+		ui.Submenu("More", ui.MenuItem("Rename", func(ggui.UI) { ran = "rename" })),
 	)
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(menu)), ggui.Sz(600, 400))
 	defer p.Close()
@@ -185,10 +185,10 @@ func TestMenusStartOnARowOnlyFromTheKeyboard(t *testing.T) {
 	t.Parallel()
 	ran := ""
 	entries := func() []ui.MenuEntry {
-		return []ui.MenuEntry{ui.MenuItem("Open", func() { ran = "open" }), ui.MenuItem("Save", func() { ran = "save" })}
+		return []ui.MenuEntry{ui.MenuItem("Open", func(ggui.UI) { ran = "open" }), ui.MenuItem("Save", func(ggui.UI) { ran = "save" })}
 	}
 	menu := ui.Menu("File", entries()...)
-	bar := ui.Menubar(ui.Menu("Edit", entries()...), ui.Menu("View", ui.MenuItem("Zoom", func() { ran = "zoom" })))
+	bar := ui.Menubar(ui.Menu("Edit", entries()...), ui.Menu("View", ui.MenuItem("Zoom", func(ggui.UI) { ran = "zoom" })))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(menu, bar)), ggui.Sz(400, 300))
 	defer p.Close()
 
@@ -237,7 +237,7 @@ func TestMenusStartOnARowOnlyFromTheKeyboard(t *testing.T) {
 func TestMenuTypeaheadMovesToTheRowTyped(t *testing.T) {
 	t.Parallel()
 	ran := ""
-	item := func(label string) ui.MenuItemEntry { return ui.MenuItem(label, func() { ran = label }) }
+	item := func(label string) ui.MenuItemEntry { return ui.MenuItem(label, func(ggui.UI) { ran = label }) }
 	entries := func() []ui.MenuEntry {
 		return []ui.MenuEntry{item("Open"), item("Save"), item("Share").Disabled(true), item("Save as"), item("Print")}
 	}
@@ -303,9 +303,9 @@ func TestMenuRowLosesThePointersHighlightWhenThePointerLeaves(t *testing.T) {
 	t.Parallel()
 	ran := ""
 	menu := ui.Menu("File",
-		ui.MenuItem("Open", func() { ran = "open" }),
-		ui.Submenu("Recent", ui.MenuItem("notes.txt", func() { ran = "notes" })),
-		ui.MenuItem("Save", func() { ran = "save" }))
+		ui.MenuItem("Open", func(ggui.UI) { ran = "open" }),
+		ui.Submenu("Recent", ui.MenuItem("notes.txt", func(ggui.UI) { ran = "notes" })),
+		ui.MenuItem("Save", func(ggui.UI) { ran = "save" }))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(menu)), ggui.Sz(500, 400))
 	defer p.Close()
 	p.Tap("File")

@@ -138,7 +138,7 @@ func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget
 					return chat.AttachmentGroup(cards...).Name("Attached files")
 				}),
 				ui.CaptionOf(attachmentAction),
-				ui.Button("Restore attachments", func() {
+				ui.Button("Restore attachments", func(ggui.UI) {
 					showUpload.Set(true)
 					showSource.Set(true)
 					files.Set([]string{"brief.pdf", "customers.csv", "renderer.go"})
@@ -165,7 +165,7 @@ func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget
 					chat.Bubble(widget.Text("Choose this suggestion")).Outline().Action("Choose suggestion", func() { bubbleAction.Set("Suggestion selected.") }),
 					chat.Bubble(widget.Text("Upload failed. Please retry.")).Destructive(),
 					chat.Bubble(widget.Text("Ghost content uses the full width.")).Ghost(),
-					chat.Bubble(ui.Collapsible(expanded, "Show more", widget.Text("Long content keeps its state."))).Secondary().Reactions(ui.ButtonWith(widget.Textf("Like · %d", reaction), func() { ggui.Add(reaction, 1) }).Name("Like bubble").Ghost().Pad(2, 6)),
+					chat.Bubble(ui.Collapsible(expanded, "Show more", widget.Text("Long content keeps its state."))).Secondary().Reactions(ui.ButtonWith(widget.Textf("Like · %d", reaction), func(ggui.UI) { ggui.Add(reaction, 1) }).Name("Like bubble").Ghost().Pad(2, 6)),
 					widget.Padding(ui.CaptionOf(bubbleAction), 16, 0, 0, 0),
 				).Gap(16).Stretch()),
 			).Gap(16).Stretch()),
@@ -186,7 +186,7 @@ func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget
 						OnLink(func(url string) { mdNote.Set("Link tapped: " + url) })).Ghost()),
 				).Gap(24).Stretch(), 448),
 				widget.Wrap(
-					ui.Button("Stream a piece", func() {
+					ui.Button("Stream a piece", func(ggui.UI) {
 						if mdAt == len(mdPieces) {
 							mdAt = 0
 							mdShown.Set("")
@@ -195,7 +195,7 @@ func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget
 						mdAt++
 						mdStreaming.Set(mdAt < len(mdPieces))
 					}),
-					ui.Button("Show it all", func() {
+					ui.Button("Show it all", func(ggui.UI) {
 						mdAt = len(mdPieces)
 						mdShown.Set(markdownReply)
 						mdStreaming.Set(false)
@@ -212,14 +212,14 @@ func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget
 			preview("Message Scroller", widget.Column(
 				chatSurface(t, widget.Box(scroller).Border(1, t.Border).Radius(t.Radius)),
 				widget.Wrap(
-					ui.Button("Send turn", func() {
+					ui.Button("Send turn", func(ggui.UI) {
 						sequence++
 						id := fmt.Sprintf("turn-%d", sequence)
 						ggui.Append(rows,
 							chat.MessageEntry{ID: id, Content: chat.Message(chat.Bubble(widget.Text(fmt.Sprintf("Review request %d", sequence))).End()).End(), Anchor: true},
 							chat.MessageEntry{ID: id + "-reply", Content: chat.Message(chat.Bubble(widget.Text("Starting the review…")).Secondary())})
 					}),
-					ui.Button("Stream reply", func() {
+					ui.Button("Stream reply", func(ggui.UI) {
 						if len(ggui.Peek(rows)) == 0 {
 							return
 						}
@@ -232,18 +232,18 @@ func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget
 							return next
 						})
 					}).Outline(),
-					ui.Button("Load earlier", func() {
+					ui.Button("Load earlier", func(ggui.UI) {
 						history++
 						rows.Update(func(prev []chat.MessageEntry) []chat.MessageEntry {
 							note := chat.MessageEntry{ID: fmt.Sprintf("history-%d", history), Content: chat.Marker(widget.Text(fmt.Sprintf("Earlier note %d: the reader stays in place.", history))).Border()}
 							return append([]chat.MessageEntry{note}, prev...)
 						})
 					}).Outline(),
-					ui.Button("Save position", func() {
+					ui.Button("Save position", func(ggui.UI) {
 						saved = scroller.Save()
 						scrollNote.Set("Saved the current reading position.")
 					}).Outline(),
-					ui.Button("Restore position", func() {
+					ui.Button("Restore position", func(ggui.UI) {
 						scroller.Restore(saved)
 						scrollNote.Set("Restored the saved reading position.")
 					}).Outline(),
@@ -252,7 +252,7 @@ func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget
 			preview("Questionnaire", widget.Column(
 				chatSurface(t, questionnaire, 448),
 				ui.CaptionOf(submission),
-				ui.Button("Reset questionnaire", func() {
+				ui.Button("Reset questionnaire", func(ggui.UI) {
 					questionnaire.Reset()
 					submission.Set("Your answers stay local to this preview.")
 				}).Outline(),

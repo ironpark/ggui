@@ -106,9 +106,9 @@ func TestDisposingViewCleansUpOnce(t *testing.T) {
 func TestDepartedFocusClearsAndLayoutFocusSurvives(t *testing.T) {
 	t.Parallel()
 	r := New(Layout("", func(c *Context, page ggui.Widget) ggui.Widget {
-		return widget.Column(ui.Button("chrome", func() {}), page)
-	}, Page("/", func(*Context) ggui.Widget { return ui.Button("home", func() {}) }),
-		Page("/other", func(*Context) ggui.Widget { return ui.Button("other", func() {}) })))
+		return widget.Column(ui.Button("chrome", func(ggui.UI) {}), page)
+	}, Page("/", func(*Context) ggui.Widget { return ui.Button("home", func(ggui.UI) {}) }),
+		Page("/other", func(*Context) ggui.Widget { return ui.Button("other", func(ggui.UI) {}) })))
 	p := ggui.NewProbe(r.View(), ggui.Sz(200, 200))
 	defer p.Close()
 	p.Frame()

@@ -11,7 +11,7 @@ func TestPopupPaintsContentAboveAndClosesOnOutsidePress(t *testing.T) {
 	var contentRect ggui.Rect
 	taps := 0
 	content := Box(probe(80, 40, &contentRect)).Fill(nil)
-	anchor := Tap(EmptyBox().Size(60, 20), func() { taps++ })
+	anchor := Tap(EmptyBox().Size(60, 20), func(ggui.UI) { taps++ })
 	p := Popup(anchor, content)
 	tree := Column(EmptyBox().Size(10, 100), p)
 	pr := ggui.NewProbe(tree, ggui.Sz(300, 300))
@@ -191,7 +191,7 @@ func TestPopupFadesOutInertThenStopsPainting(t *testing.T) {
 		func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(80, 40)) },
 		func(*ggui.Canvas, ggui.Rect) { paints++ },
 	)
-	p := Popup(EmptyBox().Size(60, 20), Tap(content, func() { taps++ }))
+	p := Popup(EmptyBox().Size(60, 20), Tap(content, func(ggui.UI) { taps++ }))
 	pr := ggui.NewProbe(p, ggui.Sz(300, 300))
 	defer pr.Close()
 	pr.Advance(0)

@@ -30,23 +30,23 @@ func TestTraceNestedDisclosuresAndAccessibleActions(t *testing.T) {
 	if run.Expanded != ggui.ExpandClosed {
 		t.Fatal(run)
 	}
-	p.PerformAction(run.ID, ggui.Action{Kind: ggui.ActionExpand})
+	p.PerformAction(run.ID, ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	p.Advance(300 * time.Millisecond)
 	node(t, p.Semantics(), ggui.RoleText, "Run details")
 	child := node(t, p.Semantics(), ggui.RoleDisclosure, "Fetch")
-	p.PerformAction(child.ID, ggui.Action{Kind: ggui.ActionExpand})
+	p.PerformAction(child.ID, ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	p.Advance(300 * time.Millisecond)
 	node(t, p.Semantics(), ggui.RoleText, "Fetched two files")
 	if _, ok := p.Semantics().Find(ggui.RoleDisclosure, "Save"); ok {
 		t.Fatal("leaf without details is an empty disclosure")
 	}
-	p.PerformAction(run.ID, ggui.Action{Kind: ggui.ActionCollapse})
+	p.PerformAction(run.ID, ggui.SemanticsAction{Kind: ggui.ActionCollapse})
 	// Closing content becomes inert immediately, including during its animation.
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Fetched two files"); ok {
 		t.Fatal("closing details still exposed")
 	}
 	p.Advance(300 * time.Millisecond)
-	p.PerformAction(node(t, p.Semantics(), ggui.RoleDisclosure, "Run").ID, ggui.Action{Kind: ggui.ActionExpand})
+	p.PerformAction(node(t, p.Semantics(), ggui.RoleDisclosure, "Run").ID, ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	p.Advance(300 * time.Millisecond)
 	if node(t, p.Semantics(), ggui.RoleDisclosure, "Fetch").Expanded != ggui.ExpandOpen {
 		t.Fatal("nested expansion was lost")
@@ -60,7 +60,7 @@ func TestTraceKeyboardDetailsAndImmutableExpansionBinding(t *testing.T) {
 	var toggles []string
 	clicked := 0
 	trace := chat.Trace(
-		chat.TraceStep{ID: "a", Title: "First", Details: ui.Button("Inspect", func() { clicked++ })},
+		chat.TraceStep{ID: "a", Title: "First", Details: ui.Button("Inspect", func(ggui.UI) { clicked++ })},
 		chat.TraceStep{ID: "b", Title: "Second", Details: widget.Text("Second details")},
 	).BindExpanded(expanded).OnToggle(func(id string, open bool) { toggles = append(toggles, id) })
 	p := ggui.NewProbe(widget.Column(trace), ggui.Sz(350, 300))

@@ -17,7 +17,7 @@ func TestFlowProvideComponentSeesProvidedEnvDuringSetup(t *testing.T) {
 		var childRect ggui.Rect
 		col := Column(
 			EmptyBox().Size(50, 20),
-			ggui.Provide(envKey, 42, ggui.Component(func() ggui.Widget {
+			ggui.Provide(envKey, 42, ggui.Component(func(ggui.Build) ggui.Widget {
 				got, _ = ggui.CurrentEnv().Get(envKey)
 				return Expanded(probe(10, 10, &childRect))
 			})),
@@ -39,7 +39,7 @@ func TestFlowProvideComponentSeesProvidedEnvDuringSetup(t *testing.T) {
 		var childRect ggui.Rect
 		row := Row(
 			EmptyBox().Size(40, 20),
-			ggui.Provide(envKey, 42, ggui.Component(func() ggui.Widget {
+			ggui.Provide(envKey, 42, ggui.Component(func(ggui.Build) ggui.Widget {
 				got, _ = ggui.CurrentEnv().Get(envKey)
 				return Expanded(probe(10, 10, &childRect))
 			})),
@@ -59,7 +59,7 @@ func TestFlowProvideComponentSeesProvidedEnvDuringSetup(t *testing.T) {
 	t.Run("Styled threads text env to Component setup", func(t *testing.T) {
 		var gotSize float64
 		row := Row(
-			Styled(ggui.Component(func() ggui.Widget {
+			Styled(ggui.Component(func(ggui.Build) ggui.Widget {
 				gotSize = ggui.CurrentEnv().Text().Size
 				return Expanded(EmptyBox())
 			})).Size(24),
@@ -119,7 +119,7 @@ func TestBoxTwoLayerHitBoundsMatchRenderedRect(t *testing.T) {
 	t.Run("Tap wrapping Box.MaxWidth under Column.Stretch", func(t *testing.T) {
 		taps := 0
 		root := Column(
-			Tap(Box(EmptyBox().Height(40)).MaxWidth(100), func() { taps++ }),
+			Tap(Box(EmptyBox().Height(40)).MaxWidth(100), func(ggui.UI) { taps++ }),
 		).Stretch()
 
 		p := ggui.ProbeApp(func() ggui.Widget { return root }, ggui.Sz(400, 200))
@@ -141,7 +141,7 @@ func TestBoxTwoLayerHitBoundsMatchRenderedRect(t *testing.T) {
 	t.Run("Tap wrapping proxy around Box.Width under Column.Stretch", func(t *testing.T) {
 		taps := 0
 		root := Column(
-			Tap(Opacity(Box(EmptyBox().Height(40)).Width(100), 0.8), func() { taps++ }),
+			Tap(Opacity(Box(EmptyBox().Height(40)).Width(100), 0.8), func(ggui.UI) { taps++ }),
 		).Stretch()
 
 		p := ggui.ProbeApp(func() ggui.Widget { return root }, ggui.Sz(400, 200))
@@ -184,7 +184,7 @@ func TestVirtualListOutsideScrollEmitsDiagnostic(t *testing.T) {
 
 	items := ggui.State([]int{1, 2, 3, 4, 5})
 	makeVL := func() *VirtualListWidget[int, int] {
-		return VirtualList(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
+		return VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, _ int, _ ggui.Source[int]) ggui.Widget {
 			return EmptyBox().Size(100, 20)
 		}).ItemExtent(20)
 	}

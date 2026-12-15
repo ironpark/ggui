@@ -1110,10 +1110,8 @@ func build(cond ggui.Source[bool], key ggui.Source[int], envKey ggui.EnvKey[int]
 	_ = widget.Box(widget.Tap(widget.Spacer(), fn))
 	_ = widget.Box(widget.If(cond, func() ggui.Widget { return widget.Expanded(x) }))
 	_ = widget.Box(widget.If(cond, widget.Text("ok")).ElseIf(cond, widget.Flexible(x)).Else(widget.Spacer()))
-	_ = widget.Box(ggui.Component(func() ggui.Widget { return widget.Flex(x, 1) }))
-	_ = widget.Box(ggui.ComponentB(func(b ggui.Build) ggui.Widget { return widget.Shrinkable(x) }))
-	_ = widget.Box(ggui.Remount(key, func(k int) ggui.Widget { return widget.Expanded(x) }))
-	_ = widget.Box(ggui.RemountB(key, func(b ggui.Build, k int) ggui.Widget { return widget.Expanded(x) }))
+	_ = widget.Box(ggui.Component(func(b ggui.Build) ggui.Widget { return widget.Flex(x, 1) }))
+	_ = widget.Box(ggui.Remount(key, func(b ggui.Build, k int) ggui.Widget { return widget.Expanded(x) }))
 	_ = widget.Box(ggui.Stable(widget.Expanded(x)))
 	_ = widget.Box(widget.Hug(widget.Expanded(x)))
 	_ = widget.Box(widget.HugX(widget.Expanded(x)))
@@ -1123,7 +1121,7 @@ func build(cond ggui.Source[bool], key ggui.Source[int], envKey ggui.EnvKey[int]
 	_ = widget.Box(ggui.WithEnv(func(e ggui.Env) ggui.Env { return e }, widget.Expanded(x)))
 }
 `,
-			want: 16,
+			want: 14,
 		},
 		{
 			name: "nested proxies inside Padding",
@@ -1205,10 +1203,8 @@ func build(cond ggui.Source[bool], key ggui.Source[int], envKey ggui.EnvKey[int]
 			Else(func() ggui.Widget { return widget.Spacer() }),
 		widget.Opacity(widget.Expanded(x), 0.5),
 		widget.Tap(widget.Expanded(y), fn),
-		ggui.Component(func() ggui.Widget { return widget.Flex(x, 1) }),
-		ggui.ComponentB(func(b ggui.Build) ggui.Widget { return widget.Shrinkable(y) }),
-		ggui.Remount(key, func(k int) ggui.Widget { return widget.Expanded(x) }),
-		ggui.RemountB(key, func(b ggui.Build, k int) ggui.Widget { return widget.Expanded(y) }),
+		ggui.Component(func(b ggui.Build) ggui.Widget { return widget.Flex(x, 1) }),
+		ggui.Remount(key, func(b ggui.Build, k int) ggui.Widget { return widget.Expanded(x) }),
 		ggui.Stable(widget.Expanded(x)),
 		widget.Hug(widget.Expanded(y)),
 		widget.HugX(widget.Expanded(x)),

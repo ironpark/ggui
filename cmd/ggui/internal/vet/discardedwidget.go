@@ -252,9 +252,9 @@ var uiConstructors = map[string]bool{
 }
 
 var gguiWidgetConstructors = map[string]bool{
-	"Component": true, "ComponentB": true,
-	"Remount": true, "RemountB": true,
-	"Stable": true, "Cached": true,
+	"Component": true,
+	"Remount":   true,
+	"Stable":    true, "Cached": true,
 	"Provide": true, "WithEnv": true,
 	"If": true, "View": true, "Custom": true, "Leaf": true,
 }

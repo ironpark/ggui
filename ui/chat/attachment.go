@@ -110,7 +110,7 @@ func (t *attachmentTrigger) Describe() ggui.SemanticsNode {
 	}
 }
 
-func (t *attachmentTrigger) Act(a ggui.Action) bool {
+func (t *attachmentTrigger) Act(a ggui.SemanticsAction) bool {
 	if t.IsInert() || a.Kind != ggui.ActionPress || t.onTap == nil {
 		return false
 	}
@@ -174,7 +174,11 @@ func (a *AttachmentWidget) Width(px float64) *AttachmentWidget {
 // AttachmentAction is a 24px ghost action with an explicit accessible name.
 // content is usually an icon. Button setters can customize its style or state.
 func AttachmentAction(name string, content ggui.Widget, fn func()) *ui.ButtonWidget {
-	return ui.ButtonWith(widget.Box(widget.Center(content)).Width(24).Height(24), fn).Name(name).Ghost().Pad(0)
+	var onTap ggui.Action
+	if fn != nil {
+		onTap = func(ggui.UI) { fn() }
+	}
+	return ui.ButtonWith(widget.Box(widget.Center(content)).Width(24).Height(24), onTap).Name(name).Ghost().Pad(0)
 }
 
 func (a *AttachmentWidget) uploadState() AttachmentState {

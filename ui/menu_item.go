@@ -27,7 +27,7 @@ type menuItemWidget struct {
 	inter        ggui.Interactive
 	text         *widget.TextWidget
 	label        string
-	onTap        func()
+	onTap        ggui.Action
 	menu         *MenuWidget
 	active       bool
 	shortcut     *widget.TextWidget
@@ -58,7 +58,7 @@ type menuItemWidget struct {
 }
 
 // newMenuItem creates an internal row widget that runs onTap and closes the menu.
-func newMenuItem(label string, onTap func()) *menuItemWidget {
+func newMenuItem(label string, onTap ggui.Action) *menuItemWidget {
 	it := &menuItemWidget{text: widget.Text(label).NoWrap(), label: label, onTap: onTap}
 	it.inter.Role = ggui.RoleMenuItem
 	it.inter.SetName(label)
@@ -195,7 +195,7 @@ func (it *menuItemWidget) Describe() ggui.SemanticsNode {
 
 // Act implements ggui.Actor: pressing the row, and opening or closing its
 // submenu.
-func (it *menuItemWidget) Act(a ggui.Action) bool {
+func (it *menuItemWidget) Act(a ggui.SemanticsAction) bool {
 	if it.inter.IsInert() {
 		return false
 	}
@@ -240,7 +240,7 @@ func (it *menuItemWidget) run() {
 		return
 	}
 	if it.onTap != nil {
-		it.onTap()
+		ggui.InvokeAction(it.env, it.onTap)
 	}
 	if !it.stay {
 		it.dismiss()

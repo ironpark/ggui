@@ -54,11 +54,11 @@ func TestCalendarNavigationAndConstraints(t *testing.T) {
 			t.Fatalf("%s disabled=%v inside one month of bounds, want %v", name, n.Disabled, want)
 		}
 	}
-	act(t, p, ggui.RoleOption, "2024-03-03", ggui.Action{Kind: ggui.ActionSelect})
+	act(t, p, ggui.RoleOption, "2024-03-03", ggui.SemanticsAction{Kind: ggui.ActionSelect})
 	if !ggui.Untrack(value.Get).Equal(date(2024, 3, 3)) {
 		t.Fatal("accessible selection")
 	}
-	act(t, p, ggui.RoleOption, "2024-03-11", ggui.Action{Kind: ggui.ActionSelect})
+	act(t, p, ggui.RoleOption, "2024-03-11", ggui.SemanticsAction{Kind: ggui.ActionSelect})
 	if !ggui.Untrack(value.Get).Equal(date(2024, 3, 3)) {
 		t.Fatal("out of bounds selection")
 	}
@@ -135,8 +135,8 @@ func TestMenubarSwitchAndKeyboard(t *testing.T) {
 	t.Parallel()
 	picked := ""
 	after := 0
-	b := ui.Menubar(ui.Menu("File", ui.MenuItem("Unavailable", nil).Disabled(true), ui.MenuItem("New", func() { picked = "new" })), ui.Menu("Edit", ui.MenuItem("Copy", func() { picked = "copy" })))
-	p := ggui.NewProbe(widget.Column(b, ui.Button("After", func() { after++ })), ggui.Sz(400, 300))
+	b := ui.Menubar(ui.Menu("File", ui.MenuItem("Unavailable", nil).Disabled(true), ui.MenuItem("New", func(ggui.UI) { picked = "new" })), ui.Menu("Edit", ui.MenuItem("Copy", func(ggui.UI) { picked = "copy" })))
+	p := ggui.NewProbe(widget.Column(b, ui.Button("After", func(ggui.UI) { after++ })), ggui.Sz(400, 300))
 	defer p.Close()
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyArrowDown, ggui.KeyEnter)
 	if picked != "new" || b.Popup().IsOpen() {
@@ -153,7 +153,7 @@ func TestMenubarSwitchAndKeyboard(t *testing.T) {
 	if b.Popup().IsOpen() {
 		t.Fatal("pointer item failed to close")
 	}
-	act(t, p, ggui.RoleMenu, "File", ggui.Action{Kind: ggui.ActionExpand})
+	act(t, p, ggui.RoleMenu, "File", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
 	if b.Popup().IsOpen() {
 		t.Fatal("Escape")
@@ -205,7 +205,7 @@ func TestMenubarDisabledAndRebuild(t *testing.T) {
 	var b *ui.MenubarWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		_ = version.Get()
-		b = ui.Menubar(ui.Menu("Disabled", ui.MenuItem("Never", nil)).Disabled(true), ui.Menu("Enabled", ui.MenuItem("Run", func() { calls++ })))
+		b = ui.Menubar(ui.Menu("Disabled", ui.MenuItem("Never", nil)).Disabled(true), ui.Menu("Enabled", ui.MenuItem("Run", func(ggui.UI) { calls++ })))
 		b.Key("bar")
 		return widget.Column(b)
 	}, ggui.Sz(400, 300))
@@ -222,7 +222,7 @@ func TestMenubarDisabledAndRebuild(t *testing.T) {
 func TestMenubarKeyboardIgnoresStationaryPointer(t *testing.T) {
 	t.Parallel()
 	chosen := ""
-	b := ui.Menubar(ui.Menu("File", ui.MenuItem("New", func() { chosen = "new" })), ui.Menu("Edit", ui.MenuItem("Copy", func() { chosen = "copy" })))
+	b := ui.Menubar(ui.Menu("File", ui.MenuItem("New", func(ggui.UI) { chosen = "new" })), ui.Menu("Edit", ui.MenuItem("Copy", func(ggui.UI) { chosen = "copy" })))
 	p := ggui.NewProbe(b, ggui.Sz(300, 200))
 	defer p.Close()
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyArrowRight, ggui.KeyArrowDown, ggui.KeyEnter)
@@ -244,18 +244,18 @@ func TestButtonStylesPreserveActivationAndDisabledState(t *testing.T) {
 	} {
 		t.Run(style.name, func(t *testing.T) {
 			calls := 0
-			b := style.apply(ui.Button("Action", func() { calls++ }))
+			b := style.apply(ui.Button("Action", func(ggui.UI) { calls++ }))
 			p := ggui.NewProbe(b, ggui.Sz(200, 60))
 			defer p.Close()
 			p.Tap("Action")
 			p.Type(ggui.Mods{}, ggui.KeyEnter)
-			act(t, p, ggui.RoleButton, "Action", ggui.Action{Kind: ggui.ActionPress})
+			act(t, p, ggui.RoleButton, "Action", ggui.SemanticsAction{Kind: ggui.ActionPress})
 			if calls != 3 {
 				t.Fatal("style changed activation", calls)
 			}
 			b.Disabled(true)
 			p.Frame()
-			act(t, p, ggui.RoleButton, "Action", ggui.Action{Kind: ggui.ActionPress})
+			act(t, p, ggui.RoleButton, "Action", ggui.SemanticsAction{Kind: ggui.ActionPress})
 			if calls != 3 {
 				t.Fatal("disabled style activated")
 			}
@@ -279,7 +279,7 @@ func TestCommandHoverAndStableHeight(t *testing.T) {
 	t.Parallel()
 	q := ggui.State("")
 	picked := ""
-	c := ui.Command(q, ui.CommandItem("One", func() { picked = "one" }), ui.CommandItem("Two", func() { picked = "two" })).Height(160).StableHeight().Borderless()
+	c := ui.Command(q, ui.CommandItem("One", func(ggui.UI) { picked = "one" }), ui.CommandItem("Two", func(ggui.UI) { picked = "two" })).Height(160).StableHeight().Borderless()
 	p := ggui.NewProbe(widget.Column(c), ggui.Sz(360, 320))
 	defer p.Close()
 	p.Tap("Search commands")

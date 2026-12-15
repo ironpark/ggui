@@ -83,7 +83,7 @@ func DateRangePicker(value ggui.Binding[DateRange]) *DateRangePickerWidget {
 // Strings at layout, unless Placeholder, Name and Format gave them.
 func newDatePicker(calendar *CalendarWidget) *DatePickerWidget {
 	d := &DatePickerWidget{calendar: calendar, token: new(byte)}
-	d.button = Button("", func() { d.popup.Toggle() }).Outline()
+	d.button = Button("", func(ggui.UI) { d.popup.Toggle() }).Outline()
 	d.button.value = func() string { return ggui.Untrack(d.text) }
 	// The panel is as wide as its calendar, as shadcn's w-auto popover is,
 	// and lines up with the trigger's start.
@@ -202,7 +202,7 @@ func (d *DatePickerWidget) BindInvalid(r ggui.Readable[bool]) *DatePickerWidget 
 }
 
 // Act implements ggui.Actor for the trigger's expand/collapse actions.
-func (d *DatePickerWidget) Act(a ggui.Action) bool {
+func (d *DatePickerWidget) Act(a ggui.SemanticsAction) bool {
 	if d.button.inter.IsInert() {
 		return false
 	}
@@ -352,7 +352,7 @@ func (d *DateRangePickerWidget) BindInvalid(r ggui.Readable[bool]) *DateRangePic
 }
 
 // Act implements ggui.Actor for the trigger's expand/collapse actions.
-func (d *DateRangePickerWidget) Act(a ggui.Action) bool { return d.base.Act(a) }
+func (d *DateRangePickerWidget) Act(a ggui.SemanticsAction) bool { return d.base.Act(a) }
 
 // Layout implements ggui.Widget.
 func (d *DateRangePickerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {

@@ -11,7 +11,7 @@ import (
 // presentOverlay mounts o onto the active OverlayHost while open is true,
 // rendering child (or ggui.Empty() when nil) in the tree.
 func presentOverlay(open ggui.Binding[bool], o ggui.Overlay, child ...ggui.Widget) ggui.Widget {
-	return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(open, o)
 		if len(child) == 1 && child[0] != nil {
 			return child[0]
@@ -30,7 +30,7 @@ func TestDialogPreservesFocusAcrossParentRebuilds(t *testing.T) {
 	text := ggui.State("")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		return ggui.Component(func(b ggui.Build) ggui.Widget {
 			b.Present(open, ui.Dialog("", ui.TextField(text).Name("Input")).Name("InlineDlg"))
 			return ggui.Reactive(func() ggui.Widget {
 				_ = rev.Get()
@@ -69,11 +69,11 @@ func TestStage24DialogReopenWithViewBodyUpdatesLiveWithoutLeaks(t *testing.T) {
 	open := ggui.State(false)
 	count := ggui.State(0)
 
-	p := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+	p := ggui.NewProbe(ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(open, ui.Dialog("Counter", ggui.View(count, func(n int) ggui.Widget {
 			return widget.Textf("Count: %d", n)
 		})))
-		return ui.Button("Open", func() { open.Set(true) })
+		return ui.Button("Open", func(ggui.UI) { open.Set(true) })
 	}), ggui.Sz(480, 320))
 	defer p.Close()
 	p.Frame()

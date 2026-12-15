@@ -348,7 +348,7 @@ func newDockedOverlayWidget(spec dockSpec, close func()) *dockedOverlayWidget {
 		w.col = widget.Column(sections...).Align(widget.AlignStretch)
 	}
 	if !spec.hideClose {
-		w.closeBtn = ButtonWith(Icon(icons.Close), close).Ghost().Size(ButtonIconSmall)
+		w.closeBtn = ButtonWith(Icon(icons.Close), func(ggui.UI) { close() }).Ghost().Size(ButtonIconSmall)
 		w.closeBtn.defaultWords = func(s *Strings) string { return s.Close }
 	}
 	w.panel = widget.Box(w.col)

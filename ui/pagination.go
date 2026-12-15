@@ -50,10 +50,10 @@ func Pagination(page ggui.Binding[int], pages ggui.Readable[int]) *PaginationWid
 	// The words on Previous and Next, which name them, and the pages'
 	// names come from the Strings at layout, unless Labels gave them.
 	p.previousLabel, p.nextLabel = widget.Text("").NoWrap(), widget.Text("").NoWrap()
-	p.previous = ButtonWith(widget.Row(p.previousIcon, p.previousLabel).Gap(paginationGap), func() { p.move(-1) }).Ghost()
-	p.next = ButtonWith(widget.Row(p.nextLabel, p.nextIcon).Gap(paginationGap), func() { p.move(1) }).Ghost()
+	p.previous = ButtonWith(widget.Row(p.previousIcon, p.previousLabel).Gap(paginationGap), func(ggui.UI) { p.move(-1) }).Ghost()
+	p.next = ButtonWith(widget.Row(p.nextLabel, p.nextIcon).Gap(paginationGap), func(ggui.UI) { p.move(1) }).Ghost()
 	for i := range p.numbers {
-		p.numbers[i] = Button("", func() { p.selectPage(p.targets[i]) }).Size(ButtonIcon)
+		p.numbers[i] = Button("", func(ggui.UI) { p.selectPage(p.targets[i]) }).Size(ButtonIcon)
 	}
 	for i := range p.gaps {
 		p.gaps[i] = &moreIcon{icon: Icon(icons.MoreHorizontal), alt: func(s *Strings) string { return s.MorePages }, side: func(t *theme.Theme) float64 { return ButtonIcon.Style(t).Height }}

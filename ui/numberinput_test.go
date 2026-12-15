@@ -118,15 +118,15 @@ func TestNumberInputSemanticsAndActions(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleTextField, ""); ok {
 		t.Fatalf("the editor shows as a text field of its own:\n%s", p.Semantics())
 	}
-	act(t, p, ggui.RoleSpinButton, "Qty", ggui.Action{Kind: ggui.ActionIncrement})
+	act(t, p, ggui.RoleSpinButton, "Qty", ggui.SemanticsAction{Kind: ggui.ActionIncrement})
 	if got := ggui.Untrack(value.Get); got != 2.25 {
 		t.Fatalf("increment: %v", got)
 	}
-	act(t, p, ggui.RoleSpinButton, "Qty", ggui.Action{Kind: ggui.ActionSetValue, Num: 42})
+	act(t, p, ggui.RoleSpinButton, "Qty", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: 42})
 	if got := ggui.Untrack(value.Get); got != 10 {
 		t.Fatalf("set value 42: %v, want clamped 10", got)
 	}
-	act(t, p, ggui.RoleSpinButton, "Qty", ggui.Action{Kind: ggui.ActionSetValue, Text: "3.1"})
+	act(t, p, ggui.RoleSpinButton, "Qty", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "3.1"})
 	if got := ggui.Untrack(value.Get); got != 3.1 {
 		t.Fatalf("set value text: %v", got)
 	}
@@ -138,7 +138,7 @@ func TestNumberInputSemanticsAndActions(t *testing.T) {
 	if !n.Actions.Has(ggui.ActionSetSelection) {
 		t.Fatalf("the spin button cannot move its caret: actions %b", n.Actions)
 	}
-	act(t, p, ggui.RoleSpinButton, "Qty", ggui.Action{Kind: ggui.ActionSetSelection, SelStart: 1, SelEnd: 3})
+	act(t, p, ggui.RoleSpinButton, "Qty", ggui.SemanticsAction{Kind: ggui.ActionSetSelection, SelStart: 1, SelEnd: 3})
 	if n := node(t, p.Semantics(), ggui.RoleSpinButton, "Qty"); n.SelStart != 1 || n.SelEnd != 3 {
 		t.Fatalf("selection %d-%d after setting it to 1-3", n.SelStart, n.SelEnd)
 	}
@@ -156,7 +156,7 @@ func TestNumberInputDisabled(t *testing.T) {
 	if _, ok := p.Find("Increment"); ok {
 		t.Fatal("a disabled field's stepper takes input")
 	}
-	act(t, p, ggui.RoleSpinButton, "Qty", ggui.Action{Kind: ggui.ActionIncrement})
+	act(t, p, ggui.RoleSpinButton, "Qty", ggui.SemanticsAction{Kind: ggui.ActionIncrement})
 	if ggui.Untrack(value.Get) != 1 {
 		t.Fatal("a disabled field stepped")
 	}

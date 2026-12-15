@@ -189,7 +189,7 @@ func LocationStep() Step {
 			}
 			pathRow := widget.Row(
 				widget.Expanded(ui.TextField(ctx.InstallDir).Placeholder("Install folder")),
-				ui.Button("Browse…", ctx.BrowseFolder).Outline(),
+				ui.Button("Browse…", func(ggui.UI) { ctx.BrowseFolder() }).Outline(),
 			).Space(1).Align(widget.AlignCenter)
 
 			items := []ggui.Widget{ui.Heading(heading)}
@@ -224,9 +224,9 @@ func UninstallConfirmStep() Step {
 		},
 		Footer: func(ctx *Context) ggui.Widget {
 			return widget.Row(
-				ui.Button("Cancel", ctx.Close).Outline(),
+				ui.Button("Cancel", func(ggui.UI) { ctx.Close() }).Outline(),
 				widget.Spacer(),
-				ui.Button("Uninstall", ctx.Next).Destructive(),
+				ui.Button("Uninstall", func(ggui.UI) { ctx.Next() }).Destructive(),
 			).Space(1)
 		},
 	}
@@ -261,7 +261,7 @@ func ProgressStep() Step {
 		Footer: func(ctx *Context) ggui.Widget {
 			return widget.Row(
 				widget.Spacer(),
-				ui.Button("Cancel", func() {}).Outline().Disabled(true),
+				ui.Button("Cancel", func(ggui.UI) {}).Outline().Disabled(true),
 			)
 		},
 	}
@@ -296,7 +296,7 @@ func FinishStep() Step {
 		Footer: func(ctx *Context) ggui.Widget {
 			return widget.Row(
 				widget.Spacer(),
-				ui.Button("Finish", ctx.Finish),
+				ui.Button("Finish", func(ggui.UI) { ctx.Finish() }),
 			)
 		},
 	}

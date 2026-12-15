@@ -133,7 +133,7 @@ func (c *ComboboxWidget[T]) setOptions(options []T) bool {
 	c.options = slices.Clone(options)
 	entries := make([]CommandEntry, len(options))
 	for i, v := range c.options {
-		entries[i] = CommandItem(c.label(v), func() { c.choose(v) })
+		entries[i] = CommandItem(c.label(v), func(ggui.UI) { c.choose(v) })
 	}
 	c.search.setEntries(entries)
 	for i, v := range c.options {
@@ -360,7 +360,7 @@ func (c *ComboboxWidget[T]) describe(n *ggui.SemanticsNode) {
 }
 
 // act carries out the expand and collapse actions on the input.
-func (c *ComboboxWidget[T]) act(a ggui.Action) bool {
+func (c *ComboboxWidget[T]) act(a ggui.SemanticsAction) bool {
 	switch a.Kind {
 	case ggui.ActionExpand:
 		c.open()
@@ -580,7 +580,7 @@ func (a *comboboxAddon) Describe() ggui.SemanticsNode {
 }
 
 // Act implements ggui.Actor.
-func (a *comboboxAddon) Act(act ggui.Action) bool {
+func (a *comboboxAddon) Act(act ggui.SemanticsAction) bool {
 	if a.inert || act.Kind != ggui.ActionPress {
 		return false
 	}

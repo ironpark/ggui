@@ -165,7 +165,8 @@ type ButtonWidget struct {
 	label       *widget.TextWidget
 	box         *widget.BoxWidget
 	content     *buttonContent
-	onTap       func()
+	onTap       ggui.Action
+	env         ggui.Env
 	defaultName string
 	// defaultWords gives defaultName from the Strings at each layout,
 	// for a button whose built-in name is one of their words; nil leaves
@@ -217,7 +218,7 @@ func (b *ButtonWidget) BindInvalid(r ggui.Readable[bool]) *ButtonWidget {
 
 // Button creates a primary button: the Primary surface with a PrimaryFg
 // label.
-func Button(label string, onTap func()) *ButtonWidget {
+func Button(label string, onTap ggui.Action) *ButtonWidget {
 	b := &ButtonWidget{onTap: onTap, label: widget.Text(label).NoWrap(), variant: ButtonPrimary, size: ButtonDefault, radius: -1}
 	b.content = &buttonContent{child: b.label}
 	b.box = widget.Box(b.content)
@@ -231,7 +232,7 @@ func Button(label string, onTap func()) *ButtonWidget {
 // Give it a name with Name, since nothing on it says what it is. An icon
 // left at the theme's IconSize is drawn at the size variant's, smaller in
 // an extra small button.
-func ButtonWith(child ggui.Widget, onTap func()) *ButtonWidget {
+func ButtonWith(child ggui.Widget, onTap ggui.Action) *ButtonWidget {
 	b := &ButtonWidget{onTap: onTap, content: &buttonContent{child: child}, variant: ButtonPrimary, size: ButtonDefault, radius: -1}
 	b.box = widget.Box(b.content)
 	b.inter.Role = ggui.RoleButton
@@ -341,7 +342,7 @@ func (b *ButtonWidget) Opens(a ggui.Actor) *ButtonWidget {
 }
 
 // Act implements ggui.Actor.
-func (b *ButtonWidget) Act(a ggui.Action) bool {
+func (b *ButtonWidget) Act(a ggui.SemanticsAction) bool {
 	if b.inter.IsInert() {
 		return false
 	}
@@ -349,10 +350,21 @@ func (b *ButtonWidget) Act(a ggui.Action) bool {
 		return true
 	}
 	if a.Kind == ggui.ActionPress && b.onTap != nil {
-		b.onTap()
+		b.invokeTap()
 		return true
 	}
 	return false
+}
+
+func (b *ButtonWidget) invokeTap() {
+	ggui.InvokeAction(b.env, b.onTap)
+}
+
+func (b *ButtonWidget) tapFunc() func() {
+	if b.onTap == nil {
+		return nil
+	}
+	return b.invokeTap
 }
 
 // Describe implements ggui.Describer.
@@ -476,6 +488,7 @@ func (b *ButtonWidget) Start() *ButtonWidget {
 // Layout implements Widget.
 func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer b.props.Layout().EndLayout()
+	b.env = env
 	b.inter.Sync()
 	if b.defaultWords != nil {
 		b.defaultName = b.defaultWords(stringsOf(env))
@@ -653,7 +666,7 @@ func (b *ButtonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 	b.inter.Hit(dst, r, b, pick(effVar == ButtonLink, ggui.CursorShapePointer, ggui.CursorShapeDefault))
 	if b.chorded && !k.inert && b.onTap != nil {
-		dst.Shortcut(b.chord, b.onTap)
+		dst.Shortcut(b.chord, b.invokeTap)
 	}
 	// A menu trigger and a toggle stay put: shadcn nudges neither.
 	if b.inter.Pressed && b.inter.Hovered && !k.inert && b.expands == nil && !k.toggle {
@@ -791,7 +804,7 @@ func (b *ButtonWidget) paintFocusRing(dst *ggui.Canvas, k *buttonPaint) {
 var buttonHoverSlot = ggui.NewSlot[*ggui.Motion]("button hover")
 
 // HandleKey implements KeyHandler: Space or Enter presses the button.
-func (b *ButtonWidget) HandleKey(ev ggui.KeyEvent) { b.inter.Keyboard(ev, b.onTap) }
+func (b *ButtonWidget) HandleKey(ev ggui.KeyEvent) { b.inter.Keyboard(ev, b.tapFunc()) }
 
 // HandlePointer implements PointerHandler.
 func (b *ButtonWidget) HandlePointer(ev ggui.PointerEvent) bool {
@@ -799,7 +812,7 @@ func (b *ButtonWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		// A move over a button it hovers already changes nothing it shows.
 		ggui.NoRepaint()
 	}
-	return b.inter.Pointer(ev, b.onTap)
+	return b.inter.Pointer(ev, b.tapFunc())
 }
 
 // relabel puts s on a text button and names it with it, as Button does:

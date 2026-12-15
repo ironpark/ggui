@@ -54,7 +54,7 @@ func TestInputOTPAccessibilityAndExternalValue(t *testing.T) {
 	p := ggui.NewProbe(o, ggui.Sz(300, 80))
 	defer p.Close()
 	p.Frame()
-	if !o.Act(ggui.Action{Kind: ggui.ActionSetValue, Text: "A한1 b2!3"}) || value.Get() != "A1b2" {
+	if !o.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "A한1 b2!3"}) || value.Get() != "A1b2" {
 		t.Fatal("filtered accessibility", value.Get())
 	}
 	value.Set("Z9")
@@ -64,7 +64,7 @@ func TestInputOTPAccessibilityAndExternalValue(t *testing.T) {
 	}
 	o.Disabled(true)
 	p.Frame()
-	if o.Act(ggui.Action{Kind: ggui.ActionSetValue, Text: "0000"}) {
+	if o.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "0000"}) {
 		t.Fatal("disabled edit")
 	}
 	if !o.Describe().Disabled {
@@ -124,14 +124,14 @@ func TestInputOTPCompleteAfterExternalReset(t *testing.T) {
 	p := ggui.NewProbe(o, ggui.Sz(200, 40))
 	defer p.Close()
 	p.Frame()
-	o.Act(ggui.Action{Kind: ggui.ActionSetValue, Text: "1234"})
-	o.Act(ggui.Action{Kind: ggui.ActionSetValue, Text: "1234"})
+	o.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "1234"})
+	o.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "1234"})
 	if calls != 1 {
 		t.Fatal("unchanged edit repeated completion")
 	}
 	value.Set("")
 	p.Frame()
-	o.Act(ggui.Action{Kind: ggui.ActionSetValue, Text: "1234"})
+	o.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "1234"})
 	if calls != 2 {
 		t.Fatal("reset prevented completion")
 	}

@@ -19,7 +19,7 @@ func TestFluentButtonKeyKeepsFocusAfterMovingRebuild(t *testing.T) {
 	var button *ui.ButtonWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			button = ui.Button("Action", func() { clicks++ }).Key("action").Outline()
+			button = ui.Button("Action", func(ggui.UI) { clicks++ }).Key("action").Outline()
 			return widget.Column(widget.EmptyBox().Height(offset.Get()), button)
 		})
 	}, ggui.Sz(350, 300))
@@ -292,7 +292,7 @@ func TestKeySettersKeepFocusAcrossMovingRebuilds(t *testing.T) {
 			if !ok {
 				t.Fatalf("nothing in the control takes focus:\n%s", tree)
 			}
-			p.PerformAction(target.ID, ggui.Action{Kind: ggui.ActionFocus})
+			p.PerformAction(target.ID, ggui.SemanticsAction{Kind: ggui.ActionFocus})
 			before, ok := p.Semantics().Focused()
 			if !ok {
 				t.Fatalf("focusing %v left nothing focused:\n%s", target.ID, p.Semantics())
@@ -367,7 +367,7 @@ func TestRadiosKeepFocusedOptionAcrossRebuild(t *testing.T) {
 	}, ggui.Sz(300, 100))
 	defer p.Close()
 	node, _ := p.Semantics().Find(ggui.RoleRadio, "b")
-	p.PerformAction(node.ID, ggui.Action{Kind: ggui.ActionFocus})
+	p.PerformAction(node.ID, ggui.SemanticsAction{Kind: ggui.ActionFocus})
 	tick.Set(1)
 	if n, ok := p.Semantics().Focused(); !ok || n.Name != "b" {
 		t.Fatalf("focus after an in-place rebuild = %q (%v), want option b", n.Name, ok)
@@ -387,7 +387,7 @@ func TestQuestionnaireKeyKeepsChoiceFocusAcrossRebuild(t *testing.T) {
 	}, ggui.Sz(400, 400))
 	defer p.Close()
 	node, _ := p.Semantics().Find(ggui.RoleRadio, "B")
-	p.PerformAction(node.ID, ggui.Action{Kind: ggui.ActionFocus})
+	p.PerformAction(node.ID, ggui.SemanticsAction{Kind: ggui.ActionFocus})
 	tick.Set(1)
 	if n, ok := p.Semantics().Focused(); !ok || n.Name != "B" {
 		t.Fatalf("focus after an in-place rebuild = %q (%v), want choice B", n.Name, ok)
@@ -501,11 +501,11 @@ func TestUnhashableKeyOnModalsAndControlsDoesNotPanic(t *testing.T) {
 	bgClicks, modalClicks := 0, 0
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
-			b.Present(open, ui.Dialog("", ui.Button("Modal Confirm", func() { modalClicks++ })).CloseButton(false))
+		return ggui.Component(func(b ggui.Build) ggui.Widget {
+			b.Present(open, ui.Dialog("", ui.Button("Modal Confirm", func(ggui.UI) { modalClicks++ })).CloseButton(false))
 			b.Present(ggui.State(false), ui.Sheet(ui.SheetRight, widget.Text("s")))
 			return widget.Column(
-				ui.Button("Open BadKey", func() { bgClicks++; open.Set(true) }),
+				ui.Button("Open BadKey", func(ggui.UI) { bgClicks++; open.Set(true) }),
 				ui.Sidebar(page, ui.SidebarItem("a", "A")).Key(badKey),
 				ui.DatePicker(day).Key(badKey),
 			)

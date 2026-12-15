@@ -92,7 +92,7 @@ func TestComboboxMultipleOptionsBindingsAndDisabled(t *testing.T) {
 	if !chip.Disabled {
 		t.Fatal("disabled state did not reach chips")
 	}
-	if combo.Act(ggui.Action{Kind: ggui.ActionExpand}) {
+	if combo.Act(ggui.SemanticsAction{Kind: ggui.ActionExpand}) {
 		t.Fatal("disabled expansion accepted")
 	}
 }

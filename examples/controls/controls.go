@@ -89,7 +89,7 @@ func carouselDemo(name string) controlDemo {
 		label := selected.Map(func(i int) string { return fmt.Sprintf("Slide %d of 5", i+1) })
 		d.Widget = widget.Column(c, widget.Box(widget.Center(ui.CaptionOf(label))).Height(20)).Gap(16).Stretch()
 	case "carousel-plugin":
-		controls := widget.Row(ui.Button("Pause", c.Pause).Outline(), ui.Button("Play", c.Play).Outline()).Gap(8)
+		controls := widget.Row(ui.Button("Pause", func(ggui.UI) { c.Pause() }).Outline(), ui.Button("Play", func(ggui.UI) { c.Play() }).Outline()).Gap(8)
 		d.Widget = widget.Column(c, widget.Box(widget.Center(controls)).Height(36)).Gap(16).Stretch()
 	}
 	return d
@@ -160,7 +160,7 @@ func otpForm(o *ui.InputOTPWidget, value *ggui.StateValue[string]) ggui.Widget {
 		ui.Title("Verify your login"),
 		widget.Text("Enter the verification code we sent to m@example.com."),
 		ui.Field("Verification code", o).BindError(errorText),
-		widget.Row(ui.Button("Verify", verify), ui.Button("Resend code", resend).Outline()).Gap(12),
+		widget.Row(ui.Button("Verify", func(ggui.UI) { verify() }), ui.Button("Resend code", func(ggui.UI) { resend() }).Outline()).Gap(12),
 		ui.CaptionOf(status),
 	).Gap(16)
 }

@@ -149,7 +149,7 @@ func (w *GroupTextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
 }
 func (w *GroupTextInputWidget) HandleKey(ev ggui.KeyEvent)       { w.input.HandleKey(ev) }
 func (w *GroupTextInputWidget) Describe() ggui.SemanticsNode     { return w.input.Describe() }
-func (w *GroupTextInputWidget) Act(a ggui.Action) bool           { return w.input.Act(a) }
+func (w *GroupTextInputWidget) Act(a ggui.SemanticsAction) bool  { return w.input.Act(a) }
 func (w *GroupTextInputWidget) ConsumesKey(e ggui.KeyEvent) bool { return w.input.ConsumesKey(e) }
 
 // InputGroupWidget draws one field chrome around a bare GroupInput and the

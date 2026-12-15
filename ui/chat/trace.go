@@ -339,7 +339,7 @@ func (r *traceRow) Describe() ggui.SemanticsNode {
 }
 
 // Act implements ggui.Actor: expanding and collapsing say which way to go.
-func (r *traceRow) Act(a ggui.Action) bool {
+func (r *traceRow) Act(a ggui.SemanticsAction) bool {
 	if !r.expandable() {
 		return false
 	}

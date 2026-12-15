@@ -107,8 +107,8 @@ func TestCalendarCaptionDropdownBrowsesByMonthAndYear(t *testing.T) {
 	if with, without := semNode(t, p, ggui.RoleGroup, "Calendar"), semNode(t, plain, ggui.RoleGroup, "Calendar"); with.Rect.Size.H != without.Rect.Size.H {
 		t.Fatalf("the calendar is %v high with dropdowns and %v without", with.Rect.Size.H, without.Rect.Size.H)
 	}
-	act(t, p, ggui.RoleSelect, "Month", ggui.Action{Kind: ggui.ActionSetValue, Text: "Feb"})
-	act(t, p, ggui.RoleSelect, "Year", ggui.Action{Kind: ggui.ActionSetValue, Text: "2024"})
+	act(t, p, ggui.RoleSelect, "Month", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "Feb"})
+	act(t, p, ggui.RoleSelect, "Year", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "2024"})
 	if calendarDates(p, "2024-02-29") != 1 {
 		t.Fatalf("picking Feb 2024 did not browse there:\n%s", p.Semantics())
 	}

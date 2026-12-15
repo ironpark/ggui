@@ -39,7 +39,7 @@ type ToggleWidget struct {
 func Toggle(pressed ggui.Binding[bool], label string) *ToggleWidget {
 	property.Require(pressed, "Toggle")
 	t := &ToggleWidget{pressed: pressed}
-	t.btn = Button(label, t.flip)
+	t.btn = Button(label, func(ggui.UI) { t.flip() })
 	return t.init()
 }
 
@@ -51,7 +51,7 @@ func Toggle(pressed ggui.Binding[bool], label string) *ToggleWidget {
 func ToggleWith(pressed ggui.Binding[bool], child ggui.Widget) *ToggleWidget {
 	property.Require(pressed, "ToggleWith")
 	t := &ToggleWidget{pressed: pressed}
-	t.btn = ButtonWith(child, t.flip)
+	t.btn = ButtonWith(child, func(ggui.UI) { t.flip() })
 	return t.init()
 }
 
@@ -171,7 +171,7 @@ func (t *ToggleWidget) Baseline() (float64, bool) { return t.btn.Baseline() }
 func (t *ToggleWidget) Describe() ggui.SemanticsNode { return t.btn.Describe() }
 
 // Act implements ggui.Actor.
-func (t *ToggleWidget) Act(a ggui.Action) bool { return t.btn.Act(a) }
+func (t *ToggleWidget) Act(a ggui.SemanticsAction) bool { return t.btn.Act(a) }
 
 // HandleKey implements ggui.KeyHandler.
 func (t *ToggleWidget) HandleKey(ev ggui.KeyEvent) { t.btn.HandleKey(ev) }

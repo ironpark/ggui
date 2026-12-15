@@ -58,9 +58,13 @@ type ComponentWidget struct {
 	made callStack
 }
 
-// Component runs setup once when mounted. Reads in setup are untracked;
-// use bindings, View, Reactive or control-flow blocks for later changes.
-func Component(setup func() Widget) *ComponentWidget {
+// Component runs setup once when mounted, passing a Build capability. Reads in
+// setup are untracked; use bindings, View, Reactive, or control-flow blocks
+// for later changes.
+func Component(setup func(b Build) Widget) *ComponentWidget {
+	if setup == nil {
+		panic("ggui: Component requires a non-nil setup")
+	}
 	c := &ComponentWidget{capturedOwner: reactive.CurrentOwner()}
 	var mount func()
 	mount = func() {
@@ -76,7 +80,9 @@ func Component(setup func() Widget) *ComponentWidget {
 			var built Widget
 			dispose := rt.RootWith(c, func() {
 				rootOwner := reactive.CurrentOwner()
-				built, _ = Scope{rootOwner}.MountAs(c, "", setup)
+				built, _ = Scope{rootOwner}.MountAs(c, "", func() Widget {
+					return buildWithLiveEnv(c, setup)
+				})
 			})
 			dispose()
 			c.child = built
@@ -100,7 +106,7 @@ func Component(setup func() Widget) *ComponentWidget {
 					c.mount = nil
 				}
 			})
-			return setup()
+			return buildWithLiveEnv(c, setup)
 		})
 		c.cw.child = c.child
 	}
@@ -208,7 +214,7 @@ type ifBranch struct {
 // If creates a conditional block. Finish configuring its branches before mount.
 func If(cond Readable[bool], then func() Widget) *IfWidget {
 	w := &IfWidget{branches: []ifBranch{{cond, then}}}
-	w.comp = Component(func() Widget {
+	w.comp = Component(func(Build) Widget {
 		w.mounted = true
 		selected := Derived(func(Read) int {
 			for i, branch := range w.branches {
@@ -218,7 +224,7 @@ func If(cond Readable[bool], then func() Widget) *IfWidget {
 			}
 			return len(w.branches)
 		})
-		return Remount(selected, func(index int) Widget {
+		return Remount(selected, func(_ Build, index int) Widget {
 			if index == len(w.branches) {
 				if w.other != nil {
 					return w.other()
@@ -274,13 +280,18 @@ func blockChild(w Widget) Widget {
 	}
 }
 
-// Remount recreates a subtree whenever its key changes. The branch factory is
-// untracked and runs once per key; it owns all computations it creates.
-func Remount[K comparable](key Readable[K], build func(K) Widget) *ComponentWidget {
+// Remount recreates a subtree whenever its key changes, passing a live Build
+// capability for the new subtree. The branch factory is untracked and runs once
+// per key; it owns all computations it creates.
+func Remount[K comparable](key Source[K], build func(b Build, k K) Widget) *ComponentWidget {
 	if key == nil {
 		panic("ggui: Remount requires a non-nil key")
 	}
-	return Component(func() Widget {
+	if build == nil {
+		panic("ggui: Remount requires a non-nil build")
+	}
+	var outer *ComponentWidget
+	outer = Component(func(Build) Widget {
 		c := &ComponentWidget{}
 		var dispose Cleanup
 		scope := CurrentScope()
@@ -296,13 +307,16 @@ func Remount[K comparable](key Readable[K], build func(K) Widget) *ComponentWidg
 			}
 			c.child, dispose = scope.Mount(func() Widget {
 				c.cw.scopeOwner = reactive.CurrentOwner()
-				return build(value)
+				return buildWithLiveEnv(outer, func(b Build) Widget {
+					return build(b, value)
+				})
 			})
 			c.cw.child = c.child
 			c.Invalidate()
 		})
 		return c
 	})
+	return outer
 }
 
 // followKey calls fn with key's value now and whenever key changes.

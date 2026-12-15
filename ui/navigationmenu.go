@@ -61,7 +61,7 @@ var (
 // callback (for routing or opening a URL). CloseOnClick optionally dismisses its popup.
 func NavigationMenuLink(label string, onNavigate func()) *NavigationMenuItemWidget {
 	item := &NavigationMenuItemWidget{onNavigate: onNavigate}
-	item.btn = Button(label, item.activate).Ghost().Size(ButtonLarge)
+	item.btn = Button(label, func(ggui.UI) { item.activate() }).Ghost().Size(ButtonLarge)
 	item.btn.box = widget.Box(&navigationMenuLinkFace{item: item, child: item.btn.label})
 	item.btn.inter.Role = ggui.RoleLink
 	return item
@@ -71,7 +71,7 @@ func NavigationMenuLink(label string, onNavigate func()) *NavigationMenuItemWidg
 // Supply its accessible label with Name.
 func NavigationMenuLinkWith(content ggui.Widget, onNavigate func()) *NavigationMenuItemWidget {
 	item := &NavigationMenuItemWidget{onNavigate: onNavigate}
-	item.btn = ButtonWith(content, item.activate).Ghost().Size(ButtonLarge)
+	item.btn = ButtonWith(content, func(ggui.UI) { item.activate() }).Ghost().Size(ButtonLarge)
 	item.btn.box = widget.Box(&navigationMenuLinkFace{item: item, child: content})
 	item.btn.inter.Role = ggui.RoleLink
 	return item
@@ -81,7 +81,7 @@ func NavigationMenuLinkWith(content ggui.Widget, onNavigate func()) *NavigationM
 // contents from NavigationMenuLink, text, columns, or other native widgets.
 func NavigationMenuItem(label string, content ggui.Widget) *NavigationMenuItemWidget {
 	item := &NavigationMenuItemWidget{content: content, width: 320}
-	item.btn = Button(label, item.activate).Ghost().Size(ButtonLarge)
+	item.btn = Button(label, func(ggui.UI) { item.activate() }).Ghost().Size(ButtonLarge)
 	item.btn.box = widget.Box(&buttonContent{child: &navigationMenuFace{item: item}})
 	item.panel = widget.Box(widget.HugY(widget.Scroll(content)))
 	item.btn.Expands(item.isOpen).Opens(item)
@@ -217,7 +217,7 @@ func (i *NavigationMenuItemWidget) activateWith(focus bool) {
 }
 
 // Act implements accessible link activation and dropdown expand/collapse.
-func (i *NavigationMenuItemWidget) Act(a ggui.Action) bool {
+func (i *NavigationMenuItemWidget) Act(a ggui.SemanticsAction) bool {
 	if i.disabled() {
 		return false
 	}

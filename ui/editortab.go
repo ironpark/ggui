@@ -165,7 +165,12 @@ func (t *EditorTabWidget) build() ggui.Widget {
 	// The tab draws its hover itself, over all of it, close button too: a
 	// button's own would come and go as the pointer crossed to the close
 	// button, over the tab's.
-	btn := ButtonWith(content, t.onSelect).Variant(editorTabButton).Pad(0, tabPadRight, 0, tabPadLeft).Radius(EditorTabRadius).Name(name)
+	var onSelect ggui.Action
+	if t.onSelect != nil {
+		fn := t.onSelect
+		onSelect = func(ggui.UI) { fn() }
+	}
+	btn := ButtonWith(content, onSelect).Variant(editorTabButton).Pad(0, tabPadRight, 0, tabPadLeft).Radius(EditorTabRadius).Name(name)
 	var closer ggui.Widget
 	if t.onClose != nil {
 		closer = t.closeButton(hover, focus)
@@ -188,7 +193,11 @@ func (t *EditorTabWidget) closeButton(hover, focus *ggui.StateValue[bool]) ggui.
 	})
 	// Without a CloseName the button is named in the Strings it is laid
 	// out under.
-	button := ButtonWith(Icon(icons.Close).Size(13), t.onClose).Ghost().Pad(3).Radius(4)
+	button := ButtonWith(Icon(icons.Close).Size(13), func(ggui.UI) {
+		if t.onClose != nil {
+			t.onClose()
+		}
+	}).Ghost().Pad(3).Radius(4)
 	named := localize(button, func(s *Strings) {
 		if t.closeName != "" {
 			button.Name(t.closeName)
@@ -485,7 +494,7 @@ func (g *TabGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		if g.label != nil {
 			content := widget.Box(widget.Row(g.label).Align(widget.AlignCenter)).Height(tabGroupChip)
 			if g.onLabel != nil {
-				g.button = ButtonWith(content, g.onLabel).Variant(editorTabButton).Pad(0, 10).Radius(tabGroupRadius)
+				g.button = ButtonWith(content, func(ggui.UI) { g.onLabel() }).Variant(editorTabButton).Pad(0, 10).Radius(tabGroupRadius)
 				if g.labelName != "" {
 					g.button.Name(g.labelName)
 				}

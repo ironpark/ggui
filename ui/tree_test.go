@@ -153,7 +153,7 @@ func TestTreeIsOneTabStop(t *testing.T) {
 	open := ggui.State(map[string]bool{"Fruits": true})
 	p := ggui.NewProbe(widget.Column(
 		folderTree().BindExpanded(open).Selected("Pear"),
-		ui.Button("After", func() {}),
+		ui.Button("After", func(ggui.UI) {}),
 	), ggui.Sz(300, 400))
 	defer p.Close()
 	p.Type(ggui.Mods{}, ggui.KeyTab)
@@ -216,17 +216,17 @@ func TestTreeSemantics(t *testing.T) {
 		t.Fatal("a collapsed subtree's row is present")
 	}
 	veg, _ := sem.Find(ggui.RoleTreeItem, "Vegetables")
-	p.PerformAction(veg.ID, ggui.Action{Kind: ggui.ActionExpand})
+	p.PerformAction(veg.ID, ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	if _, ok := p.Semantics().Find(ggui.RoleTreeItem, "Leek"); !ok || !ggui.Untrack(open.Get)["Vegetables"] {
 		t.Fatal("ActionExpand did not open Vegetables through the binding")
 	}
 	fruits, _ := p.Semantics().Find(ggui.RoleTreeItem, "Fruits")
-	p.PerformAction(fruits.ID, ggui.Action{Kind: ggui.ActionCollapse})
+	p.PerformAction(fruits.ID, ggui.SemanticsAction{Kind: ggui.ActionCollapse})
 	if got := treeItems(p); !slices.Equal(got, []string{"Fruits", "Vegetables", "Leek", "Bread"}) {
 		t.Fatalf("after collapsing Fruits: %q", got)
 	}
 	bread, _ := p.Semantics().Find(ggui.RoleTreeItem, "Bread")
-	p.PerformAction(bread.ID, ggui.Action{Kind: ggui.ActionSelect})
+	p.PerformAction(bread.ID, ggui.SemanticsAction{Kind: ggui.ActionSelect})
 	if bread, _ := p.Semantics().Find(ggui.RoleTreeItem, "Bread"); !bread.Selected {
 		t.Fatal("ActionSelect did not select Bread")
 	}

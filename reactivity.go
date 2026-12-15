@@ -43,8 +43,10 @@ type (
 	Store[M any] = reactive.Store[M]
 	// Cleanup is what an Effect returns to undo itself.
 	Cleanup = reactive.Cleanup
-	// UIAction is an event handler that runs with UI capability.
-	UIAction = func(UI)
+	// Action is an event handler that runs on the UI thread with UI capability.
+	Action = func(UI)
+	// UIAction is an alias for Action.
+	UIAction = Action
 )
 
 // State returns a new signal holding v.
@@ -576,8 +578,8 @@ func HasKey[M ~map[K]bool, K comparable](s Readable[M], key K) *DerivedValue[boo
 	return Derived(func(Read) bool { return s.Get()[key] })
 }
 
-// Const returns a Readable that never changes.
-func Const[T any](v T) Readable[T] { return reactive.Const(v) }
+// Const returns a Source that never changes.
+func Const[T any](v T) Source[T] { return reactive.Const(v) }
 
 // NewStore wraps model.
 func NewStore[M any](model M) *Store[M] { return reactive.NewStore(model) }
@@ -1096,14 +1098,14 @@ type AwaitWidget[T any] struct {
 // Omitted branches render nothing. Finish configuration before mount.
 func Await[T any](source Readable[AsyncState[T]]) *AwaitWidget[T] {
 	w := &AwaitWidget[T]{}
-	w.comp = Component(func() Widget {
+	w.comp = Component(func(Build) Widget {
 		w.mounted = true
 		type branch struct {
 			request uint64
 			status  AsyncStatus
 		}
 		selected := Derived(func(Read) branch { s := source.Get(); return branch{s.RequestID, s.Status} })
-		return Remount(selected, func(b branch) Widget {
+		return Remount(selected, func(_ Build, b branch) Widget {
 			switch b.status {
 			case Pending:
 				if w.pending != nil {

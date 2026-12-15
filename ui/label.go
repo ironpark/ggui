@@ -164,7 +164,7 @@ func pressLabelTarget(w ggui.Widget) {
 	}
 	switch d.Describe().Role {
 	case ggui.RoleCheckbox, ggui.RoleRadio, ggui.RoleSwitch, ggui.RoleSelect, ggui.RoleButton:
-		if a, ok := w.(ggui.Actor); ok && a.Act(ggui.Action{Kind: ggui.ActionPress}) {
+		if a, ok := w.(ggui.Actor); ok && a.Act(ggui.SemanticsAction{Kind: ggui.ActionPress}) {
 			return
 		}
 		if h := labelFocusTarget(w); h != nil {

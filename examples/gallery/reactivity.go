@@ -25,7 +25,7 @@ type reactivePerson struct {
 var searchLatency = 180 * time.Millisecond
 
 func reactivityPreview() ggui.Widget {
-	return preview("Reactive blocks", ggui.Component(func() ggui.Widget {
+	return preview("Reactive blocks", ggui.Component(func(ggui.Build) ggui.Widget {
 		query := ggui.State("")
 		shown := ggui.State(true)
 		cleaned := ggui.State(0)
@@ -50,10 +50,12 @@ func reactivityPreview() ggui.Widget {
 			}
 			return matches, nil
 		})
-		row := func(_ int, item widget.EachItem[reactivePerson]) ggui.Widget {
+		row := func(_ ggui.Build, id int, item ggui.Source[reactivePerson]) ggui.Widget {
 			selected := ggui.State(false)
-			label := ggui.Derived(func(ggui.Read) string {
-				return fmt.Sprintf("%d. %s", item.Index.Get()+1, item.Value.Get().Name)
+			label := ggui.Derived(func(r ggui.Read) string {
+				list := r.Get(people)
+				idx := slices.IndexFunc(list, func(p reactivePerson) bool { return p.ID == id })
+				return fmt.Sprintf("%d. %s", idx+1, r.Get(item).Name)
 			})
 			return widget.Row(
 				ui.Checkbox(selected, "Keep this row selected"),
@@ -62,15 +64,16 @@ func reactivityPreview() ggui.Widget {
 		}
 		return widget.Column(
 			ui.TextField(query).Name("Reactive search").Placeholder("Search names; type error to fail"),
-			ui.Button("Retry request", results.Reload).Outline(),
+			ui.Button("Retry request", func(ggui.UI) { results.Reload() }).Outline(),
 			ggui.Await(results).
 				Pending(func() ggui.Widget { return widget.Text("Searching…") }).
 				Then(func(value ggui.Readable[[]reactivePerson]) ggui.Widget {
-					return widget.EachKeyed(value, func(p reactivePerson) int { return p.ID }, func(_ int, item widget.EachItem[reactivePerson]) ggui.Widget {
-						return widget.TextOf(ggui.Map(item.Value, func(p reactivePerson) string { return p.Name }))
+					src := ggui.Derived(func(ggui.Read) []reactivePerson { return value.Get() })
+					return widget.EachKeyed(src, func(p reactivePerson) int { return p.ID }, func(_ ggui.Build, _ int, item ggui.Source[reactivePerson]) ggui.Widget {
+						return widget.TextOf(ggui.Map(item, func(p reactivePerson) string { return p.Name }))
 					}).Else(func() ggui.Widget { return widget.Text("No matches") })
 				}).Catch(func(err ggui.Readable[error]) ggui.Widget { return widget.Textf("%v", err) }),
-			ui.Button("Reverse keyed rows", func() {
+			ui.Button("Reverse keyed rows", func(ggui.UI) {
 				people.Update(func(p []reactivePerson) []reactivePerson {
 					out := slices.Clone(p)
 					slices.Reverse(out)
@@ -82,7 +85,7 @@ func reactivityPreview() ggui.Widget {
 			ggui.If(shown, func() ggui.Widget {
 				count := ggui.State(0)
 				ggui.OnCleanup(func() { ggui.Add(cleaned, 1) })
-				return widget.Row(widget.Textf("Local count: %d", count), ui.Button("Increment local", func() { ggui.Add(count, 1) })).Gap(8)
+				return widget.Row(widget.Textf("Local count: %d", count), ui.Button("Increment local", func(ggui.UI) { ggui.Add(count, 1) })).Gap(8)
 			}),
 			widget.Textf("Disposed branches: %d", cleaned),
 		).Gap(8)

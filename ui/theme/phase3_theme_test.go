@@ -260,7 +260,7 @@ func TestPhase3ProvideReactiveWithoutRebuildingChild(t *testing.T) {
 	layouts := 0
 	var seen theme.Theme
 
-	child := ggui.Component(func() ggui.Widget {
+	child := ggui.Component(func(ggui.Build) ggui.Widget {
 		builds++
 		return ggui.Cached(ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 			layouts++
@@ -314,7 +314,7 @@ func TestPhase3ReactiveOverrideTracksSignalsInsideCallback(t *testing.T) {
 	layouts := 0
 	var seen theme.Theme
 
-	child := ggui.Component(func() ggui.Widget {
+	child := ggui.Component(func(ggui.Build) ggui.Widget {
 		builds++
 		return ggui.Cached(ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 			layouts++
