@@ -2,7 +2,7 @@ package ggui
 
 import "github.com/ironpark/ggui/internal/devstate"
 
-// StateValue.Keep marks state that ggui dev keeps across a restart; package
+// StateValue.DevKeep marks state that ggui dev keeps across a restart; package
 // devstate is the channel it travels over. When ggui dev asks for it, the
 // kept values are read on the UI thread, between frames, so that one is
 // not read while a handler is halfway through changing it: the running

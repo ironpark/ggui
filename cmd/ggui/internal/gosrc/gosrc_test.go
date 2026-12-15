@@ -184,10 +184,13 @@ func TestCheckFiles(t *testing.T) {
 
 	// Half written when first read, whole by the second.
 	os.WriteFile(half, []byte(full[:20]), 0o644)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		time.Sleep(20 * time.Millisecond)
 		os.WriteFile(half, []byte(full), 0o644)
 	}()
+	defer func() { <-done }()
 	if err := CheckFiles(ctx, []string{half}, name, 200*time.Millisecond); err != nil {
 		t.Errorf("a file completed before the second read: %v", err)
 	}

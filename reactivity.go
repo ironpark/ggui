@@ -273,7 +273,7 @@ func AssertUIThread(op string) { reactive.CheckUIThread(op) }
 
 // DevKeepActive reports whether ggui dev is keeping state for this process
 // across rebuilds. Optional packages such as router use it to avoid
-// allocating kept state (via StateValue.Keep) when the app is not running
+// allocating kept state (via StateValue.DevKeep) when the app is not running
 // under ggui dev.
 //
 // Outside ggui dev it returns false without starting a goroutine or opening

@@ -150,24 +150,24 @@ an app outlives a ggui that is killed with `SIGKILL`.
 
 A restart starts the app afresh, which after every save would mean
 clicking back to the screen being worked on. State the app marks with
-`Keep` is carried over to the new build instead:
+`DevKeep` is carried over to the new build instead:
 
 ```go
-count := ggui.State(0).Keep("count")
-form := ggui.State(Signup{}).Keep("signup.form")
-r := router.New(routes...).Keep("router") // the page it was on
+count := ggui.State(0).DevKeep("count")
+form := ggui.State(Signup{}).DevKeep("signup.form")
+r := router.New(routes...).DevKeep("router") // the page it was on
 ```
 
 Before dev stops the running app, it asks it for the values it keeps,
 which the app encodes as JSON, and holds them for the new build, which is
-handed them as it starts. A state is restored when `Keep` is called, so one
+handed them as it starts. A state is restored when `DevKeep` is called, so one
 kept in the app's setup shows its value in the first frame, and one kept in
 a page the router mounts takes its value when that page mounts. The app
 finds dev's channel in `GGUI_DEV_STATE`: a unix socket in a directory of
 the temporary directory that only the user may enter, or on Windows, every
 version of it, a named pipe with a random name that only the user may
 open and no other machine may reach. Started any other way, or built for
-release, the app keeps nothing, and `Keep` costs a check. See
+release, the app keeps nothing, and `DevKeep` costs a check. See
 [State and components](reactivity.md#keeping-state-while-developing) for
 what is kept and when.
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/config"
+	"github.com/ironpark/ggui/cmd/ggui/internal/vet"
 )
 
 // checkout returns the root of the ggui checkout this test runs in.
@@ -57,6 +58,13 @@ func TestInitCompiles(t *testing.T) {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
 		}
+	}
+	diags, err := vet.AnalyzePaths([]string{dir}, vet.Options{})
+	if err != nil {
+		t.Fatalf("ggui vet: %v", err)
+	}
+	if len(diags) > 0 {
+		t.Fatalf("ggui vet reported diagnostics on scaffolded app: %+v", diags)
 	}
 }
 
