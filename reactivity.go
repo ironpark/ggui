@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -49,14 +50,230 @@ type (
 // State returns a new signal holding v.
 func State[T any](v T) *StateValue[T] { return reactive.State(v) }
 
+const maxUntrackedEnvMemos = 32
+
 // Derived returns a memo of fn, recomputed when what it reads changes.
+// If fn never calls r.Env(), it uses a single memo with zero Env overhead.
+// If fn calls r.Env(), evaluations are isolated per subtree Env revision so
+// reading the same Derived under sibling Provide subtrees never pollutes the
+// cache across subtrees, and tracked per-Env memos are evicted automatically
+// when their last subscriber disconnects.
 func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 	if fn == nil {
 		panic("ggui: Derived requires a non-nil callback")
 	}
-	return reactive.Derived(func() T {
-		return withRead(Env{}, false, fn)
+	var (
+		mu             sync.Mutex
+		envSensitive   bool
+		primaryEnvSet  bool
+		primaryEnv     Env
+		activeParent   *Read
+		justDetected   bool
+		savedEq        func(T, T) bool
+		envMemos       map[uint64]*DerivedValue[T]
+		untrackedMemos map[uint64]*DerivedValue[T]
+	)
+
+	makeEnvMemo := func(env Env, tracked bool) *DerivedValue[T] {
+		rev := env.rev
+		var sub *DerivedValue[T]
+		sub = reactive.Derived(func() T {
+			return withRead(env, true, fn)
+		})
+		if savedEq != nil {
+			sub.WithEqual(savedEq)
+		}
+		if tracked {
+			sub.SetOnDisconnect(func() {
+				mu.Lock()
+				if envMemos[rev] == sub {
+					delete(envMemos, rev)
+				}
+				mu.Unlock()
+			})
+		}
+		return sub
+	}
+
+	var primary *DerivedValue[T]
+	primary = reactive.Derived(func() T {
+		mu.Lock()
+		pinned := primaryEnvSet
+		pEnv := primaryEnv
+		parent := activeParent
+		mu.Unlock()
+		if pinned {
+			return withRead(pEnv, true, fn)
+		}
+		var readEnv bool
+		var gotEnv Env
+		var envFn func() (Env, bool)
+		if parent != nil {
+			p := *parent
+			envFn = func() (Env, bool) {
+				return p.peekEnv(), true
+			}
+		} else {
+			envFn = func() (Env, bool) {
+				return reactive.Untrack(CurrentEnv), true
+			}
+		}
+		v := withReadOpts(Env{}, false, envFn, &readEnv, &gotEnv, fn)
+		if readEnv {
+			mu.Lock()
+			if !primaryEnvSet {
+				primaryEnv = gotEnv
+				primaryEnvSet = true
+			}
+			if !envSensitive {
+				envSensitive = true
+				justDetected = true
+			}
+			mu.Unlock()
+		}
+		return v
 	})
+
+	getIn := func(ctx any) T {
+		if primary.Disposed() {
+			return primary.GetPrimary()
+		}
+		var parentRead Read
+		hasParent := false
+		if r, ok := ctx.(Read); ok {
+			parentRead = r
+			hasParent = true
+		}
+
+		mu.Lock()
+		sensitive := envSensitive
+		mu.Unlock()
+
+		if !sensitive {
+			mu.Lock()
+			prevParent := activeParent
+			prevDetected := justDetected
+			if hasParent {
+				activeParent = &parentRead
+			} else {
+				activeParent = nil
+			}
+			justDetected = false
+			mu.Unlock()
+
+			var detected bool
+			val := func() T {
+				defer func() {
+					mu.Lock()
+					detected = justDetected
+					activeParent = prevParent
+					justDetected = prevDetected
+					mu.Unlock()
+				}()
+				return primary.GetPrimary()
+			}()
+
+			if detected {
+				if hasParent {
+					_ = parentRead.Env()
+				} else {
+					_ = CurrentEnv()
+				}
+			}
+			return val
+		}
+
+		var env Env
+		if hasParent {
+			env = parentRead.Env()
+		} else {
+			env = CurrentEnv()
+		}
+		rev := env.rev
+
+		mu.Lock()
+		if primaryEnvSet && rev == primaryEnv.rev {
+			mu.Unlock()
+			return primary.GetPrimary()
+		}
+		tracked := reactive.HasListener()
+		var sub *DerivedValue[T]
+		if tracked {
+			sub = envMemos[rev]
+			if sub == nil {
+				if u := untrackedMemos[rev]; u != nil {
+					delete(untrackedMemos, rev)
+					sub = u
+					sub.SetOnDisconnect(func() {
+						mu.Lock()
+						if envMemos[rev] == sub {
+							delete(envMemos, rev)
+						}
+						mu.Unlock()
+					})
+				} else {
+					sub = makeEnvMemo(env, true)
+				}
+				if envMemos == nil {
+					envMemos = make(map[uint64]*DerivedValue[T])
+				}
+				envMemos[rev] = sub
+			}
+		} else {
+			if s := envMemos[rev]; s != nil {
+				sub = s
+			} else if u := untrackedMemos[rev]; u != nil {
+				sub = u
+			} else {
+				sub = makeEnvMemo(env, false)
+				if untrackedMemos == nil {
+					untrackedMemos = make(map[uint64]*DerivedValue[T])
+				}
+				if len(untrackedMemos) >= maxUntrackedEnvMemos {
+					clear(untrackedMemos)
+				}
+				untrackedMemos[rev] = sub
+			}
+		}
+		mu.Unlock()
+		return sub.Get()
+	}
+
+	onWithEqual := func(eq func(T, T) bool) {
+		mu.Lock()
+		savedEq = eq
+		var subs []*DerivedValue[T]
+		for _, s := range envMemos {
+			subs = append(subs, s)
+		}
+		for _, s := range untrackedMemos {
+			subs = append(subs, s)
+		}
+		mu.Unlock()
+		for _, s := range subs {
+			s.WithEqual(eq)
+		}
+	}
+
+	onDispose := func() {
+		mu.Lock()
+		var subs []*DerivedValue[T]
+		for _, s := range envMemos {
+			subs = append(subs, s)
+		}
+		for _, s := range untrackedMemos {
+			subs = append(subs, s)
+		}
+		clear(envMemos)
+		clear(untrackedMemos)
+		mu.Unlock()
+		for _, s := range subs {
+			s.Dispose()
+		}
+	}
+
+	primary.SetContextHooks(getIn, onWithEqual, onDispose)
+	return primary
 }
 
 type unformattableHandle interface{ isUnformattableHandle() }
@@ -121,6 +338,8 @@ func resolveFormatArg(r Read, arg any) any {
 	switch v := arg.(type) {
 	case interface{ readAny(Read) any }:
 		return v.readAny(r)
+	case interface{ GetAnyIn(any) any }:
+		return v.GetAnyIn(r)
 	case reactive.AnyReader:
 		return v.GetAny()
 	default:
@@ -928,7 +1147,7 @@ func (w *AwaitWidget[T]) Catch(build func(Readable[error]) Widget) *AwaitWidget[
 	return w
 }
 func (w *AwaitWidget[T]) Layout(c Constraints, env Env) Size { return w.comp.Layout(c, env) }
-func (w *AwaitWidget[T]) Paint(dst *Canvas, r Rect)          { w.comp.Paint(dst, r) }
+func (w *AwaitWidget[T]) Paint(dst *Canvas, r Rect)          { dst.Paint(w.comp, r) }
 
 // Vacant implements Vacant: the current state's builder returned nothing or a
 // vacant widget.
@@ -954,20 +1173,30 @@ func Async[T any](work func(context.Context) (T, error), done func(T, error)) Cl
 	owner := reactive.CurrentOwner()
 	ctx, cancel := context.WithCancel(context.Background())
 	var cancelled atomic.Bool
+	unregister := func() {}
 	stop := func() {
 		cancelled.Store(true)
 		cancel()
+		unregister()
 	}
 	if owner != nil {
-		OnCleanup(stop)
+		unregister = reactive.OnCleanupTicket(stop)
+	}
+	if cancelled.Load() {
+		return stop
 	}
 	go func() {
+		defer cancel()
 		v, err := work(ctx)
-		if cancelled.Load() || ctx.Err() != nil {
+		wasCancelled := cancelled.Load() || ctx.Err() != nil
+		cancel()
+		if wasCancelled || (owner != nil && owner.Disposed()) {
+			unregister()
 			return
 		}
 		post(func() {
-			if cancelled.Load() || ctx.Err() != nil || (owner != nil && owner.Disposed()) {
+			unregister()
+			if cancelled.Load() || (owner != nil && owner.Disposed()) {
 				return
 			}
 			if done != nil {

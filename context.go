@@ -33,14 +33,21 @@ func (t turnToken) mustValid(kind string) {
 // callbacks. Mutations are absent from Read at compile time, and using a zero
 // or expired Read panics at runtime.
 type Read struct {
-	tok    turnToken
-	env    Env
-	hasEnv bool
+	tok     turnToken
+	env     Env
+	hasEnv  bool
+	envFn   func() (Env, bool)
+	envRead *bool
+	envOut  *Env
 }
 
 func (Read) isUnformattableHandle() {}
 
 func withRead[T any](env Env, hasEnv bool, fn func(Read) T) T {
+	return withReadOpts(env, hasEnv, nil, nil, nil, fn)
+}
+
+func withReadOpts[T any](env Env, hasEnv bool, envFn func() (Env, bool), envRead *bool, envOut *Env, fn func(Read) T) T {
 	tok := newTurnToken()
 	defer tok.expire()
 	if l := runningLoop(); l != nil {
@@ -48,7 +55,7 @@ func withRead[T any](env Env, hasEnv bool, fn func(Read) T) T {
 		f.inRead.Add(1)
 		defer f.inRead.Add(-1)
 	}
-	return fn(Read{tok: tok, env: env, hasEnv: hasEnv})
+	return fn(Read{tok: tok, env: env, hasEnv: hasEnv, envFn: envFn, envRead: envRead, envOut: envOut})
 }
 
 // Get reads src and subscribes the active computation to it.
@@ -60,16 +67,52 @@ func (r Read) Get[T any](src Source[T]) T {
 	if ri, ok := any(src).(interface{ readIn(Read) T }); ok {
 		return ri.readIn(r)
 	}
+	if rc, ok := any(src).(interface{ GetIn(any) T }); ok {
+		return rc.GetIn(r)
+	}
 	return src.Get()
 }
 
 // Env returns the active subtree Env when available, or CurrentEnv() otherwise.
 func (r Read) Env() Env {
 	r.tok.mustValid("Read")
-	if r.hasEnv {
-		return r.env
+	if r.envRead != nil {
+		*r.envRead = true
 	}
-	return CurrentEnv()
+	var env Env
+	switch {
+	case r.envFn != nil:
+		if live, ok := r.envFn(); ok {
+			env = live
+		} else if r.hasEnv {
+			env = r.env
+		} else {
+			env = CurrentEnv()
+		}
+	case r.hasEnv:
+		env = r.env
+	default:
+		env = CurrentEnv()
+	}
+	if r.envOut != nil {
+		*r.envOut = env
+	}
+	return env
+}
+
+// peekEnv resolves r's Env without tracking reactive reads or mutating r.envRead.
+func (r Read) peekEnv() Env {
+	return reactive.Untrack(func() Env {
+		if r.envFn != nil {
+			if live, ok := r.envFn(); ok {
+				return live
+			}
+		}
+		if r.hasEnv {
+			return r.env
+		}
+		return CurrentEnv()
+	})
 }
 
 // UI is a UI-thread action capability passed to event handlers, Watch
@@ -190,28 +233,40 @@ func (u UI) Async[In, Out any](in In, work func(context.Context, In) (Out, error
 	owner := u.owner
 	ctx, cancel := context.WithCancel(context.Background())
 	var cancelled atomic.Bool
+	unregister := func() {}
 	stop := func() {
 		cancelled.Store(true)
 		cancel()
+		unregister()
 	}
 	if owner != nil {
 		reactive.WithOwner(owner, func() {
-			OnCleanup(stop)
+			unregister = reactive.OnCleanupTicket(stop)
 		})
 	}
+	if cancelled.Load() {
+		return stop
+	}
 	go func() {
+		defer cancel()
 		out, err := work(ctx, in)
-		if cancelled.Load() || ctx.Err() != nil {
+		wasCancelled := cancelled.Load() || ctx.Err() != nil
+		cancel()
+		if wasCancelled || (owner != nil && owner.Disposed()) {
+			unregister()
 			return
 		}
-		post(func() {
-			if cancelled.Load() || ctx.Err() != nil || (owner != nil && owner.Disposed()) {
+		if !post(func() {
+			unregister()
+			if cancelled.Load() || (owner != nil && owner.Disposed()) {
 				return
 			}
 			if done != nil {
 				withUI(owner, post, func(ui UI) { done(ui, out, err) })
 			}
-		})
+		}) {
+			unregister()
+		}
 	}()
 	return stop
 }
@@ -233,10 +288,10 @@ func (u UI) Present(o Overlay) Cleanup {
 	}
 	l := u.resolveLoop()
 	if l == nil {
-		if loopOf(u.owner) != nil {
-			return func() {}
+		if u.post == nil && loopOf(u.owner) == nil && runningLoop() == nil {
+			panic("ggui: UI.Present requires an active window or probe")
 		}
-		panic("ggui: UI.Present requires an active window or probe")
+		return func() {}
 	}
 	var fallbackEnv Env
 	hasFallback := false
@@ -274,17 +329,32 @@ func (p Port) Post(fn func(UI)) bool {
 
 // Build is a mount-time setup capability passed to ComponentB and RemountB.
 type Build struct {
-	tok   turnToken
-	owner *reactive.Computation
-	env   func() (Env, bool)
+	tok         turnToken
+	owner       *reactive.Computation
+	env         func() (Env, bool)
+	trackEnv    func() (Env, bool)
+	markEnvSync func()
 }
 
 func (Build) isUnformattableHandle() {}
 
 func withBuild[T any](owner *reactive.Computation, envFn func() (Env, bool), fn func(Build) T) T {
+	return withBuildOpts(owner, envFn, nil, nil, fn)
+}
+
+func withBuildOpts[T any](owner *reactive.Computation, envFn, trackEnv func() (Env, bool), markEnvSync func(), fn func(Build) T) T {
 	tok := newTurnToken()
 	defer tok.expire()
-	return fn(Build{tok: tok, owner: owner, env: envFn})
+	return fn(Build{tok: tok, owner: owner, env: envFn, trackEnv: trackEnv, markEnvSync: markEnvSync})
+}
+
+func (b Build) currentEnv() (Env, bool) {
+	if b.env != nil {
+		if env, ok := b.env(); ok {
+			return env, true
+		}
+	}
+	return Env{}, false
 }
 
 func (b Build) resolveLoop() *frameLoop {
@@ -383,9 +453,17 @@ func (b Build) Effect(fn func(r Read) Cleanup) {
 	if fn == nil {
 		panic("ggui: Build.Effect requires a non-nil callback")
 	}
+	if b.markEnvSync != nil {
+		b.markEnvSync()
+	}
+	envFn := b.trackEnv
+	if envFn == nil {
+		envFn = b.env
+	}
 	reactive.WithOwner(b.owner, func() {
 		reactive.Effect(func() Cleanup {
-			return withRead(Env{}, false, fn)
+			env, hasEnv := b.currentEnv()
+			return withReadOpts(env, hasEnv, envFn, nil, nil, fn)
 		})
 	})
 }
@@ -399,8 +477,15 @@ func (b Build) Watch[T any](src Source[T], fn func(u UI, v T) Cleanup) {
 	if fn == nil {
 		panic("ggui: Build.Watch requires a non-nil callback")
 	}
+	if b.markEnvSync != nil {
+		b.markEnvSync()
+	}
 	owner := b.owner
 	post := loopTryPost(owner)
+	envFn := b.trackEnv
+	if envFn == nil {
+		envFn = b.env
+	}
 	reactive.WithOwner(owner, func() {
 		var cleanup Cleanup
 		OnCleanup(func() {
@@ -410,7 +495,8 @@ func (b Build) Watch[T any](src Source[T], fn func(u UI, v T) Cleanup) {
 			}
 		})
 		reactive.Observe(func() {
-			v := withRead(Env{}, false, func(r Read) T { return r.Get(src) })
+			env, hasEnv := b.currentEnv()
+			v := withReadOpts(env, hasEnv, envFn, nil, nil, func(r Read) T { return r.Get(src) })
 			UntrackDo(func() {
 				if cleanup != nil {
 					cleanup()
@@ -500,6 +586,70 @@ func (l Lifted[T, V]) GetAny() any { return l.Get() }
 
 func (l Lifted[T, V]) isInvalidSource() bool { return l.eval == nil }
 
+type liveEnvSnapshot struct {
+	env Env
+	ok  bool
+}
+
+type envSyncWidget struct {
+	comp    *ComponentWidget
+	envSig  **StateValue[liveEnvSnapshot]
+	hasEnv  bool
+	lastRev uint64
+	child   Widget
+}
+
+func (w *envSyncWidget) Layout(c Constraints, env Env) Size {
+	if cur, ok := w.comp.liveEnvOf(); ok {
+		if !w.hasEnv || w.lastRev != cur.rev {
+			w.hasEnv = true
+			w.lastRev = cur.rev
+			if sig := *w.envSig; sig != nil {
+				sig.Set(liveEnvSnapshot{env: cur, ok: true})
+			}
+		}
+	}
+	if w.child == nil {
+		return c.Constrain(Size{})
+	}
+	return w.child.Layout(c, env)
+}
+
+func (w *envSyncWidget) Paint(dst *Canvas, r Rect) {
+	if w.child != nil {
+		dst.Paint(w.child, r)
+	}
+}
+
+func (w *envSyncWidget) Baseline() (float64, bool) { return BaselineOf(w.child) }
+func (w *envSyncWidget) Vacant() bool              { return w.child == nil || IsVacant(w.child) }
+func (w *envSyncWidget) ProxyChild() Widget        { return w.child }
+
+func buildWithLiveEnv(comp *ComponentWidget, setup func(b Build) Widget) Widget {
+	var envSig *StateValue[liveEnvSnapshot]
+	needsSync := false
+	trackEnv := func() (Env, bool) {
+		if envSig == nil {
+			cur, ok := comp.liveEnvOf()
+			envSig = State(liveEnvSnapshot{env: cur, ok: ok}).WithEqual(func(a, b liveEnvSnapshot) bool {
+				return a.ok == b.ok && a.env.rev == b.env.rev
+			})
+		}
+		snap := envSig.Get()
+		return snap.env, snap.ok
+	}
+	markSync := func() { needsSync = true }
+	child := withBuildOpts(reactive.CurrentOwner(), comp.liveEnvOf, trackEnv, markSync, setup)
+	if !needsSync {
+		return child
+	}
+	return &envSyncWidget{
+		comp:   comp,
+		envSig: &envSig,
+		child:  child,
+	}
+}
+
 // ComponentB runs setup once when mounted, passing a Build capability.
 func ComponentB(setup func(b Build) Widget) *ComponentWidget {
 	if setup == nil {
@@ -507,7 +657,7 @@ func ComponentB(setup func(b Build) Widget) *ComponentWidget {
 	}
 	var comp *ComponentWidget
 	comp = Component(func() Widget {
-		return withBuild(reactive.CurrentOwner(), comp.liveEnvOf, setup)
+		return buildWithLiveEnv(comp, setup)
 	})
 	return comp
 }
@@ -523,7 +673,7 @@ func RemountB[K comparable](key Source[K], build func(b Build, k K) Widget) *Com
 	}
 	var comp *ComponentWidget
 	comp = Remount(key, func(k K) Widget {
-		return withBuild(reactive.CurrentOwner(), comp.liveEnvOf, func(b Build) Widget {
+		return buildWithLiveEnv(comp, func(b Build) Widget {
 			return build(b, k)
 		})
 	})

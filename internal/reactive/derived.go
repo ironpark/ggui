@@ -24,7 +24,34 @@ type DerivedValue[T any] struct {
 	deps      []depVer
 	computed  bool
 	connected bool
+
+	getIn        func(ctx any) T
+	onWithEqual  func(func(T, T) bool)
+	onDispose    func()
+	onDisconnect func()
 }
+
+// HasListener reports whether a reactive computation is currently tracking reads.
+func HasListener() bool { return current().listener != nil }
+
+// SetContextHooks attaches optional context-aware routing hooks to m.
+func (m *DerivedValue[T]) SetContextHooks(
+	getIn func(ctx any) T,
+	onWithEqual func(func(T, T) bool),
+	onDispose func(),
+) {
+	m.getIn = getIn
+	m.onWithEqual = onWithEqual
+	m.onDispose = onDispose
+}
+
+// SetOnDisconnect registers fn to run whenever m detaches on 0 subscribers.
+func (m *DerivedValue[T]) SetOnDisconnect(fn func()) {
+	m.onDisconnect = fn
+}
+
+// Disposed reports whether m has been disposed.
+func (m *DerivedValue[T]) Disposed() bool { return m.eff.Disposed() }
 
 // Derived creates a lazy, ownerless read-only value. fn runs on the first Get
 // and when read after its dependencies change. State writes inside fn panic.
@@ -115,11 +142,17 @@ func (m *DerivedValue[T]) disconnect() {
 	m.connected = false
 	m.eff.clearSources()
 	m.eff.state = stateDirty
+	if m.onDisconnect != nil {
+		m.onDisconnect()
+	}
 }
 
 // WithEqual controls whether a newly computed value notifies readers.
 func (m *DerivedValue[T]) WithEqual(eq func(T, T) bool) *DerivedValue[T] {
 	m.sig.WithEqual(eq)
+	if m.onWithEqual != nil {
+		m.onWithEqual(eq)
+	}
 	return m
 }
 
@@ -133,24 +166,46 @@ func Combine[A, B, C any](a Readable[A], b Readable[B], fn func(A, B) C) *Derive
 	return Derived(func() C { return fn(a.Get(), b.Get()) })
 }
 
-// Get returns the memoized value and subscribes the running Effect, if any.
-func (m *DerivedValue[T]) Get() T {
+// GetPrimary evaluates m directly without invoking any context routing hook.
+func (m *DerivedValue[T]) GetPrimary() T {
 	m.sig.checkThread("DerivedValue.Get")
 	sc := current()
 	m.ensureFresh(sc.listener != nil || m.connected)
 	return m.sig.Get()
 }
 
+// Get returns the memoized value and subscribes the running Effect, if any.
+func (m *DerivedValue[T]) Get() T {
+	if m.getIn != nil {
+		return m.getIn(nil)
+	}
+	return m.GetPrimary()
+}
+
+// GetIn evaluates m in an optional caller-supplied context.
+func (m *DerivedValue[T]) GetIn(ctx any) T {
+	if m.getIn != nil {
+		return m.getIn(ctx)
+	}
+	return m.GetPrimary()
+}
+
 // GetAny returns the value as any and subscribes, for Sprintf.
 func (m *DerivedValue[T]) GetAny() any { return m.Get() }
+
+// GetAnyIn evaluates m in an optional caller-supplied context and returns it as any.
+func (m *DerivedValue[T]) GetAnyIn(ctx any) any { return m.GetIn(ctx) }
 
 // Dispose detaches m from upstream sources. Readers keep seeing the last computed value.
 func (m *DerivedValue[T]) Dispose() {
 	if m.eff.disposed {
 		return
 	}
-	m.eff.disposed = true
+	m.eff.markDisposed()
 	m.disconnect()
+	if m.onDispose != nil {
+		m.onDispose()
+	}
 }
 
 // Map chains another derivation onto m.

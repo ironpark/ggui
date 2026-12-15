@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 )
 
 var liveTracker struct {
@@ -73,9 +74,10 @@ type Computation struct {
 	// loop is the frame loop this Computation belongs to, held only so that
 	// flushUsers can tell one loop's effects from another's. It is never
 	// dereferenced here, so the reactive core needs no frame loop type.
-	loop     any
-	running  bool
-	disposed bool
+	loop           any
+	running        bool
+	disposed       bool
+	disposedAtomic atomic.Bool
 
 	// cell is the memo's value this Computation computes, if it is a memo's:
 	// what carries staleness on to the memo's own readers.
@@ -90,7 +92,8 @@ type Computation struct {
 	owner                    *Computation
 	firstChild, lastChild    *Computation
 	prevSibling, nextSibling *Computation
-	cleanups                 []func()
+	cleanupsMu               sync.Mutex
+	cleanups                 []cleanupEntry
 
 	// registered is whether the runtime counts the computation; sources
 	// are the signals it read when it last ran.
@@ -193,25 +196,66 @@ func (e *Computation) detach() {
 	e.owner, e.prevSibling, e.nextSibling = nil, nil, nil
 }
 
+type cleanupEntry struct {
+	fn     func()
+	ticket *cleanupTicket
+}
+
+type cleanupTicket struct {
+	removed atomic.Bool
+}
+
+func (e *Computation) markDisposed() {
+	e.disposed = true
+	e.disposedAtomic.Store(true)
+}
+
+func (e *Computation) markSubtreeDisposedAtomic() {
+	e.disposedAtomic.Store(true)
+	for c := e.firstChild; c != nil; c = c.nextSibling {
+		c.markSubtreeDisposedAtomic()
+	}
+}
+
+func (e *Computation) removeCleanupTicket(t *cleanupTicket) {
+	e.cleanupsMu.Lock()
+	defer e.cleanupsMu.Unlock()
+	for i := len(e.cleanups) - 1; i >= 0; i-- {
+		if e.cleanups[i].ticket == t {
+			copy(e.cleanups[i:], e.cleanups[i+1:])
+			last := len(e.cleanups) - 1
+			e.cleanups[last] = cleanupEntry{}
+			e.cleanups = e.cleanups[:last]
+			if len(e.cleanups) == 0 && cap(e.cleanups) > 16 {
+				e.cleanups = nil
+			}
+			return
+		}
+	}
+}
+
 // reset undoes everything the last run set up: child effects, cleanups and
 // subscriptions. It runs before each re-run and on dispose.
 func (e *Computation) reset() {
-	var cleanups []func()
+	var cleanups []cleanupEntry
 	defer func() {
 		for _, s := range e.sources {
 			s.unsubscribe(e)
 		}
 		clear(cleanups)
 		clear(e.sources)
+		e.cleanupsMu.Lock()
 		if e.disposed {
 			e.sources = nil
 			clear(e.cleanups)
 			e.cleanups = nil
+			e.cleanupsMu.Unlock()
 			return
 		}
 		if e.cleanups == nil && cleanups != nil {
 			e.cleanups = cleanups[:0]
 		}
+		e.cleanupsMu.Unlock()
 		e.sources = e.sources[:0]
 	}()
 
@@ -230,12 +274,17 @@ func (e *Computation) reset() {
 	// it reads: every re-run used to grow both afresh. The cleanups are
 	// taken first, so that one which somehow registers another sees an
 	// empty list rather than the one being run.
+	e.cleanupsMu.Lock()
 	cleanups = e.cleanups
 	e.cleanups = nil
+	e.cleanupsMu.Unlock()
 	if len(cleanups) > 0 {
 		WithOwner(nil, func() {
-			for _, v := range slices.Backward(cleanups) {
-				v()
+			for _, entry := range slices.Backward(cleanups) {
+				if entry.ticket != nil && !entry.ticket.removed.CompareAndSwap(false, true) {
+					continue
+				}
+				entry.fn()
 			}
 		})
 	}
@@ -255,7 +304,8 @@ func (e *Computation) dispose() {
 	if e.disposed {
 		return
 	}
-	e.disposed = true
+	e.markDisposed()
+	e.markSubtreeDisposedAtomic()
 	if e.liveTracked {
 		e.liveTracked = false
 		untrackLive(e.rt)
@@ -325,7 +375,7 @@ func newComputation(fn func(), user bool) *Computation {
 		e.region = owner.region
 	}
 	if owner.disposed {
-		e.disposed = true
+		e.markDisposed()
 		return e
 	}
 	if e.rt == nil {
@@ -421,7 +471,7 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 			r.region = prevOwner.region
 		}
 		if prevOwner.disposed {
-			r.disposed = true
+			r.markDisposed()
 		} else {
 			r.attach(prevOwner)
 			if persistent && identity == nil && hasKeyRoot(prevOwner) {
@@ -468,14 +518,56 @@ func OnCleanup(fn func()) {
 		WithOwner(nil, fn)
 		return
 	}
-	o.cleanups = append(o.cleanups, fn)
+	o.cleanupsMu.Lock()
+	o.cleanups = append(o.cleanups, cleanupEntry{fn: fn})
+	o.cleanupsMu.Unlock()
+}
+
+// OnCleanupTicket registers fn on the current owner like OnCleanup and returns
+// an idempotent, goroutine-safe unregister function that removes fn from the
+// owner and reclaims its slot. If the owner is already disposed, fn runs
+// immediately and the returned unregister is a no-op.
+func OnCleanupTicket(fn func()) (unregister func()) {
+	o := CurrentOwner()
+	if o == nil {
+		panic("ggui: OnCleanupTicket requires an owner")
+	}
+	if fn == nil {
+		return func() {}
+	}
+	if o.disposed {
+		WithOwner(nil, fn)
+		return func() {}
+	}
+	t := &cleanupTicket{}
+	o.cleanupsMu.Lock()
+	o.cleanups = append(o.cleanups, cleanupEntry{fn: fn, ticket: t})
+	o.cleanupsMu.Unlock()
+	return func() {
+		if !t.removed.CompareAndSwap(false, true) {
+			return
+		}
+		o.removeCleanupTicket(t)
+	}
 }
 
 // The frame loop drives the reactive core from the root package. These are
 // the entry points it needs; everything else here stays private.
 
 // Disposed reports whether this computation's owner has been torn down.
-func (e *Computation) Disposed() bool { return e.disposed }
+// Safe to call concurrently from any goroutine.
+func (e *Computation) Disposed() bool { return e.disposedAtomic.Load() }
+
+// CleanupCount returns the number of currently registered cleanups on e.
+func (e *Computation) CleanupCount() int {
+	if e == nil {
+		return 0
+	}
+	e.cleanupsMu.Lock()
+	n := len(e.cleanups)
+	e.cleanupsMu.Unlock()
+	return n
+}
 
 // Origin is where this computation was created, in a ggui_debug build, for
 // the ErrCycle message the frame loop builds.
