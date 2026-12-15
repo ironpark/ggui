@@ -18,8 +18,8 @@ func TestRoleOfInThreadsProvideEnvToComponentSetup(t *testing.T) {
 	w := Provide(k1, 42,
 		Provide(k2, "hello",
 			Component(func(Build) Widget {
-				got1, _ = CurrentEnv().Get(k1)
-				got2, _ = CurrentEnv().Get(k2)
+				got1, _ = currentEnv().Get(k1)
+				got2, _ = currentEnv().Get(k2)
 				return WithRole(role, "found", Empty())
 			}),
 		),
@@ -42,7 +42,7 @@ func TestRoleOfInThreadsProvideEnvToComponentSetup(t *testing.T) {
 	// RoleOf delegates via CurrentEnv() and also threads Provide env.
 	var got3 int
 	w2 := Provide(k1, 99, Component(func(Build) Widget {
-		got3, _ = CurrentEnv().Get(k1)
+		got3, _ = currentEnv().Get(k1)
 		return WithRole(role, "via-roleof", Empty())
 	}))
 	gotRole2, ok := RoleOf(role, w2)

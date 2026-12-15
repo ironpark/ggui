@@ -32,7 +32,10 @@ type DerivedValue[T any] struct {
 }
 
 // HasListener reports whether a reactive computation is currently tracking reads.
-func HasListener() bool { return current().listener != nil }
+func HasListener() bool {
+	sc := peekCurrent()
+	return sc != nil && sc.listener != nil
+}
 
 // SetContextHooks attaches optional context-aware routing hooks to m.
 func (m *DerivedValue[T]) SetContextHooks(
@@ -79,17 +82,28 @@ func (m *DerivedValue[T]) depsStale() bool {
 }
 
 func (m *DerivedValue[T]) compute() {
-	sc := current()
+	sc := pushScope(nil)
 	sc.derivedDepth++
-	defer func() { sc.derivedDepth-- }()
+	defer func() {
+		sc.derivedDepth--
+		popScope(sc)
+	}()
 
 	var newDeps []depVer
 	outer := sc.measuring
+	if outer == nil {
+		measuringCount.Add(1)
+	}
 	sc.measuring = func(src LayoutSource, version uint64) {
 		newDeps = append(newDeps, depVer{src: src, ver: version})
 	}
 	value := func() T {
-		defer func() { sc.measuring = outer }()
+		defer func() {
+			if outer == nil {
+				measuringCount.Add(-1)
+			}
+			sc.measuring = outer
+		}()
 		return m.fn()
 	}()
 	m.sig.store(sc, value)
@@ -118,16 +132,18 @@ func (m *DerivedValue[T]) ensureFresh(wantConnect bool) {
 		return
 	}
 	if !m.computed || m.depsStale() {
+		sc := pushScope(nil)
 		m.eff.running = true
-		prevListener, prevOwner := current().listener, current().owner
-		current().listener, current().owner = nil, nil
+		prevListener, prevOwner := sc.listener, sc.owner
+		sc.listener, sc.owner = nil, nil
 		completed := false
 		defer func() {
-			current().listener, current().owner = prevListener, prevOwner
+			sc.listener, sc.owner = prevListener, prevOwner
 			m.eff.running = false
 			if !completed && !m.eff.disposed {
 				m.eff.state = stateDirty
 			}
+			popScope(sc)
 		}()
 		m.compute()
 		completed = true
@@ -169,8 +185,8 @@ func Combine[A, B, C any](a Readable[A], b Readable[B], fn func(A, B) C) *Derive
 // GetPrimary evaluates m directly without invoking any context routing hook.
 func (m *DerivedValue[T]) GetPrimary() T {
 	m.sig.checkThread("DerivedValue.Get")
-	sc := current()
-	m.ensureFresh(sc.listener != nil || m.connected)
+	sc := peekCurrent()
+	m.ensureFresh((sc != nil && sc.listener != nil) || m.connected)
 	return m.sig.Get()
 }
 

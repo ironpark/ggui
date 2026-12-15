@@ -737,7 +737,7 @@ func TestIfShowingNothingTakesNoGap(t *testing.T) {
 	row := Row(EmptyBox().Size(10, 10), ggui.If(off, func() ggui.Widget {
 		return EmptyBox().Size(10, 10)
 	}), EmptyBox().Size(10, 10)).Justify(SpaceBetween)
-	row.Layout(ggui.Tight(ggui.Sz(100, 10)), ggui.Untrack(ggui.UseEnv))
+	row.Layout(ggui.Tight(ggui.Sz(100, 10)), ggui.Env{})
 	if got := row.rects[2].Origin.X; got != 90 {
 		t.Fatalf("space-between placed the last box at x=%v, want 90 with the absent child ignored", got)
 	}
@@ -745,7 +745,7 @@ func TestIfShowingNothingTakesNoGap(t *testing.T) {
 	wrap := Wrap(EmptyBox().Size(10, 10), ggui.If(off, func() ggui.Widget {
 		return EmptyBox().Size(10, 10)
 	}), EmptyBox().Size(10, 10)).Gap(4)
-	if w := wrap.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Untrack(ggui.UseEnv)).W; w != 24 {
+	if w := wrap.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{}).W; w != 24 {
 		t.Fatalf("wrap width = %v, want two boxes and one gap", w)
 	}
 }

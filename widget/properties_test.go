@@ -259,7 +259,7 @@ func TestTimelineDrivesABoundBoxAndHonorsReducedMotion(t *testing.T) {
 	}
 	done := false
 	tl.OnDone(func() { done = true })
-	ggui.SetEnv(ggui.UseEnv().With(ggui.ReducedMotionKey, true))
+	p.SetEnv(p.Env().With(ggui.ReducedMotionKey, true))
 	tl.Reverse()
 	p.Frame()
 	if ggui.Untrack(tl.Get) != 0 || !done || got.Size.W != 100 {

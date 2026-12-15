@@ -277,7 +277,7 @@ func (w *toastOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		th := theme.Of(w.env)
 		t = &th
 	}
-	curEnv := ggui.CurrentEnv()
+	curEnv := dst.Env()
 	margin := t.Space * 2
 	stackOffset := ggui.OverlayNoticeOffset(curEnv)
 	x := r.Origin.X + margin + max(0, r.Size.W-margin*2-w.cardSize.W)*w.msg.position.alignX()

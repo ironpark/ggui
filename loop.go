@@ -160,10 +160,11 @@ type frameLoop struct {
 	started bool
 	closed  bool
 
-	postMu sync.Mutex
-	posted []func()
-	wake   func()               // asks the host for a frame; nil under a Probe
-	frame  listenerList[func()] // OnFrame handlers, run at the start of every frame
+	postMu    sync.Mutex
+	posted    []func()
+	postedGID int64                // UI goroutine ID while runPosted drains posted callbacks
+	wake      func()               // asks the host for a frame; nil under a Probe
+	frame     listenerList[func()] // OnFrame handlers, run at the start of every frame
 
 	closeRequests listenerList[func() bool] // OnCloseRequest handlers, in order
 
@@ -634,11 +635,22 @@ func (l *frameLoop) runPosted() {
 	list := l.posted
 	l.posted = nil
 	l.postMu.Unlock()
+	if len(list) == 0 {
+		return
+	}
+	sc := reactive.CurrentScope()
+	prevGID := l.postedGID
+	if sc != nil {
+		l.postedGID = sc.GID()
+	} else {
+		l.postedGID = reactive.GoroutineID()
+	}
+	defer func() { l.postedGID = prevGID }()
 	for _, fn := range list {
 		if l.closed {
 			return
 		}
-		runPostedWork(fn)
+		runPostedWorkOn(sc, fn)
 	}
 }
 
@@ -665,8 +677,8 @@ func (l *frameLoop) tick(exact bool) error {
 	}
 	w := l.world()
 	w.anims.step(now)
-	if w.parent != nil && w.parent != defaultWorld {
-		w.parent.anims.step(now)
+	if p := w.unattachedParent(); p != nil {
+		p.anims.step(now)
 	}
 	if rt := l.runtime(); !rt.Flush() {
 		return cycle(rt)
@@ -958,7 +970,9 @@ func (l *frameLoop) paint(p paintPass) (bool, error) {
 // BackdropBlur has read the image yet. Defer endPaint with what it returns.
 func (l *frameLoop) beginPaint(c *Canvas) *frameState {
 	f := c.fs()
-	f.beginPass(&l.world().frame)
+	w := l.world()
+	f.beginPass(&w.frame)
+	f.world = w
 	return f
 }
 
@@ -1112,11 +1126,27 @@ func worldOf(rt *reactive.Runtime) *world {
 	if w, ok := rt.Host.(*world); ok {
 		return w
 	}
-	parent := unattachedWorld()
+	parent, _ := reactive.PeekDefaultWorld().(*world)
+	if parent == nil {
+		parent = defaultWorld
+	}
 	w := &world{busy: map[any]bool{}, parent: parent}
 	w.frame.parent = &parent.frame
 	rt.Host = w
 	return w
+}
+
+// unattachedParent returns this world's per-goroutine unattached parent world
+// if one exists, either pinned at creation time or lazily created later on the
+// current goroutine (e.g. a Tween created before NewProbe).
+func (w *world) unattachedParent() *world {
+	if w.parent != nil && w.parent != defaultWorld {
+		return w.parent
+	}
+	if uw, _ := reactive.PeekDefaultWorld().(*world); uw != nil && uw != w {
+		return uw
+	}
+	return nil
 }
 
 // chain yields w and then its parents, nearest first: where a setting w

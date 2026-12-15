@@ -30,16 +30,15 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/widget"
 )
 
 func main() {
-	useEnv := ggui.Untrack(ggui.UseEnv)
-	curEnv := ggui.CurrentEnv()
+	p := ggui.NewProbe(widget.EmptyBox(), ggui.Sz(10, 10))
+	defer p.Close()
+	useEnv := p.Env()
 	if useEnv != (ggui.Env{}) {
-		panic("UseEnv was mutated by theme init()")
-	}
-	if curEnv != (ggui.Env{}) {
-		panic("CurrentEnv was mutated by theme init()")
+		panic("Probe Env was mutated by theme init()")
 	}
 	if _, ok := useEnv.Get(ggui.BackgroundKey); ok {
 		panic("BackgroundKey populated by theme init()")

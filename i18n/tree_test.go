@@ -83,23 +83,24 @@ func TestATextFollowsTheLanguageWithoutARebuild(t *testing.T) {
 	}
 }
 
-// TestSetTranslatesOffTheTree sets a Localizer for the
-// application: a message read outside layout, and a text no Provide
-// covers, are translated by it, and Watch runs again on a switch.
-func TestSetTranslatesOffTheTree(t *testing.T) {
+// TestProvideAndWatchTranslateEffectsAndTree provides a Localizer to the tree:
+// a component effect reading via r.Get and a text under Provide both follow
+// language switches, and Watch runs again on each switch.
+func TestProvideAndWatchTranslateEffectsAndTree(t *testing.T) {
 	t.Parallel()
 	lang := ggui.State("ko")
 	loc := i18n.New(lang, ko, ja)
 	var title string
 	var watched []string
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		i18n.Set(loc)
-		ggui.Effect(func() ggui.Cleanup {
-			title = i18n.T("Quit").Get()
-			return nil
-		})
 		i18n.Watch(loc, func(l *i18n.Localizer) { watched = append(watched, l.S("Quit")) })
-		return widget.TextOf(i18n.T("New sandbox"))
+		return i18n.Provide(loc, ggui.Component(func(b ggui.Build) ggui.Widget {
+			b.Effect(func(r ggui.Read) ggui.Cleanup {
+				title = r.Get(i18n.T("Quit"))
+				return nil
+			})
+			return widget.TextOf(i18n.T("New sandbox"))
+		}))
 	}, ggui.Sz(400, 100))
 	defer p.Close()
 	p.Frame()

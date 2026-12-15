@@ -34,7 +34,7 @@ func TestCachedNestsAndFollowsScrollAndFor(t *testing.T) {
 	offset := ggui.State(0.0)
 	s := Scroll(Column(inner, EmptyBox().Size(10, 500))).BindOffset(offset)
 	outer := ggui.Cached(s)
-	env := ggui.Untrack(ggui.UseEnv)
+	env := ggui.Env{}
 	outer.Layout(ggui.Tight(ggui.Sz(100, 100)), env)
 	outer.Layout(ggui.Tight(ggui.Sz(100, 100)), env)
 	if leaf.layouts != 1 {
@@ -141,7 +141,7 @@ func TestADeepReadReachesTheRootThroughEveryCache(t *testing.T) {
 		})
 	})
 	defer dispose()
-	env := ggui.Untrack(ggui.UseEnv)
+	env := ggui.Env{}
 	layout := func() ggui.Size {
 		rt.Flush()
 		return tree.Layout(ggui.Loose(ggui.Sz(500, 500)), env)

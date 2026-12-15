@@ -133,48 +133,34 @@ func (w *world) environment() *StateValue[Env] {
 	return w.env
 }
 
-// UseEnv reads the application environment and subscribes the current builder
+// useEnv reads the application environment and subscribes the current builder
 // or effect to replacements. Layout receives this environment automatically.
-func UseEnv() Env { return activeWorld().environment().Get() }
+func useEnv() Env { return activeWorld().environment().Get() }
 
-// SetEnv replaces the application environment and invalidates layout: the
+// setEnv replaces the application environment and invalidates layout: the
 // environment of the App or Probe whose frames run on this goroutine, or
 // before any has, the one the next to start copies. Call on the UI thread
 // or before starting an application.
-func SetEnv(env Env) {
+func setEnv(env Env) {
 	activeWorld().environment().Set(env)
 }
 
-func rootEnv() Env { return Untrack(UseEnv) }
+func rootEnv() Env { return Untrack(useEnv) }
 
-// CurrentEnv returns the Env a value read now should resolve against: for
+// currentEnv returns the Env a value read now should resolve against: for
 // a read made while a tree lays out or paints, the Env of the innermost
 // EnvWidget (Provide, WithEnv, Directionality) around the widget reading
 // it, or the root Env above them all; for a read made anywhere else, such
 // as in an Effect, a builder or a menu's callback, the application
-// environment UseEnv returns.
-//
-// It is what lets a plain Readable follow the subtree it is shown in. A
-// reader whose Get calls it, handed to widget.TextOf or a BindName, gives
-// a Text under a Provide the value that Provide set, though Get takes no
-// Env:
-//
-//	type greeting struct{}
-//
-//	func (greeting) Get() string {
-//		if ggui.CurrentEnv().Language() == "ko" {
-//			return "안녕하세요"
-//		}
-//		return "Hello"
-//	}
+// environment useEnv returns.
 //
 // Read in layout or paint it subscribes nothing: what the subtree's Env
 // holds was read where it was provided, and a change there lays the
-// subtree out again. Read anywhere else it subscribes as UseEnv does. A
+// subtree out again. Read anywhere else it subscribes as useEnv does. A
 // popup's or a tooltip's content, laid out and painted after the tree, sees
 // the Env of the subtree that opened it. Accessible names are read as the
 // control paints, so they see its subtree's too.
-func CurrentEnv() Env {
+func currentEnv() Env {
 	w := activeWorld()
 	if w.envSet {
 		return w.envAt
@@ -314,7 +300,7 @@ func (e *EnvWidget) ProxyChildIn(env Env) (Widget, Env) {
 // Paint implements Widget.
 func (e *EnvWidget) Paint(dst *Canvas, r Rect) {
 	if e.laid {
-		defer enterEnv(e.env).leave()
+		defer envScope{canvasWorld(dst), e.env, true}.enter().leave()
 	}
 	dst.Paint(e.child, r)
 }

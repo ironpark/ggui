@@ -255,7 +255,7 @@ func TestStage24ToastCountdownDrawsProgressBarAndExpires(t *testing.T) {
 			return ggui.FromFuncs(tw.Layout, func(dst *ggui.Canvas, r ggui.Rect) {
 				tw.Paint(dst, r)
 				card := ggui.Rct(ggui.Pt(0, 0), tw.cardSize)
-				if bar, ok := tw.countdownBarRect(card, ggui.CurrentEnv()); ok {
+				if bar, ok := tw.countdownBarRect(card, dst.Env()); ok {
 					barWidths = append(barWidths, bar.Size.W)
 				}
 			})

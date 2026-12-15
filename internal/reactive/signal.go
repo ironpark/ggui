@@ -193,7 +193,13 @@ func (s *StateValue[T]) WithEqual(eq func(a, b T) bool) *StateValue[T] {
 // Get returns the current value and subscribes the running Effect, if any.
 func (s *StateValue[T]) Get() T {
 	s.checkThread("StateValue.Get")
-	sc := current()
+	sc := peekCurrent()
+	if sc == nil {
+		s.mu.Lock()
+		v := s.val
+		s.mu.Unlock()
+		return v
+	}
 	e := sc.listener
 	if Debug && e == nil && sc.building {
 		reportSnapshot()
@@ -254,7 +260,8 @@ func (s *StateValue[T]) unsubscribe(e *Computation) {
 	empty := len(s.subs) == 0
 	s.mu.Unlock()
 	if empty && s.memo != nil && s.memo.onLastUnsub != nil {
-		sc := current()
+		sc := pushScope(nil)
+		defer popScope(sc)
 		if sc.drainingDisconnect || (sc.runEffectDepth > 0 && !e.disposed) {
 			sc.pendingDisconnect = append(sc.pendingDisconnect, s.memo)
 			return
@@ -268,8 +275,8 @@ func (s *StateValue[T]) unsubscribe(e *Computation) {
 // Set stores v and invalidates every subscriber. A write equal to the current
 // value changes nothing and notifies no one.
 func (s *StateValue[T]) Set(v T) {
-	sc := current()
-	if sc.derivedDepth > 0 {
+	sc := peekCurrent()
+	if sc != nil && sc.derivedDepth > 0 {
 		panic("ggui: state write inside Derived")
 	}
 	s.store(sc, v)
@@ -277,7 +284,7 @@ func (s *StateValue[T]) Set(v T) {
 
 // swapLocked replaces s.val under s.mu and snapshots subscribers, using
 // defer Unlock so a panicking s.eq never leaves s.mu locked.
-func (s *StateValue[T]) swapLocked(sc *scope, v T) (subs []*Computation, changed bool) {
+func (s *StateValue[T]) swapLocked(sc *Scope, v T) (subs []*Computation, changed bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.eq != nil && s.eq(s.val, v) {
@@ -285,18 +292,25 @@ func (s *StateValue[T]) swapLocked(sc *scope, v T) (subs []*Computation, changed
 	}
 	s.val = v
 	s.version++
-	// The copy goes into the scope's scratch buffer, taken for the length
-	// of the marking, so a write reaching a thousand readers allocates
-	// nothing. Marking runs no user code, but a write it somehow led to
-	// would find the buffer gone and make its own.
-	subs = s.copySubs(sc.subsScratch[:0])
-	sc.subsScratch = nil
+	if len(s.subs) == 0 {
+		return nil, true
+	}
+	if sc != nil {
+		// The copy goes into the scope's scratch buffer, taken for the length
+		// of the marking, so a write reaching a thousand readers allocates
+		// nothing. Marking runs no user code, but a write it somehow led to
+		// would find the buffer gone and make its own.
+		subs = s.copySubs(sc.subsScratch[:0])
+		sc.subsScratch = nil
+		return subs, true
+	}
+	subs = s.copySubs(make([]*Computation, 0, len(s.subs)))
 	return subs, true
 }
 
 // store is Set without the Derived check, for a memo storing its value; sc
-// is the running goroutine's scope.
-func (s *StateValue[T]) store(sc *scope, v T) {
+// is the running goroutine's active Scope, or nil when outside any active scope.
+func (s *StateValue[T]) store(sc *Scope, v T) {
 	s.checkThread("StateValue.Set")
 	subs, changed := s.swapLocked(sc, v)
 	if !changed {
@@ -306,15 +320,20 @@ func (s *StateValue[T]) store(sc *scope, v T) {
 	// Lazy Derived recomputation derives from upstream StateValues that
 	// already bumped stateGen/layoutGen/freeGen and triggered onFree/noteWrite.
 	if s.memo == nil {
-		onWrite = sc.onWrite
-		sc.stateGen = genSeq.Add(1)
-		if sc.writes != nil {
-			noteWrite(sc.writes)
-		}
-		sc.layoutGen = sc.stateGen
-		if sc.contained == 0 {
-			sc.freeGen = sc.stateGen
-			onFree = sc.onFree
+		gen := genSeq.Add(1)
+		if sc == nil {
+			genCacheBumpState(goroutineID(), gen)
+		} else {
+			onWrite = sc.onWrite
+			sc.stateGen = gen
+			if sc.writes != nil {
+				noteWrite(sc.writes)
+			}
+			sc.layoutGen = gen
+			if sc.contained == 0 {
+				sc.freeGen = gen
+				onFree = sc.onFree
+			}
 		}
 	}
 
@@ -322,7 +341,9 @@ func (s *StateValue[T]) store(sc *scope, v T) {
 		markDirty(e)
 	}
 	clear(subs)
-	sc.subsScratch = subs[:0]
+	if sc != nil {
+		sc.subsScratch = subs[:0]
+	}
 	if onFree != nil {
 		onFree()
 	}
@@ -389,10 +410,11 @@ func Remove[T any](s Writable[[]T], drop func(T) bool) {
 // Untrack runs fn without subscribing the running Effect to the signals fn
 // reads. Effects created inside still belong to the running Effect.
 func Untrack[T any](fn func() T) T {
-	sc := current()
-	if sc.listener == nil && !sc.building {
+	sc := peekCurrent()
+	if sc == nil || (sc.listener == nil && !sc.building) {
 		return fn()
 	}
+	sc.depth++
 	return untracked(sc, false, fn)
 }
 
@@ -401,12 +423,16 @@ func Untrack[T any](fn func() T) T {
 // never what was meant; a ggui_debug build reports each place that does,
 // once. A read inside Untrack is a snapshot asked for, and a computation fn
 // creates, such as a Derived or an Observe, tracks its own reads as usual.
-func Build[T any](fn func() T) T { return untracked(current(), true, fn) }
+func Build[T any](fn func() T) T { return untracked(pushScope(nil), true, fn) }
 
-// untracked runs fn with no listener, building or not.
-func untracked[T any](sc *scope, building bool, fn func() T) T {
+// untracked runs fn with no listener, building or not. Caller has already
+// incremented sc.depth.
+func untracked[T any](sc *Scope, building bool, fn func() T) T {
 	prev, wasBuilding := sc.listener, sc.building
 	sc.listener, sc.building = nil, building
-	defer func() { sc.listener, sc.building = prev, wasBuilding }()
+	defer func() {
+		sc.listener, sc.building = prev, wasBuilding
+		popScope(sc)
+	}()
 	return fn()
 }

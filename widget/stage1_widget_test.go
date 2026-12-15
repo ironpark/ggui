@@ -17,8 +17,11 @@ func TestFlowProvideComponentSeesProvidedEnvDuringSetup(t *testing.T) {
 		var childRect ggui.Rect
 		col := Column(
 			EmptyBox().Size(50, 20),
-			ggui.Provide(envKey, 42, ggui.Component(func(ggui.Build) ggui.Widget {
-				got, _ = ggui.CurrentEnv().Get(envKey)
+			ggui.Provide(envKey, 42, ggui.Component(func(b ggui.Build) ggui.Widget {
+				b.Effect(func(r ggui.Read) ggui.Cleanup {
+					got, _ = r.Env().Get(envKey)
+					return nil
+				})
 				return Expanded(probe(10, 10, &childRect))
 			})),
 		)
@@ -39,8 +42,11 @@ func TestFlowProvideComponentSeesProvidedEnvDuringSetup(t *testing.T) {
 		var childRect ggui.Rect
 		row := Row(
 			EmptyBox().Size(40, 20),
-			ggui.Provide(envKey, 42, ggui.Component(func(ggui.Build) ggui.Widget {
-				got, _ = ggui.CurrentEnv().Get(envKey)
+			ggui.Provide(envKey, 42, ggui.Component(func(b ggui.Build) ggui.Widget {
+				b.Effect(func(r ggui.Read) ggui.Cleanup {
+					got, _ = r.Env().Get(envKey)
+					return nil
+				})
 				return Expanded(probe(10, 10, &childRect))
 			})),
 		)
@@ -59,8 +65,11 @@ func TestFlowProvideComponentSeesProvidedEnvDuringSetup(t *testing.T) {
 	t.Run("Styled threads text env to Component setup", func(t *testing.T) {
 		var gotSize float64
 		row := Row(
-			Styled(ggui.Component(func(ggui.Build) ggui.Widget {
-				gotSize = ggui.CurrentEnv().Text().Size
+			Styled(ggui.Component(func(b ggui.Build) ggui.Widget {
+				b.Effect(func(r ggui.Read) ggui.Cleanup {
+					gotSize = r.Env().Text().Size
+					return nil
+				})
 				return Expanded(EmptyBox())
 			})).Size(24),
 		)

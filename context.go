@@ -9,12 +9,20 @@ import (
 
 type turnToken struct {
 	alive *atomic.Bool
+	gid   int64
 }
 
 func newTurnToken() turnToken {
+	return newTurnTokenWithGID(reactive.GoroutineID())
+}
+
+func newTurnTokenWithGID(gid int64) turnToken {
+	if gid == 0 {
+		gid = reactive.GoroutineID()
+	}
 	b := &atomic.Bool{}
 	b.Store(true)
-	return turnToken{alive: b}
+	return turnToken{alive: b, gid: gid}
 }
 
 func (t turnToken) expire() {
@@ -27,6 +35,23 @@ func (t turnToken) mustValid(kind string) {
 	if t.alive == nil || !t.alive.Load() {
 		panic("ggui: use of zero or expired " + kind + " context")
 	}
+	if t.gid != reactive.GoroutineID() {
+		panic("ggui: cross-goroutine use of " + kind + " context")
+	}
+}
+
+func scopeFor(owner *reactive.Computation, l *frameLoop) *reactive.Scope {
+	if owner != nil {
+		if rt := owner.Runtime(); rt != nil {
+			return rt.Scope()
+		}
+	}
+	if l != nil {
+		if rt := l.runtime(); rt != nil {
+			return rt.Scope()
+		}
+	}
+	return reactive.CurrentScope()
 }
 
 // Read is a tracked read-only capability passed to Derived, Effect, and Lift
@@ -34,6 +59,7 @@ func (t turnToken) mustValid(kind string) {
 // or expired Read panics at runtime.
 type Read struct {
 	tok     turnToken
+	sc      *reactive.Scope
 	env     Env
 	hasEnv  bool
 	envFn   func() (Env, bool)
@@ -44,18 +70,26 @@ type Read struct {
 func (Read) isUnformattableHandle() {}
 
 func withRead[T any](env Env, hasEnv bool, fn func(Read) T) T {
-	return withReadOpts(env, hasEnv, nil, nil, nil, fn)
+	return withReadScoped(nil, env, hasEnv, nil, nil, nil, fn)
 }
 
 func withReadOpts[T any](env Env, hasEnv bool, envFn func() (Env, bool), envRead *bool, envOut *Env, fn func(Read) T) T {
+	return withReadScoped(nil, env, hasEnv, envFn, envRead, envOut, fn)
+}
+
+func withReadScoped[T any](sc *reactive.Scope, env Env, hasEnv bool, envFn func() (Env, bool), envRead *bool, envOut *Env, fn func(Read) T) T {
 	tok := newTurnToken()
 	defer tok.expire()
-	if l := runningLoop(); l != nil {
+	l := runningLoop()
+	if sc == nil {
+		sc = scopeFor(reactive.CurrentOwner(), l)
+	}
+	if l != nil {
 		f := &l.world().frame
 		f.inRead.Add(1)
 		defer f.inRead.Add(-1)
 	}
-	return fn(Read{tok: tok, env: env, hasEnv: hasEnv, envFn: envFn, envRead: envRead, envOut: envOut})
+	return fn(Read{tok: tok, sc: sc, env: env, hasEnv: hasEnv, envFn: envFn, envRead: envRead, envOut: envOut})
 }
 
 // Get reads src and subscribes the active computation to it.
@@ -73,7 +107,7 @@ func (r Read) Get[T any](src Source[T]) T {
 	return src.Get()
 }
 
-// Env returns the active subtree Env when available, or CurrentEnv() otherwise.
+// Env returns the active subtree Env when available, or currentEnv() otherwise.
 func (r Read) Env() Env {
 	r.tok.mustValid("Read")
 	if r.envRead != nil {
@@ -87,12 +121,12 @@ func (r Read) Env() Env {
 		} else if r.hasEnv {
 			env = r.env
 		} else {
-			env = CurrentEnv()
+			env = currentEnv()
 		}
 	case r.hasEnv:
 		env = r.env
 	default:
-		env = CurrentEnv()
+		env = currentEnv()
 	}
 	if r.envOut != nil {
 		*r.envOut = env
@@ -111,7 +145,7 @@ func (r Read) peekEnv() Env {
 		if r.hasEnv {
 			return r.env
 		}
-		return CurrentEnv()
+		return currentEnv()
 	})
 }
 
@@ -120,6 +154,7 @@ func (r Read) peekEnv() Env {
 // absent from UI at compile time.
 type UI struct {
 	tok    turnToken
+	sc     *reactive.Scope
 	owner  *reactive.Computation
 	post   func(func()) bool
 	env    Env
@@ -135,7 +170,25 @@ func withUI(owner *reactive.Computation, post func(func()) bool, fn func(UI)) {
 func withUIEnv(owner *reactive.Computation, post func(func()) bool, env Env, hasEnv bool, fn func(UI)) {
 	tok := newTurnToken()
 	defer tok.expire()
-	fn(UI{tok: tok, owner: owner, post: post, env: env, hasEnv: hasEnv})
+	l := loopOf(owner)
+	if l == nil {
+		l = runningLoop()
+	}
+	sc := scopeFor(owner, l)
+	fn(UI{tok: tok, sc: sc, owner: owner, post: post, env: env, hasEnv: hasEnv})
+}
+
+func withUIGID(owner *reactive.Computation, sc *reactive.Scope, post func(func()) bool, gid int64, fn func(UI)) {
+	tok := newTurnTokenWithGID(gid)
+	defer tok.expire()
+	if sc == nil {
+		l := loopOf(owner)
+		if l == nil {
+			l = runningLoop()
+		}
+		sc = scopeFor(owner, l)
+	}
+	fn(UI{tok: tok, sc: sc, owner: owner, post: post})
 }
 
 // RunAction invokes fn with a live UI capability bound to the active window or
@@ -230,7 +283,7 @@ func (u UI) Peek[T any](src Source[T]) T {
 	}
 	return reactive.Untrack(func() T {
 		if ri, ok := any(src).(interface{ readIn(Read) T }); ok {
-			return withRead(Env{}, false, func(r Read) T { return ri.readIn(r) })
+			return withReadScoped(u.sc, u.env, u.hasEnv, nil, nil, nil, func(r Read) T { return ri.readIn(r) })
 		}
 		return src.Get()
 	})
@@ -389,7 +442,15 @@ func (p Port) Post(fn func(UI)) bool {
 		if p.owner != nil && p.owner.Disposed() {
 			return
 		}
-		withUI(p.owner, p.post, fn)
+		var gid int64
+		var sc *reactive.Scope
+		if l := loopOf(p.owner); l != nil {
+			gid = l.postedGID
+			if rt := l.runtime(); rt != nil {
+				sc = rt.Scope()
+			}
+		}
+		withUIGID(p.owner, sc, p.post, gid, fn)
 	})
 }
 
@@ -397,6 +458,7 @@ func (p Port) Post(fn func(UI)) bool {
 // EachKeyed, and VirtualList builders.
 type Build struct {
 	tok         turnToken
+	sc          *reactive.Scope
 	owner       *reactive.Computation
 	env         func() (Env, bool)
 	trackEnv    func() (Env, bool)
@@ -412,7 +474,12 @@ func withBuild[T any](owner *reactive.Computation, envFn func() (Env, bool), fn 
 func withBuildOpts[T any](owner *reactive.Computation, envFn, trackEnv func() (Env, bool), markEnvSync func(), fn func(Build) T) T {
 	tok := newTurnToken()
 	defer tok.expire()
-	return fn(Build{tok: tok, owner: owner, env: envFn, trackEnv: trackEnv, markEnvSync: markEnvSync})
+	l := loopOf(owner)
+	if l == nil {
+		l = runningLoop()
+	}
+	sc := scopeFor(owner, l)
+	return fn(Build{tok: tok, sc: sc, owner: owner, env: envFn, trackEnv: trackEnv, markEnvSync: markEnvSync})
 }
 
 func (b Build) currentEnv() (Env, bool) {
@@ -527,10 +594,11 @@ func (b Build) Effect(fn func(r Read) Cleanup) {
 	if envFn == nil {
 		envFn = b.env
 	}
+	sc := b.sc
 	reactive.WithOwner(b.owner, func() {
 		reactive.Effect(func() Cleanup {
 			env, hasEnv := b.currentEnv()
-			return withReadOpts(env, hasEnv, envFn, nil, nil, fn)
+			return withReadScoped(sc, env, hasEnv, envFn, nil, nil, fn)
 		})
 	})
 }
@@ -563,7 +631,7 @@ func (b Build) Watch[T any](src Source[T], fn func(u UI, v T) Cleanup) {
 		})
 		reactive.Observe(func() {
 			env, hasEnv := b.currentEnv()
-			v := withReadOpts(env, hasEnv, envFn, nil, nil, func(r Read) T { return r.Get(src) })
+			v := withReadScoped(b.sc, env, hasEnv, envFn, nil, nil, func(r Read) T { return r.Get(src) })
 			UntrackDo(func() {
 				if cleanup != nil {
 					cleanup()
@@ -643,9 +711,9 @@ func (l Lifted[T, V]) readIn(r Read) T {
 
 func (l Lifted[T, V]) readAny(r Read) any { return l.readIn(r) }
 
-// Get evaluates the lifted source using CurrentEnv().
+// Get evaluates the lifted source using the active environment.
 func (l Lifted[T, V]) Get() T {
-	return withRead(CurrentEnv(), true, func(r Read) T { return l.readIn(r) })
+	return withRead(currentEnv(), true, func(r Read) T { return l.readIn(r) })
 }
 
 // GetAny returns the lifted value as any for generic formatting.

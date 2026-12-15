@@ -115,8 +115,9 @@ type passState struct {
 
 	motionState     // what a frame painted in part repaints; see damage.go
 	strict          strictState
-	activePaintRect Rect // window logical bounds of the widget currently painting
-	transformAnchor Rect // layout rect of the nearest ancestor before entering c.space != nil
+	world           *world // active world for this paint pass (avoids RunningLoop lookups)
+	activePaintRect Rect   // window logical bounds of the widget currently painting
+	transformAnchor Rect   // layout rect of the nearest ancestor before entering c.space != nil
 }
 
 type transformSpan struct {
@@ -321,8 +322,18 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 func (f *frameState) endPass() {
 	f.resetCanvases()
 	f.clock = nil
+	f.world = nil
 	f.activePaintRect = Rect{}
 	f.transformAnchor = Rect{}
+}
+
+func canvasWorld(c *Canvas) *world {
+	if c != nil {
+		if f := c.fs(); f.world != nil {
+			return f.world
+		}
+	}
+	return activeWorld()
 }
 
 // parentFor returns, as an index plus one, the region h is inside: the
@@ -580,6 +591,14 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 // PaintSlot paints w into r within parent's slot so stateful Custom mounts
 // match their Layout slot identity even when Paint order differs from Layout order.
 func (c *Canvas) PaintSlot(parent any, slot int, w Widget, r Rect) {
+	if c != nil {
+		if wr := c.fs().world; wr != nil {
+			wr.paintSlots = append(wr.paintSlots, activeSlot{parent: parent, slot: slot})
+			defer wr.popPaintSlot()
+			c.Paint(w, r)
+			return
+		}
+	}
 	leave := EnterPaintSlot(parent, slot)
 	defer leave()
 	c.Paint(w, r)
@@ -779,7 +798,11 @@ func (c *Canvas) Overlay(fn func(dst *Canvas), owner ...SemRef) {
 	var pc [1]uintptr
 	runtime.Callers(2, pc[:])
 	f := c.fs()
-	f.overlays = append(f.overlays, overlay{fn: fn, owner: under, env: currentScope(), anchor: f.overlayAnchor(), by: pc[0]})
+	w := f.world
+	if w == nil {
+		w = activeWorld()
+	}
+	f.overlays = append(f.overlays, overlay{fn: fn, owner: under, env: envScope{w, w.envAt, w.envSet}, anchor: f.overlayAnchor(), by: pc[0]})
 }
 
 // Size returns the logical size of the window being painted, or zero for
@@ -877,6 +900,17 @@ func idOf(h any) any {
 		return i.HitID()
 	}
 	return nil
+}
+
+// Env returns the active paint-time Env for the subtree or overlay currently
+// painting onto c, without subscribing any reactive computation.
+func (c *Canvas) Env() Env {
+	if c != nil {
+		if w := c.fs().world; w != nil && w.envSet {
+			return w.envAt
+		}
+	}
+	return Untrack(currentEnv)
 }
 
 // Scale is the number of Image pixels per logical pixel: the monitor's device

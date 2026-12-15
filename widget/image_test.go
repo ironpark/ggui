@@ -21,7 +21,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/framestats"
-	"github.com/ironpark/ggui/internal/reactive/goid"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget/internal/imgcache"
 )
 
@@ -214,11 +214,11 @@ func sized(w, h int, calls *atomic.Int32) ImageLoader {
 
 func TestAsyncImageDecodesOffTheUIThread(t *testing.T) {
 	t.Parallel()
-	ui := goid.ID()
+	ui := reactive.GoroutineID()
 	release := make(chan struct{})
 	var loaderGoroutine atomic.Int64
 	a := AsyncImage(t.Name()).Loader(func(ctx context.Context, src string) (image.Image, error) {
-		loaderGoroutine.Store(goid.ID())
+		loaderGoroutine.Store(reactive.GoroutineID())
 		<-release
 		return image.NewRGBA(image.Rect(0, 0, 40, 20)), nil
 	}).Placeholder(EmptyBox().Size(7, 7))
@@ -594,7 +594,7 @@ func TestAsyncImageShowsAnotherSizeWhileItsOwnLoads(t *testing.T) {
 // converted on the loader's goroutine.
 func TestAsyncImageUploadsRGBA(t *testing.T) {
 	t.Parallel()
-	ui := goid.ID()
+	ui := reactive.GoroutineID()
 	type upload struct {
 		img image.Image
 		gid int64
@@ -603,7 +603,7 @@ func TestAsyncImageUploadsRGBA(t *testing.T) {
 	var calls atomic.Int32
 	a := AsyncImage(t.Name()).Loader(photo(300, 200, &calls, nil))
 	a.cache = imgcache.New(1<<20, func(img image.Image) (*ggfx.Image, int64) {
-		uploads <- upload{img, goid.ID()}
+		uploads <- upload{img, reactive.GoroutineID()}
 		return uploadImage(img)
 	}, freeImage)
 	p, _ := measure(a, ggui.Sz(1000, 1000))

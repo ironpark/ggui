@@ -1898,7 +1898,7 @@ func TestEmojiPointerCaretAndBackspace(t *testing.T) {
 			useFakeIME(t)
 			value := ggui.State(s)
 			w := TextInput(value)
-			w.Layout(ggui.Tight(ggui.Sz(300, 30)), ggui.Untrack(ggui.UseEnv))
+			w.Layout(ggui.Tight(ggui.Sz(300, 30)), ggui.Env{})
 			for x := 0.0; x <= w.advance(s)+5; x += .5 {
 				i := w.indexOnLine(w.wrap(s), 0, x)
 				if i != 0 && i != len(s) {

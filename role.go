@@ -86,7 +86,7 @@ const maxRoleProxyDepth = 64
 // ComponentWidget, StableWidget, CachedWidget, EnvWidget, and any ProxyWidget
 // until it finds a matching RoleTag[D] or reaches a non-proxy leaf.
 func RoleOf[D any](tag RoleTag[D], w Widget) (D, bool) {
-	return RoleOfIn(tag, w, CurrentEnv())
+	return RoleOfIn(tag, w, currentEnv())
 }
 
 // RoleOfIn inspects w under env and transparently unwraps through RoleWidget,

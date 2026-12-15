@@ -180,7 +180,7 @@ func TestRichTextLinkTapsWithPointerCursorAndA11y(t *testing.T) {
 func TestRichTextRelayoutKeepsWhatItMade(t *testing.T) {
 	spans := []TextSpan{Span("The agent ran "), Span("go test ./...").Weight(ggui.WeightBold), Span(" and every package passed.")}
 	rt := RichText(spans...)
-	env := ggui.Untrack(ggui.UseEnv)
+	env := ggui.Env{}
 	cs := ggui.Loose(ggui.Sz(400, 1e6))
 	rt.Layout(cs, env)
 	if allocs := testing.AllocsPerRun(100, func() { rt.Layout(cs, env) }); allocs != 0 {

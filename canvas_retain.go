@@ -169,10 +169,15 @@ func (c *Canvas) Ease(at Anchor, s Slot[*Motion], target float64, d time.Duratio
 // every frame rather than one made anew, which would be an allocation a
 // frame; a nil e is EaseOut.
 func (c *Canvas) EaseWith(at Anchor, s Slot[*Motion], target float64, d time.Duration, e Easing) float64 {
-	now := FrameTime()
 	if c == nil {
 		// Nothing keeps the motion: a new one would be at target at once.
 		return target
+	}
+	var now time.Time
+	if clk := c.fs().clock; clk != nil {
+		now = clk.peek()
+	} else {
+		now = FrameTime()
 	}
 	m, ok := c.Retained(at, s)
 	if !ok {

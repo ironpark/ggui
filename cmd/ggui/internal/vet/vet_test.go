@@ -1355,7 +1355,7 @@ func f(env ggui.Env, gc ggui.Constraints, lc layout.Constraints, r ggui.Read, k 
 	env.With(k, 42)
 	env.WithText(ts)
 	env.WithTextReplaced(ts)
-	ggui.UseEnv().With(k, 1)
+	r.Env().With(k, 1)
 	r.Env().WithText(ts)
 	gc.Hugging(ggui.AxisX)
 	gc.Expanding(ggui.AxisY)

@@ -29,8 +29,8 @@ func movingTour() Tour {
 				return widget.Box(widget.Column(widget.Text("one"), widget.Text("two"))).Fill(c).Padding(ggui.Insets(12))
 			})
 		},
-		Setup: func(*ggui.Probe) {
-			ggui.SetEnv(ggui.Untrack(ggui.UseEnv).With(ggui.BackgroundKey, color.Color(white)))
+		Setup: func(p *ggui.Probe) {
+			p.SetEnv(p.Env().With(ggui.BackgroundKey, color.Color(white)))
 		},
 		Script: func(r *Recorder) {
 			r.Hold(100 * time.Millisecond)
@@ -105,8 +105,8 @@ func TestOptimizeSplits(t *testing.T) {
 					return widget.Column(widget.EmptyBox().Size(20, 20).Fill(c))
 				})
 			},
-			Setup: func(*ggui.Probe) {
-				ggui.SetEnv(ggui.Untrack(ggui.UseEnv).With(ggui.BackgroundKey, color.Color(white)))
+			Setup: func(p *ggui.Probe) {
+				p.SetEnv(p.Env().With(ggui.BackgroundKey, color.Color(white)))
 			},
 			Script: func(r *Recorder) {
 				// The cursor in one corner and a change in the other,

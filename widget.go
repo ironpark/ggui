@@ -496,11 +496,11 @@ func ownerContains(root, target *reactive.Computation) bool {
 // remounts cleanly. If c was built under an owner that has since been disposed
 // and no new live owner is active, blocked is true so mounting is skipped.
 func (c *ComponentWidget) resolveOwner() (owner *reactive.Computation, blocked bool) {
-	if ov, ok := CurrentEnv().Get(overlayMountKey); ok && ov.owner != nil && !ov.owner.Disposed() {
+	if ov, ok := currentEnv().Get(overlayMountKey); ok && ov.owner != nil && !ov.owner.Disposed() {
 		if c.capturedOwner != nil && !c.capturedOwner.Disposed() && ownerContains(ov.owner, c.capturedOwner) {
 			return c.capturedOwner, false
 		}
-		curCache, _ := CurrentEnv().Get(cacheOwner)
+		curCache, _ := currentEnv().Get(cacheOwner)
 		if curCache != nil && curCache != ov.outerCache && curCache.scopeOwner != nil && !curCache.scopeOwner.Disposed() {
 			return curCache.scopeOwner, false
 		}
@@ -941,7 +941,7 @@ func (c *CachedWidget) tellOuter() {
 
 // Paint implements Widget.
 func (c *CachedWidget) Paint(dst *Canvas, r Rect) {
-	w := activeWorld()
+	w := canvasWorld(dst)
 	prev := w.pushPaintCache(c)
 	defer w.popPaintCache(prev)
 	dst.Paint(c.child, r)

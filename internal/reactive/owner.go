@@ -361,8 +361,11 @@ func Effect(fn func() Cleanup) Cleanup {
 
 // newComputation makes a computation under the current owner.
 func newComputation(fn func(), user bool) *Computation {
-	sc := current()
-	owner := sc.owner
+	sc := peekCurrent()
+	var owner *Computation
+	if sc != nil {
+		owner = sc.owner
+	}
 	if owner == nil {
 		if user {
 			panic("ggui: Effect requires an owner; use Component or Root")
@@ -451,18 +454,21 @@ func hasKeyRoot(o *Computation) bool {
 // or app root), it is never attached to prevOwner so closing another window or
 // unmounting a component cannot dispose an independent window.
 func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) (dispose func()) {
-	sc := current()
-	if rt == nil && (sc.owner == nil || sc.owner.rt == nil) {
-		panic("ggui: Root requires an owner or Runtime")
+	if rt == nil {
+		cur := peekCurrent()
+		if cur == nil || cur.owner == nil || cur.owner.rt == nil {
+			panic("ggui: Root requires an owner or Runtime")
+		}
 	}
 	r := &Computation{keyRoot: identity, origin: effectOrigin(), persistent: persistent}
-	_, prevListener, prevOwner := enter(nil, r)
+	sc, prevListener, prevOwner := enter(rt, nil, r)
 	ok := false
 	defer func() {
 		sc.listener, sc.owner = prevListener, prevOwner
 		if !ok {
 			r.dispose()
 		}
+		popScope(sc)
 	}()
 	r.region = sc.region
 	if rt == nil && prevOwner != nil {
@@ -498,13 +504,25 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 
 // WithOwner runs fn with owner as the current owner and no listener.
 func WithOwner(owner *Computation, fn func()) {
-	sc, prevListener, prevOwner := enter(nil, owner)
-	defer func() { sc.listener, sc.owner = prevListener, prevOwner }()
+	var rt *Runtime
+	if owner != nil {
+		rt = owner.rt
+	}
+	sc, prevListener, prevOwner := enter(rt, nil, owner)
+	defer func() {
+		sc.listener, sc.owner = prevListener, prevOwner
+		popScope(sc)
+	}()
 	fn()
 }
 
 // CurrentOwner returns the running goroutine's owner, or nil.
-func CurrentOwner() *Computation { return current().owner }
+func CurrentOwner() *Computation {
+	if sc := peekCurrent(); sc != nil {
+		return sc.owner
+	}
+	return nil
+}
 
 // OnCleanup registers fn to run before the enclosing Effect re-runs and when
 // it is disposed. Call it from inside an Effect, a Builder or a Component

@@ -182,14 +182,7 @@ func TestProbeSystemPreferencesReactiveAndFluentSetup(t *testing.T) {
 	}, ggui.Sz(200, 100)).
 		Loose().
 		SetReducedMotion(true).
-		SetAccentColor(coral).
-		Setup(func() {
-			apply := func(rm bool) {
-				ggui.SetEnv(ggui.Untrack(ggui.UseEnv).With(ggui.ReducedMotionKey, rm))
-			}
-			apply(ggui.Peek(ggui.SystemReducedMotion()))
-			ggui.Watch(ggui.SystemReducedMotion(), apply)
-		})
+		SetAccentColor(coral)
 	defer p.Close()
 
 	if sz := p.Frame(); sz != ggui.Sz(120, 24) {

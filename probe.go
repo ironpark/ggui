@@ -265,6 +265,17 @@ func (p *Probe) SetAccentColor(c color.NRGBA) *Probe {
 	return p
 }
 
+// Env returns the probe's root environment without subscribing.
+func (p *Probe) Env() Env {
+	return Untrack(p.world().environment().Get)
+}
+
+// SetEnv replaces the probe's root environment and invalidates layout.
+func (p *Probe) SetEnv(env Env) *Probe {
+	p.world().environment().Set(env)
+	return p
+}
+
 // Setup registers fn to run under the probe's root owner before the first
 // build, as App.Setup does. Call it before the first frame.
 func (p *Probe) Setup(fn func()) *Probe {
@@ -537,6 +548,7 @@ func (p *Probe) verifyStrict(wasPartial bool, damage []Rect) {
 	refCanvas := Canvas{scale: p.canvas.scale}
 	rf := refCanvas.fs()
 	rf.beginPass(clk)
+	rf.world = w
 	defer rf.endPass()
 	rf.logical = p.size
 	rf.inputView.take(&p.input)
@@ -801,7 +813,13 @@ func (p *Probe) moving() bool {
 		return true
 	}
 	w := p.world()
-	return w.anims.active() || (w.parent != nil && w.parent != defaultWorld && w.parent.anims.active())
+	if w.anims.active() {
+		return true
+	}
+	if parent := w.unattachedParent(); parent != nil && parent.anims.active() {
+		return true
+	}
+	return false
 }
 
 // waitPoll is how long WaitFor sleeps between the frames it runs.

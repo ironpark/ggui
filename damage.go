@@ -941,16 +941,38 @@ func noteDirtier(why dirtyReason, pc uintptr) { framestats.Dirtied(why.name(), p
 // work a helper posts for many callers, as a fetch's reply does, is told
 // apart by the caller that wrote; by fn itself when that cannot be found.
 func runPostedWork(fn func()) {
-	before := reactive.StateGen()
+	runPostedWorkOn(nil, fn)
+}
+
+func runPostedWorkOn(sc *reactive.Scope, fn func()) {
+	var before uint64
 	var site uintptr
-	prev := reactive.WatchWrites(func() {
-		if site == 0 {
-			site = freeWriter()
-		}
-	})
+	var prev func()
+	if sc != nil {
+		before = sc.StateGen()
+		prev = sc.WatchWrites(func() {
+			if site == 0 {
+				site = freeWriter()
+			}
+		})
+	} else {
+		before = reactive.StateGen()
+		prev = reactive.WatchWrites(func() {
+			if site == 0 {
+				site = freeWriter()
+			}
+		})
+	}
 	defer func() {
-		reactive.WatchWrites(prev)
-		if reactive.StateGen() == before {
+		var after uint64
+		if sc != nil {
+			sc.WatchWrites(prev)
+			after = sc.StateGen()
+		} else {
+			reactive.WatchWrites(prev)
+			after = reactive.StateGen()
+		}
+		if after == before {
 			return
 		}
 		if site == 0 {

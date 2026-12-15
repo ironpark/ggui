@@ -72,6 +72,7 @@ type ChildSlot struct {
 // Using a zero or expired Mount panics.
 type Mount struct {
 	tok      turnToken
+	sc       *reactive.Scope
 	node     *customMount
 	keepSlot int
 }
@@ -204,7 +205,7 @@ func (m *Mount) Build() Build {
 		panic("ggui: Mount.Build called on nil Mount")
 	}
 	m.tok.mustValid("Mount")
-	return Build{tok: m.tok, owner: m.node.mountOwner, env: m.node.liveEnvOf}
+	return Build{tok: m.tok, sc: m.sc, owner: m.node.mountOwner, env: m.node.liveEnvOf}
 }
 
 // Tween creates a float64 TweenValue owned by this node's mount lifetime.
@@ -238,6 +239,7 @@ func (m *Mount) Spring(v float64) *SpringValue[float64] {
 // and Absent and Baseline are automatically derived from Measure/Place records.
 type Layout struct {
 	tok         turnToken
+	sc          *reactive.Scope
 	node        *customMount
 	env         Env
 	present     bool
@@ -308,7 +310,7 @@ func (lc *Layout) Get[T any](src Source[T]) T {
 	if src == nil {
 		panic("ggui: Layout.Get requires a non-nil Source")
 	}
-	return withRead(lc.env, true, func(r Read) T { return r.Get(src) })
+	return withReadScoped(lc.sc, lc.env, true, nil, nil, nil, func(r Read) T { return r.Get(src) })
 }
 
 // Env returns the current layout Env.
@@ -325,6 +327,7 @@ func (lc *Layout) Env() Env {
 // damaged for partial repaint and run Layout zero times.
 type Paint struct {
 	tok      turnToken
+	sc       *reactive.Scope
 	node     *customMount
 	dst      *Canvas
 	rect     Rect
@@ -411,7 +414,7 @@ func (pc *Paint) Get[T any](src Source[T]) T {
 		}
 	}
 	reactive.Measure(pc.recordFn, func() {
-		out = withRead(pc.env, true, func(r Read) T { return r.Get(src) })
+		out = withReadScoped(pc.sc, pc.env, true, nil, nil, nil, func(r Read) T { return r.Get(src) })
 	})
 	return out
 }
@@ -482,11 +485,11 @@ func (b CustomWidget) Layout(c Constraints, env Env) Size {
 }
 
 func (b CustomWidget) Paint(dst *Canvas, r Rect) {
-	w := activeWorld()
+	w := canvasWorld(dst)
 	cm := w.resolveCustomMountForPaint(b, dst, r)
 	if cm == nil {
 		// Bare Paint without prior Layout (unusual, e.g. synthetic test).
-		cm = w.resolveCustomMountForLayout(b, CurrentEnv())
+		cm = w.resolveCustomMountForLayout(b, currentEnv())
 	}
 	cm.paint(dst, r)
 }
@@ -593,9 +596,14 @@ func (s StableWidget) Layout(c Constraints, env Env) Size {
 
 // Paint implements Widget.
 func (s StableWidget) Paint(dst *Canvas, r Rect) {
-	w := activeWorld()
-	leave := w.enterStablePaintSlot(s.id, w.paintPass.paintCache)
-	defer leave()
+	w := canvasWorld(dst)
+	w.paintSlots = append(w.paintSlots, activeSlot{
+		parent:     s.id,
+		slot:       0,
+		isStable:   true,
+		outerCache: w.paintPass.paintCache,
+	})
+	defer w.popPaintSlot()
 	dst.Paint(s.child, r)
 }
 
@@ -704,14 +712,27 @@ func (cm *customMount) slotEntry(s ChildSlot, caller string) *customSlotEntry {
 	return cm.slots[s.id-1]
 }
 
+func (cm *customMount) scope() *reactive.Scope {
+	owner := cm.mountOwner
+	if owner == nil {
+		owner = cm.scopeOwner
+	}
+	l := loopOf(owner)
+	if l == nil {
+		l = runningLoop()
+	}
+	return scopeFor(owner, l)
+}
+
 func (cm *customMount) runMount(bp customMountable) {
 	tok := newTurnToken()
 	defer tok.expire()
-	m := &Mount{tok: tok, node: cm}
+	m := &Mount{tok: tok, sc: cm.scope(), node: cm}
 	if cm.scopeOwner != nil && !cm.scopeOwner.Disposed() {
 		reactive.WithOwner(cm.scopeOwner, func() {
 			cm.dispose = reactive.Root(func() {
 				cm.mountOwner = reactive.CurrentOwner()
+				m.sc = cm.scope()
 				cm.node = Untrack(func() CustomNode { return bp.instantiate(m) })
 			})
 		})
@@ -750,7 +771,7 @@ func (cm *customMount) layout(c Constraints, env Env) Size {
 	cm.hasEnv = true
 
 	tok := newTurnToken()
-	lc := Layout{tok: tok, node: cm, env: env}
+	lc := Layout{tok: tok, sc: cm.scope(), node: cm, env: env}
 	var sz Size
 	func() {
 		defer tok.expire()
@@ -805,7 +826,7 @@ func (cm *customMount) paint(dst *Canvas, r Rect) {
 	}
 
 	if cm.hasEnv {
-		defer enterEnv(cm.lastEnv).leave()
+		defer envScope{canvasWorld(dst), cm.lastEnv, true}.enter().leave()
 	}
 
 	ch := cm.handler
@@ -829,6 +850,7 @@ func (cm *customMount) paint(dst *Canvas, r Rect) {
 		defer tok.expire()
 		pc := Paint{
 			tok:     tok,
+			sc:      cm.scope(),
 			node:    cm,
 			dst:     c,
 			rect:    r,
@@ -1319,7 +1341,10 @@ func EnterPaintSlot(parent any, slot int) func() {
 }
 
 func popPaintSlot() {
-	w := activeWorld()
+	activeWorld().popPaintSlot()
+}
+
+func (w *world) popPaintSlot() {
 	if n := len(w.paintSlots); n > 0 {
 		w.paintSlots[n-1] = activeSlot{}
 		w.paintSlots = w.paintSlots[:n-1]

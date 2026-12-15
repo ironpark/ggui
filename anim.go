@@ -317,7 +317,8 @@ func TweenWith[T any](v T, d time.Duration, lerp func(a, b T, t float64) T) *Twe
 }
 
 func resolveAnimWorld(cur *world, s stepper, running bool) *world {
-	if bw := boundWorld(); bw != nil && (cur == nil || cur == unattachedWorld()) {
+	unattached, _ := reactive.PeekDefaultWorld().(*world)
+	if bw := boundWorld(); bw != nil && (cur == nil || (unattached != nil && cur == unattached)) {
 		if cur != nil && cur != bw {
 			cur.anims.remove(s)
 		}

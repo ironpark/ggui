@@ -199,8 +199,9 @@ func (c Color) String() string {
 	return "--" + c.name
 }
 
-// appEnv is the application's environment, read without subscribing.
-func appEnv() ggui.Env { return ggui.Untrack(ggui.UseEnv) }
+// appEnv is the default fallback environment when resolving a token color via
+// color.Color.RGBA without an explicit Env.
+func appEnv() ggui.Env { return ggui.Env{} }
 
 func rgba(c color.Color) (r, g, b, a uint32) {
 	if c == nil {

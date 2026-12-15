@@ -102,11 +102,6 @@ var i18nMessageConstructors = map[string]bool{
 	"DateOf":   true,
 }
 
-var gguiEnvConstructors = map[string]bool{
-	"UseEnv":     true,
-	"CurrentEnv": true,
-}
-
 var constraintsConstructors = map[string]bool{
 	"Tight": true,
 	"Loose": true,
@@ -459,9 +454,6 @@ func (w *discardedFluentWalker) matchConstructor(call *ast.CallExpr) (displayNam
 					return disp, fluentI18nMessage, false
 				}
 			case pkgPathGGUI:
-				if gguiEnvConstructors[fnName] {
-					return disp, fluentEnv, false
-				}
 				if constraintsConstructors[fnName] {
 					return disp, fluentConstraints, false
 				}
@@ -505,9 +497,6 @@ func (w *discardedFluentWalker) matchConstructor(call *ast.CallExpr) (displayNam
 			return name, fluentI18nMessage, false
 		}
 		if w.imports.inGGUI || w.imports.gguiDotImport {
-			if gguiEnvConstructors[name] {
-				return name, fluentEnv, false
-			}
 			if constraintsConstructors[name] {
 				return name, fluentConstraints, false
 			}
@@ -535,9 +524,6 @@ func (w *discardedFluentWalker) matchConstructor(call *ast.CallExpr) (displayNam
 			return pkg + "." + name, fluentI18nMessage, false
 		}
 		if w.imports.gguiAliases[pkg] {
-			if gguiEnvConstructors[name] {
-				return pkg + "." + name, fluentEnv, false
-			}
 			if constraintsConstructors[name] {
 				return pkg + "." + name, fluentConstraints, false
 			}

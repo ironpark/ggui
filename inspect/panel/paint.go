@@ -121,7 +121,7 @@ func (in *View) paint(dst *ggui.Canvas, fr *inspect.Frame) {
 	}
 	in.bounds(dst.Size())
 	in.frame = fr
-	pal, font := inspectColors(), inspectorFont()
+	pal, font := inspectColors(dst.Env()), inspectorFont()
 	sel, shown := in.selection(dst, fr)
 	// FPS and status hints remain live even when the panel image is reused.
 	defer in.paintStatus(dst, font, pal, sel)

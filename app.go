@@ -216,7 +216,7 @@ func NewApp(cfg AppConfig, build func(b Build) Widget) *App {
 					return w.envAt, true
 				}
 			}
-			return CurrentEnv(), true
+			return currentEnv(), true
 		}
 		return withBuild(owner, envFn, build)
 	})
@@ -243,7 +243,7 @@ func newApp(appCfg AppConfig, winCfg Config, build Builder) *App {
 	if appCfg.Env != nil {
 		envFn := appCfg.Env
 		a.Setup(func() {
-			SetEnv(envFn(Untrack(UseEnv)))
+			setEnv(envFn(Untrack(useEnv)))
 		})
 	}
 	a.main = newWindow(a, rt, winCfg, build)

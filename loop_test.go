@@ -140,8 +140,8 @@ func TestCycleSaysHowToNameTheEffects(t *testing.T) {
 
 func TestProbeLayoutFollowsSetupAndEnvironmentChanges(t *testing.T) {
 	t.Parallel()
-	old := Untrack(UseEnv)
-	defer SetEnv(old)
+	old := Untrack(useEnv)
+	defer setEnv(old)
 	dark := State(true)
 	var seen float64
 	w := FromFuncs(func(c Constraints, env Env) Size {
@@ -149,7 +149,7 @@ func TestProbeLayoutFollowsSetupAndEnvironmentChanges(t *testing.T) {
 		return c.Constrain(Sz(10, 10))
 	}, func(*Canvas, Rect) {})
 	p := NewProbe(Cached(w), Sz(20, 20)).Setup(func() {
-		Watch(dark, func(v bool) { SetEnv(Env{}.With(SpacingKey, xutil.Pick(v, 12.0, 8.0))) })
+		Watch(dark, func(v bool) { setEnv(Env{}.With(SpacingKey, xutil.Pick(v, 12.0, 8.0))) })
 	})
 	defer p.Close()
 	p.Frame()

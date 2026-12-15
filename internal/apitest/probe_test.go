@@ -286,19 +286,19 @@ func TestAnAnimationStepsOnlyInItsOwnProbe(t *testing.T) {
 	}
 }
 
-// SetEnv before a probe's first frame sets what that probe starts from, on
-// the test's own goroutine alone, so parallel tests may each set their own.
+// Probe.SetEnv before a probe's first frame sets what that probe starts from,
+// isolated to that probe even across parallel goroutines.
 func TestSetEnvBeforeAProbeStaysOnItsGoroutine(t *testing.T) {
 	t.Parallel()
 	for _, c := range []color.RGBA{{R: 1, A: 255}, {G: 2, A: 255}, {B: 3, A: 255}} {
 		t.Run("", func(t *testing.T) {
 			t.Parallel()
-			ggui.SetEnv(ggui.Env{}.With(ggui.BackgroundKey, color.Color(c)))
 			var seen color.Color
 			p := ggui.NewProbe(ggui.FromFuncs(func(cs ggui.Constraints, env ggui.Env) ggui.Size {
 				seen = env.Background()
 				return cs.Constrain(ggui.Sz(1, 1))
-			}, func(*ggui.Canvas, ggui.Rect) {}), ggui.Sz(10, 10))
+			}, func(*ggui.Canvas, ggui.Rect) {}), ggui.Sz(10, 10)).
+				SetEnv(ggui.Env{}.With(ggui.BackgroundKey, color.Color(c)))
 			defer p.Close()
 			for range 20 {
 				p.Frame()

@@ -5,8 +5,6 @@ package reactive
 import (
 	"fmt"
 	"sync/atomic"
-
-	"github.com/ironpark/ggui/internal/reactive/goid"
 )
 
 // Signals, effects, layout and paint all belong to the UI goroutine, and a
@@ -50,11 +48,11 @@ type valueThread struct{ rt *Runtime }
 
 // madeHere is the valueThread of a signal made now: in the current owner's
 // runtime, or nil when ownerless.
-func madeHere() valueThread { return valueThread{current().runtime()} }
+func madeHere() valueThread { return valueThread{peekCurrent().runtime()} }
 
 // runtime is the runtime what the goroutine makes now belongs to, or nil.
-func (s *scope) runtime() *Runtime {
-	if s.owner != nil && s.owner.rt != nil {
+func (s *Scope) runtime() *Runtime {
+	if s != nil && s.owner != nil && s.owner.rt != nil {
 		return s.owner.rt
 	}
 	return nil
@@ -66,7 +64,7 @@ func (v *valueThread) checkThread(op string) { checkRuntime(op, v.rt) }
 
 // MarkUIThread records that the running goroutine runs rt's frames.
 func MarkUIThread(rt *Runtime) {
-	rt.ui.Store(goid.ID())
+	rt.ui.Store(goroutineID())
 }
 
 // UnmarkUIThread disarms rt's check when the loop running it closes.
@@ -77,8 +75,7 @@ func UnmarkUIThread(rt *Runtime) {
 // CheckUIThread panics when op is happening on a goroutine that is not the
 // one running the frames of the current owner's runtime.
 func CheckUIThread(op string) {
-	sc := current()
-	if sc.owner != nil && sc.owner.rt != nil {
+	if sc := peekCurrent(); sc != nil && sc.owner != nil && sc.owner.rt != nil {
 		checkRuntime(op, sc.owner.rt)
 	}
 }
@@ -91,7 +88,7 @@ func checkRuntime(op string, rt *Runtime) {
 	if ui == 0 {
 		return
 	}
-	if me := goid.ID(); me != ui {
+	if me := goroutineID(); me != ui {
 		panic(fmt.Sprintf("ggui: %s from goroutine %d; frames run on %d. "+
 			"Do the work off the UI goroutine and hand the result back with App.Post.",
 			op, me, ui))

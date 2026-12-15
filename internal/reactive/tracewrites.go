@@ -18,12 +18,18 @@ const (
 // It is for a diagnosis on a failing path, a frame whose layout keeps
 // writing state, and costs a write a stack walk while on.
 func TraceWrites() (stop func() []string) {
-	sc := current()
+	sc := pushScope(nil)
 	var writes []string
 	outer := sc.writes
 	sc.writes = &writes
+	stopped := false
 	return func() []string {
+		if stopped {
+			return writes
+		}
+		stopped = true
 		sc.writes = outer
+		popScope(sc)
 		return writes
 	}
 }

@@ -75,6 +75,7 @@ func TestMenuSubOpensWhereThePointerRestsAndOnAClick(t *testing.T) {
 	)
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(menu)), ggui.Sz(600, 400))
 	defer p.Close()
+	p.Advance(0)
 	p.ClickButton(find(t, p, ggui.RoleButton, "Target").Center(), ggui.MouseButtonRight)
 	more := find(t, p, ggui.RoleMenuItem, "More")
 	p.Move(more.Center().Add(ggui.Pt(1, 0)))
@@ -162,6 +163,7 @@ func TestMenuPanelsFitTheirEntriesAndTheDividerBleeds(t *testing.T) {
 	menu := ui.ContextMenu(ui.Button("Target", nil), ui.MenuItem("Go", nil), ui.MenuSeparator(), ui.MenuItem("Stop", nil))
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(menu)), ggui.Sz(600, 400))
 	defer p.Close()
+	p.Advance(0)
 	p.ClickButton(find(t, p, ggui.RoleButton, "Target").Center(), ggui.MouseButtonRight)
 	p.Frame()
 	if w := menu.Popup().Rect().Size.W; w != th.Space*18 {

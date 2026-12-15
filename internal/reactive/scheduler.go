@@ -26,10 +26,16 @@ var genSeq atomic.Uint64
 // this goroutine again next frame. It belongs on the UI goroutine, as a
 // signal write does.
 func RequestLayout() {
-	sc := current()
-	sc.layoutGen = genSeq.Add(1)
+	gid := goroutineID()
+	gen := genSeq.Add(1)
+	sc := peekScope(gid)
+	if sc == nil {
+		genCacheBumpLayout(gid, gen)
+		return
+	}
+	sc.layoutGen = gen
 	if sc.contained == 0 {
-		sc.freeGen = sc.layoutGen
+		sc.freeGen = gen
 		if sc.onFree != nil {
 			sc.onFree()
 		}
@@ -41,15 +47,25 @@ func RequestLayout() {
 // does not count them, so a frame can paint that region alone. What
 // reacts to them later, outside fn, counts as ever.
 func Contained(fn func()) {
-	sc := current()
+	sc := pushScope(nil)
 	sc.contained++
-	defer func() { sc.contained-- }()
+	defer func() {
+		sc.contained--
+		popScope(sc)
+	}()
 	fn()
 }
 
 // FreeGen changes with every StateValue write and layout request made
 // outside Contained, on this goroutine.
-func FreeGen() uint64 { return current().freeGen }
+func FreeGen() uint64 {
+	gid := goroutineID()
+	if sc := peekScope(gid); sc != nil {
+		return sc.freeGen
+	}
+	_, _, freeGen := genCacheGet(gid)
+	return freeGen
+}
 
 // InRegion runs fn with the computations it makes, and those they own,
 // in the region flag stands for: while *flag is true, what they do when they
@@ -57,24 +73,47 @@ func FreeGen() uint64 { return current().freeGen }
 // lays its content out in one, so the rows that mount as it moves and react
 // as they are measured change only its viewport.
 func InRegion(flag *bool, fn func()) {
-	sc := current()
+	sc := pushScope(nil)
 	prev := sc.region
 	sc.region = flag
-	defer func() { sc.region = prev }()
+	defer func() {
+		sc.region = prev
+		popScope(sc)
+	}()
 	fn()
 }
 
 // WatchFree has fn called, nil for nothing, at every write and layout
 // request that moves FreeGen on this goroutine, on the writer's stack: what
 // keeps a frame from painting a region alone can then be told.
-func WatchFree(fn func()) { current().onFree = fn }
+func WatchFree(fn func()) {
+	gid := goroutineID()
+	if fn == nil {
+		if sc := peekScope(gid); sc != nil {
+			sc.onFree = nil
+			maybeEvictScope(sc)
+		}
+		return
+	}
+	getOrCreateScope(gid, nil).onFree = fn
+}
 
 // WatchWrites has fn called, nil for nothing, at every write that moves
 // StateGen on this goroutine, on the writer's stack, and returns the fn it
 // replaces for the caller to put back: who wrote what a frame was painted
 // for can then be told, past the helper that ran the writer.
 func WatchWrites(fn func()) (prev func()) {
-	sc := current()
+	gid := goroutineID()
+	if fn == nil {
+		sc := peekScope(gid)
+		if sc == nil {
+			return nil
+		}
+		prev, sc.onWrite = sc.onWrite, nil
+		maybeEvictScope(sc)
+		return prev
+	}
+	sc := getOrCreateScope(gid, nil)
 	prev, sc.onWrite = sc.onWrite, fn
 	return prev
 }
@@ -169,7 +208,7 @@ func (e *Computation) settleSources() {
 	}
 }
 
-func drainPendingDisconnect(sc *scope, base int) {
+func drainPendingDisconnect(sc *Scope, base int) {
 	if len(sc.pendingDisconnect) <= base {
 		return
 	}
@@ -189,12 +228,13 @@ func drainPendingDisconnect(sc *scope, base int) {
 }
 
 func runEffect(e *Computation) bool {
-	sc := current()
+	sc := pushScope(e.rt)
 	basePending := len(sc.pendingDisconnect)
 	sc.runEffectDepth++
 	defer func() {
 		sc.runEffectDepth--
 		drainPendingDisconnect(sc, basePending)
+		popScope(sc)
 	}()
 
 	e.reset()
@@ -207,10 +247,16 @@ func runEffect(e *Computation) bool {
 	if e.cell != nil {
 		childOwner = nil
 	}
-	_, prevListener, prevOwner := enter(e, childOwner)
+	prevListener, prevOwner := sc.listener, sc.owner
 	building, prevMeasuring := sc.building, sc.measuring
-	sc.building, sc.measuring = false, nil
+	if prevMeasuring != nil {
+		measuringCount.Add(-1)
+	}
+	sc.listener, sc.owner, sc.building, sc.measuring = e, childOwner, false, nil
 	defer func() {
+		if prevMeasuring != nil {
+			measuringCount.Add(1)
+		}
 		sc.listener, sc.owner, sc.building, sc.measuring = prevListener, prevOwner, building, prevMeasuring
 	}()
 
@@ -278,14 +324,27 @@ type Runtime struct {
 	//lint:ignore U1000 only a ggui_debug build checks the goroutine
 	runtimeThread
 	effects effectSet
+	scope   *Scope
 
 	// Host is whatever the package driving this runtime keeps beside it.
 	// The root package keeps its animations and frame clock here.
 	Host any
 }
 
-// NewRuntime returns an empty Runtime.
-func NewRuntime() *Runtime { return &Runtime{} }
+// NewRuntime returns an empty Runtime with its own Scope.
+func NewRuntime() *Runtime { return &Runtime{scope: &Scope{ownedByRuntime: true}} }
+
+// Scope returns rt's reactive Scope, initializing it on demand for zero-value
+// Runtimes.
+func (rt *Runtime) Scope() *Scope {
+	if rt == nil {
+		return nil
+	}
+	if rt.scope == nil {
+		rt.scope = &Scope{ownedByRuntime: true}
+	}
+	return rt.scope
+}
 
 func (s *effectSet) add(e *Computation) {
 	s.mu.Lock()
@@ -446,6 +505,8 @@ func (rt *Runtime) Flush() (settled bool) {
 	if rt.Settled() {
 		return true
 	}
+	sc := pushScope(rt)
+	defer popScope(sc)
 	for range MaxFlushPasses {
 		if !rt.flushPass() {
 			rt.effects.settledGen = rt.effects.dirtyGen
@@ -477,6 +538,8 @@ func (rt *Runtime) FlushUsers(loop any) bool {
 	if !rt.effects.userPending {
 		return false
 	}
+	sc := pushScope(rt)
+	defer popScope(sc)
 	return rt.effects.flushUsers(loop)
 }
 
@@ -534,8 +597,22 @@ func (rt *Runtime) Count() int { return rt.effects.len() }
 
 // StateGen counts StateValue writes, so that a frame can tell whether one
 // happened while it was laying out.
-func StateGen() uint64 { return current().stateGen }
+func StateGen() uint64 {
+	gid := goroutineID()
+	if sc := peekScope(gid); sc != nil {
+		return sc.stateGen
+	}
+	stateGen, _, _ := genCacheGet(gid)
+	return stateGen
+}
 
 // LayoutGen changes whenever something that can move a tree laid out on
 // this goroutine changes: a StateValue write or a RequestLayout here.
-func LayoutGen() uint64 { return current().layoutGen }
+func LayoutGen() uint64 {
+	gid := goroutineID()
+	if sc := peekScope(gid); sc != nil {
+		return sc.layoutGen
+	}
+	_, layoutGen, _ := genCacheGet(gid)
+	return layoutGen
+}

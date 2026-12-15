@@ -1,9 +1,8 @@
 package reactive
 
 import (
+	"sync"
 	"testing"
-
-	"github.com/ironpark/ggui/internal/reactive/goid"
 )
 
 // A layout recorder sees every read, tracked or not, and a nested Measure
@@ -81,7 +80,6 @@ func TestLayoutDepthNests(t *testing.T) {
 // Layout and state generations are the running goroutine's: a write or a
 // layout request made on another goroutine moves neither.
 func TestGenerationsBelongToTheirGoroutine(t *testing.T) {
-	skipSharedGoroutines(t)
 	t.Parallel()
 	state, layout := StateGen(), LayoutGen()
 	RequestLayout()
@@ -102,7 +100,6 @@ func TestGenerationsBelongToTheirGoroutine(t *testing.T) {
 }
 
 func TestRunningLoopIsRememberedUntilCleared(t *testing.T) {
-	skipSharedGoroutines(t)
 	t.Parallel()
 	a, b := new(int), new(int)
 	if RunningLoop() != nil {
@@ -124,11 +121,54 @@ func TestRunningLoopIsRememberedUntilCleared(t *testing.T) {
 	}
 }
 
-// skipSharedGoroutines skips a test that tells goroutines apart where they
-// all share one scope, as in WebAssembly.
-func skipSharedGoroutines(t *testing.T) {
-	t.Helper()
-	if goid.Shared() {
-		t.Skip("every goroutine shares one scope here")
+func TestZeroGoidNoScopeLeakAcrossShortLivedGoroutines(t *testing.T) {
+	// Not t.Parallel: asserts ActiveScopeCount() == 0 globally after all
+	// short-lived goroutines exit.
+	if got := ActiveScopeCount(); got != 0 {
+		t.Fatalf("initial ActiveScopeCount() = %d, want 0", got)
+	}
+	const workers = 200
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			rt := NewRuntime()
+			s := State(0)
+			d := Derived(func() int { return s.Get() * 2 })
+			s.Set(1)
+			_ = d.Get()
+			dispose := rt.Root(func() {
+				var seen int
+				Observe(func() { seen = d.Get() })
+				s.Set(2)
+				rt.Flush()
+				if seen != 4 {
+					panic("unexpected derived value")
+				}
+			})
+			Measure(func(LayoutSource, uint64) {}, func() {
+				_ = s.Get()
+			})
+			leave := EnterLayout()
+			_ = InLayout()
+			leave()
+			RequestLayout()
+			dispose()
+		}()
+	}
+	wg.Wait()
+	if got := ActiveScopeCount(); got != 0 {
+		t.Fatalf("ActiveScopeCount() after %d short-lived goroutines = %d, want 0", workers, got)
+	}
+}
+
+func TestGoroutineIDZeroAllocs(t *testing.T) {
+	id := GoroutineID()
+	if id <= 0 {
+		t.Fatalf("GoroutineID() = %d, want > 0", id)
+	}
+	if allocs := testing.AllocsPerRun(50, func() { _ = GoroutineID() }); allocs != 0 {
+		t.Fatalf("GoroutineID() allocated %v times, want 0", allocs)
 	}
 }

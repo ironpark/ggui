@@ -93,15 +93,15 @@ func (o *Owner) Changed() {
 //
 // It returns o rather than a closure so that it allocates nothing.
 func (o *Owner) Layout() *Owner {
-	reactive.EnterLayout()
-	o.Read()
+	o.mounted = true
+	reactive.EnterLayoutRecord(o, o.version)
 	return o
 }
 
 // EndLayout records the final revision and leaves the layout Layout entered.
 func (o *Owner) EndLayout() {
-	o.Read()
-	reactive.LeaveLayout()
+	o.mounted = true
+	reactive.LeaveLayoutRecord(o, o.version)
 }
 
 // Equal compares configuration values, not reader identity. Colors compare by

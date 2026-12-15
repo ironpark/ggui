@@ -166,7 +166,7 @@ func TestNavigationMenuHoverOpensAndCloses(t *testing.T) {
 	nav := build()
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(nav)), ggui.Sz(500, 350))
 	defer p.Close()
-	p.Frame()
+	p.Advance(0)
 	products, _ := p.Find("Products")
 	// Base UI's NavigationMenu waits 50ms to open and 50ms to close.
 	p.Move(products.Center())

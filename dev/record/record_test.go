@@ -314,8 +314,8 @@ func boxTour(name string) Tour {
 				widget.Text("hello"),
 			)
 		},
-		Setup: func(*ggui.Probe) {
-			ggui.SetEnv(ggui.Untrack(ggui.UseEnv).With(ggui.BackgroundKey, color.Color(white)))
+		Setup: func(p *ggui.Probe) {
+			p.SetEnv(p.Env().With(ggui.BackgroundKey, color.Color(white)))
 		},
 		Script: func(r *Recorder) {
 			r.Hold(300 * time.Millisecond)

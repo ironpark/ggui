@@ -84,8 +84,8 @@ func padTour(log *[]ggui.PointerKind, script func(r *Recorder)) Tour {
 			p.SetName("Pad")
 			return widget.Box(p).Padding(ggui.Insets(20))
 		},
-		Setup: func(*ggui.Probe) {
-			ggui.SetEnv(ggui.Untrack(ggui.UseEnv).With(ggui.BackgroundKey, color.Color(white)))
+		Setup: func(p *ggui.Probe) {
+			p.SetEnv(p.Env().With(ggui.BackgroundKey, color.Color(white)))
 		},
 		Script: script,
 	}

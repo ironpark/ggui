@@ -120,33 +120,14 @@ func Provide(l *Localizer, child ggui.Widget) *ggui.EnvWidget {
 	return ggui.WithEnv(func(env ggui.Env) ggui.Env { return with(env, l, l.Lang()) }, child)
 }
 
-// Set makes l the application's Localizer: it puts l, its language and
-// that language's direction in the application environment (ggui.SetEnv),
-// and puts them there again whenever l's language changes. A Message read
-// off the tree, by a menu, a tray, a toast or a window title, is translated
-// by it, and so is every tree no Provide covers, popups included.
-//
-// Call it on the UI thread: in a builder or Setup, where it lasts as long
-// as what is being built, or before the app runs, where it lasts as long
-// as the program.
-//
-//	app.Setup(func() { i18n.Set(loc) })
-func Set(l *Localizer) {
+// Apply returns env with l, l's current language, and that language's text
+// direction installed. Use it with ggui.AppConfig.Env or Probe.SetEnv to
+// configure a root environment, or i18n.Provide for a reactive subtree.
+func (l *Localizer) Apply(env ggui.Env) ggui.Env {
 	if l == nil {
-		panic("i18n: Set requires a non-nil Localizer")
+		panic("i18n: Apply requires a non-nil Localizer")
 	}
-	apply := func(lang string) {
-		ggui.UntrackDo(func() {
-			env := ggui.UseEnv()
-			if Of(env) != l || env.Language() != lang || env.Direction() != Direction(lang) {
-				ggui.SetEnv(with(env, l, lang))
-			}
-		})
-	}
-	apply(ggui.Untrack(l.Lang))
-	if l.lang != nil && ggui.CurrentScope() != (ggui.Scope{}) {
-		ggui.Watch(l.lang, apply)
-	}
+	return with(env, l, l.Lang())
 }
 
 // Watch runs fn with l now and again each time l's language changes, and

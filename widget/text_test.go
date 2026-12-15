@@ -239,7 +239,7 @@ func TestTextSkipsLinesOutsideTheClip(t *testing.T) {
 		fmt.Fprintf(&s, "line %d of a long text\n", i)
 	}
 	txt := Text(s.String()).NoWrap()
-	size := txt.Layout(ggui.Loose(ggui.Sz(400, 1e6)), ggui.Untrack(ggui.UseEnv))
+	size := txt.Layout(ggui.Loose(ggui.Sz(400, 1e6)), ggui.Env{})
 	full := &ggui.Canvas{Image: img}
 	shown := full.Clip(ggui.Rct(ggui.Pt(0, 0), ggui.Sz(400, 20)))
 	all := testing.AllocsPerRun(5, func() { full.Paint(txt, ggui.Rct(ggui.Point{}, size)) })

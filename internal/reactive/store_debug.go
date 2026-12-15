@@ -6,8 +6,6 @@ import (
 	"reflect"
 	"sync"
 	"weak"
-
-	"github.com/ironpark/ggui/internal/reactive/goid"
 )
 
 // A ggui_debug build checks every live Store after each frame's input.
@@ -59,13 +57,13 @@ func same[T any](m *DerivedValue[T], a, b T) bool {
 
 func watchStore[M any](s *Store[M]) {
 	s.origin = Origin()
-	p, g := weak.Make(s), goid.ID()
+	p, g := weak.Make(s), goroutineID()
 	watchedMu.Lock()
 	defer watchedMu.Unlock()
 	watched = append(watched, func(report func(store, sel string)) bool {
 		s := p.Value()
 		// A store is the goroutine's that made it, as its signals are.
-		if s != nil && g == goid.ID() {
+		if s != nil && g == goroutineID() {
 			s.checkStale(report)
 		}
 		return s != nil

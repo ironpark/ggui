@@ -660,10 +660,10 @@ func TestAppCloseCleanupRunsInAppWorldAndRestoresRunningLoop(t *testing.T) {
 
 	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
 	a.Setup(func() {
-		SetEnv(Untrack(UseEnv).With(key, 7))
+		setEnv(Untrack(useEnv).With(key, 7))
 		OnCleanup(func() {
-			seenInCleanup, _ = Untrack(UseEnv).Get(key)
-			SetEnv(Untrack(UseEnv).With(key, 8))
+			seenInCleanup, _ = Untrack(useEnv).Get(key)
+			setEnv(Untrack(useEnv).With(key, 8))
 		})
 	})
 	a.startSetup()
@@ -673,7 +673,7 @@ func TestAppCloseCleanupRunsInAppWorldAndRestoresRunningLoop(t *testing.T) {
 	if seenInCleanup != 7 {
 		t.Fatalf("cleanup read env key = %d, want 7 (app world)", seenInCleanup)
 	}
-	if got, _ := Untrack(UseEnv).Get(key); got != 0 {
+	if got, _ := Untrack(useEnv).Get(key); got != 0 {
 		t.Fatalf("app cleanup leaked env key = %d into Base world, want 0", got)
 	}
 }
@@ -701,7 +701,7 @@ func TestAppPostedClosingCurrentWindowRebindsSurvivingHostAndWorld(t *testing.T)
 	)
 	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
 	a.Setup(func() {
-		SetEnv(Untrack(UseEnv).With(envKey, 9))
+		setEnv(Untrack(useEnv).With(envKey, 9))
 		post = UIThread()
 	})
 	w2, err := a.OpenWindow(Config{Title: "second", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
@@ -716,8 +716,8 @@ func TestAppPostedClosingCurrentWindowRebindsSurvivingHostAndWorld(t *testing.T)
 	post(func() { a.MainWindow().Close() })
 	post(func() {
 		gotHost = CurrentHost()
-		gotEnv, _ = Untrack(UseEnv).Get(envKey)
-		SetEnv(Untrack(UseEnv).With(envKey, 11))
+		gotEnv, _ = Untrack(useEnv).Get(envKey)
+		setEnv(Untrack(useEnv).With(envKey, 11))
 	})
 	setRunning(&a.MainWindow().frameLoop)
 	a.MainWindow().runPosted()
@@ -726,9 +726,9 @@ func TestAppPostedClosingCurrentWindowRebindsSurvivingHostAndWorld(t *testing.T)
 		t.Fatalf("CurrentHost after closing current window = %v, want surviving window %v", gotHost, w2)
 	}
 	if gotEnv != 9 {
-		t.Fatalf("UseEnv after closing current window = %d, want 9 (app world)", gotEnv)
+		t.Fatalf("useEnv after closing current window = %d, want 9 (app world)", gotEnv)
 	}
-	if baseEnv, _ := Untrack(UseEnv).Get(envKey); baseEnv != 0 && runningLoop() == nil {
+	if baseEnv, _ := Untrack(useEnv).Get(envKey); baseEnv != 0 && runningLoop() == nil {
 		t.Fatalf("Base world polluted with %d", baseEnv)
 	}
 

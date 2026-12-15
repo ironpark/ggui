@@ -225,7 +225,7 @@ func TestPhase3ReducedMotionAutoWiringProbeAndApp(t *testing.T) {
 
 		// Explicit SetEnv(ReducedMotionKey, false) wins over SystemReducedMotion(true).
 		p.Post(func() {
-			SetEnv(Untrack(UseEnv).With(ReducedMotionKey, false))
+			setEnv(Untrack(useEnv).With(ReducedMotionKey, false))
 		})
 		p.Frame()
 		if gotRoot {

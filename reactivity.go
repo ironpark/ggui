@@ -116,7 +116,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 			}
 		} else {
 			envFn = func() (Env, bool) {
-				return reactive.Untrack(CurrentEnv), true
+				return reactive.Untrack(currentEnv), true
 			}
 		}
 		v := withReadOpts(Env{}, false, envFn, &readEnv, &gotEnv, fn)
@@ -178,7 +178,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 				if hasParent {
 					_ = parentRead.Env()
 				} else {
-					_ = CurrentEnv()
+					_ = currentEnv()
 				}
 			}
 			return val
@@ -188,7 +188,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		if hasParent {
 			env = parentRead.Env()
 		} else {
-			env = CurrentEnv()
+			env = currentEnv()
 		}
 		rev := env.rev
 

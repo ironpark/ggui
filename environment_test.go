@@ -87,9 +87,9 @@ func TestEnvIsAValue(t *testing.T) {
 func TestRootEnvStartsFromConfiguredText(t *testing.T) {
 	t.Parallel()
 	red := color.RGBA{0xff, 0, 0, 0xff}
-	old := Untrack(UseEnv)
-	defer SetEnv(old)
-	SetEnv(Env{}.WithText(TextStyle{Size: 33, Color: red}))
+	old := Untrack(useEnv)
+	defer setEnv(old)
+	setEnv(Env{}.WithText(TextStyle{Size: 33, Color: red}))
 	if got := rootEnv().ResolveText(TextStyle{}); got.Size != 33 || got.Color != red {
 		t.Fatalf("resolved = %+v, want the configured text style", got)
 	}
@@ -111,14 +111,14 @@ func TestResolveTextScalesTheInheritedStyle(t *testing.T) {
 func TestSetEnvRebuildsReaders(t *testing.T) {
 	t.Parallel()
 	rt := reactive.NewRuntime()
-	old := Untrack(UseEnv)
-	defer SetEnv(old)
+	old := Untrack(useEnv)
+	defer setEnv(old)
 	builds := 0
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { builds++; _ = UseEnv().Background() })
+		reactive.Observe(func() { builds++; _ = useEnv().Background() })
 	})
 	defer dispose()
-	SetEnv(Env{}.With(BackgroundKey, color.Color(color.Black)))
+	setEnv(Env{}.With(BackgroundKey, color.Color(color.Black)))
 	rt.Flush()
 	if builds != 2 {
 		t.Fatalf("builds = %d after SetEnv, want 2", builds)
@@ -178,7 +178,7 @@ func TestEnvKeyFuncKeepsManyValuesUnderOneParent(t *testing.T) {
 func TestCurrentEnvIsTheSubtreesInLayoutAndTheAppsElsewhere(t *testing.T) {
 	t.Parallel()
 	lang := NewEnvKey[string]("lang")
-	read := func() string { v, _ := CurrentEnv().Get(lang); return v }
+	read := func() string { v, _ := currentEnv().Get(lang); return v }
 	var laid, painted, overlaid, beside string
 	inner := FromFuncs(func(Constraints, Env) Size {
 		laid = read()
@@ -193,7 +193,7 @@ func TestCurrentEnvIsTheSubtreesInLayoutAndTheAppsElsewhere(t *testing.T) {
 	}, func(*Canvas, Rect) {})
 	p := NewProbe(column(Provide(lang, "ko", inner), outer), Sz(10, 10))
 	defer p.Close()
-	p.Setup(func() { SetEnv(UseEnv().With(lang, "en")) })
+	p.Setup(func() { setEnv(useEnv().With(lang, "en")) })
 	p.Frame()
 	if laid != "ko" || painted != "ko" || overlaid != "ko" {
 		t.Errorf("under the Provide: layout %q, paint %q, overlay %q; want ko", laid, painted, overlaid)
@@ -217,16 +217,16 @@ func TestCurrentEnvSubscribesOnlyOutsideLayout(t *testing.T) {
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
 			outside++
-			CurrentEnv()
+			currentEnv()
 		})
 		reactive.Observe(func() {
 			inside++
 			defer reactive.EnterLayout()()
-			CurrentEnv()
+			currentEnv()
 		})
 	})
 	defer dispose()
-	SetEnv(UseEnv().With(k, 1))
+	setEnv(useEnv().With(k, 1))
 	rt.Flush()
 	if outside != 2 {
 		t.Errorf("read outside layout ran %d times, want 2", outside)
