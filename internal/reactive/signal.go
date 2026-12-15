@@ -254,12 +254,14 @@ func (s *StateValue[T]) unsubscribe(e *Computation) {
 	empty := len(s.subs) == 0
 	s.mu.Unlock()
 	if empty && s.memo != nil && s.memo.onLastUnsub != nil {
-		if !e.disposed {
-			sc := current()
+		sc := current()
+		if sc.drainingDisconnect || (sc.runEffectDepth > 0 && !e.disposed) {
 			sc.pendingDisconnect = append(sc.pendingDisconnect, s.memo)
 			return
 		}
-		s.memo.onLastUnsub()
+		base := len(sc.pendingDisconnect)
+		sc.pendingDisconnect = append(sc.pendingDisconnect, s.memo)
+		drainPendingDisconnect(sc, base)
 	}
 }
 

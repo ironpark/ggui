@@ -348,8 +348,19 @@ func hasKeyRoot(o *Computation) bool {
 // or app root), it is never attached to prevOwner so closing another window or
 // unmounting a component cannot dispose an independent window.
 func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) (dispose func()) {
+	sc := current()
+	if rt == nil && (sc.owner == nil || sc.owner.rt == nil) {
+		panic("ggui: Root requires an owner or Runtime")
+	}
 	r := &Computation{keyRoot: identity, origin: effectOrigin(), persistent: persistent}
-	sc, prevListener, prevOwner := enter(nil, r)
+	_, prevListener, prevOwner := enter(nil, r)
+	ok := false
+	defer func() {
+		sc.listener, sc.owner = prevListener, prevOwner
+		if !ok {
+			r.dispose()
+		}
+	}()
 	r.region = sc.region
 	if rt == nil && prevOwner != nil {
 		r.loop, r.rt = prevOwner.loop, prevOwner.rt
@@ -370,19 +381,9 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 			}
 		}
 	}
-	switch {
-	case rt != nil:
+	if rt != nil {
 		r.rt = rt
-	case r.rt == nil:
-		panic("ggui: Root requires an owner or Runtime")
 	}
-	ok := false
-	defer func() {
-		sc.listener, sc.owner = prevListener, prevOwner
-		if !ok {
-			r.dispose()
-		}
-	}()
 	fn()
 	ok = true
 	return r.dispose

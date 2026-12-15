@@ -169,7 +169,34 @@ func (e *Computation) settleSources() {
 	}
 }
 
+func drainPendingDisconnect(sc *scope, base int) {
+	if len(sc.pendingDisconnect) <= base {
+		return
+	}
+	prev := sc.drainingDisconnect
+	sc.drainingDisconnect = true
+	defer func() {
+		clear(sc.pendingDisconnect[base:])
+		sc.pendingDisconnect = sc.pendingDisconnect[:base]
+		sc.drainingDisconnect = prev
+	}()
+	for i := base; i < len(sc.pendingDisconnect); i++ {
+		m := sc.pendingDisconnect[i]
+		if m.cell != nil && !m.cell.hasSubs() && m.onLastUnsub != nil {
+			m.onLastUnsub()
+		}
+	}
+}
+
 func runEffect(e *Computation) bool {
+	sc := current()
+	basePending := len(sc.pendingDisconnect)
+	sc.runEffectDepth++
+	defer func() {
+		sc.runEffectDepth--
+		drainPendingDisconnect(sc, basePending)
+	}()
+
 	e.reset()
 	if e.disposed {
 		return false
@@ -180,22 +207,11 @@ func runEffect(e *Computation) bool {
 	if e.cell != nil {
 		childOwner = nil
 	}
-	sc, prevListener, prevOwner := enter(e, childOwner)
+	_, prevListener, prevOwner := enter(e, childOwner)
 	building, prevMeasuring := sc.building, sc.measuring
 	sc.building, sc.measuring = false, nil
-	basePending := len(sc.pendingDisconnect)
 	defer func() {
 		sc.listener, sc.owner, sc.building, sc.measuring = prevListener, prevOwner, building, prevMeasuring
-		if len(sc.pendingDisconnect) > basePending {
-			for i := basePending; i < len(sc.pendingDisconnect); i++ {
-				m := sc.pendingDisconnect[i]
-				if m.cell != nil && !m.cell.hasSubs() && m.onLastUnsub != nil {
-					m.onLastUnsub()
-				}
-			}
-			clear(sc.pendingDisconnect[basePending:])
-			sc.pendingDisconnect = sc.pendingDisconnect[:basePending]
-		}
 	}()
 
 	e.state, e.running = stateClean, true

@@ -39,8 +39,10 @@ type scope struct {
 	subsScratch []*Computation
 
 	// pendingDisconnect holds memos whose last subscriber was removed during
-	// a computation re-run, checked after the re-run finishes.
-	pendingDisconnect []*Computation
+	// a computation re-run or iterative disconnect drain.
+	pendingDisconnect  []*Computation
+	runEffectDepth     int
+	drainingDisconnect bool
 
 	// world holds the goroutine's unattached host world (e.g. for SetIME/SetClock
 	// in parallel tests before a Probe/App starts), opaque to internal/reactive.
