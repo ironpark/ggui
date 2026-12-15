@@ -44,6 +44,7 @@ type ResizableWidget struct {
 // Home/End move to the allowed limits. It fills finite constraints and uses
 // 320x200 logical pixels as its fallback under an unbounded parent.
 func Resizable(fraction ggui.Binding[float64], first, second ggui.Widget) *ResizableWidget {
+	property.Require(fraction, "Resizable")
 	r := &ResizableWidget{fraction: fraction, first: widget.Contain(first), second: widget.Contain(second)}
 	r.Role = ggui.RoleSeparator
 	r.AutoKey()

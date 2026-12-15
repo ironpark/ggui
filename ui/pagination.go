@@ -43,6 +43,8 @@ type paginationShape struct {
 // Pagination creates navigation for pages pages. Zero or negative counts disable it.
 // Out-of-range page values are clamped for display, without writing the binding.
 func Pagination(page ggui.Binding[int], pages ggui.Readable[int]) *PaginationWidget {
+	property.Require(page, "Pagination")
+	property.Require(pages, "Pagination")
 	p := &PaginationWidget{page: page, pages: pages}
 	p.previousIcon, p.nextIcon = Icon(icons.ChevronLeft), Icon(icons.ChevronRight)
 	// The words on Previous and Next, which name them, and the pages'

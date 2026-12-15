@@ -122,14 +122,15 @@ func (s *SheetWidget) st() *sheetState {
 //	filters := ggui.State(false)
 //	ui.Sheet(filters, filterForm).Title("Filters").Left()
 func Sheet(open ggui.Binding[bool], content ggui.Widget) *SheetWidget {
+	property.Require(open, "Sheet")
 	s := &SheetWidget{}
 	s.open, s.content, s.dismissible = open, content, true
 	s.autoID, s.kind = autoKey(), "sheet"
 	return s
 }
 
-// Key gives the sheet or drawer an explicit identity so its slide animation
-// and focus trap survive rebuilds even when sibling order changes conditionally.
+// Key gives the sheet an explicit identity so its slide animation and focus
+// trap survive rebuilds even when sibling order changes conditionally.
 func (s *SheetWidget) Key(k any) *SheetWidget {
 	s.userKey = k
 	if s.grip != nil && k != nil {
@@ -138,28 +139,163 @@ func (s *SheetWidget) Key(k any) *SheetWidget {
 	return s
 }
 
-// Drawer is a Sheet that rises from the bottom edge with its top corners
-// rounded. It is as tall as its content, up to 96px short of the window,
-// until Size or SnapPoints say otherwise. Drag it down by the middle of its
-// top edge to dismiss it, or configure SnapPoints; HandleBar draws the bar
-// that says it can be dragged. Content keeps its own pointer and scrolling
-// behavior. It has no close button, as shadcn's Drawer has none, until
-// CloseButton(true) asks for one: Escape, the scrim, the drag and whatever
-// its content offers close it.
-func Drawer(open ggui.Binding[bool], content ggui.Widget) *SheetWidget {
+// DrawerWidget is a bottom modal drawer that rises from the bottom edge with
+// rounded top corners and optional drag-to-dismiss / snap points. It is a
+// distinct type from SheetWidget so edge-only Sheet setters (Left, Right, Top,
+// Bottom) are not available on DrawerWidget, and drawer-only setters
+// (HandleBar, Draggable, SnapPoints, SnapPoint, BindSnapPoint, OnSnapChange)
+// are not available on SheetWidget. Build one with Drawer.
+type DrawerWidget struct {
+	sheet *SheetWidget
+}
+
+// Drawer creates a bottom drawer bound to open. It is as tall as its content,
+// up to 96px short of the window, until Size or SnapPoints say otherwise. Drag
+// it down by the middle of its top edge to dismiss it, or configure SnapPoints;
+// HandleBar draws the bar that says it can be dragged. Panics if open is nil.
+func Drawer(open ggui.Binding[bool], content ggui.Widget) *DrawerWidget {
+	property.Require(open, "Drawer")
 	s := Sheet(open, content).Bottom()
 	s.drawer, s.draggable, s.hideClose = true, true, true
 	s.kind = "drawer"
-	return s
+	return &DrawerWidget{sheet: s}
 }
 
-// HandleBar shows or hides a Drawer's swipe handle, the short bar centered
+// Key gives the drawer an explicit identity so its animation and focus trap
+// survive rebuilds.
+func (d *DrawerWidget) Key(k any) *DrawerWidget { d.sheet.Key(k); return d }
+
+// Title puts a heading above the content, which also names the drawer.
+func (d *DrawerWidget) Title(v string) *DrawerWidget { d.sheet.Title(v); return d }
+
+// Description puts muted text under the title.
+func (d *DrawerWidget) Description(v string) *DrawerWidget { d.sheet.Description(v); return d }
+
+// Footer puts actions at the foot of the drawer.
+func (d *DrawerWidget) Footer(actions ...ggui.Widget) *DrawerWidget {
+	d.sheet.Footer(actions...)
+	return d
+}
+
+// Name sets an accessible name without adding a visible heading.
+func (d *DrawerWidget) Name(name string) *DrawerWidget { d.sheet.Name(name); return d }
+
+// BindName follows a non-nil accessible-name reader.
+func (d *DrawerWidget) BindName(r ggui.Readable[string]) *DrawerWidget {
+	d.sheet.BindName(r)
+	return d
+}
+
+// Compact removes the outer padding for content with its own spacing.
+func (d *DrawerWidget) Compact() *DrawerWidget { d.sheet.Compact(); return d }
+
+// Dismissible says whether a click on the scrim or dragging down closes the drawer.
+func (d *DrawerWidget) Dismissible(v bool) *DrawerWidget { d.sheet.Dismissible(v); return d }
+
+// CloseButton controls the close action (hidden by default on a Drawer).
+func (d *DrawerWidget) CloseButton(show bool) *DrawerWidget { d.sheet.CloseButton(show); return d }
+
+// Size fixes the drawer's height in logical pixels.
+func (d *DrawerWidget) Size(v float64) *DrawerWidget { d.sheet.Size(v); return d }
+
+// OnClose fires when the drawer closes.
+func (d *DrawerWidget) OnClose(fn func()) *DrawerWidget { d.sheet.OnClose(fn); return d }
+
+// Close closes the drawer.
+func (d *DrawerWidget) Close() { d.sheet.Close() }
+
+// Rect returns the drawer panel's last painted rectangle.
+func (d *DrawerWidget) Rect() ggui.Rect { return d.sheet.Rect() }
+
+// Vacant reports true: a drawer renders in an overlay and takes no layout space.
+func (*DrawerWidget) Vacant() bool { return true }
+
+// Layout implements ggui.Widget.
+func (d *DrawerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return d.sheet.Layout(c, env)
+}
+
+// Paint implements ggui.Widget.
+func (d *DrawerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { d.sheet.Paint(dst, r) }
+
+// HandleBar shows or hides the drawer's swipe handle, the short bar centered
 // above its content. It is hidden by default; the drawer drags by the same
-// place either way. A Sheet has none.
-func (s *SheetWidget) HandleBar(show bool) *SheetWidget {
-	defer property.Watch(&s.props, &s.handle)()
-	s.handle = show
-	return s
+// place either way.
+func (d *DrawerWidget) HandleBar(show bool) *DrawerWidget {
+	defer property.Watch(&d.sheet.props, &d.sheet.handle)()
+	d.sheet.handle = show
+	return d
+}
+
+// Draggable enables dragging the grab handle on the drawer. It is true by default.
+func (d *DrawerWidget) Draggable(v bool) *DrawerWidget {
+	defer property.Watch(&d.sheet.props, &d.sheet.draggable)()
+	d.sheet.draggable = v
+	if !v && d.sheet.state != nil {
+		d.sheet.state.dragging = false
+	}
+	return d
+}
+
+// SnapPoints sets increasing visible heights in logical pixels for the drawer.
+// Points must be positive, finite and strictly increasing; heights are clamped
+// to the viewport. Empty points restore Size.
+func (d *DrawerWidget) SnapPoints(points ...float64) *DrawerWidget {
+	for i, p := range points {
+		if math.IsNaN(p) || math.IsInf(p, 0) || p <= 0 || (i > 0 && p <= points[i-1]) {
+			panic("ui: Drawer snap points must be finite, positive and increasing")
+		}
+	}
+	if !slices.Equal(d.sheet.snapPoints, points) {
+		d.sheet.snapPoints = slices.Clone(points)
+		d.sheet.props.Changed()
+	}
+	return d
+}
+
+// SnapPoint selects a zero-based snap index and detaches any controlled binding.
+func (d *DrawerWidget) SnapPoint(index int) *DrawerWidget {
+	s := d.sheet
+	before := -1
+	if len(s.snapPoints) > 0 {
+		before = s.selectedSnap()
+	}
+	changed := false
+	if s.snapBinding != nil {
+		s.snapBinding = nil
+		changed = true
+	}
+	if s.state != nil {
+		s.state.snapPicked = false
+		s.state.configured = index
+	}
+	if s.snapIndex != index {
+		s.snapIndex = index
+		changed = true
+	}
+	if len(s.snapPoints) > 0 && s.selectedSnap() != before {
+		changed = true
+	}
+	if changed {
+		s.props.Changed()
+	}
+	return d
+}
+
+// BindSnapPoint makes the selected snap index controlled.
+func (d *DrawerWidget) BindSnapPoint(index ggui.Binding[int]) *DrawerWidget {
+	property.Require(index, "BindSnapPoint")
+	if !property.Same(d.sheet.snapBinding, index) {
+		d.sheet.snapBinding = index
+		d.sheet.props.Changed()
+	}
+	return d
+}
+
+// OnSnapChange reports a requested snap index after a drag or keyboard action.
+func (d *DrawerWidget) OnSnapChange(fn func(int)) *DrawerWidget {
+	d.sheet.onSnapChange = fn
+	return d
 }
 
 // Description puts a line of muted text under the title, saying what the
@@ -463,88 +599,12 @@ func (s *SheetWidget) BindName(r ggui.Readable[string]) *SheetWidget {
 	return s
 }
 
-// CloseButton controls the close action: shown by default on a Sheet, and
-// hidden on a Drawer.
+// CloseButton controls the close action: shown by default on a Sheet.
 func (s *SheetWidget) CloseButton(show bool) *SheetWidget {
 	defer property.Watch(&s.props, &s.hideClose)()
 	s.hideClose = !show
 	return s
 }
-
-// Draggable enables dragging the grab handle on a bottom Drawer. It is true
-// for Drawer by default; Sheet and its existing edge APIs are unaffected.
-func (s *SheetWidget) Draggable(v bool) *SheetWidget {
-	defer property.Watch(&s.props, &s.draggable)()
-	s.draggable = v
-	if !v && s.state != nil {
-		s.state.dragging = false
-	}
-	return s
-}
-
-// SnapPoints sets increasing visible heights in logical pixels for a bottom
-// Drawer. Points must be positive, finite and strictly increasing; heights are
-// clamped to the viewport. The largest point determines the content's height,
-// and smaller points reveal its upper portion. Empty points restore Size.
-// The initial point is index zero. Dragging below half the smallest point
-// dismisses the drawer if Dismissible is true; otherwise it returns to a point.
-func (s *SheetWidget) SnapPoints(points ...float64) *SheetWidget {
-	for i, p := range points {
-		if math.IsNaN(p) || math.IsInf(p, 0) || p <= 0 || (i > 0 && p <= points[i-1]) {
-			panic("ui: Drawer snap points must be finite, positive and increasing")
-		}
-	}
-	if !slices.Equal(s.snapPoints, points) {
-		s.snapPoints = slices.Clone(points)
-		s.props.Changed()
-	}
-	return s
-}
-
-// SnapPoint selects a zero-based snap index and detaches any controlled binding.
-// Out-of-range indices are clamped when used.
-func (s *SheetWidget) SnapPoint(index int) *SheetWidget {
-	before := -1
-	if len(s.snapPoints) > 0 {
-		before = s.selectedSnap()
-	}
-	changed := false
-	if s.snapBinding != nil {
-		s.snapBinding = nil
-		changed = true
-	}
-	if s.state != nil {
-		s.state.snapPicked = false
-		s.state.configured = index
-	}
-	if s.snapIndex != index {
-		s.snapIndex = index
-		changed = true
-	}
-	if len(s.snapPoints) > 0 && s.selectedSnap() != before {
-		changed = true
-	}
-	if changed {
-		s.props.Changed()
-	}
-	return s
-}
-
-// BindSnapPoint makes the selected index controlled. Pointer release and
-// keyboard/accessibility edits request an index through this binding; a refused
-// request settles back to the getter's index. A drag never writes intermediate
-// indices. External binding changes animate to the selected point.
-func (s *SheetWidget) BindSnapPoint(index ggui.Binding[int]) *SheetWidget {
-	property.Require(index, "BindSnapPoint")
-	if !property.Same(s.snapBinding, index) {
-		s.snapBinding = index
-		s.props.Changed()
-	}
-	return s
-}
-
-// OnSnapChange reports a requested snap index after a drag or keyboard action.
-func (s *SheetWidget) OnSnapChange(fn func(int)) *SheetWidget { s.onSnapChange = fn; return s }
 
 func (s *SheetWidget) isDrawer() bool { return s.drawer && s.side == sheetBottom }
 func (s *SheetWidget) selectedSnap() int {

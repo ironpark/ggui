@@ -37,6 +37,15 @@ func CommandSeparator() CommandEntry { return CommandEntry{line: true, disabled:
 // Icon puts w, usually an Icon, before the label.
 func (e CommandEntry) Icon(w ggui.Widget) CommandEntry { e.icon = w; return e }
 
+// IconSpec puts an icon from spec before the label.
+func (e CommandEntry) IconSpec(spec icons.Spec) CommandEntry {
+	e.icon = IconFromSpec(spec)
+	return e
+}
+
+// Leading puts an arbitrary decoration widget before the label.
+func (e CommandEntry) Leading(w ggui.Widget) CommandEntry { e.icon = w; return e }
+
 // Group labels a contiguous group of entries. Empty groups disappear when filtering.
 func (e CommandEntry) Group(name string) CommandEntry { e.group = name; return e }
 
@@ -121,6 +130,7 @@ const commandListHeight = 276
 // and End go to the first and last, and Enter runs the highlighted action.
 // IME composition and the other editing keys stay with widget.TextInput.
 func Command(query ggui.Binding[string], entries ...CommandEntry) *CommandWidget {
+	property.Require(query, "Command")
 	c := &CommandWidget{query: query, highlight: -1, height: commandListHeight, offset: ggui.State(0.0)}
 	// The search field's name and placeholder come from the Strings at
 	// layout, unless Name and Placeholder set them.

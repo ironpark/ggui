@@ -18,7 +18,7 @@ import (
 // with NavigationMenuLink, NavigationMenuLinkWith, or NavigationMenuItem.
 // Links can also be used inside arbitrary dropdown layouts.
 type NavigationMenuItemWidget struct {
-	*ButtonWidget
+	btn          *ButtonWidget
 	content      ggui.Widget
 	panel        *widget.BoxWidget
 	owner        *NavigationMenuWidget
@@ -61,9 +61,9 @@ var (
 // callback (for routing or opening a URL). CloseOnClick optionally dismisses its popup.
 func NavigationMenuLink(label string, onNavigate func()) *NavigationMenuItemWidget {
 	item := &NavigationMenuItemWidget{onNavigate: onNavigate}
-	item.ButtonWidget = Button(label, item.activate).Ghost().Size(ButtonLarge)
-	item.box = widget.Box(&navigationMenuLinkFace{item: item, child: item.label})
-	item.Role = ggui.RoleLink
+	item.btn = Button(label, item.activate).Ghost().Size(ButtonLarge)
+	item.btn.box = widget.Box(&navigationMenuLinkFace{item: item, child: item.btn.label})
+	item.btn.Role = ggui.RoleLink
 	return item
 }
 
@@ -71,9 +71,9 @@ func NavigationMenuLink(label string, onNavigate func()) *NavigationMenuItemWidg
 // Supply its accessible label with Name.
 func NavigationMenuLinkWith(content ggui.Widget, onNavigate func()) *NavigationMenuItemWidget {
 	item := &NavigationMenuItemWidget{onNavigate: onNavigate}
-	item.ButtonWidget = ButtonWith(content, item.activate).Ghost().Size(ButtonLarge)
-	item.box = widget.Box(&navigationMenuLinkFace{item: item, child: content})
-	item.Role = ggui.RoleLink
+	item.btn = ButtonWith(content, item.activate).Ghost().Size(ButtonLarge)
+	item.btn.box = widget.Box(&navigationMenuLinkFace{item: item, child: content})
+	item.btn.Role = ggui.RoleLink
 	return item
 }
 
@@ -81,34 +81,34 @@ func NavigationMenuLinkWith(content ggui.Widget, onNavigate func()) *NavigationM
 // contents from NavigationMenuLink, text, columns, or other native widgets.
 func NavigationMenuItem(label string, content ggui.Widget) *NavigationMenuItemWidget {
 	item := &NavigationMenuItemWidget{content: content, width: 320}
-	item.ButtonWidget = Button(label, item.activate).Ghost().Size(ButtonLarge)
-	item.box = widget.Box(&buttonContent{child: &navigationMenuFace{item: item}})
+	item.btn = Button(label, item.activate).Ghost().Size(ButtonLarge)
+	item.btn.box = widget.Box(&buttonContent{child: &navigationMenuFace{item: item}})
 	item.panel = widget.Box(widget.HugY(widget.Scroll(content)))
-	item.Expands(item.isOpen).Opens(item)
+	item.btn.Expands(item.isOpen).Opens(item)
 	return item
 }
 
 // Name sets the link or trigger's accessible name.
 func (i *NavigationMenuItemWidget) Name(name string) *NavigationMenuItemWidget {
-	i.ButtonWidget.Name(name)
+	i.btn.Name(name)
 	return i
 }
 
 // BindName follows the link or trigger's accessible name.
 func (i *NavigationMenuItemWidget) BindName(r ggui.Readable[string]) *NavigationMenuItemWidget {
-	i.ButtonWidget.BindName(r)
+	i.btn.BindName(r)
 	return i
 }
 
 // Key gives this link or trigger a stable input identity.
 func (i *NavigationMenuItemWidget) Key(k any) *NavigationMenuItemWidget {
-	i.ButtonWidget.Key(k)
+	i.btn.Key(k)
 	return i
 }
 
 // Disabled disables this entry and closes its dropdown if open.
 func (i *NavigationMenuItemWidget) Disabled(v bool) *NavigationMenuItemWidget {
-	i.ButtonWidget.Disabled(v)
+	i.btn.Disabled(v)
 	if v && i.isOpen() {
 		i.owner.popup.Hide()
 	}
@@ -117,26 +117,26 @@ func (i *NavigationMenuItemWidget) Disabled(v bool) *NavigationMenuItemWidget {
 
 // BindDisabled follows a disabled-state reader.
 func (i *NavigationMenuItemWidget) BindDisabled(v ggui.Readable[bool]) *NavigationMenuItemWidget {
-	i.ButtonWidget.BindDisabled(v)
+	i.btn.BindDisabled(v)
 	return i
 }
 
 // Active marks a link as the current destination, visually and semantically.
 func (i *NavigationMenuItemWidget) Active(v bool) *NavigationMenuItemWidget {
-	property.Set(&i.ButtonWidget.props, &i.activeProp, v)
-	i.selected = v
+	property.Set(&i.btn.props, &i.activeProp, v)
+	i.btn.selected = v
 	return i
 }
 
 // BindActive follows whether this link is the current destination.
 func (i *NavigationMenuItemWidget) BindActive(r ggui.Readable[bool]) *NavigationMenuItemWidget {
-	property.Bind(&i.ButtonWidget.props, &i.activeProp, r, "BindActive")
+	property.Bind(&i.btn.props, &i.activeProp, r, "BindActive")
 	return i
 }
 
 // Width sets this entry's dropdown width (320px by default).
 func (i *NavigationMenuItemWidget) Width(w float64) *NavigationMenuItemWidget {
-	defer property.Watch(&i.ButtonWidget.props, &i.width)()
+	defer property.Watch(&i.btn.props, &i.width)()
 	i.width = max(w, 0)
 	return i
 }
@@ -149,13 +149,34 @@ func (i *NavigationMenuItemWidget) CloseOnClick(v bool) *NavigationMenuItemWidge
 }
 
 // Trigger returns the button for visual customization.
-func (i *NavigationMenuItemWidget) Trigger() *ButtonWidget { return i.ButtonWidget }
+func (i *NavigationMenuItemWidget) Trigger() *ButtonWidget { return i.btn }
+
+// Baseline implements ggui.Baseliner.
+func (i *NavigationMenuItemWidget) Baseline() (float64, bool) { return i.btn.Baseline() }
+
+// Semantics implements ggui.Semantic.
+func (i *NavigationMenuItemWidget) Semantics() (ggui.Role, string) { return i.btn.Semantics() }
+
+// SetName implements Named.
+func (i *NavigationMenuItemWidget) SetName(s string) { i.btn.SetName(s) }
+
+// HasName implements Named.
+func (i *NavigationMenuItemWidget) HasName() bool { return i.btn.HasName() }
+
+// IsInert reports whether this entry is disabled.
+func (i *NavigationMenuItemWidget) IsInert() bool { return i.btn.IsInert() }
+
+// HitID implements keyed.
+func (i *NavigationMenuItemWidget) HitID() any { return i.btn.HitID() }
+
+// SetKey implements keyed.
+func (i *NavigationMenuItemWidget) SetKey(k any) { i.btn.SetKey(k) }
 
 func (i *NavigationMenuItemWidget) isOpen() bool {
 	return i.owner != nil && i.owner.popup.IsOpen() && i.owner.current() == i
 }
 func (i *NavigationMenuItemWidget) disabled() bool {
-	return i.IsInert() || i.owner != nil && i.owner.IsInert()
+	return i.btn.IsInert() || i.owner != nil && i.owner.IsInert()
 }
 func (i *NavigationMenuItemWidget) activate() { i.activateWith(true) }
 
@@ -230,7 +251,7 @@ func (i *NavigationMenuItemWidget) Act(a ggui.Action) bool {
 // Describe exposes native link/button semantics, current destination and
 // expanded state, including a disabled parent navigation group.
 func (i *NavigationMenuItemWidget) Describe() ggui.SemanticsNode {
-	node := i.ButtonWidget.Describe()
+	node := i.btn.Describe()
 	node.Disabled = i.disabled()
 	return node
 }
@@ -241,14 +262,14 @@ func (i *NavigationMenuItemWidget) Describe() ggui.SemanticsNode {
 // radius.
 func (i *NavigationMenuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	i.popup, _ = widget.PopupOf(env)
-	i.selected = i.activeProp.Get()
+	i.btn.selected = i.activeProp.Get()
 	i.inContent = i.owner == nil && i.popup != nil
 	i.menu, _ = env.Get(navigationMenuOwnerKey)
 	if i.inContent {
 		t := theme.Of(env)
-		i.ButtonWidget.Pad(t.Space).Radius(t.RadiusSm)
+		i.btn.Pad(t.Space).Radius(t.RadiusSm)
 	}
-	return i.ButtonWidget.Layout(c, env)
+	return i.btn.Layout(c, env)
 }
 
 // Paint implements ggui.Widget.
@@ -256,28 +277,28 @@ func (i *NavigationMenuItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	i.rect = r
 	// Register the entry itself as the sole focus target. Painting the nested
 	// button would create an additional Tab stop with its own key handler.
-	t := i.theme
+	t := i.btn.theme
 	inert := i.disabled()
 	// The muted surface under the pointer or the keyboard, and half of it
 	// for the current destination and the open dropdown.
-	focused := i.Focused && i.FocusVisible && !i.quiet
-	at := i.Anchor(r)
-	hover := controlkit.Ease(dst, i.theme, at, navigationHoverSlot, pick((i.Hovered || focused) && !inert, 1.0, 0.0), i.motion)
-	on := controlkit.Ease(dst, i.theme, at, navigationActiveSlot, pick((i.selected || i.isOpen()) && !inert, 1.0, 0.0), i.motion)
+	focused := i.btn.Focused && i.btn.FocusVisible && !i.quiet
+	at := i.btn.Anchor(r)
+	hover := controlkit.Ease(dst, i.btn.theme, at, navigationHoverSlot, pick((i.btn.Hovered || focused) && !inert, 1.0, 0.0), i.btn.motion)
+	on := controlkit.Ease(dst, i.btn.theme, at, navigationActiveSlot, pick((i.btn.selected || i.isOpen()) && !inert, 1.0, 0.0), i.btn.motion)
 	var fill color.Color
 	if alpha := .5*on + (1-.5*on)*hover; alpha > 0 {
 		fill = fade(t.Muted, alpha)
 	}
-	label := i.style.Label
+	label := i.btn.style.Label
 	if inert {
 		label = t.Disabled(label)
 	}
-	if i.label != nil {
-		i.label.Color(label)
+	if i.btn.label != nil {
+		i.btn.label.Color(label)
 	}
-	i.box.Fill(fill).Outline(0, nil)
-	if i.style.Border != nil {
-		i.box.Outline(t.BorderWidth, i.style.Border)
+	i.btn.box.Fill(fill).Outline(0, nil)
+	if i.btn.style.Border != nil {
+		i.btn.box.Outline(t.BorderWidth, i.btn.style.Border)
 	}
 	dst.Describe(r, i)
 	if !inert {
@@ -285,10 +306,10 @@ func (i *NavigationMenuItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.HitKey(r, i)
 		dst.HitCursor(r, pick(i.panel == nil, ggui.CursorShapePointer, ggui.CursorShapeDefault))
 	}
-	dst.Paint(i.box, r)
+	dst.Paint(i.btn.box, r)
 	if !i.inContent {
 		// A link in a panel shows focus as its surface alone.
-		FocusRing(dst, &i.Interactive, Ring{Theme: t, Rect: r, Radius: pick(i.radius >= 0, i.radius, t.Radius), Color: t.Ring, Motion: i.motion})
+		FocusRing(dst, &i.btn.Interactive, Ring{Theme: t, Rect: r, Radius: pick(i.btn.radius >= 0, i.btn.radius, t.Radius), Color: t.Ring, Motion: i.btn.motion})
 	}
 }
 
@@ -310,7 +331,7 @@ func (i *NavigationMenuItemWidget) HandleKey(e ggui.KeyEvent) {
 	case e.Kind == ggui.KeyFocus, e.Kind == ggui.KeyBlur, e.Kind == ggui.KeyPress:
 		i.quiet = false
 	}
-	i.Keyboard(e, nil)
+	i.btn.Keyboard(e, nil)
 	if i.owner != nil && e.Kind == ggui.KeyPress && i.keyMove(e) {
 		return
 	}
@@ -356,11 +377,17 @@ func (i *NavigationMenuItemWidget) HandlePointer(e ggui.PointerEvent) bool {
 	if i.disabled() {
 		return false
 	}
-	return i.Pointer(e, func() { i.activateWith(false) })
+	return i.btn.Pointer(e, func() { i.activateWith(false) })
 }
 
 // Adopt preserves the button's input state across keyed rebuilds.
-func (i *NavigationMenuItemWidget) Adopt(prev any) { i.Interactive.Adopt(prev) }
+func (i *NavigationMenuItemWidget) Adopt(prev any) {
+	if p, ok := prev.(*NavigationMenuItemWidget); ok {
+		i.btn.Interactive.Adopt(&p.btn.Interactive)
+		return
+	}
+	i.btn.Interactive.Adopt(prev)
+}
 
 // NavigationMenuWidget is a row of independently focusable navigation links and
 // dropdowns, with one open panel at a time. It is a navigation group, not an
@@ -522,7 +549,7 @@ func (n *NavigationMenuWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 	t := theme.Of(env)
 	n.theme, n.env, n.motion = t, env, env.Motion(navigationMenuMotion)
 	for _, item := range n.items {
-		item.Sync()
+		item.btn.Sync()
 	}
 	if item := n.current(); n.IsInert() || item == nil || item.IsInert() {
 		n.popup.Hide()
@@ -818,24 +845,24 @@ type navigationMenuFace struct {
 
 func (f *navigationMenuFace) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.env = env
-	gap := f.item.theme.Space / 2
+	gap := f.item.btn.theme.Space / 2
 	inner := c.Loosen()
 	inner.MaxW = max(0, inner.MaxW-navigationMenuChevron-gap)
-	f.labelSize = f.item.label.Layout(inner, env)
+	f.labelSize = f.item.btn.label.Layout(inner, env)
 	return c.Constrain(ggui.Sz(f.labelSize.W+navigationMenuChevron+gap, max(f.labelSize.H, navigationMenuChevron)))
 }
 
 func (f *navigationMenuFace) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	i := f.item
-	x := pick(f.env.Direction() == ggui.DirRTL, r.Origin.X+navigationMenuChevron+i.theme.Space/2, r.Origin.X)
-	dst.Paint(i.label, ggui.Rct(ggui.Pt(x, r.Origin.Y+(r.Size.H-f.labelSize.H)/2), f.labelSize))
-	col := i.style.Label
+	x := pick(f.env.Direction() == ggui.DirRTL, r.Origin.X+navigationMenuChevron+i.btn.theme.Space/2, r.Origin.X)
+	dst.Paint(i.btn.label, ggui.Rct(ggui.Pt(x, r.Origin.Y+(r.Size.H-f.labelSize.H)/2), f.labelSize))
+	col := i.btn.style.Label
 	if i.disabled() {
-		col = i.theme.Disabled(col)
+		col = i.btn.theme.Disabled(col)
 	}
 	// The chevron turns over as the dropdown opens, a pixel below center as
 	// shadcn's top-px sets it.
-	turn := controlkit.Ease(dst, i.theme, i.Anchor(r), navigationTurnSlot, pick(i.isOpen(), math.Pi, 0.0), f.env.Motion(navigationMenuTurn))
+	turn := controlkit.Ease(dst, i.btn.theme, i.btn.Anchor(r), navigationTurnSlot, pick(i.isOpen(), math.Pi, 0.0), f.env.Motion(navigationMenuTurn))
 	cx := pick(f.env.Direction() == ggui.DirRTL, r.Origin.X+navigationMenuChevron/2, r.Origin.X+r.Size.W-navigationMenuChevron/2)
 	controlkit.PaintIconAt(dst, f.env, controlkit.IconMark{Role: icons.ChevronDown, Center: ggui.Pt(cx, r.Center().Y+1), Size: navigationMenuChevron, Color: col, Rotation: turn})
 }

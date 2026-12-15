@@ -120,11 +120,11 @@ func TestToggleIsAtLeastSquareAndHasItsOwnVariants(t *testing.T) {
 		plain, outline := Toggle(ggui.State(false), "Bold"), Toggle(ggui.State(false), "Bold").Outline()
 		plain.Layout(c, env)
 		outline.Layout(c, env)
-		if plain.style.Hover != th.Muted || plain.style.Fill != nil || plain.style.Border != nil {
-			t.Errorf("toggle style %+v, want the whole Muted surface under the pointer and nothing at rest", plain.style)
+		if plain.btn.style.Hover != th.Muted || plain.btn.style.Fill != nil || plain.btn.style.Border != nil {
+			t.Errorf("toggle style %+v, want the whole Muted surface under the pointer and nothing at rest", plain.btn.style)
 		}
-		if outline.style.Hover != th.Muted || outline.style.Fill != nil || outline.style.Border != th.InputBorder {
-			t.Errorf("outline toggle style %+v, want the InputBorder around nothing", outline.style)
+		if outline.btn.style.Hover != th.Muted || outline.btn.style.Fill != nil || outline.btn.style.Border != th.InputBorder {
+			t.Errorf("outline toggle style %+v, want the InputBorder around nothing", outline.btn.style)
 		}
 	}
 }

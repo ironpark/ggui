@@ -23,15 +23,18 @@ type SliderWidget struct {
 	onChange        func(float64)
 	onCommit        func(float64)
 
-	theme   *theme.Theme
-	rect    ggui.Rect
-	motion  time.Duration // MotionFast, or zero under reduced motion
-	pointer ggui.Point    // where the pointer last was while over the slider
+	theme        *theme.Theme
+	rect         ggui.Rect
+	motion       time.Duration // MotionFast, or zero under reduced motion
+	pointer      ggui.Point    // where the pointer last was while over the slider
+	invalidProp  property.Value[bool]
+	fieldInvalid bool
 }
 
 // Slider binds a horizontal slider to value, clamped to [lo, hi]. It fills
 // the width it is given. Step defaults to 1, and LargeStep to 10.
 func Slider(value ggui.Binding[float64], lo, hi float64) *SliderWidget {
+	property.Require(value, "Slider")
 	if lo > hi {
 		lo, hi = hi, lo
 	}
@@ -113,6 +116,19 @@ func (s *SliderWidget) Disabled(v bool) *SliderWidget { s.SetInert(v); return s 
 // BindDisabled follows r for Disabled without a rebuild.
 func (s *SliderWidget) BindDisabled(r ggui.Readable[bool]) *SliderWidget { s.BindInert(r); return s }
 
+// Invalid marks the slider as failing validation: a Destructive fill and thumb
+// border. A Slider inside a Field holding an error is invalid without it.
+func (s *SliderWidget) Invalid(v bool) *SliderWidget {
+	property.Set(&s.props, &s.invalidProp, v)
+	return s
+}
+
+// BindInvalid follows r for Invalid without a rebuild.
+func (s *SliderWidget) BindInvalid(r ggui.Readable[bool]) *SliderWidget {
+	property.Bind(&s.props, &s.invalidProp, r, "BindInvalid")
+	return s
+}
+
 // Describe implements ggui.Describer: a slider reports its range and where
 // in it the value sits, which is what a screen reader reads out and what an
 // increment or decrement action steps through.
@@ -159,6 +175,7 @@ func (s *SliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.theme = theme.Of(env)
 	s.motion = env.Motion(s.theme.MotionFast)
 	s.rtl = env.Direction() == ggui.DirRTL
+	s.fieldInvalid, _ = env.Get(fieldInvalid)
 	if s.vertical {
 		return c.Constrain(ggui.Sz(s.theme.ControlSize+4, bounded(c.MaxH, defaultStripe)))
 	}
@@ -202,13 +219,15 @@ func (s *SliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// The thumb is taken from a little outside the slider too, as shadcn's
 	// after:-inset-2 has it.
 	s.HitReach(dst, r, g.knobReach(f, t.Space), s, ggui.CursorShapeDefault)
+	invalid := s.invalidProp.Get() || s.fieldInvalid
+	fillCol := pick(invalid, invalidBorder(t), t.Primary)
 	dst.FillRoundRect(g.track(0, 1), g.thick/2, sliderTone(t, t.Muted, inert))
-	dst.FillRoundRect(g.track(0, f), g.thick/2, sliderTone(t, t.Primary, inert))
+	dst.FillRoundRect(g.track(0, f), g.thick/2, sliderTone(t, fillCol, inert))
 	// The halo belongs to the thumb, as shadcn's hover:ring-3 does: the
 	// pointer elsewhere on the track leaves it alone.
 	over := s.Hovered && (g.thumbReach(f, t.Space).Contains(s.pointer) || g.knobReach(f, t.Space).Contains(s.pointer))
 	active := !inert && (over || s.Pressed || (s.Focused && s.FocusVisible))
-	g.paintThumb(dst, t, f, inert, controlkit.Ease(dst, s.theme, s.Anchor(r), sliderHaloSlot, pick(active, 1.0, 0.0), s.motion))
+	g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, s.theme, s.Anchor(r), sliderHaloSlot, pick(active, 1.0, 0.0), s.motion), invalid)
 }
 
 // sliderHaloSlot eases the halo of a slider's thumb.
@@ -358,11 +377,20 @@ func (g sliderGeometry) track(from, to float64) ggui.Rect {
 // paintThumb draws the knob at fraction f with its halo at strength halo,
 // from 0 for none to 1.
 func (g sliderGeometry) paintThumb(dst *ggui.Canvas, t *theme.Theme, f float64, inert bool, halo float64) {
+	g.paintThumbInvalid(dst, t, f, inert, halo, false)
+}
+
+func (g sliderGeometry) paintThumbInvalid(dst *ggui.Canvas, t *theme.Theme, f float64, inert bool, halo float64, invalid bool) {
 	center, radius := g.point(f), g.knob
-	if halo > 0 && !inert {
-		controlkit.HaloStroke(dst, ggui.Rct(center.Add(ggui.Pt(-radius, -radius)), ggui.Sz(2*radius, 2*radius)), radius, fade(t.Halo(t.Ring), halo))
+	ringCol := pick(invalid, invalidBorder(t), t.Ring)
+	if !inert && (halo > 0 || invalid) {
+		if invalid {
+			controlkit.HaloStroke(dst, ggui.Rct(center.Add(ggui.Pt(-radius, -radius)), ggui.Sz(2*radius, 2*radius)), radius, t.Halo(destructiveRing(t)))
+		} else {
+			controlkit.HaloStroke(dst, ggui.Rct(center.Add(ggui.Pt(-radius, -radius)), ggui.Sz(2*radius, 2*radius)), radius, fade(t.Halo(t.Ring), halo))
+		}
 	}
-	ring, face := t.Ring, color.Color(color.White)
+	ring, face := ringCol, color.Color(color.White)
 	if inert {
 		ring, face = t.Disabled(ring), t.Disabled(face)
 	}

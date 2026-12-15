@@ -61,6 +61,7 @@ type AlertDialogWidget struct {
 //	ui.AlertDialog(del, "Delete the file?", "This cannot be undone.").
 //		Confirm("Delete", remove).Destructive()
 func AlertDialog(open ggui.Binding[bool], title, description string) *AlertDialogWidget {
+	property.Require(open, "AlertDialog")
 	return &AlertDialogWidget{open: open, title: title, description: description, autoID: autoKey()}
 }
 

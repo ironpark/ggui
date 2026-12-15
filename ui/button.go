@@ -141,6 +141,22 @@ func buttonSmall(t *theme.Theme) ButtonSize {
 	}
 }
 
+// buttonDefaults lets a container such as InputGroup or Menubar supply default
+// styling to descendant ButtonWidgets through Env without mutating them in
+// place. Explicit settings on the button itself win unless forceVariant is set.
+type buttonDefaults struct {
+	variant      *ButtonVariant
+	forceVariant bool
+	size         *ButtonSizeVariant
+	iconSize     *ButtonSizeVariant // override when button has ButtonIcon size
+	radius       float64
+	hasRadius    bool
+	pad          ggui.EdgeInsets
+	hasPad       bool
+}
+
+var buttonDefaultsKey = ggui.NewEnvKey[buttonDefaults]("button defaults")
+
 // ButtonWidget is a clickable box with a label. Build one with Button.
 type ButtonWidget struct {
 	toggleValue func() bool
@@ -156,8 +172,12 @@ type ButtonWidget struct {
 	// defaultName as it is.
 	defaultWords func(*Strings) string
 	variant      *ButtonVariant
+	variantSet   bool
 	variantSrc   ggui.Source[*ButtonVariant]
+	effVariant   *ButtonVariant
 	size         *ButtonSizeVariant
+	sizeSet      bool
+	effSize      *ButtonSizeVariant
 	style        ButtonStyle
 	padded       bool
 	pad          ggui.EdgeInsets
@@ -173,6 +193,7 @@ type ButtonWidget struct {
 	chord        ggui.Chord
 	chorded      bool
 	invalidProp  property.Value[bool] // set by Invalid or BindInvalid
+	fieldInvalid bool
 }
 
 // buttonInvalidSlot eases the destructive border and halo of an invalid
@@ -222,15 +243,44 @@ func ButtonWith(child ggui.Widget, onTap func()) *ButtonWidget {
 //
 //	ui.Button("New branch", create).Outline().Icon(ui.Icon(icons.Plus))
 func (b *ButtonWidget) Icon(icon *icons.Widget) *ButtonWidget {
-	defer property.Watch(&b.props, &b.content.lead)()
-	b.content.lead = icon
+	if !property.Same(b.content.lead, icon) {
+		b.content.lead = icon
+		b.props.Changed()
+	}
 	return b
+}
+
+// IconSpec puts an icon described by spec before the label. A zero Spec removes it.
+func (b *ButtonWidget) IconSpec(spec icons.Spec) *ButtonWidget {
+	return b.Icon(IconFromSpec(spec))
 }
 
 // TrailingIcon puts an icon after the label, as Icon puts one before it.
 func (b *ButtonWidget) TrailingIcon(icon *icons.Widget) *ButtonWidget {
-	defer property.Watch(&b.props, &b.content.trail)()
-	b.content.trail = icon
+	if !property.Same(b.content.trail, icon) {
+		b.content.trail = icon
+		b.props.Changed()
+	}
+	return b
+}
+
+// Leading places an arbitrary decoration widget before the button's label.
+// Nil removes it.
+func (b *ButtonWidget) Leading(w ggui.Widget) *ButtonWidget {
+	if !property.Same(b.content.lead, w) {
+		b.content.lead = w
+		b.props.Changed()
+	}
+	return b
+}
+
+// Trailing places an arbitrary decoration widget after the button's label.
+// Nil removes it.
+func (b *ButtonWidget) Trailing(w ggui.Widget) *ButtonWidget {
+	if !property.Same(b.content.trail, w) {
+		b.content.trail = w
+		b.props.Changed()
+	}
 	return b
 }
 
@@ -318,12 +368,14 @@ func (b *ButtonWidget) Variant(v *ButtonVariant) *ButtonWidget {
 		b.props.Changed()
 	}
 	b.variant = v
+	b.variantSet = true
 	return b
 }
 
 // BindVariant follows a non-nil variant source without rebuilding the button.
 func (b *ButtonWidget) BindVariant(src ggui.Source[*ButtonVariant]) *ButtonWidget {
 	property.Require(src, "BindVariant")
+	b.variantSet = true
 	if !property.Same(b.variantSrc, src) {
 		b.variantSrc = src
 		b.props.Changed()
@@ -360,6 +412,7 @@ func (b *ButtonWidget) Link() *ButtonWidget { return b.Variant(ButtonLink) }
 func (b *ButtonWidget) Size(v *ButtonSizeVariant) *ButtonWidget {
 	defer property.Watch(&b.props, &b.size)()
 	b.size = v
+	b.sizeSet = true
 	return b
 }
 
@@ -406,7 +459,22 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t := theme.Of(env)
 	b.theme = t
 	b.motion = env.Motion(t.MotionFast)
-	size := b.size.Style(t)
+	b.fieldInvalid, _ = env.Get(fieldInvalid)
+	defs, hasDefs := env.Get(buttonDefaultsKey)
+	if hasDefs {
+		// Consume button defaults so nested widgets inside ButtonWith do not inherit them.
+		env = env.With(buttonDefaultsKey, buttonDefaults{})
+	}
+	sizeVar := b.size
+	if hasDefs {
+		if !b.sizeSet && sizeVar == ButtonDefault && defs.size != nil {
+			sizeVar = defs.size
+		} else if sizeVar == ButtonIcon && defs.iconSize != nil {
+			sizeVar = defs.iconSize
+		}
+	}
+	b.effSize = sizeVar
+	size := sizeVar.Style(t)
 	toggle := b.toggleValue != nil
 	b.sides, env = takeJoinedSides(env)
 	// A size's own radius gives way inside a ButtonGroup, whose strip is
@@ -414,16 +482,23 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b.corner = pick(size.Radius > 0 && !b.sides.Any(), size.Radius, t.Radius)
 	if b.radius >= 0 {
 		b.corner = b.radius
+	} else if hasDefs && defs.hasRadius && !b.sides.Any() && (sizeVar == defs.size || sizeVar == defs.iconSize || defs.forceVariant) {
+		b.corner = defs.radius
 	}
 	b.box.Radius(b.corner)
+	variant := b.variant
 	if b.variantSrc != nil {
 		if v := b.variantSrc.Get(); v != nil {
-			b.variant = v
+			variant = v
 		} else {
-			b.variant = ButtonPrimary
+			variant = ButtonPrimary
 		}
+		b.variant = variant
+	} else if hasDefs && defs.variant != nil && (defs.forceVariant || !b.variantSet) {
+		variant = defs.variant
 	}
-	b.style = b.variant.Style(t)
+	b.effVariant = variant
+	b.style = variant.Style(t)
 	contentEnv := b.labelEnv(env, &size)
 	ct := b.content
 	ct.rtl = env.Direction() == ggui.DirRTL
@@ -432,14 +507,19 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	ct.iconSize = pick(size.IconSize > 0, size.IconSize, t.IconSize)
 	ct.themeIcon = t.IconSize
 	if !b.padded {
-		c = b.fitPadding(c, &size, contentEnv)
+		if hasDefs && defs.hasPad {
+			b.pad = defs.pad
+			b.box.Padding(defs.pad)
+		} else {
+			c = b.fitPadding(c, &size, contentEnv)
+		}
 	}
 	b.box.AutoSize()
 
 	out := b.box.Layout(c, contentEnv)
 	b.box.Size(out.W, out.H)
 	out = b.box.Layout(ggui.Tight(out), contentEnv)
-	if size.Square && !b.padded {
+	if size.Square && !b.padded && !(hasDefs && defs.hasPad) {
 		side := c.Constrain(ggui.Sz(max(out.W, out.H), max(out.W, out.H)))
 		b.box.Size(side.W, side.H)
 		out = b.box.Layout(ggui.Tight(side), contentEnv)
@@ -525,10 +605,15 @@ func (b *ButtonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		if v == nil {
 			v = ButtonPrimary
 		}
-		if v != b.variant {
+		if v != b.effVariant || v != b.variant {
 			b.variant = v
-			b.style = b.variant.Style(t)
+			b.effVariant = v
+			b.style = v.Style(t)
 		}
+	}
+	effVar := b.effVariant
+	if effVar == nil {
+		effVar = b.variant
 	}
 	k := buttonPaint{inert: b.IsInert(), toggle: b.toggleValue != nil}
 	b.easeHover(dst, r, &k)
@@ -541,7 +626,7 @@ func (b *ButtonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b.content.tint(k.label)
 	b.easeInvalid(dst, &k)
 
-	b.Hit(dst, r, b, pick(b.variant == ButtonLink, ggui.CursorShapePointer, ggui.CursorShapeDefault))
+	b.Hit(dst, r, b, pick(effVar == ButtonLink, ggui.CursorShapePointer, ggui.CursorShapeDefault))
 	if b.chorded && !k.inert && b.onTap != nil {
 		dst.Shortcut(b.chord, b.onTap)
 	}
@@ -565,7 +650,11 @@ func (b *ButtonWidget) easeHover(dst *ggui.Canvas, r ggui.Rect, k *buttonPaint) 
 	}
 	// An open outline or ghost trigger reads as hovered; a secondary one
 	// keeps its resting surface, as shadcn's aria-expanded:bg-secondary does.
-	expanded := b.expands != nil && b.expands() && (b.variant == ButtonOutline || b.variant == ButtonGhost)
+	effVar := b.effVariant
+	if effVar == nil {
+		effVar = b.variant
+	}
+	expanded := b.expands != nil && b.expands() && (effVar == ButtonOutline || effVar == ButtonGhost)
 	k.anchor = b.Anchor(r)
 	k.hover = controlkit.Ease(dst, b.theme, k.anchor, buttonHoverSlot, pick((b.Hovered || expanded) && !k.inert, 1.0, 0.0), b.motion)
 	if k.hover >= 1 {
@@ -591,7 +680,7 @@ func (b *ButtonWidget) easeInvalid(dst *ggui.Canvas, k *buttonPaint) {
 	// aria-invalid:ring-destructive/20, eased as transition-all eases it.
 	// A button has a transparent border to color; a toggle has one only
 	// in its outline variant, and no ring until it is focused.
-	k.isInvalid = b.invalidProp.Get()
+	k.isInvalid = b.invalidProp.Get() || b.fieldInvalid
 	k.invalid = controlkit.Ease(dst, b.theme, k.anchor, buttonInvalidSlot, pick(k.isInvalid, 1.0, 0.0), b.motion)
 	if k.invalid > 0 && (!k.toggle || k.border != nil) {
 		line := pick(k.toggle, t.Destructive, invalidBorder(t))
@@ -708,29 +797,46 @@ func (b *ButtonWidget) name() string {
 // Semantics implements ggui.Semantic, including a composite trigger's fallback.
 func (b *ButtonWidget) Semantics() (ggui.Role, string) { return b.Role, b.name() }
 
-// buttonContent is what a button holds: its label or child, with an icon
-// before and after it when Icon and TrailingIcon set them. It centers them
-// without consuming loose space like a layout Align does.
+// buttonContent is what a button holds: its label or child, with optional
+// leading and trailing icons or arbitrary widgets. It centers them without
+// consuming loose space like a layout Align does.
 type buttonContent struct {
 	child       ggui.Widget
-	lead, trail *icons.Widget
-	gap         float64 // between an icon and the child
+	lead, trail ggui.Widget
+	leadSize    ggui.Size
+	trailSize   ggui.Size
+	gap         float64 // between a decoration and the child
 	iconSize    float64
 	themeIcon   float64 // the theme's IconSize, which an icon left at its own size has
 	rtl         bool
 	start       bool
 	size        ggui.Size // the child's
-	all         ggui.Size // the child and the icons
+	all         ggui.Size // the child and the decorations
 	height      float64
 }
 
+func (b *buttonContent) layoutSide(w ggui.Widget, inner ggui.Constraints, env ggui.Env) ggui.Size {
+	if w == nil {
+		return ggui.Size{}
+	}
+	if ic, ok := w.(*icons.Widget); ok {
+		ic.Layout(ggui.Tight(ggui.Sz(b.iconSize, b.iconSize)), env)
+		return ggui.Sz(b.iconSize, b.iconSize)
+	}
+	return w.Layout(inner, env)
+}
+
 func (b *buttonContent) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	inner, beside := c.Loosen(), 0.0
-	for _, ic := range [...]*icons.Widget{b.lead, b.trail} {
-		if ic != nil {
-			ic.Layout(ggui.Tight(ggui.Sz(b.iconSize, b.iconSize)), env)
-			beside += b.iconSize + b.gap
-		}
+	inner, beside, maxSideH := c.Loosen(), 0.0, 0.0
+	b.leadSize = b.layoutSide(b.lead, inner, env)
+	if b.lead != nil {
+		beside += b.leadSize.W + b.gap
+		maxSideH = max(maxSideH, b.leadSize.H)
+	}
+	b.trailSize = b.layoutSide(b.trail, inner, env)
+	if b.trail != nil {
+		beside += b.trailSize.W + b.gap
+		maxSideH = max(maxSideH, b.trailSize.H)
 	}
 	inner.MaxW = max(inner.MaxW-beside, 0)
 	b.size = b.child.Layout(inner, env)
@@ -742,9 +848,9 @@ func (b *buttonContent) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b.all = b.size
 	if beside > 0 {
 		if b.size.W == 0 {
-			beside -= b.gap // nothing to keep the last icon away from
+			beside -= b.gap // nothing to keep the last decoration away from
 		}
-		b.all = ggui.Sz(b.size.W+beside, max(b.size.H, b.iconSize))
+		b.all = ggui.Sz(b.size.W+beside, max(b.size.H, maxSideH))
 	}
 	out := c.Constrain(b.all)
 	b.height = out.H
@@ -756,15 +862,14 @@ func (b *buttonContent) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !b.start {
 		x += (r.Size.W - b.all.W) / 2
 	}
-	icon := ggui.Sz(b.iconSize, b.iconSize)
 	if b.lead != nil {
-		x = b.place(dst, r, b.lead, x, icon)
+		x = b.place(dst, r, b.lead, x, b.leadSize)
 	}
 	if b.size.W > 0 {
 		x = b.place(dst, r, b.child, x, b.size)
 	}
 	if b.trail != nil {
-		b.place(dst, r, b.trail, x, icon)
+		b.place(dst, r, b.trail, x, b.trailSize)
 	}
 }
 
@@ -776,14 +881,14 @@ func (b *buttonContent) place(dst *ggui.Canvas, r ggui.Rect, w ggui.Widget, x fl
 	return x + size.W + b.gap
 }
 
-// tint draws the icons in the label's color, which Paint eases under the
-// pointer.
+// tint draws leading/trailing icons in the label's color, which Paint eases
+// under the pointer.
 func (b *buttonContent) tint(c color.Color) {
-	if b.lead != nil {
-		b.lead.Color(c)
+	if ic, ok := b.lead.(*icons.Widget); ok {
+		ic.Color(c)
 	}
-	if b.trail != nil {
-		b.trail.Color(c)
+	if ic, ok := b.trail.(*icons.Widget); ok {
+		ic.Color(c)
 	}
 }
 

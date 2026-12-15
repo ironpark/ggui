@@ -234,7 +234,7 @@ func TestButtonGroupGivesEveryFieldTheSpareWidth(t *testing.T) {
 	t.Parallel()
 	for name, field := range map[string]ggui.Widget{
 		"NumberInput": ui.NumberInput(ggui.State(1.0)).Name("Count"),
-		"InputGroup":  ui.InputGroup(ui.TextField(ggui.State(""))).Leading(widget.Text("$")).Name("Amount"),
+		"InputGroup":  ui.InputGroup(ui.BareTextInput(ggui.State(""))).Leading(widget.Text("$")).Name("Amount"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -254,7 +254,7 @@ func TestButtonGroupGivesEveryFieldTheSpareWidth(t *testing.T) {
 func TestJoinedSidesStopAtTheControl(t *testing.T) {
 	t.Parallel()
 	inner := &sidesRecorder{size: ggui.Sz(20, 20)}
-	g := ui.ButtonGroup(ui.Button("a", nil), ui.InputGroup(widget.TextInput(ggui.State(""))).Trailing(inner), ui.Button("b", nil))
+	g := ui.ButtonGroup(ui.Button("a", nil), ui.InputGroup(ui.BareTextInput(ggui.State(""))).Trailing(inner), ui.Button("b", nil))
 	p := ggui.NewProbe(g, ggui.Sz(400, 100))
 	defer p.Close()
 	p.Frame()

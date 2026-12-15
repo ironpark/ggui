@@ -45,6 +45,7 @@ type ComboboxMultipleWidget[T comparable] struct {
 	shown          []T
 	built          bool // the chips and entries follow label
 	onChange       func([]T)
+	invalidProp    property.Value[bool]
 	key            any
 }
 
@@ -164,6 +165,19 @@ func (c *ComboboxMultipleWidget[T]) Disabled(v bool) *ComboboxMultipleWidget[T] 
 // BindDisabled follows whether this control is disabled.
 func (c *ComboboxMultipleWidget[T]) BindDisabled(v ggui.Readable[bool]) *ComboboxMultipleWidget[T] {
 	c.field.BindInert(v)
+	return c
+}
+
+// Invalid marks the combobox as failing validation: a Destructive border and
+// ring. A ComboboxMultiple inside a Field holding an error is invalid without it.
+func (c *ComboboxMultipleWidget[T]) Invalid(v bool) *ComboboxMultipleWidget[T] {
+	property.Set(&c.props, &c.invalidProp, v)
+	return c
+}
+
+// BindInvalid follows r for Invalid without a rebuild.
+func (c *ComboboxMultipleWidget[T]) BindInvalid(r ggui.Readable[bool]) *ComboboxMultipleWidget[T] {
+	property.Bind(&c.props, &c.invalidProp, r, "BindInvalid")
 	return c
 }
 
@@ -358,7 +372,8 @@ func (f *comboboxChips[T]) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	t := theme.Of(env)
 	f.theme = t
 	f.motion = env.Motion(t.MotionFast)
-	f.invalid, _ = env.Get(fieldInvalid)
+	fieldInv, _ := env.Get(fieldInvalid)
+	f.invalid = f.c.invalidProp.Get() || fieldInv
 	inherited := env.Inert()
 	env = env.With(ggui.InputDisabledKey, f.IsInert() || inherited)
 	c := f.c

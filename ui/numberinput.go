@@ -33,14 +33,15 @@ type NumberInputWidget struct {
 	digits    int // decimals shown; -1 follows the step
 	onChange  func(float64)
 
-	dec, inc *numberStepper
-	row      *widget.RowWidget
-	box      *widget.BoxWidget
-	theme    *theme.Theme
-	disabled bool // own or inherited, as of the last Layout
-	invalid  bool // inside a Field showing an error
-	motion   time.Duration
-	sides    JoinedSides // the sides a ButtonGroup joins it on
+	dec, inc    *numberStepper
+	row         *widget.RowWidget
+	box         *widget.BoxWidget
+	theme       *theme.Theme
+	disabled    bool                 // own or inherited, as of the last Layout
+	invalidProp property.Value[bool] // set by Invalid or BindInvalid
+	invalid     bool                 // Invalid, or inside a Field showing an error
+	motion      time.Duration
+	sides       JoinedSides // the sides a ButtonGroup joins it on
 }
 
 // NumberInput creates a number field bound to value, stepping by 1 with no
@@ -48,6 +49,7 @@ type NumberInputWidget struct {
 //
 //	ui.Field("Quantity", ui.NumberInput(qty).Range(0, 99))
 func NumberInput(value ggui.Binding[float64]) *NumberInputWidget {
+	property.Require(value, "NumberInput")
 	n := &NumberInputWidget{value: value, step: 1, digits: -1, lo: math.Inf(-1), hi: math.Inf(1)}
 	initVal := ggui.Untrack(value.Get)
 	n.text = ggui.State(n.format(initVal))
@@ -115,6 +117,19 @@ func (n *NumberInputWidget) Disabled(v bool) *NumberInputWidget { n.SetInert(v);
 // BindDisabled follows r for Disabled without a rebuild.
 func (n *NumberInputWidget) BindDisabled(r ggui.Readable[bool]) *NumberInputWidget {
 	n.BindInert(r)
+	return n
+}
+
+// Invalid marks the field as failing validation: a Destructive border and ring.
+// A field inside a Field holding an error is invalid without it.
+func (n *NumberInputWidget) Invalid(v bool) *NumberInputWidget {
+	property.Set(&n.props, &n.invalidProp, v)
+	return n
+}
+
+// BindInvalid follows r for Invalid without a rebuild.
+func (n *NumberInputWidget) BindInvalid(r ggui.Readable[bool]) *NumberInputWidget {
+	property.Bind(&n.props, &n.invalidProp, r, "BindInvalid")
 	return n
 }
 
@@ -304,7 +319,8 @@ func (n *NumberInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	n.theme = t
 	inherited := env.Inert()
 	n.disabled = n.IsInert() || inherited
-	n.invalid, _ = env.Get(fieldInvalid)
+	fieldInv, _ := env.Get(fieldInvalid)
+	n.invalid = n.invalidProp.Get() || fieldInv
 	n.motion = env.Motion(t.MotionFast)
 	n.sides, env = takeJoinedSides(env)
 	if n.row == nil {

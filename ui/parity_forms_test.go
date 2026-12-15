@@ -214,20 +214,23 @@ func TestInputGroupKeepsAFieldsHeight(t *testing.T) {
 		plain := Button("Go", nil)
 		kept := Button("Go", nil).Outline().Size(ButtonSmall)
 		for name, g := range map[string]*InputGroupWidget{
-			"bare":   InputGroup(widget.TextInput(ggui.State(""))),
-			"text":   InputGroup(widget.TextInput(ggui.State(""))).Leading(widget.Text("https://")).Trailing(widget.Text("kg")),
-			"button": InputGroup(widget.TextInput(ggui.State(""))).Trailing(plain),
+			"bare":   InputGroup(BareTextInput(ggui.State(""))),
+			"text":   InputGroup(BareTextInput(ggui.State(""))).Leading(widget.Text("https://")).Trailing(widget.Text("kg")),
+			"button": InputGroup(BareTextInput(ggui.State(""))).Trailing(plain),
 		} {
 			if size := g.Layout(c, env); size.H != field.H || size.W != 400 {
 				t.Errorf("%s: the group is %v, want a field's height %v across 400", name, size, field.H)
 			}
 		}
-		if plain.variant != ButtonGhost || plain.size != ButtonExtraSmall || plain.radius != th.Radius-3 {
-			t.Errorf("a default button addon is %s %s with radius %v, want ghost xs with radius %v", plain.variant, plain.size, plain.radius, th.Radius-3)
+		if plain.variant != ButtonPrimary || plain.size != ButtonDefault || plain.radius >= 0 {
+			t.Errorf("InputGroup mutated child button in place: variant=%s size=%s radius=%v", plain.variant, plain.size, plain.radius)
 		}
-		InputGroup(widget.TextInput(ggui.State(""))).Trailing(kept).Layout(c, env)
-		if kept.variant != ButtonOutline || kept.size != ButtonSmall {
-			t.Errorf("a button given its own look became %s %s", kept.variant, kept.size)
+		if plain.effVariant != ButtonGhost || plain.effSize != ButtonExtraSmall || plain.corner != th.Radius-3 {
+			t.Errorf("a default button addon resolved to %s %s with radius %v, want ghost xs with radius %v", plain.effVariant, plain.effSize, plain.corner, th.Radius-3)
+		}
+		InputGroup(BareTextInput(ggui.State(""))).Trailing(kept).Layout(c, env)
+		if kept.effVariant != ButtonOutline || kept.effSize != ButtonSmall {
+			t.Errorf("a button given its own look became %s %s", kept.effVariant, kept.effSize)
 		}
 	}
 }
@@ -238,13 +241,13 @@ func TestInputGroupBlockAddons(t *testing.T) {
 	t.Parallel()
 	env := theme.Default().Apply(ggui.Env{})
 	c := ggui.Loose(ggui.Sz(400, 600))
-	area := InputGroup(widget.TextInput(ggui.State(""))).Multiline()
+	area := InputGroup(BareTextInput(ggui.State(""))).Multiline()
 	plain := area.Layout(c, env)
-	if single := InputGroup(widget.TextInput(ggui.State(""))).Layout(c, env); plain.H <= single.H {
+	if single := InputGroup(BareTextInput(ggui.State(""))).Layout(c, env); plain.H <= single.H {
 		t.Fatalf("a multiline group is %v tall, a single line %v", plain.H, single.H)
 	}
 	send := Button("Send", nil)
-	g := InputGroup(widget.TextInput(ggui.State(""))).Multiline().Top(widget.Text("Context")).Bottom(send)
+	g := InputGroup(BareTextInput(ggui.State(""))).Multiline().Top(widget.Text("Context")).Bottom(send)
 	if size := g.Layout(c, env); size.H <= plain.H+send.Layout(c, env).H {
 		t.Fatalf("with addons above and below the group is %v tall, without %v", size.H, plain.H)
 	}
@@ -260,7 +263,7 @@ func TestInputGroupBlockAddons(t *testing.T) {
 	// addons' row inside it: shadcn's pt-3 over a block-end addon, pb-3
 	// under a block-start one, with the row's own py-1.5 between.
 	text := widget.TextInput(ggui.State("")).Layout(c, env).H
-	line := InputGroup(widget.TextInput(ggui.State(""))).Bottom(Button("Send", nil))
+	line := InputGroup(BareTextInput(ggui.State(""))).Bottom(Button("Send", nil))
 	size := line.Layout(c, env)
 	above, below := line.rowRect.Origin.Y, line.botRect.Origin.Y-line.rowRect.Origin.Y-line.rowRect.Size.H
 	if want := 10 + (20-text)/2; math.Abs(above-want) > 1e-9 || math.Abs(below-(want-2)) > 1e-9 {
@@ -269,13 +272,13 @@ func TestInputGroupBlockAddons(t *testing.T) {
 	if want := 32 + 6 + line.botRect.Size.H + 8; math.Abs(size.H-want) > 1e-9 {
 		t.Fatalf("a single line over a row of addons is %v tall, want %v", size.H, want)
 	}
-	head := InputGroup(widget.TextInput(ggui.State(""))).Top(widget.Text("To"))
+	head := InputGroup(BareTextInput(ggui.State(""))).Top(widget.Text("To"))
 	size = head.Layout(c, env)
 	above, below = head.rowRect.Origin.Y-head.topRect.Origin.Y-head.topRect.Size.H, size.H-head.rowRect.Origin.Y-head.rowRect.Size.H
 	if want := 10 + (20-text)/2; math.Abs(below-want) > 1e-9 || math.Abs(above-(want-2)) > 1e-9 {
 		t.Fatalf("a single line starts %v under its top row and ends %v up, want %v and %v", above, below, want-2, want)
 	}
-	both := InputGroup(widget.TextInput(ggui.State(""))).Top(widget.Text("To")).Bottom(Button("Send", nil))
+	both := InputGroup(BareTextInput(ggui.State(""))).Top(widget.Text("To")).Bottom(Button("Send", nil))
 	size = both.Layout(c, env)
 	if want := 8 + both.topRect.Size.H + 6 + 32 + 6 + both.botRect.Size.H + 8; math.Abs(size.H-want) > 1e-9 {
 		t.Fatalf("a single line between two rows of addons is %v tall, want %v", size.H, want)
@@ -285,7 +288,7 @@ func TestInputGroupBlockAddons(t *testing.T) {
 	taps := 0
 	value := ggui.State("")
 	input := widget.TextInput(value).Name("Message")
-	p := ggui.NewProbe(InputGroup(input).Multiline().Top(widget.Text("Context")).Bottom(Button("Send", func() { taps++ })), ggui.Sz(400, 300))
+	p := ggui.NewProbe(InputGroup(GroupTextInput(input)).Multiline().Top(widget.Text("Context")).Bottom(Button("Send", func() { taps++ })), ggui.Sz(400, 300))
 	defer p.Close()
 	p.Tap("Send")
 	if taps != 1 {
@@ -425,8 +428,8 @@ func TestFormControlsLeaveACachedParentHeld(t *testing.T) {
 		"Radios horizontal":    Radios(ggui.State("a")).Options(options).Horizontal(),
 		"NumberInput":          NumberInput(ggui.State(1.0)),
 		"InputOTP":             InputOTP(ggui.State("12"), 6).Groups(3, 3),
-		"InputGroup":           InputGroup(widget.TextInput(ggui.State("a"))).Leading(widget.Text("$")).Trailing(Button("Go", nil)),
-		"InputGroup multiline": InputGroup(widget.TextInput(ggui.State("a"))).Multiline().Top(widget.Text("t")).Bottom(Button("Send", nil)),
+		"InputGroup":           InputGroup(BareTextInput(ggui.State("a"))).Leading(widget.Text("$")).Trailing(Button("Go", nil)),
+		"InputGroup multiline": InputGroup(BareTextInput(ggui.State("a"))).Multiline().Top(widget.Text("t")).Bottom(Button("Send", nil)),
 		"Field":                Field("Name", TextField(ggui.State("a"))).Help("help").Error("error"),
 		"Field horizontal":     Field("Name", Switch(ggui.State(true), "")).Help("help").Horizontal(),
 		"FieldSet":             FieldSet(Field("Name", TextField(ggui.State("a"))), FieldSeparator().Label("or")).Legend("Set").Description("d"),

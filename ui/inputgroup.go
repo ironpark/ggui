@@ -4,78 +4,220 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
-// InputGroupWidget draws one field chrome around an editor and the small
-// widgets that flank it: a prefix such as "https://", a unit such as "kg",
-// a clear button, a search icon. Build one with InputGroup.
+// GroupInput is a bare input control accepted by InputGroup. Framed controls
+// such as *TextFieldWidget do not implement GroupInput and are rejected at
+// compile time. Construct one with BareTextInput or GroupTextInput.
+type GroupInput interface {
+	ggui.Widget
+	groupInput()
+}
+
+// GroupTextInputWidget is a bare text input implementing GroupInput for use
+// inside InputGroup. Build one with BareTextInput or GroupTextInput.
+type GroupTextInputWidget struct {
+	input *widget.TextInputWidget
+}
+
+// BareTextInput creates a bare text input bound to value for use inside
+// InputGroup. It panics immediately if value is nil or a typed nil.
+func BareTextInput(value ggui.Binding[string]) *GroupTextInputWidget {
+	property.Require(value, "BareTextInput")
+	return &GroupTextInputWidget{input: widget.TextInput(value)}
+}
+
+// GroupTextInput wraps an existing bare *widget.TextInputWidget as a GroupInput.
+// It panics immediately if input is nil.
+func GroupTextInput(input *widget.TextInputWidget) *GroupTextInputWidget {
+	property.Require(input, "GroupTextInput")
+	return &GroupTextInputWidget{input: input}
+}
+
+func (*GroupTextInputWidget) groupInput() {}
+
+// Input returns the underlying bare *widget.TextInputWidget.
+func (w *GroupTextInputWidget) Input() *widget.TextInputWidget { return w.input }
+
+// Placeholder sets the muted text shown while the value is empty.
+func (w *GroupTextInputWidget) Placeholder(s string) *GroupTextInputWidget {
+	w.input.Placeholder(s)
+	return w
+}
+
+// Name sets the accessible name of the editor.
+func (w *GroupTextInputWidget) Name(s string) *GroupTextInputWidget {
+	w.input.Name(s)
+	return w
+}
+
+// BindName follows r for the editor's accessible name.
+func (w *GroupTextInputWidget) BindName(r ggui.Readable[string]) *GroupTextInputWidget {
+	w.input.BindName(r)
+	return w
+}
+
+// Key assigns an identity that survives rebuilding.
+func (w *GroupTextInputWidget) Key(k any) *GroupTextInputWidget {
+	w.input.Key(k)
+	return w
+}
+
+// Disabled disables the editor while v is true.
+func (w *GroupTextInputWidget) Disabled(v bool) *GroupTextInputWidget {
+	w.input.Disabled(v)
+	return w
+}
+
+// BindDisabled follows r for Disabled without a rebuild.
+func (w *GroupTextInputWidget) BindDisabled(r ggui.Readable[bool]) *GroupTextInputWidget {
+	w.input.BindDisabled(r)
+	return w
+}
+
+// MinWidth sets the minimum width requested by the editor.
+func (w *GroupTextInputWidget) MinWidth(px float64) *GroupTextInputWidget {
+	w.input.MinWidth(px)
+	return w
+}
+
+// Password masks every rune with a bullet.
+func (w *GroupTextInputWidget) Password() *GroupTextInputWidget {
+	w.input.Password()
+	return w
+}
+
+// Multiline wraps the text and grows by the line.
+func (w *GroupTextInputWidget) Multiline() *GroupTextInputWidget {
+	w.input.Multiline()
+	return w
+}
+
+// Lines sets the minimum number of visible lines for a multiline input.
+func (w *GroupTextInputWidget) Lines(n int) *GroupTextInputWidget {
+	w.input.Lines(n)
+	return w
+}
+
+// OnSubmit fires with the value when submitted.
+func (w *GroupTextInputWidget) OnSubmit(fn func(string)) *GroupTextInputWidget {
+	w.input.OnSubmit(fn)
+	return w
+}
+
+// OnChange fires with the value after every edit.
+func (w *GroupTextInputWidget) OnChange(fn func(string)) *GroupTextInputWidget {
+	w.input.OnChange(fn)
+	return w
+}
+
+// OnCommit fires with the value when committed.
+func (w *GroupTextInputWidget) OnCommit(fn func(string)) *GroupTextInputWidget {
+	w.input.OnCommit(fn)
+	return w
+}
+
+// OnBlur fires with the value when focus leaves.
+func (w *GroupTextInputWidget) OnBlur(fn func(string)) *GroupTextInputWidget {
+	w.input.OnBlur(fn)
+	return w
+}
+
+// OnKey handles non-composing key presses before the editor.
+func (w *GroupTextInputWidget) OnKey(fn func(ggui.KeyEvent) bool) *GroupTextInputWidget {
+	w.input.OnKey(fn)
+	return w
+}
+
+func (w *GroupTextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return w.input.Layout(c, env)
+}
+func (w *GroupTextInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w.input, r) }
+func (w *GroupTextInputWidget) Baseline() (float64, bool)           { return w.input.Baseline() }
+func (w *GroupTextInputWidget) SetName(s string)                    { w.input.SetName(s) }
+func (w *GroupTextInputWidget) HasName() bool                       { return w.input.HasName() }
+func (w *GroupTextInputWidget) Semantics() (ggui.Role, string)      { return w.input.Semantics() }
+func (w *GroupTextInputWidget) Focused() bool                       { return w.input.Focused() }
+func (w *GroupTextInputWidget) IsDisabled() bool                    { return w.input.IsDisabled() }
+func (w *GroupTextInputWidget) HitID() any                          { return w.input.HitID() }
+func (w *GroupTextInputWidget) SetKey(k any)                        { w.input.SetKey(k) }
+func (w *GroupTextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	return w.input.HandlePointer(ev)
+}
+func (w *GroupTextInputWidget) HandleKey(ev ggui.KeyEvent)       { w.input.HandleKey(ev) }
+func (w *GroupTextInputWidget) Describe() ggui.SemanticsNode     { return w.input.Describe() }
+func (w *GroupTextInputWidget) Act(a ggui.Action) bool           { return w.input.Act(a) }
+func (w *GroupTextInputWidget) ConsumesKey(e ggui.KeyEvent) bool { return w.input.ConsumesKey(e) }
+
+// InputGroupWidget draws one field chrome around a bare GroupInput and the
+// small widgets that flank it: a prefix such as "https://", a unit such as
+// "kg", a clear button, a search icon. Build one with InputGroup.
 //
-// The group owns the border, the fill, the padding and the focus ring, so
-// it takes the bare editor -- widget.TextInput -- rather than ui.TextField,
-// which draws a box of its own. Anything else given to it is an addon:
-// Leading and Trailing sit beside the editor, Top and Bottom on a row of
-// their own above and below it. Addon text and icons are drawn muted and
-// medium, as shadcn's are, and a Button given as an addon is by default
-// its ghost, extra small one. A button among the addons keeps its own
-// keyboard and pointer behavior, because the group registers its region
-// before painting them, and a click anywhere else in the group goes to
-// the editor.
+// The group owns the border, the fill, the padding and the focus ring, so it
+// accepts only bare GroupInput controls (such as BareTextInput or
+// GroupTextInput) rather than framed controls like ui.TextField. Addon buttons
+// receive their default ghost/extra-small styling through Env without mutating
+// child widgets in place.
 type InputGroupWidget struct {
+	props     property.Owner
 	nameChild bool
 	keyChild  bool // the editor's identity is the group's; see Layout
 	ggui.Interactive
-	input             ggui.Widget
+	input             GroupInput
 	leading, trailing ggui.Widget
 	top, bottom       ggui.Widget
 	multiline         bool
 	row               *widget.RowWidget
 	theme             *theme.Theme
-	addonEnv          ggui.Env        // what the addons are laid out under
-	styled            []*ButtonWidget // the addon buttons given the group's defaults
-	rowRect           ggui.Rect       // the editor's row, from the group's origin
+	addonEnv          ggui.Env  // what the addons are laid out under
+	rowRect           ggui.Rect // the editor's row, from the group's origin
 	topRect, botRect  ggui.Rect
 	motion            time.Duration
 	sides             JoinedSides // the sides a ButtonGroup joins it on
-	styledRadius      float64     // the radius the styled buttons were last given
 	effectiveDisabled bool
+	invalidProp       property.Value[bool]
 	invalid           bool
 	focused           func() bool
 }
 
-// InputGroup wraps an editor in a shared field chrome.
+// InputGroup wraps a bare GroupInput in a shared field chrome.
 //
-//	ui.InputGroup(widget.TextInput(site).Placeholder("example.com")).
+//	ui.InputGroup(ui.BareTextInput(site).Placeholder("example.com")).
 //		Leading(widget.Text("https://")).
 //		Trailing(ui.Button("Go", visit))
-func InputGroup(input ggui.Widget) *InputGroupWidget {
-	g := &InputGroupWidget{input: input, styledRadius: -1}
+func InputGroup(input GroupInput) *InputGroupWidget {
+	property.Require(input, "InputGroup")
+	g := &InputGroupWidget{input: input}
 	g.Role = ggui.RoleTextField
 	if f, ok := input.(interface{ Focused() bool }); ok {
 		g.focused = f.Focused
 	}
-
 	g.AutoKey()
 	return g
 }
 
 // Leading places a widget before the editor.
 func (g *InputGroupWidget) Leading(w ggui.Widget) *InputGroupWidget {
-	g.leading, g.row = g.addon(w), nil
+	g.leading, g.row = w, nil
+	g.props.Changed()
 	return g
 }
 
 // Trailing places a widget after the editor.
 func (g *InputGroupWidget) Trailing(w ggui.Widget) *InputGroupWidget {
-	g.trailing, g.row = g.addon(w), nil
+	g.trailing, g.row = w, nil
+	g.props.Changed()
 	return g
 }
 
 // Top places a widget on a row of its own above the editor, starting at
 // the group's leading edge: shadcn's block-start addon.
 func (g *InputGroupWidget) Top(w ggui.Widget) *InputGroupWidget {
-	g.top = g.addon(w)
+	g.top = w
+	g.props.Changed()
 	return g
 }
 
@@ -83,47 +225,38 @@ func (g *InputGroupWidget) Top(w ggui.Widget) *InputGroupWidget {
 // the group's leading edge: shadcn's block-end addon, where a composer
 // keeps its actions.
 func (g *InputGroupWidget) Bottom(w ggui.Widget) *InputGroupWidget {
-	g.bottom = g.addon(w)
+	g.bottom = w
+	g.props.Changed()
 	return g
 }
 
 // Multiline makes the group a text area: the editor inside wraps and grows
 // by the line, and the group is padded as shadcn's textarea is.
 func (g *InputGroupWidget) Multiline() *InputGroupWidget {
+	defer property.Watch(&g.props, &g.multiline)()
 	g.multiline = true
-	if m, ok := g.input.(interface {
+	switch m := g.input.(type) {
+	case *GroupTextInputWidget:
+		m.input.Multiline()
+	case interface {
 		Multiline() *widget.TextInputWidget
-	}); ok {
+	}:
 		m.Multiline()
 	}
 	return g
 }
 
-// addon takes w as an addon. A Button still in its default look becomes
-// shadcn's InputGroupButton: ghost, extra small, with a radius that
-// follows the group's from inside it. A variant, size or radius the
-// button was given before stays, and one set after it was handed over
-// wins.
-func (g *InputGroupWidget) addon(w ggui.Widget) ggui.Widget {
-	b, ok := w.(*ButtonWidget)
-	if !ok {
-		return w
-	}
-	if b.variant == ButtonPrimary {
-		b.Variant(ButtonGhost)
-	}
-	switch b.size {
-	case ButtonDefault:
-		b.Size(ButtonExtraSmall)
-	case ButtonIcon:
-		b.Size(ButtonIconExtraSmall)
-	default:
-		return w
-	}
-	if b.radius < 0 {
-		g.styled = append(g.styled, b)
-	}
-	return w
+// Invalid marks the group as failing validation: a Destructive border and ring.
+// A group inside a Field holding an error is invalid without it.
+func (g *InputGroupWidget) Invalid(v bool) *InputGroupWidget {
+	property.Set(&g.props, &g.invalidProp, v)
+	return g
+}
+
+// BindInvalid follows r for Invalid without a rebuild.
+func (g *InputGroupWidget) BindInvalid(r ggui.Readable[bool]) *InputGroupWidget {
+	property.Bind(&g.props, &g.invalidProp, r, "BindInvalid")
+	return g
 }
 
 // Name names the group, and the editor inside it when that has no name.
@@ -172,6 +305,7 @@ func (g *InputGroupWidget) hasFocus() bool { return g.focused != nil && g.focuse
 
 // Layout implements ggui.Widget.
 func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	defer g.props.Layout().EndLayout()
 	if g.nameChild {
 		if n, ok := g.input.(Named); ok {
 			n.SetName(g.SemanticName())
@@ -194,7 +328,8 @@ func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	g.theme = t
 	g.motion = env.Motion(t.MotionFast)
 	g.sides, env = takeJoinedSides(env)
-	g.invalid, _ = env.Get(fieldInvalid)
+	fieldInv, _ := env.Get(fieldInvalid)
+	g.invalid = g.invalidProp.Get() || fieldInv
 	if g.row == nil {
 		parts := make([]ggui.Widget, 0, 3)
 		if g.leading != nil {
@@ -222,23 +357,25 @@ func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return size
 }
 
-// styleAddons rounds the addon buttons the group styles and sets the text
-// the addons are laid out under.
+// styleAddons builds the Env that addons are laid out under, supplying default
+// button styling via Env tokens instead of mutating child buttons in place.
 func (g *InputGroupWidget) styleAddons(t *theme.Theme, env ggui.Env) {
-	// shadcn's rounded-[calc(var(--radius)-3px)], so that a button's corner
-	// runs alongside the group's.
-	for _, b := range g.styled {
-		if b.radius < 0 || b.radius == g.styledRadius {
-			b.Radius(max(t.Radius-3, 0))
-		}
-	}
-	g.styledRadius = max(t.Radius-3, 0)
 	// Addons are muted, medium text; a disabled group dims them.
 	muted := t.MutedFg
 	if g.effectiveDisabled {
 		muted = t.Disabled(muted)
 	}
-	g.addonEnv = env.WithText(ggui.TextStyle{Color: muted, Weight: t.Label.Weight})
+	// shadcn's rounded-[calc(var(--radius)-3px)], ghost, extra small defaults
+	// delivered through Env without mutating child ButtonWidgets.
+	g.addonEnv = env.
+		WithText(ggui.TextStyle{Color: muted, Weight: t.Label.Weight}).
+		With(buttonDefaultsKey, buttonDefaults{
+			variant:   ButtonGhost,
+			size:      ButtonExtraSmall,
+			iconSize:  ButtonIconExtraSmall,
+			radius:    max(t.Radius-3, 0),
+			hasRadius: true,
+		})
 }
 
 // groupPadding is the room an InputGroup keeps around its editor's row and
@@ -367,7 +504,7 @@ func (w groupInput) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (w groupInput) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w.group.input, r) }
 
 // groupAddon lays an addon beside the editor out under the group's addon
-// text style.
+// text style and button defaults.
 type groupAddon struct {
 	group *InputGroupWidget
 	child ggui.Widget

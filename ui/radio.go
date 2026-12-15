@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -23,6 +24,7 @@ type RadioWidget[T comparable] struct {
 // and selects it when clicked. Every Radio bound to the same signal is one
 // group.
 func Radio[T comparable](selected ggui.Binding[T], value T, label string) *RadioWidget[T] {
+	property.Require(selected, "Radio")
 	r := &RadioWidget[T]{selected: selected, value: value}
 	r.Role = ggui.RoleRadio
 	r.SetName(label)

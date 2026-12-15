@@ -100,6 +100,7 @@ type CarouselWidget struct {
 // Slides run in the Env's reading direction, two spacing units apart, unless
 // RTL and Gap say otherwise.
 func Carousel(selected ggui.Binding[int], items ...ggui.Widget) *CarouselWidget {
+	property.Require(selected, "Carousel")
 	c := &CarouselWidget{selected: selected, height: 240, gap: 16, align: .5, controls: true, dragEnabled: true, duration: 1800 * time.Millisecond, stopOnInteraction: true}
 	c.Role = ggui.RoleGroup
 	c.AutoKey()

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
+	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -34,7 +35,7 @@ type TabsWidget struct {
 	focusPending    bool
 	stripH          float64
 	selected        ggui.Binding[int]
-	tabs            []TabPage
+	tabs            []TabEntry
 	onChange        func(int)
 
 	ggui.Interactive                      // hovered is unused; hover holds the label instead
@@ -58,16 +59,21 @@ type TabsWidget struct {
 	labelRect []ggui.Rect
 }
 
-// TabPage is one page of a Tabs widget; build it with Tab.
-type TabPage struct {
+// TabEntry is an immutable value description of one page of a Tabs widget;
+// build it with Tab. It does not implement ggui.Widget.
+type TabEntry struct {
 	Label   string
 	Content ggui.Widget
 
 	header   ggui.Widget
+	icon     icons.Spec
 	badge    ggui.Readable[string]
 	tooltip  string
 	disabled bool
 }
+
+// TabPage is an alias for TabEntry kept for compatibility.
+type TabPage = TabEntry
 
 // Tab pairs a label with the page it shows. A nil content makes a tab that
 // only picks: a strip whose tabs all have none takes the strip's own height
@@ -75,7 +81,7 @@ type TabPage struct {
 // as a filter above a list does.
 //
 //	ui.Tabs(scope, ui.Tab("All", nil), ui.Tab("Running", nil).Badge("3")).Line()
-func Tab(label string, content ggui.Widget) TabPage { return TabPage{Label: label, Content: content} }
+func Tab(label string, content ggui.Widget) TabEntry { return TabEntry{Label: label, Content: content} }
 
 // Header draws w in the strip in place of the label's text, for a tab with
 // an icon or a mark of its own:
@@ -86,28 +92,32 @@ func Tab(label string, content ggui.Widget) TabPage { return TabPage{Label: labe
 // takes the strip's colors unless it sets its own: the quieter color of a
 // tab at rest, and the text color while the tab is shown or the pointer is
 // over it. Badge is enough for a count.
-func (p TabPage) Header(w ggui.Widget) TabPage { p.header = w; return p }
+func (p TabEntry) Header(w ggui.Widget) TabEntry { p.header = w; return p }
+
+// Icon puts an icon before the tab label. A Header draws its own.
+func (p TabEntry) Icon(spec icons.Spec) TabEntry { p.icon = spec; return p }
 
 // Badge shows a short text after the label, in the muted color: a count,
 // as on a SidebarEntry. An empty one shows nothing. A Header draws its own.
-func (p TabPage) Badge(text string) TabPage { return p.BindBadge(ggui.Const(text)) }
+func (p TabEntry) Badge(text string) TabEntry { return p.BindBadge(ggui.Const(text)) }
 
 // BindBadge follows r for Badge, so that a count changes without the strip
 // being rebuilt.
-func (p TabPage) BindBadge(r ggui.Readable[string]) TabPage {
-	property.Require(r, "TabPage.BindBadge")
+func (p TabEntry) BindBadge(r ggui.Readable[string]) TabEntry {
+	property.Require(r, "TabEntry.BindBadge")
 	p.badge = r
 	return p
 }
 
 // Tooltip shows s when the pointer rests on the tab, as Tooltip does.
-func (p TabPage) Tooltip(s string) TabPage { p.tooltip = s; return p }
+func (p TabEntry) Tooltip(s string) TabEntry { p.tooltip = s; return p }
 
 // Tabs creates a tab strip bound to selected, the index of the page shown.
 // Click selects a page. Arrows move focus, and Space or Enter activates it.
 // ActivateOnFocus(true) enables automatic selection. Only the selected page is laid out.
-func Tabs(selected ggui.Binding[int], tabs ...TabPage) *TabsWidget {
-	t := &TabsWidget{selected: selected, tabs: tabs, hover: -1, active: -1}
+func Tabs(selected ggui.Binding[int], tabs ...TabEntry) *TabsWidget {
+	property.Require(selected, "Tabs")
+	t := &TabsWidget{selected: selected, tabs: append([]TabEntry(nil), tabs...), hover: -1, active: -1}
 	t.Role = ggui.RoleTabs
 	t.AutoKey()
 	for i, tab := range tabs {
@@ -118,9 +128,20 @@ func Tabs(selected ggui.Binding[int], tabs ...TabPage) *TabsWidget {
 		} else {
 			label := widget.Text(tab.Label).NoWrap()
 			head = label
-			if tab.badge != nil {
-				head = widget.Row(label, &tabBadgeWidget{tabs: t, index: i, text: widget.Text("").NoWrap(), source: tab.badge}).
-					Gap(tabBadge).Align(widget.AlignBaseline)
+			if !tab.icon.IsZero() || tab.badge != nil {
+				parts := make([]ggui.Widget, 0, 3)
+				if ic := IconFromSpec(tab.icon); ic != nil {
+					parts = append(parts, ic)
+				}
+				parts = append(parts, label)
+				if tab.badge != nil {
+					parts = append(parts, &tabBadgeWidget{tabs: t, index: i, text: widget.Text("").NoWrap(), source: tab.badge})
+				}
+				align := widget.AlignBaseline
+				if !tab.icon.IsZero() {
+					align = widget.AlignCenter
+				}
+				head = widget.Row(parts...).Gap(tabBadge).Align(align)
 			}
 			t.labels = append(t.labels, label)
 		}
@@ -174,7 +195,7 @@ func (t *TabsWidget) ActivateOnFocus(v bool) *TabsWidget {
 }
 
 // Disabled makes this page unavailable to pointer, keyboard and accessibility actions.
-func (p TabPage) Disabled(v bool) TabPage { p.disabled = v; return p }
+func (p TabEntry) Disabled(v bool) TabEntry { p.disabled = v; return p }
 
 func (t *TabsWidget) enabled(i int) bool { return i >= 0 && i < len(t.tabs) && !t.tabs[i].disabled }
 func (t *TabsWidget) focusIndex() int {

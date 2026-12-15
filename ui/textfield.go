@@ -21,15 +21,39 @@ type TextFieldWidget struct {
 	theme            *theme.Theme
 	plain            bool
 	ghost            bool
+	invalidProp      property.Value[bool]
 	invalid          bool
 	motion           time.Duration // MotionFast, or zero under reduced motion
 	sides            JoinedSides   // the sides a ButtonGroup joins it on
 }
 
-// TextField creates a text field bound to value.
+// TextAreaWidget is a multiline TextFieldWidget. Build one with TextArea.
+type TextAreaWidget = TextFieldWidget
+
+// TextField creates a text field bound to value. Panics if value is nil.
 func TextField(value ggui.Binding[string]) *TextFieldWidget {
+	property.Require(value, "TextField")
 	f := &TextFieldWidget{input: widget.TextInput(value)}
 	f.box = widget.Box(f.input)
+	return f
+}
+
+// TextArea creates a multiline text field bound to value. Panics if value is nil.
+func TextArea(value ggui.Binding[string]) *TextAreaWidget {
+	property.Require(value, "TextArea")
+	return TextField(value).Multiline()
+}
+
+// Invalid marks the field as failing validation: a Destructive border and ring.
+// A field inside a Field holding an error is invalid without it.
+func (f *TextFieldWidget) Invalid(v bool) *TextFieldWidget {
+	property.Set(&f.props, &f.invalidProp, v)
+	return f
+}
+
+// BindInvalid follows r for Invalid without a rebuild.
+func (f *TextFieldWidget) BindInvalid(r ggui.Readable[bool]) *TextFieldWidget {
+	property.Bind(&f.props, &f.invalidProp, r, "BindInvalid")
 	return f
 }
 
@@ -181,7 +205,8 @@ func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.theme = t
 	f.motion = env.Motion(t.MotionFast)
 	f.sides, env = takeJoinedSides(env)
-	f.invalid, _ = env.Get(fieldInvalid)
+	fieldInv, _ := env.Get(fieldInvalid)
+	f.invalid = f.invalidProp.Get() || fieldInv
 	if f.plain {
 		// A bare editor is padded by a field's side padding above and
 		// below, and by the theme's Space left and right.

@@ -1,8 +1,6 @@
 package ui
 
 import (
-	"image/color"
-
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -51,7 +49,6 @@ func Menubar(menus ...*MenuWidget) *MenubarWidget {
 	b.popup = widget.Popup(menubarAnchor{b}, b.swap).Keys(b).Owner(b)
 	for i, m := range menus {
 		m.fit, m.checkLeft, m.keys = true, true, b
-		m.button.Ghost()
 		m.button.onTap = func() { b.toggle(i, false) }
 		m.button.Expands(func() bool { return b.popup.IsOpen() && b.active == i }).Opens(menubarAction{b, i})
 	}
@@ -117,9 +114,6 @@ func (b *MenubarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b.theme, b.env = theme.Of(env), env
 	t := b.theme
 	b.popup.Gap(t.Space)
-	for _, m := range b.menus {
-		m.button.Pad(t.Space/4, t.Space*.75)
-	}
 	if len(b.menus) > 0 && (b.active < 0 || b.active >= len(b.menus) || b.menus[b.active].button.IsInert()) {
 		b.hide()
 		b.active = controlkit.StepIndex(max(b.active, -1), 1, len(b.menus), b.enabled)
@@ -291,9 +285,18 @@ type menubarAnchor struct{ b *MenubarWidget }
 
 func (a menubarAnchor) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b := a.b
+	t := b.theme
+	triggerEnv := env.With(buttonDefaultsKey, buttonDefaults{
+		variant:      ButtonGhost,
+		forceVariant: true,
+		pad:          ggui.Insets(t.Space/4, t.Space*.75),
+		hasPad:       true,
+		radius:       t.Radius * .6,
+		hasRadius:    true,
+	})
 	w, h := 2*b.inset(), 0.0
 	for i, m := range b.menus {
-		b.sizes[i] = m.button.Layout(c.Loosen(), env)
+		b.sizes[i] = m.button.Layout(c.Loosen(), triggerEnv)
 		w += b.sizes[i].W
 		h = max(h, b.sizes[i].H)
 	}
@@ -309,9 +312,16 @@ func (a menubarAnchor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		rr := ggui.Rct(ggui.Pt(x, r.Origin.Y+inset), ggui.Sz(b.sizes[i].W, max(0, r.Size.H-2*inset)))
 		b.rects[i] = rr
 		lit := (b.popup.IsOpen() && b.active == i) || m.button.Hovered
-		m.button.box.Radius(radius).Fill(pick[color.Color](lit, b.theme.Muted, nil)).Outline(0, nil)
+		if lit {
+			dst.FillRoundRect(rr, radius, b.theme.Muted)
+		}
 		dst.Describe(rr, m.button)
-		dst.Paint(m.button.box, rr)
+		pad := m.button.pad
+		inner := ggui.Rct(
+			ggui.Pt(rr.Origin.X+pad.Left, rr.Origin.Y+pad.Top),
+			ggui.Sz(max(0, rr.Size.W-pad.Left-pad.Right), max(0, rr.Size.H-pad.Top-pad.Bottom)),
+		)
+		dst.Paint(m.button.content, inner)
 		if !m.button.IsInert() {
 			dst.HitPointer(rr, menubarTarget{b, i})
 		}

@@ -106,7 +106,7 @@ func TestInputGroupFocusesTheEditorFromItsPadding(t *testing.T) {
 	t.Parallel()
 	value := ggui.State("ab")
 	visits := 0
-	group := ui.InputGroup(widget.TextInput(value).Name("Site")).
+	group := ui.InputGroup(ui.BareTextInput(value).Name("Site")).
 		Leading(widget.Text("https://")).
 		Trailing(ui.Button("Go", func() { visits++ }).Ghost())
 	p := ggui.NewProbe(group, ggui.Sz(320, 44))

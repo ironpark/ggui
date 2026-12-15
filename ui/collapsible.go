@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -36,6 +37,7 @@ type CollapsibleWidget struct {
 // The header toggles it on click, Space or Enter; the content
 // reveals and clips vertically in and out.
 func Collapsible(open ggui.Binding[bool], title string, content ggui.Widget) *CollapsibleWidget {
+	property.Require(open, "Collapsible")
 	c := &CollapsibleWidget{open: open, title: widget.Text(title).NoWrap(), content: content}
 	c.Role = ggui.RoleDisclosure
 	c.SetName(title)

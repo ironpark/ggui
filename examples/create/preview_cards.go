@@ -199,7 +199,7 @@ func (p *previewModel) kitchenCard() ggui.Widget {
 
 // previewAmount is a money field, its currency sign leading the digits.
 func (p *previewModel) previewAmount(value *ggui.StateValue[string], name string) ggui.Widget {
-	return ui.InputGroup(widget.TextInput(value).MinWidth(0).Key(p.key(name))).
+	return ui.InputGroup(ui.BareTextInput(value).MinWidth(0).Key(p.key(name))).
 		Leading(widget.Text("$").Size(14).Color(theme.MutedFg)).Name(name)
 }
 
@@ -447,7 +447,7 @@ func (p *previewModel) holdingsCard() ggui.Widget {
 		})
 		items = append(items, ggui.If(shown, func() ggui.Widget { return widget.Padding(item, 0, 0, 12, 0) }))
 	}
-	search := ui.InputGroup(widget.TextInput(query).MinWidth(0).Placeholder("Search holdings or tickers…").Key(p.key("holdings-search"))).
+	search := ui.InputGroup(ui.BareTextInput(query).MinWidth(0).Placeholder("Search holdings or tickers…").Key(p.key("holdings-search"))).
 		Leading(ui.Icon(icons.Search).Color(theme.MutedFg)).Name("Search holdings")
 	filter := ui.ToggleGroupMultiple(kinds).Options([]string{"Stocks", "ETFs", "REITs"}).Outline().Name("Holding kinds").Key(p.key("holdings-kinds"))
 	none := ggui.Derived(func(ggui.Read) bool {
@@ -717,7 +717,7 @@ func (p *previewModel) socialCard() ggui.Widget {
 	for i := range links {
 		l := &links[i]
 		l.value = ggui.State(l.seed)
-		fields[i] = ui.Field(l.label, ui.InputGroup(widget.TextInput(l.value).MinWidth(0).Placeholder(l.hint).Key(p.key("social-"+l.label))).
+		fields[i] = ui.Field(l.label, ui.InputGroup(ui.BareTextInput(l.value).MinWidth(0).Placeholder(l.hint).Key(p.key("social-"+l.label))).
 			Leading(glyph(l.icon).Color(theme.MutedFg)).Name(l.label))
 	}
 	return previewFooterCard(ui.Heading("Social Links").Size(16).Weight(ggui.WeightMedium), widget.Column(fields...).Gap(16).Stretch(),

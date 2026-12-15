@@ -9,8 +9,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-// DatePickerWidget opens a Calendar in a focus-trapped popup. Build one with
-// DatePicker for a single date or DateRangePicker for a range.
+// DatePickerWidget opens a Calendar in a focus-trapped popup for picking a
+// single date. Build one with DatePicker. For a date range, use
+// DateRangePicker, which returns a distinct *DateRangePickerWidget type.
 type DatePickerWidget struct {
 	props          property.Owner
 	value          ggui.Binding[time.Time]
@@ -28,6 +29,15 @@ type DatePickerWidget struct {
 	token          *byte
 }
 
+// DateRangePickerWidget opens a two-month CalendarRange in a focus-trapped
+// popup for picking an inclusive date range. It is a distinct type from
+// DatePickerWidget so single-date setters (OnChange) are absent on
+// DateRangePickerWidget and range-only setters (FormatRange, OnRangeChange)
+// are absent on DatePickerWidget. Build one with DateRangePicker.
+type DateRangePickerWidget struct {
+	base *DatePickerWidget
+}
+
 type calendarViewState struct {
 	owner               *byte
 	location            *time.Location
@@ -41,8 +51,9 @@ func sameLocation(a, b *time.Location) bool {
 var datePickerCalendarSlot = ggui.NewSlot[calendarViewState]("datepicker calendar")
 
 // DatePicker selects a single date and closes once one is picked. Zero
-// displays the Strings' ChooseDate, "Choose date".
+// displays the Strings' ChooseDate, "Choose date". Panics if value is nil.
 func DatePicker(value ggui.Binding[time.Time]) *DatePickerWidget {
+	property.Require(value, "DatePicker")
 	d := newDatePicker(Calendar(value))
 	d.value = value
 	d.calendar.onPick = d.popup.Hide
@@ -53,8 +64,9 @@ func DatePicker(value ggui.Binding[time.Time]) *DatePickerWidget {
 // showing two months. Its popup stays open while the range is picked;
 // Escape or a click outside closes it. An empty range displays the
 // Strings' ChooseDates, "Choose dates". Configure the range's limits on
-// Calendar.
-func DateRangePicker(value ggui.Binding[DateRange]) *DatePickerWidget {
+// Calendar. Panics if value is nil.
+func DateRangePicker(value ggui.Binding[DateRange]) *DateRangePickerWidget {
+	property.Require(value, "DateRangePicker")
 	d := newDatePicker(CalendarRange(value).Months(2))
 	d.rangeValue = value
 	d.formatRange = func(r DateRange) string {
@@ -63,7 +75,7 @@ func DateRangePicker(value ggui.Binding[DateRange]) *DatePickerWidget {
 		}
 		return d.formatDate(r.Start) + " – " + d.formatDate(r.End)
 	}
-	return d
+	return &DateRangePickerWidget{base: d}
 }
 
 // newDatePicker makes the picker around calendar. Its placeholder, the
@@ -159,27 +171,9 @@ func (d *DatePickerWidget) Format(fn func(time.Time) string) *DatePickerWidget {
 	return d
 }
 
-// FormatRange customizes how a DateRangePicker displays its range; nil keeps
-// the current formatter. The range it is given is normalized: Start is set,
-// and End is zero while the range is unfinished. Without it each end is
-// shown through Format.
-func (d *DatePickerWidget) FormatRange(fn func(DateRange) string) *DatePickerWidget {
-	if fn != nil {
-		d.formatRange = fn
-		d.props.Changed()
-	}
-	return d
-}
-
 // OnChange reports user selections of a different date.
 func (d *DatePickerWidget) OnChange(fn func(time.Time)) *DatePickerWidget {
 	d.calendar.OnChange(fn)
-	return d
-}
-
-// OnRangeChange reports the range edits a DateRangePicker's user asks for.
-func (d *DatePickerWidget) OnRangeChange(fn func(DateRange)) *DatePickerWidget {
-	d.calendar.OnRangeChange(fn)
 	return d
 }
 
@@ -190,6 +184,20 @@ func (d *DatePickerWidget) Disabled(v bool) *DatePickerWidget {
 	if v {
 		d.popup.Hide()
 	}
+	return d
+}
+
+// Invalid marks the date picker trigger as failing validation.
+func (d *DatePickerWidget) Invalid(v bool) *DatePickerWidget {
+	d.button.Invalid(v)
+	d.props.Changed()
+	return d
+}
+
+// BindInvalid follows r for Invalid without a rebuild.
+func (d *DatePickerWidget) BindInvalid(r ggui.Readable[bool]) *DatePickerWidget {
+	d.button.BindInvalid(r)
+	d.props.Changed()
 	return d
 }
 
@@ -271,3 +279,94 @@ func (d *DatePickerWidget) BindName(r ggui.Readable[string]) *DatePickerWidget {
 	d.calendar.BindName(r)
 	return d
 }
+
+// --- DateRangePickerWidget methods ---
+
+// Calendar exposes date bounds, localization, week start and range callbacks.
+func (d *DateRangePickerWidget) Calendar() *CalendarWidget { return d.base.calendar }
+
+// Popup exposes the popup's open state.
+func (d *DateRangePickerWidget) Popup() *widget.PopupWidget { return d.base.popup }
+
+// Key preserves trigger focus, popup state and the browsed month across rebuilds.
+func (d *DateRangePickerWidget) Key(key any) *DateRangePickerWidget { d.base.Key(key); return d }
+
+// Name names the trigger for accessibility and Probe.
+func (d *DateRangePickerWidget) Name(s string) *DateRangePickerWidget { d.base.Name(s); return d }
+
+// BindName follows the accessible name on the same targets as Name.
+func (d *DateRangePickerWidget) BindName(r ggui.Readable[string]) *DateRangePickerWidget {
+	d.base.BindName(r)
+	return d
+}
+
+// Placeholder sets the text shown for an empty date range.
+func (d *DateRangePickerWidget) Placeholder(s string) *DateRangePickerWidget {
+	d.base.Placeholder(s)
+	return d
+}
+
+// Format customizes how each date end is formatted when FormatRange is not set.
+func (d *DateRangePickerWidget) Format(fn func(time.Time) string) *DateRangePickerWidget {
+	d.base.Format(fn)
+	return d
+}
+
+// FormatRange customizes how the range is displayed; nil keeps the current formatter.
+func (d *DateRangePickerWidget) FormatRange(fn func(DateRange) string) *DateRangePickerWidget {
+	if fn != nil {
+		d.base.formatRange = fn
+		d.base.props.Changed()
+	}
+	return d
+}
+
+// OnRangeChange reports range edits made by the user.
+func (d *DateRangePickerWidget) OnRangeChange(fn func(DateRange)) *DateRangePickerWidget {
+	d.base.calendar.OnRangeChange(fn)
+	return d
+}
+
+// Disabled closes and disables the range picker.
+func (d *DateRangePickerWidget) Disabled(v bool) *DateRangePickerWidget {
+	d.base.Disabled(v)
+	return d
+}
+
+// BindDisabled follows r and closes the popup while disabled.
+func (d *DateRangePickerWidget) BindDisabled(r ggui.Readable[bool]) *DateRangePickerWidget {
+	d.base.BindDisabled(r)
+	return d
+}
+
+// Invalid marks the date range picker trigger as failing validation.
+func (d *DateRangePickerWidget) Invalid(v bool) *DateRangePickerWidget {
+	d.base.Invalid(v)
+	return d
+}
+
+// BindInvalid follows r for Invalid without a rebuild.
+func (d *DateRangePickerWidget) BindInvalid(r ggui.Readable[bool]) *DateRangePickerWidget {
+	d.base.BindInvalid(r)
+	return d
+}
+
+// Act implements ggui.Actor for the trigger's expand/collapse actions.
+func (d *DateRangePickerWidget) Act(a ggui.Action) bool { return d.base.Act(a) }
+
+// Layout implements ggui.Widget.
+func (d *DateRangePickerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return d.base.Layout(c, env)
+}
+
+// Paint implements ggui.Widget.
+func (d *DateRangePickerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { d.base.Paint(dst, r) }
+
+// SetName names the trigger for Field.
+func (d *DateRangePickerWidget) SetName(s string) { d.base.SetName(s) }
+
+// HasName reports whether the trigger has an explicit name.
+func (d *DateRangePickerWidget) HasName() bool { return d.base.HasName() }
+
+// Semantics reports the trigger's role and resolved name.
+func (d *DateRangePickerWidget) Semantics() (ggui.Role, string) { return d.base.Semantics() }

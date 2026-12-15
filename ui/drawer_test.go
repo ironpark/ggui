@@ -9,7 +9,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-func drawerGrip(s *ui.SheetWidget) ggui.Point {
+func drawerGrip(s *ui.DrawerWidget) ggui.Point {
 	r := s.Rect()
 	return ggui.Pt(r.Origin.X+r.Size.W/2, r.Origin.Y+8)
 }
@@ -176,7 +176,7 @@ func TestDrawerSnapPointsClampToViewportAndRespectReducedMotion(t *testing.T) {
 func TestKeyedDrawerReleaseWithoutDragFrameKeepsReleaseHeight(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(true)
-	var drawer *ui.SheetWidget
+	var drawer *ui.DrawerWidget
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		drawer = ui.Drawer(open, widget.EmptyBox().Size(300, 200)).Size(200).HandleBar(true).Key("d")
@@ -257,7 +257,7 @@ func TestDrawerSnapPointResetInvalidatesAndWindowProbeAnimatesOverlayMotion(t *t
 	t.Parallel()
 	// 1. Normal motion WindowProbe: Drawer overlay snapMotion must not be skipped.
 	open := ggui.State(true)
-	var d *ui.SheetWidget
+	var d *ui.DrawerWidget
 	wp := ggui.NewWindowProbe(func() ggui.Widget {
 		d = ui.Drawer(open, widget.Text("body")).SnapPoints(80, 160).HandleBar(true)
 		return widget.Column(widget.Text("page"), d)
@@ -283,7 +283,7 @@ func TestDrawerSnapPointResetInvalidatesAndWindowProbeAnimatesOverlayMotion(t *t
 
 	// 2. ReducedMotion: explicit SnapPoint(0) after user picked 1 must invalidate and return to 80.
 	open2 := ggui.State(true)
-	var d2 *ui.SheetWidget
+	var d2 *ui.DrawerWidget
 	wp2 := ggui.NewWindowProbe(func() ggui.Widget {
 		d2 = ui.Drawer(open2, widget.Text("body")).SnapPoints(80, 160).HandleBar(true)
 		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Text("page"), d2))

@@ -566,7 +566,7 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 					ui.TextField(ggui.State("")).Placeholder("10.00").Name("Amount"),
 					ui.Button("Send", func() { groupAction.Set("Sent the amount") }).Outline(),
 				),
-				ui.InputGroup(widget.TextInput(site).Placeholder("example.com").Name("Site")).
+				ui.InputGroup(ui.BareTextInput(site).Placeholder("example.com").Name("Site")).
 					Leading(widget.Text("https://").Color(t.MutedFg)).
 					Trailing(ui.Button("Go", func() {
 						if host := strings.TrimSpace(ggui.Peek(site)); host != "" {

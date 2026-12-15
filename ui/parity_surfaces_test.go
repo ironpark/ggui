@@ -315,11 +315,11 @@ func TestSheetScrimFadesOnItsOwnClock(t *testing.T) {
 	q.Frame()
 	rises.Set(true)
 	q.Frame()
-	q.Advance(drawer.theme.MotionDrawer / 5)
+	q.Advance(drawer.sheet.theme.MotionDrawer / 5)
 	q.Frame()
 	now := ggui.FrameTime()
-	if v := drawer.slide.Value(now); !(drawer.dim > 0 && drawer.dim < v) {
-		t.Fatalf("90ms in a drawer's scrim is %v in and its panel %v, want the scrim behind on cubic-bezier(.32,.72,0,1)", drawer.dim, v)
+	if v := drawer.sheet.slide.Value(now); !(drawer.sheet.dim > 0 && drawer.sheet.dim < v) {
+		t.Fatalf("90ms in a drawer's scrim is %v in and its panel %v, want the scrim behind on cubic-bezier(.32,.72,0,1)", drawer.sheet.dim, v)
 	}
 }
 

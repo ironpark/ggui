@@ -28,6 +28,8 @@ type RangeSliderWidget struct {
 	theme               *theme.Theme
 	env                 ggui.Env
 	rect                ggui.Rect
+	invalidProp         property.Value[bool]
+	fieldInvalid        bool
 }
 
 // RangeSlider binds any number of thumbs to values in [lo, hi]. Slice order
@@ -58,6 +60,18 @@ func (s *RangeSliderWidget) Key(key any) *RangeSliderWidget     { s.SetKey(key);
 func (s *RangeSliderWidget) Disabled(v bool) *RangeSliderWidget { s.SetInert(v); return s }
 func (s *RangeSliderWidget) BindDisabled(r ggui.Readable[bool]) *RangeSliderWidget {
 	s.BindInert(r)
+	return s
+}
+
+// Invalid marks the range slider as failing validation.
+func (s *RangeSliderWidget) Invalid(v bool) *RangeSliderWidget {
+	property.Set(&s.props, &s.invalidProp, v)
+	return s
+}
+
+// BindInvalid follows r for Invalid without a rebuild.
+func (s *RangeSliderWidget) BindInvalid(r ggui.Readable[bool]) *RangeSliderWidget {
+	property.Bind(&s.props, &s.invalidProp, r, "BindInvalid")
 	return s
 }
 
@@ -204,6 +218,7 @@ func (s *RangeSliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.Sync()
 	s.env, s.theme = env, theme.Of(env)
 	s.rtl = env.Direction() == ggui.DirRTL
+	s.fieldInvalid, _ = env.Get(fieldInvalid)
 	n := len(s.value.Get())
 	for len(s.thumbs) < n {
 		h := &rangeSliderThumb{owner: s, index: len(s.thumbs)}
@@ -271,13 +286,14 @@ func (s *RangeSliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		t, vs := s.theme, s.values()
 		g := s.geometry()
 		inert := s.IsInert()
+		invalid := s.invalidProp.Get() || s.fieldInvalid
 		dst.FillRoundRect(g.track(0, 1), g.thick/2, sliderTone(t, t.Muted, inert))
 		if len(vs) > 0 {
 			start := 0.0
 			if len(vs) > 1 {
 				start = s.fraction(vs[0])
 			}
-			dst.FillRoundRect(g.track(start, s.fraction(vs[len(vs)-1])), g.thick/2, sliderTone(t, t.Primary, inert))
+			dst.FillRoundRect(g.track(start, s.fraction(vs[len(vs)-1])), g.thick/2, sliderTone(t, pick(invalid, invalidBorder(t), t.Primary), inert))
 		}
 		for i, h := range s.thumbs {
 			group := s.HitID()
@@ -294,7 +310,7 @@ func (s *RangeSliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			f := s.fraction(vs[i])
 			h.HitReach(dst, g.thumb(f), g.knobReach(f, t.Space), h, ggui.CursorShapeDefault)
 			active := !inert && (h.Hovered || h.Pressed || (h.Focused && h.FocusVisible))
-			g.paintThumb(dst, t, f, inert, controlkit.Ease(dst, s.theme, h.Anchor(g.thumb(f)), sliderHaloSlot, pick(active, 1.0, 0.0), s.env.Motion(t.MotionFast)))
+			g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, s.theme, h.Anchor(g.thumb(f)), sliderHaloSlot, pick(active, 1.0, 0.0), s.env.Motion(t.MotionFast)), invalid)
 		}
 		if s.focusThumb && s.active >= 0 && s.active < len(s.thumbs) {
 			dst.RequestFocus(s.thumbs[s.active])

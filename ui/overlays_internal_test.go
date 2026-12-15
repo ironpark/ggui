@@ -40,7 +40,7 @@ func TestSheetCastsTheOverlayShadowAndADrawerNone(t *testing.T) {
 	if got, want := Sheet(ggui.State(true), widget.Text("Body")).shape(th).shadow, ([2]ggui.ShadowStyle{th.OverlayShadow, th.OverlayContact}); got != want {
 		t.Fatalf("a sheet casts %+v, want the theme's OverlayShadow over its OverlayContact %+v", got, want)
 	}
-	if got := Drawer(ggui.State(true), widget.Text("Body")).shape(th).shadow; got != ([2]ggui.ShadowStyle{}) {
+	if got := Drawer(ggui.State(true), widget.Text("Body")).sheet.shape(th).shadow; got != ([2]ggui.ShadowStyle{}) {
 		t.Fatalf("a drawer casts %+v, want none", got)
 	}
 }

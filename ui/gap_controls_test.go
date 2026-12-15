@@ -105,7 +105,7 @@ func TestLabelFocusesFieldAndActivatesCheckbox(t *testing.T) {
 	checked := ggui.State(false)
 	input := ui.TextField(value)
 	box := ui.Checkbox(checked, "")
-	p := ggui.NewProbe(widget.Column(ui.Field("Email address", input), ui.Label("Accept terms").For(box), box), ggui.Sz(300, 180))
+	p := ggui.NewProbe(widget.Column(ui.Field("Email address", input), ui.FormLabel("Accept terms").For(box), box), ggui.Sz(300, 180))
 	defer p.Close()
 	p.Tap("Email address")
 	p.Text("hello")

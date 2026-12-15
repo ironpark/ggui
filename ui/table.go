@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"reflect"
 	"slices"
 	"time"
 
@@ -12,9 +13,13 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
+// ColumnEntry is an immutable value description of one column of a Table. It
+// does not implement ggui.Widget. Build one with Column, Col, or TextCol.
+type ColumnEntry[T any] = TableColumn[T]
+
 // TableColumn describes one column of a Table: its heading, how wide it is and
-// how a row's cell is built. Build one with Col or TextCol and tune it with
-// the setters.
+// how a row's cell is built. Build one with Column, Col or TextCol and tune it
+// with the setters.
 type TableColumn[T any] struct {
 	Title   string
 	Header  ggui.Widget      // optional custom heading
@@ -26,6 +31,12 @@ type TableColumn[T any] struct {
 	Align   float64          // 0 left, 0.5 center, 1 right, for headings and cells
 	Resize  bool             // the user may drag the heading's right edge; see Resizable
 	Cell    func(ggui.Readable[T]) ggui.Widget
+}
+
+// Column creates a ColumnEntry whose cells come from cell, which gets the
+// row's item as a Readable that follows the list.
+func Column[T any](title string, cell func(ggui.Readable[T]) ggui.Widget) ColumnEntry[T] {
+	return Col(title, cell)
 }
 
 // Col creates a column whose cells come from cell, which gets the row's
@@ -88,6 +99,10 @@ func (c TableColumn[T]) Center() TableColumn[T] { c.Align = 0.5; return c }
 type TableWidget[T any, K comparable] struct {
 	props          property.Owner
 	cols           []TableColumn[T]
+	colsProp       property.Value[[]TableColumn[T]]
+	colsBound      bool
+	dividers       bool
+	footerCells    []ggui.Widget
 	rows           ggui.Readable[[]T]
 	key            func(T) K
 	selected       ggui.Binding[K]
@@ -97,11 +112,13 @@ type TableWidget[T any, K comparable] struct {
 	localSelection *ggui.StateValue[map[K]bool]
 	onSelect       func(T)
 	rowH           float64
-	rowSet         bool // RowHeight chose rowH; otherwise it follows the theme
+	rowSet         bool // RowHeight chose rowH; otherwise it follows the theme or natural row height
 	height         float64
 	maxH           float64 // MaxHeight's limit, 0 without one
 	maxRows        int     // MaxRows' limit, 0 without one
 	label          func(T) string
+	sampleVal      T
+	sampleRow      *widget.RowWidget
 
 	// The keyboard: the rows' Tab stop and focus, and the row Shift
 	// extends a selection from.
@@ -148,11 +165,21 @@ func tableRowHeight(t *theme.Theme) float64 {
 //		ui.TextCol("Age", func(p Person) string { return strconv.Itoa(p.Age) }).W(60).Right(),
 //	).BindSelected(chosen).Height(240)
 func Table[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, cols ...TableColumn[T]) *TableWidget[T, K] {
-	t := &TableWidget[T, K]{cols: cols, rows: rows, key: key, rowH: 37} // until the first layout reads the theme
+	property.Require(rows, "Table")
+	property.Require(key, "Table")
+	t := &TableWidget[T, K]{rows: rows, key: key, rowH: 37} // until the first layout reads the theme
 	t.label = func(item T) string { return sprint(key(item)) }
-	t.widths = make([]*ggui.StateValue[float64], len(cols))
-	heads := make([]ggui.Widget, len(cols))
-	for i, c := range cols {
+	t.offset = ggui.State(0.0)
+	t.rebuildColumns(cols)
+	return t
+}
+
+func (t *TableWidget[T, K]) rebuildColumns(cols []TableColumn[T]) {
+	t.cols = slices.Clone(cols)
+	t.sampleRow = nil
+	t.widths = make([]*ggui.StateValue[float64], len(t.cols))
+	heads := make([]ggui.Widget, len(t.cols))
+	for i, c := range t.cols {
 		if c.Resize {
 			t.widths[i] = ggui.State(c.Width)
 		}
@@ -167,11 +194,109 @@ func Table[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, cols ...
 	}
 	t.head = widget.Row(heads...).Align(widget.AlignStretch)
 	t.headBox = widget.Box(ggui.WithEnv(tableLabelText, t.head))
-	t.body = widget.EachKeyed(rows, key, func(_ K, row widget.EachItem[T]) ggui.Widget { return t.row(row) }).Gap(0).Align(widget.AlignStretch).ItemExtent(t.rowH).Unlisted()
-	t.offset = ggui.State(0.0)
+	t.body = widget.EachKeyed(t.rows, t.key, func(_ K, row widget.EachItem[T]) ggui.Widget { return t.row(row) }).Gap(0).Align(widget.AlignStretch).ItemExtent(t.rowH).Unlisted()
 	t.scroll = widget.Scroll(t.body).BindOffset(t.offset)
+	t.rebuildFooter()
 	t.compose()
+}
+
+func (t *TableWidget[T, K]) rebuildFooter() {
+	t.foot, t.footBox = nil, nil
+	if len(t.footerCells) > 0 {
+		row := make([]ggui.Widget, len(t.cols))
+		for i := range row {
+			var w ggui.Widget = widget.EmptyBox()
+			if i < len(t.footerCells) && t.footerCells[i] != nil {
+				w = t.footerCells[i]
+			}
+			row[i] = t.cell(i, w, ggui.RoleCell)
+		}
+		t.foot = widget.Row(row...).Align(widget.AlignStretch)
+		t.footBox = widget.Box(ggui.WithEnv(tableLabelText, t.foot))
+	}
+}
+
+// Columns replaces the table's columns statically and detaches any BindColumns source.
+func (t *TableWidget[T, K]) Columns(cols []TableColumn[T]) *TableWidget[T, K] {
+	t.colsBound = false
+	t.colsProp.Set(slices.Clone(cols))
+	if !tableColsEqual(t.cols, cols) {
+		t.rebuildColumns(cols)
+		t.props.Changed()
+	}
 	return t
+}
+
+// BindColumns follows src for the table's column definitions without rebuilding
+// the table widget. Panics immediately if src is nil or a typed nil.
+func (t *TableWidget[T, K]) BindColumns(src ggui.Readable[[]TableColumn[T]]) *TableWidget[T, K] {
+	property.Require(src, "BindColumns")
+	t.colsBound = true
+	if t.colsProp.Bind(src, "BindColumns") {
+		t.props.Changed()
+	}
+	return t
+}
+
+// Dividers toggles vertical divider lines between adjacent columns.
+func (t *TableWidget[T, K]) Dividers(on bool) *TableWidget[T, K] {
+	defer property.Watch(&t.props, &t.dividers)()
+	t.dividers = on
+	return t
+}
+
+func tableColsEqual[T any](a, b []TableColumn[T]) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		ca, cb := a[i], b[i]
+		if ca.Title != cb.Title || ca.ID != cb.ID || ca.Width != cb.Width || ca.Flex != cb.Flex || ca.Align != cb.Align || ca.Resize != cb.Resize {
+			return false
+		}
+		if !property.Same(ca.Header, cb.Header) {
+			return false
+		}
+		if funcPointer(ca.Cell) != funcPointer(cb.Cell) {
+			return false
+		}
+	}
+	return true
+}
+
+func funcPointer(fn any) uintptr {
+	if fn == nil {
+		return 0
+	}
+	rv := reflect.ValueOf(fn)
+	if rv.Kind() != reflect.Func || rv.IsNil() {
+		return 0
+	}
+	return rv.Pointer()
+}
+
+type tableSampleReader[T any] struct {
+	val *T
+}
+
+func (r tableSampleReader[T]) Get() T { return *r.val }
+
+func (t *TableWidget[T, K]) measureNaturalRowHeight(item T, c ggui.Constraints, env ggui.Env) float64 {
+	t.sampleVal = item
+	if t.sampleRow == nil {
+		cells := make([]ggui.Widget, len(t.cols))
+		r := tableSampleReader[T]{val: &t.sampleVal}
+		for i, col := range t.cols {
+			var w ggui.Widget = widget.EmptyBox()
+			if col.Cell != nil {
+				w = col.Cell(r)
+			}
+			cells[i] = t.cell(i, w, ggui.RoleCell)
+		}
+		t.sampleRow = widget.Row(cells...).Gap(0).Align(widget.AlignStretch)
+	}
+	sz := t.sampleRow.Layout(ggui.Constraints{MinW: c.MinW, MaxW: c.MaxW, MaxH: ggui.Unbounded}, env)
+	return sz.H
 }
 
 // compose stacks the table's parts: the headings, the rows (scrolling under
@@ -197,19 +322,8 @@ func (t *TableWidget[T, K]) compose() {
 //	ui.Table(...).Footer(widget.Text("Total"), nil, widget.Text("$2,500.00"))
 func (t *TableWidget[T, K]) Footer(cells ...ggui.Widget) *TableWidget[T, K] {
 	defer property.Watch(&t.props, &t.column)()
-	t.foot, t.footBox = nil, nil
-	if len(cells) > 0 {
-		row := make([]ggui.Widget, len(t.cols))
-		for i := range row {
-			var w ggui.Widget = widget.EmptyBox()
-			if i < len(cells) && cells[i] != nil {
-				w = cells[i]
-			}
-			row[i] = t.cell(i, w, ggui.RoleCell)
-		}
-		t.foot = widget.Row(row...).Align(widget.AlignStretch)
-		t.footBox = widget.Box(ggui.WithEnv(tableLabelText, t.foot))
-	}
+	t.footerCells = slices.Clone(cells)
+	t.rebuildFooter()
 	t.compose()
 	return t
 }
@@ -465,7 +579,7 @@ func (t *TableWidget[T, K]) cell(i int, w ggui.Widget, role ggui.Role) ggui.Widg
 	c := t.cols[i]
 	// Align the whole cell, including custom widgets, and clip long content so
 	// it cannot paint or receive input in the adjacent column.
-	w = &tableCell{box: widget.Box(widget.Align(w).At(c.Align, .5)), role: role}
+	w = &tableCell{box: widget.Box(widget.Align(w).At(c.Align, .5)), role: role, dividers: &t.dividers, last: i == len(t.cols)-1}
 	if width := t.widths[i]; width != nil {
 		return widget.Box(w).BindWidth(width)
 	}
@@ -492,11 +606,22 @@ func (t *TableWidget[T, K]) row(row widget.EachItem[T]) ggui.Widget {
 // Layout implements Widget.
 func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
+	if t.colsBound {
+		if next := t.colsProp.Get(); !tableColsEqual(t.cols, next) {
+			t.rebuildColumns(next)
+		}
+	}
 	th := theme.Of(env)
 	t.theme = th
 	t.head.Gap(0)
 	if !t.rowSet {
-		t.rowH = tableRowHeight(th)
+		baseH := tableRowHeight(th)
+		if t.scrolls() {
+			if rows := t.rows.Get(); len(rows) > 0 && len(t.cols) > 0 {
+				baseH = max(baseH, t.measureNaturalRowHeight(rows[0], c, env))
+			}
+		}
+		t.rowH = baseH
 	}
 	// Rows of one height where it is fixed; otherwise each takes its own.
 	t.body.ItemExtent(pick(t.fixedRows(), t.rowH, 0))
@@ -819,14 +944,30 @@ func (g *columnGrip) HandlePointer(ev ggui.PointerEvent) bool {
 var tableRowFillSlot = ggui.NewSlot[*ggui.Motion]("table row fill")
 
 type tableCell struct {
-	box  *widget.BoxWidget
-	role ggui.Role
+	box      *widget.BoxWidget
+	role     ggui.Role
+	dividers *bool
+	last     bool
+	theme    *theme.Theme
+	rtl      bool
 }
 
 func (c *tableCell) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	c.theme = theme.Of(env)
+	c.rtl = env.Direction() == ggui.DirRTL
 	// shadcn's p-2; the row's height decides the vertical room.
-	return c.box.Pad(theme.Of(env).Space).Layout(cs, env)
+	return c.box.Pad(c.theme.Space).Layout(cs, env)
 }
 func (c *tableCell) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.SemanticsNode{Role: c.role}, func(dst *ggui.Canvas) { dst.Clip(r).Paint(c.box, r) })
+	dst.Node(r, ggui.SemanticsNode{Role: c.role}, func(dst *ggui.Canvas) {
+		dst.Clip(r).Paint(c.box, r)
+		if c.dividers != nil && *c.dividers && !c.last && c.theme != nil {
+			bw := c.theme.BorderWidth
+			x := r.Origin.X + r.Size.W - bw
+			if c.rtl {
+				x = r.Origin.X
+			}
+			dst.FillRect(ggui.Rct(ggui.Pt(x, r.Origin.Y), ggui.Sz(bw, r.Size.H)), c.theme.Border)
+		}
+	})
 }

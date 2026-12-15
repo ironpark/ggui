@@ -21,6 +21,7 @@ type CheckboxWidget struct {
 
 // Checkbox binds a tick box to checked; a click toggles it. label may be "".
 func Checkbox(checked ggui.Binding[bool], label string) *CheckboxWidget {
+	property.Require(checked, "Checkbox")
 	c := &CheckboxWidget{checked: checked}
 	c.Role = ggui.RoleCheckbox
 	c.SetName(label)

@@ -90,8 +90,8 @@ type ToggleGroupWidget[T comparable] struct {
 //
 //	align := ggui.State("left")
 //	ui.ToggleGroup(align).Options([]string{"left", "center", "right"})
-func ToggleGroup[T comparable](value ggui.Binding[T]) *ToggleGroupWidget[T] {
-	g := &ToggleGroupWidget[T]{value: value, label: sprint[T], hover: -1, active: -1, variant: ToggleDefault, size: ButtonDefault, spacing: 2}
+func newToggleGroup[T comparable]() *ToggleGroupWidget[T] {
+	g := &ToggleGroupWidget[T]{label: sprint[T], hover: -1, active: -1, variant: ToggleDefault, size: ButtonDefault, spacing: 2}
 	g.Role = ggui.RoleGroup
 	g.AutoKey()
 	if g.HitID() == nil {
@@ -100,10 +100,18 @@ func ToggleGroup[T comparable](value ggui.Binding[T]) *ToggleGroupWidget[T] {
 	return g
 }
 
+func ToggleGroup[T comparable](value ggui.Binding[T]) *ToggleGroupWidget[T] {
+	property.Require(value, "ToggleGroup")
+	g := newToggleGroup[T]()
+	g.value = value
+	return g
+}
+
 // ToggleGroupMultiple binds a group of independently pressed options. Arrow keys
 // move focus without changing the selection; Space and Enter toggle that option.
 func ToggleGroupMultiple[T comparable](values ggui.Binding[[]T]) *ToggleGroupWidget[T] {
-	g := ToggleGroup[T](nil)
+	property.Require(values, "ToggleGroupMultiple")
+	g := newToggleGroup[T]()
 	g.multiple = values
 	return g
 }

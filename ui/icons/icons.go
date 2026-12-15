@@ -13,6 +13,57 @@ import (
 // Role identifies what an icon means, independently of its library's filename.
 type Role string
 
+// Spec is an immutable value specification of an icon: either a semantic Role
+// resolved against Env/Theme icon sets, or an explicit SVG asset.
+type Spec struct {
+	role  Role
+	asset *SVG
+	size  float64
+	alt   string
+}
+
+// RoleSpec creates a Spec referencing a semantic icon role.
+func RoleSpec(role Role) Spec { return Spec{role: role} }
+
+// SVGSpec creates a Spec referencing an explicit SVG asset.
+func SVGSpec(asset *SVG) Spec { return Spec{asset: asset} }
+
+// IsZero reports whether s specifies neither a role nor an SVG asset.
+func (s Spec) IsZero() bool { return s.role == "" && s.asset == nil }
+
+// Role returns the semantic role of s, if any.
+func (s Spec) Role() Role { return s.role }
+
+// Asset returns the explicit SVG asset of s, if any.
+func (s Spec) Asset() *SVG { return s.asset }
+
+// Size returns a copy of s with an explicit pixel size.
+func (s Spec) Size(px float64) Spec { s.size = max(0, px); return s }
+
+// Alt returns a copy of s with an accessible image description.
+func (s Spec) Alt(text string) Spec { s.alt = text; return s }
+
+// Widget builds an *icons.Widget from s using fallback for semantic roles.
+// A zero Spec returns nil.
+func (s Spec) Widget(fallback Set) *Widget {
+	if s.IsZero() {
+		return nil
+	}
+	var w *Widget
+	if s.asset != nil {
+		w = New(s.asset)
+	} else {
+		w = Placeholder(s.role).Fallback(fallback)
+	}
+	if s.size > 0 {
+		w.Size(s.size)
+	}
+	if s.alt != "" {
+		w.Alt(s.alt)
+	}
+	return w
+}
+
 const (
 	Check        Role = "check"
 	Close        Role = "close"

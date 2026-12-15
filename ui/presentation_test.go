@@ -173,7 +173,7 @@ func TestFieldErrorPropagatesToInputChrome(t *testing.T) {
 	t.Parallel()
 	err := ggui.State("")
 	input := TextField(ggui.State(""))
-	group := InputGroup(widget.TextInput(ggui.State("")))
+	group := InputGroup(BareTextInput(ggui.State("")))
 	p := ggui.NewProbe(widget.Column(Field("Email", input).BindError(err), Field("Website", group).BindError(err)), ggui.Sz(320, 240))
 	defer p.Close()
 	p.Frame()

@@ -26,8 +26,8 @@ type SelectWidget[T comparable] struct {
 	disabled      func(T) bool   // the options that cannot be chosen
 	placeholder   string
 	small         bool
-	invalid       bool // set by Invalid
-	shownInvalid  bool // Invalid, or inside an invalid Field
+	invalidProp   property.Value[bool] // set by Invalid or BindInvalid
+	shownInvalid  bool                 // Invalid, or inside an invalid Field
 	minWidth      float64
 	onChange      func(T)
 	alignItem     bool
@@ -65,6 +65,7 @@ type SelectWidget[T comparable] struct {
 // the open list, and chosen while the list is closed. The options slice is
 // shallow-copied.
 func Select[T comparable](value ggui.Binding[T]) *SelectWidget[T] {
+	property.Require(value, "Select")
 	s := &SelectWidget[T]{value: value, label: sprint[T], highlight: -1, selectedIndex: -1, alignItem: true}
 	s.Role = ggui.RoleSelect
 	s.AutoKey()
@@ -231,8 +232,13 @@ func (s *SelectWidget[T]) Small() *SelectWidget[T] {
 // Destructive border and ring. A Select inside a Field with an error is
 // marked without it.
 func (s *SelectWidget[T]) Invalid(v bool) *SelectWidget[T] {
-	defer property.Watch(&s.props, &s.invalid)()
-	s.invalid = v
+	property.Set(&s.props, &s.invalidProp, v)
+	return s
+}
+
+// BindInvalid follows r for Invalid without a rebuild.
+func (s *SelectWidget[T]) BindInvalid(r ggui.Readable[bool]) *SelectWidget[T] {
+	property.Bind(&s.props, &s.invalidProp, r, "BindInvalid")
 	return s
 }
 
@@ -382,7 +388,7 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.env = env
 	s.motion = env.Motion(t.MotionFast)
 	inField, _ := env.Get(fieldInvalid)
-	s.shownInvalid = s.invalid || inField
+	s.shownInvalid = s.invalidProp.Get() || inField
 	s.pad = t.FieldPad
 	if s.small {
 		s.pad.Top, s.pad.Bottom = max(s.pad.Top-t.Space/4, 0), max(s.pad.Bottom-t.Space/4, 0)

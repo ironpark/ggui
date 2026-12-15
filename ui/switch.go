@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -17,6 +18,7 @@ type SwitchWidget struct {
 
 // Switch binds a toggle to on; a click flips it and the knob slides over.
 func Switch(on ggui.Binding[bool], label string) *SwitchWidget {
+	property.Require(on, "Switch")
 	s := &SwitchWidget{on: on}
 	s.Role = ggui.RoleSwitch
 	s.SetName(label)

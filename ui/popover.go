@@ -39,12 +39,24 @@ func Popover(label string, content ggui.Widget) *PopoverWidget {
 	return p
 }
 
-// PopoverWith uses arbitrary content as the trigger's face. Name supplies its
-// accessible label. The face is rendered inside a button; it is not a second
-// interactive trigger.
-func PopoverWith(face, content ggui.Widget) *PopoverWidget {
+// PopoverWith uses arbitrary content as the trigger. When trigger is already a
+// *ButtonWidget, it is used directly as the trigger without nesting a second
+// button around it (preserving its variant and tap handler while toggling the
+// popover). For non-button faces, a button wrapper is created around face.
+func PopoverWith(trigger, content ggui.Widget) *PopoverWidget {
 	p := &PopoverWidget{width: popoverWidth}
-	p.button = ButtonWith(face, p.Toggle).Outline()
+	if b, ok := trigger.(*ButtonWidget); ok && b != nil {
+		prev := b.onTap
+		b.onTap = func() {
+			if prev != nil {
+				prev()
+			}
+			p.Toggle()
+		}
+		p.button = b
+	} else {
+		p.button = ButtonWith(trigger, p.Toggle).Outline()
+	}
 	p.init(content)
 	return p
 }

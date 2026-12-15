@@ -129,12 +129,12 @@ func newPartPreviews(toasts *ui.ToasterWidget) func() []ggui.Widget {
 			).Gap(8)),
 
 			preview("Input group", widget.Column(
-				ui.InputGroup(widget.TextInput(url).Placeholder("example.com").Name("Website")).
+				ui.InputGroup(ui.BareTextInput(url).Placeholder("example.com").Name("Website")).
 					Leading(ui.Icon(icons.Search)).
 					Trailing(ui.Badge("12 results").Secondary()),
-				ui.InputGroup(widget.TextInput(amount).Placeholder("0.00").Name("Amount")).
+				ui.InputGroup(ui.BareTextInput(amount).Placeholder("0.00").Name("Amount")).
 					Leading(widget.Text("$")).Trailing(widget.Text("USD")),
-				ui.InputGroup(widget.TextInput(prompt).Placeholder("Ask, search or make anything…").Name("Prompt")).Multiline().
+				ui.InputGroup(ui.BareTextInput(prompt).Placeholder("Ask, search or make anything…").Name("Prompt")).Multiline().
 					Top(ui.Caption("Composer")).
 					Bottom(widget.Row(
 						ui.ButtonWith(ui.Icon(icons.Plus), nil).Name("Attach").Size(ui.ButtonIconExtraSmall).Outline(),

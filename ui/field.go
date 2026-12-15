@@ -21,13 +21,12 @@ type FieldWidget struct {
 	label        string
 	input        ggui.Widget
 	help         string
-	err          property.Value[string]
 	errs         property.Value[[]string]
 	horizontal   bool
 	controlFirst bool
 	carded       bool
 
-	caption  *LabelWidget
+	caption  *FormLabelWidget
 	note     *widget.TextWidget // the description
 	alert    *widget.TextWidget // the error
 	alerts   fieldErrorList     // the errors, when there are several
@@ -64,7 +63,7 @@ func Field(label string, input ggui.Widget) *FieldWidget {
 			n.SetName(label)
 		}
 	}
-	f.caption = Label(label).For(input)
+	f.caption = FormLabel(label).For(input)
 	f.note, f.alert = widget.Text(""), widget.Text("")
 	return f
 }
@@ -76,36 +75,57 @@ func (f *FieldWidget) Help(s string) *FieldWidget {
 	return f
 }
 
-// Error sets the error: while it is not empty it is shown under the input
-// and its description in the theme's Destructive color, and the field is
-// invalid.
+// singleErrorReader adapts a Readable[string] to Readable[[]string] so Error,
+// BindError, Errors, and BindErrors all share one unified slot (last call wins).
+type singleErrorReader struct {
+	r ggui.Readable[string]
+}
+
+func (s singleErrorReader) Get() []string {
+	if msg := s.r.Get(); msg != "" {
+		return []string{msg}
+	}
+	return nil
+}
+
+// Error sets a single error message in the field's unified error slot,
+// replacing any previous Error, BindError, Errors, or BindErrors call.
+// While non-empty it is shown under the input and its description in the
+// theme's Destructive color, and the field is invalid.
 func (f *FieldWidget) Error(v string) *FieldWidget {
-	if f.err.Set(v) {
+	var list []string
+	if v != "" {
+		list = []string{v}
+	}
+	if f.errs.Set(list) {
 		f.props.Changed()
 	}
 	return f
 }
 
-// BindError follows an error message without owning its reader.
+// BindError follows a single error message in the field's unified error slot,
+// replacing any previous Error, BindError, Errors, or BindErrors call.
 func (f *FieldWidget) BindError(r ggui.Readable[string]) *FieldWidget {
-	if f.err.Bind(r, "BindError") {
+	property.Require(r, "BindError")
+	if f.errs.Bind(singleErrorReader{r: r}, "BindError") {
 		f.props.Changed()
 	}
 	return f
 }
 
-// Errors sets every error the field holds at once, as a form library
-// reports them: shadcn's FieldError with errors. Empty and repeated
-// messages are dropped; one that is left shows as Error's does, and
-// several as a bulleted list. The field is invalid while any is left.
+// Errors sets every error the field holds at once in the unified error slot,
+// replacing any previous Error, BindError, Errors, or BindErrors call. Empty
+// and repeated messages are dropped; one that is left shows as Error's does,
+// and several as a bulleted list. The field is invalid while any is left.
 func (f *FieldWidget) Errors(messages []string) *FieldWidget {
-	if f.errs.Set(messages) {
+	if f.errs.Set(slices.Clone(messages)) {
 		f.props.Changed()
 	}
 	return f
 }
 
-// BindErrors follows a list of error messages without owning its reader.
+// BindErrors follows a list of error messages in the unified error slot,
+// replacing any previous Error, BindError, Errors, or BindErrors call.
 func (f *FieldWidget) BindErrors(r ggui.Readable[[]string]) *FieldWidget {
 	if f.errs.Bind(r, "BindErrors") {
 		f.props.Changed()
@@ -113,15 +133,14 @@ func (f *FieldWidget) BindErrors(r ggui.Readable[[]string]) *FieldWidget {
 	return f
 }
 
-// messages are the errors to show: Error's, then those of Errors, each
-// once.
+// messages returns the deduplicated non-empty errors from the unified slot.
 func (f *FieldWidget) messages() []string {
-	single, list := f.err.Get(), f.errs.Get()
-	if single == "" && len(list) == 0 {
+	list := f.errs.Get()
+	if len(list) == 0 {
 		return nil
 	}
-	out := make([]string, 0, len(list)+1)
-	for _, m := range append([]string{single}, list...) {
+	out := make([]string, 0, len(list))
+	for _, m := range list {
 		if m != "" && !slices.Contains(out, m) {
 			out = append(out, m)
 		}

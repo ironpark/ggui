@@ -38,6 +38,7 @@ var dialogRevealSlot = ggui.NewSlot[*ggui.Motion]("dialog reveal")
 //		widget.Row(ui.Button("Delete", del), ui.Button("Cancel", func() { confirm.Set(false) }).Outline()),
 //	)).Title("Confirm")
 func Dialog(open ggui.Binding[bool], content ggui.Widget) *DialogWidget {
+	property.Require(open, "Dialog")
 	d := &DialogWidget{width: dialogWidth}
 	d.open, d.content, d.dismissible = open, content, true
 	d.autoID, d.kind = autoKey(), "dialog"

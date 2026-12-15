@@ -10,7 +10,7 @@ import (
 )
 
 // openSheet mounts s, open, on a 400x300 window and lets it slide in.
-func openSheet(t *testing.T, s *ui.SheetWidget) *ggui.Probe {
+func openSheet(t *testing.T, s ggui.Widget) *ggui.Probe {
 	t.Helper()
 	p := ggui.NewProbe(s, ggui.Sz(400, 300))
 	t.Cleanup(p.Close)

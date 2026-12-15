@@ -127,11 +127,15 @@ func TestTableScrollingRowsKeepOneHeight(t *testing.T) {
 	tbl := buttonTable(people()).MaxRows(10)
 	p := ggui.NewProbe(tbl, ggui.Sz(400, 500))
 	defer p.Close()
-	// Under a scrolling body rows keep the text row's height ...
-	if ada := semNode(t, p, ggui.RoleRow, "Ada"); ada.Rect.Size.H != 37 {
-		t.Fatalf("row is %v tall under MaxRows, want 37", ada.Rect.Size.H)
+	// Under a scrolling body without RowHeight, rows automatically measure
+	// natural row height so tall controls (like buttons) are not clipped.
+	natural := ggui.NewProbe(widget.Column(ui.Button("Edit Ada", func() {})), ggui.Sz(400, 500))
+	wantNatural := semNode(t, natural, ggui.RoleButton, "Edit Ada").Rect.Size.H + 16
+	natural.Close()
+	if ada := semNode(t, p, ggui.RoleRow, "Ada"); ada.Rect.Size.H != wantNatural {
+		t.Fatalf("row is %v tall under MaxRows auto height, want %v", ada.Rect.Size.H, wantNatural)
 	}
-	// ... unless RowHeight makes room for the button.
+	// Explicit RowHeight overrides the automatic measurement.
 	tbl.RowHeight(53)
 	p.Frame()
 	if ada := semNode(t, p, ggui.RoleRow, "Ada"); ada.Rect.Size.H != 53 {

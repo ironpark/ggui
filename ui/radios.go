@@ -38,7 +38,18 @@ type RadiosWidget[T comparable] struct {
 // The group is one stop in the Tab order, on its chosen option, and the
 // arrow keys move the choice to the option before or after it, around the
 // ends and past disabled options.
+// RadioGroupWidget is an alias for RadiosWidget. Build one with RadioGroup or Radios.
+type RadioGroupWidget[T comparable] = RadiosWidget[T]
+
+// RadioGroup creates a group of Radio options bound to selected. It is an
+// alias for Radios. Panics if selected is nil.
+func RadioGroup[T comparable](selected ggui.Binding[T]) *RadioGroupWidget[T] {
+	property.Require(selected, "RadioGroup")
+	return Radios(selected)
+}
+
 func Radios[T comparable](selected ggui.Binding[T]) *RadiosWidget[T] {
+	property.Require(selected, "Radios")
 	g := &RadiosWidget[T]{selected: selected, label: sprint[T]}
 	g.Role = ggui.RoleGroup
 	g.row, g.column = widget.Row(), widget.Column()

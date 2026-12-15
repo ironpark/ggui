@@ -85,8 +85,10 @@ const (
 	toastErrorRole   icons.Role = "error"
 )
 
-// ToastMessage describes one notification. Push copies it into a Toaster.
-type ToastMessage struct {
+// ToastEntry is an immutable value description of one notification. It does
+// not implement ggui.Widget. Build one with Toast and display it with Show(u)
+// or ToasterWidget.Push.
+type ToastEntry struct {
 	title, description string
 	duration           time.Duration
 	kind               ToastType
@@ -95,52 +97,55 @@ type ToastMessage struct {
 	action             func()
 }
 
-// Toast creates a notification lasting five seconds after Push.
-func Toast(title, description string) ToastMessage {
-	return ToastMessage{title: title, description: description, duration: 5 * time.Second}
+// ToastMessage is an alias for ToastEntry kept for compatibility.
+type ToastMessage = ToastEntry
+
+// Toast creates a notification lasting five seconds after Push or Show.
+func Toast(title, description string) ToastEntry {
+	return ToastEntry{title: title, description: description, duration: 5 * time.Second}
 }
 
 // Duration sets the lifetime. Zero or negative durations require manual dismissal.
-func (t ToastMessage) Duration(d time.Duration) ToastMessage { t.duration = d; return t }
+func (t ToastEntry) Duration(d time.Duration) ToastEntry { t.duration = d; return t }
 
 // Type sets what the notice reports, which picks its leading icon.
-func (t ToastMessage) Type(k ToastType) ToastMessage { t.kind = k; return t }
+func (t ToastEntry) Type(k ToastType) ToastEntry { t.kind = k; return t }
 
 // Success leads the notice with a check.
-func (t ToastMessage) Success() ToastMessage { return t.Type(ToastSuccess) }
+func (t ToastEntry) Success() ToastEntry { return t.Type(ToastSuccess) }
 
 // Info leads the notice with an information mark.
-func (t ToastMessage) Info() ToastMessage { return t.Type(ToastInfo) }
+func (t ToastEntry) Info() ToastEntry { return t.Type(ToastInfo) }
 
 // Warning leads the notice with a warning mark.
-func (t ToastMessage) Warning() ToastMessage { return t.Type(ToastWarning) }
+func (t ToastEntry) Warning() ToastEntry { return t.Type(ToastWarning) }
 
 // Error leads the notice with an error mark in the theme's Destructive color.
-func (t ToastMessage) Error() ToastMessage { return t.Type(ToastError) }
+func (t ToastEntry) Error() ToastEntry { return t.Type(ToastError) }
 
 // Loading leads the notice with a spinner and keeps it until it is
 // dismissed or replaced with Update; a later Duration gives it a lifetime.
-func (t ToastMessage) Loading() ToastMessage {
+func (t ToastEntry) Loading() ToastEntry {
 	t.duration = 0
 	return t.Type(ToastLoading)
 }
 
 // Destructive marks the notice as an error, as Error does.
-func (t ToastMessage) Destructive() ToastMessage { return t.Error() }
+func (t ToastEntry) Destructive() ToastEntry { return t.Error() }
 
 // Countdown draws a thin bar along the notice's bottom edge that empties
 // as its lifetime runs out. The bar is painted every frame while it runs.
-func (t ToastMessage) Countdown() ToastMessage { t.countdown = true; return t }
+func (t ToastEntry) Countdown() ToastEntry { t.countdown = true; return t }
 
 // Action adds a button that dismisses the toast before running fn.
-func (t ToastMessage) Action(label string, fn func()) ToastMessage {
+func (t ToastEntry) Action(label string, fn func()) ToastEntry {
 	t.actionLabel, t.action = label, fn
 	return t
 }
 
 // Overlay returns a non-Widget ggui.Overlay hosted on LayerNotice (40) with
 // FrameClock-driven auto-expiration when Duration > 0.
-func (t ToastMessage) Overlay() ggui.Overlay {
+func (t ToastEntry) Overlay() ggui.Overlay {
 	msg := t
 	return ggui.NewOverlay(ggui.OverlaySpec{
 		Layer:          ggui.LayerNotice,
@@ -159,7 +164,7 @@ func (t ToastMessage) Overlay() ggui.Overlay {
 // OverlayHost on LayerNotice (40) with FrameClock-driven expiration — no
 // NewToaster, OnCleanup, or tree mounting required. It returns an idempotent
 // Cleanup that dismisses the toast early.
-func (t ToastMessage) Show(u ggui.UI) ggui.Cleanup {
+func (t ToastEntry) Show(u ggui.UI) ggui.Cleanup {
 	return u.Present(t.Overlay())
 }
 

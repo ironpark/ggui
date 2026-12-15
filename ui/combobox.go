@@ -38,6 +38,9 @@ type ComboboxWidget[T comparable] struct {
 	chevron        *comboboxAddon
 	clear          *comboboxAddon
 	clearable      bool
+	clearTarget    T
+	hasClearTarget bool
+	invalidProp    property.Value[bool]
 	content        *widget.BoxWidget // the list, as wide as the field
 	popup          *widget.PopupWidget
 	search         *CommandWidget
@@ -55,6 +58,7 @@ type ComboboxWidget[T comparable] struct {
 // puts back the chosen option's label. The options slice is
 // shallow-copied.
 func Combobox[T comparable](value ggui.Binding[T]) *ComboboxWidget[T] {
+	property.Require(value, "Combobox")
 	c := &ComboboxWidget[T]{value: value, label: sprint[T], text: ggui.State(""), query: ggui.State("")}
 	c.input = widget.TextInput(c.text).MinWidth(0)
 	c.input.OnKey(c.key).OnChange(c.typing).OnBlur(func(string) { c.left() })
@@ -174,10 +178,33 @@ func (c *ComboboxWidget[T]) Empty(s string) *ComboboxWidget[T] { c.search.Empty(
 
 // ClearButton shows a button at the end of the field that clears the
 // value, as shadcn's showClear does, in place of the chevron while a value
-// is chosen. Clearing writes T's zero value and calls OnChange with it.
+// is chosen. Clearing writes T's zero value (or the value set by ClearTo)
+// and calls OnChange with it.
 func (c *ComboboxWidget[T]) ClearButton(v bool) *ComboboxWidget[T] {
 	defer property.Watch(&c.props, &c.clearable)()
 	c.clearable = v
+	return c
+}
+
+// ClearTo sets the sentinel value written when the clear button is pressed,
+// avoiding collisions when T's zero value is a valid option.
+func (c *ComboboxWidget[T]) ClearTo(v T) *ComboboxWidget[T] {
+	c.clearTarget = v
+	c.hasClearTarget = true
+	c.props.Changed()
+	return c
+}
+
+// Invalid marks the combobox as failing validation: a Destructive border and
+// ring. A Combobox inside a Field holding an error is invalid without it.
+func (c *ComboboxWidget[T]) Invalid(v bool) *ComboboxWidget[T] {
+	property.Set(&c.props, &c.invalidProp, v)
+	return c
+}
+
+// BindInvalid follows r for Invalid without a rebuild.
+func (c *ComboboxWidget[T]) BindInvalid(r ggui.Readable[bool]) *ComboboxWidget[T] {
+	property.Bind(&c.props, &c.invalidProp, r, "BindInvalid")
 	return c
 }
 
@@ -263,10 +290,9 @@ func (c *ComboboxWidget[T]) choose(v T) {
 	c.show()
 }
 
-// clearValue writes T's zero value and empties the input.
+// clearValue writes ClearTo's target (or T's zero value) and updates the input.
 func (c *ComboboxWidget[T]) clearValue() {
-	var zero T
-	setChanged(c.value, zero, c.onChange)
+	setChanged(c.value, c.clearTarget, c.onChange)
 	c.show()
 }
 
@@ -363,16 +389,18 @@ func (c *ComboboxWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	if c.field.IsInert() {
 		c.popup.Hide()
 	}
-	label, chosen := c.chosenValue(c.value.Get())
+	cur := c.value.Get()
+	label, chosen := c.chosenValue(cur)
 	if !c.typed && ggui.Untrack(c.text.Get) != label {
 		c.text.Set(label)
 	}
 	// The clear button stands in for the chevron while there is a value
 	// to clear.
 	c.field.addon = c.chevron
-	if c.clearable && chosen {
+	if c.clearable && chosen && (!c.hasClearTarget || cur != c.clearTarget) {
 		c.field.addon = c.clear
 	}
+	c.field.ownInvalid = c.invalidProp.Get()
 	t := theme.Of(env)
 	c.popup.Gap(t.Space * .75)
 	size := c.popup.Layout(cs, env)
@@ -426,6 +454,7 @@ type comboboxField struct {
 	theme            *theme.Theme
 	motion           time.Duration
 	sides            JoinedSides
+	ownInvalid       bool
 	invalid          bool
 }
 
@@ -435,7 +464,8 @@ func (f *comboboxField) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	f.theme = t
 	f.motion = env.Motion(t.MotionFast)
 	f.sides, env = takeJoinedSides(env)
-	f.invalid, _ = env.Get(fieldInvalid)
+	fieldInv, _ := env.Get(fieldInvalid)
+	f.invalid = f.ownInvalid || fieldInv
 	inherited := env.Inert()
 	env = env.With(ggui.InputDisabledKey, f.IsInert() || inherited)
 	// shadcn's input keeps its px-2.5 at the start and pr-1.5 before the

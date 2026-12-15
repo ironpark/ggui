@@ -7,9 +7,10 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-// LabelWidget provides a themed label and an optional association with a control.
-// Associated labels name unnamed controls and activate or focus them on click.
-type LabelWidget struct {
+// FormLabelWidget provides a themed form label and an optional association with
+// a control. Associated labels name unnamed controls and activate or focus them
+// on click. Build one with FormLabel.
+type FormLabelWidget struct {
 	ggui.Interactive
 	props   property.Owner
 	text    *widget.TextWidget
@@ -19,9 +20,9 @@ type LabelWidget struct {
 	theme   *theme.Theme
 }
 
-// Label creates a medium-weight form label. For associates it with a control.
-func Label(text string) *LabelWidget {
-	l := &LabelWidget{text: widget.Text(text), content: text}
+// FormLabel creates a medium-weight form label. For associates it with a control.
+func FormLabel(text string) *FormLabelWidget {
+	l := &FormLabelWidget{text: widget.Text(text), content: text}
 	l.Role = ggui.RoleText
 	l.SetName(text)
 	l.AutoKey()
@@ -59,7 +60,7 @@ func unwrapControl(w ggui.Widget) ggui.Widget {
 
 // For associates the label with a control without adding another Tab stop.
 // The target should be painted in the same frame as this label.
-func (l *LabelWidget) For(target ggui.Widget) *LabelWidget {
+func (l *FormLabelWidget) For(target ggui.Widget) *FormLabelWidget {
 	resolved := unwrapControl(target)
 	l.target = resolved
 	if n, ok := resolved.(Named); ok && !n.HasName() {
@@ -70,12 +71,15 @@ func (l *LabelWidget) For(target ggui.Widget) *LabelWidget {
 }
 
 // Disabled dims the label and prevents activation.
-func (l *LabelWidget) Disabled(v bool) *LabelWidget { l.SetInert(v); return l }
+func (l *FormLabelWidget) Disabled(v bool) *FormLabelWidget { l.SetInert(v); return l }
 
 // BindDisabled follows the disabled state of a form.
-func (l *LabelWidget) BindDisabled(r ggui.Readable[bool]) *LabelWidget { l.BindInert(r); return l }
+func (l *FormLabelWidget) BindDisabled(r ggui.Readable[bool]) *FormLabelWidget {
+	l.BindInert(r)
+	return l
+}
 
-func (l *LabelWidget) disabled() bool {
+func (l *FormLabelWidget) disabled() bool {
 	if l.IsInert() {
 		return true
 	}
@@ -86,7 +90,7 @@ func (l *LabelWidget) disabled() bool {
 }
 
 // Layout implements ggui.Widget.
-func (l *LabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+func (l *FormLabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
 	l.Sync()
 	l.theme = theme.Of(env)
@@ -104,9 +108,9 @@ func (l *LabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 // Baseline implements ggui.Baseliner.
-func (l *LabelWidget) Baseline() (float64, bool) { return l.text.Baseline() }
+func (l *FormLabelWidget) Baseline() (float64, bool) { return l.text.Baseline() }
 
-func (l *LabelWidget) focusTarget() ggui.KeyHandler { return labelFocusTarget(l.target) }
+func (l *FormLabelWidget) focusTarget() ggui.KeyHandler { return labelFocusTarget(l.target) }
 
 // labelFocusTarget is what a click on the label of w focuses: w, or the
 // editor inside a field.
@@ -117,6 +121,9 @@ func labelFocusTarget(w ggui.Widget) ggui.KeyHandler {
 	case *NumberInputWidget:
 		return target.input
 	case *InputGroupWidget:
+		if g, ok := target.input.(*GroupTextInputWidget); ok {
+			return g.input
+		}
 		if h, ok := target.input.(ggui.KeyHandler); ok {
 			return h
 		}
@@ -144,7 +151,7 @@ func pressLabelTarget(w ggui.Widget) {
 }
 
 // Paint implements ggui.Widget.
-func (l *LabelWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+func (l *FormLabelWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// Keep a single text node and no separate label Tab stop.
 	dst.Paint(l.text, r)
 	if l.target != nil && !l.disabled() {
@@ -161,7 +168,7 @@ func (l *LabelWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // HandlePointer activates a toggle control or focuses an editor.
-func (l *LabelWidget) HandlePointer(ev ggui.PointerEvent) bool {
+func (l *FormLabelWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	if l.disabled() || l.target == nil {
 		return false
 	}
@@ -172,4 +179,4 @@ func (l *LabelWidget) HandlePointer(ev ggui.PointerEvent) bool {
 }
 
 // Key assigns input identity to an associated label across rebuilds.
-func (l *LabelWidget) Key(key any) *LabelWidget { l.SetKey(key); return l }
+func (l *FormLabelWidget) Key(key any) *FormLabelWidget { l.SetKey(key); return l }

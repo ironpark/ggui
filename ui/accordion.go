@@ -62,6 +62,7 @@ type AccordionWidget struct {
 // Accordion binds open section keys. By default opening a section closes the
 // others; Multiple permits independent sections. Clicking an open section closes it.
 func Accordion(open ggui.Binding[[]string], items ...AccordionEntry) *AccordionWidget {
+	property.Require(open, "Accordion")
 	a := &AccordionWidget{open: open, items: append([]AccordionEntry(nil), items...), active: -1}
 	a.Role = ggui.RoleAccordion
 	a.AutoKey()

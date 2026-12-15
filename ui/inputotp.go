@@ -81,6 +81,7 @@ type InputOTPWidget struct {
 // one joined group. Values are limited to maxLength Unicode code points.
 // Filtering removes disallowed characters, including separators in pasted codes.
 func InputOTP(value ggui.Binding[string], maxLength int, parts ...InputOTPPart) *InputOTPWidget {
+	property.Require(value, "InputOTP")
 	o := &InputOTPWidget{maxLength: max(1, maxLength), parts: append([]InputOTPPart(nil), parts...), lastText: "\x00"}
 	o.Role = ggui.RoleTextField
 	o.AutoKey()

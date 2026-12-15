@@ -180,7 +180,7 @@ func TestCompositeNamesUseSameTargetsAndDetach(t *testing.T) {
 				literal = func(s string) { w.Name(s) }
 				name = w.input.SemanticName
 			case "group":
-				field := TextField(ggui.State(""))
+				field := BareTextInput(ggui.State(""))
 				w := InputGroup(field).BindName(source)
 				widget = w
 				literal = func(s string) { w.Name(s) }

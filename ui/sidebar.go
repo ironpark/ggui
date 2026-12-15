@@ -149,7 +149,10 @@ func (e SidebarEntry) ActionOnHover() SidebarEntry { e.actionOnHover = true; ret
 
 // Sub nests items under this one, indented beside a line. With Collapsible
 // they fold away under it. An icon rail hides them.
-func (e SidebarEntry) Sub(entries ...SidebarEntry) SidebarEntry { e.sub = entries; return e }
+func (e SidebarEntry) Sub(entries ...SidebarEntry) SidebarEntry {
+	e.sub = append([]SidebarEntry(nil), entries...)
+	return e
+}
 
 // Collapsible makes the row a disclosure: a chevron at its end turns as a
 // press, Space or Enter folds what is under it in and out, and Right and
@@ -278,6 +281,7 @@ type sidebarState struct {
 //		ui.SidebarItem("sent", "Sent"),
 //	).Header(Title("Acme")).BindCollapsed(narrow)
 func Sidebar(selected ggui.Binding[string], entries ...SidebarEntry) *SidebarWidget {
+	property.Require(selected, "Sidebar")
 	s := &SidebarWidget{selected: selected, width: 256, active: -1, hover: -1, cur: -1, laidCur: -1, token: new(byte)}
 	s.Role = ggui.RoleTabs
 	s.AutoKey()
