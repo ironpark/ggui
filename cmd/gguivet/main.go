@@ -1,12 +1,17 @@
 // Command gguivet runs lightweight static checks for common ggui mistakes.
 //
-// Phase 0 checks (stdlib-only AST analysis):
+// Checks (stdlib-only AST analysis):
 //   - paintdirect: direct child.Paint(dst, ...) calls inside a Widget.Paint method
 //     instead of dst.Paint(child, ...).
 //   - snapshotread: signal.Get() called directly inside untracked builder closures
 //     (Component, View, If, Keyed, Each, EachKeyed) instead of a reactive scope.
 //   - offthread: signal.Set()/Update() called directly inside a goroutine literal
 //     without marshaling back to the UI thread via Post(...).
+//   - ctxescape: turn-bound capability tokens (Build, Read, UI, Layout, Paint)
+//     escaping their synchronous turn via goroutines, fields, outer/package vars,
+//     maps/slices, append, channels, returns, or composite literals.
+//   - sourcefmt: Textf/Captionf/Sprintf format argument capability tokens,
+//     argument count mismatches, and verb vs unwrapped Source[T] type mismatches.
 package main
 
 import (
@@ -137,6 +142,8 @@ func analyzeSource(fset *token.FileSet, filename string, src []byte) ([]diagnost
 	checkPaintDirect(fset, file, &diags)
 	checkSnapshotRead(fset, file, &diags)
 	checkOffThread(fset, file, &diags)
+	checkCtxEscape(fset, file, &diags)
+	checkSourceFmt(fset, file, &diags)
 	return diags, nil
 }
 
