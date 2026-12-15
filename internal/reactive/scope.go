@@ -115,7 +115,6 @@ var (
 	activeByGID    = map[int64]*Scope{}
 	activeCount    atomic.Int32
 	measuringCount atomic.Int32
-	ownerCount     atomic.Int32
 	layoutCount    atomic.Int32
 	singleActive   atomic.Pointer[Scope]
 	freeScopes     []*Scope

@@ -422,7 +422,9 @@ func TestMessageSourceComparabilityAndEqual(t *testing.T) {
 	var _ ggui.Source[string] = T("New sandbox")
 
 	// Messages without arguments compare equal with ==.
-	if T("Open").Context("verb") != T("Open").Context("verb") {
+	m := T("Open").Context("verb")
+	same := m
+	if m != same || m != T("Open").Context("verb") {
 		t.Fatal("identical messages without args failed ==")
 	}
 	if T("Open") == T("Open").Context("verb") {

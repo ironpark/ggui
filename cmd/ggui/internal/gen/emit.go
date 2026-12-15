@@ -197,12 +197,8 @@ func emitType(buf *bytes.Buffer, ts typeSpec, neededPkgs map[string]bool, needsN
 	}
 	ifaceParamDecls := []string{selfParam + " any"}
 	ifaceTypeArgs := []string{recvType}
-	for _, decl := range ts.ParamDecls {
-		ifaceParamDecls = append(ifaceParamDecls, decl)
-	}
-	for _, name := range ts.ParamNames {
-		ifaceTypeArgs = append(ifaceTypeArgs, name)
-	}
+	ifaceParamDecls = append(ifaceParamDecls, ts.ParamDecls...)
+	ifaceTypeArgs = append(ifaceTypeArgs, ts.ParamNames...)
 
 	fmt.Fprintf(buf, "// %s enforces at compile time that every fluent setter on %s\n", ifaceName, ts.Name)
 	fmt.Fprintf(buf, "// returns its exact concrete receiver type (preventing U-4 return-type degradation).\n")

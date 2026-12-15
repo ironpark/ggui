@@ -15,13 +15,6 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-func toSource[T any](r ggui.Readable[T]) ggui.Source[T] {
-	if s, ok := r.(ggui.Source[T]); ok {
-		return s
-	}
-	return ggui.Derived(func(ggui.Read) T { return reactive.Get(r) })
-}
-
 var tableColSeq atomic.Uint64
 
 // ColumnEntry is an immutable value description of one column of a Table. It
@@ -237,7 +230,7 @@ func (t *TableWidget[T, K]) disposeColumns() {
 
 func (t *TableWidget[T, K]) rebuildBody() {
 	t.disposeColumns()
-	src := toSource(t.rows)
+	src := t.rows
 	makeBody := func() {
 		if t.scrolls() {
 			t.vbody = widget.VirtualList(src, t.key, func(_ ggui.Build, k K, item ggui.Source[T]) ggui.Widget {

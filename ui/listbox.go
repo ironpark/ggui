@@ -51,7 +51,7 @@ type ListBoxWidget[T any, K comparable] struct {
 func ListBox[T any, K comparable](items ggui.Readable[[]T], key func(T) K, row func(ggui.Readable[T]) ggui.Widget) *ListBoxWidget[T, K] {
 	l := &ListBoxWidget[T, K]{items: items, key: key}
 	l.label = func(item T) string { return sprint(key(item)) }
-	l.body = widget.EachKeyed(toSource(items), key, func(_ ggui.Build, k K, it ggui.Source[T]) ggui.Widget { return l.row(k, it, row) }).
+	l.body = widget.EachKeyed(items, key, func(_ ggui.Build, k K, it ggui.Source[T]) ggui.Widget { return l.row(k, it, row) }).
 		Gap(2).Align(widget.AlignStretch).Unlisted()
 	return l
 }

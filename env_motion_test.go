@@ -251,9 +251,9 @@ func TestReducedMotionAutoWiringProbeAndApp(t *testing.T) {
 		setRunning(&a.MainWindow().frameLoop)
 		defer restoreRunning(prev, &a.MainWindow().frameLoop)
 
-		env := a.MainWindow().frameLoop.layoutEnv()
+		a.MainWindow().frameLoop.layoutEnv()
 		a.runAppPosted()
-		env = a.MainWindow().frameLoop.layoutEnv()
+		env := a.MainWindow().frameLoop.layoutEnv()
 		if !env.ReducedMotion() {
 			t.Fatal("App layoutEnv() did not auto-wire SystemReducedMotion=true into ReducedMotionKey")
 		}

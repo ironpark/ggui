@@ -248,9 +248,7 @@ func (l *Localizer) langIn(r ggui.Read, hasRead bool) string {
 		return ""
 	}
 	if hasRead {
-		if s, ok := l.lang.(ggui.Source[string]); ok {
-			return r.Get(s)
-		}
+		return r.Get(l.lang)
 	}
 	return reactive.Get(l.lang)
 }

@@ -70,8 +70,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 
 	makeEnvMemo := func(env Env, tracked bool) *DerivedValue[T] {
 		rev := env.rev
-		var sub *DerivedValue[T]
-		sub = reactive.Derived(func() T {
+		sub := reactive.Derived(func() T {
 			return withRead(env, true, fn)
 		})
 		if savedEq != nil {
@@ -89,8 +88,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		return sub
 	}
 
-	var primary *DerivedValue[T]
-	primary = reactive.Derived(func() T {
+	primary := reactive.Derived(func() T {
 		mu.Lock()
 		pinned := primaryEnvSet
 		pEnv := primaryEnv

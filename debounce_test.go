@@ -16,7 +16,7 @@ func TestDebouncedWaitsForAPauseByTheProbeClock(t *testing.T) {
 		q = Debounced(query, 250*time.Millisecond)
 	})
 	defer p.Close()
-	p.Frame()
+	p.Advance(0) // Pin the clock before the first keystroke.
 	if got := reactive.Peek(q); got != "a" {
 		t.Fatalf("first value = %q, want it at once", got)
 	}

@@ -60,8 +60,7 @@ func TestEnvProvideAndAutomaticViewProvision(t *testing.T) {
 	// r.View() automatically provides r in Env for all layouts, pages, and descendants.
 	var layoutGot, pageGot, notFoundGot *router.Router
 	var layoutOk, pageOk, notFoundOk bool
-	var r *router.Router
-	r = router.New(
+	r := router.New(
 		router.Layout("", func(c *router.Context, outlet ggui.Widget) ggui.Widget {
 			return widget.Column(envProbeWidget(&layoutGot, &layoutOk), outlet)
 		},

@@ -145,8 +145,7 @@ func TestForIsolatesDuplicateKeysWithDiagnostic(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]todo{{1, "a"}, {1, "b"}, {2, "c"}})
 	var rendered []string
-	var list *EachWidget[todo, int]
-	list = EachKeyed(items, func(t todo) int { return t.ID }, func(_ ggui.Build, _ int, it ggui.Source[todo]) ggui.Widget {
+	list := EachKeyed(items, func(t todo) int { return t.ID }, func(_ ggui.Build, _ int, it ggui.Source[todo]) ggui.Widget {
 		return ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 10)) },
 			func(*ggui.Canvas, ggui.Rect) { rendered = append(rendered, reactive.Get(it).Name) },

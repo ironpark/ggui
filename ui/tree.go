@@ -317,7 +317,6 @@ type treeRow[T any, K comparable] struct {
 	ggui.Interactive
 	tree   *TreeWidget[T, K]
 	entry  ggui.Readable[treeEntry[T, K]]
-	index  ggui.Readable[int]
 	key    K
 	label  ggui.Widget
 	box    *widget.BoxWidget

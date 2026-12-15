@@ -401,12 +401,6 @@ func (g sliderGeometry) track(from, to float64) ggui.Rect {
 	return ggui.Rct(ggui.Pt(lo, g.rect.Origin.Y+(g.rect.Size.H-g.thick)/2), ggui.Sz(length, g.thick))
 }
 
-// paintThumb draws the knob at fraction f with its halo at strength halo,
-// from 0 for none to 1.
-func (g sliderGeometry) paintThumb(dst *ggui.Canvas, t *theme.Theme, f float64, inert bool, halo float64) {
-	g.paintThumbInvalid(dst, t, f, inert, halo, false)
-}
-
 func (g sliderGeometry) paintThumbInvalid(dst *ggui.Canvas, t *theme.Theme, f float64, inert bool, halo float64, invalid bool) {
 	center, radius := g.point(f), g.knob
 	ringCol := pick(invalid, invalidBorder(t), t.Ring)

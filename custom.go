@@ -1359,16 +1359,6 @@ func (w *world) popPaintSlot() {
 	}
 }
 
-func (w *world) enterStablePaintSlot(id *stableID, outerCache any) func() {
-	w.paintSlots = append(w.paintSlots, activeSlot{
-		parent:     id,
-		slot:       0,
-		isStable:   true,
-		outerCache: outerCache,
-	})
-	return popPaintSlot
-}
-
 func (w *world) beginLayoutPass() {
 	if w.custom != nil {
 		clear(w.custom.layoutOcc)

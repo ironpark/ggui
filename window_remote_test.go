@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/platform/a11ybridge"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // An app ggui dev shows in its viewer supports multiple windows, the native
@@ -86,11 +87,11 @@ func TestRemoteMenuAndWindowConfig(t *testing.T) {
 		MenuAction("Dark", "", func() { ran += 10 }).BindChecked(checked),
 	))
 	if runtime.GOOS == "darwin" {
-		if len(a.menuShortcuts) != 0 {
-			t.Fatalf("remote macOS app installed %d duplicate in-window shortcuts, want 0", len(a.menuShortcuts))
+		if len(a.MainWindow().menuShortcuts) != 0 {
+			t.Fatalf("remote macOS app installed %d duplicate in-window shortcuts, want 0", len(a.MainWindow().menuShortcuts))
 		}
-	} else if len(a.menuShortcuts) != 1 {
-		t.Fatalf("remote %s app installed %d in-window shortcuts, want 1", runtime.GOOS, len(a.menuShortcuts))
+	} else if len(a.MainWindow().menuShortcuts) != 1 {
+		t.Fatalf("remote %s app installed %d in-window shortcuts, want 1", runtime.GOOS, len(a.MainWindow().menuShortcuts))
 	}
 	if len(a.menu.ids) != 2 {
 		t.Fatalf("menu ids = %v, want 2", a.menu.ids)
@@ -100,7 +101,7 @@ func TestRemoteMenuAndWindowConfig(t *testing.T) {
 	if ran != 0 {
 		t.Fatalf("disabled remote menu item ran")
 	}
-	enabled.Set(true)
+	reactive.Set(enabled, true)
 	a.runAction(saveID)
 	a.runAction(darkID)
 	if ran != 11 {

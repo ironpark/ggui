@@ -599,10 +599,9 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 	if natural.W > room && other > room {
 		room, side = other, popupOppositeSide(side)
 	}
-	size, maxW := natural, max(screen.W-2*edge, 0)
+	size := natural
 	if size.W > room {
-		maxW = max(room, 0)
-		size = layoutContent(ggui.Loose(ggui.Sz(maxW, maxH)).Hugging(ggui.AxisBoth))
+		size = layoutContent(ggui.Loose(ggui.Sz(max(room, 0), maxH)).Hugging(ggui.AxisBoth))
 	}
 	x := anchor.Origin.X + anchor.Size.W + p.gap
 	if side == PopupLeft {

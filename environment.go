@@ -180,12 +180,6 @@ type envScope struct {
 	set bool
 }
 
-// currentScope is the running world's envScope now.
-func currentScope() envScope {
-	w := activeWorld()
-	return envScope{w, w.envAt, w.envSet}
-}
-
 // enter makes s its world's and returns the scope it replaced, whose leave
 // puts that back: defer s.enter().leave(), which allocates nothing.
 func (s envScope) enter() envScope {

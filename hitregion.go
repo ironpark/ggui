@@ -317,11 +317,6 @@ func handlerOf(r *hitRegion, key bool) any {
 	return r.pointer
 }
 
-// findKey returns the topmost region with a KeyHandler under p.
-func (in *inputState) findKey(p Point) *hitRegion {
-	return in.topmost(func(r *hitRegion) bool { return r.key != nil && r.contains(p) })
-}
-
 // isAncestorOf reports whether region index ancestor encloses descendant
 // through hitRegion.parent links.
 func (in *inputState) isAncestorOf(ancestor, descendant int32) bool {

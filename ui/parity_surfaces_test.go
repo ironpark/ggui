@@ -48,7 +48,7 @@ func TestBadgeLooksUnderThePointerLeaveItToWhatTheBadgeIsIn(t *testing.T) {
 	tabs := Tabs(sel, Tab("Build", widget.Text("b")), Tab("Test", widget.Text("t")).Header(widget.Row(widget.Text("Test"), spot).Gap(6)))
 	p := ggui.NewProbe(widget.Column(tabs), ggui.Sz(400, 200))
 	defer p.Close()
-	p.Frame()
+	p.Advance(0) // Pin the clock before hover starts.
 	if ghost.hover != 0 {
 		t.Fatalf("a badge away from the pointer is %v into its hover look", ghost.hover)
 	}
