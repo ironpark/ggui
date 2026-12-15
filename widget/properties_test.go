@@ -136,13 +136,14 @@ func TestPropertyParentConfigurationConverges(t *testing.T) {
 
 func TestTextPropertiesPullWithoutEffectsAndDetach(t *testing.T) {
 	t.Parallel()
-	start := reactive.Count()
+	rt := reactive.NewRuntime()
+	start := rt.Count()
 	source := ggui.State("a")
 	args := []any{source, ggui.Const(3)}
 	a := TextOf(source)
 	b := Textf("%s %d", args...)
 	args[0] = "caller mutation"
-	if reactive.Count() != start {
+	if rt.Count() != start {
 		t.Fatal("text construction registered an effect")
 	}
 	p := ggui.NewProbe(ggui.Cached(Column(a, b)), ggui.Sz(300, 100))
@@ -168,11 +169,11 @@ func TestTextPropertiesPullWithoutEffectsAndDetach(t *testing.T) {
 		t.Fatal("BindContent did not replace formatting")
 	}
 	p.Close()
-	if reactive.Count() != start {
+	if rt.Count() != start {
 		t.Fatal("text leaked computations")
 	}
 	// Disposing a widget does not dispose a borrowed memo used elsewhere.
-	memo := ggui.Derived(func() string { return source.Get() + "!" })
+	memo := ggui.Derived(func(ggui.Read) string { return source.Get() + "!" })
 	defer memo.Dispose()
 	q := ggui.NewProbe(TextOf(memo), ggui.Sz(100, 40))
 	q.Frame()

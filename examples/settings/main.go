@@ -96,7 +96,7 @@ func (m *model) build(post func(func())) ggui.Widget {
 	volume := m.Draft.Field(func(p *Profile) *float64 { return &p.Volume })
 	dirty := ggui.Combine(m.Draft, m.Saved, func(draft, saved Profile) bool { return draft != saved })
 	validation := m.Draft.Map(emailError)
-	cannotSave := ggui.Derived(func() bool {
+	cannotSave := ggui.Derived(func(ggui.Read) bool {
 		return !dirty.Get() || validation.Get() != "" || m.Saving.Get()
 	})
 	cannotReset := ggui.Not(dirty)

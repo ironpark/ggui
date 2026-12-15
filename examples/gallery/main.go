@@ -689,20 +689,18 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 }
 
 func run() error {
-	var app *ggui.App
-	dispose := ggui.Root(func() {
+	app := ggui.New(ggui.Config{
+		Title:     "ggui · gallery",
+		Width:     1180,
+		Height:    820,
+		Resizable: true,
+		Inspector: "f1",
+	}, ggui.WithHost(func(h ggui.Host) ggui.Widget {
 		build, setup, commands := newGallery()
-		app = ggui.New(ggui.Config{
-			Title:     "ggui · gallery",
-			Width:     1180,
-			Height:    820,
-			Resizable: true,
-			Inspector: "f1",
-		}, build)
-		app.Setup(setup)
-		app.Shortcut("cmd+k", commands)
-	})
-	defer dispose()
+		setup()
+		h.Shortcut("cmd+k", commands)
+		return build()
+	}))
 	defer app.Close()
 	return app.Run()
 }

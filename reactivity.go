@@ -20,6 +20,8 @@ import (
 // the geometry constructors.
 
 type (
+	// Source is a sealed read-only reactive source.
+	Source[T any] = reactive.Source[T]
 	// Readable is anything a computation can read and subscribe to.
 	Readable[T any] = reactive.Readable[T]
 	// Writable is anything a caller can write.
@@ -37,13 +39,22 @@ type (
 	Store[M any] = reactive.Store[M]
 	// Cleanup is what an Effect returns to undo itself.
 	Cleanup = reactive.Cleanup
+	// UIAction is an event handler that runs with UI capability.
+	UIAction = func(UI)
 )
 
 // State returns a new signal holding v.
 func State[T any](v T) *StateValue[T] { return reactive.State(v) }
 
 // Derived returns a memo of fn, recomputed when what it reads changes.
-func Derived[T any](fn func() T) *DerivedValue[T] { return reactive.Derived(fn) }
+func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
+	if fn == nil {
+		panic("ggui: Derived requires a non-nil callback")
+	}
+	return reactive.Derived(func() T {
+		return withRead(Env{}, false, fn)
+	})
+}
 
 // Sprintf formats like fmt.Sprintf, reading arguments that implement
 // GetAny() any on each computation. StateValue, DerivedValue, Lens, TweenValue
@@ -52,7 +63,7 @@ func Derived[T any](fn func() T) *DerivedValue[T] { return reactive.Derived(fn) 
 // Derived(reader.Get), or format its Get() inside a Derived callback.
 func Sprintf(format string, args ...any) *DerivedValue[string] {
 	args = append([]any(nil), args...)
-	return Derived(func() string { return reactive.Format(format, args) })
+	return Derived(func(Read) string { return reactive.Format(format, args) })
 }
 
 // Map returns a memo of fn applied to r.
@@ -66,13 +77,13 @@ func Combine[A, B, C any](a Readable[A], b Readable[B], fn func(A, B) C) *Derive
 // Combine3 derives a value from three reactive sources, as Combine does
 // from two.
 func Combine3[A, B, C, D any](a Readable[A], b Readable[B], c Readable[C], fn func(A, B, C) D) *DerivedValue[D] {
-	return Derived(func() D { return fn(a.Get(), b.Get(), c.Get()) })
+	return Derived(func(Read) D { return fn(a.Get(), b.Get(), c.Get()) })
 }
 
 // Combine4 derives a value from four reactive sources. More than four read
 // better in a Derived.
 func Combine4[A, B, C, D, E any](a Readable[A], b Readable[B], c Readable[C], d Readable[D], fn func(A, B, C, D) E) *DerivedValue[E] {
-	return Derived(func() E { return fn(a.Get(), b.Get(), c.Get(), d.Get()) })
+	return Derived(func(Read) E { return fn(a.Get(), b.Get(), c.Get(), d.Get()) })
 }
 
 // Distinct follows r and passes a change on only when the new value
@@ -91,7 +102,7 @@ func Distinct[T any](r Readable[T], equal func(a, b T) bool) *DerivedValue[T] {
 		panic("ggui: Distinct requires a non-nil equal")
 	}
 	held := false
-	return Derived(r.Get).WithEqual(func(a, b T) bool {
+	return Derived(func(Read) T { return r.Get() }).WithEqual(func(a, b T) bool {
 		if !held {
 			// The first value replaces the zero one a Derived starts from,
 			// which equal may take for it.
@@ -110,12 +121,6 @@ func Watch[T any](src Readable[T], fn func(T)) (dispose func()) { return reactiv
 // there is none; its returned cleanup runs untracked before each re-run and on
 // disposal.
 func Effect(fn func() Cleanup) Cleanup { return reactive.Effect(fn) }
-
-// Observe runs fn now and again as soon as what it read changes, before the
-// layout that follows rather than after it as Effect does: for a widget
-// keeping one piece of its state in step with another that layout reads. It
-// returns a function to stop.
-func Observe(fn func()) (dispose func()) { return reactive.Observe(fn) }
 
 // Root runs fn under a fresh owner and returns a function to dispose it.
 func Root(fn func()) (dispose func()) { return reactive.Root(fn) }
@@ -217,7 +222,7 @@ func SetKeys[M ~map[K]bool, K comparable](s Writable[M], on bool, keys ...K) {
 // only when that changes: a row that reads it is not told of the other
 // rows' keys.
 func HasKey[M ~map[K]bool, K comparable](s Readable[M], key K) *DerivedValue[bool] {
-	return Derived(func() bool { return s.Get()[key] })
+	return Derived(func(Read) bool { return s.Get()[key] })
 }
 
 // Const returns a Readable that never changes.
@@ -229,11 +234,11 @@ func NewStore[M any](model M) *Store[M] { return reactive.NewStore(model) }
 // Select is the part of the store's model fn picks, computed again when the
 // store publishes a change and passed on to its readers only when it
 // differs.
-func Select[M, T any](s *Store[M], fn func(M) T) *DerivedValue[T] { return reactive.Select(s, fn) }
+func Select[M, T any](s *Store[M], fn func(*M) T) *DerivedValue[T] { return reactive.Select(s, fn) }
 
 // SelectBind is a Binding over the part of the model get picks: a control
 // shows it and hands an edit to set, which runs as an Update.
-func SelectBind[M, T any](s *Store[M], get func(M) T, set func(M, T)) Binding[T] {
+func SelectBind[M, T any](s *Store[M], get func(*M) T, set func(*M, T)) Binding[T] {
 	return reactive.SelectBind(s, get, set)
 }
 
@@ -315,7 +320,7 @@ func Not(r Readable[bool]) *DerivedValue[bool] {
 // Or is true while any one of rs is, as a control disabled while busy or
 // while nothing is selected is.
 func Or(rs ...Readable[bool]) *DerivedValue[bool] {
-	return Derived(func() bool {
+	return Derived(func(Read) bool {
 		for _, r := range rs {
 			if r.Get() {
 				return true
@@ -384,6 +389,7 @@ type memory struct {
 	owner   *reactive.Computation
 	entries map[memoKey]*memoEntry
 	orphans []memoKey // asked for by Views since disposed; see boundary.build
+	pending int       // unmounted child boundaries that haven't built yet
 }
 
 type memoKey struct {
@@ -434,11 +440,12 @@ func (e *memoEntry) pruneDisposed() bool {
 // runs again, or the setup of a Component, branch, row or app, which runs
 // once and owns the memory.
 type boundary struct {
-	mem      *memory
-	own      memory    // the memory, when this builder owns it
-	gen      uint64    // its builds so far
-	asked    []memoKey // what its last build asked for
-	disposed bool
+	mem       *memory
+	own       memory    // the memory, when this builder owns it
+	gen       uint64    // its builds so far
+	asked     []memoKey // what its last build asked for
+	disposed  bool
+	unmounted bool
 }
 
 // remembering runs fn, a builder that runs once, with a memory of its own
@@ -459,9 +466,14 @@ func newBoundary() *boundary {
 	if parent == nil {
 		return nil
 	}
-	b := &boundary{mem: parent.mem}
+	b := &boundary{mem: parent.mem, unmounted: true}
+	parent.mem.pending++
 	if reactive.CurrentOwner() != nil {
 		OnCleanup(func() {
+			if b.unmounted {
+				b.unmounted = false
+				b.mem.pending--
+			}
 			b.disposed = true
 			b.mem.orphans = append(b.mem.orphans, b.asked...)
 			b.asked = nil
@@ -477,6 +489,10 @@ func (b *boundary) build(fn func() Widget) Widget {
 	if b == nil {
 		return fn()
 	}
+	if b.unmounted {
+		b.unmounted = false
+		b.mem.pending--
+	}
 	b.gen++
 	last := b.asked
 	b.asked = nil
@@ -484,9 +500,11 @@ func (b *boundary) build(fn func() Widget) Widget {
 	defer func() {
 		reactive.SwapMemory(prev)
 		b.mem.drop(last, func(e *memoEntry) bool { return e.release(b, b.gen) })
-		orphans := b.mem.orphans
-		b.mem.orphans = nil
-		b.mem.drop(orphans, func(e *memoEntry) bool { return e.pruneDisposed() })
+		if b.mem.pending == 0 && len(b.mem.orphans) > 0 {
+			orphans := b.mem.orphans
+			b.mem.orphans = nil
+			b.mem.drop(orphans, func(e *memoEntry) bool { return e.pruneDisposed() })
+		}
 	}()
 	return fn()
 }
@@ -504,6 +522,7 @@ func (m *memory) drop(keys []memoKey, gone func(*memoEntry) bool) {
 // DraftValue is an edit held back from the value it edits until it is
 // committed. Build one with Draft.
 type DraftValue[T any] struct {
+	reactive.SourceSeal
 	source Readable[T]
 	commit func(T) error
 	value  *StateValue[T]
@@ -638,6 +657,7 @@ func ResourceEqual[I any](equal func(I, I) bool) ResourceOption[I] {
 // ResourceValue owns a cancellable asynchronous task. Read it on the UI
 // goroutine; workers receive input snapshots and return results through Post.
 type ResourceValue[T any] struct {
+	reactive.SourceSeal
 	state    *StateValue[AsyncState[T]]
 	reload   *StateValue[uint64]
 	disposed bool
@@ -657,7 +677,7 @@ func Resource[I, T any](input func() I, load func(context.Context, I) (T, error)
 	for _, option := range options {
 		option(&opts)
 	}
-	source := Derived(input).WithEqual(opts.equal)
+	source := Derived(func(Read) I { return input() }).WithEqual(opts.equal)
 	r := &ResourceValue[T]{state: State(AsyncState[T]{Status: Pending}), reload: State(uint64(0))}
 	OnCleanup(func() { r.disposed = true })
 	var requestID uint64
@@ -699,6 +719,9 @@ func Resource[I, T any](input func() I, load func(context.Context, I) (T, error)
 
 func (r *ResourceValue[T]) Get() AsyncState[T] { return r.state.Get() }
 
+// GetAny returns the snapshot as any for generic formatting/unwrapping.
+func (r *ResourceValue[T]) GetAny() any { return r.Get() }
+
 // Reload starts a new request with the current input at the next update.
 func (r *ResourceValue[T]) Reload() {
 	reactive.CheckUIThread("Resource.Reload")
@@ -726,8 +749,8 @@ func Await[T any](source Readable[AsyncState[T]]) *AwaitWidget[T] {
 			request uint64
 			status  AsyncStatus
 		}
-		selected := Derived(func() branch { s := source.Get(); return branch{s.RequestID, s.Status} })
-		return Keyed(selected, func(b branch) Widget {
+		selected := Derived(func(Read) branch { s := source.Get(); return branch{s.RequestID, s.Status} })
+		return Remount(selected, func(b branch) Widget {
 			switch b.status {
 			case Pending:
 				if w.pending != nil {
@@ -735,11 +758,11 @@ func Await[T any](source Readable[AsyncState[T]]) *AwaitWidget[T] {
 				}
 			case Ready:
 				if w.then != nil {
-					return w.then(Derived(func() T { return source.Get().Value }))
+					return w.then(Derived(func(Read) T { return source.Get().Value }))
 				}
 			case Failed:
 				if w.caught != nil {
-					return w.caught(Derived(func() error { return source.Get().Err }))
+					return w.caught(Derived(func(Read) error { return source.Get().Err }))
 				}
 			default:
 				panic("ggui: invalid Await status")
@@ -876,7 +899,7 @@ func Debounced[T any](r Readable[T], d time.Duration) *DebouncedValue[T] {
 		})
 	}
 	first := true
-	Observe(func() {
+	reactive.Observe(func() {
 		v := r.Get()
 		if first {
 			first = false
@@ -908,6 +931,7 @@ func Debounced[T any](r Readable[T], d time.Duration) *DebouncedValue[T] {
 // DebouncedValue is a Readable that follows another late, as Debounced
 // makes it, and tells whether a value may still come.
 type DebouncedValue[T any] struct {
+	reactive.SourceSeal
 	value   *StateValue[T]
 	pending *StateValue[bool]
 }

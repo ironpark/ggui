@@ -113,7 +113,7 @@ func (a *App) newMenuSet(items []MenuItem) *menuSet {
 		rt = a.rt
 	}
 	if rt == nil {
-		rt = reactive.Base()
+		rt = reactive.NewRuntime()
 	}
 	reactive.WithOwner(nil, func() {
 		s.dispose = rt.Root(func() {

@@ -49,53 +49,38 @@ type runtimeThread struct{ ui atomic.Int64 }
 type valueThread struct{ rt *Runtime }
 
 // madeHere is the valueThread of a signal made now: in the current owner's
-// runtime, else the goroutine's Base.
+// runtime, or nil when ownerless.
 func madeHere() valueThread { return valueThread{current().runtime()} }
 
-// runtime is the runtime what the goroutine makes now belongs to.
+// runtime is the runtime what the goroutine makes now belongs to, or nil.
 func (s *scope) runtime() *Runtime {
 	if s.owner != nil && s.owner.rt != nil {
 		return s.owner.rt
 	}
-	return s.baseRuntime()
+	return nil
 }
 
 // checkThread panics when op is happening on a goroutine that is not the
 // one running the frames of the runtime the signal was made in.
 func (v *valueThread) checkThread(op string) { checkRuntime(op, v.rt) }
 
-// MarkUIThread records that the running goroutine runs rt's frames, and so
-// the frames of the Base rt was made beside. Called at the start of every
-// frame, so it follows a runtime that moves them.
+// MarkUIThread records that the running goroutine runs rt's frames.
 func MarkUIThread(rt *Runtime) {
-	id := goid.ID()
-	rt.ui.Store(id)
-	if rt.base != nil {
-		rt.base.ui.Store(id)
-	}
+	rt.ui.Store(goid.ID())
 }
 
-// UnmarkUIThread disarms rt's check when the loop running it closes, and
-// its Base's if the same goroutine marked it, so that a test may go on
-// using what it made with no frames left to race.
+// UnmarkUIThread disarms rt's check when the loop running it closes.
 func UnmarkUIThread(rt *Runtime) {
-	id := rt.ui.Swap(0)
-	if rt.base != nil && id != 0 {
-		rt.base.ui.CompareAndSwap(id, 0)
-	}
+	rt.ui.Swap(0)
 }
 
 // CheckUIThread panics when op is happening on a goroutine that is not the
-// one running the frames of the current owner's runtime, or of the
-// goroutine's Base when there is no owner. Before the first frame there is
-// nothing to compare with.
+// one running the frames of the current owner's runtime.
 func CheckUIThread(op string) {
 	sc := current()
-	rt := sc.base
 	if sc.owner != nil && sc.owner.rt != nil {
-		rt = sc.owner.rt
+		checkRuntime(op, sc.owner.rt)
 	}
-	checkRuntime(op, rt)
 }
 
 func checkRuntime(op string, rt *Runtime) {

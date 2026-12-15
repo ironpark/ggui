@@ -134,15 +134,18 @@ func Set(l *Localizer) {
 	if l == nil {
 		panic("i18n: Set requires a non-nil Localizer")
 	}
-	ggui.Observe(func() {
-		lang := l.Lang()
+	apply := func(lang string) {
 		ggui.UntrackDo(func() {
 			env := ggui.UseEnv()
 			if Of(env) != l || env.Language() != lang || env.Direction() != Direction(lang) {
 				ggui.SetEnv(with(env, l, lang))
 			}
 		})
-	})
+	}
+	apply(ggui.Untrack(l.Lang))
+	if l.lang != nil && ggui.CurrentScope() != (ggui.Scope{}) {
+		ggui.Watch(l.lang, apply)
+	}
 }
 
 // Watch runs fn with l now and again each time l's language changes, and
@@ -154,10 +157,11 @@ func Set(l *Localizer) {
 //		app.SetMenu(menu(loc)) // built with loc.S("Quit"), …
 //	})
 func Watch(l *Localizer, fn func(*Localizer)) (dispose func()) {
-	return ggui.Observe(func() {
-		l.Lang()
-		ggui.UntrackDo(func() { fn(l) })
-	})
+	if l == nil || l.lang == nil {
+		fn(l)
+		return func() {}
+	}
+	return ggui.Watch(l.lang, func(string) { fn(l) })
 }
 
 // lookup returns the translation of key with context ctx in the language

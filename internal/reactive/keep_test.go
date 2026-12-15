@@ -78,7 +78,7 @@ func TestKeepRestoresAndSaves(t *testing.T) {
 // component mounted again starts fresh, as it would without ggui dev.
 func TestKeepClaimsOnce(t *testing.T) {
 	handOver(t, map[string]string{"tab": `"advanced"`})
-	dispose := Root(func() {
+	dispose := NewRuntime().Root(func() {
 		if v := Untrack(State("general").Keep("tab").Get); v != "advanced" {
 			t.Errorf("tab restored as %q", v)
 		}
@@ -141,7 +141,7 @@ func TestKeepEncodeFailure(t *testing.T) {
 func TestKeepDuplicateKeyLastWins(t *testing.T) {
 	handOver(t, map[string]string{"dup": "1"})
 	var first *StateValue[int]
-	disposeFirst := Root(func() { first = State(0).Keep("dup") })
+	disposeFirst := NewRuntime().Root(func() { first = State(0).Keep("dup") })
 	second := State(0).Keep("dup")
 	if Untrack(first.Get) != 1 || Untrack(second.Get) != 0 {
 		t.Errorf("restored %d and %d, want the value to the first Keep alone", Untrack(first.Get), Untrack(second.Get))

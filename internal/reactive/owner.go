@@ -33,7 +33,9 @@ type Computation struct {
 
 	// cell is the memo's value this Computation computes, if it is a memo's:
 	// what carries staleness on to the memo's own readers.
-	cell downstream
+	cell        downstream
+	onVersion   func()
+	onLastUnsub func()
 
 	// region, when not nil, is the flag of the region the computation was
 	// made in or its owner was; see InRegion.
@@ -192,13 +194,25 @@ func (e *Computation) reset() {
 	}
 }
 
+// clearSources unsubscribes e from all upstream sources without disposing e
+// or running cleanups; used when an ownerless DerivedValue detaches on 0 subs.
+func (e *Computation) clearSources() {
+	for _, s := range e.sources {
+		s.unsubscribe(e)
+	}
+	clear(e.sources)
+	e.sources = e.sources[:0]
+}
+
 func (e *Computation) dispose() {
 	if e.disposed {
 		return
 	}
 	e.disposed = true
 	e.detach()
-	defer e.rt.effects.remove(e)
+	if e.rt != nil {
+		defer e.rt.effects.remove(e)
+	}
 	e.reset()
 }
 
@@ -244,28 +258,30 @@ func Effect(fn func() Cleanup) Cleanup {
 	return e.dispose
 }
 
-// newComputation makes a computation under the current owner, or with none
-// in the goroutine's Base. A user effect requires an owner.
+// newComputation makes a computation under the current owner.
 func newComputation(fn func(), user bool) *Computation {
 	sc := current()
-	if user && sc.owner == nil {
-		panic("ggui: Effect requires an owner; use Component or Root")
+	owner := sc.owner
+	if owner == nil {
+		if user {
+			panic("ggui: Effect requires an owner; use Component or Root")
+		}
+		panic("ggui: Observe requires an owner; use Component or Root")
 	}
 	e := &Computation{fn: fn, user: user, origin: effectOrigin(), region: sc.region}
-	if owner := sc.owner; owner != nil {
-		e.loop, e.rt = owner.loop, owner.rt
-		if e.region == nil {
-			e.region = owner.region
-		}
-		if owner.disposed {
-			e.disposed = true
-			return e
-		}
-		e.attach(owner)
-		e.place(owner, "")
-	} else {
-		e.rt = sc.baseRuntime()
+	e.loop, e.rt = owner.loop, owner.rt
+	if e.region == nil {
+		e.region = owner.region
 	}
+	if owner.disposed {
+		e.disposed = true
+		return e
+	}
+	if e.rt == nil {
+		panic("ggui: owner has no reactive Runtime")
+	}
+	e.attach(owner)
+	e.place(owner, "")
 	e.rt.effects.add(e)
 	return e
 }
@@ -358,7 +374,7 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 	case rt != nil:
 		r.rt = rt
 	case r.rt == nil:
-		r.rt = sc.baseRuntime()
+		panic("ggui: Root requires an owner or Runtime")
 	}
 	ok := false
 	defer func() {

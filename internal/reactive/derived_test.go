@@ -42,26 +42,27 @@ func TestDerivedIsLazyAndMemoized(t *testing.T) {
 // are checked, found current, and left alone.
 func TestDerivedCutsOffUnchangedResults(t *testing.T) {
 	t.Parallel()
+	rt := NewRuntime()
 	n := State(1)
 	parity := Map(n, func(v int) bool { return v%2 == 0 })
 	defer parity.Dispose()
-	runs := counter(t, parity)
+	runs := counter(t, rt, parity)
 	n.Set(3)
-	Flush()
+	rt.Flush()
 	if *runs != 0 {
 		t.Fatalf("an unchanged parity ran its reader %d times", *runs)
 	}
 	n.Set(4)
-	Flush()
+	rt.Flush()
 	if *runs != 1 {
 		t.Fatalf("a changed parity ran its reader %d times, want 1", *runs)
 	}
 
 	always := Map(n, func(v int) bool { return true }).WithEqual(nil)
 	defer always.Dispose()
-	alwaysRuns := counter(t, always)
+	alwaysRuns := counter(t, rt, always)
 	n.Set(5)
-	Flush()
+	rt.Flush()
 	if *alwaysRuns != 1 {
 		t.Fatalf("a memo with no equality ran its reader %d times on an equal result, want 1", *alwaysRuns)
 	}
@@ -71,19 +72,22 @@ func TestDerivedCutsOffUnchangedResults(t *testing.T) {
 // per write and never sees one side updated and the other not.
 func TestDiamondRunsTheReaderOnceWithConsistentInputs(t *testing.T) {
 	t.Parallel()
+	rt := NewRuntime()
 	a := State(1)
 	double := a.Map(func(v int) int { return v * 2 })
 	next := a.Map(func(v int) int { return v + 1 })
 	sum := Combine(double, next, func(x, y int) string { return fmt.Sprint(x, "+", y) })
 	chain := sum.Map(strings.ToUpper)
 	var seen []string
-	dispose := Observe(func() { seen = append(seen, chain.Get()+"|"+fmt.Sprint(double.Get(), next.Get())) })
+	dispose := rt.Root(func() {
+		Observe(func() { seen = append(seen, chain.Get()+"|"+fmt.Sprint(double.Get(), next.Get())) })
+	})
 	t.Cleanup(dispose)
 	for _, d := range []interface{ Dispose() }{double, next, sum, chain} {
 		t.Cleanup(d.Dispose)
 	}
 	a.Set(5)
-	Flush()
+	rt.Flush()
 	if want := []string{"2+2|2 2", "10+6|10 6"}; !slices.Equal(seen, want) {
 		t.Fatalf("the reader saw %q, want %q", seen, want)
 	}

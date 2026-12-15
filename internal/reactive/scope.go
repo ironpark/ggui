@@ -34,13 +34,17 @@ type scope struct {
 	region          *bool     // see InRegion
 	writes          *[]string // where each write was made, while traced; see TraceWrites
 
-	// base is the runtime what this goroutine creates with no owner
-	// belongs to; see Base.
-	base *Runtime
-
 	// subsScratch is where a write copies its readers before marking
 	// them, kept from write to write; see StateValue.store.
 	subsScratch []*Computation
+
+	// pendingDisconnect holds memos whose last subscriber was removed during
+	// a computation re-run, checked after the re-run finishes.
+	pendingDisconnect []*Computation
+
+	// world holds the goroutine's unattached host world (e.g. for SetIME/SetClock
+	// in parallel tests before a Probe/App starts), opaque to internal/reactive.
+	world any
 }
 
 // scopes holds a scope for every goroutine that has entered one. They are
@@ -69,19 +73,6 @@ func current() *scope {
 	scopes.Store(id, s)
 	lastScope.Store(s)
 	return s
-}
-
-// Base returns the running goroutine's base runtime: the one a computation
-// created on it with no owner belongs to, such as the bindings of a widget a
-// test builds before its probe. A runtime made on the goroutine flushes it
-// along with its own; see Runtime.Related.
-func Base() *Runtime { return current().baseRuntime() }
-
-func (s *scope) baseRuntime() *Runtime {
-	if s.base == nil {
-		s.base = &Runtime{}
-	}
-	return s.base
 }
 
 // enter makes listener and owner the running goroutine's and returns what
@@ -178,6 +169,18 @@ func SwapMemory(m any) (prev any) {
 	prev, s.memory = s.memory, m
 	return prev
 }
+
+// DefaultWorld returns this goroutine's unattached world, calling init on first use.
+func DefaultWorld(init func() any) any {
+	s := current()
+	if s.world == nil && init != nil {
+		s.world = init()
+	}
+	return s.world
+}
+
+// PeekDefaultWorld returns this goroutine's unattached world if initialized, or nil.
+func PeekDefaultWorld() any { return current().world }
 
 // Memory returns what SwapMemory installed last.
 func Memory() any { return current().memory }

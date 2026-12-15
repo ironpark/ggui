@@ -340,6 +340,22 @@ func loopPost(owner *reactive.Computation) func(func()) {
 	return nil
 }
 
+func loopTryPost(owner *reactive.Computation) func(func()) bool {
+	if l := loopOf(owner); l != nil {
+		return l.tryPost
+	}
+	if owner != nil && owner.Runtime() != nil {
+		if w := worldOf(owner.Runtime()); w.appPost != nil {
+			post := w.appPost
+			return func(fn func()) bool {
+				post(fn)
+				return true
+			}
+		}
+	}
+	return nil
+}
+
 // loopOf is the frame loop owner belongs to, or nil when it has none.
 func loopOf(owner *reactive.Computation) *frameLoop {
 	if owner == nil {
@@ -349,17 +365,24 @@ func loopOf(owner *reactive.Computation) *frameLoop {
 	return l
 }
 
-// runtime is the reactive runtime this loop flushes: the goroutine's Base
-// for a loop made with none, or no loop at all.
+// runtime is the reactive runtime this loop flushes.
 func (l *frameLoop) runtime() *reactive.Runtime {
-	if l == nil || l.rt == nil {
-		return reactive.Base()
+	if l == nil {
+		return nil
+	}
+	if l.rt == nil {
+		l.rt = reactive.NewRuntime()
 	}
 	return l.rt
 }
 
-// world is the world of the loop's runtime.
-func (l *frameLoop) world() *world { return worldOf(l.runtime()) }
+// world is the world of the loop's runtime, or this goroutine's unattached world when l is nil.
+func (l *frameLoop) world() *world {
+	if l == nil {
+		return unattachedWorld()
+	}
+	return worldOf(l.runtime())
+}
 
 // init makes l the loop of host, which builds its tree with build in rt.
 func (l *frameLoop) init(host Host, rt *reactive.Runtime, build Builder) {
@@ -518,13 +541,10 @@ func (l *frameLoop) tick(exact bool) error {
 	setRunning(l)
 	reactive.CheckStores()
 	l.world().fireTimers(clk.raw())
-	// Animations made outside every tree, such as one a test built before
-	// its probe, belong to a Base runtime's world, which this loop's flushes
-	// cover too.
-	for _, rt := range l.runtime().Related() {
-		if rt != nil {
-			worldOf(rt).anims.step(now)
-		}
+	w := l.world()
+	w.anims.step(now)
+	if w.parent != nil && w.parent != defaultWorld {
+		w.parent.anims.step(now)
 	}
 	if rt := l.runtime(); !rt.Flush() {
 		return cycle(rt)
@@ -575,7 +595,13 @@ func (l *frameLoop) needsLayout(logical Size) bool {
 func (l *frameLoop) paintTree(c *Canvas) {
 	defer reactive.EnterLayout()()
 	c.Paint(l.root, Rect{Size: l.rootSize})
-	c.paintOverlays()
+	if l.owner != nil {
+		reactive.WithOwner(l.owner, func() {
+			c.paintOverlays()
+		})
+	} else {
+		c.paintOverlays()
+	}
 }
 
 // paintPass is what one paint of a frame takes from the host running it,
@@ -772,17 +798,26 @@ type world struct {
 	ime         func(IMEHandler) IME // see SetIME; nil inherits
 }
 
+var defaultWorld = &world{busy: map[any]bool{}}
+
+func unattachedWorld() *world {
+	return reactive.DefaultWorld(func() any {
+		return &world{busy: map[any]bool{}, parent: defaultWorld}
+	}).(*world)
+}
+
 // worldOf returns rt's world, making it on first use. A runtime is used by
 // one goroutine at a time, so making it needs no lock.
 func worldOf(rt *reactive.Runtime) *world {
+	if rt == nil {
+		return unattachedWorld()
+	}
 	if w, ok := rt.Host.(*world); ok {
 		return w
 	}
-	w := &world{busy: map[any]bool{}}
-	if p := rt.Parent(); p != nil {
-		w.parent = worldOf(p)
-		w.frame.parent = &w.parent.frame
-	}
+	parent := unattachedWorld()
+	w := &world{busy: map[any]bool{}, parent: parent}
+	w.frame.parent = &parent.frame
 	rt.Host = w
 	return w
 }
@@ -801,12 +836,27 @@ func (w *world) chain() iter.Seq[*world] {
 // any frame on the goroutine, it is its Base runtime's.
 func activeWorld() *world { return runningLoop().world() }
 
+// boundWorld returns the world of the active owner's loop or currently running
+// loop, or nil when called outside any owner or frame loop.
+func boundWorld() *world {
+	if l := loopOf(reactive.CurrentOwner()); l != nil {
+		return l.world()
+	}
+	if o := reactive.CurrentOwner(); o != nil {
+		return worldOf(o.Runtime())
+	}
+	if l := runningLoop(); l != nil {
+		return l.world()
+	}
+	return nil
+}
+
 // ownerWorld is the world of the tree being built now, for something that
 // keeps its world from creation on, as an animation does: the current
 // owner's loop's, else the active one.
 func ownerWorld() *world {
-	if l := loopOf(reactive.CurrentOwner()); l != nil {
-		return l.world()
+	if w := boundWorld(); w != nil {
+		return w
 	}
 	return activeWorld()
 }

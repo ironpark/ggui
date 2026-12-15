@@ -19,12 +19,15 @@ func BenchmarkStateGet(b *testing.B) {
 // A read inside a computation subscribes it, once: the reads after are the
 // ones a component's render makes of a value it already watches.
 func BenchmarkStateGetTracked(b *testing.B) {
+	rt := NewRuntime()
 	s := State(1)
 	b.ReportAllocs()
-	dispose := Observe(func() {
-		for b.Loop() {
-			_ = s.Get()
-		}
+	dispose := rt.Root(func() {
+		Observe(func() {
+			for b.Loop() {
+				_ = s.Get()
+			}
+		})
 	})
 	dispose()
 }
@@ -34,20 +37,21 @@ func BenchmarkStateGetTracked(b *testing.B) {
 func BenchmarkSetFlush(b *testing.B) {
 	for _, n := range []int{1, 100, 1000} {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			rt := NewRuntime()
 			s := State(0)
-			dispose := Root(func() {
+			dispose := rt.Root(func() {
 				for range n {
 					Observe(func() { s.Get() })
 				}
 			})
 			defer dispose()
-			Flush()
+			rt.Flush()
 			b.ReportAllocs()
 			i := 0
 			for b.Loop() {
 				i++
 				s.Set(i)
-				Flush()
+				rt.Flush()
 			}
 		})
 	}
@@ -55,18 +59,19 @@ func BenchmarkSetFlush(b *testing.B) {
 
 // A set equal to the value it replaces wakes no one.
 func BenchmarkSetUnchanged(b *testing.B) {
+	rt := NewRuntime()
 	s := State(0)
-	dispose := Root(func() {
+	dispose := rt.Root(func() {
 		for range 100 {
 			Observe(func() { s.Get() })
 		}
 	})
 	defer dispose()
-	Flush()
+	rt.Flush()
 	b.ReportAllocs()
 	for b.Loop() {
 		s.Set(0)
-		Flush()
+		rt.Flush()
 	}
 }
 
@@ -75,9 +80,10 @@ func BenchmarkSetUnchanged(b *testing.B) {
 func BenchmarkDerivedChain(b *testing.B) {
 	for _, depth := range []int{10, 100} {
 		b.Run(fmt.Sprint(depth), func(b *testing.B) {
+			rt := NewRuntime()
 			head := State(0)
 			var tail Readable[int]
-			dispose := Root(func() {
+			dispose := rt.Root(func() {
 				var r Readable[int] = head
 				for range depth {
 					prev := r
@@ -87,13 +93,13 @@ func BenchmarkDerivedChain(b *testing.B) {
 				Observe(func() { tail.Get() })
 			})
 			defer dispose()
-			Flush()
+			rt.Flush()
 			b.ReportAllocs()
 			i := 0
 			for b.Loop() {
 				i++
 				head.Set(i)
-				Flush()
+				rt.Flush()
 				if tail.Get() != i+depth {
 					b.Fatal("the chain's end is stale")
 				}
@@ -107,21 +113,22 @@ func BenchmarkDerivedChain(b *testing.B) {
 func BenchmarkDerivedFanOutCutoff(b *testing.B) {
 	for _, n := range []int{100, 1000} {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			rt := NewRuntime()
 			s := State(0)
-			dispose := Root(func() {
+			dispose := rt.Root(func() {
 				for range n {
 					d := Derived(func() bool { return s.Get() >= 0 })
 					Observe(func() { d.Get() })
 				}
 			})
 			defer dispose()
-			Flush()
+			rt.Flush()
 			b.ReportAllocs()
 			i := 0
 			for b.Loop() {
 				i++
 				s.Set(i)
-				Flush()
+				rt.Flush()
 			}
 		})
 	}
@@ -130,23 +137,24 @@ func BenchmarkDerivedFanOutCutoff(b *testing.B) {
 // A diamond: two deriveds of one value, and a third of both, which runs
 // once for each change of the value however many paths reach it.
 func BenchmarkDerivedDiamond(b *testing.B) {
+	rt := NewRuntime()
 	s := State(0)
 	runs := 0
-	dispose := Root(func() {
+	dispose := rt.Root(func() {
 		l := Derived(func() int { return s.Get() + 1 })
 		r := Derived(func() int { return s.Get() * 2 })
 		j := Derived(func() int { runs++; return l.Get() + r.Get() })
 		Observe(func() { j.Get() })
 	})
 	defer dispose()
-	Flush()
+	rt.Flush()
 	runs = 0
 	b.ReportAllocs()
 	i := 0
 	for b.Loop() {
 		i++
 		s.Set(i)
-		Flush()
+		rt.Flush()
 	}
 	if runs != i {
 		b.Fatalf("the join ran %d times for %d changes", runs, i)
@@ -157,17 +165,18 @@ func BenchmarkDerivedDiamond(b *testing.B) {
 func BenchmarkIdleEffects(b *testing.B) {
 	for _, n := range []int{1000, 10000} {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			rt := NewRuntime()
 			value := State(0)
-			dispose := Root(func() {
+			dispose := rt.Root(func() {
 				for range n {
 					Observe(func() { value.Get() })
 				}
 			})
 			defer dispose()
-			Flush()
+			rt.Flush()
 			b.ReportAllocs()
 			for b.Loop() {
-				Flush()
+				rt.Flush()
 			}
 		})
 	}
@@ -177,17 +186,18 @@ func BenchmarkIdleEffects(b *testing.B) {
 func BenchmarkIdleUserEffects(b *testing.B) {
 	for _, n := range []int{1000, 10000} {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			rt := NewRuntime()
 			value := State(0)
-			dispose := Root(func() {
+			dispose := rt.Root(func() {
 				for range n {
 					Effect(func() Cleanup { value.Get(); return nil })
 				}
 			})
 			defer dispose()
-			FlushUsers(nil)
+			rt.FlushUsers(nil)
 			b.ReportAllocs()
 			for b.Loop() {
-				FlushUsers(nil)
+				rt.FlushUsers(nil)
 			}
 		})
 	}
@@ -196,22 +206,23 @@ func BenchmarkIdleUserEffects(b *testing.B) {
 // A user effect that reads the value runs again, with its cleanup, after
 // each change.
 func BenchmarkUserEffectRerun(b *testing.B) {
+	rt := NewRuntime()
 	s := State(0)
 	cleaned := 0
-	dispose := Root(func() {
+	dispose := rt.Root(func() {
 		for range 100 {
 			Effect(func() Cleanup { s.Get(); return func() { cleaned++ } })
 		}
 	})
 	defer dispose()
-	FlushUsers(nil)
+	rt.FlushUsers(nil)
 	b.ReportAllocs()
 	i := 0
 	for b.Loop() {
 		i++
 		s.Set(i)
-		Flush()
-		FlushUsers(nil)
+		rt.Flush()
+		rt.FlushUsers(nil)
 	}
 }
 
@@ -220,10 +231,11 @@ func BenchmarkUserEffectRerun(b *testing.B) {
 func BenchmarkRootBuildDispose(b *testing.B) {
 	for _, n := range []int{10, 1000} {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			rt := NewRuntime()
 			s := State(0)
 			b.ReportAllocs()
 			for b.Loop() {
-				dispose := Root(func() {
+				dispose := rt.Root(func() {
 					for range n {
 						Observe(func() { s.Get() })
 					}

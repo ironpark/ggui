@@ -49,6 +49,7 @@ type TextInputWidget struct {
 	style             ggui.TextStyle
 	password          bool
 	multiline         bool
+	obsStarted        bool
 	noWrap            bool
 	minLines          int
 	minWidth          float64
@@ -160,21 +161,22 @@ func TextInput(value ggui.Binding[string]) *TextInputWidget {
 	t.ed.Now = ggui.ClockTime // Probe.Advance reaches typing coalesced into one undo
 	t.ed.SetText(ggui.Untrack(value.Get))
 	t.ed.MoveTo(len(t.ed.Text), false)
-	// Follow the binding rather than polling it in Layout: a write from
-	// outside reaches the editor even when the layout above it is cached.
-	// The effect's first run is the value it was just built with, and the
-	// editor's own commit writes what ed already holds, so both are no-ops.
-	reactive.Observe(func() {
-		v := value.Get()
-		if v == t.ed.Text {
-			return
-		}
-		t.cancelForBinding(v)
-		t.applyBinding(v)
-		ggui.Invalidate(t.env)
-		t.rebaseIME()
-	})
+	if reactive.CurrentOwner() != nil {
+		t.obsStarted = true
+		reactive.Observe(t.syncFromBinding)
+	}
 	return t
+}
+
+func (t *TextInputWidget) syncFromBinding() {
+	v := t.value.Get()
+	if v == t.ed.Text {
+		return
+	}
+	t.cancelForBinding(v)
+	t.applyBinding(v)
+	ggui.Invalidate(t.env)
+	t.rebaseIME()
 }
 
 // BindDisabled follows r for Disabled without a rebuild. Like every other
@@ -623,6 +625,19 @@ func (t *TextInputWidget) linesHeight(n int) float64 {
 // Layout implements Widget.
 func (t *TextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
+	if !t.obsStarted {
+		if reactive.CurrentOwner() != nil {
+			t.obsStarted = true
+			reactive.Observe(t.syncFromBinding)
+		} else {
+			v := ggui.Untrack(t.value.Get)
+			if v != t.ed.Text {
+				t.cancelForBinding(v)
+				t.applyBinding(v)
+				t.rebaseIME()
+			}
+		}
+	}
 	t.Sync()
 	t.inheritedDisabled, _ = env.Get(ggui.InputDisabledKey)
 	t.resolved = env.ResolveText(t.style)

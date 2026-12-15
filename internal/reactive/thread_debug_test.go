@@ -23,25 +23,22 @@ func TestOffThreadWriteIsReported(t *testing.T) {
 	MarkUIThread(rt)
 	t.Cleanup(func() { UnmarkUIThread(rt) })
 
-	s := State(0) // made before the frame, in the goroutine's Base
 	var inTree *StateValue[int]
 	dispose := rt.Root(func() { inTree = State(0) })
 	defer dispose()
-	s.Set(1) // the UI goroutine: nothing to report
-	if Untrack(s.Get) != 1 {
+	inTree.Set(1) // the UI goroutine: nothing to report
+	if Untrack(inTree.Get) != 1 {
 		t.Fatalf("a write on the UI goroutine did not land")
 	}
 
-	for _, v := range []*StateValue[int]{s, inTree} {
-		got := offThread(func() { v.Set(2) })
-		if got == nil {
-			t.Fatal("a Set from another goroutine was not reported")
-		}
-		if msg, _ := got.(string); !strings.Contains(msg, "App.Post") {
-			t.Fatalf("the panic does not say what to do instead: %v", got)
-		}
+	got := offThread(func() { inTree.Set(2) })
+	if got == nil {
+		t.Fatal("a Set from another goroutine was not reported")
 	}
-	if offThread(func() { Untrack(s.Get) }) == nil {
+	if msg, _ := got.(string); !strings.Contains(msg, "App.Post") {
+		t.Fatalf("the panic does not say what to do instead: %v", got)
+	}
+	if offThread(func() { Untrack(inTree.Get) }) == nil {
 		t.Fatal("a Get from another goroutine was not reported")
 	}
 	// What the worker makes for itself is its own.

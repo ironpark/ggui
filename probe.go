@@ -353,14 +353,8 @@ func (p *Probe) moving() bool {
 	if (p.root != nil && layoutGen() != p.laidGen) || p.world().frame.timeRead() || p.hasPosted() {
 		return true
 	}
-	// A frame steps the animations of every runtime its flushes cover, one
-	// made before the probe among them; see tick.
-	for _, rt := range p.runtime().Related() {
-		if rt != nil && worldOf(rt).anims.active() {
-			return true
-		}
-	}
-	return false
+	w := p.world()
+	return w.anims.active() || (w.parent != nil && w.parent != defaultWorld && w.parent.anims.active())
 }
 
 // waitPoll is how long WaitFor sleeps between the frames it runs.

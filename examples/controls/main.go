@@ -41,7 +41,7 @@ func (m model) build() ggui.Widget {
 		ui.Select(m.Selected).Options(controlNames).Name("Component example"),
 		// Keyed recreates the demo when the selection changes; the Select and
 		// the switch above stay as they are.
-		ggui.Keyed(m.Selected, func(name string) ggui.Widget { return buildControl(name).Widget }),
+		ggui.Remount(m.Selected, func(name string) ggui.Widget { return buildControl(name).Widget }),
 		ui.Caption("Drag slides or use arrow keys · Paste a code or edit individual slots"),
 	).Gap(20).Stretch()).Pad(24)
 }

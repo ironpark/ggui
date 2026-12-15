@@ -188,8 +188,7 @@ func TestCurrentKeychainOwnerResolutionAcrossWindows(t *testing.T) {
 	var seenInW2 keychain.Store
 	w2, err := a.OpenWindow(Config{}, func() Widget {
 		trigger = State(0)
-		Observe(func() {
-			_ = trigger.Get()
+		Watch(trigger, func(int) {
 			seenInW2 = CurrentKeychain()
 		})
 		return sized(0, 0)
@@ -213,7 +212,7 @@ func TestCurrentKeychainOwnerResolutionAcrossWindows(t *testing.T) {
 	setRunning(&a.Window.frameLoop)
 	defer setRunning(nil)
 	trigger.Set(1)
-	if err := a.Window.settle(Sz(100, 100)); err != nil {
+	if err := w2.settle(Sz(100, 100)); err != nil {
 		t.Fatal(err)
 	}
 	if seenInW2 != k2 {

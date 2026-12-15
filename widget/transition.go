@@ -376,7 +376,13 @@ func Switcher[K comparable](key ggui.Readable[K], build func(K) ggui.Widget) *Sw
 			s.entries = nil
 		})
 		first := true
-		ggui.Follow(key, func(v K) {
+		var previous K
+		reactive.Observe(func() {
+			v := key.Get()
+			if !first && v == previous {
+				return
+			}
+			previous = v
 			s.change(v, scope, first)
 			first = false
 		})

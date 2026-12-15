@@ -41,13 +41,13 @@ func routes() *router.Router {
 func appLayout(r *router.Router, page ggui.Widget) ggui.Widget {
 	back := ui.Button("‹ Back", r.Back).Ghost().BindDisabled(ggui.Not(r.CanBack()))
 	forward := ui.Button("Forward ›", r.Forward).Ghost().BindDisabled(ggui.Not(r.CanForward()))
-	path := ggui.Derived(func() string { return r.Location().String() })
+	path := ggui.Derived(func(ggui.Read) string { return r.Location().String() })
 	toolbar := widget.Row(back, forward, widget.TextOf(path)).Space(1).Align(widget.AlignCenter)
 
 	sidebar := widget.Column(
 		ui.Title("Router"),
 		// Active("/") is true everywhere, so Home compares the path exactly.
-		navLink(r, "Home", "/", ggui.Derived(func() bool { return r.Location().Path == "/" })),
+		navLink(r, "Home", "/", ggui.Derived(func(ggui.Read) bool { return r.Location().Path == "/" })),
 		navLink(r, "Project 1", "/projects/1", r.Active("/projects/1")),
 		navLink(r, "Project 2", "/projects/2", r.Active("/projects/2")),
 		navLink(r, "Settings", "/settings", r.Active("/settings")),
@@ -105,7 +105,7 @@ func overviewPage(c *router.Context) ggui.Widget {
 }
 
 func tasksPage(c *router.Context) ggui.Widget {
-	filter := ggui.Derived(func() string {
+	filter := ggui.Derived(func(ggui.Read) string {
 		if f := c.Query("filter"); f != "" {
 			return "Tasks filtered by " + f + "."
 		}

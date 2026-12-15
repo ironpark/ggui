@@ -13,13 +13,14 @@ type storeModel struct {
 // A Select follows what Update and Changed publish, passes on a change
 // only when its part differs, and an Update inside another publishes once.
 func TestStoreSelectFollowsPublishedChanges(t *testing.T) {
-	store := NewStore(&storeModel{title: "a"})
+	rt := NewRuntime()
+	store := NewStore(storeModel{title: "a"})
 	title := Select(store, func(m *storeModel) string { return m.title })
 	tags := Select(store, func(m *storeModel) []string { return slices.Clone(m.tags) }).WithEqual(slices.Equal)
 	runs := 0
-	dispose := Root(func() { Watch(title, func(string) { runs++ }) })
+	dispose := rt.Root(func() { Watch(title, func(string) { runs++ }) })
 	defer dispose()
-	FlushUsers(nil)
+	rt.FlushUsers(nil)
 	if got := Untrack(title.Get); got != "a" {
 		t.Fatalf("title %q", got)
 	}
@@ -30,13 +31,13 @@ func TestStoreSelectFollowsPublishedChanges(t *testing.T) {
 	if v := Untrack(store.version.Get); v != 1 {
 		t.Errorf("nested Updates published %d times, want 1", v)
 	}
-	FlushUsers(nil)
+	rt.FlushUsers(nil)
 	if got := Untrack(title.Get); got != "b" || !slices.Equal(Untrack(tags.Get), []string{"x"}) {
 		t.Fatalf("after Update: %q %v", got, Untrack(tags.Get))
 	}
 	store.Model().tags = append(store.Model().tags, "y")
 	store.Changed()
-	FlushUsers(nil)
+	rt.FlushUsers(nil)
 	if got := Untrack(tags.Get); !slices.Equal(got, []string{"x", "y"}) {
 		t.Fatalf("after Changed: %v", got)
 	}

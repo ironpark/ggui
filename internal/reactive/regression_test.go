@@ -79,7 +79,7 @@ func TestStoreUnlockOnEqPanicAndReentrantOnFree(t *testing.T) {
 
 func TestDerivedEvalDuringMeasureDoesNotLeakUpstreamSources(t *testing.T) {
 	t.Parallel()
-	store := NewStore(&storeModel{title: "a"})
+	store := NewStore(storeModel{title: "a"})
 	sel := Select(store, func(m *storeModel) string { return m.title })
 	defer sel.Dispose()
 

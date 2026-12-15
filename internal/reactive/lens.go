@@ -3,6 +3,7 @@ package reactive
 // Lens is a two-way view of part of a StateValue's value. Build one with
 // StateValue.Lens.
 type Lens[U any] struct {
+	SourceSeal
 	get func() U
 	set func(U)
 }

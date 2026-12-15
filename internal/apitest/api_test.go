@@ -55,7 +55,7 @@ func TestTextfAdaptsCustomReadableAndTracksLens(t *testing.T) {
 	form := ggui.State(struct{ Name string }{"Ada"})
 	reader := formattedReader{state}
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.Textf("%d %s", ggui.Derived(reader.Get), form.Field(func(f *struct{ Name string }) *string { return &f.Name }))
+		return widget.Textf("%d %s", ggui.Derived(func(ggui.Read) int { return reader.Get() }), form.Field(func(f *struct{ Name string }) *string { return &f.Name }))
 	}, ggui.Sz(300, 50))
 	defer p.Close()
 	if _, ok := p.Semantics().Find(ggui.RoleText, "1 Ada"); !ok {
@@ -76,7 +76,7 @@ func TestKeyedIdentityAcrossParentsAndRemount(t *testing.T) {
 	var controls [2]*ui.CheckboxWidget
 	panel := func(index int, value *ggui.StateValue[bool], label string) ggui.Widget {
 		return ggui.Component(func() ggui.Widget {
-			visible := ggui.Derived(func() bool { parent.Get(); return index != 0 || show.Get() })
+			visible := ggui.Derived(func(ggui.Read) bool { parent.Get(); return index != 0 || show.Get() })
 			return ggui.If(visible, func() ggui.Widget {
 				return ggui.Reactive(func() ggui.Widget {
 					rebuild.Get()

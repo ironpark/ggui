@@ -66,7 +66,7 @@ func TestKeyDisposesAndRecreates(t *testing.T) {
 	key := State(1)
 	setups, cleanups := 0, 0
 	p := ProbeBuilder(func() Widget {
-		return Keyed(key, func(int) Widget {
+		return Remount(key, func(int) Widget {
 			setups++
 			OnCleanup(func() { cleanups++ })
 			return sized(0, 0)
@@ -204,11 +204,14 @@ func (c *counting) Paint(*Canvas, Rect)          {}
 
 func TestCachedSkipsLayoutUntilSomethingInsideChanges(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	leaf := &counting{}
 	dep := State(0)
 	var inner Widget
-	dispose := reactive.Observe(func() {
-		inner = Reactive(func() Widget { dep.Get(); return column(leaf) })
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			inner = Reactive(func() Widget { dep.Get(); return column(leaf) })
+		})
 	})
 	defer dispose()
 	c := Cached(inner)
@@ -224,7 +227,7 @@ func TestCachedSkipsLayoutUntilSomethingInsideChanges(t *testing.T) {
 		t.Fatalf("leaf laid out %d times after a resize, want 2", leaf.layouts)
 	}
 	dep.Set(1)
-	reactive.Flush()
+	rt.Flush()
 	tree.Layout(Tight(Sz(200, 100)), env)
 	if leaf.layouts != 3 {
 		t.Fatalf("leaf laid out %d times after a rebuild inside, want 3", leaf.layouts)
@@ -546,8 +549,9 @@ func TestInsetsShorthand(t *testing.T) {
 // in its own scope, holds only the rows it keeps.
 func TestScopeLetsGoOfWhatItsCleanupDisposed(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	var s Scope
-	dispose := Root(func() { s = CurrentScope() })
+	dispose := rt.Root(func() { s = CurrentScope() })
 	defer dispose()
 	var kept []Cleanup
 	mounted, cleaned := 0, 0
@@ -582,7 +586,8 @@ func TestScopeRunAttachesAndDisposesDerived(t *testing.T) {
 	}
 
 	var s Scope
-	dispose := Root(func() { s = CurrentScope() })
+	rt := reactive.NewRuntime()
+	dispose := rt.Root(func() { s = CurrentScope() })
 	if s.IsZero() {
 		t.Fatal("CurrentScope inside Root reported IsZero")
 	}
@@ -596,23 +601,25 @@ func TestScopeRunAttachesAndDisposesDerived(t *testing.T) {
 	// Run lazily inside a nested Observe: Scope.Run must attach d and OnCleanup
 	// to s, and must not subscribe the outer Observe to signals read inside fn.
 	obsRuns := 0
-	stopObs := Observe(func() {
-		obsRuns++
-		s.Run(func() {
-			_ = untrackedSrc.Get()
-			if d == nil {
-				d = Derived(func() int {
-					computes++
-					return src.Get() * 2
-				})
-				OnCleanup(func() { cleaned++ })
-			}
+	stopObs := rt.Root(func() {
+		reactive.Observe(func() {
+			obsRuns++
+			s.Run(func() {
+				_ = untrackedSrc.Get()
+				if d == nil {
+					d = Derived(func(Read) int {
+						computes++
+						return src.Get() * 2
+					})
+					OnCleanup(func() { cleaned++ })
+				}
+			})
 		})
 	})
 	defer stopObs()
 
 	untrackedSrc.Set(20)
-	reactive.Flush()
+	rt.Flush()
 	if obsRuns != 1 {
 		t.Fatalf("Scope.Run subscribed outer Observe (%d runs, want 1)", obsRuns)
 	}
@@ -625,14 +632,16 @@ func TestScopeRunAttachesAndDisposesDerived(t *testing.T) {
 		t.Fatalf("updated Derived = %d (computes=%d), want 6 (2)", got, computes)
 	}
 
-	// Disposing the Scope must run OnCleanup and dispose the Derived created in s.Run.
+	// Disposing the Scope must run OnCleanup; Derived is ownerless and remains
+	// readable until explicitly disposed.
 	dispose()
 	if cleaned != 1 {
 		t.Fatalf("cleaned = %d after Scope disposal, want 1", cleaned)
 	}
+	d.Dispose()
 	src.Set(5)
 	if got := d.Get(); got != 6 || computes != 2 {
-		t.Fatalf("after Scope disposal Derived = %d (computes=%d), want frozen 6 (2)", got, computes)
+		t.Fatalf("after Derived disposal Derived = %d (computes=%d), want frozen 6 (2)", got, computes)
 	}
 
 	// On the zero Scope, Run executes with no owner: Derived is unowned and
@@ -641,7 +650,7 @@ func TestScopeRunAttachesAndDisposesDerived(t *testing.T) {
 	var unowned *DerivedValue[int]
 	(Scope{}).Run(func() {
 		zeroScopeInside = CurrentScope()
-		unowned = Derived(func() int { return src.Get() + 1 })
+		unowned = Derived(func(Read) int { return src.Get() + 1 })
 	})
 	defer unowned.Dispose()
 	if !zeroScopeInside.IsZero() {

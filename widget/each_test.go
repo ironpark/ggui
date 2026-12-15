@@ -17,6 +17,16 @@ import (
 // children are built.
 func layoutFor(w ggui.Widget) { w.Layout(ggui.Loose(ggui.Sz(500, ggui.Unbounded)), ggui.Env{}) }
 
+func mountEachTest(t *testing.T, fn func()) *reactive.Runtime {
+	t.Helper()
+	rt := reactive.NewRuntime()
+	dispose := rt.Root(func() {
+		reactive.Observe(fn)
+	})
+	t.Cleanup(dispose)
+	return rt
+}
+
 type todo struct {
 	ID   int
 	Name string
@@ -28,7 +38,7 @@ func TestForReusesChildrenByKey(t *testing.T) {
 	setups := 0
 	var f ggui.Widget
 	shown := map[ggui.Widget]*TextWidget{} // each row's text, by the row's widget
-	dispose := reactive.Observe(func() {
+	rt := mountEachTest(t, func() {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(rowItem EachItem[todo]) ggui.Widget {
 			it := rowItem.Value
 			var row ggui.Widget
@@ -39,10 +49,9 @@ func TestForReusesChildrenByKey(t *testing.T) {
 			return row
 		})
 	})
-	defer dispose()
 	layoutFor(f)
 	items.Set([]todo{{2, "b"}, {1, "a"}, {3, "c"}})
-	reactive.Flush()
+	rt.Flush()
 	layoutFor(f)
 	if setups != 3 {
 		t.Fatalf("setups = %d after reorder plus one new item, want 3", setups)
@@ -65,16 +74,15 @@ func TestForUpdatesItemSignalInPlace(t *testing.T) {
 	builds := 0
 	var f ggui.Widget
 	var shown *TextWidget // the text the row built last
-	dispose := reactive.Observe(func() {
+	rt := mountEachTest(t, func() {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(rowItem EachItem[todo]) ggui.Widget {
 			it := rowItem.Value
 			return ggui.Reactive(func() ggui.Widget { builds++; shown = Text(it.Get().Name); return shown })
 		})
 	})
-	defer dispose()
 	layoutFor(f)
 	items.Set([]todo{{1, "renamed"}})
-	reactive.Flush()
+	rt.Flush()
 	layoutFor(f)
 	if len(f.(*EachWidget[todo, int]).children) != 1 {
 		t.Fatalf("%d rows, want the one kept", len(f.(*EachWidget[todo, int]).children))
@@ -91,22 +99,21 @@ func TestForDisposesRemovedAndAllOnParentRebuild(t *testing.T) {
 	parentDep := ggui.State(0)
 	cleanups := 0
 	var f ggui.Widget
-	dispose := reactive.Observe(func() {
+	rt := mountEachTest(t, func() {
 		parentDep.Get()
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(rowItem EachItem[todo]) ggui.Widget {
 			ggui.OnCleanup(func() { cleanups++ })
 			return Box()
 		})
 	})
-	defer dispose()
 	layoutFor(f)
 	items.Set([]todo{{1, "a"}})
-	reactive.Flush()
+	rt.Flush()
 	if cleanups != 1 {
 		t.Fatalf("cleanups = %d after removing one item, want 1", cleanups)
 	}
 	parentDep.Set(1)
-	reactive.Flush()
+	rt.Flush()
 	if cleanups != 2 {
 		t.Fatalf("cleanups = %d after the parent rebuilt, want 2 (the survivor disposed)", cleanups)
 	}
@@ -117,16 +124,15 @@ func TestForDoesNotRebuildOnParentSignals(t *testing.T) {
 	items := ggui.State([]todo{{1, "a"}})
 	setups := 0
 	var f ggui.Widget
-	dispose := reactive.Observe(func() {
+	rt := mountEachTest(t, func() {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(rowItem EachItem[todo]) ggui.Widget {
 			setups++
 			return Box()
 		})
 	})
-	defer dispose()
 	layoutFor(f)
 	items.Set([]todo{{1, "a"}}) // equal slice contents, new slice: notifies
-	reactive.Flush()
+	rt.Flush()
 	layoutFor(f)
 	if setups != 1 {
 		t.Fatalf("setups = %d, want 1: same key must reuse the child", setups)
@@ -153,7 +159,7 @@ func TestRootOutlivesOwnerRerunsUntilDisposed(t *testing.T) {
 	dep, inner := ggui.State(0), ggui.State(0)
 	innerRuns := 0
 	var disposeRoot func()
-	dispose := reactive.Observe(func() {
+	rt := mountEachTest(t, func() {
 		dep.Get()
 		if disposeRoot == nil {
 			disposeRoot = ggui.Root(func() {
@@ -161,11 +167,10 @@ func TestRootOutlivesOwnerRerunsUntilDisposed(t *testing.T) {
 			})
 		}
 	})
-	defer dispose()
 	dep.Set(1) // owner reruns; its persistent Root remains alive
-	reactive.Flush()
+	rt.Flush()
 	inner.Set(1)
-	reactive.Flush()
+	rt.Flush()
 	if innerRuns != 2 {
 		t.Fatalf("innerRuns = %d, want 2: Root survives owner reruns", innerRuns)
 	}
@@ -181,14 +186,13 @@ func TestForWithItemExtentBuildsOnlyTheViewport(t *testing.T) {
 	builds := 0
 	var f *EachWidget[todo, int]
 	rects := make([]ggui.Rect, len(list)) // where each row was painted, by ID
-	dispose := reactive.Observe(func() {
+	mountEachTest(t, func() {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(rowItem EachItem[todo]) ggui.Widget {
 			it := rowItem.Value
 			builds++
 			return probe(50, 20, &rects[it.Get().ID])
 		}).ItemExtent(20).Gap(4)
 	})
-	defer dispose()
 	offset := ggui.State(0.0)
 	s := Scroll(f).BindOffset(offset)
 	size := s.Layout(ggui.Tight(ggui.Sz(100, 100)), ggui.Env{})
@@ -218,10 +222,9 @@ func TestForWithoutViewportLaysOutEverything(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]todo{{1, "a"}, {2, "b"}, {3, "c"}})
 	var f *EachWidget[todo, int]
-	dispose := reactive.Observe(func() {
+	mountEachTest(t, func() {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(EachItem[todo]) ggui.Widget { return Box().Size(10, 5) }).ItemExtent(30)
 	})
-	defer dispose()
 	got := f.Layout(ggui.Loose(ggui.Sz(100, 1000)), ggui.Env{})
 	if got != ggui.Sz(10, 90) || len(f.entries) != 3 {
 		t.Fatalf("size %v built %d, want 10x90 and 3", got, len(f.entries))
@@ -357,7 +360,8 @@ func TestForEvictionReleasesOwnerChildren(t *testing.T) {
 	}
 	var f *EachWidget[int, int]
 	created, cleaned := 0, 0
-	dispose := ggui.Root(func() {
+	rt := reactive.NewRuntime()
+	dispose := rt.Root(func() {
 		f = EachKeyed(ggui.State(ids), func(i int) int { return i }, func(EachItem[int]) ggui.Widget {
 			created++
 			ggui.OnCleanup(func() { cleaned++ })
@@ -385,10 +389,10 @@ func TestForEvictionReleasesOwnerChildren(t *testing.T) {
 
 // estimatedRows is a list of rows from 10 to 50 tall, by ID, virtualized
 // on an estimate of 30, whose rows note where they are painted.
-func estimatedRows(t *testing.T, items *ggui.StateValue[[]todo], painted map[int]ggui.Rect, builds *int) *EachWidget[todo, int] {
+func estimatedRows(t *testing.T, items *ggui.StateValue[[]todo], painted map[int]ggui.Rect, builds *int) (*EachWidget[todo, int], *reactive.Runtime) {
 	t.Helper()
 	var f *EachWidget[todo, int]
-	dispose := reactive.Observe(func() {
+	rt := mountEachTest(t, func() {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(row EachItem[todo]) ggui.Widget {
 			id := row.Initial().ID
 			*builds++
@@ -398,8 +402,7 @@ func estimatedRows(t *testing.T, items *ggui.StateValue[[]todo], painted map[int
 			)
 		}).EstimatedExtent(30)
 	})
-	t.Cleanup(dispose)
-	return f
+	return f, rt
 }
 
 func rowHeight(id int) float64 { return float64(10 + (id%5+5)%5*10) }
@@ -424,7 +427,7 @@ func TestEstimatedRowsBuildOnlyNearTheWindow(t *testing.T) {
 	t.Parallel()
 	items := ggui.State(todos(0, 1000))
 	painted, builds := map[int]ggui.Rect{}, 0
-	f := estimatedRows(t, items, painted, &builds)
+	f, _ := estimatedRows(t, items, painted, &builds)
 	s := Scroll(f)
 	frame(s, painted)
 	// Rows 0 to 4 are 10 to 50 tall: 150 of them, the window and half again.
@@ -444,7 +447,7 @@ func TestEstimatedRowsScrollByWhatTheReaderScrolls(t *testing.T) {
 	t.Parallel()
 	items := ggui.State(todos(0, 1000))
 	painted, builds := map[int]ggui.Rect{}, 0
-	f := estimatedRows(t, items, painted, &builds)
+	f, rt := estimatedRows(t, items, painted, &builds)
 	offset := ggui.State(20000.0)
 	s := Scroll(f).BindOffset(offset)
 	frame(s, painted)
@@ -455,7 +458,7 @@ func TestEstimatedRowsScrollByWhatTheReaderScrolls(t *testing.T) {
 	for range 200 {
 		before := maps.Clone(painted)
 		offset.Set(ggui.Peek(offset) - 37)
-		reactive.Flush()
+		rt.Flush()
 		frame(s, painted)
 		ids := sortedIDs(painted)
 		for i, id := range ids[1:] {
@@ -483,7 +486,7 @@ func TestEstimatedRowsKeepTheirPlaceAsRowsComeInAbove(t *testing.T) {
 	t.Parallel()
 	items := ggui.State(todos(0, 1000))
 	painted, builds := map[int]ggui.Rect{}, 0
-	f := estimatedRows(t, items, painted, &builds)
+	f, rt := estimatedRows(t, items, painted, &builds)
 	offset := ggui.State(3000.0)
 	s := Scroll(f).BindOffset(offset)
 	frame(s, painted)
@@ -491,7 +494,7 @@ func TestEstimatedRowsKeepTheirPlaceAsRowsComeInAbove(t *testing.T) {
 	before := maps.Clone(painted)
 	// Older rows read in above, as a conversation pages back.
 	items.Set(append(todos(-40, 0), ggui.Peek(items)...))
-	reactive.Flush()
+	rt.Flush()
 	frame(s, painted)
 	kept := 0
 	for id, r := range before {
@@ -513,7 +516,7 @@ func TestEstimatedRowsFollowWhereTheListStarts(t *testing.T) {
 	t.Parallel()
 	items := ggui.State(todos(0, 1000))
 	painted, builds := map[int]ggui.Rect{}, 0
-	f := estimatedRows(t, items, painted, &builds)
+	f, _ := estimatedRows(t, items, painted, &builds)
 	var head ggui.Rect
 	offset := ggui.State(5000.0)
 	s := Scroll(Column(probe(100, 400, &head), f)).BindOffset(offset)
@@ -550,7 +553,7 @@ func TestEstimatedRowsAreWindowedThroughAScrollAcross(t *testing.T) {
 	t.Parallel()
 	items := ggui.State(todos(0, 1000))
 	painted, builds := map[int]ggui.Rect{}, 0
-	f := estimatedRows(t, items, painted, &builds)
+	f, _ := estimatedRows(t, items, painted, &builds)
 	// A diff's long lines scroll sideways inside its scroll down.
 	s := Scroll(Scroll(f).Horizontal())
 	frame(s, painted)
@@ -564,7 +567,7 @@ func TestFixedRowsUnderAHeaderFillTheWindow(t *testing.T) {
 	items := ggui.State(todos(0, 1000))
 	painted := map[int]ggui.Rect{}
 	var f *EachWidget[todo, int]
-	dispose := reactive.Observe(func() {
+	mountEachTest(t, func() {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(row EachItem[todo]) ggui.Widget {
 			id := row.Initial().ID
 			return ggui.FromFuncs(
@@ -573,7 +576,6 @@ func TestFixedRowsUnderAHeaderFillTheWindow(t *testing.T) {
 			)
 		}).ItemExtent(20)
 	})
-	defer dispose()
 	var head ggui.Rect
 	offset := ggui.State(5000.0)
 	s := Scroll(Column(probe(100, 410, &head), f)).BindOffset(offset)
@@ -716,15 +718,18 @@ func BenchmarkEstimatedScrollFrame(b *testing.B) {
 	items := ggui.State(todos(0, 100000))
 	painted, builds := map[int]ggui.Rect{}, 0
 	var f *EachWidget[todo, int]
-	dispose := reactive.Observe(func() {
-		f = EachKeyed(items, func(t todo) int { return t.ID }, func(row EachItem[todo]) ggui.Widget {
-			id := row.Initial().ID
-			builds++
-			return ggui.FromFuncs(
-				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, rowHeight(id))) },
-				func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },
-			)
-		}).EstimatedExtent(30)
+	rt := reactive.NewRuntime()
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			f = EachKeyed(items, func(t todo) int { return t.ID }, func(row EachItem[todo]) ggui.Widget {
+				id := row.Initial().ID
+				builds++
+				return ggui.FromFuncs(
+					func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, rowHeight(id))) },
+					func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },
+				)
+			}).EstimatedExtent(30)
+		})
 	})
 	defer dispose()
 	offset := ggui.State(1500000.0)
@@ -795,7 +800,7 @@ func TestEstimatedScrollFramesPlaceAsAFreshPlace(t *testing.T) {
 	t.Parallel()
 	items := ggui.State(todos(0, 2000))
 	painted, builds := map[int]ggui.Rect{}, 0
-	f := estimatedRows(t, items, painted, &builds)
+	f, rt := estimatedRows(t, items, painted, &builds)
 	offset := ggui.State(30000.0)
 	s := Scroll(f).BindOffset(offset)
 	frame(s, painted)
@@ -804,7 +809,7 @@ func TestEstimatedScrollFramesPlaceAsAFreshPlace(t *testing.T) {
 		// Back and forth over rows measured, and on down into new ones.
 		d := []float64{-23, 23, 41}[step%3]
 		offset.Set(ggui.Peek(offset) + d)
-		reactive.Flush()
+		rt.Flush()
 		frame(s, painted)
 		var fresh virtual.Estimate[int]
 		for i, k := range f.keys {
@@ -832,14 +837,17 @@ func BenchmarkStickyScrollFrame(b *testing.B) {
 	}
 	painted := map[int]ggui.Rect{}
 	var f *EachWidget[int, int]
-	dispose := reactive.Observe(func() {
-		f = EachKeyed(ggui.State(ids), func(i int) int { return i }, func(row EachItem[int]) ggui.Widget {
-			id := row.Initial()
-			return ggui.FromFuncs(
-				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 20)) },
-				func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },
-			)
-		}).ItemExtent(20).StickyHeaders(func(i int) bool { return i%50000 == 0 })
+	rt := reactive.NewRuntime()
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			f = EachKeyed(ggui.State(ids), func(i int) int { return i }, func(row EachItem[int]) ggui.Widget {
+				id := row.Initial()
+				return ggui.FromFuncs(
+					func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 20)) },
+					func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },
+				)
+			}).ItemExtent(20).StickyHeaders(func(i int) bool { return i%50000 == 0 })
+		})
 	})
 	defer dispose()
 	offset := ggui.State(1900000.0)
@@ -920,14 +928,17 @@ func BenchmarkStickyPlainFrame(b *testing.B) {
 	}
 	painted := map[int]ggui.Rect{}
 	var f *EachWidget[int, int]
-	dispose := reactive.Observe(func() {
-		f = EachKeyed(ggui.State(ids), func(i int) int { return i }, func(row EachItem[int]) ggui.Widget {
-			id := row.Initial()
-			return ggui.FromFuncs(
-				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 20)) },
-				func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },
-			)
-		}).StickyHeaders(func(i int) bool { return i%1000 == 0 })
+	rt := reactive.NewRuntime()
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			f = EachKeyed(ggui.State(ids), func(i int) int { return i }, func(row EachItem[int]) ggui.Widget {
+				id := row.Initial()
+				return ggui.FromFuncs(
+					func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 20)) },
+					func(_ *ggui.Canvas, r ggui.Rect) { painted[id] = r },
+				)
+			}).StickyHeaders(func(i int) bool { return i%1000 == 0 })
+		})
 	})
 	defer dispose()
 	offset := ggui.State(50000.0)
@@ -1051,10 +1062,9 @@ func TestForRetainEvictsOffscreenRows(t *testing.T) {
 	src := ggui.State(items)
 	var f *EachWidget[int, int]
 	off := ggui.State(0.0)
-	dispose := reactive.Observe(func() {
+	mountEachTest(t, func() {
 		f = EachKeyed(src, func(i int) int { return i }, func(EachItem[int]) ggui.Widget { return Box().Size(10, 10) }).ItemExtent(10).Retain(2)
 	})
-	defer dispose()
 	p := ggui.NewProbe(Scroll(f).BindOffset(off), ggui.Sz(10, 50))
 	p.Frame()
 	off.Set(500)
@@ -1154,7 +1164,7 @@ func TestEachItemInitialReturnsMountSnapshot(t *testing.T) {
 	var captured EachItem[todo]
 	var reactiveName string
 	var f ggui.Widget
-	dispose := reactive.Observe(func() {
+	rt := mountEachTest(t, func() {
 		f = EachKeyed(items, func(v todo) int { return v.ID }, func(it EachItem[todo]) ggui.Widget {
 			captured = it
 			return ggui.Reactive(func() ggui.Widget {
@@ -1163,13 +1173,12 @@ func TestEachItemInitialReturnsMountSnapshot(t *testing.T) {
 			})
 		})
 	})
-	defer dispose()
 	layoutFor(f)
 	if captured.Initial().Name != "initial" || reactiveName != "initial" {
 		t.Fatalf("before update: initial=%q reactive=%q", captured.Initial().Name, reactiveName)
 	}
 	items.Set([]todo{{1, "updated"}})
-	reactive.Flush()
+	rt.Flush()
 	layoutFor(f)
 	// Calling Initial() AFTER the item signal updated must still return the mount snapshot.
 	if got := captured.Initial().Name; got != "initial" || reactiveName != "updated" {

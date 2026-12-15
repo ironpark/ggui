@@ -32,7 +32,7 @@ func Panel(ctrl *Controller) ggui.Widget {
 		ctrl.ensurePost(h.Post)
 	}
 
-	viewState := ggui.Derived(func() panelSnapshot {
+	viewState := ggui.Derived(func(ggui.Read) panelSnapshot {
 		return panelSnapshot{
 			phase:      ctrl.Phase.Get(),
 			release:    ctrl.Release.Get(),
@@ -108,9 +108,8 @@ func Dialog(ctrl *Controller) *ui.DialogWidget {
 	}
 
 	if ggui.CurrentScope() != (ggui.Scope{}) {
-		ggui.Observe(func() {
-			syncDismissible(ctrl.Phase.Get())
-		})
+		syncDismissible(ggui.Peek(ctrl.Phase))
+		ggui.Watch(ctrl.Phase, syncDismissible)
 	} else {
 		syncDismissible(ggui.Peek(ctrl.Phase))
 		dlg.BindName(dialogDismissSync{ctrl: ctrl, dlg: dlg})

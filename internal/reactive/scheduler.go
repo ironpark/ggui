@@ -82,9 +82,11 @@ func WatchWrites(fn func()) (prev func()) {
 // markDirty records that a signal this Computation read has changed, and carries
 // check on to the readers of the memo it computes.
 func markDirty(e *Computation) {
-	e.rt.effects.dirtyGen++
-	if e.user {
-		e.rt.effects.userPending = true
+	if e.rt != nil {
+		e.rt.effects.dirtyGen++
+		if e.user {
+			e.rt.effects.userPending = true
+		}
 	}
 	if e.state == stateDirty {
 		return
@@ -100,14 +102,16 @@ func markDirty(e *Computation) {
 // misses none.
 func (e *Computation) mark(state uint8) {
 	e.state = state
-	e.rt.effects.enqueue(e)
+	if e.rt != nil {
+		e.rt.effects.enqueue(e)
+	}
 }
 
 // markCheck records that an input of this Computation may have changed. It stops
 // at an effect that is already dirty or already checked, so the walk is
 // linear and a cycle terminates.
 func markCheck(e *Computation) {
-	if e.user {
+	if e.rt != nil && e.user {
 		e.rt.effects.userPending = true
 	}
 	if e.state != stateClean {
@@ -115,7 +119,9 @@ func markCheck(e *Computation) {
 	}
 	// A reader in another runtime learns of the change only through this
 	// mark, so its flush must not take itself for settled.
-	e.rt.effects.dirtyGen++
+	if e.rt != nil {
+		e.rt.effects.dirtyGen++
+	}
 	e.mark(stateCheck)
 	if e.cell != nil {
 		e.cell.markSubsCheck()
@@ -170,11 +176,26 @@ func runEffect(e *Computation) bool {
 	}
 	e.seq = 0
 
-	sc, prevListener, prevOwner := enter(e, e)
+	childOwner := e
+	if e.cell != nil {
+		childOwner = nil
+	}
+	sc, prevListener, prevOwner := enter(e, childOwner)
 	building, prevMeasuring := sc.building, sc.measuring
 	sc.building, sc.measuring = false, nil
+	basePending := len(sc.pendingDisconnect)
 	defer func() {
 		sc.listener, sc.owner, sc.building, sc.measuring = prevListener, prevOwner, building, prevMeasuring
+		if len(sc.pendingDisconnect) > basePending {
+			for i := basePending; i < len(sc.pendingDisconnect); i++ {
+				m := sc.pendingDisconnect[i]
+				if m.cell != nil && !m.cell.hasSubs() && m.onLastUnsub != nil {
+					m.onLastUnsub()
+				}
+			}
+			clear(sc.pendingDisconnect[basePending:])
+			sc.pendingDisconnect = sc.pendingDisconnect[:basePending]
+		}
 	}()
 
 	e.state, e.running = stateClean, true
@@ -242,38 +263,13 @@ type Runtime struct {
 	runtimeThread
 	effects effectSet
 
-	// base is the Base of the goroutine that made this runtime, which holds
-	// what was built there before the runtime's tree: a widget a test built
-	// before its probe. Nil for a Base itself.
-	base *Runtime
-
 	// Host is whatever the package driving this runtime keeps beside it.
 	// The root package keeps its animations and frame clock here.
 	Host any
 }
 
-// NewRuntime returns an empty Runtime that flushes the running goroutine's
-// Base along with its own computations.
-func NewRuntime() *Runtime { return &Runtime{base: Base()} }
-
-// Related returns the runtimes a flush of rt covers: rt itself, the Base it
-// was made beside, and the running goroutine's Base, which holds what a
-// handler running in rt's frame built with no owner. The array is padded
-// with nil, so that a frame asking allocates nothing.
-func (rt *Runtime) Related() (out [3]*Runtime) {
-	out[0] = rt
-	n := 1
-	for _, x := range [...]*Runtime{rt.base, Base()} {
-		if x != nil && x != out[0] && x != out[1] {
-			out[n] = x
-			n++
-		}
-	}
-	return out
-}
-
-// Parent is the Base rt was made beside, or nil for a Base.
-func (rt *Runtime) Parent() *Runtime { return rt.base }
+// NewRuntime returns an empty Runtime.
+func NewRuntime() *Runtime { return &Runtime{} }
 
 func (s *effectSet) add(e *Computation) {
 	s.mu.Lock()
@@ -429,79 +425,43 @@ func (s *effectSet) runPass() (ran bool) {
 	return ran
 }
 
-// Flush re-runs every dirty Computation of rt and the runtimes it covers,
-// repeating until they are all quiet so that a DerivedValue feeding another
-// Computation lands in the same frame. Called once per frame by the
-// runtime. It reports false when the effects were still dirty after
-// MaxFlushPasses, which only a cycle causes.
+// Flush re-runs every dirty Computation of rt, repeating until all are quiet.
 func (rt *Runtime) Flush() (settled bool) {
 	if rt.Settled() {
 		return true
 	}
 	for range MaxFlushPasses {
 		if !rt.flushPass() {
-			// Read after the quiet pass: cleanup and nested flushes may
-			// have written signals while earlier passes were running.
-			for _, x := range rt.Related() {
-				if x != nil {
-					x.effects.settledGen = x.effects.dirtyGen
-				}
-			}
+			rt.effects.settledGen = rt.effects.dirtyGen
 			return true
 		}
 	}
 	return false
 }
 
-// flushPass runs one pass over the runtimes rt covers, reporting whether
-// any Computation ran.
+// flushPass runs one pass over rt's computations, reporting whether any ran.
 func (rt *Runtime) flushPass() bool {
-	ran := false
-	for _, x := range rt.Related() {
-		if x == nil {
-			continue
-		}
-		s := &x.effects
-		clear(s.lastPass)
-		s.lastPass = s.lastPass[:0]
-		if s.settled() {
-			// Every mark bumps dirtyGen, so a set with none since the
-			// last flush has nothing to run.
-			continue
-		}
-		if s.runPass() {
-			ran = true
-		}
+	s := &rt.effects
+	clear(s.lastPass)
+	s.lastPass = s.lastPass[:0]
+	if s.settled() {
+		return false
 	}
-	return ran
+	return s.runPass()
 }
 
-// Settled reports whether every write reaching rt or a runtime it covers
-// has been flushed.
+// Settled reports whether every write reaching rt has been flushed.
 func (rt *Runtime) Settled() bool {
-	for _, x := range rt.Related() {
-		if x != nil && !x.effects.settled() {
-			return false
-		}
-	}
-	return true
+	return rt.effects.settled()
 }
 
-// FlushUsers executes one post-layout pass of the user effects of rt and
-// the runtimes it covers that belong to loop, reporting whether any ran.
-// Layout is settled again before another pass, so effects never observe a
-// partially mounted tree.
+// FlushUsers executes one post-layout pass of the user effects of rt that
+// belong to loop, reporting whether any ran.
 func (rt *Runtime) FlushUsers(loop any) bool {
-	ran := false
-	for _, x := range rt.Related() {
-		if x == nil || !x.effects.userPending {
-			continue
-		}
-		if x.effects.flushUsers(loop) {
-			ran = true
-		}
+	if !rt.effects.userPending {
+		return false
 	}
-	return ran
+	return rt.effects.flushUsers(loop)
 }
 
 func (s *effectSet) flushUsers(loop any) (ran bool) {
@@ -547,26 +507,14 @@ func (s *effectSet) flushUsers(loop any) (ran bool) {
 }
 
 // Unsettled names the effects the last pass of rt's flush ran, for
-// ErrCycle, with how many effects the runtimes it covers hold in all.
+// ErrCycle, with how many effects rt holds in all.
 func (rt *Runtime) Unsettled() (stuck []*Computation, total int) {
-	for _, x := range rt.Related() {
-		if x != nil {
-			pass, n := x.effects.unsettled()
-			stuck, total = append(stuck, pass...), total+n
-		}
-	}
-	return stuck, total
+	return rt.effects.unsettled()
 }
 
 // Count is how many effects rt holds, for a test asserting that a
 // construction or teardown left none behind.
 func (rt *Runtime) Count() int { return rt.effects.len() }
-
-// Flush is Base().Flush, for the running goroutine.
-func Flush() bool { return Base().Flush() }
-
-// FlushUsers is Base().FlushUsers, for the running goroutine.
-func FlushUsers(loop any) bool { return Base().FlushUsers(loop) }
 
 // StateGen counts StateValue writes, so that a frame can tell whether one
 // happened while it was laying out.
@@ -575,6 +523,3 @@ func StateGen() uint64 { return current().stateGen }
 // LayoutGen changes whenever something that can move a tree laid out on
 // this goroutine changes: a StateValue write or a RequestLayout here.
 func LayoutGen() uint64 { return current().layoutGen }
-
-// Count is Base().Count, for the running goroutine.
-func Count() int { return Base().Count() }

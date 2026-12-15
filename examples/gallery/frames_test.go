@@ -21,13 +21,11 @@ func init() { searchLatency = time.Hour }
 // galleryWindow runs the gallery as a window of size, for what its frames
 // cost with no input coming.
 func galleryWindow(size ggui.Size) *ggui.WindowProbe {
-	var p *ggui.WindowProbe
-	dispose := ggui.Root(func() {
+	p := ggui.NewWindowProbe(func() ggui.Widget {
 		build, setup, _ := newGallery()
-		p = ggui.NewWindowProbe(build, size)
-		p.Window().Setup(setup)
-	})
-	p.Window().Setup(func() { ggui.OnCleanup(dispose) })
+		setup()
+		return build()
+	}, size)
 	p.Step(0)
 	return p
 }

@@ -246,7 +246,7 @@ func sortBar(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 
 // selectionBar acts on the selected rows, while there are any.
 func selectionBar(m *model) ggui.Widget {
-	count := ggui.Derived(m.selectionCount)
+	count := ggui.Derived(func(ggui.Read) int { return m.selectionCount() })
 	notOne := count.Map(func(n int) bool { return n != 1 })
 	cannotEdit := ggui.Combine(m.Selected, m.Editable, func(row int, editable bool) bool { return row == 0 || !editable })
 	return ggui.If(count.Map(func(n int) bool { return n > 0 }), func() ggui.Widget {
@@ -262,7 +262,7 @@ func selectionBar(m *model) ggui.Widget {
 
 // pager says which rows are shown and moves between pages.
 func pager(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
-	shown := ggui.Derived(func() string {
+	shown := ggui.Derived(func(ggui.Read) string {
 		n := len(m.Data.Get().Rows)
 		if n == 0 {
 			return "0 rows"
@@ -274,7 +274,7 @@ func pager(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 	return widget.Wrap(
 		ui.CaptionOf(shown),
 		widget.Row(ui.Caption("Rows per page"), widget.Box(pageSize).Width(76)).Gap(8).Align(widget.AlignCenter),
-		ui.Pagination(ggui.Bind(m.currentPage, m.setPage), ggui.Derived(m.pageCount)).BindDisabled(unavailable),
+		ui.Pagination(ggui.Bind(m.currentPage, m.setPage), ggui.Derived(func(ggui.Read) int { return m.pageCount() })).BindDisabled(unavailable),
 	).Gap(12).Align(widget.AlignCenter)
 }
 
@@ -388,7 +388,7 @@ func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
 				cols[i] = cols[i].Right()
 			}
 			meta, _ := m.current.column(name)
-			heading := widget.TextOf(ggui.Derived(func() string { return name + sort.Get().Mark(name) })).NoWrap()
+			heading := widget.TextOf(ggui.Derived(func(ggui.Read) string { return name + sort.Get().Mark(name) })).NoWrap()
 			label := widget.Row(heading, ui.Caption(strings.ToLower(meta.Type))).Gap(8).Align(widget.AlignCenter)
 			if meta.PK > 0 {
 				label = widget.Row(widget.Text("◆").Color(theme.Primary), label).Gap(6)
@@ -400,8 +400,8 @@ func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
 			on := ggui.Bind(func() bool { return m.Selections.Get()[id] }, func(on bool) { m.selectRow(id, on) })
 			return ui.Checkbox(on, "").Name(fmt.Sprintf("Select row %d", id)).BindDisabled(m.Busy)
 		}).W(32)
-		cannotSelect := ggui.Derived(func() bool { return m.Busy.Get() || len(m.Data.Get().Rows) == 0 })
-		some := ggui.Derived(func() bool { n := len(m.Selections.Get()); return n > 0 && n < len(m.Data.Get().Rows) })
+		cannotSelect := ggui.Derived(func(ggui.Read) bool { return m.Busy.Get() || len(m.Data.Get().Rows) == 0 })
+		some := ggui.Derived(func(ggui.Read) bool { n := len(m.Selections.Get()); return n > 0 && n < len(m.Data.Get().Rows) })
 		selectRow.Header = ui.Checkbox(ggui.Bind(m.pageSelected, m.selectPage), "").Name("Select page").
 			BindDisabled(cannotSelect).BindIndeterminate(some)
 		cols = append([]ui.TableColumn[record]{selectRow}, cols...)

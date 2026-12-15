@@ -765,6 +765,7 @@ type derivedKey struct {
 // still held then is dropped. A tree that stops deriving new Envs keeps all
 // of its own, and the memo stays within about twice what is in use.
 type envMemo struct {
+	mu        sync.Mutex
 	cur, prev map[derivedKey]Env
 	same      envMemoSame // for keys with their own equality
 }
@@ -785,21 +786,30 @@ const envSameMax = 64
 // derived from one parent under one key, most recent first, found by the
 // key's equality. It ages as envMemo does.
 type envMemoSame struct {
+	mu        sync.Mutex
 	cur, prev map[derivedKey][]derivedSame
 }
 
 func (m *envMemoSame) get(k derivedKey) []derivedSame {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if d, ok := m.cur[k]; ok {
 		return d
 	}
 	d, ok := m.prev[k]
 	if ok {
-		m.put(k, d)
+		m.putLocked(k, d)
 	}
 	return d
 }
 
 func (m *envMemoSame) put(k derivedKey, d []derivedSame) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.putLocked(k, d)
+}
+
+func (m *envMemoSame) putLocked(k derivedKey, d []derivedSame) {
 	if m.cur == nil {
 		m.cur = map[derivedKey][]derivedSame{}
 	}
@@ -817,17 +827,25 @@ func (m *envMemoSame) put(k derivedKey, d []derivedSame) {
 const envMemoMin = 256
 
 func (m *envMemo) get(k derivedKey) (Env, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if out, ok := m.cur[k]; ok {
 		return out, true
 	}
 	out, ok := m.prev[k]
 	if ok {
-		m.put(k, out)
+		m.putLocked(k, out)
 	}
 	return out, ok
 }
 
 func (m *envMemo) put(k derivedKey, e Env) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.putLocked(k, e)
+}
+
+func (m *envMemo) putLocked(k derivedKey, e Env) {
 	if m.cur == nil {
 		m.cur = map[derivedKey]Env{}
 	}

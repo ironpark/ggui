@@ -28,7 +28,7 @@ func TestCheckStoresOnGoroutinesAtOnce(t *testing.T) {
 }
 
 func TestCheckStoresSkipsUnreadAndDirtySelects(t *testing.T) {
-	store := NewStore(&storeModel{title: "a"})
+	store := NewStore(storeModel{title: "a"})
 	evals := 0
 	sel := Select(store, func(m *storeModel) string {
 		evals++

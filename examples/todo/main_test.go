@@ -14,11 +14,12 @@ func TestTodo(t *testing.T) {
 	// The model's derived values need an owner, as in main: a Root that
 	// the probe disposes with itself.
 	var m *model
-	dispose := ggui.Root(func() { m = newModel() })
-	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(520, 600))
-	p.Setup(func() { ggui.OnCleanup(dispose) })
+	p := ggui.ProbeBuilder(ggui.WithHost(func(h ggui.Host) ggui.Widget {
+		m = newModel()
+		shortcuts(h, m)
+		return build(m)
+	}), ggui.Sz(520, 600))
 	defer p.Close()
-	shortcuts(p, m)
 
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Nothing here"); !ok {
 		t.Fatal("empty list should show the Empty state")

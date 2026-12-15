@@ -267,7 +267,8 @@ func TestRememberSupportsMultipleLiveHoldersAndPanicDrop(t *testing.T) {
 
 	// Panic inside boundary.build still drops stale entries via defer.
 	droppedOnPanic := false
-	disposeRoot := Root(func() {
+	rt := reactive.NewRuntime()
+	disposeRoot := rt.Root(func() {
 		remembering(func() int {
 			b := newBoundary()
 			b.build(func() Widget {
@@ -397,14 +398,17 @@ func TestEmptyIsVacantAndPropagatesThroughViewAndIf(t *testing.T) {
 
 func TestUntrackDoRunsWithoutSubscribing(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	a, b := State(0), State(0)
 	runs := 0
 	var seen int
-	dispose := reactive.Observe(func() {
-		runs++
-		_ = a.Get()
-		UntrackDo(func() {
-			seen = b.Get()
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			runs++
+			_ = a.Get()
+			UntrackDo(func() {
+				seen = b.Get()
+			})
 		})
 	})
 	defer dispose()
@@ -412,12 +416,12 @@ func TestUntrackDoRunsWithoutSubscribing(t *testing.T) {
 		t.Fatalf("initial runs=%d seen=%d, want 1, 0", runs, seen)
 	}
 	b.Set(42)
-	reactive.Flush()
+	rt.Flush()
 	if runs != 1 {
 		t.Fatalf("b.Set triggered %d runs, want 1 (UntrackDo must not subscribe)", runs)
 	}
 	a.Set(1)
-	reactive.Flush()
+	rt.Flush()
 	if runs != 2 || seen != 42 {
 		t.Fatalf("after a.Set: runs=%d seen=%d, want 2, 42", runs, seen)
 	}
@@ -535,9 +539,10 @@ func TestDistinctDropsEqualChanges(t *testing.T) {
 	}
 	src := State(row{name: "a"})
 	shown := Distinct(src, func(a, b row) bool { return a.name == b.name })
+	rt := reactive.NewRuntime()
 	runs := 0
-	defer Root(func() { Observe(func() { shown.Get(); runs++ }) })()
-	settle := func() { reactive.Flush() }
+	defer rt.Root(func() { reactive.Observe(func() { shown.Get(); runs++ }) })()
+	settle := func() { rt.Flush() }
 	settle()
 	src.Set(row{name: "a", tags: []string{"x"}})
 	settle()
@@ -576,10 +581,11 @@ func TestDistinctPassesTheFirstValueOn(t *testing.T) {
 func TestSetKeysToggleKeyAndHasKey(t *testing.T) {
 	t.Parallel()
 	type picked map[string]bool
+	rt := reactive.NewRuntime()
 	set := State(picked(nil))
 	writes := 0
-	defer Root(func() { Watch(set, func(picked) { writes++ }) })()
-	flush := func() { reactive.Flush() }
+	defer rt.Root(func() { Watch(set, func(picked) { writes++ }) })()
+	flush := func() { rt.Flush() }
 	has := HasKey(set, "b")
 	ToggleKey(set, "a")
 	first := Peek(set)

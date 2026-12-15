@@ -22,7 +22,7 @@ func TestProbeFlushSettlesEffectsWithoutPainting(t *testing.T) {
 	var doubled *ggui.DerivedValue[int]
 	paints := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		doubled = ggui.Derived(func() int { return 2 * n.Get() })
+		doubled = ggui.Derived(func(ggui.Read) int { return 2 * n.Get() })
 		return ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(10, 10)) },
 			func(*ggui.Canvas, ggui.Rect) { paints++ },

@@ -68,7 +68,7 @@ func newModel() *model {
 		}
 		return team
 	})
-	m.Visible = ggui.Derived(func() []task {
+	m.Visible = ggui.Derived(func(ggui.Read) []task {
 		query := strings.ToLower(strings.TrimSpace(m.Query.Get()))
 		filter := m.Filter.Get()
 		var visible []task

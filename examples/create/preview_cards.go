@@ -440,7 +440,7 @@ func (p *previewModel) holdingsCard() ggui.Widget {
 			ui.Badge(row.kind).Outline(),
 			widget.Column(ui.Caption("VALUE").Size(12).Align(1), widget.Text(row.value).Size(14).Weight(ggui.WeightSemibold).NoWrap().Align(1)).Gap(2).Align(widget.AlignEnd),
 		).Gap(12).Align(widget.AlignCenter))
-		shown := ggui.Derived(func() bool {
+		shown := ggui.Derived(func(ggui.Read) bool {
 			q, k := strings.ToLower(strings.TrimSpace(query.Get())), kinds.Get()
 			named := strings.Contains(strings.ToLower(row.ticker+" "+row.name), q)
 			return named && (len(k) == 0 || slices.Contains(k, row.group))
@@ -450,7 +450,7 @@ func (p *previewModel) holdingsCard() ggui.Widget {
 	search := ui.InputGroup(widget.TextInput(query).MinWidth(0).Placeholder("Search holdings or tickers…").Key(p.key("holdings-search"))).
 		Leading(ui.Icon(icons.Search).Color(theme.MutedFg)).Name("Search holdings")
 	filter := ui.ToggleGroupMultiple(kinds).Options([]string{"Stocks", "ETFs", "REITs"}).Outline().Name("Holding kinds").Key(p.key("holdings-kinds"))
-	none := ggui.Derived(func() bool {
+	none := ggui.Derived(func(ggui.Read) bool {
 		q, k := strings.ToLower(strings.TrimSpace(query.Get())), kinds.Get()
 		return !slices.ContainsFunc(rows, func(row struct{ ticker, name, detail, kind, group, value string }) bool {
 			return strings.Contains(strings.ToLower(row.ticker+" "+row.name), q) && (len(k) == 0 || slices.Contains(k, row.group))
@@ -762,7 +762,7 @@ func (p *previewModel) notificationsCard() ggui.Widget {
 	// Select all is every topic at once: checked when all are, a dash when
 	// only some are.
 	all := ggui.State(false)
-	some := ggui.Derived(func() bool {
+	some := ggui.Derived(func(ggui.Read) bool {
 		n := count(func(s ggui.Readable[bool]) bool { return s.Get() })
 		return n > 0 && n < len(topics)
 	})

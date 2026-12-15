@@ -16,7 +16,6 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/a11y"
-	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/platform"
@@ -95,9 +94,6 @@ func useFakeIME(t *testing.T) {
 // Canvas with no image of its own: what a frame asks of w, with no loop
 // around it to route input.
 func paintFrame(w ggui.Widget, size ggui.Size) {
-	// A frame settles its effects before it lays out, as the runtime's tick
-	// does: a widget that follows a binding has then seen the last write.
-	reactive.Flush()
 	w.Paint(&ggui.Canvas{}, ggui.Rct(ggui.Pt(0, 0), w.Layout(ggui.Tight(size), ggui.Env{})))
 }
 
@@ -377,7 +373,6 @@ func TestTextInputMultilineWrapsGrowsAndNavigates(t *testing.T) {
 	}
 	long := "the quick brown fox jumps over the lazy dog and keeps on running far away"
 	w.value.Set(long)
-	reactive.Flush() // the editor follows its binding through an effect
 	grown := w.Layout(ggui.Loose(ggui.Sz(200, ggui.Unbounded)), ggui.Env{})
 	spans := w.spans(long)
 	if len(spans) < 3 || grown.H != w.linesHeight(len(spans)) {
@@ -564,15 +559,16 @@ func TestEnterThatEndsACompositionSeesItsCommit(t *testing.T) {
 func TestOutsideWritesKeepACaretAtTheEnd(t *testing.T) {
 	t.Parallel()
 	value := ggui.State("")
-	w, _ := focusedInput(t, value)
+	w, p := focusedInput(t, value)
+	defer p.Close()
 	value.Set("see /tmp/a.png")
-	reactive.Flush()
+	p.Frame()
 	if w.ed.Caret != len("see /tmp/a.png") {
 		t.Fatalf("caret %d after a write into an empty field, want the end", w.ed.Caret)
 	}
 	w.ed.MoveTo(3, false)
 	value.Set("see /tmp/a.png and b")
-	reactive.Flush()
+	p.Frame()
 	if w.ed.Caret != 3 {
 		t.Fatalf("caret %d, want it left inside the text", w.ed.Caret)
 	}

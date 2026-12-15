@@ -68,7 +68,7 @@ func Tree[T any, K comparable](roots ggui.Readable[[]T], key func(T) K, children
 	t := &TreeWidget[T, K]{key: key, children: children, rowH: 32, indent: 16}
 	t.label = func(item T) string { return sprint(key(item)) }
 	t.expanded = ggui.State[ggui.Binding[map[K]bool]](ggui.State(map[K]bool{}))
-	t.flat = ggui.Derived(func() []treeEntry[T, K] { return t.flatten(roots.Get(), t.expanded.Get().Get()) })
+	t.flat = ggui.Derived(func(ggui.Read) []treeEntry[T, K] { return t.flatten(roots.Get(), t.expanded.Get().Get()) })
 	t.body = widget.EachKeyed(t.flat, func(e treeEntry[T, K]) K { return e.key }, func(row widget.EachItem[treeEntry[T, K]]) ggui.Widget {
 		return t.row(row, label)
 	}).Gap(0).Align(widget.AlignStretch).Unlisted().ItemExtent(t.rowH)

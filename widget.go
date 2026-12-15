@@ -65,7 +65,16 @@ func Component(setup func() Widget) *ComponentWidget {
 		if owner == nil {
 			owner = reactive.CurrentOwner()
 		}
-		// Disposed with the owner: a component is not unmounted on its own.
+		if owner == nil {
+			// Bare .Layout() without a Probe/Window/Root: mount in an isolated ephemeral Runtime.
+			rt := reactive.NewRuntime()
+			rt.RootWith(c, func() {
+				owner = reactive.CurrentOwner()
+				c.child, _ = Scope{owner}.MountAs(c, "", setup)
+			})
+			c.cw.child = c.child
+			return
+		}
 		c.child, _ = Scope{owner}.MountAs(c, "", setup)
 		c.cw.child = c.child
 	}
@@ -77,14 +86,35 @@ func Component(setup func() Widget) *ComponentWidget {
 // parent's Builder static so the components it holds survive.
 func Reactive[W Widget](build func() W) *ComponentWidget {
 	c := &ComponentWidget{origin: reactive.Origin(), made: callerStack()}
+	owner := reactive.CurrentOwner()
 	b := newBoundary()
-	reactive.Observe(func() {
-		c.builds++
-		c.child = normalizeChild(b.build(func() Widget { return build() }), c.origin)
-		c.cw.child = c.child
-		defer naming(&c.made)()
-		c.cw.invalidate()
-	})
+	c.mount = func() {
+		if owner != nil && owner.Disposed() {
+			return
+		}
+		if owner == nil {
+			owner = reactive.CurrentOwner()
+		}
+		if owner == nil {
+			c.builds++
+			c.child = normalizeChild(b.build(func() Widget { return build() }), c.origin)
+			c.cw.child = c.child
+			return
+		}
+		reactive.WithOwner(owner, func() {
+			mounted := false
+			reactive.Observe(func() {
+				c.builds++
+				c.child = normalizeChild(b.build(func() Widget { return build() }), c.origin)
+				c.cw.child = c.child
+				if mounted {
+					defer naming(&c.made)()
+					c.cw.invalidate()
+				}
+				mounted = true
+			})
+		})
+	}
 	return c
 }
 
@@ -132,7 +162,7 @@ func If(cond Readable[bool], then func() Widget) *IfWidget {
 	w := &IfWidget{branches: []ifBranch{{cond, then}}}
 	w.comp = Component(func() Widget {
 		w.mounted = true
-		selected := Derived(func() int {
+		selected := Derived(func(Read) int {
 			for i, branch := range w.branches {
 				if branch.cond.Get() {
 					return i
@@ -140,7 +170,7 @@ func If(cond Readable[bool], then func() Widget) *IfWidget {
 			}
 			return len(w.branches)
 		})
-		return Keyed(selected, func(index int) Widget {
+		return Remount(selected, func(index int) Widget {
 			if index == len(w.branches) {
 				if w.other != nil {
 					return w.other()
@@ -188,9 +218,12 @@ func blockChild(w Widget) Widget {
 	}
 }
 
-// Keyed recreates a subtree whenever its key changes. The branch factory is
+// Remount recreates a subtree whenever its key changes. The branch factory is
 // untracked and runs once per key; it owns all computations it creates.
-func Keyed[K comparable](key Readable[K], build func(K) Widget) *ComponentWidget {
+func Remount[K comparable](key Readable[K], build func(K) Widget) *ComponentWidget {
+	if key == nil {
+		panic("ggui: Remount requires a non-nil key")
+	}
 	return Component(func() Widget {
 		c := &ComponentWidget{}
 		var dispose Cleanup
@@ -200,7 +233,7 @@ func Keyed[K comparable](key Readable[K], build func(K) Widget) *ComponentWidget
 				dispose()
 			}
 		})
-		Follow(key, func(value K) {
+		followKey(key, func(value K) {
 			if dispose != nil {
 				dispose()
 				dispose = nil
@@ -213,15 +246,8 @@ func Keyed[K comparable](key Readable[K], build func(K) Widget) *ComponentWidget
 	})
 }
 
-// Follow calls fn with key's value now, before it returns, and again
-// whenever key changes to a value other than the last fn was given,
-// compared with ==, until stop is called or the builder or effect it was
-// called in is disposed. fn runs untracked: what it reads itself does not
-// call it again. Unlike Watch, whose first call waits for the frame's
-// effects, after layout, a builder that mounts what the key picks with it
-// has that mounted by its first layout; Keyed and Switcher follow their keys
-// with it.
-func Follow[K comparable](key Readable[K], fn func(K)) (stop func()) {
+// followKey calls fn with key's value now and whenever key changes.
+func followKey[K comparable](key Readable[K], fn func(K)) (stop func()) {
 	var previous K
 	var initialized bool
 	return reactive.Observe(func() {

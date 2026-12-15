@@ -212,7 +212,7 @@ func TestGlobalShortcutReactiveCleanup(t *testing.T) {
 		runAppHooks(&appClosedHooks, a)
 	})
 
-	dispose := Root(func() {
+	dispose := a.runtime().Root(func() {
 		if _, err := a.GlobalShortcut("f10", func() {}); err != nil {
 			t.Fatalf("GlobalShortcut inside Root: %v", err)
 		}

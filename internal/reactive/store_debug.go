@@ -32,7 +32,7 @@ type selectCheck struct {
 	stale func() (stale, live bool)
 }
 
-func watchSelect[M, T any](s *Store[M], d *DerivedValue[T], fn func(M) T) {
+func watchSelect[M, T any](s *Store[M], d *DerivedValue[T], fn func(*M) T) {
 	s.checks = append(s.checks, selectCheck{Origin(), func() (bool, bool) {
 		// A disposed Select keeps its last value, which no one reads.
 		if d.eff.disposed {
@@ -43,7 +43,7 @@ func watchSelect[M, T any](s *Store[M], d *DerivedValue[T], fn func(M) T) {
 		if d.eff.state == stateDirty || len(d.eff.sources) == 0 {
 			return false, true
 		}
-		return !same(d, Untrack(d.Get), fn(s.model)), true
+		return !same(d, Untrack(d.Get), fn(&s.model)), true
 	}})
 }
 

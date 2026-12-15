@@ -27,8 +27,13 @@ func TestTextInputBindingSelection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			useFakeIME(t)
 			for _, path := range []string{"observe", "input", "adopt"} {
+				rt := reactive.NewRuntime()
 				value := ggui.State(tc.old)
-				w := TextInput(value).Multiline()
+				var w *TextInputWidget
+				dispose := rt.Root(func() {
+					w = TextInput(value).Multiline()
+				})
+				defer dispose()
 				w.Interactive.Focused = tc.focused
 				w.ed.Anchor, w.ed.Caret = tc.anchor, tc.caret
 				w.freeScroll = true
@@ -40,12 +45,14 @@ func TestTextInputBindingSelection(t *testing.T) {
 				}
 				switch path {
 				case "observe":
-					reactive.Flush()
+					rt.Flush()
 				case "input":
 					w.syncFromBindingIfPending()
 				case "adopt":
 					prev := w
-					w = TextInput(value).Multiline()
+					rt.Root(func() {
+						w = TextInput(value).Multiline()
+					})
 					w.Adopt(prev)
 				}
 				if w.ed.Text != tc.next || w.ed.Anchor != tc.wantAnchor || w.ed.Caret != tc.wantCaret || w.Focused() != tc.focused {
@@ -104,8 +111,13 @@ func TestTextInputBindingDuringReplacement(t *testing.T) {
 	for _, path := range []string{"observe", "adopt"} {
 		t.Run(path, func(t *testing.T) {
 			useFakeIME(t)
+			rt := reactive.NewRuntime()
 			value := ggui.State("한글")
-			w := TextInput(value)
+			var w *TextInputWidget
+			dispose := rt.Root(func() {
+				w = TextInput(value)
+			})
+			defer dispose()
 			w.Interactive.Focused = true
 			f := w.ime.(*fakeIME)
 			f.h.Session()
@@ -122,10 +134,12 @@ func TestTextInputBindingDuringReplacement(t *testing.T) {
 			}
 			if path == "adopt" {
 				prev := w
-				w = TextInput(value).OnChange(func(string) { t.Fatal("adoption committed a user edit") })
+				rt.Root(func() {
+					w = TextInput(value).OnChange(func(string) { t.Fatal("adoption committed a user edit") })
+				})
 				w.Adopt(prev)
 			} else {
-				reactive.Flush()
+				rt.Flush()
 			}
 			if w.ed.HasSelection() || w.ed.Caret != len("새로운") || len(f.rebased) != 1 || f.rebased[0] != [2]string{"새로운", ""} {
 				t.Errorf("replacement selection leaked into new text: %+v, context %v", w.EditingState(), f.rebased)
@@ -141,17 +155,22 @@ func TestTextInputBindingDuringReplacement(t *testing.T) {
 // widget took ownership of the editor. It must not clear the new redo stack.
 func TestTextInputAdoptOwnsRedo(t *testing.T) {
 	useFakeIME(t)
+	rt := reactive.NewRuntime()
 	oldValue := ggui.State("가")
-	old := TextInput(oldValue)
-	old.ed.Replace("나")
-	if !old.ed.Undo() {
-		t.Fatal("expected undo")
-	}
-	next := TextInput(ggui.State("가"))
+	var old, next *TextInputWidget
+	dispose := rt.Root(func() {
+		old = TextInput(oldValue)
+		old.ed.Replace("나")
+		if !old.ed.Undo() {
+			t.Fatal("expected undo")
+		}
+		next = TextInput(ggui.State("가"))
+	})
+	defer dispose()
 	next.Adopt(old)
 	next.Adopt(old) // Multiple regions can offer the same predecessor.
 	oldValue.Set("다")
-	reactive.Flush()
+	rt.Flush()
 	if !next.ed.Redo() || next.ed.Text != "가나" || next.ed.Caret != len("가나") {
 		t.Fatalf("redo after rebuild: %q caret %d", next.ed.Text, next.ed.Caret)
 	}
@@ -174,14 +193,19 @@ func TestTextInputExternalWriteBeforeDirectInput(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			useFakeIME(t)
+			rt := reactive.NewRuntime()
 			value := ggui.State("가")
-			w := TextInput(value)
+			var w *TextInputWidget
+			dispose := rt.Root(func() {
+				w = TextInput(value)
+			})
+			defer dispose()
 			w.Interactive.Focused = true
 			f := w.ime.(*fakeIME)
 			f.show("ㄴ", len("ㄴ"))
 			value.Set("새")
 			tc.edit(w)
-			reactive.Flush()
+			rt.Flush()
 			if got := ggui.Untrack(value.Get); got != tc.want || w.ed.Text != tc.want || f.cancelled != 1 || w.composition != "" {
 				t.Fatalf("binding %q editor %q preedit %q cancelled %d, want %q and one cancel", got, w.ed.Text, w.composition, f.cancelled, tc.want)
 			}

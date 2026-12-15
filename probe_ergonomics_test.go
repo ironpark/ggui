@@ -159,7 +159,7 @@ func TestProbeSystemPreferencesReactiveAndFluentSetup(t *testing.T) {
 		rm := ggui.SystemReducedMotion()
 		hc := ggui.SystemHighContrast()
 		ac := ggui.SystemAccentColor()
-		summary = ggui.Derived(func() bool {
+		summary = ggui.Derived(func(ggui.Read) bool {
 			return rm.Get() && hc.Get() && ac.Get().A > 0
 		})
 		ggui.Watch(rm, func(bool) { rmWatches++ })
@@ -184,9 +184,11 @@ func TestProbeSystemPreferencesReactiveAndFluentSetup(t *testing.T) {
 		SetReducedMotion(true).
 		SetAccentColor(coral).
 		Setup(func() {
-			ggui.Observe(func() {
-				ggui.SetEnv(ggui.Untrack(ggui.UseEnv).With(ggui.ReducedMotionKey, ggui.SystemReducedMotion().Get()))
-			})
+			apply := func(rm bool) {
+				ggui.SetEnv(ggui.Untrack(ggui.UseEnv).With(ggui.ReducedMotionKey, rm))
+			}
+			apply(ggui.Peek(ggui.SystemReducedMotion()))
+			ggui.Watch(ggui.SystemReducedMotion(), apply)
 		})
 	defer p.Close()
 

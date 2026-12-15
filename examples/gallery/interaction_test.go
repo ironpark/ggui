@@ -10,13 +10,12 @@ import (
 )
 
 func galleryProbe(size ggui.Size) *ggui.Probe {
-	var p *ggui.Probe
-	dispose := ggui.Root(func() {
+	p := ggui.ProbeBuilder(ggui.WithHost(func(h ggui.Host) ggui.Widget {
 		build, setup, commands := newGallery()
-		p = ggui.ProbeBuilder(build, size).Setup(setup)
-		p.Shortcut("cmd+k", commands)
-	})
-	p.Setup(func() { ggui.OnCleanup(dispose) })
+		setup()
+		h.Shortcut("cmd+k", commands)
+		return build()
+	}), size)
 	p.Frame()
 	return p
 }

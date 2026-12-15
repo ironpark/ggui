@@ -140,7 +140,7 @@ func TestCanvasOnEscapeLIFOAndPrecedenceBeforeTrapAndShortcut(t *testing.T) {
 	k := &dummyKeyTarget{}
 
 	type state3 struct{ A, B, C bool }
-	sig := ggui.Derived(func() state3 { return state3{open1.Get(), open2.Get(), trapOpen.Get()} })
+	sig := ggui.Derived(func(ggui.Read) state3 { return state3{open1.Get(), open2.Get(), trapOpen.Get()} })
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.View(sig, func(s state3) ggui.Widget {
 			l := &escapeLayer{key: k}

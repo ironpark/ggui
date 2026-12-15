@@ -20,11 +20,14 @@ func (m *measured) Paint(*ggui.Canvas, ggui.Rect)               {}
 
 func TestCachedNestsAndFollowsScrollAndFor(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	leaf := &measured{}
 	items := ggui.State([]todo{{1, "a"}})
 	var list ggui.Widget
-	dispose := reactive.Observe(func() {
-		list = EachKeyed(items, func(t todo) int { return t.ID }, func(EachItem[todo]) ggui.Widget { return leaf })
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			list = EachKeyed(items, func(t todo) int { return t.ID }, func(EachItem[todo]) ggui.Widget { return leaf })
+		})
 	})
 	defer dispose()
 	inner := ggui.Cached(list)
@@ -38,7 +41,7 @@ func TestCachedNestsAndFollowsScrollAndFor(t *testing.T) {
 		t.Fatalf("leaf laid out %d times, want 1", leaf.layouts)
 	}
 	items.Set([]todo{{1, "a"}, {2, "b"}})
-	reactive.Flush()
+	rt.Flush()
 	outer.Layout(ggui.Tight(ggui.Sz(100, 100)), env)
 	if leaf.layouts != 3 {
 		t.Fatalf("leaf laid out %d times after the list grew through two caches, want 3", leaf.layouts)
@@ -121,23 +124,26 @@ func TestADeepReadReachesTheRootThroughEveryCache(t *testing.T) {
 	key := ggui.State(1)
 	rows := ggui.State([]todo{{1, "a"}})
 	leaf := &readsWidth{w: width}
+	rt := reactive.NewRuntime()
 	var tree ggui.Widget
-	dispose := reactive.Observe(func() {
-		tree = ggui.Cached(Column(
-			ggui.View(other, func(int) ggui.Widget { return Box().Size(5, 5) }),
-			ggui.If(show, func() ggui.Widget {
-				return ggui.Keyed(key, func(int) ggui.Widget {
-					return ggui.Cached(Column(EachKeyed(rows, func(t todo) int { return t.ID }, func(EachItem[todo]) ggui.Widget {
-						return ggui.View(rows, func([]todo) ggui.Widget { return ggui.Cached(Row(leaf)) })
-					})))
-				})
-			}),
-		))
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			tree = ggui.Cached(Column(
+				ggui.View(other, func(int) ggui.Widget { return Box().Size(5, 5) }),
+				ggui.If(show, func() ggui.Widget {
+					return ggui.Remount(key, func(int) ggui.Widget {
+						return ggui.Cached(Column(EachKeyed(rows, func(t todo) int { return t.ID }, func(EachItem[todo]) ggui.Widget {
+							return ggui.View(rows, func([]todo) ggui.Widget { return ggui.Cached(Row(leaf)) })
+						})))
+					})
+				}),
+			))
+		})
 	})
 	defer dispose()
 	env := ggui.Untrack(ggui.UseEnv)
 	layout := func() ggui.Size {
-		reactive.Flush()
+		rt.Flush()
 		return tree.Layout(ggui.Loose(ggui.Sz(500, 500)), env)
 	}
 	if got := layout(); got.W != 10 {

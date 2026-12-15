@@ -13,16 +13,12 @@ func workspaceProbe(t *testing.T) (*model, *ggui.Probe) {
 	now := time.Unix(100, 0)
 	restore := ggui.SetClock(func() time.Time { return now })
 	var m *model
-	var p *ggui.Probe
-	dispose := ggui.Root(func() {
+	p := ggui.ProbeBuilder(ggui.WithHost(func(h ggui.Host) ggui.Widget {
 		m = newModel()
-		p = ggui.ProbeBuilder(func() ggui.Widget { return ggui.Provide(ggui.ReducedMotionKey, true, build(m)) }, ggui.Sz(1040, 800))
-	})
-	p.Setup(func() {
 		bindTheme(m)
-		ggui.OnCleanup(dispose)
-	})
-	shortcuts(p, m)
+		shortcuts(h, m)
+		return ggui.Provide(ggui.ReducedMotionKey, true, build(m))
+	}), ggui.Sz(1040, 800))
 	t.Cleanup(func() {
 		p.Close()
 		restore()

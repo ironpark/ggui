@@ -126,7 +126,7 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 		ids[c.ID] = true
 	}
 	// Search text is lowered once per source change, not per keystroke.
-	m.search = ggui.Derived(func() [][]string {
+	m.search = ggui.Derived(func(ggui.Read) [][]string {
 		rows := m.rows.Get()
 		texts := make([][]string, len(rows))
 		for i, r := range rows {
@@ -138,7 +138,7 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 		}
 		return texts
 	})
-	m.filtered = ggui.Derived(func() []T {
+	m.filtered = ggui.Derived(func(ggui.Read) []T {
 		rows, q := m.rows.Get(), strings.ToLower(strings.TrimSpace(m.query.Get()))
 		if q == "" {
 			return rows
@@ -152,7 +152,7 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 		}
 		return result
 	})
-	m.ordered = ggui.Derived(func() []T {
+	m.ordered = ggui.Derived(func(ggui.Read) []T {
 		rows, sort := m.filtered.Get(), m.sort.Get()
 		c := m.sortable(sort.Column)
 		if c == nil {
@@ -167,7 +167,7 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 		})
 		return result
 	})
-	m.visible = ggui.Derived(func() []T {
+	m.visible = ggui.Derived(func(ggui.Read) []T {
 		rows := m.ordered.Get()
 		size := m.pageSize.Get()
 		start := min((m.Page()-1)*size, len(rows))
@@ -342,7 +342,7 @@ func dataTableToolbar[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 			title = c.ID
 		}
 		item := MenuItem(title, func() { m.SetColumnVisible(c.ID, !m.ColumnVisible(c.ID)) }).
-			BindChecked(ggui.Derived(func() bool { return m.ColumnVisible(c.ID) }))
+			BindChecked(ggui.Derived(func(ggui.Read) bool { return m.ColumnVisible(c.ID) }))
 		entries = append(entries, item)
 		items, titles = append(items, item), append(titles, title)
 	}
@@ -365,7 +365,7 @@ func dataTableToolbar[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 // headings for those that compare.
 func dataTableBody[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 	isEmpty := ggui.Map(m.visible, func(rows []T) bool { return len(rows) == 0 })
-	page := ggui.Derived(m.pageSelection)
+	page := ggui.Derived(func(ggui.Read) pageSelection { return m.pageSelection() })
 	return ggui.Reactive(func() ggui.Widget {
 		cols := []TableColumn[T]{Col("", func(row ggui.Readable[T]) ggui.Widget {
 			key := m.key(ggui.Untrack(row.Get))
@@ -408,8 +408,8 @@ func dataTableBody[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 func dataTableFooter[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 	summary := widget.Text("")
 	pageLabel := widget.Text("").NoWrap()
-	previous := Button("", func() { m.SetPage(m.Page() - 1) }).Outline().Size(ButtonSmall).BindDisabled(ggui.Derived(func() bool { return m.Page() <= 1 }))
-	next := Button("", func() { m.SetPage(m.Page() + 1) }).Outline().Size(ButtonSmall).BindDisabled(ggui.Derived(func() bool { return m.Page() >= m.PageCount() }))
+	previous := Button("", func() { m.SetPage(m.Page() - 1) }).Outline().Size(ButtonSmall).BindDisabled(ggui.Derived(func(ggui.Read) bool { return m.Page() <= 1 }))
+	next := Button("", func() { m.SetPage(m.Page() + 1) }).Outline().Size(ButtonSmall).BindDisabled(ggui.Derived(func(ggui.Read) bool { return m.Page() >= m.PageCount() }))
 	sizes := Select(ggui.Bind(m.PageSize, m.SetPageSize)).Options([]int{5, 10, 20, 50})
 	size := widget.Box(sizes).Width(72)
 	sizeLabel := widget.Text("").NoWrap()

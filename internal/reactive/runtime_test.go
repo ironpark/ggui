@@ -5,39 +5,34 @@ import (
 	"testing"
 )
 
-// A runtime's flush runs its own computations and its Base's, never another
-// runtime's: that is what keeps one Probe's frames from running the
-// effects of another, or of one a test forgot to close.
-func TestRuntimeFlushesOnlyItsOwnAndItsBase(t *testing.T) {
+// A runtime's flush runs only its own computations, never another runtime's.
+func TestRuntimeFlushesOnlyItsOwn(t *testing.T) {
 	a, b := NewRuntime(), NewRuntime()
 	n := State(0)
-	var inA, inB, inBase int
+	var inA, inB int
 	disposeA := a.Root(func() { Observe(func() { n.Get(); inA++ }) })
 	defer disposeA()
 	disposeB := b.Root(func() { Observe(func() { n.Get(); inB++ }) })
 	defer disposeB()
-	disposeBase := Observe(func() { n.Get(); inBase++ })
-	defer disposeBase()
-	inA, inB, inBase = 0, 0, 0
+	inA, inB = 0, 0
 
 	n.Set(1)
 	if !a.Flush() {
 		t.Fatal("a did not settle")
 	}
-	if inA != 1 || inB != 0 || inBase != 1 {
-		t.Fatalf("a's flush ran a=%d b=%d base=%d, want 1 0 1", inA, inB, inBase)
+	if inA != 1 || inB != 0 {
+		t.Fatalf("a's flush ran a=%d b=%d, want 1 0", inA, inB)
 	}
 	if b.Settled() {
 		t.Fatal("b took itself for settled with a stale computation")
 	}
 	b.Flush()
-	if inB != 1 || inBase != 1 {
-		t.Fatalf("b's flush ran b=%d base=%d, want 1 1", inB, inBase)
+	if inB != 1 {
+		t.Fatalf("b's flush ran b=%d, want 1", inB)
 	}
 }
 
-// A computation belongs to its owner's runtime, however deep, and one made
-// with no owner to Default.
+// A computation belongs to its owner's runtime, however deep.
 func TestComputationsInheritTheirOwnersRuntime(t *testing.T) {
 	rt := NewRuntime()
 	var inner *Computation
@@ -56,10 +51,8 @@ func TestComputationsInheritTheirOwnersRuntime(t *testing.T) {
 	if rt.Count() != 0 {
 		t.Fatalf("disposing the root left %d computations in the runtime", rt.Count())
 	}
-	free := Observe(func() {})
-	defer free()
 	if CurrentOwner() != nil {
-		t.Fatal("an owner leaked out of Observe")
+		t.Fatal("an owner leaked out of Root")
 	}
 }
 
@@ -163,9 +156,10 @@ func TestRuntimesRunOnGoroutinesOfTheirOwn(t *testing.T) {
 // one that marked it, or waits for the next pass if it comes earlier: the
 // sorted queue and the heap of what was marked meanwhile merge as one.
 func TestFlushOrdersComputationsMarkedMidPass(t *testing.T) {
+	rt := NewRuntime()
 	s, mid := State(0), State(0)
 	var log []string
-	dispose := Root(func() {
+	dispose := rt.Root(func() {
 		Observe(func() { mid.Get(); log = append(log, "early") })
 		Observe(func() {
 			if v := s.Get(); v > 0 {
@@ -177,10 +171,10 @@ func TestFlushOrdersComputationsMarkedMidPass(t *testing.T) {
 		Observe(func() { s.Get(); log = append(log, "last") })
 	})
 	defer dispose()
-	Flush()
+	rt.Flush()
 	log = nil
 	s.Set(1)
-	if !Flush() {
+	if !rt.Flush() {
 		t.Fatal("the flush did not settle")
 	}
 	if got, want := fmt.Sprint(log), "[writer between last early]"; got != want {
@@ -192,9 +186,10 @@ func TestFlushOrdersComputationsMarkedMidPass(t *testing.T) {
 // in, and a re-run reading fewer values leaves none of the old ones
 // subscribed.
 func TestRerunDropsReadsItNoLongerMakes(t *testing.T) {
+	rt := NewRuntime()
 	a, b, gate := State(0), State(0), State(true)
 	runs, cleaned := 0, 0
-	dispose := Root(func() {
+	dispose := rt.Root(func() {
 		Observe(func() {
 			runs++
 			a.Get()
@@ -206,15 +201,15 @@ func TestRerunDropsReadsItNoLongerMakes(t *testing.T) {
 	})
 	defer dispose()
 	gate.Set(false)
-	Flush()
+	rt.Flush()
 	runs = 0
 	b.Set(1)
-	Flush()
+	rt.Flush()
 	if runs != 0 {
 		t.Fatalf("a value read only by an earlier run ran the computation %d times", runs)
 	}
 	a.Set(1)
-	Flush()
+	rt.Flush()
 	if runs != 1 || cleaned != 2 {
 		t.Fatalf("runs %d and cleanups %d after a write, want 1 and 2", runs, cleaned)
 	}

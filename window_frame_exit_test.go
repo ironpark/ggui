@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggwd"
 )
 
@@ -35,7 +36,7 @@ func TestWindowFrameCloseStages(t *testing.T) {
 				}
 				switch stage {
 				case "tick":
-					Observe(closeOnChange)
+					reactive.Observe(closeOnChange)
 				case "settle", "backbuffer":
 					Effect(func() Cleanup { closeOnChange(); return nil })
 				}
@@ -101,7 +102,7 @@ func TestWindowFrameCycleStopsSubmission(t *testing.T) {
 			p := NewWindowProbe(func() Widget {
 				n := State(0)
 				if stage == "tick" {
-					Observe(func() { n.Set(n.Get() + 1) })
+					reactive.Observe(func() { n.Set(n.Get() + 1) })
 					return sized(10, 10)
 				}
 				return Reactive(func() Widget { n.Get(); return stateWritingLayout{n} })
@@ -169,7 +170,7 @@ func TestWindowWakeTimerDueNow(t *testing.T) {
 func TestWindowFrameNativeCycleStats(t *testing.T) {
 	p := NewWindowProbe(func() Widget {
 		n := State(0)
-		Observe(func() { n.Set(n.Get() + 1) })
+		reactive.Observe(func() { n.Set(n.Get() + 1) })
 		return sized(10, 10)
 	}, Sz(32, 32))
 	defer p.Close()

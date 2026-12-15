@@ -26,7 +26,10 @@ type source interface {
 
 // downstream is a memo's value seen from its Computation: the readers to carry
 // staleness on to.
-type downstream interface{ markSubsCheck() }
+type downstream interface {
+	markSubsCheck()
+	hasSubs() bool
+}
 
 // Readable is the read side of a reactive value. *StateValue and *DerivedValue both
 // satisfy it, so helpers such as Watch and Combine accept either.
@@ -73,6 +76,7 @@ func (s *StateValue[T]) GetAny() any { return s.Get() }
 // StateValue is a reactive value. Reads inside an Effect subscribe to it; writes
 // mark every subscriber dirty so the next frame recomputes them.
 type StateValue[T any] struct {
+	SourceSeal
 	// The runtime the value was made in, in a ggui_debug build, for the
 	// UI-goroutine check; empty, and first so as not to be padded,
 	// otherwise. See thread_debug.go.
@@ -237,10 +241,26 @@ func (s *StateValue[T]) copySubs(buf []*Computation) []*Computation {
 	return buf
 }
 
+func (s *StateValue[T]) hasSubs() bool {
+	s.mu.Lock()
+	n := len(s.subs)
+	s.mu.Unlock()
+	return n > 0
+}
+
 func (s *StateValue[T]) unsubscribe(e *Computation) {
 	s.mu.Lock()
 	delete(s.subs, e)
+	empty := len(s.subs) == 0
 	s.mu.Unlock()
+	if empty && s.memo != nil && s.memo.onLastUnsub != nil {
+		if !e.disposed {
+			sc := current()
+			sc.pendingDisconnect = append(sc.pendingDisconnect, s.memo)
+			return
+		}
+		s.memo.onLastUnsub()
+	}
 }
 
 // Set stores v and invalidates every subscriber. A write equal to the current
@@ -320,8 +340,12 @@ func (s *StateValue[T]) Update(fn func(T) T) {
 }
 
 func (s *StateValue[T]) LayoutVersion() uint64 {
-	if s.memo != nil {
-		Refresh(s.memo)
+	if s.memo != nil && !s.memo.disposed {
+		if s.memo.onVersion != nil {
+			s.memo.onVersion()
+		} else {
+			Refresh(s.memo)
+		}
 	}
 	return s.version
 }

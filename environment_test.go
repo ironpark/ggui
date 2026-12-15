@@ -109,13 +109,16 @@ func TestResolveTextScalesTheInheritedStyle(t *testing.T) {
 
 func TestSetEnvRebuildsReaders(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	old := Untrack(UseEnv)
 	defer SetEnv(old)
 	builds := 0
-	dispose := reactive.Observe(func() { builds++; _ = UseEnv().Background() })
+	dispose := rt.Root(func() {
+		reactive.Observe(func() { builds++; _ = UseEnv().Background() })
+	})
 	defer dispose()
 	SetEnv(Env{}.With(BackgroundKey, color.Color(color.Black)))
-	reactive.Flush()
+	rt.Flush()
 	if builds != 2 {
 		t.Fatalf("builds = %d after SetEnv, want 2", builds)
 	}
@@ -207,21 +210,23 @@ func TestCurrentEnvIsTheSubtreesInLayoutAndTheAppsElsewhere(t *testing.T) {
 // the application environment is replaced.
 func TestCurrentEnvSubscribesOnlyOutsideLayout(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	k := NewEnvKey[int]("n")
 	var outside, inside int
-	stop := Observe(func() {
-		outside++
-		CurrentEnv()
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			outside++
+			CurrentEnv()
+		})
+		reactive.Observe(func() {
+			inside++
+			defer reactive.EnterLayout()()
+			CurrentEnv()
+		})
 	})
-	defer stop()
-	stopIn := Observe(func() {
-		inside++
-		defer reactive.EnterLayout()()
-		CurrentEnv()
-	})
-	defer stopIn()
+	defer dispose()
 	SetEnv(UseEnv().With(k, 1))
-	reactive.Base().Flush()
+	rt.Flush()
 	if outside != 2 {
 		t.Errorf("read outside layout ran %d times, want 2", outside)
 	}

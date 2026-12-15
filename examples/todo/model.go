@@ -72,7 +72,7 @@ func newModel() *model {
 		Confirm: ggui.State(false),
 		nextID:  1,
 	}
-	m.Visible = ggui.Derived(func() []*Todo {
+	m.Visible = ggui.Derived(func(ggui.Read) []*Todo {
 		f, todos := m.Show.Get(), m.Todos.Get()
 		out := make([]*Todo, 0, len(todos))
 		for _, t := range todos {
@@ -84,7 +84,7 @@ func newModel() *model {
 	})
 	// One pass counts the list for the three readers of its numbers.
 	type tally struct{ total, done int }
-	counts := ggui.Derived(func() tally {
+	counts := ggui.Derived(func(ggui.Read) tally {
 		var c tally
 		for _, t := range m.Todos.Get() {
 			c.total++

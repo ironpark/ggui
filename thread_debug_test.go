@@ -108,7 +108,7 @@ func TestParallelProbesDoNotTripEachOther(t *testing.T) {
 			n := State(0)
 			var doubled *DerivedValue[int]
 			p := ProbeBuilder(func() Widget { return sized(0, 0) }, Sz(10, 10)).Setup(func() {
-				doubled = Derived(func() int { return 2 * n.Get() })
+				doubled = Derived(func(Read) int { return 2 * n.Get() })
 				Effect(func() Cleanup { n.Get(); return nil })
 			})
 			defer p.Close()

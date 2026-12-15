@@ -51,15 +51,19 @@ func TestTweenRetargetsFromCurrentValue(t *testing.T) {
 
 func TestTweenDrivesEffects(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	activeWorld().anims.list = nil
 	tw := Tween(0, 100*time.Millisecond)
 	runs := 0
-	reactive.Observe(func() { tw.Get(); runs++ })
+	dispose := rt.Root(func() {
+		reactive.Observe(func() { tw.Get(); runs++ })
+	})
+	defer dispose()
 	tw.Set(10)
 	t0 := time.Unix(0, 0)
 	activeWorld().anims.step(t0)
 	activeWorld().anims.step(t0.Add(50 * time.Millisecond))
-	reactive.Flush()
+	rt.Flush()
 	if runs != 2 {
 		t.Fatalf("effect ran %d times, want 2 after the value moved", runs)
 	}
@@ -150,7 +154,7 @@ func TestAnimationCleanupOnlyStopsOwnedValues(t *testing.T) {
 	sp.Set(200)
 	tw.Jump(300)
 	sp.Jump(300)
-	activeWorld().anims.step(outside.start.Add(500 * time.Millisecond))
+	outside.w.anims.step(outside.start.Add(500 * time.Millisecond))
 	if Untrack(tw.Get) != tv || Untrack(sp.Get) != sv {
 		t.Fatal("a disposed owner's animation changed value")
 	}
@@ -184,24 +188,25 @@ func TestAnimationCreatedDuringStepIsNotDropped(t *testing.T) {
 // changes, through a Watch that their owner disposes.
 func TestTweenOfAndSpringOfFollowTheirSource(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	activeWorld().anims.list = nil
 	src := State(10.0)
 	var tw *TweenValue[float64]
 	var sp *SpringValue[float64]
-	dispose := Root(func() {
+	dispose := rt.Root(func() {
 		tw = TweenOf(src, time.Second).Easing(EaseLinear)
 		sp = SpringOf(src)
 	})
 	if Untrack(tw.Get) != 10 || Untrack(sp.Get) != 10 {
 		t.Fatalf("start = %v, %v; want the source's 10", Untrack(tw.Get), Untrack(sp.Get))
 	}
-	reactive.FlushUsers(nil) // the first Watch run sets the target it already has
+	rt.FlushUsers(nil) // the first Watch run sets the target it already has
 	src.Set(110)
-	reactive.Flush()
-	reactive.FlushUsers(nil)
+	rt.Flush()
+	rt.FlushUsers(nil)
 	t0 := time.Unix(0, 0)
-	activeWorld().anims.step(t0)
-	activeWorld().anims.step(t0.Add(500 * time.Millisecond))
+	worldOf(rt).anims.step(t0)
+	worldOf(rt).anims.step(t0.Add(500 * time.Millisecond))
 	if got := Untrack(tw.Get); got != 60 {
 		t.Fatalf("tween halfway = %v, want 60", got)
 	}
@@ -210,8 +215,8 @@ func TestTweenOfAndSpringOfFollowTheirSource(t *testing.T) {
 	}
 	dispose()
 	src.Set(0)
-	reactive.Flush()
-	reactive.FlushUsers(nil)
+	rt.Flush()
+	rt.FlushUsers(nil)
 	if tw.Target() != 110 {
 		t.Fatal("a disposed TweenOf still followed its source")
 	}
@@ -219,9 +224,10 @@ func TestTweenOfAndSpringOfFollowTheirSource(t *testing.T) {
 
 func TestAnimationCanLoseOwnerDuringStep(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	var tw *TweenValue[float64]
 	var dispose func()
-	dispose = Root(func() {
+	dispose = rt.Root(func() {
 		tw = Tween(0.0, time.Second).Easing(func(p float64) float64 {
 			if p > 0 {
 				dispose()
@@ -232,12 +238,12 @@ func TestAnimationCanLoseOwnerDuringStep(t *testing.T) {
 	defer dispose()
 	tw.Set(100)
 	t0 := time.Unix(100, 0)
-	activeWorld().anims.step(t0)
-	activeWorld().anims.step(t0.Add(500 * time.Millisecond))
+	worldOf(rt).anims.step(t0)
+	worldOf(rt).anims.step(t0.Add(500 * time.Millisecond))
 	if Untrack(tw.Get) != 0 || tw.running {
 		t.Fatal("step updated an animation after its owner was disposed")
 	}
-	for _, s := range activeWorld().anims.list {
+	for _, s := range worldOf(rt).anims.list {
 		if s == tw {
 			t.Fatal("step restored the disposed animation's registration")
 		}
@@ -800,16 +806,17 @@ func makeFollower(src Readable[float64]) *TweenValue[float64] { return TweenOf(s
 // A TweenOf started by its source changing is counted where it was made to
 // follow the source, not at the Watch that runs it.
 func TestAFollowingTweenIsStartedWhereItWasMade(t *testing.T) {
-	a := &activeWorld().anims
+	rt := reactive.NewRuntime()
+	a := &worldOf(rt).anims
 	a.list, a.origins = nil, nil
 	src := State(0.0)
 	var tw *TweenValue[float64]
-	dispose := Root(func() { tw = makeFollower(src) })
+	dispose := rt.Root(func() { tw = makeFollower(src) })
 	defer dispose()
-	reactive.FlushUsers(nil)
+	rt.FlushUsers(nil)
 	src.Set(1)
-	reactive.Flush()
-	reactive.FlushUsers(nil)
+	rt.Flush()
+	rt.FlushUsers(nil)
 	if !tw.running || len(a.origins) != 1 {
 		t.Fatalf("running %v with %d origins", tw.running, len(a.origins))
 	}

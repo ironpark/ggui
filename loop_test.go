@@ -28,7 +28,7 @@ func TestCloseDisposesEverythingBuilt(t *testing.T) {
 	}
 	p.Close()
 	n.Set(1)
-	if !reactive.Flush() {
+	if !p.runtime().Flush() {
 		t.Fatal("flush did not settle")
 	}
 	if runs != 2 {
@@ -415,25 +415,28 @@ func TestPacedAsksForTheNextStepAlone(t *testing.T) {
 
 func TestInnerEffectDisposedWhenOuterReruns(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	outerDep, innerDep := State(0), State(0)
 	innerRuns := 0
-	dispose := reactive.Observe(func() {
-		outerDep.Get()
-		reactive.Observe(func() { innerDep.Get(); innerRuns++ })
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			outerDep.Get()
+			reactive.Observe(func() { innerDep.Get(); innerRuns++ })
+		})
 	})
 	defer dispose()
 	if innerRuns != 1 {
 		t.Fatalf("innerRuns = %d after setup, want 1", innerRuns)
 	}
 	innerDep.Set(1)
-	reactive.Flush()
+	rt.Flush()
 	if innerRuns != 2 {
 		t.Fatalf("innerRuns = %d after inner change, want 2", innerRuns)
 	}
 	outerDep.Set(1) // outer re-runs: old inner disposed, one new inner created
-	reactive.Flush()
+	rt.Flush()
 	innerDep.Set(2)
-	reactive.Flush()
+	rt.Flush()
 	if innerRuns != 4 {
 		t.Fatalf("innerRuns = %d, want 4 (not 5: the stale inner must not fire)", innerRuns)
 	}
@@ -441,20 +444,23 @@ func TestInnerEffectDisposedWhenOuterReruns(t *testing.T) {
 
 func TestDerivedInsideBuilderDoesNotAccumulate(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	rebuild, n := State(0), State(1)
 	computes := 0
-	dispose := reactive.Observe(func() {
-		rebuild.Get()
-		m := Derived(func() int { computes++; return n.Get() * 2 })
-		reactive.Observe(func() { m.Get() })
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			rebuild.Get()
+			m := Derived(func(Read) int { computes++; return n.Get() * 2 })
+			reactive.Observe(func() { m.Get() })
+		})
 	})
 	defer dispose()
 	rebuild.Set(1)
 	rebuild.Set(2)
-	reactive.Flush()
+	rt.Flush()
 	computes = 0
 	n.Set(5)
-	reactive.Flush()
+	rt.Flush()
 	if computes != 1 {
 		t.Fatalf("computes = %d after one change, want 1 live Derived", computes)
 	}
@@ -462,16 +468,19 @@ func TestDerivedInsideBuilderDoesNotAccumulate(t *testing.T) {
 
 func TestOnCleanupRunsBeforeRerunAndOnDispose(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	dep := State(0)
 	var log []string
-	dispose := reactive.Observe(func() {
-		v := dep.Get()
-		log = append(log, "run")
-		OnCleanup(func() { log = append(log, "cleanup") })
-		_ = v
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			v := dep.Get()
+			log = append(log, "run")
+			OnCleanup(func() { log = append(log, "cleanup") })
+			_ = v
+		})
 	})
 	dep.Set(1)
-	reactive.Flush()
+	rt.Flush()
 	dispose()
 	dispose() // idempotent
 	want := []string{"run", "cleanup", "run", "cleanup"}
@@ -497,22 +506,25 @@ func TestOnCleanupOutsideEffectPanics(t *testing.T) {
 
 func TestUntrackAndPeekDoNotSubscribe(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	a, b := State(0), State(0)
 	runs := 0
-	dispose := reactive.Observe(func() {
-		runs++
-		Untrack(func() struct {
-		} {
-			a.Get()
-			return struct {
-			}{}
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			runs++
+			Untrack(func() struct {
+			} {
+				a.Get()
+				return struct {
+				}{}
+			})
+			Untrack(b.Get)
 		})
-		Untrack(b.Get)
 	})
 	defer dispose()
 	a.Set(1)
 	b.Set(1)
-	reactive.Flush()
+	rt.Flush()
 	if runs != 1 {
 		t.Fatalf("runs = %d, want 1: untracked reads must not subscribe", runs)
 	}
@@ -520,21 +532,24 @@ func TestUntrackAndPeekDoNotSubscribe(t *testing.T) {
 
 func TestFlushSkipsEffectsDisposedEarlierInThePass(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	dep := State(0)
 	staleRuns := 0
-	dispose := reactive.Observe(func() {
-		dep.Get()
-		gen := Untrack(dep.Get)
+	dispose := rt.Root(func() {
 		reactive.Observe(func() {
 			dep.Get()
-			if gen != Untrack(dep.Get) {
-				staleRuns++ // a child from an older parent run fired
-			}
+			gen := Untrack(dep.Get)
+			reactive.Observe(func() {
+				dep.Get()
+				if gen != Untrack(dep.Get) {
+					staleRuns++ // a child from an older parent run fired
+				}
+			})
 		})
 	})
 	defer dispose()
 	dep.Set(1)
-	reactive.Flush()
+	rt.Flush()
 	if staleRuns != 0 {
 		t.Fatalf("a disposed child effect ran %d times", staleRuns)
 	}
@@ -542,16 +557,20 @@ func TestFlushSkipsEffectsDisposedEarlierInThePass(t *testing.T) {
 
 func TestReactiveRebuildsWithoutParent(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	leaf := State("a")
 	parentBuilds, leafBuilds := 0, 0
 	var root Widget
-	dispose := reactive.Observe(func() {
-		parentBuilds++
-		root = column(Reactive(func() Widget { leafBuilds++; return labelled(leaf.Get()) }))
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			parentBuilds++
+			root = column(Reactive(func() Widget { leafBuilds++; return labelled(leaf.Get()) }))
+		})
 	})
 	defer dispose()
+	root.Layout(Loose(Sz(100, 100)), Env{})
 	leaf.Set("b")
-	reactive.Flush()
+	rt.Flush()
 	if parentBuilds != 1 || leafBuilds != 2 {
 		t.Fatalf("parentBuilds = %d, leafBuilds = %d; want 1 and 2", parentBuilds, leafBuilds)
 	}
@@ -562,20 +581,23 @@ func TestReactiveRebuildsWithoutParent(t *testing.T) {
 
 func TestComponentRunsSetupOnceAndKeepsState(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	setups, builds := 0, 0
 	var local *StateValue[int]
 	var c *ComponentWidget
-	dispose := reactive.Observe(func() {
-		c = Component(func() Widget {
-			setups++
-			local = State(0)
-			return Reactive(func() Widget { builds++; return sized(float64(local.Get()), 1) })
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			c = Component(func() Widget {
+				setups++
+				local = State(0)
+				return Reactive(func() Widget { builds++; return sized(float64(local.Get()), 1) })
+			})
 		})
 	})
 	defer dispose()
 	c.Layout(Loose(Sz(100, 100)), Env{}) // mounts
 	local.Set(7)
-	reactive.Flush()
+	rt.Flush()
 	if setups != 1 || builds != 2 {
 		t.Fatalf("setups = %d, builds = %d; want 1 and 2", setups, builds)
 	}
@@ -586,20 +608,23 @@ func TestComponentRunsSetupOnceAndKeepsState(t *testing.T) {
 
 func TestComponentSetupDoesNotSubscribeParent(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	dep := State(0)
 	parentBuilds := 0
 	var c *ComponentWidget
-	dispose := reactive.Observe(func() {
-		parentBuilds++
-		c = Component(func() Widget {
-			dep.Get() // read during setup
-			return Reactive(func() Widget { return sized(0, 0) })
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			parentBuilds++
+			c = Component(func() Widget {
+				dep.Get() // read during setup
+				return Reactive(func() Widget { return sized(0, 0) })
+			})
 		})
 	})
 	defer dispose()
 	c.Layout(Loose(Sz(100, 100)), Env{})
 	dep.Set(1)
-	reactive.Flush()
+	rt.Flush()
 	if parentBuilds != 1 {
 		t.Fatalf("parent rebuilt %d times on a setup read, want 1", parentBuilds)
 	}
@@ -607,24 +632,27 @@ func TestComponentSetupDoesNotSubscribeParent(t *testing.T) {
 
 func TestComponentDisposedWithParent(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	parentDep, leaf := State(0), State(0)
 	setups, builds := 0, 0
 	var c *ComponentWidget
-	dispose := reactive.Observe(func() {
-		parentDep.Get()
-		c = Component(func() Widget {
-			setups++
-			return Reactive(func() Widget { builds++; leaf.Get(); return sized(0, 0) })
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			parentDep.Get()
+			c = Component(func() Widget {
+				setups++
+				return Reactive(func() Widget { builds++; leaf.Get(); return sized(0, 0) })
+			})
 		})
 	})
 	defer dispose()
 	c.Layout(Loose(Sz(100, 100)), Env{})
 	parentDep.Set(1)
-	reactive.Flush()
+	rt.Flush()
 	c.Layout(Loose(Sz(100, 100)), Env{})
 	builds = 0
 	leaf.Set(1)
-	reactive.Flush()
+	rt.Flush()
 	if setups != 2 || builds != 1 {
 		t.Fatalf("setups = %d, builds = %d; want 2 setups and 1 live builder", setups, builds)
 	}
@@ -632,9 +660,10 @@ func TestComponentDisposedWithParent(t *testing.T) {
 
 func TestChildCleanupCanDisposeSibling(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	var stopSibling func()
 	var cleaned []int
-	dispose := Root(func() {
+	dispose := rt.Root(func() {
 		reactive.Observe(func() { OnCleanup(func() { cleaned = append(cleaned, 0); stopSibling() }) })
 		stopSibling = reactive.Observe(func() { OnCleanup(func() { cleaned = append(cleaned, 1) }) })
 		reactive.Observe(func() { OnCleanup(func() { cleaned = append(cleaned, 2) }) })
@@ -648,10 +677,11 @@ func TestChildCleanupCanDisposeSibling(t *testing.T) {
 
 func TestEffectRemovalPreservesExecutionOrder(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	n := State(0)
 	var seen []int
 	var stops []func()
-	dispose := Root(func() {
+	dispose := rt.Root(func() {
 		for i := range 5 {
 			stops = append(stops, reactive.Observe(func() { n.Get(); seen = append(seen, i) }))
 		}
@@ -661,7 +691,7 @@ func TestEffectRemovalPreservesExecutionOrder(t *testing.T) {
 	stops[3]()
 	seen = nil
 	n.Set(1)
-	if !reactive.Flush() {
+	if !rt.Flush() {
 		t.Fatal("effects did not settle")
 	}
 	if len(seen) != 3 || seen[0] != 0 || seen[1] != 2 || seen[2] != 4 {
@@ -685,7 +715,7 @@ func TestEqualDerivedPropsDoNotRebuild(t *testing.T) {
 	tick := State(0)
 	builds := 0
 	p := ProbeBuilder(func() Widget {
-		props := Derived(func() mountProps { tick.Get(); return mountProps{Title: "a", Tags: []string{"x"}} })
+		props := Derived(func(Read) mountProps { tick.Get(); return mountProps{Title: "a", Tags: []string{"x"}} })
 		return View(props, func(value mountProps) Widget { builds++; return labelled(value.Title) })
 	}, Sz(200, 200))
 	defer p.Close()
@@ -703,11 +733,12 @@ func TestEqualDerivedPropsDoNotRebuild(t *testing.T) {
 // every write, as it always has: there is nothing to compare it with.
 func TestSignalWithoutEqualityNotifiesEveryWrite(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	s := State([]int{1})
 	runs := 0
-	defer reactive.Observe(func() { s.Get(); runs++ })()
+	defer rt.Root(func() { reactive.Observe(func() { s.Get(); runs++ }) })()
 	s.Set([]int{1})
-	reactive.Flush()
+	rt.Flush()
 	if runs != 2 {
 		t.Fatalf("effect ran %d times, want a notification for an uncomparable write", runs)
 	}

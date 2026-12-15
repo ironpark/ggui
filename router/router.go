@@ -120,7 +120,7 @@ func (r *Router) View() ggui.Widget {
 			r.root.Set(nil)
 		})
 		r.traverse(r.start())
-		return ggui.Keyed(r.root, r.build)
+		return ggui.Remount(r.root, r.build)
 	})
 }
 
@@ -295,7 +295,7 @@ func (r *Router) build(e *entry) ggui.Widget {
 	}
 	rt := e.inst.route
 	if rt.kind == kindLayout {
-		return rt.layout(c, ggui.Keyed(e.child, r.build))
+		return rt.layout(c, ggui.Remount(e.child, r.build))
 	}
 	return rt.page(c)
 }

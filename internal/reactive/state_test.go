@@ -8,10 +8,12 @@ import (
 
 // counter observes r and counts the runs, for a test asking whether a write
 // reached a reader. It is disposed when the test ends.
-func counter[T any](t *testing.T, r Readable[T]) *int {
+func counter[T any](t *testing.T, rt *Runtime, r Readable[T]) *int {
 	t.Helper()
 	runs := 0
-	dispose := Observe(func() { r.Get(); runs++ })
+	dispose := rt.Root(func() {
+		Observe(func() { r.Get(); runs++ })
+	})
 	t.Cleanup(dispose)
 	runs = 0
 	return &runs
@@ -19,16 +21,17 @@ func counter[T any](t *testing.T, r Readable[T]) *int {
 
 func TestEqualWriteNotifiesNoOne(t *testing.T) {
 	t.Parallel()
+	rt := NewRuntime()
 	s := State(3)
-	runs := counter(t, s)
+	runs := counter(t, rt, s)
 	state, layout := StateGen(), LayoutGen()
 	s.Set(3)
-	Flush()
+	rt.Flush()
 	if *runs != 0 || StateGen() != state || LayoutGen() != layout {
 		t.Fatalf("an equal write ran the reader %d times and moved the generations", *runs)
 	}
 	s.Set(4)
-	Flush()
+	rt.Flush()
 	if *runs != 1 || StateGen() == state || LayoutGen() == layout {
 		t.Fatalf("a new value ran the reader %d times, want 1, and must advance both generations", *runs)
 	}
@@ -56,43 +59,44 @@ func (s square) Equal(o shape) bool { q, ok := o.(square); return ok && q == s }
 
 func TestSetDropsWritesTheTypeCallsEqual(t *testing.T) {
 	t.Parallel()
+	rt := NewRuntime()
 	p := State(point{1, 2, nil})
-	pRuns := counter(t, p)
+	pRuns := counter(t, rt, p)
 	p.Set(point{1, 2, []string{"ignored by Equal"}})
-	Flush()
+	rt.Flush()
 	if *pRuns != 0 {
 		t.Fatal("a write its type's Equal accepts notified the reader")
 	}
 
 	at := time.Unix(100, 0)
 	when := State(at.UTC())
-	whenRuns := counter(t, when)
+	whenRuns := counter(t, rt, when)
 	when.Set(at.In(time.FixedZone("X", 3600)))
-	Flush()
+	rt.Flush()
 	if *whenRuns != 0 {
 		t.Fatal("the same instant in another zone notified the reader")
 	}
 
 	n := State[*ref](nil)
-	nRuns := counter(t, n)
+	nRuns := counter(t, rt, n)
 	n.Set(nil)
-	Flush()
+	rt.Flush()
 	if *nRuns != 0 {
 		t.Fatal("writing nil over nil notified the reader")
 	}
 	n.Set(&ref{1})
 	n.Set(&ref{1})
-	Flush()
+	rt.Flush()
 	if *nRuns != 1 {
 		t.Fatalf("nil then two equal nodes ran the reader %d times, want 1", *nRuns)
 	}
 
 	sh := State[shape](nil)
-	shRuns := counter(t, sh)
+	shRuns := counter(t, rt, sh)
 	sh.Set(nil)
 	sh.Set(square(2))
 	sh.Set(square(2))
-	Flush()
+	rt.Flush()
 	if *shRuns != 1 {
 		t.Fatalf("an interface with Equal ran its reader %d times for nil, 2, 2; want 1", *shRuns)
 	}
@@ -100,10 +104,11 @@ func TestSetDropsWritesTheTypeCallsEqual(t *testing.T) {
 
 func TestIncomparableAndInterfaceValuesNotifyEveryWrite(t *testing.T) {
 	t.Parallel()
+	rt := NewRuntime()
 	list := State([]int{1})
-	listRuns := counter(t, list)
+	listRuns := counter(t, rt, list)
 	list.Set([]int{1})
-	Flush()
+	rt.Flush()
 	if *listRuns != 1 {
 		t.Fatalf("an equal slice ran the reader %d times, want 1: slices have no equality", *listRuns)
 	}
@@ -111,11 +116,11 @@ func TestIncomparableAndInterfaceValuesNotifyEveryWrite(t *testing.T) {
 	// == on an interface panics for a dynamic value that is not comparable,
 	// so an interface-typed state never compares.
 	v := State[any](1)
-	vRuns := counter(t, v)
+	vRuns := counter(t, rt, v)
 	v.Set(1)
 	v.Set([]int{1})
 	v.Set([]int{1})
-	Flush()
+	rt.Flush()
 	if *vRuns != 1 || Untrack(v.Get) == nil {
 		t.Fatalf("interface writes ran the reader %d times, want once per flush", *vRuns)
 	}
@@ -123,17 +128,18 @@ func TestIncomparableAndInterfaceValuesNotifyEveryWrite(t *testing.T) {
 
 func TestWithEqualReplacesTheRedundantWriteTest(t *testing.T) {
 	t.Parallel()
+	rt := NewRuntime()
 	near := func(a, b float64) bool { return a-b < 0.5 && b-a < 0.5 }
 	s := State(1.0).WithEqual(near)
-	runs := counter(t, s)
+	runs := counter(t, rt, s)
 	s.Set(1.2)
-	Flush()
+	rt.Flush()
 	if *runs != 0 || Untrack(s.Get) != 1.0 {
 		t.Fatalf("a write within tolerance ran %d times and stored %v", *runs, Untrack(s.Get))
 	}
 	s.WithEqual(nil)
 	s.Set(1.0)
-	Flush()
+	rt.Flush()
 	if *runs != 1 {
 		t.Fatalf("with no equality an equal write ran the reader %d times, want 1", *runs)
 	}
@@ -195,17 +201,20 @@ type form struct {
 
 func TestLensAndFieldReadAndWriteOnePart(t *testing.T) {
 	t.Parallel()
+	rt := NewRuntime()
 	f := State(form{Name: "ann", Age: 30})
 	name := f.Lens(func(v form) string { return v.Name }, func(v form, n string) form { v.Name = n; return v })
 	age := f.Field(func(v *form) *int { return &v.Age })
 
 	var seen []string
-	dispose := Observe(func() { seen = append(seen, name.Get()) })
+	dispose := rt.Root(func() {
+		Observe(func() { seen = append(seen, name.Get()) })
+	})
 	defer dispose()
 
 	name.Set("bob")
 	age.Update(func(a int) int { return a + 1 })
-	Flush()
+	rt.Flush()
 	if got := Untrack(f.Get); got != (form{"bob", 31}) {
 		t.Fatalf("the whole is %+v, want {bob 31}", got)
 	}

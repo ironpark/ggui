@@ -248,6 +248,7 @@ func (a *animator) step(now time.Time) {
 // duration. Build one with Tween, or TweenWith for a value that is not a
 // number.
 type TweenValue[T any] struct {
+	reactive.SourceSeal
 	w        *world // whose frames step it, from creation
 	sig      *StateValue[T]
 	duration time.Duration
@@ -275,14 +276,37 @@ func TweenWith[T any](v T, d time.Duration, lerp func(a, b T, t float64) T) *Twe
 	if lerp == nil {
 		panic("ggui: TweenWith requires a non-nil lerp")
 	}
-	t := &TweenValue[T]{w: ownerWorld(), sig: State(v), duration: d, ease: EaseOut, lerp: lerp, from: v, to: v}
+	t := &TweenValue[T]{w: boundWorld(), sig: State(v), duration: d, ease: EaseOut, lerp: lerp, from: v, to: v}
 	if reactive.CurrentOwner() != nil {
 		OnCleanup(func() {
 			t.disposed, t.running = true, false
-			t.w.anims.remove(t)
+			if t.w != nil {
+				t.w.anims.remove(t)
+			}
 		})
 	}
 	return t
+}
+
+func resolveAnimWorld(cur *world, s stepper, running bool) *world {
+	if bw := boundWorld(); bw != nil && (cur == nil || cur == unattachedWorld()) {
+		if cur != nil && cur != bw {
+			cur.anims.remove(s)
+		}
+		if running {
+			bw.anims.add(s)
+		}
+		return bw
+	}
+	if cur == nil {
+		return unattachedWorld()
+	}
+	return cur
+}
+
+func (t *TweenValue[T]) resolveWorld() *world {
+	t.w = resolveAnimWorld(t.w, t, t.running)
+	return t.w
 }
 
 // TweenOf creates a TweenValue that follows src: it starts at src's value and
@@ -316,7 +340,12 @@ func (t *TweenValue[T]) Delay(d time.Duration) *TweenValue[T] { t.delay = d; ret
 
 // Get returns the current value and subscribes the running Effect, so a
 // Builder that reads it rebuilds as the value moves.
-func (t *TweenValue[T]) Get() T { return t.sig.Get() }
+func (t *TweenValue[T]) Get() T {
+	if t.running {
+		t.resolveWorld()
+	}
+	return t.sig.Get()
+}
 
 // GetAny returns the value as any and subscribes, for Sprintf.
 func (t *TweenValue[T]) GetAny() any { return t.Get() }
@@ -333,15 +362,16 @@ func (t *TweenValue[T]) Set(target T) {
 		return
 	}
 	t.from, t.to = Untrack(t.sig.Get), target
+	w := t.resolveWorld()
 	if t.duration <= 0 && t.delay <= 0 || property.Equal(t.from, t.to) {
 		t.sig.Set(target)
 		t.running = false
-		t.w.anims.remove(t)
+		w.anims.remove(t)
 		return
 	}
 	t.start = time.Time{} // taken from the first step
 	t.running = true
-	t.w.anims.add(t)
+	w.anims.add(t)
 }
 
 // Jump moves to v at once, with no animation.
@@ -350,7 +380,7 @@ func (t *TweenValue[T]) Jump(v T) {
 		return
 	}
 	t.from, t.to, t.running = v, v, false
-	t.w.anims.remove(t)
+	t.resolveWorld().anims.remove(t)
 	t.sig.Set(v)
 }
 
@@ -396,6 +426,7 @@ func lerpNumber[T Number](a, b T, t float64) T { return T(float64(a) + (float64(
 // settles. Build one with Spring, or SpringWith for a value that is not a
 // number.
 type SpringValue[T any] struct {
+	reactive.SourceSeal
 	w        *world // whose frames step it, from creation
 	sig      *StateValue[T]
 	vec      Vector[T]
@@ -426,17 +457,24 @@ func SpringWith[T any](v T, vec Vector[T]) *SpringValue[T] {
 		panic("ggui: SpringWith requires a Vector with Split and Join")
 	}
 	c := vec.Split(v)
-	s := &SpringValue[T]{w: ownerWorld(), sig: State(v), vec: vec, goal: v}
+	s := &SpringValue[T]{w: boundWorld(), sig: State(v), vec: vec, goal: v}
 	for i := range s.k {
 		s.k[i] = kinetics.NewSpring(c[i])
 	}
 	if reactive.CurrentOwner() != nil {
 		OnCleanup(func() {
 			s.disposed, s.running = true, false
-			s.w.anims.remove(s)
+			if s.w != nil {
+				s.w.anims.remove(s)
+			}
 		})
 	}
 	return s
+}
+
+func (s *SpringValue[T]) resolveWorld() *world {
+	s.w = resolveAnimWorld(s.w, s, s.running)
+	return s.w
 }
 
 // SpringOf creates a SpringValue that follows src, as TweenOf does for a tween.
@@ -465,7 +503,12 @@ func (s *SpringValue[T]) Damping(d float64) *SpringValue[T] {
 }
 
 // Get returns the current value and subscribes the running Effect.
-func (s *SpringValue[T]) Get() T { return s.sig.Get() }
+func (s *SpringValue[T]) Get() T {
+	if s.running {
+		s.resolveWorld()
+	}
+	return s.sig.Get()
+}
 
 // GetAny returns the value as any and subscribes, for Sprintf.
 func (s *SpringValue[T]) GetAny() any { return s.Get() }
@@ -498,7 +541,7 @@ func (s *SpringValue[T]) Set(target T) {
 	if !s.running {
 		s.last = time.Time{}
 		s.running = true
-		s.w.anims.add(s)
+		s.resolveWorld().anims.add(s)
 	}
 }
 
@@ -512,7 +555,7 @@ func (s *SpringValue[T]) Jump(v T) {
 	for i := range s.k {
 		s.k[i].Pos, s.k[i].Vel, s.k[i].To = c[i], 0, c[i]
 	}
-	s.w.anims.remove(s)
+	s.resolveWorld().anims.remove(s)
 	s.sig.Set(v)
 }
 

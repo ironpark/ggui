@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
 )
 
@@ -177,7 +178,8 @@ func TestAppOpenURLReactiveOwnerAutoCleanup(t *testing.T) {
 	var gotURLs []string
 	var gotFiles [][]string
 
-	dispose := Root(func() {
+	rt := reactive.NewRuntime()
+	dispose := rt.Root(func() {
 		a.OnOpenURL(func(u string) { gotURLs = append(gotURLs, u) })
 		a.OnOpenFiles(func(paths []string) { gotFiles = append(gotFiles, paths) })
 	})

@@ -85,7 +85,7 @@ func build(n *ggui.StateValue[int]) ggui.Widget {
 	return widget.If(cond, func() ggui.Widget {
 		// Reactive Derived closure and event handler closure are allowed,
 		// as is passing the signal directly to Textf or Untrack.
-		label := ggui.Derived(func() string { return fmt.Sprint(n.Get()) })
+		label := ggui.Derived(func(ggui.Read) string { return fmt.Sprint(n.Get()) })
 		_ = ggui.Untrack(func() int { return n.Get() })
 		return widget.Tap(widget.Textf("%v", label), func() {
 			_ = n.Get()

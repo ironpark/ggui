@@ -52,7 +52,7 @@ func reactivityPreview() ggui.Widget {
 		})
 		row := func(item widget.EachItem[reactivePerson]) ggui.Widget {
 			selected := ggui.State(false)
-			label := ggui.Derived(func() string {
+			label := ggui.Derived(func(ggui.Read) string {
 				return fmt.Sprintf("%d. %s", item.Index.Get()+1, item.Value.Get().Name)
 			})
 			return widget.Row(

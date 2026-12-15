@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -322,11 +323,19 @@ func newSwitcher(key ggui.Readable[string], build func(string) ggui.Widget) *swi
 			}
 			s.mounts = nil
 		})
-		ggui.Follow(key, func(k string) {
+		var prev string
+		have := false
+		mount := func(k string) {
+			if have && k == prev {
+				return
+			}
+			prev, have = k, true
 			w, dispose := scope.Mount(func() ggui.Widget { return build(k) })
 			s.mounts = append(s.mounts, switched{w, dispose})
 			s.comp.Invalidate()
-		})
+		}
+		mount(ggui.Peek(key))
+		ggui.Watch(key, mount)
 		return ggui.FromFuncs(s.layout, s.paint)
 	})
 	return s
@@ -444,8 +453,9 @@ func TestAKeyedSwitcherOfOurOwn(t *testing.T) {
 // EachKeyed row's are when it is built again.
 func TestMountAsKeepsTheIdentityItIsGiven(t *testing.T) {
 	t.Parallel()
+	rt := reactive.NewRuntime()
 	var scope ggui.Scope
-	dispose := ggui.Root(func() { scope = ggui.CurrentScope() })
+	dispose := rt.Root(func() { scope = ggui.CurrentScope() })
 	defer dispose()
 	idOf := func(mount func(func() ggui.Widget) (ggui.Widget, ggui.Cleanup)) any {
 		var c *control

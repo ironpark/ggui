@@ -754,15 +754,18 @@ func makeReactive(src Readable[int]) *ComponentWidget {
 // The layout a Reactive's rebuild asks for is counted where the Reactive
 // was made, not in the effect that rebuilds it.
 func TestARebuildsLayoutIsAskedForWhereItsReactiveWasMade(t *testing.T) {
+	rt := reactive.NewRuntime()
 	src := State(0)
-	dispose := Root(func() { makeReactive(src) })
+	var comp *ComponentWidget
+	dispose := rt.Root(func() { comp = makeReactive(src) })
 	defer dispose()
-	reactive.Flush()
+	comp.Layout(Tight(Sz(10, 10)), Env{})
+	rt.Flush()
 	var got uintptr
 	reactive.WatchFree(func() { got = freeWriter() })
 	defer reactive.WatchFree(nil)
 	src.Set(1)
-	reactive.Flush()
+	rt.Flush()
 	if f, _ := runtime.CallersFrames([]uintptr{got}).Next(); !strings.HasSuffix(f.Function, ".makeReactive") {
 		t.Fatalf("asked for by %q, want makeReactive", f.Function)
 	}

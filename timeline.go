@@ -23,6 +23,7 @@ import (
 // When the application's environment asks for reduced motion (SetEnv with
 // ReducedMotionKey), Play and Reverse land on their end at once.
 type TimelineValue struct {
+	reactive.SourceSeal
 	w         *world     // whose frames step it, from creation
 	owner     *frameLoop // owning window's loop for per-window IdleMotion isolation
 	sig       *StateValue[float64]
@@ -47,14 +48,21 @@ type TimelineValue struct {
 // Like Tween, one created under an owner stops when the owner is disposed;
 // create it in setup.
 func Timeline(d time.Duration) *TimelineValue {
-	tl := &TimelineValue{w: ownerWorld(), owner: runningLoop(), sig: State(0.0), duration: d, dir: 1}
+	tl := &TimelineValue{w: boundWorld(), owner: runningLoop(), sig: State(0.0), duration: d, dir: 1}
 	if reactive.CurrentOwner() != nil {
 		OnCleanup(func() {
 			tl.disposed, tl.running = true, false
-			tl.w.anims.remove(tl)
+			if tl.w != nil {
+				tl.w.anims.remove(tl)
+			}
 		})
 	}
 	return tl
+}
+
+func (tl *TimelineValue) resolveWorld() *world {
+	tl.w = resolveAnimWorld(tl.w, tl, tl.running)
+	return tl.w
 }
 
 // Duration sets how long playing from zero to one takes.
@@ -103,7 +111,12 @@ func (tl *TimelineValue) OnDone(fn func()) *TimelineValue { tl.done = append(tl.
 
 // Get returns the progress, from zero to one, and subscribes the running
 // Effect.
-func (tl *TimelineValue) Get() float64 { return tl.sig.Get() }
+func (tl *TimelineValue) Get() float64 {
+	if tl.running {
+		tl.resolveWorld()
+	}
+	return tl.sig.Get()
+}
 
 // GetAny returns the progress as any and subscribes, for Sprintf.
 func (tl *TimelineValue) GetAny() any { return tl.Get() }
@@ -123,7 +136,7 @@ func (tl *TimelineValue) Reverse() { tl.run(-1) }
 func (tl *TimelineValue) Stop() {
 	tl.running = false
 	tl.pausedAt = time.Time{}
-	tl.w.anims.remove(tl)
+	tl.resolveWorld().anims.remove(tl)
 }
 
 // Seek stops the timeline and puts its progress at p, held to [0, 1].
@@ -140,7 +153,8 @@ func (tl *TimelineValue) run(dir float64) {
 		return
 	}
 	end := xutil.Pick(dir > 0, 1.0, 0.0)
-	if tl.duration <= 0 || Untrack(tl.w.environment().Get).ReducedMotion() {
+	w := tl.resolveWorld()
+	if tl.duration <= 0 || Untrack(w.environment().Get).ReducedMotion() {
 		tl.Seek(end)
 		tl.finish()
 		return
@@ -156,7 +170,7 @@ func (tl *TimelineValue) run(dir float64) {
 	tl.start = time.Time{} // taken from the first step
 	tl.pausedAt = time.Time{}
 	tl.running = true
-	tl.w.anims.add(tl)
+	w.anims.add(tl)
 }
 
 func (tl *TimelineValue) finish() {
@@ -273,7 +287,7 @@ func (tl *TimelineValue) nextCycle(end float64, now time.Time) {
 // Interval returns the timeline's progress through the stretch from begin
 // to end, eased by e: zero before it, one after. See the package Interval.
 func (tl *TimelineValue) Interval(begin, end float64, e Easing) Readable[float64] {
-	return mapped[float64, float64]{tl, Interval(begin, end, e)}
+	return mapped[float64, float64]{src: tl, fn: Interval(begin, end, e)}
 }
 
 // Stagger returns the progress of item i of n, eased by e, when each item
@@ -298,16 +312,18 @@ func (tl *TimelineValue) Stagger(i, n int, span float64, e Easing) Readable[floa
 // return one rather than a Map, which is a memo: that needs an owner and
 // runs eagerly, and these are built anywhere and read once per frame.
 type mapped[T, U any] struct {
+	reactive.SourceSeal
 	src Readable[T]
 	fn  func(T) U
 }
 
-func (m mapped[T, U]) Get() U { return m.fn(m.src.Get()) }
+func (m mapped[T, U]) Get() U      { return m.fn(m.src.Get()) }
+func (m mapped[T, U]) GetAny() any { return m.Get() }
 
 // Interpolate returns the value lerp gives between from and to at progress
 // p: a Readable to bind a widget's property to, so it moves as p does.
 //
 //	box.BindWidth(ggui.Interpolate(tl, 40.0, 240.0, ggui.LerpFloat))
 func Interpolate[T any](p Readable[float64], from, to T, lerp func(a, b T, t float64) T) Readable[T] {
-	return mapped[float64, T]{p, func(t float64) T { return lerp(from, to, t) }}
+	return mapped[float64, T]{src: p, fn: func(t float64) T { return lerp(from, to, t) }}
 }
