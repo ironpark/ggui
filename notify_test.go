@@ -115,36 +115,37 @@ func TestAppHoldsClicksUntilItRunsAndHasAHandler(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
 	defer a.Close()
-	a.Window.Hide()
+	w := a.MainWindow()
+	w.Hide()
 	a.notificationClicked(notify.Response{ID: "x", Data: "d", Foreground: true})
-	if a.Window.hasPosted() {
+	if w.hasPosted() {
 		t.Fatal("a click was handed on before the windows opened")
 	}
 	a.notificationsReady()
-	if !a.Window.hasPosted() {
+	if !w.hasPosted() {
 		t.Fatal("the app was not brought forward once its windows opened")
 	}
-	a.Window.runPosted()
-	if !a.Window.Visible() {
+	w.runPosted()
+	if !w.Visible() {
 		t.Fatal("a click on a notification left the app's window hidden")
 	}
 
 	var got []NotificationResponse
 	a.OnNotification(func(r NotificationResponse) { got = append(got, r) })
-	a.Window.Hide()
-	a.Window.runPosted()
+	w.Hide()
+	w.runPosted()
 	if !reflect.DeepEqual(got, []NotificationResponse{{ID: "x", Data: "d"}}) {
 		t.Fatalf("the handler got %+v", got)
 	}
-	if a.Window.Visible() {
+	if w.Visible() {
 		t.Fatal("the click brought the app forward a second time, for the handler")
 	}
 
 	// A button not marked Foreground leaves the app where it is.
 	a.notificationClicked(notify.Response{ID: "y", Action: "read"})
-	a.Window.runPosted()
-	if len(got) != 2 || got[1].Action != "read" || a.Window.Visible() {
-		t.Fatalf("background action: got %+v, visible %v", got, a.Window.Visible())
+	w.runPosted()
+	if len(got) != 2 || got[1].Action != "read" || w.Visible() {
+		t.Fatalf("background action: got %+v, visible %v", got, w.Visible())
 	}
 }
 

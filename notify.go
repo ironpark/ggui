@@ -280,13 +280,7 @@ func (a *App) RequestNotificationPermission(fn func(granted bool)) {
 	}
 	a.startNotifications()
 	notify.RequestPermission(func(granted bool) {
-		w := a.activeWindow()
-		if w == nil {
-			w = a.Window
-		}
-		if w != nil {
-			w.post(func() { fn(granted) })
-		}
+		a.postApp(func() { fn(granted) })
 	})
 }
 
@@ -300,7 +294,10 @@ func (a *App) startNotifications() {
 			// ggui build's Linux package installs the icon under the id.
 			icon = id
 		}
-		name := a.title
+		name := ""
+		if a.main != nil {
+			name = a.main.Title()
+		}
 		if name == "" {
 			name = id
 		}

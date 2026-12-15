@@ -226,7 +226,7 @@ func (w *Window) wantsFrame(drag bool) bool {
 	wants := frameWants{
 		relayout: w.root != nil && layoutGen() != w.laidGen,
 		anim:     wd.anims.active(),
-		callback: len(w.frame) > 0,
+		callback: !w.frame.empty(),
 		input:    drag || w.touch.active || w.touch.waiting || w.input.touchMotion.target != nil || len(w.input.deferred) > 0,
 	}
 	w.markWanted(wants, &wd.anims)

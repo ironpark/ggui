@@ -116,8 +116,8 @@ func TestIdleMotionPausesAndResumesDecorativeTimelineAndPaced(t *testing.T) {
 		defer a.Close()
 		policy := IdleMotion{Unfocused: true, After: 15 * time.Second}
 		a.SetIdleMotion(policy)
-		if a.Window.frameLoop.idlePolicy != policy {
-			t.Fatalf("main window idlePolicy = %+v, want %+v", a.Window.frameLoop.idlePolicy, policy)
+		if a.MainWindow().frameLoop.idlePolicy != policy {
+			t.Fatalf("main window idlePolicy = %+v, want %+v", a.MainWindow().frameLoop.idlePolicy, policy)
 		}
 		w2, err := a.OpenWindow(Config{Title: "child"}, func() Widget { return Empty() })
 		if err != nil {
@@ -151,9 +151,9 @@ func TestIdleMotionPausesAndResumesDecorativeTimelineAndPaced(t *testing.T) {
 			t.Fatal("w2 should be decorativePaused when unfocused")
 		}
 		// Under w1 (focused), w2's paused timeline must NOT be reported active.
-		setRunning(&a.Window.frameLoop)
-		defer restoreRunning(prev, &a.Window.frameLoop)
-		if a.Window.world().anims.active() {
+		setRunning(&a.MainWindow().frameLoop)
+		defer restoreRunning(prev, &a.MainWindow().frameLoop)
+		if a.MainWindow().world().anims.active() {
 			t.Fatal("w2's paused decorative timeline reported active under focused w1")
 		}
 	})

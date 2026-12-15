@@ -113,14 +113,14 @@ func TestSingleInstanceActivationOrderAndTarget(t *testing.T) {
 		}()
 
 		mainNW := new(ggwd.Window)
-		app.Window.window.Store(mainNW)
-		app.focus.Store(app.Window)
+		app.MainWindow().window.Store(mainNW)
+		app.focus.Store(app.MainWindow())
 
 		var newNW *ggwd.Window
 		var events []string
 		var calls []actCall
 
-		visible := map[*Window]bool{app.Window: true}
+		visible := map[*Window]bool{app.MainWindow(): true}
 		windowVisibleForActivation = func(w *Window) bool { return visible[w] }
 		activateWindowWithToken = func(nw *ggwd.Window, tok string) bool {
 			events = append(events, "activate")
@@ -160,8 +160,8 @@ func TestSingleInstanceActivationOrderAndTarget(t *testing.T) {
 		}()
 
 		mainNW := new(ggwd.Window)
-		app.Window.window.Store(mainNW)
-		app.focus.Store(app.Window)
+		app.MainWindow().window.Store(mainNW)
+		app.focus.Store(app.MainWindow())
 
 		w2 := newWindow(app, app.runtime(), Config{Title: "Visible"}, func() Widget { return Empty() })
 		w2NW := new(ggwd.Window)
@@ -170,7 +170,7 @@ func TestSingleInstanceActivationOrderAndTarget(t *testing.T) {
 		app.windows = append(app.windows, w2)
 		app.mu.Unlock()
 
-		visible := map[*Window]bool{app.Window: false, w2: true}
+		visible := map[*Window]bool{app.MainWindow(): false, w2: true}
 		windowVisibleForActivation = func(w *Window) bool { return visible[w] }
 
 		var calls []actCall
@@ -196,7 +196,7 @@ func TestSingleInstanceActivationOrderAndTarget(t *testing.T) {
 			}
 			app.Close()
 		}()
-		app.Window.window.Store(new(ggwd.Window))
+		app.MainWindow().window.Store(new(ggwd.Window))
 
 		windowVisibleForActivation = func(*Window) bool { return true }
 		called := 0

@@ -16,20 +16,75 @@ import (
 	"github.com/ironpark/keychain"
 )
 
-// App is the process's GUI: the event loop and the windows it drives. New
-// makes one with its main window, which App embeds, so that app.Shortcut
-// and app.Post reach that window; OpenWindow adds more. Every window runs
-// on the one UI thread and in the process's reactive runtime, which a
-// Probe does not share.
+type dialogsHolder struct {
+	dialogs platform.Dialogs
+}
+
+type dialogsSlot struct {
+	ptr atomic.Pointer[dialogsHolder]
+}
+
+func (s *dialogsSlot) load() platform.Dialogs {
+	if h := s.ptr.Load(); h != nil {
+		return h.dialogs
+	}
+	return nil
+}
+
+func (s *dialogsSlot) store(d platform.Dialogs) {
+	if d == nil {
+		s.ptr.Store(nil)
+		return
+	}
+	s.ptr.Store(&dialogsHolder{dialogs: d})
+}
+
+type clipboardHolder struct {
+	clipboard platform.Clipboard
+}
+
+type clipboardSlot struct {
+	ptr atomic.Pointer[clipboardHolder]
+}
+
+func (s *clipboardSlot) load() platform.Clipboard {
+	if h := s.ptr.Load(); h != nil {
+		return h.clipboard
+	}
+	return nil
+}
+
+func (s *clipboardSlot) store(c platform.Clipboard) {
+	if c == nil {
+		s.ptr.Store(nil)
+		return
+	}
+	s.ptr.Store(&clipboardHolder{clipboard: c})
+}
+
+// AppConfig configures application-wide properties independent of any single
+// window.
+type AppConfig struct {
+	// ID is the stable application identifier (e.g. "com.example.editor") used
+	// for persisted window placements and platform identification.
+	ID string
+}
+
+// App is the process's GUI: the event loop and the windows it drives. New and
+// NewApp make one with its main window (accessible via MainWindow); OpenWindow
+// adds more. Every window runs on the one UI thread and in the process's
+// reactive runtime, which a Probe does not share.
 //
 // Run ends when the last window closes, or when Close or Quit is called.
 type App struct {
-	*Window // the main window, the one New opened
+	main *Window // the main window, the one New/NewApp opened
+	rt   *reactive.Runtime
 
 	mu               sync.Mutex // guards windows, which Quit reads from any goroutine
 	windows          []*Window  // open or waiting for Run, in the order they were made
 	running          bool       // the engine is running, so native windows may be made
 	quit             atomic.Bool
+	closed           atomic.Bool
 	focus            atomic.Pointer[Window] // the window that last had the focus; read by native menus
 	menu             *menuSet               // the menu bar's
 	trays            []*Tray
@@ -37,9 +92,10 @@ type App struct {
 	keepDockInTray   bool      // SetHideDockInTray(false) keeps the macOS Dock icon visible
 	dockHiddenByTray bool      // HideToTray hid the macOS Dock icon and ShowFromTray should restore it
 	nextTray         int
-	quitAsked        []func()         // OnQuitRequest's
-	reopened         []func()         // OnReopen's
-	actions          map[int]MenuItem // every menu action installed, by id
+	quitAsked        listenerList[func()]          // OnQuitRequest's
+	reopened         listenerList[func()]          // OnReopen's
+	appShortcuts     listenerList[*ShortcutHandle] // App.Shortcut's, shared across all windows
+	actions          map[int]MenuItem              // every menu action installed, by id
 	nextAction       int
 
 	releaseInstance func() // gives up SingleInstance's claim
@@ -51,26 +107,27 @@ type App struct {
 	dispose      func()
 	owner        *reactive.Computation
 
-	// App-level posted work (from UIThread/Resource/Debounced captured in
-	// App.Setup), kept outside any single window so closing the main window
-	// never drops work before a surviving window can run it.
+	// App-level posted work (from App.Post, App.Port, UIThread/Resource/Debounced
+	// captured in App.Setup), kept outside any single window so closing the main
+	// window never drops work.
 	appPostMu sync.Mutex
 	appPosted []func()
 
-	// instanceID is the id SingleInstance claimed and title the main
-	// window's title as New was given it: what the app is known by where
-	// its windows keep their placements (see identity). placements is that
-	// store, made when a window first asks for it; a test points it at a
-	// file of its own.
+	// appID is the explicit ID from AppConfig.ID or Config.AppID, and instanceID
+	// is the id SingleInstance claimed: what the app is known by where its
+	// windows keep their placements (see identity). placements is that store,
+	// made when a window first asks for it; a test points it at a file of its own.
+	appID      string
 	instanceID string
-	title      string
 	placements *placementStore
 
 	wakeQueued atomic.Bool // a WakeEvent is on its way
 	draining   atomic.Bool // posted work is running outside a frame
 
-	notes    appNotifications // Notify's and OnNotification's
-	keychain keychainSlot     // app-wide keychain override; nil inherits systemKeychain
+	notes     appNotifications // Notify's and OnNotification's
+	dialogs   dialogsSlot      // app-wide dialogs override; nil uses each window's native dialogs
+	clipboard clipboardSlot    // app-wide clipboard override; nil inherits systemClipboard
+	keychain  keychainSlot     // app-wide keychain override; nil inherits systemKeychain
 	// idleMotion is the app-wide decorative motion idle policy installed by
 	// App.SetIdleMotion, inherited by windows opened afterwards whose own
 	// Config.IdleMotion is zero.
@@ -80,8 +137,9 @@ type App struct {
 	closedHookOnce  sync.Once
 }
 
-// New creates an App whose main window renders the tree returned by build.
-func New(cfg Config, build Builder) *App {
+// NewApp creates an App configured by appCfg whose main window uses winCfg and
+// renders the tree returned by build.
+func NewApp(appCfg AppConfig, winCfg Config, build Builder) *App {
 	// Every window of the app builds in one reactive runtime, made beside
 	// the Base of the goroutine that called New, so that state and widgets
 	// main built before Run are flushed by the app's frames.
@@ -94,11 +152,38 @@ func New(cfg Config, build Builder) *App {
 		systemUIFonts()
 		SystemFonts()
 	}()
-	a := &App{title: cfg.Title}
-	a.Window = newWindow(a, rt, cfg, build)
-	a.windows = []*Window{a.Window}
-	worldOf(rt).appPost = a.postApp
+	id := appCfg.ID
+	if id == "" {
+		id = winCfg.AppID
+	}
+	a := &App{rt: rt, appID: id}
+	a.main = newWindow(a, rt, winCfg, build)
+	a.windows = []*Window{a.main}
+	w := worldOf(rt)
+	w.appPost = a.postApp
+	w.appTryPost = a.tryPostApp
 	return a
+}
+
+// New creates an App whose main window renders the tree returned by build.
+func New(cfg Config, build Builder) *App {
+	return NewApp(AppConfig{ID: cfg.AppID}, cfg, build)
+}
+
+// MainWindow returns the main window created by New or NewApp.
+func (a *App) MainWindow() *Window { return a.main }
+
+// Closed reports whether the App has been closed via Close (or after Quit).
+func (a *App) Closed() bool { return a.closed.Load() }
+
+func (a *App) runtime() *reactive.Runtime {
+	if a.rt != nil {
+		return a.rt
+	}
+	if a.main != nil {
+		return a.main.runtime()
+	}
+	return nil
 }
 
 // Setup registers fn to run under the app's own root owner before any
@@ -142,9 +227,11 @@ func (a *App) startSetup() {
 	if len(fns) == 0 {
 		return
 	}
-	prev := runningLoop()
-	setRunning(&a.Window.frameLoop)
-	defer restoreRunning(prev, &a.Window.frameLoop)
+	if a.main != nil {
+		prev := runningLoop()
+		setRunning(&a.main.frameLoop)
+		defer restoreRunning(prev, &a.main.frameLoop)
+	}
 	// Pre-create and store the root owner + disposer before invoking callbacks
 	// so OpenWindow inside Setup cannot re-enter startSetup and Close inside
 	// Setup disposes cleanups registered so far immediately.
@@ -170,12 +257,25 @@ func (a *App) startSetup() {
 	ok = true
 }
 
-// postApp queues fn on the app's own post queue and wakes open windows, used
-// by app-level computations created in App.Setup so closing the main window
-// never drops already-enqueued work.
-func (a *App) postApp(fn func()) {
+// Port returns a goroutine-safe Port bound to the app's lifetime.
+// Posts are accepted until App.Close or App.Quit, even after the main window
+// closes or when no windows are open.
+func (a *App) Port() Port {
+	return Port{owner: nil, post: a.tryPostApp}
+}
+
+// Post queues fn to run on the UI thread at the app's lifetime, independent of
+// any single window. It remains active even after the main window closes or
+// while no windows are open. Safe to call from any goroutine.
+func (a *App) Post(fn func()) {
+	a.postApp(fn)
+}
+
+// tryPostApp queues fn on the app's own post queue and wakes open windows,
+// returning false if the app is quitting or closed.
+func (a *App) tryPostApp(fn func()) bool {
 	if fn == nil {
-		return
+		return false
 	}
 	a.appPostMu.Lock()
 	queued := !a.quit.Load()
@@ -184,12 +284,20 @@ func (a *App) postApp(fn func()) {
 	}
 	a.appPostMu.Unlock()
 	if !queued {
-		return
+		return false
 	}
 	for _, w := range a.Windows() {
 		w.wakeFrame()
 	}
 	a.wakeUp()
+	return true
+}
+
+// postApp queues fn on the app's own post queue and wakes open windows, used
+// by app-level computations created in App.Setup so closing the main window
+// never drops already-enqueued work.
+func (a *App) postApp(fn func()) {
+	a.tryPostApp(fn)
 }
 
 func (a *App) hasAppPosted() bool {
@@ -208,27 +316,64 @@ func (a *App) runAppPosted() {
 			return
 		}
 		if cur := runningLoop(); cur == nil || cur.closed {
-			ws := a.Windows()
-			if len(ws) == 0 {
-				return
+			if ws := a.Windows(); len(ws) > 0 {
+				setRunning(&ws[0].frameLoop)
+			} else if cur != nil && cur.closed {
+				reactive.ClearRunningLoop(cur)
 			}
-			setRunning(&ws[0].frameLoop)
 		}
 		runPostedWork(fn)
 	}
 }
 
-// SetDialogs replaces the main window's file dialogs; see Window.SetDialogs.
+// Dialogs returns the app-wide file and message dialogs: any override installed
+// via SetDialogs, else the main window's native dialogs (while open), else the
+// platform's native dialogs.
+func (a *App) Dialogs() platform.Dialogs {
+	if d := a.dialogs.load(); d != nil {
+		return d
+	}
+	if a.main != nil && !a.main.Closed() && a.main.defaultDialogs != nil {
+		return a.main.defaultDialogs
+	}
+	return platform.NativeDialogs()
+}
+
+// SetDialogs replaces the file and message dialogs for the app and every window
+// that has not set a per-window override via Window.SetDialogs, whether opened
+// before or after this call. Passing nil restores the platform's native dialogs.
 func (a *App) SetDialogs(p platform.Dialogs) *App {
-	a.Window.SetDialogs(p)
+	a.dialogs.store(p)
+	if a.main != nil {
+		a.main.dialogs = nil
+	}
 	return a
 }
 
-// SetClipboard replaces the main window's clipboard; see
-// Window.SetClipboard.
+// Clipboard returns the app-wide clipboard: any override installed via
+// SetClipboard, else the platform's native clipboard.
+func (a *App) Clipboard() platform.Clipboard {
+	if c := a.clipboard.load(); c != nil {
+		return c
+	}
+	return systemClipboard
+}
+
+// SetClipboard replaces the clipboard for the app and every window that has not
+// set a per-window override via Window.SetClipboard, whether opened before or
+// after this call. Passing nil restores the platform's native clipboard.
 func (a *App) SetClipboard(c platform.Clipboard) *App {
-	a.Window.SetClipboard(c)
+	a.clipboard.store(c)
+	if a.main != nil {
+		a.main.clipboard = nil
+	}
 	return a
+}
+
+// Keychain returns the app-wide credential store: any override installed via
+// SetKeychain, else the operating system's keychain.
+func (a *App) Keychain() keychain.Store {
+	return a.appKeychain()
 }
 
 // SetKeychain replaces the credential store for the app and every window
@@ -237,9 +382,26 @@ func (a *App) SetClipboard(c platform.Clipboard) *App {
 // system's keychain.
 func (a *App) SetKeychain(k keychain.Store) *App {
 	a.keychain.store(k)
-	// Clear any main-window override so a.Keychain() reflects the app-wide store.
-	a.Window.keychain.store(nil)
+	// Clear any main-window override so MainWindow().Keychain() reflects the app-wide store.
+	if a.main != nil {
+		a.main.keychain.store(nil)
+	}
 	return a
+}
+
+// Shortcut registers an app-wide keyboard shortcut active in every open and
+// future window of a, including after the main window closes. It panics on a
+// chord ParseChord rejects.
+//
+// The returned Cleanup unregisters this shortcut and is automatically invoked
+// when called inside a reactive owner that later disposes.
+func (a *App) Shortcut(chord string, fn func()) Cleanup {
+	c := MustChord(chord)
+	if fn == nil {
+		return func() {}
+	}
+	h := &ShortcutHandle{chord: c, fn: fn}
+	return a.appShortcuts.add(h)
 }
 
 // appKeychain returns the app-wide keychain store, falling back to
@@ -305,6 +467,7 @@ func (a *App) Close() {
 		a.beforeCloseOnce.Do(func() { runAppHooks(&appBeforeCloseHooks, a) })
 	}
 	a.quit.Store(true)
+	a.closed.Store(true)
 	a.appPostMu.Lock()
 	a.appPosted = nil
 	a.appPostMu.Unlock()
@@ -315,9 +478,11 @@ func (a *App) Close() {
 		dispose := a.dispose
 		a.dispose, a.owner = nil, nil
 		func() {
-			prev := runningLoop()
-			setRunning(&a.Window.frameLoop)
-			defer restoreRunning(prev, &a.Window.frameLoop)
+			if a.main != nil {
+				prev := runningLoop()
+				setRunning(&a.main.frameLoop)
+				defer restoreRunning(prev, &a.main.frameLoop)
+			}
 			dispose()
 		}()
 	}
@@ -373,7 +538,7 @@ func (a *App) Run() error {
 	appRunning.Store(true)
 	runningApp.Store(a)
 	runAppHooks(&appPreRunHooks, a)
-	return ggwd.Run(ggwd.HandlerFunc(a.handleEvent), runOptions(appID()))
+	return ggwd.Run(ggwd.HandlerFunc(a.handleEvent), runOptions(a.runID()))
 }
 
 // handleEvent is the App's ggwd.Handler. It opens the windows made before
@@ -396,10 +561,10 @@ func (a *App) handleEvent(ev ggwd.Event) error {
 		a.postApp(func() { systemDark.Set(dark) })
 		return nil
 	case ggwd.QuitEvent:
-		a.postAll(a.quitAsked)
+		a.postAll(&a.quitAsked)
 		return nil
 	case ggwd.ReopenEvent:
-		a.postAll(a.reopened)
+		a.postAll(&a.reopened)
 		return nil
 	}
 	w := a.windowFor(eventWindow(ev))
@@ -508,11 +673,11 @@ func (a *App) drain() error {
 	if a.hasAppPosted() {
 		if ws := a.Windows(); len(ws) > 0 {
 			setRunning(&ws[0].frameLoop)
-			state, layout := reactive.StateGen(), layoutGen()
-			a.runAppPosted()
-			appStateChanged = reactive.StateGen() != state
-			appLayoutChanged = layoutGen() != layout
 		}
+		state, layout := reactive.StateGen(), layoutGen()
+		a.runAppPosted()
+		appStateChanged = reactive.StateGen() != state
+		appLayoutChanged = layoutGen() != layout
 	}
 	for _, w := range a.Windows() {
 		if !w.hasPosted() && !appStateChanged && !appLayoutChanged {
@@ -682,23 +847,40 @@ var runningApp atomic.Pointer[App]
 // before every window's OnCloseRequest handlers are asked: how an app whose
 // window hides on its close button, to live on in the tray, tells a quit from
 // that button. fn runs on the UI thread.
-func (a *App) OnQuitRequest(fn func()) { a.quitAsked = append(a.quitAsked, fn) }
+//
+// The returned Cleanup unregisters this listener and is automatically invoked
+// when called inside a reactive owner that later disposes.
+func (a *App) OnQuitRequest(fn func()) Cleanup {
+	if fn == nil {
+		return func() {}
+	}
+	return a.quitAsked.add(fn)
+}
 
 // OnReopen registers fn to run when the user opens the running app again,
 // as by clicking its Dock icon: the way back to a window it hid, which the
 // system does not show on its own. fn runs on the UI thread. Only macOS
 // reports it.
-func (a *App) OnReopen(fn func()) { a.reopened = append(a.reopened, fn) }
-
-// postAll runs fns on the UI thread, in the order of the work posted before
-// them: a quit's handlers run before the close requests that follow it.
-func (a *App) postAll(fns []func()) {
-	w := a.activeWindow()
-	if w == nil {
-		return
+//
+// The returned Cleanup unregisters this listener and is automatically invoked
+// when called inside a reactive owner that later disposes.
+func (a *App) OnReopen(fn func()) Cleanup {
+	if fn == nil {
+		return func() {}
 	}
-	for _, fn := range fns {
-		w.post(fn)
+	return a.reopened.add(fn)
+}
+
+// postAll runs the snapshot of list's handlers on the UI thread, in registration
+// order and ahead of per-window posted work (such as CloseEvent's close requests).
+func (a *App) postAll(list *listenerList[func()]) {
+	for _, e := range list.snapshot() {
+		e := e
+		a.postApp(func() {
+			if !e.removed.Load() {
+				e.fn()
+			}
+		})
 	}
 }
 
@@ -897,8 +1079,8 @@ func (a *App) activationTargetAfter(before map[*Window]struct{}) *ggwd.Window {
 			return nw
 		}
 	}
-	if a.Window != nil && !a.Window.Closed() && windowVisibleForActivation(a.Window) {
-		if nw := a.Window.window.Load(); nw != nil {
+	if a.main != nil && !a.main.Closed() && windowVisibleForActivation(a.main) {
+		if nw := a.main.window.Load(); nw != nil {
 			return nw
 		}
 	}
@@ -915,8 +1097,8 @@ func (a *App) activationTargetAfter(before map[*Window]struct{}) *ggwd.Window {
 			return nw
 		}
 	}
-	if a.Window != nil && !a.Window.Closed() {
-		if nw := a.Window.window.Load(); nw != nil {
+	if a.main != nil && !a.main.Closed() {
+		if nw := a.main.window.Load(); nw != nil {
 			return nw
 		}
 	}
@@ -986,12 +1168,20 @@ func SystemDark() Readable[bool] {
 	return systemDark
 }
 
-// CurrentClipboard is the clipboard of the App or Probe whose frame is
+// CurrentClipboard is the clipboard of the Window or Probe whose frame is
 // running, for a widget that cuts, copies or pastes: text fields use it.
-// Replace an app's with App.SetClipboard; a Probe has one of its own.
+// Replace an app's with App.SetClipboard or a window's with Window.SetClipboard;
+// a Probe has one of its own.
 func CurrentClipboard() platform.Clipboard {
-	if l := runningLoop(); l != nil && l.clipboard != nil {
-		return l.clipboard
+	if l := runningLoop(); l != nil {
+		if l.host != nil {
+			if c := l.host.Clipboard(); c != nil {
+				return c
+			}
+		}
+		if l.clipboard != nil {
+			return l.clipboard
+		}
 	}
 	return systemClipboard
 }
@@ -1022,7 +1212,7 @@ type NotificationHost interface {
 	OnNotification(fn func(NotificationResponse))
 }
 
-// Host is what App and Probe have in common: the frame loop's surface for
+// Host is what Window and Probe have in common: the frame loop's surface for
 // code that should run the same under a window and under a test. Write
 // setup against it and hand either one in:
 //
@@ -1030,8 +1220,8 @@ type NotificationHost interface {
 //		h.Shortcut("cmd+s", save)
 //	}
 //	...
-//	shortcuts(app) // in main
-//	shortcuts(p)   // in a test, with p := ggui.ProbeBuilder(...)
+//	shortcuts(app.MainWindow()) // in main
+//	shortcuts(p)                // in a test, with p := ggui.ProbeBuilder(...)
 //
 // Setup is left out on purpose: it returns the concrete type for chaining.
 // SemanticsHost and NotificationHost name the accessibility and the
@@ -1043,25 +1233,25 @@ type Host interface {
 	// before the window opens, it waits for Setup and the first build.
 	Post(fn func())
 	// OnFrame registers fn to run once per frame, before input is dispatched.
-	OnFrame(fn func())
+	OnFrame(fn func()) Cleanup
 	// OnKey registers a global key handler that sees every press first.
-	OnKey(fn func(KeyEvent) bool)
+	OnKey(fn func(KeyEvent) bool) Cleanup
 	// Shortcut runs fn on the chord; see ParseChord for the names.
 	Shortcut(chord string, fn func()) *ShortcutHandle
 	// OnDrop registers a handler for files dropped onto the window that no
 	// drop zone under the cursor took.
-	OnDrop(fn func(DropEvent))
-	// Dialogs opens the file and message dialogs: the platform's under an
-	// App, a platform.StubFilePicker under a Probe.
+	OnDrop(fn func(DropEvent)) Cleanup
+	// Dialogs opens the file and message dialogs: the platform's under a
+	// Window, a platform.StubFilePicker under a Probe.
 	Dialogs() platform.Dialogs
 	// OnCloseRequest registers fn to decide whether the window closes when
-	// the user asks to close it; see App.OnCloseRequest.
-	OnCloseRequest(fn func() bool)
+	// the user asks to close it.
+	OnCloseRequest(fn func() bool) Cleanup
 	// Clipboard holds the text cut, copy and paste move: the system's under
-	// an App, a platform.MemoryClipboard of the probe's own under a Probe.
+	// a Window, a platform.MemoryClipboard of the probe's own under a Probe.
 	Clipboard() platform.Clipboard
 	// Keychain holds small secrets for the app: the operating system's
-	// credential store under an App, a *keychain.Memory of the probe's own
+	// credential store under a Window, a *keychain.Memory of the probe's own
 	// under a Probe.
 	Keychain() keychain.Store
 	// Close disposes everything the host built.
@@ -1069,7 +1259,6 @@ type Host interface {
 }
 
 var (
-	_ Host = (*App)(nil)
 	_ Host = (*Window)(nil)
 	_ Host = (*Probe)(nil)
 )

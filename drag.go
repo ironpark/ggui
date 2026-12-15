@@ -395,7 +395,10 @@ func (in *inputState) dispatchDrop(f frameInput) {
 	if taken != nil {
 		return
 	}
-	for _, fn := range in.drops {
-		fn(ev)
+	for _, e := range in.drops.snapshot() {
+		if e.removed.Load() {
+			continue
+		}
+		e.fn(ev)
 	}
 }

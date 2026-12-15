@@ -11,7 +11,6 @@ import (
 	"github.com/ironpark/ggui/internal/devstate"
 	"github.com/ironpark/ggui/internal/placement"
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
-	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
 )
 
@@ -116,22 +115,19 @@ func placementDirName(id string) string {
 	return name
 }
 
-// identity is the name the app's placements are kept under: the app's id
-// where it was given one, as AppID orders them (the bundle identifier, the
-// id ggui build linked in, the id given to this App's SingleInstance), or
-// else the main window's title as New was given it, or else the
-// executable's name.
+// identity is the name the app's placements are kept under: explicit
+// AppConfig.ID / Config.AppID, else this App's SingleInstance id, else AppID()
+// (the bundle identifier, the id ggui build linked in, the global instance id,
+// or the executable's name). Window titles are never used so changing a window
+// title never orphans persisted placements.
 func (a *App) identity() string {
-	if id, src := chooseAppID(platform.BundleID(), buildID, a.instanceID, ""); src > idExecutable {
-		return id
+	if a.appID != "" {
+		return a.appID
 	}
-	if a.title != "" {
-		return a.title
+	if a.instanceID != "" {
+		return a.instanceID
 	}
-	if exe, err := os.Executable(); err == nil {
-		return strings.TrimSuffix(filepath.Base(exe), ".exe")
-	}
-	return "ggui"
+	return AppID()
 }
 
 func (s *placementStore) load(name string) (placement.Record, bool) {

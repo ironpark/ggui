@@ -97,7 +97,7 @@ func TestProgressNormalizationAndPreRunCaching(t *testing.T) {
 
 	// Pre-Run calls should cache without hitting platform yet.
 	a.SetBadge("7")
-	a.Window.SetProgress(ProgressNormal, math.NaN())
+	a.MainWindow().SetProgress(ProgressNormal, math.NaN())
 
 	rec.mu.Lock()
 	if len(rec.badges) != 0 || len(rec.shared) != 0 {
@@ -127,7 +127,7 @@ func TestProgressNormalizationAndPreRunCaching(t *testing.T) {
 		{0.42, 0.42},
 	}
 	for _, tc := range cases {
-		a.Window.SetProgress(ProgressPaused, tc.in)
+		a.MainWindow().SetProgress(ProgressPaused, tc.in)
 		got := rec.lastShared(t)
 		if got.state != taskbar.ProgressPaused || got.value != tc.want {
 			t.Errorf("SetProgress(Paused, %v) -> %+v, want {Paused %v}", tc.in, got, tc.want)
@@ -145,7 +145,7 @@ func TestMultiWindowProgressAggregationAndFallback(t *testing.T) {
 	rec := installFakeTaskbar(t)
 
 	a := New(Config{Title: "multi-main"}, func() Widget { return Empty() })
-	w1 := a.Window
+	w1 := a.MainWindow()
 	w2, err := a.OpenWindow(Config{Title: "multi-2"}, func() Widget { return Empty() })
 	if err != nil {
 		t.Fatalf("OpenWindow w2: %v", err)
@@ -229,10 +229,10 @@ func TestBadgeAndProgressThreadSafety(t *testing.T) {
 			for j := range 25 {
 				if j%2 == 0 {
 					a.SetBadge("99+")
-					a.Window.SetProgress(ProgressNormal, float64(j)/25.0)
+					a.MainWindow().SetProgress(ProgressNormal, float64(j)/25.0)
 				} else {
 					a.SetBadge("")
-					a.Window.SetProgress(ProgressIndeterminate, float64(id))
+					a.MainWindow().SetProgress(ProgressIndeterminate, float64(id))
 				}
 			}
 		}(i)

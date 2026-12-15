@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/ggwd/native"
 )
 
-// AuthHost is the optional sub-interface implemented by App, Window, and Probe
+// AuthHost is the optional sub-interface implemented by Window and Probe
 // for local user authentication (Touch ID / Windows Hello) without growing Host.
 type AuthHost interface {
 	// Authenticator returns the host's Authenticator: native under a Window
@@ -25,7 +25,6 @@ type AuthHost interface {
 }
 
 var (
-	_ AuthHost = (*App)(nil)
 	_ AuthHost = (*Window)(nil)
 	_ AuthHost = (*Probe)(nil)
 )
@@ -206,9 +205,24 @@ func (w *Window) SetAuthenticator(a platform.Authenticator) *Window {
 	return w
 }
 
+// Authenticator returns the app-wide local authenticator: any override
+// installed by App.SetAuthenticator, else the platform's native authenticator.
+func (a *App) Authenticator() platform.Authenticator {
+	if a == nil {
+		return platform.NativeAuthenticator()
+	}
+	authMu.Lock()
+	if auth := appAuths[a]; auth != nil {
+		authMu.Unlock()
+		return auth
+	}
+	authMu.Unlock()
+	return platform.NativeAuthenticator()
+}
+
 // SetAuthenticator installs an app-wide Authenticator override inherited by
 // every window of a unless overridden on a specific window. Any prior override
-// on the main window (a.Window) is cleared so a.Authenticator() reflects the
+// on the main window is cleared so MainWindow().Authenticator() reflects the
 // app-wide override, matching App.SetKeychain. Passing nil clears the override
 // so windows fall back to the native platform authenticator.
 func (a *App) SetAuthenticator(auth platform.Authenticator) *App {
@@ -221,11 +235,11 @@ func (a *App) SetAuthenticator(auth platform.Authenticator) *App {
 	} else {
 		appAuths[a] = auth
 	}
-	if a.Window != nil {
-		if st := windowAuths[a.Window]; st != nil {
+	if a.main != nil {
+		if st := windowAuths[a.main]; st != nil {
 			st.override = nil
 			if len(st.cancels) == 0 {
-				delete(windowAuths, a.Window)
+				delete(windowAuths, a.main)
 			}
 		}
 	}

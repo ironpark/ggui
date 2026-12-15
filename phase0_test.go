@@ -178,8 +178,8 @@ func TestRestorePlacementSyncsSignalsBeforeStart(t *testing.T) {
 	dir := t.TempDir()
 	// Seed a saved placement of 1000x700 maximized on laptop.
 	seed := rememberingApp(t, dir)
-	openRemembering(seed.Window)
-	seed.remembered = placement.Record{
+	openRemembering(seed.MainWindow())
+	seed.MainWindow().remembered = placement.Record{
 		Position:  &Point{X: 100, Y: 80},
 		Width:     1000,
 		Height:    700,
@@ -194,14 +194,14 @@ func TestRestorePlacementSyncsSignalsBeforeStart(t *testing.T) {
 	var seenState WindowState
 	var app *App
 	app = New(Config{Title: "Notes", Width: 640, Height: 480, PlacementKey: "main"}, func() Widget {
-		seenViewport = Untrack(app.Viewport().Get)
-		seenState = Untrack(app.State().Get)
+		seenViewport = Untrack(app.MainWindow().Viewport().Get)
+		seenState = Untrack(app.MainWindow().State().Get)
 		return sized(0, 0)
 	})
 	app.placements = &placementStore{path: filepath.Join(dir, "windows.json")}
 	defer app.Close()
 
-	app.Window.prepareStart(testScreens)
+	app.MainWindow().prepareStart(testScreens)
 
 	if seenViewport != Sz(1000, 700) {
 		t.Fatalf("builder saw Viewport = %+v, want 1000x700", seenViewport)

@@ -211,10 +211,10 @@ func (in *inputState) beforeFocused(ev KeyEvent) bool {
 	if modified(ev.Mods) && in.keysWithin() && in.offerKeyWithin(ev) {
 		return true
 	}
-	if len(in.shortcuts) > 0 && in.shortcut(ev) {
+	if !in.shortcuts.empty() && in.shortcut(ev) {
 		return true
 	}
-	return (len(in.chords) > 0 || len(in.painted) > 0) && in.runChords(ev.Key, ev.Mods, true)
+	return (len(in.chords) > 0 || len(in.painted) > 0 || in.hasAppChords()) && in.runChords(ev.Key, ev.Mods, true)
 }
 
 // afterFocused runs what comes after the focused widget saw a key press it
@@ -282,6 +282,10 @@ func (in *inputState) addShortcut(chord string, fn func()) *ShortcutHandle {
 	return h
 }
 
+func (in *inputState) hasAppChords() bool {
+	return in.appChords != nil && !in.appChords.empty()
+}
+
 // runChords runs the shortcuts that match k, either the ones that go
 // before the focused widget (modified or exclusive) or the rest, and
 // reports whether one ran.
@@ -296,6 +300,19 @@ func (in *inputState) runChords(k KeyboardKey, mods Mods, before bool) bool {
 		ran = true
 	}
 	in.chords = slices.DeleteFunc(in.chords, func(h *ShortcutHandle) bool { return h.removed })
+	if in.appChords != nil {
+		for _, e := range in.appChords.snapshot() {
+			if e.removed.Load() {
+				continue
+			}
+			h := e.fn
+			if h.removed || (h.chord.Modified() || h.exclusive) != before || !ev.Is(h.chord) {
+				continue
+			}
+			h.fn()
+			ran = true
+		}
+	}
 	scope := in.activeScope()
 	for _, p := range in.painted {
 		if p.chord.Modified() != before || !ev.Is(p.chord) || (scope != nil && p.scope != scope) {
@@ -310,8 +327,11 @@ func (in *inputState) runChords(k KeyboardKey, mods Mods, before bool) bool {
 // shortcut offers a key press to the OnKey handlers and reports whether
 // one consumed it.
 func (in *inputState) shortcut(ev KeyEvent) bool {
-	for _, fn := range in.shortcuts {
-		if fn(ev) {
+	for _, e := range in.shortcuts.snapshot() {
+		if e.removed.Load() {
+			continue
+		}
+		if e.fn(ev) {
 			return true
 		}
 	}

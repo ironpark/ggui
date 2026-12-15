@@ -67,7 +67,7 @@ func (m model) build() ggui.Widget {
 }
 
 // shortcuts binds the keys. Bare-key shortcuts reach the focused widget
-// first: Space on a focused button presses the button, not this. Both App
+// first: Space on a focused button presses the button, not this. Both Window
 // and Probe offer Shortcut, so the test installs the same bindings.
 func (m model) shortcuts(s ggui.Host) {
 	s.Shortcut("space", m.add)
@@ -85,7 +85,7 @@ func main() {
 		Resizable: true,
 		Inspector: "f1",
 	}, m.build)
-	m.shortcuts(app)
+	m.shortcuts(app.MainWindow())
 
 	// Setup runs under the app's root owner, so the theme binding is
 	// disposed with the app.

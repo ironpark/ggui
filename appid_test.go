@@ -86,8 +86,22 @@ func TestPlacementsAreNamedForTheLinkedID(t *testing.T) {
 		t.Errorf("identity %q; want the linked id", got)
 	}
 	setAppID(t, "", "")
-	if got := a.identity(); got != "Notes" {
-		t.Errorf("identity %q; want the title without an id", got)
+	if got := a.identity(); got != AppID() || got == "Notes" {
+		t.Errorf("identity %q; want AppID() %q (and never the window title)", got, AppID())
+	}
+
+	// Explicit AppConfig.ID / Config.AppID takes precedence over linked/executable IDs.
+	setAppID(t, "com.example.linked", "")
+	explicit := NewApp(AppConfig{ID: "com.example.explicit"}, Config{Title: "Notes"}, func() Widget { return sized(0, 0) })
+	defer explicit.Close()
+	if got := explicit.identity(); got != "com.example.explicit" {
+		t.Errorf("explicit AppConfig.ID identity = %q; want %q", got, "com.example.explicit")
+	}
+
+	fromCfg := New(Config{AppID: "com.example.cfg", Title: "Notes"}, func() Widget { return sized(0, 0) })
+	defer fromCfg.Close()
+	if got := fromCfg.identity(); got != "com.example.cfg" {
+		t.Errorf("Config.AppID identity = %q; want %q", got, "com.example.cfg")
 	}
 }
 

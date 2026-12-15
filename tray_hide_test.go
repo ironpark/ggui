@@ -18,13 +18,13 @@ func TestHideToTrayBringsBackTheWindowsItHid(t *testing.T) {
 	}
 	a.HideToTray()
 	a.HideToTray() // a second call forgets nothing the first hid
-	for _, w := range []*Window{a.Window, shown, hidden} {
+	for _, w := range []*Window{a.MainWindow(), shown, hidden} {
 		if w.Visible() {
 			t.Fatalf("%q is shown after HideToTray", w.cfg.Title)
 		}
 	}
 	a.ShowFromTray()
-	if !a.Window.Visible() || !shown.Visible() {
+	if !a.MainWindow().Visible() || !shown.Visible() {
 		t.Fatal("ShowFromTray left a window it hid hidden")
 	}
 	if hidden.Visible() {
@@ -33,10 +33,10 @@ func TestHideToTrayBringsBackTheWindowsItHid(t *testing.T) {
 
 	// With nothing it hid, ShowFromTray shows the window that would have
 	// the focus.
-	a.Window.Hide()
+	a.MainWindow().Hide()
 	shown.Hide()
 	a.ShowFromTray()
-	if !a.Window.Visible() {
+	if !a.MainWindow().Visible() {
 		t.Fatal("ShowFromTray with nothing hid left the main window hidden")
 	}
 }
@@ -72,9 +72,9 @@ func TestShowFromTrayRestoresMinimizedWindowsOnly(t *testing.T) {
 
 	// Minimized active window with no prior HideToTray is also restored.
 	restored = nil
-	a.Window.state.Set(WindowMinimized)
+	a.MainWindow().state.Set(WindowMinimized)
 	a.ShowFromTray()
-	if !slices.Equal(restored, []*Window{a.Window}) {
+	if !slices.Equal(restored, []*Window{a.MainWindow()}) {
 		t.Fatalf("active minimized window restored = %v, want [Main]", restored)
 	}
 }
@@ -101,11 +101,11 @@ func TestSetHideDockInTrayConfiguresDockVisibility(t *testing.T) {
 	dockCalls = nil
 	a.SetHideDockInTray(false)
 	a.HideToTray()
-	if a.Window.Visible() {
+	if a.MainWindow().Visible() {
 		t.Fatal("window stayed visible after HideToTray with SetHideDockInTray(false)")
 	}
 	a.ShowFromTray()
-	if !a.Window.Visible() {
+	if !a.MainWindow().Visible() {
 		t.Fatal("window stayed hidden after ShowFromTray with SetHideDockInTray(false)")
 	}
 	if len(dockCalls) != 0 {

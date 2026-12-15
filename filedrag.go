@@ -54,7 +54,6 @@ type FileDragHost interface {
 }
 
 var (
-	_ FileDragHost = (*App)(nil)
 	_ FileDragHost = (*Window)(nil)
 	_ FileDragHost = (*Probe)(nil)
 )

@@ -827,26 +827,27 @@ func TestAWakeOutsideTheClipWakesNothing(t *testing.T) {
 func TestAppLaysOutOnlyWhenSomethingChanged(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
-	a.root = a.build()
+	w := a.MainWindow()
+	w.root = w.build()
 	size := Sz(100, 100)
-	if !a.needsLayout(size) {
+	if !w.needsLayout(size) {
 		t.Fatal("first frame must lay out")
 	}
-	if a.needsLayout(size) {
+	if w.needsLayout(size) {
 		t.Fatal("a still frame must not lay out")
 	}
-	if !a.needsLayout(Sz(200, 100)) || a.needsLayout(Sz(200, 100)) {
+	if !w.needsLayout(Sz(200, 100)) || w.needsLayout(Sz(200, 100)) {
 		t.Fatal("a resize must lay out once")
 	}
 	State(0).Set(1)
-	if !a.needsLayout(Sz(200, 100)) {
+	if !w.needsLayout(Sz(200, 100)) {
 		t.Fatal("a signal write must lay out")
 	}
-	if a.needsLayout(Sz(200, 100)) {
+	if w.needsLayout(Sz(200, 100)) {
 		t.Fatal("a still frame after layout must not lay out")
 	}
-	a.canvas.scale = 2
-	if !a.needsLayout(Sz(200, 100)) || a.needsLayout(Sz(200, 100)) {
+	w.canvas.scale = 2
+	if !w.needsLayout(Sz(200, 100)) || w.needsLayout(Sz(200, 100)) {
 		t.Fatal("a scale change at the same logical size must lay out once")
 	}
 }
@@ -1175,12 +1176,12 @@ func TestAlignPacedStepMultiWindow(t *testing.T) {
 	}
 	defer w2.Close()
 
-	a.Window.pacedStep.Store(int64(time.Second / 30))
+	a.MainWindow().pacedStep.Store(int64(time.Second / 30))
 	if got, want := w2.alignPacedStep(50*time.Millisecond), 2*(time.Second/30); got != want {
 		t.Fatalf("w2.alignPacedStep(50ms) with w1 at 30fps = %v, want %v", got, want)
 	}
 	// Hidden w1 stops pulling w2 off its exact 20fps pace.
-	a.Window.Hide()
+	a.MainWindow().Hide()
 	if got, want := w2.alignPacedStep(50*time.Millisecond), 50*time.Millisecond; got != want {
 		t.Fatalf("w2.alignPacedStep(50ms) after w1.Hide() = %v, want %v", got, want)
 	}

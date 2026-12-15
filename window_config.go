@@ -12,6 +12,10 @@ import (
 // adds. Only Title, Width and Height are commonly set; the zero value of
 // every other field is an ordinary decorated window centered on the screen.
 type Config struct {
+	// AppID is an optional stable application identifier (e.g. "com.example.editor")
+	// used as a convenience when constructing an App with New(cfg, build).
+	// When using NewApp(AppConfig{ID: ...}, winCfg, build), AppConfig.ID takes precedence.
+	AppID  string
 	Title  string
 	Width  int
 	Height int

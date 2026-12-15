@@ -171,7 +171,7 @@ func TestWindowStartFileDragUnopenedAndClosed(t *testing.T) {
 
 	app := New(Config{Width: 200, Height: 200}, func() Widget { return Empty() })
 	called := false
-	err := app.StartFileDrag(FileDrag{
+	err := app.MainWindow().StartFileDrag(FileDrag{
 		Paths: []string{existing},
 		OnEnd: func(bool) { called = true },
 	})
@@ -183,7 +183,7 @@ func TestWindowStartFileDragUnopenedAndClosed(t *testing.T) {
 	}
 
 	app.Close()
-	err = app.StartFileDrag(FileDrag{
+	err = app.MainWindow().StartFileDrag(FileDrag{
 		Paths: []string{existing},
 		OnEnd: func(bool) { called = true },
 	})

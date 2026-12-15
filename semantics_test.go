@@ -418,15 +418,16 @@ func TestSemTreeOldSnapshotCanBeReadDuringBufferReuse(t *testing.T) {
 func TestAnnounceQueuesWithoutAConsumer(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
-	a.Announce("Saved", Polite)
-	a.Announce("", Assertive) // nothing to say, nothing queued
-	a.Announce("Disk full", Assertive)
-	got := a.takeAnnouncements()
+	w := a.MainWindow()
+	w.Announce("Saved", Polite)
+	w.Announce("", Assertive) // nothing to say, nothing queued
+	w.Announce("Disk full", Assertive)
+	got := w.takeAnnouncements()
 	if len(got) != 2 || got[0] != (Announcement{Text: "Saved"}) ||
 		got[1] != (Announcement{Text: "Disk full", Politeness: Assertive}) {
 		t.Fatalf("queue = %v", got)
 	}
-	if rest := a.takeAnnouncements(); rest != nil {
+	if rest := w.takeAnnouncements(); rest != nil {
 		t.Errorf("taking the queue left %v behind", rest)
 	}
 }
@@ -437,15 +438,16 @@ func TestPerformDoesNotWaitForTheUIGoroutine(t *testing.T) {
 	// asked is blocked, and so may the UI goroutine be, so nothing may
 	// wait on anything. Without a frame, nothing has run.
 	a := New(Config{}, func() Widget { return sized(0, 0) })
+	w := a.MainWindow()
 	done := make(chan struct{})
 	go func() {
-		a.PerformAction(NodeID{Rect: Rct(Pt(0, 0), Sz(10, 10))}, Action{Kind: ActionPress})
+		w.PerformAction(NodeID{Rect: Rct(Pt(0, 0), Sz(10, 10))}, Action{Kind: ActionPress})
 		close(done)
 	}()
 	<-done
-	a.postMu.Lock()
-	queued := len(a.posted)
-	a.postMu.Unlock()
+	w.postMu.Lock()
+	queued := len(w.posted)
+	w.postMu.Unlock()
 	if queued != 1 {
 		t.Fatalf("%d posted, want the action waiting for the UI goroutine", queued)
 	}

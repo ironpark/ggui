@@ -381,7 +381,7 @@ func TestClaimedChordsSkipRuntimeBindings(t *testing.T) {
 	var in inputState
 	paintFrame(&in, w, Sz(100, 50))
 	hooked := 0
-	in.shortcuts = append(in.shortcuts, func(ev KeyEvent) bool { hooked++; return true })
+	removeHook := in.shortcuts.add(func(ev KeyEvent) bool { hooked++; return true })
 	clickAt(&in, Pt(25, 25))
 	log = nil
 	in.dispatch(frameInput{keys: []KeyboardKey{KeyTab}})
@@ -401,7 +401,7 @@ func TestClaimedChordsSkipRuntimeBindings(t *testing.T) {
 	// Focus elsewhere: Tab moves focus as usual, including onto the claimer.
 	clickAt(&in, Pt(75, 25))
 	log = nil
-	in.shortcuts = nil
+	removeHook()
 	in.dispatch(frameInput{keys: []KeyboardKey{KeyTab}})
 	if want := []string{"-b", "term+tab"}; fmt.Sprint(log) != fmt.Sprint(want) {
 		t.Fatalf("log = %v, want %v", log, want)

@@ -28,14 +28,14 @@ func TestAppAndWindowSetAuthenticatorPrecedenceAndCleanup(t *testing.T) {
 	appStub := &platform.StubAuthenticator{Available: true}
 	winStub := &platform.StubAuthenticator{Available: false, Err: platform.ErrAuthFailed}
 	// App.SetAuthenticator clears any prior main-window override (matching App.SetKeychain).
-	a.Window.SetAuthenticator(winStub)
-	if a.Authenticator() != winStub {
+	a.MainWindow().SetAuthenticator(winStub)
+	if a.MainWindow().Authenticator() != winStub {
 		t.Fatal("main window SetAuthenticator did not install override")
 	}
 	if a.SetAuthenticator(appStub) != a {
 		t.Fatal("App.SetAuthenticator does not chain")
 	}
-	if a.Authenticator() != appStub {
+	if a.Authenticator() != appStub || a.MainWindow().Authenticator() != appStub {
 		t.Fatal("App.SetAuthenticator did not clear prior main-window override")
 	}
 	if wBefore.Authenticator() != appStub {

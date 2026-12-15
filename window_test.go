@@ -29,12 +29,13 @@ func TestWindowControlBeforeOpenChangesConfig(t *testing.T) {
 	t.Parallel()
 	a := New(Config{Title: "a"}, func() Widget { return sized(0, 0) })
 	defer a.Close()
-	a.SetTitle("b")
-	a.SetSize(Sz(320, 240))
-	a.SetPosition(Pt(5, 6))
-	a.Hide()
-	if a.Title() != "b" || a.Size() != Sz(320, 240) || a.Position() != Pt(5, 6) || a.Visible() {
-		t.Fatalf("got %q %v %v visible=%t", a.Title(), a.Size(), a.Position(), a.Visible())
+	w := a.MainWindow()
+	w.SetTitle("b")
+	w.SetSize(Sz(320, 240))
+	w.SetPosition(Pt(5, 6))
+	w.Hide()
+	if w.Title() != "b" || w.Size() != Sz(320, 240) || w.Position() != Pt(5, 6) || w.Visible() {
+		t.Fatalf("got %q %v %v visible=%t", w.Title(), w.Size(), w.Position(), w.Visible())
 	}
 }
 
@@ -45,7 +46,7 @@ func TestOpenWindowBeforeRunWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := a.Windows(); len(got) != 2 || got[0] != a.Window || got[1] != w || w.App() != a {
+	if got := a.Windows(); len(got) != 2 || got[0] != a.MainWindow() || got[1] != w || w.App() != a {
 		t.Fatalf("windows = %v", got)
 	}
 	w.Close()
@@ -53,7 +54,7 @@ func TestOpenWindowBeforeRunWaits(t *testing.T) {
 		t.Fatalf("closed window still listed: %v", got)
 	}
 	a.Close()
-	if !a.Closed() || len(a.Windows()) != 0 {
+	if !a.Closed() || !a.MainWindow().Closed() || len(a.Windows()) != 0 {
 		t.Fatal("Close left a window open")
 	}
 }
@@ -108,35 +109,36 @@ func TestWindowSettersBeforeOpenShapeTheConfig(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
 	defer a.Close()
+	w := a.MainWindow()
 	icon := []image.Image{image.NewRGBA(image.Rect(0, 0, 16, 16))}
-	a.SetSizeLimits(Sz(200, 100), Sz(0, 900))
-	a.SetResizable(true)
-	a.SetFrameless(true)
-	a.SetAlwaysOnTop(true)
-	a.SetIcon(icon)
-	a.Maximize()
-	o := a.cfg.options()
+	w.SetSizeLimits(Sz(200, 100), Sz(0, 900))
+	w.SetResizable(true)
+	w.SetFrameless(true)
+	w.SetAlwaysOnTop(true)
+	w.SetIcon(icon)
+	w.Maximize()
+	o := w.cfg.options()
 	if o.MinWidth != 200 || o.MinHeight != 100 || o.MaxHeight != 900 {
 		t.Fatalf("size limits not carried to the window options: %+v", o)
 	}
-	if !a.cfg.Resizable || !o.Undecorated || !o.Floating || !o.Maximized || len(a.cfg.Icon) != 1 {
-		t.Fatalf("config %+v, options %+v; want resizable, frameless, on top, maximized, with the icon", a.cfg, o)
+	if !w.cfg.Resizable || !o.Undecorated || !o.Floating || !o.Maximized || len(w.cfg.Icon) != 1 {
+		t.Fatalf("config %+v, options %+v; want resizable, frameless, on top, maximized, with the icon", w.cfg, o)
 	}
-	a.Restore()
-	a.Hide()
-	if a.cfg.Maximized || a.Visible() {
-		t.Fatalf("after Restore and Hide: maximized %v, visible %v", a.cfg.Maximized, a.Visible())
+	w.Restore()
+	w.Hide()
+	if w.cfg.Maximized || w.Visible() {
+		t.Fatalf("after Restore and Hide: maximized %v, visible %v", w.cfg.Maximized, w.Visible())
 	}
-	a.Show()
-	if !a.Visible() {
+	w.Show()
+	if !w.Visible() {
 		t.Fatal("Show before the window opened left it hidden")
 	}
 	// The rest wait for a native window and do nothing before one.
-	a.Minimize()
-	a.SetFullscreen(true)
-	a.Focus()
-	a.RequestAttention()
-	if a.Screen() != (Screen{}) || Screens() != nil {
+	w.Minimize()
+	w.SetFullscreen(true)
+	w.Focus()
+	w.RequestAttention()
+	if w.Screen() != (Screen{}) || Screens() != nil {
 		t.Fatal("a window that is not open reports a screen")
 	}
 }
@@ -145,13 +147,15 @@ func TestWindowReadablesStartFromTheConfig(t *testing.T) {
 	t.Parallel()
 	a := New(Config{Width: 320, Height: 240, Maximized: true, Unfocused: true}, func() Widget { return sized(0, 0) })
 	defer a.Close()
-	if Untrack(a.Focused().Get) || Untrack(a.Viewport().Get) != Sz(320, 240) || Untrack(a.State().Get) != WindowMaximized {
+	w := a.MainWindow()
+	if Untrack(w.Focused().Get) || Untrack(w.Viewport().Get) != Sz(320, 240) || Untrack(w.State().Get) != WindowMaximized {
 		t.Fatalf("focused %v, viewport %v, state %v; want unfocused, 320x240, maximized",
-			Untrack(a.Focused().Get), Untrack(a.Viewport().Get), Untrack(a.State().Get))
+			Untrack(w.Focused().Get), Untrack(w.Viewport().Get), Untrack(w.State().Get))
 	}
 	b := New(Config{}, func() Widget { return sized(0, 0) })
 	defer b.Close()
-	if !Untrack(b.Focused().Get) || Untrack(b.State().Get) != WindowNormal {
+	bw := b.MainWindow()
+	if !Untrack(bw.Focused().Get) || Untrack(bw.State().Get) != WindowNormal {
 		t.Fatal("a window configured with nothing does not start focused and normal")
 	}
 }
@@ -165,12 +169,19 @@ func TestAppSetClipboardAndDialogsFallBackToThePlatform(t *testing.T) {
 	if a.SetClipboard(clip).SetDialogs(dialogs) != a {
 		t.Fatal("the setters do not chain")
 	}
-	if a.clipboard != clip || a.dialogs != dialogs {
-		t.Fatal("the main window did not take the clipboard and dialogs")
+	if a.Clipboard() != clip || a.Dialogs() != dialogs {
+		t.Fatal("the app did not take the clipboard and dialogs")
+	}
+	if a.MainWindow().Clipboard() != clip || a.MainWindow().Dialogs() != dialogs {
+		t.Fatal("the main window did not inherit the app clipboard and dialogs")
 	}
 	a.SetClipboard(nil).SetDialogs(nil)
-	if a.clipboard == nil || a.clipboard == platform.Clipboard(clip) || a.dialogs == nil || a.dialogs == platform.Dialogs(dialogs) {
+	if a.Clipboard() == nil || a.Clipboard() == platform.Clipboard(clip) || a.Dialogs() == nil || a.Dialogs() == platform.Dialogs(dialogs) {
 		t.Fatal("nil did not restore the platform clipboard and dialogs")
+	}
+	if a.MainWindow().Clipboard() == nil || a.MainWindow().Clipboard() == platform.Clipboard(clip) ||
+		a.MainWindow().Dialogs() == nil || a.MainWindow().Dialogs() == platform.Dialogs(dialogs) {
+		t.Fatal("nil did not restore the main window's platform clipboard and dialogs")
 	}
 }
 
@@ -230,6 +241,7 @@ func TestWindowStateFollowsTheStateEvents(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
 	defer a.Close()
+	w := a.MainWindow()
 	for _, c := range []struct {
 		from ggwd.WindowState
 		want WindowState
@@ -239,11 +251,11 @@ func TestWindowStateFollowsTheStateEvents(t *testing.T) {
 		{ggwd.WindowStateFullscreen, WindowFullscreen},
 		{ggwd.WindowStateNormal, WindowNormal},
 	} {
-		if err := a.handle(ggwd.WindowStateEvent{State: c.from}); err != nil {
+		if err := w.handle(ggwd.WindowStateEvent{State: c.from}); err != nil {
 			t.Fatal(err)
 		}
-		a.runPosted()
-		if got := Untrack(a.State().Get); got != c.want {
+		w.runPosted()
+		if got := Untrack(w.State().Get); got != c.want {
 			t.Errorf("after a WindowStateEvent of %d, state %v; want %v", c.from, got, c.want)
 		}
 	}
@@ -253,7 +265,8 @@ func TestAWindowBuildsTheTreeOnlyOnceSomethingReadsIt(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
 	defer a.Close()
-	if a.semWanted.Load() {
+	w := a.MainWindow()
+	if w.semWanted.Load() {
 		t.Fatal("a window nobody asked builds its accessibility tree")
 	}
 	c := &Canvas{}
@@ -262,27 +275,28 @@ func TestAWindowBuildsTheTreeOnlyOnceSomethingReadsIt(t *testing.T) {
 	if len(c.fs().sem) != 0 {
 		t.Fatal("a frame with the tree off recorded a node")
 	}
-	a.canvas.fs().semOff = true
-	a.PerformAction(NodeID{Role: RoleButton}, Action{Kind: ActionPress})
-	if a.performs.Load() != 1 {
+	w.canvas.fs().semOff = true
+	w.PerformAction(NodeID{Role: RoleButton}, Action{Kind: ActionPress})
+	if w.performs.Load() != 1 {
 		t.Fatal("a pending PerformAction does not keep the tree on")
 	}
-	a.runPosted()
-	if !a.hasPosted() {
+	w.runPosted()
+	if !w.hasPosted() {
 		t.Fatal("PerformAction ran against a frame that built no tree instead of waiting for one")
 	}
-	a.canvas.fs().semOff = false // the frame the pending PerformAction asked for
-	a.runPosted()
-	if a.hasPosted() || a.performs.Load() != 0 {
+	w.canvas.fs().semOff = false // the frame the pending PerformAction asked for
+	w.runPosted()
+	if w.hasPosted() || w.performs.Load() != 0 {
 		t.Fatal("PerformAction kept waiting once a frame built the tree")
 	}
-	if a.semWanted.Load() {
+	if w.semWanted.Load() {
 		t.Fatal("a PerformAction left the tree on after it ran")
 	}
 	b := New(Config{}, func() Widget { return sized(0, 0) })
 	defer b.Close()
-	b.Semantics()
-	if !b.semWanted.Load() {
+	bw := b.MainWindow()
+	bw.Semantics()
+	if !bw.semWanted.Load() {
 		t.Fatal("Semantics did not turn the tree on")
 	}
 }
@@ -429,30 +443,31 @@ func TestSetSizeAndSetSizeLimitsRoundFractionalSizes(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
 	defer a.Close()
+	w := a.MainWindow()
 
 	// Fractional logical sizes produced by 150% and 125% displays round to the
 	// nearest integer DIP instead of truncating down by 1px.
-	a.SetSize(Sz(1000.0/1.5, 1001.0/1.25)) // 666.666..., 800.8
-	if got := a.Size(); got != Sz(667, 801) {
+	w.SetSize(Sz(1000.0/1.5, 1001.0/1.25)) // 666.666..., 800.8
+	if got := w.Size(); got != Sz(667, 801) {
 		t.Fatalf("SetSize fractional = %v, want 667×801", got)
 	}
-	a.SetSize(Sz(1199.0/1.5, 599.5)) // 799.333..., 599.5
-	if got := a.Size(); got != Sz(799, 600) {
+	w.SetSize(Sz(1199.0/1.5, 599.5)) // 799.333..., 599.5
+	if got := w.Size(); got != Sz(799, 600) {
 		t.Fatalf("SetSize fractional = %v, want 799×600", got)
 	}
 
-	a.SetSizeLimits(Sz(300.6, 200.4), Sz(1000.0/1.5, 0))
-	o := a.cfg.options()
+	w.SetSizeLimits(Sz(300.6, 200.4), Sz(1000.0/1.5, 0))
+	o := w.cfg.options()
 	if o.MinWidth != 301 || o.MinHeight != 200 || o.MaxWidth != 667 || o.MaxHeight != 0 {
 		t.Fatalf("SetSizeLimits fractional = min(%v,%v) max(%v,%v), want min(301,200) max(667,0)",
 			o.MinWidth, o.MinHeight, o.MaxWidth, o.MaxHeight)
 	}
 
 	// Zero and negative sentinels stay intact; NaN/Inf safely map to 0.
-	a.SetSizeLimits(Sz(-1, 0), Sz(math.NaN(), math.Inf(1)))
-	if a.cfg.MinWidth != -1 || a.cfg.MinHeight != 0 || a.cfg.MaxWidth != 0 || a.cfg.MaxHeight != 0 {
+	w.SetSizeLimits(Sz(-1, 0), Sz(math.NaN(), math.Inf(1)))
+	if w.cfg.MinWidth != -1 || w.cfg.MinHeight != 0 || w.cfg.MaxWidth != 0 || w.cfg.MaxHeight != 0 {
 		t.Fatalf("SetSizeLimits sentinels = min(%d,%d) max(%d,%d), want min(-1,0) max(0,0)",
-			a.cfg.MinWidth, a.cfg.MinHeight, a.cfg.MaxWidth, a.cfg.MaxHeight)
+			w.cfg.MinWidth, w.cfg.MinHeight, w.cfg.MaxWidth, w.cfg.MaxHeight)
 	}
 }
 
@@ -474,11 +489,11 @@ func TestAppSetupOutlivesMainWindowUntilAppClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.startSetup()
-	a.Window.start()
+	a.MainWindow().start()
 	w2.start()
 
 	// Closing the main window must NOT dispose App.Setup effects or cleanups.
-	a.Window.Close()
+	a.MainWindow().Close()
 	if cleaned {
 		t.Fatal("App.Setup cleanup ran when main window closed while a second window stayed open")
 	}
@@ -515,12 +530,12 @@ func TestAppSetupQueuedWorkBeforeMainWindowCloseRunsOnSurvivingWindow(t *testing
 	}
 	defer a.Close()
 	a.startSetup()
-	a.Window.start()
+	a.MainWindow().start()
 	w2.start()
 
 	ran := false
 	post(func() { ran = true }) // enqueued BEFORE main window closes
-	a.Window.Close()
+	a.MainWindow().Close()
 	w2.runPosted()
 	if !ran {
 		t.Fatal("app-level work posted before main window closed was dropped")
@@ -600,11 +615,11 @@ func TestAppSetupSupportsResourceAndDebounced(t *testing.T) {
 	}
 	defer a.Close()
 	a.startSetup()
-	a.Window.start()
+	a.MainWindow().start()
 	w2.start()
 
 	// Settle initial Resource load on main window, then close main window.
-	a.Window.settle(Sz(80, 60))
+	a.MainWindow().settle(Sz(80, 60))
 	select {
 	case <-loaded:
 	case <-time.After(2 * time.Second):
@@ -613,15 +628,15 @@ func TestAppSetupSupportsResourceAndDebounced(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for Untrack(res.Get).Status != Ready && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
-		a.Window.runPosted()
-		a.Window.settle(Sz(80, 60))
+		a.MainWindow().runPosted()
+		a.MainWindow().settle(Sz(80, 60))
 	}
 	if got := Untrack(res.Get); got.Status != Ready || got.Value != "res:a" {
 		t.Fatalf("initial Resource = %+v, want Ready res:a", got)
 	}
 
 	// Close main window and trigger Debounced -> Resource on surviving window.
-	a.Window.Close()
+	a.MainWindow().Close()
 	query.Set("b")
 	w2.settle(Sz(80, 60))
 	if !Untrack(deb.Pending) {
@@ -652,7 +667,7 @@ func TestAppCloseCleanupRunsInAppWorldAndRestoresRunningLoop(t *testing.T) {
 		})
 	})
 	a.startSetup()
-	a.Window.start()
+	a.MainWindow().start()
 	a.Close()
 
 	if seenInCleanup != 7 {
@@ -695,17 +710,17 @@ func TestAppPostedClosingCurrentWindowRebindsSurvivingHostAndWorld(t *testing.T)
 	}
 	defer a.Close()
 	a.startSetup()
-	a.Window.start()
+	a.MainWindow().start()
 	w2.start()
 
-	post(func() { a.Window.Close() })
+	post(func() { a.MainWindow().Close() })
 	post(func() {
 		gotHost = CurrentHost()
 		gotEnv, _ = Untrack(UseEnv).Get(envKey)
 		SetEnv(Untrack(UseEnv).With(envKey, 11))
 	})
-	setRunning(&a.Window.frameLoop)
-	a.Window.runPosted()
+	setRunning(&a.MainWindow().frameLoop)
+	a.MainWindow().runPosted()
 
 	if gotHost != Host(w2) {
 		t.Fatalf("CurrentHost after closing current window = %v, want surviving window %v", gotHost, w2)
@@ -717,13 +732,20 @@ func TestAppPostedClosingCurrentWindowRebindsSurvivingHostAndWorld(t *testing.T)
 		t.Fatalf("Base world polluted with %d", baseEnv)
 	}
 
-	// Closing the last surviving window inside runAppPosted must stop remaining callbacks cleanly.
+	// Closing the last surviving window must NOT drop subsequent app-posted callbacks
+	// (app-lifetime queue runs even with 0 open windows, until App.Close/Quit).
 	afterLast := false
+	afterQuit := false
 	post(func() { w2.Close() })
 	post(func() { afterLast = true })
+	post(func() { a.Quit() })
+	post(func() { afterQuit = true })
 	w2.runPosted()
-	if afterLast {
-		t.Fatal("subsequent app-posted callback ran after last window closed")
+	if !afterLast {
+		t.Fatal("app-posted callback was dropped after last window closed")
+	}
+	if afterQuit {
+		t.Fatal("subsequent app-posted callback ran after App.Quit")
 	}
 }
 
@@ -738,7 +760,7 @@ func TestAppDrainUpdatesAllSurvivingWindowsAndWantsFrame(t *testing.T) {
 		post = UIThread()
 		Watch(sig, func(v int) { appSeen = v })
 	})
-	a.Window.Setup(func() {
+	a.MainWindow().Setup(func() {
 		Watch(sig, func(v int) { w1Seen = v })
 	})
 	w2, err := a.OpenWindow(Config{Title: "second", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
@@ -752,14 +774,14 @@ func TestAppDrainUpdatesAllSurvivingWindowsAndWantsFrame(t *testing.T) {
 
 	a.startSetup()
 	a.running = true
-	a.Window.start()
+	a.MainWindow().start()
 	w2.start()
-	a.Window.settle(Sz(80, 60))
+	a.MainWindow().settle(Sz(80, 60))
 	w2.settle(Sz(80, 60))
 
 	// App-posted signal change must mark wantsFrame true and catchUp BOTH windows on drain.
 	post(func() { sig.Set(42) })
-	if !a.Window.wantsFrame(false) {
+	if !a.MainWindow().wantsFrame(false) {
 		t.Fatal("wantsFrame ignored pending app-posted work")
 	}
 	if err := a.drain(); err != nil {
@@ -771,7 +793,7 @@ func TestAppDrainUpdatesAllSurvivingWindowsAndWantsFrame(t *testing.T) {
 
 	// App-posted callback that closes w1 AND mutates sig must still flush App.Setup & w2.
 	post(func() {
-		a.Window.Close()
+		a.MainWindow().Close()
 		sig.Set(77)
 	})
 	if err := a.drain(); err != nil {
@@ -790,15 +812,15 @@ func TestAppCloseDisposesDebouncedAfterForeignUIGoroutineStops(t *testing.T) {
 		_ = Debounced(src, time.Hour)
 	})
 	a.startSetup()
-	a.Window.start()
+	a.MainWindow().start()
 
 	// Simulate another goroutine having run frames (as ggwd_remote's UI goroutine does).
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		a.Window.beginFrame()
+		a.MainWindow().beginFrame()
 		src.Set(1)
-		_ = a.Window.settle(Sz(80, 60))
+		_ = a.MainWindow().settle(Sz(80, 60))
 	}()
 	<-done
 

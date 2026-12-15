@@ -251,6 +251,12 @@ func (p *Probe) Close() {
 	reactive.UnmarkUIThread(p.runtime())
 }
 
+// Port returns a goroutine-safe Port bound to this probe's lifetime.
+// Posts are rejected once the probe closes.
+func (p *Probe) Port() Port {
+	return Port{owner: p.owner, post: p.tryPost}
+}
+
 // RequestClose asks to close as a window's close button does: the
 // OnCloseRequest handlers run now, and the probe closes if they all agree.
 // It reports whether it closed.

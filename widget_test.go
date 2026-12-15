@@ -30,10 +30,10 @@ func TestInteractiveDirectInertWriteRequestsLayout(t *testing.T) {
 func TestConfigInspectorChord(t *testing.T) {
 	t.Parallel()
 	a := New(Config{Inspector: "f1"}, func() Widget { return sized(0, 0) })
-	if a.inspectChord.Key != KeyF1 {
-		t.Fatalf("chord key = %v", a.inspectChord.Key)
+	if a.MainWindow().inspectChord.Key != KeyF1 {
+		t.Fatalf("chord key = %v", a.MainWindow().inspectChord.Key)
 	}
-	if New(Config{}, func() Widget { return sized(0, 0) }).inspectChord.Key != 0 {
+	if New(Config{}, func() Widget { return sized(0, 0) }).MainWindow().inspectChord.Key != 0 {
 		t.Fatal("empty Inspector parsed a chord")
 	}
 }

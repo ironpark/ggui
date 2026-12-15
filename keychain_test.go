@@ -61,7 +61,7 @@ func TestAppSetKeychainMultiWindowAndFallback(t *testing.T) {
 	}
 
 	// Closing the main window preserves appMem on surviving secondary windows.
-	a.Window.Close()
+	a.MainWindow().Close()
 	if wAfter.Keychain() != appMem {
 		t.Fatal("surviving window lost App keychain after main window closed")
 	}
@@ -182,7 +182,7 @@ func TestCurrentKeychainOwnerResolutionAcrossWindows(t *testing.T) {
 
 	k1 := keychain.NewMemory()
 	k2 := keychain.NewMemory()
-	a.Window.SetKeychain(k1)
+	a.MainWindow().SetKeychain(k1)
 
 	var trigger *StateValue[int]
 	var seenInW2 keychain.Store
@@ -200,7 +200,7 @@ func TestCurrentKeychainOwnerResolutionAcrossWindows(t *testing.T) {
 
 	// Start both windows on their shared runtime and settle once so w2's
 	// Effect subscribes to trigger.
-	a.Window.start()
+	a.MainWindow().start()
 	w2.start()
 	if err := w2.settle(Sz(100, 100)); err != nil {
 		t.Fatal(err)
@@ -209,7 +209,7 @@ func TestCurrentKeychainOwnerResolutionAcrossWindows(t *testing.T) {
 
 	// Trigger a flush while Window 1 is the runningLoop; Window 2's owned
 	// effect must still see Window 2's keychain via owner-first resolution.
-	setRunning(&a.Window.frameLoop)
+	setRunning(&a.MainWindow().frameLoop)
 	defer setRunning(nil)
 	trigger.Set(1)
 	if err := w2.settle(Sz(100, 100)); err != nil {

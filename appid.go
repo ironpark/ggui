@@ -142,6 +142,19 @@ func chooseAppID(bundle, build, instance, exe string) (string, idSource) {
 // leaves them to ggwd, which capitalises the instance name for the X11
 // class and derives the Wayland app_id from it, as it did before the app
 // had an id.
+// runID returns the app's id and source for App.Run's platform options,
+// preferring bundle/build IDs, then explicit AppConfig.ID / Config.AppID,
+// then SingleInstance / executable name.
+func (a *App) runID() (string, idSource) {
+	if id, src := appID(); src >= idBuild {
+		return id, src
+	}
+	if a.appID != "" {
+		return a.appID, idInstance
+	}
+	return appID()
+}
+
 func runOptions(id string, src idSource) *ggwd.RunOptions {
 	o := &ggwd.RunOptions{
 		Renderer: wdfx.New(nil),

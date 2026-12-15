@@ -275,13 +275,13 @@ func TestDrainedWorkAsksForTheWholeOnlyWhenItChangedSomething(t *testing.T) {
 		{"a signal", func() { changed.Set(changed.Get() + 1) }, true},
 		{"the layout", reactive.RequestLayout, true},
 	} {
-		a.dirty.Store(0)
-		a.Post(tc.work)
+		a.MainWindow().dirty.Store(0)
+		a.MainWindow().Post(tc.work)
 		if err := a.drain(); err != nil {
 			t.Fatal(err)
 		}
-		if (a.dirty.Load() != 0) != tc.whole {
-			t.Errorf("work that changed %s: whole window asked %v, want %v", tc.name, a.dirty.Load() != 0, tc.whole)
+		if (a.MainWindow().dirty.Load() != 0) != tc.whole {
+			t.Errorf("work that changed %s: whole window asked %v, want %v", tc.name, a.MainWindow().dirty.Load() != 0, tc.whole)
 		}
 	}
 }

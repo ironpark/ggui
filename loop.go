@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"iter"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -79,6 +80,54 @@ func cycle(rt *reactive.Runtime, writes ...string) error {
 	return &cycleError{msg: b.String()}
 }
 
+// listenerEntry is one registered event listener in a listenerList.
+type listenerEntry[F any] struct {
+	fn      F
+	removed atomic.Bool
+}
+
+// listenerList stores event listeners with unique per-registration cleanup handles,
+// safe removal during dispatch, and automatic disposal on reactive.CurrentOwner().
+type listenerList[F any] struct {
+	mu      sync.Mutex
+	entries []*listenerEntry[F]
+}
+
+func (l *listenerList[F]) add(fn F) Cleanup {
+	e := &listenerEntry[F]{fn: fn}
+	l.mu.Lock()
+	l.entries = append(l.entries, e)
+	l.mu.Unlock()
+	var once sync.Once
+	cleanup := func() {
+		once.Do(func() {
+			e.removed.Store(true)
+			l.mu.Lock()
+			l.entries = slices.DeleteFunc(l.entries, func(x *listenerEntry[F]) bool { return x == e })
+			l.mu.Unlock()
+		})
+	}
+	if reactive.CurrentOwner() != nil {
+		OnCleanup(cleanup)
+	}
+	return cleanup
+}
+
+func (l *listenerList[F]) snapshot() []*listenerEntry[F] {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.entries) == 0 {
+		return nil
+	}
+	return slices.Clone(l.entries)
+}
+
+func (l *listenerList[F]) empty() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.entries) == 0
+}
+
 // frameLoop is the part of a frame loop App and Probe share: the root owner
 // the tree is built under, the posted work, the record of the last layout,
 // which lets a still frame skip layout, and what a frame paints into and
@@ -106,14 +155,15 @@ type frameLoop struct {
 	root    Widget
 	owner   *reactive.Computation
 	dispose func()
+	started bool
 	closed  bool
 
 	postMu sync.Mutex
 	posted []func()
-	wake   func()   // asks the host for a frame; nil under a Probe
-	frame  []func() // OnFrame handlers, run at the start of every frame
+	wake   func()               // asks the host for a frame; nil under a Probe
+	frame  listenerList[func()] // OnFrame handlers, run at the start of every frame
 
-	closeRequests []func() bool // OnCloseRequest handlers, in order
+	closeRequests listenerList[func() bool] // OnCloseRequest handlers, in order
 
 	laidSize  Size
 	laidScale float64
@@ -160,8 +210,14 @@ func (l *frameLoop) Dialogs() platform.Dialogs { return l.dialogs }
 // does not ask again. The handlers run in order and the first false stops
 // the rest, so two of them never both put up a question. A browser tab
 // does not report the request, so there the window closes unasked.
-func (l *frameLoop) OnCloseRequest(fn func() bool) {
-	l.closeRequests = append(l.closeRequests, fn)
+//
+// The returned Cleanup unregisters this listener and is automatically invoked
+// when called inside a reactive owner that later disposes.
+func (l *frameLoop) OnCloseRequest(fn func() bool) Cleanup {
+	if fn == nil {
+		return func() {}
+	}
+	return l.closeRequests.add(fn)
 }
 
 // closeAllowed runs the close handlers and reports whether they all agree.
@@ -170,8 +226,11 @@ func (l *frameLoop) closeAllowed() bool {
 	if l.closed {
 		return false
 	}
-	for _, fn := range l.closeRequests {
-		if !fn() {
+	for _, e := range l.closeRequests.snapshot() {
+		if e.removed.Load() {
+			continue
+		}
+		if !e.fn() {
 			return false
 		}
 	}
@@ -203,8 +262,14 @@ func (l *frameLoop) Post(fn func()) { l.post(fn) }
 // OnFrame registers fn to run once per frame, before input is dispatched
 // and effects are flushed, for per-frame work that no widget owns. OnKey
 // covers global shortcuts; Pointer and Focus cover input aimed at a widget.
-func (l *frameLoop) OnFrame(fn func()) {
-	l.frame = append(l.frame, fn)
+//
+// The returned Cleanup unregisters this listener and is automatically invoked
+// when called inside a reactive owner that later disposes.
+func (l *frameLoop) OnFrame(fn func()) Cleanup {
+	if fn == nil {
+		return func() {}
+	}
+	return l.frame.add(fn)
 }
 
 // OnKey registers a window-wide key handler: fn sees every key press, with
@@ -214,8 +279,14 @@ func (l *frameLoop) OnFrame(fn func()) {
 // chord cannot say. Keep the keys it takes away from a text field in
 // mind: returning true for Space while one is focused would eat the space
 // bar.
-func (l *frameLoop) OnKey(fn func(KeyEvent) bool) {
-	l.input.shortcuts = append(l.input.shortcuts, fn)
+//
+// The returned Cleanup unregisters this listener and is automatically invoked
+// when called inside a reactive owner that later disposes.
+func (l *frameLoop) OnKey(fn func(KeyEvent) bool) Cleanup {
+	if fn == nil {
+		return func() {}
+	}
+	return l.input.shortcuts.add(fn)
 }
 
 // Shortcut runs fn on the chord, such as "cmd+s" or "escape"; see
@@ -225,15 +296,23 @@ func (l *frameLoop) OnKey(fn func(KeyEvent) bool) {
 // it (a text field consumes every key but Escape), unless the handle is
 // made Exclusive. It panics on a chord ParseChord rejects.
 //
-//	app.Shortcut("cmd+s", save)
-//	app.Shortcut("space", func() { ggui.Add(count, 1) })
+//	win.Shortcut("cmd+s", save)
+//	win.Shortcut("space", func() { ggui.Add(count, 1) })
 func (l *frameLoop) Shortcut(chord string, fn func()) *ShortcutHandle {
 	return l.input.addShortcut(chord, fn)
 }
 
 // OnDrop registers fn to receive files dropped onto the window that no
 // drop zone under the cursor took; see PointerWidget.OnDrop for zones.
-func (l *frameLoop) OnDrop(fn func(DropEvent)) { l.input.drops = append(l.input.drops, fn) }
+//
+// The returned Cleanup unregisters this listener and is automatically invoked
+// when called inside a reactive owner that later disposes.
+func (l *frameLoop) OnDrop(fn func(DropEvent)) Cleanup {
+	if fn == nil {
+		return func() {}
+	}
+	return l.input.drops.add(fn)
+}
 
 // deliver routes a frame's input to the regions the last paint left, the
 // overlay offered it first.
@@ -345,7 +424,9 @@ func loopTryPost(owner *reactive.Computation) func(func()) bool {
 		return l.tryPost
 	}
 	if owner != nil && owner.Runtime() != nil {
-		if w := worldOf(owner.Runtime()); w.appPost != nil {
+		if w := worldOf(owner.Runtime()); w.appTryPost != nil {
+			return w.appTryPost
+		} else if w.appPost != nil {
 			post := w.appPost
 			return func(fn func()) bool {
 				post(fn)
@@ -411,6 +492,7 @@ func (l *frameLoop) start() {
 	if l.dispose != nil || l.closed {
 		return
 	}
+	l.started = true
 	prev := runningLoop()
 	setRunning(l)
 	defer func() {
@@ -494,8 +576,11 @@ func (l *frameLoop) beginFrame() {
 	text.AdvanceTick()
 	setRunning(l)
 	reactive.MarkUIThread(l.runtime())
-	for _, fn := range l.frame {
-		fn()
+	for _, e := range l.frame.snapshot() {
+		if e.removed.Load() {
+			continue
+		}
+		e.fn()
 		if l.closed {
 			return
 		}
@@ -775,8 +860,9 @@ func (l *frameLoop) settle(size Size) (err error) {
 // before any App or Probe runs, a setting reaches every one made there;
 // set during their frames, it is theirs alone.
 type world struct {
-	parent  *world       // nil for a Base's own
-	appPost func(func()) // posts to an open window of the App owning this runtime, if any
+	parent     *world            // nil for a Base's own
+	appPost    func(func())      // posts to the App owning this runtime, if any
+	appTryPost func(func()) bool // try-posts to the App owning this runtime, if any
 
 	anims animator
 	frame frameClock

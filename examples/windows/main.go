@@ -53,7 +53,7 @@ func (m *model) main() ggui.Widget {
 func (m *model) open(app *ggui.App) *ggui.Window {
 	ggui.Add(m.Opened, 1)
 	n := ggui.Peek(m.Opened)
-	at := app.Position().Add(ggui.Pt(float64(40*n), float64(40*n)))
+	at := app.MainWindow().Position().Add(ggui.Pt(float64(40*n), float64(40*n)))
 	w, err := app.OpenWindow(ggui.Config{
 		Title:       fmt.Sprintf("Inspector %d", n),
 		Width:       320,
@@ -102,6 +102,7 @@ func main() {
 	app.Setup(func() { theme.Bind(ggui.SystemDark(), theme.Dark(), theme.Default()) })
 	// On macOS the menus go in the menu bar; elsewhere ui.AppMenubar in
 	// the main window draws them. Their chords work in every window.
+	mainWin := app.MainWindow()
 	onTop := ggui.State(false)
 	app.SetMenu(
 		ggui.Menu("Counter",
@@ -112,18 +113,18 @@ func main() {
 			ggui.MenuAction("New Inspector", "cmd+shift+n", func() { m.open(app) }),
 		),
 		ggui.Menu("View",
-			ggui.MenuAction("Hide Main Window", "", app.Hide),
-			ggui.MenuAction("Show Main Window", "", func() { app.Show(); app.Focus() }),
+			ggui.MenuAction("Hide Main Window", "", mainWin.Hide),
+			ggui.MenuAction("Show Main Window", "", func() { mainWin.Show(); mainWin.Focus() }),
 			ggui.MenuAction("Keep Main Window on Top", "", func() {
 				ggui.Toggle(onTop)
-				app.SetAlwaysOnTop(ggui.Peek(onTop))
+				mainWin.SetAlwaysOnTop(ggui.Peek(onTop))
 			}).BindChecked(onTop),
 		),
 	)
 	// A tray icon with the count beside it and a menu of its own.
 	tray := app.AddTray(ggui.TrayConfig{Icon: dot(), Template: true, Tooltip: "ggui · windows", Menu: []ggui.MenuItem{
 		ggui.MenuAction("Add One", "", func() { ggui.Add(m.Count, 1) }),
-		ggui.MenuAction("Show Main Window", "", func() { app.Show(); app.Focus() }),
+		ggui.MenuAction("Show Main Window", "", func() { mainWin.Show(); mainWin.Focus() }),
 		ggui.MenuSeparator(),
 		ggui.MenuAction("Quit", "", app.Quit),
 	}})

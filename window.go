@@ -35,8 +35,9 @@ import (
 type Window struct {
 	frameErr error
 	frameLoop
-	app *App
-	cfg Config
+	app            *App
+	cfg            Config
+	defaultDialogs platform.Dialogs
 
 	touch  touchInput
 	cursor CursorShape
@@ -141,8 +142,10 @@ func newWindow(app *App, rt *reactive.Runtime, cfg Config, build Builder) *Windo
 			app.wakeUp()
 		}
 	}
-	w.dialogs = w.nativeDialogs()
-	w.clipboard = platform.NativeClipboard()
+	w.defaultDialogs = w.nativeDialogs()
+	if app != nil {
+		w.input.appChords = &app.appShortcuts
+	}
 	w.focused = State(!cfg.Unfocused && !cfg.Hidden)
 	w.frameLoop.idlePolicy = cfg.IdleMotion
 	w.frameLoop.winFocused = !cfg.Unfocused && !cfg.Hidden
@@ -227,10 +230,23 @@ func (w *Window) open() error {
 
 // Setup registers fn to run under the window's root owner before the first
 // build, so derived values and watchers have an owner and are disposed by
-// Close. Call it before the window opens.
+// Close. Call it before the window opens; calling Setup after the window has
+// opened panics.
 func (w *Window) Setup(fn func()) *Window {
+	if w.started || w.closed || w.window.Load() != nil {
+		panic("ggui: Window.Setup called after window opened")
+	}
+	if fn == nil {
+		return w
+	}
 	w.setup = append(w.setup, fn)
 	return w
+}
+
+// Port returns a goroutine-safe Port bound to this window's lifetime.
+// Posts are rejected once the window closes.
+func (w *Window) Port() Port {
+	return Port{owner: w.owner, post: w.tryPost}
 }
 
 // Close closes the window and disposes its root owner, and with it every
@@ -490,7 +506,7 @@ func (w *Window) onDragEvent(ev ggwd.DragEvent) {
 func (w *Window) onWindowEvent(ev ggwd.Event) {
 	switch ev := ev.(type) {
 	case ggwd.CloseEvent:
-		if len(w.closeRequests) > 0 {
+		if !w.closeRequests.empty() {
 			// The handlers decide in a frame, where they may put up a
 			// question; the window stays until they agree or Close is called.
 			ev.KeepOpen()
@@ -596,21 +612,57 @@ func (w *Window) wantSemantics() {
 	}
 }
 
-// SetDialogs replaces the file and message dialogs, for a host that draws
-// its own. A nil p restores the platform's.
+// Dialogs returns the window's file and message dialogs: any per-window
+// override set by Window.SetDialogs (or the probe's *platform.StubFilePicker
+// on a WindowProbe), otherwise the owning App's override (from App.SetDialogs),
+// otherwise the platform's native dialogs bound to this window.
+func (w *Window) Dialogs() platform.Dialogs {
+	if d := w.dialogs; d != nil {
+		return d
+	}
+	if w.app != nil {
+		if d := w.app.dialogs.load(); d != nil {
+			return d
+		}
+	}
+	if w.defaultDialogs != nil {
+		return w.defaultDialogs
+	}
+	return platform.NativeDialogs()
+}
+
+// SetDialogs replaces the file and message dialogs for this window. Passing nil
+// clears the per-window override (inheriting the owning App's dialogs, or
+// restoring a fresh *platform.StubFilePicker on a headless WindowProbe).
 func (w *Window) SetDialogs(p platform.Dialogs) *Window {
-	if p == nil {
-		p = w.nativeDialogs()
+	if p == nil && w.isHeadless {
+		p = &platform.StubFilePicker{}
 	}
 	w.dialogs = p
 	return w
 }
 
-// SetClipboard replaces the clipboard text fields cut, copy and paste
-// with. A nil c restores the platform's.
+// Clipboard returns the window's clipboard: any per-window override set by
+// Window.SetClipboard (or the probe's *platform.MemoryClipboard on a
+// WindowProbe), otherwise the owning App's clipboard (from App.SetClipboard or
+// the platform's native clipboard).
+func (w *Window) Clipboard() platform.Clipboard {
+	if c := w.clipboard; c != nil {
+		return c
+	}
+	if w.app != nil {
+		return w.app.Clipboard()
+	}
+	return systemClipboard
+}
+
+// SetClipboard replaces the clipboard text fields cut, copy and paste with for
+// this window. Passing nil clears the per-window override (inheriting the
+// owning App's clipboard, or restoring a fresh *platform.MemoryClipboard on a
+// headless WindowProbe).
 func (w *Window) SetClipboard(c platform.Clipboard) *Window {
-	if c == nil {
-		c = platform.NativeClipboard()
+	if c == nil && w.isHeadless {
+		c = &platform.MemoryClipboard{}
 	}
 	w.clipboard = c
 	return w

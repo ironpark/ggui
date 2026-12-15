@@ -38,18 +38,18 @@ func TestSetMenuReplacesShortcuts(t *testing.T) {
 	a := New(Config{}, func() Widget { return sized(0, 0) })
 	defer a.Close()
 	a.SetMenu(Menu("File", MenuAction("Save", "cmd+s", func() {}), MenuAction("Open", "", func() {})))
-	a.addMenuShortcuts(a.Window)
-	first := a.menuShortcuts
+	a.addMenuShortcuts(a.MainWindow())
+	first := a.MainWindow().menuShortcuts
 	if len(first) != 1 || first[0].Chord() != MustChord("cmd+s") {
 		t.Fatalf("shortcuts = %v", first)
 	}
 	a.SetMenu(Menu("Edit", MenuAction("Undo", "cmd+z", func() {})))
-	a.addMenuShortcuts(a.Window)
+	a.addMenuShortcuts(a.MainWindow())
 	if len(a.actions) != 1 {
 		t.Fatalf("replaced menus left %d actions, want 1", len(a.actions))
 	}
-	if !first[0].removed || len(a.menuShortcuts) != 1 || a.menuShortcuts[0].Chord() != MustChord("cmd+z") {
-		t.Fatalf("old shortcut kept or new one missing: %v", a.menuShortcuts)
+	if !first[0].removed || len(a.MainWindow().menuShortcuts) != 1 || a.MainWindow().menuShortcuts[0].Chord() != MustChord("cmd+z") {
+		t.Fatalf("old shortcut kept or new one missing: %v", a.MainWindow().menuShortcuts)
 	}
 }
 
@@ -164,10 +164,11 @@ func TestEditCommandsGoToTheFocusedFieldFirst(t *testing.T) {
 	if undos != 1 {
 		t.Fatalf("with no field focused, Undo ran the app's action %d times, want once", undos)
 	}
-	paintFrame(&a.input, field, Sz(200, 20))
-	a.input.dispatch(frameInput{pos: Pt(190, 10), down: []MouseButton{MouseButtonLeft}})
-	a.input.dispatch(frameInput{pos: Pt(190, 10), up: []MouseButton{MouseButtonLeft}})
-	a.input.dispatch(frameInput{keys: []KeyboardKey{KeyBackspace}})
+	w := a.MainWindow()
+	paintFrame(&w.input, field, Sz(200, 20))
+	w.input.dispatch(frameInput{pos: Pt(190, 10), down: []MouseButton{MouseButtonLeft}})
+	w.input.dispatch(frameInput{pos: Pt(190, 10), up: []MouseButton{MouseButtonLeft}})
+	w.input.dispatch(frameInput{keys: []KeyboardKey{KeyBackspace}})
 	if Untrack(value.Get) != "hell" {
 		t.Fatalf("value = %q after Backspace", Untrack(value.Get))
 	}
@@ -178,13 +179,13 @@ func TestEditCommandsGoToTheFocusedFieldFirst(t *testing.T) {
 	// A shortcut on the same chord waits for the field too.
 	shortcut := 0
 	a.Shortcut("cmd+z", func() { shortcut++ })
-	a.input.dispatch(frameInput{keys: []KeyboardKey{KeyZ}, mods: MustChord("cmd+z").held()})
+	w.input.dispatch(frameInput{keys: []KeyboardKey{KeyZ}, mods: MustChord("cmd+z").held()})
 	if shortcut != 0 {
 		t.Fatal("a shortcut took ⌘Z from the focused field")
 	}
 	saves := 0
 	a.Shortcut("cmd+s", func() { saves++ })
-	a.input.dispatch(frameInput{keys: []KeyboardKey{KeyS}, mods: MustChord("cmd+s").held()})
+	w.input.dispatch(frameInput{keys: []KeyboardKey{KeyS}, mods: MustChord("cmd+s").held()})
 	if saves != 1 {
 		t.Fatal("the field kept a chord it does not edit with")
 	}
@@ -194,7 +195,7 @@ func TestContextMenuWithoutNativeWindow(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
 	defer a.Close()
-	if a.ShowContextMenu(Pt(10, 20), MenuAction("Run", "", func() { t.Fatal("action ran") })) {
+	if a.MainWindow().ShowContextMenu(Pt(10, 20), MenuAction("Run", "", func() { t.Fatal("action ran") })) {
 		t.Fatal("opened a native menu before the window exists")
 	}
 	if len(a.actions) != 0 {

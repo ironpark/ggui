@@ -108,10 +108,7 @@ type menuSet struct {
 // Checked readers until release.
 func (a *App) newMenuSet(items []MenuItem) *menuSet {
 	s := &menuSet{items: items}
-	var rt *reactive.Runtime
-	if a.Window != nil {
-		rt = a.rt
-	}
+	rt := a.runtime()
 	if rt == nil {
 		rt = reactive.NewRuntime()
 	}
