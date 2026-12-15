@@ -2,6 +2,7 @@ package router
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"net/url"
 	"slices"
@@ -12,207 +13,213 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
+	"github.com/ironpark/homun"
+	"github.com/ironpark/homun/gen"
+	"github.com/ironpark/homun/stateful"
 )
 
-// FuzzRouteAndClockJump exercises arbitrary URLs (including %2F, unicode,
-// duplicate query parameters, :param redirect chains, and runtime cyclic
-// redirects) interleaved with extreme Probe.Advance clock jumps and reduced
-// motion toggles, verifying zero panics, deterministic ErrRedirectLoop
-// convergence, clean query/param round-trips, and bounded animation callbacks.
-func FuzzRouteAndClockJump(f *testing.F) {
-	f.Add("/projects/42", "tab=2&tab=3&sort=asc", "top", []byte{0, 1, 2, 3, 4, 5, 6})
-	f.Add("/old/hello%20world", "a=1&a=2&empty=", "sec%201", []byte{1, 3, 5, 2, 4, 0})
-	f.Add("/v1/caf%C3%A9/%ED%95%9C%EA%B8%80", "k=%E2%9C%93&k=2", "", []byte{2, 4, 6, 1, 3})
-	f.Add("/users/a%2Fb", "q=slash%2Ftest", "", []byte{0, 2, 4, 5})
-	f.Add("/p/x/x", "loop=1&loop=2", "frag", []byte{3, 1, 2, 0})
-	f.Add("/q/x/x", "", "", []byte{4, 5, 6})
-	f.Add("/p/x/y", "k=v&k=w", "", []byte{5, 2, 1, 3})
-	f.Add("relative", "x=1", "", []byte{0, 1})
-	f.Add("//evil.test/a//b/%zz", "a=1", "", []byte{2, 3})
-	f.Add("/projects/1/unknown-subtab", "dup=1&dup=2", "", []byte{1, 4, 2, 5})
+type navigationSUT struct {
+	p         *ggui.Probe
+	r         *Router
+	history   *MemoryHistory
+	timeline  *ggui.TimelineValue
+	callbacks int
+	query     ggui.Source[string]
+}
 
-	f.Fuzz(func(t *testing.T, rawPath, rawQuery, rawFrag string, ops []byte) {
-		var tl *ggui.TimelineValue
-		tlCallbacks := 0
-		var lastParamID, lastParamOrg, lastQueryDup string
+func newNavigationSUT() *navigationSUT {
+	s := &navigationSUT{history: Memory("/")}
+	shell := func(_ *Context, out ggui.Widget) ggui.Widget { return widget.Column(widget.Text("shell"), out) }
+	page := func(label string) PageFunc { return func(*Context) ggui.Widget { return widget.Text(label) } }
+	s.r = New(Layout("", func(c *Context, out ggui.Widget) ggui.Widget {
+		s.query = c.Query("dup")
+		s.timeline = ggui.Timeline(50 * time.Millisecond).Repeat(-1).OnDone(func() { s.callbacks++ })
+		s.timeline.Play()
+		return out
+	},
+		Page("/", page("home")),
+		Redirect("/old/:id", "/v1/acme/:id"),
+		Redirect("/v1/:org/:id", "/projects/:org/:id"),
+		Redirect("/files/*rest", "/assets/*rest"),
+		Redirect("/p/:a/:b", "/q/:b/:a"),
+		Redirect("/q/x/:z", "/p/x/:z"),
+		Page("/q/:u/:v", page("q")),
+		Page("/assets/*rest", func(c *Context) ggui.Widget { return widget.Text("asset " + c.Param("rest")) }),
+		Layout("/projects/:org", shell,
+			Layout("", shell, Page("/:id", func(c *Context) ggui.Widget {
+				return widget.Text(c.Param("org") + " " + c.Param("id"))
+			})).NotFound(page("project missing")),
+		).NotFound(page("outer missing")),
+	).NotFound(page("missing"))).History(s.history)
+	s.p = ggui.NewProbe(s.r.View(), ggui.Sz(400, 240))
+	s.p.Advance(0)
+	return s
+}
 
-		reduced := len(ops) > 0 && ops[0]&1 != 0
+// Each destination specifies the terminal URL and page independently of the matcher.
+type destination struct{ path, label string }
+type navigationModel struct {
+	entries []destination
+	index   int
+}
+type navigationAction struct {
+	stateful.AlwaysPre[navigationModel]
+	kind, input string
+	want        destination
+	dt          time.Duration
+}
 
-		r := New(
-			Layout("", func(c *Context, outlet ggui.Widget) ggui.Widget {
-				tl = ggui.Timeline(50 * time.Millisecond).Repeat(-1).OnDone(func() {
-					tlCallbacks++
-				})
-				tl.Play()
-				return widget.Column(widget.Text("app"), outlet)
-			},
-				Page("/", func(c *Context) ggui.Widget {
-					lastQueryDup = reactive.Get(c.Query("dup"))
-					return widget.Text("home")
-				}),
-				Redirect("/old/:id", "/projects/:id"),
-				Redirect("/v1/:org/:id", "/v2/:id/org/:org"),
-				Redirect("/v2/:id/org/:org", "/orgs/:org/members/:id"),
-				// Conditional cycle: /p/x/x and /q/x/x cycle forever unless caught by ErrRedirectLoop.
-				Redirect("/p/:a/:b", "/q/:b/:a"),
-				Redirect("/q/x/:z", "/p/x/:z"),
-				Page("/q/:u/:v", func(c *Context) ggui.Widget {
-					lastParamOrg = c.Param("u")
-					lastParamID = c.Param("v")
-					return widget.Text(lastParamOrg + ":" + lastParamID)
-				}),
-				Layout("/projects/:id", func(c *Context, outlet ggui.Widget) ggui.Widget {
-					lastParamID = c.Param("id")
-					return widget.Column(widget.Text("proj:"+lastParamID), outlet)
-				},
-					Page("/", func(c *Context) ggui.Widget {
-						lastParamID = c.Param("id")
-						lastQueryDup = reactive.Get(c.Query("dup"))
-						return widget.Text("overview:" + lastParamID)
-					}),
-				).NotFound(func(c *Context) ggui.Widget {
-					lastParamID = c.Param("id")
-					return widget.Text("proj-nf:" + lastParamID)
-				}),
-				Page("/orgs/:org/members/:id", func(c *Context) ggui.Widget {
-					lastParamOrg = c.Param("org")
-					lastParamID = c.Param("id")
-					return widget.Text(lastParamOrg + "/" + lastParamID)
-				}),
-			).NotFound(func(c *Context) ggui.Widget {
-				return widget.Text("app-nf")
-			}),
-		)
+func (a navigationAction) String() string { return fmt.Sprintf("%s %q %v", a.kind, a.input, a.dt) }
 
-		p := ggui.NewProbe(r.View(), ggui.Sz(200, 120)).SetReducedMotion(reduced)
-		defer p.Close()
-		p.Frame()
+func checkRouteRoundTrip(raw string) error {
+	u, err := parseURL(raw)
+	if err != nil {
+		return nil
+	}
+	loc := u.location()
+	again, err := parseURL(loc.String())
+	if err != nil || !slices.Equal(u.raw, again.raw) || !slices.Equal(u.decoded, again.decoded) || u.rawQuery != again.rawQuery || u.fragment != again.fragment {
+		return fmt.Errorf("round trip %q via %q failed: %v", raw, loc.String(), err)
+	}
+	return nil
+}
 
-		// Build candidate URL from fuzzed parts.
-		candidate := rawPath
-		if rawQuery != "" {
-			candidate += "?" + rawQuery
-		}
-		if rawFrag != "" {
-			candidate += "#" + rawFrag
-		}
-
-		// Invariant 1: parseURL round-trips cleanly whenever accepted.
-		if parsed, err := parseURL(candidate); err == nil {
-			loc := parsed.location()
-			reparsed, err := parseURL(loc.String())
-			if err != nil {
-				t.Fatalf("parseURL(%q) wrote %q which failed re-parse: %v", candidate, loc.String(), err)
+func (a navigationAction) Invoke(s *navigationSUT) stateful.Observation[navigationModel] {
+	var err error
+	s.callbacks = 0 // Bound callbacks per action, regardless of the clock jump.
+	switch a.kind {
+	case "Push", "Loop":
+		err = s.r.Navigate(a.input)
+	case "Replace":
+		err = s.r.Replace(a.input)
+	case "Back":
+		s.r.Back()
+	case "Forward":
+		s.r.Forward()
+	case "Parse":
+		err = checkRouteRoundTrip(a.input)
+	case "Reduced":
+		s.p.SetReducedMotion(a.input == "on")
+	}
+	s.p.Advance(a.dt)
+	return stateful.Observe(a.String(), func(m *navigationModel) error {
+		if a.kind == "Loop" {
+			if !errors.Is(err, ErrRedirectLoop) {
+				return fmt.Errorf("want redirect loop, got %v", err)
 			}
-			if !slices.Equal(reparsed.raw, parsed.raw) ||
-				!slices.Equal(reparsed.decoded, parsed.decoded) ||
-				reparsed.rawQuery != parsed.rawQuery ||
-				reparsed.fragment != parsed.fragment {
-				t.Fatalf("Location round-trip mismatch for %q: %+v vs %+v", candidate, parsed, reparsed)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch a.kind {
+		case "Push", "Replace":
+			if m.entries[m.index] == a.want {
+				return nil
 			}
-			// Duplicate query params must round-trip faithfully.
-			if vals, qerr := url.ParseQuery(loc.RawQuery); qerr == nil {
-				for k, want := range vals {
-					got := loc.QueryAll(k)
-					if !slices.Equal(got, want) {
-						t.Fatalf("QueryAll(%q) = %v, want %v", k, got, want)
-					}
-					if !loc.HasQuery(k) {
-						t.Fatalf("HasQuery(%q) = false for present key", k)
-					}
-				}
+			if a.kind == "Push" {
+				m.index++
+				m.entries = append(m.entries[:m.index], a.want)
+			} else {
+				m.entries[m.index] = a.want
 			}
+		case "Back":
+			m.index = max(0, m.index-1)
+		case "Forward":
+			m.index = min(len(m.entries)-1, m.index+1)
 		}
-
-		// Invariant 2: Navigate on arbitrary URL never panics.
-		_ = r.Navigate(candidate)
-		p.Frame()
-
-		// Invariant 3: ActiveExact implies ActivePrefix for any valid path.
-		for _, checkPath := range []string{"/", "/projects", "/projects/42", "/orgs"} {
-			if reactive.Get(r.ActiveExact(checkPath)) && !reactive.Get(r.ActivePrefix(checkPath)) {
-				t.Fatalf("ActiveExact(%q) is true while ActivePrefix(%q) is false at %q", checkPath, checkPath, reactive.Get(r.Location()).Path)
-			}
-		}
-
-		// Invariant 4: Deterministic ErrRedirectLoop convergence on cyclic redirects.
-		beforeLoop := reactive.Get(r.Location()).String()
-		if err := r.Navigate("/p/x/x"); !errors.Is(err, ErrRedirectLoop) {
-			t.Fatalf("Navigate(\"/p/x/x\") = %v, want ErrRedirectLoop", err)
-		}
-		if err := r.Navigate("/q/x/x?dup=1&dup=2"); !errors.Is(err, ErrRedirectLoop) {
-			t.Fatalf("Navigate(\"/q/x/x?dup=1&dup=2\") = %v, want ErrRedirectLoop", err)
-		}
-		if got := reactive.Get(r.Location()).String(); got != beforeLoop {
-			t.Fatalf("location changed after ErrRedirectLoop: %q -> %q", beforeLoop, got)
-		}
-
-		// Invariant 5: Clean :param redirect & duplicate query round-trip for sanitized non-slash segments.
-		safeSeg := strings.Map(func(ch rune) rune {
-			if ch == '/' || ch == 0 || ch == '\r' || ch == '\n' {
-				return -1
-			}
-			return ch
-		}, rawPath)
-		if len(safeSeg) > 24 {
-			safeSeg = safeSeg[:24]
-		}
-		if safeSeg != "" && !strings.Contains(safeSeg, "/") {
-			esc := url.PathEscape(safeSeg)
-			redirURL := "/old/" + esc + "?dup=first&dup=second"
-			if err := r.Navigate(redirURL); err == nil {
-				p.Frame()
-				loc := reactive.Get(r.Location())
-				if lastParamID != safeSeg {
-					t.Fatalf("param redirect round-trip: got id=%q, want %q (url=%q)", lastParamID, safeSeg, loc.String())
-				}
-				if !slices.Equal(loc.QueryAll("dup"), []string{"first", "second"}) {
-					t.Fatalf("redirect query preservation failed: QueryAll(dup)=%v (url=%q)", loc.QueryAll("dup"), loc.String())
-				}
-				if lastQueryDup != "first" {
-					t.Fatalf("Context.Query(dup) = %q, want first", lastQueryDup)
-				}
-			}
-		}
-
-		// Invariant 6: Interleaved navigations, Back/Forward, and extreme clock jumps.
-		steps := ops
-		if len(steps) > 16 {
-			steps = steps[:16]
-		}
-		for _, op := range steps {
-			switch op % 8 {
-			case 0:
-				p.Advance(0)
-			case 1:
-				p.Advance(16 * time.Millisecond)
-			case 2:
-				p.Advance(24 * time.Hour)
-			case 3:
-				p.Advance(-5 * time.Second)
-			case 4:
-				p.Advance(time.Nanosecond)
-			case 5:
-				_ = r.Navigate("/v1/acme/7?dup=a&dup=b")
-				p.Frame()
-			case 6:
-				r.Back()
-				p.Frame()
-			case 7:
-				r.Forward()
-				p.Frame()
-			}
-			if tl != nil {
-				v := reactive.Peek(tl)
-				if math.IsNaN(v) || math.IsInf(v, 0) {
-					t.Fatalf("non-finite Timeline value after clock jump: %v", v)
-				}
-			}
-		}
-
-		// Infinite-repeat Timeline under huge clock jumps must remain O(1) bounded.
-		if tlCallbacks > len(steps)*2+4 {
-			t.Fatalf("callback storm under clock jumps: callbacks=%d for %d steps", tlCallbacks, len(steps))
-		}
+		return nil
 	})
+}
+
+func checkNavigation(s *navigationSUT, m navigationModel) error {
+	want := m.entries[m.index]
+	loc := reactive.Get(s.r.Location())
+	if loc.String() != want.path {
+		return fmt.Errorf("location %q want %q", loc.String(), want.path)
+	}
+	if s.history.index != m.index || len(s.history.entries) != len(m.entries) || reactive.Get(s.r.CanBack()) != (m.index > 0) || reactive.Get(s.r.CanForward()) != (m.index+1 < len(m.entries)) {
+		return fmt.Errorf("history %v at %d, want %v at %d", s.history.entries, s.history.index, m.entries, m.index)
+	}
+	for i, e := range m.entries {
+		if s.history.entries[i].URL != e.path {
+			return fmt.Errorf("entry %d = %q want %q", i, s.history.entries[i].URL, e.path)
+		}
+	}
+	if _, ok := s.p.Semantics().Find(ggui.RoleText, want.label); !ok {
+		return fmt.Errorf("missing %q in %s", want.label, s.p.Semantics())
+	}
+	path, _, query := strings.Cut(want.path, "?")
+	first := ""
+	if query {
+		first = "first"
+	}
+	if got := reactive.Get(s.query); got != first {
+		return fmt.Errorf("Context.Query(dup)=%q want %q", got, first)
+	}
+	if query && (!loc.HasQuery("dup") || !slices.Equal(loc.QueryAll("dup"), []string{"first", "second"})) {
+		return fmt.Errorf("lost duplicate query at %q", want.path)
+	}
+	for _, prefix := range []string{"/", "/projects", "/project", "/projects/acme", "/assets", path} {
+		exact := path == prefix
+		below := exact || prefix == "/" || strings.HasPrefix(path, prefix+"/")
+		if reactive.Get(s.r.ActiveExact(prefix)) != exact || reactive.Get(s.r.ActivePrefix(prefix)) != below {
+			return fmt.Errorf("active %q at %q want exact=%v prefix=%v", prefix, path, exact, below)
+		}
+	}
+	if v := reactive.Peek(s.timeline); math.IsNaN(v) || math.IsInf(v, 0) || s.callbacks > 1 {
+		return fmt.Errorf("timeline %v callbacks %d", v, s.callbacks)
+	}
+	return nil
+}
+
+func navigationConfig(t testing.TB) stateful.Config[*navigationSUT, navigationModel] {
+	navigate := homun.Custom(func(src *homun.Source) navigationAction {
+		id := src.Draw(gen.OneOf("42", "hello world", "한글", src.Draw(gen.StringAlphaNum(1, 10))))
+		esc := url.PathEscape(id)
+		target := src.Draw(gen.OneOf(
+			[3]string{"/", "/", "home"},
+			[3]string{"/old/" + esc, "/projects/acme/" + esc, "acme " + id},
+			[3]string{"/v1/team/" + esc, "/projects/team/" + esc, "team " + id},
+			[3]string{"/files/img/" + esc, "/assets/img/" + esc, "asset img/" + id},
+			[3]string{"/projects/acme/a/b", "/projects/acme/a/b", "project missing"},
+			[3]string{"/old/a%2Fb", "/old/a%2Fb", "missing"},
+			[3]string{"/unknown", "/unknown", "missing"},
+		))
+		suffix := src.Draw(gen.OneOf("", "?dup=first&dup=second&empty=#top"))
+		return navigationAction{kind: src.Draw(gen.OneOf("Push", "Push", "Replace")), input: target[0] + suffix, want: destination{target[1] + suffix, target[2]}}
+	})
+	return stateful.Config[*navigationSUT, navigationModel]{
+		MaxSteps:       20,
+		NewSUT:         newNavigationSUT,
+		NewModel:       func() navigationModel { return navigationModel{entries: []destination{{"/", "home"}}} },
+		CloseSUT:       func(s *navigationSUT) { s.p.AssertCleanClose(t) },
+		CheckInvariant: checkNavigation,
+		Actions: []stateful.ActionSpec[*navigationSUT, navigationModel]{
+			stateful.StaticSpec[*navigationSUT, navigationModel]("Navigate", 7, navigate),
+			stateful.StaticSpec[*navigationSUT, navigationModel]("History", 4, gen.OneOf(navigationAction{kind: "Back"}, navigationAction{kind: "Forward"})),
+			stateful.StaticSpec[*navigationSUT, navigationModel]("Loop", 1, gen.OneOf("/p/x/x", "/q/x/x?dup=1&dup=2").Map(func(v string) navigationAction { return navigationAction{kind: "Loop", input: v} })),
+			stateful.StaticSpec[*navigationSUT, navigationModel]("Clock", 3, gen.OneOf(0*time.Second, time.Nanosecond, 16*time.Millisecond, -5*time.Second, 24*time.Hour).Map(func(dt time.Duration) navigationAction { return navigationAction{kind: "Clock", dt: dt} })),
+			stateful.StaticSpec[*navigationSUT, navigationModel]("Reduced", 1, gen.OneOf("on", "off").Map(func(v string) navigationAction { return navigationAction{kind: "Reduced", input: v} })),
+			stateful.StaticSpec[*navigationSUT, navigationModel]("Parse", 1, gen.Bytes(0, 64).Map(func(raw []byte) navigationAction { return navigationAction{kind: "Parse", input: "/" + string(raw)} })),
+		},
+	}
+}
+
+func TestRouteNavigationStateful(t *testing.T) {
+	stateful.Run(t, navigationConfig(t), homun.WithChecks(50))
+}
+
+// The fuzz target cannot call testing.F.Helper or Fatalf. Report cleanup
+// failures as panics so Homun can shrink the failing sequence.
+type routeFuzzTB struct{ testing.TB }
+
+func (*routeFuzzTB) Helper()                           {}
+func (*routeFuzzTB) Fatalf(format string, args ...any) { panic(fmt.Sprintf(format, args...)) }
+
+func FuzzRouteAndClockJump(f *testing.F) {
+	f.Add([]byte{1, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 1})
+	f.Add([]byte{1, 2, 0, 1, 3, 4, 1, 2, 1, 1, 3, 3})
+	cfg := navigationConfig(&routeFuzzTB{TB: f})
+	homun.Fuzz(f, stateful.Property(cfg))
 }

@@ -1,13 +1,17 @@
 package ggui
 
 import (
+	"fmt"
 	"image/color"
 	"testing"
 	"time"
+
+	"github.com/ironpark/homun"
+	"github.com/ironpark/homun/gen"
+	"github.com/ironpark/homun/stateful"
 )
 
 type fuzzFocusable struct {
-	id       string
 	size     Size
 	focused  bool
 	pressed  bool
@@ -50,144 +54,206 @@ func newFuzzFocusable(state *fuzzFocusable) Widget {
 	})
 }
 
-// FuzzInputOcclusionAndFocusTrap verifies OverlayHost occlusion, nested
-// FocusTrap convergence, Esc dismissal, mid-press capture, and
-// FrameClock notice expiration invariants.
-func FuzzInputOcclusionAndFocusTrap(f *testing.F) {
-	f.Add([]byte{7, 7, 3, 15})
-	f.Add([]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11})
-	f.Add([]byte{1, 4, 2, 5, 6, 7, 3, 0, 1, 5, 2, 6})
-	f.Add([]byte{0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6})
+var trapLayers = [...]OverlayLayer{LayerPopover, LayerSheet, LayerModal, LayerNotice, LayerInspector}
 
-	f.Fuzz(func(t *testing.T, data []byte) {
-		if len(data) < 2 {
-			return
-		}
-		bg := &fuzzFocusable{id: "bg", size: Sz(200, 200)}
-		sheetBtn := &fuzzFocusable{id: "sheet", size: Sz(80, 40)}
-		modalBtn := &fuzzFocusable{id: "modal", size: Sz(80, 40)}
+type trapSUT struct {
+	p       *Probe
+	port    Port
+	open    [5]*StateValue[bool]
+	buttons [6]fuzzFocusable // background, then ascending layer order
+}
 
-		sheetOpen := State(false)
-		modalOpen := State(false)
-		var uiCap Port
-
-		p := ProbeBuilder(func() Widget {
-			return Component(func(b Build) Widget {
-				uiCap = b.Port()
-				b.Present(sheetOpen, NewOverlay(OverlaySpec{
-					Layer:          LayerSheet,
-					Modal:          true,
-					TrapFocus:      true,
-					Scrim:          color.NRGBA{A: 80},
-					DismissOnEsc:   true,
-					DismissOnScrim: true,
-					Build: func(close func()) Widget {
-						return newFuzzFocusable(sheetBtn)
-					},
+func newTrapSUT() *trapSUT {
+	s := new(trapSUT)
+	s.buttons[0].size = Sz(200, 200)
+	for i := range trapLayers {
+		s.open[i] = State(false)
+		s.buttons[i+1].size = Sz(80, 40)
+	}
+	s.p = ProbeBuilder(func() Widget {
+		return Component(func(b Build) Widget {
+			s.port = b.Port()
+			for i, layer := range trapLayers {
+				b.Present(s.open[i], NewOverlay(OverlaySpec{
+					Layer: layer, Modal: true, TrapFocus: true, Scrim: color.NRGBA{A: 80},
+					DismissOnEsc: true, DismissOnScrim: layer != LayerModal,
+					Build: func(func()) Widget { return newFuzzFocusable(&s.buttons[i+1]) },
 				}))
-				b.Present(modalOpen, NewOverlay(OverlaySpec{
-					Layer:          LayerModal,
-					Modal:          true,
-					TrapFocus:      true,
-					Scrim:          color.NRGBA{A: 120},
-					DismissOnEsc:   true,
-					DismissOnScrim: false,
-					Build: func(close func()) Widget {
-						return newFuzzFocusable(modalBtn)
-					},
-				}))
-				return newFuzzFocusable(bg)
-			})
-		}, Sz(200, 200))
-		defer p.Close()
-		p.Frame()
-
-		for _, b := range data {
-			switch b % 8 {
-			case 0: // Toggle sheet
-				p.Set(sheetOpen, !p.Read(sheetOpen))
-				p.Frame()
-			case 1: // Toggle modal
-				p.Set(modalOpen, !p.Read(modalOpen))
-				p.Frame()
-			case 2: // Click inside top-left (where overlays & bg overlap)
-				bgBefore := bg.pressCnt
-				p.Click(Pt(20, 20))
-				p.Frame()
-				if (p.Read(modalOpen) || p.Read(sheetOpen)) && bg.pressCnt != bgBefore {
-					t.Fatalf("occluded bg received click while modal/sheet open (modal=%v sheet=%v)", p.Read(modalOpen), p.Read(sheetOpen))
-				}
-			case 3: // Click bottom-right (scrim area outside 80x40 overlay button)
-				bgBefore := bg.pressCnt
-				wasModal := p.Read(modalOpen)
-				wasSheet := p.Read(sheetOpen)
-				p.Click(Pt(180, 180))
-				p.Frame()
-				if (wasModal || wasSheet) && bg.pressCnt != bgBefore {
-					t.Fatalf("occluded bg received scrim click (wasModal=%v wasSheet=%v)", wasModal, wasSheet)
-				}
-			case 4: // Press Esc
-				p.Key("escape")
-				p.Frame()
-			case 5: // Spawn transient FrameClock notice overlay on LayerNotice
-				uiCap.Post(func(u UI) {
-					u.Present(NewOverlay(OverlaySpec{
-						Layer:    LayerNotice,
-						Duration: 200 * time.Millisecond,
-						Build: func(func()) Widget {
-							return Leaf(func(l *Layout, c Constraints) Size { l.Present(); return c.Constrain(Sz(60, 20)) }, func(*Paint) {})
-						},
-					}))
-				})
-				p.Frame()
-			case 6: // Advance FrameClock
-				p.Advance(120 * time.Millisecond)
-			case 7:
-				// Guarantee a real background capture even after earlier overlay operations.
-				p.Set(sheetOpen, false)
-				p.Set(modalOpen, false)
-				p.Advance(time.Second)
-				at := Pt(120+float64(b>>3), 150)
-				before := bg.pressCnt
-				p.Press(at)
-				if !bg.pressed || bg.pressCnt != before+1 || bg.relCnt != before {
-					t.Fatalf("expected one pending background press, got %+v", bg)
-				}
-				p.Set(modalOpen, true)
-				p.Frame()
-				if !modalBtn.focused || bg.focused {
-					t.Fatal("modal failed to take focus during capture")
-				}
-				p.Release(at)
-				p.Frame()
-				if bg.pressed || bg.relCnt != before+1 || bg.focused {
-					t.Fatalf("unbalanced background capture after modal opened: %+v", bg)
-				}
-				p.Click(at)
-				if bg.pressCnt != before+1 || bg.pressed || !p.Read(modalOpen) {
-					t.Fatalf("modal scrim failed to block fresh press: %+v", bg)
-				}
 			}
+			return newFuzzFocusable(&s.buttons[0])
+		})
+	}, Sz(200, 200))
+	s.p.Advance(0)
+	return s
+}
 
-			// Invariant: while modal or sheet focus trap is open, focus must NEVER
-			// reside on the occluded background widget (same-frame convergence).
-			if p.Read(modalOpen) || p.Read(sheetOpen) {
-				if bg.focused {
-					t.Fatalf("focus leaked to occluded background while trap open (modal=%v sheet=%v)", p.Read(modalOpen), p.Read(sheetOpen))
-				}
-			}
-			if p.Read(modalOpen) && sheetBtn.focused {
-				t.Fatal("focus leaked from higher LayerModal trap to lower LayerSheet button")
+type trapModel struct {
+	open      [5]bool
+	presses   [6]int
+	capture   string
+	now       time.Duration
+	deadlines []time.Duration
+}
+
+func (m trapModel) top() int {
+	for i := len(m.open) - 1; i >= 0; i-- {
+		if m.open[i] {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+type trapAction string
+
+func (a trapAction) String() string     { return string(a) }
+func (a trapAction) Pre(trapModel) bool { return true }
+
+var toggleTraps = [...]trapAction{"Popover", "Sheet", "Modal", "NoticeTrap", "Inspector"}
+
+func (a trapAction) Invoke(s *trapSUT) stateful.Observation[trapModel] {
+	p := s.p
+	outside := Pt(180, 180)
+	const ttl = 200 * time.Millisecond
+	var dt time.Duration
+	switch a {
+	case "BeginBgPress":
+		p.Press(outside)
+	case "OpenModal":
+		p.Set(s.open[2], true)
+	case "ReleaseBgPress":
+		p.Release(outside)
+	case "Click":
+		p.Click(outside)
+	case "Inside":
+		p.Click(Pt(100, 100))
+	case "Esc":
+		p.Key("escape")
+	case "Notice":
+		s.port.Post(func(u UI) {
+			u.Present(NewOverlay(OverlaySpec{Layer: LayerNotice, Duration: ttl, Build: func(func()) Widget { return Empty() }}))
+		})
+	case "Tick":
+		dt = 100 * time.Millisecond
+	case "Jump":
+		dt = time.Hour
+	default:
+		for i, name := range toggleTraps {
+			if a == name {
+				p.Set(s.open[i], !p.Read(s.open[i]))
 			}
 		}
-
-		// Clean teardown: close all overlays and advance past all notice expirations.
-		p.Set(modalOpen, false)
-		p.Set(sheetOpen, false)
-		p.Advance(time.Second)
-		p.Frame()
-		if len(p.Diagnostics()) != 0 {
-			t.Fatalf("unexpected diagnostics: %+v", p.Diagnostics())
+	}
+	p.Advance(dt)
+	return stateful.Observe(a.String(), func(m *trapModel) error {
+		top := m.top()
+		m.capture = ""
+		switch a {
+		case "BeginBgPress":
+			m.presses[0]++
+			m.capture = "OpenModal"
+		case "OpenModal":
+			m.open[2] = true
+			m.capture = "ReleaseBgPress"
+		case "ReleaseBgPress":
+			m.capture = "Click"
+		case "Inside":
+			m.presses[top]++
+		case "Click", "Esc":
+			if top == 0 {
+				if a == "Click" {
+					m.presses[0]++
+				}
+			} else if a == "Esc" || trapLayers[top-1] != LayerModal {
+				m.open[top-1] = false
+			}
+		case "Notice":
+			m.deadlines = append(m.deadlines, m.now+ttl)
+		case "Tick", "Jump":
+			m.now += dt
+			for len(m.deadlines) > 0 && m.deadlines[0] <= m.now {
+				m.deadlines = m.deadlines[1:]
+			}
+		default:
+			for i, name := range toggleTraps {
+				if a == name {
+					m.open[i] = !m.open[i]
+				}
+			}
 		}
+		return nil
 	})
+}
+
+func checkTraps(s *trapSUT, m trapModel) error {
+	for i, b := range s.open {
+		if s.p.Read(b) != m.open[i] {
+			return fmt.Errorf("layer %v open state differs, want %v", trapLayers[i], m.open[i])
+		}
+	}
+
+	if m.capture == "ReleaseBgPress" && !s.buttons[3].focused {
+		return fmt.Errorf("modal failed to take focus during capture")
+	}
+	for i, b := range s.buttons {
+		if top := m.top(); top != 0 && b.focused && i != top {
+			return fmt.Errorf("focus on button %d = %v, top %d", i, b.focused, top)
+		}
+		pending := i == 0 && (m.capture == "OpenModal" || m.capture == "ReleaseBgPress")
+		releases := m.presses[i]
+		if pending {
+			releases--
+		}
+		if b.pressCnt != m.presses[i] || b.relCnt != releases || b.pressed != pending {
+			return fmt.Errorf("button %d %+v, want %d downs %d ups", i, b, m.presses[i], releases)
+		}
+	}
+	n := 0
+	for _, e := range s.p.overlays.entries {
+		if e.spec.Layer == LayerNotice && e.spec.Duration > 0 {
+			n++
+		}
+	}
+	if n != len(m.deadlines) {
+		return fmt.Errorf("%d notices at %v, deadlines %v", n, m.now, m.deadlines)
+	}
+	return nil
+}
+
+func trapConfig(t testing.TB) stateful.Config[*trapSUT, trapModel] {
+	return stateful.Config[*trapSUT, trapModel]{
+		MaxSteps:       24,
+		NewSUT:         newTrapSUT,
+		NewModel:       func() trapModel { return trapModel{} },
+		CloseSUT:       func(s *trapSUT) { s.p.AssertCleanClose(t) },
+		CheckInvariant: checkTraps,
+		Actions: []stateful.ActionSpec[*trapSUT, trapModel]{
+			stateful.Spec[*trapSUT, trapModel]("Input", 1, func(m trapModel) homun.Gen[trapAction] {
+				if m.capture != "" {
+					return gen.Const(trapAction(m.capture))
+				}
+				choices := append(toggleTraps[:], "Inside", "Click", "Esc", "Esc", "Notice", "Notice", "Tick", "Jump")
+				if m.top() == 0 {
+					choices = append(choices, "BeginBgPress", "BeginBgPress", "BeginBgPress")
+				}
+				return gen.OneOf(choices...)
+			}),
+		},
+	}
+}
+
+func TestInputOcclusionAndFocusTrapStateful(t *testing.T) {
+	stateful.Run(t, trapConfig(t), homun.WithChecks(50))
+}
+
+func FuzzInputOcclusionAndFocusTrap(f *testing.F) {
+	// Seed all layers, then dismiss from the top. A forced capture step only
+	// needs the continue bit, since it has no choice of action.
+	f.Add([]byte{1, 0, 1, 1, 1, 2, 1, 3, 1, 4, 1, 7, 1, 7, 1, 7, 1, 7, 1, 7})
+	f.Add([]byte{1, 13, 1, 1, 1})
+	f.Add([]byte{1, 9, 1, 11, 1, 9, 1, 11, 1, 11})
+	// testing.F.Helper cannot run inside a fuzz target. Let Homun catch
+	// assertion panics during cleanup and shrink the responsible sequence.
+	cfg := trapConfig(&captureTB{TB: f})
+	homun.Fuzz(f, stateful.Property(cfg))
 }
