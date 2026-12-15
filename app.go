@@ -1432,6 +1432,25 @@ func CurrentScale() float64 {
 	return 1
 }
 
+// WindowScale follows the device pixels per logical pixel of the window or
+// probe LookupHost finds, and is always 1 outside any. Where CurrentScale
+// is the factor now, for a Layout to read, this is a source: what derives
+// from it, the name of an image rasterized for the screen, say, is derived
+// again when the window moves to a screen of another density or
+// Probe.SetScale changes the factor. Ask for it where the widget is built
+// or mounted, and read it from a Layout or later: a window learns its
+// factor with its first frame, and reports 1 before.
+func WindowScale() Readable[float64] {
+	h, _ := LookupHost()
+	switch h := h.(type) {
+	case *Window:
+		return h.scale
+	case *Probe:
+		return h.scaleSignal()
+	}
+	return Const(1.0)
+}
+
 // CurrentWindow returns the Window CurrentHost would, or nil under a Probe, which
 // has no native window to move or retitle.
 func CurrentWindow() *Window {

@@ -31,8 +31,19 @@ with ggfx directly, and text rasterizes its face at the scaled size rather
 than scaling the pixels. A custom widget that draws with ggfx directly should
 do the same. Layout has no Canvas to ask; `ggui.CurrentScale()` is the factor of
 the window or probe being laid out, for a widget that sizes what it
-rasterizes or decodes before its first paint, as `widget.AsyncImage` does. In a
-test, `Probe.SetScale(2)` lays out and paints as a Retina screen would.
+rasterizes or decodes before its first paint, as `widget.AsyncImage` does.
+`ggui.WindowScale()` is the same factor as a source, for what is derived from
+it rather than read in a Layout: the name of an image drawn for the screen is
+derived again when the window moves to a screen of another density.
+
+```go
+src := ggui.Combine(zoom, ggui.WindowScale(), func(zoom, scale float64) string {
+    return fmt.Sprintf("page-%d@%.3f", page, zoom*scale) // device pixels per point
+})
+image := widget.AsyncImage("").BindSrc(src).Loader(draw).FullResolution()
+```
+
+In a test, `Probe.SetScale(2)` lays out and paints as a Retina screen would.
 
 `dst.DrawImage(img, r, ggui.ImageOptions{})` draws an image in a logical
 Rect. The options place it (`Fit`, contain by default, clipped to the Rect),

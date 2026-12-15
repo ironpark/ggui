@@ -90,7 +90,9 @@ status := ggui.Combine(w.Focused(), w.Viewport(), func(focused bool, size ggui.S
 
 `Focused` follows the keyboard focus, `Viewport` the content size, and `State`
 whether the window is normal, minimized, maximized or fullscreen, whether the
-app, the user or the OS changed it.
+app, the user or the OS changed it. `Scale` follows the device pixels per
+logical pixel of the screen the window is on; a widget, which has no window
+to ask, follows it with `ggui.WindowScale()`.
 
 ## Reopening where it was
 

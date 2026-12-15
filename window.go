@@ -125,6 +125,7 @@ type Window struct {
 	focused  *StateValue[bool]
 	viewport *StateValue[Size]
 	state    *StateValue[WindowState]
+	scale    *StateValue[float64]
 }
 
 // newWindow makes a window for app that is not open yet.
@@ -153,6 +154,7 @@ func newWindow(app *App, rt *reactive.Runtime, cfg Config, build Builder) *Windo
 	w.frameLoop.winFocusedInit = true
 	w.viewport = State(Sz(float64(w.cfg.Width), float64(w.cfg.Height)))
 	w.state = State(WindowNormal)
+	w.scale = State(w.canvas.Scale())
 	if cfg.Maximized {
 		reactive.Set(w.state, WindowMaximized)
 	}
@@ -1073,6 +1075,11 @@ func (w *Window) Focused() Readable[bool] { return w.focused }
 
 // Viewport follows the size of the window's content, in logical pixels.
 func (w *Window) Viewport() Readable[Size] { return w.viewport }
+
+// Scale follows the device pixels per logical pixel of the screen the
+// window is on, as Canvas.Scale reports it: it changes when the window
+// moves to a screen of another density. It is 1 until the first frame.
+func (w *Window) Scale() Readable[float64] { return w.scale }
 
 // State follows whether the window is minimized, maximized or fullscreen.
 func (w *Window) State() Readable[WindowState] { return w.state }

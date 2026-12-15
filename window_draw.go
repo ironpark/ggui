@@ -80,6 +80,7 @@ func (w *Window) takeDirty(scale float64) dirtyReason {
 		if scale != w.canvas.scale {
 			dirtyBits |= dirtyScale
 			w.canvas.scale = scale
+			reactive.Set(w.scale, scale)
 		}
 	}
 	if w.canvas.fs().semOff && (w.performs.Load() > 0 || w.semWanted.Load() || w.ax.Listening()) {
