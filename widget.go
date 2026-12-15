@@ -94,7 +94,11 @@ func Component(setup func() Widget) *ComponentWidget {
 				c.cw.child = nil
 				c.cw.valid = false
 				c.cw.scopeOwner = nil
-				c.mount = mount
+				if c.capturedOwner == nil || !c.capturedOwner.Disposed() {
+					c.mount = mount
+				} else {
+					c.mount = nil
+				}
 			})
 			return setup()
 		})
@@ -139,7 +143,11 @@ func Reactive[W Widget](build func() W) *ComponentWidget {
 				c.cw.child = nil
 				c.cw.valid = false
 				c.cw.scopeOwner = nil
-				c.mount = mount
+				if c.capturedOwner == nil || !c.capturedOwner.Disposed() {
+					c.mount = mount
+				} else {
+					c.mount = nil
+				}
 			})
 			mounted := false
 			reactive.Observe(func() {
