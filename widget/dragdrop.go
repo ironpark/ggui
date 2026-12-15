@@ -826,7 +826,7 @@ func (c reorderCatcher) Drop(any, ggui.Point)                 {}
 // ReorderHandleWidget is the grip a row of a Reorderable is dragged by.
 // Build one with ReorderHandle.
 type ReorderHandleWidget struct {
-	ggui.Interactive
+	inter ggui.Interactive
 	child ggui.Widget
 	row   reorderTarget
 	ring  color.Color
@@ -840,23 +840,38 @@ type ReorderHandleWidget struct {
 func ReorderHandle(child ggui.Widget) *ReorderHandleWidget {
 	mustChild("ReorderHandle", child)
 	h := &ReorderHandleWidget{child: child}
-	h.Role = ggui.RoleButton
-	h.AutoKey()
+	h.inter.Role = ggui.RoleButton
+	h.inter.AutoKey()
 	return h
 }
 
+// Key assigns this handle an input identity. Configure it before mount.
+func (h *ReorderHandleWidget) Key(k any) *ReorderHandleWidget { h.inter.SetKey(k); return h }
+
+// HitID implements ggui.Identified.
+func (h *ReorderHandleWidget) HitID() any { return h.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (h *ReorderHandleWidget) Adopt(prev any) {
+	if p, ok := prev.(*ReorderHandleWidget); ok {
+		h.inter.Adopt(&p.inter)
+		return
+	}
+	h.inter.Adopt(prev)
+}
+
 // Name sets the accessible name.
-func (h *ReorderHandleWidget) Name(v string) *ReorderHandleWidget { h.SetName(v); return h }
+func (h *ReorderHandleWidget) Name(v string) *ReorderHandleWidget { h.inter.SetName(v); return h }
 
 // BindName follows a non-nil accessible name reader.
 func (h *ReorderHandleWidget) BindName(r ggui.Readable[string]) *ReorderHandleWidget {
-	h.Interactive.BindName(r)
+	h.inter.BindName(r)
 	return h
 }
 
 // Layout implements Widget.
 func (h *ReorderHandleWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	h.Sync()
+	h.inter.Sync()
 	h.row, _ = env.Get(reorderRowKey)
 	h.ring = env.Text().Color
 	return h.child.Layout(c, env)
@@ -869,26 +884,28 @@ func (h *ReorderHandleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(h.child, r)
 		return
 	}
-	if h.row.enabled() && !h.IsInert() {
+	if h.row.enabled() && !h.inter.IsInert() {
 		dst.HitDrag(r, reorderHandleSource{h})
 	}
-	h.Hit(dst, r, h, ggui.CursorShapeMove)
+	h.inter.Hit(dst, r, h, ggui.CursorShapeMove)
 	dst.Paint(h.child, r)
-	h.FocusRing(dst, r, 4, h.ring)
+	h.inter.FocusRing(dst, r, 4, h.ring)
 }
 
 // HandlePointer implements PointerHandler.
-func (h *ReorderHandleWidget) HandlePointer(ev ggui.PointerEvent) bool { return h.Pointer(ev, nil) }
+func (h *ReorderHandleWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	return h.inter.Pointer(ev, nil)
+}
 
 // HandleKey implements KeyHandler.
-func (h *ReorderHandleWidget) HandleKey(ev ggui.KeyEvent) { h.Keyboard(ev, nil) }
+func (h *ReorderHandleWidget) HandleKey(ev ggui.KeyEvent) { h.inter.Keyboard(ev, nil) }
 
 // ConsumesKey implements KeyConsumer: the handle presses nothing.
 func (h *ReorderHandleWidget) ConsumesKey(ggui.KeyEvent) bool { return false }
 
 // Describe implements Describer.
 func (h *ReorderHandleWidget) Describe() ggui.SemanticsNode {
-	n := ggui.SemanticsNode{Role: ggui.RoleButton, Name: h.name(), Disabled: h.IsInert() || h.row == nil || !h.row.enabled()}
+	n := ggui.SemanticsNode{Role: ggui.RoleButton, Name: h.name(), Disabled: h.inter.IsInert() || h.row == nil || !h.row.enabled()}
 	if !n.Disabled {
 		n.Actions = ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement
 		n.Description = "Alt+Up or Alt+Down moves the row"
@@ -898,7 +915,7 @@ func (h *ReorderHandleWidget) Describe() ggui.SemanticsNode {
 
 // Act implements Actor: increment moves the row down, decrement up.
 func (h *ReorderHandleWidget) Act(a ggui.Action) bool {
-	if h.row == nil || h.IsInert() {
+	if h.row == nil || h.inter.IsInert() {
 		return false
 	}
 	return reorderAct(h.row, a)
@@ -909,7 +926,7 @@ func (h *ReorderHandleWidget) Semantics() (ggui.Role, string) { return ggui.Role
 
 // name is the accessible name, "Reorder" unless Name says otherwise.
 func (h *ReorderHandleWidget) name() string {
-	if name := h.SemanticName(); name != "" {
+	if name := h.inter.SemanticName(); name != "" {
 		return name
 	}
 	return "Reorder"

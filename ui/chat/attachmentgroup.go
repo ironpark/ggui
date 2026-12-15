@@ -13,7 +13,7 @@ import (
 // to a card after the gesture settles; Tab reveals offscreen actions. The group
 // itself is focusable so even a row of noninteractive files can be scrolled.
 type AttachmentGroupWidget struct {
-	ggui.Interactive
+	inter                     ggui.Interactive
 	words                     *ui.Strings // the Strings of the last layout
 	children                  []*AttachmentWidget
 	sizes                     []ggui.Size
@@ -32,20 +32,23 @@ type AttachmentGroupWidget struct {
 func AttachmentGroup(cards ...*AttachmentWidget) *AttachmentGroupWidget {
 	g := &AttachmentGroupWidget{children: cards}
 	g.paintCardsFn = g.paintCards
-	g.Role = ggui.RoleGroup
-	g.AutoKey()
+	g.inter.Role = ggui.RoleGroup
+	g.inter.AutoKey()
 	return g
 }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (g *AttachmentGroupWidget) Key(k any) *AttachmentGroupWidget { g.Interactive.SetKey(k); return g }
+func (g *AttachmentGroupWidget) Key(k any) *AttachmentGroupWidget { g.inter.SetKey(k); return g }
+
+// HitID implements ggui.Identified.
+func (g *AttachmentGroupWidget) HitID() any { return g.inter.HitID() }
 
 // Name names the scrollable strip for keyboard users and assistive technology.
-func (g *AttachmentGroupWidget) Name(s string) *AttachmentGroupWidget { g.SetName(s); return g }
+func (g *AttachmentGroupWidget) Name(s string) *AttachmentGroupWidget { g.inter.SetName(s); return g }
 
 // BindName follows a non-nil accessible-name reader.
 func (g *AttachmentGroupWidget) BindName(r ggui.Readable[string]) *AttachmentGroupWidget {
-	g.Interactive.BindName(r)
+	g.inter.BindName(r)
 	return g
 }
 
@@ -113,7 +116,7 @@ func (g *AttachmentGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		// strip shows through whatever it is.
 		dst.Clip(r).FadeEdges(r, true, min(g.offset, g.fadeLen), min(g.limit()-g.offset, g.fadeLen), g.paintCardsFn)
 	})
-	g.FocusRing(dst, r, g.theme.Radius, g.theme.Ring)
+	g.inter.FocusRing(dst, r, g.theme.Radius, g.theme.Ring)
 }
 
 // paintCards paints the strip's cards where the scroll offset puts them.
@@ -124,11 +127,11 @@ func (g *AttachmentGroupWidget) paintCards(dst *ggui.Canvas) {
 }
 
 func (g *AttachmentGroupWidget) name() string {
-	return pick(g.SemanticName() != "", g.SemanticName(), g.words.OrDefault().AttachmentsName)
+	return pick(g.inter.SemanticName() != "", g.inter.SemanticName(), g.words.OrDefault().AttachmentsName)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (g *AttachmentGroupWidget) Semantics() (ggui.Role, string) { return g.Role, g.name() }
+func (g *AttachmentGroupWidget) Semantics() (ggui.Role, string) { return g.inter.Role, g.name() }
 
 // Describe implements ggui.Describer.
 func (g *AttachmentGroupWidget) Describe() ggui.SemanticsNode {
@@ -177,7 +180,7 @@ func (g *AttachmentGroupWidget) step(direction int) {
 	g.settle = time.Time{}
 }
 func (g *AttachmentGroupWidget) HandleKey(ev ggui.KeyEvent) {
-	g.Keyboard(ev, nil)
+	g.inter.Keyboard(ev, nil)
 	if ev.Kind != ggui.KeyPress {
 		return
 	}
@@ -225,8 +228,10 @@ func (g *AttachmentGroupWidget) Reveal(target ggui.Rect) {
 
 // Adopt preserves scroll position and pending snapping across keyed rebuilds.
 func (g *AttachmentGroupWidget) Adopt(prev any) {
-	g.Interactive.Adopt(prev)
 	if p, ok := prev.(*AttachmentGroupWidget); ok {
+		g.inter.Adopt(&p.inter)
 		g.offset, g.settle = p.offset, p.settle
+		return
 	}
+	g.inter.Adopt(prev)
 }

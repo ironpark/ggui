@@ -2,8 +2,8 @@ package ui
 
 import (
 	"image/color"
-	"reflect"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -12,6 +12,8 @@ import (
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
+
+var tableColSeq atomic.Uint64
 
 // ColumnEntry is an immutable value description of one column of a Table. It
 // does not implement ggui.Widget. Build one with Column, Col, or TextCol.
@@ -31,6 +33,7 @@ type TableColumn[T any] struct {
 	Align   float64          // 0 left, 0.5 center, 1 right, for headings and cells
 	Resize  bool             // the user may drag the heading's right edge; see Resizable
 	Cell    func(ggui.Readable[T]) ggui.Widget
+	id      uint64 // monotonic identity stamped by column constructors and fluent setters
 }
 
 // Column creates a ColumnEntry whose cells come from cell, which gets the
@@ -42,7 +45,7 @@ func Column[T any](title string, cell func(ggui.Readable[T]) ggui.Widget) Column
 // Col creates a column whose cells come from cell, which gets the row's
 // item as a Readable that follows the list.
 func Col[T any](title string, cell func(ggui.Readable[T]) ggui.Widget) TableColumn[T] {
-	return TableColumn[T]{Title: title, Cell: cell}
+	return TableColumn[T]{Title: title, Cell: cell, id: tableColSeq.Add(1)}
 }
 
 // TextCol creates a column of text taken from each item through text,
@@ -58,17 +61,30 @@ func TextCol[T any](title string, text func(T) string) TableColumn[T] {
 // Sortable enables DataTable sorting with an ascending comparator.
 func (c TableColumn[T]) Sortable(compare func(T, T) int) TableColumn[T] {
 	c.Compare = compare
+	c.id = tableColSeq.Add(1)
 	return c
 }
 
 // Identified gives a DataTable column a stable identifier independent of its title.
-func (c TableColumn[T]) Identified(id string) TableColumn[T] { c.ID = id; return c }
+func (c TableColumn[T]) Identified(id string) TableColumn[T] {
+	c.ID = id
+	c.id = tableColSeq.Add(1)
+	return c
+}
 
 // W fixes the column's width.
-func (c TableColumn[T]) W(w float64) TableColumn[T] { c.Width = w; return c }
+func (c TableColumn[T]) W(w float64) TableColumn[T] {
+	c.Width = w
+	c.id = tableColSeq.Add(1)
+	return c
+}
 
 // Grow sets the column's share of the width left after the fixed ones.
-func (c TableColumn[T]) Grow(flex float64) TableColumn[T] { c.Flex = flex; return c }
+func (c TableColumn[T]) Grow(flex float64) TableColumn[T] {
+	c.Flex = flex
+	c.id = tableColSeq.Add(1)
+	return c
+}
 
 // Resizable lets the user drag the right edge of the column's heading to
 // change its width, which starts at Width, or 120 without one.
@@ -77,14 +93,23 @@ func (c TableColumn[T]) Resizable() TableColumn[T] {
 	if c.Width <= 0 {
 		c.Width = 120
 	}
+	c.id = tableColSeq.Add(1)
 	return c
 }
 
 // Right aligns the heading and cells to the right, for numbers.
-func (c TableColumn[T]) Right() TableColumn[T] { c.Align = 1; return c }
+func (c TableColumn[T]) Right() TableColumn[T] {
+	c.Align = 1
+	c.id = tableColSeq.Add(1)
+	return c
+}
 
 // Center centers the heading and cells.
-func (c TableColumn[T]) Center() TableColumn[T] { c.Align = 0.5; return c }
+func (c TableColumn[T]) Center() TableColumn[T] {
+	c.Align = 0.5
+	c.id = tableColSeq.Add(1)
+	return c
+}
 
 // TableWidget is a keyed list of rows under a heading row, with a line
 // between rows, hover and selection. Build one with Table.
@@ -100,7 +125,11 @@ type TableWidget[T any, K comparable] struct {
 	props          property.Owner
 	cols           []TableColumn[T]
 	colsProp       property.Value[[]TableColumn[T]]
+	colsRaw        []TableColumn[T]
 	colsBound      bool
+	colsSynced     bool
+	scope          ggui.Scope
+	colDispose     func()
 	dividers       bool
 	footerCells    []ggui.Widget
 	rows           ggui.Readable[[]T]
@@ -117,8 +146,6 @@ type TableWidget[T any, K comparable] struct {
 	maxH           float64 // MaxHeight's limit, 0 without one
 	maxRows        int     // MaxRows' limit, 0 without one
 	label          func(T) string
-	sampleVal      T
-	sampleRow      *widget.RowWidget
 
 	// The keyboard: the rows' Tab stop and focus, and the row Shift
 	// extends a selection from.
@@ -170,13 +197,56 @@ func Table[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, cols ...
 	t := &TableWidget[T, K]{rows: rows, key: key, rowH: 37} // until the first layout reads the theme
 	t.label = func(item T) string { return sprint(key(item)) }
 	t.offset = ggui.State(0.0)
+	t.captureScope(ggui.CurrentScope())
 	t.rebuildColumns(cols)
 	return t
 }
 
+func (t *TableWidget[T, K]) captureScope(s ggui.Scope) {
+	if s.IsZero() || !t.scope.IsZero() {
+		return
+	}
+	t.scope = s
+	s.Run(func() {
+		ggui.OnCleanup(func() {
+			t.disposeColumns()
+			t.scope = ggui.Scope{}
+		})
+	})
+}
+
+func (t *TableWidget[T, K]) disposeColumns() {
+	if t.colDispose != nil {
+		dispose := t.colDispose
+		t.colDispose = nil
+		dispose()
+	}
+}
+
+func (t *TableWidget[T, K]) rebuildBody() {
+	t.disposeColumns()
+	makeBody := func() {
+		t.body = widget.EachKeyed(t.rows, t.key, func(_ K, row widget.EachItem[T]) ggui.Widget { return t.row(row) }).Gap(0).Align(widget.AlignStretch).ItemExtent(t.rowH).Unlisted()
+	}
+	ownerScope := t.scope
+	if ownerScope.IsZero() {
+		ownerScope = ggui.CurrentScope()
+	}
+	if !ownerScope.IsZero() {
+		ownerScope.Run(func() {
+			t.colDispose = ggui.Root(func() {
+				ggui.OnCleanup(func() { t.colDispose = nil })
+				makeBody()
+			})
+		})
+	} else {
+		makeBody()
+	}
+	t.scroll = widget.Scroll(t.body).BindOffset(t.offset)
+}
+
 func (t *TableWidget[T, K]) rebuildColumns(cols []TableColumn[T]) {
 	t.cols = slices.Clone(cols)
-	t.sampleRow = nil
 	t.widths = make([]*ggui.StateValue[float64], len(t.cols))
 	heads := make([]ggui.Widget, len(t.cols))
 	for i, c := range t.cols {
@@ -194,8 +264,7 @@ func (t *TableWidget[T, K]) rebuildColumns(cols []TableColumn[T]) {
 	}
 	t.head = widget.Row(heads...).Align(widget.AlignStretch)
 	t.headBox = widget.Box(ggui.WithEnv(tableLabelText, t.head))
-	t.body = widget.EachKeyed(t.rows, t.key, func(_ K, row widget.EachItem[T]) ggui.Widget { return t.row(row) }).Gap(0).Align(widget.AlignStretch).ItemExtent(t.rowH).Unlisted()
-	t.scroll = widget.Scroll(t.body).BindOffset(t.offset)
+	t.rebuildBody()
 	t.rebuildFooter()
 	t.compose()
 }
@@ -219,6 +288,8 @@ func (t *TableWidget[T, K]) rebuildFooter() {
 // Columns replaces the table's columns statically and detaches any BindColumns source.
 func (t *TableWidget[T, K]) Columns(cols []TableColumn[T]) *TableWidget[T, K] {
 	t.colsBound = false
+	t.colsRaw = nil
+	t.colsSynced = false
 	t.colsProp.Set(slices.Clone(cols))
 	if !tableColsEqual(t.cols, cols) {
 		t.rebuildColumns(cols)
@@ -232,6 +303,8 @@ func (t *TableWidget[T, K]) Columns(cols []TableColumn[T]) *TableWidget[T, K] {
 func (t *TableWidget[T, K]) BindColumns(src ggui.Readable[[]TableColumn[T]]) *TableWidget[T, K] {
 	property.Require(src, "BindColumns")
 	t.colsBound = true
+	t.colsRaw = nil
+	t.colsSynced = false
 	if t.colsProp.Bind(src, "BindColumns") {
 		t.props.Changed()
 	}
@@ -245,57 +318,53 @@ func (t *TableWidget[T, K]) Dividers(on bool) *TableWidget[T, K] {
 	return t
 }
 
+func sameSliceHeader[T any](a, b []TableColumn[T]) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	return len(a) == 0 || &a[0] == &b[0]
+}
+
 func tableColsEqual[T any](a, b []TableColumn[T]) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for i := range a {
 		ca, cb := a[i], b[i]
+		if ca.id == 0 || cb.id == 0 || ca.id != cb.id {
+			return false
+		}
 		if ca.Title != cb.Title || ca.ID != cb.ID || ca.Width != cb.Width || ca.Flex != cb.Flex || ca.Align != cb.Align || ca.Resize != cb.Resize {
 			return false
 		}
 		if !property.Same(ca.Header, cb.Header) {
 			return false
 		}
-		if funcPointer(ca.Cell) != funcPointer(cb.Cell) {
-			return false
-		}
 	}
 	return true
 }
 
-func funcPointer(fn any) uintptr {
-	if fn == nil {
-		return 0
-	}
-	rv := reflect.ValueOf(fn)
-	if rv.Kind() != reflect.Func || rv.IsNil() {
-		return 0
-	}
-	return rv.Pointer()
-}
-
-type tableSampleReader[T any] struct {
-	val *T
-}
-
-func (r tableSampleReader[T]) Get() T { return *r.val }
-
 func (t *TableWidget[T, K]) measureNaturalRowHeight(item T, c ggui.Constraints, env ggui.Env) float64 {
-	t.sampleVal = item
-	if t.sampleRow == nil {
+	var sz ggui.Size
+	measure := func() {
+		sample := ggui.State(item)
 		cells := make([]ggui.Widget, len(t.cols))
-		r := tableSampleReader[T]{val: &t.sampleVal}
 		for i, col := range t.cols {
 			var w ggui.Widget = widget.EmptyBox()
 			if col.Cell != nil {
-				w = col.Cell(r)
+				w = col.Cell(sample)
 			}
 			cells[i] = t.cell(i, w, ggui.RoleCell)
 		}
-		t.sampleRow = widget.Row(cells...).Gap(0).Align(widget.AlignStretch)
+		row := widget.Row(cells...).Gap(0).Align(widget.AlignStretch)
+		sz = row.Layout(ggui.Constraints{MinW: c.MinW, MaxW: c.MaxW, MaxH: ggui.Unbounded}, env)
 	}
-	sz := t.sampleRow.Layout(ggui.Constraints{MinW: c.MinW, MaxW: c.MaxW, MaxH: ggui.Unbounded}, env)
+	if !ggui.CurrentScope().IsZero() {
+		dispose := ggui.Root(measure)
+		dispose()
+	} else {
+		measure()
+	}
 	return sz.H
 }
 
@@ -347,11 +416,15 @@ func (t *TableWidget[T, K]) Caption(text string) *TableWidget[T, K] {
 }
 
 // BindSelected binds the key of the highlighted row: a click on a row sets
-// it, and rows take focus so Space or Enter select too.
+// it, and rows take focus so Space or Enter select too. Detaches any prior
+// multi-selection binding.
 func (t *TableWidget[T, K]) BindSelected(b ggui.Binding[K]) *TableWidget[T, K] {
 	property.Require(b, "BindSelected")
-	if !property.Same(t.selected, b) {
-		t.selected = b
+	changed := !property.Same(t.selected, b) || t.selection != nil || t.selectedRows != nil
+	t.selected = b
+	t.selection = nil
+	t.selectedRows = nil
+	if changed {
 		t.props.Changed()
 	}
 	return t
@@ -359,10 +432,13 @@ func (t *TableWidget[T, K]) BindSelected(b ggui.Binding[K]) *TableWidget[T, K] {
 
 // BindSelectedRows follows a set of highlighted keys. Use OnSelect to define
 // how row activation changes the set; child controls may update it independently.
+// Detaches any prior editable BindSelection binding.
 func (t *TableWidget[T, K]) BindSelectedRows(r ggui.Readable[map[K]bool]) *TableWidget[T, K] {
 	property.Require(r, "BindSelectedRows")
-	if !property.Same(t.selectedRows, r) {
-		t.selectedRows = r
+	changed := !property.Same(t.selectedRows, r) || t.selection != nil
+	t.selectedRows = r
+	t.selection = nil
+	if changed {
 		t.props.Changed()
 	}
 	return t
@@ -372,11 +448,14 @@ func (t *TableWidget[T, K]) BindSelectedRows(r ggui.Readable[map[K]bool]) *Table
 // file list does: a click selects one row, ⌘-click (Ctrl-click elsewhere)
 // adds or removes one, Shift-click and Shift with the arrows select the
 // run from the row picked last, Space toggles the focused row and ⌘A
-// selects them all. Enter still activates the row for OnSelect.
+// selects them all. Enter still activates the row for OnSelect. Detaches any
+// prior single-row BindSelected binding.
 func (t *TableWidget[T, K]) BindSelection(b ggui.Binding[map[K]bool]) *TableWidget[T, K] {
 	property.Require(b, "BindSelection")
-	if !property.Same(t.selection, b) {
-		t.selection, t.selectedRows = b, b
+	changed := !property.Same(t.selection, b) || !property.Same(t.selectedRows, b) || t.selected != nil
+	t.selection, t.selectedRows = b, b
+	t.selected = nil
+	if changed {
 		t.props.Changed()
 	}
 	return t
@@ -516,12 +595,49 @@ func (t *TableWidget[T, K]) target(key ggui.KeyboardKey, i, n int) (int, bool) {
 	return 0, false
 }
 
+// uniqueRows returns rows deduplicated by key (first occurrence wins),
+// matching EachKeyed's rendered row order and indices.
+func (t *TableWidget[T, K]) uniqueRows(rows []T) []T {
+	if len(rows) <= 1 {
+		return rows
+	}
+	seen := make(map[K]struct{}, len(rows))
+	var out []T
+	for i, item := range rows {
+		k := t.key(item)
+		if _, dup := seen[k]; dup {
+			if out == nil {
+				out = make([]T, 0, len(rows)-1)
+				out = append(out, rows[:i]...)
+			}
+			continue
+		}
+		seen[k] = struct{}{}
+		if out != nil {
+			out = append(out, item)
+		}
+	}
+	if out != nil {
+		return out
+	}
+	return rows
+}
+
+func (t *TableWidget[T, K]) rowCount() int {
+	if t.body != nil {
+		if n := t.body.Len(); n > 0 {
+			return n
+		}
+	}
+	return len(t.uniqueRows(t.rows.Get()))
+}
+
 // move takes the keyboard to row i, clamped to the rows: it becomes the
 // active row and takes the focus when it paints, scrolled into view, and
 // with a selection bound it is selected, or with extend the run from the
 // anchor to it is.
 func (t *TableWidget[T, K]) move(i int, extend bool) {
-	rows := ggui.Untrack(t.rows.Get)
+	rows := t.uniqueRows(ggui.Untrack(t.rows.Get))
 	if len(rows) == 0 {
 		return
 	}
@@ -606,10 +722,19 @@ func (t *TableWidget[T, K]) row(row widget.EachItem[T]) ggui.Widget {
 // Layout implements Widget.
 func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
+	t.captureScope(ggui.CurrentScope())
 	if t.colsBound {
-		if next := t.colsProp.Get(); !tableColsEqual(t.cols, next) {
+		next := t.colsProp.Get()
+		sameRef := t.colsSynced && sameSliceHeader(t.colsRaw, next)
+		if !sameRef && !tableColsEqual(t.cols, next) {
 			t.rebuildColumns(next)
 		}
+		t.colsRaw = next
+		t.colsSynced = true
+	}
+	if t.colDispose == nil && !t.scope.IsZero() {
+		t.rebuildBody()
+		t.compose()
 	}
 	t.theme = theme.Of(env)
 	th := &t.theme
@@ -658,7 +783,7 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		c.MinH, c.MaxH = h, h
 	case t.scrolls():
 		// As tall as the rows, every one rowH, up to the limits.
-		h := around + float64(len(t.rows.Get()))*t.rowH
+		h := around + float64(len(t.uniqueRows(t.rows.Get())))*t.rowH
 		if t.maxH > 0 {
 			h = min(h, t.maxH)
 		}
@@ -748,7 +873,7 @@ func (r *tableRow[T, K]) chosen() bool {
 // selected one. Its cells describe themselves inside it.
 func (r *tableRow[T, K]) Describe() ggui.SemanticsNode {
 	n := ggui.SemanticsNode{Role: ggui.RoleRow, Name: r.SemanticName(), Selected: r.chosen(), Disabled: r.IsInert(),
-		Min: 1, Now: float64(r.index.Get() + 1), Max: float64(len(r.table.rows.Get()))}
+		Min: 1, Now: float64(r.index.Get() + 1), Max: float64(r.table.rowCount())}
 	if r.table.selectable() {
 		n.Actions = ggui.ActionSelect | ggui.ActionPress | ggui.ActionFocus
 	}
@@ -780,7 +905,7 @@ func (r *tableRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 		dst.FillRect(rc, fade(th.Muted, amount))
 	}
 	dst.Clip(rc).Paint(r.box, rc)
-	if r.index.Get() < len(r.table.rows.Get())-1 {
+	if r.index.Get() < r.table.rowCount()-1 {
 		dst.FillRect(ggui.Rct(ggui.Pt(rc.Origin.X, rc.Origin.Y+rc.Size.H-th.BorderWidth), ggui.Sz(rc.Size.W, th.BorderWidth)), th.Border)
 	}
 	FocusRing(dst, &r.Interactive, Ring{Theme: th, Rect: rc, Radius: th.Radius, Color: th.Ring, Motion: r.motion})
@@ -805,7 +930,10 @@ func (r *tableRow[T, K]) pick() {
 // selection by the modifiers held.
 func (r *tableRow[T, K]) click(mods ggui.Mods) {
 	if t := r.table; t.selection != nil && !r.IsInert() {
-		t.selectAt(ggui.Untrack(t.rows.Get), ggui.Untrack(r.index.Get), mods.Shift, mods.Cmd())
+		rows := t.uniqueRows(ggui.Untrack(t.rows.Get))
+		if idx := slices.IndexFunc(rows, func(item T) bool { return t.key(item) == r.key }); idx >= 0 {
+			t.selectAt(rows, idx, mods.Shift, mods.Cmd())
+		}
 	}
 	r.pick()
 }
@@ -840,7 +968,12 @@ func (r *tableRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 // whether the key did any of it. ⌘A and Space need a selection bound.
 func (r *tableRow[T, K]) keySelect(ev ggui.KeyEvent) bool {
 	t := r.table
-	i, n := ggui.Untrack(r.index.Get), len(ggui.Untrack(t.rows.Get))
+	rows := t.uniqueRows(ggui.Untrack(t.rows.Get))
+	n := len(rows)
+	i := slices.IndexFunc(rows, func(item T) bool { return t.key(item) == r.key })
+	if i < 0 {
+		return false
+	}
 	if to, ok := t.target(ev.Key, i, n); ok {
 		t.move(to, ev.Mods.Shift)
 		return true
@@ -851,13 +984,13 @@ func (r *tableRow[T, K]) keySelect(ev ggui.KeyEvent) bool {
 	switch {
 	case ev.Key == ggui.KeyA && ev.Mods.Cmd():
 		all := make(map[K]bool, n)
-		for _, item := range ggui.Untrack(t.rows.Get) {
+		for _, item := range rows {
 			all[t.key(item)] = true
 		}
 		t.selection.Set(all)
 		return true
 	case ev.Key == ggui.KeySpace:
-		t.selectAt(ggui.Untrack(t.rows.Get), i, false, true)
+		t.selectAt(rows, i, false, true)
 		return true
 	}
 	return false
@@ -886,7 +1019,7 @@ func (r *tableRow[T, K]) TabStop() bool {
 	if t.selected != nil {
 		sel = at(ggui.Untrack(t.selected.Get))
 	}
-	return t.nav.isStop(r.key, ggui.Untrack(t.rows.Get), t.key, sel)
+	return t.nav.isStop(r.key, t.uniqueRows(ggui.Untrack(t.rows.Get)), t.key, sel)
 }
 
 // HandlePointer implements PointerHandler.

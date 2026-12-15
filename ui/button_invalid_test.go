@@ -52,4 +52,12 @@ func TestButtonAndToggleInvalid(t *testing.T) {
 	if button != 0 {
 		t.Fatalf("the invalid state stayed at %v once the button was valid again", button)
 	}
+	// Static Invalid(true) on a mounted button also marks dirty and updates.
+	b.Invalid(true)
+	p.Advance(0)
+	p.Advance(time.Second)
+	p.Advance(0)
+	if button != 1 {
+		t.Fatalf("after static Invalid(true) on mounted button, invalid state = %v, want 1", button)
+	}
 }

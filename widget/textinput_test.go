@@ -2292,7 +2292,7 @@ func TestMultilineWheelScrollPersistsAndFollowsCaretOnEdit(t *testing.T) {
 	}
 
 	// Focus and press ArrowUp (caret moves): scroll follows the caret back into view.
-	w.Interactive.Focused = true
+	w.inter.Focused = true
 	w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyArrowUp})
 	p.Frame()
 	if w.scroll == 0 {
@@ -2803,7 +2803,7 @@ func TestTextInputAppOriginContextPushAudit(t *testing.T) {
 	// 4. Adopt deduplication: unchanged text does not rebase; changed text rebases only when focused.
 	val4 := ggui.State("same")
 	oldW := TextInput(val4)
-	oldW.Interactive.Focused = true
+	oldW.inter.Focused = true
 	f4 := oldW.ime.(*fakeIME)
 	rebasedBefore := len(f4.rebased)
 	newW := TextInput(val4)
@@ -2812,7 +2812,7 @@ func TestTextInputAppOriginContextPushAudit(t *testing.T) {
 		t.Fatalf("Adopt with unchanged text called Rebase %d times, want 0", len(f4.rebased)-rebasedBefore)
 	}
 	// Changed text while unfocused does not push Rebase.
-	newW.Interactive.Focused = false
+	newW.inter.Focused = false
 	val4.Set("changed")
 	newW2 := TextInput(val4)
 	newW2.Adopt(newW)
@@ -2820,7 +2820,7 @@ func TestTextInputAppOriginContextPushAudit(t *testing.T) {
 		t.Fatalf("Adopt while unfocused called Rebase %d times, want 0", len(f4.rebased)-rebasedBefore)
 	}
 	// Changed text while focused calls Rebase once with the updated surrounding text.
-	newW2.Interactive.Focused = true
+	newW2.inter.Focused = true
 	// Exercise a caret inside the text. A caret at the end follows the write.
 	newW2.ed.MoveTo(4, false)
 	val4.Set("updated")

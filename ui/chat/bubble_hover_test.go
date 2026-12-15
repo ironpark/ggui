@@ -31,8 +31,8 @@ func TestBubbleVariantsHoverOnTheirOwnSurfaces(t *testing.T) {
 			p.Frame()
 			p.Move(ggui.Pt(8, 8))
 			p.Frame()
-			if got := b.hoverFill(); !b.Hovered || !sameColor(got, tc.want) {
-				t.Errorf("%s dark=%v: hovered=%v fill %v, want %v", tc.name, dark, b.Hovered, got, tc.want)
+			if got := b.hoverFill(); !b.inter.Hovered || !sameColor(got, tc.want) {
+				t.Errorf("%s dark=%v: hovered=%v fill %v, want %v", tc.name, dark, b.inter.Hovered, got, tc.want)
 			}
 			p.Close()
 		}

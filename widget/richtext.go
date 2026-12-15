@@ -420,9 +420,9 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		for i, sp := range t.cur {
 			if sp.onTap != nil {
 				l := &spanLink{w: t, span: i}
-				l.Role = ggui.RoleLink
+				l.inter.Role = ggui.RoleLink
 				// A widget's span has no text to be named by.
-				l.SetName(xutil.Pick(sp.name != "", sp.name, t.plain(sp.text)))
+				l.inter.SetName(xutil.Pick(sp.name != "", sp.name, t.plain(sp.text)))
 				t.links = append(t.links, l)
 			}
 		}
@@ -714,10 +714,23 @@ func (t *RichTextWidget) paintDecorations(dst *ggui.Canvas, r ggui.Rect, ln *par
 // spanLink is the control a tappable span is: every box the span covers
 // takes the pointer, the first one the focus.
 type spanLink struct {
-	ggui.Interactive
-	w    *RichTextWidget
-	span int
+	inter ggui.Interactive
+	w     *RichTextWidget
+	span  int
 }
+
+func (l *spanLink) HitID() any { return l.inter.HitID() }
+
+func (l *spanLink) Adopt(prev any) {
+	if p, ok := prev.(*spanLink); ok {
+		l.inter.Adopt(&p.inter)
+		return
+	}
+	l.inter.Adopt(prev)
+}
+
+func (l *spanLink) Semantics() (ggui.Role, string)    { return l.inter.Semantics() }
+func (l *spanLink) ConsumesKey(ev ggui.KeyEvent) bool { return l.inter.ConsumesKey(ev) }
 
 // tap runs the span's OnTap.
 func (l *spanLink) tap() {
@@ -727,14 +740,14 @@ func (l *spanLink) tap() {
 }
 
 // HandlePointer implements PointerHandler.
-func (l *spanLink) HandlePointer(ev ggui.PointerEvent) bool { return l.Pointer(ev, l.tap) }
+func (l *spanLink) HandlePointer(ev ggui.PointerEvent) bool { return l.inter.Pointer(ev, l.tap) }
 
 // HandleKey implements KeyHandler.
-func (l *spanLink) HandleKey(ev ggui.KeyEvent) { l.Keyboard(ev, l.tap) }
+func (l *spanLink) HandleKey(ev ggui.KeyEvent) { l.inter.Keyboard(ev, l.tap) }
 
 // Describe implements Describer: a link that can be pressed and focused.
 func (l *spanLink) Describe() ggui.SemanticsNode {
-	return ggui.SemanticsNode{Role: ggui.RoleLink, Name: l.SemanticName(), Actions: ggui.ActionPress | ggui.ActionFocus}
+	return ggui.SemanticsNode{Role: ggui.RoleLink, Name: l.inter.SemanticName(), Actions: ggui.ActionPress | ggui.ActionFocus}
 }
 
 // paint registers the span's boxes in a paragraph at r.
@@ -764,7 +777,7 @@ func (l *spanLink) paint(dst *ggui.Canvas, r ggui.Rect, align float64) {
 		}
 		dst.HitCursor(b, ggui.CursorShapePointer)
 	}
-	if l.Focused && l.FocusVisible && dst != nil && dst.Image != nil {
+	if l.inter.Focused && l.inter.FocusVisible && dst != nil && dst.Image != nil {
 		col := l.w.base.Color
 		for i, run := range p.Runs {
 			if run.Span == l.span {

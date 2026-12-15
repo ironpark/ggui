@@ -142,12 +142,12 @@ func (t *TextInputWidget) HandleKey(ev ggui.KeyEvent) {
 	}
 	switch ev.Kind {
 	case ggui.KeyFocus:
-		t.Interactive.Focused = true
+		t.inter.Focused = true
 		t.blink = ggui.Now()
 	case ggui.KeyBlur:
 		t.syncBeforeEdit()
 		t.ime.Confirm()
-		t.Interactive.Focused = false
+		t.inter.Focused = false
 		t.committed()
 		if t.onBlur != nil {
 			t.onBlur(t.ed.Text)

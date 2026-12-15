@@ -143,7 +143,7 @@ func (w *GroupTextInputWidget) Semantics() (ggui.Role, string)      { return w.i
 func (w *GroupTextInputWidget) Focused() bool                       { return w.input.Focused() }
 func (w *GroupTextInputWidget) IsDisabled() bool                    { return w.input.IsDisabled() }
 func (w *GroupTextInputWidget) HitID() any                          { return w.input.HitID() }
-func (w *GroupTextInputWidget) SetKey(k any)                        { w.input.SetKey(k) }
+func (w *GroupTextInputWidget) SetKey(k any)                        { w.input.Key(k) }
 func (w *GroupTextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	return w.input.HandlePointer(ev)
 }
@@ -162,10 +162,10 @@ func (w *GroupTextInputWidget) ConsumesKey(e ggui.KeyEvent) bool { return w.inpu
 // receive their default ghost/extra-small styling through Env without mutating
 // child widgets in place.
 type InputGroupWidget struct {
-	props     property.Owner
-	nameChild bool
-	keyChild  bool // the editor's identity is the group's; see Layout
-	ggui.Interactive
+	props             property.Owner
+	nameChild         bool
+	keyChild          bool // the editor's identity is the group's; see Layout
+	inter             ggui.Interactive
 	input             GroupInput
 	leading, trailing ggui.Widget
 	top, bottom       ggui.Widget
@@ -191,31 +191,41 @@ type InputGroupWidget struct {
 func InputGroup(input GroupInput) *InputGroupWidget {
 	property.Require(input, "InputGroup")
 	g := &InputGroupWidget{input: input}
-	g.Role = ggui.RoleTextField
+	g.inter.Role = ggui.RoleTextField
 	if f, ok := input.(interface{ Focused() bool }); ok {
 		g.focused = f.Focused
 	}
-	g.AutoKey()
+	g.inter.AutoKey()
 	return g
 }
 
-// Leading places a widget before the editor.
+func rejectTypedNilWidget(w ggui.Widget, name string) {
+	if w != nil {
+		property.Require(w, name)
+	}
+}
+
+// Leading places a widget before the editor. Pass untyped nil to clear; panics on a typed-nil widget.
 func (g *InputGroupWidget) Leading(w ggui.Widget) *InputGroupWidget {
+	rejectTypedNilWidget(w, "InputGroup.Leading")
 	g.leading, g.row = w, nil
 	g.props.Changed()
 	return g
 }
 
-// Trailing places a widget after the editor.
+// Trailing places a widget after the editor. Pass untyped nil to clear; panics on a typed-nil widget.
 func (g *InputGroupWidget) Trailing(w ggui.Widget) *InputGroupWidget {
+	rejectTypedNilWidget(w, "InputGroup.Trailing")
 	g.trailing, g.row = w, nil
 	g.props.Changed()
 	return g
 }
 
 // Top places a widget on a row of its own above the editor, starting at
-// the group's leading edge: shadcn's block-start addon.
+// the group's leading edge: shadcn's block-start addon. Pass untyped nil to
+// clear; panics on a typed-nil widget.
 func (g *InputGroupWidget) Top(w ggui.Widget) *InputGroupWidget {
+	rejectTypedNilWidget(w, "InputGroup.Top")
 	g.top = w
 	g.props.Changed()
 	return g
@@ -223,8 +233,9 @@ func (g *InputGroupWidget) Top(w ggui.Widget) *InputGroupWidget {
 
 // Bottom places a widget on a row of its own below the editor, starting at
 // the group's leading edge: shadcn's block-end addon, where a composer
-// keeps its actions.
+// keeps its actions. Pass untyped nil to clear; panics on a typed-nil widget.
 func (g *InputGroupWidget) Bottom(w ggui.Widget) *InputGroupWidget {
+	rejectTypedNilWidget(w, "InputGroup.Bottom")
 	g.bottom = w
 	g.props.Changed()
 	return g
@@ -261,7 +272,7 @@ func (g *InputGroupWidget) BindInvalid(r ggui.Readable[bool]) *InputGroupWidget 
 
 // Name names the group, and the editor inside it when that has no name.
 func (g *InputGroupWidget) Name(s string) *InputGroupWidget {
-	g.Interactive.SetName(s)
+	g.inter.SetName(s)
 	if n, ok := g.input.(Named); ok {
 		if g.nameChild || !n.HasName() {
 			g.nameChild = true
@@ -279,7 +290,19 @@ func (g *InputGroupWidget) HasName() bool {
 	if n, ok := g.input.(Named); ok && n.HasName() {
 		return true
 	}
-	return g.Interactive.HasName()
+	return g.inter.HasName()
+}
+
+// HitID implements ggui.Identified.
+func (g *InputGroupWidget) HitID() any { return g.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (g *InputGroupWidget) Adopt(prev any) {
+	if p, ok := prev.(*InputGroupWidget); ok {
+		g.inter.Adopt(&p.inter)
+		return
+	}
+	g.inter.Adopt(prev)
 }
 
 // Semantics reports the editor's resolved name, including its placeholder.
@@ -287,16 +310,16 @@ func (g *InputGroupWidget) Semantics() (ggui.Role, string) {
 	if s, ok := g.input.(ggui.Semantic); ok {
 		return s.Semantics()
 	}
-	return g.Interactive.Semantics()
+	return g.inter.Semantics()
 }
 
 // Disabled greys the group out and disables its editor. Addon controls remain
 // independent. The editor's own Disabled and BindDisabled settings are preserved.
-func (g *InputGroupWidget) Disabled(v bool) *InputGroupWidget { g.SetInert(v); return g }
+func (g *InputGroupWidget) Disabled(v bool) *InputGroupWidget { g.inter.SetInert(v); return g }
 
 // BindDisabled follows r for Disabled without a rebuild.
 func (g *InputGroupWidget) BindDisabled(r ggui.Readable[bool]) *InputGroupWidget {
-	g.BindInert(r)
+	g.inter.BindInert(r)
 	return g
 }
 
@@ -308,7 +331,7 @@ func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer g.props.Layout().EndLayout()
 	if g.nameChild {
 		if n, ok := g.input.(Named); ok {
-			n.SetName(g.SemanticName())
+			n.SetName(g.inter.SemanticName())
 		}
 	}
 	// The editor takes the group's input, so it is the editor's identity
@@ -321,9 +344,9 @@ func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 	}
 
-	g.Sync()
+	g.inter.Sync()
 	inherited := env.Inert()
-	g.effectiveDisabled = g.IsInert() || inherited
+	g.effectiveDisabled = g.inter.IsInert() || inherited
 	g.theme = theme.Of(env)
 	t := &g.theme
 	g.motion = env.Motion(t.MotionFast)
@@ -479,12 +502,12 @@ func (g *InputGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		if g.effectiveDisabled {
 			dst.Describe(r, h)
 		} else {
-			g.Hit(dst, r, h, ggui.CursorShapeText)
+			g.inter.Hit(dst, r, h, ggui.CursorShapeText)
 		}
 	} else {
 		dst.Describe(r, g)
 	}
-	fieldSurface(dst, g.Anchor(r), r, fieldLook{theme: t, focused: g.hasFocus(), invalid: g.invalid, inert: g.effectiveDisabled, motion: g.motion, sides: g.sides.within(dst)})
+	fieldSurface(dst, g.inter.Anchor(r), r, fieldLook{theme: t, focused: g.hasFocus(), invalid: g.invalid, inert: g.effectiveDisabled, motion: g.motion, sides: g.sides.within(dst)})
 	place := func(at ggui.Rect) ggui.Rect { at.Origin = at.Origin.Add(r.Origin); return at }
 	if g.top != nil {
 		dst.Paint(g.top, place(g.topRect))

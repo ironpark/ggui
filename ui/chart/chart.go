@@ -173,15 +173,15 @@ type Chart interface {
 // chartCore holds the shared layout, geometry, painting, input, and animation
 // state behind CartesianChartWidget and RadialChartWidget.
 type chartCore struct {
-	props       property.Owner
-	dataProp    property.Value[[]Datum]
-	words       *ui.Strings // the Strings of the last layout
-	pointer     controlkit.PointerMotion
-	tickPaint   func(*ggui.Canvas, PointContext)
-	activeRing  bool
-	radialTrack bool
-	labelInside bool
-	ggui.Interactive
+	props                                                          property.Owner
+	dataProp                                                       property.Value[[]Datum]
+	words                                                          *ui.Strings // the Strings of the last layout
+	pointer                                                        controlkit.PointerMotion
+	tickPaint                                                      func(*ggui.Canvas, PointContext)
+	activeRing                                                     bool
+	radialTrack                                                    bool
+	labelInside                                                    bool
+	inter                                                          ggui.Interactive
 	kind                                                           Kind
 	data                                                           []Datum
 	config                                                         Config
@@ -245,8 +245,8 @@ func newChartCore(kind Kind, data []Datum, config Config) *chartCore {
 		selected:      -1,
 		cacheRevision: ^uint64(0),
 	}
-	c.Role = ggui.RoleGroup
-	c.AutoKey()
+	c.inter.Role = ggui.RoleGroup
+	c.inter.AutoKey()
 	switch kind {
 	case KindBar:
 		c.duration = 400 * time.Millisecond
@@ -339,19 +339,19 @@ func Radial(data []Datum, config Config) *RadialChartWidget {
 
 // Key assigns this control an input identity. Configure it before mount.
 func (c *CartesianChartWidget) Key(k any) *CartesianChartWidget {
-	c.core.Interactive.SetKey(k)
+	c.core.inter.SetKey(k)
 	return c
 }
 
 // Name sets the accessible name.
 func (c *CartesianChartWidget) Name(s string) *CartesianChartWidget {
-	c.core.SetName(s)
+	c.core.inter.SetName(s)
 	return c
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (c *CartesianChartWidget) BindName(r ggui.Readable[string]) *CartesianChartWidget {
-	c.core.Interactive.BindName(r)
+	c.core.inter.BindName(r)
 	return c
 }
 
@@ -522,26 +522,26 @@ func (c *CartesianChartWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	return c.core.HandlePointer(ev)
 }
 func (c *CartesianChartWidget) HitID() any       { return c.core.HitID() }
-func (c *CartesianChartWidget) HasName() bool    { return c.core.HasName() }
-func (c *CartesianChartWidget) SetName(s string) { c.core.SetName(s) }
+func (c *CartesianChartWidget) HasName() bool    { return c.core.inter.HasName() }
+func (c *CartesianChartWidget) SetName(s string) { c.core.inter.SetName(s) }
 
 // --- RadialChartWidget shared fluent setters ---
 
 // Key assigns this control an input identity. Configure it before mount.
 func (c *RadialChartWidget) Key(k any) *RadialChartWidget {
-	c.core.Interactive.SetKey(k)
+	c.core.inter.SetKey(k)
 	return c
 }
 
 // Name sets the accessible name.
 func (c *RadialChartWidget) Name(s string) *RadialChartWidget {
-	c.core.SetName(s)
+	c.core.inter.SetName(s)
 	return c
 }
 
 // BindName follows a non-nil accessible-name reader.
 func (c *RadialChartWidget) BindName(r ggui.Readable[string]) *RadialChartWidget {
-	c.core.Interactive.BindName(r)
+	c.core.inter.BindName(r)
 	return c
 }
 
@@ -767,8 +767,8 @@ func (c *RadialChartWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	return c.core.HandlePointer(ev)
 }
 func (c *RadialChartWidget) HitID() any       { return c.core.HitID() }
-func (c *RadialChartWidget) HasName() bool    { return c.core.HasName() }
-func (c *RadialChartWidget) SetName(s string) { c.core.SetName(s) }
+func (c *RadialChartWidget) HasName() bool    { return c.core.inter.HasName() }
+func (c *RadialChartWidget) SetName(s string) { c.core.inter.SetName(s) }
 
 // --- chartCore internal helpers and setters ---
 
@@ -1116,12 +1116,22 @@ func seriesLabel(s Series) string {
 	}
 	return s.Key
 }
+func (c *chartCore) HitID() any { return c.inter.HitID() }
+
+func (c *chartCore) Adopt(prev any) {
+	if p, ok := prev.(*chartCore); ok {
+		c.inter.Adopt(&p.inter)
+		return
+	}
+	c.inter.Adopt(prev)
+}
+
 func (c *chartCore) name() string {
-	return pick(c.SemanticName() != "", c.SemanticName(), c.words.OrDefault().ChartName)
+	return pick(c.inter.SemanticName() != "", c.inter.SemanticName(), c.words.OrDefault().ChartName)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (c *chartCore) Semantics() (ggui.Role, string) { return c.Role, c.name() }
+func (c *chartCore) Semantics() (ggui.Role, string) { return c.inter.Role, c.name() }
 
 func (c *chartCore) Describe() ggui.SemanticsNode {
 	var b strings.Builder
@@ -1168,7 +1178,7 @@ func (c *chartCore) ConsumesKey(ev ggui.KeyEvent) bool {
 	return false
 }
 func (c *chartCore) HandleKey(ev ggui.KeyEvent) {
-	c.Keyboard(ev, nil)
+	c.inter.Keyboard(ev, nil)
 	if ev.Kind != ggui.KeyPress || len(c.data) == 0 {
 		return
 	}
@@ -1199,18 +1209,18 @@ func (c *chartCore) HandlePointer(ev ggui.PointerEvent) bool {
 	if ev.Kind == ggui.PointerScroll {
 		return false
 	}
-	hovered, active := c.Hovered, c.active
-	c.Pointer(ev, nil)
+	hovered, active := c.inter.Hovered, c.active
+	c.inter.Pointer(ev, nil)
 	switch ev.Kind {
 	case ggui.PointerEnter, ggui.PointerMove, ggui.PointerDown:
 		if c.pointer.Moved(ev.Pos) || ev.Kind == ggui.PointerDown {
 			index := c.hitIndex(ev.Pos)
-			if index >= 0 || !c.Focused {
+			if index >= 0 || !c.inter.Focused {
 				c.active = index
 			}
 		}
 	case ggui.PointerExit:
-		if !c.Focused {
+		if !c.inter.Focused {
 			c.active = -1
 		}
 	case ggui.PointerTap:

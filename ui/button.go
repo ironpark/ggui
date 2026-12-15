@@ -204,11 +204,14 @@ var buttonInvalidSlot = ggui.NewSlot[*ggui.Motion]("button invalid")
 // a date or a file picker's trigger may: a Destructive border and halo
 // around any variant, shadcn's aria-invalid. A Toggle takes the border
 // where its variant has one, and the Destructive ring while focused.
-func (b *ButtonWidget) Invalid(v bool) *ButtonWidget { b.invalidProp.Set(v); return b }
+func (b *ButtonWidget) Invalid(v bool) *ButtonWidget {
+	property.Set(&b.props, &b.invalidProp, v)
+	return b
+}
 
 // BindInvalid follows r for Invalid without a rebuild.
 func (b *ButtonWidget) BindInvalid(r ggui.Readable[bool]) *ButtonWidget {
-	b.invalidProp.Bind(r, "BindInvalid")
+	property.Bind(&b.props, &b.invalidProp, r, "Button.BindInvalid")
 	return b
 }
 
@@ -460,6 +463,7 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t := &b.theme
 	b.motion = env.Motion(t.MotionFast)
 	b.fieldInvalid, _ = env.Get(fieldInvalid)
+	_ = b.invalidProp.Get()
 	defs, hasDefs := env.Get(buttonDefaultsKey)
 	if hasDefs {
 		// Consume button defaults so nested widgets inside ButtonWith do not inherit them.

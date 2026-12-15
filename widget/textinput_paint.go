@@ -82,7 +82,7 @@ func (t *TextInputWidget) setCaretBounds(dst *ggui.Canvas, r, caret ggui.Rect) {
 
 // Paint implements Widget.
 func (t *TextInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t.Sync()
+	t.inter.Sync()
 	// Where it is being painted is recorded first: describing it reports
 	// where its characters are, which is measured from here.
 	t.rect = r

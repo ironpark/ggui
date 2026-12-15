@@ -23,9 +23,9 @@ var messageGhostKey = ggui.NewEnvKey[*bool]("message holds a ghost bubble")
 // Bubble supplies content, seven surface variants and optional edge reactions.
 // Build one with Bubble.
 type BubbleWidget struct {
-	props      property.Owner
-	alignedEnd bool
-	ggui.Interactive
+	props                      property.Owner
+	alignedEnd                 bool
+	inter                      ggui.Interactive
 	content                    *widget.StyledWidget
 	box                        *widget.BoxWidget
 	variant                    string
@@ -44,20 +44,38 @@ type BubbleWidget struct {
 func Bubble(content ggui.Widget) *BubbleWidget {
 	b := &BubbleWidget{content: widget.Styled(content), variant: "default"}
 	b.box = widget.Box(b.content)
-	b.Role = ggui.RoleButton
-	b.AutoKey()
+	b.inter.Role = ggui.RoleButton
+	b.inter.AutoKey()
 	return b
 }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (b *BubbleWidget) Key(k any) *BubbleWidget { b.Interactive.SetKey(k); return b }
+func (b *BubbleWidget) Key(k any) *BubbleWidget { b.inter.SetKey(k); return b }
+
+// HitID implements ggui.Identified.
+func (b *BubbleWidget) HitID() any { return b.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (b *BubbleWidget) Adopt(prev any) {
+	if p, ok := prev.(*BubbleWidget); ok {
+		b.inter.Adopt(&p.inter)
+		return
+	}
+	b.inter.Adopt(prev)
+}
+
+// Semantics implements ggui.Semantic.
+func (b *BubbleWidget) Semantics() (ggui.Role, string) { return b.inter.Semantics() }
+
+// ConsumesKey implements ggui.KeyConsumer.
+func (b *BubbleWidget) ConsumesKey(ev ggui.KeyEvent) bool { return b.inter.ConsumesKey(ev) }
 
 // Name sets the accessible name.
-func (b *BubbleWidget) Name(name string) *BubbleWidget { b.SetName(name); return b }
+func (b *BubbleWidget) Name(name string) *BubbleWidget { b.inter.SetName(name); return b }
 
 // BindName follows a non-nil accessible-name reader.
 func (b *BubbleWidget) BindName(r ggui.Readable[string]) *BubbleWidget {
-	b.Interactive.BindName(r)
+	b.inter.BindName(r)
 	return b
 }
 
@@ -116,25 +134,28 @@ func (b *BubbleWidget) End() *BubbleWidget {
 
 // Action turns the surface into a named button without swallowing reaction clicks.
 func (b *BubbleWidget) Action(name string, fn func()) *BubbleWidget {
-	b.SetName(name)
+	b.inter.SetName(name)
 	b.action = fn
-	b.Role = ggui.RoleButton
+	b.inter.Role = ggui.RoleButton
 	return b
 }
 
 // Link is a link-semantic action. The caller decides how to open the destination.
 func (b *BubbleWidget) Link(name string, fn func()) *BubbleWidget {
-	b.SetName(name)
+	b.inter.SetName(name)
 	b.action = fn
-	b.Role = ggui.RoleLink
+	b.inter.Role = ggui.RoleLink
 	return b
 }
 
 // Disabled greys the bubble out and ignores input while v is true.
-func (b *BubbleWidget) Disabled(v bool) *BubbleWidget { b.SetInert(v); return b }
+func (b *BubbleWidget) Disabled(v bool) *BubbleWidget { b.inter.SetInert(v); return b }
 
 // BindDisabled follows r for Disabled without a rebuild.
-func (b *BubbleWidget) BindDisabled(r ggui.Readable[bool]) *BubbleWidget { b.BindInert(r); return b }
+func (b *BubbleWidget) BindDisabled(r ggui.Readable[bool]) *BubbleWidget {
+	b.inter.BindInert(r)
+	return b
+}
 
 // Reactions places arbitrary content at the bottom end edge. Leave vertical
 // space between rows for the overlap. Use named buttons for interactive reactions.
@@ -229,13 +250,13 @@ func (b *BubbleWidget) hoverFill() color.Color {
 // Layout implements Widget.
 func (b *BubbleWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer b.props.Layout().EndLayout()
-	b.Sync()
+	b.inter.Sync()
 	inheritedEnd, _ := env.Get(messageEndKey)
 	b.alignedEnd = b.end || inheritedEnd
 	b.theme = theme.Of(env)
 	b.motion = env.Motion(b.theme.MotionFast)
 	_, fg, _ := b.colors()
-	if b.IsInert() {
+	if b.inter.IsInert() {
 		fg = b.theme.Disabled(fg)
 	}
 	b.content.Size(b.theme.Text.Size).LineHeight(1.625).Color(fg)
@@ -263,7 +284,7 @@ var bubbleHoverSlot = ggui.NewSlot[*ggui.Motion]("bubble hover")
 
 // Paint implements Widget.
 func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	b.Sync()
+	b.inter.Sync()
 	body := ggui.Rct(r.Origin, b.bodySize)
 	if b.alignedEnd {
 		body.Origin.X += max(0, r.Size.W-body.Size.W)
@@ -271,7 +292,7 @@ func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	fill, fg, border := b.colors()
 	if b.action != nil {
 		// Each variant has its own surface under the pointer, eased into.
-		hover := controlkit.Ease(dst, &b.theme, b.Anchor(body), bubbleHoverSlot, pick(b.Hovered && !b.IsInert(), 1.0, 0.0), b.motion)
+		hover := controlkit.Ease(dst, &b.theme, b.inter.Anchor(body), bubbleHoverSlot, pick(b.inter.Hovered && !b.inter.IsInert(), 1.0, 0.0), b.motion)
 		if hover > 0 {
 			if over := b.hoverFill(); fill == nil {
 				fill = fade(over, hover)
@@ -280,17 +301,17 @@ func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			}
 		}
 	}
-	if b.IsInert() {
+	if b.inter.IsInert() {
 		fill, fg = b.theme.Disabled(fill), b.theme.Disabled(fg)
 	}
 	b.content.Color(fg)
 	b.box.Fill(fill).Outline(pick(border != nil, b.theme.BorderWidth, 0.0), border)
 	if b.action != nil {
-		b.Hit(dst, body, b, ggui.CursorShapePointer)
+		b.inter.Hit(dst, body, b, ggui.CursorShapePointer)
 	}
 	dst.Paint(b.box, body)
 	if b.action != nil {
-		ui.FocusRing(dst, &b.Interactive, ui.Ring{Theme: &b.theme, Rect: body, Radius: pick(b.variant == "ghost", 0, b.theme.Chat.BubbleRadius), Color: b.theme.Ring, Motion: b.motion})
+		ui.FocusRing(dst, &b.inter, ui.Ring{Theme: &b.theme, Rect: body, Radius: pick(b.variant == "ghost", 0, b.theme.Chat.BubbleRadius), Color: b.theme.Ring, Motion: b.motion})
 	}
 	if b.reactionBox != nil {
 		x := body.Origin.X + body.Size.W - b.reactionSize.W - 12
@@ -311,16 +332,16 @@ func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // HandlePointer implements PointerHandler.
 func (b *BubbleWidget) HandlePointer(ev ggui.PointerEvent) bool {
-	if b.IsInert() {
+	if b.inter.IsInert() {
 		return false
 	}
-	return b.Pointer(ev, b.action)
+	return b.inter.Pointer(ev, b.action)
 }
 
 // HandleKey implements KeyHandler: Space or Enter runs the action.
 func (b *BubbleWidget) HandleKey(ev ggui.KeyEvent) {
-	b.Keyboard(ev, func() {
-		if !b.IsInert() && b.action != nil {
+	b.inter.Keyboard(ev, func() {
+		if !b.inter.IsInert() && b.action != nil {
 			b.action()
 		}
 	})
@@ -329,12 +350,12 @@ func (b *BubbleWidget) HandleKey(ev ggui.KeyEvent) {
 // Describe implements ggui.Describer: a bubble with an action is a button
 // or a link.
 func (b *BubbleWidget) Describe() ggui.SemanticsNode {
-	return ggui.SemanticsNode{Role: b.Role, Name: b.SemanticName(), Disabled: b.IsInert(), Actions: ggui.ActionFocus | ggui.ActionPress}
+	return ggui.SemanticsNode{Role: b.inter.Role, Name: b.inter.SemanticName(), Disabled: b.inter.IsInert(), Actions: ggui.ActionFocus | ggui.ActionPress}
 }
 
 // Act implements ggui.Actor: a press runs the action.
 func (b *BubbleWidget) Act(a ggui.Action) bool {
-	if a.Kind != ggui.ActionPress || b.IsInert() || b.action == nil {
+	if a.Kind != ggui.ActionPress || b.inter.IsInert() || b.action == nil {
 		return false
 	}
 	b.action()

@@ -34,7 +34,7 @@ func TestTextInputBindingSelection(t *testing.T) {
 					w = TextInput(value).Multiline()
 				})
 				defer dispose()
-				w.Interactive.Focused = tc.focused
+				w.inter.Focused = tc.focused
 				w.ed.Anchor, w.ed.Caret = tc.anchor, tc.caret
 				w.freeScroll = true
 				f := w.ime.(*fakeIME)
@@ -118,7 +118,7 @@ func TestTextInputBindingDuringReplacement(t *testing.T) {
 				w = TextInput(value)
 			})
 			defer dispose()
-			w.Interactive.Focused = true
+			w.inter.Focused = true
 			f := w.ime.(*fakeIME)
 			f.h.Session()
 			f.h.ReplaceComposition("한", "ㄱ", "", len("ㄱ"))
@@ -200,7 +200,7 @@ func TestTextInputExternalWriteBeforeDirectInput(t *testing.T) {
 				w = TextInput(value)
 			})
 			defer dispose()
-			w.Interactive.Focused = true
+			w.inter.Focused = true
 			f := w.ime.(*fakeIME)
 			f.show("ㄴ", len("ㄴ"))
 			value.Set("새")

@@ -80,3 +80,33 @@ func TestThemeSwitchRebuildAndReducedMotion(t *testing.T) {
 		})
 	}
 }
+
+func TestThemeSwitchFluentSettersReturnThemeSwitchWidget(t *testing.T) {
+	t.Parallel()
+	dark := ggui.State(false)
+	inv := ggui.State(false)
+	dis := ggui.State(false)
+	name := ggui.State("Night mode")
+
+	// Compile-time static type check: every fluent setter returns *ui.ThemeSwitchWidget.
+	var ts *ui.ThemeSwitchWidget = ui.ThemeSwitch(dark).
+		Invalid(false).
+		BindInvalid(inv).
+		Disabled(false).
+		BindDisabled(dis).
+		Name("Dark").
+		BindName(name).
+		Key("theme-switch-key").
+		OnChange(func(bool) {})
+
+	p := ggui.NewProbe(ts, ggui.Sz(64, 36))
+	defer p.AssertCleanClose(t)
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleSwitch, "Night mode"); !ok {
+		t.Fatalf("ThemeSwitch bound name missing:\n%s", p.Semantics())
+	}
+	p.Tap("Night mode")
+	if !ggui.Untrack(dark.Get) {
+		t.Fatal("tapping ThemeSwitch did not toggle dark mode")
+	}
+}

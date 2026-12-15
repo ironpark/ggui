@@ -122,8 +122,8 @@ const (
 // answers. Keep the widget alive to preserve local errors and reset defaults.
 // It composes inside cards, dialogs or sheets and performs no submission I/O.
 type QuestionnaireWidget struct {
-	props property.Owner
-	ggui.Interactive
+	props          property.Owner
+	inter          ggui.Interactive
 	answers        ggui.Binding[QuestionAnswers]
 	initial        QuestionAnswers
 	items          []Question
@@ -151,8 +151,8 @@ type QuestionnaireWidget struct {
 func Questionnaire(answers ggui.Binding[QuestionAnswers], items ...Question) *QuestionnaireWidget {
 	property.Require(answers, "chat.Questionnaire")
 	q := &QuestionnaireWidget{answers: answers, initial: cloneAnswers(ggui.Untrack(answers.Get)), revision: ggui.State(0), errors: map[string]string{}, externalErrors: map[string]string{}, focusChoice: -1}
-	q.Role = ggui.RoleGroup
-	q.AutoKey()
+	q.inter.Role = ggui.RoleGroup
+	q.inter.AutoKey()
 	q.localActive = ggui.State("")
 	q.active = q.localActive
 	q.Items(items...)
@@ -169,13 +169,25 @@ func cloneAnswers(src QuestionAnswers) QuestionAnswers {
 }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (q *QuestionnaireWidget) Key(k any) *QuestionnaireWidget { q.Interactive.SetKey(k); return q }
+func (q *QuestionnaireWidget) Key(k any) *QuestionnaireWidget { q.inter.SetKey(k); return q }
 
-func (q *QuestionnaireWidget) Name(s string) *QuestionnaireWidget { q.SetName(s); return q }
+// HitID implements ggui.Identified.
+func (q *QuestionnaireWidget) HitID() any { return q.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (q *QuestionnaireWidget) Adopt(prev any) {
+	if p, ok := prev.(*QuestionnaireWidget); ok {
+		q.inter.Adopt(&p.inter)
+		return
+	}
+	q.inter.Adopt(prev)
+}
+
+func (q *QuestionnaireWidget) Name(s string) *QuestionnaireWidget { q.inter.SetName(s); return q }
 
 // BindName follows a non-nil accessible-name reader.
 func (q *QuestionnaireWidget) BindName(r ggui.Readable[string]) *QuestionnaireWidget {
-	q.Interactive.BindName(r)
+	q.inter.BindName(r)
 	return q
 }
 
@@ -628,7 +640,7 @@ func (q *QuestionnaireWidget) choiceRows(item Question) []ggui.Widget {
 func (q *QuestionnaireWidget) answerInput(item Question) *questionInput {
 	q.input = ui.TextField(questionTextBinding{q, item}).Name(item.InputLabel).Placeholder(item.Placeholder)
 	q.inputItem = item.Name
-	q.input.Input().Key(childKey{ownerOf(&q.Interactive, q), questionInputKey(item.Name)})
+	q.input.Input().Key(childKey{ownerOf(&q.inter, q), questionInputKey(item.Name)})
 	q.input.OnKey(func(ev ggui.KeyEvent) bool {
 		if ev.Key == ggui.KeyEnter && (ev.Mods.Ctrl || ev.Mods.Meta || strings.TrimSpace(q.answer(item).Text) != "") {
 			q.Next()
@@ -697,7 +709,7 @@ func (q *QuestionnaireWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 	size := q.view.Layout(c, env)
 	// The choices and input are built before a Key given after Questionnaire,
 	// so they take the questionnaire's identity here; see childKey.
-	owner := ownerOf(&q.Interactive, q)
+	owner := ownerOf(&q.inter, q)
 	for _, c := range q.choices {
 		c.SetKey(childKey{owner, [2]string{c.item.Name, c.option.Value}})
 	}
@@ -733,11 +745,11 @@ func (q *QuestionnaireWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 }
 func (q *QuestionnaireWidget) name() string {
-	return pick(q.SemanticName() != "", q.SemanticName(), q.words.OrDefault().QuestionnaireName)
+	return pick(q.inter.SemanticName() != "", q.inter.SemanticName(), q.words.OrDefault().QuestionnaireName)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (q *QuestionnaireWidget) Semantics() (ggui.Role, string) { return q.Role, q.name() }
+func (q *QuestionnaireWidget) Semantics() (ggui.Role, string) { return q.inter.Role, q.name() }
 
 func (q *QuestionnaireWidget) Describe() ggui.SemanticsNode {
 	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: q.name()}

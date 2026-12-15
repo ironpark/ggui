@@ -55,8 +55,8 @@ type TranscriptVisibility struct {
 // Keep it alive across transcript updates. AutoScroll defaults to false; the
 // first nonempty transcript opens at the end without painting at the wrong edge.
 type MessageScrollerWidget struct {
-	props property.Owner
-	ggui.Interactive
+	props                                                         property.Owner
+	inter                                                         ggui.Interactive
 	words                                                         *ui.Strings // the Strings of the last layout
 	source                                                        ggui.Readable[[]MessageEntry]
 	rows                                                          []MessageEntry
@@ -103,8 +103,8 @@ type MessageScrollerWidget struct {
 func MessageScroller(items ggui.Readable[[]MessageEntry]) *MessageScrollerWidget {
 	property.Require(items, "chat.MessageScroller")
 	s := &MessageScrollerWidget{source: items, height: 320, gap: -1, peek: 64, threshold: 8, opening: ScrollEnd, duration: 200 * time.Millisecond}
-	s.Role = ggui.RoleGroup
-	s.AutoKey()
+	s.inter.Role = ggui.RoleGroup
+	s.inter.AutoKey()
 	s.pause = s.Pause
 	s.paintRowsFn = s.paintRows
 	s.startButton = ui.ButtonWith(&scrollEdgeGlyph{up: true}, func() { s.ScrollToStart() }).Variant(scrollEdgeButton).Size(ui.ButtonIconSmall)
@@ -143,14 +143,26 @@ func (g *scrollEdgeGlyph) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (s *MessageScrollerWidget) Key(k any) *MessageScrollerWidget { s.Interactive.SetKey(k); return s }
+func (s *MessageScrollerWidget) Key(k any) *MessageScrollerWidget { s.inter.SetKey(k); return s }
+
+// HitID implements ggui.Identified.
+func (s *MessageScrollerWidget) HitID() any { return s.inter.HitID() }
+
+// Adopt implements ggui.Adopter.
+func (s *MessageScrollerWidget) Adopt(prev any) {
+	if p, ok := prev.(*MessageScrollerWidget); ok {
+		s.inter.Adopt(&p.inter)
+		return
+	}
+	s.inter.Adopt(prev)
+}
 
 // Name names the transcript for assistive technology.
-func (s *MessageScrollerWidget) Name(v string) *MessageScrollerWidget { s.SetName(v); return s }
+func (s *MessageScrollerWidget) Name(v string) *MessageScrollerWidget { s.inter.SetName(v); return s }
 
 // BindName follows a non-nil accessible-name reader.
 func (s *MessageScrollerWidget) BindName(r ggui.Readable[string]) *MessageScrollerWidget {
-	s.Interactive.BindName(r)
+	s.inter.BindName(r)
 	return s
 }
 
@@ -438,7 +450,7 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if changed && s.onVisibility != nil {
 		s.onVisibility(s.Visibility())
 	}
-	s.FocusRing(dst, r, 0, s.theme.Ring)
+	s.inter.FocusRing(dst, r, 0, s.theme.Ring)
 }
 
 // paintRows paints the transcript's rows over rowsRect and notes in painting
@@ -501,11 +513,11 @@ func (s *MessageScrollerWidget) paintEdgeButton(dst *ggui.Canvas, r ggui.Rect, e
 }
 
 func (s *MessageScrollerWidget) name() string {
-	return pick(s.SemanticName() != "", s.SemanticName(), s.words.OrDefault().ConversationName)
+	return pick(s.inter.SemanticName() != "", s.inter.SemanticName(), s.words.OrDefault().ConversationName)
 }
 
 // Semantics implements ggui.Semantic, including the built-in fallback name.
-func (s *MessageScrollerWidget) Semantics() (ggui.Role, string) { return s.Role, s.name() }
+func (s *MessageScrollerWidget) Semantics() (ggui.Role, string) { return s.inter.Role, s.name() }
 
 // Describe implements ggui.Describer.
 func (s *MessageScrollerWidget) Describe() ggui.SemanticsNode {
@@ -542,7 +554,7 @@ func (s *MessageScrollerWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	return s.limit() > 0 && (!ev.ScrollMomentum || s.offset != before)
 }
 func (s *MessageScrollerWidget) HandleKey(ev ggui.KeyEvent) {
-	s.Keyboard(ev, nil)
+	s.inter.Keyboard(ev, nil)
 	if ev.Kind != ggui.KeyPress {
 		return
 	}

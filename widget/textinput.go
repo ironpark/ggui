@@ -39,10 +39,10 @@ import (
 type TextInputWidget struct {
 	props property.Owner
 
-	// Interactive carries the identity, name and disabled state every
+	// inter carries the identity, name and disabled state every
 	// control shares. The editor drives focus itself rather than through
 	// Keyboard: a caret and an IME session are not a press.
-	ggui.Interactive
+	inter ggui.Interactive
 
 	value             ggui.Binding[string]
 	placeholder       string
@@ -141,8 +141,8 @@ type TextInputWidget struct {
 // TextInput creates an editor bound to value.
 func TextInput(value ggui.Binding[string]) *TextInputWidget {
 	t := &TextInputWidget{value: value, minWidth: 120}
-	t.Role = ggui.RoleTextField
-	t.AutoKey()
+	t.inter.Role = ggui.RoleTextField
+	t.inter.AutoKey()
 	// The IME edits whichever editor owns it now: one rebuilt over this
 	// one takes it over, with what it composes (Adopt).
 	o := &imeOwner{t: t}
@@ -154,7 +154,7 @@ func TextInput(value ggui.Binding[string]) *TextInputWidget {
 		Commit:             func(text string) { o.t.imeCommit(text) },
 		Replace:            func(before, text, after string) { o.t.imeReplace(before, text, after) },
 		CancelComposition:  func() { o.t.imeCancelComposition() },
-		End:                func() { o.t.Interactive.Focused = false },
+		End:                func() { o.t.inter.Focused = false },
 	})
 	t.layout.Face = func() text.Face { return t.face(t.measureScale()) }
 	t.layout.Style = func() paragraph.Style { return t.bidiStyle() }
@@ -184,14 +184,14 @@ func (t *TextInputWidget) syncFromBinding() {
 // changes colour and whether input is accepted, both settled in Paint, so
 // nothing has to be measured again.
 func (t *TextInputWidget) BindDisabled(r ggui.Readable[bool]) *TextInputWidget {
-	t.BindInert(r)
+	t.inter.BindInert(r)
 	return t
 }
 
 // Disabled shows the text in the muted color and takes no input while v
 // is true.
 func (t *TextInputWidget) Disabled(v bool) *TextInputWidget {
-	t.SetInert(v)
+	t.inter.SetInert(v)
 	return t
 }
 
@@ -204,24 +204,34 @@ func (t *TextInputWidget) Placeholder(s string) *TextInputWidget {
 
 // Name names the field for Probe.Find and the inspector; the placeholder
 // serves until one is set.
-// SetName and HasName come from Interactive, so a container that names what
-// it holds reaches the editor the same way it reaches any other control.
-func (t *TextInputWidget) Name(s string) *TextInputWidget { t.SetName(s); return t }
+func (t *TextInputWidget) Name(s string) *TextInputWidget { t.inter.SetName(s); return t }
+
+// SetName sets the explicit accessible name, for containers such as Field.
+func (t *TextInputWidget) SetName(s string) { t.inter.SetName(s) }
+
+// HasName reports whether an explicit name was set or bound.
+func (t *TextInputWidget) HasName() bool { return t.inter.HasName() }
+
+// SemanticName returns the resolved explicit name without placeholder fallback.
+func (t *TextInputWidget) SemanticName() string { return t.inter.SemanticName() }
+
+// HitID implements ggui.Identified.
+func (t *TextInputWidget) HitID() any { return t.inter.HitID() }
 
 // BindName binds the field's name to r; see Interactive.BindName.
 func (t *TextInputWidget) BindName(r ggui.Readable[string]) *TextInputWidget {
-	t.Interactive.BindName(r)
+	t.inter.BindName(r)
 	return t
 }
 
 // IsDisabled reports the effective state, including InputDisabledKey inherited at
 // the most recent Layout. It does not subscribe to the disabled binding.
-func (t *TextInputWidget) IsDisabled() bool { return t.IsInert() || t.inheritedDisabled }
+func (t *TextInputWidget) IsDisabled() bool { return t.inter.IsInert() || t.inheritedDisabled }
 
 // Key gives the editor an identity, so a rebuilt one that also moved keeps
 // its caret and focus. Without one the keyed component it was built in
 // identifies it, else its Rect.
-func (t *TextInputWidget) Key(k any) *TextInputWidget { t.Interactive.SetKey(k); return t }
+func (t *TextInputWidget) Key(k any) *TextInputWidget { t.inter.SetKey(k); return t }
 
 // TextColor colours the bytes [Start, End) of the text an editor shows.
 // Color may be one the environment resolves, as a theme's.
@@ -371,7 +381,7 @@ func (t *TextInputWidget) OnAction(fn func(ggui.Action) bool) *TextInputWidget {
 }
 
 // Focused reports whether the editor has keyboard focus.
-func (t *TextInputWidget) Focused() bool { return t.Interactive.Focused }
+func (t *TextInputWidget) Focused() bool { return t.inter.Focused }
 
 // display returns s as drawn: itself, or bullets in password mode. In a
 // field of one line a line break is drawn as a space: a value set with a
@@ -638,7 +648,7 @@ func (t *TextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			}
 		}
 	}
-	t.Sync()
+	t.inter.Sync()
 	t.inheritedDisabled = env.Inert()
 	t.resolved = env.ResolveText(t.style)
 	t.lang = env.Language()
@@ -706,7 +716,7 @@ func (t *TextInputWidget) Adopt(prev any) {
 	t.imeFor.t = t
 	t.composition, t.compCaret, t.imeStart, t.imeEnd, t.imeReplaced = p.composition, p.compCaret, p.imeStart, p.imeEnd, p.imeReplaced
 	p.ime, p.imeFor, p.composition, p.imeReplaced = noIME{}, nil, "", false
-	t.Interactive.Adopt(prev)
+	t.inter.Adopt(&p.inter)
 	t.ed, t.scroll, t.scrollX, t.width = p.ed, p.scroll, p.scrollX, p.width
 	// A late write to the previous binding must not clear the new
 	// editor's redo entries through a shared backing array.

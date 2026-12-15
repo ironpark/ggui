@@ -74,7 +74,7 @@ func (w *ContextMenuWidget) Key(k any) *ContextMenuWidget { w.Interactive.SetKey
 func (w *ToggleGroupWidget[T]) Key(k any) *ToggleGroupWidget[T] { w.Interactive.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *InputGroupWidget) Key(k any) *InputGroupWidget { w.Interactive.SetKey(k); return w }
+func (w *InputGroupWidget) Key(k any) *InputGroupWidget { w.inter.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
 func (w *InputOTPWidget) Key(k any) *InputOTPWidget { w.Interactive.SetKey(k); return w }
@@ -116,7 +116,7 @@ func (w *SwitchWidget) Key(k any) *SwitchWidget { w.Interactive.SetKey(k); retur
 func (w *TabsWidget) Key(k any) *TabsWidget { w.Interactive.SetKey(k); return w }
 
 // Key assigns this control an input identity. Configure it before mount.
-func (w *ThemeSwitchWidget) Key(k any) *ThemeSwitchWidget { w.Interactive.SetKey(k); return w }
+func (w *ThemeSwitchWidget) Key(k any) *ThemeSwitchWidget { w.sw.Key(k); return w }
 
 // BindName follows a non-nil accessible-name reader.
 func (w *AccordionWidget) BindName(r ggui.Readable[string]) *AccordionWidget {
@@ -190,7 +190,7 @@ func (w *ToggleGroupWidget[T]) BindName(r ggui.Readable[string]) *ToggleGroupWid
 
 // BindName follows a non-nil accessible-name reader.
 func (w *InputGroupWidget) BindName(r ggui.Readable[string]) *InputGroupWidget {
-	w.Interactive.BindName(r)
+	w.inter.BindName(r)
 	if n, ok := w.input.(Named); ok && !n.HasName() {
 		w.nameChild = true
 	}
@@ -280,6 +280,6 @@ func (w *TabsWidget) BindName(r ggui.Readable[string]) *TabsWidget {
 
 // BindName follows a non-nil accessible-name reader.
 func (w *ThemeSwitchWidget) BindName(r ggui.Readable[string]) *ThemeSwitchWidget {
-	w.Interactive.BindName(r)
+	w.sw.BindName(r)
 	return w
 }

@@ -321,7 +321,7 @@ func (c *chartCore) paintTooltip(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	p := c.plot.Center()
-	if point, ok := dst.Pointer(); ok && c.Hovered {
+	if point, ok := dst.Pointer(); ok && c.inter.Hovered {
 		p = point
 	} else if !c.kind.polar() && len(c.geometry.series) > 0 {
 		p = chartPosition(c.plot, c.geometry.series[0].top[index])
