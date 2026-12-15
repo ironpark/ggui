@@ -12,6 +12,10 @@
 //     maps/slices, append, channels, returns, or composite literals.
 //   - sourcefmt: Textf/Captionf/Sprintf format argument capability tokens,
 //     argument count mismatches, and verb vs unwrapped Source[T] type mismatches.
+//   - discardedwidget: expression statements calling fluent widget/entry builder
+//     constructors or value-type fluent setters whose returned value is discarded.
+//   - misplacedrole: Expanded/Flexible/Flex/Shrinkable/Spacer placed directly or
+//     via transparent proxies inside non-Flow containers instead of Row/Column.
 package main
 
 import (
@@ -92,10 +96,11 @@ func analyzePath(root string, includeTests bool) ([]diagnostic, error) {
 	if err != nil {
 		return nil, err
 	}
+	resolver := newPkgResolver(root)
 	fset := token.NewFileSet()
 	var diags []diagnostic
 	if !info.IsDir() {
-		d, err := analyzeFile(fset, root)
+		d, err := analyzeFileWithResolver(fset, root, resolver)
 		return d, err
 	}
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -115,7 +120,7 @@ func analyzePath(root string, includeTests bool) ([]diagnostic, error) {
 		if !includeTests && strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		d, err := analyzeFile(fset, path)
+		d, err := analyzeFileWithResolver(fset, path, resolver)
 		if err != nil {
 			return err
 		}
@@ -126,14 +131,22 @@ func analyzePath(root string, includeTests bool) ([]diagnostic, error) {
 }
 
 func analyzeFile(fset *token.FileSet, filename string) ([]diagnostic, error) {
+	return analyzeFileWithResolver(fset, filename, nil)
+}
+
+func analyzeFileWithResolver(fset *token.FileSet, filename string, resolver *pkgResolver) ([]diagnostic, error) {
 	src, err := os.ReadFile(filename)
 	if err != nil {
 		return nil, err
 	}
-	return analyzeSource(fset, filename, src)
+	return analyzeSourceWithResolver(fset, filename, src, resolver)
 }
 
 func analyzeSource(fset *token.FileSet, filename string, src []byte) ([]diagnostic, error) {
+	return analyzeSourceWithResolver(fset, filename, src, nil)
+}
+
+func analyzeSourceWithResolver(fset *token.FileSet, filename string, src []byte, resolver *pkgResolver) ([]diagnostic, error) {
 	file, err := parser.ParseFile(fset, filename, src, 0)
 	if err != nil {
 		return nil, err
@@ -144,6 +157,8 @@ func analyzeSource(fset *token.FileSet, filename string, src []byte) ([]diagnost
 	checkOffThread(fset, file, &diags)
 	checkCtxEscape(fset, file, &diags)
 	checkSourceFmt(fset, file, &diags)
+	checkDiscardedWidget(fset, file, resolver, &diags)
+	checkMisplacedRole(fset, file, &diags)
 	return diags, nil
 }
 

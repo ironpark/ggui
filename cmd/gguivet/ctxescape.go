@@ -11,20 +11,31 @@ import (
 
 // fileImports tracks relevant import aliases for a single Go source file.
 type fileImports struct {
-	pkgName       string
-	gguiAliases   map[string]bool
-	gguiDotImport bool
-	i18nAliases   map[string]bool
-	i18nDotImport bool
-	fmtAliases    map[string]bool
+	pkgName         string
+	gguiAliases     map[string]bool
+	gguiDotImport   bool
+	i18nAliases     map[string]bool
+	i18nDotImport   bool
+	widgetAliases   map[string]bool
+	widgetDotImport bool
+	uiAliases       map[string]bool
+	uiDotImport     bool
+	themeAliases    map[string]bool
+	themeDotImport  bool
+	fmtAliases      map[string]bool
+	importPaths     map[string]string
 }
 
 func parseFileImports(file *ast.File) fileImports {
 	fi := fileImports{
-		pkgName:     file.Name.Name,
-		gguiAliases: map[string]bool{"ggui": true},
-		i18nAliases: map[string]bool{"i18n": true},
-		fmtAliases:  map[string]bool{"fmt": true},
+		pkgName:       file.Name.Name,
+		gguiAliases:   map[string]bool{"ggui": true},
+		i18nAliases:   map[string]bool{"i18n": true},
+		widgetAliases: map[string]bool{"widget": true},
+		uiAliases:     map[string]bool{"ui": true},
+		themeAliases:  map[string]bool{"theme": true},
+		fmtAliases:    map[string]bool{"fmt": true},
+		importPaths:   make(map[string]string),
 	}
 	for _, imp := range file.Imports {
 		importPath, err := strconv.Unquote(imp.Path.Value)
@@ -40,8 +51,15 @@ func parseFileImports(file *ast.File) fileImports {
 		if alias == "_" {
 			continue
 		}
+		if alias != "." {
+			fi.importPaths[alias] = importPath
+		}
+
 		isGGUI := importPath == "github.com/ironpark/ggui" || strings.HasSuffix(importPath, "/ggui")
 		isI18n := importPath == "github.com/ironpark/ggui/i18n" || strings.HasSuffix(importPath, "/i18n")
+		isWidget := importPath == "github.com/ironpark/ggui/widget" || strings.HasSuffix(importPath, "/widget")
+		isUI := importPath == "github.com/ironpark/ggui/ui" || strings.HasSuffix(importPath, "/ui")
+		isTheme := importPath == "github.com/ironpark/ggui/ui/theme" || strings.HasSuffix(importPath, "/theme")
 		isFmt := importPath == "fmt"
 
 		if isGGUI {
@@ -66,6 +84,36 @@ func parseFileImports(file *ast.File) fileImports {
 			}
 		} else if alias == "i18n" {
 			delete(fi.i18nAliases, "i18n")
+		}
+
+		if isWidget {
+			if alias == "." {
+				fi.widgetDotImport = true
+			} else {
+				fi.widgetAliases[alias] = true
+			}
+		} else if alias == "widget" {
+			delete(fi.widgetAliases, "widget")
+		}
+
+		if isUI {
+			if alias == "." {
+				fi.uiDotImport = true
+			} else {
+				fi.uiAliases[alias] = true
+			}
+		} else if alias == "ui" {
+			delete(fi.uiAliases, "ui")
+		}
+
+		if isTheme {
+			if alias == "." {
+				fi.themeDotImport = true
+			} else {
+				fi.themeAliases[alias] = true
+			}
+		} else if alias == "theme" {
+			delete(fi.themeAliases, "theme")
 		}
 
 		if isFmt {

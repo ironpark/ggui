@@ -773,3 +773,476 @@ func f(
 		t.Fatalf("expected 0 sourcefmt diagnostics, got %+v", diags)
 	}
 }
+
+func TestDiscardedWidgetPositive(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{
+			name: "bare widget constructor chains",
+			src: `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(x ggui.Widget, fn func()) {
+	widget.Box(x).Pad(16)
+	widget.Text("hi").Bold()
+	widget.Stack(x).Over(x)
+	widget.Stack(x).Under(x)
+	ui.Button("OK", fn).Outline()
+	ui.Tab("General", x).Disabled(true)
+	widget.Box(x)
+}
+`,
+			want: 7,
+		},
+		{
+			name: "fluent setters on value-type widget variable",
+			src: `package p
+import (
+	"image/color"
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(x ggui.Widget, c color.Color, fc ggui.Source[color.Color], fw ggui.Source[float64]) ggui.Widget {
+	b := widget.Box(x)
+	b.Pad(16)
+	b.Padding(8)
+	b.Fill(c)
+	b.Border(1, c)
+	b.Radius(6)
+	b.Corners(ggui.AllCorners(4))
+	b.Width(100)
+	b.Height(40)
+	b.Size(100, 40)
+	b.MaxWidth(320)
+	b.MaxHeight(240)
+	b.MinWidth(50)
+	b.MinHeight(20)
+	b.BindFill(fc)
+	b.BindWidth(fw)
+	b.BindHeight(fw)
+	b.Outline()
+	return b
+}
+`,
+			want: 17,
+		},
+		{
+			name: "flow and text fluent methods on value variables",
+			src: `package p
+import (
+	"image/color"
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(a, b ggui.Widget, c color.Color, fc ggui.Source[color.Color]) ggui.Widget {
+	row := widget.Row(a, b)
+	row.Gap(8)
+	row.Space(1)
+	row.Align(widget.AlignCenter)
+	row.Justify(widget.SpaceBetween)
+
+	txt := widget.Text("hello")
+	txt.Color(c)
+	txt.BindColor(fc)
+	txt.Bold()
+
+	stk := widget.Stack(a)
+	stk.Over(b)
+	stk.Under(b)
+	return widget.Column(row, txt, stk)
+}
+`,
+			want: 9,
+		},
+		{
+			name: "explicit value-type var, param, and composite literal",
+			src: `package p
+import (
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(param widget.BoxWidget, entry ui.TabEntry) {
+	var b widget.BoxWidget
+	b.Pad(12)
+	param.Width(200)
+	entry.Disabled(true)
+	lit := widget.BoxWidget{}
+	lit.Radius(8)
+}
+`,
+			want: 4,
+		},
+		{
+			name: "custom same-file value-receiver fluent struct",
+			src: `package p
+type CardBuilder struct{ elev int }
+func (c CardBuilder) Elevate(n int) CardBuilder {
+	c.elev = n
+	return c
+}
+func build() CardBuilder {
+	c := CardBuilder{}
+	c.Elevate(3)
+	return c
+}
+`,
+			want: 1,
+		},
+		{
+			name: "unqualified value widget in package widget",
+			src: `package widget
+type BoxWidget struct{}
+func Box() BoxWidget { return BoxWidget{} }
+func (b BoxWidget) Pad(n float64) BoxWidget { return b }
+func demo() BoxWidget {
+	b := Box()
+	b.Pad(8)
+	Box().Pad(4)
+	return b
+}
+`,
+			want: 2,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			diags := filterCheck(checkSrc(t, tc.src), "discardedwidget")
+			if len(diags) != tc.want {
+				t.Fatalf("got %d discardedwidget diagnostics (%+v), want %d", len(diags), diags, tc.want)
+			}
+		})
+	}
+}
+
+func TestDiscardedWidgetNegative(t *testing.T) {
+	t.Parallel()
+
+	good := `package p
+import (
+	"image/color"
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+
+type PixelBuffer struct{}
+func (p *PixelBuffer) Fill(c color.Color) {}
+
+func build(x ggui.Widget, ptr *widget.BoxWidget, img *PixelBuffer, u ggui.UI, c color.Color) ggui.Widget {
+	// Assigned, reassigned, passed to containers, and returned.
+	b := widget.Box(x).Pad(16)
+	b = b.Fill(c).Radius(8)
+	row := widget.Row(b, widget.Text("ok").Bold()).Gap(8)
+
+	// Pointer-receiver widget mutation is allowed.
+	ptr.Pad(16)
+	ptr.Fill(c).Border(1, c)
+	p2 := &widget.BoxWidget{}
+	p2.Width(100)
+
+	// Non-widget types with similar method names are ignored.
+	img.Fill(c)
+
+	// Terminal imperative actions on builders are allowed.
+	ui.Toast("Saved", "Changes applied").Show(u)
+
+	return widget.Column(row, p2)
+}
+`
+	if diags := filterCheck(checkSrc(t, good), "discardedwidget"); len(diags) != 0 {
+		t.Fatalf("expected 0 discardedwidget diagnostics, got %+v", diags)
+	}
+
+	// Non-ggui package without widget/ui imports must not be falsely flagged.
+	otherPkg := `package other
+type Box struct{}
+func NewBox() *Box { return &Box{} }
+func (b *Box) Pad(n int) *Box { return b }
+func f() {
+	b := NewBox()
+	b.Pad(4)
+}
+`
+	if diags := filterCheck(checkSrc(t, otherPkg), "discardedwidget"); len(diags) != 0 {
+		t.Fatalf("expected 0 discardedwidget diagnostics for non-ggui package, got %+v", diags)
+	}
+}
+
+func TestDiscardedWidgetModulePointerVsValue(t *testing.T) {
+	t.Parallel()
+
+	makeMod := func(t *testing.T, boxRetType string) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/testmod\n\ngo 1.24\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		widgetDir := filepath.Join(dir, "widget")
+		if err := os.MkdirAll(widgetDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		widgetSrc := "package widget\ntype BoxWidget struct{}\nfunc Box() " + boxRetType + " { return nil }\nfunc (b " + boxRetType + ") Pad(n float64) " + boxRetType + " { return b }\n"
+		if boxRetType == "BoxWidget" {
+			widgetSrc = "package widget\ntype BoxWidget struct{}\nfunc Box() BoxWidget { return BoxWidget{} }\nfunc (b BoxWidget) Pad(n float64) BoxWidget { return b }\n"
+		}
+		if err := os.WriteFile(filepath.Join(widgetDir, "box.go"), []byte(widgetSrc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		appDir := filepath.Join(dir, "app")
+		if err := os.MkdirAll(appDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		appSrc := `package app
+import "example.com/testmod/widget"
+func use() {
+	b := widget.Box()
+	b.Pad(16)
+	_ = b
+}
+`
+		if err := os.WriteFile(filepath.Join(appDir, "main.go"), []byte(appSrc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return appDir
+	}
+
+	// Pointer-returning widget.Box() -> b.Pad(16) is an in-place mutation (0 diagnostics).
+	ptrAppDir := makeMod(t, "*BoxWidget")
+	diags, err := analyzePath(ptrAppDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := filterCheck(diags, "discardedwidget"); len(got) != 0 {
+		t.Fatalf("pointer widget.Box: expected 0 diagnostics, got %+v", got)
+	}
+
+	// Value-returning widget.Box() -> b.Pad(16) discards the returned copy (1 diagnostic).
+	valAppDir := makeMod(t, "BoxWidget")
+	diags, err = analyzePath(valAppDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := filterCheck(diags, "discardedwidget"); len(got) != 1 {
+		t.Fatalf("value widget.Box: expected 1 diagnostic, got %+v", got)
+	}
+}
+
+func TestMisplacedRolePositive(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{
+			name: "direct children of non-flow widget containers",
+			src: `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(x ggui.Widget) {
+	_ = widget.Box(widget.Expanded(x))
+	_ = widget.Stack(widget.Flexible(x))
+	_ = widget.Wrap(widget.Flex(x, 2))
+	_ = widget.Grid(2, widget.Shrinkable(x))
+	_ = widget.Scroll(widget.Spacer())
+	_ = widget.Align(widget.Expanded(x))
+	_ = widget.Center(widget.Expanded(x))
+	_ = widget.Padding(widget.Expanded(x), 8)
+	_ = widget.Clip(widget.Spacer())
+}
+`,
+			want: 9,
+		},
+		{
+			name: "stack Over and Under methods",
+			src: `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(base, badge ggui.Widget) ggui.Widget {
+	return widget.Stack(base).
+		Over(widget.Expanded(badge)).
+		Under(widget.Spacer())
+}
+`,
+			want: 2,
+		},
+		{
+			name: "non-flow ui containers",
+			src: `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(x, y ggui.Widget) {
+	_ = ui.Card(widget.Expanded(x))
+	_ = ui.Popover(widget.Expanded(x), widget.Spacer())
+	_ = ui.Tooltip(widget.Flexible(x), "tip")
+}
+`,
+			want: 4,
+		},
+		{
+			name: "transparent proxy wrapped roles inside non-flow containers",
+			src: `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(cond ggui.Source[bool], key ggui.Source[int], envKey ggui.EnvKey[int], x ggui.Widget, fn func()) {
+	_ = widget.Box(widget.Opacity(widget.Expanded(x), 0.5))
+	_ = widget.Box(widget.Tap(widget.Spacer(), fn))
+	_ = widget.Box(widget.If(cond, func() ggui.Widget { return widget.Expanded(x) }))
+	_ = widget.Box(widget.If(cond, widget.Text("ok")).ElseIf(cond, widget.Flexible(x)).Else(widget.Spacer()))
+	_ = widget.Box(ggui.Component(func() ggui.Widget { return widget.Flex(x, 1) }))
+	_ = widget.Box(ggui.ComponentB(func(b ggui.Build) ggui.Widget { return widget.Shrinkable(x) }))
+	_ = widget.Box(ggui.Remount(key, func(k int) ggui.Widget { return widget.Expanded(x) }))
+	_ = widget.Box(ggui.RemountB(key, func(b ggui.Build, k int) ggui.Widget { return widget.Expanded(x) }))
+	_ = widget.Box(ggui.Stable(widget.Expanded(x)))
+	_ = widget.Box(widget.Hug(widget.Expanded(x)))
+	_ = widget.Box(widget.HugX(widget.Expanded(x)))
+	_ = widget.Box(widget.HugY(widget.Expanded(x)))
+	_ = widget.Box(ggui.Cached(widget.Expanded(x)))
+	_ = widget.Box(ggui.Provide(envKey, 1, widget.Expanded(x)))
+	_ = widget.Box(ggui.WithEnv(func(e ggui.Env) ggui.Env { return e }, widget.Expanded(x)))
+}
+`,
+			want: 16,
+		},
+		{
+			name: "nested proxies inside Padding",
+			src: `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(x ggui.Widget) ggui.Widget {
+	return widget.Padding(
+		ggui.WithEnv(func(e ggui.Env) ggui.Env { return e }, widget.Opacity(widget.Expanded(x), 0.8).Key("k")),
+		12,
+	)
+}
+`,
+			want: 1,
+		},
+		{
+			name: "unqualified inside package widget and aliased import",
+			src: `package widget
+func build(x any) {
+	_ = Box(Expanded(x))
+	_ = Center(Spacer())
+}
+`,
+			want: 2,
+		},
+		{
+			name: "aliased widget import",
+			src: `package p
+import w "github.com/ironpark/ggui/widget"
+func build(x any) {
+	_ = w.Box(w.Expanded(x))
+}
+`,
+			want: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			diags := filterCheck(checkSrc(t, tc.src), "misplacedrole")
+			if len(diags) != tc.want {
+				t.Fatalf("got %d misplacedrole diagnostics (%+v), want %d", len(diags), diags, tc.want)
+			}
+		})
+	}
+}
+
+func TestMisplacedRoleNegative(t *testing.T) {
+	t.Parallel()
+
+	good := `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+
+func flexHelper(w ggui.Widget) ggui.Widget {
+	return widget.Expanded(w)
+}
+
+func build(cond ggui.Source[bool], key ggui.Source[int], envKey ggui.EnvKey[int], x, y ggui.Widget, fn func()) ggui.Widget {
+	// Direct children of Row and Column.
+	r := widget.Row(
+		widget.Expanded(x),
+		widget.Flexible(y),
+		widget.Flex(x, 2),
+		widget.Shrinkable(y),
+		widget.Spacer(),
+	)
+
+	// Proxy-wrapped children inside Row and Column.
+	c := widget.Column(
+		widget.If(cond, func() ggui.Widget { return widget.Expanded(x) }).
+			ElseIf(cond, func() ggui.Widget { return widget.Flexible(y) }).
+			Else(func() ggui.Widget { return widget.Spacer() }),
+		widget.Opacity(widget.Expanded(x), 0.5),
+		widget.Tap(widget.Expanded(y), fn),
+		ggui.Component(func() ggui.Widget { return widget.Flex(x, 1) }),
+		ggui.ComponentB(func(b ggui.Build) ggui.Widget { return widget.Shrinkable(y) }),
+		ggui.Remount(key, func(k int) ggui.Widget { return widget.Expanded(x) }),
+		ggui.RemountB(key, func(b ggui.Build, k int) ggui.Widget { return widget.Expanded(y) }),
+		ggui.Stable(widget.Expanded(x)),
+		widget.Hug(widget.Expanded(y)),
+		widget.HugX(widget.Expanded(x)),
+		widget.HugY(widget.Expanded(y)),
+		ggui.Cached(widget.Expanded(x)),
+		ggui.Provide(envKey, 1, widget.Expanded(x)),
+		ggui.WithEnv(func(e ggui.Env) ggui.Env { return e }, widget.Expanded(y)),
+	)
+
+	// Row/Column inside non-Flow containers is valid (immediate parent is Row/Column).
+	wrapped := widget.Box(widget.Row(widget.Expanded(x), widget.Spacer()))
+	scrolled := widget.Scroll(widget.Column(widget.Expanded(x)))
+	card := ui.Card(widget.Column(widget.Expanded(y)))
+
+	// Non-Flow container inside Expanded (correct order).
+	padded := widget.Column(widget.Expanded(widget.Padding(x, 8)), widget.Expanded(widget.Box(y)))
+
+	// Local variable assignment and helper function return are allowed.
+	item := widget.Expanded(x)
+	_ = flexHelper(y)
+
+	return widget.Column(r, c, wrapped, scrolled, card, padded, item)
+}
+`
+	if diags := filterCheck(checkSrc(t, good), "misplacedrole"); len(diags) != 0 {
+		t.Fatalf("expected 0 misplacedrole diagnostics, got %+v", diags)
+	}
+
+	// Non-ggui package defining its own Box/Expanded must not be flagged.
+	otherPkg := `package other
+func Box(x any) any { return x }
+func Expanded(x any) any { return x }
+func f(x any) any { return Box(Expanded(x)) }
+`
+	if diags := filterCheck(checkSrc(t, otherPkg), "misplacedrole"); len(diags) != 0 {
+		t.Fatalf("expected 0 misplacedrole diagnostics for non-ggui package, got %+v", diags)
+	}
+}
