@@ -39,8 +39,8 @@ func BenchmarkMatch(b *testing.B) {
 			b.Run(fmt.Sprint(n)+sfx, func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					if _, leaf, _, _ := r.match(u); leaf == nil {
-						b.Fatal("no route")
+					if _, leaf, _, _, err := r.match(u); err != nil || leaf == nil {
+						b.Fatalf("no route: %v", err)
 					}
 				}
 			})

@@ -271,3 +271,17 @@ func hasParam(p []seg, name string) bool {
 	}
 	return false
 }
+
+// canonicalDecoded renders decoded path segments in a canonical escaped form
+// so equivalent paths compare equal and prefix checks align on whole segments.
+func canonicalDecoded(decoded []string) string {
+	if len(decoded) == 0 {
+		return "/"
+	}
+	var b strings.Builder
+	for _, s := range decoded {
+		b.WriteByte('/')
+		b.WriteString(url.PathEscape(s))
+	}
+	return b.String()
+}

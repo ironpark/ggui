@@ -6,7 +6,7 @@ package router
 import (
 	"errors"
 	"fmt"
-	"slices"
+	"strings"
 
 	"github.com/ironpark/ggui"
 )
@@ -17,13 +17,31 @@ var ErrNotMounted = errors.New("router: View is not mounted")
 const maxChain = 8
 
 // ErrRedirectLoop is returned when navigation keeps triggering navigation
-// without an intervening frame.
+// without an intervening frame, or when redirects form a cycle.
 var ErrRedirectLoop = fmt.Errorf("router: more than %d chained navigations without a frame", maxChain)
+
+var routerEnvKey = ggui.NewEnvKey[*Router]("router")
+
+// Provide stores r in Env for the subtree under child so any descendant can
+// look it up with Of(env).
+func Provide(r *Router, child ggui.Widget) ggui.Widget {
+	return ggui.Provide(routerEnvKey, r, child)
+}
+
+// Of retrieves the nearest Router provided in env, or (nil, false) if none.
+func Of(env ggui.Env) (*Router, bool) {
+	r, ok := env.Get(routerEnvKey)
+	if !ok || r == nil {
+		return nil, false
+	}
+	return r, true
+}
 
 // Router matches locations, reconciles the mounted branch and drives history.
 type Router struct {
 	leaves    []*route
 	notFounds []*route
+	targets   map[RouteID]*route
 	builtin   *route // the screen used when no NotFound applies
 
 	history  History
@@ -51,14 +69,16 @@ type entry struct {
 }
 
 // New validates routes and returns their router. It panics on programmer
-// errors such as ambiguous patterns, naming each effective path.
+// errors such as ambiguous patterns, naming each effective path. New never
+// mutates routes, so a []Route slice can be safely reused across routers.
 func New(routes ...Route) *Router {
 	r := &Router{
-		loc:  ggui.State(Location{Path: "/"}),
-		path: ggui.State("/"),
-		leaf: ggui.State[*route](nil),
-		pos:  ggui.State([2]int{0, 1}),
-		root: ggui.State[*entry](nil),
+		targets: map[RouteID]*route{},
+		loc:     ggui.State(Location{Path: "/"}),
+		path:    ggui.State("/"),
+		leaf:    ggui.State[*route](nil),
+		pos:     ggui.State([2]int{0, 1}),
+		root:    ggui.State[*entry](nil),
 	}
 	compile(r, routes)
 	return r
@@ -86,14 +106,15 @@ func (r *Router) DevKeep(key string) *Router {
 	return r
 }
 
-// View returns the widget that renders the matched branch. Mount it once;
-// disposing it unsubscribes history and disposes every route.
+// View returns the widget that renders the matched branch and automatically
+// provides r in Env for all descendants. Mount it once; disposing it
+// unsubscribes history and disposes every route.
 func (r *Router) View() ggui.Widget {
 	r.viewMade = true
 	if r.history == nil {
 		r.history = defaultHistory()
 	}
-	return ggui.Component(func() ggui.Widget {
+	return Provide(r, ggui.Component(func() ggui.Widget {
 		if r.mounted {
 			panic("router: View is already mounted")
 		}
@@ -112,7 +133,7 @@ func (r *Router) View() ggui.Widget {
 		})
 		r.traverse(r.start())
 		return ggui.Remount(r.root, r.build)
-	})
+	}))
 }
 
 // start is the entry View mounts on: the history's current one, or, under
@@ -135,24 +156,49 @@ func (r *Router) start() Entry {
 // thread, such as browser callbacks; the router hands them its dispatcher.
 type dispatched interface{ setDispatch(post func(func())) }
 
-// match resolves static redirects and falls back to the NotFound of the
-// most specific enclosing section.
-func (r *Router) match(u parsedURL) (parsedURL, *route, map[string]string, bool) {
+// match resolves redirects (including :param substitution and query
+// preservation) with loop detection, and falls back to the NotFound of the
+// most specific enclosing layout/section.
+func (r *Router) match(u parsedURL) (parsedURL, *route, map[string]string, bool, error) {
 	redirected := false
-	for {
+	var firstPath string
+	var seen map[string]bool
+	for hops := 0; ; hops++ {
 		leaf, params := r.matchLeaf(u.decoded)
 		if leaf == nil {
 			break
 		}
 		if leaf.kind != kindRedirect {
-			return u, leaf, params, redirected
+			return u, leaf, params, redirected, nil
 		}
-		u, redirected = leaf.to, true
+		if hops >= maxChain {
+			return parsedURL{}, nil, nil, false, ErrRedirectLoop
+		}
+		key := u.path()
+		switch hops {
+		case 0:
+			firstPath = key
+		case 1:
+			if key == firstPath {
+				return parsedURL{}, nil, nil, false, ErrRedirectLoop
+			}
+			seen = map[string]bool{firstPath: true, key: true}
+		default:
+			if seen[key] {
+				return parsedURL{}, nil, nil, false, ErrRedirectLoop
+			}
+			seen[key] = true
+		}
+		next, err := expandRedirect(leaf, u, params)
+		if err != nil {
+			return parsedURL{}, nil, nil, false, err
+		}
+		u, redirected = next, true
 	}
 	if nf, params := r.matchNotFound(u.decoded); nf != nil {
-		return u, nf, params, redirected
+		return u, nf, params, redirected, nil
 	}
-	return u, r.builtin, nil, redirected
+	return u, r.builtin, nil, redirected, nil
 }
 
 // traverse commits a history entry the router did not create itself: the
@@ -164,7 +210,12 @@ func (r *Router) traverse(e Entry) {
 		r.commit(loc, r.builtin, nil)
 		return
 	}
-	u, leaf, params, redirected := r.match(u)
+	u, leaf, params, redirected, err := r.match(u)
+	if err != nil {
+		loc := Location{Path: e.URL, Entry: e.ID}
+		r.commit(loc, r.builtin, nil)
+		return
+	}
 	loc := u.location()
 	if redirected {
 		if next, err := r.history.Replace(loc.String()); err == nil {
@@ -188,6 +239,34 @@ func (r *Router) Replace(url string) error {
 	return r.navigate(url, true)
 }
 
+// URL builds the application-absolute URL for t in this router's compiled
+// route table.
+func (r *Router) URL(t Target, params Params) (string, error) {
+	rt := r.targets[t.id]
+	if rt == nil {
+		return "", errUnattached
+	}
+	return buildURL(rt.pattern, params)
+}
+
+// NavigateTarget pushes the URL built for t with params.
+func (r *Router) NavigateTarget(t Target, params Params) error {
+	u, err := r.URL(t, params)
+	if err != nil {
+		return err
+	}
+	return r.Navigate(u)
+}
+
+// ReplaceTarget replaces the current entry with the URL built for t with params.
+func (r *Router) ReplaceTarget(t Target, params Params) error {
+	u, err := r.URL(t, params)
+	if err != nil {
+		return err
+	}
+	return r.Replace(u)
+}
+
 // navigate commits at once. A call from a page's setup runs during the
 // frame's flush, after the commit that mounted the page, so it needs no
 // queue; chain stops a page that keeps navigating.
@@ -201,7 +280,10 @@ func (r *Router) navigate(url string, replace bool) error {
 	}
 	// A redirect's own URL never enters history: the destination is pushed
 	// or replaced in its place.
-	u, leaf, params, _ := r.match(u)
+	u, leaf, params, _, err := r.match(u)
+	if err != nil {
+		return err
+	}
 	loc := u.location()
 	s := loc.String()
 	if s == ggui.Untrack(r.loc.Get).String() {
@@ -272,7 +354,7 @@ func (r *Router) reconcile(next []instance) {
 	}
 }
 
-// build mounts one entry under the Scope its outlet's Keyed provides.
+// build mounts one entry under the Scope its outlet's Remount provides.
 func (r *Router) build(e *entry) ggui.Widget {
 	if e == nil {
 		return nil
@@ -312,6 +394,9 @@ func (r *Router) traversal(delta int) {
 // Location reads the current location; it is a tracked read.
 func (r *Router) Location() Location { return r.loc.Get() }
 
+// LocationSource returns a reactive Source for the current location.
+func (r *Router) LocationSource() ggui.Source[Location] { return r.loc }
+
 // CanBack reports whether Back has an entry to move to.
 func (r *Router) CanBack() ggui.Readable[bool] {
 	return reader[bool](func() bool { return r.pos.Get()[0] > 0 })
@@ -322,35 +407,96 @@ func (r *Router) CanForward() ggui.Readable[bool] {
 	return reader[bool](func() bool { p := r.pos.Get(); return p[0] < p[1]-1 })
 }
 
-// Active reports whether the current path is path or lies below it, by
-// whole decoded segments. It ignores query and fragment.
-func (r *Router) Active(path string) ggui.Readable[bool] {
+type activeKey struct {
+	r         *Router
+	canonical string
+	exact     bool
+}
+
+var activeLift = ggui.NewLift(func(rd ggui.Read, k activeKey) bool {
+	p := rd.Get(k.r.path)
+	if !k.exact && k.canonical == "/" {
+		return true
+	}
+	cur, err := parseURL(p)
+	if err != nil {
+		return false
+	}
+	curCanon := canonicalDecoded(cur.decoded)
+	if k.exact {
+		return curCanon == k.canonical
+	}
+	return curCanon == k.canonical || strings.HasPrefix(curCanon, k.canonical+"/")
+})
+
+// ActiveExact reports whether the normalized current path equals path exactly,
+// comparing whole decoded segments and ignoring query and fragment. Unlike
+// ActivePrefix("/"), ActiveExact("/") is true only at "/".
+func (r *Router) ActiveExact(path string) ggui.Source[bool] {
 	u, err := parseURL(path)
 	if err != nil {
 		panic(err)
 	}
-	want := u.decoded
-	return reader[bool](func() bool {
-		p := r.path.Get()
-		if len(want) == 0 {
-			return true
-		}
-		cur, err := parseURL(p)
-		if err != nil || len(cur.decoded) < len(want) {
-			return false
-		}
-		return slices.Equal(cur.decoded[:len(want)], want)
+	return activeLift.Bind(activeKey{
+		r:         r,
+		canonical: canonicalDecoded(u.decoded),
+		exact:     true,
 	})
 }
 
-// Current is the target of the matched page, or nil for a not-found screen.
-func (r *Router) Current() ggui.Readable[*Target] {
-	return reader[*Target](func() *Target {
-		if l := r.leaf.Get(); l != nil {
-			return l.target
-		}
-		return nil
+// ActivePrefix reports whether the normalized current path equals path or
+// lies below it (starts with path + "/"), comparing whole decoded segments and
+// ignoring query and fragment. For "/", it matches every path.
+func (r *Router) ActivePrefix(path string) ggui.Source[bool] {
+	u, err := parseURL(path)
+	if err != nil {
+		panic(err)
+	}
+	return activeLift.Bind(activeKey{
+		r:         r,
+		canonical: canonicalDecoded(u.decoded),
+		exact:     false,
 	})
+}
+
+// Active reports whether the current path is path or lies below it, by
+// whole decoded segments. It delegates to ActivePrefix.
+func (r *Router) Active(path string) ggui.Source[bool] {
+	return r.ActivePrefix(path)
+}
+
+type targetActiveKey struct {
+	r  *Router
+	id RouteID
+}
+
+var targetActiveLift = ggui.NewLift(func(rd ggui.Read, k targetActiveKey) bool {
+	if k.r == nil || k.id == 0 {
+		return false
+	}
+	l := rd.Get(k.r.leaf)
+	return l != nil && l.target.id == k.id
+})
+
+// ActiveTarget reports whether t's page is the currently matched leaf in r.
+func (r *Router) ActiveTarget(t Target) ggui.Source[bool] {
+	return targetActiveLift.Bind(targetActiveKey{r: r, id: t.id})
+}
+
+var currentTargetLift = ggui.NewLift(func(rd ggui.Read, r *Router) Target {
+	if r == nil {
+		return Target{}
+	}
+	if l := rd.Get(r.leaf); l != nil {
+		return l.target
+	}
+	return Target{}
+})
+
+// Current is the Target of the matched page, or the zero Target for a
+// not-found screen or an unmounted router.
+func (r *Router) Current() ggui.Source[Target] {
+	return currentTargetLift.Bind(r)
 }
 
 // reader reads router state inside Get, so it needs no owner.

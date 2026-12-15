@@ -27,12 +27,12 @@ func TestAnInitialRedirectReplacesTheEntry(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	// A redirect goes to its literal destination: the query is not carried.
-	if got := r.Location(); got.Path != "/new" || got.Entry != h.Current().ID {
-		t.Errorf("Location = %+v, want /new on the current entry %d", got, h.Current().ID)
+	// Redirect preserves incoming query parameters unless target specifies its own.
+	if got := r.Location(); got.Path != "/new" || got.RawQuery != "keep=1" || got.Entry != h.Current().ID {
+		t.Errorf("Location = %+v, want /new?keep=1 on the current entry %d", got, h.Current().ID)
 	}
-	if got := h.Current().URL; got != "/new" {
-		t.Errorf("history holds %q, want the redirect's destination /new", got)
+	if got := h.Current().URL; got != "/new?keep=1" {
+		t.Errorf("history holds %q, want the redirect's destination /new?keep=1", got)
 	}
 	if _, n := h.Position(); n != 1 {
 		t.Errorf("history has %d entries, want the first one replaced rather than a second pushed", n)
@@ -50,8 +50,8 @@ func TestAnUnparsableInitialEntryShowsTheBuiltinNotFound(t *testing.T) {
 	if got := r.Location().Path; got != "no-leading-slash" {
 		t.Errorf("Location.Path = %q, want the entry's URL kept as it was", got)
 	}
-	if r.Current().Get() != nil {
-		t.Error("Current should be nil on the built-in not-found screen")
+	if !r.Current().Get().IsZero() {
+		t.Error("Current should be zero on the built-in not-found screen")
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Not found"); !ok {
 		t.Error("the built-in not-found screen is not showing")
@@ -89,7 +89,7 @@ func TestReadersBeforeMount(t *testing.T) {
 	t.Parallel()
 	home := Page("/", text("home"))
 	r := New(home)
-	if r.Current().Get() != nil || home.Active().Get() {
+	if !r.Current().Get().IsZero() || home.Target().Active(r).Get() {
 		t.Error("an unmounted router reports a matched page")
 	}
 	if r.CanBack().Get() || r.CanForward().Get() {
@@ -98,7 +98,7 @@ func TestReadersBeforeMount(t *testing.T) {
 	// Back and Forward before mounting do nothing rather than panic.
 	r.Back()
 	r.Forward()
-	if err := home.Navigate(nil); err != ErrNotMounted {
+	if err := home.Target().Navigate(r, nil); err != ErrNotMounted {
 		t.Errorf("Target.Navigate before mount = %v, want ErrNotMounted", err)
 	}
 }
@@ -121,11 +121,11 @@ func TestTargetNavigateReportsMissingParameters(t *testing.T) {
 	p := ggui.NewProbe(r.View(), ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	err := item.Navigate(nil)
+	err := item.Target().Navigate(r, nil)
 	if err == nil || !strings.Contains(err.Error(), `missing parameter "id"`) {
 		t.Errorf("Navigate(nil) on /items/:id = %v, want a missing parameter error", err)
 	}
-	if err := item.Navigate(Params{"id": "9"}); err != nil || r.Location().Path != "/items/9" {
+	if err := item.Target().Navigate(r, Params{"id": "9"}); err != nil || r.Location().Path != "/items/9" {
 		t.Errorf("Navigate(id=9) = %v at %s, want /items/9", err, r.Location().Path)
 	}
 }
@@ -181,17 +181,12 @@ func TestPatternErrorsNameTheProblem(t *testing.T) {
 	}
 }
 
-// strayRoute is a Route the compiler does not know how to place.
-type strayRoute struct{}
-
-func (strayRoute) route() {}
-
 func TestCompileRejectsMalformedTrees(t *testing.T) {
 	t.Parallel()
-	mustPanic(t, "nil route in /a", func() { New(Group("/a", nil)) })
+	mustPanic(t, "zero route in /a", func() { New(Group("/a", Route{})) })
 	mustPanic(t, "nil layout at /a", func() { New(Group("/a", Layout("/b", nil))) })
 	mustPanic(t, "nil not-found page at /a", func() { New(Group("/a", NotFound(nil))) })
-	mustPanic(t, "unknown route node", func() { New(strayRoute{}) })
+	mustPanic(t, "NotFound can only be attached to a Layout or Group", func() { New(Page("/", text("")).NotFound(text(""))) })
 	mustPanic(t, `redirect /a → "a"`, func() { New(Page("/", text("")), Redirect("/a", "a")) })
 	mustPanic(t, "unnamed parameter", func() { New(Group("/:", Page("/", text("")))) })
 }
@@ -210,7 +205,7 @@ func TestRedirectChainsAndTheBuiltinNotFound(t *testing.T) {
 	if err := r.Navigate("/nowhere"); err != nil {
 		t.Fatal(err)
 	}
-	if r.Current().Get() != nil {
+	if !r.Current().Get().IsZero() {
 		t.Error("an unknown URL without a NotFound matched a page")
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Not found"); !ok {

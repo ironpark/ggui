@@ -52,8 +52,11 @@ func TestValidation(t *testing.T) {
 		New(g, Group("/b", g))
 	})
 	p := Page("/", text(""))
-	New(p)
-	mustPanic(t, "already belongs", func() { New(p) })
+	r1 := New(p)
+	r2 := New(p)
+	if r1 == r2 {
+		t.Fatal("reusing a Route slice returned the same Router")
+	}
 }
 
 func TestMatchingPrecedence(t *testing.T) {
@@ -103,20 +106,20 @@ func TestTargetURL(t *testing.T) {
 	user := Page("/users/:id", text(""))
 	doc := Page("/docs/*rest", text(""))
 	loose := Page("/loose", text(""))
-	New(Group("/org/:org", user), doc)
+	r := New(Group("/org/:org", user), doc)
 
-	if u, err := user.URL(Params{"org": "a b", "id": "42"}); err != nil || u != "/org/a%20b/users/42" {
+	if u, err := user.Target().URL(r, Params{"org": "a b", "id": "42"}); err != nil || u != "/org/a%20b/users/42" {
 		t.Fatalf("URL = %q, %v", u, err)
 	}
-	if u, err := doc.URL(Params{"rest": "guide/intro page"}); err != nil || u != "/docs/guide/intro%20page" {
+	if u, err := doc.Target().URL(r, Params{"rest": "guide/intro page"}); err != nil || u != "/docs/guide/intro%20page" {
 		t.Fatalf("catch-all URL = %q, %v", u, err)
 	}
 	for _, p := range []Params{{"id": "1"}, {"org": "o", "id": "1", "x": "y"}, {"org": "o", "id": "a/b"}, {"org": "o", "id": ""}} {
-		if _, err := user.URL(p); err == nil {
+		if _, err := user.Target().URL(r, p); err == nil {
 			t.Errorf("URL(%v) succeeded", p)
 		}
 	}
-	if _, err := loose.URL(nil); err == nil {
+	if _, err := loose.Target().URL(r, nil); err == nil {
 		t.Error("unattached target built a URL")
 	}
 }
@@ -217,8 +220,8 @@ func TestNotFoundScopeAndRedirect(t *testing.T) {
 	x.want(map[string]int{"admin-missing:": 1}) // same instance, new location
 	x.go_("/elsewhere")
 	x.want(map[string]int{"missing:": 1})
-	if x.r.Current().Get() != nil {
-		t.Fatal("Current should be nil on a not-found screen")
+	if !x.r.Current().Get().IsZero() {
+		t.Fatal("Current should be zero on a not-found screen")
 	}
 
 	x.go_("/login")
@@ -290,7 +293,7 @@ func TestTargetsAndQueryTracking(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	if !list.Active().Get() || other.Active().Get() || r.Current().Get() != list {
+	if !list.Target().Active(r).Get() || other.Target().Active(r).Get() || r.Current().Get() != list.Target() {
 		t.Fatal("target activity")
 	}
 	if err := r.Navigate("/p/1/tasks?filter=open"); err != nil {
@@ -304,7 +307,7 @@ func TestTargetsAndQueryTracking(t *testing.T) {
 	if runs != 1 || filterRuns != 2 || filter != "open" {
 		t.Fatalf("runs=%d filterRuns=%d filter=%q", runs, filterRuns, filter)
 	}
-	if err := other.Navigate(nil); err != nil || !other.Active().Get() {
+	if err := other.Target().Navigate(r, nil); err != nil || !other.Target().Active(r).Get() {
 		t.Fatalf("target navigation: %v", err)
 	}
 }

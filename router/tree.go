@@ -2,9 +2,11 @@ package router
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
@@ -20,49 +22,118 @@ type LayoutFunc func(c *Context, page ggui.Widget) ggui.Widget
 // Params supplies path parameter values by name.
 type Params map[string]string
 
-// Route is a node of a route tree. Only this package implements it.
-type Route interface{ route() }
+// RouteID uniquely identifies a route definition across routers.
+// It is an immutable value assigned when a Route is constructed.
+type RouteID uint64
 
-type layoutNode struct {
-	path     string
-	build    LayoutFunc
-	children []Route
+var nextRouteID atomic.Uint64
+
+func allocRouteID() RouteID {
+	return RouteID(nextRouteID.Add(1))
 }
 
-type groupNode struct {
-	path     string
-	children []Route
+type nodeKind uint8
+
+const (
+	nodeZero nodeKind = iota
+	nodePage
+	nodeLayout
+	nodeGroup
+	nodeNotFound
+	nodeRedirect
+)
+
+// Route is an immutable value describing a node of a route tree.
+// A Route or []Route slice can be safely reused across multiple Routers
+// and concurrent goroutines without mutation.
+type Route struct {
+	id          RouteID
+	kind        nodeKind
+	path        string
+	to          string
+	page        PageFunc
+	layout      LayoutFunc
+	notFound    PageFunc
+	hasNotFound bool
+	children    []Route
 }
 
-type notFoundNode struct{ build PageFunc }
+// ID returns the immutable RouteID assigned when this Route was constructed.
+func (r Route) ID() RouteID { return r.id }
 
-type redirectNode struct{ path, to string }
+// Target returns an immutable Target handle for a page Route.
+// For non-page routes it returns the zero Target.
+func (r Route) Target() Target {
+	if r.kind != nodePage {
+		return Target{}
+	}
+	return Target{id: r.id}
+}
 
-func (*layoutNode) route()   {}
-func (*groupNode) route()    {}
-func (*notFoundNode) route() {}
-func (*redirectNode) route() {}
-func (*Target) route()       {}
+// NotFound returns a modified copy of r with build registered as the
+// not-found handler for this layout or group section. It does not mutate r.
+func (r Route) NotFound(build func(*Context) ggui.Widget) Route {
+	r.id = allocRouteID()
+	r.notFound = build
+	r.hasNotFound = true
+	return r
+}
 
 // Page shows build at path, relative to the enclosing section. "/" is the
-// section's own URL. The returned target is the tree node itself.
-func Page(path string, build PageFunc) *Target { return &Target{path: path, build: build} }
+// section's own URL. Call Target() on the returned Route to obtain a reusable
+// Target handle.
+func Page(path string, build PageFunc) Route {
+	return Route{
+		id:   allocRouteID(),
+		kind: nodePage,
+		path: path,
+		page: build,
+	}
+}
 
 // Layout places children under path and renders them inside build. An
 // empty path adds no URL segment.
 func Layout(path string, build LayoutFunc, children ...Route) Route {
-	return &layoutNode{path, build, children}
+	return Route{
+		id:       allocRouteID(),
+		kind:     nodeLayout,
+		path:     path,
+		layout:   build,
+		children: slices.Clone(children),
+	}
 }
 
 // Group places children under path without adding UI.
-func Group(path string, children ...Route) Route { return &groupNode{path, children} }
+func Group(path string, children ...Route) Route {
+	return Route{
+		id:       allocRouteID(),
+		kind:     nodeGroup,
+		path:     path,
+		children: slices.Clone(children),
+	}
+}
 
 // NotFound shows build for unknown URLs inside the enclosing section.
-func NotFound(build PageFunc) Route { return &notFoundNode{build} }
+func NotFound(build PageFunc) Route {
+	return Route{
+		id:   allocRouteID(),
+		kind: nodeNotFound,
+		page: build,
+	}
+}
 
-// Redirect replaces a visit to path with the literal application-absolute
-// URL to before anything mounts.
-func Redirect(path, to string) Route { return &redirectNode{path, to} }
+// Redirect replaces a visit to path with target before anything mounts.
+// :param and *catchall segments in target are substituted from matched
+// parameters (URL-escaped), and incoming query parameters are preserved
+// unless target explicitly specifies its own query string.
+func Redirect(path, target string) Route {
+	return Route{
+		id:   allocRouteID(),
+		kind: nodeRedirect,
+		path: path,
+		to:   target,
+	}
+}
 
 type routeKind uint8
 
@@ -73,21 +144,24 @@ const (
 	kindRedirect
 )
 
-// route is one compiled node that can appear in a mounted branch.
+// route is one compiled node owned by a single Router instance.
 type route struct {
-	id      int
-	kind    routeKind
-	pattern []seg    // full effective pattern; for NotFound, its section
-	layouts []*route // enclosing layouts, outermost first
-	layout  LayoutFunc
-	page    PageFunc
-	target  *Target
-	to      parsedURL // redirect destination
+	id         int
+	kind       routeKind
+	pattern    []seg    // full effective pattern; for NotFound, its section
+	layouts    []*route // enclosing layouts, outermost first
+	layout     LayoutFunc
+	page       PageFunc
+	target     Target
+	to         parsedURL // parsed static destination or template query/fragment
+	toPattern  []seg     // non-nil when redirect target contains :param/*catchall placeholders
+	toHasQuery bool      // true when redirect target explicitly contains '?'
+	toHasFrag  bool      // true when redirect target explicitly contains '#'
 }
 
 type compiler struct {
 	r         *Router
-	seen      map[any]bool
+	seen      map[RouteID]bool
 	leaves    map[string]*route // page and redirect signatures
 	notFounds map[string]*route // section signatures
 	count     int
@@ -104,10 +178,13 @@ func (c *compiler) add(r *route) *route {
 }
 
 func (c *compiler) mark(n Route) {
-	if c.seen[n] {
+	if n.id == 0 {
+		return
+	}
+	if c.seen[n.id] {
 		c.fail("a route node is placed twice in the tree")
 	}
-	c.seen[n] = true
+	c.seen[n.id] = true
 }
 
 // join appends a registration path to a section pattern and checks the
@@ -136,76 +213,139 @@ func (c *compiler) join(section []seg, path string, leaf bool) []seg {
 
 func (c *compiler) walk(nodes []Route, section []seg, layouts []*route) {
 	for _, n := range nodes {
-		if n == nil {
-			c.fail("nil route in %s", patternString(section))
+		if n.kind == nodeZero {
+			c.fail("zero route in %s", patternString(section))
 		}
 		c.mark(n)
-		switch n := n.(type) {
-		case *layoutNode:
+		switch n.kind {
+		case nodeLayout:
 			c.walkLayout(n, section, layouts)
-		case *groupNode:
+		case nodeGroup:
 			c.walkGroup(n, section, layouts)
-		case *Target:
-			c.walkTarget(n, section, layouts)
-		case *redirectNode:
+		case nodePage:
+			c.walkPage(n, section, layouts)
+		case nodeRedirect:
 			c.walkRedirect(n, section, layouts)
-		case *notFoundNode:
+		case nodeNotFound:
 			c.walkNotFound(n, section, layouts)
 		default:
-			c.fail("unknown route node %T", n)
+			c.fail("unknown route node kind %d", n.kind)
 		}
 	}
 }
 
 // walkLayout registers the layout and walks its children within it.
-func (c *compiler) walkLayout(n *layoutNode, section []seg, layouts []*route) {
-	if n.build == nil {
+func (c *compiler) walkLayout(n Route, section []seg, layouts []*route) {
+	if n.layout == nil {
 		c.fail("nil layout at %s", patternString(section))
 	}
 	p := c.join(section, n.path, false)
-	l := c.add(&route{kind: kindLayout, pattern: p, layouts: layouts, layout: n.build})
-	c.walk(n.children, p, append(slices.Clip(layouts), l))
+	l := c.add(&route{kind: kindLayout, pattern: p, layouts: layouts, layout: n.layout})
+	childLayouts := append(slices.Clip(layouts), l)
+	if n.hasNotFound {
+		c.registerNotFound(n.notFound, p, childLayouts)
+	}
+	c.walk(n.children, p, childLayouts)
 }
 
 // walkGroup walks the group's children within its section.
-func (c *compiler) walkGroup(n *groupNode, section []seg, layouts []*route) {
-	c.walk(n.children, c.join(section, n.path, false), layouts)
+func (c *compiler) walkGroup(n Route, section []seg, layouts []*route) {
+	p := c.join(section, n.path, false)
+	if n.hasNotFound {
+		c.registerNotFound(n.notFound, p, layouts)
+	}
+	c.walk(n.children, p, layouts)
 }
 
-// walkTarget registers the page.
-func (c *compiler) walkTarget(n *Target, section []seg, layouts []*route) {
-	if n.build == nil {
+// walkPage registers the page on this router's compiled route table without
+// mutating n.
+func (c *compiler) walkPage(n Route, section []seg, layouts []*route) {
+	if n.hasNotFound {
+		c.fail("NotFound can only be attached to a Layout or Group")
+	}
+	if n.page == nil {
 		c.fail("nil page at %s", n.path)
 	}
-	if n.r != nil {
-		c.fail("page %s already belongs to a router", n.path)
-	}
 	p := c.join(section, n.path, true)
-	n.r = c.r
-	n.rt = c.leaf(&route{kind: kindPage, pattern: p, layouts: layouts, page: n.build, target: n})
+	t := Target{id: n.id}
+	rt := c.leaf(&route{kind: kindPage, pattern: p, layouts: layouts, page: n.page, target: t})
+	c.r.targets[t.id] = rt
 }
 
-// walkRedirect registers the redirect's destination.
-func (c *compiler) walkRedirect(n *redirectNode, section []seg, layouts []*route) {
+// walkRedirect registers the redirect's destination template.
+func (c *compiler) walkRedirect(n Route, section []seg, layouts []*route) {
+	if n.hasNotFound {
+		c.fail("NotFound can only be attached to a Layout or Group")
+	}
 	p := c.join(section, n.path, true)
 	to, err := parseURL(n.to)
 	if err != nil {
 		c.fail("redirect %s → %q: %v", patternString(p), n.to, err)
 	}
-	c.leaf(&route{kind: kindRedirect, pattern: p, layouts: layouts, to: to})
+	beforeFrag, _, hasFrag := strings.Cut(n.to, "#")
+	_, _, hasQuery := strings.Cut(beforeFrag, "?")
+
+	var toPattern []seg
+	hasParams := false
+	for _, rawSeg := range to.raw {
+		switch {
+		case strings.HasPrefix(rawSeg, ":"):
+			if len(rawSeg) == 1 {
+				c.fail("redirect %s → %q: unnamed parameter", patternString(p), n.to)
+			}
+			name := rawSeg[1:]
+			if !hasParam(p, name) {
+				c.fail("redirect %s → %q: unknown parameter %q", patternString(p), n.to, name)
+			}
+			toPattern = append(toPattern, seg{kind: segParam, text: name})
+			hasParams = true
+		case strings.HasPrefix(rawSeg, "*"):
+			if len(rawSeg) == 1 {
+				c.fail("redirect %s → %q: unnamed catch-all", patternString(p), n.to)
+			}
+			name := rawSeg[1:]
+			if !hasParam(p, name) {
+				c.fail("redirect %s → %q: unknown parameter %q", patternString(p), n.to, name)
+			}
+			toPattern = append(toPattern, seg{kind: segCatchAll, text: name})
+			hasParams = true
+		default:
+			toPattern = append(toPattern, seg{kind: segStatic, text: rawSeg})
+		}
+	}
+	if !hasParams {
+		toPattern = nil
+	}
+	c.leaf(&route{
+		kind:       kindRedirect,
+		pattern:    p,
+		layouts:    layouts,
+		to:         to,
+		toPattern:  toPattern,
+		toHasQuery: hasQuery,
+		toHasFrag:  hasFrag,
+	})
 }
 
 // walkNotFound registers the section's not-found page, one at most.
-func (c *compiler) walkNotFound(n *notFoundNode, section []seg, layouts []*route) {
-	if n.build == nil {
+func (c *compiler) walkNotFound(n Route, section []seg, layouts []*route) {
+	if n.hasNotFound {
+		c.fail("NotFound can only be attached to a Layout or Group")
+	}
+	c.registerNotFound(n.page, section, layouts)
+}
+
+func (c *compiler) registerNotFound(build PageFunc, section []seg, layouts []*route) {
+	if build == nil {
 		c.fail("nil not-found page at %s", patternString(section))
 	}
 	sig := signature(section)
 	if c.notFounds[sig] != nil {
 		c.fail("two NotFound nodes for section %s", patternString(section))
 	}
-	c.notFounds[sig] = c.add(&route{kind: kindNotFound, pattern: section, layouts: layouts, page: n.build})
-	c.r.notFounds = append(c.r.notFounds, c.notFounds[sig])
+	rt := c.add(&route{kind: kindNotFound, pattern: section, layouts: layouts, page: build})
+	c.notFounds[sig] = rt
+	c.r.notFounds = append(c.r.notFounds, rt)
 }
 
 func (c *compiler) leaf(r *route) *route {
@@ -218,9 +358,78 @@ func (c *compiler) leaf(r *route) *route {
 	return c.add(r)
 }
 
-// compile validates the tree and fills r's route tables.
+func sampleParams(p []seg) map[string]string {
+	var params map[string]string
+	for _, s := range p {
+		if s.kind == segStatic {
+			continue
+		}
+		if params == nil {
+			params = map[string]string{}
+		}
+		params[s.text] = "__ggui_param_" + s.text + "__"
+	}
+	return params
+}
+
+// expandRedirect builds the redirected parsedURL by substituting any :param or
+// *catchall placeholders in rt.toPattern and preserving incoming query/fragment
+// unless the redirect target explicitly specified its own.
+func expandRedirect(rt *route, in parsedURL, params map[string]string) (parsedURL, error) {
+	var out parsedURL
+	if rt.toPattern == nil {
+		out = rt.to
+	} else {
+		out.raw = make([]string, 0, len(rt.toPattern))
+		out.decoded = make([]string, 0, len(rt.toPattern))
+		for i, s := range rt.toPattern {
+			switch s.kind {
+			case segStatic:
+				out.raw = append(out.raw, rt.to.raw[i])
+				out.decoded = append(out.decoded, rt.to.decoded[i])
+			case segParam:
+				v := params[s.text]
+				if v == "" || strings.Contains(v, "/") {
+					return parsedURL{}, fmt.Errorf("router: invalid redirect parameter %q", s.text)
+				}
+				out.raw = append(out.raw, url.PathEscape(v))
+				out.decoded = append(out.decoded, v)
+			case segCatchAll:
+				v := params[s.text]
+				if v == "" {
+					return parsedURL{}, fmt.Errorf("router: empty redirect catch-all %q", s.text)
+				}
+				for part := range strings.SplitSeq(v, "/") {
+					if part == "" {
+						return parsedURL{}, fmt.Errorf("router: empty segment in redirect catch-all %q", s.text)
+					}
+					out.raw = append(out.raw, url.PathEscape(part))
+					out.decoded = append(out.decoded, part)
+				}
+			}
+		}
+	}
+	if rt.toHasQuery {
+		out.rawQuery = rt.to.rawQuery
+	} else {
+		out.rawQuery = in.rawQuery
+	}
+	if rt.toHasFrag {
+		out.fragment = rt.to.fragment
+	} else {
+		out.fragment = in.fragment
+	}
+	return out, nil
+}
+
+// compile validates the tree and fills r's route tables without mutating routes.
 func compile(r *Router, routes []Route) {
-	c := &compiler{r: r, seen: map[any]bool{}, leaves: map[string]*route{}, notFounds: map[string]*route{}}
+	c := &compiler{
+		r:         r,
+		seen:      map[RouteID]bool{},
+		leaves:    map[string]*route{},
+		notFounds: map[string]*route{},
+	}
 	c.walk(routes, nil, nil)
 	// The screen used when no NotFound applies.
 	r.builtin = c.add(&route{kind: kindNotFound, page: func(*Context) ggui.Widget { return widget.Text("Not found") }})
@@ -230,8 +439,16 @@ func compile(r *Router, routes []Route) {
 		}
 		visited := map[*route]bool{rt: true}
 		cur := rt
+		var params map[string]string
+		if cur.toPattern != nil {
+			params = sampleParams(cur.pattern)
+		}
 		for cur.kind == kindRedirect {
-			next, _ := r.matchLeaf(cur.to.decoded)
+			nextURL, err := expandRedirect(cur, parsedURL{}, params)
+			if err != nil {
+				c.fail("redirect %s → %q: %v", patternString(cur.pattern), cur.to.location(), err)
+			}
+			next, nextParams := r.matchLeaf(nextURL.decoded)
 			if next == nil {
 				c.fail("redirect %s → %q matches no page", patternString(cur.pattern), cur.to.location())
 			}
@@ -239,7 +456,7 @@ func compile(r *Router, routes []Route) {
 				c.fail("redirect loop through %s", patternString(rt.pattern))
 			}
 			visited[next] = true
-			cur = next
+			cur, params = next, nextParams
 		}
 	}
 }

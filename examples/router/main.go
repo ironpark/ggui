@@ -46,11 +46,11 @@ func appLayout(r *router.Router, page ggui.Widget) ggui.Widget {
 
 	sidebar := widget.Column(
 		ui.Title("Router"),
-		// Active("/") is true everywhere, so Home compares the path exactly.
-		navLink(r, "Home", "/", ggui.Derived(func(ggui.Read) bool { return r.Location().Path == "/" })),
-		navLink(r, "Project 1", "/projects/1", r.Active("/projects/1")),
-		navLink(r, "Project 2", "/projects/2", r.Active("/projects/2")),
-		navLink(r, "Settings", "/settings", r.Active("/settings")),
+		// ActiveExact("/") matches only the root path, unlike ActivePrefix("/").
+		navLink(r, "Home", "/", r.ActiveExact("/")),
+		navLink(r, "Project 1", "/projects/1", r.ActivePrefix("/projects/1")),
+		navLink(r, "Project 2", "/projects/2", r.ActivePrefix("/projects/2")),
+		navLink(r, "Settings", "/settings", r.ActivePrefix("/settings")),
 		navLink(r, "Old home link", "/home", ggui.Const(false)),
 		navLink(r, "Broken link", "/nowhere", ggui.Const(false)),
 	).Space(0.5)

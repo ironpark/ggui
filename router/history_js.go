@@ -50,8 +50,14 @@ type BrowserHistory struct{ session }
 // its assets relative to basePath rather than to the route, for example
 // with <base href="/app/">. A path outside basePath is taken whole, and
 // usually shows a not-found screen.
-func Browser(basePath string) *BrowserHistory {
-	base := cleanBase(basePath)
+func Browser(basePath ...string) *BrowserHistory {
+	if len(basePath) > 1 {
+		panic("router: Browser accepts at most one base path")
+	}
+	base := ""
+	if len(basePath) == 1 {
+		base = cleanBase(basePath[0])
+	}
 	h := &BrowserHistory{}
 	h.init(func() string {
 		loc := js.Global().Get("location")
@@ -211,4 +217,8 @@ func (h *session) Subscribe(fn func(Entry)) (stop func()) {
 
 func (h *session) setDispatch(post func(func())) { h.post = post }
 
-func defaultHistory() History { return Hash() }
+// Auto returns the platform-appropriate default history: Hash() on js/wasm,
+// and Memory("/") on native and headless builds.
+func Auto() History { return Hash() }
+
+func defaultHistory() History { return Auto() }
