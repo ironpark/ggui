@@ -3,6 +3,7 @@ package ggui
 import (
 	"context"
 	"image"
+	"image/color"
 	"math"
 	"testing"
 	"time"
@@ -887,5 +888,23 @@ func TestTrapStackPrunesDeadMiddleEntriesWithoutLeaking(t *testing.T) {
 	p.Type(Mods{}, KeyEnter)
 	if pagePressed != 1 {
 		t.Fatalf("pagePressed = %d after closing inner modal, want 1", pagePressed)
+	}
+}
+
+func TestBackgroundChangeExpandsContainedRepaint(t *testing.T) {
+	p := NewWindowProbe(func() Widget {
+		return Provide(BackgroundKey, color.Color(color.Black), sized(10, 10))
+	}, Sz(64, 64))
+	defer p.Close()
+	p.Step(0)
+	w := p.Window()
+	if w.drawnBg != color.Black {
+		t.Fatalf("provided background = %v", w.drawnBg)
+	}
+	w.cfg.Background = color.White
+	var damage image.Rectangle
+	w.drawWhole(p.screen, p.screen, image.Rect(1, 1, 10, 10), func(rects []image.Rectangle) { damage = rects[0] }, offloadSink{})
+	if w.drew != FrameWhole || damage != p.screen.Bounds() || w.drawnBg != color.White {
+		t.Fatalf("background change painted %v, damage %v, background %v", w.drew, damage, w.drawnBg)
 	}
 }

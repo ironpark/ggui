@@ -1201,7 +1201,7 @@ type Appearance uint8
 
 // The appearances.
 const (
-	// AppearanceSystem follows the desktop's setting.
+	// AppearanceSystem matches opaque window backgrounds and otherwise follows the desktop.
 	AppearanceSystem Appearance = iota
 	AppearanceLight
 	AppearanceDark
@@ -1212,8 +1212,8 @@ const (
 var appearance atomic.Uint32
 
 // SetAppearance sets the look of the chrome the platform draws around the
-// app's windows. It does not change the app's own theme: theme.Set does
-// that, and calls this to match. It may be called from any goroutine, and
+// app's windows. An explicit light or dark appearance takes precedence over
+// the window background. It may be called from any goroutine, and
 // before Run.
 func SetAppearance(a Appearance) {
 	if Appearance(appearance.Swap(uint32(a))) == a {
@@ -1227,6 +1227,7 @@ func SetAppearance(a Appearance) {
 // applyAppearance hands the appearance to the engine, which needs a
 // running app to change a window.
 func applyAppearance() {
+	autoMode.Store(int32(ggwd.ColorModeUnknown))
 	mode := ggwd.ColorModeUnknown
 	switch Appearance(appearance.Load()) {
 	case AppearanceLight:
@@ -1235,6 +1236,27 @@ func applyAppearance() {
 		mode = ggwd.ColorModeDark
 	}
 	ggwd.SetPreferredColorMode(mode)
+}
+
+// ggwd applies one preference across all windows. SetAppearance can reset
+// this cache from any goroutine.
+var autoMode atomic.Int32
+
+func syncSurfaceAppearance(bg color.Color) {
+	r, g, b, _ := bg.RGBA()
+	mode := ggwd.ColorModeLight
+	if 0.2126*float64(r)+0.7152*float64(g)+0.0722*float64(b) < 0.5*65535 {
+		mode = ggwd.ColorModeDark
+	}
+	if autoMode.Load() == int32(mode) {
+		return
+	}
+	autoMode.Store(int32(mode))
+	ggwd.SetPreferredColorMode(mode)
+	// Honor an explicit request that raced the native call.
+	if Appearance(appearance.Load()) != AppearanceSystem {
+		applyAppearance()
+	}
 }
 
 var systemDark = State(false)

@@ -3,6 +3,7 @@ package ggui
 import (
 	"errors"
 	"fmt"
+	"image/color"
 	"iter"
 	"math"
 	"slices"
@@ -867,7 +868,7 @@ func (l *frameLoop) paintTree(c *Canvas) {
 	}
 	var baseEnv Env
 	if l.overlays.active() {
-		baseEnv = l.layoutEnv()
+		baseEnv = l.surfaceEnv()
 	}
 	l.paintRecordFS = c.fs()
 	if l.paintRecordFn == nil {
@@ -1036,7 +1037,9 @@ func (l *frameLoop) settle(size Size) (err error) {
 				defer w.endLayoutPass()
 				env := l.layoutEnv()
 				l.rootSize = l.rootCache.Layout(Tight(size), env)
-				l.overlays.layout(size, env)
+				if l.overlays.active() {
+					l.overlays.layout(size, l.surfaceEnv())
+				}
 				l.laidOverlayRev = l.overlays.rev
 			})
 			if reactive.Debug {
@@ -1503,15 +1506,20 @@ func ClockTime() time.Time { return activeWorld().frame.raw() }
 // (when hosted by a *Window), SystemReducedMotion (when ReducedMotionKey was
 // not explicitly set), and the window's decorative-motion pause flag.
 func (l *frameLoop) layoutEnv() Env {
-	env := rootEnv()
-	env.w = l.world()
+	world := l.world()
+	env := reactive.Peek(world.environment())
+	env.w = world
 	if w, ok := l.host.(*Window); ok && w != nil {
 		if _, explicit := env.Get(WindowKey); !explicit {
 			env = env.With(WindowKey, w)
 		}
 	}
 	if _, explicit := env.Get(ReducedMotionKey); !explicit {
-		env = env.With(ReducedMotionKey, reactive.Get(SystemReducedMotion()))
+		if p, ok := l.host.(*Probe); ok {
+			env = env.With(ReducedMotionKey, reactive.Get(p.reducedMotionSignal()))
+		} else {
+			env = env.With(ReducedMotionKey, reactive.Get(SystemReducedMotion()))
+		}
 	}
 	if l.decorativePaused {
 		if _, explicit := env.Get(DecorativePausedKey); !explicit {
@@ -1519,6 +1527,53 @@ func (l *frameLoop) layoutEnv() Env {
 		}
 	}
 	return env
+}
+
+// rootProvidedEnv follows transparent wrappers to the innermost laid-out root
+// provider environment, without mounting components or running providers.
+func (l *frameLoop) rootProvidedEnv() (Env, bool) {
+	var env Env
+	found := false
+	for cur := l.root; ; {
+		switch w := cur.(type) {
+		case *EnvWidget:
+			if !w.laid {
+				return env, found
+			}
+			env, found, cur = w.env, true, w.child
+		case *ComponentWidget:
+			cur = w.child
+		case *CachedWidget:
+			cur = w.child
+		case *IfWidget:
+			if w.comp == nil {
+				return env, found
+			}
+			cur = w.comp.child
+		case StableWidget:
+			cur = w.child
+		default:
+			return env, found
+		}
+	}
+}
+
+// surfaceEnv returns the environment of the root surface, including any
+// laid-out root providers.
+func (l *frameLoop) surfaceEnv() Env {
+	if env, ok := l.rootProvidedEnv(); ok {
+		return env
+	}
+	return l.layoutEnv()
+}
+
+// surfaceBackground returns the root surface background without deriving
+// unrelated layout environment keys on every frame draw.
+func (l *frameLoop) surfaceBackground() color.Color {
+	if env, ok := l.rootProvidedEnv(); ok {
+		return env.Background()
+	}
+	return reactive.Peek(l.world().environment()).Background()
 }
 
 // isWindowFocused reports whether l's window holds OS focus (defaulting to

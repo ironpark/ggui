@@ -379,3 +379,63 @@ func TestLayoutSlotGuardUsesBoundWorld(t *testing.T) {
 		t.Fatal("slot remained open")
 	}
 }
+
+func TestRootSurfaceBackground(t *testing.T) {
+	dark := color.RGBA{10, 10, 10, 255}
+	size := Sz(64, 64)
+	for _, nested := range []bool{false, true} {
+		name := "direct"
+		if nested {
+			name = "wrapped"
+		}
+		t.Run(name, func(t *testing.T) {
+			bg := State[color.Color](color.White)
+			build := func() Widget {
+				root := WithEnv(func(env Env) Env {
+					return env.With(BackgroundKey, reactive.Get(bg))
+				}, sized(10, 10))
+				if !nested {
+					return root
+				}
+				return Component(func(Build) Widget {
+					return Cached(Stable(If(State(true), func() Widget {
+						return Provide(BackgroundKey, color.Color(color.Black), root)
+					})))
+				})
+			}
+			p := ProbeBuilder(build, size)
+			defer p.Close()
+			key := NewEnvKey[int]("surface-test")
+			base := Env{}.With(key, 42).With(BackgroundKey, color.Color(color.Black))
+			p.SetEnv(base)
+			if p.SurfaceEnv().Background() != color.Black {
+				t.Fatal("missing probe background before layout")
+			}
+			win := NewWindowProbe(build, size)
+			defer win.Close()
+			w := win.Window()
+			for _, want := range []color.Color{color.White, dark, color.White} {
+				p.Set(bg, want)
+				p.Frame()
+				win.Step(0)
+				if got := p.SurfaceEnv().Background(); got != want {
+					t.Fatalf("probe background = %v, want %v", got, want)
+				}
+				if got, _ := p.SurfaceEnv().Get(key); got != 42 || p.Env() != base {
+					t.Fatal("root provider lost or mutated probe environment")
+				}
+				if got := w.background(); got != want || w.drawnBg != want {
+					t.Fatalf("window background = %v, drawn = %v, want %v", got, w.drawnBg, want)
+				}
+			}
+			w.cfg.Transparent = true
+			if got := w.background(); got != color.Transparent {
+				t.Fatalf("transparent background = %v", got)
+			}
+			w.cfg.Background = dark
+			if got := w.background(); got != dark {
+				t.Fatalf("explicit background = %v", got)
+			}
+		})
+	}
+}

@@ -274,6 +274,10 @@ func (p *Probe) Env() Env {
 	return reactive.Peek(p.world().environment())
 }
 
+// SurfaceEnv returns the environment at the window surface, including
+// root providers as of the last layout. Env returns the base environment.
+func (p *Probe) SurfaceEnv() Env { return p.surfaceEnv() }
+
 // SetEnv replaces the probe's root environment and invalidates layout.
 func (p *Probe) SetEnv(env Env) *Probe {
 	reactive.Set(p.world().environment(), env)
@@ -543,7 +547,9 @@ func (p *Probe) verifyStrict(wasPartial bool, damage []Rect) {
 		p.rootCache.scopeOwner = p.owner
 		env := p.layoutEnv()
 		refSize = p.rootCache.Layout(Tight(p.size), env)
-		p.overlays.layout(p.size, env)
+		if p.overlays.active() {
+			p.overlays.layout(p.size, p.surfaceEnv())
+		}
 	})
 	if refSize != savedRootSize {
 		panic(fmt.Sprintf("ggui: Probe.Strict mismatch: root size incremental=%v reference=%v", savedRootSize, refSize))

@@ -295,7 +295,8 @@ func (d *windowDraw) settled() {
 	w := d.w
 	unheld := w.frameLoop.unheld
 	w.frameLoop.unheld = false
-	if d.dst != d.target && (w.freeChanged() || unheld) {
+	bg := w.background()
+	if d.dst != d.target && (w.freeChanged() || unheld || bg != w.drawnBg) {
 		// The layout changed more than the boundaries held: paint all of
 		// it.
 		if unheld {
@@ -308,7 +309,11 @@ func (d *windowDraw) settled() {
 		w.aim(d.dst)
 		d.damage(d.screen.Bounds())
 	}
-	d.dst.Fill(w.background())
+	w.drawnBg = bg
+	if appRunning.Load() && !w.cfg.Transparent && Appearance(appearance.Load()) == AppearanceSystem {
+		syncSurfaceAppearance(bg)
+	}
+	d.dst.Fill(bg)
 	d.filled = true
 }
 

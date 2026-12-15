@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image/color"
 	"testing"
 	"time"
 
@@ -412,6 +413,23 @@ func TestGalleryEmojiEditingAndThemePresets(t *testing.T) {
 	want = theme.Preset{Base: theme.BaseStone, Accent: theme.AccentBase, Style: next}.Dark()
 	if got := activeTheme(); got.Bg != want.Bg || got.Primary != want.Primary {
 		t.Fatal("preset was lost during dark mode switch")
+	}
+}
+
+func TestGallerySurfaceBackground(t *testing.T) {
+	t.Parallel()
+	p, activeTheme := galleryProbeWithTheme(ggui.Sz(1180, 900))
+	defer p.Close()
+	light := activeTheme().Bg
+	for i, dark := range []bool{false, true, false} {
+		if i > 0 {
+			p.Tap("Dark mode")
+			p.Frame()
+		}
+		got, want := p.SurfaceEnv().Background(), activeTheme().Bg
+		if got != want || (dark && (got == color.White || got == light)) || (!dark && got != light) {
+			t.Fatalf("dark mode %v: surface = %v, theme = %v, initial light = %v", dark, got, want, light)
+		}
 	}
 }
 

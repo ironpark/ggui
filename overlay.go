@@ -265,7 +265,7 @@ func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackE
 
 	var baseEnv Env
 	if l != nil {
-		baseEnv = l.layoutEnv()
+		baseEnv = l.surfaceEnv()
 	}
 
 	e.building = true

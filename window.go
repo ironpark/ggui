@@ -91,6 +91,7 @@ type Window struct {
 	// says, as a dialog that takes no room does: the next is painted
 	// whole, never skipped.
 	motionLost bool
+	drawnBg    color.Color       // background of the last painted frame
 	drawing    windowDraw        // the whole frame being drawn
 	damagePx   []image.Rectangle // what a frame hands setDamage
 	drew       FramePaint        // how the last frame was painted, for a WindowProbe
@@ -869,7 +870,7 @@ func (w *Window) background() color.Color {
 	if w.cfg.Transparent {
 		return color.Transparent
 	}
-	return rootEnv().Background()
+	return w.surfaceBackground()
 }
 
 // aim points the window's Canvas at dst, which is the screen or the

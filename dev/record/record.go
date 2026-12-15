@@ -249,7 +249,7 @@ func (r *Recorder) shoot() {
 		panic(abort{r.err})
 	}
 	r.p.Advance(r.step)
-	env := r.p.Env()
+	env := r.p.SurfaceEnv()
 	bg := r.bg
 	if bg == nil {
 		bg = env.Background()
