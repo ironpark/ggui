@@ -176,12 +176,21 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 		return
 	}
 	win := c.toWindow(r)
-	if c.clipped {
-		if r.Empty() {
-			if !c.clip.Contains(r.Origin) {
+	if r.Empty() {
+		if c.clipped && !c.clip.Contains(r.Origin) {
+			return
+		}
+		if c.space != nil {
+			if _, ok := c.space.reach(win.Origin); !ok {
 				return
 			}
-		} else if c.toWindow(c.Visible(r)).Empty() {
+		}
+	} else {
+		vis := c.Visible(r)
+		if c.space != nil {
+			vis = c.space.window(vis, false)
+		}
+		if vis.Empty() {
 			return
 		}
 	}

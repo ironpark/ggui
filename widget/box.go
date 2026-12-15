@@ -192,8 +192,9 @@ func (b *BoxWidget) Child() ggui.Widget {
 
 // Fill sets the background color and detaches any BindFill source. Nil paints nothing.
 func (b *BoxWidget) Fill(c color.Color) *BoxWidget {
-	if b.extra != nil {
+	if b.extra != nil && b.extra.fillSrc != nil {
 		b.extra.fillSrc = nil
+		b.props.Changed()
 	}
 	b.fill.set(c, b.props.Changed)
 	return b
@@ -203,7 +204,13 @@ func (b *BoxWidget) Fill(c color.Color) *BoxWidget {
 // partial repaint without re-running Layout when the source changes.
 func (b *BoxWidget) BindFill(src ggui.Source[color.Color]) *BoxWidget {
 	property.Require(src, "BindFill")
-	b.extras().fillSrc = src
+	ex := b.extras()
+	// Refresh the paint dependencies when replacing the source, even if
+	// another widget has already requested a partial repaint.
+	if !property.Same(ex.fillSrc, src) {
+		ex.fillSrc = src
+		b.props.Changed()
+	}
 	return b
 }
 
