@@ -374,8 +374,9 @@ func (p *Probe) Frame() Size {
 	p.laidThisFrame = false
 	p.lastDamage = p.lastDamage[:0]
 
-	// 2-channel Paint-only fast path: skip Layout and paint only damaged regions.
-	if p.hasWholeFrame && len(p.sinks) == 0 && p.paintOnlyChange(p.size) {
+	// 2-channel Paint-only fast path: skip Layout and paint only damaged regions
+	// when the last whole paint already reflects the latest layout.
+	if p.hasWholeFrame && p.paintedLayoutCount == p.layoutCount && len(p.sinks) == 0 && p.paintOnlyChange(p.size) {
 		if err := p.settle(p.size); err != nil {
 			panic(err)
 		}

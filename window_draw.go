@@ -17,7 +17,7 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 	asked := w.takeRepaints()
 	pointer := w.pointerAsked
 	w.pointerAsked = false
-	if (dirtyBits == 0 || dirtyBits == dirtySignal) && w.paintOnlyChange(w.logicalSize(screen)) {
+	if (dirtyBits == 0 || dirtyBits == dirtySignal) && w.paintedLayoutCount == w.layoutCount && w.paintOnlyChange(w.logicalSize(screen)) {
 		dirtyBits = 0
 		asked = append(asked, w.paintDamages...)
 		w.paintDirty = false

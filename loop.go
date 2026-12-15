@@ -178,14 +178,15 @@ type frameLoop struct {
 	// 2-channel invalidation: rootCache tracks Layout-channel reads; paintDeps
 	// tracks Paint-channel reads (via pc.Get / RecordPaintRead) so Paint-only
 	// changes skip Layout and repaint only damaged rects.
-	rootCache     CachedWidget
-	layoutCount   uint64
-	paintDeps     []paintDep
-	paintDirty    bool
-	paintDamages  []Rect
-	lastDamage    []Rect
-	laidThisFrame bool
-	strictRunning bool
+	rootCache          CachedWidget
+	layoutCount        uint64
+	paintedLayoutCount uint64
+	paintDeps          []paintDep
+	paintDirty         bool
+	paintDamages       []Rect
+	lastDamage         []Rect
+	laidThisFrame      bool
+	strictRunning      bool
 
 	notices []Announcement // queued by Announce, drained by the bridge
 
@@ -550,6 +551,7 @@ func (l *frameLoop) close() {
 	}
 	l.root = nil
 	l.rootCache = CachedWidget{}
+	l.paintedLayoutCount = 0
 	l.paintDeps = nil
 	l.paintDamages = nil
 	l.lastDamage = nil
@@ -778,6 +780,7 @@ func (l *frameLoop) paintTree(c *Canvas) {
 	if !l.strictRunning && !c.fs().partial {
 		clear(l.paintDeps)
 		l.paintDeps = l.paintDeps[:0]
+		l.paintedLayoutCount = l.layoutCount
 	}
 	c.Paint(l.root, Rect{Size: l.rootSize})
 	if l.owner != nil {
