@@ -1,6 +1,6 @@
-// Command gguivet runs lightweight static checks for common ggui mistakes.
+// Package vet runs lightweight stdlib-only static checks for common ggui mistakes.
 //
-// Checks (stdlib-only AST analysis):
+// Checks:
 //   - paintdirect: direct child.Paint(dst, ...) calls inside a Widget.Paint method
 //     instead of dst.Paint(child, ...).
 //   - snapshotread: signal.Get() called directly inside untracked builder closures
@@ -19,21 +19,69 @@
 //     i18n.Message, ggui.Env, and ggui.Constraints/layout.Constraints.
 //   - misplacedrole: Expanded/Flexible/Flex/Shrinkable/Spacer placed directly or
 //     via transparent proxies inside non-Flow containers instead of Row/Column.
-package main
+package vet
 
 import (
-	"flag"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 )
+
+// Diagnostic is a single static check finding.
+type Diagnostic struct {
+	Pos   token.Position
+	Check string
+	Msg   string
+}
+
+func (d Diagnostic) String() string {
+	return fmt.Sprintf("%s:%d:%d: [%s] %s", d.Pos.Filename, d.Pos.Line, d.Pos.Column, d.Check, d.Msg)
+}
+
+// Options configures a vet analysis run.
+type Options struct {
+	IncludeTests bool
+}
+
+// AnalyzePaths analyzes each root (files, directories, or dir/... patterns)
+// and returns all diagnostics sorted deterministically by file, line, column.
+func AnalyzePaths(roots []string, opts Options) ([]Diagnostic, error) {
+	if len(roots) == 0 {
+		roots = []string{"."}
+	}
+	var raw []diagnostic
+	for _, root := range roots {
+		clean := strings.TrimSuffix(root, "/...")
+		if clean == "" {
+			clean = "."
+		}
+		found, err := analyzePath(clean, opts.IncludeTests)
+		if err != nil {
+			return nil, err
+		}
+		raw = append(raw, found...)
+	}
+	slices.SortFunc(raw, func(a, b diagnostic) int {
+		if a.pos.Filename != b.pos.Filename {
+			return strings.Compare(a.pos.Filename, b.pos.Filename)
+		}
+		if a.pos.Line != b.pos.Line {
+			return a.pos.Line - b.pos.Line
+		}
+		return a.pos.Column - b.pos.Column
+	})
+	out := make([]Diagnostic, len(raw))
+	for i, d := range raw {
+		out[i] = Diagnostic{Pos: d.pos, Check: d.check, Msg: d.msg}
+	}
+	return out, nil
+}
 
 type diagnostic struct {
 	pos   token.Position
@@ -43,55 +91,6 @@ type diagnostic struct {
 
 func (d diagnostic) String() string {
 	return fmt.Sprintf("%s:%d:%d: [%s] %s", d.pos.Filename, d.pos.Line, d.pos.Column, d.check, d.msg)
-}
-
-func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
-}
-
-func run(args []string, stdout, stderr io.Writer) int {
-	fsFlags := flag.NewFlagSet("gguivet", flag.ContinueOnError)
-	fsFlags.SetOutput(stderr)
-	includeTests := fsFlags.Bool("tests", false, "analyze *_test.go files")
-	if err := fsFlags.Parse(args); err != nil {
-		return 2
-	}
-	roots := fsFlags.Args()
-	if len(roots) == 0 {
-		roots = []string{"."}
-	}
-
-	var diags []diagnostic
-	for _, root := range roots {
-		clean := strings.TrimSuffix(root, "/...")
-		if clean == "" {
-			clean = "."
-		}
-		found, err := analyzePath(clean, *includeTests)
-		if err != nil {
-			fmt.Fprintf(stderr, "gguivet: %v\n", err)
-			return 2
-		}
-		diags = append(diags, found...)
-	}
-
-	slices.SortFunc(diags, func(a, b diagnostic) int {
-		if a.pos.Filename != b.pos.Filename {
-			return strings.Compare(a.pos.Filename, b.pos.Filename)
-		}
-		if a.pos.Line != b.pos.Line {
-			return a.pos.Line - b.pos.Line
-		}
-		return a.pos.Column - b.pos.Column
-	})
-
-	for _, d := range diags {
-		fmt.Fprintln(stdout, d.String())
-	}
-	if len(diags) > 0 {
-		return 1
-	}
-	return 0
 }
 
 func analyzePath(root string, includeTests bool) ([]diagnostic, error) {

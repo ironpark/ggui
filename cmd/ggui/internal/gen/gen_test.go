@@ -1,4 +1,4 @@
-package main
+package gen
 
 import (
 	"bytes"
@@ -296,47 +296,46 @@ type CardWidget struct {
 		t.Fatal(err)
 	}
 
-	outPath := filepath.Join(dir, defaultOutFilename)
+	outPath := filepath.Join(dir, DefaultOutFilename)
 
-	// 1. -check before file exists must exit non-zero and must NOT create file.
-	var stdout, stderr bytes.Buffer
-	code := run([]string{"-check", dir}, &stdout, &stderr)
-	if code != 1 {
-		t.Fatalf("-check missing file: exit code = %d, want 1 (stderr=%q)", code, stderr.String())
+	// 1. Check before file exists must report drift and must NOT create file.
+	res, err := Run([]string{dir}, Options{Check: true})
+	if err != nil {
+		t.Fatalf("check missing file unexpected err: %v", err)
+	}
+	if len(res.Drifted) != 1 || res.Drifted[0].Path != outPath {
+		t.Fatalf("check missing file: drifted = %+v, want 1 drift for %s", res.Drifted, outPath)
 	}
 	if _, err := os.Stat(outPath); !os.IsNotExist(err) {
-		t.Fatalf("-check must not write file when missing")
+		t.Fatalf("check must not write file when missing")
 	}
 
 	// 2. Normal write mode creates zz_gguigen.go.
-	stdout.Reset()
-	stderr.Reset()
-	code = run([]string{dir}, &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("write mode: exit code = %d, want 0 (stderr=%q)", code, stderr.String())
+	res, err = Run([]string{dir}, Options{})
+	if err != nil {
+		t.Fatalf("write mode unexpected err: %v", err)
 	}
 	firstBytes, err := os.ReadFile(outPath)
 	if err != nil {
 		t.Fatalf("expected generated file %s: %v", outPath, err)
 	}
-	if !strings.Contains(stdout.String(), "wrote") {
-		t.Fatalf("expected stdout to report write, got %q", stdout.String())
+	if len(res.Written) != 1 || res.Written[0] != outPath {
+		t.Fatalf("expected Written=[%s], got %+v", outPath, res.Written)
 	}
 
-	// 3. -check after write must pass with exit code 0.
-	stdout.Reset()
-	stderr.Reset()
-	code = run([]string{"-check", dir}, &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("-check up-to-date: exit code = %d, want 0 (stderr=%q)", code, stderr.String())
+	// 3. Check after write must report no drift.
+	res, err = Run([]string{dir}, Options{Check: true})
+	if err != nil {
+		t.Fatalf("check up-to-date unexpected err: %v", err)
+	}
+	if len(res.Drifted) != 0 {
+		t.Fatalf("check up-to-date: drifted = %+v, want none", res.Drifted)
 	}
 
 	// 4. Idempotence: running again produces identical output and does not rewrite.
-	stdout.Reset()
-	stderr.Reset()
-	code = run([]string{dir}, &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("second write mode: exit code = %d, want 0 (stderr=%q)", code, stderr.String())
+	res, err = Run([]string{dir}, Options{})
+	if err != nil {
+		t.Fatalf("second write mode unexpected err: %v", err)
 	}
 	secondBytes, err := os.ReadFile(outPath)
 	if err != nil {
@@ -345,30 +344,28 @@ type CardWidget struct {
 	if !bytes.Equal(firstBytes, secondBytes) {
 		t.Fatalf("output not idempotent:\nfirst:\n%s\nsecond:\n%s", firstBytes, secondBytes)
 	}
-	if stdout.Len() != 0 {
-		t.Fatalf("expected no rewrite on idempotent second run, got stdout=%q", stdout.String())
+	if len(res.Written) != 0 {
+		t.Fatalf("expected no rewrite on idempotent second run, got Written=%+v", res.Written)
 	}
 
-	// 5. Drift detection: modify generated file on disk, -check must fail without modifying it.
+	// 5. Drift detection: modify generated file on disk, check must fail without modifying it.
 	drifted := append(bytes.Clone(firstBytes), []byte("\n// manual drift\n")...)
 	if err := os.WriteFile(outPath, drifted, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stdout.Reset()
-	stderr.Reset()
-	code = run([]string{"-check", dir}, &stdout, &stderr)
-	if code != 1 {
-		t.Fatalf("-check drifted: exit code = %d, want 1 (stderr=%q)", code, stderr.String())
+	res, err = Run([]string{dir}, Options{Check: true})
+	if err != nil {
+		t.Fatalf("check drifted unexpected err: %v", err)
 	}
-	if !strings.Contains(stderr.String(), "drift detected") {
-		t.Fatalf("expected drift message in stderr, got %q", stderr.String())
+	if len(res.Drifted) != 1 || res.Drifted[0].Reason != "is out of date" {
+		t.Fatalf("check drifted: drifted = %+v, want out-of-date drift", res.Drifted)
 	}
 	afterCheck, err := os.ReadFile(outPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(afterCheck, drifted) {
-		t.Fatalf("-check modified drifted file on disk")
+		t.Fatalf("check modified drifted file on disk")
 	}
 }
 

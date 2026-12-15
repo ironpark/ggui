@@ -1,7 +1,6 @@
-package main
+package vet
 
 import (
-	"bytes"
 	"go/token"
 	"os"
 	"path/filepath"
@@ -137,7 +136,7 @@ func fetch(app *App, post func(func()), count *StateValue[int]) {
 	}
 }
 
-func TestRunCLI(t *testing.T) {
+func TestAnalyzePaths(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "bad.go")
@@ -151,13 +150,15 @@ func f(sig *StateValue[int]) {
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var out, errOut bytes.Buffer
-	code := run([]string{dir}, &out, &errOut)
-	if code != 1 {
-		t.Fatalf("exit code = %d, want 1 (stderr=%q)", code, errOut.String())
+	diags, err := AnalyzePaths([]string{dir}, Options{})
+	if err != nil {
+		t.Fatalf("AnalyzePaths error: %v", err)
 	}
-	if !strings.Contains(out.String(), "[offthread]") {
-		t.Fatalf("stdout = %q, want [offthread]", out.String())
+	if len(diags) != 1 || diags[0].Check != "offthread" {
+		t.Fatalf("got %+v, want 1 offthread diagnostic", diags)
+	}
+	if !strings.Contains(diags[0].String(), "[offthread]") {
+		t.Fatalf("String() = %q, want [offthread]", diags[0].String())
 	}
 }
 

@@ -1,4 +1,4 @@
-package main
+package vet
 
 import (
 	"bufio"

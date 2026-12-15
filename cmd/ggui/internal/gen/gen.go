@@ -1,10 +1,6 @@
-// Command gguigen generates symmetric fluent X/BindX setters and compile-time
+// Package gen generates symmetric fluent X/BindX setters and compile-time
 // fluent[W] return-type assertions from //gguigen: directive comments and
 // struct field tags.
-//
-// Usage:
-//
-//	gguigen [-check] [-out zz_gguigen.go] [dir | file ...]
 //
 // Directives:
 //
@@ -15,15 +11,13 @@
 // Struct field tags are also supported:
 //
 //	fill color.Color `gguigen:"Fill,bind"`
-package main
+package gen
 
 import (
 	"bytes"
-	"flag"
 	"fmt"
 	"go/parser"
 	"go/token"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -31,31 +25,41 @@ import (
 	"strings"
 )
 
-const defaultOutFilename = "zz_gguigen.go"
+// DefaultOutFilename is the generated file written inside each target package directory.
+const DefaultOutFilename = "zz_gguigen.go"
 
-func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+// Options configures a code generation run.
+type Options struct {
+	Check        bool   // verify generated files are up to date without writing
+	OutName      string // output filename in each directory (defaults to DefaultOutFilename)
+	IncludeTests bool   // include *_test.go files when scanning directories
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
-	fsFlags := flag.NewFlagSet("gguigen", flag.ContinueOnError)
-	fsFlags.SetOutput(stderr)
-	checkMode := fsFlags.Bool("check", false, "verify generated files are up to date without writing (exits non-zero on drift)")
-	outName := fsFlags.String("out", defaultOutFilename, "output filename written in each generated package directory")
-	includeTests := fsFlags.Bool("tests", false, "include *_test.go files when scanning directories")
-	if err := fsFlags.Parse(args); err != nil {
-		return 2
-	}
+// Drift records an output file that is missing or out of date during a Check run.
+type Drift struct {
+	Path   string
+	Reason string
+}
 
-	roots := fsFlags.Args()
+// Result reports what Run wrote or found drifted.
+type Result struct {
+	Written []string
+	Drifted []Drift
+}
+
+// Run processes roots (files, directories, or dir/... patterns) according to opts.
+func Run(roots []string, opts Options) (Result, error) {
+	outName := opts.OutName
+	if outName == "" {
+		outName = DefaultOutFilename
+	}
 	if len(roots) == 0 {
 		roots = []string{"."}
 	}
 
-	dirFiles, err := collectTargets(roots, *outName, *includeTests)
+	dirFiles, err := collectTargets(roots, outName, opts.IncludeTests)
 	if err != nil {
-		fmt.Fprintf(stderr, "gguigen: %v\n", err)
-		return 2
+		return Result{}, err
 	}
 
 	dirs := make([]string, 0, len(dirFiles))
@@ -64,31 +68,28 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	slices.Sort(dirs)
 
-	drifted := false
+	var res Result
 	for _, dir := range dirs {
 		files := dirFiles[dir]
 		slices.Sort(files)
 
 		generated, hasTypes, err := generateDir(dir, files)
 		if err != nil {
-			fmt.Fprintf(stderr, "gguigen: %v\n", err)
-			return 2
+			return res, err
 		}
 		if !hasTypes {
 			continue
 		}
 
-		outPath := filepath.Join(dir, *outName)
-		if *checkMode {
+		outPath := filepath.Join(dir, outName)
+		if opts.Check {
 			existing, err := os.ReadFile(outPath)
 			if err != nil {
-				fmt.Fprintf(stderr, "gguigen: drift detected: %s (%v)\n", outPath, err)
-				drifted = true
+				res.Drifted = append(res.Drifted, Drift{Path: outPath, Reason: err.Error()})
 				continue
 			}
 			if !bytes.Equal(existing, generated) {
-				fmt.Fprintf(stderr, "gguigen: drift detected: %s is out of date\n", outPath)
-				drifted = true
+				res.Drifted = append(res.Drifted, Drift{Path: outPath, Reason: "is out of date"})
 			}
 			continue
 		}
@@ -98,16 +99,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		if err := os.WriteFile(outPath, generated, 0o644); err != nil {
-			fmt.Fprintf(stderr, "gguigen: write %s: %v\n", outPath, err)
-			return 2
+			return res, fmt.Errorf("write %s: %w", outPath, err)
 		}
-		fmt.Fprintf(stdout, "gguigen: wrote %s\n", outPath)
+		res.Written = append(res.Written, outPath)
 	}
 
-	if drifted {
-		return 1
-	}
-	return 0
+	return res, nil
 }
 
 func collectTargets(roots []string, outName string, includeTests bool) (map[string][]string, error) {

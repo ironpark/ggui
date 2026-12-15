@@ -41,6 +41,8 @@ applications it runs. `ggui version` prints the version installed.
 | [`ggui release [dir]`](#ggui-release) | Build the release files for macOS, Windows and Linux, and publish them: a GitHub release, a Homebrew cask, a Chocolatey package. |
 | [`ggui update keygen\|sign\|verify\|appcast`](#ggui-update) | Generate Ed25519 update keys, sign or verify release files, and build Sparkle 2 `appcast.xml` feeds. |
 | [`ggui doctor`](#ggui-doctor) | Check the machine and the project for what ggui needs. |
+| [`ggui vet [path...]`](#ggui-vet) | Run static checks for common ggui mistakes. |
+| [`ggui gen [path...]`](#ggui-gen) | Generate symmetric fluent `X`/`BindX` setters and return-type assertions. |
 | [`ggui i18n check\|extract\|merge\|prune [dir]`](#ggui-i18n) | Check the translation catalogs against the messages the app passes, add what they lack, merge translations in, or take out what is unused. |
 | [`ggui record [name]`](#ggui-record) | Draw a tour the app registered into an animated GIF, or PNG frames. |
 | [`ggui frames [log...]`](#ggui-frames) | Read a frame log: how an app's windows painted, what it cost, and what made frames whole. |
@@ -67,6 +69,8 @@ and spinners. `NO_COLOR` wins over the other two.
 - [ggui release](#ggui-release)
 - [ggui update](#ggui-update)
 - [ggui doctor](#ggui-doctor)
+- [ggui vet](#ggui-vet)
+- [ggui gen](#ggui-gen)
 - [ggui i18n](#ggui-i18n)
 - [ggui record](#ggui-record)
 - [ggui frames](#ggui-frames)
@@ -1390,6 +1394,51 @@ It prints:
 
 With no log named, `ggui frames` reads the one `GGUI_FRAMELOG` names, or
 `frames.jsonl`.
+
+## ggui vet
+
+```sh
+ggui vet ./...
+ggui vet --tests ./pkg
+```
+
+Vet scans Go source files with stdlib-only AST checks for ggui-specific
+mistakes and exits with status 1 when any diagnostic is found. With no
+paths named, it checks the current directory. Paths may be files,
+directories, or recursive `dir/...` patterns.
+
+| Check | Catches |
+| --- | --- |
+| `paintdirect` | Calling `child.Paint(dst, ...)` directly inside `Widget.Paint` instead of `dst.Paint(child, ...)`. |
+| `snapshotread` | Calling `signal.Get()` directly inside untracked builder closures (`Component`, `View`, `If`, `Keyed`, `Each`, `EachKeyed`). |
+| `offthread` | Calling `signal.Set()` or `Update()` inside a goroutine without marshaling via `Post(...)`. |
+| `ctxescape` | Turn-bound capability tokens (`Build`, `Read`, `UI`, `Layout`, `Paint`) escaping their synchronous turn. |
+| `sourcefmt` | `Textf`/`Captionf`/`Sprintf` capability arguments, argument count mismatches, or verb vs unwrapped `Source[T]` type mismatches. |
+| `discardedwidget` | Expression statements discarding fluent widget constructor or value-setter results. |
+| `discardedfluent` | Expression statements discarding immutable value-fluent results (`ui.*Entry`, `theme.Tokens`/`*theme.Theme`, `i18n.Message`, `ggui.Env`, `Constraints`). |
+| `misplacedrole` | `Expanded`/`Flexible`/`Flex`/`Shrinkable`/`Spacer` placed outside `Row`/`Column`. |
+
+| Flag | Does |
+| --- | --- |
+| `--tests` | Analyze `*_test.go` files as well. |
+
+## ggui gen
+
+```sh
+ggui gen ./...
+ggui gen --check ./...
+```
+
+Gen generates symmetric fluent `X`/`BindX` setters and compile-time
+`fluent[W]` return-type assertions into `zz_gguigen.go` from `//gguigen:`
+directive comments and `gguigen:"..."` struct field tags. It is primarily
+intended for custom widget and component library authors.
+
+| Flag | Does |
+| --- | --- |
+| `--check` | Verify generated files are up to date without writing; exit with status 1 on drift. |
+| `--out file` | Output filename written in each generated package directory (default `"zz_gguigen.go"`). |
+| `--tests` | Include `*_test.go` files when scanning directories. |
 
 ## ggui.toml
 

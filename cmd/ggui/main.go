@@ -6,6 +6,8 @@
 //	ggui release [dir]     build the release files and publish them
 //	ggui update keygen|sign|verify|appcast  manage Ed25519 keys and Sparkle 2 appcast.xml feeds
 //	ggui doctor            check the machine and the project
+//	ggui vet [path...]     run static checks for common ggui mistakes
+//	ggui gen [path...]     generate symmetric fluent X/BindX setters and return-type assertions
 //	ggui i18n check|extract  check the translation catalogs, or fill them in
 //	ggui record [name]     draw a tour of it into an animated GIF
 //	ggui frames [log...]   read a frame log: what it painted, how, and why
@@ -44,7 +46,7 @@ type command struct {
 	flags func(fs *flag.FlagSet) func(ctx context.Context, pos, rest []string) error
 }
 
-var commands = []*command{initCmd, devCmd, buildCmd, releaseCmd, updateCmd, doctorCmd, i18nCmd, recordCmd, framesCmd}
+var commands = []*command{initCmd, devCmd, buildCmd, releaseCmd, updateCmd, doctorCmd, vetCmd, genCmd, i18nCmd, recordCmd, framesCmd}
 
 // stopSignals are the signals that stop a command: Ctrl-C, a polite kill,
 // and the terminal closing.
