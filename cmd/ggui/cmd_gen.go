@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/gen"
 )
@@ -54,14 +55,17 @@ func runGen(pos, rest []string, opts gen.Options, stdout, stderr io.Writer) erro
 		return err
 	}
 	for _, d := range res.Drifted {
-		if d.Reason == "is out of date" {
-			fmt.Fprintf(stderr, "ggui gen: drift detected: %s is out of date\n", d.Path)
+		if strings.HasPrefix(d.Reason, "is ") {
+			fmt.Fprintf(stderr, "ggui gen: drift detected: %s %s\n", d.Path, d.Reason)
 		} else {
 			fmt.Fprintf(stderr, "ggui gen: drift detected: %s (%s)\n", d.Path, d.Reason)
 		}
 	}
 	for _, p := range res.Written {
 		fmt.Fprintf(stdout, "ggui gen: wrote %s\n", p)
+	}
+	for _, p := range res.Removed {
+		fmt.Fprintf(stdout, "ggui gen: removed %s\n", p)
 	}
 	if len(res.Drifted) > 0 {
 		return errFailed

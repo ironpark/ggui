@@ -15,6 +15,7 @@ package gen
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
@@ -41,9 +42,10 @@ type Drift struct {
 	Reason string
 }
 
-// Result reports what Run wrote or found drifted.
+// Result reports what Run wrote, removed, or found drifted.
 type Result struct {
 	Written []string
+	Removed []string
 	Drifted []Drift
 }
 
@@ -77,11 +79,39 @@ func Run(roots []string, opts Options) (Result, error) {
 		if err != nil {
 			return res, err
 		}
-		if !hasTypes {
-			continue
-		}
 
 		outPath := filepath.Join(dir, outName)
+		if !hasTypes {
+			info, statErr := os.Stat(outPath)
+			if statErr != nil {
+				if errors.Is(statErr, os.ErrNotExist) {
+					continue
+				}
+				return res, fmt.Errorf("stat %s: %w", outPath, statErr)
+			}
+			if info.IsDir() {
+				continue
+			}
+			existing, readErr := os.ReadFile(outPath)
+			if readErr != nil {
+				return res, fmt.Errorf("read %s: %w", outPath, readErr)
+			}
+			if !hasGeneratedHeader(existing) {
+				continue
+			}
+			if opts.Check {
+				res.Drifted = append(res.Drifted, Drift{
+					Path:   outPath,
+					Reason: "is stale (no gguigen types remain)",
+				})
+				continue
+			}
+			if removeErr := os.Remove(outPath); removeErr != nil {
+				return res, fmt.Errorf("remove %s: %w", outPath, removeErr)
+			}
+			res.Removed = append(res.Removed, outPath)
+			continue
+		}
 		if opts.Check {
 			existing, err := os.ReadFile(outPath)
 			if err != nil {
@@ -107,9 +137,26 @@ func Run(roots []string, opts Options) (Result, error) {
 	return res, nil
 }
 
+func hasGeneratedHeader(data []byte) bool {
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if strings.HasPrefix(strings.TrimSpace(string(line)), generatedHeader) {
+			return true
+		}
+	}
+	return false
+}
+
 func collectTargets(roots []string, outName string, includeTests bool) (map[string][]string, error) {
 	byDir := make(map[string][]string)
 	seenFile := make(map[string]bool)
+	scannedDir := make(map[string]bool)
+
+	ensureDir := func(dir string) {
+		cleanDir := filepath.Clean(dir)
+		if _, ok := byDir[cleanDir]; !ok {
+			byDir[cleanDir] = nil
+		}
+	}
 
 	addFile := func(path string) {
 		clean := filepath.Clean(path)
@@ -119,6 +166,32 @@ func collectTargets(roots []string, outName string, includeTests bool) (map[stri
 		seenFile[clean] = true
 		dir := filepath.Dir(clean)
 		byDir[dir] = append(byDir[dir], clean)
+	}
+
+	scanDir := func(dir string) error {
+		cleanDir := filepath.Clean(dir)
+		if scannedDir[cleanDir] {
+			return nil
+		}
+		scannedDir[cleanDir] = true
+		entries, err := os.ReadDir(cleanDir)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			if entry.Name() == outName {
+				ensureDir(cleanDir)
+				continue
+			}
+			if !shouldParseFile(entry.Name(), outName, includeTests) {
+				continue
+			}
+			addFile(filepath.Join(cleanDir, entry.Name()))
+		}
+		return nil
 	}
 
 	for _, root := range roots {
@@ -132,8 +205,11 @@ func collectTargets(roots []string, outName string, includeTests bool) (map[stri
 			return nil, err
 		}
 		if !info.IsDir() {
-			if filepath.Base(clean) != outName {
-				addFile(clean)
+			if !strings.HasSuffix(clean, ".go") {
+				return nil, fmt.Errorf("%s: expected a .go file or directory", clean)
+			}
+			if err := scanDir(filepath.Dir(clean)); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -149,6 +225,10 @@ func collectTargets(roots []string, outName string, includeTests bool) (map[stri
 					}
 					return nil
 				}
+				if entry.Name() == outName {
+					ensureDir(filepath.Dir(path))
+					return nil
+				}
 				if !shouldParseFile(entry.Name(), outName, includeTests) {
 					return nil
 				}
@@ -159,18 +239,8 @@ func collectTargets(roots []string, outName string, includeTests bool) (map[stri
 				return nil, err
 			}
 		} else {
-			entries, err := os.ReadDir(clean)
-			if err != nil {
+			if err := scanDir(clean); err != nil {
 				return nil, err
-			}
-			for _, entry := range entries {
-				if entry.IsDir() {
-					continue
-				}
-				if !shouldParseFile(entry.Name(), outName, includeTests) {
-					continue
-				}
-				addFile(filepath.Join(clean, entry.Name()))
 			}
 		}
 	}

@@ -33,16 +33,20 @@ func emitPackage(pkg *packageSpec) ([]byte, error) {
 
 	var body bytes.Buffer
 	neededPkgs := make(map[string]bool)
+	needsNilSourceHelper := false
 
 	for i, ts := range types {
 		if i > 0 {
 			body.WriteString("\n")
 		}
-		emitType(&body, ts, neededPkgs)
+		emitType(&body, ts, neededPkgs, &needsNilSourceHelper)
 	}
 
 	// Resolve imports needed by generated code.
-	imports := resolveImports(pkg, neededPkgs)
+	imports, reflectIdent := resolveImports(pkg, neededPkgs, needsNilSourceHelper)
+	if needsNilSourceHelper {
+		emitNilSourceHelper(&body, reflectIdent)
+	}
 
 	var out bytes.Buffer
 	out.WriteString(generatedHeader)
@@ -86,7 +90,11 @@ func emitPackage(pkg *packageSpec) ([]byte, error) {
 	return formatted, nil
 }
 
-func emitType(buf *bytes.Buffer, ts typeSpec, neededPkgs map[string]bool) {
+func emitType(buf *bytes.Buffer, ts typeSpec, neededPkgs map[string]bool, needsNilSourceHelper *bool) {
+	for _, decl := range ts.ParamDecls {
+		collectPkgRefs(decl, neededPkgs)
+	}
+
 	recvType := ts.Name + ts.TypeArgs
 	recvExpr := recvType
 	if ts.Receiver == receiverPointer {
@@ -138,12 +146,14 @@ func emitType(buf *bytes.Buffer, ts typeSpec, neededPkgs map[string]bool) {
 			fmt.Fprintf(buf, "func (%s %s) %s(src %s) %s {\n", r, recvType, bindName, srcType, recvType)
 			switch p.Storage {
 			case storageDual:
-				fmt.Fprintf(buf, "\tif src == nil {\n")
+				*needsNilSourceHelper = true
+				fmt.Fprintf(buf, "\tif _gguigenNilSource(src) {\n")
 				fmt.Fprintf(buf, "\t\tpanic(\"ggui: %s.%s: nil source\")\n", ts.Name, bindName)
 				fmt.Fprintf(buf, "\t}\n")
 				fmt.Fprintf(buf, "\t%s.%s = src\n", r, p.SrcField)
 			case storageSource:
-				fmt.Fprintf(buf, "\tif src == nil {\n")
+				*needsNilSourceHelper = true
+				fmt.Fprintf(buf, "\tif _gguigenNilSource(src) {\n")
 				fmt.Fprintf(buf, "\t\tpanic(\"ggui: %s.%s: nil source\")\n", ts.Name, bindName)
 				fmt.Fprintf(buf, "\t}\n")
 				fmt.Fprintf(buf, "\t%s.%s = src\n", r, p.Field)
@@ -155,7 +165,8 @@ func emitType(buf *bytes.Buffer, ts typeSpec, neededPkgs map[string]bool) {
 					fmt.Fprintf(buf, "\t%s.%s.Bind(src, %q)\n", r, p.Field, ts.Name+"."+bindName)
 				}
 			default:
-				fmt.Fprintf(buf, "\tif src == nil {\n")
+				*needsNilSourceHelper = true
+				fmt.Fprintf(buf, "\tif _gguigenNilSource(src) {\n")
 				fmt.Fprintf(buf, "\t\tpanic(\"ggui: %s.%s: nil source\")\n", ts.Name, bindName)
 				fmt.Fprintf(buf, "\t}\n")
 				fmt.Fprintf(buf, "\t%s.%s = src\n", r, p.Field)
@@ -227,28 +238,104 @@ func emitType(buf *bytes.Buffer, ts typeSpec, neededPkgs map[string]bool) {
 	}
 }
 
-func resolveImports(pkg *packageSpec, neededPkgs map[string]bool) []importInfo {
+func emitNilSourceHelper(buf *bytes.Buffer, reflectIdent string) {
+	fmt.Fprintf(buf, "\nfunc _gguigenNilSource(v any) bool {\n")
+	fmt.Fprintf(buf, "\tif v == nil {\n")
+	fmt.Fprintf(buf, "\t\treturn true\n")
+	fmt.Fprintf(buf, "\t}\n")
+	fmt.Fprintf(buf, "\trv := %s.ValueOf(v)\n", reflectIdent)
+	fmt.Fprintf(buf, "\tswitch rv.Kind() {\n")
+	fmt.Fprintf(buf, "\tcase %s.Chan, %s.Func, %s.Interface, %s.Map, %s.Pointer, %s.Slice:\n",
+		reflectIdent, reflectIdent, reflectIdent, reflectIdent, reflectIdent, reflectIdent)
+	fmt.Fprintf(buf, "\t\treturn rv.IsNil()\n")
+	fmt.Fprintf(buf, "\t}\n")
+	fmt.Fprintf(buf, "\treturn false\n")
+	fmt.Fprintf(buf, "}\n")
+}
+
+func resolveImports(pkg *packageSpec, neededPkgs map[string]bool, needsReflectHelper bool) ([]importInfo, string) {
 	var result []importInfo
+	seen := make(map[string]bool)
+	var unresolved []string
+
+	addImport := func(info importInfo) {
+		key := info.Alias + "\x00" + info.Path
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		result = append(result, info)
+	}
+
+	neededNames := make([]string, 0, len(neededPkgs))
 	for name := range neededPkgs {
+		neededNames = append(neededNames, name)
+	}
+	slices.Sort(neededNames)
+
+	for _, name := range neededNames {
 		if info, ok := pkg.Imports[name]; ok {
-			result = append(result, info)
+			addImport(info)
+			continue
+		}
+		if info, ok := pkg.FallbackImports[name]; ok {
+			addImport(info)
 			continue
 		}
 		switch name {
 		case "ggui":
 			if pkg.PkgName != "ggui" {
-				result = append(result, importInfo{Path: defaultGGUIImport, Name: "ggui"})
+				addImport(importInfo{Path: defaultGGUIImport, Name: "ggui"})
 			}
 		case "property":
 			if pkg.PkgName != "property" {
-				result = append(result, importInfo{Path: defaultPropertyImport, Name: "property"})
+				addImport(importInfo{Path: defaultPropertyImport, Name: "property"})
+			}
+		default:
+			unresolved = append(unresolved, name)
+		}
+	}
+
+	if len(unresolved) == 1 && len(pkg.UnmatchedImports) == 1 {
+		info := pkg.UnmatchedImports[0]
+		info.Name = unresolved[0]
+		addImport(info)
+	}
+
+	reflectIdent := "reflect"
+	if needsReflectHelper {
+		reflectShadowed := false
+		for _, imp := range result {
+			if imp.Name == "reflect" && imp.Path != "reflect" {
+				reflectShadowed = true
+				break
+			}
+		}
+		if reflectShadowed {
+			reflectIdent = "_gguigenReflect"
+			addImport(importInfo{Alias: reflectIdent, Path: "reflect", Name: reflectIdent})
+		} else {
+			foundReflect := false
+			for _, imp := range result {
+				if imp.Path == "reflect" {
+					reflectIdent = imp.Name
+					foundReflect = true
+					break
+				}
+			}
+			if !foundReflect {
+				addImport(importInfo{Path: "reflect", Name: "reflect"})
 			}
 		}
 	}
+
 	slices.SortFunc(result, func(a, b importInfo) int {
-		return strings.Compare(a.Path, b.Path)
+		if a.Path != b.Path {
+			return strings.Compare(a.Path, b.Path)
+		}
+		return strings.Compare(a.Alias, b.Alias)
 	})
-	return result
+	return result, reflectIdent
 }
 
 func isStdlibImport(importPath string) bool {
