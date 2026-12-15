@@ -19,7 +19,11 @@ func (w sidebarTriggerIcon) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return w.icon.Layout(c, env)
 }
 
-func (w sidebarTriggerIcon) Paint(dst *ggui.Canvas, r ggui.Rect) { w.icon.Paint(dst, r) }
+func (w sidebarTriggerIcon) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if w.icon != nil {
+		dst.Paint(w.icon, r)
+	}
+}
 
 // SidebarTrigger creates the button that collapses and expands a sidebar:
 // a small ghost button with a panel icon that toggles collapsed, the

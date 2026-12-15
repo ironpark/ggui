@@ -360,7 +360,11 @@ func (d *DateRangePickerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 }
 
 // Paint implements ggui.Widget.
-func (d *DateRangePickerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { d.base.Paint(dst, r) }
+func (d *DateRangePickerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if d.base != nil {
+		dst.Paint(d.base, r)
+	}
+}
 
 // SetName names the trigger for Field.
 func (d *DateRangePickerWidget) SetName(s string) { d.base.SetName(s) }

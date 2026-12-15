@@ -523,7 +523,9 @@ func (mdRule) update(markdown.Block) bool { return true }
 
 func (d mdRule) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleSeparator})
-	d.DividerWidget.Paint(dst, r)
+	if d.DividerWidget != nil {
+		dst.Paint(d.DividerWidget, r)
+	}
 }
 
 // mdQuote is a block quote: its blocks in the muted color, inset from a

@@ -199,7 +199,7 @@ func (t *TraceWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 // Paint implements Widget.
-func (t *TraceWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { t.list.Paint(dst, r) }
+func (t *TraceWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(&t.list, r) }
 
 // setOpen opens or closes the step id for a user's action, publishing a
 // fresh map and telling OnToggle.

@@ -216,7 +216,11 @@ func (d *DrawerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 // Paint implements ggui.Widget.
-func (d *DrawerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { d.sheet.Paint(dst, r) }
+func (d *DrawerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if d.sheet != nil {
+		dst.Paint(d.sheet, r)
+	}
+}
 
 // HandleBar shows or hides the drawer's swipe handle, the short bar centered
 // above its content. It is hidden by default; the drawer drags by the same

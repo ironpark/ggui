@@ -578,7 +578,9 @@ func (a *alertModalWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (a *alertModalWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	a.inner.Paint(dst, r)
+	if a.inner != nil {
+		dst.Paint(a.inner, r)
+	}
 }
 
 type dockSpec struct {

@@ -295,7 +295,11 @@ func (s *breadcrumbSeparatorOf) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 	return s.child.Layout(c.Loosen(), env.WithText(t.Text.Merge(ggui.TextStyle{Color: t.MutedFg})))
 }
 
-func (s *breadcrumbSeparatorOf) Paint(dst *ggui.Canvas, r ggui.Rect) { s.child.Paint(dst, r) }
+func (s *breadcrumbSeparatorOf) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if s.child != nil {
+		dst.Paint(s.child, r)
+	}
+}
 
 // moreIcon is the three dots that stand for what a trail or a pager leaves
 // out, centered in a square of side. It is read out as an image named by the

@@ -161,7 +161,11 @@ func (t *ToggleWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 // Paint implements ggui.Widget.
-func (t *ToggleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { t.btn.Paint(dst, r) }
+func (t *ToggleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if t.btn != nil {
+		dst.Paint(t.btn, r)
+	}
+}
 
 // Baseline implements ggui.Baseliner.
 func (t *ToggleWidget) Baseline() (float64, bool) { return t.btn.Baseline() }
