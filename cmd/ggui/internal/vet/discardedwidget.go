@@ -1,151 +1,13 @@
 package vet
 
 import (
-	"bufio"
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"os"
-	"path/filepath"
+	"go/types"
 	"strings"
 	"unicode"
 )
-
-type retKind uint8
-
-const (
-	retUnknown retKind = iota
-	retPointer
-	retValue
-)
-
-// pkgResolver inspects exported function return kinds (pointer vs value) for
-// packages inside the current Go module, using stdlib go/parser only.
-// This allows discardedwidget to distinguish Phase 1 pointer-receiver widgets
-// (*BoxWidget, which mutate in place) from Phase 2 value-receiver builders
-// (BoxWidget, whose unmodified return value is silently lost when discarded).
-type pkgResolver struct {
-	modRoot string
-	modPath string
-	cache   map[string]map[string]retKind
-}
-
-func newPkgResolver(startPath string) *pkgResolver {
-	abs, err := filepath.Abs(startPath)
-	if err != nil {
-		return nil
-	}
-	info, err := os.Stat(abs)
-	if err != nil {
-		return nil
-	}
-	dir := abs
-	if !info.IsDir() {
-		dir = filepath.Dir(abs)
-	}
-	for {
-		goModPath := filepath.Join(dir, "go.mod")
-		if modPath, ok := readModulePath(goModPath); ok {
-			return &pkgResolver{
-				modRoot: dir,
-				modPath: modPath,
-				cache:   make(map[string]map[string]retKind),
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return nil
-		}
-		dir = parent
-	}
-}
-
-func readModulePath(goModPath string) (string, bool) {
-	f, err := os.Open(goModPath)
-	if err != nil {
-		return "", false
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if strings.HasPrefix(line, "module ") {
-			rest := strings.TrimSpace(strings.TrimPrefix(line, "module "))
-			if idx := strings.Index(rest, "//"); idx >= 0 {
-				rest = strings.TrimSpace(rest[:idx])
-			}
-			rest = strings.Trim(rest, `"`)
-			if rest != "" {
-				return rest, true
-			}
-		}
-	}
-	return "", false
-}
-
-func (r *pkgResolver) lookupReturnKind(importPath, funcName string) retKind {
-	if r == nil || importPath == "" || funcName == "" {
-		return retUnknown
-	}
-	if importPath != r.modPath && !strings.HasPrefix(importPath, r.modPath+"/") {
-		return retUnknown
-	}
-	rel := strings.TrimPrefix(importPath, r.modPath)
-	rel = strings.TrimPrefix(rel, "/")
-	dir := filepath.Join(r.modRoot, filepath.FromSlash(rel))
-	return r.lookupDirReturnKind(dir, funcName)
-}
-
-func (r *pkgResolver) lookupDirReturnKind(dir, funcName string) retKind {
-	if r == nil || dir == "" || funcName == "" {
-		return retUnknown
-	}
-	absDir, err := filepath.Abs(dir)
-	if err != nil {
-		return retUnknown
-	}
-	funcs, ok := r.cache[absDir]
-	if !ok {
-		funcs = r.loadDir(absDir)
-		r.cache[absDir] = funcs
-	}
-	return funcs[funcName]
-}
-
-func (r *pkgResolver) loadDir(dir string) map[string]retKind {
-	res := make(map[string]retKind)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return res
-	}
-	fset := token.NewFileSet()
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(fset, filepath.Join(dir, e.Name()), nil, 0)
-		if err != nil {
-			continue
-		}
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || !fn.Name.IsExported() {
-				continue
-			}
-			if fn.Type == nil || fn.Type.Results == nil || len(fn.Type.Results.List) != 1 {
-				continue
-			}
-			retType := unwrapParens(fn.Type.Results.List[0].Type)
-			if _, isPtr := retType.(*ast.StarExpr); isPtr {
-				res[fn.Name.Name] = retPointer
-			} else {
-				res[fn.Name.Name] = retValue
-			}
-		}
-	}
-	return res
-}
 
 type builderKind uint8
 
@@ -235,7 +97,8 @@ var uiConstructors = map[string]bool{
 	"TextField": true, "TextArea": true, "NumberInput": true,
 	"Select": true, "Combobox": true, "DatePicker": true, "DateRangePicker": true,
 	"InputOTP": true, "Card": true, "Badge": true,
-	"Caption": true, "CaptionOf": true, "Captionf": true, "Title": true, "Mono": true,
+	"Caption": true, "CaptionOf": true, "Captionf": true, "Title": true, "Titlef": true,
+	"Heading": true, "Headingf": true, "Mono": true, "Monof": true,
 	"FormLabel": true, "Label": true, "Divider": true, "Progress": true,
 	"Skeleton": true, "EmptyState": true, "Field": true, "FieldCard": true,
 	"Popover": true, "PopoverWith": true, "Tooltip": true, "HoverCard": true,
@@ -272,9 +135,8 @@ func isFluentMethodName(name string) bool {
 
 type discardedWidgetWalker struct {
 	fset             *token.FileSet
-	fileDir          string
+	info             *types.Info
 	imports          fileImports
-	resolver         *pkgResolver
 	diags            *[]diagnostic
 	scopes           []map[string]builderInfo
 	localFuncs       map[string]builderInfo
@@ -285,23 +147,21 @@ type discardedWidgetWalker struct {
 // builder result is discarded:
 //   - Bare constructor call chains (e.g. widget.Box(x).Pad(16), widget.Text("hi").Bold()),
 //   - Fluent setter calls on value-type widget/entry variables (e.g. b.Pad(16), item.Disabled(true)).
-func checkDiscardedWidget(fset *token.FileSet, file *ast.File, resolver *pkgResolver, diags *[]diagnostic) {
-	fileDir := ""
-	if pos := fset.Position(file.Pos()); pos.Filename != "" {
-		fileDir = filepath.Dir(pos.Filename)
-	}
+//
+// In-place pointer-receiver fluent setters on already-stored variables (such as
+// `*widget.BoxWidget` `.Width(...)`/`.Height(...)`) are NOT flagged.
+func checkDiscardedWidget(fc *fileContext, diags *[]diagnostic) {
 	w := &discardedWidgetWalker{
-		fset:             fset,
-		fileDir:          fileDir,
-		imports:          parseFileImports(file),
-		resolver:         resolver,
+		fset:             fc.fset,
+		info:             fc.info,
+		imports:          fc.imports,
 		diags:            diags,
 		localFuncs:       make(map[string]builderInfo),
 		localValueFluent: make(map[string]map[string]bool),
 	}
 
 	// Pass 1: discover same-file value-receiver fluent methods func (r T) M(...) T.
-	for _, decl := range file.Decls {
+	for _, decl := range fc.file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Recv == nil || len(fn.Recv.List) == 0 || !fn.Name.IsExported() {
 			continue
@@ -328,7 +188,7 @@ func checkDiscardedWidget(fset *token.FileSet, file *ast.File, resolver *pkgReso
 	}
 
 	// Pass 2: discover same-file top-level functions returning builders.
-	for _, decl := range file.Decls {
+	for _, decl := range fc.file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Recv != nil {
 			continue
@@ -344,7 +204,7 @@ func checkDiscardedWidget(fset *token.FileSet, file *ast.File, resolver *pkgReso
 
 	// Pass 3: collect package-scope vars and walk all function bodies.
 	w.pushScope()
-	for _, decl := range file.Decls {
+	for _, decl := range fc.file.Decls {
 		gd, ok := decl.(*ast.GenDecl)
 		if !ok || gd.Tok != token.VAR {
 			continue
@@ -368,7 +228,7 @@ func checkDiscardedWidget(fset *token.FileSet, file *ast.File, resolver *pkgReso
 		}
 	}
 
-	for _, decl := range file.Decls {
+	for _, decl := range fc.file.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
 			if d.Body == nil {
@@ -445,6 +305,11 @@ func (w *discardedWidgetWalker) typeExprToBuilderInfo(expr ast.Expr) builderInfo
 	if expr == nil {
 		return builderInfo{}
 	}
+	if w.info != nil {
+		if tv, ok := w.info.Types[expr]; ok && isValidType(tv.Type) {
+			return builderInfoFromTypesType(tv.Type, w.localValueFluent)
+		}
+	}
 	expr = unwrapParens(expr)
 	if star, ok := expr.(*ast.StarExpr); ok {
 		base := genericBaseName(star.X)
@@ -476,15 +341,46 @@ func (w *discardedWidgetWalker) typeExprToBuilderInfo(expr ast.Expr) builderInfo
 		if len(w.localValueFluent[name]) > 0 {
 			return builderInfo{kind: builderValue, typeName: name}
 		}
-		if (w.imports.pkgName == "widget" || w.imports.widgetDotImport) && isWidgetBuilderTypeName(name) {
+		if (w.imports.inWidget || w.imports.widgetDotImport) && isWidgetBuilderTypeName(name) {
 			return builderInfo{kind: builderValue, typeName: name}
 		}
-		if (w.imports.pkgName == "ui" || w.imports.uiDotImport) && isUIBuilderTypeName(name) {
+		if (w.imports.inUI || w.imports.uiDotImport) && isUIBuilderTypeName(name) {
 			return builderInfo{kind: builderValue, typeName: name}
 		}
-		if strings.HasSuffix(name, "Widget") || strings.HasSuffix(name, "Entry") {
+		if (w.imports.inWidget || w.imports.inUI || w.imports.inGGUI) && (strings.HasSuffix(name, "Widget") || strings.HasSuffix(name, "Entry")) {
 			return builderInfo{kind: builderValue, typeName: name}
 		}
+	}
+	return builderInfo{}
+}
+
+func builderInfoFromTypesType(t types.Type, localFluent map[string]map[string]bool) builderInfo {
+	pkgPath, name, isPtr, _, ok := namedTypeInfo(t)
+	if !ok {
+		if isPointerType(t) {
+			return builderInfo{kind: builderPointer}
+		}
+		return builderInfo{}
+	}
+	if isPtr {
+		return builderInfo{kind: builderPointer, typeName: name}
+	}
+	switch pkgPath {
+	case pkgPathWidget:
+		if isWidgetBuilderTypeName(name) {
+			return builderInfo{kind: builderValue, typeName: name}
+		}
+	case pkgPathUI:
+		if isUIBuilderTypeName(name) {
+			return builderInfo{kind: builderValue, typeName: name}
+		}
+	case pkgPathGGUI:
+		if isWidgetBuilderTypeName(name) {
+			return builderInfo{kind: builderValue, typeName: name}
+		}
+	}
+	if len(localFluent[name]) > 0 {
+		return builderInfo{kind: builderValue, typeName: name}
 	}
 	return builderInfo{}
 }
@@ -513,10 +409,44 @@ func (w *discardedWidgetWalker) isKnownPackageIdent(name string) bool {
 	return w.imports.widgetAliases[name] || w.imports.uiAliases[name] || w.imports.gguiAliases[name]
 }
 
-// matchConstructor reports whether call is a known widget/entry constructor
-// call, returning its display name and whether it is expected to return a value
+func isKnownGGUIConstructor(pkgPath, name string) bool {
+	switch pkgPath {
+	case pkgPathWidget:
+		return widgetConstructors[name]
+	case pkgPathUI:
+		return uiConstructors[name]
+	case pkgPathGGUI:
+		return gguiWidgetConstructors[name]
+	default:
+		return false
+	}
+}
+
+// matchConstructor reports whether call is a known ggui/widget/ui builder
+// constructor call, returning its display name and whether it returns a value
 // or pointer builder.
 func (w *discardedWidgetWalker) matchConstructor(call *ast.CallExpr) (displayName string, info builderInfo, ok bool) {
+	if w.info != nil {
+		if pkgPath, fnName, _, resolved := resolveCallFunc(w.info, call); resolved {
+			if !isKnownGGUIConstructor(pkgPath, fnName) {
+				// Resolved by go/types to a function outside ggui/widget/ui (or
+				// not a known widget constructor): do not fall back to AST.
+				return "", builderInfo{}, false
+			}
+			disp := formatCallDisplayName(call, fnName)
+			retInfo := builderInfo{kind: builderValue, typeName: fnName}
+			if retT := w.info.TypeOf(call); isValidType(retT) {
+				if isPointerType(retT) {
+					retInfo.kind = builderPointer
+				}
+				if _, tn, _, _, ok := namedTypeInfo(retT); ok && tn != "" {
+					retInfo.typeName = tn
+				}
+			}
+			return disp, retInfo, true
+		}
+	}
+
 	fun := unwrapParens(call.Fun)
 	switch f := fun.(type) {
 	case *ast.IndexExpr:
@@ -528,22 +458,12 @@ func (w *discardedWidgetWalker) matchConstructor(call *ast.CallExpr) (displayNam
 	switch f := fun.(type) {
 	case *ast.Ident:
 		name := f.Name
-		isKnown := (w.imports.pkgName == "widget" || w.imports.widgetDotImport) && widgetConstructors[name] ||
-			(w.imports.pkgName == "ui" || w.imports.uiDotImport) && uiConstructors[name] ||
-			(w.imports.pkgName == "ggui" || w.imports.gguiDotImport) && gguiWidgetConstructors[name]
+		isKnown := (w.imports.inWidget || w.imports.widgetDotImport) && widgetConstructors[name] ||
+			(w.imports.inUI || w.imports.uiDotImport) && uiConstructors[name] ||
+			(w.imports.inGGUI || w.imports.gguiDotImport) && gguiWidgetConstructors[name]
 
 		if local, found := w.localFuncs[name]; found {
 			return name, local, isKnown
-		}
-		if w.resolver != nil && w.fileDir != "" {
-			switch w.resolver.lookupDirReturnKind(w.fileDir, name) {
-			case retPointer:
-				return name, builderInfo{kind: builderPointer, typeName: name}, isKnown
-			case retValue:
-				if isKnown {
-					return name, builderInfo{kind: builderValue, typeName: name}, true
-				}
-			}
 		}
 		if isKnown {
 			return name, builderInfo{kind: builderValue, typeName: name}, true
@@ -560,24 +480,27 @@ func (w *discardedWidgetWalker) matchConstructor(call *ast.CallExpr) (displayNam
 		isKnown := (w.imports.widgetAliases[pkg] && widgetConstructors[name]) ||
 			(w.imports.uiAliases[pkg] && uiConstructors[name]) ||
 			(w.imports.gguiAliases[pkg] && gguiWidgetConstructors[name])
-
-		// Check actual module package signature if available.
-		if impPath, hasImp := w.imports.importPaths[pkg]; hasImp && w.resolver != nil {
-			rk := w.resolver.lookupReturnKind(impPath, name)
-			switch rk {
-			case retPointer:
-				return pkg + "." + name, builderInfo{kind: builderPointer, typeName: name}, isKnown
-			case retValue:
-				if isKnown {
-					return pkg + "." + name, builderInfo{kind: builderValue, typeName: name}, true
-				}
-			}
-		}
 		if isKnown {
 			return pkg + "." + name, builderInfo{kind: builderValue, typeName: name}, true
 		}
 	}
 	return "", builderInfo{}, false
+}
+
+func formatCallDisplayName(call *ast.CallExpr, fnName string) string {
+	fun := unwrapParens(call.Fun)
+	switch f := fun.(type) {
+	case *ast.IndexExpr:
+		fun = unwrapParens(f.X)
+	case *ast.IndexListExpr:
+		fun = unwrapParens(f.X)
+	}
+	if sel, ok := fun.(*ast.SelectorExpr); ok {
+		if id, ok := unwrapParens(sel.X).(*ast.Ident); ok {
+			return id.Name + "." + sel.Sel.Name
+		}
+	}
+	return fnName
 }
 
 // unwindCallChain splits `root.M1(...).M2(...)` into `root` and `["M1", "M2"]`.
@@ -603,7 +526,6 @@ func (w *discardedWidgetWalker) unwindCallChain(call *ast.CallExpr) (root ast.Ex
 			root = c
 			break
 		}
-		// If sel.X is a package identifier, this is pkg.Func(...), not a method call.
 		if id, isID := unwrapParens(sel.X).(*ast.Ident); isID && w.isKnownPackageIdent(id.Name) {
 			root = c
 			break
@@ -621,6 +543,11 @@ func (w *discardedWidgetWalker) unwindCallChain(call *ast.CallExpr) (root ast.Ex
 func (w *discardedWidgetWalker) inferExpr(expr ast.Expr) builderInfo {
 	if expr == nil {
 		return builderInfo{}
+	}
+	if w.info != nil {
+		if t := w.info.TypeOf(expr); isValidType(t) {
+			return builderInfoFromTypesType(t, w.localValueFluent)
+		}
 	}
 	expr = unwrapParens(expr)
 	switch e := expr.(type) {
@@ -670,11 +597,29 @@ func (w *discardedWidgetWalker) isLocalFluentMethod(typeName, method string) boo
 	return w.localValueFluent[typeName][method]
 }
 
+func outerCallSelector(call *ast.CallExpr) *ast.SelectorExpr {
+	fun := unwrapParens(call.Fun)
+	switch f := fun.(type) {
+	case *ast.IndexExpr:
+		fun = unwrapParens(f.X)
+	case *ast.IndexListExpr:
+		fun = unwrapParens(f.X)
+	}
+	sel, _ := fun.(*ast.SelectorExpr)
+	return sel
+}
+
 func (w *discardedWidgetWalker) checkExprStmt(s *ast.ExprStmt) {
 	call, ok := unwrapParens(s.X).(*ast.CallExpr)
 	if !ok {
 		return
 	}
+	if w.info != nil {
+		if tv, exists := w.info.Types[call]; exists && tv.IsVoid() {
+			return
+		}
+	}
+
 	root, methods := w.unwindCallChain(call)
 
 	// Allow imperative terminal methods such as ui.Toast(...).Show(u).
@@ -700,6 +645,39 @@ func (w *discardedWidgetWalker) checkExprStmt(s *ast.ExprStmt) {
 		return
 	}
 	lastMethod := methods[len(methods)-1]
+
+	// Authoritative go/types path when receiver type is resolved.
+	if w.info != nil {
+		if lastSel := outerCallSelector(call); lastSel != nil {
+			if recvT := w.info.TypeOf(lastSel.X); isValidType(recvT) {
+				// Pointer receivers mutate in place (e.g. *widget.BoxWidget).
+				if isPointerType(recvT) {
+					return
+				}
+				// If the method itself has a pointer receiver (Go auto-took &x)
+				// or does not return a single non-pointer value, do not flag.
+				if sel := w.info.Selections[lastSel]; sel != nil {
+					if fnObj, isFn := sel.Obj().(*types.Func); isFn {
+						if sig, isSig := fnObj.Type().(*types.Signature); isSig {
+							if sig.Recv() != nil && isPointerType(sig.Recv().Type()) {
+								return
+							}
+							if sig.Results().Len() != 1 || isPointerType(sig.Results().At(0).Type()) {
+								return
+							}
+						}
+					}
+				}
+				info := builderInfoFromTypesType(recvT, w.localValueFluent)
+				if info.kind == builderValue && (isFluentMethodName(lastMethod) || w.isLocalFluentMethod(info.typeName, lastMethod)) {
+					w.report(call.Pos(), fmt.Sprintf("result of fluent widget call .%s(...) is discarded; assign the returned value (e.g. w = w.%s(...))", lastMethod, lastMethod))
+				}
+				return
+			}
+		}
+	}
+
+	// AST fallback when go/types could not resolve the receiver type.
 	info := w.inferExpr(root)
 	if info.kind != builderValue {
 		return

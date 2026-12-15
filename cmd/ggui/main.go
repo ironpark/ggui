@@ -62,6 +62,16 @@ func main() {
 // exits with status 2, as the flag package's errors do.
 var errUsage = errors.New("usage")
 
+// exitError wraps a command error with a specific process exit status (for
+// example, status 2 for tool/parse/IO errors distinct from status 1 diagnostics).
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string { return e.err.Error() }
+func (e *exitError) Unwrap() error { return e.err }
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		usage(stderr)
@@ -119,6 +129,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		if errors.Is(err, errFailed) {
 			return 1 // the report said why
+		}
+		var ee *exitError
+		if errors.As(err, &ee) {
+			if ctx.Err() == nil || !errors.Is(err, context.Canceled) {
+				e := termui.For(stderr)
+				termui.Reset()
+				fmt.Fprintf(e, "%s %v\n", e.Red("ggui "+c.name+":"), ee.err)
+			}
+			return ee.code
 		}
 		if ctx.Err() == nil || !errors.Is(err, context.Canceled) {
 			e := termui.For(stderr)

@@ -4,14 +4,26 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"go/types"
 	"path"
 	"strconv"
-	"strings"
 )
 
-// fileImports tracks relevant import aliases for a single Go source file.
+// fileImports tracks exact relevant import aliases and package identity for a
+// single Go source file. It matches exact github.com/ironpark/ggui/... module
+// paths instead of fragile import-path suffixes.
 type fileImports struct {
-	pkgName         string
+	pkgName string
+	pkgPath string
+
+	inGGUI     bool
+	inWidget   bool
+	inUI       bool
+	inTheme    bool
+	inI18n     bool
+	inLayout   bool
+	inReactive bool
+
 	gguiAliases     map[string]bool
 	gguiDotImport   bool
 	i18nAliases     map[string]bool
@@ -22,21 +34,61 @@ type fileImports struct {
 	uiDotImport     bool
 	themeAliases    map[string]bool
 	themeDotImport  bool
+	layoutAliases   map[string]bool
+	layoutDotImport bool
+	reactiveAliases map[string]bool
 	fmtAliases      map[string]bool
+	timeAliases     map[string]bool
+	contextAliases  map[string]bool
+	runtimeAliases  map[string]bool
 	importPaths     map[string]string
 }
 
-func parseFileImports(file *ast.File) fileImports {
-	fi := fileImports{
-		pkgName:       file.Name.Name,
-		gguiAliases:   map[string]bool{"ggui": true},
-		i18nAliases:   map[string]bool{"i18n": true},
-		widgetAliases: map[string]bool{"widget": true},
-		uiAliases:     map[string]bool{"ui": true},
-		themeAliases:  map[string]bool{"theme": true},
-		fmtAliases:    map[string]bool{"fmt": true},
-		importPaths:   make(map[string]string),
+func parseFileImports(file *ast.File, pkgPath string) fileImports {
+	pkgName := ""
+	if file != nil && file.Name != nil {
+		pkgName = file.Name.Name
 	}
+	fi := fileImports{
+		pkgName:         pkgName,
+		pkgPath:         pkgPath,
+		gguiAliases:     make(map[string]bool),
+		i18nAliases:     make(map[string]bool),
+		widgetAliases:   make(map[string]bool),
+		uiAliases:       make(map[string]bool),
+		themeAliases:    make(map[string]bool),
+		layoutAliases:   make(map[string]bool),
+		reactiveAliases: make(map[string]bool),
+		fmtAliases:      make(map[string]bool),
+		timeAliases:     make(map[string]bool),
+		contextAliases:  make(map[string]bool),
+		runtimeAliases:  make(map[string]bool),
+		importPaths:     make(map[string]string),
+	}
+
+	if pkgPath != "" {
+		fi.inGGUI = pkgPath == pkgPathGGUI
+		fi.inWidget = pkgPath == pkgPathWidget
+		fi.inUI = pkgPath == pkgPathUI
+		fi.inTheme = pkgPath == pkgPathTheme
+		fi.inI18n = pkgPath == pkgPathI18n
+		fi.inLayout = pkgPath == pkgPathLayout
+		fi.inReactive = pkgPath == pkgPathReactive
+	} else {
+		// Fallback for synthetic single-file analysis outside any go.mod.
+		fi.inGGUI = pkgName == "ggui"
+		fi.inWidget = pkgName == "widget"
+		fi.inUI = pkgName == "ui"
+		fi.inTheme = pkgName == "theme"
+		fi.inI18n = pkgName == "i18n"
+		fi.inLayout = pkgName == "layout"
+		fi.inReactive = pkgName == "reactive"
+	}
+
+	if file == nil {
+		return fi
+	}
+
 	for _, imp := range file.Imports {
 		importPath, err := strconv.Unquote(imp.Path.Value)
 		if err != nil {
@@ -55,93 +107,99 @@ func parseFileImports(file *ast.File) fileImports {
 			fi.importPaths[alias] = importPath
 		}
 
-		isGGUI := importPath == "github.com/ironpark/ggui" || strings.HasSuffix(importPath, "/ggui")
-		isI18n := importPath == "github.com/ironpark/ggui/i18n" || strings.HasSuffix(importPath, "/i18n")
-		isWidget := importPath == "github.com/ironpark/ggui/widget" || strings.HasSuffix(importPath, "/widget")
-		isUI := importPath == "github.com/ironpark/ggui/ui" || strings.HasSuffix(importPath, "/ui")
-		isTheme := importPath == "github.com/ironpark/ggui/ui/theme" || strings.HasSuffix(importPath, "/theme")
-		isFmt := importPath == "fmt"
-
-		if isGGUI {
+		switch importPath {
+		case pkgPathGGUI:
 			if alias == "." {
 				fi.gguiDotImport = true
 			} else {
 				fi.gguiAliases[alias] = true
 			}
-			// If another package was explicitly aliased to "fmt" (unlikely), don't confuse it.
-			if alias == "fmt" {
-				delete(fi.fmtAliases, "fmt")
-			}
-		} else if alias == "ggui" {
-			delete(fi.gguiAliases, "ggui")
-		}
-
-		if isI18n {
+		case pkgPathI18n:
 			if alias == "." {
 				fi.i18nDotImport = true
 			} else {
 				fi.i18nAliases[alias] = true
 			}
-		} else if alias == "i18n" {
-			delete(fi.i18nAliases, "i18n")
-		}
-
-		if isWidget {
+		case pkgPathWidget:
 			if alias == "." {
 				fi.widgetDotImport = true
 			} else {
 				fi.widgetAliases[alias] = true
 			}
-		} else if alias == "widget" {
-			delete(fi.widgetAliases, "widget")
-		}
-
-		if isUI {
+		case pkgPathUI:
 			if alias == "." {
 				fi.uiDotImport = true
 			} else {
 				fi.uiAliases[alias] = true
 			}
-		} else if alias == "ui" {
-			delete(fi.uiAliases, "ui")
-		}
-
-		if isTheme {
+		case pkgPathTheme:
 			if alias == "." {
 				fi.themeDotImport = true
 			} else {
 				fi.themeAliases[alias] = true
 			}
-		} else if alias == "theme" {
-			delete(fi.themeAliases, "theme")
-		}
-
-		if isFmt {
+		case pkgPathLayout:
+			if alias == "." {
+				fi.layoutDotImport = true
+			} else {
+				fi.layoutAliases[alias] = true
+			}
+		case pkgPathReactive:
+			if alias != "." {
+				fi.reactiveAliases[alias] = true
+			}
+		case "fmt":
 			if alias != "." {
 				fi.fmtAliases[alias] = true
 			}
-		} else if alias == "fmt" {
-			delete(fi.fmtAliases, "fmt")
+		case "time":
+			if alias != "." {
+				fi.timeAliases[alias] = true
+			}
+		case "context":
+			if alias != "." {
+				fi.contextAliases[alias] = true
+			}
+		case "runtime":
+			if alias != "." {
+				fi.runtimeAliases[alias] = true
+			}
 		}
 	}
 	return fi
 }
 
+// matchCapabilityTypesType reports whether t is one of the allowed ggui
+// capability types (with optional pointer indirection), returning its name.
+func matchCapabilityTypesType(t types.Type, allowed map[string]bool) string {
+	pkgPath, name, _, _, ok := namedTypeInfo(t)
+	if !ok {
+		return ""
+	}
+	if pkgPath == pkgPathGGUI && allowed[name] {
+		return name
+	}
+	return ""
+}
+
 // matchCapabilityType reports whether expr names one of the given ggui
 // capability types (with optional pointer indirection), returning the base
-// capability name (e.g. "UI", "Build", "Read", "Layout", "Paint", "Port").
+// capability name (e.g. "UI", "Build", "Read", "Layout", "Paint", "Mount", "Port").
 func (fi fileImports) matchCapabilityType(expr ast.Expr, allowed map[string]bool) string {
+	if expr == nil {
+		return ""
+	}
 	expr = unwrapParens(expr)
 	if star, ok := expr.(*ast.StarExpr); ok {
 		expr = unwrapParens(star.X)
 	}
 	switch t := expr.(type) {
 	case *ast.Ident:
-		if (fi.pkgName == "ggui" || fi.gguiDotImport) && allowed[t.Name] {
+		if (fi.inGGUI || fi.gguiDotImport) && allowed[t.Name] {
 			return t.Name
 		}
 	case *ast.SelectorExpr:
-		if pkg, ok := t.X.(*ast.Ident); ok && fi.gguiAliases[pkg.Name] && allowed[t.Sel.Name] {
+		if pkg, ok := unwrapParens(t.X).(*ast.Ident); ok && fi.gguiAliases[pkg.Name] && allowed[t.Sel.Name] {
 			return t.Sel.Name
 		}
 	}
@@ -164,12 +222,14 @@ var ctxEscapeCaps = map[string]bool{
 	"UI":     true,
 	"Layout": true,
 	"Paint":  true,
+	"Mount":  true,
 }
 
 type capVar struct {
 	name          string
-	capType       string // empty if not a capability variable
-	fnDepth       int    // 0 for package scope, >=1 for function/closure depth
+	capType       string    // non-empty if this variable directly holds a capability token
+	capturedCaps  []*capVar // non-empty if this variable holds a closure capturing outer capabilities
+	fnDepth       int       // 0 for package scope, >=1 for function/closure depth
 	isReturnParam bool
 }
 
@@ -179,29 +239,33 @@ type goCaptureCtx struct {
 }
 
 type ctxEscapeWalker struct {
-	fset    *token.FileSet
-	imports fileImports
-	diags   *[]diagnostic
-	scopes  []map[string]*capVar
-	fnDepth int
-	// fnReturnCaps tracks whether the enclosing function has named return
-	// parameters of capability type.
+	fc           *fileContext
+	fset         *token.FileSet
+	info         *types.Info
+	imports      fileImports
+	diags        *[]diagnostic
+	scopes       []map[string]*capVar
+	fnDepth      int
 	fnReturnCaps []bool
 	goStack      []*goCaptureCtx
 }
 
 // checkCtxEscape flags turn-bound ggui capability tokens (Build, Read, UI,
-// Layout, Paint) that escape their synchronous turn via goroutines, field/outer
-// variable/map/slice assignments, append, channels, returns, or composite literals.
-func checkCtxEscape(fset *token.FileSet, file *ast.File, diags *[]diagnostic) {
+// Layout, Paint, Mount) that escape their synchronous turn via goroutines,
+// escaping closures (async sinks, returns, fields/vars/slices/maps/channels),
+// field/outer variable/map/slice assignments, append, channels, returns, or
+// composite literals.
+func checkCtxEscape(fc *fileContext, diags *[]diagnostic) {
 	w := &ctxEscapeWalker{
-		fset:    fset,
-		imports: parseFileImports(file),
+		fc:      fc,
+		fset:    fc.fset,
+		info:    fc.info,
+		imports: fc.imports,
 		diags:   diags,
 	}
 	// Root package scope (fnDepth == 0).
 	w.pushScope()
-	for _, decl := range file.Decls {
+	for _, decl := range fc.file.Decls {
 		gd, ok := decl.(*ast.GenDecl)
 		if !ok || gd.Tok != token.VAR {
 			continue
@@ -211,17 +275,21 @@ func checkCtxEscape(fset *token.FileSet, file *ast.File, diags *[]diagnostic) {
 			if !ok {
 				continue
 			}
-			capType := w.imports.matchCapabilityType(vs.Type, ctxEscapeCaps)
+			capType := w.typeExprCap(vs.Type)
 			for _, name := range vs.Names {
 				if name.Name == "_" {
 					continue
 				}
-				w.define(name.Name, capType, false)
+				ct := capType
+				if ct == "" {
+					ct = w.identDefCap(name)
+				}
+				w.define(name.Name, ct, nil, false)
 			}
 		}
 	}
 
-	for _, decl := range file.Decls {
+	for _, decl := range fc.file.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
 			if d.Body == nil {
@@ -246,6 +314,28 @@ func checkCtxEscape(fset *token.FileSet, file *ast.File, diags *[]diagnostic) {
 	w.popScope()
 }
 
+func (w *ctxEscapeWalker) typeExprCap(expr ast.Expr) string {
+	if expr == nil {
+		return ""
+	}
+	if w.info != nil {
+		if tv, ok := w.info.Types[expr]; ok && isValidType(tv.Type) {
+			return matchCapabilityTypesType(tv.Type, ctxEscapeCaps)
+		}
+	}
+	return w.imports.matchCapabilityType(expr, ctxEscapeCaps)
+}
+
+func (w *ctxEscapeWalker) identDefCap(id *ast.Ident) string {
+	if w.info == nil || id == nil {
+		return ""
+	}
+	if obj := w.info.Defs[id]; obj != nil && isValidType(obj.Type()) {
+		return matchCapabilityTypesType(obj.Type(), ctxEscapeCaps)
+	}
+	return ""
+}
+
 func (w *ctxEscapeWalker) pushScope() {
 	w.scopes = append(w.scopes, make(map[string]*capVar))
 }
@@ -254,13 +344,14 @@ func (w *ctxEscapeWalker) popScope() {
 	w.scopes = w.scopes[:len(w.scopes)-1]
 }
 
-func (w *ctxEscapeWalker) define(name, capType string, isReturn bool) *capVar {
+func (w *ctxEscapeWalker) define(name, capType string, captured []*capVar, isReturn bool) *capVar {
 	if name == "" || name == "_" {
 		return nil
 	}
 	v := &capVar{
 		name:          name,
 		capType:       capType,
+		capturedCaps:  captured,
 		fnDepth:       w.fnDepth,
 		isReturnParam: isReturn,
 	}
@@ -295,13 +386,17 @@ func (w *ctxEscapeWalker) walkFunc(recv *ast.FieldList, ft *ast.FuncType, body *
 			return
 		}
 		for _, field := range fl.List {
-			capType := w.imports.matchCapabilityType(field.Type, ctxEscapeCaps)
+			capType := w.typeExprCap(field.Type)
 			for _, name := range field.Names {
 				if name.Name == "_" {
 					continue
 				}
-				w.define(name.Name, capType, isReturn)
-				if isReturn && capType != "" {
+				ct := capType
+				if ct == "" {
+					ct = w.identDefCap(name)
+				}
+				w.define(name.Name, ct, nil, isReturn)
+				if isReturn && ct != "" {
 					hasReturnCap = true
 				}
 			}
@@ -346,6 +441,339 @@ func (w *ctxEscapeWalker) capExpr(expr ast.Expr) (*ast.Ident, *capVar) {
 	return nil, nil
 }
 
+// closureCapturedCaps returns the deduplicated list of outer capability
+// variables captured by expr if expr is a FuncLit or a variable bound to a
+// capturing closure (including parenthesized / any(...) expressions).
+func (w *ctxEscapeWalker) closureCapturedCaps(expr ast.Expr) []*capVar {
+	expr = unwrapParens(expr)
+	switch e := expr.(type) {
+	case *ast.FuncLit:
+		return w.findFuncLitCaptures(e)
+	case *ast.Ident:
+		v := w.lookup(e.Name)
+		if v != nil && len(v.capturedCaps) > 0 {
+			return v.capturedCaps
+		}
+	case *ast.CallExpr:
+		if id, ok := unwrapParens(e.Fun).(*ast.Ident); ok && id.Name == "any" && len(e.Args) == 1 {
+			return w.closureCapturedCaps(e.Args[0])
+		}
+	}
+	return nil
+}
+
+// reportEscapingClosure checks whether expr is a closure (literal or local
+// closure variable) capturing any capability token, and reports diagnostics
+// using sinkPhrase (e.g. "be returned from a function", "be passed to time.AfterFunc").
+func (w *ctxEscapeWalker) reportEscapingClosure(expr ast.Expr, sinkPhrase string) {
+	caps := w.closureCapturedCaps(expr)
+	if len(caps) == 0 {
+		return
+	}
+	pos := expr.Pos()
+	for _, cv := range caps {
+		w.report(pos, fmt.Sprintf("closure capturing capability %s (%s) must not %s", cv.name, cv.capType, sinkPhrase))
+	}
+}
+
+// findFuncLitCaptures collects all outer capability variables (from the current
+// walker scopes at depth <= w.fnDepth) referenced within fl.Body, respecting
+// local variable and parameter shadowing inside fl.
+func (w *ctxEscapeWalker) findFuncLitCaptures(fl *ast.FuncLit) []*capVar {
+	if fl == nil || fl.Body == nil {
+		return nil
+	}
+	var found []*capVar
+	seen := make(map[*capVar]bool)
+	addCap := func(cv *capVar) {
+		if cv == nil || cv.capType == "" || cv.fnDepth > w.fnDepth || seen[cv] {
+			return
+		}
+		seen[cv] = true
+		found = append(found, cv)
+	}
+
+	var shadowed []map[string]bool
+	pushShadow := func() { shadowed = append(shadowed, make(map[string]bool)) }
+	popShadow := func() { shadowed = shadowed[:len(shadowed)-1] }
+	markShadow := func(name string) {
+		if name != "" && name != "_" {
+			shadowed[len(shadowed)-1][name] = true
+		}
+	}
+	isShadowed := func(name string) bool {
+		for i := len(shadowed) - 1; i >= 0; i-- {
+			if shadowed[i][name] {
+				return true
+			}
+		}
+		return false
+	}
+
+	var walkNode func(n ast.Node)
+	walkNode = func(n ast.Node) {
+		if n == nil {
+			return
+		}
+		switch node := n.(type) {
+		case *ast.Ident:
+			if isShadowed(node.Name) {
+				return
+			}
+			v := w.lookup(node.Name)
+			if v == nil {
+				return
+			}
+			if v.capType != "" {
+				addCap(v)
+			}
+			for _, cc := range v.capturedCaps {
+				addCap(cc)
+			}
+		case *ast.BlockStmt:
+			pushShadow()
+			for _, s := range node.List {
+				walkNode(s)
+			}
+			popShadow()
+		case *ast.FuncLit:
+			pushShadow()
+			if node.Type != nil {
+				bindFieldShadows(node.Type.Params, markShadow)
+				bindFieldShadows(node.Type.Results, markShadow)
+			}
+			if node.Body != nil {
+				for _, s := range node.Body.List {
+					walkNode(s)
+				}
+			}
+			popShadow()
+		case *ast.DeclStmt:
+			gd, ok := node.Decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.VAR {
+				return
+			}
+			for _, spec := range gd.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for _, val := range vs.Values {
+					walkNode(val)
+				}
+				for _, name := range vs.Names {
+					markShadow(name.Name)
+				}
+			}
+		case *ast.AssignStmt:
+			for _, rhs := range node.Rhs {
+				walkNode(rhs)
+			}
+			if node.Tok == token.DEFINE {
+				for _, lhs := range node.Lhs {
+					if id, ok := lhs.(*ast.Ident); ok {
+						markShadow(id.Name)
+					}
+				}
+			} else {
+				for _, lhs := range node.Lhs {
+					walkNode(lhs)
+				}
+			}
+		case *ast.IfStmt:
+			pushShadow()
+			walkNode(node.Init)
+			walkNode(node.Cond)
+			walkNode(node.Body)
+			walkNode(node.Else)
+			popShadow()
+		case *ast.ForStmt:
+			pushShadow()
+			walkNode(node.Init)
+			walkNode(node.Cond)
+			walkNode(node.Post)
+			walkNode(node.Body)
+			popShadow()
+		case *ast.RangeStmt:
+			pushShadow()
+			walkNode(node.X)
+			if node.Tok == token.DEFINE {
+				if id, ok := node.Key.(*ast.Ident); ok {
+					markShadow(id.Name)
+				}
+				if id, ok := node.Value.(*ast.Ident); ok {
+					markShadow(id.Name)
+				}
+			} else {
+				walkNode(node.Key)
+				walkNode(node.Value)
+			}
+			walkNode(node.Body)
+			popShadow()
+		case *ast.SwitchStmt:
+			pushShadow()
+			walkNode(node.Init)
+			walkNode(node.Tag)
+			if node.Body != nil {
+				for _, cl := range node.Body.List {
+					cc, ok := cl.(*ast.CaseClause)
+					if !ok {
+						continue
+					}
+					for _, e := range cc.List {
+						walkNode(e)
+					}
+					pushShadow()
+					for _, s := range cc.Body {
+						walkNode(s)
+					}
+					popShadow()
+				}
+			}
+			popShadow()
+		case *ast.TypeSwitchStmt:
+			pushShadow()
+			walkNode(node.Init)
+			switch a := node.Assign.(type) {
+			case *ast.AssignStmt:
+				for _, rhs := range a.Rhs {
+					walkNode(rhs)
+				}
+				for _, lhs := range a.Lhs {
+					if id, ok := lhs.(*ast.Ident); ok {
+						markShadow(id.Name)
+					}
+				}
+			case *ast.ExprStmt:
+				walkNode(a.X)
+			}
+			if node.Body != nil {
+				for _, cl := range node.Body.List {
+					cc, ok := cl.(*ast.CaseClause)
+					if !ok {
+						continue
+					}
+					pushShadow()
+					for _, s := range cc.Body {
+						walkNode(s)
+					}
+					popShadow()
+				}
+			}
+			popShadow()
+		case *ast.SelectStmt:
+			if node.Body != nil {
+				for _, cl := range node.Body.List {
+					cc, ok := cl.(*ast.CommClause)
+					if !ok {
+						continue
+					}
+					pushShadow()
+					walkNode(cc.Comm)
+					for _, s := range cc.Body {
+						walkNode(s)
+					}
+					popShadow()
+				}
+			}
+		case *ast.SelectorExpr:
+			walkNode(node.X)
+		case *ast.CompositeLit:
+			isKeyExpr := false
+			if node.Type != nil {
+				switch unwrapParens(node.Type).(type) {
+				case *ast.MapType, *ast.ArrayType:
+					isKeyExpr = true
+				}
+			}
+			for _, elt := range node.Elts {
+				if kv, ok := elt.(*ast.KeyValueExpr); ok {
+					if isKeyExpr {
+						walkNode(kv.Key)
+					}
+					walkNode(kv.Value)
+				} else {
+					walkNode(elt)
+				}
+			}
+		case *ast.CallExpr:
+			if id, ok := unwrapParens(node.Fun).(*ast.Ident); ok && (id.Name == "make" || id.Name == "new") && len(node.Args) >= 1 {
+				for _, arg := range node.Args[1:] {
+					walkNode(arg)
+				}
+				return
+			}
+			walkNode(node.Fun)
+			for _, arg := range node.Args {
+				walkNode(arg)
+			}
+		case *ast.GoStmt:
+			walkNode(node.Call)
+		case *ast.DeferStmt:
+			walkNode(node.Call)
+		case *ast.SendStmt:
+			walkNode(node.Chan)
+			walkNode(node.Value)
+		case *ast.ReturnStmt:
+			for _, r := range node.Results {
+				walkNode(r)
+			}
+		case *ast.ExprStmt:
+			walkNode(node.X)
+		case *ast.IncDecStmt:
+			walkNode(node.X)
+		case *ast.LabeledStmt:
+			walkNode(node.Stmt)
+		case *ast.ParenExpr:
+			walkNode(node.X)
+		case *ast.UnaryExpr:
+			walkNode(node.X)
+		case *ast.BinaryExpr:
+			walkNode(node.X)
+			walkNode(node.Y)
+		case *ast.StarExpr:
+			walkNode(node.X)
+		case *ast.IndexExpr:
+			walkNode(node.X)
+			walkNode(node.Index)
+		case *ast.IndexListExpr:
+			walkNode(node.X)
+			for _, idx := range node.Indices {
+				walkNode(idx)
+			}
+		case *ast.SliceExpr:
+			walkNode(node.X)
+			walkNode(node.Low)
+			walkNode(node.High)
+			walkNode(node.Max)
+		case *ast.TypeAssertExpr:
+			walkNode(node.X)
+		}
+	}
+
+	pushShadow()
+	if fl.Type != nil {
+		bindFieldShadows(fl.Type.Params, markShadow)
+		bindFieldShadows(fl.Type.Results, markShadow)
+	}
+	for _, stmt := range fl.Body.List {
+		walkNode(stmt)
+	}
+	popShadow()
+	return found
+}
+
+func bindFieldShadows(fl *ast.FieldList, mark func(string)) {
+	if fl == nil {
+		return
+	}
+	for _, field := range fl.List {
+		for _, name := range field.Names {
+			mark(name.Name)
+		}
+	}
+}
+
 func (w *ctxEscapeWalker) walkStmt(stmt ast.Stmt) {
 	if stmt == nil {
 		return
@@ -371,20 +799,29 @@ func (w *ctxEscapeWalker) walkStmt(stmt ast.Stmt) {
 			for _, val := range vs.Values {
 				w.walkExpr(val)
 			}
-			explicitCap := w.imports.matchCapabilityType(vs.Type, ctxEscapeCaps)
+			explicitCap := w.typeExprCap(vs.Type)
 			for i, name := range vs.Names {
 				if name.Name == "_" {
 					continue
 				}
 				capType := explicitCap
-				if capType == "" && i < len(vs.Values) {
-					if _, cv := w.capExpr(vs.Values[i]); cv != nil {
-						capType = cv.capType
-					} else if lit, ok := unwrapParens(vs.Values[i]).(*ast.CompositeLit); ok {
-						capType = w.imports.matchCapabilityType(lit.Type, ctxEscapeCaps)
+				if capType == "" {
+					capType = w.identDefCap(name)
+				}
+				var captured []*capVar
+				if i < len(vs.Values) {
+					if capType == "" {
+						if _, cv := w.capExpr(vs.Values[i]); cv != nil {
+							capType = cv.capType
+						} else if lit, ok := unwrapParens(vs.Values[i]).(*ast.CompositeLit); ok {
+							capType = w.typeExprCap(lit.Type)
+						}
+					}
+					if capType == "" {
+						captured = w.closureCapturedCaps(vs.Values[i])
 					}
 				}
-				w.define(name.Name, capType, false)
+				w.define(name.Name, capType, captured, false)
 			}
 		}
 
@@ -402,6 +839,8 @@ func (w *ctxEscapeWalker) walkStmt(stmt ast.Stmt) {
 	case *ast.SendStmt:
 		if id, cv := w.capExpr(s.Value); cv != nil {
 			w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be sent on a channel", id.Name, cv.capType))
+		} else {
+			w.reportEscapingClosure(s.Value, "be sent on a channel")
 		}
 		w.walkExpr(s.Chan)
 		w.walkExpr(s.Value)
@@ -416,6 +855,8 @@ func (w *ctxEscapeWalker) walkStmt(stmt ast.Stmt) {
 		for _, res := range s.Results {
 			if id, cv := w.capExpr(res); cv != nil {
 				w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be returned from a function", id.Name, cv.capType))
+			} else {
+				w.reportEscapingClosure(res, "be returned from a function")
 			}
 			w.walkExpr(res)
 		}
@@ -447,10 +888,10 @@ func (w *ctxEscapeWalker) walkStmt(stmt ast.Stmt) {
 		w.walkExpr(s.X)
 		if s.Tok == token.DEFINE {
 			if id, ok := s.Key.(*ast.Ident); ok {
-				w.define(id.Name, "", false)
+				w.define(id.Name, "", nil, false)
 			}
 			if id, ok := s.Value.(*ast.Ident); ok {
-				w.define(id.Name, "", false)
+				w.define(id.Name, "", nil, false)
 			}
 		} else {
 			w.walkExpr(s.Key)
@@ -491,7 +932,7 @@ func (w *ctxEscapeWalker) walkStmt(stmt ast.Stmt) {
 			}
 			for _, lhs := range a.Lhs {
 				if id, ok := lhs.(*ast.Ident); ok {
-					w.define(id.Name, "", false)
+					w.define(id.Name, "", nil, false)
 				}
 			}
 		case *ast.ExprStmt:
@@ -546,21 +987,28 @@ func (w *ctxEscapeWalker) walkAssign(s *ast.AssignStmt) {
 			if !ok || id.Name == "_" {
 				continue
 			}
-			var capType string
+			capType := w.identDefCap(id)
+			var captured []*capVar
 			if len(s.Lhs) == len(s.Rhs) {
-				if _, cv := w.capExpr(s.Rhs[i]); cv != nil {
-					capType = cv.capType
-				} else if lit, ok := unwrapParens(s.Rhs[i]).(*ast.CompositeLit); ok {
-					capType = w.imports.matchCapabilityType(lit.Type, ctxEscapeCaps)
+				if capType == "" {
+					if _, cv := w.capExpr(s.Rhs[i]); cv != nil {
+						capType = cv.capType
+					} else if lit, ok := unwrapParens(s.Rhs[i]).(*ast.CompositeLit); ok {
+						capType = w.typeExprCap(lit.Type)
+					}
+				}
+				if capType == "" {
+					captured = w.closureCapturedCaps(s.Rhs[i])
 				}
 			}
-			w.define(id.Name, capType, false)
+			w.define(id.Name, capType, captured, false)
 		}
 		return
 	}
 
-	// Regular assignment (`=`, etc.): check whether any RHS capability escapes
-	// into a field, index, pointer dereference, or outer/package variable.
+	// Regular assignment (`=`, etc.): check whether any RHS capability or
+	// capturing closure escapes into a field, index, pointer dereference, or
+	// outer/package variable.
 	for i, lhs := range s.Lhs {
 		target := unwrapParens(lhs)
 		if len(s.Lhs) == len(s.Rhs) {
@@ -580,8 +1028,34 @@ func (w *ctxEscapeWalker) walkAssign(s *ast.AssignStmt) {
 						} else if dst.fnDepth < cv.fnDepth {
 							w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be assigned to outer variable %s", id.Name, cv.capType, t.Name))
 						} else {
-							// Same-function local variable alias.
 							dst.capType = cv.capType
+						}
+					}
+				}
+			} else if caps := w.closureCapturedCaps(s.Rhs[i]); len(caps) > 0 {
+				switch t := target.(type) {
+				case *ast.SelectorExpr:
+					w.reportEscapingClosure(s.Rhs[i], fmt.Sprintf("be assigned to struct field %s", t.Sel.Name))
+				case *ast.IndexExpr:
+					w.reportEscapingClosure(s.Rhs[i], "be assigned to map or slice element")
+				case *ast.StarExpr:
+					w.reportEscapingClosure(s.Rhs[i], "be assigned through pointer")
+				case *ast.Ident:
+					if t.Name != "_" {
+						dst := w.lookup(t.Name)
+						if dst == nil || dst.fnDepth == 0 {
+							w.reportEscapingClosure(s.Rhs[i], fmt.Sprintf("be assigned to package/outer variable %s", t.Name))
+						} else {
+							var escaped bool
+							for _, cv := range caps {
+								if dst.fnDepth < cv.fnDepth {
+									escaped = true
+									w.report(s.Rhs[i].Pos(), fmt.Sprintf("closure capturing capability %s (%s) must not be assigned to outer variable %s", cv.name, cv.capType, t.Name))
+								}
+							}
+							if !escaped {
+								dst.capturedCaps = caps
+							}
 						}
 					}
 				}
@@ -590,8 +1064,7 @@ func (w *ctxEscapeWalker) walkAssign(s *ast.AssignStmt) {
 
 		// Walk sub-expressions of LHS (e.g. map index expressions, receiver of
 		// selector), skipping bare identifiers so LHS target names don't look
-		// like goroutine captures unless they are themselves outer caps being
-		// overwritten.
+		// like goroutine captures.
 		switch t := target.(type) {
 		case *ast.SelectorExpr:
 			w.walkExpr(t.X)
@@ -612,6 +1085,8 @@ func (w *ctxEscapeWalker) walkGoStmt(s *ast.GoStmt) {
 	for _, arg := range s.Call.Args {
 		if id, cv := w.capExpr(arg); cv != nil {
 			w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be passed to a goroutine", id.Name, cv.capType))
+		} else {
+			w.reportEscapingClosure(arg, "be passed to a goroutine")
 		}
 		w.walkExpr(arg)
 	}
@@ -627,15 +1102,64 @@ func (w *ctxEscapeWalker) walkGoStmt(s *ast.GoStmt) {
 		return
 	}
 
-	// Non-literal goroutine call, e.g. `go u.Set(s, 1)` or `go fn(args...)`.
+	// Non-literal goroutine call, e.g. `go u.Set(s, 1)` or `go cb()` where cb captures u.
 	if sel, ok := unwrapParens(s.Call.Fun).(*ast.SelectorExpr); ok {
 		if id, cv := w.capExpr(sel.X); cv != nil {
 			w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be used in a goroutine call", id.Name, cv.capType))
 		}
 	} else if id, cv := w.capExpr(s.Call.Fun); cv != nil {
 		w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be used in a goroutine call", id.Name, cv.capType))
+	} else {
+		w.reportEscapingClosure(s.Call.Fun, "be run in a goroutine")
 	}
 	w.walkExpr(s.Call.Fun)
+}
+
+// asyncClosureSink checks if call is a known asynchronous/escaping sink that
+// executes a callback argument after the current turn, returning the callback
+// argument index and a human-readable sink description.
+func (w *ctxEscapeWalker) asyncClosureSink(call *ast.CallExpr) (argIdx int, desc string, ok bool) {
+	if call == nil || len(call.Args) == 0 {
+		return 0, "", false
+	}
+	if pkgPath, fnName, _, resolved := resolveCallFunc(w.info, call); resolved {
+		switch {
+		case pkgPath == "time" && fnName == "AfterFunc" && len(call.Args) >= 2:
+			return 1, "time.AfterFunc", true
+		case pkgPath == "context" && fnName == "AfterFunc" && len(call.Args) >= 2:
+			return 1, "context.AfterFunc", true
+		case pkgPath == "runtime" && fnName == "SetFinalizer" && len(call.Args) >= 2:
+			return 1, "runtime.SetFinalizer", true
+		case pkgPath == "runtime" && fnName == "AddCleanup" && len(call.Args) >= 2:
+			return 1, "runtime.AddCleanup", true
+		}
+		if isGGUIPostMethodCall(w.fc, call) && len(call.Args) >= 1 {
+			return 0, "Post", true
+		}
+		return 0, "", false
+	}
+
+	// AST fallback when go/types did not resolve the callee.
+	if sel, isSel := unwrapParens(call.Fun).(*ast.SelectorExpr); isSel {
+		if pkg, isID := unwrapParens(sel.X).(*ast.Ident); isID {
+			if w.imports.timeAliases[pkg.Name] && sel.Sel.Name == "AfterFunc" && len(call.Args) >= 2 {
+				return 1, "time.AfterFunc", true
+			}
+			if w.imports.contextAliases[pkg.Name] && sel.Sel.Name == "AfterFunc" && len(call.Args) >= 2 {
+				return 1, "context.AfterFunc", true
+			}
+			if w.imports.runtimeAliases[pkg.Name] && sel.Sel.Name == "SetFinalizer" && len(call.Args) >= 2 {
+				return 1, "runtime.SetFinalizer", true
+			}
+			if w.imports.runtimeAliases[pkg.Name] && sel.Sel.Name == "AddCleanup" && len(call.Args) >= 2 {
+				return 1, "runtime.AddCleanup", true
+			}
+		}
+		if isGGUIPostMethodCall(w.fc, call) && len(call.Args) >= 1 {
+			return 0, "Post", true
+		}
+	}
+	return 0, "", false
 }
 
 func (w *ctxEscapeWalker) walkExpr(expr ast.Expr) {
@@ -648,19 +1172,29 @@ func (w *ctxEscapeWalker) walkExpr(expr ast.Expr) {
 			return
 		}
 		v := w.lookup(e.Name)
-		if v == nil || v.capType == "" {
+		if v == nil {
 			return
 		}
-		// Find the innermost enclosing go statement whose outer scope contains v.
-		for i := len(w.goStack) - 1; i >= 0; i-- {
-			ctx := w.goStack[i]
-			if v.fnDepth <= ctx.outerMaxFnDepth {
-				if !ctx.reported[v] {
-					ctx.reported[v] = true
-					w.report(e.Pos(), fmt.Sprintf("capability %s (%s) must not be captured by a goroutine", e.Name, v.capType))
-				}
-				break
+		reportGoCap := func(cv *capVar) {
+			if cv == nil || cv.capType == "" {
+				return
 			}
+			for i := len(w.goStack) - 1; i >= 0; i-- {
+				ctx := w.goStack[i]
+				if cv.fnDepth <= ctx.outerMaxFnDepth {
+					if !ctx.reported[cv] {
+						ctx.reported[cv] = true
+						w.report(e.Pos(), fmt.Sprintf("capability %s (%s) must not be captured by a goroutine", cv.name, cv.capType))
+					}
+					break
+				}
+			}
+		}
+		if v.capType != "" {
+			reportGoCap(v)
+		}
+		for _, cc := range v.capturedCaps {
+			reportGoCap(cc)
 		}
 
 	case *ast.ParenExpr:
@@ -705,6 +1239,8 @@ func (w *ctxEscapeWalker) walkExpr(expr ast.Expr) {
 				for _, arg := range e.Args[1:] {
 					if cid, cv := w.capExpr(arg); cv != nil {
 						w.report(cid.Pos(), fmt.Sprintf("capability %s (%s) must not be appended to a slice", cid.Name, cv.capType))
+					} else {
+						w.reportEscapingClosure(arg, "be appended to a slice")
 					}
 				}
 			}
@@ -715,6 +1251,9 @@ func (w *ctxEscapeWalker) walkExpr(expr ast.Expr) {
 				}
 				return
 			}
+		}
+		if argIdx, desc, isAsync := w.asyncClosureSink(e); isAsync && argIdx < len(e.Args) {
+			w.reportEscapingClosure(e.Args[argIdx], "be passed to "+desc)
 		}
 		w.walkExpr(e.Fun)
 		for _, arg := range e.Args {
@@ -734,16 +1273,22 @@ func (w *ctxEscapeWalker) walkExpr(expr ast.Expr) {
 				if isKeyExpr {
 					if id, cv := w.capExpr(kv.Key); cv != nil {
 						w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be stored in a composite literal", id.Name, cv.capType))
+					} else {
+						w.reportEscapingClosure(kv.Key, "be stored in a composite literal")
 					}
 					w.walkExpr(kv.Key)
 				}
 				if id, cv := w.capExpr(kv.Value); cv != nil {
 					w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be stored in a composite literal", id.Name, cv.capType))
+				} else {
+					w.reportEscapingClosure(kv.Value, "be stored in a composite literal")
 				}
 				w.walkExpr(kv.Value)
 			} else {
 				if id, cv := w.capExpr(elt); cv != nil {
 					w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be stored in a composite literal", id.Name, cv.capType))
+				} else {
+					w.reportEscapingClosure(elt, "be stored in a composite literal")
 				}
 				w.walkExpr(elt)
 			}

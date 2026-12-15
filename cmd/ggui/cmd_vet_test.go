@@ -70,3 +70,54 @@ func ok() {}
 		t.Fatalf("runVet(rest) = %v, want errUsage", err)
 	}
 }
+
+func TestRunVetExitCodes(t *testing.T) {
+	t.Parallel()
+
+	// Exit 0 on clean directory.
+	cleanDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cleanDir, "ok.go"), []byte("package p\nfunc ok() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"vet", cleanDir}, &out, &errOut); code != 0 {
+		t.Fatalf("vet clean exit = %d, want 0 (stderr=%q)", code, errOut.String())
+	}
+
+	// Exit 1 when diagnostics are found.
+	badDir := t.TempDir()
+	badSrc := "package p\nfunc f(sig *StateValue[int]) { go sig.Set(1) }\n"
+	if err := os.WriteFile(filepath.Join(badDir, "bad.go"), []byte(badSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"vet", badDir}, &out, &errOut); code != 1 {
+		t.Fatalf("vet diagnostics exit = %d, want 1 (stdout=%q stderr=%q)", code, out.String(), errOut.String())
+	}
+
+	// Exit 2 on parse error.
+	parseErrDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(parseErrDir, "broken.go"), []byte("package p\nfunc (\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"vet", parseErrDir}, &out, &errOut); code != 2 {
+		t.Fatalf("vet parse error exit = %d, want 2 (stderr=%q)", code, errOut.String())
+	}
+
+	// Exit 2 on missing path.
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"vet", filepath.Join(cleanDir, "does-not-exist")}, &out, &errOut); code != 2 {
+		t.Fatalf("vet missing path exit = %d, want 2 (stderr=%q)", code, errOut.String())
+	}
+
+	// Exit 2 on usage error (unexpected args after --).
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"vet", cleanDir, "--", "extra"}, &out, &errOut); code != 2 {
+		t.Fatalf("vet usage error exit = %d, want 2 (stderr=%q)", code, errOut.String())
+	}
+}

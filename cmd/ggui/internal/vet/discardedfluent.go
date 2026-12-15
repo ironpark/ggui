@@ -4,8 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
-	"path"
-	"strconv"
+	"go/types"
 	"strings"
 )
 
@@ -125,47 +124,10 @@ var constraintsFluentMethods = map[string]bool{
 	"Loosen":    true,
 }
 
-type layoutImports struct {
-	aliases   map[string]bool
-	dotImport bool
-}
-
-func parseLayoutImports(file *ast.File) layoutImports {
-	li := layoutImports{
-		aliases: map[string]bool{"layout": true},
-	}
-	for _, imp := range file.Imports {
-		importPath, err := strconv.Unquote(imp.Path.Value)
-		if err != nil {
-			continue
-		}
-		var alias string
-		if imp.Name != nil {
-			alias = imp.Name.Name
-		} else {
-			alias = path.Base(importPath)
-		}
-		if alias == "_" {
-			continue
-		}
-		isLayout := importPath == "github.com/ironpark/ggui/layout" || strings.HasSuffix(importPath, "/layout")
-		if isLayout {
-			if alias == "." {
-				li.dotImport = true
-			} else {
-				li.aliases[alias] = true
-			}
-		} else if alias == "layout" {
-			delete(li.aliases, "layout")
-		}
-	}
-	return li
-}
-
 type discardedFluentWalker struct {
 	fset       *token.FileSet
+	info       *types.Info
 	imports    fileImports
-	layoutImps layoutImports
 	diags      *[]diagnostic
 	scopes     []map[string]fluentKind
 	localFuncs map[string]fluentKind
@@ -181,17 +143,17 @@ type discardedFluentWalker struct {
 //   - i18n.Message (.Context(...)),
 //   - ggui.Env (.With(...), .WithText(...), .WithTextReplaced(...)),
 //   - ggui.Constraints / layout.Constraints (.Hugging(...), .Expanding(...), .Loosen()).
-func checkDiscardedFluent(fset *token.FileSet, file *ast.File, diags *[]diagnostic) {
+func checkDiscardedFluent(fc *fileContext, diags *[]diagnostic) {
 	w := &discardedFluentWalker{
-		fset:       fset,
-		imports:    parseFileImports(file),
-		layoutImps: parseLayoutImports(file),
+		fset:       fc.fset,
+		info:       fc.info,
+		imports:    fc.imports,
 		diags:      diags,
 		localFuncs: make(map[string]fluentKind),
 	}
 
 	// Pass 1: discover same-file top-level functions returning tracked fluent types.
-	for _, decl := range file.Decls {
+	for _, decl := range fc.file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Recv != nil {
 			continue
@@ -206,7 +168,7 @@ func checkDiscardedFluent(fset *token.FileSet, file *ast.File, diags *[]diagnost
 
 	// Pass 2: collect package-scope vars and walk all function bodies.
 	w.pushScope()
-	for _, decl := range file.Decls {
+	for _, decl := range fc.file.Decls {
 		gd, ok := decl.(*ast.GenDecl)
 		if !ok || gd.Tok != token.VAR {
 			continue
@@ -230,7 +192,7 @@ func checkDiscardedFluent(fset *token.FileSet, file *ast.File, diags *[]diagnost
 		}
 	}
 
-	for _, decl := range file.Decls {
+	for _, decl := range fc.file.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
 			if d.Body == nil {
@@ -307,7 +269,7 @@ func (w *discardedFluentWalker) isKnownPackageIdent(name string) bool {
 		w.imports.themeAliases[name] ||
 		w.imports.i18nAliases[name] ||
 		w.imports.gguiAliases[name] ||
-		w.layoutImps.aliases[name]
+		w.imports.layoutAliases[name]
 }
 
 func matchUIEntryTypeName(name string) fluentKind {
@@ -320,9 +282,59 @@ func matchUIEntryTypeName(name string) fluentKind {
 	return fluentNone
 }
 
+func fluentKindFromTypesType(t types.Type) fluentKind {
+	pkgPath, name, isPtr, _, ok := namedTypeInfo(t)
+	if !ok {
+		return fluentNone
+	}
+	// Pointer types are mutable in place, except *theme.Theme which is immutable.
+	if isPtr {
+		if pkgPath == pkgPathTheme && name == "Theme" {
+			return fluentTheme
+		}
+		return fluentNone
+	}
+	switch pkgPath {
+	case pkgPathUI:
+		return matchUIEntryTypeName(name)
+	case pkgPathTheme:
+		switch name {
+		case "Tokens":
+			return fluentThemeTokens
+		case "Theme":
+			return fluentTheme
+		case "Preset", "Config":
+			return fluentThemeBuilder
+		}
+	case pkgPathI18n:
+		if name == "Message" {
+			return fluentI18nMessage
+		}
+	case pkgPathGGUI:
+		switch name {
+		case "Env":
+			return fluentEnv
+		case "Constraints":
+			return fluentConstraints
+		case "Read":
+			return fluentRead
+		}
+	case pkgPathLayout:
+		if name == "Constraints" {
+			return fluentConstraints
+		}
+	}
+	return fluentNone
+}
+
 func (w *discardedFluentWalker) typeExprToFluent(expr ast.Expr) fluentKind {
 	if expr == nil {
 		return fluentNone
+	}
+	if w.info != nil {
+		if tv, ok := w.info.Types[expr]; ok && isValidType(tv.Type) {
+			return fluentKindFromTypesType(tv.Type)
+		}
 	}
 	expr = unwrapParens(expr)
 
@@ -335,7 +347,7 @@ func (w *discardedFluentWalker) typeExprToFluent(expr ast.Expr) fluentKind {
 				return fluentTheme
 			}
 		case *ast.Ident:
-			if (w.imports.pkgName == "theme" || w.imports.themeDotImport) && t.Name == "Theme" {
+			if (w.imports.inTheme || w.imports.themeDotImport) && t.Name == "Theme" {
 				return fluentTheme
 			}
 		}
@@ -387,18 +399,18 @@ func (w *discardedFluentWalker) typeExprToFluent(expr ast.Expr) fluentKind {
 				return fluentRead
 			}
 		}
-		if w.layoutImps.aliases[pkg] && name == "Constraints" {
+		if w.imports.layoutAliases[pkg] && name == "Constraints" {
 			return fluentConstraints
 		}
 
 	case *ast.Ident:
 		name := t.Name
-		if w.imports.pkgName == "ui" || w.imports.uiDotImport {
+		if w.imports.inUI || w.imports.uiDotImport {
 			if kind := matchUIEntryTypeName(name); kind != fluentNone {
 				return kind
 			}
 		}
-		if w.imports.pkgName == "theme" || w.imports.themeDotImport {
+		if w.imports.inTheme || w.imports.themeDotImport {
 			switch name {
 			case "Tokens":
 				return fluentThemeTokens
@@ -408,10 +420,10 @@ func (w *discardedFluentWalker) typeExprToFluent(expr ast.Expr) fluentKind {
 				return fluentThemeBuilder
 			}
 		}
-		if (w.imports.pkgName == "i18n" || w.imports.i18nDotImport) && name == "Message" {
+		if (w.imports.inI18n || w.imports.i18nDotImport) && name == "Message" {
 			return fluentI18nMessage
 		}
-		if w.imports.pkgName == "ggui" || w.imports.gguiDotImport {
+		if w.imports.inGGUI || w.imports.gguiDotImport {
 			switch name {
 			case "Env":
 				return fluentEnv
@@ -421,7 +433,7 @@ func (w *discardedFluentWalker) typeExprToFluent(expr ast.Expr) fluentKind {
 				return fluentRead
 			}
 		}
-		if (w.imports.pkgName == "layout" || w.layoutImps.dotImport) && name == "Constraints" {
+		if (w.imports.inLayout || w.imports.layoutDotImport) && name == "Constraints" {
 			return fluentConstraints
 		}
 	}
@@ -430,6 +442,43 @@ func (w *discardedFluentWalker) typeExprToFluent(expr ast.Expr) fluentKind {
 }
 
 func (w *discardedFluentWalker) matchConstructor(call *ast.CallExpr) (displayName string, kind fluentKind, isEntryCtor bool) {
+	if w.info != nil {
+		if pkgPath, fnName, _, resolved := resolveCallFunc(w.info, call); resolved {
+			disp := formatCallDisplayName(call, fnName)
+			switch pkgPath {
+			case pkgPathUI:
+				if k, ok := uiEntryConstructors[fnName]; ok {
+					return disp, k, true
+				}
+			case pkgPathTheme:
+				if themeConstructors[fnName] {
+					return disp, fluentTheme, false
+				}
+			case pkgPathI18n:
+				if i18nMessageConstructors[fnName] {
+					return disp, fluentI18nMessage, false
+				}
+			case pkgPathGGUI:
+				if gguiEnvConstructors[fnName] {
+					return disp, fluentEnv, false
+				}
+				if constraintsConstructors[fnName] {
+					return disp, fluentConstraints, false
+				}
+			case pkgPathLayout:
+				if constraintsConstructors[fnName] {
+					return disp, fluentConstraints, false
+				}
+			}
+			if retT := w.info.TypeOf(call); isValidType(retT) {
+				if k := fluentKindFromTypesType(retT); k != fluentNone {
+					return disp, k, false
+				}
+			}
+			return "", fluentNone, false
+		}
+	}
+
 	fun := unwrapParens(call.Fun)
 	switch f := fun.(type) {
 	case *ast.IndexExpr:
@@ -444,18 +493,18 @@ func (w *discardedFluentWalker) matchConstructor(call *ast.CallExpr) (displayNam
 		if local, ok := w.localFuncs[name]; ok {
 			return name, local, false
 		}
-		if w.imports.pkgName == "ui" || w.imports.uiDotImport {
+		if w.imports.inUI || w.imports.uiDotImport {
 			if k, ok := uiEntryConstructors[name]; ok {
 				return name, k, true
 			}
 		}
-		if (w.imports.pkgName == "theme" || w.imports.themeDotImport) && themeConstructors[name] {
+		if (w.imports.inTheme || w.imports.themeDotImport) && themeConstructors[name] {
 			return name, fluentTheme, false
 		}
-		if (w.imports.pkgName == "i18n" || w.imports.i18nDotImport) && i18nMessageConstructors[name] {
+		if (w.imports.inI18n || w.imports.i18nDotImport) && i18nMessageConstructors[name] {
 			return name, fluentI18nMessage, false
 		}
-		if w.imports.pkgName == "ggui" || w.imports.gguiDotImport {
+		if w.imports.inGGUI || w.imports.gguiDotImport {
 			if gguiEnvConstructors[name] {
 				return name, fluentEnv, false
 			}
@@ -463,7 +512,7 @@ func (w *discardedFluentWalker) matchConstructor(call *ast.CallExpr) (displayNam
 				return name, fluentConstraints, false
 			}
 		}
-		if (w.imports.pkgName == "layout" || w.layoutImps.dotImport) && constraintsConstructors[name] {
+		if (w.imports.inLayout || w.imports.layoutDotImport) && constraintsConstructors[name] {
 			return name, fluentConstraints, false
 		}
 
@@ -493,7 +542,7 @@ func (w *discardedFluentWalker) matchConstructor(call *ast.CallExpr) (displayNam
 				return pkg + "." + name, fluentConstraints, false
 			}
 		}
-		if w.layoutImps.aliases[pkg] && constraintsConstructors[name] {
+		if w.imports.layoutAliases[pkg] && constraintsConstructors[name] {
 			return pkg + "." + name, fluentConstraints, false
 		}
 	}
@@ -643,6 +692,11 @@ func (w *discardedFluentWalker) inferExpr(expr ast.Expr) fluentKind {
 	if expr == nil {
 		return fluentNone
 	}
+	if w.info != nil {
+		if t := w.info.TypeOf(expr); isValidType(t) {
+			return fluentKindFromTypesType(t)
+		}
+	}
 	expr = unwrapParens(expr)
 	switch e := expr.(type) {
 	case *ast.Ident:
@@ -686,6 +740,11 @@ func (w *discardedFluentWalker) checkExprStmt(s *ast.ExprStmt) {
 	if !ok {
 		return
 	}
+	if w.info != nil {
+		if tv, exists := w.info.Types[call]; exists && tv.IsVoid() {
+			return
+		}
+	}
 	root, methods := w.unwindCallChain(call)
 
 	// Bare entry constructor with no chained methods (e.g. ui.Tab(...), ui.Toast(...)).
@@ -702,7 +761,24 @@ func (w *discardedFluentWalker) checkExprStmt(s *ast.ExprStmt) {
 		return
 	}
 
-	// Infer the receiver kind immediately before the final method in the chain.
+	lastMethod := methods[len(methods)-1]
+
+	// Authoritative go/types path when receiver type is resolved.
+	if w.info != nil {
+		if lastSel := outerCallSelector(call); lastSel != nil {
+			if recvT := w.info.TypeOf(lastSel.X); isValidType(recvT) {
+				recvKind := fluentKindFromTypesType(recvT)
+				if recvKind != fluentNone {
+					if flagged, msg := isDiscardedFluentCall(recvKind, lastMethod); flagged {
+						w.report(call.Pos(), msg)
+					}
+				}
+				return
+			}
+		}
+	}
+
+	// AST fallback when go/types did not resolve the receiver type.
 	var recvKind fluentKind
 	if rootCall, ok := unwrapParens(root).(*ast.CallExpr); ok {
 		_, recvKind, _ = w.matchConstructor(rootCall)
@@ -719,7 +795,6 @@ func (w *discardedFluentWalker) checkExprStmt(s *ast.ExprStmt) {
 		return
 	}
 
-	lastMethod := methods[len(methods)-1]
 	if flagged, msg := isDiscardedFluentCall(recvKind, lastMethod); flagged {
 		w.report(call.Pos(), msg)
 	}

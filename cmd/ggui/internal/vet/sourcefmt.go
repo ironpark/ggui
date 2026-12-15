@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"go/types"
 	"strconv"
 	"unicode/utf8"
 )
@@ -20,8 +21,9 @@ const (
 )
 
 type valType struct {
-	kind    valKind
-	capName string
+	kind       valKind
+	capName    string
+	isStringer bool
 }
 
 func (v valType) kindLabel() string {
@@ -51,18 +53,28 @@ var sourceFmtCaps = map[string]bool{
 	"Port":   true,
 	"Layout": true,
 	"Paint":  true,
+	"Mount":  true,
 }
 
 var reactiveWrappers = map[string]bool{
-	"StateValue":   true,
-	"DerivedValue": true,
-	"Source":       true,
-	"Readable":     true,
-	"Binding":      true,
-	"Lens":         true,
-	"Lifted":       true,
-	"TweenValue":   true,
-	"SpringValue":  true,
+	"StateValue":    true,
+	"DerivedValue":  true,
+	"Source":        true,
+	"Readable":      true,
+	"Binding":       true,
+	"Lens":          true,
+	"Lifted":        true,
+	"TweenValue":    true,
+	"SpringValue":   true,
+	"DraftValue":    true,
+	"ResourceValue": true,
+}
+
+var uiFmtFuncs = map[string]bool{
+	"Captionf": true,
+	"Titlef":   true,
+	"Headingf": true,
+	"Monof":    true,
 }
 
 var i18nStringFuncs = map[string]bool{
@@ -92,24 +104,27 @@ var intTypeNames = map[string]bool{
 
 type sourceFmtWalker struct {
 	fset    *token.FileSet
+	info    *types.Info
 	imports fileImports
 	diags   *[]diagnostic
 	scopes  []map[string]valType
 }
 
-// checkSourceFmt inspects calls to Textf / Captionf / Sprintf (excluding
-// stdlib fmt.Sprintf), flagging capability token arguments, format argument
-// count mismatches, and verb vs unwrapped Source[T] type mismatches.
-func checkSourceFmt(fset *token.FileSet, file *ast.File, diags *[]diagnostic) {
+// checkSourceFmt inspects calls to widget.Textf, ui.Captionf, ui.Titlef,
+// ui.Headingf, ui.Monof, and ggui.Sprintf (excluding stdlib fmt.Sprintf),
+// flagging capability token arguments, format argument count mismatches, and
+// verb vs unwrapped Source[T] / expression type mismatches.
+func checkSourceFmt(fc *fileContext, diags *[]diagnostic) {
 	w := &sourceFmtWalker{
-		fset:    fset,
-		imports: parseFileImports(file),
+		fset:    fc.fset,
+		info:    fc.info,
+		imports: fc.imports,
 		diags:   diags,
 	}
 	// Root package scope: collect package-level vars and consts first so
 	// forward references inside functions resolve cleanly.
 	w.pushScope()
-	for _, decl := range file.Decls {
+	for _, decl := range fc.file.Decls {
 		gd, ok := decl.(*ast.GenDecl)
 		if !ok || (gd.Tok != token.VAR && gd.Tok != token.CONST) {
 			continue
@@ -133,7 +148,7 @@ func checkSourceFmt(fset *token.FileSet, file *ast.File, diags *[]diagnostic) {
 		}
 	}
 
-	for _, decl := range file.Decls {
+	for _, decl := range fc.file.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
 			if d.Body == nil {
@@ -466,21 +481,40 @@ func (w *sourceFmtWalker) walkExpr(expr ast.Expr) {
 }
 
 func (w *sourceFmtWalker) isSourceFmtCall(call *ast.CallExpr) bool {
+	if w.info != nil {
+		if pkgPath, fnName, _, resolved := resolveCallFunc(w.info, call); resolved {
+			switch pkgPath {
+			case pkgPathWidget:
+				return fnName == "Textf"
+			case pkgPathUI:
+				return uiFmtFuncs[fnName]
+			case pkgPathGGUI:
+				return fnName == "Sprintf"
+			default:
+				return false
+			}
+		}
+	}
+
 	fun := unwrapParens(call.Fun)
 	switch f := fun.(type) {
 	case *ast.Ident:
-		return f.Name == "Textf" || f.Name == "Captionf" || f.Name == "Sprintf"
+		return f.Name == "Textf" || uiFmtFuncs[f.Name] || f.Name == "Sprintf"
 	case *ast.SelectorExpr:
-		switch f.Sel.Name {
-		case "Textf", "Captionf":
-			return true
-		case "Sprintf":
-			// Skip stdlib fmt.Sprintf (which does not unwrap Source[T] and is
-			// already checked by `go vet`'s printf analyzer).
-			if pkg, ok := unwrapParens(f.X).(*ast.Ident); ok && w.imports.fmtAliases[pkg.Name] {
+		pkg, ok := unwrapParens(f.X).(*ast.Ident)
+		if !ok {
+			return false
+		}
+		switch {
+		case f.Sel.Name == "Textf":
+			return w.imports.widgetAliases[pkg.Name]
+		case uiFmtFuncs[f.Sel.Name]:
+			return w.imports.uiAliases[pkg.Name]
+		case f.Sel.Name == "Sprintf":
+			if w.imports.fmtAliases[pkg.Name] {
 				return false
 			}
-			return true
+			return w.imports.gguiAliases[pkg.Name]
 		}
 	}
 	return false
@@ -559,7 +593,7 @@ func (w *sourceFmtWalker) checkCall(call *ast.CallExpr) {
 			}
 			continue
 		}
-		if !verbCompatible(v.verb, vt.kind) {
+		if !verbCompatible(v.verb, vt) {
 			w.report(valArgs[idx].Pos(), fmt.Sprintf("format verb %s does not match argument %d of type %s", v.raw, v.argIdx, vt.kindLabel()))
 		}
 	}
@@ -572,21 +606,24 @@ func pluralArg(n int) string {
 	return "arguments"
 }
 
-func verbCompatible(verb rune, kind valKind) bool {
-	if kind == kindUnknown {
+func verbCompatible(verb rune, vt valType) bool {
+	if vt.kind == kindUnknown {
 		return true
 	}
 	switch verb {
 	case 'v', 'T':
 		return true
-	case 'd', 'b', 'o', 'O', 'x', 'X', 'c', 'U':
-		return kind == kindInt
+	case 'd', 'b', 'o', 'O', 'c', 'U':
+		return vt.kind == kindInt
+	case 'x', 'X':
+		// In Go fmt, %x/%X format integers, floats (hex exponent), strings, and byte slices.
+		return vt.kind == kindInt || vt.kind == kindString || vt.kind == kindFloat
 	case 'f', 'F', 'e', 'E', 'g', 'G':
-		return kind == kindFloat
+		return vt.kind == kindFloat
 	case 's', 'q':
-		return kind == kindString
+		return vt.kind == kindString || vt.isStringer
 	case 't':
-		return kind == kindBool
+		return vt.kind == kindBool
 	case 'p':
 		return false
 	default:
@@ -594,9 +631,79 @@ func verbCompatible(verb rune, kind valKind) bool {
 	}
 }
 
+func hasStringerOrError(t types.Type) bool {
+	if !isValidType(t) {
+		return false
+	}
+	for _, method := range []string{"String", "Error"} {
+		obj, _, _ := types.LookupFieldOrMethod(t, true, nil, method)
+		fn, ok := obj.(*types.Func)
+		if !ok {
+			continue
+		}
+		sig, ok := fn.Type().(*types.Signature)
+		if !ok || sig.Params().Len() != 0 || sig.Results().Len() != 1 {
+			continue
+		}
+		if basic, ok := types.Unalias(sig.Results().At(0).Type()).Underlying().(*types.Basic); ok && basic.Info()&types.IsString != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func valTypeFromTypesType(t types.Type) valType {
+	if !isValidType(t) {
+		return valType{}
+	}
+	t = types.Unalias(t)
+
+	if capName := matchCapabilityTypesType(t, sourceFmtCaps); capName != "" {
+		return valType{kind: kindCap, capName: capName}
+	}
+
+	// Unwrap reactive wrappers (both pointer and interface/value forms).
+	if pkgPath, name, isPtr, named, ok := namedTypeInfo(t); ok {
+		if (pkgPath == pkgPathGGUI || pkgPath == pkgPathReactive) && reactiveWrappers[name] && named.TypeArgs().Len() >= 1 {
+			return valTypeFromTypesType(named.TypeArgs().At(0))
+		}
+		if pkgPath == pkgPathI18n && name == "Message" {
+			return valType{kind: kindString}
+		}
+		if isPtr {
+			return valType{}
+		}
+	}
+
+	if isPointerType(t) {
+		return valType{}
+	}
+
+	isStr := hasStringerOrError(t)
+	if basic, ok := t.Underlying().(*types.Basic); ok {
+		info := basic.Info()
+		switch {
+		case info&types.IsInteger != 0:
+			return valType{kind: kindInt, isStringer: isStr}
+		case info&types.IsFloat != 0:
+			return valType{kind: kindFloat, isStringer: isStr}
+		case info&types.IsString != 0:
+			return valType{kind: kindString, isStringer: isStr}
+		case info&types.IsBoolean != 0:
+			return valType{kind: kindBool, isStringer: isStr}
+		}
+	}
+	return valType{isStringer: isStr}
+}
+
 func (w *sourceFmtWalker) typeExprToValType(expr ast.Expr) valType {
 	if expr == nil {
 		return valType{}
+	}
+	if w.info != nil {
+		if tv, ok := w.info.Types[expr]; ok && isValidType(tv.Type) {
+			return valTypeFromTypesType(tv.Type)
+		}
 	}
 	expr = unwrapParens(expr)
 	if capName := w.imports.matchCapabilityType(expr, sourceFmtCaps); capName != "" {
@@ -625,7 +732,7 @@ func (w *sourceFmtWalker) typeExprToValType(expr ast.Expr) valType {
 		case "bool":
 			return valType{kind: kindBool}
 		case "Message":
-			if w.imports.pkgName == "i18n" || w.imports.i18nDotImport {
+			if w.imports.inI18n || w.imports.i18nDotImport {
 				return valType{kind: kindString}
 			}
 		}
@@ -661,7 +768,7 @@ func (w *sourceFmtWalker) unwrapReactiveType(expr ast.Expr) (ast.Expr, bool) {
 			return firstArg, true
 		}
 	case *ast.SelectorExpr:
-		if pkg, ok := unwrapParens(b.X).(*ast.Ident); ok && w.imports.gguiAliases[pkg.Name] && reactiveWrappers[b.Sel.Name] {
+		if pkg, ok := unwrapParens(b.X).(*ast.Ident); ok && (w.imports.gguiAliases[pkg.Name] || w.imports.reactiveAliases[pkg.Name]) && reactiveWrappers[b.Sel.Name] {
 			return firstArg, true
 		}
 	}
@@ -678,6 +785,11 @@ func (w *sourceFmtWalker) funcLitReturnValType(fl *ast.FuncLit) valType {
 func (w *sourceFmtWalker) inferExpr(expr ast.Expr) valType {
 	if expr == nil {
 		return valType{}
+	}
+	if w.info != nil {
+		if t := w.info.TypeOf(expr); isValidType(t) {
+			return valTypeFromTypesType(t)
+		}
 	}
 	expr = unwrapParens(expr)
 	switch e := expr.(type) {
@@ -724,7 +836,7 @@ func (w *sourceFmtWalker) inferExpr(expr ast.Expr) valType {
 			if lx.kind == kindFloat || ly.kind == kindFloat {
 				return valType{kind: kindFloat}
 			}
-			if lx.kind == kindInt || ly.kind == kindInt {
+			if lx.kind == kindInt && ly.kind == kindInt {
 				return valType{kind: kindInt}
 			}
 		case token.SUB, token.MUL, token.QUO:
@@ -732,7 +844,7 @@ func (w *sourceFmtWalker) inferExpr(expr ast.Expr) valType {
 			if lx.kind == kindFloat || ly.kind == kindFloat {
 				return valType{kind: kindFloat}
 			}
-			if lx.kind == kindInt || ly.kind == kindInt {
+			if lx.kind == kindInt && ly.kind == kindInt {
 				return valType{kind: kindInt}
 			}
 		case token.REM, token.AND, token.OR, token.XOR, token.SHL, token.SHR, token.AND_NOT:
@@ -780,7 +892,7 @@ func (w *sourceFmtWalker) inferCall(call *ast.CallExpr) valType {
 	}
 
 	isGGUICall := recvExpr == nil
-	isI18nCall := recvExpr == nil && (w.imports.pkgName == "i18n" || w.imports.i18nDotImport)
+	isI18nCall := recvExpr == nil && (w.imports.inI18n || w.imports.i18nDotImport)
 	if id, ok := recvExpr.(*ast.Ident); ok {
 		if w.imports.gguiAliases[id.Name] {
 			isGGUICall = true

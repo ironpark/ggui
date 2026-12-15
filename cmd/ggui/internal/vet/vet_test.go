@@ -985,7 +985,7 @@ func TestDiscardedWidgetModulePointerVsValue(t *testing.T) {
 	makeMod := func(t *testing.T, boxRetType string) string {
 		t.Helper()
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/testmod\n\ngo 1.24\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module github.com/ironpark/ggui\n\ngo 1.24\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		widgetDir := filepath.Join(dir, "widget")
@@ -1004,7 +1004,7 @@ func TestDiscardedWidgetModulePointerVsValue(t *testing.T) {
 			t.Fatal(err)
 		}
 		appSrc := `package app
-import "example.com/testmod/widget"
+import "github.com/ironpark/ggui/widget"
 func use() {
 	b := widget.Box()
 	b.Pad(16)
@@ -1503,5 +1503,493 @@ func f(env Env, c Constraints, m Message, t Tokens, e TabEntry) {
 `
 	if diags := filterCheck(checkSrc(t, otherPkg), "discardedfluent"); len(diags) != 0 {
 		t.Fatalf("expected 0 discardedfluent diagnostics for non-ggui package, got %+v", diags)
+	}
+}
+
+// --- Stage 5.1 regression tests ---
+
+func TestExternalModuleReplacePointerSetters(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	// Simulated ggui module with pointer-returning widget.Box.
+	gguiDir := filepath.Join(root, "ggui")
+	if err := os.MkdirAll(filepath.Join(gguiDir, "widget"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gguiDir, "go.mod"), []byte("module github.com/ironpark/ggui\n\ngo 1.24\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gguiDir, "ggui.go"), []byte("package ggui\ntype Widget interface{ Layout(); Paint() }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	widgetSrc := `package widget
+import "github.com/ironpark/ggui"
+type BoxWidget struct{}
+func Box(child ggui.Widget) *BoxWidget { return &BoxWidget{} }
+func (b *BoxWidget) Width(w float64) *BoxWidget { return b }
+func (b *BoxWidget) Height(h float64) *BoxWidget { return b }
+func (b *BoxWidget) Layout() {}
+func (b *BoxWidget) Paint() {}
+`
+	if err := os.WriteFile(filepath.Join(gguiDir, "widget", "box.go"), []byte(widgetSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// External consumer module importing github.com/ironpark/ggui via replace.
+	appDir := filepath.Join(root, "app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appGoMod := "module example.com/sqliteapp\n\ngo 1.24\n\nrequire github.com/ironpark/ggui v0.0.0\n\nreplace github.com/ironpark/ggui => ../ggui\n"
+	if err := os.WriteFile(filepath.Join(appDir, "go.mod"), []byte(appGoMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cleanAppSrc := `package main
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(child ggui.Widget) ggui.Widget {
+	box := widget.Box(child)
+	box.Width(320)
+	box.Height(240)
+	return box
+}
+`
+	if err := os.WriteFile(filepath.Join(appDir, "main.go"), []byte(cleanAppSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	diags, err := AnalyzePaths([]string{appDir + "/..."}, Options{})
+	if err != nil {
+		t.Fatalf("AnalyzePaths error: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("external replace module with *BoxWidget setters: expected 0 diagnostics, got %+v", diags)
+	}
+
+	// Bare discarded constructor call must still be flagged.
+	bareSrc := `package main
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(child ggui.Widget) {
+	widget.Box(child)
+}
+`
+	if err := os.WriteFile(filepath.Join(appDir, "bare.go"), []byte(bareSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	diags, err = AnalyzePaths([]string{appDir + "/..."}, Options{})
+	if err != nil {
+		t.Fatalf("AnalyzePaths error: %v", err)
+	}
+	if len(diags) != 1 || diags[0].Check != "discardedwidget" {
+		t.Fatalf("expected 1 discardedwidget diagnostic for bare widget.Box, got %+v", diags)
+	}
+}
+
+func TestLocalInternalUIPackageNotTreatedAsGGUI(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/myapp\n\ngo 1.24\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	uiDir := filepath.Join(dir, "internal", "ui")
+	if err := os.MkdirAll(uiDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	uiSrc := `package ui
+type TabEntry struct{}
+func (t TabEntry) Disabled(v bool) TabEntry { return t }
+func Alert(msg string) string { return msg }
+func Tab(name string) TabEntry { return TabEntry{} }
+func Card(x any) any { return x }
+func Titlef(format string, args ...any) string { return format }
+func useLocal() {
+	Alert("hello")
+	Tab("general")
+	Titlef("%d", "not-an-int")
+}
+`
+	if err := os.WriteFile(filepath.Join(uiDir, "ui.go"), []byte(uiSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mainSrc := `package main
+import "example.com/myapp/internal/ui"
+func main() {
+	ui.Alert("hello")
+	ui.Tab("general").Disabled(true)
+	ui.Titlef("%d", "not-an-int")
+	_ = ui.Card("x")
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(mainSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	diags, err := AnalyzePaths([]string{dir + "/..."}, Options{})
+	if err != nil {
+		t.Fatalf("AnalyzePaths error: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("local example.com/myapp/internal/ui must produce 0 diagnostics, got %+v", diags)
+	}
+}
+
+func TestMisplacedRoleProxiesStackAndLocalFlexItem(t *testing.T) {
+	t.Parallel()
+
+	// All transparent ProxyWidget wrappers around Expanded inside Row -> 0 diagnostics.
+	validProxies := `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+type myOverlay struct{}
+func (m myOverlay) Over(x ggui.Widget) myOverlay { return m }
+func (m myOverlay) Under(x ggui.Widget) myOverlay { return m }
+
+func build(x ggui.Widget, cond ggui.Source[bool], k ggui.EnvKey[int], fn func(), o myOverlay) ggui.Widget {
+	// Non-StackWidget .Over/.Under must not be false-positived.
+	_ = o.Over(widget.Expanded(x)).Under(widget.Spacer())
+
+	return widget.Row(
+		widget.ClipRoundRect(widget.Expanded(x), 8),
+		widget.ClipOval(widget.Expanded(x)),
+		widget.ClipPath(widget.Expanded(x), nil),
+		widget.Blur(widget.Expanded(x), 2),
+		widget.BackdropBlur(widget.Expanded(x), 2),
+		widget.Transform(widget.Expanded(x)),
+		widget.Shortcut(widget.Expanded(x), nil, fn),
+		widget.Styled(widget.Expanded(x)),
+		widget.Focus(widget.Expanded(x)),
+		widget.AutoFocus(widget.Expanded(x)),
+		widget.FadeEdges(widget.Expanded(x), 4),
+		widget.Semantics(widget.Expanded(x), 0, "g"),
+		ggui.Provide(k, 1, widget.Expanded(x)),
+		ggui.WithEnv(func(e ggui.Env) ggui.Env { return e }, widget.Expanded(x)),
+		ggui.Stable(widget.Expanded(x)),
+		ggui.Component(func(ggui.Build) ggui.Widget { return widget.Expanded(x) }),
+		ggui.If(cond, func() ggui.Widget { return widget.Expanded(x) }),
+		widget.Opacity(widget.Expanded(x), 0.5),
+		widget.Tap(widget.Expanded(x), fn),
+	)
+}
+`
+	if diags := filterCheck(checkSrc(t, validProxies), "misplacedrole"); len(diags) != 0 {
+		t.Fatalf("expected 0 misplacedrole diagnostics for transparent proxies in Row and non-Stack .Over/.Under, got %+v", diags)
+	}
+
+	// Local FlexItem variable and transparent-proxy-wrapped FlexItem inside Box -> flagged.
+	badLocal := `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(x ggui.Widget, explicit widget.FlexItem) {
+	item := widget.Expanded(x)
+	_ = widget.Box(item)
+	_ = widget.Box(explicit)
+	wrapped := widget.ClipRoundRect(item, 8)
+	_ = widget.Box(wrapped)
+	_ = widget.Box(widget.Blur(widget.Expanded(x), 2))
+}
+`
+	if diags := filterCheck(checkSrc(t, badLocal), "misplacedrole"); len(diags) != 4 {
+		t.Fatalf("expected 4 misplacedrole diagnostics for local FlexItem & proxy-wrapped roles in Box, got %d (%+v)", len(diags), diags)
+	}
+}
+
+func TestCtxEscapeMountAndEscapingClosures(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{
+			name: "Mount escapes into goroutine and field",
+			src: `package p
+import "github.com/ironpark/ggui"
+type holder struct { m *ggui.Mount }
+func mount(m *ggui.Mount, h *holder) {
+	h.m = m
+	go func() {
+		_ = m
+	}()
+}
+`,
+			want: 2,
+		},
+		{
+			name: "time.AfterFunc captures UI",
+			src: `package p
+import (
+	"time"
+	"github.com/ironpark/ggui"
+)
+func handle(u ggui.UI, s *ggui.StateValue[int]) {
+	time.AfterFunc(time.Second, func() {
+		u.Set(s, 1)
+	})
+}
+`,
+			want: 1,
+		},
+		{
+			name: "context.AfterFunc captures Mount",
+			src: `package p
+import (
+	"context"
+	"github.com/ironpark/ggui"
+)
+func mount(ctx context.Context, m *ggui.Mount) {
+	context.AfterFunc(ctx, func() {
+		_ = m
+	})
+}
+`,
+			want: 1,
+		},
+		{
+			name: "closure capturing capability stored in field, slice, map, channel, and returned",
+			src: `package p
+import "github.com/ironpark/ggui"
+type holder struct { cb func() }
+func escape(u ggui.UI, b ggui.Build, h *holder, ch chan func(), xs []func(), mp map[string]func()) func() {
+	h.cb = func() { _ = u }
+	xs[0] = func() { _ = b }
+	mp["k"] = func() { _ = u }
+	ch <- func() { _ = u }
+	cb := func() { _ = b }
+	return cb
+}
+`,
+			want: 5,
+		},
+		{
+			name: "Post callback capturing outer UI instead of inner UI param",
+			src: `package p
+import "github.com/ironpark/ggui"
+func handle(u ggui.UI, s *ggui.StateValue[int]) {
+	u.Post(func(inner ggui.UI) {
+		u.Set(s, 1)
+	})
+}
+`,
+			want: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			diags := filterCheck(checkSrc(t, tc.src), "ctxescape")
+			if len(diags) != tc.want {
+				t.Fatalf("got %d ctxescape diagnostics (%+v), want %d", len(diags), diags, tc.want)
+			}
+		})
+	}
+}
+
+func TestOffThreadExpandedAndTypedReceivers(t *testing.T) {
+	t.Parallel()
+
+	bad := `package p
+import "github.com/ironpark/ggui"
+func postAnalytics(fn func()) { fn() }
+func worker(s *ggui.StateValue[int]) {
+	s.Set(7)
+}
+func f(s *ggui.StateValue[int], st *ggui.Store[int]) {
+	go s.Set(1)
+	go worker(s)
+	go func() {
+		st.Edit(func(m *int) { *m = 2 })
+		postAnalytics(func() {
+			s.Set(3)
+		})
+	}()
+}
+`
+	diags := filterCheck(checkSrc(t, bad), "offthread")
+	if len(diags) != 4 {
+		t.Fatalf("expected 4 offthread diagnostics (go s.Set, go worker, Store.Edit, postAnalytics), got %d (%+v)", len(diags), diags)
+	}
+
+	// Non-ggui receivers (custom Set/Update/Edit, http.Header) inside goroutines must NOT be flagged.
+	good := `package p
+import "net/http"
+type mySet struct{}
+func (m *mySet) Set(v int) {}
+func (m *mySet) Update(fn func(int) int) {}
+func (m *mySet) Edit(fn func(*int)) {}
+func f(hdr http.Header, ms *mySet) {
+	go func() {
+		hdr.Set("X-Test", "1")
+		ms.Set(1)
+		ms.Update(func(x int) int { return x })
+		ms.Edit(func(x *int) {})
+	}()
+	go ms.Set(2)
+}
+`
+	if diags := filterCheck(checkSrc(t, good), "offthread"); len(diags) != 0 {
+		t.Fatalf("expected 0 offthread diagnostics for non-ggui Set/Update/Edit receivers, got %+v", diags)
+	}
+}
+
+func TestSnapshotReadExpandedBuilders(t *testing.T) {
+	t.Parallel()
+
+	bad := `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(app *ggui.App, cond ggui.Source[bool], n *ggui.StateValue[int]) {
+	_ = ggui.If(cond, func() ggui.Widget { return widget.Text("a") }).
+		ElseIf(cond, func() ggui.Widget { return widget.Textf("%d", n.Get()) }).
+		Else(func() ggui.Widget { return widget.Textf("%d", n.Get()) })
+	_, _ = app.OpenWindow(ggui.Config{}, func(b ggui.Build) ggui.Widget {
+		return widget.Textf("%d", n.Get())
+	})
+}
+`
+	diags := filterCheck(checkSrc(t, bad), "snapshotread")
+	if len(diags) != 3 {
+		t.Fatalf("expected 3 snapshotread diagnostics (ElseIf, Else, OpenWindow), got %d (%+v)", len(diags), diags)
+	}
+}
+
+func TestSourceFmtTypedFieldsArithmeticHexAndUITextFuncs(t *testing.T) {
+	t.Parallel()
+
+	// Typed struct fields, float arithmetic, %x with string, and ui.Titlef/Headingf/Monof.
+	good := `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+type model struct {
+	total float64
+	name  string
+}
+func ok(m model, strSrc ggui.Source[string]) {
+	_ = widget.Textf("%.1f", m.total-1)
+	_ = widget.Textf("%x %X", m.name, strSrc)
+	_ = ui.Titlef("%s", m.name)
+	_ = ui.Headingf("%.1f", m.total-1)
+	_ = ui.Monof("%x", m.name)
+}
+`
+	if diags := filterCheck(checkSrc(t, good), "sourcefmt"); len(diags) != 0 {
+		t.Fatalf("expected 0 sourcefmt diagnostics for float arithmetic and %%x with string, got %+v", diags)
+	}
+
+	bad := `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+type model struct {
+	name string
+}
+func fail(m model, strSrc ggui.Source[string], mt *ggui.Mount) {
+	_ = widget.Textf("%d", m.name)
+	_ = ui.Titlef("%d", strSrc)
+	_ = ui.Headingf("%d", strSrc)
+	_ = ui.Monof("%d", strSrc)
+	_ = widget.Textf("%v", mt)
+}
+`
+	diags := filterCheck(checkSrc(t, bad), "sourcefmt")
+	if len(diags) != 5 {
+		t.Fatalf("expected 5 sourcefmt diagnostics, got %d (%+v)", len(diags), diags)
+	}
+}
+
+func TestPaintDirectUnrelatedTypesNotFlagged(t *testing.T) {
+	t.Parallel()
+
+	// Unrelated non-ggui Canvas and non-Widget helper must not be flagged.
+	src := `package p
+type Canvas struct{}
+type Brush struct{}
+func (b *Brush) Paint(dst *Canvas, r int) {}
+type Painter struct{ brush *Brush }
+func (p *Painter) Paint(dst *Canvas, r int) {
+	p.brush.Paint(dst, r)
+}
+`
+	if diags := filterCheck(checkSrc(t, src), "paintdirect"); len(diags) != 0 {
+		t.Fatalf("expected 0 paintdirect diagnostics for non-ggui Canvas/Brush, got %+v", diags)
+	}
+}
+
+func TestDriverNonRecursiveHiddenAndBuildIgnore(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	badSrc := `package p
+func f(sig *StateValue[int]) {
+	go func() {
+		sig.Set(1)
+	}()
+}
+`
+	// Direct file in root is clean.
+	if err := os.WriteFile(filepath.Join(root, "ok.go"), []byte("package p\nfunc ok() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Subdirectory has a real issue (only discovered with /...).
+	subDir := filepath.Join(root, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "bad.go"), []byte(badSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Hidden directory, vendor, testdata, third_party must all be skipped even with /...
+	for _, skip := range []string{".hidden", "vendor", "testdata", "third_party"} {
+		d := filepath.Join(root, skip)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "bad.go"), []byte(badSrc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Files with //go:build ignore or // +build ignore must be skipped.
+	if err := os.WriteFile(filepath.Join(root, "ignored1.go"), []byte("//go:build ignore\n\n"+badSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "ignored2.go"), []byte("// +build ignore\n\n"+badSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-recursive root: does NOT descend into sub/, skips ignored files -> 0 diagnostics.
+	diags, err := AnalyzePaths([]string{root}, Options{})
+	if err != nil {
+		t.Fatalf("AnalyzePaths(non-recursive) error: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("AnalyzePaths(non-recursive): expected 0 diagnostics, got %+v", diags)
+	}
+
+	// Recursive root/...: finds ONLY sub/bad.go (skips .hidden, vendor, testdata, third_party, build ignore).
+	diags, err = AnalyzePaths([]string{root + "/..."}, Options{})
+	if err != nil {
+		t.Fatalf("AnalyzePaths(recursive) error: %v", err)
+	}
+	if len(diags) != 1 || !strings.HasSuffix(diags[0].Pos.Filename, filepath.Join("sub", "bad.go")) {
+		t.Fatalf("AnalyzePaths(recursive): expected 1 diagnostic in sub/bad.go, got %+v", diags)
 	}
 }
