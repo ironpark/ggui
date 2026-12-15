@@ -17,7 +17,7 @@ import (
 // written in English.
 
 // now is the time Since measures from; a test replaces it.
-var now = time.Now
+var now = ggui.ClockTime
 
 // timeArg is the value a Since or a Date message holds.
 type timeArg struct {
@@ -27,15 +27,22 @@ type timeArg struct {
 
 // Since returns how long ago t was, or how long until it is, in words:
 // "just now", "5 minutes ago", "in 2 days"; in Korean "방금", "5분 전",
-// "2일 후". It is measured when it is read, at layout: nothing lays it out
-// again as time passes, so a list showing it refreshes it with a state of
-// its own that changes every minute or so.
+// "2일 후". When evaluated reactively (such as in widget.Textf or Derived),
+// it registers a frame-clock wake at the exact next unit boundary so it
+// advances automatically as time passes or Probe.Advance steps the clock.
 //
 // A catalog words it under "just now" in Messages and, in Plurals, "%d
 // minute ago", "%d hour ago", "%d day ago", "%d week ago", "%d month ago"
 // and "%d year ago", and the same starting "in %d" for the future.
 func Since(t time.Time) Message {
-	return Message{kind: kindSince, args: &[]any{timeArg{t: t}}}
+	return newMessage(msgData{kind: kindSince, args: &[]any{timeArg{t: t}}})
+}
+
+// SinceOf returns a reactive relative-time message whose timestamp is read
+// from t on each evaluation. It panics if t is nil or invalid.
+func SinceOf(t ggui.Source[time.Time]) Message {
+	requireSource(t, "i18n.SinceOf")
+	return newMessage(msgData{kind: kindSinceOf, args: &[]any{t}})
 }
 
 // spans are Since's units, largest first: how long one is and the
@@ -52,8 +59,9 @@ var spans = []struct {
 	{time.Minute, "%d minute ago", "%d minutes ago", "in %d minute", "in %d minutes"},
 }
 
-func (l *Localizer) since(tag string, t time.Time) string {
-	d := now().Sub(t)
+func (l *Localizer) since(tag string, t time.Time, schedule bool) string {
+	cur := now()
+	d := cur.Sub(t)
 	future := d < 0
 	var abs uint64
 	if future {
@@ -65,16 +73,35 @@ func (l *Localizer) since(tag string, t time.Time) string {
 	} else {
 		abs = uint64(d)
 	}
-	for _, s := range spans {
+	for idx, s := range spans {
 		sd := uint64(s.d)
 		if abs < sd {
 			continue
 		}
 		n := int(abs / sd)
-		if future {
-			return l.plural(tag, n, s.in, s.inN, "", nil)
+		if schedule {
+			var nextWake time.Time
+			if future {
+				rem := time.Duration(abs%sd) + time.Millisecond
+				nextWake = cur.Add(rem)
+			} else {
+				rem := sd - abs%sd
+				if idx > 0 {
+					if toLarger := uint64(spans[idx-1].d) - abs; toLarger < rem {
+						rem = toLarger
+					}
+				}
+				nextWake = cur.Add(time.Duration(rem))
+			}
+			ggui.WakeAt(nextWake)
 		}
-		return l.plural(tag, n, s.ago, s.agoN, "", nil)
+		if future {
+			return l.plural(ggui.Read{}, false, tag, n, s.in, s.inN, "", nil)
+		}
+		return l.plural(ggui.Read{}, false, tag, n, s.ago, s.agoN, "", nil)
+	}
+	if schedule {
+		ggui.WakeAt(t.Add(time.Minute))
 	}
 	return l.text(tag, "just now", "")
 }
@@ -86,7 +113,14 @@ func (l *Localizer) since(tag string, t time.Time) string {
 // A catalog words it under "%d byte" in Plurals and "%s KB", "%s MB",
 // "%s GB", "%s TB" and "%s PB" in Messages.
 func Bytes(n int64) Message {
-	return Message{kind: kindBytes, args: &[]any{n}}
+	return newMessage(msgData{kind: kindBytes, args: &[]any{n}})
+}
+
+// BytesOf returns a reactive byte-size message whose count is read from n on
+// each evaluation. It panics if n is nil or invalid.
+func BytesOf(n ggui.Source[int64]) Message {
+	requireSource(n, "i18n.BytesOf")
+	return newMessage(msgData{kind: kindBytesOf, args: &[]any{n}})
 }
 
 var byteUnits = []string{"%s KB", "%s MB", "%s GB", "%s TB", "%s PB", "%s EB"}
@@ -94,7 +128,7 @@ var byteUnits = []string{"%s KB", "%s MB", "%s GB", "%s TB", "%s PB", "%s EB"}
 func (l *Localizer) bytes(tag string, n int64) string {
 	abs := math.Abs(float64(n))
 	if abs < 1000 {
-		return l.plural(tag, int(n), "%d byte", "%d bytes", "", nil)
+		return l.plural(ggui.Read{}, false, tag, int(n), "%d byte", "%d bytes", "", nil)
 	}
 	v, unit := abs, -1
 	for v >= 1000 && unit < len(byteUnits)-1 {
@@ -115,7 +149,7 @@ func (l *Localizer) bytes(tag string, n int64) string {
 	if n < 0 {
 		s = "-" + s
 	}
-	return l.format(tag, l.text(tag, byteUnits[unit], ""), []any{s})
+	return l.format(ggui.Read{}, false, tag, l.text(tag, byteUnits[unit], ""), []any{s})
 }
 
 // Number returns n written as the language writes numbers: its digits
@@ -126,19 +160,43 @@ func (l *Localizer) bytes(tag string, n int64) string {
 // A catalog gives its separators as the Messages "." and "," with the
 // contexts "decimal separator" and "group separator": ". [decimal
 // separator]" and ", [group separator]".
-func Number[N ggui.Number](n N) Message {
-	var v any
+func normalizeNumber[N ggui.Number](n N) any {
 	switch r := reflect.ValueOf(n); r.Kind() {
 	case reflect.Float32:
-		v = float32(r.Float())
+		return float32(r.Float())
 	case reflect.Float64:
-		v = r.Float()
+		return r.Float()
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		v = r.Uint()
+		return r.Uint()
 	default:
-		v = r.Int()
+		return r.Int()
 	}
-	return Message{kind: kindNumber, args: &[]any{v}}
+}
+
+func Number[N ggui.Number](n N) Message {
+	return newMessage(msgData{kind: kindNumber, args: &[]any{normalizeNumber(n)}})
+}
+
+type numSource interface {
+	readNumber(r ggui.Read, hasRead bool) any
+	rawSource() any
+}
+
+type numberReader[N ggui.Number] struct {
+	src ggui.Source[N]
+}
+
+func (nr numberReader[N]) readNumber(r ggui.Read, hasRead bool) any {
+	return normalizeNumber(readSource(r, hasRead, nr.src))
+}
+
+func (nr numberReader[N]) rawSource() any { return nr.src }
+
+// NumberOf returns a reactive localized number message whose value is read from
+// n on each evaluation. It panics if n is nil or invalid.
+func NumberOf[N ggui.Number](n ggui.Source[N]) Message {
+	requireSource(n, "i18n.NumberOf")
+	return newMessage(msgData{kind: kindNumberOf, args: &[]any{numberReader[N]{src: n}}})
 }
 
 // number writes v, an int64, a uint64, a float32 or a float64, in tag.
@@ -215,8 +273,20 @@ var dateLayouts = [...]string{
 // are translated under their English with the contexts "month" and
 // "weekday", as "January [month]", "Jan [month]", "Monday [weekday]" and
 // "Mon [weekday]".
+type dateSourceArg struct {
+	t     ggui.Source[time.Time]
+	style DateStyle
+}
+
 func Date(t time.Time, style DateStyle) Message {
-	return Message{kind: kindDate, args: &[]any{timeArg{t: t, style: style}}}
+	return newMessage(msgData{kind: kindDate, args: &[]any{timeArg{t: t, style: style}}})
+}
+
+// DateOf returns a reactive localized date message whose time is read from t
+// on each evaluation. It panics if t is nil or invalid.
+func DateOf(t ggui.Source[time.Time], style DateStyle) Message {
+	requireSource(t, "i18n.DateOf")
+	return newMessage(msgData{kind: kindDateOf, args: &[]any{dateSourceArg{t: t, style: style}}})
 }
 
 func (l *Localizer) date(tag string, t time.Time, style DateStyle) string {

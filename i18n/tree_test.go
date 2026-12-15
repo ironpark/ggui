@@ -2,6 +2,7 @@ package i18n_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/i18n"
@@ -124,5 +125,88 @@ func TestOfWithoutAProviderIsTheSourceLanguage(t *testing.T) {
 	}
 	if i18n.Of(ggui.Env{}) == nil {
 		t.Error("Of returned nil")
+	}
+}
+
+func TestSinceAndSinceOfAdvanceWithProbeClockInTextf(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, time.November, 18, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return base })()
+
+	ts := ggui.State(base.Add(2 * time.Minute)) // future: "in 2 minutes"
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(
+			ggui.Cached(widget.Textf("Past: %s", i18n.Since(base))),
+			widget.Textf("Dynamic: %s", i18n.SinceOf(ts)),
+		)
+	}, ggui.Sz(400, 120))
+	defer p.Close()
+
+	p.Frame()
+	if !shown(p, "Past: just now") || !shown(p, "Dynamic: in 2 minutes") {
+		t.Fatalf("initial:\n%s", p.Semantics())
+	}
+
+	// Advancing by 1ms crosses "in 2 minutes" -> "in 1 minute", while Past stays "just now".
+	p.Advance(time.Millisecond)
+	if !shown(p, "Past: just now") || !shown(p, "Dynamic: in 1 minute") {
+		t.Fatalf("after +1ms:\n%s", p.Semantics())
+	}
+
+	// Intermediate step (+30s) must not drop the pending wake for Past (at +1m).
+	p.Advance(30 * time.Second)
+	if !shown(p, "Past: just now") || !shown(p, "Dynamic: in 1 minute") {
+		t.Fatalf("after +30s:\n%s", p.Semantics())
+	}
+
+	// Crossing +1m updates Past (even inside Cached!) and Dynamic ("in 1 minute" -> "just now").
+	p.Advance(30 * time.Second)
+	if !shown(p, "Past: 1 minute ago") || !shown(p, "Dynamic: just now") {
+		t.Fatalf("after +1m:\n%s", p.Semantics())
+	}
+
+	// Crossing +2m advances Past to "2 minutes ago".
+	p.Advance(time.Minute)
+	if !shown(p, "Past: 2 minutes ago") || !shown(p, "Dynamic: just now") {
+		t.Fatalf("after +2m:\n%s", p.Semantics())
+	}
+
+	// Crossing +58m reaches +1h -> Past becomes "1 hour ago" and Dynamic becomes "58 minutes ago".
+	p.Advance(58 * time.Minute)
+	if !shown(p, "Past: 1 hour ago") || !shown(p, "Dynamic: 58 minutes ago") {
+		t.Fatalf("after +1h:\n%s", p.Semantics())
+	}
+
+	// Mutating the SinceOf source updates immediately.
+	ts.Set(base.Add(60 * time.Minute)) // equals current clock -> "just now"
+	p.Frame()
+	if !shown(p, "Dynamic: just now") {
+		t.Fatalf("after ts.Set(now):\n%s", p.Semantics())
+	}
+}
+
+func TestTextfSubtreeIsolationWithoutCurrentEnvLeakage(t *testing.T) {
+	t.Parallel()
+	shared := i18n.T("New sandbox")
+	sharedFmt := ggui.Sprintf("[%s]", shared)
+	langA := ggui.State("ko")
+	langB := ggui.State("ja")
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(
+			i18n.Provide(i18n.New(langA, ko, ja), widget.Textf("A: %s", sharedFmt)),
+			i18n.Provide(i18n.New(langB, ko, ja), widget.Textf("B: %s", sharedFmt)),
+		)
+	}, ggui.Sz(400, 120))
+	defer p.Close()
+
+	p.Frame()
+	if !shown(p, "A: [새 샌드박스]") || !shown(p, "B: [新しいサンドボックス]") {
+		t.Fatalf("initial subtrees:\n%s", p.Semantics())
+	}
+	langA.Set("ja")
+	langB.Set("ko")
+	p.Frame()
+	if !shown(p, "A: [新しいサンドボックス]") || !shown(p, "B: [새 샌드박스]") {
+		t.Fatalf("after swap:\n%s", p.Semantics())
 	}
 }

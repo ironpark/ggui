@@ -539,6 +539,7 @@ func (l *frameLoop) tick(exact bool) error {
 		now = clk.begin(clk.raw())
 	}
 	setRunning(l)
+	clk.fireWake(now)
 	reactive.CheckStores()
 	l.world().fireTimers(clk.raw())
 	w := l.world()
@@ -730,7 +731,13 @@ func (l *frameLoop) settle(size Size) (err error) {
 		before := reactive.StateGen()
 		if l.root != nil && l.needsLayout(size) {
 			depthBefore := reactive.LayoutDepth()
-			reactive.WithOwner(l.owner, func() { defer reactive.EnterLayout()(); l.rootSize = l.root.Layout(Tight(size), l.layoutEnv()) })
+			f := &l.world().frame
+			reactive.WithOwner(l.owner, func() {
+				f.inLayout.Add(1)
+				defer f.inLayout.Add(-1)
+				defer reactive.EnterLayout()()
+				l.rootSize = l.root.Layout(Tight(size), l.layoutEnv())
+			})
 			if reactive.Debug {
 				if depthAfter := reactive.LayoutDepth(); depthAfter != depthBefore {
 					reactive.ReportOnce("layout-depth-leak",
@@ -899,6 +906,24 @@ type frameClock struct {
 	// blink or a tooltip delay, which need no frame until then.
 	wake time.Time
 
+	// reactiveWake is the earliest pending wake-up requested outside Paint
+	// (e.g. from Layout or a Derived/Effect such as i18n.Since). Unlike wake,
+	// it survives intermediate frames until reached, when fireWake clears it
+	// and increments wakeSig to invalidate subscribers and trigger re-layout.
+	reactiveWake time.Time
+
+	// wakeSig is lazily initialized on first WakeAt and incremented when
+	// reactiveWake is reached, so Layout measurements and Derived/Effects
+	// automatically recompute at clock boundaries.
+	wakeSig *StateValue[uint64]
+
+	// inLayout and inRead count active Layout passes and Read evaluations on
+	// this clock so reactive WakeAt calls (e.g. i18n.Since in Layout/Derived)
+	// set reactiveWake and subscribe wakeSig, while Paint/input WakeAt calls
+	// (carets, scroll snap settle, tooltips, carousels) do not force layout.
+	inLayout atomic.Int32
+	inRead   atomic.Int32
+
 	// pacedStep is the shortest period requested via Paced in this frame,
 	// or zero when no paced widget painted. Coalesced once at takeWake so
 	// mixed paced rates in a window wake strictly at the fastest rate
@@ -989,6 +1014,9 @@ func (f *frameClock) takePacedStep() time.Duration {
 func (f *frameClock) takeWakeAligned(align func(step time.Duration) time.Duration) (wake time.Time, step time.Duration) {
 	f.mu.Lock()
 	w := f.wake
+	if !f.reactiveWake.IsZero() && (w.IsZero() || f.reactiveWake.Before(w)) {
+		w = f.reactiveWake
+	}
 	step = f.pacedStep
 	now := f.now
 	f.wake, f.pacedStep = time.Time{}, 0
@@ -1097,7 +1125,7 @@ func (f *frameClock) setSource(fn func() time.Time) (prev func() time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	prev, f.source = f.source, fn
-	f.now, f.real = time.Time{}, time.Time{}
+	f.now, f.real, f.reactiveWake = time.Time{}, time.Time{}, time.Time{}
 	return prev
 }
 
@@ -1259,6 +1287,37 @@ func Paced(every time.Duration) time.Time {
 	return now
 }
 
+func (f *frameClock) ensureWakeSig() *StateValue[uint64] {
+	f.mu.Lock()
+	sig := f.wakeSig
+	f.mu.Unlock()
+	if sig != nil {
+		return sig
+	}
+	created := Untrack(func() *StateValue[uint64] { return State[uint64](0) })
+	f.mu.Lock()
+	if f.wakeSig == nil {
+		f.wakeSig = created
+	}
+	sig = f.wakeSig
+	f.mu.Unlock()
+	return sig
+}
+
+func (f *frameClock) fireWake(now time.Time) {
+	f.mu.Lock()
+	due := !f.reactiveWake.IsZero() && !now.Before(f.reactiveWake)
+	var sig *StateValue[uint64]
+	if due {
+		f.reactiveWake = time.Time{}
+		sig = f.wakeSig
+	}
+	f.mu.Unlock()
+	if due && sig != nil {
+		sig.Update(func(v uint64) uint64 { return v + 1 })
+	}
+}
+
 // WakeAt asks for a frame at t, for a look that changes at a known time
 // such as a caret blink or a tooltip delay. Nothing is painted before then
 // unless something else asks. The earliest request in a frame wins. A
@@ -1272,13 +1331,21 @@ func WakeAt(t time.Time) {
 	}
 	f := &activeWorld().frame
 	f.mu.Lock()
-	if f.hidden == 0 {
+	active := f.hidden == 0
+	reactiveWake := active && (f.inLayout.Load() > 0 || f.inRead.Load() > 0)
+	if active {
 		if f.wake.IsZero() || t.Before(f.wake) {
 			f.wake = t
+		}
+		if reactiveWake && (f.reactiveWake.IsZero() || t.Before(f.reactiveWake)) {
+			f.reactiveWake = t
 		}
 		f.marks.Add(1)
 	}
 	f.mu.Unlock()
+	if reactiveWake {
+		f.ensureWakeSig().Get()
+	}
 }
 
 // SetClock replaces the raw time source behind Now and every animation,

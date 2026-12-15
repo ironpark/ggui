@@ -39,7 +39,6 @@ func TestSprintfCustomReadablePassesThroughWithoutGetAny(t *testing.T) {
 	state := ggui.State(1)
 	r := formattedReader{state}
 	text := ggui.Sprintf("%v", r)
-	defer text.Dispose()
 	if got := text.Get(); got != "custom reader" {
 		t.Fatalf("custom argument formatted as %q", got)
 	}

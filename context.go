@@ -38,9 +38,16 @@ type Read struct {
 	hasEnv bool
 }
 
+func (Read) isUnformattableHandle() {}
+
 func withRead[T any](env Env, hasEnv bool, fn func(Read) T) T {
 	tok := newTurnToken()
 	defer tok.expire()
+	if l := runningLoop(); l != nil {
+		f := &l.world().frame
+		f.inRead.Add(1)
+		defer f.inRead.Add(-1)
+	}
 	return fn(Read{tok: tok, env: env, hasEnv: hasEnv})
 }
 
@@ -73,6 +80,8 @@ type UI struct {
 	owner *reactive.Computation
 	post  func(func()) bool
 }
+
+func (UI) isUnformattableHandle() {}
 
 func withUI(owner *reactive.Computation, post func(func()) bool, fn func(UI)) {
 	tok := newTurnToken()
@@ -200,6 +209,8 @@ type Port struct {
 	post  func(func()) bool
 }
 
+func (Port) isUnformattableHandle() {}
+
 // Post schedules fn on the UI thread. It returns false if the owning mount,
 // window, or app has already shut down.
 func (p Port) Post(fn func(UI)) bool {
@@ -222,6 +233,8 @@ type Build struct {
 	tok   turnToken
 	owner *reactive.Computation
 }
+
+func (Build) isUnformattableHandle() {}
 
 func withBuild[T any](owner *reactive.Computation, fn func(Build) T) T {
 	tok := newTurnToken()

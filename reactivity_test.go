@@ -620,3 +620,95 @@ func TestDistinctRequiresEqual(t *testing.T) {
 	}()
 	Distinct(State(1), nil)
 }
+
+func TestValidateFormatArgsAndSprintf(t *testing.T) {
+	t.Parallel()
+	var nilState *StateValue[int]
+	var nilDerived *DerivedValue[string]
+	var nilLens *Lens[int]
+	var nilDraft *DraftValue[string]
+	var nilDebounced *DebouncedValue[string]
+	var nilResource *ResourceValue[int]
+	var nilStore *Store[int]
+	var zeroLifted Lifted[string, int]
+	var nilLifted *Lifted[string, int]
+	var nilWidget *ComponentWidget
+	realWidget := Component(func() Widget { return nil })
+	realStore := NewStore(42)
+
+	badArgs := []struct {
+		name string
+		arg  any
+	}{
+		{"nil_state", nilState},
+		{"nil_derived", nilDerived},
+		{"nil_lens", nilLens},
+		{"nil_draft", nilDraft},
+		{"nil_debounced", nilDebounced},
+		{"nil_resource", nilResource},
+		{"resource_value", ResourceValue[int]{}},
+		{"nil_store", nilStore},
+		{"store", realStore},
+		{"zero_lifted", zeroLifted},
+		{"nil_lifted", nilLifted},
+		{"nil_widget", nilWidget},
+		{"widget", realWidget},
+		{"build", Build{}},
+		{"build_ptr", (*Build)(nil)},
+		{"read", Read{}},
+		{"read_ptr", (*Read)(nil)},
+		{"ui", UI{}},
+		{"ui_ptr", (*UI)(nil)},
+		{"port", Port{}},
+		{"port_ptr", (*Port)(nil)},
+	}
+	for _, tc := range badArgs {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("Sprintf(%s) did not panic", tc.name)
+				}
+			}()
+			_ = Sprintf("%v", tc.arg)
+		})
+	}
+
+	// Untyped nil and non-source typed-nil pointers are allowed by fmt.
+	var plainNil *int
+	if got := Sprintf("%v %v", nil, plainNil).Get(); got != "<nil> <nil>" {
+		t.Fatalf("nil formatting = %q, want %q", got, "<nil> <nil>")
+	}
+
+	// Sprintf returns a stateless, comparable Source[string].
+	count := State(3)
+	var src Source[string] = Sprintf("count=%d", count)
+	if got := src.Get(); got != "count=3" {
+		t.Fatalf("Sprintf.Get() = %q", got)
+	}
+	if Sprintf("static") != Sprintf("static") {
+		t.Fatal("zero-arg Sprintf values should compare equal")
+	}
+	if src != src {
+		t.Fatal("same Sprintf value should compare equal without panicking")
+	}
+
+	// FormatEnv passes env directly via Read.Env() without consulting CurrentEnv.
+	tagKey := NewEnvKey[string]("format-env-tag")
+	lift := NewLift(func(r Read, prefix string) string {
+		tag, _ := r.Env().Get(tagKey)
+		return fmt.Sprintf("%s:%s:%d", prefix, tag, r.Get(count))
+	})
+	nested := Sprintf("[%s]", lift.Bind("p"))
+	envA := (Env{}).With(tagKey, "A")
+	envB := (Env{}).With(tagKey, "B")
+	if got := FormatEnv(envA, "out=%s", []any{nested}); got != "out=[p:A:3]" {
+		t.Fatalf("FormatEnv(A) = %q, want %q", got, "out=[p:A:3]")
+	}
+	if got := FormatEnv(envB, "out=%s", []any{nested}); got != "out=[p:B:3]" {
+		t.Fatalf("FormatEnv(B) = %q, want %q", got, "out=[p:B:3]")
+	}
+	count.Set(7)
+	if got := FormatEnv(envA, "out=%s", []any{nested}); got != "out=[p:A:7]" {
+		t.Fatalf("FormatEnv(A) after update = %q, want %q", got, "out=[p:A:7]")
+	}
+}

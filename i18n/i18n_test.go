@@ -224,8 +224,9 @@ func TestKoreanFormatsPickParticles(t *testing.T) {
 
 func TestFormats(t *testing.T) {
 	ref := time.Date(2026, time.November, 18, 12, 0, 0, 0, time.UTC)
+	prev := now
 	now = func() time.Time { return ref }
-	defer func() { now = time.Now }()
+	defer func() { now = prev }()
 	de := &Catalog{Lang: "de", Messages: map[string]string{
 		". [decimal separator]": ",",
 		", [group separator]":   ".",
@@ -404,12 +405,210 @@ func TestLocalizerRegressions(t *testing.T) {
 
 func TestSinceFarFutureNoOverflow(t *testing.T) {
 	ref := time.Date(2026, time.November, 18, 12, 0, 0, 0, time.UTC)
+	prev := now
 	now = func() time.Time { return ref }
-	defer func() { now = time.Now }()
+	defer func() { now = prev }()
 	l := New(ggui.State("en"))
 	// More than 292 years ahead saturates Sub to math.MinInt64.
 	got := l.message(Since(ref.AddDate(500, 0, 0)))
 	if !strings.HasPrefix(got, "in ") || !strings.HasSuffix(got, " years") {
 		t.Errorf("Since(+500y) = %q, want 'in N years'", got)
+	}
+}
+
+func TestMessageSourceComparabilityAndEqual(t *testing.T) {
+	t.Parallel()
+	var _ ggui.Source[string] = T("New sandbox")
+
+	// Messages without arguments compare equal with ==.
+	if T("Open").Context("verb") != T("Open").Context("verb") {
+		t.Fatal("identical messages without args failed ==")
+	}
+	if T("Open") == T("Open").Context("verb") {
+		t.Fatal("different contexts compared equal with ==")
+	}
+
+	// Equal compares messages with arguments element-wise.
+	if !T("Delete %s?", "사과").Equal(T("Delete %s?", "사과")) {
+		t.Fatal("equal messages with literal args reported not Equal")
+	}
+	if T("Delete %s?", "사과").Equal(T("Delete %s?", "수박")) {
+		t.Fatal("messages with different literal args reported Equal")
+	}
+	if !T("Moved to %s", T("Delete %s?", "x")).Equal(T("Moved to %s", T("Delete %s?", "x"))) {
+		t.Fatal("equal nested messages reported not Equal")
+	}
+	if T("Moved to %s", T("Delete %s?", "x")).Equal(T("Moved to %s", T("Delete %s?", "y"))) {
+		t.Fatal("different nested messages reported Equal")
+	}
+
+	s1, s2 := ggui.State("a"), ggui.State("a")
+	if !T("Delete %s?", s1).Equal(T("Delete %s?", s1)) {
+		t.Fatal("messages sharing the same State arg reported not Equal")
+	}
+	if T("Delete %s?", s1).Equal(T("Delete %s?", s2)) {
+		t.Fatal("messages with distinct State args reported Equal")
+	}
+
+	n1, n2 := ggui.State(1), ggui.State(1)
+	if !NOf(n1, "%d file", "%d files").Equal(NOf(n1, "%d file", "%d files")) {
+		t.Fatal("equal NOf messages reported not Equal")
+	}
+	if NOf(n1, "%d file", "%d files").Equal(NOf(n2, "%d file", "%d files")) {
+		t.Fatal("distinct NOf sources reported Equal")
+	}
+
+	b1, b2 := ggui.State(int64(10)), ggui.State(int64(10))
+	if !BytesOf(b1).Equal(BytesOf(b1)) || BytesOf(b1).Equal(BytesOf(b2)) {
+		t.Fatal("BytesOf Equal mismatch")
+	}
+	if !NumberOf(n1).Equal(NumberOf(n1)) || NumberOf(n1).Equal(NumberOf(n2)) {
+		t.Fatal("NumberOf Equal mismatch")
+	}
+	t1, t2 := ggui.State(time.Unix(100, 0)), ggui.State(time.Unix(100, 0))
+	if !DateOf(t1, DateShort).Equal(DateOf(t1, DateShort)) || DateOf(t1, DateShort).Equal(DateOf(t1, DateLong)) || DateOf(t1, DateShort).Equal(DateOf(t2, DateShort)) {
+		t.Fatal("DateOf Equal mismatch")
+	}
+	if !SinceOf(t1).Equal(SinceOf(t1)) || SinceOf(t1).Equal(SinceOf(t2)) {
+		t.Fatal("SinceOf Equal mismatch")
+	}
+	if !(Message{}).Equal(Message{}) || (Message{}).Equal(T("")) {
+		t.Fatal("zero Message Equal mismatch")
+	}
+}
+
+func TestMessageUsesReadEnvWithoutCurrentEnv(t *testing.T) {
+	t.Parallel()
+	locKo := New(ggui.State("ko"), ko)
+	locPt := New(ggui.State("pt-BR"), pt, ptBR)
+	envKo := with(ggui.Env{}, locKo, "ko")
+	envPt := with(ggui.Env{}, locPt, "pt-BR")
+
+	// Shared Message and shared ggui.Sprintf with nested i18n.T resolve purely
+	// through r.Env(), with no CurrentEnv set.
+	shared := T("Moved to %s", ggui.Sprintf("%s", T("Trash")))
+	if got := ggui.FormatEnv(envKo, "%s", []any{shared}); got != "휴지통으로 옮겼습니다" {
+		t.Fatalf("FormatEnv(ko) = %q, want %q", got, "휴지통으로 옮겼습니다")
+	}
+	if got := ggui.FormatEnv(envPt, "%s", []any{shared}); got != "Moved to Lixeira" {
+		t.Fatalf("FormatEnv(pt-BR) = %q, want %q", got, "Moved to Lixeira")
+	}
+	if got := shared.In(envKo); got != "휴지통으로 옮겼습니다" {
+		t.Fatalf("Message.In(ko) = %q", got)
+	}
+	if got := shared.In(envPt); got != "Moved to Lixeira" {
+		t.Fatalf("Message.In(pt-BR) = %q", got)
+	}
+}
+
+func TestReactiveFormatConstructors(t *testing.T) {
+	ref := time.Date(2026, time.November, 18, 12, 0, 0, 0, time.UTC)
+	prev := now
+	now = func() time.Time { return ref }
+	defer func() { now = prev }()
+
+	de := &Catalog{Lang: "de", Messages: map[string]string{
+		". [decimal separator]": ",",
+		", [group separator]":   ".",
+		"Jan 2, 2006":           "2. Jan 2006",
+		"Nov [month]":           "Nov.",
+	}}
+	lang := ggui.State("ru")
+	loc := New(lang, ko, de, ru)
+	env := with(ggui.Env{}, loc, "ru")
+
+	// NOf
+	count := ggui.State(1)
+	nMsg := NOf(count, "%d file", "%d files")
+	if got := nMsg.In(env); got != "1 файл" {
+		t.Fatalf("NOf(1, ru) = %q", got)
+	}
+	count.Set(3)
+	if got := nMsg.In(env); got != "3 файла" {
+		t.Fatalf("NOf(3, ru) = %q", got)
+	}
+	count.Set(5)
+	if got := nMsg.In(env); got != "5 файлов" {
+		t.Fatalf("NOf(5, ru) = %q", got)
+	}
+
+	// BytesOf
+	lang.Set("de")
+	size := ggui.State(int64(1500))
+	bMsg := BytesOf(size)
+	if got := bMsg.In(env); got != "1,5 KB" {
+		t.Fatalf("BytesOf(1500, de) = %q", got)
+	}
+	size.Set(23_400_000)
+	if got := bMsg.In(env); got != "23 MB" {
+		t.Fatalf("BytesOf(23.4M, de) = %q", got)
+	}
+
+	// NumberOf (multiple numeric types)
+	numF := ggui.State(1234567.25)
+	if got := NumberOf(numF).In(env); got != "1.234.567,25" {
+		t.Fatalf("NumberOf(float64, de) = %q", got)
+	}
+	numF.Set(42.5)
+	if got := NumberOf(numF).In(env); got != "42,5" {
+		t.Fatalf("NumberOf(42.5, de) = %q", got)
+	}
+	numU := ggui.State(uint64(10000))
+	lang.Set("en")
+	if got := NumberOf(numU).In(env); got != "10,000" {
+		t.Fatalf("NumberOf(uint64, en) = %q", got)
+	}
+
+	// DateOf
+	dt := ggui.State(ref)
+	dMsg := DateOf(dt, DateMedium)
+	if got := dMsg.In(env); got != "Nov 18, 2026" {
+		t.Fatalf("DateOf(en) = %q", got)
+	}
+	dt.Set(ref.AddDate(0, 0, 2))
+	lang.Set("ko")
+	if got := dMsg.In(env); got != "2026년 11월 20일" {
+		t.Fatalf("DateOf(+2d, ko) = %q", got)
+	}
+
+	// SinceOf
+	lang.Set("en")
+	ts := ggui.State(ref.Add(-30 * time.Second))
+	sMsg := SinceOf(ts)
+	if got := sMsg.In(env); got != "just now" {
+		t.Fatalf("SinceOf(-30s) = %q", got)
+	}
+	ts.Set(ref.Add(-2 * time.Hour))
+	if got := sMsg.In(env); got != "2 hours ago" {
+		t.Fatalf("SinceOf(-2h) = %q", got)
+	}
+
+	// Nil and typed-nil sources panic immediately.
+	var nilInt *ggui.StateValue[int]
+	var nilInt64 *ggui.StateValue[int64]
+	var nilTime *ggui.StateValue[time.Time]
+	var zeroInt ggui.Lifted[int, int]
+	panicCases := map[string]func(){
+		"NOf nil":           func() { NOf(nil, "%d a", "%d b") },
+		"NOf typed nil":     func() { NOf(nilInt, "%d a", "%d b") },
+		"NOf zero lifted":   func() { NOf(zeroInt, "%d a", "%d b") },
+		"BytesOf nil":       func() { BytesOf(nil) },
+		"BytesOf typed nil": func() { BytesOf(nilInt64) },
+		"NumberOf nil":      func() { NumberOf[int](nil) },
+		"NumberOf typednil": func() { NumberOf(nilInt) },
+		"DateOf nil":        func() { DateOf(nil, DateShort) },
+		"DateOf typed nil":  func() { DateOf(nilTime, DateShort) },
+		"SinceOf nil":       func() { SinceOf(nil) },
+		"SinceOf typed nil": func() { SinceOf(nilTime) },
+	}
+	for name, fn := range panicCases {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("%s did not panic", name)
+				}
+			}()
+			fn()
+		})
 	}
 }

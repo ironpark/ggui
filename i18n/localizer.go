@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"time"
 
 	"github.com/ironpark/ggui"
 )
@@ -253,54 +254,96 @@ func (l *Localizer) text(tag, key, ctx string) string {
 	return key
 }
 
+func readSource[T any](r ggui.Read, hasRead bool, src ggui.Source[T]) T {
+	if hasRead {
+		return r.Get(src)
+	}
+	return src.Get()
+}
+
+func (l *Localizer) langIn(r ggui.Read, hasRead bool) string {
+	if l == nil || l.lang == nil {
+		return ""
+	}
+	if hasRead {
+		if s, ok := l.lang.(ggui.Source[string]); ok {
+			return r.Get(s)
+		}
+	}
+	return l.lang.Get()
+}
+
 // message resolves m in l's language.
 func (l *Localizer) message(m Message) string {
-	tag := l.Lang()
-	switch m.kind {
+	return l.messageWith(ggui.Read{}, false, m.data)
+}
+
+// messageIn resolves data in l's language using r for tracked reactive reads.
+func (l *Localizer) messageIn(r ggui.Read, data msgData) string {
+	return l.messageWith(r, true, data)
+}
+
+func (l *Localizer) messageWith(r ggui.Read, hasRead bool, d msgData) string {
+	tag := l.langIn(r, hasRead)
+	switch d.kind {
 	case kindText:
-		s, found, ok := l.lookup(tag, m.key, m.ctx)
+		s, found, ok := l.lookup(tag, d.key, d.ctx)
 		if !ok {
-			s = m.key
+			s = d.key
 		}
-		return l.format(found, s, m.arguments())
+		return l.format(r, hasRead, found, s, d.arguments())
 	case kindPlural:
-		return l.plural(tag, m.n, m.key, m.other, m.ctx, m.arguments())
+		return l.plural(r, hasRead, tag, d.n, d.key, d.other, d.ctx, d.arguments())
+	case kindPluralOf:
+		args := d.arguments()
+		n := readSource(r, hasRead, args[0].(ggui.Source[int]))
+		return l.plural(r, hasRead, tag, n, d.key, d.other, d.ctx, args[1:])
 	case kindSince:
-		return l.since(tag, m.value().(timeArg).t)
+		return l.since(tag, d.value().(timeArg).t, hasRead || l != source)
+	case kindSinceOf:
+		t := readSource(r, hasRead, d.value().(ggui.Source[time.Time]))
+		return l.since(tag, t, hasRead || l != source)
 	case kindBytes:
-		return l.bytes(tag, m.value().(int64))
+		return l.bytes(tag, d.value().(int64))
+	case kindBytesOf:
+		return l.bytes(tag, readSource(r, hasRead, d.value().(ggui.Source[int64])))
 	case kindNumber:
-		return l.number(tag, m.value())
+		return l.number(tag, d.value())
+	case kindNumberOf:
+		return l.number(tag, d.value().(numSource).readNumber(r, hasRead))
 	case kindDate:
-		d := m.value().(timeArg)
-		return l.date(tag, d.t, d.style)
+		da := d.value().(timeArg)
+		return l.date(tag, da.t, da.style)
+	case kindDateOf:
+		da := d.value().(dateSourceArg)
+		return l.date(tag, readSource(r, hasRead, da.t), da.style)
 	}
-	return m.key
+	return d.key
 }
 
 // plural resolves a plural message: the form of n's category in the matched
 // catalog's language, with n the first argument.
-func (l *Localizer) plural(tag string, n int, singular, plural, ctx string, args []any) string {
+func (l *Localizer) plural(r ggui.Read, hasRead bool, tag string, n int, singular, plural, ctx string, args []any) string {
 	all := append([]any{n}, args...)
 	if f, found, ok := l.lookupPlural(tag, n, singular, ctx); ok {
-		return l.format(found, f, all)
+		return l.format(r, hasRead, found, f, all)
 	}
 	if n == 1 || n == -1 {
-		return l.format("", singular, all)
+		return l.format(r, hasRead, "", singular, all)
 	}
-	return l.format("", plural, all)
+	return l.format(r, hasRead, "", plural, all)
 }
 
 // format formats f, found in the language tag ("" for the source), with
 // args, each Message or reader among them resolved first. A message with
 // no arguments is shown as written.
-func (l *Localizer) format(tag, f string, args []any) string {
+func (l *Localizer) format(r ggui.Read, hasRead bool, tag, f string, args []any) string {
 	if len(args) == 0 {
 		return f
 	}
 	resolved := make([]any, len(args))
 	for i, a := range args {
-		resolved[i] = l.resolve(a)
+		resolved[i] = l.resolve(r, hasRead, a)
 	}
 	if base(tag) == "ko" {
 		return sprintfKorean(f, resolved)
@@ -315,15 +358,24 @@ func (l *Localizer) format(tag, f string, args []any) string {
 }
 
 // resolve returns the value an argument stands for: a Message translated
-// by l, a reader's value, or the argument itself.
-func (l *Localizer) resolve(a any) any {
+// by l, a source/reader's value, or the argument itself.
+func (l *Localizer) resolve(r ggui.Read, hasRead bool, a any) any {
 	switch v := a.(type) {
 	case Message:
-		return l.message(v)
+		return l.messageWith(r, hasRead, v.data)
 	case ggui.Readable[string]:
+		if hasRead {
+			if s, ok := a.(ggui.Source[string]); ok {
+				return r.Get(s)
+			}
+		}
 		return v.Get()
-	case interface{ GetAny() any }:
-		return v.GetAny()
+	}
+	if hasRead {
+		return ggui.ReadFormatArg(r, a)
+	}
+	if ar, ok := a.(interface{ GetAny() any }); ok {
+		return ar.GetAny()
 	}
 	return a
 }

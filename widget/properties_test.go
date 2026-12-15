@@ -260,3 +260,45 @@ func TestTimelineDrivesABoundBoxAndHonorsReducedMotion(t *testing.T) {
 		t.Fatalf("reduced motion: progress %v done %v width %v", ggui.Untrack(tl.Get), done, got.Size.W)
 	}
 }
+
+func TestTextfValidatesArgsAndFormatsInEnv(t *testing.T) {
+	t.Parallel()
+	var nilState *ggui.StateValue[int]
+	var zeroLifted ggui.Lifted[string, int]
+	for name, arg := range map[string]any{
+		"nil_state":   nilState,
+		"zero_lifted": zeroLifted,
+		"widget":      Text("child"),
+		"store":       ggui.NewStore(1),
+		"build":       ggui.Build{},
+		"read":        ggui.Read{},
+		"ui":          ggui.UI{},
+		"port":        ggui.Port{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("Textf(%s) did not panic", name)
+				}
+			}()
+			_ = Textf("%v", arg)
+		})
+	}
+
+	// TextWidget.Layout evaluates Lifted sources against the passed env directly
+	// without needing EnvWidget / CurrentEnv.
+	key := ggui.NewEnvKey[string]("textf-env-key")
+	lift := ggui.NewLift(func(r ggui.Read, _ struct{}) string {
+		v, _ := r.Env().Get(key)
+		return v
+	}).Bind(struct{}{})
+	tw := Textf("env=%s", lift)
+	tw.Layout(ggui.Loose(ggui.Sz(200, 50)), (ggui.Env{}).With(key, "alpha"))
+	if got := tw.String(); got != "env=alpha" {
+		t.Fatalf("Textf Layout env alpha = %q, want %q", got, "env=alpha")
+	}
+	tw.Layout(ggui.Loose(ggui.Sz(200, 50)), (ggui.Env{}).With(key, "beta"))
+	if got := tw.String(); got != "env=beta" {
+		t.Fatalf("Textf Layout env beta = %q, want %q", got, "env=beta")
+	}
+}

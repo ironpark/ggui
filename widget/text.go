@@ -12,7 +12,6 @@ import (
 	"github.com/ironpark/ggui/internal/bridge"
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/paragraph"
-	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/internal/xutil"
@@ -232,9 +231,12 @@ func (t *TextWidget) Role(role ggui.Role) *TextWidget {
 // TextOf borrows r and follows it during layout without owning a subscription.
 func TextOf(r ggui.Readable[string]) *TextWidget { return Text("").BindContent(r) }
 
-// Textf formats during layout, reading GetAny arguments like [ggui.Sprintf]. It copies
-// args and creates no computation; construction needs no owner.
+// Textf formats during layout, reading Source/Lifted arguments in the widget's
+// Env and AnyReader arguments via GetAny like [ggui.Sprintf]. It validates
+// arguments immediately, copies args, and creates no computation; construction
+// needs no owner.
 func Textf(format string, args ...any) *TextWidget {
+	ggui.ValidateFormatArgs("Textf", args)
 	t := Text("")
 	o := t.options()
 	o.format = format
@@ -446,7 +448,7 @@ func (t *TextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		opts = *t.opts
 	}
 	if t.formatted {
-		t.value = reactive.Format(opts.format, opts.formatArgs)
+		t.value = ggui.FormatEnv(env, opts.format, opts.formatArgs)
 	} else {
 		t.value = t.content.Get()
 	}

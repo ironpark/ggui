@@ -2,8 +2,10 @@ package ggui
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -57,14 +59,144 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 	})
 }
 
-// Sprintf formats like fmt.Sprintf, reading arguments that implement
-// GetAny() any on each computation. StateValue, DerivedValue, Lens, TweenValue
-// and SpringValue implement that method. Other arguments pass through unchanged;
-// Readable's Get() alone is not enough. Adapt a custom Readable with
-// Derived(reader.Get), or format its Get() inside a Derived callback.
-func Sprintf(format string, args ...any) *DerivedValue[string] {
-	args = append([]any(nil), args...)
-	return Derived(func(Read) string { return reactive.Format(format, args) })
+type unformattableHandle interface{ isUnformattableHandle() }
+
+var reactivePkgPath = reflect.TypeFor[reactive.SourceSeal]().PkgPath()
+
+func isStoreType(t reflect.Type) bool {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t != nil && t.PkgPath() == reactivePkgPath && strings.HasPrefix(t.Name(), "Store[")
+}
+
+func isNilArg(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	default:
+		return false
+	}
+}
+
+// ValidateFormatArgs checks formatting arguments at construction time and
+// panics immediately if any argument is an unformattable framework handle
+// (Widget, Build, Read, UI, Port, Store, ResourceValue), a typed-nil reactive
+// source, or a zero-value Lifted source. Untyped nil is allowed as a normal fmt
+// argument.
+func ValidateFormatArgs(caller string, args []any) {
+	for i, arg := range args {
+		if arg == nil {
+			continue
+		}
+		if _, ok := arg.(Widget); ok {
+			panic(fmt.Sprintf("ggui: %s argument %d is an unformattable Widget (%T)", caller, i, arg))
+		}
+		if _, ok := arg.(unformattableHandle); ok {
+			panic(fmt.Sprintf("ggui: %s argument %d is an unformattable framework handle (%T)", caller, i, arg))
+		}
+		rv := reflect.ValueOf(arg)
+		if isStoreType(rv.Type()) {
+			panic(fmt.Sprintf("ggui: %s argument %d is an unformattable Store (%T)", caller, i, arg))
+		}
+		if isNilArg(rv) {
+			if _, ok := arg.(reactive.AnyReader); ok {
+				panic(fmt.Sprintf("ggui: %s argument %d is a nil reactive source (%T)", caller, i, arg))
+			}
+			if _, ok := arg.(interface{ readAny(Read) any }); ok {
+				panic(fmt.Sprintf("ggui: %s argument %d is a nil reactive source (%T)", caller, i, arg))
+			}
+			if _, ok := arg.(interface{ isInvalidSource() bool }); ok {
+				panic(fmt.Sprintf("ggui: %s argument %d is a nil reactive source (%T)", caller, i, arg))
+			}
+			continue
+		}
+		if inv, ok := arg.(interface{ isInvalidSource() bool }); ok && inv.isInvalidSource() {
+			panic(fmt.Sprintf("ggui: %s argument %d is a zero Lifted source (%T)", caller, i, arg))
+		}
+	}
+}
+
+func resolveFormatArg(r Read, arg any) any {
+	switch v := arg.(type) {
+	case interface{ readAny(Read) any }:
+		return v.readAny(r)
+	case reactive.AnyReader:
+		return v.GetAny()
+	default:
+		return arg
+	}
+}
+
+// ReadFormatArg unwraps a single formatting argument inside r: a Source/Lifted
+// implementing readAny is evaluated with r, an AnyReader via GetAny, and any
+// other value is returned unchanged.
+func ReadFormatArg(r Read, arg any) any {
+	r.tok.mustValid("Read")
+	return resolveFormatArg(r, arg)
+}
+
+func formatWithRead(r Read, format string, args []any) string {
+	var resolved []any
+	if len(args) > 0 {
+		resolved = make([]any, len(args))
+		for i, a := range args {
+			resolved[i] = resolveFormatArg(r, a)
+		}
+	}
+	return fmt.Sprintf(format, resolved...)
+}
+
+// FormatEnv formats like fmt.Sprintf inside a tracked Read context bound to
+// env. Arguments implementing Source/Lifted are unwrapped with that Read so
+// they observe env directly; other AnyReader arguments are unwrapped via GetAny.
+func FormatEnv(env Env, format string, args []any) string {
+	return withRead(env, true, func(r Read) string {
+		return formatWithRead(r, format, args)
+	})
+}
+
+type sprintfSource struct {
+	reactive.SourceSeal
+	format string
+	args   *[]any // nil when empty, keeping sprintfSource comparable
+}
+
+var _ Source[string] = sprintfSource{}
+
+func (s sprintfSource) slice() []any {
+	if s.args == nil {
+		return nil
+	}
+	return *s.args
+}
+
+func (s sprintfSource) readIn(r Read) string {
+	return formatWithRead(r, s.format, s.slice())
+}
+
+func (s sprintfSource) readAny(r Read) any { return s.readIn(r) }
+
+func (s sprintfSource) Get() string {
+	return withRead(Env{}, false, func(r Read) string {
+		return s.readIn(r)
+	})
+}
+
+func (s sprintfSource) GetAny() any { return s.Get() }
+
+// Sprintf formats like fmt.Sprintf, returning a stateless Source[string] that
+// resolves Source/Lifted arguments in the reader's Read context and AnyReader
+// arguments via GetAny on each read. It validates arguments at construction
+// time and creates no computation or memo.
+func Sprintf(format string, args ...any) Source[string] {
+	ValidateFormatArgs("Sprintf", args)
+	var argsPtr *[]any
+	if len(args) > 0 {
+		copied := append([]any(nil), args...)
+		argsPtr = &copied
+	}
+	return sprintfSource{format: format, args: argsPtr}
 }
 
 // Map returns a memo of fn applied to r.
@@ -663,6 +795,8 @@ type ResourceValue[T any] struct {
 	reload   *StateValue[uint64]
 	disposed bool
 }
+
+func (ResourceValue[T]) isUnformattableHandle() {}
 
 // Resource tracks input on the UI goroutine and runs load on a worker. Create
 // it in an app/probe setup or a mounted Component. Mutable input references
