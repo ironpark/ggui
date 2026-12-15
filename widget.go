@@ -782,8 +782,10 @@ func Insets(sides ...float64) EdgeInsets {
 // under.
 type CachedWidget struct {
 	widgetseal.Impl
-	slots   slotStates
-	lastEnv Env
+	slots       slotStates
+	lastEnv     Env
+	childValues *envNode
+	childRev    uint64
 
 	child Widget
 	// sources are what the last measurement read itself, each at the
@@ -899,12 +901,22 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	w.layoutCache = c
 	defer func() { w.layoutCache = prev }()
 	c.measuring = true
-	reactive.MeasureLayout(c.recordFn, func() { c.size = MeasureWidget(c.child, cs, env.With(cacheOwner, c)) })
+	// A wide list can evict its own parent from the bounded Env memo.
+	// Keep the private cacheOwner binding beside its one consumer instead.
+	childEnv := env
+	if c.childValues == nil || env.rev != c.rev {
+		childEnv.vals = withEnvValue(env.vals, cacheOwner.id, c)
+		childEnv.rev = nextRev()
+	} else {
+		childEnv.vals, childEnv.rev = c.childValues, c.childRev
+	}
+	reactive.MeasureLayout(c.recordFn, func() { c.size = MeasureWidget(c.child, cs, childEnv) })
 	c.measuring = false
 	c.sources = dedupeReads(c.sources)
 	c.kids = slices.Clip(c.kids)
 	c.gen++
 	c.lastEnv = env
+	c.childValues, c.childRev = childEnv.vals, childEnv.rev
 	c.fontGen, c.scale = gen, scale
 	c.cons, c.rev, c.valid, c.dirty, c.again = cs, env.rev, true, c.again, false
 	c.tellOuter()

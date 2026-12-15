@@ -5,12 +5,15 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/reactive/goid"
 )
 
 func catchOffThreadPanic(fn func()) any {
@@ -213,15 +216,33 @@ func TestProbesLeaveZeroActiveScopes(t *testing.T) {
 	}
 }
 
-func TestZeroGoidAndUnexportedAmbientEnvContract(t *testing.T) {
-	t.Parallel()
-
-	// 1. internal/reactive/goid must not exist.
-	if _, err := os.Stat(filepath.Join("internal", "reactive", "goid")); !os.IsNotExist(err) {
-		t.Fatalf("internal/reactive/goid still exists (err=%v)", err)
+func TestFastGoidActiveOnlyScopesAndUnexportedAmbientEnvContract(t *testing.T) {
+	// Other root tests may have attached standalone worlds. Run the global
+	// zero-count assertion in a fresh process when there are existing bindings.
+	if reactive.ActiveScopeCount() != 0 && os.Getenv("GGUI_SCOPE_TEST") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), "GGUI_SCOPE_TEST=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return
+	}
+	switch runtime.GOARCH {
+	case "amd64", "arm64", "386", "arm":
+		if !goid.Fast() {
+			t.Fatal("goroutine ID verification failed")
+		}
+	}
+	var wg sync.WaitGroup
+	for range 64 {
+		wg.Go(func() { leave := reactive.EnterLayout(); leave() })
+	}
+	wg.Wait()
+	if n := reactive.ActiveScopeCount(); n != 0 {
+		t.Fatalf("%d scopes remain active", n)
 	}
 
-	// 2. internal/reactive must have zero .s assembly files and zero unsafe imports.
+	// Keep assembly and unsafe confined to the verified goid package.
 	entries, err := os.ReadDir(filepath.Join("internal", "reactive"))
 	if err != nil {
 		t.Fatal(err)
@@ -241,13 +262,13 @@ func TestZeroGoidAndUnexportedAmbientEnvContract(t *testing.T) {
 		}
 		for _, imp := range f.Imports {
 			path := strings.Trim(imp.Path.Value, `"`)
-			if path == "unsafe" || strings.HasSuffix(path, "/goid") {
+			if path == "unsafe" {
 				t.Fatalf("internal/reactive/%s imports forbidden package %q", name, path)
 			}
 		}
 	}
 
-	// 3. ggui.CurrentEnv, ggui.UseEnv, ggui.SetEnv must NOT be exported package functions.
+	// ggui.CurrentEnv, ggui.UseEnv, ggui.SetEnv must NOT be exported package functions.
 	forbidden := map[string]bool{
 		"CurrentEnv": true,
 		"UseEnv":     true,

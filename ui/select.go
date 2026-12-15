@@ -414,7 +414,8 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		s.pad.Right = pick(s.native, t.Space*1.25, t.Space)
 	}
 	s.box.Radius(s.radius(t))
-	panelBox(s.list, t.Menu())
+	menu := theme.Of(theme.MenuEnv(env))
+	panelBox(s.list, &menu)
 	// A list that opens over its trigger appears at once: it has no side
 	// to come from. Read value tracked so Cached layouts invalidate on change.
 	val := reactive.Get(s.value)

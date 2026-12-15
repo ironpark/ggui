@@ -602,6 +602,7 @@ func (s StableWidget) Layout(c Constraints, env Env) Size {
 func (s StableWidget) Paint(dst *Canvas, r Rect) {
 	w := canvasWorld(dst)
 	w.paintSlots = append(w.paintSlots, activeSlot{
+		hash:       slotHash(w.paintSlots, s.id, 0),
 		parent:     s.id,
 		slot:       0,
 		isStable:   true,
@@ -631,6 +632,7 @@ func (s StableWidget) ProxyChild() Widget { return s.child }
 // --- Mounted Node Runtime ---
 
 type activeSlot struct {
+	hash       uint32
 	path       unique.Handle[slotPath]
 	parent     any
 	slot       int
@@ -1271,7 +1273,7 @@ type LayoutSlotGuard struct{ w *world }
 // EnterLayoutSlotIn opens a child slot in env's world.
 func EnterLayoutSlotIn(env Env, parent any, slot int) LayoutSlotGuard {
 	w := env.world()
-	w.layoutSlots = append(w.layoutSlots, activeSlot{parent: parent, slot: slot})
+	w.layoutSlots = append(w.layoutSlots, activeSlot{hash: slotHash(w.layoutSlots, parent, slot), parent: parent, slot: slot})
 	if w.custom != nil && len(w.custom.mountsByParent[parent]) > 0 {
 		pv := w.custom.parentVisitFor(parent)
 		pv.visitedSlots[slot] = pv.gen
@@ -1290,6 +1292,7 @@ func (g LayoutSlotGuard) Leave() {
 
 func (w *world) enterStableLayoutSlot(id *stableID, outerCache *CachedWidget) LayoutSlotGuard {
 	w.layoutSlots = append(w.layoutSlots, activeSlot{
+		hash:       slotHash(w.layoutSlots, id, 0),
 		parent:     id,
 		slot:       0,
 		isStable:   true,
@@ -1357,7 +1360,7 @@ func EndParentLayoutIn(env Env, parent any) {
 // for Custom widgets painted inside it, returning a zero-allocation pop function.
 func EnterPaintSlot(parent any, slot int) func() {
 	w := activeWorld()
-	w.paintSlots = append(w.paintSlots, activeSlot{parent: parent, slot: slot})
+	w.paintSlots = append(w.paintSlots, activeSlot{hash: slotHash(w.paintSlots, parent, slot), parent: parent, slot: slot})
 	return popPaintSlot
 }
 

@@ -31,6 +31,19 @@ A separate check enforces the callback lifetime. A `turnToken` records
 its creator's goroutine and expires on return. A copy of the capability
 shares the same token. Capture `b.Port()` before starting a worker.
 
+Ambient lookups and callback ownership checks use
+[`internal/reactive/goid`](../../internal/reactive/goid). On amd64, arm64,
+386 and arm, assembly reads the runtime goroutine pointer. At startup the
+package verifies the ID offset against `runtime.Stack` on three goroutines.
+Unsupported architectures and unrecognized layouts use stack parsing.
+On WebAssembly `goid.ID()` returns 1, so ownership and scope checks use
+the stack parser there to distinguish interleaved goroutines.
+
+The `activeByGID` table binds a scope only while it is active or has an
+attachment such as a loop, world or watcher. Once nesting ends and the
+last attachment clears, `maybeEvictScope` removes the binding. A bounded
+cache of generation numbers holds no pointers to goroutines or scopes.
+
 A [Derived](../../reactivity.go) has no owner. It computes on demand,
 tracks the sources read on that run and detaches when its last subscriber
 leaves. A later read can establish the dependencies again. A calculation
@@ -66,8 +79,12 @@ An explicit key can identify it across a reorder within that parent.
 
 Containers also need per-placement geometry. If a row is reused in a
 narrow pane and a wide one, its first child has the same index in both.
-[Slot state](../../slot_state.go) includes the enclosing path in the
-lookup, so the second measurement leaves the first placement intact.
+A container keeps its first geometry inline and uses a 32-bit hash of the
+enclosing path to detect another placement. When the stamp changes, the
+container detaches borrowed geometry before reusing its scratch space.
+Subsequent measurements use [slot state](../../slot_state.go), keyed by
+the full path and owned by the measuring cache. A sibling that skipped
+layout can still paint the first placement from the inline fields.
 
 ## Two channels of invalidation
 

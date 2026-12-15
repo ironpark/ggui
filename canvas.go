@@ -601,7 +601,7 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 // match their Layout slot identity even when Paint order differs from Layout order.
 func (c *Canvas) PaintSlot(parent any, slot int, w Widget, r Rect) {
 	wr := canvasWorld(c)
-	wr.paintSlots = append(wr.paintSlots, activeSlot{parent: parent, slot: slot})
+	wr.paintSlots = append(wr.paintSlots, activeSlot{hash: slotHash(wr.paintSlots, parent, slot), parent: parent, slot: slot})
 	defer wr.popPaintSlot()
 	c.Paint(w, r)
 }
@@ -609,7 +609,7 @@ func (c *Canvas) PaintSlot(parent any, slot int, w Widget, r Rect) {
 // PaintFocusSlot reports focus as PaintFocus does, within parent's child slot.
 func (c *Canvas) PaintFocusSlot(parent any, slot int, w Widget, r Rect) bool {
 	wr := canvasWorld(c)
-	wr.paintSlots = append(wr.paintSlots, activeSlot{parent: parent, slot: slot})
+	wr.paintSlots = append(wr.paintSlots, activeSlot{hash: slotHash(wr.paintSlots, parent, slot), parent: parent, slot: slot})
 	defer wr.popPaintSlot()
 	return c.PaintFocus(w, r)
 }

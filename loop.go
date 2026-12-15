@@ -797,6 +797,9 @@ func (l *frameLoop) checkPaintDeps() bool {
 // from Paint-channel dependencies with zero Layout-channel or structural
 // changes.
 func (l *frameLoop) paintOnlyChange(logical Size) bool {
+	if len(l.paintDeps) == 0 && !l.paintDirty {
+		return false
+	}
 	if l.overlays.active() || l.overlays.rev != l.laidOverlayRev || l.overlay != nil || l.inspector != nil {
 		return false
 	}
@@ -858,7 +861,10 @@ func (l *frameLoop) paintTree(c *Canvas) {
 		l.paintedLayoutCount = l.layoutCount
 		l.laidStateGen = reactive.StateGen()
 	}
-	baseEnv := l.layoutEnv()
+	var baseEnv Env
+	if l.overlays.active() {
+		baseEnv = l.layoutEnv()
+	}
 	l.paintRecordFS = c.fs()
 	if l.paintRecordFn == nil {
 		l.paintRecordFn = l.recordImplicitPaintDep

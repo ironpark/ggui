@@ -160,7 +160,7 @@ func peekCurrent() *Scope {
 	if activeCount.Load() == 0 {
 		return nil
 	}
-	return peekScope(scopeGID())
+	return peekScope(goroutineID())
 }
 
 func getOrCreateScope(gid int64, rt *Runtime) *Scope {
@@ -195,7 +195,7 @@ func getOrCreateScope(gid int64, rt *Runtime) *Scope {
 }
 
 func pushScope(rt *Runtime) *Scope {
-	s := getOrCreateScope(scopeGID(), rt)
+	s := getOrCreateScope(goroutineID(), rt)
 	s.depth++
 	return s
 }
@@ -440,7 +440,7 @@ func Record(src LayoutSource, version uint64) {
 // EnterLayoutRecord enters layout and records a read of src at version in a
 // single scope lookup.
 func EnterLayoutRecord(src LayoutSource, version uint64) *Scope {
-	s := getOrCreateScope(scopeGID(), nil)
+	s := getOrCreateScope(goroutineID(), nil)
 	if s.layoutDepth == 0 {
 		layoutCount.Add(1)
 	}
@@ -491,7 +491,7 @@ func LeaveLayoutRecordIn(s *Scope, src LayoutSource, version uint64) {
 // between frames reads its probe's clock, until ClearRunningLoop or another
 // loop replaces it.
 func SetRunningLoop(loop any) {
-	gid := scopeGID()
+	gid := goroutineID()
 	if loop == nil {
 		if s := peekScope(gid); s != nil {
 			s.loop = nil
@@ -525,7 +525,7 @@ func ClearRunningLoop(loop any) {
 // written while one goroutine lays out must not keep another's writes from
 // scheduling a frame.
 func EnterLayout() func() {
-	s := getOrCreateScope(scopeGID(), nil)
+	s := getOrCreateScope(goroutineID(), nil)
 	if s.layoutDepth == 0 {
 		layoutCount.Add(1)
 	}
@@ -588,7 +588,7 @@ func LayoutDepth() int {
 // from a detected layout-depth leak.
 func SetLayoutDepth(n int) {
 	n = max(n, 0)
-	gid := scopeGID()
+	gid := goroutineID()
 	if n == 0 {
 		if s := peekScope(gid); s != nil {
 			if s.layoutDepth > 0 {
@@ -609,7 +609,7 @@ func SetLayoutDepth(n int) {
 // SwapMemory makes m what the running goroutine's builders remember values
 // in and returns what it replaces. The reactive package only keeps it.
 func SwapMemory(m any) (prev any) {
-	gid := scopeGID()
+	gid := goroutineID()
 	if m == nil {
 		s := peekScope(gid)
 		if s == nil {
@@ -626,7 +626,7 @@ func SwapMemory(m any) (prev any) {
 
 // DefaultWorld returns this goroutine's unattached world, calling init on first use.
 func DefaultWorld(init func() any) any {
-	s := getOrCreateScope(scopeGID(), nil)
+	s := getOrCreateScope(goroutineID(), nil)
 	if s.world == nil && init != nil {
 		s.world = init()
 	}
@@ -647,16 +647,4 @@ func Memory() any {
 		return s.memory
 	}
 	return nil
-}
-
-// runtime.Stack serializes traceback printing internally. Queue concurrent
-// lookups here so competing frame loops park instead of contending inside
-// the runtime for every stack frame.
-var stackMu sync.Mutex
-
-func scopeGID() int64 {
-	stackMu.Lock()
-	id := goroutineID()
-	stackMu.Unlock()
-	return id
 }

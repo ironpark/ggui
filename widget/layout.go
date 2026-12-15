@@ -117,6 +117,8 @@ type slotScope = ggui.SlotScope
 // others leave, weighted by their flex.
 type flow struct {
 	slotScope
+	slotHash  uint32
+	slotMulti bool
 
 	horizontal bool
 	gap        float64
@@ -136,7 +138,7 @@ type flow struct {
 // Result.Baseline is not used: layout only supplies child baselines under
 // AlignBaseline, so it would be missing for every other alignment.
 func (f *flow) Baseline() (float64, bool) {
-	rects := slotRects(nil, f, f.rects)
+	rects := slotRects(nil, f, f.slotMulti, f.rects)
 	for i := range min(len(rects), len(f.children)) { // empty before the first layout
 		child := f.children[i]
 		leave := ggui.EnterLayoutSlot(f, i)
@@ -203,6 +205,7 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	flexible := !math.IsInf(mainMax, 1)
 	defer ggui.EndParentLayoutIn(env, f)
+	shared := useRectSlot(env, &f.slotHash, &f.slotMulti, &f.rects)
 	result := f.engine.Flow(c, layout.FlowStyle{
 		Axis: f.axis(), Gap: f.gapFor(env), Justify: f.justify, Align: f.align,
 		Direction: env.Direction(),
@@ -228,9 +231,10 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 		return m
 	})
-	f.rects = result.Children
-	if ggui.InLayoutSlotIn(env) {
-		ggui.StoreSlotStateIn(env, f, slices.Clone(f.rects))
+	if shared {
+		ggui.StoreSlotStateIn(env, f, slices.Clone(result.Children))
+	} else {
+		f.rects = result.Children
 	}
 	return result.Size
 }
@@ -262,7 +266,37 @@ func measureChildren(parent any, children []ggui.Widget, env ggui.Env) layout.Me
 }
 
 // Engine results borrow scratch space overwritten by the next layout.
-func slotRects(dst *ggui.Canvas, owner any, fallback []ggui.Rect) []ggui.Rect {
+// The first placement lives in the widget until its cache measures again.
+// Once shared, all new placements go into their measuring cache, leaving
+// that first geometry intact for a sibling whose cache is still valid.
+func useSlot(env ggui.Env, hash *uint32, multi *bool) bool {
+	h := ggui.LayoutSlotHashIn(env)
+	if h == 0 {
+		return false
+	}
+	if *hash == 0 {
+		*hash = h
+	} else if *hash != h {
+		*multi = true
+	}
+	return *multi
+}
+
+// The engine belongs to this widget. Detach its first result before the
+// second placement resets the scratch buffer.
+func useRectSlot(env ggui.Env, hash *uint32, multi *bool, rects *[]ggui.Rect) bool {
+	wasMulti := *multi
+	shared := useSlot(env, hash, multi)
+	if shared && !wasMulti {
+		*rects = slices.Clone(*rects)
+	}
+	return shared
+}
+
+func slotRects(dst *ggui.Canvas, owner any, multi bool, fallback []ggui.Rect) []ggui.Rect {
+	if !multi {
+		return fallback
+	}
 	if rects, ok := ggui.LoadSlotStateFrom[[]ggui.Rect](dst, owner); ok {
 		return rects
 	}
@@ -277,7 +311,7 @@ func paintRects(dst *ggui.Canvas, parent any, r ggui.Rect, children []ggui.Widge
 }
 
 func (f *flow) paint(dst *ggui.Canvas, r ggui.Rect) {
-	paintRects(dst, f, r, f.children, slotRects(dst, f, f.rects))
+	paintRects(dst, f, r, f.children, slotRects(dst, f, f.slotMulti, f.rects))
 }
 
 func (f *flow) inspectFields() []inspect.Field {
@@ -606,6 +640,8 @@ type stackLayer struct {
 type StackWidget struct {
 	widgetseal.Impl
 	slotScope
+	slotHash  uint32
+	slotMulti bool
 
 	engine layout.Scratch
 
@@ -668,23 +704,28 @@ const stackOverSlotBase = 1 << 30
 func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer st.props.Layout().EndLayout()
 	defer ggui.EndParentLayoutIn(env, st)
+	shared := useRectSlot(env, &st.slotHash, &st.slotMulti, &st.rects)
+	under, over := st.underRects, st.overRects
+	if shared {
+		under, over = nil, nil
+	}
 	result := st.engine.Stack(c, st.expand, len(st.children), measureChildren(st, st.children, env))
-	st.rects = result.Children
+
 	stackSize := result.Size
 	if len(st.under) > 0 {
-		st.underRects = resize(st.underRects, len(st.under))
+		under = resize(under, len(st.under))
 		tight := ggui.Tight(stackSize)
 		for i, u := range st.under {
 			leave := ggui.EnterLayoutSlotIn(env, st, -(i + 1))
 			m := measureWidget(u, tight, env)
 			leave.Leave()
-			st.underRects[i] = ggui.Rct(ggui.Point{}, m.Size)
+			under[i] = ggui.Rct(ggui.Point{}, m.Size)
 		}
 	} else {
-		st.underRects = st.underRects[:0]
+		under = under[:0]
 	}
 	if len(st.over) > 0 {
-		st.overRects = resize(st.overRects, len(st.over))
+		over = resize(over, len(st.over))
 		for i, layer := range st.over {
 			inner := ggui.Sz(
 				max(stackSize.W-layer.insets.Horizontal(), 0),
@@ -693,13 +734,15 @@ func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			leave := ggui.EnterLayoutSlotIn(env, st, stackOverSlotBase+i)
 			m := measureWidget(layer.child, ggui.Tight(inner), env)
 			leave.Leave()
-			st.overRects[i] = ggui.Rct(ggui.Pt(layer.insets.Left, layer.insets.Top), m.Size)
+			over[i] = ggui.Rct(ggui.Pt(layer.insets.Left, layer.insets.Top), m.Size)
 		}
 	} else {
-		st.overRects = st.overRects[:0]
+		over = over[:0]
 	}
-	if ggui.InLayoutSlotIn(env) {
-		ggui.StoreSlotStateIn(env, st, stackGeometry{slices.Clone(st.rects), slices.Clone(st.underRects), slices.Clone(st.overRects)})
+	if shared {
+		ggui.StoreSlotStateIn(env, st, stackGeometry{slices.Clone(result.Children), under, over})
+	} else {
+		st.rects, st.underRects, st.overRects = result.Children, under, over
 	}
 	return stackSize
 }
@@ -708,9 +751,11 @@ type stackGeometry struct{ rects, underRects, overRects []ggui.Rect }
 
 // Paint implements Widget.
 func (st *StackWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	g, ok := ggui.LoadSlotStateFrom[stackGeometry](dst, st)
-	if !ok {
-		g = stackGeometry{st.rects, st.underRects, st.overRects}
+	g := stackGeometry{st.rects, st.underRects, st.overRects}
+	if st.slotMulti {
+		if saved, ok := ggui.LoadSlotStateFrom[stackGeometry](dst, st); ok {
+			g = saved
+		}
 	}
 	for i, child := range st.under {
 		dst.PaintSlot(st, -(i + 1), child, ggui.Rct(r.Origin.Add(g.underRects[i].Origin), g.underRects[i].Size))
@@ -782,6 +827,8 @@ func (h *HugWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(h.child, r)
 type AlignWidget struct {
 	widgetseal.Impl
 	slotScope
+	slotHash  uint32
+	slotMulti bool
 
 	props property.Owner
 	x, y  float64
@@ -856,8 +903,11 @@ func (a *AlignWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		defer ggui.EnterLayoutSlotIn(env, a, 0).Leave()
 		return measureWidget(a.child, c, env)
 	})
-	a.childRect = result.Child
-	ggui.StoreSlotStateIn(env, a, a.childRect)
+	if useSlot(env, &a.slotHash, &a.slotMulti) {
+		ggui.StoreSlotStateIn(env, a, result.Child)
+	} else {
+		a.childRect = result.Child
+	}
 	return result.Size
 }
 
@@ -875,8 +925,10 @@ func (a *AlignWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 func (a *AlignWidget) placement(dst *ggui.Canvas) ggui.Rect {
-	if rect, ok := ggui.LoadSlotStateFrom[ggui.Rect](dst, a); ok {
-		return rect
+	if a.slotMulti {
+		if rect, ok := ggui.LoadSlotStateFrom[ggui.Rect](dst, a); ok {
+			return rect
+		}
 	}
 	return a.childRect
 }
@@ -910,6 +962,8 @@ func (g axisGap) resolve(env ggui.Env) float64 {
 type WrapWidget struct {
 	widgetseal.Impl
 	slotScope
+	slotHash  uint32
+	slotMulti bool
 
 	engine layout.Scratch
 
@@ -963,17 +1017,19 @@ func (w *WrapWidget) Align(a CrossAlign) *WrapWidget {
 func (w *WrapWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer w.props.Layout().EndLayout()
 	defer ggui.EndParentLayoutIn(env, w)
+	shared := useRectSlot(env, &w.slotHash, &w.slotMulti, &w.rects)
 	result := w.engine.Wrap(c, layout.WrapStyle{Gap: w.gap.resolve(env), RunGap: w.runGap.resolve(env), Align: w.align}, len(w.children), measureChildren(w, w.children, env))
-	w.rects = result.Children
-	if ggui.InLayoutSlotIn(env) {
-		ggui.StoreSlotStateIn(env, w, slices.Clone(w.rects))
+	if shared {
+		ggui.StoreSlotStateIn(env, w, slices.Clone(result.Children))
+	} else {
+		w.rects = result.Children
 	}
 	return result.Size
 }
 
 // Paint implements Widget.
 func (w *WrapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	paintRects(dst, w, r, w.children, slotRects(dst, w, w.rects))
+	paintRects(dst, w, r, w.children, slotRects(dst, w, w.slotMulti, w.rects))
 }
 
 // InspectFields implements inspect.Fielder.
@@ -989,6 +1045,8 @@ func (w *WrapWidget) InspectKind() string { return "wrap" }
 type GridWidget struct {
 	widgetseal.Impl
 	slotScope
+	slotHash  uint32
+	slotMulti bool
 
 	engine layout.Scratch
 
@@ -1038,17 +1096,20 @@ func (g *GridWidget) Space(n float64) *GridWidget {
 func (g *GridWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer g.props.Layout().EndLayout()
 	defer ggui.EndParentLayoutIn(env, g)
+	shared := useRectSlot(env, &g.slotHash, &g.slotMulti, &g.rects)
 	result := g.engine.Grid(c, layout.GridStyle{Columns: g.cols, Gap: g.gap.resolve(env), RowGap: g.rowGap.resolve(env)}, len(g.children), measureChildren(g, g.children, env))
-	g.rects, g.cellW = result.Children, result.CellWidth
-	if ggui.InLayoutSlotIn(env) {
-		ggui.StoreSlotStateIn(env, g, slices.Clone(g.rects))
+	g.cellW = result.CellWidth
+	if shared {
+		ggui.StoreSlotStateIn(env, g, slices.Clone(result.Children))
+	} else {
+		g.rects = result.Children
 	}
 	return result.Size
 }
 
 // Paint implements Widget.
 func (g *GridWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	paintRects(dst, g, r, g.children, slotRects(dst, g, g.rects))
+	paintRects(dst, g, r, g.children, slotRects(dst, g, g.slotMulti, g.rects))
 }
 
 // InspectFields implements inspect.Fielder.

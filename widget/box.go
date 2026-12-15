@@ -51,6 +51,8 @@ type BoxWidget struct {
 	padding    ggui.EdgeInsets
 	renderSize ggui.Size
 	extra      *boxExtra // min/max limits, outline, paint-channel bindings
+	slotHash   uint32
+	slotMulti  bool
 	widthSet   bool
 	heightSet  bool
 	laidOut    bool
@@ -554,9 +556,11 @@ func (b *BoxWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 	}
 	result := layout.BoxWithLimits(c, inset, limits, measure)
-	b.childRect = result.Child
-	b.renderSize = result.RenderSize
-	ggui.StoreSlotStateIn(env, b, boxGeometry{b.childRect, b.renderSize})
+	if useSlot(env, &b.slotHash, &b.slotMulti) {
+		ggui.StoreSlotStateIn(env, b, boxGeometry{result.Child, result.RenderSize})
+	} else {
+		b.childRect, b.renderSize = result.Child, result.RenderSize
+	}
 	b.laidOut = true
 	return result.Size
 }
@@ -601,8 +605,10 @@ type boxGeometry struct {
 }
 
 func (b *BoxWidget) geometry(dst *ggui.Canvas) boxGeometry {
-	if g, ok := ggui.LoadSlotStateFrom[boxGeometry](dst, b); ok {
-		return g
+	if b.slotMulti {
+		if g, ok := ggui.LoadSlotStateFrom[boxGeometry](dst, b); ok {
+			return g
+		}
 	}
 	return boxGeometry{b.childRect, b.renderSize}
 }

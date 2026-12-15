@@ -674,11 +674,12 @@ func (f *EachWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			}
 		}()
 		if !f.virtual() {
+			rects := slotRects(dst, &f.flow, f.slotMulti, f.rects)
 			for i, child := range f.children {
 				if f.childEntries[i] == pinned {
 					continue
 				}
-				rc := ggui.Rct(r.Origin.Add(f.rects[i].Origin), f.rects[i].Size)
+				rc := ggui.Rct(r.Origin.Add(rects[i].Origin), rects[i].Size)
 				dst.Group(f.childEntries[i], func() { f.paintRow(dst, child, rc, i, n) })
 			}
 			return
