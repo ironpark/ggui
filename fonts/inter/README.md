@@ -19,7 +19,7 @@ label := widget.Text("Contribution History").Style(ggui.TextStyle{
 ```
 
 `ui/theme` does not import or embed `fonts/inter` automatically. To use
-`theme.FontInter` in `theme.Config` or `Inter` in `theme.ApplyCSS`/`FromCSS`,
+`theme.FontInter` in `theme.Config` or `Inter` in `(*theme.Theme).ApplyCSS`/`FromCSS`,
 register it explicitly:
 
 ```go

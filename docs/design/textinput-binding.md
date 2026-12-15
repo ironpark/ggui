@@ -1,8 +1,11 @@
 # TextInput 외부 쓰기와 IME 동기화
 
-Carbon·Fable 독립 검토 반영 · 기준 커밋 `aee8f2c` · [IME 구조](../ime-architecture.md) · [루트 패키지 설계](root-package.md)
+[런타임 구조](architecture.md) · [IME 구조](../ime-architecture.md) · [루트 패키지 설계](root-package.md)
 
 ## 목표와 범위
+
+입력 필드는 `ggui.Binding[string]`을 받는다. 앱의 이벤트 핸들러는
+`u.Set(value, text)`로 값을 바꾸고, 계산식은 `r.Get(value)`로 읽는다.
 
 `ggui/widget`에서 외부 바인딩 쓰기를 처리하는 경로가 달라도 같은 텍스트와
 선택 범위를 보여야 한다. 공개 API와 플랫폼 IME 구현은 유지한다.

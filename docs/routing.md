@@ -216,8 +216,8 @@ only the outlet at the first diverging depth:
 
 ### Async data and cleanup on unmount
 
-Because each mounted page and layout runs under its own reactive owner, any
-`ggui.OnCleanup` callback runs when that instance unmounts or remounts on a
+Because each mounted page and layout runs under its own reactive owner, a
+`b.OnCleanup` callback in a nested `ggui.Component` runs when that instance unmounts or remounts on a
 parameter change, and any `ggui.Resource` started inside it cancels its
 `context.Context` automatically:
 
@@ -225,7 +225,7 @@ parameter change, and any `ggui.Resource` started inside it cancels its
 func projectPage(c *router.Context) ggui.Widget {
 	id := c.Param("id")
 	res := ggui.Resource(
-		func() string { return id },
+		func(ggui.Read) string { return id },
 		func(ctx context.Context, id string) (Project, error) {
 			return fetchProject(ctx, id) // cancelled when leaving or switching :id
 		},
@@ -300,8 +300,8 @@ router without maintaining a second piece of state, adapt it with `ggui.Bind`:
 
 ```go
 selected := ggui.Bind(
-	func() string { return r.Location().Get().Path },
-	func(path string) { _ = r.Navigate(path) },
+	func(read ggui.Read) string { return read.Get(r.Location()).Path },
+	func(_ ggui.UI, path string) { _ = r.Navigate(path) },
 )
 
 sidebar := ui.Sidebar(selected,
@@ -362,7 +362,7 @@ func searchPage(c *router.Context) ggui.Widget {
 	// Bind directly in one-time setup:
 	heading := widget.TextOf(c.Query("q"))
 
-	// Or read inside a Derived / Effect / Resource / Reactive:
+	// Or read inside a Derived, b.Effect or Resource callback:
 	summary := ggui.Derived(func(read ggui.Read) string {
 		if q := read.Get(c.Query("q")); q != "" {
 			return "Results for " + q
@@ -412,7 +412,7 @@ section keeps the same `NotFound` instance mounted and updates its location.
 If no enclosing `NotFound` applies (or if a history adapter supplies an
 unparsable URL), the router falls back to its built-in `widget.Text("Not found")`
 screen outside any layout. Whenever any not-found screen is active,
-`r.Current().Get().IsZero()` is true.
+`read.Get(r.Current()).IsZero()` is true.
 
 ## History and web deployment
 
@@ -517,13 +517,13 @@ func TestRouter(t *testing.T) {
 
 	p.Tap("Project 1")
 	p.Frame()
-	if got := ggui.Untrack(r.Location).String(); got != "/projects/1" {
+	if got := p.Read(r.Location()).String(); got != "/projects/1" {
 		t.Fatalf("got %s, want /projects/1", got)
 	}
 
 	r.Back()
 	p.Frame()
-	if got := ggui.Untrack(r.Location).Path; got != "/" {
+	if got := p.Read(r.Location()).Path; got != "/" {
 		t.Fatalf("after Back: %s, want /", got)
 	}
 }

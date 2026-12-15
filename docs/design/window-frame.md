@@ -1,7 +1,8 @@
 # Window 프레임 실행과 다음 프레임 예약
 
-기준 커밋 `2ed8e3f`. ggui 루트 패키지 안에서 실행 순서와 책임을 분명히 한다.
-공개 API, ggwd와 ggfx, 공용 frameLoop와 frameClock의 정책은 유지한다.
+[런타임 구조](architecture.md)의 레이아웃과 페인트 경로는 같은 프레임 루프를 쓴다.
+`lc.Get`으로 읽은 값이 바뀌면 측정 결과를 다시 확인한다. `pc.Get`으로만
+읽은 값이 바뀌면 창 좌표로 기록해 둔 영역을 다시 그리고 버전을 갱신한다.
 
 1. 실제 창과 WindowProbe가 공유하던 frameOn을 [window_frame.go](../../window_frame.go)로 옮긴다.
    beginFrame → 입력 수집·idle 판정·전달 → 닫힘 검사 → tick → draw →
@@ -17,7 +18,7 @@
    숨김·최소화 검사, 즉시 요청 또는 지연 타이머 설치를 별도 메서드로 분리한다.
    닫힘과 오류 조기 반환, 통계 defer 위치를 유지한다.
 
-## Carbon·Fable 독립 검토와 회귀 테스트
+## 회귀 테스트
 
 - 입력 전달 중 RepaintAll은 같은 world의 delivered 카운터를 증가시킨다.
   일반 상태 변경은 별도 경로에서 감지한다. 변환된 영역도 전체를 다시 그리며,

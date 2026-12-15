@@ -22,7 +22,7 @@ code := widget.Text("go test ./...").Style(ggui.TextStyle{Font: geist.Mono()})
 
 `ui/theme` does not import or embed `fonts/geist` automatically. To use
 `theme.FontGeist` or `theme.FontGeistMono` in `theme.Config`, or `Geist` /
-`Geist Mono` in `theme.ApplyCSS`/`FromCSS`, register them explicitly:
+`Geist Mono` in `(*theme.Theme).ApplyCSS`/`FromCSS`, register them explicitly:
 
 ```go
 theme.RegisterFont("Geist", geist.Font)

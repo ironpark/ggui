@@ -26,7 +26,7 @@ every change to the UI.
 ## Writing a tour
 
 A tour lives in the app, beside what it shows. Register it before
-`ggui.Run`, from an `init` function or from `main`:
+`app.Run`, from an `init` function or from `main`:
 
 ```go
 import (
@@ -43,12 +43,12 @@ func init() {
 			m = NewModel(demoData()) // demo state, not the user's
 		},
 		Build: func() ggui.Widget {
-            return theme.Provide(ggui.Map(m.Dark, theme.Preset{}.For), m.Build())
-        },
+			return theme.Provide(ggui.Map(m.Dark, theme.Preset{}.For), m.Build())
+		},
 		Script: func(r *record.Recorder) {
 			r.Hold(1500 * time.Millisecond) // the first screen, for 1.5s
 			r.Then(time.Second, func() { r.Probe().Tap("Settings") })
-			r.Then(time.Second, func() { m.Dark.Set(false) })
+			r.Then(time.Second, func() { r.Probe().Set(m.Dark, false) })
 		},
 	})
 }
@@ -71,7 +71,7 @@ func init() {
 | `ButtonInset` | Move `FrameMacHidden`'s buttons this many points right and down, into a sidebar the app draws inset from the window's edges. |
 
 `Setup` and `Build` are the place for demo data. The tour runs in the
-app's process, but `ggui.Run` draws it before it would have opened a
+app's process, but `app.Run` draws it before it would have opened a
 window or run the app's `Setup`; what `main` does before calling `Run`,
 such as opening a database, has run. An app that does work there a
 recording should skip calls `record.Main()` first: it draws the tour and
@@ -83,7 +83,7 @@ func main() {
 	record.Main()
 	db := openDatabase()
 	// ...
-	ggui.Run(cfg, build)
+	ggui.NewApp(cfg, build).Run()
 }
 ```
 
@@ -270,7 +270,7 @@ ggui record --frame none --cursor=false       # the content alone
 ```
 
 `ggui record` builds the app with its release tags (`build.tags`) and runs
-it with `GGUI_RECORD` set. `ggui.Run` sees the variable and, instead of
+it with `GGUI_RECORD` set. `app.Run` sees the variable and, instead of
 opening a window, draws the tour asked for and exits. The app's output goes
 to the terminal, and ggui ends with what was written:
 
@@ -304,9 +304,9 @@ and the frame layout options `CornerRadius`, `Margin`, `Separator`, and
 `ButtonInset` (described under [the window frame](#the-window-frame)).
 
 Drawing needs the renderer, which the package brings up with no window:
-call them from the main goroutine, as `ggui.Run` is called, before any app
+call them from the main goroutine, as `app.Run` is called, before any app
 runs. The renderer stays up for the rest of the process, so a process that
-records does not go on to run the app; `ggui.Run` and `record.Main` exit
+records does not go on to run the app; `app.Run` and `record.Main` exit
 when they are done. In a test run by `uitest.Main` the renderer is already
 running, inside a frame, and a tour draws in that frame, so a test can
 record a tour and check the frames. A test under `uitest.MainHeadless` has

@@ -18,7 +18,7 @@ without making them the defaults.
 The fonts add about 650 KB to the binary; an app that does not import the
 package does not embed them. `ui/theme` does not import `fonts/gofont`
 automatically either; to use `theme.FontSans` or `theme.FontMono` in
-`theme.Config`, or `Go` / `Go Mono` in `theme.ApplyCSS`/`FromCSS`, register
+`theme.Config`, or `Go` / `Go Mono` in `(*theme.Theme).ApplyCSS`/`FromCSS`, register
 them explicitly:
 
 ```go

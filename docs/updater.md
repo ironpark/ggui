@@ -131,6 +131,13 @@ func main() {
 
 	var app *ggui.App
 	app = ggui.NewApp(ggui.AppConfig{ID: "com.example.updater", Title: "Hello World", Width: 800, Height: 600, Resizable: true}, func(b ggui.Build) ggui.Widget {
+		bgCtx, cancel := context.WithCancel(context.Background())
+		stop := ctrl.StartBackground(bgCtx)
+		b.OnCleanup(func() {
+			cancel()
+			stop()
+		})
+
 		page := widget.Column(
 			ui.AppMenubar(app.Menu()),
 			widget.Expanded(
@@ -149,16 +156,6 @@ func main() {
 		),
 	)
 
-	app.Setup(func() {
-		// Run periodic silent background checks respecting CheckInterval and
-		// the user's AutoCheckEnabled preference.
-		bgCtx, cancel := context.WithCancel(context.Background())
-		stop := ctrl.StartBackground(bgCtx)
-		ggui.OnCleanup(func() {
-			cancel()
-			stop()
-		})
-	})
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

@@ -7,6 +7,7 @@ reactivity and typed environment values; it does not import `ui` or `ui/theme`.
 ```go
 import (
     "github.com/ironpark/ggui"
+    "github.com/ironpark/ggui/widget"
     "github.com/ironpark/ggui/ui"
     "github.com/ironpark/ggui/ui/theme"
 )
@@ -142,8 +143,8 @@ take their cards' `RadiusLg`, and Mira's menus (`rounded-lg`) its buttons'
 `Radius`. Sera is not offered: it sets labels in tracked capitals and draws
 fields as underlines, which no token reaches.
 
-Core-only applications need no UI package. They can use `ggui.SetEnv`,
-`ggui.UseEnv`, `ggui.Provide` and `ggui.WithEnv` to configure the same primitives.
+Core-only applications need no UI package. Use `ggui.Provide` and
+`ggui.WithEnv` to configure the same primitives.
 
 ## Reusable configurations
 
@@ -169,11 +170,9 @@ var AppTheme = theme.Config{
     Icons:      theme.IconsLucide, // registered by linking ui/icons/lucideset
 }
 
-// Apply globally, bind appearance, or scope a preview:
-theme.Set(AppTheme.Light())
-stop := theme.Bind(dark, AppTheme.Dark(), AppTheme.Light())
-defer stop()
-preview := theme.Provide(AppTheme.For(true), content)
+// Follow dark at the root or give a preview a fixed theme.
+root := theme.Provide(ggui.Map(dark, AppTheme.For), content)
+preview := theme.ProvideStatic(AppTheme.Dark(), content)
 
 // A formatted Go expression suitable for a code preview or clipboard:
 source := AppTheme.GoCode(true)

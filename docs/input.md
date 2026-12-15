@@ -32,7 +32,7 @@ the one beneath, so a tap target does not block scrolling.
 hovered := ggui.State(false)
 button := widget.Pointer(widget.Box(widget.Text("+")).Pad(6, 16)).
 	OnTap(ggui.AddBy(count, 1)).
-	OnHover(hovered.Set)
+	OnHover(func(on bool) { ggui.RunAction(ggui.SetTo(hovered, on)) })
 ```
 
 The regions form a tree. A region is inside the region of the nearest
@@ -192,8 +192,9 @@ shown := ggui.Combine(hover, focus, func(h, f bool) float64 {
 tab := widget.Within(widget.Row(
 	label,
 	widget.Opacity(closeButton, 0).BindOpacity(shown),
-)).OnHover(hover.Set).OnFocus(focus.Set)
-pane := widget.Within(content).OnDown(func(ggui.PointerEvent) { current.Set(id) })
+)).OnHover(func(on bool) { ggui.RunAction(ggui.SetTo(hover, on)) }).
+	OnFocus(func(on bool) { ggui.RunAction(ggui.SetTo(focus, on)) })
+pane := widget.Within(content).OnDown(func(ggui.PointerEvent) { ggui.RunAction(ggui.SetTo(current, id)) })
 ```
 
 `Focus(child)`
@@ -322,8 +323,8 @@ false to let the drop pass.
 
 A zone can highlight while files are dragged over it: `OnDropHover(fn)`
 fires with true when a drag enters the child and false when it leaves, is
-dropped or is abandoned, so `OnDropHover(hover.Set)` drives a signal the
-zone paints from. A custom handler implements `DragHandler`: `HandleDrag`
+dropped or is abandoned, so the callback can run
+`ggui.RunAction(ggui.SetTo(hover, on))` to update the highlight. A custom handler implements `DragHandler`: `HandleDrag`
 receives `DragOver` each frame the cursor is over the region, returning
 false to be passed over, and `DragExit` once when the drag moves off it or
 ends. A `Pointer` with `OnDrop` claims the drag even without `OnDropHover`,
@@ -401,13 +402,15 @@ carry their keys, which stay right while the list moves under them:
 ```go
 widget.EachKeyed(items, func(it Item) int { return it.ID }, func(b ggui.Build, id int, item ggui.Source[Item]) ggui.Widget {
 	return widget.DropZone(widget.DragSource(itemRow(item), id), func(d widget.Dropped[int]) {
-		list := ggui.Peek(items)
-		from := slices.IndexFunc(list, func(it Item) bool { return it.ID == d.Value })
-		to := slices.IndexFunc(list, func(it Item) bool { return it.ID == id })
-		if !d.Before() {
-			to++
-		}
-		items.Set(widget.MoveItem(list, from, to))
+		ggui.RunAction(func(u ggui.UI) {
+			list := u.Peek(items)
+			from := slices.IndexFunc(list, func(it Item) bool { return it.ID == d.Value })
+			to := slices.IndexFunc(list, func(it Item) bool { return it.ID == id })
+			if !d.Before() {
+				to++
+			}
+			u.Set(items, widget.MoveItem(list, from, to))
+		})
 	})
 })
 ```
@@ -443,7 +446,7 @@ and where neither is, or in a browser, every call is `ErrUnsupported`. A
 dialog needs an open window: ask for one from a handler, a shortcut or
 posted work. Asked before `Run`, or from `Setup`, which runs before the
 window exists, it returns `platform.ErrNotRunning`. Call it through
-[`ggui.Async`](windows-and-platform.md#slow-calls-from-a-handler) to keep the
+[`u.Async`](windows-and-platform.md#slow-calls-from-a-handler) to keep the
 handler from waiting on it.
 
 A `Probe` answers every dialog with a `platform.StubFilePicker`, which

@@ -94,8 +94,14 @@ the theme's typography:
 reply := ggui.State("")
 streaming := ggui.State(true)
 answer := chat.Bubble(ui.Markdown("").BindContent(reply).BindStreaming(streaming)).Ghost()
-// As each piece arrives: reply.Set(ggui.Peek(reply) + piece)
-// When the stream ends:  streaming.Set(false)
+// Capture the port during setup. The worker posts each piece in order.
+port := b.Port()
+go func() {
+    for piece := range pieces {
+        port.Post(func(u ggui.UI) { u.Update(reply, func(s string) string { return s + piece }) })
+    }
+    port.Post(ggui.SetTo(streaming, false))
+}()
 ```
 
 It reads CommonMark with GitHub's extensions: ATX and setext headings,

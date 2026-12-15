@@ -124,41 +124,29 @@ img := ggui.RenderText("Hello, 세계 👋", ggui.TextStyle{Size: 32}, 0)
 png.Encode(w, img)
 ```
 
-A widget with setters of its own writes them with the
-[`property`](../property/property.go) package, as `widget` and `ui` write
-theirs, so that they behave as the [conventions](api-conventions.md) say:
-a setter may be called after the widget is mounted, one that changes
-nothing costs nothing, and one that changes the size has the widget laid
-out again without an effect to own or dispose. The widget keeps a
-`property.Owner`, reads it as its `Layout` begins, and its setters tell it:
+Choose the callback that needs the value. A size read with `lc.Get(width)`
+participates in layout. A color read only with `pc.Get(fill)` can change
+without measuring again.
 
 ```go
-type Gauge struct {
-	props property.Owner
-	width float64                 // a literal alone
-	level property.Value[float64] // a literal or a reader
-}
-
-func (g *Gauge) Width(w float64) *Gauge {
-	defer property.Watch(&g.props, &g.width)()
-	g.width = w
-	return g
-}
-
-func (g *Gauge) Level(v float64) *Gauge { property.Set(&g.props, &g.level, v); return g }
-
-func (g *Gauge) BindLevel(r ggui.Readable[float64]) *Gauge {
-	property.Bind(&g.props, &g.level, r, "Gauge.BindLevel")
-	return g
-}
-
-func (g *Gauge) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
-	lc.Present()
-	defer g.props.Layout().EndLayout()
-	level := g.level.Get() // read in Layout, so a change measures again
-	// ...
+func Bar(width ggui.Source[float64], fill ggui.Source[color.Color]) ggui.Widget {
+    return ggui.Leaf(
+        func(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+            lc.Present()
+            return c.Constrain(ggui.Sz(lc.Get(width), 4.0))
+        },
+        func(pc *ggui.Paint) {
+            pc.Canvas().FillRect(pc.Rect(), pc.Get(fill))
+        },
+    )
 }
 ```
+
+Framework containers call `ggui.MeasureWidget(child, c, env)` and
+`dst.Paint(child, rect)` through `Canvas.Paint`. Defining methods named
+`Layout` and `Paint` on an external type alone cannot implement the sealed
+interface. See [Architecture](design/architecture.md) for placement and
+invalidation.
 
 The [custom example](../examples/custom) builds a dial with `m.Handle` and
 a spring, a disclosure that calls `Invalidate`, and a virtualized list.
@@ -189,7 +177,7 @@ ggui's texture helpers so uploads respect atlas sizing and show up in
 
 Every frame the runtime routes input and steps animations, settles internal
 bindings and mounts, stabilizes layout, runs user effects, and then paints.
-Effect writes trigger another stabilization before paint. Layout runs when
+Writes from watch callbacks trigger another stabilization before paint. Layout runs when
 the tree is dirty, the window size changes, state invalidates layout, or
 `Invalidate` is called. Hover and press normally affect paint without requiring
 layout. Input, animation, and other frame bookkeeping still run. See
@@ -207,25 +195,19 @@ how many effects the cycle turns and how many there were in all. Build with
 `-tags ggui_debug` and each is named by the line that created it:
 
 ```
-ggui: effects did not settle after 16 passes; an Effect is writing a StateValue it reads
-  2 of 15 effects never settled
-    - /src/app/total.go:31 (a derived value)
-    - /src/app/cart.go:64
+ggui: effects did not settle after 16 passes
 ```
 
-Use `Derived` for computed values. If a read should not subscribe, wrap that
-read in `Untrack`; also check that writes converge instead of continually
-changing another dependency.
+Use `Derived` for computed values. In an action, take a snapshot with
+`u.Peek(source)`. Check that writes from `b.Watch` converge.
 
 ## Layout caching
 
 A rebuild boundary is a layout boundary. `Component`, `Reactive`, and `Remount` each cache their subtree's size: they return it unchanged while
 the constraints and everything inherited through the `Env` are the same as
 last time, layout input versions match, and nothing inside asked for a layout.
-Measurement dependencies include untracked reads without adding reactive
-subscriptions. A signal write in one panel
-therefore measures that panel, not the whole window, even though the runtime
-lays out from the root whenever anything was written.
+A write affecting only a paint dependency can skip layout. If a size
+changes, unaffected panels can still reuse their measurements.
 
 `ggui.Cached(child)` is the same cache without a rebuild boundary, for a static
 subtree that sits under something that does rebuild.
@@ -252,36 +234,7 @@ boundary around it. Under a `Transform` or a shape clip a boundary cannot
 tell where it is in the window, and holds nothing.
 
 For a custom widget, wrap the child in `widget.Contain` before calling
-`m.Slot`. Internally, a built-in container keeps a `LayoutBoundary`. Its `Layout` calls `Begin(env)`, lays its child
-out under the `Env` that returns, which carries the boundary to the subtree,
-and ends with `End(check, c, size, baseline, based)`, which checks what
-`Begin` said to; its `Paint` calls `Paint(dst, r)` and clips the child to
-`r`:
-
-```go
-func (p *pane) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	inner, check := p.hold.Begin(env)
-	size := c.Constrain(ggui.MeasureWidget(p.child, c, inner))
-	p.hold.End(check, c, size, 0, false)
-	return size
-}
-
-func (p *pane) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	p.hold.Paint(dst, r)
-	dst.Clip(r).Paint(p.child, r)
-}
-```
-
-A boundary that changes what it shows of its content with no change of
-size, as a `Scroll` moving its window does, makes the change in
-`hold.Contained(func() { ... })`: where `Placed` says the last frame could
-tell where the boundary is, what it writes and the layouts it asks for show
-within the boundary alone, and it reports `false`, having made the change
-as any other, where not. Its own layout, which `Invalidate` would ask the
-boundary to hold and check by, it asks for with `Relayout(env)`, under the
-`Env` of its last `Layout`: that marks the caches above it stale and asks
-for a layout no boundary holds, or, made in `Contained`, one held within
-this boundary.
+`m.Slot`. The boundary handles the contained layout and clipping.
 
 A frame that only time asks for, a caret blinking or a spinner turning, is
 painted in part: over what the screen kept, within the bounds the widgets
@@ -304,7 +257,6 @@ hover, they paint all of the overlay again too, over the region it lay
 in. One that opens, closes, or draws past where it lay has the frame
 painted whole, as does one painting over an overlay whose widget it
 leaves be. A
-signal written, a
 layout asked for outside a boundary, a key, a click or a resize still paint
 the whole window. A pointer or key handler that changes how widgets look
 with no signal written, beyond the region its event reached, a click that
@@ -459,17 +411,18 @@ in two separable passes, on a copy made smaller first when sigma is large.
 
 ## Overlays
 
-An `Overlay` is drawn over the whole window after the widget tree, and is
-offered each frame's input before any widget: a development panel, a frame
-counter, a recording banner. `App.SetOverlay(o)` installs one and
-`SetOverlay(nil)` removes it; the widget inspector installs itself there
-while it is on.
+Present dialogs and notices with `b.Present` or `u.Present`. These
+`ggui.Overlay` values are described in [Feedback](feedback-and-composition.md).
+
+A `ggui.CanvasOverlay` draws over the finished window and receives input
+first. The inspector uses this interface. Install one with
+`app.MainWindow().SetOverlay(o)` and remove it with `SetOverlay(nil)`.
 
 ```go
-type Overlay interface {
-	Paint(dst *Canvas)
-	Input(in OverlayInput) bool
-	Cursor(p Point) (CursorShape, bool)
+type CanvasOverlay interface {
+    Paint(dst *Canvas)
+    Input(in OverlayInput) bool
+    Cursor(p Point) (CursorShape, bool)
 }
 ```
 
@@ -481,7 +434,6 @@ text that is set by its baseline. `Physical` gives a Rect in
 image pixels for an overlay that keeps an image of its own. `Input` returns
 true to keep the frame's input from the widgets; it is not offered while a
 widget holds a press, so a drag that began in the app finishes there.
-`Cursor` chooses the mouse cursor over the overlay. An overlay cannot be a
-widget: it paints after the frame's trace is complete and read back, so it
+`Cursor` chooses the mouse cursor over the overlay. A CanvasOverlay paints after the frame's trace is complete and read back, so it
 must not paint through `Canvas.Paint`.
 

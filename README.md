@@ -94,7 +94,7 @@ ggui dev
 
 `ggui init` writes a module with a counter to start from and a `ggui.toml`
 holding every setting. `ggui dev` runs it, and rebuilds and restarts it
-each time you save; state marked with `Keep` survives the restart, so you
+each time you save; state marked with `DevKeep` survives the restart, so you
 stay on the screen you were working on.
 
 | Command | Does |
@@ -105,6 +105,8 @@ stay on the screen you were working on.
 | `ggui release` | Build every target and publish them: a GitHub release, a Homebrew cask in your tap, a Chocolatey package. `--dry-run` shows what it would do. |
 | `ggui record` | Run the app's scripted tour offscreen and save it as an animated GIF. |
 | `ggui i18n check` | Find the app's messages without a translation, and translations that no longer fit them. |
+| `ggui vet` | Check widget construction, reactive reads and callback lifetimes. |
+| `ggui gen` | Generate fluent setters and compile-time assertions. |
 | `ggui doctor` | Check the machine and the project for what ggui needs. |
 
 See [the ggui command](docs/cli.md) for every flag and `ggui.toml`.
@@ -127,15 +129,16 @@ import (
 func main() {
 	count := ggui.State(0)
 
-	app := ggui.New(ggui.Config{
+	app := ggui.NewApp(ggui.AppConfig{
+		ID:     "com.example.hello",
 		Title:  "Hello, ggui",
 		Width:  480,
 		Height: 320,
-	}, func() ggui.Widget {
+	}, func(b ggui.Build) ggui.Widget {
 		return widget.Center(
 			widget.Column(
 				widget.Textf("Count: %d", count),
-				ui.Button("Increment", func() { ggui.Add(count, 1) }),
+				ui.Button("Increment", ggui.AddBy(count, 1)),
 			).Gap(12).Align(widget.AlignCenter),
 		)
 	})
@@ -164,7 +167,7 @@ and launch macOS app bundles.
 | [Todo](examples/todo) | IME text input, validation, keyed lists with inline editing, transitions, an empty state and an AlertDialog. | `task run-todo` |
 | [Settings](examples/settings) | One struct in one signal, Field lenses, a derived dirty flag, Styled text and a worker that posts its result back. | `go run ./examples/settings` |
 | [Router](examples/router) | Nested persistent layouts, path parameters, redirects, scoped not-found screens, and history navigation. | `go run ./examples/router` |
-| [Custom widgets](examples/custom) | A dial built on Interactive with a Spring, a disclosure that calls Invalidate, and a 5,000-row virtualized list. | `go run ./examples/custom` |
+| [Custom widgets](examples/custom) | A `ggui.Custom` dial with `m.Spring` and `m.Handle`, a disclosure with `m.Slot` children, and a 5,000-row `VirtualList`. | `go run ./examples/custom` |
 | [Charts](examples/charts) | All 70 shadcn chart examples, interactive tooltips, themes and animation replay. | `go run ./examples/charts` |
 | [Carousel & Input OTP](examples/controls) | Swipeable carousels and segmented code inputs, all shadcn variants and state previews. | `go run ./examples/controls` |
 | [Windows](examples/windows) | Several windows over one signal, window state as signals, native menus and a tray icon that follow the system's dark mode. | `go run ./examples/windows` |
@@ -194,11 +197,11 @@ headlessly with a `Probe`.
 4. **Scope reactive updates.** `Component`, `If`, `EachKeyed`, and `Await` let parts of the
    interface update independently.
 
-The core `ggui` package provides the app and its windows, reactivity,
+The [core `ggui` package](docs/design/architecture.md) provides the app and its windows, reactivity,
 rendering, input, and the widget protocol. The `widget` package holds the
 unstyled building blocks written on it: text, rows, columns, stacks,
 scrolling, lists, popups, and transitions. The `ui` package adds themed
-controls built on both public APIs (alongside its focused subpackages
+controls built on both packages (alongside its focused subpackages
 `ui/theme`, `ui/icons`, `ui/chart`, and `ui/chat`), which you can also use to
 build your own controls. Optional packages add page and layout
 routing (`router`), application localization (`i18n`), app shipping tools
@@ -239,7 +242,7 @@ and the full topic list.
 | Look and feel | [Styling](docs/styling.md) · [Animation](docs/animation.md#animation) · [HiDPI](docs/rendering.md#hidpi) |
 | Windows and the desktop | [Several windows, placement, menus, tray, dialogs](docs/windows-and-platform.md) |
 | Other languages | [Translating an app](docs/i18n.md) · [Localizing the controls' own words](docs/accessibility.md#localization) · [Right-to-left text](docs/fonts.md#right-to-left-text) |
-| The ggui command | [init, dev, build, release, record, i18n, doctor, and ggui.toml](docs/cli.md) |
+| The ggui command | [init, dev, build, release, record, i18n, vet, gen, doctor, and ggui.toml](docs/cli.md) |
 | Shipping to Linux | [The .deb, .rpm and tarball, their dependencies, and installing for one user](docs/linux.md) |
 | Releasing | [Publishing with ggui release: a GitHub release, a Homebrew cask, a Chocolatey package](docs/releasing.md) |
 | Custom widgets | [The widget protocol, setters and painting](docs/rendering.md#custom-widgets) · [API conventions](docs/api-conventions.md) |

@@ -4,9 +4,13 @@
 
 Set a literal with `X(value)`, follow a source with `BindX(reader)`, and pass a
 `Binding[T]` when a control edits a value. Both forms return the concrete widget
-so expressions chain. Widgets expose setters, never a property type; a custom
-widget writes setters that keep this contract with the
-[`property`](../property/property.go) package, as `widget`, `ui`, `ui/chart`, and `ui/chat` do.
+so expressions chain. Framework controls use the
+[`property`](../property/property.go) package for their setters.
+
+`ggui.Widget` is sealed. Build application widgets with `ggui.Custom` or
+`ggui.Leaf`. A custom node measures a slot with `lc.Measure` and paints it
+with `pc.Child`. Framework containers dispatch through `ggui.MeasureWidget`
+and `Canvas.Paint`. See [Custom widgets](rendering.md#custom-widgets).
 
 ```go
 ui.TextField(name).Name("Display name").BindDisabled(saving)
@@ -22,14 +26,11 @@ widget.Box(widget.TextOf(status)).Pad(24).BindWidth(width)
 | Compound setters | Size writes Width and Height; Pad writes Padding; Style writes only specified fields. |
 | Selection lists | Select, Combobox, Radios and ToggleGroup take the selected binding; Options or BindOptions provides an owned shallow snapshot. |
 | Text | Content and BindContent replace any source. TextOf and Textf pull during layout and own no computation. Sprintf returns a stateless `Source[string]`. |
-| Names and disabled state | Use Name/BindName and Disabled/BindDisabled. Custom controls use Interactive.SetName/BindName and SetInert/BindInert/IsInert. |
-| Identity | Fluent Key returns the control. Custom controls use Interactive.SetKey. Configure keys before mount. |
+| Names and disabled state | Use Name/BindName and Disabled/BindDisabled. Custom nodes supply semantics with `Handlers.Describe`. |
+| Identity | Fluent Key returns the control. Custom widgets use `CustomWidget.Key`. Configure keys before mount. |
 
-Readers are borrowed, never disposed by a property. Keep their owners alive as
-long as the widgets using them. A custom Get that reads a signal participates in
-tracking; plain external storage still needs explicit invalidation. Readers do
-not need to be comparable. See [Layout](layout.md) and [Reactivity](reactivity.md)
-for lifecycle and cache details.
+Properties borrow their sources. Derive computed values with `ggui.Derived`
+and read dependencies with `r.Get`. See [Reactivity](reactivity.md).
 
 Bindings to writable view state include `widget.Scroll.BindOffset`,
 `widget.Popup.BindOpen`, `ui.Table.BindSelected`, and
@@ -40,8 +41,8 @@ Description values such as CommandEntry and AccordionEntry are configuration
 values, not mounted widgets. Their setters keep their value semantics.
 
 A `ggui.Action` has signature `func(ggui.UI)`. Pass `ggui.AddBy(count, 1)`,
-`ggui.SetTo(open, true)` or `ggui.ToggleOn(open)` directly to a button or menu
-item. For a store, use `ggui.StoreAction(store, func(m *Model) { m.Saved = true })`.
+`ggui.SetTo(open, true)` or `ggui.ToggleOn(open)` directly to a button.
+For a native `ggui.MenuAction`, wrap the action in `func() { ggui.RunAction(action) }`. For a store, use `ggui.StoreAction(store, func(m *Model) { m.Saved = true })`.
 Use the callback's `u` synchronously for `u.Set`, `u.Edit` and `u.Present`.
 
 `theme.Of(env)` returns an immutable `theme.Theme` value. To customize it,
@@ -59,8 +60,8 @@ call sites signal ownership, reactivity, and allocation behavior:
 | `Of` suffix | Follows a reactive source, or performs a read-only `Env` lookup. | `widget.TextOf(r)`, `ggui.SpringOf(src)`, `theme.Of(env)`, `ui.StringsOf(env)`, `i18n.Of(env)` |
 | `With` suffix | Variant accepting an arbitrary child widget in place of a string label, or custom interpolation/vector logic. | `ui.ButtonWith`, `ui.MenuWith`, `ui.PopoverWith`, `ui.ToggleWith`, `ui.NavigationMenuLinkWith`, `ui.ButtonGroupTextWith`, `ui.CollapsibleWith`, `ggui.SpringWith`, `ggui.TweenWith` |
 | `From` suffix | Returns a fresh copy derived from an `Env`. | `theme.From(env)`, `ui.StringsFrom(env)` |
-| `Use` / `Current` / `Lookup` | `UseX` subscribes reactively; `CurrentX` reads ambient context without subscribing; `LookupX` returns `(v, ok)` when the value may be absent. | `ggui.UseEnv`; `ggui.CurrentHost`, `ggui.CurrentWindow`, `ggui.CurrentScale`, `ggui.CurrentScope`, `ggui.CurrentClipboard`, `ggui.CurrentKeychain`, `ggui.CurrentAppKeychain`, `ggui.CurrentEnv`; `ggui.LookupHost` |
-| `Set` / `Provide` | `Set` installs an application-wide `Env` default; `Provide` injects a value into a subtree's `Env` at layout time. | `ggui.SetEnv`, `i18n.Set`; `ggui.Provide`, `theme.Provide`, `i18n.Provide`, `ui.ProvideStrings` |
+| `Current` / `Lookup` | Resolve the active host or check for its presence. | `ggui.CurrentHost()`, `ggui.LookupHost()` |
+| `Provide` | Supply a subtree setting. Read it through `r.Env()` in a calculation. | `ggui.Provide`, `theme.Provide`, `i18n.Provide`, `ui.ProvideStrings` |
 | `*Value` types | Concrete reactive and animated value types end in `Value`. | `StateValue`, `DerivedValue`, `DraftValue`, `ResourceValue`, `DebouncedValue`, `TimelineValue`, `TweenValue`, `SpringValue` |
 | `*Supported` queries | Platform capability checks end in `Supported`. | `ggui.NativeMenuSupported`, `ggui.NativeContextMenuSupported`, `ggui.TraySupported` |
 | `*EnvVar` constants | OS environment variable name constants end in `EnvVar` (distinct from `ggui.Env`). | `record.EnvVar`, `installer.DescribeEnvVar` |

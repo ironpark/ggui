@@ -29,6 +29,8 @@ from the repository root unless a guide says otherwise.
 > menu bar are **macOS** only; elsewhere menus are drawn with `ui.AppMenubar`.
 > Tray icons show on **macOS and Windows**; elsewhere a tray does nothing.
 
+See [Architecture](design/architecture.md) for the runtime, widget and rendering contracts.
+
 ## Find a topic
 
 ### Getting started and core
@@ -72,6 +74,7 @@ from the repository root unless a guide says otherwise.
 | Support assistive technology | [Accessibility](accessibility.md) |
 | Translate the words controls show and say, such as "Close" and "No results" | [Localization](accessibility.md#localization) |
 | Translate an app's own text, with plurals, dates and numbers | [Translating an app](i18n.md) |
+| Check widget code and generate fluent setters | [ggui vet](cli.md#ggui-vet) · [ggui gen](cli.md#ggui-gen) |
 | Create an app, run live rebuilds, bundle for macOS, Windows, Linux (`.tar.gz`, `.deb`, `.rpm`) or web, check translations, record GIFs, or inspect machine setup | [The ggui command](cli.md) |
 | Write a custom Windows/macOS installer in Go with custom steps, hooks, and live preview | [Writing an installer in Go](installer.md) |
 | Add Sparkle 2-compatible automatic updates with Ed25519 signing and built-in update UI | [Auto-updating an app](updater.md) |

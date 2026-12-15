@@ -124,7 +124,7 @@ gofont.Enable() // Go Regular, Medium and Bold, and Go Mono; before building the
 The optional bundled font packages (`fonts/gofont`, `fonts/inter`, and
 `fonts/geist`) are not imported or embedded by `ui/theme` automatically. To use
 them with `theme.Config` (`theme.FontSans`, `theme.FontMono`, `theme.FontInter`,
-`theme.FontGeist`, `theme.FontGeistMono`) or `theme.ApplyCSS`/`theme.FromCSS`,
+`theme.FontGeist`, `theme.FontGeistMono`) or `(*theme.Theme).ApplyCSS`/`theme.FromCSS`,
 register the families your application needs with `theme.RegisterFont`:
 
 ```go
@@ -177,11 +177,11 @@ embedding it. Use it with `ggui.Resource` during app setup, then apply the
 result on the UI thread:
 
 ```go
-font := ggui.Resource(func() string {
+font := ggui.Resource(func(ggui.Read) string {
     return "assets/emoji.ttf?v=1"
 }, webfont.Load) // import github.com/ironpark/ggui/fonts/webfont
-ggui.Effect(func() ggui.Cleanup {
-    state := font.Get()
+b.Effect(func(r ggui.Read) ggui.Cleanup {
+    state := r.Get(font)
     if state.Status == ggui.Ready {
         ggui.SetEmojiFont(state.Value)
     }

@@ -164,25 +164,26 @@ goroutine.
 
 ## Slow calls from a handler
 
-`ggui.Async(work, done)` runs `work` on a goroutine and hands its result to
-`done` on the UI thread. It is the shape of every slow call a handler makes: a
-dialog, a request, a query. `done` may write signals; `work` must not.
+`u.Async(input, work, done)` runs `work` on a goroutine and hands its result to
+`done` on the UI thread. Pass a snapshot to the worker. The completion
+callback receives a fresh `ggui.UI`. Disposing the owner or calling the
+returned cleanup cancels the context and suppresses the callback.
 
 ```go
-ui.Button("Open…", func(ggui.UI) {
+ui.Button("Open…", func(u ggui.UI) {
     host := ggui.CurrentHost()
-    ggui.Async(func(context.Context) (string, error) {
-        return host.Dialogs().OpenFile(platform.FileDialog{Title: "Open"})
-    }, func(path string, err error) {
+    u.Async("Open", func(_ context.Context, title string) (string, error) {
+        return host.Dialogs().OpenFile(platform.FileDialog{Title: title})
+    }, func(u ggui.UI, path string, err error) {
         if err == nil {
-            m.Path.Set(path)
+            u.Set(m.Path, path)
         }
     })
 })
 ```
 
 `Resource` is the form for a value that follows a signal and is cancelled when
-it changes; `Async` is for a one-off action.
+it changes. Use `u.Async` for a one-off action.
 
 ## App menus
 
@@ -199,7 +200,7 @@ app.SetMenu(
         ggui.Menu("Recent", recent...),
     ),
     ggui.Menu("View",
-        ggui.MenuAction("Dark Mode", "", func() { ggui.Toggle(m.Dark) }).BindChecked(m.Dark),
+        ggui.MenuAction("Dark Mode", "", func() { ggui.RunAction(ggui.ToggleOn(m.Dark)) }).BindChecked(m.Dark),
     ),
 )
 ```
@@ -273,7 +274,10 @@ tray := app.AddTray(ggui.TrayConfig{
         ggui.MenuAction("Quit", "", app.Quit),
     },
 })
-ggui.Watch(pending, func(n int) { tray.SetTitle(fmt.Sprint(n)) })
+b.Watch(pending, func(_ ggui.UI, n int) ggui.Cleanup {
+    tray.SetTitle(fmt.Sprint(n))
+    return nil
+})
 ```
 
 A `Template` icon is drawn from its alpha alone in the menu bar's own color,
@@ -324,14 +328,14 @@ returns the index of the button pressed, the default first:
 
 ```go
 host := ggui.CurrentHost()
-ggui.Async(func(context.Context) (int, error) {
+u.Async("Discard changes?", func(_ context.Context, title string) (int, error) {
     return host.Dialogs().Message(platform.Message{
         Kind:    platform.MessageWarning,
-        Title:   "Discard changes?",
+        Title:   title,
         Detail:  "Your edits will be lost.",
         Buttons: []string{"Discard", "Cancel"},
     })
-}, func(answer int, err error) {
+}, func(_ ggui.UI, answer int, err error) {
     if err == nil && answer == 0 {
         m.discard()
     }
@@ -454,15 +458,17 @@ call them from a setting the user changes (not on every launch), and show
 ```go
 id := ggui.AppID()
 on, err := platform.OpenAtLogin(id)
-if err == nil {
-    openAtLogin.Set(on)
-}
-...
-ui.Switch(ggui.Bind(openAtLogin.Get, func(v bool) {
-    if err := platform.SetOpenAtLogin(id, v); err == nil {
-        openAtLogin.Set(v)
-    }
-}), "Open at login")
+openAtLogin := ggui.State(err == nil && on)
+ui.Switch(ggui.Bind(
+    func(r ggui.Read) bool { return r.Get(openAtLogin) },
+    func(u ggui.UI, v bool) {
+        u.Async(v, func(_ context.Context, enabled bool) (bool, error) {
+            return enabled, platform.SetOpenAtLogin(id, enabled)
+        }, func(u ggui.UI, enabled bool, err error) {
+            if err == nil { u.Set(openAtLogin, enabled) }
+        })
+    },
+), "Open at login")
 ```
 
 Arguments after `enabled` are passed to the app when the system opens it, each
@@ -499,7 +505,7 @@ registered.
 | --- | --- |
 | macOS | A LaunchAgent, `~/Library/LaunchAgents/<id>.plist`, with `RunAtLoad` and the path and arguments in `ProgramArguments`. It takes effect from the next login, and System Settings lists it under Login Items. |
 | Windows | A value named `<id>` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, holding the quoted path followed by the arguments, quoted as `syscall.EscapeArg` quotes them. An entry the user turned off in Task Manager counts as off, and `SetOpenAtLogin` turns it back on. |
-| Linux and BSD | An XDG autostart entry, `$XDG_CONFIG_HOME/autostart/<id>.desktop` (`~/.config/autostart` by default, or `$SNAP_USER_DATA/.config/autostart/<id>.desktop` inside a confined Snap), whose `Exec` quotes the path and each argument as the Desktop Entry specification says, a `%` doubled. Inside a Flatpak sandbox, `SetOpenAtLogin` calls `org.freedesktop.portal.Background` (`OpenAtLogin` returns `platform.ErrUnsupported`, arguments with whitespace/quotes/backslashes/`$`/`%` return `platform.ErrUnsupported`, and UI handlers should call `SetOpenAtLogin` via `ggui.Async` because the portal may prompt). |
+| Linux and BSD | An XDG autostart entry, `$XDG_CONFIG_HOME/autostart/<id>.desktop` (`~/.config/autostart` by default, or `$SNAP_USER_DATA/.config/autostart/<id>.desktop` inside a confined Snap), whose `Exec` quotes the path and each argument as the Desktop Entry specification says, a `%` doubled. Inside a Flatpak sandbox, `SetOpenAtLogin` calls `org.freedesktop.portal.Background` (`OpenAtLogin` returns `platform.ErrUnsupported`, arguments with whitespace/quotes/backslashes/`$`/`%` return `platform.ErrUnsupported`, and UI handlers should call `SetOpenAtLogin` via `u.Async` because the portal may prompt). |
 | Browser | Unsupported: both return an error wrapping `platform.ErrUnsupported` (and `errors.ErrUnsupported`). |
 
 The files are written whole through a temporary file renamed over the old one.
@@ -555,7 +561,7 @@ choosing instead, as when the user turns on a setting that sends them, and
 reports the answer, now or later, on the UI thread:
 
 ```go
-app.RequestNotificationPermission(func(granted bool) { notifyOn.Set(granted) })
+app.RequestNotificationPermission(func(granted bool) { ggui.RunAction(ggui.SetTo(notifyOn, granted)) })
 ```
 
 | Platform | How | What it needs | Shows |
@@ -640,21 +646,21 @@ never touch the user's keychain.
 so an app's secrets live under its own reverse-DNS bundle or build identifier.
 Because OS keychain calls may block on an unlock or permission prompt,
 capture `CurrentAppKeychain()` (or `h.Keychain()`) on the UI thread before
-entering `ggui.Async`, `ggui.Resource`, or a goroutine:
+entering `u.Async`, `ggui.Resource`, or a goroutine:
 
 ```go
 kc := ggui.CurrentAppKeychain()
-ggui.Async(func(ctx context.Context) (string, error) {
-    return kc.Get(ctx, "api-token")
-}, func(tok string, err error) {
+u.Async("api-token", func(ctx context.Context, key string) (string, error) {
+    return kc.Get(ctx, key)
+}, func(u ggui.UI, tok string, err error) {
     if errors.Is(err, keychain.ErrNotFound) {
         return
     }
     if err != nil {
-        status.Set(err.Error())
+        u.Set(status, err.Error())
         return
     }
-    token.Set(tok)
+    u.Set(token, tok)
 })
 ```
 
@@ -679,7 +685,7 @@ store directly), calls return an error wrapping `keychain.ErrUnavailable`.
 - **Dock / taskbar badge and progress**: `App.SetBadge(label)` sets the app icon badge (`""` clears), and `Window.SetProgress(state, value)` shows task progress (`ProgressNone`, `ProgressNormal`, `ProgressIndeterminate`, `ProgressPaused`, `ProgressError`).
 - **Move to trash**: `platform.MoveToTrash(path)` moves a file or directory to the OS trash/recycle bin without falling back to permanent deletion.
 - **System preferences and power**: `SystemReducedMotion()`, `SystemHighContrast()`, `SystemAccentColor()` (`A == 0` when unavailable), and `SystemPowerSource()` (`PowerUnknown` / `PowerAC` / `PowerBattery`) expose live reactive `Readable[T]` signals. `App.OnPowerEvent(fn)` reports suspend, resume, and screen lock/unlock transitions; `platform.PreventSleep(kind, reason)` inhibits idle or display sleep until its release callback runs.
-- **Subscription cleanup**: `App.OnOpenURL`, `App.OnOpenFiles`, and `App.OnPowerEvent` each return an idempotent unsubscribe `func()`. When called inside a live reactive owner (such as a secondary window's `Setup`), cleanup is also registered automatically via `OnCleanup`; otherwise the subscription lasts until `App.Close()`.
+- **Subscription cleanup**: `App.OnOpenURL`, `App.OnOpenFiles`, and `App.OnPowerEvent` each return an idempotent unsubscribe `func()`. When called inside a live reactive owner (such as a secondary window's `Setup`), the owner also registers cleanup automatically; otherwise the subscription lasts until `App.Close()`.
 - **Standard app directories and shell environment**: `platform.AppDirs(id)` and `ggui.AppDirs()` return OS-standard `Config`, `Data`, `Cache`, and `Logs` directories without creating them. `platform.ShellEnv(ctx)` and `platform.LoadShellEnv()` recover login-shell `PATH` and environment variables when a GUI app is launched from Finder/Dock/desktop launcher (or refresh `PATH` from the Windows environment block).
 - **Local user authentication**: `Window.Authenticate(ctx, reason, done)` / `Probe.Authenticate(...)` prompt via Touch ID / Windows Hello off the UI thread and post the result back to the UI thread. Use `CurrentAuthenticator()` or `AuthHost` in widgets, and `App.SetAuthenticator` / `Window.SetAuthenticator` / `Probe.SetAuthenticator` with `platform.StubAuthenticator` in tests.
 - **Outbound file drag**: `ggui.StartFileDrag(d)` / `Window.StartFileDrag(d)` starts a copy-only OS file drag to Finder, Explorer, or a Linux/BSD file manager (X11 XDND or Wayland `wl_data_device` + FileTransfer Portal), or pass a `ggui.FileDrag` value directly to `widget.DragSource` to promote automatically at the drag threshold.

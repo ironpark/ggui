@@ -22,12 +22,12 @@ implement `Binding`, so controls can read and set them. Bind a property to anima
 ```go
 width := ggui.Tween(0.0, 200*time.Millisecond).Easing(ggui.EaseOut)
 bar := widget.Box().BindWidth(width).Height(4).Fill(accent)
-width.Set(120) // slides there over 200ms; Jump(v) skips the motion
+u.Set(width, 120.0) // slides there over 200ms; Jump(v) skips the motion
 ```
 
 `TweenOf(source, d)` and `SpringOf(source)` follow a `Readable` instead of
 being set by hand: a progress bar bound to `TweenOf(fraction, d)` eases to
-each new fraction. They watch the source, so like `Watch` they need an owner.
+each new fraction. They watch the source, so like `b.Watch` they need an owner.
 
 Animations created inside an owner stop when it is disposed and keep their
 last value; `Set` and `Jump` on those disposed values do nothing. Create them
@@ -99,8 +99,8 @@ target value itself, so a theme token tweened to stays a token.
 ```go
 fill := ggui.TweenColor(idle, 150*time.Millisecond)
 at := ggui.SpringWith(ggui.Pt(0, 0), ggui.PointVector).Stiffness(260)
-fill.Set(hover)
-at.Set(ggui.Pt(120, 40))
+u.Set(fill, hover)
+u.Set(at, ggui.Pt(120, 40))
 ```
 
 `TweenValue.Delay(d)` holds each move at its start for `d`, the simplest way to
@@ -136,8 +136,8 @@ tl.Play()
 ```
 
 Like a tween, a timeline made under an owner stops with it. When the
-application's environment asks for reduced motion (`SetEnv` with
-`ReducedMotionKey`), `Play` and `Reverse` land on their end at once.
+application's environment asks for reduced motion through
+`ReducedMotionKey`, `Play` and `Reverse` land on their end at once.
 
 ## Enter and leave transitions
 

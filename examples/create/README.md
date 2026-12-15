@@ -33,8 +33,7 @@ For the repository's browser runner, use `task serve EXAMPLE=create`.
 
 `theme.Config{}` is the reusable baseline: Neutral/Nova, chart colors that follow
 the accent, preset radii, subtle menus and the application's font and icons. It does not change global
-defaults. Apply it to the whole app with `theme.Set`, or just a preview with
-`theme.Provide`:
+defaults. Wrap the root or the preview in `theme.ProvideStatic`.
 
 ```go
 theme.RegisterFont("Inter", inter.Font)
@@ -46,7 +45,7 @@ recipe := theme.Config{
     Heading: theme.FontInter,
     MenuAccent: theme.MenuAccentBold,
 }
-theme.Set(recipe.Dark())
+return theme.ProvideStatic(recipe.Dark(), content)
 ```
 
 The app starts in dark mode with bundled Inter for body and headings. The editor always keeps its own neutral palette,

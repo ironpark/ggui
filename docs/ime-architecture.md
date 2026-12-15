@@ -334,8 +334,8 @@ func (t *TextInputWidget) resolveVirtualReplacement(repl *ggui.TextRange) (prefi
 ### 5.2 시차 방어 및 바인딩 즉시 정합성 (`TextInputWidget`)
 
 1. **동일 프레임 내 선행 바인딩 변경 즉시 반영**:
-   - `OnSubmit`에서 `draft.Set("")`을 호출한 직후 같은 프레임에 다음 글자 `Text("나")`가 뒤따라올 때, `reactive.Observe`는 디스패치 이후에 flush되므로 `ed.Text`가 아직 옛 문자열일 수 있습니다.
-   - 편집/IME 진입점 첫머리에서 `t.syncFromBindingIfPending()`(`v := ggui.Untrack(t.value.Get); if v != t.ed.Text { ... }`)을 실행해 같은 프레임의 외부 쓰기를 즉시 반영하고, 이후 `Observe`가 실행될 때는 `v == t.ed.Text`로 no-op이 되어 **이중 `Reset`이 발생하지 않게** 합니다.
+   - `OnSubmit`에서 `u.Set(draft, "")`을 호출한 직후 같은 프레임에 다음 글자 `Text("나")`가 뒤따라올 때, `reactive.Observe`는 디스패치 이후에 flush되므로 `ed.Text`가 아직 옛 문자열일 수 있습니다.
+   - 편집/IME 진입점 첫머리에서 `t.syncFromBindingIfPending()`(`v := reactive.Peek(t.value); if v != t.ed.Text { ... }`)을 실행해 같은 프레임의 외부 쓰기를 즉시 반영하고, 이후 `Observe`가 실행될 때는 `v == t.ed.Text`로 no-op이 되어 **이중 `Reset`이 발생하지 않게** 합니다.
    - `OnSubmit`이 입력값을 비우지 않는 검색창 등에서도 항상 정착된 **실제 최종 `ed.Text`** 기준으로 컨텍스트를 보냅니다(`("", "")` 하드코딩 금지).
 2. **IME발 이벤트 vs 앱발 편집의 컨텍스트 푸시 분리**:
    - **IME발 커밋/조합**: `ggwd` 메인 스레드가 이미 자체 `native.before/after`를 전진시켰으므로 UI는 `SetTextInputContext`를 다시 푸시하지 않습니다(단, `t.filter != nil`이 커밋 문자열을 변형·잘라낸 경우에만 변형된 결과와 `seq`로 푸시 + 필요 시 리셋).
@@ -397,7 +397,7 @@ Vim 스타일 멀티스트로크(`jj`)나 단일 키 단축키를 텍스트 편�
 5. **선택 영역 가상 문서 치환 & UTF-8 스냅**:
    - 비어 있지 않은 정방향/역방향 선택(`ab[XY]cd` + `{+1, +2}`, 선택 앞 `{-6, -3}`), 한글 3바이트/이모지 4바이트 중간 바이트 오프셋(floor/ceil), CRLF 경계.
 6. **동일 프레임 제출 초기화 후 즉시 입력 & `Mods` 격리**:
-   - `OnSubmit`이 `draft.Set("")` 호출 + 같은 프레임 뒤따르는 `Text("나")` → 결과가 `"나"`이며 이중 리셋으로 취소되지 않음.
+   - `OnSubmit`이 `u.Set(draft, "")` 호출 + 같은 프레임 뒤따르는 `Text("나")` → 결과가 `"나"`이며 이중 리셋으로 취소되지 않음.
    - `[Key(V, Meta), KeyRelease(Meta), Key(Enter)]` → `Enter` 핸들러 내 `ev.Mods.Meta == false` 및 `CurrentMods().Meta == false`.
    - `[Key(Tab), Text(" "), Key(Space, ConsumedByIME: true)]` (텍스트 필드 → 버튼 포커스 이동) → 버튼 활성화 정상 동작.
 7. **비-macOS `ConsumedByIME` & 단축키 격리**:

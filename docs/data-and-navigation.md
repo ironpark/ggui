@@ -250,7 +250,7 @@ plans := ggui.State([]string{"free", "pro"})
 selected := ggui.State("free")
 picker := ui.Combobox(selected).BindOptions(plans).Name("Plan")
 // Later, on the UI goroutine:
-plans.Set([]string{"free", "pro", "team"})
+u.Set(plans, []string{"free", "pro", "team"})
 ```
 
 The last setting wins: `Options` detaches an earlier reader. `BindOptions` requires

@@ -24,7 +24,7 @@ in a browser with live reloads, use `task serve EXAMPLE=<name>` (for example
 | [Todo](todo) | IME text input, validation, keyed lists with inline editing, transitions, empty state, and `AlertDialog` | `go run ./examples/todo` (`task run-todo`) |
 | [Settings](settings) | Struct state with `Field` lenses, derived dirty flag, styled text, and background worker updates | `go run ./examples/settings` |
 | [Router](router) | Nested persistent layouts, path parameters, redirects, scoped not-found screens, and history navigation | `go run ./examples/router` |
-| [Custom widgets](custom) | Custom dial on `Interactive` + `Spring`, disclosure using `Invalidate`, and a 5,000-row virtualized list | `go run ./examples/custom` |
+| [Custom widgets](custom) | A `ggui.Custom` dial with `m.Spring` and `m.Handle`, a disclosure with `m.Slot` children, and a 5,000-row `VirtualList` | `go run ./examples/custom` |
 | [Charts](charts) | All 70 shadcn chart variants (`ui/chart`), interactive tooltips, theme tokens, and animation replay | `go run ./examples/charts` |
 | [Carousel & Input OTP](controls) | Swipeable carousels and segmented OTP inputs across variants and states | `go run ./examples/controls` |
 | [Windows](windows) | Multiple windows sharing state, window signals, native menus, and system tray icons | `go run ./examples/windows` |

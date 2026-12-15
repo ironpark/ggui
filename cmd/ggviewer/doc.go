@@ -1,7 +1,9 @@
 // Command ggviewer shows the window of a ggui app that runs in another
 // process, so that the app can be rebuilt and restarted while its window
-// stays: the dev mode of the ggui command. It is built from the module of
-// the app it shows, so that it speaks the same protocol:
+// stays: the dev mode of the ggui command.
+// The app rebuilds its tree with ggui.NewApp on each restart.
+// State marked with DevKeep can survive a restart. Build the viewer from
+// the module of the app it shows so both speak the same protocol:
 //
 //	go build github.com/ironpark/ggui/cmd/ggviewer
 //

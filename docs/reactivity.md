@@ -45,34 +45,26 @@ Choose the smallest reactive boundary that expresses the change:
 | Preserve rows through collection edits | `widget.EachKeyed` |
 | Load asynchronously and render its status | `Resource` and `Await` |
 | Wait for typing to pause before acting on it | `Debounced` |
-| Synchronize with an external system | An owned `Effect` or `Watch` with cleanup |
+| Synchronize with an external system | `b.Effect` or `b.Watch` with cleanup |
 
 ## Signals
 
-`State(v)` creates a `*StateValue[T]`. `Get()` tracks a read inside a
-reactive computation; `Set(v)` and `Update(func(T) T)` publish changes.
-`ggui.Peek(value)` reads the current value of any reader without
-subscribing, as an action reading state it does not show does; it is
-`Untrack(value.Get)`.
+`ggui.State(v)` creates a `*ggui.StateValue[T]`. Read it with `r.Get` in a
+calculation. An action receives a `ggui.UI` for snapshots and writes.
 
 ```go
 count := ggui.State(0)
-count.Update(func(n int) int { return n + 1 })
 label := widget.Textf("Count: %d", count)
+increment := ui.Button("Increment", func(u ggui.UI) {
+    u.Update(count, func(n int) int { return n + 1 })
+})
 ```
 
-State is shallow: assigning `items.Get()[0].Name` does not publish a change.
-Copy slices/maps before changing them, then call `Set` or `Update`.
-`Append`, `Remove`, `Add`, and `Toggle` work with `Writable` values, and
-`ToggleKey`, `SetKeys` and `HasKey` with a set kept as a `map[K]bool`, the
-rows checked or folded away:
-
-```go
-picked := ggui.State(map[string]bool(nil))
-ggui.ToggleKey(picked, id)             // in, or out again
-ggui.SetKeys(picked, false, ids...)    // none of these
-checked := ggui.HasKey(picked, id)     // notifies when this row's membership changes
-```
+Use `u.Peek(count)` for a snapshot and `u.Set(count, 0)` to reset the count.
+For common changes use `u.Add`, `u.Toggle`, `u.Append` and `u.Remove`.
+State is shallow. Copy a slice or map before editing its contents so previous
+snapshots remain intact. For a set stored as a map, follow a single entry
+with `ggui.HasKey(picked, id)`.
 
 Equality uses a type's `Equal(T) bool` method, otherwise `==` for comparable
 non-interface types. Other types notify on every write. `WithEqual(fn)`
@@ -93,8 +85,8 @@ total := ggui.Combine(price, qty, func(p float64, n int) float64 {
 
 A `*DerivedValue[T]` computes on its first read and the next read after an
 input changes. Unread values do not run during a frame flush. Dependencies
-are recollected on each computation; `Get()` settles upstream values before
-returning. `ggui.Peek(total)` also returns the latest value.
+are recollected on each computation; `r.Get(total)` settles upstream values before
+returning. `u.Peek(total)` also returns the latest value.
 
 Derived calculations must be pure: state writes and recursive derived cycles
 panic. `WithEqual` controls downstream notification, including slice results.
@@ -107,24 +99,10 @@ differs by `equal`, and `Not` and `Or` combine flags without a closure:
 ui.Button("Delete", del).BindDisabled(ggui.Or(m.Busy, ggui.Not(m.HasSelection)))
 ```
 
-`Textf` and `Sprintf` unwrap arguments with `GetAny() any`: built-in state,
-derived values, lenses, tweens and springs all provide it. A custom
-`Readable[T]` with only `Get() T` is passed to `fmt.Sprintf` unchanged, rather
-than read automatically. Adapt it with an owned derived value:
-
-```go
-// Inside Component or app setup; reader is a custom Readable[int].
-label := widget.Textf("Count: %d", ggui.Derived(func(ggui.Read) int { return reader.Get() }))
-```
-
-Alternatively, format `reader.Get()` inside a `Derived` callback and pass that
-string to `TextOf`. These keep the minimal `Readable` interface intact and use
-normal dependency tracking. A custom reader must read reactive sources from
-its `Get` method for changes to notify consumers.
-
-A derived value belongs to its creation owner; disposing that owner stops it.
-Unowned derivations must be explicitly disposed. A disposed value retains its
-last computed result (the zero value if it was never read).
+`Textf` and `Sprintf` resolve source arguments when the text is read.
+A derived value has no owner. It detaches from its dependencies when the
+last subscriber goes away and can be read again later. If it reads
+`r.Env()`, its cache distinguishes subtree environments.
 
 ## Plain models
 
@@ -147,7 +125,7 @@ ui.TextField(name)
 ui.Button("Save", ggui.StoreAction(store, (*Editor).Save))
 ```
 
-`store.Edit(fn)` changes the model and publishes once for nested edits.
+`u.Edit(store, fn)` changes the model and publishes once for nested edits.
 `ggui.StoreAction(store, fn)` wraps an edit as a `ggui.Action`. A change made
 around the store, such as a worker's result posted back, is published with
 `Changed()`. Forgetting to publish is the one way a Select goes stale, and a
@@ -158,27 +136,8 @@ change is something to compare against.
 
 ## Ownership and cleanup
 
-Create local state and work in `Component` setup. `Effect` requires an owner
-and runs after mount and layout, before paint. It returns a disposer and its
-callback returns a cleanup, or `nil`:
-
-```go
-ggui.Effect(func() ggui.Cleanup {
-    room := roomID.Get()
-    return subscribe(room)
-})
-```
-
-Cleanup runs untracked before another execution and on disposal. Multiple
-writes before the next update are coalesced. An effect disposed before its
-first execution never runs. `Watch(source, fn)` has the same deferred timing.
-Use `Derived` for computed state rather than copying it through effects.
-
-`OnCleanup(fn)` attaches cleanup directly to the current owner. `Root(fn)`
-creates a scope that survives its enclosing computation's reruns; it ends
-when its disposer is called or its parent is disposed. Disposers are
-idempotent. Use the root builder's `b.Effect` to subscribe for the app's lifetime.
-The callback receives a fresh `ggui.Read` on each run.
+Use the `b ggui.Build` passed to app or component setup. An effect tracks
+the sources it reads and runs after layout, before paint.
 
 ```go
 b.Effect(func(r ggui.Read) ggui.Cleanup {
@@ -186,15 +145,20 @@ b.Effect(func(r ggui.Read) ggui.Cleanup {
 })
 ```
 
+The callback returns a cleanup or nil. Cleanup runs before the next
+execution and when the owner is disposed. Multiple writes before the
+next update are coalesced. To follow one source and perform an action,
+use `b.Watch(source, func(u ggui.UI, value T) ggui.Cleanup { ... })`.
+Only the source is tracked. Use `b.OnCleanup(fn)` for work that runs once
+when the owner goes away.
+
 ## Threads
 
 State reads/writes, derived calculations, effects, construction and layout
-belong to the UI goroutine. `Untrack` changes dependency collection, not
-thread safety. A worker receives an immutable input snapshot and posts its
-result with `App.Post`. Inside a mounted component or app setup,
-`UIThread()` returns the owner's dispatcher. Closing an app drops queued
-work; component-specific work must additionally check its lifetime, as
-`Resource` does automatically. Debug builds (`-tags ggui_debug`) panic on a
+belong to the UI goroutine. Capture `port := b.Port()` during setup.
+A worker receives an immutable input snapshot and posts its result with
+`port.Post(func(u ggui.UI) { u.Set(result, value) })`. The port rejects
+work after disposal. Debug builds (`-tags ggui_debug`) panic on a
 reactive operation from the wrong goroutine: a signal read or written on a
 goroutine other than the one running the frames of the app or probe it was
 made for, from that app's or probe's first frame until it closes. Run tests
@@ -218,16 +182,12 @@ own animations, clock and environment: its frames run its own effects and
 never another probe's, a probe a test forgets to close leaves nothing
 running in the next test, and `Probe.Advance` moves that probe's time alone.
 
-Signals belong to no runtime. One signal can feed an App and several probes
-at once, and a derived value built in one runtime can be read from another.
-What is created outside every tree, such as a widget built before its probe
-or state made in `main`, stays in its goroutine's base runtime, which the
-app or probe made on that goroutine flushes as well.
+Keep state access on the UI goroutine. Several probes on that goroutine
+can share a source. Tests running in parallel should create their own
+sources in each subtest.
 
-The settings `SetEnv`, `SetClock`, `SetDefaultFont`, `SetDefaultMonoFont`, `SetEmojiFont` and `SetIME`
-make belong to the same place: an app's or a probe's own when made during
-its frames, and before any frame the goroutine's base, which every app and
-probe made on that goroutine inherits until it is given its own.
+Use `AppConfig.Env` for the root environment, `p.SetEnv(env)` in a test,
+and `ggui.Provide` for a subtree.
 
 What is running -- the computation reads subscribe, the owner new effects
 join, the loop whose frame runs -- is kept per goroutine. Probes on
@@ -238,25 +198,24 @@ computations is a data race, as it would be for any Go value.
 
 ## Readers, bindings, and lenses
 
-| Interface | Methods | Use |
-| --- | --- | --- |
-| `Source[T]` | Sealed `Readable[T]` with `GetAny()` | Pass to `r.Get`, `Remount` and keyed lists. |
-| `Readable[T]` | `Get()` | Display-only data, including derived values. |
-| `Binding[T]` | `Get()`, `Set(T)` | Two-way controls and animated values. |
-| `Writable[T]` | `Binding[T]`, `Update(func(T) T)` | Immediate read-modify-write helpers. |
+| Handle | Use |
+| --- | --- |
+| `Source[T]` (also spelled `Readable[T]`) | Sealed read handle for `r.Get`, `TextOf` and other bindings. |
+| `Binding[T]` | A source that accepts `u.Set`, including two-way controls and animated values. |
+| `*StateValue[T]` | Immediate state that also supports `u.Update`. |
 
 `BindX` never owns or disposes its reader. A reader must outlive the widget that
 uses it. Nil, including a typed nil reader, is rejected; `X(value)` detaches it.
 `Const(value)` adapts a literal only where a reader is required, for example
 `ui.Progress(ggui.Const(0.5))`. `Bind(get, set)` adapts a getter and setter
-pair, typically model methods, where a control needs a `Binding[T]`.
+pair, `func(ggui.Read) T` and `func(ggui.UI, T)`, where a control needs a `Binding[T]`.
 `Controlled(value, set)` binds a control to a value taken when its view was
 built and hands a change to `set`, which may refuse it; the view around it
 rebuilds when the model changes, so a `ggui_debug` build does not warn that it
 reads no signal, as it does for `Bind`.
 
 Layout bindings such as `BindDisabled`, `BindName` and `BindOptions` track
-signal reads made inside a custom reader's `Get`, including under layout caches.
+source reads made with `r.Get`, including under layout caches.
 A getter over plain, non-reactive storage cannot notify the UI: publish through
 a signal, or have the custom widget call `Invalidate` with its last layout Env.
 
@@ -292,12 +251,9 @@ func Counter() ggui.Widget {
 }
 ```
 
-Every builder runs untracked: app and `Component` setup, and the callbacks of
-`View`, `If`, `Remount` and `Each`. A snapshot expression such as
-`Text(fmt.Sprint(count.Get()))` in one shows the value once and never again.
-`TextOf`, `Textf` and reactive control bindings follow the value instead. A
-`ggui_debug` build reports every place a builder reads a signal, once; read it
-with `ggui.Peek` when a snapshot is what you mean. A keyed row receives its stable key directly.
+App and `Component` setup run untracked, as do the builders of `View`,
+`If`, `Remount` and `Each`. Pass sources directly to `TextOf`, `Textf` and
+control bindings. A keyed row receives its stable key directly.
 
 `View(source, build)` and `Reactive(build)` are explicit subtree replacement
 boundaries: their callbacks rerun and replace locally created state/work. Keep
@@ -345,8 +301,7 @@ stops asking for is let go when that build ends, and so is one asked for by a
 View its parent rebuilt without; asking again later makes a fresh one. Keys
 belong to the nearest `Component`, `If` or `Remount` branch, or `Each` row,
 together with the value's type, and everything remembered there goes when
-it does. `init` runs untracked under an owner of its own, so a `Derived` or
-`Effect` it makes lasts exactly as long as the value. Outside every builder,
+it does. `init` runs untracked under an owner of its own, so owned work ends with the value. Outside every builder,
 `Remember` returns `init()`.
 
 Focus, the caret and a `Scroll`'s offset need none of this: a rebuilt
@@ -476,7 +431,7 @@ component. Copy mutable input references before returning them from `input`.
 
 ```go
 users := ggui.Resource(
-    func() string { return query.Get() },
+    func(r ggui.Read) string { return r.Get(query) },
     func(ctx context.Context, q string) ([]User, error) {
         return api.SearchUsers(ctx, q)
     },
@@ -485,7 +440,7 @@ users := ggui.Resource(
 view := ggui.Await(users).
     Pending(func() ggui.Widget { return widget.Text("Searching…") }).
     Then(func(value ggui.Readable[[]User]) ggui.Widget {
-        return widget.EachKeyed(ggui.Map(value, func(v []User) []User { return v }), userID, userRow)
+        return widget.EachKeyed(value, userID, userRow)
     }).
     Catch(func(err ggui.Readable[error]) ggui.Widget {
         return widget.Textf("Search failed: %v", err)
@@ -507,9 +462,9 @@ query changes again:
 
 ```go
 q := ggui.Debounced(query, 250*time.Millisecond)
-res := ggui.Resource(q.Get, search)
-searching := ggui.Derived(func(ggui.Read) bool {
-    return q.Pending() || res.Get().Status == ggui.Pending
+res := ggui.Resource(func(r ggui.Read) string { return r.Get(q) }, search)
+searching := ggui.Derived(func(r ggui.Read) bool {
+    return q.Pending() || r.Get(res).Status == ggui.Pending
 })
 ```
 
@@ -528,7 +483,7 @@ and measures `d` by the clock `ClockTime` reads, so a test steps it with
 `Probe.Advance`:
 
 ```go
-query.Set("abc")
+p.Set(query, "abc")
 p.Frame()
 p.Advance(250 * time.Millisecond) // q is now "abc"
 ```

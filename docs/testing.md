@@ -34,7 +34,7 @@ func TestCheckbox(t *testing.T) {
 	defer p.Close()
 
 	p.Tap("Enable alerts")
-	if !ggui.Peek(on) {
+	if !p.Read(on) {
 		t.Fatal("expected alerts to be enabled after tapping the checkbox")
 	}
 }
@@ -49,20 +49,18 @@ func TestCheckbox(t *testing.T) {
 | `Click`, `Press`, `Move`, `Release`, `Scroll`, `ScrollWith`, `ScrollPixels` | Pointer interaction, wheel scrolling with modifiers (`ScrollWith`), and pixel-delta trackpad scrolling (`ScrollPixels`). `Move` hovers the region under the pointer and the regions it is painted inside, as a window does. |
 | `SetReducedMotion`, `SetHighContrast`, `SetAccentColor` | Overriding reactive system preferences (`SystemReducedMotion`, `SystemHighContrast`, `SystemAccentColor`) on this probe alone, isolated across parallel tests. |
 | `Key("cmd+v")`, `Type`, `Text` | Shortcuts, written as `ParseChord` reads them so `cmd` is ⌘ on macOS and Ctrl elsewhere; other key events; text entry. |
+| `p.Read(src)`, `p.Set(dst, value)`, `p.Do(action)` | Inspect and change state on the probe’s UI turn. |
+| `p.Strict()` | Compare incremental frames with a full layout and paint pass and fail on unexpected diagnostics. |
 | `Advance(duration)` | Advancing this probe's clock for animation. |
 | `Settle(limit)` | Advancing the clock a frame at a time until every `Ease`, `Motion`, `Tween` and `Spring` has arrived and no layout or posted work is waiting: `p.Move(at); p.Settle(time.Second)` shows a hover eased in. It reports `false` when something still moves after `limit` of the probe's time, as a look that loops does. |
-| `WaitFor(cond, timeout)` | Running frames until `cond` holds, for work a goroutine hands back with `Post` (`Async`, `Resource`); `false` once `timeout` has passed by the wall clock. |
+| `WaitFor(cond, timeout)` | Running frames until `cond` holds, for work a goroutine hands back with `Post` (`u.Async`, `ggui.Resource`); `false` once `timeout` has passed by the wall clock. |
 | `SetIME(fn)` | Giving the text inputs the test builds a fake input method, which composes and commits through the `IMEHandler` it is handed. |
 
 > [!IMPORTANT]
 > Each probe has its own reactive runtime, animations, clock and
 > environment, so probe tests may call `t.Parallel`: one probe's frames never
-> run another's effects, and `Advance` moves only its own time. `SetEnv`, a
-> theme set with `ui/theme`, `SetClock`, `SetDefaultFont`, `SetDefaultMonoFont`,
-> `SetEmojiFont` and `SetIME`
-> change the probe whose frames the test runs, or before its first frame
-> what every probe the test makes starts from; either way they stay on the
-> test's goroutine. A subtest runs on a goroutine of its own, so a setting
+> run another's effects, and `Advance` moves only its own time. Use `p.SetEnv(env)` for a probe’s
+> environment and `theme.Provide` for a theme inside its tree. A subtest runs on a goroutine of its own, so a setting
 > its probes need is made in the subtest. Keep each parallel test to its
 > own signals, and call `Close`, usually with `defer`.
 >
@@ -88,7 +86,7 @@ rather than a loop of the test's own, and an animation with `Settle`:
 
 ```go
 p.Tap("Save")
-if !p.WaitFor(func() bool { return !ggui.Peek(m.Saving) }, 2*time.Second) {
+if !p.WaitFor(func() bool { return !p.Read(m.Saving) }, 2*time.Second) {
     t.Fatal("the save never finished")
 }
 p.Move(row.Center())
@@ -122,16 +120,12 @@ Run an app's tests with `-tags ggui_debug` as well:
 go test -tags ggui_debug ./...
 ```
 
-In that build a `Probe` or `WindowProbe` checks, as an app's window does,
-that its state is touched only on the goroutine running its frames. A worker
-that writes a signal directly, `go func() { m.Results.Set(rows) }()`, panics at
-the `Set`, naming both goroutines, instead of racing the next frame; hand the
-result back with `p.Post` (`App.Post`, `ggui.Async` or `ggui.Resource` in the
-app) and it runs in the frame, where nothing is reported.
+A `Build`, `Read` or `UI` expires when its callback returns. Using one on
+another goroutine panics even while the callback is running. Give a worker
+`port := p.Port()` and post `port.Post(ggui.SetTo(m.Results, rows))`.
+In the app use `b.Port()`, `u.Async` or `ggui.Resource`.
 
-What is checked is every `Get` and `Set` of a `State` and every `Get` of a
-`Derived`, and the creation of an `Effect`, a `Resource` or a `Debounced`, a
-`Resource.Reload`, `UIThread`, the font settings and router navigation. Each
+Debug builds also check the goroutine for reactive operations. Each
 probe's frames mark its own reactive runtime, and the base runtime of the
 goroutine that made the probe, with the goroutine running them. A signal
 belongs to the runtime it was made in: its owner's, or with none its

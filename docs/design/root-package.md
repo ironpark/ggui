@@ -1,12 +1,12 @@
 # Refactoring the ggui root package
 
-**Implemented in ggui** · Baseline `9108290` · [Repository layout](../development.md#repository-layout) · [Compositor motion](compositor-motion.md)
+[Architecture](architecture.md) · [Repository layout](../development.md#repository-layout) · [Compositor motion](compositor-motion.md)
 
-The baseline had 62 implementation files and 47 test files in the root.
-The refactor gave compositor updates one implementation, isolated window
-restoration from platform dependencies and unified URL and file delivery.
-Public methods remain in ggui. The sections below record the boundaries
-and checks for future changes.
+The root package owns the sealed `Widget` contract, layout and paint
+dispatch, and the lifetimes of `Build`, `Read` and `UI`. Applications
+extend the tree with `Custom` and `Leaf`. A `Port` carries work back
+to the UI goroutine. The sections below describe the boundaries between
+the frame loop, window adapters and platform code.
 
 Keep the public import path, types, method sets and behavior stable. Each
 step should be independently reviewable and reversible. Keep behavior fixes

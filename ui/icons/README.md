@@ -22,10 +22,13 @@ ui.ButtonWith(ui.Icon(icons.Close), close).Name("Close") // decorative icon
 // Local subtree selection:
 ggui.Provide(icons.SetKey, lucideset.Set(), content)
 
-// Theme-level selection (configure both themes when using theme.Bind):
+// Theme-level selection (configure both palettes before selecting one):
 light := theme.Default().Set(icons.SetKey, customSet)
 dark := theme.Dark().Set(icons.SetKey, customSet)
-app.Setup(func() { theme.Bind(isDark, dark, light) })
+theme.Provide(ggui.Map(isDark, func(on bool) *theme.Theme {
+    if on { return dark }
+    return light
+}), content)
 ```
 
 A set implements `Resolve(icons.Role) *icons.SVG`. Return nil for missing roles.

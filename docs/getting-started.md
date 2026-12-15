@@ -68,8 +68,7 @@ Each window can be moved, resized and retitled while the app runs. See
 ## Set up state and cleanup
 
 The root `build` callback runs once. `Component` setup also runs once per mount.
-Use bindings, `View`, `Reactive`, or control-flow blocks for subsequent updates;
-reading `state.Get()` in setup alone does not make that setup reactive.
+Use bindings, `View`, `Reactive`, or control-flow blocks for subsequent updates.
 
 Provide the selected theme around the root widget.
 
@@ -93,10 +92,10 @@ owned work when it returns, including after an error. `Run` returns when the
 last window closes. Call `app.Close()` on the UI thread to close every window
 and end `Run`; from any other goroutine, call `app.Quit()`.
 
-State and widget operations belong to the UI thread. Post background results
-with `app.Post(func() { result.Set(value) })`, or use a
+State and widget operations belong to the UI thread. Capture `port := app.Port()` before starting a worker. Post background results
+with `port.Post(func(u ggui.UI) { u.Set(result, value) })`, or use a
 [`Resource`](reactivity.md#resources-and-await-blocks) for cancellation and
-lifetime handling, or [`ggui.Async`](windows-and-platform.md#slow-calls-from-a-handler)
+lifetime handling, or [`u.Async`](windows-and-platform.md#slow-calls-from-a-handler)
 for a one-off call. `Post` queues work for the next frame, runs it even while
 the window is hidden or covered, and drops queued work after shutdown. Work
 posted before `app.Run` is kept, and runs once after `Setup` and the first

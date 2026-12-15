@@ -1306,7 +1306,7 @@ shows how to write one.
 It builds the main package (`app.package`, or `--package`) with the release
 tags, `build.tags`, to a temporary directory, and runs it in the project's
 directory with `dev.env` added to its environment and `GGUI_RECORD` set to
-the request, which `ggui.Run` reads: the app draws the tour and exits
+the request, which `app.Run` reads: the app draws the tour and exits
 instead of opening its window. What the app prints goes to the terminal.
 At the end ggui says what was written, as `Wrote tour.gif (42.7 KB, 10
 frames, 5.6s, 640×427)`, and prints its path on standard output.
@@ -1336,7 +1336,7 @@ The GIF is `name.gif`, or `tour.gif`, in the project's directory, unless
 | `--config file` | Read `file` instead of the `ggui.toml` found. |
 
 An app that does not import package `record`, has no tour of the name, or
-exits before it reaches `ggui.Run` (or `record.Main`) is said to, and
+exits before it reaches `app.Run` (or `record.Main`) is said to, and
 `ggui record` exits with status 1.
 
 ## ggui frames
@@ -1410,14 +1410,14 @@ files marked `//go:build ignore` or `// +build ignore`.
 
 | Check | Catches |
 | --- | --- |
-| `paintdirect` | Calling `child.Paint(dst, ...)` directly inside `Widget.Paint` instead of `dst.Paint(child, ...)`. |
-| `snapshotread` | Calling `signal.Get()` directly inside untracked builder closures (`Component`, `View`, `If`, `Remount`, `Each`, `EachKeyed`). |
-| `offthread` | Calling `signal.Set()` `Update()` or `Store.Edit()` inside a goroutine without marshaling via `Post(...)`. |
-| `ctxescape` | Turn-bound capability tokens (`Build`, `Read`, `UI`, `Layout`, `Paint`, `Mount`) escaping their synchronous turn. |
-| `sourcefmt` | `Textf`/`Captionf`/`Sprintf` capability arguments, argument count mismatches, or verb vs unwrapped `Source[T]` type mismatches. |
-| `discardedwidget` | Expression statements discarding fluent widget constructor or value-setter results. |
+| `paintdirect` | Inside a non-Canvas `Paint` method, passing its canvas as the first argument to a child widget’s `Paint`. Containers use `dst.Paint(child, rect)`. |
+| `snapshotread` | A zero-argument `Get` on a reactive reader directly in a widget builder literal passed to `NewApp`, `OpenWindow`, `Component`, `Remount`, `If`/`ElseIf`/`Else`, `View`/`ViewOf`, `Each`, `EachKeyed` or `VirtualList`. Skips nested functions. Use a binding or a derivation with `r.Get(source)`. |
+| `offthread` | A single-argument `Set`, `Update` or `Edit` on a reactive writable or store in goroutine code. Post an action through a `Port`. |
+| `ctxescape` | Saving, returning or capturing a turn-bound `Build`, `Read`, `UI`, `Layout`, `Paint` or `Mount` beyond its callback. A `Port` can cross goroutines. |
+| `sourcefmt` | `Textf`/`Captionf`/`Titlef`/`Headingf`/`Monof`/`Sprintf` capability arguments, argument count mismatches, or verb vs unwrapped `Source[T]` type mismatches. |
+| `discardedwidget` | Expression statements discarding a widget or entry constructor result or a value-type fluent setter result. |
 | `discardedfluent` | Expression statements discarding immutable value-fluent results (`ui.*Entry`, `theme.Tokens`/`*theme.Theme`, `i18n.Message`, `ggui.Env`, `Constraints`). |
-| `misplacedrole` | `Expanded`/`Flexible`/`Flex`/`Shrinkable`/`Spacer` placed outside `Row`/`Column`. |
+| `misplacedrole` | `Expanded`/`Flexible`/`Flex`/`Shrinkable`/`Spacer` in a non-flow container, including through transparent wrappers and local flex items. |
 
 | Flag | Does |
 | --- | --- |

@@ -124,13 +124,13 @@ The theme maps its `Space` token to this key, so gaps track the theme automatica
 
 Your own inherited values travel the same road. `NewEnvKey[T](name)` makes a key,
 `Provide(key, v, child)` stores a value under it, and a widget reads it back
-with `env.Get(key)` in `Layout`:
+with `lc.Env().Get(key)` in `Layout`:
 
 ```go
 var Density = ggui.NewEnvKey[float64]("density")
 
 ggui.Provide(Density, 0.75, page)      // above
-d, ok := env.Get(Density)              // inside a widget's Layout
+d, ok := lc.Env().Get(Density)              // inside a widget's Layout
 ```
 
 Two properties are worth knowing. An `Env` is a **value**: adding to it never
@@ -353,7 +353,7 @@ under `theme.CSSColor(name)`:
 
 ```go
 widget.Text("Low disk space").Color(theme.Var("warning"))
-warning, ok := theme.Of(env).Get(theme.CSSColor("warning")) // in a widget's Layout
+warning, ok := theme.Of(lc.Env()).Get(theme.CSSColor("warning")) // in a widget's Layout
 ```
 
 A color of the app's own set in Go is declared once, as the token widgets
@@ -416,6 +416,9 @@ subtree, like a form's disabled state.
 | `theme.Override(fn, child)` | Derive from the inherited theme with a `func(*theme.Tokens)`. |
 | `theme.Of(env)` | Read the inherited immutable `theme.Theme` value. |
 | `theme.From(env)` | Obtain a separate `*theme.Theme` copy. |
+
+Inside a derivation, `theme.Of(r.Env())` reads the theme of the subtree
+using the result. In a custom node use `lc.Env()` or `pc.Env()`.
 
 Wrap the root widget to switch the whole tree. The zero preset supplies
 the default light and dark palettes.
