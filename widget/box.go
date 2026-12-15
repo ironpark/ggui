@@ -16,12 +16,17 @@ import (
 )
 
 // readPaintSource evaluates src on the Paint channel and records any reactive
-// sources it reads as Paint-channel dependencies for bounds, so changes to src
-// alone trigger a partial repaint of bounds without running Layout.
-func readPaintSource[T any](bounds ggui.Rect, src ggui.Source[T]) T {
+// sources it reads as Paint-channel dependencies for bounds (converted to window
+// coordinates via dst), so changes to src alone trigger a partial repaint of
+// bounds without running Layout.
+func readPaintSource[T any](dst *ggui.Canvas, bounds ggui.Rect, src ggui.Source[T]) T {
 	var out T
 	reactive.Measure(func(dep reactive.LayoutSource, _ uint64) {
-		ggui.RecordPaintRead(bounds, dep)
+		if dst != nil {
+			dst.RecordPaintRead(bounds, dep)
+		} else {
+			ggui.RecordPaintRead(bounds, dep)
+		}
 	}, func() {
 		out = src.Get()
 	})
@@ -575,9 +580,29 @@ func (b *BoxWidget) renderedRect(r ggui.Rect) ggui.Rect {
 	return r
 }
 
+func (b *BoxWidget) shadowMargin(r ggui.Rect) ggui.Rect {
+	if b.deco == nil || len(b.deco.shownShadows) == 0 {
+		return r
+	}
+	out := r
+	for _, s := range b.deco.shownShadows {
+		if s.Color == nil {
+			continue
+		}
+		if _, _, _, a := s.Color.RGBA(); a == 0 {
+			continue
+		}
+		pad := max(s.Spread, 0) + max(s.Blur, 0) + 1
+		sr := ggui.Rct(r.Origin.Add(s.Offset), r.Size).Grow(pad)
+		out = out.Union(sr)
+	}
+	return out
+}
+
 // Paint implements Widget.
 func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	boxRect := b.renderedRect(r)
+	damageRect := b.shadowMargin(boxRect)
 	fillCol := b.fill.shown
 	borderW := b.borderWidth
 	borderCol := b.borderColor.shown
@@ -586,21 +611,21 @@ func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	var outlineCol color.Color
 	if ex := b.extra; ex != nil {
 		if ex.fillSrc != nil {
-			fillCol = ggui.ResolveColor(readPaintSource(boxRect, ex.fillSrc), ex.env)
+			fillCol = ggui.ResolveColor(readPaintSource(dst, damageRect, ex.fillSrc), ex.env)
 		}
 		if ex.borderWidthSrc != nil {
 			borderW = ex.borderWidthSrc.Get()
 		}
 		if ex.borderColorSrc != nil {
-			borderCol = ggui.ResolveColor(readPaintSource(boxRect, ex.borderColorSrc), ex.env)
+			borderCol = ggui.ResolveColor(readPaintSource(dst, damageRect, ex.borderColorSrc), ex.env)
 		}
 		if ex.radiusSrc != nil {
-			corners = ggui.AllCorners(readPaintSource(boxRect, ex.radiusSrc))
+			corners = ggui.AllCorners(readPaintSource(dst, damageRect, ex.radiusSrc))
 		}
 		outlineW = ex.outlineWidth
 		outlineCol = ex.outlineColor.shown
 		if ex.outlineColorSrc != nil {
-			outlineCol = ggui.ResolveColor(readPaintSource(boxRect, ex.outlineColorSrc), ex.env)
+			outlineCol = ggui.ResolveColor(readPaintSource(dst, damageRect, ex.outlineColorSrc), ex.env)
 		}
 	}
 	if b.deco != nil {

@@ -170,6 +170,7 @@ type frameLoop struct {
 	laidSize       Size
 	laidScale      float64
 	laidGen        uint64
+	laidStateGen   uint64
 	laidFree       uint64 // freeGen at that layout
 	laidOverlayRev uint64
 	rootSize       Size
@@ -185,6 +186,8 @@ type frameLoop struct {
 	layoutCount        uint64
 	paintedLayoutCount uint64
 	paintDeps          []paintDep
+	paintRecordFn      func(reactive.LayoutSource, uint64)
+	paintRecordFS      *frameState
 	paintDirty         bool
 	paintDamages       []Rect
 	lastDamage         []Rect
@@ -690,10 +693,14 @@ func layoutGen() uint64 { return reactive.LayoutGen() + fontGen() }
 func freeGen() uint64 { return reactive.FreeGen() + fontGen() }
 
 // paintDep records a Paint-channel dependency read while painting within bounds.
+// pure is true for explicit Paint-channel reads (Paint.Get / RecordPaintRead)
+// that affect pixels alone, and false for implicit Paint-pass reads captured
+// automatically during paintTree (which may also affect semantics or overlays).
 type paintDep struct {
 	bounds  Rect
 	src     reactive.LayoutSource
 	version uint64
+	pure    bool
 }
 
 // RecordPaintRead records that painting within bounds (in window logical
@@ -711,26 +718,65 @@ func recordPaintReadVersion(bounds Rect, src reactive.LayoutSource, version uint
 	if l == nil || src == nil || l.strictRunning {
 		return
 	}
+	l.recordPaintDep(bounds, src, version, true)
+}
+
+func (l *frameLoop) recordImplicitPaintDep(src reactive.LayoutSource, version uint64) {
+	if l.strictRunning || l.paintRecordFS == nil {
+		return
+	}
+	l.recordPaintDep(l.paintRecordFS.activePaintRect, src, version, false)
+}
+
+func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, version uint64, pure bool) {
+	if l == nil || src == nil || l.strictRunning {
+		return
+	}
 	for i := len(l.paintDeps) - 1; i >= 0; i-- {
 		if l.paintDeps[i].src == src && l.paintDeps[i].bounds == bounds {
 			l.paintDeps[i].version = version
+			if !pure {
+				l.paintDeps[i].pure = false
+			}
 			return
 		}
 	}
-	l.paintDeps = append(l.paintDeps, paintDep{bounds: bounds, src: src, version: version})
+	l.paintDeps = append(l.paintDeps, paintDep{bounds: bounds, src: src, version: version, pure: pure})
+}
+
+// commitPaintDepVersions advances recorded versions on all tracked Paint-channel
+// dependencies after a partial paint path consumes them, so off-screen, skipped,
+// or conditional paint branches never loop as permanently dirty.
+func (l *frameLoop) commitPaintDepVersions() {
+	for i := range l.paintDeps {
+		l.paintDeps[i].version = l.paintDeps[i].src.LayoutVersion()
+	}
+	l.laidStateGen = reactive.StateGen()
 }
 
 // checkPaintDeps checks whether any Paint-channel dependency changed version
-// since the last paint and accumulates damaged bounds into l.paintDamage.
+// since the last paint and accumulates damaged bounds into l.paintDamages.
+// If any implicit (non-pure) Paint-pass dependency changed, it returns false so
+// a full repaint updates both pixels and semantics/overlays cleanly.
 func (l *frameLoop) checkPaintDeps() bool {
+	impureChanged := false
 	for i := range l.paintDeps {
 		dep := &l.paintDeps[i]
 		if dep.src.LayoutVersion() != dep.version {
+			if !dep.pure {
+				impureChanged = true
+				continue
+			}
 			l.paintDirty = true
 			if !dep.bounds.Empty() && !slices.Contains(l.paintDamages, dep.bounds) {
 				l.paintDamages = append(l.paintDamages, dep.bounds)
 			}
 		}
+	}
+	if impureChanged {
+		l.paintDirty = false
+		l.paintDamages = l.paintDamages[:0]
+		return false
 	}
 	return l.paintDirty
 }
@@ -739,7 +785,7 @@ func (l *frameLoop) checkPaintDeps() bool {
 // from Paint-channel dependencies with zero Layout-channel or structural
 // changes.
 func (l *frameLoop) paintOnlyChange(logical Size) bool {
-	if l.overlays.active() || l.overlays.rev != l.laidOverlayRev {
+	if l.overlays.active() || l.overlays.rev != l.laidOverlayRev || l.overlay != nil || l.inspector != nil {
 		return false
 	}
 	scale := l.canvas.Scale()
@@ -796,10 +842,19 @@ func (l *frameLoop) paintTree(c *Canvas) {
 	if !l.strictRunning && !c.fs().partial {
 		clear(l.paintDeps)
 		l.paintDeps = l.paintDeps[:0]
+		c.fs().transforms = c.fs().transforms[:0]
 		l.paintedLayoutCount = l.layoutCount
+		l.laidStateGen = reactive.StateGen()
 	}
 	baseEnv := l.layoutEnv()
-	c.Paint(l.root, Rect{Size: l.rootSize})
+	l.paintRecordFS = c.fs()
+	if l.paintRecordFn == nil {
+		l.paintRecordFn = l.recordImplicitPaintDep
+	}
+	reactive.Measure(l.paintRecordFn, func() {
+		c.Paint(l.root, Rect{Size: l.rootSize})
+	})
+	l.paintRecordFS = nil
 	if l.owner != nil {
 		reactive.WithOwner(l.owner, func() {
 			c.paintOverlays()
@@ -1036,6 +1091,8 @@ type world struct {
 	custom       *customRegistry
 	inLayoutPass bool
 	paintPass    paintPassToken
+	layoutSlots  []activeSlot
+	paintSlots   []activeSlot
 }
 
 var defaultWorld = &world{busy: map[any]bool{}, env: State(Env{}).WithEqual(nil)}

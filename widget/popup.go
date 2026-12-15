@@ -376,6 +376,8 @@ func (p *PopupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		p.attach()
 	}
 	p.env = env.With(popupKey, p)
+	leave := ggui.EnterLayoutSlot(p, 0)
+	defer leave()
 	return p.anchor.Layout(c, env)
 }
 
@@ -384,7 +386,9 @@ func (p *PopupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	p.attach()
 	dst.HitPointer(r, p)
 	p.anchorRect = r
+	leave := ggui.EnterPaintSlot(p, 0)
 	anchorFocused := dst.PaintFocus(p.anchor, r)
+	leave()
 	if p.restore {
 		dst.RestoreFocus(p.opener)
 		p.restore = false
@@ -492,7 +496,7 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 			dst.HitKey(p.rect, p.keys)
 		}
 		mark := dst.HitMark()
-		dst.Paint(p.effect, p.rect)
+		dst.PaintSlot(p, 1, p.effect, p.rect)
 		p.contentKeys = dst.KeysSince(mark, p.contentKeys[:0])
 		if p.nonmodal && len(p.contentKeys) == 0 {
 			fb := popupKeyFallback{p: p}
@@ -549,13 +553,18 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 		// lists inside a scrolling popup never see an unbounded viewport.
 		probeH = max(room, other, 0)
 	}
-	natural := p.effect.Layout(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: probeH}.Hugging(ggui.AxisBoth), p.env)
+	layoutContent := func(cs ggui.Constraints) ggui.Size {
+		leave := ggui.EnterLayoutSlot(p, 1)
+		defer leave()
+		return p.effect.Layout(cs, p.env)
+	}
+	natural := layoutContent(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: probeH}.Hugging(ggui.AxisBoth))
 	if natural.H > room && other > room {
 		room, side = other, popupOppositeSide(side)
 	}
 	size := natural
 	if size.H > room {
-		size = p.effect.Layout(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: max(room, 0)}.Hugging(ggui.AxisBoth), p.env)
+		size = layoutContent(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: max(room, 0)}.Hugging(ggui.AxisBoth))
 	}
 	y := anchor.Origin.Y + anchor.Size.H + p.gap
 	if side == PopupTop {
@@ -576,7 +585,12 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 	if screen.H != ggui.Unbounded {
 		maxH = max(screen.H-2*edge, 0)
 	}
-	natural := p.effect.Layout(ggui.Loose(ggui.Sz(max(screen.W-2*edge, 0), maxH)).Hugging(ggui.AxisBoth), p.env)
+	layoutContent := func(cs ggui.Constraints) ggui.Size {
+		leave := ggui.EnterLayoutSlot(p, 1)
+		defer leave()
+		return p.effect.Layout(cs, p.env)
+	}
+	natural := layoutContent(ggui.Loose(ggui.Sz(max(screen.W-2*edge, 0), maxH)).Hugging(ggui.AxisBoth))
 	room, other := popupRoom(screen, anchor, side, p.gap, edge)
 	if natural.W > room && other > room {
 		room, side = other, popupOppositeSide(side)
@@ -584,7 +598,7 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 	size, maxW := natural, max(screen.W-2*edge, 0)
 	if size.W > room {
 		maxW = max(room, 0)
-		size = p.effect.Layout(ggui.Loose(ggui.Sz(maxW, maxH)).Hugging(ggui.AxisBoth), p.env)
+		size = layoutContent(ggui.Loose(ggui.Sz(maxW, maxH)).Hugging(ggui.AxisBoth))
 	}
 	x := anchor.Origin.X + anchor.Size.W + p.gap
 	if side == PopupLeft {

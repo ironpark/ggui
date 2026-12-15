@@ -113,8 +113,15 @@ type passState struct {
 	offloads       []offloadGroup
 	loopWatches    []loopWatch
 
-	motionState // what a frame painted in part repaints; see damage.go
-	strict      strictState
+	motionState     // what a frame painted in part repaints; see damage.go
+	strict          strictState
+	activePaintRect Rect // window logical bounds of the widget currently painting
+	transformAnchor Rect // layout rect of the nearest ancestor before entering c.space != nil
+}
+
+type transformSpan struct {
+	anchor Rect
+	reach  Rect
 }
 
 type strictWidgetRect struct {
@@ -169,7 +176,7 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 	}
 	win := c.toWindow(r)
 	if c.clipped {
-		if kind == strictDrawText {
+		if r.Empty() {
 			if !c.clip.Contains(r.Origin) {
 				return
 			}
@@ -188,6 +195,26 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 	f.strict.draws = append(f.strict.draws, op)
 }
 
+// RecordStrictText records a headless text draw operation for Probe.Strict
+// verification before GPU image checks, so strict differential tests catch
+// widget.Text color, position, clip, or missing-paint mismatches.
+func (c *Canvas) RecordStrictText(r Rect, col color.Color, text string) {
+	c.noteStrictDraw(strictDrawText, r, col, text)
+}
+
+// RecordPaintRead records that painting within bounds (in c's local coordinate
+// space) read src on the Paint channel, converting bounds to window logical
+// coordinates before registering the partial-repaint dependency.
+func (c *Canvas) RecordPaintRead(bounds Rect, src reactive.LayoutSource) {
+	if src == nil {
+		return
+	}
+	if c != nil {
+		bounds = c.toWindow(bounds)
+	}
+	RecordPaintRead(bounds, src)
+}
+
 // frameBuffers holds the state that persists across frames: the logical
 // viewport, double-buffered hit regions, retained slots, Canvas and layer
 // pools, inspector trace, and accessibility staging buffer.
@@ -201,13 +228,39 @@ type frameBuffers struct {
 	// layerBy is where each image layers keeps was made, for the report.
 	layerBy map[*ggfx.Image]uintptr
 
-	inputView    // where the pointer and focus were as the paint began
-	paintedInput // what the paint registers for input
-	retained     // what Retain kept, this frame and last
-	adoptIndex   // where last frame's regions are, for adopt
-	canvasPool   // the Canvases Clip hands out
-	traceState   // every widget painted, for the inspector; see inspector.go
-	semState     // the accessibility tree; see semantics.go
+	inputView                    // where the pointer and focus were as the paint began
+	paintedInput                 // what the paint registers for input
+	retained                     // what Retain kept, this frame and last
+	adoptIndex                   // where last frame's regions are, for adopt
+	canvasPool                   // the Canvases Clip hands out
+	traceState                   // every widget painted, for the inspector; see inspector.go
+	semState                     // the accessibility tree; see semantics.go
+	transforms   []transformSpan // layout anchor -> transformed window reach, from last whole paint
+}
+
+func (f *frameState) recordTransformSpan(anchor, reach Rect) {
+	if anchor.Empty() || reach.Empty() {
+		return
+	}
+	for i := range f.transforms {
+		if f.transforms[i].anchor == anchor {
+			f.transforms[i].reach = f.transforms[i].reach.Union(reach)
+			return
+		}
+	}
+	f.transforms = append(f.transforms, transformSpan{anchor: anchor, reach: reach})
+}
+
+func (f *frameState) overlapsTransform(r, damage Rect) bool {
+	if len(f.transforms) == 0 || r.Empty() || damage.Empty() {
+		return false
+	}
+	for _, ts := range f.transforms {
+		if ts.reach.Overlaps(damage) && r.Overlaps(ts.anchor) {
+			return true
+		}
+	}
+	return false
 }
 
 // beginPass initializes per-pass state for a paint (whole or partial).
@@ -222,6 +275,8 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.caretRect = Rect{}
 	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
+	f.activePaintRect = Rect{}
+	f.transformAnchor = Rect{}
 }
 
 // resetTreePass clears transient per-tree-paint buffers before an occlusion
@@ -254,6 +309,9 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	f.caretRect = Rect{}
 	f.backdrop = false
 	f.cur = regionCursor{}
+	f.activePaintRect = Rect{}
+	f.transformAnchor = Rect{}
+	f.transforms = f.transforms[:0]
 	f.startMotion()
 	f.traceState.reset(tracing)
 	c.resetSemantics()
@@ -263,6 +321,8 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 func (f *frameState) endPass() {
 	f.resetCanvases()
 	f.clock = nil
+	f.activePaintRect = Rect{}
+	f.transformAnchor = Rect{}
 }
 
 // parentFor returns, as an index plus one, the region h is inside: the
@@ -478,13 +538,17 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 		}
 	}
 	fs := c.fs()
-	if fs.skips(c, r) {
+	if fs.skips(c, r) && !fs.overlapsTransform(r, fs.damage) {
 		return
+	}
+	winRect := c.toWindow(r)
+	if !fs.partial && c.space != nil {
+		fs.recordTransformSpan(fs.transformAnchor, winRect)
 	}
 	if fs.strict.capture {
 		fs.strict.widgets = append(fs.strict.widgets, strictWidgetRect{
 			typ:  reflect.TypeOf(w),
-			rect: c.toWindow(r),
+			rect: winRect,
 		})
 	}
 	clock := fs.clock
@@ -498,9 +562,27 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 		clock.hide()
 		defer clock.unhide()
 	}
+	prevPaintRect := fs.activePaintRect
+	fs.activePaintRect = winRect
+	prevAnchor := fs.transformAnchor
+	if c.space == nil {
+		fs.transformAnchor = r
+	}
+	defer func() {
+		fs.activePaintRect = prevPaintRect
+		fs.transformAnchor = prevAnchor
+	}()
 	fs.openScope(c, r, clock.marks.Load())
 	w.Paint(c, r)
 	fs.closeScope(w, clock.marks.Load())
+}
+
+// PaintSlot paints w into r within parent's slot so stateful Custom mounts
+// match their Layout slot identity even when Paint order differs from Layout order.
+func (c *Canvas) PaintSlot(parent any, slot int, w Widget, r Rect) {
+	leave := EnterPaintSlot(parent, slot)
+	defer leave()
+	c.Paint(w, r)
 }
 
 // Pointer returns where the mouse cursor was when this frame began, in

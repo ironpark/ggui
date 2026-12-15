@@ -19,11 +19,28 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 	w.pointerAsked = false
 	if (dirtyBits == 0 || dirtyBits == dirtySignal) && w.paintedLayoutCount == w.layoutCount && w.paintOnlyChange(w.logicalSize(screen)) {
 		dirtyBits = 0
+		w.commitPaintDepVersions()
 		asked = append(asked, w.paintDamages...)
 		w.paintDirty = false
 		w.paintDamages = w.paintDamages[:0]
 		w.laidGen, w.laidFree = layoutGen(), freeGen()
 		w.motionGen, w.seenGen = reactive.StateGen(), layoutGen()
+		// Even when all changed paint-only widgets have empty (0x0) bounds,
+		// user Effect/Watch callbacks attached to those signals must still run.
+		if len(asked) == 0 && len(w.motion) == 0 {
+			setRunning(&w.frameLoop)
+			w.laidThisFrame = false
+			if err := w.settle(w.logicalSize(screen)); err != nil {
+				w.frameErr = err
+				return
+			}
+			if w.closed {
+				return
+			}
+			if w.laidThisFrame || w.stateChanged() || w.frameLoop.unheld {
+				dirtyBits |= dirtySignal
+			}
+		}
 	}
 	if w.skipFrame(kept, dirtyBits, asked) {
 		return

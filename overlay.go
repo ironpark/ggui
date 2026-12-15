@@ -79,6 +79,14 @@ func NewOverlay(spec OverlaySpec) Overlay {
 // its OverlayLayer (for example, stacking multiple LayerNotice toasts).
 var overlayLayerIndexKey = NewEnvKey[int]("overlay layer index")
 
+type overlayMountInfo struct {
+	entry      *overlayEntry
+	owner      *reactive.Computation
+	outerCache *CachedWidget
+}
+
+var overlayMountKey = NewEnvKey[overlayMountInfo]("overlayMount")
+
 // OverlayLayerIndex returns the zero-based stacking index of the currently
 // laying-out or painting overlay within its OverlayLayer.
 func OverlayLayerIndex(env Env) int {
@@ -358,6 +366,9 @@ func (e *overlayEntry) resolveEnv(baseEnv Env, layerIdx int) Env {
 	if layerIdx > 0 {
 		env = env.With(overlayLayerIndexKey, layerIdx)
 	}
+	outerCache, _ := env.Get(cacheOwner)
+	env = env.With(stableEnvKey, stableEnvVal{})
+	env = env.With(overlayMountKey, overlayMountInfo{entry: e, owner: e.entryOwner, outerCache: outerCache})
 	return env
 }
 
@@ -376,6 +387,11 @@ func (h *overlayHost) layout(size Size, baseEnv Env) {
 		env := e.resolveEnv(baseEnv, idx)
 		run := func() {
 			defer enterEnv(env).leave()
+			leave := EnterLayoutSlot(e, 0)
+			defer func() {
+				leave()
+				EndParentLayout(e)
+			}()
 			e.size = e.widget.Layout(Loose(size), env)
 		}
 		if e.entryOwner != nil && !e.entryOwner.Disposed() {
@@ -435,7 +451,7 @@ func (h *overlayHost) paintEntry(c *Canvas, e *overlayEntry, viewport Rect, env 
 		} else if e.spec.TrapFocus {
 			dst.HitPointer(contentRect, overlayTrapAnchor{})
 		}
-		dst.Paint(e.widget, contentRect)
+		dst.PaintSlot(e, 0, e.widget, contentRect)
 		dst.paintOverlays()
 	}
 

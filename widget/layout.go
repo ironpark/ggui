@@ -132,10 +132,15 @@ type flow struct {
 func (f *flow) Baseline() (float64, bool) {
 	for i := range min(len(f.rects), len(f.children)) { // empty before the first layout
 		child := f.children[i]
-		if ggui.IsVacant(child) {
+		leave := ggui.EnterLayoutSlot(f, i)
+		vacant := ggui.IsVacant(child)
+		if vacant {
+			leave()
 			continue
 		}
-		if b, ok := baselineAt(child, f.rects[i].Origin.Y); ok {
+		b, ok := baselineAt(child, f.rects[i].Origin.Y)
+		leave()
+		if ok {
 			return b, true
 		}
 	}
@@ -190,6 +195,7 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		mainMax = c.MaxW
 	}
 	flexible := !math.IsInf(mainMax, 1)
+	defer ggui.EndParentLayout(f)
 	result := f.engine.Flow(c, layout.FlowStyle{
 		Axis: f.axis(), Gap: f.gapFor(env), Justify: f.justify, Align: f.align,
 		Direction: env.Direction(),
@@ -208,6 +214,8 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			guard.inFlow = true
 			defer func() { guard.inFlow = false }()
 		}
+		leave := ggui.EnterLayoutSlot(f, i)
+		defer leave()
 		m := measureWidget(f.children[i], c, env)
 		if byBaseline {
 			m.Baseline, m.HasBaseline = ggui.BaselineOf(f.children[i])
@@ -236,19 +244,23 @@ func measureWidget(w ggui.Widget, c ggui.Constraints, env ggui.Env) layout.Measu
 	return layout.Measurement{Size: size, Absent: ggui.IsVacant(w)}
 }
 
-// measureChildren measures children[i] for a multi-child layout.
-func measureChildren(children []ggui.Widget, env ggui.Env) layout.MeasureFunc {
-	return func(i int, c ggui.Constraints) layout.Measurement { return measureWidget(children[i], c, env) }
-}
-
-// paintRects paints each child at its rectangle, moved to r's origin.
-func paintRects(dst *ggui.Canvas, r ggui.Rect, children []ggui.Widget, rects []ggui.Rect) {
-	for i, child := range children {
-		dst.Paint(child, ggui.Rct(r.Origin.Add(rects[i].Origin), rects[i].Size))
+// measureChildren measures children[i] for a multi-child layout within parent's slot i.
+func measureChildren(parent any, children []ggui.Widget, env ggui.Env) layout.MeasureFunc {
+	return func(i int, c ggui.Constraints) layout.Measurement {
+		leave := ggui.EnterLayoutSlot(parent, i)
+		defer leave()
+		return measureWidget(children[i], c, env)
 	}
 }
 
-func (f *flow) paint(dst *ggui.Canvas, r ggui.Rect) { paintRects(dst, r, f.children, f.rects) }
+// paintRects paints each child at its rectangle, moved to r's origin, within parent's slot i.
+func paintRects(dst *ggui.Canvas, parent any, r ggui.Rect, children []ggui.Widget, rects []ggui.Rect) {
+	for i, child := range children {
+		dst.PaintSlot(parent, i, child, ggui.Rct(r.Origin.Add(rects[i].Origin), rects[i].Size))
+	}
+}
+
+func (f *flow) paint(dst *ggui.Canvas, r ggui.Rect) { paintRects(dst, f, r, f.children, f.rects) }
 
 func (f *flow) inspectFields() []inspect.Field {
 	justify := []string{"start", "center", "end", "space-between", "space-around", "space-evenly"}
@@ -626,17 +638,22 @@ func (st *StackWidget) Over(child ggui.Widget, insets ...ggui.EdgeInsets) *Stack
 	return st
 }
 
+const stackOverSlotBase = 1 << 30
+
 // Layout implements Widget.
 func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer st.props.Layout().EndLayout()
-	result := st.engine.Stack(c, st.expand, len(st.children), measureChildren(st.children, env))
+	defer ggui.EndParentLayout(st)
+	result := st.engine.Stack(c, st.expand, len(st.children), measureChildren(st, st.children, env))
 	st.rects = result.Children
 	stackSize := result.Size
 	if len(st.under) > 0 {
 		st.underRects = resize(st.underRects, len(st.under))
 		tight := ggui.Tight(stackSize)
 		for i, u := range st.under {
+			leave := ggui.EnterLayoutSlot(st, -(i + 1))
 			m := measureWidget(u, tight, env)
+			leave()
 			st.underRects[i] = ggui.Rct(ggui.Point{}, m.Size)
 		}
 	} else {
@@ -649,7 +666,9 @@ func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 				max(stackSize.W-layer.insets.Horizontal(), 0),
 				max(stackSize.H-layer.insets.Vertical(), 0),
 			)
+			leave := ggui.EnterLayoutSlot(st, stackOverSlotBase+i)
 			m := measureWidget(layer.child, ggui.Tight(inner), env)
+			leave()
 			st.overRects[i] = ggui.Rct(ggui.Pt(layer.insets.Left, layer.insets.Top), m.Size)
 		}
 	} else {
@@ -660,10 +679,12 @@ func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (st *StackWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	paintRects(dst, r, st.under, st.underRects)
-	paintRects(dst, r, st.children, st.rects)
+	for i, child := range st.under {
+		dst.PaintSlot(st, -(i + 1), child, ggui.Rct(r.Origin.Add(st.underRects[i].Origin), st.underRects[i].Size))
+	}
+	paintRects(dst, st, r, st.children, st.rects)
 	for i, layer := range st.over {
-		dst.Paint(layer.child, ggui.Rct(r.Origin.Add(st.overRects[i].Origin), st.overRects[i].Size))
+		dst.PaintSlot(st, stackOverSlotBase+i, layer.child, ggui.Rct(r.Origin.Add(st.overRects[i].Origin), st.overRects[i].Size))
 	}
 }
 
@@ -888,13 +909,14 @@ func (w *WrapWidget) Align(a CrossAlign) *WrapWidget {
 // Layout implements Widget.
 func (w *WrapWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer w.props.Layout().EndLayout()
-	result := w.engine.Wrap(c, layout.WrapStyle{Gap: w.gap.resolve(env), RunGap: w.runGap.resolve(env), Align: w.align}, len(w.children), measureChildren(w.children, env))
+	defer ggui.EndParentLayout(w)
+	result := w.engine.Wrap(c, layout.WrapStyle{Gap: w.gap.resolve(env), RunGap: w.runGap.resolve(env), Align: w.align}, len(w.children), measureChildren(w, w.children, env))
 	w.rects = result.Children
 	return result.Size
 }
 
 // Paint implements Widget.
-func (w *WrapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { paintRects(dst, r, w.children, w.rects) }
+func (w *WrapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { paintRects(dst, w, r, w.children, w.rects) }
 
 // InspectFields implements inspect.Fielder.
 func (w *WrapWidget) InspectFields() []inspect.Field {
@@ -954,13 +976,14 @@ func (g *GridWidget) Space(n float64) *GridWidget {
 // Layout implements Widget.
 func (g *GridWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer g.props.Layout().EndLayout()
-	result := g.engine.Grid(c, layout.GridStyle{Columns: g.cols, Gap: g.gap.resolve(env), RowGap: g.rowGap.resolve(env)}, len(g.children), measureChildren(g.children, env))
+	defer ggui.EndParentLayout(g)
+	result := g.engine.Grid(c, layout.GridStyle{Columns: g.cols, Gap: g.gap.resolve(env), RowGap: g.rowGap.resolve(env)}, len(g.children), measureChildren(g, g.children, env))
 	g.rects, g.cellW = result.Children, result.CellWidth
 	return result.Size
 }
 
 // Paint implements Widget.
-func (g *GridWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { paintRects(dst, r, g.children, g.rects) }
+func (g *GridWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { paintRects(dst, g, r, g.children, g.rects) }
 
 // InspectFields implements inspect.Fielder.
 func (g *GridWidget) InspectFields() []inspect.Field {

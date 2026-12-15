@@ -627,10 +627,13 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, pla
 	}
 	var col color.Color
 	if t.opts != nil && t.opts.colorSrc != nil {
-		col = ggui.ResolveColor(readPaintSource(r, t.opts.colorSrc), t.opts.env)
+		col = ggui.ResolveColor(readPaintSource(dst, r, t.opts.colorSrc), t.opts.env)
 	}
 	if col == nil {
 		col = xutil.Pick(t.style.Color != nil && !ggui.IsEnvColor(t.style.Color), t.style.Color, t.current().Color)
+	}
+	if t.value != "" {
+		dst.RecordStrictText(r, col, t.value)
 	}
 	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
 		return

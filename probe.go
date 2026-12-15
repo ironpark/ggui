@@ -1,7 +1,6 @@
 package ggui
 
 import (
-	"cmp"
 	"fmt"
 	"image/color"
 	"io/fs"
@@ -409,23 +408,32 @@ func (p *Probe) Frame() Size {
 
 	// 2-channel Paint-only fast path: skip Layout and paint only damaged regions
 	// when the last whole paint already reflects the latest layout.
-	if p.hasWholeFrame && p.paintedLayoutCount == p.layoutCount && len(p.sinks) == 0 && !p.overlays.active() && p.paintOnlyChange(p.size) {
+	if p.hasWholeFrame && p.paintedLayoutCount == p.layoutCount && len(p.sinks) == 0 && !p.overlays.active() && !f.overlaid && p.paintOnlyChange(p.size) {
 		if err := p.settle(p.size); err != nil {
 			panic(err)
 		}
 		if p.closed || p.root == nil {
 			return Size{}
 		}
-		if !p.laidThisFrame && p.paintDirty && len(p.paintDamages) > 0 {
+		if !p.laidThisFrame && p.paintDirty {
+			p.commitPaintDepVersions()
 			damage := slices.Clone(p.paintDamages)
 			p.paintDirty = false
 			p.paintDamages = p.paintDamages[:0]
-			p.lastDamage = append(p.lastDamage[:0], damage...)
-			p.runPartialPaint(damage)
-			if p.strict {
-				p.verifyStrict(true, damage)
+			if len(damage) == 0 {
+				if p.strict {
+					p.verifyStrict(true, nil)
+				}
+				return p.rootSize
 			}
-			return p.rootSize
+			p.lastDamage = append(p.lastDamage[:0], damage...)
+			if p.runPartialPaint(damage) {
+				if p.strict {
+					p.verifyStrict(true, damage)
+				}
+				return p.rootSize
+			}
+			p.lastDamage = p.lastDamage[:0]
 		}
 	}
 
@@ -449,16 +457,12 @@ func (p *Probe) Frame() Size {
 		p.lastWholeDraws = append(p.lastWholeDraws[:0], f.strict.draws...)
 		p.hasStrictBaseline = true
 		f.strict.capture = false
-		if !p.laidThisFrame {
-			p.verifyStrict(false, nil)
-		} else {
-			p.checkStrictDiagnostics()
-		}
+		p.verifyStrict(false, nil)
 	}
 	return p.rootSize
 }
 
-func (p *Probe) runPartialPaint(damage []Rect) {
+func (p *Probe) runPartialPaint(damage []Rect) bool {
 	c := &p.canvas
 	f := p.beginPaint(c)
 	defer endPaint(f)
@@ -481,9 +485,15 @@ func (p *Probe) runPartialPaint(damage []Rect) {
 		at := c.clipDamage(d)
 		at.Paint(p.root, Rect{Size: p.rootSize})
 	}
+	if len(f.overlays) > 0 || f.spilled {
+		clear(f.overlays)
+		f.overlays = f.overlays[:0]
+		return false
+	}
 	if p.strict && p.hasStrictBaseline {
 		p.lastWholeDraws = mergePartialDraws(p.lastWholeDraws, f.strict.draws, damage)
 	}
+	return true
 }
 
 func (p *Probe) checkStrictDiagnostics() {
@@ -552,11 +562,14 @@ func (p *Probe) verifyStrict(wasPartial bool, damage []Rect) {
 		panic("ggui: Probe.Strict semantics mismatch: " + err)
 	}
 
-	// 4. Compare recorded draw operations (catches stale paint in skipped regions).
+	// 4. Compare recorded draw operations (catches stale paint in skipped regions
+	// and z-order inversions across overlapping draws).
 	if err := diffStrictDraws(p.lastWholeDraws, rf.strict.draws); err != "" {
 		mode := "skipped-layout"
 		if wasPartial {
 			mode = fmt.Sprintf("partial(damage=%d)", len(damage))
+		} else if p.laidThisFrame {
+			mode = "incremental-layout"
 		}
 		panic(fmt.Sprintf("ggui: Probe.Strict paint mismatch (%s): %s", mode, err))
 	}
@@ -580,13 +593,60 @@ func overlapsAny(r Rect, damage []Rect) bool {
 }
 
 func mergePartialDraws(prev, partial []strictDrawOp, damage []Rect) []strictDrawOp {
-	out := make([]strictDrawOp, 0, len(prev)+len(partial))
-	for _, op := range prev {
-		if !overlapsAny(op.rect, damage) {
-			out = append(out, op)
+	n := len(prev)
+	replaced := make([]bool, n)
+	for i, op := range prev {
+		if overlapsAny(op.rect, damage) {
+			replaced[i] = true
 		}
 	}
-	out = append(out, partial...)
+	buckets := make([][]strictDrawOp, n+1)
+	usedSlot := make([]bool, n)
+	cursor := 0
+	for _, pOp := range partial {
+		pos := -1
+		for j := cursor; j < n; j++ {
+			if replaced[j] && !usedSlot[j] && prev[j].kind == pOp.kind && prev[j].rect == pOp.rect {
+				pos = j
+				break
+			}
+		}
+		if pos < 0 {
+			for j := cursor; j < n; j++ {
+				if replaced[j] && !usedSlot[j] && prev[j].rect == pOp.rect {
+					pos = j
+					break
+				}
+			}
+		}
+		if pos >= 0 {
+			usedSlot[pos] = true
+			cursor = pos
+			buckets[pos] = append(buckets[pos], pOp)
+		} else {
+			target := cursor
+			if target == 0 {
+				target = n
+				for j := 0; j < n; j++ {
+					if replaced[j] {
+						target = j
+						break
+					}
+				}
+			}
+			buckets[target] = append(buckets[target], pOp)
+		}
+	}
+	out := make([]strictDrawOp, 0, n+len(partial))
+	for i := 0; i < n; i++ {
+		if len(buckets[i]) > 0 {
+			out = append(out, buckets[i]...)
+		}
+		if !replaced[i] {
+			out = append(out, prev[i])
+		}
+	}
+	out = append(out, buckets[n]...)
 	return out
 }
 
@@ -641,43 +701,49 @@ func diffStrictSemantics(inc, ref *SemTree) string {
 	return ""
 }
 
-func sortStrictDraws(ops []strictDrawOp) []strictDrawOp {
-	out := slices.Clone(ops)
-	slices.SortFunc(out, func(a, b strictDrawOp) int {
-		if c := cmp.Compare(a.kind, b.kind); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.rect.Origin.X, b.rect.Origin.X); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.rect.Origin.Y, b.rect.Origin.Y); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.rect.Size.W, b.rect.Size.W); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.rect.Size.H, b.rect.Size.H); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.rgba, b.rgba); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.extra, b.extra)
-	})
-	return out
+func drawOpsOverlap(a, b strictDrawOp) bool {
+	if a.rect.Empty() && b.rect.Empty() {
+		return a.rect.Origin == b.rect.Origin
+	}
+	if a.rect.Empty() {
+		return b.rect.Contains(a.rect.Origin)
+	}
+	if b.rect.Empty() {
+		return a.rect.Contains(b.rect.Origin)
+	}
+	return a.rect.Overlaps(b.rect)
 }
 
+// diffStrictDraws compares two draw lists while preserving exact relative paint
+// order for any two operations whose rects overlap (catching z-order inversions
+// such as red-over-blue vs blue-over-red), while allowing disjoint rects from
+// partial-damage merges to appear in any order.
 func diffStrictDraws(inc, ref []strictDrawOp) string {
-	a, b := sortStrictDraws(inc), sortStrictDraws(ref)
-	if len(a) != len(b) {
-		return fmt.Sprintf("draw count incremental=%d reference=%d", len(a), len(b))
+	if len(inc) != len(ref) {
+		return fmt.Sprintf("draw count incremental=%d reference=%d", len(inc), len(ref))
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return fmt.Sprintf("draw[%d] incremental=(kind=%d rect=%s rgba=%#x text=%q) reference=(kind=%d rect=%s rgba=%#x text=%q)",
-				i, a[i].kind, formatRect(a[i].rect), a[i].rgba, a[i].extra,
-				b[i].kind, formatRect(b[i].rect), b[i].rgba, b[i].extra)
+	used := make([]bool, len(ref))
+	for i, op := range inc {
+		matched := -1
+		for j, rop := range ref {
+			if used[j] || rop != op {
+				continue
+			}
+			for k := 0; k < j; k++ {
+				if !used[k] && drawOpsOverlap(ref[k], rop) {
+					return fmt.Sprintf("z-order mismatch at draw[%d]: incremental painted (kind=%d rect=%s rgba=%#x text=%q) before overlapping reference draw[%d] (kind=%d rect=%s rgba=%#x text=%q)",
+						i, op.kind, formatRect(op.rect), op.rgba, op.extra,
+						k, ref[k].kind, formatRect(ref[k].rect), ref[k].rgba, ref[k].extra)
+				}
+			}
+			matched = j
+			break
 		}
+		if matched < 0 {
+			return fmt.Sprintf("draw[%d] incremental=(kind=%d rect=%s rgba=%#x text=%q) has no match in reference",
+				i, op.kind, formatRect(op.rect), op.rgba, op.extra)
+		}
+		used[matched] = true
 	}
 	return ""
 }
