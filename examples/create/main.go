@@ -355,12 +355,12 @@ func fontSetup(fonts ...theme.FontFamily) (imports, registers []string) {
 func sourceCode(s customization) string {
 	library := string(s.Theme.Icons)
 	recipe := strings.TrimSuffix(s.Theme.GoCode(false), ".For(false)")
-	apply := fmt.Sprintf("theme.Set(recipe.%s())", title(s.Mode))
+	apply := fmt.Sprintf("return theme.ProvideStatic(recipe.%s(), child)", title(s.Mode))
 	fontImports, fontRegisters := fontSetup(s.Theme.Font, s.Theme.Heading)
 	var imports strings.Builder
+	imports.WriteString(` "github.com/ironpark/ggui"` + "\n")
 	if s.Mode == theme.ModeSystem {
-		imports.WriteString(` "github.com/ironpark/ggui"` + "\n")
-		apply = "theme.Bind(ggui.SystemDark(), recipe.Dark(), recipe.Light())"
+		apply = "return theme.Provide(ggui.Map(ggui.SystemDark(), recipe.For), child)"
 	}
 	for _, pkg := range fontImports {
 		fmt.Fprintf(&imports, " %q\n", pkg)
@@ -378,8 +378,8 @@ func sourceCode(s customization) string {
 import (
 %s)
 
-// Call applyTheme from your application's Setup.
-func applyTheme() {
+// Wrap your root widget with applyTheme.
+func applyTheme(child ggui.Widget) ggui.Widget {
 %s recipe := %s
  %s
 }

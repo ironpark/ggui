@@ -189,7 +189,7 @@ type ButtonWidget struct {
 	opener       ggui.Actor
 	value        func() string // optional accessible value for composite triggers
 	motion       time.Duration
-	theme        *theme.Theme
+	theme        theme.Theme
 	chord        ggui.Chord
 	chorded      bool
 	invalidProp  property.Value[bool] // set by Invalid or BindInvalid
@@ -456,8 +456,8 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.defaultWords != nil {
 		b.defaultName = b.defaultWords(stringsOf(env))
 	}
-	t := theme.Of(env)
-	b.theme = t
+	b.theme = theme.Of(env)
+	t := &b.theme
 	b.motion = env.Motion(t.MotionFast)
 	b.fieldInvalid, _ = env.Get(fieldInvalid)
 	defs, hasDefs := env.Get(buttonDefaultsKey)
@@ -531,7 +531,7 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // greyed while the button is disabled, at the size's text size where it
 // sets one.
 func (b *ButtonWidget) labelEnv(env ggui.Env, size *ButtonSize) ggui.Env {
-	t := b.theme
+	t := &b.theme
 	label := b.style.Label
 	if b.IsInert() {
 		label = t.Disabled(label)
@@ -599,8 +599,8 @@ type buttonPaint struct {
 
 // Paint implements Widget.
 func (b *ButtonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := b.theme
-	if b.variantSrc != nil && t != nil {
+	t := &b.theme
+	if b.variantSrc != nil && t.ID() != 0 {
 		v := b.variantSrc.Get()
 		if v == nil {
 			v = ButtonPrimary
@@ -643,7 +643,7 @@ func (b *ButtonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // easeHover takes the variant's fill and label, or a toggle's while it is
 // on, and eases them toward the variant's hovered look.
 func (b *ButtonWidget) easeHover(dst *ggui.Canvas, r ggui.Rect, k *buttonPaint) {
-	t, st := b.theme, b.style
+	t, st := &b.theme, b.style
 	k.fill, k.label = st.Fill, st.Label
 	if k.toggle && b.toggleValue() {
 		k.fill, k.label = t.Muted, t.Fg
@@ -656,7 +656,7 @@ func (b *ButtonWidget) easeHover(dst *ggui.Canvas, r ggui.Rect, k *buttonPaint) 
 	}
 	expanded := b.expands != nil && b.expands() && (effVar == ButtonOutline || effVar == ButtonGhost)
 	k.anchor = b.Anchor(r)
-	k.hover = controlkit.Ease(dst, b.theme, k.anchor, buttonHoverSlot, pick((b.Hovered || expanded) && !k.inert, 1.0, 0.0), b.motion)
+	k.hover = controlkit.Ease(dst, &b.theme, k.anchor, buttonHoverSlot, pick((b.Hovered || expanded) && !k.inert, 1.0, 0.0), b.motion)
 	if k.hover >= 1 {
 		k.fill = st.Hover
 	} else if k.hover > 0 {
@@ -670,7 +670,7 @@ func (b *ButtonWidget) easeHover(dst *ggui.Canvas, r ggui.Rect, k *buttonPaint) 
 // easeInvalid takes the variant's border, greyed while disabled, and eases
 // it toward the destructive line of an invalid button.
 func (b *ButtonWidget) easeInvalid(dst *ggui.Canvas, k *buttonPaint) {
-	t := b.theme
+	t := &b.theme
 	k.border = b.style.Border
 	if k.border != nil && k.inert {
 		k.border = t.Disabled(k.border)
@@ -681,7 +681,7 @@ func (b *ButtonWidget) easeInvalid(dst *ggui.Canvas, k *buttonPaint) {
 	// A button has a transparent border to color; a toggle has one only
 	// in its outline variant, and no ring until it is focused.
 	k.isInvalid = b.invalidProp.Get() || b.fieldInvalid
-	k.invalid = controlkit.Ease(dst, b.theme, k.anchor, buttonInvalidSlot, pick(k.isInvalid, 1.0, 0.0), b.motion)
+	k.invalid = controlkit.Ease(dst, &b.theme, k.anchor, buttonInvalidSlot, pick(k.isInvalid, 1.0, 0.0), b.motion)
 	if k.invalid > 0 && (!k.toggle || k.border != nil) {
 		line := pick(k.toggle, t.Destructive, invalidBorder(t))
 		if k.inert {
@@ -694,7 +694,7 @@ func (b *ButtonWidget) easeInvalid(dst *ggui.Canvas, k *buttonPaint) {
 // paintSurface draws the shadow, the halo of an invalid button and the box
 // with its fill and border.
 func (b *ButtonWidget) paintSurface(dst *ggui.Canvas, k *buttonPaint) {
-	t, shape := b.theme, k.shape
+	t, shape := &b.theme, k.shape
 	r, radius, sides := shape.rect, shape.radius, shape.sides
 	if b.style.Shadow && !k.inert {
 		dst.Shadow(r, radius, t.CardShadow)
@@ -729,7 +729,7 @@ func (b *ButtonWidget) paintUnderline(dst *ggui.Canvas, k *buttonPaint) {
 	if !ok {
 		return
 	}
-	t, r, pad := b.theme, k.shape.rect, b.pad
+	t, r, pad := &b.theme, k.shape.rect, b.pad
 	// shadcn's underline-offset-4: the line's top edge is 4px
 	// under the alphabetic baseline, and it grows down from there.
 	y := r.Origin.Y + base + t.Space/2
@@ -746,9 +746,9 @@ func (b *ButtonWidget) paintUnderline(dst *ggui.Canvas, k *buttonPaint) {
 // a ButtonGroup the group draws it, over the children, and the one easing
 // out around the button that lost the focus beside the one coming in.
 func (b *ButtonWidget) paintFocusRing(dst *ggui.Canvas, k *buttonPaint) {
-	t, st := b.theme, b.style
+	t, st := &b.theme, b.style
 	focused := b.Focused && b.FocusVisible && !k.inert
-	if e := controlkit.Ease(dst, b.theme, k.anchor, focusRingSlot, pick(focused, 1.0, 0.0), b.motion); e > 0 {
+	if e := controlkit.Ease(dst, &b.theme, k.anchor, focusRingSlot, pick(focused, 1.0, 0.0), b.motion); e > 0 {
 		ring := controlkit.ColorOr(st.Ring, t.Ring)
 		line := controlkit.ColorOr(st.FocusBorder, ring)
 		// An invalid control keeps its destructive border and ring while

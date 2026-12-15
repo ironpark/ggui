@@ -261,7 +261,7 @@ type traceRow struct {
 	reveal                ggui.Motion
 	progress              float64
 	laidOpen              bool // open, as the last layout read it
-	theme                 *theme.Theme
+	theme                 theme.Theme
 	env                   ggui.Env
 	reduced               bool
 	gap, chevron          float64 // between the title and the run, and the chevron's box with its gap
@@ -412,7 +412,7 @@ func (r *traceRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 var traceHoverSlot = ggui.NewSlot[*ggui.Motion]("trace hover")
 
 func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
-	t := r.theme
+	t := &r.theme
 	expandable, actionable := r.expandable(), r.actionable()
 	open := expandable && ggui.Untrack(r.open)
 	// The body eases by itself; this is for a binding that is no signal,
@@ -424,7 +424,7 @@ func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	r.header = header
 	hover := 0.0
 	if actionable {
-		hover = controlkit.Ease(dst, r.theme, r.Anchor(header), traceHoverSlot, pick(r.Hovered, 1.0, 0.0), r.env.Motion(t.MotionFast))
+		hover = controlkit.Ease(dst, &r.theme, r.Anchor(header), traceHoverSlot, pick(r.Hovered, 1.0, 0.0), r.env.Motion(t.MotionFast))
 	}
 	// Muted until the pointer is over a line that does something; the run
 	// beside the title stays fainter either way.

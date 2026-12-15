@@ -51,7 +51,7 @@ type MenuItemWidget struct {
 	pad      ggui.EdgeInsets
 	textSize ggui.Size
 	textX    float64 // where the label starts, from the row's left edge
-	theme    *theme.Theme
+	theme    theme.Theme
 	env      ggui.Env
 	popup    *widget.PopupWidget
 }
@@ -292,7 +292,7 @@ func (it *MenuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// A submenu lifts further than the menu it opens from: shadcn's
 	// shadow-lg, the theme's OverlayShadow over its OverlayContact.
 	layers := [2]ggui.ShadowStyle{it.theme.OverlayShadow, it.theme.OverlayContact}
-	it.sub.chrome(it.theme).Shadow(layers[:]...)
+	it.sub.chrome(&it.theme).Shadow(layers[:]...)
 	// The submenu's first row lines up with this one: it rises by the
 	// panel's padding less its border, shadcn's alignOffset of -3.
 	it.subPopup.AlignOffset(-(it.theme.PanelPad.Top - it.theme.BorderWidth))
@@ -306,7 +306,7 @@ func (it *MenuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // ink is the color the row's label, icon and marks are drawn in.
 func (it *MenuItemWidget) ink(lit bool) color.Color {
-	t := it.theme
+	t := &it.theme
 	var c color.Color = t.PopoverFg
 	switch {
 	case it.destructive:
@@ -325,7 +325,7 @@ func (it *MenuItemWidget) ink(lit bool) color.Color {
 // layoutRow measures the row: an icon, the label, and a shortcut, a check
 // mark or a submenu's chevron at the right edge.
 func (it *MenuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := it.theme
+	t := &it.theme
 	it.pad = t.ItemPad
 	if it.style == commandStyle {
 		it.pad = ggui.Insets(t.Space*.75, t.Space)
@@ -374,7 +374,7 @@ func (it *MenuItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // paintRow paints the row and registers its input.
 func (it *MenuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
-	t := it.theme
+	t := &it.theme
 	// A disabled item takes no input but is still part of the menu.
 	dst.Describe(r, it)
 	lit := it.paintHighlight(dst, r)
@@ -423,7 +423,7 @@ func (it *MenuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
 	if lit := it.active || (it.onHover == nil && it.Hovered); !lit {
 		return false
 	}
-	t := it.theme
+	t := &it.theme
 	var fill color.Color = t.Accent
 	radius := t.RadiusSm
 	switch {

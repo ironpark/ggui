@@ -279,7 +279,7 @@ func (a *AlertDialogWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	a.cancel.relabel(pick(a.cancelLabel != "", a.cancelLabel, words.AlertCancel))
 	t := theme.Of(env)
-	a.text.Style(mutedText(t))
+	a.text.Style(mutedText(&t))
 	a.lines.Gap(t.Space * .75)
 	if a.tile != nil {
 		a.tile.Fill(t.Muted).Radius(t.RadiusSm)

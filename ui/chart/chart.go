@@ -206,7 +206,7 @@ type chartCore struct {
 	duration                                                       time.Duration
 	delay                                                          time.Duration
 	env                                                            ggui.Env
-	theme                                                          *theme.Theme
+	theme                                                          theme.Theme
 	reduced                                                        bool
 	gridLine                                                       color.Color // the cartesian grid, resolved each layout
 	active, selected                                               int
@@ -1058,8 +1058,8 @@ func (c *chartCore) value(i, j int) (float64, bool) {
 	return v, ok && finite(v)
 }
 func (c *chartCore) themeOrDefault() *theme.Theme {
-	if c.theme != nil {
-		return c.theme
+	if c.theme.ID() != 0 {
+		return &c.theme
 	}
 	return theme.Default()
 }

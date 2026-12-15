@@ -58,6 +58,8 @@ func main() {
 		return
 	}
 	m := newModel(*name, *dark)
+	preset := theme.Preset{Base: theme.BaseNeutral, Accent: theme.AccentBlue}
+	activeTheme := ggui.Map(m.Dark, preset.For)
 	app := ggui.New(ggui.Config{
 		Title:         "ggui · carousel & input OTP",
 		Width:         680,
@@ -65,13 +67,9 @@ func main() {
 		Resizable:     true,
 		Inspector:     "f1",
 		Accessibility: ggui.AccessibilityAlways,
-	}, m.build)
-
-	// Setup runs under the app's root owner, so the theme binding is
-	// disposed with the app. The app fills the window with the theme's
-	// background, so the tree needs no Fill of its own.
-	preset := theme.Preset{Base: theme.BaseNeutral, Accent: theme.AccentBlue}
-	app.Setup(func() { theme.Bind(m.Dark, preset.Dark(), preset.Light()) })
+	}, func() ggui.Widget {
+		return theme.Provide(activeTheme, m.build())
+	})
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

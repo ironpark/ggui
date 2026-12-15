@@ -534,7 +534,7 @@ type mdQuote struct {
 	m     *MarkdownWidget
 	props property.Owner
 	body  *mdStack
-	theme *theme.Theme
+	theme theme.Theme
 	bar   float64
 	inset float64
 	rtl   bool
@@ -585,7 +585,7 @@ type mdList struct {
 	tight   bool
 	items   []*mdItem
 
-	theme *theme.Theme
+	theme theme.Theme
 	env   ggui.Env
 	ink   color.Color // the bullets'
 	markW float64
@@ -712,7 +712,7 @@ func (l *mdList) paintMark(dst *ggui.Canvas, r ggui.Rect, it *mdItem) {
 		side := l.checkSide()
 		box := ggui.Rct(ggui.Pt(x(side), mid-side/2), ggui.Sz(side, side))
 		done := it.task == markdown.TaskDone
-		t := l.theme
+		t := &l.theme
 		radius := side / 4
 		if done {
 			dst.FillRoundRect(box, radius, t.Primary)
@@ -750,7 +750,7 @@ type mdTable struct {
 	align []markdown.Align
 	cells [][]*widget.RichTextWidget // the heading row first
 	names [][]string
-	theme *theme.Theme
+	theme theme.Theme
 	colW  []float64
 	rowH  []float64
 	padX  float64
@@ -897,7 +897,7 @@ func resized(s []float64, n int) []float64 {
 }
 
 func (t *mdTable) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := t.theme
+	th := &t.theme
 	grid := ggui.Rct(r.Origin, ggui.Sz(min(t.width, r.Size.W), r.Size.H))
 	if t.rtl {
 		grid.Origin.X = r.Origin.X + r.Size.W - grid.Size.W

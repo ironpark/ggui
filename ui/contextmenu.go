@@ -16,7 +16,7 @@ type ContextMenuWidget struct {
 	at        *ggui.Point
 	localAt   ggui.Point
 	tookPress bool
-	theme     *theme.Theme
+	theme     theme.Theme
 	words     *Strings // the Strings of the last layout
 
 	// entries makes a ContextMenuAt or ContextMenuFunc's entries into lazy as the menu opens.
@@ -240,7 +240,7 @@ func (c *ContextMenuWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	}
 	c.theme = theme.Of(env)
 	c.words = stringsOf(env)
-	t := c.theme
+	t := &c.theme
 	c.menu.chrome(t)
 	return c.Popup().Layout(cs, env)
 }

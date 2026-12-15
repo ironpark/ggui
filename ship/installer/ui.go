@@ -333,6 +333,13 @@ func runGUI(c *Context) error {
 		}
 	}
 
+	activeTheme := ggui.Map(ggui.SystemDark(), func(isDark bool) *theme.Theme {
+		if isDark {
+			return dark
+		}
+		return light
+	})
+
 	var app *ggui.App
 	app = ggui.New(ggui.Config{
 		Title:     title,
@@ -341,10 +348,7 @@ func runGUI(c *Context) error {
 		Resizable: c.app.Resizable,
 		Icon:      iconImages,
 	}, func() ggui.Widget {
-		return c.BuildWidget(app.Post, app.Dialogs(), app.Close)
-	})
-	app.Setup(func() {
-		theme.Bind(ggui.SystemDark(), dark, light)
+		return theme.Provide(activeTheme, c.BuildWidget(app.Post, app.Dialogs(), app.Close))
 	})
 	return app.Run()
 }

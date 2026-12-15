@@ -16,7 +16,7 @@ type MarkerWidget struct {
 	view                  *widget.StyledWidget
 	variant               string
 	contentSize, iconSize ggui.Size
-	theme                 *theme.Theme
+	theme                 theme.Theme
 }
 
 func Marker(content ggui.Widget) *MarkerWidget {

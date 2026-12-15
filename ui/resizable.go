@@ -33,7 +33,7 @@ type ResizableWidget struct {
 	breakpoint                          float64
 	minFirst, minSecond                 float64
 	onChange                            func(float64)
-	theme                               *theme.Theme
+	theme                               theme.Theme
 	env                                 ggui.Env
 	rect, firstRect, secondRect, handle ggui.Rect
 	available, lo, hi, dragOffset       float64
@@ -191,7 +191,7 @@ func (r *ResizableWidget) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	r.Hit(dst, handle, r, pick(vert, ggui.CursorShapeNSResize, ggui.CursorShapeEWResize))
 	// The line is the gap between the panes, wherever the grab area was
 	// clamped to.
-	t := r.theme
+	t := &r.theme
 	width := min(t.BorderWidth, pick(vert, rect.Size.H, rect.Size.W))
 	line := ggui.Rct(ggui.Pt(rect.Origin.X+r.firstRect.Size.W, rect.Origin.Y), ggui.Sz(width, rect.Size.H))
 	if vert {

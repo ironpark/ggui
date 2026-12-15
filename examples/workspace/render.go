@@ -30,20 +30,19 @@ func (r *workspaceRender) render() error {
 		}
 		for _, width := range []int{1040, 760, 480} {
 			var m *model
+			var activeTheme ggui.Source[*theme.Theme]
 			p := ggui.ProbeBuilder(func() ggui.Widget {
-				return ggui.Provide(ggui.ReducedMotionKey, true, build(m))
-			}, ggui.Sz(float64(width), 800))
-			p.Setup(func() {
 				m = newModel()
 				m.Dark.Set(dark)
-				bindTheme(m)
-			})
+				activeTheme = workspaceTheme(m)
+				return ggui.Provide(ggui.ReducedMotionKey, true, theme.Provide(activeTheme, build(m)))
+			}, ggui.Sz(float64(width), 800))
 			p.Frame()
 			img := ggfx.NewImage(width, 800)
 			save := func(name string) error {
 				p.Frame()
 				now = now.Add(time.Second)
-				img.Fill(ggui.Untrack(theme.Use).Bg)
+				img.Fill(ggui.Untrack(activeTheme.Get).Bg)
 				p.Draw(img)
 				file, err := os.Create(filepath.Join(r.directory, fmt.Sprintf("%s-%d-%s.png", mode, width, name)))
 				if err != nil {

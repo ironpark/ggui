@@ -30,7 +30,7 @@ type ButtonGroupWidget struct {
 	named        bool   // Name was called; otherwise the Strings name the strip
 	resolvedName string // accessible name resolved at the last Layout
 
-	theme *theme.Theme
+	theme theme.Theme
 	sizes []ggui.Size
 	gap   float64       // between children, for a group of groups
 	rings []joinedFocus // the children's rings of this paint, drawn over them all
@@ -227,7 +227,7 @@ func (g *ButtonGroupWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 // ButtonGroupSeparatorWidget is a line between two children of a
 // ButtonGroup. Build one with ButtonGroupSeparator.
 type ButtonGroupSeparatorWidget struct {
-	theme *theme.Theme
+	theme theme.Theme
 	flat  bool // a horizontal line, in a vertical group
 }
 
@@ -269,7 +269,7 @@ func (s *ButtonGroupSeparatorWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // controls beside it are. Build one with ButtonGroupText.
 type ButtonGroupTextWidget struct {
 	child ggui.Widget
-	theme *theme.Theme
+	theme theme.Theme
 	sides JoinedSides
 	size  ggui.Size // the child's
 	pad   float64
@@ -310,7 +310,7 @@ func (x *ButtonGroupTextWidget) Baseline() (float64, bool) {
 
 // Paint implements ggui.Widget.
 func (x *ButtonGroupTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := x.theme
+	t := &x.theme
 	paintJoinedBox(dst, joinedBox{rect: r, radius: t.Radius, sides: x.sides.within(dst)}, t.Muted, t.BorderWidth, t.Border)
 	dst.Paint(x.child, ggui.Rct(ggui.Pt(r.Origin.X+x.pad, r.Origin.Y+(r.Size.H-x.size.H)/2), x.size))
 }

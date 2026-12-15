@@ -24,6 +24,7 @@ import (
 type model struct {
 	Count  *ggui.StateValue[int]
 	Opened *ggui.StateValue[int]
+	Theme  ggui.Source[*theme.Theme]
 }
 
 // main is the main window's tree: the count, a button that opens another
@@ -31,7 +32,7 @@ type model struct {
 func (m *model) main() ggui.Widget {
 	w := ggui.CurrentWindow()
 	ggui.Watch(m.Count, func(n int) { w.SetTitle(fmt.Sprintf("ggui · windows (%d)", n)) })
-	return widget.Column(ui.AppMenubar(w.App().Menu()), widget.Expanded(widget.Center(ui.Card(widget.Column(
+	return theme.Provide(m.Theme, widget.Column(ui.AppMenubar(w.App().Menu()), widget.Expanded(widget.Center(ui.Card(widget.Column(
 		ui.NativeContextMenu(ui.Titlef("count: %d", m.Count),
 			ggui.MenuAction("Add One", "", func() { ggui.Add(m.Count, 1) }),
 			ggui.MenuAction("Reset", "", func() { m.Count.Set(0) }).BindEnabled(
@@ -46,7 +47,7 @@ func (m *model) main() ggui.Widget {
 		).Space(1),
 		widget.Textf("windows opened: %d", m.Opened),
 		describe(w),
-	).Space(1)).Pad(24))))
+	).Space(1)).Pad(24)))))
 }
 
 // open adds an inspector window beside the main one.
@@ -73,14 +74,14 @@ func (m *model) open(app *ggui.App) *ggui.Window {
 // just this window.
 func (m *model) inspector() ggui.Widget {
 	w := ggui.CurrentWindow()
-	return widget.Center(widget.Column(
+	return theme.Provide(m.Theme, widget.Center(widget.Column(
 		widget.Textf("shared count: %d", m.Count),
 		widget.Row(
 			ui.Button("-1", func() { ggui.Add(m.Count, -1) }),
 			ui.Button("Close", w.Close),
 		).Space(1),
 		describe(w),
-	).Space(1))
+	).Space(1)))
 }
 
 // describe follows a window's focus and size.
@@ -95,11 +96,14 @@ func main() {
 	smoke := flag.Bool("smoke", false, "open two inspectors, report and quit")
 	hold := flag.Bool("hold", false, "with -smoke, keep running after the report")
 	flag.Parse()
-	m := &model{Count: ggui.State(0), Opened: ggui.State(0)}
+	systemTheme := ggui.Map(ggui.SystemDark(), func(dark bool) *theme.Theme {
+		if dark {
+			return theme.Dark()
+		}
+		return theme.Default()
+	})
+	m := &model{Count: ggui.State(0), Opened: ggui.State(0), Theme: systemTheme}
 	app := ggui.New(ggui.Config{Title: "ggui · windows", Width: 480, Height: 320, Resizable: true}, m.main)
-	// Every window follows the desktop's light or dark setting, title bars
-	// included.
-	app.Setup(func() { theme.Bind(ggui.SystemDark(), theme.Dark(), theme.Default()) })
 	// On macOS the menus go in the menu bar; elsewhere ui.AppMenubar in
 	// the main window draws them. Their chords work in every window.
 	mainWin := app.MainWindow()

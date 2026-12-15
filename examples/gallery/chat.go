@@ -15,7 +15,7 @@ import (
 
 // These previews keep transcript and questionnaire instances alive while the
 // gallery filters or theme change. No network or file access is needed.
-func newChatPreviews() func() []ggui.Widget {
+func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget {
 	upload := ggui.State(chat.AttachmentIdle)
 	states := []chat.AttachmentState{chat.AttachmentIdle, chat.AttachmentUploading, chat.AttachmentProcessing, chat.AttachmentError, chat.AttachmentDone}
 	files := ggui.State([]string{"brief.pdf", "customers.csv", "renderer.go"})
@@ -101,10 +101,10 @@ func newChatPreviews() func() []ggui.Widget {
 	})
 
 	return func() []ggui.Widget {
-		t := theme.Use()
+		t := activeTheme.Get()
 		return []ggui.Widget{
 			preview("Attachment", widget.Column(
-				chatSurface(widget.Column(
+				chatSurface(t, widget.Column(
 					chat.AttachmentGroup(
 						chat.Attachment("workspace.png", "PNG · 820 KB").Image(thumb, "Workspace").Vertical().Trigger("Preview workspace", func() { attachmentAction.Set("Preview opened: workspace.png") }),
 						chat.Attachment("desk-reference.jpg", "JPG · 1.1 MB").Image(desk, "Desk").Vertical(),
@@ -150,7 +150,7 @@ func newChatPreviews() func() []ggui.Widget {
 				).Gap(8)),
 			).Gap(12).Stretch()),
 			preview("Bubble", widget.Column(
-				chatSurface(widget.Column(
+				chatSurface(t, widget.Column(
 					chat.Bubble(widget.Text("Hey there! what's up?")).End(),
 					chat.BubbleGroup(
 						chat.Bubble(widget.Text("Hey! Want to see chat bubbles?")).Muted(),
@@ -169,7 +169,7 @@ func newChatPreviews() func() []ggui.Widget {
 					widget.Padding(ui.CaptionOf(bubbleAction), 16, 0, 0, 0),
 				).Gap(16).Stretch()),
 			).Gap(16).Stretch()),
-			preview("Message", chatSurface(widget.Column(
+			preview("Message", chatSurface(t, widget.Column(
 				chat.Message(chat.Bubble(widget.Text("Deploying to prod real quick."))).End().Avatar(ui.Avatar("You").Image(you).Size(32)),
 				chat.Message(chat.Bubble(widget.Text("It's 4:55 PM. On a Friday.")).Muted()).Avatar(ui.Avatar("Oliver").Image(oliver).Size(32)),
 				chat.Message(chat.Bubble(widget.Text("It's a one-line change."))).End().Avatar(ui.Avatar("You").Image(you).Size(32)).Footer(widget.Text("Delivered")),
@@ -180,7 +180,7 @@ func newChatPreviews() func() []ggui.Widget {
 				chat.Marker(widget.Text("Oliver is typing…")),
 			).Gap(24).Stretch())),
 			preview("Markdown", widget.Column(
-				chatSurface(widget.Column(
+				chatSurface(t, widget.Column(
 					chat.Message(chat.Bubble(widget.Text("How do I show a streaming reply?")).End()).End(),
 					chat.Message(chat.Bubble(ui.Markdown("").BindContent(mdShown).BindStreaming(mdStreaming).
 						OnLink(func(url string) { mdNote.Set("Link tapped: " + url) })).Ghost()),
@@ -203,14 +203,14 @@ func newChatPreviews() func() []ggui.Widget {
 				).Gap(8),
 				ui.CaptionOf(mdNote),
 			).Gap(12).Stretch()),
-			preview("Marker", chatSurface(widget.Column(
+			preview("Marker", chatSurface(t, widget.Column(
 				chat.Marker(widget.Text("Switched to a new branch")).Icon(&chatIcon{kind: "branch"}),
 				chat.Marker(widget.Text("Thinking…")).Icon(ui.Spinner().Size(16)),
 				chat.Marker(widget.Text("Conversation compacted")).Separator(),
 				chat.Marker(widget.Text("Explored 4 files")).Icon(ui.Icon(icons.Search)),
 			).Gap(32).Stretch())),
 			preview("Message Scroller", widget.Column(
-				chatSurface(widget.Box(scroller).Border(1, t.Border).Radius(t.Radius)),
+				chatSurface(t, widget.Box(scroller).Border(1, t.Border).Radius(t.Radius)),
 				widget.Wrap(
 					ui.Button("Send turn", func() {
 						sequence++
@@ -250,7 +250,7 @@ func newChatPreviews() func() []ggui.Widget {
 				).Gap(8), ui.CaptionOf(scrollNote),
 			).Gap(12).Stretch()),
 			preview("Questionnaire", widget.Column(
-				chatSurface(questionnaire, 448),
+				chatSurface(t, questionnaire, 448),
 				ui.CaptionOf(submission),
 				ui.Button("Reset questionnaire", func() {
 					questionnaire.Reset()

@@ -116,8 +116,13 @@ func run() error {
 	}, ggui.WithHost(func(h ggui.Host) ggui.Widget {
 		m := newModel()
 		shortcuts(h, m)
-		theme.Bind(m.Dark, theme.Dark(), theme.Default())
-		return build(m)
+		activeTheme := ggui.Map(m.Dark, func(dark bool) *theme.Theme {
+			if dark {
+				return theme.Dark()
+			}
+			return theme.Default()
+		})
+		return theme.Provide(activeTheme, build(m))
 	}))
 }
 

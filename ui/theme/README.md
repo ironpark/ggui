@@ -13,29 +13,29 @@ import (
 
 preset := theme.Preset{Base: theme.BaseNeutral, Accent: theme.AccentBlue}
 dark := ggui.State(false)
-app.Setup(func() { theme.Bind(dark, preset.Dark(), preset.Light()) })
+active := ggui.Map(dark, preset.For)
 // In the widget tree:
-ui.ThemeSwitch(dark)
-ui.Title("Settings")
-theme.Provide(preset.Dark(), preview)
+theme.Provide(active, widget.Column(
+    ui.ThemeSwitch(dark),
+    ui.Title("Settings"),
+    theme.ProvideStatic(preset.Dark(), preview),
+))
 ```
 
-Importing `ui/theme`, including through `ui`, installs `theme.Default()` in the
-root environment. Theme constructors and derivations (`Default`, `Dark`,
+Theme constructors and derivations (`Default`, `Dark`, `New`,
 `Preset.Light`/`Dark`/`For`, `Config.Light`/`Dark`/`For`, `FromCSS`, `Clone`,
-`Resolve`, `Set`, `ApplyCSS`, `Menu`) return `*Theme`. `Default` and `Dark` are
-shadcn/ui's stock base-nova themes: they have the tokens of `Preset{}.Light()`
-and `Preset{}.Dark()`, and differ from them only in that a color equal to the
-one it would follow keeps following it, so changing `Primary` or `Fg` on a
-fresh theme or `t.Clone()` moves what derives from them. `theme.Set(t)` replaces
-the global theme while preserving unrelated environment values. `theme.Use()`
-reads it reactively as a shared read-only `*Theme`; during layout,
-`theme.Of(env)` reads the local `*Theme` without copying, while `theme.From(env)`
-returns a mutable clone. Use `a.Equal(b)` to compare two `*Theme` values by
-their tokens, extension tokens, and menu theme rather than `==` (which compares
-pointers). `t.Apply(env)` returns an environment with the theme and its core
-styles, and `theme.Provide(t, child)` applies it to a subtree. Changes apply to
-already-built widgets on layout.
+`Resolve`, `Derive`, `Set`, `ApplyCSS`, `Menu`) return `*Theme`. `Default` and
+`Dark` are shadcn/ui's stock base-nova themes: they have the tokens of
+`Preset{}.Light()` and `Preset{}.Dark()`, and differ from them only in that a
+color equal to the one it would follow keeps following it, so changing `Primary`
+or `Fg` on a fresh theme or `t.Clone()` moves what derives from them. During
+layout, `theme.Of(env)` returns an immutable `Theme` by value (preventing
+accidental mutation of shared themes), while `theme.From(env)` returns a fresh
+mutable `*Theme` copy. Use `a.Equal(b)` to compare themes by their tokens,
+extension tokens, and menu theme. `t.Apply(env)` returns an environment with the
+theme and its core styles, `theme.Provide(src, child)` reactively applies a
+`ggui.Readable[*Theme]` to a subtree, and `theme.ProvideStatic(t, child)`
+applies a fixed theme. Changes apply to already-built widgets on layout.
 
 The core consumes only the settings it needs:
 
@@ -53,28 +53,29 @@ The core consumes only the settings it needs:
 keys through the generic `TextWidget.StyleKey` API; a heading's accessibility
 role is set separately with `Role(ggui.RoleHeading)`.
 
-`Apply`, `Set` and `Provide` resolve the theme first: tokens that follow others,
-such as `PrimaryHover` following `Primary`, take their source's value unless
-set, and `theme.Override(fn, child)` changes tokens for a subtree with the
-followers following there too. `theme.FromCSS` reads a shadcn/ui stylesheet.
-See [styling](../../docs/styling.md#deriving-a-theme).
-A local theme preserves inherited text fields omitted by its `Text` style.
-A global `Set` replaces the complete root text style so a previous theme's
-font does not leak into the next theme. Accessibility preferences such as
-text scale and reduced motion survive both operations.
+`Apply`, `Provide`, and `ProvideStatic` resolve the theme first: tokens that
+follow others, such as `PrimaryHover` following `Primary`, take their source's
+value unless set, and `theme.Override(fn, child)` changes tokens for a subtree
+with the followers following there too. `theme.FromCSS` reads a shadcn/ui
+stylesheet. See [styling](../../docs/styling.md#deriving-a-theme).
+A local theme preserves inherited text fields omitted by its `Text` style, and
+accessibility preferences such as text scale and reduced motion survive theme
+changes.
 
 ### Light, dark and system
 
 `theme.Mode` is `ModeLight`, `ModeDark` or `ModeSystem`, the three choices of
-shadcn/ui's mode toggle; the zero Mode means system too. `theme.BindMode(mode,
-dark, light)` applies the theme the mode names and follows the desktop through
-`ggui.SystemDark()` while it is system. `ui.ThemeMode(mode)` is the segmented
-control for it, beside the two-state `ui.ThemeSwitch`.
+shadcn/ui's mode toggle; the zero Mode means system too. Combine `mode` with
+`ggui.SystemDark()` via `ggui.Combine` and pass the result to `theme.Provide`.
+`ui.ThemeMode(mode)` is the segmented control for it, beside the two-state
+`ui.ThemeSwitch`.
 
 ```go
 mode := ggui.State(theme.ModeSystem)
-app.Setup(func() { theme.BindMode(mode, recipe.Dark(), recipe.Light()) })
-ui.ThemeMode(mode)
+active := ggui.Combine(mode, ggui.SystemDark(), func(m theme.Mode, sys bool) *theme.Theme {
+    return recipe.For(m.Dark(sys))
+})
+theme.Provide(active, ui.ThemeMode(mode))
 ```
 
 ### Radius scale

@@ -14,7 +14,7 @@ type dial struct {
 	ggui.Interactive
 	value  *ggui.StateValue[float64]
 	needle *ggui.SpringValue[float64] // eases toward value; Paint reads it
-	theme  *theme.Theme
+	theme  theme.Theme
 	rect   ggui.Rect
 }
 
@@ -39,7 +39,7 @@ func (d *dial) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (d *dial) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	d.rect = r
 	d.Hit(dst, r, d, ggui.CursorShapePointer)
-	t := d.theme
+	t := &d.theme
 	c := r.Center()
 	radius := min(r.Size.W, r.Size.H)/2 - 4
 	ring := t.Border

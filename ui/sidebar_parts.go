@@ -45,7 +45,7 @@ func SidebarTrigger(collapsed ggui.Binding[bool]) *ButtonWidget {
 // with SidebarInset.
 type SidebarInsetWidget struct {
 	child ggui.Widget
-	theme *theme.Theme
+	theme theme.Theme
 	size  ggui.Size
 }
 
@@ -82,7 +82,7 @@ func (w *SidebarInsetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 
 // Paint implements ggui.Widget.
 func (w *SidebarInsetWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := w.theme
+	t := &w.theme
 	dst.FillRect(r, t.Sidebar)
 	panel := ggui.Rct(r.Origin.Add(ggui.Pt(t.Space, t.Space)), ggui.Sz(max(r.Size.W-2*t.Space, 0), max(r.Size.H-2*t.Space, 0)))
 	dst.Shadow(panel, t.RadiusLg, t.CardShadow)
@@ -132,7 +132,7 @@ func (h sidebarRail) HandlePointer(ev ggui.PointerEvent) bool {
 // paintRail registers the strip a unit wide inside the sidebar's inner
 // edge and, under the pointer, draws the line along that edge.
 func (s *SidebarWidget) paintRail(dst *ggui.Canvas, r ggui.Rect, right bool) {
-	t := s.theme
+	t := &s.theme
 	w := min(t.Space, r.Size.W)
 	strip := ggui.Rct(ggui.Pt(pick(right, r.Origin.X, r.Origin.X+r.Size.W-w), r.Origin.Y), ggui.Sz(w, r.Size.H))
 	h := sidebarRail{s}

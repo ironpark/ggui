@@ -54,7 +54,7 @@ type SelectWidget[T comparable] struct {
 	selectedIndex  int         // cached index of value in options for the current Layout/Paint
 	sides          JoinedSides // the sides a ButtonGroup joins the field on
 	search         typeahead   // the search by typing under way
-	theme          *theme.Theme
+	theme          theme.Theme
 	env            ggui.Env
 }
 
@@ -380,8 +380,8 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if inert {
 		s.popup.Hide()
 	}
-	t := theme.Of(env)
-	s.theme = t
+	s.theme = theme.Of(env)
+	t := &s.theme
 	// The sides a ButtonGroup joins the field on are the field's own: the
 	// list it opens is laid out without them.
 	s.sides, env = takeJoinedSides(env)
@@ -474,7 +474,7 @@ var selectHoverSlot = ggui.NewSlot[*ggui.Motion]("select hover")
 // paintField paints the box with the current label and a chevron; it is
 // what the popup's anchor draws.
 func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
-	t := s.theme
+	t := &s.theme
 	inert := s.IsInert()
 	s.anchorRect = r
 	s.Hit(dst, r, s, ggui.CursorShapeDefault)
@@ -482,7 +482,7 @@ func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
 	radius := s.radius(t)
 	// On a dark theme the field lightens under the pointer.
 	fill := t.Input
-	if hover := controlkit.Ease(dst, s.theme, s.Anchor(r), selectHoverSlot, pick(s.Hovered && !inert && controlkit.IsDark(t.Bg), 1.0, 0.0), s.motion); hover > 0 {
+	if hover := controlkit.Ease(dst, &s.theme, s.Anchor(r), selectHoverSlot, pick(s.Hovered && !inert && controlkit.IsDark(t.Bg), 1.0, 0.0), s.motion); hover > 0 {
 		fill = mix(fill, fade(t.InputBorder, .5), hover)
 	}
 	// The border keeps the InputBorder while the list is open or the field
@@ -535,7 +535,7 @@ func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
 // destructive ring while the field is invalid, the keyboard's while it
 // has visible focus, and none otherwise.
 func (s *SelectWidget[T]) ringJoined(dst *ggui.Canvas, shape joinedBox, border color.Color) {
-	t := s.theme
+	t := &s.theme
 	ring := joinedFocus{joinedBox: shape, on: true, width: t.BorderWidth}
 	switch {
 	case s.shownInvalid:

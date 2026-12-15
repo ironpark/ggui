@@ -67,7 +67,7 @@ type MessageScrollerWidget struct {
 	opened, auto, following                                       bool
 	anchor                                                        string
 	rect                                                          ggui.Rect
-	theme                                                         *theme.Theme
+	theme                                                         theme.Theme
 	env                                                           ggui.Env
 	duration                                                      time.Duration
 	animFrom, animTo                                              float64
@@ -297,7 +297,7 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 	s.words = ui.StringsOf(env)
 	s.startButton.Name(s.words.ScrollToStart)
 	s.endButton.Name(s.words.ScrollToEnd)
-	t := s.theme
+	t := &s.theme
 	s.fadeLen, s.buttonInset = 3*t.Space, 2*t.Space
 	s.buttonIn, s.buttonOut = env.Motion(t.MotionSlow), env.Motion(2*t.MotionSlow)
 	size := c.Constrain(ggui.Sz(bounded(c.MaxW, 400), min(c.MaxH, s.height)))

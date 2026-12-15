@@ -393,7 +393,7 @@ type FieldSeparatorWidget struct {
 	content string
 	text    *widget.TextWidget
 	size    ggui.Size // the text's
-	theme   *theme.Theme
+	theme   theme.Theme
 }
 
 // FieldSeparator is a hairline across a FieldGroup, in the theme's Border
@@ -424,7 +424,7 @@ func (s *FieldSeparatorWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 
 // Paint implements Widget.
 func (s *FieldSeparatorWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := s.theme
+	t := &s.theme
 	line := func(x, w float64) {
 		if w > 0 {
 			dst.FillRect(ggui.Rct(ggui.Pt(x, r.Origin.Y+(r.Size.H-t.BorderWidth)/2), ggui.Sz(w, t.BorderWidth)), t.Border)

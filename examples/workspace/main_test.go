@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 func workspaceProbe(t *testing.T) (*model, *ggui.Probe) {
@@ -15,9 +16,8 @@ func workspaceProbe(t *testing.T) (*model, *ggui.Probe) {
 	var m *model
 	p := ggui.ProbeBuilder(ggui.WithHost(func(h ggui.Host) ggui.Widget {
 		m = newModel()
-		bindTheme(m)
 		shortcuts(h, m)
-		return ggui.Provide(ggui.ReducedMotionKey, true, build(m))
+		return ggui.Provide(ggui.ReducedMotionKey, true, theme.Provide(workspaceTheme(m), build(m)))
 	}), ggui.Sz(1040, 800))
 	t.Cleanup(func() {
 		p.Close()

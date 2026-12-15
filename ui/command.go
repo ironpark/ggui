@@ -112,7 +112,7 @@ type CommandWidget struct {
 	loop          bool                     // the arrows wrap past the ends of the list
 	bare          bool                     // no search pill: a combobox's input above the list filters it
 	onKey         func(ggui.KeyEvent) bool // sees a key before the list does, set by its owner
-	theme         *theme.Theme
+	theme         theme.Theme
 	env           ggui.Env
 	rects         []ggui.Rect
 	revealPending bool
@@ -490,7 +490,7 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		c.panel.Outline(0, nil)
 	}
 	if _, ok := widget.PopupOf(env); ok {
-		panelShadow(c.panel, t)
+		panelShadow(c.panel, &t)
 	} else {
 		c.panel.Shadow()
 	}
@@ -584,7 +584,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 	}
 	if actions == 0 {
-		return r.layoutEmpty(cs, env, t)
+		return r.layoutEmpty(cs, env, &t)
 	}
 	// Each group has a panel's padding above and below its rows, so two
 	// groups are that twice apart, with a separator, if any, between.
@@ -609,7 +609,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			gap = t.PanelPad.Vertical()
 		}
 		if group != "" && (j == 0 || group != previous || afterLine) {
-			heading = r.heading(group, t)
+			heading = r.heading(group, &t)
 			hs = heading.Layout(ggui.Loose(ggui.Sz(cs.MaxW, ggui.Unbounded)), env)
 		}
 		previous, afterLine = group, false
@@ -651,7 +651,7 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		dst.Paint(r.empty, ggui.Rct(ggui.Pt(rect.Origin.X+(rect.Size.W-s.W)/2, rect.Origin.Y+(rect.Size.H-s.H)/2), s))
 		return
 	}
-	t := c.theme
+	t := &c.theme
 	y := rect.Origin.Y
 	for j, i := range c.matched {
 		row := r.rows[j]

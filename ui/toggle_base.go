@@ -20,7 +20,7 @@ type toggle struct {
 
 	labelSize ggui.Size
 	glyph     ggui.Size
-	theme     *theme.Theme
+	theme     theme.Theme
 	env       ggui.Env
 	motion    time.Duration // MotionFast, or zero under reduced motion
 
@@ -39,14 +39,14 @@ func (g *toggle) invalid() bool { return g.invalidProp.Get() || g.fieldInvalid }
 // invalidAmount is how far the control is into the invalid state, from 0
 // to 1, eased over the control's motion: what its border and halo follow.
 func (g *toggle) invalidAmount(dst *ggui.Canvas, box ggui.Rect) float64 {
-	return controlkit.Ease(dst, g.theme, g.Anchor(box), toggleInvalidSlot, pick(g.invalid(), 1.0, 0.0), g.motion)
+	return controlkit.Ease(dst, &g.theme, g.Anchor(box), toggleInvalidSlot, pick(g.invalid(), 1.0, 0.0), g.motion)
 }
 
 // stateRing draws what surrounds the glyph in box, over it: the destructive
 // halo of an invalid control, at the invalidAmount given, and the keyboard
 // focus ring, which is destructive too while invalid.
 func (g *toggle) stateRing(dst *ggui.Canvas, box ggui.Rect, radius, invalid float64) {
-	t := g.theme
+	t := &g.theme
 	if invalid > 0 && !g.IsInert() {
 		controlkit.HaloStroke(dst, box, radius, fade(t.Halo(destructiveRing(t)), invalid))
 	}

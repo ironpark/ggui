@@ -237,7 +237,7 @@ func (c *chartCore) paintTooltipContent(dst *ggui.Canvas, r ggui.Rect, index int
 	if len(rows) == 0 {
 		return
 	}
-	t := c.theme
+	t := &c.theme
 	// shadcn's rounded-lg border-border/50 bg-background shadow-xl.
 	controlkit.PaintShadows(dst, r, t.Radius, t.PanelShadow, t.PanelContact)
 	dst.FillRoundRect(r, t.Radius, t.Bg)
@@ -287,7 +287,7 @@ func (c *chartCore) paintIndicator(dst *ggui.Canvas, row chartContentRow, top gg
 // paintTooltipTotal draws the tooltip's total row under a rule at y, the
 // label from left and the summed value up to right.
 func (c *chartCore) paintTooltipTotal(dst *ggui.Canvas, index int, left, right, y float64) {
-	t := c.theme
+	t := &c.theme
 	dst.StrokeLine(ggui.Pt(left, y), ggui.Pt(right, y), t.BorderWidth, fade(t.Border, .5))
 	y += chartTipGap
 	total := 0.

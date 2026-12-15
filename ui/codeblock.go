@@ -58,7 +58,7 @@ type CodeBlockWidget struct {
 	copy                     *ButtonWidget
 	xScroll, yScroll         *widget.ScrollWidget
 	body                     *codeBlockBody
-	theme                    *theme.Theme
+	theme                    theme.Theme
 	motion                   time.Duration
 	codeStyle                ggui.TextStyle
 	// The header row, the code's padding and the footer, as last laid out.
@@ -253,7 +253,7 @@ func (c *CodeBlockWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.words = stringsOf(env)
 	c.copy.Name(c.words.CopyCode)
 	c.theme = theme.Of(env)
-	t := c.theme
+	t := &c.theme
 	c.motion = env.Motion(t.MotionFast)
 	code := c.code.Get()
 	if code != c.laidCode {
@@ -326,7 +326,7 @@ var codeActionsSlot = ggui.NewSlot[*ggui.Motion]("code block actions")
 
 // Paint implements Widget.
 func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := c.theme
+	t := &c.theme
 	dark := controlkit.IsDark(t.Bg)
 	if c.copied {
 		// The check turns back into the copy icon by itself.
@@ -339,7 +339,7 @@ func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// The floating action shows while the pointer or focus is in the block.
 	shown := 1.0
 	if c.copyButton && !c.hasHeader {
-		shown = controlkit.Ease(dst, c.theme, c.Anchor(r), codeActionsSlot, pick(dst.PointerIn(r) || dst.FocusWithin(r), 1.0, 0.0), c.motion)
+		shown = controlkit.Ease(dst, &c.theme, c.Anchor(r), codeActionsSlot, pick(dst.PointerIn(r) || dst.FocusWithin(r), 1.0, 0.0), c.motion)
 	}
 	border := t.InputBorder
 	if c.destructive {
@@ -387,7 +387,7 @@ func (c *CodeBlockWidget) paintHeader(dst *ggui.Canvas, r ggui.Rect, line float6
 	if !c.hasHeader {
 		return
 	}
-	t := c.theme
+	t := &c.theme
 	x := c.pad
 	if c.header != "" {
 		dst.Paint(c.title, ggui.Rct(r.Origin.Add(ggui.Pt(c.side(r, x, c.titleSize.W), c.pad+(line-c.titleSize.H)/2)), c.titleSize))
@@ -401,7 +401,7 @@ func (c *CodeBlockWidget) paintHeader(dst *ggui.Canvas, r ggui.Rect, line float6
 // paintCopy paints the copy action: at the end of the header, or floating
 // in the block's corner, faded by shown.
 func (c *CodeBlockWidget) paintCopy(dst *ggui.Canvas, r ggui.Rect, line, shown float64) {
-	t := c.theme
+	t := &c.theme
 	if c.hasHeader {
 		// In the header the action hangs into the padding, so its icon
 		// lines up with the code's edge.
@@ -528,7 +528,7 @@ type codeBlockBody struct {
 type codeBlockGutter struct {
 	code                string
 	style               ggui.TextStyle // the code's, with its size and line height
-	theme               *theme.Theme
+	theme               theme.Theme
 	wrapW               float64 // the viewport's width when lines wrap, else 0
 	pad                 float64 // the code's side padding, which a wrapped line's width leaves out
 	lineNumbers         bool

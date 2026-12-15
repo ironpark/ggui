@@ -144,11 +144,8 @@ var themeID atomic.Uint64
 func nextThemeID() uint64 { return themeID.Add(1) }
 
 // ID returns the unique immutable version identifier assigned to this resolved
-// Theme, or 0 for a nil or unresolved literal Theme.
-func (t *Theme) ID() uint64 {
-	if t == nil {
-		return 0
-	}
+// Theme, or 0 for an unresolved literal Theme.
+func (t Theme) ID() uint64 {
 	return t.id
 }
 
@@ -160,13 +157,13 @@ type tokenNode struct {
 	next *tokenNode
 }
 
-// Clone returns a shallow copy of t that can be customized without affecting t.
-// A nil receiver returns Default. Prefer Tokens/Derive for value-based edits.
-func (t *Theme) Clone() *Theme {
-	if t == nil {
-		return Default()
+// Clone returns a copy of t that can be customized without affecting t.
+// Prefer Tokens/Derive for value-based edits.
+func (t Theme) Clone() *Theme {
+	c := t
+	if c.menu != nil {
+		c.menu = c.menu.Clone()
 	}
-	c := *t
 	c.id = nextThemeID()
 	return &c
 }
@@ -174,11 +171,8 @@ func (t *Theme) Clone() *Theme {
 // Equal reports whether t and other hold the same tokens, extension tokens,
 // and menu theme. Uncomparable values in extension tokens compare equal only
 // when they share the same token node.
-func (t *Theme) Equal(other *Theme) (same bool) {
-	if t == other {
-		return true
-	}
-	if t == nil || other == nil {
+func (t Theme) Equal(other *Theme) (same bool) {
+	if other == nil {
 		return false
 	}
 	defer func() {
@@ -186,13 +180,16 @@ func (t *Theme) Equal(other *Theme) (same bool) {
 			same = false
 		}
 	}()
-	if t.ext != other.ext && !equalTokens(t.ext, other.ext) {
+	if !equalTokens(t.ext, other.ext) {
 		return false
 	}
-	if t.menu != other.menu && !t.menu.Equal(other.menu) {
+	if (t.menu == nil) != (other.menu == nil) {
 		return false
 	}
-	a, b := *t, *other
+	if t.menu != nil && !t.menu.Equal(other.menu) {
+		return false
+	}
+	a, b := t, *other
 	a.ext, b.ext, a.menu, b.menu = nil, nil, nil, nil
 	a.id, b.id = 0, 0
 	return a == b
@@ -261,6 +258,9 @@ func sameTokenVal(a, b any) (same bool) {
 //	var DangerColor = ggui.NewEnvKey[color.Color]("danger")
 //	th = th.Set(DangerColor, color.RGBA{0xd3, 0x2f, 0x2f, 0xff})
 func (t *Theme) Set[T any](k ggui.EnvKey[T], v T) *Theme {
+	if t == nil {
+		t = defaultTheme()
+	}
 	c := t.Clone()
 	c.ext = &tokenNode{key: k, val: v, next: c.ext}
 	return c
@@ -283,6 +283,9 @@ func (t *Theme) SetColor(c Color, v color.Color) *Theme {
 	if c.field == 0 && c.name == "" {
 		panic("theme: SetColor of a Color with no name; make one with Var")
 	}
+	if t == nil {
+		t = defaultTheme()
+	}
 	if ggui.IsEnvColor(v) {
 		v = ggui.ResolveColor(v, t.Apply(ggui.Env{}))
 	}
@@ -298,12 +301,10 @@ func (t *Theme) SetColor(c Color, v color.Color) *Theme {
 }
 
 // Get returns the token stored under k, if Set stored one.
-func (t *Theme) Get[T any](k ggui.EnvKey[T]) (T, bool) {
-	if t != nil {
-		for n := t.ext; n != nil; n = n.next {
-			if n.key == any(k) {
-				return n.val.(T), true
-			}
+func (t Theme) Get[T any](k ggui.EnvKey[T]) (T, bool) {
+	for n := t.ext; n != nil; n = n.next {
+		if n.key == any(k) {
+			return n.val.(T), true
 		}
 	}
 	var zero T
@@ -508,6 +509,9 @@ type followed struct {
 // Apply resolves the theme it applies, so only code that reads a derived
 // token from a theme it changed itself needs to call Resolve.
 func (t *Theme) Resolve() *Theme {
+	if t == nil {
+		return Default()
+	}
 	c := t.Clone()
 	c.resolveInPlace()
 	return c

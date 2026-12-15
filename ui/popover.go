@@ -213,7 +213,7 @@ func (p *PopoverWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if p.padded {
 		pad = p.pad
 	}
-	panelBox(p.panel, t).Width(p.width).Padding(pad)
+	panelBox(p.panel, &t).Width(p.width).Padding(pad)
 	return p.popup.Layout(c, env)
 }
 
@@ -272,7 +272,7 @@ func (b popoverBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		p.heading.Style(title)
 	}
 	if p.text != nil {
-		p.text.Style(mutedText(t))
+		p.text.Style(mutedText(&t))
 	}
 	if p.header != nil {
 		p.header.Gap(t.Space / 4)

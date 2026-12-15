@@ -438,7 +438,8 @@ func (s *SheetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if s.named {
 		s.modal.name = s.name.Get()
 	}
-	s.build(env, s.shape(theme.Of(env)))
+	t := theme.Of(env)
+	s.build(env, s.shape(&t))
 	if s.snapBinding != nil {
 		s.snapBinding.Get()
 	}
@@ -511,7 +512,7 @@ func (s *SheetWidget) Paint(dst *ggui.Canvas, _ ggui.Rect) {
 }
 
 func (s *SheetWidget) paintPanel(dst *ggui.Canvas, v float64, open bool) {
-	t := s.theme
+	t := &s.theme
 	st := s.st()
 	screen := dst.Size()
 	if screen == (ggui.Size{}) {
@@ -643,7 +644,7 @@ func (s *SheetWidget) selectSnap(index int) {
 // paintDrawerSurface paints the panel and what a sheet adds to it: the line
 // along its inner edge, or a drawer's rounded top and handle.
 func (s *SheetWidget) paintDrawerSurface(dst *ggui.Canvas, r ggui.Rect) {
-	t := s.theme
+	t := &s.theme
 	bw := t.BorderWidth
 	if !s.isDrawer() {
 		s.paintSurface(dst, r)

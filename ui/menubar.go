@@ -18,7 +18,7 @@ type MenubarWidget struct {
 	popup        *widget.PopupWidget
 	sizes        []ggui.Size
 	rects        []ggui.Rect
-	theme        *theme.Theme
+	theme        theme.Theme
 	motion       controlkit.PointerMotion
 	compact      bool
 	naturalWidth float64
@@ -112,7 +112,7 @@ func (b *MenubarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		m.button.Sync()
 	}
 	b.theme, b.env = theme.Of(env), env
-	t := b.theme
+	t := &b.theme
 	b.popup.Gap(t.Space)
 	if len(b.menus) > 0 && (b.active < 0 || b.active >= len(b.menus) || b.menus[b.active].button.IsInert()) {
 		b.hide()
@@ -285,7 +285,7 @@ type menubarAnchor struct{ b *MenubarWidget }
 
 func (a menubarAnchor) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b := a.b
-	t := b.theme
+	t := &b.theme
 	triggerEnv := env.With(buttonDefaultsKey, buttonDefaults{
 		variant:      ButtonGhost,
 		forceVariant: true,
@@ -327,7 +327,7 @@ func (a menubarAnchor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		if b.Focused && b.FocusVisible && i == b.active {
 			dst.StrokeRoundRect(rr, radius, b.theme.BorderWidth, b.theme.Ring)
-			controlkit.FieldHalo(dst, b.theme, rr, radius, b.theme.Ring)
+			controlkit.FieldHalo(dst, &b.theme, rr, radius, b.theme.Ring)
 		}
 		x += rr.Size.W + b.gap()
 	}
@@ -344,7 +344,7 @@ func (p menubarPanel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		return ggui.Size{}
 	}
 	t := theme.Of(env)
-	return b.menus[b.active].chrome(t).Layout(c, env)
+	return b.menus[b.active].chrome(&t).Layout(c, env)
 }
 func (p menubarPanel) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b := p.b
@@ -367,7 +367,8 @@ func (g menubarGhost) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.left < 0 || b.left >= len(b.menus) {
 		return ggui.Size{}
 	}
-	return b.menus[b.left].chrome(theme.Of(env)).Layout(c, env)
+	t := theme.Of(env)
+	return b.menus[b.left].chrome(&t).Layout(c, env)
 }
 
 func (g menubarGhost) Paint(dst *ggui.Canvas, r ggui.Rect) {

@@ -31,7 +31,7 @@ type HoverCardWidget struct {
 	panel   *widget.BoxWidget
 	effect  *widget.TransitionWidget
 	env     ggui.Env
-	theme   *theme.Theme
+	theme   theme.Theme
 	size    ggui.Size
 	userKey any
 	autoID  any
@@ -145,7 +145,7 @@ func (h *HoverCardWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		h.panel = widget.Box(h.content)
 		h.effect = widget.PopIn(h.panel)
 	}
-	panelBox(h.panel, h.theme).Radius(h.theme.Radius).Pad(h.theme.Space * 1.25)
+	panelBox(h.panel, &h.theme).Radius(h.theme.Radius).Pad(h.theme.Space * 1.25)
 	return h.anchor.Layout(c, env)
 }
 

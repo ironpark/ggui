@@ -18,7 +18,7 @@ type EmptyWidget struct {
 	title, description *widget.TextWidget
 	media, action      ggui.Widget
 	outline            bool
-	theme              *theme.Theme
+	theme              theme.Theme
 	box                *widget.BoxWidget
 	stale              bool // Media or Action changed what box should hold
 	row                *widget.RowWidget
@@ -129,7 +129,7 @@ func (e *EmptyWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // emptyIcon is an empty state's media drawn as an icon on a muted tile.
 type emptyIcon struct {
 	icon  *icons.Widget
-	theme *theme.Theme
+	theme theme.Theme
 	size  ggui.Size
 }
 

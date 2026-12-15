@@ -48,7 +48,7 @@ type ItemWidget struct {
 	header, footer     ggui.Widget
 	look               itemLook
 	size               itemSize
-	theme              *theme.Theme
+	theme              theme.Theme
 
 	// Where the parts sit inside the row, from the last Layout.
 	mediaAt, textAt, actionAt, headerAt, footerAt ggui.Rect
@@ -151,8 +151,8 @@ func (i *ItemWidget) ExtraSmall() *ItemWidget {
 // Layout implements ggui.Widget.
 func (i *ItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer i.props.Layout().EndLayout()
-	t := theme.Of(env)
-	i.theme = t
+	i.theme = theme.Of(env)
+	t := &i.theme
 	// shadcn's transition-colors duration-100, two thirds of the 150ms
 	// the theme's MotionFast stands for.
 	i.motion = env.Motion(t.MotionFast * 2 / 3)
@@ -246,7 +246,7 @@ func (i *ItemWidget) style(t *theme.Theme) (pad ggui.EdgeInsets, gap float64) {
 // Paint implements ggui.Widget. A row groups what is inside it, so a screen
 // reader reads the title, the description and the action as one item.
 func (i *ItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := i.theme
+	t := &i.theme
 	i.hover = 0
 	if i.onTap != nil {
 		// shadcn's [a]:hover:bg-muted, whatever the row's own surface.

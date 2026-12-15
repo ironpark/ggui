@@ -31,10 +31,18 @@ type Person struct {
 	Age  int
 }
 
-func newGallery() (ggui.Builder, func(), func()) { return newGalleryPreview(nil) }
+func newGallery() (ggui.Builder, func(), func()) {
+	build, setup, commands, _ := newGalleryWithTheme(nil, nil)
+	return build, setup, commands
+}
 
 // newGalleryPreview lets the visual audit render the same examples individually.
-func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, func(), func()) {
+func newGalleryPreview(present func([]ggui.Widget) ggui.Widget, fixedTheme *theme.Theme) (ggui.Builder, func(), func()) {
+	build, setup, commands, _ := newGalleryWithTheme(present, fixedTheme)
+	return build, setup, commands
+}
+
+func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *theme.Theme) (ggui.Builder, func(), func(), ggui.Source[*theme.Theme]) {
 	// The mode is the theme's source of truth; dark reads it, and the
 	// header's day/night switch writes a fixed light or dark mode back.
 	mode := ggui.State(theme.ModeLight)
@@ -58,9 +66,25 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 	menuColor := ggui.State(theme.MenuColorDefault)
 	chartColor := ggui.State(theme.AccentBase)
 	iconLibrary := ggui.State(theme.IconsDefault)
+	activeTheme := ggui.Derived(func(ggui.Read) *theme.Theme {
+		if fixedTheme != nil {
+			return fixedTheme
+		}
+		recipe := theme.Config{
+			Preset:     theme.Preset{Base: baseColor.Get(), Accent: accentColor.Get(), Style: themeStyle.Get()},
+			Radius:     themeRadius.Get(),
+			MenuAccent: menuAccent.Get(),
+			MenuColor:  menuColor.Get(),
+			Chart:      chartColor.Get(),
+			Icons:      iconLibrary.Get(),
+		}
+		t := recipe.For(dark.Get())
+		t.Text.Font = chatFont()
+		return t
+	})
 	themeAction := ggui.State("Change a token preset or try the actions.")
 	emojiText := ggui.State("Hello 👋🏽  🇰🇷  👩🏽‍💻  1️⃣")
-	chatPreviews := newChatPreviews()
+	chatPreviews := newChatPreviews(activeTheme)
 	toasts := ui.NewToaster()
 	toastPosition := ggui.State(ui.ToastBottomRight)
 	parityPreviews := newParityPreviews()
@@ -176,7 +200,7 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 
 	iconDemo := iconPreview()
 	build := func() ggui.Widget {
-		t := theme.Use()
+		t := activeTheme.Get()
 		// A swatch paints its colour over the page background, as a
 		// control does: Input is translucent, a tint of whatever is
 		// behind a field, so on its own it would show nothing.
@@ -674,26 +698,12 @@ func newGalleryPreview(present func([]ggui.Widget) ggui.Widget) (ggui.Builder, f
 	setup := func() {
 		setupEmojiFont()
 		ggui.Effect(func() ggui.Cleanup {
-			recipe := theme.Config{
-				Preset:     theme.Preset{Base: baseColor.Get(), Accent: accentColor.Get(), Style: themeStyle.Get()},
-				Radius:     themeRadius.Get(),
-				MenuAccent: menuAccent.Get(),
-				MenuColor:  menuColor.Get(),
-				Chart:      chartColor.Get(),
-				Icons:      iconLibrary.Get(),
-			}
-			t := recipe.For(dark.Get())
-			t.Text.Font = chatFont()
-			theme.Set(t)
-			return nil
-		})
-		ggui.Effect(func() ggui.Cleanup {
 			toasts.Position(toastPosition.Get())
 			return nil
 		})
 		ggui.OnCleanup(toasts.Close)
 	}
-	return func() ggui.Widget { return ggui.Reactive(build) }, setup, func() { paletteOpen.Set(true) }
+	return func() ggui.Widget { return theme.Provide(activeTheme, ggui.Reactive(build)) }, setup, func() { paletteOpen.Set(true) }, activeTheme
 }
 
 func run() error {

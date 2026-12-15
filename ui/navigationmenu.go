@@ -277,14 +277,14 @@ func (i *NavigationMenuItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	i.rect = r
 	// Register the entry itself as the sole focus target. Painting the nested
 	// button would create an additional Tab stop with its own key handler.
-	t := i.btn.theme
+	t := &i.btn.theme
 	inert := i.disabled()
 	// The muted surface under the pointer or the keyboard, and half of it
 	// for the current destination and the open dropdown.
 	focused := i.btn.Focused && i.btn.FocusVisible && !i.quiet
 	at := i.btn.Anchor(r)
-	hover := controlkit.Ease(dst, i.btn.theme, at, navigationHoverSlot, pick((i.btn.Hovered || focused) && !inert, 1.0, 0.0), i.btn.motion)
-	on := controlkit.Ease(dst, i.btn.theme, at, navigationActiveSlot, pick((i.btn.selected || i.isOpen()) && !inert, 1.0, 0.0), i.btn.motion)
+	hover := controlkit.Ease(dst, t, at, navigationHoverSlot, pick((i.btn.Hovered || focused) && !inert, 1.0, 0.0), i.btn.motion)
+	on := controlkit.Ease(dst, t, at, navigationActiveSlot, pick((i.btn.selected || i.isOpen()) && !inert, 1.0, 0.0), i.btn.motion)
 	var fill color.Color
 	if alpha := .5*on + (1-.5*on)*hover; alpha > 0 {
 		fill = fade(t.Muted, alpha)
@@ -404,7 +404,7 @@ type NavigationMenuWidget struct {
 	rtl     bool
 
 	chrome   *widget.BoxWidget // the panel's surface, around whichever content shows
-	theme    *theme.Theme
+	theme    theme.Theme
 	env      ggui.Env
 	motion   time.Duration // navigationMenuMotion, or zero under reduced motion
 	shown    bool          // the panel was open when last painted
@@ -692,7 +692,7 @@ func (p navigationMenuPanel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 	}
 	t := theme.Of(env)
 	// shadcn's ring-1 ring-foreground/10, as every floating panel's.
-	panelShadow(n.chrome, t).Fill(t.Popover).Outline(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius)
+	panelShadow(n.chrome, &t).Fill(t.Popover).Outline(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius)
 	// What is inside the panel opens its own popups in the theme's time.
 	env = env.With(ggui.PopupDurationKey, n.env.PopupDuration())
 	return n.chrome.Layout(c, env.With(navigationMenuOwnerKey, n))
@@ -862,7 +862,7 @@ func (f *navigationMenuFace) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	// The chevron turns over as the dropdown opens, a pixel below center as
 	// shadcn's top-px sets it.
-	turn := controlkit.Ease(dst, i.btn.theme, i.btn.Anchor(r), navigationTurnSlot, pick(i.isOpen(), math.Pi, 0.0), f.env.Motion(navigationMenuTurn))
+	turn := controlkit.Ease(dst, &i.btn.theme, i.btn.Anchor(r), navigationTurnSlot, pick(i.isOpen(), math.Pi, 0.0), f.env.Motion(navigationMenuTurn))
 	cx := pick(f.env.Direction() == ggui.DirRTL, r.Origin.X+navigationMenuChevron/2, r.Origin.X+r.Size.W-navigationMenuChevron/2)
 	controlkit.PaintIconAt(dst, f.env, controlkit.IconMark{Role: icons.ChevronDown, Center: ggui.Pt(cx, r.Center().Y+1), Size: navigationMenuChevron, Color: col, Rotation: turn})
 }

@@ -50,7 +50,7 @@ type modal struct {
 	footer *modalFooter
 
 	panel *widget.BoxWidget
-	theme *theme.Theme
+	theme theme.Theme
 	env   ggui.Env
 	rect  ggui.Rect
 
@@ -239,8 +239,8 @@ func (m *modal) Semantics() (ggui.Role, string) {
 // the footer, on the surface every floating thing uses and in the shape its
 // owner asks for. The caller lays it out when it knows the room.
 func (m *modal) build(env ggui.Env, shape modalShape) {
-	t := theme.Of(env)
-	m.theme, m.env, m.shape = t, env, shape
+	m.theme, m.env, m.shape = theme.Of(env), env, shape
+	t := &m.theme
 	if m.closeButton == nil {
 		m.closeButton = ButtonWith(Icon(icons.Close), m.Close).Ghost().Size(ButtonIconSmall)
 	}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -15,7 +16,7 @@ import (
 
 // TestPhase3NoInitSideEffect verifies that importing ui/theme does not mutate
 // ggui.UseEnv() or ggui.CurrentEnv() via a package init() side effect, while
-// theme.Of, theme.Use, and ui text helpers still fall back cleanly.
+// theme.Of and ui text helpers still fall back cleanly.
 func TestPhase3NoInitSideEffect(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
@@ -51,9 +52,6 @@ func main() {
 	}
 	if !theme.Of(useEnv).Equal(theme.Default()) {
 		panic("theme.Of(zero Env) did not fall back to Default")
-	}
-	if !ggui.Untrack(theme.Use).Equal(theme.Default()) {
-		panic("theme.Use() did not fall back to Default")
 	}
 	// UI named text helpers must lay out cleanly even when no theme was installed.
 	for _, w := range []ggui.Widget{ui.Title("T"), ui.Heading("H"), ui.Caption("C"), ui.Mono("M")} {
@@ -186,7 +184,7 @@ func TestPhase3ZeroRadiusPreservedAcrossNewDeriveOverrideAndResolve(t *testing.T
 	}
 
 	// 4. Override with RadiusLg = Px(0) preserves 0px inside subtree.
-	var seen *theme.Theme
+	var seen theme.Theme
 	child := ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 		seen = theme.Of(env)
 		return c.Constrain(ggui.Sz(10, 10))
@@ -197,7 +195,7 @@ func TestPhase3ZeroRadiusPreservedAcrossNewDeriveOverrideAndResolve(t *testing.T
 	p := ggui.NewProbe(tree, ggui.Sz(20, 20))
 	defer p.Close()
 	p.Frame()
-	if seen == nil || seen.Radius != 10 || seen.RadiusLg != 0 {
+	if seen.ID() == 0 || seen.Radius != 10 || seen.RadiusLg != 0 {
 		t.Fatalf("Override(RadiusLg: Px(0)) saw radius=%v lg=%v, want 10/0", seen.Radius, seen.RadiusLg)
 	}
 }
@@ -260,7 +258,7 @@ func TestPhase3ProvideReactiveWithoutRebuildingChild(t *testing.T) {
 	themeSig := ggui.State(theme.Default())
 	builds := 0
 	layouts := 0
-	var seen *theme.Theme
+	var seen theme.Theme
 
 	child := ggui.Component(func() ggui.Widget {
 		builds++
@@ -314,7 +312,7 @@ func TestPhase3ReactiveOverrideTracksSignalsInsideCallback(t *testing.T) {
 	overrideCalls := 0
 	builds := 0
 	layouts := 0
-	var seen *theme.Theme
+	var seen theme.Theme
 
 	child := ggui.Component(func() ggui.Widget {
 		builds++
@@ -376,5 +374,205 @@ func TestPhase3ReactiveOverrideTracksSignalsInsideCallback(t *testing.T) {
 	p.Frame()
 	if builds != 1 || overrideCalls != 4 || layouts != 4 || seen.RadiusLg != 14 {
 		t.Fatalf("after sharp untoggle: builds=%d overrides=%d layouts=%d radiusLg=%v", builds, overrideCalls, layouts, seen.RadiusLg)
+	}
+}
+
+func TestT1OfReturnsUnaddressableValueCompileContract(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("spawns go build subprocesses")
+	}
+	cases := []struct {
+		name    string
+		src     string
+		wantErr string
+	}{
+		{
+			name: "assign_Of_field_fails",
+			src: `package main
+
+import (
+	"image/color"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui/theme"
+)
+
+func main() {
+	theme.Of(ggui.Env{}).Primary = color.Black
+}
+`,
+			wantErr: "cannot assign to theme.Of(ggui.Env{}).Primary",
+		},
+		{
+			name: "global_Set_removed",
+			src: `package main
+
+import "github.com/ironpark/ggui/ui/theme"
+
+func main() {
+	theme.Set(theme.Default())
+}
+`,
+			wantErr: "undefined: theme.Set",
+		},
+		{
+			name: "global_Bind_removed",
+			src: `package main
+
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui/theme"
+)
+
+func main() {
+	_ = theme.Bind(ggui.State(false), theme.Dark(), theme.Default())
+}
+`,
+			wantErr: "undefined: theme.Bind",
+		},
+		{
+			name: "global_Use_removed",
+			src: `package main
+
+import "github.com/ironpark/ggui/ui/theme"
+
+func main() {
+	_ = theme.Use()
+}
+`,
+			wantErr: "undefined: theme.Use",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file := filepath.Join(t.TempDir(), tc.name+".go")
+			if err := os.WriteFile(file, []byte(tc.src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("go", "build", "-o", os.DevNull, file).CombinedOutput()
+			if err == nil {
+				t.Fatalf("expected compile error containing %q, but code compiled cleanly", tc.wantErr)
+			}
+			if !strings.Contains(string(out), tc.wantErr) {
+				t.Fatalf("compile error mismatch:\ngot:\n%s\nwant substring: %q", out, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestT1MutatingLocalOfCopyDoesNotAffectEnvOrSiblingWindows(t *testing.T) {
+	t.Parallel()
+	// 1. Mutating a local copy from the zero Env must not corrupt the default singleton.
+	origDefault := theme.Of(ggui.Env{}).Primary
+	localDefault := theme.Of(ggui.Env{})
+	localDefault.Primary = color.Black
+	if got := theme.Of(ggui.Env{}).Primary; got != origDefault {
+		t.Fatalf("mutating local copy of default theme leaked: got %v, want %v", got, origDefault)
+	}
+
+	// 2. Mutating a local copy from an applied Env must not affect subsequent Of(env) calls.
+	brand := color.Color(color.NRGBA{0x25, 0x63, 0xeb, 0xff})
+	custom := theme.New(theme.Tokens{Primary: brand})
+	env := custom.Apply(ggui.Env{})
+	localApplied := theme.Of(env)
+	localApplied.Primary = color.Black
+	if got := theme.Of(env).Primary; got != brand {
+		t.Fatalf("mutating local copy of applied theme leaked: got %v, want %v", got, brand)
+	}
+
+	// 3. Mutating Menu() on a theme from Of(env) must not corrupt the Env's inverted menu.
+	inv := (theme.Config{MenuColor: theme.MenuColorInverted}).Light()
+	invEnv := inv.Apply(ggui.Env{})
+	origMenuBg := theme.Of(invEnv).Menu().Bg
+	mutMenu := theme.Of(invEnv).Menu()
+	mutMenu.Bg = color.Black
+	if got := theme.Of(invEnv).Menu().Bg; got != origMenuBg {
+		t.Fatalf("mutating Menu() leaked into Env: got %v, want %v", got, origMenuBg)
+	}
+
+	// 4. Two sibling probes reading the same provided theme stay isolated from local copy edits.
+	var winAAfter, winB color.Color
+	pA := ggui.NewProbe(theme.ProvideStatic(custom, ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		copyA := theme.Of(env)
+		copyA.Primary = color.Black
+		winAAfter = theme.Of(env).Primary
+		return c.Constrain(ggui.Sz(20, 20))
+	}, func(*ggui.Canvas, ggui.Rect) {})), ggui.Sz(40, 40))
+	defer pA.Close()
+
+	pB := ggui.NewProbe(theme.ProvideStatic(custom, ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		winB = theme.Of(env).Primary
+		return c.Constrain(ggui.Sz(20, 20))
+	}, func(*ggui.Canvas, ggui.Rect) {})), ggui.Sz(40, 40))
+	defer pB.Close()
+
+	pA.Frame()
+	pB.Frame()
+	if winAAfter != brand || winB != brand {
+		t.Fatalf("local mutation leaked across reads/windows: winA=%v winB=%v want=%v", winAAfter, winB, brand)
+	}
+}
+
+func TestT1MutatingThemeAfterProvideConstDoesNotAffectChild(t *testing.T) {
+	t.Parallel()
+	th := theme.Default()
+	origPrimary := th.Primary
+
+	var seen theme.Theme
+	child := ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		seen = theme.Of(env)
+		return c.Constrain(ggui.Sz(20, 20))
+	}, func(*ggui.Canvas, ggui.Rect) {})
+
+	tree := theme.Provide(ggui.Const(th), child)
+
+	// Mutate caller's *Theme immediately after Provide, even before the first Frame.
+	th.Primary = color.Black
+
+	p := ggui.NewProbe(tree, ggui.Sz(40, 40))
+	defer p.Close()
+	p.Frame()
+	if seen.Primary != origPrimary {
+		t.Fatalf("mutating *Theme after Provide(Const(th)) leaked on first frame: got %v, want %v", seen.Primary, origPrimary)
+	}
+
+	// Mutate again and force another layout via Resize.
+	th.Primary = color.White
+	p.Resize(ggui.Sz(60, 60))
+	p.Frame()
+	if seen.Primary != origPrimary {
+		t.Fatalf("mutating *Theme after Provide(Const(th)) leaked on relayout: got %v, want %v", seen.Primary, origPrimary)
+	}
+}
+
+func TestT1EqualDetectsClonedAndMutatedFields(t *testing.T) {
+	t.Parallel()
+	a := theme.Default()
+	b := a.Clone()
+	if !a.Equal(b) || !b.Equal(a) {
+		t.Fatal("fresh Clone did not compare Equal to original")
+	}
+
+	b.Primary = color.Black
+	if a.Equal(b) || b.Equal(a) {
+		t.Fatal("Equal returned true after mutating a field on a cloned *Theme")
+	}
+
+	// Mutating a *Theme in place after Apply must NOT cause Equal/Env reuse to
+	// treat the mutated theme as identical to the previously applied snapshot.
+	env1 := a.Apply(ggui.Env{})
+	origPrimary := theme.Of(env1).Primary
+	a.Primary = color.Black
+	if theme.Of(env1).Equal(a) {
+		t.Fatal("Env snapshot compared Equal to caller's subsequently mutated *Theme")
+	}
+	if theme.Of(env1).Primary != origPrimary {
+		t.Fatal("mutating *Theme after Apply mutated the Env snapshot")
+	}
+	env2 := a.Apply(ggui.Env{})
+	if theme.Of(env2).Primary != color.Color(color.Black) {
+		t.Fatalf("re-applying mutated *Theme did not update Env: got %v, want Black", theme.Of(env2).Primary)
 	}
 }

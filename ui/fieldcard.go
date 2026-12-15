@@ -33,7 +33,7 @@ type FieldCardWidget struct {
 	row    *widget.RowWidget
 	first  bool // what row was built for
 	pad    ggui.EdgeInsets
-	theme  *theme.Theme
+	theme  theme.Theme
 	size   ggui.Size // the row's
 	rowEnv ggui.Env
 }
@@ -139,7 +139,7 @@ func (c *FieldCardWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements ggui.Widget.
 func (c *FieldCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := c.theme
+	t := &c.theme
 	inert := c.disabled()
 	dark := controlkit.IsDark(t.Bg)
 	// The control is painted inside the card's region, so the card is
@@ -284,7 +284,7 @@ type fieldErrorList struct {
 	messages []string
 	rows     []*widget.TextWidget
 	sizes    []ggui.Size
-	theme    *theme.Theme
+	theme    theme.Theme
 }
 
 // set replaces the messages, keeping the rows of the ones that stay.
@@ -317,7 +317,7 @@ func (l *fieldErrorList) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements ggui.Widget.
 func (l *fieldErrorList) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := l.theme
+	t := &l.theme
 	indent, gap := 2*t.Space, t.Space/2
 	y := r.Origin.Y
 	for i, row := range l.rows {

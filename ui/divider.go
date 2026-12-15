@@ -10,7 +10,7 @@ import (
 type DividerWidget struct {
 	vertical bool
 	margin   float64 // room on either side of the line, in the theme's Space
-	theme    *theme.Theme
+	theme    theme.Theme
 }
 
 // Divider creates a horizontal rule that fills the width it is given.

@@ -1,16 +1,14 @@
 package theme
 
 import (
-	"image/color"
 	"sync"
 
 	"github.com/ironpark/ggui"
 )
 
-// key holds the applied theme by pointer, so a widget keeps a pointer to
-// it rather than a copy. Themes compare by what they hold, so applying an
-// equal theme again gives back the Env it gave before, pointer and caches
-// under it included.
+// key holds the applied theme by an unexported internal pointer. Themes
+// compare by what they hold, so applying an equal theme again gives back the
+// Env it gave before, caches under it included.
 var key = ggui.NewEnvKeyFunc("ui theme", sameTheme)
 
 // TitleKey, HeadingKey, LabelKey, CaptionKey and MonoKey hold the theme's
@@ -25,16 +23,18 @@ var (
 )
 
 // From returns a fresh copy of the theme inherited by env, or the default
-// light theme, safe for the caller to customize. Use Of when reading without
-// modifying tokens.
-func From(env ggui.Env) *Theme { return Of(env).Clone() }
+// light theme, safe for the caller to customize. Use Of when reading tokens
+// without needing a heap-allocated copy.
+func From(env ggui.Env) *Theme { return ofPtr(env).Clone() }
 
-// Of returns the theme inherited by env, or the default light theme, as a
-// pointer shared by everything under the same theme: a widget keeps it
-// from Layout to Paint without copying the theme, and a theme switch
-// reaches it as a new Env and so a new pointer at the next layout. Treat
-// it as read-only; call Clone (or use From) to change a token.
-func Of(env ggui.Env) *Theme {
+// Of returns an immutable value copy of the theme inherited by env, or the
+// default light theme. Because it returns Theme by value, callers cannot
+// mutate the shared theme stored in env or the default singleton.
+func Of(env ggui.Env) Theme { return *ofPtr(env) }
+
+// ofPtr returns the internal resolved *Theme stored in env, or defaultTheme.
+// It must never be returned directly to callers outside package theme.
+func ofPtr(env ggui.Env) *Theme {
 	if t, ok := env.Get(key); ok {
 		return t
 	}
@@ -47,8 +47,13 @@ var scratch = sync.Pool{New: func() any { return new(Theme) }}
 // defaultTheme is Default made once, for an Env no theme was applied to.
 var defaultTheme = sync.OnceValue(func() *Theme { return Default() })
 
-// sameTheme reports whether a and b hold equal themes.
-func sameTheme(a, b *Theme) bool { return a.Equal(b) }
+// sameTheme reports whether a and b hold equal themes by value.
+func sameTheme(a, b *Theme) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(b)
+}
 
 // Apply supplies this theme, resolved, and the corresponding core styles to
 // env. Unrelated environment values, including accessibility preferences,
@@ -57,15 +62,15 @@ func (t *Theme) Apply(env ggui.Env) ggui.Env {
 	if t == nil {
 		t = defaultTheme()
 	}
-	// The theme goes into the Env by pointer. An equal theme applied before
-	// under the same parent is found by value and its pointer reused, so a
-	// copy is made for the Env only when none is: in a scratch theme that
-	// goes back to the pool when it was not kept.
+	// The theme goes into the Env by an internal pointer. An equal theme
+	// applied before under the same parent is found by value and its pointer
+	// reused, so a copy is made for the Env only when none is: in a scratch
+	// theme that goes back to the pool when it was not kept.
 	p := scratch.Get().(*Theme)
 	*p = *t
 	p.resolveInPlace()
 	env = env.With(key, p)
-	applied := Of(env)
+	applied := ofPtr(env)
 	if applied != p {
 		*p = Theme{}
 		scratch.Put(p)
@@ -73,11 +78,12 @@ func (t *Theme) Apply(env ggui.Env) ggui.Env {
 	return applyThemeEnv(env, applied)
 }
 
-// applyResolved applies an already-resolved, immutable *Theme to env without
-// borrowing or copying a scratch Theme.
+// applyResolved applies an already-resolved, private immutable *Theme to env
+// without borrowing or copying a scratch Theme. Callers must ensure t is never
+// exposed for external mutation.
 func (t *Theme) applyResolved(env ggui.Env) ggui.Env {
 	env = env.With(key, t)
-	return applyThemeEnv(env, Of(env))
+	return applyThemeEnv(env, ofPtr(env))
 }
 
 func applyThemeEnv(env ggui.Env, applied *Theme) ggui.Env {
@@ -89,41 +95,6 @@ func applyThemeEnv(env ggui.Env, applied *Theme) ggui.Env {
 		With(ggui.EditorStyleKey, ggui.EditorStyle{Muted: applied.MutedFg, Selection: applied.Selection}).
 		With(ggui.ScrollStyleKey, ggui.ScrollStyle{Color: applied.Border, HoverColor: applied.MutedFg, Thickness: 7, HoverThickness: 7, Margin: 1, Duration: applied.MotionFast}).
 		With(ggui.PopupDurationKey, applied.MotionOverlay)
-}
-
-// Use reads the application theme and subscribes the current Reactive or
-// effect. Treat the returned pointer as read-only; call Clone to customize it.
-// A builder colors what it builds with tokens such as Primary instead: read
-// here, the theme is a snapshot a theme switch leaves behind.
-func Use() *Theme { return Of(ggui.UseEnv()) }
-
-// Set replaces the application theme while preserving other environment
-// values, and matches the windows' title bars to it.
-func Set(t *Theme) {
-	resolved := t.Resolve()
-	ggui.SetEnv(resolved.applyResolved(ggui.Untrack(ggui.UseEnv).WithTextReplaced(resolved.Text)))
-	ggui.SetAppearance(appearanceOf(resolved.Bg))
-}
-
-// appearanceOf is the platform appearance that suits a theme whose
-// background is bg: dark when bg is closer to black than to white.
-func appearanceOf(bg color.Color) ggui.Appearance {
-	if isDark(bg) {
-		return ggui.AppearanceDark
-	}
-	return ggui.AppearanceLight
-}
-
-// Bind applies on while sw is true and off otherwise through a Watch.
-// Its first application runs when effects flush; the returned function stops it.
-func Bind(sw ggui.Readable[bool], on, off *Theme) func() {
-	return ggui.Watch(sw, func(v bool) {
-		if v {
-			Set(on)
-		} else {
-			Set(off)
-		}
-	})
 }
 
 // Mode is which appearance an application draws in: the desktop's, or one
@@ -167,29 +138,30 @@ func (m Mode) String() string {
 	return "System"
 }
 
-// BindMode applies dark or light as mode says, following the desktop's
-// appearance through ggui.SystemDark while mode is ModeSystem. Like Bind,
-// its first application runs when effects flush; the returned function
-// stops it.
-//
-//	mode := ggui.State(theme.ModeSystem)
-//	app.Setup(func() { theme.BindMode(mode, recipe.Dark(), recipe.Light()) })
-func BindMode(mode ggui.Readable[Mode], dark, light *Theme) func() {
-	return Bind(ggui.Combine(mode, ggui.SystemDark(), Mode.Dark), dark, light)
-}
-
 // Provide reactively applies the theme from src to child's subtree at layout
 // time. Changing src switches the subtree's theme without rebuilding child.
-func Provide(src ggui.Source[*Theme], child ggui.Widget) *ggui.EnvWidget {
+// The initial theme is snapshotted eagerly so mutating the caller's *Theme
+// after Provide (for example with ggui.Const(th)) cannot affect child.
+func Provide(src ggui.Readable[*Theme], child ggui.Widget) *ggui.EnvWidget {
 	if src == nil {
 		return ProvideStatic(nil, child)
+	}
+	lastPtr := ggui.Untrack(src.Get)
+	var lastSnapshot *Theme
+	if lastPtr != nil {
+		lastSnapshot = lastPtr.Resolve()
 	}
 	return ggui.WithEnv(func(env ggui.Env) ggui.Env {
 		t := src.Get()
 		if t == nil {
-			t = defaultTheme()
+			return defaultTheme().applyResolved(env)
 		}
-		return t.Apply(env)
+		if t == lastPtr && lastSnapshot != nil {
+			return lastSnapshot.applyResolved(env)
+		}
+		lastPtr = t
+		lastSnapshot = t.Resolve()
+		return lastSnapshot.applyResolved(env)
 	}, child)
 }
 
@@ -225,7 +197,7 @@ func Override(fn func(*Tokens), child ggui.Widget) *ggui.EnvWidget {
 	var from *Theme
 	var derived *ggui.DerivedValue[*Theme]
 	return ggui.WithEnv(func(env ggui.Env) ggui.Env {
-		cur := Of(env)
+		cur := ofPtr(env)
 		if cur != from || derived == nil {
 			parent := cur
 			from = cur

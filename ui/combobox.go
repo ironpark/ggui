@@ -451,7 +451,7 @@ type comboboxField struct {
 	open             func() // a press in the input opens the list
 	inputRect        ggui.Rect
 	addonRect        ggui.Rect
-	theme            *theme.Theme
+	theme            theme.Theme
 	motion           time.Duration
 	sides            JoinedSides
 	ownInvalid       bool
@@ -460,8 +460,8 @@ type comboboxField struct {
 
 func (f *comboboxField) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	f.Sync()
-	t := theme.Of(env)
-	f.theme = t
+	f.theme = theme.Of(env)
+	t := &f.theme
 	f.motion = env.Motion(t.MotionFast)
 	f.sides, env = takeJoinedSides(env)
 	fieldInv, _ := env.Get(fieldInvalid)
@@ -493,7 +493,7 @@ func (f *comboboxField) Baseline() (float64, bool) {
 }
 
 func (f *comboboxField) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := f.theme
+	t := &f.theme
 	// The whole field, padding included, focuses and clicks into the
 	// input, and a press anywhere in it opens the list.
 	inert := f.input.IsDisabled()
@@ -557,7 +557,7 @@ type comboboxAddon struct {
 	expands func() bool
 	onTap   func()
 	inert   bool
-	theme   *theme.Theme
+	theme   theme.Theme
 	env     ggui.Env
 }
 
@@ -592,7 +592,7 @@ func (a *comboboxAddon) Act(act ggui.Action) bool {
 func (a *comboboxAddon) HandlePointer(ev ggui.PointerEvent) bool { return a.Pointer(ev, a.onTap) }
 
 func (a *comboboxAddon) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := a.theme
+	t := &a.theme
 	dst.Describe(r, a)
 	ink := t.MutedFg
 	if a.inert {

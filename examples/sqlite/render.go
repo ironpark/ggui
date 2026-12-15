@@ -25,15 +25,17 @@ func (r *clientRender) render() error {
 	for _, width := range []int{1280, 1000} {
 		m := newModel()
 		m.Dark.Set(false)
-		p := ggui.ProbeBuilder(func() ggui.Widget { return ggui.Provide(ggui.ReducedMotionKey, true, build(m)) }, ggui.Sz(float64(width), 900))
-		p.Setup(func() { theme.Bind(m.Dark, clientTheme(true), clientTheme(false)) })
+		activeTheme := ggui.Map(m.Dark, clientTheme)
+		p := ggui.ProbeBuilder(func() ggui.Widget {
+			return ggui.Provide(ggui.ReducedMotionKey, true, theme.Provide(activeTheme, build(m)))
+		}, ggui.Sz(float64(width), 900))
 		save := func(name string) error {
 			p.Frame()
 			now = now.Add(time.Second)
 			p.Frame()
 			img := ggfx.NewImage(width, 900)
 			defer img.Deallocate()
-			img.Fill(ggui.Untrack(theme.Use).Bg)
+			img.Fill(ggui.Untrack(activeTheme.Get).Bg)
 			p.Draw(img)
 			f, err := os.Create(filepath.Join(r.directory, fmt.Sprintf("%d-%s.png", width, name)))
 			if err != nil {

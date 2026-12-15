@@ -55,7 +55,7 @@ type AttachmentWidget struct {
 	size                                 AttachmentSize
 	vertical                             bool
 	width                                float64
-	theme                                *theme.Theme
+	theme                                theme.Theme
 	reduced                              bool
 	motion                               time.Duration
 	current                              AttachmentState
@@ -362,14 +362,14 @@ var attachmentHoverSlot = ggui.NewSlot[*ggui.Motion]("attachment hover")
 
 func (a *AttachmentWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	state := a.current
-	t := a.theme
+	t := &a.theme
 	// The card surface, half the muted one under the pointer when the card
 	// opens something, inside the border, or the destructive color at 30%
 	// for an error.
 	fill, border := t.Card, t.Border
 	if a.trigger != nil {
 		// transition-colors: the hover surface eases in and out.
-		hover := controlkit.Ease(dst, a.theme, a.trigger.Anchor(r), attachmentHoverSlot, pick(a.trigger.Hovered, 1.0, 0.0), a.motion)
+		hover := controlkit.Ease(dst, &a.theme, a.trigger.Anchor(r), attachmentHoverSlot, pick(a.trigger.Hovered, 1.0, 0.0), a.motion)
 		fill = mix(fill, fade(t.Muted, .5), hover)
 	}
 	if state == AttachmentError {

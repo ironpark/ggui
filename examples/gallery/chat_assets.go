@@ -42,8 +42,8 @@ func chatImage(name string) *ggfx.Image {
 }
 
 // Reference scenes inherit the selected preset, whose fonts main.go installs.
-func chatSurface(content ggui.Widget, maxWidth ...float64) ggui.Widget {
-	t := theme.Use().Clone()
+func chatSurface(base *theme.Theme, content ggui.Widget, maxWidth ...float64) ggui.Widget {
+	t := base.Clone()
 	t.Card = t.Bg // reaction rings cut out against the actual conversation surface
 	width := 384.0
 	if len(maxWidth) > 0 {

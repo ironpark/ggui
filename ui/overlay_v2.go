@@ -409,7 +409,7 @@ type centeredModalWidget struct {
 	panelSize ggui.Size
 	closeSize ggui.Size
 	env       ggui.Env
-	theme     *theme.Theme
+	theme     theme.Theme
 }
 
 func newCenteredModalWidget(spec ModalOverlaySpec, close func()) *centeredModalWidget {
@@ -459,7 +459,7 @@ func (w *centeredModalWidget) Semantics() (ggui.Role, string) {
 func (w *centeredModalWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.env = env
 	w.theme = theme.Of(env)
-	t := w.theme
+	t := &w.theme
 	if w.title != nil {
 		w.title.Style(t.Heading).Color(t.PopoverFg)
 	}
@@ -495,9 +495,10 @@ func (w *centeredModalWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 }
 
 func (w *centeredModalWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := w.theme
-	if t == nil {
-		t = theme.Of(w.env)
+	t := &w.theme
+	if t.ID() == 0 {
+		th := theme.Of(w.env)
+		t = &th
 	}
 	at := ggui.Pt(
 		r.Origin.X+max(0, (r.Size.W-w.panelSize.W)/2),
@@ -604,7 +605,7 @@ type dockedOverlayWidget struct {
 	panelSize ggui.Size
 	closeSize ggui.Size
 	env       ggui.Env
-	theme     *theme.Theme
+	theme     theme.Theme
 }
 
 func newDockedOverlayWidget(spec dockSpec, close func()) *dockedOverlayWidget {
@@ -649,7 +650,7 @@ func (w *dockedOverlayWidget) Semantics() (ggui.Role, string) {
 func (w *dockedOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.env = env
 	w.theme = theme.Of(env)
-	t := w.theme
+	t := &w.theme
 	if w.title != nil {
 		w.title.Style(t.Heading).Color(t.PopoverFg)
 	}
@@ -719,9 +720,10 @@ func (w *dockedOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 }
 
 func (w *dockedOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := w.theme
-	if t == nil {
-		t = theme.Of(w.env)
+	t := &w.theme
+	if t.ID() == 0 {
+		th := theme.Of(w.env)
+		t = &th
 	}
 	var at ggui.Point
 	switch w.spec.side {

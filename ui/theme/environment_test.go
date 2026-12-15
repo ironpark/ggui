@@ -11,31 +11,27 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-func preserveEnv(t *testing.T) {
-	t.Helper()
-	old := ggui.Untrack(ggui.UseEnv)
-	t.Cleanup(func() { ggui.SetEnv(old) })
-}
-
-func TestBindUpdatesCachedLayoutAndTrackedReaders(t *testing.T) {
+func TestProvideUpdatesCachedLayoutWithoutAffectingSiblings(t *testing.T) {
 	t.Parallel()
-	preserveEnv(t)
 	dark := ggui.State(true)
+	active := ggui.Map(dark, func(d bool) *theme.Theme {
+		if d {
+			return theme.Dark()
+		}
+		return theme.Default()
+	})
 	var seen *theme.Theme
-	layouts, builds := 0, 0
+	layouts := 0
 	child := ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 		layouts++
 		seen = theme.From(env)
 		return c.Constrain(ggui.Sz(10, 10))
 	}, func(*ggui.Canvas, ggui.Rect) {})
-	p := ggui.NewProbe(ggui.Cached(child), ggui.Sz(20, 20)).Setup(func() {
-		theme.Bind(dark, theme.Dark(), theme.Default())
-		ggui.Effect(func() ggui.Cleanup { _ = theme.Use(); builds++; return nil })
-	})
+	p := ggui.NewProbe(theme.Provide(active, ggui.Cached(child)), ggui.Sz(20, 20))
 	defer p.Close()
 	p.Frame()
-	if seen.Bg != theme.Dark().Bg || builds != 1 {
-		t.Fatalf("initial theme: %v, builds: %d", seen.Bg, builds)
+	if seen.Bg != theme.Dark().Bg {
+		t.Fatalf("initial theme: %v, want dark", seen.Bg)
 	}
 	initialLayouts := layouts
 	p.Frame()
@@ -44,24 +40,25 @@ func TestBindUpdatesCachedLayoutAndTrackedReaders(t *testing.T) {
 	}
 	dark.Set(false)
 	p.Frame()
-	if seen.Bg != theme.Default().Bg || builds != 2 || layouts != initialLayouts+1 {
-		t.Fatalf("theme change: %v, builds: %d, layouts: %d", seen.Bg, builds, layouts)
+	if seen.Bg != theme.Default().Bg || layouts != initialLayouts+1 {
+		t.Fatalf("theme change: %v, layouts: %d", seen.Bg, layouts)
 	}
-	p.Close()
-	dark.Set(true)
-	// Closing the owner must dispose Bind; a new frame flushes pending work.
-	next := ggui.NewProbe(widget.EmptyBox(), ggui.Sz(10, 10))
+	// Another probe with no theme provided must stay on Default independently.
+	var siblingBg color.Color
+	next := ggui.NewProbe(ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		siblingBg = theme.Of(env).Bg
+		return c.Constrain(ggui.Sz(10, 10))
+	}, func(*ggui.Canvas, ggui.Rect) {}), ggui.Sz(10, 10))
 	defer next.Close()
+	dark.Set(true)
 	next.Frame()
-	if ggui.Untrack(theme.Use).Bg != theme.Default().Bg {
-		t.Fatal("closed binding still changes the theme")
+	if siblingBg != theme.Default().Bg {
+		t.Fatal("theme provided to one tree leaked into a sibling probe")
 	}
 }
 
 func TestLocalThemeMapsCoreStylesAndPreservesPreferences(t *testing.T) {
 	t.Parallel()
-	preserveEnv(t)
-	theme.Set(theme.Default())
 	local := theme.Dark()
 	local.Space, local.MotionFast, local.MotionOverlay = 13, 97*time.Millisecond, 73*time.Millisecond
 	local.Title.Size = 31
@@ -83,8 +80,8 @@ func TestLocalThemeMapsCoreStylesAndPreservesPreferences(t *testing.T) {
 	if value, _ := seen.Get(custom); value != "kept" || !seen.ReducedMotion() || seen.Motion(seen.PopupDuration()) != 0 {
 		t.Fatal("applying a theme lost inherited environment values")
 	}
-	if theme.From(parent).Bg != theme.Default().Bg || ggui.Untrack(theme.Use).Bg != theme.Default().Bg {
-		t.Fatal("subtree theme changed its parent or global theme")
+	if theme.From(parent).Bg != theme.Default().Bg || theme.Of(ggui.Env{}).Bg != theme.Default().Bg {
+		t.Fatal("subtree theme changed its parent or default theme")
 	}
 	title := ui.Title("Heading")
 	if localSize, plainSize := title.Layout(ggui.Loose(ggui.Sz(500, 100)), seen), title.Layout(ggui.Loose(ggui.Sz(500, 100)), parent); localSize.H <= plainSize.H {
@@ -92,22 +89,32 @@ func TestLocalThemeMapsCoreStylesAndPreservesPreferences(t *testing.T) {
 	}
 }
 
-func TestSetResetsTextAndPreservesOtherRootValues(t *testing.T) {
+func TestProvideSwitchResetsTextAndPreservesOtherEnvValues(t *testing.T) {
 	t.Parallel()
-	preserveEnv(t)
 	custom := ggui.NewEnvKey[int]("custom")
-	ggui.SetEnv(ggui.Untrack(ggui.UseEnv).With(custom, 42).With(ggui.TextScaleKey, 1.5))
 	first := theme.Default()
 	first.Text.Font = new(ggui.Font) // only inspect identity; no font rendering
 	first.Text.Color = color.Black
-	theme.Set(first)
-	theme.Set(theme.Default())
-	env := ggui.Untrack(ggui.UseEnv)
-	if env.Text().Font != nil {
+	active := ggui.State(first)
+	var seen ggui.Env
+	child := ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		seen = env
+		return c.Constrain(ggui.Sz(10, 10))
+	}, func(*ggui.Canvas, ggui.Rect) {})
+	tree := ggui.Provide(custom, 42, ggui.Provide(ggui.TextScaleKey, 1.5, theme.Provide(active, child)))
+	p := ggui.NewProbe(tree, ggui.Sz(20, 20))
+	defer p.Close()
+	p.Frame()
+	if seen.Text().Font == nil {
+		t.Fatal("initial theme font was not applied")
+	}
+	active.Set(theme.Default())
+	p.Frame()
+	if seen.Text().Font != nil {
 		t.Fatal("previous theme font leaked into the next theme")
 	}
-	if v, _ := env.Get(custom); v != 42 || env.TextScale() != 1.5 {
-		t.Fatal("theme change erased application preferences")
+	if v, _ := seen.Get(custom); v != 42 || seen.TextScale() != 1.5 {
+		t.Fatal("theme change erased inherited environment values")
 	}
 }
 
@@ -132,7 +139,6 @@ func TestLocalThemeKeepsCacheAcrossFrames(t *testing.T) {
 
 func TestOverrideChangesTokensForASubtreeAndKeepsItsLayoutCached(t *testing.T) {
 	t.Parallel()
-	preserveEnv(t)
 	brand := color.NRGBA{0x25, 0x63, 0xeb, 0xff}
 	var inside, outside *theme.Theme
 	layouts := 0
@@ -164,10 +170,10 @@ func TestOverrideChangesTokensForASubtreeAndKeepsItsLayoutCached(t *testing.T) {
 }
 
 func TestOverrideCachesDerivedThemeAcrossLayouts(t *testing.T) {
-	preserveEnv(t)
+	t.Parallel()
 	brand := color.NRGBA{0x25, 0x63, 0xeb, 0xff}
 	overrides := 0
-	var seen *theme.Theme
+	var seen theme.Theme
 	child := ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 		seen = theme.Of(env)
 		return c.Constrain(ggui.Sz(10, 10))
@@ -180,13 +186,13 @@ func TestOverrideCachesDerivedThemeAcrossLayouts(t *testing.T) {
 	c := ggui.Loose(ggui.Sz(40, 40))
 	tree.Layout(c, env)
 	first := seen
-	if overrides != 1 || first == nil || first.Primary != color.Color(brand) {
-		t.Fatalf("initial override count=%d theme=%v", overrides, first)
+	if overrides != 1 || first.ID() == 0 || first.Primary != color.Color(brand) {
+		t.Fatalf("initial override count=%d id=%d primary=%v", overrides, first.ID(), first.Primary)
 	}
 	tree.Layout(c, env)
 	tree.Layout(c, env)
 	if overrides != 1 || seen != first {
-		t.Fatalf("repeated layout under same theme ran override %d times (same ptr=%v)", overrides, seen == first)
+		t.Fatalf("repeated layout under same theme ran override %d times (same=%v)", overrides, seen == first)
 	}
 	// Switching parent theme must recompute the override.
 	darkEnv := theme.Dark().Apply(ggui.Env{})

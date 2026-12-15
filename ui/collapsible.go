@@ -24,7 +24,7 @@ type CollapsibleWidget struct {
 	laidOpen bool // open, as the last layout read it
 	ggui.Interactive
 
-	theme     *theme.Theme
+	theme     theme.Theme
 	env       ggui.Env
 	pad       ggui.EdgeInsets
 	titleSize ggui.Size
@@ -161,7 +161,7 @@ func (c *CollapsibleWidget) layoutTrigger(cs ggui.Constraints, env ggui.Env, ope
 
 // Paint implements Widget.
 func (c *CollapsibleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := c.theme
+	t := &c.theme
 	open := ggui.Untrack(c.open.Get)
 	// The body eases by itself; this is for a binding that is no signal,
 	// whose change asks for no layout of its own.
@@ -180,7 +180,7 @@ func (c *CollapsibleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	c.Hit(dst, header, c, ggui.CursorShapePointer)
-	hover := controlkit.Ease(dst, c.theme, c.Anchor(header), disclosureHoverSlot, pick(c.Hovered && !c.IsInert(), 1.0, 0.0), c.env.Motion(t.MotionFast))
+	hover := controlkit.Ease(dst, &c.theme, c.Anchor(header), disclosureHoverSlot, pick(c.Hovered && !c.IsInert(), 1.0, 0.0), c.env.Motion(t.MotionFast))
 	if hover > 0 {
 		dst.FillRoundRect(header, t.Radius, fade(t.Muted, hover))
 	}

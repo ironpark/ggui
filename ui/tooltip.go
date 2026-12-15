@@ -43,7 +43,7 @@ type TooltipWidget struct {
 	box     *widget.BoxWidget
 	effect  *widget.TransitionWidget
 	env     ggui.Env
-	theme   *theme.Theme
+	theme   theme.Theme
 	userKey any
 	autoID  any
 }

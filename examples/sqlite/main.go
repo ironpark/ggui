@@ -13,11 +13,13 @@ import (
 func run(path string, readOnly bool) error {
 	m := newModel()
 	m.ReadOnly.Set(readOnly)
-	app := ggui.New(ggui.Config{Title: "ggui · SQLite", Width: 1280, Height: 900, Resizable: true, Inspector: "f1"}, func() ggui.Widget { return build(m) })
+	activeTheme := ggui.Map(m.Dark, clientTheme)
+	app := ggui.New(ggui.Config{Title: "ggui · SQLite", Width: 1280, Height: 900, Resizable: true, Inspector: "f1"}, func() ggui.Widget {
+		return theme.Provide(activeTheme, build(m))
+	})
 	m.post = app.Post
 	m.dialogs = app.Dialogs()
 	app.Setup(func() {
-		theme.Bind(m.Dark, clientTheme(true), clientTheme(false))
 		if path != "" {
 			m.open(path)
 		}

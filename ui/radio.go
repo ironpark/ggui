@@ -85,12 +85,13 @@ func (r *RadioWidget[T]) Act(act ggui.Action) bool {
 
 // Layout implements Widget.
 func (r *RadioWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return r.layout(c, env, controlkit.SquareGlyph(theme.Of(env)))
+	t := theme.Of(env)
+	return r.layout(c, env, controlkit.SquareGlyph(&t))
 }
 
 // Paint implements Widget.
 func (r *RadioWidget[T]) Paint(dst *ggui.Canvas, rect ggui.Rect) {
-	t := r.theme
+	t := &r.theme
 	box := r.paint(dst, rect, r)
 	if r.pending {
 		r.pending = false

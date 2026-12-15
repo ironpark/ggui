@@ -25,9 +25,8 @@ func run() error {
 		Inspector: "f1",
 	}, ggui.WithHost(func(h ggui.Host) ggui.Widget {
 		m := newModel()
-		bindTheme(m)
 		shortcuts(h, m)
-		return build(m)
+		return theme.Provide(workspaceTheme(m), build(m))
 	}))
 }
 
@@ -45,7 +44,7 @@ func main() {
 	}
 }
 
-func bindTheme(m *model) {
+func workspaceTheme(m *model) ggui.Source[*theme.Theme] {
 	preset := theme.Preset{Base: theme.BaseNeutral, Accent: theme.AccentBlue}
-	theme.Bind(m.Dark, preset.Dark(), preset.Light())
+	return ggui.Map(m.Dark, preset.For)
 }

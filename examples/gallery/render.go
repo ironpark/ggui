@@ -62,7 +62,6 @@ func (g *galleryAudit) step() (bool, error) {
 	if dark {
 		mode = "dark"
 	}
-	theme.Set(th)
 	app := ggui.ProbeBuilder(func() ggui.Widget {
 		build, _, _ := newGalleryPreview(func(entries []ggui.Widget) ggui.Widget {
 			var widgets []ggui.Widget
@@ -79,7 +78,7 @@ func (g *galleryAudit) step() (bool, error) {
 				}
 			}
 			return widget.Stack(widgets...)
-		})
+		}, th)
 		return build()
 	}, ggui.Sz(width, 1200)).Setup(func() { ggui.SetDefaultMonoFont(gofont.Mono()) })
 	defer app.Close()

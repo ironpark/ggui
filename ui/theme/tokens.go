@@ -11,8 +11,8 @@ import (
 // Color is one of the theme's colors by name rather than by value: a widget
 // given one paints the color the theme it is laid out under has, so it
 // follows a theme switch, and a subtree's own theme, with nothing rebuilt.
-// It is how a builder colors what it builds; Use, which reads the colors
-// themselves, belongs in a Reactive or in a custom widget's Layout.
+// It is how a builder colors what it builds; Of reads the colors themselves in
+// a custom widget's Layout.
 //
 //	widget.Text("Saved").Color(theme.MutedFg)
 //	widget.EmptyBox().Fill(theme.Destructive.Alpha(.1))
@@ -169,7 +169,7 @@ func resolveIn(c color.Color, t *Theme) color.Color {
 
 // Resolve implements ggui.EnvColor: the color the theme env holds has.
 func (c Color) Resolve(env ggui.Env) color.Color {
-	t := Of(env)
+	t := ofPtr(env)
 	var v color.Color
 	if c.field != 0 {
 		if v = t.colorAt(c.field); v == nil {

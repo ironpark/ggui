@@ -196,7 +196,7 @@ func (d *DialogWidget) Paint(dst *ggui.Canvas, _ ggui.Rect) {
 }
 
 func (d *DialogWidget) paintPanel(dst *ggui.Canvas, progress float64, open bool) {
-	t := d.theme
+	t := &d.theme
 	screen := dst.Size()
 	if screen == (ggui.Size{}) {
 		screen = ggui.Sz(d.width+t.Space*4, ggui.Unbounded)

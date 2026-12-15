@@ -55,17 +55,22 @@ func TestColorResolvesUnderItsTheme(t *testing.T) {
 // builder that used it runs once.
 func TestTokensFollowAThemeSwitchWithoutARebuild(t *testing.T) {
 	dark := ggui.State(false)
+	active := ggui.Map(dark, func(d bool) *theme.Theme {
+		if d {
+			return theme.Dark()
+		}
+		return theme.Default()
+	})
 	builds := 0
 	var seen color.Color
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		builds++
-		return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		return theme.Provide(active, ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 			seen = ggui.ResolveColor(theme.Primary, env)
 			return c.Constrain(ggui.Sz(10, 10))
-		}, func(*ggui.Canvas, ggui.Rect) {})
+		}, func(*ggui.Canvas, ggui.Rect) {}))
 	}, ggui.Sz(40, 40))
 	defer p.Close()
-	p.Setup(func() { theme.Bind(dark, theme.Dark(), theme.Default()) })
 	for _, d := range []bool{false, true, false} {
 		dark.Set(d)
 		p.Frame()

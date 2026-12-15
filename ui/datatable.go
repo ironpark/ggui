@@ -66,7 +66,7 @@ type sortMark struct {
 	sort  ggui.Readable[TableSort]
 	id    string
 	state TableSort
-	theme *theme.Theme
+	theme theme.Theme
 	env   ggui.Env
 }
 

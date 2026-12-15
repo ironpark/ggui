@@ -17,7 +17,7 @@ type FormLabelWidget struct {
 	content string
 	target  ggui.Widget
 	pending bool
-	theme   *theme.Theme
+	theme   theme.Theme
 }
 
 // FormLabel creates a medium-weight form label. For associates it with a control.

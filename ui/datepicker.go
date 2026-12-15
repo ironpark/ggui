@@ -230,7 +230,7 @@ func (d *DatePickerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t := theme.Of(env)
 	// panelBox's surface without its padding: the calendar brings its own,
 	// as shadcn's date picker sets p-0 on the popover around it.
-	panelShadow(d.panel, t).Fill(t.Popover).Outline(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius).Padding(ggui.EdgeInsets{})
+	panelShadow(d.panel, &t).Fill(t.Popover).Outline(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius).Padding(ggui.EdgeInsets{})
 	text := d.text()
 	placeholder := pick(d.placeholderSet, d.placeholder, d.emptyText())
 	d.button.label.Content(pick(text == "", placeholder, text))

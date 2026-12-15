@@ -12,7 +12,7 @@ import (
 type SkeletonWidget struct {
 	props           property.Owner
 	width, height   float64
-	theme           *theme.Theme
+	theme           theme.Theme
 	reduced, circle bool
 	loopID          uint64
 }

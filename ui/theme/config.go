@@ -180,8 +180,8 @@ func IconLibraries() []IconLibrary {
 // to use the theme's independent Mono style. Icons names a library
 // RegisterIcons registered.
 //
-// Config does not apply a theme globally. Use For/Light/Dark with Set, Bind,
-// BindMode or Provide; the returned Theme is an ordinary copy for further
+// Config does not apply a theme globally. Use For/Light/Dark with Provide or
+// ProvideStatic; the returned Theme is an ordinary copy for further
 // customization.
 type Config struct {
 	Preset     Preset
@@ -310,26 +310,24 @@ func invertedMenu(c Config) *Theme {
 	return d.For(true)
 }
 
-// Menu is the theme a menu's panel and rows draw under: t itself, or, for
-// a light theme of a Config whose MenuColor is MenuColorInverted, the
-// recipe's dark theme. A menu applies it to its panel:
+// Menu is the theme a menu's panel and rows draw under: a fresh copy of t
+// itself, or, for a light theme of a Config whose MenuColor is
+// MenuColorInverted, a fresh copy of the recipe's dark theme. A menu applies
+// it to its panel:
 //
 //	env = theme.Of(env).Menu().Apply(env)
-func (t *Theme) Menu() *Theme {
-	if t == nil {
-		return defaultTheme()
-	}
+func (t Theme) Menu() *Theme {
 	if t.menu != nil {
-		return t.menu
+		return t.menu.Clone()
 	}
-	return t
+	return t.Clone()
 }
 
 // MenuEnv is env under the theme of Of(env).Menu: env itself unless the
 // theme's menus are drawn in another. A menu-like control lays its popup's
 // content out under it.
 func MenuEnv(env ggui.Env) ggui.Env {
-	if t := Of(env); t.menu != nil {
+	if t := ofPtr(env); t.menu != nil {
 		return t.menu.Apply(env)
 	}
 	return env

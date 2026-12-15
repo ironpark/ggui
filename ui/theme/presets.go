@@ -228,8 +228,8 @@ type ChatTokens struct {
 // ChatTokens returns Chat, or Default's for a Theme not yet resolved
 // without one; Resolve fills an omitted Chat's padding and gaps in the same
 // way, and its corners from the theme's Radius.
-func (t *Theme) ChatTokens() ChatTokens {
-	if t == nil || t.Chat == (ChatTokens{}) {
+func (t Theme) ChatTokens() ChatTokens {
+	if t.Chat == (ChatTokens{}) {
 		return defaultTheme().Chat
 	}
 	return t.Chat

@@ -182,7 +182,7 @@ type toastOverlayWidget struct {
 	cardSize   ggui.Size
 	stackIdx   int
 	env        ggui.Env
-	theme      *theme.Theme
+	theme      theme.Theme
 }
 
 func newToastOverlayWidget(msg ToastMessage, close func()) *toastOverlayWidget {
@@ -237,7 +237,7 @@ func (w *toastOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 	w.env = env
 	w.theme = theme.Of(env)
 	w.stackIdx = ggui.OverlayLayerIndex(env)
-	t := w.theme
+	t := &w.theme
 	w.dismissBtn.Name(fmt.Sprintf(stringsOf(env).DismissFormat, w.msg.title))
 	w.title.Style(t.Text.Merge(t.Label)).Color(t.PopoverFg)
 	if w.desc != nil {
@@ -265,9 +265,10 @@ func (w *toastOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 }
 
 func (w *toastOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := w.theme
-	if t == nil {
-		t = theme.Of(w.env)
+	t := &w.theme
+	if t.ID() == 0 {
+		th := theme.Of(w.env)
+		t = &th
 	}
 	margin := t.Space * 2
 	gap := t.Space * 1.5
@@ -616,7 +617,7 @@ func (t *ToasterWidget) paintNotices(dst *ggui.Canvas) {
 // the frame's time, the left edge and the width of the stack, and the gap
 // between two notices spread out.
 type noticeSpec struct {
-	theme            *theme.Theme
+	theme            theme.Theme
 	now              time.Time
 	left, width, gap float64
 }
@@ -700,7 +701,7 @@ type toastPanel struct {
 	closeIcon          *icons.Widget
 	kind               ToastType
 	countdown          bool
-	theme              *theme.Theme
+	theme              theme.Theme
 
 	// The panel's parts, built once at the first layout (the entry's action
 	// and mark never change), so their layout caches survive a relayout.
@@ -713,7 +714,7 @@ type toastPanel struct {
 func (p *toastPanel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	p.theme = theme.Of(env)
 	p.entry.dismiss.Name(fmt.Sprintf(stringsOf(env).DismissFormat, p.entry.title))
-	t := p.theme
+	t := &p.theme
 	if p.body == nil {
 		text := []ggui.Widget{p.title}
 		if p.description != nil {
@@ -748,7 +749,7 @@ func (p *toastPanel) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !p.countdown || e.persistent || e.duration <= 0 {
 		return
 	}
-	t := p.theme
+	t := &p.theme
 	fraction := clamp(float64(e.remaining)/float64(e.duration), 0, 1)
 	inset, thick := t.Space*2, t.BorderWidth*2
 	bar := ggui.Rct(r.Origin.Add(ggui.Pt(inset, r.Size.H-t.Space/2-thick)), ggui.Sz(max(0, r.Size.W-inset*2)*fraction, thick))
@@ -761,7 +762,7 @@ type toastMark struct {
 	kind    ToastType
 	role    icons.Role
 	env     ggui.Env
-	theme   *theme.Theme
+	theme   theme.Theme
 	reduced bool
 }
 

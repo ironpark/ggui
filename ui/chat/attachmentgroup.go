@@ -21,7 +21,7 @@ type AttachmentGroupWidget struct {
 	offset, content, viewport float64
 	rect                      ggui.Rect
 	settle                    time.Time
-	theme                     *theme.Theme
+	theme                     theme.Theme
 	gap, padY, fadeLen        float64 // between cards, above and below them, and a faded end's length
 	paintCardsFn              func(*ggui.Canvas)
 }

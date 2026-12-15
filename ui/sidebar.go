@@ -229,7 +229,7 @@ type SidebarWidget struct {
 	pageFg           color.Color // the page's text color, which the palette here replaces
 	reveal           bool        // the highlight moved by key: bring it into view
 
-	theme                  *theme.Theme
+	theme                  theme.Theme
 	env                    ggui.Env
 	rtl                    bool
 	expand                 ggui.Motion
@@ -606,7 +606,7 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// Children see the sidebar palette in place of the page's, so a button
 	// or badge inside an item paints against the sidebar surface, and the
 	// tokens that follow these follow them here too.
-	t := *theme.Of(env)
+	t := theme.Of(env)
 	s.pageFg = t.Fg // what a Tooltip is filled with, on the page and here
 	t.Card, t.Fg = t.Sidebar, t.SidebarFg
 	t.Primary, t.PrimaryFg = t.SidebarPrimary, t.SidebarPrimaryFg
@@ -616,7 +616,7 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.theme = theme.Of(env) // t, resolved, shared with the children
 	s.env = env
 	s.rtl = env.Direction() == ggui.DirRTL
-	th := s.theme
+	th := &s.theme
 	if s.rem != nil && s.rem.owner != nil && s.rem.owner != s.token {
 		s.adoptState(s.rem, false)
 		s.adoptedThisFrame = true
@@ -702,7 +702,7 @@ func (s *SidebarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 func (s *SidebarWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := s.theme
+	t := &s.theme
 	right := s.onRight()
 	root, outer := dst, r
 	// A sidebar going off its edge keeps its width and slides under the
@@ -741,7 +741,7 @@ func (s *SidebarWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 // inner edge, a floating card a spacing unit in from outer, or an inset
 // panel on a card backdrop.
 func (s *SidebarWidget) paintSurface(dst *ggui.Canvas, outer ggui.Rect) ggui.Rect {
-	t := s.theme
+	t := &s.theme
 	pad, right := t.Space, s.onRight()
 	panel := outer
 	switch s.variant {

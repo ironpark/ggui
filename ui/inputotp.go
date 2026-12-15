@@ -62,7 +62,7 @@ type InputOTPWidget struct {
 	anchorOwner          any
 	placeholder          []rune
 	onChange, onComplete func(string)
-	theme                *theme.Theme
+	theme                theme.Theme
 	env                  ggui.Env
 	cells                []otpCell
 	groups               []otpGroup
@@ -212,7 +212,7 @@ func (o *InputOTPWidget) Layout(c ggui.Constraints, e ggui.Env) ggui.Size {
 		o.invalid = o.invalidWhen.Get()
 	}
 	o.input.Layout(c, e.With(ggui.InputDisabledKey, o.disabled))
-	t := o.theme
+	t := &o.theme
 	o.motion = e.Motion(t.MotionFast)
 	// shadcn's size-8 slot, gap-2 between parts and size-4 separator, from
 	// the tokens a text field and an icon take theirs from.
@@ -385,9 +385,9 @@ type slotInk struct {
 // ink eases the look of an invalid code in or out over the anchor of r and
 // returns the colors it gives the slots, dimmed while disabled.
 func (o *InputOTPWidget) ink(d *ggui.Canvas, r ggui.Rect) slotInk {
-	t := o.theme
+	t := &o.theme
 	// The border and the halo of an invalid code ease in and out together.
-	invalid := controlkit.Ease(d, o.theme, o.Anchor(r), fieldInvalidSlot, pick(o.invalid, 1.0, 0.0), o.motion)
+	invalid := controlkit.Ease(d, &o.theme, o.Anchor(r), fieldInvalidSlot, pick(o.invalid, 1.0, 0.0), o.motion)
 	ink := slotInk{fg: t.Fg, border: mix(t.InputBorder, t.Destructive, invalid), fill: t.Input, invalid: invalid}
 	if o.disabled {
 		ink.fg, ink.border, ink.fill = t.Disabled(ink.fg), t.Disabled(ink.border), t.Disabled(ink.fill)
@@ -398,7 +398,7 @@ func (o *InputOTPWidget) ink(d *ggui.Canvas, r ggui.Rect) slotInk {
 // paintGroups paints the box of every group of slots and the separators
 // between the groups, offset by origin.
 func (o *InputOTPWidget) paintGroups(d *ggui.Canvas, origin ggui.Point, ink slotInk) {
-	t := o.theme
+	t := &o.theme
 	for _, group := range o.groups {
 		at := ggui.Rct(group.rect.Origin.Add(origin), group.rect.Size)
 		// An invalid group keeps its destructive halo, focused or not.
@@ -417,7 +417,7 @@ func (o *InputOTPWidget) paintGroups(d *ggui.Canvas, origin ggui.Point, ink slot
 // relabel gives every slot's label its character in fg, from runes or
 // past them from the placeholder, and measures it.
 func (o *InputOTPWidget) relabel(runes []rune, fg color.Color) {
-	t := o.theme
+	t := &o.theme
 	for i, l := range o.labels {
 		s := ""
 		if i < len(runes) {
@@ -435,8 +435,8 @@ func (o *InputOTPWidget) relabel(runes []rune, fg color.Color) {
 // An invalid one keeps the destructive line and takes the halo an invalid
 // field has.
 func (o *InputOTPWidget) paintSlotRing(d *ggui.Canvas, cell otpCell, at ggui.Rect, selected bool) {
-	t := o.theme
-	k := controlkit.Ease(d, o.theme, o.anchors[cell.index], focusRingSlot, pick(selected, 1.0, 0.0), o.motion)
+	t := &o.theme
+	k := controlkit.Ease(d, &o.theme, o.anchors[cell.index], focusRingSlot, pick(selected, 1.0, 0.0), o.motion)
 	if k <= 0 {
 		return
 	}

@@ -97,12 +97,10 @@ type Tokens struct {
 
 // Tokens returns a value copy of t's editable tokens. Radii that follow Radius
 // are returned as layout.Auto, while explicitly pinned radii (including 0px)
-// are returned as layout.Px(v). A nil receiver returns Default's tokens.
-func (t *Theme) Tokens() Tokens {
-	if t == nil {
-		t = defaultTheme()
-	} else if t.id == 0 {
-		t = t.Resolve()
+// are returned as layout.Px(v).
+func (t Theme) Tokens() Tokens {
+	if t.id == 0 {
+		t = *(&t).Resolve()
 	}
 	radiusLen := func(step int, v float64) layout.Length {
 		if t.auto.radiiAuto[step] && !t.auto.radiiPinned[step] {
@@ -194,7 +192,7 @@ func New(tk Tokens) *Theme {
 
 // Derive copies t's editable tokens, runs fn on the copy if non-nil, and
 // resolves and returns a fresh immutable *Theme without mutating t.
-func (t *Theme) Derive(fn func(*Tokens)) *Theme {
+func (t Theme) Derive(fn func(*Tokens)) *Theme {
 	tk := t.Tokens()
 	if fn != nil {
 		fn(&tk)

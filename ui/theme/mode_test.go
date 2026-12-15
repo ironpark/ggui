@@ -28,20 +28,20 @@ func TestModeChoosesLightDarkOrTheSystems(t *testing.T) {
 	}
 }
 
-// BindMode applies the theme the mode names; under a Probe the desktop is
-// light, so System is the light theme.
-func TestBindModeAppliesTheChosenAppearance(t *testing.T) {
+// Mode.Dark combined with ggui.SystemDark drives theme.Provide; under a Probe
+// the desktop is light, so System selects the light theme.
+func TestModeProvideAppliesTheChosenAppearance(t *testing.T) {
 	t.Parallel()
-	preserveEnv(t)
 	mode := ggui.State(theme.ModeDark)
 	recipe := theme.Config{Preset: theme.Preset{Accent: theme.AccentBlue}}
+	active := ggui.Combine(mode, ggui.SystemDark(), func(m theme.Mode, sys bool) *theme.Theme {
+		return recipe.For(m.Dark(sys))
+	})
 	var seen *theme.Theme
-	p := ggui.NewProbe(ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+	p := ggui.NewProbe(theme.Provide(active, ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 		seen = theme.From(env)
 		return c.Constrain(ggui.Sz(10, 10))
-	}, func(*ggui.Canvas, ggui.Rect) {}), ggui.Sz(20, 20)).Setup(func() {
-		theme.BindMode(mode, recipe.Dark(), recipe.Light())
-	})
+	}, func(*ggui.Canvas, ggui.Rect) {})), ggui.Sz(20, 20))
 	defer p.Close()
 	for _, tc := range []struct {
 		mode theme.Mode

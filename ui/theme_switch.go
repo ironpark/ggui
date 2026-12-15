@@ -10,12 +10,17 @@ import (
 
 // ThemeMode shows Light, Dark and System as one segmented control bound to
 // the mode, as shadcn/ui's mode toggle offers them. Like ThemeSwitch, it
-// updates its binding; the application applies the chosen theme, which
-// theme.BindMode does for a light and a dark one:
+// updates its binding; the application applies the chosen theme with
+// theme.Provide:
 //
 //	mode := ggui.State(theme.ModeSystem)
-//	app.Setup(func() { theme.BindMode(mode, theme.Dark(), theme.Default()) })
-//	ui.ThemeMode(mode)
+//	active := ggui.Combine(mode, ggui.SystemDark(), func(m theme.Mode, sys bool) *theme.Theme {
+//		if m.Dark(sys) {
+//			return theme.Dark()
+//		}
+//		return theme.Default()
+//	})
+//	theme.Provide(active, ui.ThemeMode(mode))
 //
 // Its default accessible name is the Strings' ThemeModeName, "Theme", and
 // its options read as their ThemeLight, ThemeDark and ThemeSystem. It is a
@@ -98,7 +103,7 @@ var themeSwitchSlot = ggui.NewSlot[*ggui.Motion]("themeSwitch")
 // Paint implements ggui.Widget.
 func (s *ThemeSwitchWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	box := s.paint(dst, r, s)
-	k := controlkit.Ease(dst, s.theme, s.Anchor(box), themeSwitchSlot, pick(ggui.Untrack(s.on.Get), 1.0, 0.0), s.motion)
+	k := controlkit.Ease(dst, &s.theme, s.Anchor(box), themeSwitchSlot, pick(ggui.Untrack(s.on.Get), 1.0, 0.0), s.motion)
 	// The celestial body is the thumb itself, with a softly shaded rim.
 	track := mix(color.NRGBA{R: 103, G: 187, B: 232, A: 255}, color.NRGBA{R: 33, G: 24, B: 79, A: 255}, k)
 	body := mix(color.NRGBA{R: 255, G: 220, B: 111, A: 255}, color.NRGBA{R: 255, G: 251, B: 252, A: 255}, k)

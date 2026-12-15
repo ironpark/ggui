@@ -25,7 +25,7 @@ type RangeSliderWidget struct {
 	active              int
 	focusThumb          bool
 	onChange, onCommit  func([]float64)
-	theme               *theme.Theme
+	theme               theme.Theme
 	env                 ggui.Env
 	rect                ggui.Rect
 	invalidProp         property.Value[bool]
@@ -283,7 +283,7 @@ func (s *RangeSliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			dst.HitPointer(r, s)
 			dst.HitCursor(r, ggui.CursorShapeDefault)
 		}
-		t, vs := s.theme, s.values()
+		t, vs := &s.theme, s.values()
 		g := s.geometry()
 		inert := s.IsInert()
 		invalid := s.invalidProp.Get() || s.fieldInvalid
@@ -310,7 +310,7 @@ func (s *RangeSliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			f := s.fraction(vs[i])
 			h.HitReach(dst, g.thumb(f), g.knobReach(f, t.Space), h, ggui.CursorShapeDefault)
 			active := !inert && (h.Hovered || h.Pressed || (h.Focused && h.FocusVisible))
-			g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, s.theme, h.Anchor(g.thumb(f)), sliderHaloSlot, pick(active, 1.0, 0.0), s.env.Motion(t.MotionFast)), invalid)
+			g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, &s.theme, h.Anchor(g.thumb(f)), sliderHaloSlot, pick(active, 1.0, 0.0), s.env.Motion(t.MotionFast)), invalid)
 		}
 		if s.focusThumb && s.active >= 0 && s.active < len(s.thumbs) {
 			dst.RequestFocus(s.thumbs[s.active])

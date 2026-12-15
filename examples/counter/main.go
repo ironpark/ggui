@@ -78,18 +78,22 @@ func (m model) shortcuts(s ggui.Host) {
 
 func main() {
 	m := newModel()
+	activeTheme := ggui.Map(m.Dark, func(dark bool) *theme.Theme {
+		if dark {
+			return theme.Dark()
+		}
+		return theme.Default()
+	})
 	app := ggui.New(ggui.Config{
 		Title:     "ggui · counter",
 		Width:     480,
 		Height:    320,
 		Resizable: true,
 		Inspector: "f1",
-	}, m.build)
+	}, func() ggui.Widget {
+		return theme.Provide(activeTheme, m.build())
+	})
 	m.shortcuts(app.MainWindow())
-
-	// Setup runs under the app's root owner, so the theme binding is
-	// disposed with the app.
-	app.Setup(func() { theme.Bind(m.Dark, theme.Dark(), theme.Default()) })
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

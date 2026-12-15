@@ -807,7 +807,7 @@ type questionChoice struct {
 	index    int
 	shortcut string
 	body     *widget.BoxWidget
-	theme    *theme.Theme
+	theme    theme.Theme
 
 	// The parts of body, kept to restyle across layouts.
 	label, description, key *widget.TextWidget
@@ -824,7 +824,7 @@ func (c *questionChoice) selected() bool {
 func (c *questionChoice) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.theme = theme.Of(env)
 	c.env = env
-	t := c.theme
+	t := &c.theme
 	tokens := t.Chat
 	// The parts are built once, and again only when the theme's Mono style
 	// changes (Style merges, so a dropped field would stick), so the label's
@@ -880,7 +880,7 @@ var (
 )
 
 func (c *questionChoice) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := c.theme
+	t := &c.theme
 	selected := c.selected()
 	strength := pick(c.IsInert(), 1-t.DisabledMix, 1.0)
 	// shadcn's choice is clear inside the input border, a fifth of the input
@@ -892,8 +892,8 @@ func (c *questionChoice) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		fill = fade(t.InputBorder, .2)
 	}
 	motion := c.env.Motion(t.MotionFast)
-	hover := controlkit.Ease(dst, c.theme, c.Anchor(r), questionHoverSlot, pick(c.Hovered && !c.IsInert(), 1.0, 0.0), motion)
-	chosen := controlkit.Ease(dst, c.theme, c.Anchor(r), questionChosenSlot, pick(selected, 1.0, 0.0), motion)
+	hover := controlkit.Ease(dst, &c.theme, c.Anchor(r), questionHoverSlot, pick(c.Hovered && !c.IsInert(), 1.0, 0.0), motion)
+	chosen := controlkit.Ease(dst, &c.theme, c.Anchor(r), questionChosenSlot, pick(selected, 1.0, 0.0), motion)
 	fill = mix(mix(fill, fade(t.Muted, .5), hover), t.Muted, chosen)
 	border := mix(t.InputBorder, fade(t.Primary, .4), chosen)
 	if c.q.errors[c.item.Name] != "" {
@@ -1028,7 +1028,7 @@ func (a *questionActions) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(a.bod
 type questionInput struct{ *ui.TextFieldWidget }
 
 func (f *questionInput) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := *theme.Of(env)
+	t := theme.Of(env)
 	t.FieldPad = ggui.Insets(5, 10)
 	t.Radius = t.Chat.QuestionInputRadius
 	c.MinH = min(c.MaxH, max(c.MinH, 32))

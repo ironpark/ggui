@@ -479,14 +479,19 @@ func main() {
 	}
 	defer demo.Close()
 
+	activeTheme := ggui.Map(ggui.SystemDark(), func(dark bool) *theme.Theme {
+		if dark {
+			return theme.Dark()
+		}
+		return theme.Default()
+	})
 	app := ggui.New(ggui.Config{
 		Title:     "ggui · Sparkle 2 Auto-Updater Demo",
 		Width:     720,
 		Height:    600,
 		Resizable: true,
-	}, demo.buildUI)
-	app.Setup(func() {
-		theme.Bind(ggui.SystemDark(), theme.Dark(), theme.Default())
+	}, func() ggui.Widget {
+		return theme.Provide(activeTheme, demo.buildUI())
 	})
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

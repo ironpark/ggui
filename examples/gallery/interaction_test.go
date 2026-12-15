@@ -10,14 +10,21 @@ import (
 )
 
 func galleryProbe(size ggui.Size) *ggui.Probe {
+	p, _ := galleryProbeWithTheme(size)
+	return p
+}
+
+func galleryProbeWithTheme(size ggui.Size) (*ggui.Probe, func() *theme.Theme) {
+	var activeTheme ggui.Source[*theme.Theme]
 	p := ggui.ProbeBuilder(ggui.WithHost(func(h ggui.Host) ggui.Widget {
-		build, setup, commands := newGallery()
+		build, setup, commands, th := newGalleryWithTheme(nil, nil)
+		activeTheme = th
 		setup()
 		h.Shortcut("cmd+k", commands)
 		return build()
 	}), size)
 	p.Frame()
-	return p
+	return p, func() *theme.Theme { return ggui.Untrack(activeTheme.Get) }
 }
 func searchGallery(p *ggui.Probe, query string) {
 	p.Tap("All")
@@ -371,7 +378,7 @@ func TestGalleryChatComponentFlows(t *testing.T) {
 
 func TestGalleryEmojiEditingAndThemePresets(t *testing.T) {
 	t.Parallel()
-	p := galleryProbe(ggui.Sz(1180, 900))
+	p, activeTheme := galleryProbeWithTheme(ggui.Sz(1180, 900))
 	defer p.Close()
 	searchGallery(p, "Emoji")
 	p.Tap("Emoji text")
@@ -390,7 +397,7 @@ func TestGalleryEmojiEditingAndThemePresets(t *testing.T) {
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
 	p.Frame()
 	want := theme.Preset{Base: theme.BaseStone, Accent: theme.AccentBase, Style: theme.StyleNova}.Light()
-	if theme.Use().Bg != want.Bg || theme.Use().Muted != want.Muted {
+	if got := activeTheme(); got.Bg != want.Bg || got.Muted != want.Muted {
 		t.Fatal("base palette not applied")
 	}
 	p.Tap("Theme style")
@@ -398,13 +405,13 @@ func TestGalleryEmojiEditingAndThemePresets(t *testing.T) {
 	p.Frame()
 	// The style after Nova in the list, whichever it is.
 	next := theme.Styles()[1]
-	if got, want := theme.Use(), (theme.Preset{Base: theme.BaseStone, Style: next}).Light(); got.ButtonPad != want.ButtonPad || got.Radius != want.Radius || got.Chat != want.Chat {
+	if got, want := activeTheme(), (theme.Preset{Base: theme.BaseStone, Style: next}).Light(); got.ButtonPad != want.ButtonPad || got.Radius != want.Radius || got.Chat != want.Chat {
 		t.Fatalf("%s geometry not applied", next)
 	}
 	p.Tap("Dark mode")
 	p.Frame()
 	want = theme.Preset{Base: theme.BaseStone, Accent: theme.AccentBase, Style: next}.Dark()
-	if theme.Use().Bg != want.Bg || theme.Use().Primary != want.Primary {
+	if got := activeTheme(); got.Bg != want.Bg || got.Primary != want.Primary {
 		t.Fatal("preset was lost during dark mode switch")
 	}
 }

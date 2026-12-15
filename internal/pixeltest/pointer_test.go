@@ -250,13 +250,17 @@ func TestAPointerReaderReadingASignalWrittenAsItMoves(t *testing.T) {
 
 // The theme changing as the pointer moves paints the frame whole.
 func TestAThemeChangeAsThePointerMovesPaintsWhole(t *testing.T) {
-	frames := sameAsWholeAlong(t, ggui.Sz(260, 160), along(func() ggui.Widget {
-		return topLeft(widget.Column(ui.Tooltip(ui.Button("Themed", nil), "tip"), follower(ggui.Sz(100, 60), red)).Gap(8))
-	}, path(ggui.Pt(10, 60), ggui.Pt(90, 100), 6), func(p *ggui.WindowProbe, i int) {
-		if i == 2 {
-			theme.Set(theme.Dark())
-		}
-	}))
+	frames := sameAsWholeAlong(t, ggui.Sz(260, 160), func() (ggui.Builder, func(*ggui.WindowProbe, int) bool) {
+		th := ggui.State(theme.Default())
+		build, act := along(func() ggui.Widget {
+			return theme.Provide(th, topLeft(widget.Column(ui.Tooltip(ui.Button("Themed", nil), "tip"), follower(ggui.Sz(100, 60), red)).Gap(8)))
+		}, path(ggui.Pt(10, 60), ggui.Pt(90, 100), 6), func(p *ggui.WindowProbe, i int) {
+			if i == 2 {
+				th.Set(theme.Dark())
+			}
+		})()
+		return build, act
+	})
 	if frames[2].Painted != ggui.FrameWhole {
 		t.Fatalf("the frame after the theme changed was painted %v, want whole", frames[2].Painted)
 	}
