@@ -297,6 +297,14 @@ func (w *focusRefWidget) Layout(c Constraints, env Env) Size { return w.child.La
 // Baseline implements Baseliner: the child's.
 func (w *focusRefWidget) Baseline() (float64, bool) { return BaselineOf(w.child) }
 
+// ProxyChild implements ProxyWidget so RoleOf transparently sees through FocusRef.Attach.
+func (w *focusRefWidget) ProxyChild() Widget {
+	if w == nil {
+		return nil
+	}
+	return w.child
+}
+
 // Paint implements Widget: while a Focus is pending, the first key region
 // the child registers claims it.
 func (w *focusRefWidget) Paint(dst *Canvas, r Rect) {

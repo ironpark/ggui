@@ -175,6 +175,18 @@ type frameLoop struct {
 	// layout it held moved what lies around it: the frame is painted whole.
 	unheld bool
 
+	// 2-channel invalidation: rootCache tracks Layout-channel reads; paintDeps
+	// tracks Paint-channel reads (via pc.Get / RecordPaintRead) so Paint-only
+	// changes skip Layout and repaint only damaged rects.
+	rootCache     CachedWidget
+	layoutCount   uint64
+	paintDeps     []paintDep
+	paintDirty    bool
+	paintDamages  []Rect
+	lastDamage    []Rect
+	laidThisFrame bool
+	strictRunning bool
+
 	notices []Announcement // queued by Announce, drained by the bridge
 
 	dialogs    platform.Dialogs   // the host's dialogs; see Host.Dialogs
@@ -476,7 +488,7 @@ func (l *frameLoop) init(host Host, rt *reactive.Runtime, build Builder) {
 // dialogs and clipboard.
 func (l *frameLoop) headless() {
 	l.rt = reactive.NewRuntime()
-	worldOf(l.rt) // made here, on the goroutine that made the probe
+	worldOf(l.rt).installDiagnosticSink() // made here, on the goroutine that made the probe
 	l.isHeadless = true
 	l.dialogs = &platform.StubFilePicker{}
 	l.clipboard = &platform.MemoryClipboard{}
@@ -513,6 +525,8 @@ func (l *frameLoop) start() {
 			}
 			// Root setup runs once. Reactive blocks own subsequent updates.
 			l.root = remembering(l.build)
+			l.rootCache.valid = false
+			l.rootCache.dirty = true
 		})
 	})
 	l.setup = nil
@@ -535,6 +549,11 @@ func (l *frameLoop) close() {
 		l.dispose()
 	}
 	l.root = nil
+	l.rootCache = CachedWidget{}
+	l.paintDeps = nil
+	l.paintDamages = nil
+	l.lastDamage = nil
+	l.paintDirty = false
 	l.canvas.freeLayers()
 }
 
@@ -656,17 +675,91 @@ func layoutGen() uint64 { return reactive.LayoutGen() + fontGen() }
 // it changes with what can move the tree anywhere in the window.
 func freeGen() uint64 { return reactive.FreeGen() + fontGen() }
 
+// paintDep records a Paint-channel dependency read while painting within bounds.
+type paintDep struct {
+	bounds  Rect
+	src     reactive.LayoutSource
+	version uint64
+}
+
+// RecordPaintRead records that painting within bounds (in window logical
+// coordinates) read src on the Paint channel. Changes to src alone trigger a
+// partial repaint of bounds without running Layout.
+func RecordPaintRead(bounds Rect, src reactive.LayoutSource) {
+	if src == nil {
+		return
+	}
+	recordPaintReadVersion(bounds, src, src.LayoutVersion())
+}
+
+func recordPaintReadVersion(bounds Rect, src reactive.LayoutSource, version uint64) {
+	l := runningLoop()
+	if l == nil || src == nil || l.strictRunning {
+		return
+	}
+	for i := len(l.paintDeps) - 1; i >= 0; i-- {
+		if l.paintDeps[i].src == src && l.paintDeps[i].bounds == bounds {
+			l.paintDeps[i].version = version
+			return
+		}
+	}
+	l.paintDeps = append(l.paintDeps, paintDep{bounds: bounds, src: src, version: version})
+}
+
+// checkPaintDeps checks whether any Paint-channel dependency changed version
+// since the last paint and accumulates damaged bounds into l.paintDamage.
+func (l *frameLoop) checkPaintDeps() bool {
+	for i := range l.paintDeps {
+		dep := &l.paintDeps[i]
+		if dep.src.LayoutVersion() != dep.version {
+			l.paintDirty = true
+			if !dep.bounds.Empty() && !slices.Contains(l.paintDamages, dep.bounds) {
+				l.paintDamages = append(l.paintDamages, dep.bounds)
+			}
+		}
+	}
+	return l.paintDirty
+}
+
+// paintOnlyChange reports whether the current layoutGen change comes purely
+// from Paint-channel dependencies with zero Layout-channel or structural
+// changes.
+func (l *frameLoop) paintOnlyChange(logical Size) bool {
+	scale := l.canvas.Scale()
+	env := l.layoutEnv()
+	if logical != l.laidSize || scale != l.laidScale ||
+		!l.rootCache.valid || l.rootCache.dirty ||
+		l.rootCache.cons != Tight(logical) ||
+		l.rootCache.rev != env.rev ||
+		l.rootCache.fontGen != fontGen() ||
+		l.rootCache.scale != scale {
+		return false
+	}
+	if reactive.LayoutGen() != reactive.StateGen() {
+		return false
+	}
+	if !l.rootCache.inputsEqual() {
+		return false
+	}
+	return l.checkPaintDeps()
+}
+
 // needsLayout reports whether the tree must be laid out again for a
 // viewport of the given logical size and the canvas's current scale, and
 // records that it will be: when the viewport changed size or scale, or a
 // StateValue was written or Invalidate called since the last layout. A
 // rebuilt root is covered, since only a StateValue write rebuilds it. Hover
 // and press live outside signals and only change how a widget paints, so a
-// still frame costs no layout.
+// still frame costs no layout. Paint-only signal changes (read via Paint.Get
+// or RecordPaintRead) also bypass Layout and accumulate partial paint damage.
 func (l *frameLoop) needsLayout(logical Size) bool {
 	gen := layoutGen()
 	scale := l.canvas.Scale()
 	if logical == l.laidSize && scale == l.laidScale && gen == l.laidGen {
+		return false
+	}
+	if l.paintOnlyChange(logical) {
+		l.laidGen, l.laidFree = gen, freeGen()
 		return false
 	}
 	l.laidSize, l.laidScale, l.laidGen, l.laidFree = logical, scale, gen, freeGen()
@@ -680,6 +773,12 @@ func (l *frameLoop) needsLayout(logical Size) bool {
 // Scheduling one would lay the whole tree out again on every frame.
 func (l *frameLoop) paintTree(c *Canvas) {
 	defer reactive.EnterLayout()()
+	prev := l.world().beginPaintPass(&l.rootCache)
+	defer l.world().endPaintPass(prev)
+	if !l.strictRunning && !c.fs().partial {
+		clear(l.paintDeps)
+		l.paintDeps = l.paintDeps[:0]
+	}
 	c.Paint(l.root, Rect{Size: l.rootSize})
 	if l.owner != nil {
 		reactive.WithOwner(l.owner, func() {
@@ -815,13 +914,23 @@ func (l *frameLoop) settle(size Size) (err error) {
 		}
 		before := reactive.StateGen()
 		if l.root != nil && l.needsLayout(size) {
+			l.layoutCount++
+			l.laidThisFrame = true
+			l.paintDirty = false
+			l.paintDamages = l.paintDamages[:0]
 			depthBefore := reactive.LayoutDepth()
-			f := &l.world().frame
+			w := l.world()
+			f := &w.frame
+			l.rootCache.child = l.root
+			l.rootCache.scopeOwner = l.owner
+			l.rootCache.dirty = true
 			reactive.WithOwner(l.owner, func() {
 				f.inLayout.Add(1)
 				defer f.inLayout.Add(-1)
 				defer reactive.EnterLayout()()
-				l.rootSize = l.root.Layout(Tight(size), l.layoutEnv())
+				w.beginLayoutPass()
+				defer w.endLayoutPass()
+				l.rootSize = l.rootCache.Layout(Tight(size), l.layoutEnv())
 			})
 			if reactive.Debug {
 				if depthAfter := reactive.LayoutDepth(); depthAfter != depthBefore {
@@ -889,6 +998,16 @@ type world struct {
 	emoji       *fontsys.EmojiChoice // see SetEmojiFont; nil inherits
 	fontGen     uint64               // counts this world's font and emoji settings
 	ime         func(IMEHandler) IME // see SetIME; nil inherits
+
+	// Diagnostic sink for structured runtime warnings (see diagnostic.go).
+	diagMu   sync.Mutex
+	diags    []Diagnostic
+	diagSink bool
+
+	// CustomNode mount/keep registry and per-pass traversal state (see custom.go).
+	custom       *customRegistry
+	inLayoutPass bool
+	paintPass    paintPassToken
 }
 
 var defaultWorld = &world{busy: map[any]bool{}, env: State(Env{}).WithEqual(nil)}

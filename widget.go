@@ -70,12 +70,18 @@ func Component(setup func() Widget) *ComponentWidget {
 			rt := reactive.NewRuntime()
 			rt.RootWith(c, func() {
 				owner = reactive.CurrentOwner()
-				c.child, _ = Scope{owner}.MountAs(c, "", setup)
+				c.child, _ = Scope{owner}.MountAs(c, "", func() Widget {
+					c.cw.scopeOwner = reactive.CurrentOwner()
+					return setup()
+				})
 			})
 			c.cw.child = c.child
 			return
 		}
-		c.child, _ = Scope{owner}.MountAs(c, "", setup)
+		c.child, _ = Scope{owner}.MountAs(c, "", func() Widget {
+			c.cw.scopeOwner = reactive.CurrentOwner()
+			return setup()
+		})
 		c.cw.child = c.child
 	}
 	return c
@@ -101,6 +107,7 @@ func Reactive[W Widget](build func() W) *ComponentWidget {
 			c.cw.child = c.child
 			return
 		}
+		c.cw.scopeOwner = owner
 		reactive.WithOwner(owner, func() {
 			mounted := false
 			reactive.Observe(func() {
@@ -198,6 +205,14 @@ func (w *IfWidget) Else(other func() Widget) *IfWidget {
 }
 func (w *IfWidget) current() Widget { return blockChild(w.comp) }
 
+// ProxyChild implements ProxyWidget so RoleOf transparently sees through IfWidget.
+func (w *IfWidget) ProxyChild() Widget {
+	if w == nil {
+		return nil
+	}
+	return w.comp
+}
+
 // Vacant implements Vacant: the branch it is on builds nothing or a vacant widget.
 func (w *IfWidget) Vacant() bool { return isEmptyChild(w.comp) }
 
@@ -238,7 +253,10 @@ func Remount[K comparable](key Readable[K], build func(K) Widget) *ComponentWidg
 				dispose()
 				dispose = nil
 			}
-			c.child, dispose = scope.Mount(func() Widget { return build(value) })
+			c.child, dispose = scope.Mount(func() Widget {
+				c.cw.scopeOwner = reactive.CurrentOwner()
+				return build(value)
+			})
 			c.cw.child = c.child
 			c.Invalidate()
 		})
@@ -391,13 +409,29 @@ func (w *IfWidget) Layout(c Constraints, env Env) Size {
 // lists the branch under the If rather than under an extra Component.
 func (w *IfWidget) Paint(dst *Canvas, r Rect) { w.comp.Paint(dst, r) }
 
+// ensureMounted runs c's deferred setup at most once.
+func (c *ComponentWidget) ensureMounted() {
+	if c != nil && c.mount != nil {
+		m := c.mount
+		c.mount = nil
+		m()
+	}
+}
+
+// ProxyChild implements ProxyWidget so RoleOf transparently sees through
+// Component, Reactive, View, and Remount boundaries.
+func (c *ComponentWidget) ProxyChild() Widget {
+	if c == nil {
+		return nil
+	}
+	c.ensureMounted()
+	return c.child
+}
+
 // Layout implements Widget.
 func (c *ComponentWidget) Layout(cs Constraints, env Env) Size {
 	c.cw.outer, _ = env.Get(cacheOwner)
-	if c.mount != nil {
-		c.mount()
-		c.mount = nil
-	}
+	c.ensureMounted()
 	if c.child == nil {
 		return cs.Constrain(Size{})
 	}
@@ -591,6 +625,9 @@ type CachedWidget struct {
 	// recordFn caches the bound c.record method value so Layout does not
 	// allocate a closure on every measurement pass.
 	recordFn func(reactive.LayoutSource, uint64)
+	// scopeOwner is the owning reactive computation for custom nodes and
+	// Mount.Keep entries mounted under this cache boundary.
+	scopeOwner *reactive.Computation
 }
 
 // mostLateKids is how many caches laid out after a cache measured, as a
@@ -642,6 +679,20 @@ func (c *CachedWidget) stale() {
 	}
 }
 
+// invalidateDeep clears cached validity on c and every nested CachedWidget
+// recorded in c.kids so a strict differential reference pass re-measures the
+// entire subtree fresh.
+func (c *CachedWidget) invalidateDeep() {
+	if c == nil {
+		return
+	}
+	c.valid = false
+	c.dirty = true
+	for _, k := range c.kids {
+		k.c.invalidateDeep()
+	}
+}
+
 // Layout implements Widget.
 func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	c.outer, _ = env.Get(cacheOwner)
@@ -656,6 +707,7 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	if c.recordFn == nil {
 		c.recordFn = c.record
 	}
+	activeWorld().resetLayoutOcc(c)
 	c.measuring = true
 	reactive.Measure(c.recordFn, func() { c.size = c.child.Layout(cs, env.With(cacheOwner, c)) })
 	c.measuring = false
@@ -715,10 +767,23 @@ func (c *CachedWidget) tellOuter() {
 }
 
 // Paint implements Widget.
-func (c *CachedWidget) Paint(dst *Canvas, r Rect) { dst.Paint(c.child, r) }
+func (c *CachedWidget) Paint(dst *Canvas, r Rect) {
+	w := activeWorld()
+	prev := w.pushPaintCache(c)
+	defer w.popPaintCache(prev)
+	dst.Paint(c.child, r)
+}
 
 // Baseline implements Baseliner: the child's.
 func (c *CachedWidget) Baseline() (float64, bool) { return BaselineOf(c.child) }
+
+// ProxyChild implements ProxyWidget so RoleOf transparently sees through Cached.
+func (c *CachedWidget) ProxyChild() Widget {
+	if c == nil {
+		return nil
+	}
+	return c.child
+}
 
 // record notes src as read by this cache's measurement. Layout installs it
 // as the reactive core's recorder for the duration of a measurement, saving

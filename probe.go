@@ -1,13 +1,19 @@
 package ggui
 
 import (
+	"cmp"
+	"fmt"
 	"image/color"
 	"io/fs"
+	"slices"
+	"testing"
 	"time"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/inspect"
+	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/keychain"
 )
@@ -41,6 +47,13 @@ type Probe struct {
 	reducedMotion *StateValue[bool]
 	highContrast  *StateValue[bool]
 	accentColor   *StateValue[color.NRGBA]
+
+	strict            bool
+	expectedDiags     map[string]bool
+	hasWholeFrame     bool
+	hasStrictBaseline bool
+	lastWholeWidgets  []strictWidgetRect
+	lastWholeDraws    []strictDrawOp
 }
 
 // SetOverlay installs o over the probe's window, as App.SetOverlay does:
@@ -164,6 +177,8 @@ func (p *Probe) Loose() *Probe {
 		p.loose = true
 		if p.root != nil {
 			p.root = probeLooseRoot{child: p.root}
+			p.rootCache.valid = false
+			p.rootCache.dirty = true
 			reactive.RequestLayout()
 		}
 	}
@@ -182,6 +197,7 @@ func (r probeLooseRoot) Paint(dst *Canvas, rect Rect) {
 
 func (r probeLooseRoot) Baseline() (float64, bool) { return BaselineOf(r.child) }
 func (r probeLooseRoot) Vacant() bool              { return IsVacant(r.child) }
+func (r probeLooseRoot) ProxyChild() Widget        { return r.child }
 
 func probeState[T any](p *Probe, zero T) *StateValue[T] {
 	return reactive.Untrack(func() *StateValue[T] {
@@ -281,6 +297,64 @@ func (p *Probe) Flush() {
 	}
 }
 
+// LayoutCount returns how many full root layout passes have executed on p.
+// Paint-only reactive updates (via Paint.Get or RecordPaintRead) do not
+// increment LayoutCount.
+func (p *Probe) LayoutCount() uint64 { return p.layoutCount }
+
+// LastPaintDamage returns the damaged regions painted by the most recent
+// Paint-only partial frame, or nil if the last frame ran a whole paint.
+func (p *Probe) LastPaintDamage() []Rect {
+	if len(p.lastDamage) == 0 {
+		return nil
+	}
+	return slices.Clone(p.lastDamage)
+}
+
+// Diagnostics returns a copy of all structured Diagnostics reported on p's
+// world since creation or the last ClearDiagnostics call.
+func (p *Probe) Diagnostics() []Diagnostic {
+	return p.world().diagnostics()
+}
+
+// ClearDiagnostics discards all diagnostics recorded on p's world so far.
+func (p *Probe) ClearDiagnostics() {
+	p.world().clearDiagnostics()
+}
+
+// ExpectDiagnostics marks kinds as expected so Strict and StrictDiagnostics
+// do not fail when a diagnostic with one of those kinds is reported.
+func (p *Probe) ExpectDiagnostics(kinds ...string) *Probe {
+	if p.expectedDiags == nil {
+		p.expectedDiags = make(map[string]bool, len(kinds))
+	}
+	for _, k := range kinds {
+		p.expectedDiags[k] = true
+	}
+	return p
+}
+
+// StrictDiagnostics fails t if any unexpected Diagnostic (not listed via
+// ExpectDiagnostics) has been reported on p.
+func (p *Probe) StrictDiagnostics(t testing.TB) {
+	t.Helper()
+	for _, d := range p.Diagnostics() {
+		if !p.expectedDiags[d.Kind] {
+			t.Fatalf("ggui: unexpected diagnostic: %s", d.String())
+		}
+	}
+}
+
+// Strict enables differential rendering oracle mode and strict diagnostic
+// checking on p. After every Frame that takes an incremental, skipped-layout,
+// or partial-paint path, p runs a fresh full layout and paint reference pass
+// and panics if layout rects, hit-test regions, semantics tree, or draw
+// operations diverge, or if any unexpected Diagnostic was reported.
+func (p *Probe) Strict() *Probe {
+	p.strict = true
+	return p
+}
+
 // Frame runs one frame: posted work, animations, effects, then layout when
 // something moved and paint, collecting the hit regions the next event is
 // routed to. It returns the root's size.
@@ -297,6 +371,35 @@ func (p *Probe) Frame() Size {
 	defer c.trimLayers()
 	f := c.fs()
 	f.pointer, f.hasPointer = p.pointer, p.hasPointer
+	p.laidThisFrame = false
+	p.lastDamage = p.lastDamage[:0]
+
+	// 2-channel Paint-only fast path: skip Layout and paint only damaged regions.
+	if p.hasWholeFrame && len(p.sinks) == 0 && p.paintOnlyChange(p.size) {
+		if err := p.settle(p.size); err != nil {
+			panic(err)
+		}
+		if p.closed || p.root == nil {
+			return Size{}
+		}
+		if !p.laidThisFrame && p.paintDirty && len(p.paintDamages) > 0 {
+			damage := slices.Clone(p.paintDamages)
+			p.paintDirty = false
+			p.paintDamages = p.paintDamages[:0]
+			p.lastDamage = append(p.lastDamage[:0], damage...)
+			p.runPartialPaint(damage)
+			if p.strict {
+				p.verifyStrict(true, damage)
+			}
+			return p.rootSize
+		}
+	}
+
+	if p.strict {
+		f.strict.reset(true)
+	} else {
+		f.strict.capture = false
+	}
 	ok, err := p.paint(paintPass{size: p.size, tracing: len(p.sinks) > 0, hooks: probeHooks{p}})
 	if err != nil {
 		panic(err)
@@ -304,7 +407,243 @@ func (p *Probe) Frame() Size {
 	if !ok {
 		return Size{}
 	}
+	p.hasWholeFrame = true
+	p.paintDirty = false
+	p.paintDamages = p.paintDamages[:0]
+	if p.strict {
+		p.lastWholeWidgets = append(p.lastWholeWidgets[:0], f.strict.widgets...)
+		p.lastWholeDraws = append(p.lastWholeDraws[:0], f.strict.draws...)
+		p.hasStrictBaseline = true
+		f.strict.capture = false
+		if !p.laidThisFrame {
+			p.verifyStrict(false, nil)
+		} else {
+			p.checkStrictDiagnostics()
+		}
+	}
 	return p.rootSize
+}
+
+func (p *Probe) runPartialPaint(damage []Rect) {
+	c := &p.canvas
+	f := p.beginPaint(c)
+	defer endPaint(f)
+	f.logical = p.size
+	if p.strict {
+		f.strict.reset(true)
+	} else {
+		f.strict.capture = false
+	}
+	f.partial, f.regions = true, damage
+	defer func() {
+		f.partial, f.regions = false, nil
+		f.strict.capture = false
+	}()
+	defer reactive.EnterLayout()()
+	prev := p.world().beginPaintPass(&p.rootCache)
+	defer p.world().endPaintPass(prev)
+	for _, d := range damage {
+		f.damage = d
+		at := c.clipDamage(d)
+		at.Paint(p.root, Rect{Size: p.rootSize})
+	}
+	if p.strict && p.hasStrictBaseline {
+		p.lastWholeDraws = mergePartialDraws(p.lastWholeDraws, f.strict.draws, damage)
+	}
+}
+
+func (p *Probe) checkStrictDiagnostics() {
+	for _, d := range p.Diagnostics() {
+		if !p.expectedDiags[d.Kind] {
+			panic(fmt.Sprintf("ggui: Probe.Strict unexpected diagnostic: %s", d.String()))
+		}
+	}
+}
+
+func (p *Probe) verifyStrict(wasPartial bool, damage []Rect) {
+	p.checkStrictDiagnostics()
+	if p.closed || p.root == nil || !p.hasStrictBaseline {
+		return
+	}
+	p.strictRunning = true
+	defer func() { p.strictRunning = false }()
+
+	w := p.world()
+	clk := &w.frame
+	savedRootSize := p.rootSize
+	p.rootCache.invalidateDeep()
+
+	var refSize Size
+	reactive.WithOwner(p.owner, func() {
+		clk.inLayout.Add(1)
+		defer clk.inLayout.Add(-1)
+		defer reactive.EnterLayout()()
+		w.beginLayoutPass()
+		defer w.endLayoutPass()
+		p.rootCache.child = p.root
+		p.rootCache.scopeOwner = p.owner
+		refSize = p.rootCache.Layout(Tight(p.size), p.layoutEnv())
+	})
+	if refSize != savedRootSize {
+		panic(fmt.Sprintf("ggui: Probe.Strict mismatch: root size incremental=%v reference=%v", savedRootSize, refSize))
+	}
+
+	refCanvas := Canvas{scale: p.canvas.scale}
+	rf := refCanvas.fs()
+	rf.beginPass(clk)
+	defer rf.endPass()
+	rf.logical = p.size
+	rf.inputView.take(&p.input)
+	rf.inputView.pointer, rf.inputView.hasPointer = p.pointer, p.hasPointer
+	rf.strict.reset(true)
+	refCanvas.resetSemantics()
+	p.paintTree(&refCanvas)
+
+	// 1. Compare layout widget rects.
+	if err := diffStrictWidgets(p.lastWholeWidgets, rf.strict.widgets); err != "" {
+		panic("ggui: Probe.Strict layout rect mismatch: " + err)
+	}
+
+	// 2. Compare hit-test regions.
+	if err := diffStrictHits(p.input.regions, rf.hits); err != "" {
+		panic("ggui: Probe.Strict hit-region mismatch: " + err)
+	}
+
+	// 3. Compare semantics trees.
+	var sb a11y.Builder
+	refSem := buildSemTree(&refCanvas, p.input.focused, nil, &sb)
+	if err := diffStrictSemantics(p.semantics(), refSem); err != "" {
+		panic("ggui: Probe.Strict semantics mismatch: " + err)
+	}
+
+	// 4. Compare recorded draw operations (catches stale paint in skipped regions).
+	if err := diffStrictDraws(p.lastWholeDraws, rf.strict.draws); err != "" {
+		mode := "skipped-layout"
+		if wasPartial {
+			mode = fmt.Sprintf("partial(damage=%d)", len(damage))
+		}
+		panic(fmt.Sprintf("ggui: Probe.Strict paint mismatch (%s): %s", mode, err))
+	}
+}
+
+func overlapsAny(r Rect, damage []Rect) bool {
+	if r.Empty() {
+		for _, d := range damage {
+			if d.Contains(r.Origin) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, d := range damage {
+		if r.Overlaps(d) {
+			return true
+		}
+	}
+	return false
+}
+
+func mergePartialDraws(prev, partial []strictDrawOp, damage []Rect) []strictDrawOp {
+	out := make([]strictDrawOp, 0, len(prev)+len(partial))
+	for _, op := range prev {
+		if !overlapsAny(op.rect, damage) {
+			out = append(out, op)
+		}
+	}
+	out = append(out, partial...)
+	return out
+}
+
+func diffStrictWidgets(inc, ref []strictWidgetRect) string {
+	if len(inc) != len(ref) {
+		return fmt.Sprintf("widget count incremental=%d reference=%d", len(inc), len(ref))
+	}
+	for i := range inc {
+		if inc[i].typ != ref[i].typ || inc[i].rect != ref[i].rect {
+			return fmt.Sprintf("widget[%d] incremental=(%v %s) reference=(%v %s)",
+				i, inc[i].typ, formatRect(inc[i].rect), ref[i].typ, formatRect(ref[i].rect))
+		}
+	}
+	return ""
+}
+
+func diffStrictHits(inc, ref []hitRegion) string {
+	if len(inc) != len(ref) {
+		return fmt.Sprintf("hit count incremental=%d reference=%d", len(inc), len(ref))
+	}
+	for i := range inc {
+		a, b := &inc[i], &ref[i]
+		if a.rect != b.rect || a.full != b.full || a.role != b.role || a.label != b.label || a.parent != b.parent || !xutil.Same(a.id, b.id) {
+			return fmt.Sprintf("hit[%d] incremental=(rect=%s role=%q label=%q id=%v) reference=(rect=%s role=%q label=%q id=%v)",
+				i, formatRect(a.rect), a.role, a.label, a.id, formatRect(b.rect), b.role, b.label, b.id)
+		}
+	}
+	return ""
+}
+
+func diffStrictSemantics(inc, ref *SemTree) string {
+	if inc.Len() != ref.Len() {
+		return fmt.Sprintf("node count incremental=%d reference=%d", inc.Len(), ref.Len())
+	}
+	if !slices.Equal(inc.Roots(), ref.Roots()) {
+		return fmt.Sprintf("roots incremental=%v reference=%v", inc.Roots(), ref.Roots())
+	}
+	if inc.FocusIndex() != ref.FocusIndex() {
+		return fmt.Sprintf("focused index incremental=%d reference=%d", inc.FocusIndex(), ref.FocusIndex())
+	}
+	for i := range inc.Len() {
+		a, b := inc.Ref(i), ref.Ref(i)
+		if a.Rect != b.Rect || a.Full != b.Full || a.Parent != b.Parent ||
+			!slices.Equal(a.Children, b.Children) ||
+			!xutil.Same(a.ID.ID, b.ID.ID) ||
+			!sameNode(&a.Node, &b.Node) {
+			return fmt.Sprintf("node[%d] incremental=(role=%q name=%q val=%q rect=%s) reference=(role=%q name=%q val=%q rect=%s)",
+				i, a.Node.Role, a.Node.Name, a.Node.Value, formatRect(a.Rect),
+				b.Node.Role, b.Node.Name, b.Node.Value, formatRect(b.Rect))
+		}
+	}
+	return ""
+}
+
+func sortStrictDraws(ops []strictDrawOp) []strictDrawOp {
+	out := slices.Clone(ops)
+	slices.SortFunc(out, func(a, b strictDrawOp) int {
+		if c := cmp.Compare(a.kind, b.kind); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.rect.Origin.X, b.rect.Origin.X); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.rect.Origin.Y, b.rect.Origin.Y); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.rect.Size.W, b.rect.Size.W); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.rect.Size.H, b.rect.Size.H); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.rgba, b.rgba); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.extra, b.extra)
+	})
+	return out
+}
+
+func diffStrictDraws(inc, ref []strictDrawOp) string {
+	a, b := sortStrictDraws(inc), sortStrictDraws(ref)
+	if len(a) != len(b) {
+		return fmt.Sprintf("draw count incremental=%d reference=%d", len(a), len(b))
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return fmt.Sprintf("draw[%d] incremental=(kind=%d rect=%s rgba=%#x text=%q) reference=(kind=%d rect=%s rgba=%#x text=%q)",
+				i, a[i].kind, formatRect(a[i].rect), a[i].rgba, a[i].extra,
+				b[i].kind, formatRect(b[i].rect), b[i].rgba, b[i].extra)
+		}
+	}
+	return ""
 }
 
 // Advance moves the probe's clock forward by d and runs a frame, so

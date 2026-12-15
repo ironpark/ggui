@@ -677,6 +677,8 @@ func (w *Window) finishPartialOffloads(f *frameState, damage []Rect, setOffload 
 // cannot show.
 func (w *Window) paintDamage(f *frameState, damage []Rect, background color.Color) bool {
 	defer reactive.EnterLayout()()
+	prev := w.world().beginPaintPass(&w.rootCache)
+	defer w.world().endPaintPass(prev)
 	for _, d := range damage {
 		f.damage = d
 		at := w.canvas.clipDamage(d)

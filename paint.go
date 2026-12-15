@@ -160,6 +160,7 @@ func (c *Canvas) FillRect(r Rect, col color.Color) {
 		return
 	}
 	c.noteCover(r, col)
+	c.noteStrictDraw(strictDrawFillRect, r, col, "")
 	if c.Image == nil || !c.visiblePaintBounds(r, 0) {
 		return
 	}
@@ -175,6 +176,7 @@ func (c *Canvas) FillCircle(center Point, radius float64, col color.Color) {
 	}
 	r := Rct(center.Add(Pt(-radius, -radius)), Sz(2*radius, 2*radius))
 	c.noteCover(r, col)
+	c.noteStrictDraw(strictDrawFillCircle, r, col, "")
 	if c.Image == nil || !c.visiblePaintBounds(r, 0) {
 		return
 	}
@@ -188,12 +190,16 @@ func (c *Canvas) FillCircle(center Point, radius float64, col color.Color) {
 // rounds corners in, as FillCircle's is, where a StrokeRoundRect rounded
 // by half its size takes that shape. A ring, a hollow bullet.
 func (c *Canvas) StrokeCircle(center Point, radius, w float64, col color.Color) {
-	if c == nil || c.Image == nil || col == nil || radius <= 0 || w <= 0 || c.Image.Bounds().Empty() {
+	if c == nil || col == nil || radius <= 0 || w <= 0 {
 		return
 	}
 	r := Rct(center.Add(Pt(-radius, -radius)), Sz(2*radius, 2*radius))
 	if w >= radius {
 		c.FillCircle(center, radius, col)
+		return
+	}
+	c.noteStrictDraw(strictDrawStrokeCircle, r, col, "")
+	if c.Image == nil || c.Image.Bounds().Empty() {
 		return
 	}
 	if !c.visiblePaintBounds(r, w) {
@@ -205,10 +211,15 @@ func (c *Canvas) StrokeCircle(center Point, radius, w float64, col color.Color) 
 // StrokeLine draws a line of logical width w from a to b in col. The ends
 // are cut square, so a line drawn in pieces joins up.
 func (c *Canvas) StrokeLine(a, b Point, w float64, col color.Color) {
-	if c == nil || c.Image == nil || col == nil || !(w > 0) || c.Image.Bounds().Empty() || a == b {
+	if c == nil || col == nil || !(w > 0) || a == b {
 		return
 	}
-	if !c.visiblePaintBounds(Rct(Pt(min(a.X, b.X), min(a.Y, b.Y)), Sz(math.Abs(b.X-a.X), math.Abs(b.Y-a.Y))), w/2) {
+	bounds := Rct(Pt(min(a.X, b.X), min(a.Y, b.Y)), Sz(math.Abs(b.X-a.X), math.Abs(b.Y-a.Y)))
+	c.noteStrictDraw(strictDrawStrokeLine, bounds, col, "")
+	if c.Image == nil || c.Image.Bounds().Empty() {
+		return
+	}
+	if !c.visiblePaintBounds(bounds, w/2) {
 		return
 	}
 	// A line along an axis is a rectangle, and a rectangle draws as one
@@ -245,6 +256,7 @@ func (c *Canvas) FillRounded(r Rect, k Corners, col color.Color) {
 		return
 	}
 	c.noteCover(r, col)
+	c.noteStrictDraw(strictDrawFillRounded, r, col, "")
 	if c.Image == nil || !c.visiblePaintBounds(r, 0) {
 		return
 	}
@@ -260,16 +272,20 @@ func (c *Canvas) StrokeRoundRect(r Rect, radius, w float64, col color.Color) {
 
 // StrokeRounded is StrokeRoundRect with a radius for each corner.
 func (c *Canvas) StrokeRounded(r Rect, k Corners, w float64, col color.Color) {
-	if c == nil || c.Image == nil || col == nil || w <= 0 || c.Image.Bounds().Empty() {
-		return
-	}
-	if w <= r.Size.W && w <= r.Size.H && !c.visiblePaintBounds(r, w) {
+	if c == nil || col == nil || w <= 0 {
 		return
 	}
 	// A border as thick as the box it outlines leaves no hole to draw
 	// around, so it is that box filled.
 	if w >= r.Size.W || w >= r.Size.H {
 		c.FillRounded(r, k, col)
+		return
+	}
+	c.noteStrictDraw(strictDrawStrokeRounded, r, col, "")
+	if c.Image == nil || c.Image.Bounds().Empty() {
+		return
+	}
+	if w <= r.Size.W && w <= r.Size.H && !c.visiblePaintBounds(r, w) {
 		return
 	}
 	c.shade(r, c.rounding(k), w, col)
@@ -560,7 +576,11 @@ func (c *Canvas) freeLayers() {
 // TextStyleWidth and FitText take the same s to be the same line. Draw
 // lines of text one to a call, as HardLines splits them.
 func (c *Canvas) DrawText(s string, font *Font, size float64, at Point, col color.Color) {
-	if c == nil || c.Image == nil || col == nil || s == "" {
+	if c == nil || col == nil || s == "" {
+		return
+	}
+	c.noteStrictDraw(strictDrawText, Rct(at, Sz(0, size)), col, s)
+	if c.Image == nil {
 		return
 	}
 	if font == nil {
@@ -595,10 +615,14 @@ func (c *Canvas) TextAscent(font *Font, size float64) float64 {
 // along the weight axis of a variable font. A label kept from Env.ResolveText keeps its
 // weight this way; zero fields fall back as a Text's would.
 func (c *Canvas) DrawTextStyle(s string, st TextStyle, at Point) {
-	if c == nil || c.Image == nil || s == "" {
+	if c == nil || s == "" {
 		return
 	}
 	st = st.resolved()
+	c.noteStrictDraw(strictDrawText, Rct(at, Sz(0, st.Size)), st.Color, s)
+	if c.Image == nil {
+		return
+	}
 	c.drawTextFace(textlayout.OneLine(s), st.face(c.Scale()), at, st.Color)
 }
 

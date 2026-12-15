@@ -114,6 +114,78 @@ type passState struct {
 	loopWatches    []loopWatch
 
 	motionState // what a frame painted in part repaints; see damage.go
+	strict      strictState
+}
+
+type strictWidgetRect struct {
+	typ  reflect.Type
+	rect Rect
+}
+
+type strictDrawOp struct {
+	kind  uint8
+	rect  Rect
+	rgba  uint64
+	extra string
+}
+
+type strictState struct {
+	capture bool
+	widgets []strictWidgetRect
+	draws   []strictDrawOp
+}
+
+func (s *strictState) reset(capture bool) {
+	s.capture = capture
+	s.widgets = s.widgets[:0]
+	s.draws = s.draws[:0]
+}
+
+const (
+	strictDrawFillRect uint8 = iota + 1
+	strictDrawFillCircle
+	strictDrawStrokeCircle
+	strictDrawStrokeLine
+	strictDrawFillRounded
+	strictDrawStrokeRounded
+	strictDrawText
+)
+
+func packColorRGBA(col color.Color) uint64 {
+	if col == nil {
+		return 0
+	}
+	r, g, b, a := col.RGBA()
+	return uint64(r)<<48 | uint64(g)<<32 | uint64(b)<<16 | uint64(a)
+}
+
+func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra string) {
+	if c == nil || c.invisible {
+		return
+	}
+	f := c.fs()
+	if !f.strict.capture {
+		return
+	}
+	win := c.toWindow(r)
+	if c.clipped {
+		if kind == strictDrawText {
+			if !c.clip.Contains(r.Origin) {
+				return
+			}
+		} else if c.toWindow(c.Visible(r)).Empty() {
+			return
+		}
+	}
+	op := strictDrawOp{kind: kind, rect: win, rgba: packColorRGBA(col), extra: extra}
+	if f.partial {
+		for _, prev := range f.strict.draws {
+			if prev == op {
+				return
+			}
+		}
+	}
+	f.strict.draws = append(f.strict.draws, op)
 }
 
 // frameBuffers holds the state that persists across frames: the logical
@@ -408,6 +480,12 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 	fs := c.fs()
 	if fs.skips(c, r) {
 		return
+	}
+	if fs.strict.capture {
+		fs.strict.widgets = append(fs.strict.widgets, strictWidgetRect{
+			typ:  reflect.TypeOf(w),
+			rect: c.toWindow(r),
+		})
 	}
 	clock := fs.clock
 	if clock == nil {

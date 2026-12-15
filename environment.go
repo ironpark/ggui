@@ -290,6 +290,15 @@ func (e *EnvWidget) Layout(c Constraints, env Env) Size {
 // Baseline implements Baseliner: the child's.
 func (e *EnvWidget) Baseline() (float64, bool) { return BaselineOf(e.child) }
 
+// ProxyChild implements ProxyWidget so RoleOf transparently sees through
+// Provide, WithEnv, and Directionality.
+func (e *EnvWidget) ProxyChild() Widget {
+	if e == nil {
+		return nil
+	}
+	return e.child
+}
+
 // Paint implements Widget.
 func (e *EnvWidget) Paint(dst *Canvas, r Rect) {
 	if e.laid {

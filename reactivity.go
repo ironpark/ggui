@@ -934,6 +934,14 @@ func (w *AwaitWidget[T]) Paint(dst *Canvas, r Rect)          { w.comp.Paint(dst,
 // vacant widget.
 func (w *AwaitWidget[T]) Vacant() bool { return isEmptyChild(w.comp) }
 
+// ProxyChild implements ProxyWidget so RoleOf transparently sees through Await.
+func (w *AwaitWidget[T]) ProxyChild() Widget {
+	if w == nil {
+		return nil
+	}
+	return w.comp
+}
+
 // Async runs work on a goroutine with a cancellable context and hands what it
 // returns to done on the UI thread, before the next frame of the window or
 // probe that called it. Calling the returned Cleanup or disposing the active
