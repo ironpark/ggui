@@ -136,7 +136,7 @@ type flow struct {
 // Result.Baseline is not used: layout only supplies child baselines under
 // AlignBaseline, so it would be missing for every other alignment.
 func (f *flow) Baseline() (float64, bool) {
-	rects := slotRects(f, f.rects)
+	rects := slotRects(nil, f, f.rects)
 	for i := range min(len(rects), len(f.children)) { // empty before the first layout
 		child := f.children[i]
 		leave := ggui.EnterLayoutSlot(f, i)
@@ -202,7 +202,7 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		mainMax = c.MaxW
 	}
 	flexible := !math.IsInf(mainMax, 1)
-	defer ggui.EndParentLayout(f)
+	defer ggui.EndParentLayoutIn(env, f)
 	result := f.engine.Flow(c, layout.FlowStyle{
 		Axis: f.axis(), Gap: f.gapFor(env), Justify: f.justify, Align: f.align,
 		Direction: env.Direction(),
@@ -221,8 +221,7 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			guard.inFlow = true
 			defer func() { guard.inFlow = false }()
 		}
-		leave := ggui.EnterLayoutSlot(f, i)
-		defer leave()
+		defer ggui.EnterLayoutSlotIn(env, f, i).Leave()
 		m := measureWidget(f.children[i], c, env)
 		if byBaseline {
 			m.Baseline, m.HasBaseline = ggui.BaselineOf(f.children[i])
@@ -230,8 +229,8 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		return m
 	})
 	f.rects = result.Children
-	if ggui.InLayoutSlot() {
-		ggui.StoreSlotState(f, slices.Clone(f.rects))
+	if ggui.InLayoutSlotIn(env) {
+		ggui.StoreSlotStateIn(env, f, slices.Clone(f.rects))
 	}
 	return result.Size
 }
@@ -257,15 +256,14 @@ func measureWidget(w ggui.Widget, c ggui.Constraints, env ggui.Env) layout.Measu
 // measureChildren measures children[i] for a multi-child layout within parent's slot i.
 func measureChildren(parent any, children []ggui.Widget, env ggui.Env) layout.MeasureFunc {
 	return func(i int, c ggui.Constraints) layout.Measurement {
-		leave := ggui.EnterLayoutSlot(parent, i)
-		defer leave()
+		defer ggui.EnterLayoutSlotIn(env, parent, i).Leave()
 		return measureWidget(children[i], c, env)
 	}
 }
 
 // Engine results borrow scratch space overwritten by the next layout.
-func slotRects(owner any, fallback []ggui.Rect) []ggui.Rect {
-	if rects, ok := ggui.LoadSlotState[[]ggui.Rect](owner); ok {
+func slotRects(dst *ggui.Canvas, owner any, fallback []ggui.Rect) []ggui.Rect {
+	if rects, ok := ggui.LoadSlotStateFrom[[]ggui.Rect](dst, owner); ok {
 		return rects
 	}
 	return fallback
@@ -279,7 +277,7 @@ func paintRects(dst *ggui.Canvas, parent any, r ggui.Rect, children []ggui.Widge
 }
 
 func (f *flow) paint(dst *ggui.Canvas, r ggui.Rect) {
-	paintRects(dst, f, r, f.children, slotRects(f, f.rects))
+	paintRects(dst, f, r, f.children, slotRects(dst, f, f.rects))
 }
 
 func (f *flow) inspectFields() []inspect.Field {
@@ -669,7 +667,7 @@ const stackOverSlotBase = 1 << 30
 // Layout implements Widget.
 func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer st.props.Layout().EndLayout()
-	defer ggui.EndParentLayout(st)
+	defer ggui.EndParentLayoutIn(env, st)
 	result := st.engine.Stack(c, st.expand, len(st.children), measureChildren(st, st.children, env))
 	st.rects = result.Children
 	stackSize := result.Size
@@ -677,9 +675,9 @@ func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		st.underRects = resize(st.underRects, len(st.under))
 		tight := ggui.Tight(stackSize)
 		for i, u := range st.under {
-			leave := ggui.EnterLayoutSlot(st, -(i + 1))
+			leave := ggui.EnterLayoutSlotIn(env, st, -(i + 1))
 			m := measureWidget(u, tight, env)
-			leave()
+			leave.Leave()
 			st.underRects[i] = ggui.Rct(ggui.Point{}, m.Size)
 		}
 	} else {
@@ -692,16 +690,16 @@ func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 				max(stackSize.W-layer.insets.Horizontal(), 0),
 				max(stackSize.H-layer.insets.Vertical(), 0),
 			)
-			leave := ggui.EnterLayoutSlot(st, stackOverSlotBase+i)
+			leave := ggui.EnterLayoutSlotIn(env, st, stackOverSlotBase+i)
 			m := measureWidget(layer.child, ggui.Tight(inner), env)
-			leave()
+			leave.Leave()
 			st.overRects[i] = ggui.Rct(ggui.Pt(layer.insets.Left, layer.insets.Top), m.Size)
 		}
 	} else {
 		st.overRects = st.overRects[:0]
 	}
-	if ggui.InLayoutSlot() {
-		ggui.StoreSlotState(st, stackGeometry{slices.Clone(st.rects), slices.Clone(st.underRects), slices.Clone(st.overRects)})
+	if ggui.InLayoutSlotIn(env) {
+		ggui.StoreSlotStateIn(env, st, stackGeometry{slices.Clone(st.rects), slices.Clone(st.underRects), slices.Clone(st.overRects)})
 	}
 	return stackSize
 }
@@ -710,7 +708,7 @@ type stackGeometry struct{ rects, underRects, overRects []ggui.Rect }
 
 // Paint implements Widget.
 func (st *StackWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	g, ok := ggui.LoadSlotState[stackGeometry](st)
+	g, ok := ggui.LoadSlotStateFrom[stackGeometry](dst, st)
 	if !ok {
 		g = stackGeometry{st.rects, st.underRects, st.overRects}
 	}
@@ -853,31 +851,31 @@ func (a *AlignWidget) Bottom() *AlignWidget {
 // Layout implements Widget.
 func (a *AlignWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	defer ggui.EndParentLayout(a)
+	defer ggui.EndParentLayoutIn(env, a)
 	result := layout.Align(c, a.x, a.y, func(_ int, c ggui.Constraints) layout.Measurement {
-		defer ggui.EnterLayoutSlot(a, 0)()
+		defer ggui.EnterLayoutSlotIn(env, a, 0).Leave()
 		return measureWidget(a.child, c, env)
 	})
 	a.childRect = result.Child
-	ggui.StoreSlotState(a, a.childRect)
+	ggui.StoreSlotStateIn(env, a, a.childRect)
 	return result.Size
 }
 
 // Baseline implements Baseliner: the child's, moved by where it sits.
 func (a *AlignWidget) Baseline() (float64, bool) {
-	rect := a.placement()
+	rect := a.placement(nil)
 	defer ggui.EnterLayoutSlot(a, 0)()
 	return baselineAt(a.child, rect.Origin.Y)
 }
 
 // Paint implements Widget.
 func (a *AlignWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	rect := a.placement()
+	rect := a.placement(dst)
 	dst.PaintSlot(a, 0, a.child, ggui.Rct(r.Origin.Add(rect.Origin), rect.Size))
 }
 
-func (a *AlignWidget) placement() ggui.Rect {
-	if rect, ok := ggui.LoadSlotState[ggui.Rect](a); ok {
+func (a *AlignWidget) placement(dst *ggui.Canvas) ggui.Rect {
+	if rect, ok := ggui.LoadSlotStateFrom[ggui.Rect](dst, a); ok {
 		return rect
 	}
 	return a.childRect
@@ -964,18 +962,18 @@ func (w *WrapWidget) Align(a CrossAlign) *WrapWidget {
 // Layout implements Widget.
 func (w *WrapWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer w.props.Layout().EndLayout()
-	defer ggui.EndParentLayout(w)
+	defer ggui.EndParentLayoutIn(env, w)
 	result := w.engine.Wrap(c, layout.WrapStyle{Gap: w.gap.resolve(env), RunGap: w.runGap.resolve(env), Align: w.align}, len(w.children), measureChildren(w, w.children, env))
 	w.rects = result.Children
-	if ggui.InLayoutSlot() {
-		ggui.StoreSlotState(w, slices.Clone(w.rects))
+	if ggui.InLayoutSlotIn(env) {
+		ggui.StoreSlotStateIn(env, w, slices.Clone(w.rects))
 	}
 	return result.Size
 }
 
 // Paint implements Widget.
 func (w *WrapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	paintRects(dst, w, r, w.children, slotRects(w, w.rects))
+	paintRects(dst, w, r, w.children, slotRects(dst, w, w.rects))
 }
 
 // InspectFields implements inspect.Fielder.
@@ -1039,18 +1037,18 @@ func (g *GridWidget) Space(n float64) *GridWidget {
 // Layout implements Widget.
 func (g *GridWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer g.props.Layout().EndLayout()
-	defer ggui.EndParentLayout(g)
+	defer ggui.EndParentLayoutIn(env, g)
 	result := g.engine.Grid(c, layout.GridStyle{Columns: g.cols, Gap: g.gap.resolve(env), RowGap: g.rowGap.resolve(env)}, len(g.children), measureChildren(g, g.children, env))
 	g.rects, g.cellW = result.Children, result.CellWidth
-	if ggui.InLayoutSlot() {
-		ggui.StoreSlotState(g, slices.Clone(g.rects))
+	if ggui.InLayoutSlotIn(env) {
+		ggui.StoreSlotStateIn(env, g, slices.Clone(g.rects))
 	}
 	return result.Size
 }
 
 // Paint implements Widget.
 func (g *GridWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	paintRects(dst, g, r, g.children, slotRects(g, g.rects))
+	paintRects(dst, g, r, g.children, slotRects(dst, g, g.rects))
 }
 
 // InspectFields implements inspect.Fielder.
@@ -1124,3 +1122,6 @@ func aspectFit(natural ggui.Size, width, height float64, c ggui.Constraints) ggu
 	}
 	return c.Constrain(want)
 }
+
+// GGUIViewport marks scroll bindings for layout dependency tracking.
+func (ScrollViewport) GGUIViewport(widgetseal.Token) {}

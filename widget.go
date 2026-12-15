@@ -775,14 +775,15 @@ func Insets(sides ...float64) EdgeInsets {
 // under something which does rebuild.
 //
 // The cache holds while the constraints and everything inherited through
-// the Env (text style, Scroll viewport, Provide values) are the same
+// the Env (text style, observed Scroll viewport, Provide values) are the same
 // as last time and nothing inside asked for a layout. Reactive, EachKeyed, Scroll
 // and widget.TextInput ask when they change; a custom widget whose size depends on
 // state outside a signal calls Invalidate with the Env it was laid out
 // under.
 type CachedWidget struct {
 	widgetseal.Impl
-	slots slotStates
+	slots   slotStates
+	lastEnv Env
 
 	child Widget
 	// sources are what the last measurement read itself, each at the
@@ -881,7 +882,7 @@ func (c *CachedWidget) invalidateDeep() {
 func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	c.outer, _ = env.Get(cacheOwner)
 	gen, scale := fontGen(), CurrentScale()
-	if c.valid && !c.dirty && cs == c.cons && env.rev == c.rev && c.fontGen == gen && c.scale == scale && c.inputsEqual() {
+	if c.valid && !c.dirty && cs == c.cons && (env.rev == c.rev || c.lastEnv.onlyUnreadViewportChanged(env)) && c.fontGen == gen && c.scale == scale && c.inputsEqual() {
 		c.tellOuter()
 		return c.size
 	}
@@ -891,18 +892,19 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	if c.recordFn == nil {
 		c.recordFn = c.record
 	}
-	w := activeWorld()
+	w := env.world()
 	w.resetLayoutOcc(c)
 	clear(c.slots)
 	prev := w.layoutCache
 	w.layoutCache = c
 	defer func() { w.layoutCache = prev }()
 	c.measuring = true
-	reactive.Measure(c.recordFn, func() { c.size = MeasureWidget(c.child, cs, env.With(cacheOwner, c)) })
+	reactive.MeasureLayout(c.recordFn, func() { c.size = MeasureWidget(c.child, cs, env.With(cacheOwner, c)) })
 	c.measuring = false
 	c.sources = dedupeReads(c.sources)
 	c.kids = slices.Clip(c.kids)
 	c.gen++
+	c.lastEnv = env
 	c.fontGen, c.scale = gen, scale
 	c.cons, c.rev, c.valid, c.dirty, c.again = cs, env.rev, true, c.again, false
 	c.tellOuter()

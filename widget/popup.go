@@ -380,8 +380,7 @@ func (p *PopupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		p.attach()
 	}
 	p.env = env.With(popupKey, p)
-	leave := ggui.EnterLayoutSlot(p, 0)
-	defer leave()
+	defer ggui.EnterLayoutSlotIn(env, p, 0).Leave()
 	return ggui.MeasureWidget(p.anchor, c, env)
 }
 
@@ -390,9 +389,7 @@ func (p *PopupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	p.attach()
 	dst.HitPointer(r, p)
 	p.anchorRect = r
-	leave := ggui.EnterPaintSlot(p, 0)
-	anchorFocused := dst.PaintFocus(p.anchor, r)
-	leave()
+	anchorFocused := dst.PaintFocusSlot(p, 0, p.anchor, r)
 	if p.restore {
 		dst.RestoreFocus(p.opener)
 		p.restore = false
@@ -558,8 +555,7 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 		probeH = max(room, other, 0)
 	}
 	layoutContent := func(cs ggui.Constraints) ggui.Size {
-		leave := ggui.EnterLayoutSlot(p, 1)
-		defer leave()
+		defer ggui.EnterLayoutSlotIn(p.env, p, 1).Leave()
 		return p.effect.Layout(cs, p.env)
 	}
 	natural := layoutContent(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: probeH}.Hugging(ggui.AxisBoth))
@@ -590,8 +586,7 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 		maxH = max(screen.H-2*edge, 0)
 	}
 	layoutContent := func(cs ggui.Constraints) ggui.Size {
-		leave := ggui.EnterLayoutSlot(p, 1)
-		defer leave()
+		defer ggui.EnterLayoutSlotIn(p.env, p, 1).Leave()
 		return p.effect.Layout(cs, p.env)
 	}
 	natural := layoutContent(ggui.Loose(ggui.Sz(max(screen.W-2*edge, 0), maxH)).Hugging(ggui.AxisBoth))

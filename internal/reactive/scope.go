@@ -21,6 +21,7 @@ type Scope struct {
 
 	listener, owner *Computation
 	measuring       func(src LayoutSource, version uint64)
+	layoutMeasuring bool
 	derivedDepth    int
 	building        bool // inside Build: see SnapshotRead
 	memory          any  // what Remember keeps values in; see ggui's reactivity.go
@@ -111,13 +112,15 @@ func (s *Scope) WatchWrites(fn func()) (prev func()) {
 const maxFreeScopes = 64
 
 var (
-	activeMu       sync.Mutex
-	activeByGID    = map[int64]*Scope{}
-	activeCount    atomic.Int32
-	measuringCount atomic.Int32
-	layoutCount    atomic.Int32
-	singleActive   atomic.Pointer[Scope]
-	freeScopes     []*Scope
+	activeMu             sync.Mutex
+	activeByGID          = map[int64]*Scope{}
+	activeCount          atomic.Int32
+	measuringCount       atomic.Int32
+	layoutMeasuringCount atomic.Int32
+	listenerCount        atomic.Int32
+	layoutCount          atomic.Int32
+	singleActive         atomic.Pointer[Scope]
+	freeScopes           []*Scope
 )
 
 // ActiveScopeCount returns the number of goroutines currently holding an active
@@ -157,7 +160,7 @@ func peekCurrent() *Scope {
 	if activeCount.Load() == 0 {
 		return nil
 	}
-	return peekScope(goroutineID())
+	return peekScope(scopeGID())
 }
 
 func getOrCreateScope(gid int64, rt *Runtime) *Scope {
@@ -192,7 +195,7 @@ func getOrCreateScope(gid int64, rt *Runtime) *Scope {
 }
 
 func pushScope(rt *Runtime) *Scope {
-	s := getOrCreateScope(goroutineID(), rt)
+	s := getOrCreateScope(scopeGID(), rt)
 	s.depth++
 	return s
 }
@@ -344,37 +347,72 @@ func genCacheBumpLayout(gid int64, gen uint64) {
 	genCacheMu.Unlock()
 }
 
+// setListener suspends or resumes tracking within a computation callback.
+func (s *Scope) setListener(next *Computation) {
+	if s.listener == nil && next != nil {
+		listenerCount.Add(1)
+	} else if s.listener != nil && next == nil {
+		listenerCount.Add(-1)
+	}
+	s.listener = next
+}
+
 // enter makes listener and owner the running goroutine's and returns what
 // puts the previous ones back. Callers must restore prevListener/prevOwner
 // and call popScope(s) when done.
 func enter(rt *Runtime, listener, owner *Computation) (s *Scope, prevListener, prevOwner *Computation) {
 	s = pushScope(rt)
 	prevListener, prevOwner = s.listener, s.owner
-	s.listener, s.owner = listener, owner
+	s.setListener(listener)
+	s.owner = owner
 	return s, prevListener, prevOwner
 }
 
-// Measure runs fn with record installed as the layout recorder, restoring
-// whatever was installed before, so that nested layouts each see their own.
-func Measure(record func(src LayoutSource, version uint64), fn func()) {
+// Measure records signal reads, including those made while painting.
+func Measure(record func(LayoutSource, uint64), fn func()) {
+	measure(record, false, fn)
+}
+
+// MeasureLayout also records widget configuration reads.
+func MeasureLayout(record func(LayoutSource, uint64), fn func()) {
+	measure(record, true, fn)
+}
+
+func measure(record func(LayoutSource, uint64), layout bool, fn func()) {
 	s := pushScope(nil)
-	previous := s.measuring
-	if previous == nil && record != nil {
-		measuringCount.Add(1)
-	} else if previous != nil && record == nil {
-		measuringCount.Add(-1)
-	}
-	s.measuring = record
+	prev, wasLayout := s.measuring, s.layoutMeasuring
+	s.setRecorder(record, layout && record != nil)
 	defer func() {
-		if s.measuring != nil && previous == nil {
-			measuringCount.Add(-1)
-		} else if s.measuring == nil && previous != nil {
-			measuringCount.Add(1)
-		}
-		s.measuring = previous
+		s.setRecorder(prev, wasLayout)
 		popScope(s)
 	}()
 	fn()
+}
+
+func (s *Scope) setRecorder(record func(LayoutSource, uint64), layout bool) {
+	if s.measuring == nil && record != nil {
+		measuringCount.Add(1)
+	} else if s.measuring != nil && record == nil {
+		measuringCount.Add(-1)
+	}
+	if layout != s.layoutMeasuring {
+		if layout {
+			layoutMeasuringCount.Add(1)
+		} else {
+			layoutMeasuringCount.Add(-1)
+		}
+	}
+	s.measuring, s.layoutMeasuring = record, layout
+}
+
+// RecordLayout reports configuration reads only to a layout recorder.
+func RecordLayout(src LayoutSource, version uint64) {
+	if layoutMeasuringCount.Load() == 0 {
+		return
+	}
+	if s := peekCurrent(); s != nil && s.layoutMeasuring && s.measuring != nil {
+		s.measuring(src, version)
+	}
 }
 
 // Recorder returns the installed layout recorder, or nil, for a caller
@@ -401,21 +439,26 @@ func Record(src LayoutSource, version uint64) {
 
 // EnterLayoutRecord enters layout and records a read of src at version in a
 // single scope lookup.
-func EnterLayoutRecord(src LayoutSource, version uint64) {
-	s := getOrCreateScope(goroutineID(), nil)
+func EnterLayoutRecord(src LayoutSource, version uint64) *Scope {
+	s := getOrCreateScope(scopeGID(), nil)
 	if s.layoutDepth == 0 {
 		layoutCount.Add(1)
 	}
 	s.layoutDepth++
-	if s.measuring != nil {
+	if s.layoutMeasuring && s.measuring != nil {
 		s.measuring(src, version)
 	}
+	return s
 }
 
 // LeaveLayoutRecord records a read of src at version and leaves layout in a
 // single scope lookup.
 func LeaveLayoutRecord(src LayoutSource, version uint64) {
-	s := peekCurrent()
+	LeaveLayoutRecordIn(peekCurrent(), src, version)
+}
+
+// LeaveLayoutRecordIn closes the layout entered on s.
+func LeaveLayoutRecordIn(s *Scope, src LayoutSource, version uint64) {
 	if s == nil {
 		if Debug {
 			ReportOnce("layout-depth-underflow",
@@ -423,7 +466,7 @@ func LeaveLayoutRecord(src LayoutSource, version uint64) {
 		}
 		return
 	}
-	if s.measuring != nil {
+	if s.layoutMeasuring && s.measuring != nil {
 		s.measuring(src, version)
 	}
 	if s.layoutDepth <= 0 {
@@ -448,7 +491,7 @@ func LeaveLayoutRecord(src LayoutSource, version uint64) {
 // between frames reads its probe's clock, until ClearRunningLoop or another
 // loop replaces it.
 func SetRunningLoop(loop any) {
-	gid := goroutineID()
+	gid := scopeGID()
 	if loop == nil {
 		if s := peekScope(gid); s != nil {
 			s.loop = nil
@@ -482,7 +525,7 @@ func ClearRunningLoop(loop any) {
 // written while one goroutine lays out must not keep another's writes from
 // scheduling a frame.
 func EnterLayout() func() {
-	s := getOrCreateScope(goroutineID(), nil)
+	s := getOrCreateScope(scopeGID(), nil)
 	if s.layoutDepth == 0 {
 		layoutCount.Add(1)
 	}
@@ -545,7 +588,7 @@ func LayoutDepth() int {
 // from a detected layout-depth leak.
 func SetLayoutDepth(n int) {
 	n = max(n, 0)
-	gid := goroutineID()
+	gid := scopeGID()
 	if n == 0 {
 		if s := peekScope(gid); s != nil {
 			if s.layoutDepth > 0 {
@@ -566,7 +609,7 @@ func SetLayoutDepth(n int) {
 // SwapMemory makes m what the running goroutine's builders remember values
 // in and returns what it replaces. The reactive package only keeps it.
 func SwapMemory(m any) (prev any) {
-	gid := goroutineID()
+	gid := scopeGID()
 	if m == nil {
 		s := peekScope(gid)
 		if s == nil {
@@ -583,7 +626,7 @@ func SwapMemory(m any) (prev any) {
 
 // DefaultWorld returns this goroutine's unattached world, calling init on first use.
 func DefaultWorld(init func() any) any {
-	s := getOrCreateScope(goroutineID(), nil)
+	s := getOrCreateScope(scopeGID(), nil)
 	if s.world == nil && init != nil {
 		s.world = init()
 	}
@@ -604,4 +647,16 @@ func Memory() any {
 		return s.memory
 	}
 	return nil
+}
+
+// runtime.Stack serializes traceback printing internally. Queue concurrent
+// lookups here so competing frame loops park instead of contending inside
+// the runtime for every stack frame.
+var stackMu sync.Mutex
+
+func scopeGID() int64 {
+	stackMu.Lock()
+	id := goroutineID()
+	stackMu.Unlock()
+	return id
 }

@@ -21,10 +21,29 @@ type Writable[T any] interface {
 
 type AnyReader interface{ getAnyIn(*Scope) any }
 
-func Get[T any](src Source[T]) T                     { return src.getIn(peekCurrent()) }
-func GetIn[T any](sc *Scope, src Source[T]) T        { return src.getIn(sc) }
-func GetAny(src AnyReader) any                       { return src.getAnyIn(peekCurrent()) }
-func Peek[T any](src Source[T]) T                    { return Untrack(func() T { return Get(src) }) }
+func Get[T any](src Source[T]) T {
+	if !Debug && listenerCount.Load() == 0 && measuringCount.Load() == 0 {
+		return src.getIn(nil)
+	}
+	return src.getIn(peekCurrent())
+}
+
+func GetIn[T any](sc *Scope, src Source[T]) T { return src.getIn(sc) }
+
+func GetAny(src AnyReader) any {
+	if !Debug && listenerCount.Load() == 0 && measuringCount.Load() == 0 {
+		return src.getAnyIn(nil)
+	}
+	return src.getAnyIn(peekCurrent())
+}
+
+func Peek[T any](src Source[T]) T {
+	if !Debug {
+		return src.getIn(nil)
+	}
+	return Untrack(func() T { return Get(src) })
+}
+
 func Set[T any](dst Binding[T], v T)                 { dst.setIn(peekCurrent(), v) }
 func SetIn[T any](sc *Scope, dst Binding[T], v T)    { dst.setIn(sc, v) }
 func Update[T any](dst *StateValue[T], fn func(T) T) { dst.update(fn) }

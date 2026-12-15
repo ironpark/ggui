@@ -193,7 +193,7 @@ func (s envScope) leave() { s.w.envAt, s.w.envSet = s.env, s.set }
 
 // enterEnv makes env what CurrentEnv returns on the running world until
 // the returned scope's leave.
-func enterEnv(env Env) envScope { return envScope{activeWorld(), env, true}.enter() }
+func enterEnv(env Env) envScope { return envScope{env.world(), env, true}.enter() }
 
 // TextDirection is the direction a subtree reads in: left to right, as
 // English does, or right to left, as Arabic and Hebrew do. The zero value
@@ -466,11 +466,19 @@ func (s TextStyle) resolved() TextStyle {
 	return s
 }
 
+func (e Env) world() *world {
+	if e.w != nil {
+		return e.w
+	}
+	return activeWorld()
+}
+
 // Env is the set of inherited values a widget lays out under. The runtime
 // hands the root one to the tree; containers pass it down unchanged, and
 // Styled or Provide hand their child a modified copy. It is a value: adding
 // to it never changes the parent's.
 type Env struct {
+	w    *world
 	text TextStyle
 	vals *envNode
 	rev  uint64 // advanced by every change; Cached compares it
@@ -483,9 +491,10 @@ var envRev atomic.Uint64
 func nextRev() uint64 { return envRev.Add(1) }
 
 type envNode struct {
-	key  *byte // the EnvKey's id: a pointer, which an interface holds without allocating
-	val  any
-	next *envNode
+	viewportRead *atomic.Bool
+	key          *byte // the EnvKey's id: a pointer, which an interface holds without allocating
+	val          any
+	next         *envNode
 }
 
 // Text returns the inherited text style, the base a Text merges its own
@@ -517,6 +526,7 @@ func (e Env) WithTextReplaced(s TextStyle) Env {
 	val := any(s)
 	out, ok, hashable := e.memo(textKey, val)
 	if ok {
+		out.w = e.w
 		return out
 	}
 	out = e
@@ -701,7 +711,7 @@ func (e Env) With[T any](k EnvKey[T], v T) Env {
 			return e
 		}
 	}
-	cur, exists := e.Get(k)
+	cur, exists := e.lookup(k, false)
 	if exists && k.equal(cur, v) {
 		return e
 	}
@@ -712,10 +722,11 @@ func (e Env) With[T any](k EnvKey[T], v T) Env {
 	// is not a pointer allocates. The Env last derived from e under k is
 	// found without: when it holds v already, as it does on a frame where
 	// nothing changed, it is the answer.
-	m := &activeWorld().envMemo
+	m := &e.world().envMemo
 	lastKey := derivedKey{from: e.rev, key: k.id, val: envLastDerived{}}
 	if last, ok := m.get(lastKey); ok {
-		if lv, _ := last.Get(k); k.equal(lv, v) {
+		if lv, _ := last.lookup(k, false); k.equal(lv, v) {
+			last.w = e.w
 			return last
 		}
 	}
@@ -735,12 +746,13 @@ func (e Env) derive(key *byte, val any, exists, safeHash bool) Env {
 	var out Env
 	var ok, hashable bool
 	if safeHash {
-		out, ok = activeWorld().envMemo.get(derivedKey{e.rev, key, val})
+		out, ok = e.world().envMemo.get(derivedKey{e.rev, key, val})
 		hashable = true
 	} else {
 		out, ok, hashable = e.memo(key, val)
 	}
 	if ok {
+		out.w = e.w
 		return out
 	}
 	out = e
@@ -748,6 +760,9 @@ func (e Env) derive(key *byte, val any, exists, safeHash bool) Env {
 		out.vals = withEnvValue(e.vals, key, val)
 	} else {
 		out.vals = &envNode{key: key, val: val, next: e.vals}
+	}
+	if _, ok := val.(viewportValue); ok && e.w != nil {
+		out.vals.viewportRead = new(atomic.Bool)
 	}
 	out.rev = nextRev()
 	if hashable {
@@ -760,7 +775,7 @@ func (e Env) derive(key *byte, val any, exists, safeHash bool) Env {
 // hash by: the Envs derived from e under k are kept in a list and found by
 // k.same.
 func (e Env) withSame[T any](k EnvKey[T], v T, exists bool) Env {
-	m := &activeWorld().envMemo.same
+	m := &e.world().envMemo.same
 	key := derivedKey{from: e.rev, key: k.id}
 	derived := m.get(key)
 	for i, d := range derived {
@@ -769,7 +784,9 @@ func (e Env) withSame[T any](k EnvKey[T], v T, exists bool) Env {
 				copy(derived[1:i+1], derived[:i])
 				derived[0] = d
 			}
-			return d.out
+			out := d.out
+			out.w = e.w
+			return out
 		}
 	}
 	out := e
@@ -808,7 +825,7 @@ func withEnvValue(node *envNode, key *byte, value any) *envNode {
 				} else {
 					next = cur.next
 				}
-				buf[i] = envNode{key: src.key, val: src.val, next: next}
+				buf[i] = envNode{viewportRead: src.viewportRead, key: src.key, val: src.val, next: next}
 			}
 			return &buf[0]
 		}
@@ -940,7 +957,7 @@ func (e Env) memo(key, val any) (out Env, ok, hashable bool) {
 	if !isHashable(val) {
 		return Env{}, false, false
 	}
-	out, ok = activeWorld().envMemo.get(derivedKey{e.rev, key, val})
+	out, ok = e.world().envMemo.get(derivedKey{e.rev, key, val})
 	return out, ok, true
 }
 
@@ -1090,16 +1107,50 @@ func hashableStruct(v reflect.Value) bool {
 // remember keeps out as the Env derived from e with key and val, for the
 // same derivation to yield the same revision.
 func (e Env) remember(key, val any, out Env) {
-	activeWorld().envMemo.put(derivedKey{e.rev, key, val}, out)
+	e.world().envMemo.put(derivedKey{e.rev, key, val}, out)
 }
 
 // Get returns the nearest value stored under k, if any ancestor set one.
 func (e Env) Get[T any](k EnvKey[T]) (T, bool) {
+	return e.lookup(k, true)
+}
+
+// With compares bindings without consuming them. Only a caller reading
+// the viewport makes a cache depend on its position.
+func (e Env) lookup[T any](k EnvKey[T], observe bool) (T, bool) {
 	for n := e.vals; n != nil; n = n.next {
 		if n.key == k.id {
+			if observe && n.viewportRead != nil {
+				n.viewportRead.Store(true)
+			}
 			return n.val.(T), true
 		}
 	}
 	var zero T
 	return zero, false
+}
+
+type viewportValue interface{ GGUIViewport(widgetseal.Token) }
+
+// A scroll changes the viewport bindings on every step. During a frame,
+// the loop owns the lifetime of the measured tree. Reuse a measurement
+// only when the changed bindings are unobserved viewports. Persistent copies
+// of a binding share its read bit, including those under nested caches.
+func (e Env) onlyUnreadViewportChanged(other Env) bool {
+	if e.w == nil || e.w != other.w || !xutil.Same(e.text, other.text) {
+		return false
+	}
+	changed := false
+	for a, b := e.vals, other.vals; a != b; a, b = a.next, b.next {
+		if a == nil || b == nil || a.key != b.key {
+			return false
+		}
+		if !xutil.Same(a.val, b.val) {
+			if a.viewportRead == nil || b.viewportRead == nil || a.viewportRead.Load() {
+				return false
+			}
+			changed = true
+		}
+	}
+	return changed
 }

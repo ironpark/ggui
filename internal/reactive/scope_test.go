@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// A layout recorder sees every read, tracked or not, and a nested Measure
+// A recorder sees Get calls even inside Untrack, and a nested Measure
 // sees only its own and then hands the outer recorder back.
 func TestMeasureRecordsReadsAndNests(t *testing.T) {
 	t.Parallel()
@@ -21,7 +21,7 @@ func TestMeasureRecordsReadsAndNests(t *testing.T) {
 		}
 		Get(a)
 		Measure(func(src LayoutSource, _ uint64) { inner = append(inner, src) }, func() {
-			Peek(b)
+			Untrack(func() int { return Get(b) })
 		})
 		Record(b, 7)
 	})
@@ -170,5 +170,36 @@ func TestGoroutineIDZeroAllocs(t *testing.T) {
 	}
 	if allocs := testing.AllocsPerRun(50, func() { _ = GoroutineID() }); allocs != 0 {
 		t.Fatalf("GoroutineID() allocated %v times, want 0", allocs)
+	}
+}
+
+func TestPeekMeasurement(t *testing.T) {
+	t.Parallel()
+	s := State(1)
+	reads := 0
+	Measure(func(LayoutSource, uint64) { reads++ }, func() {
+		if Peek(s) != 1 {
+			t.Fatal("wrong snapshot")
+		}
+	})
+	if (reads != 0) != Debug {
+		t.Fatalf("Peek recorded %d reads with Debug=%v", reads, Debug)
+	}
+}
+
+func TestLayoutRecorderIsolation(t *testing.T) {
+	t.Parallel()
+	s := State(1)
+	layout, paint := 0, 0
+	MeasureLayout(func(LayoutSource, uint64) { layout++ }, func() {
+		RecordLayout(s, 0)
+		Measure(func(LayoutSource, uint64) { paint++ }, func() {
+			RecordLayout(s, 0)
+			Get(s)
+		})
+		RecordLayout(s, 0)
+	})
+	if layout != 2 || paint != 1 {
+		t.Fatalf("got %d layout and %d paint reads", layout, paint)
 	}
 }

@@ -929,3 +929,44 @@ func TestShrinkableAroundNothingTakesNoGap(t *testing.T) {
 		t.Fatalf("the child after an absent Shrinkable is at %v, want 15: one gap from the first", last.Origin.X)
 	}
 }
+
+func TestCachedScrollViewportDependencies(t *testing.T) {
+	t.Parallel()
+	var root ggui.Env
+	p := ggui.NewProbe(ggui.FromFuncs(func(c ggui.Constraints, e ggui.Env) ggui.Size {
+		root = e
+		return c.Constrain(ggui.Size{})
+	}, func(*ggui.Canvas, ggui.Rect) {}), ggui.Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	for _, observed := range []bool{false, true} {
+		calls := 0
+		key := ggui.NewEnvKey[int]("other")
+		base := root.With(key, 1)
+		child := ggui.Cached(ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+			calls++
+			if observed {
+				// Replacing an older binding copies the viewport node.
+				vp, _ := ScrollViewportOf(env.With(key, 2))
+				return ggui.Sz(vp.Offset, 1)
+			}
+			return ggui.Sz(1, 1)
+		}, func(*ggui.Canvas, ggui.Rect) {}))
+		measure := func(e ggui.Env, offset float64) ggui.Size {
+			return child.Layout(ggui.Loose(ggui.Sz(100, 100)), e.With(viewportKey, ScrollViewport{Offset: offset}))
+		}
+		measure(base, 10)
+		got := measure(base, 20)
+		if observed && (calls != 2 || got.W != 20) {
+			t.Fatalf("viewport read: %d calls, size %v", calls, got)
+		}
+		if !observed && calls != 1 {
+			t.Fatalf("unread viewport caused %d layouts", calls)
+		}
+		before := calls
+		measure(base.With(key, 3), 30)
+		if calls != before+1 {
+			t.Fatal("changed inherited value did not invalidate cache")
+		}
+	}
+}

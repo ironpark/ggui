@@ -362,3 +362,20 @@ func TestCachedWidgetRecordSteadyStateZeroAlloc(t *testing.T) {
 		t.Fatalf("steady-state CachedWidget re-layout allocated %v times, want 0", allocs)
 	}
 }
+
+func TestLayoutSlotGuardUsesBoundWorld(t *testing.T) {
+	w := new(world)
+	env := Env{w: w}
+	parent := new(int)
+	if n := testing.AllocsPerRun(100, func() {
+		defer EnterLayoutSlotIn(env, parent, 1).Leave()
+		if len(w.layoutSlots) != 1 {
+			t.Fatal("slot opened on wrong world")
+		}
+	}); n != 0 {
+		t.Fatalf("layout slot allocated %v times", n)
+	}
+	if InLayoutSlotIn(env) {
+		t.Fatal("slot remained open")
+	}
+}

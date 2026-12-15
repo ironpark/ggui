@@ -261,7 +261,7 @@ func (b *BoxWidget) BindRadius(src ggui.Source[float64]) *BoxWidget {
 func (b *BoxWidget) Clip() *BoxWidget {
 	d := b.decorate()
 	if d.paintClipped == nil {
-		d.paintClipped = func(dst *ggui.Canvas) { dst.Paint(b.child, d.childAt) }
+		d.paintClipped = func(dst *ggui.Canvas) { dst.PaintSlot(b, 0, b.child, d.childAt) }
 	}
 	return b
 }
@@ -547,16 +547,16 @@ func (b *BoxWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	var measure layout.MeasureFunc
 	if b.child != nil {
-		defer ggui.EndParentLayout(b)
+		defer ggui.EndParentLayoutIn(env, b)
 		measure = func(_ int, c ggui.Constraints) layout.Measurement {
-			defer ggui.EnterLayoutSlot(b, 0)()
+			defer ggui.EnterLayoutSlotIn(env, b, 0).Leave()
 			return measureWidget(b.child, c, env)
 		}
 	}
 	result := layout.BoxWithLimits(c, inset, limits, measure)
 	b.childRect = result.Child
 	b.renderSize = result.RenderSize
-	ggui.StoreSlotState(b, boxGeometry{b.childRect, b.renderSize})
+	ggui.StoreSlotStateIn(env, b, boxGeometry{b.childRect, b.renderSize})
 	b.laidOut = true
 	return result.Size
 }
@@ -600,8 +600,8 @@ type boxGeometry struct {
 	renderSize ggui.Size
 }
 
-func (b *BoxWidget) geometry() boxGeometry {
-	if g, ok := ggui.LoadSlotState[boxGeometry](b); ok {
+func (b *BoxWidget) geometry(dst *ggui.Canvas) boxGeometry {
+	if g, ok := ggui.LoadSlotStateFrom[boxGeometry](dst, b); ok {
 		return g
 	}
 	return boxGeometry{b.childRect, b.renderSize}
@@ -611,7 +611,7 @@ func (b *BoxWidget) renderedRect(r ggui.Rect) ggui.Rect {
 	if b == nil {
 		return r
 	}
-	return b.geometry().renderedRect(b, r)
+	return b.geometry(nil).renderedRect(b, r)
 }
 
 func (g boxGeometry) renderedRect(b *BoxWidget, r ggui.Rect) ggui.Rect {
@@ -642,7 +642,7 @@ func (b *BoxWidget) shadowMargin(r ggui.Rect) ggui.Rect {
 
 // Paint implements Widget.
 func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	g := b.geometry()
+	g := b.geometry(dst)
 	boxRect := g.renderedRect(b, r)
 	damageRect := b.shadowMargin(boxRect)
 	fillCol := b.fill.shown
@@ -688,9 +688,8 @@ func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	if b.child != nil {
 		at := ggui.Rct(boxRect.Origin.Add(g.childRect.Origin), g.childRect.Size)
-		defer ggui.EnterPaintSlot(b, 0)()
 		if b.deco == nil || b.deco.paintClipped == nil {
-			dst.Paint(b.child, at)
+			dst.PaintSlot(b, 0, b.child, at)
 		} else {
 			b.deco.childAt = at
 			// To the border's own inner edge, which in a squircle is no smaller

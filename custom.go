@@ -482,7 +482,7 @@ func (b CustomWidget) instantiate(m *Mount) CustomNode {
 }
 
 func (b CustomWidget) Layout(c Constraints, env Env) Size {
-	w := activeWorld()
+	w := env.world()
 	cm := w.resolveCustomMountForLayout(b, env)
 	return cm.layout(c, env)
 }
@@ -586,13 +586,13 @@ func (s StableWidget) resolveOwner() *reactive.Computation {
 
 // Layout implements Widget.
 func (s StableWidget) Layout(c Constraints, env Env) Size {
-	w := activeWorld()
+	w := env.world()
 	owner := s.resolveOwner()
 	outerCache, _ := env.Get(cacheOwner)
 	leave := w.enterStableLayoutSlot(s.id, outerCache)
 	defer func() {
-		leave()
-		EndParentLayout(s.id)
+		leave.Leave()
+		EndParentLayoutIn(env, s.id)
 	}()
 	innerEnv := env.With(stableEnvKey, stableEnvVal{id: s.id, owner: owner, outerCache: outerCache})
 	return MeasureWidget(s.child, c, innerEnv)
@@ -614,14 +614,14 @@ func (s StableWidget) Paint(dst *Canvas, r Rect) {
 // Baseline implements Baseliner: the child's.
 func (s StableWidget) Baseline() (float64, bool) {
 	leave := activeWorld().enterStableLayoutSlot(s.id, nil)
-	defer leave()
+	defer leave.Leave()
 	return BaselineOf(s.child)
 }
 
 // Vacant implements Vacant: the child's.
 func (s StableWidget) Vacant() bool {
 	leave := activeWorld().enterStableLayoutSlot(s.id, nil)
-	defer leave()
+	defer leave.Leave()
 	return IsVacant(s.child)
 }
 
@@ -782,7 +782,7 @@ func (cm *customMount) layout(c Constraints, env Env) Size {
 	var sz Size
 	func() {
 		defer tok.expire()
-		defer EndParentLayout(cm)
+		defer EndParentLayoutIn(env, cm)
 		sz = cm.node.Layout(&lc, c)
 	}()
 	sz = c.Constrain(sz)
@@ -950,8 +950,7 @@ func (e *customSlotEntry) measure(c Constraints, env Env) (Size, bool, float64, 
 		sz := e.childMount.layout(c, env)
 		return sz, e.childMount.absent, e.childMount.baseline, e.childMount.hasBaseline
 	}
-	leave := EnterLayoutSlot(e.parent, e.index)
-	defer leave()
+	defer EnterLayoutSlotIn(env, e.parent, e.index).Leave()
 	sz := MeasureWidget(e.widget, c, env)
 	base, hasBase := BaselineOf(e.widget)
 	return sz, IsVacant(e.widget), base, hasBase
@@ -1259,28 +1258,37 @@ func (r *customRegistry) detachParentKey(parent any, key mountKey) {
 }
 
 // EnterLayoutSlot establishes parent's child slot as the active Layout mount
-// slot for Custom widgets laid out inside it, returning a zero-allocation pop
+// slot for Custom widgets laid out inside it, returning a pop
 // function. Re-entering the same (parent, slot) within a pass resolves the
 // exact same Custom mount with zero remounts.
 func EnterLayoutSlot(parent any, slot int) func() {
-	w := activeWorld()
+	return EnterLayoutSlotIn(Env{}, parent, slot).Leave
+}
+
+// LayoutSlotGuard retains the world that owns the entered slot.
+type LayoutSlotGuard struct{ w *world }
+
+// EnterLayoutSlotIn opens a child slot in env's world.
+func EnterLayoutSlotIn(env Env, parent any, slot int) LayoutSlotGuard {
+	w := env.world()
 	w.layoutSlots = append(w.layoutSlots, activeSlot{parent: parent, slot: slot})
 	if w.custom != nil && len(w.custom.mountsByParent[parent]) > 0 {
 		pv := w.custom.parentVisitFor(parent)
 		pv.visitedSlots[slot] = pv.gen
 	}
-	return popLayoutSlot
+	return LayoutSlotGuard{w}
 }
 
-func popLayoutSlot() {
-	w := activeWorld()
+// Leave closes the active slot in its original world.
+func (g LayoutSlotGuard) Leave() {
+	w := g.w
 	if n := len(w.layoutSlots); n > 0 {
 		w.layoutSlots[n-1] = activeSlot{}
 		w.layoutSlots = w.layoutSlots[:n-1]
 	}
 }
 
-func (w *world) enterStableLayoutSlot(id *stableID, outerCache *CachedWidget) func() {
+func (w *world) enterStableLayoutSlot(id *stableID, outerCache *CachedWidget) LayoutSlotGuard {
 	w.layoutSlots = append(w.layoutSlots, activeSlot{
 		parent:     id,
 		slot:       0,
@@ -1291,14 +1299,19 @@ func (w *world) enterStableLayoutSlot(id *stableID, outerCache *CachedWidget) fu
 		pv := w.custom.parentVisitFor(id)
 		pv.visitedSlots[0] = pv.gen
 	}
-	return popLayoutSlot
+	return LayoutSlotGuard{w}
 }
 
 // EndParentLayout finishes a parent container's Layout pass and sweeps any
 // direct child Custom mounts under parent that were not visited in this pass
 // (unless shielded by an inner CachedWidget cache hit in a visited slot).
 func EndParentLayout(parent any) {
-	w := activeWorld()
+	EndParentLayoutIn(Env{}, parent)
+}
+
+// EndParentLayoutIn finishes a parent layout in env's world.
+func EndParentLayoutIn(env Env, parent any) {
+	w := env.world()
 	if w.custom == nil {
 		return
 	}

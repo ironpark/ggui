@@ -62,7 +62,7 @@ func Derived[T any](fn func() T) *DerivedValue[T] {
 	e := &Computation{
 		origin: effectOrigin(),
 	}
-	e.fn = func() { m.compute() }
+	e.callback = func() { m.compute() }
 	e.onVersion = func() { m.ensureFresh(false) }
 	e.onLastUnsub = func() { m.disconnect() }
 	m.eff = e
@@ -89,20 +89,12 @@ func (m *DerivedValue[T]) compute() {
 	}()
 
 	var newDeps []depVer
-	outer := sc.measuring
-	if outer == nil {
-		measuringCount.Add(1)
-	}
-	sc.measuring = func(src LayoutSource, version uint64) {
+	outer, wasLayout := sc.measuring, sc.layoutMeasuring
+	sc.setRecorder(func(src LayoutSource, version uint64) {
 		newDeps = append(newDeps, depVer{src: src, ver: version})
-	}
+	}, false)
 	value := func() T {
-		defer func() {
-			if outer == nil {
-				measuringCount.Add(-1)
-			}
-			sc.measuring = outer
-		}()
+		defer sc.setRecorder(outer, wasLayout)
 		return m.fn()
 	}()
 	m.sig.store(sc, value)
@@ -134,10 +126,12 @@ func (m *DerivedValue[T]) ensureFresh(wantConnect bool) {
 		sc := pushScope(nil)
 		m.eff.running = true
 		prevListener, prevOwner := sc.listener, sc.owner
-		sc.listener, sc.owner = nil, nil
+		sc.setListener(nil)
+		sc.owner = nil
 		completed := false
 		defer func() {
-			sc.listener, sc.owner = prevListener, prevOwner
+			sc.setListener(prevListener)
+			sc.owner = prevOwner
 			m.eff.running = false
 			if !completed && !m.eff.disposed {
 				m.eff.state = stateDirty

@@ -600,17 +600,18 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 // PaintSlot paints w into r within parent's slot so stateful Custom mounts
 // match their Layout slot identity even when Paint order differs from Layout order.
 func (c *Canvas) PaintSlot(parent any, slot int, w Widget, r Rect) {
-	if c != nil {
-		if wr := c.fs().world; wr != nil {
-			wr.paintSlots = append(wr.paintSlots, activeSlot{parent: parent, slot: slot})
-			defer wr.popPaintSlot()
-			c.Paint(w, r)
-			return
-		}
-	}
-	leave := EnterPaintSlot(parent, slot)
-	defer leave()
+	wr := canvasWorld(c)
+	wr.paintSlots = append(wr.paintSlots, activeSlot{parent: parent, slot: slot})
+	defer wr.popPaintSlot()
 	c.Paint(w, r)
+}
+
+// PaintFocusSlot reports focus as PaintFocus does, within parent's child slot.
+func (c *Canvas) PaintFocusSlot(parent any, slot int, w Widget, r Rect) bool {
+	wr := canvasWorld(c)
+	wr.paintSlots = append(wr.paintSlots, activeSlot{parent: parent, slot: slot})
+	defer wr.popPaintSlot()
+	return c.PaintFocus(w, r)
 }
 
 // Pointer returns where the mouse cursor was when this frame began, in

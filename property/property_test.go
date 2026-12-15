@@ -18,7 +18,7 @@ type read struct {
 // measure runs fn under a layout recorder and returns the reads it reported.
 func measure(fn func()) []read {
 	var reads []read
-	reactive.Measure(func(src reactive.LayoutSource, v uint64) { reads = append(reads, read{src, v}) }, fn)
+	reactive.MeasureLayout(func(src reactive.LayoutSource, v uint64) { reads = append(reads, read{src, v}) }, fn)
 	return reads
 }
 
@@ -401,5 +401,12 @@ func TestEqualRegisterEqualPlainNamedFloatAndTypedNilColor(t *testing.T) {
 	}
 	if Equal[*color.RGBA](nil, &color.RGBA{}) {
 		t.Fatal("nil *color.RGBA compared equal to non-nil *color.RGBA")
+	}
+}
+
+func TestOwnerLayoutGuardAllocations(t *testing.T) {
+	var o Owner
+	if n := testing.AllocsPerRun(100, func() { defer o.Layout().EndLayout() }); n != 0 {
+		t.Fatalf("Layout guard allocated %v times", n)
 	}
 }

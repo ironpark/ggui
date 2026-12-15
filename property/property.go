@@ -70,7 +70,7 @@ func (o *Owner) LayoutVersion() uint64 { return o.version }
 // when it enters layout some other way.
 func (o *Owner) Read() {
 	o.mounted = true
-	reactive.Record(o, o.version)
+	reactive.RecordLayout(o, o.version)
 }
 
 // Changed marks the configuration changed: measurements that read it are
@@ -91,11 +91,21 @@ func (o *Owner) Changed() {
 //
 //	defer w.props.Layout().EndLayout()
 //
-// It returns o rather than a closure so that it allocates nothing.
-func (o *Owner) Layout() *Owner {
+// The guard retains the scope until EndLayout without allocating.
+func (o *Owner) Layout() LayoutGuard {
 	o.mounted = true
-	reactive.EnterLayoutRecord(o, o.version)
-	return o
+	return LayoutGuard{o, reactive.EnterLayoutRecord(o, o.version)}
+}
+
+// LayoutGuard closes one Layout call on the goroutine that entered it.
+type LayoutGuard struct {
+	o  *Owner
+	sc *reactive.Scope
+}
+
+// EndLayout records the final revision and leaves layout.
+func (g LayoutGuard) EndLayout() {
+	reactive.LeaveLayoutRecordIn(g.sc, g.o, g.o.version)
 }
 
 // EndLayout records the final revision and leaves the layout Layout entered.

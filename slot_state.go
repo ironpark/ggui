@@ -60,7 +60,12 @@ func (w *world) slotStates(cache *CachedWidget, root any) *slotStates {
 // StoreSlotState saves layout data for this placement of owner, a comparable
 // widget identity. Outside a slot the widget uses its own fields instead.
 func StoreSlotState[T any](owner any, v T) {
-	w := activeWorld()
+	StoreSlotStateIn(Env{}, owner, v)
+}
+
+// StoreSlotStateIn saves placement data in the layout environment's world.
+func StoreSlotStateIn[T any](env Env, owner any, v T) {
+	w := env.world()
 	if len(w.layoutSlots) == 0 {
 		return
 	}
@@ -80,7 +85,12 @@ func StoreSlotState[T any](owner any, v T) {
 // LoadSlotState retrieves layout data for owner in the active child slot.
 // It returns false outside a slot or if no matching state has been stored.
 func LoadSlotState[T any](owner any) (T, bool) {
-	w := activeWorld()
+	return LoadSlotStateFrom[T](nil, owner)
+}
+
+// LoadSlotStateFrom retrieves placement data from the canvas's world.
+func LoadSlotStateFrom[T any](dst *Canvas, owner any) (T, bool) {
+	w := canvasWorld(dst)
 	slots, cache := w.layoutSlots, w.layoutCache
 	if len(slots) == 0 {
 		slots = w.paintSlots
@@ -107,3 +117,6 @@ func LoadSlotState[T any](owner any) (T, bool) {
 // InLayoutSlot reports whether a parent has established a child slot.
 // Containers can skip copying borrowed engine buffers outside a slot.
 func InLayoutSlot() bool { return len(activeWorld().layoutSlots) != 0 }
+
+// InLayoutSlotIn reports whether env's world has an active layout slot.
+func InLayoutSlotIn(env Env) bool { return len(env.world().layoutSlots) != 0 }

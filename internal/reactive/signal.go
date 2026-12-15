@@ -402,9 +402,11 @@ func Build[T any](fn func() T) T { return untracked(pushScope(nil), true, fn) }
 // incremented sc.depth.
 func untracked[T any](sc *Scope, building bool, fn func() T) T {
 	prev, wasBuilding := sc.listener, sc.building
-	sc.listener, sc.building = nil, building
+	sc.setListener(nil)
+	sc.building = building
 	defer func() {
-		sc.listener, sc.building = prev, wasBuilding
+		sc.setListener(prev)
+		sc.building = wasBuilding
 		popScope(sc)
 	}()
 	return fn()

@@ -64,7 +64,7 @@ const (
 )
 
 type Computation struct {
-	fn         func()
+	callback   func()
 	state      uint8
 	user       bool
 	persistent bool
@@ -372,7 +372,7 @@ func newComputation(fn func(), user bool) *Computation {
 		}
 		panic("ggui: Observe requires an owner; use Component or Root")
 	}
-	e := &Computation{fn: fn, user: user, origin: effectOrigin(), region: sc.region}
+	e := &Computation{callback: fn, user: user, origin: effectOrigin(), region: sc.region}
 	e.loop, e.rt = owner.loop, owner.rt
 	if e.region == nil {
 		e.region = owner.region
@@ -464,7 +464,8 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 	sc, prevListener, prevOwner := enter(rt, nil, r)
 	ok := false
 	defer func() {
-		sc.listener, sc.owner = prevListener, prevOwner
+		sc.setListener(prevListener)
+		sc.owner = prevOwner
 		if !ok {
 			r.dispose()
 		}
@@ -510,7 +511,8 @@ func WithOwner(owner *Computation, fn func()) {
 	}
 	sc, prevListener, prevOwner := enter(rt, nil, owner)
 	defer func() {
-		sc.listener, sc.owner = prevListener, prevOwner
+		sc.setListener(prevListener)
+		sc.owner = prevOwner
 		popScope(sc)
 	}()
 	fn()
@@ -609,4 +611,12 @@ func (e *Computation) Children() []*Computation {
 		out = append(out, c)
 	}
 	return out
+}
+
+// fn runs while the scheduler has installed e as the listener. Count nested
+// callbacks too, so a zero count always means reads can skip scope lookup.
+func (e *Computation) fn() {
+	listenerCount.Add(1)
+	defer listenerCount.Add(-1)
+	e.callback()
 }

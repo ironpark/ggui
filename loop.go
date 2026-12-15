@@ -1494,6 +1494,7 @@ func ClockTime() time.Time { return activeWorld().frame.raw() }
 // not explicitly set), and the window's decorative-motion pause flag.
 func (l *frameLoop) layoutEnv() Env {
 	env := rootEnv()
+	env.w = l.world()
 	if w, ok := l.host.(*Window); ok && w != nil {
 		if _, explicit := env.Get(WindowKey); !explicit {
 			env = env.With(WindowKey, w)

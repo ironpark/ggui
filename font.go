@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ironpark/ggui/internal/bridge"
 	"github.com/ironpark/ggui/internal/fontsys"
@@ -267,7 +268,7 @@ func SetDefaultFont(f *Font) {
 	reactive.CheckUIThread("SetDefaultFont")
 	w := activeWorld()
 	w.font = f
-	w.fontGen++
+	w.bumpFontGen()
 }
 
 // SetDefaultMonoFont replaces the font DefaultMonoFont draws in, in the
@@ -277,7 +278,7 @@ func SetDefaultMonoFont(f *Font) {
 	reactive.CheckUIThread("SetDefaultMonoFont")
 	w := activeWorld()
 	w.mono = f
-	w.fontGen++
+	w.bumpFontGen()
 }
 
 // fallbackFont returns the font Text uses when none is set.
@@ -327,6 +328,16 @@ func (st TextStyle) face(scale float64) text.Face {
 	return st.Font.f.SpacedFace(size, fontsys.Weight(st.Weight), st.Tracking*size, activeEmoji)
 }
 
+// A world retains its generation even after reverting to inherited fonts.
+var worldFontOverrides atomic.Int32
+
+func (w *world) bumpFontGen() {
+	if w.fontGen == 0 {
+		worldFontOverrides.Add(1)
+	}
+	w.fontGen++
+}
+
 // fontGen changes whenever a measurement made in the active world with the
 // fonts it resolves may no longer hold: a Font changed (fontsys.Generation
 // counts those, which reach every world that measures with it), or the
@@ -336,6 +347,9 @@ func (st TextStyle) face(scale float64) text.Face {
 // holds.
 func fontGen() uint64 {
 	g := fontsys.Generation()
+	if worldFontOverrides.Load() == 0 {
+		return g
+	}
 	for w := range activeWorld().chain() {
 		g += w.fontGen
 	}
@@ -346,6 +360,9 @@ func fontGen() uint64 {
 // nil font included, or nil when it was never called and the system font
 // is used.
 func activeEmoji() *fontsys.EmojiChoice {
+	if worldFontOverrides.Load() == 0 {
+		return nil
+	}
 	for w := range activeWorld().chain() {
 		if w.emoji != nil {
 			return w.emoji
@@ -402,7 +419,7 @@ func SetEmojiFont(f *Font) {
 // setEmoji makes c w's emoji choice, nil to inherit its parent's.
 func setEmoji(w *world, c *fontsys.EmojiChoice) {
 	w.emoji = c
-	w.fontGen++
+	w.bumpFontGen()
 }
 
 // SystemEmojiFont finds the platform color emoji font once, or returns nil.
