@@ -870,6 +870,10 @@ func reactiveLifecycleConfig() stateful.Config[*dagHarness, dagModel] {
 		NewSUT:   newDAG,
 		CloseSUT: (*dagHarness).close,
 		NewModel: func() dagModel { return dagModel{inputs: [4]int{1, 2, 3, 4}} },
+		AfterStep: func(t *homun.T, h *dagHarness, m dagModel) {
+			t.TargetNamed("live_roots", float64(len(m.targets)))
+			t.TargetNamed("computes", float64(h.computes))
+		},
 		CheckInvariant: func(h *dagHarness, m dagModel) error {
 			if !h.rt.Flush() {
 				return fmt.Errorf("acyclic flush did not settle")

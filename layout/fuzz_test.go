@@ -146,10 +146,20 @@ func propFlowAndBoxConstraints(t *homun.T) {
 
 	// 2) Fuzz sc.Flow with raw unclamped Constraints, FlowStyle, Items, and nested BoxWithLimits.
 	var sc Scratch
+	// Count repeat measurements of shrinkable children under a tighter main-axis budget.
+	lastMax := make([]float64, n)
+	redistributions := 0
 	res := sc.Flow(c, FlowStyle{Axis: axis, Gap: gap, Justify: justify, Align: align, Direction: dir}, items, func(i int, childC Constraints) Measurement {
 		sp := specs[i]
 		if sp.absent {
 			return Measurement{Absent: true}
+		}
+		if sp.item.shrinks() {
+			mainMax := axis.Main(childC.Max())
+			if mainMax < lastMax[i] {
+				redistributions++
+			}
+			lastMax[i] = mainMax
 		}
 		br := BoxWithLimits(childC, sp.inset, sp.limits, func(_ int, inner Constraints) Measurement {
 			return Measurement{Size: inner.Constrain(Size{W: sp.wantW, H: sp.wantH})}
@@ -202,6 +212,11 @@ func propFlowAndBoxConstraints(t *homun.T) {
 		effGap = 0
 	}
 	totalContentMain := sumChildMain + effGap*float64(max(presentCount-1, 0))
+	// Favor cases just past the overflow boundary and repeated flex redistribution.
+	if overflow := totalContentMain - effMainMax; overflow > 0 && isFinite(overflow) {
+		t.TargetNamed("tight_overflow", -overflow)
+	}
+	t.TargetNamed("flex_redistributions", float64(redistributions))
 	if (c.Hug&axis.HugAxis()) != AxisNone && effMinMain == 0 && isFinite(effMainMax) && effMainMax > 0 && hasWeighted && totalContentMain < effMainMax-1e-6 {
 		if got := axis.Main(res.Size); got >= effMainMax-1e-6 {
 			t.Fatalf("Flow mainHug+weighted flex inflated main size to %v (mainMax=%v, content=%v, c=%+v)", got, effMainMax, totalContentMain, c)

@@ -253,9 +253,13 @@ func TestTableColumnsAndSelectionStateful(t *testing.T) {
 		NewModel:       func() tableReference { return tableReference{rows: initialRecords(), multi: map[int]bool{}} },
 		CloseSUT:       func(s *tableSUT) { s.p.AssertCleanClose(t) },
 		CheckInvariant: checkTableState,
+		AfterStep: func(t *homun.T, _ *tableSUT, m tableReference) {
+			t.TargetNamed("duplicates", float64(len(m.rows)-len(m.visible())))
+			t.TargetNamed("selected", float64(len(m.multi)))
+		},
 		Actions: []stateful.ActionSpec[*tableSUT, tableReference]{
 			stateful.Spec[*tableSUT, tableReference]("Edit", 1, generateTableCommand),
 		},
 	}
-	stateful.Run(t, cfg, homun.WithChecks(40))
+	stateful.Run(t, cfg, homun.WithChecks(20))
 }

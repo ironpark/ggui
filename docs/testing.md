@@ -169,6 +169,13 @@ matching test in its package. For example, from the repository root run
 HOMUN_REPLAY='<token>' go test -count=1 -run '^TestReactiveLifecycleStateful$' ./internal/reactive
 ```
 
+Use `t.Target(score)` or `t.TargetNamed("live_roots", score)` to guide
+Homun toward larger scores. Only pass finite values. In stateful tests,
+`stateful.Config.AfterStep` observes the initial state and each executed
+step. Homun keeps the highest score per target in each case.
+
+Set `HOMUN_STATS=1` with `go test -v` to see coverage and target statistics.
+Use `HOMUN_NO_TARGET=1` to disable guided search while still recording scores.
 CI sets `HOMUN_CORPUS_STRICT=1` to validate committed
 `testdata/homun/*.replay` files.
 

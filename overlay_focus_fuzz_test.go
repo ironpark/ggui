@@ -227,6 +227,16 @@ func trapConfig(t testing.TB) stateful.Config[*trapSUT, trapModel] {
 		NewModel:       func() trapModel { return trapModel{} },
 		CloseSUT:       func(s *trapSUT) { s.p.AssertCleanClose(t) },
 		CheckInvariant: checkTraps,
+		AfterStep: func(t *homun.T, _ *trapSUT, m trapModel) {
+			open := 0
+			for _, active := range m.open {
+				if active {
+					open++
+				}
+			}
+			t.TargetNamed("open_layers", float64(open))
+			t.TargetNamed("notices", float64(len(m.deadlines)))
+		},
 		Actions: []stateful.ActionSpec[*trapSUT, trapModel]{
 			stateful.Spec[*trapSUT, trapModel]("Input", 1, func(m trapModel) homun.Gen[trapAction] {
 				if m.capture != "" {

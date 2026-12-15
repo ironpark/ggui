@@ -61,6 +61,7 @@ func (s *listScene) mount(limit int) {
 type listModel struct {
 	keys               []int
 	first, next, limit int
+	duplicates         int
 	lru                []int // oldest first, including visible keys at the end
 	counts             map[int]rowCounts
 }
@@ -72,6 +73,7 @@ func (m *listModel) refresh() {
 			unique = append(unique, k)
 		}
 	}
+	m.duplicates = len(m.keys) - len(unique)
 	m.first = min(m.first, max(0, len(unique)-viewRows))
 	visible := unique[m.first:min(len(unique), m.first+viewRows)]
 	limit := m.limit
@@ -176,6 +178,10 @@ func listConfig() stateful.Config[*listScene, listModel] {
 		NewSUT:   func() *listScene { return &listScene{} },
 		NewModel: func() listModel { return listModel{next: 13, counts: map[int]rowCounts{}} },
 		Actions:  []stateful.ActionSpec[*listScene, listModel]{stateful.Spec[*listScene, listModel]("list", 1, listActions)},
+		AfterStep: func(t *homun.T, _ *listScene, m listModel) {
+			t.TargetNamed("retained_lru", float64(len(m.lru)))
+			t.TargetNamed("duplicates", float64(m.duplicates))
+		},
 		CheckInvariant: func(s *listScene, m listModel) error {
 			if s.duplicateCleanup {
 				return fmt.Errorf("row cleaned up twice")
