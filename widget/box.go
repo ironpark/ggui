@@ -59,9 +59,11 @@ type boxExtra struct {
 	outlineWidth    float64
 	outlineColor    shownColor
 	fillSrc         ggui.Source[color.Color]
+	borderWidthSrc  ggui.Source[float64]
 	borderColorSrc  ggui.Source[color.Color]
 	outlineColorSrc ggui.Source[color.Color]
 	radiusSrc       ggui.Source[float64]
+	paddingSrc      ggui.Source[ggui.EdgeInsets]
 	env             ggui.Env
 }
 
@@ -245,15 +247,31 @@ func (b *BoxWidget) Clip() *BoxWidget {
 
 // Border draws a line of width w in color c inside the box's edge and reserves
 // w on all four sides as border-box inset so the border never overlaps the
-// child. Detaches any BindBorderColor source. For a non-layout-occupying stroke
-// such as a focus ring, use Outline.
+// child. Detaches any BindBorderWidth or BindBorderColor source. For a
+// non-layout-occupying stroke such as a focus ring, use Outline.
 func (b *BoxWidget) Border(w float64, c color.Color) *BoxWidget {
 	defer property.Watch(&b.props, &b.borderWidth)()
 	if b.extra != nil {
+		if b.extra.borderWidthSrc != nil {
+			b.extra.borderWidthSrc = nil
+			b.props.Changed()
+		}
 		b.extra.borderColorSrc = nil
 	}
 	b.borderWidth = w
 	b.borderColor.set(c, b.props.Changed)
+	return b
+}
+
+// BindBorderWidth follows a non-nil border width source during layout (for
+// border-box inset) and paint (for the border stroke) without rebuilding the box.
+func (b *BoxWidget) BindBorderWidth(src ggui.Source[float64]) *BoxWidget {
+	property.Require(src, "BindBorderWidth")
+	ex := b.extras()
+	if !property.Same(ex.borderWidthSrc, src) {
+		ex.borderWidthSrc = src
+		b.props.Changed()
+	}
 	return b
 }
 
@@ -309,17 +327,38 @@ func (b *BoxWidget) Dashed(dash, gap float64) *BoxWidget {
 	return b
 }
 
-// Pad sets padding with the CSS shorthand Insets accepts.
+// Pad sets padding with the CSS shorthand Insets accepts and detaches any
+// BindPadding source.
 func (b *BoxWidget) Pad(sides ...float64) *BoxWidget {
 	defer property.Watch(&b.props, &b.padding)()
+	if b.extra != nil && b.extra.paddingSrc != nil {
+		b.extra.paddingSrc = nil
+		b.props.Changed()
+	}
 	b.padding = ggui.Insets(sides...)
 	return b
 }
 
-// Padding sets per-side padding.
+// Padding sets per-side padding and detaches any BindPadding source.
 func (b *BoxWidget) Padding(e ggui.EdgeInsets) *BoxWidget {
 	defer property.Watch(&b.props, &b.padding)()
+	if b.extra != nil && b.extra.paddingSrc != nil {
+		b.extra.paddingSrc = nil
+		b.props.Changed()
+	}
 	b.padding = e
+	return b
+}
+
+// BindPadding follows a non-nil padding source during layout without rebuilding
+// the box.
+func (b *BoxWidget) BindPadding(src ggui.Source[ggui.EdgeInsets]) *BoxWidget {
+	property.Require(src, "BindPadding")
+	ex := b.extras()
+	if !property.Same(ex.paddingSrc, src) {
+		ex.paddingSrc = src
+		b.props.Changed()
+	}
 	return b
 }
 
@@ -467,6 +506,12 @@ func (b *BoxWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if ex := b.extra; ex != nil {
 		ex.env = env
 		ex.outlineColor.layout(env)
+		if ex.borderWidthSrc != nil {
+			b.borderWidth = ex.borderWidthSrc.Get()
+		}
+		if ex.paddingSrc != nil {
+			b.padding = ex.paddingSrc.Get()
+		}
 		limits.MinW = ex.minW
 		limits.MaxW = ex.maxW
 		limits.MinH = ex.minH
@@ -505,6 +550,7 @@ func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		boxRect = ggui.Rct(r.Origin, ggui.Sz(min(r.Size.W, b.renderSize.W), min(r.Size.H, b.renderSize.H)))
 	}
 	fillCol := b.fill.shown
+	borderW := b.borderWidth
 	borderCol := b.borderColor.shown
 	corners := b.corners
 	var outlineW float64
@@ -512,6 +558,9 @@ func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if ex := b.extra; ex != nil {
 		if ex.fillSrc != nil {
 			fillCol = ggui.ResolveColor(readPaintSource(boxRect, ex.fillSrc), ex.env)
+		}
+		if ex.borderWidthSrc != nil {
+			borderW = ex.borderWidthSrc.Get()
 		}
 		if ex.borderColorSrc != nil {
 			borderCol = ggui.ResolveColor(readPaintSource(boxRect, ex.borderColorSrc), ex.env)
@@ -534,11 +583,11 @@ func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if b.deco != nil {
 		dst.FillGradientRounded(boxRect, corners, b.deco.shownGradient)
 	}
-	if b.borderWidth > 0 {
+	if borderW > 0 {
 		if b.deco != nil && b.deco.dash > 0 {
-			b.paintDashedBorder(dst, boxRect, corners, borderCol)
+			b.paintDashedBorder(dst, boxRect, corners, borderW, borderCol)
 		} else {
-			dst.StrokeRounded(boxRect, corners, b.borderWidth, borderCol)
+			dst.StrokeRounded(boxRect, corners, borderW, borderCol)
 		}
 	}
 	if b.child != nil {
@@ -549,7 +598,7 @@ func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			b.deco.childAt = at
 			// To the border's own inner edge, which in a squircle is no smaller
 			// squircle: content clipped to one would stop short of the border.
-			dst.ClipRoundedInset(boxRect, corners, b.borderWidth, b.deco.paintClipped)
+			dst.ClipRoundedInset(boxRect, corners, borderW, b.deco.paintClipped)
 		}
 	}
 	if outlineW > 0 && outlineCol != nil {
@@ -604,11 +653,10 @@ func Padding(child ggui.Widget, sides ...float64) *BoxWidget {
 	return Box(child).Pad(sides...)
 }
 
-func (b *BoxWidget) paintDashedBorder(dst *ggui.Canvas, r ggui.Rect, corners ggui.Corners, col color.Color) {
+func (b *BoxWidget) paintDashedBorder(dst *ggui.Canvas, r ggui.Rect, corners ggui.Corners, bw float64, col color.Color) {
 	if dst == nil || col == nil {
 		return
 	}
-	bw := b.borderWidth
 	d := b.deco
 	if math.IsNaN(bw) || math.IsInf(bw, 0) || !(r.Size.W > 0) || !(r.Size.H > 0) ||
 		math.IsNaN(r.Origin.X) || math.IsNaN(r.Origin.Y) || math.IsInf(r.Size.W, 0) || math.IsInf(r.Size.H, 0) {

@@ -674,6 +674,17 @@ func (a *AnimatedBoxWidget) Border(w float64, c color.Color) *AnimatedBoxWidget 
 	return animSet(animSet(a, &a.borderWidth, w), &a.border, c)
 }
 
+// BorderWidth sets the border's line width without replacing its color or
+// BindBorderColor binding, easing to each new width.
+func (a *AnimatedBoxWidget) BorderWidth(w float64) *AnimatedBoxWidget {
+	return animSet(a, &a.borderWidth, w)
+}
+
+// BindBorderWidth follows a non-nil reader for the border's line width.
+func (a *AnimatedBoxWidget) BindBorderWidth(r ggui.Readable[float64]) *AnimatedBoxWidget {
+	return animBind(a, &a.borderWidth, r, "BindBorderWidth")
+}
+
 // BindBorderColor follows a non-nil reader for the border's color.
 func (a *AnimatedBoxWidget) BindBorderColor(r ggui.Readable[color.Color]) *AnimatedBoxWidget {
 	return animBind(a, &a.border, r, "BindBorderColor")

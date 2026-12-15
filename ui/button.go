@@ -156,6 +156,7 @@ type ButtonWidget struct {
 	// defaultName as it is.
 	defaultWords func(*Strings) string
 	variant      *ButtonVariant
+	variantSrc   ggui.Source[*ButtonVariant]
 	size         *ButtonSizeVariant
 	style        ButtonStyle
 	padded       bool
@@ -308,12 +309,31 @@ func (b *ButtonWidget) Describe() ggui.SemanticsNode {
 }
 
 // Variant draws the button in v, one of the Button variables such as
-// ButtonOutline or a variant of your own; see NewVariant.
+// ButtonOutline or a variant of your own; see NewVariant. Detaches any
+// BindVariant source.
 func (b *ButtonWidget) Variant(v *ButtonVariant) *ButtonWidget {
 	defer property.Watch(&b.props, &b.variant)()
+	if b.variantSrc != nil {
+		b.variantSrc = nil
+		b.props.Changed()
+	}
 	b.variant = v
 	return b
 }
+
+// BindVariant follows a non-nil variant source without rebuilding the button.
+func (b *ButtonWidget) BindVariant(src ggui.Source[*ButtonVariant]) *ButtonWidget {
+	property.Require(src, "BindVariant")
+	if !property.Same(b.variantSrc, src) {
+		b.variantSrc = src
+		b.props.Changed()
+	}
+	return b
+}
+
+// Primary fills the button with the theme's Primary surface, the default look
+// for the main action.
+func (b *ButtonWidget) Primary() *ButtonWidget { return b.Variant(ButtonPrimary) }
 
 // Outline draws the button as a border around the window's background, with
 // the normal text color, for actions that are not the main one.
@@ -396,6 +416,13 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		b.corner = b.radius
 	}
 	b.box.Radius(b.corner)
+	if b.variantSrc != nil {
+		if v := b.variantSrc.Get(); v != nil {
+			b.variant = v
+		} else {
+			b.variant = ButtonPrimary
+		}
+	}
 	b.style = b.variant.Style(t)
 	contentEnv := b.labelEnv(env, &size)
 	ct := b.content
@@ -493,6 +520,16 @@ type buttonPaint struct {
 // Paint implements Widget.
 func (b *ButtonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := b.theme
+	if b.variantSrc != nil && t != nil {
+		v := b.variantSrc.Get()
+		if v == nil {
+			v = ButtonPrimary
+		}
+		if v != b.variant {
+			b.variant = v
+			b.style = b.variant.Style(t)
+		}
+	}
 	k := buttonPaint{inert: b.IsInert(), toggle: b.toggleValue != nil}
 	b.easeHover(dst, r, &k)
 	if k.inert {

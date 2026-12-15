@@ -167,6 +167,7 @@ type textOpts struct {
 	styleKey      ggui.EnvKey[ggui.TextStyle]
 	styleFallback ggui.TextStyle
 	colorSrc      ggui.Source[color.Color]
+	sizeSrc       ggui.Source[float64]
 	env           ggui.Env
 }
 
@@ -298,10 +299,26 @@ func (t *TextWidget) Italic() *TextWidget {
 	return t
 }
 
-// Size sets the font size in pixels.
+// Size sets the font size in pixels and detaches any BindSize source.
 func (t *TextWidget) Size(px float64) *TextWidget {
 	defer property.Watch(&t.props, &t.style)()
+	if t.opts != nil && t.opts.sizeSrc != nil {
+		t.opts.sizeSrc = nil
+		t.props.Changed()
+	}
 	t.style.Size = px
+	return t
+}
+
+// BindSize follows a non-nil font size source during layout without rebuilding
+// the text widget.
+func (t *TextWidget) BindSize(src ggui.Source[float64]) *TextWidget {
+	property.Require(src, "BindSize")
+	o := t.options()
+	if !property.Same(o.sizeSrc, src) {
+		o.sizeSrc = src
+		t.props.Changed()
+	}
 	return t
 }
 
@@ -470,7 +487,11 @@ func (t *TextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if !ok {
 		style = opts.styleFallback
 	}
-	own := style.Merge(t.style)
+	ts := t.style
+	if opts.sizeSrc != nil {
+		ts.Size = opts.sizeSrc.Get()
+	}
+	own := style.Merge(ts)
 	t.resolved = env.ResolveText(own)
 	t.lineBox = lineHeightSet(env, own)
 	if t.rich != nil {
