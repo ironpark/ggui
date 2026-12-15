@@ -188,19 +188,18 @@ func Align(c Constraints, x, y float64, measure MeasureFunc) SingleResult {
 	return AlignWith(c, AlignStyle{X: x, Y: y}, measure)
 }
 
-// AlignWith positions one child like Align, hugging the child on axes where
-// ShrinkWidth or ShrinkHeight is set unless parent minimums demand more.
+// AlignWith positions one child like Align, respecting c.Hug and any explicit
+// ShrinkWidth or ShrinkHeight axes unless parent minimums demand more.
 func AlignWith(c Constraints, style AlignStyle, measure MeasureFunc) SingleResult {
-	m := measure(0, c.Loosen())
-	wantW := bounded(c.MaxW, m.Size.W)
+	eff := c
 	if style.ShrinkWidth {
-		wantW = m.Size.W
+		eff = eff.Hugging(AxisX)
 	}
-	wantH := bounded(c.MaxH, m.Size.H)
 	if style.ShrinkHeight {
-		wantH = m.Size.H
+		eff = eff.Hugging(AxisY)
 	}
-	size := c.Constrain(Size{W: wantW, H: wantH})
+	m := measure(0, eff.Loosen())
+	size := eff.Expand(m.Size)
 	child := Rect{Origin: Point{X: (size.W - m.Size.W) * style.X, Y: (size.H - m.Size.H) * style.Y}, Size: m.Size}
 	return singleResult(size, child, m)
 }
@@ -214,9 +213,16 @@ func (e EdgeInsets) Horizontal() float64 { return e.Left + e.Right }
 // Vertical returns the top and bottom padding together.
 func (e EdgeInsets) Vertical() float64 { return e.Top + e.Bottom }
 
-// Shrink removes padding from the constraint bounds, flooring at zero.
+// Shrink removes padding from the constraint bounds, flooring at zero and
+// preserving Hug intent.
 func (e EdgeInsets) Shrink(c Constraints) Constraints {
-	return Constraints{MinW: max(c.MinW-e.Horizontal(), 0), MinH: max(c.MinH-e.Vertical(), 0), MaxW: max(c.MaxW-e.Horizontal(), 0), MaxH: max(c.MaxH-e.Vertical(), 0)}
+	return Constraints{
+		MinW: max(c.MinW-e.Horizontal(), 0),
+		MinH: max(c.MinH-e.Vertical(), 0),
+		MaxW: max(c.MaxW-e.Horizontal(), 0),
+		MaxH: max(c.MaxH-e.Vertical(), 0),
+		Hug:  c.Hug,
+	}
 }
 
 // Inflate grows size by the padding.
@@ -246,10 +252,16 @@ func Box(c Constraints, style BoxStyle, measure MeasureFunc) SingleResult {
 	if width > 0 {
 		w := max(clamp(width, c.MinW, c.MaxW)-pad.Horizontal(), 0)
 		inner.MinW, inner.MaxW = w, w
+		inner = inner.Expanding(AxisX)
+	} else if c.MinW > 0 && c.MinW == c.MaxW {
+		inner = inner.Expanding(AxisX)
 	}
 	if height > 0 {
 		h := max(clamp(height, c.MinH, c.MaxH)-pad.Vertical(), 0)
 		inner.MinH, inner.MaxH = h, h
+		inner = inner.Expanding(AxisY)
+	} else if c.MinH > 0 && c.MinH == c.MaxH {
+		inner = inner.Expanding(AxisY)
 	}
 	var m Measurement
 	if measure != nil {

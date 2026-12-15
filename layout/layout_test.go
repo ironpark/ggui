@@ -158,7 +158,7 @@ func TestStretchUnboundedCrossMeasuresSmallerChildrenAgain(t *testing.T) {
 		t.Fatalf("calls %+v", calls)
 	}
 	last := calls[4]
-	if last.i != 0 || last.c != (layout.Constraints{MaxW: 100, MinH: 50, MaxH: 50}) {
+	if last.i != 0 || last.c != (layout.Constraints{MaxW: 100, MinH: 50, MaxH: 50, Hug: layout.AxisX}) {
 		t.Fatalf("second measure %+v", last)
 	}
 

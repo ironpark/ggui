@@ -98,8 +98,11 @@ func (s *Scratch) Flow(c Constraints, f FlowStyle, items []Item, measure Measure
 	n := len(items)
 	s.reset(n)
 	s.mainBounds = slices.Grow(s.mainBounds[:0], n)[:n]
-	b := flowBounds{mainMax: f.main(c.Max()), crossMax: f.cross(c.Max())}
+	b := flowBounds{mainMax: f.main(c.Max()), crossMax: f.cross(c.Max()), crossHug: c.Hug &^ f.Axis.HugAxis()}
 	b.crossMin = f.stretched(b.crossMax, 0)
+	if f.Align == AlignStretch && !math.IsInf(b.crossMax, 1) {
+		b.crossHug = AxisNone
+	}
 	space := s.measureRigid(f, items, measure, b)
 	s.measureFlexible(f, items, measure, space, b)
 	if f.Align == AlignStretch && math.IsInf(b.crossMax, 1) {
@@ -110,7 +113,10 @@ func (s *Scratch) Flow(c Constraints, f FlowStyle, items []Item, measure Measure
 
 // flowBounds are the main- and cross-axis limits Flow measures
 // against.
-type flowBounds struct{ mainMax, crossMin, crossMax float64 }
+type flowBounds struct {
+	mainMax, crossMin, crossMax float64
+	crossHug                    Axes
+}
 
 // flowSpace is what measuring the rigid children left for placing: the
 // free main-axis space the flexible children share, and the gaps and
@@ -149,7 +155,7 @@ func (s *Scratch) measureRigid(f FlowStyle, items []Item, measure MeasureFunc, b
 			shrinking = true
 		default:
 			s.mainBounds[i] = [2]float64{0, max(b.mainMax-used, 0)}
-			settle(i, measure(i, f.constraints(0, s.mainBounds[i][1], b.crossMin, b.crossMax)))
+			settle(i, measure(i, f.constraints(0, s.mainBounds[i][1], b.crossMin, b.crossMax).Hugging(f.Axis.HugAxis()|b.crossHug)))
 		}
 	}
 	if shrinking {
@@ -162,7 +168,7 @@ func (s *Scratch) measureRigid(f FlowStyle, items []Item, measure MeasureFunc, b
 				before := used
 				left := max(b.mainMax-rigid, 0)
 				s.mainBounds[i] = [2]float64{0, left}
-				settle(i, measure(i, f.constraints(0, left, b.crossMin, b.crossMax)))
+				settle(i, measure(i, f.constraints(0, left, b.crossMin, b.crossMax).Hugging(f.Axis.HugAxis()|b.crossHug)))
 				if s.measured[i].Absent {
 					rigid += used - before // the gap it took with it
 				}
@@ -175,7 +181,7 @@ func (s *Scratch) measureRigid(f FlowStyle, items []Item, measure MeasureFunc, b
 				at := f.main(s.measured[i].Size)
 				if item.shrinks() && !s.measured[i].Absent && s.mainBounds[i][1] < left && at >= s.mainBounds[i][1] {
 					s.mainBounds[i] = [2]float64{0, left}
-					s.measured[i] = measure(i, f.constraints(0, left, b.crossMin, b.crossMax))
+					s.measured[i] = measure(i, f.constraints(0, left, b.crossMin, b.crossMax).Hugging(f.Axis.HugAxis()|b.crossHug))
 					used += f.main(s.measured[i].Size) - at
 				}
 			}
@@ -211,7 +217,7 @@ func (s *Scratch) shrink(f FlowStyle, items []Item, measure MeasureFunc, b flowB
 	}
 	at := func(i int, target float64) float64 {
 		s.mainBounds[i] = [2]float64{0, target}
-		s.measured[i] = measure(i, f.constraints(0, target, b.crossMin, b.crossMax))
+		s.measured[i] = measure(i, f.constraints(0, target, b.crossMin, b.crossMax).Hugging(f.Axis.HugAxis()|b.crossHug))
 		return f.main(s.measured[i].Size)
 	}
 	gave := 0.0
@@ -282,8 +288,14 @@ func (s *Scratch) measureFlexible(f FlowStyle, items []Item, measure MeasureFunc
 			if item.Loose {
 				minimum = 0
 			}
+			childC := f.constraints(minimum, extent, b.crossMin, b.crossMax).Hugging(b.crossHug)
+			if item.Loose {
+				childC = childC.Hugging(f.Axis.HugAxis())
+			} else {
+				childC = childC.Expanding(f.Axis.HugAxis())
+			}
 			s.mainBounds[i] = [2]float64{minimum, extent}
-			s.measured[i] = measure(i, f.constraints(minimum, extent, b.crossMin, b.crossMax))
+			s.measured[i] = measure(i, childC)
 		}
 	}
 }
@@ -386,6 +398,6 @@ func (s *Scratch) stretchUnbounded(f FlowStyle, floor float64, measure MeasureFu
 			continue
 		}
 		b := s.mainBounds[i]
-		s.measured[i] = measure(i, f.constraints(b[0], b[1], cross, cross))
+		s.measured[i] = measure(i, f.constraints(b[0], b[1], cross, cross).Hugging(f.Axis.HugAxis()))
 	}
 }

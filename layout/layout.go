@@ -48,6 +48,14 @@ func (a Axis) Point(main, cross float64) Point {
 	return Point{X: cross, Y: main}
 }
 
+// HugAxis returns the Axes bit corresponding to a's main axis.
+func (a Axis) HugAxis() Axes {
+	if a == Horizontal {
+		return AxisX
+	}
+	return AxisY
+}
+
 // Constraints returns bounds given along and across a.
 func (a Axis) Constraints(mainMin, mainMax, crossMin, crossMax float64) Constraints {
 	if a == Horizontal {
