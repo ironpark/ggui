@@ -56,6 +56,11 @@ func (w *Window) scheduleFrame(window *ggwd.Window, next bool, wake time.Time) {
 	if !w.Visible() || Untrack(w.state.Get) == WindowMinimized {
 		// Hidden or minimized windows are not shown on screen: do not keep
 		// firing animation timers or requesting frames until Show / restore.
+		// Still expire timed overlays (e.g. toasts) on schedule via posted UI
+		// work without requesting GPU repaints.
+		if exp := w.overlays.nextExpiry(); !exp.IsZero() {
+			w.wakeTimer = time.AfterFunc(max(exp.Sub(w.world().frame.raw()), 0), w.expireHiddenOverlays)
+		}
 		return
 	}
 	if next {
@@ -65,6 +70,18 @@ func (w *Window) scheduleFrame(window *ggwd.Window, next bool, wake time.Time) {
 		// until then rather than painting every frame.
 		w.wakeTimer = time.AfterFunc(max(wake.Sub(FrameTime()), 0), w.wakeFrame)
 	}
+}
+
+func (w *Window) expireHiddenOverlays() {
+	w.Post(func() {
+		if w.closed {
+			return
+		}
+		w.overlays.expire(w.world().frame.raw())
+		if !w.Visible() || Untrack(w.state.Get) == WindowMinimized {
+			w.scheduleFrame(nil, false, time.Time{})
+		}
+	})
 }
 
 func (w *Window) stopWakeTimer() {

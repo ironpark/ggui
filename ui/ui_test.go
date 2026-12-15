@@ -184,7 +184,6 @@ func TestControlsPaintOnNilCanvas(t *testing.T) {
 		ui.Button("b", nil), ui.Button("b", nil).Outline(), ui.ButtonWith(widget.EmptyBox().Size(4, 4), nil),
 		ui.Checkbox(ggui.State(true), "c"), ui.Radio(ggui.State(1), 1, "r"), ui.Switch(ggui.State(true), "s"),
 		ui.Slider(ggui.State(0.5), 0, 1), ui.TextField(ggui.State("x")), ui.Divider(),
-		ui.Dialog(ggui.State(true), widget.Text("d")).Title("t"),
 	}
 	for _, w := range widgets {
 		w.Paint(nil, ggui.Rct(ggui.Pt(0, 0), w.Layout(ggui.Loose(ggui.Sz(200, 50)), ggui.Env{})))
@@ -529,14 +528,16 @@ func TestDialogKeyboardFlow(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(false)
 	deleted := false
-	tree := widget.Column(
-		ui.Button("Open", func() { open.Set(true) }),
-		ui.Button("Other", nil),
-		ui.Dialog(open, widget.Row(
+	tree := ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		b.Present(open, ui.Dialog("Confirm", widget.Row(
 			ui.Button("Delete", func() { deleted = true; open.Set(false) }),
 			ui.Button("Cancel", func() { open.Set(false) }).Outline(),
-		)).Title("Confirm").CloseButton(false),
-	)
+		)).CloseButton(false))
+		return widget.Column(
+			ui.Button("Open", func() { open.Set(true) }),
+			ui.Button("Other", nil),
+		)
+	})
 	p := ggui.NewProbe(tree, ggui.Sz(400, 300))
 	defer p.Close()
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyEnter) // focus Open, press it

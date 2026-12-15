@@ -459,10 +459,39 @@ func (c *ComponentWidget) needsEphemeralOwner() bool {
 	return cur == nil || cur.Disposed()
 }
 
-// resolveOwner picks the live reactive owner to mount c under. If c was built
-// under an owner that has since been disposed and no new live owner is active,
-// blocked is true so mounting is skipped.
+// ownerContains reports whether target is root or a live descendant of root.
+func ownerContains(root, target *reactive.Computation) bool {
+	if root == nil || target == nil {
+		return false
+	}
+	if root == target {
+		return true
+	}
+	for _, child := range root.Children() {
+		if ownerContains(child, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveOwner picks the live reactive owner to mount c under. When mounting
+// inside an overlay host whose entryOwner is live, components constructed under
+// an outer owner (for example `b.Present(open, ui.Dialog(..., View(...)))`)
+// mount under the overlay's owner so closing disposes them and reopening
+// remounts cleanly. If c was built under an owner that has since been disposed
+// and no new live owner is active, blocked is true so mounting is skipped.
 func (c *ComponentWidget) resolveOwner() (owner *reactive.Computation, blocked bool) {
+	if ov, ok := CurrentEnv().Get(overlayMountKey); ok && ov.owner != nil && !ov.owner.Disposed() {
+		if c.capturedOwner != nil && !c.capturedOwner.Disposed() && ownerContains(ov.owner, c.capturedOwner) {
+			return c.capturedOwner, false
+		}
+		curCache, _ := CurrentEnv().Get(cacheOwner)
+		if curCache != nil && curCache != ov.outerCache && curCache.scopeOwner != nil && !curCache.scopeOwner.Disposed() {
+			return curCache.scopeOwner, false
+		}
+		return ov.owner, false
+	}
 	if c.capturedOwner != nil && !c.capturedOwner.Disposed() {
 		return c.capturedOwner, false
 	}

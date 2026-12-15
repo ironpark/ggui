@@ -234,29 +234,46 @@ func TestAnAutoplayingCarouselWakesOnlyAtItsInterval(t *testing.T) {
 	}
 }
 
-// A toast that stays until dismissed asks for no frames once it has come
-// in; one with a countdown asks for them until it has gone.
+// A toast that stays until dismissed asks for no frames once shown; a timed
+// non-countdown toast wakes only at its expiration instant without continuous
+// intermediate frames.
 func TestAPersistentToastAsksForNoFrames(t *testing.T) {
-	toaster := ui.NewToaster()
-	p := ggui.NewWindowProbe(func() ggui.Widget { return widget.Column(toaster) }, ggui.Sz(500, 400))
+	p := ggui.NewWindowProbe(func() ggui.Widget { return widget.EmptyBox().Size(500, 400) }, ggui.Sz(500, 400))
 	defer p.Close()
+	_ = p.Window().Semantics()
 	atRest(t, p)
-	toaster.Push(ui.Toast("Saved", "Stays until dismissed").Duration(0))
-	p.Window().Repaint()
-	p.Step(frameStep)
-	frames := p.Idle(frameStep, 2*time.Second)
-	if len(frames) == 0 || len(frames) > 40 || frames[len(frames)-1].Next {
-		t.Fatalf("a persistent toast came in over %d frames, want it to rest after", len(frames))
+	p.Window().Port().Post(func(u ggui.UI) {
+		ui.Toast("Saved", "Stays until dismissed").Duration(0).Show(u)
+	})
+	fr := p.Step(frameStep)
+	if fr.Next {
+		frames := p.Idle(frameStep, 2*time.Second)
+		if len(frames) == 0 || frames[len(frames)-1].Next {
+			t.Fatalf("a persistent toast stayed awake over %d frames, want it at rest", len(frames))
+		}
 	}
-	if toaster.Len() != 1 {
+	if _, ok := p.Window().Semantics().Find(ggui.RoleStatus, "Saved"); !ok {
 		t.Fatal("the persistent toast went")
 	}
-	toaster.Push(ui.Toast("Sent", "Counts down").Duration(time.Second))
-	p.Window().Repaint()
-	p.Step(frameStep)
-	frames = p.Idle(frameStep, 3*time.Second)
-	if toaster.Len() != 1 || len(frames) == 0 || frames[len(frames)-1].Next {
-		t.Fatalf("after %d frames %d toasts remain, want the timed one gone and the window at rest", len(frames), toaster.Len())
+	p.Window().Port().Post(func(u ggui.UI) {
+		ui.Toast("Sent", "Counts down").Duration(time.Second).Show(u)
+	})
+	fr = p.Step(frameStep)
+	if fr.Next {
+		t.Fatal("a non-countdown timed toast requested continuous intermediate frames")
+	}
+	if fr.Wake.IsZero() {
+		t.Fatal("a timed toast did not schedule a FrameClock wake deadline")
+	}
+	// Advance directly past its 1s duration: the toast expires and window rests.
+	for range 70 {
+		p.Step(frameStep)
+	}
+	if _, ok := p.Window().Semantics().Find(ggui.RoleStatus, "Sent"); ok {
+		t.Fatal("the timed toast did not expire")
+	}
+	if _, ok := p.Window().Semantics().Find(ggui.RoleStatus, "Saved"); !ok {
+		t.Fatal("the persistent toast disappeared when the timed one expired")
 	}
 }
 

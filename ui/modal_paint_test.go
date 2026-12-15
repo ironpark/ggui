@@ -15,10 +15,7 @@ import (
 func TestAMoveAcrossAnOpenDialogPaintsNothing(t *testing.T) {
 	open := ggui.State(true)
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return widget.Column(
-			widget.Text("Beneath"),
-			ui.Dialog(open, widget.Text("Inside")).CloseButton(false),
-		)
+		return presentOverlay(open, ui.Dialog("", widget.Text("Inside")).CloseButton(false), widget.Text("Beneath"))
 	}, ggui.Sz(640, 480))
 	defer p.Close()
 	p.Step(0)

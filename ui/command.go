@@ -197,14 +197,18 @@ func (c *CommandWidget) Entries(entries ...CommandEntry) *CommandWidget {
 	return c
 }
 
-// CommandDialog creates a compact, accessible command palette. The command
-// owns its spacing; no visible dialog title is added. Choosing an action
-// closes the dialog before the action runs.
-func CommandDialog(open ggui.Binding[bool], command *CommandWidget) *DialogWidget {
-	command.inDialog = true
-	d := Dialog(open, command.Borderless()).CloseButton(false).Compact().Width(384).TopAt(1.0 / 3)
+// CommandDialog creates a compact, accessible command palette overlay. The
+// command owns its spacing; no visible dialog title is added. Choosing an
+// action closes the dialog before the action runs. Present it with
+// b.Present(open, ui.CommandDialog(command)) or u.Present(ui.CommandDialog(command)).
+func CommandDialog(command *CommandWidget) DialogOverlay {
+	d := Dialog("", command).CloseButton(false).Compact().Width(384).TopAt(1.0 / 3)
 	d.defaultName = func(s *Strings) string { return s.Commands }
-	command.dismiss = d.Close
+	d.onBuild = func(close func()) {
+		command.inDialog = true
+		command.Borderless()
+		command.dismiss = close
+	}
 	return d
 }
 

@@ -79,6 +79,18 @@ func NewOverlay(spec OverlaySpec) Overlay {
 // its OverlayLayer (for example, stacking multiple LayerNotice toasts).
 var overlayLayerIndexKey = NewEnvKey[int]("overlay layer index")
 
+// overlayNoticeOffsetKey carries the cumulative Y offset (in logical pixels)
+// accumulated from newer LayerNotice entries so variable-height notices stack
+// without overlapping.
+var overlayNoticeOffsetKey = NewEnvKey[float64]("overlay notice offset")
+
+// overlayExpiresAtKey and overlayDurationKey carry FrameClock expiration
+// metadata for timed overlays (such as Toast.Countdown).
+var (
+	overlayExpiresAtKey = NewEnvKey[time.Time]("overlay expires at")
+	overlayDurationKey  = NewEnvKey[time.Duration]("overlay duration")
+)
+
 type overlayMountInfo struct {
 	entry      *overlayEntry
 	owner      *reactive.Computation
@@ -92,6 +104,28 @@ var overlayMountKey = NewEnvKey[overlayMountInfo]("overlayMount")
 func OverlayLayerIndex(env Env) int {
 	idx, _ := env.Get(overlayLayerIndexKey)
 	return idx
+}
+
+// OverlayNoticeOffset returns the cumulative vertical stacking offset in
+// logical pixels for the current LayerNotice overlay.
+func OverlayNoticeOffset(env Env) float64 {
+	off, _ := env.Get(overlayNoticeOffsetKey)
+	return off
+}
+
+// OverlayExpiry returns the FrameClock expiration instant and total duration
+// for a timed overlay, or zero values for persistent overlays.
+func OverlayExpiry(env Env) (expiresAt time.Time, duration time.Duration) {
+	expiresAt, _ = env.Get(overlayExpiresAtKey)
+	duration, _ = env.Get(overlayDurationKey)
+	return expiresAt, duration
+}
+
+// OverlayNoticeSizer is optionally implemented by a LayerNotice overlay's root
+// widget to report its actual card height and preferred inter-notice gap for
+// cumulative non-overlapping stacking.
+type OverlayNoticeSizer interface {
+	OverlayNoticeSize() (height, gap float64)
 }
 
 // CanvasOverlay is a low-level imperative overlay drawn over the finished frame
@@ -139,20 +173,24 @@ type overlayHost struct {
 }
 
 type overlayEntry struct {
-	host        *overlayHost
-	id          uint64
-	order       uint64
-	spec        OverlaySpec
-	envFn       func() (Env, bool)
-	fallbackEnv Env
-	hasFallback bool
-	entryOwner  *reactive.Computation
-	dispose     func()
-	widget      Widget
-	size        Size
-	dismissed   bool
-	expiresAt   time.Time
-	onClose     func()
+	host             *overlayHost
+	id               uint64
+	order            uint64
+	spec             OverlaySpec
+	envFn            func() (Env, bool)
+	fallbackEnv      Env
+	hasFallback      bool
+	entryOwner       *reactive.Computation
+	dispose          func()
+	widget           Widget
+	size             Size
+	noticeOffset     float64
+	building         bool
+	dismissed        bool
+	pendingOnClose   bool
+	pendingOnDismiss bool
+	expiresAt        time.Time
+	onClose          func()
 
 	scrimHandler overlayScrimHandler
 	panelSink    overlayPanelSink
@@ -161,6 +199,8 @@ type overlayEntry struct {
 type overlayScrimHandler struct {
 	entry *overlayEntry
 }
+
+func (h *overlayScrimHandler) HitID() any { return h }
 
 func (h *overlayScrimHandler) HandlePointer(ev PointerEvent) bool {
 	if h.entry == nil || h.entry.dismissed {
@@ -178,6 +218,8 @@ func (h *overlayScrimHandler) HandlePointer(ev PointerEvent) bool {
 }
 
 type overlayPanelSink struct{}
+
+func (s *overlayPanelSink) HitID() any { return s }
 
 func (*overlayPanelSink) HandlePointer(ev PointerEvent) bool {
 	NoRepaint()
@@ -223,14 +265,15 @@ func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackE
 	if l != nil {
 		baseEnv = l.layoutEnv()
 	}
-	initEnv := e.resolveEnv(baseEnv, 0)
 
+	e.building = true
 	var built Widget
 	if l != nil && !l.closed {
 		rt := l.runtime()
 		e.dispose = rt.Root(func() {
 			reactive.CurrentOwner().SetLoop(l)
 			e.entryOwner = reactive.CurrentOwner()
+			initEnv := e.resolveEnv(baseEnv, 0)
 			reactive.RootWith(l, "overlay-"+strconv.FormatUint(e.id, 10), func() {
 				UntrackDo(func() {
 					defer enterEnv(initEnv).leave()
@@ -239,10 +282,27 @@ func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackE
 			})
 		})
 	} else {
+		initEnv := e.resolveEnv(baseEnv, 0)
 		UntrackDo(func() {
 			defer enterEnv(initEnv).leave()
 			built = spec.Build(closeFn)
 		})
+	}
+	e.building = false
+	if e.dismissed {
+		if e.dispose != nil {
+			dispose := e.dispose
+			e.dispose = nil
+			dispose()
+		}
+		h.markChanged()
+		if e.pendingOnClose && e.onClose != nil {
+			e.onClose()
+		}
+		if e.pendingOnDismiss && e.spec.OnDismiss != nil {
+			e.spec.OnDismiss()
+		}
+		return e
 	}
 	if built == nil {
 		built = Empty()
@@ -287,6 +347,11 @@ func (h *overlayHost) remove(e *overlayEntry, fireOnClose, fireOnDismiss bool) {
 		return
 	}
 	e.dismissed = true
+	if e.building {
+		e.pendingOnClose = fireOnClose
+		e.pendingOnDismiss = fireOnDismiss
+		return
+	}
 	h.entries = slices.DeleteFunc(h.entries, func(x *overlayEntry) bool { return x == e })
 	h.markChanged()
 	if e.dispose != nil {
@@ -366,6 +431,13 @@ func (e *overlayEntry) resolveEnv(baseEnv Env, layerIdx int) Env {
 	if layerIdx > 0 {
 		env = env.With(overlayLayerIndexKey, layerIdx)
 	}
+	if e.spec.Layer == LayerNotice && e.noticeOffset > 0 {
+		env = env.With(overlayNoticeOffsetKey, e.noticeOffset)
+	}
+	if !e.expiresAt.IsZero() && e.spec.Duration > 0 {
+		env = env.With(overlayExpiresAtKey, e.expiresAt)
+		env = env.With(overlayDurationKey, e.spec.Duration)
+	}
 	outerCache, _ := env.Get(cacheOwner)
 	env = env.With(stableEnvKey, stableEnvVal{})
 	env = env.With(overlayMountKey, overlayMountInfo{entry: e, owner: e.entryOwner, outerCache: outerCache})
@@ -398,6 +470,22 @@ func (h *overlayHost) layout(size Size, baseEnv Env) {
 			reactive.WithOwner(e.entryOwner, run)
 		} else {
 			run()
+		}
+	}
+	var noticeOffset float64
+	for i := len(snapshot) - 1; i >= 0; i-- {
+		e := snapshot[i]
+		if e.dismissed || e.widget == nil || e.spec.Layer != LayerNotice {
+			continue
+		}
+		e.noticeOffset = noticeOffset
+		h := e.size.H
+		gap := 12.0
+		if sizer, ok := e.widget.(OverlayNoticeSizer); ok {
+			h, gap = sizer.OverlayNoticeSize()
+		}
+		if h > 0 {
+			noticeOffset += h + gap
 		}
 	}
 }

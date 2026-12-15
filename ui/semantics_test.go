@@ -94,7 +94,7 @@ tabs
 func TestSemanticsDialogPanelIsTheNode(t *testing.T) {
 	t.Parallel()
 	// The scrim takes the clicks but is not an element; the panel is.
-	tree := semantics(t, ui.Dialog(ggui.State(true), widget.Text("body")).Title("Confirm"), ggui.Sz(300, 300))
+	tree := semantics(t, presentOverlay(ggui.State(true), ui.Dialog("Confirm", widget.Text("body"))), ggui.Sz(300, 300))
 	wantTree(t, tree, `
 dialog "Confirm"
   heading "Confirm"
@@ -258,11 +258,12 @@ group
 
 func TestSemanticsToastIsALiveRegion(t *testing.T) {
 	t.Parallel()
-	toaster := ui.NewToaster()
-	p := ggui.NewProbe(toaster, ggui.Sz(400, 300))
+	p := ggui.NewProbe(widget.EmptyBox().Size(400, 300), ggui.Sz(400, 300))
 	defer p.Close()
+	p.Port().Post(func(u ggui.UI) {
+		ui.Toast("Saved", "the file is on disk").Show(u)
+	})
 	p.Frame()
-	toaster.Push(ui.Toast("Saved", "the file is on disk"))
 	tree := p.Semantics()
 	n := node(t, tree, ggui.RoleStatus, "Saved")
 	if len(n.Children) == 0 {

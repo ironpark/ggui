@@ -66,8 +66,8 @@ type model struct {
 	presetText, presetError            *ggui.StateValue[string]
 	preview                            *previewModel
 	panel                              ggui.Widget
-	codeDialog, presetDialog           *ui.DialogWidget
-	settingsSheet                      *ui.SheetWidget
+	codeDialog, presetDialog           ui.DialogOverlay
+	settingsSheet                      ui.SheetOverlay
 	source                             ggui.Readable[string]
 }
 
@@ -81,19 +81,19 @@ func newModel() *model {
 	}
 	m.source = m.settings.Map(sourceCode)
 	m.panel = m.customizer()
-	m.settingsSheet = ui.Sheet(m.settingsOpen, m.panel).Title("Customize").Size(292)
-	m.codeDialog = ui.Dialog(m.codeOpen, widget.Column(
+	m.settingsSheet = ui.Sheet(ui.SheetRight, m.panel).Title("Customize").Extent(292)
+	m.codeDialog = ui.Dialog("Your theme is ready", widget.Column(
 		ui.Caption("Use this theme in any GGUI application."),
 		ui.CodeBlockOf(m.source).Language("go").LineNumbers(true).Height(340),
 		ui.CaptionOf(m.status).Role(ggui.RoleStatus),
 		widget.Row(ui.Button("Copy Go code", m.copyCode), ui.Button("Done", func() { m.codeOpen.Set(false) }).Outline()).Gap(8),
-	).Gap(16).Stretch()).Title("Your theme is ready").Width(680)
-	m.presetDialog = ui.Dialog(m.presetOpen, widget.Column(
+	).Gap(16).Stretch()).Width(680)
+	m.presetDialog = ui.Dialog("Open preset", widget.Column(
 		ui.Caption("Paste a preset copied from this playground."),
 		ui.TextField(m.presetText).Name("Preset JSON").Multiline().Lines(8),
 		ui.CaptionOf(m.presetError),
 		widget.Row(ui.Button("Apply preset", m.importPreset), ui.Button("Cancel", func() { m.presetOpen.Set(false) }).Outline()).Gap(8),
-	).Gap(12).Stretch()).Title("Open preset").Width(560)
+	).Gap(12).Stretch()).Width(560)
 	return m
 }
 
@@ -421,7 +421,15 @@ func (m *model) build() ggui.Widget {
 		widget.Column(widget.Row(ui.Button("Customize", func() { m.settingsOpen.Set(true) }).Outline(), widget.Spacer(), ui.Caption("Live preview")).Gap(8), widget.Expanded(previewFrame)).Gap(12).Stretch(),
 	)
 	page := widget.Column(header, widget.Expanded(widget.Padding(body, 0, 24, 24, 24))).Gap(0).Stretch()
-	return theme.ProvideStatic(shell, widget.Stack(widget.Box(page).Fill(shell.Bg), m.codeDialog, m.presetDialog, widget.Responsive(760, widget.EmptyBox(), m.settingsSheet)))
+	settingsOverlay := ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		b.Present(m.settingsOpen, m.settingsSheet)
+		return ggui.Empty()
+	})
+	return theme.ProvideStatic(shell, ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		b.Present(m.codeOpen, m.codeDialog)
+		b.Present(m.presetOpen, m.presetDialog)
+		return widget.Stack(widget.Box(page).Fill(shell.Bg), widget.Responsive(760, widget.EmptyBox(), settingsOverlay))
+	}))
 }
 
 func main() {

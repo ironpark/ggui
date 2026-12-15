@@ -45,7 +45,7 @@ func newParityPreviews() func() []ggui.Widget {
 	)
 	code := ui.CodeBlock("package main\n\nimport \"fmt\"\n\nfunc main() {\n    fmt.Println(\"Hello, GGUI\")\n}\n").Header("main.go").Language("go").LineNumbers(true).LineStyles(map[int]ui.CodeLineStyle{3: ui.CodeLineHighlighted, 6: ui.CodeLineAdded})
 	drawerOpen := ggui.State(false)
-	drawer := ui.Drawer(drawerOpen, widget.Column(ui.Heading("Resizable drawer"), ui.Caption("Drag the handle to change the height or dismiss."), ui.Button("Done", func() { drawerOpen.Set(false) })).Gap(12)).SnapPoints(160, 280, 420).SnapPoint(1).HandleBar(true)
+	drawer := ui.Drawer(ui.DrawerBottom, widget.Column(ui.Heading("Resizable drawer"), ui.Caption("Bottom drawer overlay with a grab handle."), ui.Button("Done", func() { drawerOpen.Set(false) })).Gap(12)).Extent(280).HandleBar(true)
 	return func() []ggui.Widget {
 		return []ggui.Widget{
 			preview("Popover", widget.Wrap(popover, sidePopover).Gap(8)),
@@ -56,8 +56,10 @@ func newParityPreviews() func() []ggui.Widget {
 			preview("Toggle and label", widget.Column(widget.Wrap(ui.Toggle(bold, "Bold").Outline(), ui.Toggle(starred, "Starred").Icon(ui.Icon(icons.Check)), ui.ToggleWith(pinned, ui.Icon(icons.Plus)).Name("Pin").Outline()).Gap(8), ui.ToggleGroupMultiple(formats).Options([]string{"Bold", "Italic", "Underline"}).Name("Formatting"), ui.Field("Associated label", ui.TextField(ggui.State("Click the label to focus")))).Gap(12)),
 			preview("Multiple combobox", ui.ComboboxMultiple(languages).Options([]string{"Go", "TypeScript", "Rust", "Python", "Swift"}).Name("Languages")),
 			preview("Native select", ui.NativeSelect(nativeValue).Options([]string{"Standard", "Express", "Overnight"}).Name("Delivery speed")),
-			preview("Drawer snapping", widget.Column(ui.Button("Try drawer snapping", func() { drawerOpen.Set(true) }).Outline(), ui.Caption("Three snap points; keyboard and touch handle support.")).Gap(8)),
-			drawer,
+			preview("Drawer snapping", ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+				b.Present(drawerOpen, drawer)
+				return widget.Column(ui.Button("Try drawer snapping", func() { drawerOpen.Set(true) }).Outline(), ui.Caption("Bottom drawer hosted on LayerSheet.")).Gap(8)
+			})),
 			preview("Calendar modes", widget.Column(
 				ui.Caption("Inclusive range across weeks, two months side by side"), ui.CalendarRange(dateRange).RangeNights(1, 14).ResetOnSelect(true).Months(2).Name("Trip dates"),
 				ui.Caption("Independent dates"), ui.CalendarMultiple(dates).SelectionLimits(0, 4).Name("Available dates"),

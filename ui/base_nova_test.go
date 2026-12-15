@@ -46,11 +46,14 @@ func TestBaseNovaModalCloseAction(t *testing.T) {
 	t.Parallel()
 	for _, sheet := range []bool{false, true} {
 		open := ggui.State(true)
-		var w ggui.Widget = Dialog(open, widget.Text("Body"))
+		var ov ggui.Overlay = Dialog("", widget.Text("Body"))
 		if sheet {
-			w = Sheet(open, widget.Text("Body"))
+			ov = Sheet(SheetRight, widget.Text("Body"))
 		}
-		p := ggui.NewProbe(w, ggui.Sz(800, 600))
+		p := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+			b.Present(open, ov)
+			return ggui.Empty()
+		}), ggui.Sz(800, 600))
 		p.Frame()
 		p.Tap("Close")
 		if open.Get() {

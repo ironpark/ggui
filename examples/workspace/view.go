@@ -8,39 +8,49 @@ import (
 )
 
 func build(m *model) ggui.Widget {
-	toasts := ui.NewToaster().Limit(1)
-	ggui.OnCleanup(toasts.Close)
+	return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		port := b.Port()
+		var lastToast ggui.Cleanup
+		showToast := func(t ui.ToastEntry) {
+			port.Post(func(u ggui.UI) {
+				if lastToast != nil {
+					lastToast()
+				}
+				lastToast = t.Show(u)
+			})
+		}
 
-	page := widget.Column(
-		header(m),
-		metrics(m),
-		progress(m),
-		ui.Tabs(m.Tab,
-			ui.Tab("Tasks", taskList(m)),
-			ui.Tab("Insights", insights(m)),
-			ui.Tab("Settings", settings(m)),
-		).Line(),
-		ui.Caption("⌘/Ctrl+N  New task · F1  Inspector · Changes last until the window closes."),
-	).Gap(16).Stretch()
-	// The page keeps a readable width at the top of a wide window, and
-	// scrolls in a short one.
-	centered := widget.Align(widget.Box(page).Width(1120)).Top()
-	scrolled := widget.Scroll(widget.Padding(centered, 24))
-
-	return widget.Column(
-		widget.Expanded(scrolled),
-		taskEditor(m, func() {
+		b.Present(m.Editing, taskEditor(m, func() {
 			if m.save() {
-				toasts.Push(ui.Toast("Task saved", "The list and insights are up to date."))
+				showToast(ui.Toast("Task saved", "The list and insights are up to date."))
 			}
-		}),
-		ui.AlertDialog(m.Confirm, "Delete selected task?", "This removes the task from this workspace.").
+		}))
+		b.Present(m.Confirm, ui.AlertDialog("Delete selected task?", "This removes the task from this workspace.").
 			Confirm("Delete task", func() {
 				m.delete()
-				toasts.Push(ui.Toast("Task deleted", "The remaining tasks are unchanged."))
-			}).Destructive(),
-		toasts,
-	).Stretch()
+				showToast(ui.Toast("Task deleted", "The remaining tasks are unchanged."))
+			}).Destructive())
+
+		page := widget.Column(
+			header(m),
+			metrics(m),
+			progress(m),
+			ui.Tabs(m.Tab,
+				ui.Tab("Tasks", taskList(m)),
+				ui.Tab("Insights", insights(m)),
+				ui.Tab("Settings", settings(m)),
+			).Line(),
+			ui.Caption("⌘/Ctrl+N  New task · F1  Inspector · Changes last until the window closes."),
+		).Gap(16).Stretch()
+		// The page keeps a readable width at the top of a wide window, and
+		// scrolls in a short one.
+		centered := widget.Align(widget.Box(page).Width(1120)).Top()
+		scrolled := widget.Scroll(widget.Padding(centered, 24))
+
+		return widget.Column(
+			widget.Expanded(scrolled),
+		).Stretch()
+	})
 }
 
 func header(m *model) ggui.Widget {
@@ -150,13 +160,13 @@ func taskList(m *model) ggui.Widget {
 	).Gap(16).Stretch()).Pad(20)
 }
 
-func taskEditor(m *model, save func()) ggui.Widget {
+func taskEditor(m *model, save func()) ui.DialogOverlay {
 	title := m.Draft.Field(func(item *task) *string { return &item.Title })
 	assignee := m.Draft.Field(func(item *task) *string { return &item.Assignee })
 	status := m.Draft.Field(func(item *task) *string { return &item.Status })
 	invalid := m.Validation.Map(func(message string) bool { return message != "" })
 
-	return ui.Dialog(m.Editing, widget.Column(
+	return ui.Dialog("Task details", widget.Column(
 		ui.Field("Task title", ui.TextField(title).Name("Task title").OnSubmit(func(string) { save() })).
 			BindError(m.Validation),
 		// Both controls borrow the same options source. Changing the team in
@@ -167,7 +177,7 @@ func taskEditor(m *model, save func()) ggui.Widget {
 			ui.Button("Cancel edit", func() { m.Editing.Set(false) }).Outline(),
 			ui.Button("Save task", save).BindDisabled(invalid),
 		).Gap(8).Justify(widget.JustifyEnd),
-	).Gap(16).Stretch()).Title("Task details").Width(440)
+	).Gap(16).Stretch()).Width(440)
 }
 
 func insights(m *model) ggui.Widget {

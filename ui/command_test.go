@@ -19,7 +19,7 @@ func TestGroupedCommandFilteringAndNavigation(t *testing.T) {
 		ui.CommandItem("Disabled", nil).Group("First").Disabled(true),
 		ui.CommandItem("Beta", func() { picked = "Beta" }).Group("Second"),
 	).Height(220).InsetSearch()
-	dialog := ui.CommandDialog(ggui.State(true), command)
+	dialog := presentOverlay(ggui.State(true), ui.CommandDialog(command))
 	p := ggui.NewProbe(dialog, ggui.Sz(500, 400))
 	defer p.Close()
 	if _, ok := p.Semantics().Find(ggui.RoleDialog, "Commands"); !ok {
@@ -47,7 +47,7 @@ func TestCommandDialogClosesOnChoosingAndTakesNewEntries(t *testing.T) {
 	picked := ""
 	command := ui.Command(ggui.State(""), ui.CommandItem("Alpha", func() { picked = "Alpha" })).
 		Empty("Nothing here").Hints().HintLabels("Move", "Run")
-	p := ggui.NewProbe(ui.CommandDialog(open, command), ggui.Sz(500, 400))
+	p := ggui.NewProbe(presentOverlay(open, ui.CommandDialog(command)), ggui.Sz(500, 400))
 	defer p.Close()
 	if !strings.Contains(p.Semantics().String(), "Move") {
 		t.Fatalf("the footer kept its own words:\n%s", p.Semantics())
@@ -82,7 +82,7 @@ func TestCommandRowsSeparatorsAndDialogWidth(t *testing.T) {
 		ui.CommandSeparator(),
 		ui.CommandItem("Profile", nil).Group("Settings"),
 	)
-	p := ggui.NewProbe(ui.CommandDialog(ggui.State(true), command), ggui.Sz(800, 600))
+	p := ggui.NewProbe(presentOverlay(ggui.State(true), ui.CommandDialog(command)), ggui.Sz(800, 600))
 	defer p.Close()
 	if got := separators(p); got != 1 {
 		t.Fatalf("%d separators with no query, want 1", got)

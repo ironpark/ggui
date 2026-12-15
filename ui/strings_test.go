@@ -68,15 +68,17 @@ var localized = []struct {
 	act   func(p *ggui.Probe, say func(string) string) // after the first frame, to show what the control says later; say words a pseudo word in the probe's language
 	want  []string
 }{
-	{name: "dialog", build: func() ggui.Widget { return ui.Dialog(open(), widget.Text("body")).Title("Title") },
-		want: []string{tr("Close")}},
-	{name: "sheet", build: func() ggui.Widget { return ui.Sheet(open(), widget.Text("body")).Title("Title") },
-		want: []string{tr("Close")}},
+	{name: "dialog", build: func() ggui.Widget {
+		return presentOverlay(open(), ui.Dialog("Title", widget.Text("body")))
+	}, want: []string{tr("Close")}},
+	{name: "sheet", build: func() ggui.Widget {
+		return presentOverlay(open(), ui.Sheet(ui.SheetRight, widget.Text("body")).Title("Title"))
+	}, want: []string{tr("Close")}},
 	{name: "command", build: func() ggui.Widget {
 		return ui.Command(ggui.State("zzz"), ui.CommandItem("Open", nil)).Hints()
 	}, want: []string{tr("Search commands"), tr("No results"), "↑↓ " + tr("Navigate") + "   ↵ " + tr("Select")}},
 	{name: "command dialog", build: func() ggui.Widget {
-		return ui.CommandDialog(open(), ui.Command(ggui.State(""), ui.CommandItem("Open", nil)))
+		return presentOverlay(open(), ui.CommandDialog(ui.Command(ggui.State(""), ui.CommandItem("Open", nil))))
 	}, want: []string{tr("Commands")}},
 	{name: "combobox", build: func() ggui.Widget {
 		return ui.Combobox(ggui.State(1)).Options([]int{1, 2}).ClearButton(true)
@@ -128,12 +130,11 @@ var localized = []struct {
 	}, want: []string{tr("Submit")}},
 	{name: "no questions", build: func() ggui.Widget { return chat.Questionnaire(ggui.State(chat.QuestionAnswers{})) },
 		want: []string{tr("No questions"), tr("There are no enabled questions.")}},
-	{name: "alert dialog", build: func() ggui.Widget { return ui.AlertDialog(open(), "Delete?", "Gone for good.") },
-		want: []string{tr("Continue"), tr("Cancel")}},
+	{name: "alert dialog", build: func() ggui.Widget {
+		return presentOverlay(open(), ui.AlertDialog("Delete?", "Gone for good."))
+	}, want: []string{tr("Continue"), tr("Cancel")}},
 	{name: "toast", build: func() ggui.Widget {
-		toaster := ui.NewToaster()
-		toaster.Push(ui.Toast("Saved", "").Duration(0))
-		return toaster
+		return presentOverlay(open(), ui.Toast("Saved", "").Duration(0).Overlay())
 	}, want: []string{fmt.Sprintf(tr("Dismiss %s"), "Saved")}},
 	{name: "number input", build: func() ggui.Widget { return ui.NumberInput(ggui.State(1.0)) },
 		want: []string{tr("Decrement"), tr("Increment")}},
@@ -292,7 +293,7 @@ func TestStringsLoseToSetters(t *testing.T) {
 				SubmitLabel("Send").Name("Survey")
 		}, []string{"Send", "Survey"}, []string{tr("Submit"), tr("Questionnaire")}},
 		{"alert dialog", func() ggui.Widget {
-			return ui.AlertDialog(open(), "Delete?", "").Confirm("Delete", nil).Cancel("Keep")
+			return presentOverlay(open(), ui.AlertDialog("Delete?", "").Confirm("Delete", nil).Cancel("Keep"))
 		}, []string{"Delete", "Keep"}, []string{tr("Continue"), tr("Cancel")}},
 		{"carousel", func() ggui.Widget {
 			return ui.Carousel(ggui.State(0), widget.Text("one")).Name("Slides")
@@ -340,7 +341,7 @@ func TestBindStringsSwitchesAMountedControl(t *testing.T) {
 		builds++
 		return ui.BindStrings(lang, widget.Column(
 			ui.Pagination(ggui.State(1), ggui.State(3)),
-			ui.Dialog(open(), widget.Text("body")).Title("Title"),
+			presentOverlay(open(), ui.Dialog("Title", widget.Text("body"))),
 			ui.Calendar(ggui.State(time.Date(2026, time.November, 18, 0, 0, 0, 0, time.Local))),
 		))
 	}, ggui.Sz(900, 700))

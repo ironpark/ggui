@@ -368,12 +368,11 @@ func TestDialogArrowKeyFocusSteppingAndSingleLineTextFieldRetention(t *testing.T
 	cancelBtn := ui.Button("Cancel", func() { pressed = "cancel" }).Outline()
 	saveBtn := ui.Button("Save", func() { pressed = "save" })
 
-	dlg := ui.Dialog(open, widget.Column(field, check, sw).Gap(8)).
-		Title("Settings").
+	dlg := ui.Dialog("Settings", widget.Column(field, check, sw).Gap(8)).
 		CloseButton(false).
 		Footer(cancelBtn, saveBtn)
 
-	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, dlg), ggui.Sz(500, 400))
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, presentOverlay(open, dlg)), ggui.Sz(500, 400))
 	defer p.Close()
 	p.Frame()
 
@@ -429,13 +428,13 @@ func TestSheetDrawerAndRTLModalArrowKeyFocusStepping(t *testing.T) {
 	// Pressing ArrowLeft visually moves toward Save (forward in logical order).
 	openRTL := ggui.State(true)
 	var rtlPicked string
-	rtlDlg := ui.Dialog(openRTL, widget.Text("RTL body")).
+	rtlDlg := ui.Dialog("", widget.Text("RTL body")).
 		CloseButton(false).
 		Footer(
 			ui.Button("Cancel", func() { rtlPicked = "cancel" }).Outline(),
 			ui.Button("Save", func() { rtlPicked = "save" }),
 		)
-	pRTL := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, ggui.Provide(ggui.DirectionKey, ggui.DirRTL, rtlDlg)), ggui.Sz(480, 320))
+	pRTL := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, ggui.Provide(ggui.DirectionKey, ggui.DirRTL, presentOverlay(openRTL, rtlDlg))), ggui.Sz(480, 320))
 	pRTL.Frame()
 	pRTL.Tap("Cancel")
 	pRTL.Type(ggui.Mods{}, ggui.KeyArrowLeft, ggui.KeyEnter)
@@ -447,14 +446,14 @@ func TestSheetDrawerAndRTLModalArrowKeyFocusStepping(t *testing.T) {
 	// Sheet: footer buttons step focus on bare Up/Down/Left/Right.
 	openSheet := ggui.State(true)
 	var sheetPicked string
-	sh := ui.Sheet(openSheet, widget.Text("Body")).
+	sh := ui.Sheet(ui.SheetRight, widget.Text("Body")).
 		Title("Panel").
 		CloseButton(false).
 		Footer(
 			ui.Button("Apply", func() { sheetPicked = "apply" }),
 			ui.Button("Reset", func() { sheetPicked = "reset" }).Outline(),
 		)
-	pSheet := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, sh), ggui.Sz(500, 360))
+	pSheet := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, presentOverlay(openSheet, sh)), ggui.Sz(500, 360))
 	pSheet.Frame()
 	pSheet.Tap("Apply")
 	pSheet.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
@@ -470,7 +469,7 @@ func TestAlertDialogSecondaryActionAndArrowStepping(t *testing.T) {
 	var events []string
 	closedOnSecondary := false
 
-	ad := ui.AlertDialog(open, "Unsaved changes", "Save changes before closing?").
+	ad := ui.AlertDialog("Unsaved changes", "Save changes before closing?").
 		Cancel("Keep Editing").
 		Secondary("Don't Save", func() {
 			closedOnSecondary = !ggui.Untrack(open.Get)
@@ -479,7 +478,7 @@ func TestAlertDialogSecondaryActionAndArrowStepping(t *testing.T) {
 		Confirm("Save", func() { events = append(events, "confirm") }).
 		OnCancel(func() { events = append(events, "cancel") })
 
-	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, ad), ggui.Sz(520, 360))
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, presentOverlay(open, ad)), ggui.Sz(520, 360))
 	defer p.Close()
 	p.Frame()
 

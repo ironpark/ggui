@@ -294,15 +294,15 @@ func TestToggleGroupPicksWithThePointerAndTheArrows(t *testing.T) {
 func TestSheetSlidesInFromItsEdgeAndClosesOnTheScrim(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(false)
-	sheet := ui.Sheet(open, ui.Button("Save", func() {})).Title("Filters").Size(200)
-	p := ggui.NewProbe(widget.Column(ui.Button("Open", func() { open.Set(true) }), sheet), ggui.Sz(400, 300))
+	sheet := ui.Sheet(ui.SheetRight, ui.Button("Save", func() {})).Title("Filters").Extent(200)
+	p := ggui.NewProbe(presentOverlay(open, sheet, ui.Button("Open", func() { open.Set(true) })), ggui.Sz(400, 300))
 	defer p.Close()
 	p.Frame()
 	if _, ok := p.Find("Save"); ok {
 		t.Fatal("a closed sheet is on screen")
 	}
 	p.Tap("Open")
-	p.Advance(400 * time.Millisecond)
+	p.Frame()
 	save := find(t, p, ggui.RoleButton, "Save").Rect
 	if save.Origin.X < 200 {
 		t.Fatalf("the sheet did not settle against the right edge: %+v", save)
@@ -311,7 +311,7 @@ func TestSheetSlidesInFromItsEdgeAndClosesOnTheScrim(t *testing.T) {
 	if ggui.Untrack(open.Get) {
 		t.Fatal("a click on the scrim did not close the sheet")
 	}
-	p.Advance(400 * time.Millisecond)
+	p.Frame()
 	if _, ok := p.Find("Save"); ok {
 		t.Fatal("the sheet is still taking input after it left")
 	}
@@ -320,9 +320,9 @@ func TestSheetSlidesInFromItsEdgeAndClosesOnTheScrim(t *testing.T) {
 func TestDrawerRisesFromTheBottom(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(true)
-	p := ggui.NewProbe(ui.Drawer(open, ui.Button("Share", func() {})).Size(120), ggui.Sz(400, 300))
+	p := ggui.NewProbe(presentOverlay(open, ui.Drawer(ui.DrawerBottom, ui.Button("Share", func() {})).Extent(120)), ggui.Sz(400, 300))
 	defer p.Close()
-	p.Advance(400 * time.Millisecond)
+	p.Frame()
 	share := find(t, p, ggui.RoleButton, "Share").Rect
 	if share.Origin.Y < 180 {
 		t.Fatalf("the drawer did not settle against the bottom edge: %+v", share)
@@ -371,12 +371,12 @@ func TestAlertDialogHasToBeAnswered(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(true)
 	deleted, cancelled := 0, 0
-	d := ui.AlertDialog(open, "Delete the file?", "This cannot be undone.").
+	d := ui.AlertDialog("Delete the file?", "This cannot be undone.").
 		Confirm("Delete", func() { deleted++ }).
 		Cancel("Keep").
 		OnCancel(func() { cancelled++ }).
 		Destructive()
-	p := ggui.NewProbe(d, ggui.Sz(400, 300))
+	p := ggui.NewProbe(presentOverlay(open, d), ggui.Sz(400, 300))
 	defer p.Close()
 	p.Frame()
 	p.Click(ggui.Pt(4, 4))

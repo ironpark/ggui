@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -33,15 +32,15 @@ func TestCommandSearchIconLeadsTheField(t *testing.T) {
 	}
 }
 
-func TestSheetCastsTheOverlayShadowAndADrawerNone(t *testing.T) {
+func TestSheetAndDrawerUseLayerSheetOverlaySpec(t *testing.T) {
 	t.Parallel()
-	th := theme.Default()
-	// shadcn's SheetContent is shadow-lg: the token and its tight layer.
-	if got, want := Sheet(ggui.State(true), widget.Text("Body")).shape(th).shadow, ([2]ggui.ShadowStyle{th.OverlayShadow, th.OverlayContact}); got != want {
-		t.Fatalf("a sheet casts %+v, want the theme's OverlayShadow over its OverlayContact %+v", got, want)
+	sh := Sheet(SheetRight, widget.Text("Body")).OverlaySpec()
+	if sh.Layer != ggui.LayerSheet || !sh.Modal || !sh.TrapFocus || !sh.DismissOnEsc || !sh.DismissOnScrim {
+		t.Fatalf("unexpected Sheet OverlaySpec: %+v", sh)
 	}
-	if got := Drawer(ggui.State(true), widget.Text("Body")).sheet.shape(th).shadow; got != ([2]ggui.ShadowStyle{}) {
-		t.Fatalf("a drawer casts %+v, want none", got)
+	dr := Drawer(DrawerBottom, widget.Text("Body")).OverlaySpec()
+	if dr.Layer != ggui.LayerSheet || !dr.Modal || !dr.TrapFocus || !dr.DismissOnEsc || !dr.DismissOnScrim {
+		t.Fatalf("unexpected Drawer OverlaySpec: %+v", dr)
 	}
 }
 

@@ -177,7 +177,11 @@ func TestInputObserversRespectModalScope(t *testing.T) {
 	observed := 0
 	open := ggui.State(true)
 	background := &focusRequester{child: ui.Button("Background", func() {}), observed: &observed}
-	p := ggui.NewProbe(widget.Column(background, ui.Dialog(open, ui.Button("Modal", func() {}))), ggui.Sz(400, 300))
+	root := ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		b.Present(open, ui.Dialog("", ui.Button("Modal", func() {})))
+		return background
+	})
+	p := ggui.NewProbe(root, ggui.Sz(400, 300))
 	defer p.Close()
 	p.Tap("Modal")
 	p.Type(ggui.Mods{}, ggui.KeyEnter)

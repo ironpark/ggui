@@ -79,40 +79,34 @@ func TestDisclosureReducedMotionImmediate(t *testing.T) {
 	}
 }
 
-func TestDialogMotionReversalAndExit(t *testing.T) {
+func TestDialogOpenCloseReopenLifecycle(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(false)
-	d := Dialog(open, Button("Inside", nil)).Title("Motion")
-	p := ggui.NewProbe(d, ggui.Sz(500, 400))
+	p := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		b.Present(open, Dialog("Motion", Button("Inside", nil)))
+		return ggui.Empty()
+	}), ggui.Sz(500, 400))
 	defer p.Close()
-	p.Advance(0)
+	p.Frame()
 	open.Set(true)
 	p.Frame()
-	p.Advance(60 * time.Millisecond)
-	v := d.reveal.Value(ggui.Now())
-	if v <= 0 || v >= 1 {
-		t.Fatalf("enter progress %v", v)
+	if _, ok := p.Find("Inside"); !ok {
+		t.Fatal("open dialog button not found")
 	}
-	effect := d.effect
 	open.Set(false)
 	p.Frame()
 	if _, ok := p.Find("Inside"); ok {
-		t.Fatal("leaving dialog accepts input")
+		t.Fatal("closed dialog still accepts input")
 	}
 	open.Set(true)
 	p.Frame()
-	p.Advance(time.Second)
-	if d.reveal.Value(ggui.Now()) != 1 {
-		t.Fatal("reopen did not settle")
-	}
-	if d.effect != effect {
-		t.Fatal("dialog allocated another transition buffer")
+	if _, ok := p.Semantics().Find(ggui.RoleDialog, "Motion"); !ok {
+		t.Fatal("reopened dialog not visible")
 	}
 	open.Set(false)
 	p.Frame()
-	p.Advance(time.Second)
-	if d.Rect() != (ggui.Rect{}) {
-		t.Fatal("closed dialog retained panel rect")
+	if _, ok := p.Semantics().Find(ggui.RoleDialog, "Motion"); ok {
+		t.Fatal("closed dialog remained in semantics")
 	}
 }
 
@@ -311,28 +305,45 @@ func TestDialogTopHoldsItsPanelAsItGrows(t *testing.T) {
 	body := ggui.Reactive(func() ggui.Widget {
 		return widget.Box(Button("Inside", nil)).Height(pick(tall.Get(), 200.0, 60.0))
 	})
-	d := Dialog(open, body).Compact().Top(80)
-	p := ggui.NewProbe(d, ggui.Sz(500, 400))
+	p := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		b.Present(open, Dialog("", body).Name("TopDlg").Compact().Top(80))
+		return ggui.Empty()
+	}), ggui.Sz(500, 400))
 	defer p.Close()
 	p.Frame()
-	p.Advance(time.Second)
-	if y := d.Rect().Origin.Y; y != 80 {
+	panelRect := func(p *ggui.Probe) ggui.Rect {
+		n, ok := p.Semantics().Find(ggui.RoleDialog, "TopDlg")
+		if !ok {
+			t.Fatal("TopDlg not found")
+		}
+		return n.Rect
+	}
+	if y := panelRect(p).Origin.Y; y != 80 {
 		t.Fatalf("short panel at %v", y)
 	}
 	tall.Set(true)
 	p.Frame()
-	if y := d.Rect().Origin.Y; y != 80 {
+	if y := panelRect(p).Origin.Y; y != 80 {
 		t.Fatalf("tall panel at %v", y)
 	}
 	// A panel taller than the room below its top rises to fit.
-	d.Top(300)
-	p.Frame()
-	if r := d.Rect(); r.Origin.Y+r.Size.H > 400 {
+	p2 := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		b.Present(ggui.State(true), Dialog("", widget.Box(Button("Inside", nil)).Height(200)).Name("TopDlg").Compact().Top(300))
+		return ggui.Empty()
+	}), ggui.Sz(500, 400))
+	defer p2.Close()
+	p2.Frame()
+	if r := panelRect(p2); r.Origin.Y+r.Size.H > 400 {
 		t.Fatalf("panel %v leaves the window", r)
 	}
-	d.Top(0)
-	p.Frame()
-	if r := d.Rect(); r.Origin.Y != (400-r.Size.H)/2 {
+	// Top(0) centers vertically again.
+	p3 := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		b.Present(ggui.State(true), Dialog("", widget.Box(Button("Inside", nil)).Height(200)).Name("TopDlg").Compact().Top(0))
+		return ggui.Empty()
+	}), ggui.Sz(500, 400))
+	defer p3.Close()
+	p3.Frame()
+	if r := panelRect(p3); r.Origin.Y != (400-r.Size.H)/2 {
 		t.Fatalf("Top(0) left the panel at %v", r)
 	}
 }

@@ -49,10 +49,10 @@ func TestAMenuShowsTheArrowOverATextField(t *testing.T) {
 func TestADialogShowsTheArrowOverATextField(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(true)
-	d := ui.Dialog(open, widget.Column(widget.Text("Rename"), ui.TextField(ggui.State("")).Placeholder("name")))
-	p := ggui.NewProbe(widget.Stack(textArea(), d), ggui.Sz(400, 300))
+	d := ui.Dialog("", widget.Column(widget.Text("Rename"), ui.TextField(ggui.State("")).Placeholder("name")))
+	p := ggui.NewProbe(presentOverlay(open, d, textArea()), ggui.Sz(400, 300))
 	defer p.Close()
-	p.Advance(time.Second)
+	p.Frame()
 	title, ok := p.Semantics().Find(ggui.RoleText, "Rename")
 	if !ok {
 		t.Fatal("the dialog did not open")

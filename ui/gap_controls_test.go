@@ -250,31 +250,25 @@ func TestLabelFocusesNumberEditor(t *testing.T) {
 	}
 }
 
-func TestModalRejectedCloseDoesNotReportCompletion(t *testing.T) {
+func TestOverlayDismissCleanupIsIdempotent(t *testing.T) {
 	for _, drawer := range []bool{false, true} {
-		opened, accept := true, false
-		requests, closes := 0, 0
-		binding := ggui.Bind(func() bool { return opened }, func(v bool) {
-			requests++
-			if accept {
-				opened = v
+		closes := 0
+		p := ggui.NewProbe(widget.EmptyBox().Size(400, 300), ggui.Sz(400, 300))
+		var dismiss ggui.Cleanup
+		p.Port().Post(func(u ggui.UI) {
+			if drawer {
+				dismiss = u.Present(ui.Drawer(ui.DrawerBottom, widget.Text("Body")).OnDismiss(func() { closes++ }))
+			} else {
+				dismiss = u.Present(ui.Dialog("T", widget.Text("Body")).OnDismiss(func() { closes++ }))
 			}
 		})
-		var close func()
-		if drawer {
-			close = ui.Drawer(binding, widget.Text("Body")).OnClose(func() { closes++ }).Close
-		} else {
-			close = ui.Dialog(binding, widget.Text("Body")).OnClose(func() { closes++ }).Close
-		}
-		close()
-		if !opened || requests != 1 || closes != 0 {
-			t.Fatalf("rejected close: open=%v requests=%d closes=%d", opened, requests, closes)
-		}
-		accept = true
-		close()
-		close()
-		if opened || requests != 2 || closes != 1 {
-			t.Fatalf("accepted close: open=%v requests=%d closes=%d", opened, requests, closes)
+		p.Frame()
+		dismiss()
+		dismiss()
+		p.Frame()
+		p.Close()
+		if closes != 1 {
+			t.Fatalf("drawer=%v: closes=%d, want 1", drawer, closes)
 		}
 	}
 }

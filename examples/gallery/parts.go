@@ -13,7 +13,7 @@ import (
 // newPartPreviews shows the parts shadcn/ui composes its components from:
 // card sections, field sets, menu rows, input-group addons, tooltip sides
 // and the small alert dialog. Their state outlives a gallery rebuild.
-func newPartPreviews(toasts *ui.ToasterWidget) func() []ggui.Widget {
+func newPartPreviews(showToast func(ui.ToastEntry)) func() []ggui.Widget {
 	project, framework := ggui.State(""), ggui.State("")
 	timezone := ggui.State("")
 	marketing, security, compact := ggui.State(true), ggui.State(false), ggui.State(true)
@@ -29,7 +29,7 @@ func newPartPreviews(toasts *ui.ToasterWidget) func() []ggui.Widget {
 	frameworks := []string{"Next.js", "SvelteKit", "Nuxt", "Remix", "Astro"}
 	zones := []string{"Eastern", "Central", "Pacific", "London", "Berlin", "Tokyo", "Seoul"}
 	region := map[string]string{"Eastern": "North America", "Central": "North America", "Pacific": "North America", "London": "Europe", "Berlin": "Europe", "Tokyo": "Asia", "Seoul": "Asia"}
-	allowDialog := ui.AlertDialog(allowOpen, "Allow notifications?", "The app will tell you when a build finishes.").
+	allowDialog := ui.AlertDialog("Allow notifications?", "The app will tell you when a build finishes.").
 		Small().Media(ui.Icon(icons.Info)).Confirm("Allow", func() { allowed.Set("Notifications allowed") }).
 		Cancel("Not now").OnCancel(func() { allowed.Set("Notifications declined") })
 	menu := ui.Menu("Open menu",
@@ -37,8 +37,8 @@ func newPartPreviews(toasts *ui.ToasterWidget) func() []ggui.Widget {
 		ui.MenuItem("Profile", nil).Icon(ui.Icon(icons.File)).Shortcut("cmd+p"),
 		ui.MenuItem("Downloads", nil).Icon(ui.Icon(icons.Download)),
 		ui.MenuSub("Invite users",
-			ui.MenuItem("By email", func() { toasts.Push(ui.Toast("Invitation sent", "An email is on its way.").Success()) }),
-			ui.MenuItem("By link", func() { toasts.Push(ui.Toast("Link copied", "Paste it anywhere.").Info()) }),
+			ui.MenuItem("By email", func() { showToast(ui.Toast("Invitation sent", "An email is on its way.").Success()) }),
+			ui.MenuItem("By link", func() { showToast(ui.Toast("Link copied", "Paste it anywhere.").Info()) }),
 		).Icon(ui.Icon(icons.Plus)),
 		ui.MenuSeparator(),
 		ui.MenuLabel("Appearance").Inset(),
@@ -61,7 +61,7 @@ func newPartPreviews(toasts *ui.ToasterWidget) func() []ggui.Widget {
 						ui.Field("Framework", ui.Select(framework).Options(frameworks).Placeholder("Select a framework")),
 					)),
 					ui.CardFooter(ui.Button("Cancel", func() { project.Set("") }).Outline(), ui.Button("Deploy", func() {
-						toasts.Push(ui.Toast("Deploying", "Your project is on its way.").Success())
+						showToast(ui.Toast("Deploying", "Your project is on its way.").Success())
 					})).Justify(widget.SpaceBetween),
 				),
 				ui.Card(
@@ -154,11 +154,13 @@ func newPartPreviews(toasts *ui.ToasterWidget) func() []ggui.Widget {
 				ui.Tooltip(ui.ButtonWith(ui.Icon(icons.Undo), nil).Name("Undo").Size(ui.ButtonIcon).Outline(), "Undo").Shortcut("cmd+z"),
 			).Gap(12)),
 
-			preview("Alert dialog", widget.Column(
-				ui.Button("Allow notifications…", func() { allowOpen.Set(true) }).Outline(),
-				ui.CaptionOf(allowed),
-				allowDialog,
-			).Gap(8)),
+			preview("Alert dialog", ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+				b.Present(allowOpen, allowDialog)
+				return widget.Column(
+					ui.Button("Allow notifications…", func() { allowOpen.Set(true) }).Outline(),
+					ui.CaptionOf(allowed),
+				).Gap(8)
+			})),
 		}
 	}
 }

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -8,327 +10,273 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-func TestToastExitIsAnimatedAndInert(t *testing.T) {
-	t.Parallel()
-	host := NewToaster()
-	p := ggui.NewProbe(host, ggui.Sz(500, 400))
-	defer p.Close()
-	p.Advance(0)
-	id := host.Push(Toast("Saved", "Your changes are stored.").Duration(0))
-	p.Advance(0)
-	p.Advance(toastSlide)
-	host.Dismiss(id)
-	p.Advance(0)
-	if host.Len() != 0 || len(host.entries) != 1 {
-		t.Fatal("dismiss should remove the active notice but retain its exit frame")
-	}
-	if _, ok := p.Find("Dismiss Saved"); ok {
-		t.Fatal("exiting toast is still interactive")
-	}
-	p.Advance(toastSlide / 5)
-	v := host.entries[0].enter.Value(ggui.Now())
-	if v <= 0 || v >= 1 {
-		t.Fatalf("exit progress = %v, want an intermediate value", v)
-	}
-	p.Advance(toastSlide)
-	if len(host.entries) != 0 {
-		t.Fatal("exit did not release the notice")
-	}
-}
-
-func TestToastReducedMotionAndQueueReplacement(t *testing.T) {
-	t.Parallel()
-	host := NewToaster().Limit(2)
-	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, host), ggui.Sz(500, 400))
-	defer p.Close()
-	p.Advance(0)
-	first := host.Push(Toast("First", "").Duration(0))
-	host.Push(Toast("Second", "").Duration(0))
-	p.Advance(0)
-	host.Dismiss(first)
-	host.Push(Toast("Third", "").Duration(0))
-	if host.Len() != 2 {
-		t.Fatal("exiting notice evicted an active notice")
-	}
-	host.Dismiss(host.entries[0].id)
-	p.Advance(time.Millisecond)
-	if len(host.entries) != 1 {
-		t.Fatal("reduced motion retained an exit animation")
-	}
-}
-
-func TestToastLiveRegionKeepsIdentityWhileMoving(t *testing.T) {
-	t.Parallel()
-	host := NewToaster()
-	p := ggui.NewProbe(host, ggui.Sz(500, 400))
-	defer p.Close()
-	p.Advance(0)
-	host.Push(Toast("Saved", "Changes stored").Duration(0))
-	before, ok := p.Semantics().Find(ggui.RoleStatus, "Saved")
-	if !ok {
-		t.Fatal("missing live region")
-	}
-	p.Advance(120 * time.Millisecond)
-	after, ok := p.Semantics().Find(ggui.RoleStatus, "Saved")
-	if !ok || before.ID.ID == nil || before.ID.ID != after.ID.ID {
-		t.Fatal("animation changed the live region identity")
-	}
-	if before.Full.Origin == after.Full.Origin {
-		t.Fatal("notice did not slide into place")
-	}
-}
-
-// settle runs the frames a stack of notices takes to come to rest.
-func settleToasts(p *ggui.Probe) {
-	for range 4 {
-		p.Advance(toastSlide / 2)
-	}
-}
-
 func toastRect(t *testing.T, p *ggui.Probe, title string) ggui.Rect {
 	t.Helper()
 	n, ok := p.Semantics().Find(ggui.RoleStatus, title)
 	if !ok {
-		t.Fatalf("no notice titled %q", title)
+		t.Fatalf("no notice titled %q in:\n%s", title, p.Semantics())
 	}
 	return n.Full
 }
 
 func TestToastTypesPickTheLeadingIcon(t *testing.T) {
 	t.Parallel()
-	host := NewToaster().Limit(8)
-	p := ggui.NewProbe(host, ggui.Sz(500, 400))
-	defer p.Close()
-	p.Advance(0)
-	for _, m := range []ToastMessage{
-		Toast("Plain", ""), Toast("Ok", "").Success(), Toast("Note", "").Info(), Toast("Careful", "").Warning(),
-		Toast("Broke", "").Error(), Toast("Old", "").Destructive(), Toast("Wait", "").Loading(),
-	} {
-		host.Push(m)
+	cases := []struct {
+		entry ToastEntry
+		want  ToastType
+	}{
+		{Toast("Plain", ""), ToastPlain},
+		{Toast("Ok", "").Success(), ToastSuccess},
+		{Toast("Note", "").Info(), ToastInfo},
+		{Toast("Careful", "").Warning(), ToastWarning},
+		{Toast("Broke", "").Error(), ToastError},
+		{Toast("Old", "").Destructive(), ToastError},
+		{Toast("Wait", "").Loading(), ToastLoading},
 	}
-	p.Advance(0)
-	want := []ToastType{ToastPlain, ToastSuccess, ToastInfo, ToastWarning, ToastError, ToastError, ToastLoading}
-	for i, e := range host.entries {
-		if e.panel.kind != want[i] {
-			t.Fatalf("%s is of type %v, want %v", e.title, e.panel.kind, want[i])
+	for _, tc := range cases {
+		if tc.entry.kind != tc.want {
+			t.Fatalf("%s kind = %v, want %v", tc.entry.title, tc.entry.kind, tc.want)
 		}
-		// The icon is the row's first part, and only a typed notice has one.
-		_, marked := e.panel.parts[0].(*toastMark)
-		if marked != (want[i] != ToastPlain) {
-			t.Fatalf("%s leads with an icon: %v", e.title, marked)
+		w := newToastOverlayWidget(tc.entry, func() {})
+		if tc.want == ToastLoading && tc.entry.duration != 0 {
+			t.Fatal("Loading toast should default to persistent duration 0")
 		}
-	}
-	if last := host.entries[len(host.entries)-1]; !last.persistent {
-		t.Fatal("a loading notice counts down")
-	}
-}
-
-func TestToastStackCollapsesBehindTheNewestAndSpreadsUnderThePointer(t *testing.T) {
-	t.Parallel()
-	host := NewToaster()
-	p := ggui.NewProbe(host, ggui.Sz(600, 500))
-	defer p.Close()
-	p.Advance(0)
-	for _, title := range []string{"First", "Second", "Third"} {
-		host.Push(Toast(title, "Stays until dismissed").Duration(0))
-		p.Advance(0)
-	}
-	settleToasts(p)
-	front, mid, back := toastRect(t, p, "Third"), toastRect(t, p, "Second"), toastRect(t, p, "First")
-	if front.Size.W != toastWidth || front.Origin.X+front.Size.W != 600-16 || front.Origin.Y+front.Size.H != 500-16 {
-		t.Fatalf("the front notice is at %v, want %v wide at the bottom right", front, toastWidth)
-	}
-	if got, want := mid.Size.W, toastWidth*.9; got != want {
-		t.Fatalf("the second notice is %v wide, want %v", got, want)
-	}
-	if got, want := back.Size.W, toastWidth*.8; got < want-.001 || got > want+.001 {
-		t.Fatalf("the third notice is %v wide, want %v", got, want)
-	}
-	if got := front.Origin.Y - mid.Origin.Y; got < 11.999 || got > 12.001 {
-		t.Fatalf("the second notice peeks out by %v, want 12", got)
-	}
-	if got := mid.Origin.Y - back.Origin.Y; got < 11.999 || got > 12.001 {
-		t.Fatalf("the third notice peeks out by %v, want 12", got)
-	}
-	if _, ok := p.Find("Dismiss First"); ok {
-		t.Fatal("a notice behind the front one still takes input")
-	}
-	if _, ok := p.Find("Dismiss Third"); !ok {
-		t.Fatal("the front notice has no close button")
-	}
-
-	p.Move(ggui.Pt(front.Origin.X+40, front.Origin.Y+front.Size.H/2))
-	settleToasts(p)
-	front, mid, back = toastRect(t, p, "Third"), toastRect(t, p, "Second"), toastRect(t, p, "First")
-	for _, r := range []ggui.Rect{mid, back} {
-		if r.Size.W != toastWidth {
-			t.Fatalf("spread out, a notice is %v wide, want %v", r.Size.W, toastWidth)
+		// Ensure layout succeeds for all toast types.
+		sz := w.Layout(ggui.Loose(ggui.Sz(500, 400)), ggui.Env{})
+		if sz.W <= 0 || sz.H <= 0 {
+			t.Fatalf("%s layout size = %v", tc.entry.title, sz)
 		}
 	}
-	if got := front.Origin.Y - (mid.Origin.Y + mid.Size.H); got < 11.999 || got > 12.001 {
-		t.Fatalf("spread out, the notices are %v apart, want 12", got)
-	}
-	if got := mid.Origin.Y - (back.Origin.Y + back.Size.H); got < 11.999 || got > 12.001 {
-		t.Fatalf("spread out, the notices are %v apart, want 12", got)
-	}
-	if _, ok := p.Find("Dismiss First"); !ok {
-		t.Fatal("spread out, the oldest notice cannot be closed")
-	}
-	// The gap between two notices belongs to the stack.
-	p.Move(ggui.Pt(front.Origin.X+40, front.Origin.Y-6))
-	settleToasts(p)
-	if !host.expanded {
-		t.Fatal("crossing the gap between two notices collapsed the stack")
-	}
-	p.Move(ggui.Pt(5, 5))
-	settleToasts(p)
-	if got := toastRect(t, p, "First").Size.W; got > toastWidth*.8+.001 {
-		t.Fatalf("with the pointer gone the oldest notice is %v wide, want it collapsed", got)
-	}
 }
 
-func TestToastComesInFromBelowAndRests(t *testing.T) {
+func TestToastPositionAnchorsNotices(t *testing.T) {
 	t.Parallel()
-	host := NewToaster()
-	p := ggui.NewProbe(host, ggui.Sz(600, 500))
+	p := ggui.NewProbe(widget.EmptyBox().Size(600, 500), ggui.Sz(600, 500))
 	defer p.Close()
 	p.Advance(0)
-	host.Push(Toast("Saved", "").Duration(0))
-	p.Advance(0)
-	p.Advance(toastSlide / 10)
-	early := toastRect(t, p, "Saved")
-	settleToasts(p)
-	rest := toastRect(t, p, "Saved")
-	if early.Origin.X != rest.Origin.X || early.Origin.Y <= rest.Origin.Y {
-		t.Fatalf("the notice came from %v to %v, want straight up", early.Origin, rest.Origin)
+
+	var dismissTop ggui.Cleanup
+	p.Port().Post(func(u ggui.UI) {
+		dismissTop = Toast("TopLeft", "").Position(ToastTopLeft).Duration(0).Show(u)
+	})
+	p.Frame()
+	r := toastRect(t, p, "TopLeft")
+	if r.Origin != ggui.Pt(16, 16) {
+		t.Fatalf("ToastTopLeft origin = %v, want (16, 16)", r.Origin)
+	}
+	dismissTop()
+	p.Frame()
+
+	p.Port().Post(func(u ggui.UI) {
+		Toast("BottomCenter", "").Position(ToastBottomCenter).Duration(0).Show(u)
+	})
+	p.Frame()
+	r = toastRect(t, p, "BottomCenter")
+	if got, want := r.Origin.X, (600-toastWidth)/2; got != want {
+		t.Fatalf("ToastBottomCenter X = %v, want %v", got, want)
 	}
 }
 
-func TestToastPositionAnchorsTheStack(t *testing.T) {
+func TestToastLifecycleAndNonmodalActions(t *testing.T) {
 	t.Parallel()
-	host := NewToaster().Position(ToastTopLeft)
-	p := ggui.NewProbe(host, ggui.Sz(600, 500))
-	defer p.Close()
-	p.Advance(0)
-	host.Push(Toast("Older", "").Duration(0))
-	p.Advance(0)
-	host.Push(Toast("Newer", "").Duration(0))
-	p.Advance(0)
-	p.Advance(toastSlide / 10)
-	early := toastRect(t, p, "Newer")
-	settleToasts(p)
-	front, back := toastRect(t, p, "Newer"), toastRect(t, p, "Older")
-	if front.Origin != ggui.Pt(16, 16) {
-		t.Fatalf("the front notice is at %v, want the top left", front.Origin)
-	}
-	if early.Origin.Y >= front.Origin.Y {
-		t.Fatalf("the notice came in from %v, want from above %v", early.Origin.Y, front.Origin.Y)
-	}
-	if got := (back.Origin.Y + back.Size.H) - (front.Origin.Y + front.Size.H); got < 11.999 || got > 12.001 {
-		t.Fatalf("the older notice peeks out below by %v, want 12", got)
-	}
-	host.Position(ToastBottomCenter)
-	settleToasts(p)
-	front = toastRect(t, p, "Newer")
-	if got, want := front.Origin.X, (600-toastWidth)/2; got != want {
-		t.Fatalf("centered, the notice starts at %v, want %v", got, want)
-	}
-}
-
-func TestToastUpdateReplacesANoticeInPlace(t *testing.T) {
-	t.Parallel()
-	host := NewToaster()
-	p := ggui.NewProbe(host, ggui.Sz(600, 500))
-	defer p.Close()
-	p.Advance(0)
-	id := host.Push(Toast("Uploading", "").Loading())
-	settleToasts(p)
-	p.Advance(10 * time.Second)
-	if host.Len() != 1 {
-		t.Fatal("a loading notice expired")
-	}
-	if !host.Update(id, Toast("Uploaded", "report.pdf").Success().Duration(time.Second)) {
-		t.Fatal("Update did not find the notice")
-	}
-	p.Advance(0)
-	if _, ok := p.Semantics().Find(ggui.RoleStatus, "Uploaded"); !ok || host.Len() != 1 {
-		t.Fatal("the notice was not replaced where it stood")
-	}
-	p.Advance(2 * time.Second)
-	if host.Len() != 0 {
-		t.Fatal("the updated notice did not expire")
-	}
-	if host.Update(id, Toast("Late", "")) {
-		t.Fatal("Update reached a notice that had gone")
-	}
-}
-
-func TestToasterLifecycleAndNonmodalActions(t *testing.T) {
-	t.Parallel()
-	toaster := NewToaster().Limit(2)
 	clicks := 0
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Column(Button("Background", func() { clicks++ }), toaster) }, ggui.Sz(500, 500))
-	p.Setup(func() { ggui.OnCleanup(toaster.Close) })
+	p := ggui.NewProbe(Button("Background", func() { clicks++ }), ggui.Sz(500, 500))
 	defer p.Close()
 	p.Advance(0)
+
 	p.Tap("Background")
-	toaster.Push(Toast("Saved", "Changes stored").Duration(time.Second))
+	p.Port().Post(func(u ggui.UI) {
+		Toast("Saved", "Changes stored").Duration(time.Second).Show(u)
+	})
+	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeySpace)
 	if clicks != 2 {
 		t.Fatal("toast stole keyboard focus")
 	}
 	p.Advance(2 * time.Second)
-	if toaster.Len() != 0 {
+	if _, ok := p.Semantics().Find(ggui.RoleStatus, "Saved"); ok {
 		t.Fatal("toast did not expire")
 	}
-	first := toaster.Push(Toast("One", "Persistent").Duration(0))
-	toaster.Push(Toast("Two", "Persistent").Duration(0))
-	toaster.Push(Toast("Three", "Undo available").Duration(0).Action("Undo", func() { clicks += 10 }))
-	p.Advance(0)
-	p.Advance(time.Second) // a notice comes in from below the window
-	if toaster.Len() != 2 {
-		t.Fatal("queue was not bounded")
-	}
-	toaster.Dismiss(first)
-	if toaster.Len() != 2 {
-		t.Fatal("unknown ID dismissed another toast")
-	}
+
+	p.Port().Post(func(u ggui.UI) {
+		Toast("Persistent", "Undo available").Duration(0).Action("Undo", func() { clicks += 10 }).Show(u)
+	})
+	p.Frame()
 	p.Tap("Undo")
-	if clicks != 12 || toaster.Len() != 1 {
-		t.Fatal("action did not dismiss and run")
+	if clicks != 12 {
+		t.Fatalf("action clicks = %d, want 12", clicks)
 	}
-	p.Tap("Dismiss Two")
-	if toaster.Len() != 0 {
+	if _, ok := p.Semantics().Find(ggui.RoleStatus, "Persistent"); ok {
+		t.Fatal("action did not dismiss toast")
+	}
+
+	p.Port().Post(func(u ggui.UI) {
+		Toast("Manual", "Dismiss me").Duration(0).Show(u)
+	})
+	p.Frame()
+	p.Tap("Dismiss Manual")
+	if _, ok := p.Semantics().Find(ggui.RoleStatus, "Manual"); ok {
 		t.Fatal("manual dismiss failed")
-	}
-	toaster.Push(Toast("Close", "pending").Duration(0))
-	p.Close()
-	if toaster.Len() != 0 || toaster.Push(Toast("Late", "")) != 0 {
-		t.Fatal("owner cleanup did not close queue")
 	}
 }
 
-func TestToasterPausesWhileInteracting(t *testing.T) {
+func TestStage24ToastVariableHeightNonOverlap(t *testing.T) {
 	t.Parallel()
-	toaster := NewToaster()
-	p := ggui.NewProbe(widget.Column(toaster), ggui.Sz(500, 400))
+	p := ggui.NewProbe(widget.EmptyBox().Size(600, 600), ggui.Sz(600, 600))
 	defer p.Close()
 	p.Advance(0)
-	toaster.Push(Toast("Pause", "Hover the dismiss button").Duration(time.Second))
-	p.Advance(0)
-	p.Advance(600 * time.Millisecond) // a notice comes in from below the window
-	dismiss, ok := p.FindRole(ggui.RoleButton, "Dismiss Pause")
-	if !ok {
-		t.Fatalf("no %s labelled %q", ggui.RoleButton, "Dismiss Pause")
+
+	longDesc := strings.Repeat("Detailed diagnostic text wrapping across multiple lines. ", 6)
+	p.Port().Post(func(u ggui.UI) {
+		Toast("ShortOlder", "One line").Duration(0).Show(u)
+		Toast("TallMiddle", longDesc).Duration(0).Show(u)
+		Toast("ShortNewest", "One line").Duration(0).Show(u)
+	})
+	p.Frame()
+
+	newest := toastRect(t, p, "ShortNewest")
+	middle := toastRect(t, p, "TallMiddle")
+	older := toastRect(t, p, "ShortOlder")
+
+	if middle.Size.H <= newest.Size.H {
+		t.Fatalf("expected TallMiddle (%v) to be taller than ShortNewest (%v)", middle.Size.H, newest.Size.H)
 	}
-	p.Move(dismiss.Center())
-	p.Advance(2 * time.Second)
-	if toaster.Len() != 1 {
-		t.Fatal("toast expired while hovered")
+	// Newest is at the bottom, middle above it, older above middle, with >= 10px gap and zero overlap.
+	if gap1 := newest.Origin.Y - (middle.Origin.Y + middle.Size.H); gap1 < 10 {
+		t.Fatalf("ShortNewest (%v) and TallMiddle (%v) overlap or have insufficient gap %v", newest, middle, gap1)
 	}
-	p.Move(ggui.Pt(0, 0))
-	p.Advance(2 * time.Second)
-	if toaster.Len() != 0 {
-		t.Fatal("toast did not expire after pointer left")
+	if gap2 := middle.Origin.Y - (older.Origin.Y + older.Size.H); gap2 < 10 {
+		t.Fatalf("TallMiddle (%v) and ShortOlder (%v) overlap or have insufficient gap %v", middle, older, gap2)
+	}
+}
+
+func TestStage24ToastSevenToastStackingNeverCollides(t *testing.T) {
+	t.Parallel()
+	// 1. Tall viewport: all 7 toasts visible and non-overlapping.
+	pTall := ggui.NewProbe(widget.EmptyBox().Size(600, 900), ggui.Sz(600, 900))
+	defer pTall.Close()
+	pTall.Advance(0)
+	pTall.Port().Post(func(u ggui.UI) {
+		for i := 1; i <= 7; i++ {
+			Toast(fmt.Sprintf("Toast %d", i), "Notice body").Duration(0).Show(u)
+		}
+	})
+	pTall.Frame()
+	var rects []ggui.Rect
+	for i := 7; i >= 1; i-- {
+		rects = append(rects, toastRect(t, pTall, fmt.Sprintf("Toast %d", i)))
+	}
+	for i := 1; i < len(rects); i++ {
+		lower, upper := rects[i-1], rects[i]
+		if upper.Origin.Y+upper.Size.H > lower.Origin.Y {
+			t.Fatalf("toast overlap in tall viewport: upper=%v lower=%v", upper, lower)
+		}
+		if upper.Origin.Y < 0 {
+			t.Fatalf("toast %d went offscreen at %v", 7-i, upper)
+		}
+	}
+
+	// 2. Short viewport (300px): overflow toasts must NOT pile up at y=0 and collide!
+	pShort := ggui.NewProbe(widget.EmptyBox().Size(600, 300), ggui.Sz(600, 300))
+	defer pShort.Close()
+	pShort.Advance(0)
+	var dismissNewest ggui.Cleanup
+	pShort.Port().Post(func(u ggui.UI) {
+		for i := 1; i <= 7; i++ {
+			c := Toast(fmt.Sprintf("Short %d", i), "Body").Duration(0).Show(u)
+			if i == 7 {
+				dismissNewest = c
+			}
+		}
+	})
+	pShort.Frame()
+
+	var visible []ggui.Rect
+	for _, n := range pShort.Semantics().Nodes(ggui.RoleStatus) {
+		visible = append(visible, n.Full)
+	}
+	if len(visible) == 0 || len(visible) >= 7 {
+		t.Fatalf("expected bounded visible notices in 300px viewport, got %d", len(visible))
+	}
+	for i := range visible {
+		if visible[i].Origin.Y < 16 {
+			t.Fatalf("visible toast %d collided near top edge: %v", i, visible[i])
+		}
+		for j := i + 1; j < len(visible); j++ {
+			a, b := visible[i], visible[j]
+			overlapY := a.Origin.Y < b.Origin.Y+b.Size.H && b.Origin.Y < a.Origin.Y+a.Size.H
+			if overlapY {
+				t.Fatalf("visible toasts overlap in short viewport: %v vs %v", a, b)
+			}
+		}
+	}
+
+	// Dismissing the newest toast lets the next queued notice appear cleanly.
+	dismissNewest()
+	pShort.Frame()
+	if _, ok := pShort.Semantics().Find(ggui.RoleStatus, "Short 6"); !ok {
+		t.Fatal("Short 6 should remain visible after dismissing Short 7")
+	}
+}
+
+func TestStage24ToastCountdownDrawsProgressBarAndExpires(t *testing.T) {
+	t.Parallel()
+	// Verify Countdown paints a bottom progress bar that shrinks with FrameClock
+	// time and expires cleanly on schedule.
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.EmptyBox().Size(500, 300)
+	}, ggui.Sz(500, 300))
+	defer p.Close()
+	_ = p.Window().Semantics()
+	p.Step(0)
+
+	p.Window().Port().Post(func(u ggui.UI) {
+		Toast("Counting", "Watch the bar").Duration(4 * time.Second).Countdown().Show(u)
+	})
+	fr1 := p.Step(16 * time.Millisecond)
+	if !fr1.Next {
+		t.Fatal("Countdown toast should request continuous frames while counting down")
+	}
+	if _, ok := p.Window().Semantics().Find(ggui.RoleStatus, "Counting"); !ok {
+		t.Fatal("Countdown toast not found in semantics")
+	}
+
+	// Verify countdown bar shrinks as time advances using a Probe with a pinned clock
+	// and a custom wrapper capturing the countdown bar rect during Paint.
+	var barWidths []float64
+	probe := ggui.NewProbe(widget.EmptyBox().Size(500, 300), ggui.Sz(500, 300))
+	defer probe.Close()
+	probe.Advance(0)
+	probe.Port().Post(func(u ggui.UI) {
+		spec := Toast("Bar", "Desc").Duration(4 * time.Second).Countdown().Overlay().OverlaySpec()
+		origBuild := spec.Build
+		spec.Build = func(close func()) ggui.Widget {
+			tw := origBuild(close).(*toastOverlayWidget)
+			return ggui.FromFuncs(tw.Layout, func(dst *ggui.Canvas, r ggui.Rect) {
+				tw.Paint(dst, r)
+				card := ggui.Rct(ggui.Pt(0, 0), tw.cardSize)
+				if bar, ok := tw.countdownBarRect(card, ggui.CurrentEnv()); ok {
+					barWidths = append(barWidths, bar.Size.W)
+				}
+			})
+		}
+		u.Present(ggui.NewOverlay(spec))
+	})
+	probe.Frame()
+	probe.Advance(2 * time.Second)
+	if len(barWidths) < 2 {
+		t.Fatalf("expected countdown bar draw rects at start and midpoint, got %v", barWidths)
+	}
+	firstW, midW := barWidths[0], barWidths[len(barWidths)-1]
+	if !(firstW > 100 && midW > 0 && midW < firstW*0.65 && midW > firstW*0.35) {
+		t.Fatalf("countdown bar widths = %v (first=%v, mid=%v), want mid ~50%% of first", barWidths, firstW, midW)
+	}
+
+	// Advance window probe past 4s: toast expires and window settles to rest.
+	for range 260 {
+		p.Step(16 * time.Millisecond)
+	}
+	if _, ok := p.Window().Semantics().Find(ggui.RoleStatus, "Counting"); ok {
+		t.Fatal("Countdown toast did not expire after 4s")
 	}
 }

@@ -698,8 +698,6 @@ func TestPhase4FluentSettersReturnConcreteReceiver(t *testing.T) {
 	widgetTypes := []reflect.Type{
 		reflect.TypeFor[*ui.ToggleWidget](),
 		reflect.TypeFor[*ui.ButtonWidget](),
-		reflect.TypeFor[*ui.DrawerWidget](),
-		reflect.TypeFor[*ui.SheetWidget](),
 		reflect.TypeFor[*ui.DatePickerWidget](),
 		reflect.TypeFor[*ui.DateRangePickerWidget](),
 		reflect.TypeFor[*ui.TextFieldWidget](),
@@ -742,7 +740,7 @@ func TestPhase4FluentSettersReturnConcreteReceiver(t *testing.T) {
 		}
 	}
 
-	// Every fluent setter on the 7 value Entry types returns its exact value type.
+	// Every fluent setter on the value Entry and Overlay types returns its exact value type.
 	entryTypes := []reflect.Type{
 		reflect.TypeFor[ui.TabEntry](),
 		reflect.TypeFor[ui.MenuEntry](),
@@ -751,7 +749,12 @@ func TestPhase4FluentSettersReturnConcreteReceiver(t *testing.T) {
 		reflect.TypeFor[ui.AccordionEntry](),
 		reflect.TypeFor[ui.ColumnEntry[int]](),
 		reflect.TypeFor[ui.ToastEntry](),
+		reflect.TypeFor[ui.DialogOverlay](),
+		reflect.TypeFor[ui.AlertDialogOverlay](),
+		reflect.TypeFor[ui.SheetOverlay](),
+		reflect.TypeFor[ui.DrawerOverlay](),
 	}
+	allowedNonSelf["OverlaySpec"] = true
 	for _, et := range entryTypes {
 		for i := range et.NumMethod() {
 			m := et.Method(i)
@@ -906,14 +909,6 @@ func TestPhase4ConstructorsPanicOnNilAndTypedNil(t *testing.T) {
 		{"InputOTP(typed-nil)", func() { _ = ui.InputOTP(nilStr, 6) }},
 		{"Collapsible(nil)", func() { _ = ui.Collapsible(nil, "C", widget.Text("B")) }},
 		{"Collapsible(typed-nil)", func() { _ = ui.Collapsible(nilBool, "C", widget.Text("B")) }},
-		{"Dialog(nil)", func() { _ = ui.Dialog(nil, widget.Text("B")) }},
-		{"Dialog(typed-nil)", func() { _ = ui.Dialog(nilBool, widget.Text("B")) }},
-		{"AlertDialog(nil)", func() { _ = ui.AlertDialog(nil, "T", "D") }},
-		{"AlertDialog(typed-nil)", func() { _ = ui.AlertDialog(nilBool, "T", "D") }},
-		{"Sheet(nil)", func() { _ = ui.Sheet(nil, widget.Text("B")) }},
-		{"Sheet(typed-nil)", func() { _ = ui.Sheet(nilBool, widget.Text("B")) }},
-		{"Drawer(nil)", func() { _ = ui.Drawer(nil, widget.Text("B")) }},
-		{"Drawer(typed-nil)", func() { _ = ui.Drawer(nilBool, widget.Text("B")) }},
 		{"BareTextInput(nil)", func() { _ = ui.BareTextInput(nil) }},
 		{"BareTextInput(typed-nil)", func() { _ = ui.BareTextInput(nilStr) }},
 		{"GroupTextInput(nil)", func() { _ = ui.GroupTextInput(nilTextIn) }},
@@ -937,7 +932,7 @@ func TestPhase4ConstructorsPanicOnNilAndTypedNil(t *testing.T) {
 
 // TestPhase4TypeSeparationAndInputGroupSafety verifies U-2 and U-5:
 // - *TextFieldWidget does not implement ui.GroupInput (rejected at compile time)
-// - DrawerWidget != SheetWidget with disjoint mode-specific setters
+// - DrawerOverlay != SheetOverlay with disjoint mode-specific setters and neither implementing ggui.Widget
 // - DateRangePickerWidget != DatePickerWidget with disjoint mode-specific setters
 func TestPhase4TypeSeparationAndInputGroupSafety(t *testing.T) {
 	t.Parallel()
@@ -949,26 +944,31 @@ func TestPhase4TypeSeparationAndInputGroupSafety(t *testing.T) {
 		t.Fatal("*ui.GroupTextInputWidget must implement ui.GroupInput")
 	}
 
-	drawerT := reflect.TypeFor[*ui.DrawerWidget]()
-	sheetT := reflect.TypeFor[*ui.SheetWidget]()
+	drawerT := reflect.TypeFor[ui.DrawerOverlay]()
+	sheetT := reflect.TypeFor[ui.SheetOverlay]()
 	if drawerT == sheetT {
-		t.Fatal("DrawerWidget and SheetWidget must be distinct types")
+		t.Fatal("DrawerOverlay and SheetOverlay must be distinct types")
 	}
-	for _, drawerOnly := range []string{"HandleBar", "Draggable", "SnapPoints", "SnapPoint", "BindSnapPoint", "OnSnapChange"} {
-		if _, ok := sheetT.MethodByName(drawerOnly); ok {
-			t.Errorf("SheetWidget must not have drawer-only method %s", drawerOnly)
+	widgetIface := reflect.TypeFor[ggui.Widget]()
+	overlayIface := reflect.TypeFor[ggui.Overlay]()
+	for _, ovT := range []reflect.Type{
+		reflect.TypeFor[ui.DialogOverlay](),
+		reflect.TypeFor[ui.AlertDialogOverlay](),
+		sheetT,
+		drawerT,
+	} {
+		if ovT.Implements(widgetIface) || reflect.PointerTo(ovT).Implements(widgetIface) {
+			t.Errorf("%s must NOT implement ggui.Widget", ovT)
 		}
-		if _, ok := drawerT.MethodByName(drawerOnly); !ok {
-			t.Errorf("DrawerWidget missing expected method %s", drawerOnly)
+		if !ovT.Implements(overlayIface) {
+			t.Errorf("%s must implement ggui.Overlay", ovT)
 		}
 	}
-	for _, sheetOnly := range []string{"Left", "Right", "Top", "Bottom"} {
-		if _, ok := drawerT.MethodByName(sheetOnly); ok {
-			t.Errorf("DrawerWidget must not have sheet-only method %s", sheetOnly)
-		}
-		if _, ok := sheetT.MethodByName(sheetOnly); !ok {
-			t.Errorf("SheetWidget missing expected method %s", sheetOnly)
-		}
+	if _, ok := sheetT.MethodByName("HandleBar"); ok {
+		t.Error("SheetOverlay must not have drawer-only method HandleBar")
+	}
+	if _, ok := drawerT.MethodByName("HandleBar"); !ok {
+		t.Error("DrawerOverlay missing expected method HandleBar")
 	}
 
 	pickerT := reflect.TypeFor[*ui.DatePickerWidget]()

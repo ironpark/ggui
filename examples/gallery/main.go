@@ -85,10 +85,15 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 	themeAction := ggui.State("Change a token preset or try the actions.")
 	emojiText := ggui.State("Hello 👋🏽  🇰🇷  👩🏽‍💻  1️⃣")
 	chatPreviews := newChatPreviews(activeTheme)
-	toasts := ui.NewToaster()
 	toastPosition := ggui.State(ui.ToastBottomRight)
+	var toastPort ggui.Port
+	showToast := func(t ui.ToastEntry) {
+		toastPort.Post(func(u ggui.UI) {
+			t.Position(ggui.Peek(toastPosition)).Show(u)
+		})
+	}
 	parityPreviews := newParityPreviews()
-	partPreviews := newPartPreviews(toasts)
+	partPreviews := newPartPreviews(showToast)
 	selectedDate := ggui.State(time.Now())
 	calendar := ui.Calendar(selectedDate).WeekStartsOn(time.Monday).CaptionDropdown(true)
 	stay := ggui.State(ui.DateRange{})
@@ -160,23 +165,22 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 	// The menubar owns its menus' open state, so it outlives a rebuild the
 	// same way the calendar and the date picker do.
 	menubar := ui.Menubar(
-		ui.Menu("File", ui.MenuItem("New document", func() { toasts.Push(ui.Toast("Created", "A new document is ready.")) }), ui.MenuItem("Export", nil).Disabled(true)),
-		ui.Menu("Edit", ui.MenuItem("Undo edit", func() { toasts.Push(ui.Toast("Undone", "The last edit was reverted.")) })),
+		ui.Menu("File", ui.MenuItem("New document", func() { showToast(ui.Toast("Created", "A new document is ready.")) }), ui.MenuItem("Export", nil).Disabled(true)),
+		ui.Menu("Edit", ui.MenuItem("Undo edit", func() { showToast(ui.Toast("Undone", "The last edit was reverted.")) })),
 		ui.Menu("View", ui.MenuItem("Switch theme", func() { dark.Set(!ggui.Peek(dark)) })),
 	).Compact()
-	// The sheets, the drawer, the confirmation and the sidebar own state that
-	// has to outlive a rebuild -- an animation in flight, the highlighted
-	// destination -- so they are built once, beside the signals they bind.
-	filtersSheet := ui.Sheet(filtersOpen, widget.Column(
+	// The sheets, the drawer, and the confirmation are non-Widget Overlays
+	// presented onto the built-in OverlayHost via b.Present.
+	filtersSheet := ui.Sheet(ui.SheetRight, widget.Column(
 		ui.Checkbox(notify, "Only unread"),
 		ui.Radios(plan).Options([]string{"free", "pro", "team"}),
-	).Space(1.5).Stretch()).Title("Filters").Description("Narrow the list to what you need.").Size(320).
+	).Space(1.5).Stretch()).Title("Filters").Description("Narrow the list to what you need.").Extent(320).
 		Footer(ui.Button("Apply", func() { filtersOpen.Set(false) }), ui.Button("Cancel", func() { filtersOpen.Set(false) }).Outline())
-	shareDrawer := ui.Drawer(drawerOpen, widget.Column(
+	shareDrawer := ui.Drawer(ui.DrawerBottom, widget.Column(
 		widget.Text("A drawer rises from the bottom edge, as tall as what it holds, with a grab handle on top."),
 		ui.Button("Close", func() { drawerOpen.Set(false) }).Outline(),
 	).Space(1.5).Stretch()).Title("Share").Description("Send this page to a teammate.").HandleBar(true)
-	removeDialog := ui.AlertDialog(removeOpen, "Remove the row?", "A click beside this question will not dismiss it.").
+	removeDialog := ui.AlertDialog("Remove the row?", "A click beside this question will not dismiss it.").
 		Confirm("Remove", func() { ggui.Add(removed, 1) }).Destructive().Media(ui.Icon(icons.Alert))
 	sidebarCollapsed := ggui.State(false)
 	navBar := ui.Sidebar(nav,
@@ -283,12 +287,12 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 			).Gap(16).Stretch()),
 			preview("Buttons", widget.Column(
 				widget.Wrap(
-					ui.Button("Save changes", func() { toasts.Push(ui.Toast("Saved", "Your changes are stored.")) }),
-					ui.Button("Outline", func() { toasts.Push(ui.Toast("Outline action", "Outline buttons support quieter actions.")) }).Outline(),
+					ui.Button("Save changes", func() { showToast(ui.Toast("Saved", "Your changes are stored.")) }),
+					ui.Button("Outline", func() { showToast(ui.Toast("Outline action", "Outline buttons support quieter actions.")) }).Outline(),
 					ui.Button("Disabled", nil).Disabled(true),
 				).Gap(8),
 				widget.Wrap(ui.Button("Secondary", nil).Secondary(), ui.Button("Ghost", nil).Ghost(), ui.Button("Delete", func() {
-					toasts.Push(ui.Toast("Destructive action", "A red button makes the intent clear.").Destructive())
+					showToast(ui.Toast("Destructive action", "A red button makes the intent clear.").Destructive())
 				}).Destructive()).Gap(8),
 				widget.Wrap(
 					ui.Button("Extra small", nil).Size(ui.ButtonExtraSmall).Outline(),
@@ -375,15 +379,15 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 				widget.Box(widget.Column(ui.Title("Project notes"), ui.Caption("Right-click here, or use Tab then Shift+F10.")).Space(1)).Pad(24).Border(1, t.Border).Radius(t.Radius),
 				ui.MenuLabel("Notes"),
 				ui.MenuItem("Open notes", func() {
-					toasts.Push(ui.Toast("Notes opened", "Context-menu actions work with keyboard and pointer input."))
+					showToast(ui.Toast("Notes opened", "Context-menu actions work with keyboard and pointer input."))
 				}).Icon(ui.Icon(icons.File)).Shortcut("cmd+o"),
 				ui.MenuItem("Share notes", nil).Disabled(true).Inset(),
 				ui.MenuSub("Export as",
-					ui.MenuItem("Markdown", func() { toasts.Push(ui.Toast("Exported", "Saved as Markdown.").Success()) }),
-					ui.MenuItem("PDF", func() { toasts.Push(ui.Toast("Exported", "Saved as PDF.").Success()) }),
+					ui.MenuItem("Markdown", func() { showToast(ui.Toast("Exported", "Saved as Markdown.").Success()) }),
+					ui.MenuItem("PDF", func() { showToast(ui.Toast("Exported", "Saved as PDF.").Success()) }),
 				).Icon(ui.Icon(icons.Download)),
 				ui.MenuSeparator(),
-				ui.MenuItem("Delete notes", func() { toasts.Push(ui.Toast("Notes deleted", "Your project notes have been deleted.").Error()) }).Destructive().Shortcut("cmd+backspace"),
+				ui.MenuItem("Delete notes", func() { showToast(ui.Toast("Notes deleted", "Your project notes have been deleted.").Error()) }).Destructive().Shortcut("cmd+backspace"),
 			).Name("Project notes actions")),
 
 			preview("Notices and empty states", widget.Column(
@@ -428,24 +432,26 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 				ui.AccordionItem("disabled", "Unavailable section", widget.Text("Hidden")).Disabled(true),
 			)),
 
-			preview("Search and commands", widget.Wrap(
-				ui.Combobox(fruit).Options([]string{"Apple", "Banana", "Cherry", "Durian", "Grape", "Mango", "Orange"}).Name("Search fruit").Placeholder("Search fruit…").ClearButton(true).Empty("No fruit found."),
-				ui.Button("Commands…", func() { paletteOpen.Set(true) }).Outline(),
-			).Space(1)),
-			ui.CommandDialog(paletteOpen, ui.Command(commandQuery,
-				ui.CommandItem("Toggle dark theme", func() {
-					dark.Set(!ggui.Peek(dark))
-					paletteOpen.Set(false)
-				}).Keywords("appearance", "light").Group("Appearance").Checked(ggui.Peek(dark)),
-				ui.CommandItem("Reset text size", func() {
-					size.Set(16)
-					paletteOpen.Set(false)
-				}).Keywords("font").Group("Appearance"),
-				ui.CommandItem("Show notification", func() {
-					toasts.Push(ui.Toast("Done", "The command ran successfully."))
-					paletteOpen.Set(false)
-				}).Group("Actions"),
-			).Height(176).StableHeight().Hints()),
+			preview("Search and commands", ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+				b.Present(paletteOpen, ui.CommandDialog(ui.Command(commandQuery,
+					ui.CommandItem("Toggle dark theme", func() {
+						dark.Set(!ggui.Peek(dark))
+						paletteOpen.Set(false)
+					}).Keywords("appearance", "light").Group("Appearance").Checked(ggui.Peek(dark)),
+					ui.CommandItem("Reset text size", func() {
+						size.Set(16)
+						paletteOpen.Set(false)
+					}).Keywords("font").Group("Appearance"),
+					ui.CommandItem("Show notification", func() {
+						showToast(ui.Toast("Done", "The command ran successfully."))
+						paletteOpen.Set(false)
+					}).Group("Actions"),
+				).Height(176).StableHeight().Hints()))
+				return widget.Wrap(
+					ui.Combobox(fruit).Options([]string{"Apple", "Banana", "Cherry", "Durian", "Grape", "Mango", "Orange"}).Name("Search fruit").Placeholder("Search fruit…").ClearButton(true).Empty("No fruit found."),
+					ui.Button("Commands…", func() { paletteOpen.Set(true) }).Outline(),
+				).Space(1)
+			})),
 
 			preview("Resizable", widget.Box(ui.Resizable(split,
 				widget.Center(widget.Text("Sidebar")),
@@ -453,12 +459,15 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 			).WithHandle().MinSizes(100, 140)).Height(200).Border(1, t.Border).Radius(t.Radius)),
 
 			preview("Toast", widget.Column(widget.Wrap(
-				ui.Button("Notify", func() { toasts.Push(ui.Toast("Saved", "Your changes are stored.")) }).Outline(),
-				ui.Button("Success", func() { toasts.Push(ui.Toast("Published", "The page is live.").Success()) }).Outline(),
-				ui.Button("Info", func() { toasts.Push(ui.Toast("Heads up", "A new version is available.").Info()) }).Outline(),
-				ui.Button("Warning", func() { toasts.Push(ui.Toast("Storage almost full", "Free some space soon.").Warning()) }).Outline(),
+				ui.Button("Notify", func() { showToast(ui.Toast("Saved", "Your changes are stored.")) }).Outline(),
+				ui.Button("Success", func() { showToast(ui.Toast("Published", "The page is live.").Success()) }).Outline(),
+				ui.Button("Info", func() { showToast(ui.Toast("Heads up", "A new version is available.").Info()) }).Outline(),
+				ui.Button("Warning", func() { showToast(ui.Toast("Storage almost full", "Free some space soon.").Warning()) }).Outline(),
 				ui.Button("Loading", func() {
-					id := toasts.Push(ui.Toast("Uploading", "Sending the file…").Loading())
+					var dismiss ggui.Cleanup
+					toastPort.Post(func(u ggui.UI) {
+						dismiss = ui.Toast("Uploading", "Sending the file…").Loading().Position(ggui.Peek(toastPosition)).Show(u)
+					})
 					ggui.Async(func(ctx context.Context) (bool, error) {
 						select {
 						case <-ctx.Done():
@@ -467,22 +476,26 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 							return true, nil
 						}
 					}, func(bool, error) {
-						toasts.Update(id, ui.Toast("Uploaded", "The file is stored.").Success())
+						toastPort.Post(func(u ggui.UI) {
+							if dismiss != nil {
+								dismiss()
+							}
+							ui.Toast("Uploaded", "The file is stored.").Success().Position(ggui.Peek(toastPosition)).Show(u)
+						})
 					})
 				}).Outline(),
-				ui.Button("Countdown", func() { toasts.Push(ui.Toast("Link copied", "The bar shows the time left.").Countdown()) }).Outline(),
+				ui.Button("Countdown", func() { showToast(ui.Toast("Link copied", "The bar shows the time left.").Countdown()) }).Outline(),
 				ui.Button("Notify with action", func() {
-					toasts.Push(ui.Toast("Item removed", "You can undo this change.").Action("Undo", func() { toasts.Push(ui.Toast("Restored", "The item is back.")) }))
+					showToast(ui.Toast("Item removed", "You can undo this change.").Action("Undo", func() { showToast(ui.Toast("Restored", "The item is back.")) }))
 				}).Outline(),
 				ui.Button("Persistent error", func() {
-					toasts.Push(ui.Toast("Upload failed", "Dismiss this message when you are ready.").Destructive().Duration(0))
+					showToast(ui.Toast("Upload failed", "Dismiss this message when you are ready.").Destructive().Duration(0))
 				}).Outline(),
 			).Space(1),
 				ui.Field("Position", ui.Select(toastPosition).Options([]ui.ToastPosition{
 					ui.ToastTopLeft, ui.ToastTopCenter, ui.ToastTopRight, ui.ToastBottomLeft, ui.ToastBottomCenter, ui.ToastBottomRight,
 				}).Format(toastPositionLabel).Name("Notice position")),
 			).Space(1).Stretch()),
-			toasts,
 
 			preview("Tabs", ui.Tabs(tab,
 				ui.Tab("Overview", widget.Column(
@@ -517,32 +530,34 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 				ui.Caption("Below the reveal."),
 			).Space(1).Stretch()),
 
-			preview("Dialog", widget.Column(
-				widget.Row(
-					ui.Button("Reset form…", func() { confirm.Set(true) }).Outline(),
-					ui.Captionf("reset %d times", cleared),
-				).Space(1),
-				// Dialog takes no space where it sits; it paints over the
-				// window while confirm is true. Escape, the scrim or Cancel
-				// closes it and focus returns to the button.
-				ui.Dialog(confirm, widget.Text("The name, the email and the text size go back to their defaults.")).
-					Title("Reset the form?").Description("Nothing else on the page changes.").
-					Footer(ui.Button("Cancel", func() { confirm.Set(false) }).Outline(), ui.Button("Reset", reset)),
-				widget.Row(
-					ui.Button("Remove row…", func() { removeOpen.Set(true) }).Destructive(),
-					ui.Captionf("removed %d times", removed),
-				).Space(1),
-				removeDialog,
-			).Space(1)),
+			preview("Dialog", ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+				b.Present(confirm, ui.Dialog("Reset the form?", widget.Text("The name, the email and the text size go back to their defaults.")).
+					Description("Nothing else on the page changes.").
+					Footer(ui.Button("Cancel", func() { confirm.Set(false) }).Outline(), ui.Button("Reset", reset)))
+				b.Present(removeOpen, removeDialog)
+				return widget.Column(
+					widget.Row(
+						ui.Button("Reset form…", func() { confirm.Set(true) }).Outline(),
+						ui.Captionf("reset %d times", cleared),
+					).Space(1),
+					widget.Row(
+						ui.Button("Remove row…", func() { removeOpen.Set(true) }).Destructive(),
+						ui.Captionf("removed %d times", removed),
+					).Space(1),
+				).Space(1)
+			})),
 
-			preview("Sheets and drawers", widget.Column(
-				widget.Wrap(
-					ui.Button("Open filters", func() { filtersOpen.Set(true) }).Outline(),
-					ui.Button("Open drawer", func() { drawerOpen.Set(true) }).Outline(),
-				).Space(1),
-				ui.Caption("A scrim takes the clicks, Tab stays inside, and Escape hands focus back."),
-			).Space(1)),
-			filtersSheet, shareDrawer,
+			preview("Sheets and drawers", ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+				b.Present(filtersOpen, filtersSheet)
+				b.Present(drawerOpen, shareDrawer)
+				return widget.Column(
+					widget.Wrap(
+						ui.Button("Open filters", func() { filtersOpen.Set(true) }).Outline(),
+						ui.Button("Open drawer", func() { drawerOpen.Set(true) }).Outline(),
+					).Space(1),
+					ui.Caption("A scrim takes the clicks, Tab stays inside, and Escape hands focus back."),
+				).Space(1)
+			})),
 
 			preview("Sidebar", widget.Column(
 				ui.Breadcrumb(
@@ -678,7 +693,7 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 				widget.Span(", "),
 				widget.Span("larger").Size(20),
 				widget.Span(" or "),
-				widget.Span("linked").Color(t.Primary).Underline().OnTap(func() { toasts.Push(ui.Toast("Link", "The span was tapped.")) }),
+				widget.Span("linked").Color(t.Primary).Underline().OnTap(func() { showToast(ui.Toast("Link", "The span was tapped.")) }),
 				widget.Span(" text. Drag across it to select, then copy."),
 			).Selectable(),
 			ggui.Directionality(ggui.DirRTL, widget.Text("مرحبا بالعالم · שלום עולם · ggui").Selectable()),
@@ -697,13 +712,13 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 
 	setup := func() {
 		setupEmojiFont()
-		ggui.Effect(func() ggui.Cleanup {
-			toasts.Position(toastPosition.Get())
-			return nil
-		})
-		ggui.OnCleanup(toasts.Close)
 	}
-	return func() ggui.Widget { return theme.Provide(activeTheme, ggui.Reactive(build)) }, setup, func() { paletteOpen.Set(true) }, activeTheme
+	return func() ggui.Widget {
+		return theme.Provide(activeTheme, ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+			toastPort = b.Port()
+			return ggui.Reactive(build)
+		}))
+	}, setup, func() { paletteOpen.Set(true) }, activeTheme
 }
 
 func run() error {

@@ -96,7 +96,12 @@ func newPreview() *previewModel {
 	desktop := widget.Scroll(widget.Box(collage).Width(previewWidth)).Controller(&p.scroll).Key(p.key("preview-scroll"))
 	wide := widget.Scroll(desktop).Horizontal().Controller(&p.pan).Key(p.key("preview-pan"))
 	viewport := widget.Responsive(1000, wide, narrow)
-	p.view = widget.Stack(viewport, p.feedbackDialog(), p.savingsDialog(), p.releaseDialog())
+	p.view = ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		b.Present(p.feedbackOpen, p.feedbackDialog())
+		b.Present(p.savingsOpen, p.savingsDialog())
+		b.Present(p.releaseOpen, p.releaseDialog())
+		return viewport
+	})
 	return p
 }
 
@@ -218,11 +223,11 @@ func (p *previewModel) dismiss(card string) ggui.Widget {
 		Secondary().Size(ui.ButtonIconSmall).Name("Dismiss " + card).Key(p.key("dismiss-" + card))
 }
 
-func (p *previewModel) feedbackDialog() ggui.Widget {
-	return ui.Dialog(p.feedbackOpen, widget.Column(
+func (p *previewModel) feedbackDialog() ui.DialogOverlay {
+	return ui.Dialog("Preview update", widget.Column(
 		widget.TextOf(p.feedback).Role(ggui.RoleStatus).Size(14),
 		ui.Button("Done", func() { p.feedbackOpen.Set(false) }).Key(p.key("feedback-done")),
-	).Gap(20).Stretch()).Title("Preview update").Width(420)
+	).Gap(20).Stretch()).Width(420)
 }
 
 func previewMoney(currency string, value float64) string {
@@ -288,7 +293,7 @@ func (p *previewModel) savingsCard() ggui.Widget {
 		})).Size(14).LineHeight(1.5).Color(theme.MutedFg))
 }
 
-func (p *previewModel) savingsDialog() ggui.Widget {
+func (p *previewModel) savingsDialog() ui.DialogOverlay {
 	add := func(name string, value *ggui.StateValue[float64], target float64) ggui.Widget {
 		return ui.Button("Add $1,000 to "+name, func() {
 			next := min(target, ggui.Peek(value)+1000)
@@ -296,10 +301,10 @@ func (p *previewModel) savingsDialog() ggui.Widget {
 			p.savingsFeedback.Set(name + ": " + previewMoney("USD", next) + " saved in this preview.")
 		}).Key(p.key("save-" + name)).Outline()
 	}
-	return ui.Dialog(p.savingsOpen, widget.Column(previewDescription("Explore contributions with local sample data. No money is moved."),
+	return ui.Dialog("Manage savings targets", widget.Column(previewDescription("Explore contributions with local sample data. No money is moved."),
 		add("Retirement", p.retirement, 420000), add("Real Estate", p.property, 85000), previewFeedback(p.savingsFeedback),
 		ui.Button("Close savings", func() { p.savingsOpen.Set(false) }).Key(p.key("close-savings")),
-	).Gap(16).Stretch()).Title("Manage savings targets").Width(420)
+	).Gap(16).Stretch()).Width(420)
 }
 
 func previewCurrency(code string) string {
@@ -335,8 +340,8 @@ func (p *previewModel) distributeCard() ggui.Widget {
 		ui.Button("Create Release", func() { p.releaseOpen.Set(true) }).Key(p.key("create-release")))
 }
 
-func (p *previewModel) releaseDialog() ggui.Widget {
-	return ui.Dialog(p.releaseOpen, widget.Column(
+func (p *previewModel) releaseDialog() ui.DialogOverlay {
+	return ui.Dialog("Create Release", widget.Column(
 		previewDescription("Create a local release draft. Distribution and file uploads are not connected in this preview."),
 		ui.Field("Release title", ui.TextField(p.releaseName).Name("Release title").MinWidth(0).Key(p.key("release-title"))),
 		ui.Button("Save release draft", func() {
@@ -348,7 +353,7 @@ func (p *previewModel) releaseDialog() ggui.Widget {
 			p.releaseDraft.Set("Draft saved locally: " + name + ".")
 		}).Key(p.key("save-release")), previewFeedback(p.releaseDraft),
 		ui.Button("Close release", func() { p.releaseOpen.Set(false) }).Outline().Key(p.key("close-release")),
-	).Gap(16).Stretch()).Title("Create Release").Width(420)
+	).Gap(16).Stretch()).Width(420)
 }
 
 func (p *previewModel) balanceCard() ggui.Widget {

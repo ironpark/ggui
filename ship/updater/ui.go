@@ -63,59 +63,35 @@ func Panel(ctrl *Controller) ggui.Widget {
 	})
 }
 
-type dialogDismissSync struct {
-	ctrl *Controller
-	dlg  *ui.DialogWidget
-}
-
-func (s dialogDismissSync) Get() string {
-	p := s.ctrl.Phase.Get()
-	canDismiss := p != PhaseDownloading && p != PhaseInstalling
-	s.dlg.Dismissible(canDismiss)
-	s.dlg.CloseButton(canDismiss)
-	return s.ctrl.tr("Software Update")
-}
-
-// Dialog wraps Panel(ctrl) in a modal ui.Dialog bound to ctrl.Open.
+// Dialog presents Panel(ctrl) in a modal ui.Dialog bound to ctrl.Open.
 // The dialog is dismissible except while downloading or installing an update.
-func Dialog(ctrl *Controller) *ui.DialogWidget {
+func Dialog(ctrl *Controller) ggui.Widget {
 	if ctrl == nil {
 		panic("updater: Dialog requires a non-nil *Controller")
 	}
 	if h, ok := ggui.LookupHost(); ok {
 		ctrl.ensurePost(h.Post)
 	}
-	openBinding := ggui.Bind(ctrl.Open.Get, func(open bool) {
-		if !open {
-			switch ggui.Peek(ctrl.Phase) {
-			case PhaseDownloading, PhaseInstalling:
-				return
-			}
+	return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		if h, ok := ggui.LookupHost(); ok {
+			ctrl.ensurePost(h.Post)
 		}
-		ctrl.Open.Set(open)
+		canDismiss := ggui.Derived(func(r ggui.Read) bool {
+			p := r.Get(ctrl.Phase)
+			return p != PhaseDownloading && p != PhaseInstalling
+		})
+		return ggui.RemountB(canDismiss, func(b ggui.Build, dismissible bool) ggui.Widget {
+			b.Present(ctrl.Open, ui.Dialog("", Panel(ctrl)).
+				Width(500).
+				Compact().
+				Name(ctrl.tr("Software Update")).
+				Dismissible(dismissible).
+				EscapeDismiss(dismissible).
+				CloseButton(dismissible).
+				OnDismiss(ctrl.Dismiss))
+			return ggui.Empty()
+		})
 	})
-
-	dlg := ui.Dialog(openBinding, Panel(ctrl)).
-		Width(500).
-		Compact().
-		Name(ctrl.tr("Software Update")).
-		OnClose(ctrl.Dismiss)
-
-	syncDismissible := func(p Phase) {
-		canDismiss := p != PhaseDownloading && p != PhaseInstalling
-		dlg.Dismissible(canDismiss)
-		dlg.CloseButton(canDismiss)
-	}
-
-	if ggui.CurrentScope() != (ggui.Scope{}) {
-		syncDismissible(ggui.Peek(ctrl.Phase))
-		ggui.Watch(ctrl.Phase, syncDismissible)
-	} else {
-		syncDismissible(ggui.Peek(ctrl.Phase))
-		dlg.BindName(dialogDismissSync{ctrl: ctrl, dlg: dlg})
-	}
-
-	return dlg
 }
 
 // ShowWindow wires app.Post and app.Quit into ctrl (without overwriting

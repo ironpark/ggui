@@ -24,19 +24,19 @@ import (
 // from the Env at layout, and every part that changes is bound to a signal
 // or a derived value on the model.
 func build(m *model) ggui.Widget {
-	content := widget.Column(
-		widget.Row(ui.Title("todo"), widget.Spacer(), ui.Switch(m.Dark, "Dark")),
-		composer(m),
-		ui.Progress(m.Progress).Height(4),
-		widget.Expanded(widget.Scroll(list(m))),
-		ui.Divider(),
-		footer(m),
-		// The dialog takes no space here; it paints over the window while
-		// Confirm is true, closes itself, then runs the confirmation.
-		ui.AlertDialog(m.Confirm, "Clear done?", "Every finished item is removed.").
-			Confirm("Remove", m.clearDone).Destructive(),
-	).Space(1.5)
-	return widget.Center(widget.Box(ui.Card(content).Pad(24)).Size(480, 540))
+	return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		b.Present(m.Confirm, ui.AlertDialog("Clear done?", "Every finished item is removed.").
+			Confirm("Remove", m.clearDone).Destructive())
+		content := widget.Column(
+			widget.Row(ui.Title("todo"), widget.Spacer(), ui.Switch(m.Dark, "Dark")),
+			composer(m),
+			ui.Progress(m.Progress).Height(4),
+			widget.Expanded(widget.Scroll(list(m))),
+			ui.Divider(),
+			footer(m),
+		).Space(1.5)
+		return widget.Center(widget.Box(ui.Card(content).Pad(24)).Size(480, 540))
+	})
 }
 
 // composer is the field that adds an item; Enter and the button do the same.

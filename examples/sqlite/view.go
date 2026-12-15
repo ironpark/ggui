@@ -78,11 +78,17 @@ func buildClient(m *model) ggui.Widget {
 		ui.Divider(),
 		widget.Padding(statusBar(m), 8, 16),
 	).Stretch()
-	confirmDelete := ui.AlertDialog(m.ConfirmDelete, "Delete selected row?",
+	confirmDelete := ui.AlertDialog("Delete selected row?",
 		"This permanently removes the selected row. This action cannot be undone here.").
 		Confirm("Delete", m.delete).Destructive()
-	window := widget.Column(widget.Expanded(body), historyDialog(m), cellEditor(m), rowEditor(m), confirmDelete).Stretch()
-	return widget.Pointer(window).OnDrop(m.acceptDrop).OnDropHover(m.DropHover.Set)
+	return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+		b.Present(m.HistoryOpen, historyDialog(m))
+		b.Present(m.Editing, cellEditor(m))
+		b.Present(m.Adding, rowEditor(m))
+		b.Present(m.ConfirmDelete, confirmDelete)
+		window := widget.Column(widget.Expanded(body)).Stretch()
+		return widget.Pointer(window).OnDrop(m.acceptDrop).OnDropHover(m.DropHover.Set)
+	})
 }
 
 // errorBanner shows the last operation's error until it is dismissed.
@@ -355,8 +361,8 @@ func sqlView(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 	).Gap(12).Stretch()
 }
 
-func historyDialog(m *model) ggui.Widget {
-	return ui.Dialog(m.HistoryOpen, widget.Box(widget.Scroll(ggui.View(m.History, func(history []string) ggui.Widget {
+func historyDialog(m *model) ui.DialogOverlay {
+	return ui.Dialog("Recent queries", widget.Box(widget.Scroll(ggui.View(m.History, func(history []string) ggui.Widget {
 		if len(history) == 0 {
 			return ui.EmptyState("No queries yet", "Your last 20 successful statements appear here.")
 		}
@@ -366,7 +372,7 @@ func historyDialog(m *model) ggui.Widget {
 			rows = append(rows, ui.Button(label, func() { m.SQL.Set(text); m.HistoryOpen.Set(false); m.Tab.Set(2) }).Ghost().BindDisabled(m.Busy))
 		}
 		return widget.Column(rows...).Gap(8).Stretch()
-	}))).Height(360)).Title("Recent queries").Width(700)
+	}))).Height(360)).Width(700)
 }
 
 func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
@@ -468,7 +474,7 @@ func truncate(s string, n int) string {
 	return s
 }
 
-func cellEditor(m *model) ggui.Widget {
+func cellEditor(m *model) ui.DialogOverlay {
 	columns := m.Data.Map(func(result) []string {
 		out := []string{}
 		for _, c := range m.current.Columns {
@@ -493,16 +499,16 @@ func cellEditor(m *model) ggui.Widget {
 		ui.Button("Cancel", func() { m.Editing.Set(false) }).Outline().BindDisabled(m.Busy),
 		ui.Button("Save cell", m.save).BindDisabled(ggui.Or(readOnly, m.Busy)),
 	).Gap(8).Justify(widget.JustifyEnd)
-	return ui.Dialog(m.Editing, widget.Column(
+	return ui.Dialog("Cell details", widget.Column(
 		ui.Field("Column", column),
 		ui.Field("Storage type", kind),
 		ui.Field("Value", value).Help("BLOB values use hexadecimal. NULL is different from empty text."),
 		ui.CaptionOf(m.Error),
 		actions,
-	).Gap(14).Stretch()).Title("Cell details").Width(600)
+	).Gap(14).Stretch()).Width(600)
 }
 
-func rowEditor(m *model) ggui.Widget {
+func rowEditor(m *model) ui.DialogOverlay {
 	fields := ggui.View(m.Draft, func(fields []draftField) ggui.Widget {
 		rows := []ggui.Widget{}
 		for _, field := range fields {
@@ -514,12 +520,12 @@ func rowEditor(m *model) ggui.Widget {
 		ui.Button("Cancel insert", func() { m.Adding.Set(false) }).Outline().BindDisabled(m.Busy),
 		ui.Button("Insert row", m.insert).BindDisabled(m.Busy),
 	).Gap(8).Justify(widget.JustifyEnd)
-	return ui.Dialog(m.Adding, widget.Column(
+	return ui.Dialog("Add row", widget.Column(
 		ui.Caption("DEFAULT omits the column so SQLite supplies its default or generated ID."),
 		widget.Box(widget.Scroll(fields)).Height(360),
 		ui.CaptionOf(m.Error),
 		actions,
-	).Gap(14).Stretch()).Title("Add row").Width(720)
+	).Gap(14).Stretch()).Width(720)
 }
 
 // draftFieldRow edits one column of the row being added.

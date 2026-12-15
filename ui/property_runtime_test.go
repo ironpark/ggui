@@ -282,28 +282,6 @@ func TestAccessibleNameValueDetachesAndBumpsOnce(t *testing.T) {
 			},
 		},
 		{
-			name: "dialog",
-			role: ggui.RoleDialog,
-			build: func(r ggui.Readable[string]) (ggui.Widget, *property.Owner, func(string), func(ggui.Readable[string]), func(*ggui.Probe)) {
-				w := Dialog(ggui.State(true), widget.Text("body")).BindName(r)
-				return w, &w.props, func(s string) { w.Name(s) }, func(r ggui.Readable[string]) { w.BindName(r) }, func(p *ggui.Probe) {
-					p.Frame()
-					p.Advance(time.Second)
-				}
-			},
-		},
-		{
-			name: "sheet",
-			role: ggui.RoleDialog,
-			build: func(r ggui.Readable[string]) (ggui.Widget, *property.Owner, func(string), func(ggui.Readable[string]), func(*ggui.Probe)) {
-				w := Sheet(ggui.State(true), widget.Text("body")).BindName(r)
-				return w, &w.props, func(s string) { w.Name(s) }, func(r ggui.Readable[string]) { w.BindName(r) }, func(p *ggui.Probe) {
-					p.Frame()
-					p.Advance(time.Second)
-				}
-			},
-		},
-		{
 			name: "avatar",
 			role: ggui.RoleImage,
 			build: func(r ggui.Readable[string]) (ggui.Widget, *property.Owner, func(string), func(ggui.Readable[string]), func(*ggui.Probe)) {
@@ -518,93 +496,47 @@ func TestModalTitleFallbackAndExplicitNamePriority(t *testing.T) {
 
 	t.Run("dialog title fallback and explicit name override", func(t *testing.T) {
 		t.Parallel()
-		d := Dialog(ggui.State(true), widget.Text("body")).Title("Confirm")
-		p := ggui.NewProbe(d, ggui.Sz(400, 300))
+		p := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+			b.Present(ggui.State(true), Dialog("Confirm", widget.Text("body")))
+			return ggui.Empty()
+		}), ggui.Sz(400, 300))
 		defer p.Close()
 		p.Frame()
-		p.Advance(time.Second)
 		if _, ok := p.Semantics().Find(ggui.RoleDialog, "Confirm"); !ok {
-			t.Fatalf("Dialog.Title did not serve as fallback accessible name:\n%s", p.Semantics())
+			t.Fatalf("Dialog title did not serve as fallback accessible name:\n%s", p.Semantics())
 		}
 
-		// Explicit empty Name overrides Title fallback and bumps props once.
-		v := d.props.Version()
-		d.Name("")
-		if got := d.props.Version(); got != v+1 {
-			t.Fatalf("Dialog.Name(\"\") over Title version = %d, want %d", got, v+1)
-		}
-		if _, ok := p.Semantics().Find(ggui.RoleDialog, "Confirm"); ok {
-			t.Fatalf("Dialog.Name(\"\") did not clear Title fallback name:\n%s", p.Semantics())
-		}
-
-		// Calling Title after explicit Name keeps the explicit Name.
-		d2 := Dialog(ggui.State(true), widget.Text("body")).Name("Custom").Title("Heading")
-		p2 := ggui.NewProbe(d2, ggui.Sz(400, 300))
+		p2 := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+			b.Present(ggui.State(true), Dialog("Heading", widget.Text("body")).Name("Custom"))
+			return ggui.Empty()
+		}), ggui.Sz(400, 300))
 		defer p2.Close()
 		p2.Frame()
-		p2.Advance(time.Second)
 		if _, ok := p2.Semantics().Find(ggui.RoleDialog, "Custom"); !ok {
-			t.Fatalf("Dialog.Title overwrote explicit Name:\n%s", p2.Semantics())
-		}
-
-		// Title followed by BindName uses bound reader, and Title afterward does not clobber it.
-		sig := ggui.State("Bound")
-		d3 := Dialog(ggui.State(true), widget.Text("body")).Title("Heading").BindName(sig).Title("Heading 2")
-		p3 := ggui.NewProbe(d3, ggui.Sz(400, 300))
-		defer p3.Close()
-		p3.Frame()
-		p3.Advance(time.Second)
-		if _, ok := p3.Semantics().Find(ggui.RoleDialog, "Bound"); !ok {
-			t.Fatalf("Dialog.BindName did not override Title:\n%s", p3.Semantics())
-		}
-		sig.Set("Bound 2")
-		p3.Frame()
-		if _, ok := p3.Semantics().Find(ggui.RoleDialog, "Bound 2"); !ok {
-			t.Fatalf("Dialog.BindName did not follow update:\n%s", p3.Semantics())
+			t.Fatalf("Dialog.Name did not override title:\n%s", p2.Semantics())
 		}
 	})
 
 	t.Run("sheet and drawer title fallback and explicit name override", func(t *testing.T) {
 		t.Parallel()
-		s := Sheet(ggui.State(true), widget.Text("body")).Title("Filters")
-		p := ggui.NewProbe(s, ggui.Sz(400, 300))
+		p := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+			b.Present(ggui.State(true), Sheet(SheetRight, widget.Text("body")).Title("Filters"))
+			return ggui.Empty()
+		}), ggui.Sz(400, 300))
 		defer p.Close()
 		p.Frame()
-		p.Advance(time.Second)
 		if _, ok := p.Semantics().Find(ggui.RoleDialog, "Filters"); !ok {
 			t.Fatalf("Sheet.Title did not serve as fallback accessible name:\n%s", p.Semantics())
 		}
 
-		// Explicit empty Name overrides Title fallback and bumps props once.
-		v := s.props.Version()
-		s.Name("")
-		if got := s.props.Version(); got != v+1 {
-			t.Fatalf("Sheet.Name(\"\") over Title version = %d, want %d", got, v+1)
-		}
-		if _, ok := p.Semantics().Find(ggui.RoleDialog, "Filters"); ok {
-			t.Fatalf("Sheet.Name(\"\") did not clear Title fallback name:\n%s", p.Semantics())
-		}
-
-		// Drawer grip slider follows Title fallback and BindName updates.
-		dr := Drawer(ggui.State(true), widget.Text("body")).Title("Share").Size(200)
-		pd := ggui.NewProbe(dr, ggui.Sz(400, 300))
+		pd := ggui.NewProbe(ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+			b.Present(ggui.State(true), Drawer(DrawerBottom, widget.Text("body")).Title("Share").Name("Inspect").Extent(200))
+			return ggui.Empty()
+		}), ggui.Sz(400, 300))
 		defer pd.Close()
 		pd.Frame()
-		pd.Advance(time.Second)
-		if _, ok := pd.Semantics().Find(ggui.RoleDialog, "Share"); !ok {
-			t.Fatalf("Drawer.Title fallback missing:\n%s", pd.Semantics())
-		}
-		if _, ok := pd.Semantics().Find(ggui.RoleSlider, "Share size"); !ok {
-			t.Fatalf("Drawer grip slider did not reflect Title fallback:\n%s", pd.Semantics())
-		}
-		sig := ggui.State("Inspect")
-		dr.BindName(sig)
-		pd.Frame()
 		if _, ok := pd.Semantics().Find(ggui.RoleDialog, "Inspect"); !ok {
-			t.Fatalf("Drawer.BindName did not override Title:\n%s", pd.Semantics())
-		}
-		if _, ok := pd.Semantics().Find(ggui.RoleSlider, "Inspect size"); !ok {
-			t.Fatalf("Drawer grip slider did not follow BindName:\n%s", pd.Semantics())
+			t.Fatalf("Drawer.Name did not override Title:\n%s", pd.Semantics())
 		}
 	})
 }

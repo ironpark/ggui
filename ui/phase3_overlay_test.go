@@ -20,15 +20,16 @@ func TestPhase3UIOverlaysAreNotWidgets(t *testing.T) {
 		name string
 		val  any
 	}{
-		{"ModalOverlay", ui.ModalOverlay("Title", widget.Text("Body"))},
-		{"AlertOverlay", ui.AlertOverlay("Delete?", "Cannot undo.").Confirm("Delete", nil).Destructive()},
-		{"SheetOverlay", ui.SheetOverlay(ui.SheetRight, widget.Text("Sheet"))},
-		{"DrawerOverlay", ui.DrawerOverlay(ui.DrawerBottom, widget.Text("Drawer"))},
+		{"Dialog", ui.Dialog("Title", widget.Text("Body"))},
+		{"AlertDialog", ui.AlertDialog("Delete?", "Cannot undo.").Confirm("Delete", nil).Destructive()},
+		{"Sheet", ui.Sheet(ui.SheetRight, widget.Text("Sheet"))},
+		{"Drawer", ui.Drawer(ui.DrawerBottom, widget.Text("Drawer"))},
+		{"CommandDialog", ui.CommandDialog(ui.Command(ggui.State("")))},
 		{"Toast.Overlay", ui.Toast("Saved", "OK").Overlay()},
 	}
 	for _, tc := range cases {
 		rt := reflect.TypeOf(tc.val)
-		if rt.Implements(widgetType) {
+		if rt.Implements(widgetType) || reflect.PointerTo(rt).Implements(widgetType) {
 			t.Errorf("%s (%T) must NOT implement ggui.Widget", tc.name, tc.val)
 		}
 		if !rt.Implements(overlayType) {
@@ -106,75 +107,75 @@ func TestPhase3ModalAlertSheetDrawerOverlays(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
-			b.Present(modalOpen, ui.ModalOverlay("Edit Item", widget.Text("Modal body")))
-			b.Present(alertOpen, ui.AlertOverlay("Delete item?", "This cannot be undone.").
+			b.Present(modalOpen, ui.Dialog("Edit Item", widget.Text("Modal body")))
+			b.Present(alertOpen, ui.AlertDialog("Delete item?", "This cannot be undone.").
 				Confirm("Delete", func() { confirmed = true }).
 				Destructive())
-			b.Present(sheetOpen, ui.SheetOverlay(ui.SheetRight, widget.Text("Sheet content")).Title("Filters"))
-			b.Present(drawerOpen, ui.DrawerOverlay(ui.DrawerBottom, widget.Text("Drawer content")).Title("Actions"))
+			b.Present(sheetOpen, ui.Sheet(ui.SheetRight, widget.Text("Sheet content")).Title("Filters"))
+			b.Present(drawerOpen, ui.Drawer(ui.DrawerBottom, widget.Text("Drawer content")).Title("Actions"))
 			return ui.Button("Page", nil)
 		})
 	}, ggui.Sz(600, 400))
 	defer p.Close()
 	p.Frame()
 
-	// 1. ModalOverlay: scrim click dismisses.
+	// 1. Dialog: scrim click dismisses.
 	modalOpen.Set(true)
 	p.Frame()
 	if _, ok := p.FindText("Modal body"); !ok {
-		t.Fatal("ModalOverlay not rendered")
+		t.Fatal("Dialog not rendered")
 	}
 	p.Click(ggui.Pt(5, 5)) // scrim
 	p.Frame()
 	if ggui.Untrack(modalOpen.Get) {
-		t.Fatal("ModalOverlay should dismiss on scrim click")
+		t.Fatal("Dialog should dismiss on scrim click")
 	}
 
-	// 2. AlertOverlay: scrim click does NOT dismiss, Confirm button runs fn and closes.
+	// 2. AlertDialog: scrim click does NOT dismiss, Confirm button runs fn and closes.
 	alertOpen.Set(true)
 	p.Frame()
 	if _, ok := p.FindText("Delete item?"); !ok {
-		t.Fatal("AlertOverlay not rendered")
+		t.Fatal("AlertDialog not rendered")
 	}
 	p.Click(ggui.Pt(5, 5)) // scrim
 	p.Frame()
 	if !ggui.Untrack(alertOpen.Get) {
-		t.Fatal("AlertOverlay must NOT dismiss on scrim click")
+		t.Fatal("AlertDialog must NOT dismiss on scrim click")
 	}
 	p.Tap("Delete")
 	p.Frame()
 	if !confirmed || ggui.Untrack(alertOpen.Get) {
-		t.Fatalf("AlertOverlay Confirm: confirmed=%v open=%v, want true/false", confirmed, ggui.Untrack(alertOpen.Get))
+		t.Fatalf("AlertDialog Confirm: confirmed=%v open=%v, want true/false", confirmed, ggui.Untrack(alertOpen.Get))
 	}
 
-	// 3. SheetOverlay: LayerSheet, Esc dismisses.
-	if spec := ui.SheetOverlay(ui.SheetRight, widget.Text("x")).OverlaySpec(); spec.Layer != ggui.LayerSheet || !spec.Modal || !spec.TrapFocus || !spec.DismissOnEsc || !spec.DismissOnScrim {
-		t.Fatalf("unexpected SheetOverlay spec: %+v", spec)
+	// 3. Sheet: LayerSheet, Esc dismisses.
+	if spec := ui.Sheet(ui.SheetRight, widget.Text("x")).OverlaySpec(); spec.Layer != ggui.LayerSheet || !spec.Modal || !spec.TrapFocus || !spec.DismissOnEsc || !spec.DismissOnScrim {
+		t.Fatalf("unexpected Sheet spec: %+v", spec)
 	}
 	sheetOpen.Set(true)
 	p.Frame()
 	if _, ok := p.FindText("Sheet content"); !ok {
-		t.Fatal("SheetOverlay not rendered")
+		t.Fatal("Sheet not rendered")
 	}
 	p.Key("escape")
 	p.Frame()
 	if ggui.Untrack(sheetOpen.Get) {
-		t.Fatal("SheetOverlay should dismiss on Escape")
+		t.Fatal("Sheet should dismiss on Escape")
 	}
 
-	// 4. DrawerOverlay: LayerSheet, scrim click dismisses.
-	if spec := ui.DrawerOverlay(ui.DrawerBottom, widget.Text("x")).OverlaySpec(); spec.Layer != ggui.LayerSheet || !spec.Modal || !spec.TrapFocus || !spec.DismissOnEsc || !spec.DismissOnScrim {
-		t.Fatalf("unexpected DrawerOverlay spec: %+v", spec)
+	// 4. Drawer: LayerSheet, scrim click dismisses.
+	if spec := ui.Drawer(ui.DrawerBottom, widget.Text("x")).OverlaySpec(); spec.Layer != ggui.LayerSheet || !spec.Modal || !spec.TrapFocus || !spec.DismissOnEsc || !spec.DismissOnScrim {
+		t.Fatalf("unexpected Drawer spec: %+v", spec)
 	}
 	drawerOpen.Set(true)
 	p.Frame()
 	if _, ok := p.FindText("Drawer content"); !ok {
-		t.Fatal("DrawerOverlay not rendered")
+		t.Fatal("Drawer not rendered")
 	}
 	p.Click(ggui.Pt(5, 5)) // scrim above bottom drawer
 	p.Frame()
 	if ggui.Untrack(drawerOpen.Get) {
-		t.Fatal("DrawerOverlay should dismiss on scrim click")
+		t.Fatal("Drawer should dismiss on scrim click")
 	}
 }
 

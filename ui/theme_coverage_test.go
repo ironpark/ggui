@@ -19,8 +19,8 @@ import (
 // core by Apply, or read by a state helper such as Theme.Disabled.
 func TestEveryThemeTokenIsDrawn(t *testing.T) {
 	t.Parallel()
-	// DestructiveFg is retained for source compatibility with solid custom variants.
-	read := map[string]bool{"DestructiveFg": true}
+	// DestructiveFg and MotionDrawer are retained in theme.Theme for source compatibility.
+	read := map[string]bool{"DestructiveFg": true, "MotionDrawer": true}
 	var files []string
 	for _, pattern := range []string{"*.go", filepath.Join("chart", "*.go"), filepath.Join("chat", "*.go")} {
 		matches, _ := filepath.Glob(pattern)

@@ -508,13 +508,15 @@ func TestUnhashableKeyOnModalsAndControlsDoesNotPanic(t *testing.T) {
 	bgClicks, modalClicks := 0, 0
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.Column(
-			ui.Button("Open BadKey", func() { bgClicks++; open.Set(true) }),
-			ui.Dialog(open, ui.Button("Modal Confirm", func() { modalClicks++ })).CloseButton(false).Key(badKey),
-			ui.Sheet(ggui.State(false), widget.Text("s")).Key(badKey),
-			ui.Sidebar(page, ui.SidebarItem("a", "A")).Key(badKey),
-			ui.DatePicker(day).Key(badKey),
-		)
+		return ggui.ComponentB(func(b ggui.Build) ggui.Widget {
+			b.Present(open, ui.Dialog("", ui.Button("Modal Confirm", func() { modalClicks++ })).CloseButton(false))
+			b.Present(ggui.State(false), ui.Sheet(ui.SheetRight, widget.Text("s")))
+			return widget.Column(
+				ui.Button("Open BadKey", func() { bgClicks++; open.Set(true) }),
+				ui.Sidebar(page, ui.SidebarItem("a", "A")).Key(badKey),
+				ui.DatePicker(day).Key(badKey),
+			)
+		})
 	}, ggui.Sz(400, 300))
 	defer p.Close()
 	p.Frame()

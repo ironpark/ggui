@@ -3,7 +3,6 @@ package ui_test
 import (
 	"math"
 	"testing"
-	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -21,18 +20,17 @@ func TestModalTitlesAreBoxesOfTheirLineHeight(t *testing.T) {
 		title, toDesc float64 // the title's height, and from its top to the description's
 	}{
 		{"dialog", func(o ggui.Binding[bool]) ggui.Widget {
-			return ui.Dialog(o, widget.Text("Body")).Title("Title here").Description("Description here")
+			return presentOverlay(o, ui.Dialog("Title here", widget.Text("Body")).Description("Description here"))
 		}, 16, 16 + 8},
 		{"alert dialog", func(o ggui.Binding[bool]) ggui.Widget {
-			return ui.AlertDialog(o, "Title here", "Description here")
+			return presentOverlay(o, ui.AlertDialog("Title here", "Description here"))
 		}, 24, 24 + 6},
 		{"sheet", func(o ggui.Binding[bool]) ggui.Widget {
-			return ui.Sheet(o, widget.Text("Body")).Title("Title here").Description("Description here")
+			return presentOverlay(o, ui.Sheet(ui.SheetRight, widget.Text("Body")).Title("Title here").Description("Description here"))
 		}, 24, 24 + 2},
 	} {
 		p := ggui.NewProbe(c.build(ggui.State(true)), ggui.Sz(800, 600))
-		p.Advance(time.Second)
-		p.Advance(time.Second)
+		p.Frame()
 		title, ok := p.Semantics().Find(ggui.RoleHeading, "Title here")
 		desc, ok2 := p.Semantics().Find(ggui.RoleText, "Description here")
 		if !ok || !ok2 {
