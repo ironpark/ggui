@@ -90,7 +90,7 @@ filters library versus command and packaging jobs. On nightly `schedule`, if
 `HEAD` already has a passing CI run, only **fuzz** executes. When only library
 code changes, **command** runs only `./cmd/ggui` integration tests against the
 checkout and **race** skips `cmd/ggui` race tests; CI/tooling changes, manual
-runs, and `workflow_call` runs execute everything:
+runs, and `workflow_call` runs enable the full non-fuzz test matrix.
 
 - **test**, on Linux, macOS, and Windows: builds a `go.work` workspace over
   `.`, `examples/sqlite`, `fonts/notoemoji`, `icons/*`, and `cmd/ggui`,
@@ -130,9 +130,11 @@ runs, and `workflow_call` runs execute everything:
 - **lint**, on Ubuntu across `linux/amd64`, `darwin/arm64`, `windows/amd64`,
   and `windows/arm64`: checks `gofmt`, `go vet` (with `-unsafeptr=false` for
   the Windows accessibility bridge), `staticcheck` across all modules, and a
-  `linux/riscv64` cross-build.
-- **fuzz**, on `schedule` and `workflow_dispatch` (nightly and manual): runs
-  every fuzz target for 5s each. `go test` already runs their seed inputs; a
+  `linux/riscv64` cross-build. The native Linux leg also runs `ggui vet`
+  on the root and SQLite example and `ggui gen --check` on the root with
+  `GOWORK=off`.
+- **fuzz** runs five core targets for 10 seconds each on pull requests.
+  Scheduled and manual runs fuzz every target for 30 seconds each. A
   failing input lands in the package's `testdata/fuzz` so committing it with
   the fix keeps it as a regression test.
 
@@ -278,7 +280,7 @@ See [root package boundaries](design/root-package.md) for the design and regress
 | Accessibility and semantics | [internal/a11y/](../internal/a11y/) (the vocabulary), [internal/platform/a11ybridge/](../internal/platform/a11ybridge/) (the platform bridges), [semantics.go](../semantics.go) |
 | Styling and animation | [environment.go](../environment.go) (styles), [anim.go](../anim.go) (easing curves and the animator), [timeline.go](../timeline.go) (`Timeline`), [widget/transition.go](../widget/transition.go), [paint_effects.go](../paint_effects.go) (the Canvas's blurs, shadows, edge fades and transforms), [widget/composite.go](../widget/composite.go) (`Opacity`, `Blur`, `BackdropBlur`, `Transform` and `ClipPath` on them), [internal/kinetics/](../internal/kinetics/) (easing curves, springs, and scroll and touch physics) — see [Styling and themes](styling.md) |
 | Overlays and images | [widget/popup.go](../widget/popup.go) (`Popup`), [overlay.go](../overlay.go) (the window's `Overlay`), [paint_image.go](../paint_image.go) (`Canvas.DrawImage`), [widget/image.go](../widget/image.go), [widget/internal/imgcache/](../widget/internal/imgcache/) (the cache `widget.AsyncImage` loads into) |
-| Testing and diagnostics | [probe.go](../probe.go), [inspect/panel/](../inspect/panel) (the panel, build tag `ggui_inspector`), [inspector.go](../inspector.go) (its registration, and the frame built from the trace), [inspect/](../inspect) (the frame model the panel and `App.OnInspect` share, and `ReadFrameStats` and `ReadMotionReport`), [internal/framestats/](../internal/framestats/) (the process's frame counters those read), [overlay.go](../overlay.go) (the Overlay the panel draws as), [widget.go](../widget.go) (Cached) |
+| Testing and diagnostics | [probe.go](../probe.go), [inspect/panel/](../inspect/panel) (the panel, build tag `ggui_inspector`), [inspector.go](../inspector.go) (its registration, and the frame built from the trace), [inspect/](../inspect) (the frame model the panel and `Window.OnInspect` share, and `ReadFrameStats` and `ReadMotionReport`), [internal/framestats/](../internal/framestats/) (the process's frame counters those read), [overlay.go](../overlay.go) (the Overlay the panel draws as), [widget.go](../widget.go) (Cached) |
 | Runnable applications | [examples/](../examples/README.md) |
 | The ggui command | [cmd/ggui/](../cmd/ggui/): `init`, `dev`, `build`, `release`, `record`, `i18n`, and `doctor`, a module of its own that drives the go command and imports nothing of ggui, and signs, notarizes and packages macOS builds with the packages of [zapp](https://github.com/ironpark/zapp); its [internal/](../cmd/ggui/internal/) packages keep what the watcher knows of Go, the process runner, the builders, the viewer's launcher and the bundle writers apart |
 | Watching files | [github.com/ironpark/fswatch](https://github.com/ironpark/fswatch): the file watcher `ggui dev` is built on, a repository of its own that any Go program can use: a scan of every path is the truth, FSEvents, inotify and ReadDirectoryChangesW only wake it, and a content hook lets the caller say which edits matter |

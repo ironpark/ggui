@@ -41,9 +41,10 @@ func init() {
 		Scale: 2,                 // drawn at 1600×1000, as on a Retina display
 		Setup: func(p *ggui.Probe) {
 			m = NewModel(demoData()) // demo state, not the user's
-			theme.Bind(m.Dark, theme.Dark(), theme.Default())
 		},
-		Build: func() ggui.Widget { return m.Build() },
+		Build: func() ggui.Widget {
+            return theme.Provide(ggui.Map(m.Dark, theme.Preset{}.For), m.Build())
+        },
 		Script: func(r *record.Recorder) {
 			r.Hold(1500 * time.Millisecond) // the first screen, for 1.5s
 			r.Then(time.Second, func() { r.Probe().Tap("Settings") })

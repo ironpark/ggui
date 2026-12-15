@@ -37,8 +37,8 @@ Choose the smallest reactive boundary that expresses the change:
 | Replace a subtree when data changes | `View` or `Reactive` |
 | Keep state through those replacements | `Remember` |
 | Hold unvalidated input edits until they commit | `Draft` (see [Text input and validation](forms.md#text-input-and-validation)) |
-| Keep state through `ggui dev`'s restart after a save | `State(v).Keep(key)` |
-| Switch branches or reset an identity | `If` or `Keyed` |
+| Keep state through `ggui dev`'s restart after a save | `State(v).DevKeep(key)` |
+| Switch branches or reset an identity | `If` or `Remount` |
 | Animate a branch out before removing it | `widget.Presence` |
 | Build rows once from a plain slice | `widget.List`, or `ggui.Children` for another container |
 | Follow a list whose rows have no identity | `widget.Each` (rows reused by position) |
@@ -82,10 +82,10 @@ meaningful comparisons.
 
 ## Derived values
 
-`Derived(func() T)` covers both Svelte `$derived` and `$derived.by`:
+`Derived(func(r ggui.Read) T)` covers both Svelte `$derived` and `$derived.by`:
 
 ```go
-doubled := ggui.Derived(func() int { return count.Get() * 2 })
+doubled := ggui.Derived(func(r ggui.Read) int { return r.Get(count) * 2 })
 total := ggui.Combine(price, qty, func(p float64, n int) float64 {
     return p * float64(n)
 })
@@ -114,7 +114,7 @@ than read automatically. Adapt it with an owned derived value:
 
 ```go
 // Inside Component or app setup; reader is a custom Readable[int].
-label := widget.Textf("Count: %d", ggui.Derived(reader.Get))
+label := widget.Textf("Count: %d", ggui.Derived(func(ggui.Read) int { return reader.Get() }))
 ```
 
 Alternatively, format `reader.Get()` inside a `Derived` callback and pass that
@@ -134,7 +134,7 @@ need not turn every field into a signal. `NewStore(model)` wraps it, and
 store publishes a change, and passed on only when its part differs.
 
 ```go
-store := ggui.NewStore(&Editor{})
+store := ggui.NewStore(Editor{})
 title := ggui.Select(store, func(e *Editor) string { return e.Title })
 tags := ggui.Select(store, func(e *Editor) []string { return slices.Clone(e.Tags) }).
     WithEqual(slices.Equal)
@@ -144,11 +144,11 @@ name := ggui.SelectBind(store,
 
 widget.TextOf(title)
 ui.TextField(name)
-ui.Button("Save", store.Action((*Editor).Save))
+ui.Button("Save", ggui.StoreAction(store, (*Editor).Save))
 ```
 
-`Update(fn)` changes the model and publishes once, however many Updates `fn`
-runs itself; `Action(fn)` is the same as an event handler. A change made
+`store.Edit(fn)` changes the model and publishes once for nested edits.
+`ggui.StoreAction(store, fn)` wraps an edit as a `ggui.Action`. A change made
 around the store, such as a worker's result posted back, is published with
 `Changed()`. Forgetting to publish is the one way a Select goes stale, and a
 `ggui_debug` build checks for it after every frame's input: a Select whose
@@ -177,11 +177,12 @@ Use `Derived` for computed state rather than copying it through effects.
 `OnCleanup(fn)` attaches cleanup directly to the current owner. `Root(fn)`
 creates a scope that survives its enclosing computation's reruns; it ends
 when its disposer is called or its parent is disposed. Disposers are
-idempotent. For app-wide effects, use `App.Setup` or `Probe.Setup`:
+idempotent. Use the root builder's `b.Effect` to subscribe for the app's lifetime.
+The callback receives a fresh `ggui.Read` on each run.
 
 ```go
-app.Setup(func() {
-    theme.Bind(dark, theme.Dark(), theme.Default())
+b.Effect(func(r ggui.Read) ggui.Cleanup {
+    return subscribe(r.Get(roomID))
 })
 ```
 
@@ -204,8 +205,8 @@ with the tag to catch a worker that writes state instead of posting it; see
 `TextOf` and `Textf` borrow their inputs and read during layout; constructing them
 creates no effect or derived value and requires no owner. `Textf` copies its
 argument list. `Content(text)` and `BindContent(reader)` replace any previous
-literal, reader or formatted source. `Sprintf` explicitly creates a derived
-string and follows the normal derived ownership rules.
+literal, reader or formatted source. `Sprintf` returns a stateless `Source[string]`
+that resolves its arguments on each read.
 
 ## Runtimes
 
@@ -239,6 +240,7 @@ computations is a data race, as it would be for any Go value.
 
 | Interface | Methods | Use |
 | --- | --- | --- |
+| `Source[T]` | Sealed `Readable[T]` with `GetAny()` | Pass to `r.Get`, `Remount` and keyed lists. |
 | `Readable[T]` | `Get()` | Display-only data, including derived values. |
 | `Binding[T]` | `Get()`, `Set(T)` | Two-way controls and animated values. |
 | `Writable[T]` | `Binding[T]`, `Update(func(T) T)` | Immediate read-modify-write helpers. |
@@ -274,29 +276,28 @@ destination rather than its current animated value.
 
 ## Builders and components
 
-`Component(func() Widget)` runs its setup once per mount, without tracking
+`Component(func(b ggui.Build) ggui.Widget)` runs its setup once per mount, without tracking
 setup reads. The app's root constructor also runs once. Bind values to
 widgets or use explicit reactive blocks for subsequent changes:
 
 ```go
 func Counter() ggui.Widget {
-    return ggui.Component(func() ggui.Widget {
+    return ggui.Component(func(b ggui.Build) ggui.Widget {
         count := ggui.State(0)
         return widget.Column(
             widget.Textf("Count: %d", count),
-            ui.Button("Increment", func() { ggui.Add(count, 1) }),
+            ui.Button("Increment", ggui.AddBy(count, 1)),
         )
     })
 }
 ```
 
 Every builder runs untracked: app and `Component` setup, and the callbacks of
-`View`, `If`, `Keyed` and `Each`. A snapshot expression such as
+`View`, `If`, `Remount` and `Each`. A snapshot expression such as
 `Text(fmt.Sprint(count.Get()))` in one shows the value once and never again.
 `TextOf`, `Textf` and reactive control bindings follow the value instead. A
 `ggui_debug` build reports every place a builder reads a signal, once; read it
-with `ggui.Peek` when a snapshot is what you mean. A keyed row reads what it keeps
-for life, such as its ID, from `EachItem.Initial()`.
+with `ggui.Peek` when a snapshot is what you mean. A keyed row receives its stable key directly.
 
 `View(source, build)` and `Reactive(build)` are explicit subtree replacement
 boundaries: their callbacks rerun and replace locally created state/work. Keep
@@ -342,7 +343,7 @@ ggui.View(fields, func(fs []FieldSpec) ggui.Widget {
 A value lasts as long as builds keep asking for it. One that a View's build
 stops asking for is let go when that build ends, and so is one asked for by a
 View its parent rebuilt without; asking again later makes a fresh one. Keys
-belong to the nearest `Component`, `If` or `Keyed` branch, or `Each` row,
+belong to the nearest `Component`, `If` or `Remount` branch, or `Each` row,
 together with the value's type, and everything remembered there goes when
 it does. `init` runs untracked under an owner of its own, so a `Derived` or
 `Effect` it makes lasts exactly as long as the value. Outside every builder,
@@ -354,7 +355,7 @@ control with the same `Key` takes them over from the one it replaced.
 ## Keeping state while developing
 
 [`ggui dev`](cli.md#keeping-state-across-a-restart) restarts the app after
-each save. `Keep(key)` marks a state that should come through the restart,
+each save. `DevKeep(key)` marks a state that should come through the restart,
 so that the form half filled in, the tab that was open and the page shown
 are there on the new build. It returns the state, so it chains onto
 `State`; the router (`github.com/ironpark/ggui/router`; see [Routing](routing.md))
@@ -362,9 +363,9 @@ keeps its location with one line of its own:
 
 ```go
 func SettingsPage(c *router.Context) ggui.Widget {
-    return ggui.Component(func() ggui.Widget {
-        tab := ggui.State("general").Keep("settings.tab")
-        profile := ggui.State(Profile{}).Keep("settings.profile")
+    return ggui.Component(func(b ggui.Build) ggui.Widget {
+        tab := ggui.State("general").DevKeep("settings.tab")
+        profile := ggui.State(Profile{}).DevKeep("settings.profile")
         return widget.Column(
             ui.ToggleGroup(tab).Options(settingsTabs),
             profileForm(profile),
@@ -375,12 +376,12 @@ func SettingsPage(c *router.Context) ggui.Widget {
 r := router.New(
     router.Page("/", home),
     router.Page("/settings", SettingsPage),
-).Keep("router")
+).DevKeep("router")
 ```
 
 Before the old instance stops, its kept values are encoded as JSON, read
 on the UI thread between frames; the new instance restores each one when
-`Keep` is called for its key, before `Keep` returns. A state kept in app
+`DevKeep` is called for its key, before `DevKeep` returns. A state kept in app
 setup therefore shows its value in the first frame, and one kept in a
 component that mounts later, as the settings page does once the router
 has restored `/settings`, takes it when it mounts. The router's kept URL
@@ -405,7 +406,7 @@ replaces its history's first entry; the entries behind it are not kept.
   own, on macOS, Linux and every Windows, where it travels over a named
   pipe rather than a unix socket, and in a browser with `--web`.
 - **Free elsewhere.** Without `ggui dev`, as in a release build or a test,
-  `Keep` does nothing: it returns the state after one check, and nothing
+  `DevKeep` does nothing: it returns the state after one check, and nothing
   runs, listens or is stored.
 
 ## Conditional and key blocks
@@ -417,7 +418,7 @@ ggui.If(signedIn, func() ggui.Widget {
     return LoginScreen()
 })
 
-ggui.Keyed(documentID, func(id string) ggui.Widget {
+ggui.Remount(documentID, func(b ggui.Build, id string) ggui.Widget {
     return Editor(id)
 })
 ```
@@ -425,10 +426,10 @@ ggui.Keyed(documentID, func(id string) ggui.Widget {
 `If` creates only the active branch; `.ElseIf` and `.Else` add branches.
 Leaving a branch disposes its state, effects and resources. Returning creates
 a fresh instance. Branch factories are builders, untracked like the rest; use
-bindings or `View` inside them. `Keyed` recreates its subtree when its comparable key changes.
+bindings or `View` inside them. `Remount` recreates its subtree when its comparable key changes.
 Configure fluent blocks before mount; later configuration panics.
 
-A widget of your own mounts subtrees the way `Keyed`, `Switcher` and the rows
+A widget of your own mounts subtrees the way `Remount`, `Switcher` and the rows
 of `EachKeyed` do with a `Scope`, the place a builder runs: `CurrentScope()` in
 a component's setup takes it, and `scope.Mount(build)` builds a subtree there
 as a branch is built, untracked, with a `Remember` memory and an identity of
@@ -436,30 +437,12 @@ its own, returning it with the `Cleanup` that disposes it. What is mounted
 stays until that `Cleanup` runs or the scope is disposed, so a switcher can
 keep the old subtree while the new one mounts. `scope.MountAs(id, name,
 build)` gives the subtree's controls the identity `id`, which a subtree
-mounted again under the same `id` keeps, as a list's row does. `Follow(key,
-fn)` calls `fn` with the key now, before it returns, and again whenever the
-key changes to a different value, untracked; unlike `Watch`, which waits
-for the frame's effects, it has the first subtree mounted by the first
-layout. A component whose content changed with no rebuild, as a switcher's
-does when a key mounts, calls `Invalidate()` on itself:
-
-```go
-comp = ggui.Component(func() ggui.Widget {
-    scope := ggui.CurrentScope()
-    ggui.Follow(page, func(p Page) {
-        if dispose != nil {
-            dispose()
-        }
-        shown, dispose = scope.Mount(func() ggui.Widget { return view(p) })
-        comp.Invalidate()
-    })
-    return body
-})
-```
+mounted again under the same `id` keeps, as a list's row does. Prefer `ggui.Remount` when the old subtree
+can be disposed as soon as the key changes.
 
 The keyboard key type is `KeyboardKey`; constants such as `KeyEnter` and the
 `KeyEvent.Key` field retain their names. Widget `.Key(id)` setters assign
-input identity and are distinct from the `Keyed` control-flow block.
+input identity and are distinct from the `Remount` control-flow block.
 
 ## Keyed lists
 
@@ -468,28 +451,22 @@ input identity and are distinct from the `Keyed` control-flow block.
 
 ```go
 widget.EachKeyed(todos, func(t Todo) int { return t.ID },
-    func(row widget.EachItem[Todo]) ggui.Widget {
-        return ggui.View(row.Value, func(t Todo) ggui.Widget {
-            return widget.Text(t.Title)
-        })
+    func(b ggui.Build, key int, item ggui.Source[Todo]) ggui.Widget {
+        return widget.TextOf(ggui.Map(item, func(t Todo) string { return t.Title }))
     },
 ).Else(func() ggui.Widget { return widget.Text("No items") })
 ```
 
-Each row gets reactive `Value` and `Index`. Its factory runs once per row
-instance. Duplicate keys panic before any row update is applied. Empty-list
-branches have their own lifetime. These blocks are layout widgets (vertical
-by default), not fragments spliced into their parent's children.
+`EachKeyed` takes a `ggui.Source[[]T]`, a key function and a row builder.
+The builder runs once per mounted key. Its `item` source follows replacements
+with the same key. Duplicate keys panic. `Each` passes an index and an
+`EachItem[T]` with reactive `Value` and `Index` instead.
 
-`Gap`, `Space`, `Align`, and `Horizontal` configure layout. `ItemExtent` inside
-`Scroll` virtualizes fixed-size rows. `EstimatedExtent(v)` virtualizes rows of
-any size: a row counts as `v` long until it is first laid out and as its own
-size after, and as the sizes of rows above the window come to be known, or rows
-come in above it, the `Scroll` moves by as much, so what is in view stays in
-place. `Retain(n)` bounds offscreen instances.
-Evicted rows lose local state and are recreated when visible; focused or
-captured rows are retained. `Transition` preserves exiting rows until their
-animation completes; virtualization removes rows immediately.
+For a large collection use `widget.VirtualList(src, keyFn, row)` with the same
+builder signature inside `widget.Scroll`. Set a positive `ItemExtent(40)` for
+fixed rows or `EstimatedExtent(40)` for measured rows before mounting.
+`Retain(n)` bounds offscreen instances. Eviction discards local row state.
+Use `EachKeyed` for `Transition` or `StickyHeaders`.
 
 ## Resources and await blocks
 
@@ -508,7 +485,7 @@ users := ggui.Resource(
 view := ggui.Await(users).
     Pending(func() ggui.Widget { return widget.Text("Searching…") }).
     Then(func(value ggui.Readable[[]User]) ggui.Widget {
-        return widget.EachKeyed(value, userID, userRow)
+        return widget.EachKeyed(ggui.Map(value, func(v []User) []User { return v }), userID, userRow)
     }).
     Catch(func(err ggui.Readable[error]) ggui.Widget {
         return widget.Textf("Search failed: %v", err)
@@ -531,7 +508,7 @@ query changes again:
 ```go
 q := ggui.Debounced(query, 250*time.Millisecond)
 res := ggui.Resource(q.Get, search)
-searching := ggui.Derived(func() bool {
+searching := ggui.Derived(func(ggui.Read) bool {
     return q.Pending() || res.Get().Status == ggui.Pending
 })
 ```

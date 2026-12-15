@@ -239,7 +239,7 @@ per session (use `--display=window` to run with local native windows):
 
 - **Multiple windows.** `App.OpenWindow` works both before and during
   `Run`. On hot restart, the viewer reuses existing host windows matched
-  by `Config.Remember` (or the main window / exact title when unset) so
+  by `Config.PlacementKey` (or the main window / exact title when unset) so
   restarts stay flicker-free, and automatically closes stale windows that
   the rebuilt app no longer opens.
 - **Menus and tray icons.** On macOS, `App.SetMenu`'s native menu bar
@@ -1402,17 +1402,18 @@ ggui vet ./...
 ggui vet --tests ./pkg
 ```
 
-Vet scans Go source files with stdlib-only AST checks for ggui-specific
-mistakes and exits with status 1 when any diagnostic is found. With no
-paths named, it checks the current directory. Paths may be files,
-directories, or recursive `dir/...` patterns.
+`ggui vet` uses Go's `go/types` to check ggui code. It exits with 0 for a
+clean run, 1 for diagnostics and 2 for usage, parse or I/O errors. A file
+selects that file. A directory (the current directory by default) selects
+only its immediate files. Use `./...` or `dir/...` to recurse. Vet skips
+files marked `//go:build ignore` or `// +build ignore`.
 
 | Check | Catches |
 | --- | --- |
 | `paintdirect` | Calling `child.Paint(dst, ...)` directly inside `Widget.Paint` instead of `dst.Paint(child, ...)`. |
-| `snapshotread` | Calling `signal.Get()` directly inside untracked builder closures (`Component`, `View`, `If`, `Keyed`, `Each`, `EachKeyed`). |
-| `offthread` | Calling `signal.Set()` or `Update()` inside a goroutine without marshaling via `Post(...)`. |
-| `ctxescape` | Turn-bound capability tokens (`Build`, `Read`, `UI`, `Layout`, `Paint`) escaping their synchronous turn. |
+| `snapshotread` | Calling `signal.Get()` directly inside untracked builder closures (`Component`, `View`, `If`, `Remount`, `Each`, `EachKeyed`). |
+| `offthread` | Calling `signal.Set()` `Update()` or `Store.Edit()` inside a goroutine without marshaling via `Post(...)`. |
+| `ctxescape` | Turn-bound capability tokens (`Build`, `Read`, `UI`, `Layout`, `Paint`, `Mount`) escaping their synchronous turn. |
 | `sourcefmt` | `Textf`/`Captionf`/`Sprintf` capability arguments, argument count mismatches, or verb vs unwrapped `Source[T]` type mismatches. |
 | `discardedwidget` | Expression statements discarding fluent widget constructor or value-setter results. |
 | `discardedfluent` | Expression statements discarding immutable value-fluent results (`ui.*Entry`, `theme.Tokens`/`*theme.Theme`, `i18n.Message`, `ggui.Env`, `Constraints`). |
@@ -1433,6 +1434,11 @@ Gen generates symmetric fluent `X`/`BindX` setters and compile-time
 `fluent[W]` return-type assertions into `zz_gguigen.go` from `//gguigen:`
 directive comments and `gguigen:"..."` struct field tags. It is primarily
 intended for custom widget and component library authors.
+
+By default `ggui gen` scans the current directory. Use `dir/...` to recurse.
+Even a single file argument selects its whole package so sibling definitions
+stay in the output. When the last directive or tag is removed, gen removes
+its stale generated file. `--check` reports that drift without deleting it.
 
 | Flag | Does |
 | --- | --- |

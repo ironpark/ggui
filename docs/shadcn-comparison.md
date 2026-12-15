@@ -30,8 +30,8 @@ other bases, accents, styles, radii, menu colors and modes a choice away.
 | [Accordion](https://ui.shadcn.com/docs/components/base/accordion) | 10px vertical header padding inside the one-pixel border focus colors, so a closed section is 42px above its one-pixel rule; 10px content bottom padding, independent enabled header Tab stops, 200ms disclosure, up/down icon substitution. Arrow navigation is also supported. A header under the pointer underlines every line of a title that wraps. |
 | [Tabs](https://ui.shadcn.com/docs/components/base/tabs) | Compact 32px list geometry; background-colored active segment with dark input surface and border, fading in where it stands over 150ms while the one left fades out, as a line strip's bar does. A line strip's bar hangs off the trigger's padding box: as long as the trigger less its border and, under a horizontal strip, half a pixel past the list's foot. |
 | [Dialog](https://ui.shadcn.com/docs/components/base/dialog) | 384px maximum default width, 16px outer margin/padding, 100ms fade/95% scale, black/10 scrim with 4px backdrop blur, default close button. The title is a `leading-none` 16px box 8px over the description; an alert dialog's and a sheet's are `text-base` 24px lines. |
-| [Sheet](https://ui.shadcn.com/docs/components/base/sheet) | Right-side default, 75% viewport width capped at 384px, 200ms ease-in-out, fade and 40px entrance translation, default close button, description and footer. Explicit `.Size()` overrides remain. The scrim fades over 150ms on its own curve. |
-| [Drawer](https://ui.shadcn.com/docs/components/base/drawer) | As tall as its content, rounded top corners, 450ms motion; the handle bar is opt-in with `.HandleBar(true)`, and the drag works without it. No close button until `.CloseButton(true)`. The scrim takes the drawer's 450ms on `cubic-bezier(0.32, 0.72, 0, 1)`. |
+| [Sheet](https://ui.shadcn.com/docs/components/base/sheet) | Edge specified by `SheetSide`, optional `.Extent(px)`, close button, description and footer. |
+| [Drawer](https://ui.shadcn.com/docs/components/base/drawer) | Edge specified by `DrawerSide`. Enable the handle bar and close button with `.HandleBar(true)` and `.CloseButton(true)`. |
 | [Tooltip](https://ui.shadcn.com/docs/components/base/tooltip) | No default opening delay, top/center placement with 4px gap and collision fallback 5px inside the window's edges (as every popup: Base UI's default `collisionPadding`), any side on request, 320px max width, 8px radius, 12/6px horizontal/vertical padding; key hints as key caps. |
 | [Hover Card](https://ui.shadcn.com/docs/components/base/hover-card) | 256px width, 10px radius/padding, 600ms opening delay, 300ms closing grace period, 100ms transition; 4px from the anchor and, as `alignOffset = 4` has it, 4px along it. |
 | [Context Menu](https://ui.shadcn.com/docs/components/base/context-menu) | Opens to the right of the point pressed and 4px under it (`side="right"`, `alignOffset = 4`), to the left where the right has no room. |
@@ -90,7 +90,7 @@ See [shadcn/ui component coverage](shadcn-implementation.md) for the full
 includes Popover, Navigation Menu, Code Block, `chat.Trace` (`ui/chat`), Label,
 Toggle and Native Select; multi-thumb sliders, calendar selection modes,
 multiple-choice comboboxes and toggles, vertical/manual Tabs,
-selected-item-aligned Select, tooltip arrows, and draggable Drawer snaps; as
+selected-item-aligned Select, tooltip arrows, and Drawer overlays; as
 well as shadcn's composable parts: icon buttons, joined button groups, field
 sets, card sections, menu labels and submenus, typed toasts, a sidebar with an
 icon rail, multi-month calendars and a date-range picker, and the theme

@@ -47,12 +47,13 @@ widget.Column(
 
 ## Buttons and shared options
 
-`ui.Button(label, onTap)` creates a primary button. Use `.Outline()`,
+`ui.Button(label, onTap)` creates a primary button. Its `onTap` callback
+is a `ggui.Action` with signature `func(ggui.UI)`. Use `.Outline()`,
 `.Secondary()`, `.Ghost()`, `.Destructive()` or `.Link()` for the other
 shadcn/ui variants, `.Size(...)` with `ui.ButtonDefault`, `ui.ButtonExtraSmall`,
 `ui.ButtonSmall`, `ui.ButtonLarge`, `ui.ButtonIcon`, `ui.ButtonIconExtraSmall`,
 `ui.ButtonIconSmall` or `ui.ButtonIconLarge` for the sizes, and
-`ui.ButtonWith(child, onTap)` for custom content. `.Icon(ui.Icon(role))` puts an
+`ui.ButtonWith(child, onTap)` for custom content. `.Icon(icons.RoleSpec(role))` puts an
 icon before the label and `.TrailingIcon(...)` one after it, at the size's icon
 size and gap; `.Start()` aligns content to the leading edge (mirrored in RTL)
 when a button stretches across a list, sidebar or palette row; a button holding
@@ -62,8 +63,8 @@ nothing but an icon is `ui.ButtonWith(ui.Icon(role), onTap)` with one of the
 of your own and restyling the built-in ones.
 
 ```go
-ui.Button("New branch", create).Outline().Icon(ui.Icon(icons.Plus))
-ui.Button("Next", next).TrailingIcon(ui.Icon(icons.ChevronRight))
+ui.Button("New branch", create).Outline().Icon(icons.RoleSpec(icons.Plus))
+ui.Button("Next", next).TrailingIcon(icons.RoleSpec(icons.ChevronRight))
 ui.ButtonWith(ui.Icon(icons.Search), search).Name("Search").Size(ui.ButtonIconSmall).Ghost()
 ```
 
@@ -279,7 +280,7 @@ binds a slice of independent selections. Its arrows move focus without changing
 the selection; Space and Enter toggle the focused option. `.OnValuesChange(fn)`
 receives an owned snapshot.
 
-`ui.Label("Email").For(editor)` associates a separate label with a control.
+`ui.FormLabel("Email").For(editor)` associates a separate label with a control.
 Clicking focuses the editor or activates an associated choice control, without
 adding a Tab stop. `Field` uses this association automatically.
 

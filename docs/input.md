@@ -31,7 +31,7 @@ the one beneath, so a tap target does not block scrolling.
 ```go
 hovered := ggui.State(false)
 button := widget.Pointer(widget.Box(widget.Text("+")).Pad(6, 16)).
-	OnTap(func() { ggui.Add(count, 1) }).
+	OnTap(ggui.AddBy(count, 1)).
 	OnHover(hovered.Set)
 ```
 
@@ -112,7 +112,7 @@ them to the view around it, as before.
 A `ScrollController` scrolls from code. The zero value is ready; attach it
 and call it from a handler. `ScrollTo` and `ScrollBy` ease (and jump under
 reduced motion), `JumpTo` does not, and `ScrollToKey` (or `JumpToKey`) brings
-the `EachKeyed` or `Reorderable` row with that key to the top, converging onto
+the `EachKeyed`, `VirtualList` or `Reorderable` row with that key to the top, converging onto
 its measured position in `EstimatedExtent` lists as well as fixed-extent ones. Requests made before the first layout
 wait for it, and the wheel, a touch pan or a focus reveal takes over from
 an eased scroll. To keep
@@ -120,17 +120,15 @@ a known `Rect` in view instead, use `Canvas.RequestReveal`.
 
 ```go
 var sc widget.ScrollController
-list := widget.Scroll(widget.EachKeyed(todos, Todo.Key, row).ItemExtent(40)).Controller(&sc)
-top := ui.Button("Top", func() { sc.ScrollTo(0) })
+list := widget.Scroll(widget.VirtualList(todos, Todo.Key, row).ItemExtent(40)).Controller(&sc)
+top := ui.Button("Top", func(ggui.UI) { sc.ScrollTo(0) })
 sc.ScrollToKey(added.ID)
 ```
 
 `Sticky(header, body)` is a section whose header stays pinned to the top
 of the enclosing Scroll while its body is in view and is pushed out by the
 next section's; `Pinned()` says whether it is floating. A list does the
-same for some of its own rows with `EachKeyed(...).StickyHeaders(isHeader)`,
-with or without `ItemExtent`, though not with `EstimatedExtent`, where headers
-keep to their rows:
+same for some of its own rows with `EachKeyed(...).StickyHeaders(isHeader)`.
 
 ```go
 widget.Scroll(widget.Column(
@@ -240,11 +238,11 @@ button presses the button and a text field keeps every key but Escape;
 what it consumes through `KeyConsumer`; `Interactive` claims Space and
 Enter and the controls with more keys claim those. A focused widget that
 must have a chord before any of that, Tab included, implements
-`ChordClaimer`: a chord it claims skips Tab's focus traversal, `App.OnKey`,
+`ChordClaimer`: a chord it claims skips Tab's focus traversal, `Window.OnKey`,
 shortcuts and menu actions and arrives as a key press. A text field claims
 its editing chords so ⌘Z undoes the typing; a terminal claims Tab and the
 Ctrl chords for the program it runs. `ParseChord` reads the
-names, `KeyEvent.Is(chord)` matches one in a handler, and `App.OnKey` stays
+names, `KeyEvent.Is(chord)` matches one in a handler, and `Window.OnKey` stays
 for what a chord cannot say. A digit or punctuation key may be written as the
 character it types on a US layout: `"cmd+1"` is `"cmd+digit1"`, `"cmd+,"` is
 `"cmd+comma"`.
@@ -282,8 +280,7 @@ it is.
 
 `Shortcut`, `OnKey`, `OnDrop`, `OnFrame`, `Post`, `Dialogs`, `Clipboard`,
 `OnCloseRequest`, `PerformAction`, `Announce`, `Semantics`, `Notify`,
-`RemoveNotification`, `OnNotification` and `Close` are the same on `App`,
-`Window` and `Probe`, and the `Host` interface names that set, so a function
+`RemoveNotification`, `OnNotification` and `Close` are shared by `Window` and `Probe`, and the `Host` interface names that set, so a function
 that registers shortcuts takes a `ggui.Host` and serves both `main` and its
 tests.
 
@@ -304,7 +301,7 @@ the one way in; `ev.Paths()` collects the paths that exist.
 A drop is routed like a pointer event. `Pointer(child).OnDrop(fn)` makes
 the child a drop zone: the topmost zone under the cursor takes the drop,
 and a `Pointer` without `OnDrop` lets it fall through to what is beneath.
-A drop no zone took reaches the handlers registered with `App.OnDrop`,
+A drop no zone took reaches the handlers registered with `Window.OnDrop`,
 which is where an app that accepts a drop anywhere listens.
 
 ```go
@@ -316,7 +313,7 @@ zone := widget.Pointer(ui.Card(widget.Text("Drop images here"))).
 			}
 		}
 	})
-app.OnDrop(func(ev ggui.DropEvent) { openAll(ev.Paths()) })
+app.MainWindow().OnDrop(func(ev ggui.DropEvent) { openAll(ev.Paths()) })
 ```
 
 A custom handler implements `DropHandler` beside `PointerHandler`; the
@@ -392,7 +389,7 @@ also a focusable button for the keyboard:
 widget.Reorderable(tasks, func(t Task) int { return t.ID }, func(it widget.EachItem[Task]) ggui.Widget {
 	return widget.Row(widget.ReorderHandle(ui.Icon(icons.Grip)).Name("Move "+it.Initial().Title),
 		widget.Text(it.Initial().Title)).Gap(8)
-}).Handles().Gap(4).OnReorder(func(from, to int) { app.Announce("Moved", ggui.Polite) })
+}).Handles().Gap(4).OnReorder(func(from, to int) { app.MainWindow().Announce("Moved", ggui.Polite) })
 ```
 
 Rows lay out vertically and are all laid out; `ItemExtent` virtualization
@@ -402,12 +399,11 @@ A list reorders with a source and a zone per row and `widget.MoveItem`. The rows
 carry their keys, which stay right while the list moves under them:
 
 ```go
-widget.EachKeyed(items, func(it Item) int { return it.ID }, func(row widget.EachItem[Item]) ggui.Widget {
-	id := row.Initial().ID
-	return widget.DropZone(widget.DragSource(itemRow(row.Value), id), func(d widget.Dropped[int]) {
+widget.EachKeyed(items, func(it Item) int { return it.ID }, func(b ggui.Build, id int, item ggui.Source[Item]) ggui.Widget {
+	return widget.DropZone(widget.DragSource(itemRow(item), id), func(d widget.Dropped[int]) {
 		list := ggui.Peek(items)
 		from := slices.IndexFunc(list, func(it Item) bool { return it.ID == d.Value })
-		to := ggui.Peek(row.Index)
+		to := slices.IndexFunc(list, func(it Item) bool { return it.ID == id })
 		if !d.Before() {
 			to++
 		}
@@ -460,9 +456,8 @@ the answers and taps the button. `App.SetDialogs` installs any other
 An open `Popup` and a `ui.Dialog` paint their content
 through `dst.FocusTrap`: while it shows, Tab cycles inside it, focus is
 moved in when it opens and returned to the opener when it closes, and an
-Escape the focused widget did not consume closes it. `ui.Dialog(open,
-content)` is a centered modal on a scrim that takes the clicks, with
-`.Title`, `.Width` and `.OnClose`.
+Escape the focused widget did not consume closes it. `b.Present(open, ui.Dialog(title, content).Width(400))`
+shows a centered modal on a scrim. Use `.OnDismiss(fn)` for dismissal cleanup.
 
 A container that holds focus without a trap, as a nonmodal `Popup` does,
 is written on the Canvas's focus queries. It takes `mark := dst.HitMark()`
@@ -516,7 +511,7 @@ the tree once it is done. `dst.FocusBounds()` is where the focused region
 shows, in the same coordinates, and `dst.ClipBounds()` the Rect the Canvas
 draws within, to ask whether a point is in the part that shows.
 
-A list that keeps rows built off screen, as `EachKeyed` with `Retain` does,
+A list that keeps rows built off screen, as `VirtualList` with `Retain` does,
 paints each row through `dst.Group(row, fn)`, which marks the regions it
 registers as the row's, and before letting a row go asks
 `ggui.GroupBusy(row)`: whether one of its regions holds the focus, a press
@@ -534,7 +529,7 @@ or an animation in flight: the built-in controls, `widget.TextInput`, `Scroll` a
 subtree still slides the knob. The region is matched by the handler's
 identity when it implements `Identified`, else by `Rect`; `.Key(k)` on a
 control, `widget.TextInput`, `Scroll` or `Popup` sets one, so a widget rebuilt and
-moved in the same frame keeps its state. Inside a `Component`, keyed row, or `Keyed` branch every one of those gets an identity for free, the component's
+moved in the same frame keeps its state. Inside a `Component`, keyed row, or `Remount` branch every one of those gets an identity for free, the component's
 mount instance plus its place in construction order, so a keyed form keeps focus and
 carets through its own rebuilds with no keys on the fields.
 

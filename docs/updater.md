@@ -130,7 +130,7 @@ func main() {
 	ctrl := updater.NewController(u)
 
 	var app *ggui.App
-	app = ggui.New(ggui.Config{Title: "Hello World", Width: 800, Height: 600, Resizable: true}, func() ggui.Widget {
+	app = ggui.NewApp(ggui.AppConfig{ID: "com.example.updater", Title: "Hello World", Width: 800, Height: 600, Resizable: true}, func(b ggui.Build) ggui.Widget {
 		page := widget.Column(
 			ui.AppMenubar(app.Menu()),
 			widget.Expanded(

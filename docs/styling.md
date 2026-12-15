@@ -13,8 +13,8 @@ Choose the scope of a change before setting a style:
 | Layer | What it is | Set with | Read by |
 | --- | --- | --- | --- |
 | Local style | one widget's own font, size, color | `Text(s).Size(18).Color(c)` | that widget |
-| Inherited style | what a subtree starts from | `Styled(child)`, `theme.Provide(t, child)`, `Provide(key, v, child)` | every widget below, at layout |
-| Theme | the app's tokens: colors, spacing, named text styles | `theme.Set(t)`, `theme.Bind(sig, on, off)` | the tree at layout: controls, and colors given as tokens such as `theme.Primary` |
+| Inherited style | what a subtree starts from | `Styled(child)`, `theme.ProvideStatic(t, child)`, `Provide(key, v, child)` | every widget below, at layout |
+| Theme | the app's tokens: colors, spacing, named text styles | `theme.Provide(src, child)`, `theme.Override(fn, child)` | the tree at layout: controls, and colors given as tokens such as `theme.Primary` |
 
 A widget's own setters win over what it inherited, and what it inherited wins
 over the built-in defaults. Nothing is resolved at construction: the chain is
@@ -81,7 +81,7 @@ widget.Text("Heading").Style(t.Title).Color(brand) // the same, in one other col
 
 `ui.Title(s)`, `ui.Heading(s)`, `ui.Caption(s)` and `ui.Mono(s)` are
 shorthands for the same merge against the theme's named styles, resolved from
-the `Env` at layout, so a heading needs no `theme.Use`. Each has the forms
+the `Env` at layout. Each has the forms
 `widget.Text` has: `ui.CaptionOf(reader)` follows a value and
 `ui.Captionf("%d left", count)` formats one, as `TextOf` and `Textf` do. Note that the named
 styles are *deltas*: `theme.Default().Title` is `{Size: 24, Weight:
@@ -114,14 +114,13 @@ widget.Styled(widget.Column(
 ```
 
 Importing `ui/theme` (also imported by `ui`) installs the default UI environment.
-`theme.Set` and `theme.Bind` supply `Theme.Text` to the root `Env`, so a bare
+`theme.Provide` supplies `Theme.Text` to the subtree’s `Env`, so a bare
 `widget.Text(s)` inherits it. The core has no dependency on the theme package.
 
-`theme.Provide(t, child)` gives a subtree a theme of its own — a preview pane showing
+`theme.ProvideStatic(t, child)` gives a subtree a theme of its own — a preview pane showing
 the dark theme inside a light window, say. `.Space(n)` on `Column`, `Row`,
 `Wrap`, `Grid` and `EachKeyed` is n times `ggui.SpacingKey`, resolved at layout.
-The theme maps its `Space` token to this key, so gaps track the theme without
-a `theme.Use` call. Core-only applications can provide the spacing key directly.
+The theme maps its `Space` token to this key, so gaps track the theme automatically. Core-only applications can provide the spacing key directly.
 
 Your own inherited values travel the same road. `NewEnvKey[T](name)` makes a key,
 `Provide(key, v, child)` stores a value under it, and a widget reads it back
@@ -173,10 +172,7 @@ widget.Box().Fill(theme.Var("accent-bright").Or(theme.Primary))
 
 `Alpha` fades a token, `Color.Or` falls back to another token or color when a
 custom variable is unset, and `theme.Fade` and `theme.Mix` keep a token a token
-until it is drawn. Reading the theme's values with `theme.Use()` in a builder
-takes a snapshot instead, which a theme switch leaves behind, and a
-`ggui_debug` build reports it; `theme.Use()` is for a `Reactive` that builds
-something other than colors from the theme. A custom widget that takes a
+until it is drawn. A custom widget that takes a
 color resolves it with `ggui.ResolveColor(c, env)` in `Layout`; drawn without
 an `Env`, a token is the color the application's theme has.
 
@@ -290,18 +286,19 @@ it. See [Local styles](#local-styles) for how the merge resolves.
 
 ## Deriving a theme
 
-Start from `theme.Default()`, `theme.Dark()`, or a `theme.Preset`, and set
-only what your brand changes:
+Start from a base theme and edit a copy of its `theme.Tokens`. The result
+is a new immutable `*theme.Theme`. Import `github.com/ironpark/ggui/layout`
+for explicit lengths.
 
 ```go
 func brandTheme() *theme.Theme {
-	t := theme.Default()
-	t.Primary = color.RGBA{0x2f, 0x6f, 0xed, 0xff}
-	t.PrimaryFg = color.White
-	t.Ring = t.Primary
-	t.Radius = 4
-	t.Text.Font = inter
-	return t
+    base := theme.Default()
+    return base.Derive(func(t *theme.Tokens) {
+        t.Primary = color.RGBA{0x2f, 0x6f, 0xed, 0xff}
+        t.PrimaryFg = color.White
+        t.Ring = t.Primary
+        t.Radius = layout.Px(4)
+    })
 }
 ```
 
@@ -315,27 +312,10 @@ A preset sets its whole palette and its radii, so on a preset only the tokens
 shadcn has no variable for, such as `PrimaryHover`, `Selection` and `Input`,
 follow.
 
-Constructors and copy helpers (`theme.Default()`, `theme.Dark()`,
-`theme.From(env)`, `Preset.Light`/`Dark`/`For`, `Config.Light`/`Dark`/`For`,
-`theme.FromCSS`, and `t.Clone()`) return fresh, mutable `*theme.Theme` pointers
-safe to customize. `theme.Use()` and `theme.Of(env)` return shared read-only
-`*theme.Theme` pointers; call `t.Clone()` before modifying fields so the shared
-theme is not mutated. Compare two `*theme.Theme` values structurally with
-`a.Equal(b)` rather than `==` (which compares pointer identity):
-
-```go
-compact := base.Clone()
-compact.ButtonPad = ggui.Insets(4, 8)
-same := compact.Equal(base) // false
-```
-
-`Apply`, `Set` and `With` resolve the followers as they apply a theme, and
-`theme.Of`, `theme.From` and `theme.Use` return resolved themes. Call `t.Resolve()`
-yourself only to read a follower of a theme you changed before applying it.
-
-A `&theme.Theme{...}` literal works too: colors it leaves unset with nothing to follow
-are `Default`'s, as are a zero `ControlSize`, `IconSize`, `MenuWidth`, `Chat`
-or `Mono` font. Other zero sizes, such as `BorderWidth`, mean zero.
+Use `theme.New(tokens)` to build a theme from scratch or `base.Tokens()`
+to get an editable copy. For size and radius tokens, `layout.Auto` follows
+defaults and `layout.Px(0)` pins an explicit zero. Compare themes structurally
+with `a.Equal(b)`.
 
 Changing `Text.Font` alone reaches every piece of text in the app, headings
 and captions included, because those are deltas merged onto it.
@@ -353,7 +333,10 @@ light, dark, err := theme.FromCSS(themeCSS)
 if err != nil {
 	log.Fatal(err)
 }
-app.Setup(func() { theme.Bind(isDark, dark, light) })
+return theme.Provide(ggui.Map(isDark, func(on bool) *theme.Theme {
+    if on { return dark }
+    return light
+}), page)
 ```
 
 It lays the `:root` block over `Default` and the `.dark` block over `Dark`.
@@ -428,49 +411,33 @@ subtree, like a form's disabled state.
 
 | Call | Does |
 | --- | --- |
-| `theme.Use()` | Read the global theme as a shared read-only `*theme.Theme`; inside a tracked computation such as `Reactive`, subscribe it to changes. Call `Clone()` before modifying fields. To color a widget, use a token such as `theme.Primary` instead. |
-| `theme.Set(t)` | Replace the global theme, invalidate inherited layout, and notify tracked readers. |
-| `theme.Bind(sig, on, off)` | follows a `Readable[bool]`, swapping between two themes |
-| `theme.Provide(t, child)` | gives one subtree a theme without touching the app's |
-| `theme.Override(fn, child)` | changes some tokens of the inherited theme for a subtree, as a CSS variable set on an element does |
-| `theme.Of(env)` | the shared read-only `*theme.Theme` at layout time, for a widget (no copy; call `Clone()` to customize) |
-| `theme.From(env)` | a fresh `*theme.Theme` copy of the theme at layout time, safe to customize |
+| `theme.Provide(src, child)` | Follow a `ggui.Readable[*theme.Theme]` at layout time. |
+| `theme.ProvideStatic(t, child)` | Apply a fixed `*theme.Theme`. |
+| `theme.Override(fn, child)` | Derive from the inherited theme with a `func(*theme.Tokens)`. |
+| `theme.Of(env)` | Read the inherited immutable `theme.Theme` value. |
+| `theme.From(env)` | Obtain a separate `*theme.Theme` copy. |
 
-The usual dark-mode switch is three lines:
+Wrap the root widget to switch the whole tree. The zero preset supplies
+the default light and dark palettes.
 
 ```go
 dark := ggui.State(false)
-app.Setup(func() { theme.Bind(dark, theme.Dark(), theme.Default()) })
-// somewhere in the tree:
-ui.Switch(dark, "Dark mode")
+return theme.Provide(ggui.Map(dark, theme.Preset{}.For),
+    ui.Switch(dark, "Dark mode"))
 ```
-
-Register it in `App.Setup` so the watcher has an owner and is disposed with
-the app. A window with no `Config.Background` paints the theme's `Bg`, so the
-window follows along.
 
 ## Styling a custom widget
 
-Read the theme from the `Env` in `Layout`, not with `theme.Use`:
+Read the inherited theme at layout time. A custom node can also read it
+during paint with `theme.Of(pc.Env())`.
 
 ```go
-func (w *MyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := theme.Of(env)
-	w.theme = t                    // Paint needs it too (*theme.Theme)
-	w.pad = t.ItemPad
-	return c.Constrain(...)
+func (w *MyNode) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+    t := theme.Of(lc.Env())
+    w.pad = t.ItemPad
+    return c.Constrain(w.preferredSize())
 }
 ```
-
-`theme.Use` reads the theme from the reactive root environment; it does not create an effect.
-Use `theme.Of(env)` in a widget to read the inherited `*theme.Theme` without copying while respecting local `theme.Provide` overrides (or `theme.From(env)` when you need a copy to customize).
-Use `theme.Use()` inside `Reactive` when constructing a subtree from the global
-theme's values; for colors, a token does it with no rebuild. Reads in app root
-setup or `Component` setup do not make setup rerun.
-
-Keep what `Paint` needs on the struct, since `Paint` gets no `Env`. That is
-the pattern every control in the `ui` package follows, and it is why a theme
-change costs a relayout rather than a rebuild.
 
 Two things worth matching when you draw:
 
@@ -484,9 +451,9 @@ Two things worth matching when you draw:
 `theme.Override` is the quick way to restyle part of a page:
 
 ```go
-theme.Override(func(t *theme.Theme) {
+theme.Override(func(t *theme.Tokens) {
 	t.Primary = danger // PrimaryHover and Selection follow
-	t.Radius = 0
+	t.Radius = layout.Px(0)
 }, dangerZone)
 ```
 
@@ -538,14 +505,12 @@ preset := theme.Preset{
     Accent: theme.AccentBlue,
     Style: theme.StyleRhea,
 }
-app.Setup(func() { theme.Bind(dark, preset.Dark(), preset.Light()) })
-
-// Each call returns an independent *theme.Theme; customize after selecting a preset.
-// For(isDark) picks Dark when isDark is true and Light otherwise.
-t := preset.For(true)
-t.Chat.BubbleRadius = 20
-t.Chat.BubblePadding = ggui.Insets(10, 14)
-theme.Set(t)
+return theme.Provide(ggui.Map(dark, func(on bool) *theme.Theme {
+    return preset.For(on).Derive(func(t *theme.Tokens) {
+        t.Chat.BubbleRadius = 20
+        t.Chat.BubblePadding = ggui.Insets(10, 14)
+    })
+}), page)
 ```
 
 The zero preset uses Neutral/Nova with no accent override, and `theme.Default()`
@@ -585,8 +550,7 @@ font packs or icon sets automatically: `Config.Font` and `Config.Heading`
 require registering those families with `theme.RegisterFont`, `Config.Icons`
 requires importing or registering an icon set, and `Config.For` (along with
 `Light` and `Dark`) panics if an unregistered font or icon library is requested;
-see [Fonts, emoji, and icons](fonts.md). `theme.Mode` with
-`theme.BindMode` and `ui.ThemeMode` choose light, dark or the system's
+see [Fonts, emoji, and icons](fonts.md). Use `theme.Mode.Dark(system)` to resolve light, dark or system
 appearance. See [ui/theme](../ui/theme/README.md) for both.
 
 ```go
@@ -596,7 +560,10 @@ recipe := theme.Config{
 	MenuAccent: theme.MenuAccentBold,
 }
 mode := ggui.State(theme.ModeSystem)
-app.Setup(func() { theme.BindMode(mode, recipe.Dark(), recipe.Light()) })
+selected := ggui.Combine(mode, ggui.SystemDark(), func(m theme.Mode, system bool) *theme.Theme {
+    return recipe.For(m.Dark(system))
+})
+return theme.Provide(selected, page)
 ```
 
 The gallery's **Theme presets** preview switches base, accent, style, radius,
@@ -692,12 +659,12 @@ just the fields you need. `Card(...)` also takes `Fill`, `Border`, `Radius`,
 `Pad` and `Shadow` for one card.
 
 ```go
-t := theme.Default()
-t.Ring = color.NRGBA{R: 140, G: 165, B: 230, A: 255}
-t.PanelShadow = ggui.ShadowStyle{Offset: ggui.Pt(0, 4), Blur: 12, Color: color.NRGBA{A: 45}}
-// Disable default card elevation globally, or call Card(...).Shadow() locally.
-t.CardShadow = ggui.ShadowStyle{}
-theme.Set(t)
+t := theme.Default().Derive(func(t *theme.Tokens) {
+    t.Ring = color.NRGBA{R: 140, G: 165, B: 230, A: 255}
+    t.PanelShadow = ggui.ShadowStyle{Offset: ggui.Pt(0, 4), Blur: 12, Color: color.NRGBA{A: 45}}
+    t.CardShadow = ggui.ShadowStyle{}
+})
+return theme.ProvideStatic(t, page)
 ```
 
 ## Component variants
@@ -715,12 +682,12 @@ t = ui.ButtonPrimary.Restyle(t, func(t *theme.Theme) ui.ButtonStyle {
 	s.Shadow = false
 	return s
 })
-theme.Set(t)
+return theme.ProvideStatic(t, page)
 ```
 
 `Base` is the variant's own look under a theme, whatever `Restyle` did; a
 restyle that starts from it changes the original rather than replacing it.
-The restyle travels with the theme, so `theme.Provide` and `theme.Bind` carry it
+The restyle travels with the theme, so `theme.Provide` and `theme.ProvideStatic` carry it
 too.
 
 `ui.NewVariant` makes a variant of your own, used with `.Variant(v)`:
@@ -749,12 +716,12 @@ built long before it.
 ```go
 widget.Text("Heading").Style(t.Title).Color(brand)        // local
 widget.Styled(page).Color(theme.MutedFg).Size(12)         // inherited
-app.Setup(func() { theme.Bind(dark, theme.Dark(), theme.Default()) })
+return theme.Provide(ggui.Map(dark, theme.Preset{}.For), page)
 ```
 
 Use `ui.ThemeSwitch(dark)` for a compact day/night control: the large sun thumb turns into
 a softly shaded full moon, with clouds fading into stars. `true` means dark
-mode. Bind the same signal with `theme.Bind` as above to apply the theme. The
+mode. Map the same signal to a theme as above to apply the theme. The
 control supports `.Name("Appearance")`, `.OnChange(fn)`, `.Disabled(v)`, and
 `.BindDisabled(reader)`, plus Space/Enter and reduced-motion preferences.
 

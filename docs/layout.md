@@ -75,7 +75,7 @@ Widget mutation belongs on the UI goroutine; workers use `App.Post`.
 | Give way when space runs out | `Shrinkable` |
 | Flow onto multiple lines | `Wrap` |
 | Equal-width columns | `Grid` |
-| Overlap children | `Stack`, `Positioned` |
+| Overlap children | `Stack`, `Over`, `Under` |
 | Position one child | `Align`, `Center` |
 | Keep a fixed width-to-height ratio | `AspectRatio` |
 | Decorate, inset, cap or fade content | `Box`, `Padding`, `Box.MaxWidth`, `FadeEdges` |
@@ -102,10 +102,10 @@ pixels, padding included, in a wide window; `MaxHeight` caps the height. A
 parent that stretches its children still wins, so center the box to keep it
 narrow there: `widget.Center(widget.Box(form).MaxWidth(640))`.
 
-`Stack` layers children at the top-left and takes its largest non-positioned
-child's size unless `.Expand()` is set; wrap an overlay badge or floating
-toolbar in `widget.Positioned(child)` so it takes the stack's size without
-inflating it. `Align` fills available space and positions its child by fraction
+`Stack` layers base children at the top-left and takes the largest base
+child's size unless `.Expand()` is set. Attach a badge with
+`widget.Stack(page).Over(badge)` or a background with `.Under(background)`.
+These layers take the resolved stack size without inflating it. `Align` fills available space and positions its child by fraction
 (`.At(0.25, 1)`) or edge (`.Bottom().Right()`); `.Shrink()`, `.ShrinkWidth()`
 and `.ShrinkHeight()` hug the child on one or both axes instead of expanding.
 `Center` places it at `(0.5, 0.5)`. `Box(w).Border(w, c).Dashed(dash, gap)`
@@ -293,8 +293,8 @@ text does. A formula drawn in the line is copied as its source, and
 
 ```go
 caret := widget.Box().Size(2, 16).Fill(theme.Primary)
-widget.RichText().BindSpans(ggui.Derived(func() []widget.TextSpan {
-	return []widget.TextSpan{widget.Span(reply.Get()), widget.WidgetSpan(caret)}
+widget.RichText().BindSpans(ggui.Derived(func(r ggui.Read) []widget.TextSpan {
+	return []widget.TextSpan{widget.Span(r.Get(reply)), widget.WidgetSpan(caret)}
 }))
 ```
 

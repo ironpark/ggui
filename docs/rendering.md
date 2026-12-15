@@ -50,6 +50,29 @@ pixel's footprint.
 
 ## Custom widgets
 
+Use `ggui.Leaf` for a widget with no children or input handlers.
+
+```go
+swatch := ggui.Leaf(
+    func(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+        return c.Constrain(ggui.Sz(24, 24))
+    },
+    func(pc *ggui.Paint) {
+        pc.Canvas().FillRect(pc.Rect(), theme.Of(pc.Env()).Primary)
+    },
+)
+```
+
+For a stateful node use `ggui.Custom(func(m *ggui.Mount) *MyNode { ... })`.
+Implement `Layout(*ggui.Layout, ggui.Constraints) ggui.Size` and
+`Paint(*ggui.Paint)` on `*MyNode`. The generic method `m.Keep` accepts
+`func() S` and returns `*S` for mount-local state. Register input with
+`m.Handle(ggui.Handlers{Activate: func(u ggui.UI) { ... }})`. Use `m.Slot`
+for children, `lc.Measure` and `lc.Place` during layout, then `pc.Child`
+during paint. Keep these context handles within their callbacks.
+
+### Implementing the Widget interface directly
+
 Implement `Layout` and `Paint`. `Layout` receives constraints and an inherited
 `Env`; return a size within those constraints. Store any resolved theme, font,
 geometry, or child positions that `Paint` needs, because `Paint` receives only
@@ -192,7 +215,7 @@ layout. Input, animation, and other frame bookkeeping still run. See
 A custom widget that keeps size-affecting state outside signals calls
 `Invalidate(env)` when that state changes; `Scroll` does for its offset. A
 `Scroll` also tells its subtree the window it shows through the `Env`
-(`widget.ScrollViewportOf(env)`), which is how `EachKeyed` virtualizes.
+(`widget.ScrollViewportOf(env)`), which is how `VirtualList` virtualizes.
 
 Effects are flushed until they are quiet. If writes keep retriggering effects without settling, the frame gives
 up, `App.Run` returns `ErrCycle` and `Probe` panics with it. Match it with
@@ -213,7 +236,7 @@ changing another dependency.
 
 ## Layout caching
 
-A rebuild boundary is a layout boundary. `Component`, `Reactive`, and `Keyed` each cache their subtree's size: they return it unchanged while
+A rebuild boundary is a layout boundary. `Component`, `Reactive`, and `Remount` each cache their subtree's size: they return it unchanged while
 the constraints and everything inherited through the `Env` are the same as
 last time, layout input versions match, and nothing inside asked for a layout.
 Measurement dependencies include untracked reads without adding reactive

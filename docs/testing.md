@@ -44,7 +44,7 @@ func TestCheckbox(t *testing.T) {
 | --- | --- |
 | `NewProbe(widget, size)` | Testing a widget constructed in advance (tightly constrained to `size`; chain `.Loose()` to lay out under `Loose(size)` so intrinsic sizing can be asserted directly). |
 | `ProbeBuilder(build, size)` | Testing app-style setup: the root builder runs once; use explicit reactive blocks for updates. |
-| `Host` | The surface `App`, `Window`, and `Probe` share (`Post`, `OnFrame`, `OnKey`, `Shortcut`, `OnDrop`, `Dialogs`, `OnCloseRequest`, `Clipboard`, `Keychain`, `PerformAction`, `Announce`, `Semantics`, `Notify`, `RemoveNotification`, `OnNotification`, `Close`), so the same setup function drives both app and tests. Replace a probe's stand-ins with `SetDialogs`, `SetClipboard`, and `SetKeychain`. |
+| `Host` | The surface `Window` and `Probe` share (`Post`, `OnFrame`, `OnKey`, `Shortcut`, `OnDrop`, `Dialogs`, `OnCloseRequest`, `Clipboard`, `Keychain`, `PerformAction`, `Announce`, `Semantics`, `Notify`, `RemoveNotification`, `OnNotification`, `Close`), so the same setup function drives both app and tests. Replace a probe's stand-ins with `SetDialogs`, `SetClipboard`, and `SetKeychain`. |
 | `Tap(label)`, `Find(label)`, `FindRole(role, label)` | Locating controls by semantics. |
 | `Click`, `Press`, `Move`, `Release`, `Scroll`, `ScrollWith`, `ScrollPixels` | Pointer interaction, wheel scrolling with modifiers (`ScrollWith`), and pixel-delta trackpad scrolling (`ScrollPixels`). `Move` hovers the region under the pointer and the regions it is painted inside, as a window does. |
 | `SetReducedMotion`, `SetHighContrast`, `SetAccentColor` | Overriding reactive system preferences (`SystemReducedMotion`, `SystemHighContrast`, `SystemAccentColor`) on this probe alone, isolated across parallel tests. |
@@ -103,7 +103,7 @@ node, ok := p.Semantics().Find(ggui.RoleCheckbox, "Enable alerts")
 if !ok {
     t.Fatal("checkbox is missing from the semantic tree")
 }
-p.PerformAction(node.ID, ggui.Action{Kind: ggui.ActionPress})
+p.PerformAction(node.ID, ggui.SemanticsAction{Kind: ggui.ActionPress})
 ```
 
 A `WindowProbe` drives a real window's frames, damage and all, and reads

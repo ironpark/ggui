@@ -30,8 +30,8 @@ Typography and control styling use the application's ggui theme.
 
 ```go
 config := chart.Config{
-    {Key: "desktop", Label: "Desktop", ColorIndex: 1},
-    {Key: "mobile", Label: "Mobile", ColorIndex: 2},
+    chart.Series{Key: "desktop", Label: "Desktop"}.WithColorIndex(0),
+    chart.Series{Key: "mobile", Label: "Mobile"}.WithColorIndex(1),
 }
 data := []chart.Datum{
     {Label: "January", Values: map[string]float64{"desktop": 186, "mobile": 80}},
@@ -91,7 +91,9 @@ constrain size or create an aspect ratio.
 - `InnerRadius` and `OuterRadius` are fractions. `InnerRadius` is relative to the
   chart's outer radius; `OuterRadius` is relative to half the smaller chart
   dimension. Per-series radii support differently sized concentric pies.
-- `Angles` uses degrees counter-clockwise from three o'clock, with a maximum
+- `Angles(start, end)` takes two `ggui.Angle` values, for example
+  `.Angles(ggui.Deg(0), ggui.Rad(math.Pi))`. Angles increase
+  counter-clockwise from three o'clock, with a maximum
   full revolution in either direction. `CenterText`, `Separators`, `InsideLabels`,
   `ActiveRing`, `RadialTrack` and `CornerRadius` customize polar charts.
 - `PolarGrid(chart.PolarGrid{...})` selects circular/polygonal grids, fill, ring
@@ -99,8 +101,10 @@ constrain size or create an aspect ratio.
 
 ### Choose series and category colors
 
-`chart.Series.Color` overrides its palette token. `ColorIndex` selects one of the
-five theme tokens (1-based); zero uses series order. `ThemeColor`
+`chart.Series.Color` overrides its palette token. `WithColorIndex(i)` returns
+a copy of a series or datum pinned to a zero-based palette index.
+`WithColorIndex(0)` selects the first token explicitly. Leaving the index
+unset uses series order or the datum's category or series color. `ThemeColor`
 (`func(*theme.Theme) color.Color`) resolves a custom color from the current
 theme. A datum can also override its color or token.
 `CategoryColors(true)` uses successive tokens for categories. Optional series

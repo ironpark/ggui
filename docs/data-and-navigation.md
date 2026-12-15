@@ -33,7 +33,7 @@ See [example conventions](README.md#start-here) before copying snippets.
 | `ui.Card(child)` | Adds a surface, foreground/10 outline, radius and padding; `.Shadow(...)` opts into elevation. Given `CardHeader`, `CardContent` and `CardFooter` sections it lays them out as shadcn's card does; see [composition helpers](feedback-and-composition.md#composition-helpers). |
 | `ui.Badge("new")` | Displays a small label; `.Secondary()`, `.Outline()`, `.Ghost()`, `.Link()` and `.Destructive()` change its look, `.Icon(role)` or `.TrailingIcon(role)` add an icon, and `.OnTap(fn)` makes it an interactive link. |
 | `ui.Progress(value)` | Eases toward a fraction from a `Readable[float64]`. `.Label(text)` writes a label above its left end, `.ShowValue()` the percentage above its right end, and `.FormatValue(fn)` that value in words of your own, "3 of 12". |
-| `ui.Dialog(open, content)` | Shows a modal while the binding is true; see [focus scopes](input.md#focus-scopes). |
+| `b.Present(open, ui.Dialog(title, content))` | Shows a modal while the binding is true; see [focus scopes](input.md#focus-scopes). |
 
 ### Tabs
 
@@ -271,16 +271,19 @@ All four constructors start empty and take only the selected-value binding.
 `ui.Menu("File", ui.MenuItem("New", fn), ui.MenuSeparator(), ...)` is a
 secondary button that opens a list of actions the same way (use `.Trigger()` to
 restyle the button, e.g. `.Ghost().Size(ui.ButtonIconSmall)`); an item runs
-its function and closes the menu. The entries take the parts of shadcn's
-dropdown menu:
+its function and closes the menu. `ui.Menu` and `ui.ContextMenu` take
+immutable `ui.MenuEntry` values. Entries cannot be placed in a widget tree.
+`ui.MenuItem` takes a `ggui.Action` such as `ggui.ToggleOn(showStatus)`
+or `func(u ggui.UI) { ui.Toast("Saved", "").Show(u) }`. `ui.Menubar` takes
+the resulting `*ui.MenuWidget` triggers.
 
 | Entry | Behavior |
 | --- | --- |
-| `ui.MenuItem(label, fn)` | An action. `.Icon(widget)` puts an icon before the label, `.Inset()` lines a row without one up with those that have one, `.Shortcut(chord)` shows a key hint, and `.Destructive()` draws it in the Destructive color. |
+| `ui.MenuItem(label, fn)` | An action. `.Icon(spec)` takes an `icons.Spec` and `.Leading(w)` takes a widget, `.Inset()` lines a row without one up with those that have one, `.Shortcut(chord)` shows a key hint, and `.Destructive()` draws it in the Destructive color. |
 | `ui.MenuLabel(text)` | A small muted heading over the entries after it, which the keyboard passes over; `.Inset()` lines it up with inset rows. |
-| `ui.MenuCheckbox(label, checked)` | A row that toggles a `Binding[bool]` and shows a check at its right while it is true; choosing it leaves the menu open. |
-| `ui.MenuRadioGroup(value, options...)` | One row per option with a check on the one the binding holds; `.Format(fn)`, `.Inset()`, `.Items()`. |
-| `ui.MenuSub(label, entries...)` | A row that opens its entries as a submenu beside it, on hover, a click, or Right, Enter or Space; Left or Escape closes it alone. |
+| `ui.MenuCheck(label, checked)` | A row that toggles a `Binding[bool]` and shows a check at its right while it is true; choosing it leaves the menu open. |
+| `ui.MenuRadioGroup(value, options...)` | One row per option with a check on the one the binding holds; `.Format(fn)`, `.Inset()`. |
+| `ui.Submenu(label, entries...)` | A row that opens its entries as a submenu beside it, on hover, a click, or Right, Enter or Space; Left or Escape closes it alone. |
 | `ui.MenuSeparator()` | A line between groups of entries. |
 
 Menus, selects and comboboxes draw in the theme's `Menu()`, which a Config's
@@ -289,10 +292,10 @@ Menus, selects and comboboxes draw in the theme's `Menu()`, which a Config's
 ```go
 ui.Menu("Account",
 	ui.MenuLabel("My account"),
-	ui.MenuItem("Profile", openProfile).Icon(ui.Icon(icons.File)).Shortcut("cmd+p"),
-	ui.MenuSub("Invite users", ui.MenuItem("By email", byEmail), ui.MenuItem("By link", byLink)),
+	ui.MenuItem("Profile", openProfile).Icon(icons.RoleSpec(icons.File)).Shortcut("cmd+p"),
+	ui.Submenu("Invite users", ui.MenuItem("By email", byEmail), ui.MenuItem("By link", byLink)),
 	ui.MenuSeparator(),
-	ui.MenuCheckbox("Status bar", showStatus),
+	ui.MenuCheck("Status bar", showStatus),
 	ui.MenuRadioGroup(sortBy, "Newest", "Oldest", "Name"),
 	ui.MenuSeparator(),
 	ui.MenuItem("Log out", logOut).Destructive(),
@@ -530,7 +533,7 @@ display right-aligned hints only, written the platform's way ("⌘N" on macOS,
 Register the actual shortcut with `App.Shortcut`, or use `App.SetMenu`, whose
 items register and label their chords together.
 
-For a compact command palette, use `ui.CommandDialog(open, command)`. It supplies
+For a compact command palette, use `b.Present(open, ui.CommandDialog(command))`. It supplies
 an accessible "Commands" name without a visible heading, removes the surrounding
 dialog padding, and holds the 384-pixel panel's top a third of the way down the
 window, so it stays put while the results change. Any dialog does the same with
@@ -538,13 +541,13 @@ window, so it stays put while the results change. Any dialog does the same with
 `.Name("...")` on the returned dialog to customize its accessible name.
 
 ```go
-ui.CommandDialog(open, ui.Command(query,
+b.Present(open, ui.CommandDialog(ui.Command(query,
     ui.CommandItem("Change theme", changeTheme).Group("Appearance"),
     ui.CommandItem("Show notification", notify).Group("Actions"),
-).Height(176).StableHeight().Hints())
+).Height(176).StableHeight().Hints()))
 ```
 
-`CommandEntry.Group` labels consecutive entries, `CommandEntry.Icon(widget)` puts
+`CommandEntry.Group` labels consecutive entries, `CommandEntry.Icon(spec)` puts
 an icon before one, and `ui.CommandSeparator()` draws a line between entries
 while the search is empty. Filtering hides headings with no matching entries,
 and keyboard navigation skips headings. A query finds the entries whose label

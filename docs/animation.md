@@ -80,7 +80,7 @@ it is, for a chevron that turns with it; `ui.Collapsible` and `ui.Accordion`
 fold their sections the same way.
 
 ```go
-widget.Column(widget.Tap(widget.Text("Details"), func() { ggui.Toggle(more) }), widget.Reveal(more, details))
+widget.Column(widget.Tap(widget.Text("Details"), ggui.ToggleOn(more)), widget.Reveal(more, details))
 ```
 
 ## Colors, points and other values
@@ -154,7 +154,7 @@ widget.Presence(open, widget.Transition(panel).Slide(0, -8).Fade())
 
 ## Implicit animations
 
-`widget.Switcher(key, build)` is `Keyed` that cross-fades: when the key changes the new
+`widget.Switcher(key, build)` is `Remount` that cross-fades: when the key changes the new
 subtree enters while the old one plays the same animation backwards, inert,
 and is disposed once gone. The first subtree appears at once. Configure it with
 `.Fade()`, `.Slide(dx, dy)`, `.Scale(from)`, `.Duration(d)` and `.Easing(e)`;

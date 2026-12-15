@@ -83,8 +83,7 @@ since it draws every weight on the axis:
 inter := ggui.MustFont(interRegular).
 	WithWeight(ggui.WeightMedium, ggui.MustFont(interMedium)).
 	WithWeight(ggui.WeightSemibold, ggui.MustFont(interSemibold))
-t := theme.Default()
-t.Text.Font = inter
+t := theme.Default().Derive(func(t *theme.Tokens) { t.Text.Font = inter })
 ```
 
 Between two faces equally near, the heavier wins above regular and the

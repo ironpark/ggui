@@ -94,7 +94,7 @@ Native Wayland differs from X11 in a few protocol-level ways:
 - **Window positioning:** Wayland does not let clients query or set
   absolute screen coordinates (`ggwd.Capabilities().WindowPosition` is
   `false`). `Window.SetPosition` is a no-op, and remembered windows
-  (`Config.Remember`) restore only their size and maximized state on
+  (`Config.PlacementKey`) restore only their size and maximized state on
   Wayland while preserving any previously saved X11 position and display
   in `windows.json`.
 - **Global hotkeys:** System-wide key grabs (`platform.RegisterHotkey`)

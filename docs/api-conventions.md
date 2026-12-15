@@ -21,7 +21,7 @@ widget.Box(widget.TextOf(status)).Pad(24).BindWidth(width)
 | Structural setup | Configure children, identity, orientation, input modes and formatter/renderer/event callbacks before mount; rebuild for changes. |
 | Compound setters | Size writes Width and Height; Pad writes Padding; Style writes only specified fields. |
 | Selection lists | Select, Combobox, Radios and ToggleGroup take the selected binding; Options or BindOptions provides an owned shallow snapshot. |
-| Text | Content and BindContent replace any source. TextOf and Textf pull during layout and own no computation. Sprintf explicitly creates a derived string. |
+| Text | Content and BindContent replace any source. TextOf and Textf pull during layout and own no computation. Sprintf returns a stateless `Source[string]`. |
 | Names and disabled state | Use Name/BindName and Disabled/BindDisabled. Custom controls use Interactive.SetName/BindName and SetInert/BindInert/IsInert. |
 | Identity | Fluent Key returns the control. Custom controls use Interactive.SetKey. Configure keys before mount. |
 
@@ -39,14 +39,14 @@ view state; user input can still change it.
 Description values such as CommandEntry and AccordionEntry are configuration
 values, not mounted widgets. Their setters keep their value semantics.
 
-`*theme.Theme` pointers follow a read-only vs. fresh-copy split. Constructors
-and derivations (`theme.Default`, `theme.Dark`, `theme.From`, `Preset.*`,
-`Config.*`, `FromCSS`, and `Clone`) return fresh mutable `*theme.Theme`
-pointers that callers may edit before applying. `theme.Use()` and
-`theme.Of(env)` return shared read-only `*theme.Theme` pointers without
-copying; call `.Clone()` or use `theme.Override` before modifying one.
-Compare themes structurally with `a.Equal(b)` rather than `==` (which compares
-pointers). See [Styling and themes](styling.md) and the
+A `ggui.Action` has signature `func(ggui.UI)`. Pass `ggui.AddBy(count, 1)`,
+`ggui.SetTo(open, true)` or `ggui.ToggleOn(open)` directly to a button or menu
+item. For a store, use `ggui.StoreAction(store, func(m *Model) { m.Saved = true })`.
+Use the callback's `u` synchronously for `u.Set`, `u.Edit` and `u.Present`.
+
+`theme.Of(env)` returns an immutable `theme.Theme` value. To customize it,
+use `base.Derive(func(t *theme.Tokens) { ... })` or `theme.Override`.
+Compare theme pointers structurally with `a.Equal(b)`. See [Styling and themes](styling.md) and the
 [ui/theme README](../ui/theme/README.md).
 
 ## Naming conventions
@@ -56,12 +56,12 @@ call sites signal ownership, reactivity, and allocation behavior:
 
 | Convention | Meaning | Examples |
 | --- | --- | --- |
-| `Of` suffix | Follows a reactive source, or performs a shared read-only `Env` lookup without copying. | `widget.TextOf(r)`, `ggui.SpringOf(src)`, `theme.Of(env)`, `ui.StringsOf(env)`, `i18n.Of(env)` |
+| `Of` suffix | Follows a reactive source, or performs a read-only `Env` lookup. | `widget.TextOf(r)`, `ggui.SpringOf(src)`, `theme.Of(env)`, `ui.StringsOf(env)`, `i18n.Of(env)` |
 | `With` suffix | Variant accepting an arbitrary child widget in place of a string label, or custom interpolation/vector logic. | `ui.ButtonWith`, `ui.MenuWith`, `ui.PopoverWith`, `ui.ToggleWith`, `ui.NavigationMenuLinkWith`, `ui.ButtonGroupTextWith`, `ui.CollapsibleWith`, `ggui.SpringWith`, `ggui.TweenWith` |
-| `From` suffix | Returns a fresh mutable copy derived from an `Env` (safe to edit). | `theme.From(env)`, `ui.StringsFrom(env)` |
-| `Use` / `Current` / `Lookup` | `UseX` subscribes reactively; `CurrentX` reads ambient context without subscribing; `LookupX` returns `(v, ok)` when the value may be absent. | `ggui.UseEnv`, `theme.Use`; `ggui.CurrentHost`, `ggui.CurrentWindow`, `ggui.CurrentScale`, `ggui.CurrentScope`, `ggui.CurrentClipboard`, `ggui.CurrentKeychain`, `ggui.CurrentAppKeychain`, `ggui.CurrentEnv`; `ggui.LookupHost` |
-| `Set` / `Provide` | `Set` installs an application-wide `Env` default; `Provide` injects a value into a subtree's `Env` at layout time. | `ggui.SetEnv`, `theme.Set`, `i18n.Set`; `ggui.Provide`, `theme.Provide`, `i18n.Provide`, `ui.ProvideStrings` |
+| `From` suffix | Returns a fresh copy derived from an `Env`. | `theme.From(env)`, `ui.StringsFrom(env)` |
+| `Use` / `Current` / `Lookup` | `UseX` subscribes reactively; `CurrentX` reads ambient context without subscribing; `LookupX` returns `(v, ok)` when the value may be absent. | `ggui.UseEnv`; `ggui.CurrentHost`, `ggui.CurrentWindow`, `ggui.CurrentScale`, `ggui.CurrentScope`, `ggui.CurrentClipboard`, `ggui.CurrentKeychain`, `ggui.CurrentAppKeychain`, `ggui.CurrentEnv`; `ggui.LookupHost` |
+| `Set` / `Provide` | `Set` installs an application-wide `Env` default; `Provide` injects a value into a subtree's `Env` at layout time. | `ggui.SetEnv`, `i18n.Set`; `ggui.Provide`, `theme.Provide`, `i18n.Provide`, `ui.ProvideStrings` |
 | `*Value` types | Concrete reactive and animated value types end in `Value`. | `StateValue`, `DerivedValue`, `DraftValue`, `ResourceValue`, `DebouncedValue`, `TimelineValue`, `TweenValue`, `SpringValue` |
 | `*Supported` queries | Platform capability checks end in `Supported`. | `ggui.NativeMenuSupported`, `ggui.NativeContextMenuSupported`, `ggui.TraySupported` |
 | `*EnvVar` constants | OS environment variable name constants end in `EnvVar` (distinct from `ggui.Env`). | `record.EnvVar`, `installer.DescribeEnvVar` |
-| `Keyed` vs `.Key` | Subtree lifecycle keying uses `ggui.Keyed(source, build)`; fluent `.Key(id)` assigns control input identity across rebuilds. | `ggui.Keyed(id, build)` vs `ui.Button("Save", save).Key("save")` |
+| `Remount` vs `.Key` | Subtree lifecycle keying uses `ggui.Remount(source, build)`; fluent `.Key(id)` assigns control input identity across rebuilds. | `ggui.Remount(id, build)` vs `ui.Button("Save", save).Key("save")` |

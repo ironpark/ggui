@@ -98,7 +98,7 @@ control adds, as `ui.NumberInput` makes its editor a spin button that steps:
 ```go
 input := widget.TextInput(text).
 	OnDescribe(func(n *ggui.SemanticsNode) { n.Role = ggui.RoleSpinButton; n.Actions |= ggui.ActionIncrement }).
-	OnAction(func(a ggui.Action) bool {
+	OnAction(func(a ggui.SemanticsAction) bool {
 		if a.Kind != ggui.ActionIncrement {
 			return false // the editor's own, such as moving the caret
 		}
@@ -107,20 +107,20 @@ input := widget.TextInput(text).
 	})
 ```
 
-`app.Semantics()` returns the last published `SemTree`. A snapshot may be read
+`app.MainWindow().Semantics()` returns the last published `SemTree`. A snapshot may be read
 from any goroutine and retained across frames, but its shared slices must not
 be modified. A window builds the tree only while something reads it: an
 assistive technology, the inspector, a caller of `Semantics`, or a `PerformAction`
 waiting to be carried out. The first call to `Semantics` turns it on and asks
 for a frame, so the tree it returns may be the last one built, empty before
 any was. A `PerformAction` keeps the tree on only until it has run.
-`app.PerformAction(node.ID, action)` queues a supported action on the UI thread;
+`app.MainWindow().PerformAction(node.ID, action)` queues a supported action on the UI thread;
 observe the result in a subsequent snapshot. See
 [semantic action tests](testing.md#state-layout-and-semantic-actions) for a
 headless example.
 
 For status updates that should be spoken without moving focus, use
-`app.Announce("Saved", ggui.Polite)`. `ggui.Assertive` requests an interrupting
+`app.MainWindow().Announce("Saved", ggui.Polite)`. `ggui.Assertive` requests an interrupting
 announcement. Announcements may be queued from any goroutine; native delivery
 requires an active macOS or Windows bridge.
 

@@ -29,8 +29,8 @@ notifications, the system appearance and a single running instance.
 
 ## Several windows
 
-`ggui.New` makes the app with its main window, which `App` embeds: `app.Post`,
-`app.Shortcut` and `app.SetTitle` all reach that window. `app.OpenWindow` adds
+`ggui.NewApp` creates the main window. Use `app.MainWindow()` for window
+methods such as `SetTitle`. `app.OpenWindow` adds
 another, with a `Config` and a builder of its own:
 
 ```go
@@ -94,16 +94,16 @@ app, the user or the OS changed it.
 
 ## Reopening where it was
 
-`Config.Remember` names a window's placement, and the window reopens where it
+`AppConfig.PlacementKey` names a window's placement, and the window reopens where it
 was last closed: on the same display, at the same position and size, and
 maximized if it was.
 
 ```go
-app := ggui.New(ggui.Config{
-    Title: "Notes", Width: 900, Height: 640, Resizable: true,
-    Remember: "main",
+app := ggui.NewApp(ggui.AppConfig{
+    ID: "com.example.notes", Title: "Notes", Width: 900, Height: 640, Resizable: true,
+    PlacementKey: "main",
 }, build)
-prefs, err := app.OpenWindow(ggui.Config{Title: "Preferences", Remember: "preferences"}, settings)
+prefs, err := app.OpenWindow(ggui.Config{Title: "Preferences", PlacementKey: "preferences"}, settings)
 ```
 
 The window keeps its placement when it closes, by its close button, `Close`,
@@ -130,7 +130,7 @@ one, from `ggui build` or `app.SingleInstance`, such as
 `~/Library/Application Support/com.example.notes`, and otherwise the main
 window's title as `New` was given it, or the executable's name when it was
 given none. Each window of an
-app needs a `Remember` name of its own. A file that cannot be read or written
+app needs a `PlacementKey` of its own. A file that cannot be read or written
 never stops the app: the window opens as its `Config` says, and the trouble is
 said once on stderr.
 
@@ -156,7 +156,7 @@ instead, for a widget that may also be laid out on its own and can do
 without the host.
 
 ```go
-ui.Button("Close", func() { ggui.CurrentWindow().Close() })
+ui.Button("Close", func(ggui.UI) { ggui.CurrentWindow().Close() })
 ```
 
 A component captures the host while it is built to use it later from a
@@ -169,9 +169,9 @@ goroutine.
 dialog, a request, a query. `done` may write signals; `work` must not.
 
 ```go
-ui.Button("Open…", func() {
+ui.Button("Open…", func(ggui.UI) {
     host := ggui.CurrentHost()
-    ggui.Async(func() (string, error) {
+    ggui.Async(func(context.Context) (string, error) {
         return host.Dialogs().OpenFile(platform.FileDialog{Title: "Open"})
     }, func(path string, err error) {
         if err == nil {
@@ -268,7 +268,7 @@ a click handler:
 tray := app.AddTray(ggui.TrayConfig{
     Icon: icon, Template: true, Tooltip: "Sync",
     Menu: []ggui.MenuItem{
-        ggui.MenuAction("Show", "", func() { app.Show(); app.Focus() }),
+        ggui.MenuAction("Show", "", func() { app.MainWindow().Show(); app.MainWindow().Focus() }),
         ggui.MenuSeparator(),
         ggui.MenuAction("Quit", "", app.Quit),
     },
@@ -296,7 +296,7 @@ The app runs as long as a window is open, so an app that lives in the tray
 keeps its window and hides it rather than closing it:
 
 ```go
-app.OnCloseRequest(func() bool { app.Hide(); return false })
+app.MainWindow().OnCloseRequest(func() bool { app.MainWindow().Hide(); return false })
 ```
 
 `app.HideToTray()` does that for every window and, on macOS, takes the app out
@@ -306,7 +306,7 @@ windows `HideToTray` hid (restoring any that were minimized) and brings the app
 forward:
 
 ```go
-app.OnCloseRequest(func() bool { app.HideToTray(); return false })
+app.MainWindow().OnCloseRequest(func() bool { app.HideToTray(); return false })
 app.OnReopen(app.ShowFromTray)
 app.AddTray(ggui.TrayConfig{Icon: icon, Menu: []ggui.MenuItem{
     ggui.MenuAction("Show", "", app.ShowFromTray),
@@ -324,7 +324,7 @@ returns the index of the button pressed, the default first:
 
 ```go
 host := ggui.CurrentHost()
-ggui.Async(func() (int, error) {
+ggui.Async(func(context.Context) (int, error) {
     return host.Dialogs().Message(platform.Message{
         Kind:    platform.MessageWarning,
         Title:   "Discard changes?",
@@ -350,12 +350,10 @@ its stub's `Button`.
 an app follows the system with one line:
 
 ```go
-app.Setup(func() { theme.Bind(ggui.SystemDark(), theme.Dark(), theme.Default()) })
+return theme.Provide(ggui.Map(ggui.SystemDark(), theme.Preset{}.For), page)
 ```
 
-It is read about once a second while the app runs. `theme.Set` matches the
-windows' title bars to the theme it applies; `ggui.SetAppearance` sets them
-directly.
+Use `ggui.SetAppearance` to set the title bar appearance directly.
 
 ## One instance
 
@@ -365,8 +363,8 @@ launch hands its arguments and working directory to the first and gets
 
 ```go
 err := app.SingleInstance("com.example.editor", func(l platform.Launch) {
-    app.Show()
-    app.Focus()
+    app.MainWindow().Show()
+    app.MainWindow().Focus()
     m.open(l.Dir, l.Args...)
 })
 if errors.Is(err, platform.ErrRunning) {
@@ -646,8 +644,8 @@ entering `ggui.Async`, `ggui.Resource`, or a goroutine:
 
 ```go
 kc := ggui.CurrentAppKeychain()
-ggui.Async(func() (string, error) {
-    return kc.Get(context.Background(), "api-token")
+ggui.Async(func(ctx context.Context) (string, error) {
+    return kc.Get(ctx, "api-token")
 }, func(tok string, err error) {
     if errors.Is(err, keychain.ErrNotFound) {
         return
@@ -691,7 +689,7 @@ store directly), calls return an error wrapping `keychain.ErrUnavailable`.
 | Feature | macOS | Windows | Linux | Browser |
 | --- | --- | --- | --- | --- |
 | Several windows, window control | Yes | Yes | Yes | One window |
-| `Config.Remember` | Yes | Yes | Yes | No |
+| `Config.PlacementKey` | Yes | Yes | Yes | No |
 | App menus in the menu bar | Yes | Drawn with `ui.AppMenubar` | Drawn with `ui.AppMenubar` | Drawn with `ui.AppMenubar` |
 | Native context menus | Yes | Widget fallback | Widget fallback | Widget fallback |
 | Tray icon | Yes | Yes | No | No |

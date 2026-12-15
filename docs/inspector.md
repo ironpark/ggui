@@ -16,7 +16,7 @@ See [example conventions](README.md#start-here) before copying snippets.
 ## Inspector
 
 `Config{Inspector: "f1"}` binds a key that toggles a development
-overlay in the shape of a browser's element panel; `App.Inspector(on)` does
+overlay in the shape of a browser's element panel; `Window.Inspector(on)` does
 the same from code. It is the quickest way to see why something sits where
 it does.
 
@@ -35,11 +35,11 @@ go run -tags ggui_inspector ./yourapp
 ```
 
 Without the tag a no-op stands in: the configuration above still compiles,
-the import is empty and `App.Inspector` still exists, but the call does
+the import is empty and `Window.Inspector` still exists, but the call does
 nothing and none of the panel — including its own monospaced font — reaches
 the binary. What stays in every build is small: the `inspect` package that
 models a frame, the `InspectFields` hooks on the built-in widgets, and
-`App.OnInspect`, which works without the tag or the import.
+`Window.OnInspect`, which works without the tag or the import.
 [`ggui dev`](cli.md#ggui-dev) and the `task run-*` and `task serve`
 development loops set the tag for you; `ggui build` and `task bundle` do
 not, because they are the release path.
@@ -96,7 +96,7 @@ or `ggui.InspectorRight`) and outline options on `App` or on any individual
 `Inspector`, `SetInspector`, and `OnInspect`):
 
 ```go
-app.SetInspector(ggui.InspectorOptions{Dock: ggui.InspectorRight})
+app.MainWindow().SetInspector(ggui.InspectorOptions{Dock: ggui.InspectorRight})
 ```
 
 In tests, `Probe.OnInspect` registers the same frame callback on a `Probe`.
@@ -134,13 +134,13 @@ The panel reads an `inspect.Frame`: the widgets as painted, in paint order
 with parents before children, and the accessibility tree published beside
 them, and draws itself as an [Overlay](rendering.md#overlays) through the
 public Canvas methods; `ggui.RegisterInspector` is how it, or a panel of
-your own, becomes what `App.Inspector` turns on. `App.OnInspect` hands the
+your own, becomes what `Window.Inspector` turns on. `Window.OnInspect` hands the
 same frame to a function of your own after
 every painted frame, for a viewer that lives elsewhere, such as a tool in
 another process fed over a connection:
 
 ```go
-app.OnInspect(func(fr *inspect.Frame) {
+app.MainWindow().OnInspect(func(fr *inspect.Frame) {
 	fr.DescribeAll() // labels and roles, before the widgets are out of reach
 	send(encode(fr))
 })

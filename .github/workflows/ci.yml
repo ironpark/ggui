@@ -543,19 +543,25 @@ jobs:
           ./internal/reactive/goid ./internal/reactive ./internal/grapheme ./internal/textedit
           ./internal/a11y ./inspect ./platform
 
-  # Each fuzz target's seeds already run in test; this explores a little
-  # beyond them, nightly and by hand, as it takes five minutes and finds
-  # nothing a push needs to wait on.
   fuzz:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Fuzz
-        run: FUZZTIME=5s internal/tools/fuzz.sh
+      - name: Smoke test core fuzz targets
+        if: github.event_name == 'pull_request'
+        run: |
+          go test . -run='^$' -fuzz='^FuzzTimelineAdvance$' -fuzztime=10s
+          go test . -run='^$' -fuzz='^FuzzInputOcclusionAndFocusTrap$' -fuzztime=10s
+          go test ./internal/reactive -run='^$' -fuzz='^FuzzReactiveLifecycle$' -fuzztime=10s
+          go test ./widget -run='^$' -fuzz='^FuzzEachKeyedVirtualization$' -fuzztime=10s
+          go test ./router -run='^$' -fuzz='^FuzzRouteAndClockJump$' -fuzztime=10s
+      - name: Fuzz all targets
+        if: github.event_name != 'pull_request'
+        run: FUZZTIME=30s internal/tools/fuzz.sh
 
   # gofmt once; vet and staticcheck once per platform, side by side, since
   # each platform compiles code the others do not, so code unused on one
@@ -618,6 +624,14 @@ jobs:
         run: |
           GOOS= GOARCH= go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
           staticcheck $PKGS
+      - name: ggui vet
+        if: matrix.platform == 'linux/amd64'
+        run: |
+          GOWORK=off go -C cmd/ggui run . vet ../../...
+          GOWORK=off go -C cmd/ggui run . vet ../../examples/sqlite/...
+      - name: Check generated fluent setters
+        if: matrix.platform == 'linux/amd64'
+        run: GOWORK=off go -C cmd/ggui run . gen --check ../../...
       - name: Build for other architectures
         if: matrix.platform == 'linux/amd64'
         run: |

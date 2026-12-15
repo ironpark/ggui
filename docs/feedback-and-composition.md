@@ -53,80 +53,42 @@ makes one: a disclosure easing open in a pane repaints that pane alone.
 
 ## Toast notifications
 
-`ui.NewToaster()` owns a bounded notification queue. Create it once in app or
-component setup, and call it on the UI thread. Include the host once in the
-tree, register `ggui.OnCleanup(toaster.Close)` in setup, then call
-`toaster.Push(ui.Toast(title, description).Action("Undo", undo))` from UI callbacks.
-The toaster itself is the host widget. For example, include it beside the page
-in `widget.Stack(page, toaster).Expand()`. Configure `.Limit(n)` to change the
-default maximum of three notices, and `.Position(p)` to stack them somewhere
-other than `ui.ToastBottomRight`: the other corners and the middle of the top
-or bottom edge. `Push` returns a `ToastID` for later dismissal or replacement;
-`Clear()` dismisses all notices and `Close()` also rejects future pushes.
-
-A notice's type picks its leading icon: `.Success()`, `.Info()`, `.Warning()`
-and `.Error()` (`.Destructive()` is the same), or `.Type(t)`. `.Loading()` leads
-with a spinner and stays until it is dismissed or replaced; `Update(id, message)`
-turns it into the result it waited for, in place, and starts that one's lifetime:
+`ui.Toast(title, description)` returns a `ui.ToastEntry`. Show it from a
+`ggui.Action` with `.Show(u)`. The window or probe hosts the notice and
+returns a `ggui.Cleanup` for early dismissal. Use `.Overlay()` to pass the
+entry to `u.Present` or `b.Present`.
 
 ```go
-id := toaster.Push(ui.Toast("Uploading", "Sending the file…").Loading())
-// later, on the UI goroutine:
-toaster.Update(id, ui.Toast("Uploaded", "The file is stored.").Success())
+ui.Button("Archive", func(u ggui.UI) {
+    u.Set(archived, true)
+    ui.Toast("Archived", "Moved to the archive.").
+        Success().Action("Undo", ggui.SetTo(archived, false)).
+        Position(ui.ToastTopRight).Show(u)
+})
 ```
 
-Notifications do not steal focus and pause their timeout while hovered or focused.
-They stack with the newest in front and the others tucked behind it, and spread
-out while the pointer is over them. They come and go over 500ms and the stack
-moves smoothly when notices change; reduced motion skips these animations.
-`.Countdown()` draws a bar that empties as a timed notice's lifetime runs out,
-which no notice has by default. `.Duration(0)` keeps a notice until dismissed. `Dismiss` immediately removes its
-interaction and excludes it from `Len`, while its exit animation finishes.
+`.Loading()` stays open until dismissed. Keep the cleanup, call it when
+the operation completes, then show the result with a fresh UI callback.
+`.Duration(d)` sets a timeout and `.Countdown()` displays its progress.
 
 ## Sheets and drawers
 
-`ui.Sheet(open, content)` is a modal panel anchored to an edge of the window,
-for filters, details and settings that deserve more room than a popup. It
-behaves as `ui.Dialog` does — a scrim takes the clicks, Tab stays inside,
-Escape or a click outside closes it, focus returns to where it was — but it
-fills one edge instead of floating in the middle. `.Left()`, `.Right()`
-(the default), `.Top()` and `.Bottom()` choose the edge, `.Size(px)` sets
-how far it reaches from it, `.Title(text)` adds a heading, `.Description(text)`
-a muted line under it, `.Footer(actions...)` stacks the answering buttons at
-its foot at full width, and `.Compact()` drops the padding.
+`ui.Sheet` and `ui.Drawer` return immutable `ggui.Overlay` descriptions.
+Pass the docking edge first. `.Extent(px)` controls the width at the left
+or right and the height at the top or bottom.
 
 ```go
-filters := ggui.State(false)
-ui.Sheet(filters, filterForm).Title("Filters").Description("Narrow the list.").Left().Size(320).
-	Footer(ui.Button("Apply", apply), ui.Button("Cancel", cancel).Outline())
+b.Present(filters, ui.Sheet(ui.SheetLeft, filterForm).
+    Title("Filters").Description("Narrow the list.").Extent(320).
+    Footer(ui.Button("Done", ggui.SetTo(filters, false))))
+b.Present(details, ui.Drawer(ui.DrawerBottom, summary).
+    Title("Details").HandleBar(true).CloseButton(true))
 ```
 
-`ui.Drawer(open, content)` is the same panel rising from the bottom with its top
-corners rounded. It is as tall as its content, up to 96 logical pixels short of
-the window, until `.Size(px)` or `SnapPoints` say otherwise. It drags by the
-middle of its top edge either way; `.HandleBar(true)` draws the short bar that says
-so, and `.CloseButton(true)` gives it the close button a sheet has. Sheets slide in and out over the theme's `MotionSlow` and drawers over
-`MotionDrawer`, 450ms, and both land at once under reduced motion. The motion lives in the widget, so keep
-the sheet across rebuilds — construct it beside the signal it binds, or inside
-a `Component` — and one rebuilt every frame simply appears and goes, as
-`ui.Dialog` does.
-
-### Draggable drawers
-
-A bottom `Drawer` supports dragging by its handle, drawn or not. Use `.Draggable(false)` to
-turn this off. Snap heights are positive, increasing logical pixels:
-
-```go
-open := ggui.State(false)
-snap := ggui.State(1)
-ui.Drawer(open, content).SnapPoints(160, 280, 420).BindSnapPoint(snap)
-```
-
-Releasing settles to the nearest point; dragging below half the smallest point
-requests dismissal when `.Dismissible(true)`. `OnSnapChange` reports the requested
-index. Controlled bindings may reject a request. This native handle gesture does
-not implement browser scroll handoff, velocity snapping or nested drawer scaling.
-The handle also offers keyboard and accessibility resizing.
+`b.Present(open, overlay)` takes a `ggui.Binding[bool]`. Dismissal writes
+`false` back to the binding. Closing the binding or unmounting the owner
+removes the overlay. For a one-time presentation inside an action,
+`u.Present(overlay)` returns an idempotent dismissal function.
 
 ## Grouped actions and choices
 
@@ -167,36 +129,29 @@ widget)` holds an icon or other content instead of text and needs a `.Name`.
 
 ## Confirmations
 
-`ui.AlertDialog(open, title, description)` is a question that has to be
-answered: the scrim takes the clicks but does not close it, so the only ways
-out are its buttons and Escape, which cancels. `.Confirm(label, fn)` names
-the primary action and what it does, `.Secondary(label, fn)` adds an optional
-middle choice (such as "Don't Save") without invoking `OnCancel`, `.Cancel(label)`
-renames the cancel button, `.OnCancel(fn)` hears about every cancellation however
-it happened, and `.Destructive()` colors the confirming button for an answer
-that cannot be taken back. Arrow keys also step focus between non-input controls
-inside modal dialogs. `.Media(widget)` shows an icon in a muted tile beside the text, and
-`.Small()` makes the dialog 320 logical pixels wide with its text centered, the
-media above it and the two buttons sharing the footer.
+`ui.Dialog(title, body)` and `ui.AlertDialog(title, description)` implement
+`ggui.Overlay`. Present them outside the widget tree. A dialog accepts
+arbitrary footer widgets. An alert dialog takes `ggui.Action` callbacks
+for `Confirm`, `Secondary` and `OnCancel`.
 
 ```go
-del := ggui.State(false)
-ui.AlertDialog(del, "Delete the file?", "This cannot be undone.").
-	Confirm("Delete", remove).Destructive().Media(ui.Icon(icons.Alert))
+return ggui.Component(func(b ggui.Build) ggui.Widget {
+    open := ggui.State(false)
+    b.Present(open, ui.Dialog("Edit profile", form).
+        Description("Make changes to your profile.").
+        Footer(ui.Button("Done", ggui.SetTo(open, false))))
+    return widget.Row(
+        ui.Button("Edit", ggui.SetTo(open, true)),
+        ui.Button("Delete", func(u ggui.UI) {
+            u.Present(ui.AlertDialog("Delete the file?", "This cannot be undone.").
+                Cancel("Cancel").Confirm("Delete", deleteFile).Destructive())
+        }),
+    )
+})
 ```
 
-A plain `ui.Dialog` takes the same parts as a sheet: `.Title`, `.Description`,
-and `.Footer(actions...)`, which sets the answering buttons in a tinted band
-along its bottom edge.
-
-```go
-ui.Dialog(open, form).Title("Edit profile").Description("Make changes to your profile.").
-	Footer(ui.Button("Cancel", cancel).Outline(), ui.Button("Save", save))
-```
-
-The policy itself is `ui.Dialog`'s: `.Dismissible(false)` on any dialog stops
-a click on the scrim from closing it, while leaving Escape alone so the
-keyboard is never shut in.
+Here `deleteFile` has signature `func(ggui.UI)`. The optional
+`.OnDismiss(func())` hook runs on dismissal.
 
 ## Composition helpers
 

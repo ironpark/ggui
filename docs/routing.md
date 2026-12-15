@@ -24,7 +24,7 @@ any widgets or themed controls.
 
 ## Quick start
 
-Define the route tree, mount `r.View` as the window's root builder, and wire
+Define the route tree, return `r.View()` from the root builder, and wire
 any keyboard shortcuts you want for history traversal:
 
 ```go
@@ -60,16 +60,16 @@ func routes() *router.Router {
 }
 
 func appLayout(r *router.Router, page ggui.Widget) ggui.Widget {
-	back := ui.Button("‹ Back", r.Back).Ghost().BindDisabled(ggui.Not(r.CanBack()))
-	forward := ui.Button("Forward ›", r.Forward).Ghost().BindDisabled(ggui.Not(r.CanForward()))
-	path := ggui.Derived(func() string { return r.Location().String() })
+	back := ui.Button("‹ Back", func(ggui.UI) { r.Back() }).Ghost().BindDisabled(ggui.Not(r.CanBack()))
+	forward := ui.Button("Forward ›", func(ggui.UI) { r.Forward() }).Ghost().BindDisabled(ggui.Not(r.CanForward()))
+	path := ggui.Map(r.Location(), router.Location.String)
 	toolbar := widget.Row(back, forward, widget.TextOf(path)).Space(1).Align(widget.AlignCenter)
 
 	sidebar := widget.Column(
 		ui.Title("Router"),
-		navLink(r, "Home", "/", ggui.Derived(func() bool { return r.Location().Path == "/" })),
-		navLink(r, "Project 1", "/projects/1", r.Active("/projects/1")),
-		navLink(r, "Settings", "/settings", r.Active("/settings")),
+		navLink(r, "Home", "/", r.ActiveExact("/")),
+		navLink(r, "Project 1", "/projects/1", r.ActivePrefix("/projects/1")),
+		navLink(r, "Settings", "/settings", r.ActivePrefix("/settings")),
 	).Space(0.5)
 
 	return widget.Box(widget.Row(
@@ -78,8 +78,8 @@ func appLayout(r *router.Router, page ggui.Widget) ggui.Widget {
 	).Space(2)).Pad(16)
 }
 
-func navLink(r *router.Router, label, url string, active ggui.Readable[bool]) ggui.Widget {
-	go_ := func() { _ = r.Navigate(url) }
+func navLink(r *router.Router, label, url string, active ggui.Source[bool]) ggui.Widget {
+	go_ := func(ggui.UI) { _ = r.Navigate(url) }
 	return ggui.If(active, func() ggui.Widget { return ui.Button(label, go_).Secondary() }).
 		Else(func() ggui.Widget { return ui.Button(label, go_).Ghost() })
 }
@@ -97,8 +97,8 @@ func overviewPage(c *router.Context) ggui.Widget {
 }
 
 func tasksPage(c *router.Context) ggui.Widget {
-	filter := ggui.Derived(func() string {
-		if f := c.Query("filter"); f != "" {
+	filter := ggui.Derived(func(read ggui.Read) string {
+		if f := read.Get(c.Query("filter")); f != "" {
 			return "Tasks filtered by " + f + "."
 		}
 		return "All tasks."
@@ -113,21 +113,22 @@ func settingsPage(c *router.Context) ggui.Widget {
 func notFoundPage(c *router.Context) ggui.Widget {
 	return widget.Column(
 		ui.Title("Not found"),
-		widget.TextOf(ggui.Map(c.LocationValue(), func(l router.Location) string {
+		widget.TextOf(ggui.Map(c.Location(), func(l router.Location) string {
 			return "No page at " + l.Path + "."
 		})),
-		ui.Button("Go home", func() { _ = c.Navigate("/") }),
+		ui.Button("Go home", func(ggui.UI) { _ = c.Navigate("/") }),
 	).Space(1)
 }
 
 func main() {
 	r := routes()
-	app := ggui.New(ggui.Config{
+	app := ggui.NewApp(ggui.AppConfig{
+		ID:        "com.example.router",
 		Title:     "ggui · router",
 		Width:     820,
 		Height:    520,
 		Resizable: true,
-	}, r.View)
+	}, func(ggui.Build) ggui.Widget { return r.View() })
 	app.Shortcut("alt+left", r.Back)
 	app.Shortcut("alt+right", r.Forward)
 	if err := app.Run(); err != nil {
@@ -145,7 +146,7 @@ Five constructors build a route tree:
 
 | Constructor | Role |
 | --- | --- |
-| `router.Page(path, build)` | Leaf screen at `path`, relative to its enclosing section. Returns `*router.Target`, which is both a `Route` node and a typed navigation handle. |
+| `router.Page(path, build)` | Leaf screen at `path`, relative to its enclosing section. Call `.Target()` on the returned `Route` for a typed navigation handle. |
 | `router.Layout(path, build, children...)` | Enclosing section under `path` that renders its children inside persistent chrome. An empty path `""` adds no URL segment. |
 | `router.Group(path, children...)` | Enclosing section under `path` that shares a URL prefix (and optional `NotFound`) without adding UI. |
 | `router.Redirect(path, to)` | Static redirect from `path` to the literal application-absolute URL `to` before anything mounts. |
@@ -185,7 +186,7 @@ programmer errors, naming the offending effective path:
 - empty segments (`//`), unnamed parameters (`/:`), or unnamed catch-alls (`/*`);
 - two `NotFound` nodes in the same section;
 - a `nil` route, `nil` builder function, or unknown `Route` implementation;
-- placing the same `Route` node twice or passing a `*Target` to a second router;
+- placing the same `Route` node twice in one router;
 - a `Redirect` whose destination is not a valid application-absolute URL,
   matches no page, or forms a redirect loop.
 
@@ -231,7 +232,7 @@ func projectPage(c *router.Context) ggui.Widget {
 	)
 	return ggui.Await(res).
 		Pending(func() ggui.Widget { return widget.Text("Loading…") }).
-		Error(func(err ggui.Readable[error]) ggui.Widget { return widget.Textf("Error: %v", err) }).
+		Catch(func(err ggui.Readable[error]) ggui.Widget { return widget.Textf("Error: %v", err) }).
 		Then(func(p ggui.Readable[Project]) ggui.Widget { return projectDetail(p) })
 }
 ```
@@ -265,7 +266,7 @@ forwarding methods on `*Context`):
 - `r.Replace(url)` replaces the current history entry without adding one.
 - `r.Back()` and `r.Forward()` traverse history (no-ops at either end or while
   unmounted).
-- `r.CanBack()` and `r.CanForward()` return `ggui.Readable[bool]` values for
+- `r.CanBack()` and `r.CanForward()` return `ggui.Source[bool]` values for
   enabling or disabling navigation controls.
 
 URLs passed to `Navigate` and `Replace` must be application-absolute (starting
@@ -277,20 +278,21 @@ returns `router.ErrNotMounted`.
 
 ### Active paths and `ui.Sidebar`
 
-`r.Active(path)` returns a `ggui.Readable[bool]` that is true when the current
+`r.ActiveExact(path)` matches only the
+normalized path. `r.ActivePrefix(path)` returns a `ggui.Source[bool]` that is true when the current
 path equals `path` or lies below it, matching **whole decoded segments** and
 ignoring query and fragment:
 
-- At `/admin/users`, `r.Active("/admin")` and `r.Active("/admin/users")` are
-  true, while `r.Active("/adm")` is false.
+- At `/admin/users`, `r.ActivePrefix("/admin")` and `r.ActivePrefix("/admin/users")` are
+  true, while `r.ActivePrefix("/adm")` is false.
 - Percent-encoding differences are normalized (`/docs/hello%20world` matches
-  `r.Active("/docs/hello world")`).
-- `r.Active` panics if `path` is not a valid application-absolute URL.
-- `r.Active("/")` is always true because every path lies below `"/"`. For a
-  home link, compare the path directly or use a typed target:
+  `r.ActivePrefix("/docs/hello world")`).
+- `r.ActiveExact` and `r.ActivePrefix` panic if `path` is not a valid application-absolute URL.
+- `r.ActivePrefix("/")` is always true because every path lies below `"/"`. For a
+  home link use `ActiveExact`.
 
 ```go
-homeActive := ggui.Derived(func() bool { return r.Location().Path == "/" })
+homeActive := r.ActiveExact("/")
 ```
 
 To drive a [`ui.Sidebar`](data-and-navigation.md#sidebar-navigation) directly from the
@@ -298,7 +300,7 @@ router without maintaining a second piece of state, adapt it with `ggui.Bind`:
 
 ```go
 selected := ggui.Bind(
-	func() string { return r.Location().Path },
+	func() string { return r.Location().Get().Path },
 	func(path string) { _ = r.Navigate(path) },
 )
 
@@ -312,33 +314,23 @@ sidebar := ui.Sidebar(selected,
 
 ### Typed targets
 
-`router.Page` returns a `*router.Target` that records its full effective pattern
-once passed to `router.New`:
+`router.Page` returns an immutable `router.Route`. Keep its `Target()` to
+navigate without repeating the pattern. Routes can be shared across routers,
+so target operations take the router as an argument.
 
 ```go
-var (
-	homePageTarget    = router.Page("/", homePage)
-	projectTasksTarget = router.Page("/tasks", tasksPage)
-)
-
-r := router.New(
-	homePageTarget,
-	router.Layout("/projects/:id", projectLayout,
-		projectTasksTarget,
-	),
-)
+tasks := router.Page("/tasks", tasksPage)
+r := router.New(router.Layout("/projects/:id", projectLayout, tasks))
+target := tasks.Target()
+url, err := target.URL(r, router.Params{"id": "42"}) // /projects/42/tasks
 ```
 
-- `target.URL(params)` builds the escaped application-absolute URL (pass `nil`
-  when the route has no parameters). Every parameter in the effective pattern
-  must be supplied and non-empty; unknown parameters, slashes in a `:param`, or
-  empty catch-all segments return an error, as does calling `URL` before passing
-  the target to `router.New`.
-- `target.Navigate(params)` builds the URL and calls `r.Navigate`.
-- `target.Active()` returns a `ggui.Readable[bool]` that is true when this exact
-  page is the matched leaf, regardless of parameter values or query string.
-- `r.Current()` returns `ggui.Readable[*router.Target]` for the matched leaf
-  page, or `nil` when a not-found screen is showing.
+`target.Navigate(r, params)` and `target.Replace(r, params)` use the same URL
+builder. Supply all parameters, including those from the enclosing layout.
+`target.Active(r)` and `r.ActiveTarget(target)` return a `ggui.Source[bool]`
+matching the leaf regardless of parameters or query. `r.Current()` returns a
+`ggui.Source[router.Target]` whose value is zero on a missing page or while
+unmounted.
 
 ### Redirect history behavior
 
@@ -362,23 +354,17 @@ values that can change while the instance stays mounted:
 | Method | Behavior | When to use |
 | --- | --- | --- |
 | `c.Param(name)` | Plain string, constant for the instance's lifetime (a parameter change remounts the route). | Directly in page or layout setup. |
-| `c.Query(name)` | Tracked read returning the first value of `name` (or `""`). Only notifies when `name`'s value changes, ignoring other query keys. | Inside `ggui.Derived`, `ggui.Effect`, `ggui.Resource`, or `ggui.Reactive`. |
-| `c.Location()` / `r.Location()` | Tracked read of the current `router.Location`. | Inside `ggui.Derived`, `ggui.Effect`, `ggui.Resource`, or `ggui.Reactive`. |
-| `c.QueryValue(name)` | `ggui.Readable[string]` backed by the same per-key tracking as `c.Query`. | Passing directly to bindable widgets (`widget.TextOf`, `ggui.Map`, `Bind*`) during one-time setup. |
-| `c.LocationValue()` | `ggui.Readable[router.Location]` tracking the current location. | Passing directly to bindable widgets during one-time setup. |
-
-Because a `PageFunc` runs once per mount, calling `c.Query("filter")` at the top
-level of `PageFunc` reads only the initial value and never updates. Either read
-it inside a reactive computation or bind `c.QueryValue("filter")`:
+| `c.Query(name)` | `ggui.Source[string]` for the first value or `""`. | Bind directly or read with `read.Get` in a derivation. |
+| `c.Location()` / `r.Location()` | `ggui.Source[router.Location]` for the current location. | Map to a label or follow the full location. |
 
 ```go
 func searchPage(c *router.Context) ggui.Widget {
 	// Bind directly in one-time setup:
-	heading := widget.TextOf(c.QueryValue("q"))
+	heading := widget.TextOf(c.Query("q"))
 
 	// Or read inside a Derived / Effect / Resource / Reactive:
-	summary := ggui.Derived(func() string {
-		if q := c.Query("q"); q != "" {
+	summary := ggui.Derived(func(read ggui.Read) string {
+		if q := read.Get(c.Query("q")); q != "" {
 			return "Results for " + q
 		}
 		return "Type a query to search."
@@ -419,18 +405,18 @@ r := router.New(
 ```
 
 A `NotFound` screen receives a `*router.Context` with any parameters matched by
-its enclosing section (`c.Param`) and can read `c.LocationValue()` to display
+its enclosing section (`c.Param`) and can read `c.Location()` to display
 the requested path. Moving between two unmatched URLs in the same `NotFound`
 section keeps the same `NotFound` instance mounted and updates its location.
 
 If no enclosing `NotFound` applies (or if a history adapter supplies an
 unparsable URL), the router falls back to its built-in `widget.Text("Not found")`
 screen outside any layout. Whenever any not-found screen is active,
-`r.Current().Get()` is `nil`.
+`r.Current().Get().IsZero()` is true.
 
 ## History and web deployment
 
-### Defaults and `Keep`
+### Defaults and `DevKeep`
 
 Without an explicit `r.History(...)` call:
 
@@ -439,18 +425,18 @@ Without an explicit `r.History(...)` call:
   storing the application URL in `location.hash` (for example `/#/settings`) so
   static file hosts need no server-side rewrite rules.
 
-Call `r.Keep("router")` before `r.View()` to keep the current URL across
+Call `r.DevKeep("router")` before `r.View()` to keep the current URL across
 [`ggui dev`](cli.md#keeping-state-across-a-restart) rebuilds and restarts:
 
 ```go
-r := router.New(routes...).Keep("router")
+r := router.New(routes...).DevKeep("router")
 ```
 
 When `ggui dev` restarts the app, `View` replaces the history's first entry with
 the saved URL so the first frame opens on the page you were editing (the
-back/forward stack behind it is not persisted). Outside `ggui dev`, `Keep` does
+back/forward stack behind it is not persisted). Outside `ggui dev`, `DevKeep` does
 nothing; in a browser, reloading already preserves the URL. Both `History` and
-`Keep` panic if called after `View`.
+`DevKeep` panic if called after `View`.
 
 ### Browser history (`js/wasm` only)
 
@@ -559,9 +545,10 @@ var ErrRedirectLoop error // >8 chained navigations without an intervening frame
 type PageFunc   func(*Context) ggui.Widget
 type LayoutFunc func(c *Context, page ggui.Widget) ggui.Widget
 type Params     map[string]string
-type Route      interface{ /* unexported */ }
+type Route      struct{ /* unexported */ }
 
-func Page(path string, build PageFunc) *Target
+func Page(path string, build PageFunc) Route
+func (r Route) Target() Target
 func Layout(path string, build LayoutFunc, children ...Route) Route
 func Group(path string, children ...Route) Route
 func NotFound(build PageFunc) Route
@@ -571,35 +558,35 @@ func Redirect(path, to string) Route
 type Router struct{ /* unexported */ }
 func New(routes ...Route) *Router
 func (r *Router) History(h History) *Router
-func (r *Router) Keep(key string) *Router
+func (r *Router) DevKeep(key string) *Router
 func (r *Router) View() ggui.Widget
 func (r *Router) Navigate(url string) error
 func (r *Router) Replace(url string) error
 func (r *Router) Back()
 func (r *Router) Forward()
-func (r *Router) Location() Location
-func (r *Router) CanBack() ggui.Readable[bool]
-func (r *Router) CanForward() ggui.Readable[bool]
-func (r *Router) Active(path string) ggui.Readable[bool]
-func (r *Router) Current() ggui.Readable[*Target]
+func (r *Router) Location() ggui.Source[Location]
+func (r *Router) CanBack() ggui.Source[bool]
+func (r *Router) CanForward() ggui.Source[bool]
+func (r *Router) ActiveExact(path string) ggui.Source[bool]
+func (r *Router) ActivePrefix(path string) ggui.Source[bool]
+func (r *Router) Current() ggui.Source[Target]
 
 // Route context
 type Context struct{ /* unexported */ }
 func (c *Context) Param(name string) string
-func (c *Context) Query(name string) string
-func (c *Context) Location() Location
-func (c *Context) QueryValue(name string) ggui.Readable[string]
-func (c *Context) LocationValue() ggui.Readable[Location]
+func (c *Context) Query(name string) ggui.Source[string]
+func (c *Context) Location() ggui.Source[Location]
 func (c *Context) Navigate(url string) error
 func (c *Context) Replace(url string) error
 func (c *Context) Back()
 func (c *Context) Router() *Router
 
-// Typed page target (also implements Route)
+// Typed page target
 type Target struct{ /* unexported */ }
-func (t *Target) URL(params Params) (string, error)
-func (t *Target) Navigate(params Params) error
-func (t *Target) Active() ggui.Readable[bool]
+func (t Target) URL(r *Router, params Params) (string, error)
+func (t Target) Navigate(r *Router, params Params) error
+func (t Target) Replace(r *Router, params Params) error
+func (t Target) Active(r *Router) ggui.Source[bool]
 
 // Location snapshot
 type Location struct {
@@ -640,9 +627,9 @@ func Browser(basePath string) *BrowserHistory
 
 - `router.New` panics on malformed, duplicate, or ambiguous route trees and
   invalid static redirects.
-- `r.History` and `r.Keep` panic if called after `r.View`.
+- `r.History` and `r.DevKeep` panic if called after `r.View`.
 - `r.View` panics if mounted in two places at once.
-- `r.Active` panics if `path` is not a valid application-absolute URL.
+- `r.ActiveExact` and `r.ActivePrefix` panic if `path` is not a valid application-absolute URL.
 - `router.Browser` (`js/wasm`) panics if `basePath` is not a valid path without
   query or fragment.
 
