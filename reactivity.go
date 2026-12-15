@@ -67,7 +67,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		envSensitive   bool
 		primaryEnvSet  bool
 		primaryEnv     Env
-		activeParent   *Read
+		activePeekEnv  func() Env
 		justDetected   bool
 		savedEq        func(T, T) bool
 		envMemos       map[uint64]*DerivedValue[T]
@@ -100,7 +100,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		mu.Lock()
 		pinned := primaryEnvSet
 		pEnv := primaryEnv
-		parent := activeParent
+		peekFn := activePeekEnv
 		mu.Unlock()
 		if pinned {
 			return withRead(pEnv, true, fn)
@@ -108,10 +108,9 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		var readEnv bool
 		var gotEnv Env
 		var envFn func() (Env, bool)
-		if parent != nil {
-			p := *parent
+		if peekFn != nil {
 			envFn = func() (Env, bool) {
-				return p.peekEnv(), true
+				return peekFn(), true
 			}
 		} else {
 			envFn = func() (Env, bool) {
@@ -151,12 +150,12 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 
 		if !sensitive {
 			mu.Lock()
-			prevParent := activeParent
+			prevPeek := activePeekEnv
 			prevDetected := justDetected
 			if hasParent {
-				activeParent = &parentRead
+				activePeekEnv = parentRead.peekEnv
 			} else {
-				activeParent = nil
+				activePeekEnv = nil
 			}
 			justDetected = false
 			mu.Unlock()
@@ -166,7 +165,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 				defer func() {
 					mu.Lock()
 					detected = justDetected
-					activeParent = prevParent
+					activePeekEnv = prevPeek
 					justDetected = prevDetected
 					mu.Unlock()
 				}()
