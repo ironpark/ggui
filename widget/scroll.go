@@ -79,7 +79,12 @@ type ScrollWidget struct {
 	laidAt      float64   // the offset the child was last laid out for
 	anchorShift float64   // how far the child asked, as it laid out, to move to keep what is in view
 	rect        ggui.Rect // where the window was last painted
-	thumbHit    ggui.Rect
+	// across is the Scroll of the other axis this one pans its content
+	// inside, which is as long across as that content, and barIn the part
+	// of rect the bar is kept in: what that Scroll shows of it. See barWindow.
+	across   *ScrollWidget
+	barIn    ggui.Rect
+	thumbHit ggui.Rect
 	// thumbID is the thumb's HitID as last boxed: of the key, or for a
 	// scroll with none of its rect.
 	thumbID               any
@@ -359,6 +364,10 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 		}
 		inner.W, inner.H = max(inner.W-s.lane, 0), ggui.Unbounded
 	}
+	s.across = nil
+	if math.IsInf(xutil.Pick(s.horizontal, c.MaxH, c.MaxW), 1) {
+		s.across = scrollPortAlong(env, !s.horizontal)
+	}
 	s.phys.step(s)
 	// Judged against the last layout, before the content can grow. An
 	// active scroll animation (such as a discrete wheel notch or ScrollTo
@@ -480,7 +489,31 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	})
 	// The bar is a widget of its own, so that its thumb easing as the
 	// pointer reaches it repaints the bar, not the viewport.
-	dst.Paint((*scrollBar)(s), barLane(s.barEnv.ScrollStyle(), r, s.horizontal))
+	s.barIn = s.barWindow(r)
+	dst.Paint((*scrollBar)(s), barLane(s.barEnv.ScrollStyle(), s.barIn, s.horizontal))
+}
+
+// barWindow is the part of r, where the scroll is painted, its bar is
+// drawn along the edge of. That is r, but for a scroll given no bound
+// across its axis inside a Scroll of the other axis: the two pan one
+// content both ways, a page wider and taller than its window, and the
+// inner one is as long across as the content, with its far edge out of
+// sight until the outer one reaches its end. Its bar is kept in what the
+// outer one shows of it, at the edge of the window as the outer one's own
+// bar is.
+func (s *ScrollWidget) barWindow(r ggui.Rect) ggui.Rect {
+	if s.across == nil {
+		return r
+	}
+	w := s.across.rect
+	if s.horizontal {
+		lo, hi := max(r.Origin.Y, w.Origin.Y), min(r.Origin.Y+r.Size.H, w.Origin.Y+w.Size.H)
+		r.Origin.Y, r.Size.H = lo, max(hi-lo, 0)
+	} else {
+		lo, hi := max(r.Origin.X, w.Origin.X), min(r.Origin.X+r.Size.W, w.Origin.X+w.Size.W)
+		r.Origin.X, r.Size.W = lo, max(hi-lo, 0)
+	}
+	return r
 }
 
 // barLane is the strip along the edge of r, a scroll's viewport, its bar
@@ -500,7 +533,7 @@ type scrollBar ScrollWidget
 func (b *scrollBar) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Size{}) }
 func (b *scrollBar) Paint(dst *ggui.Canvas, _ ggui.Rect) {
 	s := (*ScrollWidget)(b)
-	s.paintBar(dst, s.rect)
+	s.paintBar(dst, s.barIn)
 }
 
 // InspectFields implements inspect.Fielder.
@@ -524,7 +557,7 @@ func (s *ScrollWidget) paintBar(dst *ggui.Canvas, r ggui.Rect) {
 	track, content := s.extent(r.Size), s.extent(s.childSize)
 	maxOff := s.maxOffset()
 	bar := ggui.ResolveColor(s.bar, s.barEnv)
-	if bar == nil || content-track < scrollSlack || track <= 0 || maxOff <= 0 {
+	if bar == nil || content-track < scrollSlack || track <= 0 || maxOff <= 0 || r.Size.W <= 0 || r.Size.H <= 0 {
 		s.dragging, s.thumbHovered = false, false
 		return
 	}
