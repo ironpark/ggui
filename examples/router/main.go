@@ -41,7 +41,7 @@ func routes() *router.Router {
 func appLayout(r *router.Router, page ggui.Widget) ggui.Widget {
 	back := ui.Button("‹ Back", r.Back).Ghost().BindDisabled(ggui.Not(r.CanBack()))
 	forward := ui.Button("Forward ›", r.Forward).Ghost().BindDisabled(ggui.Not(r.CanForward()))
-	path := ggui.Derived(func(ggui.Read) string { return r.Location().String() })
+	path := ggui.Derived(func(rd ggui.Read) string { return rd.Get(r.Location()).String() })
 	toolbar := widget.Row(back, forward, widget.TextOf(path)).Space(1).Align(widget.AlignCenter)
 
 	sidebar := widget.Column(
@@ -85,7 +85,7 @@ func projectLayout(c *router.Context, page ggui.Widget) ggui.Widget {
 	id := c.Param("id")
 	visits := ggui.State(0)
 	ggui.Effect(func() ggui.Cleanup {
-		c.Location() // count every location change inside this project
+		c.Location().Get() // count every location change inside this project
 		ggui.Untrack(func() int { visits.Update(func(n int) int { return n + 1 }); return 0 })
 		return nil
 	})
@@ -105,8 +105,8 @@ func overviewPage(c *router.Context) ggui.Widget {
 }
 
 func tasksPage(c *router.Context) ggui.Widget {
-	filter := ggui.Derived(func(ggui.Read) string {
-		if f := c.Query("filter"); f != "" {
+	filter := ggui.Derived(func(rd ggui.Read) string {
+		if f := rd.Get(c.Query("filter")); f != "" {
 			return "Tasks filtered by " + f + "."
 		}
 		return "All tasks."
@@ -121,7 +121,7 @@ func settingsPage(c *router.Context) ggui.Widget {
 func notFoundPage(c *router.Context) ggui.Widget {
 	return widget.Column(
 		ui.Title("Not found"),
-		widget.TextOf(ggui.Map(c.LocationValue(), func(l router.Location) string { return "No page at " + l.Path + "." })),
+		widget.TextOf(ggui.Map(c.Location(), func(l router.Location) string { return "No page at " + l.Path + "." })),
 		ui.Button("Go home", func() { _ = c.Navigate("/") }),
 	).Space(1)
 }

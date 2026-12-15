@@ -263,13 +263,18 @@ func writeSegValue(b *strings.Builder, s seg, v string) error {
 	return nil
 }
 
-func hasParam(p []seg, name string) bool {
+func paramKind(p []seg, name string) (segKind, bool) {
 	for _, s := range p {
 		if s.kind != segStatic && s.text == name {
-			return true
+			return s.kind, true
 		}
 	}
-	return false
+	return segStatic, false
+}
+
+func hasParam(p []seg, name string) bool {
+	_, ok := paramKind(p, name)
+	return ok
 }
 
 // canonicalDecoded renders decoded path segments in a canonical escaped form

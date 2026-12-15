@@ -27,7 +27,7 @@ func TestRouter(t *testing.T) {
 	for _, s := range steps {
 		p.Tap(s.tap)
 		p.Frame()
-		if got := ggui.Untrack(r.Location).String(); got != s.want {
+		if got := ggui.Peek(r.Location()).String(); got != s.want {
 			t.Fatalf("after tapping %q: %s, want %s", s.tap, got, s.want)
 		}
 		if s.want == "/nowhere" {

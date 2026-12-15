@@ -159,11 +159,16 @@ type route struct {
 	toHasFrag  bool      // true when redirect target explicitly contains '#'
 }
 
+type notFoundKey struct {
+	sig      string
+	layoutID int
+}
+
 type compiler struct {
 	r         *Router
 	seen      map[RouteID]bool
-	leaves    map[string]*route // page and redirect signatures
-	notFounds map[string]*route // section signatures
+	leaves    map[string]*route      // page and redirect signatures
+	notFounds map[notFoundKey]*route // (section signature, innermost layout ID)
 	count     int
 }
 
@@ -294,8 +299,12 @@ func (c *compiler) walkRedirect(n Route, section []seg, layouts []*route) {
 				c.fail("redirect %s → %q: unnamed parameter", patternString(p), n.to)
 			}
 			name := rawSeg[1:]
-			if !hasParam(p, name) {
+			kind, ok := paramKind(p, name)
+			if !ok {
 				c.fail("redirect %s → %q: unknown parameter %q", patternString(p), n.to, name)
+			}
+			if kind == segCatchAll {
+				c.fail("redirect %s → %q: catch-all *%s cannot substitute into parameter :%s", patternString(p), n.to, name, name)
 			}
 			toPattern = append(toPattern, seg{kind: segParam, text: name})
 			hasParams = true
@@ -304,7 +313,7 @@ func (c *compiler) walkRedirect(n Route, section []seg, layouts []*route) {
 				c.fail("redirect %s → %q: unnamed catch-all", patternString(p), n.to)
 			}
 			name := rawSeg[1:]
-			if !hasParam(p, name) {
+			if _, ok := paramKind(p, name); !ok {
 				c.fail("redirect %s → %q: unknown parameter %q", patternString(p), n.to, name)
 			}
 			toPattern = append(toPattern, seg{kind: segCatchAll, text: name})
@@ -339,12 +348,16 @@ func (c *compiler) registerNotFound(build PageFunc, section []seg, layouts []*ro
 	if build == nil {
 		c.fail("nil not-found page at %s", patternString(section))
 	}
-	sig := signature(section)
-	if c.notFounds[sig] != nil {
+	layoutID := -1
+	if n := len(layouts); n > 0 {
+		layoutID = layouts[n-1].id
+	}
+	key := notFoundKey{sig: signature(section), layoutID: layoutID}
+	if c.notFounds[key] != nil {
 		c.fail("two NotFound nodes for section %s", patternString(section))
 	}
 	rt := c.add(&route{kind: kindNotFound, pattern: section, layouts: layouts, page: build})
-	c.notFounds[sig] = rt
+	c.notFounds[key] = rt
 	c.r.notFounds = append(c.r.notFounds, rt)
 }
 
@@ -356,20 +369,6 @@ func (c *compiler) leaf(r *route) *route {
 	c.leaves[sig] = r
 	c.r.leaves = append(c.r.leaves, r)
 	return c.add(r)
-}
-
-func sampleParams(p []seg) map[string]string {
-	var params map[string]string
-	for _, s := range p {
-		if s.kind == segStatic {
-			continue
-		}
-		if params == nil {
-			params = map[string]string{}
-		}
-		params[s.text] = "__ggui_param_" + s.text + "__"
-	}
-	return params
 }
 
 // expandRedirect builds the redirected parsedURL by substituting any :param or
@@ -428,35 +427,41 @@ func compile(r *Router, routes []Route) {
 		r:         r,
 		seen:      map[RouteID]bool{},
 		leaves:    map[string]*route{},
-		notFounds: map[string]*route{},
+		notFounds: map[notFoundKey]*route{},
 	}
 	c.walk(routes, nil, nil)
 	// The screen used when no NotFound applies.
 	r.builtin = c.add(&route{kind: kindNotFound, page: func(*Context) ggui.Widget { return widget.Text("Not found") }})
+	// Statically validate redirects whose destination has no :param/*catchall
+	// placeholders. Dynamic redirect chains are validated for parameter names
+	// and catch-all compatibility in walkRedirect and bounded by ErrRedirectLoop
+	// at runtime.
 	for _, rt := range r.leaves {
-		if rt.kind != kindRedirect {
+		if rt.kind != kindRedirect || rt.toPattern != nil {
 			continue
 		}
-		visited := map[*route]bool{rt: true}
+		seen := map[string]bool{}
 		cur := rt
-		var params map[string]string
-		if cur.toPattern != nil {
-			params = sampleParams(cur.pattern)
-		}
-		for cur.kind == kindRedirect {
-			nextURL, err := expandRedirect(cur, parsedURL{}, params)
-			if err != nil {
-				c.fail("redirect %s → %q: %v", patternString(cur.pattern), cur.to.location(), err)
-			}
+		nextURL := cur.to
+		for hops := 0; ; hops++ {
 			next, nextParams := r.matchLeaf(nextURL.decoded)
 			if next == nil {
-				c.fail("redirect %s → %q matches no page", patternString(cur.pattern), cur.to.location())
+				c.fail("redirect %s → %q matches no page", patternString(cur.pattern), nextURL.location())
 			}
-			if visited[next] {
+			if next.kind != kindRedirect {
+				break
+			}
+			key := canonicalDecoded(nextURL.decoded)
+			if seen[key] || hops >= maxChain {
 				c.fail("redirect loop through %s", patternString(rt.pattern))
 			}
-			visited[next] = true
-			cur, params = next, nextParams
+			seen[key] = true
+			var err error
+			nextURL, err = expandRedirect(next, parsedURL{}, nextParams)
+			if err != nil {
+				c.fail("redirect %s → %q: %v", patternString(next.pattern), next.to.location(), err)
+			}
+			cur = next
 		}
 	}
 }
@@ -467,9 +472,22 @@ func (r *Router) matchLeaf(path []string) (*route, map[string]string) {
 }
 
 // matchNotFound finds the NotFound of the most specific section containing
-// path, or nil for the built-in screen.
+// path, breaking equal-section ties in favor of deeper layout nesting, or nil
+// for the built-in screen.
 func (r *Router) matchNotFound(path []string) (*route, map[string]string) {
-	return bestMatch(r.notFounds, path, true)
+	var best *route
+	var bestParams map[string]string
+	for _, rt := range r.notFounds {
+		params, ok := matchSegs(rt.pattern, path, true)
+		if !ok {
+			continue
+		}
+		if best == nil || moreSpecific(rt.pattern, best.pattern) ||
+			(!moreSpecific(best.pattern, rt.pattern) && len(rt.layouts) > len(best.layouts)) {
+			best, bestParams = rt, params
+		}
+	}
+	return best, bestParams
 }
 
 func bestMatch(routes []*route, path []string, prefix bool) (*route, map[string]string) {

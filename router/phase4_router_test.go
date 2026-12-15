@@ -144,10 +144,6 @@ func TestPhase4ActiveExactAndActivePrefix(t *testing.T) {
 		if got := exactProj1.Get(); got != wantExactProj1 {
 			t.Errorf("at %q: ActiveExact(\"/projects/1\") = %v, want %v", loc, got, wantExactProj1)
 		}
-		// Active delegates to ActivePrefix.
-		if got := r.Active("/projects").Get(); got != wantPrefixProj {
-			t.Errorf("at %q: Active(\"/projects\") = %v, want %v", loc, got, wantPrefixProj)
-		}
 	}
 
 	check("/", true, true, false, false, false)
@@ -170,8 +166,8 @@ func TestPhase4LocationSourceAndQuerySource(t *testing.T) {
 	r := router.New(
 		router.Page("/search", func(c *router.Context) ggui.Widget {
 			ctx = c
-			var tabSrc ggui.Source[string] = c.QuerySource("tab")
-			var locSrc ggui.Source[router.Location] = c.LocationSource()
+			var tabSrc ggui.Source[string] = c.Query("tab")
+			var locSrc ggui.Source[router.Location] = c.Location()
 			tabText := ggui.Derived(func(rd ggui.Read) string {
 				tabRuns++
 				lastTab = rd.Get(tabSrc)
@@ -185,7 +181,7 @@ func TestPhase4LocationSourceAndQuerySource(t *testing.T) {
 		}),
 		router.Page("/other", textPage("other")),
 	)
-	var rLocSrc ggui.Source[router.Location] = r.LocationSource()
+	var rLocSrc ggui.Source[router.Location] = r.Location()
 	r.History(router.Memory("/search?tab=all&sort=asc"))
 
 	p := ggui.NewProbe(r.View(), ggui.Sz(200, 100))
@@ -196,7 +192,7 @@ func TestPhase4LocationSourceAndQuerySource(t *testing.T) {
 		t.Fatal("search page did not mount")
 	}
 	if got := rLocSrc.Get().String(); got != "/search?tab=all&sort=asc" {
-		t.Fatalf("Router.LocationSource = %q", got)
+		t.Fatalf("Router.Location = %q", got)
 	}
 	if lastTab != "all" || tabRuns != 1 {
 		t.Fatalf("initial tab=%q runs=%d, want all/1", lastTab, tabRuns)
@@ -220,14 +216,14 @@ func TestPhase4LocationSourceAndQuerySource(t *testing.T) {
 		t.Fatalf("after tab change: tabRuns=%d lastTab=%q, want 2 and open", tabRuns, lastTab)
 	}
 
-	// Disposed Context.QuerySource still works as a stateless Source.
+	// Disposed Context.Query still works as a stateless Source.
 	if err := r.Navigate("/other?tab=closed"); err != nil {
 		t.Fatal(err)
 	}
 	p.Frame()
-	var afterSrc ggui.Source[string] = ctx.QuerySource("tab")
+	var afterSrc ggui.Source[string] = ctx.Query("tab")
 	if got := afterSrc.Get(); got != "closed" {
-		t.Fatalf("disposed QuerySource = %q, want closed", got)
+		t.Fatalf("disposed Query = %q, want closed", got)
 	}
 }
 
@@ -271,7 +267,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("Navigate /old/42: %v", err)
 	}
 	p.Frame()
-	loc := r.Location()
+	loc := r.Location().Get()
 	if loc.String() != "/projects/42?tab=2&sort=asc&tag=a&tag=b#details" {
 		t.Fatalf("redirected URL = %q", loc.String())
 	}
@@ -284,8 +280,8 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("Navigate unicode redirect: %v", err)
 	}
 	p.Frame()
-	if gotID != "café bar" || r.Location().RawQuery != "q=1" {
-		t.Fatalf("unicode redirect: id=%q loc=%q", gotID, r.Location().String())
+	if gotID != "café bar" || r.Location().Get().RawQuery != "q=1" {
+		t.Fatalf("unicode redirect: id=%q loc=%q", gotID, r.Location().Get().String())
 	}
 
 	// 3. Explicit query on target overrides incoming query.
@@ -293,7 +289,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("Navigate /legacy/7: %v", err)
 	}
 	p.Frame()
-	if got := r.Location().String(); got != "/projects/7?view=summary" {
+	if got := r.Location().Get().String(); got != "/projects/7?view=summary" {
 		t.Fatalf("explicit target query: got %q, want /projects/7?view=summary", got)
 	}
 
@@ -302,7 +298,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("Navigate /v1/acme/99: %v", err)
 	}
 	p.Frame()
-	if got := r.Location().String(); got != "/orgs/acme/members/99?role=admin" {
+	if got := r.Location().Get().String(); got != "/orgs/acme/members/99?role=admin" {
 		t.Fatalf("multi-hop redirect: got %q", got)
 	}
 	if gotOrg != "acme" || gotID != "99" {
@@ -314,7 +310,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("Navigate /files/*rest: %v", err)
 	}
 	p.Frame()
-	if got := r.Location().String(); got != "/assets/dir/my%20doc.txt?dl=1" || gotRest != "dir/my doc.txt" {
+	if got := r.Location().Get().String(); got != "/assets/dir/my%20doc.txt?dl=1" || gotRest != "dir/my doc.txt" {
 		t.Fatalf("catch-all redirect: loc=%q rest=%q", got, gotRest)
 	}
 
@@ -323,7 +319,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("Navigate /p/x/y: %v", err)
 	}
 	p.Frame()
-	if got := r.Location().String(); got != "/q/y/x?ok=1" {
+	if got := r.Location().Get().String(); got != "/q/y/x?ok=1" {
 		t.Fatalf("non-cyclic /p/x/y landed on %q, want /q/y/x?ok=1", got)
 	}
 	if err := r.Navigate("/p/x/x"); !errors.Is(err, router.ErrRedirectLoop) {
@@ -333,7 +329,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("cyclic /q/x/x err = %v, want ErrRedirectLoop", err)
 	}
 	// Router state must remain intact after ErrRedirectLoop.
-	if got := r.Location().String(); got != "/q/y/x?ok=1" {
+	if got := r.Location().Get().String(); got != "/q/y/x?ok=1" {
 		t.Fatalf("location mutated after ErrRedirectLoop: %q", got)
 	}
 }
@@ -422,8 +418,8 @@ func TestPhase4ImmutableRouteTableReuseConcurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	pA.Frame()
-	if rA.Location().Path != "/users/10" || rB.Location().Path != "/" {
-		t.Fatalf("shared routes leaked state across routers: rA=%q rB=%q", rA.Location().Path, rB.Location().Path)
+	if rA.Location().Get().Path != "/users/10" || rB.Location().Get().Path != "/" {
+		t.Fatalf("shared routes leaked state across routers: rA=%q rB=%q", rA.Location().Get().Path, rB.Location().Get().Path)
 	}
 	if !userTarget.Active(rA).Get() || userTarget.Active(rB).Get() {
 		t.Fatal("Target.Active leaked across routers")
@@ -453,10 +449,14 @@ func TestPhase4PerLayoutNodeNotFound(t *testing.T) {
 				},
 					router.Page("/general", textPage("settings-general")),
 				).NotFound(func(c *router.Context) ggui.Widget {
-					return widget.Text("settings-nf:" + c.Param("id") + ":" + c.Location().Path)
+					return widget.TextOf(ggui.Map(c.Location(), func(l router.Location) string {
+						return "settings-nf:" + c.Param("id") + ":" + l.Path
+					}))
 				}),
 			).NotFound(func(c *router.Context) ggui.Widget {
-				return widget.Text("project-nf:" + c.Param("id") + ":" + c.Location().Path)
+				return widget.TextOf(ggui.Map(c.Location(), func(l router.Location) string {
+					return "project-nf:" + c.Param("id") + ":" + l.Path
+				}))
 			}),
 			router.Layout("/plain", func(c *router.Context, outlet ggui.Widget) ggui.Widget {
 				return widget.Column(widget.Text("plain-chrome"), outlet)
@@ -464,7 +464,9 @@ func TestPhase4PerLayoutNodeNotFound(t *testing.T) {
 				router.Page("/ok", textPage("plain-ok")),
 			),
 		).NotFound(func(c *router.Context) ggui.Widget {
-			return widget.Text("app-nf:" + c.Location().Path)
+			return widget.TextOf(ggui.Map(c.Location(), func(l router.Location) string {
+				return "app-nf:" + l.Path
+			}))
 		}),
 	)
 
@@ -554,13 +556,13 @@ func TestPhase4CrossPlatformHistoryConstructors(t *testing.T) {
 				t.Fatalf("%s Navigate: %v", tc.name, err)
 			}
 			p.Frame()
-			if r.Location().Path != "/about" || !r.CanBack().Get() {
-				t.Fatalf("%s after Navigate: path=%q canBack=%v", tc.name, r.Location().Path, r.CanBack().Get())
+			if r.Location().Get().Path != "/about" || !r.CanBack().Get() {
+				t.Fatalf("%s after Navigate: path=%q canBack=%v", tc.name, r.Location().Get().Path, r.CanBack().Get())
 			}
 			r.Back()
 			p.Frame()
-			if r.Location().Path != "/" || !r.CanForward().Get() {
-				t.Fatalf("%s after Back: path=%q canForward=%v", tc.name, r.Location().Path, r.CanForward().Get())
+			if r.Location().Get().Path != "/" || !r.CanForward().Get() {
+				t.Fatalf("%s after Back: path=%q canForward=%v", tc.name, r.Location().Get().Path, r.CanForward().Get())
 			}
 		})
 	}
@@ -578,4 +580,232 @@ func TestPhase4CrossPlatformHistoryConstructors(t *testing.T) {
 		}()
 		router.Browser("invalid")
 	}()
+}
+
+func TestStage23RedirectCompileValidationRegressions(t *testing.T) {
+	t.Parallel()
+
+	// (a) Static-target :param Redirect must not panic at compile time.
+	t.Run("static-target-param-redirect", func(t *testing.T) {
+		r := router.New(
+			router.Page("/", textPage("home")),
+			router.Page("/app/settings", textPage("settings")),
+			router.Page("/app/billing", textPage("billing")),
+			router.Redirect("/old/:section", "/app/:section"),
+		)
+		p := ggui.NewProbe(r.View(), ggui.Sz(200, 100))
+		defer p.Close()
+		p.Frame()
+
+		if err := r.Navigate("/old/settings?tab=security"); err != nil {
+			t.Fatalf("Navigate /old/settings: %v", err)
+		}
+		p.Frame()
+		if got := r.Location().Get().String(); got != "/app/settings?tab=security" {
+			t.Fatalf("landed on %q, want /app/settings?tab=security", got)
+		}
+		if _, ok := p.FindText("settings"); !ok {
+			t.Fatal("settings page did not render")
+		}
+
+		if err := r.Navigate("/old/billing"); err != nil {
+			t.Fatalf("Navigate /old/billing: %v", err)
+		}
+		p.Frame()
+		if got := r.Location().Get().String(); got != "/app/billing" {
+			t.Fatalf("landed on %q, want /app/billing", got)
+		}
+
+		// Non-matching static target falls through to NotFound cleanly.
+		if err := r.Navigate("/old/unknown"); err != nil {
+			t.Fatalf("Navigate /old/unknown: %v", err)
+		}
+		p.Frame()
+		if got := r.Location().Get().Path; got != "/app/unknown" {
+			t.Fatalf("landed on %q, want /app/unknown", got)
+		}
+		if !r.Current().Get().IsZero() {
+			t.Fatal("expected NotFound (zero Target) for /old/unknown")
+		}
+	})
+
+	// (b) Terminating dynamic Redirect chain must not falsely panic as a cycle.
+	t.Run("terminating-dynamic-redirect-chain", func(t *testing.T) {
+		r := router.New(
+			router.Page("/", textPage("home")),
+			router.Redirect("/a/:x/:y", "/a/:y/end"),
+			router.Page("/a/end/end", textPage("reached-end")),
+		)
+		p := ggui.NewProbe(r.View(), ggui.Sz(200, 100))
+		defer p.Close()
+		p.Frame()
+
+		if err := r.Navigate("/a/1/2?k=v"); err != nil {
+			t.Fatalf("Navigate /a/1/2: %v", err)
+		}
+		p.Frame()
+		if got := r.Location().Get().String(); got != "/a/end/end?k=v" {
+			t.Fatalf("landed on %q, want /a/end/end?k=v", got)
+		}
+		if _, ok := p.FindText("reached-end"); !ok {
+			t.Fatal("reached-end page did not render")
+		}
+	})
+
+	// (c) Wildcard Redirect("/legacy/*rest", "/*rest") must not panic at compile time.
+	t.Run("wildcard-root-redirect", func(t *testing.T) {
+		r := router.New(
+			router.Page("/", textPage("home")),
+			router.Page("/docs/guide", textPage("guide")),
+			router.Page("/about", textPage("about")),
+			router.Redirect("/legacy/*rest", "/*rest"),
+		)
+		p := ggui.NewProbe(r.View(), ggui.Sz(200, 100))
+		defer p.Close()
+		p.Frame()
+
+		if err := r.Navigate("/legacy/docs/guide?v=2"); err != nil {
+			t.Fatalf("Navigate /legacy/docs/guide: %v", err)
+		}
+		p.Frame()
+		if got := r.Location().Get().String(); got != "/docs/guide?v=2" {
+			t.Fatalf("landed on %q, want /docs/guide?v=2", got)
+		}
+		if _, ok := p.FindText("guide"); !ok {
+			t.Fatal("guide page did not render")
+		}
+
+		// Multi-hop wildcard stripping: /legacy/legacy/about -> /legacy/about -> /about.
+		if err := r.Navigate("/legacy/legacy/about"); err != nil {
+			t.Fatalf("Navigate /legacy/legacy/about: %v", err)
+		}
+		p.Frame()
+		if got := r.Location().Get().Path; got != "/about" {
+			t.Fatalf("landed on %q, want /about", got)
+		}
+	})
+
+	// (d) Wildcard-to-param mismatch, missing params, and static cycles panic at compile time;
+	// dynamic cycles are caught at runtime via ErrRedirectLoop.
+	t.Run("compile-rejects-invalid-redirects-and-runtime-catches-dynamic-loops", func(t *testing.T) {
+		expectPanic := func(name, want string, fn func()) {
+			t.Helper()
+			defer func() {
+				v := recover()
+				if v == nil {
+					t.Fatalf("%s: did not panic; want %q", name, want)
+				}
+				if msg, _ := v.(string); !strings.Contains(msg, want) {
+					t.Fatalf("%s: panic %v; want %q", name, v, want)
+				}
+			}()
+			fn()
+		}
+		expectPanic("wildcard-to-param", "cannot substitute into parameter", func() {
+			router.New(router.Redirect("/a/*rest", "/b/:rest"), router.Page("/b/:rest", textPage("b")))
+		})
+		expectPanic("missing-param", "unknown parameter", func() {
+			router.New(router.Redirect("/a/:x", "/b/:y"), router.Page("/b/:y", textPage("b")))
+		})
+		expectPanic("missing-catchall", "unknown parameter", func() {
+			router.New(router.Redirect("/a/:x", "/b/*y"), router.Page("/b/*y", textPage("b")))
+		})
+		expectPanic("static-self-redirect", "redirect loop", func() {
+			router.New(router.Redirect("/a", "/a"))
+		})
+		expectPanic("static-two-step-cycle", "redirect loop", func() {
+			router.New(router.Redirect("/a", "/b"), router.Redirect("/b", "/a"))
+		})
+
+		// Dynamic self-redirect compiles and returns ErrRedirectLoop at runtime.
+		r := router.New(
+			router.Page("/", textPage("home")),
+			router.Redirect("/loop/:x", "/loop/:x"),
+		)
+		p := ggui.NewProbe(r.View(), ggui.Sz(200, 100))
+		defer p.Close()
+		p.Frame()
+		if err := r.Navigate("/loop/42"); !errors.Is(err, router.ErrRedirectLoop) {
+			t.Fatalf("dynamic loop Navigate err = %v, want ErrRedirectLoop", err)
+		}
+	})
+}
+
+func TestStage23PathlessNestedLayoutNotFound(t *testing.T) {
+	t.Parallel()
+
+	// Nested pathless layouts can each declare their own NotFound without colliding.
+	r := router.New(
+		router.Layout("", func(c *router.Context, outlet ggui.Widget) ggui.Widget {
+			return widget.Column(widget.Text("outer-chrome"), outlet)
+		},
+			router.Page("/", textPage("home")),
+			router.Layout("", func(c *router.Context, outlet ggui.Widget) ggui.Widget {
+				return widget.Column(widget.Text("inner-chrome"), outlet)
+			},
+				router.Page("/x", textPage("x")),
+			).NotFound(func(c *router.Context) ggui.Widget {
+				return widget.TextOf(ggui.Map(c.Location(), func(l router.Location) string {
+					return "inner-nf:" + l.Path
+				}))
+			}),
+			router.Layout("/app", func(c *router.Context, outlet ggui.Widget) ggui.Widget {
+				return widget.Column(widget.Text("app-chrome"), outlet)
+			},
+				router.Layout("", func(c *router.Context, outlet ggui.Widget) ggui.Widget {
+					return widget.Column(widget.Text("app-inner-chrome"), outlet)
+				},
+					router.Page("/ok", textPage("app-ok")),
+				).NotFound(func(c *router.Context) ggui.Widget {
+					return widget.TextOf(ggui.Map(c.Location(), func(l router.Location) string {
+						return "app-inner-nf:" + l.Path
+					}))
+				}),
+			).NotFound(textPage("app-outer-nf")),
+		).NotFound(textPage("outer-nf")),
+	)
+
+	p := ggui.NewProbe(r.View(), ggui.Sz(300, 200))
+	defer p.Close()
+	p.Frame()
+
+	// Root-level unknown URL resolves to deeper nested pathless layout's NotFound.
+	if err := r.Navigate("/missing"); err != nil {
+		t.Fatal(err)
+	}
+	p.Frame()
+	if _, ok := p.FindText("outer-chrome"); !ok {
+		t.Fatal("outer-chrome missing")
+	}
+	if _, ok := p.FindText("inner-chrome"); !ok {
+		t.Fatal("inner-chrome missing")
+	}
+	if _, ok := p.FindText("inner-nf:/missing"); !ok {
+		t.Fatal("inner-nf did not render")
+	}
+
+	// /app/missing resolves to /app's nested pathless layout's NotFound.
+	if err := r.Navigate("/app/missing"); err != nil {
+		t.Fatal(err)
+	}
+	p.Frame()
+	if _, ok := p.FindText("app-chrome"); !ok {
+		t.Fatal("app-chrome missing")
+	}
+	if _, ok := p.FindText("app-inner-chrome"); !ok {
+		t.Fatal("app-inner-chrome missing")
+	}
+	if _, ok := p.FindText("app-inner-nf:/app/missing"); !ok {
+		t.Fatal("app-inner-nf did not render")
+	}
+
+	// Sibling pathless layouts can also each declare their own NotFound without colliding.
+	_ = router.New(
+		router.Layout("", func(c *router.Context, outlet ggui.Widget) ggui.Widget { return outlet },
+			router.Page("/a", textPage("a")),
+		).NotFound(textPage("nf-a")),
+		router.Layout("", func(c *router.Context, outlet ggui.Widget) ggui.Widget { return outlet },
+			router.Page("/b", textPage("b")),
+		).NotFound(textPage("nf-b")),
+	)
 }

@@ -1,6 +1,7 @@
 package router
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func mustPanic(t *testing.T, want string, fn func()) {
 		if v == nil {
 			t.Fatalf("no panic; want %q", want)
 		}
-		if msg, _ := v.(string); !strings.Contains(msg, want) {
+		if !strings.Contains(fmt.Sprint(v), want) {
 			t.Fatalf("panic %v; want %q", v, want)
 		}
 	}()
@@ -41,10 +42,23 @@ func TestValidation(t *testing.T) {
 		New(Group("/*rest", Page("/", text(""))))
 	})
 	mustPanic(t, "two NotFound", func() {
-		New(Group("/a", Layout("", passLayout, NotFound(text(""))), NotFound(text(""))))
+		New(Group("/a", NotFound(text("")), NotFound(text(""))))
+	})
+	mustPanic(t, "two NotFound", func() {
+		New(Layout("/a", passLayout, NotFound(text(""))).NotFound(text("")))
 	})
 	mustPanic(t, "matches no page", func() { New(Redirect("/a", "/b")) })
 	mustPanic(t, "redirect loop", func() { New(Redirect("/a", "/b"), Redirect("/b", "/a")) })
+	mustPanic(t, "redirect loop", func() { New(Redirect("/a", "/a")) })
+	mustPanic(t, "cannot substitute into parameter", func() {
+		New(Redirect("/a/*rest", "/b/:rest"), Page("/b/:rest", text("")))
+	})
+	mustPanic(t, "unknown parameter", func() {
+		New(Redirect("/a/:x", "/b/:missing"), Page("/b/:missing", text("")))
+	})
+	mustPanic(t, "unknown parameter", func() {
+		New(Redirect("/a/:x", "/b/*missing"), Page("/b/*missing", text("")))
+	})
 	mustPanic(t, "nil page", func() { New(Page("/", nil)) })
 	mustPanic(t, "placed twice", func() {
 		p := Page("/", text(""))
@@ -202,7 +216,7 @@ func TestLayoutsSurviveAndParametersRemount(t *testing.T) {
 
 	x.go_("/projects/2/tasks?filter=open")
 	x.want(map[string]int{"project:2": 1, "tasks:2": 1})
-	if got := x.r.Location().Query("filter"); got != "open" {
+	if got := x.r.Location().Get().Query("filter"); got != "open" {
 		t.Fatalf("query = %q", got)
 	}
 
@@ -226,12 +240,12 @@ func TestNotFoundScopeAndRedirect(t *testing.T) {
 
 	x.go_("/login")
 	x.go_("/home")
-	if got := x.r.Location().Path; got != "/" {
+	if got := x.r.Location().Get().Path; got != "/" {
 		t.Fatalf("redirect landed on %s", got)
 	}
 	x.r.Back()
 	x.p.Frame()
-	if got := x.r.Location().Path; got != "/login" {
+	if got := x.r.Location().Get().Path; got != "/login" {
 		t.Fatalf("Back from a redirect landed on %s; want /login", got)
 	}
 }
@@ -240,29 +254,31 @@ func TestHistoryTraversalAndReaders(t *testing.T) {
 	t.Parallel()
 	h := Memory("/admin/users")
 	x := mount(t, h)
-	users := x.r.Active("/admin/users")
-	admin := x.r.Active("/admin")
-	adm := x.r.Active("/adm")
+	var canBack ggui.Source[bool] = x.r.CanBack()
+	var canForward ggui.Source[bool] = x.r.CanForward()
+	users := x.r.ActivePrefix("/admin/users")
+	admin := x.r.ActivePrefix("/admin")
+	adm := x.r.ActivePrefix("/adm")
 	if !users.Get() || !admin.Get() || adm.Get() {
-		t.Fatalf("Active: users=%v admin=%v adm=%v", users.Get(), admin.Get(), adm.Get())
+		t.Fatalf("ActivePrefix: users=%v admin=%v adm=%v", users.Get(), admin.Get(), adm.Get())
 	}
-	if x.r.CanBack().Get() {
+	if canBack.Get() {
 		t.Fatal("CanBack at the first entry")
 	}
 	x.go_("/projects/7")
 	x.go_("/projects/7/tasks")
 	x.r.Back()
 	x.p.Frame()
-	if got := x.r.Location().Path; got != "/projects/7" {
+	if got := x.r.Location().Get().Path; got != "/projects/7" {
 		t.Fatalf("Back landed on %s", got)
 	}
-	if !x.r.CanBack().Get() || !x.r.CanForward().Get() {
+	if !canBack.Get() || !canForward.Get() {
 		t.Fatal("expected both directions")
 	}
 	x.want(map[string]int{"project:7": 1, "overview:7": 2})
 	x.r.Forward()
 	x.p.Frame()
-	if got := x.r.Location().Path; got != "/projects/7/tasks" || x.r.CanForward().Get() {
+	if got := x.r.Location().Get().Path; got != "/projects/7/tasks" || canForward.Get() {
 		t.Fatalf("Forward landed on %s", got)
 	}
 
@@ -282,7 +298,7 @@ func TestTargetsAndQueryTracking(t *testing.T) {
 		runs++
 		return ggui.Reactive(func() ggui.Widget {
 			filterRuns++
-			filter = c.Query("filter")
+			filter = c.Query("filter").Get()
 			return widget.Text(filter)
 		})
 	})
@@ -333,7 +349,7 @@ func TestSetupReplaceAndLoopReporting(t *testing.T) {
 	}
 	p.Frame()
 	p.Frame()
-	if got := r.Location().Path; got != "/" {
+	if got := r.Location().Get().Path; got != "/" {
 		t.Fatalf("setup Replace landed on %s", got)
 	}
 
@@ -380,21 +396,21 @@ func TestActiveComparesDecodedPaths(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	if !r.Active("/docs/hello%20world").Get() {
-		t.Fatal("Active did not match identical escaped path")
+	if !r.ActivePrefix("/docs/hello%20world").Get() {
+		t.Fatal("ActivePrefix did not match identical escaped path")
 	}
-	if !r.Active("/docs/hello world").Get() {
-		t.Fatal("Active did not match equivalent unescaped path")
+	if !r.ActivePrefix("/docs/hello world").Get() {
+		t.Fatal("ActivePrefix did not match equivalent unescaped path")
 	}
-	if r.Active("/docs/hello").Get() {
-		t.Fatal("Active matched partial segment")
+	if r.ActivePrefix("/docs/hello").Get() {
+		t.Fatal("ActivePrefix matched partial segment")
 	}
 	if err := r.Navigate("/docs/%61/page"); err != nil {
 		t.Fatal(err)
 	}
 	p.Frame()
-	if !r.Active("/docs/a").Get() {
-		t.Fatal("Active did not compare decoded segments for %61 vs a")
+	if !r.ActivePrefix("/docs/a").Get() {
+		t.Fatal("ActivePrefix did not compare decoded segments for %61 vs a")
 	}
 }
 

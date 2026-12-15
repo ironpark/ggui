@@ -46,7 +46,7 @@ func FuzzRouteAndClockJump(f *testing.F) {
 				return widget.Column(widget.Text("app"), outlet)
 			},
 				Page("/", func(c *Context) ggui.Widget {
-					lastQueryDup = c.Query("dup")
+					lastQueryDup = c.Query("dup").Get()
 					return widget.Text("home")
 				}),
 				Redirect("/old/:id", "/projects/:id"),
@@ -66,7 +66,7 @@ func FuzzRouteAndClockJump(f *testing.F) {
 				},
 					Page("/", func(c *Context) ggui.Widget {
 						lastParamID = c.Param("id")
-						lastQueryDup = c.QuerySource("dup").Get()
+						lastQueryDup = c.Query("dup").Get()
 						return widget.Text("overview:" + lastParamID)
 					}),
 				).NotFound(func(c *Context) ggui.Widget {
@@ -130,19 +130,19 @@ func FuzzRouteAndClockJump(f *testing.F) {
 		// Invariant 3: ActiveExact implies ActivePrefix for any valid path.
 		for _, checkPath := range []string{"/", "/projects", "/projects/42", "/orgs"} {
 			if r.ActiveExact(checkPath).Get() && !r.ActivePrefix(checkPath).Get() {
-				t.Fatalf("ActiveExact(%q) is true while ActivePrefix(%q) is false at %q", checkPath, checkPath, r.Location().Path)
+				t.Fatalf("ActiveExact(%q) is true while ActivePrefix(%q) is false at %q", checkPath, checkPath, r.Location().Get().Path)
 			}
 		}
 
 		// Invariant 4: Deterministic ErrRedirectLoop convergence on cyclic redirects.
-		beforeLoop := r.Location().String()
+		beforeLoop := r.Location().Get().String()
 		if err := r.Navigate("/p/x/x"); !errors.Is(err, ErrRedirectLoop) {
 			t.Fatalf("Navigate(\"/p/x/x\") = %v, want ErrRedirectLoop", err)
 		}
 		if err := r.Navigate("/q/x/x?dup=1&dup=2"); !errors.Is(err, ErrRedirectLoop) {
 			t.Fatalf("Navigate(\"/q/x/x?dup=1&dup=2\") = %v, want ErrRedirectLoop", err)
 		}
-		if got := r.Location().String(); got != beforeLoop {
+		if got := r.Location().Get().String(); got != beforeLoop {
 			t.Fatalf("location changed after ErrRedirectLoop: %q -> %q", beforeLoop, got)
 		}
 
@@ -161,7 +161,7 @@ func FuzzRouteAndClockJump(f *testing.F) {
 			redirURL := "/old/" + esc + "?dup=first&dup=second"
 			if err := r.Navigate(redirURL); err == nil {
 				p.Frame()
-				loc := r.Location()
+				loc := r.Location().Get()
 				if lastParamID != safeSeg {
 					t.Fatalf("param redirect round-trip: got id=%q, want %q (url=%q)", lastParamID, safeSeg, loc.String())
 				}
@@ -169,7 +169,7 @@ func FuzzRouteAndClockJump(f *testing.F) {
 					t.Fatalf("redirect query preservation failed: QueryAll(dup)=%v (url=%q)", loc.QueryAll("dup"), loc.String())
 				}
 				if lastQueryDup != "first" {
-					t.Fatalf("Context.QuerySource(dup) = %q, want first", lastQueryDup)
+					t.Fatalf("Context.Query(dup) = %q, want first", lastQueryDup)
 				}
 			}
 		}

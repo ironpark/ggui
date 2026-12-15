@@ -74,7 +74,7 @@ type entry struct {
 func New(routes ...Route) *Router {
 	r := &Router{
 		targets: map[RouteID]*route{},
-		loc:     ggui.State(Location{Path: "/"}),
+		loc:     ggui.State(Location{Path: "/"}).WithEqual(Location.Equal),
 		path:    ggui.State("/"),
 		leaf:    ggui.State[*route](nil),
 		pos:     ggui.State([2]int{0, 1}),
@@ -391,20 +391,32 @@ func (r *Router) traversal(delta int) {
 	}
 }
 
-// Location reads the current location; it is a tracked read.
-func (r *Router) Location() Location { return r.loc.Get() }
+// Location returns a reactive Source for the current location.
+func (r *Router) Location() ggui.Source[Location] { return r.loc }
 
-// LocationSource returns a reactive Source for the current location.
-func (r *Router) LocationSource() ggui.Source[Location] { return r.loc }
+var canBackLift = ggui.NewLift(func(rd ggui.Read, r *Router) bool {
+	if r == nil {
+		return false
+	}
+	return rd.Get(r.pos)[0] > 0
+})
+
+var canForwardLift = ggui.NewLift(func(rd ggui.Read, r *Router) bool {
+	if r == nil {
+		return false
+	}
+	p := rd.Get(r.pos)
+	return p[0] < p[1]-1
+})
 
 // CanBack reports whether Back has an entry to move to.
-func (r *Router) CanBack() ggui.Readable[bool] {
-	return reader[bool](func() bool { return r.pos.Get()[0] > 0 })
+func (r *Router) CanBack() ggui.Source[bool] {
+	return canBackLift.Bind(r)
 }
 
 // CanForward reports whether Forward has an entry to move to.
-func (r *Router) CanForward() ggui.Readable[bool] {
-	return reader[bool](func() bool { p := r.pos.Get(); return p[0] < p[1]-1 })
+func (r *Router) CanForward() ggui.Source[bool] {
+	return canForwardLift.Bind(r)
 }
 
 type activeKey struct {
@@ -459,12 +471,6 @@ func (r *Router) ActivePrefix(path string) ggui.Source[bool] {
 	})
 }
 
-// Active reports whether the current path is path or lies below it, by
-// whole decoded segments. It delegates to ActivePrefix.
-func (r *Router) Active(path string) ggui.Source[bool] {
-	return r.ActivePrefix(path)
-}
-
 type targetActiveKey struct {
 	r  *Router
 	id RouteID
@@ -498,8 +504,3 @@ var currentTargetLift = ggui.NewLift(func(rd ggui.Read, r *Router) Target {
 func (r *Router) Current() ggui.Source[Target] {
 	return currentTargetLift.Bind(r)
 }
-
-// reader reads router state inside Get, so it needs no owner.
-type reader[T any] func() T
-
-func (f reader[T]) Get() T { return f() }

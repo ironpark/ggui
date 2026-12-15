@@ -31,14 +31,11 @@ type Context struct {
 // the instance with a new Context.
 func (c *Context) Param(name string) string { return c.inst.params[name] }
 
-// Query returns the first value of a query parameter, or "". It is a
-// tracked read that notifies only when this name's value changes.
-func (c *Context) Query(name string) string { return c.query(name).Get() }
-
-// query is the reactive Source behind Query and QuerySource, made on first use
-// while the Context is mounted. After disposal it falls back to a stateless
-// lifted Source so no derived computation is attached to a dead owner.
-func (c *Context) query(name string) ggui.Source[string] {
+// Query returns a reactive Source for the first value of query parameter name,
+// or "". While the Context is mounted, it notifies only when name's value
+// changes. After disposal it falls back to a stateless lifted Source so no
+// derived computation is attached to a dead owner.
+func (c *Context) Query(name string) ggui.Source[string] {
 	if d := c.queries[name]; d != nil {
 		return d
 	}
@@ -56,22 +53,8 @@ func (c *Context) query(name string) ggui.Source[string] {
 	return d
 }
 
-// Location reads the current location; it is a tracked read.
-func (c *Context) Location() Location { return c.r.loc.Get() }
-
-// QuerySource returns a reactive Source for the first value of query parameter
-// name. While the Context is mounted, it notifies only when name's value changes.
-func (c *Context) QuerySource(name string) ggui.Source[string] { return c.query(name) }
-
-// LocationSource returns a reactive Source for the current location.
-func (c *Context) LocationSource() ggui.Source[Location] { return c.r.loc }
-
-// QueryValue is Query as a value to bind, for a page that shows it: a page
-// factory runs once, so what it reads with Query is never read again.
-func (c *Context) QueryValue(name string) ggui.Readable[string] { return c.query(name) }
-
-// LocationValue is Location as a value to bind; see QueryValue.
-func (c *Context) LocationValue() ggui.Readable[Location] { return c.r.loc }
+// Location returns a reactive Source for the current location.
+func (c *Context) Location() ggui.Source[Location] { return c.r.loc }
 
 // Navigate is Router.Navigate.
 func (c *Context) Navigate(url string) error { return c.r.Navigate(url) }
@@ -155,6 +138,15 @@ func (l Location) queryValues() url.Values {
 	}
 	v, _ := url.ParseQuery(l.RawQuery)
 	return v
+}
+
+// Equal reports whether l and other represent the same location, ignoring any
+// cached parsed query state.
+func (l Location) Equal(other Location) bool {
+	return l.Path == other.Path &&
+		l.RawQuery == other.RawQuery &&
+		l.Fragment == other.Fragment &&
+		l.Entry == other.Entry
 }
 
 // Query returns the first value of name, or "".

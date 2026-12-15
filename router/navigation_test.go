@@ -28,7 +28,7 @@ func TestAnInitialRedirectReplacesTheEntry(t *testing.T) {
 	p.Frame()
 
 	// Redirect preserves incoming query parameters unless target specifies its own.
-	if got := r.Location(); got.Path != "/new" || got.RawQuery != "keep=1" || got.Entry != h.Current().ID {
+	if got := r.Location().Get(); got.Path != "/new" || got.RawQuery != "keep=1" || got.Entry != h.Current().ID {
 		t.Errorf("Location = %+v, want /new?keep=1 on the current entry %d", got, h.Current().ID)
 	}
 	if got := h.Current().URL; got != "/new?keep=1" {
@@ -47,7 +47,7 @@ func TestAnUnparsableInitialEntryShowsTheBuiltinNotFound(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	if got := r.Location().Path; got != "no-leading-slash" {
+	if got := r.Location().Get().Path; got != "no-leading-slash" {
 		t.Errorf("Location.Path = %q, want the entry's URL kept as it was", got)
 	}
 	if !r.Current().Get().IsZero() {
@@ -80,7 +80,7 @@ func TestNavigateReportsBadURLsAndHistoryErrors(t *testing.T) {
 		t.Errorf("Replace with a failing Replace = %v, want %v", err, boom)
 	}
 	p.Frame()
-	if got := r.Location().Path; got != "/" {
+	if got := r.Location().Get().Path; got != "/" {
 		t.Errorf("a failed navigation moved the router to %s", got)
 	}
 }
@@ -106,12 +106,8 @@ func TestReadersBeforeMount(t *testing.T) {
 func TestActiveRejectsAnInvalidPath(t *testing.T) {
 	t.Parallel()
 	r := New(Page("/", text("home")))
-	defer func() {
-		if recover() == nil {
-			t.Error("Active(\"relative\") did not panic")
-		}
-	}()
-	r.Active("relative")
+	mustPanic(t, "application-absolute", func() { r.ActivePrefix("relative") })
+	mustPanic(t, "application-absolute", func() { r.ActiveExact("relative") })
 }
 
 func TestTargetNavigateReportsMissingParameters(t *testing.T) {
@@ -125,8 +121,8 @@ func TestTargetNavigateReportsMissingParameters(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `missing parameter "id"`) {
 		t.Errorf("Navigate(nil) on /items/:id = %v, want a missing parameter error", err)
 	}
-	if err := item.Target().Navigate(r, Params{"id": "9"}); err != nil || r.Location().Path != "/items/9" {
-		t.Errorf("Navigate(id=9) = %v at %s, want /items/9", err, r.Location().Path)
+	if err := item.Target().Navigate(r, Params{"id": "9"}); err != nil || r.Location().Get().Path != "/items/9" {
+		t.Errorf("Navigate(id=9) = %v at %s, want /items/9", err, r.Location().Get().Path)
 	}
 }
 
@@ -199,7 +195,7 @@ func TestRedirectChainsAndTheBuiltinNotFound(t *testing.T) {
 	p := ggui.NewProbe(r.View(), ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	if got := r.Location().Path; got != "/c" || h.Current().URL != "/c" {
+	if got := r.Location().Get().Path; got != "/c" || h.Current().URL != "/c" {
 		t.Errorf("a two-step redirect landed on %s with history at %s, want /c for both", got, h.Current().URL)
 	}
 	if err := r.Navigate("/nowhere"); err != nil {

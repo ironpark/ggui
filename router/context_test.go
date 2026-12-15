@@ -30,7 +30,7 @@ func TestContextForwardsToItsRouter(t *testing.T) {
 	if ctx.Router() != r {
 		t.Error("Context.Router is not the router that mounted the page")
 	}
-	if got := ctx.Location(); got.Path != "/items/7" || got.RawQuery != "sort=asc" {
+	if got := ctx.Location().Get(); got.Path != "/items/7" || got.RawQuery != "sort=asc" {
 		t.Errorf("Context.Location = %+v, want /items/7?sort=asc", got)
 	}
 	if got := ctx.Param("missing"); got != "" {
@@ -40,12 +40,12 @@ func TestContextForwardsToItsRouter(t *testing.T) {
 		t.Fatalf("Context.Navigate: %v", err)
 	}
 	p.Frame()
-	if got := r.Location().Path; got != "/next" {
+	if got := r.Location().Get().Path; got != "/next" {
 		t.Fatalf("Context.Navigate landed on %s, want /next", got)
 	}
 	ctx.Back()
 	p.Frame()
-	if got := r.Location().String(); got != "/items/7?sort=asc" {
+	if got := r.Location().Get().String(); got != "/items/7?sort=asc" {
 		t.Errorf("Context.Back landed on %s, want /items/7?sort=asc", got)
 	}
 }
@@ -117,16 +117,24 @@ func TestDisposedContextQueryAndLocationCache(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	// Location caches parsed query values and remains comparable.
-	loc := r.Location()
+	// Location caches parsed query values and compares equal deterministically
+	// via Location.Equal regardless of cached parsed pointer identity.
+	loc := r.Location().Get()
 	if loc.parsed == nil || loc.Query("q") != "one" || !loc.HasQuery("tag") {
 		t.Fatalf("expected cached parsed query on Location: %+v", loc)
 	}
-	if loc != r.Location() {
+	if !loc.Equal(r.Location().Get()) {
 		t.Fatal("identical Location values did not compare equal")
+	}
+	manual := Location{Path: "/", RawQuery: "q=one&tag=x", Entry: loc.Entry}
+	if !loc.Equal(manual) {
+		t.Fatal("cached Location and literal Location with identical fields did not compare equal")
 	}
 	mut := loc
 	mut.RawQuery = "q=two"
+	if loc.Equal(mut) {
+		t.Fatal("Locations with different RawQuery compared equal")
+	}
 	if got := mut.Query("q"); got != "two" {
 		t.Fatalf("mutated RawQuery returned stale cache %q, want two", got)
 	}
@@ -138,13 +146,76 @@ func TestDisposedContextQueryAndLocationCache(t *testing.T) {
 	if !oldCtx.disposed || oldCtx.queries != nil {
 		t.Fatal("departed Context was not marked disposed and cleared")
 	}
-	if got := oldCtx.Query("q"); got != "after" {
+	if got := oldCtx.Query("q").Get(); got != "after" {
 		t.Fatalf("disposed Context.Query = %q, want after", got)
 	}
-	if got := oldCtx.QueryValue("q").Get(); got != "after" {
-		t.Fatalf("disposed Context.QueryValue = %q, want after", got)
-	}
 	if oldCtx.queries != nil {
-		t.Fatal("disposed Context.query attached a derived computation to a dead owner")
+		t.Fatal("disposed Context.Query attached a derived computation to a dead owner")
+	}
+}
+
+func TestLocationEqualWithQueryAndNoSpuriousNotify(t *testing.T) {
+	t.Parallel()
+
+	u1, err := parseURL("/search?q=go&tag=a&tag=b#top")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u2, err := parseURL("/search?q=go&tag=a&tag=b#top")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l1 := u1.location()
+	l2 := u2.location()
+	l1.Entry = 3
+	l2.Entry = 3
+	if l1.parsed == l2.parsed {
+		t.Fatal("expected distinct cached parsedQuery pointers for test setup")
+	}
+	if !l1.Equal(l2) {
+		t.Fatalf("Location.Equal(%+v, %+v) = false, want true", l1, l2)
+	}
+	literal := Location{Path: "/search", RawQuery: "q=go&tag=a&tag=b", Fragment: "top", Entry: 3}
+	if !l1.Equal(literal) || !literal.Equal(l1) {
+		t.Fatal("Location.Equal must be symmetric and ignore cached parsed state")
+	}
+	if l1.Equal(Location{Path: "/other", RawQuery: "q=go&tag=a&tag=b", Fragment: "top", Entry: 3}) {
+		t.Fatal("different Path compared equal")
+	}
+	if l1.Equal(Location{Path: "/search", RawQuery: "q=go&tag=a", Fragment: "top", Entry: 3}) {
+		t.Fatal("different RawQuery compared equal")
+	}
+	if l1.Equal(Location{Path: "/search", RawQuery: "q=go&tag=a&tag=b", Fragment: "bot", Entry: 3}) {
+		t.Fatal("different Fragment compared equal")
+	}
+	if l1.Equal(Location{Path: "/search", RawQuery: "q=go&tag=a&tag=b", Fragment: "top", Entry: 4}) {
+		t.Fatal("different Entry compared equal")
+	}
+
+	// Verify r.loc uses WithEqual(Location.Equal) and drops redundant writes
+	// with freshly parsed query caches for the same URL and entry.
+	var runs int
+	r := New(Page("/search", func(c *Context) ggui.Widget {
+		txt := ggui.Derived(func(rd ggui.Read) string {
+			runs++
+			return rd.Get(c.Location()).String()
+		})
+		return widget.TextOf(txt)
+	}))
+	h := Memory("/search?q=go&tag=a")
+	r.History(h)
+	p := ggui.NewProbe(r.View(), ggui.Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	if runs != 1 {
+		t.Fatalf("initial runs = %d, want 1", runs)
+	}
+
+	// Re-delivering the exact same entry via traverse creates a fresh parsedQuery
+	// pointer, yet Location.Equal must suppress spurious re-notification.
+	r.traverse(h.Current())
+	p.Frame()
+	if runs != 1 {
+		t.Fatalf("redundant traverse re-notified subscribers: runs = %d, want 1", runs)
 	}
 }
