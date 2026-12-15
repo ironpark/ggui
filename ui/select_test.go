@@ -37,7 +37,7 @@ func TestSelectOverflowScrollsWithoutCollapsingOptions(t *testing.T) {
 		selectBox := ui.Select(value).Options(options).Name("Color")
 		var root ggui.Widget = widget.Column(selectBox).Align(widget.AlignStretch)
 		if above {
-			root = widget.Column(widget.Box().Height(180), selectBox).Align(widget.AlignStretch)
+			root = widget.Column(widget.EmptyBox().Height(180), selectBox).Align(widget.AlignStretch)
 		}
 		p := ggui.NewProbe(root, ggui.Sz(240, 220))
 		p.Tap("Color")

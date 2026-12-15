@@ -12,17 +12,12 @@ import (
 	"github.com/ironpark/ggui"
 )
 
-func TestStackPositionedDoesNotInflateBase(t *testing.T) {
+func TestStackOverDoesNotInflateBase(t *testing.T) {
 	t.Parallel()
 	var baseRect, toolbarRect ggui.Rect
 	base := probe(300, 120, &baseRect)
 	toolbar := probe(60, 24, &toolbarRect)
-	overlay := Positioned(Align(toolbar).Right().Top())
-	st := Stack(base, overlay)
-
-	if overlay.Child() == nil {
-		t.Fatal("Positioned.Child returned nil")
-	}
+	st := Stack(base).Over(Align(toolbar).Right().Top())
 
 	// Inside a bounded loose container (like Column in a 800x600 viewport),
 	// Stack hugs base (300x120) instead of inflating to 800x600.
@@ -40,7 +35,7 @@ func TestStackPositionedDoesNotInflateBase(t *testing.T) {
 
 	// Inside an unbounded vertical Scroll, bottom-right overlay still anchors to base's height.
 	var badgeRect ggui.Rect
-	inScroll := Stack(probe(200, 90, &baseRect), Positioned(Align(probe(30, 16, &badgeRect)).Right().Bottom()))
+	inScroll := Stack(probe(200, 90, &baseRect)).Over(Align(probe(30, 16, &badgeRect)).Right().Bottom())
 	sc := Scroll(inScroll)
 	scSize := sc.Layout(ggui.Loose(ggui.Sz(200, 400)), ggui.Env{})
 	sc.Paint(nil, ggui.Rct(ggui.Pt(0, 0), scSize))
@@ -48,76 +43,60 @@ func TestStackPositionedDoesNotInflateBase(t *testing.T) {
 		t.Fatalf("badge in Scroll painted at %+v, want (170,74) 30x16", badgeRect)
 	}
 
-	// Fallback: when every non-vacant child is Positioned, Stack sizes normally.
-	onlyPos := Stack(
-		ggui.If(ggui.Const(false), func() ggui.Widget { return Box().Size(500, 500) }),
-		Positioned(Box().Size(80, 45)),
-		Positioned(Box().Size(50, 70)),
-	)
-	if sz := onlyPos.Layout(ggui.Loose(ggui.Sz(400, 400)), ggui.Env{}); sz != ggui.Sz(80, 70) {
-		t.Fatalf("all-positioned fallback size = %+v, want {80 70}", sz)
+	// Empty Stack with only Over overlays does not inflate to loose bounds.
+	onlyOver := Stack().
+		Over(EmptyBox().Size(80, 45)).
+		Over(EmptyBox().Size(50, 70))
+	if sz := onlyOver.Layout(ggui.Loose(ggui.Sz(400, 400)), ggui.Env{}); sz != (ggui.Size{}) {
+		t.Fatalf("empty Stack with Over size = %+v, want {0 0}", sz)
 	}
 }
 
-func TestAlignPerAxisShrink(t *testing.T) {
+func TestAlignPerAxisHug(t *testing.T) {
 	t.Parallel()
 	var childRect ggui.Rect
 
-	// ShrinkHeight in a Column: fills width so Right() works, hugs child height.
-	ah := Align(probe(40, 24, &childRect)).Right().ShrinkHeight()
+	// HugY: fills width so Right() works, hugs child height.
+	ah := HugY(Align(probe(40, 24, &childRect)).Right())
 	sz := ah.Layout(ggui.Loose(ggui.Sz(200, 500)), ggui.Env{})
 	if sz != ggui.Sz(200, 24) {
-		t.Fatalf("ShrinkHeight size = %+v, want {200 24}", sz)
+		t.Fatalf("HugY size = %+v, want {200 24}", sz)
 	}
 	ah.Paint(nil, ggui.Rct(ggui.Pt(0, 0), sz))
 	if childRect != ggui.Rct(ggui.Pt(160, 0), ggui.Sz(40, 24)) {
-		t.Fatalf("ShrinkHeight childRect = %+v, want (160,0) 40x24", childRect)
+		t.Fatalf("HugY childRect = %+v, want (160,0) 40x24", childRect)
 	}
 
-	// ShrinkWidth: hugs child width, fills height so Bottom() works.
-	aw := Align(probe(40, 24, &childRect)).Bottom().ShrinkWidth()
+	// HugX: hugs child width, fills height so Bottom() works.
+	aw := HugX(Align(probe(40, 24, &childRect)).Bottom())
 	sz = aw.Layout(ggui.Loose(ggui.Sz(200, 500)), ggui.Env{})
 	if sz != ggui.Sz(40, 500) {
-		t.Fatalf("ShrinkWidth size = %+v, want {40 500}", sz)
+		t.Fatalf("HugX size = %+v, want {40 500}", sz)
 	}
 	aw.Paint(nil, ggui.Rct(ggui.Pt(0, 0), sz))
 	if childRect != ggui.Rct(ggui.Pt(0, 476), ggui.Sz(40, 24)) {
-		t.Fatalf("ShrinkWidth childRect = %+v, want (0,476) 40x24", childRect)
+		t.Fatalf("HugX childRect = %+v, want (0,476) 40x24", childRect)
 	}
 
-	// Shrink both axes under loose and minimum-constrained parents.
-	ab := Align(probe(40, 24, &childRect)).At(0.25, 0.5).Shrink()
+	// Hug both axes under loose and minimum-constrained parents.
+	ab := Hug(Align(probe(40, 24, &childRect)).At(0.25, 0.5))
 	if got := ab.Layout(ggui.Loose(ggui.Sz(200, 500)), ggui.Env{}); got != ggui.Sz(40, 24) {
-		t.Fatalf("Shrink loose size = %+v, want {40 24}", got)
+		t.Fatalf("Hug loose size = %+v, want {40 24}", got)
 	}
 	gotMin := ab.Layout(ggui.Constraints{MinW: 120, MinH: 64, MaxW: 200, MaxH: 500}, ggui.Env{})
 	if gotMin != ggui.Sz(120, 64) {
-		t.Fatalf("Shrink min-constrained size = %+v, want {120 64}", gotMin)
+		t.Fatalf("Hug min-constrained size = %+v, want {120 64}", gotMin)
 	}
 	ab.Paint(nil, ggui.Rct(ggui.Pt(0, 0), gotMin))
 	if childRect != ggui.Rct(ggui.Pt(20, 20), ggui.Sz(40, 24)) {
-		t.Fatalf("Shrink min-constrained childRect = %+v, want (20,20) 40x24", childRect)
-	}
-
-	// Property watching invalidates cached layout.
-	dyn := Align(Box().Size(30, 18)).Right()
-	p, measured, _ := measuredPropertyProbe(dyn)
-	defer p.Close()
-	p.Frame()
-	if *measured != ggui.Sz(600, 400) {
-		t.Fatalf("before ShrinkHeight = %+v, want {600 400}", *measured)
-	}
-	dyn.ShrinkHeight()
-	p.Frame()
-	if *measured != ggui.Sz(600, 18) {
-		t.Fatalf("after ShrinkHeight = %+v, want {600 18}", *measured)
+		t.Fatalf("Hug min-constrained childRect = %+v, want (20,20) 40x24", childRect)
 	}
 }
 
-func TestScrollCrossAxisSizingAndShrinkCross(t *testing.T) {
+func TestScrollCrossAxisSizingAndHugX(t *testing.T) {
 	t.Parallel()
 	// Horizontal scroll shrinks cross-axis height by default when MinH == 0.
-	hScroll := Scroll(Box().Size(900, 36)).Horizontal()
+	hScroll := Scroll(EmptyBox().Size(900, 36)).Horizontal()
 	if got := hScroll.Layout(ggui.Loose(ggui.Sz(300, 500)), ggui.Env{}); got != ggui.Sz(300, 36) {
 		t.Fatalf("Horizontal Scroll in loose bounds = %+v, want {300 36}", got)
 	}
@@ -126,24 +105,19 @@ func TestScrollCrossAxisSizingAndShrinkCross(t *testing.T) {
 		t.Fatalf("Horizontal Scroll in tight bounds = %+v, want {300 90}", got)
 	}
 	// Includes gutter lane on horizontal cross-axis height.
-	hGutter := Scroll(Box().Size(900, 36)).Horizontal().Gutter()
+	hGutter := Scroll(EmptyBox().Size(900, 36)).Horizontal().Gutter()
 	gSz := hGutter.Layout(ggui.Loose(ggui.Sz(300, 500)), ggui.Env{})
 	if gSz.W != 300 || gSz.H <= 36 {
 		t.Fatalf("Horizontal Scroll with Gutter = %+v, want W=300 and H>36", gSz)
 	}
 
-	// Vertical Scroll fills MaxW by default, and shrinks width with ShrinkCross().
-	vScroll := Scroll(Box().Size(140, 900))
-	p, measured, _ := measuredPropertyProbe(vScroll)
-	defer p.Close()
-	p.Frame()
-	if *measured != ggui.Sz(600, 400) {
-		t.Fatalf("Vertical Scroll default = %+v, want {600 400}", *measured)
+	// Vertical Scroll fills MaxW by default, and shrinks width with HugX.
+	vScroll := Scroll(EmptyBox().Size(140, 900))
+	if got := vScroll.Layout(ggui.Loose(ggui.Sz(600, 400)), ggui.Env{}); got != ggui.Sz(600, 400) {
+		t.Fatalf("Vertical Scroll default = %+v, want {600 400}", got)
 	}
-	vScroll.ShrinkCross()
-	p.Frame()
-	if *measured != ggui.Sz(140, 400) {
-		t.Fatalf("Vertical Scroll ShrinkCross = %+v, want {140 400}", *measured)
+	if got := HugX(vScroll).Layout(ggui.Loose(ggui.Sz(600, 400)), ggui.Env{}); got != ggui.Sz(140, 400) {
+		t.Fatalf("Vertical Scroll HugX = %+v, want {140 400}", got)
 	}
 }
 
@@ -306,7 +280,7 @@ func TestEstimatedExtentJumpAndScrollToKeyConvergence(t *testing.T) {
 func TestBoxDashedRoundedAndSharpBorder(t *testing.T) {
 	t.Parallel()
 	red := color.NRGBA{R: 255, A: 255}
-	box := Box().Size(120, 60).Border(4, red).Dashed(12, 10)
+	box := EmptyBox().Size(120, 60).Border(4, red).Dashed(12, 10)
 	img := ggfx.NewImage(140, 80)
 	defer img.Deallocate()
 	p := ggui.NewProbe(topLeft(Padding(box, 10)), ggui.Sz(140, 80))
@@ -358,7 +332,7 @@ func TestBoxDashedRoundedAndSharpBorder(t *testing.T) {
 	}
 
 	// Dashed(0, 0) on a fresh Box allocates no boxDeco.
-	plain := Box().Size(40, 20).Border(2, red).Dashed(0, 0)
+	plain := EmptyBox().Size(40, 20).Border(2, red).Dashed(0, 0)
 	if plain.deco != nil {
 		t.Fatal("Dashed(0, 0) allocated boxDeco on plain Box")
 	}
@@ -368,13 +342,13 @@ func TestNonModalPopupEscapePrecedence(t *testing.T) {
 	t.Parallel()
 	var events []string
 	modalOpen := ggui.State(true)
-	pop1 := Popup(Box().Size(40, 20), Box().Size(80, 40)).Modal(false).FocusOnOpen(false).OnClose(func() {
+	pop1 := Popup(EmptyBox().Size(40, 20), EmptyBox().Size(80, 40)).Modal(false).FocusOnOpen(false).OnClose(func() {
 		events = append(events, "pop1")
 	})
-	nested := Popup(Box().Size(40, 20), Box().Size(60, 30)).Modal(false).FocusOnOpen(false).OnClose(func() {
+	nested := Popup(EmptyBox().Size(40, 20), EmptyBox().Size(60, 30)).Modal(false).FocusOnOpen(false).OnClose(func() {
 		events = append(events, "nested")
 	})
-	pop2 := Popup(Box().Size(40, 20), nested).Modal(false).FocusOnOpen(false).OnClose(func() {
+	pop2 := Popup(EmptyBox().Size(40, 20), nested).Modal(false).FocusOnOpen(false).OnClose(func() {
 		events = append(events, "pop2")
 	})
 
@@ -427,7 +401,7 @@ func TestWrappersAutoFocusShortcutFadeEdgesSemantics(t *testing.T) {
 	t.Run("AutoFocus focuses once and never re-steals across rebuilds", func(t *testing.T) {
 		focused := ""
 		makeFocus := func(name string) *FocusWidget {
-			return Focus(Box().Size(60, 24)).OnFocus(func(on bool) {
+			return Focus(EmptyBox().Size(60, 24)).OnFocus(func(on bool) {
 				if on {
 					focused = name
 				} else if focused == name {
@@ -445,7 +419,7 @@ func TestWrappersAutoFocusShortcutFadeEdgesSemantics(t *testing.T) {
 				af := AutoFocus(f1).Key("primary-input").BindDisabled(disabled)
 				if n%2 == 1 {
 					// Move AutoFocus on odd rebuilds to verify Key retention.
-					return Column(Box().Size(10, 20), af, f2)
+					return Column(EmptyBox().Size(10, 20), af, f2)
 				}
 				return Column(af, f2)
 			})
@@ -486,7 +460,7 @@ func TestWrappersAutoFocusShortcutFadeEdgesSemantics(t *testing.T) {
 
 		pr := ggui.ProbeBuilder(func() ggui.Widget {
 			return ggui.If(shown, func() ggui.Widget {
-				return Shortcut(Box().Size(80, 30), saveChord, func() { saves++ }).
+				return Shortcut(EmptyBox().Size(80, 30), saveChord, func() { saves++ }).
 					Add(escChord, func() { cancels++ })
 			})
 		}, ggui.Sz(200, 100))
@@ -511,7 +485,7 @@ func TestWrappersAutoFocusShortcutFadeEdgesSemantics(t *testing.T) {
 	t.Run("FadeEdges fades all configured sides and skips layers when zero", func(t *testing.T) {
 		img := ggfx.NewImage(100, 80)
 		defer img.Deallocate()
-		fe := FadeEdges(Box().Size(100, 80).Fill(color.White), 0)
+		fe := FadeEdges(EmptyBox().Size(100, 80).Fill(color.White), 0)
 		pr := ggui.NewProbe(topLeft(fe), ggui.Sz(100, 80))
 		defer pr.Close()
 		pr.Draw(img)
@@ -597,7 +571,7 @@ func FuzzBoxDashedBorderGeometry(f *testing.F) {
 	f.Fuzz(func(t *testing.T, w, h, radius, other, border, dash, gap, shape float64) {
 		// Two radii, on opposite corners, so that corners differ.
 		corners := ggui.Corners{TopLeft: radius, TopRight: other, BottomRight: radius, BottomLeft: other}
-		box := Box().Size(w, h).Corners(corners).Border(border, red).Dashed(dash, gap)
+		box := EmptyBox().Size(w, h).Corners(corners).Border(border, red).Dashed(dash, gap)
 		sz := box.Layout(ggui.Loose(ggui.Sz(500, 500)), ggui.Env{})
 		at := ggui.Rct(ggui.Pt(3, 5), sz)
 		var dst ggui.Canvas

@@ -19,9 +19,9 @@ func TestARowAppearingEasesInInPart(t *testing.T) {
 		rows := ggui.State([]int{1})
 		return func() ggui.Widget {
 				list := widget.EachKeyed(rows, func(i int) int { return i }, func(_ int, item widget.EachItem[int]) ggui.Widget {
-					return widget.Box().Size(120, 24).Fill(red)
+					return widget.EmptyBox().Size(120, 24).Fill(red)
 				}).Space(0.5).Transition(func(w ggui.Widget) *widget.TransitionWidget { return widget.Transition(w).Fade().Slide(-16, 0) })
-				return widget.Column(widget.Box().Size(100, 20).Fill(blue), widget.Expanded(widget.Scroll(list)))
+				return widget.Column(widget.EmptyBox().Size(100, 20).Fill(blue), widget.Expanded(widget.Scroll(list)))
 			}, func(*ggui.WindowProbe) {
 				ggui.Append(rows, 2)
 			}
@@ -41,8 +41,8 @@ func TestARowAppearingEasesInInPart(t *testing.T) {
 func TestATooltipOpeningAtItsDelayShowsWhole(t *testing.T) {
 	sameAsWhole(t, ggui.Sz(240, 160), func() (ggui.Builder, func(*ggui.WindowProbe)) {
 		return func() ggui.Widget {
-				anchor := widget.Box().Size(60, 24).Fill(blue)
-				return topLeft(widget.Column(ui.Tooltip(anchor, "A tip that runs past its anchor"), widget.Box().Size(200, 80).Fill(green)))
+				anchor := widget.EmptyBox().Size(60, 24).Fill(blue)
+				return topLeft(widget.Column(ui.Tooltip(anchor, "A tip that runs past its anchor"), widget.EmptyBox().Size(200, 80).Fill(green)))
 			}, func(p *ggui.WindowProbe) {
 				p.Move(ggui.Pt(30, 12))
 			}
@@ -57,9 +57,9 @@ func TestARowLeavingEasesOut(t *testing.T) {
 		rows := ggui.State([]int{1, 2, 3})
 		return func() ggui.Widget {
 				list := widget.EachKeyed(rows, func(i int) int { return i }, func(k int, _ widget.EachItem[int]) ggui.Widget {
-					return widget.Box().Size(120, 24).Fill([]color.Color{red, green, blue}[k-1])
+					return widget.EmptyBox().Size(120, 24).Fill([]color.Color{red, green, blue}[k-1])
 				}).Space(0.5).Transition(func(w ggui.Widget) *widget.TransitionWidget { return widget.Transition(w).Fade().Slide(-16, 0) })
-				return widget.Column(widget.Box().Size(100, 20).Fill(gray), widget.Expanded(widget.Scroll(list)))
+				return widget.Column(widget.EmptyBox().Size(100, 20).Fill(gray), widget.Expanded(widget.Scroll(list)))
 			}, func(*ggui.WindowProbe) {
 				ggui.Remove(rows, func(i int) bool { return i == 2 })
 			}

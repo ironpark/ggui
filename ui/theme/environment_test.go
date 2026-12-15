@@ -50,7 +50,7 @@ func TestBindUpdatesCachedLayoutAndTrackedReaders(t *testing.T) {
 	p.Close()
 	dark.Set(true)
 	// Closing the owner must dispose Bind; a new frame flushes pending work.
-	next := ggui.NewProbe(widget.Box(), ggui.Sz(10, 10))
+	next := ggui.NewProbe(widget.EmptyBox(), ggui.Sz(10, 10))
 	defer next.Close()
 	next.Frame()
 	if ggui.Untrack(theme.Use).Bg != theme.Default().Bg {

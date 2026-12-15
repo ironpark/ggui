@@ -166,6 +166,8 @@ type textOpts struct {
 	formatArgs    []any
 	styleKey      ggui.EnvKey[ggui.TextStyle]
 	styleFallback ggui.TextStyle
+	colorSrc      ggui.Source[color.Color]
+	env           ggui.Env
 }
 
 // options returns the Text's textOpts, making them on first use.
@@ -252,14 +254,25 @@ func (t *TextWidget) Style(ts ggui.TextStyle) *TextWidget {
 	return t
 }
 
-// Color sets the text color; nil inherits. Changing one color for another
-// is paint-only, so a control can recolor its label as the pointer moves
-// over it without laying it out again.
+// Color sets the text color and detaches any BindColor source; nil inherits.
+// Changing one color for another is paint-only, so a control can recolor its
+// label as the pointer moves over it without laying it out again.
 func (t *TextWidget) Color(c color.Color) *TextWidget {
+	if t.opts != nil {
+		t.opts.colorSrc = nil
+	}
 	if t.rich != nil || (c == nil) != (t.style.Color == nil) || ggui.IsEnvColor(c) || ggui.IsEnvColor(t.style.Color) {
 		defer property.Watch(&t.props, &t.style)()
 	}
 	t.style.Color = c
+	return t
+}
+
+// BindColor follows a non-nil text color source on the Paint channel,
+// triggering a partial repaint without re-running Layout when it changes.
+func (t *TextWidget) BindColor(src ggui.Source[color.Color]) *TextWidget {
+	property.Require(src, "BindColor")
+	t.options().colorSrc = src
 	return t
 }
 
@@ -445,6 +458,7 @@ func (t *TextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	var opts textOpts
 	if t.opts != nil {
+		t.opts.env = env
 		opts = *t.opts
 	}
 	if t.formatted {
@@ -582,6 +596,13 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, pla
 	if t.value != "" && !dst.Named(r) {
 		dst.Leaf(r, ggui.SemanticsNode{Role: roleOr(t.role, ggui.RoleText), Name: t.value})
 	}
+	var col color.Color
+	if t.opts != nil && t.opts.colorSrc != nil {
+		col = ggui.ResolveColor(readPaintSource(r, t.opts.colorSrc), t.opts.env)
+	}
+	if col == nil {
+		col = xutil.Pick(t.style.Color != nil && !ggui.IsEnvColor(t.style.Color), t.style.Color, t.current().Color)
+	}
 	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
 		return
 	}
@@ -592,7 +613,6 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, pla
 	face := t.faceAt(scale)
 	op := &t.drawOp
 	*op = text.DrawOptions{}
-	col := xutil.Pick(t.style.Color != nil && !ggui.IsEnvColor(t.style.Color), t.style.Color, t.current().Color)
 	op.ColorScale.ScaleWithColor(col)
 	align := xutil.Pick(t.alignSet, t.align, startAlign(t.dir()))
 	for i, line := range t.lines {
@@ -661,7 +681,10 @@ type StyledWidget struct {
 // win over it.
 //
 //	Styled(Column(Text("a"), Text("b"))).Color(muted).Size(12)
-func Styled(child ggui.Widget) *StyledWidget { return &StyledWidget{child: child} }
+func Styled(child ggui.Widget) *StyledWidget {
+	mustChild("Styled", child)
+	return &StyledWidget{child: child}
+}
 
 // Style merges ts onto the style the subtree inherits.
 func (s *StyledWidget) Style(ts ggui.TextStyle) *StyledWidget {

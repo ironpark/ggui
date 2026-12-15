@@ -94,7 +94,7 @@ func TestScrollOffsetBinding(t *testing.T) {
 func TestScrollDoesNotConsumeWheelWithNothingToScroll(t *testing.T) {
 	t.Parallel()
 	var got ggui.Point
-	s := Pointer(Scroll(Box().Size(10, 10))).OnScroll(func(d ggui.Point) { got = d })
+	s := Pointer(Scroll(EmptyBox().Size(10, 10))).OnScroll(func(d ggui.Point) { got = d })
 	p := ggui.NewProbe(s, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Scroll(ggui.Pt(5, 5), ggui.Pt(0, -1))
@@ -107,11 +107,11 @@ func TestFillingWidgetsFallBackToContentWhenUnbounded(t *testing.T) {
 	t.Parallel()
 	unb := ggui.Constraints{MaxW: 100, MaxH: ggui.Unbounded}
 	cases := map[string]ggui.Widget{
-		"align":   Align(Box().Size(10, 10)),
-		"stack":   Stack(Box().Size(10, 10)).Expand(),
-		"justify": Column(Box().Size(10, 10)).Justify(JustifyCenter),
-		"stretch": Row(Box().Size(10, 10)).Align(AlignStretch),
-		"flex":    Column(Expanded(Box().Size(10, 10))),
+		"align":   Align(EmptyBox().Size(10, 10)),
+		"stack":   Stack(EmptyBox().Size(10, 10)).Expand(),
+		"justify": Column(EmptyBox().Size(10, 10)).Justify(JustifyCenter),
+		"stretch": Row(EmptyBox().Size(10, 10)).Align(AlignStretch),
+		"flex":    Column(Expanded(EmptyBox().Size(10, 10))),
 	}
 	for name, w := range cases {
 		got := w.Layout(unb, ggui.Env{})
@@ -123,7 +123,7 @@ func TestFillingWidgetsFallBackToContentWhenUnbounded(t *testing.T) {
 
 func TestScrollBarFollowsEnvironmentAndPreservesOverrides(t *testing.T) {
 	t.Parallel()
-	s := Scroll(Box().Size(100, 300))
+	s := Scroll(EmptyBox().Size(100, 300))
 	for _, style := range []ggui.ScrollStyle{{Color: color.Black}, {Color: color.White}} {
 		s.Layout(ggui.Tight(ggui.Sz(100, 100)), ggui.Env{}.With(ggui.ScrollStyleKey, style))
 		if s.bar != style.Color {
@@ -158,7 +158,7 @@ func TestScrollThumbDrag(t *testing.T) {
 		if horizontal {
 			content = ggui.Sz(500, 100)
 		}
-		s := Scroll(Tap(Box().Size(content.W, content.H), func() { taps++ })).BindOffset(offset)
+		s := Scroll(Tap(EmptyBox().Size(content.W, content.H), func() { taps++ })).BindOffset(offset)
 		if horizontal {
 			s.Horizontal()
 		}
@@ -195,7 +195,7 @@ func TestScrollThumbDrag(t *testing.T) {
 
 func TestScrollHiddenAndTinyThumb(t *testing.T) {
 	t.Parallel()
-	s := Scroll(Box().Size(100, 500)).Bar(nil)
+	s := Scroll(EmptyBox().Size(100, 500)).Bar(nil)
 	p := ggui.NewProbe(s, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
@@ -212,7 +212,7 @@ func TestScrollHiddenAndTinyThumb(t *testing.T) {
 
 func TestScrollThumbHoverAndDragFeedback(t *testing.T) {
 	t.Parallel()
-	s := Scroll(Box().Size(100, 500))
+	s := Scroll(EmptyBox().Size(100, 500))
 	p := ggui.NewProbe(s, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
@@ -243,7 +243,7 @@ func TestScrollFollowEnd(t *testing.T) {
 		var s *ScrollWidget // the one built last
 		p := ggui.ProbeBuilder(func() ggui.Widget {
 			rebuild.Get()
-			s = Scroll(ggui.Reactive(func() ggui.Widget { return Box().Size(50, float64(lines.Get()*20)) })).FollowEnd()
+			s = Scroll(ggui.Reactive(func() ggui.Widget { return EmptyBox().Size(50, float64(lines.Get()*20)) })).FollowEnd()
 			if bound {
 				s.BindOffset(pos)
 			}
@@ -288,7 +288,7 @@ func TestScrollFollowEndAcrossContentRebuilds(t *testing.T) {
 		var current *ScrollWidget
 		p := ggui.ProbeBuilder(func() ggui.Widget {
 			return Column(Text("header"), ggui.View(lines, func(n int) ggui.Widget {
-				current = Scroll(Box().Size(50, float64(n*20))).FollowEnd()
+				current = Scroll(EmptyBox().Size(50, float64(n*20))).FollowEnd()
 				if bound {
 					current.BindOffset(pos)
 				}
@@ -468,7 +468,7 @@ func TestScrollControllerScrollsToAKeyedRow(t *testing.T) {
 		for i := range list {
 			list[i] = i * 7
 		}
-		each := EachKeyed(ggui.State(list), func(v int) int { return v }, func(int, EachItem[int]) ggui.Widget { return Box().Size(100, 20) })
+		each := EachKeyed(ggui.State(list), func(v int) int { return v }, func(int, EachItem[int]) ggui.Widget { return EmptyBox().Size(100, 20) })
 		if virtual {
 			each.ItemExtent(20)
 		}
@@ -663,11 +663,11 @@ func TestRevealTakesOverFromAnEasedScroll(t *testing.T) {
 func wheeled(config func(*ScrollWidget)) (*ggui.WindowProbe, *ScrollController) {
 	sc := &ScrollController{}
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		s := Scroll(Box().Size(100, 2000)).Controller(sc)
+		s := Scroll(EmptyBox().Size(100, 2000)).Controller(sc)
 		if config != nil {
 			config(s)
 		}
-		return Row(Box(s).Size(100, 100), Box().Size(100, 100))
+		return Row(Box(s).Size(100, 100), EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 	p.Run(frameTime, 10)
 	return p, sc
@@ -761,7 +761,7 @@ func TestATrackpadsScrollIsFollowedAtOnce(t *testing.T) {
 func TestAWheelsNotchJumpsUnderReducedMotionAndSpeedSetsItsDistance(t *testing.T) {
 	sc := &ScrollController{}
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, Box(Scroll(Box().Size(100, 2000)).Controller(sc)).Size(100, 100))
+		return ggui.Provide(ggui.ReducedMotionKey, true, Box(Scroll(EmptyBox().Size(100, 2000)).Controller(sc)).Size(100, 100))
 	}, ggui.Sz(200, 100))
 	p.Run(frameTime, 10)
 	p.Wheel(ggui.Pt(50, 50), ggui.Pt(0, -1), 100)
@@ -784,8 +784,8 @@ func TestAWheelsNotchJumpsUnderReducedMotionAndSpeedSetsItsDistance(t *testing.T
 func TestAWheelsNotchAtTheEndGoesToTheScrollAround(t *testing.T) {
 	inner, outer := &ScrollController{}, &ScrollController{}
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		in := Box(Scroll(Box().Size(100, 150)).Controller(inner)).Size(100, 100)
-		return Scroll(Column(in, Box().Size(100, 2000))).Controller(outer)
+		in := Box(Scroll(EmptyBox().Size(100, 150)).Controller(inner)).Size(100, 100)
+		return Scroll(Column(in, EmptyBox().Size(100, 2000))).Controller(outer)
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Run(frameTime, 10)
@@ -919,7 +919,7 @@ func TestScrollbarThumbTakesItsThicknessAndMarginFromTheStyle(t *testing.T) {
 // the outer must not adopt the inner's offset as a rebuilt scroll would.
 func TestNestedScrollsOfOneViewportKeepTheirOwnOffsets(t *testing.T) {
 	var x, y ScrollController
-	inner := Scroll(Box().Size(600, 900)).Horizontal().Controller(&x)
+	inner := Scroll(EmptyBox().Size(600, 900)).Horizontal().Controller(&x)
 	outer := Scroll(inner).Controller(&y)
 	p := ggui.NewWindowProbe(func() ggui.Widget { return outer }, ggui.Sz(300, 300))
 	defer p.Close()
@@ -945,7 +945,7 @@ func TestScrollTakesARoundingErrorOfOverflowForNone(t *testing.T) {
 		t.Fatal("the sum no longer loses a rounding error; pick another")
 	}
 	var got ggui.Point
-	s := Scroll(Box().Size(100, body))
+	s := Scroll(EmptyBox().Size(100, body))
 	w := Pointer(s).OnScroll(func(d ggui.Point) { got = d })
 	p := ggui.NewProbe(w, ggui.Sz(100, total-header))
 	defer p.Close()
@@ -957,7 +957,7 @@ func TestScrollTakesARoundingErrorOfOverflowForNone(t *testing.T) {
 	if got != (ggui.Point{X: 0, Y: -1}) {
 		t.Fatalf("the wheel did not fall through: got %v", got)
 	}
-	tall := Scroll(Box().Size(100, 101))
+	tall := Scroll(EmptyBox().Size(100, 101))
 	q := ggui.NewProbe(tall, ggui.Sz(100, 100))
 	defer q.Close()
 	q.Frame()
@@ -968,7 +968,7 @@ func TestScrollTakesARoundingErrorOfOverflowForNone(t *testing.T) {
 
 func TestTabScrollsTheTargetIntoView(t *testing.T) {
 	t.Parallel()
-	items := Column(Focus(Box().Size(50, 50)), Focus(Box().Size(50, 50)), Focus(Box().Size(50, 50)))
+	items := Column(Focus(EmptyBox().Size(50, 50)), Focus(EmptyBox().Size(50, 50)), Focus(EmptyBox().Size(50, 50)))
 	sc := Scroll(items)
 	p := ggui.NewProbe(sc, ggui.Sz(50, 70))
 	defer p.Close()
@@ -1026,7 +1026,7 @@ func TestFocusRefFocusedAfterScrollingIntoView(t *testing.T) {
 	refs := make([]ggui.FocusRef, 30)
 	rows := make([]ggui.Widget, len(refs))
 	for i := range rows {
-		rows[i] = refs[i].Attach(Focus(Box().Size(100, 20)))
+		rows[i] = refs[i].Attach(Focus(EmptyBox().Size(100, 20)))
 	}
 	p := ggui.NewProbe(Scroll(Column(rows...)), ggui.Sz(100, 100))
 	defer p.Close()
@@ -1046,7 +1046,7 @@ func TestScrollAdoptsOffsetAcrossRebuild(t *testing.T) {
 	var s *ScrollWidget // the one built last
 	p := ggui.NewProbe(ggui.Reactive(func() ggui.Widget {
 		dep.Get()
-		s = Scroll(Box().Size(50, 500))
+		s = Scroll(EmptyBox().Size(50, 500))
 		return s
 	}), ggui.Sz(50, 100))
 	defer p.Close()
@@ -1067,7 +1067,7 @@ func TestScrollAdoptsOffsetAcrossRebuild(t *testing.T) {
 
 func TestTabReachesAControlOutsideTheScrollWindow(t *testing.T) {
 	t.Parallel()
-	items := Column(Focus(Box().Size(50, 50)), Focus(Box().Size(50, 50)), Focus(Box().Size(50, 50)))
+	items := Column(Focus(EmptyBox().Size(50, 50)), Focus(EmptyBox().Size(50, 50)), Focus(EmptyBox().Size(50, 50)))
 	sc := Scroll(items)
 	p := ggui.NewProbe(sc, ggui.Sz(50, 40))
 	defer p.Close()
@@ -1084,7 +1084,7 @@ func TestRetainKeepsTheFocusedRow(t *testing.T) {
 	list := EachKeyed(items, func(i int) int { return i }, func(_ int, rowItem EachItem[int]) ggui.Widget {
 		r := rowItem.Value
 		built[r.Get()]++
-		return Focus(Box().Size(50, 10))
+		return Focus(EmptyBox().Size(50, 10))
 	}).ItemExtent(10).Retain(1)
 	sc := Scroll(list)
 	p := ggui.NewProbe(sc, ggui.Sz(50, 30))
@@ -1109,7 +1109,7 @@ func TestRetainKeepsTheFocusedRow(t *testing.T) {
 func TestScrollOffsetDetachesAndClampsLocalPosition(t *testing.T) {
 	t.Parallel()
 	source := ggui.State(10.0)
-	scroll := Scroll(Box().Size(20, 600)).BindOffset(source)
+	scroll := Scroll(EmptyBox().Size(20, 600)).BindOffset(source)
 	p := ggui.NewProbe(scroll, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
@@ -1140,7 +1140,7 @@ func TestScrollOffsetDetachesAndClampsLocalPosition(t *testing.T) {
 // A scroll's thumb gives the same ID frame after frame without boxing it
 // anew, and a new one once what it is made of changes.
 func TestScrollThumbHitIDAllocatesNothing(t *testing.T) {
-	s := Scroll(Box())
+	s := Scroll(EmptyBox())
 	s.rect = ggui.Rct(ggui.Pt(0, 0), ggui.Sz(10, 10))
 	h := scrollThumb{s}
 	first := h.HitID()
@@ -1165,7 +1165,7 @@ func TestScrollThumbHitIDAllocatesNothing(t *testing.T) {
 func TestScrollFrameBoxesItsViewportOnce(t *testing.T) {
 	painted := map[int]ggui.Rect{}
 	offset := ggui.State(0.0)
-	s := Scroll(Column(Box().Size(50, 500))).BindOffset(offset)
+	s := Scroll(Column(EmptyBox().Size(50, 500))).BindOffset(offset)
 	for range 4 {
 		frame(s, painted)
 	}
@@ -1198,7 +1198,7 @@ func TestPerformFocusesAndScrollsIntoView(t *testing.T) {
 	w := &field{}
 	w.Role = ggui.RoleTextField
 	w.SetName("Name")
-	tall := Column(Box().Size(40, 200), w)
+	tall := Column(EmptyBox().Size(40, 200), w)
 	p := ggui.NewProbe(Scroll(tall), ggui.Sz(100, 60))
 	defer p.Close()
 	field, ok := p.Semantics().Find(ggui.RoleTextField, "Name")
@@ -1226,7 +1226,7 @@ func TestPerformFocusesAndScrollsIntoView(t *testing.T) {
 func TestScrollFollowsATouchPan(t *testing.T) {
 	t.Parallel()
 	taps, ups, drags := 0, 0, 0
-	child := Pointer(Box().Size(100, 400)).OnTap(func() { taps++ }).OnUp(func(ggui.PointerEvent) { ups++ }).OnDrag(func(ggui.PointerEvent) { drags++ })
+	child := Pointer(EmptyBox().Size(100, 400)).OnTap(func() { taps++ }).OnUp(func(ggui.PointerEvent) { ups++ }).OnDrag(func(ggui.PointerEvent) { drags++ })
 	s := Scroll(child).Speed(99)
 	p := ggui.NewProbe(s, ggui.Sz(100, 100))
 	defer p.Close()
@@ -1250,7 +1250,7 @@ func TestScrollFollowsATouchPan(t *testing.T) {
 		t.Fatalf("taps %d, releases %d; want the pan to have released the press without a tap", taps, ups)
 	}
 	drags = 0
-	across := Scroll(Pointer(Box().Size(100, 400)).OnDrag(func(ggui.PointerEvent) { drags++ }))
+	across := Scroll(Pointer(EmptyBox().Size(100, 400)).OnDrag(func(ggui.PointerEvent) { drags++ }))
 	q := ggui.NewProbe(across, ggui.Sz(100, 100))
 	defer q.Close()
 	q.TouchDown(ggui.Pt(10, 50))
@@ -1267,8 +1267,8 @@ func TestScrollFollowsATouchPan(t *testing.T) {
 func TestATrackpadsGestureStaysWithTheScrollThatTookIt(t *testing.T) {
 	inner, outer := &ScrollController{}, &ScrollController{}
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		in := Box(Scroll(Box().Size(100, 150)).Controller(inner)).Size(100, 100)
-		return Scroll(Column(in, Box().Size(100, 2000))).Controller(outer)
+		in := Box(Scroll(EmptyBox().Size(100, 150)).Controller(inner)).Size(100, 100)
+		return Scroll(Column(in, EmptyBox().Size(100, 2000))).Controller(outer)
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Run(frameTime, 10)
@@ -1346,7 +1346,7 @@ func TestScrollEasingThroughRowsMeasuredAsTheyComeSettles(t *testing.T) {
 	offset := ggui.State(0.0)
 	sc := &ScrollController{}
 	list := EachKeyed(items, func(k int) int { return k }, func(k int, _ EachItem[int]) ggui.Widget {
-		return Box().Size(50, float64(40+k%7*30))
+		return EmptyBox().Size(50, float64(40+k%7*30))
 	}).Gap(6).Stretch().EstimatedExtent(12)
 	s := Scroll(Box(Column(list).Stretch()).Pad(18, 0)).FollowEnd().Controller(sc).BindOffset(offset)
 	p := ggui.NewProbe(s, ggui.Sz(300, 400))
@@ -1405,7 +1405,7 @@ func TestScrollEasingPastWhatItsContentReachesSettles(t *testing.T) {
 
 func TestScrollThumbDragUpdatesDirAndStickyRelayoutsNarrowerOnly(t *testing.T) {
 	t.Parallel()
-	s := Scroll(Box().Size(100, 400)).Paging()
+	s := Scroll(EmptyBox().Size(100, 400)).Paging()
 	p := ggui.NewProbe(s, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
@@ -1489,7 +1489,7 @@ func TestScrollFollowEndWheelStepScrollsBack(t *testing.T) {
 	var sc ScrollController
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		return Scroll(ggui.Reactive(func() ggui.Widget {
-			return Box().Size(100, float64(lines.Get()*20))
+			return EmptyBox().Size(100, float64(lines.Get()*20))
 		})).FollowEnd().Controller(&sc)
 	}, ggui.Sz(100, 100))
 	defer p.Close()
@@ -1531,7 +1531,7 @@ func TestScrollFollowEndWheelStepScrollsBack(t *testing.T) {
 func TestScrollFollowEndControllerScrollToMovesAway(t *testing.T) {
 	var sc ScrollController
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return Scroll(Box().Size(100, 600)).FollowEnd().Controller(&sc)
+		return Scroll(EmptyBox().Size(100, 600)).FollowEnd().Controller(&sc)
 	}, ggui.Sz(100, 100))
 	defer p.Close()
 
@@ -1554,7 +1554,7 @@ func TestScrollFollowEndRebuildDuringWheelStepDoesNotSnapBack(t *testing.T) {
 	var sc ScrollController
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		n := lines.Get()
-		return Scroll(Box().Size(100, float64(n*20))).FollowEnd().Controller(&sc)
+		return Scroll(EmptyBox().Size(100, float64(n*20))).FollowEnd().Controller(&sc)
 	}, ggui.Sz(100, 100))
 	defer p.Close()
 

@@ -179,7 +179,7 @@ func TestKeyedDrawerReleaseWithoutDragFrameKeepsReleaseHeight(t *testing.T) {
 	var drawer *ui.SheetWidget
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		drawer = ui.Drawer(open, widget.Box().Size(300, 200)).Size(200).HandleBar(true).Key("d")
+		drawer = ui.Drawer(open, widget.EmptyBox().Size(300, 200)).Size(200).HandleBar(true).Key("d")
 		return widget.Column(widget.Text("page"), drawer)
 	}, ggui.Sz(400, 400))
 	defer p.Close()

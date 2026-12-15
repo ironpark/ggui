@@ -30,7 +30,7 @@ func (f fadedCard) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // window, a shadow drawn past the Rect included, scaled or not.
 func TestALayerBoundedToItsRectShowsAsTheWholeWindowsDoes(t *testing.T) {
 	render := func(bounded bool, scale float64) []uint8 {
-		card := widget.Box().Size(40, 20).Fill(color.White).Radius(4).Shadow(ggui.ShadowStyle{Offset: ggui.Pt(0, 6), Blur: 16, Color: color.NRGBA{0, 0, 0, 0xa0}})
+		card := widget.EmptyBox().Size(40, 20).Fill(color.White).Radius(4).Shadow(ggui.ShadowStyle{Offset: ggui.Pt(0, 6), Blur: 16, Color: color.NRGBA{0, 0, 0, 0xa0}})
 		size := ggui.Sz(200, 120)
 		p := ggui.NewProbe(widget.Box(widget.Center(fadedCard{card, bounded})).Fill(color.NRGBA{40, 60, 80, 255}), size)
 		defer p.Close()

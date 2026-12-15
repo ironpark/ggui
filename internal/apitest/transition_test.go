@@ -428,10 +428,10 @@ func TestASwitcherInAScrollPaintsWithinItsViewport(t *testing.T) {
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		sw := widget.Switcher(key, func(k int) ggui.Widget {
 			ggui.OnCleanup(func() { disposed++ })
-			return widget.Box().Size(80, float64(20+10*k))
+			return widget.EmptyBox().Size(80, float64(20+10*k))
 		}).Slide(0, 10)
-		pane := widget.Box(widget.Scroll(widget.Column(sw, widget.Box().Size(100, 400)))).Size(100, 100)
-		return widget.Row(pane, widget.Box().Size(100, 100))
+		pane := widget.Box(widget.Scroll(widget.Column(sw, widget.EmptyBox().Size(100, 400)))).Size(100, 100)
+		return widget.Row(pane, widget.EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Run(16*time.Millisecond, 10)
@@ -464,8 +464,8 @@ func TestAnAnimatedBoxEasesInAWindowsFramesWithinAScroll(t *testing.T) {
 	var got ggui.Rect
 	box := widget.AnimatedBox(probe(0, 0, &got)).Width(80).BindHeight(height).Duration(100 * time.Millisecond)
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		pane := widget.Box(widget.Scroll(widget.Column(box, widget.Box().Size(100, 400)))).Size(100, 100)
-		return widget.Row(pane, widget.Box().Size(100, 100))
+		pane := widget.Box(widget.Scroll(widget.Column(box, widget.EmptyBox().Size(100, 400)))).Size(100, 100)
+		return widget.Row(pane, widget.EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Run(16*time.Millisecond, 10)

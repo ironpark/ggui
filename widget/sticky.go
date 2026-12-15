@@ -32,6 +32,8 @@ type StickyWidget struct {
 //		widget.Sticky(ui.Title("B"), widget.List(bs, row)),
 //	).Stretch())
 func Sticky(header, body ggui.Widget) *StickyWidget {
+	mustChild("Sticky", header)
+	mustChild("Sticky", body)
 	return &StickyWidget{header: header, body: body}
 }
 

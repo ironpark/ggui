@@ -97,12 +97,12 @@ func TestPopupVirtualListMountsBoundedRows(t *testing.T) {
 	list := Scroll(
 		EachKeyed(src, func(n int) int { return n }, func(_ int, item EachItem[int]) ggui.Widget {
 			built.Add(1)
-			return Box().Size(160, 32)
+			return EmptyBox().Size(160, 32)
 		}).ItemExtent(32),
 	)
 
-	popup := Popup(Box().Size(100, 24), list)
-	pr := ggui.NewProbe(Column(Box().Size(10, 40), popup), ggui.Sz(400, 320))
+	popup := Popup(EmptyBox().Size(100, 24), list)
+	pr := ggui.NewProbe(Column(EmptyBox().Size(10, 40), popup), ggui.Sz(400, 320))
 	defer pr.Close()
 
 	popup.Show()

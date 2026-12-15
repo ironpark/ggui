@@ -34,7 +34,7 @@ func TestRememberKeepsValuesAcrossRebuilds(t *testing.T) {
 						return ggui.State(k)
 					})
 				}
-				return widget.Box()
+				return widget.EmptyBox()
 			})
 		})
 	}, ggui.Sz(100, 100))
@@ -82,7 +82,7 @@ func TestRememberScopesByComponentAndType(t *testing.T) {
 				if i == 0 {
 					str = ggui.Remember("k", func() *ggui.StateValue[string] { return ggui.State("s") })
 				}
-				return widget.Box()
+				return widget.EmptyBox()
 			})
 		}
 		return widget.Column(cell(0), ggui.If(show, func() ggui.Widget { return cell(1) }))
@@ -977,7 +977,7 @@ func TestEffectDisposedBeforeFirstRunAndUntrackedCleanup(t *testing.T) {
 		stop()
 		stop()
 		ggui.Effect(func() ggui.Cleanup { trigger.Get(); runs++; return func() { other.Get() } })
-		return widget.Box()
+		return widget.EmptyBox()
 	}, ggui.Sz(10, 10))
 	defer p.Close()
 	p.Frame()
@@ -1021,7 +1021,7 @@ func TestIfFactoryLifetimeAndConfiguration(t *testing.T) {
 	if created != 2 || cleaned != 1 || local.Get() != 0 {
 		t.Fatal("branch lifetime incorrect")
 	}
-	assertPanics(t, func() { branch.Else(func() ggui.Widget { return widget.Box() }) })
+	assertPanics(t, func() { branch.Else(func() ggui.Widget { return widget.EmptyBox() }) })
 }
 
 func TestEachPositionKeyIndexAndEmptyLifetime(t *testing.T) {
@@ -1078,7 +1078,7 @@ func TestDerivedEqualityAndMeasurementTracking(t *testing.T) {
 	runs := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		v := ggui.Derived(func(ggui.Read) []int { return []int{n.Get() % 2} }).WithEqual(slices.Equal[[]int])
-		return ggui.View(v, func([]int) ggui.Widget { runs++; return widget.Box() })
+		return ggui.View(v, func([]int) ggui.Widget { runs++; return widget.EmptyBox() })
 	}, ggui.Sz(10, 10))
 	defer p.Close()
 	p.Frame()
@@ -1094,7 +1094,7 @@ func TestPublicEffectCycleReportsItsOrigin(t *testing.T) {
 	n := ggui.State(0)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		ggui.Effect(func() ggui.Cleanup { n.Set(n.Get() + 1); return nil })
-		return widget.Box()
+		return widget.EmptyBox()
 	}, ggui.Sz(10, 10))
 	defer p.Close()
 	defer func() {
@@ -1134,7 +1134,7 @@ func TestEachEmptyBranchLaidOutAfterExitTransition(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.EachKeyed(items, func(n int) int { return n }, func(int, widget.EachItem[int]) ggui.Widget {
 			ggui.OnCleanup(func() { cleaned++ })
-			return widget.Box().Size(10, 10)
+			return widget.EmptyBox().Size(10, 10)
 		}).Transition(func(w ggui.Widget) *widget.TransitionWidget {
 			return widget.Transition(w).Fade().Duration(time.Millisecond)
 		}).
@@ -1159,7 +1159,7 @@ func TestViewFollowsOnlyItsValue(t *testing.T) {
 	value, other := ggui.State(0), ggui.State(0)
 	builds := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.View(value, func(int) ggui.Widget { builds++; other.Get(); return widget.Box() })
+		return ggui.View(value, func(int) ggui.Widget { builds++; other.Get(); return widget.EmptyBox() })
 	}, ggui.Size{W: 100, H: 100})
 	defer p.Close()
 	p.Frame()
@@ -1187,7 +1187,7 @@ func TestPeekDoesNotSubscribe(t *testing.T) {
 			ggui.Peek(d)
 			return nil
 		})
-		return widget.Box()
+		return widget.EmptyBox()
 	}, ggui.Sz(10, 10))
 	defer p.Close()
 	p.Frame()
@@ -1225,9 +1225,9 @@ func TestBooleanCombinators(t *testing.T) {
 // Responsive lays out the arrangement its width calls for, and the two may
 // share a widget.
 func TestResponsivePicksAnArrangementByWidth(t *testing.T) {
-	shared := widget.Box().Size(40, 20)
-	wide := widget.Row(shared, widget.Box().Size(40, 20))
-	narrow := widget.Column(shared, widget.Box().Size(40, 20))
+	shared := widget.EmptyBox().Size(40, 20)
+	wide := widget.Row(shared, widget.EmptyBox().Size(40, 20))
+	narrow := widget.Column(shared, widget.EmptyBox().Size(40, 20))
 	r := widget.Responsive(100, wide, narrow)
 	if got := r.Layout(ggui.Loose(ggui.Sz(200, 200)), ggui.Env{}); got != ggui.Sz(80, 20) {
 		t.Fatalf("wide: %v, want the row's 80x20", got)
@@ -1261,5 +1261,5 @@ func TestAwaitRequestIdentityAndReactiveValue(t *testing.T) {
 	if builds != 2 || cleanups != 1 {
 		t.Fatal("fast request failed to remount")
 	}
-	assertPanics(t, func() { view.Pending(func() ggui.Widget { return widget.Box() }) })
+	assertPanics(t, func() { view.Pending(func() ggui.Widget { return widget.EmptyBox() }) })
 }

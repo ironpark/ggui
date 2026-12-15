@@ -27,6 +27,7 @@ type AutoFocusWidget struct {
 //
 //	widget.AutoFocus(ui.TextField(query)).Key("search")
 func AutoFocus(child ggui.Widget) *AutoFocusWidget {
+	mustChild("AutoFocus", child)
 	return &AutoFocusWidget{child: child, id: reactive.AutoID()}
 }
 
@@ -135,6 +136,7 @@ type ShortcutWidget struct {
 //	widget.Shortcut(editor, ggui.MustChord("primary+s"), save).
 //		Add(ggui.MustChord("escape"), cancel)
 func Shortcut(child ggui.Widget, chord ggui.Chord, fn func()) *ShortcutWidget {
+	mustChild("Shortcut", child)
 	return &ShortcutWidget{child: child, first: shortcutEntry{chord: chord, fn: fn}}
 }
 
@@ -186,6 +188,7 @@ type FadeEdgesWidget struct {
 //
 //	widget.FadeEdges(ticker, 0, 24)
 func FadeEdges(child ggui.Widget, sides ...float64) *FadeEdgesWidget {
+	mustChild("FadeEdges", child)
 	return &FadeEdgesWidget{child: child, insets: ggui.Insets(sides...)}
 }
 
@@ -247,6 +250,7 @@ type SemanticsWidget struct {
 //
 //	widget.Semantics(toolbarRow, ggui.RoleToolbar, "Formatting")
 func Semantics(child ggui.Widget, role ggui.Role, name string) *SemanticsWidget {
+	mustChild("Semantics", child)
 	s := &SemanticsWidget{child: child, role: role}
 	s.name.Set(name)
 	return s

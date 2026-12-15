@@ -55,7 +55,7 @@ func TestHoverCardOpensOnTheSideItIsGiven(t *testing.T) {
 		}},
 		{"left", widget.PopupLeft, func(c, a ggui.Rect) bool { return c.Origin.X+c.Size.W == a.Origin.X-4 }},
 	} {
-		card := ui.HoverCard(widget.Box().Size(80, 24), widget.Box().Height(60)).Name("Preview").Side(tc.side).Delay(0)
+		card := ui.HoverCard(widget.EmptyBox().Size(80, 24), widget.EmptyBox().Height(60)).Name("Preview").Side(tc.side).Delay(0)
 		p := ggui.NewProbe(widget.Center(card), ggui.Sz(900, 500))
 		p.Frame()
 		p.Move(ggui.Pt(450, 250))

@@ -388,9 +388,9 @@ func dataTableBody[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 		t := Table(m.visible, m.key, cols...).RowHeight(48).BindSelectedRows(m.selected)
 		empty := ggui.View(isEmpty, func(empty bool) ggui.Widget {
 			if empty {
-				return widget.Box().Height(96)
+				return widget.EmptyBox().Height(96)
 			}
-			return widget.Box()
+			return widget.EmptyBox()
 		})
 		box := widget.Box(widget.Column(t, empty).Align(widget.AlignStretch))
 		minWidth := 0.0

@@ -34,11 +34,11 @@ func containedWindowBeside(t *testing.T, beside ggui.Widget) (*ggui.WindowProbe,
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		rows := make([]ggui.Widget, 40)
 		for i := range rows {
-			rows[i] = Tap(Box().Size(100, 20), func() { *taps++ })
+			rows[i] = Tap(EmptyBox().Size(100, 20), func() { *taps++ })
 		}
 		side := beside
 		if side == nil {
-			side = ggui.View(other, func(int) ggui.Widget { return Box().Size(100, 100) })
+			side = ggui.View(other, func(int) ggui.Widget { return EmptyBox().Size(100, 100) })
 		}
 		return Row(Box(Scroll(Column(rows...))).Size(100, 100), side)
 	}, ggui.Sz(200, 100))
@@ -96,7 +96,7 @@ func TestAScrollsMoveWithAnotherChangePaintsWhole(t *testing.T) {
 // past the pointerReach around the scroll that a wheel's frame paints too.
 func TestAWidgetBesideAScrollsMoveIsNotShown(t *testing.T) {
 	var shown []bool
-	beside := Row(Box().Size(pointerReach, 100), Box(ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Max() }, func(dst *ggui.Canvas, r ggui.Rect) { shown = append(shown, dst.Shows(r)) })).Size(52, 100))
+	beside := Row(EmptyBox().Size(pointerReach, 100), Box(ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Max() }, func(dst *ggui.Canvas, r ggui.Rect) { shown = append(shown, dst.Shows(r)) })).Size(52, 100))
 	p, _, _ := containedWindowBeside(t, beside)
 	if len(shown) != 1 || !shown[0] {
 		t.Fatalf("a whole frame showed the widget %v, want [true]", shown)
@@ -135,7 +135,7 @@ func TestAScrollMountingRowsItGuessedWrongStaysContained(t *testing.T) {
 				})
 			})
 		}).EstimatedExtent(20)
-		return Row(Box(Scroll(list).FollowEnd()).Size(100, 100), Box().Size(100, 100))
+		return Row(Box(Scroll(list).FollowEnd()).Size(100, 100), EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	atRest(t, p)
@@ -155,10 +155,10 @@ func TestAReaderOfAScrollsOffsetBesideItIsPainted(t *testing.T) {
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		rows := make([]ggui.Widget, 40)
 		for i := range rows {
-			rows[i] = Box().Size(100, 20)
+			rows[i] = EmptyBox().Size(100, 20)
 		}
 		far := ggui.Map(offset, func(o float64) bool { return o > 100 })
-		side := ggui.View(far, func(bool) ggui.Widget { builds++; return Box().Size(100, 100) })
+		side := ggui.View(far, func(bool) ggui.Widget { builds++; return EmptyBox().Size(100, 100) })
 		return Row(Box(Scroll(Column(rows...)).BindOffset(offset)).Size(100, 100), side)
 	}, ggui.Sz(200, 100))
 	defer p.Close()
@@ -203,7 +203,7 @@ func TestALayoutEasedInsideAScrollPaintsWithinItsViewport(t *testing.T) {
 	grows, laid, painted := disclosure(steps)
 	taps := 0
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return Row(Box(Scroll(Column(grows, Tap(Box().Size(100, 400), func() { taps++ })))).Size(100, 100), Box().Size(100, 100))
+		return Row(Box(Scroll(Column(grows, Tap(EmptyBox().Size(100, 400), func() { taps++ })))).Size(100, 100), EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Step(0)
@@ -239,7 +239,7 @@ func TestALayoutEasedInsideAScrollSizedByItsContentIsNotHeldThere(t *testing.T) 
 	const steps = 6
 	// A scroll no longer than its content, with a box below it that the
 	// content's growth moves.
-	shrunk := func(w ggui.Widget) ggui.Widget { return Column(Scroll(w).Shrink(), Box().Size(50, 50)) }
+	shrunk := func(w ggui.Widget) ggui.Widget { return Column(HugY(Scroll(w)), EmptyBox().Size(50, 50)) }
 	for _, tc := range []struct {
 		name   string
 		around func(ggui.Widget) ggui.Widget
@@ -247,7 +247,7 @@ func TestALayoutEasedInsideAScrollSizedByItsContentIsNotHeldThere(t *testing.T) 
 	}{
 		{"alone", func(w ggui.Widget) ggui.Widget { return Align(shrunk(w)).At(0, 0) }, true},
 		{"in a scroll that keeps its size", func(w ggui.Widget) ggui.Widget {
-			return Row(Box(Scroll(Column(shrunk(w), Box().Size(100, 400)))).Size(100, 100), Box().Size(100, 100))
+			return Row(Box(Scroll(Column(shrunk(w), EmptyBox().Size(100, 400)))).Size(100, 100), EmptyBox().Size(100, 100))
 		}, false},
 	} {
 		grows, laid, painted := disclosure(steps)
@@ -286,14 +286,14 @@ func scrolledList(sc *ScrollController, config func(*ScrollWidget)) *ggui.Window
 	for i := range items {
 		items[i] = i
 	}
-	list := EachKeyed(ggui.State(items), func(i int) int { return i }, func(int, EachItem[int]) ggui.Widget { return Box().Size(100, 20) }).
+	list := EachKeyed(ggui.State(items), func(i int) int { return i }, func(int, EachItem[int]) ggui.Widget { return EmptyBox().Size(100, 20) }).
 		EstimatedExtent(20).StickyHeaders(func(i int) bool { return i%10 == 0 })
 	return ggui.NewWindowProbe(func() ggui.Widget {
 		s := Scroll(list).Controller(sc)
 		if config != nil {
 			config(s)
 		}
-		return Row(Box(s).Size(100, 100), Box().Size(100, 100))
+		return Row(Box(s).Size(100, 100), EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 }
 
@@ -422,7 +422,7 @@ func TestAScrollFollowingTheEndMovesWithinItsViewport(t *testing.T) {
 			})
 		}
 		log := EachKeyed(lines, func(i int) int { return i }, line).EstimatedExtent(20)
-		return Row(Box(Scroll(log).FollowEnd().Controller(&sc)).Size(100, 100), Box().Size(100, 100))
+		return Row(Box(Scroll(log).FollowEnd().Controller(&sc)).Size(100, 100), EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	atRest(t, p)
@@ -464,7 +464,7 @@ func TestTheLayoutAScrollsOwnMoveAsksForIsContained(t *testing.T) {
 				return ggui.Sz(100, float64(k)*20)
 			}, func(*ggui.Canvas, ggui.Rect) {})
 		})
-		return Row(Box(Scroll(content).FollowEnd().Controller(&sc)).Size(100, 100), Box().Size(100, 100))
+		return Row(Box(Scroll(content).FollowEnd().Controller(&sc)).Size(100, 100), EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	atRest(t, p)
@@ -489,10 +489,10 @@ func TestAReaderOfAnAnimatedScrollsOffsetBesideItIsPainted(t *testing.T) {
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		rows := make([]ggui.Widget, 40)
 		for i := range rows {
-			rows[i] = Box().Size(100, 20)
+			rows[i] = EmptyBox().Size(100, 20)
 		}
 		far := ggui.Map(offset, func(o float64) bool { return o > 100 })
-		side := ggui.View(far, func(bool) ggui.Widget { builds++; return Box().Size(100, 100) })
+		side := ggui.View(far, func(bool) ggui.Widget { builds++; return EmptyBox().Size(100, 100) })
 		return Row(Box(Scroll(Column(rows...)).BindOffset(offset).Controller(&sc)).Size(100, 100), side)
 	}, ggui.Sz(200, 100))
 	defer p.Close()
@@ -537,7 +537,7 @@ func TestAnAnimatedScrollSizedByItsContentIsNotHeldThere(t *testing.T) {
 		// Inside a vertical scroll, the horizontal one is as tall as its
 		// content, and the box below it moves as it grows.
 		inner := Scroll(content).Horizontal().Controller(&sc)
-		return Row(Box(Scroll(Column(inner, Box().Size(100, 400)))).Size(100, 100), Box().Size(100, 100))
+		return Row(Box(Scroll(Column(inner, EmptyBox().Size(100, 400)))).Size(100, 100), EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	atRest(t, p)
@@ -566,9 +566,9 @@ func TestAnAnimatedScrollUnderATransformPaintsWhole(t *testing.T) {
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		rows := make([]ggui.Widget, 40)
 		for i := range rows {
-			rows[i] = Box().Size(100, 20)
+			rows[i] = EmptyBox().Size(100, 20)
 		}
-		return Row(Transform(Box(Scroll(Column(rows...)).Controller(&sc)).Size(100, 100)).Rotate(0.01), Box().Size(100, 100))
+		return Row(Transform(Box(Scroll(Column(rows...)).Controller(&sc)).Size(100, 100)).Rotate(0.01), EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Step(0)

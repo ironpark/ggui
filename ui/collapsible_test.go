@@ -68,7 +68,7 @@ func TestASectionRebuiltWhileItOpensFoldsOn(t *testing.T) {
 		name  string
 		build func(open ggui.Binding[bool]) ggui.Widget
 	}
-	body := func() ggui.Widget { return widget.Box().Size(80, 120) }
+	body := func() ggui.Widget { return widget.EmptyBox().Size(80, 120) }
 	for _, s := range []section{
 		{"Collapsible", func(open ggui.Binding[bool]) ggui.Widget { return ui.Collapsible(open, "Details", body()) }},
 		{"Collapsible with a Key", func(open ggui.Binding[bool]) ggui.Widget {

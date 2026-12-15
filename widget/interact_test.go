@@ -22,8 +22,8 @@ func TestPointerCallsItsCallbacks(t *testing.T) {
 	var hover []bool
 	var scrolled ggui.Point
 	w := Column(
-		Pointer(Tap(Box().Size(50, 50), func() { taps++ })).OnScroll(func(d ggui.Point) { scrolled = d }),
-		Pointer(Box().Size(50, 50)).
+		Pointer(Tap(EmptyBox().Size(50, 50), func() { taps++ })).OnScroll(func(d ggui.Point) { scrolled = d }),
+		Pointer(EmptyBox().Size(50, 50)).
 			OnHover(func(on bool) { hover = append(hover, on) }).
 			OnDrag(func(ggui.PointerEvent) { drags++ }).
 			OnUp(func(ggui.PointerEvent) { ups++ }).
@@ -65,11 +65,11 @@ func TestFocusCallsItsCallbacks(t *testing.T) {
 	var typed string
 	var focus []bool
 	w := Row(
-		Focus(Box().Size(50, 50)).
+		Focus(EmptyBox().Size(50, 50)).
 			OnKey(func(k ggui.KeyboardKey) { keys = append(keys, k) }).
 			OnText(func(s string) { typed += s }).
 			OnFocus(func(on bool) { focus = append(focus, on) }),
-		Box().Size(50, 50),
+		EmptyBox().Size(50, 50),
 	)
 	p := ggui.NewProbe(w, ggui.Sz(100, 50))
 	defer p.Close()
@@ -91,7 +91,7 @@ func TestFocusCallsItsCallbacks(t *testing.T) {
 
 func TestPointerOnHoverNilClearsWithoutPanic(t *testing.T) {
 	t.Parallel()
-	w := Pointer(Box().Size(50, 50)).OnHover(func(bool) {}).OnHover(nil)
+	w := Pointer(EmptyBox().Size(50, 50)).OnHover(func(bool) {}).OnHover(nil)
 	if w.onEnter != nil || w.onExit != nil {
 		t.Fatal("OnHover(nil) did not clear onEnter/onExit")
 	}

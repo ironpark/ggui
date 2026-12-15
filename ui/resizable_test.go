@@ -12,7 +12,7 @@ import (
 func TestResizableCaptureLimitsAndKeyboard(t *testing.T) {
 	t.Parallel()
 	fraction := ggui.State(.5)
-	r := ui.Resizable(fraction, widget.Box(), widget.Box()).WithHandle().MinSizes(40, 60)
+	r := ui.Resizable(fraction, widget.EmptyBox(), widget.EmptyBox()).WithHandle().MinSizes(40, 60)
 	p := ggui.NewProbe(r, ggui.Sz(201, 100)) // 200 for the panes and the divider's line
 	defer p.Close()
 	at := find(t, p, ggui.RoleSeparator, "Resize panels").Center()
@@ -54,7 +54,7 @@ func TestResizableCaptureLimitsAndKeyboard(t *testing.T) {
 func TestResizableVertical(t *testing.T) {
 	t.Parallel()
 	fraction := ggui.State(.5)
-	p := ggui.NewProbe(ui.Resizable(fraction, widget.Box(), widget.Box()).Vertical().WithHandle(), ggui.Sz(100, 208))
+	p := ggui.NewProbe(ui.Resizable(fraction, widget.EmptyBox(), widget.EmptyBox()).Vertical().WithHandle(), ggui.Sz(100, 208))
 	defer p.Close()
 	p.Tap("Resize panels")
 	// An arrow moves the divider 5%, react-resizable-panels' keyboard step.
@@ -74,7 +74,7 @@ func TestResizableVertical(t *testing.T) {
 
 func TestResizableCapturesTouchDrag(t *testing.T) {
 	t.Parallel()
-	r := ui.Resizable(ggui.State(.5), widget.Box(), widget.Box()).Vertical()
+	r := ui.Resizable(ggui.State(.5), widget.EmptyBox(), widget.EmptyBox()).Vertical()
 	var capturer ggui.TouchDragCapturer = r
 	if !capturer.CaptureTouchDrag() {
 		t.Fatal("resize handle allows parent touch scrolling")
@@ -89,7 +89,7 @@ func TestResizableHairlineLetsThePanesMeet(t *testing.T) {
 	t.Parallel()
 	fraction := ggui.State(.5)
 	var second ggui.Size
-	p := ggui.NewProbe(ui.Resizable(fraction, widget.Box(), sizeOf(&second)).Hairline(), ggui.Sz(201, 100))
+	p := ggui.NewProbe(ui.Resizable(fraction, widget.EmptyBox(), sizeOf(&second)).Hairline(), ggui.Sz(201, 100))
 	defer p.Close()
 	p.Frame()
 	if second.W != 100 {

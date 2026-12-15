@@ -14,7 +14,7 @@ func TestSidebarWidthHeaderFooterAndName(t *testing.T) {
 	t.Parallel()
 	bar := ui.Sidebar(ggui.State("inbox"), ui.SidebarItem("inbox", "Inbox")).
 		Width(180).Name("Mailboxes").Header(widget.Text("Acme")).Footer(widget.Text("v1.0"))
-	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.Box())), ggui.Sz(600, 400))
+	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.EmptyBox())), ggui.Sz(600, 400))
 	defer p.Close()
 	tree := p.Semantics()
 	column, ok := tree.Find(ggui.RoleTabs, "Mailboxes")
@@ -44,7 +44,7 @@ func TestSidebarCollapsedDetachesItsBinding(t *testing.T) {
 	t.Parallel()
 	narrow := ggui.State(true)
 	bar := ui.Sidebar(ggui.State("a"), ui.SidebarItem("a", "Home")).BindCollapsed(narrow)
-	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.Box())), ggui.Sz(400, 200))
+	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.EmptyBox())), ggui.Sz(400, 200))
 	defer p.Close()
 	if _, ok := p.Semantics().Find(ggui.RoleTab, "Home"); ok {
 		t.Fatal("bound-collapsed sidebar is on screen")
@@ -158,7 +158,7 @@ func TestSidebarRowsTakeShadcnSizes(t *testing.T) {
 		ui.SidebarItem("b", "Beta").Size(ui.SidebarSizeSmall),
 		ui.SidebarItem("c", "Gamma").Size(ui.SidebarSizeLarge),
 	).Name("Nav")
-	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.Box())), ggui.Sz(600, 400))
+	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.EmptyBox())), ggui.Sz(600, 400))
 	defer p.Close()
 	tree := p.Semantics()
 	if col, _ := tree.Find(ggui.RoleTabs, "Nav"); col.Rect.Size.W != 256 {
@@ -189,7 +189,7 @@ func TestSidebarIconRailKeepsIconsAndTips(t *testing.T) {
 		ui.SidebarItem("a", "Alpha").Icon(icons.File).Tooltip("Alpha tip").Sub(ui.SidebarItem("a1", "Nested")),
 		ui.SidebarItem("b", "Beta").Icon(icons.Search),
 	).Name("Nav").Collapsible(ui.SidebarCollapseIcon).BindCollapsed(collapsed)
-	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.Box())), ggui.Sz(600, 400))
+	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.EmptyBox())), ggui.Sz(600, 400))
 	defer p.Close()
 	p.Advance(0)
 	collapsed.Set(true)
@@ -229,7 +229,7 @@ func TestSidebarSlidesOffItsEdgeLinearly(t *testing.T) {
 	t.Parallel()
 	collapsed := ggui.State(false)
 	bar := ui.Sidebar(ggui.State("a"), ui.SidebarItem("a", "Alpha")).Name("Nav").BindCollapsed(collapsed)
-	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.Box())), ggui.Sz(600, 400))
+	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.EmptyBox())), ggui.Sz(600, 400))
 	defer p.Close()
 	p.Advance(0)
 	collapsed.Set(true)
@@ -340,7 +340,7 @@ func TestSidebarGroupsScrollBetweenHeaderAndFooter(t *testing.T) {
 	bar := ui.Sidebar(ggui.State("a"), items...).
 		Header(widget.Text("Head")).Footer(widget.Text("Foot")).
 		FooterItems(ui.SidebarItem("me", "Account"))
-	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.Box())), ggui.Sz(600, 300))
+	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.EmptyBox())), ggui.Sz(600, 300))
 	defer p.Close()
 	tree := p.Semantics()
 	head, _ := tree.Find("", "Head")

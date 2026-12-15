@@ -1240,7 +1240,7 @@ func TestControllerPendingPostFlushesOnUIThread(t *testing.T) {
 	}
 
 	probe := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.Box()
+		return widget.EmptyBox()
 	}, ggui.Sz(400, 300))
 	defer probe.Close()
 	// Mark this goroutine as the UI goroutine under -tags ggui_debug.
@@ -1356,7 +1356,7 @@ func TestControllerHooksExternalAndLocalization(t *testing.T) {
 		},
 	})
 	p1 := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.Stack(widget.Box(), Dialog(ctrl1)).Expand()
+		return widget.Stack(widget.EmptyBox(), Dialog(ctrl1)).Expand()
 	}, ggui.Sz(640, 480))
 	defer p1.Close()
 	ctrl1.SetPost(p1.Post)
@@ -1409,7 +1409,7 @@ func TestControllerHooksExternalAndLocalization(t *testing.T) {
 		},
 	})
 	p2 := ggui.ProbeBuilder(func() ggui.Widget {
-		return widget.Stack(widget.Box(), Dialog(ctrl2)).Expand()
+		return widget.Stack(widget.EmptyBox(), Dialog(ctrl2)).Expand()
 	}, ggui.Sz(640, 480))
 	defer p2.Close()
 	ctrl2.SetPost(p2.Post)

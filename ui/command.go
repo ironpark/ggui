@@ -465,19 +465,19 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		if env.Direction() == ggui.DirRTL {
 			pad.Left, pad.Right = pad.Right, pad.Left
 		}
-		c.searchBox.Padding(pad).Fill(pill).Border(t.BorderWidth, pill).Radius(t.Radius)
+		c.searchBox.Padding(pad).Fill(pill).Outline(t.BorderWidth, pill).Radius(t.Radius)
 	}
 	if c.hintBox != nil {
 		c.hintBox.Padding(ggui.Insets(t.Space, t.Space*1.5))
 	}
 	c.styled.Color(t.PopoverFg)
 	if c.menuRows {
-		c.panel.Fill(t.Popover).Border(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius)
+		c.panel.Fill(t.Popover).Outline(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius)
 	} else {
-		c.panel.Fill(t.Popover).Border(t.BorderWidth, t.Border).Radius(t.RadiusLg)
+		c.panel.Fill(t.Popover).Outline(t.BorderWidth, t.Border).Radius(t.RadiusLg)
 	}
 	if c.borderless {
-		c.panel.Border(0, nil)
+		c.panel.Outline(0, nil)
 	}
 	if _, ok := widget.PopupOf(env); ok {
 		panelShadow(c.panel, t)

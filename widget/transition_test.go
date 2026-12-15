@@ -87,13 +87,13 @@ func TestTransitionFadeHoldsALayerOnlyWhileAnimating(t *testing.T) {
 
 func TestTransitionNilEasingAndPresenceReducedMotion(t *testing.T) {
 	t.Parallel()
-	tr := Transition(Box().Size(20, 20)).Fade().Easing(nil)
+	tr := Transition(EmptyBox().Size(20, 20)).Fade().Easing(nil)
 	p1 := ggui.NewProbe(tr, ggui.Sz(50, 50))
 	defer p1.Close()
 	p1.Frame()
 
 	key := ggui.State(1)
-	sw := Switcher(key, func(int) ggui.Widget { return Box().Size(20, 20) }).Easing(nil)
+	sw := Switcher(key, func(int) ggui.Widget { return EmptyBox().Size(20, 20) }).Easing(nil)
 	p2 := ggui.NewProbe(sw, ggui.Sz(50, 50))
 	defer p2.Close()
 	p2.Frame()

@@ -13,7 +13,7 @@ import (
 func TestSelectAlignsSelectedRowWithTrigger(t *testing.T) {
 	t.Parallel()
 	selectBox := ui.Select(ggui.State("Beta")).Options([]string{"Alpha", "Beta", "Gamma"}).Name("Choice").MinWidth(180)
-	p := ggui.NewProbe(widget.Padding(widget.Column(widget.Box().Height(100), selectBox), 0, 50), ggui.Sz(400, 350))
+	p := ggui.NewProbe(widget.Padding(widget.Column(widget.EmptyBox().Height(100), selectBox), 0, 50), ggui.Sz(400, 350))
 	defer p.Close()
 	p.Tap("Choice")
 	p.Advance(time.Second)
@@ -67,7 +67,7 @@ func TestSelectAlignedOverflowAndReducedMotion(t *testing.T) {
 	t.Parallel()
 	values := []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}
 	box := ui.Select(ggui.State("seven")).Options(values).Name("Choice")
-	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Box().Height(60), box)), ggui.Sz(220, 160))
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.EmptyBox().Height(60), box)), ggui.Sz(220, 160))
 	defer p.Close()
 	p.Tap("Choice")
 	selected, ok := p.FindRole(ggui.RoleOption, "seven")
@@ -91,7 +91,7 @@ func TestSelectAlignedRebuildKeepsScrollPosition(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		_ = revision.Get()
 		box = ui.Select(value).Options([]string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}).Name("Choice").Key("choice")
-		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Box().Height(60), box))
+		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.EmptyBox().Height(60), box))
 	}, ggui.Sz(220, 160))
 	defer p.Close()
 	p.Tap("Choice")

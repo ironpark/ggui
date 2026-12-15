@@ -181,7 +181,7 @@ func TestDividerFillsItsAxis(t *testing.T) {
 func TestControlsPaintOnNilCanvas(t *testing.T) {
 	t.Parallel()
 	widgets := []ggui.Widget{
-		ui.Button("b", nil), ui.Button("b", nil).Outline(), ui.ButtonWith(widget.Box().Size(4, 4), nil),
+		ui.Button("b", nil), ui.Button("b", nil).Outline(), ui.ButtonWith(widget.EmptyBox().Size(4, 4), nil),
 		ui.Checkbox(ggui.State(true), "c"), ui.Radio(ggui.State(1), 1, "r"), ui.Switch(ggui.State(true), "s"),
 		ui.Slider(ggui.State(0.5), 0, 1), ui.TextField(ggui.State("x")), ui.Divider(),
 		ui.Dialog(ggui.State(true), widget.Text("d")).Title("t"),
@@ -266,7 +266,7 @@ func TestSliderKeepsDraggingWhenItMoves(t *testing.T) {
 	// moves the slider itself; capture must follow the widget, not its Rect.
 	v := ggui.State(0.0)
 	tree := widget.Column(
-		ggui.Reactive(func() ggui.Widget { return widget.Box().Size(10, 10+v.Get()) }),
+		ggui.Reactive(func() ggui.Widget { return widget.EmptyBox().Size(10, 10+v.Get()) }),
 		ui.Slider(v, 0, 100),
 	)
 	p := ggui.NewProbe(tree, ggui.Sz(216, 300))

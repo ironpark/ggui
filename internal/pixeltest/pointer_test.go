@@ -89,7 +89,7 @@ func counts(frames []ggui.WindowFrame) map[ggui.FramePaint]int {
 func TestAMovingPointerPaintsWhatFollowsItInPart(t *testing.T) {
 	before := framestats.Read().Pointer
 	frames := sameAsWholeAlong(t, ggui.Sz(260, 120), along(func() ggui.Widget {
-		return topLeft(widget.Row(follower(ggui.Sz(100, 80), red), widget.Box().Size(100, 80).Fill(green)))
+		return topLeft(widget.Row(follower(ggui.Sz(100, 80), red), widget.EmptyBox().Size(100, 80).Fill(green)))
 	}, path(ggui.Pt(10, 10), ggui.Pt(90, 70), 12), nil))
 	if n := paintedIn(t, frames, ggui.Rct(ggui.Pt(0, 0), ggui.Sz(110, 90))); n < 12 {
 		t.Fatalf("%d frames painted in part, want each the pointer moved in: %v", n, counts(frames))
@@ -110,7 +110,7 @@ func TestAPointerFollowerDrawingPastItsBoundsPaintsWhole(t *testing.T) {
 				dst.FillCircle(p, 6, red)
 			}
 		})
-		return topLeft(widget.Row(spot, widget.Box().Size(160, 80).Fill(green)))
+		return topLeft(widget.Row(spot, widget.EmptyBox().Size(160, 80).Fill(green)))
 	}, path(ggui.Pt(20, 20), ggui.Pt(200, 60), 10), nil))
 	if counts(frames)[ggui.FrameWhole] == 0 {
 		t.Fatalf("no frame painted whole for a dot drawn past its widget: %v", counts(frames))
@@ -122,7 +122,7 @@ func TestAPointerFollowerDrawingPastItsBoundsPaintsWhole(t *testing.T) {
 // whole frame would.
 func TestAPointerReaderUnderATransformPaintsInPart(t *testing.T) {
 	frames := sameAsWholeAlong(t, ggui.Sz(260, 120), along(func() ggui.Widget {
-		return topLeft(widget.Row(widget.Transform(follower(ggui.Sz(100, 80), red)).Rotate(0.1), widget.Box().Size(100, 80).Fill(green)))
+		return topLeft(widget.Row(widget.Transform(follower(ggui.Sz(100, 80), red)).Rotate(0.1), widget.EmptyBox().Size(100, 80).Fill(green)))
 	}, path(ggui.Pt(10, 10), ggui.Pt(90, 70), 8), nil))
 	for i, fr := range frames[:8] {
 		if fr.Painted != ggui.FramePartial {
@@ -135,7 +135,7 @@ func TestAPointerReaderUnderATransformPaintsInPart(t *testing.T) {
 // in window coordinates and paints in part with pixel-identical output.
 func TestAPointerReaderUnderAShapeClipPaintsInPart(t *testing.T) {
 	frames := sameAsWholeAlong(t, ggui.Sz(260, 120), along(func() ggui.Widget {
-		return topLeft(widget.Row(widget.ClipOval(follower(ggui.Sz(100, 80), red)), widget.Box().Size(100, 80).Fill(green)))
+		return topLeft(widget.Row(widget.ClipOval(follower(ggui.Sz(100, 80), red)), widget.EmptyBox().Size(100, 80).Fill(green)))
 	}, path(ggui.Pt(10, 10), ggui.Pt(90, 70), 8), nil))
 	for i, fr := range frames[:8] {
 		if fr.Painted != ggui.FramePartial {
@@ -148,8 +148,8 @@ func TestAPointerReaderUnderAShapeClipPaintsInPart(t *testing.T) {
 // and one over another stays over it.
 func TestAPointerReaderUnderAndOverOthersInAStack(t *testing.T) {
 	sameAsWholeAlong(t, ggui.Sz(260, 160), along(func() ggui.Widget {
-		under := widget.Stack(follower(ggui.Sz(120, 100), red), widget.Align(widget.Box().Size(50, 50).Fill(shade)).At(0.5, 0.5))
-		over := widget.Stack(widget.Box().Size(120, 100).Fill(blue), widget.Align(follower(ggui.Sz(60, 60), green)).At(0.5, 0.5))
+		under := widget.Stack(follower(ggui.Sz(120, 100), red), widget.Align(widget.EmptyBox().Size(50, 50).Fill(shade)).At(0.5, 0.5))
+		over := widget.Stack(widget.EmptyBox().Size(120, 100).Fill(blue), widget.Align(follower(ggui.Sz(60, 60), green)).At(0.5, 0.5))
 		return topLeft(widget.Row(under, over).Gap(8))
 	}, path(ggui.Pt(10, 10), ggui.Pt(240, 90), 16), nil))
 }
@@ -174,7 +174,7 @@ func TestAPointerReaderWithShadows(t *testing.T) {
 func TestAPointerReaderInALayerAndUnderABlur(t *testing.T) {
 	sameAsWholeAlong(t, ggui.Sz(280, 140), along(func() ggui.Widget {
 		faded := widget.Opacity(follower(ggui.Sz(100, 80), red), 0.5)
-		glass := widget.Box(widget.BackdropBlur(widget.Box().Size(60, 40), 4)).Size(60, 40)
+		glass := widget.Box(widget.BackdropBlur(widget.EmptyBox().Size(60, 40), 4)).Size(60, 40)
 		blurred := widget.Stack(follower(ggui.Sz(120, 100), blue), widget.Align(glass).At(0.5, 0.5))
 		return topLeft(widget.Row(faded, blurred).Gap(12))
 	}, path(ggui.Pt(10, 10), ggui.Pt(220, 90), 16), nil))
@@ -199,8 +199,8 @@ func TestHoverHighlightsFadingAsThePointerCrossesRows(t *testing.T) {
 // past its anchor.
 func TestATooltipIsPaintedInPartAsThePointerReachesItAndOpensWhole(t *testing.T) {
 	frames := sameAsWholeAlong(t, ggui.Sz(260, 160), along(func() ggui.Widget {
-		anchor := widget.Box().Size(60, 24).Fill(blue)
-		return topLeft(widget.Column(ui.Tooltip(anchor, "A tip that runs past its anchor").Delay(500*time.Millisecond), widget.Box().Size(200, 80).Fill(green)))
+		anchor := widget.EmptyBox().Size(60, 24).Fill(blue)
+		return topLeft(widget.Column(ui.Tooltip(anchor, "A tip that runs past its anchor").Delay(500*time.Millisecond), widget.EmptyBox().Size(200, 80).Fill(green)))
 	}, path(ggui.Pt(150, 100), ggui.Pt(30, 12), 8), nil))
 	moves := counts(frames[:8])
 	if moves[ggui.FrameWhole] != 0 || moves[ggui.FrameSkipped] < 4 || moves[ggui.FramePartial] == 0 {
@@ -215,8 +215,8 @@ func TestATooltipIsPaintedInPartAsThePointerReachesItAndOpensWhole(t *testing.T)
 // frame is painted whole.
 func TestAHoverCardOpeningPaintsWhole(t *testing.T) {
 	sameAsWholeAlong(t, ggui.Sz(300, 220), along(func() ggui.Widget {
-		card := ui.HoverCard(widget.Box().Size(80, 24).Fill(blue), widget.Box().Size(120, 60).Fill(red))
-		return topLeft(widget.Column(card, widget.Box().Size(200, 60).Fill(green)).Gap(8))
+		card := ui.HoverCard(widget.EmptyBox().Size(80, 24).Fill(blue), widget.EmptyBox().Size(120, 60).Fill(red))
+		return topLeft(widget.Column(card, widget.EmptyBox().Size(200, 60).Fill(green)).Gap(8))
 	}, path(ggui.Pt(200, 150), ggui.Pt(40, 12), 6), nil))
 }
 
@@ -235,7 +235,7 @@ func TestAPointerReaderReadingASignalWrittenAsItMoves(t *testing.T) {
 					dst.FillCircle(p, 4, red)
 				}
 			})
-			return topLeft(widget.Row(bar, widget.Box().Size(100, 80).Fill(green)))
+			return topLeft(widget.Row(bar, widget.EmptyBox().Size(100, 80).Fill(green)))
 		}, path(ggui.Pt(10, 20), ggui.Pt(90, 70), 8), func(p *ggui.WindowProbe, i int) {
 			if i == 3 {
 				lv.Set(0.7)
@@ -273,9 +273,9 @@ func TestAWriteInAnotherWindowPaintsThePointersFrameWhole(t *testing.T) {
 			dst.FillCircle(p, 4, red)
 		}
 	})
-	a := ggui.NewWindowProbe(func() ggui.Widget { return topLeft(widget.Row(reader, widget.Box().Size(100, 80).Fill(green))) }, ggui.Sz(220, 100))
+	a := ggui.NewWindowProbe(func() ggui.Widget { return topLeft(widget.Row(reader, widget.EmptyBox().Size(100, 80).Fill(green))) }, ggui.Sz(220, 100))
 	defer a.Close()
-	b := ggui.NewWindowProbe(func() ggui.Widget { return widget.Box().Fill(gray) }, ggui.Sz(50, 50))
+	b := ggui.NewWindowProbe(func() ggui.Widget { return widget.EmptyBox().Fill(gray) }, ggui.Sz(50, 50))
 	defer b.Close()
 	a.Run(refresh, 30)
 	b.Run(refresh, 30)
@@ -309,7 +309,7 @@ func TestAPropertySetAsThePointerMovesPaintsWhole(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			frames := sameAsWholeAlong(t, ggui.Sz(260, 120), func() (ggui.Builder, func(*ggui.WindowProbe, int) bool) {
-				beside := widget.Box().Size(100, 80).Fill(green)
+				beside := widget.EmptyBox().Size(100, 80).Fill(green)
 				return along(func() ggui.Widget {
 					return topLeft(widget.Row(follower(ggui.Sz(100, 80), red), beside))
 				}, path(ggui.Pt(10, 10), ggui.Pt(90, 70), 6), func(p *ggui.WindowProbe, i int) {
@@ -352,7 +352,7 @@ func TestAMovingPointerPaintsWhatAsksWhetherItIsInOnlyAsItCrosses(t *testing.T) 
 	out := path(ggui.Pt(196, 70), ggui.Pt(120, 70), 1)    // out
 	points := append(append(append(across, into...), within...), out...)
 	frames := sameAsWholeAlong(t, ggui.Sz(400, 200), along(func() ggui.Widget {
-		return topLeft(widget.Row(lane(ggui.Sz(200, 100), blue), widget.Box().Size(40, 80).Fill(green)))
+		return topLeft(widget.Row(lane(ggui.Sz(200, 100), blue), widget.EmptyBox().Size(40, 80).Fill(green)))
 	}, points, nil))
 	painted := 0
 	for i, fr := range frames[:len(points)] {
@@ -372,7 +372,7 @@ func TestAMovingPointerPaintsWhatAsksWhetherItIsInOnlyAsItCrosses(t *testing.T) 
 // Transform takes it, and the frames show what painting them whole does.
 func TestAPointerInReaderUnderATransformShowsAsPaintedWhole(t *testing.T) {
 	sameAsWholeAlong(t, ggui.Sz(400, 200), along(func() ggui.Widget {
-		return topLeft(widget.Row(widget.Transform(lane(ggui.Sz(200, 100), blue)).Rotate(0.08), widget.Box().Size(40, 80).Fill(green)))
+		return topLeft(widget.Row(widget.Transform(lane(ggui.Sz(200, 100), blue)).Rotate(0.08), widget.EmptyBox().Size(40, 80).Fill(green)))
 	}, path(ggui.Pt(150, 20), ggui.Pt(215, 95), 16), nil))
 }
 
@@ -383,7 +383,7 @@ func TestAPointerInReaderUnderATransformShowsAsPaintedWhole(t *testing.T) {
 func TestAPointerInReaderAroundWhatFollowsThePointerStaysInPart(t *testing.T) {
 	frames := sameAsWholeAlong(t, ggui.Sz(400, 200), along(func() ggui.Widget {
 		inner := widget.Align(follower(ggui.Sz(60, 50), red)).At(0.3, 0.5)
-		return topLeft(widget.Row(widget.Stack(lane(ggui.Sz(200, 100), blue), inner), widget.Box().Size(40, 80).Fill(green)))
+		return topLeft(widget.Row(widget.Stack(lane(ggui.Sz(200, 100), blue), inner), widget.EmptyBox().Size(40, 80).Fill(green)))
 	}, path(ggui.Pt(45, 35), ggui.Pt(80, 60), 8), nil))
 	for i, fr := range frames[:8] {
 		if fr.Painted == ggui.FrameWhole {
@@ -398,7 +398,7 @@ func TestAScrollThumbEasingAsThePointerReachesItPaintsItsLane(t *testing.T) {
 	points := append(path(ggui.Pt(100, 60), ggui.Pt(296, 60), 2), path(ggui.Pt(296, 60), ggui.Pt(296, 62), 10)...)
 	frames := sameAsWholeAlong(t, ggui.Sz(300, 200), along(func() ggui.Widget {
 		return topLeft(widget.Box(widget.Scroll(widget.Column(
-			widget.Box().Size(300, 300).Fill(green), widget.Box().Size(300, 300).Fill(blue),
+			widget.EmptyBox().Size(300, 300).Fill(green), widget.EmptyBox().Size(300, 300).Fill(blue),
 		))).Size(300, 200))
 	}, points, nil))
 	for i, fr := range frames[2:len(points)] {

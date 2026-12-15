@@ -255,12 +255,12 @@ func TestClipRoundRectClipsToItsRect(t *testing.T) {
 		t.Fatalf("child clipped to %v (%v), want its own rect", clip, clipped)
 	}
 	var c *ggui.Canvas
-	c.Paint(ClipRoundRect(Box(), 4), ggui.Rct(ggui.Pt(0, 0), ggui.Sz(1, 1)))
+	c.Paint(ClipRoundRect(EmptyBox(), 4), ggui.Rct(ggui.Pt(0, 0), ggui.Sz(1, 1)))
 }
 
 func TestBoxGradientResolvesThemeColors(t *testing.T) {
 	t.Parallel()
-	box := Box().Size(40, 20).Gradient(ggui.LinearGradient(0, ggui.Stops(testColor{}, color.White)...)).Radius(4)
+	box := EmptyBox().Size(40, 20).Gradient(ggui.LinearGradient(0, ggui.Stops(testColor{}, color.White)...)).Radius(4)
 	env := ggui.Env{}.With(testColorKey, color.Color(color.RGBA{G: 200, A: 255}))
 	box.Layout(ggui.Loose(ggui.Sz(100, 100)), env)
 	want := ggui.LinearGradient(0, ggui.Stops(color.RGBA{G: 200, A: 255}, color.White)...)
@@ -297,7 +297,7 @@ func TestBlurWidgetsPassLayoutAndInputThrough(t *testing.T) {
 
 func TestShadowDoesNotChangeLayoutOrHits(t *testing.T) {
 	t.Parallel()
-	b := Box().Size(50, 30).Shadow(ggui.ShadowStyle{Blur: 20, Spread: 5, Color: color.Black})
+	b := EmptyBox().Size(50, 30).Shadow(ggui.ShadowStyle{Blur: 20, Spread: 5, Color: color.Black})
 	if got := b.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{}); got != ggui.Sz(50, 30) {
 		t.Fatal(got)
 	}
@@ -364,8 +364,8 @@ func TestTransformTurnsScrollDeltas(t *testing.T) {
 func TestDragAndDropOffsetsUnderATransform(t *testing.T) {
 	t.Parallel()
 	var got []Dropped[int]
-	source := DragSource(Box().Size(100, 40), 7)
-	zone := DropZone(Box().Size(100, 40), func(d Dropped[int]) { got = append(got, d) })
+	source := DragSource(EmptyBox().Size(100, 40), 7)
+	zone := DropZone(EmptyBox().Size(100, 40), func(d Dropped[int]) { got = append(got, d) })
 	p := ggui.NewProbe(topLeft(Column(Transform(source).Scale(2).Origin(0, 0), Transform(zone).Translate(50, 0))), ggui.Sz(300, 200))
 	defer p.Close()
 	p.Frame()
@@ -383,7 +383,7 @@ func TestDragAndDropOffsetsUnderATransform(t *testing.T) {
 
 func TestBoxGradientEqualAssignmentIsANoOp(t *testing.T) {
 	t.Parallel()
-	box := Box().Gradient(ggui.LinearGradient(0, ggui.Stops(testColor{}, testColor{})...))
+	box := EmptyBox().Gradient(ggui.LinearGradient(0, ggui.Stops(testColor{}, testColor{})...))
 	before := box.props.Version()
 	box.Gradient(ggui.LinearGradient(0, ggui.Stops(testColor{}, testColor{})...))
 	if box.props.Version() != before {
@@ -489,7 +489,7 @@ func probeFrames(w ggui.Widget) *ggui.Probe {
 // matrix: what a spinner costs a frame.
 func BenchmarkRotatingTransformFrame(b *testing.B) {
 	angle := ggui.State(0.0)
-	p := probeFrames(Transform(Box().Size(32, 32).Fill(color.White)).BindRotate(angle))
+	p := probeFrames(Transform(EmptyBox().Size(32, 32).Fill(color.White)).BindRotate(angle))
 	defer p.Close()
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {
@@ -500,7 +500,7 @@ func BenchmarkRotatingTransformFrame(b *testing.B) {
 
 // A half-transparent subtree paints through a layer each frame.
 func BenchmarkOpacityLayerFrame(b *testing.B) {
-	p := probeFrames(Opacity(Box().Size(32, 32).Fill(color.White), 0.5))
+	p := probeFrames(Opacity(EmptyBox().Size(32, 32).Fill(color.White), 0.5))
 	defer p.Close()
 	b.ReportAllocs()
 	for b.Loop() {

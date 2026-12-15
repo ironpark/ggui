@@ -38,7 +38,10 @@ var selectionAreaKey = ggui.NewEnvKey[*SelectionAreaWidget]("selection area")
 //		widget.Text(question).Selectable(),
 //		widget.Text(answer).Selectable(),
 //	))
-func SelectionArea(child ggui.Widget) *SelectionAreaWidget { return &SelectionAreaWidget{child: child} }
+func SelectionArea(child ggui.Widget) *SelectionAreaWidget {
+	mustChild("SelectionArea", child)
+	return &SelectionAreaWidget{child: child}
+}
 
 // Layout implements Widget.
 func (a *SelectionAreaWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {

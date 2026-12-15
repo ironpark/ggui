@@ -91,7 +91,7 @@ func CodeBlock(code string) *CodeBlockWidget {
 	c.copy = ButtonWith(c.glyph, c.copyCode).Ghost().Size(ButtonIconExtraSmall)
 	c.body = &codeBlockBody{owner: c, measure: widget.RichText()}
 	c.xScroll = widget.Scroll(c.body).Horizontal().Controller(&c.xController)
-	c.yScroll = widget.Scroll(c.xScroll).Shrink().Controller(&c.yController)
+	c.yScroll = widget.Scroll(c.xScroll).Controller(&c.yController)
 	c.paintBodyFn = c.paintBody
 	return c
 }
@@ -316,7 +316,7 @@ func (c *CodeBlockWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	if c.height > 0 {
 		bodyH = min(bodyH, c.height)
 	}
-	c.bodySize = c.yScroll.Layout(ggui.Constraints{MinW: cs.MinW, MaxW: cs.MaxW, MaxH: bodyH}, env.With(ggui.DirectionKey, ggui.DirLTR))
+	c.bodySize = c.yScroll.Layout(ggui.Constraints{MinW: cs.MinW, MaxW: cs.MaxW, MaxH: bodyH}.Hugging(ggui.AxisY), env.With(ggui.DirectionKey, ggui.DirLTR))
 	headW := c.titleSize.W + c.langSize.W + c.copySize.W + 2*c.pad + t.Space
 	return cs.Constrain(ggui.Sz(max(c.bodySize.W, headW, c.footerSize.W+2*c.pad), c.headerH+c.bodySize.H+footerH))
 }

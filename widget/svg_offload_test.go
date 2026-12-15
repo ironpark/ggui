@@ -415,7 +415,7 @@ func TestAnSVGScrolledHalfOutOfAFadingListPlaysInTheCompositor(t *testing.T) {
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		rows := []ggui.Widget{SVG(doc).Size(40, 40)}
 		for range 30 {
-			rows = append(rows, Box().Height(40))
+			rows = append(rows, EmptyBox().Height(40))
 		}
 		return FadeEdges(Scroll(Column(rows...)), 0, 0, 56, 0)
 	}, ggui.Sz(200, 400))

@@ -272,7 +272,7 @@ func (m *modal) build(env ggui.Env, shape modalShape) {
 	pad := pick(m.compact, ggui.EdgeInsets{}, t.CardPad)
 	pad.Top += shape.topInset
 	m.inner.Padding(pad)
-	m.panel.Fill(shape.fillColor).Shadow(shape.shadow[:]...).Border(shape.borderWidth, shape.border).Radius(shape.radius)
+	m.panel.Fill(shape.fillColor).Shadow(shape.shadow[:]...).Outline(shape.borderWidth, shape.border).Radius(shape.radius)
 }
 
 // assemble puts the parts together: the header and the content in a padded

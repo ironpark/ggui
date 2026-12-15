@@ -246,7 +246,7 @@ func TestABorderIsItsWidthAlongStraightEdgesAndRoundCorners(t *testing.T) {
 // shape, and a circle stays a circle.
 func TestTheEnvNamesTheShapeCornersAreRoundedIn(t *testing.T) {
 	size := ggui.Sz(100, 100)
-	box := func() ggui.Widget { return widget.Box().Size(100, 100).Radius(40).Fill(color.White) }
+	box := func() ggui.Widget { return widget.EmptyBox().Size(100, 100).Radius(40).Fill(color.White) }
 	plain, _ := paintedAlpha(size, 1, box())
 	themed, _ := paintedAlpha(size, 1, ggui.Provide(ggui.CornerShapeKey, ggui.CornerSquircle, box()))
 	if plain(9, 9) != 0 || themed(9, 9) != 1 {
@@ -315,11 +315,11 @@ func TestABoxKeepsEachCornersRadiusThroughItsLayers(t *testing.T) {
 	radii := [4]float64{27, 27, 8, 27}
 	white := ggui.LinearGradient(0, ggui.Stops(color.White, color.White)...)
 	for name, box := range map[string]*widget.BoxWidget{
-		"clipped child": widget.Box(widget.Expanded(widget.Box().Fill(color.White))).Corners(corners).Clip(),
-		"fill":          widget.Box().Corners(corners).Fill(color.White),
-		"gradient":      widget.Box().Corners(corners).Gradient(white),
-		"border":        widget.Box().Corners(corners).Border(30, color.White),
-		"shadow":        widget.Box().Corners(corners).Shadow(ggui.ShadowStyle{Color: color.White}),
+		"clipped child": widget.Box(widget.EmptyBox().Fill(color.White)).Corners(corners).Clip(),
+		"fill":          widget.EmptyBox().Corners(corners).Fill(color.White),
+		"gradient":      widget.EmptyBox().Corners(corners).Gradient(white),
+		"border":        widget.EmptyBox().Corners(corners).Border(30, color.White),
+		"shadow":        widget.EmptyBox().Corners(corners).Shadow(ggui.ShadowStyle{Color: color.White}),
 	} {
 		alpha, _ := paintedAlpha(size, 1, box.Size(size.W, size.H))
 		for y := range 60 {
@@ -340,7 +340,7 @@ func TestADashedBorderLiesInTheBandItsSolidOneFills(t *testing.T) {
 	size := ggui.Sz(140, 100)
 	corners := ggui.Corners{TopLeft: 36, TopRight: 30, BottomRight: 8}
 	border := func() *widget.BoxWidget {
-		return widget.Box().Size(120, 80).Corners(corners).Border(4, color.White)
+		return widget.EmptyBox().Size(120, 80).Corners(corners).Border(4, color.White)
 	}
 	for _, scale := range []float64{1, 2} {
 		for _, shape := range []ggui.CornerShape{ggui.CornerRound, ggui.CornerSquircle} {

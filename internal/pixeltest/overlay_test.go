@@ -34,7 +34,7 @@ func TestAMoveBesideAnOpenOverlayPaintsInPart(t *testing.T) {
 	frames := sameAsWholeAlong(t, ggui.Sz(400, 200), along(func() ggui.Widget {
 		return topLeft(widget.Row(
 			card(ggui.Sz(60, 60), ggui.Rct(ggui.Pt(0, 120), ggui.Sz(80, 60)), red, true),
-			widget.Box().Size(80, 10),
+			widget.EmptyBox().Size(80, 10),
 			follower(ggui.Sz(150, 100), blue),
 		))
 	}, path(ggui.Pt(200, 30), ggui.Pt(260, 70), 8), nil))
@@ -51,7 +51,7 @@ func TestAMoveUnderAnOpenOverlayShowsAsPaintedWhole(t *testing.T) {
 	sameAsWholeAlong(t, ggui.Sz(400, 200), along(func() ggui.Widget {
 		return topLeft(widget.Row(
 			card(ggui.Sz(60, 60), ggui.Rct(ggui.Pt(200, 20), ggui.Sz(60, 40)), red, true),
-			widget.Box().Size(80, 10),
+			widget.EmptyBox().Size(80, 10),
 			follower(ggui.Sz(150, 100), blue),
 		))
 	}, path(ggui.Pt(150, 10), ggui.Pt(280, 70), 10), nil))
@@ -107,7 +107,7 @@ func TestAWidgetMovingUnderItsOpenOverlayPaintsInPart(t *testing.T) {
 		return func() ggui.Widget {
 				return topLeft(widget.Row(
 					pulsingCard(ggui.Sz(60, 40), ggui.Rct(ggui.Pt(10, 60), ggui.Sz(80, 30)), on),
-					widget.Box().Size(300, 250).Fill(green),
+					widget.EmptyBox().Size(300, 250).Fill(green),
 				))
 			}, func(*ggui.WindowProbe) {
 				on.Set(true)

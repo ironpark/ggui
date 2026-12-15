@@ -16,7 +16,7 @@ import (
 func TestFadedEdgesEaseOutAlikeDownTheirHeight(t *testing.T) {
 	for _, scale := range []float64{1, 2} {
 		size := ggui.Sz(200, 30)
-		content := widget.Box().Size(1000, 30).Fill(color.NRGBA{0xff, 0xff, 0xff, 0x52})
+		content := widget.EmptyBox().Size(1000, 30).Fill(color.NRGBA{0xff, 0xff, 0xff, 0x52})
 		s := widget.Scroll(content).Horizontal().FadeEdges(28)
 		p := ggui.NewProbe(widget.Box(s).Fill(color.NRGBA{25, 25, 25, 255}), size)
 		img := uitest.Render(p, size, scale)

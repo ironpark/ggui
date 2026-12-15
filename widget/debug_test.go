@@ -18,11 +18,11 @@ func TestDebugReportsMisplacedFlexAndUnboundedScroll(t *testing.T) {
 	log.SetOutput(&out)
 	defer log.SetOutput(prev)
 
-	// Valid usage must stay silent: bounded Row with Expanded, bounded Column with Expanded(Scroll), Shrink Scroll.
+	// Valid usage must stay silent: bounded Row with Expanded, bounded Column with Expanded(Scroll), HugY(Scroll).
 	valid := Column(
-		Row(Expanded(Box().Size(10, 10))),
-		Expanded(Scroll(Box().Size(50, 200))),
-		Scroll(Box().Size(50, 20)).Shrink(),
+		Row(Expanded(EmptyBox().Size(10, 10))),
+		Expanded(Scroll(EmptyBox().Size(50, 200))),
+		HugY(Scroll(EmptyBox().Size(50, 20))),
 	)
 	pv := ggui.NewProbe(valid, ggui.Sz(200, 200))
 	pv.Frame()
@@ -31,12 +31,24 @@ func TestDebugReportsMisplacedFlexAndUnboundedScroll(t *testing.T) {
 		t.Fatalf("valid flex/scroll layout logged unexpected diagnostics:\n%s", out.String())
 	}
 
-	// Misplaced Flex (wrapped in Box instead of direct Row/Column child) + nested unbounded Scroll.
+	// Misplaced Flex inside Box panics immediately in Phase 2.
+	func() {
+		defer func() {
+			r := recover()
+			if r == nil || !strings.Contains(r.(string), "must be placed inside a Row or Column") {
+				t.Fatalf("Box(Expanded(...)) panic = %v, want misplaced-flex panic", r)
+			}
+		}()
+		pm := ggui.NewProbe(Box(Expanded(EmptyBox().Size(10, 10))), ggui.Sz(200, 200))
+		defer pm.Close()
+		pm.Frame()
+	}()
+
+	// Unbounded Column(Expanded) + nested unbounded Scroll inside Scroll log debug diagnostics.
 	bad := Column(
-		Box(Expanded(Box().Size(10, 10))),
 		Expanded(Scroll(Column(
-			Expanded(Box().Size(10, 10)),
-			Scroll(Box().Size(50, 200)),
+			Expanded(EmptyBox().Size(10, 10)),
+			Scroll(EmptyBox().Size(50, 200)),
 		))),
 	)
 	pb := ggui.NewProbe(bad, ggui.Sz(200, 200))
@@ -45,8 +57,8 @@ func TestDebugReportsMisplacedFlexAndUnboundedScroll(t *testing.T) {
 	pb.Close()
 
 	logs := out.String()
-	if n := strings.Count(logs, "Flex/Expanded/Spacer was laid out outside a bounded Row or Column"); n != 2 {
-		t.Fatalf("logged %d misplaced-flex diagnostics, want 2 (wrapped + unbounded):\n%s", n, logs)
+	if n := strings.Count(logs, "Flex/Expanded/Spacer was laid out inside an unbounded Row or Column"); n != 1 {
+		t.Fatalf("logged %d unbounded-flex diagnostics, want 1:\n%s", n, logs)
 	}
 	if !strings.Contains(logs, "received an unbounded constraint, such as inside a Scroll") {
 		t.Fatalf("expected unbounded-constraint hint for Flex inside Scroll:\n%s", logs)
@@ -81,7 +93,7 @@ func TestDebugReportsNaNWidgetMeasurements(t *testing.T) {
 	}
 
 	out.Reset()
-	okChild := Box().Size(10, 10)
+	okChild := EmptyBox().Size(10, 10)
 	measureWidget(okChild, ggui.Constraints{MaxW: math.NaN(), MaxH: 50}, ggui.Env{})
 	if !strings.Contains(out.String(), "received NaN constraints") {
 		t.Fatalf("expected NaN constraints diagnostic, got:\n%s", out.String())

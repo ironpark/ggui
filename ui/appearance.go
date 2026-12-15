@@ -18,7 +18,7 @@ import (
 func menuSurface(content ggui.Widget) ggui.Widget { return ggui.WithEnv(theme.MenuEnv, content) }
 
 func panelBox(b *widget.BoxWidget, t *theme.Theme) *widget.BoxWidget {
-	return panelShadow(b, t).Fill(t.Popover).Border(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius).Padding(t.PanelPad)
+	return panelShadow(b, t).Fill(t.Popover).Outline(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius).Padding(t.PanelPad)
 }
 
 // panelShadow gives b the shadow of a popup, shadcn's shadow-md: a select
@@ -80,10 +80,10 @@ type fieldLook struct {
 func fieldChromeJoined(dst *ggui.Canvas, at ggui.Anchor, b *widget.BoxWidget, r ggui.Rect, look fieldLook) {
 	if !look.sides.Any() {
 		fill, border := fieldTones(dst, at, r, look)
-		b.Fill(fill).Border(look.theme.BorderWidth, border)
+		b.Fill(fill).Outline(look.theme.BorderWidth, border)
 		return
 	}
-	b.Fill(nil).Border(0, nil)
+	b.Fill(nil).Outline(0, nil)
 	fieldSurface(dst, at, r, look)
 }
 

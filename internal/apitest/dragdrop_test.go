@@ -26,9 +26,9 @@ func TestDragFromASourceDropsOnAZoneThatTakesIt(t *testing.T) {
 	taps, ended := 0, []bool{}
 	var got []widget.Dropped[int]
 	var hovers []bool
-	source := widget.DragSource(widget.Tap(widget.Box().Size(100, 40), func() { taps++ }), 7).OnDragEnd(func(d bool) { ended = append(ended, d) })
-	strings := widget.DropZone(widget.Box().Size(100, 40), func(widget.Dropped[string]) { t.Fatal("a zone for strings took an int") })
-	zone := widget.DropZone(widget.Box().Size(100, 40), func(d widget.Dropped[int]) { got = append(got, d) }).OnHover(func(over bool) { hovers = append(hovers, over) })
+	source := widget.DragSource(widget.Tap(widget.EmptyBox().Size(100, 40), func() { taps++ }), 7).OnDragEnd(func(d bool) { ended = append(ended, d) })
+	strings := widget.DropZone(widget.EmptyBox().Size(100, 40), func(widget.Dropped[string]) { t.Fatal("a zone for strings took an int") })
+	zone := widget.DropZone(widget.EmptyBox().Size(100, 40), func(d widget.Dropped[int]) { got = append(got, d) }).OnHover(func(over bool) { hovers = append(hovers, over) })
 	p := ggui.NewProbe(widget.Column(source, widget.Stack(zone, strings)), ggui.Sz(100, 120))
 	defer p.Close()
 	p.Frame()
@@ -70,8 +70,8 @@ func TestDragFromASourceDropsOnAZoneThatTakesIt(t *testing.T) {
 func TestDropZoneAcceptNarrowsWhatItTakes(t *testing.T) {
 	t.Parallel()
 	dropped := 0
-	zone := widget.DropZone(widget.Box().Size(100, 40), func(widget.Dropped[int]) { dropped++ }).Accept(func(v int) bool { return v > 10 })
-	p := ggui.NewProbe(widget.Column(widget.DragSource(widget.Box().Size(100, 40), 7), zone), ggui.Sz(100, 80))
+	zone := widget.DropZone(widget.EmptyBox().Size(100, 40), func(widget.Dropped[int]) { dropped++ }).Accept(func(v int) bool { return v > 10 })
+	p := ggui.NewProbe(widget.Column(widget.DragSource(widget.EmptyBox().Size(100, 40), 7), zone), ggui.Sz(100, 80))
 	defer p.Close()
 	p.Frame()
 	p.Press(ggui.Pt(50, 20))
@@ -111,7 +111,7 @@ func TestAListReordersByDraggingItsRows(t *testing.T) {
 	}
 	items := ggui.State([]item{{1, "a"}, {2, "b"}, {3, "c"}})
 	list := widget.EachKeyed(items, func(it item) int { return it.ID }, func(id int, row widget.EachItem[item]) ggui.Widget {
-		return widget.DropZone(widget.DragSource(widget.Box().Size(100, 30), id), func(d widget.Dropped[int]) {
+		return widget.DropZone(widget.DragSource(widget.EmptyBox().Size(100, 30), id), func(d widget.Dropped[int]) {
 			list := ggui.Untrack(items.Get)
 			from := slices.IndexFunc(list, func(it item) bool { return it.ID == d.Value })
 			to := ggui.Untrack(row.Index.Get)
@@ -150,8 +150,8 @@ func TestAListReordersByDraggingItsRows(t *testing.T) {
 func TestDragPreviewIsLaidOutOnlyWhileDragging(t *testing.T) {
 	t.Parallel()
 	preview := &counting{}
-	source := widget.DragSource(widget.Box().Size(100, 40), 7).Preview(preview)
-	p := ggui.NewProbe(widget.Column(source, widget.Box().Size(100, 40)), ggui.Sz(100, 80))
+	source := widget.DragSource(widget.EmptyBox().Size(100, 40), 7).Preview(preview)
+	p := ggui.NewProbe(widget.Column(source, widget.EmptyBox().Size(100, 40)), ggui.Sz(100, 80))
 	defer p.Close()
 	p.Frame()
 	if preview.layouts != 0 {
@@ -170,8 +170,8 @@ func TestDragPreviewIsLaidOutOnlyWhileDragging(t *testing.T) {
 func TestDropZoneFollowsADragOverIt(t *testing.T) {
 	t.Parallel()
 	var at []ggui.Point
-	source := widget.DragSource(widget.Box().Size(100, 40), "tab")
-	zone := widget.DropZone(widget.Box().Size(100, 40), func(widget.Dropped[string]) {}).OnOver(func(d widget.Dropped[string]) {
+	source := widget.DragSource(widget.EmptyBox().Size(100, 40), "tab")
+	zone := widget.DropZone(widget.EmptyBox().Size(100, 40), func(widget.Dropped[string]) {}).OnOver(func(d widget.Dropped[string]) {
 		if d.Value != "tab" || d.Size != ggui.Sz(100, 40) {
 			t.Fatalf("over with %+v", d)
 		}
@@ -370,7 +370,7 @@ func reorderFixture(items *ggui.StateValue[[]string], painted map[string]ggui.Re
 		if !handle {
 			return row
 		}
-		return widget.Row(widget.ReorderHandle(widget.Box().Size(20, 30)).Name("Move "+v), row)
+		return widget.Row(widget.ReorderHandle(widget.EmptyBox().Size(20, 30)).Name("Move "+v), row)
 	})
 }
 
@@ -573,7 +573,7 @@ func BenchmarkReorderableFrame(b *testing.B) {
 func TestAButtonInASourceClicksOrDrags(t *testing.T) {
 	t.Parallel()
 	clicks := 0
-	source := widget.DragSource(widget.Row(widget.Box().Size(60, 40), ui.Button("Close", func() { clicks++ })), 1)
+	source := widget.DragSource(widget.Row(widget.EmptyBox().Size(60, 40), ui.Button("Close", func() { clicks++ })), 1)
 	p := ggui.NewProbe(widget.Column(source), ggui.Sz(200, 100))
 	defer p.Close()
 	x, ok := p.FindRole(ggui.RoleButton, "Close")
@@ -602,7 +602,7 @@ func TestAButtonInASourceClicksOrDrags(t *testing.T) {
 func TestAPressThatFallsThroughASourceStillDragsIt(t *testing.T) {
 	t.Parallel()
 	taps := 0
-	source := widget.DragSource(widget.Box().Size(100, 40), 1)
+	source := widget.DragSource(widget.EmptyBox().Size(100, 40), 1)
 	p := ggui.NewProbe(widget.Column(widget.Pointer(source).OnTap(func() { taps++ })), ggui.Sz(200, 100))
 	defer p.Close()
 	p.Click(ggui.Pt(20, 20))
@@ -623,8 +623,8 @@ func TestAPressThatFallsThroughASourceStillDragsIt(t *testing.T) {
 func TestAPressOnAPopupOverASourceDragsNothing(t *testing.T) {
 	t.Parallel()
 	picked := 0
-	menu := widget.Popup(widget.Box().Size(20, 20), ui.Button("Pick", func() { picked++ })).Modal(false)
-	source := widget.DragSource(widget.Box().Size(200, 200), 1)
+	menu := widget.Popup(widget.EmptyBox().Size(20, 20), ui.Button("Pick", func() { picked++ })).Modal(false)
+	source := widget.DragSource(widget.EmptyBox().Size(200, 200), 1)
 	p := ggui.NewProbe(widget.Stack(source, menu), ggui.Sz(300, 300))
 	defer p.Close()
 	menu.Show()
@@ -682,7 +682,7 @@ func TestAReorderableRowWithASliderStillReorders(t *testing.T) {
 	values := map[string]*ggui.StateValue[float64]{"a": ggui.State(50.0), "b": ggui.State(50.0), "c": ggui.State(50.0)}
 	l := widget.Reorderable(items, func(s string) string { return s }, func(it widget.EachItem[string]) ggui.Widget {
 		v := ggui.Peek(it.Value)
-		return widget.Row(widget.Box().Size(60, 30), widget.Box(ui.Slider(values[v], 0, 100).Name("Slide "+v)).Size(120, 30))
+		return widget.Row(widget.EmptyBox().Size(60, 30), widget.Box(ui.Slider(values[v], 0, 100).Name("Slide "+v)).Size(120, 30))
 	})
 	p := ggui.NewProbe(l, ggui.Sz(200, 200))
 	defer p.Close()

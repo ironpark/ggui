@@ -57,7 +57,7 @@ func TestWhatMovesUnderATransformIsPaintedInPart(t *testing.T) {
 				on := ggui.State(false)
 				return func() ggui.Widget {
 					return widget.Column(
-						widget.Box().Size(300, 20).Fill(gray),
+						widget.EmptyBox().Size(300, 20).Fill(gray),
 						widget.Padding(tc.wrap(fadingBox(on, ggui.Sz(30, 20))), 10),
 					)
 				}, func(*ggui.WindowProbe) { on.Set(true) }
@@ -99,7 +99,7 @@ func TestAWidgetTurningItsOwnDrawingRepaintsAboutItself(t *testing.T) {
 			},
 		)
 		return func() ggui.Widget {
-			return widget.Column(widget.Box().Size(300, 200).Fill(gray), topLeft(spinner))
+			return widget.Column(widget.EmptyBox().Size(300, 200).Fill(gray), topLeft(spinner))
 		}, func(*ggui.WindowProbe) { on.Set(true) }
 	})
 	partial := 0

@@ -15,7 +15,7 @@ import (
 // draw around it, not one the size of the window.
 func TestASmallFadedBoxTakesASmallLayer(t *testing.T) {
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return widget.Center(widget.Opacity(widget.Box().Size(16, 6).Fill(color.Black), 0.5))
+		return widget.Center(widget.Opacity(widget.EmptyBox().Size(16, 6).Fill(color.Black), 0.5))
 	}, ggui.Sz(1000, 600))
 	defer p.Close()
 	p.Step(0)

@@ -183,7 +183,7 @@ func (g *ToggleGroupWidget[T]) makeIcons() {
 	if g.iconOnly {
 		g.tips = make([]*TooltipWidget, len(g.options))
 		for i := range g.options {
-			g.tips[i] = Tooltip(widget.Box(), g.names[i])
+			g.tips[i] = Tooltip(widget.EmptyBox(), g.names[i])
 		}
 	}
 }

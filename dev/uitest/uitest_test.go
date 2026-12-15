@@ -16,8 +16,8 @@ func TestMain(m *testing.M) { uitest.Main(m) }
 func TestRenderReadsWhatAProbePainted(t *testing.T) {
 	red := color.RGBA{R: 0xff, A: 0xff}
 	tree := widget.Row(
-		widget.Box().Size(20, 10).Fill(red),
-		widget.Box().Size(20, 10),
+		widget.EmptyBox().Size(20, 10).Fill(red),
+		widget.EmptyBox().Size(20, 10),
 	)
 	p := ggui.NewProbe(tree, ggui.Sz(40, 10))
 	defer p.Close()

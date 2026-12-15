@@ -201,7 +201,7 @@ func (t *TableWidget[T, K]) Footer(cells ...ggui.Widget) *TableWidget[T, K] {
 	if len(cells) > 0 {
 		row := make([]ggui.Widget, len(t.cols))
 		for i := range row {
-			var w ggui.Widget = widget.Box()
+			var w ggui.Widget = widget.EmptyBox()
 			if i < len(cells) && cells[i] != nil {
 				w = cells[i]
 			}
@@ -609,7 +609,7 @@ func (r *tableRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	} else {
 		// At least a row of text, and as tall as the tallest cell: the
 		// cells' Align would take all the height it is offered.
-		r.box.Height(0)
+		r.box.AutoHeight()
 		c.MinH, c.MaxH = r.table.rowH, ggui.Unbounded
 	}
 	return r.box.Layout(c, env)

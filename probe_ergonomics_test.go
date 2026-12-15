@@ -91,7 +91,7 @@ func TestProbeScrollWithDeliversModsAndCurrentMods(t *testing.T) {
 	// Verify widget.Pointer.OnScroll also observes CurrentMods() during ScrollWith.
 	var callbackDelta ggui.Point
 	var callbackMods ggui.Mods
-	pw := widget.Pointer(widget.Box().Size(100, 100)).OnScroll(func(d ggui.Point) {
+	pw := widget.Pointer(widget.EmptyBox().Size(100, 100)).OnScroll(func(d ggui.Point) {
 		callbackDelta = d
 		callbackMods = ggui.CurrentMods()
 	})
@@ -134,7 +134,7 @@ func TestProbeScrollPixelsDeliversExactPixelDeltaAndMods(t *testing.T) {
 	// End-to-end check on widget.Scroll: ScrollPixels moves by exact logical
 	// pixels rather than multiplying by WheelLine.
 	offset := ggui.State(0.0)
-	sc := widget.Scroll(widget.Box().Size(100, 500)).BindOffset(offset)
+	sc := widget.Scroll(widget.EmptyBox().Size(100, 500)).BindOffset(offset)
 	ps := ggui.NewProbe(sc, ggui.Sz(100, 100))
 	defer ps.Close()
 
@@ -307,7 +307,7 @@ func TestProbeLooseNaturalSizingClampingAndHitTesting(t *testing.T) {
 
 	// Without Loose(), Probe lays out root under Tight(viewport), stretching a
 	// child that has no fixed size or forcing a smaller Box up to MinW/MinH.
-	tightProbe := ggui.NewProbe(widget.Box().Size(90, 36), ggui.Sz(400, 300))
+	tightProbe := ggui.NewProbe(widget.EmptyBox().Size(90, 36), ggui.Sz(400, 300))
 	defer tightProbe.Close()
 	if got := tightProbe.Frame(); got != ggui.Sz(400, 300) {
 		t.Fatalf("tight Probe Frame() = %+v, want 400x300", got)
@@ -315,7 +315,7 @@ func TestProbeLooseNaturalSizingClampingAndHitTesting(t *testing.T) {
 
 	// With Loose(), Frame() returns natural size and paints hit regions at that size.
 	taps := 0
-	btn := widget.Tap(widget.Box().Size(90, 36), func() { taps++ })
+	btn := widget.Tap(widget.EmptyBox().Size(90, 36), func() { taps++ })
 	looseProbe := ggui.NewProbe(btn, ggui.Sz(400, 300)).Loose()
 	defer looseProbe.Close()
 
@@ -335,7 +335,7 @@ func TestProbeLooseNaturalSizingClampingAndHitTesting(t *testing.T) {
 	// and Resize updates the loose upper bound on the next frame.
 	offset := ggui.State(0.0)
 	clamped := widget.Box(
-		widget.Scroll(widget.Box().Size(240, 600)).BindOffset(offset),
+		widget.Scroll(widget.EmptyBox().Size(240, 600)).BindOffset(offset),
 	).MaxWidth(180).MaxHeight(120)
 
 	clampProbe := ggui.NewProbe(clamped, ggui.Sz(400, 300)).Loose()

@@ -15,7 +15,7 @@ func TestWithinCallsItsCallbacks(t *testing.T) {
 	var hover, focus []bool
 	var downs, rowHover []int
 	tapped := 0
-	inner := Pointer(Tap(Box().Size(40, 40), func() { tapped++ })).OnHover(func(on bool) {
+	inner := Pointer(Tap(EmptyBox().Size(40, 40), func() { tapped++ })).OnHover(func(on bool) {
 		if on {
 			rowHover = append(rowHover, 1)
 		} else {
@@ -23,11 +23,11 @@ func TestWithinCallsItsCallbacks(t *testing.T) {
 		}
 	})
 	w := Column(
-		Within(Row(inner, Focus(Box().Size(40, 40)), Box().Size(40, 40))).
+		Within(Row(inner, Focus(EmptyBox().Size(40, 40)), EmptyBox().Size(40, 40))).
 			OnHover(func(on bool) { hover = append(hover, on) }).
 			OnFocus(func(on bool) { focus = append(focus, on) }).
 			OnDown(func(ggui.PointerEvent) { downs = append(downs, tapped) }),
-		Focus(Box().Size(40, 40)),
+		Focus(EmptyBox().Size(40, 40)),
 	)
 	p := ggui.NewProbe(w, ggui.Sz(200, 100))
 	defer p.Close()

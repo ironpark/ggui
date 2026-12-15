@@ -310,7 +310,7 @@ func boxTour(name string) Tour {
 		FPS:  10,
 		Build: func() ggui.Widget {
 			return widget.Column(
-				ggui.View(col, func(c color.Color) ggui.Widget { return widget.Box().Size(60, 20).Fill(c) }),
+				ggui.View(col, func(c color.Color) ggui.Widget { return widget.EmptyBox().Size(60, 20).Fill(c) }),
 				widget.Text("hello"),
 			)
 		},

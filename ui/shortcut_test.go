@@ -52,7 +52,7 @@ func TestShortcutHintsWriteChordsForThePlatform(t *testing.T) {
 			t.Errorf("shortcutLabel(%q) = %q, want %q", in, got, want)
 		}
 	}
-	tip := Tooltip(widget.Box(), "Save").Shortcut("cmd+s")
+	tip := Tooltip(widget.EmptyBox(), "Save").Shortcut("cmd+s")
 	tip.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})
 	if tip.keys == nil {
 		t.Fatal("Tooltip.Shortcut added no hint")

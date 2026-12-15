@@ -15,7 +15,7 @@ func TestPopoverFocusDismissalAndBinding(t *testing.T) {
 	disabled := ggui.State(false)
 	closes, outside := 0, 0
 	pover := ui.Popover("Settings", widget.Column(ui.Button("First", nil), ui.Button("Second", nil))).Modal(true).BindOpen(open).BindDisabled(disabled).OnClose(func() { closes++ })
-	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(pover, widget.Box().Height(160), ui.Button("Outside", func() { outside++ }))), ggui.Sz(440, 380))
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(pover, widget.EmptyBox().Height(160), ui.Button("Outside", func() { outside++ }))), ggui.Sz(440, 380))
 	defer p.Close()
 	p.Key("tab")
 	p.Key("enter")
@@ -84,8 +84,8 @@ func TestPopoverKeyedRebuildAndComposition(t *testing.T) {
 
 func TestPopoverAccessibleActionsAndSmallViewport(t *testing.T) {
 	t.Parallel()
-	pop := ui.Popover("Open", widget.Column(ui.Button("A", nil), widget.Box().Height(500), ui.Button("Z", nil)))
-	p := ggui.NewProbe(widget.Column(widget.Box().Height(140), pop), ggui.Sz(180, 180))
+	pop := ui.Popover("Open", widget.Column(ui.Button("A", nil), widget.EmptyBox().Height(500), ui.Button("Z", nil)))
+	p := ggui.NewProbe(widget.Column(widget.EmptyBox().Height(140), pop), ggui.Sz(180, 180))
 	defer p.Close()
 	act(t, p, ggui.RoleButton, "Open", ggui.Action{Kind: ggui.ActionExpand})
 	p.Advance(time.Second)
@@ -103,7 +103,7 @@ func TestPopoverDefaultsAreNonmodalAndCentered(t *testing.T) {
 	t.Parallel()
 	clicks := 0
 	pop := ui.Popover("Open", ui.Button("Inside", nil))
-	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Padding(pop, 0, 200), widget.Box().Height(150), ui.Button("Outside", func() { clicks++ }))), ggui.Sz(600, 350))
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Padding(pop, 0, 200), widget.EmptyBox().Height(150), ui.Button("Outside", func() { clicks++ }))), ggui.Sz(600, 350))
 	defer p.Close()
 	p.Tap("Open")
 	p.Frame()

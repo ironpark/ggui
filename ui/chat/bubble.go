@@ -284,7 +284,7 @@ func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		fill, fg = b.theme.Disabled(fill), b.theme.Disabled(fg)
 	}
 	b.content.Color(fg)
-	b.box.Fill(fill).Border(pick(border != nil, b.theme.BorderWidth, 0.0), border)
+	b.box.Fill(fill).Outline(pick(border != nil, b.theme.BorderWidth, 0.0), border)
 	if b.action != nil {
 		b.Hit(dst, body, b, ggui.CursorShapePointer)
 	}

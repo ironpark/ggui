@@ -25,7 +25,8 @@ func TestAClippedBoxMeetsItsBorderInAnyCornerShape(t *testing.T) {
 		for _, k := range []ggui.Corners{ggui.AllCorners(44), {TopLeft: 50, TopRight: 12, BottomRight: 36}} {
 			for _, bw := range []float64{1, 4, 10} {
 				for _, scale := range []float64{1, 1.5, 2} {
-					box := widget.Box(widget.Box().Fill(red).Size(200, 200)).Size(100, 100).Fill(green).Border(bw, blue).Corners(k).Clip()
+					fill := painter(func(dst *ggui.Canvas, r ggui.Rect) { dst.FillRect(r.Grow(1), red) })
+					box := widget.Box(fill).Size(100, 100).Fill(green).Border(bw, blue).Corners(k).Clip()
 					p := ggui.NewProbe(widget.Align(ggui.Provide(ggui.CornerShapeKey, shape, box)).At(0.5, 0.5), size)
 					img := uitest.Render(p, size, scale)
 					p.Close()

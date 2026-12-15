@@ -136,7 +136,7 @@ import (
 
 func build(c *ggui.StateValue[color.Color]) ggui.Widget {
 	return widget.Column(
-		ggui.View(c, func(c color.Color) ggui.Widget { return widget.Box().Size(80, 30).Fill(c) }),
+		ggui.View(c, func(c color.Color) ggui.Widget { return widget.EmptyBox().Size(80, 30).Fill(c) }),
 		widget.Text("tour"),
 	)
 }

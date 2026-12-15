@@ -9,7 +9,7 @@ import (
 
 func TestAspectRatioDerivesTheMissingSide(t *testing.T) {
 	t.Parallel()
-	a := widget.AspectRatio(2, widget.Box())
+	a := widget.AspectRatio(2, widget.EmptyBox())
 	if got := a.Layout(ggui.Loose(ggui.Sz(200, 500)), ggui.Env{}); got != ggui.Sz(200, 100) {
 		t.Fatalf("width leads: %+v", got)
 	}
@@ -24,7 +24,7 @@ func TestAspectRatioDerivesTheMissingSide(t *testing.T) {
 	if got := a.Layout(free, ggui.Env{}); got != (ggui.Size{}) {
 		t.Fatalf("nothing bounds it, so there is nothing to divide: %+v", got)
 	}
-	if got := widget.AspectRatio(0, widget.Box()).Layout(ggui.Loose(ggui.Sz(80, 500)), ggui.Env{}); got != ggui.Sz(80, 80) {
+	if got := widget.AspectRatio(0, widget.EmptyBox()).Layout(ggui.Loose(ggui.Sz(80, 500)), ggui.Env{}); got != ggui.Sz(80, 80) {
 		t.Fatalf("a ratio of zero falls back to square: %+v", got)
 	}
 }

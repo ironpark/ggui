@@ -274,7 +274,7 @@ func TestAccessibleNameValueDetachesAndBumpsOnce(t *testing.T) {
 			name: "hovercard",
 			role: ggui.RoleGroup,
 			build: func(r ggui.Readable[string]) (ggui.Widget, *property.Owner, func(string), func(ggui.Readable[string]), func(*ggui.Probe)) {
-				w := HoverCard(widget.Box().Size(80, 24), widget.Text("Preview body")).Delay(0).BindName(r)
+				w := HoverCard(widget.EmptyBox().Size(80, 24), widget.Text("Preview body")).Delay(0).BindName(r)
 				return widget.Box(w), &w.props, func(s string) { w.Name(s) }, func(r ggui.Readable[string]) { w.BindName(r) }, func(p *ggui.Probe) {
 					p.Move(ggui.Pt(40, 12))
 					p.Advance(time.Second)

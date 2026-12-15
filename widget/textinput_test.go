@@ -925,7 +925,7 @@ func TestTextInputBaselineIsTheFirstLineAscent(t *testing.T) {
 	}
 	// Beside a box, which sits on its bottom edge, the field's baseline
 	// lines up with that edge.
-	row := Row(Box().Size(10, 40), w).Align(AlignBaseline)
+	row := Row(EmptyBox().Size(10, 40), w).Align(AlignBaseline)
 	row.Layout(ggui.Loose(ggui.Sz(300, 100)), ggui.Env{})
 	if b, ok := row.Baseline(); !ok || !closeTo(b, 40) {
 		t.Fatalf("row baseline = %v, %v; want the field's, on the box's bottom at 40", b, ok)
@@ -942,7 +942,7 @@ func TestTextInputKeyKeepsCaretAndFocusWhenMoved(t *testing.T) {
 		return ggui.Reactive(func() ggui.Widget {
 			input = TextInput(value).Key("query")
 			if moved.Get() {
-				return Column(Box().Size(10, 40), input)
+				return Column(EmptyBox().Size(10, 40), input)
 			}
 			return Column(input)
 		})
@@ -969,7 +969,7 @@ func editorProbe(t *testing.T, text string, configure ...func(*TextInputWidget))
 	for _, fn := range configure {
 		fn(w)
 	}
-	p := ggui.NewProbe(Column(w, Box().Size(300, 100)), ggui.Sz(300, 140))
+	p := ggui.NewProbe(Column(w, EmptyBox().Size(300, 100)), ggui.Sz(300, 140))
 	t.Cleanup(p.Close)
 	p.Click(ggui.Pt(295, 5))
 	if !w.Focused() {
@@ -1344,7 +1344,7 @@ func TestTextInputMetaDeletesInASingleLine(t *testing.T) {
 	t.Parallel()
 	value := ggui.State("hello big world")
 	w := TextInput(value)
-	p := ggui.NewProbe(Column(w, Box().Size(300, 100)), ggui.Sz(300, 140))
+	p := ggui.NewProbe(Column(w, EmptyBox().Size(300, 100)), ggui.Sz(300, 140))
 	defer p.Close()
 	p.Frame()
 	p.Click(ggui.Pt(4, 4))

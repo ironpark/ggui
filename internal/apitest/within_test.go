@@ -15,7 +15,7 @@ func TestWithinHearsEveryPressInAPane(t *testing.T) {
 	downs, taps := 0, 0
 	pane := widget.Within(widget.Column(
 		ui.Button("Run", func() { taps++ }),
-		widget.Box().Size(100, 50),
+		widget.EmptyBox().Size(100, 50),
 	)).OnDown(func(ggui.PointerEvent) { downs++ })
 	p := ggui.NewProbe(widget.Row(pane, ui.Button("Other", func() {})).Align(widget.AlignStart), ggui.Sz(300, 120))
 	defer p.Close()
@@ -51,7 +51,7 @@ func TestWithinDoesNotHearAPressOnAPopupItOpened(t *testing.T) {
 		ui.Button("Run", func() { open.Set(true) }),
 		ui.Button("Pick", func() { picked++ }),
 	).BindOpen(open).Modal(false)
-	pane := widget.Within(widget.Column(menu, widget.Box().Size(200, 150))).
+	pane := widget.Within(widget.Column(menu, widget.EmptyBox().Size(200, 150))).
 		OnDown(func(ggui.PointerEvent) { downs++ })
 	p := ggui.NewProbe(widget.Column(pane), ggui.Sz(300, 300))
 	defer p.Close()
@@ -85,7 +85,7 @@ func TestWithinShowsAButtonOnHoverOrFocus(t *testing.T) {
 	})
 	closed := 0
 	tab := widget.Within(widget.Row(
-		widget.Box().Size(80, 24),
+		widget.EmptyBox().Size(80, 24),
 		widget.Opacity(ui.Button("Close", func() { closed++ }), 0).BindOpacity(shown),
 	)).OnHover(hover.Set).OnFocus(focus.Set)
 	p := ggui.NewProbe(widget.Column(tab, ui.Button("Other", func() {})).Align(widget.AlignStart), ggui.Sz(300, 120))

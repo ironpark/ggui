@@ -15,7 +15,7 @@ func TestCardSectionsStackAndAFooterRunsToTheBottom(t *testing.T) {
 	th := theme.Default()
 	env := th.Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(360, 600))
-	block := func() ggui.Widget { return widget.Box().Height(20) }
+	block := func() ggui.Widget { return widget.EmptyBox().Height(20) }
 
 	// One child keeps the old look: CardPad on every side.
 	single := Card(block()).Layout(cs, env)
@@ -206,8 +206,8 @@ func TestProgressLabelAndValueSitAboveTheBar(t *testing.T) {
 func TestCardWithOnTapIsAButton(t *testing.T) {
 	t.Parallel()
 	taps, runs := 0, 0
-	plain := Card(widget.Box().Height(40)).Name("Notes")
-	tappable := Card(widget.Column(widget.Box().Height(40), Button("Run", func() { runs++ }))).Name("Project").OnTap(func() { taps++ })
+	plain := Card(widget.EmptyBox().Height(40)).Name("Notes")
+	tappable := Card(widget.Column(widget.EmptyBox().Height(40), Button("Run", func() { runs++ }))).Name("Project").OnTap(func() { taps++ })
 	a, b := &placed{Widget: plain}, &placed{Widget: tappable}
 	p := ggui.NewProbe(widget.Column(a, b).Gap(10).Align(widget.AlignStretch), ggui.Sz(320, 400))
 	defer p.Close()

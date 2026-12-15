@@ -421,7 +421,7 @@ func (m *model) build() ggui.Widget {
 		widget.Column(widget.Row(ui.Button("Customize", func() { m.settingsOpen.Set(true) }).Outline(), widget.Spacer(), ui.Caption("Live preview")).Gap(8), widget.Expanded(previewFrame)).Gap(12).Stretch(),
 	)
 	page := widget.Column(header, widget.Expanded(widget.Padding(body, 0, 24, 24, 24))).Gap(0).Stretch()
-	return theme.Provide(shell, widget.Stack(widget.Box(page).Fill(shell.Bg), m.codeDialog, m.presetDialog, widget.Responsive(760, widget.Box(), m.settingsSheet)))
+	return theme.Provide(shell, widget.Stack(widget.Box(page).Fill(shell.Bg), m.codeDialog, m.presetDialog, widget.Responsive(760, widget.EmptyBox(), m.settingsSheet)))
 }
 
 func main() {

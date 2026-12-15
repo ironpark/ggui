@@ -33,7 +33,7 @@ func TestEachAndVirtualListConstructorNilGuards(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]int{1, 2, 3})
 	keyFn := func(v int) int { return v }
-	buildFn := func(_ int, _ EachItem[int]) ggui.Widget { return Box().Size(10, 10) }
+	buildFn := func(_ int, _ EachItem[int]) ggui.Widget { return EmptyBox().Size(10, 10) }
 
 	expectPanicContains(t, "non-nil", func() { EachKeyed[int, int](nil, keyFn, buildFn) })
 	expectPanicContains(t, "key", func() { EachKeyed(items, nil, buildFn) })
@@ -51,7 +51,7 @@ func TestVirtualListRequiresExtentBeforeMount(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]int{1, 2, 3})
 	vl := VirtualList(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
-		return Box().Size(50, 20)
+		return EmptyBox().Size(50, 20)
 	})
 	expectPanicContains(t, "widget: VirtualList requires ItemExtent or EstimatedExtent before mount", func() {
 		vl.Layout(ggui.Loose(ggui.Sz(200, 200)), ggui.Env{})
@@ -63,7 +63,7 @@ func TestVirtualListInvalidExtentPanics(t *testing.T) {
 	items := ggui.State([]int{1, 2, 3})
 	makeList := func() *VirtualListWidget[int, int] {
 		return VirtualList(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
-			return Box().Size(50, 20)
+			return EmptyBox().Size(50, 20)
 		})
 	}
 	for _, bad := range []float64{0, -1, -0.001, math.NaN(), math.Inf(1), math.Inf(-1)} {
@@ -101,7 +101,7 @@ func TestVirtualListFixedExtentDefaultLRURetainAndCleanup(t *testing.T) {
 			cleaned++
 			cleanupCount[key]++
 		})
-		return Box().Size(100, 20)
+		return EmptyBox().Size(100, 20)
 	}).ItemExtent(20)
 
 	offset := ggui.State(0.0)
@@ -163,7 +163,7 @@ func TestVirtualListEstimatedExtentDefaultLRURetain(t *testing.T) {
 		created++
 		ggui.OnCleanup(func() { cleaned++ })
 		h := float64(18 + (key%4)*8)
-		return Box().Size(100, h)
+		return EmptyBox().Size(100, h)
 	}).EstimatedExtent(24).Gap(2)
 
 	offset := ggui.State(0.0)
@@ -201,7 +201,7 @@ func TestVirtualListRetainAllAndRetainZero(t *testing.T) {
 		cleaned := 0
 		vl := VirtualList(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
 			ggui.OnCleanup(func() { cleaned++ })
-			return Box().Size(100, 20)
+			return EmptyBox().Size(100, 20)
 		}).ItemExtent(20).RetainAll()
 
 		offset := ggui.State(0.0)
@@ -226,7 +226,7 @@ func TestVirtualListRetainAllAndRetainZero(t *testing.T) {
 			cleaned := 0
 			vl := VirtualList(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
 				ggui.OnCleanup(func() { cleaned++ })
-				return Box().Size(100, 20)
+				return EmptyBox().Size(100, 20)
 			}).ItemExtent(20).Retain(n)
 
 			offset := ggui.State(0.0)
@@ -255,7 +255,7 @@ func TestEachKeyedVirtualizedDefaultLRURetain(t *testing.T) {
 	cleaned := 0
 	each := EachKeyed(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
 		ggui.OnCleanup(func() { cleaned++ })
-		return Box().Size(100, 20)
+		return EmptyBox().Size(100, 20)
 	}).ItemExtent(20)
 
 	offset := ggui.State(0.0)
@@ -313,7 +313,7 @@ func TestVirtualListScrollToKeyAndOptions(t *testing.T) {
 	// Also works without a ScrollController (direct BindOffset).
 	offset := ggui.State(0.0)
 	vl2 := VirtualList(items, func(v int) int { return v }, func(_ int, _ EachItem[int]) ggui.Widget {
-		return Box().Size(100, 20)
+		return EmptyBox().Size(100, 20)
 	}).ItemExtent(20).Gap(5)
 	p2 := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, Scroll(vl2).BindOffset(offset)), ggui.Sz(200, 100))
 	defer p2.Close()

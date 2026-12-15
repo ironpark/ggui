@@ -52,8 +52,8 @@ func TestEditorTabWidths(t *testing.T) {
 		ui.EditorTab(long, func() {}).Name("long"),
 		ui.EditorTab(long, func() {}).Name("closing").OnClose(func() {}),
 		ui.EditorTab(long, func() {}).Name("unmarked").Status(nil),
-		ui.EditorTab(long, func() {}).Name("marked").Status(widget.Box().Size(7, 7)),
-		ui.EditorTab(long, func() {}).Name("resting").Status(widget.Box().Size(7, 7)).StatusWhile(func() bool { return shown }),
+		ui.EditorTab(long, func() {}).Name("marked").Status(widget.EmptyBox().Size(7, 7)),
+		ui.EditorTab(long, func() {}).Name("resting").Status(widget.EmptyBox().Size(7, 7)).StatusWhile(func() bool { return shown }),
 	), ggui.Sz(600, 300))
 	defer p.Close()
 	p.Frame()
@@ -101,7 +101,7 @@ func TestTabGroupLabelSticks(t *testing.T) {
 		tabs = append(tabs, ui.EditorTab(name, func() { picked = name }))
 	}
 	group := ui.TabGroup(tabs...).Label(widget.Text("group")).OnLabel(func() { labels++ }).LabelName("Group")
-	bar := widget.Scroll(widget.Row(widget.Box().Size(60, 10), group)).Horizontal().Offset(260).FadeEnds(0, 28)
+	bar := widget.Scroll(widget.Row(widget.EmptyBox().Size(60, 10), group)).Horizontal().Offset(260).FadeEnds(0, 28)
 	p := ggui.NewProbe(bar, ggui.Sz(300, 40))
 	defer p.Close()
 	p.Frame()
@@ -127,7 +127,7 @@ func TestEditorTabsABuilderMadeGoWhenItBuildsAgain(t *testing.T) {
 	builds := ggui.State(0)
 	var first weak.Pointer[ui.EditorTabWidget]
 	p := ggui.NewProbe(ggui.Reactive(func() ggui.Widget {
-		tab := ui.EditorTab("a.go", func() {}).Dirty(true).Selected(true).Status(widget.Box().Size(7, 7))
+		tab := ui.EditorTab("a.go", func() {}).Dirty(true).Selected(true).Status(widget.EmptyBox().Size(7, 7))
 		if builds.Get() == 0 {
 			first = weak.Make(tab)
 		}

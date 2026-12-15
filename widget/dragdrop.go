@@ -44,6 +44,7 @@ type DragSourceWidget[T any] struct {
 // the threshold directly into a native OS outbound file drag (Finder,
 // Explorer, or X11 file manager) instead of an in-app drag.
 func DragSource[T any](child ggui.Widget, value T) *DragSourceWidget[T] {
+	mustChild("DragSource", child)
 	return &DragSourceWidget[T]{child: child, value: value}
 }
 
@@ -169,6 +170,7 @@ type DropZoneWidget[T any] struct {
 // DropZone calls onDrop with a T dropped on child. A value of another type
 // passes over it, to a zone beneath that takes it.
 func DropZone[T any](child ggui.Widget, onDrop func(Dropped[T])) *DropZoneWidget[T] {
+	mustChild("DropZone", child)
 	return &DropZoneWidget[T]{child: child, onDrop: onDrop}
 }
 
@@ -779,6 +781,7 @@ type ReorderHandleWidget struct {
 // in the Tab order, named "Reorder" unless Name says otherwise, that Alt+Up
 // and Alt+Down move. Outside a Reorderable it is child alone.
 func ReorderHandle(child ggui.Widget) *ReorderHandleWidget {
+	mustChild("ReorderHandle", child)
 	h := &ReorderHandleWidget{child: child}
 	h.Role = ggui.RoleButton
 	h.AutoKey()

@@ -204,8 +204,8 @@ var (
 // down as it opens, and what opens it.
 func disclosure() (ggui.Widget, func(*ggui.WindowProbe)) {
 	open := ggui.State(false)
-	body := widget.Box(widget.Box().Size(60, 40).Fill(red).Shadow(ggui.ShadowStyle{Blur: 12, Spread: 4, Color: shade})).Pad(10)
-	w := widget.Column(widget.Reveal(open, body), widget.Box().Size(80, 20).Fill(blue))
+	body := widget.Box(widget.EmptyBox().Size(60, 40).Fill(red).Shadow(ggui.ShadowStyle{Blur: 12, Spread: 4, Color: shade})).Pad(10)
+	w := widget.Column(widget.Reveal(open, body), widget.EmptyBox().Size(80, 20).Fill(blue))
 	return w, func(*ggui.WindowProbe) { open.Set(true) }
 }
 
@@ -218,7 +218,7 @@ func TestADisclosureInAFixedContainPaintsWithinIt(t *testing.T) {
 		d, act := disclosure()
 		return func() ggui.Widget {
 			pane := widget.Contain(widget.Box(d).Size(100, 120).Fill(gray))
-			return topLeft(widget.Row(pane, widget.Box().Size(100, 120).Fill(green)))
+			return topLeft(widget.Row(pane, widget.EmptyBox().Size(100, 120).Fill(green)))
 		}, act
 	})
 	within(t, frames, ggui.Rct(ggui.Pt(0, 0), ggui.Sz(100, 120)))
@@ -234,7 +234,7 @@ func TestADisclosureInAFixedCardOfAPageScrollPaintsWithinTheCard(t *testing.T) {
 			// The card's own shadow lies outside it and outside what the
 			// frames paint; it does not change.
 			framed := widget.Box(card).Shadow(ggui.ShadowStyle{Blur: 16, Color: shade})
-			return widget.Scroll(widget.Column(widget.Box().Size(200, 40).Fill(green), framed, widget.Box().Size(200, 400).Fill(blue)))
+			return widget.Scroll(widget.Column(widget.EmptyBox().Size(200, 40).Fill(green), framed, widget.EmptyBox().Size(200, 400).Fill(blue)))
 		}, act
 	})
 	within(t, frames, ggui.Rct(ggui.Pt(0, 40), ggui.Sz(150, 100)))
@@ -248,7 +248,7 @@ func TestADisclosureInAFixedCardOfAPageScrollPaintsWithinTheCard(t *testing.T) {
 // asked for to paint it whole.
 func TestAContainSizedByItsContentDefersToTheOneAroundIt(t *testing.T) {
 	loose := func(d ggui.Widget) ggui.Widget {
-		return widget.Column(widget.Contain(widget.Box(d).Fill(gray)), widget.Box().Size(100, 30).Fill(green))
+		return widget.Column(widget.Contain(widget.Box(d).Fill(gray)), widget.EmptyBox().Size(100, 30).Fill(green))
 	}
 	alone := sameAsWhole(t, ggui.Sz(240, 200), func() (ggui.Builder, func(*ggui.WindowProbe)) {
 		d, act := disclosure()
@@ -260,7 +260,7 @@ func TestAContainSizedByItsContentDefersToTheOneAroundIt(t *testing.T) {
 	held := sameAsWhole(t, ggui.Sz(240, 200), func() (ggui.Builder, func(*ggui.WindowProbe)) {
 		d, act := disclosure()
 		return func() ggui.Widget {
-			return topLeft(widget.Row(widget.Contain(widget.Box(loose(d)).Size(120, 180)), widget.Box().Size(100, 100).Fill(red)))
+			return topLeft(widget.Row(widget.Contain(widget.Box(loose(d)).Size(120, 180)), widget.EmptyBox().Size(100, 100).Fill(red)))
 		}, act
 	})
 	for _, fr := range held {
@@ -288,9 +288,9 @@ func TestWhatABoundaryHoldsIsClippedToIt(t *testing.T) {
 		d, act := disclosure()
 		return func() ggui.Widget {
 			// Wider than the Contain, and shadowed at its edge.
-			over := widget.Column(d, widget.Box().Size(160, 20).Fill(red).Shadow(ggui.ShadowStyle{Blur: 20, Spread: 8, Color: shade}))
+			over := widget.Column(d, widget.EmptyBox().Size(160, 20).Fill(red).Shadow(ggui.ShadowStyle{Blur: 20, Spread: 8, Color: shade}))
 			pane := widget.Box(widget.Contain(widget.Box(over).Size(110, 140).Fill(gray))).Pad(20).Shadow(ggui.ShadowStyle{Offset: ggui.Pt(6, 6), Blur: 18, Color: shade})
-			return topLeft(widget.Row(pane, widget.Box().Size(60, 60).Fill(green)))
+			return topLeft(widget.Row(pane, widget.EmptyBox().Size(60, 60).Fill(green)))
 		}, act
 	})
 	within(t, frames, ggui.Rct(ggui.Pt(20, 20), ggui.Sz(110, 140)))
@@ -302,7 +302,7 @@ func TestADisclosureWithNoBoundaryPaintsWhole(t *testing.T) {
 	frames := sameAsWhole(t, ggui.Sz(260, 200), func() (ggui.Builder, func(*ggui.WindowProbe)) {
 		d, act := disclosure()
 		return func() ggui.Widget {
-			over := widget.Column(d, widget.Box().Size(160, 20).Fill(red))
+			over := widget.Column(d, widget.EmptyBox().Size(160, 20).Fill(red))
 			return topLeft(widget.Box(widget.Box(over).Size(110, 140).Fill(gray)).Pad(20).Shadow(ggui.ShadowStyle{Blur: 18, Color: shade}))
 		}, act
 	})
@@ -315,9 +315,9 @@ func TestAScrollInAContainHoldsWithinItsViewport(t *testing.T) {
 	frames := sameAsWhole(t, ggui.Sz(240, 200), func() (ggui.Builder, func(*ggui.WindowProbe)) {
 		d, act := disclosure()
 		return func() ggui.Widget {
-			inner := widget.Box(widget.Scroll(widget.Column(d, widget.Box().Size(80, 300).Fill(green)))).Size(100, 80)
-			pane := widget.Contain(widget.Box(widget.Column(widget.Box().Size(100, 40).Fill(blue), inner)).Size(120, 160).Fill(gray))
-			return topLeft(widget.Row(pane, widget.Box().Size(100, 100).Fill(red)))
+			inner := widget.Box(widget.Scroll(widget.Column(d, widget.EmptyBox().Size(80, 300).Fill(green)))).Size(100, 80)
+			pane := widget.Contain(widget.Box(widget.Column(widget.EmptyBox().Size(100, 40).Fill(blue), inner)).Size(120, 160).Fill(gray))
+			return topLeft(widget.Row(pane, widget.EmptyBox().Size(100, 100).Fill(red)))
 		}, act
 	})
 	within(t, frames, ggui.Rct(ggui.Pt(0, 40), ggui.Sz(100, 80)))
@@ -330,8 +330,8 @@ func TestNestedContainsHoldAtTheNearest(t *testing.T) {
 		d, act := disclosure()
 		return func() ggui.Widget {
 			inner := widget.Contain(widget.Box(d).Size(100, 110).Fill(gray))
-			outer := widget.Contain(widget.Box(widget.Column(widget.Box().Size(100, 30).Fill(blue), inner)).Pad(10).Size(140, 180).Fill(green))
-			return topLeft(widget.Row(outer, widget.Box().Size(60, 60).Fill(red)))
+			outer := widget.Contain(widget.Box(widget.Column(widget.EmptyBox().Size(100, 30).Fill(blue), inner)).Pad(10).Size(140, 180).Fill(green))
+			return topLeft(widget.Row(outer, widget.EmptyBox().Size(60, 60).Fill(red)))
 		}, act
 	})
 	within(t, frames, ggui.Rct(ggui.Pt(10, 40), ggui.Sz(100, 110)))
@@ -344,7 +344,7 @@ func TestAContainUnderATransformHoldsNothing(t *testing.T) {
 		d, act := disclosure()
 		return func() ggui.Widget {
 			pane := widget.Transform(widget.Contain(widget.Box(d).Size(100, 120).Fill(gray))).Translate(7, 5)
-			return topLeft(widget.Row(pane, widget.Box().Size(60, 60).Fill(red)))
+			return topLeft(widget.Row(pane, widget.EmptyBox().Size(60, 60).Fill(red)))
 		}, act
 	})
 	wholly(t, frames)
@@ -356,8 +356,8 @@ func TestACollapsibleInAResizablePanePaintsWithinIt(t *testing.T) {
 		open := ggui.State(false)
 		fraction := ggui.State(0.5)
 		return func() ggui.Widget {
-				pane := ui.Collapsible(open, "More", widget.Box().Size(100, 60).Fill(red))
-				return ui.Resizable(fraction, pane, widget.Box().Fill(green))
+				pane := ui.Collapsible(open, "More", widget.EmptyBox().Size(100, 60).Fill(red))
+				return ui.Resizable(fraction, pane, widget.EmptyBox().Fill(green))
 			}, func(*ggui.WindowProbe) {
 				open.Set(true)
 			}
@@ -381,8 +381,8 @@ func TestAScrollSizedByItsContentShowsAsPaintedWhole(t *testing.T) {
 		})
 		return func() ggui.Widget {
 			inner := widget.Scroll(content).Horizontal().Controller(&sc)
-			page := widget.Scroll(widget.Column(inner, widget.Box().Size(100, 400).Fill(green)))
-			return widget.Row(widget.Box(page).Size(100, 100), widget.Box().Size(100, 100).Fill(gray))
+			page := widget.Scroll(widget.Column(inner, widget.EmptyBox().Size(100, 400).Fill(green)))
+			return widget.Row(widget.Box(page).Size(100, 100), widget.EmptyBox().Size(100, 100).Fill(gray))
 		}, func(*ggui.WindowProbe) { sc.ScrollTo(300) }
 	})
 	if len(frames) < 4 {
@@ -401,7 +401,7 @@ func TestAContainMovedAsItsDisclosureOpensHoldsWhereItIsNow(t *testing.T) {
 		above := ggui.State(10.0)
 		return func() ggui.Widget {
 				pane := widget.Contain(widget.Box(d).Size(100, 120).Fill(gray))
-				return topLeft(widget.Column(widget.Box().Width(100).BindHeight(above).Fill(green), pane))
+				return topLeft(widget.Column(widget.EmptyBox().Width(100).BindHeight(above).Fill(green), pane))
 			}, func(p *ggui.WindowProbe) {
 				above.Set(150)
 				open(p)
@@ -422,8 +422,8 @@ func TestBoundariesNestedThreeDeepHoldAtTheInnermost(t *testing.T) {
 			d, act := disclosure()
 			return func() ggui.Widget {
 				inner := widget.Contain(widget.Box(d).Size(100, 110).Fill(gray))
-				scroll := widget.Box(widget.Scroll(widget.Column(widget.Box().Size(120, 30).Fill(blue), inner, widget.Box().Size(120, 300).Fill(green)))).Size(120, 180)
-				return topLeft(widget.Row(widget.Contain(widget.Box(scroll).Pad(10).Fill(red)), widget.Box().Size(60, 60).Fill(blue)))
+				scroll := widget.Box(widget.Scroll(widget.Column(widget.EmptyBox().Size(120, 30).Fill(blue), inner, widget.EmptyBox().Size(120, 300).Fill(green)))).Size(120, 180)
+				return topLeft(widget.Row(widget.Contain(widget.Box(scroll).Pad(10).Fill(red)), widget.EmptyBox().Size(60, 60).Fill(blue)))
 			}, act
 		})
 		within(t, frames, ggui.Rct(ggui.Pt(10, 40), ggui.Sz(100, 110)))
@@ -432,9 +432,9 @@ func TestBoundariesNestedThreeDeepHoldAtTheInnermost(t *testing.T) {
 		frames := sameAsWhole(t, ggui.Sz(240, 240), func() (ggui.Builder, func(*ggui.WindowProbe)) {
 			d, act := disclosure()
 			return func() ggui.Widget {
-				inner := widget.Box(widget.Scroll(widget.Column(d, widget.Box().Size(80, 300).Fill(green)))).Size(100, 80)
-				card := widget.Contain(widget.Box(widget.Column(widget.Box().Size(100, 20).Fill(blue), inner)).Size(140, 120).Fill(gray))
-				return widget.Scroll(widget.Column(widget.Box().Size(200, 30).Fill(red), card, widget.Box().Size(200, 400).Fill(blue)))
+				inner := widget.Box(widget.Scroll(widget.Column(d, widget.EmptyBox().Size(80, 300).Fill(green)))).Size(100, 80)
+				card := widget.Contain(widget.Box(widget.Column(widget.EmptyBox().Size(100, 20).Fill(blue), inner)).Size(140, 120).Fill(gray))
+				return widget.Scroll(widget.Column(widget.EmptyBox().Size(200, 30).Fill(red), card, widget.EmptyBox().Size(200, 400).Fill(blue)))
 			}, act
 		})
 		within(t, frames, ggui.Rct(ggui.Pt(0, 50), ggui.Sz(100, 80)))

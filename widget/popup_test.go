@@ -11,9 +11,9 @@ func TestPopupPaintsContentAboveAndClosesOnOutsidePress(t *testing.T) {
 	var contentRect ggui.Rect
 	taps := 0
 	content := Box(probe(80, 40, &contentRect)).Fill(nil)
-	anchor := Tap(Box().Size(60, 20), func() { taps++ })
+	anchor := Tap(EmptyBox().Size(60, 20), func() { taps++ })
 	p := Popup(anchor, content)
-	tree := Column(Box().Size(10, 100), p)
+	tree := Column(EmptyBox().Size(10, 100), p)
 	pr := ggui.NewProbe(tree, ggui.Sz(300, 300))
 	pr.Frame()
 	if contentRect != (ggui.Rect{}) {
@@ -45,8 +45,8 @@ func TestPopupPaintsContentAboveAndClosesOnOutsidePress(t *testing.T) {
 func TestPopupFlipsAboveWhenNoRoomBelow(t *testing.T) {
 	t.Parallel()
 	var contentRect ggui.Rect
-	p := Popup(Box().Size(60, 20), probe(80, 100, &contentRect))
-	tree := Column(Box().Size(10, 250), p)
+	p := Popup(EmptyBox().Size(60, 20), probe(80, 100, &contentRect))
+	tree := Column(EmptyBox().Size(10, 250), p)
 	pr := ggui.NewProbe(tree, ggui.Sz(300, 300))
 	p.Show()
 	pr.Frame()
@@ -62,7 +62,7 @@ func TestPopupOpenDetachesItsBindingAndOnCloseFiresOnce(t *testing.T) {
 	t.Parallel()
 	closes := 0
 	open := ggui.State(false)
-	p := Popup(Box().Size(60, 20), Box().Size(80, 40)).BindOpen(open).OnClose(func() { closes++ })
+	p := Popup(EmptyBox().Size(60, 20), EmptyBox().Size(80, 40)).BindOpen(open).OnClose(func() { closes++ })
 	pr := ggui.NewProbe(p, ggui.Sz(300, 300))
 	defer pr.Close()
 	pr.Frame()
@@ -97,8 +97,8 @@ func TestPopupOpenDetachesItsBindingAndOnCloseFiresOnce(t *testing.T) {
 func TestPopupGapSetsTheDistanceFromTheAnchor(t *testing.T) {
 	t.Parallel()
 	var content ggui.Rect
-	p := Popup(Box().Size(60, 20), probe(80, 40, &content)).Gap(10)
-	pr := ggui.NewProbe(Column(Box().Size(10, 30), p), ggui.Sz(300, 300))
+	p := Popup(EmptyBox().Size(60, 20), probe(80, 40, &content)).Gap(10)
+	pr := ggui.NewProbe(Column(EmptyBox().Size(10, 30), p), ggui.Sz(300, 300))
 	defer pr.Close()
 	p.Show()
 	pr.Frame()
@@ -110,7 +110,7 @@ func TestPopupGapSetsTheDistanceFromTheAnchor(t *testing.T) {
 func TestPopupShowAtPlacesContentAtAPointUntilAnchored(t *testing.T) {
 	t.Parallel()
 	var content ggui.Rect
-	p := Popup(Box().Size(60, 20), probe(80, 40, &content))
+	p := Popup(EmptyBox().Size(60, 20), probe(80, 40, &content))
 	pr := ggui.NewProbe(Column(p), ggui.Sz(300, 200))
 	defer pr.Close()
 	p.ShowAt(ggui.Pt(100, 50))
@@ -135,9 +135,9 @@ func TestPopupShowAtPlacesContentAtAPointUntilAnchored(t *testing.T) {
 func TestPopupEscapeClosesAndReturnsFocus(t *testing.T) {
 	t.Parallel()
 	var openerFocused, insideFocused bool
-	opener := Focus(Box().Size(60, 20)).OnFocus(func(v bool) { openerFocused = v })
-	inside := Focus(Box().Size(80, 20)).OnFocus(func(v bool) { insideFocused = v })
-	p := Popup(opener, Column(inside, Focus(Box().Size(80, 20))))
+	opener := Focus(EmptyBox().Size(60, 20)).OnFocus(func(v bool) { openerFocused = v })
+	inside := Focus(EmptyBox().Size(80, 20)).OnFocus(func(v bool) { insideFocused = v })
+	p := Popup(opener, Column(inside, Focus(EmptyBox().Size(80, 20))))
 	pr := ggui.NewProbe(Column(p), ggui.Sz(300, 300))
 	defer pr.Close()
 	pr.Click(ggui.Pt(30, 10))
@@ -166,9 +166,9 @@ func TestPopupKeyKeepsItOpenWhenMoved(t *testing.T) {
 	var p *PopupWidget
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			p = Popup(Box().Size(60, 20), Box().Size(80, 40)).Key("menu")
+			p = Popup(EmptyBox().Size(60, 20), EmptyBox().Size(80, 40)).Key("menu")
 			if moved.Get() {
-				return Column(Box().Size(10, 50), p)
+				return Column(EmptyBox().Size(10, 50), p)
 			}
 			return Column(p)
 		})
@@ -191,7 +191,7 @@ func TestPopupFadesOutInertThenStopsPainting(t *testing.T) {
 		func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(80, 40)) },
 		func(*ggui.Canvas, ggui.Rect) { paints++ },
 	)
-	p := Popup(Box().Size(60, 20), Tap(content, func() { taps++ }))
+	p := Popup(EmptyBox().Size(60, 20), Tap(content, func() { taps++ }))
 	pr := ggui.NewProbe(p, ggui.Sz(300, 300))
 	defer pr.Close()
 	pr.Advance(0)
@@ -219,7 +219,7 @@ func TestPopupTrapsTabAndRestoresFocus(t *testing.T) {
 	t.Parallel()
 	focused := ""
 	track := func(name string, size float64) *FocusWidget {
-		return Focus(Box().Size(size, size)).OnFocus(func(on bool) {
+		return Focus(EmptyBox().Size(size, size)).OnFocus(func(on bool) {
 			if on {
 				focused = name
 			} else if focused == name {
@@ -259,7 +259,7 @@ func TestPopupTrapsTabAndRestoresFocus(t *testing.T) {
 func TestPopupFocusContentAdoptPointAndNonmodalScrim(t *testing.T) {
 	t.Parallel()
 	// 1. FocusContent must not reset paintedOpen or drop opener.
-	p := Popup(Box().Size(40, 20), Box().Size(40, 20))
+	p := Popup(EmptyBox().Size(40, 20), EmptyBox().Size(40, 20))
 	p.paintedOpen = true
 	p.FocusContent()
 	if !p.paintedOpen || !p.focusContent {
@@ -269,17 +269,17 @@ func TestPopupFocusContentAdoptPointAndNonmodalScrim(t *testing.T) {
 	// 2. Adopt copies point even when BindOpen is set.
 	open := ggui.State(true)
 	pt := ggui.Pt(42, 77)
-	prev := Popup(Box().Size(40, 20), Box().Size(40, 20)).BindOpen(open)
+	prev := Popup(EmptyBox().Size(40, 20), EmptyBox().Size(40, 20)).BindOpen(open)
 	prev.ShowAt(pt)
-	next := Popup(Box().Size(40, 20), Box().Size(40, 20)).BindOpen(open)
+	next := Popup(EmptyBox().Size(40, 20), EmptyBox().Size(40, 20)).BindOpen(open)
 	next.Adopt(prev)
 	if next.point == nil || *next.point != pt {
 		t.Fatalf("Adopt lost ShowAt point with BindOpen: %v", next.point)
 	}
 
 	// 3. popupScrim passes through PointerUp/PointerTap when nonmodal, blocks when modal.
-	modal := popupScrim{Popup(Box(), Box())}
-	nonmodal := popupScrim{Popup(Box(), Box()).Modal(false)}
+	modal := popupScrim{Popup(EmptyBox(), EmptyBox())}
+	nonmodal := popupScrim{Popup(EmptyBox(), EmptyBox()).Modal(false)}
 	if !modal.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerUp}) || !modal.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerTap}) {
 		t.Fatal("modal scrim failed to consume PointerUp/PointerTap")
 	}

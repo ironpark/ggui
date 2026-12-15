@@ -49,7 +49,10 @@ type ContainWidget struct {
 // grows, and holds nothing from then on; the boundary around it, a Scroll's
 // or another Contain's, holds the change instead. Under a Transform it
 // holds nothing either.
-func Contain(child ggui.Widget) *ContainWidget { return &ContainWidget{child: child} }
+func Contain(child ggui.Widget) *ContainWidget {
+	mustChild("Contain", child)
+	return &ContainWidget{child: child}
+}
 
 // Layout implements Widget.
 func (w *ContainWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -171,8 +174,8 @@ func (f *flow) gapFor(env ggui.Env) float64 {
 func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.items = resize(f.items, len(f.children))
 	for i, child := range f.children {
-		if fw, ok := child.(*FlexWidget); ok {
-			f.items[i] = layout.Item{Weight: fw.flex, Loose: fw.loose, Shrink: fw.shrink}
+		if data, ok := ggui.RoleOf(FlexRole, child); ok {
+			f.items[i] = layout.Item{Weight: data.Weight, Loose: data.Loose, Shrink: data.Shrink}
 		}
 	}
 	byBaseline := f.horizontal && f.align == AlignBaseline
@@ -185,17 +188,21 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		Axis: f.axis(), Gap: f.gapFor(env), Justify: f.justify, Align: f.align,
 		Direction: env.Direction(),
 	}, f.items, func(i int, c ggui.Constraints) layout.Measurement {
-		var fw *FlexWidget
-		if reactive.Debug && flexible && f.items[i].Weight > 0 {
-			fw, _ = f.children[i].(*FlexWidget)
-			if fw != nil {
-				fw.measuredByFlex = true
+		guard := findFlexGuard(f.children[i])
+		if reactive.Debug && !flexible && f.items[i].Weight > 0 {
+			origin := ""
+			if guard != nil {
+				origin = guard.origin
 			}
+			reactive.ReportOnce("flex-unbounded "+origin,
+				"ggui: %s Flex/Expanded/Spacer was laid out inside an unbounded Row or Column (received an unbounded constraint, such as inside a Scroll), so its flex weight had no effect",
+				origin)
+		}
+		if guard != nil {
+			guard.inFlow = true
+			defer func() { guard.inFlow = false }()
 		}
 		m := measureWidget(f.children[i], c, env)
-		if fw != nil {
-			fw.measuredByFlex = false
-		}
 		if byBaseline {
 			m.Baseline, m.HasBaseline = ggui.BaselineOf(f.children[i])
 		}
@@ -260,6 +267,31 @@ type ColumnWidget struct {
 	flow
 }
 
+// isNilWidget reports whether w is nil or holds a typed-nil reference.
+func isNilWidget(w ggui.Widget) bool {
+	if w == nil {
+		return true
+	}
+	v := reflect.ValueOf(w)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		return v.IsNil()
+	default:
+		return false
+	}
+}
+
+// mustChild panics immediately if child is nil or a typed nil so callers get
+// a clear stack trace at construction instead of a nil dereference in Layout.
+func mustChild(caller string, child ggui.Widget) {
+	if child == nil {
+		panic(fmt.Sprintf("widget.%s: child is nil — return nil from View/If or use ggui.Empty()", caller))
+	}
+	if isNilWidget(child) {
+		panic(fmt.Sprintf("widget.%s: child is typed nil (%T) — return nil from View/If or use ggui.Empty()", caller, child))
+	}
+}
+
 // checkChildren panics immediately if any child is nil (including typed-nil
 // pointers/interfaces) so callers get a clear stack trace at construction
 // instead of a nil dereference inside Layout.
@@ -268,12 +300,8 @@ func checkChildren(container string, children []ggui.Widget) {
 		if child == nil {
 			panic(fmt.Sprintf("widget.%s: child #%d is nil — return nil from View/If or use ggui.Empty()", container, i+1))
 		}
-		v := reflect.ValueOf(child)
-		switch v.Kind() {
-		case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
-			if v.IsNil() {
-				panic(fmt.Sprintf("widget.%s: child #%d is typed nil (%T) — return nil from View/If or use ggui.Empty()", container, i+1, child))
-			}
+		if isNilWidget(child) {
+			panic(fmt.Sprintf("widget.%s: child #%d is typed nil (%T) — return nil from View/If or use ggui.Empty()", container, i+1, child))
 		}
 	}
 }
@@ -399,113 +427,156 @@ func (row *RowWidget) InspectFields() []inspect.Field { return row.flow.inspectF
 // InspectKind implements inspect.Kinder.
 func (row *RowWidget) InspectKind() string { return "flex" }
 
-// FlexWidget marks a child of a Row or Column as one that takes a share of
+// FlexData describes a child's flex participation inside a Row or Column.
+type FlexData struct {
+	Weight float64
+	Loose  bool
+	Shrink float64
+}
+
+// FlexRole is the typed role tag carrying FlexData for Row and Column.
+var FlexRole = ggui.NewRole[FlexData]()
+
+type flexGuard struct {
+	inFlow bool
+	origin string
+}
+
+// FlexItem marks a child of a Row or Column as one that takes a share of
 // the leftover main-axis space, or as one that gives way when there is not
-// enough. Anywhere else it is transparent. Build one with Flex, Expanded,
-// Flexible, Shrinkable or Spacer.
-type FlexWidget struct {
-	flex           float64
-	child          ggui.Widget
-	loose          bool    // the share is the most it takes, not what it must
-	shrink         float64 // without a flex: how readily it gives way when space runs out
-	origin         string
-	measuredByFlex bool
+// enough. Build one with Flex, Expanded, Flexible, Shrinkable or Spacer.
+// FlexItem is intentionally non-fluent; apply styling or padding to the child
+// wrapped inside it.
+type FlexItem struct {
+	data  FlexData
+	child ggui.Widget
+	role  ggui.Widget
+	guard *flexGuard
+}
+
+func newFlexItem(child ggui.Widget, data FlexData) FlexItem {
+	return FlexItem{
+		data:  data,
+		child: child,
+		role:  ggui.WithRole(FlexRole, data, child),
+		guard: &flexGuard{origin: reactive.Origin()},
+	}
+}
+
+func findFlexGuard(w ggui.Widget) *flexGuard {
+	for range 64 {
+		if isNilWidget(w) {
+			return nil
+		}
+		if fi, ok := w.(FlexItem); ok {
+			return fi.guard
+		}
+		if fi, ok := w.(*FlexItem); ok && fi != nil {
+			return fi.guard
+		}
+		p, ok := w.(ggui.ProxyWidget)
+		if !ok {
+			return nil
+		}
+		w = p.ProxyChild()
+	}
+	return nil
 }
 
 // Flex gives child weight shares of the space its Row or Column has left
 // after the rigid children are placed.
-func Flex(child ggui.Widget, weight float64) *FlexWidget {
-	return &FlexWidget{flex: weight, child: child, origin: reactive.Origin()}
+func Flex(child ggui.Widget, weight float64) FlexItem {
+	mustChild("Flex", child)
+	return newFlexItem(child, FlexData{Weight: weight})
 }
 
 // Expanded is Flex with weight 1.
-func Expanded(child ggui.Widget) *FlexWidget { return Flex(child, 1) }
+func Expanded(child ggui.Widget) FlexItem {
+	mustChild("Expanded", child)
+	return newFlexItem(child, FlexData{Weight: 1})
+}
 
 // Flexible is Flex with weight 1 that takes up to its share, and no more
 // than it needs: a Scroll of tabs as wide as its tabs until they fill the
 // row, so what follows them follows them until it is pushed to the end.
-func Flexible(child ggui.Widget) *FlexWidget {
-	return &FlexWidget{flex: 1, child: child, loose: true, origin: reactive.Origin()}
+func Flexible(child ggui.Widget) FlexItem {
+	mustChild("Flexible", child)
+	return newFlexItem(child, FlexData{Weight: 1, Loose: true})
 }
 
 // Shrinkable takes the space its child asks for, and gives way when its Row
 // or Column runs out: CSS's flex: 0 1 auto. The rigid children keep their
 // sizes whichever side of it they are on, and several Shrinkables give up
-// the excess in proportion to what each asked for. A title that is cut
-// short before the buttons after it are, with what follows it right after
-// its text and an Expanded or Spacer taking what it leaves:
-//
-//	Row(Shrinkable(Text(title).NoWrap().Ellipsis()), badge, Spacer(), remove)
-//
-// Flexible differs in sharing with the weighted children: beside an
-// Expanded it has at most half the space, and the half it does not use
-// stays empty. In an unbounded Row or Column, such as one in a Scroll, a
-// Shrinkable is an ordinary child.
-func Shrinkable(child ggui.Widget) *FlexWidget {
-	return &FlexWidget{shrink: 1, child: child, origin: reactive.Origin()}
+// the excess in proportion to what each asked for.
+func Shrinkable(child ggui.Widget) FlexItem {
+	mustChild("Shrinkable", child)
+	return newFlexItem(child, FlexData{Shrink: 1})
 }
 
 // Spacer is an empty Expanded: it pushes its neighbours apart.
-func Spacer() *FlexWidget { return Expanded(Box()) }
+func Spacer() FlexItem { return Expanded(EmptyBox()) }
 
 // Child returns the wrapped child widget.
-func (f *FlexWidget) Child() ggui.Widget {
-	if f == nil {
-		return nil
-	}
-	return f.child
-}
+func (f FlexItem) Child() ggui.Widget { return f.child }
 
-// Layout implements Widget.
-func (f *FlexWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	if reactive.Debug && !f.measuredByFlex && f.flex > 0 {
-		reason := ""
-		if math.IsInf(c.MaxW, 1) || math.IsInf(c.MaxH, 1) {
-			reason = " (received an unbounded constraint, such as inside a Scroll)"
-		}
-		reactive.ReportOnce("flex-misplaced "+f.origin,
-			"ggui: %s Flex/Expanded/Spacer was laid out outside a bounded Row or Column%s, so its flex weight had no effect; place it directly inside a bounded Row or Column",
-			f.origin, reason)
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf extracts FlexRole.
+func (f FlexItem) ProxyChild() ggui.Widget { return f.role }
+
+// Layout implements Widget. Panics immediately if laid out outside a Row or Column.
+func (f FlexItem) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	if f.guard == nil || !f.guard.inFlow {
+		panic("ggui: Flex/Expanded/Flexible/Shrinkable/Spacer must be placed inside a Row or Column")
 	}
 	return f.child.Layout(c, env)
 }
 
 // Baseline implements Baseliner: the child's.
-func (f *FlexWidget) Baseline() (float64, bool) { return ggui.BaselineOf(f.child) }
+func (f FlexItem) Baseline() (float64, bool) { return ggui.BaselineOf(f.child) }
 
 // Paint implements Widget.
-func (f *FlexWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(f.child, r) }
+func (f FlexItem) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(f.child, r) }
 
 // Vacant implements ggui.Vacant for a Shrinkable: one around an If that
 // shows nothing takes no gap, as the If would on its own. A child with a
 // share of the free space is given it whatever it shows.
-func (f *FlexWidget) Vacant() bool { return f.flex <= 0 && f.shrink > 0 && ggui.IsVacant(f.child) }
+func (f FlexItem) Vacant() bool {
+	return f.data.Weight <= 0 && f.data.Shrink > 0 && ggui.IsVacant(f.child)
+}
 
 // InspectFields implements inspect.Fielder.
-func (f *FlexWidget) InspectFields() []inspect.Field {
-	if f.shrink > 0 {
-		return []inspect.Field{{Key: "shrink", Value: inspect.Num(f.shrink), Number: true}}
+func (f FlexItem) InspectFields() []inspect.Field {
+	if f.data.Shrink > 0 {
+		return []inspect.Field{{Key: "shrink", Value: inspect.Num(f.data.Shrink), Number: true}}
 	}
-	return []inspect.Field{{Key: "flex", Value: inspect.Num(f.flex), Number: true}}
+	return []inspect.Field{{Key: "flex", Value: inspect.Num(f.data.Weight), Number: true}}
+}
+
+// stackLayer is an overlay child of a Stack with optional edge insets.
+type stackLayer struct {
+	child  ggui.Widget
+	insets ggui.EdgeInsets
 }
 
 // StackWidget layers its children on top of each other, first at the bottom.
-// Build one with Stack.
+// Build one with Stack, and attach non-sizing background or overlay layers
+// with Under and Over.
 type StackWidget struct {
 	engine layout.Scratch
 
-	props      property.Owner
-	expand     bool
-	children   []ggui.Widget
-	positioned []bool
+	props    property.Owner
+	expand   bool
+	children []ggui.Widget
+	under    []ggui.Widget
+	over     []stackLayer
 
-	rects []ggui.Rect // borrowed from engine
+	rects      []ggui.Rect // borrowed from engine
+	underRects []ggui.Rect
+	overRects  []ggui.Rect
 }
 
 // Stack layers children in order, all anchored at the top-left corner. It is
-// as large as its largest non-positioned child unless Expand is set. Wrap an
-// overlay child in Positioned to size it to the stack without inflating the
-// stack, and in Align to place it elsewhere.
+// as large as its largest child unless Expand is set. Attach non-sizing
+// backgrounds with Under and non-sizing overlays with Over.
 func Stack(children ...ggui.Widget) *StackWidget {
 	checkChildren("Stack", children)
 	return &StackWidget{children: children}
@@ -519,99 +590,150 @@ func (st *StackWidget) Expand() *StackWidget {
 	return st
 }
 
+// Under attaches child as a non-sizing background layer painted beneath the
+// stack's base children, sized tightly to the stack's resolved size.
+func (st *StackWidget) Under(child ggui.Widget) *StackWidget {
+	mustChild("Stack.Under", child)
+	st.under = append(st.under, child)
+	st.props.Changed()
+	return st
+}
+
+// Over attaches child as a non-sizing overlay layer painted above the stack's
+// base children, sized tightly to the stack's resolved size inset by optional
+// EdgeInsets.
+func (st *StackWidget) Over(child ggui.Widget, insets ...ggui.EdgeInsets) *StackWidget {
+	mustChild("Stack.Over", child)
+	if len(insets) > 1 {
+		panic("widget.Stack.Over: at most one EdgeInsets argument is allowed")
+	}
+	var in ggui.EdgeInsets
+	if len(insets) == 1 {
+		in = insets[0]
+	}
+	st.over = append(st.over, stackLayer{child: child, insets: in})
+	st.props.Changed()
+	return st
+}
+
 // Layout implements Widget.
 func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer st.props.Layout().EndLayout()
-	hasPos := false
-	for _, child := range st.children {
-		if _, ok := child.(*PositionedWidget); ok {
-			hasPos = true
-			break
-		}
-	}
-	var pos []bool
-	if hasPos {
-		st.positioned = resize(st.positioned, len(st.children))
-		for i, child := range st.children {
-			_, st.positioned[i] = child.(*PositionedWidget)
-		}
-		pos = st.positioned
-	}
-	result := st.engine.StackWith(c, st.expand, pos, len(st.children), measureChildren(st.children, env))
+	result := st.engine.Stack(c, st.expand, len(st.children), measureChildren(st.children, env))
 	st.rects = result.Children
-	return result.Size
+	stackSize := result.Size
+	if len(st.under) > 0 {
+		st.underRects = resize(st.underRects, len(st.under))
+		tight := ggui.Tight(stackSize)
+		for i, u := range st.under {
+			m := measureWidget(u, tight, env)
+			st.underRects[i] = ggui.Rct(ggui.Point{}, m.Size)
+		}
+	} else {
+		st.underRects = st.underRects[:0]
+	}
+	if len(st.over) > 0 {
+		st.overRects = resize(st.overRects, len(st.over))
+		for i, layer := range st.over {
+			inner := ggui.Sz(
+				max(stackSize.W-layer.insets.Horizontal(), 0),
+				max(stackSize.H-layer.insets.Vertical(), 0),
+			)
+			m := measureWidget(layer.child, ggui.Tight(inner), env)
+			st.overRects[i] = ggui.Rct(ggui.Pt(layer.insets.Left, layer.insets.Top), m.Size)
+		}
+	} else {
+		st.overRects = st.overRects[:0]
+	}
+	return stackSize
 }
 
 // Paint implements Widget.
 func (st *StackWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	paintRects(dst, r, st.under, st.underRects)
 	paintRects(dst, r, st.children, st.rects)
+	for i, layer := range st.over {
+		dst.Paint(layer.child, ggui.Rct(r.Origin.Add(st.overRects[i].Origin), st.overRects[i].Size))
+	}
 }
 
-// PositionedWidget marks a child of a Stack as an overlay that takes the
-// stack's size instead of contributing to it. Anywhere else it is transparent.
-// Build one with Positioned.
-type PositionedWidget struct {
+// HugWidget adds per-axis shrink-to-content intent (Constraints.Hug) to the
+// constraints handed to its child. Build one with Hug, HugX or HugY.
+type HugWidget struct {
 	child ggui.Widget
+	axes  ggui.Axes
 }
 
-// Positioned marks child as a non-sizing overlay inside a Stack: the non-
-// positioned children decide the stack's size, and child is laid out tightly
-// at that size, so an aligned badge or toolbar never inflates the base widget:
-//
-//	widget.Stack(base, widget.Positioned(widget.Align(toolbar).Right().Top()))
-//
-// If every non-vacant child in the Stack is Positioned, the Stack falls back
-// to sizing itself to the largest child as usual.
-func Positioned(child ggui.Widget) *PositionedWidget {
-	return &PositionedWidget{child: child}
+// Hug asks child to hug its content on both axes.
+func Hug(child ggui.Widget) *HugWidget {
+	mustChild("Hug", child)
+	return &HugWidget{child: child, axes: ggui.AxisBoth}
+}
+
+// HugX asks child to hug its content horizontally.
+func HugX(child ggui.Widget) *HugWidget {
+	mustChild("HugX", child)
+	return &HugWidget{child: child, axes: ggui.AxisX}
+}
+
+// HugY asks child to hug its content vertically.
+func HugY(child ggui.Widget) *HugWidget {
+	mustChild("HugY", child)
+	return &HugWidget{child: child, axes: ggui.AxisY}
 }
 
 // Child returns the wrapped child widget.
-func (p *PositionedWidget) Child() ggui.Widget {
-	if p == nil {
+func (h *HugWidget) Child() ggui.Widget {
+	if h == nil {
 		return nil
 	}
-	return p.child
+	return h.child
+}
+
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Hug.
+func (h *HugWidget) ProxyChild() ggui.Widget {
+	if h == nil {
+		return nil
+	}
+	return h.child
 }
 
 // Layout implements Widget.
-func (p *PositionedWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	if p.child == nil {
-		return c.Constrain(ggui.Size{})
-	}
-	return p.child.Layout(c, env)
+func (h *HugWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return h.child.Layout(c.Hugging(h.axes), env)
 }
 
 // Baseline implements Baseliner: the child's.
-func (p *PositionedWidget) Baseline() (float64, bool) { return ggui.BaselineOf(p.child) }
+func (h *HugWidget) Baseline() (float64, bool) { return ggui.BaselineOf(h.child) }
+
+// Vacant implements ggui.Vacant: the child's.
+func (h *HugWidget) Vacant() bool { return ggui.IsVacant(h.child) }
 
 // Paint implements Widget.
-func (p *PositionedWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if p.child != nil {
-		dst.Paint(p.child, r)
-	}
-}
+func (h *HugWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(h.child, r) }
 
-// Vacant implements ggui.Vacant.
-func (p *PositionedWidget) Vacant() bool { return ggui.IsVacant(p.child) }
-
-// AlignWidget fills the space it is given and places one child within it.
-// Build one with Align or Center.
+// AlignWidget fills non-hugged bounded axes and places one child within them.
+// Build one with Align or Center. Wrap in Hug, HugX or HugY to hug an axis.
 type AlignWidget struct {
-	props            property.Owner
-	x, y             float64
-	shrinkW, shrinkH bool
-	child            ggui.Widget
+	props property.Owner
+	x, y  float64
+	child ggui.Widget
 
 	childRect ggui.Rect // where child sits, from the last Layout
 }
 
-// Align fills the available space and places child in it, centered until At
-// or one of Left, Right, Top, Bottom moves it.
-func Align(child ggui.Widget) *AlignWidget { return &AlignWidget{x: 0.5, y: 0.5, child: child} }
+// Align fills non-hugged available space and places child in it, centered
+// until At or one of Left, Right, Top, Bottom moves it.
+func Align(child ggui.Widget) *AlignWidget {
+	mustChild("Align", child)
+	return &AlignWidget{x: 0.5, y: 0.5, child: child}
+}
 
 // Center is Align with the child in the middle.
-func Center(child ggui.Widget) *AlignWidget { return Align(child) }
+func Center(child ggui.Widget) *AlignWidget {
+	mustChild("Center", child)
+	return &AlignWidget{x: 0.5, y: 0.5, child: child}
+}
 
 // Child returns the aligned child widget.
 func (a *AlignWidget) Child() ggui.Widget {
@@ -658,33 +780,10 @@ func (a *AlignWidget) Bottom() *AlignWidget {
 	return a
 }
 
-// Shrink hugs the child on both axes instead of expanding to the maximum
-// bounds, while honoring any minimum constraints from the parent.
-func (a *AlignWidget) Shrink() *AlignWidget {
-	return a.ShrinkWidth().ShrinkHeight()
-}
-
-// ShrinkWidth hugs the child's width instead of expanding to MaxW.
-func (a *AlignWidget) ShrinkWidth() *AlignWidget {
-	defer property.Watch(&a.props, &a.shrinkW)()
-	a.shrinkW = true
-	return a
-}
-
-// ShrinkHeight hugs the child's height instead of expanding to MaxH.
-func (a *AlignWidget) ShrinkHeight() *AlignWidget {
-	defer property.Watch(&a.props, &a.shrinkH)()
-	a.shrinkH = true
-	return a
-}
-
 // Layout implements Widget.
 func (a *AlignWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	result := layout.AlignWith(c, layout.AlignStyle{
-		X: a.x, Y: a.y,
-		ShrinkWidth: a.shrinkW, ShrinkHeight: a.shrinkH,
-	}, func(_ int, c ggui.Constraints) layout.Measurement {
+	result := layout.Align(c, a.x, a.y, func(_ int, c ggui.Constraints) layout.Measurement {
 		return measureWidget(a.child, c, env)
 	})
 	a.childRect = result.Child
@@ -879,6 +978,8 @@ type ResponsiveWidget struct {
 //		widget.Row(widget.Expanded(title), actions),
 //		widget.Column(title, actions).Stretch())
 func Responsive(breakpoint float64, wide, narrow ggui.Widget) *ResponsiveWidget {
+	mustChild("Responsive", wide)
+	mustChild("Responsive", narrow)
 	return &ResponsiveWidget{breakpoint: breakpoint, wide: wide, narrow: narrow, current: wide}
 }
 

@@ -25,7 +25,10 @@ type WithinWidget struct {
 //	hover, focus := ggui.State(false), ggui.State(false)
 //	tab := widget.Within(widget.Row(label, closeButton)).
 //		OnHover(hover.Set).OnFocus(focus.Set)
-func Within(child ggui.Widget) *WithinWidget { return &WithinWidget{child: child} }
+func Within(child ggui.Widget) *WithinWidget {
+	mustChild("Within", child)
+	return &WithinWidget{child: child}
+}
 
 // OnHover fires with true when the pointer comes over the child or anything
 // painted inside it, and with false when it has left all of it; hover.Set

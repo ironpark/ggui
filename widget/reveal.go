@@ -47,6 +47,7 @@ type RevealWidget struct {
 //		widget.Reveal(more, details),
 //	)
 func Reveal(open ggui.Readable[bool], child ggui.Widget) *RevealWidget {
+	mustChild("Reveal", child)
 	r := &RevealWidget{open: open, child: child, duration: 200 * time.Millisecond, ease: ggui.EaseOut, motion: new(ggui.Motion)}
 	r.remember(reactive.AutoID())
 	return r

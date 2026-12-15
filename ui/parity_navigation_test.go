@@ -66,7 +66,7 @@ func TestAccordionHeaderDrawsAWidgetAndKeepsTheTitleAsItsName(t *testing.T) {
 
 func TestResizableDividerIsALineThePanesMeetAt(t *testing.T) {
 	t.Parallel()
-	r := Resizable(ggui.State(.5), widget.Box(), widget.Box())
+	r := Resizable(ggui.State(.5), widget.EmptyBox(), widget.EmptyBox())
 	p := ggui.NewProbe(r, ggui.Sz(201, 100))
 	defer p.Close()
 	p.Frame()

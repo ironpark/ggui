@@ -93,7 +93,7 @@ func TestSelectTriggerContentPreservesSemanticsAndInput(t *testing.T) {
 func TestSelectTriggerContentUpdatesCachedLayoutAndRestoresDefault(t *testing.T) {
 	t.Parallel()
 	value, height := ggui.State("Alpha"), ggui.State(26.0)
-	face := widget.Box().Width(60).BindHeight(height)
+	face := widget.EmptyBox().Width(60).BindHeight(height)
 	control := ui.Select(value).Options([]string{"Alpha", "Beta"}).TriggerContent(face).Name("Dynamic")
 	p := ggui.NewProbe(widget.Column(ggui.Cached(control)), ggui.Sz(500, 300))
 	defer p.Close()
@@ -127,8 +127,8 @@ func TestSelectTriggerContentUpdatesCachedLayoutAndRestoresDefault(t *testing.T)
 func TestSelectTriggerContentAlignsUsingTallAnchor(t *testing.T) {
 	t.Parallel()
 	control := ui.Select(ggui.State("Beta")).Options([]string{"Alpha", "Beta", "Gamma"}).
-		TriggerContent(widget.Box().Size(140, 64)).Name("Tall choice")
-	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Box().Height(100), control)), ggui.Sz(400, 350))
+		TriggerContent(widget.EmptyBox().Size(140, 64)).Name("Tall choice")
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.EmptyBox().Height(100), control)), ggui.Sz(400, 350))
 	defer p.Close()
 	p.Tap("Tall choice")
 	field := find(t, p, ggui.RoleSelect, "Tall choice").Rect

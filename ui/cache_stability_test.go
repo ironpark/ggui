@@ -66,7 +66,7 @@ func TestAdvancedBindingsInvalidateCachedLayout(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Column(
 			ggui.Cached(ui.Accordion(open, ui.AccordionItem("a", "Header", ui.Button("Content", func() {})))),
-			widget.Box(ggui.Cached(ui.Resizable(fraction, widget.Box(), widget.Box()))).Height(100),
+			widget.Box(ggui.Cached(ui.Resizable(fraction, widget.EmptyBox(), widget.EmptyBox()))).Height(100),
 		)
 	}, ggui.Sz(201, 300))
 	defer p.Close()

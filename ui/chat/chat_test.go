@@ -198,7 +198,7 @@ func TestMessageScrollerHistoryAnchorsAndRestore(t *testing.T) {
 	s.ScrollToMessage("2", chat.ScrollAlignStart)
 	p.Frame()
 	saved := s.Save()
-	data := append([]chat.MessageEntry{{ID: "older", Content: widget.Box().Height(100)}}, ggui.Untrack(rows.Get)...)
+	data := append([]chat.MessageEntry{{ID: "older", Content: widget.EmptyBox().Height(100)}}, ggui.Untrack(rows.Get)...)
 	rows.Set(data)
 	p.Frame()
 	if got := s.Save(); got.MessageID != saved.MessageID || got.Offset != saved.Offset {
@@ -219,7 +219,7 @@ func TestMessageScrollerHistoryAnchorsAndRestore(t *testing.T) {
 		t.Fatal("new turn not anchored", v)
 	}
 	s.ScrollToMessage("missing", chat.ScrollAlignCenter)
-	data = append(data, chat.MessageEntry{ID: "missing", Content: widget.Box().Height(60)})
+	data = append(data, chat.MessageEntry{ID: "missing", Content: widget.EmptyBox().Height(60)})
 	rows.Set(data)
 	p.Frame()
 	if !slicesContains(s.Visibility().VisibleMessageIDs, "missing") {
@@ -372,7 +372,7 @@ func TestMessageScrollerNoImplicitFollowAndReducedMotion(t *testing.T) {
 	}
 	s.ScrollToMessage("future", chat.ScrollAlignStart)
 	s.ScrollToEnd()
-	rows.Set(append(transcript(7), chat.MessageEntry{ID: "future", Content: widget.Box().Height(40)}))
+	rows.Set(append(transcript(7), chat.MessageEntry{ID: "future", Content: widget.EmptyBox().Height(40)}))
 	p.Frame()
 	// The later edge command must cancel a pending missing-message command.
 	if s.Position() != 420 {
@@ -392,7 +392,7 @@ func TestMessageScrollerRestoreReplacesQueuedJump(t *testing.T) {
 	saved := s.Save()
 	s.ScrollToMessage("future", chat.ScrollAlignStart)
 	s.Restore(saved)
-	rows.Set(append(transcript(8), chat.MessageEntry{ID: "future", Content: widget.Box().Height(40)}))
+	rows.Set(append(transcript(8), chat.MessageEntry{ID: "future", Content: widget.EmptyBox().Height(40)}))
 	p.Frame()
 	if s.Position() != 0 {
 		t.Fatal("queued jump overrode restored position", s.Position())

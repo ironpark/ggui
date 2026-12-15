@@ -23,7 +23,7 @@ func TestPopupEntranceGrowsFromTheAnchorSideWithoutMovingItsHits(t *testing.T) {
 		{PopupLeft, ggui.Pt(1, 0), ggui.Pt(8, 0)},
 	} {
 		var painted ggui.Rect
-		p := Popup(Box().Size(60, 20), probe(100, 50, &painted)).Side(tt.side)
+		p := Popup(EmptyBox().Size(60, 20), probe(100, 50, &painted)).Side(tt.side)
 		pr := ggui.NewProbe(Center(p), ggui.Sz(400, 300))
 		p.Show()
 		pr.Frame()
@@ -42,7 +42,7 @@ func TestPopupEntranceGrowsFromTheAnchorSideWithoutMovingItsHits(t *testing.T) {
 func TestPopupAnimatedFalseOpensAndClosesAtOnce(t *testing.T) {
 	t.Parallel()
 	var painted ggui.Rect
-	p := Popup(Box().Size(60, 20), probe(100, 50, &painted)).Animated(false)
+	p := Popup(EmptyBox().Size(60, 20), probe(100, 50, &painted)).Animated(false)
 	pr := ggui.NewProbe(Center(p), ggui.Sz(400, 300))
 	defer pr.Close()
 	p.Show()
@@ -61,7 +61,7 @@ func TestPopupAnimatedFalseOpensAndClosesAtOnce(t *testing.T) {
 
 func TestTransitionScaleOriginAnchorsTheScale(t *testing.T) {
 	t.Parallel()
-	tr := Transition(Box().Size(100, 50)).Scale(.5)
+	tr := Transition(EmptyBox().Size(100, 50)).Scale(.5)
 	if tr.origin != ggui.Pt(.5, .5) {
 		t.Fatalf("a Transition scales about %v by default, want its center", tr.origin)
 	}

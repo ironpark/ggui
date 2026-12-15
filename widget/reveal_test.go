@@ -72,7 +72,7 @@ func TestARevealEasesOpenAndClosedInAWindowsFrames(t *testing.T) {
 	var h float64
 	r := Reveal(open, k.widget())
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return atTopLeft(Column(heightOf(r, &h), Box().Size(80, 10)))
+		return atTopLeft(Column(heightOf(r, &h), EmptyBox().Size(80, 10)))
 	}, ggui.Sz(200, 200))
 	defer p.Close()
 	p.Run(16*time.Millisecond, 10)
@@ -169,8 +169,8 @@ func TestARevealEasingInAScrollPaintsWithinItsViewport(t *testing.T) {
 	var k counted
 	var h float64
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		pane := Box(Scroll(Column(heightOf(Reveal(open, k.widget()), &h), Box().Size(100, 400)))).Size(100, 100)
-		return Row(pane, Box().Size(100, 100))
+		pane := Box(Scroll(Column(heightOf(Reveal(open, k.widget()), &h), EmptyBox().Size(100, 400)))).Size(100, 100)
+		return Row(pane, EmptyBox().Size(100, 100))
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Run(16*time.Millisecond, 10)
@@ -201,11 +201,11 @@ func TestARevealRebuiltWhileItOpensEasesOn(t *testing.T) {
 		var h float64
 		p := ggui.NewWindowProbe(func() ggui.Widget {
 			return ggui.Reactive(func() ggui.Widget {
-				var above ggui.Widget = Box().Size(80, 0)
+				var above ggui.Widget = EmptyBox().Size(80, 0)
 				if rebuilt := gen.Get() > 0; keyed && rebuilt {
 					// The rebuild puts another widget first, before
 					// the Reveal is made.
-					above = Column(Box().Size(80, 0), Box().Size(80, 0))
+					above = Column(EmptyBox().Size(80, 0), EmptyBox().Size(80, 0))
 				}
 				r := Reveal(open, k.widget())
 				if keyed {

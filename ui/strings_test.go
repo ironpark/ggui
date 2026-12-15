@@ -157,7 +157,7 @@ var localized = []struct {
 	{name: "unnamed controls", build: func() ggui.Widget {
 		return widget.Column(
 			ui.Accordion(ggui.State([]string(nil)), ui.AccordionItem("a", "Section", widget.Text("body"))),
-			ui.ContextMenu(widget.Box().Size(40, 20), ui.MenuItem("Copy", nil)),
+			ui.ContextMenu(widget.EmptyBox().Size(40, 20), ui.MenuItem("Copy", nil)),
 			ui.Menubar(ui.Menu("File", ui.MenuItem("New", nil))),
 			ui.NavigationMenu(ui.NavigationMenuLink("Home", nil)),
 			ui.InputOTP(ggui.State(""), 4),
@@ -171,7 +171,7 @@ var localized = []struct {
 	}, want: []string{tr("Chart"), tr("Chart. Use arrow keys to explore values; Enter selects a category.")}},
 	{name: "range slider", build: func() ggui.Widget { return ui.RangeSlider(ggui.State([]float64{20, 60}), 0, 100) },
 		want: []string{fmt.Sprintf(tr("%s %d"), tr("Value"), 1)}},
-	{name: "resizable", build: func() ggui.Widget { return ui.Resizable(ggui.State(.5), widget.Box(), widget.Box()) },
+	{name: "resizable", build: func() ggui.Widget { return ui.Resizable(ggui.State(.5), widget.EmptyBox(), widget.EmptyBox()) },
 		want: []string{tr("Resize panels")}},
 	{name: "editor tab", build: func() ggui.Widget { return ui.EditorTab("a.go", nil).OnClose(func() {}) },
 		want: []string{fmt.Sprintf(tr("Close %s"), "a.go")}},

@@ -138,7 +138,7 @@ func TestInheritedSizeChangesLayout(t *testing.T) {
 
 func TestBoxDecorationsTolerateNilCanvas(t *testing.T) {
 	t.Parallel()
-	b := Box().Size(10, 10).Fill(red).Radius(4).Border(1, blue)
+	b := EmptyBox().Size(10, 10).Fill(red).Radius(4).Border(1, blue)
 	b.Paint(nil, ggui.Rct(ggui.Pt(0, 0), b.Layout(ggui.Loose(ggui.Sz(10, 10)), ggui.Env{})))
 	b.Paint(&ggui.Canvas{}, ggui.Rct(ggui.Pt(0, 0), ggui.Sz(10, 10)))
 }

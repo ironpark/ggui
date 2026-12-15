@@ -83,7 +83,7 @@ func NavigationMenuItem(label string, content ggui.Widget) *NavigationMenuItemWi
 	item := &NavigationMenuItemWidget{content: content, width: 320}
 	item.ButtonWidget = Button(label, item.activate).Ghost().Size(ButtonLarge)
 	item.box = widget.Box(&buttonContent{child: &navigationMenuFace{item: item}})
-	item.panel = widget.Box(widget.Scroll(content).Shrink())
+	item.panel = widget.Box(widget.HugY(widget.Scroll(content)))
 	item.Expands(item.isOpen).Opens(item)
 	return item
 }
@@ -275,9 +275,9 @@ func (i *NavigationMenuItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if i.label != nil {
 		i.label.Color(label)
 	}
-	i.box.Fill(fill).Border(0, nil)
+	i.box.Fill(fill).Outline(0, nil)
 	if i.style.Border != nil {
-		i.box.Border(t.BorderWidth, i.style.Border)
+		i.box.Outline(t.BorderWidth, i.style.Border)
 	}
 	dst.Describe(r, i)
 	if !inert {
@@ -665,7 +665,7 @@ func (p navigationMenuPanel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 	}
 	t := theme.Of(env)
 	// shadcn's ring-1 ring-foreground/10, as every floating panel's.
-	panelShadow(n.chrome, t).Fill(t.Popover).Border(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius)
+	panelShadow(n.chrome, t).Fill(t.Popover).Outline(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius)
 	// What is inside the panel opens its own popups in the theme's time.
 	env = env.With(ggui.PopupDurationKey, n.env.PopupDuration())
 	return n.chrome.Layout(c, env.With(navigationMenuOwnerKey, n))

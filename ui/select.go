@@ -68,7 +68,7 @@ func Select[T comparable](value ggui.Binding[T]) *SelectWidget[T] {
 	s := &SelectWidget[T]{value: value, label: sprint[T], highlight: -1, selectedIndex: -1, alignItem: true}
 	s.Role = ggui.RoleSelect
 	s.AutoKey()
-	s.box = widget.Box()
+	s.box = widget.EmptyBox()
 	s.text = widget.Text("").NoWrap()
 	column := newMenuColumn(nil)
 	column.fill = true
@@ -496,7 +496,7 @@ func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
 	sides := s.sides.within(dst)
 	if sides.Any() {
 		radius = t.Radius
-		s.box.Fill(nil).Border(0, nil)
+		s.box.Fill(nil).Outline(0, nil)
 		shape := joinedBox{rect: r, radius: radius, sides: sides}
 		paintJoinedBox(dst, shape, fill, t.BorderWidth, border)
 		if !inert {
@@ -506,7 +506,7 @@ func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
 		if s.shownInvalid && !inert {
 			controlkit.FieldHalo(dst, t, r, radius, fieldRing(t, true))
 		}
-		s.box.Fill(fill).Border(t.BorderWidth, border)
+		s.box.Fill(fill).Outline(t.BorderWidth, border)
 	}
 	dst.Paint(s.box, r)
 	if s.triggerContent != nil {
@@ -562,7 +562,7 @@ func (s *SelectWidget[T]) positionList(dst *ggui.Canvas, r ggui.Rect) {
 	index := s.selectedIndex
 	screen := dst.Size()
 	if !s.alignItem || index < 0 || screen.H <= 0 {
-		s.list.MaxHeight(0)
+		s.list.AutoMaxHeight()
 		s.popup.AnchorPosition()
 		s.popup.Gap(4)
 		return
@@ -572,7 +572,7 @@ func (s *SelectWidget[T]) positionList(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	s.placedAnchor, s.placedScreen = r, screen
-	s.list.MaxHeight(0)
+	s.list.AutoMaxHeight()
 	natural := s.list.Layout(ggui.Loose(ggui.Sz(screen.W, ggui.Unbounded)), theme.MenuEnv(s.env))
 	top, rowHeight := s.rowSpan(index)
 	center := s.theme.PanelPad.Top + top + rowHeight/2

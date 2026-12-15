@@ -201,7 +201,7 @@ func (t *EditorTabWidget) closeButton(hover, focus *ggui.StateValue[bool]) ggui.
 		return btn
 	}
 	// As large as the button, its icon and its padding.
-	dot := widget.Box(widget.Center(widget.Box().Size(8, 8).Radius(4).Fill(theme.MutedFg))).Size(19, 19)
+	dot := widget.Box(widget.Center(widget.EmptyBox().Size(8, 8).Radius(4).Fill(theme.MutedFg))).Size(19, 19)
 	hidden := ggui.Map(shown, func(v float64) float64 { return 1 - v })
 	return widget.Stack(widget.Opacity(dot, 1).BindOpacity(hidden), btn)
 }

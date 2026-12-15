@@ -111,10 +111,10 @@ func TestHitReachFollowsClipAndTransform(t *testing.T) {
 func TestARegionAskingForTheArrowHidesTheCursorBeneath(t *testing.T) {
 	t.Parallel()
 	w := widget.Stack(
-		widget.Pointer(widget.Box().Size(100, 100)).Cursor(ggui.CursorShapeText),
-		widget.Pointer(widget.Box().Size(50, 50)).Cursor(ggui.CursorShapeDefault),
+		widget.Pointer(widget.EmptyBox().Size(100, 100)).Cursor(ggui.CursorShapeText),
+		widget.Pointer(widget.EmptyBox().Size(50, 50)).Cursor(ggui.CursorShapeDefault),
 		// A region that asks for nothing lets the one beneath decide.
-		widget.Padding(widget.Pointer(widget.Box().Size(20, 20)).OnMove(func(ggui.PointerEvent) {}), 70, 0, 0, 70),
+		widget.Padding(widget.Pointer(widget.EmptyBox().Size(20, 20)).OnMove(func(ggui.PointerEvent) {}), 70, 0, 0, 70),
 	)
 	p := ggui.NewProbe(w, ggui.Sz(100, 100))
 	defer p.Close()
@@ -150,7 +150,7 @@ func (a *arrowControl) Semantics() (ggui.Role, string)          { return ggui.Ro
 
 func TestAControlAskingForTheArrowHidesTheCursorBeneath(t *testing.T) {
 	t.Parallel()
-	w := widget.Stack(widget.Pointer(widget.Box().Size(100, 100)).Cursor(ggui.CursorShapeText), &arrowControl{})
+	w := widget.Stack(widget.Pointer(widget.EmptyBox().Size(100, 100)).Cursor(ggui.CursorShapeText), &arrowControl{})
 	p := ggui.NewProbe(w, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Move(ggui.Pt(20, 20))
@@ -170,9 +170,9 @@ func TestAControlAskingForTheArrowHidesTheCursorBeneath(t *testing.T) {
 func TestAPopupShowsTheArrowOverWhatItCovers(t *testing.T) {
 	t.Parallel()
 	for _, modal := range []bool{true, false} {
-		field := widget.Pointer(widget.Box().Size(300, 300)).Cursor(ggui.CursorShapeText)
-		inner := widget.Pointer(widget.Box().Size(40, 20)).Cursor(ggui.CursorShapePointer)
-		pop := widget.Popup(widget.Box().Size(60, 20), widget.Column(inner, widget.Box().Size(100, 60))).Modal(modal)
+		field := widget.Pointer(widget.EmptyBox().Size(300, 300)).Cursor(ggui.CursorShapeText)
+		inner := widget.Pointer(widget.EmptyBox().Size(40, 20)).Cursor(ggui.CursorShapePointer)
+		pop := widget.Popup(widget.EmptyBox().Size(60, 20), widget.Column(inner, widget.EmptyBox().Size(100, 60))).Modal(modal)
 		p := ggui.NewProbe(widget.Stack(field, widget.Padding(pop, 50, 0, 0, 50)), ggui.Sz(300, 300))
 		p.Move(ggui.Pt(200, 200))
 		if got := p.Cursor(); got != ggui.CursorShapeText {

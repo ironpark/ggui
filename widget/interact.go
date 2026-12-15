@@ -30,10 +30,24 @@ type PointerWidget struct {
 
 // Pointer wraps child in a hit region. Attach callbacks with the On methods;
 // the widget consumes only the events it has a callback for.
-func Pointer(child ggui.Widget) *PointerWidget { return &PointerWidget{child: child} }
+func Pointer(child ggui.Widget) *PointerWidget {
+	mustChild("Pointer", child)
+	return &PointerWidget{child: child}
+}
 
 // Tap is Pointer with an OnTap callback.
-func Tap(child ggui.Widget, fn func()) *PointerWidget { return Pointer(child).OnTap(fn) }
+func Tap(child ggui.Widget, fn func()) *PointerWidget {
+	mustChild("Tap", child)
+	return (&PointerWidget{child: child}).OnTap(fn)
+}
+
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Pointer/Tap.
+func (p *PointerWidget) ProxyChild() ggui.Widget {
+	if p == nil {
+		return nil
+	}
+	return p.child
+}
 
 // OnTap fires when a button goes down and comes up inside the child.
 func (p *PointerWidget) OnTap(fn func()) *PointerWidget { p.onTap = fn; return p }
@@ -231,7 +245,10 @@ type FocusWidget struct {
 
 // Focus wraps child in a focusable region. Clicking inside focuses it; keys
 // typed while focused reach the On callbacks.
-func Focus(child ggui.Widget) *FocusWidget { return &FocusWidget{child: child} }
+func Focus(child ggui.Widget) *FocusWidget {
+	mustChild("Focus", child)
+	return &FocusWidget{child: child}
+}
 
 // OnKey fires once per key press while focused.
 func (f *FocusWidget) OnKey(fn func(ggui.KeyboardKey)) *FocusWidget { f.onKey = fn; return f }

@@ -108,7 +108,7 @@ func TestSheetFooterStaysBelowFlexingContent(t *testing.T) {
 	t.Parallel()
 	rows := make([]ggui.Widget, 40)
 	for i := range rows {
-		rows[i] = widget.Box().Height(30)
+		rows[i] = widget.EmptyBox().Height(30)
 	}
 	content := widget.Column(
 		widget.Text("Form"),

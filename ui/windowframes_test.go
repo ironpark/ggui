@@ -78,7 +78,7 @@ func TestCollapsibleEasesOpenInAWindowsFrames(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			open := ggui.State(false)
 			var h float64
-			c := measuring(ui.Collapsible(open, "More", widget.Box().Height(100)), &h)
+			c := measuring(ui.Collapsible(open, "More", widget.EmptyBox().Height(100)), &h)
 			p := ggui.NewWindowProbe(func() ggui.Widget { return widget.Column(c) }, ggui.Sz(320, 400))
 			defer p.Close()
 			atRest(t, p)
@@ -106,7 +106,7 @@ func TestAccordionEasesOpenInAWindowsFrames(t *testing.T) {
 	t.Parallel()
 	open := ggui.State([]string{})
 	var h float64
-	a := measuring(ui.Accordion(open, ui.AccordionItem("a", "Reveal", widget.Box().Height(100))), &h)
+	a := measuring(ui.Accordion(open, ui.AccordionItem("a", "Reveal", widget.EmptyBox().Height(100))), &h)
 	p := ggui.NewWindowProbe(func() ggui.Widget { return widget.Column(a) }, ggui.Sz(320, 400))
 	defer p.Close()
 	atRest(t, p)
@@ -114,7 +114,7 @@ func TestAccordionEasesOpenInAWindowsFrames(t *testing.T) {
 	open.Set([]string{"a"})
 	// Open, the section takes its content's height and the space around it.
 	var full float64
-	q := ggui.NewProbe(widget.Column(measuring(ui.Accordion(ggui.State([]string{"a"}), ui.AccordionItem("a", "Reveal", widget.Box().Height(100))), &full)), ggui.Sz(320, 400))
+	q := ggui.NewProbe(widget.Column(measuring(ui.Accordion(ggui.State([]string{"a"}), ui.AccordionItem("a", "Reveal", widget.EmptyBox().Height(100))), &full)), ggui.Sz(320, 400))
 	defer q.Close()
 	q.Advance(time.Second)
 	q.Advance(time.Second)
@@ -132,10 +132,10 @@ func TestAccordionEasesOpenInAWindowsFrames(t *testing.T) {
 func TestCollapsibleEasingInAScrollPaintsWithinItsViewport(t *testing.T) {
 	open := ggui.State(false)
 	var h float64
-	c := measuring(ui.Collapsible(open, "More", widget.Box().Height(100)), &h)
+	c := measuring(ui.Collapsible(open, "More", widget.EmptyBox().Height(100)), &h)
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		pane := widget.Box(widget.Scroll(widget.Column(c, widget.Box().Size(150, 400)))).Size(150, 100)
-		return widget.Row(pane, widget.Box().Size(150, 100))
+		pane := widget.Box(widget.Scroll(widget.Column(c, widget.EmptyBox().Size(150, 400)))).Size(150, 100)
+		return widget.Row(pane, widget.EmptyBox().Size(150, 100))
 	}, ggui.Sz(300, 100))
 	defer p.Close()
 	atRest(t, p)
@@ -269,7 +269,7 @@ func TestLoopsShowingTogetherShareTheirFrames(t *testing.T) {
 			ui.Spinner(),
 			ui.Skeleton(120, 16),
 			chat.Attachment("report.pdf", "1 MB").State(chat.AttachmentUploading).Width(220),
-			widget.Box().Size(600, 400),
+			widget.EmptyBox().Size(600, 400),
 		)
 	}, ggui.Sz(600, 600))
 	defer p.Close()

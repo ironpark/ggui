@@ -75,7 +75,7 @@ func newSpecimens() ggui.Widget {
 // Swatches resolve inherited colors during layout; no global theme subscription
 // or reconstruction of the preview is needed when the editor changes a token.
 func specimenSwatch(name string) ggui.Widget {
-	fill := widget.Box().Height(48)
+	fill := widget.EmptyBox().Height(48)
 	hex := ui.Mono("").Size(11)
 	body := widget.Column(fill, ui.Caption(name), hex).Gap(5).Stretch()
 	box := widget.Box(body).Width(112)

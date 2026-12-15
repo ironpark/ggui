@@ -56,8 +56,6 @@ type ScrollWidget struct {
 	props            property.Owner
 	child            ggui.Widget
 	horizontal       bool
-	shrink           bool // along its axis, as long as its content and no longer
-	shrinkCross      bool // across its axis, as wide/tall as its content (plus gutter)
 	gutter           bool // the bar has a lane of its own beside the content
 	lane             float64
 	speed            float64
@@ -134,6 +132,7 @@ func (s *ScrollWidget) Adopt(prev any) {
 // is given. The offset lives in the widget and carries across a rebuild;
 // bind it to a StateValue with Offset to read or set it.
 func Scroll(child ggui.Widget) *ScrollWidget {
+	mustChild("Scroll", child)
 	return &ScrollWidget{child: child, id: reactive.AutoID(), origin: reactive.Origin()}
 }
 
@@ -155,25 +154,6 @@ func (s *ScrollWidget) FadeEdges(width float64) *ScrollWidget {
 func (s *ScrollWidget) FadeEnds(start, end float64) *ScrollWidget {
 	s.fadeStart, s.fadeEnd, s.fadeApart = max(start, 0), max(end, 0), true
 	s.fade = max(s.fadeStart, s.fadeEnd)
-	return s
-}
-
-// Shrink makes the scroll, along its axis, only as long as its content
-// while that fits, where it would otherwise take all it is offered: a row
-// of tabs in a Flexible, with what follows them right after the last.
-func (s *ScrollWidget) Shrink() *ScrollWidget {
-	defer property.Watch(&s.props, &s.shrink)()
-	s.shrink = true
-	return s
-}
-
-// ShrinkCross makes the scroll hug its content (and any Gutter lane) across
-// its scroll axis instead of expanding to the maximum cross bound, while
-// honoring any minimum constraints from the parent. Horizontal scrolls hug
-// their content height by default when MinH is zero.
-func (s *ScrollWidget) ShrinkCross() *ScrollWidget {
-	defer property.Watch(&s.props, &s.shrinkCross)()
-	s.shrinkCross = true
 	return s
 }
 
@@ -367,12 +347,12 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	}
 	s.unboundedAxis = ""
 	if s.horizontal {
-		if reactive.Debug && !s.shrink && math.IsInf(c.MaxW, 1) {
+		if reactive.Debug && math.IsInf(c.MaxW, 1) {
 			s.unboundedAxis = "width"
 		}
 		inner.W, inner.H = ggui.Unbounded, max(inner.H-s.lane, 0)
 	} else {
-		if reactive.Debug && !s.shrink && math.IsInf(c.MaxH, 1) {
+		if reactive.Debug && math.IsInf(c.MaxH, 1) {
 			s.unboundedAxis = "height"
 		}
 		inner.W, inner.H = max(inner.W-s.lane, 0), ggui.Unbounded
@@ -394,8 +374,8 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	reactive.InRegion(&s.containedMove, func() { s.childSize = s.child.Layout(ggui.Loose(inner), env) })
 	// Across its axis an unbounded scroll is as big as its content and the
 	// bar's lane beside it; a horizontal scroll also hugs its content height
-	// by default unless parent minimums demand more, and ShrinkCross does the
-	// same across either orientation.
+	// by default unless parent minimums demand more. Axes with c.Hug set
+	// shrink to content (via widget.Hug/HugX/HugY or a parent flow's main axis).
 	across := ggui.Sz(s.lane, 0)
 	if s.horizontal {
 		across = ggui.Sz(0, s.lane)
@@ -404,14 +384,14 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	wantH := xutil.Bounded(c.MaxH, s.childSize.H+across.H)
 	if s.horizontal {
 		wantH = s.childSize.H + across.H
-	} else if s.shrinkCross {
-		wantW = s.childSize.W + across.W
-	}
-	if s.shrink {
-		// Constrain keeps it within c, so a tight c still decides.
-		if s.horizontal {
+		if c.Hug&ggui.AxisX != 0 {
 			wantW = s.childSize.W
-		} else {
+		}
+	} else {
+		if c.Hug&ggui.AxisX != 0 {
+			wantW = s.childSize.W + across.W
+		}
+		if c.Hug&ggui.AxisY != 0 {
 			wantH = s.childSize.H
 		}
 	}
@@ -457,7 +437,7 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			dir, parent = "horizontal", "Row"
 		}
 		reactive.ReportOnce("scroll-unbounded "+s.origin,
-			"ggui: %s %s Scroll received an unbounded %s constraint, so it will expand to its content instead of scrolling; wrap it in widget.Expanded inside a %s, bound it with widget.Box, or call .Shrink()",
+			"ggui: %s %s Scroll received an unbounded %s constraint, so it will expand to its content instead of scrolling; wrap it in widget.Expanded inside a %s or bound it with widget.Box",
 			s.origin, dir, s.unboundedAxis, parent)
 	}
 	if s.position() != s.laidAt && !s.movedSinceLayout {

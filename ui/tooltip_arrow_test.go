@@ -11,7 +11,7 @@ import (
 func TestTooltipArrowReservesGapAndFollowsCollision(t *testing.T) {
 	t.Parallel()
 	env := theme.Default().Apply(ggui.Env{})
-	tip := Tooltip(widget.Box().Size(20, 20), "Tooltip content")
+	tip := Tooltip(widget.EmptyBox().Size(20, 20), "Tooltip content")
 	tip.Layout(ggui.Loose(ggui.Sz(300, 300)), env)
 	with := tip.effect.Layout(ggui.Loose(ggui.Sz(320, 300)), env)
 	tip.Arrow(false)
@@ -34,8 +34,8 @@ func TestTooltipArrowReservesGapAndFollowsCollision(t *testing.T) {
 
 func TestTooltipArrowPointsDownForAbovePlacement(t *testing.T) {
 	t.Parallel()
-	tip := Tooltip(widget.Box().Size(60, 20), "Tip")
-	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.Box().Height(100), tip)), ggui.Sz(180, 180))
+	tip := Tooltip(widget.EmptyBox().Size(60, 20), "Tip")
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.EmptyBox().Height(100), tip)), ggui.Sz(180, 180))
 	defer p.Close()
 	p.Move(ggui.Pt(30, 110))
 	p.Frame()
@@ -88,7 +88,7 @@ func TestTooltipSideMovesTheBodyAndTheArrow(t *testing.T) {
 		{"left", widget.PopupLeft, true, func(r ggui.Rect) bool { return r.Origin.X+r.Size.W == anchor.Origin.X }},
 		{"right", widget.PopupRight, true, func(r ggui.Rect) bool { return r.Origin.X == anchor.Origin.X+anchor.Size.W }},
 	} {
-		tip := Tooltip(widget.Box().Size(60, 20), "Tip").Side(tc.side)
+		tip := Tooltip(widget.EmptyBox().Size(60, 20), "Tip").Side(tc.side)
 		p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Center(tip)), ggui.Sz(400, 300))
 		p.Move(anchor.Center())
 		p.Frame()
@@ -126,7 +126,7 @@ func TestTooltipSideMovesTheBodyAndTheArrow(t *testing.T) {
 func TestTooltipShortcutSitsCloserThanAWord(t *testing.T) {
 	t.Parallel()
 	env := theme.Default().Apply(ggui.Env{})
-	tip := Tooltip(widget.Box().Size(20, 20), "Save").Shortcut("mod+s")
+	tip := Tooltip(widget.EmptyBox().Size(20, 20), "Save").Shortcut("mod+s")
 	tip.Layout(ggui.Loose(ggui.Sz(300, 300)), env)
 	if tip.pad.Right != 6 || tip.pad.Left != 12 {
 		t.Fatalf("a tip with a key hint is padded %v, want 6 after the hint and 12 before the text", tip.pad)

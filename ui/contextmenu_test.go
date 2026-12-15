@@ -98,7 +98,7 @@ func TestContextMenuEdgePlacementAndRebuild(t *testing.T) {
 	version := ggui.State(0)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		_ = version.Get()
-		menu = ui.ContextMenu(widget.Box().Size(300, 200), ui.MenuItem("A reasonably long action", nil))
+		menu = ui.ContextMenu(widget.EmptyBox().Size(300, 200), ui.MenuItem("A reasonably long action", nil))
 		menu.Key("context")
 		return menu
 	}, ggui.Sz(300, 200))
@@ -125,7 +125,7 @@ func TestContextMenuFuncMakesEntriesAsItOpens(t *testing.T) {
 	var menu *ui.ContextMenuWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		_ = version.Get()
-		menu = ui.ContextMenuFunc(widget.Box().Size(300, 200), func() []ggui.Widget {
+		menu = ui.ContextMenuFunc(widget.EmptyBox().Size(300, 200), func() []ggui.Widget {
 			made++
 			return []ggui.Widget{
 				ui.MenuItem("Copy", func() { picked = "copy" }), ui.MenuSeparator(),
@@ -211,7 +211,7 @@ func TestContextMenuNested(t *testing.T) {
 	t.Parallel()
 	picked := ""
 	row := ui.ContextMenu(widget.Box(widget.Text("Row")).Size(200, 40), ui.MenuItem("Open row", func() { picked = "row" })).Name("Row actions")
-	list := ui.ContextMenu(widget.Column(row, widget.Box().Size(200, 200)), ui.MenuItem("New file", func() { picked = "list" })).Name("List actions")
+	list := ui.ContextMenu(widget.Column(row, widget.EmptyBox().Size(200, 200)), ui.MenuItem("New file", func() { picked = "list" })).Name("List actions")
 	p := ggui.NewProbe(list, ggui.Sz(320, 300))
 	defer p.Close()
 	target, _ := p.Find("Row")
@@ -235,7 +235,7 @@ func TestContextMenuNested(t *testing.T) {
 // where the right has no room for it.
 func TestContextMenuOpensBesideThePointerFourPixelsDown(t *testing.T) {
 	t.Parallel()
-	menu := ui.ContextMenu(widget.Box().Size(600, 400), ui.MenuItem("Copy", nil), ui.MenuItem("Paste", nil))
+	menu := ui.ContextMenu(widget.EmptyBox().Size(600, 400), ui.MenuItem("Copy", nil), ui.MenuItem("Paste", nil))
 	p := ggui.NewProbe(menu, ggui.Sz(600, 400))
 	defer p.Close()
 	p.ClickButton(ggui.Pt(100, 50), ggui.MouseButtonRight)

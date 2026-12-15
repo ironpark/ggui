@@ -146,17 +146,17 @@ func TestDirectionalityMirrorsRowsAndColumns(t *testing.T) {
 	if rtl.Direction() != ggui.DirRTL || (ggui.Env{}).Direction() != ggui.DirLTR || ggui.DirRTL.String() != "rtl" {
 		t.Fatal("Env.Direction does not follow DirectionKey")
 	}
-	row := Row(Box().Size(10, 10), Box().Size(20, 10))
+	row := Row(EmptyBox().Size(10, 10), EmptyBox().Size(20, 10))
 	size := row.Layout(ggui.Loose(ggui.Sz(100, 100)), rtl)
 	if row.rects[0].Origin.X != size.W-10 || row.rects[1].Origin.X != 0 {
 		t.Fatalf("RTL row offsets %v in %v, want the first child rightmost", row.rects, size)
 	}
-	col := Column(Box().Size(10, 10), Box().Size(30, 10))
+	col := Column(EmptyBox().Size(10, 10), EmptyBox().Size(30, 10))
 	col.Layout(ggui.Loose(ggui.Sz(100, 100)), rtl)
 	if col.rects[0].Origin.X != 20 || col.rects[1].Origin.X != 0 {
 		t.Fatalf("RTL column offsets %v, want AlignStart on the right", col.rects)
 	}
-	ltr := Row(Box().Size(10, 10), Box().Size(20, 10))
+	ltr := Row(EmptyBox().Size(10, 10), EmptyBox().Size(20, 10))
 	ltr.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})
 	if ltr.rects[0].Origin.X != 0 {
 		t.Fatalf("LTR row moved: %v", ltr.rects)
@@ -369,7 +369,7 @@ text "body"
 // the semantics tree, flagged as off screen.
 func TestTextOutOfViewKeepsItsSemantics(t *testing.T) {
 	t.Parallel()
-	p := ggui.NewProbe(Scroll(Column(Box().Size(100, 500), Text("offscreen text"))), ggui.Sz(100, 100))
+	p := ggui.NewProbe(Scroll(Column(EmptyBox().Size(100, 500), Text("offscreen text"))), ggui.Sz(100, 100))
 	defer p.Close()
 	n, ok := p.Semantics().Find(ggui.RoleText, "offscreen text")
 	if !ok || !n.Offscreen {

@@ -173,7 +173,7 @@ func rows(n int, depths bool) *inspect.Frame {
 
 func TestPanelDocksToTheBottom(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, widget.Box(), ggui.Sz(400, 400))
+	h := newHarness(t, widget.EmptyBox(), ggui.Sz(400, 400))
 	h.rendered(t, 400, 400)
 	h.p.Move(ggui.Pt(25, 25))
 	in := New()
@@ -197,7 +197,7 @@ func TestPanelDocksToTheBottom(t *testing.T) {
 	}
 	// Arrow keys resolve against this frame's trace and pin where they land;
 	// with no pointer and nothing selected, Down starts from the top.
-	fresh := newHarness(t, widget.Box(), ggui.Sz(400, 400))
+	fresh := newHarness(t, widget.EmptyBox(), ggui.Sz(400, 400))
 	in.pinned, in.move = false, 2
 	in.sel = inspectKey{}
 	in.paint(fresh.dst, rows(50, true))
@@ -239,7 +239,7 @@ func TestPanelFoldsAndFilters(t *testing.T) {
 		t.Fatalf("filter = %q, want typed text minus one Backspace", in.filter)
 	}
 	// The pointer's pick unfolds down to what it is over.
-	h := newHarness(t, widget.Box(), ggui.Sz(400, 400))
+	h := newHarness(t, widget.EmptyBox(), ggui.Sz(400, 400))
 	h.rendered(t, 400, 400)
 	h.p.Move(ggui.Pt(5, 5))
 	in.filter = ""
@@ -251,7 +251,7 @@ func TestPanelFoldsAndFilters(t *testing.T) {
 
 func TestPanelPaintsAndCullsTheTree(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, widget.Box(), ggui.Sz(400, 200))
+	h := newHarness(t, widget.EmptyBox(), ggui.Sz(400, 200))
 	h.rendered(t, 400, 200)
 	h.p.Move(ggui.Pt(25, 25))
 	tr := rows(200, true)
@@ -275,7 +275,7 @@ func TestPanelPaintsAndCullsTheTree(t *testing.T) {
 
 func TestPanelClampsScroll(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, widget.Box(), ggui.Sz(400, 200))
+	h := newHarness(t, widget.EmptyBox(), ggui.Sz(400, 200))
 	h.rendered(t, 400, 200)
 	tr := rows(200, false)
 	in := &View{scroll: -500}
@@ -292,17 +292,17 @@ func TestPanelClampsScroll(t *testing.T) {
 
 func TestPanelTracksIdentityAcrossReorderAndRemoval(t *testing.T) {
 	t.Parallel()
-	one, two := widget.Scroll(widget.Box()).Key("one"), widget.Scroll(widget.Box()).Key("two")
+	one, two := widget.Scroll(widget.EmptyBox()).Key("one"), widget.Scroll(widget.EmptyBox()).Key("two")
 	h := newHarness(t, widget.Column(one, two), ggui.Sz(800, 600))
 	selected := slices.IndexFunc(h.fr.Nodes, func(n inspect.Node) bool { return n.ID == "two" })
 	var in View
 	in.selectEntry(h.fr, selected)
-	moved := newHarness(t, widget.Column(widget.Scroll(widget.Box()).Key("two"), widget.Scroll(widget.Box()).Key("one")), ggui.Sz(800, 600))
+	moved := newHarness(t, widget.Column(widget.Scroll(widget.EmptyBox()).Key("two"), widget.Scroll(widget.EmptyBox()).Key("one")), ggui.Sz(800, 600))
 	found := in.find(moved.fr)
 	if found < 0 || moved.fr.Nodes[found].ID != "two" {
 		t.Fatal("selection did not follow the keyed widget")
 	}
-	removed := newHarness(t, widget.Column(widget.Scroll(widget.Box()).Key("one")), ggui.Sz(800, 600))
+	removed := newHarness(t, widget.Column(widget.Scroll(widget.EmptyBox()).Key("one")), ggui.Sz(800, 600))
 	if in.find(removed.fr) != -1 {
 		t.Fatal("removed keyed widget selected its neighbour")
 	}
@@ -334,7 +334,7 @@ func TestPanelSearchesLabelsAndRoles(t *testing.T) {
 
 func TestPanelPickerConsumesPressAndRelease(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, widget.Box(), ggui.Sz(1000, 700))
+	h := newHarness(t, widget.EmptyBox(), ggui.Sz(1000, 700))
 	in := View{picking: true}
 	in.paint(h.dst, h.fr)
 	for _, f := range []ggui.OverlayInput{
@@ -373,7 +373,7 @@ func TestPanelIndependentPanesAndFilterFocus(t *testing.T) {
 
 func TestPanelResizesAndClampsPanel(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, widget.Box(), ggui.Sz(1200, 800))
+	h := newHarness(t, widget.EmptyBox(), ggui.Sz(1200, 800))
 	in := View{dock: ggui.InspectorRight}
 	in.paint(h.dst, h.fr)
 	in.Input(ggui.OverlayInput{Pos: in.edge.Origin.Add(ggui.Pt(2.0, 40.0)), Down: []ggui.MouseButton{ggui.MouseButtonLeft}})
@@ -394,7 +394,7 @@ func TestPanelResizesAndClampsPanel(t *testing.T) {
 
 func TestPanelArrowNavigationRevealsPinnedRows(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, widget.Box(), ggui.Sz(800, 600))
+	h := newHarness(t, widget.EmptyBox(), ggui.Sz(800, 600))
 	tr := rows(100, false)
 	var in View
 	in.paint(h.dst, tr)
@@ -438,7 +438,7 @@ func TestPanelCopyAndClose(t *testing.T) {
 func TestPanelLetsApplicationCaptureFinish(t *testing.T) {
 	t.Parallel()
 	drags := 0
-	w := widget.Pointer(widget.Box()).OnDrag(func(ggui.PointerEvent) { drags++ })
+	w := widget.Pointer(widget.EmptyBox()).OnDrag(func(ggui.PointerEvent) { drags++ })
 	p := ggui.NewProbe(w, ggui.Sz(800, 600))
 	defer p.Close()
 	in := New()

@@ -309,7 +309,7 @@ func (a menubarAnchor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		rr := ggui.Rct(ggui.Pt(x, r.Origin.Y+inset), ggui.Sz(b.sizes[i].W, max(0, r.Size.H-2*inset)))
 		b.rects[i] = rr
 		lit := (b.popup.IsOpen() && b.active == i) || m.button.Hovered
-		m.button.box.Radius(radius).Fill(pick[color.Color](lit, b.theme.Muted, nil)).Border(0, nil)
+		m.button.box.Radius(radius).Fill(pick[color.Color](lit, b.theme.Muted, nil)).Outline(0, nil)
 		dst.Describe(rr, m.button)
 		dst.Paint(m.button.box, rr)
 		if !m.button.IsInert() {

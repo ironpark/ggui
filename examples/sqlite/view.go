@@ -144,7 +144,7 @@ func sidebarView(m *model) ggui.Widget {
 				group = append(group, ggui.View(selected, func(selected bool) ggui.Widget {
 					b := ui.ButtonWith(label, func() { m.selectTable(name) }).Name(name).BindDisabled(m.Busy).Pad(6, 8)
 					if selected {
-						return widget.Box(widget.Row(widget.Box().Width(2).Fill(theme.Primary), widget.Expanded(b.Secondary())).Stretch())
+						return widget.Box(widget.Row(widget.EmptyBox().Width(2).Fill(theme.Primary), widget.Expanded(b.Secondary())).Stretch())
 					}
 					return b.Ghost()
 				}))

@@ -162,6 +162,8 @@ func (p *PopupWidget) Modal(v bool) *PopupWidget {
 
 // Popup creates a closed popup that opens content next to anchor.
 func Popup(anchor, content ggui.Widget) *PopupWidget {
+	mustChild("Popup", anchor)
+	mustChild("Popup", content)
 	return &PopupWidget{anchor: anchor, content: content, gap: 4, edge: PopupCollisionPadding, id: reactive.AutoID(), effect: PopIn(content)}
 }
 
@@ -530,13 +532,13 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 		// lists inside a scrolling popup never see an unbounded viewport.
 		probeH = max(room, other, 0)
 	}
-	natural := p.effect.Layout(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: probeH}, p.env)
+	natural := p.effect.Layout(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: probeH}.Hugging(ggui.AxisBoth), p.env)
 	if natural.H > room && other > room {
 		room, side = other, popupOppositeSide(side)
 	}
 	size := natural
 	if size.H > room {
-		size = p.effect.Layout(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: max(room, 0)}, p.env)
+		size = p.effect.Layout(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: max(room, 0)}.Hugging(ggui.AxisBoth), p.env)
 	}
 	y := anchor.Origin.Y + anchor.Size.H + p.gap
 	if side == PopupTop {
@@ -557,7 +559,7 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 	if screen.H != ggui.Unbounded {
 		maxH = max(screen.H-2*edge, 0)
 	}
-	natural := p.effect.Layout(ggui.Constraints{MaxW: max(screen.W-2*edge, 0), MaxH: maxH}, p.env)
+	natural := p.effect.Layout(ggui.Loose(ggui.Sz(max(screen.W-2*edge, 0), maxH)).Hugging(ggui.AxisBoth), p.env)
 	room, other := popupRoom(screen, anchor, side, p.gap, edge)
 	if natural.W > room && other > room {
 		room, side = other, popupOppositeSide(side)
@@ -565,7 +567,7 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 	size, maxW := natural, max(screen.W-2*edge, 0)
 	if size.W > room {
 		maxW = max(room, 0)
-		size = p.effect.Layout(ggui.Constraints{MaxW: maxW, MaxH: maxH}, p.env)
+		size = p.effect.Layout(ggui.Loose(ggui.Sz(maxW, maxH)).Hugging(ggui.AxisBoth), p.env)
 	}
 	x := anchor.Origin.X + anchor.Size.W + p.gap
 	if side == PopupLeft {

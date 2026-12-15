@@ -15,7 +15,7 @@ import (
 // themselves, belongs in a Reactive or in a custom widget's Layout.
 //
 //	widget.Text("Saved").Color(theme.MutedFg)
-//	widget.Box().Fill(theme.Destructive.Alpha(.1))
+//	widget.EmptyBox().Fill(theme.Destructive.Alpha(.1))
 //
 // Drawn without an Env, as a custom widget's raw Canvas calls do, it is the
 // color the application's theme has.
@@ -56,7 +56,7 @@ var (
 // or a meter tells categories apart, the same in each of them.
 //
 //	for i, s := range series {
-//		swatch := widget.Box().Size(8, 8).Fill(theme.ChartColor(i))
+//		swatch := widget.EmptyBox().Size(8, 8).Fill(theme.ChartColor(i))
 //		...
 //	}
 //

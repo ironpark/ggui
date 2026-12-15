@@ -355,7 +355,7 @@ func (p *previewModel) balanceCard() ggui.Widget {
 	return previewFooterCard(widget.Column(
 		ui.Heading("Claimable Balance").Size(14).Weight(ggui.WeightMedium).Color(theme.MutedFg),
 		widget.TextOf(ggui.Map(p.balance, func(v float64) string { return previewMoney("USD", v) })).Size(36).Weight(ggui.WeightSemibold),
-		widget.Row(widget.Box(widget.Row(widget.Box().Size(7, 7).Fill(color.NRGBA{R: 234, G: 179, B: 8, A: 255}).Radius(4), widget.Text("Pending Setup").Size(12)).Gap(5).Align(widget.AlignCenter)).Pad(2, 7).Border(1, theme.Border).Radius(20)),
+		widget.Row(widget.Box(widget.Row(widget.EmptyBox().Size(7, 7).Fill(color.NRGBA{R: 234, G: 179, B: 8, A: 255}).Radius(4), widget.Text("Pending Setup").Size(12)).Gap(5).Align(widget.AlignCenter)).Pad(2, 7).Border(1, theme.Border).Radius(20)),
 	).Gap(12).Stretch(), previewTile(widget.Column(previewValue("Net Royalties", "$0.00"), previewValue("Processing Fee", "−$0.00"), ui.Divider(), previewValue("Total Ready to Claim", "$0.00 USD")).Gap(16).Stretch()),
 		previewDescription("Once your bank is connected, balances over $10.00 are automatically eligible for monthly distribution on the 15th of each month."))
 }

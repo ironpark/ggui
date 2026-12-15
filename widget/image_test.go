@@ -221,7 +221,7 @@ func TestAsyncImageDecodesOffTheUIThread(t *testing.T) {
 		loaderGoroutine.Store(goid.ID())
 		<-release
 		return image.NewRGBA(image.Rect(0, 0, 40, 20)), nil
-	}).Placeholder(Box().Size(7, 7))
+	}).Placeholder(EmptyBox().Size(7, 7))
 	a.cache = newImageCache(1 << 20)
 	p, size := measure(a, ggui.Sz(300, 300))
 	defer p.Close()
@@ -314,7 +314,7 @@ func TestAsyncImageErrorShowsFallback(t *testing.T) {
 	t.Parallel()
 	a := AsyncImage(t.Name()).Loader(func(context.Context, string) (image.Image, error) {
 		return nil, errors.New("nope")
-	}).Placeholder(Box().Size(5, 5)).Fallback(Box().Size(9, 3))
+	}).Placeholder(EmptyBox().Size(5, 5)).Fallback(EmptyBox().Size(9, 3))
 	a.cache = newImageCache(1 << 20)
 	p, size := measure(a, ggui.Sz(300, 300))
 	defer p.Close()

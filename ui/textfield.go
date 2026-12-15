@@ -217,7 +217,7 @@ func (f *TextFieldWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		f.Hit(dst, r, f.input, ggui.CursorShapeText)
 	}
 	if f.ghost {
-		f.box.Fill(nil).Border(0, nil)
+		f.box.Fill(nil).Outline(0, nil)
 	} else if !f.plain {
 		at := ggui.Anchor{Rect: r, ID: f.input.HitID()}
 		fieldChromeJoined(dst, at, f.box, r, fieldLook{theme: f.theme, focused: f.input.Focused(), invalid: f.invalid, inert: inert, motion: f.motion, sides: f.sides.within(dst)})

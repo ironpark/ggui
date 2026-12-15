@@ -2,7 +2,6 @@ package widget
 
 import (
 	"image/color"
-	"math"
 	"slices"
 	"time"
 
@@ -45,13 +44,23 @@ type transitionStart struct{ at time.Time }
 // Transition wraps child in an enter animation: a fade over 200ms until
 // Fade, Slide or Scale say otherwise.
 func Transition(child ggui.Widget) *TransitionWidget {
+	mustChild("Transition", child)
 	return &TransitionWidget{child: child, origin: ggui.Pt(.5, .5), duration: 200 * time.Millisecond, ease: ggui.EaseOut, id: reactive.AutoID()}
+}
+
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Transition.
+func (t *TransitionWidget) ProxyChild() ggui.Widget {
+	if t == nil {
+		return nil
+	}
+	return t.child
 }
 
 // PopIn is the entrance every floating panel shares: a fade with a slight
 // scale up, driven through Progress by a Motion. The easing is linear
 // because Motion.Value already eases; a curve here would apply twice.
 func PopIn(child ggui.Widget) *TransitionWidget {
+	mustChild("PopIn", child)
 	return Transition(child).Fade().Scale(.95).Easing(ggui.EaseLinear)
 }
 
@@ -236,6 +245,7 @@ var transitionSlot = ggui.NewSlot[transitionStart]("transition start")
 //
 //	widget.Presence(open, widget.Transition(panel).Slide(0, -8).Fade())
 func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
+	mustChild("Presence", child)
 	t, ok := child.(*TransitionWidget)
 	if !ok {
 		t = Transition(child).Fade()
@@ -266,7 +276,7 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 		inner := ggui.Reactive(func() ggui.Widget {
 			shown, v := show.Get(), p.Get()
 			if !shown && (v == 0 || reduced || t.reduced) {
-				return Box()
+				return EmptyBox()
 			}
 			t.drive(xutil.Pick(reduced || t.reduced, 1.0, v), !shown)
 			return t
@@ -467,7 +477,7 @@ func (s *SwitcherWidget[K]) change(v K, scope ggui.Scope, first bool) {
 	child, dispose := scope.Mount(func() ggui.Widget { return s.build(v) })
 	e.dispose = dispose
 	if child == nil {
-		child = Box()
+		child = EmptyBox()
 	}
 	t := Transition(child).Duration(s.enter).Easing(s.ease)
 	if s.fade {
@@ -612,7 +622,17 @@ type AnimatedBoxWidget struct {
 //
 //	card := widget.AnimatedBox(content).BindFill(tint).Radius(8).Pad(12)
 func AnimatedBox(child ...ggui.Widget) *AnimatedBoxWidget {
-	return &AnimatedBoxWidget{box: Box(child...), duration: 200 * time.Millisecond, ease: ggui.EaseOut}
+	var b *BoxWidget
+	switch len(child) {
+	case 0:
+		b = EmptyBox()
+	case 1:
+		mustChild("AnimatedBox", child[0])
+		b = Box(child[0])
+	default:
+		panic("ggui: AnimatedBox takes at most one child; wrap several in a Column")
+	}
+	return &AnimatedBoxWidget{box: b, duration: 200 * time.Millisecond, ease: ggui.EaseOut}
 }
 
 // animSet assigns a literal and lays out again if it changed.
@@ -720,8 +740,18 @@ func (a *AnimatedBoxWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b.Border(a.borderWidthTo.follow(env, a.borderWidth.Get(), d, a.ease, ggui.LerpFloat),
 		a.borderTo.follow(env, ggui.ResolveColor(a.border.Get(), env), d, a.ease, ggui.LerpColor))
 	b.Radius(a.radiusTo.follow(env, a.radius.Get(), d, a.ease, ggui.LerpFloat))
-	b.Width(a.boxSize(a.followSize(env, &a.widthTo, a.width.Get(), a.size.W, d)))
-	b.Height(a.boxSize(a.followSize(env, &a.heightTo, a.height.Get(), a.size.H, d)))
+	w := a.followSize(env, &a.widthTo, a.width.Get(), a.size.W, d)
+	if !a.collapsible && w <= 0 {
+		b.AutoWidth()
+	} else {
+		b.Width(w)
+	}
+	h := a.followSize(env, &a.heightTo, a.height.Get(), a.size.H, d)
+	if !a.collapsible && h <= 0 {
+		b.AutoHeight()
+	} else {
+		b.Height(h)
+	}
 	b.Padding(a.paddingTo.follow(env, a.padding.Get(), d, a.ease, ggui.LerpInsets))
 	a.size = b.Layout(c, env)
 	return a.size
@@ -783,15 +813,6 @@ func (f *follower[T]) at(now time.Time, lerp func(a, b T, t float64) T) T {
 		return f.to
 	}
 	return lerp(f.from, f.to, p)
-}
-
-// boxSize is the size the inner Box is given for v: where zero is zero,
-// one too small to see, as a Box takes zero to mean its child's size.
-func (a *AnimatedBoxWidget) boxSize(v float64) float64 {
-	if a.collapsible && v <= 0 {
-		return math.SmallestNonzeroFloat64
-	}
-	return v
 }
 
 // followSize eases a width or height, where zero is no number on the way

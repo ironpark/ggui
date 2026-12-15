@@ -20,12 +20,12 @@ func effectsDemo() ggui.Widget {
 		clicks := ggui.State(0)
 		red, blue, green := color.NRGBA{R: 230, G: 72, B: 72, A: 255}, color.NRGBA{R: 64, G: 110, B: 230, A: 255}, color.NRGBA{R: 52, G: 180, B: 110, A: 255}
 		swatch := func(g ggui.Gradient, radius float64) ggui.Widget {
-			return widget.Box().Size(72, 72).Gradient(g).Radius(radius)
+			return widget.EmptyBox().Size(72, 72).Gradient(g).Radius(radius)
 		}
 		stripes := widget.Row(
-			widget.Box().Size(12, 72).Fill(red), widget.Box().Size(12, 72).Fill(blue),
-			widget.Box().Size(12, 72).Fill(red), widget.Box().Size(12, 72).Fill(blue),
-			widget.Box().Size(12, 72).Fill(red), widget.Box().Size(12, 72).Fill(blue),
+			widget.EmptyBox().Size(12, 72).Fill(red), widget.EmptyBox().Size(12, 72).Fill(blue),
+			widget.EmptyBox().Size(12, 72).Fill(red), widget.EmptyBox().Size(12, 72).Fill(blue),
+			widget.EmptyBox().Size(12, 72).Fill(red), widget.EmptyBox().Size(12, 72).Fill(blue),
 		)
 		return widget.Column(
 			widget.Wrap(
@@ -49,7 +49,7 @@ func effectsDemo() ggui.Widget {
 			).Gap(16),
 			widget.Wrap(
 				widget.Blur(stripes, 0).BindSigma(sigma),
-				widget.Stack(stripes, widget.Padding(widget.BackdropBlur(widget.Box().Size(48, 32).Fill(color.NRGBA{R: 255, G: 255, B: 255, A: 60}).Radius(8), 4).Radius(8), 20, 12)),
+				widget.Stack(stripes, widget.Padding(widget.BackdropBlur(widget.EmptyBox().Size(48, 32).Fill(color.NRGBA{R: 255, G: 255, B: 255, A: 60}).Radius(8), 4).Radius(8), 20, 12)),
 				widget.Box(ui.Slider(sigma, 0, 12)).Width(160),
 			).Gap(16),
 		).Gap(20)

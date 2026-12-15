@@ -102,7 +102,7 @@ func TestOptimizeSplits(t *testing.T) {
 			FPS:   15,
 			Build: func() ggui.Widget {
 				return ggui.View(col, func(c color.Color) ggui.Widget {
-					return widget.Column(widget.Box().Size(20, 20).Fill(c))
+					return widget.Column(widget.EmptyBox().Size(20, 20).Fill(c))
 				})
 			},
 			Setup: func(*ggui.Probe) {

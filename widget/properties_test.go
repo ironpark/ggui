@@ -51,7 +51,7 @@ func TestPropertyDimensionsReplaceSourcesUnderNestedCaches(t *testing.T) {
 	t.Parallel()
 	a, b := ggui.State(80.0), ggui.State(80.0)
 	height := ggui.State(20.0)
-	box := Box().BindWidth(a).BindHeight(height)
+	box := EmptyBox().BindWidth(a).BindHeight(height)
 	p, size, _ := measuredPropertyProbe(ggui.Cached(box))
 	defer p.Close()
 	p.Frame()
@@ -104,10 +104,16 @@ func TestPropertyLiteralGeometryUpdatesMountedCaches(t *testing.T) {
 	if *layouts != n {
 		t.Fatal("equivalent shorthand caused layout")
 	}
-	box.Fill(color.NRGBA{R: 255, A: 255}).Border(2, color.White)
+	box.Fill(color.NRGBA{R: 255, A: 255}).Outline(2, color.White)
 	p.Frame()
 	if *layouts != n {
 		t.Fatal("paint-only properties invalidated measurement")
+	}
+	beforeBorder := *size
+	box.Border(2, color.White)
+	p.Frame()
+	if *layouts == n || size.W != beforeBorder.W+4 || size.H != beforeBorder.H+4 {
+		t.Fatalf("border did not invalidate or add inset: layouts %d->%d, size %v->%v", n, *layouts, beforeBorder, *size)
 	}
 }
 
@@ -187,7 +193,7 @@ func TestTextPropertiesPullWithoutEffectsAndDetach(t *testing.T) {
 func TestBoundDimensionsFollowAnimationWithoutRebuilding(t *testing.T) {
 	t.Parallel()
 	tween := ggui.Tween(10.0, 100*time.Millisecond)
-	box := Box().Height(10).BindWidth(tween)
+	box := EmptyBox().Height(10).BindWidth(tween)
 	q, size, _ := measuredPropertyProbe(box)
 	defer q.Close()
 	q.Advance(0)
@@ -207,12 +213,12 @@ func TestWidgetBindingsRejectNilReaders(t *testing.T) {
 	var text *ggui.StateValue[string]
 	var flag *ggui.StateValue[bool]
 	cases := map[string]func(){
-		"width nil":       func() { Box().BindWidth(nil) },
-		"width typed nil": func() { Box().BindWidth(width) },
-		"height":          func() { Box().BindHeight(width) },
+		"width nil":       func() { EmptyBox().BindWidth(nil) },
+		"width typed nil": func() { EmptyBox().BindWidth(width) },
+		"height":          func() { EmptyBox().BindHeight(width) },
 		"content":         func() { TextOf(text) },
-		"offset":          func() { Scroll(Box()).BindOffset(width) },
-		"popup":           func() { Popup(Box(), Box()).BindOpen(flag) },
+		"offset":          func() { Scroll(EmptyBox()).BindOffset(width) },
+		"popup":           func() { Popup(EmptyBox(), EmptyBox()).BindOpen(flag) },
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) {

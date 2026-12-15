@@ -18,7 +18,7 @@ func TestInputInAnotherWorldLeavesAWindowsFrameAlone(t *testing.T) {
 	var neighbours sync.WaitGroup
 	for range 4 {
 		neighbours.Go(func() {
-			a, b := Focus(Box().Size(50, 50)), Focus(Box().Size(50, 50))
+			a, b := Focus(EmptyBox().Size(50, 50)), Focus(EmptyBox().Size(50, 50))
 			p := ggui.NewProbe(Column(a, b), ggui.Sz(50, 100))
 			defer p.Close()
 			for !done.Load() {

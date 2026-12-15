@@ -25,7 +25,7 @@ func TestMaskFillsTextWithAGradient(t *testing.T) {
 		return uitest.Render(p, size, 2)
 	}
 	plain := render(text())
-	masked := render(widget.Mask(text(), widget.Box().Gradient(sheen)))
+	masked := render(widget.Mask(text(), widget.EmptyBox().Gradient(sheen)))
 	b := plain.Bounds()
 	ink, left, right := 0, b.Max.X, b.Min.X
 	for y := b.Min.Y; y < b.Max.Y; y++ {
@@ -68,7 +68,7 @@ func TestMaskFillsTextWithAGradient(t *testing.T) {
 func TestMaskKeepsWhatItsPartsRegister(t *testing.T) {
 	tapped := 0
 	shape := widget.Text("Send").Size(20)
-	fill := widget.Tap(widget.Box().Fill(color.White), func() { tapped++ })
+	fill := widget.Tap(widget.EmptyBox().Fill(color.White), func() { tapped++ })
 	p := ggui.NewProbe(widget.Row(widget.Mask(shape, fill)), ggui.Sz(120, 40))
 	defer p.Close()
 	read := func() bool { _, ok := p.Semantics().Find(ggui.RoleText, "Send"); return ok }

@@ -30,7 +30,7 @@ func choice[T comparable](m *model, slot int, label string, value ggui.Binding[T
 			widget.Text(label).Size(12).Color(theme.MutedFg).NoWrap(),
 			widget.TextOf(ggui.Map(value, format)).Size(14).Weight(ggui.WeightMedium).NoWrap(),
 		).Gap(2).Stretch()),
-		widget.Box().Width(22), tileMark(m, slot),
+		widget.EmptyBox().Width(22), tileMark(m, slot),
 	).Gap(4).Align(widget.AlignCenter)
 	selectWidget := ui.Select(value).Options(options).Format(format).Name(label).
 		AlignItemWithTrigger(false).TriggerContent(face).Key("setting-" + label)

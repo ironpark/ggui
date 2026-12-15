@@ -44,7 +44,7 @@ func TestAMoveOverSelectableTextPaintsNothing(t *testing.T) {
 func TestAMoveOverAHoverKeptPaintsNothing(t *testing.T) {
 	hovered := ggui.State(false)
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return widget.Pointer(widget.Box().Size(200, 100)).OnHover(hovered.Set)
+		return widget.Pointer(widget.EmptyBox().Size(200, 100)).OnHover(hovered.Set)
 	}, ggui.Sz(400, 200))
 	defer p.Close()
 	p.Step(0)

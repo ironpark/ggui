@@ -21,7 +21,7 @@ func TestInlineAlertDialogPreservesExitMotionAcrossRebuilds(t *testing.T) {
 			return widget.Column(
 				widget.Text("page"),
 				ui.AlertDialog(open, "Delete?", "Cannot be undone.").
-					Media(countPaints(widget.Box().Size(16, 16), &paints)).
+					Media(countPaints(widget.EmptyBox().Size(16, 16), &paints)).
 					Confirm("Delete", nil),
 			)
 		})

@@ -180,7 +180,7 @@ func (c *Context) BuildWidget(post func(func()), dialogs platform.Dialogs, close
 			return c.buildErrorPage()
 		}
 		if v.index < 0 || v.index >= len(c.steps) {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		st := c.steps[v.index]
 		var content ggui.Widget

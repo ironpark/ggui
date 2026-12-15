@@ -20,7 +20,7 @@ func TestFluentButtonKeyKeepsFocusAfterMovingRebuild(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			button = ui.Button("Action", func() { clicks++ }).Key("action").Outline()
-			return widget.Column(widget.Box().Height(offset.Get()), button)
+			return widget.Column(widget.EmptyBox().Height(offset.Get()), button)
 		})
 	}, ggui.Sz(350, 300))
 	defer p.Close()
@@ -44,7 +44,7 @@ func TestFluentSelectKeyKeepsOpenPopupAfterMovingRebuild(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			control = ui.Select(value).Options([]string{"Alpha", "Beta"}).Key("select").Name("Choice")
-			return widget.Column(widget.Box().Height(offset.Get()), control)
+			return widget.Column(widget.EmptyBox().Height(offset.Get()), control)
 		})
 	}, ggui.Sz(350, 350))
 	defer p.Close()
@@ -68,7 +68,7 @@ func TestComboboxKeyKeepsPopupAndSearchFocusAfterMovingRebuild(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			control = ui.Combobox(value).Options([]string{"Alpha", "Beta"}).Key("combobox").Name("Choice")
-			return widget.Column(widget.Box().Height(offset.Get()), control)
+			return widget.Column(widget.EmptyBox().Height(offset.Get()), control)
 		})
 	}, ggui.Sz(350, 400))
 	defer p.Close()
@@ -172,7 +172,7 @@ var keyedControls = []struct {
 		return keyed(ui.Collapsible(ggui.State(false), "More", widget.Text("body")), k, n)
 	}},
 	{name: "ContextMenu", build: func(k any, n ggui.Readable[string]) (ggui.Widget, ggui.Widget, bool) {
-		return keyed(ui.ContextMenu(widget.Box().Size(100, 40), ui.MenuItem("Copy", nil)), k, n)
+		return keyed(ui.ContextMenu(widget.EmptyBox().Size(100, 40), ui.MenuItem("Copy", nil)), k, n)
 	}},
 	{name: "ToggleGroup", build: func(k any, n ggui.Readable[string]) (ggui.Widget, ggui.Widget, bool) {
 		return keyed(ui.ToggleGroup(ggui.State("a")).Options([]string{"a", "b"}), k, n)
@@ -259,7 +259,7 @@ func TestKeySettersKeepFocusAcrossMovingRebuilds(t *testing.T) {
 					root, control, ok := tc.build(key, name)
 					fluent = fluent && ok
 					built = append(built, control)
-					return widget.Column(widget.Box().Height(offset.Get()), root)
+					return widget.Column(widget.EmptyBox().Height(offset.Get()), root)
 				})
 			}, ggui.Sz(480, 520))
 			defer p.Close()
@@ -336,7 +336,7 @@ func moveAndRebuild(t *testing.T, control func() ggui.Widget) (*ggui.Probe, *ggu
 	offset := ggui.State(0.0)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			return widget.Column(widget.Box().Height(offset.Get()), control())
+			return widget.Column(widget.EmptyBox().Height(offset.Get()), control())
 		})
 	}, ggui.Sz(480, 520))
 	t.Cleanup(p.Close)

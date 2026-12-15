@@ -11,7 +11,7 @@ import (
 // window.
 func sidePopup(t *testing.T, at ggui.Point, set func(*widget.PopupWidget)) *widget.PopupWidget {
 	t.Helper()
-	p := widget.Popup(widget.Box().Size(60, 20), widget.Box().Size(100, 50))
+	p := widget.Popup(widget.EmptyBox().Size(60, 20), widget.EmptyBox().Size(100, 50))
 	set(p)
 	pr := ggui.NewProbe(widget.Row(widget.Padding(p, at.Y, 0, 0, at.X)).Align(widget.AlignStart), ggui.Sz(400, 300))
 	t.Cleanup(pr.Close)
@@ -46,7 +46,7 @@ func TestPopupInlineSidesFollowTheWritingDirection(t *testing.T) {
 	t.Parallel()
 	// The anchor records the Rect it is painted in, which is the popup's.
 	var anchor ggui.Rect
-	p := widget.Popup(widget.Box(probe(60, 20, &anchor)).Size(60, 20), widget.Box().Size(100, 50)).Side(widget.PopupInlineEnd)
+	p := widget.Popup(widget.Box(probe(60, 20, &anchor)).Size(60, 20), widget.EmptyBox().Size(100, 50)).Side(widget.PopupInlineEnd)
 	pr := ggui.NewProbe(ggui.Provide(ggui.DirectionKey, ggui.DirRTL, widget.Center(p)), ggui.Sz(400, 300))
 	defer pr.Close()
 	p.Show()
@@ -164,7 +164,7 @@ func TestPopupFlipsWhenItWouldComeWithinTheCollisionPadding(t *testing.T) {
 func TestPopupIsHeldToTheRoomInsideTheCollisionPadding(t *testing.T) {
 	t.Parallel()
 	var content ggui.Rect
-	p := widget.Popup(widget.Box().Size(60, 20), probe(80, 1000, &content))
+	p := widget.Popup(widget.EmptyBox().Size(60, 20), probe(80, 1000, &content))
 	pr := ggui.NewProbe(widget.Row(widget.Padding(p, 100, 0, 0, 150)).Align(widget.AlignStart), ggui.Sz(400, 300))
 	defer pr.Close()
 	p.Show()
@@ -185,7 +185,7 @@ func TestPopupLogicalAlignment(t *testing.T) {
 		{widget.PopupStart, ggui.DirRTL, -40}, {widget.PopupCenter, ggui.DirRTL, -20}, {widget.PopupEnd, ggui.DirRTL, 0},
 	} {
 		var anchor ggui.Rect
-		p := widget.Popup(widget.Box(probe(60, 20, &anchor)).Size(60, 20), widget.Box().Size(100, 50)).Align(tt.align)
+		p := widget.Popup(widget.Box(probe(60, 20, &anchor)).Size(60, 20), widget.EmptyBox().Size(100, 50)).Align(tt.align)
 		pr := ggui.NewProbe(ggui.Provide(ggui.DirectionKey, tt.dir, widget.Column(widget.Padding(p, 0, 100))), ggui.Sz(400, 250))
 		p.Show()
 		pr.Frame()
@@ -200,7 +200,7 @@ func TestPopupLogicalAlignment(t *testing.T) {
 func TestPopupRejectedControlledCloseDoesNotNotify(t *testing.T) {
 	t.Parallel()
 	requests, closes := 0, 0
-	p := widget.Popup(widget.Box().Size(50, 20), widget.Box().Size(100, 100)).Modal(false).BindOpen(ggui.Controlled(true, func(bool) { requests++ })).OnClose(func() { closes++ })
+	p := widget.Popup(widget.EmptyBox().Size(50, 20), widget.EmptyBox().Size(100, 100)).Modal(false).BindOpen(ggui.Controlled(true, func(bool) { requests++ })).OnClose(func() { closes++ })
 	pr := ggui.NewProbe(p, ggui.Sz(300, 250))
 	defer pr.Close()
 	pr.Frame()
@@ -240,7 +240,7 @@ func TestPopupKeysKeepsFocusOnTheOpener(t *testing.T) {
 	useQuietIME(t)
 	for _, keys := range []bool{true, false} {
 		field := widget.TextInput(ggui.State("x"))
-		p := widget.Popup(field, widget.Box().Size(80, 40))
+		p := widget.Popup(field, widget.EmptyBox().Size(80, 40))
 		if keys {
 			p.Keys(field)
 		}

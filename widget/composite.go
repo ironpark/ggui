@@ -23,6 +23,7 @@ type BlurWidget struct {
 //
 //	widget.Blur(content, 0).BindSigma(blur) // a Tween that eases a blur in
 func Blur(child ggui.Widget, sigma float64) *BlurWidget {
+	mustChild("Blur", child)
 	b := &BlurWidget{child: child}
 	b.sigma.Set(sigma)
 	return b
@@ -131,14 +132,18 @@ type MaskWidget struct {
 // opaque there, whatever its colours: fill takes the alpha of shape. It is
 // how text is filled with a gradient, or anything else that can be painted:
 //
-//	widget.Mask(widget.Text("Thinking").Weight(ggui.WeightSemibold), widget.Box().Gradient(sheen))
+//	widget.Mask(widget.Text("Thinking").Weight(ggui.WeightSemibold), widget.EmptyBox().Gradient(sheen))
 //
 // The widget is laid out as shape is, and fill is given the same space.
 // What either registers for input or a screen reader is where it painted
 // it: text that is the shape is still read as text. Both are painted into
 // Layers the size of the widget, so mask what is small, a line of text or
 // an icon, not a page.
-func Mask(shape, fill ggui.Widget) *MaskWidget { return &MaskWidget{shape: shape, fill: fill} }
+func Mask(shape, fill ggui.Widget) *MaskWidget {
+	mustChild("Mask", shape)
+	mustChild("Mask", fill)
+	return &MaskWidget{shape: shape, fill: fill}
+}
 
 // Baseline implements Baseliner: the shape's.
 func (m *MaskWidget) Baseline() (float64, bool) { return ggui.BaselineOf(m.shape) }
@@ -169,9 +174,18 @@ type OpacityWidget struct {
 // invisible child is still laid out and still takes input, as Flutter's
 // Opacity does; wrap it in Inert as well to stop that.
 func Opacity(child ggui.Widget, opacity float64) *OpacityWidget {
+	mustChild("Opacity", child)
 	o := &OpacityWidget{child: child}
 	o.opacity.Set(opacity)
 	return o
+}
+
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Opacity.
+func (o *OpacityWidget) ProxyChild() ggui.Widget {
+	if o == nil {
+		return nil
+	}
+	return o.child
 }
 
 // Opacity sets the opacity, clamped to [0, 1].
@@ -233,6 +247,7 @@ type TransformWidget struct {
 //
 //	widget.Transform(card).Rotate(math.Pi / 12).Scale(1.1)
 func Transform(child ggui.Widget) *TransformWidget {
+	mustChild("Transform", child)
 	t := &TransformWidget{child: child, originX: 0.5, originY: 0.5}
 	t.scale.Set(1)
 	return t
@@ -335,12 +350,16 @@ type ClipPathWidget struct {
 //
 //	widget.ClipPath(photo, func(r ggui.Rect) *ggui.Path { return star(r) })
 func ClipPath(child ggui.Widget, shape func(r ggui.Rect) *ggui.Path) *ClipPathWidget {
+	mustChild("ClipPath", child)
 	return &ClipPathWidget{child: child, shape: shape}
 }
 
 // ClipOval clips child to the ellipse inscribed in its Rect, a circle when
 // the child is square.
-func ClipOval(child ggui.Widget) *ClipPathWidget { return &ClipPathWidget{child: child, oval: true} }
+func ClipOval(child ggui.Widget) *ClipPathWidget {
+	mustChild("ClipOval", child)
+	return &ClipPathWidget{child: child, oval: true}
+}
 
 // ClipRoundRect clips child to its Rect with the corners rounded by radius,
 // clamped to half the shorter side: content that runs to the edge of a
@@ -348,7 +367,16 @@ func ClipOval(child ggui.Widget) *ClipPathWidget { return &ClipPathWidget{child:
 // clipped to the Rect, square corners and all; drawing it costs one mask
 // rather than a path's.
 func ClipRoundRect(child ggui.Widget, radius float64) *ClipPathWidget {
+	mustChild("ClipRoundRect", child)
 	return &ClipPathWidget{child: child, round: true, radius: radius}
+}
+
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through ClipPath/ClipOval/ClipRoundRect.
+func (w *ClipPathWidget) ProxyChild() ggui.Widget {
+	if w == nil {
+		return nil
+	}
+	return w.child
 }
 
 // Baseline implements Baseliner: the child's.

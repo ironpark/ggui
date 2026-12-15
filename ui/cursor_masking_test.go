@@ -12,7 +12,7 @@ import (
 // textArea is a field that fills the window and asks for the I-beam all
 // over it, for a panel to float over.
 func textArea() ggui.Widget {
-	return widget.Pointer(widget.Box().Size(400, 300)).Cursor(ggui.CursorShapeText)
+	return widget.Pointer(widget.EmptyBox().Size(400, 300)).Cursor(ggui.CursorShapeText)
 }
 
 // A menu's rows and the panel around them show the arrow over a text field

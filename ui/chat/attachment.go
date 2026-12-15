@@ -102,7 +102,7 @@ func (a *AttachmentWidget) Trigger(name string, fn func()) *AttachmentWidget {
 	if fn == nil {
 		a.trigger = nil
 	} else {
-		a.trigger = ui.ButtonWith(widget.Box(), fn).Name(name).Ghost().Pad(0)
+		a.trigger = ui.ButtonWith(widget.EmptyBox(), fn).Name(name).Ghost().Pad(0)
 	}
 	return a
 }

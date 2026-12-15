@@ -103,7 +103,7 @@ func TestForDisposesRemovedAndAllOnParentRebuild(t *testing.T) {
 		parentDep.Get()
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(_ int, rowItem EachItem[todo]) ggui.Widget {
 			ggui.OnCleanup(func() { cleanups++ })
-			return Box()
+			return EmptyBox()
 		})
 	})
 	layoutFor(f)
@@ -127,7 +127,7 @@ func TestForDoesNotRebuildOnParentSignals(t *testing.T) {
 	rt := mountEachTest(t, func() {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(_ int, rowItem EachItem[todo]) ggui.Widget {
 			setups++
-			return Box()
+			return EmptyBox()
 		})
 	})
 	layoutFor(f)
@@ -234,7 +234,7 @@ func TestForWithoutViewportLaysOutEverything(t *testing.T) {
 	items := ggui.State([]todo{{1, "a"}, {2, "b"}, {3, "c"}})
 	var f *EachWidget[todo, int]
 	mountEachTest(t, func() {
-		f = EachKeyed(items, func(t todo) int { return t.ID }, func(int, EachItem[todo]) ggui.Widget { return Box().Size(10, 5) }).ItemExtent(30)
+		f = EachKeyed(items, func(t todo) int { return t.ID }, func(int, EachItem[todo]) ggui.Widget { return EmptyBox().Size(10, 5) }).ItemExtent(30)
 	})
 	got := f.Layout(ggui.Loose(ggui.Sz(100, 1000)), ggui.Env{})
 	if got != ggui.Sz(10, 90) || len(f.entries) != 3 {
@@ -376,7 +376,7 @@ func TestForEvictionReleasesOwnerChildren(t *testing.T) {
 		f = EachKeyed(ggui.State(ids), func(i int) int { return i }, func(int, EachItem[int]) ggui.Widget {
 			created++
 			ggui.OnCleanup(func() { cleaned++ })
-			return Box().Size(10, 20)
+			return EmptyBox().Size(10, 20)
 		}).ItemExtent(20).Retain(2)
 	})
 	defer dispose()
@@ -616,7 +616,7 @@ func BenchmarkForFrame(b *testing.B) {
 				p := ggui.ProbeBuilder(func() ggui.Widget {
 					return EachKeyed(items, func(id int) int { return id }, func(_ int, rowItem EachItem[int]) ggui.Widget {
 						item := rowItem.Value
-						return ggui.Reactive(func() ggui.Widget { return Box().Size(float64(values[item.Get()].Get()%7+1), 1) })
+						return ggui.Reactive(func() ggui.Widget { return EmptyBox().Size(float64(values[item.Get()].Get()%7+1), 1) })
 					})
 				}, ggui.Sz(100, 100))
 				defer p.Close()
@@ -702,7 +702,7 @@ func BenchmarkForClearWithTransition(b *testing.B) {
 			items := ggui.State(ids)
 			p := ggui.ProbeBuilder(func() ggui.Widget {
 				return EachKeyed(items, func(id int) int { return id }, func(int, EachItem[int]) ggui.Widget {
-					return Box().Size(1, 1)
+					return EmptyBox().Size(1, 1)
 				}).Transition(func(w ggui.Widget) *TransitionWidget { return Transition(w).Fade().Duration(time.Hour) })
 			}, ggui.Sz(100, 100))
 			defer p.Close()
@@ -775,7 +775,7 @@ func TestItemEqualKeepsUnchangedRowsStill(t *testing.T) {
 				return ggui.Reactive(func() ggui.Widget {
 					r := row.Value.Get()
 					runs[r.ID]++
-					return Box().Size(1, 1)
+					return EmptyBox().Size(1, 1)
 				})
 			})
 			if withEq {
@@ -912,7 +912,7 @@ func TestItemEqualNilTellsEveryRow(t *testing.T) {
 	runs := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return Each(items, func(_ int, row EachItem[int]) ggui.Widget {
-			return ggui.Reactive(func() ggui.Widget { row.Value.Get(); runs++; return Box().Size(1, 1) })
+			return ggui.Reactive(func() ggui.Widget { row.Value.Get(); runs++; return EmptyBox().Size(1, 1) })
 		}).ItemEqual(nil)
 	}, ggui.Sz(100, 100))
 	defer p.Close()
@@ -1013,7 +1013,7 @@ func TestForRowsLeaveInAWindowsFrames(t *testing.T) {
 		}).Transition(func(w ggui.Widget) *TransitionWidget {
 			return Transition(w).Slide(-20, 0).Easing(ggui.EaseLinear).Duration(100 * time.Millisecond)
 		})
-		return Column(ggui.Component(func() ggui.Widget { return Column(list) }), Box().Size(50, 10))
+		return Column(ggui.Component(func() ggui.Widget { return Column(list) }), EmptyBox().Size(50, 10))
 	}, ggui.Sz(200, 200))
 	defer p.Close()
 	p.Run(16*time.Millisecond, 10)
@@ -1067,7 +1067,7 @@ func TestForRetainEvictsOffscreenRows(t *testing.T) {
 	var f *EachWidget[int, int]
 	off := ggui.State(0.0)
 	mountEachTest(t, func() {
-		f = EachKeyed(src, func(i int) int { return i }, func(int, EachItem[int]) ggui.Widget { return Box().Size(10, 10) }).ItemExtent(10).Retain(2)
+		f = EachKeyed(src, func(i int) int { return i }, func(int, EachItem[int]) ggui.Widget { return EmptyBox().Size(10, 10) }).ItemExtent(10).Retain(2)
 	})
 	p := ggui.NewProbe(Scroll(f).BindOffset(off), ggui.Sz(10, 50))
 	p.Frame()
@@ -1129,7 +1129,7 @@ func TestEachZeroDurationLeaveCompletesImmediately(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]int{1, 2})
 	list := EachKeyed(items, func(v int) int { return v }, func(int, EachItem[int]) ggui.Widget {
-		return Box().Size(50, 10)
+		return EmptyBox().Size(50, 10)
 	}).Transition(func(w ggui.Widget) *TransitionWidget {
 		return Transition(w).Fade().Duration(0)
 	})
@@ -1147,7 +1147,7 @@ func TestEachGapClearsSpaceAndPinnedKeepsCrossAlign(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
 	list := EachKeyed(items, func(v int) int { return v }, func(_ int, it EachItem[int]) ggui.Widget {
-		return Box().Size(40, 20)
+		return EmptyBox().Size(40, 20)
 	}).Space(4).Gap(0).ItemExtent(20).Align(AlignCenter).StickyHeaders(func(v int) bool { return v == 0 })
 	if list.space != 0 {
 		t.Fatalf("Each.Gap did not clear space=%v", list.space)
@@ -1173,7 +1173,7 @@ func TestEachKeyedPassesImmutableKey(t *testing.T) {
 			capturedKey = key
 			return ggui.Reactive(func() ggui.Widget {
 				reactiveName = it.Value.Get().Name
-				return Box().Size(10, 10)
+				return EmptyBox().Size(10, 10)
 			})
 		})
 	})

@@ -117,7 +117,7 @@ func TestBadgeWithAnActionIsALink(t *testing.T) {
 func TestCardHeaderActionIsAGridGapFromTheText(t *testing.T) {
 	t.Parallel()
 	th := theme.Default()
-	action := &placed{Widget: widget.Box().Size(40, 20)}
+	action := &placed{Widget: widget.EmptyBox().Size(40, 20)}
 	h := CardHeader("Team", "Invite people to the project and give each of them a role in it.").Action(action)
 	p := ggui.NewProbe(h, ggui.Sz(260, 200))
 	defer p.Close()
@@ -145,7 +145,7 @@ func TestCardHeaderActionIsAGridGapFromTheText(t *testing.T) {
 func TestCardMediaInFirstPlaceIsFlushWithTheTopAndSides(t *testing.T) {
 	t.Parallel()
 	th := theme.Default()
-	media := &placed{Widget: widget.Box().Height(90)}
+	media := &placed{Widget: widget.EmptyBox().Height(90)}
 	lead := CardMedia(media)
 	card := Card(lead, CardHeader("Lisbon", ""))
 	p := ggui.NewProbe(widget.Column(card).Align(widget.AlignStretch), ggui.Sz(300, 400))
@@ -160,8 +160,8 @@ func TestCardMediaInFirstPlaceIsFlushWithTheTopAndSides(t *testing.T) {
 	}
 	env := th.Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(300, 400))
-	first := Card(CardMedia(widget.Box().Height(90)), CardContent(widget.Box().Height(20))).Layout(cs, env)
-	second := Card(CardContent(widget.Box().Height(20)), CardMedia(widget.Box().Height(90))).Layout(cs, env)
+	first := Card(CardMedia(widget.EmptyBox().Height(90)), CardContent(widget.EmptyBox().Height(20))).Layout(cs, env)
+	second := Card(CardContent(widget.EmptyBox().Height(20)), CardMedia(widget.EmptyBox().Height(90))).Layout(cs, env)
 	if got := second.H - first.H; got != th.CardPad.Top-b {
 		t.Fatalf("media in last place makes the card %v taller than media in first place, want the top padding it does not replace", got)
 	}
@@ -309,7 +309,7 @@ func TestSheetScrimFadesOnItsOwnClock(t *testing.T) {
 	}
 
 	rises := ggui.State(false)
-	drawer := Drawer(rises, widget.Box().Height(200))
+	drawer := Drawer(rises, widget.EmptyBox().Height(200))
 	q := ggui.NewProbe(widget.Column(drawer), ggui.Sz(600, 400))
 	defer q.Close()
 	q.Frame()
@@ -424,7 +424,7 @@ func TestSidebarTipIsFilledWithThePagesForeground(t *testing.T) {
 	collapsed := ggui.State(true)
 	bar := Sidebar(ggui.State("a"), SidebarItem("a", "Alpha").Icon(icons.File).Tooltip("Alpha tip")).
 		Collapsible(SidebarCollapseIcon).BindCollapsed(collapsed)
-	p := ggui.NewProbe(ggui.WithEnv(th.Apply, widget.Row(bar, widget.Expanded(widget.Box()))), ggui.Sz(600, 400))
+	p := ggui.NewProbe(ggui.WithEnv(th.Apply, widget.Row(bar, widget.Expanded(widget.EmptyBox()))), ggui.Sz(600, 400))
 	defer p.Close()
 	p.Frame()
 	p.Advance(time.Second)

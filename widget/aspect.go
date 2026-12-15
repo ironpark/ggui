@@ -19,6 +19,7 @@ type AspectRatioWidget struct {
 //
 //	widget.AspectRatio(16.0/9, widget.Image(cover).Fit(ggui.FitCover))
 func AspectRatio(ratio float64, child ggui.Widget) *AspectRatioWidget {
+	mustChild("AspectRatio", child)
 	return &AspectRatioWidget{child: child, ratio: ratio}
 }
 

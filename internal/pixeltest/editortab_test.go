@@ -48,7 +48,7 @@ func TestEditorTabShowsItsCloseButtonOnHover(t *testing.T) {
 	if !changed(away, over, ggui.Rct(tabAt.Rect.Origin, ggui.Sz(6, tabAt.Rect.Size.H))) {
 		t.Fatal("the tab under the pointer is not tinted")
 	}
-	empty := ggui.NewProbe(widget.Box(), size)
+	empty := ggui.NewProbe(widget.EmptyBox(), size)
 	defer empty.Close()
 	selected, _ := p.Find("go.mod")
 	if !changed(over, uitest.Render(empty, size, 1), ggui.Rct(selected.Rect.Origin, ggui.Sz(6, selected.Rect.Size.H))) {

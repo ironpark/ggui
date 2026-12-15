@@ -160,7 +160,7 @@ func TestHoverCardWaitsForTheCursorToRest(t *testing.T) {
 
 func TestTooltipAppearsAfterHover(t *testing.T) {
 	t.Parallel()
-	tip := ui.Tooltip(widget.Box().Size(50, 50), "hint").Delay(0)
+	tip := ui.Tooltip(widget.EmptyBox().Size(50, 50), "hint").Delay(0)
 	p := ggui.NewProbe(widget.Column(tip, widget.Spacer()), ggui.Sz(100, 100))
 	defer p.Close()
 	shown := func() bool {
@@ -339,7 +339,7 @@ func TestSidebarNavigatesWithThePointerAndTheArrows(t *testing.T) {
 		ui.SidebarItem("sent", "Sent"),
 		ui.SidebarItem("spam", "Spam").Disabled(true),
 	).BindCollapsed(narrow)
-	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.Box())), ggui.Sz(600, 400))
+	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.EmptyBox())), ggui.Sz(600, 400))
 	defer p.Close()
 	p.Tap("Sent")
 	if ggui.Untrack(page.Get) != "sent" {
@@ -405,7 +405,7 @@ func TestAlertDialogHasToBeAnswered(t *testing.T) {
 func TestTooltipTextIsAskedWhileShown(t *testing.T) {
 	t.Parallel()
 	text := "first"
-	tip := ui.TooltipText(widget.Box().Size(50, 50), func() string { return text }).Delay(0)
+	tip := ui.TooltipText(widget.EmptyBox().Size(50, 50), func() string { return text }).Delay(0)
 	p := ggui.NewProbe(widget.Column(tip, widget.Spacer()), ggui.Sz(100, 100))
 	defer p.Close()
 	p.Move(ggui.Pt(10, 10))
@@ -425,8 +425,8 @@ func TestTooltipWaitsForTheThemesDelay(t *testing.T) {
 	t.Parallel()
 	th := theme.Default()
 	th.TooltipDelay = 500 * time.Millisecond
-	a := ui.Tooltip(widget.Box().Size(50, 50), "first")
-	b := ui.Tooltip(widget.Box().Size(50, 50), "second")
+	a := ui.Tooltip(widget.EmptyBox().Size(50, 50), "first")
+	b := ui.Tooltip(widget.EmptyBox().Size(50, 50), "second")
 	p := ggui.NewProbe(theme.Provide(th, widget.Column(a, b, widget.Spacer())), ggui.Sz(100, 200))
 	defer p.Close()
 	shown := func(s string) bool {

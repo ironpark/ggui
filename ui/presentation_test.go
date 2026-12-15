@@ -61,7 +61,7 @@ func TestDisclosureHeightMotionAndLeavingInput(t *testing.T) {
 func TestDisclosureReducedMotionImmediate(t *testing.T) {
 	t.Parallel()
 	keys := ggui.State([]string{})
-	a := Accordion(keys, AccordionItem("a", "Reveal", widget.Box().Height(100)))
+	a := Accordion(keys, AccordionItem("a", "Reveal", widget.EmptyBox().Height(100)))
 	var measured ggui.Size
 	watch := ggui.FromFuncs(func(c ggui.Constraints, e ggui.Env) ggui.Size { measured = a.Layout(c, e); return measured }, func(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(a, r) })
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(watch)), ggui.Sz(320, 400))
@@ -422,7 +422,7 @@ func TestTableRowHoverEndsAsThePointerLeaves(t *testing.T) {
 		TextCol("ID", func(int) string { return "one" }),
 		Col("Act", func(ggui.Readable[int]) ggui.Widget { return Button("Go", func() {}) }))
 	row := tbl.row(widget.EachItem[int]{Value: ggui.State(1), Index: ggui.State(0)}).(*tableRow[int, int])
-	p := ggui.NewProbe(widget.Column(row, widget.Box().Size(200, 40)), ggui.Sz(300, 120))
+	p := ggui.NewProbe(widget.Column(row, widget.EmptyBox().Size(200, 40)), ggui.Sz(300, 120))
 	defer p.Close()
 	go_, ok := p.FindRole(ggui.RoleButton, "Go")
 	if !ok {

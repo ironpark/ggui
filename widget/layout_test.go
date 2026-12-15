@@ -24,7 +24,7 @@ func TestConstraintsConstrain(t *testing.T) {
 
 func TestBoxAddsPaddingAroundChild(t *testing.T) {
 	t.Parallel()
-	b := Box(Box().Size(20, 10)).Pad(5)
+	b := Box(EmptyBox().Size(20, 10)).Pad(5)
 	got := b.Layout(ggui.Loose(ggui.Sz(200, 200)), ggui.Env{})
 	if got != (ggui.Size{W: 30, H: 20}) {
 		t.Fatalf("Layout() = %+v, want {30 20}", got)
@@ -42,10 +42,10 @@ func TestBoxMaxWidthCapsTheBoxAndItsChild(t *testing.T) {
 	}{
 		{"loose", Box(wide()).MaxWidth(100).Pad(10), ggui.Loose(ggui.Sz(500, 50)), ggui.Sz(100, 20)},
 		{"narrower parent", Box(wide()).MaxWidth(100), ggui.Loose(ggui.Sz(60, 50)), ggui.Sz(60, 0)},
-		{"fixed width above the cap", Box().Width(300).MaxWidth(100), ggui.Loose(ggui.Sz(500, 50)), ggui.Sz(100, 0)},
-		{"fixed width below the cap", Box().Width(80).MaxWidth(100), ggui.Loose(ggui.Sz(500, 50)), ggui.Sz(80, 0)},
+		{"fixed width above the cap", EmptyBox().Width(300).MaxWidth(100), ggui.Loose(ggui.Sz(500, 50)), ggui.Sz(100, 0)},
+		{"fixed width below the cap", EmptyBox().Width(80).MaxWidth(100), ggui.Loose(ggui.Sz(500, 50)), ggui.Sz(80, 0)},
 		{"tight parent wins", Box(wide()).MaxWidth(100), ggui.Tight(ggui.Sz(500, 50)), ggui.Sz(500, 50)},
-		{"max height", Box().Height(300).MaxHeight(40), ggui.Loose(ggui.Sz(500, 500)), ggui.Sz(0, 40)},
+		{"max height", EmptyBox().Height(300).MaxHeight(40), ggui.Loose(ggui.Sz(500, 500)), ggui.Sz(0, 40)},
 	} {
 		if got := tc.box.Layout(tc.c, ggui.Env{}); got != tc.want {
 			t.Errorf("%s: Layout() = %+v, want %+v", tc.name, got, tc.want)
@@ -58,21 +58,21 @@ func TestBoxMaxWidthCapsTheBoxAndItsChild(t *testing.T) {
 	}
 }
 
-func TestBoxRejectsSeveralChildren(t *testing.T) {
+func TestBoxRejectsNilChild(t *testing.T) {
 	t.Parallel()
 	defer func() {
 		if recover() == nil {
-			t.Fatal("Box(a, b) did not panic")
+			t.Fatal("Box(nil) did not panic")
 		}
 	}()
-	Box(Text("a"), Text("b"))
+	Box(nil)
 }
 
 func TestColumnSumsHeightsAndGaps(t *testing.T) {
 	t.Parallel()
 	col := Column(
-		Box().Size(10, 10),
-		Box().Size(30, 20),
+		EmptyBox().Size(10, 10),
+		EmptyBox().Size(30, 20),
 	).Gap(4)
 	got := col.Layout(ggui.Loose(ggui.Sz(200, 200)), ggui.Env{})
 	if got != (ggui.Size{W: 30, H: 34}) {
@@ -82,7 +82,7 @@ func TestColumnSumsHeightsAndGaps(t *testing.T) {
 
 func TestCenterFillsAvailableSpace(t *testing.T) {
 	t.Parallel()
-	c := Center(Box().Size(10, 10))
+	c := Center(EmptyBox().Size(10, 10))
 	got := c.Layout(ggui.Loose(ggui.Sz(100, 50)), ggui.Env{})
 	if got != (ggui.Size{W: 100, H: 50}) {
 		t.Fatalf("Layout() = %+v, want {100 50}", got)
@@ -102,7 +102,7 @@ func TestSzAndPtAcceptAnyNumericType(t *testing.T) {
 func TestChildrenBuildsOnePerItem(t *testing.T) {
 	t.Parallel()
 	got := ggui.Children([]float64{10, 20}, func(h float64) ggui.Widget {
-		return Box().Size(5, h)
+		return EmptyBox().Size(5, h)
 	})
 	if len(got) != 2 {
 		t.Fatalf("len(Children()) = %d, want 2", len(got))
@@ -114,7 +114,7 @@ func TestChildrenBuildsOnePerItem(t *testing.T) {
 
 func TestListLaysOutItemsLikeColumn(t *testing.T) {
 	t.Parallel()
-	l := List([]float64{10, 20}, func(h float64) ggui.Widget { return Box().Size(30, h) }).Gap(4)
+	l := List([]float64{10, 20}, func(h float64) ggui.Widget { return EmptyBox().Size(30, h) }).Gap(4)
 	got := l.Layout(ggui.Loose(ggui.Sz(200, 200)), ggui.Env{})
 	if got != (ggui.Size{W: 30, H: 34}) {
 		t.Fatalf("Layout() = %+v, want {30 34}", got)
@@ -133,7 +133,7 @@ func TestRowSumsWidthsAndGaps(t *testing.T) {
 	t.Parallel()
 	var second ggui.Rect
 	row := Row(
-		Box().Size(10, 10),
+		EmptyBox().Size(10, 10),
 		probe(30, 20, &second),
 	).Gap(4)
 	got := row.Layout(ggui.Loose(ggui.Sz(200, 200)), ggui.Env{})
@@ -162,7 +162,7 @@ func TestPaddingInsetsChild(t *testing.T) {
 
 func TestPaddingShrinksChildConstraints(t *testing.T) {
 	t.Parallel()
-	p := Padding(Box().Size(500, 500), 10)
+	p := Padding(EmptyBox().Size(500, 500), 10)
 	got := p.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})
 	if got != (ggui.Size{W: 100, H: 100}) {
 		t.Fatalf("Layout() = %+v, want the child clamped inside {100 100}", got)
@@ -185,7 +185,7 @@ func TestStackHugsLargestChildAndLayersAtOrigin(t *testing.T) {
 
 func TestStackExpandFillsSpace(t *testing.T) {
 	t.Parallel()
-	st := Stack(Box().Size(10, 10)).Expand()
+	st := Stack(EmptyBox().Size(10, 10)).Expand()
 	if got := st.Layout(ggui.Loose(ggui.Sz(200, 100)), ggui.Env{}); got != (ggui.Size{W: 200, H: 100}) {
 		t.Fatalf("Layout() = %+v, want {200 100}", got)
 	}
@@ -195,22 +195,22 @@ func TestAlignPlacesChildByFraction(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
-		w    *AlignWidget
+		make func(ggui.Widget) *AlignWidget
 		want ggui.Point
 	}{
-		{"center", Center(nil), ggui.Point{X: 45, Y: 20}},
-		{"bottom right", Align(nil).Bottom().Right(), ggui.Point{X: 90, Y: 40}},
-		{"top left", Align(nil).Top().Left(), ggui.Point{X: 0, Y: 0}},
-		{"quarter", Align(nil).At(0.25, 1), ggui.Point{X: 22.5, Y: 40}},
+		{"center", func(c ggui.Widget) *AlignWidget { return Center(c) }, ggui.Point{X: 45, Y: 20}},
+		{"bottom right", func(c ggui.Widget) *AlignWidget { return Align(c).Bottom().Right() }, ggui.Point{X: 90, Y: 40}},
+		{"top left", func(c ggui.Widget) *AlignWidget { return Align(c).Top().Left() }, ggui.Point{X: 0, Y: 0}},
+		{"quarter", func(c ggui.Widget) *AlignWidget { return Align(c).At(0.25, 1) }, ggui.Point{X: 22.5, Y: 40}},
 	}
 	for _, c := range cases {
 		var got ggui.Rect
-		c.w.child = probe(10, 10, &got)
-		size := c.w.Layout(ggui.Loose(ggui.Sz(100, 50)), ggui.Env{})
+		w := c.make(probe(10, 10, &got))
+		size := w.Layout(ggui.Loose(ggui.Sz(100, 50)), ggui.Env{})
 		if size != (ggui.Size{W: 100, H: 50}) {
 			t.Fatalf("%s: Layout() = %+v, want to fill {100 50}", c.name, size)
 		}
-		c.w.Paint(nil, ggui.Rct(ggui.Pt(0, 0), size))
+		w.Paint(nil, ggui.Rct(ggui.Pt(0, 0), size))
 		if got.Origin != c.want {
 			t.Fatalf("%s: child painted at %+v, want %+v", c.name, got.Origin, c.want)
 		}
@@ -278,7 +278,7 @@ func TestShrinkingScrollInAFlexible(t *testing.T) {
 		{900, 390},
 	} {
 		var a, b ggui.Rect
-		row := Row(Flexible(Scroll(probe(tc.content, 20, &a)).Horizontal().Shrink()), probe(10, 10, &b))
+		row := Row(Flexible(HugX(Scroll(probe(tc.content, 20, &a)).Horizontal())), probe(10, 10, &b))
 		row.Paint(nil, ggui.Rct(ggui.Pt(0, 0), row.Layout(ggui.Tight(ggui.Sz(400, 20)), ggui.Env{})))
 		if b.Origin.X != tc.after {
 			t.Errorf("content %v: the next child at %v, want %v", tc.content, b.Origin.X, tc.after)
@@ -306,7 +306,7 @@ func TestFlexibleTakesUpToItsShare(t *testing.T) {
 func TestSpacerPushesNeighboursApart(t *testing.T) {
 	t.Parallel()
 	var last ggui.Rect
-	row := Row(Box().Size(10, 10), Spacer(), probe(10, 10, &last))
+	row := Row(EmptyBox().Size(10, 10), Spacer(), probe(10, 10, &last))
 	row.Paint(nil, ggui.Rct(ggui.Pt(0, 0), row.Layout(ggui.Loose(ggui.Sz(100, 10)), ggui.Env{})))
 	if last.Origin.X != 90 {
 		t.Fatalf("last child at x=%v, want 90", last.Origin.X)
@@ -346,7 +346,7 @@ func TestJustifyDistributesSlack(t *testing.T) {
 func TestCrossAlignPlacesAndStretches(t *testing.T) {
 	t.Parallel()
 	var got ggui.Rect
-	row := Row(Box().Size(10, 40), probe(10, 10, &got)).Align(AlignCenter)
+	row := Row(EmptyBox().Size(10, 40), probe(10, 10, &got)).Align(AlignCenter)
 	row.Paint(nil, ggui.Rct(ggui.Pt(0, 0), row.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})))
 	if got.Origin.Y != 15 {
 		t.Fatalf("centered child at y=%v, want 15", got.Origin.Y)
@@ -365,8 +365,8 @@ func TestCrossAlignPlacesAndStretches(t *testing.T) {
 func TestStretchedRowInScrollMakesChildrenEqualHeight(t *testing.T) {
 	t.Parallel()
 	var short, tall ggui.Rect
-	left := recordRect(Box(Box().Size(40, 20)).Pad(8), &short)
-	right := recordRect(Box(Box().Size(40, 70)).Pad(8), &tall)
+	left := recordRect(Box(EmptyBox().Size(40, 20)).Pad(8), &short)
+	right := recordRect(Box(EmptyBox().Size(40, 70)).Pad(8), &tall)
 	row := Row(Expanded(left), Expanded(right)).Gap(10).Stretch()
 	s := Scroll(row)
 	s.Paint(nil, ggui.Rct(ggui.Pt(0, 0), s.Layout(ggui.Tight(ggui.Sz(200, 300)), ggui.Env{})))
@@ -385,7 +385,7 @@ func recordRect(child ggui.Widget, got *ggui.Rect) ggui.Widget {
 func TestStretchedColumnWithUnboundedWidthMatchesWidest(t *testing.T) {
 	t.Parallel()
 	var narrow ggui.Rect
-	col := Column(probe(10, 10, &narrow), Box().Size(50, 10)).Stretch()
+	col := Column(probe(10, 10, &narrow), EmptyBox().Size(50, 10)).Stretch()
 	size := col.Layout(ggui.Constraints{MaxW: ggui.Unbounded, MaxH: 100}, ggui.Env{})
 	col.Paint(nil, ggui.Rct(ggui.Pt(0, 0), size))
 	if size.W != 50 || narrow.Size.W != 50 {
@@ -393,11 +393,15 @@ func TestStretchedColumnWithUnboundedWidthMatchesWidest(t *testing.T) {
 	}
 }
 
-func TestFlexIsTransparentOutsideAFlow(t *testing.T) {
+func TestFlexPanicsOutsideAFlow(t *testing.T) {
 	t.Parallel()
-	if got := Expanded(Box().Size(7, 7)).Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{}); got != (ggui.Size{W: 7, H: 7}) {
-		t.Fatalf("Layout() = %+v, want the child's {7 7}", got)
-	}
+	defer func() {
+		r := recover()
+		if r == nil || !strings.Contains(fmt.Sprint(r), "must be placed inside a Row or Column") {
+			t.Fatalf("Expanded outside Flow panic = %v, want Row/Column placement panic", r)
+		}
+	}()
+	Expanded(EmptyBox().Size(7, 7)).Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})
 }
 
 func TestFixedBoxGivesChildTightConstraints(t *testing.T) {
@@ -440,8 +444,8 @@ func TestContentCentersInsideFixedBox(t *testing.T) {
 func TestWrapBreaksLinesAtWidth(t *testing.T) {
 	t.Parallel()
 	w := Wrap(
-		Box().Size(40, 10), Box().Size(40, 20), Box().Size(40, 10),
-		Box().Size(40, 10),
+		EmptyBox().Size(40, 10), EmptyBox().Size(40, 20), EmptyBox().Size(40, 10),
+		EmptyBox().Size(40, 10),
 	).Gap(5)
 	got := w.Layout(ggui.Loose(ggui.Sz(100, 200)), ggui.Env{})
 	// 40+5+40 = 85 fits, a third would be 130: two per line, two lines of
@@ -457,7 +461,7 @@ func TestWrapBreaksLinesAtWidth(t *testing.T) {
 	if w.rects[0].Origin.Y != 5 {
 		t.Fatalf("centered first child at y=%v in a 20-tall line, want 5", w.rects[0].Origin.Y)
 	}
-	if got := Wrap(Box().Size(40, 10), Box().Size(40, 10)).Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, 10)), ggui.Env{}); got.W != 80 {
+	if got := Wrap(EmptyBox().Size(40, 10), EmptyBox().Size(40, 10)).Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, 10)), ggui.Env{}); got.W != 80 {
 		t.Fatalf("unbounded width gave %v, want one line of 80", got)
 	}
 }
@@ -466,7 +470,7 @@ func TestGridSharesWidthAndSizesRows(t *testing.T) {
 	t.Parallel()
 	var cell ggui.Rect
 	g := Grid(3,
-		Box().Size(10, 10), Box().Size(10, 30), Box().Size(10, 10),
+		EmptyBox().Size(10, 10), EmptyBox().Size(10, 30), EmptyBox().Size(10, 10),
 		probe(10, 10, &cell),
 	).Gap(6)
 	got := g.Layout(ggui.Loose(ggui.Sz(96, 200)), ggui.Env{})
@@ -478,7 +482,7 @@ func TestGridSharesWidthAndSizesRows(t *testing.T) {
 	if cell != ggui.Rct(ggui.Pt(0, 36), ggui.Sz(28, 10)) {
 		t.Fatalf("fourth cell at %+v, want (0,36) 28x10 with the width given tight", cell)
 	}
-	if got := Grid(2, Box().Size(30, 10), Box().Size(10, 10)).Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, 10)), ggui.Env{}); got.W != 60 {
+	if got := Grid(2, EmptyBox().Size(30, 10), EmptyBox().Size(10, 10)).Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, 10)), ggui.Env{}); got.W != 60 {
 		t.Fatalf("unbounded width gave %v, want 2 columns of the widest child", got)
 	}
 }
@@ -527,7 +531,7 @@ func TestSpaceUsesTheEnvironmentUnit(t *testing.T) {
 	t.Parallel()
 	env := ggui.Env{}.With(ggui.SpacingKey, 12.0)
 	free := ggui.Loose(ggui.Sz(500, 500))
-	box := func() ggui.Widget { return Box().Size(10, 10) }
+	box := func() ggui.Widget { return EmptyBox().Size(10, 10) }
 	cases := []struct {
 		name string
 		w    ggui.Widget
@@ -549,7 +553,7 @@ func TestSpaceUsesTheEnvironmentUnit(t *testing.T) {
 func TestRunGapAndRowGapSeparateLinesOnly(t *testing.T) {
 	t.Parallel()
 	var last ggui.Rect
-	w := Wrap(Box().Size(40, 10), Box().Size(40, 10), probe(40, 10, &last)).Gap(5).RunGap(20)
+	w := Wrap(EmptyBox().Size(40, 10), EmptyBox().Size(40, 10), probe(40, 10, &last)).Gap(5).RunGap(20)
 	size := w.Layout(ggui.Loose(ggui.Sz(90, 200)), ggui.Env{})
 	if size != ggui.Sz(85, 40) {
 		t.Fatalf("wrap = %v, want two per line 5 apart and lines 20 apart: {85 40}", size)
@@ -558,7 +562,7 @@ func TestRunGapAndRowGapSeparateLinesOnly(t *testing.T) {
 	if last != ggui.Rct(ggui.Pt(100, 130), ggui.Sz(40, 10)) {
 		t.Fatalf("third child painted at %+v, want the second line's start at (100,130)", last)
 	}
-	g := Grid(2, Box().Size(10, 10), Box().Size(10, 10), Box().Size(10, 10)).Gap(4).RowGap(16)
+	g := Grid(2, EmptyBox().Size(10, 10), EmptyBox().Size(10, 10), EmptyBox().Size(10, 10)).Gap(4).RowGap(16)
 	if got := g.Layout(ggui.Loose(ggui.Sz(24, 200)), ggui.Env{}); got != ggui.Sz(24, 36) {
 		t.Fatalf("grid = %v, want columns 4 apart and rows 16 apart: {24 36}", got)
 	}
@@ -631,9 +635,9 @@ func TestScrollKeyKeepsItsOffsetWhenMoved(t *testing.T) {
 	var s *ScrollWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			s = Scroll(Box().Size(100, 1000)).Key("list")
+			s = Scroll(EmptyBox().Size(100, 1000)).Key("list")
 			if moved.Get() {
-				return Column(Box().Size(10, 20), Box(s).Size(100, 100))
+				return Column(EmptyBox().Size(10, 20), Box(s).Size(100, 100))
 			}
 			return Column(Box(s).Size(100, 100))
 		})
@@ -684,7 +688,7 @@ func TestRowAlignBaseline(t *testing.T) {
 // bottom edge.
 func TestRowAlignBaselineWithoutBaseline(t *testing.T) {
 	t.Parallel()
-	title, box := Text("Title").Size(28), Box().Size(10, 10)
+	title, box := Text("Title").Size(28), EmptyBox().Size(10, 10)
 	row := Row(title, box).Align(AlignBaseline)
 	row.Layout(ggui.Loose(ggui.Sz(400, 400)), ggui.Env{})
 	tb, _ := title.Baseline()
@@ -697,14 +701,14 @@ func TestRowAlignBaselineWithoutBaseline(t *testing.T) {
 // child went.
 func TestBaselinePropagates(t *testing.T) {
 	t.Parallel()
-	col := Column(Box().Size(10, 5), Padding(Text("x"), 3)).Gap(2)
+	col := Column(EmptyBox().Size(10, 5), Padding(Text("x"), 3)).Gap(2)
 	col.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})
 	cb, ok := col.Baseline()
 	inner, _ := col.children[1].(ggui.Baseliner).Baseline()
 	if !ok || !closeTo(cb, 5+2+inner) {
 		t.Fatalf("column baseline = %v %v, want %v", cb, ok, 5+2+inner)
 	}
-	if _, ok := Box().Size(4, 4).Baseline(); ok {
+	if _, ok := EmptyBox().Size(4, 4).Baseline(); ok {
 		t.Fatal("an empty box has a baseline")
 	}
 }
@@ -714,9 +718,9 @@ func TestBaselinePropagates(t *testing.T) {
 func TestIfShowingNothingTakesNoGap(t *testing.T) {
 	t.Parallel()
 	off := ggui.State(false)
-	col := Column(Box().Size(10, 10), ggui.If(off, func() ggui.Widget {
-		return Box().Size(10, 10)
-	}), Box().Size(10, 10)).Gap(4)
+	col := Column(EmptyBox().Size(10, 10), ggui.If(off, func() ggui.Widget {
+		return EmptyBox().Size(10, 10)
+	}), EmptyBox().Size(10, 10)).Gap(4)
 	p := ggui.NewProbe(Align(col).At(0, 0), ggui.Sz(100, 100))
 	p.Frame()
 	if h := col.rects[0].Size.H + col.rects[1].Size.H + col.rects[2].Size.H; h != 20 || col.rects[2].Origin.Y != 14 {
@@ -730,17 +734,17 @@ func TestIfShowingNothingTakesNoGap(t *testing.T) {
 
 	off.Set(false)
 	p.Frame()
-	row := Row(Box().Size(10, 10), ggui.If(off, func() ggui.Widget {
-		return Box().Size(10, 10)
-	}), Box().Size(10, 10)).Justify(SpaceBetween)
+	row := Row(EmptyBox().Size(10, 10), ggui.If(off, func() ggui.Widget {
+		return EmptyBox().Size(10, 10)
+	}), EmptyBox().Size(10, 10)).Justify(SpaceBetween)
 	row.Layout(ggui.Tight(ggui.Sz(100, 10)), ggui.Untrack(ggui.UseEnv))
 	if got := row.rects[2].Origin.X; got != 90 {
 		t.Fatalf("space-between placed the last box at x=%v, want 90 with the absent child ignored", got)
 	}
 
-	wrap := Wrap(Box().Size(10, 10), ggui.If(off, func() ggui.Widget {
-		return Box().Size(10, 10)
-	}), Box().Size(10, 10)).Gap(4)
+	wrap := Wrap(EmptyBox().Size(10, 10), ggui.If(off, func() ggui.Widget {
+		return EmptyBox().Size(10, 10)
+	}), EmptyBox().Size(10, 10)).Gap(4)
 	if w := wrap.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Untrack(ggui.UseEnv)).W; w != 24 {
 		t.Fatalf("wrap width = %v, want two boxes and one gap", w)
 	}
@@ -751,7 +755,7 @@ func TestSpacingAndNamedTextStyles(t *testing.T) {
 	env := ggui.Env{}.With(ggui.SpacingKey, 12.0)
 	key := ggui.NewEnvKey[ggui.TextStyle]("heading")
 	env = env.With(key, ggui.TextStyle{Size: 24})
-	col := Column(Box().Size(10, 10), Box().Size(10, 10)).Space(2)
+	col := Column(EmptyBox().Size(10, 10), EmptyBox().Size(10, 10)).Space(2)
 	if h := col.Layout(ggui.Loose(ggui.Sz(100, 100)), env).H; h != 20+2*env.Spacing() {
 		t.Fatalf("height = %v", h)
 	}
@@ -765,7 +769,7 @@ func TestSpacingAndNamedTextStyles(t *testing.T) {
 // A Contain laid out and painted at rest, inside another, allocates
 // nothing: the Env it hands down is the one it handed down last time.
 func TestAContainAtRestAllocatesNothing(t *testing.T) {
-	c := Contain(Box(Contain(Box().Size(10, 10))).Size(50, 50))
+	c := Contain(Box(Contain(EmptyBox().Size(10, 10))).Size(50, 50))
 	run := func() {
 		size := c.Layout(ggui.Tight(ggui.Sz(50, 50)), ggui.Env{})
 		c.Paint(nil, ggui.Rct(ggui.Point{}, size))
@@ -787,7 +791,7 @@ func TestStretchIsAlignStretch(t *testing.T) {
 // Layout and Computed panes show, as the box is when asked.
 func TestBoxDescribesItsBoxModelToTheInspector(t *testing.T) {
 	t.Parallel()
-	box := Box(Box().Size(80, 30)).Pad(7, 11, 13, 17).Border(2, red)
+	box := Box(EmptyBox().Size(80, 30)).Pad(7, 11, 13, 17).Border(2, red)
 	p := ggui.NewProbe(Align(box).At(0, 0), ggui.Sz(400, 400))
 	defer p.Close()
 	var fr *inspect.Frame
@@ -815,7 +819,7 @@ func TestBoxClipKeepsTheChildInsideTheBorder(t *testing.T) {
 	var clip ggui.Rect
 	var clipped bool
 	inside := ggui.Rct(ggui.Pt(2, 2), ggui.Sz(76, 46))
-	box := Box(clipProbe(ggui.Sz(80, 50), &clip, &clipped)).Radius(12).Border(2, color.Black)
+	box := Box(clipProbe(ggui.Sz(80, 50), &clip, &clipped)).Size(80, 50).Radius(12).Border(2, color.Black)
 	p := ggui.NewProbe(topLeft(box), ggui.Sz(200, 200))
 	defer p.Close()
 	img := ggfx.NewImage(200, 200)
@@ -839,18 +843,18 @@ func TestBoxClipKeepsTheChildInsideTheBorder(t *testing.T) {
 
 func TestGapClearsSpaceAndWrapGridLayoutDoesNotMutateGap(t *testing.T) {
 	t.Parallel()
-	col := Column(Box().Size(10, 10), Box().Size(10, 10)).Space(4).Gap(3)
+	col := Column(EmptyBox().Size(10, 10), EmptyBox().Size(10, 10)).Space(4).Gap(3)
 	if col.space != 0 || col.gap != 3 {
 		t.Fatalf("Column.Space.Gap: space=%v gap=%v", col.space, col.gap)
 	}
-	row := Row(Box().Size(10, 10), Box().Size(10, 10)).Space(4).Gap(3).Align(AlignBaseline)
+	row := Row(EmptyBox().Size(10, 10), EmptyBox().Size(10, 10)).Space(4).Gap(3).Align(AlignBaseline)
 	if row.space != 0 || row.gap != 3 {
 		t.Fatalf("Row.Space.Gap: space=%v gap=%v", row.space, row.gap)
 	}
 	if !slices.ContainsFunc(row.InspectFields(), func(f inspect.Field) bool { return f.Key == "align" && f.Value == "baseline" }) {
 		t.Fatalf("Row AlignBaseline InspectFields = %+v, want baseline", row.InspectFields())
 	}
-	wrap := Wrap(Box().Size(10, 10), Box().Size(10, 10)).Gap(2).Space(3)
+	wrap := Wrap(EmptyBox().Size(10, 10), EmptyBox().Size(10, 10)).Gap(2).Space(3)
 	wrap.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})
 	if wrap.gap != spaceGap(3) || wrap.runGap != spaceGap(3) {
 		t.Fatalf("Wrap.Layout mutated gap/runGap to %+v/%+v", wrap.gap, wrap.runGap)
@@ -859,7 +863,7 @@ func TestGapClearsSpaceAndWrapGridLayoutDoesNotMutateGap(t *testing.T) {
 	if wrap.gap != pxGap(5) || wrap.runGap != pxGap(5) {
 		t.Fatalf("Wrap.Gap did not clear space: gap=%+v runGap=%+v", wrap.gap, wrap.runGap)
 	}
-	grid := Grid(2, Box().Size(10, 10), Box().Size(10, 10)).Gap(2).Space(3)
+	grid := Grid(2, EmptyBox().Size(10, 10), EmptyBox().Size(10, 10)).Gap(2).Space(3)
 	grid.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})
 	if grid.gap != spaceGap(3) || grid.rowGap != spaceGap(3) {
 		t.Fatalf("Grid.Layout mutated gap/rowGap to %+v/%+v", grid.gap, grid.rowGap)
@@ -878,16 +882,16 @@ func TestMultiChildContainersPanicOnNilChild(t *testing.T) {
 		fn   func()
 		want string
 	}{
-		{"Column", func() { Column(Box(), nil) }, "widget.Column: child #2 is nil"},
+		{"Column", func() { Column(EmptyBox(), nil) }, "widget.Column: child #2 is nil"},
 		{"Row", func() { Row(nil) }, "widget.Row: child #1 is nil"},
-		{"Stack", func() { Stack(Box(), Box(), nil) }, "widget.Stack: child #3 is nil"},
-		{"Wrap", func() { Wrap(nil, Box()) }, "widget.Wrap: child #1 is nil"},
-		{"Grid", func() { Grid(2, Box(), nil) }, "widget.Grid: child #2 is nil"},
-		{"ColumnTypedNil", func() { Column(Box(), typedNil) }, "widget.Column: child #2 is typed nil"},
+		{"Stack", func() { Stack(EmptyBox(), EmptyBox(), nil) }, "widget.Stack: child #3 is nil"},
+		{"Wrap", func() { Wrap(nil, EmptyBox()) }, "widget.Wrap: child #1 is nil"},
+		{"Grid", func() { Grid(2, EmptyBox(), nil) }, "widget.Grid: child #2 is nil"},
+		{"ColumnTypedNil", func() { Column(EmptyBox(), typedNil) }, "widget.Column: child #2 is typed nil"},
 		{"RowTypedNil", func() { Row(typedNil) }, "widget.Row: child #1 is typed nil"},
-		{"StackTypedNil", func() { Stack(Box(), Box(), typedNil) }, "widget.Stack: child #3 is typed nil"},
-		{"WrapTypedNil", func() { Wrap(typedNil, Box()) }, "widget.Wrap: child #1 is typed nil"},
-		{"GridTypedNil", func() { Grid(2, Box(), typedNil) }, "widget.Grid: child #2 is typed nil"},
+		{"StackTypedNil", func() { Stack(EmptyBox(), EmptyBox(), typedNil) }, "widget.Stack: child #3 is typed nil"},
+		{"WrapTypedNil", func() { Wrap(typedNil, EmptyBox()) }, "widget.Wrap: child #1 is typed nil"},
+		{"GridTypedNil", func() { Grid(2, EmptyBox(), typedNil) }, "widget.Grid: child #2 is typed nil"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

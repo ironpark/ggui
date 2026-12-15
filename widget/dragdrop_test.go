@@ -17,12 +17,12 @@ func TestDragSourceRebuiltMidDragLaysOutPreviewBeforePaint(t *testing.T) {
 		},
 		func(*ggui.Canvas, ggui.Rect) {},
 	)
-	prev := DragSource(Box().Size(40, 20), "v")
+	prev := DragSource(EmptyBox().Size(40, 20), "v")
 	prev.DragMoved(ggui.Pt(30, 10), ggui.Pt(5, 5))
 
 	// A rebuilt DragSource lays out before Adopt runs, so its preview is not laid
 	// out in Layout; Paint must lay out the preview before painting the overlay.
-	rebuilt := DragSource(Box().Size(40, 20), "v").Preview(preview)
+	rebuilt := DragSource(EmptyBox().Size(40, 20), "v").Preview(preview)
 	rebuilt.Layout(ggui.Loose(ggui.Sz(200, 100)), ggui.Env{})
 	if previewLaid != 0 {
 		t.Fatalf("preview laid out %d times before dragging, want 0", previewLaid)
@@ -46,7 +46,7 @@ func TestReorderableRebuiltMidDragAdoptsAndCommitsOnLiveInstance(t *testing.T) {
 	reordered := 0
 	p := ggui.NewProbe(ggui.View(rebuild, func(int) ggui.Widget {
 		return Reorderable(items, func(v int) int { return v }, func(it EachItem[int]) ggui.Widget {
-			return Box().Size(100, 20)
+			return EmptyBox().Size(100, 20)
 		}).Key("list").OnReorder(func(from, to int) { reordered++ })
 	}), ggui.Sz(100, 100))
 	defer p.Close()

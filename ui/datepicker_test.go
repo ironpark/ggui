@@ -70,7 +70,7 @@ func TestDatePickerKeyKeepsThePopupAndMonthAcrossAMovingRebuild(t *testing.T) {
 		return ggui.Reactive(func() ggui.Widget {
 			picker = ui.DatePicker(value).Name("Due").Key("due")
 			picker.Calendar().Location(time.UTC)
-			return widget.Column(widget.Box().Height(offset.Get()), picker)
+			return widget.Column(widget.EmptyBox().Height(offset.Get()), picker)
 		})
 	}, ggui.Sz(400, 520))
 	defer p.Close()

@@ -501,7 +501,7 @@ func (p *previewModel) summaryCards() ggui.Widget {
 	return widget.Column(
 		widget.Row(
 			widget.Expanded(figure("Card Balance", "US$12.94", previewDescription("US$11,337.06 Available"))),
-			widget.Expanded(figure("Payment Due", "1 Apr", widget.Box().Height(2), ui.Button("Pay Early", func() {
+			widget.Expanded(figure("Payment Due", "1 Apr", widget.EmptyBox().Height(2), ui.Button("Pay Early", func() {
 				p.say("No payment was made: the card is a sample.")
 			}).Outline().Size(ui.ButtonSmall).Key(p.key("pay-early")))),
 		).Gap(12).Stretch(),
@@ -549,7 +549,7 @@ func (p *previewModel) coverCard() ggui.Widget {
 // loadingCard is a card whose content has not arrived.
 func (p *previewModel) loadingCard() ggui.Widget {
 	line := func(fraction, height float64) ggui.Widget {
-		return widget.Row(widget.Flex(ui.Skeleton(0, height), fraction), widget.Flex(widget.Box(), 1-fraction))
+		return widget.Row(widget.Flex(ui.Skeleton(0, height), fraction), widget.Flex(widget.EmptyBox(), 1-fraction))
 	}
 	return previewPlainCard(
 		widget.Column(line(.37, 20), line(.56, 16)).Gap(6).Stretch(),

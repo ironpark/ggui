@@ -763,7 +763,7 @@ func (c *questionChoice) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			c.description = widget.Text(c.option.Description).LineHeight(1.375)
 			text = append(text, c.description)
 		}
-		c.glyphBox = widget.Box()
+		c.glyphBox = widget.EmptyBox()
 		c.text = widget.Column(text...)
 		parts := []ggui.Widget{c.glyphBox, widget.Expanded(c.text)}
 		c.keyBox, c.key = nil, nil

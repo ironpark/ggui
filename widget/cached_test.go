@@ -32,7 +32,7 @@ func TestCachedNestsAndFollowsScrollAndFor(t *testing.T) {
 	defer dispose()
 	inner := ggui.Cached(list)
 	offset := ggui.State(0.0)
-	s := Scroll(Column(inner, Box().Size(10, 500))).BindOffset(offset)
+	s := Scroll(Column(inner, EmptyBox().Size(10, 500))).BindOffset(offset)
 	outer := ggui.Cached(s)
 	env := ggui.Untrack(ggui.UseEnv)
 	outer.Layout(ggui.Tight(ggui.Sz(100, 100)), env)
@@ -80,7 +80,7 @@ func TestACacheInsideABoundaryLaidOutAgainHolds(t *testing.T) {
 		// A sibling rebuilt at the same size: the boundary is laid out
 		// again under the constraints it had.
 		p := ggui.NewProbe(Column(
-			ggui.Reactive(func() ggui.Widget { return Box().Size(10, 10).Fill(color.Gray{uint8(dep.Get())}) }),
+			ggui.Reactive(func() ggui.Widget { return EmptyBox().Size(10, 10).Fill(color.Gray{uint8(dep.Get())}) }),
 			ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size { laid++; return boundary.Layout(c, env) }, boundary.Paint),
 		), ggui.Sz(100, 100))
 		p.Frame()
@@ -129,7 +129,7 @@ func TestADeepReadReachesTheRootThroughEveryCache(t *testing.T) {
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
 			tree = ggui.Cached(Column(
-				ggui.View(other, func(int) ggui.Widget { return Box().Size(5, 5) }),
+				ggui.View(other, func(int) ggui.Widget { return EmptyBox().Size(5, 5) }),
 				ggui.If(show, func() ggui.Widget {
 					return ggui.Remount(key, func(int) ggui.Widget {
 						return ggui.Cached(Column(EachKeyed(rows, func(t todo) int { return t.ID }, func(int, EachItem[todo]) ggui.Widget {

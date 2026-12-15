@@ -407,7 +407,7 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if !b.padded {
 		c = b.fitPadding(c, &size, contentEnv)
 	}
-	b.box.Size(0, 0)
+	b.box.AutoSize()
 
 	out := b.box.Layout(c, contentEnv)
 	b.box.Size(out.W, out.H)
@@ -585,10 +585,10 @@ func (b *ButtonWidget) paintSurface(dst *ggui.Canvas, k *buttonPaint) {
 	if sides.Any() {
 		// A box rounds every corner alike, so the surface of a button joined
 		// to a neighbour is drawn here and the box draws the content alone.
-		b.box.Fill(nil).Border(0, nil)
+		b.box.Fill(nil).Outline(0, nil)
 		paintJoinedBox(dst, shape, k.fill, t.BorderWidth, k.border)
 	} else {
-		b.box.Fill(k.fill).Border(pick(k.border != nil, t.BorderWidth, 0), k.border)
+		b.box.Fill(k.fill).Outline(pick(k.border != nil, t.BorderWidth, 0), k.border)
 	}
 	dst.Paint(b.box, r)
 }

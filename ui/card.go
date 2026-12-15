@@ -203,13 +203,13 @@ func (c *CardWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	radius := pick(c.radius >= 0, c.radius, t.RadiusLg)
 	env = env.WithText(ggui.TextStyle{Color: t.CardFg})
 	if c.sectioned {
-		// The sections reach the card's border, which they keep clear
-		// of, and pad their own sides by the rest.
+		// Box.Border reserves border on every side, so sections pad their
+		// own sides by the remainder and reach flush to the inner edge.
 		ctx := cardContext{pad: spacing, small: c.small}
 		ctx.pad.Left, ctx.pad.Right = max(0, spacing.Left-border), max(0, spacing.Right-border)
-		pad := ggui.EdgeInsets{Top: spacing.Top, Right: border, Bottom: spacing.Bottom, Left: border}
+		pad := ggui.EdgeInsets{Top: max(0, spacing.Top-border), Bottom: max(0, spacing.Bottom-border)}
 		if c.footed {
-			pad.Bottom = border
+			pad.Bottom = 0
 			ctx.radius = max(0, radius-border)
 		}
 		// Leading media takes the top padding's place, shadcn's
@@ -217,7 +217,7 @@ func (c *CardWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		// media in last place keeps the padding under it and has the
 		// bottom corners, *:[img:last-child]:rounded-b-xl.
 		if c.lead != nil {
-			pad.Top = border
+			pad.Top = 0
 			c.lead.top = max(0, radius-border)
 		}
 		if c.trail != nil {
@@ -229,7 +229,12 @@ func (c *CardWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		c.column.Gap(spacing.Top)
 		env = env.With(cardContextKey, ctx)
 	} else if !c.pad {
-		c.box.Padding(spacing)
+		c.box.Padding(ggui.EdgeInsets{
+			Top:    max(0, spacing.Top-border),
+			Right:  max(0, spacing.Right-border),
+			Bottom: max(0, spacing.Bottom-border),
+			Left:   max(0, spacing.Left-border),
+		})
 	}
 	fill := controlkit.ColorOr(c.fill, t.Card)
 	c.theme, c.shownRadius = t, radius
