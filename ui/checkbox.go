@@ -7,7 +7,6 @@ import (
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -92,8 +91,8 @@ func (c *CheckboxWidget) Describe() ggui.SemanticsNode {
 // Layout implements Widget.
 func (c *CheckboxWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
-	t := theme.Of(env)
-	return c.layout(cs, env, controlkit.SquareGlyph(&t))
+	t := themeOf(env)
+	return c.layout(cs, env, controlkit.SquareGlyph(t))
 }
 
 // checkSlot eases a checkbox's fill between unticked and ticked.
@@ -101,7 +100,7 @@ var checkSlot = ggui.NewSlot[*ggui.Motion]("checkbox fill")
 
 // Paint implements Widget.
 func (c *CheckboxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &c.theme
+	t := themeOrDefault(c.theme)
 	box := c.paint(dst, r, c)
 	on := reactive.Peek(c.checked)
 	mixed := c.mixed != nil && reactive.Peek(c.mixed)
@@ -109,7 +108,7 @@ func (c *CheckboxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	invalid := c.invalidAmount(dst, box)
 	// The surface and the border ease to Primary as shadcn's
 	// transition-colors does; the mark itself appears at once.
-	k := controlkit.Ease(dst, &c.theme, c.inter.Anchor(box), checkSlot, pick(on || mixed, 1.0, 0.0), c.motion)
+	k := controlkit.Ease(dst, t, c.inter.Anchor(box), checkSlot, pick(on || mixed, 1.0, 0.0), c.motion)
 	fill := mix(t.Input, t.Primary, k)
 	border := mix(mix(t.InputBorder, invalidBorder(t), invalid), t.Primary, k)
 	mark := t.PrimaryFg

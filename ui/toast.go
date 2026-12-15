@@ -177,8 +177,8 @@ func (t ToastEntry) Show(u ggui.UI) ggui.Cleanup {
 
 // toastClose is the close button of a notice: a ghost button whose mark
 // is muted.
-var toastClose = NewVariant("toast-close", func(t *theme.Theme) ButtonStyle {
-	s := ButtonGhost.Style(t)
+var toastClose = builtinVariant("toast-close", func(t *theme.Theme) ButtonStyle {
+	s := ButtonGhost.controlStyle(t)
 	s.Label = t.MutedFg
 	return s
 })
@@ -197,7 +197,7 @@ type toastOverlayWidget struct {
 	column     *widget.ColumnWidget
 	cardSize   ggui.Size
 	env        ggui.Env
-	theme      theme.Theme
+	theme      *theme.Theme
 }
 
 func newToastOverlayWidget(msg ToastEntry, close func()) *toastOverlayWidget {
@@ -250,7 +250,7 @@ func (w *toastOverlayWidget) HandlePointer(ev ggui.PointerEvent) bool {
 // OverlayNoticeSize implements ggui.OverlayNoticeSizer so the OverlayHost can
 // accumulate actual card heights across variable-height toasts without overlap.
 func (w *toastOverlayWidget) OverlayNoticeSize() (height, gap float64) {
-	gap = w.theme.Space * 1.5
+	gap = themeOrDefault(w.theme).Space * 1.5
 	if gap <= 0 {
 		gap = 12
 	}
@@ -259,8 +259,8 @@ func (w *toastOverlayWidget) OverlayNoticeSize() (height, gap float64) {
 
 func (w *toastOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.env = env
-	w.theme = theme.Of(env)
-	t := &w.theme
+	w.theme = themeOf(env)
+	t := w.theme
 	w.title.Style(t.Text.Merge(t.Label)).Color(t.PopoverFg)
 	if w.desc != nil {
 		w.desc.Style(t.Text).Color(t.MutedFg)
@@ -287,10 +287,9 @@ func (w *toastOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 }
 
 func (w *toastOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &w.theme
+	t := themeOrDefault(w.theme)
 	if t.ID() == 0 {
-		th := theme.Of(w.env)
-		t = &th
+		t = themeOf(w.env)
 	}
 	curEnv := dst.Env()
 	margin := t.Space * 2
@@ -340,7 +339,7 @@ func (w *toastOverlayWidget) countdownBarRect(card ggui.Rect, env ggui.Env) (ggu
 		ggui.Now()
 	}
 	fraction := clamp(float64(remaining)/float64(duration), 0, 1)
-	t := &w.theme
+	t := themeOrDefault(w.theme)
 	inset, thick := t.Space*2, t.BorderWidth*2
 	barW := max(0, card.Size.W-inset*2) * fraction
 	if barW <= 0 {
@@ -356,12 +355,12 @@ type toastMark struct {
 	kind    ToastType
 	role    icons.Role
 	env     ggui.Env
-	theme   theme.Theme
+	theme   *theme.Theme
 	reduced bool
 }
 
 func (m *toastMark) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	m.env, m.theme, m.reduced = env, theme.Of(env), env.ReducedMotion()
+	m.env, m.theme, m.reduced = env, themeOf(env), env.ReducedMotion()
 	want, fallback := icons.Info, icons.Info
 	switch m.kind {
 	case ToastSuccess:
@@ -381,9 +380,10 @@ func (m *toastMark) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (m *toastMark) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	th := themeOrDefault(m.theme)
 	phase := 0.0
 	if m.kind == ToastLoading && !m.reduced {
 		phase = spinPhase()
 	}
-	PaintIcon(dst, m.env, m.role, r, pick(m.kind == ToastError, m.theme.Destructive, m.theme.PopoverFg), phase)
+	PaintIcon(dst, m.env, m.role, r, pick(m.kind == ToastError, th.Destructive, th.PopoverFg), phase)
 }

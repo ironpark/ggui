@@ -404,7 +404,7 @@ func (c *ComboboxWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 		c.field.addon = c.clear
 	}
 	c.field.ownInvalid = c.invalidProp.Get()
-	t := theme.Of(env)
+	t := themeOf(env)
 	c.popup.Gap(t.Space * .75)
 	size := c.popup.Layout(cs, env)
 	// The list is three and a half of the theme's Space wider than the
@@ -455,7 +455,7 @@ type comboboxField struct {
 	open             func() // a press in the input opens the list
 	inputRect        ggui.Rect
 	addonRect        ggui.Rect
-	theme            theme.Theme
+	theme            *theme.Theme
 	motion           time.Duration
 	sides            JoinedSides
 	ownInvalid       bool
@@ -464,8 +464,8 @@ type comboboxField struct {
 
 func (f *comboboxField) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	f.Sync()
-	f.theme = theme.Of(env)
-	t := &f.theme
+	f.theme = themeOf(env)
+	t := f.theme
 	f.motion = env.Motion(t.MotionFast)
 	f.sides, env = takeJoinedSides(env)
 	fieldInv, _ := env.Get(fieldInvalid)
@@ -497,7 +497,7 @@ func (f *comboboxField) Baseline() (float64, bool) {
 }
 
 func (f *comboboxField) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &f.theme
+	t := themeOrDefault(f.theme)
 	// The whole field, padding included, focuses and clicks into the
 	// input, and a press anywhere in it opens the list.
 	inert := f.input.IsDisabled()
@@ -563,13 +563,13 @@ type comboboxAddon struct {
 	expands func() bool
 	onTap   func()
 	inert   bool
-	theme   theme.Theme
+	theme   *theme.Theme
 	env     ggui.Env
 }
 
 func (a *comboboxAddon) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	a.Sync()
-	a.theme, a.env = theme.Of(env), env
+	a.theme, a.env = themeOf(env), env
 	disabled := env.Inert()
 	a.inert = a.IsInert() || disabled
 	return cs.Constrain(ggui.Sz(cs.MaxW, cs.MaxH))
@@ -598,7 +598,7 @@ func (a *comboboxAddon) Act(act ggui.SemanticsAction) bool {
 func (a *comboboxAddon) HandlePointer(ev ggui.PointerEvent) bool { return a.Pointer(ev, a.onTap) }
 
 func (a *comboboxAddon) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &a.theme
+	t := themeOrDefault(a.theme)
 	dst.Describe(r, a)
 	ink := t.MutedFg
 	if a.inert {

@@ -21,6 +21,7 @@ type DerivedValue[T any] struct {
 	eff       *Computation
 	fn        func() T
 	deps      []depVer
+	recordFn  func(LayoutSource, uint64)
 	computed  bool
 	connected bool
 
@@ -59,6 +60,7 @@ func (m *DerivedValue[T]) Disposed() bool { return m.eff.Disposed() }
 // and when read after its dependencies change. State writes inside fn panic.
 func Derived[T any](fn func() T) *DerivedValue[T] {
 	m := &DerivedValue[T]{sig: State(*new(T)), fn: fn}
+	m.recordFn = m.recordDep
 	e := &Computation{
 		origin: effectOrigin(),
 	}
@@ -80,25 +82,31 @@ func (m *DerivedValue[T]) depsStale() bool {
 	return false
 }
 
+func (m *DerivedValue[T]) recordDep(src LayoutSource, version uint64) {
+	m.deps = append(m.deps, depVer{src, version})
+}
+
 func (m *DerivedValue[T]) compute() {
 	sc := pushScope(nil)
 	sc.derivedDepth++
+	outer, wasLayout := sc.measuring, sc.layoutMeasuring
+	restored := false
 	defer func() {
+		if !restored {
+			sc.setRecorder(outer, wasLayout)
+		}
 		sc.derivedDepth--
 		popScope(sc)
 	}()
-
-	var newDeps []depVer
-	outer, wasLayout := sc.measuring, sc.layoutMeasuring
-	sc.setRecorder(func(src LayoutSource, version uint64) {
-		newDeps = append(newDeps, depVer{src: src, ver: version})
-	}, false)
-	value := func() T {
-		defer sc.setRecorder(outer, wasLayout)
-		return m.fn()
-	}()
+	// A panic leaves an incomplete dependency list. Retry even when detached.
+	m.computed = false
+	clear(m.deps)
+	m.deps = m.deps[:0]
+	sc.setRecorder(m.recordFn, false)
+	value := m.fn()
+	sc.setRecorder(outer, wasLayout)
+	restored = true
 	m.sig.store(sc, value)
-	m.deps = newDeps
 	m.computed = true
 }
 

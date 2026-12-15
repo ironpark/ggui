@@ -113,11 +113,9 @@ type passState struct {
 	offloads       []offloadGroup
 	loopWatches    []loopWatch
 
-	motionState     // what a frame painted in part repaints; see damage.go
-	strict          strictState
-	world           *world // active world for this paint pass (avoids RunningLoop lookups)
-	activePaintRect Rect   // window logical bounds of the widget currently painting
-	transformAnchor Rect   // layout rect of the nearest ancestor before entering c.space != nil
+	motionState // what a frame painted in part repaints; see damage.go
+	strict      strictState
+	world       *world // active world for this paint pass (avoids RunningLoop lookups)
 }
 
 type transformSpan struct {
@@ -285,8 +283,6 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.caretRect = Rect{}
 	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
-	f.activePaintRect = Rect{}
-	f.transformAnchor = Rect{}
 }
 
 // resetTreePass clears transient per-tree-paint buffers before an occlusion
@@ -319,8 +315,6 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	f.caretRect = Rect{}
 	f.backdrop = false
 	f.cur = regionCursor{}
-	f.activePaintRect = Rect{}
-	f.transformAnchor = Rect{}
 	f.transforms = f.transforms[:0]
 	f.startMotion()
 	f.traceState.reset(tracing)
@@ -332,8 +326,6 @@ func (f *frameState) endPass() {
 	f.resetCanvases()
 	f.clock = nil
 	f.world = nil
-	f.activePaintRect = Rect{}
-	f.transformAnchor = Rect{}
 }
 
 func canvasWorld(c *Canvas) *world {
@@ -549,21 +541,21 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 		w.(rawWidget).Paint(nil, r)
 		return
 	}
-	// The trace exists only for the inspector, so an app with no panel and
-	// no OnInspect handler skips the frameState walk on every painted
-	// widget for one test of a package flag.
-	if inspectorEnabled.Load() {
-		if f := c.fs(); f.tracing {
-			defer f.traceLeave(f.traceEnter(c, w, r))
-		}
-	}
 	fs := c.fs()
+	if inspectorEnabled.Load() && fs.tracing {
+		defer fs.traceLeave(fs.traceEnter(c, w, r))
+	}
 	if fs.skips(c, r) && !fs.overlapsTransform(r, fs.damage) {
 		return
 	}
 	winRect := c.toWindow(r)
 	if !fs.partial && c.space != nil {
-		fs.recordTransformSpan(fs.transformAnchor, winRect)
+		for i := len(fs.scopes) - 1; i >= 0; i-- {
+			if fs.scopes[i].skippable {
+				fs.recordTransformSpan(fs.scopes[i].rect, winRect)
+				break
+			}
+		}
 	}
 	if fs.strict.capture {
 		fs.strict.widgets = append(fs.strict.widgets, strictWidgetRect{
@@ -582,26 +574,26 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 		clock.hide()
 		defer clock.unhide()
 	}
-	prevPaintRect := fs.activePaintRect
-	fs.activePaintRect = winRect
-	prevAnchor := fs.transformAnchor
-	if c.space == nil {
-		fs.transformAnchor = r
-	}
-	defer func() {
-		fs.activePaintRect = prevPaintRect
-		fs.transformAnchor = prevAnchor
-	}()
-	fs.openScope(c, r, clock.marks.Load())
+	defer fs.unwindPaint(len(fs.scopes))
+	fs.openScopeAt(c, r, winRect, clock.marks.Load())
 	w.(rawWidget).Paint(c, r)
 	fs.closeScope(w, clock.marks.Load())
+}
+
+// unwindPaint restores the parent's scope if a child panics and the parent
+// recovers. A normal closeScope has already popped the entry.
+func (fs *frameState) unwindPaint(depth int) {
+	if len(fs.scopes) > depth {
+		fs.cur = fs.scopes[depth].cur
+		fs.scopes = fs.scopes[:depth]
+	}
 }
 
 // PaintSlot paints w into r within parent's slot so stateful Custom mounts
 // match their Layout slot identity even when Paint order differs from Layout order.
 func (c *Canvas) PaintSlot(parent any, slot int, w Widget, r Rect) {
 	wr := canvasWorld(c)
-	wr.paintSlots = append(wr.paintSlots, activeSlot{hash: slotHash(wr.paintSlots, parent, slot), parent: parent, slot: slot})
+	wr.paintSlots = append(wr.paintSlots, activeSlot{parent: parent, slot: slot})
 	defer wr.popPaintSlot()
 	c.Paint(w, r)
 }
@@ -609,7 +601,7 @@ func (c *Canvas) PaintSlot(parent any, slot int, w Widget, r Rect) {
 // PaintFocusSlot reports focus as PaintFocus does, within parent's child slot.
 func (c *Canvas) PaintFocusSlot(parent any, slot int, w Widget, r Rect) bool {
 	wr := canvasWorld(c)
-	wr.paintSlots = append(wr.paintSlots, activeSlot{hash: slotHash(wr.paintSlots, parent, slot), parent: parent, slot: slot})
+	wr.paintSlots = append(wr.paintSlots, activeSlot{parent: parent, slot: slot})
 	defer wr.popPaintSlot()
 	return c.PaintFocus(w, r)
 }

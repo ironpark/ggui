@@ -20,7 +20,7 @@ type TextFieldWidget struct {
 	inter       ggui.Interactive // only disabled is used; the editor tracks its own focus
 	input       *widget.TextInputWidget
 	box         *widget.BoxWidget
-	theme       theme.Theme
+	theme       *theme.Theme
 	plain       bool
 	ghost       bool
 	invalidProp property.Value[bool]
@@ -206,8 +206,8 @@ func (f *TextFieldWidget) CaretRect() (ggui.Rect, bool) { return f.input.CaretRe
 func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer f.props.Layout().EndLayout()
 	f.inter.Sync()
-	f.theme = theme.Of(env)
-	t := &f.theme
+	f.theme = themeOf(env)
+	t := f.theme
 	f.motion = env.Motion(t.MotionFast)
 	f.sides, env = takeJoinedSides(env)
 	fieldInv, _ := env.Get(fieldInvalid)
@@ -250,7 +250,7 @@ func (f *TextFieldWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		f.box.Fill(nil).Outline(0, nil)
 	} else if !f.plain {
 		at := ggui.Anchor{Rect: r, ID: f.input.HitID()}
-		fieldChromeJoined(dst, at, f.box, r, fieldLook{theme: &f.theme, focused: f.input.Focused(), invalid: f.invalid, inert: inert, motion: f.motion, sides: f.sides.within(dst)})
+		fieldChromeJoined(dst, at, f.box, r, fieldLook{theme: themeOrDefault(f.theme), focused: f.input.Focused(), invalid: f.invalid, inert: inert, motion: f.motion, sides: f.sides.within(dst)})
 	}
 	dst.Paint(f.box, r)
 }

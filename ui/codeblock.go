@@ -61,7 +61,7 @@ type CodeBlockWidget struct {
 	copy                     *ButtonWidget
 	xScroll, yScroll         *widget.ScrollWidget
 	body                     *codeBlockBody
-	theme                    theme.Theme
+	theme                    *theme.Theme
 	motion                   time.Duration
 	codeStyle                ggui.TextStyle
 	// The header row, the code's padding and the footer, as last laid out.
@@ -263,7 +263,8 @@ func (c *CodeBlockWidget) Semantics() (ggui.Role, string) { return c.inter.Role,
 
 // ink is the color of the code and the title.
 func (c *CodeBlockWidget) ink() color.Color {
-	return pick(c.destructive, c.theme.Destructive, c.theme.Fg)
+	th := themeOrDefault(c.theme)
+	return pick(c.destructive, th.Destructive, th.Fg)
 }
 
 // Layout implements Widget.
@@ -273,8 +274,8 @@ func (c *CodeBlockWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.rtl = env.Direction() == ggui.DirRTL
 	c.words = stringsOf(env)
 	c.copy.Name(c.words.CopyCode)
-	c.theme = theme.Of(env)
-	t := &c.theme
+	c.theme = themeOf(env)
+	t := c.theme
 	c.motion = env.Motion(t.MotionFast)
 	code := c.code.Get()
 	if code != c.laidCode {
@@ -347,7 +348,7 @@ var codeActionsSlot = ggui.NewSlot[*ggui.Motion]("code block actions")
 
 // Paint implements Widget.
 func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &c.theme
+	t := themeOrDefault(c.theme)
 	dark := controlkit.IsDark(t.Bg)
 	if c.copied {
 		// The check turns back into the copy icon by itself.
@@ -360,7 +361,7 @@ func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// The floating action shows while the pointer or focus is in the block.
 	shown := 1.0
 	if c.copyButton && !c.hasHeader {
-		shown = controlkit.Ease(dst, &c.theme, c.inter.Anchor(r), codeActionsSlot, pick(dst.PointerIn(r) || dst.FocusWithin(r), 1.0, 0.0), c.motion)
+		shown = controlkit.Ease(dst, t, c.inter.Anchor(r), codeActionsSlot, pick(dst.PointerIn(r) || dst.FocusWithin(r), 1.0, 0.0), c.motion)
 	}
 	border := t.InputBorder
 	if c.destructive {
@@ -408,7 +409,7 @@ func (c *CodeBlockWidget) paintHeader(dst *ggui.Canvas, r ggui.Rect, line float6
 	if !c.hasHeader {
 		return
 	}
-	t := &c.theme
+	t := themeOrDefault(c.theme)
 	x := c.pad
 	if c.header != "" {
 		dst.Paint(c.title, ggui.Rct(r.Origin.Add(ggui.Pt(c.side(r, x, c.titleSize.W), c.pad+(line-c.titleSize.H)/2)), c.titleSize))
@@ -422,7 +423,7 @@ func (c *CodeBlockWidget) paintHeader(dst *ggui.Canvas, r ggui.Rect, line float6
 // paintCopy paints the copy action: at the end of the header, or floating
 // in the block's corner, faded by shown.
 func (c *CodeBlockWidget) paintCopy(dst *ggui.Canvas, r ggui.Rect, line, shown float64) {
-	t := &c.theme
+	t := themeOrDefault(c.theme)
 	if c.hasHeader {
 		// In the header the action hangs into the padding, so its icon
 		// lines up with the code's edge.
@@ -519,7 +520,7 @@ type codeCopyGlyph struct {
 
 func (g *codeCopyGlyph) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	g.env = env
-	side := theme.Of(env).IconSize * .75
+	side := themeOf(env).IconSize * .75
 	return cs.Constrain(ggui.Sz(side, side))
 }
 
@@ -528,7 +529,7 @@ func (g *codeCopyGlyph) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// In a header the action is muted until the pointer or focus is on it.
 	ink := c.ink()
 	if c.hasHeader && !c.destructive && !c.copy.inter.Hovered && !c.copy.inter.Focused {
-		ink = c.theme.MutedFg
+		ink = themeOrDefault(c.theme).MutedFg
 	}
 	PaintIcon(dst, g.env, pick(c.copied, icons.Check, icons.Copy), r, ink, 0)
 }
@@ -551,7 +552,7 @@ type codeBlockBody struct {
 type codeBlockGutter struct {
 	code                string
 	style               ggui.TextStyle // the code's, with its size and line height
-	theme               theme.Theme
+	theme               *theme.Theme
 	wrapW               float64 // the viewport's width when lines wrap, else 0
 	pad                 float64 // the code's side padding, which a wrapped line's width leaves out
 	lineNumbers         bool
@@ -593,7 +594,7 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	style := c.codeStyle
 	resolved := env.ResolveText(style)
 	textW := ggui.Unbounded
-	inputs := codeBlockGutter{code: c.laidCode, style: resolved, theme: c.theme, pad: c.pad, lineNumbers: c.lineNumbers, startLine: c.startLine, styleGen: c.lineStylesGen}
+	inputs := codeBlockGutter{code: c.laidCode, style: resolved, theme: themeOrDefault(c.theme), pad: c.pad, lineNumbers: c.lineNumbers, startLine: c.startLine, styleGen: c.lineStylesGen}
 	if c.wrap {
 		inputs.wrapW = c.viewportW
 		textW = max(1, c.viewportW-b.gutter-sides)
@@ -648,12 +649,12 @@ func (b *codeBlockBody) layoutGutter(style ggui.TextStyle, loose ggui.Constraint
 		line := &b.lines[i]
 		line.style = c.lineStyles[i+1]
 		if c.lineNumbers {
-			line.number.Content(strconv.Itoa(c.startLine + i)).Style(style).Color(c.theme.MutedFg)
+			line.number.Content(strconv.Itoa(c.startLine + i)).Style(style).Color(themeOrDefault(c.theme).MutedFg)
 			b.numberW = max(b.numberW, line.number.Layout(loose, env).W)
 		}
 		// Only a changed line has a marker to shape; Paint asks the same.
 		if line.style == CodeLineAdded || line.style == CodeLineRemoved {
-			line.marker.Content(pick(line.style == CodeLineAdded, "+", "−")).Style(style).Color(pick(line.style == CodeLineRemoved, c.theme.Destructive, c.theme.MutedFg))
+			line.marker.Content(pick(line.style == CodeLineAdded, "+", "−")).Style(style).Color(pick(line.style == CodeLineRemoved, themeOrDefault(c.theme).Destructive, themeOrDefault(c.theme).MutedFg))
 			b.markerW = max(b.markerW, line.marker.Layout(loose, env).W)
 		}
 	}
@@ -689,11 +690,11 @@ func (b *codeBlockBody) paintLineMarks(dst, gutter *ggui.Canvas, r, visible ggui
 		var annotation string
 		switch line.style {
 		case CodeLineHighlighted:
-			fill, annotation = c.theme.Muted, words.HighlightedLineFormat
+			fill, annotation = themeOrDefault(c.theme).Muted, words.HighlightedLineFormat
 		case CodeLineAdded:
-			fill, annotation = c.theme.Muted, words.AddedLineFormat
+			fill, annotation = themeOrDefault(c.theme).Muted, words.AddedLineFormat
 		case CodeLineRemoved:
-			fill, annotation = fade(c.theme.Destructive, .1), words.RemovedLineFormat
+			fill, annotation = fade(themeOrDefault(c.theme).Destructive, .1), words.RemovedLineFormat
 		}
 		if annotation != "" {
 			// The band runs from edge to edge of the viewport or the longest
@@ -703,7 +704,7 @@ func (b *codeBlockBody) paintLineMarks(dst, gutter *ggui.Canvas, r, visible ggui
 			dst.Leaf(ggui.Rct(at, ggui.Sz(max(0, r.Size.W-2*c.pad), line.height)), ggui.SemanticsNode{Role: ggui.RoleText, Name: fmt.Sprintf(annotation, c.startLine+i)})
 		}
 		if line.style == CodeLineAdded || line.style == CodeLineRemoved {
-			gutter.Paint(line.marker, ggui.Rct(ggui.Pt(r.Origin.X+c.theme.Space/2, at.Y), ggui.Sz(b.markerW, b.lineH)))
+			gutter.Paint(line.marker, ggui.Rct(ggui.Pt(r.Origin.X+themeOrDefault(c.theme).Space/2, at.Y), ggui.Sz(b.markerW, b.lineH)))
 		}
 		if c.lineNumbers {
 			gutter.Paint(line.number, ggui.Rct(at, ggui.Sz(b.numberW, b.lineH)))

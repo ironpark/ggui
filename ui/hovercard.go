@@ -33,7 +33,7 @@ type HoverCardWidget struct {
 	panel   *widget.BoxWidget
 	effect  *widget.TransitionWidget
 	env     ggui.Env
-	theme   theme.Theme
+	theme   *theme.Theme
 	size    ggui.Size
 	userKey any
 	autoID  any
@@ -142,17 +142,18 @@ func (h *HoverCardWidget) Name(s string) *HoverCardWidget {
 func (h *HoverCardWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer h.props.Layout().EndLayout()
 	h.name.Get()
-	h.env, h.theme = env, theme.Of(env)
+	h.env, h.theme = env, themeOf(env)
 	if h.panel == nil {
 		h.panel = widget.Box(h.content)
 		h.effect = widget.PopIn(h.panel)
 	}
-	panelBox(h.panel, &h.theme).Radius(h.theme.Radius).Pad(h.theme.Space * 1.25)
+	panelBox(h.panel, h.theme).Radius(h.theme.Radius).Pad(h.theme.Space * 1.25)
 	return ggui.MeasureWidget(h.anchor, c, env)
 }
 
 // Paint implements ggui.Widget.
 func (h *HoverCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	th := themeOrDefault(h.theme)
 	dst.Paint(h.anchor, r)
 	at := h.anchorKey()
 	state, _ := dst.Retained(at, hoverCardSlot)
@@ -189,7 +190,7 @@ func (h *HoverCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 	}
 	open := state.open
-	progress := state.reveal.Toggle(open, now, h.env.Motion(h.theme.MotionOverlay))
+	progress := state.reveal.Toggle(open, now, h.env.Motion(th.MotionOverlay))
 	if !open && progress <= 0 {
 		state.panel = ggui.Rect{}
 		dst.Retain(at, hoverCardSlot, state)
@@ -206,7 +207,7 @@ func (h *HoverCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		Side:        h.side,
 		Align:       h.align,
 		AlignOffset: h.alignOffset,
-		Gap:         h.theme.Space / 2,
+		Gap:         th.Space / 2,
 		RTL:         h.env.Direction() == ggui.DirRTL,
 	})
 	h.effect.PopFrom(side, along)

@@ -6,7 +6,6 @@ import (
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -77,7 +76,7 @@ func (s *SwitchWidget) Describe() ggui.SemanticsNode {
 func (s *SwitchWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// The track is a thumb tall plus its inset, in shadcn's proportions,
 	// scaled with the theme's control glyph.
-	scale := theme.Of(env).ControlSize / 16
+	scale := themeOf(env).ControlSize / 16
 	if s.small {
 		return s.layout(c, env, ggui.Sz(24*scale, 14*scale))
 	}
@@ -86,10 +85,10 @@ func (s *SwitchWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (s *SwitchWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &s.theme
+	t := themeOrDefault(s.theme)
 	box := s.paint(dst, r, s)
 	on := reactive.Peek(s.on)
-	k := controlkit.Ease(dst, &s.theme, s.inter.Anchor(box), knobSlot, pick(on, 1.0, 0.0), s.motion)
+	k := controlkit.Ease(dst, t, s.inter.Anchor(box), knobSlot, pick(on, 1.0, 0.0), s.motion)
 	invalid := s.invalidAmount(dst, box)
 	// As shadcn's: the page's background on a light page, and on a dark one
 	// the foreground, or PrimaryFg once on.

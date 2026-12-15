@@ -170,12 +170,12 @@ type listRow[T any, K comparable] struct {
 	item   ggui.Readable[T]
 	key    K
 	box    *widget.BoxWidget
-	theme  theme.Theme
+	theme  *theme.Theme
 	motion time.Duration
 }
 
 func (r *listRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	r.theme = theme.Of(env)
+	r.theme = themeOf(env)
 	r.Sync()
 	r.SetName(r.list.label(reactive.Get(r.item)))
 	r.motion = env.Motion(r.theme.MotionFast)
@@ -202,7 +202,7 @@ func (r *listRow[T, K]) Paint(dst *ggui.Canvas, rc ggui.Rect) {
 }
 
 func (r *listRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
-	th, l := &r.theme, r.list
+	th, l := themeOrDefault(r.theme), r.list
 	r.Hit(dst, rc, r, ggui.CursorShapeDefault)
 	chosen := r.chosen()
 	target := 0.0
@@ -211,7 +211,7 @@ func (r *listRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 	} else if r.Hovered && !r.IsInert() {
 		target = .5
 	}
-	if amount := controlkit.Ease(dst, &r.theme, r.Anchor(rc), listRowFillSlot, target, r.motion); amount > 0 {
+	if amount := controlkit.Ease(dst, th, r.Anchor(rc), listRowFillSlot, target, r.motion); amount > 0 {
 		dst.FillRoundRect(rc, th.Radius, fade(th.Accent, amount))
 	}
 	dst.Clip(rc).Paint(r.box, rc)

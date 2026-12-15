@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
@@ -47,6 +48,7 @@ type SelectWidget[T comparable] struct {
 	viewport       *selectViewport[T]
 	list           *widget.BoxWidget // the open list's panel
 	items          []*selectItem[T]
+	labelWidths    selectLabelWidths
 	rowOf          []int // each option's place among the list's rows, which include headings and separators
 	motion         time.Duration
 	pad            ggui.EdgeInsets
@@ -57,7 +59,7 @@ type SelectWidget[T comparable] struct {
 	selectedIndex  int         // cached index of value in options for the current Layout/Paint
 	sides          JoinedSides // the sides a ButtonGroup joins the field on
 	search         typeahead   // the search by typing under way
-	theme          theme.Theme
+	theme          *theme.Theme
 	env            ggui.Env
 }
 
@@ -151,6 +153,7 @@ func (s *SelectWidget[T]) setOptions(options []T) bool {
 // build makes the list's rows of the options: one row an option, under a
 // heading where GroupBy names one, with a separator between groups.
 func (s *SelectWidget[T]) build() {
+	s.labelWidths = selectLabelWidths{}
 	s.items = make([]*selectItem[T], len(s.options))
 	s.rowOf = make([]int, len(s.options))
 	rows := make([]ggui.Widget, 0, len(s.options))
@@ -395,8 +398,8 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if inert {
 		s.popup.Hide()
 	}
-	s.theme = theme.Of(env)
-	t := &s.theme
+	s.theme = themeOf(env)
+	t := s.theme
 	// The sides a ButtonGroup joins the field on are the field's own: the
 	// list it opens is laid out without them.
 	s.sides, env = takeJoinedSides(env)
@@ -414,8 +417,7 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		s.pad.Right = pick(s.native, t.Space*1.25, t.Space)
 	}
 	s.box.Radius(s.radius(t))
-	menu := theme.Of(theme.MenuEnv(env))
-	panelBox(s.list, &menu)
+	panelBox(s.list, t.InternalMenu(widgetseal.Borrow()))
 	// A list that opens over its trigger appears at once: it has no side
 	// to come from. Read value tracked so Cached layouts invalidate on change.
 	val := reactive.Get(s.value)
@@ -469,15 +471,33 @@ func (s *SelectWidget[T]) chevronRoom(t *theme.Theme) float64 {
 	return menuGap(t) + t.IconSize + s.pad.Right
 }
 
+// The option texts are fixed until build replaces them. Their unwrapped
+// widths depend only on the inherited typography, display scale and fonts.
+// The current placeholder is measured separately.
+type selectLabelWidths struct {
+	style            ggui.TextStyle
+	scale, textScale float64
+	generation       uint64
+	widest           float64
+}
+
 // widestLabel is the width of the widest option's label, or of the
 // placeholder while nothing is chosen: the field is as wide as that, so it
 // does not resize as the value changes, and never wider than the row wants
 // unless told to.
 func (s *SelectWidget[T]) widestLabel(c ggui.Constraints, env ggui.Env, index int) float64 {
-	widest := 0.0
-	for _, it := range s.items {
-		widest = max(widest, it.text.Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, c.MaxH)), env).W)
+	style := env.Text()
+	style.Color = nil
+	scale, textScale, gen := ggui.CurrentScale(), env.TextScale(), ggui.InternalFontGeneration(widgetseal.Token{})
+	cached := &s.labelWidths
+	if cached.scale != scale || cached.textScale != textScale || cached.generation != gen || cached.style != style {
+		widest := 0.0
+		for _, it := range s.items {
+			widest = max(widest, it.text.Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, c.MaxH)), env).W)
+		}
+		*cached = selectLabelWidths{style: style, scale: scale, textScale: textScale, generation: gen, widest: widest}
 	}
+	widest := cached.widest
 	if s.placeholder != "" && index < 0 {
 		widest = max(widest, s.text.Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, c.MaxH)), env).W)
 	}
@@ -490,7 +510,7 @@ var selectHoverSlot = ggui.NewSlot[*ggui.Motion]("select hover")
 // paintField paints the box with the current label and a chevron; it is
 // what the popup's anchor draws.
 func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
-	t := &s.theme
+	t := themeOrDefault(s.theme)
 	inert := s.inter.IsInert()
 	s.anchorRect = r
 	s.inter.Hit(dst, r, s, ggui.CursorShapeDefault)
@@ -498,7 +518,7 @@ func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
 	radius := s.radius(t)
 	// On a dark theme the field lightens under the pointer.
 	fill := t.Input
-	if hover := controlkit.Ease(dst, &s.theme, s.inter.Anchor(r), selectHoverSlot, pick(s.inter.Hovered && !inert && controlkit.IsDark(t.Bg), 1.0, 0.0), s.motion); hover > 0 {
+	if hover := controlkit.Ease(dst, t, s.inter.Anchor(r), selectHoverSlot, pick(s.inter.Hovered && !inert && controlkit.IsDark(t.Bg), 1.0, 0.0), s.motion); hover > 0 {
 		fill = mix(fill, fade(t.InputBorder, .5), hover)
 	}
 	// The border keeps the InputBorder while the list is open or the field
@@ -551,7 +571,7 @@ func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
 // destructive ring while the field is invalid, the keyboard's while it
 // has visible focus, and none otherwise.
 func (s *SelectWidget[T]) ringJoined(dst *ggui.Canvas, shape joinedBox, border color.Color) {
-	t := &s.theme
+	t := themeOrDefault(s.theme)
 	ring := joinedFocus{joinedBox: shape, on: true, width: t.BorderWidth}
 	switch {
 	case s.shownInvalid:
@@ -597,7 +617,8 @@ func (s *SelectWidget[T]) positionList(dst *ggui.Canvas, r ggui.Rect) {
 	s.list.AutoMaxHeight()
 	natural := s.list.Layout(ggui.Loose(ggui.Sz(screen.W, ggui.Unbounded)), theme.MenuEnv(s.env))
 	top, rowHeight := s.rowSpan(index)
-	center := s.theme.PanelPad.Top + top + rowHeight/2
+	th := themeOrDefault(s.theme)
+	center := th.PanelPad.Top + top + rowHeight/2
 	wantedY := r.Center().Y - center
 	// An aligned list keeps selectAlignMargin from the window's top and
 	// bottom.
@@ -617,7 +638,7 @@ func (s *SelectWidget[T]) positionList(dst *ggui.Canvas, r ggui.Rect) {
 	reactive.Set(s.viewport.offset, offset)
 	s.viewport.reveal = true
 	// Align label starts as well where the window has enough horizontal room.
-	x := r.Origin.X + s.pad.Left - s.theme.PanelPad.Left - s.theme.ItemPad.Left
+	x := r.Origin.X + s.pad.Left - th.PanelPad.Left - th.ItemPad.Left
 	s.popup.Gap(0).ShowAt(ggui.Pt(x, y))
 }
 

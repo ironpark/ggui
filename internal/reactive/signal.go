@@ -60,7 +60,10 @@ type StateValue[T any] struct {
 	val     T
 	version uint64
 	eq      func(a, b T) bool
-	subs    map[*Computation]struct{}
+	// Small subscriber sets use a linear scan. Larger sets keep an index
+	// for constant-time subscription and removal.
+	subs     []*Computation
+	subIndex map[*Computation]int
 
 	// memo is the Computation that computes this value, when the signal is a
 	// DerivedValue's cell rather than state someone writes.
@@ -74,7 +77,7 @@ type StateValue[T any] struct {
 // when T has an Equal method or is comparable; see WithEqual to supply
 // equality for other types, or to pass nil so that every write notifies.
 func State[T any](v T) *StateValue[T] {
-	return &StateValue[T]{valueThread: madeHere(), val: v, eq: ComparableEqual[T](), subs: map[*Computation]struct{}{}}
+	return &StateValue[T]{valueThread: madeHere(), val: v, eq: ComparableEqual[T]()}
 }
 
 // equaler is the equality a type declares for itself, as time.Time does.
@@ -182,8 +185,17 @@ func (s *StateValue[T]) getIn(sc *Scope) T {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e != nil && !e.disposed {
-		if _, ok := s.subs[e]; !ok {
-			s.subs[e] = struct{}{}
+		if s.subscriberIndex(e) < 0 {
+			if s.subIndex == nil && len(s.subs) == 8 {
+				s.subIndex = make(map[*Computation]int, 16)
+				for i, sub := range s.subs {
+					s.subIndex[sub] = i
+				}
+			}
+			if s.subIndex != nil {
+				s.subIndex[e] = len(s.subs)
+			}
+			s.subs = append(s.subs, e)
 			e.sources = append(e.sources, s)
 		}
 	}
@@ -204,21 +216,21 @@ func (s *StateValue[T]) markSubsCheck() {
 	// taken by the outermost level and leave every inner one allocating.
 	var small [8]*Computation
 	s.mu.Lock()
-	subs := s.copySubs(small[:0])
+	subs := append(small[:0], s.subs...)
 	s.mu.Unlock()
 	for _, e := range subs {
 		markCheck(e)
 	}
 }
 
-// copySubs appends the subscribers to buf, under the lock the caller
-// holds. Marking happens after the lock is released, as marking another
-// value's readers takes that value's lock.
-func (s *StateValue[T]) copySubs(buf []*Computation) []*Computation {
-	for e := range s.subs {
-		buf = append(buf, e)
+func (s *StateValue[T]) subscriberIndex(e *Computation) int {
+	if s.subIndex == nil {
+		return slices.Index(s.subs, e)
 	}
-	return buf
+	if i, ok := s.subIndex[e]; ok {
+		return i
+	}
+	return -1
 }
 
 func (s *StateValue[T]) hasSubs() bool {
@@ -230,7 +242,16 @@ func (s *StateValue[T]) hasSubs() bool {
 
 func (s *StateValue[T]) unsubscribe(e *Computation) {
 	s.mu.Lock()
-	delete(s.subs, e)
+	if i := s.subscriberIndex(e); i >= 0 {
+		last := len(s.subs) - 1
+		s.subs[i] = s.subs[last]
+		if s.subIndex != nil {
+			s.subIndex[s.subs[i]] = i
+			delete(s.subIndex, e)
+		}
+		s.subs[last] = nil
+		s.subs = s.subs[:last]
+	}
 	empty := len(s.subs) == 0
 	s.mu.Unlock()
 	if empty && s.memo != nil && s.memo.onLastUnsub != nil {
@@ -257,7 +278,7 @@ func (s *StateValue[T]) setIn(sc *Scope, v T) {
 
 // swapLocked replaces s.val under s.mu and snapshots subscribers, using
 // defer Unlock so a panicking s.eq never leaves s.mu locked.
-func (s *StateValue[T]) swapLocked(sc *Scope, v T) (subs []*Computation, changed bool) {
+func (s *StateValue[T]) swapLocked(sc *Scope, v T, small []*Computation, scratch *[]*Computation) (subs []*Computation, changed bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.eq != nil && s.eq(s.val, v) {
@@ -268,24 +289,26 @@ func (s *StateValue[T]) swapLocked(sc *Scope, v T) (subs []*Computation, changed
 	if len(s.subs) == 0 {
 		return nil, true
 	}
-	if sc != nil {
-		// The copy goes into the scope's scratch buffer, taken for the length
-		// of the marking, so a write reaching a thousand readers allocates
-		// nothing. Marking runs no user code, but a write it somehow led to
-		// would find the buffer gone and make its own.
-		subs = s.copySubs(sc.subsScratch[:0])
-		sc.subsScratch = nil
-		return subs, true
+	if len(s.subs) <= cap(small) || sc == nil {
+		return append(small, s.subs...), true
 	}
-	subs = s.copySubs(make([]*Computation, 0, len(s.subs)))
-	return subs, true
+	// The copy goes into the scope's scratch buffer, taken for the length
+	// of the marking, so a write reaching a thousand readers allocates
+	// nothing. Marking runs no user code, but a write it somehow led to
+	// would find the buffer gone and make its own.
+	large := append(sc.subsScratch[:0], s.subs...)
+	sc.subsScratch = nil
+	*scratch = large
+	return large, true
 }
 
 // store is Set without the Derived check, for a memo storing its value; sc
 // is the running goroutine's active Scope, or nil when outside any active scope.
 func (s *StateValue[T]) store(sc *Scope, v T) {
 	s.checkThread("StateValue.Set")
-	subs, changed := s.swapLocked(sc, v)
+	var small [8]*Computation
+	var scratch []*Computation
+	subs, changed := s.swapLocked(sc, v, small[:0], &scratch)
 	if !changed {
 		return
 	}
@@ -313,9 +336,9 @@ func (s *StateValue[T]) store(sc *Scope, v T) {
 	for _, e := range subs {
 		markDirty(e)
 	}
-	clear(subs)
-	if sc != nil {
-		sc.subsScratch = subs[:0]
+	if scratch != nil {
+		clear(scratch)
+		sc.subsScratch = scratch[:0]
 	}
 	if onFree != nil {
 		onFree()

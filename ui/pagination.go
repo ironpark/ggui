@@ -59,7 +59,7 @@ func Pagination(page ggui.Binding[int], pages ggui.Readable[int]) *PaginationWid
 		p.numbers[i] = Button("", func(ggui.UI) { p.selectPage(p.targets[i]) }).Size(ButtonIcon)
 	}
 	for i := range p.gaps {
-		p.gaps[i] = &moreIcon{icon: Icon(icons.MoreHorizontal), alt: func(s *Strings) string { return s.MorePages }, side: func(t *theme.Theme) float64 { return ButtonIcon.Style(t).Height }}
+		p.gaps[i] = &moreIcon{icon: Icon(icons.MoreHorizontal), alt: func(s *Strings) string { return s.MorePages }, side: func(t *theme.Theme) float64 { return ButtonIcon.controlStyle(t).Height }}
 	}
 	return p
 }
@@ -143,7 +143,7 @@ func (p *PaginationWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	p.inter.Sync()
 	p.words = stringsOf(env)
 	p.word()
-	t := theme.Of(env)
+	t := themeOf(env)
 	// Previous and Next are default-size buttons with less padding on the
 	// side their chevron is on.
 	pad, near := t.ButtonPad, t.ButtonPad.Left*.6

@@ -156,3 +156,30 @@ func TestVariantPatchComposesLazilyAndFollowsDerivedThemes(t *testing.T) {
 		t.Fatal("Patch after Restyle(t, nil) did not fall back to Base")
 	}
 }
+
+func TestControlVariantCannotMutateSharedTheme(t *testing.T) {
+	var retained *theme.Theme
+	style := func(th *theme.Theme) ButtonStyle {
+		retained = th
+		th.Space = -1
+		return ButtonPrimary.Base(th)
+	}
+	for _, v := range []*ButtonVariant{NewVariant("custom", style), ButtonPrimary} {
+		th := theme.Default()
+		if v == ButtonPrimary {
+			th = v.Restyle(th, style)
+		}
+		env := th.Apply(ggui.Env{})
+		before := theme.Of(env)
+		retained = nil
+		b := Button("test", nil).Variant(v)
+		b.Layout(ggui.Loose(ggui.Sz(300, 100)), env)
+		if retained == nil {
+			t.Fatal("variant did not run")
+		}
+		retained.Space = -2
+		if theme.Of(env).Space != before.Space || b.theme.Space != before.Space {
+			t.Fatal("application variant modified a shared theme")
+		}
+	}
+}

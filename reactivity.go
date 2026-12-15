@@ -46,6 +46,8 @@ func State[T any](v T) *StateValue[T] { return reactive.State(v) }
 
 const maxUntrackedEnvMemos = 32
 
+func untrackedReadEnv() (Env, bool) { return reactive.Untrack(currentEnv), true }
+
 // Derived returns a memo of fn, recomputed when what it reads changes.
 // If fn never calls r.Env(), it uses a single memo with zero Env overhead.
 // If fn calls r.Env(), evaluations are isolated per subtree Env revision so
@@ -88,6 +90,10 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		return sub
 	}
 
+	// Primary computations cannot overlap. An escaped Read expires before
+	// the next run, so its environment tracking storage can be reused.
+	var readEnv bool
+	var gotEnv Env
 	primary := reactive.Derived(func() T {
 		mu.Lock()
 		pinned := primaryEnvSet
@@ -97,16 +103,11 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		if pinned {
 			return withRead(pEnv, true, fn)
 		}
-		var readEnv bool
-		var gotEnv Env
-		var envFn func() (Env, bool)
+		readEnv, gotEnv = false, Env{}
+		envFn := untrackedReadEnv
 		if peekFn != nil {
 			envFn = func() (Env, bool) {
 				return peekFn(), true
-			}
-		} else {
-			envFn = func() (Env, bool) {
-				return reactive.Untrack(currentEnv), true
 			}
 		}
 		v := withReadOpts(Env{}, false, envFn, &readEnv, &gotEnv, fn)

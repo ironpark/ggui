@@ -28,7 +28,7 @@ type RangeSliderWidget struct {
 	active              int
 	focusThumb          bool
 	onChange, onCommit  func([]float64)
-	theme               theme.Theme
+	theme               *theme.Theme
 	env                 ggui.Env
 	rect                ggui.Rect
 	invalidProp         property.Value[bool]
@@ -231,7 +231,7 @@ func (s *RangeSliderWidget) keyStep() float64 {
 func (s *RangeSliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
 	s.inter.Sync()
-	s.env, s.theme = env, theme.Of(env)
+	s.env, s.theme = env, themeOf(env)
 	s.rtl = env.Direction() == ggui.DirRTL
 	s.fieldInvalid, _ = env.Get(fieldInvalid)
 	n := len(reactive.Get(s.value))
@@ -273,7 +273,7 @@ func (s *RangeSliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (s *RangeSliderWidget) geometry() sliderGeometry {
-	return newSliderGeometry(s.rect, s.theme.ControlSize*.375, s.vertical, s.rtl)
+	return newSliderGeometry(s.rect, themeOrDefault(s.theme).ControlSize*.375, s.vertical, s.rtl)
 }
 func (s *RangeSliderWidget) fraction(v float64) float64 {
 	if s.max == s.min {
@@ -292,13 +292,14 @@ func (s *RangeSliderWidget) Describe() ggui.SemanticsNode {
 }
 
 func (s *RangeSliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	th := themeOrDefault(s.theme)
 	s.rect = r
 	dst.DescribeNode(r, s, func(dst *ggui.Canvas) {
 		if !s.inter.IsInert() {
 			dst.HitPointer(r, s)
 			dst.HitCursor(r, ggui.CursorShapeDefault)
 		}
-		t, vs := &s.theme, s.values()
+		t, vs := th, s.values()
 		g := s.geometry()
 		inert := s.inter.IsInert()
 		invalid := s.invalidProp.Get() || s.fieldInvalid
@@ -325,7 +326,7 @@ func (s *RangeSliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			f := s.fraction(vs[i])
 			h.HitReach(dst, g.thumb(f), g.knobReach(f, t.Space), h, ggui.CursorShapeDefault)
 			active := !inert && (h.Hovered || h.Pressed || (h.Focused && h.FocusVisible))
-			g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, &s.theme, h.Anchor(g.thumb(f)), sliderHaloSlot, pick(active, 1.0, 0.0), s.env.Motion(t.MotionFast)), invalid)
+			g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, th, h.Anchor(g.thumb(f)), sliderHaloSlot, pick(active, 1.0, 0.0), s.env.Motion(t.MotionFast)), invalid)
 		}
 		if s.focusThumb && s.active >= 0 && s.active < len(s.thumbs) {
 			dst.RequestFocus(s.thumbs[s.active])

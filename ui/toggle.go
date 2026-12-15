@@ -16,11 +16,11 @@ import (
 // theme.
 var (
 	// ToggleDefault has no surface until the pointer is over it or it is on.
-	ToggleDefault = NewVariant("toggle", func(t *theme.Theme) ButtonStyle {
+	ToggleDefault = builtinVariant("toggle", func(t *theme.Theme) ButtonStyle {
 		return ButtonStyle{Hover: t.Muted, Label: t.Fg, HoverLabel: t.Fg}
 	})
 	// ToggleOutline adds the InputBorder around ToggleDefault.
-	ToggleOutline = NewVariant("toggle-outline", func(t *theme.Theme) ButtonStyle {
+	ToggleOutline = builtinVariant("toggle-outline", func(t *theme.Theme) ButtonStyle {
 		return ButtonStyle{Hover: t.Muted, Label: t.Fg, HoverLabel: t.Fg, Border: t.InputBorder}
 	})
 )

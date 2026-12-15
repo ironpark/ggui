@@ -142,7 +142,7 @@ func (s *ThemeSwitchWidget) BindInvalid(r ggui.Readable[bool]) *ThemeSwitchWidge
 func (s *ThemeSwitchWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.words = stringsOf(env)
 	size := s.sw.layout(c, env, ggui.Sz(64, 36))
-	s.sw.motion = env.Motion(s.sw.theme.MotionSlow)
+	s.sw.motion = env.Motion(themeOrDefault(s.sw.theme).MotionSlow)
 	return size
 }
 
@@ -151,13 +151,13 @@ var themeSwitchSlot = ggui.NewSlot[*ggui.Motion]("themeSwitch")
 // Paint implements ggui.Widget.
 func (s *ThemeSwitchWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	box := s.sw.paint(dst, r, s)
-	k := controlkit.Ease(dst, &s.sw.theme, s.sw.inter.Anchor(box), themeSwitchSlot, pick(reactive.Peek(s.sw.on), 1.0, 0.0), s.sw.motion)
+	k := controlkit.Ease(dst, themeOrDefault(s.sw.theme), s.sw.inter.Anchor(box), themeSwitchSlot, pick(reactive.Peek(s.sw.on), 1.0, 0.0), s.sw.motion)
 	// The celestial body is the thumb itself, with a softly shaded rim.
 	track := mix(color.NRGBA{R: 103, G: 187, B: 232, A: 255}, color.NRGBA{R: 33, G: 24, B: 79, A: 255}, k)
 	body := mix(color.NRGBA{R: 255, G: 220, B: 111, A: 255}, color.NRGBA{R: 255, G: 251, B: 252, A: 255}, k)
 	rim := mix(color.NRGBA{R: 247, G: 182, B: 76, A: 255}, color.NRGBA{R: 239, G: 218, B: 237, A: 255}, k)
 	if s.sw.inter.IsInert() {
-		track = mix(track, s.sw.theme.Muted, .65)
+		track = mix(track, themeOrDefault(s.sw.theme).Muted, .65)
 		body = mix(body, track, .4)
 		rim = mix(rim, track, .4)
 	}
@@ -190,5 +190,5 @@ func (s *ThemeSwitchWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if s.sw.inter.Hovered && !s.sw.inter.IsInert() {
 		dst.StrokeRoundRect(box, 18, 1, fade(body, .25))
 	}
-	s.sw.inter.FocusRing(dst, box, 18, s.sw.theme.Ring)
+	s.sw.inter.FocusRing(dst, box, 18, themeOrDefault(s.sw.theme).Ring)
 }

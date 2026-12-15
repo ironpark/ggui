@@ -19,6 +19,11 @@ type Scope struct {
 	depth          int          // dynamic entry nesting depth
 	ownedByRuntime bool         // true for Runtime.scope; never returned to scopePool
 
+	// Escaped capabilities may still read these generations after eviction.
+	// Keep the cells for the lifetime of the scope, including across pooling.
+	turnCells *[16]atomic.Uint64
+	turnDepth int
+
 	listener, owner *Computation
 	measuring       func(src LayoutSource, version uint64)
 	layoutMeasuring bool
@@ -209,7 +214,7 @@ func popScope(s *Scope) {
 }
 
 func (s *Scope) canEvict() bool {
-	return s.depth <= 0 &&
+	return s.depth <= 0 && s.turnDepth == 0 &&
 		s.loop == nil &&
 		s.world == nil &&
 		s.layoutDepth == 0 &&
@@ -647,4 +652,26 @@ func Memory() any {
 		return s.memory
 	}
 	return nil
+}
+
+// AcquireTurn reserves a generation cell for a dynamically nested callback.
+// Only the bound goroutine may touch the stack.
+func (s *Scope) AcquireTurn(gid int64) *atomic.Uint64 {
+	if s == nil || s.GID() != gid || s.turnDepth == len(s.turnCells) {
+		return nil
+	}
+	if s.turnCells == nil {
+		s.turnCells = new([16]atomic.Uint64)
+	}
+	cell := &s.turnCells[s.turnDepth]
+	s.turnDepth++
+	return cell
+}
+
+// ReleaseTurn pops the innermost callback after its generation has expired.
+func (s *Scope) ReleaseTurn() {
+	s.turnDepth--
+	if s.turnDepth == 0 && s.depth == 0 {
+		maybeEvictScope(s)
+	}
 }

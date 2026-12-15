@@ -123,6 +123,12 @@ func Equal[T any](a, b T) bool {
 	if eq, ok := equals.Load(t); ok {
 		return eq.(func(a, b T) bool)(a, b)
 	}
+	// Built-in floats cannot implement color.Color. Avoid boxing them for
+	// sameColors, while preserving color precedence for named numeric types.
+	if t == reflect.TypeFor[float64]() || t == reflect.TypeFor[float32]() {
+		eq, _ := sameFloats(t, a, b)
+		return eq
+	}
 	if t.Kind() != reflect.Float64 && t.Kind() != reflect.Float32 && plain(t) {
 		// == is DeepEqual for these, and the values, boxed only to be
 		// compared, stay on the stack. A float alone is below, where a NaN

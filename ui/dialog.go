@@ -154,7 +154,7 @@ type centeredModalWidget struct {
 	panelSize   ggui.Size
 	closeSize   ggui.Size
 	env         ggui.Env
-	theme       theme.Theme
+	theme       *theme.Theme
 }
 
 func newCenteredModalWidget(spec DialogOverlay, close func()) *centeredModalWidget {
@@ -223,8 +223,8 @@ func (w *centeredModalWidget) Semantics() (ggui.Role, string) {
 
 func (w *centeredModalWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.env = env
-	w.theme = theme.Of(env)
-	t := &w.theme
+	w.theme = themeOf(env)
+	t := w.theme
 	if w.title != nil {
 		w.title.Style(t.Heading).LineHeight(1).Color(t.PopoverFg)
 	}
@@ -274,10 +274,9 @@ func (w *centeredModalWidget) fixedTop(viewportH float64) float64 {
 }
 
 func (w *centeredModalWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &w.theme
+	t := themeOrDefault(w.theme)
 	if t.ID() == 0 {
-		th := theme.Of(w.env)
-		t = &th
+		t = themeOf(w.env)
 	}
 	if t.Scrim != nil {
 		dst.FillRect(r, t.Scrim)

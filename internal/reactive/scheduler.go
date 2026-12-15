@@ -437,8 +437,11 @@ func (s *effectSet) runPass() (ran bool) {
 	clear(s.queue)
 	s.queue = s.queue[:0]
 	slices.SortFunc(pass, func(a, b *Computation) int { return cmp.Compare(a.order, b.order) })
-	var marked orderHeap
-	var later []*Computation
+	// Only passes that enqueue later work need a heap. Passing its address
+	// to container/heap makes it escape even on an empty pass.
+	var marked *orderHeap
+	var pending [4]*Computation
+	later := pending[:0]
 	var cur *Computation
 	i := 0
 	defer func() {
@@ -453,12 +456,14 @@ func (s *effectSet) runPass() (ran bool) {
 				e.queued = false
 			}
 		}
-		for _, e := range marked {
-			if !e.disposed && e.state != stateClean {
-				e.queued = true
-				s.queue = append(s.queue, e)
-			} else {
-				e.queued = false
+		if marked != nil {
+			for _, e := range *marked {
+				if !e.disposed && e.state != stateClean {
+					e.queued = true
+					s.queue = append(s.queue, e)
+				} else {
+					e.queued = false
+				}
 			}
 		}
 		for _, e := range later {
@@ -472,10 +477,10 @@ func (s *effectSet) runPass() (ran bool) {
 		clear(pass)
 		s.passBuf = pass[:0]
 	}()
-	for i < len(pass) || marked.Len() > 0 {
+	for i < len(pass) || marked != nil && marked.Len() > 0 {
 		var e *Computation
-		if marked.Len() > 0 && (i == len(pass) || marked[0].order < pass[i].order) {
-			e = heap.Pop(&marked).(*Computation)
+		if marked != nil && marked.Len() > 0 && (i == len(pass) || (*marked)[0].order < pass[i].order) {
+			e = heap.Pop(marked).(*Computation)
 		} else {
 			e = pass[i]
 			i++
@@ -489,7 +494,10 @@ func (s *effectSet) runPass() (ran bool) {
 		cur = nil
 		for _, n := range s.queue {
 			if n.order > e.order {
-				heap.Push(&marked, n)
+				if marked == nil {
+					marked = new(orderHeap)
+				}
+				heap.Push(marked, n)
 			} else {
 				later = append(later, n)
 			}
@@ -521,7 +529,7 @@ func (rt *Runtime) flushPass() bool {
 	s := &rt.effects
 	clear(s.lastPass)
 	s.lastPass = s.lastPass[:0]
-	if s.settled() {
+	if len(s.queue) == 0 || s.settled() {
 		return false
 	}
 	return s.runPass()

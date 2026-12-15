@@ -12,7 +12,7 @@ type DividerWidget struct {
 	widgetseal.Impl
 	vertical bool
 	margin   float64 // room on either side of the line, in the theme's Space
-	theme    theme.Theme
+	theme    *theme.Theme
 }
 
 // Divider creates a horizontal rule that fills the width it is given.
@@ -23,7 +23,7 @@ func (d *DividerWidget) Vertical() *DividerWidget { d.vertical = true; return d 
 
 // Layout implements Widget.
 func (d *DividerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	d.theme = theme.Of(env)
+	d.theme = themeOf(env)
 	across := d.theme.BorderWidth + 2*d.margin*d.theme.Space
 	if d.vertical {
 		return c.Constrain(ggui.Sz(across, bounded(c.MaxH, 0)))
@@ -32,12 +32,14 @@ func (d *DividerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 // Paint implements Widget.
-func (d *DividerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.FillRect(d.line(r), d.theme.Border) }
+func (d *DividerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.FillRect(d.line(r), themeOrDefault(d.theme).Border)
+}
 
 // line is the rule within r: all of it, or its middle when a margin keeps
 // room on either side.
 func (d *DividerWidget) line(r ggui.Rect) ggui.Rect {
-	w := d.theme.BorderWidth
+	w := themeOrDefault(d.theme).BorderWidth
 	if d.vertical {
 		w = min(w, r.Size.W)
 		return ggui.Rct(ggui.Pt(r.Origin.X+(r.Size.W-w)/2, r.Origin.Y), ggui.Sz(w, r.Size.H))

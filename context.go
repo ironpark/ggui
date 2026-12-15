@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"context"
+	"math/bits"
 	"sync/atomic"
 
 	"github.com/ironpark/ggui/internal/reactive"
@@ -9,8 +10,30 @@ import (
 )
 
 type turnToken struct {
-	alive *atomic.Bool
-	gid   int64
+	cell        *atomic.Uint64
+	gen         uint64
+	gid         int64
+	sc          *reactive.Scope
+	fallbackBit uint64
+}
+
+// Turns without a bound scope (or deeper than its stack) share these cells.
+// A bit stays claimed until the corresponding generation has expired.
+var fallbackTurnCells [64]atomic.Uint64
+var fallbackTurnMask atomic.Uint64
+
+func fallbackTurnCell() (*atomic.Uint64, uint64) {
+	for {
+		mask := fallbackTurnMask.Load()
+		if ^mask == 0 {
+			return new(atomic.Uint64), 0
+		}
+		slot := bits.TrailingZeros64(^mask)
+		bit := uint64(1) << slot
+		if fallbackTurnMask.CompareAndSwap(mask, mask|bit) {
+			return &fallbackTurnCells[slot], bit
+		}
+	}
 }
 
 func newTurnToken() turnToken {
@@ -21,19 +44,30 @@ func newTurnTokenWithGID(gid int64) turnToken {
 	if gid == 0 {
 		gid = reactive.GoroutineID()
 	}
-	b := &atomic.Bool{}
-	b.Store(true)
-	return turnToken{alive: b, gid: gid}
+	sc := reactive.CurrentScope()
+	t := turnToken{gid: gid, sc: sc, cell: sc.AcquireTurn(gid)}
+	if t.cell == nil {
+		t.sc = nil
+		t.cell, t.fallbackBit = fallbackTurnCell()
+	}
+	// A free cell is always even. Only its owner can advance it to odd.
+	t.gen = t.cell.Add(1)
+	return t
 }
 
 func (t turnToken) expire() {
-	if t.alive != nil {
-		t.alive.Store(false)
+	if t.cell == nil || !t.cell.CompareAndSwap(t.gen, t.gen+1) {
+		return
+	}
+	if t.sc != nil {
+		t.sc.ReleaseTurn()
+	} else if t.fallbackBit != 0 {
+		fallbackTurnMask.And(^t.fallbackBit)
 	}
 }
 
 func (t turnToken) mustValid(kind string) {
-	if t.alive == nil || !t.alive.Load() {
+	if t.cell == nil || t.cell.Load() != t.gen {
 		panic("ggui: use of zero or expired " + kind + " context")
 	}
 	if t.gid != reactive.GoroutineID() {

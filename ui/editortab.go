@@ -235,7 +235,7 @@ func (s *editorTabStatus) showing() bool { return s.shown == nil || s.shown() }
 func (s *editorTabStatus) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.env, s.laid = env, s.showing()
 	ggui.MeasureWidget(s.mark, ggui.Loose(ggui.Sz(tabStatusSize, tabStatusSize)), env)
-	s.share = s.open.LayoutTo(env, pick(s.laid, 1.0, 0.0), theme.Of(env).MotionFast)
+	s.share = s.open.LayoutTo(env, pick(s.laid, 1.0, 0.0), themeOf(env).MotionFast)
 	return ggui.Sz(s.share*(tabStatusSize+tabStatusGap), tabStatusSize)
 }
 
@@ -286,7 +286,7 @@ func (t *EditorTabWidget) mount() ggui.Widget {
 
 // editorTabButton is the look of a tab's button, and of a group's label:
 // its content alone, the tab or the group drawing the rest.
-var editorTabButton = NewVariant("editor tab", func(t *theme.Theme) ButtonStyle {
+var editorTabButton = builtinVariant("editor tab", func(t *theme.Theme) ButtonStyle {
 	return ButtonStyle{Label: t.Fg, HoverLabel: t.Fg}
 })
 
@@ -314,7 +314,7 @@ type editorTabBox struct {
 	minWidth                   float64
 	hovered, selected, current bool
 	fill, wash                 color.Color // under the theme the tab was laid out in
-	theme                      theme.Theme
+	theme                      *theme.Theme
 	motion                     time.Duration
 }
 
@@ -326,7 +326,7 @@ var (
 )
 
 func (b *editorTabBox) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := theme.Of(env)
+	t := themeOf(env)
 	b.theme, b.motion = t, env.Motion(t.MotionFast)
 	b.wash, b.fill = withAlpha(t.Fg, 0x0d), nil
 	if b.selected {
@@ -348,7 +348,7 @@ func (b *editorTabBox) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (b *editorTabBox) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	hover := controlkit.Ease(dst, &b.theme, b.button.inter.Anchor(r), editorTabHoverSlot, pick(b.hovered, 1.0, 0.0), b.motion)
+	hover := controlkit.Ease(dst, themeOrDefault(b.theme), b.button.inter.Anchor(r), editorTabHoverSlot, pick(b.hovered, 1.0, 0.0), b.motion)
 	if b.fill != nil {
 		if b.current {
 			dst.Shadow(r, EditorTabRadius, tabLiftShadow)
@@ -406,7 +406,7 @@ type editorTabLabel struct {
 }
 
 func (l *editorTabLabel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := theme.Of(env)
+	t := themeOf(env)
 	switch l.tone {
 	case tabCurrent:
 		l.text.Color(t.Fg)
@@ -455,7 +455,7 @@ type TabGroupWidget struct {
 	edge      color.Color // the label's hairline, and the brighter top of it
 	edgeTop   color.Color
 	line      color.Color
-	theme     theme.Theme
+	theme     *theme.Theme
 	motion    time.Duration
 	env       ggui.Env // the last layout's, for the Scroll around the group
 }
@@ -511,7 +511,7 @@ func (g *TabGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			}
 		}
 	}
-	t := theme.Of(env)
+	t := themeOf(env)
 	g.theme, g.motion, g.env = t, env.Motion(t.MotionFast), env
 	tint := g.tint
 	if tint == nil {
@@ -567,7 +567,7 @@ func (g *TabGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	chipAt := ggui.Rct(ggui.Pt(chipX, mid-g.chipSize.H/2), g.chipSize)
 	fill := g.fill
 	if g.button != nil {
-		if h := controlkit.Ease(dst, &g.theme, g.button.inter.Anchor(chipAt), tabGroupHoverSlot, pick(g.button.inter.Hovered, 1.0, 0.0), g.motion); h > 0 {
+		if h := controlkit.Ease(dst, themeOrDefault(g.theme), g.button.inter.Anchor(chipAt), tabGroupHoverSlot, pick(g.button.inter.Hovered, 1.0, 0.0), g.motion); h > 0 {
 			fill = mix(g.fill, g.hoverFill, h)
 		}
 	}

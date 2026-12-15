@@ -26,7 +26,7 @@ type SliderWidget struct {
 	onChange        func(float64)
 	onCommit        func(float64)
 
-	theme        theme.Theme
+	theme        *theme.Theme
 	rect         ggui.Rect
 	motion       time.Duration // MotionFast, or zero under reduced motion
 	pointer      ggui.Point    // where the pointer last was while over the slider
@@ -199,7 +199,7 @@ func (s *SliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if s.inter.IsInert() {
 		s.inter.Pressed = false
 	}
-	s.theme = theme.Of(env)
+	s.theme = themeOf(env)
 	s.motion = env.Motion(s.theme.MotionFast)
 	s.rtl = env.Direction() == ggui.DirRTL
 	s.fieldInvalid, _ = env.Get(fieldInvalid)
@@ -218,7 +218,7 @@ func (s *SliderWidget) fraction() float64 {
 }
 
 func (s *SliderWidget) geometry() sliderGeometry {
-	return newSliderGeometry(s.rect, s.theme.ControlSize*.375, s.vertical, s.rtl)
+	return newSliderGeometry(s.rect, themeOrDefault(s.theme).ControlSize*.375, s.vertical, s.rtl)
 }
 
 // setFromPosition moves the value to the pointer along the active axis.
@@ -238,7 +238,7 @@ func (s *SliderWidget) setFromPosition(pos ggui.Point) {
 
 // Paint implements Widget.
 func (s *SliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &s.theme
+	t := themeOrDefault(s.theme)
 	s.rect = r
 	g := s.geometry()
 	inert := s.inter.IsInert()
@@ -254,7 +254,7 @@ func (s *SliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// pointer elsewhere on the track leaves it alone.
 	over := s.inter.Hovered && (g.thumbReach(f, t.Space).Contains(s.pointer) || g.knobReach(f, t.Space).Contains(s.pointer))
 	active := !inert && (over || s.inter.Pressed || (s.inter.Focused && s.inter.FocusVisible))
-	g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, &s.theme, s.inter.Anchor(r), sliderHaloSlot, pick(active, 1.0, 0.0), s.motion), invalid)
+	g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, t, s.inter.Anchor(r), sliderHaloSlot, pick(active, 1.0, 0.0), s.motion), invalid)
 }
 
 // sliderHaloSlot eases the halo of a slider's thumb.

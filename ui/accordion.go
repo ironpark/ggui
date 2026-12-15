@@ -59,7 +59,7 @@ type AccordionWidget struct {
 	active      int
 	focusHeader *accordionHeader
 	onChange    func([]string)
-	theme       theme.Theme
+	theme       *theme.Theme
 	sizes       []ggui.Size
 	heights     []float64
 	env         ggui.Env
@@ -201,13 +201,13 @@ func (a *AccordionWidget) Adopt(prev any) {
 // Layout implements ggui.Widget.
 func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	a.env, a.theme = env, theme.Of(env)
+	a.env, a.theme = env, themeOf(env)
 	a.laidOpen = append(a.laidOpen[:0], reactive.Get(a.open)...)
 	a.sizes = slices.Grow(a.sizes[:0], len(a.items))[:len(a.items)]
 	clear(a.sizes)
 	a.heights = slices.Grow(a.heights[:0], len(a.items))[:len(a.items)]
 	var width, height float64
-	t := &a.theme
+	t := a.theme
 	chevron := t.IconSize + t.Space // the room the chevron takes beside a header
 	// One line of a header, which the chevron is centered on however many
 	// lines the header runs to.
@@ -267,7 +267,7 @@ func (a *AccordionWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 		a.focusHeader = nil
 	}
 	y := r.Origin.Y
-	t := &a.theme
+	t := themeOrDefault(a.theme)
 	for i, item := range a.items {
 		h := a.headers[i]
 		rect := ggui.Rct(ggui.Pt(r.Origin.X, y), ggui.Sz(r.Size.W, a.heights[i]))
@@ -284,7 +284,7 @@ func (a *AccordionWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		at := ggui.Rct(ggui.Pt(rect.Origin.X, top), h.size)
 		dst.Paint(face, at)
-		hover := controlkit.Ease(dst, &a.theme, h.Anchor(rect), disclosureHoverSlot, pick(h.Hovered && !item.disabled, 1.0, 0.0), a.env.Motion(t.MotionFast))
+		hover := controlkit.Ease(dst, t, h.Anchor(rect), disclosureHoverSlot, pick(h.Hovered && !item.disabled, 1.0, 0.0), a.env.Motion(t.MotionFast))
 		if hover > 0 && h.text != nil {
 			a.underline(dst, h, at, hover)
 		}
@@ -310,7 +310,7 @@ func (a *AccordionWidget) underline(dst *ggui.Canvas, h *accordionHeader, r ggui
 	// what summing fractional advances twice can differ by.
 	same := math.Abs(h.linedSize.W-h.size.W) < .01 && math.Abs(h.linedSize.H-h.size.H) < .01
 	if !ok || a.line <= 0 || !same {
-		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-1), ggui.Sz(r.Size.W, 1)), fade(a.theme.Fg, hover))
+		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-1), ggui.Sz(r.Size.W, 1)), fade(themeOrDefault(a.theme).Fg, hover))
 		return
 	}
 	lines := int(max(1, math.Round(h.size.H/a.line)))

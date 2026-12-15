@@ -7,7 +7,6 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
-	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -231,10 +230,10 @@ func (d *DatePickerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		d.popup.Hide()
 	}
 	d.calendar.Disabled(d.button.inter.IsInert())
-	t := theme.Of(env)
+	t := themeOf(env)
 	// panelBox's surface without its padding: the calendar brings its own,
 	// as shadcn's date picker sets p-0 on the popover around it.
-	panelShadow(d.panel, &t).Fill(t.Popover).Outline(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius).Padding(ggui.EdgeInsets{})
+	panelShadow(d.panel, t).Fill(t.Popover).Outline(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius).Padding(ggui.EdgeInsets{})
 	text := d.text()
 	placeholder := pick(d.placeholderSet, d.placeholder, d.emptyText())
 	d.button.label.Content(pick(text == "", placeholder, text))

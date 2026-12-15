@@ -171,7 +171,7 @@ type TableWidget[T any, K comparable] struct {
 	toolSz  ggui.Size
 	scroll  *widget.ScrollWidget
 	column  *widget.ColumnWidget
-	theme   theme.Theme
+	theme   *theme.Theme
 	headH   float64
 	footH   float64
 	footBg  color.Color // the footer surface, resolved each layout
@@ -181,7 +181,7 @@ type TableWidget[T any, K comparable] struct {
 
 // tableLabelText gives a table's headings and footer the theme's medium
 // label weight, whatever text widgets they hold.
-func tableLabelText(e ggui.Env) ggui.Env { return e.WithText(theme.Of(e).Label) }
+func tableLabelText(e ggui.Env) ggui.Env { return e.WithText(themeOf(e).Label) }
 
 // tableRowHeight is the height of a row of text under t: a line inside the
 // cell padding, and the line below the row.
@@ -790,8 +790,8 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		t.rebuildBody()
 		t.compose()
 	}
-	t.theme = theme.Of(env)
-	th := &t.theme
+	t.theme = themeOf(env)
+	th := t.theme
 	t.head.Gap(0)
 	curRows := reactive.Get(t.rows)
 	t.syncRowIndex(curRows)
@@ -862,7 +862,7 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (t *TableWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := &t.theme
+	th := themeOrDefault(t.theme)
 	footer := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-t.capH-t.footH), ggui.Sz(r.Size.W, t.footH))
 	if t.footH > 0 {
 		dst.FillRect(footer, t.footBg)
@@ -898,11 +898,11 @@ type tableRow[T any, K comparable] struct {
 	motion time.Duration
 	cells  *widget.RowWidget
 	box    *widget.BoxWidget
-	theme  theme.Theme
+	theme  *theme.Theme
 }
 
 func (r *tableRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	th := theme.Of(env)
+	th := themeOf(env)
 	r.theme = th
 	r.Sync()
 	r.SetName(r.table.label(reactive.Get(r.item)))
@@ -943,7 +943,7 @@ func (r *tableRow[T, K]) Paint(dst *ggui.Canvas, rc ggui.Rect) {
 }
 
 func (r *tableRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
-	th := &r.theme
+	th := themeOrDefault(r.theme)
 	if r.table.selectable() {
 		r.Hit(dst, rc, r, ggui.CursorShapePointer)
 		if r.table.nav.claim(r.key) {
@@ -958,7 +958,7 @@ func (r *tableRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 	} else if r.Hovered && !r.IsInert() {
 		target = .5
 	}
-	amount := controlkit.Ease(dst, &r.theme, r.Anchor(rc), tableRowFillSlot, target, r.motion)
+	amount := controlkit.Ease(dst, th, r.Anchor(rc), tableRowFillSlot, target, r.motion)
 	if amount > 0 {
 		dst.FillRect(rc, fade(th.Muted, amount))
 	}
@@ -1143,26 +1143,27 @@ type tableCell struct {
 	role     ggui.Role
 	dividers *bool
 	last     bool
-	theme    theme.Theme
+	theme    *theme.Theme
 	rtl      bool
 }
 
 func (c *tableCell) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	c.theme = theme.Of(env)
+	c.theme = themeOf(env)
 	c.rtl = env.Direction() == ggui.DirRTL
 	// shadcn's p-2; the row's height decides the vertical room.
 	return c.box.Pad(c.theme.Space).Layout(cs, env)
 }
 func (c *tableCell) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	th := themeOrDefault(c.theme)
 	dst.Node(r, ggui.SemanticsNode{Role: c.role}, func(dst *ggui.Canvas) {
 		dst.Clip(r).Paint(c.box, r)
-		if c.dividers != nil && *c.dividers && !c.last && c.theme.ID() != 0 {
-			bw := c.theme.BorderWidth
+		if c.dividers != nil && *c.dividers && !c.last && th.ID() != 0 {
+			bw := th.BorderWidth
 			x := r.Origin.X + r.Size.W - bw
 			if c.rtl {
 				x = r.Origin.X
 			}
-			dst.FillRect(ggui.Rct(ggui.Pt(x, r.Origin.Y), ggui.Sz(bw, r.Size.H)), c.theme.Border)
+			dst.FillRect(ggui.Rct(ggui.Pt(x, r.Origin.Y), ggui.Sz(bw, r.Size.H)), th.Border)
 		}
 	})
 }

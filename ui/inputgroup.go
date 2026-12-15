@@ -174,7 +174,7 @@ type InputGroupWidget struct {
 	top, bottom       ggui.Widget
 	multiline         bool
 	row               *widget.RowWidget
-	theme             theme.Theme
+	theme             *theme.Theme
 	addonEnv          ggui.Env  // what the addons are laid out under
 	rowRect           ggui.Rect // the editor's row, from the group's origin
 	topRect, botRect  ggui.Rect
@@ -361,8 +361,8 @@ func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	g.inter.Sync()
 	inherited := env.Inert()
 	g.effectiveDisabled = g.inter.IsInert() || inherited
-	g.theme = theme.Of(env)
-	t := &g.theme
+	g.theme = themeOf(env)
+	t := g.theme
 	g.motion = env.Motion(t.MotionFast)
 	g.sides, env = takeJoinedSides(env)
 	fieldInv, _ := env.Get(fieldInvalid)
@@ -509,7 +509,7 @@ func (g *InputGroupWidget) layoutRows(c ggui.Constraints, env ggui.Env, pad grou
 
 // Paint implements ggui.Widget.
 func (g *InputGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &g.theme
+	t := themeOrDefault(g.theme)
 	// The chrome takes the click first so that the padding around the
 	// editor focuses it, and the addons, painted after, sit on top.
 	if h, ok := g.input.(ggui.Control); ok {

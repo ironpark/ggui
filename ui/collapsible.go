@@ -27,7 +27,7 @@ type CollapsibleWidget struct {
 	laidOpen bool // open, as the last layout read it
 	inter    ggui.Interactive
 
-	theme     theme.Theme
+	theme     *theme.Theme
 	env       ggui.Env
 	pad       ggui.EdgeInsets
 	titleSize ggui.Size
@@ -153,7 +153,7 @@ func (c *CollapsibleWidget) Act(a ggui.SemanticsAction) bool {
 // Layout implements Widget.
 func (c *CollapsibleWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.inter.Sync()
-	t := theme.Of(env)
+	t := themeOf(env)
 	c.theme = t
 	c.env = env
 	open := reactive.Get(c.open)
@@ -188,7 +188,7 @@ func (c *CollapsibleWidget) layoutTrigger(cs ggui.Constraints, env ggui.Env, ope
 
 // Paint implements Widget.
 func (c *CollapsibleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &c.theme
+	t := themeOrDefault(c.theme)
 	open := reactive.Peek(c.open)
 	// The body eases by itself; this is for a binding that is no signal,
 	// whose change asks for no layout of its own.
@@ -207,7 +207,7 @@ func (c *CollapsibleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	c.inter.Hit(dst, header, c, ggui.CursorShapePointer)
-	hover := controlkit.Ease(dst, &c.theme, c.inter.Anchor(header), disclosureHoverSlot, pick(c.inter.Hovered && !c.inter.IsInert(), 1.0, 0.0), c.env.Motion(t.MotionFast))
+	hover := controlkit.Ease(dst, t, c.inter.Anchor(header), disclosureHoverSlot, pick(c.inter.Hovered && !c.inter.IsInert(), 1.0, 0.0), c.env.Motion(t.MotionFast))
 	if hover > 0 {
 		dst.FillRoundRect(header, t.Radius, fade(t.Muted, hover))
 	}

@@ -322,7 +322,7 @@ type treeRow[T any, K comparable] struct {
 	box    *widget.BoxWidget
 	toggle treeToggle[T, K]
 	env    ggui.Env
-	theme  theme.Theme
+	theme  *theme.Theme
 	motion time.Duration
 	clip   ggui.Canvas // the Canvas its content paints through, made anew each frame
 }
@@ -341,17 +341,18 @@ func (g *treeToggle[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
 // chevronX is where the row's chevron starts, and inset where its label
 // does.
 func (r *treeRow[T, K]) chevronX(e treeEntry[T, K]) float64 {
-	return r.theme.Space + float64(e.depth)*r.tree.indent
+	return themeOrDefault(r.theme).Space + float64(e.depth)*r.tree.indent
 }
 func (r *treeRow[T, K]) inset(e treeEntry[T, K]) float64 {
+	th := themeOrDefault(r.theme)
 	if r.tree.noChevrons {
 		return r.chevronX(e)
 	}
-	return r.chevronX(e) + r.theme.IconSize + r.theme.Space/2
+	return r.chevronX(e) + th.IconSize + th.Space/2
 }
 
 func (r *treeRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	r.env, r.theme = env, theme.Of(env)
+	r.env, r.theme = env, themeOf(env)
 	r.Sync()
 	e := reactive.Get(r.entry)
 	r.SetName(r.tree.label(e.item))
@@ -382,7 +383,7 @@ func (r *treeRow[T, K]) Paint(dst *ggui.Canvas, rc ggui.Rect) {
 }
 
 func (r *treeRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
-	th, t := &r.theme, r.tree
+	th, t := themeOrDefault(r.theme), r.tree
 	e := reactive.Peek(r.entry)
 	r.Hit(dst, rc, r, ggui.CursorShapePointer)
 	target := 0.0
@@ -391,12 +392,12 @@ func (r *treeRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 	} else if r.Hovered && !r.IsInert() {
 		target = .5
 	}
-	if amount := controlkit.Ease(dst, &r.theme, r.Anchor(rc), treeRowFillSlot, target, r.motion); amount > 0 {
+	if amount := controlkit.Ease(dst, th, r.Anchor(rc), treeRowFillSlot, target, r.motion); amount > 0 {
 		dst.FillRoundRect(rc, th.Radius, fade(th.Muted, amount))
 	}
 	if e.hasChildren && !r.tree.noChevrons {
 		x := rc.Origin.X + r.chevronX(e)
-		turn := controlkit.Ease(dst, &r.theme, r.Anchor(rc), treeChevronSlot, pick(e.open, 1.0, 0.0), r.motion)
+		turn := controlkit.Ease(dst, th, r.Anchor(rc), treeChevronSlot, pick(e.open, 1.0, 0.0), r.motion)
 		controlkit.PaintIconAt(dst, r.env, controlkit.IconMark{Role: icons.ChevronRight, Center: ggui.Pt(x+th.IconSize/2, rc.Center().Y), Size: th.IconSize, Color: th.MutedFg, Rotation: turn * math.Pi / 2})
 		if !r.IsInert() {
 			dst.HitPointer(ggui.Rct(ggui.Pt(x-th.Space/2, rc.Origin.Y), ggui.Sz(th.IconSize+th.Space, rc.Size.H)), &r.toggle)

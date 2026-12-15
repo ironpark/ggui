@@ -7,7 +7,6 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
-	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -248,7 +247,7 @@ func (g *RadiosWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		r.Key(childKey{owner, radioPart[T]{r.value, seen[r.value]}})
 		seen[r.value]++
 	}
-	t := theme.Of(env)
+	t := themeOf(env)
 	if g.horizontal {
 		return g.row.Gap(pick(g.gapSet, g.gap, t.Space*2)).Layout(c, env)
 	}

@@ -127,7 +127,7 @@ type CommandWidget struct {
 	loop          bool                     // the arrows wrap past the ends of the list
 	bare          bool                     // no search pill: a combobox's input above the list filters it
 	onKey         func(ggui.KeyEvent) bool // sees a key before the list does, set by its owner
-	theme         theme.Theme
+	theme         *theme.Theme
 	env           ggui.Env
 	rects         []ggui.Rect
 	revealPending bool
@@ -449,7 +449,7 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.env = env
 	c.localize(env)
 	c.filter()
-	t := theme.Of(env)
+	t := themeOf(env)
 	c.theme = t
 	// The rows sit a panel's padding inside their group, which sits another
 	// inside the panel; the search pill is inset as far. The padding is
@@ -509,7 +509,7 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		c.panel.Outline(0, nil)
 	}
 	if _, ok := widget.PopupOf(env); ok {
-		panelShadow(c.panel, &t)
+		panelShadow(c.panel, t)
 	} else {
 		c.panel.Shadow()
 	}
@@ -598,7 +598,7 @@ func (r *commandResults) heading(group string, t *theme.Theme) *widget.BoxWidget
 
 func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c := r.owner
-	t := theme.Of(env)
+	t := themeOf(env)
 	r.rows = r.rows[:0]
 	actions := 0
 	for _, i := range c.matched {
@@ -607,7 +607,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 	}
 	if actions == 0 {
-		return r.layoutEmpty(cs, env, &t)
+		return r.layoutEmpty(cs, env, t)
 	}
 	// Each group has a panel's padding above and below its rows, so two
 	// groups are that twice apart, with a separator, if any, between.
@@ -632,7 +632,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			gap = t.PanelPad.Vertical()
 		}
 		if group != "" && (j == 0 || group != previous || afterLine) {
-			heading = r.heading(group, &t)
+			heading = r.heading(group, t)
 			hs = ggui.MeasureWidget(heading, ggui.Loose(ggui.Sz(cs.MaxW, ggui.Unbounded)), env)
 		}
 		previous, afterLine = group, false
@@ -674,7 +674,7 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		dst.Paint(r.empty, ggui.Rct(ggui.Pt(rect.Origin.X+(rect.Size.W-s.W)/2, rect.Origin.Y+(rect.Size.H-s.H)/2), s))
 		return
 	}
-	t := &c.theme
+	t := themeOrDefault(c.theme)
 	y := rect.Origin.Y
 	for j, i := range c.matched {
 		row := r.rows[j]
@@ -717,7 +717,7 @@ type commandSearchRow struct {
 }
 
 func (w *commandSearchRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := theme.Of(env)
+	t := themeOf(env)
 	w.rtl = env.Direction() == ggui.DirRTL
 	lead := t.IconSize + t.Space*.75
 	inner := cs
@@ -730,7 +730,7 @@ func (w *commandSearchRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (w *commandSearchRow) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := w.c.theme
+	t := themeOrDefault(w.c.theme)
 	lead := t.IconSize + t.Space*.75
 	w.icon = ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+(r.Size.H-t.IconSize)/2), ggui.Sz(t.IconSize, t.IconSize))
 	at := ggui.Rct(ggui.Pt(r.Origin.X+lead, r.Origin.Y+(r.Size.H-w.input.H)/2), ggui.Sz(max(0, r.Size.W-lead), w.input.H))

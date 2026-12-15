@@ -39,7 +39,7 @@ type NumberInputWidget struct {
 	dec, inc    *numberStepper
 	row         *widget.RowWidget
 	box         *widget.BoxWidget
-	theme       theme.Theme
+	theme       *theme.Theme
 	disabled    bool                 // own or inherited, as of the last Layout
 	invalidProp property.Value[bool] // set by Invalid or BindInvalid
 	invalid     bool                 // Invalid, or inside a Field showing an error
@@ -326,8 +326,8 @@ func (n *NumberInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			reactive.Set(n.text, formatted)
 		}
 	}
-	n.theme = theme.Of(env)
-	t := &n.theme
+	n.theme = themeOf(env)
+	t := n.theme
 	inherited := env.Inert()
 	n.disabled = n.inter.IsInert() || inherited
 	fieldInv, _ := env.Get(fieldInvalid)
@@ -360,7 +360,7 @@ func (n *NumberInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		n.inter.Hit(dst, r, n.input, ggui.CursorShapeText)
 	}
 	at := ggui.Anchor{Rect: r, ID: n.input.HitID()}
-	fieldChromeJoined(dst, at, n.box, r, fieldLook{theme: &n.theme, focused: n.input.Focused(), invalid: n.invalid, inert: n.disabled, motion: n.motion, sides: n.sides.within(dst)})
+	fieldChromeJoined(dst, at, n.box, r, fieldLook{theme: themeOrDefault(n.theme), focused: n.input.Focused(), invalid: n.invalid, inert: n.disabled, motion: n.motion, sides: n.sides.within(dst)})
 	dst.Paint(n.box, r)
 }
 
@@ -380,7 +380,7 @@ func (s *numberStepper) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.env = env
 	words := stringsOf(env)
 	s.SetName(pick(s.dir < 0, words.NumberDecrement, words.NumberIncrement))
-	side := theme.Of(env).IconSize * 1.25
+	side := themeOf(env).IconSize * 1.25
 	return c.Constrain(ggui.Sz(side, side))
 }
 
@@ -393,7 +393,7 @@ func (s *numberStepper) HandlePointer(ev ggui.PointerEvent) bool {
 }
 
 func (s *numberStepper) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := s.n.theme
+	t := themeOrDefault(s.n.theme)
 	enabled := s.n.canStep(s.dir)
 	if enabled {
 		dst.HitPointer(r, s)

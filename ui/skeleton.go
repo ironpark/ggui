@@ -14,7 +14,7 @@ type SkeletonWidget struct {
 	widgetseal.Impl
 	props           property.Owner
 	width, height   float64
-	theme           theme.Theme
+	theme           *theme.Theme
 	reduced, circle bool
 	loopID          uint64
 }
@@ -49,13 +49,13 @@ func (s *SkeletonWidget) Circle() *SkeletonWidget {
 // Layout implements ggui.Widget.
 func (s *SkeletonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
-	s.theme, s.reduced = theme.Of(env), env.ReducedMotion()
+	s.theme, s.reduced = themeOf(env), env.ReducedMotion()
 	return c.Constrain(ggui.Sz(s.width, s.height))
 }
 
 // Paint implements ggui.Widget.
 func (s *SkeletonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	radius := s.theme.RadiusSm
+	radius := themeOrDefault(s.theme).RadiusSm
 	if s.circle {
 		radius = min(r.Size.W, r.Size.H) / 2
 	}
@@ -65,7 +65,7 @@ func (s *SkeletonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			phaseOff := time.Duration(ggui.FrameTime().UnixMilli()%2000) * time.Millisecond
 			if dst.NativeLoop(r, ggui.NativeLoopSpec{
 				ID:           s.nativeLoopID(dst, r),
-				Color:        s.theme.Muted,
+				Color:        themeOrDefault(s.theme).Muted,
 				CornerRadius: radius,
 				Kind:         ggui.NativeLoopPulse,
 				Period:       2 * time.Second,
@@ -77,5 +77,5 @@ func (s *SkeletonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		factor = pulse(.5)
 	}
-	dst.FillRoundRect(r, radius, fade(s.theme.Muted, factor))
+	dst.FillRoundRect(r, radius, fade(themeOrDefault(s.theme).Muted, factor))
 }

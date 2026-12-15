@@ -45,7 +45,7 @@ type TooltipWidget struct {
 	box     *widget.BoxWidget
 	effect  *widget.TransitionWidget
 	env     ggui.Env
-	theme   theme.Theme
+	theme   *theme.Theme
 	userKey any
 	autoID  any
 }
@@ -250,7 +250,7 @@ func (t *TooltipWidget) Delay(d time.Duration) *TooltipWidget {
 func (t *TooltipWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	t.disabled = t.disabledProp.Get()
-	t.theme = theme.Of(env)
+	t.theme = themeOf(env)
 	t.env = env
 	t.pad = ggui.Insets(t.theme.Space*.75, t.theme.Space*1.5)
 	t.tip.Style(t.theme.Caption).Color(t.theme.Bg)
@@ -287,7 +287,7 @@ func (t *TooltipWidget) showKeys() {
 	}
 	if t.keys == nil {
 		t.keys = Kbd(label)
-		t.box = widget.Box(widget.Row(t.tip, t.keys).Gap(t.theme.Space * .75).Align(widget.AlignCenter))
+		t.box = widget.Box(widget.Row(t.tip, t.keys).Gap(themeOrDefault(t.theme).Space * .75).Align(widget.AlignCenter))
 		t.effect = widget.PopIn(tooltipSurface{t: t})
 	}
 	t.keys.Content(label)
@@ -303,13 +303,14 @@ func (t *TooltipWidget) Baseline() (float64, bool) {
 
 // Paint implements ggui.Widget.
 func (t *TooltipWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	th := themeOrDefault(t.theme)
 	focused := dst.PaintFocus(t.child, r) && dst.FocusVisible()
 	if t.focusOpens != nil {
 		focused = t.focusOpens(dst, r)
 	}
 	cue := tooltipCue{hovered: dst.PointerIn(r), focused: focused, now: ggui.FrameTime(), delay: t.delay}
 	if !t.delaySet {
-		cue.delay = t.theme.TooltipDelay
+		cue.delay = th.TooltipDelay
 	}
 	at := t.anchor()
 	state, kept := dst.Retained(at, tooltipSlot)
@@ -320,7 +321,7 @@ func (t *TooltipWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	open := t.decideOpen(dst, &state, cue)
 	t.open = open
-	progress := state.reveal.Toggle(open, cue.now, t.env.Motion(t.theme.MotionFast))
+	progress := state.reveal.Toggle(open, cue.now, t.env.Motion(th.MotionFast))
 	// Kept only while it has something to keep: every tooltip on screen
 	// would otherwise store its idle state each frame.
 	if cue.hovered || open || progress > 0 || state.dismissed || t.escaped {
@@ -407,7 +408,7 @@ func (t *TooltipWidget) paintTip(dst *ggui.Canvas, anchor ggui.Rect) {
 	if t.horizontal() {
 		extent, center = body.H, anchor.Center().Y-at.Origin.Y
 	}
-	margin := min(t.theme.RadiusSm+5, extent/2)
+	margin := min(themeOrDefault(t.theme).RadiusSm+5, extent/2)
 	t.arrowAt = clamp(center, margin, extent-margin)
 	if t.arrow {
 		switch placed {
@@ -482,7 +483,7 @@ func (s tooltipSurface) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			center = ggui.Pt(body.Origin.X+t.arrowAt, body.Origin.Y+body.Size.H-inset)
 		}
 		dst.Transform(ggui.Affine{}.Rotate(math.Pi/4).About(center), func(dst *ggui.Canvas) {
-			dst.FillRoundRect(ggui.Rct(center.Sub(ggui.Pt(half, half)), ggui.Sz(2*half, 2*half)), 2, t.theme.Fg)
+			dst.FillRoundRect(ggui.Rct(center.Sub(ggui.Pt(half, half)), ggui.Sz(2*half, 2*half)), 2, themeOrDefault(t.theme).Fg)
 		})
 	}
 	dst.Paint(t.box, body)

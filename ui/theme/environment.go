@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // key holds the applied theme by an unexported internal pointer. Themes
@@ -33,8 +34,30 @@ func From(env ggui.Env) *Theme { return ofPtr(env).Clone() }
 // mutate the shared theme stored in env or the default singleton.
 func Of(env ggui.Env) Theme { return *ofPtr(env) }
 
+// InternalOf borrows the immutable theme for built-in controls only.
+func InternalOf(env ggui.Env, token widgetseal.Token) *Theme {
+	token.CheckBorrow()
+	return ofPtr(env)
+}
+
+// InternalDefault borrows the immutable default for controls painted before layout.
+func InternalDefault(token widgetseal.Token) *Theme {
+	token.CheckBorrow()
+	return defaultTheme()
+}
+
+// InternalMenu borrows the immutable menu theme without applying it to an Env.
+func (t *Theme) InternalMenu(token widgetseal.Token) *Theme {
+	token.CheckBorrow()
+
+	if t.menu != nil {
+		return t.menu
+	}
+	return t
+}
+
 // ofPtr returns the internal resolved *Theme stored in env, or defaultTheme.
-// It must never be returned directly to callers outside package theme.
+// Only sealed helpers may share it with built-in controls.
 func ofPtr(env ggui.Env) *Theme {
 	if t, ok := env.Get(key); ok {
 		return t

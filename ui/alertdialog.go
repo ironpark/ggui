@@ -4,7 +4,6 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/icons"
-	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -235,9 +234,9 @@ func newAlertModalWidget(spec AlertDialogOverlay, close func(), onCancel ggui.Ac
 
 func (a *alertModalWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if a.lines != nil || a.tile != nil || a.beside != nil || a.stacked != nil || a.text != nil {
-		t := theme.Of(env)
+		t := themeOf(env)
 		if a.text != nil {
-			a.text.Style(mutedText(&t))
+			a.text.Style(mutedText(t))
 		}
 		if a.lines != nil {
 			a.lines.Gap(t.Space * .75)

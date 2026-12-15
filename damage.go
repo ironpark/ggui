@@ -129,9 +129,26 @@ type pointerReader struct {
 // covers r (or covers the painting widget itself, for an overflowing
 // child), else the region the painting widget is inside.
 func (f *frameState) openScope(c *Canvas, r Rect, marks uint64) {
-	outer := f.scopeOuter(c, r)
-	rect := c.toWindow(r)
-	f.scopes = append(f.scopes, paintScope{rect: rect, bounds: rect, start: marks, skippable: c.space == nil, cur: f.cur})
+	f.openScopeAt(c, r, c.toWindow(r), marks)
+}
+
+func (f *frameState) openScopeAt(c *Canvas, r, rect Rect, marks uint64) {
+	outer := f.cur.outer
+	if f.cur.at != outer || outer > int32(len(f.hits)) {
+		outer = f.scopeOuter(c, r)
+	}
+	// Initialize the reused entry in place to avoid copying a whole paintScope.
+	n := len(f.scopes)
+	if n < cap(f.scopes) {
+		f.scopes = f.scopes[:n+1]
+	} else {
+		f.scopes = append(f.scopes, paintScope{})
+	}
+	s := &f.scopes[n]
+	s.rect, s.bounds = rect, rect
+	s.start, s.kids = marks, 0
+	s.skippable, s.cur = c.space == nil, f.cur
+	s.pointer = pointerUse{}
 	f.cur.outer = outer
 	f.cur.at = outer
 }

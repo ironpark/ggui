@@ -187,7 +187,7 @@ func (f *FieldWidget) ControlFirst() *FieldWidget {
 // Layout implements Widget.
 func (f *FieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer f.props.Layout().EndLayout()
-	t := theme.Of(env)
+	t := themeOf(env)
 	errors := f.messages()
 	e := ""
 	if len(errors) == 1 {
@@ -309,7 +309,7 @@ func FieldGroup(children ...ggui.Widget) *FieldGroupWidget {
 
 // Layout implements Widget.
 func (g *FieldGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return g.column.Gap(theme.Of(env).Space*2.5).Layout(c, env)
+	return g.column.Gap(themeOf(env).Space*2.5).Layout(c, env)
 }
 
 // Paint implements Widget.
@@ -359,7 +359,7 @@ func (s *FieldSetWidget) Description(text string) *FieldSetWidget {
 // Layout implements Widget.
 func (s *FieldSetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
-	t := theme.Of(env)
+	t := themeOf(env)
 	// shadcn's text-base font-medium legend: the body text, medium, a
 	// quarter of a Space larger.
 	legend := t.Text.Merge(t.Label)
@@ -399,7 +399,7 @@ type FieldSeparatorWidget struct {
 	content string
 	text    *widget.TextWidget
 	size    ggui.Size // the text's
-	theme   theme.Theme
+	theme   *theme.Theme
 }
 
 // FieldSeparator is a hairline across a FieldGroup, in the theme's Border
@@ -418,7 +418,7 @@ func (s *FieldSeparatorWidget) Label(text string) *FieldSeparatorWidget {
 // text is centered on that, reaching into the gaps around it.
 func (s *FieldSeparatorWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
-	t := theme.Of(env)
+	t := themeOf(env)
 	s.theme = t
 	s.size = ggui.Size{}
 	if s.content != "" {
@@ -430,7 +430,7 @@ func (s *FieldSeparatorWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 
 // Paint implements Widget.
 func (s *FieldSeparatorWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &s.theme
+	t := themeOrDefault(s.theme)
 	line := func(x, w float64) {
 		if w > 0 {
 			dst.FillRect(ggui.Rct(ggui.Pt(x, r.Origin.Y+(r.Size.H-t.BorderWidth)/2), ggui.Sz(w, t.BorderWidth)), t.Border)

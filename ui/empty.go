@@ -20,7 +20,7 @@ type EmptyWidget struct {
 	title, description *widget.TextWidget
 	media, action      ggui.Widget
 	outline            bool
-	theme              theme.Theme
+	theme              *theme.Theme
 	box                *widget.BoxWidget
 	stale              bool // Media or Action changed what box should hold
 	row                *widget.RowWidget
@@ -73,7 +73,7 @@ func (e *EmptyWidget) Outline() *EmptyWidget {
 // Layout implements ggui.Widget.
 func (e *EmptyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer e.props.Layout().EndLayout()
-	t := theme.Of(env)
+	t := themeOf(env)
 	e.theme = t
 	e.title.Style(t.Text.Merge(t.Label)).Color(t.Fg)
 	if e.description != nil {
@@ -122,8 +122,9 @@ func (e *EmptyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements ggui.Widget.
 func (e *EmptyWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	th := themeOrDefault(e.theme)
 	if e.outline {
-		DashedBorder(dst, r, e.theme.RadiusLg, e.theme.BorderWidth, e.theme.Border)
+		DashedBorder(dst, r, th.RadiusLg, th.BorderWidth, th.Border)
 	}
 	dst.Paint(e.box, r)
 }
@@ -132,12 +133,12 @@ func (e *EmptyWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 type emptyIcon struct {
 	widgetseal.Impl
 	icon  *icons.Widget
-	theme theme.Theme
+	theme *theme.Theme
 	size  ggui.Size
 }
 
 func (m *emptyIcon) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := theme.Of(env)
+	t := themeOf(env)
 	m.theme = t
 	m.icon.Size(t.IconSize).Color(t.Fg)
 	m.size = m.icon.Layout(ggui.Loose(ggui.Sz(t.Space*4, t.Space*4)), env)
@@ -145,6 +146,7 @@ func (m *emptyIcon) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (m *emptyIcon) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.FillRoundRect(r, m.theme.Radius, m.theme.Muted)
+	th := themeOrDefault(m.theme)
+	dst.FillRoundRect(r, th.Radius, th.Muted)
 	dst.Paint(m.icon, ggui.Rct(r.Origin.Add(ggui.Pt((r.Size.W-m.size.W)/2, (r.Size.H-m.size.H)/2)), m.size))
 }

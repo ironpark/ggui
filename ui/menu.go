@@ -29,7 +29,7 @@ type MenuWidget struct {
 	current  int // the item the keyboard is on while open, or -1
 	width    float64
 	widthSet bool
-	theme    theme.Theme
+	theme    *theme.Theme
 
 	// fit sizes the panel to its entries, as a context menu, a menubar's
 	// menu and a submenu are; a dropdown takes the theme's MenuWidth
@@ -241,8 +241,8 @@ func (m *MenuWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if m.button.inter.IsInert() {
 		m.hide()
 	}
-	m.theme = theme.Of(env)
-	m.chrome(&m.theme)
+	m.theme = themeOf(env)
+	m.chrome(m.theme)
 	return m.popup.Layout(c, env)
 }
 
@@ -313,7 +313,7 @@ func (m *MenuWidget) keyActivate(ev ggui.KeyEvent) {
 // chrome dresses the panel. A menubar and a context menu paint the panel
 // through their own popup, so the width lives here rather than in Layout.
 func (m *MenuWidget) chrome(t *theme.Theme) *widget.BoxWidget {
-	m.theme = *t
+	m.theme = t
 	t = t.Menu()
 	panelBox(m.panel, t)
 	switch {
@@ -570,7 +570,7 @@ func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if m.fit && !m.widthSet {
 		// A context menu or a menubar's menu is at least 144 wide, and a
 		// submenu 96.
-		t := theme.Of(env)
+		t := themeOf(env)
 		least := t.Space * pick(m.parent != nil, 12.0, 18.0)
 		c.MinW = max(c.MinW, min(least-t.PanelPad.Horizontal(), c.MaxW))
 	} else if c.MaxW < ggui.Unbounded {
@@ -608,17 +608,17 @@ func menuMarkRoom(t *theme.Theme) float64 { return t.IconSize + 2*t.Space }
 // around the rows, so the line paints across it to reach the panel's edges.
 type menuDivider struct {
 	widgetseal.Impl
-	theme theme.Theme
+	theme *theme.Theme
 }
 
 func (d *menuDivider) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	d.theme = theme.Of(env)
-	t := &d.theme
+	d.theme = themeOf(env)
+	t := d.theme
 	return c.Constrain(ggui.Sz(c.MinW, t.PanelPad.Vertical()+t.BorderWidth))
 }
 
 func (d *menuDivider) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &d.theme
+	t := themeOrDefault(d.theme)
 	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleSeparator})
 	dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X-t.PanelPad.Left, r.Origin.Y+(r.Size.H-t.BorderWidth)/2),
 		ggui.Sz(r.Size.W+t.PanelPad.Horizontal(), t.BorderWidth)), t.Border)
@@ -649,10 +649,10 @@ func (l *menuLabelWidget) Inset() *menuLabelWidget {
 // Layout implements Widget.
 func (l *menuLabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
-	t := theme.Of(env)
+	t := themeOf(env)
 	l.pad = t.ItemPad
 	if l.inset {
-		l.pad.Left = menuInset(&t)
+		l.pad.Left = menuInset(t)
 	}
 	if l.menu != nil && l.menu.checkLeft {
 		// shadcn's MenubarLabel passes text-sm over the dropdown label's

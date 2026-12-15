@@ -20,7 +20,7 @@ type toggle struct {
 
 	labelSize ggui.Size
 	glyph     ggui.Size
-	theme     theme.Theme
+	theme     *theme.Theme
 	env       ggui.Env
 	motion    time.Duration // MotionFast, or zero under reduced motion
 
@@ -39,14 +39,14 @@ func (g *toggle) invalid() bool { return g.invalidProp.Get() || g.fieldInvalid }
 // invalidAmount is how far the control is into the invalid state, from 0
 // to 1, eased over the control's motion: what its border and halo follow.
 func (g *toggle) invalidAmount(dst *ggui.Canvas, box ggui.Rect) float64 {
-	return controlkit.Ease(dst, &g.theme, g.inter.Anchor(box), toggleInvalidSlot, pick(g.invalid(), 1.0, 0.0), g.motion)
+	return controlkit.Ease(dst, themeOrDefault(g.theme), g.inter.Anchor(box), toggleInvalidSlot, pick(g.invalid(), 1.0, 0.0), g.motion)
 }
 
 // stateRing draws what surrounds the glyph in box, over it: the destructive
 // halo of an invalid control, at the invalidAmount given, and the keyboard
 // focus ring, which is destructive too while invalid.
 func (g *toggle) stateRing(dst *ggui.Canvas, box ggui.Rect, radius, invalid float64) {
-	t := &g.theme
+	t := themeOrDefault(g.theme)
 	if invalid > 0 && !g.inter.IsInert() {
 		controlkit.HaloStroke(dst, box, radius, fade(t.Halo(destructiveRing(t)), invalid))
 	}
@@ -60,10 +60,11 @@ func (g *toggle) stateRing(dst *ggui.Canvas, box ggui.Rect, radius, invalid floa
 // layout takes the glyph size because each embedder sizes its own: a
 // checkbox and a radio are square control glyphs, a switch is a track.
 func (g *toggle) layout(c ggui.Constraints, env ggui.Env, glyph ggui.Size) ggui.Size {
+	th := themeOrDefault(g.theme)
 	g.inter.Sync()
-	g.theme = theme.Of(env)
+	g.theme = themeOf(env)
 	g.env = env
-	g.motion = env.Motion(g.theme.MotionFast)
+	g.motion = env.Motion(th.MotionFast)
 	g.glyph = glyph
 	g.fieldInvalid, _ = env.Get(fieldInvalid)
 	g.inCard, _ = env.Get(inFieldCard)
@@ -74,13 +75,13 @@ func (g *toggle) layout(c ggui.Constraints, env ggui.Env, glyph ggui.Size) ggui.
 		var col color.Color
 		switch {
 		case g.inter.IsInert():
-			col = g.theme.Disabled(g.theme.Fg)
+			col = th.Disabled(th.Fg)
 		case g.fieldInvalid:
-			col = g.theme.Destructive
+			col = th.Destructive
 		}
 		g.label.Color(col)
-		g.labelSize = g.label.Layout(ggui.Loose(ggui.Sz(max(c.MaxW-size.W-g.theme.ControlGap, 0), c.MaxH)), env)
-		size.W += g.theme.ControlGap + g.labelSize.W
+		g.labelSize = g.label.Layout(ggui.Loose(ggui.Sz(max(c.MaxW-size.W-th.ControlGap, 0), c.MaxH)), env)
+		size.W += th.ControlGap + g.labelSize.W
 		size.H = max(size.H, g.labelSize.H)
 	}
 	return c.Constrain(size)
@@ -91,10 +92,11 @@ func (g *toggle) layout(c ggui.Constraints, env ggui.Env, glyph ggui.Size) ggui.
 // outside the glyph as well, as shadcn's after:-inset-x-3 after:-inset-y-2
 // has it: 12px to either side and 8px above and below.
 func (g *toggle) paint(dst *ggui.Canvas, r ggui.Rect, handler ggui.Control) ggui.Rect {
+	th := themeOrDefault(g.theme)
 	glyph := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+(r.Size.H-g.glyph.H)/2), g.glyph), r, g.env.Direction() == ggui.DirRTL)
-	g.inter.HitReach(dst, r, outset(glyph, 1.5*g.theme.Space, g.theme.Space), handler, ggui.CursorShapeDefault)
+	g.inter.HitReach(dst, r, outset(glyph, 1.5*th.Space, th.Space), handler, ggui.CursorShapeDefault)
 	if g.label != nil {
-		at := ggui.Pt(r.Origin.X+g.glyph.W+g.theme.ControlGap, r.Origin.Y+(r.Size.H-g.labelSize.H)/2)
+		at := ggui.Pt(r.Origin.X+g.glyph.W+th.ControlGap, r.Origin.Y+(r.Size.H-g.labelSize.H)/2)
 		dst.Paint(g.label, mirrorHorizontal(ggui.Rct(at, g.labelSize), r, g.env.Direction() == ggui.DirRTL))
 	}
 	return glyph

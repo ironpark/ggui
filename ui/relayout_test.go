@@ -170,3 +170,19 @@ func TestIconResolvedAtLayoutFollowsItsFallback(t *testing.T) {
 	w.Layout(ggui.Loose(ggui.Sz(16, 16)), env)
 	w.Paint(nil, ggui.Rct(ggui.Point{}, ggui.Sz(16, 16))) // no fallback, no asset: draws nothing, does not panic
 }
+
+func TestSelectWidthTracksTypographyAndOptions(t *testing.T) {
+	s := Select(ggui.State("a")).Options([]string{"a", "a much longer option"})
+	c := ggui.Loose(ggui.Sz(2000, 400))
+	env := theme.Default().Apply(ggui.Env{})
+	w := s.Layout(c, env).W
+	scaled := env.With(ggui.TextScaleKey, 2.0)
+	wide := s.Layout(c, scaled).W
+	if wide <= w {
+		t.Fatalf("scaled width %v <= %v", wide, w)
+	}
+	s.Options([]string{"a"})
+	if got := s.Layout(c, scaled).W; got >= wide {
+		t.Fatalf("short options retained width %v", got)
+	}
+}

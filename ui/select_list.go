@@ -41,13 +41,13 @@ type selectItem[T comparable] struct {
 
 	pad      ggui.EdgeInsets
 	textSize ggui.Size
-	theme    theme.Theme // the list's, which may be the menus' own
+	theme    *theme.Theme // the list's, which may be the menus' own
 }
 
 func (it *selectItem[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	it.Sync()
-	it.theme = theme.Of(env)
-	t := &it.theme
+	it.theme = themeOf(env)
+	t := it.theme
 	// The label starts at the row's padding, and the room at the right is
 	// the check mark's.
 	it.pad = t.ItemPad
@@ -69,7 +69,7 @@ func (it *selectItem[T]) Describe() ggui.SemanticsNode {
 }
 
 func (it *selectItem[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &it.theme
+	t := themeOrDefault(it.theme)
 	dst.Describe(r, it)
 	ink := t.Disabled(t.PopoverFg)
 	if !it.IsInert() {
@@ -133,10 +133,10 @@ func (v *selectViewport[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (v *selectViewport[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := theme.Of(v.env)
+	t := themeOf(v.env)
 	// What a scroll arrow covers of the viewport: its strip starts at the
 	// panel's edge, in the padding around the list.
-	coverTop, coverBottom := selectArrowHeight(&t)-t.PanelPad.Top, selectArrowHeight(&t)-t.PanelPad.Bottom
+	coverTop, coverBottom := selectArrowHeight(t)-t.PanelPad.Top, selectArrowHeight(t)-t.PanelPad.Bottom
 	limit := max(0, v.natural-r.Size.H)
 	offset := scrollEdge(reactive.Peek(v.offset), limit)
 	v.up.view, v.up.up, v.down.view = v, true, v
@@ -163,8 +163,8 @@ func (v *selectViewport[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	v.scroll.Layout(ggui.Constraints{MinW: r.Size.W, MaxW: r.Size.W, MinH: r.Size.H, MaxH: r.Size.H}, v.env)
 	dst.Paint(v.scroll, r)
-	v.up.paint(dst, &t, r, offset > 0)
-	v.down.paint(dst, &t, r, offset < limit)
+	v.up.paint(dst, t, r, offset > 0)
+	v.down.paint(dst, t, r, offset < limit)
 }
 
 // selectArrowHeight is the height of a scroll arrow: shadcn's py-1 around

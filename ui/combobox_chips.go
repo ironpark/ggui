@@ -339,7 +339,7 @@ func (c *ComboboxMultipleWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) gg
 	if inert {
 		c.popup.Hide()
 	}
-	c.popup.Gap(theme.Of(env).Space * .75)
+	c.popup.Gap(themeOf(env).Space * .75)
 	size := c.popup.Layout(cs, env)
 	c.content.Width(size.W)
 	return size
@@ -357,7 +357,7 @@ type comboboxChips[T comparable] struct {
 	c                *ComboboxMultipleWidget[T]
 	rects            []ggui.Rect // each chip's, from the field's origin
 	open             ggui.Rect   // the input's
-	theme            theme.Theme
+	theme            *theme.Theme
 	motion           time.Duration
 	invalid          bool
 }
@@ -373,8 +373,8 @@ func (f *comboboxChips[T]) pad(t *theme.Theme) ggui.EdgeInsets {
 
 func (f *comboboxChips[T]) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	f.Sync()
-	f.theme = theme.Of(env)
-	t := &f.theme
+	f.theme = themeOf(env)
+	t := f.theme
 	f.motion = env.Motion(t.MotionFast)
 	fieldInv, _ := env.Get(fieldInvalid)
 	f.invalid = f.c.invalidProp.Get() || fieldInv
@@ -424,7 +424,7 @@ func (f *comboboxChips[T]) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (f *comboboxChips[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t, c := &f.theme, f.c
+	t, c := themeOrDefault(f.theme), f.c
 	inert := c.input.IsDisabled()
 	focused := c.input.Focused()
 	for _, chip := range c.chips {
@@ -460,12 +460,12 @@ type comboboxChip struct {
 	text     *widget.TextWidget
 	remove   *ButtonWidget
 	textSize ggui.Size
-	theme    theme.Theme
+	theme    *theme.Theme
 	env      ggui.Env
 }
 
 func (ch *comboboxChip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := theme.Of(env)
+	t := themeOf(env)
 	ch.theme, ch.env = t, env
 	ink := pick(ch.remove.inter.IsInert(), t.Disabled(t.Fg), t.Fg)
 	ch.textSize = ch.text.Color(ink).Layout(ggui.Loose(ggui.Sz(max(0, c.MaxW-comboboxChipHeight-t.Space*.75), c.MaxH)), env)
@@ -474,7 +474,7 @@ func (ch *comboboxChip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (ch *comboboxChip) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &ch.theme
+	t := themeOrDefault(ch.theme)
 	inert := ch.remove.inter.IsInert()
 	dst.FillRoundRect(r, t.Radius*.6, pick(inert, t.Disabled(t.Muted), t.Muted))
 	dst.Paint(ch.text, ggui.Rct(ggui.Pt(r.Origin.X+t.Space*.75, r.Origin.Y+(r.Size.H-ch.textSize.H)/2), ch.textSize))

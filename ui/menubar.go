@@ -20,7 +20,7 @@ type MenubarWidget struct {
 	popup        *widget.PopupWidget
 	sizes        []ggui.Size
 	rects        []ggui.Rect
-	theme        theme.Theme
+	theme        *theme.Theme
 	motion       controlkit.PointerMotion
 	compact      bool
 	naturalWidth float64
@@ -122,8 +122,8 @@ func (b *MenubarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	for _, m := range b.menus {
 		m.button.inter.Sync()
 	}
-	b.theme, b.env = theme.Of(env), env
-	t := &b.theme
+	b.theme, b.env = themeOf(env), env
+	t := b.theme
 	b.popup.Gap(t.Space)
 	if len(b.menus) > 0 && (b.active < 0 || b.active >= len(b.menus) || b.menus[b.active].button.inter.IsInert()) {
 		b.hide()
@@ -155,6 +155,7 @@ func (b *MenubarWidget) Adopt(prev any) {
 
 // Paint implements ggui.Widget.
 func (b *MenubarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	th := themeOrDefault(b.theme)
 	if !b.popup.IsOpen() {
 		if b.active >= 0 && b.active < len(b.menus) && b.menus[b.active].sub != nil {
 			b.menus[b.active].closeSub()
@@ -168,7 +169,7 @@ func (b *MenubarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	dst.Describe(r, b)
 	// Only a border: the bar takes the surface it is on.
-	dst.StrokeRoundRect(r, b.theme.Radius, b.theme.BorderWidth, b.theme.Border)
+	dst.StrokeRoundRect(r, th.Radius, th.BorderWidth, th.Border)
 	now, side := ggui.FrameTime(), b.popup.PlacedSide()
 	if b.left >= 0 {
 		out := b.depart.Value(now)
@@ -206,10 +207,12 @@ func (b *MenubarWidget) ConsumesKey(e ggui.KeyEvent) bool {
 
 // inset is the space between the bar's edge and its triggers: the border
 // and the padding inside it.
-func (b *MenubarWidget) inset() float64 { return b.theme.BorderWidth + b.theme.Space*.375 }
+func (b *MenubarWidget) inset() float64 {
+	return themeOrDefault(b.theme).BorderWidth + themeOrDefault(b.theme).Space*.375
+}
 
 // gap is the space between two triggers.
-func (b *MenubarWidget) gap() float64 { return b.theme.Space / 4 }
+func (b *MenubarWidget) gap() float64 { return themeOrDefault(b.theme).Space / 4 }
 
 // enabled reports whether menu i can take the keyboard.
 func (b *MenubarWidget) enabled(i int) bool { return !b.menus[i].button.inter.IsInert() }
@@ -304,7 +307,7 @@ type menubarAnchor struct {
 
 func (a menubarAnchor) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b := a.b
-	t := &b.theme
+	t := themeOrDefault(b.theme)
 	triggerEnv := env.With(buttonDefaultsKey, buttonDefaults{
 		variant:      ButtonGhost,
 		forceVariant: true,
@@ -325,14 +328,14 @@ func (a menubarAnchor) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 func (a menubarAnchor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b := a.b
-	inset, radius := b.inset(), b.theme.Radius*.6
+	inset, radius := b.inset(), themeOrDefault(b.theme).Radius*.6
 	x := r.Origin.X + inset
 	for i, m := range b.menus {
 		rr := ggui.Rct(ggui.Pt(x, r.Origin.Y+inset), ggui.Sz(b.sizes[i].W, max(0, r.Size.H-2*inset)))
 		b.rects[i] = rr
 		lit := (b.popup.IsOpen() && b.active == i) || m.button.inter.Hovered
 		if lit {
-			dst.FillRoundRect(rr, radius, b.theme.Muted)
+			dst.FillRoundRect(rr, radius, themeOrDefault(b.theme).Muted)
 		}
 		dst.Describe(rr, m.button)
 		pad := m.button.pad
@@ -345,8 +348,8 @@ func (a menubarAnchor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			dst.HitPointer(rr, menubarTarget{b, i})
 		}
 		if b.inter.Focused && b.inter.FocusVisible && i == b.active {
-			dst.StrokeRoundRect(rr, radius, b.theme.BorderWidth, b.theme.Ring)
-			controlkit.FieldHalo(dst, &b.theme, rr, radius, b.theme.Ring)
+			dst.StrokeRoundRect(rr, radius, themeOrDefault(b.theme).BorderWidth, themeOrDefault(b.theme).Ring)
+			controlkit.FieldHalo(dst, themeOrDefault(b.theme), rr, radius, themeOrDefault(b.theme).Ring)
 		}
 		x += rr.Size.W + b.gap()
 	}
@@ -365,8 +368,8 @@ func (p menubarPanel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.active < 0 || b.active >= len(b.menus) {
 		return ggui.Size{}
 	}
-	t := theme.Of(env)
-	return b.menus[b.active].chrome(&t).Layout(c, env)
+	t := themeOf(env)
+	return b.menus[b.active].chrome(t).Layout(c, env)
 }
 func (p menubarPanel) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b := p.b
@@ -392,8 +395,8 @@ func (g menubarGhost) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.left < 0 || b.left >= len(b.menus) {
 		return ggui.Size{}
 	}
-	t := theme.Of(env)
-	return b.menus[b.left].chrome(&t).Layout(c, env)
+	t := themeOf(env)
+	return b.menus[b.left].chrome(t).Layout(c, env)
 }
 
 func (g menubarGhost) Paint(dst *ggui.Canvas, r ggui.Rect) {

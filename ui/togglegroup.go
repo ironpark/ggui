@@ -68,7 +68,7 @@ type ToggleGroupWidget[T comparable] struct {
 	formatted     bool     // Format was called
 	words         *Strings // the Strings of the last layout
 
-	theme theme.Theme
+	theme *theme.Theme
 	style ButtonStyle
 	sizes []ggui.Size    // each segment's content
 	parts []segmentParts // and what is in it
@@ -369,10 +369,10 @@ func (g *ToggleGroupWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 		}
 	}
 	g.inter.Sync()
-	g.theme = theme.Of(env)
-	t := &g.theme
-	size := g.size.Style(t)
-	g.style = g.variant.Style(t)
+	g.theme = themeOf(env)
+	t := g.theme
+	size := g.size.controlStyle(t)
+	g.style = g.variant.controlStyle(t)
 	g.motion = env.Motion(t.MotionFast)
 	g.rtl = env.Direction() == ggui.DirRTL
 	g.gap = g.spacing * t.Space / 2
@@ -463,7 +463,7 @@ func (g *ToggleGroupWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 var toggleSegmentSlot = ggui.NewSlot[*ggui.Motion]("toggle group segment")
 
 func (g *ToggleGroupWidget[T]) paint(dst *ggui.Canvas, r ggui.Rect) {
-	t, st := g.theme, g.style
+	t, st := themeOrDefault(g.theme), g.style
 	inert := g.inter.IsInert()
 	// Layout is skipped on a still frame, so the segment the keyboard is
 	// on is found here, where the segments' own nodes read it back.
@@ -492,7 +492,7 @@ func (g *ToggleGroupWidget[T]) paint(dst *ggui.Canvas, r ggui.Rect) {
 		// A segment is a Toggle: nothing under it until it is chosen or the
 		// pointer is over it, and then the surface eases in.
 		on := g.chosen(i)
-		shown := controlkit.Ease(dst, &g.theme, ggui.Anchor{Rect: seg}, toggleSegmentSlot, pick(on || i == hover, 1.0, 0.0), g.motion)
+		shown := controlkit.Ease(dst, t, ggui.Anchor{Rect: seg}, toggleSegmentSlot, pick(on || i == hover, 1.0, 0.0), g.motion)
 		fill := st.Fill
 		if shown > 0 {
 			fill = mix(controlkit.ColorOr(st.Fill, color.Transparent), pick(on, t.Muted, controlkit.ColorOr(st.Hover, t.Muted)), shown)
@@ -535,9 +535,9 @@ func (g *ToggleGroupWidget[T]) paintContent(dst *ggui.Canvas, i int, seg ggui.Re
 // neighbours rather than under the one painted next. It eases in and out
 // over the group's motion, as a Toggle's does.
 func (g *ToggleGroupWidget[T]) paintFocusRing(dst *ggui.Canvas, r ggui.Rect) {
-	t, st, cur := g.theme, g.style, g.cur
+	t, st, cur := themeOrDefault(g.theme), g.style, g.cur
 	focused := cur >= 0 && g.inter.Focused && g.inter.FocusVisible && !g.inter.IsInert()
-	if k := controlkit.Ease(dst, &g.theme, g.inter.Anchor(r), focusRingSlot, pick(focused, 1.0, 0.0), g.motion); k > 0 && cur >= 0 {
+	if k := controlkit.Ease(dst, t, g.inter.Anchor(r), focusRingSlot, pick(focused, 1.0, 0.0), g.motion); k > 0 && cur >= 0 {
 		ring := controlkit.ColorOr(st.Ring, t.Ring)
 		f := joinedFocus{rect: g.rects[cur], radius: g.radius, sides: g.sidesAt(cur), width: t.BorderWidth, line: fade(controlkit.ColorOr(st.FocusBorder, ring), k), halo: fade(t.Halo(ring), k)}
 		f.paint(dst)

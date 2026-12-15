@@ -187,7 +187,7 @@ func (b *BreadcrumbWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.row == nil {
 		b.build()
 	}
-	t := theme.Of(env)
+	t := themeOf(env)
 	for _, w := range b.muted {
 		w.Style(t.Text).Color(t.MutedFg)
 	}
@@ -222,7 +222,7 @@ type breadcrumbLink struct {
 	ggui.Interactive
 	label  *widget.TextWidget
 	onTap  func()
-	theme  theme.Theme
+	theme  *theme.Theme
 	motion time.Duration
 	ink    color.Color // what Paint last drew the label in
 }
@@ -238,7 +238,7 @@ func newBreadcrumbLink(label string, onTap func()) *breadcrumbLink {
 // Layout implements ggui.Widget.
 func (l *breadcrumbLink) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	l.Sync()
-	t := theme.Of(env)
+	t := themeOf(env)
 	l.theme, l.motion = t, env.Motion(t.MotionFast)
 	// Paint recolors the label as the pointer crosses it; here it keeps
 	// the color it was last drawn in, so a layout does not undo a hover.
@@ -248,8 +248,8 @@ func (l *breadcrumbLink) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements ggui.Widget.
 func (l *breadcrumbLink) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &l.theme
-	hover := controlkit.Ease(dst, &l.theme, l.Anchor(r), breadcrumbHoverSlot, pick(l.Hovered && !l.IsInert(), 1.0, 0.0), l.motion)
+	t := themeOrDefault(l.theme)
+	hover := controlkit.Ease(dst, t, l.Anchor(r), breadcrumbHoverSlot, pick(l.Hovered && !l.IsInert(), 1.0, 0.0), l.motion)
 	l.ink = t.MutedFg
 	if hover >= 1 {
 		l.ink = t.Fg
@@ -297,7 +297,7 @@ type breadcrumbSeparatorOf struct {
 }
 
 func (s *breadcrumbSeparatorOf) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := theme.Of(env)
+	t := themeOf(env)
 	return ggui.MeasureWidget(s.child, c.Loosen(), env.WithText(t.Text.Merge(ggui.TextStyle{Color: t.MutedFg})))
 }
 
@@ -320,10 +320,10 @@ type moreIcon struct {
 }
 
 func (m *moreIcon) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := theme.Of(env)
+	t := themeOf(env)
 	m.icon.Alt(m.alt(stringsOf(env))).Size(t.IconSize).Color(pick(m.muted, t.MutedFg, t.Fg))
 	m.size = m.icon.Layout(c.Loosen(), env)
-	side := m.side(&t)
+	side := m.side(t)
 	return c.Constrain(ggui.Sz(side, side))
 }
 

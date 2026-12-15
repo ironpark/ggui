@@ -602,7 +602,6 @@ func (s StableWidget) Layout(c Constraints, env Env) Size {
 func (s StableWidget) Paint(dst *Canvas, r Rect) {
 	w := canvasWorld(dst)
 	w.paintSlots = append(w.paintSlots, activeSlot{
-		hash:       slotHash(w.paintSlots, s.id, 0),
 		parent:     s.id,
 		slot:       0,
 		isStable:   true,
@@ -1360,7 +1359,7 @@ func EndParentLayoutIn(env Env, parent any) {
 // for Custom widgets painted inside it, returning a zero-allocation pop function.
 func EnterPaintSlot(parent any, slot int) func() {
 	w := activeWorld()
-	w.paintSlots = append(w.paintSlots, activeSlot{hash: slotHash(w.paintSlots, parent, slot), parent: parent, slot: slot})
+	w.paintSlots = append(w.paintSlots, activeSlot{parent: parent, slot: slot})
 	return popPaintSlot
 }
 

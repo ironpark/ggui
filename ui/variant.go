@@ -11,9 +11,10 @@ import (
 // NewVariant makes more, and Restyle changes one for every control under a
 // theme, which is what editing a variant of a shadcn/ui component does.
 type Variant[S any] struct {
-	name string
-	key  ggui.EnvKey[func(*theme.Theme) S]
-	base func(*theme.Theme) S
+	builtin bool
+	name    string
+	key     ggui.EnvKey[func(*theme.Theme) S]
+	base    func(*theme.Theme) S
 }
 
 // NewVariant makes a variant called name whose look under a theme is
@@ -84,3 +85,23 @@ func (v *Variant[S]) Patch(t *theme.Theme, patch func(*theme.Theme, *S)) *theme.
 
 // String returns the variant's name.
 func (v *Variant[S]) String() string { return v.name }
+
+// Only built-in styles can borrow a shared theme. A user variant or a
+// Restyle/Patch callback may keep or mutate its argument.
+func builtinVariant[S any](name string, style func(*theme.Theme) S) *Variant[S] {
+	v := NewVariant(name, style)
+	v.builtin = true
+	return v
+}
+
+func (v *Variant[S]) controlStyle(t *theme.Theme) S {
+	if style, ok := t.Get(v.key); ok && style != nil {
+		private := *t
+		return style(&private)
+	}
+	if !v.builtin {
+		private := *t
+		return v.base(&private)
+	}
+	return v.base(t)
+}

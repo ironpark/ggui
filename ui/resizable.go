@@ -36,7 +36,7 @@ type ResizableWidget struct {
 	breakpoint                          float64
 	minFirst, minSecond                 float64
 	onChange                            func(float64)
-	theme                               theme.Theme
+	theme                               *theme.Theme
 	env                                 ggui.Env
 	rect, firstRect, secondRect, handle ggui.Rect
 	available, lo, hi, dragOffset       float64
@@ -138,7 +138,7 @@ func (r *ResizableWidget) axis(p ggui.Point) float64 {
 func (r *ResizableWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer r.props.Layout().EndLayout()
 	r.inter.Sync()
-	r.env, r.theme = env, theme.Of(env)
+	r.env, r.theme = env, themeOf(env)
 	r.stacked = !r.vertical && r.breakpoint > 0 && c.MaxW < r.breakpoint
 	vert := r.isVertical()
 	size := c.Constrain(ggui.Sz(bounded(c.MaxW, 320), bounded(c.MaxH, 200)))
@@ -203,7 +203,7 @@ func (r *ResizableWidget) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	r.inter.Hit(dst, handle, r, pick(vert, ggui.CursorShapeNSResize, ggui.CursorShapeEWResize))
 	// The line is the gap between the panes, wherever the grab area was
 	// clamped to.
-	t := &r.theme
+	t := themeOrDefault(r.theme)
 	width := min(t.BorderWidth, pick(vert, rect.Size.H, rect.Size.W))
 	line := ggui.Rct(ggui.Pt(rect.Origin.X+r.firstRect.Size.W, rect.Origin.Y), ggui.Sz(width, rect.Size.H))
 	if vert {

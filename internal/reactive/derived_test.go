@@ -163,3 +163,26 @@ func TestDerivedLayoutVersionSettlesTheMemo(t *testing.T) {
 		t.Fatal("a changed memo kept its layout version")
 	}
 }
+
+func TestDetachedDerivedRetriesAfterPanic(t *testing.T) {
+	s := State(1)
+	fail := false
+	d := Derived(func() int {
+		if fail {
+			panic("retry")
+		}
+		return Get(s)
+	})
+	if Get(d) != 1 {
+		t.Fatal("initial read")
+	}
+	Set(s, 2)
+	fail = true
+	if panicOf(func() { Get(d) }) != "retry" {
+		t.Fatal("expected failed recomputation")
+	}
+	fail = false
+	if Get(d) != 2 {
+		t.Fatal("partial dependency list hid a stale value")
+	}
+}

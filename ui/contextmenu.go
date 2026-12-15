@@ -18,7 +18,7 @@ type ContextMenuWidget struct {
 	at        *ggui.Point
 	localAt   ggui.Point
 	tookPress bool
-	theme     theme.Theme
+	theme     *theme.Theme
 	words     *Strings // the Strings of the last layout
 
 	// entries makes a ContextMenuAt or ContextMenuFunc's entries into lazy as the menu opens.
@@ -252,15 +252,16 @@ func (c *ContextMenuWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	if c.Popup().IsOpen() {
 		c.build()
 	}
-	c.theme = theme.Of(env)
+	c.theme = themeOf(env)
 	c.words = stringsOf(env)
-	t := &c.theme
+	t := c.theme
 	c.menu.chrome(t)
 	return c.Popup().Layout(cs, env)
 }
 
 // Paint implements ggui.Widget.
 func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	th := themeOrDefault(c.theme)
 	if !c.Popup().IsOpen() && c.menu.sub != nil {
 		c.menu.closeSub()
 	}
@@ -284,7 +285,7 @@ func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !c.inter.IsInert() {
 		dst.HitPointer(r, c)
 	}
-	c.inter.FocusRing(dst, r, c.theme.Radius, c.theme.Ring)
+	c.inter.FocusRing(dst, r, th.Radius, th.Ring)
 }
 
 // HandlePointer implements ggui.PointerHandler.

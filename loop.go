@@ -737,7 +737,11 @@ func (l *frameLoop) recordImplicitPaintDep(src reactive.LayoutSource, version ui
 	if l.strictRunning || l.paintRecordFS == nil {
 		return
 	}
-	l.recordPaintDep(l.paintRecordFS.activePaintRect, src, version, false)
+	var bounds Rect
+	if scopes := l.paintRecordFS.scopes; len(scopes) > 0 {
+		bounds = scopes[len(scopes)-1].rect
+	}
+	l.recordPaintDep(bounds, src, version, false)
 }
 
 func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, version uint64, pure bool) {

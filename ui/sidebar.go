@@ -249,7 +249,7 @@ type SidebarWidget struct {
 	pageFg         color.Color // the page's text color, which the palette here replaces
 	reveal         bool        // the highlight moved by key: bring it into view
 
-	theme                  theme.Theme
+	theme                  *theme.Theme
 	env                    ggui.Env
 	rtl                    bool
 	expand                 ggui.Motion
@@ -642,10 +642,10 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.Accent, t.AccentFg = t.SidebarAccent, t.SidebarAccentFg
 	t.Border, t.Ring = t.SidebarBorder, t.SidebarRing
 	env = t.Apply(env)
-	s.theme = theme.Of(env) // t, resolved, shared with the children
+	s.theme = themeOf(env) // t, resolved, shared with the children
 	s.env = env
 	s.rtl = env.Direction() == ggui.DirRTL
-	th := &s.theme
+	th := s.theme
 	if s.rem != nil && s.rem.owner != nil && s.rem.owner != s.token {
 		s.adoptState(s.rem, false)
 		s.adoptedThisFrame = true
@@ -731,7 +731,7 @@ func (s *SidebarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 func (s *SidebarWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := &s.theme
+	t := themeOrDefault(s.theme)
 	right := s.onRight()
 	root, outer := dst, r
 	// A sidebar going off its edge keeps its width and slides under the
@@ -770,7 +770,7 @@ func (s *SidebarWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 // inner edge, a floating card a spacing unit in from outer, or an inset
 // panel on a card backdrop.
 func (s *SidebarWidget) paintSurface(dst *ggui.Canvas, outer ggui.Rect) ggui.Rect {
-	t := &s.theme
+	t := themeOrDefault(s.theme)
 	pad, right := t.Space, s.onRight()
 	panel := outer
 	switch s.variant {
@@ -793,7 +793,7 @@ func (s *SidebarWidget) paintSurface(dst *ggui.Canvas, outer ggui.Rect) ggui.Rec
 // paintColumn paints down panel the header, the list pinned under it, the
 // scrolling middle, the list pinned over the footer, and the footer.
 func (s *SidebarWidget) paintColumn(dst *ggui.Canvas, panel ggui.Rect) {
-	pad := s.theme.Space
+	pad := themeOrDefault(s.theme).Space
 	x, w := panel.Origin.X, panel.Size.W
 	y := panel.Origin.Y
 	if s.header != nil && s.headerH > 0 {
@@ -821,7 +821,7 @@ func (s *SidebarWidget) paintColumn(dst *ggui.Canvas, panel ggui.Rect) {
 // panel: as wide as the expanded sidebar's content and at its leading
 // edge, so it keeps its layout while a rail folds it away.
 func (s *SidebarWidget) foldRect(panel ggui.Rect, top float64, size ggui.Size) ggui.Rect {
-	pad := s.theme.Space
+	pad := themeOrDefault(s.theme).Space
 	full := max(s.fullW-2*pad, 0)
 	return ggui.Rct(ggui.Pt(pick(s.rtl, panel.Origin.X+panel.Size.W-pad-full, panel.Origin.X+pad), top), ggui.Sz(full, size.H))
 }

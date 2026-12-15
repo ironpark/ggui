@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/internal/paragraph"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // Font is a loaded TrueType or OpenType face, usable at any size. Glyphs
@@ -427,3 +428,7 @@ func setEmoji(w *world, c *fontsys.EmojiChoice) {
 func SystemEmojiFont() *Font { return systemEmojiFont() }
 
 var systemEmojiFont = sync.OnceValue(func() *Font { return wrapFont(fontsys.SystemEmoji()) })
+
+// InternalFontGeneration invalidates built-in controls' label measurements
+// when a font or fallback changes.
+func InternalFontGeneration(widgetseal.Token) uint64 { return fontGen() }

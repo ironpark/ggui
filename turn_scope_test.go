@@ -298,3 +298,53 @@ func TestFastGoidActiveOnlyScopesAndUnexportedAmbientEnvContract(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnAllocs(t *testing.T) {
+	s := State(0)
+	i := 0
+	if n := testing.AllocsPerRun(100, func() {
+		i++
+		withUI(nil, nil, func(u UI) { u.Set(s, i) })
+		withRead(Env{}, true, func(r Read) int { return r.Get(s) })
+	}); n != 0 {
+		t.Fatalf("UI.Set and Read.Get allocated %g times per turn", n)
+	}
+}
+
+func TestDerivedTurnAllocs(t *testing.T) {
+	s := State(0)
+	d := Derived(func(r Read) int { return r.Get(s) + 1 })
+	i := 0
+	if n := testing.AllocsPerRun(100, func() {
+		i++
+		reactive.Set(s, i)
+		if reactive.Get(d) != i+1 {
+			t.Fatal("stale derived value")
+		}
+	}); n != 0 {
+		t.Fatalf("Derived recomputation allocated %g times per turn", n)
+	}
+}
+
+func TestTurnGenerationReuse(t *testing.T) {
+	rt := reactive.NewRuntime()
+	var old turnToken
+	for range 2 {
+		dispose := rt.Root(func() {
+			var stack [81]turnToken // 16 scope cells, 64 fallback cells and overflow
+			for i := range stack {
+				stack[i] = newTurnToken()
+				if old.cell != nil && old.cell.Load() == old.gen {
+					t.Fatal("expired generation revived")
+				}
+			}
+			old.expire()
+			for i := len(stack) - 1; i >= 0; i-- {
+				stack[i].mustValid("Read")
+				stack[i].expire()
+			}
+			old = stack[0]
+		})
+		dispose()
+	}
+}

@@ -137,7 +137,7 @@ func (m *MarkdownWidget) Selectable(on bool) *MarkdownWidget {
 // Layout implements Widget.
 func (m *MarkdownWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer m.props.Layout().EndLayout()
-	t := theme.Of(env)
+	t := themeOf(env)
 	base := m.size
 	if base == 0 {
 		base = pick(env.Text().Size > 0, env.Text().Size, t.Text.Size)
@@ -539,7 +539,7 @@ type mdQuote struct {
 	m     *MarkdownWidget
 	props property.Owner
 	body  *mdStack
-	theme theme.Theme
+	theme *theme.Theme
 	bar   float64
 	inset float64
 	rtl   bool
@@ -553,7 +553,7 @@ func (q *mdQuote) update(b markdown.Block) bool {
 
 func (q *mdQuote) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer q.props.Layout().EndLayout()
-	q.theme = theme.Of(env)
+	q.theme = themeOf(env)
 	q.rtl = env.Direction() == ggui.DirRTL
 	q.words = stringsOf(env)
 	q.bar = max(2, 2*q.theme.BorderWidth)
@@ -569,7 +569,7 @@ func (q *mdQuote) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		bar.Origin.X = r.Origin.X + r.Size.W - q.bar
 		body.Origin.X = r.Origin.X
 	}
-	dst.FillRoundRect(bar, q.bar/2, q.theme.Border)
+	dst.FillRoundRect(bar, q.bar/2, themeOrDefault(q.theme).Border)
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Description: q.words.BlockQuote}, func(dst *ggui.Canvas) { dst.Paint(q.body, body) })
 }
 
@@ -591,7 +591,7 @@ type mdList struct {
 	tight   bool
 	items   []*mdItem
 
-	theme theme.Theme
+	theme *theme.Theme
 	env   ggui.Env
 	ink   color.Color // the bullets'
 	markW float64
@@ -641,11 +641,13 @@ func (l *mdList) update(b markdown.Block) bool {
 }
 
 // checkSide is a task's check box's side.
-func (l *mdList) checkSide() float64 { return min(l.theme.ControlSize, l.m.style.base*1.1) }
+func (l *mdList) checkSide() float64 {
+	return min(themeOrDefault(l.theme).ControlSize, l.m.style.base*1.1)
+}
 
 func (l *mdList) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
-	t := theme.Of(env)
+	t := themeOf(env)
 	l.theme, l.env = t, env
 	l.rtl = env.Direction() == ggui.DirRTL
 	base := l.m.style.base
@@ -718,7 +720,7 @@ func (l *mdList) paintMark(dst *ggui.Canvas, r ggui.Rect, it *mdItem) {
 		side := l.checkSide()
 		box := ggui.Rct(ggui.Pt(x(side), mid-side/2), ggui.Sz(side, side))
 		done := it.task == markdown.TaskDone
-		t := &l.theme
+		t := themeOrDefault(l.theme)
 		radius := side / 4
 		if done {
 			dst.FillRoundRect(box, radius, t.Primary)
@@ -757,7 +759,7 @@ type mdTable struct {
 	align []markdown.Align
 	cells [][]*widget.RichTextWidget // the heading row first
 	names [][]string
-	theme theme.Theme
+	theme *theme.Theme
 	colW  []float64
 	rowH  []float64
 	padX  float64
@@ -819,7 +821,7 @@ func (t *mdTable) newRow(r int, align []markdown.Align) []*widget.RichTextWidget
 
 func (t *mdTable) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
-	th := theme.Of(env)
+	th := themeOf(env)
 	t.theme = th
 	t.rtl = env.Direction() == ggui.DirRTL
 	base := t.m.style.base
@@ -904,7 +906,7 @@ func resized(s []float64, n int) []float64 {
 }
 
 func (t *mdTable) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := &t.theme
+	th := themeOrDefault(t.theme)
 	grid := ggui.Rct(r.Origin, ggui.Sz(min(t.width, r.Size.W), r.Size.H))
 	if t.rtl {
 		grid.Origin.X = r.Origin.X + r.Size.W - grid.Size.W
