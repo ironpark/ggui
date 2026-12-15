@@ -192,7 +192,7 @@ func TestCreatePreviewFollowsInheritedThemeAndScrolls(t *testing.T) {
 			if dark.Get() {
 				th = theme.Dark()
 			}
-			return theme.Provide(th, m.build())
+			return theme.ProvideStatic(th, m.build())
 		})
 	}, ggui.Sz(680, 420))
 	defer p.Close()

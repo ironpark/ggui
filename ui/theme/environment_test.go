@@ -72,7 +72,7 @@ func TestLocalThemeMapsCoreStylesAndPreservesPreferences(t *testing.T) {
 		seen = env
 		return c.Constrain(ggui.Sz(10, 10))
 	}, func(*ggui.Canvas, ggui.Rect) {})
-	tree := theme.Provide(local, child)
+	tree := theme.ProvideStatic(local, child)
 	tree.Layout(ggui.Loose(ggui.Sz(100, 100)), parent)
 	if theme.From(seen).Bg != local.Bg || seen.Background() != local.Bg || seen.Spacing() != 13 {
 		t.Fatal("subtree did not receive local theme and core settings")
@@ -118,7 +118,7 @@ func TestLocalThemeKeepsCacheAcrossFrames(t *testing.T) {
 		layouts++
 		return c.Constrain(ggui.Sz(10, 10))
 	}, func(*ggui.Canvas, ggui.Rect) {}))
-	p := ggui.NewProbe(theme.Provide(theme.Dark(), child), ggui.Sz(20, 20))
+	p := ggui.NewProbe(theme.ProvideStatic(theme.Dark(), child), ggui.Sz(20, 20))
 	defer p.Close()
 	p.Frame()
 	// Force an unrelated layout without changing the environment.
@@ -145,7 +145,7 @@ func TestOverrideChangesTokensForASubtreeAndKeepsItsLayoutCached(t *testing.T) {
 		outside = theme.From(env)
 		return ggui.Size{}
 	}, func(*ggui.Canvas, ggui.Rect) {})
-	tree := widget.Column(probe, theme.Override(func(t *theme.Theme) { t.Primary = brand }, ggui.Cached(child)))
+	tree := widget.Column(probe, theme.Override(func(t *theme.Tokens) { t.Primary = brand }, ggui.Cached(child)))
 	p := ggui.NewProbe(tree, ggui.Sz(20, 20))
 	defer p.Close()
 	p.Frame()
@@ -172,7 +172,7 @@ func TestOverrideCachesDerivedThemeAcrossLayouts(t *testing.T) {
 		seen = theme.Of(env)
 		return c.Constrain(ggui.Sz(10, 10))
 	}, func(*ggui.Canvas, ggui.Rect) {})
-	tree := theme.Override(func(th *theme.Theme) {
+	tree := theme.Override(func(th *theme.Tokens) {
 		overrides++
 		th.Primary = brand
 	}, child)

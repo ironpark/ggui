@@ -49,7 +49,7 @@ func chatSurface(content ggui.Widget, maxWidth ...float64) ggui.Widget {
 	if len(maxWidth) > 0 {
 		width = maxWidth[0]
 	}
-	scene := widget.Row(widget.Spacer(), widget.Box(theme.Provide(t, content)).Width(width), widget.Spacer())
+	scene := widget.Row(widget.Spacer(), widget.Box(theme.ProvideStatic(t, content)).Width(width), widget.Spacer())
 	return widget.Box(widget.Padding(scene, 24, 20, 32, 20)).Fill(t.Bg).Radius(12)
 }
 

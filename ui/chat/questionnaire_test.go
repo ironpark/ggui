@@ -308,7 +308,7 @@ func TestQuestionChoiceKeptPartsFollowTheTheme(t *testing.T) {
 	q := chat.Questionnaire(ggui.State(chat.QuestionAnswers{}), chat.Question{Name: "q", Title: "Pick", Choices: options})
 	scale := ggui.State(1.)
 	m := &measuredWidget{Widget: q}
-	p := ggui.NewProbe(theme.Provide(theme.Default(), ggui.Reactive(func() ggui.Widget {
+	p := ggui.NewProbe(theme.ProvideStatic(theme.Default(), ggui.Reactive(func() ggui.Widget {
 		return ggui.Provide(ggui.TextScaleKey, scale.Get(), ggui.Widget(m))
 	})), ggui.Sz(500, 4000))
 	defer p.Close()

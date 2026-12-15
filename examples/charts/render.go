@@ -38,7 +38,7 @@ func (g *renderGame) step() (done bool, err error) {
 	var w ggui.Widget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		w = chartCard(e)
-		return theme.Provide(th, w)
+		return theme.ProvideStatic(th, w)
 	}, ggui.Sz(480, 420))
 	p.Frame()
 	defer p.Close()

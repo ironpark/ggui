@@ -24,10 +24,6 @@ var (
 	MonoKey    = ggui.NewEnvKey[ggui.TextStyle]("ui mono")
 )
 
-// Importing theme installs the default UI environment. Applications can replace
-// it with Set, Bind, or ggui.SetEnv before their first frame.
-func init() { Set(Default()) }
-
 // From returns a fresh copy of the theme inherited by env, or the default
 // light theme, safe for the caller to customize. Use Of when reading without
 // modifying tokens.
@@ -182,26 +178,61 @@ func BindMode(mode ggui.Readable[Mode], dark, light *Theme) func() {
 	return Bind(ggui.Combine(mode, ggui.SystemDark(), Mode.Dark), dark, light)
 }
 
-// Provide applies a theme to a subtree at layout time.
-func Provide(t *Theme, child ggui.Widget) *ggui.EnvWidget {
-	return ggui.WithEnv(t.Apply, child)
+// Provide reactively applies the theme from src to child's subtree at layout
+// time. Changing src switches the subtree's theme without rebuilding child.
+func Provide(src ggui.Source[*Theme], child ggui.Widget) *ggui.EnvWidget {
+	if src == nil {
+		return ProvideStatic(nil, child)
+	}
+	return ggui.WithEnv(func(env ggui.Env) ggui.Env {
+		t := src.Get()
+		if t == nil {
+			t = defaultTheme()
+		}
+		return t.Apply(env)
+	}, child)
 }
 
-// Override changes some tokens of the theme the subtree inherits, as a CSS
-// variable set on an element does. Tokens that follow the ones fn changes
-// follow them here too:
+// ProvideStatic applies a fixed theme t to child's subtree at layout time.
+func ProvideStatic(t *Theme, child ggui.Widget) *ggui.EnvWidget {
+	if t == nil {
+		t = defaultTheme()
+	}
+	resolved := t.Resolve()
+	return ggui.WithEnv(resolved.applyResolved, child)
+}
+
+// With applies a fixed theme t to child's subtree at layout time.
+// It is equivalent to ProvideStatic.
+func With(t *Theme, child ggui.Widget) *ggui.EnvWidget {
+	return ProvideStatic(t, child)
+}
+
+// Override reactively changes tokens of the theme the subtree inherits, as a
+// CSS variable set on an element does. Signals read inside fn are tracked
+// automatically so changing them updates the subtree without rebuilding child.
+// Tokens that follow the ones fn changes follow them here too, and explicit
+// layout.Px(0) radii are preserved:
 //
-//	theme.Override(func(t *theme.Theme) { t.Primary = brand }, form)
-func Override(fn func(*Theme), child ggui.Widget) *ggui.EnvWidget {
-	var from, derived *Theme
+//	theme.Override(func(tk *theme.Tokens) {
+//		tk.Primary = accent.Get()
+//		tk.RadiusLg = layout.Px(0)
+//	}, form)
+func Override(fn func(*Tokens), child ggui.Widget) *ggui.EnvWidget {
+	if fn == nil {
+		return ggui.WithEnv(func(env ggui.Env) ggui.Env { return env }, child)
+	}
+	var from *Theme
+	var derived *ggui.DerivedValue[*Theme]
 	return ggui.WithEnv(func(env ggui.Env) ggui.Env {
 		cur := Of(env)
 		if cur != from || derived == nil {
-			t := cur.Clone()
-			fn(t)
-			t.resolveInPlace()
-			from, derived = cur, t
+			parent := cur
+			from = cur
+			derived = ggui.Derived(func(ggui.Read) *Theme {
+				return parent.Derive(fn)
+			})
 		}
-		return derived.applyResolved(env)
+		return derived.Get().applyResolved(env)
 	}, child)
 }

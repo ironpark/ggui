@@ -111,7 +111,7 @@ func TestTextFieldGhostOmitsChromeAndPreservesEditing(t *testing.T) {
 	}
 
 	var normalCovered, ghostCovered bool
-	root := theme.Provide(theme.Dark(), widget.Column(
+	root := theme.ProvideStatic(theme.Dark(), widget.Column(
 		probeCover(normal, &normalCovered),
 		probeCover(ghost, &ghostCovered),
 	).Gap(12))

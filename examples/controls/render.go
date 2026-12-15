@@ -38,7 +38,7 @@ func (g *controlsRender) step() (done bool, err error) {
 	var demo controlDemo
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		demo = buildControl(name)
-		return theme.Provide(th, demo.Widget)
+		return theme.ProvideStatic(th, demo.Widget)
 	}, ggui.Sz(float64(width), 520))
 	defer p.Close()
 	p.Frame()

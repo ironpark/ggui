@@ -302,20 +302,12 @@ func (c Config) applyIcons(t *Theme) {
 	t.ext = node.(*tokenNode)
 }
 
-// invertedMenus keeps the dark theme each recipe's inverted menus draw
-// under, one per recipe, so that its light themes stay equal.
-var invertedMenus sync.Map // Config -> *Theme
-
-// invertedMenu is the dark theme of c for its menus.
+// invertedMenu builds a fresh immutable dark theme of c for its inverted menus,
+// avoiding any shared global mutable cache pointer.
 func invertedMenu(c Config) *Theme {
-	if t, ok := invertedMenus.Load(c); ok {
-		return t.(*Theme)
-	}
 	d := c
 	d.MenuColor = MenuColorDefault
-	menu := d.For(true)
-	t, _ := invertedMenus.LoadOrStore(c, menu)
-	return t.(*Theme)
+	return d.For(true)
 }
 
 // Menu is the theme a menu's panel and rows draw under: t itself, or, for

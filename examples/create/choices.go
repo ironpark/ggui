@@ -34,9 +34,9 @@ func choice[T comparable](m *model, slot int, label string, value ggui.Binding[T
 	).Gap(4).Align(widget.AlignCenter)
 	selectWidget := ui.Select(value).Options(options).Format(format).Name(label).
 		AlignItemWithTrigger(false).TriggerContent(face).Key("setting-" + label)
-	styled := theme.Override(func(t *theme.Theme) {
+	styled := theme.Override(func(t *theme.Tokens) {
 		t.FieldPad = ggui.Insets(8, 10)
-		t.Radius = 10
+		t.Radius = ggui.Px(10)
 	}, selectWidget)
 	lock := ui.ButtonWith(lockMark(m, slot), func() {
 		v := ggui.Peek(m.locked)

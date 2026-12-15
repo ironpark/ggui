@@ -427,7 +427,7 @@ func TestTooltipWaitsForTheThemesDelay(t *testing.T) {
 	th.TooltipDelay = 500 * time.Millisecond
 	a := ui.Tooltip(widget.EmptyBox().Size(50, 50), "first")
 	b := ui.Tooltip(widget.EmptyBox().Size(50, 50), "second")
-	p := ggui.NewProbe(theme.Provide(th, widget.Column(a, b, widget.Spacer())), ggui.Sz(100, 200))
+	p := ggui.NewProbe(theme.ProvideStatic(th, widget.Column(a, b, widget.Spacer())), ggui.Sz(100, 200))
 	defer p.Close()
 	shown := func(s string) bool {
 		_, ok := p.Semantics().Find(ggui.RoleText, s)

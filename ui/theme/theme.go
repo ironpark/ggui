@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -135,6 +136,20 @@ type Theme struct {
 	auto  followed   // what Resolve filled in last; see Resolve
 	style Style      // whose proportions the radii follow Radius in; "" is Nova
 	menu  *Theme     // what Menu returns, nil for the theme itself
+	id    uint64     // unique immutable version/ID assigned on resolution
+}
+
+var themeID atomic.Uint64
+
+func nextThemeID() uint64 { return themeID.Add(1) }
+
+// ID returns the unique immutable version identifier assigned to this resolved
+// Theme, or 0 for a nil or unresolved literal Theme.
+func (t *Theme) ID() uint64 {
+	if t == nil {
+		return 0
+	}
+	return t.id
 }
 
 // tokenNode is one extension token; the list is shared between the themes
@@ -146,12 +161,13 @@ type tokenNode struct {
 }
 
 // Clone returns a shallow copy of t that can be customized without affecting t.
-// A nil receiver returns Default.
+// A nil receiver returns Default. Prefer Tokens/Derive for value-based edits.
 func (t *Theme) Clone() *Theme {
 	if t == nil {
 		return Default()
 	}
 	c := *t
+	c.id = nextThemeID()
 	return &c
 }
 
@@ -170,14 +186,15 @@ func (t *Theme) Equal(other *Theme) (same bool) {
 			same = false
 		}
 	}()
-	if t.ext == other.ext && t.menu == other.menu {
-		return *t == *other
+	if t.ext != other.ext && !equalTokens(t.ext, other.ext) {
+		return false
 	}
-	if !equalTokens(t.ext, other.ext) || !t.menu.Equal(other.menu) {
+	if t.menu != other.menu && !t.menu.Equal(other.menu) {
 		return false
 	}
 	a, b := *t, *other
 	a.ext, b.ext, a.menu, b.menu = nil, nil, nil, nil
+	a.id, b.id = 0, 0
 	return a == b
 }
 
@@ -455,6 +472,8 @@ func (t *Theme) setRadius(base float64) {
 		*p = 0
 	}
 	t.auto.radii = [nRadii]float64{}
+	t.auto.radiiAuto = [nRadii]bool{}
+	t.auto.radiiPinned = [nRadii]bool{}
 }
 
 // styleName is the Style t's radii follow Radius in.
@@ -473,21 +492,18 @@ func snap(v float64) float64 { return math.Round(v*1e6) / 1e6 }
 // It is a value, so equal themes stay equal and an Env holding one is
 // reused across layouts.
 type followed struct {
-	colors [nFollowers]color.Color
-	radii  [nRadii]float64
+	colors      [nFollowers]color.Color
+	radii       [nRadii]float64
+	radiiAuto   [nRadii]bool // true when radii[i] was auto-filled by Resolve
+	radiiPinned [nRadii]bool // true when radii[i] was explicitly pinned (including 0px)
+	sizesPinned [3]bool      // ControlSize, IconSize, MenuWidth pinned via Tokens
 }
 
 // Resolve returns a copy of t with the tokens that follow others filled in,
 // and gives every unset color with nothing to follow, and every unset size a
 // control cannot do without, Default's value. A token still holding the value
-// an earlier Resolve gave it follows its source again, so
-//
-//	t := theme.Default()
-//	t.Primary = brand
-//	theme.Set(t) // PrimaryHover and Selection follow brand
-//
-// A radius left at zero follows Radius, so a square corner in a rounded
-// theme is a Radius of zero rather than one of the others.
+// an earlier Resolve gave it follows its source again, while a radius or size
+// pinned through Tokens (including layout.Px(0)) stays pinned across Resolve.
 //
 // Apply resolves the theme it applies, so only code that reads a derived
 // token from a theme it changed itself needs to call Resolve.
@@ -504,12 +520,13 @@ func (t *Theme) resolveInPlace() {
 		}
 	}
 	for i, p := range t.radii() {
-		if t.auto.radii[i] != 0 && *p == t.auto.radii[i] {
+		if !t.auto.radiiPinned[i] && t.auto.radiiAuto[i] && *p == t.auto.radii[i] {
 			*p = 0
 		}
 	}
 	t.fillUnset()
 	var a followed
+	a.sizesPinned = t.auto.sizesPinned
 	for i, f := range followers {
 		if p := f.field(t); *p == nil {
 			*p = f.from(t)
@@ -521,15 +538,23 @@ func (t *Theme) resolveInPlace() {
 		base = t.Radius / steps.control
 	}
 	for i, p := range t.radii() {
+		if t.auto.radiiPinned[i] {
+			a.radiiPinned[i] = true
+			continue
+		}
 		if *p == 0 {
 			*p = snap(base * steps.follow[i])
 			if i == stepLg && steps.lgMax != 0 {
 				*p = min(*p, steps.lgMax)
 			}
 			a.radii[i] = *p
+			a.radiiAuto[i] = true
+		} else {
+			a.radiiPinned[i] = true
 		}
 	}
 	t.auto = a
+	t.id = nextThemeID()
 }
 
 // pin marks the follower at p as set, so it keeps its value even if that
@@ -548,8 +573,14 @@ func (t *Theme) fillUnset() {
 	colors := []*color.Color{&t.Bg, &t.Fg, &t.Primary, &t.PrimaryFg, &t.Secondary, &t.Muted, &t.MutedFg,
 		&t.Destructive, &t.DestructiveFg, &t.Border, &t.Ring, &t.Scrim}
 	sizes := []*float64{&t.ControlSize, &t.IconSize, &t.MenuWidth}
-	if slices.ContainsFunc(colors, func(p *color.Color) bool { return *p == nil }) ||
-		slices.ContainsFunc(sizes, func(p *float64) bool { return *p == 0 }) {
+	needSize := false
+	for i, p := range sizes {
+		if *p == 0 && !t.auto.sizesPinned[i] {
+			needSize = true
+			break
+		}
+	}
+	if slices.ContainsFunc(colors, func(p *color.Color) bool { return *p == nil }) || needSize {
 		d := lightBase()
 		for i, v := range []color.Color{d.Bg, d.Fg, d.Primary, d.PrimaryFg, d.Secondary, d.Muted, d.MutedFg,
 			d.Destructive, d.DestructiveFg, d.Border, d.Ring, d.Scrim} {
@@ -558,7 +589,7 @@ func (t *Theme) fillUnset() {
 			}
 		}
 		for i, v := range []float64{d.ControlSize, d.IconSize, d.MenuWidth} {
-			if *sizes[i] == 0 {
+			if *sizes[i] == 0 && !t.auto.sizesPinned[i] {
 				*sizes[i] = v
 			}
 		}

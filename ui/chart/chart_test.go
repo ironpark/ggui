@@ -1052,7 +1052,7 @@ func TestChartStringsLocalization(t *testing.T) {
 // A chart laid out again at a width one pixel apart, as a window resize does:
 // what keeping its labels across layouts saves.
 func BenchmarkRelayoutChart(b *testing.B) {
-	p := ggui.NewProbe(theme.Provide(theme.Default(), Line(chartTestData(), chartTestConfig).Animation(0)), ggui.Sz(800, 240))
+	p := ggui.NewProbe(theme.ProvideStatic(theme.Default(), Line(chartTestData(), chartTestConfig).Animation(0)), ggui.Sz(800, 240))
 	defer p.Close()
 	p.Frame()
 	b.ReportAllocs()

@@ -68,6 +68,9 @@ type AppConfig struct {
 	// ID is the stable application identifier (e.g. "com.example.editor") used
 	// for persisted window placements and platform identification.
 	ID string
+	// Env optionally transforms the app's initial root environment (for example
+	// theme.Default().Apply) during app setup before the first frame.
+	Env func(Env) Env
 }
 
 // App is the process's GUI: the event loop and the windows it drives. New and
@@ -157,6 +160,12 @@ func NewApp(appCfg AppConfig, winCfg Config, build Builder) *App {
 		id = winCfg.AppID
 	}
 	a := &App{rt: rt, appID: id}
+	if appCfg.Env != nil {
+		envFn := appCfg.Env
+		a.Setup(func() {
+			SetEnv(envFn(Untrack(UseEnv)))
+		})
+	}
 	a.main = newWindow(a, rt, winCfg, build)
 	a.windows = []*Window{a.main}
 	w := worldOf(rt)

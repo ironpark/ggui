@@ -27,7 +27,7 @@ func TestBubbleVariantsHoverOnTheirOwnSurfaces(t *testing.T) {
 			{"destructive", (*BubbleWidget).Destructive, fade(th.Destructive, pick(dark, .3, .2))},
 		} {
 			b := tc.set(Bubble(widget.Text("hi")).Action("Reply", func() {}))
-			p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, theme.Provide(th, b)), ggui.Sz(300, 80))
+			p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, theme.ProvideStatic(th, b)), ggui.Sz(300, 80))
 			p.Frame()
 			p.Move(ggui.Pt(8, 8))
 			p.Frame()

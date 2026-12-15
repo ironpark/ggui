@@ -124,7 +124,7 @@ func BenchmarkRelayoutSelects(b *testing.B) {
 	for range 20 {
 		widgets = append(widgets, Select(ggui.State("alpha")).Options([]string{"alpha", "beta", "gamma"}))
 	}
-	p := ggui.NewProbe(theme.Provide(theme.Default(), widget.Column(widgets...)), ggui.Sz(800, 2000))
+	p := ggui.NewProbe(theme.ProvideStatic(theme.Default(), widget.Column(widgets...)), ggui.Sz(800, 2000))
 	defer p.Close()
 	p.Frame()
 	b.ReportAllocs()
@@ -143,7 +143,7 @@ func TestKeptThemeFollowsAThemeSwitch(t *testing.T) {
 	dark := ggui.State(false)
 	b := Button("Go", nil)
 	p := ggui.NewProbe(ggui.Reactive(func() ggui.Widget {
-		return theme.Provide(pick(dark.Get(), theme.Dark(), theme.Default()), ggui.Widget(b))
+		return theme.ProvideStatic(pick(dark.Get(), theme.Dark(), theme.Default()), ggui.Widget(b))
 	}), ggui.Sz(200, 60))
 	defer p.Close()
 	p.Frame()

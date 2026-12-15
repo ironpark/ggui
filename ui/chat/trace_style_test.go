@@ -24,7 +24,7 @@ func TestTraceStatusColorsEveryVariantWithoutTintingDetails(t *testing.T) {
 				TraceStep{ID: "action", Title: "Action", Status: status, OnActivate: func() {}},
 				TraceStep{ID: "disclosure", Title: "Disclosure", Status: status, Details: details},
 			).Expanded(map[string]bool{"disclosure": true})
-			p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, theme.Provide(th, widget.Column(trace))), ggui.Sz(300, 300))
+			p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, theme.ProvideStatic(th, widget.Column(trace))), ggui.Sz(300, 300))
 			p.Frame()
 			for id, row := range trace.rows {
 				// A line is muted until the pointer is over it, and a failed
@@ -61,7 +61,7 @@ func TestTraceLineTurnsForegroundUnderThePointer(t *testing.T) {
 		TraceStep{ID: "open", Title: "Open", Details: widget.Text("Details")},
 		TraceStep{ID: "failed", Title: "Failed", Status: TraceFailed, OnActivate: func() {}},
 	)
-	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, theme.Provide(th, widget.Column(trace))), ggui.Sz(300, 300))
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, theme.ProvideStatic(th, widget.Column(trace))), ggui.Sz(300, 300))
 	p.Frame()
 	defer p.Close()
 	for id, want := range map[string]color.Color{"plain": th.MutedFg, "open": th.Fg, "failed": th.Destructive} {
@@ -146,7 +146,7 @@ func TestTraceStepIconLeadsItsTitle(t *testing.T) {
 		TraceStep{ID: "plain", Title: "Read file"},
 		TraceStep{ID: "icon", Title: "Read file", Icon: "file"},
 	)
-	p := ggui.NewProbe(theme.Provide(th, widget.Column(trace)), ggui.Sz(300, 200))
+	p := ggui.NewProbe(theme.ProvideStatic(th, widget.Column(trace)), ggui.Sz(300, 200))
 	defer p.Close()
 	p.Frame()
 	plain, icon := trace.rows["plain"], trace.rows["icon"]
