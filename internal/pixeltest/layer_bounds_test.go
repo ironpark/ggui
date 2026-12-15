@@ -46,3 +46,31 @@ func TestALayerBoundedToItsRectShowsAsTheWholeWindowsDoes(t *testing.T) {
 		}
 	}
 }
+
+// Charts draw paths in local coordinates and translate them into the plot.
+// The source can lie entirely above the scroll viewport in window coordinates.
+type translatedPlot struct{ widgetseal.Impl }
+
+func (translatedPlot) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
+	return c.Constrain(ggui.Sz(100, 40))
+}
+
+func (translatedPlot) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Clip(r).Transform(ggui.Affine{}.Translate(r.Origin.X, r.Origin.Y), func(layer *ggui.Canvas) {
+		layer.FillRect(ggui.Rct(ggui.Point{}, r.Size), red)
+	})
+}
+
+func TestScrolledTransformMatchesWholeFrame(t *testing.T) {
+	frames := sameAsWhole(t, ggui.Sz(200, 240), func() (ggui.Builder, func(*ggui.WindowProbe)) {
+		return func() ggui.Widget {
+				content := widget.Column(widget.EmptyBox().Size(100, 30), translatedPlot{}, widget.EmptyBox().Size(100, 200))
+				return topLeft(widget.Column(widget.EmptyBox().Size(100, 100), widget.Box(widget.Scroll(content)).Size(120, 100)))
+			}, func(p *ggui.WindowProbe) {
+				p.Scroll(ggui.Pt(50, 150), ggui.Pt(0, -1))
+			}
+	})
+	if frames[0].Painted != ggui.FrameContained {
+		t.Fatalf("scroll painted %v, want contained", frames[0].Painted)
+	}
+}

@@ -355,7 +355,8 @@ func (c *Canvas) Transform(m Affine, paint func(dst *Canvas)) {
 // region would show it moved from what lies around it. The region's clip
 // cuts the composite all the same.
 func (c *Canvas) transformArea(inverse Affine) (image.Rectangle, bool) {
-	shown := Rct(Point{}, c.Size())
+	window := Rct(Point{}, c.Size())
+	shown := window
 	if c.clipped {
 		shown = c.clip
 	}
@@ -368,14 +369,16 @@ func (c *Canvas) transformArea(inverse Affine) (image.Rectangle, bool) {
 	}
 	dest := shown
 	if c.space == nil || c.space.affine().IsIdentity() {
-		dest = Rct(Point{}, c.Size())
+		dest = window
 		if lc, ok := c.enclosingLayoutClip(); ok {
 			dest = dest.Intersect(lc)
 		}
 	}
 	area := c.physical(inverse.Bounds(dest).Grow(c.dp(2)))
-	if window := c.root().Image; window != nil {
-		area = area.Intersect(window.Bounds())
+	if c.root().Image != nil {
+		// A contained frame's root image covers only the destination
+		// damage. The source can lie outside it before the transform.
+		area = area.Intersect(c.physical(window))
 	}
 	return area, !area.Empty()
 }
