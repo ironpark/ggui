@@ -16,5 +16,6 @@ require (
 require (
 	github.com/ebitengine/hideconsole v1.0.0 // indirect
 	github.com/gogpu/naga v0.22.8 // indirect
+	github.com/ironpark/homun v0.2.1-0.20261215133311-699f3c6a5aa1 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 )
