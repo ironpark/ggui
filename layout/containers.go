@@ -213,21 +213,44 @@ func (e EdgeInsets) Horizontal() float64 { return e.Left + e.Right }
 // Vertical returns the top and bottom padding together.
 func (e EdgeInsets) Vertical() float64 { return e.Top + e.Bottom }
 
+func (e EdgeInsets) sanitize() EdgeInsets {
+	return EdgeInsets{
+		Top:    sanitizeNonNegFinite(e.Top),
+		Right:  sanitizeNonNegFinite(e.Right),
+		Bottom: sanitizeNonNegFinite(e.Bottom),
+		Left:   sanitizeNonNegFinite(e.Left),
+	}
+}
+
+func shrinkBound(bound, inset float64) float64 {
+	if math.IsInf(bound, 1) {
+		return bound
+	}
+	return max(bound-inset, 0)
+}
+
 // Shrink removes padding from the constraint bounds, flooring at zero and
 // preserving Hug intent.
 func (e EdgeInsets) Shrink(c Constraints) Constraints {
+	e = e.sanitize()
+	h := e.Left + e.Right
+	v := e.Top + e.Bottom
 	return Constraints{
-		MinW: max(c.MinW-e.Horizontal(), 0),
-		MinH: max(c.MinH-e.Vertical(), 0),
-		MaxW: max(c.MaxW-e.Horizontal(), 0),
-		MaxH: max(c.MaxH-e.Vertical(), 0),
+		MinW: shrinkBound(sanitizeNonNegFinite(c.MinW), h),
+		MinH: shrinkBound(sanitizeNonNegFinite(c.MinH), v),
+		MaxW: shrinkBound(sanitizeMax(c.MaxW), h),
+		MaxH: shrinkBound(sanitizeMax(c.MaxH), v),
 		Hug:  c.Hug,
 	}
 }
 
 // Inflate grows size by the padding.
 func (e EdgeInsets) Inflate(size Size) Size {
-	return Size{W: size.W + e.Horizontal(), H: size.H + e.Vertical()}
+	e = e.sanitize()
+	return Size{
+		W: sanitizeNonNegFinite(size.W) + e.Left + e.Right,
+		H: sanitizeNonNegFinite(size.H) + e.Top + e.Bottom,
+	}
 }
 
 // BoxStyle sets padding and optional fixed dimensions or maximums, including
@@ -240,7 +263,7 @@ type BoxStyle struct {
 // Box measures one child, or no child when measure is nil. Its rectangle starts
 // inside the padding. Decoration and clipping are the caller's responsibility.
 func Box(c Constraints, style BoxStyle, measure MeasureFunc) SingleResult {
-	pad := style.Padding
+	pad := style.Padding.sanitize()
 	width, height := capped(style.Width, style.MaxWidth), capped(style.Height, style.MaxHeight)
 	inner := pad.Shrink(c).Loosen()
 	if style.MaxWidth > 0 {

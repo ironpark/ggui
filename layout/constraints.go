@@ -76,14 +76,20 @@ func (c Constraints) Constrain(s Size) Size {
 }
 
 func clamp(v, lo, hi float64) float64 {
-	if math.IsNaN(lo) || lo < 0 {
+	if math.IsNaN(lo) || math.IsInf(lo, 0) || lo < 0 {
 		lo = 0
 	}
 	if math.IsNaN(hi) || hi < 0 {
 		hi = 0
 	}
-	if math.IsNaN(v) {
+	if math.IsNaN(v) || math.IsInf(v, -1) {
 		v = lo
+	} else if math.IsInf(v, 1) {
+		if math.IsInf(hi, 1) {
+			v = lo
+		} else {
+			v = hi
+		}
 	}
 	if v > hi {
 		v = hi

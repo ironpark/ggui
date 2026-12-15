@@ -97,6 +97,9 @@ func baselineOrBottom(m Measurement) float64 {
 func (s *Scratch) Flow(c Constraints, f FlowStyle, items []Item, measure MeasureFunc) Result {
 	f.Gap = sanitizeNonNegFinite(f.Gap)
 	n := len(items)
+	if n > 1 && math.IsInf(f.Gap*float64(n-1), 1) {
+		f.Gap = 0
+	}
 	s.reset(n)
 	s.mainBounds = slices.Grow(s.mainBounds[:0], n)[:n]
 	mainHug := (c.Hug & f.Axis.HugAxis()) != AxisNone
@@ -152,22 +155,30 @@ type flowSpace struct {
 	flexible        bool
 }
 
+func remSpace(budget, used float64) float64 {
+	if math.IsInf(budget, 1) {
+		return budget
+	}
+	if math.IsNaN(used) || math.IsInf(used, 1) {
+		return 0
+	}
+	return max(budget-used, 0)
+}
+
 // measureRigid measures each rigid child against the remaining main
 // space, in input order, and returns the space the flexible children
 // share.
 func (s *Scratch) measureRigid(f FlowStyle, items []Item, measure MeasureFunc, b flowBounds) flowSpace {
 	space := flowSpace{gaps: f.Gap * float64(max(len(items)-1, 0)), present: len(items), flexible: !math.IsInf(b.mainMax, 1)}
-	used := space.gaps
+	childrenUsed := 0.0
 	// settle takes child i's measurement out of what is left, and its gap
 	// with it when it is absent.
 	settle := func(i int, m Measurement) {
 		s.measured[i] = m
-		used += sanitizeNonNegFinite(f.main(m.Size))
+		childrenUsed += sanitizeNonNegFinite(f.main(m.Size))
 		if m.Absent {
 			space.present--
-			settled := f.Gap * float64(max(space.present-1, 0))
-			used += settled - space.gaps
-			space.gaps = settled
+			space.gaps = f.Gap * float64(max(space.present-1, 0))
 		}
 	}
 	shrinking := false
@@ -178,7 +189,7 @@ func (s *Scratch) measureRigid(f FlowStyle, items []Item, measure MeasureFunc, b
 		case item.shrinks() && space.flexible:
 			shrinking = true
 		default:
-			s.mainBounds[i] = [2]float64{0, max(b.mainMax-used, 0)}
+			s.mainBounds[i] = [2]float64{0, remSpace(b.mainMax, childrenUsed+space.gaps)}
 			settle(i, measure(i, f.constraints(0, s.mainBounds[i][1], b.crossMin, b.crossMax).Hugging(f.Axis.HugAxis()|b.crossHug)))
 		}
 	}
@@ -186,33 +197,32 @@ func (s *Scratch) measureRigid(f FlowStyle, items []Item, measure MeasureFunc, b
 		// Each is offered all that the rigid children left, not what the
 		// shrinking ones before it left: what it asks for is what the
 		// excess is shared by.
-		rigid := used
+		rigidChildren := childrenUsed
 		for i, item := range items {
 			if item.shrinks() {
-				before := used
-				left := max(b.mainMax-rigid, 0)
+				left := remSpace(b.mainMax, rigidChildren+space.gaps)
 				s.mainBounds[i] = [2]float64{0, left}
 				settle(i, measure(i, f.constraints(0, left, b.crossMin, b.crossMax).Hugging(f.Axis.HugAxis()|b.crossHug)))
-				if s.measured[i].Absent {
-					rigid += used - before // the gap it took with it
-				}
 			}
 		}
 		// One measured before an absent one after it was offered less by
 		// that one's gap: it is asked again when the offer held it back.
-		if left := max(b.mainMax-rigid, 0); left > 0 {
+		if left := remSpace(b.mainMax, rigidChildren+space.gaps); left > 0 {
 			for i, item := range items {
-				at := f.main(s.measured[i].Size)
+				at := sanitizeNonNegFinite(f.main(s.measured[i].Size))
 				if item.shrinks() && !s.measured[i].Absent && s.mainBounds[i][1] < left && at >= s.mainBounds[i][1] {
 					s.mainBounds[i] = [2]float64{0, left}
 					s.measured[i] = measure(i, f.constraints(0, left, b.crossMin, b.crossMax).Hugging(f.Axis.HugAxis()|b.crossHug))
-					used += f.main(s.measured[i].Size) - at
+					childrenUsed += sanitizeNonNegFinite(f.main(s.measured[i].Size)) - at
 				}
 			}
 		}
+		used := childrenUsed + space.gaps
 		used -= s.shrink(f, items, measure, b, used-b.mainMax)
+		space.free = remSpace(b.mainMax, used)
+		return space
 	}
-	space.free = max(b.mainMax-used, 0)
+	space.free = remSpace(b.mainMax, childrenUsed+space.gaps)
 	return space
 }
 
@@ -237,20 +247,20 @@ func (item Item) shrinks() bool {
 // of its own, gives what it can: the others share what either could not
 // give, as CSS flex-shrink has it. It returns how much they gave up.
 func (s *Scratch) shrink(f FlowStyle, items []Item, measure MeasureFunc, b flowBounds, excess float64) float64 {
-	if excess <= 0 {
+	if math.IsNaN(excess) || excess <= 0 {
 		return 0
 	}
 	// A child's size is taken as told when it is within this of it.
 	const slack = 1e-3
 	s.giving = slices.Grow(s.giving[:0], len(items))[:len(items)]
 	for i, item := range items {
-		asked := f.main(s.measured[i].Size)
+		asked := sanitizeNonNegFinite(f.main(s.measured[i].Size))
 		s.giving[i] = giving{asked: asked, fixed: !item.shrinks() || s.measured[i].Absent || asked <= 0}
 	}
 	at := func(i int, target float64) float64 {
 		s.mainBounds[i] = [2]float64{0, target}
 		s.measured[i] = measure(i, f.constraints(0, target, b.crossMin, b.crossMax).Hugging(f.Axis.HugAxis()|b.crossHug))
-		return f.main(s.measured[i].Size)
+		return sanitizeNonNegFinite(f.main(s.measured[i].Size))
 	}
 	gave := 0.0
 	// Each round settles a child or is the last, so there are no more
@@ -368,17 +378,24 @@ func (s *Scratch) place(f FlowStyle, c Constraints, b flowBounds, space flowSpac
 	lead, between := s.leading(f, size, content, space)
 	pos := lead
 	for i, m := range s.measured {
-		crossOff := (f.cross(size) - f.cross(m.Size)) * f.Align.Fraction()
+		mSize := Size{W: sanitizeNonNegFinite(m.Size.W), H: sanitizeNonNegFinite(m.Size.H)}
+		crossOff := (f.cross(size) - f.cross(mSize)) * f.Align.Fraction()
 		if baseline {
 			crossOff = above - baselineOrBottom(m)
 		}
 		off := f.Axis.Point(pos, crossOff)
 		if f.Direction == RTL {
-			off.X = size.W - off.X - m.Size.W
+			rtlX := size.W - off.X - mSize.W
+			if math.IsInf(rtlX, 0) || math.IsNaN(rtlX) {
+				rtlX = 0
+			}
+			off.X = rtlX
 		}
-		s.rects[i] = Rect{Origin: off, Size: m.Size}
+		s.rects[i] = Rect{Origin: off, Size: mSize}
 		if !m.Absent {
-			pos += f.main(m.Size) + between
+			if next := pos + f.main(mSize) + between; !math.IsInf(next, 0) && !math.IsNaN(next) {
+				pos = next
+			}
 		}
 	}
 	return s.result(size)

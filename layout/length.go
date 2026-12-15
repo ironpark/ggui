@@ -12,9 +12,9 @@ type Length struct {
 // Auto represents an unset dimension that sizes from content or parent bounds.
 var Auto = Length{}
 
-// Px returns an explicit logical-pixel Length. Negative or NaN inputs clamp to 0.
+// Px returns an explicit logical-pixel Length. Non-finite or negative inputs clamp to 0.
 func Px(v float64) Length {
-	if math.IsNaN(v) || v < 0 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 		v = 0
 	}
 	return Length{val: v, set: true}
@@ -46,33 +46,29 @@ func (l Limits) HasExplicitCap() bool {
 // even when parent cMin is larger (two-layer invariant: the box renders at its
 // capped size while its returned slot size still satisfies [cMin, cMax]).
 func resolveAxis(cMin, cMax float64, explicit, minL, maxL Length) (lo, hi float64, fixed bool) {
-	if math.IsNaN(cMin) || cMin < 0 {
-		cMin = 0
-	}
-	if math.IsNaN(cMax) || cMax < 0 {
-		cMax = 0
-	}
+	cMin = sanitizeNonNegFinite(cMin)
+	cMax = sanitizeMax(cMax)
 	lo = 0
 	hi = math.Inf(1)
 	if !math.IsInf(cMax, 1) {
 		hi = cMax
 	}
 	if maxL.set {
-		hi = min(hi, maxL.val)
+		hi = min(hi, sanitizeNonNegFinite(maxL.val))
 	}
 	if minL.set {
-		lo = max(lo, minL.val)
+		lo = max(lo, sanitizeNonNegFinite(minL.val))
 		if !math.IsInf(hi, 1) {
 			lo = min(lo, hi)
 		}
 	}
 	if explicit.set {
-		v := explicit.val
+		v := sanitizeNonNegFinite(explicit.val)
 		if maxL.set {
-			v = min(v, maxL.val)
+			v = min(v, sanitizeNonNegFinite(maxL.val))
 		}
 		if minL.set {
-			v = max(v, minL.val)
+			v = max(v, sanitizeNonNegFinite(minL.val))
 		}
 		if !math.IsInf(hi, 1) {
 			v = min(v, hi)
@@ -103,10 +99,12 @@ func (l Limits) Resolve(c Constraints) Constraints {
 	minW, maxW, fixedW := resolveAxis(c.MinW, c.MaxW, l.Width, l.MinW, l.MaxW)
 	minH, maxH, fixedH := resolveAxis(c.MinH, c.MaxH, l.Height, l.MinH, l.MaxH)
 	hug := c.Hug
-	if fixedW || (!l.MaxW.set && c.MinW > 0 && c.MinW == c.MaxW) {
+	cMinW, cMaxW := sanitizeNonNegFinite(c.MinW), sanitizeMax(c.MaxW)
+	cMinH, cMaxH := sanitizeNonNegFinite(c.MinH), sanitizeMax(c.MaxH)
+	if fixedW || (!l.MaxW.set && cMinW > 0 && cMinW == cMaxW) {
 		hug &^= AxisX
 	}
-	if fixedH || (!l.MaxH.set && c.MinH > 0 && c.MinH == c.MaxH) {
+	if fixedH || (!l.MaxH.set && cMinH > 0 && cMinH == cMaxH) {
 		hug &^= AxisY
 	}
 	return Constraints{MinW: minW, MaxW: maxW, MinH: minH, MaxH: maxH, Hug: hug}
@@ -130,6 +128,7 @@ type BoxResult struct {
 //     capped by parent MaxW/MaxH.
 //   - Size (the slot size returned to the parent) always satisfies c.Constrain.
 func BoxWithLimits(c Constraints, inset EdgeInsets, limits Limits, measure MeasureFunc) BoxResult {
+	inset = inset.sanitize()
 	boxC := limits.Resolve(c)
 	inner := inset.Shrink(boxC)
 	if !limits.Width.set {
