@@ -4,12 +4,14 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 )
 
 // SkeletonWidget reserves space while content loads. It pulses unless motion is reduced.
 type SkeletonWidget struct {
+	widgetseal.Impl
 	props           property.Owner
 	width, height   float64
 	theme           theme.Theme

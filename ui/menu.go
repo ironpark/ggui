@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -18,6 +19,7 @@ const menuSubDelay = 100 * time.Millisecond
 // or MenuWith, with MenuItem, MenuCheck, MenuRadio, MenuRadioGroup, Submenu,
 // MenuLabel and MenuSeparator as the entries.
 type MenuWidget struct {
+	widgetseal.Impl
 	props    property.Owner
 	button   *ButtonWidget
 	popup    *widget.PopupWidget
@@ -144,6 +146,7 @@ func (m *MenuWidget) column(entries []ggui.Widget) ggui.Widget {
 // within what its constraints allow. A Column would stretch them to all
 // the room there is, and a panel as wide as its entries has none to give.
 type menuColumn struct {
+	widgetseal.Impl
 	entries []ggui.Widget
 	sizes   []ggui.Size
 	fill    bool // take all the width there is, as a Select's list does
@@ -158,13 +161,13 @@ func (col *menuColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if c.MinW < c.MaxW && !(col.fill && c.MaxW < ggui.Unbounded) {
 		w = 0
 		for _, e := range col.entries {
-			w = max(w, e.Layout(ggui.Constraints{MaxW: c.MaxW, MaxH: ggui.Unbounded}, env).W)
+			w = max(w, ggui.MeasureWidget(e, ggui.Constraints{MaxW: c.MaxW, MaxH: ggui.Unbounded}, env).W)
 		}
 		w = clamp(w, c.MinW, c.MaxW)
 	}
 	h := 0.0
 	for i, e := range col.entries {
-		col.sizes[i] = e.Layout(ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env)
+		col.sizes[i] = ggui.MeasureWidget(e, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env)
 		h += col.sizes[i].H
 	}
 	return c.Constrain(ggui.Sz(w, h))
@@ -557,6 +560,7 @@ func (m *MenuWidget) Adopt(prev any) {
 // menuBody is a menu panel's content: the column of entries, at least as
 // wide as a fitted panel's minimum.
 type menuBody struct {
+	widgetseal.Impl
 	m       *MenuWidget
 	content ggui.Widget
 }
@@ -575,7 +579,7 @@ func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.content == nil {
 		return c.Constrain(ggui.Size{})
 	}
-	return b.content.Layout(c, env)
+	return ggui.MeasureWidget(b.content, c, env)
 }
 
 func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -602,7 +606,10 @@ func menuMarkRoom(t *theme.Theme) float64 { return t.IconSize + 2*t.Space }
 
 // menuDivider is MenuSeparator's internal line widget. The panel's padding is
 // around the rows, so the line paints across it to reach the panel's edges.
-type menuDivider struct{ theme theme.Theme }
+type menuDivider struct {
+	widgetseal.Impl
+	theme theme.Theme
+}
 
 func (d *menuDivider) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	d.theme = theme.Of(env)
@@ -619,6 +626,7 @@ func (d *menuDivider) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // menuLabelWidget is an internal heading widget over a group of menu entries.
 type menuLabelWidget struct {
+	widgetseal.Impl
 	props property.Owner
 	text  *widget.TextWidget
 	menu  *MenuWidget // the menu the heading is in, which sets its size

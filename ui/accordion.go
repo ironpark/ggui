@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -14,6 +15,10 @@ import (
 )
 
 // AccordionEntry describes a keyed disclosure and its persistent content.
+//
+//gguigen:fluent receiver=value
+//gguigen:assert Header(ggui.Widget)
+//gguigen:assert Disabled(bool)
 type AccordionEntry struct {
 	key, title string
 	content    ggui.Widget
@@ -43,6 +48,7 @@ func (s AccordionEntry) Disabled(v bool) AccordionEntry { s.disabled = v; return
 // AccordionWidget gives each enabled header a keyboard tab stop.
 // Space/Enter toggle it; arrow navigation is also supported. Open content remains tabbable.
 type AccordionWidget struct {
+	widgetseal.Impl
 	props       property.Owner
 	inter       ggui.Interactive
 	laidOpen    []string
@@ -222,7 +228,7 @@ func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			h.lined.Style(t.Label).Color(fg)
 			h.linedSize = h.lined.Layout(room, env)
 		} else {
-			h.size = item.header.Layout(room, env.WithText(t.Label.Merge(ggui.TextStyle{Color: fg})))
+			h.size = ggui.MeasureWidget(item.header, room, env.WithText(t.Label.Merge(ggui.TextStyle{Color: fg})))
 		}
 		// shadcn's py-2.5 inside the trigger's border, which is drawn
 		// only as the focus ring but always has its room.
@@ -233,7 +239,7 @@ func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		// animate-accordion-down and -up run on CSS's ease-out.
 		h.progress = h.reveal.Easing(theme.EaseOutCSS.Easing()).LayoutToggle(env, h.open, t.MotionSlow)
 		if h.open || h.progress > 0 {
-			a.sizes[i] = item.content.Layout(ggui.Loose(ggui.Sz(c.MaxW, ggui.Unbounded)), env)
+			a.sizes[i] = ggui.MeasureWidget(item.content, ggui.Loose(ggui.Sz(c.MaxW, ggui.Unbounded)), env)
 			width = max(width, a.sizes[i].W)
 			height += (a.sizes[i].H + 1.25*t.Space) * h.progress
 		}

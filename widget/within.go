@@ -1,6 +1,9 @@
 package widget
 
-import "github.com/ironpark/ggui"
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
+)
 
 // WithinWidget tells what goes on inside its child without taking any of
 // it: the pointer over it, focus in it, a button going down in it, the keys
@@ -8,6 +11,7 @@ import "github.com/ironpark/ggui"
 // own: the child's Rect is its region, and what the child paints is inside
 // it wherever that shows.
 type WithinWidget struct {
+	widgetseal.Impl
 	child   ggui.Widget
 	onHover func(bool)
 	onFocus func(bool)
@@ -95,7 +99,7 @@ func (w *WithinWidget) HandleKeyWithin(ev ggui.KeyEvent) bool {
 
 // Layout implements ggui.Widget.
 func (w *WithinWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return w.child.Layout(c, env)
+	return ggui.MeasureWidget(w.child, c, env)
 }
 
 // Baseline implements ggui.Baseliner: the child's.

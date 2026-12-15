@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
@@ -11,6 +12,7 @@ import (
 // AlertWidget is an inline notice with a title, description and optional
 // icon and action.
 type AlertWidget struct {
+	widgetseal.Impl
 	props              property.Owner
 	title, description *widget.TextWidget
 	action             ggui.Widget
@@ -109,7 +111,7 @@ func (a *AlertWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		// 72px, for an action it places absolutely: an action wider than
 		// 56px runs over the text there, and a narrower one leaves the
 		// text short of room it could have had.
-		a.actionSize = a.action.Layout(ggui.Loose(ggui.Sz(max(0, c.MaxW-2*a.inset), max(0, c.MaxH-2*a.inset))), env)
+		a.actionSize = ggui.MeasureWidget(a.action, ggui.Loose(ggui.Sz(max(0, c.MaxW-2*a.inset), max(0, c.MaxH-2*a.inset))), env)
 		reserve := a.inset + a.actionSize.W + t.Space
 		if a.rtl {
 			pad.Left = reserve

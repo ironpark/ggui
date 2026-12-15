@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
@@ -125,6 +126,7 @@ func (t *TextWidget) PaintRotated(dst *ggui.Canvas, r ggui.Rect, radians float64
 // then the widget's own setters on top, then built-in defaults for whatever
 // is still unset.
 type TextWidget struct {
+	widgetseal.Impl
 	props     property.Owner
 	value     string
 	content   property.Value[string]
@@ -704,6 +706,7 @@ func (t *TextWidget) drawLine(dst *ggfx.Image, i int, line string, face text.Fac
 // StyledWidget sets the text style its subtree inherits. Build one with
 // Styled.
 type StyledWidget struct {
+	widgetseal.Impl
 	props property.Owner
 	style ggui.TextStyle
 	child ggui.Widget
@@ -788,7 +791,7 @@ func (s *StyledWidget) ProxyChildIn(env ggui.Env) (ggui.Widget, ggui.Env) {
 // Layout implements Widget.
 func (s *StyledWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
-	return s.child.Layout(c, env.WithText(s.style))
+	return ggui.MeasureWidget(s.child, c, env.WithText(s.style))
 }
 
 // Baseline implements Baseliner: the child's.

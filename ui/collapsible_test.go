@@ -100,7 +100,7 @@ func TestASectionRebuiltWhileItOpensFoldsOn(t *testing.T) {
 				reactive.Get(gen)
 				w := s.build(open)
 				return widget.Align(ggui.FromFuncs(func(c ggui.Constraints, e ggui.Env) ggui.Size {
-					size := w.Layout(c, e)
+					size := ggui.MeasureWidget(w, c, e)
 					h = size.H
 					return size
 				}, func(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w, r) })).At(0, 0)

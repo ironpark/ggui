@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/svgx"
 )
@@ -67,6 +68,7 @@ var svgSlot = ggui.NewSlot[*svgSlotState]("svg state")
 // SVGWidget renders an svgx.Document with optional SMIL/CSS animation playback
 // and programmatic per-node control via SVGController. Build one with SVG.
 type SVGWidget struct {
+	widgetseal.Impl
 	props  property.Owner
 	doc    *svgx.Document
 	width  float64

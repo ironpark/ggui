@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -27,6 +28,7 @@ const (
 // TabsWidget shows one of several pages, picked by a row of labels above.
 // Build one with Tabs.
 type TabsWidget struct {
+	widgetseal.Impl
 	props           property.Owner
 	line            bool
 	rtl             bool
@@ -62,6 +64,14 @@ type TabsWidget struct {
 
 // TabEntry is an immutable value description of one page of a Tabs widget;
 // build it with Tab. It does not implement ggui.Widget.
+//
+//gguigen:fluent receiver=value
+//gguigen:assert Header(ggui.Widget)
+//gguigen:assert Icon(icons.Spec)
+//gguigen:assert BindBadge(ggui.Readable[string])
+//gguigen:assert Tooltip(string)
+//gguigen:assert Disabled(bool)
+//gguigen:assert Badge(string)
 type TabEntry struct {
 	Label   string
 	Content ggui.Widget
@@ -289,7 +299,7 @@ func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		if t.labels[i] != nil {
 			t.labels[i].Color(fg)
 		}
-		s := head.Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, c.MaxH)), env.WithText(th.Label.Merge(ggui.TextStyle{Color: fg})))
+		s := ggui.MeasureWidget(head, ggui.Loose(ggui.Sz(ggui.Unbounded, c.MaxH)), env.WithText(th.Label.Merge(ggui.TextStyle{Color: fg})))
 		t.labelSize = append(t.labelSize, s)
 		if t.vertical {
 			t.stripH += pick(i > 0, gap, 0.0)
@@ -320,7 +330,7 @@ func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		if t.vertical {
 			body = ggui.Constraints{MinW: max(c.MinW-t.stripW-th.Space, 0), MaxW: max(c.MaxW-t.stripW-th.Space, 0), MinH: c.MinH, MaxH: c.MaxH}
 		}
-		t.bodySize = t.tabs[cur].Content.Layout(body, env)
+		t.bodySize = ggui.MeasureWidget(t.tabs[cur].Content, body, env)
 	}
 	if t.vertical {
 		return c.Constrain(ggui.Sz(t.stripW+pick(t.paged(), th.Space, 0.0)+t.bodySize.W, max(t.stripH, t.bodySize.H)))
@@ -570,6 +580,7 @@ func (t *TabsWidget) Adopt(prev any) {
 // tabBadgeWidget is the text after a tab's label: what its source reads,
 // and nothing, the gap before it included, while that is empty.
 type tabBadgeWidget struct {
+	widgetseal.Impl
 	tabs   *TabsWidget
 	index  int
 	text   *widget.TextWidget

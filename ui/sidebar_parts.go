@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -13,7 +14,10 @@ import (
 
 // sidebarTriggerIcon is the trigger's icon, turned to face the other way
 // under right-to-left.
-type sidebarTriggerIcon struct{ icon *icons.Widget }
+type sidebarTriggerIcon struct {
+	widgetseal.Impl
+	icon *icons.Widget
+}
 
 func (w sidebarTriggerIcon) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.icon.Rotate(pick(env.Direction() == ggui.DirRTL, math.Pi, 0))
@@ -36,7 +40,7 @@ func (w sidebarTriggerIcon) Paint(dst *ggui.Canvas, r ggui.Rect) {
 //	bar := ui.Sidebar(page, items...).BindCollapsed(collapsed).Rail(true)
 //	top := widget.Row(ui.SidebarTrigger(collapsed), title)
 func SidebarTrigger(collapsed ggui.Binding[bool]) *ButtonWidget {
-	icon := sidebarTriggerIcon{Icon(icons.PanelLeft)}
+	icon := sidebarTriggerIcon{icon: Icon(icons.PanelLeft)}
 	b := ButtonWith(icon, func(ggui.UI) { reactive.Set(collapsed, !reactive.Peek(collapsed)) }).Ghost().Pad(6)
 	b.defaultWords = func(s *Strings) string { return s.ToggleSidebar }
 	return b
@@ -45,6 +49,7 @@ func SidebarTrigger(collapsed ggui.Binding[bool]) *ButtonWidget {
 // SidebarInsetWidget is the content beside an inset sidebar. Build one
 // with SidebarInset.
 type SidebarInsetWidget struct {
+	widgetseal.Impl
 	child ggui.Widget
 	theme theme.Theme
 	size  ggui.Size
@@ -77,7 +82,7 @@ func (w *SidebarInsetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 	if c.MaxH < ggui.Unbounded {
 		inner.MinH = inner.MaxH
 	}
-	w.size = w.child.Layout(inner, env)
+	w.size = ggui.MeasureWidget(w.child, inner, env)
 	return c.Constrain(ggui.Sz(w.size.W+pad, w.size.H+pad))
 }
 
@@ -164,6 +169,7 @@ type sidebarTip struct {
 // sidebarTipSurface is a tip's body and, in the gap between it and the row
 // it names, the arrow a Tooltip points with, in the one transition layer.
 type sidebarTipSurface struct {
+	widgetseal.Impl
 	box     *widget.BoxWidget
 	fill    color.Color
 	right   bool    // the sidebar stands at the right, the tip to its left

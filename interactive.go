@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -287,12 +288,13 @@ func (f *FocusRef) Focused() bool { return f.focused }
 func (f *FocusRef) Attach(child Widget) Widget { return &focusRefWidget{ref: f, child: child} }
 
 type focusRefWidget struct {
+	widgetseal.Impl
 	ref   *FocusRef
 	child Widget
 }
 
 // Layout implements Widget.
-func (w *focusRefWidget) Layout(c Constraints, env Env) Size { return w.child.Layout(c, env) }
+func (w *focusRefWidget) Layout(c Constraints, env Env) Size { return MeasureWidget(w.child, c, env) }
 
 // Baseline implements Baseliner: the child's.
 func (w *focusRefWidget) Baseline() (float64, bool) { return BaselineOf(w.child) }
@@ -309,7 +311,7 @@ func (w *focusRefWidget) ProxyChild() Widget {
 // the child registers claims it.
 func (w *focusRefWidget) Paint(dst *Canvas, r Rect) {
 	if dst == nil {
-		w.child.Paint(nil, r)
+		dst.Paint(w.child, r)
 		return
 	}
 	w.ref.focused = dst.FocusWithin(r)

@@ -241,7 +241,7 @@ func TestChartTooltipFormatsTotalAndLegendWrap(t *testing.T) {
 	}
 	standalone := TooltipContent(c, 0)
 	dark := theme.Dark()
-	standalone.Layout(ggui.Loose(ggui.Sz(400, 240)), dark.Apply(ggui.Env{}))
+	ggui.MeasureWidget(standalone, ggui.Loose(ggui.Sz(400, 240)), dark.Apply(ggui.Env{}))
 	if c.core.theme.Bg == dark.Bg {
 		t.Fatal("standalone content changed chart's theme")
 	}
@@ -1040,11 +1040,11 @@ func TestChartTooltipContentRemeasuresUnderANewEnv(t *testing.T) {
 	w := TooltipContent(Line(chartTestData(), chartTestConfig), 0)
 	env := theme.Default().Apply(ggui.Env{})
 	cs := ggui.Loose(ggui.Sz(1000, 1000))
-	small := w.Layout(cs, env)
-	if big := w.Layout(cs, env.With(ggui.TextScaleKey, 2.)); big.W <= small.W {
+	small := ggui.MeasureWidget(w, cs, env)
+	if big := ggui.MeasureWidget(w, cs, env.With(ggui.TextScaleKey, 2.)); big.W <= small.W {
 		t.Fatalf("tooltip kept its measurement under a larger text scale: %v, was %v", big, small)
 	}
-	if again := w.Layout(cs, env); again != small {
+	if again := ggui.MeasureWidget(w, cs, env); again != small {
 		t.Fatalf("tooltip %v, want %v", again, small)
 	}
 }

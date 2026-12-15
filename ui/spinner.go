@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/icons/lucideset"
@@ -15,6 +16,7 @@ import (
 
 // SpinnerWidget is an indeterminate loading indicator; reduced motion freezes it.
 type SpinnerWidget struct {
+	widgetseal.Impl
 	props          property.Owner
 	size           float64     // negative is the theme's IconSize
 	color          color.Color // nil is the text color around it

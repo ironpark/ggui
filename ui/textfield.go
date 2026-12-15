@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -13,6 +14,7 @@ import (
 // border that turns Accent while focused, the theme's padding and radius.
 // Build one with TextField.
 type TextFieldWidget struct {
+	widgetseal.Impl
 	props       property.Owner
 	multiline   bool
 	inter       ggui.Interactive // only disabled is used; the editor tracks its own focus

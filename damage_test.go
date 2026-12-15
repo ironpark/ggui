@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/shape"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggwd"
 )
 
@@ -382,7 +383,9 @@ func TestAMouseMoveRepaintsTheWholeOnlyWhereWhatReadThePointerCannotBePlaced(t *
 }
 
 // laneReader is a widget that reads whether the pointer is in its lane.
-type laneReader struct{}
+type laneReader struct {
+	widgetseal.Impl
+}
 
 func (laneReader) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(100, 40)) }
 func (laneReader) Paint(dst *Canvas, r Rect) {

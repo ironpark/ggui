@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/keychain"
@@ -196,10 +197,13 @@ func (p *Probe) Loose() *Probe {
 	return p
 }
 
-type probeLooseRoot struct{ child Widget }
+type probeLooseRoot struct {
+	widgetseal.Impl
+	child Widget
+}
 
 func (r probeLooseRoot) Layout(c Constraints, env Env) Size {
-	return r.child.Layout(Loose(c.Max()), env)
+	return MeasureWidget(r.child, Loose(c.Max()), env)
 }
 
 func (r probeLooseRoot) Paint(dst *Canvas, rect Rect) {

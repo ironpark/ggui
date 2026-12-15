@@ -43,7 +43,7 @@ func (g *controlsRender) step() (done bool, err error) {
 	defer p.Close()
 	p.Frame()
 	env := th.Apply(ggui.Env{}).WithText(th.Text)
-	size := demo.Widget.Layout(ggui.Loose(ggui.Sz(float64(width), 800)), env)
+	size := ggui.MeasureWidget(demo.Widget, ggui.Loose(ggui.Sz(float64(width), 800)), env)
 	img := ggfx.NewImage(width, int(size.H))
 	defer img.Deallocate()
 	for i, state := range []string{"initial", "active", "complete", "end"} {
@@ -74,7 +74,7 @@ func (g *controlsRender) step() (done bool, err error) {
 		ggui.SetClock(func() time.Time { return now })
 		p.Frame()
 		img.Fill(th.Bg)
-		demo.Widget.Paint(&ggui.Canvas{Image: img}, ggui.Rct(ggui.Point{}, size))
+		(&ggui.Canvas{Image: img}).Paint(demo.Widget, ggui.Rct(ggui.Point{}, size))
 		name := filepath.Join(g.directory, fmt.Sprintf("%s-%s-%d-%s.png", name, mode, width, state))
 		if err := offscreen.SavePNG(name, img); err != nil {
 			return false, err

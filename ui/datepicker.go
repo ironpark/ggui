@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -14,6 +15,7 @@ import (
 // single date. Build one with DatePicker. For a date range, use
 // DateRangePicker, which returns a distinct *DateRangePickerWidget type.
 type DatePickerWidget struct {
+	widgetseal.Impl
 	props          property.Owner
 	value          ggui.Binding[time.Time]
 	rangeValue     ggui.Binding[DateRange]
@@ -36,6 +38,7 @@ type DatePickerWidget struct {
 // DateRangePickerWidget and range-only setters (FormatRange, OnRangeChange)
 // are absent on DatePickerWidget. Build one with DateRangePicker.
 type DateRangePickerWidget struct {
+	widgetseal.Impl
 	base *DatePickerWidget
 }
 

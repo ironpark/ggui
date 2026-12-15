@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 func TestPhase3OverlayDoesNotImplementWidget(t *testing.T) {
@@ -328,6 +329,7 @@ func TestPhase3UIPresentOneShotCleanupAndFrameClockExpiration(t *testing.T) {
 }
 
 type testFocusableControl struct {
+	widgetseal.Impl
 	name    string
 	size    Size
 	focused bool

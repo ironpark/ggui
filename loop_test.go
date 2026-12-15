@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 )
 
@@ -370,7 +371,9 @@ func TestProbeAdvanceStepsPastTheCap(t *testing.T) {
 }
 
 // clockReader reads Now while it paints, as a spinner does.
-type clockReader struct{}
+type clockReader struct {
+	widgetseal.Impl
+}
 
 func (clockReader) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(20, 20)) }
 func (clockReader) Paint(*Canvas, Rect)              { Now() }
@@ -570,7 +573,7 @@ func TestReactiveRebuildsWithoutParent(t *testing.T) {
 		})
 	})
 	defer dispose()
-	root.Layout(Loose(Sz(100, 100)), Env{})
+	MeasureWidget(root, Loose(Sz(100, 100)), Env{})
 	reactive.Set(leaf, "b")
 	rt.Flush()
 	if parentBuilds != 1 || leafBuilds != 2 {
@@ -772,7 +775,10 @@ func TestAWokenFrameReachesItsWake(t *testing.T) {
 }
 
 // waiter asks to be painted again every period, as a caret blinks.
-type waiter struct{ period time.Duration }
+type waiter struct {
+	widgetseal.Impl
+	period time.Duration
+}
 
 func (waiter) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(20, 20)) }
 func (w waiter) Paint(*Canvas, Rect) {
@@ -788,7 +794,7 @@ func TestAWindowWakesOnceForEachWake(t *testing.T) {
 	// than a millisecond, and still the instant to wake at.
 	now := time.Date(2026, 1, 1, 0, 0, 0, int(500*time.Millisecond-300*time.Microsecond), time.UTC)
 	defer SetClock(func() time.Time { return now })()
-	p := NewWindowProbe(func() Widget { return waiter{500 * time.Millisecond} }, Sz(40, 40))
+	p := NewWindowProbe(func() Widget { return waiter{period: 500 * time.Millisecond} }, Sz(40, 40))
 	defer p.Close()
 	p.Step(0)
 	frames := p.Idle(16*time.Millisecond, 2*time.Second)
@@ -803,7 +809,9 @@ func TestAWindowWakesOnceForEachWake(t *testing.T) {
 }
 
 // pacer loops on with no end, as a spinner does.
-type pacer struct{}
+type pacer struct {
+	widgetseal.Impl
+}
 
 func (pacer) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(20, 20)) }
 func (pacer) Paint(*Canvas, Rect)              { Paced(50 * time.Millisecond) }
@@ -940,7 +948,10 @@ func TestCachedAndComponentRelayoutWhenScaleChangesAtSameLogicalSize(t *testing.
 
 // stateWritingLayout writes a StateValue each time it is laid out, which
 // asks for another layout, so a frame never settles.
-type stateWritingLayout struct{ n *StateValue[int] }
+type stateWritingLayout struct {
+	widgetseal.Impl
+	n *StateValue[int]
+}
 
 func (w stateWritingLayout) Layout(c Constraints, env Env) Size {
 	reactive.Set(w.n, reactive.Peek(w.n)+1)
@@ -953,7 +964,7 @@ func (stateWritingLayout) Paint(*Canvas, Rect) {}
 func TestCycleNamesALayoutThatWritesState(t *testing.T) {
 	t.Parallel()
 	n := State(0)
-	p := ProbeBuilder(func() Widget { return Reactive(func() Widget { reactive.Get(n); return stateWritingLayout{n} }) }, Sz(10, 10))
+	p := ProbeBuilder(func() Widget { return Reactive(func() Widget { reactive.Get(n); return stateWritingLayout{n: n} }) }, Sz(10, 10))
 	defer p.Close()
 	defer func() {
 		r := recover()

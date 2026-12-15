@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/icons/lucideset"
@@ -42,7 +43,10 @@ func TestIconDecorativeAndAccessible(t *testing.T) {
 	node(t, p.Semantics(), ggui.RoleImage, "Download icon")
 }
 
-type iconColorProbe struct{ env ggui.Env }
+type iconColorProbe struct {
+	widgetseal.Impl
+	env ggui.Env
+}
 
 func (w *iconColorProbe) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.env = env

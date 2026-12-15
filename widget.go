@@ -7,22 +7,25 @@ import (
 	"sync"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/layout"
 )
 
-// Widget is the unit of composition. Layout asks it for a size under some
-// Constraints; Paint then hands it a Canvas and the Rect its parent assigned:
-// the origin the parent chose and the size Layout returned. Layout always runs
-// before Paint in a frame, so a widget keeps only what the Rect cannot tell
-// it, such as where its children go. Leaf widgets usually keep nothing at all.
-//
-// Value properties support runtime assignment; BindX connects a reader and X
-// replaces it with a literal. Structure, identity and construction modes are
-// configured before mount. Custom parents can set child literals before Layout;
-// custom non-reactive data affecting size requires Invalidate on its layout Env.
+// Widget is the unit of composition. Use Custom or Leaf to define a widget.
+// MeasureWidget and Canvas.Paint dispatch layout and painting for containers.
 type Widget interface {
-	Layout(c Constraints, env Env) Size
-	Paint(dst *Canvas, r Rect)
+	GGUIWidget(widgetseal.Token)
+}
+
+type rawWidget interface {
+	Widget
+	Layout(Constraints, Env) Size
+	Paint(*Canvas, Rect)
+}
+
+// MeasureWidget measures w under c in the supplied layout environment.
+func MeasureWidget(w Widget, c Constraints, env Env) Size {
+	return w.(rawWidget).Layout(c, env)
 }
 
 // Builder constructs a widget tree. App and Component setup run once;
@@ -35,6 +38,7 @@ type Builder func() Widget
 // ComponentWidget is a subtree with its own rebuild boundary. Build one with
 // Component, Keyed or Reactive.
 type ComponentWidget struct {
+	widgetseal.Impl
 	child Widget
 	// A rebuild boundary is a layout boundary too: the subtree is measured
 	// again when this component rebuilds, when the constraints or the
@@ -201,6 +205,7 @@ func ViewOf[T, K any, W Widget](r Readable[T], sel func(T) K, build func(K) W) W
 
 // IfWidget mounts only the selected branch and disposes it on exit.
 type IfWidget struct {
+	widgetseal.Impl
 	comp     *ComponentWidget
 	branches []ifBranch
 	other    func() Widget
@@ -637,6 +642,7 @@ func Children[T any](items []T, build func(T) Widget) []Widget {
 }
 
 type widgetFunc struct {
+	widgetseal.Impl
 	layout func(Constraints, Env) Size
 	paint  func(*Canvas, Rect)
 }
@@ -655,7 +661,9 @@ func FromFuncs(layout func(Constraints, Env) Size, paint func(*Canvas, Rect)) Wi
 // where a typed builder needs a vacant value; its signature also matches Builder.
 func Empty() Widget { return emptyWidget{} }
 
-type emptyWidget struct{}
+type emptyWidget struct {
+	widgetseal.Impl
+}
 
 func (emptyWidget) Layout(c Constraints, _ Env) Size { return c.Constrain(Size{}) }
 func (emptyWidget) Paint(*Canvas, Rect)              {}
@@ -773,6 +781,9 @@ func Insets(sides ...float64) EdgeInsets {
 // state outside a signal calls Invalidate with the Env it was laid out
 // under.
 type CachedWidget struct {
+	widgetseal.Impl
+	slots slotStates
+
 	child Widget
 	// sources are what the last measurement read itself, each at the
 	// version it read last, and kids the caches it laid out, each at the
@@ -880,9 +891,14 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	if c.recordFn == nil {
 		c.recordFn = c.record
 	}
-	activeWorld().resetLayoutOcc(c)
+	w := activeWorld()
+	w.resetLayoutOcc(c)
+	clear(c.slots)
+	prev := w.layoutCache
+	w.layoutCache = c
+	defer func() { w.layoutCache = prev }()
 	c.measuring = true
-	reactive.Measure(c.recordFn, func() { c.size = c.child.Layout(cs, env.With(cacheOwner, c)) })
+	reactive.Measure(c.recordFn, func() { c.size = MeasureWidget(c.child, cs, env.With(cacheOwner, c)) })
 	c.measuring = false
 	c.sources = dedupeReads(c.sources)
 	c.kids = slices.Clip(c.kids)

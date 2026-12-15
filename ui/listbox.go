@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -21,6 +22,7 @@ import (
 // A selection changed from elsewhere, such as a canvas the same items are
 // drawn on, scrolls the enclosing Scroll to its row without moving focus.
 type ListBoxWidget[T any, K comparable] struct {
+	widgetseal.Impl
 	props         property.Owner
 	items         ggui.Readable[[]T]
 	key           func(T) K
@@ -162,6 +164,7 @@ func (l *ListBoxWidget[T, K]) row(key K, it ggui.Source[T], content func(ggui.Re
 
 // listRow is one row: its content over the selection fill.
 type listRow[T any, K comparable] struct {
+	widgetseal.Impl
 	ggui.Interactive
 	list   *ListBoxWidget[T, K]
 	item   ggui.Readable[T]

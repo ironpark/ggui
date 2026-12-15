@@ -12,6 +12,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -126,6 +127,7 @@ func TestKeyedIdentityAcrossParentsAndRemount(t *testing.T) {
 }
 
 type focusRequester struct {
+	widgetseal.Impl
 	child    ggui.Widget
 	target   ggui.KeyHandler
 	request  bool
@@ -133,7 +135,7 @@ type focusRequester struct {
 }
 
 func (w *focusRequester) Layout(c ggui.Constraints, e ggui.Env) ggui.Size {
-	return w.child.Layout(c, e)
+	return ggui.MeasureWidget(w.child, c, e)
 }
 func (w *focusRequester) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if w.observed != nil {

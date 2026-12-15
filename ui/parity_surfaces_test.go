@@ -18,6 +18,10 @@ type placed struct {
 	at ggui.Rect
 }
 
+func (p *placed) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(p.Widget, c, env)
+}
+
 func (p *placed) Paint(dst *ggui.Canvas, r ggui.Rect) { p.at = r; dst.Paint(p.Widget, r) }
 
 func center(r ggui.Rect) ggui.Point {
@@ -283,7 +287,7 @@ func TestMenuLabelInAMenubarIsTheSizeOfARow(t *testing.T) {
 	Menubar(m2)
 	inMenu := m1.body.content.(*menuColumn).entries[0]
 	inBar := m2.body.content.(*menuColumn).entries[0]
-	small, large := inMenu.Layout(c, env), inBar.Layout(c, env)
+	small, large := ggui.MeasureWidget(inMenu, c, env), ggui.MeasureWidget(inBar, c, env)
 	rows := th.ItemPad.Top + th.ItemPad.Bottom
 	body := widget.Text("Appearance").Style(th.Text).Layout(c, env).H
 	caption := Caption("Appearance").Layout(c, env).H

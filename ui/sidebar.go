@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -70,6 +71,23 @@ const (
 // widget of the caller's own. Build one with SidebarItem, SidebarSection,
 // SidebarSeparator, SidebarSkeleton or SidebarCustom, and dress it with the
 // methods below; each returns the entry changed, so they chain.
+//
+//gguigen:fluent receiver=value
+//gguigen:assert Icon(icons.Role)
+//gguigen:assert Leading(ggui.Widget)
+//gguigen:assert Action(ggui.Widget)
+//gguigen:assert BindOpen(ggui.Binding[bool])
+//gguigen:assert OnTap(func())
+//gguigen:assert Disabled(bool)
+//gguigen:assert Detail(string)
+//gguigen:assert Badge(string)
+//gguigen:assert ActionOnHover()
+//gguigen:assert Sub(...SidebarEntry)
+//gguigen:assert Collapsible()
+//gguigen:assert Open(bool)
+//gguigen:assert Size(SidebarSize)
+//gguigen:assert Outline()
+//gguigen:assert Tooltip(string)
 type SidebarEntry struct {
 	kind          sidebarKind
 	key, label    string
@@ -204,6 +222,7 @@ func (e SidebarEntry) OnTap(fn func()) SidebarEntry { e.onTap = fn; return e }
 // down to a rail of icons whose items show a Tooltip. Rail, SidebarTrigger
 // and Shortcut toggle it.
 type SidebarWidget struct {
+	widgetseal.Impl
 	props          property.Owner
 	inter          ggui.Interactive // hover holds the item under the pointer instead
 	selected       ggui.Binding[string]
@@ -669,11 +688,11 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// A list pads itself; where there is none the widget's own padding
 	// stands on that side of it.
 	if s.header != nil {
-		s.headerSize = s.header.Layout(inner, env)
+		s.headerSize = ggui.MeasureWidget(s.header, inner, env)
 		s.headerH = (pad + s.headerSize.H + pick(s.listH[0] > 0, 0, pad)) * s.labelProgress
 	}
 	if s.footer != nil {
-		s.footerSize = s.footer.Layout(inner, env)
+		s.footerSize = ggui.MeasureWidget(s.footer, inner, env)
 		s.footerH = (pick(s.listH[2] > 0, 0, pad) + s.footerSize.H + pad) * s.labelProgress
 	}
 	fixed += s.headerH + s.listH[0] + s.listH[2] + s.footerH

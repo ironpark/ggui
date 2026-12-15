@@ -173,6 +173,8 @@ type overlayHost struct {
 }
 
 type overlayEntry struct {
+	SlotScope
+
 	host             *overlayHost
 	id               uint64
 	order            uint64
@@ -464,7 +466,7 @@ func (h *overlayHost) layout(size Size, baseEnv Env) {
 				leave()
 				EndParentLayout(e)
 			}()
-			e.size = e.widget.Layout(Loose(size), env)
+			e.size = MeasureWidget(e.widget, Loose(size), env)
 		}
 		if e.entryOwner != nil && !e.entryOwner.Disposed() {
 			reactive.WithOwner(e.entryOwner, run)

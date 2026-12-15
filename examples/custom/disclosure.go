@@ -3,41 +3,63 @@ package main
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
-// disclosure shows its body only while open. The flag is an ordinary bool,
-// not a signal, so nothing rebuilds when it flips; instead Invalidate tells
-// the runtime the widget's size changed and the cache above it measures
-// again. Scroll keeps its offset the same way.
+// Each placement keeps its own open flag. Invalidate tells the enclosing
+// layout cache to measure again when the body appears or disappears.
 type disclosure struct {
-	open   bool
-	env    ggui.Env
-	header ggui.Widget
-	body   ggui.Widget
-	column *widget.ColumnWidget
+	open         bool
+	env          ggui.Env
+	header, body ggui.ChildSlot
+	headerRect   ggui.Rect
 }
 
-func newDisclosure(title string, body ggui.Widget) *disclosure {
-	d := &disclosure{body: body}
-	d.header = widget.Tap(widget.Row(widget.Text(title), widget.Spacer(), ui.Caption("tap to toggle")).Space(1), func(ggui.UI) { d.toggle() })
-	return d
+func newDisclosure(title string, body ggui.Widget) ggui.Widget {
+	return ggui.Custom(func(m *ggui.Mount) *disclosure {
+		d := &disclosure{
+			header: m.Slot(widget.Row(widget.Text(title), widget.Spacer(), ui.Caption("tap to toggle")).Space(1)),
+			body:   m.Slot(body),
+		}
+		m.Handle(ggui.Handlers{Pointer: d.pointer})
+		return d
+	})
 }
 
-func (d *disclosure) toggle() {
-	d.open = !d.open
-	ggui.Invalidate(d.env)
-}
-
-func (d *disclosure) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	d.env = env
-	if d.open {
-		d.column = widget.Column(d.header, d.body).Space(1).Stretch()
-	} else {
-		d.column = widget.Column(d.header).Stretch()
+func (d *disclosure) pointer(_ ggui.UI, ev ggui.PointerEvent) bool {
+	if !d.headerRect.Contains(ev.Pos) || ev.Kind == ggui.PointerScroll {
+		return false
 	}
-	return d.column.Layout(c, env)
+	if ev.Kind == ggui.PointerTap && ev.Button == ggui.MouseButtonLeft {
+		d.open = !d.open
+		ggui.Invalidate(d.env)
+	}
+	return true
 }
 
-// Paint goes through dst.Paint so the inspector sees the children.
-func (d *disclosure) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(d.column, r) }
+func (d *disclosure) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	d.env = lc.Env()
+	cHeader := c
+	cHeader.MinH = 0
+	size := lc.Measure(d.header, cHeader)
+	d.headerRect.Size = size
+	lc.Place(d.header, ggui.Point{})
+	if d.open {
+		y := size.H + theme.Of(d.env).Space
+		inner := cHeader
+		inner.MaxH = max(0, c.MaxH-y)
+		body := lc.Measure(d.body, inner)
+		lc.Place(d.body, ggui.Pt(0, y))
+		size = ggui.Sz(max(size.W, body.W), y+body.H)
+	}
+	return c.Constrain(size)
+}
+
+func (d *disclosure) Paint(pc *ggui.Paint) {
+	d.headerRect.Origin = pc.Rect().Origin
+	pc.Child(d.header)
+	if d.open {
+		pc.Child(d.body)
+	}
+}

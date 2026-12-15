@@ -9,10 +9,12 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/render"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // target is a fixed-size widget that records the pointer events it is given.
 type target struct {
+	widgetseal.Impl
 	size   Size
 	events []PointerEvent
 	rect   Rect
@@ -448,7 +450,7 @@ func TestEffectsEmptyAreaSingularTransformAndPartialBackdrop(t *testing.T) {
 		})
 	})
 	f.openScope(c, Rct(Pt(40, 50), Sz(10, 10)), 0)
-	host.Paint(c, Rct(Pt(40, 50), Sz(10, 10)))
+	c.Paint(host, Rct(Pt(40, 50), Sz(10, 10)))
 	bounds := f.scopes[len(f.scopes)-1].bounds
 	f.closeScope(host, 0)
 	if bounds.Origin.X < 30 || bounds.Origin.Y < 40 {

@@ -20,7 +20,9 @@ func TestASpansBoxCoversItsPadding(t *testing.T) {
 	text := func(sp widget.TextSpan) *widget.RichTextWidget {
 		return widget.RichText(widget.Span("ab "), sp, widget.Span(" cd")).Size(16).Color(color.White)
 	}
-	width := func(w ggui.Widget) float64 { return w.Layout(ggui.Loose(ggui.Sz(1000, 1000)), ggui.Env{}).W }
+	width := func(w ggui.Widget) float64 {
+		return ggui.MeasureWidget(w, ggui.Loose(ggui.Sz(1000, 1000)), ggui.Env{}).W
+	}
 	plain, padded := text(widget.Span("code")), text(widget.Span("code").Pad(8, 2).Background(red).Border(1, blue).Radius(4))
 	if got, want := width(padded), width(plain)+16; math.Abs(got-want) > 1e-6 {
 		t.Fatalf("the padded paragraph is %v wide, want the plain one's %v and 16 of padding", got, want)

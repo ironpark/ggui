@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -13,6 +14,7 @@ import (
 // RadiosWidget is a group of Radio options built from a list of values.
 // Build one with Radios.
 type RadiosWidget[T comparable] struct {
+	widgetseal.Impl
 	selected   ggui.Binding[T]
 	options    []T
 	optionProp property.Value[[]T]

@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
@@ -30,6 +31,7 @@ var (
 // It is at least as wide as it is tall, so one holding a single icon is
 // square, and unlike a Button it does not move while it is held down.
 type ToggleWidget struct {
+	widgetseal.Impl
 	btn      *ButtonWidget
 	pressed  ggui.Binding[bool]
 	onChange func(bool)

@@ -187,7 +187,7 @@ func TestControlsPaintOnNilCanvas(t *testing.T) {
 		ui.Slider(ggui.State(0.5), 0, 1), ui.TextField(ggui.State("x")), ui.Divider(),
 	}
 	for _, w := range widgets {
-		w.Paint(nil, ggui.Rct(ggui.Pt(0, 0), w.Layout(ggui.Loose(ggui.Sz(200, 50)), ggui.Env{})))
+		(*ggui.Canvas)(nil).Paint(w, ggui.Rct(ggui.Pt(0, 0), ggui.MeasureWidget(w, ggui.Loose(ggui.Sz(200, 50)), ggui.Env{})))
 	}
 }
 

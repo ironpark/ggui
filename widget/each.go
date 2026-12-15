@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/widget/internal/virtual"
@@ -23,6 +24,7 @@ const DefaultVirtualRetain = 32
 // child per key across changes, and hands each child its item as a StateValue so
 // the child can react to updates on its own. Build one with EachKeyed.
 type EachWidget[T any, K comparable] struct {
+	widgetseal.Impl
 	props property.Owner
 	flow
 	mount        *ggui.ComponentWidget
@@ -460,7 +462,7 @@ func (f *EachWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.pin.port = scrollPortAlong(env, f.horizontal)
 	f.mount.Layout(c, env)
 	if len(f.items) == 0 && len(f.leaving) == 0 && f.empty != nil {
-		return f.empty.Layout(c, env)
+		return ggui.MeasureWidget(f.empty, c, env)
 	}
 	f.reduced = env.ReducedMotion()
 	if f.estimated() {
@@ -489,7 +491,7 @@ func (f *EachWidget[T, K]) layoutEvery(c ggui.Constraints, env ggui.Env) ggui.Si
 		f.placeLeaving(env)
 	}
 	if n == 0 && len(f.leaving) == 0 && f.empty != nil {
-		return f.empty.Layout(c, env)
+		return ggui.MeasureWidget(f.empty, c, env)
 	}
 	return f.layout(c, env)
 }
@@ -519,7 +521,7 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 		e.seen, e.touch = f.frame, f.touch
 		w := e.widget
 		f.visible[j] = w
-		f.rects[j].Size = w.Layout(f.constraints(f.extent, f.extent, crossMin, crossMax), env)
+		f.rects[j].Size = ggui.MeasureWidget(w, f.constraints(f.extent, f.extent, crossMin, crossMax), env)
 		crossUsed = max(crossUsed, f.cross(f.rects[j].Size))
 	}
 	f.layoutPinned(pitch, gap, crossMin, crossMax, env)
@@ -774,7 +776,7 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 		e := f.entry(i)
 		f.touch++
 		e.seen, e.touch = f.frame, f.touch
-		s := e.widget.Layout(f.constraints(0, ggui.Unbounded, crossMin, crossMax), env)
+		s := ggui.MeasureWidget(e.widget, f.constraints(0, ggui.Unbounded, crossMin, crossMax), env)
 		resized = est.MeasureAt(i, f.keys[i], f.main(s)) || resized
 		f.visible = append(f.visible, e.widget)
 		f.virtualRects = append(f.virtualRects, ggui.Rect{Size: s})

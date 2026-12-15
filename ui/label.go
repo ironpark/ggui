@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -11,6 +12,7 @@ import (
 // a control. Associated labels name unnamed controls and activate or focus them
 // on click. Build one with FormLabel.
 type FormLabelWidget struct {
+	widgetseal.Impl
 	inter   ggui.Interactive
 	props   property.Owner
 	text    *widget.TextWidget

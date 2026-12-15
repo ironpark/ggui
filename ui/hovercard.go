@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -18,6 +19,7 @@ import (
 // so widgets inside it stay interactive, but nothing about it takes focus:
 // a hover card is an aside, and the keyboard never has to visit it.
 type HoverCardWidget struct {
+	widgetseal.Impl
 	props           property.Owner
 	anchor, content ggui.Widget
 	delay           time.Duration
@@ -146,7 +148,7 @@ func (h *HoverCardWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		h.effect = widget.PopIn(h.panel)
 	}
 	panelBox(h.panel, &h.theme).Radius(h.theme.Radius).Pad(h.theme.Space * 1.25)
-	return h.anchor.Layout(c, env)
+	return ggui.MeasureWidget(h.anchor, c, env)
 }
 
 // Paint implements ggui.Widget.

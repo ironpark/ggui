@@ -209,7 +209,7 @@ func newChatPreviews(b ggui.Build) func(*theme.Theme) []ggui.Widget {
 				ui.CaptionOf(mdNote),
 			).Gap(12).Stretch()),
 			preview("Marker", chatSurface(t, widget.Column(
-				chat.Marker(widget.Text("Switched to a new branch")).Icon(&chatIcon{kind: "branch"}),
+				chat.Marker(widget.Text("Switched to a new branch")).Icon(chatIcon("branch")),
 				chat.Marker(widget.Text("Thinking…")).Icon(ui.Spinner().Size(16)),
 				chat.Marker(widget.Text("Conversation compacted")).Separator(),
 				chat.Marker(widget.Text("Explored 4 files")).Icon(ui.Icon(icons.Search)),

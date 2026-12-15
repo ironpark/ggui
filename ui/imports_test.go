@@ -39,8 +39,8 @@ func TestOnlyImageWidgetsImportGgfx(t *testing.T) {
 	}
 }
 
-// Built-in controls may use the signal engine. Other internals stay private.
-func TestUIUsesOnlyReactiveInternals(t *testing.T) {
+// Built-in controls may use the signal engine and the widget seal. Other internals stay private.
+func TestUIUsesOnlyReactiveAndWidgetSealInternals(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
@@ -52,8 +52,12 @@ func TestUIUsesOnlyReactiveInternals(t *testing.T) {
 			return err
 		}
 		for _, imp := range f.Imports {
-			if strings.Contains(imp.Path.Value, "ironpark/ggui/internal/") && imp.Path.Value != `"github.com/ironpark/ggui/internal/reactive"` {
-				t.Errorf("%s imports %s; ui may only import internal/reactive", fset.Position(imp.Pos()), imp.Path.Value)
+			switch imp.Path.Value {
+			case `"github.com/ironpark/ggui/internal/reactive"`, `"github.com/ironpark/ggui/internal/widgetseal"`:
+				continue
+			}
+			if strings.Contains(imp.Path.Value, "ironpark/ggui/internal/") {
+				t.Errorf("%s imports %s; ui may only import internal/reactive and internal/widgetseal", fset.Position(imp.Pos()), imp.Path.Value)
 			}
 		}
 		return nil

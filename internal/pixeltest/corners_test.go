@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/dev/uitest"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -402,3 +403,4 @@ func TestAnOutlinedCircleIsACircleUnderEveryShape(t *testing.T) {
 		}
 	}
 }
+func (painter) GGUIWidget(widgetseal.Token) {}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -23,6 +24,7 @@ const comboboxListHeight = 244
 // typed in, and chooses one of them. Keep it mounted to retain what was
 // typed.
 type ComboboxWidget[T comparable] struct {
+	widgetseal.Impl
 	props          property.Owner
 	value          ggui.Binding[T]
 	options        []T
@@ -446,6 +448,7 @@ func (c *ComboboxWidget[T]) BindName(r ggui.Readable[string]) *ComboboxWidget[T]
 // with the chevron or the clear button at the end, as shadcn's InputGroup
 // around ComboboxInput.
 type comboboxField struct {
+	widgetseal.Impl
 	ggui.Interactive // only disabled is used; the editor tracks its own focus
 	input            *widget.TextInputWidget
 	addon            *comboboxAddon
@@ -529,12 +532,13 @@ func (p comboboxPress) HandlePointer(ev ggui.PointerEvent) bool {
 // keyboard for the input, so a click on a row leaves the keyboard there:
 // the list is never focused itself.
 type comboboxList struct {
+	widgetseal.Impl
 	input   *widget.TextInputWidget
 	content ggui.Widget
 }
 
 func (l *comboboxList) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	return l.content.Layout(cs, env)
+	return ggui.MeasureWidget(l.content, cs, env)
 }
 
 func (l *comboboxList) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -552,6 +556,7 @@ func (l *comboboxList) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // a Tab stop: the keyboard stays in the input, which opens the list with
 // Down and empties with Escape.
 type comboboxAddon struct {
+	widgetseal.Impl
 	ggui.Interactive
 	icon    icons.Role
 	chevron bool // the full-size, always muted chevron rather than a cross

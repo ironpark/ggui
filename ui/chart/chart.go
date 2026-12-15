@@ -13,6 +13,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
@@ -174,6 +175,7 @@ type Chart interface {
 // chartCore holds the shared layout, geometry, painting, input, and animation
 // state behind CartesianChartWidget and RadialChartWidget.
 type chartCore struct {
+	widgetseal.Impl
 	props                                                          property.Owner
 	dataProp                                                       property.Value[[]Datum]
 	words                                                          *ui.Strings // the Strings of the last layout
@@ -266,6 +268,7 @@ func newChartCore(kind Kind, data []Datum, config Config) *chartCore {
 // Radial-only configuration methods (StartAngle, InnerRadius, Donut, etc.) are
 // absent at compile time.
 type CartesianChartWidget struct {
+	widgetseal.Impl
 	core *chartCore
 }
 
@@ -273,6 +276,7 @@ type CartesianChartWidget struct {
 // center. Cartesian-only configuration methods (XAxis, YAxis, Grid, Stack,
 // Curve, Horizontal, etc.) are absent at compile time.
 type RadialChartWidget struct {
+	widgetseal.Impl
 	core *chartCore
 }
 

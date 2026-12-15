@@ -97,7 +97,7 @@ func TestPhase3InertCumulativeVsDisabledOverridable(t *testing.T) {
 		func(*Canvas, Rect) {},
 	)
 	tree := Inert(Provide(InertKey, false, Provide(DisabledKey, true, Provide(DisabledKey, false, leaf))))
-	tree.Layout(Loose(Sz(20, 20)), Env{})
+	MeasureWidget(tree, Loose(Sz(20, 20)), Env{})
 	if !sawInert || sawDisabled {
 		t.Fatalf("subtree saw Inert=%v Disabled=%v, want true/false", sawInert, sawDisabled)
 	}

@@ -2,12 +2,14 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/theme"
 )
 
 // DividerWidget is a line of the theme's BorderWidth in its Border color.
 // Build one with Divider.
 type DividerWidget struct {
+	widgetseal.Impl
 	vertical bool
 	margin   float64 // room on either side of the line, in the theme's Space
 	theme    theme.Theme

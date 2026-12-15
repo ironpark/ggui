@@ -50,11 +50,12 @@ pixel's footprint.
 
 ## Custom widgets
 
-Use `ggui.Leaf` for a widget with no children or input handlers.
+`ggui.Widget` is sealed. Use `ggui.Leaf` for a widget with no children or input handlers.
 
 ```go
 swatch := ggui.Leaf(
     func(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+        lc.Present()
         return c.Constrain(ggui.Sz(24, 24))
     },
     func(pc *ggui.Paint) {
@@ -71,28 +72,18 @@ Implement `Layout(*ggui.Layout, ggui.Constraints) ggui.Size` and
 for children, `lc.Measure` and `lc.Place` during layout, then `pc.Child`
 during paint. Keep these context handles within their callbacks.
 
-### Implementing the Widget interface directly
+### Layout and painting
 
-Implement `Layout` and `Paint`. `Layout` receives constraints and an inherited
-`Env`; return a size within those constraints. Store any resolved theme, font,
-geometry, or child positions that `Paint` needs, because `Paint` receives only
-the canvas and assigned rectangle. Pass the `Env` to children, deriving a new
-value only when you intend to override inherited settings.
+Return a size within the supplied constraints. Use `lc.Env()` during layout
+and `pc.Env()` during paint for inherited settings. Each placement of a
+custom widget gets its own mounted node. Store placement-specific data on
+that node.
 
-A widget that shows text, or wraps one that does, may also implement
-`Baseliner`: `Baseline()` returns how far below the widget's top its first
-text baseline sits, valid after `Layout`. `Row.Align(AlignBaseline)` reads it.
-`Text` and `widget.TextInput` report their font's ascent; `Box`, `Column`, `Align`
-and the wrappers report their first child's, moved by where the child is
-painted. A widget that does not implement it is aligned by its bottom edge.
-A container of your own reports its child's with `ggui.BaselineOf(child)`,
-which is false for a child that cannot say, plus where it placed the child.
-
-A widget that sometimes shows nothing, as an `If` whose condition is false
-does, implements `Vacant`: `Vacant()` reports, after `Layout`, that it shows
-nothing now, and a `Row`, `Column` or `Wrap` leaves out the gap it would put
-beside it. `ggui.IsVacant(w)` asks any widget, for a container of your own
-that spaces its children.
+Call `lc.Present()` when the node draws content of its own. Otherwise the
+runtime infers presence from the measured children. An absent node takes
+no gap in a `Row`, `Column` or `Wrap`. For baseline alignment the runtime
+uses the first measured, present child with a baseline and includes its
+vertical offset. Call `lc.Baseline(y)` to specify a different baseline.
 
 A short label, such as a tick or a value drawn on a custom canvas, does not
 need a child `Text`: keep `env.ResolveText(style)` from `Layout`, the style a
@@ -161,26 +152,18 @@ func (g *Gauge) BindLevel(r ggui.Readable[float64]) *Gauge {
 	return g
 }
 
-func (g *Gauge) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+func (g *Gauge) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
 	defer g.props.Layout().EndLayout()
 	level := g.level.Get() // read in Layout, so a change measures again
 	// ...
 }
 ```
 
-Paint children through `dst.Paint(child, r)` so the inspector can see them.
-The [custom example](../examples/custom) builds a dial on `Interactive`, a
-disclosure that calls `Invalidate`, and a virtualized list. For small
-widgets, `FromFuncs` wraps the two methods as closures:
-
-```go
-dot := ggui.FromFuncs(
-	func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(8, 8)) },
-	func(dst *ggui.Canvas, r ggui.Rect) {
-		dst.FillCircle(ggui.Pt(r.Origin.X+4, r.Origin.Y+4), 4, fg)
-	},
-)
-```
+The [custom example](../examples/custom) builds a dial with `m.Handle` and
+a spring, a disclosure that calls `Invalidate`, and a virtualized list.
+The [gallery](../examples/gallery/parts.go) uses `ggui.Leaf` for color
+chips and `ggui.Custom` for a frame around a child.
 
 ## GPU textures
 
@@ -268,8 +251,8 @@ paints that frame whole and from then on leaves the next change to the
 boundary around it. Under a `Transform` or a shape clip a boundary cannot
 tell where it is in the window, and holds nothing.
 
-A widget of your own becomes a boundary by keeping a `LayoutBoundary`, as
-`widget.Contain` and `Scroll` do. Its `Layout` calls `Begin(env)`, lays its child
+For a custom widget, wrap the child in `widget.Contain` before calling
+`m.Slot`. Internally, a built-in container keeps a `LayoutBoundary`. Its `Layout` calls `Begin(env)`, lays its child
 out under the `Env` that returns, which carries the boundary to the subtree,
 and ends with `End(check, c, size, baseline, based)`, which checks what
 `Begin` said to; its `Paint` calls `Paint(dst, r)` and clips the child to
@@ -278,7 +261,7 @@ and ends with `End(check, c, size, baseline, based)`, which checks what
 ```go
 func (p *pane) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	inner, check := p.hold.Begin(env)
-	size := c.Constrain(p.child.Layout(c, inner))
+	size := c.Constrain(ggui.MeasureWidget(p.child, c, inner))
 	p.hold.End(check, c, size, 0, false)
 	return size
 }

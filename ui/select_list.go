@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -12,7 +13,10 @@ import (
 )
 
 // selectAnchor is the popup's anchor: the field, painted by its Select.
-type selectAnchor[T comparable] struct{ s *SelectWidget[T] }
+type selectAnchor[T comparable] struct {
+	widgetseal.Impl
+	s *SelectWidget[T]
+}
 
 func (a selectAnchor[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s := a.s
@@ -28,6 +32,7 @@ func (a selectAnchor[T]) Paint(dst *ggui.Canvas, r ggui.Rect) { a.s.paintField(d
 
 // selectItem is one option row in the open list.
 type selectItem[T comparable] struct {
+	widgetseal.Impl
 	ggui.Interactive
 	owner  *SelectWidget[T]
 	index  int
@@ -109,6 +114,7 @@ func (it *selectItem[T]) HandlePointer(ev ggui.PointerEvent) bool {
 // Popup first measures with unlimited height to choose above/below placement;
 // only the final painted viewport may clamp the scroll offset.
 type selectViewport[T comparable] struct {
+	widgetseal.Impl
 	owner    *SelectWidget[T]
 	column   *menuColumn
 	scroll   *widget.ScrollWidget

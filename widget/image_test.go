@@ -22,6 +22,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/widget/internal/imgcache"
 )
 
@@ -172,12 +173,13 @@ func TestLoadImageFileReadsTheFileAndReportsWhatFailed(t *testing.T) {
 // loosely lays w out loosely and records the size it asked for, which a
 // probe's root, laid out tight, does not tell.
 type loosely struct {
+	widgetseal.Impl
 	w    ggui.Widget
 	size ggui.Size
 }
 
 func (m *loosely) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	m.size = m.w.Layout(c.Loosen(), env)
+	m.size = ggui.MeasureWidget(m.w, c.Loosen(), env)
 	return c.Constrain(m.size)
 }
 func (m *loosely) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(m.w, ggui.Rct(r.Origin, m.size)) }

@@ -12,12 +12,16 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
 
 // counting is a leaf that counts its layouts.
-type counting struct{ layouts int }
+type counting struct {
+	widgetseal.Impl
+	layouts int
+}
 
 func (c *counting) Layout(ggui.Constraints, ggui.Env) ggui.Size { c.layouts++; return ggui.Sz(10, 10) }
 func (c *counting) Paint(*ggui.Canvas, ggui.Rect)               {}

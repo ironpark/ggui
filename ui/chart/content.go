@@ -4,6 +4,7 @@ import (
 	"image/color"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -31,6 +32,7 @@ func LegendContent(c Chart) ggui.Widget {
 func Legend(c Chart) ggui.Widget { return LegendContent(c) }
 
 type chartContent struct {
+	widgetseal.Impl
 	chart   Chart
 	index   int
 	legend  bool
@@ -314,7 +316,7 @@ func (c *chartCore) paintTooltip(dst *ggui.Canvas, r ggui.Rect) {
 	if c.tooltip.Content != nil {
 		custom = c.tooltip.Content(TooltipPayload{index, c.data[index], append(Config(nil), c.config...)})
 		if custom != nil {
-			size = custom.Layout(ggui.Loose(dst.Size()), c.env)
+			size = ggui.MeasureWidget(custom, ggui.Loose(dst.Size()), c.env)
 		}
 	}
 	if len(rows) == 0 {

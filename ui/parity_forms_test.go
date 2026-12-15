@@ -20,7 +20,7 @@ func watchMotion(w ggui.Widget, state *ggui.Interactive, slot ggui.Slot[*ggui.Mo
 }
 
 func watched(w ggui.Widget, state *ggui.Interactive, slot ggui.Slot[*ggui.Motion], at *float64) ggui.Widget {
-	return ggui.FromFuncs(w.Layout, func(dst *ggui.Canvas, r ggui.Rect) {
+	return ggui.FromFuncs(func(c ggui.Constraints, e ggui.Env) ggui.Size { return ggui.MeasureWidget(w, c, e) }, func(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(w, r)
 		*at = -1
 		if m, ok := dst.Retained(state.Anchor(r), slot); ok {

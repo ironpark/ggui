@@ -55,7 +55,7 @@ func main() {
 	}
 	// UI named text helpers must lay out cleanly even when no theme was installed.
 	for _, w := range []ggui.Widget{ui.Title("T"), ui.Heading("H"), ui.Caption("C"), ui.Mono("M")} {
-		sz := w.Layout(ggui.Loose(ggui.Sz(300, 100)), useEnv)
+		sz := ggui.MeasureWidget(w, ggui.Loose(ggui.Sz(300, 100)), useEnv)
 		if sz.W <= 0 || sz.H <= 0 {
 			panic(fmt.Sprintf("ui text helper failed to lay out with empty env: %+v", sz))
 		}

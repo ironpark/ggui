@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -87,6 +88,7 @@ func attachmentState(s *ui.Strings, state AttachmentState) string {
 // localized lays its child out after apply has worded it in the Strings of the
 // Env it is laid out in.
 type localized struct {
+	widgetseal.Impl
 	child ggui.Widget
 	apply func(*ui.Strings)
 }
@@ -98,7 +100,7 @@ func localize(child ggui.Widget, apply func(*ui.Strings)) *localized {
 
 func (l *localized) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	l.apply(ui.StringsOf(env))
-	return l.child.Layout(c, env)
+	return ggui.MeasureWidget(l.child, c, env)
 }
 
 func (l *localized) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(l.child, r) }

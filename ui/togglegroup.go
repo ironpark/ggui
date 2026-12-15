@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -31,6 +32,7 @@ import (
 // keyboard is on. Pressing the chosen option leaves it chosen unless the
 // group is Optional.
 type ToggleGroupWidget[T comparable] struct {
+	widgetseal.Impl
 	optionProp     property.Value[[]T]
 	label          func(T) string
 	optionsVersion uint64

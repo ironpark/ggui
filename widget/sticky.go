@@ -2,6 +2,7 @@ package widget
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
@@ -10,6 +11,7 @@ import (
 // start of the enclosing Scroll while the section is in view and is pushed
 // out by the section after it. Build one with Sticky.
 type StickyWidget struct {
+	widgetseal.Impl
 	props      property.Owner
 	header     ggui.Widget
 	body       ggui.Widget
@@ -57,9 +59,9 @@ func (s *StickyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	cross := xutil.Pick(s.horizontal, c.MaxH, c.MaxW)
 	child := func(w ggui.Widget, crossMin float64) ggui.Size {
 		if s.horizontal {
-			return w.Layout(ggui.Constraints{MinH: crossMin, MaxW: ggui.Unbounded, MaxH: cross}, env)
+			return ggui.MeasureWidget(w, ggui.Constraints{MinH: crossMin, MaxW: ggui.Unbounded, MaxH: cross}, env)
 		}
-		return w.Layout(ggui.Constraints{MinW: crossMin, MaxW: cross, MaxH: ggui.Unbounded}, env)
+		return ggui.MeasureWidget(w, ggui.Constraints{MinW: crossMin, MaxW: cross, MaxH: ggui.Unbounded}, env)
 	}
 	stretch := xutil.Pick(cross >= ggui.Unbounded, 0, cross)
 	s.headerSize = child(s.header, stretch)

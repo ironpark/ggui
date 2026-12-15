@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -17,6 +18,7 @@ type recordedScroll struct {
 }
 
 type scrollCaptureWidget struct {
+	widgetseal.Impl
 	events []recordedScroll
 }
 

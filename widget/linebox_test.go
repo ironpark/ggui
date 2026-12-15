@@ -1,9 +1,10 @@
 package widget
 
 import (
-	"github.com/ironpark/ggui"
 	"math"
 	"testing"
+
+	"github.com/ironpark/ggui"
 )
 
 // A line of text that was given a line height is a box of it, as a CSS
@@ -74,7 +75,7 @@ func TestRichTextBoxesItsLinesAsTextDoes(t *testing.T) {
 				ggui.Widget
 				Baseline() (float64, bool)
 			}{"RichText": rich, "Selectable Text": sel} {
-				got := w.Layout(free, ggui.Env{})
+				got := ggui.MeasureWidget(w, free, ggui.Env{})
 				base, _ := w.Baseline()
 				if math.Abs(got.H-want.H) > 1e-9 || math.Abs(base-wantBase) > 1e-9 {
 					t.Errorf("%s %q at line height %v: %v tall with its baseline at %v, want Text's %v and %v", name, s, lh, got.H, base, want.H, wantBase)

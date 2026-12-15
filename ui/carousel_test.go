@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -173,7 +174,10 @@ func TestCarouselVisibleSlidesOnly(t *testing.T) {
 	}
 }
 
-type carouselPaintCounter struct{ count *int }
+type carouselPaintCounter struct {
+	widgetseal.Impl
+	count *int
+}
 
 func (w *carouselPaintCounter) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(100, 100))

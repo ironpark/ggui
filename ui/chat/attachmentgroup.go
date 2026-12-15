@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 )
@@ -13,6 +14,7 @@ import (
 // to a card after the gesture settles; Tab reveals offscreen actions. The group
 // itself is focusable so even a row of noninteractive files can be scrolled.
 type AttachmentGroupWidget struct {
+	widgetseal.Impl
 	inter                     ggui.Interactive
 	words                     *ui.Strings // the Strings of the last layout
 	children                  []*AttachmentWidget

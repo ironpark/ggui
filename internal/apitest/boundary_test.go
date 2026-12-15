@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -19,6 +20,7 @@ import (
 // its child out under the constraints it is given and clips it to its own
 // Rect, and a change of size made inside it is held there.
 type pane struct {
+	widgetseal.Impl
 	child ggui.Widget
 	size  ggui.Size
 	hold  ggui.LayoutBoundary
@@ -26,7 +28,7 @@ type pane struct {
 
 func (p *pane) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	inner, check := p.hold.Begin(env)
-	p.size = p.child.Layout(c, inner)
+	p.size = ggui.MeasureWidget(p.child, c, inner)
 	size := c.Constrain(p.size)
 	baseline, based := ggui.BaselineOf(p.child)
 	p.hold.End(check, c, size, baseline, based)
@@ -42,6 +44,7 @@ func (p *pane) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // pixels a layout, calling Invalidate with the Env it was laid out under
 // for the next step until it is there.
 type grower struct {
+	widgetseal.Impl
 	target *ggui.StateValue[float64]
 	h      float64
 }
@@ -165,6 +168,7 @@ func paintedWithin(t *testing.T, frames []ggui.WindowFrame, area ggui.Rect) {
 // that places the child anew: the boundary's own, which no boundary around
 // holds, though the move holds it here.
 type shifter struct {
+	widgetseal.Impl
 	child  ggui.Widget
 	offset float64
 	env    ggui.Env
@@ -176,7 +180,7 @@ type shifter struct {
 func (s *shifter) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.env = env
 	inner, check := s.hold.Begin(env)
-	s.size = s.child.Layout(c.Loosen(), inner)
+	s.size = ggui.MeasureWidget(s.child, c.Loosen(), inner)
 	size := c.Constrain(ggui.Sz(100, 60))
 	s.hold.End(check, c, size, 0, false)
 	return size

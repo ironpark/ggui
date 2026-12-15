@@ -1105,6 +1105,8 @@ type world struct {
 	custom       *customRegistry
 	inLayoutPass bool
 	paintPass    paintPassToken
+	layoutCache  *CachedWidget
+	bareSlots    slotStates
 	layoutSlots  []activeSlot
 	paintSlots   []activeSlot
 }

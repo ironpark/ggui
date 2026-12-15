@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 type adoptionCounter struct {
@@ -206,6 +207,7 @@ func BenchmarkOffscreenPaintBounds(b *testing.B) {
 // is set and on an inert canvas while inert is, with a key region so the
 // trap has something to hold.
 type shortcutKeeper struct {
+	widgetseal.Impl
 	chord Chord
 	fn    func()
 	trap  bool
@@ -300,13 +302,17 @@ func TestAProbesClipsAreHandedOutAgainEachFrame(t *testing.T) {
 }
 
 // twoClips paints through two nested Clips.
-type twoClips struct{}
+type twoClips struct {
+	widgetseal.Impl
+}
 
 func (twoClips) Layout(cs Constraints, _ Env) Size { return cs.Max() }
 func (twoClips) Paint(dst *Canvas, r Rect)         { dst.Clip(r).Clip(r) }
 
 // paintLeaf paints nothing: what Canvas.Paint costs a widget of its own.
-type paintLeaf struct{}
+type paintLeaf struct {
+	widgetseal.Impl
+}
 
 func (paintLeaf) Layout(c Constraints, _ Env) Size { return c.Max() }
 func (paintLeaf) Paint(*Canvas, Rect)              {}
@@ -441,3 +447,4 @@ func TestHitRegionDoesNotMergeAcrossFocusScopesAndKeysSinceIncludesMergedKey(t *
 		t.Fatalf("KeysSince(mark) = %v, want [%v]", got, kh)
 	}
 }
+func (paintFunc) GGUIWidget(widgetseal.Token) {}

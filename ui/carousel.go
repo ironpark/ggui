@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -17,6 +18,7 @@ import (
 
 // CarouselItemWidget is one slide. Basis is a fraction of the viewport.
 type CarouselItemWidget struct {
+	widgetseal.Impl
 	props      property.Owner
 	child      ggui.Widget
 	basis      float64
@@ -39,7 +41,7 @@ func (w *CarouselItemWidget) BasisWhen(fn func(ggui.Size) float64) *CarouselItem
 }
 func (w *CarouselItemWidget) Layout(c ggui.Constraints, e ggui.Env) ggui.Size {
 	defer w.props.Layout().EndLayout()
-	return w.child.Layout(c, e)
+	return ggui.MeasureWidget(w.child, c, e)
 }
 func (w *CarouselItemWidget) Paint(d *ggui.Canvas, r ggui.Rect) { d.Paint(w.child, r) }
 func carouselBasis(f float64) float64 {
@@ -51,6 +53,7 @@ func carouselBasis(f float64) float64 {
 
 // CarouselContentWidget groups slides for composition with Carousel.
 type CarouselContentWidget struct {
+	widgetseal.Impl
 	items []ggui.Widget
 	row   *widget.RowWidget
 }
@@ -69,6 +72,7 @@ func (w *CarouselContentWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
 // Its binding selects a scroll snap (not necessarily an individual slide when
 // several slides fit). Only visible slides paint or register input regions.
 type CarouselWidget struct {
+	widgetseal.Impl
 	props                                      property.Owner
 	inter                                      ggui.Interactive
 	words                                      *Strings // the Strings of the last layout
@@ -717,6 +721,7 @@ func (c *CarouselWidget) Adopt(prev any) {
 // outline button of the small icon size. Use Controls(false) when placing
 // these elsewhere in an application layout.
 type CarouselNavigationWidget struct {
+	widgetseal.Impl
 	inter    ggui.Interactive
 	carousel *CarouselWidget
 	previous bool

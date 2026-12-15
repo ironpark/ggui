@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
@@ -63,6 +64,7 @@ type TraceStep struct {
 // open one indented behind a rule. It does not start work or measure
 // execution time.
 type TraceWidget struct {
+	widgetseal.Impl
 	props    property.Owner
 	steps    property.Value[[]TraceStep]
 	expanded ggui.Binding[map[string]bool]
@@ -216,6 +218,7 @@ func (t *TraceWidget) setOpen(id string, open bool) {
 }
 
 type traceList struct {
+	widgetseal.Impl
 	name  string
 	rows  []*traceRow
 	sizes []ggui.Size
@@ -251,6 +254,7 @@ func (l *traceList) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // when the step has details or children, a button when it has an action and
 // plain text otherwise, and below it the body an open disclosure reveals.
 type traceRow struct {
+	widgetseal.Impl
 	ggui.Interactive
 	described, statusName string // the row's description and status, as a screen reader hears them
 	shown                 string // the run beside the title: the step's description and duration
@@ -490,6 +494,7 @@ func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 // traceBody is what an open step shows under its line: the details, then
 // the child steps, indented behind a rule that drops from the line's start.
 type traceBody struct {
+	widgetseal.Impl
 	row                      *traceRow
 	children                 traceList
 	detailSize, childrenSize ggui.Size
@@ -510,7 +515,7 @@ func (b *traceBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.row.step.Details != nil {
 		// Details read as supporting text. The theme they resolve is the
 		// trace's own, whatever the status of the step above them.
-		b.detailSize = b.row.step.Details.Layout(inner, env.WithText(ggui.TextStyle{Color: t.MutedFg, LineHeight: 1.625}))
+		b.detailSize = ggui.MeasureWidget(b.row.step.Details, inner, env.WithText(ggui.TextStyle{Color: t.MutedFg, LineHeight: 1.625}))
 	}
 	if len(b.children.rows) > 0 {
 		b.childrenSize = b.children.Layout(inner, env)

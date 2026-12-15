@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -23,6 +24,7 @@ import (
 // month and with Up or Down by year. They pass over dates that cannot be
 // chosen.
 type CalendarWidget struct {
+	widgetseal.Impl
 	props                                          property.Owner
 	inter                                          ggui.Interactive
 	value                                          ggui.Binding[time.Time]
@@ -419,6 +421,7 @@ func (c *CalendarWidget) layoutDropdown(p *calendarPane, index int, cs ggui.Cons
 // caption's medium weight, then a small muted chevron, as shadcn's
 // caption label (h-6 pr-1 pl-1.5, gap-1, a size-3.5 chevron).
 type calendarCaptionFace struct {
+	widgetseal.Impl
 	owner *CalendarWidget
 	label func() string
 	text  *widget.TextWidget
@@ -798,6 +801,7 @@ func (c *CalendarWidget) Adopt(prev any) {
 }
 
 type calendarDay struct {
+	widgetseal.Impl
 	ggui.Interactive
 	owner   *CalendarWidget
 	date    time.Time

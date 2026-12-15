@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 func TestMenuActionSkipsDisabled(t *testing.T) {
@@ -125,6 +126,7 @@ func TestTrayNumbersItsActionsApart(t *testing.T) {
 // Backspace shortens and ⌘Z puts back, and that chord, which it claims
 // ahead of the menus and shortcuts while it has the focus.
 type editField struct {
+	widgetseal.Impl
 	Interactive
 	value *StateValue[string]
 	undo  []string

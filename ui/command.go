@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
@@ -14,6 +15,15 @@ import (
 )
 
 // CommandEntry describes an action in a searchable command list.
+//
+//gguigen:fluent receiver=value
+//gguigen:assert Icon(icons.Spec)
+//gguigen:assert Leading(ggui.Widget)
+//gguigen:assert Group(string)
+//gguigen:assert Shortcut(string)
+//gguigen:assert Keywords(...string)
+//gguigen:assert Disabled(bool)
+//gguigen:assert Checked(bool)
 type CommandEntry struct {
 	label    string
 	run      ggui.Action
@@ -76,6 +86,7 @@ func (e CommandEntry) Checked(v bool) CommandEntry { e.checks, e.checked = true,
 // CommandWidget is an inline search field and scrollable action list. Put it in
 // Dialog for a command palette. Query state belongs to the caller.
 type CommandWidget struct {
+	widgetseal.Impl
 	props              property.Owner
 	query              ggui.Binding[string]
 	entries            []CommandEntry
@@ -513,7 +524,7 @@ func (c *CommandWidget) buildPanel() {
 	if !c.bare {
 		c.searchRow = &commandSearchRow{c: c}
 		c.searchBox = widget.Box(c.searchRow)
-		c.searchWrap = widget.Box(&commandSearch{c})
+		c.searchWrap = widget.Box(&commandSearch{c: c})
 		parts = []ggui.Widget{c.searchWrap, c.resultsBox}
 	}
 	c.hint, c.hintBox = nil, nil
@@ -529,7 +540,10 @@ func (c *CommandWidget) buildPanel() {
 
 // commandSearch is the search pill: the whole of it, padding included,
 // focuses and clicks into the editor, as a TextField's box does.
-type commandSearch struct{ c *CommandWidget }
+type commandSearch struct {
+	widgetseal.Impl
+	c *CommandWidget
+}
 
 func (w *commandSearch) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	f := w.c.field
@@ -560,6 +574,7 @@ type commandRow struct {
 }
 
 type commandResults struct {
+	widgetseal.Impl
 	owner     *CommandWidget
 	rows      []commandRow
 	headings  map[string]*widget.BoxWidget // each group's heading, kept across layouts
@@ -618,7 +633,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 		if group != "" && (j == 0 || group != previous || afterLine) {
 			heading = r.heading(group, &t)
-			hs = heading.Layout(ggui.Loose(ggui.Sz(cs.MaxW, ggui.Unbounded)), env)
+			hs = ggui.MeasureWidget(heading, ggui.Loose(ggui.Sz(cs.MaxW, ggui.Unbounded)), env)
 		}
 		previous, afterLine = group, false
 		sz := c.items[i].Layout(ggui.Loose(ggui.Sz(cs.MaxW, ggui.Unbounded)), env)
@@ -694,6 +709,7 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 // editor, which takes the rest of the pill. The icon leads in the reading
 // direction, as the addon of shadcn's CommandInput does.
 type commandSearchRow struct {
+	widgetseal.Impl
 	c     *CommandWidget
 	icon  ggui.Rect // where the icon was last painted
 	input ggui.Size

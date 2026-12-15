@@ -2,6 +2,7 @@ package widget
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -11,6 +12,7 @@ import (
 // PointerWidget makes its child react to the pointer. Build one with Pointer
 // or Tap. It takes no space of its own: the child's Rect is the hit region.
 type PointerWidget struct {
+	widgetseal.Impl
 	props       property.Owner
 	child       ggui.Widget
 	env         ggui.Env
@@ -221,7 +223,7 @@ func (p *PointerWidget) pointerHover(ev ggui.PointerEvent) bool {
 func (p *PointerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer p.props.Layout().EndLayout()
 	p.env = env
-	return p.child.Layout(c, env)
+	return ggui.MeasureWidget(p.child, c, env)
 }
 
 // Baseline implements Baseliner: the child's.
@@ -240,6 +242,7 @@ func (p *PointerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // FocusWidget gives its child keyboard focus when clicked. Build one with
 // Focus.
 type FocusWidget struct {
+	widgetseal.Impl
 	child   ggui.Widget
 	onKey   func(ggui.KeyboardKey)
 	onText  func(string)
@@ -294,7 +297,7 @@ func (f *FocusWidget) ProxyChild() ggui.Widget {
 
 // Layout implements Widget.
 func (f *FocusWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return f.child.Layout(c, env)
+	return ggui.MeasureWidget(f.child, c, env)
 }
 
 // Baseline implements Baseliner: the child's.

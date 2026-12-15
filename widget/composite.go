@@ -2,6 +2,7 @@ package widget
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
@@ -12,6 +13,7 @@ import (
 
 // BlurWidget paints its child blurred. Build one with Blur.
 type BlurWidget struct {
+	widgetseal.Impl
 	props property.Owner
 	child ggui.Widget
 	sigma property.Value[float64]
@@ -56,7 +58,7 @@ func (b *BlurWidget) Baseline() (float64, bool) { return ggui.BaselineOf(b.child
 func (b *BlurWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer b.props.Layout().EndLayout()
 	b.shown = b.sigma.Get()
-	return b.child.Layout(c, env)
+	return ggui.MeasureWidget(b.child, c, env)
 }
 
 // Paint implements Widget.
@@ -67,6 +69,7 @@ func (b *BlurWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // BackdropBlurWidget blurs what lies behind it and paints its child on top:
 // a frosted panel. Build one with BackdropBlur.
 type BackdropBlurWidget struct {
+	widgetseal.Impl
 	props  property.Owner
 	child  ggui.Widget
 	sigma  property.Value[float64]
@@ -127,7 +130,7 @@ func (b *BackdropBlurWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 	if b.child == nil {
 		return c.Constrain(ggui.Sz(xutil.Bounded(c.MaxW, 0), xutil.Bounded(c.MaxH, 0)))
 	}
-	return b.child.Layout(c, env)
+	return ggui.MeasureWidget(b.child, c, env)
 }
 
 // Paint implements Widget.
@@ -141,6 +144,7 @@ func (b *BackdropBlurWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // MaskWidget shows a fill through the shape of what another widget paints.
 // Build one with Mask.
 type MaskWidget struct {
+	widgetseal.Impl
 	shape, fill ggui.Widget
 }
 
@@ -166,8 +170,8 @@ func (m *MaskWidget) Baseline() (float64, bool) { return ggui.BaselineOf(m.shape
 
 // Layout implements Widget.
 func (m *MaskWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	size := m.shape.Layout(c, env)
-	m.fill.Layout(ggui.Tight(size), env)
+	size := ggui.MeasureWidget(m.shape, c, env)
+	ggui.MeasureWidget(m.fill, ggui.Tight(size), env)
 	return size
 }
 
@@ -180,6 +184,7 @@ func (m *MaskWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // of the child do not show through each other, as they would if each were
 // faded on its own. Build one with Opacity.
 type OpacityWidget struct {
+	widgetseal.Impl
 	props   property.Owner
 	child   ggui.Widget
 	opacity property.Value[float64]
@@ -223,7 +228,7 @@ func (o *OpacityWidget) Baseline() (float64, bool) { return ggui.BaselineOf(o.ch
 func (o *OpacityWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer o.props.Layout().EndLayout()
 	o.shown = xutil.Clamp(o.opacity.Get(), 0, 1)
-	return o.child.Layout(c, env)
+	return ggui.MeasureWidget(o.child, c, env)
 }
 
 // Paint implements Widget. A fully opaque child paints directly, with no
@@ -246,6 +251,7 @@ func (o *OpacityWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // affected: the child takes the space it would without it, as Flutter's
 // Transform does. Build one with Transform.
 type TransformWidget struct {
+	widgetseal.Impl
 	props   property.Owner
 	child   ggui.Widget
 	rotate  property.Value[float64]
@@ -346,7 +352,7 @@ func (t *TransformWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s := t.scale.Get()
 	off := t.offset.Get()
 	t.shown = ggui.Affine{}.Scale(s, s).Rotate(t.rotate.Get()).Then(t.matrix).Translate(off.X, off.Y)
-	return t.child.Layout(c, env)
+	return ggui.MeasureWidget(t.child, c, env)
 }
 
 // Paint implements Widget.
@@ -362,6 +368,7 @@ func (t *TransformWidget) at(r ggui.Rect) ggui.Affine {
 // ClipPathWidget clips its child to a path built for the Rect it paints in,
 // input included. Build one with ClipPath, ClipOval or ClipRoundRect.
 type ClipPathWidget struct {
+	widgetseal.Impl
 	child  ggui.Widget
 	shape  func(r ggui.Rect) *ggui.Path
 	oval   bool
@@ -408,7 +415,7 @@ func (w *ClipPathWidget) Baseline() (float64, bool) { return ggui.BaselineOf(w.c
 
 // Layout implements Widget.
 func (w *ClipPathWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return w.child.Layout(c, env)
+	return ggui.MeasureWidget(w.child, c, env)
 }
 
 // Paint implements Widget.

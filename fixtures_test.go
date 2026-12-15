@@ -4,6 +4,7 @@ import (
 	"image/color"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // The kernel's tests stand on widgets of their own, made here on the
@@ -19,6 +20,7 @@ import (
 // under loose constraints of its own size: the stand-in for a Box of a
 // Size.
 type block struct {
+	widgetseal.Impl
 	size  Size
 	fill  color.Color
 	child Widget
@@ -37,7 +39,7 @@ func around(w, h float64, child Widget) *block { return &block{size: Sz(w, h), c
 func (b *block) Layout(c Constraints, env Env) Size {
 	size := c.Constrain(b.size)
 	if b.child != nil {
-		b.inner = b.child.Layout(Loose(size), env)
+		b.inner = MeasureWidget(b.child, Loose(size), env)
 	}
 	return size
 }
@@ -54,6 +56,7 @@ func (b *block) Paint(dst *Canvas, r Rect) {
 // held clips its child to its own Rect, and holds a change of size made
 // inside it there, with a LayoutBoundary: the stand-in for Contain.
 type held struct {
+	widgetseal.Impl
 	child Widget
 	size  Size // the child's, as laid out
 	hold  LayoutBoundary
@@ -61,7 +64,7 @@ type held struct {
 
 func (h *held) Layout(c Constraints, env Env) Size {
 	inner, check := h.hold.Begin(env)
-	h.size = h.child.Layout(c, inner)
+	h.size = MeasureWidget(h.child, c, inner)
 	size := c.Constrain(h.size)
 	baseline, based := BaselineOf(h.child)
 	h.hold.End(check, c, size, baseline, based)
@@ -76,9 +79,12 @@ func (h *held) Paint(dst *Canvas, r Rect) {
 // label is a leaf 10 high and 10 wide for each byte of its text that tells
 // the semantics tree it shows that text: the stand-in for Text, for a test
 // that tells one leaf from another or looks for text in the tree.
-type label struct{ text string }
+type label struct {
+	widgetseal.Impl
+	text string
+}
 
-func labelled(text string) *label { return &label{text} }
+func labelled(text string) *label { return &label{text: text} }
 
 func (l *label) Layout(c Constraints, _ Env) Size {
 	return c.Constrain(Sz(10*float64(len(l.text)), 10))
@@ -96,6 +102,7 @@ func (l *label) InspectLabel() string { return l.text }
 // constraints: the stand-in for Row, Column, Stack and Align at the top
 // left, with none of their alignment, gaps or flex.
 type pile struct {
+	widgetseal.Impl
 	axis  byte // 'x' for a row, 'y' for a column, 0 for a stack
 	kids  []Widget
 	rects []Rect
@@ -110,7 +117,7 @@ func (p *pile) Layout(c Constraints, env Env) Size {
 	var at Point
 	var size Size
 	for _, k := range p.kids {
-		s := k.Layout(Loose(c.Max()), env)
+		s := MeasureWidget(k, Loose(c.Max()), env)
 		p.rects = append(p.rects, Rct(at, s))
 		size = Sz(max(size.W, at.X+s.W), max(size.H, at.Y+s.H))
 		switch p.axis {
@@ -132,15 +139,16 @@ func (p *pile) Paint(dst *Canvas, r Rect) {
 // inset lays child out within by of every side of it: the stand-in for
 // Padding.
 type inset struct {
+	widgetseal.Impl
 	child Widget
 	by    EdgeInsets
 }
 
 // padded returns child inset by sides, read as Insets reads them.
-func padded(child Widget, sides ...float64) *inset { return &inset{child, Insets(sides...)} }
+func padded(child Widget, sides ...float64) *inset { return &inset{child: child, by: Insets(sides...)} }
 
 func (in *inset) Layout(c Constraints, env Env) Size {
-	return c.Constrain(in.by.Inflate(in.child.Layout(in.by.Shrink(c), env)))
+	return c.Constrain(in.by.Inflate(MeasureWidget(in.child, in.by.Shrink(c), env)))
 }
 
 func (in *inset) Paint(dst *Canvas, r Rect) {
@@ -152,6 +160,7 @@ func (in *inset) Paint(dst *Canvas, r Rect) {
 // which says whether it took each, and asks for cursor there when
 // withCursor set one: the stand-in for Pointer.
 type pointed struct {
+	widgetseal.Impl
 	child  Widget
 	handle func(PointerEvent) bool
 	cursor CursorShape
@@ -187,7 +196,7 @@ func (p *pointed) withCursor(shape CursorShape) *pointed {
 
 func (p *pointed) HandlePointer(ev PointerEvent) bool { return p.handle(ev) }
 
-func (p *pointed) Layout(c Constraints, env Env) Size { return p.child.Layout(c, env) }
+func (p *pointed) Layout(c Constraints, env Env) Size { return MeasureWidget(p.child, c, env) }
 
 func (p *pointed) Paint(dst *Canvas, r Rect) {
 	dst.HitPointer(r, p)
@@ -200,6 +209,7 @@ func (p *pointed) Paint(dst *Canvas, r Rect) {
 // focusable makes child's Rect a region that takes focus when clicked and
 // hands handle the key events it hears: the stand-in for Focus.
 type focusable struct {
+	widgetseal.Impl
 	child  Widget
 	handle func(KeyEvent)
 }
@@ -214,7 +224,7 @@ func (f *focusable) HandleKey(ev KeyEvent) {
 	}
 }
 
-func (f *focusable) Layout(c Constraints, env Env) Size { return f.child.Layout(c, env) }
+func (f *focusable) Layout(c Constraints, env Env) Size { return MeasureWidget(f.child, c, env) }
 
 func (f *focusable) Paint(dst *Canvas, r Rect) {
 	dst.HitKey(r, f)
@@ -229,6 +239,7 @@ func (f *focusable) Paint(dst *Canvas, r Rect) {
 // the pointer first. It is the stand-in for Scroll, for a test of how
 // input reaches one.
 type scroller struct {
+	widgetseal.Impl
 	child    Widget
 	offset   float64
 	overflow float64
@@ -236,7 +247,7 @@ type scroller struct {
 }
 
 func (s *scroller) Layout(c Constraints, env Env) Size {
-	s.content = s.child.Layout(Constraints{MaxW: c.MaxW, MaxH: Unbounded}, env)
+	s.content = MeasureWidget(s.child, Constraints{MaxW: c.MaxW, MaxH: Unbounded}, env)
 	size := c.Constrain(c.Max())
 	s.overflow = max(s.content.H-size.H, 0)
 	s.offset = min(s.offset, s.overflow)

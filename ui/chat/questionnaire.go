@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
@@ -123,6 +124,7 @@ const (
 // answers. Keep the widget alive to preserve local errors and reset defaults.
 // It composes inside cards, dialogs or sheets and performs no submission I/O.
 type QuestionnaireWidget struct {
+	widgetseal.Impl
 	props          property.Owner
 	inter          ggui.Interactive
 	answers        ggui.Binding[QuestionAnswers]
@@ -520,6 +522,7 @@ func (q *QuestionnaireWidget) Progress() (current, total int) {
 // questionEmpty shows a localized ui.EmptyState when no questions are enabled,
 // rebuilding the EmptyWidget only when the Strings' no-questions words change.
 type questionEmpty struct {
+	widgetseal.Impl
 	title, detail string
 	empty         *ui.EmptyWidget
 }
@@ -712,7 +715,7 @@ func (q *QuestionnaireWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 	defer q.props.Layout().EndLayout()
 	q.words = ui.StringsOf(env)
 	q.rtl = env.Direction() == ggui.DirRTL
-	size := q.view.Layout(c, env)
+	size := ggui.MeasureWidget(q.view, c, env)
 	// The choices and input are built before a Key given after Questionnaire,
 	// so they take the questionnaire's identity here; see childKey.
 	owner := ownerOf(&q.inter, q)
@@ -785,7 +788,7 @@ type questionProgress struct {
 
 func (p *questionProgress) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	p.words = ui.StringsOf(env)
-	return p.Widget.Layout(c, env)
+	return ggui.MeasureWidget(p.Widget, c, env)
 }
 
 func (p *questionProgress) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -830,6 +833,7 @@ func (b *questionButton) HandleKey(ev ggui.KeyEvent) {
 }
 
 type questionChoice struct {
+	widgetseal.Impl
 	ggui.Interactive
 	q        *QuestionnaireWidget
 	item     Question
@@ -1019,6 +1023,7 @@ func (c *questionChoice) Act(a ggui.SemanticsAction) bool {
 // Keep navigation at the trailing edge, but wrap instead of clipping when a
 // questionnaire is embedded in a narrow sheet or a large-text environment.
 type questionActions struct {
+	widgetseal.Impl
 	children []ggui.Widget
 	previous bool
 	body     ggui.Widget
@@ -1029,7 +1034,7 @@ type questionActions struct {
 func (a *questionActions) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	width := float64(max(0, len(a.children)-1)) * 8
 	for _, child := range a.children {
-		width += child.Layout(c.Loosen(), env).W
+		width += ggui.MeasureWidget(child, c.Loosen(), env).W
 	}
 	// Both bodies are built once, so their layout caches survive switching.
 	if width > c.MaxW {
@@ -1049,13 +1054,15 @@ func (a *questionActions) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 		a.body = a.row
 	}
-	return a.body.Layout(c, env)
+	return ggui.MeasureWidget(a.body, c, env)
 }
 func (a *questionActions) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(a.body, r) }
 
 // The questionnaire input uses the compact 32px chrome from its reference,
 // while preserving the editor's normal focus, IME and clipboard handling.
-type questionInput struct{ *ui.TextFieldWidget }
+type questionInput struct {
+	*ui.TextFieldWidget
+}
 
 func (f *questionInput) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t := theme.Of(env)
@@ -1067,14 +1074,18 @@ func (f *questionInput) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Theme-dependent presentation resolves at layout, including under Themed.
 // A palette swap must not reconstruct the editor or reset the answers.
-type questionStack struct{ *widget.ColumnWidget }
+type questionStack struct {
+	*widget.ColumnWidget
+}
 
 func (s *questionStack) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.Gap(theme.Of(env).Chat.QuestionGap)
 	return s.ColumnWidget.Layout(c, env)
 }
 
-type questionError struct{ *widget.TextWidget }
+type questionError struct {
+	*widget.TextWidget
+}
 
 func (e *questionError) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	e.Color(theme.Of(env).Destructive)

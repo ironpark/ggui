@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -52,6 +53,7 @@ const (
 // EditorTabWidget is one tab of an editor's tab bar. Build one with
 // EditorTab.
 type EditorTabWidget struct {
+	widgetseal.Impl
 	label, name, closeName string
 	onSelect, onClose      func()
 	icon, status           ggui.Widget
@@ -219,6 +221,7 @@ func (t *EditorTabWidget) closeButton(hover, focus *ggui.StateValue[bool]) ggui.
 // editorTabStatus is a tab's status mark, in a room that opens as the
 // status shows and closes as it goes; see StatusWhile.
 type editorTabStatus struct {
+	widgetseal.Impl
 	mark  ggui.Widget
 	shown func() bool
 	open  ggui.Motion
@@ -231,7 +234,7 @@ func (s *editorTabStatus) showing() bool { return s.shown == nil || s.shown() }
 
 func (s *editorTabStatus) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.env, s.laid = env, s.showing()
-	s.mark.Layout(ggui.Loose(ggui.Sz(tabStatusSize, tabStatusSize)), env)
+	ggui.MeasureWidget(s.mark, ggui.Loose(ggui.Sz(tabStatusSize, tabStatusSize)), env)
 	s.share = s.open.LayoutTo(env, pick(s.laid, 1.0, 0.0), theme.Of(env).MotionFast)
 	return ggui.Sz(s.share*(tabStatusSize+tabStatusGap), tabStatusSize)
 }
@@ -260,7 +263,7 @@ func (t *EditorTabWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if t.tree == nil {
 		t.tree = t.mount()
 	}
-	return t.tree.Layout(c, env)
+	return ggui.MeasureWidget(t.tree, c, env)
 }
 
 // Paint implements Widget.
@@ -299,6 +302,7 @@ var (
 // pointer is over; and over the button's end, its close button. It holds
 // the tab to its MinWidth, the label taking the room.
 type editorTabBox struct {
+	widgetseal.Impl
 	child                      ggui.Widget
 	button                     *ButtonWidget // what the hover's easing is kept by
 	label                      *editorTabLabel
@@ -332,13 +336,13 @@ func (b *editorTabBox) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 	}
 	b.label.extra = 0
-	size := b.child.Layout(c, env)
+	size := ggui.MeasureWidget(b.child, c, env)
 	if size.W < b.minWidth && c.MaxW >= b.minWidth {
 		b.label.extra = b.minWidth - size.W
-		size = b.child.Layout(c, env)
+		size = ggui.MeasureWidget(b.child, c, env)
 	}
 	if b.closer != nil {
-		b.closeSize = b.closer.Layout(ggui.Loose(size), env)
+		b.closeSize = ggui.MeasureWidget(b.closer, ggui.Loose(size), env)
 	}
 	return size
 }
@@ -391,6 +395,7 @@ const (
 // and faded out at its end, the tooltip around it showing it whole; and
 // extra wider, to fill a tab held to its MinWidth.
 type editorTabLabel struct {
+	widgetseal.Impl
 	text       *widget.TextWidget
 	tip        *TooltipWidget
 	max, extra float64
@@ -434,6 +439,7 @@ func (l *editorTabLabel) Baseline() (float64, bool) { return ggui.BaselineOf(l.t
 // TabGroupWidget is a run of editor tabs under a label and a line of its
 // color. Build one with TabGroup.
 type TabGroupWidget struct {
+	widgetseal.Impl
 	cells     []ggui.Widget
 	label     ggui.Widget
 	onLabel   func()
@@ -515,11 +521,11 @@ func (g *TabGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	g.fill, g.hoverFill, g.line = withAlpha(tint, 0x29), withAlpha(tint, 0x42), withAlpha(tint, 0xbf)
 	g.edge, g.edgeTop = withAlpha(tint, 0x1f), withAlpha(mix(tint, color.White, .25), 0x52)
 	loose := ggui.Constraints{MaxW: ggui.Unbounded, MaxH: c.MaxH}
-	g.rowSize = g.row.Layout(loose, env)
+	g.rowSize = ggui.MeasureWidget(g.row, loose, env)
 	w, h := 2*tabGroupMargin+g.rowSize.W, max(EditorTabHeight, g.rowSize.H)
 	g.chipSize = ggui.Size{}
 	if g.chip != nil {
-		g.chipSize = g.chip.Layout(loose, env)
+		g.chipSize = ggui.MeasureWidget(g.chip, loose, env)
 		w += g.chipSize.W + tabGroupGap
 		h = max(h, g.chipSize.H)
 	}

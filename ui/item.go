@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -38,6 +39,7 @@ const (
 // widget given to Action keeps its own keyboard and pointer behavior,
 // unless OnTap makes the whole row a link.
 type ItemWidget struct {
+	widgetseal.Impl
 	inter              ggui.Interactive
 	props              property.Owner
 	onTap              func()
@@ -164,11 +166,11 @@ func (i *ItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	var mediaSize, actionSize ggui.Size
 	left := inner.MaxW
 	if i.media != nil {
-		mediaSize = i.media.Layout(loose, env)
+		mediaSize = ggui.MeasureWidget(i.media, loose, env)
 		left -= mediaSize.W + gap
 	}
 	if i.action != nil {
-		actionSize = i.action.Layout(ggui.Loose(ggui.Sz(max(0, left), inner.MaxH)), env)
+		actionSize = ggui.MeasureWidget(i.action, ggui.Loose(ggui.Sz(max(0, left), inner.MaxH)), env)
 		left -= actionSize.W + gap
 	}
 	left = max(0, left)
@@ -195,7 +197,7 @@ func (i *ItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	wide := ggui.Constraints{MinW: width, MaxW: width, MaxH: inner.MaxH}
 	i.headerAt, i.footerAt = ggui.Rect{}, ggui.Rect{}
 	if i.header != nil {
-		i.headerAt = ggui.Rct(ggui.Pt(pad.Left, y), i.header.Layout(wide, env))
+		i.headerAt = ggui.Rct(ggui.Pt(pad.Left, y), ggui.MeasureWidget(i.header, wide, env))
 		y += i.headerAt.Size.H + gap
 	}
 	x := pad.Left
@@ -216,7 +218,7 @@ func (i *ItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	y += rowH
 	if i.footer != nil {
 		y += gap
-		i.footerAt = ggui.Rct(ggui.Pt(pad.Left, y), i.footer.Layout(wide, env))
+		i.footerAt = ggui.Rct(ggui.Pt(pad.Left, y), ggui.MeasureWidget(i.footer, wide, env))
 		y += i.footerAt.Size.H
 	}
 	return c.Constrain(ggui.Sz(width+pad.Left+pad.Right, y+pad.Bottom))
@@ -345,7 +347,10 @@ func (i *ItemWidget) Act(a ggui.SemanticsAction) bool {
 }
 
 // itemIcon is an item's media drawn as an icon at the theme's size.
-type itemIcon struct{ icon *icons.Widget }
+type itemIcon struct {
+	widgetseal.Impl
+	icon *icons.Widget
+}
 
 func (m *itemIcon) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	m.icon.Size(theme.Of(env).IconSize)
@@ -357,6 +362,7 @@ func (m *itemIcon) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(m.icon, r) }
 // ItemGroupWidget is a list of items, set apart by a gap that follows
 // their size. Build one with ItemGroup.
 type ItemGroupWidget struct {
+	widgetseal.Impl
 	column *widget.ColumnWidget
 	items  []ggui.Widget
 }

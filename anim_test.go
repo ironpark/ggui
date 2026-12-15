@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 func TestTweenMovesOverItsDuration(t *testing.T) {
@@ -647,6 +648,7 @@ func TestTweenSetTwiceRegistersOnce(t *testing.T) {
 // as it is laid out, over 100ms along a straight line. It counts its
 // layouts and keeps the heights they gave.
 type layoutEased struct {
+	widgetseal.Impl
 	m       Motion
 	target  *StateValue[float64]
 	heights []float64

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // The region tree: which region each region was painted inside.
@@ -69,9 +70,12 @@ func TestRegionsOfSiblingsAreBesideEachOther(t *testing.T) {
 
 // after paints its child, then registers its own region over it, as a
 // region that must hear what its child declined first does.
-type after struct{ child Widget }
+type after struct {
+	widgetseal.Impl
+	child Widget
+}
 
-func (a *after) Layout(c Constraints, env Env) Size { return a.child.Layout(c, env) }
+func (a *after) Layout(c Constraints, env Env) Size { return MeasureWidget(a.child, c, env) }
 func (a *after) Paint(dst *Canvas, r Rect) {
 	dst.Paint(a.child, r)
 	dst.HitPointer(r, a)
@@ -161,12 +165,13 @@ func sizedWrap(w Widget, sz Size) Widget {
 }
 
 type paintFuncSized struct {
+	widgetseal.Impl
 	w  Widget
 	sz Size
 }
 
 func (p paintFuncSized) Layout(c Constraints, env Env) Size {
-	p.w.Layout(Tight(p.sz), env)
+	MeasureWidget(p.w, Tight(p.sz), env)
 	return c.Constrain(p.sz)
 }
 
@@ -185,10 +190,13 @@ func TestMergedRegistrationsAreOneNode(t *testing.T) {
 }
 
 // overlaid registers a region and schedules an overlay painting over.
-type overlaid struct{ over Widget }
+type overlaid struct {
+	widgetseal.Impl
+	over Widget
+}
 
 func (o *overlaid) Layout(c Constraints, env Env) Size {
-	o.over.Layout(Loose(c.Max()), env)
+	MeasureWidget(o.over, Loose(c.Max()), env)
 	return c.Constrain(Sz(100, 100))
 }
 func (o *overlaid) Paint(dst *Canvas, r Rect) {
@@ -209,9 +217,12 @@ func TestOverlayRegionsStartAChainOfTheirOwn(t *testing.T) {
 }
 
 // clippedAway registers a region its clip cuts away, then paints child.
-type clippedAway struct{ child Widget }
+type clippedAway struct {
+	widgetseal.Impl
+	child Widget
+}
 
-func (c *clippedAway) Layout(cs Constraints, env Env) Size { return c.child.Layout(cs, env) }
+func (c *clippedAway) Layout(cs Constraints, env Env) Size { return MeasureWidget(c.child, cs, env) }
 func (c *clippedAway) Paint(dst *Canvas, r Rect) {
 	in := dst.Clip(r)
 	in.HitPointer(Rct(r.Origin.Add(Pt(500, 500)), Sz(10, 10)), takesPointer{})
@@ -401,12 +412,13 @@ func TestAMoveSaysItIsAnInnerRegions(t *testing.T) {
 
 // overflowing paints its child at a Rect of its own, past its own edge.
 type overflowing struct {
+	widgetseal.Impl
 	child Widget
 	at    Rect
 }
 
 func (o *overflowing) Layout(c Constraints, env Env) Size {
-	o.child.Layout(Tight(o.at.Size), env)
+	MeasureWidget(o.child, Tight(o.at.Size), env)
 	return c.Constrain(Sz(20, 20))
 }
 func (o *overflowing) Paint(dst *Canvas, r Rect) { dst.Paint(o.child, o.at) }
@@ -429,6 +441,7 @@ func TestAChildPastItsParentsRectKeepsTheParentHovered(t *testing.T) {
 // hoverAround is a control around a child that tracks its hover, counts
 // the enters and exits it heard, and carries its hover across a rebuild.
 type hoverAround struct {
+	widgetseal.Impl
 	id            string
 	child         Widget
 	hovered       bool
@@ -437,7 +450,7 @@ type hoverAround struct {
 
 func (h *hoverAround) Layout(c Constraints, env Env) Size {
 	if h.child != nil {
-		return h.child.Layout(c, env)
+		return MeasureWidget(h.child, c, env)
 	}
 	return c.Constrain(Sz(20, 20))
 }
@@ -539,6 +552,7 @@ func TestHoverAllocatesNothing(t *testing.T) {
 // name:down, name:scroll, name:focus+ and name:focus-, and takes a press
 // or a scroll when take says so.
 type watcher struct {
+	widgetseal.Impl
 	child   Widget
 	name    string
 	log     *[]string
@@ -546,7 +560,7 @@ type watcher struct {
 	pointer func(PointerEvent) bool
 }
 
-func (w *watcher) Layout(c Constraints, env Env) Size { return w.child.Layout(c, env) }
+func (w *watcher) Layout(c Constraints, env Env) Size { return MeasureWidget(w.child, c, env) }
 func (w *watcher) Paint(dst *Canvas, r Rect) {
 	dst.HitWithin(r, w)
 	if w.pointer != nil {
@@ -763,11 +777,12 @@ func TestPerformFocusTellsFocusWithin(t *testing.T) {
 
 // counter is a within handler that counts what it hears.
 type counter struct {
+	widgetseal.Impl
 	child        Widget
 	downs, focus int
 }
 
-func (c *counter) Layout(cs Constraints, env Env) Size { return c.child.Layout(cs, env) }
+func (c *counter) Layout(cs Constraints, env Env) Size { return MeasureWidget(c.child, cs, env) }
 func (c *counter) Paint(dst *Canvas, r Rect) {
 	dst.HitWithin(r, c)
 	dst.Paint(c.child, r)
@@ -818,13 +833,14 @@ func TestWithinAllocatesNothing(t *testing.T) {
 // keyWatcher is a HitWithin region around child that logs the key presses
 // it is offered as name:key and takes those take holds.
 type keyWatcher struct {
+	widgetseal.Impl
 	child Widget
 	name  string
 	log   *[]string
 	take  map[KeyboardKey]bool
 }
 
-func (w *keyWatcher) Layout(c Constraints, env Env) Size { return w.child.Layout(c, env) }
+func (w *keyWatcher) Layout(c Constraints, env Env) Size { return MeasureWidget(w.child, c, env) }
 func (w *keyWatcher) Paint(dst *Canvas, r Rect) {
 	dst.HitWithin(r, w)
 	dst.Paint(w.child, r)
@@ -836,11 +852,12 @@ func (w *keyWatcher) HandleKeyWithin(ev KeyEvent) bool {
 
 // trapped paints its child in a focus trap whose Escape it counts.
 type trapped struct {
+	widgetseal.Impl
 	child   Widget
 	escapes int
 }
 
-func (t *trapped) Layout(c Constraints, env Env) Size { return t.child.Layout(c, env) }
+func (t *trapped) Layout(c Constraints, env Env) Size { return MeasureWidget(t.child, c, env) }
 func (t *trapped) Paint(dst *Canvas, r Rect) {
 	dst.FocusTrap(t, func() { t.escapes++ }, func(dst *Canvas) { dst.Paint(t.child, r) })
 }
@@ -1079,13 +1096,14 @@ func TestALatchedViewThatGoesLetsTheGestureOn(t *testing.T) {
 // hscroller is a scroller across: it takes a scroll that goes left or
 // right, and of a gesture only one that moves it.
 type hscroller struct {
+	widgetseal.Impl
 	child  Widget
 	offset float64
 	max    float64
 }
 
 func (s *hscroller) Layout(c Constraints, env Env) Size {
-	s.child.Layout(Loose(c.Max()), env)
+	MeasureWidget(s.child, Loose(c.Max()), env)
 	return c.Constrain(c.Max())
 }
 func (s *hscroller) Paint(dst *Canvas, r Rect) {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggwd"
 )
@@ -23,7 +24,7 @@ func clickAt(in *inputState, p Point) {
 // does once per frame, and points in at it.
 func paintFrame(in *inputState, w Widget, size Size) {
 	c := withPrev(in.regions)
-	w.Paint(c, Rct(Pt(0, 0), w.Layout(Tight(size), Env{})))
+	c.Paint(w, Rct(Pt(0, 0), MeasureWidget(w, Tight(size), Env{})))
 	in.regions, in.withins = c.fs().hits, c.fs().withins
 }
 
@@ -299,6 +300,7 @@ func TestAdopterTakesOverAtTheSameRect(t *testing.T) {
 
 // adopting is a 50x50 pointer region that carries n across rebuilds.
 type adopting struct {
+	widgetseal.Impl
 	n    int
 	from *adopting
 }
@@ -322,6 +324,7 @@ func TestModsCmdIsPlatformSpecific(t *testing.T) {
 
 // keyed is a 50x50 focusable region that records focus events.
 type keyed struct {
+	widgetseal.Impl
 	log *[]string
 	id  string
 }
@@ -342,7 +345,7 @@ func (k *keyed) HandleKey(ev KeyEvent) {
 func TestTabMovesFocusInPaintOrder(t *testing.T) {
 	t.Parallel()
 	var log []string
-	w := row(&keyed{&log, "a"}, sized(50, 50), &keyed{&log, "b"}, &keyed{&log, "c"})
+	w := row(&keyed{log: &log, id: "a"}, sized(50, 50), &keyed{log: &log, id: "b"}, &keyed{log: &log, id: "c"})
 	var in inputState
 	paintFrame(&in, w, Sz(200, 50))
 	tab := func(shift bool) { in.dispatch(frameInput{keys: []KeyboardKey{KeyTab}, mods: Mods{Shift: shift}}) }
@@ -378,7 +381,7 @@ func (k *claimer) ClaimsChord(ev KeyEvent) bool {
 func TestClaimedChordsSkipRuntimeBindings(t *testing.T) {
 	t.Parallel()
 	var log []string
-	w := row(&claimer{keyed{&log, "term"}}, &keyed{&log, "b"})
+	w := row(&claimer{keyed{log: &log, id: "term"}}, &keyed{log: &log, id: "b"})
 	var in inputState
 	paintFrame(&in, w, Sz(100, 50))
 	hooked := 0
@@ -412,7 +415,7 @@ func TestClaimedChordsSkipRuntimeBindings(t *testing.T) {
 func TestTabTellsApartRegionsSharingARect(t *testing.T) {
 	t.Parallel()
 	var log []string
-	w := stack(&keyed{&log, "a"}, &keyed{&log, "b"})
+	w := stack(&keyed{log: &log, id: "a"}, &keyed{log: &log, id: "b"})
 	var in inputState
 	paintFrame(&in, w, Sz(50, 50))
 	for range 3 {
@@ -427,7 +430,7 @@ func TestTabTellsApartRegionsSharingARect(t *testing.T) {
 func TestOnKeyRunsBeforeTheFocusedWidgetAndCanConsume(t *testing.T) {
 	t.Parallel()
 	var log []string
-	w := &keyed{&log, "a"}
+	w := &keyed{log: &log, id: "a"}
 	p := NewProbe(w, Sz(50, 50))
 	p.Click(Pt(10, 10))
 	seen := 0
@@ -455,7 +458,7 @@ func (r *roving) TabStop() bool              { return r.stop }
 func TestTabSkipsWhatIsNotATabStop(t *testing.T) {
 	t.Parallel()
 	var log []string
-	w := row(&keyed{&log, "a"}, &roving{keyed{&log, "b"}, false}, &roving{keyed{&log, "c"}, true})
+	w := row(&keyed{log: &log, id: "a"}, &roving{keyed{log: &log, id: "b"}, false}, &roving{keyed{log: &log, id: "c"}, true})
 	var in inputState
 	paintFrame(&in, w, Sz(200, 50))
 	for range 3 {
@@ -476,6 +479,7 @@ func TestTabSkipsWhatIsNotATabStop(t *testing.T) {
 // hoverBox is a 50x50 control that tracks its hover and carries it across a
 // rebuild, as Interactive does.
 type hoverBox struct {
+	widgetseal.Impl
 	id      string
 	hovered bool
 }
@@ -526,7 +530,10 @@ func TestHoverExitReachesARebuiltControl(t *testing.T) {
 }
 
 // modsBox records the keys held as the pointer moves over it.
-type modsBox struct{ mods Mods }
+type modsBox struct {
+	widgetseal.Impl
+	mods Mods
+}
 
 func (b *modsBox) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(50, 50)) }
 func (b *modsBox) Paint(dst *Canvas, r Rect)        { dst.HitPointer(r, b) }
@@ -629,7 +636,7 @@ func (k *releasing) HandleKeyRelease(ev KeyEvent) {
 func TestReleasesReachTheFocusedHandlerThatAsks(t *testing.T) {
 	t.Parallel()
 	var log []string
-	w := row(&releasing{keyed{&log, "a"}}, &keyed{&log, "b"})
+	w := row(&releasing{keyed{log: &log, id: "a"}}, &keyed{log: &log, id: "b"})
 	var in inputState
 	paintFrame(&in, w, Sz(100, 50))
 	clickAt(&in, Pt(25, 25))
@@ -995,7 +1002,7 @@ func TestPaintFocusKnowsWhoPaintedTheFocus(t *testing.T) {
 	var inEditor, inBadge, inColumn bool
 	tracked := func(w Widget, held *bool) Widget {
 		return FromFuncs(
-			func(c Constraints, env Env) Size { return w.Layout(c, env) },
+			func(c Constraints, env Env) Size { return MeasureWidget(w, c, env) },
 			func(dst *Canvas, r Rect) { *held = dst.PaintFocus(w, r) },
 		)
 	}
@@ -1078,6 +1085,7 @@ func TestRebuiltFocusedWidgetIsToldItHasFocus(t *testing.T) {
 }
 
 type keyLog struct {
+	widgetseal.Impl
 	n   int
 	got *[]string
 }
@@ -1264,6 +1272,7 @@ func TestRegionLookupFindsTheTopmost(t *testing.T) {
 // twoPlaces registers its key handler at a, and at b too when both is
 // set, as a dropdown registers its field and the list it opened.
 type twoPlaces struct {
+	widgetseal.Impl
 	both bool
 	keys int
 }
@@ -1318,7 +1327,10 @@ func TestHandlerInTwoRegionsIsFoundOnTop(t *testing.T) {
 
 // orderedRows paints its rows top to bottom in the order given, each
 // taking the pointer and the keys.
-type orderedRows struct{ rows []*orderedRow }
+type orderedRows struct {
+	widgetseal.Impl
+	rows []*orderedRow
+}
 
 type orderedRow struct {
 	name        string

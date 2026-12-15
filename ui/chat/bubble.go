@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -23,6 +24,7 @@ var messageGhostKey = ggui.NewEnvKey[*bool]("message holds a ghost bubble")
 // Bubble supplies content, seven surface variants and optional edge reactions.
 // Build one with Bubble.
 type BubbleWidget struct {
+	widgetseal.Impl
 	props                      property.Owner
 	alignedEnd                 bool
 	inter                      ggui.Interactive

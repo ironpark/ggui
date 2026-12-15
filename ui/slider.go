@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -15,6 +16,7 @@ import (
 // SliderWidget picks a number in a range by dragging a knob. Build one with
 // Slider.
 type SliderWidget struct {
+	widgetseal.Impl
 	props           property.Owner
 	inter           ggui.Interactive
 	value           ggui.Binding[float64]

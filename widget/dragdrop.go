@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
@@ -21,6 +22,7 @@ import (
 // DragSourceWidget lets the user drag its child to a DropZone, carrying a
 // value of type T. Build one with DragSource.
 type DragSourceWidget[T any] struct {
+	widgetseal.Impl
 	props    property.Owner
 	child    ggui.Widget
 	value    T
@@ -80,11 +82,11 @@ func (d *DragSourceWidget[T]) Dragging() bool { return d.dragging }
 func (d *DragSourceWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer d.props.Layout().EndLayout()
 	d.env = env
-	d.size = d.child.Layout(c, env)
+	d.size = ggui.MeasureWidget(d.child, c, env)
 	d.previewLaid = false
 	// The preview is only painted mid-drag, so only then is it laid out.
 	if d.preview != nil && d.dragging {
-		d.preview.Layout(ggui.Tight(d.size), env)
+		ggui.MeasureWidget(d.preview, ggui.Tight(d.size), env)
 		d.previewLaid = true
 	}
 	return d.size
@@ -101,7 +103,7 @@ func (d *DragSourceWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	if d.preview != nil && !d.previewLaid {
-		d.preview.Layout(ggui.Tight(d.size), d.env)
+		ggui.MeasureWidget(d.preview, ggui.Tight(d.size), d.env)
 		d.previewLaid = true
 	}
 	ghost := xutil.Pick(d.preview != nil, d.preview, d.child)
@@ -157,6 +159,7 @@ func (d Dropped[T]) Before() bool { return d.Pos.Y < d.Size.H/2 }
 // DropZoneWidget takes values of type T dragged from a DragSource. Build
 // one with DropZone.
 type DropZoneWidget[T any] struct {
+	widgetseal.Impl
 	props   property.Owner
 	child   ggui.Widget
 	onDrop  func(Dropped[T])
@@ -192,7 +195,7 @@ func (z *DropZoneWidget[T]) Over() bool { return z.over }
 // Layout implements Widget.
 func (z *DropZoneWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer z.props.Layout().EndLayout()
-	z.size = z.child.Layout(c, env)
+	z.size = ggui.MeasureWidget(z.child, c, env)
 	return z.size
 }
 
@@ -276,6 +279,7 @@ var (
 // with Alt+Up and Alt+Down, or through the move actions an assistive
 // technology offers. Build one with Reorderable.
 type ReorderableWidget[T any, K comparable] struct {
+	widgetseal.Impl
 	props     property.Owner
 	list      *EachWidget[T, K]
 	items     ggui.Binding[[]T]
@@ -715,6 +719,7 @@ func (l *ReorderableWidget[T, K]) commit(from, to int) {
 // reorderRow wraps a row so its subtree can find it through the Env, as a
 // ReorderHandle does, and so the row itself can be dragged.
 type reorderRow[T any, K comparable] struct {
+	widgetseal.Impl
 	list  *ReorderableWidget[T, K]
 	key   K
 	child ggui.Widget
@@ -734,7 +739,7 @@ type reorderTarget interface {
 var reorderRowKey = ggui.NewEnvKey[reorderTarget]("reorder row")
 
 func (w *reorderRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return w.child.Layout(c, env.With(reorderRowKey, reorderTarget(w)))
+	return ggui.MeasureWidget(w.child, c, env.With(reorderRowKey, reorderTarget(w)))
 }
 
 func (w *reorderRow[T, K]) Baseline() (float64, bool) { return ggui.BaselineOf(w.child) }
@@ -826,6 +831,7 @@ func (c reorderCatcher) Drop(any, ggui.Point)                 {}
 // ReorderHandleWidget is the grip a row of a Reorderable is dragged by.
 // Build one with ReorderHandle.
 type ReorderHandleWidget struct {
+	widgetseal.Impl
 	inter ggui.Interactive
 	child ggui.Widget
 	row   reorderTarget
@@ -874,7 +880,7 @@ func (h *ReorderHandleWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 	h.inter.Sync()
 	h.row, _ = env.Get(reorderRowKey)
 	h.ring = env.Text().Color
-	return h.child.Layout(c, env)
+	return ggui.MeasureWidget(h.child, c, env)
 }
 
 // Paint implements Widget.

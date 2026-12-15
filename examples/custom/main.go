@@ -1,5 +1,5 @@
 // Command custom shows what the built-in widgets are made of: a Dial
-// written from Layout and Paint on top of ggui.Interactive, dragged through
+// mounted with ggui.Custom, dragged through
 // its pointer handler with a Spring easing the needle; a Disclosure that
 // keeps its open flag outside any signal and calls Invalidate when its size
 // changes; and a list of 5,000 rows that ItemExtent and Retain keep as
@@ -31,7 +31,7 @@ type model struct {
 	Level  *ggui.StateValue[float64]
 	Items  *ggui.StateValue[[]item]
 	Scroll *ggui.StateValue[float64]
-	Detail *disclosure
+	Detail ggui.Widget
 }
 
 func newModel() *model {
@@ -54,7 +54,7 @@ func (m *model) jump(index int) {
 // the disclosure holds its own flag, and nothing here reads reactively.
 func (m *model) build() ggui.Widget {
 	m.Detail = newDisclosure("How this works", widget.Styled(widget.Column(
-		widget.Text("The dial embeds ggui.Interactive and draws itself; a Spring eases its needle."),
+		widget.Text("The dial uses ggui.Custom and draws itself; a Spring eases its needle."),
 		widget.Text("This panel calls Invalidate instead of writing a signal when it opens."),
 		widget.Text("The list below builds only the rows in view and keeps 24 spares mounted."),
 	).Space(0.5)).Size(12))

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -64,6 +65,7 @@ func sortHeading(title string, sort ggui.Readable[TableSort], id string, toggle 
 // sortMark is the icon of a sortable heading: a chevron pointing the way the
 // column orders the rows, or a muted pair of them while it does not.
 type sortMark struct {
+	widgetseal.Impl
 	sort  ggui.Readable[TableSort]
 	id    string
 	state TableSort
@@ -427,6 +429,7 @@ func dataTableFooter[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 
 // A narrow container scrolls whole columns rather than crushing their text.
 type dataTableFrame struct {
+	widgetseal.Impl
 	minWidth float64
 	box      *widget.BoxWidget
 	scroll   *widget.ScrollWidget
@@ -450,7 +453,7 @@ func (f *dataTableFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	size := f.scroll.Layout(c, env)
 	if reactive.Get(f.isEmpty) {
 		f.text.Content(stringsOf(env).NoTableResults)
-		f.message.Layout(ggui.Constraints{MinW: size.W, MaxW: size.W, MinH: 96, MaxH: 96}, env)
+		ggui.MeasureWidget(f.message, ggui.Constraints{MinW: size.W, MaxW: size.W, MinH: 96, MaxH: 96}, env)
 	}
 	return size
 }

@@ -43,7 +43,7 @@ func (g *renderGame) step() (done bool, err error) {
 	p.Frame()
 	defer p.Close()
 	env := th.Apply(ggui.Env{}).WithText(th.Text)
-	size := w.Layout(ggui.Loose(ggui.Sz(480, 600)), env)
+	size := ggui.MeasureWidget(w, ggui.Loose(ggui.Sz(480, 600)), env)
 	img := ggfx.NewImage(480, int(size.H))
 	defer img.Deallocate()
 	for _, ms := range []int{0, 150, 750, 2000} {
@@ -51,11 +51,11 @@ func (g *renderGame) step() (done bool, err error) {
 		ggui.SetClock(func() time.Time { return now })
 		img.Fill(th.Bg)
 		dst := &ggui.Canvas{Image: img}
-		w.Paint(dst, ggui.Rct(ggui.Point{}, size))
+		dst.Paint(w, ggui.Rct(ggui.Point{}, size))
 		if strings.Contains(e.Name, "tooltip") {
 			content := decorateChart(chart.TooltipContent(buildChart(e), 1))
-			tipSize := content.Layout(ggui.Loose(ggui.Sz(400, 240)), env)
-			content.Paint(dst, ggui.Rct(ggui.Pt(180., 180.), tipSize))
+			tipSize := ggui.MeasureWidget(content, ggui.Loose(ggui.Sz(400, 240)), env)
+			dst.Paint(content, ggui.Rct(ggui.Pt(180., 180.), tipSize))
 		}
 		name := filepath.Join(g.directory, fmt.Sprintf("%s-%s-%04d.png", e.Name, mode, ms))
 		if err := offscreen.SavePNG(name, img); err != nil {

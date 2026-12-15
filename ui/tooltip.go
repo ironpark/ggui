@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -13,6 +14,7 @@ import (
 // TooltipWidget shows a short text near its child after the cursor has
 // rested on it. Build one with Tooltip.
 type TooltipWidget struct {
+	widgetseal.Impl
 	props        property.Owner
 	child        ggui.Widget
 	tip          *widget.TextWidget
@@ -146,7 +148,7 @@ var tooltipSlot = ggui.NewSlot[tooltipHover]("tooltip hover")
 func Tooltip(child ggui.Widget, text string) *TooltipWidget {
 	t := &TooltipWidget{child: child, tip: widget.Text(text), delay: 0, arrow: true, side: widget.PopupTop, placed: widget.PopupTop, align: widget.PopupCenter, autoID: autoKey()}
 	t.box = widget.Box(t.tip)
-	t.effect = widget.PopIn(tooltipSurface{t})
+	t.effect = widget.PopIn(tooltipSurface{t: t})
 	return t
 }
 
@@ -263,7 +265,7 @@ func (t *TooltipWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 	}
 	t.box.Padding(t.pad).Fill(t.theme.Fg).Radius(t.theme.RadiusSm)
-	return t.child.Layout(c, env)
+	return ggui.MeasureWidget(t.child, c, env)
 }
 
 // showKeys puts the shortcut hint, Shortcut's or else the child's chord,
@@ -279,14 +281,14 @@ func (t *TooltipWidget) showKeys() {
 		if t.keys != nil {
 			t.keys = nil
 			t.box = widget.Box(t.tip)
-			t.effect = widget.PopIn(tooltipSurface{t})
+			t.effect = widget.PopIn(tooltipSurface{t: t})
 		}
 		return
 	}
 	if t.keys == nil {
 		t.keys = Kbd(label)
 		t.box = widget.Box(widget.Row(t.tip, t.keys).Gap(t.theme.Space * .75).Align(widget.AlignCenter))
-		t.effect = widget.PopIn(tooltipSurface{t})
+		t.effect = widget.PopIn(tooltipSurface{t: t})
 	}
 	t.keys.Content(label)
 }
@@ -430,7 +432,10 @@ func (t *TooltipWidget) horizontal() bool {
 // A 10px square with 2px rounded corners, rotated 45 degrees, forms its tip.
 // Its four-pixel protrusion occupies the body-to-anchor gap, on whichever
 // side of the body faces the anchor.
-type tooltipSurface struct{ t *TooltipWidget }
+type tooltipSurface struct {
+	widgetseal.Impl
+	t *TooltipWidget
+}
 
 func (s tooltipSurface) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	arrow := pick(s.t.arrow, float64(tooltipGap), 0.0)

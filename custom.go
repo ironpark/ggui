@@ -5,8 +5,10 @@ import (
 	"reflect"
 	"sync/atomic"
 	"time"
+	"unique"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // Semantics is the accessibility description returned by Handlers.Describe.
@@ -435,6 +437,7 @@ type customMountable interface {
 // Placing the same CustomWidget value multiple times (for example Row(a, sep, b, sep))
 // mounts independent instances with isolated state, rects, and handlers.
 type CustomWidget struct {
+	widgetseal.Impl
 	id       uint64
 	funcPC   uintptr
 	nodeType reflect.Type
@@ -538,7 +541,7 @@ func (n *leafNode) Paint(pc *Paint) {
 
 // --- Stable ---
 
-type stableID struct{}
+type stableID struct{ SlotScope }
 
 type stableEnvVal struct {
 	id         *stableID
@@ -552,6 +555,7 @@ var stableEnvKey = NewEnvKey[stableEnvVal]("stableIdentity")
 // keyboard focus across structural nesting depth changes (such as switching
 // branches in Responsive or If). Construct one with Stable.
 type StableWidget struct {
+	widgetseal.Impl
 	id    *stableID
 	owner *reactive.Computation
 	child Widget
@@ -591,7 +595,7 @@ func (s StableWidget) Layout(c Constraints, env Env) Size {
 		EndParentLayout(s.id)
 	}()
 	innerEnv := env.With(stableEnvKey, stableEnvVal{id: s.id, owner: owner, outerCache: outerCache})
-	return s.child.Layout(c, innerEnv)
+	return MeasureWidget(s.child, c, innerEnv)
 }
 
 // Paint implements Widget.
@@ -627,6 +631,7 @@ func (s StableWidget) ProxyChild() Widget { return s.child }
 // --- Mounted Node Runtime ---
 
 type activeSlot struct {
+	path       unique.Handle[slotPath]
 	parent     any
 	slot       int
 	occ        int
@@ -667,6 +672,8 @@ type parentVisit struct {
 }
 
 type customMount struct {
+	SlotScope
+
 	world      *world
 	key        mountKey
 	bpID       uint64
@@ -886,6 +893,7 @@ type customSlotEntry struct {
 // slotMountAdapter lets Canvas.Paint drive a slot-owned *customMount directly
 // without ambiguity even when the same blueprint is mounted in multiple slots.
 type slotMountAdapter struct {
+	widgetseal.Impl
 	cm *customMount
 }
 
@@ -944,7 +952,7 @@ func (e *customSlotEntry) measure(c Constraints, env Env) (Size, bool, float64, 
 	}
 	leave := EnterLayoutSlot(e.parent, e.index)
 	defer leave()
-	sz := e.widget.Layout(c, env)
+	sz := MeasureWidget(e.widget, c, env)
 	base, hasBase := BaselineOf(e.widget)
 	return sz, IsVacant(e.widget), base, hasBase
 }

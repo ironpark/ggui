@@ -81,7 +81,7 @@ var previewDetails = map[string]previewInfo{
 }
 
 type componentPreview struct {
-	ggui.Widget
+	*ui.CardWidget
 	title string
 	info  previewInfo
 }
@@ -90,7 +90,7 @@ func preview(title string, body ggui.Widget) *componentPreview {
 	info := previewDetails[title]
 	return &componentPreview{
 		title: title, info: info,
-		Widget: ui.Card(widget.Column(
+		CardWidget: ui.Card(widget.Column(
 			widget.Wrap(ui.Title(title).Size(18), ui.Badge(info.category)).Gap(8),
 			ui.Caption(info.description),
 			ui.Divider(),

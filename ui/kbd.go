@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -9,6 +10,7 @@ import (
 
 // KbdWidget displays a keyboard shortcut without registering an input handler.
 type KbdWidget struct {
+	widgetseal.Impl
 	text *widget.TextWidget
 	box  *widget.BoxWidget
 }
@@ -53,6 +55,7 @@ func (k *KbdWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(k.box, r) }
 // KbdGroupWidget is a row of key caps and whatever joins them. Build one
 // with KbdGroup.
 type KbdGroupWidget struct {
+	widgetseal.Impl
 	children []ggui.Widget
 	sizes    []ggui.Size
 	gap      float64
@@ -73,7 +76,7 @@ func (g *KbdGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	g.sizes = g.sizes[:0]
 	var w, h float64
 	for i, child := range g.children {
-		s := child.Layout(c.Loosen(), env)
+		s := ggui.MeasureWidget(child, c.Loosen(), env)
 		g.sizes = append(g.sizes, s)
 		w, h = w+s.W+pick(i > 0, g.gap, 0), max(h, s.H)
 	}

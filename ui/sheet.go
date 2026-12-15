@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -297,6 +298,7 @@ type dockSpec struct {
 }
 
 type dockedOverlayWidget struct {
+	widgetseal.Impl
 	spec      dockSpec
 	title     *widget.TextWidget
 	desc      *widget.TextWidget

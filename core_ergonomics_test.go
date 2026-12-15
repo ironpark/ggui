@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -35,6 +36,7 @@ func TestCurrentModsDuringTapAndShortcut(t *testing.T) {
 }
 
 type pointerRequestFocus struct {
+	widgetseal.Impl
 	target ggui.KeyHandler
 }
 
@@ -55,6 +57,7 @@ func (w *pointerRequestFocus) HandlePointer(ev ggui.PointerEvent) bool {
 }
 
 type dummyKeyTarget struct {
+	widgetseal.Impl
 	focused      bool
 	focusVisible bool
 }
@@ -107,6 +110,7 @@ func TestRequestFocusInPointerHandlerAndMoveFocus(t *testing.T) {
 }
 
 type escapeLayer struct {
+	widgetseal.Impl
 	trapOwner any
 	onTrap    func()
 	onEscape1 func()
@@ -115,7 +119,7 @@ type escapeLayer struct {
 }
 
 func (e *escapeLayer) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return e.key.Layout(c, env)
+	return ggui.MeasureWidget(e.key, c, env)
 }
 
 func (e *escapeLayer) Paint(dst *ggui.Canvas, r ggui.Rect) {

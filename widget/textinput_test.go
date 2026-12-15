@@ -95,7 +95,7 @@ func useFakeIME(t *testing.T) {
 // Canvas with no image of its own: what a frame asks of w, with no loop
 // around it to route input.
 func paintFrame(w ggui.Widget, size ggui.Size) {
-	w.Paint(&ggui.Canvas{}, ggui.Rct(ggui.Pt(0, 0), w.Layout(ggui.Tight(size), ggui.Env{})))
+	(&ggui.Canvas{}).Paint(w, ggui.Rct(ggui.Pt(0, 0), ggui.MeasureWidget(w, ggui.Tight(size), ggui.Env{})))
 }
 
 // cmd is the platform's command modifier held: ⌘ on macOS, Ctrl elsewhere.
@@ -274,8 +274,8 @@ func TestTextInputSurvivesRebuildWithCaret(t *testing.T) {
 	// is current: the second takes over from the first by its Rect.
 	current := build()
 	p := ggui.NewProbe(ggui.FromFuncs(
-		func(c ggui.Constraints, env ggui.Env) ggui.Size { return current.Layout(c, env) },
-		func(dst *ggui.Canvas, r ggui.Rect) { current.Paint(dst, r) },
+		func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(current, c, env) },
+		func(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(current, r) },
 	), ggui.Sz(200, 20))
 	defer p.Close()
 	p.Click(ggui.Pt(100, 10))
@@ -302,8 +302,8 @@ func TestTextInputRebuiltWhileComposingKeepsComposing(t *testing.T) {
 	first := build().(*TextInputWidget)
 	var current ggui.Widget = first
 	p := ggui.NewProbe(ggui.FromFuncs(
-		func(c ggui.Constraints, env ggui.Env) ggui.Size { return current.Layout(c, env) },
-		func(dst *ggui.Canvas, r ggui.Rect) { current.Paint(dst, r) },
+		func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(current, c, env) },
+		func(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(current, r) },
 	), ggui.Sz(200, 20))
 	defer p.Close()
 	p.Click(ggui.Pt(100, 10))

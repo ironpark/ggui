@@ -14,7 +14,7 @@ func measuredAt(child Widget, cons ...Constraints) Widget {
 	var size Size
 	return FromFuncs(func(c Constraints, env Env) Size {
 		for _, k := range cons {
-			size = child.Layout(k, env)
+			size = MeasureWidget(child, k, env)
 		}
 		return c.Constrain(size)
 	}, func(dst *Canvas, r Rect) { dst.Paint(child, Rct(r.Origin, size)) })

@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/kinetics"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
@@ -44,6 +45,7 @@ func viewportAlong(env ggui.Env, horizontal bool) (ScrollViewport, bool) {
 // Horizontal, wider) than the space it has, and moves that window with the
 // wheel or by dragging the scrollbar thumb. Build one with Scroll.
 type ScrollWidget struct {
+	widgetseal.Impl
 	// hold is the scroll as a layout boundary: where the last paint put
 	// the viewport in the window, and whether it could tell, and the
 	// layouts it holds within it; see LayoutBoundary. containedMove is that
@@ -371,7 +373,7 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 		With(xutil.Pick(s.horizontal, viewportXKey, viewportYKey), vp).With(xutil.Pick(s.horizontal, scrollPortXKey, scrollPortYKey), s)
 	// What the content builds as it is laid out, rows mounting as they
 	// scroll in, reacts within the viewport too; see Layout.
-	reactive.InRegion(&s.containedMove, func() { s.childSize = s.child.Layout(ggui.Loose(inner), env) })
+	reactive.InRegion(&s.containedMove, func() { s.childSize = ggui.MeasureWidget(s.child, ggui.Loose(inner), env) })
 	// Across its axis an unbounded scroll is as big as its content and the
 	// bar's lane beside it; a horizontal scroll also hugs its content height
 	// by default unless parent minimums demand more. Axes with c.Hug set

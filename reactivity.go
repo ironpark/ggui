@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/ggui/internal/devstate"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // Signals are opaque handles. Read, UI, and Probe grant access for a turn.
@@ -973,6 +974,7 @@ func (r *ResourceValue[T]) Reload() {
 
 // AwaitWidget renders one branch of a resource without owning the resource.
 type AwaitWidget[T any] struct {
+	widgetseal.Impl
 	comp    *ComponentWidget
 	mounted bool
 	pending func() Widget

@@ -38,7 +38,7 @@ func measuredPropertyProbe(w ggui.Widget) (*ggui.Probe, *ggui.Size, *int) {
 	layouts := new(int)
 	root := ggui.Cached(ggui.FromFuncs(func(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		*layouts++
-		*size = w.Layout(ggui.Loose(cs.Max()), env)
+		*size = ggui.MeasureWidget(w, ggui.Loose(cs.Max()), env)
 		return cs.Constrain(*size)
 	}, func(dst *ggui.Canvas, rc ggui.Rect) { dst.Paint(w, ggui.Rct(rc.Origin, *size)) }))
 	return ggui.NewProbe(root, ggui.Sz(600, 400)), size, layouts

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -20,6 +21,7 @@ import (
 
 // card is a drag source of its own: it carries its label.
 type card struct {
+	widgetseal.Impl
 	label    string
 	at, grab ggui.Point
 	moves    int
@@ -34,6 +36,7 @@ func (c *card) DragEnded(dropped bool)                      { c.ended = append(c
 
 // bin is a drop target of its own: it takes the strings accept takes.
 type bin struct {
+	widgetseal.Impl
 	accept func(string) bool
 	hovers []bool
 	over   []ggui.Point
@@ -99,6 +102,7 @@ func TestADragSourceAndDropTargetOfOurOwn(t *testing.T) {
 // has a HitID, so a field rebuilt each frame is still the one field, and
 // adopts the one it replaced, so a rebuild is not a focus of its own.
 type field struct {
+	widgetseal.Impl
 	name string
 	log  *[]string
 }
@@ -121,6 +125,7 @@ func (f *field) HandleKey(ev ggui.KeyEvent) {
 // closes it, and closing it gives focus back to the control that had it
 // when it opened, though that control was rebuilt since.
 type panel struct {
+	widgetseal.Impl
 	content ggui.Widget
 	open    bool
 	shown   bool // painted open last frame
@@ -132,7 +137,7 @@ type panel struct {
 }
 
 func (p *panel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	p.content.Layout(c, env)
+	ggui.MeasureWidget(p.content, c, env)
 	return ggui.Sz(100, 40)
 }
 
@@ -167,13 +172,14 @@ func (p *panel) Close() { p.open, p.restore = false, true; p.closed++ }
 
 // rebuilt paints a new field named name every frame, then w.
 type rebuilt struct {
+	widgetseal.Impl
 	name string
 	log  *[]string
 	w    ggui.Widget
 }
 
 func (b *rebuilt) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	b.w.Layout(c, env)
+	ggui.MeasureWidget(b.w, c, env)
 	return ggui.Sz(100, 100)
 }
 
@@ -228,6 +234,7 @@ func TestAFocusTrapOfOurOwn(t *testing.T) {
 // field each, and keeps a row it no longer shows only while the user is
 // busy with it.
 type keyedList struct {
+	widgetseal.Impl
 	keys         []string
 	first, count int
 	rows         map[string]*listRow
@@ -303,6 +310,7 @@ func TestAKeyedListOfOurOwnKeepsTheRowInUse(t *testing.T) {
 // builds, and keeps the one it switched from mounted beside the new one
 // until settle lets it go, as a switcher does once that one has faded out.
 type switcher struct {
+	widgetseal.Impl
 	comp   *ggui.ComponentWidget
 	mounts []switched // oldest first; the last is the current key's
 	sizes  []ggui.Size
@@ -354,7 +362,7 @@ func (s *switcher) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.sizes = s.sizes[:0]
 	var total ggui.Size
 	for _, m := range s.mounts {
-		size := m.w.Layout(c.Loosen(), env)
+		size := ggui.MeasureWidget(m.w, c.Loosen(), env)
 		s.sizes = append(s.sizes, size)
 		total.W, total.H = max(total.W, size.W), max(total.H, size.H)
 	}
@@ -372,7 +380,10 @@ func (s *switcher) Paint(dst *ggui.Canvas, r ggui.Rect)               { s.comp.P
 
 // control is a control of no looks that takes the identity the subtree it
 // is built in gives it.
-type control struct{ ggui.Interactive }
+type control struct {
+	widgetseal.Impl
+	ggui.Interactive
+}
 
 func newControl() *control {
 	c := &control{}

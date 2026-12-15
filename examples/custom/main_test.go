@@ -39,7 +39,7 @@ func TestCustom(t *testing.T) {
 	}
 	p.Advance(time.Second) // let the spring settle; Paint reads its value
 
-	if m.Detail.open {
+	if _, open := p.Find("This panel calls Invalidate instead of writing a signal when it opens."); open {
 		t.Fatal("disclosure starts closed")
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleText, "How this works"); !ok {
@@ -47,9 +47,6 @@ func TestCustom(t *testing.T) {
 	}
 	head, _ := p.Semantics().Find(ggui.RoleText, "How this works")
 	p.Click(head.Rect.Center())
-	if !m.Detail.open {
-		t.Fatal("tapping the header did not open the disclosure")
-	}
 	if _, ok := p.Semantics().Find(ggui.RoleText, "This panel calls Invalidate instead of writing a signal when it opens."); !ok {
 		t.Fatal("open disclosure did not lay out its body")
 	}

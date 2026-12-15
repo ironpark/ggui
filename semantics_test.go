@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // described paints w at size through a Probe and returns the published tree.
@@ -72,7 +73,10 @@ func TestSemanticsKeepsClippedNodesWithTheirBounds(t *testing.T) {
 
 // twice describes itself from two places, as ui.TextField does around the
 // editor inside it.
-type twice struct{ Interactive }
+type twice struct {
+	widgetseal.Impl
+	Interactive
+}
 
 func (t *twice) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(40, 20)) }
 func (t *twice) Paint(dst *Canvas, r Rect) {
@@ -461,6 +465,7 @@ func TestPerformDoesNotWaitForTheUIGoroutine(t *testing.T) {
 // axBell counts presses, and says so, which is what the round trip through
 // the bridge has to arrive at.
 type axBell struct {
+	widgetseal.Impl
 	Interactive
 	rung int
 }

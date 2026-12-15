@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -141,6 +142,7 @@ func TestDestructiveButtonFocusBorderIsTheSameInBothModes(t *testing.T) {
 // withinProbe paints as a control would and keeps the sides it may draw
 // joined.
 type withinProbe struct {
+	widgetseal.Impl
 	laid, painted JoinedSides
 }
 

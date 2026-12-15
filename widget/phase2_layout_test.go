@@ -544,7 +544,7 @@ func TestPhase2FlowRoleProxyPassThroughAndMisplacedPanic(t *testing.T) {
 						t.Fatalf("%s panic = %q, want Row/Column placement message", tc.name, msg)
 					}
 				}()
-				tc.w.Layout(ggui.Loose(ggui.Sz(200, 100)), ggui.Env{})
+				ggui.MeasureWidget(tc.w, ggui.Loose(ggui.Sz(200, 100)), ggui.Env{})
 			})
 		}
 	})

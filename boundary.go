@@ -45,7 +45,7 @@ import "github.com/ironpark/ggui/internal/reactive"
 //
 //	func (p *pane) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 //		inner, check := p.hold.Begin(env)
-//		size := c.Constrain(p.child.Layout(c, inner))
+//		size := c.Constrain(ggui.MeasureWidget(p.child, c, inner))
 //		p.hold.End(check, c, size, 0, false)
 //		return size
 //	}

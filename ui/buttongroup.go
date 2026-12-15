@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -22,6 +23,7 @@ import (
 // no border to tell them apart. A group whose children are groups keeps
 // them a Space apart instead of joining them.
 type ButtonGroupWidget struct {
+	widgetseal.Impl
 	props        property.Owner
 	children     []ggui.Widget
 	vertical     bool
@@ -123,7 +125,7 @@ func (g *ButtonGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			g.sizes = append(g.sizes, ggui.Size{})
 			continue
 		}
-		s := child.Layout(c.Loosen(), env.With(JoinedSidesKey, g.sidesAt(i, nested)))
+		s := ggui.MeasureWidget(child, c.Loosen(), env.With(JoinedSidesKey, g.sidesAt(i, nested)))
 		g.sizes = append(g.sizes, s)
 		if g.vertical {
 			main, cross = main+s.H, max(cross, s.W)
@@ -139,7 +141,7 @@ func (g *ButtonGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		share.MaxW = max(c.MaxW-main, 0) / float64(fields)
 		for i, child := range g.children {
 			if g.grows(child) {
-				s := child.Layout(share, env.With(JoinedSidesKey, g.sidesAt(i, nested)))
+				s := ggui.MeasureWidget(child, share, env.With(JoinedSidesKey, g.sidesAt(i, nested)))
 				g.sizes[i] = s
 				main, cross = main+s.W, max(cross, s.H)
 			}
@@ -166,7 +168,7 @@ func (g *ButtonGroupWidget) stretch(c ggui.Constraints, env ggui.Env, cross floa
 				tight.MinW, tight.MaxW = s.W, s.W
 			}
 		}
-		g.sizes[i] = child.Layout(tight, env.With(JoinedSidesKey, g.sidesAt(i, nested)))
+		g.sizes[i] = ggui.MeasureWidget(child, tight, env.With(JoinedSidesKey, g.sidesAt(i, nested)))
 	}
 }
 
@@ -227,6 +229,7 @@ func (g *ButtonGroupWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 // ButtonGroupSeparatorWidget is a line between two children of a
 // ButtonGroup. Build one with ButtonGroupSeparator.
 type ButtonGroupSeparatorWidget struct {
+	widgetseal.Impl
 	theme theme.Theme
 	flat  bool // a horizontal line, in a vertical group
 }
@@ -268,6 +271,7 @@ func (s *ButtonGroupSeparatorWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // prefix or a label on the Muted surface, bordered and joined as the
 // controls beside it are. Build one with ButtonGroupText.
 type ButtonGroupTextWidget struct {
+	widgetseal.Impl
 	child ggui.Widget
 	theme theme.Theme
 	sides JoinedSides
@@ -294,7 +298,7 @@ func (x *ButtonGroupTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 	x.theme, x.pad = t, t.ButtonPad.Left
 	x.sides, env = takeJoinedSides(env)
 	inner := ggui.Loose(ggui.Sz(max(c.MaxW-2*x.pad, 0), max(c.MaxH-2*t.BorderWidth, 0)))
-	x.size = x.child.Layout(inner, env.WithText(t.Text.Merge(t.Label).Merge(ggui.TextStyle{Color: t.Fg})))
+	x.size = ggui.MeasureWidget(x.child, inner, env.WithText(t.Text.Merge(t.Label).Merge(ggui.TextStyle{Color: t.Fg})))
 	return c.Constrain(ggui.Sz(x.size.W+2*x.pad, x.size.H+2*t.BorderWidth))
 }
 

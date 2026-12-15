@@ -3,6 +3,7 @@ package widget
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -12,6 +13,7 @@ var autoFocusSlot = ggui.NewSlot[bool]("autofocus")
 // inside its child on the first frame it paints while enabled. Build one with
 // AutoFocus.
 type AutoFocusWidget struct {
+	widgetseal.Impl
 	props        property.Owner
 	child        ggui.Widget
 	id           any
@@ -78,7 +80,7 @@ func (a *AutoFocusWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	inherited := env.Inert()
 	a.disabled = a.disabledProp.Get() || inherited
 	a.laidOut = true
-	return a.child.Layout(c, env)
+	return ggui.MeasureWidget(a.child, c, env)
 }
 
 // Baseline implements ggui.Baseliner: the child's.
@@ -90,7 +92,7 @@ func (a *AutoFocusWidget) Vacant() bool { return ggui.IsVacant(a.child) }
 // Paint implements ggui.Widget.
 func (a *AutoFocusWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if dst == nil {
-		a.child.Paint(nil, r)
+		dst.Paint(a.child, r)
 		return
 	}
 	anchor := ggui.Anchor{Rect: r, ID: a.id}
@@ -128,6 +130,7 @@ type shortcutEntry struct {
 // ShortcutWidget registers one or more keyboard shortcuts for as long as its
 // child is painted. Build one with Shortcut.
 type ShortcutWidget struct {
+	widgetseal.Impl
 	child ggui.Widget
 	first shortcutEntry
 	extra []shortcutEntry
@@ -162,7 +165,7 @@ func (s *ShortcutWidget) Add(chord ggui.Chord, fn func()) *ShortcutWidget {
 
 // Layout implements ggui.Widget.
 func (s *ShortcutWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return s.child.Layout(c, env)
+	return ggui.MeasureWidget(s.child, c, env)
 }
 
 // Baseline implements ggui.Baseliner: the child's.
@@ -183,6 +186,7 @@ func (s *ShortcutWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // FadeEdgesWidget fades its child's edges out to transparency using CSS-style
 // side insets without altering layout. Build one with FadeEdges.
 type FadeEdgesWidget struct {
+	widgetseal.Impl
 	props  property.Owner
 	child  ggui.Widget
 	insets ggui.EdgeInsets
@@ -226,7 +230,7 @@ func (f *FadeEdgesWidget) Insets(e ggui.EdgeInsets) *FadeEdgesWidget {
 // Layout implements ggui.Widget.
 func (f *FadeEdgesWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer f.props.Layout().EndLayout()
-	return f.child.Layout(c, env)
+	return ggui.MeasureWidget(f.child, c, env)
 }
 
 // Baseline implements ggui.Baseliner: the child's.
@@ -248,6 +252,7 @@ func (f *FadeEdgesWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // SemanticsWidget wraps its child in an accessibility SemanticsNode without
 // changing layout or pointer hit regions. Build one with Semantics.
 type SemanticsWidget struct {
+	widgetseal.Impl
 	props   property.Owner
 	child   ggui.Widget
 	role    ggui.Role
@@ -300,7 +305,7 @@ func (s *SemanticsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
 	s.laidOut = true
 	s.name.Get()
-	return s.child.Layout(c, env)
+	return ggui.MeasureWidget(s.child, c, env)
 }
 
 // Baseline implements ggui.Baseliner: the child's.

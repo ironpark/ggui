@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -46,6 +47,7 @@ type otpGroup struct{ rect ggui.Rect }
 // InputOTPWidget presents one editor as individually focused character slots.
 // It retains native IME, clipboard, undo, selection and accessibility editing.
 type InputOTPWidget struct {
+	widgetseal.Impl
 	props                property.Owner
 	inter                ggui.Interactive
 	input                *widget.TextInputWidget

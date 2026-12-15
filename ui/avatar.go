@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -28,6 +29,7 @@ const (
 // the theme's muted surface until an image is given, and again if the image
 // turns out to be nil. Build one with Avatar.
 type AvatarWidget struct {
+	widgetseal.Impl
 	props    property.Owner
 	name     property.Value[string]
 	initials *widget.TextWidget
@@ -193,6 +195,7 @@ func (a *AvatarWidget) BindName(r ggui.Readable[string]) *AvatarWidget {
 // page's background, ending in a bubble that counts the ones not shown.
 // Build one with AvatarGroup.
 type AvatarGroupWidget struct {
+	widgetseal.Impl
 	props   property.Owner
 	avatars []*AvatarWidget
 	most    int // how many avatars are shown; zero or less is all of them

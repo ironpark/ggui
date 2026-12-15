@@ -30,7 +30,7 @@ func TestEveryLineBreakEndsALineAsALineFeedDoes(t *testing.T) {
 			for _, wrapW := range []float64{120, 70} {
 				render := func(brk string) (ggui.Size, []byte) {
 					w := build(strings.ReplaceAll(text, "|", brk))
-					laid := w.Layout(ggui.Loose(ggui.Sz(wrapW, 1000)), ggui.Env{})
+					laid := ggui.MeasureWidget(w, ggui.Loose(ggui.Sz(wrapW, 1000)), ggui.Env{})
 					p := ggui.NewProbe(widget.Align(widget.Box(w).Width(wrapW)).At(0, 0), size)
 					defer p.Close()
 					return laid, uitest.Render(p, size, 1).Pix

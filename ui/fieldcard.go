@@ -4,6 +4,7 @@ import (
 	"image/color"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -22,6 +23,7 @@ var fieldDisabled = ggui.NewEnvKey[bool]("field disabled")
 // FieldCardWidget is a choice card: a bordered label around a checkbox, a
 // radio or a switch and what describes it. Build one with FieldCard.
 type FieldCardWidget struct {
+	widgetseal.Impl
 	inter        ggui.Interactive
 	props        property.Owner
 	control      ggui.Widget
@@ -204,6 +206,7 @@ func (c *FieldCardWidget) HandlePointer(ev ggui.PointerEvent) bool {
 // FieldContentWidget stacks what describes a control. Build one with
 // FieldContent.
 type FieldContentWidget struct {
+	widgetseal.Impl
 	children []ggui.Widget
 	column   *widget.ColumnWidget
 }
@@ -233,6 +236,7 @@ const (
 // FieldTitleWidget is the title of what a control chooses. Build one with
 // FieldTitle.
 type FieldTitleWidget struct {
+	widgetseal.Impl
 	content string
 	text    *widget.TextWidget
 }
@@ -268,6 +272,7 @@ func (f *FieldTitleWidget) Baseline() (float64, bool) { return f.text.Baseline()
 // FieldDescriptionWidget is the muted text that explains a field. Build
 // one with FieldDescription.
 type FieldDescriptionWidget struct {
+	widgetseal.Impl
 	text *widget.TextWidget
 }
 
@@ -292,6 +297,7 @@ func (f *FieldDescriptionWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Pain
 // fieldErrorList is the errors of a Field that holds more than one: a
 // bulleted list, each message half a Space under the last.
 type fieldErrorList struct {
+	widgetseal.Impl
 	messages []string
 	rows     []*widget.TextWidget
 	sizes    []ggui.Size

@@ -7,12 +7,14 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
 type selectTriggerFace struct {
+	widgetseal.Impl
 	natural ggui.Size
 	painted ggui.Rect
 	paints  int

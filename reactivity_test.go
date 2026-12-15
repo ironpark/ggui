@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/ggui/internal/devstate"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // The reactive tests here read what only the package sees: the rows an
@@ -332,7 +333,9 @@ func TestRememberHandlesNilInterfaceAndTypedNilPointer(t *testing.T) {
 	}
 }
 
-type typedNilBox struct{}
+type typedNilBox struct {
+	widgetseal.Impl
+}
 
 func (*typedNilBox) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(10, 10)) }
 func (*typedNilBox) Paint(*Canvas, Rect)              {}
@@ -364,10 +367,10 @@ func TestEmptyIsVacantAndPropagatesThroughViewAndIf(t *testing.T) {
 	if !IsVacant(Empty()) {
 		t.Fatal("Empty() must report Vacant() == true")
 	}
-	if sz := Empty().Layout(Loose(Sz(100, 100)), Env{}); sz != (Size{}) {
+	if sz := MeasureWidget(Empty(), Loose(Sz(100, 100)), Env{}); sz != (Size{}) {
 		t.Fatalf("Empty().Layout(Loose) = %v, want zero Size", sz)
 	}
-	if sz := Empty().Layout(Tight(Sz(80, 60)), Env{}); sz != Sz(80, 60) {
+	if sz := MeasureWidget(Empty(), Tight(Sz(80, 60)), Env{}); sz != Sz(80, 60) {
 		t.Fatalf("Empty().Layout(Tight(80x60)) = %v, want 80x60", sz)
 	}
 

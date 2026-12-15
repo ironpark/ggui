@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 )
@@ -45,6 +46,7 @@ func ThemeMode(mode ggui.Binding[theme.Mode]) *ToggleGroupWidget[theme.Mode] {
 // ThemeSwitchWidget is a day/night switch bound to whether dark mode is enabled.
 // Like Switch, it updates its binding; the application applies the chosen theme.
 type ThemeSwitchWidget struct {
+	widgetseal.Impl
 	sw    *SwitchWidget
 	words *Strings // the Strings of the last layout
 }

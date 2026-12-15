@@ -8,9 +8,11 @@ import (
 
 	"github.com/ironpark/ggui/internal/placement"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 type testKeyBox struct {
+	widgetseal.Impl
 	size   Size
 	keys   int
 	clicks int
@@ -35,6 +37,7 @@ func (k *testKeyBox) HandleKey(ev KeyEvent) {
 }
 
 type testScrimOverlay struct {
+	widgetseal.Impl
 	size      Size
 	dismissed int
 	onDismiss func()
@@ -56,14 +59,15 @@ func (s *testScrimOverlay) HandlePointer(ev PointerEvent) bool {
 }
 
 type testLayeredWidget struct {
+	widgetseal.Impl
 	under Widget
 	over  Widget
 }
 
 func (l *testLayeredWidget) Layout(c Constraints, env Env) Size {
-	s := l.under.Layout(c, env)
+	s := MeasureWidget(l.under, c, env)
 	if l.over != nil {
-		l.over.Layout(c, env)
+		MeasureWidget(l.over, c, env)
 	}
 	return s
 }
@@ -76,6 +80,7 @@ func (l *testLayeredWidget) Paint(dst *Canvas, r Rect) {
 }
 
 type testFocusParentWithChildButton struct {
+	widgetseal.Impl
 	size   Size
 	keys   int
 	clicks int
@@ -213,6 +218,7 @@ func TestRestorePlacementSyncsSignalsBeforeStart(t *testing.T) {
 }
 
 type testSemanticLabel struct {
+	widgetseal.Impl
 	size     Size
 	role     Role
 	name     string

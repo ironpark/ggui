@@ -15,7 +15,9 @@ import (
 
 // layoutFor lays a EachKeyed out with room for everything, which is when its
 // children are built.
-func layoutFor(w ggui.Widget) { w.Layout(ggui.Loose(ggui.Sz(500, ggui.Unbounded)), ggui.Env{}) }
+func layoutFor(w ggui.Widget) {
+	ggui.MeasureWidget(w, ggui.Loose(ggui.Sz(500, ggui.Unbounded)), ggui.Env{})
+}
 
 func mountEachTest(t *testing.T, fn func()) *reactive.Runtime {
 	t.Helper()

@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/widget/internal/editlayout"
@@ -37,6 +38,7 @@ import (
 // editor adds Up and Down, Home and End within the line, Enter for a line
 // break and ⌘/Ctrl+Enter for OnSubmit.
 type TextInputWidget struct {
+	widgetseal.Impl
 	props property.Owner
 
 	// inter carries the identity, name and disabled state every

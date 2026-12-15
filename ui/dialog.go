@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -133,6 +134,7 @@ func (d DialogOverlay) OverlaySpec() ggui.OverlaySpec {
 }
 
 type centeredModalWidget struct {
+	widgetseal.Impl
 	name        string
 	defaultName func(*Strings) string
 	width       float64

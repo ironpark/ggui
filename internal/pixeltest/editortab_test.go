@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/dev/uitest"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -135,12 +136,15 @@ func changed(a, b *image.RGBA, r ggui.Rect) bool {
 // clipTo paints its child only within clip, as a frame painted in part
 // does.
 type clipTo struct {
+	widgetseal.Impl
 	child ggui.Widget
 	clip  ggui.Rect
 }
 
-func (c *clipTo) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size { return c.child.Layout(cs, env) }
-func (c *clipTo) Paint(dst *ggui.Canvas, r ggui.Rect)                { dst.Clip(c.clip).Paint(c.child, r) }
+func (c *clipTo) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(c.child, cs, env)
+}
+func (c *clipTo) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Clip(c.clip).Paint(c.child, r) }
 
 // A group's label keeps to the Scroll's window, not to the part of a frame
 // painted: repainting a tab far from the label, as the pointer over it

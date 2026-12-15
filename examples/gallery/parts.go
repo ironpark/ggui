@@ -168,43 +168,41 @@ func newPartPreviews(showToast func(ui.ToastEntry)) func() []ggui.Widget {
 // roundFrame clips child to a rounded rectangle and outlines it, so a
 // child that fills its corners, such as a sidebar, keeps them round.
 func roundFrame(child ggui.Widget, radius float64, border color.Color) ggui.Widget {
-	return &roundFrameWidget{child: child, radius: radius, border: border}
+	return ggui.Custom(func(m *ggui.Mount) *roundFrameWidget {
+		return &roundFrameWidget{child: m.Slot(widget.Box(child).Radius(radius).Clip()), radius: radius, border: border}
+	})
 }
 
 type roundFrameWidget struct {
-	child  ggui.Widget
+	child  ggui.ChildSlot
 	radius float64
 	border color.Color
 }
 
-func (w *roundFrameWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return w.child.Layout(c, env)
+func (w *roundFrameWidget) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	size := lc.Measure(w.child, c)
+	lc.Place(w.child, ggui.Point{})
+	return size
 }
 
-func (w *roundFrameWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.ClipRoundRect(r, w.radius, func(dst *ggui.Canvas) { dst.Paint(w.child, r) })
+func (w *roundFrameWidget) Paint(pc *ggui.Paint) {
+	dst, r := pc.Canvas(), pc.Rect()
+	pc.Child(w.child)
 	dst.StrokeRoundRect(r, w.radius, 1, w.border)
 }
 
 // colorChip paints c over the page background bg, as a control paints its
 // surface: a translucent token such as Input shows as the tint it is.
 func colorChip(c, bg, border color.Color, radius float64) ggui.Widget {
-	return &colorChipWidget{c: c, bg: bg, border: border, radius: radius}
-}
-
-type colorChipWidget struct {
-	c, bg, border color.Color
-	radius        float64
-}
-
-func (w *colorChipWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return c.Constrain(ggui.Sz(c.MaxW, 28))
-}
-
-func (w *colorChipWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.FillRoundRect(r, w.radius, w.bg)
-	dst.FillRoundRect(r, w.radius, w.c)
-	dst.StrokeRoundRect(r, w.radius, 1, w.border)
+	return ggui.Leaf(func(lc *ggui.Layout, cs ggui.Constraints) ggui.Size {
+		lc.Present()
+		return cs.Constrain(ggui.Sz(cs.MaxW, 28))
+	}, func(pc *ggui.Paint) {
+		dst, r := pc.Canvas(), pc.Rect()
+		dst.FillRoundRect(r, radius, bg)
+		dst.FillRoundRect(r, radius, c)
+		dst.StrokeRoundRect(r, radius, 1, border)
+	})
 }
 
 // passwordErrors is every rule a new password breaks.

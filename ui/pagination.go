@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
@@ -16,6 +17,7 @@ import (
 // PaginationWidget navigates a one-based page binding. It does not slice data.
 // At most five numbered buttons are shown, plus Previous, Next and ellipses for hidden pages.
 type PaginationWidget struct {
+	widgetseal.Impl
 	props                    property.Owner
 	inter                    ggui.Interactive
 	page                     ggui.Binding[int]

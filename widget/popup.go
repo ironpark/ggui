@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
@@ -25,6 +26,9 @@ import (
 // bind it to a StateValue with BindOpen. Widgets inside the content can find the
 // popup with PopupOf and close it after acting.
 type PopupWidget struct {
+	widgetseal.Impl
+	slotScope
+
 	props           property.Owner
 	anchor          ggui.Widget
 	content         ggui.Widget
@@ -378,7 +382,7 @@ func (p *PopupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	p.env = env.With(popupKey, p)
 	leave := ggui.EnterLayoutSlot(p, 0)
 	defer leave()
-	return p.anchor.Layout(c, env)
+	return ggui.MeasureWidget(p.anchor, c, env)
 }
 
 // Paint implements Widget.

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -173,7 +174,9 @@ func TestDebugReportsUnhandledAdvertisedA11yActions(t *testing.T) {
 	}
 }
 
-type debugTypedNilBox struct{}
+type debugTypedNilBox struct {
+	widgetseal.Impl
+}
 
 func (*debugTypedNilBox) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(10, 10)) }
 func (*debugTypedNilBox) Paint(*Canvas, Rect)              {}

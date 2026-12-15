@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
@@ -25,6 +26,7 @@ import (
 // Raw HTML shows as the text it is, and a reference link as written:
 // nothing in the source reaches past what it shows.
 type MarkdownWidget struct {
+	widgetseal.Impl
 	props      property.Owner
 	content    property.Value[string]
 	streaming  property.Value[bool]
@@ -337,6 +339,7 @@ type mdView struct {
 // mdStack lays blocks out one under another: the document's, or a quote's
 // or a list item's.
 type mdStack struct {
+	widgetseal.Impl
 	m     *MarkdownWidget
 	props property.Owner
 	views []mdView
@@ -464,6 +467,7 @@ func (s *mdStack) Baseline() (float64, bool) {
 
 // mdText is a paragraph, or a heading of a level.
 type mdText struct {
+	widgetseal.Impl
 	m     *MarkdownWidget
 	props property.Owner
 	level int // 0 for a paragraph
@@ -531,6 +535,7 @@ func (d mdRule) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // mdQuote is a block quote: its blocks in the muted color, inset from a
 // bar at the start edge.
 type mdQuote struct {
+	widgetseal.Impl
 	m     *MarkdownWidget
 	props property.Owner
 	body  *mdStack
@@ -577,6 +582,7 @@ func inset(c ggui.Constraints, w float64) ggui.Constraints {
 // at the start edge: bullets that change shape with nesting, numbers, or a
 // task list item's check box.
 type mdList struct {
+	widgetseal.Impl
 	m       *MarkdownWidget
 	props   property.Owner
 	depth   int
@@ -745,6 +751,7 @@ func (l *mdList) paintMark(dst *ggui.Canvas, r ggui.Rect, it *mdItem) {
 // wide as their widest cell when they fit; otherwise the wider ones give
 // up width and their cells wrap.
 type mdTable struct {
+	widgetseal.Impl
 	m     *MarkdownWidget
 	props property.Owner
 	align []markdown.Align

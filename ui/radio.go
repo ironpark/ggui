@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -12,6 +13,7 @@ import (
 // RadioWidget is one option of a group that shares a signal. Build one with
 // Radio.
 type RadioWidget[T comparable] struct {
+	widgetseal.Impl
 	toggle
 	selected ggui.Binding[T]
 	value    T

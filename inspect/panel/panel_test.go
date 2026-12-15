@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggui/internal/widgetseal"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
@@ -63,6 +64,7 @@ func (h *harness) rendered(t *testing.T, w, ht int) {
 
 // named describes itself with a role and name, like a control.
 type named struct {
+	widgetseal.Impl
 	ggui.Interactive
 	role ggui.Role
 	name string

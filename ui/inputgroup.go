@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -20,6 +21,7 @@ type GroupInput interface {
 // GroupTextInputWidget is a bare text input implementing GroupInput for use
 // inside InputGroup. Build one with BareTextInput or GroupTextInput.
 type GroupTextInputWidget struct {
+	widgetseal.Impl
 	input *widget.TextInputWidget
 }
 
@@ -162,6 +164,7 @@ func (w *GroupTextInputWidget) ConsumesKey(e ggui.KeyEvent) bool { return w.inpu
 // receive their default ghost/extra-small styling through Env without mutating
 // child widgets in place.
 type InputGroupWidget struct {
+	widgetseal.Impl
 	props             property.Owner
 	nameChild         bool
 	keyChild          bool // the editor's identity is the group's; see Layout
@@ -367,11 +370,11 @@ func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if g.row == nil {
 		parts := make([]ggui.Widget, 0, 3)
 		if g.leading != nil {
-			parts = append(parts, groupAddon{g, g.leading})
+			parts = append(parts, groupAddon{group: g, child: g.leading})
 		}
-		parts = append(parts, widget.Expanded(groupInput{g}))
+		parts = append(parts, widget.Expanded(groupInput{group: g}))
 		if g.trailing != nil {
-			parts = append(parts, groupAddon{g, g.trailing})
+			parts = append(parts, groupAddon{group: g, child: g.trailing})
 		}
 		g.row = widget.Row(parts...)
 	}
@@ -480,11 +483,11 @@ func (g *InputGroupWidget) layoutRows(c ggui.Constraints, env ggui.Env, pad grou
 	var top, bottom ggui.Size
 	want := ggui.Sz(pad.left+row.W+pad.right, pad.top+pad.bottom+max(row.H, pad.band))
 	if g.top != nil {
-		top = g.top.Layout(block, g.addonEnv)
+		top = ggui.MeasureWidget(g.top, block, g.addonEnv)
 		want.W, want.H = max(want.W, top.W+2*pad.block), want.H+top.H+pad.gapTop
 	}
 	if g.bottom != nil {
-		bottom = g.bottom.Layout(block, g.addonEnv)
+		bottom = ggui.MeasureWidget(g.bottom, block, g.addonEnv)
 		want.W, want.H = max(want.W, bottom.W+2*pad.block), want.H+bottom.H+pad.gapBottom
 	}
 	size := c.Constrain(want)
@@ -530,21 +533,25 @@ func (g *InputGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // groupInput applies inherited disabling only to the editor, not its addons.
-type groupInput struct{ group *InputGroupWidget }
+type groupInput struct {
+	widgetseal.Impl
+	group *InputGroupWidget
+}
 
 func (w groupInput) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return w.group.input.Layout(c, env.With(ggui.InputDisabledKey, w.group.effectiveDisabled))
+	return ggui.MeasureWidget(w.group.input, c, env.With(ggui.InputDisabledKey, w.group.effectiveDisabled))
 }
 func (w groupInput) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w.group.input, r) }
 
 // groupAddon lays an addon beside the editor out under the group's addon
 // text style and button defaults.
 type groupAddon struct {
+	widgetseal.Impl
 	group *InputGroupWidget
 	child ggui.Widget
 }
 
 func (w groupAddon) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
-	return w.child.Layout(c, w.group.addonEnv)
+	return ggui.MeasureWidget(w.child, c, w.group.addonEnv)
 }
 func (w groupAddon) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w.child, r) }

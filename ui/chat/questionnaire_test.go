@@ -295,8 +295,10 @@ type measuredWidget struct {
 	size ggui.Size
 }
 
+func (m *measuredWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(m.Widget, r) }
+
 func (m *measuredWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	m.size = m.Widget.Layout(c.Loosen(), env)
+	m.size = ggui.MeasureWidget(m.Widget, c.Loosen(), env)
 	return m.size
 }
 

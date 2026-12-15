@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -19,6 +20,7 @@ import (
 // intentionally absent from VirtualListWidget so invalid combinations are
 // compile-time errors.
 type VirtualListWidget[T any, K comparable] struct {
+	widgetseal.Impl
 	list            *EachWidget[T, K]
 	warnedUnbounded bool
 }

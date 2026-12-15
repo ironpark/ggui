@@ -4,11 +4,13 @@ import (
 	"math"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // AspectRatioWidget gives its child a fixed width-to-height ratio within the
 // space it is offered. Build one with AspectRatio.
 type AspectRatioWidget struct {
+	widgetseal.Impl
 	child ggui.Widget
 	ratio float64
 }
@@ -44,7 +46,7 @@ func (a *AspectRatioWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	size := c.Constrain(ggui.Sz(w, h))
 	if a.child != nil {
-		a.child.Layout(ggui.Tight(size), env)
+		ggui.MeasureWidget(a.child, ggui.Tight(size), env)
 	}
 	return size
 }

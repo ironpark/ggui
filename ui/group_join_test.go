@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/widget"
@@ -14,6 +15,7 @@ import (
 // sidesRecorder is a child of a group that keeps the JoinedSides it was
 // laid out under.
 type sidesRecorder struct {
+	widgetseal.Impl
 	size  ggui.Size
 	sides ui.JoinedSides
 }

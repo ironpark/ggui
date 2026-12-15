@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -16,6 +17,7 @@ import (
 // header: a title with a chevron, or a trigger of the caller's own. Build
 // one with Collapsible or CollapsibleWith.
 type CollapsibleWidget struct {
+	widgetseal.Impl
 	open     ggui.Binding[bool]
 	title    *widget.TextWidget
 	trigger  ggui.Widget // CollapsibleWith's header, in place of the title
@@ -167,7 +169,7 @@ func (c *CollapsibleWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	body := ggui.Constraints{MinW: cs.MinW, MaxW: cs.MaxW, MaxH: max(cs.MaxH-c.headerH, 0)}
 	c.bodySize = ggui.Size{}
 	if c.progress > 0 || open {
-		c.bodySize = c.content.Layout(body, env)
+		c.bodySize = ggui.MeasureWidget(c.content, body, env)
 	}
 	return cs.Constrain(ggui.Sz(max(c.titleSize.W+c.pad.Left+c.pad.Right+t.ControlSize+t.ControlGap, c.bodySize.W), c.headerH+c.bodySize.H*c.progress))
 }
@@ -175,11 +177,11 @@ func (c *CollapsibleWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 // layoutTrigger is Layout for CollapsibleWith: the trigger at its own height
 // across the width, and the content under it.
 func (c *CollapsibleWidget) layoutTrigger(cs ggui.Constraints, env ggui.Env, open bool) ggui.Size {
-	c.titleSize = c.trigger.Layout(ggui.Constraints{MinW: cs.MinW, MaxW: cs.MaxW, MaxH: cs.MaxH}, env)
+	c.titleSize = ggui.MeasureWidget(c.trigger, ggui.Constraints{MinW: cs.MinW, MaxW: cs.MaxW, MaxH: cs.MaxH}, env)
 	c.headerH = c.titleSize.H
 	c.bodySize = ggui.Size{}
 	if c.progress > 0 || open {
-		c.bodySize = c.content.Layout(ggui.Constraints{MinW: cs.MinW, MaxW: cs.MaxW, MaxH: max(cs.MaxH-c.headerH, 0)}, env)
+		c.bodySize = ggui.MeasureWidget(c.content, ggui.Constraints{MinW: cs.MinW, MaxW: cs.MaxW, MaxH: max(cs.MaxH-c.headerH, 0)}, env)
 	}
 	return cs.Constrain(ggui.Sz(max(c.titleSize.W, c.bodySize.W), c.headerH+c.bodySize.H*c.progress))
 }

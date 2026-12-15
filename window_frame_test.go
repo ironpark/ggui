@@ -123,7 +123,7 @@ func TestWindowScheduleStopsPreviousTimer(t *testing.T) {
 }
 
 func TestWindowFrameImmediateDoesNotExtendClock(t *testing.T) {
-	p := NewWindowProbe(func() Widget { return waiter{time.Second} }, Sz(32, 32))
+	p := NewWindowProbe(func() Widget { return waiter{period: time.Second} }, Sz(32, 32))
 	defer p.Close()
 	p.w.world().frame.pinned = time.Unix(1000, 0)
 	p.w.Post(func() { p.w.Post(func() { p.w.Repaint() }) })

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chart"
 	"github.com/ironpark/ggui/ui/chat"
@@ -90,7 +91,10 @@ func TestComboboxKeyKeepsPopupAndSearchFocusAfterMovingRebuild(t *testing.T) {
 	}
 }
 
-type layoutCounter struct{ layouts int }
+type layoutCounter struct {
+	widgetseal.Impl
+	layouts int
+}
 
 func (w *layoutCounter) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
 	w.layouts++

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
@@ -20,6 +21,7 @@ import (
 // Builder that rebuilds every frame does not restart the animation; a
 // widget that appears at a new place plays it.
 type TransitionWidget struct {
+	widgetseal.Impl
 	props    property.Owner
 	child    ggui.Widget
 	fade     bool
@@ -170,7 +172,7 @@ func (t *TransitionWidget) Baseline() (float64, bool) { return ggui.BaselineOf(t
 func (t *TransitionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	t.reduced = env.ReducedMotion()
-	return t.child.Layout(c, env)
+	return ggui.MeasureWidget(t.child, c, env)
 }
 
 // Paint implements Widget.
@@ -297,13 +299,14 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 }
 
 type presenceWidget struct {
+	widgetseal.Impl
 	inner    ggui.Widget
 	onLayout func(ggui.Env)
 }
 
 func (w *presenceWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.onLayout(env)
-	return w.inner.Layout(c, env)
+	return ggui.MeasureWidget(w.inner, c, env)
 }
 
 func (w *presenceWidget) Baseline() (float64, bool) { return ggui.BaselineOf(w.inner) }
@@ -317,6 +320,7 @@ func (w *presenceWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w.inne
 // has the old one leave before the new one enters instead. Build one with
 // Switcher.
 type SwitcherWidget[K comparable] struct {
+	widgetseal.Impl
 	comp  *ggui.ComponentWidget
 	key   ggui.Readable[K]
 	build func(K) ggui.Widget
@@ -396,7 +400,7 @@ func Switcher[K comparable](key ggui.Readable[K], build func(K) ggui.Widget) *Sw
 			s.change(v, scope, first)
 			first = false
 		})
-		return &switcherBody[K]{s}
+		return &switcherBody[K]{s: s}
 	})
 	return s
 }
@@ -496,7 +500,10 @@ func (s *SwitcherWidget[K]) change(v K, scope ggui.Scope, first bool) {
 
 // switcherBody lays out and paints the switcher's subtrees inside its
 // component.
-type switcherBody[K comparable] struct{ s *SwitcherWidget[K] }
+type switcherBody[K comparable] struct {
+	widgetseal.Impl
+	s *SwitcherWidget[K]
+}
 
 // Layout implements Widget: as large as the largest subtree, the leaving
 // ones included, all anchored at the top-left corner as in a Stack. A
@@ -600,6 +607,7 @@ func (s *SwitcherWidget[K]) Baseline() (float64, bool) { return s.comp.Baseline(
 // lives in the widget: keep one box and change its values, rather than
 // building a new box with the new values, which starts where it is told.
 type AnimatedBoxWidget struct {
+	widgetseal.Impl
 	props       property.Owner
 	box         *BoxWidget // painted with the values of the moment
 	duration    time.Duration

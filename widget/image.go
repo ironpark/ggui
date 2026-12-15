@@ -19,12 +19,14 @@ import (
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/widget/internal/imgcache"
 )
 
 // ImageWidget draws an ggfx.Image. Build one with Image.
 type ImageWidget struct {
+	widgetseal.Impl
 	props     property.Owner
 	img       *ggfx.Image
 	fit       ggui.ImageFit
@@ -224,6 +226,7 @@ func LoadImage(ctx context.Context, src string) (image.Image, error) {
 // AsyncImageWidget shows an image that is loaded and decoded off the UI
 // thread. Build one with AsyncImage.
 type AsyncImageWidget struct {
+	widgetseal.Impl
 	props       property.Owner
 	src         property.Value[string]
 	loader      ImageLoader
@@ -636,7 +639,7 @@ func (a *AsyncImageWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		if w > 0 && h > 0 {
 			c = ggui.Tight(c.Constrain(ggui.Sz(w, h)))
 		}
-		return p.Layout(c, env)
+		return ggui.MeasureWidget(p, c, env)
 	}
 	return c.Constrain(ggui.Sz(w, h))
 }

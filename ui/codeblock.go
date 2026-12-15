@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -37,6 +38,7 @@ const codeCopiedFor = 2 * time.Second
 // top end corner and shows while the pointer or focus is in the block. Build
 // one with CodeBlock.
 type CodeBlockWidget struct {
+	widgetseal.Impl
 	inter                    ggui.Interactive
 	wrap                     bool
 	rtl                      bool
@@ -327,7 +329,7 @@ func (c *CodeBlockWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.footerSize = ggui.Size{}
 	footerH := 0.0
 	if c.footer != nil {
-		c.footerSize = c.footer.Layout(ggui.Loose(ggui.Sz(innerW, max(0, cs.MaxH-c.headerH))), env.WithText(ggui.TextStyle{Color: t.MutedFg, Size: t.Text.Size * scale}))
+		c.footerSize = ggui.MeasureWidget(c.footer, ggui.Loose(ggui.Sz(innerW, max(0, cs.MaxH-c.headerH))), env.WithText(ggui.TextStyle{Color: t.MutedFg, Size: t.Text.Size * scale}))
 		footerH = min(max(0, cs.MaxH-c.headerH), c.footerSize.H+c.pad)
 		c.padBottom = t.Space
 	}
@@ -510,6 +512,7 @@ func (c *CodeBlockWidget) HandleKey(ev ggui.KeyEvent) {
 // codeCopyGlyph is the copy action's icon: a copy sign that is a check
 // while the block shows it copied.
 type codeCopyGlyph struct {
+	widgetseal.Impl
 	owner *CodeBlockWidget
 	env   ggui.Env
 }
@@ -532,6 +535,7 @@ func (g *codeCopyGlyph) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // The gutter is painted separately so selecting or copying code cannot include it.
 type codeBlockBody struct {
+	widgetseal.Impl
 	owner                           *CodeBlockWidget
 	measure                         *widget.RichTextWidget
 	lines                           []codeBlockLine

@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -18,6 +19,7 @@ import (
 // While it holds an error the field is invalid: its caption turns
 // destructive, and the control inside draws its invalid state.
 type FieldWidget struct {
+	widgetseal.Impl
 	props        property.Owner
 	label        string
 	input        ggui.Widget
@@ -288,6 +290,7 @@ func (f *FieldWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // FieldGroupWidget stacks fields with the room a form gives them. Build one
 // with FieldGroup.
 type FieldGroupWidget struct {
+	widgetseal.Impl
 	column *widget.ColumnWidget
 }
 
@@ -315,6 +318,7 @@ func (g *FieldGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(g.co
 // FieldSetWidget groups related fields under a legend. Build one with
 // FieldSet.
 type FieldSetWidget struct {
+	widgetseal.Impl
 	props       property.Owner
 	children    []ggui.Widget
 	legend      string
@@ -390,6 +394,7 @@ func (s *FieldSetWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // FieldSeparatorWidget is a rule between the parts of a form, with an
 // optional word in the middle of it. Build one with FieldSeparator.
 type FieldSeparatorWidget struct {
+	widgetseal.Impl
 	props   property.Owner
 	content string
 	text    *widget.TextWidget

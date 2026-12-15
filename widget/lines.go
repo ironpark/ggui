@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textedit"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -19,6 +20,7 @@ const linesRetain = 64
 // LinesWidget shows a list of lines of text, a row each, and lets the
 // reader select across them. Build one with Lines or LinesKeyed.
 type LinesWidget[T any, K comparable] struct {
+	widgetseal.Impl
 	props property.Owner
 	items ggui.Readable[[]T]
 	key   func(int, T) K
@@ -565,6 +567,7 @@ func (w *LinesWidget[T, K]) HandleKey(ev ggui.KeyEvent) {
 // lineRow is one line of a Lines: its spans as a paragraph, with what of
 // it is selected drawn behind.
 type lineRow[T any, K comparable] struct {
+	widgetseal.Impl
 	host  *LinesWidget[T, K]
 	item  EachItem[T]
 	text  RichTextWidget

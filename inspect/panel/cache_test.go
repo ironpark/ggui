@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -76,7 +77,10 @@ func TestPanelRowRange(t *testing.T) {
 }
 
 // described paints a semantic node whose value can change in place.
-type described struct{ value string }
+type described struct {
+	widgetseal.Impl
+	value string
+}
 
 func (d *described) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(40, 20))

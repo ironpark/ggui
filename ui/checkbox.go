@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -13,6 +14,7 @@ import (
 // CheckboxWidget is a box that is ticked while its signal is true. Build one
 // with Checkbox.
 type CheckboxWidget struct {
+	widgetseal.Impl
 	toggle
 	props    property.Owner
 	checked  ggui.Binding[bool]

@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // The tests here are of the widgets that paint their child through one of
@@ -20,6 +21,7 @@ import (
 // tapTarget is a fixed-size widget, described as a button, that records
 // the pointer events it is given and takes presses, releases and taps.
 type tapTarget struct {
+	widgetseal.Impl
 	size   ggui.Size
 	events []ggui.PointerEvent
 	rect   ggui.Rect

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -144,6 +145,7 @@ func (a AlertDialogOverlay) OverlaySpec() ggui.OverlaySpec {
 }
 
 type alertModalWidget struct {
+	widgetseal.Impl
 	spec         AlertDialogOverlay
 	tile         *widget.BoxWidget
 	lines        *widget.ColumnWidget

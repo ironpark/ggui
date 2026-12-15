@@ -58,7 +58,7 @@ func revealing(t *testing.T, p *ggui.WindowProbe, h *float64, from, to float64) 
 // heightOf wraps w to keep the height it was last laid out at.
 func heightOf(w ggui.Widget, h *float64) ggui.Widget {
 	return ggui.FromFuncs(func(c ggui.Constraints, e ggui.Env) ggui.Size {
-		s := w.Layout(c, e)
+		s := ggui.MeasureWidget(w, c, e)
 		*h = s.H
 		return s
 	}, func(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w, r) })

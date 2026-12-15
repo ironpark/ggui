@@ -12,7 +12,7 @@ import (
 )
 
 type optionControl struct {
-	ggui.Widget
+	widget  ggui.Widget
 	popup   *widget.PopupWidget
 	options func([]string)
 	bind    func(ggui.Readable[[]string])
@@ -35,7 +35,7 @@ func TestOptionsUpdateOpenControlWithoutWritingSelection(t *testing.T) {
 			value := ggui.State("Alpha")
 			changes := 0
 			w := makeOptionControl(kind, value, func(string) { changes++ })
-			p := ggui.NewProbe(ggui.Component(func(ggui.Build) ggui.Widget { return widget.Column(w) }), ggui.Sz(500, 400))
+			p := ggui.NewProbe(ggui.Component(func(ggui.Build) ggui.Widget { return widget.Column(w.widget) }), ggui.Sz(500, 400))
 			defer p.Close()
 			p.Tap("Choice")
 			p.Advance(time.Second)
@@ -74,7 +74,7 @@ func TestBindOptionsLastSettingWinsInsideCaches(t *testing.T) {
 			w := makeOptionControl(kind, ggui.State("Alpha"), nil)
 			source := ggui.State([]string{"Alpha", "First"})
 			w.bind(source)
-			p := ggui.NewProbe(ggui.Cached(ggui.Component(func(ggui.Build) ggui.Widget { return widget.Column(w) })), ggui.Sz(500, 400))
+			p := ggui.NewProbe(ggui.Cached(ggui.Component(func(ggui.Build) ggui.Widget { return widget.Column(w.widget) })), ggui.Sz(500, 400))
 			defer p.Close()
 			p.Tap("Choice")
 			p.Advance(time.Second)
@@ -117,7 +117,7 @@ func TestOptionsAndFormatComposeInEitherOrder(t *testing.T) {
 				if !formatFirst {
 					w.format(strings.ToUpper)
 				}
-				p := ggui.NewProbe(widget.Column(w), ggui.Sz(300, 300))
+				p := ggui.NewProbe(widget.Column(w.widget), ggui.Sz(300, 300))
 				defer p.Close()
 				p.Tap("Choice")
 				if _, ok := p.Find("GAMMA"); !ok {
@@ -211,8 +211,8 @@ func TestRepeatedOptionConfigurationSettles(t *testing.T) {
 				parent := ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 					layouts++
 					configure()
-					return w.Layout(c, env)
-				}, w.Paint)
+					return ggui.MeasureWidget(w.widget, c, env)
+				}, func(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w.widget, r) })
 				p := ggui.NewProbe(parent, ggui.Sz(300, 100))
 				defer p.Close()
 				p.Frame()
@@ -237,7 +237,7 @@ func TestBindOptionsSupportsCustomNonComparableReaders(t *testing.T) {
 			w := makeOptionControl(kind, ggui.State("Alpha"), nil)
 			w.bind(reader)
 			w.bind(reader) // must not compare non-comparable interfaces with ==
-			p := ggui.NewProbe(ggui.Cached(widget.Column(w)), ggui.Sz(400, 350))
+			p := ggui.NewProbe(ggui.Cached(widget.Column(w.widget)), ggui.Sz(400, 350))
 			defer p.Close()
 			p.Tap("Choice")
 			reactive.Set(source, []string{"Beta"})
@@ -254,7 +254,7 @@ func TestOptionsReplacementCancelsPressOnRemovedRow(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			value := ggui.State("Alpha")
 			w := makeOptionControl(kind, value, nil)
-			p := ggui.NewProbe(widget.Column(w), ggui.Sz(400, 350))
+			p := ggui.NewProbe(widget.Column(w.widget), ggui.Sz(400, 350))
 			defer p.Close()
 			p.Tap("Choice")
 			p.Advance(time.Second)

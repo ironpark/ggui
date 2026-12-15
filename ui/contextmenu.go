@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -9,6 +10,7 @@ import (
 // ContextMenuWidget wraps content with a secondary-click action menu.
 // Keep the widget alive or assign a Key when rebuilding it.
 type ContextMenuWidget struct {
+	widgetseal.Impl
 	inter     ggui.Interactive
 	content   ggui.Widget
 	menu      *MenuWidget
@@ -142,13 +144,16 @@ func (c *ContextMenuWidget) build() {
 }
 
 // lazyEntries is a ContextMenuFunc's panel content, nothing until built.
-type lazyEntries struct{ col ggui.Widget }
+type lazyEntries struct {
+	widgetseal.Impl
+	col ggui.Widget
+}
 
 func (e *lazyEntries) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	if e.col == nil {
 		return cs.Constrain(ggui.Size{})
 	}
-	return e.col.Layout(cs, env)
+	return ggui.MeasureWidget(e.col, cs, env)
 }
 
 func (e *lazyEntries) Paint(dst *ggui.Canvas, r ggui.Rect) {

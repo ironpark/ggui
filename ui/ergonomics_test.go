@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chart"
 	"github.com/ironpark/ggui/ui/icons"
@@ -101,7 +102,7 @@ func TestTextFieldGhostOmitsChromeAndPreservesEditing(t *testing.T) {
 	// occludes the underlying caret, whereas Ghost draws no fill/border/halo.
 	probeCover := func(w ggui.Widget, occluded *bool) ggui.Widget {
 		return ggui.FromFuncs(
-			func(c ggui.Constraints, env ggui.Env) ggui.Size { return w.Layout(c, env) },
+			func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(w, c, env) },
 			func(dst *ggui.Canvas, r ggui.Rect) {
 				dst.ReportCaret(ggui.Rct(r.Origin.Add(ggui.Pt(4, 4)), ggui.Sz(2, 10)))
 				dst.Paint(w, r)
@@ -192,6 +193,7 @@ func TestMenuTriggerCustomizationPreservesMenuBehavior(t *testing.T) {
 }
 
 type rightClickProbe struct {
+	widgetseal.Impl
 	size   ggui.Size
 	clicks []ggui.Point
 }

@@ -1,15 +1,17 @@
 package widget
 
 import (
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/textlayout"
-	"golang.org/x/image/font/gofont/goregular"
 	"image/color"
 	"math"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/textlayout"
+	"github.com/ironpark/ggui/internal/widgetseal"
+	"golang.org/x/image/font/gofont/goregular"
 )
 
 // lineTexts returns what each line of a laid-out RichText draws.
@@ -484,7 +486,9 @@ func TestSelectableTextKeepsTextLayout(t *testing.T) {
 
 // hoverMark darkens while the pointer is over it, as a hovered control
 // does: a move onto it paints a frame in part around it.
-type hoverMark struct{}
+type hoverMark struct {
+	widgetseal.Impl
+}
 
 func (hoverMark) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(300, 20))

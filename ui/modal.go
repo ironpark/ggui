@@ -4,6 +4,7 @@ import (
 	"reflect"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -137,6 +138,7 @@ func (s overlaySurfaceSink) HandleKeyWithin(ev ggui.KeyEvent) bool {
 // localizedLabel renders a single-line text label chosen from the current Env's
 // Strings without mutating an enclosing ButtonWidget during Layout.
 type localizedLabel struct {
+	widgetseal.Impl
 	pick func(*Strings) string
 	text *widget.TextWidget
 	last string

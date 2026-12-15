@@ -68,7 +68,7 @@ func TestCodeBlockCopyFeedbackRevertsAfterTwoSeconds(t *testing.T) {
 func TestCodeBlockSmallDestructiveAndFooter(t *testing.T) {
 	t.Parallel()
 	code := "first\nsecond\nthird"
-	size := func(w ggui.Widget) ggui.Size { return w.Layout(ggui.Loose(ggui.Sz(320, 600)), ggui.Env{}) }
+	size := func(w ggui.Widget) ggui.Size { return ggui.MeasureWidget(w, ggui.Loose(ggui.Sz(320, 600)), ggui.Env{}) }
 	normal, small := size(ui.CodeBlock(code).Header("a.txt")), size(ui.CodeBlock(code).Header("a.txt").Small())
 	if small.H >= normal.H {
 		t.Fatalf("small block is %v tall, default %v", small.H, normal.H)

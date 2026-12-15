@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // A direct write to Inert, bypassing SetInert, still asks for a layout
@@ -109,6 +110,7 @@ func TestComponentPropsAreReadable(t *testing.T) {
 
 // keyedBox is a pointer handler with an identity and a counter it adopts.
 type keyedBox struct {
+	widgetseal.Impl
 	id    any
 	count int
 }
@@ -197,7 +199,10 @@ func TestFramesThatOnlyPaintKeepTheDerivedEnv(t *testing.T) {
 }
 
 // counting is a leaf that counts its layouts.
-type counting struct{ layouts int }
+type counting struct {
+	widgetseal.Impl
+	layouts int
+}
 
 func (c *counting) Layout(Constraints, Env) Size { c.layouts++; return Sz(10, 10) }
 func (c *counting) Paint(*Canvas, Rect)          {}
@@ -239,7 +244,10 @@ func TestCachedSkipsLayoutUntilSomethingInsideChanges(t *testing.T) {
 }
 
 // countingLeaf records how often it was measured.
-type countingLeaf struct{ n int }
+type countingLeaf struct {
+	widgetseal.Impl
+	n int
+}
 
 func (c *countingLeaf) Layout(cs Constraints, env Env) Size {
 	c.n++

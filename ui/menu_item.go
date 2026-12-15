@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -24,6 +25,7 @@ const (
 // checkable action or the trigger of a submenu. Constructed from MenuEntry
 // values inside menuPanel, or internally by CommandWidget.
 type menuItemWidget struct {
+	widgetseal.Impl
 	props        property.Owner
 	inter        ggui.Interactive
 	text         *widget.TextWidget
@@ -73,7 +75,7 @@ func newMenuSub(label string, entries ...ggui.Widget) *menuItemWidget {
 	it.sub = newMenu()
 	it.sub.fit, it.sub.parent = true, it
 	it.sub.body.content = it.sub.column(entries)
-	it.subPopup = widget.Popup(menuItemFace{it}, menuSurface(it.sub.panel)).Gap(0).Modal(false).Owner(it).
+	it.subPopup = widget.Popup(menuItemFace{it: it}, menuSurface(it.sub.panel)).Gap(0).Modal(false).Owner(it).
 		Side(widget.PopupInlineEnd).Align(widget.PopupStart)
 	return it
 }
@@ -289,7 +291,10 @@ func (it *menuItemWidget) placeSub() {
 }
 
 // menuItemFace is a submenu row as its popup's anchor: the row itself.
-type menuItemFace struct{ it *menuItemWidget }
+type menuItemFace struct {
+	widgetseal.Impl
+	it *menuItemWidget
+}
 
 func (f menuItemFace) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return f.it.layoutRow(c, env)
@@ -361,7 +366,7 @@ func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 	lead, trail := 0.0, 0.0
 	it.iconSize = ggui.Size{}
 	if it.icon != nil {
-		it.iconSize = it.icon.Layout(ggui.Loose(ggui.Sz(t.IconSize, t.IconSize)), env.WithText(ggui.TextStyle{Color: ink}))
+		it.iconSize = ggui.MeasureWidget(it.icon, ggui.Loose(ggui.Sz(t.IconSize, t.IconSize)), env.WithText(ggui.TextStyle{Color: ink}))
 		lead = it.iconSize.W + pick(it.style == commandStyle, t.Space, menuGap(t))
 	}
 	it.shortcutSize = ggui.Size{}

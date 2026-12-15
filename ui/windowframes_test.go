@@ -18,7 +18,7 @@ const frameStep = 16 * time.Millisecond
 // measuring wraps w to record the height it was last laid out at.
 func measuring(w ggui.Widget, h *float64) ggui.Widget {
 	return ggui.FromFuncs(func(c ggui.Constraints, e ggui.Env) ggui.Size {
-		s := w.Layout(c, e)
+		s := ggui.MeasureWidget(w, c, e)
 		*h = s.H
 		return s
 	}, func(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w, r) })

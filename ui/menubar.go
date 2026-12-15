@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -11,6 +12,7 @@ import (
 // MenubarWidget coordinates Menu triggers through one popup and one tab stop.
 // Menus belong exclusively to the bar; do not also paint them independently.
 type MenubarWidget struct {
+	widgetseal.Impl
 	props        property.Owner
 	inter        ggui.Interactive
 	menus        []*MenuWidget
@@ -44,9 +46,9 @@ func Menubar(menus ...*MenuWidget) *MenubarWidget {
 	b := &MenubarWidget{menus: menus, active: 0, left: -1, sizes: make([]ggui.Size, len(menus)), rects: make([]ggui.Rect, len(menus))}
 	b.inter.Role = ggui.RoleToolbar
 	b.inter.AutoKey()
-	b.swap = widget.PopIn(menuSurface(menubarPanel{b}))
-	b.ghost = widget.PopIn(menuSurface(menubarGhost{b}))
-	b.popup = widget.Popup(menubarAnchor{b}, b.swap).Keys(b).Owner(b)
+	b.swap = widget.PopIn(menuSurface(menubarPanel{b: b}))
+	b.ghost = widget.PopIn(menuSurface(menubarGhost{b: b}))
+	b.popup = widget.Popup(menubarAnchor{b: b}, b.swap).Keys(b).Owner(b)
 	for i, m := range menus {
 		m.fit, m.checkLeft, m.keys = true, true, b
 		m.button.onTap = func(ggui.UI) { b.toggle(i, false) }
@@ -295,7 +297,10 @@ func (a menubarAction) Act(e ggui.SemanticsAction) bool {
 	return true
 }
 
-type menubarAnchor struct{ b *MenubarWidget }
+type menubarAnchor struct {
+	widgetseal.Impl
+	b *MenubarWidget
+}
 
 func (a menubarAnchor) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b := a.b
@@ -350,7 +355,10 @@ func (a menubarAnchor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 }
 
-type menubarPanel struct{ b *MenubarWidget }
+type menubarPanel struct {
+	widgetseal.Impl
+	b *MenubarWidget
+}
 
 func (p menubarPanel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b := p.b
@@ -374,7 +382,10 @@ func (p menubarPanel) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // menubarGhost is the panel of the menu the bar has just left.
-type menubarGhost struct{ b *MenubarWidget }
+type menubarGhost struct {
+	widgetseal.Impl
+	b *MenubarWidget
+}
 
 func (g menubarGhost) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b := g.b

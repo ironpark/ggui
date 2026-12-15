@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/platform"
 )
 
@@ -198,6 +199,7 @@ func TestWindowStartFileDragUnopenedAndClosed(t *testing.T) {
 // testFileDragWidget is a minimal widget registering a HitDrag region and
 // optional HitPointer region to test drag.go promotion and reentrancy.
 type testFileDragWidget struct {
+	widgetseal.Impl
 	rect     Rect
 	valFn    func() any
 	onMoved  func(at, grab Point)
@@ -249,6 +251,7 @@ func (w *testFileDragWidget) HandlePointer(ev PointerEvent) bool {
 }
 
 type testDropTargetWidget struct {
+	widgetseal.Impl
 	rect        Rect
 	hoverEvents []bool
 	dropOvers   int
@@ -266,19 +269,20 @@ func (w *testDropTargetWidget) DropOver(any, Point)  { w.dropOvers++ }
 func (w *testDropTargetWidget) Drop(any, Point)      { w.drops++ }
 
 type testStackWidget struct {
+	widgetseal.Impl
 	children []Widget
 }
 
 func (s *testStackWidget) Layout(c Constraints, env Env) Size {
 	for _, ch := range s.children {
-		ch.Layout(c, env)
+		MeasureWidget(ch, c, env)
 	}
 	return c.Max()
 }
 
 func (s *testStackWidget) Paint(c *Canvas, r Rect) {
 	for _, ch := range s.children {
-		ch.Paint(c, r)
+		c.Paint(ch, r)
 	}
 }
 
@@ -504,6 +508,7 @@ func TestStartFileDragInsideDragMovedReentrancySafety(t *testing.T) {
 }
 
 type pointerDownDragWidget struct {
+	widgetseal.Impl
 	filePath     string
 	sawLeftDown  bool
 	startErr     error

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -18,6 +19,7 @@ import (
 // with NavigationMenuLink, NavigationMenuLinkWith, or NavigationMenuItem.
 // Links can also be used inside arbitrary dropdown layouts.
 type NavigationMenuItemWidget struct {
+	widgetseal.Impl
 	btn          *ButtonWidget
 	content      ggui.Widget
 	panel        *widget.BoxWidget
@@ -387,6 +389,7 @@ func (i *NavigationMenuItemWidget) Adopt(prev any) {
 // dropdowns, with one open panel at a time. It is a navigation group, not an
 // application action menubar. Popup content uses normal Tab navigation.
 type NavigationMenuWidget struct {
+	widgetseal.Impl
 	props   property.Owner
 	inter   ggui.Interactive
 	words   *Strings // the Strings of the last layout
@@ -439,8 +442,8 @@ func NavigationMenu(items ...*NavigationMenuItemWidget) *NavigationMenuWidget {
 		children[j] = item
 	}
 	n.row = widget.Row(children...).Gap(0)
-	n.chrome = widget.Box(&navigationMenuViewport{n})
-	n.popup = widget.Popup(n.row, navigationMenuPanel{n}).Owner(n).Modal(false)
+	n.chrome = widget.Box(&navigationMenuViewport{n: n})
+	n.popup = widget.Popup(n.row, navigationMenuPanel{n: n}).Owner(n).Modal(false)
 	return n
 }
 
@@ -702,7 +705,10 @@ func (n *NavigationMenuWidget) Adopt(prev any) {
 
 // navigationMenuPanel is the popup's content: the panel's surface around the
 // open dropdown's content, scaling up from navigationMenuFrom as it arrives.
-type navigationMenuPanel struct{ n *NavigationMenuWidget }
+type navigationMenuPanel struct {
+	widgetseal.Impl
+	n *NavigationMenuWidget
+}
 
 func (p navigationMenuPanel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	n := p.n
@@ -755,7 +761,10 @@ func (p navigationMenuPanel) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // it eases from the old content's size to the new one's, while the old
 // content slides out and fades and the new one slides in from the side the
 // new trigger is on.
-type navigationMenuViewport struct{ n *NavigationMenuWidget }
+type navigationMenuViewport struct {
+	widgetseal.Impl
+	n *NavigationMenuWidget
+}
 
 func (v *navigationMenuViewport) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	n := v.n
@@ -821,6 +830,7 @@ func (v *navigationMenuViewport) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // in the trigger, as a button's is; inside a panel it starts at the leading
 // edge in the regular weight, as shadcn's content links do.
 type navigationMenuLinkFace struct {
+	widgetseal.Impl
 	item  *NavigationMenuItemWidget
 	child ggui.Widget
 	size  ggui.Size
@@ -833,7 +843,7 @@ func (f *navigationMenuLinkFace) Layout(c ggui.Constraints, env ggui.Env) ggui.S
 	if f.item.inContent {
 		env = env.WithText(ggui.TextStyle{Weight: ggui.WeightRegular})
 	}
-	f.size = f.child.Layout(c.Loosen(), env)
+	f.size = ggui.MeasureWidget(f.child, c.Loosen(), env)
 	out := c.Constrain(f.size)
 	f.h = out.H
 	return out
@@ -858,6 +868,7 @@ func (f *navigationMenuLinkFace) Baseline() (float64, bool) {
 // navigationMenuFace keeps the disclosure chevron separate from the label so
 // both retain native geometry and the chevron reflects the open state.
 type navigationMenuFace struct {
+	widgetseal.Impl
 	item      *NavigationMenuItemWidget
 	env       ggui.Env
 	labelSize ggui.Size

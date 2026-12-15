@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/property"
@@ -244,6 +245,7 @@ func Directionality(dir TextDirection, child Widget) *EnvWidget {
 
 // EnvWidget hands its child a modified Env. Build one with Provide.
 type EnvWidget struct {
+	widgetseal.Impl
 	with  func(Env) Env
 	child Widget
 	env   Env  // the Env the child was last laid out in, for CurrentEnv in Paint
@@ -270,7 +272,7 @@ func (e *EnvWidget) Layout(c Constraints, env Env) Size {
 	env = e.with(env)
 	e.env, e.laid = env, true
 	defer enterEnv(env).leave()
-	return e.child.Layout(c, env)
+	return MeasureWidget(e.child, c, env)
 }
 
 // Baseline implements Baseliner: the child's.

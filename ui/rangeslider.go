@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -15,6 +16,7 @@ import (
 // RangeSliderWidget edits an ordered slice of values. Each thumb has its own
 // stable identity, Tab stop and accessible range; thumbs never cross.
 type RangeSliderWidget struct {
+	widgetseal.Impl
 	inter               ggui.Interactive
 	props               property.Owner
 	value               ggui.Binding[[]float64]

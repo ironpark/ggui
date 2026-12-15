@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
@@ -56,6 +57,7 @@ type TranscriptVisibility struct {
 // Keep it alive across transcript updates. AutoScroll defaults to false; the
 // first nonempty transcript opens at the end without painting at the wrong edge.
 type MessageScrollerWidget struct {
+	widgetseal.Impl
 	props                                                         property.Owner
 	inter                                                         ggui.Interactive
 	words                                                         *ui.Strings // the Strings of the last layout
@@ -128,6 +130,7 @@ var (
 // scrollEdgeGlyph is the arrow on a scroll-to-edge button, pointing down to
 // the end or up to the start.
 type scrollEdgeGlyph struct {
+	widgetseal.Impl
 	up  bool
 	env ggui.Env
 	ink color.Color
@@ -359,7 +362,7 @@ func (s *MessageScrollerWidget) measureRows(rows []MessageEntry, width float64, 
 			s.total += gap
 		}
 		s.starts = append(s.starts, s.total)
-		sz := row.Content.Layout(ggui.Loose(ggui.Sz(width, ggui.Unbounded)), env)
+		sz := ggui.MeasureWidget(row.Content, ggui.Loose(ggui.Sz(width, ggui.Unbounded)), env)
 		s.sizes = append(s.sizes, sz)
 		s.total += sz.H
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // tall is a 100x300 probe: three 100-high boxes with the middle one tappable.
@@ -116,7 +117,7 @@ func TestFillingWidgetsFallBackToContentWhenUnbounded(t *testing.T) {
 		"flex":    Column(Expanded(EmptyBox().Size(10, 10))),
 	}
 	for name, w := range cases {
-		got := w.Layout(unb, ggui.Env{})
+		got := ggui.MeasureWidget(w, unb, ggui.Env{})
 		if got.H != 10 {
 			t.Fatalf("%s: height %v under an unbounded axis, want the content's 10", name, got.H)
 		}
@@ -876,7 +877,10 @@ func TestScrollByIsThePlatformsDistance(t *testing.T) {
 }
 
 // scrollCatcher fills the window and keeps the scrolls that reach it.
-type scrollCatcher struct{ got *[]ggui.PointerEvent }
+type scrollCatcher struct {
+	widgetseal.Impl
+	got *[]ggui.PointerEvent
+}
 
 func (c *scrollCatcher) Layout(cs ggui.Constraints, _ ggui.Env) ggui.Size { return cs.Max() }
 func (c *scrollCatcher) Paint(dst *ggui.Canvas, r ggui.Rect)              { dst.HitPointer(r, c) }
@@ -1011,6 +1015,7 @@ func TestRequestRevealScrollsWithoutFocusing(t *testing.T) {
 }
 
 type revealer struct {
+	widgetseal.Impl
 	i    int
 	want *int
 }
@@ -1187,7 +1192,10 @@ func TestScrollFrameBoxesItsViewportOnce(t *testing.T) {
 
 // field is a control that takes the pointer and the keys and describes
 // itself, as a text field does.
-type field struct{ ggui.Interactive }
+type field struct {
+	widgetseal.Impl
+	ggui.Interactive
+}
 
 func (f *field) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(40, 20)) }
 func (f *field) Paint(dst *ggui.Canvas, r ggui.Rect)             { f.Hit(dst, r, f, ggui.CursorShapeText) }
@@ -1374,7 +1382,10 @@ func TestScrollEasingThroughRowsMeasuredAsTheyComeSettles(t *testing.T) {
 // offsetSized is as tall as where the scroll around it is: short once it
 // is scrolled past at, as a list whose rows are measured as they come into
 // view can be.
-type offsetSized struct{ at float64 }
+type offsetSized struct {
+	widgetseal.Impl
+	at float64
+}
 
 func (w offsetSized) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if vp, ok := ScrollViewportOf(env); ok && vp.Offset >= w.at {

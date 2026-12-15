@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // A WidgetSpan sets a widget in the line: the paragraph is wider by the
@@ -91,6 +92,7 @@ func TestAWidgetSpanThatResizesRelaysTheParagraph(t *testing.T) {
 
 // spy is a widget of a fixed size that records where it was painted.
 type spy struct {
+	widgetseal.Impl
 	size    ggui.Size
 	painted *ggui.Rect
 }
@@ -102,7 +104,10 @@ func (s spy) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // growing is a widget as large as the size it points at.
-type growing struct{ size *ggui.Size }
+type growing struct {
+	widgetseal.Impl
+	size *ggui.Size
+}
 
 func (g growing) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(*g.size) }
 func (growing) Paint(*ggui.Canvas, ggui.Rect)                     {}

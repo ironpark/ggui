@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -421,6 +422,7 @@ func (s *Strings) orDefault() *Strings { return s.OrDefault() }
 // an Env, such as a DataTable's toolbar or a Questionnaire's buttons. It
 // is otherwise its child.
 type localized struct {
+	widgetseal.Impl
 	child ggui.Widget
 	apply func(*Strings)
 }
@@ -432,7 +434,7 @@ func localize(child ggui.Widget, apply func(*Strings)) *localized {
 
 func (l *localized) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	l.apply(stringsOf(env))
-	return l.child.Layout(c, env)
+	return ggui.MeasureWidget(l.child, c, env)
 }
 
 func (l *localized) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(l.child, r) }

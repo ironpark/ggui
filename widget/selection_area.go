@@ -6,12 +6,14 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/textedit"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // SelectionAreaWidget lets a drag select across the Selectable texts inside
 // it, as a page in a browser does. Build one with SelectionArea.
 type SelectionAreaWidget struct {
+	widgetseal.Impl
 	child ggui.Widget
 
 	// The Selectable texts inside, in the order they were painted, which
@@ -45,7 +47,7 @@ func SelectionArea(child ggui.Widget) *SelectionAreaWidget {
 
 // Layout implements Widget.
 func (a *SelectionAreaWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return a.child.Layout(c, env.With(selectionAreaKey, a))
+	return ggui.MeasureWidget(a.child, c, env.With(selectionAreaKey, a))
 }
 
 // Paint implements Widget. A press on the area between its texts clears

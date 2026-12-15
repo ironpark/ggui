@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui/internal/paragraph"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
@@ -173,6 +174,7 @@ func (s TextSpan) Name(name string) TextSpan { s.name = name; return s }
 // RichTextWidget draws a paragraph of styled spans. Build one with
 // RichText.
 type RichTextWidget struct {
+	widgetseal.Impl
 	props      property.Owner
 	spans      property.Value[[]TextSpan]
 	style      ggui.TextStyle
@@ -489,7 +491,7 @@ func (t *RichTextWidget) layoutRuns(env ggui.Env) (keys []runKey, end int, lineB
 // the line's baseline when it has one, else centred on the height of st's
 // text.
 func layoutObject(w ggui.Widget, st paragraph.Style, env ggui.Env, padX, padY float64) paragraph.Object {
-	size := w.Layout(ggui.Loose(ggui.Sz(math.Inf(1), math.Inf(1))), env)
+	size := ggui.MeasureWidget(w, ggui.Loose(ggui.Sz(math.Inf(1), math.Inf(1))), env)
 	if base, ok := ggui.BaselineOf(w); ok {
 		return paragraph.Object{W: size.W + 2*padX, Ascent: base + padY, Descent: size.H - base + padY}
 	}

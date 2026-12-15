@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -22,6 +23,7 @@ import (
 // spin button with its range, which is the editor: its caret and characters
 // read as any field's do. Build one with NumberInput.
 type NumberInputWidget struct {
+	widgetseal.Impl
 	props     property.Owner
 	inter     ggui.Interactive
 	value     ggui.Binding[float64]
@@ -367,6 +369,7 @@ func (n *NumberInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // actions are what an assistive technology uses, so it is not in the Tab
 // order or the accessibility tree.
 type numberStepper struct {
+	widgetseal.Impl
 	ggui.Interactive
 	n   *NumberInputWidget
 	dir int

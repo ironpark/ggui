@@ -17,8 +17,8 @@ func steadyTextFrame(b *testing.B, w ggui.Widget, env ggui.Env) {
 	img := ggfx.NewImage(200, 200)
 	r := ggui.Rct(ggui.Pt(0, 0), ggui.Sz(200, 200))
 	frame := func() {
-		w.Layout(ggui.Loose(r.Size), env)
-		w.Paint(&ggui.Canvas{Image: img}, r)
+		ggui.MeasureWidget(w, ggui.Loose(r.Size), env)
+		(&ggui.Canvas{Image: img}).Paint(w, r)
 	}
 	for range 4 {
 		frame()

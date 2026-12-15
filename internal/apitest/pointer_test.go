@@ -4,12 +4,14 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/widget"
 )
 
 // reachButton is a control hit a little way outside its Rect.
 type reachButton struct {
+	widgetseal.Impl
 	ggui.Interactive
 	taps, enters, exits int
 	margin              float64
@@ -136,6 +138,7 @@ func TestARegionAskingForTheArrowHidesTheCursorBeneath(t *testing.T) {
 
 // arrowControl is a control that asks for the arrow, as a button does.
 type arrowControl struct {
+	widgetseal.Impl
 	ggui.Interactive
 	shape ggui.CursorShape
 }

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -10,6 +11,7 @@ import (
 // MarkerWidget is a muted conversation status, bordered update, or labeled
 // separator. Content may contain links/buttons; decorative icons are inert.
 type MarkerWidget struct {
+	widgetseal.Impl
 	props                 property.Owner
 	content               ggui.Widget
 	icon                  ggui.Widget
@@ -40,7 +42,7 @@ func (m *MarkerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	width := c.MaxW
 	m.iconSize = ggui.Size{}
 	if m.icon != nil {
-		m.iconSize = m.icon.Layout(ggui.Loose(ggui.Sz(m.theme.IconSize, m.theme.IconSize)), env.WithText(ggui.TextStyle{Color: m.theme.MutedFg}))
+		m.iconSize = ggui.MeasureWidget(m.icon, ggui.Loose(ggui.Sz(m.theme.IconSize, m.theme.IconSize)), env.WithText(ggui.TextStyle{Color: m.theme.MutedFg}))
 		width = max(0, width-m.theme.IconSize-m.theme.Space)
 	}
 	if m.variant == "separator" {

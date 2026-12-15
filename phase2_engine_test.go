@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // --- Helpers for Phase 2 Engine Tests ---
@@ -63,6 +64,7 @@ func testRow(gap float64, children ...Widget) Widget {
 }
 
 type legacyRowWidget struct {
+	widgetseal.Impl
 	children []Widget
 	rects    []Rect
 	gap      float64
@@ -73,7 +75,7 @@ func (r *legacyRowWidget) Layout(c Constraints, env Env) Size {
 	x := 0.0
 	maxH := 0.0
 	for i, ch := range r.children {
-		sz := ch.Layout(Loose(c.Max()), env)
+		sz := MeasureWidget(ch, Loose(c.Max()), env)
 		if i > 0 {
 			x += r.gap
 		}
@@ -435,6 +437,7 @@ func (n *wrapNode) Paint(pc *Paint) {
 }
 
 type baselineLeaf struct {
+	widgetseal.Impl
 	sz   Size
 	base float64
 }
@@ -764,12 +767,13 @@ func TestCustomKeepPersistsAcrossRebuildsAndDisposesWithScope(t *testing.T) {
 }
 
 type offsetBox struct {
+	widgetseal.Impl
 	dx, dy float64
 	child  Widget
 }
 
 func (o offsetBox) Layout(c Constraints, env Env) Size {
-	sz := o.child.Layout(Loose(c.Max()), env)
+	sz := MeasureWidget(o.child, Loose(c.Max()), env)
 	return c.Constrain(Sz(sz.W+o.dx, sz.H+o.dy))
 }
 
@@ -882,14 +886,16 @@ type testFlexData struct {
 }
 
 type customProxyWidget struct {
+	widgetseal.Impl
 	child Widget
 }
 
-func (p customProxyWidget) Layout(c Constraints, env Env) Size { return p.child.Layout(c, env) }
+func (p customProxyWidget) Layout(c Constraints, env Env) Size { return MeasureWidget(p.child, c, env) }
 func (p customProxyWidget) Paint(dst *Canvas, r Rect)          { dst.Paint(p.child, r) }
 func (p customProxyWidget) ProxyChild() Widget                 { return p.child }
 
 type cyclicProxyWidget struct {
+	widgetseal.Impl
 	self *cyclicProxyWidget
 }
 

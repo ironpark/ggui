@@ -537,7 +537,7 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 		}
 	}
 	if c == nil {
-		w.Paint(nil, r)
+		w.(rawWidget).Paint(nil, r)
 		return
 	}
 	// The trace exists only for the inspector, so an app with no panel and
@@ -584,7 +584,7 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 		fs.transformAnchor = prevAnchor
 	}()
 	fs.openScope(c, r, clock.marks.Load())
-	w.Paint(c, r)
+	w.(rawWidget).Paint(c, r)
 	fs.closeScope(w, clock.marks.Load())
 }
 

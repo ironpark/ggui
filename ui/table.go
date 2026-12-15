@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -130,6 +131,7 @@ func (c TableColumn[T]) Center() TableColumn[T] {
 // lay out only the rows in view: the text row's unless RowHeight sets
 // another, so give such a table a RowHeight to make room for controls.
 type TableWidget[T any, K comparable] struct {
+	widgetseal.Impl
 	props          property.Owner
 	cols           []TableColumn[T]
 	colsProp       property.Value[[]TableColumn[T]]
@@ -895,6 +897,7 @@ func (t *TableWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // tableRow is one row: its cells in a Row, hover and selection.
 type tableRow[T any, K comparable] struct {
+	widgetseal.Impl
 	ggui.Interactive
 	table  *TableWidget[T, K]
 	item   ggui.Readable[T]
@@ -1106,6 +1109,7 @@ func (r *tableRow[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
 // columnGrip is a Resizable column's heading: dragging its right edge
 // changes the width every cell of the column follows.
 type columnGrip struct {
+	widgetseal.Impl
 	cell         ggui.Widget
 	width        *ggui.StateValue[float64]
 	from, startX float64 // the width and pointer x a drag started at
@@ -1114,7 +1118,9 @@ type columnGrip struct {
 // gripWidth is how far in from a heading's right edge a drag takes hold.
 const gripWidth = 6
 
-func (g *columnGrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size { return g.cell.Layout(c, env) }
+func (g *columnGrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(g.cell, c, env)
+}
 
 func (g *columnGrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(g.cell, r)
@@ -1139,6 +1145,7 @@ func (g *columnGrip) HandlePointer(ev ggui.PointerEvent) bool {
 var tableRowFillSlot = ggui.NewSlot[*ggui.Motion]("table row fill")
 
 type tableCell struct {
+	widgetseal.Impl
 	box      *widget.BoxWidget
 	role     ggui.Role
 	dividers *bool

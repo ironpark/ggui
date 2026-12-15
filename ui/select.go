@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -17,6 +18,7 @@ import (
 // SelectWidget is a dropdown that picks one of a list of values into a
 // signal. Build one with Select.
 type SelectWidget[T comparable] struct {
+	widgetseal.Impl
 	props         property.Owner
 	inter         ggui.Interactive
 	value         ggui.Binding[T]
@@ -77,7 +79,7 @@ func Select[T comparable](value ggui.Binding[T]) *SelectWidget[T] {
 	s.viewport = &selectViewport[T]{owner: s, column: column, offset: ggui.State(0.0)}
 	s.viewport.scroll = widget.Scroll(column).BindOffset(s.viewport.offset)
 	s.list = widget.Box(s.viewport)
-	s.popup = widget.Popup(selectAnchor[T]{s}, menuSurface(s.list)).Keys(s).Owner(s)
+	s.popup = widget.Popup(selectAnchor[T]{s: s}, menuSurface(s.list)).Keys(s).Owner(s)
 	return s
 }
 
@@ -440,11 +442,11 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		// labels and trailing icons respond to MinWidth and stretched layouts.
 		faceEnv := env.WithText(ggui.TextStyle{Color: ink})
 		inner := s.pad.Shrink(c).Loosen()
-		natural := s.triggerContent.Layout(inner, faceEnv)
+		natural := ggui.MeasureWidget(s.triggerContent, inner, faceEnv)
 		w := clamp(max(s.pad.Inflate(natural).W, s.minWidth), c.MinW, c.MaxW)
 		inner.MinW = max(0, w-s.pad.Horizontal())
 		inner.MaxW = inner.MinW
-		s.triggerSize = s.triggerContent.Layout(inner, faceEnv)
+		s.triggerSize = ggui.MeasureWidget(s.triggerContent, inner, faceEnv)
 		s.list.Width(max(w, least))
 		return s.popup.Layout(ggui.Constraints{MinW: w, MaxW: w, MinH: min(c.MaxH, max(c.MinH, minH)), MaxH: c.MaxH}, env)
 	}

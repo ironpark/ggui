@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -11,6 +12,7 @@ import (
 // contain any widgets. Tab can leave the panel; Escape and outside presses close
 // it, and focus returns to its trigger. Build one with Popover or PopoverWith.
 type PopoverWidget struct {
+	widgetseal.Impl
 	props                        property.Owner
 	button                       *ButtonWidget
 	popup                        *widget.PopupWidget
@@ -63,8 +65,8 @@ func PopoverWith(trigger, content ggui.Widget) *PopoverWidget {
 
 func (p *PopoverWidget) init(content ggui.Widget) {
 	p.content = content
-	p.panel = widget.Box(widget.HugY(widget.Scroll(popoverBody{p})))
-	p.popup = widget.Popup(p.button, popoverPanel{p}).Owner(p.button).Modal(false).Align(widget.PopupCenter)
+	p.panel = widget.Box(widget.HugY(widget.Scroll(popoverBody{p: p})))
+	p.popup = widget.Popup(p.button, popoverPanel{p: p}).Owner(p.button).Modal(false).Align(widget.PopupCenter)
 	if p.popup.HitID() == nil {
 		p.popup.Key(childKey{owner: p, part: "popover"})
 	}
@@ -230,7 +232,10 @@ func (p *PopoverWidget) SetName(name string) { p.button.SetName(name) }
 func (p *PopoverWidget) HasName() bool { return p.button.HasName() }
 
 // popoverPanel names the floating surface separately from its trigger.
-type popoverPanel struct{ p *PopoverWidget }
+type popoverPanel struct {
+	widgetseal.Impl
+	p *PopoverWidget
+}
 
 func (p popoverPanel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return p.p.panel.Layout(c, env)
@@ -243,7 +248,10 @@ func (p popoverPanel) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleDialog, Name: name, Description: p.p.description}, func(dst *ggui.Canvas) { dst.Paint(p.p.panel, r) })
 }
 
-type popoverBody struct{ p *PopoverWidget }
+type popoverBody struct {
+	widgetseal.Impl
+	p *PopoverWidget
+}
 
 func (b popoverBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	p := b.p

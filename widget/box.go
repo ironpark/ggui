@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/property"
@@ -36,6 +37,8 @@ func readPaintSource[T any](dst *ggui.Canvas, bounds ggui.Rect, src ggui.Source[
 // BoxWidget paints a rectangle and lays an optional child inside its padding
 // and border. Build one with Box or EmptyBox.
 type BoxWidget struct {
+	widgetseal.Impl
+
 	widthProp   property.Value[float64]
 	heightProp  property.Value[float64]
 	props       property.Owner
@@ -59,6 +62,7 @@ type BoxWidget struct {
 // boxExtra holds less common BoxWidget properties (min/max limits, outline,
 // and Paint-channel reactive visual bindings) so plain boxes stay small.
 type boxExtra struct {
+	slots           ggui.SlotScope
 	minW, maxW      layout.Length
 	minH, maxH      layout.Length
 	outlineWidth    float64
@@ -121,6 +125,11 @@ func (b *BoxWidget) extras() *boxExtra {
 		b.extra = new(boxExtra)
 	}
 	return b.extra
+}
+
+// GGUISlotScope keeps standalone child geometry off the common Box path.
+func (b *BoxWidget) GGUISlotScope(widgetseal.Token) *ggui.SlotScope {
+	return &b.extras().slots
 }
 
 func (b *BoxWidget) hasExplicitCap() bool {
@@ -531,11 +540,16 @@ func (b *BoxWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	var measure layout.MeasureFunc
 	if b.child != nil {
-		measure = func(_ int, c ggui.Constraints) layout.Measurement { return measureWidget(b.child, c, env) }
+		defer ggui.EndParentLayout(b)
+		measure = func(_ int, c ggui.Constraints) layout.Measurement {
+			defer ggui.EnterLayoutSlot(b, 0)()
+			return measureWidget(b.child, c, env)
+		}
 	}
 	result := layout.BoxWithLimits(c, inset, limits, measure)
 	b.childRect = result.Child
 	b.renderSize = result.RenderSize
+	ggui.StoreSlotState(b, boxGeometry{b.childRect, b.renderSize})
 	b.laidOut = true
 	return result.Size
 }
@@ -545,6 +559,7 @@ func (b *BoxWidget) Baseline() (float64, bool) {
 	if b.child == nil {
 		return 0, false
 	}
+	defer ggui.EnterLayoutSlot(b, 0)()
 	return baselineAt(b.child, b.padding.Top+b.borderInset())
 }
 
@@ -573,9 +588,28 @@ func hitRectOf(w ggui.Widget, slot ggui.Rect) ggui.Rect {
 	return slot
 }
 
+type boxGeometry struct {
+	childRect  ggui.Rect
+	renderSize ggui.Size
+}
+
+func (b *BoxWidget) geometry() boxGeometry {
+	if g, ok := ggui.LoadSlotState[boxGeometry](b); ok {
+		return g
+	}
+	return boxGeometry{b.childRect, b.renderSize}
+}
+
 func (b *BoxWidget) renderedRect(r ggui.Rect) ggui.Rect {
-	if b != nil && b.laidOut && b.hasExplicitCap() {
-		return ggui.Rct(r.Origin, ggui.Sz(min(r.Size.W, b.renderSize.W), min(r.Size.H, b.renderSize.H)))
+	if b == nil {
+		return r
+	}
+	return b.geometry().renderedRect(b, r)
+}
+
+func (g boxGeometry) renderedRect(b *BoxWidget, r ggui.Rect) ggui.Rect {
+	if b.laidOut && b.hasExplicitCap() {
+		return ggui.Rct(r.Origin, ggui.Sz(min(r.Size.W, g.renderSize.W), min(r.Size.H, g.renderSize.H)))
 	}
 	return r
 }
@@ -601,7 +635,8 @@ func (b *BoxWidget) shadowMargin(r ggui.Rect) ggui.Rect {
 
 // Paint implements Widget.
 func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	boxRect := b.renderedRect(r)
+	g := b.geometry()
+	boxRect := g.renderedRect(b, r)
 	damageRect := b.shadowMargin(boxRect)
 	fillCol := b.fill.shown
 	borderW := b.borderWidth
@@ -645,7 +680,8 @@ func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 	}
 	if b.child != nil {
-		at := ggui.Rct(boxRect.Origin.Add(b.childRect.Origin), b.childRect.Size)
+		at := ggui.Rct(boxRect.Origin.Add(g.childRect.Origin), g.childRect.Size)
+		defer ggui.EnterPaintSlot(b, 0)()
 		if b.deco == nil || b.deco.paintClipped == nil {
 			dst.Paint(b.child, at)
 		} else {

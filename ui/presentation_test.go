@@ -24,7 +24,10 @@ func TestDisclosureHeightMotionAndLeavingInput(t *testing.T) {
 				w = Collapsible(on, "Reveal", body)
 			}
 			var measured ggui.Size
-			watch := ggui.FromFuncs(func(c ggui.Constraints, e ggui.Env) ggui.Size { measured = w.Layout(c, e); return measured }, func(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w, r) })
+			watch := ggui.FromFuncs(func(c ggui.Constraints, e ggui.Env) ggui.Size {
+				measured = ggui.MeasureWidget(w, c, e)
+				return measured
+			}, func(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w, r) })
 			p := ggui.NewProbe(widget.Column(watch), ggui.Sz(320, 400))
 			height := func() float64 { p.Frame(); return measured.H }
 			defer p.Close()
@@ -397,7 +400,7 @@ func TestDisclosureHoverMotion(t *testing.T) {
 				}
 			}
 			var amount float64
-			watch := ggui.FromFuncs(w.Layout, func(dst *ggui.Canvas, r ggui.Rect) {
+			watch := ggui.FromFuncs(func(c ggui.Constraints, e ggui.Env) ggui.Size { return ggui.MeasureWidget(w, c, e) }, func(dst *ggui.Canvas, r ggui.Rect) {
 				dst.Paint(w, r)
 				if m, ok := dst.Retained(anchor(r), disclosureHoverSlot); ok {
 					amount = m.Value(ggui.Now())

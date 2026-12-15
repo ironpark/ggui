@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/property"
@@ -30,6 +31,7 @@ import (
 // clips it to its own Rect and holds a change of size inside it there.
 // Build one with Contain.
 type ContainWidget struct {
+	widgetseal.Impl
 	child ggui.Widget
 	size  ggui.Size // the child's, as laid out
 	hold  ggui.LayoutBoundary
@@ -57,7 +59,7 @@ func Contain(child ggui.Widget) *ContainWidget {
 // Layout implements Widget.
 func (w *ContainWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	inner, check := w.hold.Begin(env)
-	w.size = w.child.Layout(c, inner)
+	w.size = ggui.MeasureWidget(w.child, c, inner)
 	size := c.Constrain(w.size)
 	baseline, based := ggui.BaselineOf(w.child)
 	w.hold.End(check, c, size, baseline, based)
@@ -108,10 +110,14 @@ const (
 	AlignBaseline = layout.AlignBaseline
 )
 
+type slotScope = ggui.SlotScope
+
 // flow lays children out along one axis. Column and Row are the two
 // orientations of it. FlexWidget children share whatever main-axis space the
 // others leave, weighted by their flex.
 type flow struct {
+	slotScope
+
 	horizontal bool
 	gap        float64
 	space      float64 // gap in environment spacing units, when set
@@ -130,7 +136,8 @@ type flow struct {
 // Result.Baseline is not used: layout only supplies child baselines under
 // AlignBaseline, so it would be missing for every other alignment.
 func (f *flow) Baseline() (float64, bool) {
-	for i := range min(len(f.rects), len(f.children)) { // empty before the first layout
+	rects := slotRects(f, f.rects)
+	for i := range min(len(rects), len(f.children)) { // empty before the first layout
 		child := f.children[i]
 		leave := ggui.EnterLayoutSlot(f, i)
 		vacant := ggui.IsVacant(child)
@@ -138,7 +145,7 @@ func (f *flow) Baseline() (float64, bool) {
 			leave()
 			continue
 		}
-		b, ok := baselineAt(child, f.rects[i].Origin.Y)
+		b, ok := baselineAt(child, rects[i].Origin.Y)
 		leave()
 		if ok {
 			return b, true
@@ -223,6 +230,9 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		return m
 	})
 	f.rects = result.Children
+	if ggui.InLayoutSlot() {
+		ggui.StoreSlotState(f, slices.Clone(f.rects))
+	}
 	return result.Size
 }
 
@@ -234,7 +244,7 @@ func measureWidget(w ggui.Widget, c ggui.Constraints, env ggui.Env) layout.Measu
 				"ggui: %T.Layout received NaN constraints %+v", w, c)
 		}
 	}
-	size := w.Layout(c, env)
+	size := ggui.MeasureWidget(w, c, env)
 	if reactive.Debug {
 		if math.IsNaN(size.W) || math.IsNaN(size.H) {
 			reactive.ReportOnce(fmt.Sprintf("nan-size:%T", w),
@@ -253,6 +263,14 @@ func measureChildren(parent any, children []ggui.Widget, env ggui.Env) layout.Me
 	}
 }
 
+// Engine results borrow scratch space overwritten by the next layout.
+func slotRects(owner any, fallback []ggui.Rect) []ggui.Rect {
+	if rects, ok := ggui.LoadSlotState[[]ggui.Rect](owner); ok {
+		return rects
+	}
+	return fallback
+}
+
 // paintRects paints each child at its rectangle, moved to r's origin, within parent's slot i.
 func paintRects(dst *ggui.Canvas, parent any, r ggui.Rect, children []ggui.Widget, rects []ggui.Rect) {
 	for i, child := range children {
@@ -260,7 +278,9 @@ func paintRects(dst *ggui.Canvas, parent any, r ggui.Rect, children []ggui.Widge
 	}
 }
 
-func (f *flow) paint(dst *ggui.Canvas, r ggui.Rect) { paintRects(dst, f, r, f.children, f.rects) }
+func (f *flow) paint(dst *ggui.Canvas, r ggui.Rect) {
+	paintRects(dst, f, r, f.children, slotRects(f, f.rects))
+}
 
 func (f *flow) inspectFields() []inspect.Field {
 	justify := []string{"start", "center", "end", "space-between", "space-around", "space-evenly"}
@@ -281,6 +301,7 @@ func resize[T any](s []T, n int) []T {
 
 // ColumnWidget stacks its children vertically. Build one with Column.
 type ColumnWidget struct {
+	widgetseal.Impl
 	props property.Owner
 	flow
 }
@@ -383,6 +404,7 @@ func (col *ColumnWidget) InspectKind() string { return "flex" }
 
 // RowWidget lines its children up horizontally. Build one with Row.
 type RowWidget struct {
+	widgetseal.Impl
 	props property.Owner
 	flow
 }
@@ -466,6 +488,7 @@ type flexGuard struct {
 // FlexItem is intentionally non-fluent; apply styling or padding to the child
 // wrapped inside it.
 type FlexItem struct {
+	widgetseal.Impl
 	data  FlexData
 	child ggui.Widget
 	role  ggui.Widget
@@ -549,7 +572,7 @@ func (f FlexItem) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if f.guard == nil || !f.guard.inFlow {
 		panic("ggui: Flex/Expanded/Flexible/Shrinkable/Spacer must be placed inside a Row or Column")
 	}
-	return f.child.Layout(c, env)
+	return ggui.MeasureWidget(f.child, c, env)
 }
 
 // Baseline implements Baseliner: the child's.
@@ -583,6 +606,9 @@ type stackLayer struct {
 // Build one with Stack, and attach non-sizing background or overlay layers
 // with Under and Over.
 type StackWidget struct {
+	widgetseal.Impl
+	slotScope
+
 	engine layout.Scratch
 
 	props    property.Owner
@@ -674,23 +700,33 @@ func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	} else {
 		st.overRects = st.overRects[:0]
 	}
+	if ggui.InLayoutSlot() {
+		ggui.StoreSlotState(st, stackGeometry{slices.Clone(st.rects), slices.Clone(st.underRects), slices.Clone(st.overRects)})
+	}
 	return stackSize
 }
 
+type stackGeometry struct{ rects, underRects, overRects []ggui.Rect }
+
 // Paint implements Widget.
 func (st *StackWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	for i, child := range st.under {
-		dst.PaintSlot(st, -(i + 1), child, ggui.Rct(r.Origin.Add(st.underRects[i].Origin), st.underRects[i].Size))
+	g, ok := ggui.LoadSlotState[stackGeometry](st)
+	if !ok {
+		g = stackGeometry{st.rects, st.underRects, st.overRects}
 	}
-	paintRects(dst, st, r, st.children, st.rects)
+	for i, child := range st.under {
+		dst.PaintSlot(st, -(i + 1), child, ggui.Rct(r.Origin.Add(g.underRects[i].Origin), g.underRects[i].Size))
+	}
+	paintRects(dst, st, r, st.children, g.rects)
 	for i, layer := range st.over {
-		dst.PaintSlot(st, stackOverSlotBase+i, layer.child, ggui.Rct(r.Origin.Add(st.overRects[i].Origin), st.overRects[i].Size))
+		dst.PaintSlot(st, stackOverSlotBase+i, layer.child, ggui.Rct(r.Origin.Add(g.overRects[i].Origin), g.overRects[i].Size))
 	}
 }
 
 // HugWidget adds per-axis shrink-to-content intent (Constraints.Hug) to the
 // constraints handed to its child. Build one with Hug, HugX or HugY.
 type HugWidget struct {
+	widgetseal.Impl
 	child ggui.Widget
 	axes  ggui.Axes
 }
@@ -731,7 +767,7 @@ func (h *HugWidget) ProxyChild() ggui.Widget {
 
 // Layout implements Widget.
 func (h *HugWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return h.child.Layout(c.Hugging(h.axes), env)
+	return ggui.MeasureWidget(h.child, c.Hugging(h.axes), env)
 }
 
 // Baseline implements Baseliner: the child's.
@@ -746,6 +782,9 @@ func (h *HugWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(h.child, r)
 // AlignWidget fills non-hugged bounded axes and places one child within them.
 // Build one with Align or Center. Wrap in Hug, HugX or HugY to hug an axis.
 type AlignWidget struct {
+	widgetseal.Impl
+	slotScope
+
 	props property.Owner
 	x, y  float64
 	child ggui.Widget
@@ -814,21 +853,34 @@ func (a *AlignWidget) Bottom() *AlignWidget {
 // Layout implements Widget.
 func (a *AlignWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
+	defer ggui.EndParentLayout(a)
 	result := layout.Align(c, a.x, a.y, func(_ int, c ggui.Constraints) layout.Measurement {
+		defer ggui.EnterLayoutSlot(a, 0)()
 		return measureWidget(a.child, c, env)
 	})
 	a.childRect = result.Child
+	ggui.StoreSlotState(a, a.childRect)
 	return result.Size
 }
 
 // Baseline implements Baseliner: the child's, moved by where it sits.
 func (a *AlignWidget) Baseline() (float64, bool) {
-	return baselineAt(a.child, a.childRect.Origin.Y)
+	rect := a.placement()
+	defer ggui.EnterLayoutSlot(a, 0)()
+	return baselineAt(a.child, rect.Origin.Y)
 }
 
 // Paint implements Widget.
 func (a *AlignWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(a.child, ggui.Rct(r.Origin.Add(a.childRect.Origin), a.childRect.Size))
+	rect := a.placement()
+	dst.PaintSlot(a, 0, a.child, ggui.Rct(r.Origin.Add(rect.Origin), rect.Size))
+}
+
+func (a *AlignWidget) placement() ggui.Rect {
+	if rect, ok := ggui.LoadSlotState[ggui.Rect](a); ok {
+		return rect
+	}
+	return a.childRect
 }
 
 // List builds one child per item and stacks them like a Column, which is
@@ -858,6 +910,9 @@ func (g axisGap) resolve(env ggui.Env) float64 {
 // WrapWidget lines its children up like a Row and starts a new line when
 // the next child would not fit. Build one with Wrap.
 type WrapWidget struct {
+	widgetseal.Impl
+	slotScope
+
 	engine layout.Scratch
 
 	props    property.Owner
@@ -912,11 +967,16 @@ func (w *WrapWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer ggui.EndParentLayout(w)
 	result := w.engine.Wrap(c, layout.WrapStyle{Gap: w.gap.resolve(env), RunGap: w.runGap.resolve(env), Align: w.align}, len(w.children), measureChildren(w, w.children, env))
 	w.rects = result.Children
+	if ggui.InLayoutSlot() {
+		ggui.StoreSlotState(w, slices.Clone(w.rects))
+	}
 	return result.Size
 }
 
 // Paint implements Widget.
-func (w *WrapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { paintRects(dst, w, r, w.children, w.rects) }
+func (w *WrapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	paintRects(dst, w, r, w.children, slotRects(w, w.rects))
+}
 
 // InspectFields implements inspect.Fielder.
 func (w *WrapWidget) InspectFields() []inspect.Field {
@@ -929,6 +989,9 @@ func (w *WrapWidget) InspectKind() string { return "wrap" }
 // GridWidget lays its children out in equal-width columns. Build one with
 // Grid.
 type GridWidget struct {
+	widgetseal.Impl
+	slotScope
+
 	engine layout.Scratch
 
 	props    property.Owner
@@ -979,11 +1042,16 @@ func (g *GridWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer ggui.EndParentLayout(g)
 	result := g.engine.Grid(c, layout.GridStyle{Columns: g.cols, Gap: g.gap.resolve(env), RowGap: g.rowGap.resolve(env)}, len(g.children), measureChildren(g, g.children, env))
 	g.rects, g.cellW = result.Children, result.CellWidth
+	if ggui.InLayoutSlot() {
+		ggui.StoreSlotState(g, slices.Clone(g.rects))
+	}
 	return result.Size
 }
 
 // Paint implements Widget.
-func (g *GridWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { paintRects(dst, g, r, g.children, g.rects) }
+func (g *GridWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	paintRects(dst, g, r, g.children, slotRects(g, g.rects))
+}
 
 // InspectFields implements inspect.Fielder.
 func (g *GridWidget) InspectFields() []inspect.Field {
@@ -996,6 +1064,7 @@ func (g *GridWidget) InspectKind() string { return "grid" }
 // ResponsiveWidget lays out one of two arrangements by the width it is
 // given. Build one with Responsive.
 type ResponsiveWidget struct {
+	widgetseal.Impl
 	breakpoint   float64
 	wide, narrow ggui.Widget
 	current      ggui.Widget
@@ -1019,7 +1088,7 @@ func Responsive(breakpoint float64, wide, narrow ggui.Widget) *ResponsiveWidget 
 // Layout implements Widget.
 func (r *ResponsiveWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	r.current = xutil.Pick(c.MaxW < r.breakpoint, r.narrow, r.wide)
-	return r.current.Layout(c, env)
+	return ggui.MeasureWidget(r.current, c, env)
 }
 
 // Baseline implements Baseliner: the shown arrangement's.

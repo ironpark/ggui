@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -65,6 +66,7 @@ func Card(children ...ggui.Widget) *CardWidget {
 
 // CardWidget is a themed panel. Build one with Card.
 type CardWidget struct {
+	widgetseal.Impl
 	inter       ggui.Interactive
 	props       property.Owner
 	onTap       func()
@@ -325,6 +327,7 @@ func (c *CardWidget) Act(a ggui.SemanticsAction) bool {
 // description, with an optional action at the top right. Build one with
 // CardHeader.
 type CardHeaderWidget struct {
+	widgetseal.Impl
 	title, description *widget.TextWidget
 	action             ggui.Widget
 	stale              bool // Action changed what the row should hold
@@ -391,6 +394,7 @@ func (h *CardHeaderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(h.bo
 // CardContentWidget is the body section of a Card, padded at its sides.
 // Build one with CardContent.
 type CardContentWidget struct {
+	widgetseal.Impl
 	box *widget.BoxWidget
 }
 
@@ -416,6 +420,7 @@ func (c *CardContentWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(c.b
 // the other, with no padding: a cover image, a map, a chart. Build one
 // with CardMedia.
 type CardMediaWidget struct {
+	widgetseal.Impl
 	child       ggui.Widget
 	top, bottom float64 // the radius of its top and of its bottom corners, set by the card
 }
@@ -435,7 +440,7 @@ func (m *CardMediaWidget) cardSection() {}
 
 // Layout implements ggui.Widget.
 func (m *CardMediaWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return m.child.Layout(c, env)
+	return ggui.MeasureWidget(m.child, c, env)
 }
 
 // Paint implements ggui.Widget.
@@ -461,6 +466,7 @@ func (m *CardMediaWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // surface under a line, holding the card's actions in a row. Build one
 // with CardFooter.
 type CardFooterWidget struct {
+	widgetseal.Impl
 	box    *widget.BoxWidget
 	row    *widget.RowWidget
 	theme  theme.Theme
@@ -557,6 +563,7 @@ var (
 // so a badge inside a button or a tab leaves the hover and the click to
 // what it sits in.
 type BadgeWidget struct {
+	widgetseal.Impl
 	inter          ggui.Interactive
 	props          property.Owner
 	action         func()
@@ -802,6 +809,7 @@ func (b *BadgeWidget) Act(a ggui.SemanticsAction) bool {
 // ProgressWidget is a bar filled to a fraction, under an optional label
 // and value. Build one with Progress.
 type ProgressWidget struct {
+	widgetseal.Impl
 	props  property.Owner
 	value  ggui.Readable[float64]
 	height float64
@@ -957,6 +965,7 @@ func progressFill(bar ggui.Rect, v float64, rtl bool) ggui.Rect {
 // ProgressRingWidget is a ring filled clockwise from the top to a fraction:
 // Progress where a bar does not fit. Build one with ProgressRing.
 type ProgressRingWidget struct {
+	widgetseal.Impl
 	props        property.Owner
 	value        ggui.Readable[float64]
 	size, stroke float64

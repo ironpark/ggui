@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 type turnToken struct {
@@ -722,6 +723,7 @@ type liveEnvSnapshot struct {
 }
 
 type envSyncWidget struct {
+	widgetseal.Impl
 	comp    *ComponentWidget
 	envSig  **StateValue[liveEnvSnapshot]
 	hasEnv  bool
@@ -742,7 +744,7 @@ func (w *envSyncWidget) Layout(c Constraints, env Env) Size {
 	if w.child == nil {
 		return c.Constrain(Size{})
 	}
-	return w.child.Layout(c, env)
+	return MeasureWidget(w.child, c, env)
 }
 
 func (w *envSyncWidget) Paint(dst *Canvas, r Rect) {

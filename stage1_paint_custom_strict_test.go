@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // TestStage1DirectCustomInOverlayDisposesImmediatelyAndMountBuildEnv verifies:
@@ -194,6 +195,7 @@ func TestStage1StableSiblingComponentCacheHitPreservesCustomMount(t *testing.T) 
 // dynamicSlotRow is a slotted container whose children can shrink/shift in place
 // to test EndParentLayout unvisited mount sweeping and m.Keep non-bleed.
 type dynamicSlotRow struct {
+	widgetseal.Impl
 	children []Widget
 	rects    []Rect
 }
@@ -205,7 +207,7 @@ func (r *dynamicSlotRow) Layout(c Constraints, env Env) Size {
 	maxH := 0.0
 	for i, ch := range r.children {
 		leave := EnterLayoutSlot(r, i)
-		sz := ch.Layout(Loose(c.Max()), env)
+		sz := MeasureWidget(ch, Loose(c.Max()), env)
 		leave()
 		r.rects = append(r.rects, Rct(Pt(x, 0), sz))
 		x += sz.W

@@ -22,7 +22,7 @@ func inspectorCanvas(w Widget, size Size) *Canvas {
 	c := &Canvas{}
 	c.fs().logical = size
 	c.fs().tracing = true
-	c.Paint(w, Rct(Point{}, w.Layout(Tight(size), rootEnv())))
+	c.Paint(w, Rct(Point{}, MeasureWidget(w, Tight(size), rootEnv())))
 	return c
 }
 

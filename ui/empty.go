@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
@@ -14,6 +15,7 @@ const emptyMeasure = 384.0
 
 // EmptyWidget presents an empty collection with optional media and an action.
 type EmptyWidget struct {
+	widgetseal.Impl
 	props              property.Owner
 	title, description *widget.TextWidget
 	media, action      ggui.Widget
@@ -128,6 +130,7 @@ func (e *EmptyWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // emptyIcon is an empty state's media drawn as an icon on a muted tile.
 type emptyIcon struct {
+	widgetseal.Impl
 	icon  *icons.Widget
 	theme theme.Theme
 	size  ggui.Size

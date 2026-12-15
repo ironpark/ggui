@@ -6,6 +6,7 @@ import (
 	"image/color"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 )
@@ -139,6 +140,7 @@ func colorOr(c, fallback color.Color) color.Color {
 
 // Widget is a decorative icon by default. Alt adds an accessible image name.
 type Widget struct {
+	widgetseal.Impl
 	props    property.Owner
 	role     Role
 	asset    *SVG

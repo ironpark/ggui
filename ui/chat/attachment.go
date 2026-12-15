@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -41,6 +42,7 @@ const (
 // Geometry follows shadcn/ui's default attachment; colors and corners follow
 // the theme.
 type AttachmentWidget struct {
+	widgetseal.Impl
 	props                                property.Owner
 	title, description                   string
 	titleText, descriptionText           attachmentText
@@ -277,7 +279,7 @@ func (a *AttachmentWidget) layoutActions(c ggui.Constraints, env ggui.Env) (floa
 	a.actionRects = a.actionRects[:0]
 	actionW, actionH := 0.0, 0.0
 	for _, action := range a.actions {
-		s := action.Layout(c.Loosen(), env)
+		s := ggui.MeasureWidget(action, c.Loosen(), env)
 		if a.vertical && len(a.actionRects) > 0 {
 			actionW += 4
 		}
@@ -473,6 +475,7 @@ func (a *AttachmentWidget) paintMedia(dst *ggui.Canvas, r ggui.Rect, state Attac
 // attachmentText ends a name too long for its line with an ellipsis while
 // keeping the complete name in the semantics tree.
 type attachmentText struct {
+	widgetseal.Impl
 	text  *widget.TextWidget
 	value string
 }

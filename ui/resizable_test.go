@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -106,9 +107,12 @@ func TestResizableHairlineLetsThePanesMeet(t *testing.T) {
 }
 
 // sizeOf lays out at the size it is given, noting it.
-type sizeOfWidget struct{ to *ggui.Size }
+type sizeOfWidget struct {
+	widgetseal.Impl
+	to *ggui.Size
+}
 
-func sizeOf(to *ggui.Size) ggui.Widget { return &sizeOfWidget{to} }
+func sizeOf(to *ggui.Size) ggui.Widget { return &sizeOfWidget{to: to} }
 
 func (s *sizeOfWidget) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
 	*s.to = c.Constrain(ggui.Size{})

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -51,6 +52,7 @@ func TestGlide(t *testing.T) {
 // pad is a control that logs the pointer events it is given and is
 // drawn red while pressed.
 type pad struct {
+	widgetseal.Impl
 	ggui.Interactive
 	log *[]ggui.PointerKind
 }

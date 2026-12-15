@@ -5,11 +5,13 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // cells is a grid of cells whose colors change with no signal written, as
 // a terminal's do: whoever changes one asks for it with RepaintRect.
 type cells struct {
+	widgetseal.Impl
 	cols, rows int
 	size, gap  float64
 	color      []color.RGBA

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -12,6 +13,7 @@ import (
 // and aligns its header, footer and a directly contained Bubble to the right.
 // Build one with Message.
 type MessageWidget struct {
+	widgetseal.Impl
 	props                                        property.Owner
 	content, avatar                              ggui.Widget
 	headerView, footerView                       *widget.StyledWidget
@@ -62,12 +64,12 @@ func (m *MessageWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	width := bounded(c.MaxW, 400)
 	m.avatarSize = ggui.Size{}
 	if m.avatar != nil {
-		m.avatarSize = m.avatar.Layout(ggui.Loose(ggui.Sz(min(width, 40), c.MaxH)), env)
+		m.avatarSize = ggui.MeasureWidget(m.avatar, ggui.Loose(ggui.Sz(min(width, 40), c.MaxH)), env)
 		width = max(0, width-m.avatarSize.W-t.Space)
 	}
 
 	loose := ggui.Loose(ggui.Sz(width, c.MaxH))
-	m.bodySize = m.content.Layout(loose, env.With(messageEndKey, m.end).With(messageGhostKey, &m.ghost))
+	m.bodySize = ggui.MeasureWidget(m.content, loose, env.With(messageEndKey, m.end).With(messageGhostKey, &m.ghost))
 	if b, ok := m.content.(*BubbleWidget); ok {
 		// A bubble held directly says so itself; one inside a group reports
 		// through the Env when it is laid out, which a cached layout skips,

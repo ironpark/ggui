@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/svgx"
 )
 
@@ -61,24 +62,26 @@ func (c testEnvColor) Resolve(env ggui.Env) color.Color {
 
 // layoutCounter wraps a widget and counts Layout invocations.
 type layoutCounter struct {
+	widgetseal.Impl
 	child ggui.Widget
 	count int
 }
 
 func (l *layoutCounter) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	l.count++
-	return l.child.Layout(c, env)
+	return ggui.MeasureWidget(l.child, c, env)
 }
 
 func (l *layoutCounter) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(l.child, r) }
 
 type paintFlagWidget struct {
+	widgetseal.Impl
 	child    ggui.Widget
 	painting *bool
 }
 
 func (p *paintFlagWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return p.child.Layout(c, env)
+	return ggui.MeasureWidget(p.child, c, env)
 }
 
 func (p *paintFlagWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -90,12 +93,13 @@ func (p *paintFlagWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // clipWidget clips painting of child to clipRect (or empty when hidden) to test
 // offscreen pause/resume cleanly without relying on scroll bar geometry.
 type clipWidget struct {
+	widgetseal.Impl
 	child  ggui.Widget
 	hidden bool
 }
 
 func (c *clipWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	return c.child.Layout(cs, env)
+	return ggui.MeasureWidget(c.child, cs, env)
 }
 
 func (c *clipWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {

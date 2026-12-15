@@ -4,6 +4,7 @@ import (
 	"reflect"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // RoleTag uniquely identifies a typed parent-child role contract (such as flex
@@ -37,6 +38,7 @@ type EnvProxyWidget interface {
 // RoleWidget is an immutable wrapper attaching typed role metadata to a child
 // widget without mutating the child. Construct one with WithRole.
 type RoleWidget[D any] struct {
+	widgetseal.Impl
 	tag   RoleTag[D]
 	data  D
 	child Widget
@@ -57,7 +59,7 @@ func WithRole[D any](tag RoleTag[D], data D, child Widget) Widget {
 
 // Layout implements Widget.
 func (w RoleWidget[D]) Layout(c Constraints, env Env) Size {
-	return w.child.Layout(c, env)
+	return MeasureWidget(w.child, c, env)
 }
 
 // Paint implements Widget.

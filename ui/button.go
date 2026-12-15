@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -160,6 +161,7 @@ var buttonDefaultsKey = ggui.NewEnvKey[buttonDefaults]("button defaults")
 
 // ButtonWidget is a clickable box with a label. Build one with Button.
 type ButtonWidget struct {
+	widgetseal.Impl
 	toggleValue func() bool
 	props       property.Owner
 	inter       ggui.Interactive
@@ -840,6 +842,7 @@ func (b *ButtonWidget) Semantics() (ggui.Role, string) { return b.inter.Role, b.
 // leading and trailing icons or arbitrary widgets. It centers them without
 // consuming loose space like a layout Align does.
 type buttonContent struct {
+	widgetseal.Impl
 	child       ggui.Widget
 	lead, trail ggui.Widget
 	leadSize    ggui.Size
@@ -862,7 +865,7 @@ func (b *buttonContent) layoutSide(w ggui.Widget, inner ggui.Constraints, env gg
 		ic.Layout(ggui.Tight(ggui.Sz(b.iconSize, b.iconSize)), env)
 		return ggui.Sz(b.iconSize, b.iconSize)
 	}
-	return w.Layout(inner, env)
+	return ggui.MeasureWidget(w, inner, env)
 }
 
 func (b *buttonContent) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -878,7 +881,7 @@ func (b *buttonContent) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		maxSideH = max(maxSideH, b.trailSize.H)
 	}
 	inner.MaxW = max(inner.MaxW-beside, 0)
-	b.size = b.child.Layout(inner, env)
+	b.size = ggui.MeasureWidget(b.child, inner, env)
 	// An icon that is all a button holds follows the size variant too,
 	// unless it was given a size of its own: shadcn's size-3 in an xs button.
 	if _, bare := b.child.(*icons.Widget); bare && b.size == ggui.Sz(b.themeIcon, b.themeIcon) {

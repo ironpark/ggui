@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -20,6 +21,7 @@ import (
 // pattern: one row is the Tab stop and the arrow keys move between, open and
 // close the rest. Build one with Tree.
 type TreeWidget[T any, K comparable] struct {
+	widgetseal.Impl
 	props         property.Owner
 	key           func(T) K
 	children      func(T) []T
@@ -259,7 +261,7 @@ func (t *TreeWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		h := min(t.height, c.MaxH)
 		c.MinH, c.MaxH = h, h
 	}
-	sz := t.content.Layout(c, env)
+	sz := ggui.MeasureWidget(t.content, c, env)
 	t.viewH = sz.H
 	return sz
 }
@@ -311,6 +313,7 @@ func (t *TreeWidget[T, K]) activate(item T, k K) {
 
 // treeRow is one visible item: indent, chevron and label.
 type treeRow[T any, K comparable] struct {
+	widgetseal.Impl
 	ggui.Interactive
 	tree   *TreeWidget[T, K]
 	entry  ggui.Readable[treeEntry[T, K]]

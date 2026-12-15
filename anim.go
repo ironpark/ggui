@@ -719,9 +719,10 @@ func (s *SpringValue[T]) step(now time.Time) bool {
 // under the Env the widget is laid out with, as Invalidate does: the
 // widget keeps nothing to call later and checks nothing in Paint.
 //
-//	func (p *panel) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-//		size := p.body.Layout(c, env)
-//		size.H *= p.open.LayoutToggle(env, p.shown, 200*time.Millisecond)
+//	func (p *panel) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+//		size := lc.Measure(p.body, c)
+//		lc.Place(p.body, ggui.Point{})
+//		size.H *= p.open.LayoutToggle(lc.Env(), p.shown, 200*time.Millisecond)
 //		return c.Constrain(size)
 //	}
 //

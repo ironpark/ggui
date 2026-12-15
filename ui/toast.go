@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/icons/lucideset"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -77,6 +78,19 @@ const (
 // ToastEntry is an immutable value description of one notification. It does
 // not implement ggui.Widget. Build one with Toast and display it with Show(u)
 // or Overlay().
+//
+//gguigen:fluent receiver=value
+//gguigen:assert Duration(time.Duration)
+//gguigen:assert Action(string, ggui.Action)
+//gguigen:assert Position(ToastPosition)
+//gguigen:assert Type(ToastType)
+//gguigen:assert Success()
+//gguigen:assert Info()
+//gguigen:assert Warning()
+//gguigen:assert Error()
+//gguigen:assert Loading()
+//gguigen:assert Destructive()
+//gguigen:assert Countdown()
 type ToastEntry struct {
 	title, description string
 	duration           time.Duration
@@ -170,6 +184,7 @@ var toastClose = NewVariant("toast-close", func(t *theme.Theme) ButtonStyle {
 })
 
 type toastOverlayWidget struct {
+	widgetseal.Impl
 	msg        ToastEntry
 	close      func()
 	title      *widget.TextWidget
@@ -337,6 +352,7 @@ func (w *toastOverlayWidget) countdownBarRect(card ggui.Rect, env ggui.Env) (ggu
 // toastMark is the icon a typed notice leads with, at the theme's icon
 // size in the notice's text color: a spinner for one that is loading.
 type toastMark struct {
+	widgetseal.Impl
 	kind    ToastType
 	role    icons.Role
 	env     ggui.Env

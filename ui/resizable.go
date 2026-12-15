@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -23,6 +24,7 @@ import (
 // change of size inside one, a disclosure easing open, is painted within
 // that pane alone.
 type ResizableWidget struct {
+	widgetseal.Impl
 	props                               property.Owner
 	inter                               ggui.Interactive
 	laidFraction                        float64
@@ -176,8 +178,8 @@ func (r *ResizableWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		r.secondRect = mirrorHorizontal(r.secondRect, parent, true)
 		r.handle = mirrorHorizontal(r.handle, parent, true)
 	}
-	r.first.Layout(ggui.Tight(r.firstRect.Size), env)
-	r.second.Layout(ggui.Tight(r.secondRect.Size), env)
+	ggui.MeasureWidget(r.first, ggui.Tight(r.firstRect.Size), env)
+	ggui.MeasureWidget(r.second, ggui.Tight(r.secondRect.Size), env)
 	return size
 }
 

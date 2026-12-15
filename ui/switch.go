@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -11,6 +12,7 @@ import (
 
 // SwitchWidget is a sliding on/off toggle. Build one with Switch.
 type SwitchWidget struct {
+	widgetseal.Impl
 	toggle
 	on       ggui.Binding[bool]
 	onChange func(bool)

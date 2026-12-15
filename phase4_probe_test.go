@@ -7,9 +7,11 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 type probeMeasureWidget struct {
+	widgetseal.Impl
 	natural  Size
 	lastCons Constraints
 }

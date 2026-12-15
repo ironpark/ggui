@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -151,7 +152,7 @@ func (n *sidebarNode) isOpen() bool {
 func (n *sidebarNode) trail(w float64, env ggui.Env, m sidebarMetrics) float64 {
 	limit, edge, trailing := w-m.pad, w-m.edge, false
 	if n.e.action != nil {
-		n.actionSize = n.e.action.Layout(ggui.Loose(ggui.Sz(m.badge, n.fullH)), env)
+		n.actionSize = ggui.MeasureWidget(n.e.action, ggui.Loose(ggui.Sz(m.badge, n.fullH)), env)
 		n.actionX = edge - n.actionSize.W
 		edge, trailing = n.actionX-m.edge, true
 	}
@@ -174,6 +175,7 @@ func (n *sidebarNode) trail(w float64, env ggui.Env, m sidebarMetrics) float64 {
 // sidebarList is a run of a sidebar's groups: the ones that scroll, or the
 // header's or the footer's.
 type sidebarList struct {
+	widgetseal.Impl
 	s      *SidebarWidget
 	top    []*sidebarNode // groups and the separators between them
 	height float64
@@ -246,7 +248,7 @@ func (s *SidebarWidget) layoutNode(n *sidebarNode, w float64, env ggui.Env, m si
 		n.bones[1].Layout(ggui.Tight(n.widgetSize), env)
 		return n.rowH
 	case sidebarRowCustom:
-		n.widgetSize = n.e.widget.Layout(ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env)
+		n.widgetSize = ggui.MeasureWidget(n.e.widget, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env)
 		n.rowH = n.widgetSize.H * s.labelProgress
 		return n.rowH
 	}
@@ -309,7 +311,7 @@ func (s *SidebarWidget) layoutItem(n *sidebarNode, w float64, env ggui.Env, m si
 	case n.e.leading != nil:
 		// Inside the row's padding, which is what a rail leaves a large
 		// row: a 40px Avatar comes out at 32.
-		n.leadSize = n.e.leading.Layout(ggui.Loose(ggui.Sz(w, max(n.fullH-2*m.pad, 0))), env)
+		n.leadSize = ggui.MeasureWidget(n.e.leading, ggui.Loose(ggui.Sz(w, max(n.fullH-2*m.pad, 0))), env)
 		lead = n.leadSize.W + m.gap
 	case n.e.icon != "":
 		n.leadSize = ggui.Sz(m.icon, m.icon)

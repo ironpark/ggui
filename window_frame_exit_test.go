@@ -105,7 +105,7 @@ func TestWindowFrameCycleStopsSubmission(t *testing.T) {
 					reactive.Observe(func() { reactive.Set(n, reactive.Get(n)+1) })
 					return sized(10, 10)
 				}
-				return Reactive(func() Widget { reactive.Get(n); return stateWritingLayout{n} })
+				return Reactive(func() Widget { reactive.Get(n); return stateWritingLayout{n: n} })
 			}, Sz(32, 32))
 			defer p.Close()
 			before := framestats.Read()

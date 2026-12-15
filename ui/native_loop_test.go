@@ -72,7 +72,7 @@ func TestNativeLoopIneligibleContextsFallbackToGPU(t *testing.T) {
 			name: "opacity_layer",
 			wrap: func(inner ggui.Widget) ggui.Widget {
 				return ggui.FromFuncs(
-					func(c ggui.Constraints, env ggui.Env) ggui.Size { return inner.Layout(c, env) },
+					func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(inner, c, env) },
 					func(dst *ggui.Canvas, r ggui.Rect) {
 						dst.Layer(ggui.LayerOptions{Fade: 0.3}, func(layer *ggui.Canvas) {
 							layer.Paint(inner, r)
@@ -85,7 +85,7 @@ func TestNativeLoopIneligibleContextsFallbackToGPU(t *testing.T) {
 			name: "clip_round_rect",
 			wrap: func(inner ggui.Widget) ggui.Widget {
 				return ggui.FromFuncs(
-					func(c ggui.Constraints, env ggui.Env) ggui.Size { return inner.Layout(c, env) },
+					func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(inner, c, env) },
 					func(dst *ggui.Canvas, r ggui.Rect) {
 						dst.ClipRoundRect(r, 8, func(clipped *ggui.Canvas) {
 							clipped.Paint(inner, r)
@@ -98,7 +98,7 @@ func TestNativeLoopIneligibleContextsFallbackToGPU(t *testing.T) {
 			name: "transform",
 			wrap: func(inner ggui.Widget) ggui.Widget {
 				return ggui.FromFuncs(
-					func(c ggui.Constraints, env ggui.Env) ggui.Size { return inner.Layout(c, env) },
+					func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(inner, c, env) },
 					func(dst *ggui.Canvas, r ggui.Rect) {
 						dst.Transform((ggui.Affine{}).Scale(1.2, 1.2), func(tr *ggui.Canvas) {
 							tr.Paint(inner, r)
@@ -211,7 +211,7 @@ func TestNativeLoopRetainedAcrossPartialFrames(t *testing.T) {
 		return ggui.FromFuncs(
 			func(c ggui.Constraints, env ggui.Env) ggui.Size {
 				spinner.Layout(ggui.Loose(c.Max()), env)
-				mover.Layout(ggui.Loose(c.Max()), env)
+				ggui.MeasureWidget(mover, ggui.Loose(c.Max()), env)
 				return c.Max()
 			},
 			func(dst *ggui.Canvas, r ggui.Rect) {
@@ -318,7 +318,7 @@ func TestNativeLoopThroughTheClearMiddleOfFadedEdges(t *testing.T) {
 				if tc.clipped {
 					child := inner
 					inner = ggui.FromFuncs(
-						func(c ggui.Constraints, env ggui.Env) ggui.Size { return child.Layout(c, env) },
+						func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(child, c, env) },
 						func(dst *ggui.Canvas, r ggui.Rect) { dst.Clip(r).Paint(child, r) },
 					)
 				}

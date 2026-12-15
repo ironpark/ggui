@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goregular"
@@ -326,7 +327,10 @@ func TestEmojiSwitchInvalidatesCachedMeasurement(t *testing.T) {
 }
 
 // stamp paints its label twice in different colors, as a shimmer does.
-type stamp struct{ label *TextWidget }
+type stamp struct {
+	widgetseal.Impl
+	label *TextWidget
+}
 
 func (s *stamp) Layout(c ggui.Constraints, env ggui.Env) ggui.Size { return s.label.Layout(c, env) }
 
@@ -468,6 +472,7 @@ func TestSelectableTextColorUpdatesConcreteColor(t *testing.T) {
 
 // ascentSpy notes the ascent its Canvas gives a font.
 type ascentSpy struct {
+	widgetseal.Impl
 	font *ggui.Font
 	size float64
 	got  *float64
@@ -488,7 +493,7 @@ func TestCanvasTextAscentIsWhereATextHasItsBaseline(t *testing.T) {
 		for _, size := range []float64{11, 14, 32} {
 			var got float64
 			text := Text("Hxg").Font(font).Size(size)
-			p := ggui.NewProbe(Column(text, ascentSpy{font, size, &got}), ggui.Sz(200, 100))
+			p := ggui.NewProbe(Column(text, ascentSpy{font: font, size: size, got: &got}), ggui.Sz(200, 100))
 			p.SetScale(scale)
 			p.Frame()
 			want, ok := ggui.BaselineOf(text)

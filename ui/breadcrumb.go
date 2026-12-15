@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -45,6 +46,7 @@ func Crumb(label string, onTap func()) BreadcrumbEntry {
 // a group, so a screen reader reads it as one thing. A trail too long for
 // its width wraps onto further lines.
 type BreadcrumbWidget struct {
+	widgetseal.Impl
 	props        property.Owner
 	crumbs       []BreadcrumbEntry
 	separator    string      // text between steps; empty draws the chevron
@@ -216,6 +218,7 @@ func (b *BreadcrumbWidget) BindName(r ggui.Readable[string]) *BreadcrumbWidget {
 // breadcrumbLink is a step that goes somewhere: muted text that eases to the
 // text color under the pointer, with no surface of its own.
 type breadcrumbLink struct {
+	widgetseal.Impl
 	ggui.Interactive
 	label  *widget.TextWidget
 	onTap  func()
@@ -288,11 +291,14 @@ func (l *breadcrumbLink) HandlePointer(ev ggui.PointerEvent) bool { return l.Poi
 // breadcrumbSeparatorOf draws the caller's one separator widget at one gap of
 // the trail. Each gap has a wrapper of its own, so the layout tells the gaps
 // apart though they share what they draw.
-type breadcrumbSeparatorOf struct{ child ggui.Widget }
+type breadcrumbSeparatorOf struct {
+	widgetseal.Impl
+	child ggui.Widget
+}
 
 func (s *breadcrumbSeparatorOf) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t := theme.Of(env)
-	return s.child.Layout(c.Loosen(), env.WithText(t.Text.Merge(ggui.TextStyle{Color: t.MutedFg})))
+	return ggui.MeasureWidget(s.child, c.Loosen(), env.WithText(t.Text.Merge(ggui.TextStyle{Color: t.MutedFg})))
 }
 
 func (s *breadcrumbSeparatorOf) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -305,6 +311,7 @@ func (s *breadcrumbSeparatorOf) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // out, centered in a square of side. It is read out as an image named by the
 // icon's Alt.
 type moreIcon struct {
+	widgetseal.Impl
 	icon  *icons.Widget
 	alt   func(*Strings) string // what a screen reader calls it, in the Strings it is laid out under
 	side  func(*theme.Theme) float64

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -28,6 +29,7 @@ func (c containsReader[T]) get() bool { return slices.Contains(reactive.Get(c.r)
 // mutates the caller's slice. Values absent from Options remain visible
 // as removable chips.
 type ComboboxMultipleWidget[T comparable] struct {
+	widgetseal.Impl
 	props          property.Owner
 	values         ggui.Binding[[]T]
 	options        []T
@@ -350,6 +352,7 @@ func (c *ComboboxMultipleWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.P
 // lines, then the input, taking the rest of the last line or a line of
 // its own.
 type comboboxChips[T comparable] struct {
+	widgetseal.Impl
 	ggui.Interactive // only disabled is used; the input tracks its own focus
 	c                *ComboboxMultipleWidget[T]
 	rects            []ggui.Rect // each chip's, from the field's origin
@@ -452,6 +455,7 @@ func (f *comboboxChips[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // comboboxChip is one selected value in a multiple combobox's field: its
 // label on a muted pill, and a button that removes it.
 type comboboxChip struct {
+	widgetseal.Impl
 	label    string // the value's, which names the remove button
 	text     *widget.TextWidget
 	remove   *ButtonWidget

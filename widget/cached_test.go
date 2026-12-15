@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // The tests here are of Cached, and the caches If, Key and View keep, with
@@ -13,7 +14,10 @@ import (
 // scroll, a contained pane and a keyed list.
 
 // measured is a leaf that counts its layouts.
-type measured struct{ layouts int }
+type measured struct {
+	widgetseal.Impl
+	layouts int
+}
 
 func (m *measured) Layout(ggui.Constraints, ggui.Env) ggui.Size { m.layouts++; return ggui.Sz(10, 10) }
 func (m *measured) Paint(*ggui.Canvas, ggui.Rect)               {}
@@ -81,7 +85,7 @@ func TestACacheInsideABoundaryLaidOutAgainHolds(t *testing.T) {
 		// again under the constraints it had.
 		p := ggui.NewProbe(Column(
 			ggui.Reactive(func() ggui.Widget { return EmptyBox().Size(10, 10).Fill(color.Gray{uint8(reactive.Get(dep))}) }),
-			ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size { laid++; return boundary.Layout(c, env) }, boundary.Paint),
+			ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size { laid++; return ggui.MeasureWidget(boundary, c, env) }, func(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(boundary, r) }),
 		), ggui.Sz(100, 100))
 		p.Frame()
 		p.Frame()
@@ -102,6 +106,7 @@ func TestACacheInsideABoundaryLaidOutAgainHolds(t *testing.T) {
 
 // readsWidth is a leaf as wide as the signal it reads while laid out.
 type readsWidth struct {
+	widgetseal.Impl
 	w       *ggui.StateValue[float64]
 	layouts int
 }
@@ -144,7 +149,7 @@ func TestADeepReadReachesTheRootThroughEveryCache(t *testing.T) {
 	env := ggui.Env{}
 	layout := func() ggui.Size {
 		rt.Flush()
-		return tree.Layout(ggui.Loose(ggui.Sz(500, 500)), env)
+		return ggui.MeasureWidget(tree, ggui.Loose(ggui.Sz(500, 500)), env)
 	}
 	if got := layout(); got.W != 10 {
 		t.Fatalf("width %v, want 10", got.W)

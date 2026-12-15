@@ -108,7 +108,7 @@ func TestChildrenBuildsOnePerItem(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("len(Children()) = %d, want 2", len(got))
 	}
-	if s := got[1].Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{}); s != (ggui.Size{W: 5, H: 20}) {
+	if s := ggui.MeasureWidget(got[1], ggui.Loose(ggui.Sz(100, 100)), ggui.Env{}); s != (ggui.Size{W: 5, H: 20}) {
 		t.Fatalf("second child = %+v, want {5 20}", s)
 	}
 }
@@ -378,7 +378,7 @@ func TestStretchedRowInScrollMakesChildrenEqualHeight(t *testing.T) {
 
 // recordRect lays child out unchanged and records the Rect it is painted in.
 func recordRect(child ggui.Widget, got *ggui.Rect) ggui.Widget {
-	return ggui.FromFuncs(child.Layout, func(dst *ggui.Canvas, r ggui.Rect) { *got = r; child.Paint(dst, r) })
+	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(child, c, env) }, func(dst *ggui.Canvas, r ggui.Rect) { *got = r; dst.Paint(child, r) })
 }
 
 // A stretched Column with no width to fill makes its children as wide as
@@ -545,7 +545,7 @@ func TestSpaceUsesTheEnvironmentUnit(t *testing.T) {
 		{"grid", Grid(1, box(), box()).Space(1), free, ggui.Sz(500, 10+12+10)},
 	}
 	for _, tc := range cases {
-		if got := tc.w.Layout(tc.c, env); got != tc.want {
+		if got := ggui.MeasureWidget(tc.w, tc.c, env); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -603,7 +603,7 @@ func TestWrappersPassTheBaselineThrough(t *testing.T) {
 	free := ggui.Loose(ggui.Sz(200, 100))
 	text := func() *TextWidget { return Text("x") }
 	ascent := func(w ggui.Widget) float64 {
-		w.Layout(free, ggui.Env{})
+		ggui.MeasureWidget(w, free, ggui.Env{})
 		b, ok := w.(ggui.Baseliner).Baseline()
 		if !ok {
 			t.Fatalf("%T has no baseline", w)

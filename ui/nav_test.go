@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -187,7 +188,10 @@ func TestSidebarCollapsibleSectionCustomDoesNotBleedHover(t *testing.T) {
 }
 
 // envColorProbe records the text color of the Env it is laid out in.
-type envColorProbe struct{ got color.Color }
+type envColorProbe struct {
+	widgetseal.Impl
+	got color.Color
+}
 
 func (w *envColorProbe) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.got = ggui.ResolveColor(env.Text().Color, env)

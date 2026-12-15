@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -23,6 +24,7 @@ import (
 // from where the one it replaces had got: a click that opens it and a
 // rebuild that follows it a moment later make one motion, not two.
 type RevealWidget struct {
+	widgetseal.Impl
 	props      property.Owner
 	open       ggui.Readable[bool]
 	child      ggui.Widget
@@ -116,11 +118,11 @@ func (r *RevealWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	var size ggui.Size
 	if r.horizontal {
 		inner.MinW = 0
-		r.size = r.child.Layout(inner, env)
+		r.size = ggui.MeasureWidget(r.child, inner, env)
 		size = ggui.Sz(r.size.W*max(r.progress, 0), r.size.H)
 	} else {
 		inner.MinH = 0
-		r.size = r.child.Layout(inner, env)
+		r.size = ggui.MeasureWidget(r.child, inner, env)
 		size = ggui.Sz(r.size.W, r.size.H*max(r.progress, 0))
 	}
 	return c.Constrain(size)
