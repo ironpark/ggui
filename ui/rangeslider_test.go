@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 )
 
@@ -34,23 +35,23 @@ func TestRangeSliderThumbsHaveIndependentFocusAndBounds(t *testing.T) {
 		}
 	}
 	p.Key("tab", "right")
-	if !slices.Equal(ggui.Peek(values), []float64{25, 50, 80}) {
-		t.Fatalf("first thumb: %v", ggui.Peek(values))
+	if !slices.Equal(reactive.Peek(values), []float64{25, 50, 80}) {
+		t.Fatalf("first thumb: %v", reactive.Peek(values))
 	}
 	p.Key("tab", "end")
 	if n, ok := p.Semantics().Focused(); !ok || n.Name != "Mid" {
 		t.Fatalf("focus = %+v", n)
 	}
-	if !slices.Equal(ggui.Peek(values), []float64{25, 70, 80}) {
-		t.Fatalf("second thumb crossed: %v", ggui.Peek(values))
+	if !slices.Equal(reactive.Peek(values), []float64{25, 70, 80}) {
+		t.Fatalf("second thumb crossed: %v", reactive.Peek(values))
 	}
 	p.Key("tab", "home")
-	if !slices.Equal(ggui.Peek(values), []float64{25, 70, 80}) {
-		t.Fatalf("third thumb crossed: %v", ggui.Peek(values))
+	if !slices.Equal(reactive.Peek(values), []float64{25, 70, 80}) {
+		t.Fatalf("third thumb crossed: %v", reactive.Peek(values))
 	}
 	p.Key("shift+tab", "home")
-	if !slices.Equal(ggui.Peek(values), []float64{25, 35, 80}) {
-		t.Fatalf("reverse tab or Home: %v", ggui.Peek(values))
+	if !slices.Equal(reactive.Peek(values), []float64{25, 35, 80}) {
+		t.Fatalf("reverse tab or Home: %v", reactive.Peek(values))
 	}
 }
 
@@ -62,12 +63,12 @@ func TestRangeSliderTrackSelectsNearestAndCommitsOnceOutside(t *testing.T) {
 	p := rangeProbe(t, s)
 	p.Press(rangePoint(65))
 	p.Move(rangePoint(10))
-	if !slices.Equal(ggui.Peek(values), []float64{20, 35}) || commits != 0 {
-		t.Fatalf("drag = %v, commits %d", ggui.Peek(values), commits)
+	if !slices.Equal(reactive.Peek(values), []float64{20, 35}) || commits != 0 {
+		t.Fatalf("drag = %v, commits %d", reactive.Peek(values), commits)
 	}
 	p.Release(rangePoint(150))
-	if !slices.Equal(ggui.Peek(values), []float64{20, 100}) || commits != 1 || changes != 3 {
-		t.Fatalf("release=%v changes=%d commits=%d", ggui.Peek(values), changes, commits)
+	if !slices.Equal(reactive.Peek(values), []float64{20, 100}) || commits != 1 || changes != 3 {
+		t.Fatalf("release=%v changes=%d commits=%d", reactive.Peek(values), changes, commits)
 	}
 	if n, ok := p.Semantics().Focused(); !ok || n.Name != "Range 2" {
 		t.Fatalf("track focus=%+v", n)
@@ -79,15 +80,15 @@ func TestRangeSliderThumbDragSurvivesRebuild(t *testing.T) {
 	values := ggui.State([]float64{20, 80})
 	commits := 0
 	p := rangeProbe(t, ggui.Reactive(func() ggui.Widget {
-		values.Get()
+		reactive.Get(values)
 		return ui.RangeSlider(values, 0, 100).Step(5).MinGap(10).OnCommit(func([]float64) { commits++ })
 	}))
 	p.Press(rangePoint(20))
 	p.Move(rangePoint(35))
 	p.Move(rangePoint(60))
 	p.Release(rangePoint(90))
-	if !slices.Equal(ggui.Peek(values), []float64{70, 80}) || commits != 1 {
-		t.Fatalf("rebuild drag=%v commits=%d", ggui.Peek(values), commits)
+	if !slices.Equal(reactive.Peek(values), []float64{70, 80}) || commits != 1 {
+		t.Fatalf("rebuild drag=%v commits=%d", reactive.Peek(values), commits)
 	}
 }
 
@@ -121,11 +122,11 @@ func TestRangeSliderDisabledEmptyAndChangingThumbCount(t *testing.T) {
 	if len(rangeNodes(p)) != 0 {
 		t.Fatal("empty range has thumbs")
 	}
-	values.Set([]float64{20, 80})
-	disabled.Set(true)
+	reactive.Set(values, []float64{20, 80})
+	reactive.Set(disabled, true)
 	p.Click(rangePoint(50))
 	act(t, p, ggui.RoleSlider, "Value 1", ggui.SemanticsAction{Kind: ggui.ActionIncrement})
-	if !slices.Equal(ggui.Peek(values), []float64{20, 80}) {
+	if !slices.Equal(reactive.Peek(values), []float64{20, 80}) {
 		t.Fatal("disabled edit accepted")
 	}
 	for _, n := range rangeNodes(p) {
@@ -133,10 +134,10 @@ func TestRangeSliderDisabledEmptyAndChangingThumbCount(t *testing.T) {
 			t.Fatal("enabled semantics")
 		}
 	}
-	disabled.Set(false)
-	values.Set([]float64{40})
+	reactive.Set(disabled, false)
+	reactive.Set(values, []float64{40})
 	p.Key("tab", "right")
-	if got := ggui.Peek(values); len(got) != 1 || got[0] != 41 {
+	if got := reactive.Peek(values); len(got) != 1 || got[0] != 41 {
 		t.Fatalf("new count edit: %v", got)
 	}
 }
@@ -151,12 +152,12 @@ func TestRangeSliderImpossibleGapAndInvalidExternalValues(t *testing.T) {
 			t.Fatalf("normalized thumb %d=%v", i, n.Now)
 		}
 	}
-	if !math.IsNaN(ggui.Peek(values)[0]) {
+	if !math.IsNaN(reactive.Peek(values)[0]) {
 		t.Fatal("display wrote source")
 	}
 	act(t, p, ggui.RoleSlider, "Value 2", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: 90})
-	if !slices.Equal(ggui.Peek(values), []float64{0, 50, 100}) {
-		t.Fatalf("gap infeasible: %v", ggui.Peek(values))
+	if !slices.Equal(reactive.Peek(values), []float64{0, 50, 100}) {
+		t.Fatalf("gap infeasible: %v", reactive.Peek(values))
 	}
 }
 
@@ -165,12 +166,12 @@ func TestRangeSliderStepAndNonMultipleGap(t *testing.T) {
 	values := ggui.State([]float64{20, 50})
 	p := rangeProbe(t, ui.RangeSlider(values, 0, 100).Step(10).MinGap(15))
 	act(t, p, ggui.RoleSlider, "Value 1", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: 50})
-	if !slices.Equal(ggui.Peek(values), []float64{30, 50}) {
-		t.Fatalf("gap or step: %v", ggui.Peek(values))
+	if !slices.Equal(reactive.Peek(values), []float64{30, 50}) {
+		t.Fatalf("gap or step: %v", reactive.Peek(values))
 	}
 	act(t, p, ggui.RoleSlider, "Value 2", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: -100})
-	if !slices.Equal(ggui.Peek(values), []float64{30, 50}) {
-		t.Fatalf("gap or step: %v", ggui.Peek(values))
+	if !slices.Equal(reactive.Peek(values), []float64{30, 50}) {
+		t.Fatalf("gap or step: %v", reactive.Peek(values))
 	}
 }
 

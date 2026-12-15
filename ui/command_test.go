@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -30,7 +31,7 @@ func TestGroupedCommandFilteringAndNavigation(t *testing.T) {
 	if picked != "Beta" {
 		t.Fatalf("group headings or disabled row interrupted navigation: %s", picked)
 	}
-	query.Set("Beta")
+	reactive.Set(query, "Beta")
 	p.Frame()
 	if _, ok := p.Find("Alpha"); ok {
 		t.Fatal("filtered action remains visible")
@@ -53,11 +54,11 @@ func TestCommandDialogClosesOnChoosingAndTakesNewEntries(t *testing.T) {
 		t.Fatalf("the footer kept its own words:\n%s", p.Semantics())
 	}
 	p.Tap("Alpha")
-	if picked != "Alpha" || ggui.Peek(open) {
-		t.Fatalf("picked %q, open %v", picked, ggui.Peek(open))
+	if picked != "Alpha" || reactive.Peek(open) {
+		t.Fatalf("picked %q, open %v", picked, reactive.Peek(open))
 	}
 	command.Entries(ui.CommandItem("Beta", func(ggui.UI) { picked = "Beta" }))
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	if _, ok := p.Find("Alpha"); ok {
 		t.Fatal("the old entries remain")
@@ -67,7 +68,7 @@ func TestCommandDialogClosesOnChoosingAndTakesNewEntries(t *testing.T) {
 		t.Fatalf("picked %q", picked)
 	}
 	command.Entries()
-	open.Set(true)
+	reactive.Set(open, true)
 	if !strings.Contains(p.Semantics().String(), "Nothing here") {
 		t.Fatal("the empty list kept its own words")
 	}
@@ -104,7 +105,7 @@ func TestCommandRowsSeparatorsAndDialogWidth(t *testing.T) {
 	if y := dialog.Rect.Origin.Y; y != 200 {
 		t.Fatalf("the palette's top is at %v, want a third of the 600 high window", y)
 	}
-	query.Set("o")
+	reactive.Set(query, "o")
 	p.Frame()
 	if got := separators(p); got != 0 {
 		t.Fatalf("%d separators under a query, want none", got)
@@ -193,7 +194,7 @@ func TestCommandFiltersAndSkipsDisabled(t *testing.T) {
 	if picked != "save" {
 		t.Fatal("arrow navigation", picked)
 	}
-	query.Set("  FILE ")
+	reactive.Set(query, "  FILE ")
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	if picked != "open" {
 		t.Fatal("keyword matching failed")
@@ -201,16 +202,16 @@ func TestCommandFiltersAndSkipsDisabled(t *testing.T) {
 	if _, ok := p.Find("Save"); ok {
 		t.Fatal("filtered item remains interactive")
 	}
-	query.Set("문서")
+	reactive.Set(query, "문서")
 	p.Frame()
 	find(t, p, ggui.RoleMenuItem, "Open")
-	query.Set("no match")
+	reactive.Set(query, "no match")
 	picked = ""
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
 	if picked != "" {
 		t.Fatal("empty results ran an action")
 	}
-	query.Set("Save")
+	reactive.Set(query, "Save")
 	p.Frame()
 	p.Tap("Save")
 	if picked != "save" {
@@ -240,7 +241,7 @@ func TestCommandScrollsKeyboardHighlight(t *testing.T) {
 	if r.Empty() {
 		t.Fatal("highlight was not scrolled into view")
 	}
-	query.Set("Action 0")
+	reactive.Set(query, "Action 0")
 	p.Frame()
 	if find(t, p, ggui.RoleMenuItem, "Action 0").Rect.Empty() {
 		t.Fatal("filter did not reset scroll")

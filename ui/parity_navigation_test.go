@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -56,7 +57,7 @@ func TestAccordionHeaderDrawsAWidgetAndKeepsTheTitleAsItsName(t *testing.T) {
 		t.Fatal("the Header's widget was not painted")
 	}
 	p.Tap("Billing")
-	if got := ggui.Untrack(open.Get); len(got) != 1 || got[0] != "billing" {
+	if got := reactive.Peek(open); len(got) != 1 || got[0] != "billing" {
 		t.Fatalf("clicking a custom header opened %v", got)
 	}
 	if a.headers[0].size.H != a.headers[1].size.H || a.heights[0] != a.heights[1] {

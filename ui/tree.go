@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -71,7 +72,9 @@ func Tree[T any, K comparable](roots ggui.Readable[[]T], key func(T) K, children
 	t := &TreeWidget[T, K]{key: key, children: children, labelFn: label, rowH: 32, indent: 16}
 	t.label = func(item T) string { return sprint(key(item)) }
 	t.expanded = ggui.State[ggui.Binding[map[K]bool]](ggui.State(map[K]bool{}))
-	t.flat = ggui.Derived(func(ggui.Read) []treeEntry[T, K] { return t.flatten(roots.Get(), t.expanded.Get().Get()) })
+	t.flat = ggui.Derived(func(ggui.Read) []treeEntry[T, K] {
+		return t.flatten(reactive.Get(roots), reactive.Get(reactive.Get(t.expanded)))
+	})
 	t.offset = ggui.State(0.0)
 	t.rebuildBody()
 	return t
@@ -141,9 +144,9 @@ func (t *TreeWidget[T, K]) Collapsed(closed map[K]bool) *TreeWidget[T, K] {
 }
 
 func (t *TreeWidget[T, K]) bindOpen(b ggui.Binding[map[K]bool], collapsed bool) {
-	if t.collapsed != collapsed || !property.Same(ggui.Untrack(t.expanded.Get), b) {
+	if t.collapsed != collapsed || !property.Same(reactive.Peek(t.expanded), b) {
 		t.collapsed = collapsed
-		t.expanded.Set(b)
+		reactive.Set(t.expanded, b)
 	}
 }
 
@@ -177,7 +180,7 @@ func (t *TreeWidget[T, K]) Selected(v K) *TreeWidget[T, K] {
 	if t.localSelected == nil {
 		t.localSelected = ggui.State(v)
 	} else {
-		t.localSelected.Set(v)
+		reactive.Set(t.localSelected, v)
 	}
 	return t.BindSelected(t.localSelected)
 }
@@ -239,7 +242,7 @@ func (t *TreeWidget[T, K]) Height(h float64) *TreeWidget[T, K] {
 
 func (t *TreeWidget[T, K]) row(key K, entry ggui.Source[treeEntry[T, K]], label func(ggui.Readable[T]) ggui.Widget) ggui.Widget {
 	item := ggui.Map(entry, func(e treeEntry[T, K]) T { return e.item })
-	e := ggui.Untrack(entry.Get)
+	e := reactive.Peek(entry)
 	r := &treeRow[T, K]{tree: t, entry: entry, key: key, label: widget.Align(label(item)).At(0, .5)}
 	r.toggle.row = r
 	r.box = widget.Box(r.label)
@@ -268,13 +271,13 @@ func (t *TreeWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // setOpen opens or closes item, keyed k.
 func (t *TreeWidget[T, K]) setOpen(item T, k K, open bool) {
-	b := ggui.Untrack(t.expanded.Get)
-	cur := ggui.Untrack(b.Get)
+	b := reactive.Peek(t.expanded)
+	cur := reactive.Peek(b)
 	stored := open != t.collapsed
 	if cur[k] == stored {
 		return
 	}
-	b.Set(controlkit.WithKey(cur, k, stored))
+	reactive.Set(b, controlkit.WithKey(cur, k, stored))
 	if t.onToggle != nil {
 		t.onToggle(item, open)
 	}
@@ -289,7 +292,7 @@ func (t *TreeWidget[T, K]) moveTo(list []treeEntry[T, K], i int) {
 	k := list[i].key
 	t.nav.ask(k)
 	if t.selected != nil {
-		t.selected.Set(k)
+		reactive.Set(t.selected, k)
 	}
 	if t.height > 0 {
 		revealRow(t.offset, i, t.rowH, t.viewH)
@@ -299,7 +302,7 @@ func (t *TreeWidget[T, K]) moveTo(list []treeEntry[T, K], i int) {
 
 func (t *TreeWidget[T, K]) activate(item T, k K) {
 	if t.selected != nil {
-		t.selected.Set(k)
+		reactive.Set(t.selected, k)
 	}
 	if t.onSelect != nil {
 		t.onSelect(item)
@@ -328,7 +331,7 @@ type treeToggle[T any, K comparable] struct{ row *treeRow[T, K] }
 // HandlePointer implements PointerHandler: a click opens or closes the row.
 func (g *treeToggle[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
 	if ev.Kind == ggui.PointerTap && ev.Button == ggui.MouseButtonLeft {
-		g.row.setOpen(!ggui.Untrack(g.row.entry.Get).open)
+		g.row.setOpen(!reactive.Peek(g.row.entry).open)
 	}
 	return ev.Kind != ggui.PointerScroll
 }
@@ -348,7 +351,7 @@ func (r *treeRow[T, K]) inset(e treeEntry[T, K]) float64 {
 func (r *treeRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	r.env, r.theme = env, theme.Of(env)
 	r.Sync()
-	e := r.entry.Get()
+	e := reactive.Get(r.entry)
 	r.SetName(r.tree.label(e.item))
 	r.motion = env.Motion(r.theme.MotionFast)
 	r.box.Padding(ggui.EdgeInsets{Left: r.inset(e), Right: 8}).Height(r.tree.rowH)
@@ -356,13 +359,13 @@ func (r *treeRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (r *treeRow[T, K]) chosen() bool {
-	return r.tree.selected != nil && r.tree.selected.Get() == r.key
+	return r.tree.selected != nil && reactive.Get(r.tree.selected) == r.key
 }
 
 // Describe implements ggui.Describer: a tree item reports its depth, whether
 // it is open when it has children, and whether it is selected.
 func (r *treeRow[T, K]) Describe() ggui.SemanticsNode {
-	e := ggui.Untrack(r.entry.Get)
+	e := reactive.Peek(r.entry)
 	n := ggui.SemanticsNode{Role: ggui.RoleTreeItem, Name: r.SemanticName(), Level: e.depth + 1, Selected: r.chosen(), Disabled: r.IsInert(),
 		Actions: ggui.ActionSelect | ggui.ActionPress | ggui.ActionFocus}
 	if e.hasChildren {
@@ -378,7 +381,7 @@ func (r *treeRow[T, K]) Paint(dst *ggui.Canvas, rc ggui.Rect) {
 
 func (r *treeRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 	th, t := &r.theme, r.tree
-	e := ggui.Untrack(r.entry.Get)
+	e := reactive.Peek(r.entry)
 	r.Hit(dst, rc, r, ggui.CursorShapePointer)
 	target := 0.0
 	if r.chosen() {
@@ -405,14 +408,14 @@ func (r *treeRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 }
 
 func (r *treeRow[T, K]) setOpen(open bool) {
-	if e := ggui.Untrack(r.entry.Get); !r.IsInert() && e.hasChildren {
+	if e := reactive.Peek(r.entry); !r.IsInert() && e.hasChildren {
 		r.tree.setOpen(e.item, r.key, open)
 	}
 }
 
 func (r *treeRow[T, K]) activate() {
 	if !r.IsInert() {
-		r.tree.activate(ggui.Untrack(r.entry.Get).item, r.key)
+		r.tree.activate(reactive.Peek(r.entry).item, r.key)
 	}
 }
 
@@ -422,9 +425,9 @@ func (r *treeRow[T, K]) TabStop() bool {
 	t := r.tree
 	var sel rowCursor[K]
 	if t.selected != nil {
-		sel = at(ggui.Untrack(t.selected.Get))
+		sel = at(reactive.Peek(t.selected))
 	}
-	return t.nav.isStop(r.key, ggui.Untrack(t.flat.Get), func(e treeEntry[T, K]) K { return e.key }, sel)
+	return t.nav.isStop(r.key, reactive.Peek(t.flat), func(e treeEntry[T, K]) K { return e.key }, sel)
 }
 
 // Act implements ggui.Actor: expanding, collapsing and selecting the row.
@@ -434,7 +437,7 @@ func (r *treeRow[T, K]) Act(a ggui.SemanticsAction) bool {
 	}
 	switch a.Kind {
 	case ggui.ActionExpand, ggui.ActionCollapse:
-		if !ggui.Untrack(r.entry.Get).hasChildren {
+		if !reactive.Peek(r.entry).hasChildren {
 			return false
 		}
 		r.setOpen(a.Kind == ggui.ActionExpand)
@@ -468,7 +471,7 @@ func (r *treeRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 	if !r.ConsumesKey(ev) || ggui.Activates(ev) {
 		return
 	}
-	list := ggui.Untrack(t.flat.Get)
+	list := reactive.Peek(t.flat)
 	i := slices.IndexFunc(list, func(e treeEntry[T, K]) bool { return e.key == r.key })
 	if i < 0 || i >= len(list) {
 		return

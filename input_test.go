@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggwd"
 )
@@ -506,14 +507,14 @@ func TestHoverExitReachesARebuiltControl(t *testing.T) {
 	var a *hoverBox
 	p := ProbeBuilder(func() Widget {
 		return Reactive(func() Widget {
-			_ = gen.Get()
+			_ = reactive.Get(gen)
 			a = &hoverBox{id: "a"}
 			return column(a, &hoverBox{id: "b"})
 		})
 	}, Sz(50, 100))
 	defer p.Close()
 	p.Move(Pt(25, 25))
-	gen.Set(1) // rebuilt under the pointer
+	reactive.Set(gen, 1) // rebuilt under the pointer
 	p.Frame()
 	if !a.hovered {
 		t.Fatal("the rebuilt control did not take over the hover")
@@ -559,12 +560,12 @@ func TestCursorFollowsTheFramePainted(t *testing.T) {
 	held := State(false)
 	w := Reactive(func() Widget {
 		shape := CursorShapeText
-		if held.Get() {
+		if reactive.Get(held) {
 			shape = CursorShapePointer
 		}
 		return onPointer(sized(100, 100), func(ev PointerEvent) bool {
 			if ev.Kind == PointerMove {
-				held.Set(ev.Mods.Shift)
+				reactive.Set(held, ev.Mods.Shift)
 			}
 			return true
 		}).withCursor(shape)
@@ -1047,7 +1048,7 @@ func TestFocusRefFocusesTheAttachedWidget(t *testing.T) {
 	focusedOnly("first", &first)
 	p.Post(empty.Focus)
 	focusedOnly("nothing to focus", &first)
-	dialog.Set(true)
+	reactive.Set(dialog, true)
 	p.Frame()
 	p.Post(second.Focus)
 	p.Frame()
@@ -1068,7 +1069,7 @@ func TestRebuiltFocusedWidgetIsToldItHasFocus(t *testing.T) {
 	p.Frame()
 	p.Post(ref.Focus)
 	p.Frame()
-	gen.Set(1)
+	reactive.Set(gen, 1)
 	p.Type(Mods{}, KeyA)
 	want := []string{"0 focus", "1 focus", "1 press"}
 	if !slices.Equal(got, want) {

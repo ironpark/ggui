@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -37,8 +38,8 @@ func TestFieldCardActsAsItsControlsLabel(t *testing.T) {
 		t.Fatal("the card is not hovered over its description")
 	}
 	p.Click(text)
-	if plan.Get() != "pro" {
-		t.Fatalf("a click on the card's description left the choice at %q", plan.Get())
+	if reactive.Get(plan) != "pro" {
+		t.Fatalf("a click on the card's description left the choice at %q", reactive.Get(plan))
 	}
 	p.Move(radio.Rect.Center())
 	r := pro.control.(*RadioWidget[string])
@@ -49,7 +50,7 @@ func TestFieldCardActsAsItsControlsLabel(t *testing.T) {
 		t.Fatal("Field(...).Card() lost its control's name")
 	}
 	p.Tap("Free")
-	if plan.Get() != "free" {
+	if reactive.Get(plan) != "free" {
 		t.Fatal("the radio in a card no longer takes a click itself")
 	}
 	if !r.inCard {
@@ -93,7 +94,7 @@ func TestFieldCardFollowsADisabledControl(t *testing.T) {
 	p := ggui.NewProbe(widget.Box(card).Padding(ggui.Insets(20)), ggui.Sz(360, 120))
 	defer p.Close()
 	p.Click(ggui.Pt(60, 40))
-	if on.Get() || card.card.inter.Hovered {
+	if reactive.Get(on) || card.card.inter.Hovered {
 		t.Fatal("a card around a disabled switch reacted to the pointer")
 	}
 }
@@ -111,12 +112,12 @@ func TestFieldErrorsListsUniqueMessages(t *testing.T) {
 	if f.shape.alerted || box.fieldInvalid {
 		t.Fatal("a field with no errors is invalid")
 	}
-	errs.Set([]string{"Too short.", "", "Too short."})
+	reactive.Set(errs, []string{"Too short.", "", "Too short."})
 	p.Advance(0)
 	if !f.shape.alerted || f.shape.listed || !box.fieldInvalid {
 		t.Fatalf("one message left: alerted=%v listed=%v invalid=%v, want a single error", f.shape.alerted, f.shape.listed, box.fieldInvalid)
 	}
-	errs.Set([]string{"Too short.", "Add a number.", "Too short."})
+	reactive.Set(errs, []string{"Too short.", "Add a number.", "Too short."})
 	p.Advance(0)
 	if want := []string{"Too short.", "Add a number."}; !f.shape.listed || !slices.Equal(f.alerts.messages, want) {
 		t.Fatalf("listed=%v messages=%q, want the list %q", f.shape.listed, f.alerts.messages, want)
@@ -147,7 +148,7 @@ func TestFieldCardUnwrapsBoxWrappedCheckbox(t *testing.T) {
 		t.Fatalf("FieldCard title not found; tree:\n%s", p.Semantics())
 	}
 	p.Click(title.Rect.Center())
-	if !ggui.Untrack(accepted.Get) {
+	if !reactive.Peek(accepted) {
 		t.Fatal("clicking FieldCard title did not toggle Box-wrapped Checkbox")
 	}
 }
@@ -159,7 +160,7 @@ func TestInlineFieldCardPressRebuildReleasePreservesClick(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			_ = rev.Get()
+			_ = reactive.Get(rev)
 			return Field("Agree", Switch(on, "")).Help("Terms").Card()
 		})
 	}, ggui.Sz(320, 120))
@@ -170,10 +171,10 @@ func TestInlineFieldCardPressRebuildReleasePreservesClick(t *testing.T) {
 		t.Fatal("FieldCard title not found")
 	}
 	p.Press(title.Rect.Center())
-	rev.Set(1)
+	reactive.Set(rev, 1)
 	p.Frame()
 	p.Release(title.Rect.Center())
-	if !ggui.Untrack(on.Get) {
+	if !reactive.Peek(on) {
 		t.Fatal("Field.Card lost Press -> rebuild -> Release click (Layout AutoID drift)")
 	}
 }

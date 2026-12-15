@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -30,7 +31,7 @@ func TestContextForwardsToItsRouter(t *testing.T) {
 	if ctx.Router() != r {
 		t.Error("Context.Router is not the router that mounted the page")
 	}
-	if got := ctx.Location().Get(); got.Path != "/items/7" || got.RawQuery != "sort=asc" {
+	if got := reactive.Get(ctx.Location()); got.Path != "/items/7" || got.RawQuery != "sort=asc" {
 		t.Errorf("Context.Location = %+v, want /items/7?sort=asc", got)
 	}
 	if got := ctx.Param("missing"); got != "" {
@@ -40,12 +41,12 @@ func TestContextForwardsToItsRouter(t *testing.T) {
 		t.Fatalf("Context.Navigate: %v", err)
 	}
 	p.Frame()
-	if got := r.Location().Get().Path; got != "/next" {
+	if got := reactive.Get(r.Location()).Path; got != "/next" {
 		t.Fatalf("Context.Navigate landed on %s, want /next", got)
 	}
 	ctx.Back()
 	p.Frame()
-	if got := r.Location().Get().String(); got != "/items/7?sort=asc" {
+	if got := reactive.Get(r.Location()).String(); got != "/items/7?sort=asc" {
 		t.Errorf("Context.Back landed on %s, want /items/7?sort=asc", got)
 	}
 }
@@ -119,11 +120,11 @@ func TestDisposedContextQueryAndLocationCache(t *testing.T) {
 
 	// Location caches parsed query values and compares equal deterministically
 	// via Location.Equal regardless of cached parsed pointer identity.
-	loc := r.Location().Get()
+	loc := reactive.Get(r.Location())
 	if loc.parsed == nil || loc.Query("q") != "one" || !loc.HasQuery("tag") {
 		t.Fatalf("expected cached parsed query on Location: %+v", loc)
 	}
-	if !loc.Equal(r.Location().Get()) {
+	if !loc.Equal(reactive.Get(r.Location())) {
 		t.Fatal("identical Location values did not compare equal")
 	}
 	manual := Location{Path: "/", RawQuery: "q=one&tag=x", Entry: loc.Entry}
@@ -146,7 +147,7 @@ func TestDisposedContextQueryAndLocationCache(t *testing.T) {
 	if !oldCtx.disposed || oldCtx.queries != nil {
 		t.Fatal("departed Context was not marked disposed and cleared")
 	}
-	if got := oldCtx.Query("q").Get(); got != "after" {
+	if got := reactive.Get(oldCtx.Query("q")); got != "after" {
 		t.Fatalf("disposed Context.Query = %q, want after", got)
 	}
 	if oldCtx.queries != nil {

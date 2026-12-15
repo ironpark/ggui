@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestStage24OverlaySynchronousCloseDuringBuild(t *testing.T) {
@@ -26,7 +28,7 @@ func TestStage24OverlaySynchronousCloseDuringBuild(t *testing.T) {
 			},
 			Build: func(close func()) Widget {
 				_ = Derived(func(r Read) int { return r.Get(sig) + 1 })
-				OnCleanup(func() { cleaned++ })
+				reactive.OnCleanup(func() { cleaned++ })
 				close()
 				return Empty()
 			},
@@ -60,7 +62,7 @@ func TestStage24OverlaySynchronousCloseDuringBuild(t *testing.T) {
 			},
 			Build: func(close func()) Widget {
 				_ = Derived(func(r Read) int { return r.Get(sig) * 2 })
-				OnCleanup(func() { cleaned2++ })
+				reactive.OnCleanup(func() { cleaned2++ })
 				close()
 				return Empty()
 			},
@@ -71,12 +73,12 @@ func TestStage24OverlaySynchronousCloseDuringBuild(t *testing.T) {
 	p2.Frame()
 	base2 := p2.LiveComputations()
 
-	open.Set(true)
+	reactive.Set(open, true)
 	p2.Frame()
 	if cleaned2 != 1 || dismissed2 != 1 {
 		t.Fatalf("Build.Present sync close: cleaned=%d dismissed=%d, want 1/1", cleaned2, dismissed2)
 	}
-	if Untrack(open.Get) {
+	if reactive.Peek(open) {
 		t.Fatal("open binding stayed true after synchronous close during Build")
 	}
 	if len(p2.overlays.entries) != 0 {
@@ -121,14 +123,14 @@ func TestStage24PresentReopenWithReactiveViewBody(t *testing.T) {
 	baseLive := p.LiveComputations()
 
 	// 1. Open -> Count=0 visible.
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	if _, ok := p.Semantics().Find(RoleText, "Count=0"); !ok {
 		t.Fatalf("Count=0 not visible on first open:\n%s", p.Semantics())
 	}
 
 	// 2. Close -> View subscription disposed (no leaked computations).
-	open.Set(false)
+	reactive.Set(open, false)
 	p.Frame()
 	if _, ok := p.Semantics().Find(RoleText, "Count=0"); ok {
 		t.Fatal("Count=0 still visible after close")
@@ -139,28 +141,28 @@ func TestStage24PresentReopenWithReactiveViewBody(t *testing.T) {
 
 	// 3. Mutate count while closed: View must NOT rebuild while closed.
 	buildsWhileClosed := viewBuilds
-	count.Set(1)
+	reactive.Set(count, 1)
 	p.Frame()
 	if viewBuilds != buildsWhileClosed {
 		t.Fatalf("View rebuilt while overlay was closed (%d -> %d)", buildsWhileClosed, viewBuilds)
 	}
 
 	// 4. Reopen -> Count=1 visible!
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	if _, ok := p.Semantics().Find(RoleText, "Count=1"); !ok {
 		t.Fatalf("Count=1 not visible after reopen:\n%s", p.Semantics())
 	}
 
 	// 5. Mutate count while reopened -> Count=2 visible live!
-	count.Set(2)
+	reactive.Set(count, 2)
 	p.Frame()
 	if _, ok := p.Semantics().Find(RoleText, "Count=2"); !ok {
 		t.Fatalf("Count=2 not visible after live update on reopened overlay:\n%s", p.Semantics())
 	}
 
 	// 6. Close again -> 0 leaked computations!
-	open.Set(false)
+	reactive.Set(open, false)
 	p.Frame()
 	if got := p.LiveComputations(); got != baseLive {
 		t.Fatalf("LiveComputations after second close = %d, want %d", got, baseLive)
@@ -197,7 +199,7 @@ func TestStage24MinimizedAndHiddenWindowExpiresTimedOverlay(t *testing.T) {
 
 			switch mode {
 			case "minimized":
-				w.state.Set(WindowMinimized)
+				reactive.Set(w.state, WindowMinimized)
 			case "hidden":
 				w.cfg.Hidden = true
 			}

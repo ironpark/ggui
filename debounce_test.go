@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestDebouncedWaitsForAPauseByTheProbeClock(t *testing.T) {
@@ -15,21 +17,21 @@ func TestDebouncedWaitsForAPauseByTheProbeClock(t *testing.T) {
 	})
 	defer p.Close()
 	p.Frame()
-	if got := Peek(q); got != "a" {
+	if got := reactive.Peek(q); got != "a" {
 		t.Fatalf("first value = %q, want it at once", got)
 	}
 	// Each keystroke is a frame of its own, as typing into a probe is.
-	query.Set("ab")
+	reactive.Set(query, "ab")
 	p.Frame()
 	p.Advance(200 * time.Millisecond)
-	query.Set("abc")
+	reactive.Set(query, "abc")
 	p.Frame()
 	p.Advance(200 * time.Millisecond)
-	if got := Peek(q); got != "a" {
+	if got := reactive.Peek(q); got != "a" {
 		t.Fatalf("value while typing = %q, want the first", got)
 	}
 	p.Advance(60 * time.Millisecond)
-	if got := Peek(q); got != "abc" {
+	if got := reactive.Peek(q); got != "abc" {
 		t.Fatalf("value after the pause = %q, want abc", got)
 	}
 }
@@ -41,43 +43,43 @@ func TestDebouncedIsPendingUntilItsWaitEnds(t *testing.T) {
 	var runs int
 	p := ProbeBuilder(func() Widget { return sized(0, 0) }, Sz(10, 10)).Setup(func() {
 		q = Debounced(query, 250*time.Millisecond)
-		Watch[string](q, func(string) { runs++ })
+		reactive.Watch[string](q, func(string) { runs++ })
 	})
 	defer p.Close()
 	p.Frame()
-	if Untrack(q.Pending) {
+	if reactive.Untrack(q.Pending) {
 		t.Fatal("pending before any change")
 	}
 	runs = 0
 
 	// Typing that comes back to where it started: pending from the first
 	// change until the wait ends, and nothing new comes out.
-	query.Set("ab")
+	reactive.Set(query, "ab")
 	p.Frame()
-	if !Untrack(q.Pending) {
+	if !reactive.Untrack(q.Pending) {
 		t.Fatal("not pending after a change")
 	}
 	p.Advance(100 * time.Millisecond)
-	query.Set("a")
+	reactive.Set(query, "a")
 	p.Frame()
 	p.Advance(200 * time.Millisecond)
-	if !Untrack(q.Pending) {
+	if !reactive.Untrack(q.Pending) {
 		t.Fatal("not pending before the wait ends")
 	}
 	p.Advance(60 * time.Millisecond)
-	if Untrack(q.Pending) {
+	if reactive.Untrack(q.Pending) {
 		t.Fatal("still pending after the wait ended")
 	}
-	if got := Peek[string](q); got != "a" || runs != 0 {
+	if got := reactive.Peek[string](q); got != "a" || runs != 0 {
 		t.Fatalf("value = %q after %d runs, want a unchanged", got, runs)
 	}
 
 	// A change that sticks: the value comes out as pending ends.
-	query.Set("abc")
+	reactive.Set(query, "abc")
 	p.Frame()
 	p.Advance(250 * time.Millisecond)
-	if Untrack(q.Pending) || Peek[string](q) != "abc" || runs != 1 {
-		t.Fatalf("pending %v, value %q, %d runs; want abc once, nothing pending", Untrack(q.Pending), Peek[string](q), runs)
+	if reactive.Untrack(q.Pending) || reactive.Peek[string](q) != "abc" || runs != 1 {
+		t.Fatalf("pending %v, value %q, %d runs; want abc once, nothing pending", reactive.Untrack(q.Pending), reactive.Peek[string](q), runs)
 	}
 }
 
@@ -87,11 +89,11 @@ func TestDebouncedPendingTracks(t *testing.T) {
 	var seen []bool
 	p := ProbeBuilder(func() Widget { return sized(0, 0) }, Sz(10, 10)).Setup(func() {
 		q := Debounced(query, 100*time.Millisecond)
-		Effect(func() Cleanup { seen = append(seen, q.Pending()); return nil })
+		reactive.Effect(func() Cleanup { seen = append(seen, q.Pending()); return nil })
 	})
 	defer p.Close()
 	p.Frame()
-	query.Set(1)
+	reactive.Set(query, 1)
 	p.Frame()
 	p.Advance(100 * time.Millisecond)
 	if want := []bool{false, true, false}; !slices.Equal(seen, want) {
@@ -114,18 +116,18 @@ func TestDebouncedStopsWithItsOwner(t *testing.T) {
 	}, Sz(10, 10))
 	defer p.Close()
 	p.Frame()
-	query.Set(2)
+	reactive.Set(query, 2)
 	p.Frame()
-	if !Untrack(q.Pending) {
+	if !reactive.Untrack(q.Pending) {
 		t.Fatal("not pending after a change")
 	}
-	show.Set(false)
+	reactive.Set(show, false)
 	p.Frame()
-	if Untrack(q.Pending) {
+	if reactive.Untrack(q.Pending) {
 		t.Fatal("a disposed Debounced is still pending")
 	}
 	p.Advance(time.Second)
-	if got := Peek[int](q); got != 1 {
+	if got := reactive.Peek[int](q); got != 1 {
 		t.Fatalf("disposed Debounced took %d", got)
 	}
 }
@@ -139,7 +141,7 @@ func TestDebouncedPostsWhenNoFrameComes(t *testing.T) {
 	})
 	defer p.Close()
 	p.Frame()
-	query.Set(2)
+	reactive.Set(query, 2)
 	p.Frame()
 	// With the probe's clock on real time, the process's timer posts the
 	// check, and the frame that runs it finds the time up.
@@ -151,7 +153,7 @@ func TestDebouncedPostsWhenNoFrameComes(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	p.Frame()
-	if got := Peek(q); got != 2 {
+	if got := reactive.Peek(q); got != 2 {
 		t.Fatalf("value = %d, want 2", got)
 	}
 }

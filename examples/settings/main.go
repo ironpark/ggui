@@ -63,27 +63,31 @@ func emailError(p Profile) string {
 // outcome back. Signals are only touched on the UI goroutine: before the
 // worker starts and inside the posted function.
 func (m *model) save(post func(func())) {
-	draft := ggui.Peek(m.Draft)
-	if emailError(draft) != "" || ggui.Peek(m.Saving) {
-		return
-	}
-	m.Saving.Set(true)
-	m.Status.Set("Saving…")
-	go func() {
-		err := m.persist(draft)
-		post(func() {
-			m.Saving.Set(false)
-			if err != nil {
-				m.Status.Set("Could not save: " + err.Error())
-				return
-			}
-			m.Saved.Set(draft)
-			m.Status.Set("Saved " + time.Now().Format("15:04:05"))
-		})
-	}()
+	ggui.RunAction(func(u ggui.UI) {
+		draft := u.Peek(m.Draft)
+		if emailError(draft) != "" || u.Peek(m.Saving) {
+			return
+		}
+		u.Set(m.Saving, true)
+		u.Set(m.Status, "Saving…")
+		go func() {
+			err := m.persist(draft)
+			post(func() {
+				ggui.RunAction(func(u ggui.UI) {
+					u.Set(m.Saving, false)
+					if err != nil {
+						u.Set(m.Status, "Could not save: "+err.Error())
+						return
+					}
+					u.Set(m.Saved, draft)
+					u.Set(m.Status, "Saved "+time.Now().Format("15:04:05"))
+				})
+			})
+		}()
+	})
 }
 
-func (m *model) reset() { m.Draft.Set(ggui.Peek(m.Saved)) }
+func (m *model) reset() { ggui.RunAction(func(u ggui.UI) { u.Set(m.Draft, u.Peek(m.Saved)) }) }
 
 // build is the root Builder; post is how Save reaches the UI goroutine
 // again (App.Post or Probe.Post, both part of ggui.Host).
@@ -96,8 +100,8 @@ func (m *model) build(post func(func())) ggui.Widget {
 	volume := m.Draft.Field(func(p *Profile) *float64 { return &p.Volume })
 	dirty := ggui.Combine(m.Draft, m.Saved, func(draft, saved Profile) bool { return draft != saved })
 	validation := m.Draft.Map(emailError)
-	cannotSave := ggui.Derived(func(ggui.Read) bool {
-		return !dirty.Get() || validation.Get() != "" || m.Saving.Get()
+	cannotSave := ggui.Derived(func(r ggui.Read) bool {
+		return !r.Get(dirty) || r.Get(validation) != "" || r.Get(m.Saving)
 	})
 	cannotReset := ggui.Not(dirty)
 	savedName := m.Saved.Field(func(p *Profile) *string { return &p.Name })

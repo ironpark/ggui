@@ -100,7 +100,7 @@ func (a *AutoFocusWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	disabled := a.disabled
 	if !a.laidOut {
-		disabled = ggui.Untrack(a.disabledProp.Get)
+		disabled = reactive.Untrack(a.disabledProp.Get)
 	}
 	if done || disabled || !dst.TakesInput() {
 		dst.Paint(a.child, r)
@@ -313,7 +313,7 @@ func (s *SemanticsWidget) Vacant() bool { return ggui.IsVacant(s.child) }
 func (s *SemanticsWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	name := s.name.Current()
 	if !s.laidOut {
-		name = ggui.Untrack(s.name.Get)
+		name = reactive.Untrack(s.name.Get)
 	}
 	dst.Node(r, ggui.SemanticsNode{Role: s.role, Name: name}, func(dst *ggui.Canvas) {
 		dst.Paint(s.child, r)

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -48,16 +49,16 @@ func TestSheetThatIsNotDismissibleStillClosesOnEscape(t *testing.T) {
 	s := ui.Sheet(ui.SheetRight, ui.Button("Save", func(ggui.UI) {})).Title("Filters").Extent(200).Dismissible(false).OnDismiss(func() { closed++ })
 	p := openSheet(t, open, s)
 	p.Click(ggui.Pt(20, 150))
-	if !ggui.Untrack(open.Get) || closed != 0 {
+	if !reactive.Peek(open) || closed != 0 {
 		t.Fatal("a click on the scrim closed a sheet that is not dismissible")
 	}
 	p.Click(ggui.Pt(390, 290)) // inside the panel, away from the button
-	if !ggui.Untrack(open.Get) {
+	if !reactive.Peek(open) {
 		t.Fatal("a click inside the panel closed it")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
-	if ggui.Untrack(open.Get) || closed != 1 {
-		t.Fatalf("Escape left open=%v with %d OnDismiss calls, want closed once", ggui.Untrack(open.Get), closed)
+	if reactive.Peek(open) || closed != 1 {
+		t.Fatalf("Escape left open=%v with %d OnDismiss calls, want closed once", reactive.Peek(open), closed)
 	}
 	p.Frame()
 	if closed != 1 {
@@ -134,7 +135,7 @@ func TestRadioHandlesActionSelect(t *testing.T) {
 		t.Fatal("Beta radio not found")
 	}
 	p.PerformAction(beta.ID, ggui.SemanticsAction{Kind: ggui.ActionSelect})
-	if got := ggui.Untrack(choice.Get); got != "b" {
+	if got := reactive.Peek(choice); got != "b" {
 		t.Fatalf("choice = %q after ActionSelect, want %q", got, "b")
 	}
 }

@@ -126,7 +126,7 @@ func (w *world) environment() *StateValue[Env] {
 	if w.env == nil {
 		var start Env
 		if w.parent != nil {
-			start = Untrack(w.parent.environment().Get)
+			start = reactive.Peek(w.parent.environment())
 		}
 		w.env = State(start).WithEqual(nil)
 	}
@@ -135,17 +135,17 @@ func (w *world) environment() *StateValue[Env] {
 
 // useEnv reads the application environment and subscribes the current builder
 // or effect to replacements. Layout receives this environment automatically.
-func useEnv() Env { return activeWorld().environment().Get() }
+func useEnv() Env { return reactive.Get(activeWorld().environment()) }
 
 // setEnv replaces the application environment and invalidates layout: the
 // environment of the App or Probe whose frames run on this goroutine, or
 // before any has, the one the next to start copies. Call on the UI thread
 // or before starting an application.
 func setEnv(env Env) {
-	activeWorld().environment().Set(env)
+	reactive.Set(activeWorld().environment(), env)
 }
 
-func rootEnv() Env { return Untrack(useEnv) }
+func rootEnv() Env { return reactive.Untrack(useEnv) }
 
 // currentEnv returns the Env a value read now should resolve against: for
 // a read made while a tree lays out or paints, the Env of the innermost
@@ -168,7 +168,7 @@ func currentEnv() Env {
 	if reactive.InLayout() {
 		return rootEnv()
 	}
-	return w.environment().Get()
+	return reactive.Get(w.environment())
 }
 
 // envScope is what CurrentEnv returns on a world, kept to be restored:

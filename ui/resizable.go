@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -114,7 +115,7 @@ func (r *ResizableWidget) Disabled(v bool) *ResizableWidget { r.inter.SetInert(v
 // OnChange reports the new fraction after a drag or keyboard resize.
 func (r *ResizableWidget) OnChange(fn func(float64)) *ResizableWidget { r.onChange = fn; return r }
 func (r *ResizableWidget) value() float64 {
-	v := ggui.Untrack(r.fraction.Get)
+	v := reactive.Peek(r.fraction)
 	if math.IsNaN(v) {
 		v = .5
 	}

@@ -15,13 +15,13 @@ func TestControls(t *testing.T) {
 	defer p.Close()
 
 	p.Tap("Dark theme")
-	if !ggui.Peek(m.Dark) {
+	if !p.Read(m.Dark) {
 		t.Fatal("dark theme switch did not flip the signal")
 	}
 	if _, ok := p.Find("Slides"); !ok {
 		t.Fatal("the carousel demo is not in the tree")
 	}
-	m.Selected.Set("input-otp-separator")
+	p.Set(m.Selected, "input-otp-separator")
 	p.Frame()
 	if _, ok := p.Find("Verification code"); !ok {
 		t.Fatal("changing the selection did not swap in the OTP demo")

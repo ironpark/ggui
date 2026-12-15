@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -43,12 +44,12 @@ func TestTableRowsSelectOnClick(t *testing.T) {
 		t.Fatalf("rows = %d, want 3", got)
 	}
 	p.Tap("Grace")
-	if ggui.Untrack(chosen.Get) != 2 {
-		t.Fatalf("chosen = %d after tapping Grace, want 2", ggui.Untrack(chosen.Get))
+	if reactive.Peek(chosen) != 2 {
+		t.Fatalf("chosen = %d after tapping Grace, want 2", reactive.Peek(chosen))
 	}
 
 	// Rows follow the list: a removal drops its row, an edit updates it.
-	ggui.Remove(rows, func(x person) bool { return x.ID == 1 })
+	reactive.Remove(rows, func(x person) bool { return x.ID == 1 })
 	if _, ok := p.Find("Ada"); ok {
 		t.Fatal("Ada still has a row after removal")
 	}
@@ -115,7 +116,7 @@ func TestTableRowNameFollowsEdits(t *testing.T) {
 	p := ggui.NewProbe(tbl, ggui.Sz(300, 200))
 	defer p.Close()
 	p.Frame()
-	rows.Set([]person{{1, "Augusta", 37}, {2, "Grace", 45}})
+	reactive.Set(rows, []person{{1, "Augusta", 37}, {2, "Grace", 45}})
 	if _, ok := p.Find("Ada"); ok {
 		t.Fatal("stale row name after edit")
 	}
@@ -123,7 +124,7 @@ func TestTableRowNameFollowsEdits(t *testing.T) {
 		t.Fatal("updated row name missing")
 	}
 	p.Tap("Augusta")
-	if ggui.Untrack(chosen.Get) != 1 {
+	if reactive.Peek(chosen) != 1 {
 		t.Fatal("edited row lost its selection key")
 	}
 }
@@ -169,8 +170,8 @@ func TestTableSelectedAndSelectedRowsMarkRows(t *testing.T) {
 		t.Fatalf("selected rows %q, want Grace from SelectedRows and Linus from Selected", got)
 	}
 	p.Tap("Ada")
-	if got := selected(); !slices.Equal(got, []string{"Ada", "Grace"}) || ggui.Untrack(bound.Get) != 1 {
-		t.Fatalf("after tapping Ada: selected %q, detached binding %d; want Ada and Grace, binding untouched", got, ggui.Untrack(bound.Get))
+	if got := selected(); !slices.Equal(got, []string{"Ada", "Grace"}) || reactive.Peek(bound) != 1 {
+		t.Fatalf("after tapping Ada: selected %q, detached binding %d; want Ada and Grace, binding untouched", got, reactive.Peek(bound))
 	}
 }
 
@@ -205,10 +206,10 @@ func TestTableModelFilteredRowsKeepSourceOrderBeforePaging(t *testing.T) {
 	m.SetPageSize(1)
 	m.ToggleSort("Age")
 	m.SetQuery("a") // Ada and Grace
-	if got := ids(m.FilteredRows().Get()); !slices.Equal(got, []int{1, 2}) {
+	if got := ids(reactive.Get(m.FilteredRows())); !slices.Equal(got, []int{1, 2}) {
 		t.Fatalf("filtered rows %v, want [1 2] in source order", got)
 	}
-	if got := ids(m.Rows().Get()); !slices.Equal(got, []int{1}) {
+	if got := ids(reactive.Get(m.Rows())); !slices.Equal(got, []int{1}) {
 		t.Fatalf("first sorted page %v, want [1] (Ada is younger)", got)
 	}
 }
@@ -223,7 +224,7 @@ func TestTableColumnIdentifiedReplacesTheTitleAsID(t *testing.T) {
 		t.Fatal("the title still sorts a column that has an ID")
 	}
 	m.ToggleSort("age")
-	if got := ids(m.Rows().Get()); !slices.Equal(got, []int{3, 1, 2}) {
+	if got := ids(reactive.Get(m.Rows())); !slices.Equal(got, []int{3, 1, 2}) {
 		t.Fatalf("sorting by ID age gave %v, want [3 1 2]", got)
 	}
 	defer func() {
@@ -283,7 +284,7 @@ func FuzzTableModelPagesAreTheSortedFilter(f *testing.F) {
 				want = append(want, r)
 			}
 		}
-		if got := m.FilteredRows().Get(); !slices.Equal(got, want) {
+		if got := reactive.Get(m.FilteredRows()); !slices.Equal(got, want) {
 			t.Fatalf("filter %q = %v, want %v", query, got, want)
 		}
 		if s := m.Sort(); s.Column != "" {
@@ -303,7 +304,7 @@ func FuzzTableModelPagesAreTheSortedFilter(f *testing.F) {
 		var all []fuzzRow
 		for page := 1; page <= m.PageCount(); page++ {
 			m.SetPage(page)
-			rows := m.Rows().Get()
+			rows := reactive.Get(m.Rows())
 			if len(rows) > pageSize || len(rows) == 0 && len(want) > 0 {
 				t.Fatalf("page %d holds %d rows, want 1..%d", page, len(rows), pageSize)
 			}
@@ -321,7 +322,7 @@ func FuzzTableModelPagesAreTheSortedFilter(f *testing.F) {
 		if last != m.PageCount() {
 			t.Fatalf("SetPage(huge) left page %d of %d", last, m.PageCount())
 		}
-		source.Set(rows[:len(rows)/2])
+		reactive.Set(source, rows[:len(rows)/2])
 		if p := m.Page(); p < 1 || p > m.PageCount() {
 			t.Fatalf("after the source shrank the page is %d of %d", p, m.PageCount())
 		}
@@ -344,13 +345,13 @@ func TestTableArrowsMoveFocusAndTheSelection(t *testing.T) {
 	defer p.Close()
 	p.Tap("Ada")
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown)
-	if got := focusedName(t, p); got != "Grace" || ggui.Untrack(chosen.Get) != 2 {
-		t.Fatalf("after Down: focus on %q, selected %d; want Grace, 2", got, ggui.Untrack(chosen.Get))
+	if got := focusedName(t, p); got != "Grace" || reactive.Peek(chosen) != 2 {
+		t.Fatalf("after Down: focus on %q, selected %d; want Grace, 2", got, reactive.Peek(chosen))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnd)
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown) // stays on the last row
-	if got := focusedName(t, p); got != "Linus" || ggui.Untrack(chosen.Get) != 3 {
-		t.Fatalf("after End: focus on %q, selected %d; want Linus, 3", got, ggui.Untrack(chosen.Get))
+	if got := focusedName(t, p); got != "Linus" || reactive.Peek(chosen) != 3 {
+		t.Fatalf("after End: focus on %q, selected %d; want Linus, 3", got, reactive.Peek(chosen))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyHome)
 	if got := focusedName(t, p); got != "Ada" {
@@ -361,7 +362,7 @@ func TestTableArrowsMoveFocusAndTheSelection(t *testing.T) {
 func TestTableIsOneTabStop(t *testing.T) {
 	t.Parallel()
 	tbl, chosen := table(people())
-	chosen.Set(2)
+	reactive.Set(chosen, 2)
 	p := ggui.NewProbe(widget.Column(ui.Button("before", func(ggui.UI) {}), tbl, ui.Button("after", func(ggui.UI) {})), ggui.Sz(300, 300))
 	defer p.Close()
 	var stops []string
@@ -386,14 +387,14 @@ func TestTableArrowsScrollAVirtualBody(t *testing.T) {
 	defer p.Close()
 	p.Tap("p1")
 	p.Type(ggui.Mods{}, ggui.KeyEnd)
-	if got := focusedName(t, p); got != "p200" || ggui.Untrack(chosen.Get) != 200 {
-		t.Fatalf("after End: focus on %q, selected %d; want the last row, scrolled to", got, ggui.Untrack(chosen.Get))
+	if got := focusedName(t, p); got != "p200" || reactive.Peek(chosen) != 200 {
+		t.Fatalf("after End: focus on %q, selected %d; want the last row, scrolled to", got, reactive.Peek(chosen))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyPageUp)
-	if got := ggui.Untrack(chosen.Get); got >= 200 || got < 190 {
+	if got := reactive.Peek(chosen); got >= 200 || got < 190 {
 		t.Fatalf("PageUp selected %d, want a page above the last row", got)
 	}
-	if focusedName(t, p) != "p"+strconv.Itoa(ggui.Untrack(chosen.Get)) {
+	if focusedName(t, p) != "p"+strconv.Itoa(reactive.Peek(chosen)) {
 		t.Fatal("the focus did not follow PageUp")
 	}
 }
@@ -409,7 +410,7 @@ func TestTableBindSelectionPicksLikeAFileList(t *testing.T) {
 	defer p.Close()
 	keys := func() []int {
 		var out []int
-		for k := range ggui.Untrack(sel.Get) {
+		for k := range reactive.Peek(sel) {
 			out = append(out, k)
 		}
 		slices.Sort(out)

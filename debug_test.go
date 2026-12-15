@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -23,15 +24,17 @@ func TestBindReportsAGetterThatReadsNoSignal(t *testing.T) {
 	type item struct{ Link bool }
 	it := item{}
 	on := State(false)
-	stale := func() Binding[bool] { return Bind(func() bool { return it.Link }, func(v bool) { it.Link = v }) }
-	live := Bind(on.Get, on.Set)
+	stale := func() Binding[bool] {
+		return Bind(func(Read) bool { return it.Link }, func(_ UI, v bool) { it.Link = v })
+	}
+	live := Bind(func(r Read) bool { return r.Get(on) }, func(u UI, v bool) { u.Set(on, v) })
 	for range 2 {
 		b := stale()
-		b.Get()
-		b.Get()
+		reactive.Get(b)
+		reactive.Get(b)
 	}
-	live.Get()
-	Controlled(3, func(int) {}).Get() // reads no signal on purpose
+	reactive.Get(live)
+	reactive.Get(Controlled(3, func(int) {})) // reads no signal on purpose
 	if n := strings.Count(out.String(), "read no signal"); n != 1 {
 		t.Fatalf("logged %d reports, want 1 for the one call site:\n%s", n, out.String())
 	}
@@ -51,15 +54,15 @@ func TestBuildersReportASnapshotRead(t *testing.T) {
 
 	count := State(1)
 	label := Map(count, func(n int) string { return "n" })
-	count.Get()
+	reactive.Get(count)
 	p := ProbeBuilder(func() Widget {
-		Untrack(count.Get)
+		reactive.Peek(count)
 		return column(
-			Reactive(func() Widget { count.Get(); return sized(0, 0) }),
+			Reactive(func() Widget { reactive.Get(count); return sized(0, 0) }),
 			View(count, func(int) Widget { return labelled("x") }),
 			Component(func(Build) Widget {
 				for range 2 {
-					count.Get() // reported once
+					reactive.Get(count) // reported once
 				}
 				return readsAtLayout(label)
 			}),

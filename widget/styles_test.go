@@ -1,10 +1,11 @@
 package widget
 
 import (
-	"github.com/ironpark/ggui"
 	"image/color"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui"
 )
 
 // The tests here are of how the built-in widgets take their styles and

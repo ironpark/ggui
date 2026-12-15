@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -31,7 +32,7 @@ func probe(w, h float64, got *ggui.Rect) ggui.Widget {
 // This reader tracks through Get, but deliberately has no GetAny method.
 type formattedReader struct{ source ggui.Readable[int] }
 
-func (r formattedReader) Get() int     { return r.source.Get() }
+func (r formattedReader) Get() int     { return reactive.Get(r.source) }
 func (formattedReader) String() string { return "custom reader" }
 
 func TestSprintfCustomReadablePassesThroughWithoutGetAny(t *testing.T) {
@@ -39,11 +40,11 @@ func TestSprintfCustomReadablePassesThroughWithoutGetAny(t *testing.T) {
 	state := ggui.State(1)
 	r := formattedReader{state}
 	text := ggui.Sprintf("%v", r)
-	if got := text.Get(); got != "custom reader" {
+	if got := reactive.Get(text); got != "custom reader" {
 		t.Fatalf("custom argument formatted as %q", got)
 	}
-	state.Set(2)
-	if got := text.Get(); got != "custom reader" {
+	reactive.Set(state, 2)
+	if got := reactive.Get(text); got != "custom reader" {
 		t.Fatalf("bare reader was implicitly unwrapped: %q", got)
 	}
 }
@@ -60,8 +61,8 @@ func TestTextfAdaptsCustomReadableAndTracksLens(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleText, "1 Ada"); !ok {
 		t.Fatal("adapted reader or lens was not formatted")
 	}
-	state.Set(2)
-	form.Set(struct{ Name string }{"Grace"})
+	reactive.Set(state, 2)
+	reactive.Set(form, struct{ Name string }{"Grace"})
 	if _, ok := p.Semantics().Find(ggui.RoleText, "2 Grace"); !ok {
 		t.Fatal("formatted value did not follow both sources")
 	}
@@ -75,10 +76,10 @@ func TestKeyedIdentityAcrossParentsAndRemount(t *testing.T) {
 	var controls [2]*ui.CheckboxWidget
 	panel := func(index int, value *ggui.StateValue[bool], label string) ggui.Widget {
 		return ggui.Component(func(ggui.Build) ggui.Widget {
-			visible := ggui.Derived(func(ggui.Read) bool { parent.Get(); return index != 0 || show.Get() })
+			visible := ggui.Derived(func(ggui.Read) bool { reactive.Get(parent); return index != 0 || reactive.Get(show) })
 			return ggui.If(visible, func() ggui.Widget {
 				return ggui.Reactive(func() ggui.Widget {
-					rebuild.Get()
+					reactive.Get(rebuild)
 					controls[index] = ui.Checkbox(value, label)
 					return controls[index]
 				})
@@ -101,23 +102,23 @@ func TestKeyedIdentityAcrossParentsAndRemount(t *testing.T) {
 		t.Fatal("static paint transferred focus between mounts")
 	}
 	p.Type(ggui.Mods{}, ggui.KeySpace)
-	if ggui.Untrack(left.Get) || ggui.Untrack(right.Get) {
+	if reactive.Peek(left) || reactive.Peek(right) {
 		t.Fatal("Space must toggle only the focused left checkbox")
 	}
-	parent.Set(1)
-	rebuild.Set(1)
+	reactive.Set(parent, 1)
+	reactive.Set(rebuild, 1)
 	p.Frame()
 	p.Frame()
 	if controls[0].HitID() != first {
 		t.Fatal("rebuilding a mounted component changed its ID")
 	}
 	p.Type(ggui.Mods{}, ggui.KeySpace)
-	if !ggui.Untrack(left.Get) || ggui.Untrack(right.Get) {
+	if !reactive.Peek(left) || reactive.Peek(right) {
 		t.Fatal("Space after rebuild must toggle only the left checkbox")
 	}
-	show.Set(false)
+	reactive.Set(show, false)
 	p.Frame()
-	show.Set(true)
+	reactive.Set(show, true)
 	p.Frame()
 	if controls[0].HitID() == first {
 		t.Fatal("a new mount reused the disposed mount's identity")
@@ -197,7 +198,7 @@ func TestComponentGivesControlsStableIdentity(t *testing.T) {
 	var input *widget.TextInputWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Component(func(ggui.Build) ggui.Widget {
-			return ggui.Reactive(func() ggui.Widget { rebuild.Get(); input = widget.TextInput(value); return input })
+			return ggui.Reactive(func() ggui.Widget { reactive.Get(rebuild); input = widget.TextInput(value); return input })
 		})
 	}, ggui.Sz(200, 100))
 	defer p.Close()
@@ -208,7 +209,7 @@ func TestComponentGivesControlsStableIdentity(t *testing.T) {
 	}
 	p.Click(ggui.Pt(2, 5))
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight, ggui.KeyArrowRight)
-	rebuild.Set(1)
+	reactive.Set(rebuild, 1)
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight)
 	if first == input || first.HitID() != input.HitID() || input.EditingState().Caret != 3 || !input.Focused() {

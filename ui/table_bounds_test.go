@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -29,7 +30,7 @@ func TestTableMaxHeightHugsItsRowsThenScrolls(t *testing.T) {
 	if sz := p.Frame(); sz.H != 40+3*37 {
 		t.Fatalf("height = %v with three rows, want 151", sz.H)
 	}
-	rows.Set(manyPeople(100))
+	reactive.Set(rows, manyPeople(100))
 	if sz := p.Frame(); sz.H != 300 {
 		t.Fatalf("height = %v with a hundred rows, want the 300 at most", sz.H)
 	}
@@ -48,7 +49,7 @@ func TestTableMaxHeightHugsItsRowsThenScrolls(t *testing.T) {
 	p.Scroll(ggui.Pt(150, 150), ggui.Pt(0, 100000))
 	p.Tap("p1")
 	p.Type(ggui.Mods{}, ggui.KeyPageDown)
-	if got := ggui.Untrack(chosen.Get); got < 3 || got > 10 {
+	if got := reactive.Peek(chosen); got < 3 || got > 10 {
 		t.Fatalf("PageDown selected %d, want a page below the first row", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnd)
@@ -66,7 +67,7 @@ func TestTableMaxRowsCountsRowsAndHeightWins(t *testing.T) {
 	if sz := p.Frame(); sz.H != 40+3*37 {
 		t.Fatalf("height = %v with three rows, want 151", sz.H)
 	}
-	rows.Set(manyPeople(50))
+	reactive.Set(rows, manyPeople(50))
 	if sz := p.Frame(); sz.H != 40+5*37 {
 		t.Fatalf("height = %v with fifty rows, want a heading and five rows", sz.H)
 	}
@@ -96,7 +97,7 @@ func buttonTable(rows ggui.Readable[[]person]) *ui.TableWidget[person, int] {
 	return ui.Table(rows, func(p person) int { return p.ID },
 		ui.TextCol("Name", func(p person) string { return p.Name }),
 		ui.Col("", func(r ggui.Readable[person]) ggui.Widget {
-			return ui.Button("Edit "+ggui.Untrack(r.Get).Name, func(ggui.UI) {})
+			return ui.Button("Edit "+reactive.Peek(r).Name, func(ggui.UI) {})
 		}).W(120),
 	).RowName(func(p person) string { return p.Name })
 }

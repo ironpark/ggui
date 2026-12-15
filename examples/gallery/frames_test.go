@@ -22,8 +22,7 @@ func init() { searchLatency = time.Hour }
 // cost with no input coming.
 func galleryWindow(size ggui.Size) *ggui.WindowProbe {
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		build, setup, _ := newGallery()
-		setup()
+		build, _ := newGallery()
 		return build()
 	}, size)
 	p.Step(0)

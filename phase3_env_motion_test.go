@@ -225,7 +225,7 @@ func TestPhase3ReducedMotionAutoWiringProbeAndApp(t *testing.T) {
 
 		// Explicit SetEnv(ReducedMotionKey, false) wins over SystemReducedMotion(true).
 		p.Post(func() {
-			setEnv(Untrack(useEnv).With(ReducedMotionKey, false))
+			setEnv(reactive.Untrack(useEnv).With(ReducedMotionKey, false))
 		})
 		p.Frame()
 		if gotRoot {
@@ -281,11 +281,11 @@ func TestPhase3AnimationsSnapUnderReducedMotionAndExposeReactiveSources(t *testi
 		sp = Spring(0.0)
 		tl = Timeline(200 * time.Millisecond)
 
-		Watch(tw.TargetSource(), func(v float64) { twTargets = append(twTargets, v) })
-		Watch(tw.RunningSource(), func(v bool) { twRunnings = append(twRunnings, v) })
-		Watch(sp.TargetSource(), func(v float64) { spTargets = append(spTargets, v) })
-		Watch(sp.RunningSource(), func(v bool) { spRunnings = append(spRunnings, v) })
-		Watch(tl.RunningSource(), func(v bool) { tlRunnings = append(tlRunnings, v) })
+		reactive.Watch(tw.TargetSource(), func(v float64) { twTargets = append(twTargets, v) })
+		reactive.Watch(tw.RunningSource(), func(v bool) { twRunnings = append(twRunnings, v) })
+		reactive.Watch(sp.TargetSource(), func(v float64) { spTargets = append(spTargets, v) })
+		reactive.Watch(sp.RunningSource(), func(v bool) { spRunnings = append(spRunnings, v) })
+		reactive.Watch(tl.RunningSource(), func(v bool) { tlRunnings = append(tlRunnings, v) })
 	})
 	defer p.Close()
 	p.Frame()
@@ -297,33 +297,33 @@ func TestPhase3AnimationsSnapUnderReducedMotionAndExposeReactiveSources(t *testi
 
 	// Normal motion: start all three and verify reactive TargetSource and RunningSource updates.
 	p.Post(func() {
-		tw.Set(100)
-		sp.Set(50)
+		reactive.Set(tw, 100)
+		reactive.Set(sp, 50)
 		tl.Play()
 	})
 	p.Advance(0)
-	if !tw.Running() || !Untrack(tw.RunningSource().Get) || tw.Target() != 100 || Untrack(tw.TargetSource().Get) != 100 {
-		t.Fatalf("tween started: running=%v/%v target=%v/%v", tw.Running(), Untrack(tw.RunningSource().Get), tw.Target(), Untrack(tw.TargetSource().Get))
+	if !tw.Running() || !reactive.Peek(tw.RunningSource()) || tw.Target() != 100 || reactive.Peek(tw.TargetSource()) != 100 {
+		t.Fatalf("tween started: running=%v/%v target=%v/%v", tw.Running(), reactive.Peek(tw.RunningSource()), tw.Target(), reactive.Peek(tw.TargetSource()))
 	}
-	if !sp.Running() || !Untrack(sp.RunningSource().Get) || sp.Target() != 50 || Untrack(sp.TargetSource().Get) != 50 {
-		t.Fatalf("spring started: running=%v/%v target=%v/%v", sp.Running(), Untrack(sp.RunningSource().Get), sp.Target(), Untrack(sp.TargetSource().Get))
+	if !sp.Running() || !reactive.Peek(sp.RunningSource()) || sp.Target() != 50 || reactive.Peek(sp.TargetSource()) != 50 {
+		t.Fatalf("spring started: running=%v/%v target=%v/%v", sp.Running(), reactive.Peek(sp.RunningSource()), sp.Target(), reactive.Peek(sp.TargetSource()))
 	}
-	if !tl.Running() || !Untrack(tl.RunningSource().Get) {
-		t.Fatalf("timeline started: running=%v/%v", tl.Running(), Untrack(tl.RunningSource().Get))
+	if !tl.Running() || !reactive.Peek(tl.RunningSource()) {
+		t.Fatalf("timeline started: running=%v/%v", tl.Running(), reactive.Peek(tl.RunningSource()))
 	}
 
 	// Advance until all three finish.
 	for range 120 {
 		p.Advance(25 * time.Millisecond)
 	}
-	if tw.Running() || Untrack(tw.RunningSource().Get) || Untrack(tw.Get) != 100 {
-		t.Fatalf("tween settled: val=%v running=%v/%v", Untrack(tw.Get), tw.Running(), Untrack(tw.RunningSource().Get))
+	if tw.Running() || reactive.Peek(tw.RunningSource()) || reactive.Peek(tw) != 100 {
+		t.Fatalf("tween settled: val=%v running=%v/%v", reactive.Peek(tw), tw.Running(), reactive.Peek(tw.RunningSource()))
 	}
-	if sp.Running() || Untrack(sp.RunningSource().Get) || Untrack(sp.Get) != 50 {
-		t.Fatalf("spring settled: val=%v running=%v/%v", Untrack(sp.Get), sp.Running(), Untrack(sp.RunningSource().Get))
+	if sp.Running() || reactive.Peek(sp.RunningSource()) || reactive.Peek(sp) != 50 {
+		t.Fatalf("spring settled: val=%v running=%v/%v", reactive.Peek(sp), sp.Running(), reactive.Peek(sp.RunningSource()))
 	}
-	if tl.Running() || Untrack(tl.RunningSource().Get) || Untrack(tl.Get) != 1 {
-		t.Fatalf("timeline settled: val=%v running=%v/%v", Untrack(tl.Get), tl.Running(), Untrack(tl.RunningSource().Get))
+	if tl.Running() || reactive.Peek(tl.RunningSource()) || reactive.Peek(tl) != 1 {
+		t.Fatalf("timeline settled: val=%v running=%v/%v", reactive.Peek(tl), tl.Running(), reactive.Peek(tl.RunningSource()))
 	}
 	if !slices.Equal(twTargets, []float64{100}) || !slices.Equal(twRunnings, []bool{true, false}) {
 		t.Fatalf("tween reactive history: targets=%v runnings=%v", twTargets, twRunnings)
@@ -343,23 +343,23 @@ func TestPhase3AnimationsSnapUnderReducedMotionAndExposeReactiveSources(t *testi
 	doneCount := 0
 	tl.OnDone(func() { doneCount++ })
 	p.Post(func() {
-		tw.Set(250)
-		sp.Set(125)
+		reactive.Set(tw, 250)
+		reactive.Set(sp, 125)
 		tl.Reverse()
 	})
 	p.Frame()
 
-	if Untrack(tw.Get) != 250 || tw.Running() || Untrack(tw.RunningSource().Get) || Untrack(tw.TargetSource().Get) != 250 {
+	if reactive.Peek(tw) != 250 || tw.Running() || reactive.Peek(tw.RunningSource()) || reactive.Peek(tw.TargetSource()) != 250 {
 		t.Fatalf("tween under reduced motion: val=%v running=%v/%v target=%v",
-			Untrack(tw.Get), tw.Running(), Untrack(tw.RunningSource().Get), Untrack(tw.TargetSource().Get))
+			reactive.Peek(tw), tw.Running(), reactive.Peek(tw.RunningSource()), reactive.Peek(tw.TargetSource()))
 	}
-	if Untrack(sp.Get) != 125 || sp.Running() || Untrack(sp.RunningSource().Get) || Untrack(sp.TargetSource().Get) != 125 {
+	if reactive.Peek(sp) != 125 || sp.Running() || reactive.Peek(sp.RunningSource()) || reactive.Peek(sp.TargetSource()) != 125 {
 		t.Fatalf("spring under reduced motion: val=%v running=%v/%v target=%v",
-			Untrack(sp.Get), sp.Running(), Untrack(sp.RunningSource().Get), Untrack(sp.TargetSource().Get))
+			reactive.Peek(sp), sp.Running(), reactive.Peek(sp.RunningSource()), reactive.Peek(sp.TargetSource()))
 	}
-	if Untrack(tl.Get) != 0 || tl.Running() || Untrack(tl.RunningSource().Get) || doneCount != 1 {
+	if reactive.Peek(tl) != 0 || tl.Running() || reactive.Peek(tl.RunningSource()) || doneCount != 1 {
 		t.Fatalf("timeline under reduced motion: val=%v running=%v/%v done=%d",
-			Untrack(tl.Get), tl.Running(), Untrack(tl.RunningSource().Get), doneCount)
+			reactive.Peek(tl), tl.Running(), reactive.Peek(tl.RunningSource()), doneCount)
 	}
 }
 
@@ -396,12 +396,12 @@ func TestPhase3InvokeMenuItemCrossPlatformEditRouting(t *testing.T) {
 	// the chord must route to the focused text control instead of EditActions.Undo.
 	p.Click(Pt(50, 15))
 	p.Key("backspace")
-	if got := Untrack(value.Get); got != "hell" {
+	if got := reactive.Peek(value); got != "hell" {
 		t.Fatalf("after Backspace value = %q, want %q", got, "hell")
 	}
 	p.Post(func() { InvokeMenuItem(undoItem) })
 	p.Frame()
-	if appUndos != 1 || Untrack(value.Get) != "hello" {
-		t.Fatalf("focused InvokeMenuItem: appUndos=%d value=%q, want 1 and %q", appUndos, Untrack(value.Get), "hello")
+	if appUndos != 1 || reactive.Peek(value) != "hello" {
+		t.Fatalf("focused InvokeMenuItem: appUndos=%d value=%q, want 1 and %q", appUndos, reactive.Peek(value), "hello")
 	}
 }

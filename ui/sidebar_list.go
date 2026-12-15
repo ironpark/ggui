@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -139,7 +140,7 @@ func (n *sidebarNode) isOpen() bool {
 	case !n.e.collapsible:
 		return true
 	case n.e.openBind != nil:
-		return n.e.openBind.Get()
+		return reactive.Get(n.e.openBind)
 	}
 	return n.open
 }
@@ -363,7 +364,7 @@ func (s *SidebarWidget) fold(dst, face *ggui.Canvas, n *sidebarNode, block ggui.
 	if n.progress >= 1 {
 		return dst, face
 	}
-	leaving := !ggui.Untrack(n.isOpen) || (n.e.kind == sidebarRowItem && s.railed())
+	leaving := !reactive.Untrack(n.isOpen) || (n.e.kind == sidebarRowItem && s.railed())
 	clip := func(c *ggui.Canvas) *ggui.Canvas {
 		c = c.Clip(block)
 		if leaving {
@@ -689,7 +690,7 @@ func (it sidebarItem) Describe() ggui.SemanticsNode {
 	}
 	switch node.Role {
 	case ggui.RoleDisclosure:
-		open := ggui.Untrack(n.isOpen)
+		open := reactive.Untrack(n.isOpen)
 		node.Expanded = ggui.Expandable(open)
 		node.Actions |= pick(open, ggui.ActionCollapse, ggui.ActionExpand)
 	case ggui.RoleTab:

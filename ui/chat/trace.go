@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
@@ -99,7 +100,7 @@ func (t *TraceWidget) Steps(steps []TraceStep) *TraceWidget {
 // empty or duplicate ID.
 func (t *TraceWidget) BindSteps(steps ggui.Readable[[]TraceStep]) *TraceWidget {
 	property.Require(steps, "BindSteps")
-	validateTraceSteps(ggui.Untrack(steps.Get))
+	validateTraceSteps(reactive.Peek(steps))
 	property.Bind(&t.props, &t.steps, steps, "BindSteps")
 	return t
 }
@@ -204,11 +205,11 @@ func (t *TraceWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(&t.list, 
 // setOpen opens or closes the step id for a user's action, publishing a
 // fresh map and telling OnToggle.
 func (t *TraceWidget) setOpen(id string, open bool) {
-	now := ggui.Untrack(t.expanded.Get)
+	now := reactive.Peek(t.expanded)
 	if now[id] == open {
 		return
 	}
-	t.expanded.Set(controlkit.WithKey(now, id, open))
+	reactive.Set(t.expanded, controlkit.WithKey(now, id, open))
 	if t.onToggle != nil {
 		t.onToggle(id, open)
 	}
@@ -278,7 +279,7 @@ func (r *traceRow) expandable() bool { return r.step.Details != nil || len(r.ste
 // actionable reports whether the line takes input: to open, or to act.
 func (r *traceRow) actionable() bool { return r.expandable() || r.step.OnActivate != nil }
 
-func (r *traceRow) open() bool { return r.trace.expanded.Get()[r.id] }
+func (r *traceRow) open() bool { return reactive.Get(r.trace.expanded)[r.id] }
 
 func (r *traceRow) metadata() string {
 	description := traceStatus(r.trace.words, r.step.Status)
@@ -317,7 +318,7 @@ func (r *traceRow) caption() string {
 
 func (r *traceRow) activate() {
 	if r.expandable() {
-		r.trace.setOpen(r.id, !ggui.Untrack(r.open))
+		r.trace.setOpen(r.id, !reactive.Untrack(r.open))
 	} else if r.step.OnActivate != nil {
 		r.step.OnActivate()
 	}
@@ -329,7 +330,7 @@ func (r *traceRow) Describe() ggui.SemanticsNode {
 	if !r.expandable() {
 		return ggui.SemanticsNode{Role: ggui.RoleButton, Name: r.step.Title, Actions: ggui.ActionPress | ggui.ActionFocus}
 	}
-	open := ggui.Untrack(r.open)
+	open := reactive.Untrack(r.open)
 	return ggui.SemanticsNode{
 		Role:     ggui.RoleDisclosure,
 		Name:     r.step.Title,
@@ -414,7 +415,7 @@ var traceHoverSlot = ggui.NewSlot[*ggui.Motion]("trace hover")
 func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	t := &r.theme
 	expandable, actionable := r.expandable(), r.actionable()
-	open := expandable && ggui.Untrack(r.open)
+	open := expandable && reactive.Untrack(r.open)
 	// The body eases by itself; this is for a binding that is no signal,
 	// whose change asks for no layout of its own.
 	if open != r.laidOpen {

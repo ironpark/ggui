@@ -649,10 +649,10 @@ func (l *ReorderableWidget[T, K]) commit(from, to int) {
 	if from == to || from+1 == to {
 		return
 	}
-	raw := ggui.Peek(l.items)
+	raw := reactive.Peek(l.items)
 	keys := l.list.keys
 	if len(raw) == len(keys) {
-		l.items.Set(MoveItem(raw, from, to))
+		reactive.Set(l.items, MoveItem(raw, from, to))
 		if l.onReorder != nil {
 			l.onReorder(from, to)
 		}
@@ -706,7 +706,7 @@ func (l *ReorderableWidget[T, K]) commit(from, to int) {
 	out = append(out, rest[:insertAt]...)
 	out = append(out, moved...)
 	out = append(out, rest[insertAt:]...)
-	l.items.Set(out)
+	reactive.Set(l.items, out)
 	if l.onReorder != nil {
 		l.onReorder(rawFrom, rawTo)
 	}

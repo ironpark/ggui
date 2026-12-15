@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -33,7 +34,7 @@ func TestDialogPreservesFocusAcrossParentRebuilds(t *testing.T) {
 		return ggui.Component(func(b ggui.Build) ggui.Widget {
 			b.Present(open, ui.Dialog("", ui.TextField(text).Name("Input")).Name("InlineDlg"))
 			return ggui.Reactive(func() ggui.Widget {
-				_ = rev.Get()
+				_ = reactive.Get(rev)
 				return widget.Text("page")
 			})
 		})
@@ -50,14 +51,14 @@ func TestDialogPreservesFocusAcrossParentRebuilds(t *testing.T) {
 
 	// Rebuild the page subtree while the dialog is open: focus and the
 	// FocusTrap must survive untouched on the OverlayHost.
-	rev.Set(1)
+	reactive.Set(rev, 1)
 	p.Frame()
 	p.Text("!")
-	if got := ggui.Untrack(text.Get); got != "hi!" {
+	if got := reactive.Peek(text); got != "hi!" {
 		t.Fatalf("text = %q after rebuild while open, want %q", got, "hi!")
 	}
 
-	open.Set(false)
+	reactive.Set(open, false)
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleDialog, "InlineDlg"); ok {
 		t.Fatal("Dialog stayed visible after open became false")
@@ -73,43 +74,43 @@ func TestStage24DialogReopenWithViewBodyUpdatesLiveWithoutLeaks(t *testing.T) {
 		b.Present(open, ui.Dialog("Counter", ggui.View(count, func(n int) ggui.Widget {
 			return widget.Textf("Count: %d", n)
 		})))
-		return ui.Button("Open", func(ggui.UI) { open.Set(true) })
+		return ui.Button("Open", func(ggui.UI) { reactive.Set(open, true) })
 	}), ggui.Sz(480, 320))
 	defer p.Close()
 	p.Frame()
 	baseLive := p.LiveComputations()
 
 	// Open -> Count: 0
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	if _, ok := p.FindText("Count: 0"); !ok {
 		t.Fatalf("Count: 0 missing on first open:\n%s", p.Semantics())
 	}
 
 	// Close -> 0 leaked computations
-	open.Set(false)
+	reactive.Set(open, false)
 	p.Frame()
 	if got := p.LiveComputations(); got != baseLive {
 		t.Fatalf("LiveComputations after close = %d, want %d", got, baseLive)
 	}
 
 	// Mutate while closed -> Reopen -> Count: 1
-	count.Set(1)
-	open.Set(true)
+	reactive.Set(count, 1)
+	reactive.Set(open, true)
 	p.Frame()
 	if _, ok := p.FindText("Count: 1"); !ok {
 		t.Fatalf("Count: 1 missing on reopen:\n%s", p.Semantics())
 	}
 
 	// Mutate while reopened -> Count: 2
-	count.Set(2)
+	reactive.Set(count, 2)
 	p.Frame()
 	if _, ok := p.FindText("Count: 2"); !ok {
 		t.Fatalf("Count: 2 missing after live update:\n%s", p.Semantics())
 	}
 
 	// Close -> 0 leaked computations
-	open.Set(false)
+	reactive.Set(open, false)
 	p.Frame()
 	if got := p.LiveComputations(); got != baseLive {
 		t.Fatalf("LiveComputations after second close = %d, want %d", got, baseLive)

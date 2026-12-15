@@ -108,7 +108,7 @@ func (l *listenerList[F]) add(fn F) Cleanup {
 		})
 	}
 	if reactive.CurrentOwner() != nil {
-		OnCleanup(cleanup)
+		reactive.OnCleanup(cleanup)
 	}
 	return cleanup
 }
@@ -317,7 +317,7 @@ func (l *frameLoop) OnKey(fn func(KeyEvent) bool) Cleanup {
 // made Exclusive. It panics on a chord ParseChord rejects.
 //
 //	win.Shortcut("cmd+s", save)
-//	win.Shortcut("space", func() { ggui.Add(count, 1) })
+//	win.Shortcut("space", func() { ggui.RunAction(ggui.AddBy(count, 1)) })
 func (l *frameLoop) Shortcut(chord string, fn func()) *ShortcutHandle {
 	return l.input.addShortcut(chord, fn)
 }
@@ -1498,7 +1498,7 @@ func (l *frameLoop) layoutEnv() Env {
 		}
 	}
 	if _, explicit := env.Get(ReducedMotionKey); !explicit {
-		env = env.With(ReducedMotionKey, SystemReducedMotion().Get())
+		env = env.With(ReducedMotionKey, reactive.Get(SystemReducedMotion()))
 	}
 	if l.decorativePaused {
 		if _, explicit := env.Get(DecorativePausedKey); !explicit {
@@ -1623,7 +1623,7 @@ func (f *frameClock) ensureWakeSig() *StateValue[uint64] {
 	if sig != nil {
 		return sig
 	}
-	created := Untrack(func() *StateValue[uint64] { return State[uint64](0) })
+	created := reactive.Untrack(func() *StateValue[uint64] { return State[uint64](0) })
 	f.mu.Lock()
 	if f.wakeSig == nil {
 		f.wakeSig = created
@@ -1643,7 +1643,7 @@ func (f *frameClock) fireWake(now time.Time) {
 	}
 	f.mu.Unlock()
 	if due && sig != nil {
-		sig.Update(func(v uint64) uint64 { return v + 1 })
+		reactive.Update(sig, func(v uint64) uint64 { return v + 1 })
 	}
 }
 
@@ -1684,7 +1684,7 @@ func WakeAt(t time.Time) {
 	}
 	f.mu.Unlock()
 	if reactiveWake {
-		f.ensureWakeSig().Get()
+		reactive.Get(f.ensureWakeSig())
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/internal/placement"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 type testKeyBox struct {
@@ -166,7 +167,7 @@ func TestTimelineInfiniteRepeatWithOnDoneLargeJumpIsBounded(t *testing.T) {
 	if doneCount > maxDoneCallbacksPerStep+1 {
 		t.Fatalf("doneCount = %d, want bounded <= %d", doneCount, maxDoneCallbacksPerStep+1)
 	}
-	v := Untrack(tl.Get)
+	v := reactive.Peek(tl)
 	if math.IsNaN(v) || v < 0 || v > 1 {
 		t.Fatalf("timeline progress = %v, want in [0, 1]", v)
 	}
@@ -194,8 +195,8 @@ func TestRestorePlacementSyncsSignalsBeforeStart(t *testing.T) {
 	var seenState WindowState
 	var app *App
 	app = New(Config{Title: "Notes", Width: 640, Height: 480, PlacementKey: "main"}, func() Widget {
-		seenViewport = Untrack(app.MainWindow().Viewport().Get)
-		seenState = Untrack(app.MainWindow().State().Get)
+		seenViewport = reactive.Peek(app.MainWindow().Viewport())
+		seenState = reactive.Peek(app.MainWindow().State())
 		return sized(0, 0)
 	})
 	app.placements = &placementStore{path: filepath.Join(dir, "windows.json")}
@@ -290,7 +291,7 @@ func FuzzTimelineAdvance(f *testing.F) {
 		if calls > maxDoneCallbacksPerStep+2 {
 			t.Fatalf("OnDone called %d times in single step, want bounded <= %d", calls, maxDoneCallbacksPerStep+2)
 		}
-		v := Untrack(tl.Get)
+		v := reactive.Peek(tl)
 		if math.IsNaN(v) || v < 0 || v > 1 {
 			t.Fatalf("timeline progress out of [0,1]: %v", v)
 		}

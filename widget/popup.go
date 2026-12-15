@@ -289,7 +289,7 @@ func (p *PopupWidget) OnClose(fn func()) *PopupWidget { p.onClose = fn; return p
 // IsOpen reports whether the content is showing.
 func (p *PopupWidget) IsOpen() bool {
 	if p.bound != nil {
-		return ggui.Untrack(p.bound.Get)
+		return reactive.Peek(p.bound)
 	}
 	return p.open
 }
@@ -298,7 +298,7 @@ func (p *PopupWidget) IsOpen() bool {
 func (p *PopupWidget) SetOpen(v bool) {
 	was := p.IsOpen()
 	if p.bound != nil {
-		p.bound.Set(v)
+		reactive.Set(p.bound, v)
 	} else {
 		p.open = v
 	}

@@ -23,7 +23,7 @@ func TestTextfFollowsSignals(t *testing.T) {
 	if w.value != "n=1 x" {
 		t.Fatalf("value = %q", w.value)
 	}
-	n.Set(2)
+	reactive.Set(n, 2)
 	p.Frame()
 	if w.value != "n=2 x" {
 		t.Fatalf("after set value = %q", w.value)
@@ -32,9 +32,6 @@ func TestTextfFollowsSignals(t *testing.T) {
 
 // This reader is intentionally not comparable, but its underlying signal is
 // still a measurement dependency.
-type propertyNumberReader struct{ get func() float64 }
-
-func (r propertyNumberReader) Get() float64 { return r.get() }
 
 func measuredPropertyProbe(w ggui.Widget) (*ggui.Probe, *ggui.Size, *int) {
 	size := new(ggui.Size)
@@ -60,26 +57,26 @@ func TestPropertyDimensionsReplaceSourcesUnderNestedCaches(t *testing.T) {
 	}
 	box.BindWidth(b) // Same result, different dependencies.
 	p.Frame()
-	a.Set(90)
+	reactive.Set(a, 90)
 	p.Frame()
 	if size.W != 80 {
 		t.Fatal("old reader remained connected", *size)
 	}
-	b.Set(140)
-	height.Set(30)
+	reactive.Set(b, 140)
+	reactive.Set(height, 30)
 	p.Frame()
 	if *size != ggui.Sz(140, 30) {
 		t.Fatal(*size)
 	}
 	box.Size(140, 30) // Same values still detach both sources.
-	b.Set(160)
-	height.Set(60)
+	reactive.Set(b, 160)
+	reactive.Set(height, 60)
 	p.Frame()
 	if *size != ggui.Sz(140, 30) {
 		t.Fatal("Size did not detach", *size)
 	}
-	box.Size(100, 40).BindWidth(propertyNumberReader{a.Get})
-	a.Set(110)
+	box.Size(100, 40).BindWidth(reactive.Reader(func() float64 { return reactive.Get(a) }))
+	reactive.Set(a, 110)
 	p.Frame()
 	if *size != ggui.Sz(110, 40) {
 		t.Fatal("non-comparable width reader", *size)
@@ -157,14 +154,14 @@ func TestTextPropertiesPullWithoutEffectsAndDetach(t *testing.T) {
 	if b.value != "a 3" {
 		t.Fatal("Textf did not own its argument list", b.value)
 	}
-	source.Set("b")
+	reactive.Set(source, "b")
 	p.Frame()
 	if a.value != "b" || b.value != "b 3" {
 		t.Fatal(a.value, b.value)
 	}
 	a.Content("b")
 	b.Content("fixed")
-	source.Set("c")
+	reactive.Set(source, "c")
 	p.Frame()
 	if a.value != "b" || b.value != "fixed" {
 		t.Fatal("Content did not detach")
@@ -179,13 +176,13 @@ func TestTextPropertiesPullWithoutEffectsAndDetach(t *testing.T) {
 		t.Fatal("text leaked computations")
 	}
 	// Disposing a widget does not dispose a borrowed memo used elsewhere.
-	memo := ggui.Derived(func(ggui.Read) string { return source.Get() + "!" })
+	memo := ggui.Derived(func(ggui.Read) string { return reactive.Get(source) + "!" })
 	defer memo.Dispose()
 	q := ggui.NewProbe(TextOf(memo), ggui.Sz(100, 40))
 	q.Frame()
 	q.Close()
-	source.Set("d")
-	if memo.Get() != "d!" {
+	reactive.Set(source, "d")
+	if reactive.Get(memo) != "d!" {
 		t.Fatal("widget disposed borrowed memo")
 	}
 }
@@ -197,7 +194,7 @@ func TestBoundDimensionsFollowAnimationWithoutRebuilding(t *testing.T) {
 	q, size, _ := measuredPropertyProbe(box)
 	defer q.Close()
 	q.Advance(0)
-	tween.Set(100)
+	reactive.Set(tween, 100)
 	q.Advance(0)
 	q.Advance(200 * time.Millisecond)
 	if size.W != 100 {
@@ -262,8 +259,8 @@ func TestTimelineDrivesABoundBoxAndHonorsReducedMotion(t *testing.T) {
 	p.SetEnv(p.Env().With(ggui.ReducedMotionKey, true))
 	tl.Reverse()
 	p.Frame()
-	if ggui.Untrack(tl.Get) != 0 || !done || got.Size.W != 100 {
-		t.Fatalf("reduced motion: progress %v done %v width %v", ggui.Untrack(tl.Get), done, got.Size.W)
+	if reactive.Peek(tl) != 0 || !done || got.Size.W != 100 {
+		t.Fatalf("reduced motion: progress %v done %v width %v", reactive.Peek(tl), done, got.Size.W)
 	}
 }
 

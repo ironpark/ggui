@@ -153,7 +153,7 @@ func newWindow(app *App, rt *reactive.Runtime, cfg Config, build Builder) *Windo
 	w.viewport = State(Sz(float64(w.cfg.Width), float64(w.cfg.Height)))
 	w.state = State(WindowNormal)
 	if cfg.Maximized {
-		w.state.Set(WindowMaximized)
+		reactive.Set(w.state, WindowMaximized)
 	}
 	if cfg.Inspector != "" {
 		// A chord rather than a KeyboardKey, whose zero value is KeyA and
@@ -168,11 +168,11 @@ func newWindow(app *App, rt *reactive.Runtime, cfg Config, build Builder) *Windo
 // and the initial tree build.
 func (w *Window) prepareStart(screens []Screen) *placementStore {
 	placements := w.restorePlacement(screens)
-	w.viewport.Set(Sz(float64(w.cfg.Width), float64(w.cfg.Height)))
+	reactive.Set(w.viewport, Sz(float64(w.cfg.Width), float64(w.cfg.Height)))
 	if w.cfg.Maximized {
-		w.state.Set(WindowMaximized)
+		reactive.Set(w.state, WindowMaximized)
 	} else {
-		w.state.Set(WindowNormal)
+		reactive.Set(w.state, WindowNormal)
 	}
 	w.start()
 	return placements
@@ -221,8 +221,8 @@ func (w *Window) open() error {
 		state = WindowMaximized
 	}
 	w.post(func() {
-		w.focused.Set(focused)
-		w.state.Set(state)
+		reactive.Set(w.focused, focused)
+		reactive.Set(w.state, state)
 	})
 	runWindowHooks(&windowOpenedHooks, w)
 	return nil
@@ -535,10 +535,10 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		if w.frameLoop.setWindowFocus(ev.Focused, w.world().frame.raw()) {
 			w.markDirty(dirtyEvent)
 		}
-		w.post(func() { w.focused.Set(ev.Focused) })
+		w.post(func() { reactive.Set(w.focused, ev.Focused) })
 	case ggwd.WindowStateEvent:
 		w.notePlacement()
-		prev := Untrack(w.state.Get)
+		prev := reactive.Peek(w.state)
 		next := windowState(ev.State)
 		if next == WindowMinimized {
 			w.pacedStep.Store(0)
@@ -546,7 +546,7 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		} else if prev == WindowMinimized {
 			w.markDirty(dirtyEvent)
 		}
-		w.post(func() { w.state.Set(next) })
+		w.post(func() { reactive.Set(w.state, next) })
 	case ggwd.MoveEvent, ggwd.ResizeEvent:
 		// Taken as the window stands when the event is handled, not as the
 		// event says: a frame is kept only while the window is normal, which
@@ -854,7 +854,7 @@ func (w *Window) catchUp() error {
 	// by ticks: a window covered for hours, its rows laid out again as
 	// their text changes, would otherwise keep every string it shaped.
 	text.AdvanceTick()
-	if err := w.settle(Untrack(w.viewport.Get)); err != nil {
+	if err := w.settle(reactive.Peek(w.viewport)); err != nil {
 		return err
 	}
 	w.seenGen = layoutGen()
@@ -1032,7 +1032,7 @@ func (w *Window) alignPacedStep(step time.Duration) time.Duration {
 			continue
 		}
 		if s := time.Duration(other.pacedStep.Load()); s > 0 && s < base {
-			if other.Visible() && Untrack(other.state.Get) != WindowMinimized {
+			if other.Visible() && reactive.Peek(other.state) != WindowMinimized {
 				base = s
 			}
 		}

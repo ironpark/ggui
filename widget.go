@@ -95,7 +95,7 @@ func Component(setup func(b Build) Widget) *ComponentWidget {
 		c.ephemeral = false
 		c.child, _ = Scope{owner}.MountAs(c, "", func() Widget {
 			c.cw.scopeOwner = reactive.CurrentOwner()
-			OnCleanup(func() {
+			reactive.OnCleanup(func() {
 				c.cw.scopeOwner = nil
 				if c.capturedOwner == nil || !c.capturedOwner.Disposed() {
 					c.child = nil
@@ -144,7 +144,7 @@ func Reactive[W Widget](build func() W) *ComponentWidget {
 			if b != nil && b.disposed {
 				b = newBoundary()
 			}
-			OnCleanup(func() {
+			reactive.OnCleanup(func() {
 				c.cw.scopeOwner = nil
 				if c.capturedOwner == nil || !c.capturedOwner.Disposed() {
 					c.child = nil
@@ -181,7 +181,7 @@ func Reactive[W Widget](build func() W) *ComponentWidget {
 //	ggui.View(rows, func(r []Row) *widget.ColumnWidget { return widget.List(r, rowWidget) })
 func View[T any, W Widget](r Readable[T], build func(T) W) Widget {
 	return Reactive(func() Widget {
-		v := r.Get()
+		v := reactive.Get(r)
 		return reactive.Build(func() Widget { return build(v) })
 	})
 }
@@ -218,7 +218,7 @@ func If(cond Readable[bool], then func() Widget) *IfWidget {
 		w.mounted = true
 		selected := Derived(func(Read) int {
 			for i, branch := range w.branches {
-				if branch.cond.Get() {
+				if reactive.Get(branch.cond) {
 					return i
 				}
 			}
@@ -295,7 +295,7 @@ func Remount[K comparable](key Source[K], build func(b Build, k K) Widget) *Comp
 		c := &ComponentWidget{}
 		var dispose Cleanup
 		scope := CurrentScope()
-		OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			if dispose != nil {
 				dispose()
 			}
@@ -324,12 +324,12 @@ func followKey[K comparable](key Readable[K], fn func(K)) (stop func()) {
 	var previous K
 	var initialized bool
 	return reactive.Observe(func() {
-		v := key.Get()
+		v := reactive.Get(key)
 		if initialized && v == previous {
 			return
 		}
 		previous, initialized = v, true
-		UntrackDo(func() { fn(v) })
+		reactive.UntrackDo(func() { fn(v) })
 	})
 }
 

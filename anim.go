@@ -20,9 +20,9 @@ import (
 //
 //	width := ggui.Tween(0.0, 200*time.Millisecond)
 //	...
-//	ggui.Reactive(func() ggui.Widget { return widget.EmptyBox().Size(width.Get(), 4) })
+//	ggui.View(width, func(v float64) ggui.Widget { return widget.EmptyBox().Size(v, 4) })
 //	...
-//	width.Set(120) // slides there over 200ms
+//	u.Set(width, 120) // slides there over 200ms
 //
 // The runtime steps every running animation once per frame, before effects
 // are flushed. Tween and Spring created under an owner stop and release their
@@ -248,7 +248,7 @@ func (a *animator) step(now time.Time) {
 // duration. Build one with Tween, or TweenWith for a value that is not a
 // number.
 type TweenValue[T any] struct {
-	reactive.SourceSeal
+	binding[T]
 	w        *world // whose frames step it, from creation
 	sig      *StateValue[T]
 	duration time.Duration
@@ -275,17 +275,17 @@ func (w *world) reducedMotionActive() bool {
 		}
 	}
 	if w != nil {
-		if v, explicit := Untrack(w.environment().Get).Get(ReducedMotionKey); explicit {
+		if v, explicit := reactive.Peek(w.environment()).Get(ReducedMotionKey); explicit {
 			return v
 		}
 	}
 	if p, ok := lookupProbe(); ok {
 		if w == nil || w == p.world() {
-			return Untrack(p.reducedMotionSignal().Get)
+			return reactive.Peek(p.reducedMotionSignal())
 		}
 		return false
 	}
-	return Untrack(systemReducedMotion.Get)
+	return reactive.Peek(systemReducedMotion)
 }
 
 // Tween creates a TweenValue at v that takes d to reach each new target, with
@@ -304,8 +304,9 @@ func TweenWith[T any](v T, d time.Duration, lerp func(a, b T, t float64) T) *Twe
 		panic("ggui: TweenWith requires a non-nil lerp")
 	}
 	t := &TweenValue[T]{w: boundWorld(), sig: State(v), duration: d, ease: EaseOut, lerp: lerp, from: v, to: v}
+	t.binding = reactive.Bind(t.get, t.set)
 	if reactive.CurrentOwner() != nil {
-		OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			t.disposed = true
 			t.setRunning(false)
 			if t.w != nil {
@@ -344,9 +345,9 @@ func (t *TweenValue[T]) resolveWorld() *world {
 //
 //	bar := ui.Progress(ggui.TweenOf(fraction, 300*time.Millisecond))
 func TweenOf(src Readable[float64], d time.Duration) *TweenValue[float64] {
-	t := Tween(Untrack(src.Get), d)
+	t := Tween(reactive.Peek(src), d)
 	t.place.follows = followSite()
-	Watch(src, t.Set)
+	reactive.Watch(src, t.set)
 	return t
 }
 
@@ -369,27 +370,24 @@ func (t *TweenValue[T]) Delay(d time.Duration) *TweenValue[T] { t.delay = d; ret
 
 // Get returns the current value and subscribes the running Effect, so a
 // Builder that reads it rebuilds as the value moves.
-func (t *TweenValue[T]) Get() T {
+func (t *TweenValue[T]) get() T {
 	if t.running {
 		t.resolveWorld()
 	}
-	return t.sig.Get()
+	return reactive.Get(t.sig)
 }
-
-// GetAny returns the value as any and subscribes, for Sprintf.
-func (t *TweenValue[T]) GetAny() any { return t.Get() }
 
 func (t *TweenValue[T]) setRunning(v bool) {
 	t.running = v
 	if t.runningSig != nil {
-		t.runningSig.Set(v)
+		reactive.Set(t.runningSig, v)
 	}
 }
 
 func (t *TweenValue[T]) setTarget(v T) {
 	t.to = v
 	if t.targetSig != nil {
-		t.targetSig.Set(v)
+		reactive.Set(t.targetSig, v)
 	}
 }
 
@@ -418,7 +416,7 @@ func (t *TweenValue[T]) RunningSource() Source[bool] {
 
 // Set starts moving from the current value to target. Under reduced motion,
 // it snaps immediately to target without animating.
-func (t *TweenValue[T]) Set(target T) {
+func (t *TweenValue[T]) set(target T) {
 	if t.disposed {
 		return
 	}
@@ -427,10 +425,10 @@ func (t *TweenValue[T]) Set(target T) {
 	if t.running && property.Equal(t.to, target) && !reduced {
 		return
 	}
-	t.from = Untrack(t.sig.Get)
+	t.from = reactive.Peek(t.sig)
 	t.setTarget(target)
 	if (t.duration <= 0 && t.delay <= 0) || reduced || property.Equal(t.from, t.to) {
-		t.sig.Set(target)
+		reactive.Set(t.sig, target)
 		t.setRunning(false)
 		w.anims.remove(t)
 		return
@@ -449,7 +447,7 @@ func (t *TweenValue[T]) Jump(v T) {
 	t.setTarget(v)
 	t.setRunning(false)
 	t.resolveWorld().anims.remove(t)
-	t.sig.Set(v)
+	reactive.Set(t.sig, v)
 }
 
 func (t *TweenValue[T]) active() bool    { return t.running }
@@ -470,7 +468,7 @@ func (t *TweenValue[T]) step(now time.Time) bool {
 		p = float64(now.Sub(t.start)) / float64(t.duration)
 	}
 	if p >= 1 {
-		t.sig.Set(t.to)
+		reactive.Set(t.sig, t.to)
 		t.setRunning(false)
 		return false
 	}
@@ -482,7 +480,7 @@ func (t *TweenValue[T]) step(now time.Time) bool {
 	if !t.running {
 		return false
 	}
-	t.sig.Set(t.lerp(t.from, t.to, f))
+	reactive.Set(t.sig, t.lerp(t.from, t.to, f))
 	return true
 }
 
@@ -494,7 +492,7 @@ func lerpNumber[T Number](a, b T, t float64) T { return T(float64(a) + (float64(
 // settles. Build one with Spring, or SpringWith for a value that is not a
 // number.
 type SpringValue[T any] struct {
-	reactive.SourceSeal
+	binding[T]
 	w          *world // whose frames step it, from creation
 	sig        *StateValue[T]
 	vec        Vector[T]
@@ -529,11 +527,12 @@ func SpringWith[T any](v T, vec Vector[T]) *SpringValue[T] {
 	}
 	c := vec.Split(v)
 	s := &SpringValue[T]{w: boundWorld(), sig: State(v), vec: vec, goal: v}
+	s.binding = reactive.Bind(s.get, s.set)
 	for i := range s.k {
 		s.k[i] = kinetics.NewSpring(c[i])
 	}
 	if reactive.CurrentOwner() != nil {
-		OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			s.disposed = true
 			s.setRunning(false)
 			if s.w != nil {
@@ -552,9 +551,9 @@ func (s *SpringValue[T]) resolveWorld() *world {
 // SpringOf creates a SpringValue that follows src, as TweenOf does for a tween.
 // It needs an owner, like Watch.
 func SpringOf(src Readable[float64]) *SpringValue[float64] {
-	s := Spring(Untrack(src.Get))
+	s := Spring(reactive.Peek(src))
 	s.place.follows = followSite()
-	Watch(src, s.Set)
+	reactive.Watch(src, s.set)
 	return s
 }
 
@@ -575,27 +574,24 @@ func (s *SpringValue[T]) Damping(d float64) *SpringValue[T] {
 }
 
 // Get returns the current value and subscribes the running Effect.
-func (s *SpringValue[T]) Get() T {
+func (s *SpringValue[T]) get() T {
 	if s.running {
 		s.resolveWorld()
 	}
-	return s.sig.Get()
+	return reactive.Get(s.sig)
 }
-
-// GetAny returns the value as any and subscribes, for Sprintf.
-func (s *SpringValue[T]) GetAny() any { return s.Get() }
 
 func (s *SpringValue[T]) setRunning(v bool) {
 	s.running = v
 	if s.runningSig != nil {
-		s.runningSig.Set(v)
+		reactive.Set(s.runningSig, v)
 	}
 }
 
 func (s *SpringValue[T]) setTarget(v T) {
 	s.goal = v
 	if s.targetSig != nil {
-		s.targetSig.Set(v)
+		reactive.Set(s.targetSig, v)
 	}
 }
 
@@ -624,7 +620,7 @@ func (s *SpringValue[T]) RunningSource() Source[bool] {
 
 // Set retargets the spring; motion already under way carries over. Under
 // reduced motion, it snaps immediately to target without animating.
-func (s *SpringValue[T]) Set(target T) {
+func (s *SpringValue[T]) set(target T) {
 	if s.disposed {
 		return
 	}
@@ -669,7 +665,7 @@ func (s *SpringValue[T]) Jump(v T) {
 		s.k[i].Pos, s.k[i].Vel, s.k[i].To = c[i], 0, c[i]
 	}
 	s.resolveWorld().anims.remove(s)
-	s.sig.Set(v)
+	reactive.Set(s.sig, v)
 }
 
 func (s *SpringValue[T]) active() bool    { return s.running }
@@ -693,10 +689,10 @@ func (s *SpringValue[T]) step(now time.Time) bool {
 	}
 	if rest {
 		s.setRunning(false)
-		s.sig.Set(s.goal)
+		reactive.Set(s.sig, s.goal)
 		return false
 	}
-	s.sig.Set(s.vec.Join(pos))
+	reactive.Set(s.sig, s.vec.Join(pos))
 	return true
 }
 
@@ -952,7 +948,7 @@ func joinColor(c [4]float64) color.Color {
 // TweenColor creates a TweenValue color that blends with LerpColor.
 //
 //	fill := ggui.TweenColor(idle, 150*time.Millisecond)
-//	fill.Set(hover)
+//	u.Set(fill, hover)
 func TweenColor(c color.Color, d time.Duration) *TweenValue[color.Color] {
 	return TweenWith(c, d, LerpColor)
 }
@@ -960,17 +956,17 @@ func TweenColor(c color.Color, d time.Duration) *TweenValue[color.Color] {
 // TweenOfWith creates a TweenValue that follows src, as TweenOf does, for any
 // type lerp can move. It needs an owner, like Watch.
 func TweenOfWith[T any](src Readable[T], d time.Duration, lerp func(a, b T, t float64) T) *TweenValue[T] {
-	t := TweenWith(Untrack(src.Get), d, lerp)
+	t := TweenWith(reactive.Peek(src), d, lerp)
 	t.place.follows = followSite()
-	Watch(src, t.Set)
+	reactive.Watch(src, t.set)
 	return t
 }
 
 // SpringOfWith creates a SpringValue that follows src, as SpringOf does, for any
 // type vec splits. It needs an owner, like Watch.
 func SpringOfWith[T any](src Readable[T], vec Vector[T]) *SpringValue[T] {
-	s := SpringWith(Untrack(src.Get), vec)
+	s := SpringWith(reactive.Peek(src), vec)
 	s.place.follows = followSite()
-	Watch(src, s.Set)
+	reactive.Watch(src, s.set)
 	return s
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -35,7 +36,7 @@ func TestCalendarRangeSelectsAcrossMonthsAndKeyboard(t *testing.T) {
 	p := calendarProbe(t, c)
 	p.Tap("Next month")
 	p.Tap("2026-02-02")
-	got := ggui.Peek(value)
+	got := reactive.Peek(value)
 	if !got.Start.Equal(start) || !got.End.Equal(civil(2026, time.February, 2)) || changes != 1 {
 		t.Fatalf("range=%v changes=%d", got, changes)
 	}
@@ -45,12 +46,12 @@ func TestCalendarRangeSelectsAcrossMonthsAndKeyboard(t *testing.T) {
 	calendarSelected(t, p, "2026-02-03", false)
 	// Clicking a date focuses the grid; navigation alone leaves the selection.
 	p.Key("right")
-	if !ggui.Peek(value).End.Equal(got.End) {
+	if !reactive.Peek(value).End.Equal(got.End) {
 		t.Fatal("navigation selected a date")
 	}
 	p.Key("enter")
-	if !ggui.Peek(value).End.Equal(civil(2026, time.February, 3)) {
-		t.Fatalf("keyboard range=%v", ggui.Peek(value))
+	if !reactive.Peek(value).End.Equal(civil(2026, time.February, 3)) {
+		t.Fatalf("keyboard range=%v", reactive.Peek(value))
 	}
 }
 
@@ -61,18 +62,18 @@ func TestCalendarRangeResetClearAndRequired(t *testing.T) {
 	c := ui.CalendarRange(value).Location(time.UTC).ResetOnSelect(true)
 	p := calendarProbe(t, c)
 	p.Tap("2026-03-20")
-	got := ggui.Peek(value)
+	got := reactive.Peek(value)
 	if !got.Start.Equal(civil(2026, time.March, 20)) || !got.End.Equal(got.Start) {
 		t.Fatalf("reset=%v", got)
 	}
 	c.Required(true)
 	p.Tap("2026-03-20")
-	if ggui.Peek(value).Start.IsZero() {
+	if reactive.Peek(value).Start.IsZero() {
 		t.Fatal("required range cleared")
 	}
 	c.Required(false)
 	p.Tap("2026-03-20")
-	if !ggui.Peek(value).Start.IsZero() {
+	if !reactive.Peek(value).Start.IsZero() {
 		t.Fatal("range did not clear")
 	}
 }
@@ -84,28 +85,28 @@ func TestCalendarRangeBoundsDisabledAndNightLimits(t *testing.T) {
 	c := ui.CalendarRange(value).Location(time.UTC).RangeNights(2, 5).Bounds(start, start.AddDate(0, 0, 20)).DisabledDate(func(d time.Time) bool { return d.Day() == 12 }).ExcludeDisabled(true)
 	p := calendarProbe(t, c)
 	calendarClick(t, p, "2026-03-09")
-	if !ggui.Peek(value).Start.Equal(start) {
+	if !reactive.Peek(value).Start.Equal(start) {
 		t.Fatal("out-of-bounds date selected")
 	}
 	calendarClick(t, p, "2026-03-12")
-	if !ggui.Peek(value).End.IsZero() {
+	if !reactive.Peek(value).End.IsZero() {
 		t.Fatal("disabled endpoint selected")
 	}
 	p.Tap("2026-03-14")
-	got := ggui.Peek(value)
+	got := reactive.Peek(value)
 	if !got.Start.Equal(civil(2026, time.March, 14)) || !got.End.IsZero() {
 		t.Fatalf("excluded interior should restart: %v", got)
 	}
 	p.Tap("2026-03-15")
-	if !ggui.Peek(value).Start.Equal(civil(2026, time.March, 15)) || !ggui.Peek(value).End.IsZero() {
+	if !reactive.Peek(value).Start.Equal(civil(2026, time.March, 15)) || !reactive.Peek(value).End.IsZero() {
 		t.Fatal("minimum nights accepted a one-night range")
 	}
 	p.Tap("2026-03-17")
-	if !ggui.Peek(value).End.Equal(civil(2026, time.March, 17)) {
+	if !reactive.Peek(value).End.Equal(civil(2026, time.March, 17)) {
 		t.Fatal("two-night range rejected")
 	}
 	p.Tap("2026-03-25")
-	if !ggui.Peek(value).Start.Equal(civil(2026, time.March, 25)) || !ggui.Peek(value).End.IsZero() {
+	if !reactive.Peek(value).Start.Equal(civil(2026, time.March, 25)) || !reactive.Peek(value).End.IsZero() {
 		t.Fatal("maximum nights not enforced")
 	}
 }
@@ -120,7 +121,7 @@ func TestCalendarRangeCivilNightsAcrossDST(t *testing.T) {
 	value := ggui.State(ui.DateRange{Start: start})
 	p := calendarProbe(t, ui.CalendarRange(value).Location(loc).RangeNights(2, 2))
 	calendarClick(t, p, "2026-03-09")
-	got := ggui.Peek(value)
+	got := reactive.Peek(value)
 	if got.End.IsZero() || got.End.Sub(got.Start) != 47*time.Hour {
 		t.Fatalf("civil DST range=%v", got)
 	}
@@ -142,20 +143,20 @@ func TestCalendarMultipleTogglesWithLimitsAndSliceIsolation(t *testing.T) {
 	calendarSelected(t, p, "2026-06-10", true)
 	calendarSelected(t, p, "2026-06-15", true)
 	p.Tap("2026-06-10")
-	if got := ggui.Peek(value); len(got) != 1 || !got[0].Equal(civil(2026, time.June, 15)) {
+	if got := reactive.Peek(value); len(got) != 1 || !got[0].Equal(civil(2026, time.June, 15)) {
 		t.Fatalf("toggle normalized duplicates: %v", got)
 	}
 	if len(input) != 3 || input[0].IsZero() {
 		t.Fatal("edited input backing slice")
 	}
 	p.Tap("2026-06-15")
-	if len(ggui.Peek(value)) != 1 || changes != 1 {
+	if len(reactive.Peek(value)) != 1 || changes != 1 {
 		t.Fatal("minimum selection not enforced")
 	}
 	p.Tap("2026-06-12")
 	p.Tap("2026-06-20")
 	p.Tap("2026-06-22")
-	got := ggui.Peek(value)
+	got := reactive.Peek(value)
 	if len(got) != 3 || changes != 3 || !got[0].Equal(civil(2026, time.June, 12)) || got[0].IsZero() {
 		t.Fatalf("max/sort/callback copy: %v changes=%d", got, changes)
 	}
@@ -164,7 +165,7 @@ func TestCalendarMultipleTogglesWithLimitsAndSliceIsolation(t *testing.T) {
 	p.Tap("2026-06-12")
 	p.Tap("2026-06-20")
 	p.Tap("2026-06-15")
-	if len(ggui.Peek(value)) != 1 {
+	if len(reactive.Peek(value)) != 1 {
 		t.Fatal("required removed last date")
 	}
 }
@@ -196,7 +197,7 @@ func TestCalendarSelectionControlledRejectionAndDisabled(t *testing.T) {
 		t.Fatal("controlled source alias")
 	}
 	requestedDates = nil
-	disabled.Set(true)
+	reactive.Set(disabled, true)
 	calendarClick(t, q, "2026-07-16")
 	if requestedDates != nil {
 		t.Fatal("disabled calendar requested selection")
@@ -211,12 +212,12 @@ func TestCalendarMultipleKeyboardAndRTL(t *testing.T) {
 	p := calendarProbe(t, ggui.Directionality(ggui.DirRTL, c))
 	p.Tap("2026-08-10") // toggles off, leaves this date browsed
 	p.Key("left", "enter")
-	got := ggui.Peek(values)
+	got := reactive.Peek(values)
 	if !slices.EqualFunc(got, []time.Time{civil(2026, time.August, 11)}, func(a, b time.Time) bool { return a.Equal(b) }) {
 		t.Fatalf("RTL keyboard selected=%v", got)
 	}
 	p.Key("space")
-	if len(ggui.Peek(values)) != 0 {
+	if len(reactive.Peek(values)) != 0 {
 		t.Fatal("Space did not toggle selected date")
 	}
 }

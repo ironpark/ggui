@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -139,7 +140,7 @@ func TestProbeScrollPixelsDeliversExactPixelDeltaAndMods(t *testing.T) {
 	defer ps.Close()
 
 	ps.ScrollPixels(ggui.Pt(50, 50), ggui.Pt(0, -17.5), ggui.Mods{})
-	if got := ggui.Peek(offset); got != 17.5 {
+	if got := reactive.Peek(offset); got != 17.5 {
 		t.Fatalf("widget.Scroll offset after ScrollPixels(0, -17.5) = %v, want 17.5", got)
 	}
 }
@@ -160,11 +161,11 @@ func TestProbeSystemPreferencesReactiveAndFluentSetup(t *testing.T) {
 		hc := ggui.SystemHighContrast()
 		ac := ggui.SystemAccentColor()
 		summary = ggui.Derived(func(ggui.Read) bool {
-			return rm.Get() && hc.Get() && ac.Get().A > 0
+			return reactive.Get(rm) && reactive.Get(hc) && reactive.Get(ac).A > 0
 		})
-		ggui.Watch(rm, func(bool) { rmWatches++ })
-		ggui.Watch(hc, func(bool) { hcWatches++ })
-		ggui.Watch(ac, func(color.NRGBA) { acWatches++ })
+		reactive.Watch(rm, func(bool) { rmWatches++ })
+		reactive.Watch(hc, func(bool) { hcWatches++ })
+		reactive.Watch(ac, func(color.NRGBA) { acWatches++ })
 
 		// Cached subtree reading SystemHighContrast during layout must invalidate
 		// and re-measure when SetHighContrast toggles.
@@ -172,7 +173,7 @@ func TestProbeSystemPreferencesReactiveAndFluentSetup(t *testing.T) {
 			func(c ggui.Constraints, env ggui.Env) ggui.Size {
 				envReducedMotion = env.ReducedMotion()
 				h := 24.0
-				if ggui.SystemHighContrast().Get() {
+				if reactive.Get(ggui.SystemHighContrast()) {
 					h = 48.0
 				}
 				return c.Constrain(ggui.Sz(120, h))
@@ -191,7 +192,7 @@ func TestProbeSystemPreferencesReactiveAndFluentSetup(t *testing.T) {
 	if !envReducedMotion {
 		t.Fatal("frame 1 Env.ReducedMotion() = false, want true from pre-frame SetReducedMotion(true)")
 	}
-	if ggui.Peek(summary) {
+	if reactive.Peek(summary) {
 		t.Fatal("frame 1 summary = true, want false while HighContrast is false")
 	}
 
@@ -209,7 +210,7 @@ func TestProbeSystemPreferencesReactiveAndFluentSetup(t *testing.T) {
 	if sz := p.Frame(); sz != ggui.Sz(120, 48) {
 		t.Fatalf("after SetHighContrast(true) size = %+v, want 120x48", sz)
 	}
-	if !ggui.Peek(summary) {
+	if !reactive.Peek(summary) {
 		t.Fatal("after SetHighContrast(true) summary = false, want true")
 	}
 	if rmWatches != 0 || hcWatches != 1 || acWatches != 1 {
@@ -223,7 +224,7 @@ func TestProbeSystemPreferencesReactiveAndFluentSetup(t *testing.T) {
 	if envReducedMotion {
 		t.Fatal("after SetReducedMotion(false) Env.ReducedMotion() = true, want false")
 	}
-	if ggui.Peek(summary) {
+	if reactive.Peek(summary) {
 		t.Fatal("after clearing accent summary = true, want false")
 	}
 }
@@ -252,9 +253,9 @@ func TestProbeSystemPreferencesParallelIsolation(t *testing.T) {
 				return ggui.FromFuncs(
 					func(c ggui.Constraints, _ ggui.Env) ggui.Size {
 						seen = snap{
-							rm: ggui.SystemReducedMotion().Get(),
-							hc: ggui.SystemHighContrast().Get(),
-							ac: ggui.SystemAccentColor().Get(),
+							rm: reactive.Get(ggui.SystemReducedMotion()),
+							hc: reactive.Get(ggui.SystemHighContrast()),
+							ac: reactive.Get(ggui.SystemAccentColor()),
 						}
 						return c.Constrain(ggui.Sz(20, 20))
 					},
@@ -287,11 +288,11 @@ func TestProbeSystemPreferencesParallelIsolation(t *testing.T) {
 	wg.Wait()
 
 	// Outside any Probe (before App.Run), global system preferences remain at zero defaults.
-	if ggui.Peek(ggui.SystemReducedMotion()) || ggui.Peek(ggui.SystemHighContrast()) || ggui.Peek(ggui.SystemAccentColor()) != (color.NRGBA{}) {
+	if reactive.Peek(ggui.SystemReducedMotion()) || reactive.Peek(ggui.SystemHighContrast()) || reactive.Peek(ggui.SystemAccentColor()) != (color.NRGBA{}) {
 		t.Fatalf("Probe mutations leaked into global syspref signals: rm=%v hc=%v ac=%+v",
-			ggui.Peek(ggui.SystemReducedMotion()),
-			ggui.Peek(ggui.SystemHighContrast()),
-			ggui.Peek(ggui.SystemAccentColor()))
+			reactive.Peek(ggui.SystemReducedMotion()),
+			reactive.Peek(ggui.SystemHighContrast()),
+			reactive.Peek(ggui.SystemAccentColor()))
 	}
 }
 
@@ -338,7 +339,7 @@ func TestProbeLooseNaturalSizingClampingAndHitTesting(t *testing.T) {
 		t.Fatalf("MaxWidth/MaxHeight under Loose() = %+v, want 180x120", got)
 	}
 	clampProbe.ScrollPixels(ggui.Pt(60, 60), ggui.Pt(0, -45), ggui.Mods{})
-	if got := ggui.Peek(offset); got != 45 {
+	if got := reactive.Peek(offset); got != 45 {
 		t.Fatalf("clamped Scroll offset = %v, want 45", got)
 	}
 

@@ -41,7 +41,7 @@ func watchSelect[M, T any](s *Store[M], d *DerivedValue[T], fn func(*M) T) {
 		if d.eff.state == stateDirty || len(d.eff.sources) == 0 {
 			return false, true
 		}
-		return !same(d, Untrack(d.Get), fn(&s.model)), true
+		return !same(d, Peek(d), fn(&s.model)), true
 	}})
 }
 
@@ -95,7 +95,7 @@ func CheckStores() {
 
 func reportStale(store, sel string) {
 	ReportOnce("store "+sel, "ggui: the model of the Store made at %s changed without being published, so the Select at %s shows a stale value; "+
-		"change the model in Store.Update or Store.Action, or call Store.Changed after changing it", store, sel)
+		"change the model in UI.Edit or ggui.StoreAction, or call Store.Changed after changing it", store, sel)
 }
 
 // checkStale reports every Select whose model changed with nothing

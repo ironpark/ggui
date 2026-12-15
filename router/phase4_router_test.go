@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/router"
 	"github.com/ironpark/ggui/widget"
 )
@@ -126,22 +127,22 @@ func TestPhase4ActiveExactAndActivePrefix(t *testing.T) {
 			t.Fatalf("Navigate(%q): %v", loc, err)
 		}
 		p.Frame()
-		if got := exactRoot.Get(); got != wantExactRoot {
+		if got := reactive.Get(exactRoot); got != wantExactRoot {
 			t.Errorf("at %q: ActiveExact(\"/\") = %v, want %v", loc, got, wantExactRoot)
 		}
-		if got := derivedHome.Get(); got != wantExactRoot {
+		if got := reactive.Get(derivedHome); got != wantExactRoot {
 			t.Errorf("at %q: Derived(ActiveExact(\"/\")) = %v, want %v", loc, got, wantExactRoot)
 		}
-		if got := prefixRoot.Get(); got != wantPrefixRoot {
+		if got := reactive.Get(prefixRoot); got != wantPrefixRoot {
 			t.Errorf("at %q: ActivePrefix(\"/\") = %v, want %v", loc, got, wantPrefixRoot)
 		}
-		if got := exactProjects.Get(); got != wantExactProj {
+		if got := reactive.Get(exactProjects); got != wantExactProj {
 			t.Errorf("at %q: ActiveExact(\"/projects\") = %v, want %v", loc, got, wantExactProj)
 		}
-		if got := prefixProjects.Get(); got != wantPrefixProj {
+		if got := reactive.Get(prefixProjects); got != wantPrefixProj {
 			t.Errorf("at %q: ActivePrefix(\"/projects\") = %v, want %v", loc, got, wantPrefixProj)
 		}
-		if got := exactProj1.Get(); got != wantExactProj1 {
+		if got := reactive.Get(exactProj1); got != wantExactProj1 {
 			t.Errorf("at %q: ActiveExact(\"/projects/1\") = %v, want %v", loc, got, wantExactProj1)
 		}
 	}
@@ -191,7 +192,7 @@ func TestPhase4LocationSourceAndQuerySource(t *testing.T) {
 	if ctx == nil {
 		t.Fatal("search page did not mount")
 	}
-	if got := rLocSrc.Get().String(); got != "/search?tab=all&sort=asc" {
+	if got := reactive.Get(rLocSrc).String(); got != "/search?tab=all&sort=asc" {
 		t.Fatalf("Router.Location = %q", got)
 	}
 	if lastTab != "all" || tabRuns != 1 {
@@ -222,7 +223,7 @@ func TestPhase4LocationSourceAndQuerySource(t *testing.T) {
 	}
 	p.Frame()
 	var afterSrc ggui.Source[string] = ctx.Query("tab")
-	if got := afterSrc.Get(); got != "closed" {
+	if got := reactive.Get(afterSrc); got != "closed" {
 		t.Fatalf("disposed Query = %q, want closed", got)
 	}
 }
@@ -267,7 +268,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("Navigate /old/42: %v", err)
 	}
 	p.Frame()
-	loc := r.Location().Get()
+	loc := reactive.Get(r.Location())
 	if loc.String() != "/projects/42?tab=2&sort=asc&tag=a&tag=b#details" {
 		t.Fatalf("redirected URL = %q", loc.String())
 	}
@@ -280,8 +281,8 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("Navigate unicode redirect: %v", err)
 	}
 	p.Frame()
-	if gotID != "café bar" || r.Location().Get().RawQuery != "q=1" {
-		t.Fatalf("unicode redirect: id=%q loc=%q", gotID, r.Location().Get().String())
+	if gotID != "café bar" || reactive.Get(r.Location()).RawQuery != "q=1" {
+		t.Fatalf("unicode redirect: id=%q loc=%q", gotID, reactive.Get(r.Location()).String())
 	}
 
 	// 3. Explicit query on target overrides incoming query.
@@ -289,7 +290,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("Navigate /legacy/7: %v", err)
 	}
 	p.Frame()
-	if got := r.Location().Get().String(); got != "/projects/7?view=summary" {
+	if got := reactive.Get(r.Location()).String(); got != "/projects/7?view=summary" {
 		t.Fatalf("explicit target query: got %q, want /projects/7?view=summary", got)
 	}
 
@@ -298,7 +299,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("Navigate /v1/acme/99: %v", err)
 	}
 	p.Frame()
-	if got := r.Location().Get().String(); got != "/orgs/acme/members/99?role=admin" {
+	if got := reactive.Get(r.Location()).String(); got != "/orgs/acme/members/99?role=admin" {
 		t.Fatalf("multi-hop redirect: got %q", got)
 	}
 	if gotOrg != "acme" || gotID != "99" {
@@ -310,7 +311,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("Navigate /files/*rest: %v", err)
 	}
 	p.Frame()
-	if got := r.Location().Get().String(); got != "/assets/dir/my%20doc.txt?dl=1" || gotRest != "dir/my doc.txt" {
+	if got := reactive.Get(r.Location()).String(); got != "/assets/dir/my%20doc.txt?dl=1" || gotRest != "dir/my doc.txt" {
 		t.Fatalf("catch-all redirect: loc=%q rest=%q", got, gotRest)
 	}
 
@@ -319,7 +320,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("Navigate /p/x/y: %v", err)
 	}
 	p.Frame()
-	if got := r.Location().Get().String(); got != "/q/y/x?ok=1" {
+	if got := reactive.Get(r.Location()).String(); got != "/q/y/x?ok=1" {
 		t.Fatalf("non-cyclic /p/x/y landed on %q, want /q/y/x?ok=1", got)
 	}
 	if err := r.Navigate("/p/x/x"); !errors.Is(err, router.ErrRedirectLoop) {
@@ -329,7 +330,7 @@ func TestPhase4ParamRedirectQueryPreservationAndLoop(t *testing.T) {
 		t.Fatalf("cyclic /q/x/x err = %v, want ErrRedirectLoop", err)
 	}
 	// Router state must remain intact after ErrRedirectLoop.
-	if got := r.Location().Get().String(); got != "/q/y/x?ok=1" {
+	if got := reactive.Get(r.Location()).String(); got != "/q/y/x?ok=1" {
 		t.Fatalf("location mutated after ErrRedirectLoop: %q", got)
 	}
 }
@@ -418,10 +419,10 @@ func TestPhase4ImmutableRouteTableReuseConcurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	pA.Frame()
-	if rA.Location().Get().Path != "/users/10" || rB.Location().Get().Path != "/" {
-		t.Fatalf("shared routes leaked state across routers: rA=%q rB=%q", rA.Location().Get().Path, rB.Location().Get().Path)
+	if reactive.Get(rA.Location()).Path != "/users/10" || reactive.Get(rB.Location()).Path != "/" {
+		t.Fatalf("shared routes leaked state across routers: rA=%q rB=%q", reactive.Get(rA.Location()).Path, reactive.Get(rB.Location()).Path)
 	}
-	if !userTarget.Active(rA).Get() || userTarget.Active(rB).Get() {
+	if !reactive.Get(userTarget.Active(rA)) || reactive.Get(userTarget.Active(rB)) {
 		t.Fatal("Target.Active leaked across routers")
 	}
 }
@@ -556,13 +557,13 @@ func TestPhase4CrossPlatformHistoryConstructors(t *testing.T) {
 				t.Fatalf("%s Navigate: %v", tc.name, err)
 			}
 			p.Frame()
-			if r.Location().Get().Path != "/about" || !r.CanBack().Get() {
-				t.Fatalf("%s after Navigate: path=%q canBack=%v", tc.name, r.Location().Get().Path, r.CanBack().Get())
+			if reactive.Get(r.Location()).Path != "/about" || !reactive.Get(r.CanBack()) {
+				t.Fatalf("%s after Navigate: path=%q canBack=%v", tc.name, reactive.Get(r.Location()).Path, reactive.Get(r.CanBack()))
 			}
 			r.Back()
 			p.Frame()
-			if r.Location().Get().Path != "/" || !r.CanForward().Get() {
-				t.Fatalf("%s after Back: path=%q canForward=%v", tc.name, r.Location().Get().Path, r.CanForward().Get())
+			if reactive.Get(r.Location()).Path != "/" || !reactive.Get(r.CanForward()) {
+				t.Fatalf("%s after Back: path=%q canForward=%v", tc.name, reactive.Get(r.Location()).Path, reactive.Get(r.CanForward()))
 			}
 		})
 	}
@@ -601,7 +602,7 @@ func TestStage23RedirectCompileValidationRegressions(t *testing.T) {
 			t.Fatalf("Navigate /old/settings: %v", err)
 		}
 		p.Frame()
-		if got := r.Location().Get().String(); got != "/app/settings?tab=security" {
+		if got := reactive.Get(r.Location()).String(); got != "/app/settings?tab=security" {
 			t.Fatalf("landed on %q, want /app/settings?tab=security", got)
 		}
 		if _, ok := p.FindText("settings"); !ok {
@@ -612,7 +613,7 @@ func TestStage23RedirectCompileValidationRegressions(t *testing.T) {
 			t.Fatalf("Navigate /old/billing: %v", err)
 		}
 		p.Frame()
-		if got := r.Location().Get().String(); got != "/app/billing" {
+		if got := reactive.Get(r.Location()).String(); got != "/app/billing" {
 			t.Fatalf("landed on %q, want /app/billing", got)
 		}
 
@@ -621,10 +622,10 @@ func TestStage23RedirectCompileValidationRegressions(t *testing.T) {
 			t.Fatalf("Navigate /old/unknown: %v", err)
 		}
 		p.Frame()
-		if got := r.Location().Get().Path; got != "/app/unknown" {
+		if got := reactive.Get(r.Location()).Path; got != "/app/unknown" {
 			t.Fatalf("landed on %q, want /app/unknown", got)
 		}
-		if !r.Current().Get().IsZero() {
+		if !reactive.Get(r.Current()).IsZero() {
 			t.Fatal("expected NotFound (zero Target) for /old/unknown")
 		}
 	})
@@ -644,7 +645,7 @@ func TestStage23RedirectCompileValidationRegressions(t *testing.T) {
 			t.Fatalf("Navigate /a/1/2: %v", err)
 		}
 		p.Frame()
-		if got := r.Location().Get().String(); got != "/a/end/end?k=v" {
+		if got := reactive.Get(r.Location()).String(); got != "/a/end/end?k=v" {
 			t.Fatalf("landed on %q, want /a/end/end?k=v", got)
 		}
 		if _, ok := p.FindText("reached-end"); !ok {
@@ -668,7 +669,7 @@ func TestStage23RedirectCompileValidationRegressions(t *testing.T) {
 			t.Fatalf("Navigate /legacy/docs/guide: %v", err)
 		}
 		p.Frame()
-		if got := r.Location().Get().String(); got != "/docs/guide?v=2" {
+		if got := reactive.Get(r.Location()).String(); got != "/docs/guide?v=2" {
 			t.Fatalf("landed on %q, want /docs/guide?v=2", got)
 		}
 		if _, ok := p.FindText("guide"); !ok {
@@ -680,7 +681,7 @@ func TestStage23RedirectCompileValidationRegressions(t *testing.T) {
 			t.Fatalf("Navigate /legacy/legacy/about: %v", err)
 		}
 		p.Frame()
-		if got := r.Location().Get().Path; got != "/about" {
+		if got := reactive.Get(r.Location()).Path; got != "/about" {
 			t.Fatalf("landed on %q, want /about", got)
 		}
 	})

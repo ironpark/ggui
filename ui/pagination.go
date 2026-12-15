@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
@@ -122,11 +123,13 @@ func (p *PaginationWidget) Semantics() (ggui.Role, string) {
 func (p *PaginationWidget) OnChange(fn func(int)) *PaginationWidget { p.onChange = fn; return p }
 
 func (p *PaginationWidget) current(n int) int {
-	return min(max(ggui.Untrack(p.page.Get), 1), max(n, 1))
+	return min(max(reactive.Peek(p.page), 1), max(n, 1))
 }
-func (p *PaginationWidget) move(delta int) { p.selectPage(p.current(max(p.pages.Get(), 0)) + delta) }
+func (p *PaginationWidget) move(delta int) {
+	p.selectPage(p.current(max(reactive.Get(p.pages), 0)) + delta)
+}
 func (p *PaginationWidget) selectPage(page int) {
-	n := max(p.pages.Get(), 0)
+	n := max(reactive.Get(p.pages), 0)
 	if !p.inter.IsInert() && page >= 1 && page <= n {
 		setChanged(p.page, page, p.onChange)
 	}
@@ -152,8 +155,8 @@ func (p *PaginationWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	angle := pick(env.Direction() == ggui.DirRTL, math.Pi, 0.0)
 	p.previousIcon.Rotate(angle)
 	p.nextIcon.Rotate(angle)
-	n := max(p.pages.Get(), 0)
-	current := min(max(p.page.Get(), 1), max(n, 1))
+	n := max(reactive.Get(p.pages), 0)
+	current := min(max(reactive.Get(p.page), 1), max(n, 1))
 	p.previous.Disabled(p.inter.IsInert() || n == 0 || current == 1)
 	p.next.Disabled(p.inter.IsInert() || n == 0 || current == n)
 	start := max(1, min(current-2, n-4))

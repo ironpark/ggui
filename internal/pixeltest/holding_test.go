@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -206,7 +207,7 @@ func disclosure() (ggui.Widget, func(*ggui.WindowProbe)) {
 	open := ggui.State(false)
 	body := widget.Box(widget.EmptyBox().Size(60, 40).Fill(red).Shadow(ggui.ShadowStyle{Blur: 12, Spread: 4, Color: shade})).Pad(10)
 	w := widget.Column(widget.Reveal(open, body), widget.EmptyBox().Size(80, 20).Fill(blue))
-	return w, func(*ggui.WindowProbe) { open.Set(true) }
+	return w, func(*ggui.WindowProbe) { reactive.Set(open, true) }
 }
 
 func topLeft(w ggui.Widget) ggui.Widget { return widget.Align(w).At(0, 0) }
@@ -359,7 +360,7 @@ func TestACollapsibleInAResizablePanePaintsWithinIt(t *testing.T) {
 				pane := ui.Collapsible(open, "More", widget.EmptyBox().Size(100, 60).Fill(red))
 				return ui.Resizable(fraction, pane, widget.EmptyBox().Fill(green))
 			}, func(*ggui.WindowProbe) {
-				open.Set(true)
+				reactive.Set(open, true)
 			}
 	})
 	// The first pane, to the pixel its edge at 149.5 falls in.
@@ -403,7 +404,7 @@ func TestAContainMovedAsItsDisclosureOpensHoldsWhereItIsNow(t *testing.T) {
 				pane := widget.Contain(widget.Box(d).Size(100, 120).Fill(gray))
 				return topLeft(widget.Column(widget.EmptyBox().Width(100).BindHeight(above).Fill(green), pane))
 			}, func(p *ggui.WindowProbe) {
-				above.Set(150)
+				reactive.Set(above, 150)
 				open(p)
 			}
 	})

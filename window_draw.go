@@ -127,8 +127,8 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	w.aim(d.dst)
 	defer w.presentBackdrop(screen, target)
 	logical := w.logicalSize(screen)
-	if Untrack(w.viewport.Get) != logical {
-		w.viewport.Set(logical)
+	if reactive.Peek(w.viewport) != logical {
+		reactive.Set(w.viewport, logical)
 	}
 	d.tracing = w.inspect || len(w.sinks) > 0
 	fs := w.canvas.fs()

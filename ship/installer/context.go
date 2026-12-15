@@ -12,6 +12,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
 )
 
@@ -20,8 +21,8 @@ import (
 //
 // Custom steps, Header, BuildUI, and lifecycle hooks all receive *Context.
 // Reactive fields may be bound directly to ggui/ui widgets. Inside lifecycle
-// hooks (which run on a background goroutine), read reactive values with
-// ggui.Peek and report progress via ReportProgress or Post.
+// hooks (which run on a background goroutine), report progress via
+// ReportProgress and hand UI work back through Post.
 type Context struct {
 	InstallDir      *ggui.StateValue[string]
 	StartMenu       *ggui.StateValue[bool]
@@ -139,7 +140,7 @@ func newContext(app *App, payload *Payload, opts CLIOptions, targetDir string, i
 		steps:           steps,
 	}
 	if first := c.firstActiveStep(); first >= 0 {
-		c.StepIndex.Set(first)
+		reactive.Set(c.StepIndex, first)
 	}
 	return c
 }
@@ -179,7 +180,7 @@ func (c *Context) Dir() string {
 	if tx != nil && tx.absDir != "" {
 		return tx.absDir
 	}
-	return strings.TrimSpace(ggui.Peek(c.InstallDir))
+	return strings.TrimSpace(reactive.Peek(c.InstallDir))
 }
 
 // Icon returns the lazily created GPU image for the embedded app icon, or nil.
@@ -195,7 +196,7 @@ func (c *Context) Steps() []Step { return append([]Step(nil), c.steps...) }
 
 // CurrentStep returns the currently displayed step.
 func (c *Context) CurrentStep() (Step, bool) {
-	idx := ggui.Peek(c.StepIndex)
+	idx := reactive.Peek(c.StepIndex)
 	if idx < 0 || idx >= len(c.steps) {
 		return Step{}, false
 	}
@@ -247,18 +248,18 @@ func (c *Context) findStepKind(kind StepKind) int {
 
 // HasPrev reports whether there is a previous navigable step before the current one.
 func (c *Context) HasPrev() bool {
-	return c.prevActiveIndex(ggui.Peek(c.StepIndex)) >= 0
+	return c.prevActiveIndex(reactive.Peek(c.StepIndex)) >= 0
 }
 
 // HasNext reports whether there is a subsequent step after the current one.
 func (c *Context) HasNext() bool {
-	return c.nextActiveIndex(ggui.Peek(c.StepIndex)) >= 0
+	return c.nextActiveIndex(reactive.Peek(c.StepIndex)) >= 0
 }
 
 // NextIsProgress reports whether advancing from the current step enters a
 // StepProgress step (used to label the primary button "Install"/"Update").
 func (c *Context) NextIsProgress() bool {
-	next := c.nextActiveIndex(ggui.Peek(c.StepIndex))
+	next := c.nextActiveIndex(reactive.Peek(c.StepIndex))
 	return next >= 0 && c.steps[next].Kind == StepProgress
 }
 
@@ -266,8 +267,8 @@ func (c *Context) enterStep(idx int) {
 	if idx < 0 || idx >= len(c.steps) {
 		return
 	}
-	c.Failed.Set(false)
-	c.StepIndex.Set(idx)
+	reactive.Set(c.Failed, false)
+	reactive.Set(c.StepIndex, idx)
 	if onEnter := c.steps[idx].OnEnter; onEnter != nil {
 		onEnter(c)
 	}
@@ -275,14 +276,14 @@ func (c *Context) enterStep(idx int) {
 
 // Next advances to the next non-skipped wizard step.
 func (c *Context) Next() {
-	if next := c.nextActiveIndex(ggui.Peek(c.StepIndex)); next >= 0 {
+	if next := c.nextActiveIndex(reactive.Peek(c.StepIndex)); next >= 0 {
 		c.enterStep(next)
 	}
 }
 
 // Back returns to the previous non-skipped wizard step.
 func (c *Context) Back() {
-	if prev := c.prevActiveIndex(ggui.Peek(c.StepIndex)); prev >= 0 {
+	if prev := c.prevActiveIndex(reactive.Peek(c.StepIndex)); prev >= 0 {
 		c.enterStep(prev)
 	}
 }
@@ -326,7 +327,7 @@ func (c *Context) BrowseFolder() {
 	if c.dialogs == nil {
 		return
 	}
-	cur := ggui.Peek(c.InstallDir)
+	cur := reactive.Peek(c.InstallDir)
 	go func() {
 		picked, err := c.dialogs.PickFolder(platform.FileDialog{
 			Title:     "Choose install folder",
@@ -338,7 +339,7 @@ func (c *Context) BrowseFolder() {
 		if !strings.EqualFold(filepath.Base(picked), c.payload.Meta.Name) {
 			picked = filepath.Join(picked, c.payload.Meta.Name)
 		}
-		c.Post(func() { c.InstallDir.Set(picked) })
+		c.Post(func() { reactive.Set(c.InstallDir, picked) })
 	}()
 }
 
@@ -348,25 +349,25 @@ func (c *Context) StartInstall() {
 	if !c.running.CompareAndSwap(false, true) {
 		return
 	}
-	dir := strings.TrimSpace(ggui.Peek(c.InstallDir))
+	dir := strings.TrimSpace(reactive.Peek(c.InstallDir))
 	if dir == "" {
 		c.running.Store(false)
-		c.ErrText.Set("Please choose an install location.")
-		c.Failed.Set(true)
+		reactive.Set(c.ErrText, "Please choose an install location.")
+		reactive.Set(c.Failed, true)
 		return
 	}
 	iopts := InstallOptions{
 		InstallDir:        dir,
-		StartMenuShortcut: ggui.Peek(c.StartMenu),
-		DesktopShortcut:   ggui.Peek(c.Desktop),
+		StartMenuShortcut: reactive.Peek(c.StartMenu),
+		DesktopShortcut:   reactive.Peek(c.Desktop),
 	}
-	c.Progress.Set(0)
-	c.Status.Set("Preparing installation…")
-	c.ErrText.Set("")
-	c.Failed.Set(false)
+	reactive.Set(c.Progress, 0)
+	reactive.Set(c.Status, "Preparing installation…")
+	reactive.Set(c.ErrText, "")
+	reactive.Set(c.Failed, false)
 	c.snapshotOptions()
-	if pi := c.findStepKind(StepProgress); pi >= 0 && ggui.Peek(c.StepIndex) != pi {
-		c.StepIndex.Set(pi)
+	if pi := c.findStepKind(StepProgress); pi >= 0 && reactive.Peek(c.StepIndex) != pi {
+		reactive.Set(c.StepIndex, pi)
 	}
 
 	go func() {
@@ -377,18 +378,18 @@ func (c *Context) StartInstall() {
 		}()
 		err := install(context.Background(), c.payload, iopts, c.backend, c, func(p Progress) {
 			c.Post(func() {
-				c.Progress.Set(p.Fraction)
-				c.Status.Set(p.Message)
+				reactive.Set(c.Progress, p.Fraction)
+				reactive.Set(c.Status, p.Message)
 			})
 		})
 		c.Post(func() {
 			if err != nil {
-				c.ErrText.Set(err.Error())
-				c.Failed.Set(true)
+				reactive.Set(c.ErrText, err.Error())
+				reactive.Set(c.Failed, true)
 				return
 			}
-			c.Progress.Set(1.0)
-			c.Status.Set("Installation complete.")
+			reactive.Set(c.Progress, 1.0)
+			reactive.Set(c.Status, "Installation complete.")
 			if fi := c.findStepKind(StepFinish); fi >= 0 {
 				c.enterStep(fi)
 			}
@@ -402,14 +403,14 @@ func (c *Context) StartUninstall() {
 	if !c.running.CompareAndSwap(false, true) {
 		return
 	}
-	dir := strings.TrimSpace(ggui.Peek(c.InstallDir))
-	c.Progress.Set(0)
-	c.Status.Set("Removing files…")
-	c.ErrText.Set("")
-	c.Failed.Set(false)
+	dir := strings.TrimSpace(reactive.Peek(c.InstallDir))
+	reactive.Set(c.Progress, 0)
+	reactive.Set(c.Status, "Removing files…")
+	reactive.Set(c.ErrText, "")
+	reactive.Set(c.Failed, false)
 	c.snapshotOptions()
-	if pi := c.findStepKind(StepProgress); pi >= 0 && ggui.Peek(c.StepIndex) != pi {
-		c.StepIndex.Set(pi)
+	if pi := c.findStepKind(StepProgress); pi >= 0 && reactive.Peek(c.StepIndex) != pi {
+		reactive.Set(c.StepIndex, pi)
 	}
 
 	go func() {
@@ -420,18 +421,18 @@ func (c *Context) StartUninstall() {
 		}()
 		err := uninstall(context.Background(), c.payload.Meta, dir, c.backend, c, func(p Progress) {
 			c.Post(func() {
-				c.Progress.Set(p.Fraction)
-				c.Status.Set(p.Message)
+				reactive.Set(c.Progress, p.Fraction)
+				reactive.Set(c.Status, p.Message)
 			})
 		})
 		c.Post(func() {
 			if err != nil {
-				c.ErrText.Set(err.Error())
-				c.Failed.Set(true)
+				reactive.Set(c.ErrText, err.Error())
+				reactive.Set(c.Failed, true)
 				return
 			}
-			c.Progress.Set(1.0)
-			c.Status.Set("Uninstall complete.")
+			reactive.Set(c.Progress, 1.0)
+			reactive.Set(c.Status, "Uninstall complete.")
 			if fi := c.findStepKind(StepFinish); fi >= 0 {
 				c.enterStep(fi)
 			}
@@ -451,8 +452,8 @@ func (c *Context) Retry() {
 // Finish launches the installed app if LaunchAfter is checked (during install)
 // and closes the installer window.
 func (c *Context) Finish() {
-	if !c.IsUninstall() && ggui.Peek(c.LaunchAfter) {
-		exe := filepath.Join(ggui.Peek(c.InstallDir), filepath.FromSlash(c.payload.Meta.Executable))
+	if !c.IsUninstall() && reactive.Peek(c.LaunchAfter) {
+		exe := filepath.Join(reactive.Peek(c.InstallDir), filepath.FromSlash(c.payload.Meta.Executable))
 		_ = c.backend.Launch(exe)
 	}
 	c.Close()
@@ -481,8 +482,8 @@ func (c *Context) ReportProgress(fraction float64, message string) {
 		return
 	}
 	c.Post(func() {
-		c.Progress.Set(fraction)
-		c.Status.Set(message)
+		reactive.Set(c.Progress, fraction)
+		reactive.Set(c.Status, message)
 	})
 }
 
@@ -868,7 +869,7 @@ func (c *Context) GetBool(key string) bool {
 		s := c.boolOpts[key]
 		c.optMu.Unlock()
 		if s != nil {
-			return ggui.Peek(s)
+			return reactive.Peek(s)
 		}
 	}
 	c.optMu.Lock()
@@ -905,7 +906,7 @@ func (c *Context) GetString(key string) string {
 		s := c.stringOpts[key]
 		c.optMu.Unlock()
 		if s != nil {
-			return ggui.Peek(s)
+			return reactive.Peek(s)
 		}
 	}
 	c.optMu.Lock()
@@ -921,7 +922,7 @@ func (c *Context) snapshotOptions() {
 			c.boolSnap = make(map[string]bool, len(c.boolOpts))
 		}
 		for k, s := range c.boolOpts {
-			c.boolSnap[k] = ggui.Peek(s)
+			c.boolSnap[k] = reactive.Peek(s)
 		}
 	}
 	if len(c.stringOpts) > 0 {
@@ -929,7 +930,7 @@ func (c *Context) snapshotOptions() {
 			c.stringSnap = make(map[string]string, len(c.stringOpts))
 		}
 		for k, s := range c.stringOpts {
-			c.stringSnap[k] = ggui.Peek(s)
+			c.stringSnap[k] = reactive.Peek(s)
 		}
 	}
 }
@@ -940,11 +941,11 @@ func (c *Context) snapshotOptions() {
 // UI goroutine via ctx.Post.
 func Value[T any](ctx *Context, r ggui.Readable[T]) T {
 	if ctx == nil || !ctx.inWorker.Load() || ctx.post == nil {
-		return ggui.Peek(r)
+		return reactive.Peek(r)
 	}
 	ch := make(chan T, 1)
 	ctx.post(func() {
-		ch <- ggui.Peek(r)
+		ch <- reactive.Peek(r)
 	})
 	return <-ch
 }

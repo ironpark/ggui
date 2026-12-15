@@ -45,7 +45,7 @@ func (s *StateValue[T]) restoreKept(b []byte) error {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
 	}
-	s.Set(v)
+	Set(s, v)
 	return nil
 }
 

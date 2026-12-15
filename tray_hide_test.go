@@ -3,6 +3,8 @@ package ggui
 import (
 	"slices"
 	"testing"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestHideToTrayBringsBackTheWindowsItHid(t *testing.T) {
@@ -60,8 +62,8 @@ func TestShowFromTrayRestoresMinimizedWindowsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	minimized.state.Set(WindowMinimized)
-	maximized.state.Set(WindowMaximized)
+	reactive.Set(minimized.state, WindowMinimized)
+	reactive.Set(maximized.state, WindowMaximized)
 
 	a.HideToTray()
 	a.ShowFromTray()
@@ -72,7 +74,7 @@ func TestShowFromTrayRestoresMinimizedWindowsOnly(t *testing.T) {
 
 	// Minimized active window with no prior HideToTray is also restored.
 	restored = nil
-	a.MainWindow().state.Set(WindowMinimized)
+	reactive.Set(a.MainWindow().state, WindowMinimized)
 	a.ShowFromTray()
 	if !slices.Equal(restored, []*Window{a.MainWindow()}) {
 		t.Fatalf("active minimized window restored = %v, want [Main]", restored)

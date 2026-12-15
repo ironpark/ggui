@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -56,7 +57,7 @@ func TestBaseNovaModalCloseAction(t *testing.T) {
 		}), ggui.Sz(800, 600))
 		p.Frame()
 		p.Tap("Close")
-		if open.Get() {
+		if reactive.Get(open) {
 			t.Errorf("sheet=%v: close action left modal open", sheet)
 		}
 		p.Close()

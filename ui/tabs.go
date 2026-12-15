@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -238,7 +239,7 @@ func (t *TabsWidget) index() int {
 	if len(t.tabs) == 0 {
 		return -1
 	}
-	return t.clampIndex(ggui.Untrack(t.selected.Get))
+	return t.clampIndex(reactive.Peek(t.selected))
 }
 
 func (t *TabsWidget) pick(i int) {
@@ -263,7 +264,7 @@ func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.headerH, t.stripW, t.stripH = 0, 0, 0
 	cur := -1
 	if len(t.tabs) > 0 {
-		cur = t.clampIndex(t.selected.Get())
+		cur = t.clampIndex(reactive.Get(t.selected))
 	}
 	gap := pick(t.line, tabGap, 0.0)
 	for i, head := range t.heads {
@@ -580,7 +581,7 @@ type tabBadgeWidget struct {
 // Layout implements ggui.Widget. The badge is muted, and fades with the
 // label of a tab that cannot be picked.
 func (b *tabBadgeWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	s := b.source.Get()
+	s := reactive.Get(b.source)
 	if b.empty = s == ""; b.empty {
 		return ggui.Size{}
 	}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chart"
 	"github.com/ironpark/ggui/ui/chat"
@@ -20,12 +21,12 @@ func TestFluentButtonKeyKeepsFocusAfterMovingRebuild(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			button = ui.Button("Action", func(ggui.UI) { clicks++ }).Key("action").Outline()
-			return widget.Column(widget.EmptyBox().Height(offset.Get()), button)
+			return widget.Column(widget.EmptyBox().Height(reactive.Get(offset)), button)
 		})
 	}, ggui.Sz(350, 300))
 	defer p.Close()
 	p.Tap("Action")
-	offset.Set(50)
+	reactive.Set(offset, 50)
 	p.Frame()
 	if button.HitID() != "action" {
 		t.Fatal("fluent Key did not reach the input identity")
@@ -44,18 +45,18 @@ func TestFluentSelectKeyKeepsOpenPopupAfterMovingRebuild(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			control = ui.Select(value).Options([]string{"Alpha", "Beta"}).Key("select").Name("Choice")
-			return widget.Column(widget.EmptyBox().Height(offset.Get()), control)
+			return widget.Column(widget.EmptyBox().Height(reactive.Get(offset)), control)
 		})
 	}, ggui.Sz(350, 350))
 	defer p.Close()
 	p.Tap("Choice")
-	offset.Set(50)
+	reactive.Set(offset, 50)
 	p.Frame()
 	if control.HitID() != "select" || !control.Popup().IsOpen() {
 		t.Fatal("select lost identity or popup state")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
-	if value.Get() != "Beta" {
+	if reactive.Get(value) != "Beta" {
 		t.Fatal("select lost keyboard navigation after moving")
 	}
 }
@@ -68,19 +69,19 @@ func TestComboboxKeyKeepsPopupAndSearchFocusAfterMovingRebuild(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			control = ui.Combobox(value).Options([]string{"Alpha", "Beta"}).Key("combobox").Name("Choice")
-			return widget.Column(widget.EmptyBox().Height(offset.Get()), control)
+			return widget.Column(widget.EmptyBox().Height(reactive.Get(offset)), control)
 		})
 	}, ggui.Sz(350, 400))
 	defer p.Close()
 	p.Tap("Choice")
 	firstID := control.Popup().HitID()
-	offset.Set(50)
+	reactive.Set(offset, 50)
 	p.Frame()
 	if firstID != control.Popup().HitID() || !control.Popup().IsOpen() {
 		t.Fatal("combobox lost popup identity or open state")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
-	if value.Get() != "Beta" || control.Popup().IsOpen() {
+	if reactive.Get(value) != "Beta" || control.Popup().IsOpen() {
 		t.Fatal("search lost focus or selected the wrong option after moving")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown)
@@ -256,7 +257,7 @@ func TestKeySettersKeepFocusAcrossMovingRebuilds(t *testing.T) {
 					root, control, ok := tc.build(key, name)
 					fluent = fluent && ok
 					built = append(built, control)
-					return widget.Column(widget.EmptyBox().Height(offset.Get()), root)
+					return widget.Column(widget.EmptyBox().Height(reactive.Get(offset)), root)
 				})
 			}, ggui.Sz(480, 520))
 			defer p.Close()
@@ -281,7 +282,7 @@ func TestKeySettersKeepFocusAcrossMovingRebuilds(t *testing.T) {
 				t.Fatalf("no semantic node named through BindName:\n%s", tree)
 			}
 			if tc.unfocused != "" {
-				offset.Set(40)
+				reactive.Set(offset, 40)
 				p.Frame()
 				if last := built[len(built)-1]; last.(interface{ HitID() any }).HitID() != key {
 					t.Fatalf("rebuilt control's identity = %v, want the Key %q", last.(interface{ HitID() any }).HitID(), key)
@@ -297,7 +298,7 @@ func TestKeySettersKeepFocusAcrossMovingRebuilds(t *testing.T) {
 			if !ok {
 				t.Fatalf("focusing %v left nothing focused:\n%s", target.ID, p.Semantics())
 			}
-			offset.Set(40)
+			reactive.Set(offset, 40)
 			p.Frame()
 			last := built[len(built)-1]
 			if len(built) < 2 || built[0] == last {
@@ -313,7 +314,7 @@ func TestKeySettersKeepFocusAcrossMovingRebuilds(t *testing.T) {
 			if after.Rect.Origin.Y <= before.Rect.Origin.Y {
 				t.Fatalf("focused node did not move with the rebuild: %v -> %v", before.Rect, after.Rect)
 			}
-			name.Set("Renamed control")
+			reactive.Set(name, "Renamed control")
 			found := false
 			for _, n := range p.Semantics().All() {
 				found = found || n.Name == "Renamed control"
@@ -333,7 +334,7 @@ func moveAndRebuild(t *testing.T, control func() ggui.Widget) (*ggui.Probe, *ggu
 	offset := ggui.State(0.0)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			return widget.Column(widget.EmptyBox().Height(offset.Get()), control())
+			return widget.Column(widget.EmptyBox().Height(reactive.Get(offset)), control())
 		})
 	}, ggui.Sz(480, 520))
 	t.Cleanup(p.Close)
@@ -347,10 +348,10 @@ func TestCalendarKeyKeepsKeyboardAfterMovingRebuild(t *testing.T) {
 		return ui.Calendar(value).Location(time.UTC).Key("calendar")
 	})
 	p.Tap("2024-03-14")
-	offset.Set(40)
+	reactive.Set(offset, 40)
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight, ggui.KeyEnter)
-	if got := ggui.Untrack(value.Get); got.Day() != 15 {
+	if got := reactive.Peek(value); got.Day() != 15 {
 		t.Fatalf("after a moving rebuild ArrowRight+Enter chose %v, want March 15", got)
 	}
 }
@@ -361,14 +362,14 @@ func TestRadiosKeepFocusedOptionAcrossRebuild(t *testing.T) {
 	tick := ggui.State(0)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			tick.Get()
+			reactive.Get(tick)
 			return ui.Radios(selected).Options([]string{"a", "b"}).Key("radios")
 		})
 	}, ggui.Sz(300, 100))
 	defer p.Close()
 	node, _ := p.Semantics().Find(ggui.RoleRadio, "b")
 	p.PerformAction(node.ID, ggui.SemanticsAction{Kind: ggui.ActionFocus})
-	tick.Set(1)
+	reactive.Set(tick, 1)
 	if n, ok := p.Semantics().Focused(); !ok || n.Name != "b" {
 		t.Fatalf("focus after an in-place rebuild = %q (%v), want option b", n.Name, ok)
 	}
@@ -381,14 +382,14 @@ func TestQuestionnaireKeyKeepsChoiceFocusAcrossRebuild(t *testing.T) {
 	q := chat.Question{Name: "q", Title: "Pick", Choices: []chat.QuestionOption{{Value: "a", Label: "A"}, {Value: "b", Label: "B"}}}
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			tick.Get()
+			reactive.Get(tick)
 			return chat.Questionnaire(answers, q).Key("questionnaire")
 		})
 	}, ggui.Sz(400, 400))
 	defer p.Close()
 	node, _ := p.Semantics().Find(ggui.RoleRadio, "B")
 	p.PerformAction(node.ID, ggui.SemanticsAction{Kind: ggui.ActionFocus})
-	tick.Set(1)
+	reactive.Set(tick, 1)
 	if n, ok := p.Semantics().Focused(); !ok || n.Name != "B" {
 		t.Fatalf("focus after an in-place rebuild = %q (%v), want choice B", n.Name, ok)
 	}
@@ -401,10 +402,10 @@ func TestInputGroupKeyKeepsEditorFocusAfterMovingRebuild(t *testing.T) {
 		return ui.InputGroup(ui.BareTextInput(text).Name("Site")).Key("site")
 	})
 	p.Tap("Site")
-	offset.Set(40)
+	reactive.Set(offset, 40)
 	p.Frame()
 	paste(p, "x")
-	if got := ggui.Untrack(text.Get); got != "x" {
+	if got := reactive.Peek(text); got != "x" {
 		t.Fatalf("typing after a moving rebuild wrote %q, want %q", got, "x")
 	}
 }
@@ -505,7 +506,7 @@ func TestUnhashableKeyOnModalsAndControlsDoesNotPanic(t *testing.T) {
 			b.Present(open, ui.Dialog("", ui.Button("Modal Confirm", func(ggui.UI) { modalClicks++ })).CloseButton(false))
 			b.Present(ggui.State(false), ui.Sheet(ui.SheetRight, widget.Text("s")))
 			return widget.Column(
-				ui.Button("Open BadKey", func(ggui.UI) { bgClicks++; open.Set(true) }),
+				ui.Button("Open BadKey", func(ggui.UI) { bgClicks++; reactive.Set(open, true) }),
 				ui.Sidebar(page, ui.SidebarItem("a", "A")).Key(badKey),
 				ui.DatePicker(day).Key(badKey),
 			)
@@ -546,7 +547,7 @@ func TestSidebarAndDatePickerExplicitKeyAlternatingInstancesAdoptEveryTime(t *te
 	p.Frame()
 	p.Advance(time.Second)
 	// Switch A -> B: B adopts collapsed state from A.
-	which.Set(1)
+	reactive.Set(which, 1)
 	p.Frame()
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); ok {
@@ -556,7 +557,7 @@ func TestSidebarAndDatePickerExplicitKeyAlternatingInstancesAdoptEveryTime(t *te
 	barB.Toggle()
 	p.Frame()
 	p.Advance(time.Second)
-	which.Set(2)
+	reactive.Set(which, 2)
 	p.Frame()
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); !ok {
@@ -585,7 +586,7 @@ func TestSidebarAndDatePickerExplicitKeyAlternatingInstancesAdoptEveryTime(t *te
 	p2.Type(ggui.Mods{}, ggui.KeyEscape)
 	p2.Advance(time.Second)
 
-	whichDP.Set(1)
+	reactive.Set(whichDP, 1)
 	p2.Frame()
 	trig, _ = p2.Semantics().Find(ggui.RoleButton, "Pick")
 	p2.Click(trig.Rect.Center())
@@ -595,7 +596,7 @@ func TestSidebarAndDatePickerExplicitKeyAlternatingInstancesAdoptEveryTime(t *te
 	p2.Type(ggui.Mods{}, ggui.KeyEscape)
 	p2.Advance(time.Second)
 
-	whichDP.Set(2)
+	reactive.Set(whichDP, 2)
 	p2.Frame()
 	trig, _ = p2.Semantics().Find(ggui.RoleButton, "Pick")
 	p2.Click(trig.Rect.Center())

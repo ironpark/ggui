@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chat"
 	"github.com/ironpark/ggui/widget"
@@ -92,7 +93,7 @@ func TestMessageScrollerNewAnchorLeavesAPeekOfThePreviousMessage(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	more := append(transcript(3), chat.MessageEntry{ID: "q", Anchor: true, Content: widget.Box(widget.Text("question")).Height(80)})
-	rows.Set(more)
+	reactive.Set(rows, more)
 	p.Frame()
 	// The new anchor starts at 270; 30px of the message before it stay in view.
 	if got := s.Position(); got != 240 {

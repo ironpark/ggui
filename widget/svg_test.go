@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/svgx"
 )
 
@@ -308,7 +309,7 @@ func TestSVGControllerTransportLoopAlternateSpeedAndOnDone(t *testing.T) {
 	if !ctrl.Playing() {
 		t.Fatal("Play() did not set Playing()")
 	}
-	p.Frame() // establish anchor
+	p.Advance(0) // establish the anchor on the probe clock
 	p.Advance(500 * time.Millisecond)
 	if got := ctrl.Time(); got < 700*time.Millisecond || got > 800*time.Millisecond {
 		t.Fatalf("mid-play Time() = %v, want ~750ms", got)
@@ -406,7 +407,7 @@ func TestSVGLoopAlternateAndSpeed(t *testing.T) {
 	p := ggui.NewProbe(w, ggui.Sz(100, 100))
 	defer p.Close()
 
-	p.Frame() // anchor at t=0
+	p.Advance(0) // fix the probe clock before anchoring the playhead
 	p.Advance(250 * time.Millisecond)
 	// 250ms * 2 = 500ms forward.
 	if got := ctrl.Time(); got < 450*time.Millisecond || got > 550*time.Millisecond {
@@ -469,7 +470,7 @@ func TestSVGBindTimeProgressAndControllerTakeover(t *testing.T) {
 	if ctrl.Time() != 300*time.Millisecond || ctrl.Playing() {
 		t.Fatalf("BindTime frame 1: time=%v playing=%v, want 300ms, false", ctrl.Time(), ctrl.Playing())
 	}
-	tSig.Set(800 * time.Millisecond)
+	reactive.Set(tSig, 800*time.Millisecond)
 	p.Frame()
 	if ctrl.Time() != 800*time.Millisecond {
 		t.Fatalf("BindTime frame 2: time=%v, want 800ms", ctrl.Time())
@@ -478,7 +479,7 @@ func TestSVGBindTimeProgressAndControllerTakeover(t *testing.T) {
 	// Any transport call takes playhead back from BindTime!
 	ctrl.Play()
 	p.Frame()
-	tSig.Set(100 * time.Millisecond) // ignored now that controller took over
+	reactive.Set(tSig, 100*time.Millisecond) // ignored now that controller took over
 	p.Advance(400 * time.Millisecond)
 	if got := ctrl.Time(); got < 1150*time.Millisecond || got > 1250*time.Millisecond {
 		t.Fatalf("after ctrl.Play() takeover: time=%v, want ~1.2s (not 100ms)", got)
@@ -495,14 +496,14 @@ func TestSVGBindTimeProgressAndControllerTakeover(t *testing.T) {
 	if ctrl2.Time() != time.Second || math.Abs(ctrl2.Progress()-0.5) > 0.01 {
 		t.Fatalf("BindProgress(0.5): time=%v prog=%v, want 1s, 0.5", ctrl2.Time(), ctrl2.Progress())
 	}
-	pSig.Set(0.75)
+	reactive.Set(pSig, 0.75)
 	p2.Frame()
 	if ctrl2.Time() != 1500*time.Millisecond {
 		t.Fatalf("BindProgress(0.75): time=%v, want 1.5s", ctrl2.Time())
 	}
 	// Seek takes over from BindProgress.
 	ctrl2.Seek(200 * time.Millisecond)
-	pSig.Set(0.9)
+	reactive.Set(pSig, 0.9)
 	p2.Frame()
 	if ctrl2.Time() != 200*time.Millisecond {
 		t.Fatalf("after ctrl.Seek takeover: time=%v, want 200ms", ctrl2.Time())
@@ -525,7 +526,7 @@ func TestSVGOffscreenPauseAndResume(t *testing.T) {
 	defer p.Close()
 	p.RenderTo(target)
 
-	p.Frame() // anchor at t=0
+	p.Advance(0) // fix the probe clock before anchoring the playhead
 	p.Advance(500 * time.Millisecond)
 	pausedAt := ctrl.Time()
 	if pausedAt < 450*time.Millisecond || pausedAt > 550*time.Millisecond {
@@ -730,19 +731,19 @@ func TestSVGNodeOverridesBindingsAndZeroLayoutRemeasure(t *testing.T) {
 	}
 
 	// Tick Tween and Signals: Paint re-renders with ZERO Layout re-measures!
-	rot.Set(1.5)
+	reactive.Set(rot, 1.5)
 	for range 5 {
 		p.Advance(40 * time.Millisecond)
 	}
-	off.Set(ggui.Pt(5, -3))
-	scale.Set(1.25)
-	op.Set(0.5)
-	vis.Set(false)
-	fill.Set(color.RGBA{R: 0, G: 255, B: 0, A: 255})
-	sw.Set(4.0)
-	tStart.Set(0.1)
-	tEnd.Set(0.9)
-	rootCol.Set(color.RGBA{R: 9, G: 8, B: 7, A: 255})
+	reactive.Set(off, ggui.Pt(5, -3))
+	reactive.Set(scale, 1.25)
+	reactive.Set(op, 0.5)
+	reactive.Set(vis, false)
+	reactive.Set[color.Color](fill, color.RGBA{R: 0, G: 255, B: 0, A: 255})
+	reactive.Set(sw, 4.0)
+	reactive.Set(tStart, 0.1)
+	reactive.Set(tEnd, 0.9)
+	reactive.Set[color.Color](rootCol, color.RGBA{R: 9, G: 8, B: 7, A: 255})
 	p.Frame()
 
 	// Imperative node mutation also triggers zero Layout re-measure inside Cached!
@@ -834,8 +835,8 @@ func TestSVGRebuildSurvivalViaRetain(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			_ = bump.Get()
-			w := SVG(curDoc.Get()).Key("hero").Size(60, 30)
+			_ = reactive.Get(bump)
+			w := SVG(reactive.Get(curDoc)).Key("hero").Size(60, 30)
 			w.testTimeline = tl
 			lastWidget = w
 			return w
@@ -856,7 +857,7 @@ func TestSVGRebuildSurvivalViaRetain(t *testing.T) {
 	}
 
 	// Rebuild fresh SVGWidget with the same doc and key: adopts playhead and surface!
-	bump.Set(1)
+	reactive.Set(bump, 1)
 	p.Advance(200 * time.Millisecond)
 	if lastWidget.slot != firstSlot {
 		t.Fatal("rebuilt SVGWidget did not adopt retained slot")
@@ -866,7 +867,7 @@ func TestSVGRebuildSurvivalViaRetain(t *testing.T) {
 	}
 
 	// Switching to a different doc creates a fresh slot and resets playhead.
-	curDoc.Set(doc2)
+	reactive.Set(curDoc, doc2)
 	p.Frame()
 	if lastWidget.slot == firstSlot || lastWidget.slot.ph.pos != 0 {
 		t.Fatalf("doc switch kept old slot or playhead: sameSlot=%v pos=%v",
@@ -1077,7 +1078,7 @@ func TestSVGCurrentColorDynamicInvalidation(t *testing.T) {
 	}
 
 	// Changing BindColor invalidates svgSurface and updates rasterized pixels to blue.
-	colSig.Set(blue)
+	reactive.Set[color.Color](colSig, blue)
 	p.Frame()
 	if w.slot.surface.rasterCount != 2 {
 		t.Fatalf("color change did not invalidate svgSurface: count=%d, want 2", w.slot.surface.rasterCount)
@@ -1087,7 +1088,7 @@ func TestSVGCurrentColorDynamicInvalidation(t *testing.T) {
 	}
 
 	// Changing BindColor back to red updates rasterized pixels to red.
-	colSig.Set(red)
+	reactive.Set[color.Color](colSig, red)
 	p.Frame()
 	if w.slot.surface.rasterCount != 3 {
 		t.Fatalf("second color change did not invalidate svgSurface: count=%d, want 3", w.slot.surface.rasterCount)
@@ -1121,7 +1122,7 @@ func TestSVGCurrentColorDynamicInvalidation(t *testing.T) {
 	if w2.slot.surface.h.key.color != packRGBA8(red) {
 		t.Fatalf("initial non-currentColor svgKey.color = %#x, want %#x", w2.slot.surface.h.key.color, packRGBA8(red))
 	}
-	colSig2.Set(blue)
+	reactive.Set[color.Color](colSig2, blue)
 	p2.Frame()
 	if w2.slot.surface.rasterCount != 2 || w2.slot.surface.h.key.color != packRGBA8(blue) {
 		t.Fatalf("root color change on dynamic doc with UsesCurrentColor()==false did not invalidate svgSurface: count=%d color=%#x",
@@ -1218,7 +1219,7 @@ func TestSVGControllerDocSwitchResetsPlayhead(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			d := curDoc.Get()
+			d := reactive.Get(curDoc)
 			w := SVG(d).Key("swap").Size(60, 30).Controller(&ctrl)
 			if d == doc1 {
 				w.testTimeline = tl1
@@ -1242,7 +1243,7 @@ func TestSVGControllerDocSwitchResetsPlayhead(t *testing.T) {
 	}
 
 	// Switch to doc2 reusing the same controller: playhead must reset to 0 and AutoPlay must restart.
-	curDoc.Set(doc2)
+	reactive.Set(curDoc, doc2)
 	p.Frame()
 	if ctrl.Time() != 0 || !ctrl.Playing() || ctrl.Duration() != 2*time.Second || done2 != 0 {
 		t.Fatalf("after doc switch: time=%v playing=%v dur=%v done2=%d, want 0, true, 2s, 0",

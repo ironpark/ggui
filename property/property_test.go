@@ -245,7 +245,7 @@ func TestValueHoldsALiteralOrABorrowedReader(t *testing.T) {
 	if got := v.Get(); got != "from state" {
 		t.Fatalf("Get = %q, want the reader's value", got)
 	}
-	s.Set("changed")
+	reactive.Set(s, "changed")
 	if v.Current() != "from state" {
 		t.Fatalf("Current = %q, want the value the last Get resolved", v.Current())
 	}
@@ -262,7 +262,7 @@ func TestValueHoldsALiteralOrABorrowedReader(t *testing.T) {
 	if v.Bound() || v.Get() != "other" {
 		t.Fatal("Set did not unbind the reader")
 	}
-	s.Set("ignored")
+	reactive.Set(s, "ignored")
 	if v.Get() != "other" {
 		t.Fatal("an unbound Value still follows its old reader")
 	}
@@ -279,7 +279,7 @@ func TestValueGetSubscribesTheRunningEffect(t *testing.T) {
 	rt := reactive.NewRuntime()
 	dispose := rt.Root(func() { reactive.Observe(func() { runs++; seen = v.Get() }) })
 	defer dispose()
-	s.Set(2)
+	reactive.Set(s, 2)
 	rt.Flush()
 	if runs != 2 || seen != 2 {
 		t.Fatalf("the effect ran %d times and saw %d, want 2 runs seeing 2", runs, seen)

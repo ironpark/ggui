@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // Within hears the pointer over its child and what is inside it, focus
@@ -72,8 +73,8 @@ func TestTypingInAFieldDoesNotReachKeysWithin(t *testing.T) {
 	p.Click(ggui.Pt(10, 10))
 	p.TypeText(ggui.Mods{}, ggui.KeyH, "h")
 	p.TypeText(ggui.Mods{}, ggui.KeyI, "i")
-	if text.Get() != "hi" || len(heard) != 0 {
-		t.Fatalf("typed %q, offered %v; want the letters in the field alone", text.Get(), heard)
+	if reactive.Get(text) != "hi" || len(heard) != 0 {
+		t.Fatalf("typed %q, offered %v; want the letters in the field alone", reactive.Get(text), heard)
 	}
 	p.Key("escape")
 	p.Key("cmd+k")

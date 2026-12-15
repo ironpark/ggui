@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textedit"
 )
 
@@ -67,7 +68,7 @@ func (t *TextInputWidget) syncFromBindingIfPending() {
 // Direct input may confirm a preedit before the binding observer runs.
 // Cancel a stale preedit first so it cannot overwrite the external write.
 func (t *TextInputWidget) syncBeforeEdit() {
-	v := ggui.Untrack(t.value.Get)
+	v := reactive.Peek(t.value)
 	if v == t.ed.Text {
 		return
 	}
@@ -116,7 +117,7 @@ func (t *TextInputWidget) pendingWrite() (string, bool) {
 	if t.composition != "" {
 		return "", false
 	}
-	v := ggui.Untrack(t.value.Get)
+	v := reactive.Peek(t.value)
 	return v, v != t.ed.Text
 }
 

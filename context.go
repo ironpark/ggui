@@ -40,6 +40,15 @@ func (t turnToken) mustValid(kind string) {
 	}
 }
 
+// A nested loop may borrow the outer turn's tracking scope. Its own
+// runtime scope is detached until it becomes the outer loop.
+func (t turnToken) activeScope(sc *reactive.Scope) *reactive.Scope {
+	if sc.GID() == t.gid {
+		return sc
+	}
+	return reactive.CurrentScope()
+}
+
 func scopeFor(owner *reactive.Computation, l *frameLoop) *reactive.Scope {
 	if owner != nil {
 		if rt := owner.Runtime(); rt != nil {
@@ -98,13 +107,13 @@ func (r Read) Get[T any](src Source[T]) T {
 	if src == nil {
 		panic("ggui: Read.Get requires a non-nil Source")
 	}
-	if ri, ok := any(src).(interface{ readIn(Read) T }); ok {
-		return ri.readIn(r)
+	if b, ok := src.(*funcBinding[T]); ok {
+		return b.read(r)
 	}
-	if rc, ok := any(src).(interface{ GetIn(any) T }); ok {
-		return rc.GetIn(r)
+	if rc, ok := src.(reactive.Contextual[T]); ok {
+		return reactive.ReadContext(rc, r)
 	}
-	return src.Get()
+	return reactive.GetIn(r.tok.activeScope(r.sc), src)
 }
 
 // Env returns the active subtree Env when available, or currentEnv() otherwise.
@@ -282,20 +291,21 @@ func (u UI) Peek[T any](src Source[T]) T {
 		panic("ggui: UI.Peek requires a non-nil Source")
 	}
 	return reactive.Untrack(func() T {
-		if ri, ok := any(src).(interface{ readIn(Read) T }); ok {
-			return withReadScoped(u.sc, u.env, u.hasEnv, nil, nil, nil, func(r Read) T { return ri.readIn(r) })
-		}
-		return src.Get()
+		return withReadScoped(u.sc, u.env, u.hasEnv, nil, nil, nil, func(r Read) T { return r.Get(src) })
 	})
 }
 
 // Set writes v to dst.
-func (u UI) Set[T any](dst interface{ Set(T) }, v T) {
+func (u UI) Set[T any](dst Binding[T], v T) {
 	u.tok.mustValid("UI")
 	if dst == nil {
 		panic("ggui: UI.Set requires a non-nil target")
 	}
-	dst.Set(v)
+	if b, ok := dst.(*funcBinding[T]); ok {
+		b.set(u, v)
+		return
+	}
+	reactive.SetIn(u.tok.activeScope(u.sc), dst, v)
 }
 
 // Update transforms dst in place via fn.
@@ -304,7 +314,7 @@ func (u UI) Update[T any](dst *StateValue[T], fn func(T) T) {
 	if dst == nil || fn == nil {
 		panic("ggui: UI.Update requires non-nil dst and fn")
 	}
-	dst.Update(fn)
+	reactive.Update(dst, fn)
 }
 
 // Edit mutates st's model via fn and publishes the change.
@@ -313,7 +323,7 @@ func (u UI) Edit[M any](st *Store[M], fn func(*M)) {
 	if st == nil || fn == nil {
 		panic("ggui: UI.Edit requires non-nil store and fn")
 	}
-	st.Edit(fn)
+	reactive.Edit(st, fn)
 }
 
 // Post schedules fn to run on the UI thread with a fresh UI capability.
@@ -534,7 +544,7 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 	}
 	reactive.WithOwner(owner, func() {
 		var active *overlayEntry
-		OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			if active != nil {
 				cur := active
 				active = nil
@@ -542,8 +552,8 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 			}
 		})
 		reactive.Observe(func() {
-			want := open.Get()
-			UntrackDo(func() {
+			want := reactive.Get(open)
+			reactive.UntrackDo(func() {
 				if !want {
 					if active != nil {
 						cur := active
@@ -570,8 +580,8 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 					if active == entry {
 						active = nil
 					}
-					if Untrack(open.Get) {
-						open.Set(false)
+					if reactive.Peek(open) {
+						reactive.Set(open, false)
 					}
 				})
 				active = entry
@@ -623,7 +633,7 @@ func (b Build) Watch[T any](src Source[T], fn func(u UI, v T) Cleanup) {
 	}
 	reactive.WithOwner(owner, func() {
 		var cleanup Cleanup
-		OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			if cleanup != nil {
 				cleanup()
 				cleanup = nil
@@ -632,7 +642,7 @@ func (b Build) Watch[T any](src Source[T], fn func(u UI, v T) Cleanup) {
 		reactive.Observe(func() {
 			env, hasEnv := b.currentEnv()
 			v := withReadScoped(b.sc, env, hasEnv, envFn, nil, nil, func(r Read) T { return r.Get(src) })
-			UntrackDo(func() {
+			reactive.UntrackDo(func() {
 				if cleanup != nil {
 					cleanup()
 					cleanup = nil
@@ -652,7 +662,7 @@ func (b Build) OnCleanup(fn func()) {
 		panic("ggui: Build.OnCleanup requires a non-nil callback")
 	}
 	reactive.WithOwner(b.owner, func() {
-		OnCleanup(fn)
+		reactive.OnCleanup(fn)
 	})
 }
 
@@ -675,7 +685,7 @@ func (b Build) Store[M any](initial M) *Store[M] {
 // LiftEval defines a comparable Source[T] projection over a comparable value V
 // that reads reactive dependencies and Env through Read at evaluation time.
 type LiftEval[T any, V comparable] struct {
-	fn func(Read, V) T
+	fn func(any, V) T
 }
 
 // NewLift creates a LiftEval from fn. External packages use NewLift + Bind to
@@ -684,7 +694,12 @@ func NewLift[T any, V comparable](fn func(Read, V) T) *LiftEval[T, V] {
 	if fn == nil {
 		panic("ggui: NewLift requires a non-nil evaluator")
 	}
-	return &LiftEval[T, V]{fn: fn}
+	return &LiftEval[T, V]{fn: func(ctx any, v V) T {
+		if r, ok := ctx.(Read); ok {
+			return fn(r, v)
+		}
+		return withRead(currentEnv(), true, func(r Read) T { return fn(r, v) })
+	}}
 }
 
 // Bind returns a comparable Lifted[T, V] value bound to val.
@@ -692,34 +707,14 @@ func (e *LiftEval[T, V]) Bind(val V) Lifted[T, V] {
 	if e == nil {
 		panic("ggui: LiftEval.Bind called on nil evaluator")
 	}
-	return Lifted[T, V]{eval: e, val: val}
+	return Lifted[T, V]{reactive.Project(&e.fn, val)}
 }
 
 // Lifted is a comparable Source[T] produced by LiftEval.Bind.
-type Lifted[T any, V comparable] struct {
-	reactive.SourceSeal
-	eval *LiftEval[T, V]
-	val  V
-}
+type Lifted[T any, V comparable] struct{ projection[T, V] }
+type projection[T, V any] = reactive.Projection[T, V]
 
-func (l Lifted[T, V]) readIn(r Read) T {
-	if l.eval == nil {
-		panic("ggui: read of zero Lifted source")
-	}
-	return l.eval.fn(r, l.val)
-}
-
-func (l Lifted[T, V]) readAny(r Read) any { return l.readIn(r) }
-
-// Get evaluates the lifted source using the active environment.
-func (l Lifted[T, V]) Get() T {
-	return withRead(currentEnv(), true, func(r Read) T { return l.readIn(r) })
-}
-
-// GetAny returns the lifted value as any for generic formatting.
-func (l Lifted[T, V]) GetAny() any { return l.Get() }
-
-func (l Lifted[T, V]) isInvalidSource() bool { return l.eval == nil }
+func (l Lifted[T, V]) isInvalidSource() bool { return !l.Valid() }
 
 type liveEnvSnapshot struct {
 	env Env
@@ -740,7 +735,7 @@ func (w *envSyncWidget) Layout(c Constraints, env Env) Size {
 			w.hasEnv = true
 			w.lastRev = cur.rev
 			if sig := *w.envSig; sig != nil {
-				sig.Set(liveEnvSnapshot{env: cur, ok: true})
+				reactive.Set(sig, liveEnvSnapshot{env: cur, ok: true})
 			}
 		}
 	}
@@ -770,7 +765,7 @@ func buildWithLiveEnv(comp *ComponentWidget, setup func(b Build) Widget) Widget 
 				return a.ok == b.ok && a.env.rev == b.env.rev
 			})
 		}
-		snap := envSig.Get()
+		snap := reactive.Get(envSig)
 		return snap.env, snap.ok
 	}
 	markSync := func() { needsSync = true }
@@ -804,7 +799,7 @@ func (s Scope) MountBuildAs(id any, name string, envFn func() (Env, bool), build
 }
 
 // SetTo returns an Action that sets dst to v.
-func SetTo[T any](dst interface{ Set(T) }, v T) Action {
+func SetTo[T any](dst Binding[T], v T) Action {
 	if dst == nil {
 		panic("ggui: SetTo requires a non-nil target")
 	}
@@ -827,7 +822,7 @@ func ToggleOn(dst Binding[bool]) Action {
 		panic("ggui: ToggleOn requires a non-nil Binding")
 	}
 	return func(u UI) {
-		u.Set(dst, !reactive.Untrack(dst.Get))
+		u.Set(dst, !u.Peek(dst))
 	}
 }
 
@@ -837,4 +832,22 @@ func StoreAction[M any](s *Store[M], fn func(*M)) Action {
 		panic("ggui: StoreAction requires non-nil store and fn")
 	}
 	return func(u UI) { u.Edit(s, fn) }
+}
+
+// Add increments a numeric state.
+func (u UI) Add[N Number](s *StateValue[N], d N) { u.Update(s, func(n N) N { return n + d }) }
+
+// Toggle inverts a boolean binding.
+func (u UI) Toggle(s Binding[bool]) { u.Set(s, !u.Peek(s)) }
+
+// Append adds items to a new slice.
+func (u UI) Append[T any](s *StateValue[[]T], items ...T) {
+	u.tok.mustValid("UI")
+	reactive.Append(s, items...)
+}
+
+// Remove drops matching items without modifying the original slice.
+func (u UI) Remove[T any](s *StateValue[[]T], drop func(T) bool) {
+	u.tok.mustValid("UI")
+	reactive.Remove(s, drop)
 }

@@ -227,7 +227,7 @@ func TestSystemPowerSourceWatchBeforeReadAndSeededInAppSetup(t *testing.T) {
 
 	var seenInSetup PowerSource
 	a.Setup(func() {
-		seenInSetup = Untrack(SystemPowerSource().Get)
+		seenInSetup = reactive.Peek(SystemPowerSource())
 	})
 
 	runAppHooks(&appBeforeSetupHooks, a)
@@ -271,8 +271,8 @@ func TestSystemPowerSourceAsyncPlatformSkipsRedundantSyncRead(t *testing.T) {
 
 	emit(power.Battery)
 	a.runAppPosted()
-	if Untrack(src.Get) != PowerBattery {
-		t.Fatalf("SystemPowerSource = %v, want PowerBattery", Untrack(src.Get))
+	if reactive.Peek(src) != PowerBattery {
+		t.Fatalf("SystemPowerSource = %v, want PowerBattery", reactive.Peek(src))
 	}
 }
 
@@ -295,7 +295,7 @@ func TestSystemPowerSourceLifecycleAndProbeIsolation(t *testing.T) {
 	// Under a Probe: always returns PowerUnknown without reading/watching.
 	var probeSrc PowerSource
 	p := ProbeBuilder(func() Widget {
-		probeSrc = SystemPowerSource().Get()
+		probeSrc = reactive.Get(SystemPowerSource())
 		return sized(10, 10)
 	}, Sz(10, 10))
 	p.Frame()
@@ -309,8 +309,8 @@ func TestSystemPowerSourceLifecycleAndProbeIsolation(t *testing.T) {
 
 	// Before Run: returns PowerUnknown.
 	src := SystemPowerSource()
-	if Untrack(src.Get) != PowerUnknown {
-		t.Fatalf("before Run SystemPowerSource = %v, want PowerUnknown", Untrack(src.Get))
+	if reactive.Peek(src) != PowerUnknown {
+		t.Fatalf("before Run SystemPowerSource = %v, want PowerUnknown", reactive.Peek(src))
 	}
 
 	a := New(Config{}, func() Widget { return sized(10, 10) })
@@ -319,8 +319,8 @@ func TestSystemPowerSourceLifecycleAndProbeIsolation(t *testing.T) {
 
 	// BeforeSetup seeds synchronously and starts watcher.
 	onPowerAppBeforeSetup(a)
-	if Untrack(src.Get) != PowerAC {
-		t.Fatalf("after beforeSetup SystemPowerSource = %v, want PowerAC", Untrack(src.Get))
+	if reactive.Peek(src) != PowerAC {
+		t.Fatalf("after beforeSetup SystemPowerSource = %v, want PowerAC", reactive.Peek(src))
 	}
 	if emitSrc == nil {
 		t.Fatal("power source watcher did not start")
@@ -335,8 +335,8 @@ func TestSystemPowerSourceLifecycleAndProbeIsolation(t *testing.T) {
 	// Transition to Battery updates signal via postApp.
 	emitSrc(power.Battery)
 	a.runAppPosted()
-	if Untrack(src.Get) != PowerBattery {
-		t.Fatalf("after Battery transition = %v, want PowerBattery", Untrack(src.Get))
+	if reactive.Peek(src) != PowerBattery {
+		t.Fatalf("after Battery transition = %v, want PowerBattery", reactive.Peek(src))
 	}
 
 	// Normal running App.Close() stops watcher and resets to PowerUnknown.
@@ -345,7 +345,7 @@ func TestSystemPowerSourceLifecycleAndProbeIsolation(t *testing.T) {
 	if stops.Load() != 1 {
 		t.Fatalf("stops = %d, want 1", stops.Load())
 	}
-	if Untrack(src.Get) != PowerUnknown {
-		t.Fatalf("after running App.Close() = %v, want PowerUnknown", Untrack(src.Get))
+	if reactive.Peek(src) != PowerUnknown {
+		t.Fatalf("after running App.Close() = %v, want PowerUnknown", reactive.Peek(src))
 	}
 }

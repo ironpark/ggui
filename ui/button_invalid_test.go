@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -34,7 +35,7 @@ func TestButtonAndToggleInvalid(t *testing.T) {
 	if toggle != 1 {
 		t.Fatalf("an invalid toggle has its invalid state at %v, want 1", toggle)
 	}
-	bad.Set(true)
+	reactive.Set(bad, true)
 	p.Advance(0)
 	p.Advance(th.MotionFast / 2)
 	if button <= 0 || button >= 1 {
@@ -45,7 +46,7 @@ func TestButtonAndToggleInvalid(t *testing.T) {
 	if button != 1 {
 		t.Fatalf("the invalid state settled at %v, want 1", button)
 	}
-	bad.Set(false)
+	reactive.Set(bad, false)
 	p.Advance(0)
 	p.Advance(time.Second)
 	p.Advance(0)

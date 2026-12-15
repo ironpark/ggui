@@ -26,7 +26,7 @@ import (
 //	p := ggui.NewProbe(ui.Checkbox(on, "x"), ggui.Sz(200, 30))
 //	defer p.Close()
 //	p.Click(ggui.Pt(5, 5))
-//	// ggui.Untrack(on.Get) is now true
+//	// p.Read(on) is now true
 //
 // Every input method paints a frame first, as the runtime would have before
 // the event, and flushes effects afterwards. Effects that never settle
@@ -247,32 +247,32 @@ func (p *Probe) accentColorSignal() *StateValue[color.NRGBA] {
 // SetReducedMotion sets what SystemReducedMotion reports under p, notifying
 // reactive readers on the next Flush or Frame.
 func (p *Probe) SetReducedMotion(v bool) *Probe {
-	p.reducedMotionSignal().Set(v)
+	reactive.Set(p.reducedMotionSignal(), v)
 	return p
 }
 
 // SetHighContrast sets what SystemHighContrast reports under p, notifying
 // reactive readers on the next Flush or Frame.
 func (p *Probe) SetHighContrast(v bool) *Probe {
-	p.highContrastSignal().Set(v)
+	reactive.Set(p.highContrastSignal(), v)
 	return p
 }
 
 // SetAccentColor sets what SystemAccentColor reports under p, notifying
 // reactive readers on the next Flush or Frame. Zero A means unavailable.
 func (p *Probe) SetAccentColor(c color.NRGBA) *Probe {
-	p.accentColorSignal().Set(c)
+	reactive.Set(p.accentColorSignal(), c)
 	return p
 }
 
 // Env returns the probe's root environment without subscribing.
 func (p *Probe) Env() Env {
-	return Untrack(p.world().environment().Get)
+	return reactive.Peek(p.world().environment())
 }
 
 // SetEnv replaces the probe's root environment and invalidates layout.
 func (p *Probe) SetEnv(env Env) *Probe {
-	p.world().environment().Set(env)
+	reactive.Set(p.world().environment(), env)
 	return p
 }
 
@@ -834,7 +834,7 @@ const waitPoll = 2 * time.Millisecond
 // the end of it:
 //
 //	p.Tap("Save")
-//	if !p.WaitFor(func() bool { return !ggui.Peek(m.Saving) }, 2*time.Second) {
+//	if !p.WaitFor(func() bool { return !p.Read(m.Saving) }, 2*time.Second) {
 //		t.Fatal("the save never finished")
 //	}
 //
@@ -1102,3 +1102,39 @@ func (h probeHooks) painted() {
 		fn(fr)
 	}
 }
+
+// Do runs an action under the probe's root owner and environment.
+func (p *Probe) Do(fn Action) {
+	if fn == nil || p.closed {
+		return
+	}
+	prev := runningLoop()
+	defer func() {
+		if prev != nil {
+			setRunning(prev)
+		} else {
+			reactive.SetRunningLoop(nil)
+		}
+	}()
+	p.start()
+	setRunning(&p.frameLoop)
+	reactive.WithOwner(p.owner, func() { withUIEnv(p.owner, p.tryPost, p.Env(), true, fn) })
+}
+
+// Read returns a snapshot without subscribing the caller.
+func (p *Probe) Read[T any](src Source[T]) T {
+	var v T
+	p.Do(func(u UI) { v = u.Peek(src) })
+	return v
+}
+
+// Set writes a binding in the probe's UI turn.
+func (p *Probe) Set[T any](dst Binding[T], v T) { p.Do(SetTo(dst, v)) }
+
+// Update transforms a state in the probe's UI turn.
+func (p *Probe) Update[T any](dst *StateValue[T], fn func(T) T) {
+	p.Do(func(u UI) { u.Update(dst, fn) })
+}
+
+// Edit mutates the store and publishes its changes.
+func (p *Probe) Edit[M any](st *Store[M], fn func(*M)) { p.Do(StoreAction(st, fn)) }

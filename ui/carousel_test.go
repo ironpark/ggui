@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -30,20 +31,20 @@ func TestCarouselNavigationAndClipping(t *testing.T) {
 	}
 	p.Click(ggui.Pt(402, 120))
 	p.Advance(2 * time.Second)
-	if value.Get() != 1 || changes != 1 || math.Abs(c.offset-336) > .01 {
-		t.Fatalf("next: %d %d %f", value.Get(), changes, c.offset)
+	if reactive.Get(value) != 1 || changes != 1 || math.Abs(c.offset-336) > .01 {
+		t.Fatalf("next: %d %d %f", reactive.Get(value), changes, c.offset)
 	}
 	p.Click(ggui.Pt(200, 120))
 	p.Type(ggui.Mods{}, ggui.KeyEnd)
 	p.Advance(time.Second)
-	if value.Get() != 4 || c.CanNext() {
+	if reactive.Get(value) != 4 || c.CanNext() {
 		t.Fatal("end")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyHome)
-	if value.Get() != 0 {
+	if reactive.Get(value) != 0 {
 		t.Fatal("home")
 	}
-	value.Set(3)
+	reactive.Set(value, 3)
 	p.Frame()
 	p.Advance(2 * time.Second)
 	if math.Abs(c.offset-c.snaps[3]) > .01 {
@@ -395,18 +396,18 @@ func TestCarouselAssistiveActionsClampAndRespectDisabled(t *testing.T) {
 		{ggui.SemanticsAction{Kind: ggui.ActionPress}, false, 0},
 	}
 	for _, s := range steps {
-		if got := c.Act(s.act); got != s.ok || ggui.Untrack(value.Get) != s.want {
-			t.Fatalf("%+v: handled %v, slide %d; want %v, %d", s.act, got, ggui.Untrack(value.Get), s.ok, s.want)
+		if got := c.Act(s.act); got != s.ok || reactive.Peek(value) != s.want {
+			t.Fatalf("%+v: handled %v, slide %d; want %v, %d", s.act, got, reactive.Peek(value), s.ok, s.want)
 		}
 	}
-	value.Set(2)
+	reactive.Set(value, 2)
 	node, ok := p.Semantics().Find(ggui.RoleGroup, "Gallery")
 	if !ok || node.Value != "Slide 3 of 5" || node.Now != 2 || node.Max != 4 {
 		t.Fatalf("carousel node = %+v, want slide 3 of 5", node.Node)
 	}
 	c.Disabled(true)
 	p.Frame()
-	if c.Act(ggui.SemanticsAction{Kind: ggui.ActionIncrement}) || ggui.Untrack(value.Get) != 2 {
+	if c.Act(ggui.SemanticsAction{Kind: ggui.ActionIncrement}) || reactive.Peek(value) != 2 {
 		t.Fatal("a disabled carousel accepted an assistive action")
 	}
 }
@@ -456,17 +457,17 @@ func TestCarouselStandaloneNavigationButtons(t *testing.T) {
 		t.Fatalf("Next slide missing or disabled:\n%s", p.Semantics())
 	}
 	p.PerformAction(next.ID, ggui.SemanticsAction{Kind: ggui.ActionPress})
-	if ggui.Untrack(value.Get) != 1 {
-		t.Fatalf("pressing Next slide selected %d, want 1", ggui.Untrack(value.Get))
+	if reactive.Peek(value) != 1 {
+		t.Fatalf("pressing Next slide selected %d, want 1", reactive.Peek(value))
 	}
 	// Focused, a navigation button also forwards the carousel's arrow keys.
 	p.Tap("Next slide")
 	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
-	if got := ggui.Untrack(value.Get); got != 1 {
+	if got := reactive.Peek(value); got != 1 {
 		t.Fatalf("Tap then ArrowLeft left slide %d, want 1 (2 then back)", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnd)
-	if got := ggui.Untrack(value.Get); got != 3 {
+	if got := reactive.Peek(value); got != 3 {
 		t.Fatalf("End on the navigation button selected %d, want the last slide", got)
 	}
 	if n, _ := p.Semantics().Find(ggui.RoleButton, "Next slide"); !n.Disabled {

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
@@ -150,7 +151,7 @@ type QuestionnaireWidget struct {
 
 func Questionnaire(answers ggui.Binding[QuestionAnswers], items ...Question) *QuestionnaireWidget {
 	property.Require(answers, "chat.Questionnaire")
-	q := &QuestionnaireWidget{answers: answers, initial: cloneAnswers(ggui.Untrack(answers.Get)), revision: ggui.State(0), errors: map[string]string{}, externalErrors: map[string]string{}, focusChoice: -1}
+	q := &QuestionnaireWidget{answers: answers, initial: cloneAnswers(reactive.Peek(answers)), revision: ggui.State(0), errors: map[string]string{}, externalErrors: map[string]string{}, focusChoice: -1}
 	q.inter.Role = ggui.RoleGroup
 	q.inter.AutoKey()
 	q.localActive = ggui.State("")
@@ -198,7 +199,7 @@ func (q *QuestionnaireWidget) BindActive(v ggui.Binding[string]) *QuestionnaireW
 		return q
 	}
 	q.active = v
-	q.initialItem = ggui.Untrack(v.Get)
+	q.initialItem = reactive.Peek(v)
 	q.changed()
 	return q
 }
@@ -255,10 +256,10 @@ func (q *QuestionnaireWidget) Items(items ...Question) *QuestionnaireWidget {
 	for i := range q.items {
 		q.items[i].Choices = slices.Clone(q.items[i].Choices)
 	}
-	if q.localActive != nil && q.active == q.localActive && ggui.Untrack(q.localActive.Get) == "" {
+	if q.localActive != nil && q.active == q.localActive && reactive.Peek(q.localActive) == "" {
 		for _, item := range q.items {
 			if !item.Disabled {
-				q.localActive.Set(item.Name)
+				reactive.Set(q.localActive, item.Name)
 				q.initialItem = item.Name
 				break
 			}
@@ -274,7 +275,7 @@ func (q *QuestionnaireWidget) SetItems(items ...Question) *QuestionnaireWidget {
 }
 func (q *QuestionnaireWidget) changed() {
 	if q.revision != nil {
-		ggui.Add(q.revision, 1)
+		reactive.Add(q.revision, 1)
 	}
 }
 func (q *QuestionnaireWidget) enabled() []int {
@@ -290,7 +291,7 @@ func (q *QuestionnaireWidget) current() int {
 	if q.active == nil {
 		return -1
 	}
-	name := ggui.Untrack(q.active.Get)
+	name := reactive.Peek(q.active)
 	first := -1
 	for i, item := range q.items {
 		if !item.Disabled {
@@ -305,7 +306,7 @@ func (q *QuestionnaireWidget) current() int {
 	return first
 }
 func (q *QuestionnaireWidget) answer(item Question) QuestionAnswer {
-	a := ggui.Untrack(q.answers.Get)[item.Name]
+	a := reactive.Peek(q.answers)[item.Name]
 
 	selected := a.Values
 	a.Values = nil
@@ -345,9 +346,9 @@ func (q *QuestionnaireWidget) Status(name string) QuestionStatus {
 }
 func (q *QuestionnaireWidget) store(item Question, a QuestionAnswer) {
 	before := q.Status(item.Name)
-	all := cloneAnswers(ggui.Untrack(q.answers.Get))
+	all := cloneAnswers(reactive.Peek(q.answers))
 	all[item.Name] = a
-	q.answers.Set(all)
+	reactive.Set(q.answers, all)
 	delete(q.errors, item.Name)
 	delete(q.externalErrors, item.Name)
 	q.changed()
@@ -384,8 +385,8 @@ func (q *QuestionnaireWidget) move(i int) {
 		return
 	}
 	name := q.items[i].Name
-	if name != ggui.Untrack(q.active.Get) {
-		q.active.Set(name)
+	if name != reactive.Peek(q.active) {
+		reactive.Set(q.active, name)
 		if q.onItem != nil {
 			q.onItem(name)
 		}
@@ -466,10 +467,10 @@ func (q *QuestionnaireWidget) Submit() bool {
 	return true
 }
 func (q *QuestionnaireWidget) Reset() {
-	q.answers.Set(cloneAnswers(q.initial))
+	reactive.Set(q.answers, cloneAnswers(q.initial))
 	clear(q.errors)
 	clear(q.externalErrors)
-	q.active.Set(q.initialItem)
+	reactive.Set(q.active, q.initialItem)
 	q.pendingFocus = true
 	q.changed()
 }
@@ -539,9 +540,9 @@ func (e *questionEmpty) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 func (q *QuestionnaireWidget) build() ggui.Widget {
-	q.revision.Get()
-	q.answers.Get()
-	q.active.Get()
+	reactive.Get(q.revision)
+	reactive.Get(q.answers)
+	reactive.Get(q.active)
 	q.choices = nil
 	q.input = nil
 	q.inputItem = ""
@@ -638,7 +639,8 @@ func (q *QuestionnaireWidget) choiceRows(item Question) []ggui.Widget {
 // field holds text, or with Ctrl or Cmd; an arrow leaves an empty field for
 // the choices.
 func (q *QuestionnaireWidget) answerInput(item Question) *questionInput {
-	q.input = ui.TextField(questionTextBinding{q, item}).Name(item.InputLabel).Placeholder(item.Placeholder)
+	binding := questionTextBinding{q, item}
+	q.input = ui.TextField(reactive.Bind(binding.get, binding.set)).Name(item.InputLabel).Placeholder(item.Placeholder)
 	q.inputItem = item.Name
 	q.input.Input().Key(childKey{ownerOf(&q.inter, q), questionInputKey(item.Name)})
 	q.input.OnKey(func(ev ggui.KeyEvent) bool {
@@ -764,8 +766,8 @@ type questionTextBinding struct {
 	item Question
 }
 
-func (b questionTextBinding) Get() string { b.q.answers.Get(); return b.q.answer(b.item).Text }
-func (b questionTextBinding) Set(s string) {
+func (b questionTextBinding) get() string { reactive.Get(b.q.answers); return b.q.answer(b.item).Text }
+func (b questionTextBinding) set(s string) {
 	a := b.q.answer(b.item)
 	a.Text = s
 	a.Skipped = false
@@ -1081,7 +1083,7 @@ func (e *questionError) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Active detaches navigation from its reader and selects a local question.
 func (q *QuestionnaireWidget) Active(v string) *QuestionnaireWidget {
-	q.localActive.Set(v)
+	reactive.Set(q.localActive, v)
 	q.initialItem = v
 	return q.BindActive(q.localActive)
 }

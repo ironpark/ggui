@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -29,7 +30,7 @@ func Checkbox(checked ggui.Binding[bool], label string) *CheckboxWidget {
 	if label != "" {
 		c.label = widget.Text(label)
 	}
-	c.onTap = func() { setChanged(checked, !ggui.Untrack(checked.Get), c.onChange) }
+	c.onTap = func() { setChanged(checked, !reactive.Peek(checked), c.onChange) }
 	return c
 }
 
@@ -76,11 +77,11 @@ func (c *CheckboxWidget) Describe() ggui.SemanticsNode {
 	n := ggui.SemanticsNode{
 		Role:     ggui.RoleCheckbox,
 		Name:     c.inter.SemanticName(),
-		Checked:  ggui.Tri(ggui.Untrack(c.checked.Get)),
+		Checked:  ggui.Tri(reactive.Peek(c.checked)),
 		Disabled: c.inter.IsInert(),
 		Actions:  ggui.ActionPress | ggui.ActionFocus,
 	}
-	if c.mixed != nil && ggui.Untrack(c.mixed.Get) {
+	if c.mixed != nil && reactive.Peek(c.mixed) {
 		n.Checked = ggui.TriMixed
 	}
 	return n
@@ -100,8 +101,8 @@ var checkSlot = ggui.NewSlot[*ggui.Motion]("checkbox fill")
 func (c *CheckboxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := &c.theme
 	box := c.paint(dst, r, c)
-	on := ggui.Untrack(c.checked.Get)
-	mixed := c.mixed != nil && ggui.Untrack(c.mixed.Get)
+	on := reactive.Peek(c.checked)
+	mixed := c.mixed != nil && reactive.Peek(c.mixed)
 	radius := t.ControlSize / 4
 	invalid := c.invalidAmount(dst, box)
 	// The surface and the border ease to Primary as shadcn's

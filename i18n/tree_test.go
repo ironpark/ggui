@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/i18n"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -58,22 +59,22 @@ func TestATextFollowsTheLanguageWithoutARebuild(t *testing.T) {
 	if env.Language() != "ko" || env.Direction() != ggui.DirLTR {
 		t.Errorf("Env language %q direction %v, want ko, left to right", env.Language(), env.Direction())
 	}
-	lang.Set("ja")
+	reactive.Set(lang, "ja")
 	p.Frame()
 	if !shown(p, "新しいサンドボックス") || shown(p, "새 샌드박스") {
 		t.Errorf("the switch did not reach the text:\n%s", p.Semantics())
 	}
-	lang.Set("ar")
+	reactive.Set(lang, "ar")
 	p.Frame()
 	if !shown(p, "صندوق جديد") || env.Language() != "ar" || env.Direction() != ggui.DirRTL {
 		t.Errorf("Arabic: language %q direction %v\n%s", env.Language(), env.Direction(), p.Semantics())
 	}
-	lang.Set("")
+	reactive.Set(lang, "")
 	p.Frame()
 	if !shown(p, "New sandbox") || env.Language() != "" || env.Direction() != ggui.DirLTR {
 		t.Errorf("reset to source: language %q direction %v\n%s", env.Language(), env.Direction(), p.Semantics())
 	}
-	preview.Set("ko")
+	reactive.Set(preview, "ko")
 	p.Frame()
 	if !shown(p, "종료") {
 		t.Errorf("the inner switch did not reach its text:\n%s", p.Semantics())
@@ -107,7 +108,7 @@ func TestProvideAndWatchTranslateEffectsAndTree(t *testing.T) {
 	if title != "종료" || !shown(p, "새 샌드박스") {
 		t.Fatalf("installed: title %q\n%s", title, p.Semantics())
 	}
-	lang.Set("ja")
+	reactive.Set(lang, "ja")
 	p.Frame()
 	if title != "終了" || !shown(p, "新しいサンドボックス") {
 		t.Errorf("after the switch: title %q\n%s", title, p.Semantics())
@@ -179,7 +180,7 @@ func TestSinceAndSinceOfAdvanceWithProbeClockInTextf(t *testing.T) {
 	}
 
 	// Mutating the SinceOf source updates immediately.
-	ts.Set(base.Add(60 * time.Minute)) // equals current clock -> "just now"
+	reactive.Set(ts, base.Add(60*time.Minute)) // equals current clock -> "just now"
 	p.Frame()
 	if !shown(p, "Dynamic: just now") {
 		t.Fatalf("after ts.Set(now):\n%s", p.Semantics())
@@ -204,8 +205,8 @@ func TestTextfSubtreeIsolationWithoutCurrentEnvLeakage(t *testing.T) {
 	if !shown(p, "A: [새 샌드박스]") || !shown(p, "B: [新しいサンドボックス]") {
 		t.Fatalf("initial subtrees:\n%s", p.Semantics())
 	}
-	langA.Set("ja")
-	langB.Set("ko")
+	reactive.Set(langA, "ja")
+	reactive.Set(langB, "ko")
 	p.Frame()
 	if !shown(p, "A: [新しいサンドボックス]") || !shown(p, "B: [새 샌드박스]") {
 		t.Fatalf("after swap:\n%s", p.Semantics())

@@ -3,6 +3,8 @@ package ggui
 import (
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestIdleMotionPausesAndResumesDecorativeTimelineAndPaced(t *testing.T) {
@@ -17,7 +19,7 @@ func TestIdleMotionPausesAndResumesDecorativeTimelineAndPaced(t *testing.T) {
 			return FromFuncs(
 				func(c Constraints, _ Env) Size { return c.Constrain(Sz(40, 40)) },
 				func(dst *Canvas, r Rect) {
-					_ = tl.Get()
+					_ = reactive.Get(tl)
 				},
 			)
 		}, Sz(40, 40))
@@ -34,7 +36,7 @@ func TestIdleMotionPausesAndResumesDecorativeTimelineAndPaced(t *testing.T) {
 			fr := p.Step(50 * time.Millisecond)
 			if !fr.Next && fr.Wake.IsZero() {
 				stopped = true
-				pausedAt = Peek(tl)
+				pausedAt = reactive.Peek(tl)
 				break
 			}
 		}
@@ -50,7 +52,7 @@ func TestIdleMotionPausesAndResumesDecorativeTimelineAndPaced(t *testing.T) {
 		if fr.Next || !fr.Wake.IsZero() {
 			t.Fatalf("still idle frame asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
 		}
-		if got := Peek(tl); got != pausedAt {
+		if got := reactive.Peek(tl); got != pausedAt {
 			t.Fatalf("progress moved while paused: got %v, want %v", got, pausedAt)
 		}
 
@@ -61,7 +63,7 @@ func TestIdleMotionPausesAndResumesDecorativeTimelineAndPaced(t *testing.T) {
 			t.Fatal("decorative timeline did not resume on user input")
 		}
 		p.Step(50 * time.Millisecond)
-		if got := Peek(tl); got == pausedAt {
+		if got := reactive.Peek(tl); got == pausedAt {
 			t.Fatalf("resumed timeline did not advance from %v", pausedAt)
 		}
 	})
@@ -78,7 +80,7 @@ func TestIdleMotionPausesAndResumesDecorativeTimelineAndPaced(t *testing.T) {
 				func(c Constraints, _ Env) Size { return c.Constrain(Sz(40, 40)) },
 				func(dst *Canvas, r Rect) {
 					_, _ = PacedDecorative(33 * time.Millisecond)
-					_ = finite.Get()
+					_ = reactive.Get(finite)
 				},
 			)
 		}, Sz(40, 40))
@@ -94,8 +96,8 @@ func TestIdleMotionPausesAndResumesDecorativeTimelineAndPaced(t *testing.T) {
 				break
 			}
 		}
-		if Peek(finite) != 1 {
-			t.Fatalf("finite timeline progress = %v, want 1 (unpaused by IdleMotion)", Peek(finite))
+		if reactive.Peek(finite) != 1 {
+			t.Fatalf("finite timeline progress = %v, want 1 (unpaused by IdleMotion)", reactive.Peek(finite))
 		}
 		// Now that finite finished and window is unfocused, PacedDecorative wakes nothing.
 		fr := p.Step(50 * time.Millisecond)

@@ -580,7 +580,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 		return false
 	}
 	logical := w.logicalSize(screen)
-	if w.stateChanged() || Untrack(w.viewport.Get) != logical {
+	if w.stateChanged() || reactive.Peek(w.viewport) != logical {
 		framestats.Refuse("state changed")
 		return false
 	}

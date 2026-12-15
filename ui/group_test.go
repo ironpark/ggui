@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/widget"
@@ -23,12 +24,12 @@ func TestButtonGroupVerticalStacksAndNamesTheToolbar(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleToolbar, "Clipboard"); !ok {
 		t.Fatalf("no toolbar named Clipboard:\n%s", p.Semantics())
 	}
-	name.Set("Edit")
+	reactive.Set(name, "Edit")
 	if _, ok := p.Semantics().Find(ggui.RoleToolbar, "Edit"); !ok {
 		t.Fatal("the toolbar's name did not follow its reader")
 	}
 	group.Name("Fixed")
-	name.Set("Ignored")
+	reactive.Set(name, "Ignored")
 	if _, ok := p.Semantics().Find(ggui.RoleToolbar, "Fixed"); !ok {
 		t.Fatal("Name did not detach the reader")
 	}
@@ -66,13 +67,13 @@ func TestToggleGroupVerticalMovesWithUpAndDown(t *testing.T) {
 		{ggui.KeyHome, "a"},
 		{ggui.KeyEnd, "c"},
 	} {
-		was := ggui.Untrack(value.Get)
+		was := reactive.Peek(value)
 		p.Type(ggui.Mods{}, step.key)
-		if got := ggui.Untrack(value.Get); got != was {
+		if got := reactive.Peek(value); got != was {
 			t.Fatalf("%v alone changed the choice to %q", step.key, got)
 		}
 		p.Type(ggui.Mods{}, ggui.KeySpace)
-		if got := ggui.Untrack(value.Get); got != step.want {
+		if got := reactive.Peek(value); got != step.want {
 			t.Fatalf("after %v and Space the group chose %q, want %q", step.key, got, step.want)
 		}
 	}
@@ -98,8 +99,8 @@ func TestToggleGroupOptionalClearsOnASecondPress(t *testing.T) {
 	defer p.Close()
 	p.Tap("kept b")
 	p.Tap("cleared b")
-	if kept.Get() != "b" || cleared.Get() != "" {
-		t.Fatalf("a second press: kept=%q cleared=%q, want b and none", kept.Get(), cleared.Get())
+	if reactive.Get(kept) != "b" || reactive.Get(cleared) != "" {
+		t.Fatalf("a second press: kept=%q cleared=%q, want b and none", reactive.Get(kept), reactive.Get(cleared))
 	}
 	if n, ok := p.Semantics().Find(ggui.RoleRadio, "cleared b"); !ok || n.Checked == ggui.TriOn {
 		t.Fatal("the cleared option is still marked")
@@ -107,13 +108,13 @@ func TestToggleGroupOptionalClearsOnASecondPress(t *testing.T) {
 	// The keyboard stays on the option it pressed: Space chooses it again,
 	// and once more clears it.
 	p.Type(ggui.Mods{}, ggui.KeySpace)
-	if cleared.Get() != "b" {
-		t.Fatalf("Space on the cleared option chose %q, want b", cleared.Get())
+	if reactive.Get(cleared) != "b" {
+		t.Fatalf("Space on the cleared option chose %q, want b", reactive.Get(cleared))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	p.Type(ggui.Mods{}, ggui.KeyArrowLeft, ggui.KeySpace)
-	if cleared.Get() != "a" {
-		t.Fatalf("Enter, Left, Space chose %q, want a", cleared.Get())
+	if reactive.Get(cleared) != "a" {
+		t.Fatalf("Enter, Left, Space chose %q, want a", reactive.Get(cleared))
 	}
 	if want := []string{"", "b", "", "a"}; len(changes) != len(want) {
 		t.Fatalf("OnChange saw %q, want %q", changes, want)
@@ -144,7 +145,7 @@ func TestToggleGroupIcons(t *testing.T) {
 		t.Fatalf("widths with icon %v, label alone %v, icon alone %v", widths[0], widths[1], widths[2])
 	}
 	p.Tap("list")
-	if ggui.Peek(value) != "list" {
-		t.Fatalf("value %q", ggui.Peek(value))
+	if reactive.Peek(value) != "list" {
+		t.Fatalf("value %q", reactive.Peek(value))
 	}
 }

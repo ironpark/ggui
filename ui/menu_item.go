@@ -4,6 +4,7 @@ import (
 	"image/color"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -173,7 +174,7 @@ func (it *menuItemWidget) BindChecked(r ggui.Readable[bool]) *menuItemWidget {
 
 // isChecked reports whether the row shows its check mark.
 func (it *menuItemWidget) isChecked() bool {
-	return it.checked != nil && ggui.Untrack(it.checked.Get)
+	return it.checked != nil && reactive.Peek(it.checked)
 }
 
 // Describe implements ggui.Describer: whether a checkable row is checked

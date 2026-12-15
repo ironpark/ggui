@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/internal/platform/notify"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestProbeRecordsNotifications(t *testing.T) {
@@ -61,7 +62,7 @@ func TestProbeClickNotificationRunsHandlersOnTheUIThread(t *testing.T) {
 	p := ProbeBuilder(func() Widget {
 		CurrentHost().OnNotification(func(r NotificationResponse) {
 			got = append(got, r)
-			read.Set(r.Data) // a write a handler off the UI thread could not make
+			reactive.Set(read, r.Data) // a write a handler off the UI thread could not make
 		})
 		return sized(10, 10)
 	}, Sz(10, 10))
@@ -75,8 +76,8 @@ func TestProbeClickNotificationRunsHandlersOnTheUIThread(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("responses %+v, want %+v", got, want)
 	}
-	if Untrack(read.Get) != "chat/43" {
-		t.Fatalf("the handler's write is %q", Untrack(read.Get))
+	if reactive.Peek(read) != "chat/43" {
+		t.Fatalf("the handler's write is %q", reactive.Peek(read))
 	}
 	if len(p.Notifications()) != 0 {
 		t.Fatalf("clicked notifications stay: %+v", p.Notifications())

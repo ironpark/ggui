@@ -5,6 +5,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 type probeMeasureWidget struct {
@@ -70,17 +72,17 @@ func TestProbeLiveComputationsAndAssertCleanClose(t *testing.T) {
 	watchVal := 0
 
 	p := ProbeApp(func() Widget {
-		Effect(func() Cleanup {
-			_ = n.Get()
+		reactive.Effect(func() Cleanup {
+			_ = reactive.Get(n)
 			effectRuns++
 			return nil
 		})
-		Watch(n, func(v int) {
+		reactive.Watch(n, func(v int) {
 			watchVal = v
 		})
 		return Component(func(Build) Widget {
-			Effect(func() Cleanup {
-				_ = n.Get()
+			reactive.Effect(func() Cleanup {
+				_ = reactive.Get(n)
 				return nil
 			})
 			return &probeMeasureWidget{natural: Sz(50, 20)}

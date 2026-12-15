@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -32,7 +33,7 @@ func TestButtonShortcutPressesAndLabelsTheTooltip(t *testing.T) {
 	if !shown[label] || !shown["Undo last change"] {
 		t.Errorf("the tooltip shows %v, want its text and %q", shown, label)
 	}
-	disabled.Set(true)
+	reactive.Set(disabled, true)
 	p.Frame()
 	p.Key("cmd+z")
 	if undos != 1 {
@@ -84,8 +85,8 @@ func TestTabsHeaderAndTooltip(t *testing.T) {
 		t.Fatalf("the badge is %v and the tabs %v wide; want the custom header, badge included", badge.size, tabs.labelSize)
 	}
 	p.Tap("Test")
-	if ggui.Untrack(sel.Get) != 1 {
-		t.Fatalf("selected %d after clicking Test", ggui.Untrack(sel.Get))
+	if reactive.Peek(sel) != 1 {
+		t.Fatalf("selected %d after clicking Test", reactive.Peek(sel))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyTab) // focus the strip
 	p.Frame()

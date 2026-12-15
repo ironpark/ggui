@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -84,7 +85,7 @@ func TestSelectKeyboardRevealsOverflowOption(t *testing.T) {
 		t.Fatal("keyboard-highlighted option is offscreen")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if ggui.Untrack(value.Get) != "eight" {
+	if reactive.Peek(value) != "eight" {
 		t.Fatal("keyboard did not select last option")
 	}
 }
@@ -110,7 +111,7 @@ func TestSelectionControlsOwnOptionSnapshots(t *testing.T) {
 				p.Tap("Choice")
 			}
 			p.Tap("Alpha")
-			if got := ggui.Untrack(value.Get); got != "Alpha" {
+			if got := reactive.Peek(value); got != "Alpha" {
 				t.Fatalf("picked %q from caller-mutated options; want Alpha", got)
 			}
 		})

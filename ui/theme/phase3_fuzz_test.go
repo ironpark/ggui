@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/ui/theme"
 )
@@ -98,11 +99,11 @@ func FuzzThemeResolveAndClockJump(f *testing.F) {
 		defer p.Close()
 		p.Frame()
 
-		tw.Set(100)
-		sp.Set(100)
+		reactive.Set(tw, 100)
+		reactive.Set(sp, 100)
 		if reduced {
-			if ggui.Peek(tw) != 100 || ggui.Peek(sp) != 100 {
-				t.Fatalf("reduced motion did not snap immediately: tw=%v sp=%v", ggui.Peek(tw), ggui.Peek(sp))
+			if reactive.Peek(tw) != 100 || reactive.Peek(sp) != 100 {
+				t.Fatalf("reduced motion did not snap immediately: tw=%v sp=%v", reactive.Peek(tw), reactive.Peek(sp))
 			}
 		}
 
@@ -120,12 +121,12 @@ func FuzzThemeResolveAndClockJump(f *testing.F) {
 			case 4:
 				dt = time.Nanosecond
 			case 5:
-				tw.Set(float64(b))
-				sp.Set(float64(b))
+				reactive.Set(tw, float64(b))
+				reactive.Set(sp, float64(b))
 				dt = 50 * time.Millisecond
 			}
 			p.Advance(dt)
-			vTw, vSp, vTl := ggui.Peek(tw), ggui.Peek(sp), ggui.Peek(tl)
+			vTw, vSp, vTl := reactive.Peek(tw), reactive.Peek(sp), reactive.Peek(tl)
 			if math.IsNaN(vTw) || math.IsInf(vTw, 0) ||
 				math.IsNaN(vSp) || math.IsInf(vSp, 0) ||
 				math.IsNaN(vTl) || math.IsInf(vTl, 0) {

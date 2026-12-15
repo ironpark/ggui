@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -123,19 +124,19 @@ func (c *CalendarWidget) normalizedDates(v []time.Time) []time.Time {
 // uses it to follow external selection changes; interaction callers untrack it.
 func (c *CalendarWidget) selectionAnchor() time.Time {
 	if c.rangeValue != nil {
-		return c.normalizedRange(c.rangeValue.Get()).Start
+		return c.normalizedRange(reactive.Get(c.rangeValue)).Start
 	}
 	if c.multipleValue != nil {
 		// The earliest date, without sorting a copy of them all to find it.
 		var first time.Time
-		for _, t := range c.multipleValue.Get() {
+		for _, t := range reactive.Get(c.multipleValue) {
 			if d := c.date(t); !t.IsZero() && (first.IsZero() || d.Before(first)) {
 				first = d
 			}
 		}
 		return first
 	}
-	return c.date(c.value.Get())
+	return c.date(reactive.Get(c.value))
 }
 
 // calendarMark is a day's part in the selection.
@@ -184,25 +185,25 @@ func (c *CalendarWidget) resolveSelection() {
 	s.start, s.end, s.dates = time.Time{}, time.Time{}, s.dates[:0]
 	switch {
 	case c.rangeValue != nil:
-		v := c.normalizedRange(ggui.Untrack(c.rangeValue.Get))
+		v := c.normalizedRange(reactive.Peek(c.rangeValue))
 		s.start, s.end = v.Start, v.End
 		if s.end.IsZero() {
 			s.end = s.start
 		}
 	case c.multipleValue != nil:
-		for _, t := range ggui.Untrack(c.multipleValue.Get) {
+		for _, t := range reactive.Peek(c.multipleValue) {
 			if !t.IsZero() {
 				s.dates = append(s.dates, c.date(t))
 			}
 		}
 	default:
-		s.start = c.date(ggui.Untrack(c.value.Get))
+		s.start = c.date(reactive.Peek(c.value))
 		s.end = s.start
 	}
 }
 
 func (c *CalendarWidget) chooseMultiple(day time.Time) {
-	dates := c.normalizedDates(ggui.Untrack(c.multipleValue.Get))
+	dates := c.normalizedDates(reactive.Peek(c.multipleValue))
 	i := slices.IndexFunc(dates, func(t time.Time) bool { return t.Equal(day) })
 	if i >= 0 {
 		minimum := c.minSelected
@@ -220,7 +221,7 @@ func (c *CalendarWidget) chooseMultiple(day time.Time) {
 		dates = append(dates, day)
 		slices.SortFunc(dates, func(a, b time.Time) int { return a.Compare(b) })
 	}
-	c.multipleValue.Set(slices.Clone(dates))
+	reactive.Set(c.multipleValue, slices.Clone(dates))
 	if c.onMultipleChange != nil {
 		c.onMultipleChange(slices.Clone(dates))
 	}
@@ -232,7 +233,7 @@ func calendarNights(start, end time.Time) int {
 	return int((b.Unix() - a.Unix()) / 86400)
 }
 func (c *CalendarWidget) chooseRange(day time.Time) {
-	current := c.normalizedRange(ggui.Untrack(c.rangeValue.Get))
+	current := c.normalizedRange(reactive.Peek(c.rangeValue))
 	next, ok := c.pickRange(current, day)
 	if !ok {
 		return
@@ -241,7 +242,7 @@ func (c *CalendarWidget) chooseRange(day time.Time) {
 	if next.Start.Equal(current.Start) && next.End.Equal(current.End) {
 		return
 	}
-	c.rangeValue.Set(next)
+	reactive.Set(c.rangeValue, next)
 	if c.onRangeChange != nil {
 		c.onRangeChange(next)
 	}

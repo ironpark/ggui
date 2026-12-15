@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/widget"
 )
@@ -77,25 +78,25 @@ func TestSelectionPropertySnapshotsAndBindingReplacement(t *testing.T) {
 			p.Frame()
 			w.bind(b)
 			p.Frame()
-			a.Set([]string{"old"})
+			reactive.Set(a, []string{"old"})
 			p.Frame()
 			if w.values()[0] != "a" {
 				t.Fatal("old source still connected")
 			}
-			b.Set([]string{"b", "c", "c"})
+			reactive.Set(b, []string{"b", "c", "c"})
 			p.Frame()
 			if strings.Join(w.labels(), ",") != "B,C,C" {
 				t.Fatal("replacement source not tracked")
 			}
 			w.set([]string{"b", "c", "c"})
-			b.Set([]string{"ignored"})
+			reactive.Set(b, []string{"ignored"})
 			p.Frame()
 			if strings.Join(w.values(), ",") != "b,c,c" {
 				t.Fatal("equal literal did not detach")
 			}
 			w.set(nil)
 			p.Frame()
-			if len(w.values()) != 0 || value.Get() != "missing" || changes != 0 {
+			if len(w.values()) != 0 || reactive.Get(value) != "missing" || changes != 0 {
 				t.Fatal("list replacement wrote selection")
 			}
 		})
@@ -122,7 +123,7 @@ func TestRadiosKeepDuplicateOccurrenceIdentityAndFocus(t *testing.T) {
 	p.Press(b.Center())
 	w.Options([]string{"c"})
 	p.Release(b.Center())
-	if value.Get() != "a" {
+	if reactive.Get(value) != "a" {
 		t.Fatal("removed radio completed an old press")
 	}
 }
@@ -138,19 +139,19 @@ func TestToggleOptionsRejectStaleSegmentsAndKeepFocus(t *testing.T) {
 	old := toggleSegment[string]{g: w, i: 0, version: w.optionsVersion}
 	w.Options([]string{"c", "d"})
 	p.Frame()
-	if old.Act(ggui.SemanticsAction{Kind: ggui.ActionSelect}) || value.Get() != "a" {
+	if old.Act(ggui.SemanticsAction{Kind: ggui.ActionSelect}) || reactive.Get(value) != "a" {
 		t.Fatal("old segment selected replacement")
 	}
 	if !old.Describe().Disabled {
 		t.Fatal("old segment exposes active semantics")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight, ggui.KeyArrowRight, ggui.KeySpace)
-	if value.Get() != "c" {
-		t.Fatal("group keyboard focus lost or absent selection mishandled", value.Get())
+	if reactive.Get(value) != "c" {
+		t.Fatal("group keyboard focus lost or absent selection mishandled", reactive.Get(value))
 	}
 	w.Options(nil)
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight, ggui.KeyEnter)
-	if value.Get() != "c" {
+	if reactive.Get(value) != "c" {
 		t.Fatal("empty group changed selection")
 	}
 }
@@ -189,13 +190,13 @@ func TestCompositeNamesUseSameTargetsAndDetach(t *testing.T) {
 			p := ggui.NewProbe(ggui.Cached(widget), ggui.Sz(400, 200))
 			defer p.Close()
 			p.Frame()
-			source.Set("second")
+			reactive.Set(source, "second")
 			p.Frame()
 			if name() != "second" {
 				t.Fatal("name did not reach semantic target", name())
 			}
 			literal("second")
-			source.Set("ignored")
+			reactive.Set(source, "ignored")
 			p.Frame()
 			if name() != "second" {
 				t.Fatal("literal name did not detach", name())
@@ -327,7 +328,7 @@ func TestAccessibleNameValueDetachesAndBumpsOnce(t *testing.T) {
 			}
 
 			// Reactive update through reader.
-			reader.Set("Updated")
+			reactive.Set(reader, "Updated")
 			open(p)
 			if _, ok := p.Semantics().Find(tc.role, "Updated"); !ok {
 				t.Fatalf("name did not follow reader update to %q:\n%s", "Updated", p.Semantics())
@@ -340,7 +341,7 @@ func TestAccessibleNameValueDetachesAndBumpsOnce(t *testing.T) {
 			if got := props.Version(); got != v+1 {
 				t.Fatalf("Name(sameValue) version = %d, want %d (single bump)", got, v+1)
 			}
-			reader.Set("StaleAfterSame")
+			reactive.Set(reader, "StaleAfterSame")
 			open(p)
 			if _, ok := p.Semantics().Find(tc.role, "Updated"); !ok {
 				t.Fatalf("Name(sameValue) did not detach reader:\n%s", p.Semantics())
@@ -379,7 +380,7 @@ func TestAccessibleNameValueDetachesAndBumpsOnce(t *testing.T) {
 			if got := props.Version(); got != v+1 {
 				t.Fatalf("Name(differentValue) after BindName bumped version from %d to %d, want %d (single bump)", v, got, v+1)
 			}
-			reader2.Set("StaleAfterDiff")
+			reactive.Set(reader2, "StaleAfterDiff")
 			open(p)
 			if _, ok := p.Semantics().Find(tc.role, "Fixed"); !ok {
 				t.Fatalf("Name(differentValue) did not apply:\n%s", p.Semantics())
@@ -460,7 +461,7 @@ func TestBreadcrumbAndButtonGroupEmptyNameVsDefault(t *testing.T) {
 		if got := b.props.Version(); got != v+1 {
 			t.Fatalf("Name(\"\") detaching empty reader version = %d, want %d", got, v+1)
 		}
-		sig.Set("Ignored")
+		reactive.Set(sig, "Ignored")
 		if _, ok := p.Semantics().Find(ggui.RoleGroup, "Ignored"); ok {
 			t.Fatalf("detached reader updated breadcrumb name:\n%s", p.Semantics())
 		}

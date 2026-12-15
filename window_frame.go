@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/idlemem"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/wdfx"
 	"github.com/ironpark/ggwd"
 )
@@ -53,7 +54,7 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 // has just become hidden and should stop waking altogether.
 func (w *Window) scheduleFrame(window *ggwd.Window, next bool, wake time.Time) {
 	w.stopWakeTimer()
-	if !w.Visible() || Untrack(w.state.Get) == WindowMinimized {
+	if !w.Visible() || reactive.Peek(w.state) == WindowMinimized {
 		// Hidden or minimized windows are not shown on screen: do not keep
 		// firing animation timers or requesting frames until Show / restore.
 		// Still expire timed overlays (e.g. toasts) on schedule via posted UI
@@ -78,7 +79,7 @@ func (w *Window) expireHiddenOverlays() {
 			return
 		}
 		w.overlays.expire(w.world().frame.raw())
-		if !w.Visible() || Untrack(w.state.Get) == WindowMinimized {
+		if !w.Visible() || reactive.Peek(w.state) == WindowMinimized {
 			w.scheduleFrame(nil, false, time.Time{})
 		}
 	})

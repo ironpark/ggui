@@ -246,7 +246,7 @@ const scrollSlack = 0.5
 
 func (s *ScrollWidget) position() float64 {
 	if s.bound != nil {
-		return ggui.Untrack(s.bound.Get)
+		return reactive.Peek(s.bound)
 	}
 	return s.offset
 }
@@ -256,7 +256,7 @@ func (s *ScrollWidget) scrollTo(v float64) {
 	v = xutil.Clamp(v, 0, s.maxOffset())
 	s.contain(v != s.position() || v != s.laidAt, func() {
 		if s.bound != nil {
-			s.bound.Set(v)
+			reactive.Set(s.bound, v)
 		} else if v != s.offset {
 			s.offset = v
 			reactive.RequestLayout() // what a virtualized child shows depends on it
@@ -933,7 +933,7 @@ func (s *ScrollWidget) jumpTo(v float64) {
 		return
 	}
 	if s.bound != nil {
-		s.bound.Set(v)
+		reactive.Set(s.bound, v)
 	} else {
 		s.offset = v
 	}

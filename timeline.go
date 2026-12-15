@@ -23,7 +23,7 @@ import (
 // When the application's environment asks for reduced motion (SetEnv with
 // ReducedMotionKey), Play and Reverse land on their end at once.
 type TimelineValue struct {
-	reactive.SourceSeal
+	source[float64]
 	w         *world     // whose frames step it, from creation
 	owner     *frameLoop // owning window's loop for per-window IdleMotion isolation
 	sig       *StateValue[float64]
@@ -50,8 +50,9 @@ type TimelineValue struct {
 // create it in setup.
 func Timeline(d time.Duration) *TimelineValue {
 	tl := &TimelineValue{w: boundWorld(), owner: runningLoop(), sig: State(0.0), duration: d, dir: 1}
+	tl.source = reactive.Reader(tl.get)
 	if reactive.CurrentOwner() != nil {
-		OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			tl.disposed = true
 			tl.setRunning(false)
 			if tl.w != nil {
@@ -65,7 +66,7 @@ func Timeline(d time.Duration) *TimelineValue {
 func (tl *TimelineValue) setRunning(v bool) {
 	tl.running = v
 	if tl.runningSig != nil {
-		tl.runningSig.Set(v)
+		reactive.Set(tl.runningSig, v)
 	}
 }
 
@@ -120,15 +121,12 @@ func (tl *TimelineValue) OnDone(fn func()) *TimelineValue { tl.done = append(tl.
 
 // Get returns the progress, from zero to one, and subscribes the running
 // Effect.
-func (tl *TimelineValue) Get() float64 {
+func (tl *TimelineValue) get() float64 {
 	if tl.running {
 		tl.resolveWorld()
 	}
-	return tl.sig.Get()
+	return reactive.Get(tl.sig)
 }
-
-// GetAny returns the progress as any and subscribes, for Sprintf.
-func (tl *TimelineValue) GetAny() any { return tl.Get() }
 
 // Running reports whether the timeline is playing, without subscribing.
 func (tl *TimelineValue) Running() bool { return tl.running }
@@ -163,7 +161,7 @@ func (tl *TimelineValue) Seek(p float64) {
 		return
 	}
 	tl.Stop()
-	tl.sig.Set(xutil.Clamp(p, 0, 1))
+	reactive.Set(tl.sig, xutil.Clamp(p, 0, 1))
 }
 
 func (tl *TimelineValue) run(dir float64) {
@@ -177,7 +175,7 @@ func (tl *TimelineValue) run(dir float64) {
 		tl.finish()
 		return
 	}
-	p := Untrack(tl.sig.Get)
+	p := reactive.Peek(tl.sig)
 	if p == end {
 		p = 1 - end
 	}
@@ -224,7 +222,7 @@ func (tl *TimelineValue) step(now time.Time) bool {
 		// finite timeline) mid-run: land on the end as run does, rather than
 		// loop for ever.
 		tl.setRunning(false)
-		tl.sig.Set(tl.end())
+		reactive.Set(tl.sig, tl.end())
 		tl.finish()
 		return false
 	}
@@ -237,12 +235,12 @@ func (tl *TimelineValue) step(now time.Time) bool {
 		left := (end - tl.from) * tl.dir // the part of the run still ahead
 		elapsed := max(float64(now.Sub(tl.start))/d, 0)
 		if elapsed < left {
-			tl.sig.Set(tl.from + tl.dir*elapsed)
+			reactive.Set(tl.sig, tl.from+tl.dir*elapsed)
 			return true
 		}
 		if tl.left == 0 {
 			tl.setRunning(false)
-			tl.sig.Set(end)
+			reactive.Set(tl.sig, end)
 			tl.finish()
 			return false
 		}
@@ -255,7 +253,7 @@ func (tl *TimelineValue) step(now time.Time) bool {
 		if tl.left > 0 {
 			tl.left--
 		}
-		tl.sig.Set(end) // what a done callback reads
+		reactive.Set(tl.sig, end) // what a done callback reads
 		tl.finish()
 		if !tl.running || tl.start.IsZero() {
 			// A done callback stopped it, or played it again from where it
@@ -306,7 +304,8 @@ func (tl *TimelineValue) nextCycle(end float64, now time.Time) {
 // Interval returns the timeline's progress through the stretch from begin
 // to end, eased by e: zero before it, one after. See the package Interval.
 func (tl *TimelineValue) Interval(begin, end float64, e Easing) Readable[float64] {
-	return mapped[float64, float64]{src: tl, fn: Interval(begin, end, e)}
+	fn := Interval(begin, end, e)
+	return reactive.Reader(func() float64 { return fn(reactive.Get(tl)) })
 }
 
 // Stagger returns the progress of item i of n, eased by e, when each item
@@ -327,22 +326,10 @@ func (tl *TimelineValue) Stagger(i, n int, span float64, e Easing) Readable[floa
 	return tl.Interval(begin, begin+span, e)
 }
 
-// mapped reads src through fn on every Get. Interval and Interpolate
-// return one rather than a Map, which is a memo: that needs an owner and
-// runs eagerly, and these are built anywhere and read once per frame.
-type mapped[T, U any] struct {
-	reactive.SourceSeal
-	src Readable[T]
-	fn  func(T) U
-}
-
-func (m mapped[T, U]) Get() U      { return m.fn(m.src.Get()) }
-func (m mapped[T, U]) GetAny() any { return m.Get() }
-
 // Interpolate returns the value lerp gives between from and to at progress
 // p: a Readable to bind a widget's property to, so it moves as p does.
 //
 //	box.BindWidth(ggui.Interpolate(tl, 40.0, 240.0, ggui.LerpFloat))
 func Interpolate[T any](p Readable[float64], from, to T, lerp func(a, b T, t float64) T) Readable[T] {
-	return mapped[float64, T]{src: p, fn: func(t float64) T { return lerp(from, to, t) }}
+	return reactive.Reader(func() T { return lerp(from, to, reactive.Get(p)) })
 }

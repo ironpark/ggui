@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // The tests here are of the widgets that paint their child through one of
@@ -124,15 +125,15 @@ func TestTransformBindingsAndZeroScale(t *testing.T) {
 	if len(tg.taps()) != 1 {
 		t.Fatal("untransformed child missed")
 	}
-	dx.Set(ggui.Pt(50.0, 0.0))
-	scale.Set(2)
+	reactive.Set(dx, ggui.Pt(50.0, 0.0))
+	reactive.Set(scale, 2)
 	p.Frame()
 	p.Click(ggui.Pt(85, 35))
 	taps := tg.taps()
 	if len(taps) != 2 || !samePt(taps[1], ggui.Pt(17.5, 17.5)) {
 		t.Fatalf("taps %v; want the second at (17.5, 17.5) after scaling and moving", taps)
 	}
-	scale.Set(0)
+	reactive.Set(scale, 0)
 	p.Frame()
 	p.Click(ggui.Pt(50, 0))
 	if len(tg.taps()) != 2 {
@@ -173,7 +174,7 @@ func TestOpacityFadesWithoutChangingLayoutOrInput(t *testing.T) {
 	if w.shown != 1 || p.Layers() != 0 {
 		t.Fatalf("opacity %v with %d layers; want 1, clamped, and no layer", w.shown, p.Layers())
 	}
-	level.Set(0.25)
+	reactive.Set(level, 0.25)
 	p.Draw(img)
 	if w.shown != 0.25 || p.Layers() != 1 {
 		t.Fatalf("opacity %v with %d layers; want 0.25 through one layer", w.shown, p.Layers())
@@ -461,7 +462,7 @@ func TestSelectableTextInAPinnedStickyHeader(t *testing.T) {
 	p := ggui.NewProbe(Scroll(Column(a)).BindOffset(offset), ggui.Sz(200, 100))
 	defer p.Close()
 	p.Frame()
-	offset.Set(120)
+	reactive.Set(offset, 120)
 	p.Frame()
 	if !a.Pinned() {
 		t.Fatal("header did not pin")
@@ -493,7 +494,7 @@ func BenchmarkRotatingTransformFrame(b *testing.B) {
 	defer p.Close()
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {
-		angle.Set(float64(i%64) * 0.1)
+		reactive.Set(angle, float64(i%64)*0.1)
 		p.Frame()
 	}
 }

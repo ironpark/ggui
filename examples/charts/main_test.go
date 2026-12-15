@@ -16,11 +16,11 @@ func TestCharts(t *testing.T) {
 
 	p.Tap("Replay")
 	p.Tap("Replay")
-	if got := ggui.Peek(m.Generation); got != 2 {
+	if got := p.Read(m.Generation); got != 2 {
 		t.Fatalf("generation after two replays = %d, want 2", got)
 	}
 	p.Tap("Dark theme")
-	if !ggui.Peek(m.Dark) {
+	if !p.Read(m.Dark) {
 		t.Fatal("dark theme switch did not flip the signal")
 	}
 	if _, ok := p.Find("Chart example"); !ok {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -127,7 +128,7 @@ func (s *SliderWidget) OnCommit(fn func(float64)) *SliderWidget { s.onCommit = f
 
 func (s *SliderWidget) commit() {
 	if s.onCommit != nil {
-		s.onCommit(ggui.Untrack(s.value.Get))
+		s.onCommit(reactive.Peek(s.value))
 	}
 }
 
@@ -162,7 +163,7 @@ func (s *SliderWidget) Describe() ggui.SemanticsNode {
 		Name:     s.inter.SemanticName(),
 		Min:      min(s.min, s.max),
 		Max:      max(s.min, s.max),
-		Now:      ggui.Untrack(s.value.Get),
+		Now:      reactive.Peek(s.value),
 		Disabled: s.inter.IsInert(),
 		Actions:  ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue | ggui.ActionFocus,
 	}
@@ -177,9 +178,9 @@ func (s *SliderWidget) Act(a ggui.SemanticsAction) bool {
 	step := sliderKeyStep(s.step, s.min, s.max)
 	switch a.Kind {
 	case ggui.ActionIncrement:
-		s.set(ggui.Untrack(s.value.Get) + step)
+		s.set(reactive.Peek(s.value) + step)
 	case ggui.ActionDecrement:
-		s.set(ggui.Untrack(s.value.Get) - step)
+		s.set(reactive.Peek(s.value) - step)
 	case ggui.ActionSetValue:
 		s.set(a.Num)
 	default:
@@ -211,7 +212,7 @@ func (s *SliderWidget) fraction() float64 {
 	if s.max == s.min {
 		return 0
 	}
-	return clamp((ggui.Untrack(s.value.Get)-s.min)/(s.max-s.min), 0, 1)
+	return clamp((reactive.Peek(s.value)-s.min)/(s.max-s.min), 0, 1)
 }
 
 func (s *SliderWidget) geometry() sliderGeometry {
@@ -284,7 +285,7 @@ func (s *SliderWidget) HandleKey(ev ggui.KeyEvent) {
 	default:
 		return
 	}
-	s.set(ggui.Untrack(s.value.Get) + step)
+	s.set(reactive.Peek(s.value) + step)
 	s.commit()
 }
 

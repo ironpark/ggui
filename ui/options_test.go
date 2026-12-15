@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -42,24 +43,24 @@ func TestOptionsUpdateOpenControlWithoutWritingSelection(t *testing.T) {
 			w.options(options)
 			options[0] = "Mutated"
 			p.Frame()
-			if !w.popup.IsOpen() || value.Get() != "Alpha" || changes != 0 {
+			if !w.popup.IsOpen() || reactive.Get(value) != "Alpha" || changes != 0 {
 				t.Fatal("option update closed popup or changed selection")
 			}
 			if _, ok := p.Find("Alpha"); ok {
 				t.Fatal("removed option remains interactive")
 			}
 			p.Tap("Gamma")
-			if value.Get() != "Gamma" || changes != 1 || w.popup.IsOpen() {
+			if reactive.Get(value) != "Gamma" || changes != 1 || w.popup.IsOpen() {
 				t.Fatal("new option did not select its snapshot value")
 			}
 			p.Tap("Choice")
 			w.options(nil)
 			p.Frame()
-			if !w.popup.IsOpen() || value.Get() != "Gamma" || changes != 1 {
+			if !w.popup.IsOpen() || reactive.Get(value) != "Gamma" || changes != 1 {
 				t.Fatal("empty options changed selection or closed popup")
 			}
 			p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
-			if value.Get() != "Gamma" || changes != 1 {
+			if reactive.Get(value) != "Gamma" || changes != 1 {
 				t.Fatal("empty options accepted a selection")
 			}
 		})
@@ -84,17 +85,17 @@ func TestBindOptionsLastSettingWinsInsideCaches(t *testing.T) {
 				}
 			}
 			assertOption("First")
-			source.Set([]string{"Alpha", "Second"})
+			reactive.Set(source, []string{"Alpha", "Second"})
 			assertOption("Second")
 			w.options([]string{"Alpha", "Static"})
 			assertOption("Static")
-			source.Set([]string{"Ignored"})
+			reactive.Set(source, []string{"Ignored"})
 			assertOption("Static")
 			replacement := ggui.State([]string{"Replacement"})
 			w.bind(replacement)
 			assertOption("Replacement")
 			w.options([]string{"Replacement"})
-			replacement.Set([]string{"Detached"})
+			reactive.Set(replacement, []string{"Detached"})
 			assertOption("Replacement")
 			if _, ok := p.Find("Detached"); ok {
 				t.Fatal("literal options did not detach")
@@ -141,7 +142,7 @@ func TestSelectOptionsResizeCachedTrigger(t *testing.T) {
 	source := ggui.State([]string{"a"})
 	w.BindOptions(source)
 	before = find(t, p, ggui.RoleSelect, "Choice").Rect.Size.W
-	source.Set([]string{"a", "A longer option published through the bound source"})
+	reactive.Set(source, []string{"a", "A longer option published through the bound source"})
 	after = find(t, p, ggui.RoleSelect, "Choice").Rect.Size.W
 	if after <= before {
 		t.Fatal("bound options did not invalidate the cached trigger's width")
@@ -158,13 +159,13 @@ func TestSelectOptionsResetKeyboardHighlightToValue(t *testing.T) {
 	p.Type(ggui.Mods{}, ggui.KeyArrowUp)
 	w.Options([]string{"Gamma", "Beta", "Delta"})
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if value.Get() != "Beta" {
+	if reactive.Get(value) != "Beta" {
 		t.Fatal("replacement reused stale keyboard index")
 	}
 	p.Tap("Choice")
 	w.Options([]string{"Gamma", "Delta"})
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
-	if value.Get() != "Gamma" {
+	if reactive.Get(value) != "Gamma" {
 		t.Fatal("absent selection did not start navigation at the first option")
 	}
 }
@@ -189,7 +190,7 @@ func TestComboboxOptionsKeepSearchQueryAndFocus(t *testing.T) {
 		t.Fatal("query was not applied to new options")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
-	if value.Get() != "Beet" {
+	if reactive.Get(value) != "Beet" {
 		t.Fatal("search lost keyboard focus or navigation did not use new matches")
 	}
 }
@@ -227,25 +228,19 @@ func TestRepeatedOptionConfigurationSettles(t *testing.T) {
 	}
 }
 
-// A function-valued field makes the reader non-comparable, while its Get
-// still participates in tracking through the signal it reads.
-type optionReader struct{ read func() []string }
-
-func (r optionReader) Get() []string { return r.read() }
-
 func TestBindOptionsSupportsCustomNonComparableReaders(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{"select", "combobox"} {
 		t.Run(kind, func(t *testing.T) {
 			source := ggui.State([]string{"Alpha"})
-			reader := optionReader{source.Get}
+			reader := reactive.Reader(func() []string { return reactive.Get(source) })
 			w := makeOptionControl(kind, ggui.State("Alpha"), nil)
 			w.bind(reader)
 			w.bind(reader) // must not compare non-comparable interfaces with ==
 			p := ggui.NewProbe(ggui.Cached(widget.Column(w)), ggui.Sz(400, 350))
 			defer p.Close()
 			p.Tap("Choice")
-			source.Set([]string{"Beta"})
+			reactive.Set(source, []string{"Beta"})
 			if _, ok := p.Find("Beta"); !ok {
 				t.Fatal("custom reader's signal dependency was not tracked under cache")
 			}
@@ -270,7 +265,7 @@ func TestOptionsReplacementCancelsPressOnRemovedRow(t *testing.T) {
 			p.Press(row.Center())
 			w.options([]string{"Gamma", "Delta"})
 			p.Release(row.Center())
-			if value.Get() != "Alpha" || !w.popup.IsOpen() {
+			if reactive.Get(value) != "Alpha" || !w.popup.IsOpen() {
 				t.Fatal("release selected a replacement row the user never pressed")
 			}
 		})

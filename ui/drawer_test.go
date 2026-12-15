@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -13,7 +14,7 @@ func TestDrawerDismissesOnScrimAndReturnsFocus(t *testing.T) {
 	open := ggui.State(false)
 	closed := 0
 	d := ui.Drawer(ui.DrawerBottom, widget.Text("Content")).Name("Details").Extent(200).OnDismiss(func() { closed++ })
-	p := ggui.NewProbe(presentOverlay(open, d, ui.Button("Show", func(ggui.UI) { open.Set(true) })), ggui.Sz(400, 300))
+	p := ggui.NewProbe(presentOverlay(open, d, ui.Button("Show", func(ggui.UI) { reactive.Set(open, true) })), ggui.Sz(400, 300))
 	defer p.Close()
 	p.Key("tab", "enter")
 	p.Frame()
@@ -23,8 +24,8 @@ func TestDrawerDismissesOnScrimAndReturnsFocus(t *testing.T) {
 	}
 	p.Click(ggui.Pt(10, 10)) // scrim above bottom drawer
 	p.Frame()
-	if ggui.Peek(open) || closed != 1 {
-		t.Fatalf("dismiss open=%v closed=%d", ggui.Peek(open), closed)
+	if reactive.Peek(open) || closed != 1 {
+		t.Fatalf("dismiss open=%v closed=%d", reactive.Peek(open), closed)
 	}
 	p.Move(ggui.Pt(0, 0))
 	if n, ok := p.Semantics().Focused(); !ok || n.Name != "Show" {
@@ -43,11 +44,11 @@ func TestDrawerNonDismissibleStillClosesOnEscape(t *testing.T) {
 	p := openSheet(t, open, d)
 	p.Click(ggui.Pt(10, 10))
 	p.Frame()
-	if !ggui.Peek(open) {
+	if !reactive.Peek(open) {
 		t.Fatal("non-dismissible drawer closed on scrim click")
 	}
 	p.Key("escape")
-	if ggui.Peek(open) {
+	if reactive.Peek(open) {
 		t.Fatal("Escape did not close drawer")
 	}
 }

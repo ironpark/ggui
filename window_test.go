@@ -90,17 +90,17 @@ func TestAsyncDeliversOnTheUIThread(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	started := make(chan struct{})
-	p.Post(func() {
-		Async(func(context.Context) (string, error) { <-started; return "done", nil }, func(s string, _ error) { result.Set(s) })
+	p.Do(func(u UI) {
+		u.Async(started, func(_ context.Context, ready chan struct{}) (string, error) { <-ready; return "done", nil }, func(u UI, s string, _ error) { u.Set(result, s) })
 	})
 	p.Frame()
 	close(started)
 	deadline := time.Now().Add(2 * time.Second)
-	for Untrack(result.Get) == "" && time.Now().Before(deadline) {
+	for reactive.Peek(result) == "" && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 		p.Frame()
 	}
-	if got := Untrack(result.Get); got != "done" {
+	if got := reactive.Peek(result); got != "done" {
 		t.Fatalf("result = %q", got)
 	}
 }
@@ -148,14 +148,14 @@ func TestWindowReadablesStartFromTheConfig(t *testing.T) {
 	a := New(Config{Width: 320, Height: 240, Maximized: true, Unfocused: true}, func() Widget { return sized(0, 0) })
 	defer a.Close()
 	w := a.MainWindow()
-	if Untrack(w.Focused().Get) || Untrack(w.Viewport().Get) != Sz(320, 240) || Untrack(w.State().Get) != WindowMaximized {
+	if reactive.Peek(w.Focused()) || reactive.Peek(w.Viewport()) != Sz(320, 240) || reactive.Peek(w.State()) != WindowMaximized {
 		t.Fatalf("focused %v, viewport %v, state %v; want unfocused, 320x240, maximized",
-			Untrack(w.Focused().Get), Untrack(w.Viewport().Get), Untrack(w.State().Get))
+			reactive.Peek(w.Focused()), reactive.Peek(w.Viewport()), reactive.Peek(w.State()))
 	}
 	b := New(Config{}, func() Widget { return sized(0, 0) })
 	defer b.Close()
 	bw := b.MainWindow()
-	if !Untrack(bw.Focused().Get) || Untrack(bw.State().Get) != WindowNormal {
+	if !reactive.Peek(bw.Focused()) || reactive.Peek(bw.State()) != WindowNormal {
 		t.Fatal("a window configured with nothing does not start focused and normal")
 	}
 }
@@ -255,7 +255,7 @@ func TestWindowStateFollowsTheStateEvents(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.runPosted()
-		if got := Untrack(w.State().Get); got != c.want {
+		if got := reactive.Peek(w.State()); got != c.want {
 			t.Errorf("after a WindowStateEvent of %d, state %v; want %v", c.from, got, c.want)
 		}
 	}
@@ -481,8 +481,8 @@ func TestAppSetupOutlivesMainWindowUntilAppClose(t *testing.T) {
 	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
 	a.Setup(func() {
 		post = UIThread()
-		Watch(src, func(v int) { seen = v })
-		OnCleanup(func() { cleaned = true })
+		reactive.Watch(src, func(v int) { seen = v })
+		reactive.OnCleanup(func() { cleaned = true })
 	})
 	w2, err := a.OpenWindow(Config{Title: "second", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
 	if err != nil {
@@ -502,7 +502,7 @@ func TestAppSetupOutlivesMainWindowUntilAppClose(t *testing.T) {
 	// and UIThread captured in App.Setup must route onto the surviving window.
 	postRan := false
 	post(func() { postRan = true })
-	src.Set(7)
+	reactive.Set(src, 7)
 	w2.runPosted()
 	w2.settle(Sz(80, 60))
 	if !postRan {
@@ -568,7 +568,7 @@ func TestAppSetupDoesNotReenterAndShortCircuitsOnCloseOrQuit(t *testing.T) {
 	cleaned, secondRan := false, false
 	b := New(Config{Title: "close-in-setup"}, func() Widget { return sized(10, 10) })
 	b.Setup(func() {
-		OnCleanup(func() { cleaned = true })
+		reactive.OnCleanup(func() { cleaned = true })
 		b.Close()
 		if !cleaned {
 			t.Error("App.Close inside Setup did not run already-registered OnCleanup before returning")
@@ -604,7 +604,7 @@ func TestAppSetupSupportsResourceAndDebounced(t *testing.T) {
 	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
 	a.Setup(func() {
 		deb = Debounced(query, 20*time.Millisecond)
-		res = Resource(deb.Get, func(_ context.Context, q string) (string, error) {
+		res = Resource(func(r Read) string { return r.Get(deb) }, func(_ context.Context, q string) (string, error) {
 			loaded <- struct{}{}
 			return "res:" + q, nil
 		})
@@ -626,29 +626,29 @@ func TestAppSetupSupportsResourceAndDebounced(t *testing.T) {
 		t.Fatal("initial App.Setup Resource load did not start")
 	}
 	deadline := time.Now().Add(2 * time.Second)
-	for Untrack(res.Get).Status != Ready && time.Now().Before(deadline) {
+	for reactive.Peek(res).Status != Ready && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 		a.MainWindow().runPosted()
 		a.MainWindow().settle(Sz(80, 60))
 	}
-	if got := Untrack(res.Get); got.Status != Ready || got.Value != "res:a" {
+	if got := reactive.Peek(res); got.Status != Ready || got.Value != "res:a" {
 		t.Fatalf("initial Resource = %+v, want Ready res:a", got)
 	}
 
 	// Close main window and trigger Debounced -> Resource on surviving window.
 	a.MainWindow().Close()
-	query.Set("b")
+	reactive.Set(query, "b")
 	w2.settle(Sz(80, 60))
-	if !Untrack(deb.Pending) {
+	if !reactive.Untrack(deb.Pending) {
 		t.Fatal("Debounced should be pending after query change")
 	}
 	deadline = time.Now().Add(2 * time.Second)
-	for Untrack(res.Get).Value != "res:b" && time.Now().Before(deadline) {
+	for reactive.Peek(res).Value != "res:b" && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 		w2.runPosted()
 		w2.settle(Sz(80, 60))
 	}
-	if got := Untrack(res.Get); got.Status != Ready || got.Value != "res:b" {
+	if got := reactive.Peek(res); got.Status != Ready || got.Value != "res:b" {
 		t.Fatalf("after main window closed, Resource = %+v, want Ready res:b", got)
 	}
 }
@@ -660,10 +660,10 @@ func TestAppCloseCleanupRunsInAppWorldAndRestoresRunningLoop(t *testing.T) {
 
 	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
 	a.Setup(func() {
-		setEnv(Untrack(useEnv).With(key, 7))
-		OnCleanup(func() {
-			seenInCleanup, _ = Untrack(useEnv).Get(key)
-			setEnv(Untrack(useEnv).With(key, 8))
+		setEnv(reactive.Untrack(useEnv).With(key, 7))
+		reactive.OnCleanup(func() {
+			seenInCleanup, _ = reactive.Untrack(useEnv).Get(key)
+			setEnv(reactive.Untrack(useEnv).With(key, 8))
 		})
 	})
 	a.startSetup()
@@ -673,7 +673,7 @@ func TestAppCloseCleanupRunsInAppWorldAndRestoresRunningLoop(t *testing.T) {
 	if seenInCleanup != 7 {
 		t.Fatalf("cleanup read env key = %d, want 7 (app world)", seenInCleanup)
 	}
-	if got, _ := Untrack(useEnv).Get(key); got != 0 {
+	if got, _ := reactive.Untrack(useEnv).Get(key); got != 0 {
 		t.Fatalf("app cleanup leaked env key = %d into Base world, want 0", got)
 	}
 }
@@ -701,7 +701,7 @@ func TestAppPostedClosingCurrentWindowRebindsSurvivingHostAndWorld(t *testing.T)
 	)
 	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
 	a.Setup(func() {
-		setEnv(Untrack(useEnv).With(envKey, 9))
+		setEnv(reactive.Untrack(useEnv).With(envKey, 9))
 		post = UIThread()
 	})
 	w2, err := a.OpenWindow(Config{Title: "second", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
@@ -716,8 +716,8 @@ func TestAppPostedClosingCurrentWindowRebindsSurvivingHostAndWorld(t *testing.T)
 	post(func() { a.MainWindow().Close() })
 	post(func() {
 		gotHost = CurrentHost()
-		gotEnv, _ = Untrack(useEnv).Get(envKey)
-		setEnv(Untrack(useEnv).With(envKey, 11))
+		gotEnv, _ = reactive.Untrack(useEnv).Get(envKey)
+		setEnv(reactive.Untrack(useEnv).With(envKey, 11))
 	})
 	setRunning(&a.MainWindow().frameLoop)
 	a.MainWindow().runPosted()
@@ -728,7 +728,7 @@ func TestAppPostedClosingCurrentWindowRebindsSurvivingHostAndWorld(t *testing.T)
 	if gotEnv != 9 {
 		t.Fatalf("useEnv after closing current window = %d, want 9 (app world)", gotEnv)
 	}
-	if baseEnv, _ := Untrack(useEnv).Get(envKey); baseEnv != 0 && runningLoop() == nil {
+	if baseEnv, _ := reactive.Untrack(useEnv).Get(envKey); baseEnv != 0 && runningLoop() == nil {
 		t.Fatalf("Base world polluted with %d", baseEnv)
 	}
 
@@ -758,17 +758,17 @@ func TestAppDrainUpdatesAllSurvivingWindowsAndWantsFrame(t *testing.T) {
 	a := New(Config{Title: "main", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
 	a.Setup(func() {
 		post = UIThread()
-		Watch(sig, func(v int) { appSeen = v })
+		reactive.Watch(sig, func(v int) { appSeen = v })
 	})
 	a.MainWindow().Setup(func() {
-		Watch(sig, func(v int) { w1Seen = v })
+		reactive.Watch(sig, func(v int) { w1Seen = v })
 	})
 	w2, err := a.OpenWindow(Config{Title: "second", Width: 80, Height: 60}, func() Widget { return sized(10, 10) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	w2.Setup(func() {
-		Watch(sig, func(v int) { w2Seen = v })
+		reactive.Watch(sig, func(v int) { w2Seen = v })
 	})
 	defer a.Close()
 
@@ -780,7 +780,7 @@ func TestAppDrainUpdatesAllSurvivingWindowsAndWantsFrame(t *testing.T) {
 	w2.settle(Sz(80, 60))
 
 	// App-posted signal change must mark wantsFrame true and catchUp BOTH windows on drain.
-	post(func() { sig.Set(42) })
+	post(func() { reactive.Set(sig, 42) })
 	if !a.MainWindow().wantsFrame(false) {
 		t.Fatal("wantsFrame ignored pending app-posted work")
 	}
@@ -794,7 +794,7 @@ func TestAppDrainUpdatesAllSurvivingWindowsAndWantsFrame(t *testing.T) {
 	// App-posted callback that closes w1 AND mutates sig must still flush App.Setup & w2.
 	post(func() {
 		a.MainWindow().Close()
-		sig.Set(77)
+		reactive.Set(sig, 77)
 	})
 	if err := a.drain(); err != nil {
 		t.Fatal(err)
@@ -819,7 +819,7 @@ func TestAppCloseDisposesDebouncedAfterForeignUIGoroutineStops(t *testing.T) {
 	go func() {
 		defer close(done)
 		a.MainWindow().beginFrame()
-		src.Set(1)
+		reactive.Set(src, 1)
 		_ = a.MainWindow().settle(Sz(80, 60))
 	}()
 	<-done
@@ -847,16 +847,16 @@ func TestTrapStackPrunesDeadMiddleEntriesWithoutLeaking(t *testing.T) {
 		func(c Constraints, _ Env) Size { return c.Constrain(Sz(200, 120)) },
 		func(dst *Canvas, r Rect) {
 			dst.Paint(pageBtn, Rct(Pt(0, 0), Sz(40, 20)))
-			if Untrack(outerOpen.Get) {
+			if reactive.Peek(outerOpen) {
 				dst.Overlay(func(dst *Canvas) {
-					dst.FocusTrap("outer", func() { outerOpen.Set(false) }, func(dst *Canvas) {
+					dst.FocusTrap("outer", func() { reactive.Set(outerOpen, false) }, func(dst *Canvas) {
 						dst.Paint(outerBtn, Rct(Pt(20, 20), Sz(40, 20)))
 					})
 				})
 			}
-			if Untrack(innerOpen.Get) {
+			if reactive.Peek(innerOpen) {
 				dst.Overlay(func(dst *Canvas) {
-					dst.FocusTrap("inner", func() { innerOpen.Set(false) }, func(dst *Canvas) {
+					dst.FocusTrap("inner", func() { reactive.Set(innerOpen, false) }, func(dst *Canvas) {
 						dst.Paint(innerBtn, Rct(Pt(40, 40), Sz(40, 20)))
 					})
 				})
@@ -869,18 +869,18 @@ func TestTrapStackPrunesDeadMiddleEntriesWithoutLeaking(t *testing.T) {
 	p.Frame()
 
 	for range 20 {
-		outerOpen.Set(true)
+		reactive.Set(outerOpen, true)
 		p.Move(Pt(0, 0)) // dispatch runs updateTrap
-		innerOpen.Set(true)
+		reactive.Set(innerOpen, true)
 		p.Move(Pt(0, 0))
 		// Close outer while inner stays open.
-		outerOpen.Set(false)
+		reactive.Set(outerOpen, false)
 		p.Move(Pt(0, 0))
 		if got := len(p.input.trapStack); got != 1 {
 			t.Fatalf("trapStack leaked dead outer entry: len=%d, want 1", got)
 		}
 		// Close inner: focus must return to pageBtn.
-		innerOpen.Set(false)
+		reactive.Set(innerOpen, false)
 		p.Move(Pt(0, 0))
 	}
 	pagePressed = 0

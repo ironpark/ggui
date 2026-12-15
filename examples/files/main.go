@@ -38,17 +38,19 @@ func newModel() *model {
 // accept takes a drop: every file it carries joins the list. A file dropped
 // in a browser has no path, so the name stands in for it.
 func (m *model) accept(ev ggui.DropEvent) {
-	for _, f := range ev.Files {
-		name := f.Path
-		if name == "" {
-			name = f.Name
+	ggui.RunAction(func(u ggui.UI) {
+		for _, f := range ev.Files {
+			name := f.Path
+			if name == "" {
+				name = f.Name
+			}
+			if f.Dir {
+				name += string(filepath.Separator)
+			}
+			u.Append(m.Files, name)
 		}
-		if f.Dir {
-			name += string(filepath.Separator)
-		}
-		ggui.Append(m.Files, name)
-	}
-	m.Status.Set(fmt.Sprintf("Dropped %d item(s).", len(ev.Files)))
+		u.Set(m.Status, fmt.Sprintf("Dropped %d item(s).", len(ev.Files)))
+	})
 }
 
 var images = []platform.FileFilter{
@@ -79,22 +81,26 @@ func (m *model) save() {
 // report folds a dialog's answer into the list and the status line. A
 // cancel is not an error to the user, only nothing to do.
 func (m *model) report(err error, paths ...string) {
-	switch {
-	case errors.Is(err, platform.ErrCanceled):
-		m.Status.Set("Canceled.")
-	case errors.Is(err, platform.ErrUnsupported):
-		m.Status.Set("No file dialog on this platform.")
-	case err != nil:
-		m.Status.Set("Dialog failed: " + err.Error())
-	default:
-		ggui.Append(m.Files, paths...)
-		m.Status.Set(fmt.Sprintf("Chose %d path(s).", len(paths)))
-	}
+	ggui.RunAction(func(u ggui.UI) {
+		switch {
+		case errors.Is(err, platform.ErrCanceled):
+			u.Set(m.Status, "Canceled.")
+		case errors.Is(err, platform.ErrUnsupported):
+			u.Set(m.Status, "No file dialog on this platform.")
+		case err != nil:
+			u.Set(m.Status, "Dialog failed: "+err.Error())
+		default:
+			u.Append(m.Files, paths...)
+			u.Set(m.Status, fmt.Sprintf("Chose %d path(s).", len(paths)))
+		}
+	})
 }
 
 func (m *model) clear() {
-	m.Files.Set(nil)
-	m.Status.Set("Cleared.")
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Files, nil)
+		u.Set(m.Status, "Cleared.")
+	})
 }
 
 // build is the root Builder. The card is the drop zone: Pointer with OnDrop

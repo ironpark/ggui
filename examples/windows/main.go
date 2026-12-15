@@ -25,24 +25,29 @@ type model struct {
 	Count  *ggui.StateValue[int]
 	Opened *ggui.StateValue[int]
 	Theme  ggui.Source[*theme.Theme]
+	tray   *ggui.Tray
 }
 
 // main is the main window's tree: the count, a button that opens another
 // window and the main window's own state.
-func (m *model) main() ggui.Widget {
+func (m *model) main(b ggui.Build) ggui.Widget {
 	w := ggui.CurrentWindow()
-	ggui.Watch(m.Count, func(n int) { w.SetTitle(fmt.Sprintf("ggui · windows (%d)", n)) })
+	b.Watch(m.Count, func(_ ggui.UI, n int) ggui.Cleanup {
+		w.SetTitle(fmt.Sprintf("ggui · windows (%d)", n))
+		m.tray.SetTitle(fmt.Sprint(n))
+		return nil
+	})
 	return theme.Provide(m.Theme, widget.Column(ui.AppMenubar(w.App().Menu()), widget.Expanded(widget.Center(ui.Card(widget.Column(
 		ui.NativeContextMenu(ui.Titlef("count: %d", m.Count),
-			ggui.MenuAction("Add One", "", func() { ggui.Add(m.Count, 1) }),
-			ggui.MenuAction("Reset", "", func() { m.Count.Set(0) }).BindEnabled(
+			ggui.MenuAction("Add One", "", func() { ggui.RunAction(ggui.AddBy(m.Count, 1)) }),
+			ggui.MenuAction("Reset", "", func() { ggui.RunAction(ggui.SetTo(m.Count, 0)) }).BindEnabled(
 				ggui.Map(m.Count, func(n int) bool { return n != 0 })),
 			ggui.MenuSeparator(),
 			ggui.Menu("Windows", ggui.MenuAction("New Inspector", "", func() { m.open(w.App()) })),
 		),
 		ui.Caption("Right-click the count for native actions"),
 		widget.Row(
-			ui.Button("+1", func(ggui.UI) { ggui.Add(m.Count, 1) }),
+			ui.Button("+1", ggui.AddBy(m.Count, 1)),
 			ui.Button("Open inspector", func(ggui.UI) { m.open(w.App()) }),
 		).Space(1),
 		widget.Textf("windows opened: %d", m.Opened),
@@ -52,8 +57,8 @@ func (m *model) main() ggui.Widget {
 
 // open adds an inspector window beside the main one.
 func (m *model) open(app *ggui.App) *ggui.Window {
-	ggui.Add(m.Opened, 1)
-	n := ggui.Peek(m.Opened)
+	var n int
+	ggui.RunAction(func(u ggui.UI) { u.Add(m.Opened, 1); n = u.Peek(m.Opened) })
 	at := app.MainWindow().Position().Add(ggui.Pt(float64(40*n), float64(40*n)))
 	w, err := app.OpenWindow(ggui.Config{
 		Title:       fmt.Sprintf("Inspector %d", n),
@@ -77,7 +82,7 @@ func (m *model) inspector() ggui.Widget {
 	return theme.Provide(m.Theme, widget.Center(widget.Column(
 		widget.Textf("shared count: %d", m.Count),
 		widget.Row(
-			ui.Button("-1", func(ggui.UI) { ggui.Add(m.Count, -1) }),
+			ui.Button("-1", ggui.AddBy(m.Count, -1)),
 			ui.Button("Close", func(ggui.UI) { w.Close() }),
 		).Space(1),
 		describe(w),
@@ -103,15 +108,15 @@ func main() {
 		return theme.Default()
 	})
 	m := &model{Count: ggui.State(0), Opened: ggui.State(0), Theme: systemTheme}
-	app := ggui.New(ggui.Config{Title: "ggui · windows", Width: 480, Height: 320, Resizable: true}, m.main)
+	app := ggui.New(ggui.Config{Title: "ggui · windows", Width: 480, Height: 320, Resizable: true}, func() ggui.Widget { return ggui.Component(m.main) })
 	// On macOS the menus go in the menu bar; elsewhere ui.AppMenubar in
 	// the main window draws them. Their chords work in every window.
 	mainWin := app.MainWindow()
 	onTop := ggui.State(false)
 	app.SetMenu(
 		ggui.Menu("Counter",
-			ggui.MenuAction("Add One", "cmd+up", func() { ggui.Add(m.Count, 1) }),
-			ggui.MenuAction("Reset", "cmd+shift+r", func() { m.Count.Set(0) }).
+			ggui.MenuAction("Add One", "cmd+up", func() { ggui.RunAction(ggui.AddBy(m.Count, 1)) }),
+			ggui.MenuAction("Reset", "cmd+shift+r", func() { ggui.RunAction(ggui.SetTo(m.Count, 0)) }).
 				BindEnabled(ggui.Map(m.Count, func(n int) bool { return n != 0 })),
 			ggui.MenuSeparator(),
 			ggui.MenuAction("New Inspector", "cmd+shift+n", func() { m.open(app) }),
@@ -120,21 +125,21 @@ func main() {
 			ggui.MenuAction("Hide Main Window", "", mainWin.Hide),
 			ggui.MenuAction("Show Main Window", "", func() { mainWin.Show(); mainWin.Focus() }),
 			ggui.MenuAction("Keep Main Window on Top", "", func() {
-				ggui.Toggle(onTop)
-				mainWin.SetAlwaysOnTop(ggui.Peek(onTop))
+				ggui.RunAction(func(u ggui.UI) {
+					u.Toggle(onTop)
+					mainWin.SetAlwaysOnTop(u.Peek(onTop))
+				})
 			}).BindChecked(onTop),
 		),
 	)
 	// A tray icon with the count beside it and a menu of its own.
-	tray := app.AddTray(ggui.TrayConfig{Icon: dot(), Template: true, Tooltip: "ggui · windows", Menu: []ggui.MenuItem{
-		ggui.MenuAction("Add One", "", func() { ggui.Add(m.Count, 1) }),
+	m.tray = app.AddTray(ggui.TrayConfig{Icon: dot(), Template: true, Tooltip: "ggui · windows", Menu: []ggui.MenuItem{
+		ggui.MenuAction("Add One", "", func() { ggui.RunAction(ggui.AddBy(m.Count, 1)) }),
 		ggui.MenuAction("Show Main Window", "", func() { mainWin.Show(); mainWin.Focus() }),
 		ggui.MenuSeparator(),
 		ggui.MenuAction("Quit", "", app.Quit),
 	}})
-	app.Setup(func() {
-		ggui.Watch(m.Count, func(n int) { tray.SetTitle(fmt.Sprint(n)) })
-	})
+
 	if *smoke {
 		app.Setup(func() { smokeTest(app, m, *hold) })
 	}
@@ -156,30 +161,40 @@ func smokeTest(app *ggui.App, m *model, hold bool) {
 		var a, b *ggui.Window
 		step(func() { a = m.open(app) })
 		step(func() { b = m.open(app) })
-		step(func() { ggui.Add(m.Count, 5) })
+		step(func() { ggui.RunAction(ggui.AddBy(m.Count, 5)) })
 		step(func() {
-			fmt.Printf("windows: %d, count %d\n", len(app.Windows()), m.Count.Get())
-			for _, w := range app.Windows() {
-				fmt.Printf("  %q at %v size %v state %d\n", w.Title(), w.Position(), w.Size(), ggui.Untrack(w.State().Get))
-			}
-			a.SetSize(ggui.Sz(400, 300))
+			ggui.RunAction(func(u ggui.UI) {
+				fmt.Printf("windows: %d, count %d\n", len(app.Windows()), u.Peek(m.Count))
+				for _, w := range app.Windows() {
+					fmt.Printf("  %q at %v size %v state %d\n", w.Title(), w.Position(), w.Size(), u.Peek(w.State()))
+				}
+				a.SetSize(ggui.Sz(400, 300))
+			})
 		})
 		step(func() {})
 		step(func() {
-			fmt.Printf("resized: %v, viewport %v\n", a.Size(), ggui.Untrack(a.Viewport().Get))
-			a.Close()
+			ggui.RunAction(func(u ggui.UI) {
+				fmt.Printf("resized: %v, viewport %v\n", a.Size(), u.Peek(a.Viewport()))
+				a.Close()
+			})
 		})
 		step(func() { fmt.Printf("after close: %d windows, b closed %t\n", len(app.Windows()), b.Closed()) })
 		step(b.Maximize)
 		time.Sleep(time.Second)
-		step(func() { fmt.Printf("maximized: state %d\n", ggui.Untrack(b.State().Get)); b.Restore() })
+		step(func() {
+			ggui.RunAction(func(u ggui.UI) { fmt.Printf("maximized: state %d\n", u.Peek(b.State())); b.Restore() })
+		})
 		time.Sleep(time.Second)
 		step(func() {
-			fmt.Printf("restored: state %d, size %v\n", ggui.Untrack(b.State().Get), ggui.Untrack(b.Viewport().Get))
+			ggui.RunAction(func(u ggui.UI) {
+				fmt.Printf("restored: state %d, size %v\n", u.Peek(b.State()), u.Peek(b.Viewport()))
+			})
 		})
 		time.Sleep(1500 * time.Millisecond)
 		step(func() {
-			fmt.Printf("system dark: %t, screens: %v\n", ggui.Untrack(ggui.SystemDark().Get), ggui.Screens())
+			ggui.RunAction(func(u ggui.UI) {
+				fmt.Printf("system dark: %t, screens: %v\n", u.Peek(ggui.SystemDark()), ggui.Screens())
+			})
 		})
 		if hold {
 			return

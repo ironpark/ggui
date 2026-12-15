@@ -159,7 +159,7 @@ func TextInput(value ggui.Binding[string]) *TextInputWidget {
 	t.layout.Face = func() text.Face { return t.face(t.measureScale()) }
 	t.layout.Style = func() paragraph.Style { return t.bidiStyle() }
 	t.ed.Now = ggui.ClockTime // Probe.Advance reaches typing coalesced into one undo
-	t.ed.SetText(ggui.Untrack(value.Get))
+	t.ed.SetText(reactive.Peek(value))
 	t.ed.MoveTo(len(t.ed.Text), false)
 	if reactive.CurrentOwner() != nil {
 		t.obsStarted = true
@@ -169,7 +169,7 @@ func TextInput(value ggui.Binding[string]) *TextInputWidget {
 }
 
 func (t *TextInputWidget) syncFromBinding() {
-	v := t.value.Get()
+	v := reactive.Get(t.value)
 	if v == t.ed.Text {
 		return
 	}
@@ -640,7 +640,7 @@ func (t *TextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			t.obsStarted = true
 			reactive.Observe(t.syncFromBinding)
 		} else {
-			v := ggui.Untrack(t.value.Get)
+			v := reactive.Peek(t.value)
 			if v != t.ed.Text {
 				t.cancelForBinding(v)
 				t.applyBinding(v)
@@ -688,10 +688,10 @@ func (t *TextInputWidget) commit() {
 		t.ed.SetText(t.filter(t.ed.Text))
 		t.ed.Anchor, t.ed.Caret = t.ed.Snap(a), t.ed.Snap(c)
 	}
-	if t.ed.Text == ggui.Untrack(t.value.Get) {
+	if t.ed.Text == reactive.Peek(t.value) {
 		return
 	}
-	t.value.Set(t.ed.Text)
+	reactive.Set(t.value, t.ed.Text)
 	if t.multiline {
 		ggui.Invalidate(t.env)
 	}
@@ -728,7 +728,7 @@ func (t *TextInputWidget) Adopt(prev any) {
 	t.caretBounds, t.caretRect = p.caretBounds, p.caretRect
 	t.clicks = p.clicks
 	t.blink, t.winBlurred = p.blink, p.winBlurred
-	if v := ggui.Untrack(t.value.Get); t.ed.Text != v {
+	if v := reactive.Peek(t.value); t.ed.Text != v {
 		t.cancelForBinding(v)
 		t.applyBinding(v)
 		if t.Focused() {

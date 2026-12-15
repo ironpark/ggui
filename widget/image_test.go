@@ -292,7 +292,7 @@ func TestAsyncImageSrcChangeCancelsStaleLoad(t *testing.T) {
 	p, size := measure(a, ggui.Sz(300, 300))
 	defer p.Close()
 	p.Frame()
-	src.Set("fast")
+	reactive.Set(src, "fast")
 	pumpUntil(t, p, func() bool { return a.Status() == ggui.Ready })
 	select {
 	case got := <-cancelled:

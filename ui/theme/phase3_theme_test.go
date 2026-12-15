@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -283,7 +284,7 @@ func TestPhase3ProvideReactiveWithoutRebuildingChild(t *testing.T) {
 	}
 
 	// Switching the source switches the subtree's theme without rebuilding child.
-	themeSig.Set(theme.Dark())
+	reactive.Set(themeSig, theme.Dark())
 	p.Frame()
 	if builds != 1 {
 		t.Fatalf("theme switch rebuilt child %d times, want 1", builds)
@@ -294,7 +295,7 @@ func TestPhase3ProvideReactiveWithoutRebuildingChild(t *testing.T) {
 
 	// Switching to a custom derived theme also flows without rebuilding child.
 	brand := color.NRGBA{0xe1, 0x1d, 0x48, 0xff}
-	themeSig.Set(theme.Dark().Derive(func(tk *theme.Tokens) {
+	reactive.Set(themeSig, theme.Dark().Derive(func(tk *theme.Tokens) {
 		tk.Primary = brand
 		tk.RadiusLg = layout.Px(0)
 	}))
@@ -324,8 +325,8 @@ func TestPhase3ReactiveOverrideTracksSignalsInsideCallback(t *testing.T) {
 
 	tree := theme.Override(func(tk *theme.Tokens) {
 		overrideCalls++
-		tk.Primary = accent.Get()
-		if sharp.Get() {
+		tk.Primary = reactive.Get(accent)
+		if reactive.Get(sharp) {
 			tk.RadiusLg = layout.Px(0)
 		}
 	}, child)
@@ -349,7 +350,7 @@ func TestPhase3ReactiveOverrideTracksSignalsInsideCallback(t *testing.T) {
 
 	// Updating signal read in callback recomputes theme without rebuilding child.
 	rose := color.NRGBA{0xe1, 0x1d, 0x48, 0xff}
-	accent.Set(rose)
+	reactive.Set[color.Color](accent, rose)
 	p.Frame()
 	if builds != 1 || overrideCalls != 2 || layouts != 2 {
 		t.Fatalf("after accent change: builds=%d overrides=%d layouts=%d", builds, overrideCalls, layouts)
@@ -359,7 +360,7 @@ func TestPhase3ReactiveOverrideTracksSignalsInsideCallback(t *testing.T) {
 	}
 
 	// Toggling second signal pins RadiusLg = 0px reactively.
-	sharp.Set(true)
+	reactive.Set(sharp, true)
 	p.Frame()
 	if builds != 1 || overrideCalls != 3 || layouts != 3 {
 		t.Fatalf("after sharp toggle: builds=%d overrides=%d layouts=%d", builds, overrideCalls, layouts)
@@ -369,7 +370,7 @@ func TestPhase3ReactiveOverrideTracksSignalsInsideCallback(t *testing.T) {
 	}
 
 	// Toggling back unpins RadiusLg to default 14px.
-	sharp.Set(false)
+	reactive.Set(sharp, false)
 	p.Frame()
 	if builds != 1 || overrideCalls != 4 || layouts != 4 || seen.RadiusLg != 14 {
 		t.Fatalf("after sharp untoggle: builds=%d overrides=%d layouts=%d radiusLg=%v", builds, overrideCalls, layouts, seen.RadiusLg)

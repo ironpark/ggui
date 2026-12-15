@@ -24,7 +24,7 @@ import (
 //			ggui.MenuAction("Close Window", "cmd+w", func() { ggui.CurrentWindow().Close() }),
 //		),
 //		ggui.Menu("View",
-//			ggui.MenuAction("Dark Mode", "", func() { ggui.Toggle(m.Dark) }).BindChecked(m.Dark),
+//			ggui.MenuAction("Dark Mode", "", func() { ggui.RunAction(ggui.ToggleOn(m.Dark)) }).BindChecked(m.Dark),
 //		),
 //	)
 type MenuItem struct {
@@ -182,12 +182,12 @@ func (a *App) nativeItem(s *menuSet, m MenuItem) nativemenu.Item {
 		it.Cmd, it.Shift, it.Alt, it.Ctrl = c.Cmd || c.Mods.Meta, c.Mods.Shift, c.Mods.Alt, c.Mods.Ctrl
 	}
 	if m.Enabled != nil {
-		it.Enabled = Untrack(m.Enabled.Get)
-		Watch(m.Enabled, func(on bool) { nativemenu.SetEnabled(id, on) })
+		it.Enabled = reactive.Peek(m.Enabled)
+		reactive.Watch(m.Enabled, func(on bool) { nativemenu.SetEnabled(id, on) })
 	}
 	if m.Checked != nil {
-		it.Checked = Untrack(m.Checked.Get)
-		Watch(m.Checked, func(on bool) { nativemenu.SetChecked(id, on) })
+		it.Checked = reactive.Peek(m.Checked)
+		reactive.Watch(m.Checked, func(on bool) { nativemenu.SetChecked(id, on) })
 	}
 	return it
 }
@@ -266,7 +266,7 @@ func invokeMenuItem(in *inputState, m MenuItem) {
 			}
 		}
 	}
-	if m.Run == nil || (m.Enabled != nil && !Untrack(m.Enabled.Get)) {
+	if m.Run == nil || (m.Enabled != nil && !reactive.Peek(m.Enabled)) {
 		return
 	}
 	m.Run()

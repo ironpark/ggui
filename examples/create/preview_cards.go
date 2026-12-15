@@ -153,14 +153,14 @@ func (p *previewModel) preferencesCard() ggui.Widget {
 			toggle("Email Notifications", "Monthly royalty reports and distribution updates", p.emailUpdates),
 		).Gap(14).Stretch(),
 		widget.Row(
-			ui.Button("Reset", func(ggui.UI) {
-				p.emailUpdates.Set(true)
-				p.publicStats.Set(true)
-				p.preferredCurrency.Set("USD")
+			ui.Button("Reset", func(u ggui.UI) {
+				u.Set(p.emailUpdates, true)
+				u.Set(p.publicStats, true)
+				u.Set(p.preferredCurrency, "USD")
 				p.announce(p.preferencesFeedback, "Default preferences restored.")
 			}).Name("Reset preferences").Key(p.key("reset-preferences")).Outline(),
 			widget.Spacer(),
-			ui.Button("Save Preferences", func(ggui.UI) { p.announce(p.preferencesFeedback, "Preferences saved in this preview.") }).Key(p.key("save-preferences")),
+			ui.Button("Save Preferences", func(u ggui.UI) { p.announce(p.preferencesFeedback, "Preferences saved in this preview.") }).Key(p.key("save-preferences")),
 		).Gap(8).Align(widget.AlignCenter))
 }
 
@@ -231,8 +231,8 @@ func (p *previewModel) buyCard() ggui.Widget {
 			value("Buying Power", previewLabel("$12,450.00")),
 		).Gap(10).Stretch(),
 	).Gap(16).Stretch(), widget.Column(
-		ui.Button("Review Order", func(ggui.UI) {
-			p.say(fmt.Sprintf("%s for $%s: about %s shares. No order was placed.", ggui.Peek(order), ggui.Peek(amount), ggui.Peek(shares)))
+		ui.Button("Review Order", func(u ggui.UI) {
+			p.say(fmt.Sprintf("%s for $%s: about %s shares. No order was placed.", u.Peek(order), u.Peek(amount), u.Peek(shares)))
 		}).Key(p.key("review-order")),
 		ui.Caption("Trades are typically executed within minutes during market hours.").Size(12).Align(.5),
 	).Gap(12).Stretch())
@@ -331,7 +331,9 @@ func previewNavItem(current *ggui.StateValue[string], icon, label string) *ui.Bu
 	var radius float64
 	chosen := ggui.FromFuncs(func(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		fill, radius = nil, theme.Of(env).RadiusSm
-		if current.Get() == label {
+		var selected bool
+		ggui.RunAction(func(u ggui.UI) { selected = u.Peek(current) == label })
+		if selected {
 			fill = ggui.ResolveColor(theme.Accent, env)
 		}
 		return face.Layout(cs, env)
@@ -341,7 +343,7 @@ func previewNavItem(current *ggui.StateValue[string], icon, label string) *ui.Bu
 		}
 		dst.Paint(face, r)
 	})
-	return ui.ButtonWith(chosen, func(ggui.UI) { current.Set(label) }).Ghost().Size(ui.ButtonSmall).Name(label)
+	return ui.ButtonWith(chosen, func(u ggui.UI) { u.Set(current, label) }).Ghost().Size(ui.ButtonSmall).Name(label)
 }
 
 func (p *previewModel) faqCard() ggui.Widget {
@@ -440,8 +442,8 @@ func (p *previewModel) holdingsCard() ggui.Widget {
 			ui.Badge(row.kind).Outline(),
 			widget.Column(ui.Caption("VALUE").Size(12).Align(1), widget.Text(row.value).Size(14).Weight(ggui.WeightSemibold).NoWrap().Align(1)).Gap(2).Align(widget.AlignEnd),
 		).Gap(12).Align(widget.AlignCenter))
-		shown := ggui.Derived(func(ggui.Read) bool {
-			q, k := strings.ToLower(strings.TrimSpace(query.Get())), kinds.Get()
+		shown := ggui.Derived(func(r ggui.Read) bool {
+			q, k := strings.ToLower(strings.TrimSpace(r.Get(query))), r.Get(kinds)
 			named := strings.Contains(strings.ToLower(row.ticker+" "+row.name), q)
 			return named && (len(k) == 0 || slices.Contains(k, row.group))
 		})
@@ -450,8 +452,8 @@ func (p *previewModel) holdingsCard() ggui.Widget {
 	search := ui.InputGroup(ui.BareTextInput(query).MinWidth(0).Placeholder("Search holdings or tickers…").Key(p.key("holdings-search"))).
 		Leading(ui.Icon(icons.Search).Color(theme.MutedFg)).Name("Search holdings")
 	filter := ui.ToggleGroupMultiple(kinds).Options([]string{"Stocks", "ETFs", "REITs"}).Outline().Name("Holding kinds").Key(p.key("holdings-kinds"))
-	none := ggui.Derived(func(ggui.Read) bool {
-		q, k := strings.ToLower(strings.TrimSpace(query.Get())), kinds.Get()
+	none := ggui.Derived(func(r ggui.Read) bool {
+		q, k := strings.ToLower(strings.TrimSpace(r.Get(query))), r.Get(kinds)
 		return !slices.ContainsFunc(rows, func(row struct{ ticker, name, detail, kind, group, value string }) bool {
 			return strings.Contains(strings.ToLower(row.ticker+" "+row.name), q) && (len(k) == 0 || slices.Contains(k, row.group))
 		})
@@ -469,7 +471,7 @@ func (p *previewModel) holdingsCard() ggui.Widget {
 
 func (p *previewModel) accessCard() ggui.Widget {
 	email, password := ggui.State("artist@studio.inc"), ggui.State("correct horse")
-	forgot := ui.Button("FORGOT?", func(ggui.UI) { p.say("A reset link would be sent to " + ggui.Peek(email) + ".") }).
+	forgot := ui.Button("FORGOT?", func(u ggui.UI) { p.say("A reset link would be sent to " + u.Peek(email) + ".") }).
 		Link().Size(ui.ButtonExtraSmall).Name("Forgot password").Key(p.key("forgot-password"))
 	danger := previewTile(widget.Row(
 		widget.Padding(glyph("circle-alert").Color(theme.Destructive), 2, 0, 0, 0),
@@ -529,12 +531,12 @@ func (p *previewModel) transferCard() ggui.Widget {
 				widget.Row(widget.Expanded(previewLabel("Total amount")), widget.TextOf(total).Size(14).Weight(ggui.WeightSemibold).NoWrap()).Gap(8),
 			).Gap(12).Stretch()),
 		).Gap(16).Stretch(),
-		ui.Button("Confirm Transfer", func(ggui.UI) {
-			if ggui.Peek(from) == ggui.Peek(to) {
+		ui.Button("Confirm Transfer", func(u ggui.UI) {
+			if u.Peek(from) == u.Peek(to) {
 				p.say("Choose two different accounts.")
 				return
 			}
-			p.say(ggui.Peek(total) + " would move today. No money was transferred.")
+			p.say(u.Peek(total) + " would move today. No money was transferred.")
 		}).Key(p.key("confirm-transfer")))
 }
 
@@ -578,8 +580,8 @@ func (p *previewModel) methodCard() ggui.Widget {
 			widget.Expanded(option("paypal", "PayPal", "Instant Payout")),
 		).Gap(12).Stretch()).Gap(8).Stretch(),
 		ui.Field("IBAN / Account Number", ui.TextField(iban).Name("IBAN or account number").MinWidth(0).Placeholder("DE89 3704 0044 ….").Key(p.key("method-iban"))),
-	).Gap(16).Stretch(), ui.Button("Save Payout Settings", func(ggui.UI) {
-		p.say("Payout settings saved in this preview for " + ggui.Peek(holder) + ".")
+	).Gap(16).Stretch(), ui.Button("Save Payout Settings", func(u ggui.UI) {
+		p.say("Payout settings saved in this preview for " + u.Peek(holder) + ".")
 	}).BindDisabled(ggui.Combine(method, iban, func(method, iban string) bool {
 		return method == "bank" && strings.TrimSpace(iban) == ""
 	})).Key(p.key("save-method")))
@@ -632,7 +634,8 @@ func (p *previewModel) shadesCard() ggui.Widget {
 	window := ggui.FromFuncs(func(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		t := theme.Of(env)
 		shade, sill, border = theme.Fade(t.Fg, .62), ggui.ResolveColor(theme.Muted, env), ggui.ResolveColor(theme.Border, env)
-		radius, fraction = t.RadiusSm, closed.Get()/100
+		radius = t.RadiusSm
+		ggui.RunAction(func(u ggui.UI) { fraction = u.Peek(closed) / 100 })
 		return cs.Constrain(ggui.Sz(cs.MaxW, 128))
 	}, func(dst *ggui.Canvas, r ggui.Rect) {
 		dst.ClipRoundRect(r, radius, func(clipped *ggui.Canvas) {
@@ -642,7 +645,7 @@ func (p *previewModel) shadesCard() ggui.Widget {
 		dst.StrokeRoundRect(r, radius, 1, border)
 	})
 	set := func(label string, to float64) ggui.Widget {
-		return widget.Expanded(ui.Button(label, func(ggui.UI) { closed.Set(to) }).Outline().Name(label + " shades").Key(p.key("shades-" + label)))
+		return widget.Expanded(ui.Button(label, func(u ggui.UI) { u.Set(closed, to) }).Outline().Name(label + " shades").Key(p.key("shades-" + label)))
 	}
 	return previewFooterCard(previewHeader("Living Room", "Roller Shades"), widget.Column(
 		window,
@@ -690,15 +693,15 @@ func (p *previewModel) milestoneCard() ggui.Widget {
 			widget.Expanded(ui.Field("Target Date", ui.TextField(date).Name("Target date").MinWidth(0).Key(p.key("milestone-date")))),
 		).Gap(12).Align(widget.AlignStart),
 	).Gap(16).Stretch(), widget.Column(
-		ui.Button("Create Goal", func(ggui.UI) {
-			goal := strings.TrimSpace(ggui.Peek(name))
+		ui.Button("Create Goal", func(u ggui.UI) {
+			goal := strings.TrimSpace(u.Peek(name))
 			if goal == "" {
 				p.say("Name the goal to create it.")
 				return
 			}
-			p.say(goal + ": " + ggui.Peek(amount) + " by " + ggui.Peek(date) + ". Saved in this preview.")
+			p.say(goal + ": " + u.Peek(amount) + " by " + u.Peek(date) + ". Saved in this preview.")
 		}).Key(p.key("create-goal")),
-		ui.Button("Cancel", func(ggui.UI) { name.Set(""); amount.Set("$15,000"); date.Set("Dec 2025") }).Outline().Name("Cancel goal").Key(p.key("cancel-goal")),
+		ui.Button("Cancel", func(u ggui.UI) { u.Set(name, ""); u.Set(amount, "$15,000"); u.Set(date, "Dec 2025") }).Outline().Name("Cancel goal").Key(p.key("cancel-goal")),
 	).Gap(8).Stretch())
 }
 
@@ -722,15 +725,15 @@ func (p *previewModel) socialCard() ggui.Widget {
 	}
 	return previewFooterCard(ui.Heading("Social Links").Size(16).Weight(ggui.WeightMedium), widget.Column(fields...).Gap(16).Stretch(),
 		widget.Row(widget.Spacer(),
-			ui.Button("Discard", func(ggui.UI) {
+			ui.Button("Discard", func(u ggui.UI) {
 				for _, l := range links {
-					l.value.Set(l.seed)
+					u.Set(l.value, l.seed)
 				}
 			}).Secondary().Name("Discard social links").Key(p.key("discard-social")),
-			ui.Button("Save Changes", func(ggui.UI) {
+			ui.Button("Save Changes", func(u ggui.UI) {
 				n := 0
 				for _, l := range links {
-					if strings.TrimSpace(ggui.Peek(l.value)) != "" {
+					if strings.TrimSpace(u.Peek(l.value)) != "" {
 						n++
 					}
 				}
@@ -762,26 +765,30 @@ func (p *previewModel) notificationsCard() ggui.Widget {
 	// Select all is every topic at once: checked when all are, a dash when
 	// only some are.
 	all := ggui.State(false)
-	some := ggui.Derived(func(ggui.Read) bool {
-		n := count(func(s ggui.Readable[bool]) bool { return s.Get() })
+	some := ggui.Derived(func(r ggui.Read) bool {
+		n := count(func(s ggui.Readable[bool]) bool { return r.Get(s) })
 		return n > 0 && n < len(topics)
 	})
 	rows := []ggui.Widget{ui.Checkbox(all, "Select all").BindIndeterminate(some).Key(p.key("notify-all")).OnChange(func(on bool) {
-		for _, t := range topics {
-			t.on.Set(on)
-		}
+		ggui.RunAction(func(u ggui.UI) {
+			for _, t := range topics {
+				u.Set(t.on, on)
+			}
+		})
 	})}
 	for _, t := range topics {
 		rows = append(rows, widget.Column(
 			ui.Checkbox(t.on, t.title).Key(p.key("notify-"+t.title)).OnChange(func(bool) {
-				all.Set(count(ggui.Peek[bool]) == len(topics))
+				ggui.RunAction(func(u ggui.UI) {
+					u.Set(all, count(u.Peek[bool]) == len(topics))
+				})
 			}),
 			widget.Padding(ui.Caption(t.description).Size(14), 0, 0, 0, 24),
 		).Gap(4).Stretch())
 	}
 	return previewFooterCard(previewHeader("Notifications", "Choose what you want to be notified about."),
 		widget.Column(rows...).Gap(14).Stretch(),
-		ui.Button("Save Preferences", func(ggui.UI) {
-			p.announce(p.notificationsFeedback, fmt.Sprintf("Saved: %d of %d notifications enabled.", count(ggui.Peek[bool]), len(topics)))
+		ui.Button("Save Preferences", func(u ggui.UI) {
+			p.announce(p.notificationsFeedback, fmt.Sprintf("Saved: %d of %d notifications enabled.", count(u.Peek[bool]), len(topics)))
 		}).Name("Save notifications").Key(p.key("save-notifications")))
 }

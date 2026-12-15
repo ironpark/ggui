@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
@@ -219,7 +220,7 @@ func UninstallConfirmStep() Step {
 			return widget.Column(
 				ui.Heading("Uninstall "+meta.Name),
 				ui.Caption("This will remove "+meta.Name+" and its shortcuts from your computer."),
-				ui.Field("Installed location", ui.Mono(ggui.Peek(ctx.InstallDir))),
+				ui.Field("Installed location", ui.Mono(reactive.Peek(ctx.InstallDir))),
 			).Space(1.25).Align(widget.AlignStretch)
 		},
 		Footer: func(ctx *Context) ggui.Widget {
@@ -276,7 +277,7 @@ func FinishStep() Step {
 		Build: func(ctx *Context) ggui.Widget {
 			meta := ctx.Meta()
 			title := meta.Name + " has been installed."
-			sub := "Installed to " + ggui.Peek(ctx.InstallDir)
+			sub := "Installed to " + reactive.Peek(ctx.InstallDir)
 			if ctx.IsUninstall() {
 				title = meta.Name + " has been uninstalled."
 				sub = "Application files and shortcuts were removed."

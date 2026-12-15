@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chat"
 	"github.com/ironpark/ggui/widget"
@@ -49,7 +50,7 @@ func TestControlsLeaveACachedParentHeld(t *testing.T) {
 			}
 			before := sibling.layouts
 			for i := range 5 {
-				tick.Set(i + 1)
+				reactive.Set(tick, i+1)
 				p.Frame()
 			}
 			if got := sibling.layouts - before; got != 0 {
@@ -71,8 +72,8 @@ func TestAdvancedBindingsInvalidateCachedLayout(t *testing.T) {
 	}, ggui.Sz(201, 300))
 	defer p.Close()
 	p.Frame()
-	open.Set([]string{"a"})
-	fraction.Set(.75)
+	reactive.Set(open, []string{"a"})
+	reactive.Set(fraction, .75)
 	p.Frame()
 	p.Advance(time.Second) // the section opens
 	find(t, p, ggui.RoleButton, "Content")

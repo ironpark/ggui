@@ -261,8 +261,8 @@ func stopPowerSource(a *App) bool {
 }
 
 func applyPowerSource(src PowerSource) {
-	if Untrack(systemPowerSource.Get) != src {
-		systemPowerSource.Set(src)
+	if reactive.Peek(systemPowerSource) != src {
+		reactive.Set(systemPowerSource, src)
 	}
 }
 

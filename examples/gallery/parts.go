@@ -30,8 +30,8 @@ func newPartPreviews(showToast func(ui.ToastEntry)) func() []ggui.Widget {
 	zones := []string{"Eastern", "Central", "Pacific", "London", "Berlin", "Tokyo", "Seoul"}
 	region := map[string]string{"Eastern": "North America", "Central": "North America", "Pacific": "North America", "London": "Europe", "Berlin": "Europe", "Tokyo": "Asia", "Seoul": "Asia"}
 	allowDialog := ui.AlertDialog("Allow notifications?", "The app will tell you when a build finishes.").
-		Small().Media(ui.Icon(icons.Info)).Confirm("Allow", func(ggui.UI) { allowed.Set("Notifications allowed") }).
-		Cancel("Not now").OnCancel(func(ggui.UI) { allowed.Set("Notifications declined") })
+		Small().Media(ui.Icon(icons.Info)).Confirm("Allow", func(u ggui.UI) { u.Set(allowed, "Notifications allowed") }).
+		Cancel("Not now").OnCancel(func(u ggui.UI) { u.Set(allowed, "Notifications declined") })
 	menu := ui.Menu("Open menu",
 		ui.MenuLabel("My account"),
 		ui.MenuItem("Profile", nil).Icon(icons.RoleSpec(icons.File)).Shortcut("cmd+p"),
@@ -60,7 +60,7 @@ func newPartPreviews(showToast func(ui.ToastEntry)) func() []ggui.Widget {
 						ui.Field("Name", ui.TextField(project).Placeholder("Name of your project")),
 						ui.Field("Framework", ui.Select(framework).Options(frameworks).Placeholder("Select a framework")),
 					)),
-					ui.CardFooter(ui.Button("Cancel", func(ggui.UI) { project.Set("") }).Outline(), ui.Button("Deploy", func(ggui.UI) {
+					ui.CardFooter(ui.Button("Cancel", ggui.SetTo(project, "")).Outline(), ui.Button("Deploy", func(ggui.UI) {
 						showToast(ui.Toast("Deploying", "Your project is on its way.").Success())
 					})).Justify(widget.SpaceBetween),
 				),
@@ -140,7 +140,7 @@ func newPartPreviews(showToast func(ui.ToastEntry)) func() []ggui.Widget {
 						ui.ButtonWith(ui.Icon(icons.Plus), nil).Name("Attach").Size(ui.ButtonIconExtraSmall).Outline(),
 						widget.Spacer(),
 						ui.Caption("52% used"),
-						ui.Button("Send", func(ggui.UI) { prompt.Set("") }).Size(ui.ButtonExtraSmall),
+						ui.Button("Send", ggui.SetTo(prompt, "")).Size(ui.ButtonExtraSmall),
 					).Gap(8)),
 			).Gap(12).Stretch()),
 
@@ -157,7 +157,7 @@ func newPartPreviews(showToast func(ui.ToastEntry)) func() []ggui.Widget {
 			preview("Alert dialog", ggui.Component(func(b ggui.Build) ggui.Widget {
 				b.Present(allowOpen, allowDialog)
 				return widget.Column(
-					ui.Button("Allow notifications…", func(ggui.UI) { allowOpen.Set(true) }).Outline(),
+					ui.Button("Allow notifications…", ggui.SetTo(allowOpen, true)).Outline(),
 					ui.CaptionOf(allowed),
 				).Gap(8)
 			})),

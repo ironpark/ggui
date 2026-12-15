@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -19,8 +20,8 @@ func TestSelectDisabledOptionsAreSkippedAndCannotBeChosen(t *testing.T) {
 	// Down opens the list on the value, and from there the highlight steps
 	// over the disabled option.
 	p.Key("tab", "down", "down", "enter")
-	if value.Get() != "Gamma" {
-		t.Fatalf("Down from Alpha chose %q, want Gamma past the disabled Beta", value.Get())
+	if reactive.Get(value) != "Gamma" {
+		t.Fatalf("Down from Alpha chose %q, want Gamma past the disabled Beta", reactive.Get(value))
 	}
 	p.Key("space")
 	if n := node(t, p.Semantics(), ggui.RoleOption, "Beta"); !n.Disabled {
@@ -29,15 +30,15 @@ func TestSelectDisabledOptionsAreSkippedAndCannotBeChosen(t *testing.T) {
 	// The disabled row sits between its neighbours and takes no click.
 	above, below := find(t, p, ggui.RoleOption, "Alpha").Rect, find(t, p, ggui.RoleOption, "Gamma").Rect
 	p.Click(ggui.Pt(above.Center().X, (above.Center().Y+below.Center().Y)/2))
-	if value.Get() != "Gamma" || !box.Popup().IsOpen() {
-		t.Fatalf("a click on a disabled option: value=%q open=%v", value.Get(), box.Popup().IsOpen())
+	if reactive.Get(value) != "Gamma" || !box.Popup().IsOpen() {
+		t.Fatalf("a click on a disabled option: value=%q open=%v", reactive.Get(value), box.Popup().IsOpen())
 	}
 	// Open, the highlight steps over it too.
 	p.Key("up", "enter")
-	if value.Get() != "Alpha" {
-		t.Fatalf("Up from Gamma chose %q, want Alpha", value.Get())
+	if reactive.Get(value) != "Alpha" {
+		t.Fatalf("Up from Gamma chose %q, want Alpha", reactive.Get(value))
 	}
-	if box.Act(ggui.SemanticsAction{Kind: ggui.ActionSelect, Text: "Beta"}) || value.Get() != "Alpha" {
+	if box.Act(ggui.SemanticsAction{Kind: ggui.ActionSelect, Text: "Beta"}) || reactive.Get(value) != "Alpha" {
 		t.Fatal("a Select action chose a disabled option")
 	}
 }

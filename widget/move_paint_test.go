@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -44,7 +45,7 @@ func TestAMoveOverSelectableTextPaintsNothing(t *testing.T) {
 func TestAMoveOverAHoverKeptPaintsNothing(t *testing.T) {
 	hovered := ggui.State(false)
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return widget.Pointer(widget.EmptyBox().Size(200, 100)).OnHover(hovered.Set)
+		return widget.Pointer(widget.EmptyBox().Size(200, 100)).OnHover(func(v bool) { reactive.Set(hovered, v) })
 	}, ggui.Sz(400, 200))
 	defer p.Close()
 	p.Step(0)
@@ -52,7 +53,7 @@ func TestAMoveOverAHoverKeptPaintsNothing(t *testing.T) {
 	p.Move(ggui.Pt(10, 10))
 	p.Step(16 * time.Millisecond)
 	p.Idle(16*time.Millisecond, time.Second)
-	if !ggui.Peek(hovered) {
+	if !reactive.Peek(hovered) {
 		t.Fatal("the move in did not hover")
 	}
 	for i, at := range []ggui.Point{ggui.Pt(20, 14), ggui.Pt(60, 40), ggui.Pt(150, 80)} {

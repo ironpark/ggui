@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -58,25 +59,25 @@ func TestPhase3ButtonBindVariantReactive(t *testing.T) {
 	checkVariant(ButtonPrimary)
 
 	// Switch to Outline without rebuilding button
-	variantSig.Set(ButtonOutline)
+	reactive.Set(variantSig, ButtonOutline)
 	checkVariant(ButtonOutline)
 
 	// Switch to Destructive
-	variantSig.Set(ButtonDestructive)
+	reactive.Set(variantSig, ButtonDestructive)
 	checkVariant(ButtonDestructive)
 
 	// Switch to Ghost
-	variantSig.Set(ButtonGhost)
+	reactive.Set(variantSig, ButtonGhost)
 	checkVariant(ButtonGhost)
 
 	// Switch to Secondary and Link
-	variantSig.Set(ButtonSecondary)
+	reactive.Set(variantSig, ButtonSecondary)
 	checkVariant(ButtonSecondary)
-	variantSig.Set(ButtonLink)
+	reactive.Set(variantSig, ButtonLink)
 	checkVariant(ButtonLink)
 
 	// Nil value from signal falls back safely to ButtonPrimary without panicking.
-	variantSig.Set(nil)
+	reactive.Set(variantSig, nil)
 	checkVariant(ButtonPrimary)
 
 	// Button remained the exact same instance and is still interactive.
@@ -122,7 +123,7 @@ func TestPhase3ButtonBindVariantStaticOverride(t *testing.T) {
 			if tc.want == ButtonDestructive {
 				other = ButtonGhost
 			}
-			sig.Set(other)
+			reactive.Set(sig, other)
 			p.Frame()
 			if btn.variant != tc.want {
 				t.Fatalf("detached signal mutated variant to %v, want %v", btn.variant, tc.want)

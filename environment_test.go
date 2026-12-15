@@ -87,7 +87,7 @@ func TestEnvIsAValue(t *testing.T) {
 func TestRootEnvStartsFromConfiguredText(t *testing.T) {
 	t.Parallel()
 	red := color.RGBA{0xff, 0, 0, 0xff}
-	old := Untrack(useEnv)
+	old := reactive.Untrack(useEnv)
 	defer setEnv(old)
 	setEnv(Env{}.WithText(TextStyle{Size: 33, Color: red}))
 	if got := rootEnv().ResolveText(TextStyle{}); got.Size != 33 || got.Color != red {
@@ -111,7 +111,7 @@ func TestResolveTextScalesTheInheritedStyle(t *testing.T) {
 func TestSetEnvRebuildsReaders(t *testing.T) {
 	t.Parallel()
 	rt := reactive.NewRuntime()
-	old := Untrack(useEnv)
+	old := reactive.Untrack(useEnv)
 	defer setEnv(old)
 	builds := 0
 	dispose := rt.Root(func() {
@@ -340,7 +340,7 @@ func TestCachedWidgetRecordSteadyStateZeroAlloc(t *testing.T) {
 	s3 := State(3)
 	child := FromFuncs(func(c Constraints, _ Env) Size {
 		// Read the same sources multiple times per layout, as widgets do.
-		_ = s1.Get() + s2.Get() + s1.Get() + s3.Get() + s2.Get()
+		_ = reactive.Get(s1) + reactive.Get(s2) + reactive.Get(s1) + reactive.Get(s3) + reactive.Get(s2)
 		return c.Constrain(Sz(10, 10))
 	}, func(*Canvas, Rect) {})
 	cw := Cached(child)
@@ -355,7 +355,7 @@ func TestCachedWidgetRecordSteadyStateZeroAlloc(t *testing.T) {
 	i := 0
 	allocs := testing.AllocsPerRun(50, func() {
 		i++
-		s1.Set(i)
+		reactive.Set(s1, i)
 		cw.Layout(c, env)
 	})
 	if allocs != 0 {

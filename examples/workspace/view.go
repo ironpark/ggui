@@ -152,9 +152,9 @@ func taskList(m *model) ggui.Widget {
 			func() ggui.Widget { return rows },
 		).Else(func() ggui.Widget {
 			return ui.EmptyState("No matching tasks", "Try another search or create a task.").
-				Action(ui.Button("Clear filters", func(ggui.UI) {
-					m.Query.Set("")
-					m.Filter.Set("All")
+				Action(ui.Button("Clear filters", func(u ggui.UI) {
+					u.Set(m.Query, "")
+					u.Set(m.Filter, "All")
 				}).Outline())
 		}),
 	).Gap(16).Stretch()).Pad(20)
@@ -174,7 +174,7 @@ func taskEditor(m *model, save func()) ui.DialogOverlay {
 		ui.Field("Assignee", ui.Combobox(assignee).BindOptions(m.Team).Name("Task assignee")),
 		ui.Field("Status", ui.Select(status).Options(statuses).Name("Task status")),
 		widget.Row(
-			ui.Button("Cancel edit", func(ggui.UI) { m.Editing.Set(false) }).Outline(),
+			ui.Button("Cancel edit", ggui.SetTo(m.Editing, false)).Outline(),
 			ui.Button("Save task", func(ggui.UI) { save() }).BindDisabled(invalid),
 		).Gap(8).Justify(widget.JustifyEnd),
 	).Gap(16).Stretch()).Width(440)

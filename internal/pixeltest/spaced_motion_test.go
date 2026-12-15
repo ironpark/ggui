@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -17,7 +18,7 @@ func fadingBox(on *ggui.StateValue[bool], size ggui.Size) ggui.Widget {
 	return ggui.FromFuncs(
 		func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(size) },
 		func(dst *ggui.Canvas, r ggui.Rect) {
-			v := m.Toggle(on.Get(), ggui.FrameTime(), 120*time.Millisecond)
+			v := m.Toggle(reactive.Get(on), ggui.FrameTime(), 120*time.Millisecond)
 			dst.FillRect(r, lerpColor(red, blue, v))
 		},
 	)
@@ -60,7 +61,7 @@ func TestWhatMovesUnderATransformIsPaintedInPart(t *testing.T) {
 						widget.EmptyBox().Size(300, 20).Fill(gray),
 						widget.Padding(tc.wrap(fadingBox(on, ggui.Sz(30, 20))), 10),
 					)
-				}, func(*ggui.WindowProbe) { on.Set(true) }
+				}, func(*ggui.WindowProbe) { reactive.Set(on, true) }
 			})
 			if countPainted(frames, ggui.FramePartial) < 3 {
 				t.Fatalf("frames %v, want the easing painted in part", frames)
@@ -75,7 +76,7 @@ func TestWhatMovesInAClipOvalIsPaintedInPart(t *testing.T) {
 		on := ggui.State(false)
 		return func() ggui.Widget {
 			return topLeft(widget.Padding(widget.ClipOval(fadingBox(on, ggui.Sz(40, 40))), 20))
-		}, func(*ggui.WindowProbe) { on.Set(true) }
+		}, func(*ggui.WindowProbe) { reactive.Set(on, true) }
 	})
 	if countPainted(frames, ggui.FramePartial) < 3 {
 		t.Fatalf("frames %v, want the easing painted in part", frames)
@@ -91,7 +92,7 @@ func TestAWidgetTurningItsOwnDrawingRepaintsAboutItself(t *testing.T) {
 		spinner := ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(24, 24)) },
 			func(dst *ggui.Canvas, r ggui.Rect) {
-				v := m.Toggle(on.Get(), ggui.FrameTime(), 200*time.Millisecond)
+				v := m.Toggle(reactive.Get(on), ggui.FrameTime(), 200*time.Millisecond)
 				turn := ggui.Affine{}.Rotate(v * math.Pi / 2).About(r.Center())
 				dst.Transform(turn, func(dst *ggui.Canvas) {
 					dst.FillRect(ggui.Rct(r.Origin.Add(ggui.Pt(4, 10)), ggui.Sz(16, 4)), blue)
@@ -100,7 +101,7 @@ func TestAWidgetTurningItsOwnDrawingRepaintsAboutItself(t *testing.T) {
 		)
 		return func() ggui.Widget {
 			return widget.Column(widget.EmptyBox().Size(300, 200).Fill(gray), topLeft(spinner))
-		}, func(*ggui.WindowProbe) { on.Set(true) }
+		}, func(*ggui.WindowProbe) { reactive.Set(on, true) }
 	})
 	partial := 0
 	for _, fr := range frames {

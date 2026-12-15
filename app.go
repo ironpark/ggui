@@ -243,7 +243,7 @@ func newApp(appCfg AppConfig, winCfg Config, build Builder) *App {
 	if appCfg.Env != nil {
 		envFn := appCfg.Env
 		a.Setup(func() {
-			setEnv(envFn(Untrack(useEnv)))
+			setEnv(envFn(reactive.Untrack(useEnv)))
 		})
 	}
 	a.main = newWindow(a, rt, winCfg, build)
@@ -283,12 +283,6 @@ func (a *App) runtime() *reactive.Runtime {
 // window, like Host.Post or Shortcut, end when the main window closes); for
 // per-window setup tied to one window's lifetime, use Window.Setup. Call it
 // before Run.
-//
-//	app.Setup(func() {
-//	    ggui.Watch(background, func(c color.Color) {
-//	        ggui.SetEnv(ggui.Untrack(ggui.UseEnv).With(ggui.BackgroundKey, c))
-//	    })
-//	})
 func (a *App) Setup(fn func()) *App {
 	if a.quit.Load() {
 		panic("ggui: App.Setup called on a closed App")
@@ -647,7 +641,7 @@ func (a *App) handleEvent(ev ggwd.Event) error {
 	switch ev := ev.(type) {
 	case ggwd.SystemColorModeEvent:
 		dark := ev.Mode == ggwd.ColorModeDark
-		a.postApp(func() { systemDark.Set(dark) })
+		a.postApp(func() { reactive.Set(systemDark, dark) })
 		return nil
 	case ggwd.QuitEvent:
 		a.postAll(&a.quitAsked)
@@ -684,7 +678,7 @@ func (a *App) handleEvent(ev ggwd.Event) error {
 // notification to go.
 func (a *App) onStart() error {
 	reactive.MarkUIThread(a.runtime())
-	systemDark.Set(ggwd.SystemColorMode() == ggwd.ColorModeDark)
+	reactive.Set(systemDark, ggwd.SystemColorMode() == ggwd.ColorModeDark)
 	runAppHooks(&appBeforeSetupHooks, a)
 	a.startSetup()
 	if a.quit.Load() {
@@ -1059,7 +1053,7 @@ func (a *App) ShowFromTray() {
 	focus := shown[0]
 	for _, w := range shown {
 		w.Show()
-		if Untrack(w.state.Get) == WindowMinimized {
+		if reactive.Peek(w.state) == WindowMinimized {
 			restoreWindowFromTray(w)
 		}
 		if w == a.focus.Load() {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -22,16 +23,16 @@ func TestAccordionSelectionAndKeyboard(t *testing.T) {
 	p := ggui.NewProbe(a, ggui.Sz(300, 300))
 	defer p.Close()
 	p.Tap("Alpha")
-	if !slices.Equal(ggui.Untrack(open.Get), []string{"a"}) {
-		t.Fatal(ggui.Untrack(open.Get))
+	if !slices.Equal(reactive.Peek(open), []string{"a"}) {
+		t.Fatal(reactive.Peek(open))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
-	if !slices.Equal(ggui.Untrack(open.Get), []string{"c"}) {
-		t.Fatalf("single mode/disabled skip: %v", ggui.Untrack(open.Get))
+	if !slices.Equal(reactive.Peek(open), []string{"c"}) {
+		t.Fatalf("single mode/disabled skip: %v", reactive.Peek(open))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyHome, ggui.KeySpace)
-	if !slices.Equal(ggui.Untrack(open.Get), []string{"a"}) {
-		t.Fatal("Home failed", ggui.Untrack(open.Get))
+	if !slices.Equal(reactive.Peek(open), []string{"a"}) {
+		t.Fatal("Home failed", reactive.Peek(open))
 	}
 	p.Advance(time.Second) // content takes focus once it has opened
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyEnter)
@@ -39,20 +40,20 @@ func TestAccordionSelectionAndKeyboard(t *testing.T) {
 		t.Fatal("open content is not keyboard reachable")
 	}
 	p.Tap("Alpha")
-	if len(ggui.Untrack(open.Get)) != 0 {
+	if len(reactive.Peek(open)) != 0 {
 		t.Fatal("second click did not collapse")
 	}
 	a.Multiple()
 	p.Tap("Alpha")
 	p.Tap("Charlie")
-	if !slices.Equal(ggui.Untrack(open.Get), []string{"a", "c"}) {
-		t.Fatal("multiple mode", ggui.Untrack(open.Get))
+	if !slices.Equal(reactive.Peek(open), []string{"a", "c"}) {
+		t.Fatal("multiple mode", reactive.Peek(open))
 	}
 	p.Tap("Alpha")
-	if !slices.Equal(ggui.Untrack(open.Get), []string{"c"}) {
-		t.Fatal("independent collapse", ggui.Untrack(open.Get))
+	if !slices.Equal(reactive.Peek(open), []string{"c"}) {
+		t.Fatal("independent collapse", reactive.Peek(open))
 	}
-	open.Set([]string{"a"})
+	reactive.Set(open, []string{"a"})
 	p.Frame()
 	find(t, p, ggui.RoleButton, "Inside Alpha")
 }
@@ -69,7 +70,7 @@ func TestAccordionHeadersAreIndependentTabStops(t *testing.T) {
 		t.Fatalf("Tab must skip disabled header: %+v", n)
 	}
 	p.Key("enter")
-	if len(open.Get()) != 1 || open.Get()[0] != "c" {
+	if len(reactive.Get(open)) != 1 || reactive.Get(open)[0] != "c" {
 		t.Fatal("Enter did not expand the focused header")
 	}
 	p.Advance(time.Second)

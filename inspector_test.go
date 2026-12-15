@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/a11y"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // inspectFrameOf builds the frame for a canvas outside an App, publishing
@@ -250,7 +251,7 @@ func TestInspectorCountsRebuilds(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	for i := range 3 {
-		n.Set(i + 1)
+		reactive.Set(n, i+1)
 		p.Frame()
 	}
 	fr := inspectFrameOf(inspectorCanvas(view, Sz(50, 50)))

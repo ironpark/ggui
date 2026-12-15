@@ -44,13 +44,13 @@ func TestForReusesChildrenByKey(t *testing.T) {
 			var row ggui.Widget
 			row = ggui.Component(func(ggui.Build) ggui.Widget {
 				setups++
-				return ggui.Reactive(func() ggui.Widget { shown[row] = Text(it.Get().Name); return shown[row] })
+				return ggui.Reactive(func() ggui.Widget { shown[row] = Text(reactive.Get(it).Name); return shown[row] })
 			})
 			return row
 		})
 	})
 	layoutFor(f)
-	items.Set([]todo{{2, "b"}, {1, "a"}, {3, "c"}})
+	reactive.Set(items, []todo{{2, "b"}, {1, "a"}, {3, "c"}})
 	rt.Flush()
 	layoutFor(f)
 	if setups != 3 {
@@ -77,11 +77,11 @@ func TestForUpdatesItemSignalInPlace(t *testing.T) {
 	rt := mountEachTest(t, func() {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(_ ggui.Build, _ int, rowItem ggui.Source[todo]) ggui.Widget {
 			it := rowItem
-			return ggui.Reactive(func() ggui.Widget { builds++; shown = Text(it.Get().Name); return shown })
+			return ggui.Reactive(func() ggui.Widget { builds++; shown = Text(reactive.Get(it).Name); return shown })
 		})
 	})
 	layoutFor(f)
-	items.Set([]todo{{1, "renamed"}})
+	reactive.Set(items, []todo{{1, "renamed"}})
 	rt.Flush()
 	layoutFor(f)
 	if len(f.(*EachWidget[todo, int]).children) != 1 {
@@ -100,19 +100,19 @@ func TestForDisposesRemovedAndAllOnParentRebuild(t *testing.T) {
 	cleanups := 0
 	var f ggui.Widget
 	rt := mountEachTest(t, func() {
-		parentDep.Get()
+		reactive.Get(parentDep)
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(_ ggui.Build, _ int, rowItem ggui.Source[todo]) ggui.Widget {
-			ggui.OnCleanup(func() { cleanups++ })
+			reactive.OnCleanup(func() { cleanups++ })
 			return EmptyBox()
 		})
 	})
 	layoutFor(f)
-	items.Set([]todo{{1, "a"}})
+	reactive.Set(items, []todo{{1, "a"}})
 	rt.Flush()
 	if cleanups != 1 {
 		t.Fatalf("cleanups = %d after removing one item, want 1", cleanups)
 	}
-	parentDep.Set(1)
+	reactive.Set(parentDep, 1)
 	rt.Flush()
 	if cleanups != 2 {
 		t.Fatalf("cleanups = %d after the parent rebuilt, want 2 (the survivor disposed)", cleanups)
@@ -131,7 +131,7 @@ func TestForDoesNotRebuildOnParentSignals(t *testing.T) {
 		})
 	})
 	layoutFor(f)
-	items.Set([]todo{{1, "a"}}) // equal slice contents, new slice: notifies
+	reactive.Set(items, []todo{{1, "a"}}) // equal slice contents, new slice: notifies
 	rt.Flush()
 	layoutFor(f)
 	if setups != 1 {
@@ -147,7 +147,7 @@ func TestForIsolatesDuplicateKeysWithDiagnostic(t *testing.T) {
 	list = EachKeyed(items, func(t todo) int { return t.ID }, func(_ ggui.Build, _ int, it ggui.Source[todo]) ggui.Widget {
 		return ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 10)) },
-			func(*ggui.Canvas, ggui.Rect) { rendered = append(rendered, it.Get().Name) },
+			func(*ggui.Canvas, ggui.Rect) { rendered = append(rendered, reactive.Get(it).Name) },
 		)
 	})
 	p := ggui.NewProbe(list, ggui.Sz(100, 100))
@@ -171,16 +171,16 @@ func TestRootOutlivesOwnerRerunsUntilDisposed(t *testing.T) {
 	innerRuns := 0
 	var disposeRoot func()
 	rt := mountEachTest(t, func() {
-		dep.Get()
+		reactive.Get(dep)
 		if disposeRoot == nil {
 			disposeRoot = ggui.Root(func() {
-				reactive.Observe(func() { inner.Get(); innerRuns++ })
+				reactive.Observe(func() { reactive.Get(inner); innerRuns++ })
 			})
 		}
 	})
-	dep.Set(1) // owner reruns; its persistent Root remains alive
+	reactive.Set(dep, 1) // owner reruns; its persistent Root remains alive
 	rt.Flush()
-	inner.Set(1)
+	reactive.Set(inner, 1)
 	rt.Flush()
 	if innerRuns != 2 {
 		t.Fatalf("innerRuns = %d, want 2: Root survives owner reruns", innerRuns)
@@ -201,7 +201,7 @@ func TestForWithItemExtentBuildsOnlyTheViewport(t *testing.T) {
 		f = EachKeyed(items, func(t todo) int { return t.ID }, func(_ ggui.Build, _ int, rowItem ggui.Source[todo]) ggui.Widget {
 			it := rowItem
 			builds++
-			return probe(50, 20, &rects[it.Get().ID])
+			return probe(50, 20, &rects[reactive.Get(it).ID])
 		}).setItemExtent(20).Gap(4)
 	})
 	offset := ggui.State(0.0)
@@ -218,7 +218,7 @@ func TestForWithItemExtentBuildsOnlyTheViewport(t *testing.T) {
 	if rects[1] != ggui.Rct(ggui.Pt(0, 24), ggui.Sz(50, 20)) {
 		t.Fatalf("row 1 painted at %+v, want (0,24) 50x20", rects[1])
 	}
-	offset.Set(12000) // exactly row 500: rows 500..504 come into view
+	reactive.Set(offset, 12000) // exactly row 500: rows 500..504 come into view
 	size = s.Layout(ggui.Tight(ggui.Sz(100, 100)), ggui.Env{})
 	s.Paint(nil, ggui.Rct(ggui.Pt(0, 0), size))
 	if len(f.entries) != 10 || f.first != 500 || f.last != 505 {
@@ -250,7 +250,7 @@ func TestForRowsLeaveThroughTheirTransition(t *testing.T) {
 	painted := map[int]ggui.Rect{}
 	list := EachKeyed(items, func(i int) int { return i }, func(_ ggui.Build, _ int, rowItem ggui.Source[int]) ggui.Widget {
 		r := rowItem
-		i := r.Get()
+		i := reactive.Get(r)
 		return ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 10)) },
 			func(_ *ggui.Canvas, rect ggui.Rect) { painted[i] = rect },
@@ -266,7 +266,7 @@ func TestForRowsLeaveThroughTheirTransition(t *testing.T) {
 	if painted[2].Origin.X != 0 || painted[2].Origin.Y != 10 {
 		t.Fatalf("row 2 at %+v once settled, want in place", painted[2])
 	}
-	ggui.Remove(items, func(i int) bool { return i == 2 })
+	reactive.Remove(items, func(i int) bool { return i == 2 })
 	clear(painted)
 	p.Frame()
 	if _, ok := painted[2]; !ok {
@@ -305,7 +305,7 @@ func TestForPaintGroupsFollowRows(t *testing.T) {
 			p := ggui.ProbeBuilder(func() ggui.Widget {
 				list = EachKeyed(items, func(id int) int { return id }, func(_ ggui.Build, _ int, rowItem ggui.Source[int]) ggui.Widget {
 					item := rowItem
-					id := item.Get()
+					id := reactive.Get(item)
 					return ggui.FromFuncs(
 						func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(20, 10)) },
 						func(dst *ggui.Canvas, _ ggui.Rect) { painted = append(painted, id); groups[id] = dst.Grouped() },
@@ -338,24 +338,24 @@ func TestForPaintGroupsFollowRows(t *testing.T) {
 				}
 			}
 			check(1, 2, 3)
-			items.Set([]int{3, 2, 1})
+			reactive.Set(items, []int{3, 2, 1})
 			check(3, 2, 1)
-			items.Set([]int{3, 1})
+			reactive.Set(items, []int{3, 1})
 			if animate {
 				check(3, 2, 1)
 				p.Advance(50 * time.Millisecond)
 				check(3, 2, 1)
 				// Restoring a leaving key reuses its entry without duplicating it.
-				items.Set([]int{2, 1, 3})
+				reactive.Set(items, []int{2, 1, 3})
 				check(2, 1, 3)
-				items.Set([]int{1, 3})
+				reactive.Set(items, []int{1, 3})
 				check(2, 1, 3)
 				p.Advance(time.Second)
 				check(1, 3)
 			} else {
 				check(3, 1)
 			}
-			items.Set(nil)
+			reactive.Set(items, nil)
 			p.Frame()
 			p.Advance(time.Second)
 			check()
@@ -375,7 +375,7 @@ func TestForEvictionReleasesOwnerChildren(t *testing.T) {
 	dispose := rt.Root(func() {
 		f = EachKeyed(ggui.State(ids), func(i int) int { return i }, func(ggui.Build, int, ggui.Source[int]) ggui.Widget {
 			created++
-			ggui.OnCleanup(func() { cleaned++ })
+			reactive.OnCleanup(func() { cleaned++ })
 			return EmptyBox().Size(10, 20)
 		}).setItemExtent(20).setRetain(2)
 	})
@@ -383,7 +383,7 @@ func TestForEvictionReleasesOwnerChildren(t *testing.T) {
 	offset := ggui.State(0.0)
 	scroll := Scroll(f).BindOffset(offset)
 	for i := 0; i < len(ids); i += 5 {
-		offset.Set(float64(i * 20))
+		reactive.Set(offset, float64(i*20))
 		scroll.Layout(ggui.Tight(ggui.Sz(100, 100)), ggui.Env{})
 		// The visible and retained rows are alive, and every row let go of
 		// was disposed; that what a Scope disposed is let go of by its
@@ -467,27 +467,27 @@ func TestEstimatedRowsScrollByWhatTheReaderScrolls(t *testing.T) {
 	// the step, and the rows painted meet.
 	for range 200 {
 		before := maps.Clone(painted)
-		offset.Set(ggui.Peek(offset) - 37)
+		reactive.Set(offset, reactive.Peek(offset)-37)
 		rt.Flush()
 		frame(s, painted)
 		ids := sortedIDs(painted)
 		for i, id := range ids[1:] {
 			prev := painted[ids[i]]
 			if got := painted[id].Origin.Y; got != prev.Origin.Y+prev.Size.H {
-				t.Fatalf("at offset %v row %d starts at %v, want %v, where row %d ends", ggui.Peek(offset), id, got, prev.Origin.Y+prev.Size.H, ids[i])
+				t.Fatalf("at offset %v row %d starts at %v, want %v, where row %d ends", reactive.Peek(offset), id, got, prev.Origin.Y+prev.Size.H, ids[i])
 			}
 		}
 		moved := false
 		for id, r := range painted {
 			if b, ok := before[id]; ok && r.Origin.Y >= 0 && r.Origin.Y < 100 {
-				if r.Origin.Y-b.Origin.Y != 37 && ggui.Peek(offset) > 0 {
-					t.Fatalf("at offset %v row %d moved %v on screen, want 37", ggui.Peek(offset), id, r.Origin.Y-b.Origin.Y)
+				if r.Origin.Y-b.Origin.Y != 37 && reactive.Peek(offset) > 0 {
+					t.Fatalf("at offset %v row %d moved %v on screen, want 37", reactive.Peek(offset), id, r.Origin.Y-b.Origin.Y)
 				}
 				moved = true
 			}
 		}
 		if !moved {
-			t.Fatalf("at offset %v no row stayed in view across a step of 37", ggui.Peek(offset))
+			t.Fatalf("at offset %v no row stayed in view across a step of 37", reactive.Peek(offset))
 		}
 	}
 }
@@ -503,7 +503,7 @@ func TestEstimatedRowsKeepTheirPlaceAsRowsComeInAbove(t *testing.T) {
 	frame(s, painted)
 	before := maps.Clone(painted)
 	// Older rows read in above, as a conversation pages back.
-	items.Set(append(todos(-40, 0), ggui.Peek(items)...))
+	reactive.Set(items, append(todos(-40, 0), reactive.Peek(items)...))
 	rt.Flush()
 	frame(s, painted)
 	kept := 0
@@ -616,7 +616,7 @@ func BenchmarkForFrame(b *testing.B) {
 				p := ggui.ProbeBuilder(func() ggui.Widget {
 					return EachKeyed(items, func(id int) int { return id }, func(_ ggui.Build, _ int, rowItem ggui.Source[int]) ggui.Widget {
 						item := rowItem
-						return ggui.Reactive(func() ggui.Widget { return EmptyBox().Size(float64(values[item.Get()].Get()%7+1), 1) })
+						return ggui.Reactive(func() ggui.Widget { return EmptyBox().Size(float64(reactive.Get(values[reactive.Get(item)])%7+1), 1) })
 					})
 				}, ggui.Sz(100, 100))
 				defer p.Close()
@@ -625,7 +625,7 @@ func BenchmarkForFrame(b *testing.B) {
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
 					if changed {
-						values[i%n].Set(i + 1)
+						reactive.Set(values[i%n], i+1)
 					}
 					p.Frame()
 				}
@@ -663,7 +663,7 @@ func TestForManyRowsLeaveInTheirPlaces(t *testing.T) {
 	now = now.Add(time.Second)
 	p.Frame()
 	gone := map[int]bool{0: true, 1: true, 2: true, 7: true, 8: true, 13: true, 19: true}
-	ggui.Remove(items, func(i int) bool { return gone[i] })
+	reactive.Remove(items, func(i int) bool { return gone[i] })
 	clear(painted)
 	p.Frame()
 	for i := range ids {
@@ -672,7 +672,7 @@ func TestForManyRowsLeaveInTheirPlaces(t *testing.T) {
 		}
 	}
 	// 8 comes back before it has gone; the rest finish leaving.
-	ggui.Append(items, 8)
+	reactive.Append(items, 8)
 	now = now.Add(time.Second)
 	clear(painted)
 	p.Frame()
@@ -709,10 +709,10 @@ func BenchmarkForClearWithTransition(b *testing.B) {
 			p.Frame()
 			b.ReportAllocs()
 			for b.Loop() {
-				items.Set(nil)
+				reactive.Set(items, nil)
 				p.Frame()
 				b.StopTimer()
-				items.Set(ids)
+				reactive.Set(items, ids)
 				p.Frame()
 				b.StartTimer()
 			}
@@ -744,10 +744,10 @@ func BenchmarkEstimatedScrollFrame(b *testing.B) {
 	for range 4 {
 		frame(s, painted)
 	}
-	at := ggui.Untrack(offset.Get)
+	at := reactive.Peek(offset)
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {
-		offset.Set(at + float64(i%2)*5)
+		reactive.Set(offset, at+float64(i%2)*5)
 		frame(s, painted)
 	}
 }
@@ -773,7 +773,7 @@ func TestItemEqualKeepsUnchangedRowsStill(t *testing.T) {
 		p := ggui.ProbeBuilder(func() ggui.Widget {
 			each := EachKeyed(items, func(r tagged) int { return r.ID }, func(_ ggui.Build, _ int, row ggui.Source[tagged]) ggui.Widget {
 				return ggui.Reactive(func() ggui.Widget {
-					r := row.Get()
+					r := reactive.Get(row)
 					runs[r.ID]++
 					return EmptyBox().Size(1, 1)
 				})
@@ -788,7 +788,7 @@ func TestItemEqualKeepsUnchangedRowsStill(t *testing.T) {
 		next := slices.Clone(list)
 		next[7] = tagged{7, []string{"a", "b"}}
 		next = append(next, tagged{50, nil})
-		items.Set(next)
+		reactive.Set(items, next)
 		p.Frame()
 		p.Close()
 		if runs[7] != 1 || runs[50] != 1 {
@@ -816,7 +816,7 @@ func TestEstimatedScrollFramesPlaceAsAFreshPlace(t *testing.T) {
 	for step := range 120 {
 		// Back and forth over rows measured, and on down into new ones.
 		d := []float64{-23, 23, 41}[step%3]
-		offset.Set(ggui.Peek(offset) + d)
+		reactive.Set(offset, reactive.Peek(offset)+d)
 		rt.Flush()
 		frame(s, painted)
 		var fresh virtual.Estimate[int]
@@ -862,7 +862,7 @@ func BenchmarkStickyScrollFrame(b *testing.B) {
 	frame(s, painted)
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {
-		offset.Set(1900000 + float64(i%2)*5)
+		reactive.Set(offset, 1900000+float64(i%2)*5)
 		frame(s, painted)
 	}
 }
@@ -893,7 +893,7 @@ func TestStickyHeadersFollowTheItems(t *testing.T) {
 		t.Fatalf("header 10 at %v, want pinned at 0", painted[10])
 	}
 	// Now 10 is the row at index 7, and the row at index 10 is no header.
-	items.Set(values(3))
+	reactive.Set(items, values(3))
 	clear(painted)
 	p.Frame()
 	if r, ok := painted[10]; !ok || r.Origin.Y != 0 {
@@ -912,13 +912,13 @@ func TestItemEqualNilTellsEveryRow(t *testing.T) {
 	runs := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return Each(items, func(_ int, row EachItem[int]) ggui.Widget {
-			return ggui.Reactive(func() ggui.Widget { row.Value.Get(); runs++; return EmptyBox().Size(1, 1) })
+			return ggui.Reactive(func() ggui.Widget { reactive.Get(row.Value); runs++; return EmptyBox().Size(1, 1) })
 		}).ItemEqual(nil)
 	}, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
 	runs = 0
-	items.Set([]int{1, 2, 3, 4})
+	reactive.Set(items, []int{1, 2, 3, 4})
 	p.Frame()
 	if runs != 4 {
 		t.Fatalf("%d rows ran after an append, want all 3 kept and the new one", runs)
@@ -951,7 +951,7 @@ func BenchmarkStickyPlainFrame(b *testing.B) {
 	frame(s, painted)
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {
-		offset.Set(50000 + float64(i%2)*5)
+		reactive.Set(offset, 50000+float64(i%2)*5)
 		frame(s, painted)
 	}
 }
@@ -981,13 +981,13 @@ func TestStickyHeadersPinAmongLeavingRows(t *testing.T) {
 	p := ggui.NewProbe(Scroll(each).BindOffset(offset), ggui.Sz(100, 60))
 	defer p.Close()
 	p.Frame()
-	ggui.Remove(items, func(v int) bool { return v == 3 || v == 15 })
+	reactive.Remove(items, func(v int) bool { return v == 3 || v == 15 })
 	clear(painted)
 	p.Frame()
 	if painted[10].Origin.Y != 0 {
 		t.Fatalf("with rows leaving, header 10 at %v, want pinned at 0", painted[10])
 	}
-	offset.Set(390)
+	reactive.Set(offset, 390)
 	clear(painted)
 	p.Frame()
 	if painted[10].Origin.Y != -10 || painted[20].Origin.Y != 10 {
@@ -1005,7 +1005,7 @@ func TestForRowsLeaveInAWindowsFrames(t *testing.T) {
 	painted := map[int]ggui.Rect{}
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		list := EachKeyed(items, func(i int) int { return i }, func(_ ggui.Build, _ int, rowItem ggui.Source[int]) ggui.Widget {
-			i := rowItem.Get()
+			i := reactive.Get(rowItem)
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 10)) },
 				func(_ *ggui.Canvas, rect ggui.Rect) { painted[i] = rect },
@@ -1017,7 +1017,7 @@ func TestForRowsLeaveInAWindowsFrames(t *testing.T) {
 	}, ggui.Sz(200, 200))
 	defer p.Close()
 	p.Run(16*time.Millisecond, 10)
-	ggui.Remove(items, func(i int) bool { return i == 2 })
+	reactive.Remove(items, func(i int) bool { return i == 2 })
 	var xs []float64
 	var frames []ggui.WindowFrame
 	for range 30 {
@@ -1050,7 +1050,7 @@ func TestEachKeysByValue(t *testing.T) {
 	p := ggui.NewProbe(list, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	tags.Set([]string{"b", "a", "c"})
+	reactive.Set(tags, []string{"b", "a", "c"})
 	p.Frame()
 	if builds != 3 {
 		t.Fatalf("builds = %d, want 3: a and b are kept by value", builds)
@@ -1071,7 +1071,7 @@ func TestForRetainEvictsOffscreenRows(t *testing.T) {
 	})
 	p := ggui.NewProbe(Scroll(f).BindOffset(off), ggui.Sz(10, 50))
 	p.Frame()
-	off.Set(500)
+	reactive.Set(off, 500)
 	p.Frame()
 	if n := len(f.entries); n != 5+2 {
 		t.Fatalf("mounted rows = %d, want 7", n)
@@ -1136,7 +1136,7 @@ func TestEachZeroDurationLeaveCompletesImmediately(t *testing.T) {
 	p := ggui.NewProbe(list, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	items.Set([]int{1})
+	reactive.Set(items, []int{1})
 	p.Frame()
 	if len(list.leaving) != 0 {
 		t.Fatalf("Duration(0) leaving row leaked: %d rows still leaving", len(list.leaving))
@@ -1172,7 +1172,7 @@ func TestEachKeyedPassesImmutableKey(t *testing.T) {
 		f = EachKeyed(items, func(v todo) int { return v.ID }, func(_ ggui.Build, key int, it ggui.Source[todo]) ggui.Widget {
 			capturedKey = key
 			return ggui.Reactive(func() ggui.Widget {
-				reactiveName = it.Get().Name
+				reactiveName = reactive.Get(it).Name
 				return EmptyBox().Size(10, 10)
 			})
 		})
@@ -1181,7 +1181,7 @@ func TestEachKeyedPassesImmutableKey(t *testing.T) {
 	if capturedKey != 42 || reactiveName != "initial" {
 		t.Fatalf("before update: key=%d reactive=%q", capturedKey, reactiveName)
 	}
-	items.Set([]todo{{42, "updated"}})
+	reactive.Set(items, []todo{{42, "updated"}})
 	rt.Flush()
 	layoutFor(f)
 	if capturedKey != 42 || reactiveName != "updated" {

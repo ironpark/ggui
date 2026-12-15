@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
@@ -57,12 +58,12 @@ func ToggleWith(pressed ggui.Binding[bool], child ggui.Widget) *ToggleWidget {
 
 func (t *ToggleWidget) init() *ToggleWidget {
 	t.btn.Variant(ToggleDefault)
-	t.btn.toggleValue = func() bool { return ggui.Untrack(t.pressed.Get) }
+	t.btn.toggleValue = func() bool { return reactive.Peek(t.pressed) }
 	return t
 }
 
 func (t *ToggleWidget) flip() {
-	setChanged(t.pressed, !ggui.Untrack(t.pressed.Get), t.onChange)
+	setChanged(t.pressed, !reactive.Peek(t.pressed), t.onChange)
 }
 
 // OnChange runs after the pressed state changes.

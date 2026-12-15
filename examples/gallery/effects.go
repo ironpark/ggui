@@ -29,14 +29,14 @@ func effectsDemo() ggui.Widget {
 		)
 		return widget.Column(
 			widget.Wrap(
-				widget.Transform(ui.Button("Click me", func(ggui.UI) { clicks.Set(clicks.Get() + 1) })).BindRotate(angle),
-				ui.Button("Turn", func(ggui.UI) {
-					turned.Set(!turned.Get())
+				widget.Transform(ui.Button("Click me", func(u ggui.UI) { u.Set(clicks, u.Peek(clicks)+1) })).BindRotate(angle),
+				ui.Button("Turn", func(u ggui.UI) {
+					u.Set(turned, !u.Peek(turned))
 					target := 0.0
-					if turned.Get() {
+					if u.Peek(turned) {
 						target = math.Pi / 10
 					}
-					angle.Set(target)
+					u.Set(angle, target)
 				}).Outline(),
 				widget.Textf("%d clicks", clicks),
 			).Gap(16),

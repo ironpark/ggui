@@ -216,7 +216,7 @@ func (a *App) GlobalShortcut(chord string, fn func()) (*GlobalShortcutHandle, er
 		return nil, platform.ErrNotRunning
 	}
 	if reactive.CurrentOwner() != nil {
-		OnCleanup(h.Remove)
+		reactive.OnCleanup(h.Remove)
 	}
 	return h, nil
 }

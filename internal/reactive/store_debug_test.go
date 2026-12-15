@@ -43,10 +43,10 @@ func TestCheckStoresSkipsUnreadAndDirtySelects(t *testing.T) {
 	}
 
 	// Evaluate once, then publish an update so Select is stateDirty.
-	if got := sel.Get(); got != "a" || evals != 1 {
+	if got := Get(sel); got != "a" || evals != 1 {
 		t.Fatalf("got=%q evals=%d, want a and 1", got, evals)
 	}
-	store.Update(func(m *storeModel) { m.title = "b" })
+	Edit(store, func(m *storeModel) { m.title = "b" })
 	CheckStores()
 	if evals != 1 {
 		t.Fatalf("CheckStores eagerly evaluated dirty Select: evals=%d, want 1", evals)

@@ -260,12 +260,12 @@ func (a *App) OnNotification(fn func(NotificationResponse)) {
 // setting that sends notifications, rather than at the first Notify, which
 // asks otherwise; and, once asked, for showing the answer.
 //
-//	ui.Switch(ggui.Bind(notifyOn.Get, func(on bool) {
+//	ui.Switch(ggui.Bind(func(r ggui.Read) bool {return r.Get(notifyOn)}, func(u ggui.UI,on bool) {
 //		if !on {
-//			notifyOn.Set(false)
+//			u.Set(notifyOn,false)
 //			return
 //		}
-//		app.RequestNotificationPermission(notifyOn.Set)
+//		app.RequestNotificationPermission(func(v bool){ggui.RunAction(ggui.SetTo(notifyOn,v))})
 //	}), "Notify me of new messages")
 //
 // macOS asks once, in a notification of its own, and later reports what

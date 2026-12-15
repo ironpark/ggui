@@ -47,7 +47,7 @@ import (
 // app itself (id is still validated, arguments containing whitespace, quotes,
 // backslashes, control characters, $, or % return ErrUnsupported, and because
 // the portal may show an interactive prompt, UI handlers should call it via
-// ggui.Async); OpenAtLogin returns ErrUnsupported in Flatpak because the
+// UI.Async); OpenAtLogin returns ErrUnsupported in Flatpak because the
 // portal provides no read-only query API. The browser has nothing of the
 // kind, and there both return an error wrapping ErrUnsupported (and
 // errors.ErrUnsupported).

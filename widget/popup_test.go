@@ -1,9 +1,11 @@
 package widget
 
 import (
-	"github.com/ironpark/ggui"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestPopupPaintsContentAboveAndClosesOnOutsidePress(t *testing.T) {
@@ -66,31 +68,31 @@ func TestPopupOpenDetachesItsBindingAndOnCloseFiresOnce(t *testing.T) {
 	pr := ggui.NewProbe(p, ggui.Sz(300, 300))
 	defer pr.Close()
 	pr.Frame()
-	open.Set(true)
+	reactive.Set(open, true)
 	if !p.IsOpen() {
 		t.Fatal("writing the bound state did not open the popup")
 	}
 	p.Hide()
-	if ggui.Untrack(open.Get) || closes != 1 {
-		t.Fatalf("Hide left the binding %v and fired OnClose %d times; want false and 1", ggui.Untrack(open.Get), closes)
+	if reactive.Peek(open) || closes != 1 {
+		t.Fatalf("Hide left the binding %v and fired OnClose %d times; want false and 1", reactive.Peek(open), closes)
 	}
 	p.Toggle()
-	if !ggui.Untrack(open.Get) {
+	if !reactive.Peek(open) {
 		t.Fatal("Toggle on a closed popup did not write the binding open")
 	}
 	// Open detaches: the popup closes, and the state it was bound to stays.
 	p.Open(false)
-	if p.IsOpen() || !ggui.Untrack(open.Get) || closes != 2 {
-		t.Fatalf("Open(false): open %v, binding %v, closes %d; want closed, binding untouched, 2", p.IsOpen(), ggui.Untrack(open.Get), closes)
+	if p.IsOpen() || !reactive.Peek(open) || closes != 2 {
+		t.Fatalf("Open(false): open %v, binding %v, closes %d; want closed, binding untouched, 2", p.IsOpen(), reactive.Peek(open), closes)
 	}
 	p.Open(false)
-	open.Set(false)
+	reactive.Set(open, false)
 	if closes != 2 {
 		t.Fatalf("closing a closed popup, or writing a detached binding, fired OnClose: %d", closes)
 	}
 	p.Toggle()
-	if !p.IsOpen() || ggui.Untrack(open.Get) {
-		t.Fatalf("Toggle after Open: open %v, old binding %v; want open and the binding left alone", p.IsOpen(), ggui.Untrack(open.Get))
+	if !p.IsOpen() || reactive.Peek(open) {
+		t.Fatalf("Toggle after Open: open %v, old binding %v; want open and the binding left alone", p.IsOpen(), reactive.Peek(open))
 	}
 }
 
@@ -167,7 +169,7 @@ func TestPopupKeyKeepsItOpenWhenMoved(t *testing.T) {
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			p = Popup(EmptyBox().Size(60, 20), EmptyBox().Size(80, 40)).Key("menu")
-			if moved.Get() {
+			if reactive.Get(moved) {
 				return Column(EmptyBox().Size(10, 50), p)
 			}
 			return Column(p)
@@ -177,7 +179,7 @@ func TestPopupKeyKeepsItOpenWhenMoved(t *testing.T) {
 	pr.Frame()
 	p.Show()
 	pr.Frame()
-	moved.Set(true)
+	reactive.Set(moved, true)
 	pr.Frame()
 	if !p.IsOpen() {
 		t.Fatal("a rebuilt popup with the same key at another place closed")

@@ -46,7 +46,9 @@ func newModel() *model {
 	}
 }
 
-func (m *model) jump(index int) { m.Scroll.Set(float64(index) * rowHeight) }
+func (m *model) jump(index int) {
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Scroll, float64(index)*rowHeight) })
+}
 
 // build is the root Builder. The dial and the list are bound to signals,
 // the disclosure holds its own flag, and nothing here reads reactively.
@@ -79,7 +81,7 @@ func (m *model) build() ggui.Widget {
 			// offscreen rows keep that state before being rebuilt.
 			widget.VirtualList(m.Items, func(it item) int { return it.ID }, func(_ ggui.Build, _ int, row ggui.Source[item]) ggui.Widget {
 				picked := ggui.State(false)
-				return ui.Checkbox(picked, ggui.Peek(row).Name)
+				return ggui.View(row, func(it item) ggui.Widget { return ui.Checkbox(picked, it.Name) })
 			}).ItemExtent(rowHeight).Retain(24),
 		).BindOffset(m.Scroll)),
 	).Space(1.5).Stretch()).Pad(24)

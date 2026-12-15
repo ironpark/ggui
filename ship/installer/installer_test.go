@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
@@ -418,7 +419,7 @@ func TestWizardUIInstallAndUninstallFlow(t *testing.T) {
 	wantDir := filepath.Join(pickedParent, "Hello")
 	waitUntil(t, 2*time.Second, func() bool {
 		probe.Frame()
-		return ggui.Peek(ctx.InstallDir) == wantDir
+		return reactive.Peek(ctx.InstallDir) == wantDir
 	})
 	clickRole(probe, ggui.RoleButton, "Next")
 	probe.Frame()
@@ -522,7 +523,7 @@ func TestCustomBuildUIAndPreviewMode(t *testing.T) {
 	probe.Click(btn.Center())
 	waitUntil(t, 3*time.Second, func() bool {
 		probe.Frame()
-		return ggui.Peek(ctx.Progress) == 1.0
+		return reactive.Peek(ctx.Progress) == 1.0
 	})
 
 	doneBtn, ok := probe.FindRole(ggui.RoleButton, "Done")

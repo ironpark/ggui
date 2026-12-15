@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -17,7 +18,7 @@ func toSource[T any](r ggui.Readable[T]) ggui.Source[T] {
 	if s, ok := r.(ggui.Source[T]); ok {
 		return s
 	}
-	return ggui.Derived(func(ggui.Read) T { return r.Get() })
+	return ggui.Derived(func(ggui.Read) T { return reactive.Get(r) })
 }
 
 var tableColSeq atomic.Uint64
@@ -217,7 +218,7 @@ func (t *TableWidget[T, K]) captureScope(s ggui.Scope) {
 	}
 	t.scope = s
 	s.Run(func() {
-		ggui.OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			t.disposeColumns()
 			t.scope = ggui.Scope{}
 		})
@@ -255,7 +256,7 @@ func (t *TableWidget[T, K]) rebuildBody() {
 	if !ownerScope.IsZero() {
 		ownerScope.Run(func() {
 			t.colDispose = ggui.Root(func() {
-				ggui.OnCleanup(func() { t.colDispose = nil })
+				reactive.OnCleanup(func() { t.colDispose = nil })
 				makeBody()
 			})
 		})
@@ -492,7 +493,7 @@ func (t *TableWidget[T, K]) Selection(keys map[K]bool) *TableWidget[T, K] {
 	if t.localSelection == nil {
 		t.localSelection = ggui.State(keys)
 	} else {
-		t.localSelection.Set(keys)
+		reactive.Set(t.localSelection, keys)
 	}
 	return t.BindSelection(t.localSelection)
 }
@@ -507,7 +508,7 @@ func (t *TableWidget[T, K]) Selected(v K) *TableWidget[T, K] {
 	if t.localSelected == nil {
 		t.localSelected = ggui.State(v)
 	} else {
-		t.localSelected.Set(v)
+		reactive.Set(t.localSelected, v)
 	}
 	return t.BindSelected(t.localSelected)
 }
@@ -661,7 +662,7 @@ func (t *TableWidget[T, K]) rowCount() int {
 			return n
 		}
 	}
-	return len(t.uniqueRows(t.rows.Get()))
+	return len(t.uniqueRows(reactive.Get(t.rows)))
 }
 
 func (t *TableWidget[T, K]) syncRowIndex(rows []T) {
@@ -682,7 +683,7 @@ func (t *TableWidget[T, K]) rowIndex(key K) int {
 			return i
 		}
 	}
-	uniq := t.uniqueRows(ggui.Untrack(t.rows.Get))
+	uniq := t.uniqueRows(reactive.Peek(t.rows))
 	for i, item := range uniq {
 		if t.key(item) == key {
 			return i
@@ -696,7 +697,7 @@ func (t *TableWidget[T, K]) rowIndex(key K) int {
 // with a selection bound it is selected, or with extend the run from the
 // anchor to it is.
 func (t *TableWidget[T, K]) move(i int, extend bool) {
-	rows := t.uniqueRows(ggui.Untrack(t.rows.Get))
+	rows := t.uniqueRows(reactive.Peek(t.rows))
 	if len(rows) == 0 {
 		return
 	}
@@ -707,7 +708,7 @@ func (t *TableWidget[T, K]) move(i int, extend bool) {
 	case t.selection != nil:
 		t.selectAt(rows, i, extend, false)
 	case t.selected != nil:
-		t.selected.Set(k)
+		reactive.Set(t.selected, k)
 	}
 	if t.scrolls() {
 		revealRow(t.offset, i, t.rowH, t.bodyH)
@@ -730,14 +731,14 @@ func (t *TableWidget[T, K]) selectAt(rows []T, i int, extend, toggle bool) {
 			next[t.key(rows[j])] = true
 		}
 	case toggle:
-		cur := ggui.Untrack(t.selection.Get)
+		cur := reactive.Peek(t.selection)
 		next = controlkit.WithKey(cur, k, !cur[k])
 		t.anchor = at(k)
 	default:
 		next[k] = true
 		t.anchor = at(k)
 	}
-	t.selection.Set(next)
+	reactive.Set(t.selection, next)
 }
 
 // page is how many rows a Page key moves.
@@ -769,7 +770,7 @@ func (t *TableWidget[T, K]) row(key K, item ggui.Source[T]) ggui.Widget {
 	for i, c := range t.cols {
 		cells[i] = t.cell(i, c.Cell(item), ggui.RoleCell)
 	}
-	first := ggui.Untrack(item.Get)
+	first := reactive.Peek(item)
 	r := &tableRow[T, K]{table: t, item: item, key: key, cells: widget.Row(cells...)}
 	r.Role = ggui.RoleRow
 	r.SetName(t.label(first))
@@ -797,7 +798,7 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.theme = theme.Of(env)
 	th := &t.theme
 	t.head.Gap(0)
-	curRows := t.rows.Get()
+	curRows := reactive.Get(t.rows)
 	t.syncRowIndex(curRows)
 	if !t.rowSet {
 		baseH := tableRowHeight(th)
@@ -844,7 +845,7 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		c.MinH, c.MaxH = h, h
 	case t.scrolls():
 		// As tall as the rows, every one rowH, up to the limits.
-		h := around + float64(len(t.uniqueRows(t.rows.Get())))*t.rowH
+		h := around + float64(len(t.uniqueRows(reactive.Get(t.rows))))*t.rowH
 		if t.maxH > 0 {
 			h = min(h, t.maxH)
 		}
@@ -908,7 +909,7 @@ func (r *tableRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	th := theme.Of(env)
 	r.theme = th
 	r.Sync()
-	r.SetName(r.table.label(r.item.Get()))
+	r.SetName(r.table.label(reactive.Get(r.item)))
 	r.motion = env.Motion(th.MotionFast)
 	r.cells.Gap(0).Align(widget.AlignStretch)
 	if r.box == nil {
@@ -927,7 +928,7 @@ func (r *tableRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (r *tableRow[T, K]) chosen() bool {
-	return (r.table.selectedRows != nil && r.table.selectedRows.Get()[r.key]) || (r.table.selected != nil && r.table.selected.Get() == r.key)
+	return (r.table.selectedRows != nil && reactive.Get(r.table.selectedRows)[r.key]) || (r.table.selected != nil && reactive.Get(r.table.selected) == r.key)
 }
 
 // Describe implements ggui.Describer: a row reports whether it is the
@@ -980,10 +981,10 @@ func (r *tableRow[T, K]) pick() {
 	}
 	r.table.nav.active = at(r.key)
 	if r.table.selected != nil {
-		r.table.selected.Set(r.key)
+		reactive.Set(r.table.selected, r.key)
 	}
 	if r.table.onSelect != nil {
-		r.table.onSelect(r.item.Get())
+		r.table.onSelect(reactive.Get(r.item))
 	}
 }
 
@@ -991,7 +992,7 @@ func (r *tableRow[T, K]) pick() {
 // selection by the modifiers held.
 func (r *tableRow[T, K]) click(mods ggui.Mods) {
 	if t := r.table; t.selection != nil && !r.IsInert() {
-		rows := t.uniqueRows(ggui.Untrack(t.rows.Get))
+		rows := t.uniqueRows(reactive.Peek(t.rows))
 		if idx := slices.IndexFunc(rows, func(item T) bool { return t.key(item) == r.key }); idx >= 0 {
 			t.selectAt(rows, idx, mods.Shift, mods.Cmd())
 		}
@@ -1029,7 +1030,7 @@ func (r *tableRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 // whether the key did any of it. ⌘A and Space need a selection bound.
 func (r *tableRow[T, K]) keySelect(ev ggui.KeyEvent) bool {
 	t := r.table
-	rows := t.uniqueRows(ggui.Untrack(t.rows.Get))
+	rows := t.uniqueRows(reactive.Peek(t.rows))
 	n := len(rows)
 	i := slices.IndexFunc(rows, func(item T) bool { return t.key(item) == r.key })
 	if i < 0 {
@@ -1048,7 +1049,7 @@ func (r *tableRow[T, K]) keySelect(ev ggui.KeyEvent) bool {
 		for _, item := range rows {
 			all[t.key(item)] = true
 		}
-		t.selection.Set(all)
+		reactive.Set(t.selection, all)
 		return true
 	case ev.Key == ggui.KeySpace:
 		t.selectAt(rows, i, false, true)
@@ -1078,9 +1079,9 @@ func (r *tableRow[T, K]) TabStop() bool {
 	t := r.table
 	var sel rowCursor[K]
 	if t.selected != nil {
-		sel = at(ggui.Untrack(t.selected.Get))
+		sel = at(reactive.Peek(t.selected))
 	}
-	return t.nav.isStop(r.key, t.uniqueRows(ggui.Untrack(t.rows.Get)), t.key, sel)
+	return t.nav.isStop(r.key, t.uniqueRows(reactive.Peek(t.rows)), t.key, sel)
 }
 
 // HandlePointer implements PointerHandler.
@@ -1126,9 +1127,9 @@ func (g *columnGrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
 func (g *columnGrip) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
 	case ggui.PointerDown:
-		g.from, g.startX = ggui.Untrack(g.width.Get), ev.Pos.X
+		g.from, g.startX = reactive.Peek(g.width), ev.Pos.X
 	case ggui.PointerDrag:
-		g.width.Set(max(24, g.from+ev.Pos.X-g.startX))
+		reactive.Set(g.width, max(24, g.from+ev.Pos.X-g.startX))
 	case ggui.PointerScroll:
 		return false
 	}

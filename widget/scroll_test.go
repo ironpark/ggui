@@ -1,11 +1,13 @@
 package widget
 
 import (
-	"github.com/ironpark/ggui"
 	"image/color"
 	"math"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // tall is a 100x300 probe: three 100-high boxes with the middle one tappable.
@@ -80,10 +82,10 @@ func TestScrollOffsetBinding(t *testing.T) {
 	var painted [3]ggui.Rect
 	pos := ggui.State(0.0)
 	s := Scroll(tall(nil, &painted)).BindOffset(pos)
-	pos.Set(1000)
+	reactive.Set(pos, 1000)
 	size := s.Layout(ggui.Loose(ggui.Sz(100, 120)), ggui.Env{})
-	if ggui.Untrack(pos.Get) != 180 {
-		t.Fatalf("bound offset = %v after layout, want clamped 180", ggui.Untrack(pos.Get))
+	if reactive.Peek(pos) != 180 {
+		t.Fatalf("bound offset = %v after layout, want clamped 180", reactive.Peek(pos))
 	}
 	s.Paint(nil, ggui.Rct(ggui.Pt(0, 0), size))
 	if painted[2].Origin.Y != 20 {
@@ -174,11 +176,11 @@ func TestScrollThumbDrag(t *testing.T) {
 			delta = ggui.Pt(40, 0)
 		}
 		p.Move(grab.Add(delta))
-		if got := ggui.Untrack(offset.Get); got != 200 {
+		if got := reactive.Peek(offset); got != 200 {
 			t.Fatalf("horizontal=%v offset=%v, want 200", horizontal, got)
 		}
 		p.Move(ggui.Pt(1000, 1000))
-		if got := ggui.Untrack(offset.Get); got != 400 {
+		if got := reactive.Peek(offset); got != 400 {
 			t.Fatalf("drag outside should clamp to end, got %v", got)
 		}
 		p.Release(ggui.Pt(1000, 1000))
@@ -186,7 +188,7 @@ func TestScrollThumbDrag(t *testing.T) {
 			t.Fatalf("dragging=%v content taps=%d", s.dragging, taps)
 		}
 		p.Move(ggui.Pt(0, 0))
-		if ggui.Untrack(offset.Get) != 400 {
+		if reactive.Peek(offset) != 400 {
 			t.Fatal("scroll moved after release")
 		}
 		p.Close()
@@ -242,14 +244,14 @@ func TestScrollFollowEnd(t *testing.T) {
 		pos := ggui.State(0.0)
 		var s *ScrollWidget // the one built last
 		p := ggui.ProbeBuilder(func() ggui.Widget {
-			rebuild.Get()
-			s = Scroll(ggui.Reactive(func() ggui.Widget { return EmptyBox().Size(50, float64(lines.Get()*20)) })).FollowEnd()
+			reactive.Get(rebuild)
+			s = Scroll(ggui.Reactive(func() ggui.Widget { return EmptyBox().Size(50, float64(reactive.Get(lines)*20)) })).FollowEnd()
 			if bound {
 				s.BindOffset(pos)
 			}
 			return s
 		}, ggui.Sz(50, 100))
-		offset := func() float64 { return ggui.Untrack(s.position) }
+		offset := func() float64 { return reactive.Untrack(s.position) }
 		step := func(what string, want float64) {
 			t.Helper()
 			p.Frame()
@@ -258,20 +260,20 @@ func TestScrollFollowEnd(t *testing.T) {
 			}
 		}
 		step("opened", 100)
-		lines.Set(15)
+		reactive.Set(lines, 15)
 		step("grew at the end", 200)
 		p.Scroll(ggui.Pt(10, 10), ggui.Pt(0, 2)) // back 40
 		step("scrolled back", 160)
-		lines.Set(20)
+		reactive.Set(lines, 20)
 		step("grew while scrolled back", 160)
-		rebuild.Set(1)
+		reactive.Set(rebuild, 1)
 		step("rebuilt while scrolled back", 160)
 		p.Scroll(ggui.Pt(10, 10), ggui.Pt(0, -100))
 		step("scrolled to the end", 300)
-		lines.Set(25)
+		reactive.Set(lines, 25)
 		step("grew after returning", 400)
-		rebuild.Set(2)
-		lines.Set(30)
+		reactive.Set(rebuild, 2)
+		reactive.Set(lines, 30)
 		step("rebuilt and grew at the end", 500)
 		p.Close()
 	}
@@ -295,7 +297,7 @@ func TestScrollFollowEndAcrossContentRebuilds(t *testing.T) {
 				return Box(current).Height(100)
 			}))
 		}, ggui.Sz(50, 200))
-		offset := func() float64 { return ggui.Untrack(current.position) }
+		offset := func() float64 { return reactive.Untrack(current.position) }
 		step := func(what string, want float64) {
 			t.Helper()
 			p.Frame()
@@ -305,15 +307,15 @@ func TestScrollFollowEndAcrossContentRebuilds(t *testing.T) {
 			}
 		}
 		step("opened", 100)
-		lines.Set(15)
+		reactive.Set(lines, 15)
 		step("grew at the end", 200)
 		p.Scroll(ggui.Pt(10, 50), ggui.Pt(0, 2))
 		step("scrolled back", 160)
-		lines.Set(20)
+		reactive.Set(lines, 20)
 		step("grew while scrolled back", 160)
 		p.Scroll(ggui.Pt(10, 50), ggui.Pt(0, -100))
 		step("scrolled to the end", 300)
-		lines.Set(25)
+		reactive.Set(lines, 25)
 		step("grew after returning", 400)
 		p.Close()
 	}
@@ -340,18 +342,18 @@ func TestStickyPinsItsHeaderUntilTheNextSectionPushesItOut(t *testing.T) {
 	if headA.Origin.Y != 0 || bodyA.Origin.Y != 20 || headA.Size.W != 100 || a.Pinned() {
 		t.Fatalf("at the top: header %v body %v pinned %v; want the header in its place", headA, bodyA, a.Pinned())
 	}
-	offset.Set(50)
+	reactive.Set(offset, 50)
 	p.Frame()
 	if headA.Origin.Y != 0 || bodyA.Origin.Y != -30 || !a.Pinned() {
 		t.Fatalf("scrolled 50: header %v body %v pinned %v; want the header pinned at the top", headA, bodyA, a.Pinned())
 	}
-	offset.Set(110)
+	reactive.Set(offset, 110)
 	p.Frame()
 	// Section A spans 0..120, so its header can go no lower than 100.
 	if headA.Origin.Y != -10 || headB.Origin.Y != 10 || b.Pinned() {
 		t.Fatalf("scrolled 110: header A %v, B %v; want A pushed up to -10 by B at 10", headA, headB)
 	}
-	offset.Set(150)
+	reactive.Set(offset, 150)
 	p.Frame()
 	if headB.Origin.Y != 0 || !b.Pinned() {
 		t.Fatalf("scrolled 150: header B %v; want it pinned", headB)
@@ -395,7 +397,7 @@ func TestEachStickyHeadersPinInPlainAndVirtualLists(t *testing.T) {
 			t.Fatalf("virtual %v at 250: header 10 at %v, want pinned at 0", virtual, r)
 		}
 		clear(painted)
-		offset.Set(390)
+		reactive.Set(offset, 390)
 		p.Frame()
 		if painted[10].Origin.Y != -10 || painted[20].Origin.Y != 10 {
 			t.Fatalf("virtual %v at 390: header 10 at %v, 20 at %v; want 10 pushed to -10", virtual, painted[10], painted[20])
@@ -618,7 +620,7 @@ func TestScrollControllerRequestSurvivesARebuiltScroll(t *testing.T) {
 	var sc ScrollController
 	tick := ggui.State(0)
 	p := ggui.NewProbe(ggui.Reactive(func() ggui.Widget {
-		_ = tick.Get()
+		_ = reactive.Get(tick)
 		return Scroll(rows(20, 50, got)).Controller(&sc)
 	}), ggui.Sz(100, 100))
 	defer p.Close()
@@ -627,7 +629,7 @@ func TestScrollControllerRequestSurvivesARebuiltScroll(t *testing.T) {
 	p.Frame()
 	// The rebuilt scroll is laid out before it adopts the one it replaces;
 	// a request made in between must not be overwritten by the adoption.
-	tick.Set(1)
+	reactive.Set(tick, 1)
 	p.Flush()
 	sc.JumpTo(100)
 	p.Frame()
@@ -1047,7 +1049,7 @@ func TestScrollAdoptsOffsetAcrossRebuild(t *testing.T) {
 	dep := ggui.State(0)
 	var s *ScrollWidget // the one built last
 	p := ggui.NewProbe(ggui.Reactive(func() ggui.Widget {
-		dep.Get()
+		reactive.Get(dep)
 		s = Scroll(EmptyBox().Size(50, 500))
 		return s
 	}), ggui.Sz(50, 100))
@@ -1057,7 +1059,7 @@ func TestScrollAdoptsOffsetAcrossRebuild(t *testing.T) {
 		t.Fatalf("offset = %v, want 60", off)
 	}
 	first := s
-	dep.Set(1)
+	reactive.Set(dep, 1)
 	p.Frame()
 	if s == first {
 		t.Fatal("the scroll was not rebuilt")
@@ -1084,7 +1086,7 @@ func TestRetainKeepsTheFocusedRow(t *testing.T) {
 	items := ggui.State([]int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
 	built := map[int]int{}
 	list := VirtualList(items, func(i int) int { return i }, func(_ ggui.Build, _ int, rowItem ggui.Source[int]) ggui.Widget {
-		built[rowItem.Get()]++
+		built[reactive.Get(rowItem)]++
 		return Focus(EmptyBox().Size(50, 10))
 	}).ItemExtent(10).Retain(1)
 	sc := Scroll(list)
@@ -1116,19 +1118,19 @@ func TestScrollOffsetDetachesAndClampsLocalPosition(t *testing.T) {
 	p.Frame()
 	scroll.Offset(200)
 	p.Frame()
-	source.Set(30)
+	reactive.Set(source, 30)
 	p.Frame()
 	if scroll.position() != 200 {
 		t.Fatal("old scroll source remained attached")
 	}
 	scroll.scrollTo(250)
-	if source.Get() != 30 {
+	if reactive.Get(source) != 30 {
 		t.Fatal("local scrolling wrote detached source")
 	}
 	scroll.BindOffset(source)
 	p.Frame()
 	scroll.scrollTo(70)
-	if source.Get() != 70 {
+	if reactive.Get(source) != 70 {
 		t.Fatal("scroll did not write back")
 	}
 	scroll.Offset(1000)
@@ -1176,7 +1178,7 @@ func TestScrollFrameBoxesItsViewportOnce(t *testing.T) {
 	i := 0
 	if n := testing.AllocsPerRun(100, func() {
 		i++
-		offset.Set(float64(i % 2 * 5))
+		reactive.Set(offset, float64(i%2*5))
 		frame(s, painted)
 	}); n > 1 {
 		t.Fatalf("a moving scroll frame allocates %v times; want its viewport boxed once", n)
@@ -1399,7 +1401,7 @@ func TestScrollEasingPastWhatItsContentReachesSettles(t *testing.T) {
 	for range 20 {
 		p.Advance(16 * time.Millisecond)
 	}
-	if v := ggui.Peek(offset); v > 250 {
+	if v := reactive.Peek(offset); v > 250 {
 		t.Fatalf("the scroll is at %v, past where its content is long enough to reach", v)
 	}
 }
@@ -1490,7 +1492,7 @@ func TestScrollFollowEndWheelStepScrollsBack(t *testing.T) {
 	var sc ScrollController
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		return Scroll(ggui.Reactive(func() ggui.Widget {
-			return EmptyBox().Size(100, float64(lines.Get()*20))
+			return EmptyBox().Size(100, float64(reactive.Get(lines)*20))
 		})).FollowEnd().Controller(&sc)
 	}, ggui.Sz(100, 100))
 	defer p.Close()
@@ -1508,7 +1510,7 @@ func TestScrollFollowEndWheelStepScrollsBack(t *testing.T) {
 	}
 
 	// Content growing while scrolled away from the bottom stays put.
-	lines.Set(35) // maxOffset = 600
+	reactive.Set(lines, 35) // maxOffset = 600
 	p.Run(frameTime, 3)
 	if got := sc.Offset(); math.Abs(got-400) > 0.5 {
 		t.Fatalf("after growth while scrolled back: offset = %v, want 400", got)
@@ -1520,7 +1522,7 @@ func TestScrollFollowEndWheelStepScrollsBack(t *testing.T) {
 	if got := sc.Offset(); math.Abs(got-600) > 0.5 {
 		t.Fatalf("after wheel-down to bottom: offset = %v, want 600", got)
 	}
-	lines.Set(40) // maxOffset = 700
+	reactive.Set(lines, 40) // maxOffset = 700
 	p.Run(frameTime, 3)
 	if got := sc.Offset(); math.Abs(got-700) > 0.5 {
 		t.Fatalf("after growth at bottom again: offset = %v, want 700", got)
@@ -1554,7 +1556,7 @@ func TestScrollFollowEndRebuildDuringWheelStepDoesNotSnapBack(t *testing.T) {
 	lines := ggui.State(30) // maxOffset = 500
 	var sc ScrollController
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		n := lines.Get()
+		n := reactive.Get(lines)
 		return Scroll(EmptyBox().Size(100, float64(n*20))).FollowEnd().Controller(&sc)
 	}, ggui.Sz(100, 100))
 	defer p.Close()
@@ -1567,7 +1569,7 @@ func TestScrollFollowEndRebuildDuringWheelStepDoesNotSnapBack(t *testing.T) {
 	p.Wheel(ggui.Pt(50, 50), ggui.Pt(0, 1), 100)
 	// Rebuild immediately on the next frame while the animation is still leaving the end.
 	p.Step(frameTime)
-	lines.Set(35) // maxOffset grows to 600 during rebuild
+	reactive.Set(lines, 35) // maxOffset grows to 600 during rebuild
 	p.Run(frameTime, 20)
 	if got := sc.Offset(); got >= 500 {
 		t.Fatalf("after rebuild mid wheel-up animation: offset = %v, want < 500", got)

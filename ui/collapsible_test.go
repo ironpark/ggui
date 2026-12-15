@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -21,8 +22,8 @@ func TestCollapsibleWithTogglesFromItsTrigger(t *testing.T) {
 	}
 	p.Tap("Filters")
 	p.Advance(time.Second)
-	if !ggui.Untrack(open.Get) || c.Progress() != 1 {
-		t.Fatalf("open %v, progress %v", ggui.Untrack(open.Get), c.Progress())
+	if !reactive.Peek(open) || c.Progress() != 1 {
+		t.Fatalf("open %v, progress %v", reactive.Peek(open), c.Progress())
 	}
 	if _, ok := p.FindRole(ggui.RoleButton, "Apply"); !ok {
 		t.Fatal("open content is not there")
@@ -62,8 +63,8 @@ func TestACollapsiblesHeaderIsNotHoveredOverItsBody(t *testing.T) {
 		t.Fatalf("over the body's button: cursor=%v button hovered=%v; want default and true", p.Cursor(), applyHovered)
 	}
 	p.Click(b.Center())
-	if applyTapped != 1 || !ggui.Untrack(open.Get) {
-		t.Fatalf("clicking body button: applyTapped=%d open=%v; want 1 and true", applyTapped, ggui.Untrack(open.Get))
+	if applyTapped != 1 || !reactive.Peek(open) {
+		t.Fatalf("clicking body button: applyTapped=%d open=%v; want 1 and true", applyTapped, reactive.Peek(open))
 	}
 }
 
@@ -82,12 +83,12 @@ func TestASectionRebuiltWhileItOpensFoldsOn(t *testing.T) {
 			return ui.Collapsible(open, "Details", body()).Key("details")
 		}},
 		{"Accordion", func(open ggui.Binding[bool]) ggui.Widget {
-			keys := ggui.Bind(func() []string {
-				if open.Get() {
+			keys := reactive.Bind(func() []string {
+				if reactive.Get(open) {
 					return []string{"details"}
 				}
 				return nil
-			}, func(ks []string) { open.Set(len(ks) > 0) })
+			}, func(ks []string) { reactive.Set(open, len(ks) > 0) })
 			return ui.Accordion(keys, ui.AccordionItem("details", "Details", body()))
 		}},
 	} {
@@ -96,7 +97,7 @@ func TestASectionRebuiltWhileItOpensFoldsOn(t *testing.T) {
 		var h float64
 		p := ggui.NewWindowProbe(func() ggui.Widget {
 			return ggui.Reactive(func() ggui.Widget {
-				gen.Get()
+				reactive.Get(gen)
 				w := s.build(open)
 				return widget.Align(ggui.FromFuncs(func(c ggui.Constraints, e ggui.Env) ggui.Size {
 					size := w.Layout(c, e)
@@ -107,11 +108,11 @@ func TestASectionRebuiltWhileItOpensFoldsOn(t *testing.T) {
 		}, ggui.Sz(300, 400))
 		p.Run(16*time.Millisecond, 10)
 		closed := h
-		open.Set(true)
+		reactive.Set(open, true)
 		p.Step(16 * time.Millisecond)
 		p.Step(16 * time.Millisecond)
 		was := h
-		gen.Set(1)
+		reactive.Set(gen, 1)
 		p.Step(16 * time.Millisecond)
 		now := h
 		p.Run(16*time.Millisecond, 60)

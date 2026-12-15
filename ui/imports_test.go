@@ -39,12 +39,8 @@ func TestOnlyImageWidgetsImportGgfx(t *testing.T) {
 	}
 }
 
-// TestUIIsWrittenOnThePublicAPI keeps the themed library, its themes and its
-// icon sets on what a module outside ggui can import: a control here is what
-// another design system could have written, and what it needs and cannot
-// reach is missing from the public API rather than borrowed from internal.
-// Tests are exempt; they start the headless renderer.
-func TestUIIsWrittenOnThePublicAPI(t *testing.T) {
+// Built-in controls may use the signal engine. Other internals stay private.
+func TestUIUsesOnlyReactiveInternals(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
@@ -56,8 +52,8 @@ func TestUIIsWrittenOnThePublicAPI(t *testing.T) {
 			return err
 		}
 		for _, imp := range f.Imports {
-			if strings.Contains(imp.Path.Value, "ironpark/ggui/internal/") {
-				t.Errorf("%s imports %s; ui is written on ggui's public API", fset.Position(imp.Pos()), imp.Path.Value)
+			if strings.Contains(imp.Path.Value, "ironpark/ggui/internal/") && imp.Path.Value != `"github.com/ironpark/ggui/internal/reactive"` {
+				t.Errorf("%s imports %s; ui may only import internal/reactive", fset.Position(imp.Pos()), imp.Path.Value)
 			}
 		}
 		return nil

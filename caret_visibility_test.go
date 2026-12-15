@@ -3,6 +3,8 @@ package ggui
 import (
 	"image/color"
 	"testing"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestReportCaretVisibilityAndOcclusion(t *testing.T) {
@@ -106,9 +108,9 @@ func TestEmptyFocusTrapBlursPreviousFocus(t *testing.T) {
 		func(c Constraints, _ Env) Size { return c.Constrain(Sz(200, 100)) },
 		func(dst *Canvas, r Rect) {
 			dst.HitKey(Rct(Pt(10, 10), Sz(80, 24)), bg)
-			if Untrack(open.Get) {
+			if reactive.Peek(open) {
 				dst.Overlay(func(dst *Canvas) {
-					dst.FocusTrap("empty-modal", func() { open.Set(false) }, func(dst *Canvas) {
+					dst.FocusTrap("empty-modal", func() { reactive.Set(open, false) }, func(dst *Canvas) {
 						dst.HitPointer(r, spyPointer{})
 						dst.FillRect(r, color.NRGBA{A: 128})
 					})
@@ -125,7 +127,7 @@ func TestEmptyFocusTrapBlursPreviousFocus(t *testing.T) {
 		t.Fatal("background key handler did not receive focus")
 	}
 
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()        // paints the empty FocusTrap
 	p.Move(Pt(0, 0)) // triggers dispatch -> updateTrap
 	if blurred != 1 {

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // The region tree: which region each region was painted inside.
@@ -471,7 +473,7 @@ func TestTheHoverPathSurvivesARebuild(t *testing.T) {
 	var built [][2]*hoverAround
 	p := ProbeBuilder(func() Widget {
 		return Reactive(func() Widget {
-			_ = gen.Get()
+			_ = reactive.Get(gen)
 			inner := &hoverAround{id: "inner"}
 			outer := &hoverAround{id: "outer", child: padded(inner, 10)}
 			built = append(built, [2]*hoverAround{outer, inner})
@@ -484,7 +486,7 @@ func TestTheHoverPathSurvivesARebuild(t *testing.T) {
 	if !first[0].hovered || !first[1].hovered {
 		t.Fatal("the pointer over the inner did not hover both")
 	}
-	gen.Set(1) // rebuilt under a still pointer
+	reactive.Set(gen, 1) // rebuilt under a still pointer
 	p.Frame()
 	p.Move(Pt(20, 20))
 	p.Frame()

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -43,7 +44,7 @@ func TestMenuItemCheckMarksFollowTheirBinding(t *testing.T) {
 	defer p.Close()
 	p.ClickButton(find(t, p, ggui.RoleButton, "Target").Center(), ggui.MouseButtonRight)
 	off := find(t, p, ggui.RoleMenuItem, label).Rect.Size.W
-	grid.Set(true)
+	reactive.Set(grid, true)
 	p.Frame()
 	if on := find(t, p, ggui.RoleMenuItem, label).Rect.Size.W; on != off || on != plain+room {
 		t.Fatalf("a bound item is %v wide unchecked and %v checked, want %v both ways", off, on, plain+room)
@@ -85,14 +86,14 @@ func TestMenuStaysOpenAcrossARebuild(t *testing.T) {
 	ran := ""
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			tick.Get()
+			reactive.Get(tick)
 			return ui.Menu("File", ui.MenuItem("Open", func(ggui.UI) { ran = "open" }), ui.MenuItem("Save", func(ggui.UI) { ran = "save" }))
 		})
 	}, ggui.Sz(300, 300))
 	defer p.Close()
 	openMenu(p, "File")
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyArrowDown)
-	tick.Set(1)
+	reactive.Set(tick, 1)
 	p.Frame()
 	if _, ok := p.FindRole(ggui.RoleMenuItem, "Save"); !ok {
 		t.Fatal("the rebuilt menu closed")
@@ -115,7 +116,7 @@ func TestMenuBindNameRenamesTheTrigger(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleMenu, "Actions"); !ok {
 		t.Fatalf("no menu named Actions:\n%s", p.Semantics())
 	}
-	name.Set("More actions")
+	reactive.Set(name, "More actions")
 	if _, ok := p.Semantics().Find(ggui.RoleMenu, "More actions"); !ok {
 		t.Fatalf("the trigger's name did not follow its reader:\n%s", p.Semantics())
 	}

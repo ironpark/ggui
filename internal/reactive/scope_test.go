@@ -19,9 +19,9 @@ func TestMeasureRecordsReadsAndNests(t *testing.T) {
 		if !Recording() || Recorder() == nil {
 			t.Error("Measure did not install its recorder")
 		}
-		a.Get()
+		Get(a)
 		Measure(func(src LayoutSource, _ uint64) { inner = append(inner, src) }, func() {
-			Untrack(b.Get)
+			Peek(b)
 		})
 		Record(b, 7)
 	})
@@ -50,11 +50,11 @@ func TestStateVersionAdvancesOnlyOnChange(t *testing.T) {
 	t.Parallel()
 	s := State("x")
 	v := s.LayoutVersion()
-	s.Set("x")
+	Set(s, "x")
 	if s.LayoutVersion() != v {
 		t.Fatal("an equal write advanced the layout version")
 	}
-	s.Set("y")
+	Set(s, "y")
 	if s.LayoutVersion() != v+1 {
 		t.Fatalf("a write moved the version from %d to %d, want one step", v, s.LayoutVersion())
 	}
@@ -89,7 +89,7 @@ func TestGenerationsBelongToTheirGoroutine(t *testing.T) {
 	layout = LayoutGen()
 	done := make(chan struct{})
 	go func() {
-		State(0).Set(1)
+		Set(State(0), 1)
 		RequestLayout()
 		close(done)
 	}()
@@ -135,20 +135,20 @@ func TestZeroGoidNoScopeLeakAcrossShortLivedGoroutines(t *testing.T) {
 			defer wg.Done()
 			rt := NewRuntime()
 			s := State(0)
-			d := Derived(func() int { return s.Get() * 2 })
-			s.Set(1)
-			_ = d.Get()
+			d := Derived(func() int { return Get(s) * 2 })
+			Set(s, 1)
+			_ = Get(d)
 			dispose := rt.Root(func() {
 				var seen int
-				Observe(func() { seen = d.Get() })
-				s.Set(2)
+				Observe(func() { seen = Get(d) })
+				Set(s, 2)
 				rt.Flush()
 				if seen != 4 {
 					panic("unexpected derived value")
 				}
 			})
 			Measure(func(LayoutSource, uint64) {}, func() {
-				_ = s.Get()
+				_ = Get(s)
 			})
 			leave := EnterLayout()
 			_ = InLayout()

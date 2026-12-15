@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -84,16 +85,6 @@ type calendarPane struct {
 	monthSize, yearSize ggui.Size
 	yearFrom, yearTo    int // the years the year select was last given
 }
-
-// calendarPart is the binding behind a caption dropdown: it reads what a
-// pane shows and browses elsewhere when the user picks another value.
-type calendarPart[T any] struct {
-	get func() T
-	set func(T)
-}
-
-func (p calendarPart[T]) Get() T  { return p.get() }
-func (p calendarPart[T]) Set(v T) { p.set(v) }
 
 var calendarMonths = []time.Month{time.January, time.February, time.March, time.April, time.May, time.June,
 	time.July, time.August, time.September, time.October, time.November, time.December}
@@ -385,13 +376,13 @@ func (c *CalendarWidget) choose(t time.Time) {
 		c.chooseRange(t)
 	} else if c.multipleValue != nil {
 		c.chooseMultiple(t)
-	} else if !c.date(ggui.Untrack(c.value.Get)).Equal(t) {
-		c.value.Set(t)
+	} else if !c.date(reactive.Peek(c.value)).Equal(t) {
+		reactive.Set(c.value, t)
 		if c.onChange != nil {
 			c.onChange(t)
 		}
 	}
-	c.last = ggui.Untrack(c.selectionAnchor)
+	c.last = reactive.Untrack(c.selectionAnchor)
 	if c.onPick != nil {
 		c.onPick()
 	}
@@ -403,15 +394,9 @@ func (c *CalendarWidget) layoutDropdown(p *calendarPane, index int, cs ggui.Cons
 	if p.month == nil {
 		shown := func() time.Time { return c.first.AddDate(0, index, 0) }
 		monthName := func(m time.Month) string { return c.shortMonths[(int(m)+11)%12] }
-		p.month = Select[time.Month](calendarPart[time.Month]{
-			get: func() time.Month { return shown().Month() },
-			set: func(m time.Month) { c.browse(index, shown().Year(), m) },
-		}).Format(monthName).Options(calendarMonths).Small().
+		p.month = Select[time.Month](reactive.Bind(func() time.Month { return shown().Month() }, func(m time.Month) { c.browse(index, shown().Year(), m) })).Format(monthName).Options(calendarMonths).Small().
 			TriggerContent(&calendarCaptionFace{owner: c, label: func() string { return monthName(shown().Month()) }})
-		p.year = Select[int](calendarPart[int]{
-			get: func() int { return shown().Year() },
-			set: func(y int) { c.browse(index, y, shown().Month()) },
-		}).Small().
+		p.year = Select[int](reactive.Bind(func() int { return shown().Year() }, func(y int) { c.browse(index, y, shown().Month()) })).Small().
 			TriggerContent(&calendarCaptionFace{owner: c, label: func() string { return strconv.Itoa(shown().Year()) }})
 		p.yearFrom, p.yearTo = 0, 0
 	}

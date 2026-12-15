@@ -46,17 +46,17 @@ func TestComponentSetupIsStable(t *testing.T) {
 	p := ProbeBuilder(func() Widget {
 		return Component(func(Build) Widget {
 			setups++
-			dep.Get()
+			reactive.Get(dep)
 			local = State(3)
 			return View(local, func(n int) Widget { return sized(float64(n), 1) })
 		})
 	}, Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	local.Set(9)
-	dep.Set(1)
+	reactive.Set(local, 9)
+	reactive.Set(dep, 1)
 	p.Frame()
-	if setups != 1 || local.Get() != 9 {
+	if setups != 1 || reactive.Get(local) != 9 {
 		t.Fatal("setup reran or state was lost")
 	}
 }
@@ -68,17 +68,17 @@ func TestKeyDisposesAndRecreates(t *testing.T) {
 	p := ProbeBuilder(func() Widget {
 		return Remount(key, func(Build, int) Widget {
 			setups++
-			OnCleanup(func() { cleanups++ })
+			reactive.OnCleanup(func() { cleanups++ })
 			return sized(0, 0)
 		})
 	}, Sz(10, 10))
 	p.Frame()
-	key.Set(1)
+	reactive.Set(key, 1)
 	p.Frame()
 	if setups != 1 || cleanups != 0 {
 		t.Fatal("equal key remounted")
 	}
-	key.Set(2)
+	reactive.Set(key, 2)
 	p.Frame()
 	if setups != 2 || cleanups != 1 {
 		t.Fatal("changed key did not remount")
@@ -100,7 +100,7 @@ func TestComponentPropsAreReadable(t *testing.T) {
 	}, Sz(10, 10))
 	defer p.Close()
 	p.Frame()
-	n.Set(2)
+	reactive.Set(n, 2)
 	p.Frame()
 	if len(seen) != 2 || seen[1] != 2 {
 		t.Fatalf("props: %v", seen)
@@ -130,7 +130,7 @@ func TestAdoptionFollowsIDNotRect(t *testing.T) {
 	gen := State(0)
 	p := ProbeBuilder(func() Widget {
 		return Reactive(func() Widget {
-			if gen.Get() == 0 {
+			if reactive.Get(gen) == 0 {
 				return column(a, sized(10, 10))
 			}
 			// Rebuilt and moved: a2 has a's id at another Rect; b sits where a was.
@@ -139,7 +139,7 @@ func TestAdoptionFollowsIDNotRect(t *testing.T) {
 	}, Sz(10, 100))
 	defer p.Close()
 	p.Frame()
-	gen.Set(1)
+	reactive.Set(gen, 1)
 	p.Frame()
 	if a2.count != 5 || b.count != 0 {
 		t.Fatalf("a2.count = %d, b.count = %d; want 5 and 0", a2.count, b.count)
@@ -181,7 +181,7 @@ func TestFramesThatOnlyPaintKeepTheDerivedEnv(t *testing.T) {
 	}, func(*Canvas, Rect) {}))
 	provided := Provide(k, 1, cached)
 	root := FromFuncs(func(c Constraints, env Env) Size {
-		gen.Get()
+		reactive.Get(gen)
 		return provided.Layout(c, env)
 	}, func(dst *Canvas, r Rect) { provided.Paint(dst, r) })
 	p := NewProbe(root, Sz(100, 100))
@@ -189,7 +189,7 @@ func TestFramesThatOnlyPaintKeepTheDerivedEnv(t *testing.T) {
 	p.Frame()
 	p.Frame()
 	p.Frame()
-	gen.Set(1)
+	reactive.Set(gen, 1)
 	p.Frame()
 	if layouts != 1 {
 		t.Fatalf("the cached leaf laid out %d times, want once: frames that only painted aged out the Env its cache is keyed by", layouts)
@@ -210,7 +210,7 @@ func TestCachedSkipsLayoutUntilSomethingInsideChanges(t *testing.T) {
 	var inner Widget
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
-			inner = Reactive(func() Widget { dep.Get(); return column(leaf) })
+			inner = Reactive(func() Widget { reactive.Get(dep); return column(leaf) })
 		})
 	})
 	defer dispose()
@@ -226,7 +226,7 @@ func TestCachedSkipsLayoutUntilSomethingInsideChanges(t *testing.T) {
 	if leaf.layouts != 2 {
 		t.Fatalf("leaf laid out %d times after a resize, want 2", leaf.layouts)
 	}
-	dep.Set(1)
+	reactive.Set(dep, 1)
 	rt.Flush()
 	tree.Layout(Tight(Sz(200, 100)), env)
 	if leaf.layouts != 3 {
@@ -256,15 +256,15 @@ func TestRebuildBoundaryConfinesLayout(t *testing.T) {
 	leafA, leafB := &countingLeaf{}, &countingLeaf{}
 	p := ProbeBuilder(func() Widget {
 		return column(
-			Reactive(func() Widget { a.Get(); return leafA }),
-			Reactive(func() Widget { b.Get(); return leafB }),
+			Reactive(func() Widget { reactive.Get(a); return leafA }),
+			Reactive(func() Widget { reactive.Get(b); return leafB }),
 		)
 	}, Sz(200, 200))
 	defer p.Close()
 	p.Frame()
 
 	wasA, wasB := leafA.n, leafB.n
-	a.Set(1)
+	reactive.Set(a, 1)
 	p.Frame()
 	if leafA.n == wasA {
 		t.Fatalf("the subtree that changed was not measured again")
@@ -284,8 +284,8 @@ func TestACachedSkippedWhileOthersChangeKeepsTheCachesInside(t *testing.T) {
 	t.Parallel()
 	leaf := &counting{}
 	depA, depB := State(0), State(0)
-	a := Cached(column(Reactive(func() Widget { depA.Get(); return sized(10, 10) }), Cached(column(leaf))))
-	b := Cached(column(Reactive(func() Widget { depB.Get(); return sized(10, 10) })))
+	a := Cached(column(Reactive(func() Widget { reactive.Get(depA); return sized(10, 10) }), Cached(column(leaf))))
+	b := Cached(column(Reactive(func() Widget { reactive.Get(depB); return sized(10, 10) })))
 	p := NewProbe(column(a, b), Sz(100, 100))
 	defer p.Close()
 	p.Frame()
@@ -293,10 +293,10 @@ func TestACachedSkippedWhileOthersChangeKeepsTheCachesInside(t *testing.T) {
 	// Frames that lay out only b leave a skipped: nothing inside it derives
 	// its Envs, which must still be there when a is next laid out.
 	for i := 1; i <= 5; i++ {
-		depB.Set(i)
+		reactive.Set(depB, i)
 		p.Frame()
 	}
-	depA.Set(1)
+	reactive.Set(depA, 1)
 	p.Frame()
 	if leaf.layouts != before {
 		t.Fatalf("a Cached inside a laid out again %d times after a sibling of it changed", leaf.layouts-before)
@@ -335,7 +335,7 @@ func TestViewAndWhen(t *testing.T) {
 	}))
 	p := NewProbe(root, Sz(200, 100))
 	p.Frame()
-	s.Set("b")
+	reactive.Set(s, "b")
 	p.Frame()
 	if builds != 2 {
 		t.Fatalf("builds = %d", builds)
@@ -344,7 +344,7 @@ func TestViewAndWhen(t *testing.T) {
 	if w.current() != then {
 		t.Fatal("When did not show then")
 	}
-	on.Set(false)
+	reactive.Set(on, false)
 	p.Frame()
 	if w.current() != other {
 		t.Fatal("When did not switch to other")
@@ -370,13 +370,13 @@ func TestIfPicksTheFirstTrueBranch(t *testing.T) {
 	if w.current() != tb {
 		t.Fatal("B should show while a is false and b is true")
 	}
-	b.Set(false)
+	reactive.Set(b, false)
 	p.Frame()
 	if w.current() != tc {
 		t.Fatal("changing only the ElseIf condition did not switch to Else")
 	}
-	a.Set(true)
-	b.Set(true)
+	reactive.Set(a, true)
+	reactive.Set(b, true)
 	p.Frame()
 	if w.current() != ta {
 		t.Fatal("A should win once a is true")
@@ -385,7 +385,7 @@ func TestIfPicksTheFirstTrueBranch(t *testing.T) {
 	bare := If(a, func() Widget {
 		return ta
 	})
-	a.Set(false)
+	reactive.Set(a, false)
 	q := NewProbe(bare, Sz(200, 100))
 	q.Frame()
 	if bare.current() != nil {
@@ -414,9 +414,9 @@ func TestIfKeepsBranchesAndRebuildsAlone(t *testing.T) {
 		return w
 	}, Sz(200, 100))
 	p.Frame()
-	on.Set(false)
+	reactive.Set(on, false)
 	p.Frame()
-	on.Set(true)
+	reactive.Set(on, true)
 	p.Frame()
 	if w.current() != then {
 		t.Fatal("the then branch was not the same widget after being hidden")
@@ -440,17 +440,17 @@ func TestIfIsDisposedWithItsParent(t *testing.T) {
 			}).Else(func() Widget {
 				return labelled("b")
 			})
-			if gen.Get() == 0 {
+			if reactive.Get(gen) == 0 {
 				first = w
 			}
 			return w
 		})
 	}, Sz(200, 100))
 	p.Frame()
-	gen.Set(1)
+	reactive.Set(gen, 1)
 	p.Frame()
 	before := first.current()
-	on.Set(false)
+	reactive.Set(on, false)
 	p.Frame()
 	if first.current() != before {
 		t.Fatal("a replaced If kept switching branches after its parent rebuilt")
@@ -471,7 +471,7 @@ func TestViewOfRebuildsOnlyForItsPart(t *testing.T) {
 	var built []string
 	p := ProbeBuilder(func() Widget {
 		return Reactive(func() Widget {
-			parent.Get()
+			reactive.Get(parent)
 			return ViewOf(d, func(d doc) string { return d.Title }, func(title string) *label {
 				built = append(built, title)
 				return labelled(title)
@@ -480,13 +480,13 @@ func TestViewOfRebuildsOnlyForItsPart(t *testing.T) {
 	}, Sz(200, 30))
 	defer p.Close()
 	p.Frame()
-	d.Update(func(v doc) doc { v.Selected = 3; v.Rows = []string{"x"}; return v })
+	reactive.Update(d, func(v doc) doc { v.Selected = 3; v.Rows = []string{"x"}; return v })
 	p.Frame()
-	d.Update(func(v doc) doc { v.Title = "b"; return v })
+	reactive.Update(d, func(v doc) doc { v.Title = "b"; return v })
 	p.Frame()
-	parent.Set(1)
+	reactive.Set(parent, 1)
 	p.Frame()
-	d.Update(func(v doc) doc { v.Selected = 4; return v })
+	reactive.Update(d, func(v doc) doc { v.Selected = 4; return v })
 	p.Frame()
 	if want := []string{"a", "b", "b"}; !slices.Equal(built, want) {
 		t.Fatalf("built %q, want %q: once, once for the title, once for the parent", built, want)
@@ -558,7 +558,7 @@ func TestScopeLetsGoOfWhatItsCleanupDisposed(t *testing.T) {
 	for i := range 100 {
 		_, cleanup := s.MountAs(i, "row", func() Widget {
 			mounted++
-			OnCleanup(func() { cleaned++ })
+			reactive.OnCleanup(func() { cleaned++ })
 			return sized(10, 10)
 		})
 		kept = append(kept, cleanup)
@@ -605,30 +605,30 @@ func TestScopeRunAttachesAndDisposesDerived(t *testing.T) {
 		reactive.Observe(func() {
 			obsRuns++
 			s.Run(func() {
-				_ = untrackedSrc.Get()
+				_ = reactive.Get(untrackedSrc)
 				if d == nil {
 					d = Derived(func(Read) int {
 						computes++
-						return src.Get() * 2
+						return reactive.Get(src) * 2
 					})
-					OnCleanup(func() { cleaned++ })
+					reactive.OnCleanup(func() { cleaned++ })
 				}
 			})
 		})
 	})
 	defer stopObs()
 
-	untrackedSrc.Set(20)
+	reactive.Set(untrackedSrc, 20)
 	rt.Flush()
 	if obsRuns != 1 {
 		t.Fatalf("Scope.Run subscribed outer Observe (%d runs, want 1)", obsRuns)
 	}
 
-	if got := d.Get(); got != 2 || computes != 1 {
+	if got := reactive.Get(d); got != 2 || computes != 1 {
 		t.Fatalf("initial Derived = %d (computes=%d), want 2 (1)", got, computes)
 	}
-	src.Set(3)
-	if got := d.Get(); got != 6 || computes != 2 {
+	reactive.Set(src, 3)
+	if got := reactive.Get(d); got != 6 || computes != 2 {
 		t.Fatalf("updated Derived = %d (computes=%d), want 6 (2)", got, computes)
 	}
 
@@ -639,8 +639,8 @@ func TestScopeRunAttachesAndDisposesDerived(t *testing.T) {
 		t.Fatalf("cleaned = %d after Scope disposal, want 1", cleaned)
 	}
 	d.Dispose()
-	src.Set(5)
-	if got := d.Get(); got != 6 || computes != 2 {
+	reactive.Set(src, 5)
+	if got := reactive.Get(d); got != 6 || computes != 2 {
 		t.Fatalf("after Derived disposal Derived = %d (computes=%d), want frozen 6 (2)", got, computes)
 	}
 
@@ -650,17 +650,17 @@ func TestScopeRunAttachesAndDisposesDerived(t *testing.T) {
 	var unowned *DerivedValue[int]
 	(Scope{}).Run(func() {
 		zeroScopeInside = CurrentScope()
-		unowned = Derived(func(Read) int { return src.Get() + 1 })
+		unowned = Derived(func(Read) int { return reactive.Get(src) + 1 })
 	})
 	defer unowned.Dispose()
 	if !zeroScopeInside.IsZero() {
 		t.Fatal("zero Scope.Run did not clear current owner")
 	}
-	if got := unowned.Get(); got != 6 {
+	if got := reactive.Get(unowned); got != 6 {
 		t.Fatalf("unowned Derived = %d, want 6", got)
 	}
 	mustPanic(t, "OnCleanup inside zero Scope.Run", func() {
-		(Scope{}).Run(func() { OnCleanup(func() {}) })
+		(Scope{}).Run(func() { reactive.OnCleanup(func() {}) })
 	})
 }
 
@@ -690,7 +690,7 @@ func TestFocusRefFocusFromPostNotSkippedAndCachedWidgetManyKids(t *testing.T) {
 		vals[i] = State(i)
 		s := vals[i]
 		kids[i] = Cached(FromFuncs(func(c Constraints, _ Env) Size {
-			return c.Constrain(Sz(10, float64(s.Get()+1)))
+			return c.Constrain(Sz(10, float64(reactive.Get(s)+1)))
 		}, func(*Canvas, Rect) {}))
 	}
 	outer := Cached(column(kids...))
@@ -698,7 +698,7 @@ func TestFocusRefFocusFromPostNotSkippedAndCachedWidgetManyKids(t *testing.T) {
 	if len(outer.kids) != 48 || len(outer.kidIdx) != 48 {
 		t.Fatalf("kids=%d kidIdx=%d, want 48 and 48", len(outer.kids), len(outer.kidIdx))
 	}
-	vals[40].Set(100)
+	reactive.Set(vals[40], 100)
 	sz := outer.Layout(Loose(Sz(200, 5000)), Env{})
 	if sz.H <= 100 || len(outer.kids) != 48 || len(outer.kidIdx) != 48 {
 		t.Fatalf("after update: sz=%v kids=%d kidIdx=%d", sz, len(outer.kids), len(outer.kidIdx))

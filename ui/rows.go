@@ -1,6 +1,9 @@
 package ui
 
-import "github.com/ironpark/ggui"
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
+)
 
 // rowCursor is a row's key, or none.
 type rowCursor[K comparable] struct {
@@ -72,11 +75,11 @@ func revealRow(offset *ggui.StateValue[float64], i int, rowH, viewH float64) {
 	if viewH <= 0 {
 		return
 	}
-	top, off := float64(i)*rowH, ggui.Untrack(offset.Get)
+	top, off := float64(i)*rowH, reactive.Peek(offset)
 	switch {
 	case top < off:
-		offset.Set(top)
+		reactive.Set(offset, top)
 	case top+rowH > off+viewH:
-		offset.Set(top + rowH - viewH)
+		reactive.Set(offset, top+rowH-viewH)
 	}
 }

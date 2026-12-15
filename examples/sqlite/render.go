@@ -24,7 +24,7 @@ func (r *clientRender) render() error {
 	defer restore()
 	for _, width := range []int{1280, 1000} {
 		m := newModel()
-		m.Dark.Set(false)
+		m.Dark = ggui.State(false)
 		activeTheme := ggui.Map(m.Dark, clientTheme)
 		p := ggui.ProbeBuilder(func() ggui.Widget {
 			return ggui.Provide(ggui.ReducedMotionKey, true, theme.Provide(activeTheme, build(m)))
@@ -35,7 +35,7 @@ func (r *clientRender) render() error {
 			p.Frame()
 			img := ggfx.NewImage(width, 900)
 			defer img.Deallocate()
-			img.Fill(ggui.Untrack(activeTheme.Get).Bg)
+			img.Fill(p.Read(activeTheme).Bg)
 			p.Draw(img)
 			f, err := os.Create(filepath.Join(r.directory, fmt.Sprintf("%d-%s.png", width, name)))
 			if err != nil {
@@ -54,28 +54,28 @@ func (r *clientRender) render() error {
 				m.open(r.path)
 				m.selectTable("products")
 			case "filters":
-				m.FilterOpen.Set(true)
+				p.Set(m.FilterOpen, true)
 			case "dark-welcome":
-				m.Connected.Set(false)
-				m.Path.Set("")
-				m.Status.Set("Open a SQLite database to get started.")
+				p.Set(m.Connected, false)
+				p.Set(m.Path, "")
+				p.Set(m.Status, "Open a SQLite database to get started.")
 			case "structure":
-				m.FilterOpen.Set(false)
-				m.Tab.Set(1)
+				p.Set(m.FilterOpen, false)
+				p.Set(m.Tab, 1)
 			case "query":
-				m.SQL.Set("SELECT category, count(*) AS products, round(avg(price),2) AS avg_price FROM products GROUP BY category")
+				p.Set(m.SQL, "SELECT category, count(*) AS products, round(avg(price),2) AS avg_price FROM products GROUP BY category")
 				m.execute()
 			case "edit":
-				m.Tab.Set(0)
+				p.Set(m.Tab, 0)
 				m.browse()
 				m.selectRow(1, true)
 				m.edit()
 			case "insert":
-				m.Editing.Set(false)
+				p.Set(m.Editing, false)
 				m.add()
 			case "dark":
-				m.Adding.Set(false)
-				m.Dark.Set(true)
+				p.Set(m.Adding, false)
+				p.Set(m.Dark, true)
 			}
 			if err := save(name); err != nil {
 				p.Close()

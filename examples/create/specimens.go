@@ -38,7 +38,7 @@ func newSpecimens() ggui.Widget {
 	colors := card("Colors", "Eight semantic roles, live from the current theme.",
 		widget.Wrap(swatches...).Gap(12).RunGap(12))
 	button := func(label string) *ui.ButtonWidget {
-		return ui.Button(label, func(ggui.UI) { status.Set(label + " button pressed.") }).Name("Specimen " + label)
+		return ui.Button(label, func(u ggui.UI) { u.Set(status, label+" button pressed.") }).Name("Specimen " + label)
 	}
 	buttons := card("Buttons", "Compare contrast, borders, corners and feedback.", widget.Column(
 		widget.Wrap(button("Primary"), button("Secondary").Secondary(), button("Outline").Outline(),
@@ -51,14 +51,14 @@ func newSpecimens() ggui.Widget {
 		ui.Field("Full name", ui.TextField(name).Name("Specimen full name").MinWidth(0)),
 		ui.Field("Email", ui.TextField(email).Name("Specimen email").MinWidth(0).Placeholder("you@example.com")),
 		ui.Checkbox(agreed, "I agree to the terms").Name("Specimen terms"),
-		ui.Button("Save profile", func(ggui.UI) { formStatus.Set("Profile saved for " + ggui.Peek(name) + ".") }).Name("Save specimen profile"),
+		ui.Button("Save profile", func(u ggui.UI) { u.Set(formStatus, "Profile saved for "+u.Peek(name)+".") }).Name("Save specimen profile"),
 	).Gap(16).Stretch()
 	preferences := widget.Column(
 		ui.Switch(updates, "Email updates").Name("Specimen email updates"),
 		widget.Column(ui.CaptionOf(ggui.Map(volume, func(v float64) string { return fmt.Sprintf("Volume · %.0f%%", v) })),
 			ui.Slider(volume, 0, 100).Step(5).Name("Specimen volume")).Gap(12).Stretch(),
 		ui.Progress(ggui.Map(volume, func(v float64) float64 { return v / 100 })),
-		ui.Button("Reset preferences", func(ggui.UI) { updates.Set(true); volume.Set(60); formStatus.Set("Preferences reset.") }).Outline().Name("Reset specimen preferences"),
+		ui.Button("Reset preferences", func(u ggui.UI) { u.Set(updates, true); u.Set(volume, 60); u.Set(formStatus, "Preferences reset.") }).Outline().Name("Reset specimen preferences"),
 	).Gap(20).Stretch()
 	forms := card("Forms", "Try editing, selecting and moving between tabs.", widget.Column(
 		ui.Tabs(tab, ui.Tab("Profile", profile), ui.Tab("Preferences", preferences)).Name("Specimen form tabs"),

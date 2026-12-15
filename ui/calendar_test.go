@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // calendarKeys are the keys the calendar grid navigates with, indexed by a
@@ -102,7 +103,7 @@ func FuzzCalendarKeyboardDateMath(f *testing.F) {
 		}
 		// The keys never rest outside the bounds, so Enter picks the date.
 		c.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyEnter})
-		if got := ggui.Untrack(value.Get); !inside(want) || !got.Equal(want) {
+		if got := reactive.Peek(value); !inside(want) || !got.Equal(want) {
 			t.Fatalf("Enter on %v within %v..%v chose %v", want.Format(time.DateOnly), lo.Format(time.DateOnly), hi.Format(time.DateOnly), got.Format(time.DateOnly))
 		}
 		if wantChanges := map[bool]int{true: 1, false: 0}[!want.Equal(start)]; changes != wantChanges {

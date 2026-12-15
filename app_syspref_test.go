@@ -73,14 +73,14 @@ func TestSysprefLazyUntilRequested(t *testing.T) {
 	}
 	// Run posted work to apply the lazy seed.
 	a.runAppPosted()
-	if !Untrack(rm.Get) {
+	if !reactive.Peek(rm) {
 		t.Fatal("SystemReducedMotion = false, want true")
 	}
-	if !Untrack(SystemHighContrast().Get) {
+	if !reactive.Peek(SystemHighContrast()) {
 		t.Fatal("SystemHighContrast = false, want true")
 	}
 	wantAccent := color.NRGBA{R: 10, G: 20, B: 30, A: 255}
-	if got := Untrack(SystemAccentColor().Get); got != wantAccent {
+	if got := reactive.Peek(SystemAccentColor()); got != wantAccent {
 		t.Fatalf("SystemAccentColor = %+v, want %+v", got, wantAccent)
 	}
 
@@ -96,9 +96,9 @@ func TestSysprefLazyUntilRequested(t *testing.T) {
 	if stops.Load() != 1 {
 		t.Fatalf("stops = %d, want 1", stops.Load())
 	}
-	if Untrack(rm.Get) || Untrack(SystemHighContrast().Get) || Untrack(SystemAccentColor().Get) != (color.NRGBA{}) {
+	if reactive.Peek(rm) || reactive.Peek(SystemHighContrast()) || reactive.Peek(SystemAccentColor()) != (color.NRGBA{}) {
 		t.Fatalf("signals not reset on running App.Close(): rm=%v hc=%v ac=%+v",
-			Untrack(rm.Get), Untrack(SystemHighContrast().Get), Untrack(SystemAccentColor().Get))
+			reactive.Peek(rm), reactive.Peek(SystemHighContrast()), reactive.Peek(SystemAccentColor()))
 	}
 }
 
@@ -130,9 +130,9 @@ func TestSysprefWatchBeforeReadAndSeededInAppSetup(t *testing.T) {
 		// First accessed directly inside App.Setup: must seed synchronously
 		// so Setup and frame 1 observe accurate values immediately.
 		seenInSetup = syspref.Snapshot{
-			ReducedMotion: Untrack(SystemReducedMotion().Get),
-			HighContrast:  Untrack(SystemHighContrast().Get),
-			AccentColor:   Untrack(SystemAccentColor().Get),
+			ReducedMotion: reactive.Peek(SystemReducedMotion()),
+			HighContrast:  reactive.Peek(SystemHighContrast()),
+			AccentColor:   reactive.Peek(SystemAccentColor()),
 		}
 	})
 
@@ -177,7 +177,7 @@ func TestSysprefAsyncPlatformSkipsRedundantSyncRead(t *testing.T) {
 
 	emit(syspref.Snapshot{ReducedMotion: true})
 	a.runAppPosted()
-	if !Untrack(rm.Get) {
+	if !reactive.Peek(rm) {
 		t.Fatal("SystemReducedMotion = false, want true after async watch delivery")
 	}
 }
@@ -203,7 +203,7 @@ func TestSysprefPreRunRequestAndLiveUpdatesOnlyWriteChangedSignals(t *testing.T)
 	rm := SystemReducedMotion()
 	hc := SystemHighContrast()
 	ac := SystemAccentColor()
-	if Untrack(rm.Get) || Untrack(hc.Get) || Untrack(ac.Get) != (color.NRGBA{}) {
+	if reactive.Peek(rm) || reactive.Peek(hc) || reactive.Peek(ac) != (color.NRGBA{}) {
 		t.Fatal("expected zero defaults before Run")
 	}
 	if emit != nil {
@@ -216,8 +216,8 @@ func TestSysprefPreRunRequestAndLiveUpdatesOnlyWriteChangedSignals(t *testing.T)
 
 	// BeforeSetup hook seeds synchronously on UI thread and starts watcher.
 	onSysprefAppBeforeSetup(a)
-	if !Untrack(rm.Get) || Untrack(hc.Get) || Untrack(ac.Get) != initial.AccentColor {
-		t.Fatalf("after beforeSetup: rm=%v hc=%v ac=%+v", Untrack(rm.Get), Untrack(hc.Get), Untrack(ac.Get))
+	if !reactive.Peek(rm) || reactive.Peek(hc) || reactive.Peek(ac) != initial.AccentColor {
+		t.Fatalf("after beforeSetup: rm=%v hc=%v ac=%+v", reactive.Peek(rm), reactive.Peek(hc), reactive.Peek(ac))
 	}
 	if emit == nil {
 		t.Fatal("watcher did not start")
@@ -226,9 +226,9 @@ func TestSysprefPreRunRequestAndLiveUpdatesOnlyWriteChangedSignals(t *testing.T)
 	// Count signal notifications via Watch.
 	var rmCount, hcCount, acCount int
 	stopWatchers := a.runtime().Root(func() {
-		Watch(rm, func(bool) { rmCount++ })
-		Watch(hc, func(bool) { hcCount++ })
-		Watch(ac, func(color.NRGBA) { acCount++ })
+		reactive.Watch(rm, func(bool) { rmCount++ })
+		reactive.Watch(hc, func(bool) { hcCount++ })
+		reactive.Watch(ac, func(color.NRGBA) { acCount++ })
 	})
 	defer stopWatchers()
 	a.runtime().Flush()
@@ -251,7 +251,7 @@ func TestSysprefPreRunRequestAndLiveUpdatesOnlyWriteChangedSignals(t *testing.T)
 	if rmCount != 0 || hcCount != 1 || acCount != 0 {
 		t.Fatalf("write counts = (rm=%d, hc=%d, ac=%d), want (0, 1, 0)", rmCount, hcCount, acCount)
 	}
-	if !Untrack(hc.Get) {
+	if !reactive.Peek(hc) {
 		t.Fatal("SystemHighContrast = false, want true")
 	}
 
@@ -261,8 +261,8 @@ func TestSysprefPreRunRequestAndLiveUpdatesOnlyWriteChangedSignals(t *testing.T)
 	if stops.Load() != 1 {
 		t.Fatalf("stops = %d, want 1", stops.Load())
 	}
-	if Untrack(rm.Get) || Untrack(hc.Get) || Untrack(ac.Get) != (color.NRGBA{}) {
-		t.Fatalf("signals not reset after Close: rm=%v hc=%v ac=%+v", Untrack(rm.Get), Untrack(hc.Get), Untrack(ac.Get))
+	if reactive.Peek(rm) || reactive.Peek(hc) || reactive.Peek(ac) != (color.NRGBA{}) {
+		t.Fatalf("signals not reset after Close: rm=%v hc=%v ac=%+v", reactive.Peek(rm), reactive.Peek(hc), reactive.Peek(ac))
 	}
 	// Late emission after stop is ignored.
 	emit(syspref.Snapshot{ReducedMotion: true, HighContrast: true})
@@ -288,9 +288,9 @@ func TestSysprefUnderProbeAlwaysReturnsZero(t *testing.T) {
 	var gotRM, gotHC bool
 	var gotAC color.NRGBA
 	p := ProbeBuilder(func() Widget {
-		gotRM = SystemReducedMotion().Get()
-		gotHC = SystemHighContrast().Get()
-		gotAC = SystemAccentColor().Get()
+		gotRM = reactive.Get(SystemReducedMotion())
+		gotHC = reactive.Get(SystemHighContrast())
+		gotAC = reactive.Get(SystemAccentColor())
 		return sized(10, 10)
 	}, Sz(10, 10))
 	defer p.Close()

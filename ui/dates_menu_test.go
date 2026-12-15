@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -20,34 +21,34 @@ func TestCalendarNavigationAndConstraints(t *testing.T) {
 	defer p.Close()
 	p.Tap("2024-01-31")
 	p.Type(ggui.Mods{}, ggui.KeyPageDown, ggui.KeyEnter)
-	if !ggui.Untrack(value.Get).Equal(date(2024, 2, 29)) || changes != 1 {
-		t.Fatal("leap month navigation", ggui.Untrack(value.Get), changes)
+	if !reactive.Peek(value).Equal(date(2024, 2, 29)) || changes != 1 {
+		t.Fatal("leap month navigation", reactive.Peek(value), changes)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight, ggui.KeyEnter)
-	if !ggui.Untrack(value.Get).Equal(date(2024, 3, 1)) {
-		t.Fatal("month rollover", ggui.Untrack(value.Get))
+	if !reactive.Peek(value).Equal(date(2024, 3, 1)) {
+		t.Fatal("month rollover", reactive.Peek(value))
 	}
 	c.Bounds(date(2024, 3, 1), date(2024, 3, 10)).DisabledDate(func(d time.Time) bool { return d.Weekday() == time.Saturday })
 	// The arrow passes over the disabled Saturday to the Sunday after it.
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight, ggui.KeyEnter)
-	if !ggui.Untrack(value.Get).Equal(date(2024, 3, 3)) {
-		t.Fatal("the arrow did not pass over the disabled date", ggui.Untrack(value.Get))
+	if !reactive.Peek(value).Equal(date(2024, 3, 3)) {
+		t.Fatal("the arrow did not pass over the disabled date", reactive.Peek(value))
 	}
 	// Past the bounds there is no day to reach, and the keys stay put:
 	// PageDown is held to the end of March, which is outside them.
 	p.Type(ggui.Mods{}, ggui.KeyPageDown, ggui.KeyEnter)
-	if !ggui.Untrack(value.Get).Equal(date(2024, 3, 3)) {
-		t.Fatal("the keys left the bounds", ggui.Untrack(value.Get))
+	if !reactive.Peek(value).Equal(date(2024, 3, 3)) {
+		t.Fatal("the keys left the bounds", reactive.Peek(value))
 	}
 	// A move out of the first month of the bounds stops on its first day,
 	// as react-day-picker holds one to its startMonth.
 	p.Type(ggui.Mods{}, ggui.KeyArrowUp, ggui.KeyArrowUp, ggui.KeyEnter)
-	if !ggui.Untrack(value.Get).Equal(date(2024, 3, 1)) {
-		t.Fatal("Up out of the first month did not stop on its first day", ggui.Untrack(value.Get))
+	if !reactive.Peek(value).Equal(date(2024, 3, 1)) {
+		t.Fatal("Up out of the first month did not stop on its first day", reactive.Peek(value))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight, ggui.KeyEnter)
-	if !ggui.Untrack(value.Get).Equal(date(2024, 3, 3)) {
-		t.Fatal("the arrow did not come back over the disabled date", ggui.Untrack(value.Get))
+	if !reactive.Peek(value).Equal(date(2024, 3, 3)) {
+		t.Fatal("the arrow did not come back over the disabled date", reactive.Peek(value))
 	}
 	for name, want := range map[string]bool{"Previous month": true, "Next month": true} {
 		if n, ok := p.Semantics().Find(ggui.RoleButton, name); !ok || n.Disabled != want {
@@ -55,15 +56,15 @@ func TestCalendarNavigationAndConstraints(t *testing.T) {
 		}
 	}
 	act(t, p, ggui.RoleOption, "2024-03-03", ggui.SemanticsAction{Kind: ggui.ActionSelect})
-	if !ggui.Untrack(value.Get).Equal(date(2024, 3, 3)) {
+	if !reactive.Peek(value).Equal(date(2024, 3, 3)) {
 		t.Fatal("accessible selection")
 	}
 	act(t, p, ggui.RoleOption, "2024-03-11", ggui.SemanticsAction{Kind: ggui.ActionSelect})
-	if !ggui.Untrack(value.Get).Equal(date(2024, 3, 3)) {
+	if !reactive.Peek(value).Equal(date(2024, 3, 3)) {
 		t.Fatal("out of bounds selection")
 	}
 	c.Bounds(time.Time{}, time.Time{}).DisabledDate(nil)
-	value.Set(date(2025, 12, 15))
+	reactive.Set(value, date(2025, 12, 15))
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleOption, "2025-12-15"); !ok {
 		t.Fatal("external binding did not change month")
@@ -71,8 +72,8 @@ func TestCalendarNavigationAndConstraints(t *testing.T) {
 	// Shift with PageUp and PageDown browses by the year.
 	p.Type(ggui.Mods{Shift: true}, ggui.KeyPageDown)
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if !ggui.Untrack(value.Get).Equal(date(2026, 12, 15)) {
-		t.Fatal("Shift+PageDown did not browse a year on", ggui.Untrack(value.Get))
+	if !reactive.Peek(value).Equal(date(2026, 12, 15)) {
+		t.Fatal("Shift+PageDown did not browse a year on", reactive.Peek(value))
 	}
 	// Shift with the arrows browses as react-day-picker's keyMap has it:
 	// Left and Right by the month, Up and Down by the year.
@@ -87,14 +88,14 @@ func TestCalendarNavigationAndConstraints(t *testing.T) {
 	} {
 		p.Type(ggui.Mods{Shift: true}, step.key)
 		p.Type(ggui.Mods{}, ggui.KeyEnter)
-		if got := ggui.Untrack(value.Get); !got.Equal(step.want) {
+		if got := reactive.Peek(value); !got.Equal(step.want) {
 			t.Fatalf("Shift+%v browsed to %v, want %v", step.key, got.Format(time.DateOnly), step.want.Format(time.DateOnly))
 		}
 	}
 	c.Disabled(true)
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight, ggui.KeyEnter)
-	if !ggui.Untrack(value.Get).Equal(date(2026, 12, 15)) {
+	if !reactive.Peek(value).Equal(date(2026, 12, 15)) {
 		t.Fatal("disabled calendar")
 	}
 }
@@ -108,8 +109,8 @@ func TestDatePickerSelectionAndCancel(t *testing.T) {
 	defer p.Close()
 	p.Tap("Due date")
 	p.Tap("2024-02-29")
-	if d.Popup().IsOpen() || !ggui.Untrack(v.Get).Equal(date(2024, 2, 29)) || n != 1 {
-		t.Fatal("selection", ggui.Untrack(v.Get), n)
+	if d.Popup().IsOpen() || !reactive.Peek(v).Equal(date(2024, 2, 29)) || n != 1 {
+		t.Fatal("selection", reactive.Peek(v), n)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	if !d.Popup().IsOpen() {
@@ -180,20 +181,20 @@ func TestCalendarCivilDatesAndWeekStart(t *testing.T) {
 		t.Fatal("same civil date triggered callback")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight, ggui.KeyArrowRight, ggui.KeyEnter)
-	if ggui.Untrack(v.Get).Day() != 11 || ggui.Untrack(v.Get).Hour() != 0 || ggui.Untrack(v.Get).Location() != loc {
-		t.Fatal("DST date arithmetic", ggui.Untrack(v.Get))
+	if reactive.Peek(v).Day() != 11 || reactive.Peek(v).Hour() != 0 || reactive.Peek(v).Location() != loc {
+		t.Fatal("DST date arithmetic", reactive.Peek(v))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnd, ggui.KeyEnter)
-	if ggui.Untrack(v.Get).Day() != 17 {
-		t.Fatal("Monday week end", ggui.Untrack(v.Get))
+	if reactive.Peek(v).Day() != 17 {
+		t.Fatal("Monday week end", reactive.Peek(v))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyHome, ggui.KeyEnter)
-	if ggui.Untrack(v.Get).Day() != 11 {
-		t.Fatal("Monday week start", ggui.Untrack(v.Get))
+	if reactive.Peek(v).Day() != 11 {
+		t.Fatal("Monday week start", reactive.Peek(v))
 	}
-	v.Set(time.Time{})
+	reactive.Set(v, time.Time{})
 	p.Frame()
-	if !ggui.Untrack(v.Get).IsZero() {
+	if !reactive.Peek(v).IsZero() {
 		t.Fatal("layout changed empty selection")
 	}
 }
@@ -204,14 +205,14 @@ func TestMenubarDisabledAndRebuild(t *testing.T) {
 	calls := 0
 	var b *ui.MenubarWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		_ = version.Get()
+		_ = reactive.Get(version)
 		b = ui.Menubar(ui.Menu("Disabled", ui.MenuItem("Never", nil)).Disabled(true), ui.Menu("Enabled", ui.MenuItem("Run", func(ggui.UI) { calls++ })))
 		b.Key("bar")
 		return widget.Column(b)
 	}, ggui.Sz(400, 300))
 	defer p.Close()
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyArrowDown)
-	version.Set(1)
+	reactive.Set(version, 1)
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	if calls != 1 || b.Popup().IsOpen() {
@@ -291,7 +292,7 @@ func TestCommandHoverAndStableHeight(t *testing.T) {
 	}
 	env := theme.Default().Apply(ggui.Env{})
 	before := c.Layout(ggui.Loose(ggui.Sz(360, 500)), env)
-	q.Set("no results")
+	reactive.Set(q, "no results")
 	after := c.Layout(ggui.Loose(ggui.Sz(360, 500)), env)
 	if before.H != after.H {
 		t.Fatal("palette jumps while filtering", before, after)

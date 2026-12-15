@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -93,7 +94,7 @@ func TestCommandListsTheBestMatchFirst(t *testing.T) {
 		}
 		return out
 	}
-	query.Set("dark")
+	reactive.Set(query, "dark")
 	p.Frame()
 	// The loose entry first, then the group with the better match, the
 	// better match first inside it.
@@ -108,13 +109,13 @@ func TestCommandListsTheBestMatchFirst(t *testing.T) {
 		t.Fatalf("Enter ran %q, want the first match", picked)
 	}
 	// A keyword is searched as the label is, and nothing else matches it.
-	query.Set("night")
+	reactive.Set(query, "night")
 	p.Frame()
 	if got := labels(); !slices.Equal(got, []string{"Open dark mode"}) {
 		t.Fatalf("\"night\" lists %q, want the entry with that keyword", got)
 	}
 	// With nothing typed the entries are in the order they were given.
-	query.Set("")
+	reactive.Set(query, "")
 	p.Frame()
 	if got := labels(); got[0] != "Drag marker" || len(got) != 5 {
 		t.Fatalf("an empty query lists %q", got)

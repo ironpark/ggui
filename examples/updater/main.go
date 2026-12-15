@@ -218,9 +218,11 @@ func (a *demoApplier) Apply(_ context.Context, upd *updater.DownloadedUpdate, op
 		newVer, opts.Relaunch, opts.Silent,
 	))
 	a.demo.postUI(func() {
-		a.demo.currentVersion.Set(newVer)
-		a.demo.rebuildController()
-		a.demo.appendLog(fmt.Sprintf("Application updated live to v%s!", newVer))
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(a.demo.currentVersion, newVer)
+			a.demo.rebuildController()
+			a.demo.appendLog(fmt.Sprintf("Application updated live to v%s!", newVer))
+		})
 	})
 	return nil
 }
@@ -286,12 +288,14 @@ func (d *demoApp) Close() {
 }
 
 func (d *demoApp) setPost(fn func(func())) {
-	d.postMu.Lock()
-	d.post = fn
-	d.postMu.Unlock()
-	if ctrl := ggui.Peek(d.ctrl); ctrl != nil {
-		ctrl.SetPost(fn)
-	}
+	ggui.RunAction(func(u ggui.UI) {
+		d.postMu.Lock()
+		d.post = fn
+		d.postMu.Unlock()
+		if ctrl := u.Peek(d.ctrl); ctrl != nil {
+			ctrl.SetPost(fn)
+		}
+	})
 }
 
 func (d *demoApp) postUI(fn func()) {
@@ -306,19 +310,25 @@ func (d *demoApp) postUI(fn func()) {
 }
 
 func (d *demoApp) appendLog(entry string) {
-	stamp := time.Now().Format("15:04:05")
-	ggui.Append(d.logs, fmt.Sprintf("[%s] %s", stamp, entry))
+	ggui.RunAction(func(u ggui.UI) {
+		stamp := time.Now().Format("15:04:05")
+		u.Append(d.logs, fmt.Sprintf("[%s] %s", stamp, entry))
+	})
 }
 
 func (d *demoApp) logAsync(entry string) {
 	d.postUI(func() { d.appendLog(entry) })
 }
 
-func (d *demoApp) rebuildController() error {
-	ver := ggui.Peek(d.currentVersion)
-	ch := ggui.Peek(d.channel)
+func (d *demoApp) rebuildController() (err error) {
+	ggui.RunAction(func(u ggui.UI) { err = d.configure(u) })
+	return err
+}
+func (d *demoApp) configure(u ggui.UI) error {
+	ver := u.Peek(d.currentVersion)
+	ch := u.Peek(d.channel)
 
-	u, err := updater.New(updater.Config{
+	client, err := updater.New(updater.Config{
 		FeedURL:           d.server.server.URL + "/appcast.xml",
 		PublicKey:         d.server.pubKey,
 		CurrentVersion:    ver,
@@ -338,54 +348,60 @@ func (d *demoApp) rebuildController() error {
 	post := d.post
 	d.postMu.Unlock()
 
-	if prev := ggui.Peek(d.ctrl); prev != nil {
+	if prev := u.Peek(d.ctrl); prev != nil {
 		prev.Dismiss()
 	}
-	ctrl := updater.NewController(u, updater.ControllerConfig{
+	ctrl := updater.NewController(client, updater.ControllerConfig{
 		Post: post,
 	})
-	d.ctrl.Set(ctrl)
+	u.Set(d.ctrl, ctrl)
 	return nil
 }
 
 func (d *demoApp) checkNow() {
-	ctrl := ggui.Peek(d.ctrl)
-	if ctrl == nil {
-		return
-	}
-	d.appendLog(fmt.Sprintf("Manual check started (current=v%s, channel=%s)", ggui.Peek(d.currentVersion), ggui.Peek(d.channel)))
-	ctrl.CheckNow()
+	ggui.RunAction(func(u ggui.UI) {
+		ctrl := u.Peek(d.ctrl)
+		if ctrl == nil {
+			return
+		}
+		d.appendLog(fmt.Sprintf("Manual check started (current=v%s, channel=%s)", u.Peek(d.currentVersion), u.Peek(d.channel)))
+		ctrl.CheckNow()
+	})
 }
 
 func (d *demoApp) checkSilent() {
-	ctrl := ggui.Peek(d.ctrl)
-	if ctrl == nil {
-		return
-	}
-	skipped := ctrl.Updater().SkippedVersion()
-	if skipped != "" {
-		d.appendLog(fmt.Sprintf("Background check started (skipped=v%s)", skipped))
-	} else {
-		d.appendLog("Background check started")
-	}
-	ctrl.CheckSilent()
+	ggui.RunAction(func(u ggui.UI) {
+		ctrl := u.Peek(d.ctrl)
+		if ctrl == nil {
+			return
+		}
+		skipped := ctrl.Updater().SkippedVersion()
+		if skipped != "" {
+			d.appendLog(fmt.Sprintf("Background check started (skipped=v%s)", skipped))
+		} else {
+			d.appendLog("Background check started")
+		}
+		ctrl.CheckSilent()
+	})
 }
 
 func (d *demoApp) clearSkipped() {
-	ctrl := ggui.Peek(d.ctrl)
-	if ctrl == nil {
-		return
-	}
-	prev := ctrl.Updater().SkippedVersion()
-	if err := ctrl.Updater().ClearSkippedVersion(); err != nil {
-		d.appendLog("Error clearing skipped version: " + err.Error())
-		return
-	}
-	if prev == "" {
-		d.appendLog("No skipped version was recorded")
-	} else {
-		d.appendLog("Cleared skipped version v" + prev)
-	}
+	ggui.RunAction(func(u ggui.UI) {
+		ctrl := u.Peek(d.ctrl)
+		if ctrl == nil {
+			return
+		}
+		prev := ctrl.Updater().SkippedVersion()
+		if err := ctrl.Updater().ClearSkippedVersion(); err != nil {
+			d.appendLog("Error clearing skipped version: " + err.Error())
+			return
+		}
+		if prev == "" {
+			d.appendLog("No skipped version was recorded")
+		} else {
+			d.appendLog("Cleared skipped version v" + prev)
+		}
+	})
 }
 
 func (d *demoApp) onChannelChange(ch string) {

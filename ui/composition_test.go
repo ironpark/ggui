@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -118,8 +119,8 @@ func TestInputGroupFocusesTheEditorFromItsPadding(t *testing.T) {
 		t.Fatal("clicking the chrome beside the editor did not focus it")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyDelete)
-	if ggui.Untrack(value.Get) != "b" {
-		t.Fatalf("keys did not reach the editor: %q", ggui.Untrack(value.Get))
+	if reactive.Peek(value) != "b" {
+		t.Fatalf("keys did not reach the editor: %q", reactive.Peek(value))
 	}
 	p.Tap("Go")
 	if visits != 1 {
@@ -249,32 +250,32 @@ func TestToggleGroupPicksWithThePointerAndTheArrows(t *testing.T) {
 	p := ggui.NewProbe(g, ggui.Sz(300, 40))
 	defer p.Close()
 	p.Tap("center")
-	if ggui.Untrack(value.Get) != "center" || changes != 1 {
-		t.Fatalf("pointer: value=%q changes=%d", ggui.Untrack(value.Get), changes)
+	if reactive.Peek(value) != "center" || changes != 1 {
+		t.Fatalf("pointer: value=%q changes=%d", reactive.Peek(value), changes)
 	}
 	if node, ok := p.Semantics().Find(ggui.RoleRadio, "center"); !ok || node.Checked != ggui.TriOn {
 		t.Fatal("the chosen segment is not marked")
 	}
 	// The arrows move the keyboard and leave the choice; Space presses.
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight)
-	if ggui.Untrack(value.Get) != "center" {
-		t.Fatalf("right arrow alone chose %q", ggui.Untrack(value.Get))
+	if reactive.Peek(value) != "center" {
+		t.Fatalf("right arrow alone chose %q", reactive.Peek(value))
 	}
 	p.Type(ggui.Mods{}, ggui.KeySpace)
-	if ggui.Untrack(value.Get) != "right" {
-		t.Fatalf("right arrow, Space: %q", ggui.Untrack(value.Get))
+	if reactive.Peek(value) != "right" {
+		t.Fatalf("right arrow, Space: %q", reactive.Peek(value))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight, ggui.KeyEnter)
-	if ggui.Untrack(value.Get) != "left" {
-		t.Fatalf("the keyboard does not wrap: %q", ggui.Untrack(value.Get))
+	if reactive.Peek(value) != "left" {
+		t.Fatalf("the keyboard does not wrap: %q", reactive.Peek(value))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnd, ggui.KeySpace)
-	if ggui.Untrack(value.Get) != "right" {
-		t.Fatalf("End: %q", ggui.Untrack(value.Get))
+	if reactive.Peek(value) != "right" {
+		t.Fatalf("End: %q", reactive.Peek(value))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyHome, ggui.KeySpace)
-	if ggui.Untrack(value.Get) != "left" {
-		t.Fatalf("Home: %q", ggui.Untrack(value.Get))
+	if reactive.Peek(value) != "left" {
+		t.Fatalf("Home: %q", reactive.Peek(value))
 	}
 	was := changes
 	p.Type(ggui.Mods{}, ggui.KeySpace)
@@ -295,7 +296,7 @@ func TestSheetSlidesInFromItsEdgeAndClosesOnTheScrim(t *testing.T) {
 	t.Parallel()
 	open := ggui.State(false)
 	sheet := ui.Sheet(ui.SheetRight, ui.Button("Save", func(ggui.UI) {})).Title("Filters").Extent(200)
-	p := ggui.NewProbe(presentOverlay(open, sheet, ui.Button("Open", func(ggui.UI) { open.Set(true) })), ggui.Sz(400, 300))
+	p := ggui.NewProbe(presentOverlay(open, sheet, ui.Button("Open", func(ggui.UI) { reactive.Set(open, true) })), ggui.Sz(400, 300))
 	defer p.Close()
 	p.Frame()
 	if _, ok := p.Find("Save"); ok {
@@ -308,7 +309,7 @@ func TestSheetSlidesInFromItsEdgeAndClosesOnTheScrim(t *testing.T) {
 		t.Fatalf("the sheet did not settle against the right edge: %+v", save)
 	}
 	p.Click(ggui.Pt(20, 150))
-	if ggui.Untrack(open.Get) {
+	if reactive.Peek(open) {
 		t.Fatal("a click on the scrim did not close the sheet")
 	}
 	p.Frame()
@@ -342,21 +343,21 @@ func TestSidebarNavigatesWithThePointerAndTheArrows(t *testing.T) {
 	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.EmptyBox())), ggui.Sz(600, 400))
 	defer p.Close()
 	p.Tap("Sent")
-	if ggui.Untrack(page.Get) != "sent" {
-		t.Fatalf("pointer: %q", ggui.Untrack(page.Get))
+	if reactive.Peek(page) != "sent" {
+		t.Fatalf("pointer: %q", reactive.Peek(page))
 	}
 	if _, ok := p.FindRole(ggui.RoleTab, "Spam"); ok {
 		t.Fatal("a disabled destination takes input")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown)
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if ggui.Untrack(page.Get) != "inbox" {
-		t.Fatalf("the arrows skip the heading and the disabled item: %q", ggui.Untrack(page.Get))
+	if reactive.Peek(page) != "inbox" {
+		t.Fatalf("the arrows skip the heading and the disabled item: %q", reactive.Peek(page))
 	}
 	if node, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); !ok || !node.Selected {
 		t.Fatal("the current destination is not marked")
 	}
-	narrow.Set(true)
+	reactive.Set(narrow, true)
 	p.Frame()
 	if _, ok := p.FindRole(ggui.RoleTab, "Inbox"); ok {
 		t.Fatal("a collapsed sidebar is still on screen")
@@ -380,24 +381,24 @@ func TestAlertDialogHasToBeAnswered(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	p.Click(ggui.Pt(4, 4))
-	if !ggui.Untrack(open.Get) || cancelled != 0 {
+	if !reactive.Peek(open) || cancelled != 0 {
 		t.Fatal("a click on the scrim dismissed the question")
 	}
 	p.Tap("Keep")
-	if ggui.Untrack(open.Get) || cancelled != 1 || deleted != 0 {
-		t.Fatalf("cancel: open=%v cancelled=%d deleted=%d", ggui.Untrack(open.Get), cancelled, deleted)
+	if reactive.Peek(open) || cancelled != 1 || deleted != 0 {
+		t.Fatalf("cancel: open=%v cancelled=%d deleted=%d", reactive.Peek(open), cancelled, deleted)
 	}
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	p.Tap("Delete")
-	if ggui.Untrack(open.Get) || deleted != 1 || cancelled != 1 {
-		t.Fatalf("confirm: open=%v cancelled=%d deleted=%d", ggui.Untrack(open.Get), cancelled, deleted)
+	if reactive.Peek(open) || deleted != 1 || cancelled != 1 {
+		t.Fatalf("confirm: open=%v cancelled=%d deleted=%d", reactive.Peek(open), cancelled, deleted)
 	}
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
-	if ggui.Untrack(open.Get) || cancelled != 2 {
-		t.Fatalf("escape: open=%v cancelled=%d", ggui.Untrack(open.Get), cancelled)
+	if reactive.Peek(open) || cancelled != 2 {
+		t.Fatalf("escape: open=%v cancelled=%d", reactive.Peek(open), cancelled)
 	}
 }
 

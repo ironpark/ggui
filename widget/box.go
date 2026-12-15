@@ -28,7 +28,7 @@ func readPaintSource[T any](dst *ggui.Canvas, bounds ggui.Rect, src ggui.Source[
 			ggui.RecordPaintRead(bounds, dep)
 		}
 	}, func() {
-		out = src.Get()
+		out = reactive.Get(src)
 	})
 	return out
 }
@@ -512,10 +512,10 @@ func (b *BoxWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		ex.env = env
 		ex.outlineColor.layout(env)
 		if ex.borderWidthSrc != nil {
-			b.borderWidth = ex.borderWidthSrc.Get()
+			b.borderWidth = reactive.Get(ex.borderWidthSrc)
 		}
 		if ex.paddingSrc != nil {
-			b.padding = ex.paddingSrc.Get()
+			b.padding = reactive.Get(ex.paddingSrc)
 		}
 		limits.MinW = ex.minW
 		limits.MaxW = ex.maxW
@@ -614,7 +614,7 @@ func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			fillCol = ggui.ResolveColor(readPaintSource(dst, damageRect, ex.fillSrc), ex.env)
 		}
 		if ex.borderWidthSrc != nil {
-			borderW = ex.borderWidthSrc.Get()
+			borderW = reactive.Get(ex.borderWidthSrc)
 		}
 		if ex.borderColorSrc != nil {
 			borderCol = ggui.ResolveColor(readPaintSource(dst, damageRect, ex.borderColorSrc), ex.env)

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -21,21 +22,21 @@ func TestCodeBlockCopiesOriginalAndFollowsSource(t *testing.T) {
 	node(t, p.Semantics(), ggui.RoleGroup, "main.go · go")
 	p.Tap("Copy code")
 	node(t, p.Semantics(), ggui.RoleStatus, "Code copied")
-	if got := p.Clipboard().Read(); got != ggui.Peek(source) || len(copied) != 1 || copied[0] != got {
+	if got := p.Clipboard().Read(); got != reactive.Peek(source) || len(copied) != 1 || copied[0] != got {
 		t.Fatalf("copy changed source or missed callback: %q, %q", got, copied)
 	}
-	source.Set("changed\r\n\tvalue")
+	reactive.Set(source, "changed\r\n\tvalue")
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleStatus, "Code copied"); ok {
 		t.Fatal("copy feedback survived changed source")
 	}
-	node(t, p.Semantics(), ggui.RoleText, ggui.Peek(source))
+	node(t, p.Semantics(), ggui.RoleText, reactive.Peek(source))
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if got := p.Clipboard().Read(); got != ggui.Peek(source) {
+	if got := p.Clipboard().Read(); got != reactive.Peek(source) {
 		t.Fatalf("keyboard copied stale source: %q", got)
 	}
 	block.Code("literal")
-	source.Set("detached reader")
+	reactive.Set(source, "detached reader")
 	p.Tap("Copy code")
 	if got := p.Clipboard().Read(); got != "literal" {
 		t.Fatalf("literal failed to detach reader: %q", got)

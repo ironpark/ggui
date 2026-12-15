@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 var ko = &Catalog{
@@ -76,12 +77,12 @@ func TestMessagesResolveAndFallBack(t *testing.T) {
 		{"ru", N(25, "%d file", "%d files"), "25 файлов"},
 	}
 	for _, c := range cases {
-		lang.Set(c.lang)
+		reactive.Set(lang, c.lang)
 		if got := l.message(c.m); got != c.want {
 			t.Errorf("%q in %s = %q, want %q", c.m.String(), c.lang, got, c.want)
 		}
 	}
-	lang.Set("ko")
+	reactive.Set(lang, "ko")
 	if got := l.S("Delete %s?", "수박"); got != "수박을 삭제할까요?" {
 		t.Errorf("S = %q", got)
 	}
@@ -109,7 +110,7 @@ func TestAMissingFormFallsBackToOtherThenToTheSource(t *testing.T) {
 		{"cs", 1, "1 den"},
 		{"cs", 3, "3 days"}, // neither few nor other: the source
 	} {
-		lang.Set(c.lang)
+		reactive.Set(lang, c.lang)
 		if got := l.N(c.n, "%d day", "%d days"); got != c.want {
 			t.Errorf("%s %d = %q, want %q", c.lang, c.n, got, c.want)
 		}
@@ -270,7 +271,7 @@ func TestFormats(t *testing.T) {
 		{"de", Date(ref, DateMedium), "18. Nov. 2026"},
 	}
 	for _, c := range cases {
-		lang.Set(c.lang)
+		reactive.Set(lang, c.lang)
 		if got := l.message(c.m); got != c.want {
 			t.Errorf("%s in %s = %q, want %q", c.m.String(), c.lang, got, c.want)
 		}
@@ -523,23 +524,23 @@ func TestReactiveFormatConstructors(t *testing.T) {
 	if got := nMsg.In(env); got != "1 файл" {
 		t.Fatalf("NOf(1, ru) = %q", got)
 	}
-	count.Set(3)
+	reactive.Set(count, 3)
 	if got := nMsg.In(env); got != "3 файла" {
 		t.Fatalf("NOf(3, ru) = %q", got)
 	}
-	count.Set(5)
+	reactive.Set(count, 5)
 	if got := nMsg.In(env); got != "5 файлов" {
 		t.Fatalf("NOf(5, ru) = %q", got)
 	}
 
 	// BytesOf
-	lang.Set("de")
+	reactive.Set(lang, "de")
 	size := ggui.State(int64(1500))
 	bMsg := BytesOf(size)
 	if got := bMsg.In(env); got != "1,5 KB" {
 		t.Fatalf("BytesOf(1500, de) = %q", got)
 	}
-	size.Set(23_400_000)
+	reactive.Set(size, 23_400_000)
 	if got := bMsg.In(env); got != "23 MB" {
 		t.Fatalf("BytesOf(23.4M, de) = %q", got)
 	}
@@ -549,12 +550,12 @@ func TestReactiveFormatConstructors(t *testing.T) {
 	if got := NumberOf(numF).In(env); got != "1.234.567,25" {
 		t.Fatalf("NumberOf(float64, de) = %q", got)
 	}
-	numF.Set(42.5)
+	reactive.Set(numF, 42.5)
 	if got := NumberOf(numF).In(env); got != "42,5" {
 		t.Fatalf("NumberOf(42.5, de) = %q", got)
 	}
 	numU := ggui.State(uint64(10000))
-	lang.Set("en")
+	reactive.Set(lang, "en")
 	if got := NumberOf(numU).In(env); got != "10,000" {
 		t.Fatalf("NumberOf(uint64, en) = %q", got)
 	}
@@ -565,20 +566,20 @@ func TestReactiveFormatConstructors(t *testing.T) {
 	if got := dMsg.In(env); got != "Nov 18, 2026" {
 		t.Fatalf("DateOf(en) = %q", got)
 	}
-	dt.Set(ref.AddDate(0, 0, 2))
-	lang.Set("ko")
+	reactive.Set(dt, ref.AddDate(0, 0, 2))
+	reactive.Set(lang, "ko")
 	if got := dMsg.In(env); got != "2026년 11월 20일" {
 		t.Fatalf("DateOf(+2d, ko) = %q", got)
 	}
 
 	// SinceOf
-	lang.Set("en")
+	reactive.Set(lang, "en")
 	ts := ggui.State(ref.Add(-30 * time.Second))
 	sMsg := SinceOf(ts)
 	if got := sMsg.In(env); got != "just now" {
 		t.Fatalf("SinceOf(-30s) = %q", got)
 	}
-	ts.Set(ref.Add(-2 * time.Hour))
+	reactive.Set(ts, ref.Add(-2*time.Hour))
 	if got := sMsg.In(env); got != "2 hours ago" {
 		t.Fatalf("SinceOf(-2h) = %q", got)
 	}

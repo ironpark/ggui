@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/widget"
@@ -369,22 +370,22 @@ func checkDisabled[W interface {
 		}
 	}
 	check(false)
-	busy.Set(true)
+	reactive.Set(busy, true)
 	check(true)
 	w.Disabled(false)
 	check(false)
-	busy.Set(false)
-	busy.Set(true)
+	reactive.Set(busy, false)
+	reactive.Set(busy, true)
 	check(false)
 	w.Disabled(true).BindDisabled(busy)
 	check(true)
-	busy.Set(false)
+	reactive.Set(busy, false)
 	check(false)
 	replacement := ggui.State(false)
 	w.BindDisabled(replacement)
-	busy.Set(true)
+	reactive.Set(busy, true)
 	check(false)
-	replacement.Set(true)
+	reactive.Set(replacement, true)
 	check(true)
 }
 
@@ -464,7 +465,7 @@ func checkPopupDisabled[W interface {
 	if !w.Popup().IsOpen() {
 		t.Fatal("popup did not open")
 	}
-	busy.Set(true)
+	reactive.Set(busy, true)
 	p.Frame()
 	if w.Popup().IsOpen() {
 		t.Fatal("disabled popup stayed open")
@@ -474,7 +475,7 @@ func checkPopupDisabled[W interface {
 	if w.Popup().IsOpen() {
 		t.Fatal("disabled popup reopened")
 	}
-	busy.Set(false)
+	reactive.Set(busy, false)
 	p.Frame()
 	w.Popup().Show()
 	p.Frame()
@@ -504,7 +505,7 @@ func TestInputGroupPreservesEditorBindingAndAddon(t *testing.T) {
 	p := ggui.NewProbe(group, ggui.Sz(400, 50))
 	defer p.Close()
 	p.Tap("Editor")
-	groupDisabled.Set(true)
+	reactive.Set(groupDisabled, true)
 	n := node(t, p.Semantics(), ggui.RoleTextField, "Editor")
 	if !n.Disabled {
 		t.Fatal("editor is enabled")
@@ -515,25 +516,25 @@ func TestInputGroupPreservesEditorBindingAndAddon(t *testing.T) {
 	p.Click(ggui.Pt(2, 20))
 	p.Type(ggui.Mods{}, ggui.KeyDelete)
 	p.PerformAction(n.ID, ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "changed"})
-	if ggui.Untrack(value.Get) != "abc" {
+	if reactive.Peek(value) != "abc" {
 		t.Fatal("disabled editor accepted input")
 	}
 	p.Tap("Addon")
 	if clicks != 1 {
 		t.Fatal("addon should remain usable")
 	}
-	childDisabled.Set(true)
-	groupDisabled.Set(false)
+	reactive.Set(childDisabled, true)
+	reactive.Set(groupDisabled, false)
 	if !node(t, p.Semantics(), ggui.RoleTextField, "Editor").Disabled {
 		t.Fatal("group erased child disabled setting")
 	}
-	childDisabled.Set(false)
+	reactive.Set(childDisabled, false)
 	if node(t, p.Semantics(), ggui.RoleTextField, "Editor").Disabled {
 		t.Fatal("child binding no longer updates")
 	}
 	p.Tap("Editor")
 	p.Type(ggui.Mods{}, ggui.KeyBackspace)
-	if ggui.Untrack(value.Get) == "abc" {
+	if reactive.Peek(value) == "abc" {
 		t.Fatal("re-enabled editor did not accept input")
 	}
 }
@@ -562,7 +563,7 @@ func TestPaginationDisabledDoesNotSubscribeBuilder(t *testing.T) {
 	}, ggui.Sz(500, 60))
 	defer p.Close()
 	p.Frame()
-	pages.Set(4)
+	reactive.Set(pages, 4)
 	p.Frame()
 	if builds != 1 {
 		t.Fatalf("pages triggered %d builds", builds)
@@ -581,7 +582,7 @@ func TestDisabledMenuClosesSharedMenubarPopup(t *testing.T) {
 	if !bar.Popup().IsOpen() {
 		t.Fatal("menu did not open")
 	}
-	busy.Set(true)
+	reactive.Set(busy, true)
 	p.Frame()
 	if bar.Popup().IsOpen() {
 		t.Fatal("shared popup stayed open after its menu was disabled")
@@ -599,7 +600,7 @@ func TestTextFieldPreservesEditorDisabledBinding(t *testing.T) {
 		t.Fatal("editor binding lost")
 	}
 	field.Disabled(true)
-	busy.Set(false)
+	reactive.Set(busy, false)
 	p.Frame()
 	if !field.Input().IsDisabled() {
 		t.Fatal("field did not disable editor")
@@ -609,7 +610,7 @@ func TestTextFieldPreservesEditorDisabledBinding(t *testing.T) {
 	if field.Input().IsDisabled() {
 		t.Fatal("inherited disabling was not cleared")
 	}
-	busy.Set(true)
+	reactive.Set(busy, true)
 	p.Frame()
 	if !field.Input().IsDisabled() {
 		t.Fatal("field erased editor binding")
@@ -1297,14 +1298,14 @@ func TestPhase4MenuEntriesComboboxClearToFieldUnifiedErrorAndTable(t *testing.T)
 		defer p.Close()
 		openMenu(p, "File")
 		p.Tap("Beta")
-		if got := ggui.Untrack(radio.Get); got != "b" {
+		if got := reactive.Peek(radio); got != "b" {
 			t.Fatalf("MenuRadio value = %q, want %q", got, "b")
 		}
 		p.Tap("Save")
 		if ran != 1 {
 			t.Fatalf("ran = %d, want 1", ran)
 		}
-		disabled.Set(true)
+		reactive.Set(disabled, true)
 		openMenu(p, "File")
 		if n := node(t, p.Semantics(), ggui.RoleMenuItem, "Save"); !n.Disabled {
 			t.Fatal("MenuItemEntry.BindDisabled did not propagate")
@@ -1338,7 +1339,7 @@ func TestPhase4MenuEntriesComboboxClearToFieldUnifiedErrorAndTable(t *testing.T)
 		defer p.Close()
 		p.Frame()
 		p.Tap("Clear")
-		if got := ggui.Untrack(sel.Get); got != -1 {
+		if got := reactive.Peek(sel); got != -1 {
 			t.Fatalf("cleared value = %d, want -1 sentinel (not zero value 0)", got)
 		}
 	})
@@ -1417,7 +1418,7 @@ func TestPhase4MenuEntriesComboboxClearToFieldUnifiedErrorAndTable(t *testing.T)
 		if _, ok := p.Semantics().Find(ggui.RoleText, "Role"); ok {
 			t.Fatal("unexpected second column before update")
 		}
-		cols.Set([]ui.ColumnEntry[item]{
+		reactive.Set(cols, []ui.ColumnEntry[item]{
 			ui.TextCol("Name", func(x item) string { return x.Name }),
 			ui.TextCol("Role", func(x item) string { return x.Role }),
 		})

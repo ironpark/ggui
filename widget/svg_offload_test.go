@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/svgx"
 )
 
@@ -272,7 +273,7 @@ func TestAnSVGMovedByOverridesPlaysByFramesUntilTheyRest(t *testing.T) {
 	look := ggui.State(0.0)
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			ctrl.Node("cap").Offset(ggui.Pt(look.Get(), 0))
+			ctrl.Node("cap").Offset(ggui.Pt(reactive.Get(look), 0))
 			return Align(SVG(doc).Size(120, 120).Controller(ctrl)).At(0, 0)
 		})
 	}, ggui.Sz(200, 200))
@@ -281,7 +282,7 @@ func TestAnSVGMovedByOverridesPlaysByFramesUntilTheyRest(t *testing.T) {
 	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
 	p.Step(0)
 	for i := range 3 {
-		look.Set(float64(i + 1))
+		reactive.Set(look, float64(i+1))
 		now = now.Add(16 * time.Millisecond)
 		if p.Step(16 * time.Millisecond); len(layers) != 0 {
 			t.Fatalf("with the cap moving at every paint the compositor has %d layers", len(layers))

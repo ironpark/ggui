@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -142,7 +143,7 @@ func (a *AccordionWidget) toggle(i int) {
 		return
 	}
 	key := a.items[i].key
-	next := slices.Clone(ggui.Untrack(a.open.Get))
+	next := slices.Clone(reactive.Peek(a.open))
 	if slices.Contains(next, key) {
 		next = slices.DeleteFunc(next, func(k string) bool { return k == key })
 	} else if a.multiple {
@@ -150,7 +151,7 @@ func (a *AccordionWidget) toggle(i int) {
 	} else {
 		next = []string{key}
 	}
-	a.open.Set(next)
+	reactive.Set(a.open, next)
 	ggui.Invalidate(a.env)
 	if a.onChange != nil {
 		a.onChange(slices.Clone(next))
@@ -195,7 +196,7 @@ func (a *AccordionWidget) Adopt(prev any) {
 func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
 	a.env, a.theme = env, theme.Of(env)
-	a.laidOpen = append(a.laidOpen[:0], a.open.Get()...)
+	a.laidOpen = append(a.laidOpen[:0], reactive.Get(a.open)...)
 	a.sizes = slices.Grow(a.sizes[:0], len(a.items))[:len(a.items)]
 	clear(a.sizes)
 	a.heights = slices.Grow(a.heights[:0], len(a.items))[:len(a.items)]
@@ -251,7 +252,7 @@ func (a *AccordionWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 func (a *AccordionWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 	// The sections ease by themselves; this is for a binding that is no
 	// signal, whose change asks for no layout of its own.
-	if !slices.Equal(a.laidOpen, ggui.Untrack(a.open.Get)) {
+	if !slices.Equal(a.laidOpen, reactive.Peek(a.open)) {
 		ggui.Invalidate(a.env)
 	}
 	dst = dst.Clip(r)

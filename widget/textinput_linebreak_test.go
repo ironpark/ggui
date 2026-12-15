@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/grapheme"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textlayout"
 )
 
@@ -51,7 +52,7 @@ func TestTextInputBreaksAtEveryLineBreak(t *testing.T) {
 		})
 		p.Clipboard().Write("one\r\ntwo\u2028three\u0085four\v")
 		p.Key("cmd+v")
-		if got := ggui.Untrack(value.Get); got != want {
+		if got := reactive.Peek(value); got != want {
 			t.Fatalf("multiline %v: paste gave %q, want %q", multiline, got, want)
 		}
 	}
@@ -176,7 +177,7 @@ func TestASingleLineFieldShowsLineBreaksAsSpaces(t *testing.T) {
 		for b := 0; b < len(text); b = grapheme.Next(text, b) {
 			last = b
 		}
-		if got := ggui.Untrack(value.Get); got != text[:last] {
+		if got := reactive.Peek(value); got != text[:last] {
 			t.Fatalf("Backspace at the end of %q gave %q, want %q", text, got, text[:last])
 		}
 	}

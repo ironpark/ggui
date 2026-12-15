@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/internal/platform/ime"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggwd"
 )
 
@@ -96,7 +97,7 @@ func newTestNativeEditor(name, initial string) *testNativeEditor {
 			e.changes = append(e.changes, e.text)
 			e.events = append(e.events, "commit:"+text)
 			if e.binding != nil {
-				e.binding.Set(e.text)
+				reactive.Set(e.binding, e.text)
 			}
 		},
 		Replace: func(before, text, after string) {
@@ -107,7 +108,7 @@ func newTestNativeEditor(name, initial string) *testNativeEditor {
 			e.changes = append(e.changes, e.text)
 			e.events = append(e.events, "replace:"+text)
 			if e.binding != nil {
-				e.binding.Set(e.text)
+				reactive.Set(e.binding, e.text)
 			}
 		},
 		CancelComposition: func() {
@@ -125,7 +126,7 @@ func (e *testNativeEditor) syncBinding() {
 	if e.binding == nil || e.comp != "" {
 		return
 	}
-	if v := Untrack(e.binding.Get); v != e.text {
+	if v := reactive.Peek(e.binding); v != e.text {
 		e.text = v
 		e.selAnchor, e.caret = len(v), len(v)
 	}
@@ -205,9 +206,9 @@ func TestOrderedStreamBackspaceReplaceCommitThenEnter(t *testing.T) {
 	target := &fakeIMETarget{}
 	w := newTestWindowLoop(target)
 	draft := State("전송되고 글자가 남는케이X")
-	ed := newTestNativeEditor("a", draft.Get())
+	ed := newTestNativeEditor("a", reactive.Get(draft))
 	ed.binding = draft
-	ed.onSubmit = func(string) { draft.Set("") }
+	ed.onSubmit = func(string) { reactive.Set(draft, "") }
 
 	r := Rct(Pt(0, 0), Sz(200, 40))
 	w.input.setRegions([]hitRegion{{rect: r, full: r, key: ed, pointer: ed}}, nil, regionIndex{scopeAt: -1})
@@ -231,7 +232,7 @@ func TestOrderedStreamBackspaceReplaceCommitThenEnter(t *testing.T) {
 	if !slices.Equal(ed.submitted, wantSubmit) {
 		t.Fatalf("submitted = %v, want %v", ed.submitted, wantSubmit)
 	}
-	if got := draft.Get(); got != "" {
+	if got := reactive.Get(draft); got != "" {
 		t.Fatalf("after submit draft = %q, want empty", got)
 	}
 	if !slices.Equal(ed.events, []string{"key:backspace", "replace:케이스", "key:enter"}) {
@@ -367,9 +368,9 @@ func TestOrderedStreamSubmitClearFollowedByTextAndModsIsolation(t *testing.T) {
 		target := &fakeIMETarget{}
 		w := newTestWindowLoop(target)
 		draft := State("가")
-		ed := newTestNativeEditor("a", draft.Get())
+		ed := newTestNativeEditor("a", reactive.Get(draft))
 		ed.binding = draft
-		ed.onSubmit = func(string) { draft.Set("") }
+		ed.onSubmit = func(string) { reactive.Set(draft, "") }
 
 		r := Rct(Pt(0, 0), Sz(200, 40))
 		w.input.setRegions([]hitRegion{{rect: r, full: r, key: ed, pointer: ed}}, nil, regionIndex{scopeAt: -1})
@@ -383,7 +384,7 @@ func TestOrderedStreamSubmitClearFollowedByTextAndModsIsolation(t *testing.T) {
 		if got := ed.text; got != "나" {
 			t.Fatalf("ed.text = %q, want 나", got)
 		}
-		if got := draft.Get(); got != "나" {
+		if got := reactive.Get(draft); got != "나" {
 			t.Fatalf("draft = %q, want 나", got)
 		}
 	})

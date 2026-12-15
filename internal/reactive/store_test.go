@@ -21,24 +21,24 @@ func TestStoreSelectFollowsPublishedChanges(t *testing.T) {
 	dispose := rt.Root(func() { Watch(title, func(string) { runs++ }) })
 	defer dispose()
 	rt.FlushUsers(nil)
-	if got := Untrack(title.Get); got != "a" {
+	if got := Peek(title); got != "a" {
 		t.Fatalf("title %q", got)
 	}
-	store.Update(func(m *storeModel) {
+	Edit(store, func(m *storeModel) {
 		m.title = "b"
-		store.Update(func(m *storeModel) { m.tags = append(m.tags, "x") })
+		Edit(store, func(m *storeModel) { m.tags = append(m.tags, "x") })
 	})
-	if v := Untrack(store.version.Get); v != 1 {
+	if v := Peek(store.version); v != 1 {
 		t.Errorf("nested Updates published %d times, want 1", v)
 	}
 	rt.FlushUsers(nil)
-	if got := Untrack(title.Get); got != "b" || !slices.Equal(Untrack(tags.Get), []string{"x"}) {
-		t.Fatalf("after Update: %q %v", got, Untrack(tags.Get))
+	if got := Peek(title); got != "b" || !slices.Equal(Peek(tags), []string{"x"}) {
+		t.Fatalf("after Update: %q %v", got, Peek(tags))
 	}
 	store.Model().tags = append(store.Model().tags, "y")
 	store.Changed()
 	rt.FlushUsers(nil)
-	if got := Untrack(tags.Get); !slices.Equal(got, []string{"x", "y"}) {
+	if got := Peek(tags); !slices.Equal(got, []string{"x", "y"}) {
 		t.Fatalf("after Changed: %v", got)
 	}
 	if runs != 2 {

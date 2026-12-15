@@ -18,7 +18,7 @@ func playground(t *testing.T, width, height int) (*model, *ggui.Probe, func()) {
 	restore := ggui.SetClock(func() time.Time { return now })
 	t.Cleanup(restore)
 	var m *model
-	p := ggui.ProbeBuilder(func() ggui.Widget { m = newModel(); return ggui.Reactive(m.build) }, ggui.Sz(width, height))
+	p := ggui.ProbeBuilder(func() ggui.Widget { m = newModel(); return m.build() }, ggui.Sz(width, height))
 	t.Cleanup(p.Close)
 	settle := func() {
 		for range 3 {
@@ -32,25 +32,25 @@ func playground(t *testing.T, width, height int) (*model, *ggui.Probe, func()) {
 
 func TestThemeEditorAndExport(t *testing.T) {
 	m, p, settle := playground(t, 1440, 1000)
-	m.preview.notes.Set("Keep this draft")
+	p.Set(m.preview.notes, "Keep this draft")
 	p.Tap("Theme")
 	settle()
 	p.Tap("Violet")
 	settle()
-	if ggui.Peek(m.settings).Theme.Preset.Accent != theme.AccentViolet {
+	if p.Read(m.settings).Theme.Preset.Accent != theme.AccentViolet {
 		t.Fatal("theme selector did not update configuration")
 	}
-	if ggui.Peek(m.preview.notes) != "Keep this draft" {
+	if p.Read(m.preview.notes) != "Keep this draft" {
 		t.Fatal("theme edit reset preview")
 	}
 	p.Tap("Toggle appearance")
 	settle()
-	if ggui.Peek(m.settings).Mode != theme.ModeLight {
+	if p.Read(m.settings).Mode != theme.ModeLight {
 		t.Fatal("appearance toggle did not change mode")
 	}
 	p.Tap("Get Code")
 	settle()
-	if !ggui.Peek(m.codeOpen) {
+	if !p.Read(m.codeOpen) {
 		t.Fatal("code dialog did not open")
 	}
 	p.Tap("Copy Go code")
@@ -71,7 +71,7 @@ func TestThemeEditorAndExport(t *testing.T) {
 	settle()
 	p.Tap("Reset")
 	settle()
-	if ggui.Peek(m.settings) != defaults() {
+	if p.Read(m.settings) != defaults() {
 		t.Fatal("reset did not restore defaults")
 	}
 }
@@ -85,27 +85,27 @@ func TestPresetRoundTripAndInvalidInput(t *testing.T) {
 	want.Theme.Icons = theme.IconsTabler
 	want.Theme.MenuAccent = theme.MenuAccentBold
 	want.Mode = theme.ModeSystem
-	m.settings.Set(want)
+	p.Set(m.settings, want)
 	settle()
 	p.Tap("Copy preset")
 	settle()
 	data := p.Clipboard().Read()
 	m.reset()
-	m.presetText.Set(data)
+	p.Set(m.presetText, data)
 	m.importPreset()
 	settle()
-	if ggui.Peek(m.settings) != want {
+	if p.Read(m.settings) != want {
 		t.Fatal("preset round trip lost settings")
 	}
 	for _, input := range []string{`{"Mode":"dark","Theme":{"Icons":"lucide","Radius":"invalid"}}`, data + ` {}`, `{"Mode":"dark","Theme":{"Icons":"invalid"}}`, `{"Mode":"dusk","Theme":{"Icons":"lucide"}}`, `{"Unknown":1}`} {
-		m.presetOpen.Set(true)
-		m.presetText.Set(input)
+		p.Set(m.presetOpen, true)
+		p.Set(m.presetText, input)
 		m.importPreset()
 		settle()
-		if !ggui.Peek(m.presetOpen) || ggui.Peek(m.presetError) == "" {
+		if !p.Read(m.presetOpen) || p.Read(m.presetError) == "" {
 			t.Fatalf("invalid preset accepted: %s", input)
 		}
-		if ggui.Peek(m.settings) != want {
+		if p.Read(m.settings) != want {
 			t.Fatal("invalid preset changed active theme")
 		}
 	}
@@ -119,17 +119,17 @@ func TestNarrowCustomizerPreservesPreview(t *testing.T) {
 	m, p, settle := playground(t, 390, 844)
 	p.Tap("Customize")
 	settle()
-	if !ggui.Peek(m.settingsOpen) {
+	if !p.Read(m.settingsOpen) {
 		t.Fatal("narrow settings did not open")
 	}
 	p.Tap("Base color")
 	settle()
 	p.Tap("Stone")
 	settle()
-	if ggui.Peek(m.settings).Theme.Preset.Base != theme.BaseStone {
+	if p.Read(m.settings).Theme.Preset.Base != theme.BaseStone {
 		t.Fatal("narrow settings did not update")
 	}
-	m.settingsOpen.Set(false)
+	p.Set(m.settingsOpen, false)
 	settle()
 	p.Resize(ggui.Sz(1440, 1000))
 	settle()
@@ -151,36 +151,36 @@ func TestShuffleRespectsTileLocks(t *testing.T) {
 	settle()
 	p.Tap("Lock Style")
 	settle()
-	if !ggui.Peek(m.locked)[lockStyle] {
+	if !p.Read(m.locked)[lockStyle] {
 		t.Fatal("lock action did not update")
 	}
-	want := ggui.Peek(m.settings).Theme.Preset.Style
+	want := p.Read(m.settings).Theme.Preset.Style
 	for range 8 {
 		m.shuffle()
 		settle()
-		if ggui.Peek(m.settings).Theme.Preset.Style != want {
+		if p.Read(m.settings).Theme.Preset.Style != want {
 			t.Fatal("shuffle changed locked style")
 		}
 	}
 	p.Tap("Unlock Style")
 	settle()
-	if ggui.Peek(m.locked)[lockStyle] {
+	if p.Read(m.locked)[lockStyle] {
 		t.Fatal("unlock action did not update")
 	}
 	locks := [lockCount]bool{}
 	for i := range locks {
 		locks[i] = true
 	}
-	m.locked.Set(locks)
-	before := ggui.Peek(m.settings)
+	p.Set(m.locked, locks)
+	before := p.Read(m.settings)
 	m.shuffle()
 	settle()
-	if ggui.Peek(m.settings) != before {
+	if p.Read(m.settings) != before {
 		t.Fatal("shuffle changed locked configuration")
 	}
 	m.reset()
 	settle()
-	if ggui.Peek(m.locked) != ([lockCount]bool{}) {
+	if p.Read(m.locked) != ([lockCount]bool{}) {
 		t.Fatal("reset retained locks")
 	}
 }

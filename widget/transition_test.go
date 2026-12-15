@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // The transitions' tests through the public surface are in
@@ -26,9 +27,9 @@ func TestAnimatedBoxEasesBoundValues(t *testing.T) {
 	if got.Size.W != 100 {
 		t.Fatalf("starting width %v", got.Size.W)
 	}
-	width.Set(200)
-	pad.Set(ggui.Insets(10))
-	fill.Set(color.White)
+	reactive.Set(width, 200)
+	reactive.Set(pad, ggui.Insets(10))
+	reactive.Set[color.Color](fill, color.White)
 	p.Advance(0)
 	p.Advance(0)
 	p.Advance(50 * time.Millisecond)
@@ -97,7 +98,7 @@ func TestTransitionNilEasingAndPresenceReducedMotion(t *testing.T) {
 	p2 := ggui.NewProbe(sw, ggui.Sz(50, 50))
 	defer p2.Close()
 	p2.Frame()
-	key.Set(2)
+	reactive.Set(key, 2)
 	p2.Advance(50 * time.Millisecond)
 
 	// Presence under ReducedMotion jumps immediately when hidden.
@@ -115,7 +116,7 @@ func TestTransitionNilEasingAndPresenceReducedMotion(t *testing.T) {
 		t.Fatal("Presence child did not paint while shown")
 	}
 	painted = 0
-	show.Set(false)
+	reactive.Set(show, false)
 	p3.Frame()
 	if painted != 0 {
 		t.Fatalf("Presence under ReducedMotion still painted %d times after hiding", painted)

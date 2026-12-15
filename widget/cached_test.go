@@ -40,7 +40,7 @@ func TestCachedNestsAndFollowsScrollAndFor(t *testing.T) {
 	if leaf.layouts != 1 {
 		t.Fatalf("leaf laid out %d times, want 1", leaf.layouts)
 	}
-	items.Set([]todo{{1, "a"}, {2, "b"}})
+	reactive.Set(items, []todo{{1, "a"}, {2, "b"}})
 	rt.Flush()
 	outer.Layout(ggui.Tight(ggui.Sz(100, 100)), env)
 	if leaf.layouts != 3 {
@@ -48,7 +48,7 @@ func TestCachedNestsAndFollowsScrollAndFor(t *testing.T) {
 	}
 	// A scroll through the bound signal changes the viewport the inner
 	// cache saw, so it lays out again when the outer one is asked.
-	offset.Set(40)
+	reactive.Set(offset, 40)
 	s.Paint(nil, ggui.Rct(ggui.Pt(0, 0), ggui.Sz(100, 100)))
 	outer.Layout(ggui.Tight(ggui.Sz(100, 100)), env)
 	if leaf.layouts != 5 {
@@ -80,15 +80,15 @@ func TestACacheInsideABoundaryLaidOutAgainHolds(t *testing.T) {
 		// A sibling rebuilt at the same size: the boundary is laid out
 		// again under the constraints it had.
 		p := ggui.NewProbe(Column(
-			ggui.Reactive(func() ggui.Widget { return EmptyBox().Size(10, 10).Fill(color.Gray{uint8(dep.Get())}) }),
+			ggui.Reactive(func() ggui.Widget { return EmptyBox().Size(10, 10).Fill(color.Gray{uint8(reactive.Get(dep))}) }),
 			ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size { laid++; return boundary.Layout(c, env) }, boundary.Paint),
 		), ggui.Sz(100, 100))
 		p.Frame()
 		p.Frame()
 		was, wasLaid := leaf.layouts, laid
-		dep.Set(1)
+		reactive.Set(dep, 1)
 		p.Frame()
-		dep.Set(2)
+		reactive.Set(dep, 2)
 		p.Frame()
 		p.Close()
 		if laid != wasLaid+2 {
@@ -108,7 +108,7 @@ type readsWidth struct {
 
 func (r *readsWidth) Layout(cs ggui.Constraints, _ ggui.Env) ggui.Size {
 	r.layouts++
-	return cs.Constrain(ggui.Sz(r.w.Get(), 10))
+	return cs.Constrain(ggui.Sz(reactive.Get(r.w), 10))
 }
 
 func (r *readsWidth) Paint(*ggui.Canvas, ggui.Rect) {}
@@ -151,16 +151,16 @@ func TestADeepReadReachesTheRootThroughEveryCache(t *testing.T) {
 	}
 	n := leaf.layouts
 	layout()
-	other.Set(1) // a sibling rebuilds; the leaf's subtree stands
+	reactive.Set(other, 1) // a sibling rebuilds; the leaf's subtree stands
 	layout()
 	if leaf.layouts != n {
 		t.Fatalf("the leaf was laid out %d more times with nothing it reads changed", leaf.layouts-n)
 	}
-	width.Set(30)
+	reactive.Set(width, 30)
 	if got := layout(); got.W != 30 {
 		t.Fatalf("width %v after the deep read changed, want 30", got.W)
 	}
-	width.Set(20)
+	reactive.Set(width, 20)
 	if got := layout(); got.W != 20 {
 		t.Fatalf("width %v after it changed again, want 20", got.W)
 	}

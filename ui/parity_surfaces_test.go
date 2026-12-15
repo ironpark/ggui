@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -60,7 +61,7 @@ func TestBadgeLooksUnderThePointerLeaveItToWhatTheBadgeIsIn(t *testing.T) {
 		t.Fatalf("the settled badge is %v into its hover look", ghost.hover)
 	}
 	p.Click(center(spot.at))
-	if got := ggui.Untrack(sel.Get); got != 1 {
+	if got := reactive.Peek(sel); got != 1 {
 		t.Fatalf("a click on the badge picked tab %d, want the tab it is in", got)
 	}
 	p.Move(ggui.Pt(390, 190))

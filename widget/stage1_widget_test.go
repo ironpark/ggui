@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestFlowProvideComponentSeesProvidedEnvDuringSetup(t *testing.T) {
@@ -252,7 +253,7 @@ func TestReorderableWithDuplicateKeysMovesIntendedElement(t *testing.T) {
 		p.Release(ggui.Pt(20, 5))
 		p.Frame()
 
-		got := ggui.Untrack(items.Get)
+		got := reactive.Peek(items)
 		want := []int{3, 1, 1, 2}
 		if !slices.Equal(got, want) {
 			t.Fatalf("after dragging item 3 to start: items = %v, want %v", got, want)
@@ -279,7 +280,7 @@ func TestReorderableWithDuplicateKeysMovesIntendedElement(t *testing.T) {
 		}
 		p.Frame()
 
-		got := ggui.Untrack(items.Get)
+		got := reactive.Peek(items)
 		want := []int{1, 1, 3, 2}
 		if !slices.Equal(got, want) {
 			t.Fatalf("after moving item 2 down: items = %v, want %v", got, want)
@@ -306,7 +307,7 @@ func TestReorderableWithDuplicateKeysMovesIntendedElement(t *testing.T) {
 		}
 		p.Frame()
 
-		got := ggui.Untrack(items.Get)
+		got := reactive.Peek(items)
 		want := []int{2, 1, 1, 3}
 		if !slices.Equal(got, want) {
 			t.Fatalf("after moving item 1 down: items = %v, want %v", got, want)

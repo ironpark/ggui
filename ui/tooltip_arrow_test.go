@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -65,7 +66,7 @@ func TestTooltipEscapeAndDisabledKeepChildInteractive(t *testing.T) {
 	if tip.escaped {
 		t.Fatal("hover exit did not reset dismissal")
 	}
-	disabled.Set(true)
+	reactive.Set(disabled, true)
 	p.Frame()
 	p.Tap("Target")
 	if calls != 1 || !tip.disabled {

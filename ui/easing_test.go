@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -61,7 +62,7 @@ func TestAnAccordionPanelOpensOnCSSEaseOut(t *testing.T) {
 	p := ggui.NewProbe(a, ggui.Sz(300, 300))
 	defer p.Close()
 	p.Advance(0)
-	open.Set([]string{"a"})
+	reactive.Set(open, []string{"a"})
 	p.Advance(0)
 	p.Advance(100 * time.Millisecond)
 	want := ggui.CubicBezier(0, 0, 0.58, 1)(0.5)

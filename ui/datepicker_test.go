@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -30,7 +31,7 @@ func TestDatePickerPlaceholderAndFormatShowOnTheTrigger(t *testing.T) {
 	if trigger, _ := p.Semantics().Find(ggui.RoleButton, "Due"); trigger.Value != "" {
 		t.Fatalf("a zero date has the value %q, want none", trigger.Value)
 	}
-	value.Set(date(2024, 3, 14))
+	reactive.Set(value, date(2024, 3, 14))
 	if trigger, _ := p.Semantics().Find(ggui.RoleButton, "Due"); trigger.Value != "Mar 14" {
 		t.Fatalf("trigger value %q, want the custom format Mar 14 (Format(nil) keeps it)", trigger.Value)
 	}
@@ -70,13 +71,13 @@ func TestDatePickerKeyKeepsThePopupAndMonthAcrossAMovingRebuild(t *testing.T) {
 		return ggui.Reactive(func() ggui.Widget {
 			picker = ui.DatePicker(value).Name("Due").Key("due")
 			picker.Calendar().Location(time.UTC)
-			return widget.Column(widget.EmptyBox().Height(offset.Get()), picker)
+			return widget.Column(widget.EmptyBox().Height(reactive.Get(offset)), picker)
 		})
 	}, ggui.Sz(400, 520))
 	defer p.Close()
 	p.Tap("Due")
 	p.Tap("Next month")
-	offset.Set(30)
+	reactive.Set(offset, 30)
 	p.Frame()
 	if !picker.Popup().IsOpen() {
 		t.Fatal("the rebuilt picker closed its calendar")
@@ -96,7 +97,7 @@ func TestDatePickerBindNameNamesTriggerAndCalendar(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleGroup, "Start"); !ok {
 		t.Fatalf("the calendar is not named after the picker:\n%s", p.Semantics())
 	}
-	name.Set("Begin")
+	reactive.Set(name, "Begin")
 	if _, ok := p.Semantics().Find(ggui.RoleButton, "Begin"); !ok {
 		t.Fatal("the trigger's name did not follow its reader")
 	}
@@ -132,7 +133,7 @@ func TestInlineDatePickerPreservesBrowsedMonthAcrossClosedRebuild(t *testing.T) 
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			_ = rev.Get()
+			_ = reactive.Get(rev)
 			return widget.Padding(ui.DatePicker(selected).Name("Due"), 16)
 		})
 	}, ggui.Sz(480, 420))
@@ -159,7 +160,7 @@ func TestInlineDatePickerPreservesBrowsedMonthAcrossClosedRebuild(t *testing.T) 
 	// Close the popup, rebuild the enclosing Reactive block while closed, then reopen.
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
 	p.Advance(time.Second)
-	rev.Set(1)
+	reactive.Set(rev, 1)
 	p.Frame()
 
 	trigger, _ = p.Semantics().Find(ggui.RoleButton, "Due")

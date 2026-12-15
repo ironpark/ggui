@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -88,22 +89,22 @@ func TestDialogOpenCloseReopenLifecycle(t *testing.T) {
 	}), ggui.Sz(500, 400))
 	defer p.Close()
 	p.Frame()
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	if _, ok := p.Find("Inside"); !ok {
 		t.Fatal("open dialog button not found")
 	}
-	open.Set(false)
+	reactive.Set(open, false)
 	p.Frame()
 	if _, ok := p.Find("Inside"); ok {
 		t.Fatal("closed dialog still accepts input")
 	}
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleDialog, "Motion"); !ok {
 		t.Fatal("reopened dialog not visible")
 	}
-	open.Set(false)
+	reactive.Set(open, false)
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleDialog, "Motion"); ok {
 		t.Fatal("closed dialog remained in semantics")
@@ -122,7 +123,7 @@ func TestDisabledSliderAndTabsIgnoreDirectInput(t *testing.T) {
 	slider.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyArrowRight})
 	slider.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerDown, Button: ggui.MouseButtonLeft, Pos: ggui.Pt(300, 10)})
 	tabs.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyArrowRight})
-	if value.Get() != .5 || selected.Get() != 0 {
+	if reactive.Get(value) != .5 || reactive.Get(selected) != 0 {
 		t.Fatal("disabled control changed")
 	}
 }
@@ -174,12 +175,12 @@ func TestFieldErrorPropagatesToInputChrome(t *testing.T) {
 	if input.invalid || group.invalid {
 		t.Fatal("valid fields marked invalid")
 	}
-	err.Set("Required")
+	reactive.Set(err, "Required")
 	p.Frame()
 	if !input.invalid || !group.invalid {
 		t.Fatal("error not propagated")
 	}
-	err.Set("")
+	reactive.Set(err, "")
 	p.Frame()
 	if input.invalid || group.invalid {
 		t.Fatal("error chrome retained after correction")
@@ -230,7 +231,7 @@ func TestTableRowSelectionMotion(t *testing.T) {
 		p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, reduced, watch), ggui.Sz(200, 40))
 		p.Advance(0)
 		p.Frame()
-		selected.Set(1)
+		reactive.Set(selected, 1)
 		p.Frame()
 		p.Advance(30 * time.Millisecond)
 		p.Frame()
@@ -246,10 +247,10 @@ func TestTableRowSelectionMotion(t *testing.T) {
 			t.Errorf("settled fill = %v", amount)
 		}
 		row.SetInert(true)
-		selected.Set(0)
+		reactive.Set(selected, 0)
 		row.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyEnter})
 		row.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerTap, Button: ggui.MouseButtonLeft})
-		if ggui.Untrack(selected.Get) != 0 {
+		if reactive.Peek(selected) != 0 {
 			t.Error("disabled row accepted input")
 		}
 		p.Close()
@@ -303,7 +304,7 @@ func TestDialogTopHoldsItsPanelAsItGrows(t *testing.T) {
 	open := ggui.State(true)
 	tall := ggui.State(false)
 	body := ggui.Reactive(func() ggui.Widget {
-		return widget.Box(Button("Inside", nil)).Height(pick(tall.Get(), 200.0, 60.0))
+		return widget.Box(Button("Inside", nil)).Height(pick(reactive.Get(tall), 200.0, 60.0))
 	})
 	p := ggui.NewProbe(ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(open, Dialog("", body).Name("TopDlg").Compact().Top(80))
@@ -321,7 +322,7 @@ func TestDialogTopHoldsItsPanelAsItGrows(t *testing.T) {
 	if y := panelRect(p).Origin.Y; y != 80 {
 		t.Fatalf("short panel at %v", y)
 	}
-	tall.Set(true)
+	reactive.Set(tall, true)
 	p.Frame()
 	if y := panelRect(p).Origin.Y; y != 80 {
 		t.Fatalf("tall panel at %v", y)
@@ -361,7 +362,7 @@ func TestProgressSemanticsUseTargetDuringMotion(t *testing.T) {
 			p.Advance(0)
 			p.Frame()
 			for _, target := range []float64{.8, -.5, 1.5} {
-				value.Set(target)
+				reactive.Set(value, target)
 				p.Frame()
 				p.Advance(30 * time.Millisecond)
 				n, ok := p.Semantics().Find(ggui.RoleProgress, "")

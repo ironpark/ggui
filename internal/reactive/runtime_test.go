@@ -10,13 +10,13 @@ func TestRuntimeFlushesOnlyItsOwn(t *testing.T) {
 	a, b := NewRuntime(), NewRuntime()
 	n := State(0)
 	var inA, inB int
-	disposeA := a.Root(func() { Observe(func() { n.Get(); inA++ }) })
+	disposeA := a.Root(func() { Observe(func() { Get(n); inA++ }) })
 	defer disposeA()
-	disposeB := b.Root(func() { Observe(func() { n.Get(); inB++ }) })
+	disposeB := b.Root(func() { Observe(func() { Get(n); inB++ }) })
 	defer disposeB()
 	inA, inB = 0, 0
 
-	n.Set(1)
+	Set(n, 1)
 	if !a.Flush() {
 		t.Fatal("a did not settle")
 	}
@@ -63,15 +63,15 @@ func TestDerivedReadAcrossRuntimes(t *testing.T) {
 	a, b := NewRuntime(), NewRuntime()
 	n := State(1)
 	var double *DerivedValue[int]
-	disposeA := a.Root(func() { double = Derived(func() int { return n.Get() * 2 }) })
+	disposeA := a.Root(func() { double = Derived(func() int { return Get(n) * 2 }) })
 	defer disposeA()
 	got := 0
-	disposeB := b.Root(func() { Observe(func() { got = double.Get() }) })
+	disposeB := b.Root(func() { Observe(func() { got = Get(double) }) })
 	defer disposeB()
 	if got != 2 {
 		t.Fatalf("first run read %d, want 2", got)
 	}
-	n.Set(5)
+	Set(n, 5)
 	if b.Settled() {
 		t.Fatal("a reader of a stale memo in another runtime took itself for settled")
 	}
@@ -87,9 +87,9 @@ func TestFlushUsersStaysInItsRuntime(t *testing.T) {
 	a, b := NewRuntime(), NewRuntime()
 	n := State(0)
 	var inA, inB int
-	disposeA := a.Root(func() { Effect(func() Cleanup { n.Get(); inA++; return nil }) })
+	disposeA := a.Root(func() { Effect(func() Cleanup { Get(n); inA++; return nil }) })
 	defer disposeA()
-	disposeB := b.Root(func() { Effect(func() Cleanup { n.Get(); inB++; return nil }) })
+	disposeB := b.Root(func() { Effect(func() Cleanup { Get(n); inB++; return nil }) })
 	defer disposeB()
 	a.FlushUsers(nil)
 	if inA != 1 || inB != 0 {
@@ -99,7 +99,7 @@ func TestFlushUsersStaysInItsRuntime(t *testing.T) {
 	if inB != 1 {
 		t.Fatalf("b's pass ran b=%d, want 1", inB)
 	}
-	n.Set(1)
+	Set(n, 1)
 	a.FlushUsers(nil)
 	if inA != 2 || inB != 1 {
 		t.Fatalf("after a write a's pass ran a=%d b=%d, want 2 1", inA, inB)
@@ -118,12 +118,12 @@ func TestRuntimesRunOnGoroutinesOfTheirOwn(t *testing.T) {
 			n := State(0)
 			var seen, runs int
 			dispose := rt.Root(func() {
-				double := Derived(func() int { return n.Get() * 2 })
-				Observe(func() { seen = double.Get(); runs++ })
+				double := Derived(func() int { return Get(n) * 2 })
+				Observe(func() { seen = Get(double); runs++ })
 			})
 			defer dispose()
 			for i := 1; i <= writes; i++ {
-				n.Set(i)
+				Set(n, i)
 				if !rt.Flush() {
 					done <- fmt.Errorf("goroutine %d: flush did not settle", g)
 					return
@@ -160,20 +160,20 @@ func TestFlushOrdersComputationsMarkedMidPass(t *testing.T) {
 	s, mid := State(0), State(0)
 	var log []string
 	dispose := rt.Root(func() {
-		Observe(func() { mid.Get(); log = append(log, "early") })
+		Observe(func() { Get(mid); log = append(log, "early") })
 		Observe(func() {
-			if v := s.Get(); v > 0 {
-				mid.Set(v)
+			if v := Get(s); v > 0 {
+				Set(mid, v)
 			}
 			log = append(log, "writer")
 		})
-		Observe(func() { mid.Get(); log = append(log, "between") })
-		Observe(func() { s.Get(); log = append(log, "last") })
+		Observe(func() { Get(mid); log = append(log, "between") })
+		Observe(func() { Get(s); log = append(log, "last") })
 	})
 	defer dispose()
 	rt.Flush()
 	log = nil
-	s.Set(1)
+	Set(s, 1)
 	if !rt.Flush() {
 		t.Fatal("the flush did not settle")
 	}
@@ -192,23 +192,23 @@ func TestRerunDropsReadsItNoLongerMakes(t *testing.T) {
 	dispose := rt.Root(func() {
 		Observe(func() {
 			runs++
-			a.Get()
-			if gate.Get() {
-				b.Get()
+			Get(a)
+			if Get(gate) {
+				Get(b)
 			}
 			OnCleanup(func() { cleaned++ })
 		})
 	})
 	defer dispose()
-	gate.Set(false)
+	Set(gate, false)
 	rt.Flush()
 	runs = 0
-	b.Set(1)
+	Set(b, 1)
 	rt.Flush()
 	if runs != 0 {
 		t.Fatalf("a value read only by an earlier run ran the computation %d times", runs)
 	}
-	a.Set(1)
+	Set(a, 1)
 	rt.Flush()
 	if runs != 1 || cleaned != 2 {
 		t.Fatalf("runs %d and cleanups %d after a write, want 1 and 2", runs, cleaned)
@@ -235,12 +235,12 @@ func TestRuntimeLiveTracksRootsAndComputations(t *testing.T) {
 			t.Fatalf("inside empty root, Live() = %d, want 1", got)
 		}
 		disposeEffect = Effect(func() Cleanup {
-			_ = s.Get()
+			_ = Get(s)
 			return nil
 		})
 		// 2 (root + effect)
 		Observe(func() {
-			_ = s.Get()
+			_ = Get(s)
 		})
 		// 3 (root + effect + observe)
 		disposeNested = Root(func() {

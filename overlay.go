@@ -275,7 +275,7 @@ func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackE
 			e.entryOwner = reactive.CurrentOwner()
 			initEnv := e.resolveEnv(baseEnv, 0)
 			reactive.RootWith(l, "overlay-"+strconv.FormatUint(e.id, 10), func() {
-				UntrackDo(func() {
+				reactive.UntrackDo(func() {
 					defer enterEnv(initEnv).leave()
 					built = spec.Build(closeFn)
 				})
@@ -283,7 +283,7 @@ func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackE
 		})
 	} else {
 		initEnv := e.resolveEnv(baseEnv, 0)
-		UntrackDo(func() {
+		reactive.UntrackDo(func() {
 			defer enterEnv(initEnv).leave()
 			built = spec.Build(closeFn)
 		})

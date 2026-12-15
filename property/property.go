@@ -265,10 +265,8 @@ func Watch[T any](o *Owner, p *T) func() {
 	}
 }
 
-// Reader is what a property follows: a ggui.Readable, or anything else with
-// a Get. One whose Get reads no signal is not followed by itself; see
-// ggui.Invalidate.
-type Reader[T any] interface{ Get() T }
+// Reader is a sealed reactive source.
+type Reader[T any] = reactive.Source[T]
 
 // Require panics when v, a reader or a callback a setter named name was
 // given, is nil, a typed nil included.
@@ -306,7 +304,7 @@ type Value[T any] struct {
 // Paint, where the read is followed.
 func (p *Value[T]) Get() T {
 	if p.reader != nil {
-		p.value = p.reader.Get()
+		p.value = reactive.Get(p.reader)
 	}
 	return p.value
 }

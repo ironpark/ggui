@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -81,8 +82,8 @@ type singleErrorReader struct {
 	r ggui.Readable[string]
 }
 
-func (s singleErrorReader) Get() []string {
-	if msg := s.r.Get(); msg != "" {
+func (s singleErrorReader) get() []string {
+	if msg := reactive.Get(s.r); msg != "" {
 		return []string{msg}
 	}
 	return nil
@@ -107,7 +108,7 @@ func (f *FieldWidget) Error(v string) *FieldWidget {
 // replacing any previous Error, BindError, Errors, or BindErrors call.
 func (f *FieldWidget) BindError(r ggui.Readable[string]) *FieldWidget {
 	property.Require(r, "BindError")
-	if f.errs.Bind(singleErrorReader{r: r}, "BindError") {
+	if f.errs.Bind(reactive.Reader(singleErrorReader{r: r}.get), "BindError") {
 		f.props.Changed()
 	}
 	return f

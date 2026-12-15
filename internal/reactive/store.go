@@ -1,21 +1,12 @@
 package reactive
 
-// Store makes a model the UI was not written for, such as a plain struct an
-// app keeps its documents and undo history in, something the UI follows.
-// The model stays plain Go: what the UI shows of it is selected with Select,
-// a Derived that is computed again whenever the store says the model
-// changed, and changes are made through Update or Action, which say so.
+// Store makes a plain model observable through Select. UI.Edit publishes
+// each change once, including nested edits. Call Changed after modifying
+// the model outside an edit.
 //
-//	store := ggui.NewStore(&Editor{})
+//	store := ggui.NewStore(Editor{})
 //	title := ggui.Select(store, func(e *Editor) string { return e.Title })
-//	save := ui.Button("Save", store.Action((*Editor).Save))
-//
-// M is usually a pointer, so that Update changes the model in place. A
-// change made around the store, such as one a worker posts, is published
-// with Changed. Forgetting to is the mistake a Store exists to catch: a
-// ggui_debug build compares what every Select gives after each frame's
-// input with what it last gave, and reports a Select whose model changed
-// with nothing published.
+//	save := ui.Button("Save", ggui.StoreAction(store, (*Editor).Save))
 type Store[M any] struct {
 	// It is first because it is empty outside a ggui_debug build, and an
 	// empty field that ends a struct is padded to a word.
@@ -23,7 +14,7 @@ type Store[M any] struct {
 	storeChecks
 	model   M
 	version *StateValue[uint64]
-	depth   int // how many Updates are running, so nested ones publish once
+	depth   int // how many edits are running, so nested ones publish once
 }
 
 // NewStore wraps model.
@@ -38,8 +29,8 @@ func NewStore[M any](model M) *Store[M] {
 func (s *Store[M]) Model() *M { return &s.model }
 
 // Edit runs fn on a pointer to the model and then publishes the change, once
-// however many Edits/Updates fn itself runs.
-func (s *Store[M]) Edit(fn func(*M)) {
+// however many edits fn itself runs.
+func Edit[M any](s *Store[M], fn func(*M)) {
 	s.depth++
 	defer func() {
 		if s.depth--; s.depth == 0 {
@@ -49,19 +40,11 @@ func (s *Store[M]) Edit(fn func(*M)) {
 	fn(&s.model)
 }
 
-// Update runs fn on a pointer to the model and then publishes the change.
-func (s *Store[M]) Update(fn func(*M)) { s.Edit(fn) }
-
-// Action is Edit as an event handler, for a button or a shortcut.
-func (s *Store[M]) Action(fn func(*M)) func() {
-	return func() { s.Edit(fn) }
-}
-
-// Changed publishes a change made to the model outside Edit/Update. Inside one
-// it is left to the outermost Edit/Update.
+// Changed publishes a change made to the model outside Edit. Inside one
+// it is left to the outermost Edit.
 func (s *Store[M]) Changed() {
 	if s.depth == 0 {
-		s.version.Update(func(n uint64) uint64 { return n + 1 })
+		Update(s.version, func(n uint64) uint64 { return n + 1 })
 	}
 }
 
@@ -70,7 +53,7 @@ func (s *Store[M]) Changed() {
 // differs, by its Equal method or ==, or as WithEqual says.
 func Select[M, T any](s *Store[M], fn func(*M) T) *DerivedValue[T] {
 	d := Derived(func() T {
-		s.version.Get()
+		Get(s.version)
 		return fn(&s.model)
 	})
 	watchSelect(s, d, fn)
@@ -89,5 +72,7 @@ type storeBinding[M, T any] struct {
 	set   func(*M, T)
 }
 
-func (b storeBinding[M, T]) Get() T  { return b.value.Get() }
-func (b storeBinding[M, T]) Set(v T) { b.store.Edit(func(m *M) { b.set(m, v) }) }
+func (b storeBinding[M, T]) getIn(sc *Scope) T    { return GetIn(sc, b.value) }
+func (b storeBinding[M, T]) setIn(sc *Scope, v T) { Edit(b.store, func(m *M) { b.set(m, v) }) }
+
+func (b storeBinding[M, T]) getAnyIn(sc *Scope) any { return b.getIn(sc) }

@@ -317,7 +317,7 @@ func newSwitcher(key ggui.Readable[string], build func(string) ggui.Widget) *swi
 	s := &switcher{}
 	s.comp = ggui.Component(func(ggui.Build) ggui.Widget {
 		scope := ggui.CurrentScope()
-		ggui.OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			for _, m := range s.mounts {
 				m.dispose()
 			}
@@ -334,8 +334,8 @@ func newSwitcher(key ggui.Readable[string], build func(string) ggui.Widget) *swi
 			s.mounts = append(s.mounts, switched{w, dispose})
 			s.comp.Invalidate()
 		}
-		mount(ggui.Peek(key))
-		ggui.Watch(key, mount)
+		mount(reactive.Peek(key))
+		reactive.Watch(key, mount)
 		return ggui.FromFuncs(s.layout, s.paint)
 	})
 	return s
@@ -396,7 +396,7 @@ func TestAKeyedSwitcherOfOurOwn(t *testing.T) {
 		n := ggui.Remember("n", func() int { mounts++; return mounts })
 		name := fmt.Sprint(k, n)
 		built = append(built, name)
-		ggui.OnCleanup(func() { disposed = append(disposed, name) })
+		reactive.OnCleanup(func() { disposed = append(disposed, name) })
 		c := newControl()
 		ids = append(ids, c.HitID())
 		return ggui.FromFuncs(c.Layout, func(*ggui.Canvas, ggui.Rect) { painted = append(painted, name) })
@@ -411,12 +411,12 @@ func TestAKeyedSwitcherOfOurOwn(t *testing.T) {
 
 	// The new key's subtree mounts beside the old, which stays mounted.
 	painted = nil
-	key.Set("b")
+	reactive.Set(key, "b")
 	p.Frame()
 	if !slices.Equal(built, []string{"a1", "b2"}) || !slices.Equal(painted, []string{"a1", "b2"}) || len(disposed) != 0 {
 		t.Fatalf("switched to b: built %v, painted %v, disposed %v; want a1 kept beside b2", built, painted, disposed)
 	}
-	key.Set("b") // the same key mounts nothing
+	reactive.Set(key, "b") // the same key mounts nothing
 	p.Frame()
 	if len(built) != 2 {
 		t.Fatalf("the same key again built %v", built)
@@ -431,7 +431,7 @@ func TestAKeyedSwitcherOfOurOwn(t *testing.T) {
 
 	// Back to a: a mount of its own, remembering afresh, with controls of
 	// identities of their own.
-	key.Set("a")
+	reactive.Set(key, "a")
 	p.Frame()
 	if !slices.Equal(built, []string{"a1", "b2", "a3"}) {
 		t.Fatalf("back to a: built %v, want a fresh memory", built)

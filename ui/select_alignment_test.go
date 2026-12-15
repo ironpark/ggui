@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -89,7 +90,7 @@ func TestSelectAlignedRebuildKeepsScrollPosition(t *testing.T) {
 	value := ggui.State("seven")
 	var box *ui.SelectWidget[string]
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		_ = revision.Get()
+		_ = reactive.Get(revision)
 		box = ui.Select(value).Options([]string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}).Name("Choice").Key("choice")
 		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(widget.EmptyBox().Height(60), box))
 	}, ggui.Sz(220, 160))
@@ -101,7 +102,7 @@ func TestSelectAlignedRebuildKeepsScrollPosition(t *testing.T) {
 	if _, ok := p.FindRole(ggui.RoleOption, "zero"); !ok {
 		t.Fatal("initial scroll failed")
 	}
-	revision.Set(1)
+	reactive.Set(revision, 1)
 	p.Frame()
 	if _, ok := p.FindRole(ggui.RoleOption, "zero"); !ok {
 		t.Fatal("rebuilding realigned and discarded user's scroll position")
@@ -120,7 +121,7 @@ func TestNativeSelectFallsBackWithoutNativeWindow(t *testing.T) {
 		t.Fatal("native unavailable must open fallback")
 	}
 	p.Tap("Beta")
-	if value.Get() != "Beta" || changes != 1 {
+	if reactive.Get(value) != "Beta" || changes != 1 {
 		t.Fatal("fallback selection did not update binding")
 	}
 	box.Disabled(true)

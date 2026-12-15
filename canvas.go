@@ -910,7 +910,7 @@ func (c *Canvas) Env() Env {
 			return w.envAt
 		}
 	}
-	return Untrack(currentEnv)
+	return reactive.Untrack(currentEnv)
 }
 
 // Scale is the number of Image pixels per logical pixel: the monitor's device

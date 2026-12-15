@@ -313,7 +313,7 @@ func AsyncImage(src string) *AsyncImageWidget {
 	// it is collected.
 	hs := a.hs
 	if reactive.CurrentOwner() != nil {
-		ggui.OnCleanup(hs.release)
+		reactive.OnCleanup(hs.release)
 	}
 	runtime.AddCleanup(a, func(hs *asyncHandles) { hs.release() }, hs)
 	return a

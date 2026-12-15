@@ -24,20 +24,20 @@ func TestTodo(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Nothing here"); !ok {
 		t.Fatal("empty list should show the Empty state")
 	}
-	m.Draft.Set("Buy milk")
+	p.Set(m.Draft, "Buy milk")
 	p.Tap("Add")
-	m.Draft.Set("Walk the dog")
+	p.Set(m.Draft, "Walk the dog")
 	p.Tap("Add")
-	if got := len(ggui.Peek(m.Todos)); got != 2 {
+	if got := len(p.Read(m.Todos)); got != 2 {
 		t.Fatalf("todos after two adds = %d, want 2", got)
 	}
-	if ggui.Peek(m.Draft) != "" {
+	if p.Read(m.Draft) != "" {
 		t.Fatal("draft was not cleared after adding")
 	}
 
 	p.Advance(time.Second) // the new rows animate in
 	p.Tap("Done: Buy milk")
-	if !ggui.Peek(m.Todos)[0].Done.Get() {
+	if !p.Read(p.Read(m.Todos)[0].Done) {
 		t.Fatal("checkbox did not mark the first item done")
 	}
 	p.Tap("Active")
@@ -56,7 +56,7 @@ func TestTodo(t *testing.T) {
 		t.Fatal("tapping the title did not open the editor")
 	}
 	p.Tap("Edit: Buy milk") // focus the field
-	ggui.Peek(m.Todos)[0].Title.Set("Buy oat milk")
+	p.Set(p.Read(m.Todos)[0].Title, "Buy oat milk")
 	if _, ok := p.Find("Edit: Buy oat milk"); !ok {
 		t.Fatal("the editor's name did not follow the title")
 	}
@@ -70,15 +70,15 @@ func TestTodo(t *testing.T) {
 
 	// Cmd+K asks before clearing; the dialog's Remove button confirms.
 	p.Key("cmd+k")
-	if !ggui.Peek(m.Confirm) {
+	if !p.Read(m.Confirm) {
 		t.Fatal("shortcut did not open the confirmation")
 	}
 	p.Tap("Remove")
-	if got := len(ggui.Peek(m.Todos)); got != 1 || ggui.Peek(m.Confirm) {
-		t.Fatalf("after clearing: %d todos, confirm=%v", got, ggui.Peek(m.Confirm))
+	if got := len(p.Read(m.Todos)); got != 1 || p.Read(m.Confirm) {
+		t.Fatalf("after clearing: %d todos, confirm=%v", got, p.Read(m.Confirm))
 	}
 	p.Tap("Remove Walk the dog")
-	if got := len(ggui.Peek(m.Todos)); got != 0 {
+	if got := len(p.Read(m.Todos)); got != 0 {
 		t.Fatalf("todos after removing the last row = %d, want 0", got)
 	}
 }

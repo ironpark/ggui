@@ -2,6 +2,7 @@ package i18n
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -72,7 +73,7 @@ const (
 // the source language, which a catalog translates, and a fmt format the
 // args fill in. An argument that is itself a Message, or any
 // ggui.Readable[string], is resolved as the message is, in the same
-// language; one that is a ggui.Source or has a GetAny method, as a
+// language; one that is a ggui.Source, as a
 // *ggui.StateValue has, is read. A message with no arguments is shown as
 // written, so a % in it is written once.
 //
@@ -182,7 +183,7 @@ func equalArg(a, b any) bool {
 		y, ok := b.(numSource)
 		return ok && property.Same(x.rawSource(), y.rawSource())
 	}
-	if _, ok := a.(interface{ GetAny() any }); ok {
+	if _, ok := a.(reactive.AnyReader); ok {
 		return property.Same(a, b)
 	}
 	if _, ok := a.(ggui.Readable[string]); ok {

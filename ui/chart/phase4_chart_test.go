@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/theme"
 )
 
@@ -314,7 +315,7 @@ func TestPhase4BindDataReactiveWithoutRebuildOrReplay(t *testing.T) {
 		startedBefore := c.core.started
 
 		// Update bound data: chart updates reactively with zero rebuilds and no animation replay.
-		src.Set(updated)
+		reactive.Set(src, updated)
 		p.Frame()
 		if builds != 1 {
 			t.Fatalf("BindData update triggered rebuild: builds = %d, want 1", builds)
@@ -336,7 +337,7 @@ func TestPhase4BindDataReactiveWithoutRebuildOrReplay(t *testing.T) {
 
 		// Calling literal Data(...) detaches the bound source (last-assignment-wins).
 		c.Data([]Datum{{Label: "Static", Values: map[string]float64{"a": 7}}})
-		src.Set(initial)
+		reactive.Set(src, initial)
 		p.Frame()
 		if len(c.core.data) != 1 || c.core.data[0].Label != "Static" {
 			t.Fatalf("literal Data did not detach BindData source: got %+v", c.core.data)
@@ -359,7 +360,7 @@ func TestPhase4BindDataReactiveWithoutRebuildOrReplay(t *testing.T) {
 		if got := pie.Describe().Value; got != "Jan, Desktop: 10" {
 			t.Fatalf("initial pie Describe().Value = %q, want %q", got, "Jan, Desktop: 10")
 		}
-		src.Set(updated)
+		reactive.Set(src, updated)
 		p.Frame()
 		if builds != 1 {
 			t.Fatalf("radial BindData update triggered rebuild: builds = %d", builds)

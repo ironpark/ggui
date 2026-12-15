@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestPhase3OverlayDoesNotImplementWidget(t *testing.T) {
@@ -149,7 +151,7 @@ func TestPhase3BuildPresentLifecycleLiveEnvEscScrimAndUnmount(t *testing.T) {
 
 	p := ProbeBuilder(func() Widget {
 		return WithEnv(func(env Env) Env {
-			return env.With(envKey, envSig.Get())
+			return env.With(envKey, reactive.Get(envSig))
 		}, If(mounted, func() Widget {
 			return Component(func(b Build) Widget {
 				b.Present(open, NewOverlay(OverlaySpec{
@@ -186,7 +188,7 @@ func TestPhase3BuildPresentLifecycleLiveEnvEscScrimAndUnmount(t *testing.T) {
 	}
 
 	// Open -> mounts and inherits Env.
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	if _, ok := p.FindSemantics(RoleDialog, "LiveModal"); !ok {
 		t.Fatal("overlay should be present when open=true")
@@ -196,7 +198,7 @@ func TestPhase3BuildPresentLifecycleLiveEnvEscScrimAndUnmount(t *testing.T) {
 	}
 
 	// Live Env update propagates into already-open overlay!
-	envSig.Set("updated")
+	reactive.Set(envSig, "updated")
 	p.Frame()
 	if seenEnv != "updated" {
 		t.Fatalf("overlay live env = %q, want %q after update", seenEnv, "updated")
@@ -205,7 +207,7 @@ func TestPhase3BuildPresentLifecycleLiveEnvEscScrimAndUnmount(t *testing.T) {
 	// Esc dismisses and sets open=false.
 	p.Key("escape")
 	p.Frame()
-	if Untrack(open.Get) {
+	if reactive.Peek(open) {
 		t.Fatal("Escape should have set open=false")
 	}
 	if dismissCount != 1 {
@@ -216,14 +218,14 @@ func TestPhase3BuildPresentLifecycleLiveEnvEscScrimAndUnmount(t *testing.T) {
 	}
 
 	// Re-open and dismiss via scrim click (top-left corner is outside centered 100x60 panel).
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	if _, ok := p.FindSemantics(RoleDialog, "LiveModal"); !ok {
 		t.Fatal("overlay should re-open when open=true")
 	}
 	p.Click(Pt(10, 10))
 	p.Frame()
-	if Untrack(open.Get) {
+	if reactive.Peek(open) {
 		t.Fatal("scrim click should have set open=false")
 	}
 	if dismissCount != 2 {
@@ -231,11 +233,11 @@ func TestPhase3BuildPresentLifecycleLiveEnvEscScrimAndUnmount(t *testing.T) {
 	}
 
 	// Re-open and dismiss via Build's close() callback.
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	triggerClose()
 	p.Frame()
-	if Untrack(open.Get) {
+	if reactive.Peek(open) {
 		t.Fatal("close() should have set open=false")
 	}
 	if dismissCount != 3 {
@@ -243,12 +245,12 @@ func TestPhase3BuildPresentLifecycleLiveEnvEscScrimAndUnmount(t *testing.T) {
 	}
 
 	// Re-open, then unmount owner component -> closes immediately!
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	if _, ok := p.FindSemantics(RoleDialog, "LiveModal"); !ok {
 		t.Fatal("overlay should be open before unmount")
 	}
-	mounted.Set(false)
+	reactive.Set(mounted, false)
 	p.Frame()
 	if _, ok := p.FindSemantics(RoleDialog, "LiveModal"); ok {
 		t.Fatal("overlay should close immediately when owner unmounts")
@@ -388,7 +390,7 @@ func TestPhase3ModalPointerOcclusionAndSameFrameFocusTrapConvergence(t *testing.
 	}
 
 	// Open modal and run ONE single Frame -> FocusTrap MUST converge in the SAME frame!
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	if outside.focused {
 		t.Fatal("same-frame convergence failed: outside control is still focused after modal opened")
@@ -424,7 +426,7 @@ func TestPhase3ModalPointerOcclusionAndSameFrameFocusTrapConvergence(t *testing.
 	// Close modal via Escape and run ONE single Frame -> focus MUST restore to outside in the SAME frame!
 	p.Key("escape")
 	p.Frame()
-	if Untrack(open.Get) {
+	if reactive.Peek(open) {
 		t.Fatal("Escape did not close modal")
 	}
 	if inside1.focused || inside2.focused {
@@ -435,13 +437,13 @@ func TestPhase3ModalPointerOcclusionAndSameFrameFocusTrapConvergence(t *testing.
 	}
 
 	// Test stale focus clearing when return target unmounts before modal closes.
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	if !inside1.focused {
 		t.Fatal("expected inside1 focused after re-open")
 	}
-	showOutside.Set(false)
-	open.Set(false)
+	reactive.Set(showOutside, false)
+	reactive.Set(open, false)
 	p.Frame()
 	if p.Focused() || inside1.focused || outside.focused {
 		t.Fatalf("stale focus not cleared on same frame: p.Focused=%v inside1=%v outside=%v", p.Focused(), inside1.focused, outside.focused)
@@ -483,17 +485,17 @@ func TestPhase3HigherLayerNonTrapEscDismissesBeforeLowerModal(t *testing.T) {
 	// First Esc closes topmost LayerNotice, leaving LayerModal open.
 	p.Key("escape")
 	p.Frame()
-	if Untrack(noticeOpen.Get) {
+	if reactive.Peek(noticeOpen) {
 		t.Fatal("first Escape should close LayerNotice")
 	}
-	if !Untrack(modalOpen.Get) {
+	if !reactive.Peek(modalOpen) {
 		t.Fatal("first Escape should leave LayerModal open")
 	}
 
 	// Second Esc closes LayerModal.
 	p.Key("escape")
 	p.Frame()
-	if Untrack(modalOpen.Get) {
+	if reactive.Peek(modalOpen) {
 		t.Fatal("second Escape should close LayerModal")
 	}
 }
@@ -531,21 +533,21 @@ func TestPhase3FocusTrapClearsStaleFocusWithNilReturnAndMidTrapUnmount(t *testin
 	}
 
 	// Open modal -> First gets focus in same frame.
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	if !inside1.focused {
 		t.Fatal("expected inside1 focused on opening frame")
 	}
 
 	// Unmount inside1 while trap stays open -> Second converges in same frame!
-	showFirst.Set(false)
+	reactive.Set(showFirst, false)
 	p.Frame()
 	if inside1.focused || !inside2.focused {
 		t.Fatalf("mid-trap unmount did not converge in same frame: inside1=%v inside2=%v", inside1.focused, inside2.focused)
 	}
 
 	// Close modal when ret == nil -> stale focus cleared to nil in same frame!
-	open.Set(false)
+	reactive.Set(open, false)
 	p.Frame()
 	if p.Focused() || inside2.focused {
 		t.Fatalf("closing trap with nil return target left stale focus: p.Focused=%v inside2=%v", p.Focused(), inside2.focused)

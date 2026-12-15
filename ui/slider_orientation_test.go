@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -37,8 +38,8 @@ func TestSliderOrientationAndDirection(t *testing.T) {
 				want = 75
 			}
 			p.Click(pos)
-			if ggui.Peek(value) != want {
-				t.Fatalf("pointer: %v want %v", ggui.Peek(value), want)
+			if reactive.Peek(value) != want {
+				t.Fatalf("pointer: %v want %v", reactive.Peek(value), want)
 			}
 			p.Key("left")
 			if tc.rtl && !tc.vertical {
@@ -46,20 +47,20 @@ func TestSliderOrientationAndDirection(t *testing.T) {
 			} else {
 				want -= 5
 			}
-			if ggui.Peek(value) != want {
-				t.Fatalf("left: %v want %v", ggui.Peek(value), want)
+			if reactive.Peek(value) != want {
+				t.Fatalf("left: %v want %v", reactive.Peek(value), want)
 			}
 			p.Key("up")
 			want += 5
-			if ggui.Peek(value) != want {
-				t.Fatalf("up: %v want %v", ggui.Peek(value), want)
+			if reactive.Peek(value) != want {
+				t.Fatalf("up: %v want %v", reactive.Peek(value), want)
 			}
 			p.Key("home", "shift+up")
-			if ggui.Peek(value) != 50 {
+			if reactive.Peek(value) != 50 {
 				t.Fatal("large step or Home")
 			}
 			p.Key("end", "pagedown")
-			if ggui.Peek(value) != 50 {
+			if reactive.Peek(value) != 50 {
 				t.Fatal("PageDown or End")
 			}
 		})
@@ -92,12 +93,12 @@ func TestRangeSliderOrientationAndDirection(t *testing.T) {
 			if vertical {
 				want = 15
 			}
-			if ggui.Peek(values)[0] != want {
-				t.Fatalf("left=%v want %v", ggui.Peek(values), want)
+			if reactive.Peek(values)[0] != want {
+				t.Fatalf("left=%v want %v", reactive.Peek(values), want)
 			}
 			p.Key("up")
-			if ggui.Peek(values)[0] != want+5 {
-				t.Fatalf("up=%v", ggui.Peek(values))
+			if reactive.Peek(values)[0] != want+5 {
+				t.Fatalf("up=%v", reactive.Peek(values))
 			}
 			pos := ggui.Pt(6+212*.65, 10)
 			if vertical {
@@ -105,12 +106,12 @@ func TestRangeSliderOrientationAndDirection(t *testing.T) {
 			}
 			p.Press(pos)
 			p.Release(pos)
-			if ggui.Peek(values)[0] != 35 {
-				t.Fatalf("pointer=%v", ggui.Peek(values))
+			if reactive.Peek(values)[0] != 35 {
+				t.Fatalf("pointer=%v", reactive.Peek(values))
 			}
 			p.Key("shift+up")
-			if ggui.Peek(values)[0] != 70 {
-				t.Fatalf("large step gap=%v", ggui.Peek(values))
+			if reactive.Peek(values)[0] != 70 {
+				t.Fatalf("large step gap=%v", reactive.Peek(values))
 			}
 		})
 	}
@@ -125,8 +126,8 @@ func TestSliderDefaultAndExplicitLargeSteps(t *testing.T) {
 		p.Key("tab", "right", "shift+right")
 		p.Close()
 	}
-	if ggui.Peek(scalar) != 31 || ggui.Peek(rangeValue)[0] != 31 {
-		t.Fatalf("defaults scalar=%v range=%v", ggui.Peek(scalar), ggui.Peek(rangeValue))
+	if reactive.Peek(scalar) != 31 || reactive.Peek(rangeValue)[0] != 31 {
+		t.Fatalf("defaults scalar=%v range=%v", reactive.Peek(scalar), reactive.Peek(rangeValue))
 	}
 }
 
@@ -139,25 +140,25 @@ func TestSliderDisableDuringDragCancelsPressAndCommit(t *testing.T) {
 	p := ggui.NewProbe(widget.Column(s), ggui.Sz(224, 40))
 	defer p.Close()
 	p.Press(ggui.Pt(50, 10))
-	before := ggui.Peek(value)
-	disabled.Set(true)
+	before := reactive.Peek(value)
+	reactive.Set(disabled, true)
 	p.Frame()
 	p.Release(ggui.Pt(218, 10))
-	disabled.Set(false)
+	reactive.Set(disabled, false)
 	p.Frame()
-	if commits != 0 || ggui.Peek(value) != before {
-		t.Fatalf("cancel: commits=%d value=%v", commits, ggui.Peek(value))
+	if commits != 0 || reactive.Peek(value) != before {
+		t.Fatalf("cancel: commits=%d value=%v", commits, reactive.Peek(value))
 	}
 	// A stray drag without a new press must not move the slider after cancel.
 	s.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerDrag, Button: ggui.MouseButtonLeft, Pos: ggui.Pt(218, 10)})
-	if ggui.Peek(value) != before {
-		t.Fatalf("cancel left drag pressed: value=%v, want %v", ggui.Peek(value), before)
+	if reactive.Peek(value) != before {
+		t.Fatalf("cancel left drag pressed: value=%v, want %v", reactive.Peek(value), before)
 	}
 	// A new gesture must still be usable after the cancelled capture.
 	p.Press(ggui.Pt(60, 10))
 	p.Release(ggui.Pt(218, 10))
-	if commits != 1 || ggui.Peek(value) != 100 {
-		t.Fatalf("next gesture: commits=%d value=%v", commits, ggui.Peek(value))
+	if commits != 1 || reactive.Peek(value) != 100 {
+		t.Fatalf("next gesture: commits=%d value=%v", commits, reactive.Peek(value))
 	}
 	// Direct handlers also cancel when there has been no intervening Layout.
 	s.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerDown, Button: ggui.MouseButtonLeft, Pos: ggui.Pt(60, 10)})
@@ -196,17 +197,17 @@ func TestSliderPointerReleasePreservesOffStepEndpoints(t *testing.T) {
 				low, high, middle = ggui.Pt(10, 218), ggui.Pt(10, 6), ggui.Pt(10, 112)
 			}
 			p.Press(middle)
-			if ggui.Peek(value) != 6 {
+			if reactive.Peek(value) != 6 {
 				t.Fatal("interior value did not snap")
 			}
 			p.Release(high) // deliberately no intervening Move event
-			if ggui.Peek(value) != 10 || len(committed) != 1 || committed[0] != 10 {
-				t.Fatalf("maximum value=%v commits=%v", ggui.Peek(value), committed)
+			if reactive.Peek(value) != 10 || len(committed) != 1 || committed[0] != 10 {
+				t.Fatalf("maximum value=%v commits=%v", reactive.Peek(value), committed)
 			}
 			p.Press(middle)
 			p.Release(low)
-			if ggui.Peek(value) != 0 || len(committed) != 2 || committed[1] != 0 {
-				t.Fatalf("minimum value=%v commits=%v", ggui.Peek(value), committed)
+			if reactive.Peek(value) != 0 || len(committed) != 2 || committed[1] != 0 {
+				t.Fatalf("minimum value=%v commits=%v", reactive.Peek(value), committed)
 			}
 		})
 	}

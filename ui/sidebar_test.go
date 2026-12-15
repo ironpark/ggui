@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/widget"
@@ -54,7 +55,7 @@ func TestSidebarCollapsedDetachesItsBinding(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleTab, "Home"); !ok {
 		t.Fatal("Collapsed(false) did not bring the sidebar back")
 	}
-	narrow.Set(true)
+	reactive.Set(narrow, true)
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleTab, "Home"); !ok {
 		t.Fatal("Collapsed(false) did not detach the old reader")
@@ -84,7 +85,7 @@ func TestSidebarSelectActionReportsOnlyRealChanges(t *testing.T) {
 	act("Sent", ggui.ActionPress)
 	act("Spam", ggui.ActionSelect)
 	act("Inbox", ggui.ActionPress)
-	if got := ggui.Untrack(page.Get); got != "inbox" || len(changes) != 2 || changes[0] != "sent" || changes[1] != "inbox" {
+	if got := reactive.Peek(page); got != "inbox" || len(changes) != 2 || changes[0] != "sent" || changes[1] != "inbox" {
 		t.Fatalf("page %q, OnChange %q; want inbox and [sent inbox]", got, changes)
 	}
 	if n, _ := p.Semantics().Find(ggui.RoleTab, "Spam"); !n.Disabled {
@@ -106,15 +107,15 @@ func TestSidebarHomeAndEndSkipHeadingsAndDisabledItems(t *testing.T) {
 	defer p.Close()
 	p.Tap("Beta")
 	p.Type(ggui.Mods{}, ggui.KeyEnd, ggui.KeyEnter)
-	if got := ggui.Untrack(page.Get); got != "c" {
+	if got := reactive.Peek(page); got != "c" {
 		t.Fatalf("End, Enter went to %q, want the last enabled item c", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyHome, ggui.KeySpace)
-	if got := ggui.Untrack(page.Get); got != "a" {
+	if got := reactive.Peek(page); got != "a" {
 		t.Fatalf("Home, Space went to %q, want the first item a", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowUp, ggui.KeyEnter)
-	if got := ggui.Untrack(page.Get); got != "c" {
+	if got := reactive.Peek(page); got != "c" {
 		t.Fatalf("Up from the first item went to %q, want it to wrap to c", got)
 	}
 }
@@ -126,7 +127,7 @@ func TestSidebarHighlightFollowsItsKeyAcrossAReorderingRebuild(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			items := []ui.SidebarEntry{ui.SidebarItem("a", "Alpha"), ui.SidebarItem("b", "Beta"), ui.SidebarItem("c", "Gamma")}
-			if reversed.Get() {
+			if reactive.Get(reversed) {
 				items[0], items[2] = items[2], items[0]
 			}
 			return ui.Sidebar(page, items...).Key("nav")
@@ -135,14 +136,14 @@ func TestSidebarHighlightFollowsItsKeyAcrossAReorderingRebuild(t *testing.T) {
 	defer p.Close()
 	p.Tap("Alpha")
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
-	if got := ggui.Untrack(page.Get); got != "b" {
+	if got := reactive.Peek(page); got != "b" {
 		t.Fatalf("Down, Enter from Alpha went to %q, want b", got)
 	}
-	reversed.Set(true)
+	reactive.Set(reversed, true)
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
 	// Reversed, the order is Gamma, Beta, Alpha: one below Beta is Alpha.
-	if got := ggui.Untrack(page.Get); got != "a" {
+	if got := reactive.Peek(page); got != "a" {
 		t.Fatalf("after the rebuild Down, Enter went to %q, want a (the highlight stayed on Beta)", got)
 	}
 }
@@ -192,7 +193,7 @@ func TestSidebarIconRailKeepsIconsAndTips(t *testing.T) {
 	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.EmptyBox())), ggui.Sz(600, 400))
 	defer p.Close()
 	p.Advance(0)
-	collapsed.Set(true)
+	reactive.Set(collapsed, true)
 	p.Advance(0)
 	p.Advance(100 * time.Millisecond)
 	if col, _ := p.Semantics().Find(ggui.RoleTabs, "Nav"); col.Rect.Size.W <= 48 || col.Rect.Size.W >= 256 {
@@ -215,7 +216,7 @@ func TestSidebarIconRailKeepsIconsAndTips(t *testing.T) {
 	if _, ok := p.Semantics().Find("", "Alpha tip"); !ok {
 		t.Fatalf("no tip over the rail's row:\n%s", p.Semantics())
 	}
-	collapsed.Set(false)
+	reactive.Set(collapsed, false)
 	p.Frame()
 	p.Advance(time.Second)
 	if col, _ := p.Semantics().Find(ggui.RoleTabs, "Nav"); col.Rect.Size.W != 256 {
@@ -232,7 +233,7 @@ func TestSidebarSlidesOffItsEdgeLinearly(t *testing.T) {
 	p := ggui.NewProbe(widget.Row(bar, widget.Expanded(widget.EmptyBox())), ggui.Sz(600, 400))
 	defer p.Close()
 	p.Advance(0)
-	collapsed.Set(true)
+	reactive.Set(collapsed, true)
 	p.Advance(0)
 	p.Advance(100 * time.Millisecond)
 	col, _ := p.Semantics().Find(ggui.RoleTabs, "Nav")
@@ -263,17 +264,17 @@ func TestSidebarTriggerRailAndShortcutShareTheState(t *testing.T) {
 		t.Fatalf("rail %v, trigger %v", rail.Rect, button.Rect)
 	}
 	p.Click(button.Center())
-	if !ggui.Untrack(collapsed.Get) {
+	if !reactive.Peek(collapsed) {
 		t.Fatal("the trigger did not collapse the sidebar")
 	}
 	p.Advance(time.Second)
 	p.Key("cmd+b")
-	if ggui.Untrack(collapsed.Get) {
+	if reactive.Peek(collapsed) {
 		t.Fatal("the shortcut did not expand the sidebar")
 	}
 	p.Advance(time.Second)
 	p.Click(rail.Center())
-	if !ggui.Untrack(collapsed.Get) {
+	if !reactive.Peek(collapsed) {
 		t.Fatal("the rail did not collapse the sidebar")
 	}
 }
@@ -304,11 +305,11 @@ func TestSidebarCollapsibleRowFolds(t *testing.T) {
 	if _, ok := p.FindRole(ggui.RoleTab, "Genesis"); !ok {
 		t.Fatal("a press did not open the row")
 	}
-	if got := ggui.Untrack(page.Get); got != "a" {
+	if got := reactive.Peek(page); got != "a" {
 		t.Fatalf("a press on a collapsible row went to %q", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
-	if got := ggui.Untrack(page.Get); got != "g" {
+	if got := reactive.Peek(page); got != "g" {
 		t.Fatalf("Down, Enter from Models went to %q, want g", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowLeft, ggui.KeyArrowLeft)
@@ -485,7 +486,7 @@ func TestInlineOffcanvasSidebarPreservesCollapsedToggleAcrossRebuilds(t *testing
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			_ = rev.Get()
+			_ = reactive.Get(rev)
 			latest = ui.Sidebar(page,
 				ui.SidebarItem("inbox", "Inbox"),
 				ui.SidebarItem("sent", "Sent"),
@@ -509,7 +510,7 @@ func TestInlineOffcanvasSidebarPreservesCollapsedToggleAcrossRebuilds(t *testing
 
 	// Rebuild while completely hidden: the new instance must adopt the collapsed state
 	// on the VERY FIRST frame (no 1-frame flash).
-	rev.Set(1)
+	reactive.Set(rev, 1)
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleTab, "Inbox"); ok {
 		t.Fatal("inline offcanvas Sidebar flashed expanded or lost collapsed state on rebuild")
@@ -524,7 +525,7 @@ func TestInlineSidebarPreservesManualExpandFromCollapsedTrueAcrossRebuilds(t *te
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			_ = rev.Get()
+			_ = reactive.Get(rev)
 			latest = ui.Sidebar(page,
 				ui.SidebarItem("inbox", "Inbox"),
 				ui.SidebarItem("sent", "Sent"),
@@ -548,7 +549,7 @@ func TestInlineSidebarPreservesManualExpandFromCollapsedTrueAcrossRebuilds(t *te
 	}
 
 	// Single frame after rebuild must NOT flash back to collapsed width!
-	rev.Set(1)
+	reactive.Set(rev, 1)
 	mainAfter, _ := p.Semantics().Find(ggui.RoleText, "main")
 	if mainAfter.Rect.Origin.X != mainBefore.Rect.Origin.X {
 		t.Fatalf("inline Sidebar flashed width on first rebuild frame: main X %v -> %v", mainBefore.Rect.Origin.X, mainAfter.Rect.Origin.X)
@@ -583,12 +584,12 @@ func TestUnownedDistinctSidebarsAtSameRectDoNotAdoptEachOther(t *testing.T) {
 	p.Frame()
 
 	// Swap to completely separate unowned bar2 at the same Rect.
-	which.Set(2)
+	reactive.Set(which, 2)
 	p.Frame()
 	// Pressing Enter should not activate Beta on bar2 because bar2 should not have
 	// inherited bar1's focus or End highlight.
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if got := ggui.Untrack(page.Get); got != "a" {
+	if got := reactive.Peek(page); got != "a" {
 		t.Fatalf("unrelated Sidebar inherited focus/highlight and selected %q, want %q", got, "a")
 	}
 }

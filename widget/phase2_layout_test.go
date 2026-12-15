@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestPhase2HugAndAlignBehavior(t *testing.T) {
@@ -344,7 +345,7 @@ func TestPhase2PaintChannelZeroLayoutsAndPartialDamage(t *testing.T) {
 	}
 
 	// Updating BindFill triggers 0 layouts + partial damage covering the card alone.
-	fillSig.Set(color.NRGBA{R: 0, G: 200, B: 0, A: 255})
+	reactive.Set[color.Color](fillSig, color.NRGBA{R: 0, G: 200, B: 0, A: 255})
 	p.Frame()
 	if got := p.LayoutCount(); got != 1 {
 		t.Fatalf("after BindFill update: LayoutCount = %d, want 1 (0 additional layouts)", got)
@@ -359,25 +360,25 @@ func TestPhase2PaintChannelZeroLayoutsAndPartialDamage(t *testing.T) {
 	}
 
 	// Updating BindBorderColor, BindOutlineColor, BindRadius, and Text.BindColor all cost 0 layouts.
-	borderSig.Set(color.NRGBA{R: 255, G: 255, B: 0, A: 255})
+	reactive.Set[color.Color](borderSig, color.NRGBA{R: 255, G: 255, B: 0, A: 255})
 	p.Frame()
 	if p.LayoutCount() != 1 {
 		t.Fatalf("after BindBorderColor update: LayoutCount = %d, want 1", p.LayoutCount())
 	}
 
-	outlineSig.Set(color.NRGBA{R: 255, G: 0, B: 255, A: 255})
+	reactive.Set[color.Color](outlineSig, color.NRGBA{R: 255, G: 0, B: 255, A: 255})
 	p.Frame()
 	if p.LayoutCount() != 1 {
 		t.Fatalf("after BindOutlineColor update: LayoutCount = %d, want 1", p.LayoutCount())
 	}
 
-	radiusSig.Set(12.0)
+	reactive.Set(radiusSig, 12.0)
 	p.Frame()
 	if p.LayoutCount() != 1 {
 		t.Fatalf("after BindRadius update: LayoutCount = %d, want 1", p.LayoutCount())
 	}
 
-	textColSig.Set(color.NRGBA{R: 10, G: 20, B: 30, A: 255})
+	reactive.Set[color.Color](textColSig, color.NRGBA{R: 10, G: 20, B: 30, A: 255})
 	p.Frame()
 	if p.LayoutCount() != 1 {
 		t.Fatalf("after Text.BindColor update: LayoutCount = %d, want 1", p.LayoutCount())
@@ -394,7 +395,7 @@ func TestPhase2PaintChannelZeroLayoutsAndPartialDamage(t *testing.T) {
 	defer pp.Close()
 	pp.Draw(img)
 	beforeLayouts := pp.LayoutCount()
-	pxSig.Set(color.NRGBA{R: 0, G: 0, B: 220, A: 255})
+	reactive.Set[color.Color](pxSig, color.NRGBA{R: 0, G: 0, B: 220, A: 255})
 	pp.Draw(img)
 	if pp.LayoutCount() != beforeLayouts {
 		t.Fatalf("Draw after BindFill update ran layout: %d -> %d", beforeLayouts, pp.LayoutCount())
@@ -497,7 +498,7 @@ func TestPhase2FlowRoleProxyPassThroughAndMisplacedPanic(t *testing.T) {
 		}
 
 		// Toggling If to false redistributes 500px across the remaining 9 Expanded children.
-		show.Set(false)
+		reactive.Set(show, false)
 		p.Frame()
 		if !closeTo(rOp.Size.W, 500.0/9.0) {
 			t.Fatalf("after If=false, Opacity(Expanded) width = %v, want %v", rOp.Size.W, 500.0/9.0)

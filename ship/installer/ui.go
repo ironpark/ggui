@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
@@ -277,7 +278,7 @@ func (c *Context) buildErrorPage() ggui.Widget {
 		title = "Uninstall failed"
 	}
 	content := widget.Column(
-		ui.Alert(title, ggui.Peek(c.ErrText)).Destructive().Icon(icons.Alert),
+		ui.Alert(title, reactive.Peek(c.ErrText)).Destructive().Icon(icons.Alert),
 	).Space(1).Align(widget.AlignStretch)
 	footer := widget.Row(
 		ui.Button("Close", func(ggui.UI) { c.Close() }).Outline(),

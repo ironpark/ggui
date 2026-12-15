@@ -7,6 +7,7 @@ import (
 	"weak"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -128,7 +129,7 @@ func TestEditorTabsABuilderMadeGoWhenItBuildsAgain(t *testing.T) {
 	var first weak.Pointer[ui.EditorTabWidget]
 	p := ggui.NewProbe(ggui.Reactive(func() ggui.Widget {
 		tab := ui.EditorTab("a.go", func() {}).Dirty(true).Selected(true).Status(widget.EmptyBox().Size(7, 7))
-		if builds.Get() == 0 {
+		if reactive.Get(builds) == 0 {
 			first = weak.Make(tab)
 		}
 		return tab
@@ -136,7 +137,7 @@ func TestEditorTabsABuilderMadeGoWhenItBuildsAgain(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	for n := 1; n <= 3; n++ {
-		builds.Set(n)
+		reactive.Set(builds, n)
 		p.Frame()
 	}
 	runtime.GC()
@@ -154,7 +155,7 @@ func TestEditorTabsWithACloseButtonGoInTime(t *testing.T) {
 	var first weak.Pointer[ui.EditorTabWidget]
 	p := ggui.NewProbe(ggui.Reactive(func() ggui.Widget {
 		tab := ui.EditorTab("a.go", func() {}).OnClose(func() {})
-		if builds.Get() == 0 {
+		if reactive.Get(builds) == 0 {
 			first = weak.Make(tab)
 		}
 		return tab
@@ -162,7 +163,7 @@ func TestEditorTabsWithACloseButtonGoInTime(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	for n := 1; n <= 1500; n++ {
-		builds.Set(n)
+		reactive.Set(builds, n)
 		p.Frame()
 	}
 	runtime.GC()
@@ -179,7 +180,7 @@ func TestEditorTabKeptFromAnEarlierBuildStillPaints(t *testing.T) {
 	builds := ggui.State(0)
 	var kept ggui.Widget
 	p := ggui.NewProbe(ggui.Reactive(func() ggui.Widget {
-		if builds.Get() == 0 {
+		if reactive.Get(builds) == 0 {
 			kept = ui.EditorTab("leaving.go", func() {}).OnClose(func() {})
 		}
 		return widget.Row(kept, ui.EditorTab("staying.go", func() {}))
@@ -190,7 +191,7 @@ func TestEditorTabKeptFromAnEarlierBuildStillPaints(t *testing.T) {
 	if !ok {
 		t.Fatal("no leaving.go")
 	}
-	builds.Set(1)
+	reactive.Set(builds, 1)
 	p.Frame()
 	after, ok := p.Find("leaving.go")
 	if !ok {

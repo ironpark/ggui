@@ -104,8 +104,8 @@ type App struct {
 	UninstallSteps []Step
 
 	// Lifecycle hooks run on a worker goroutine during both GUI and --silent
-	// installs/uninstalls. Read reactive UI state with ggui.Peek and report
-	// progress via ctx.ReportProgress (or UI mutations via ctx.Post).
+	// installs/uninstalls. Report progress via ctx.ReportProgress and post
+	// UI mutations via ctx.Post.
 	BeforeInstall   func(ctx *Context) error
 	AfterInstall    func(ctx *Context) error
 	BeforeUninstall func(ctx *Context) error

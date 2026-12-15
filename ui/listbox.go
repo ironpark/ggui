@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -69,7 +70,7 @@ func (l *ListBoxWidget[T, K]) Selected(v K) *ListBoxWidget[T, K] {
 	if l.localSelected == nil {
 		l.localSelected = ggui.State(v)
 	} else {
-		l.localSelected.Set(v)
+		reactive.Set(l.localSelected, v)
 	}
 	return l.BindSelected(l.localSelected)
 }
@@ -124,7 +125,7 @@ func (l *ListBoxWidget[T, K]) current() (K, bool) {
 		var zero K
 		return zero, false
 	}
-	return ggui.Untrack(l.selected.Get), true
+	return reactive.Peek(l.selected), true
 }
 
 // moveTo selects row i and focuses it, which scrolls it into view.
@@ -135,14 +136,14 @@ func (l *ListBoxWidget[T, K]) moveTo(list []T, i int) {
 	k := l.key(list[i])
 	l.nav.ask(k)
 	if l.selected != nil {
-		l.selected.Set(k)
+		reactive.Set(l.selected, k)
 	}
 	l.props.Changed()
 }
 
 func (l *ListBoxWidget[T, K]) activate(item T, k K) {
 	if l.selected != nil {
-		l.selected.Set(k)
+		reactive.Set(l.selected, k)
 	}
 	if l.onSelect != nil {
 		l.onSelect(item)
@@ -150,7 +151,7 @@ func (l *ListBoxWidget[T, K]) activate(item T, k K) {
 }
 
 func (l *ListBoxWidget[T, K]) row(key K, it ggui.Source[T], content func(ggui.Readable[T]) ggui.Widget) ggui.Widget {
-	item := ggui.Untrack(it.Get)
+	item := reactive.Peek(it)
 	r := &listRow[T, K]{list: l, item: it, key: key}
 	r.box = widget.Box(content(it))
 	r.Role = ggui.RoleOption
@@ -173,7 +174,7 @@ type listRow[T any, K comparable] struct {
 func (r *listRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	r.theme = theme.Of(env)
 	r.Sync()
-	r.SetName(r.list.label(r.item.Get()))
+	r.SetName(r.list.label(reactive.Get(r.item)))
 	r.motion = env.Motion(r.theme.MotionFast)
 	r.box.Padding(r.theme.ItemPad)
 	return r.box.Layout(c, env)
@@ -225,7 +226,7 @@ func (r *listRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 func (r *listRow[T, K]) activate() {
 	if !r.IsInert() {
 		r.list.nav.active = at(r.key)
-		r.list.activate(ggui.Untrack(r.item.Get), r.key)
+		r.list.activate(reactive.Peek(r.item), r.key)
 	}
 }
 
@@ -237,7 +238,7 @@ func (r *listRow[T, K]) TabStop() bool {
 	if k, ok := l.current(); ok {
 		sel = at(k)
 	}
-	return l.nav.isStop(r.key, ggui.Untrack(l.items.Get), l.key, sel)
+	return l.nav.isStop(r.key, reactive.Peek(l.items), l.key, sel)
 }
 
 // Act implements ggui.Actor: selecting the row.
@@ -271,7 +272,7 @@ func (r *listRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 	if !r.ConsumesKey(ev) || ggui.Activates(ev) {
 		return
 	}
-	list := ggui.Untrack(l.items.Get)
+	list := reactive.Peek(l.items)
 	i := slices.IndexFunc(list, func(x T) bool { return l.key(x) == r.key })
 	if i < 0 {
 		return

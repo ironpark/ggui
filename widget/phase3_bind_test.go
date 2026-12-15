@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func assertBindPanics(t *testing.T, label string, fn func()) {
@@ -75,7 +76,7 @@ func TestPhase3BoxBindBorderWidth(t *testing.T) {
 	}
 
 	// Update bound border width to 8 -> outer 84x54, child at (12, 12).
-	bwSig.Set(8)
+	reactive.Set(bwSig, 8)
 	p.Draw(img)
 	if childRect != ggui.Rct(ggui.Pt(12, 12), ggui.Sz(60, 30)) {
 		t.Fatalf("after BindBorderWidth(8): childRect = %+v, want (12,12) 60x30", childRect)
@@ -88,7 +89,7 @@ func TestPhase3BoxBindBorderWidth(t *testing.T) {
 	}
 
 	// Update bound border width to 0 -> outer 68x38, child at (4, 4).
-	bwSig.Set(0)
+	reactive.Set(bwSig, 0)
 	p.Draw(img)
 	if childRect != ggui.Rct(ggui.Pt(4, 4), ggui.Sz(60, 30)) {
 		t.Fatalf("after BindBorderWidth(0): childRect = %+v, want (4,4) 60x30", childRect)
@@ -103,7 +104,7 @@ func TestPhase3BoxBindBorderWidth(t *testing.T) {
 	if childRect != ggui.Rct(ggui.Pt(7, 7), ggui.Sz(60, 30)) {
 		t.Fatalf("after static Border(3): childRect = %+v, want (7,7) 60x30", childRect)
 	}
-	bwSig.Set(15)
+	reactive.Set(bwSig, 15)
 	p.Frame()
 	if childRect != ggui.Rct(ggui.Pt(7, 7), ggui.Sz(60, 30)) || box.borderWidth != 3 {
 		t.Fatalf("after detached signal change: childRect = %+v borderWidth = %v, want (7,7) 60x30 / 3", childRect, box.borderWidth)
@@ -129,7 +130,7 @@ func TestPhase3BoxBindPadding(t *testing.T) {
 	}
 
 	// Asymmetric EdgeInsets update.
-	padSig.Set(ggui.EdgeInsets{Top: 10, Right: 12, Bottom: 14, Left: 16})
+	reactive.Set(padSig, ggui.EdgeInsets{Top: 10, Right: 12, Bottom: 14, Left: 16})
 	p.Frame()
 	if childRect != ggui.Rct(ggui.Pt(16, 10), ggui.Sz(50, 20)) {
 		t.Fatalf("after BindPadding update: childRect = %+v, want (16,10) 50x20", childRect)
@@ -144,7 +145,7 @@ func TestPhase3BoxBindPadding(t *testing.T) {
 	if childRect != ggui.Rct(ggui.Pt(2, 2), ggui.Sz(50, 20)) {
 		t.Fatalf("after static Pad(2): childRect = %+v, want (2,2) 50x20", childRect)
 	}
-	padSig.Set(ggui.Insets(25))
+	reactive.Set(padSig, ggui.Insets(25))
 	p.Frame()
 	if childRect != ggui.Rct(ggui.Pt(2, 2), ggui.Sz(50, 20)) {
 		t.Fatalf("after detached signal change (Pad): childRect = %+v, want (2,2) 50x20", childRect)
@@ -158,7 +159,7 @@ func TestPhase3BoxBindPadding(t *testing.T) {
 	}
 	box.Padding(ggui.Insets(5))
 	p.Frame()
-	padSig.Set(ggui.Insets(30))
+	reactive.Set(padSig, ggui.Insets(30))
 	p.Frame()
 	if childRect != ggui.Rct(ggui.Pt(5, 5), ggui.Sz(50, 20)) {
 		t.Fatalf("after detached signal change (Padding): childRect = %+v, want (5,5) 50x20", childRect)
@@ -183,7 +184,7 @@ func TestPhase3TextBindSize(t *testing.T) {
 	}
 
 	// Updating BindSize grows measured size and line height without rebuilding txt.
-	sizeSig.Set(24)
+	reactive.Set(sizeSig, 24)
 	p.Frame()
 	large := txt.natural
 	if txt.resolved.Size != 24 {
@@ -197,7 +198,7 @@ func TestPhase3TextBindSize(t *testing.T) {
 	}
 
 	// Zero bound size inherits default / env size cleanly.
-	sizeSig.Set(0)
+	reactive.Set(sizeSig, 0)
 	p.Frame()
 	if txt.resolved.Size != ggui.DefaultTextSize {
 		t.Fatalf("zero bound size resolved to %v, want DefaultTextSize (%v)", txt.resolved.Size, ggui.DefaultTextSize)
@@ -209,7 +210,7 @@ func TestPhase3TextBindSize(t *testing.T) {
 	if txt.resolved.Size != 16 || !closeTo(txt.natural.H, 24) {
 		t.Fatalf("after static Size(16): resolved=%v height=%v, want 16 / 24", txt.resolved.Size, txt.natural.H)
 	}
-	sizeSig.Set(32)
+	reactive.Set(sizeSig, 32)
 	p.Frame()
 	if txt.resolved.Size != 16 || !closeTo(txt.natural.H, 24) {
 		t.Fatalf("after detached signal change: resolved=%v height=%v, want 16 / 24", txt.resolved.Size, txt.natural.H)
@@ -267,7 +268,7 @@ func TestPhase3AnimatedBoxBorderWidth(t *testing.T) {
 		}
 
 		// BindBorderColor must still be active after BorderWidth calls.
-		borderCol.Set(blue)
+		reactive.Set[color.Color](borderCol, blue)
 		p.Advance(0)
 		p.Advance(time.Second)
 		p.Frame()

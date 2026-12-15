@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/keychain"
 )
@@ -188,7 +189,7 @@ func TestCurrentKeychainOwnerResolutionAcrossWindows(t *testing.T) {
 	var seenInW2 keychain.Store
 	w2, err := a.OpenWindow(Config{}, func() Widget {
 		trigger = State(0)
-		Watch(trigger, func(int) {
+		reactive.Watch(trigger, func(int) {
 			seenInW2 = CurrentKeychain()
 		})
 		return sized(0, 0)
@@ -211,7 +212,7 @@ func TestCurrentKeychainOwnerResolutionAcrossWindows(t *testing.T) {
 	// effect must still see Window 2's keychain via owner-first resolution.
 	setRunning(&a.MainWindow().frameLoop)
 	defer setRunning(nil)
-	trigger.Set(1)
+	reactive.Set(trigger, 1)
 	if err := w2.settle(Sz(100, 100)); err != nil {
 		t.Fatal(err)
 	}

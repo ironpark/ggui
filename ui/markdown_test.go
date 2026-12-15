@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -75,9 +76,9 @@ func TestMarkdownStreamsIntoItsLastBlock(t *testing.T) {
 	// Mid-stream the unclosed strong span shows as strong, not as **.
 	node(t, p.Semantics(), ggui.RoleText, "Sure. Run this")
 
-	reply.Set(ggui.Peek(reply) + "** first:\n\n```sh\ngo te")
+	reactive.Set(reply, reactive.Peek(reply)+"** first:\n\n```sh\ngo te")
 	code := node(t, p.Semantics(), ggui.RoleText, "go te")
-	reply.Set(ggui.Peek(reply) + "st ./...")
+	reactive.Set(reply, reactive.Peek(reply)+"st ./...")
 	if grown := node(t, p.Semantics(), ggui.RoleText, "go test ./..."); grown.Full.Origin != code.Full.Origin {
 		t.Fatal("the open fence's code moved as it grew")
 	}
@@ -87,8 +88,8 @@ func TestMarkdownStreamsIntoItsLastBlock(t *testing.T) {
 	}
 
 	// Ended, a source that never closed reads as written.
-	reply.Set("**unclosed")
-	streaming.Set(false)
+	reactive.Set(reply, "**unclosed")
+	reactive.Set(streaming, false)
 	node(t, p.Semantics(), ggui.RoleText, "**unclosed")
 }
 
@@ -171,7 +172,7 @@ func TestMarkdownSettersReplaceTheSource(t *testing.T) {
 	defer p.Close()
 	node(t, p.Semantics(), ggui.RoleText, "bound")
 	md.Content("**literal**")
-	src.Set("detached")
+	reactive.Set(src, "detached")
 	node(t, p.Semantics(), ggui.RoleText, "literal")
 	md.Selectable(false).Size(20)
 	node(t, p.Semantics(), ggui.RoleText, "literal")

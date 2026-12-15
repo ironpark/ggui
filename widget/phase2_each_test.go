@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func expectPanicContains(t *testing.T, want string, fn func()) {
@@ -98,7 +99,7 @@ func TestVirtualListFixedExtentDefaultLRURetainAndCleanup(t *testing.T) {
 	cleaned := 0
 	vl := VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, key int, _ ggui.Source[int]) ggui.Widget {
 		created++
-		ggui.OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			cleaned++
 			cleanupCount[key]++
 		})
@@ -111,7 +112,7 @@ func TestVirtualListFixedExtentDefaultLRURetainAndCleanup(t *testing.T) {
 
 	// Scroll across 100 rows in steps of 5 (5 visible rows per jump) so > DefaultVirtualRetain offscreen rows accumulate.
 	for step := 0; step < 25; step++ {
-		offset.Set(float64(step * 5 * 20))
+		reactive.Set(offset, float64(step*5*20))
 		p.Frame()
 
 		visible := vl.list.last - vl.list.first
@@ -162,7 +163,7 @@ func TestVirtualListEstimatedExtentDefaultLRURetain(t *testing.T) {
 	created, cleaned := 0, 0
 	vl := VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, key int, _ ggui.Source[int]) ggui.Widget {
 		created++
-		ggui.OnCleanup(func() { cleaned++ })
+		reactive.OnCleanup(func() { cleaned++ })
 		h := float64(18 + (key%4)*8)
 		return EmptyBox().Size(100, h)
 	}).EstimatedExtent(24).Gap(2)
@@ -172,7 +173,7 @@ func TestVirtualListEstimatedExtentDefaultLRURetain(t *testing.T) {
 	defer p.Close()
 
 	for step := 0; step < 25; step++ {
-		offset.Set(float64(step * 250))
+		reactive.Set(offset, float64(step*250))
 		p.Frame()
 
 		shown := vl.list.last - vl.list.first // visible + overscan window
@@ -201,7 +202,7 @@ func TestVirtualListRetainAllAndRetainZero(t *testing.T) {
 		items := ggui.State(data)
 		cleaned := 0
 		vl := VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, _ int, _ ggui.Source[int]) ggui.Widget {
-			ggui.OnCleanup(func() { cleaned++ })
+			reactive.OnCleanup(func() { cleaned++ })
 			return EmptyBox().Size(100, 20)
 		}).ItemExtent(20).RetainAll()
 
@@ -210,7 +211,7 @@ func TestVirtualListRetainAllAndRetainZero(t *testing.T) {
 		defer p.Close()
 
 		for step := 0; step < 20; step++ {
-			offset.Set(float64(step * 5 * 20))
+			reactive.Set(offset, float64(step*5*20))
 			p.Frame()
 		}
 		if cleaned != 0 {
@@ -226,14 +227,14 @@ func TestVirtualListRetainAllAndRetainZero(t *testing.T) {
 			items := ggui.State(data)
 			cleaned := 0
 			vl := VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, _ int, _ ggui.Source[int]) ggui.Widget {
-				ggui.OnCleanup(func() { cleaned++ })
+				reactive.OnCleanup(func() { cleaned++ })
 				return EmptyBox().Size(100, 20)
 			}).ItemExtent(20).Retain(n)
 
 			offset := ggui.State(0.0)
 			p := ggui.NewProbe(Scroll(vl).BindOffset(offset), ggui.Sz(100, 100))
 			p.Frame()
-			offset.Set(1000)
+			reactive.Set(offset, 1000)
 			p.Frame()
 			if got := len(vl.list.entries); got != 5 {
 				t.Fatalf("Retain(%d): mounted=%d, want 5 (0 offscreen retained)", n, got)
@@ -304,8 +305,8 @@ func TestVirtualListScrollToKeyAndOptions(t *testing.T) {
 		t.Fatal("ScrollToKey(200) without controller returned false")
 	}
 	p2.Frame()
-	if offset.Get() != 500 {
-		t.Fatalf("ScrollToKey(200) without controller reached %v, want 500", offset.Get())
+	if reactive.Get(offset) != 500 {
+		t.Fatalf("ScrollToKey(200) without controller reached %v, want 500", reactive.Get(offset))
 	}
 }
 
@@ -334,10 +335,10 @@ func TestDuplicateKeyDeterministicIsolationAndCleanup(t *testing.T) {
 			var painted []string
 			cleanups := map[int]int{}
 			build := func(_ ggui.Build, key int, it ggui.Source[row]) ggui.Widget {
-				ggui.OnCleanup(func() { cleanups[key]++ })
+				reactive.OnCleanup(func() { cleanups[key]++ })
 				return ggui.FromFuncs(
 					func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
-					func(*ggui.Canvas, ggui.Rect) { painted = append(painted, it.Get().Name) },
+					func(*ggui.Canvas, ggui.Rect) { painted = append(painted, reactive.Get(it).Name) },
 				)
 			}
 
@@ -380,7 +381,7 @@ func TestDuplicateKeyDeterministicIsolationAndCleanup(t *testing.T) {
 
 			// Subsequent deduplicated update updates kept keys cleanly and disposes removed key 2 exactly once.
 			painted = nil
-			items.Set([]row{{1, "updated-1"}, {3, "updated-3"}})
+			reactive.Set(items, []row{{1, "updated-1"}, {3, "updated-3"}})
 			p.Frame()
 			if !slices.Equal(painted, []string{"updated-1", "updated-3"}) {
 				t.Fatalf("after deduped update: painted = %v, want [updated-1 updated-3]", painted)
@@ -393,7 +394,7 @@ func TestDuplicateKeyDeterministicIsolationAndCleanup(t *testing.T) {
 			}
 
 			// Clearing list disposes remaining keys exactly once each.
-			items.Set(nil)
+			reactive.Set(items, nil)
 			p.Frame()
 			if cleanups[1] != 1 || cleanups[2] != 1 || cleanups[3] != 1 {
 				t.Fatalf("cleanups after clearing list = %v, want 1 each for keys 1, 2, 3", cleanups)
@@ -415,8 +416,8 @@ func TestEachKeyedDirectImmutableKeyWithoutInitial(t *testing.T) {
 	list := EachKeyed(items, func(p person) string { return p.ID }, func(_ ggui.Build, key string, item ggui.Source[person]) ggui.Widget {
 		keysSeen[key]++
 		return ggui.Reactive(func() ggui.Widget {
-			latestNames[key] = item.Get().Name
-			return Text(key + ":" + item.Get().Name)
+			latestNames[key] = reactive.Get(item).Name
+			return Text(key + ":" + reactive.Get(item).Name)
 		})
 	})
 
@@ -432,7 +433,7 @@ func TestEachKeyedDirectImmutableKeyWithoutInitial(t *testing.T) {
 	}
 
 	// Reorder and update values: keys are NOT rebuilt, reactive item.Value updates in place.
-	items.Set([]person{{ID: "u2", Name: "Bobby"}, {ID: "u1", Name: "Alicia"}})
+	reactive.Set(items, []person{{ID: "u2", Name: "Bobby"}, {ID: "u1", Name: "Alicia"}})
 	p.Frame()
 
 	if keysSeen["u1"] != 1 || keysSeen["u2"] != 1 {

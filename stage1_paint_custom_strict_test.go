@@ -4,6 +4,8 @@ import (
 	"image/color"
 	"strings"
 	"testing"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // TestStage1DirectCustomInOverlayDisposesImmediatelyAndMountBuildEnv verifies:
@@ -179,7 +181,7 @@ func TestStage1StableSiblingComponentCacheHitPreservesCustomMount(t *testing.T) 
 	}
 
 	// Only compB invalidates; compA hits its layout cache!
-	sigB.Set(55.0)
+	reactive.Set(sigB, 55.0)
 	p.Frame()
 	if mountsA != 1 || cleanupsA != 0 {
 		t.Fatalf("sibling A mount was disturbed when only sibling B re-laid out: mountsA=%d cleanupsA=%d", mountsA, cleanupsA)
@@ -266,7 +268,7 @@ func TestStage1UnvisitedMountSweepAndKeepNonBleed(t *testing.T) {
 		rev := State(0)
 		root := FromFuncs(
 			func(c Constraints, env Env) Size {
-				_ = rev.Get()
+				_ = reactive.Get(rev)
 				return row.Layout(c, env)
 			},
 			func(dst *Canvas, r Rect) { dst.Paint(row, r) },
@@ -282,7 +284,7 @@ func TestStage1UnvisitedMountSweepAndKeepNonBleed(t *testing.T) {
 
 		// Remove childA -> childB shifts from slot 1 to slot 0; slot 1 becomes unvisited.
 		row.children = []Widget{childB}
-		rev.Set(1)
+		reactive.Set(rev, 1)
 		p.Frame()
 
 		if cleanupsA != 1 {
@@ -324,7 +326,7 @@ func TestStage1UnvisitedMountSweepAndKeepNonBleed(t *testing.T) {
 		rev := State(0)
 		root := FromFuncs(
 			func(c Constraints, env Env) Size {
-				_ = rev.Get()
+				_ = reactive.Get(rev)
 				return row.Layout(c, env)
 			},
 			func(dst *Canvas, r Rect) { dst.Paint(row, r) },
@@ -338,7 +340,7 @@ func TestStage1UnvisitedMountSweepAndKeepNonBleed(t *testing.T) {
 
 		// Shift childB from slot 1 to slot 0 while removing childA.
 		row.children = []Widget{childB}
-		rev.Set(1)
+		reactive.Set(rev, 1)
 		p.Frame()
 
 		if cleanupsA != 1 {
@@ -387,7 +389,7 @@ func TestStage1ZeroBoundsPaintOnlyStillRunsUserEffect(t *testing.T) {
 			t.Fatalf("frame 1 effectSeen=%v, want [1]", effectSeen)
 		}
 
-		sig.Set(2)
+		reactive.Set(sig, 2)
 		p.Frame()
 		if len(effectSeen) != 2 || effectSeen[1] != 2 {
 			t.Fatalf("0x0 paint-only change skipped user Effect in Probe! effectSeen=%v, want [1 2]", effectSeen)
@@ -437,7 +439,7 @@ func TestStage1ZeroBoundsPaintOnlyStillRunsUserEffect(t *testing.T) {
 
 		// Mutate Paint-only signal on 0x0 widget so Window.draw skips painting;
 		// user Effect MUST STILL run!
-		sig.Set(20)
+		reactive.Set(sig, 20)
 		f2 := wp.Step(0)
 		if len(effectSeen) != 2 || effectSeen[1] != 20 {
 			t.Fatalf("0x0 paint-only change skipped user Effect in Window! effectSeen=%v, want [10 20] (painted=%v)", effectSeen, f2.Painted)
@@ -492,7 +494,7 @@ func TestStage1ProbeStrictIncrementalLayoutAndZOrder(t *testing.T) {
 
 		// Mutate siblingSig so root lays out (laidThisFrame == true!) AND silently
 		// mutate buggyW inside staleCached without invalidating its cache.
-		siblingSig.Set(60.0)
+		reactive.Set(siblingSig, 60.0)
 		buggyW = 110.0
 
 		msg := expectPanicMsg(t, "Strict stale incremental layout", func() {

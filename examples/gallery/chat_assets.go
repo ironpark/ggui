@@ -28,7 +28,7 @@ var chatFont = sync.OnceValue(func() *ggui.Font {
 	return load("Geist-Regular.ttf").WithWeight(ggui.WeightMedium, load("Geist-Medium.ttf"))
 })
 
-func chatImage(name string) *ggfx.Image {
+func chatImage(b ggui.Build, name string) *ggfx.Image {
 	data, err := chatAssets.ReadFile("assets/chat/" + name)
 	if err != nil {
 		panic(err)
@@ -37,7 +37,7 @@ func chatImage(name string) *ggfx.Image {
 	if err != nil {
 		panic(err)
 	}
-	ggui.OnCleanup(img.Deallocate)
+	b.OnCleanup(img.Deallocate)
 	return img
 }
 

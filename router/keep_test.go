@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/devstate"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // Under ggui dev, a router that keeps its location mounts on the one handed
@@ -19,7 +20,7 @@ func TestKeepRestoresTheLocation(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	if got := r.Location().Get(); got.String() != "/a?tab=2" || got.Entry != h.Current().ID {
+	if got := reactive.Get(r.Location()); got.String() != "/a?tab=2" || got.Entry != h.Current().ID {
 		t.Errorf("Location = %+v, want the kept /a?tab=2 on the current entry", got)
 	}
 	if _, n := h.Position(); n != 1 {
@@ -42,7 +43,7 @@ func TestKeepWithoutDevStartsOnTheHistory(t *testing.T) {
 	p := ggui.NewProbe(r.View(), ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	if got := r.Location().Get().Path; got != "/a" {
+	if got := reactive.Get(r.Location()).Path; got != "/a" {
 		t.Errorf("Location.Path = %q, want the history's /a", got)
 	}
 	if r.kept != nil {

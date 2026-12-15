@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -38,7 +39,7 @@ func TestProvideUpdatesCachedLayoutWithoutAffectingSiblings(t *testing.T) {
 	if layouts != initialLayouts {
 		t.Fatal("unchanged frame invalidated cached layout")
 	}
-	dark.Set(false)
+	reactive.Set(dark, false)
 	p.Frame()
 	if seen.Bg != theme.Default().Bg || layouts != initialLayouts+1 {
 		t.Fatalf("theme change: %v, layouts: %d", seen.Bg, layouts)
@@ -50,7 +51,7 @@ func TestProvideUpdatesCachedLayoutWithoutAffectingSiblings(t *testing.T) {
 		return c.Constrain(ggui.Sz(10, 10))
 	}, func(*ggui.Canvas, ggui.Rect) {}), ggui.Sz(10, 10))
 	defer next.Close()
-	dark.Set(true)
+	reactive.Set(dark, true)
 	next.Frame()
 	if siblingBg != theme.Default().Bg {
 		t.Fatal("theme provided to one tree leaked into a sibling probe")
@@ -108,7 +109,7 @@ func TestProvideSwitchResetsTextAndPreservesOtherEnvValues(t *testing.T) {
 	if seen.Text().Font == nil {
 		t.Fatal("initial theme font was not applied")
 	}
-	active.Set(theme.Default())
+	reactive.Set(active, theme.Default())
 	p.Frame()
 	if seen.Text().Font != nil {
 		t.Fatal("previous theme font leaked into the next theme")
@@ -130,7 +131,7 @@ func TestLocalThemeKeepsCacheAcrossFrames(t *testing.T) {
 	p.Frame()
 	// Force an unrelated layout without changing the environment.
 	state := ggui.State(0)
-	state.Set(1)
+	reactive.Set(state, 1)
 	p.Frame()
 	if layouts != 1 {
 		t.Fatalf("local theme invalidated stable cached child %d times", layouts)

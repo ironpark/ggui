@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chart"
 	"github.com/ironpark/ggui/ui/chat"
@@ -353,7 +354,7 @@ func TestBindStringsSwitchesAMountedControl(t *testing.T) {
 	}
 	ko := ui.Strings{Next: "다음", Close: "닫기", MonthTitleFormat: "%[2]d년 %[1]s",
 		Months: [12]string{"1월", "2월", "3월", "4월", "5월", "6월", "7월", "8월", "9월", "10월", "11월", "12월"}}
-	lang.Set(ko)
+	reactive.Set(lang, ko)
 	p.Frame()
 	for _, want := range []string{"다음", "닫기", "2026년 11월"} {
 		if !said(p, want) {
@@ -365,7 +366,7 @@ func TestBindStringsSwitchesAMountedControl(t *testing.T) {
 			t.Errorf("%q is still said after the switch", gone)
 		}
 	}
-	lang.Set(ui.DefaultStrings())
+	reactive.Set(lang, ui.DefaultStrings())
 	p.Frame()
 	if !said(p, "Next") || said(p, "다음") {
 		t.Error("switching back did not bring the English back")

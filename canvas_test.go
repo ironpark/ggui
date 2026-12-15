@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 type adoptionCounter struct {
@@ -214,7 +215,7 @@ type shortcutKeeper struct {
 func (s *shortcutKeeper) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(20, 20)) }
 func (s *shortcutKeeper) HandleKey(KeyEvent)               {}
 func (s *shortcutKeeper) Paint(dst *Canvas, r Rect) {
-	if s.inert != nil && Untrack(s.inert.Get) {
+	if s.inert != nil && reactive.Peek(s.inert) {
 		dst = dst.Inert()
 	}
 	paint := func(dst *Canvas) {
@@ -254,18 +255,18 @@ func TestCanvasShortcutFollowsWhatIsPainted(t *testing.T) {
 	}
 	p.Frame()
 	press("painted", 1, 0)
-	dialog.Set(true)
+	reactive.Set(dialog, true)
 	p.Frame()
 	press("behind a dialog", 1, 1)
-	dialog.Set(false)
-	inert.Set(true)
+	reactive.Set(dialog, false)
+	reactive.Set(inert, true)
 	p.Frame()
 	press("inert", 1, 1)
-	inert.Set(false)
-	shown.Set(false)
+	reactive.Set(inert, false)
+	reactive.Set(shown, false)
 	p.Frame()
 	press("gone", 1, 1)
-	shown.Set(true)
+	reactive.Set(shown, true)
 	p.Frame()
 	press("back", 2, 1)
 }

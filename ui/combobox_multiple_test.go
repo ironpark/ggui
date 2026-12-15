@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -33,30 +34,30 @@ func TestComboboxMultipleSearchToggleChipsAndKeyboard(t *testing.T) {
 		t.Fatal("search retained nonmatch")
 	}
 	p.Key("enter")
-	if !slices.Equal(values.Get(), []string{"Alpha", "Beta"}) || !combo.Popup().IsOpen() {
-		t.Fatalf("toggle=%v open=%v", values.Get(), combo.Popup().IsOpen())
+	if !slices.Equal(reactive.Get(values), []string{"Alpha", "Beta"}) || !combo.Popup().IsOpen() {
+		t.Fatalf("toggle=%v open=%v", reactive.Get(values), combo.Popup().IsOpen())
 	}
 	if !slices.Equal(initial, []string{"Alpha"}) {
 		t.Fatal("caller slice mutated")
 	}
 	p.Key("enter")
-	if !slices.Equal(values.Get(), []string{"Alpha"}) {
-		t.Fatalf("second Enter did not deselect: %v", values.Get())
+	if !slices.Equal(reactive.Get(values), []string{"Alpha"}) {
+		t.Fatalf("second Enter did not deselect: %v", reactive.Get(values))
 	}
 	p.Key("escape")
 	p.Move(ggui.Pt(410, 340))
 	p.Tap("Remove Alpha")
-	if len(values.Get()) != 0 || changes != 3 {
-		t.Fatalf("chip removal: values=%v changes=%d", values.Get(), changes)
+	if len(reactive.Get(values)) != 0 || changes != 3 {
+		t.Fatalf("chip removal: values=%v changes=%d", reactive.Get(values), changes)
 	}
 	p.Tap("Languages")
 	p.Move(ggui.Pt(410, 340))
 	p.Key("down", "enter")
-	if !slices.Equal(values.Get(), []string{"Beta"}) {
-		t.Fatalf("keyboard down selection=%v", values.Get())
+	if !slices.Equal(reactive.Get(values), []string{"Beta"}) {
+		t.Fatalf("keyboard down selection=%v", reactive.Get(values))
 	}
 	p.Key("backspace")
-	if len(values.Get()) != 0 {
+	if len(reactive.Get(values)) != 0 {
 		t.Fatal("empty-search Backspace did not remove final chip")
 	}
 }
@@ -71,18 +72,18 @@ func TestComboboxMultipleOptionsBindingsAndDisabled(t *testing.T) {
 	defer p.Close()
 	p.Tap("Pick")
 	p.Tap("Beta")
-	if !slices.Equal(values.Get(), []string{"Outside", "Beta"}) {
-		t.Fatalf("pointer selection=%v", values.Get())
+	if !slices.Equal(reactive.Get(values), []string{"Outside", "Beta"}) {
+		t.Fatalf("pointer selection=%v", reactive.Get(values))
 	}
-	options.Set([]string{"Gamma"})
+	reactive.Set(options, []string{"Gamma"})
 	p.Frame()
 	if _, ok := p.Find("Gamma"); !ok {
 		t.Fatal("bound options failed to update open popup")
 	}
-	if !slices.Equal(values.Get(), []string{"Outside", "Beta"}) {
+	if !slices.Equal(reactive.Get(values), []string{"Outside", "Beta"}) {
 		t.Fatal("options changed selection")
 	}
-	disabled.Set(true)
+	reactive.Set(disabled, true)
 	p.Frame()
 	if combo.Popup().IsOpen() {
 		t.Fatal("disabled popup remained open")
@@ -157,8 +158,8 @@ func TestComboboxMultipleTypesAfterItsChipsAndKeepsTheKeyboard(t *testing.T) {
 		t.Fatal("a nonmatch is listed")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
-	if !slices.Equal(values.Get(), []string{"Alpha", "Gamma"}) || !combo.Popup().IsOpen() {
-		t.Fatalf("Enter toggled to %v, open=%v", values.Get(), combo.Popup().IsOpen())
+	if !slices.Equal(reactive.Get(values), []string{"Alpha", "Gamma"}) || !combo.Popup().IsOpen() {
+		t.Fatalf("Enter toggled to %v, open=%v", reactive.Get(values), combo.Popup().IsOpen())
 	}
 	if got := focusedName(t, p); got != "Pick" {
 		t.Fatalf("%q has the keyboard", got)

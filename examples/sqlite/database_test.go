@@ -134,28 +134,29 @@ func TestUI(t *testing.T) {
 	m := newModel()
 	defer m.close()
 	m.open(path)
-	m.Table.Set("composite")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1100, 860))
+	p.Set(m.Table, "composite")
+
 	defer p.Close()
 	p.Tap("Refresh")
-	if len(m.Data.Get().Rows) != 1 {
-		t.Fatal(m.Status.Get())
+	if len(p.Read(m.Data).Rows) != 1 {
+		t.Fatal(p.Read(m.Status))
 	}
 	m.selectRow(1, true)
 	p.Tap("View / edit cell")
-	if !m.Editing.Get() {
+	if !p.Read(m.Editing) {
 		t.Fatal("editor did not open")
 	}
-	m.Cell.Set("value")
+	p.Set(m.Cell, "value")
 	m.loadCell()
-	m.Value.Set("from UI")
+	p.Set(m.Value, "from UI")
 	p.Tap("Save cell")
-	if m.Editing.Get() {
-		t.Fatal(m.Status.Get())
+	if p.Read(m.Editing) {
+		t.Fatal(p.Read(m.Status))
 	}
-	m.SQL.Set("SELECT value FROM composite")
+	p.Set(m.SQL, "SELECT value FROM composite")
 	m.execute()
-	if !strings.Contains(display(m.QueryData.Get().Rows[0].Values[0]), "from UI") {
+	if !strings.Contains(display(p.Read(m.QueryData).Rows[0].Values[0]), "from UI") {
 		t.Fatal("edit was not saved")
 	}
 }
@@ -293,17 +294,18 @@ func TestAsyncCancellationAndSeparateResults(t *testing.T) {
 	defer m.close()
 	m.open(path)
 	m.selectTable("composite")
-	before := m.Data.Get()
-	m.SQL.Set("SELECT 42 AS answer")
+	p := newProbe(t, m)
+	before := p.Read(m.Data)
+	p.Set(m.SQL, "SELECT 42 AS answer")
 	m.execute()
-	if len(m.Data.Get().Rows) != len(before.Rows) || m.Data.Get().Rows[0].Values[0] != before.Rows[0].Values[0] {
+	if len(p.Read(m.Data).Rows) != len(before.Rows) || p.Read(m.Data).Rows[0].Values[0] != before.Rows[0].Values[0] {
 		t.Fatal("query replaced browser data")
 	}
 	posted := make(chan func(), 1)
 	m.post = func(fn func()) { posted <- fn }
-	m.SQL.Set("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT sum(x) FROM n")
+	p.Set(m.SQL, "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT sum(x) FROM n")
 	m.execute()
-	if !m.Busy.Get() {
+	if !p.Read(m.Busy) {
 		t.Fatal("worker did not mark busy")
 	}
 	m.stop()
@@ -313,10 +315,10 @@ func TestAsyncCancellationAndSeparateResults(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("cancel did not finish")
 	}
-	if m.Busy.Get() || m.Error.Get() == "" {
+	if p.Read(m.Busy) || p.Read(m.Error) == "" {
 		t.Fatal("cancel status not applied")
 	}
-	if m.QueryData.Get().Rows[0].Values[0] != int64(42) {
+	if p.Read(m.QueryData).Rows[0].Values[0] != int64(42) {
 		t.Fatal("failed query destroyed previous result")
 	}
 }

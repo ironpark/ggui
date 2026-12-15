@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/chat"
 	"github.com/ironpark/ggui/ui/theme"
 )
@@ -63,7 +64,7 @@ func TestQuestionnaireArrowsWalkChoicesIntoTheFreeformSlot(t *testing.T) {
 	q := chat.Questionnaire(answers, surveyQuestions()...)
 	p := ggui.NewProbe(q, ggui.Sz(450, 500))
 	defer p.Close()
-	chosen := func() []string { return ggui.Untrack(answers.Get)["one"].Values }
+	chosen := func() []string { return reactive.Peek(answers)["one"].Values }
 	focused := func() string {
 		n, _ := p.Semantics().Focused()
 		return n.Name
@@ -105,7 +106,7 @@ func TestQuestionnaireChoiceActionsSelectAndToggle(t *testing.T) {
 		}
 		p.PerformAction(n.ID, ggui.SemanticsAction{Kind: kind})
 	}
-	values := func() []string { return ggui.Untrack(answers.Get)["two"].Values }
+	values := func() []string { return reactive.Peek(answers)["two"].Values }
 	act("Gamma", ggui.ActionSelect)
 	act("Gamma", ggui.ActionSelect) // selecting a chosen option keeps it
 	if got := values(); !slices.Equal(got, []string{"c"}) {
@@ -123,7 +124,7 @@ func TestQuestionnaireChoiceActionsSelectAndToggle(t *testing.T) {
 	p.Frame()
 	off, _ := p.Semantics().Find(ggui.RoleRadio, "Off")
 	p.PerformAction(off.ID, ggui.SemanticsAction{Kind: ggui.ActionPress})
-	if got := ggui.Untrack(answers.Get)["one"].Values; len(got) != 0 {
+	if got := reactive.Peek(answers)["one"].Values; len(got) != 0 {
 		t.Fatalf("pressing a disabled option chose %q", got)
 	}
 }
@@ -136,13 +137,13 @@ func TestQuestionnaireButtonArrowsGoBackAndForth(t *testing.T) {
 	p := ggui.NewProbe(q, ggui.Sz(450, 500))
 	defer p.Close()
 	p.Tap("Skip")
-	if got := ggui.Untrack(active.Get); got != "three" {
+	if got := reactive.Peek(active); got != "three" {
 		t.Fatalf("Skip went to %q, want three", got)
 	}
 	p.Tap("Previous")
 	p.Frame()
 	p.Tap("Previous")
-	if got := ggui.Untrack(active.Get); got != "one" {
+	if got := reactive.Peek(active); got != "one" {
 		t.Fatalf("Previous twice went to %q, want one", got)
 	}
 	p.Tap("Next")
@@ -159,12 +160,12 @@ func TestQuestionnaireButtonArrowsGoBackAndForth(t *testing.T) {
 	}
 	focusButton("Previous")
 	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
-	if got := ggui.Untrack(active.Get); got != "two" {
+	if got := reactive.Peek(active); got != "two" {
 		t.Fatalf("ArrowLeft on Previous went to %q, want two", got)
 	}
 	focusButton("Next")
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight)
-	if got := ggui.Untrack(active.Get); got != "three" {
+	if got := reactive.Peek(active); got != "three" {
 		t.Fatalf("ArrowRight on Next went to %q, want three", got)
 	}
 }
@@ -238,7 +239,7 @@ func TestQuestionnaireFreeformTakesKorean(t *testing.T) {
 	step("", "그")
 	step("", "글")
 	step("글", "")
-	if got := ggui.Untrack(answers.Get)["one"].Text; got != "한글" || early != 0 {
+	if got := reactive.Peek(answers)["one"].Text; got != "한글" || early != 0 {
 		t.Fatalf("typed %q, with %d compositions committed early; want 한글 and none", got, early)
 	}
 }
@@ -309,7 +310,7 @@ func TestQuestionChoiceKeptPartsFollowTheTheme(t *testing.T) {
 	scale := ggui.State(1.)
 	m := &measuredWidget{Widget: q}
 	p := ggui.NewProbe(theme.ProvideStatic(theme.Default(), ggui.Reactive(func() ggui.Widget {
-		return ggui.Provide(ggui.TextScaleKey, scale.Get(), ggui.Widget(m))
+		return ggui.Provide(ggui.TextScaleKey, reactive.Get(scale), ggui.Widget(m))
 	})), ggui.Sz(500, 4000))
 	defer p.Close()
 	p.Frame()
@@ -317,7 +318,7 @@ func TestQuestionChoiceKeptPartsFollowTheTheme(t *testing.T) {
 	if _, ok := p.FindRole(ggui.RoleRadio, "Option 1"); !ok {
 		t.Fatal("choice missing")
 	}
-	scale.Set(2)
+	reactive.Set(scale, 2)
 	if p.Frame(); m.size.H <= before.H {
 		t.Fatalf("choices kept their measurement under a larger text scale: %v <= %v", m.size.H, before.H)
 	}

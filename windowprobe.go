@@ -28,7 +28,7 @@ import (
 //	p := ggui.NewWindowProbe(func() ggui.Widget { return ui.Collapsible(open, "More", body) }, ggui.Sz(300, 200))
 //	defer p.Close()
 //	p.Step(0)
-//	open.Set(true)
+//	ggui.RunAction(ggui.SetTo(open, true))
 //	frames := p.Run(16*time.Millisecond, 60)
 //	// frames[len(frames)-1].Next is false: the window came to rest
 //

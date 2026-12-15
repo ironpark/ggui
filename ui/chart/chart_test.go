@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/gfxtest"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -605,7 +606,7 @@ func TestChartKeyAndBindName(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleGroup, "Initial"); !ok {
 		t.Fatalf("initial bound name not found:\n%s", p.Semantics())
 	}
-	name.Set("Updated")
+	reactive.Set(name, "Updated")
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleGroup, "Updated"); !ok {
 		t.Fatalf("updated bound name not found:\n%s", p.Semantics())

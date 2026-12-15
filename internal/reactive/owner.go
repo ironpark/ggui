@@ -322,7 +322,7 @@ func (e *Computation) dispose() {
 // dispose function, like Effect.
 func Watch[T any](src Readable[T], fn func(T)) (dispose func()) {
 	return Effect(func() Cleanup {
-		v := src.Get()
+		v := Get(src)
 		Untrack(func() struct{} {
 			fn(v)
 			return struct{}{}

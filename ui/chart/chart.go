@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
@@ -827,7 +828,7 @@ func (c *chartCore) setData(data []Datum) {
 func (c *chartCore) bindData(src ggui.Source[[]Datum]) {
 	property.Require(src, "BindData")
 	if property.Bind(&c.props, &c.dataProp, src, "BindData") {
-		c.applyBoundData(ggui.Untrack(src.Get))
+		c.applyBoundData(reactive.Peek(src))
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -19,7 +20,7 @@ type containsReader[T comparable] struct {
 	v T
 }
 
-func (c containsReader[T]) Get() bool { return slices.Contains(c.r.Get(), c.v) }
+func (c containsReader[T]) get() bool { return slices.Contains(reactive.Get(c.r), c.v) }
 
 // ComboboxMultipleWidget is a field of removable chips, one per selected
 // value, followed by an input that filters a list of the options, with a
@@ -63,7 +64,7 @@ func ComboboxMultiple[T comparable](values ggui.Binding[[]T]) *ComboboxMultipleW
 	c.input.OnKey(c.handleKey).OnChange(func(string) { c.open() }).OnBlur(func(string) {
 		// Leaving the input closes the list and drops what was typed.
 		c.popup.SetOpen(false)
-		c.query.Set("")
+		reactive.Set(c.query, "")
 	})
 	c.input.OnDescribe(c.describe).OnAction(c.Act)
 	c.search = Command(c.query).Height(comboboxListHeight)
@@ -221,7 +222,7 @@ func (c *ComboboxMultipleWidget[T]) describe(n *ggui.SemanticsNode) {
 	open := c.popup.IsOpen()
 	n.Expanded = ggui.Expandable(open)
 	n.Actions |= pick(open, ggui.ActionCollapse, ggui.ActionExpand)
-	values := ggui.Untrack(c.values.Get)
+	values := reactive.Peek(c.values)
 	labels := make([]string, 0, len(values))
 	for _, v := range values {
 		labels = append(labels, c.label(v))
@@ -244,12 +245,12 @@ func (c *ComboboxMultipleWidget[T]) selectValue(v T, on bool) {
 	if c.inert() {
 		return
 	}
-	current := ggui.Untrack(c.values.Get)
+	current := reactive.Peek(c.values)
 	if slices.Contains(current, v) == on {
 		return
 	}
 	next := withValue(current, v, on)
-	c.values.Set(next)
+	reactive.Set(c.values, next)
 	if c.onChange != nil {
 		c.onChange(slices.Clone(next))
 	}
@@ -264,8 +265,8 @@ func (c *ComboboxMultipleWidget[T]) handleKey(e ggui.KeyEvent) bool {
 	open := c.popup.IsOpen()
 	switch e.Key {
 	case ggui.KeyBackspace:
-		values := ggui.Untrack(c.values.Get)
-		if ggui.Untrack(c.query.Get) == "" && len(values) > 0 {
+		values := reactive.Peek(c.values)
+		if reactive.Peek(c.query) == "" && len(values) > 0 {
 			c.selectValue(values[len(values)-1], false)
 			return true
 		}
@@ -284,8 +285,8 @@ func (c *ComboboxMultipleWidget[T]) handleKey(e ggui.KeyEvent) bool {
 			c.popup.Hide()
 			return true
 		}
-		if ggui.Untrack(c.query.Get) != "" {
-			c.query.Set("")
+		if reactive.Peek(c.query) != "" {
+			reactive.Set(c.query, "")
 			return true
 		}
 	}
@@ -307,16 +308,16 @@ func (c *ComboboxMultipleWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) gg
 		entries := make([]CommandEntry, len(options))
 		for j, v := range c.options {
 			entries[j] = CommandItem(c.label(v), func(ggui.UI) {
-				c.selectValue(v, !slices.Contains(ggui.Untrack(c.values.Get), v))
+				c.selectValue(v, !slices.Contains(reactive.Peek(c.values), v))
 			})
 		}
 		c.search.Entries(entries...)
 		for j, v := range c.options {
 			c.search.items[j].inter.Role = ggui.RoleOption
-			c.search.items[j].BindChecked(containsReader[T]{r: c.values, v: v})
+			c.search.items[j].BindChecked(reactive.Reader(containsReader[T]{r: c.values, v: v}.get))
 		}
 	}
-	values := c.values.Get()
+	values := reactive.Get(c.values)
 	if !c.built || !slices.Equal(values, c.shown) {
 		c.shown = slices.Clone(values)
 		c.chips = c.chips[:0]

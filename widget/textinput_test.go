@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/a11y"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/platform"
@@ -128,13 +129,13 @@ func TestTextInputEditsWriteTheSignal(t *testing.T) {
 		t.Fatalf("click past the end put the caret at %d, want %d", w.ed.Caret, len("hello"))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyBackspace, ggui.KeyBackspace)
-	if ggui.Untrack(value.Get) != "hel" || changes != 2 {
-		t.Fatalf("value = %q after two backspaces, changes = %d", ggui.Untrack(value.Get), changes)
+	if reactive.Peek(value) != "hel" || changes != 2 {
+		t.Fatalf("value = %q after two backspaces, changes = %d", reactive.Peek(value), changes)
 	}
 	p.Type(ggui.Mods{Shift: true}, ggui.KeyHome)
 	p.Type(ggui.Mods{}, ggui.KeyDelete)
-	if ggui.Untrack(value.Get) != "" {
-		t.Fatalf("shift+home then delete left %q", ggui.Untrack(value.Get))
+	if reactive.Peek(value) != "" {
+		t.Fatalf("shift+home then delete left %q", reactive.Peek(value))
 	}
 }
 
@@ -142,7 +143,7 @@ func TestTextInputFollowsExternalWrites(t *testing.T) {
 	t.Parallel()
 	value := ggui.State("abc")
 	w, p := focusedInput(t, value)
-	value.Set("")
+	reactive.Set(value, "")
 	p.Frame()
 	if w.ed.Text != "" || w.ed.Caret != 0 {
 		t.Fatalf("editor text %q caret %d after the signal was cleared", w.ed.Text, w.ed.Caret)
@@ -164,13 +165,13 @@ func TestTextInputSubmitAndClipboard(t *testing.T) {
 		t.Fatalf("clipboard = %q after select all + copy", clip.Read())
 	}
 	p.Type(cmd, ggui.KeyX)
-	if ggui.Untrack(value.Get) != "" {
-		t.Fatalf("cut left %q", ggui.Untrack(value.Get))
+	if reactive.Peek(value) != "" {
+		t.Fatalf("cut left %q", reactive.Peek(value))
 	}
 	clip.Write("line1\nline2")
 	p.Type(cmd, ggui.KeyV)
-	if ggui.Untrack(value.Get) != "line1 line2" {
-		t.Fatalf("paste gave %q, want newlines folded to spaces", ggui.Untrack(value.Get))
+	if reactive.Peek(value) != "line1 line2" {
+		t.Fatalf("paste gave %q, want newlines folded to spaces", reactive.Peek(value))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	if len(submitted) != 1 || submitted[0] != "line1 line2" {
@@ -242,16 +243,16 @@ func TestTextInputComposesThenCommits(t *testing.T) {
 	f.compose = "ㅎ"
 	p.Type(ggui.Mods{}, ggui.KeyBackspace)
 	// The IME swallowed the key: nothing was deleted.
-	if ggui.Untrack(value.Get) != "ab" || w.composition != "ㅎ" {
-		t.Fatalf("value = %q composition = %q; the IME should have swallowed the key", ggui.Untrack(value.Get), w.composition)
+	if reactive.Peek(value) != "ab" || w.composition != "ㅎ" {
+		t.Fatalf("value = %q composition = %q; the IME should have swallowed the key", reactive.Peek(value), w.composition)
 	}
 	if shown, caret := w.rendered(); shown != "aㅎb" || caret != 1+len("ㅎ") {
 		t.Fatalf("rendered = %q caret %d", shown, caret)
 	}
 	f.compose, f.commit = "", "한"
 	p.Move(ggui.Pt(5, 5)) // the IME runs on the frame
-	if ggui.Untrack(value.Get) != "a한b" || w.composition != "" || w.ed.Caret != 1+len("한") {
-		t.Fatalf("value = %q composition = %q caret %d after commit", ggui.Untrack(value.Get), w.composition, w.ed.Caret)
+	if reactive.Peek(value) != "a한b" || w.composition != "" || w.ed.Caret != 1+len("한") {
+		t.Fatalf("value = %q composition = %q caret %d after commit", reactive.Peek(value), w.composition, w.ed.Caret)
 	}
 	// Moving the caret confirms whatever is being composed: the IME went
 	// idle with "ㄱ" still shown, and End commits it before moving.
@@ -259,8 +260,8 @@ func TestTextInputComposesThenCommits(t *testing.T) {
 	p.Move(ggui.Pt(5, 5))
 	f.compose = ""
 	p.Type(ggui.Mods{}, ggui.KeyEnd)
-	if ggui.Untrack(value.Get) != "a한ㄱb" || f.confirmed == 0 {
-		t.Fatalf("value = %q, confirmed %d times", ggui.Untrack(value.Get), f.confirmed)
+	if reactive.Peek(value) != "a한ㄱb" || f.confirmed == 0 {
+		t.Fatalf("value = %q, confirmed %d times", reactive.Peek(value), f.confirmed)
 	}
 }
 
@@ -283,8 +284,8 @@ func TestTextInputSurvivesRebuildWithCaret(t *testing.T) {
 	current = second
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyBackspace)
-	if !second.Focused() || ggui.Untrack(value.Get) != "ac" {
-		t.Fatalf("rebuilt input focused = %v, value = %q; want focus and caret carried over", second.Focused(), ggui.Untrack(value.Get))
+	if !second.Focused() || reactive.Peek(value) != "ac" {
+		t.Fatalf("rebuilt input focused = %v, value = %q; want focus and caret carried over", second.Focused(), reactive.Peek(value))
 	}
 }
 
@@ -313,23 +314,23 @@ func TestTextInputRebuiltWhileComposingKeepsComposing(t *testing.T) {
 	tick()
 	f.compose = "ㄱ"
 	tick()
-	if ggui.Untrack(value.Get) != "한" || first.composition != "ㄱ" {
-		t.Fatalf("value = %q composition = %q before the rebuild", ggui.Untrack(value.Get), first.composition)
+	if reactive.Peek(value) != "한" || first.composition != "ㄱ" {
+		t.Fatalf("value = %q composition = %q before the rebuild", reactive.Peek(value), first.composition)
 	}
 	confirmed := f.confirmed
 	second := build().(*TextInputWidget)
 	current = second
 	tick()
-	if f.confirmed != confirmed || ggui.Untrack(value.Get) != "한" || second.composition != "ㄱ" {
+	if f.confirmed != confirmed || reactive.Peek(value) != "한" || second.composition != "ㄱ" {
 		t.Fatalf("after the rebuild: confirmed %d times, value = %q, composition = %q; want ㄱ still composing",
-			f.confirmed-confirmed, ggui.Untrack(value.Get), second.composition)
+			f.confirmed-confirmed, reactive.Peek(value), second.composition)
 	}
 	// The IME composes on in the rebuilt editor, and commits there.
 	f.compose = "글"
 	tick()
 	f.compose, f.commit = "", "글"
 	tick()
-	if got := ggui.Untrack(value.Get); got != "한글" || second.composition != "" || second.ed.Caret != len("한글") {
+	if got := reactive.Peek(value); got != "한글" || second.composition != "" || second.ed.Caret != len("한글") {
 		t.Fatalf("value = %q composition = %q caret %d, want 한글 with the caret after it", got, second.composition, second.ed.Caret)
 	}
 	// The editor left behind keeps nothing of the IME's.
@@ -372,7 +373,7 @@ func TestTextInputMultilineWrapsGrowsAndNavigates(t *testing.T) {
 		t.Fatalf("empty multiline is %v, want 3 lines tall and 200 wide", one)
 	}
 	long := "the quick brown fox jumps over the lazy dog and keeps on running far away"
-	w.value.Set(long)
+	reactive.Set(w.value, long)
 	grown := w.Layout(ggui.Loose(ggui.Sz(200, ggui.Unbounded)), ggui.Env{})
 	spans := w.spans(long)
 	if len(spans) < 3 || grown.H != w.linesHeight(len(spans)) {
@@ -401,7 +402,7 @@ func TestTextInputMultilineWrapsGrowsAndNavigates(t *testing.T) {
 		t.Fatalf("Home on line 2 went to %d, want %d", w.ed.Caret, spans[1].Start)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if got := ggui.Untrack(w.value.Get); got[spans[1].Start] != '\n' {
+	if got := reactive.Peek(w.value); got[spans[1].Start] != '\n' {
 		t.Fatalf("Enter did not insert a line break: %q", got)
 	}
 	submitted := ""
@@ -426,16 +427,16 @@ func TestUndoKeys(t *testing.T) {
 	defer p.Close()
 	p.Click(ggui.Pt(190, 10))
 	p.Type(ggui.Mods{}, ggui.KeyBackspace, ggui.KeyBackspace)
-	if ggui.Untrack(v.Get) != "hel" {
-		t.Fatalf("value %q after two backspaces", ggui.Untrack(v.Get))
+	if reactive.Peek(v) != "hel" {
+		t.Fatalf("value %q after two backspaces", reactive.Peek(v))
 	}
 	p.Key("cmd+z")
-	if ggui.Untrack(v.Get) != "hell" {
-		t.Fatalf("value %q after undo, want hell", ggui.Untrack(v.Get))
+	if reactive.Peek(v) != "hell" {
+		t.Fatalf("value %q after undo, want hell", reactive.Peek(v))
 	}
 	p.Key("cmd+shift+z")
-	if ggui.Untrack(v.Get) != "hel" {
-		t.Fatalf("value %q after redo, want hel", ggui.Untrack(v.Get))
+	if reactive.Peek(v) != "hel" {
+		t.Fatalf("value %q after redo, want hel", reactive.Peek(v))
 	}
 }
 
@@ -482,11 +483,11 @@ func TestReplaceIsOneUndoStep(t *testing.T) {
 	w, _ := focusedInput(t, v)
 	w.Select(1, 1)
 	w.Replace("\n    ")
-	if got := ggui.Peek(v); got != "a\n    b" {
+	if got := reactive.Peek(v); got != "a\n    b" {
 		t.Fatalf("value = %q", got)
 	}
 	w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyZ, Mods: cmd})
-	if got := ggui.Peek(v); got != "ab" {
+	if got := reactive.Peek(v); got != "ab" {
 		t.Fatalf("after undo value = %q, want ab", got)
 	}
 }
@@ -534,7 +535,7 @@ func TestEnterThatEndsACompositionSeesItsCommit(t *testing.T) {
 		var sent []string
 		w.OnKey(func(ev ggui.KeyEvent) bool {
 			if ev.Key == ggui.KeyEnter {
-				sent = append(sent, ggui.Untrack(value.Get))
+				sent = append(sent, reactive.Peek(value))
 				return true
 			}
 			return false
@@ -548,8 +549,8 @@ func TestEnterThatEndsACompositionSeesItsCommit(t *testing.T) {
 		if !passthrough {
 			want = nil
 		}
-		if !slices.Equal(sent, want) || ggui.Untrack(value.Get) != "안녕하" {
-			t.Errorf("passthrough %v: sent %q, value %q; want %q", passthrough, sent, ggui.Untrack(value.Get), want)
+		if !slices.Equal(sent, want) || reactive.Peek(value) != "안녕하" {
+			t.Errorf("passthrough %v: sent %q, value %q; want %q", passthrough, sent, reactive.Peek(value), want)
 		}
 	}
 }
@@ -561,13 +562,13 @@ func TestOutsideWritesKeepACaretAtTheEnd(t *testing.T) {
 	value := ggui.State("")
 	w, p := focusedInput(t, value)
 	defer p.Close()
-	value.Set("see /tmp/a.png")
+	reactive.Set(value, "see /tmp/a.png")
 	p.Frame()
 	if w.ed.Caret != len("see /tmp/a.png") {
 		t.Fatalf("caret %d after a write into an empty field, want the end", w.ed.Caret)
 	}
 	w.ed.MoveTo(3, false)
-	value.Set("see /tmp/a.png and b")
+	reactive.Set(value, "see /tmp/a.png and b")
 	p.Frame()
 	if w.ed.Caret != 3 {
 		t.Fatalf("caret %d, want it left inside the text", w.ed.Caret)
@@ -588,13 +589,13 @@ func TestPasteOfAnImageGoesToItsHook(t *testing.T) {
 	paste := cmd
 	clip.WriteImage([]byte("png"))
 	p.Type(paste, ggui.KeyV)
-	if string(got) != "png" || ggui.Untrack(value.Get) != "" {
-		t.Fatalf("hook got %q, value %q", got, ggui.Untrack(value.Get))
+	if string(got) != "png" || reactive.Peek(value) != "" {
+		t.Fatalf("hook got %q, value %q", got, reactive.Peek(value))
 	}
 	clip.Write("text")
 	p.Type(paste, ggui.KeyV)
-	if ggui.Untrack(value.Get) != "text" {
-		t.Fatalf("value %q after pasting text", ggui.Untrack(value.Get))
+	if reactive.Peek(value) != "text" {
+		t.Fatalf("value %q after pasting text", reactive.Peek(value))
 	}
 }
 
@@ -638,17 +639,17 @@ func TestTextInputFilterNativeCommitsAndCaret(t *testing.T) {
 		}, s)
 	})
 	e.imeCommit("1a2-3")
-	if v.Get() != "123" || e.ed.Caret != 3 {
-		t.Fatalf("filtered commit %q caret %d", v.Get(), e.ed.Caret)
+	if reactive.Get(v) != "123" || e.ed.Caret != 3 {
+		t.Fatalf("filtered commit %q caret %d", reactive.Get(v), e.ed.Caret)
 	}
 	e.Select(1, 2)
 	e.imeCommit("x9")
-	if v.Get() != "193" || e.ed.Caret != 2 {
+	if reactive.Get(v) != "193" || e.ed.Caret != 2 {
 		t.Fatal("replacement")
 	}
 	e.imeStart, e.imeEnd = 0, 3
 	e.imeReplace("1", "z8", "3")
-	if v.Get() != "183" || e.ed.Caret != 2 {
+	if reactive.Get(v) != "183" || e.ed.Caret != 2 {
 		t.Fatal("IME replace")
 	}
 	e.Layout(ggui.Loose(ggui.Sz(200, 40)), ggui.Env{})
@@ -834,7 +835,7 @@ func TestTextInputIsFoundByPlaceholderThenName(t *testing.T) {
 	if _, ok := p.FindRole(ggui.RoleTextField, "First"); !ok {
 		t.Fatal("a field is not found by its bound name")
 	}
-	name.Set("Second")
+	reactive.Set(name, "Second")
 	if _, ok := p.FindRole(ggui.RoleTextField, "Second"); !ok || !w.HasName() {
 		t.Fatal("the field's name did not follow its binding")
 	}
@@ -849,27 +850,27 @@ func TestTextInputBindDisabledStopsInputAndActions(t *testing.T) {
 	defer p.Close()
 	p.Click(ggui.Pt(195, 5))
 	p.Type(ggui.Mods{}, ggui.KeyBackspace)
-	if w.Focused() || ggui.Untrack(value.Get) != "abc" {
-		t.Fatalf("a disabled field focused %v, value %q; want no focus and no edit", w.Focused(), ggui.Untrack(value.Get))
+	if w.Focused() || reactive.Peek(value) != "abc" {
+		t.Fatalf("a disabled field focused %v, value %q; want no focus and no edit", w.Focused(), reactive.Peek(value))
 	}
 	node, ok := p.Semantics().Find(ggui.RoleTextField, "")
 	if !ok || !node.Disabled {
 		t.Fatalf("a disabled field is described as %+v, want Disabled", node.Node)
 	}
 	p.PerformAction(node.ID, ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "set"})
-	if got := ggui.Untrack(value.Get); got != "abc" {
+	if got := reactive.Peek(value); got != "abc" {
 		t.Fatalf("an assistive action set a disabled field to %q", got)
 	}
 
-	disabled.Set(false)
+	reactive.Set(disabled, false)
 	p.Click(ggui.Pt(195, 5))
 	p.Type(ggui.Mods{}, ggui.KeyBackspace)
-	if got := ggui.Untrack(value.Get); !w.Focused() || got != "ab" {
+	if got := reactive.Peek(value); !w.Focused() || got != "ab" {
 		t.Fatalf("re-enabled field: focused %v, value %q; want focus and \"ab\"", w.Focused(), got)
 	}
 	node, _ = p.Semantics().Find(ggui.RoleTextField, "")
 	p.PerformAction(node.ID, ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "set"})
-	if got := ggui.Untrack(value.Get); got != "set" {
+	if got := reactive.Peek(value); got != "set" {
 		t.Fatalf("ActionSetValue gave %q, want \"set\"", got)
 	}
 }
@@ -883,8 +884,8 @@ func TestTextInputInheritsDisabledFromItsSubtree(t *testing.T) {
 	defer p.Close()
 	p.Click(ggui.Pt(195, 5))
 	p.Type(ggui.Mods{}, ggui.KeyBackspace)
-	if !w.IsDisabled() || w.Focused() || ggui.Untrack(value.Get) != "abc" {
-		t.Fatalf("under InputDisabledKey: disabled %v, focused %v, value %q", w.IsDisabled(), w.Focused(), ggui.Untrack(value.Get))
+	if !w.IsDisabled() || w.Focused() || reactive.Peek(value) != "abc" {
+		t.Fatalf("under InputDisabledKey: disabled %v, focused %v, value %q", w.IsDisabled(), w.Focused(), reactive.Peek(value))
 	}
 }
 
@@ -941,7 +942,7 @@ func TestTextInputKeyKeepsCaretAndFocusWhenMoved(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			input = TextInput(value).Key("query")
-			if moved.Get() {
+			if reactive.Get(moved) {
 				return Column(EmptyBox().Size(10, 40), input)
 			}
 			return Column(input)
@@ -950,10 +951,10 @@ func TestTextInputKeyKeepsCaretAndFocusWhenMoved(t *testing.T) {
 	defer p.Close()
 	p.Click(ggui.Pt(195, 5))
 	p.Key("left", "left")
-	moved.Set(true)
+	reactive.Set(moved, true)
 	p.Frame()
 	p.Key("backspace")
-	if got := ggui.Untrack(value.Get); !input.Focused() || got != "helo" {
+	if got := reactive.Peek(value); !input.Focused() || got != "helo" {
 		t.Fatalf("the moved field: focused %v, value %q; want focus and the caret carried over (\"helo\")", input.Focused(), got)
 	}
 }
@@ -1022,7 +1023,7 @@ func TestTextInputStepsOverWholeGraphemes(t *testing.T) {
 		t.Fatalf("Left put the caret at %d, inside e and its accent", w.ed.Caret)
 	}
 	p.Key("delete")
-	if got := ggui.Untrack(value.Get); got != "a👍🏽" {
+	if got := reactive.Peek(value); got != "a👍🏽" {
 		t.Fatalf("Delete left %q, want the accented e gone whole", got)
 	}
 }
@@ -1042,7 +1043,7 @@ func TestTextInputDeletesByGraphemeOrWord(t *testing.T) {
 	}
 	for _, s := range steps {
 		p.Key(s.chord)
-		if got := ggui.Untrack(value.Get); got != s.want {
+		if got := reactive.Peek(value); got != s.want {
 			t.Fatalf("after %s: value %q, want %q", s.chord, got, s.want)
 		}
 	}
@@ -1069,7 +1070,7 @@ func TestTextInputEscapeReachesAShortcutUnlessItCancelsComposition(t *testing.T)
 	if escapes != 1 || w.composition != "" || f.cancelled != cancelled+1 {
 		t.Fatalf("Escape while composing: shortcut ran %d times, composition %q, cancelled %d more; want it to cancel only", escapes, w.composition, f.cancelled-cancelled)
 	}
-	if got := ggui.Untrack(value.Get); got != "ab" {
+	if got := reactive.Peek(value); got != "ab" {
 		t.Fatalf("a cancelled composition left %q", got)
 	}
 }
@@ -1081,7 +1082,7 @@ func TestTextInputCommitReplacesTheSelection(t *testing.T) {
 	f := w.ime.(*fakeIME)
 	f.commit = "there"
 	p.Move(ggui.Pt(5, 5))
-	if got := ggui.Untrack(value.Get); got != "hello there" || w.ed.Caret != len(got) {
+	if got := reactive.Peek(value); got != "hello there" || w.ed.Caret != len(got) {
 		t.Fatalf("committing over the selection gave %q with the caret at %d", got, w.ed.Caret)
 	}
 }
@@ -1100,7 +1101,7 @@ func TestTextInputBlurConfirmsCompositionAndCommits(t *testing.T) {
 	if w.Focused() {
 		t.Fatal("a click outside the editor left it focused")
 	}
-	if got := ggui.Untrack(value.Get); got != "aㄱ" {
+	if got := reactive.Peek(value); got != "aㄱ" {
 		t.Fatalf("blur left %q, want the composition confirmed into the value", got)
 	}
 	if len(committed) != 1 || committed[0] != "aㄱ" {
@@ -1122,7 +1123,7 @@ func TestTextInputSurroundingTextReplacementKeepsTheRest(t *testing.T) {
 	w.imeSession()
 	// An autocorrect rewrote the text the session was told about.
 	w.imeReplace("the", " cat", "")
-	if got := ggui.Untrack(value.Get); got != "the cat" {
+	if got := reactive.Peek(value); got != "the cat" {
 		t.Fatalf("replacement gave %q", got)
 	}
 	if w.ed.Caret != len("the cat") {
@@ -1143,15 +1144,15 @@ func TestTextInputTypingUndoesAWordAtATime(t *testing.T) {
 	commit("b")
 	p.Advance(time.Second)
 	commit("c")
-	if got := ggui.Untrack(value.Get); got != "abc" {
+	if got := reactive.Peek(value); got != "abc" {
 		t.Fatalf("typed %q, want abc", got)
 	}
 	p.Key("cmd+z")
-	if got := ggui.Untrack(value.Get); got != "ab" {
+	if got := reactive.Peek(value); got != "ab" {
 		t.Fatalf("undo after a pause gave %q, want ab: c was typed a second later", got)
 	}
 	p.Key("cmd+z")
-	if got := ggui.Untrack(value.Get); got != "" {
+	if got := reactive.Peek(value); got != "" {
 		t.Fatalf("undo gave %q, want a and b, typed together, undone at once", got)
 	}
 	changes := 0
@@ -1166,7 +1167,7 @@ func TestTextInputTypingUndoesAWordAtATime(t *testing.T) {
 	if isDarwin {
 		want = ""
 	}
-	if got := ggui.Untrack(value.Get); got != want {
+	if got := reactive.Peek(value); got != want {
 		t.Fatalf("cmd+y gave %q, want %q on this platform", got, want)
 	}
 }
@@ -1180,20 +1181,20 @@ func TestTextInputClipboardKeys(t *testing.T) {
 		t.Fatalf("copy with nothing selected wrote %q", got)
 	}
 	p.Key("cmd+x")
-	if got := ggui.Untrack(value.Get); got != "cut me" {
+	if got := reactive.Peek(value); got != "cut me" {
 		t.Fatalf("cut with nothing selected left %q", got)
 	}
 	p.Key("alt+shift+left", "cmd+x")
-	if got, clip := ggui.Untrack(value.Get), p.Clipboard().Read(); got != "cut " || clip != "me" {
+	if got, clip := reactive.Peek(value), p.Clipboard().Read(); got != "cut " || clip != "me" {
 		t.Fatalf("cut gave value %q, clipboard %q; want \"cut \" and \"me\"", got, clip)
 	}
 	p.Key("home", "cmd+v")
-	if got := ggui.Untrack(value.Get); got != "mecut " || w.ed.Caret != 2 {
+	if got := reactive.Peek(value); got != "mecut " || w.ed.Caret != 2 {
 		t.Fatalf("paste gave %q with the caret at %d, want \"mecut \" at 2", got, w.ed.Caret)
 	}
 	// A key without the command modifier is not a clipboard shortcut.
 	p.Key("alt+v")
-	if got := ggui.Untrack(value.Get); got != "mecut " {
+	if got := reactive.Peek(value); got != "mecut " {
 		t.Fatalf("Alt+V changed the value to %q", got)
 	}
 }
@@ -1207,7 +1208,7 @@ func TestTextInputPasswordIsNeverCopied(t *testing.T) {
 		t.Fatalf("copying a password put %q on the clipboard", got)
 	}
 	p.Key("cmd+x")
-	if got, clip := ggui.Untrack(value.Get), p.Clipboard().Read(); got != "" || clip != "before" {
+	if got, clip := reactive.Peek(value), p.Clipboard().Read(); got != "" || clip != "before" {
 		t.Fatalf("cutting a password left value %q, clipboard %q; want it deleted and not copied", got, clip)
 	}
 }
@@ -1217,12 +1218,12 @@ func TestTextInputMultilinePasteKeepsLineBreaks(t *testing.T) {
 	_, p, value := editorProbe(t, "", func(w *TextInputWidget) { w.Multiline() })
 	p.Clipboard().Write("one\r\ntwo\rthree\nfour")
 	p.Key("cmd+v")
-	if got := ggui.Untrack(value.Get); got != "one\ntwo\nthree\nfour" {
+	if got := reactive.Peek(value); got != "one\ntwo\nthree\nfour" {
 		t.Fatalf("paste gave %q, want every CRLF and CR turned into a line feed", got)
 	}
 	// Meta+Up and Down reach the ends of the text: the macOS form.
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyArrowUp)
-	if got := ggui.Untrack(value.Get); got != "one\ntwo\nthree\nfour" {
+	if got := reactive.Peek(value); got != "one\ntwo\nthree\nfour" {
 		t.Fatalf("Meta+Up edited the text: %q", got)
 	}
 }
@@ -1259,7 +1260,7 @@ func TestTextInputWordKeysWithCtrl(t *testing.T) {
 		t.Fatalf("Ctrl+Left put the caret at %d, want the start of the last word", w.ed.Caret)
 	}
 	p.Type(ggui.Mods{Ctrl: true}, ggui.KeyBackspace)
-	if got := ggui.Untrack(value.Get); got != "hello world" {
+	if got := reactive.Peek(value); got != "hello world" {
 		t.Fatalf("Ctrl+Backspace left %q, want the word before the caret gone", got)
 	}
 }
@@ -1291,7 +1292,7 @@ func TestTextInputMetaArrowsKeepToTheLine(t *testing.T) {
 	if sel, _ := selection(w); sel != "two" {
 		t.Fatalf("Shift+Meta+Right selected %q, want the line", sel)
 	}
-	if got := ggui.Untrack(value.Get); got != "one\ntwo\nthree" {
+	if got := reactive.Peek(value); got != "one\ntwo\nthree" {
 		t.Fatalf("moving edited the text: %q", got)
 	}
 }
@@ -1305,22 +1306,22 @@ func TestTextInputMetaDeletesKeepToTheLine(t *testing.T) {
 	w, p, value := editorProbe(t, "one\ntwo three\nfour", func(w *TextInputWidget) { w.Multiline() })
 	w.Select(len("one\ntwo "), len("one\ntwo "))
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
-	if got := ggui.Untrack(value.Get); got != "one\nthree\nfour" {
+	if got := reactive.Peek(value); got != "one\nthree\nfour" {
 		t.Fatalf("Meta+Backspace left %q, want the line before the caret gone", got)
 	}
 	if _, caret := selection(w); caret != len("one\n") {
 		t.Fatalf("Meta+Backspace put the caret at %d, want the start of the line, %d", caret, len("one\n"))
 	}
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
-	if got := ggui.Untrack(value.Get); got != "one\nthree\nfour" {
+	if got := reactive.Peek(value); got != "one\nthree\nfour" {
 		t.Fatalf("Meta+Backspace at the start of a line left %q, want the line break kept", got)
 	}
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
-	if got := ggui.Untrack(value.Get); got != "one\n\nfour" {
+	if got := reactive.Peek(value); got != "one\n\nfour" {
 		t.Fatalf("Meta+Delete left %q, want the line after the caret gone", got)
 	}
 	p.Key("cmd+z")
-	if got := ggui.Untrack(value.Get); got != "one\nthree\nfour" {
+	if got := reactive.Peek(value); got != "one\nthree\nfour" {
 		t.Fatalf("undo left %q, want the line back in one step", got)
 	}
 	if sel, c := selection(w); sel != "" || c != len("one\n") {
@@ -1328,12 +1329,12 @@ func TestTextInputMetaDeletesKeepToTheLine(t *testing.T) {
 	}
 	w.Select(len("one\nth"), len("one\nthre"))
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
-	if got := ggui.Untrack(value.Get); got != "one\nthe\nfour" {
+	if got := reactive.Peek(value); got != "one\nthe\nfour" {
 		t.Fatalf("Meta+Backspace over a selection left %q, want only the selection gone", got)
 	}
 	w.Select(len("one\nt"), len("one\nthe"))
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
-	if got := ggui.Untrack(value.Get); got != "one\nt\nfour" {
+	if got := reactive.Peek(value); got != "one\nt\nfour" {
 		t.Fatalf("Meta+Delete over a selection left %q, want only the selection gone", got)
 	}
 }
@@ -1350,7 +1351,7 @@ func TestTextInputMetaDeletesInASingleLine(t *testing.T) {
 	p.Click(ggui.Pt(4, 4))
 	w.Select(len("hello big "), len("hello big "))
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
-	if got := ggui.Untrack(value.Get); got != "world" {
+	if got := reactive.Peek(value); got != "world" {
 		t.Fatalf("Meta+Backspace left %q, want the text before the caret gone", got)
 	}
 	p.Key("cmd+z")
@@ -1358,12 +1359,12 @@ func TestTextInputMetaDeletesInASingleLine(t *testing.T) {
 		t.Fatalf("undo after Meta+Backspace left selection %q at caret %d, want empty at %d", sel, c, len("hello big "))
 	}
 	p.Text("X")
-	if got := ggui.Untrack(value.Get); got != "hello big Xworld" {
+	if got := reactive.Peek(value); got != "hello big Xworld" {
 		t.Fatalf("typing after undo of Meta+Backspace gave %q, want \"hello big Xworld\"", got)
 	}
 	w.Select(len("hello big "), len("hello big "))
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
-	if got := ggui.Untrack(value.Get); got != "hello big " {
+	if got := reactive.Peek(value); got != "hello big " {
 		t.Fatalf("Meta+Delete left %q, want the text after the caret gone", got)
 	}
 	p.Key("cmd+z")
@@ -1371,7 +1372,7 @@ func TestTextInputMetaDeletesInASingleLine(t *testing.T) {
 		t.Fatalf("undo after Meta+Delete left selection %q at caret %d, want empty at %d", sel, c, len("hello big "))
 	}
 	p.Text("Y")
-	if got := ggui.Untrack(value.Get); got != "hello big YXworld" {
+	if got := reactive.Peek(value); got != "hello big YXworld" {
 		t.Fatalf("typing after undo of Meta+Delete gave %q, want \"hello big YXworld\"", got)
 	}
 }
@@ -1416,7 +1417,7 @@ func TestTextInputMetaDeleteDoesNotDeleteBackwardOnWrappedSpaces(t *testing.T) {
 			p.Click(ggui.Pt(4, 4))
 			w.Select(tc.caret, tc.caret)
 			p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
-			if got := ggui.Untrack(value.Get); got != tc.text {
+			if got := reactive.Peek(value); got != tc.text {
 				t.Fatalf("Meta+Delete at wrapped trailing space %d mutated %q -> %q", tc.caret, tc.text, got)
 			}
 			if _, caret := selection(w); caret != tc.caret {
@@ -1435,7 +1436,7 @@ func TestTextInputMetaDeleteDoesNotDeleteBackwardOnWrappedSpaces(t *testing.T) {
 	p.Click(ggui.Pt(4, 4))
 	w.Select(len(text)-4, len(text)) // "dog "
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
-	if got := ggui.Untrack(value.Get); got != text[:len(text)-4] {
+	if got := reactive.Peek(value); got != text[:len(text)-4] {
 		t.Fatalf("Meta+Delete over trailing-space selection gave %q, want %q", got, text[:len(text)-4])
 	}
 }
@@ -1449,12 +1450,12 @@ func TestTextInputMetaDeleteNoOpSkipsFilter(t *testing.T) {
 	})
 	w.Select(len("one!\n"), len("one!\n"))
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
-	if got := ggui.Untrack(value.Get); got != "one!\ntwo" {
+	if got := reactive.Peek(value); got != "one!\ntwo" {
 		t.Fatalf("no-op Meta+Backspace ran filter: got %q, want \"one!\\ntwo\"", got)
 	}
 	w.Select(len("one!"), len("one!"))
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
-	if got := ggui.Untrack(value.Get); got != "one!\ntwo" {
+	if got := reactive.Peek(value); got != "one!\ntwo" {
 		t.Fatalf("no-op Meta+Delete ran filter: got %q, want \"one!\\ntwo\"", got)
 	}
 }
@@ -1908,8 +1909,8 @@ func TestEmojiPointerCaretAndBackspace(t *testing.T) {
 			w.rect = ggui.Rct(ggui.Point{}, ggui.Sz(300, 30))
 			w.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerDown, Button: ggui.MouseButtonLeft, Pos: ggui.Pt(299, 10)})
 			w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyBackspace})
-			if ggui.Untrack(value.Get) != "" {
-				t.Fatalf("backspace left emoji fragments: %q", ggui.Untrack(value.Get))
+			if reactive.Peek(value) != "" {
+				t.Fatalf("backspace left emoji fragments: %q", reactive.Peek(value))
 			}
 		})
 	}
@@ -2079,7 +2080,7 @@ func TestCachedTextInputFollowsSignal(t *testing.T) {
 	in := TextInput(v)
 	p := ggui.NewProbe(ggui.Cached(in), ggui.Sz(200, 30))
 	p.Frame()
-	v.Set("bbbbbbbb")
+	reactive.Set(v, "bbbbbbbb")
 	p.Frame()
 	p.Frame()
 	if in.ed.Text != "bbbbbbbb" {
@@ -2452,7 +2453,7 @@ func TestTextInputReplaceCompositionWithoutPrematureSignalWrite(t *testing.T) {
 
 	// Replace committed "ㅁ" before caret with marked preedit "매".
 	w.imeReplaceComposition("가", "매", "다", len("매"))
-	if got := val.Get(); got != "가ㅁ다" {
+	if got := reactive.Get(val); got != "가ㅁ다" {
 		t.Fatalf("signal mutated during uncommitted ReplaceComposition: %q, want \"가ㅁ다\"", got)
 	}
 	if len(changes) != 0 {
@@ -2467,7 +2468,7 @@ func TestTextInputReplaceCompositionWithoutPrematureSignalWrite(t *testing.T) {
 	// replaces the selected "ㅁ" atomically in one edit.
 	w.imeCommit("맥")
 	w.imeComposition("", 0)
-	if got := val.Get(); got != "가맥다" {
+	if got := reactive.Get(val); got != "가맥다" {
 		t.Fatalf("after commit val = %q, want \"가맥다\"", got)
 	}
 	if !slices.Equal(changes, []string{"가맥다"}) {
@@ -2486,7 +2487,7 @@ func TestTextInputBackspaceRebasesWithoutConfirmingWhenNotComposing(t *testing.T
 	// Backspace while NOT composing must keep the session alive (no Confirm)
 	// and immediately rebase the surrounding text for the OS IME.
 	w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyBackspace})
-	if got := val.Get(); got != "안녕하세" {
+	if got := reactive.Get(val); got != "안녕하세" {
 		t.Fatalf("after Backspace val = %q, want \"안녕하세\"", got)
 	}
 	if f.confirmed != 0 {
@@ -2522,14 +2523,14 @@ func TestTextInputReplaceCompositionClearedByBackspaceDeletesReplacedSpan(t *tes
 
 	// Replace committed "글" with marked preedit "그".
 	w.imeReplaceComposition("한", "그", "다", len("그"))
-	if got := val.Get(); got != "한글다" {
+	if got := reactive.Get(val); got != "한글다" {
 		t.Fatalf("signal mutated before commit: %q", got)
 	}
 
 	// Backspace clears marked preedit to empty: the replaced "글" must be
 	// deleted rather than left highlighted in ed.Text.
 	w.imeComposition("", 0)
-	if got := val.Get(); got != "한다" {
+	if got := reactive.Get(val); got != "한다" {
 		t.Fatalf("after clearing replaced composition val = %q, want \"한다\"", got)
 	}
 	if w.ed.HasSelection() {
@@ -2540,7 +2541,7 @@ func TestTextInputReplaceCompositionClearedByBackspaceDeletesReplacedSpan(t *tes
 	w.ed.MoveTo(len("한"), false)
 	w.imeSession()
 	w.imeReplaceComposition("", "", "다", 0)
-	if got := val.Get(); got != "다" {
+	if got := reactive.Get(val); got != "다" {
 		t.Fatalf("after empty imeReplaceComposition val = %q, want \"다\"", got)
 	}
 	if w.ed.HasSelection() {
@@ -2548,13 +2549,13 @@ func TestTextInputReplaceCompositionClearedByBackspaceDeletesReplacedSpan(t *tes
 	}
 
 	// Escape while holding a replaced composition restores original text.
-	val.Set("가나다")
+	reactive.Set(val, "가나다")
 	w.ed.SetText("가나다")
 	w.ed.MoveTo(len("가나"), false)
 	w.imeSession()
 	w.imeReplaceComposition("가", "너", "다", len("너"))
 	w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyEscape})
-	if got := val.Get(); got != "가나다" {
+	if got := reactive.Get(val); got != "가나다" {
 		t.Fatalf("Escape deleted replaced span: val = %q, want \"가나다\"", got)
 	}
 }
@@ -2567,7 +2568,7 @@ func TestTextInputSubmitAndExternalClearResetIMESession(t *testing.T) {
 	var sent []string
 	w := TextInput(val).OnSubmit(func(s string) {
 		sent = append(sent, s)
-		val.Set("")
+		reactive.Set(val, "")
 	})
 	p := ggui.NewProbe(w, ggui.Sz(200, 40))
 	p.Click(ggui.Pt(10, 10))
@@ -2577,7 +2578,7 @@ func TestTextInputSubmitAndExternalClearResetIMESession(t *testing.T) {
 	if !slices.Equal(sent, []string{"전송되고 글자가 남는케이스"}) {
 		t.Fatalf("sent = %v, want [\"전송되고 글자가 남는케이스\"]", sent)
 	}
-	if got := val.Get(); got != "" {
+	if got := reactive.Get(val); got != "" {
 		t.Fatalf("after submit val = %q, want empty", got)
 	}
 	if got := w.EditingState().Text; got != "" {
@@ -2594,7 +2595,7 @@ func TestTextInputSubmitAndExternalClearResetIMESession(t *testing.T) {
 	val2 := ggui.State("채팅 메시지")
 	w2 := TextInput(val2).Multiline().OnKey(func(ev ggui.KeyEvent) bool {
 		if ev.Key == ggui.KeyEnter && !ev.Mods.Shift {
-			val2.Set("")
+			reactive.Set(val2, "")
 			return true
 		}
 		return false
@@ -2604,7 +2605,7 @@ func TestTextInputSubmitAndExternalClearResetIMESession(t *testing.T) {
 	f2 := w2.ime.(*fakeIME)
 	cancelledBefore := f2.cancelled
 	p2.Type(ggui.Mods{}, ggui.KeyEnter)
-	if got := val2.Get(); got != "" {
+	if got := reactive.Get(val2); got != "" {
 		t.Fatalf("after OnKey Enter val2 = %q, want empty", got)
 	}
 	if f2.cancelled != cancelledBefore+1 {
@@ -2619,7 +2620,7 @@ func TestTextInputSubmitAndExternalClearResetIMESession(t *testing.T) {
 	f3 := w3.ime.(*fakeIME)
 	cancelledBefore = f3.cancelled
 	p3.Type(ggui.Mods{}, ggui.KeyBackspace)
-	if got := val3.Get(); got != "" {
+	if got := reactive.Get(val3); got != "" {
 		t.Fatalf("after Backspace val3 = %q, want empty", got)
 	}
 	if f3.cancelled != cancelledBefore {
@@ -2639,7 +2640,7 @@ func TestTextInputReplaceCompositionAtomicUndoAndCancelPreservesText(t *testing.
 	w.imeReplaceComposition("가", "매", "다", len("매"))
 	w.imeCommit("맥")
 	w.imeComposition("", 0)
-	if got := val.Get(); got != "가맥다" {
+	if got := reactive.Get(val); got != "가맥다" {
 		t.Fatalf("after commit val = %q, want 가맥다", got)
 	}
 	if !slices.Equal(changes, []string{"가맥다"}) {
@@ -2657,13 +2658,13 @@ func TestTextInputReplaceCompositionAtomicUndoAndCancelPreservesText(t *testing.
 	}
 
 	// CancelComposition preserves original text and collapses selection.
-	val.Set("가나다")
+	reactive.Set(val, "가나다")
 	w.ed.SetText("가나다")
 	w.ed.MoveTo(len("가나"), false)
 	w.imeSession()
 	w.imeReplaceComposition("가", "너", "다", len("너"))
 	w.imeCancelComposition()
-	if got := val.Get(); got != "가나다" {
+	if got := reactive.Get(val); got != "가나다" {
 		t.Fatalf("after CancelComposition val = %q, want 가나다", got)
 	}
 	if w.ed.Text != "가나다" || w.ed.HasSelection() || w.composition != "" {
@@ -2677,7 +2678,7 @@ func TestTextInputSameFrameSubmitClearThenCommitSyncsBinding(t *testing.T) {
 	var submitted []string
 	w := TextInput(val).OnSubmit(func(s string) {
 		submitted = append(submitted, s)
-		val.Set("")
+		reactive.Set(val, "")
 	})
 	p := ggui.NewProbe(w, ggui.Sz(200, 40))
 	p.Click(ggui.Pt(10, 10))
@@ -2691,7 +2692,7 @@ func TestTextInputSameFrameSubmitClearThenCommitSyncsBinding(t *testing.T) {
 	if !slices.Equal(submitted, []string{"전송"}) {
 		t.Fatalf("submitted = %v, want [전송]", submitted)
 	}
-	if got := val.Get(); got != "나" {
+	if got := reactive.Get(val); got != "나" {
 		t.Fatalf("val = %q, want 나", got)
 	}
 	if got := w.EditingState().Text; got != "나" {
@@ -2744,7 +2745,7 @@ func (c *fakeCommitterBinding) Revert() bool {
 	if !c.can {
 		return false
 	}
-	c.StateValue.Set(c.reverted)
+	reactive.Set(c.StateValue, c.reverted)
 	return true
 }
 
@@ -2813,7 +2814,7 @@ func TestTextInputAppOriginContextPushAudit(t *testing.T) {
 	}
 	// Changed text while unfocused does not push Rebase.
 	newW.inter.Focused = false
-	val4.Set("changed")
+	reactive.Set(val4, "changed")
 	newW2 := TextInput(val4)
 	newW2.Adopt(newW)
 	if len(f4.rebased) != rebasedBefore {
@@ -2823,7 +2824,7 @@ func TestTextInputAppOriginContextPushAudit(t *testing.T) {
 	newW2.inter.Focused = true
 	// Exercise a caret inside the text. A caret at the end follows the write.
 	newW2.ed.MoveTo(4, false)
-	val4.Set("updated")
+	reactive.Set(val4, "updated")
 	newW3 := TextInput(val4)
 	newW3.Adopt(newW2)
 	if len(f4.rebased) != rebasedBefore+1 {
@@ -2842,12 +2843,12 @@ func TestEditingStateHasAWriteNotTakenInYet(t *testing.T) {
 	w := TextInput(val)
 	p := ggui.NewProbe(w, ggui.Sz(200, 20))
 	p.Click(ggui.Pt(10, 10))
-	val.Set("ㅌㄱ")
+	reactive.Set(val, "ㅌㄱ")
 	p.Frame()
 
 	var during, painted TextInputState
 	p.Post(func() {
-		val.Set("ㅌ")
+		reactive.Set(val, "ㅌ")
 		during = w.EditingState()
 	})
 	p.Frame()

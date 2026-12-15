@@ -68,11 +68,11 @@ func newModel() *model {
 		}
 		return team
 	})
-	m.Visible = ggui.Derived(func(ggui.Read) []task {
-		query := strings.ToLower(strings.TrimSpace(m.Query.Get()))
-		filter := m.Filter.Get()
+	m.Visible = ggui.Derived(func(r ggui.Read) []task {
+		query := strings.ToLower(strings.TrimSpace(r.Get(m.Query)))
+		filter := r.Get(m.Filter)
 		var visible []task
-		for _, item := range m.Tasks.Get() {
+		for _, item := range r.Get(m.Tasks) {
 			matches := strings.Contains(strings.ToLower(item.Title+" "+item.Assignee), query)
 			if matches && (filter == "All" || item.Status == filter) {
 				visible = append(visible, item)
@@ -109,20 +109,24 @@ func newModel() *model {
 }
 
 func (m *model) create() {
-	m.Draft.Set(task{Assignee: "Ada", Status: "Planned"})
-	m.Editing.Set(true)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Draft, task{Assignee: "Ada", Status: "Planned"})
+		u.Set(m.Editing, true)
+	})
 }
 
 func (m *model) edit() {
-	if item, ok := m.find(ggui.Peek(m.Selected)); ok {
-		m.Draft.Set(item)
-		m.Editing.Set(true)
-	}
+	ggui.RunAction(func(u ggui.UI) {
+		if item, ok := m.find(u, u.Peek(m.Selected)); ok {
+			u.Set(m.Draft, item)
+			u.Set(m.Editing, true)
+		}
+	})
 }
 
 // find is the task with the given ID, read outside any tracking scope.
-func (m *model) find(id int) (task, bool) {
-	return findTask(ggui.Peek(m.Tasks), id)
+func (m *model) find(u ggui.UI, id int) (task, bool) {
+	return findTask(u.Peek(m.Tasks), id)
 }
 
 func findTask(tasks []task, id int) (task, bool) {
@@ -133,51 +137,61 @@ func findTask(tasks []task, id int) (task, bool) {
 	return tasks[i], true
 }
 
-func (m *model) save() bool {
-	if ggui.Peek(m.Validation) != "" {
+func (m *model) save() (ok bool) {
+	ggui.RunAction(func(u ggui.UI) { ok = m.saveTask(u) })
+	return ok
+}
+func (m *model) saveTask(u ggui.UI) bool {
+	if u.Peek(m.Validation) != "" {
 		return false
 	}
-	item := ggui.Peek(m.Draft)
+	item := u.Peek(m.Draft)
 	item.Title = strings.TrimSpace(item.Title)
 	if item.ID == 0 {
 		item.ID = m.nextID
 		m.nextID++
-		ggui.Append(m.Tasks, item)
+		u.Append(m.Tasks, item)
 	} else {
-		tasks := slices.Clone(ggui.Peek(m.Tasks))
+		tasks := slices.Clone(u.Peek(m.Tasks))
 		index := slices.IndexFunc(tasks, func(existing task) bool { return existing.ID == item.ID })
 		if index < 0 {
 			return false
 		}
 		tasks[index] = item
-		m.Tasks.Set(tasks)
+		u.Set(m.Tasks, tasks)
 	}
-	m.Selected.Set(item.ID)
-	m.Editing.Set(false)
+	u.Set(m.Selected, item.ID)
+	u.Set(m.Editing, false)
 	m.record("Saved " + item.Title)
 	return true
 }
 
 func (m *model) askDelete() {
-	id := ggui.Peek(m.Selected)
-	if _, ok := m.find(id); ok {
-		m.pendingID = id // confirmation applies to this task, even if selection changes
-		m.Confirm.Set(true)
-	}
+	ggui.RunAction(func(u ggui.UI) {
+		id := u.Peek(m.Selected)
+		if _, ok := m.find(u, id); ok {
+			m.pendingID = id // confirmation applies to this task, even if selection changes
+			u.Set(m.Confirm, true)
+		}
+	})
 }
 
 func (m *model) delete() {
-	ggui.Remove(m.Tasks, func(item task) bool { return item.ID == m.pendingID })
-	if ggui.Peek(m.Selected) == m.pendingID {
-		m.Selected.Set(0)
-	}
-	m.record(fmt.Sprintf("Deleted task #%d", m.pendingID))
-	m.pendingID = 0
+	ggui.RunAction(func(u ggui.UI) {
+		u.Remove(m.Tasks, func(item task) bool { return item.ID == m.pendingID })
+		if u.Peek(m.Selected) == m.pendingID {
+			u.Set(m.Selected, 0)
+		}
+		m.record(fmt.Sprintf("Deleted task #%d", m.pendingID))
+		m.pendingID = 0
+	})
 }
 
 func (m *model) record(message string) {
-	m.Activity.Update(func(previous []string) []string {
-		entries := append([]string{message}, previous...)
-		return entries[:min(len(entries), 8)]
+	ggui.RunAction(func(u ggui.UI) {
+		u.Update(m.Activity, func(previous []string) []string {
+			entries := append([]string{message}, previous...)
+			return entries[:min(len(entries), 8)]
+		})
 	})
 }

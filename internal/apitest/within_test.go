@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -48,7 +49,7 @@ func TestWithinDoesNotHearAPressOnAPopupItOpened(t *testing.T) {
 	downs, picked := 0, 0
 	open := ggui.State(false)
 	menu := widget.Popup(
-		ui.Button("Run", func(ggui.UI) { open.Set(true) }),
+		ui.Button("Run", func(ggui.UI) { reactive.Set(open, true) }),
 		ui.Button("Pick", func(ggui.UI) { picked++ }),
 	).BindOpen(open).Modal(false)
 	pane := widget.Within(widget.Column(menu, widget.EmptyBox().Size(200, 150))).
@@ -57,8 +58,8 @@ func TestWithinDoesNotHearAPressOnAPopupItOpened(t *testing.T) {
 	defer p.Close()
 	p.Tap("Run")
 	p.Frame()
-	if !open.Get() || downs != 1 {
-		t.Fatalf("open %v, downs %d after Run", open.Get(), downs)
+	if !reactive.Get(open) || downs != 1 {
+		t.Fatalf("open %v, downs %d after Run", reactive.Get(open), downs)
 	}
 	pick, ok := p.FindRole(ggui.RoleButton, "Pick")
 	if !ok {
@@ -87,7 +88,7 @@ func TestWithinShowsAButtonOnHoverOrFocus(t *testing.T) {
 	tab := widget.Within(widget.Row(
 		widget.EmptyBox().Size(80, 24),
 		widget.Opacity(ui.Button("Close", func(ggui.UI) { closed++ }), 0).BindOpacity(shown),
-	)).OnHover(hover.Set).OnFocus(focus.Set)
+	)).OnHover(func(v bool) { reactive.Set(hover, v) }).OnFocus(func(v bool) { reactive.Set(focus, v) })
 	p := ggui.NewProbe(widget.Column(tab, ui.Button("Other", func(ggui.UI) {})).Align(widget.AlignStart), ggui.Sz(300, 120))
 	defer p.Close()
 	if _, ok := p.Semantics().Find(ggui.RoleButton, "Close"); !ok {
@@ -95,21 +96,21 @@ func TestWithinShowsAButtonOnHoverOrFocus(t *testing.T) {
 	}
 	x, _ := p.FindRole(ggui.RoleButton, "Close")
 	p.Move(ggui.Pt(10, 10))
-	if !hover.Get() || shown.Get() != 1 {
-		t.Fatalf("over the tab: hover %v, shown %v", hover.Get(), shown.Get())
+	if !reactive.Get(hover) || reactive.Get(shown) != 1 {
+		t.Fatalf("over the tab: hover %v, shown %v", reactive.Get(hover), reactive.Get(shown))
 	}
 	p.Move(x.Center())
 	p.Click(x.Center())
-	if closed != 1 || !hover.Get() {
-		t.Fatalf("closed %d, hover %v over the close button", closed, hover.Get())
+	if closed != 1 || !reactive.Get(hover) {
+		t.Fatalf("closed %d, hover %v over the close button", closed, reactive.Get(hover))
 	}
 	p.Move(ggui.Pt(290, 110))
 	p.Tap("Other")
-	if hover.Get() || focus.Get() || shown.Get() != 0 {
-		t.Fatalf("away: hover %v, focus %v, shown %v", hover.Get(), focus.Get(), shown.Get())
+	if reactive.Get(hover) || reactive.Get(focus) || reactive.Get(shown) != 0 {
+		t.Fatalf("away: hover %v, focus %v, shown %v", reactive.Get(hover), reactive.Get(focus), reactive.Get(shown))
 	}
 	p.Key("tab") // round to the close button
-	if !focus.Get() || shown.Get() != 1 {
-		t.Fatalf("tabbed in: focus %v, shown %v", focus.Get(), shown.Get())
+	if !reactive.Get(focus) || reactive.Get(shown) != 1 {
+		t.Fatalf("tabbed in: focus %v, shown %v", reactive.Get(focus), reactive.Get(shown))
 	}
 }

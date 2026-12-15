@@ -15,13 +15,13 @@ import (
 
 // These previews keep transcript and questionnaire instances alive while the
 // gallery filters or theme change. No network or file access is needed.
-func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget {
+func newChatPreviews(b ggui.Build) func(*theme.Theme) []ggui.Widget {
 	upload := ggui.State(chat.AttachmentIdle)
 	states := []chat.AttachmentState{chat.AttachmentIdle, chat.AttachmentUploading, chat.AttachmentProcessing, chat.AttachmentError, chat.AttachmentDone}
 	files := ggui.State([]string{"brief.pdf", "customers.csv", "renderer.go"})
 	attachmentAction := ggui.State("Open a file preview or remove an attachment.")
-	thumb, desk, office := chatImage("workspace.jpg"), chatImage("desk.jpg"), chatImage("office.jpg")
-	you, oliver := chatImage("avatar-you.png"), chatImage("avatar-oliver.png")
+	thumb, desk, office := chatImage(b, "workspace.jpg"), chatImage(b, "desk.jpg"), chatImage(b, "office.jpg")
+	you, oliver := chatImage(b, "avatar-you.png"), chatImage(b, "avatar-oliver.png")
 	variants := ggui.State(false)
 	attachmentVariants := ggui.State(false)
 	showUpload, showSource := ggui.State(true), ggui.State(true)
@@ -97,51 +97,56 @@ func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget
 			},
 		},
 	).Shortcuts(chat.QuestionLetters).SubmitLabel("Save answers").OnSubmit(func(a chat.QuestionAnswers) {
-		submission.Set(fmt.Sprintf("Saved %d answers. Audience: %s", len(a), a["context"].Text))
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(submission, fmt.Sprintf("Saved %d answers. Audience: %s", len(a), a["context"].Text))
+		})
 	})
 
-	return func() []ggui.Widget {
-		t := activeTheme.Get()
+	return func(t *theme.Theme) []ggui.Widget {
 		return []ggui.Widget{
 			preview("Attachment", widget.Column(
 				chatSurface(t, widget.Column(
 					chat.AttachmentGroup(
-						chat.Attachment("workspace.png", "PNG · 820 KB").Image(thumb, "Workspace").Vertical().Trigger("Preview workspace", func() { attachmentAction.Set("Preview opened: workspace.png") }),
+						chat.Attachment("workspace.png", "PNG · 820 KB").Image(thumb, "Workspace").Vertical().Trigger("Preview workspace", func() { ggui.RunAction(ggui.SetTo(attachmentAction, "Preview opened: workspace.png")) }),
 						chat.Attachment("desk-reference.jpg", "JPG · 1.1 MB").Image(desk, "Desk").Vertical(),
 						chat.Attachment("office-reference.jpg", "JPG · 940 KB").Image(office, "Office").Vertical(),
 					).Name("Image attachments"),
 					ggui.If(showUpload, func() ggui.Widget {
 						return chat.Attachment("sales-dashboard.pdf", "Uploading · 64%").Media(ui.Spinner().Size(16)).State(chat.AttachmentUploading).
 							Actions(chat.AttachmentAction("Cancel upload", ui.Icon(icons.Close), func() {
-								showUpload.Set(false)
-								attachmentAction.Set("Upload cancelled.")
+								ggui.RunAction(func(u ggui.UI) {
+									u.Set(showUpload, false)
+									u.Set(attachmentAction, "Upload cancelled.")
+								})
 							}))
 					}),
 					ggui.If(showSource, func() ggui.Widget {
 						return chat.Attachment("message-renderer.tsx", "TypeScript · 12 KB").Media(ui.Icon(icons.File)).
 							Actions(chat.AttachmentAction("Remove source attachment", ui.Icon(icons.Close), func() {
-								showSource.Set(false)
-								attachmentAction.Set("Source attachment removed.")
+								ggui.RunAction(func(u ggui.UI) {
+									u.Set(showSource, false)
+									u.Set(attachmentAction, "Source attachment removed.")
+								})
 							}))
 					}),
 				).Gap(12).Stretch()),
 				ui.Select(upload).Options(states).Name("Upload state"),
 				chat.Attachment("design-system.zip", "Choose an upload state above").Media(widget.Text("ZIP").Size(11)).BindState(upload).
-					Actions(chat.AttachmentAction("Retry upload", widget.Text("↻"), func() { upload.Set(chat.AttachmentUploading) })),
+					Actions(chat.AttachmentAction("Retry upload", widget.Text("↻"), func() { ggui.RunAction(ggui.SetTo(upload, chat.AttachmentUploading)) })),
 				ggui.View(files, func(names []string) *chat.AttachmentGroupWidget {
 					cards := []*chat.AttachmentWidget{}
 					for _, name := range names {
 						cards = append(cards, chat.Attachment(name, "Ready to upload").State(chat.AttachmentIdle).Width(180).Media(ui.Icon(icons.File)).
-							Trigger("Preview "+name, func() { attachmentAction.Set("Preview opened: " + name) }).
-							Actions(chat.AttachmentAction("Remove "+name, ui.Icon(icons.Close), func() { ggui.Remove(files, func(v string) bool { return v == name }) })))
+							Trigger("Preview "+name, func() { ggui.RunAction(ggui.SetTo(attachmentAction, "Preview opened: "+name)) }).
+							Actions(chat.AttachmentAction("Remove "+name, ui.Icon(icons.Close), func() { ggui.RunAction(func(u ggui.UI) { u.Remove(files, func(v string) bool { return v == name }) }) })))
 					}
 					return chat.AttachmentGroup(cards...).Name("Attached files")
 				}),
 				ui.CaptionOf(attachmentAction),
-				ui.Button("Restore attachments", func(ggui.UI) {
-					showUpload.Set(true)
-					showSource.Set(true)
-					files.Set([]string{"brief.pdf", "customers.csv", "renderer.go"})
+				ui.Button("Restore attachments", func(u ggui.UI) {
+					u.Set(showUpload, true)
+					u.Set(showSource, true)
+					u.Set(files, []string{"brief.pdf", "customers.csv", "renderer.go"})
 				}).Outline(),
 				ui.Collapsible(attachmentVariants, "Attachment sizes", widget.Wrap(
 					chat.Attachment("Default", "PDF · 2.4 MB"),
@@ -162,10 +167,10 @@ func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget
 				ui.Collapsible(variants, "More bubble variants", widget.Column(
 					chat.Bubble(widget.Text("Secondary conversation surface.")).Secondary(),
 					chat.Bubble(widget.Text("A subtle primary tint.")).Tinted(),
-					chat.Bubble(widget.Text("Choose this suggestion")).Outline().Action("Choose suggestion", func() { bubbleAction.Set("Suggestion selected.") }),
+					chat.Bubble(widget.Text("Choose this suggestion")).Outline().Action("Choose suggestion", func() { ggui.RunAction(ggui.SetTo(bubbleAction, "Suggestion selected.")) }),
 					chat.Bubble(widget.Text("Upload failed. Please retry.")).Destructive(),
 					chat.Bubble(widget.Text("Ghost content uses the full width.")).Ghost(),
-					chat.Bubble(ui.Collapsible(expanded, "Show more", widget.Text("Long content keeps its state."))).Secondary().Reactions(ui.ButtonWith(widget.Textf("Like · %d", reaction), func(ggui.UI) { ggui.Add(reaction, 1) }).Name("Like bubble").Ghost().Pad(2, 6)),
+					chat.Bubble(ui.Collapsible(expanded, "Show more", widget.Text("Long content keeps its state."))).Secondary().Reactions(ui.ButtonWith(widget.Textf("Like · %d", reaction), ggui.AddBy(reaction, 1)).Name("Like bubble").Ghost().Pad(2, 6)),
 					widget.Padding(ui.CaptionOf(bubbleAction), 16, 0, 0, 0),
 				).Gap(16).Stretch()),
 			).Gap(16).Stretch()),
@@ -183,22 +188,22 @@ func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget
 				chatSurface(t, widget.Column(
 					chat.Message(chat.Bubble(widget.Text("How do I show a streaming reply?")).End()).End(),
 					chat.Message(chat.Bubble(ui.Markdown("").BindContent(mdShown).BindStreaming(mdStreaming).
-						OnLink(func(url string) { mdNote.Set("Link tapped: " + url) })).Ghost()),
+						OnLink(func(url string) { ggui.RunAction(ggui.SetTo(mdNote, "Link tapped: "+url)) })).Ghost()),
 				).Gap(24).Stretch(), 448),
 				widget.Wrap(
-					ui.Button("Stream a piece", func(ggui.UI) {
+					ui.Button("Stream a piece", func(u ggui.UI) {
 						if mdAt == len(mdPieces) {
 							mdAt = 0
-							mdShown.Set("")
+							u.Set(mdShown, "")
 						}
-						mdShown.Set(ggui.Peek(mdShown) + mdPieces[mdAt])
+						u.Set(mdShown, u.Peek(mdShown)+mdPieces[mdAt])
 						mdAt++
-						mdStreaming.Set(mdAt < len(mdPieces))
+						u.Set(mdStreaming, mdAt < len(mdPieces))
 					}),
-					ui.Button("Show it all", func(ggui.UI) {
+					ui.Button("Show it all", func(u ggui.UI) {
 						mdAt = len(mdPieces)
-						mdShown.Set(markdownReply)
-						mdStreaming.Set(false)
+						u.Set(mdShown, markdownReply)
+						u.Set(mdStreaming, false)
 					}).Outline(),
 				).Gap(8),
 				ui.CaptionOf(mdNote),
@@ -212,49 +217,49 @@ func newChatPreviews(activeTheme ggui.Source[*theme.Theme]) func() []ggui.Widget
 			preview("Message Scroller", widget.Column(
 				chatSurface(t, widget.Box(scroller).Border(1, t.Border).Radius(t.Radius)),
 				widget.Wrap(
-					ui.Button("Send turn", func(ggui.UI) {
+					ui.Button("Send turn", func(u ggui.UI) {
 						sequence++
 						id := fmt.Sprintf("turn-%d", sequence)
-						ggui.Append(rows,
+						u.Append(rows,
 							chat.MessageEntry{ID: id, Content: chat.Message(chat.Bubble(widget.Text(fmt.Sprintf("Review request %d", sequence))).End()).End(), Anchor: true},
 							chat.MessageEntry{ID: id + "-reply", Content: chat.Message(chat.Bubble(widget.Text("Starting the review…")).Secondary())})
 					}),
-					ui.Button("Stream reply", func(ggui.UI) {
-						if len(ggui.Peek(rows)) == 0 {
+					ui.Button("Stream reply", func(u ggui.UI) {
+						if len(u.Peek(rows)) == 0 {
 							return
 						}
 						sequence++
 						// Update copies the slice first: State is shallow, so editing
 						// the entry in place would not publish the change.
-						rows.Update(func(prev []chat.MessageEntry) []chat.MessageEntry {
+						u.Update(rows, func(prev []chat.MessageEntry) []chat.MessageEntry {
 							next := slices.Clone(prev)
 							next[len(next)-1].Content = chat.Message(chat.Bubble(widget.Text(fmt.Sprintf("Review in progress. Pass %d. ", sequence) + repeatReview(sequence))).Secondary())
 							return next
 						})
 					}).Outline(),
-					ui.Button("Load earlier", func(ggui.UI) {
+					ui.Button("Load earlier", func(u ggui.UI) {
 						history++
-						rows.Update(func(prev []chat.MessageEntry) []chat.MessageEntry {
+						u.Update(rows, func(prev []chat.MessageEntry) []chat.MessageEntry {
 							note := chat.MessageEntry{ID: fmt.Sprintf("history-%d", history), Content: chat.Marker(widget.Text(fmt.Sprintf("Earlier note %d: the reader stays in place.", history))).Border()}
 							return append([]chat.MessageEntry{note}, prev...)
 						})
 					}).Outline(),
-					ui.Button("Save position", func(ggui.UI) {
+					ui.Button("Save position", func(u ggui.UI) {
 						saved = scroller.Save()
-						scrollNote.Set("Saved the current reading position.")
+						u.Set(scrollNote, "Saved the current reading position.")
 					}).Outline(),
-					ui.Button("Restore position", func(ggui.UI) {
+					ui.Button("Restore position", func(u ggui.UI) {
 						scroller.Restore(saved)
-						scrollNote.Set("Restored the saved reading position.")
+						u.Set(scrollNote, "Restored the saved reading position.")
 					}).Outline(),
 				).Gap(8), ui.CaptionOf(scrollNote),
 			).Gap(12).Stretch()),
 			preview("Questionnaire", widget.Column(
 				chatSurface(t, questionnaire, 448),
 				ui.CaptionOf(submission),
-				ui.Button("Reset questionnaire", func(ggui.UI) {
+				ui.Button("Reset questionnaire", func(u ggui.UI) {
 					questionnaire.Reset()
-					submission.Set("Your answers stay local to this preview.")
+					u.Set(submission, "Your answers stay local to this preview.")
 				}).Outline(),
 			).Gap(16).Stretch()),
 		}

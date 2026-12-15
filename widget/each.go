@@ -150,7 +150,7 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 	f.mount = ggui.Component(func(ggui.Build) ggui.Widget {
 		f.mounted = true
 		f.scope = ggui.CurrentScope()
-		ggui.OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			for _, e := range f.entries {
 				e.dispose()
 			}
@@ -164,7 +164,7 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 			f.leaving = nil
 			f.leaveKeys = nil
 		})
-		reactive.Observe(func() { f.setItems(items.Get()) })
+		reactive.Observe(func() { f.setItems(reactive.Get(items)) })
 		return nil
 	})
 	return f
@@ -182,8 +182,8 @@ func (f *EachWidget[T, K]) setItems(list []T) {
 	f.returnLeaving(seen)
 	for i, k := range keys {
 		if e := f.entries[k]; e != nil {
-			e.item.Set(items[i])
-			e.position.Set(i)
+			reactive.Set(e.item, items[i])
+			reactive.Set(e.position, i)
 		}
 	}
 	if len(items) != 0 && f.emptyDispose != nil {

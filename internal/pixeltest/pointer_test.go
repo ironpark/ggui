@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -230,7 +231,7 @@ func TestAPointerReaderReadingASignalWrittenAsItMoves(t *testing.T) {
 		build, act := along(func() ggui.Widget {
 			bar := ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size { return ggui.Sz(100, 80) }, func(dst *ggui.Canvas, r ggui.Rect) {
 				dst.FillRect(r, gray)
-				dst.FillRect(ggui.Rct(r.Origin, ggui.Sz(r.Size.W*ggui.Untrack(lv.Get), 10)), blue)
+				dst.FillRect(ggui.Rct(r.Origin, ggui.Sz(r.Size.W*reactive.Peek(lv), 10)), blue)
 				if p, ok := dst.Pointer(); ok && r.Contains(p) {
 					dst.FillCircle(p, 4, red)
 				}
@@ -238,7 +239,7 @@ func TestAPointerReaderReadingASignalWrittenAsItMoves(t *testing.T) {
 			return topLeft(widget.Row(bar, widget.EmptyBox().Size(100, 80).Fill(green)))
 		}, path(ggui.Pt(10, 20), ggui.Pt(90, 70), 8), func(p *ggui.WindowProbe, i int) {
 			if i == 3 {
-				lv.Set(0.7)
+				reactive.Set(lv, 0.7)
 			}
 		})()
 		return build, act
@@ -256,7 +257,7 @@ func TestAThemeChangeAsThePointerMovesPaintsWhole(t *testing.T) {
 			return theme.Provide(th, topLeft(widget.Column(ui.Tooltip(ui.Button("Themed", nil), "tip"), follower(ggui.Sz(100, 60), red)).Gap(8)))
 		}, path(ggui.Pt(10, 60), ggui.Pt(90, 100), 6), func(p *ggui.WindowProbe, i int) {
 			if i == 2 {
-				th.Set(theme.Dark())
+				reactive.Set(th, theme.Dark())
 			}
 		})()
 		return build, act
@@ -272,7 +273,7 @@ func TestAThemeChangeAsThePointerMovesPaintsWhole(t *testing.T) {
 func TestAWriteInAnotherWindowPaintsThePointersFrameWhole(t *testing.T) {
 	shared := ggui.State(0.2)
 	reader := ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size { return ggui.Sz(100, 80) }, func(dst *ggui.Canvas, r ggui.Rect) {
-		dst.FillRect(ggui.Rct(r.Origin, ggui.Sz(r.Size.W*ggui.Untrack(shared.Get), r.Size.H)), blue)
+		dst.FillRect(ggui.Rct(r.Origin, ggui.Sz(r.Size.W*reactive.Peek(shared), r.Size.H)), blue)
 		if p, ok := dst.Pointer(); ok && r.Contains(p) {
 			dst.FillCircle(p, 4, red)
 		}
@@ -288,7 +289,7 @@ func TestAWriteInAnotherWindowPaintsThePointersFrameWhole(t *testing.T) {
 		t.Fatalf("a move alone was painted %v, want in part", fr.Painted)
 	}
 	b.Step(refresh)
-	shared.Set(0.9)
+	reactive.Set(shared, 0.9)
 	b.Step(refresh)
 	a.Move(ggui.Pt(30, 30))
 	if fr := a.Step(refresh); fr.Painted != ggui.FrameWhole {

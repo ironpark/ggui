@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -37,7 +38,7 @@ func movingTour() Tour {
 			r.MoveTo(ggui.Pt(30, 20), 300*time.Millisecond)
 			r.Click()
 			r.MoveTo(ggui.Pt(140, 90), 400*time.Millisecond)
-			r.Then(200*time.Millisecond, func() { bg.Set(color.RGBA{R: 0x20, G: 0x22, B: 0x28, A: 0xff}) })
+			r.Then(200*time.Millisecond, func() { reactive.Set[color.Color](bg, color.RGBA{R: 0x20, G: 0x22, B: 0x28, A: 0xff}) })
 		},
 	}
 }
@@ -114,7 +115,7 @@ func TestOptimizeSplits(t *testing.T) {
 				r.MoveTo(ggui.Pt(150, 90), 0)
 				r.Hold(100 * time.Millisecond)
 				for i := range 8 {
-					col.Set(color.RGBA{R: uint8(30 * i), G: 0x40, B: 0x80, A: 0xff})
+					reactive.Set[color.Color](col, color.RGBA{R: uint8(30 * i), G: 0x40, B: 0x80, A: 0xff})
 					r.MoveTo(ggui.Pt(150-float64(i)*3, 90-float64(i)*2), 70*time.Millisecond)
 				}
 			},

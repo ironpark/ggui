@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/theme"
 )
 
@@ -72,7 +73,7 @@ func TestTokensFollowAThemeSwitchWithoutARebuild(t *testing.T) {
 	}, ggui.Sz(40, 40))
 	defer p.Close()
 	for _, d := range []bool{false, true, false} {
-		dark.Set(d)
+		reactive.Set(dark, d)
 		p.Frame()
 		want := theme.Default().Primary
 		if d {

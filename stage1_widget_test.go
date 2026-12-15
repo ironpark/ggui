@@ -63,7 +63,7 @@ func TestBareComponentLayoutAndRoleOfDisposeEphemeralRuntime(t *testing.T) {
 
 	comp := Component(func(Build) Widget {
 		setupRuns++
-		OnCleanup(func() { cleanups++ })
+		reactive.OnCleanup(func() { cleanups++ })
 		_ = Derived(func(Read) int { return 7 })
 		return WithRole(role, 123, sized(30, 15))
 	})
@@ -99,7 +99,7 @@ func TestBareComponentLayoutAndRoleOfDisposeEphemeralRuntime(t *testing.T) {
 	// Bare If Layout also measures properly and disposes its ephemeral runtime.
 	ifCleanups := 0
 	ifW := If(Const(true), func() Widget {
-		OnCleanup(func() { ifCleanups++ })
+		reactive.OnCleanup(func() { ifCleanups++ })
 		return sized(45, 25)
 	})
 	ifSize := ifW.Layout(Loose(Sz(100, 100)), Env{})
@@ -135,12 +135,12 @@ func TestComponentViewReactiveIfRemountAfterOwnerDispose(t *testing.T) {
 	compSetups, compCleanups := 0, 0
 	comp := Component(func(Build) Widget {
 		compSetups++
-		OnCleanup(func() { compCleanups++ })
+		reactive.OnCleanup(func() { compCleanups++ })
 		return View(count, func(n int) Widget { return sized(float64(n*10), 10) })
 	})
 
 	viewW := View(count, func(n int) Widget { return sized(float64(n*5), 10) })
-	reactiveW := Reactive(func() Widget { return sized(float64(count.Get()*3), 10) })
+	reactiveW := Reactive(func() Widget { return sized(float64(reactive.Get(count)*3), 10) })
 	ifW := If(show, func() Widget { return sized(40, 10) }).Else(func() Widget { return sized(12, 10) })
 	remountW := Remount(remountKey, func(_ Build, k string) Widget { return sized(float64(len(k)*10), 10) })
 
@@ -151,9 +151,9 @@ func TestComponentViewReactiveIfRemountAfterOwnerDispose(t *testing.T) {
 	if sz := p1.Frame(); sz != Sz(40, 50) {
 		t.Fatalf("mount1 initial size = %v, want 40x50", sz)
 	}
-	count.Set(2)
-	show.Set(false)
-	remountKey.Set("bbb")
+	reactive.Set(count, 2)
+	reactive.Set(show, false)
+	reactive.Set(remountKey, "bbb")
 	if sz := p1.Frame(); sz != Sz(30, 50) {
 		t.Fatalf("mount1 updated size = %v, want 30x50", sz)
 	}
@@ -168,9 +168,9 @@ func TestComponentViewReactiveIfRemountAfterOwnerDispose(t *testing.T) {
 	}
 
 	// Mutate signals while unmounted.
-	count.Set(6) // comp=60, view=30, reactive=18
-	show.Set(true)
-	remountKey.Set("dddd") // 40
+	reactive.Set(count, 6) // comp=60, view=30, reactive=18
+	reactive.Set(show, true)
+	reactive.Set(remountKey, "dddd") // 40
 
 	// Second mount lifecycle (e.g. overlay reopens with the exact same widgets).
 	p2 := ProbeWidget(root, Sz(500, 500))
@@ -182,12 +182,12 @@ func TestComponentViewReactiveIfRemountAfterOwnerDispose(t *testing.T) {
 	}
 
 	// Signal updates AFTER remount must still drive every rebuilt boundary.
-	count.Set(8) // comp=80, view=40, reactive=24
+	reactive.Set(count, 8) // comp=80, view=40, reactive=24
 	if sz := p2.Frame(); sz != Sz(80, 50) {
 		t.Fatalf("mount2 after count=8 size = %v, want 80x50", sz)
 	}
-	show.Set(false)
-	remountKey.Set("eeeeeeeee") // 90
+	reactive.Set(show, false)
+	reactive.Set(remountKey, "eeeeeeeee") // 90
 	if sz := p2.Frame(); sz != Sz(90, 50) {
 		t.Fatalf("mount2 after remountKey update size = %v, want 90x50", sz)
 	}

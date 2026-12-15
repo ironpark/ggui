@@ -24,21 +24,21 @@ type WithinWidget struct {
 //
 //	hover, focus := ggui.State(false), ggui.State(false)
 //	tab := widget.Within(widget.Row(label, closeButton)).
-//		OnHover(hover.Set).OnFocus(focus.Set)
+//		OnHover(func(v bool) { ggui.RunAction(ggui.SetTo(hover, v)) }).
+//	 OnFocus(func(v bool) { ggui.RunAction(ggui.SetTo(focus, v)) })
 func Within(child ggui.Widget) *WithinWidget {
 	mustChild("Within", child)
 	return &WithinWidget{child: child}
 }
 
 // OnHover fires with true when the pointer comes over the child or anything
-// painted inside it, and with false when it has left all of it; hover.Set
-// fits it. A Within with OnHover claims the pointer's hover over the child,
+// painted inside it, and with false when it has left all of it. A Within with OnHover claims the pointer's hover over the child,
 // as Pointer's OnHover does: a widget beneath that is not around it is not
 // hovered through it.
 func (w *WithinWidget) OnHover(fn func(bool)) *WithinWidget { w.onHover = fn; return w }
 
 // OnFocus fires with true when keyboard focus comes inside the child and
-// with false when it has left; focused.Set fits it. It is not called as
+// with false when it has left. It is not called as
 // focus moves from one widget inside to another.
 func (w *WithinWidget) OnFocus(fn func(bool)) *WithinWidget { w.onFocus = fn; return w }
 

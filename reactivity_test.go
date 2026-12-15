@@ -60,7 +60,7 @@ func TestResourceCancellationLateResultsReloadAndErrors(t *testing.T) {
 	requests := make(chan resourceRequest, 10)
 	var r *ResourceValue[int]
 	p := ProbeBuilder(func() Widget {
-		r = Resource(input.Get, func(ctx context.Context, n int) (int, error) {
+		r = Resource(func(r Read) int { return r.Get(input) }, func(ctx context.Context, n int) (int, error) {
 			req := resourceRequest{n, ctx, make(chan resourceReply, 1)}
 			requests <- req
 			result := <-req.reply // Deliberately ignore cancellation.
@@ -73,7 +73,7 @@ func TestResourceCancellationLateResultsReloadAndErrors(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	a := receiveRequest(t, requests)
-	input.Set(2)
+	reactive.Set(input, 2)
 	p.Frame()
 	b := receiveRequest(t, requests)
 	if a.ctx.Err() != context.Canceled || b.input != 2 {
@@ -82,26 +82,26 @@ func TestResourceCancellationLateResultsReloadAndErrors(t *testing.T) {
 	b.reply <- resourceReply{value: 0}
 	waitResourcePost(t, p)
 	p.Frame()
-	if r.Get().Status != Ready || r.Get().Value != 0 {
+	if reactive.Get(r).Status != Ready || reactive.Get(r).Value != 0 {
 		t.Fatal("zero value was not a success")
 	}
-	id := r.Get().RequestID
+	id := reactive.Get(r).RequestID
 	a.reply <- resourceReply{value: 99}
 	waitResourcePost(t, p)
 	p.Frame()
-	if r.Get().RequestID != id || r.Get().Value != 0 {
+	if reactive.Get(r).RequestID != id || reactive.Get(r).Value != 0 {
 		t.Fatal("old completion overwrote latest")
 	}
 	r.Reload()
 	p.Frame()
 	c := receiveRequest(t, requests)
-	if c.input != 2 || r.Get().RequestID == id {
+	if c.input != 2 || reactive.Get(r).RequestID == id {
 		t.Fatal("reload did not start a new request")
 	}
 	c.reply <- resourceReply{err: errors.New("failed")}
 	waitResourcePost(t, p)
 	p.Frame()
-	if r.Get().Status != Failed || r.Get().Err.Error() != "failed" {
+	if reactive.Get(r).Status != Failed || reactive.Get(r).Err.Error() != "failed" {
 		t.Fatal("error was not published")
 	}
 	r.Reload()
@@ -122,7 +122,7 @@ func TestResourceInputChangedBeforePostedCompletion(t *testing.T) {
 	requests := make(chan resourceRequest, 2)
 	var r *ResourceValue[int]
 	p := ProbeBuilder(func() Widget {
-		r = Resource(input.Get, func(ctx context.Context, n int) (int, error) {
+		r = Resource(func(r Read) int { return r.Get(input) }, func(ctx context.Context, n int) (int, error) {
 			req := resourceRequest{n, ctx, make(chan resourceReply, 1)}
 			requests <- req
 			v := <-req.reply
@@ -135,16 +135,16 @@ func TestResourceInputChangedBeforePostedCompletion(t *testing.T) {
 	a := receiveRequest(t, requests)
 	a.reply <- resourceReply{value: 1}
 	waitResourcePost(t, p)
-	input.Set(2)
+	reactive.Set(input, 2)
 	p.Frame()
-	if r.Get().Status != Pending || r.Get().RequestID != 2 {
+	if reactive.Get(r).Status != Pending || reactive.Get(r).RequestID != 2 {
 		t.Fatal("stale posted value committed")
 	}
 	b := receiveRequest(t, requests)
 	b.reply <- resourceReply{value: 2}
 	waitResourcePost(t, p)
 	p.Frame()
-	if r.Get().Value != 2 {
+	if reactive.Get(r).Value != 2 {
 		t.Fatal("new result lost")
 	}
 }
@@ -156,7 +156,7 @@ func TestResourceEqualityAndSharedAwait(t *testing.T) {
 	show := State(true)
 	var r *ResourceValue[int]
 	p := ProbeBuilder(func() Widget {
-		r = Resource(input.Get, func(ctx context.Context, n int) (int, error) {
+		r = Resource(func(r Read) int { return r.Get(input) }, func(ctx context.Context, n int) (int, error) {
 			req := resourceRequest{n, ctx, make(chan resourceReply, 1)}
 			requests <- req
 			v := <-req.reply
@@ -167,16 +167,16 @@ func TestResourceEqualityAndSharedAwait(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	a := receiveRequest(t, requests)
-	input.Set(3)
-	show.Set(false)
+	reactive.Set(input, 3)
+	reactive.Set(show, false)
 	p.Frame()
-	if a.ctx.Err() != nil || r.Get().RequestID != 1 {
+	if a.ctx.Err() != nil || reactive.Get(r).RequestID != 1 {
 		t.Fatal("equal input or consumer exit canceled shared resource")
 	}
 	a.reply <- resourceReply{value: 8}
 	waitResourcePost(t, p)
 	p.Frame()
-	if r.Get().Value != 8 || len(requests) != 0 {
+	if reactive.Get(r).Value != 8 || len(requests) != 0 {
 		t.Fatal("shared resource duplicated work")
 	}
 }
@@ -188,7 +188,7 @@ func TestResourceDisposedComponentIgnoresCompletionWhileAppLives(t *testing.T) {
 	var resource *ResourceValue[int]
 	p := ProbeBuilder(func() Widget {
 		return If(shown, func() Widget {
-			resource = Resource(func() int { return 1 }, func(ctx context.Context, n int) (int, error) {
+			resource = Resource(func(Read) int { return 1 }, func(ctx context.Context, n int) (int, error) {
 				req := resourceRequest{n, ctx, make(chan resourceReply, 1)}
 				requests <- req
 				result := <-req.reply
@@ -200,16 +200,16 @@ func TestResourceDisposedComponentIgnoresCompletionWhileAppLives(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	request := receiveRequest(t, requests)
-	shown.Set(false)
+	reactive.Set(shown, false)
 	p.Frame()
 	if request.ctx.Err() != context.Canceled {
 		t.Fatal("component exit did not cancel")
 	}
-	before := resource.Get()
+	before := reactive.Get(resource)
 	request.reply <- resourceReply{value: 99}
 	waitResourcePost(t, p)
 	p.Frame()
-	if resource.Get() != before {
+	if reactive.Get(resource) != before {
 		t.Fatal("disposed resource accepted a result")
 	}
 }
@@ -225,7 +225,7 @@ func TestRememberSupportsMultipleLiveHoldersAndPanicDrop(t *testing.T) {
 				if on {
 					gotA = Remember("shared", func() *int {
 						inits++
-						OnCleanup(func() { disposed++ })
+						reactive.OnCleanup(func() { disposed++ })
 						n := inits
 						return &n
 					})
@@ -236,7 +236,7 @@ func TestRememberSupportsMultipleLiveHoldersAndPanicDrop(t *testing.T) {
 				if on {
 					gotB = Remember("shared", func() *int {
 						inits++
-						OnCleanup(func() { disposed++ })
+						reactive.OnCleanup(func() { disposed++ })
 						n := inits
 						return &n
 					})
@@ -252,14 +252,14 @@ func TestRememberSupportsMultipleLiveHoldersAndPanicDrop(t *testing.T) {
 	}
 
 	// View B stops asking; View A still holds it, so it must not be disposed.
-	showB.Set(false)
+	reactive.Set(showB, false)
 	p.Frame()
 	if disposed != 0 {
 		t.Fatalf("disposed shared Remember entry while View A still held it (disposed=%d)", disposed)
 	}
 
 	// Now View A also stops asking; entry must be disposed.
-	showA.Set(false)
+	reactive.Set(showA, false)
 	p.Frame()
 	if disposed != 1 {
 		t.Fatalf("disposed=%d after all holders dropped, want 1", disposed)
@@ -273,7 +273,7 @@ func TestRememberSupportsMultipleLiveHoldersAndPanicDrop(t *testing.T) {
 			b := newBoundary()
 			b.build(func() Widget {
 				Remember("stale", func() int {
-					OnCleanup(func() { droppedOnPanic = true })
+					reactive.OnCleanup(func() { droppedOnPanic = true })
 					return 1
 				})
 				return sized(1, 1)
@@ -322,7 +322,7 @@ func TestRememberHandlesNilInterfaceAndTypedNilPointer(t *testing.T) {
 	if gotWidget != nil || gotAny != nil || gotPtr != nil {
 		t.Fatalf("got (%v, %v, %v), want all nil", gotWidget, gotAny, gotPtr)
 	}
-	tick.Set(1)
+	reactive.Set(tick, 1)
 	p.Frame()
 	if widgetInits != 1 || anyInits != 1 || ptrInits != 1 {
 		t.Fatalf("inits = (%d, %d, %d), want (1, 1, 1)", widgetInits, anyInits, ptrInits)
@@ -352,7 +352,7 @@ func TestViewTypedNilReturnNormalizesToVacant(t *testing.T) {
 	if !IsVacant(v) {
 		t.Fatal("View returning typed-nil *typedNilBox should be Vacant")
 	}
-	show.Set(true)
+	reactive.Set(show, true)
 	p.Frame()
 	if IsVacant(v) {
 		t.Fatal("View returning non-nil *typedNilBox should not be Vacant")
@@ -389,7 +389,7 @@ func TestEmptyIsVacantAndPropagatesThroughViewAndIf(t *testing.T) {
 	if !IsVacant(iv) {
 		t.Fatal("If whose active branch returns Empty() must propagate Vacant() == true")
 	}
-	show.Set(true)
+	reactive.Set(show, true)
 	p.Frame()
 	if IsVacant(v) || IsVacant(iv) {
 		t.Fatalf("after show=true: View vacant=%v If vacant=%v, want false", IsVacant(v), IsVacant(iv))
@@ -405,9 +405,9 @@ func TestUntrackDoRunsWithoutSubscribing(t *testing.T) {
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
 			runs++
-			_ = a.Get()
-			UntrackDo(func() {
-				seen = b.Get()
+			_ = reactive.Get(a)
+			reactive.UntrackDo(func() {
+				seen = reactive.Get(b)
 			})
 		})
 	})
@@ -415,12 +415,12 @@ func TestUntrackDoRunsWithoutSubscribing(t *testing.T) {
 	if runs != 1 || seen != 0 {
 		t.Fatalf("initial runs=%d seen=%d, want 1, 0", runs, seen)
 	}
-	b.Set(42)
+	reactive.Set(b, 42)
 	rt.Flush()
 	if runs != 1 {
 		t.Fatalf("b.Set triggered %d runs, want 1 (UntrackDo must not subscribe)", runs)
 	}
-	a.Set(1)
+	reactive.Set(a, 1)
 	rt.Flush()
 	if runs != 2 || seen != 42 {
 		t.Fatalf("after a.Set: runs=%d seen=%d, want 2, 42", runs, seen)
@@ -459,7 +459,7 @@ func TestTopLevelViewHasNonNilAutoKey(t *testing.T) {
 	if first == nil {
 		t.Fatal("AutoKey inside top-level View returned nil HitID (root frameLoop keyRoot missing)")
 	}
-	tick.Set(1)
+	reactive.Set(tick, 1)
 	p.Frame()
 	if got != first {
 		t.Fatalf("AutoKey changed across top-level View rebuild: %v -> %v", first, got)
@@ -520,13 +520,13 @@ func TestCombine3And4(t *testing.T) {
 	a, b, c, d := State(1), State("x"), State(true), State(2.5)
 	three := Combine3(a, b, c, func(a int, b string, c bool) string { return fmt.Sprintf("%v %v %v", a, b, c) })
 	four := Combine4(a, b, c, d, func(a int, b string, c bool, d float64) string { return fmt.Sprintf("%v %v %v %v", a, b, c, d) })
-	if three.Get() != "1 x true" || four.Get() != "1 x true 2.5" {
-		t.Fatalf("got %q and %q", three.Get(), four.Get())
+	if reactive.Get(three) != "1 x true" || reactive.Get(four) != "1 x true 2.5" {
+		t.Fatalf("got %q and %q", reactive.Get(three), reactive.Get(four))
 	}
-	c.Set(false)
-	d.Set(4)
-	if three.Get() != "1 x false" || four.Get() != "1 x false 4" {
-		t.Fatalf("after the writes: %q and %q", three.Get(), four.Get())
+	reactive.Set(c, false)
+	reactive.Set(d, 4)
+	if reactive.Get(three) != "1 x false" || reactive.Get(four) != "1 x false 4" {
+		t.Fatalf("after the writes: %q and %q", reactive.Get(three), reactive.Get(four))
 	}
 }
 
@@ -541,18 +541,18 @@ func TestDistinctDropsEqualChanges(t *testing.T) {
 	shown := Distinct(src, func(a, b row) bool { return a.name == b.name })
 	rt := reactive.NewRuntime()
 	runs := 0
-	defer rt.Root(func() { reactive.Observe(func() { shown.Get(); runs++ }) })()
+	defer rt.Root(func() { reactive.Observe(func() { reactive.Get(shown); runs++ }) })()
 	settle := func() { rt.Flush() }
 	settle()
-	src.Set(row{name: "a", tags: []string{"x"}})
+	reactive.Set(src, row{name: "a", tags: []string{"x"}})
 	settle()
 	if runs != 1 {
 		t.Fatalf("a change equal took for none ran the reader %d times, want 1", runs)
 	}
-	src.Set(row{name: "b"})
+	reactive.Set(src, row{name: "b"})
 	settle()
-	if runs != 2 || shown.Get().name != "b" {
-		t.Fatalf("a real change: %d runs, value %q", runs, shown.Get().name)
+	if runs != 2 || reactive.Get(shown).name != "b" {
+		t.Fatalf("a real change: %d runs, value %q", runs, reactive.Get(shown).name)
 	}
 }
 
@@ -566,12 +566,12 @@ func TestDistinctPassesTheFirstValueOn(t *testing.T) {
 	}
 	src := State(row{id: 7})
 	shown := Distinct(src, func(a, b row) bool { return a.key == b.key })
-	if got := shown.Get(); got.id != 7 {
+	if got := reactive.Get(shown); got.id != 7 {
 		t.Fatalf("the first value is %+v, want the source's with id 7", got)
 	}
 	ptr := State(&row{id: 1})
 	deref := Distinct(ptr, func(a, b *row) bool { return a.key == b.key })
-	if got := deref.Get(); got.id != 1 {
+	if got := reactive.Get(deref); got.id != 1 {
 		t.Fatalf("the first pointer is %+v", got)
 	}
 }
@@ -584,30 +584,30 @@ func TestSetKeysToggleKeyAndHasKey(t *testing.T) {
 	rt := reactive.NewRuntime()
 	set := State(picked(nil))
 	writes := 0
-	defer rt.Root(func() { Watch(set, func(picked) { writes++ }) })()
+	defer rt.Root(func() { reactive.Watch(set, func(picked) { writes++ }) })()
 	flush := func() { rt.Flush() }
 	has := HasKey(set, "b")
-	ToggleKey(set, "a")
-	first := Peek(set)
-	SetKeys(set, true, "a", "b")
-	if got := Peek(set); len(got) != 2 || !got["a"] || !got["b"] || len(first) != 1 {
+	reactive.ToggleKey(set, "a")
+	first := reactive.Peek(set)
+	reactive.SetKeys(set, true, "a", "b")
+	if got := reactive.Peek(set); len(got) != 2 || !got["a"] || !got["b"] || len(first) != 1 {
 		t.Fatalf("after adding: %v, and the map before it is now %v", got, first)
 	}
-	if !has.Get() {
+	if !reactive.Get(has) {
 		t.Fatal("HasKey does not see the key that was put in")
 	}
 	flush()
 	before := writes
-	SetKeys(set, true, "a")
-	SetKeys(set, false, "zz")
+	reactive.SetKeys(set, true, "a")
+	reactive.SetKeys(set, false, "zz")
 	flush()
 	if writes != before {
 		t.Fatalf("writes that change nothing notified %d times", writes-before)
 	}
-	ToggleKey(set, "a")
-	SetKeys(set, false, "b")
-	if got := Peek(set); len(got) != 0 || has.Get() {
-		t.Fatalf("after taking both out: %v, HasKey %v", got, has.Get())
+	reactive.ToggleKey(set, "a")
+	reactive.SetKeys(set, false, "b")
+	if got := reactive.Peek(set); len(got) != 0 || reactive.Get(has) {
+		t.Fatalf("after taking both out: %v, HasKey %v", got, reactive.Get(has))
 	}
 }
 
@@ -675,14 +675,14 @@ func TestValidateFormatArgsAndSprintf(t *testing.T) {
 
 	// Untyped nil and non-source typed-nil pointers are allowed by fmt.
 	var plainNil *int
-	if got := Sprintf("%v %v", nil, plainNil).Get(); got != "<nil> <nil>" {
+	if got := reactive.Get(Sprintf("%v %v", nil, plainNil)); got != "<nil> <nil>" {
 		t.Fatalf("nil formatting = %q, want %q", got, "<nil> <nil>")
 	}
 
 	// Sprintf returns a stateless, comparable Source[string].
 	count := State(3)
 	var src Source[string] = Sprintf("count=%d", count)
-	if got := src.Get(); got != "count=3" {
+	if got := reactive.Get(src); got != "count=3" {
 		t.Fatalf("Sprintf.Get() = %q", got)
 	}
 	if Sprintf("static") != Sprintf("static") {
@@ -707,7 +707,7 @@ func TestValidateFormatArgsAndSprintf(t *testing.T) {
 	if got := FormatEnv(envB, "out=%s", []any{nested}); got != "out=[p:B:3]" {
 		t.Fatalf("FormatEnv(B) = %q, want %q", got, "out=[p:B:3]")
 	}
-	count.Set(7)
+	reactive.Set(count, 7)
 	if got := FormatEnv(envA, "out=%s", []any{nested}); got != "out=[p:A:7]" {
 		t.Fatalf("FormatEnv(A) after update = %q, want %q", got, "out=[p:A:7]")
 	}

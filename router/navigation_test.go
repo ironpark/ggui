@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // failingHistory is a memory history whose Push and Replace fail, as a
@@ -28,7 +29,7 @@ func TestAnInitialRedirectReplacesTheEntry(t *testing.T) {
 	p.Frame()
 
 	// Redirect preserves incoming query parameters unless target specifies its own.
-	if got := r.Location().Get(); got.Path != "/new" || got.RawQuery != "keep=1" || got.Entry != h.Current().ID {
+	if got := reactive.Get(r.Location()); got.Path != "/new" || got.RawQuery != "keep=1" || got.Entry != h.Current().ID {
 		t.Errorf("Location = %+v, want /new?keep=1 on the current entry %d", got, h.Current().ID)
 	}
 	if got := h.Current().URL; got != "/new?keep=1" {
@@ -47,10 +48,10 @@ func TestAnUnparsableInitialEntryShowsTheBuiltinNotFound(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	if got := r.Location().Get().Path; got != "no-leading-slash" {
+	if got := reactive.Get(r.Location()).Path; got != "no-leading-slash" {
 		t.Errorf("Location.Path = %q, want the entry's URL kept as it was", got)
 	}
-	if !r.Current().Get().IsZero() {
+	if !reactive.Get(r.Current()).IsZero() {
 		t.Error("Current should be zero on the built-in not-found screen")
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Not found"); !ok {
@@ -80,7 +81,7 @@ func TestNavigateReportsBadURLsAndHistoryErrors(t *testing.T) {
 		t.Errorf("Replace with a failing Replace = %v, want %v", err, boom)
 	}
 	p.Frame()
-	if got := r.Location().Get().Path; got != "/" {
+	if got := reactive.Get(r.Location()).Path; got != "/" {
 		t.Errorf("a failed navigation moved the router to %s", got)
 	}
 }
@@ -89,10 +90,10 @@ func TestReadersBeforeMount(t *testing.T) {
 	t.Parallel()
 	home := Page("/", text("home"))
 	r := New(home)
-	if !r.Current().Get().IsZero() || home.Target().Active(r).Get() {
+	if !reactive.Get(r.Current()).IsZero() || reactive.Get(home.Target().Active(r)) {
 		t.Error("an unmounted router reports a matched page")
 	}
-	if r.CanBack().Get() || r.CanForward().Get() {
+	if reactive.Get(r.CanBack()) || reactive.Get(r.CanForward()) {
 		t.Error("an unmounted router reports history to traverse")
 	}
 	// Back and Forward before mounting do nothing rather than panic.
@@ -121,8 +122,8 @@ func TestTargetNavigateReportsMissingParameters(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `missing parameter "id"`) {
 		t.Errorf("Navigate(nil) on /items/:id = %v, want a missing parameter error", err)
 	}
-	if err := item.Target().Navigate(r, Params{"id": "9"}); err != nil || r.Location().Get().Path != "/items/9" {
-		t.Errorf("Navigate(id=9) = %v at %s, want /items/9", err, r.Location().Get().Path)
+	if err := item.Target().Navigate(r, Params{"id": "9"}); err != nil || reactive.Get(r.Location()).Path != "/items/9" {
+		t.Errorf("Navigate(id=9) = %v at %s, want /items/9", err, reactive.Get(r.Location()).Path)
 	}
 }
 
@@ -195,13 +196,13 @@ func TestRedirectChainsAndTheBuiltinNotFound(t *testing.T) {
 	p := ggui.NewProbe(r.View(), ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	if got := r.Location().Get().Path; got != "/c" || h.Current().URL != "/c" {
+	if got := reactive.Get(r.Location()).Path; got != "/c" || h.Current().URL != "/c" {
 		t.Errorf("a two-step redirect landed on %s with history at %s, want /c for both", got, h.Current().URL)
 	}
 	if err := r.Navigate("/nowhere"); err != nil {
 		t.Fatal(err)
 	}
-	if !r.Current().Get().IsZero() {
+	if !reactive.Get(r.Current()).IsZero() {
 		t.Error("an unknown URL without a NotFound matched a page")
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Not found"); !ok {

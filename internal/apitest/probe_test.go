@@ -22,7 +22,7 @@ func TestProbeFlushSettlesEffectsWithoutPainting(t *testing.T) {
 	var doubled *ggui.DerivedValue[int]
 	paints := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		doubled = ggui.Derived(func(ggui.Read) int { return 2 * n.Get() })
+		doubled = ggui.Derived(func(ggui.Read) int { return 2 * reactive.Get(n) })
 		return ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(10, 10)) },
 			func(*ggui.Canvas, ggui.Rect) { paints++ },
@@ -30,12 +30,12 @@ func TestProbeFlushSettlesEffectsWithoutPainting(t *testing.T) {
 	}, ggui.Sz(10, 10))
 	defer p.Close()
 	p.Flush()
-	if doubled == nil || ggui.Untrack(doubled.Get) != 2 {
+	if doubled == nil || reactive.Peek(doubled) != 2 {
 		t.Fatal("Flush before the first frame did not build the tree")
 	}
-	n.Set(5)
+	reactive.Set(n, 5)
 	p.Flush()
-	if got := ggui.Untrack(doubled.Get); got != 10 || paints != 0 {
+	if got := reactive.Peek(doubled); got != 10 || paints != 0 {
 		t.Fatalf("after Flush: derived %d, paints %d; want 10 and no paint", got, paints)
 	}
 }
@@ -181,18 +181,18 @@ func TestProbesDoNotRunEachOthersEffects(t *testing.T) {
 	n := ggui.State(0)
 	var inA, inB int
 	a := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(10, 10)).Setup(func() {
-		reactive.Observe(func() { n.Get(); inA++ })
+		reactive.Observe(func() { reactive.Get(n); inA++ })
 	})
 	defer a.Close()
 	b := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(10, 10)).Setup(func() {
-		reactive.Observe(func() { n.Get(); inB++ })
+		reactive.Observe(func() { reactive.Get(n); inB++ })
 	})
 	defer b.Close()
 	a.Frame()
 	b.Frame()
 	inA, inB = 0, 0
 
-	n.Set(1)
+	reactive.Set(n, 1)
 	a.Frame()
 	if inA != 1 || inB != 0 {
 		t.Fatalf("a's frame ran a=%d b=%d, want 1 0", inA, inB)
@@ -210,13 +210,13 @@ func TestALeakedProbeStaysOutOfTheNextOnesFrames(t *testing.T) {
 	n := ggui.State(0)
 	leaked := 0
 	ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(10, 10)).Setup(func() {
-		reactive.Observe(func() { n.Get(); leaked++ })
+		reactive.Observe(func() { reactive.Get(n); leaked++ })
 	}).Frame()
 	leaked = 0
 
 	p := ggui.NewProbe(widget.EmptyBox(), ggui.Sz(100, 20))
 	defer p.Close()
-	n.Set(1)
+	reactive.Set(n, 1)
 	p.Frame()
 	if leaked != 0 {
 		t.Fatalf("a leaked probe's effect ran %d times in another probe's frame", leaked)
@@ -233,7 +233,7 @@ func TestAWidgetBuiltBeforeItsProbeStillFollowsItsSignals(t *testing.T) {
 	p := ggui.NewProbe(in, ggui.Sz(200, 30))
 	defer p.Close()
 	p.Frame()
-	v.Set("changed")
+	reactive.Set(v, "changed")
 	p.Frame()
 	if got := in.EditingState().Text; got != "changed" {
 		t.Fatalf("editor shows %q, want the signal's new value", got)
@@ -273,15 +273,15 @@ func TestAnAnimationStepsOnlyInItsOwnProbe(t *testing.T) {
 	b := ggui.NewProbe(widget.EmptyBox(), ggui.Sz(10, 10))
 	defer b.Close()
 	a.Frame()
-	tw.Set(100)
+	reactive.Set(tw, 100)
 	a.Advance(0)
 	b.Advance(0)
 	b.Advance(time.Second)
-	if got := ggui.Untrack(tw.Get); got != 0 {
+	if got := reactive.Peek(tw); got != 0 {
 		t.Fatalf("another probe's frames moved the tween to %v", got)
 	}
 	a.Advance(500 * time.Millisecond)
-	if got := ggui.Untrack(tw.Get); got != 50 {
+	if got := reactive.Peek(tw); got != 50 {
 		t.Fatalf("its own probe moved it to %v, want 50", got)
 	}
 }

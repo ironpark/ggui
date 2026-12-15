@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 )
@@ -373,7 +374,7 @@ func (e MenuCheckEntry) toMenuWidgets() []ggui.Widget {
 	checked := e.checked
 	onChange := e.onChange
 	it := newMenuItem(e.label, func(ggui.UI) {
-		setChanged(checked, !ggui.Untrack(checked.Get), onChange)
+		setChanged(checked, !reactive.Peek(checked), onChange)
 	}).BindChecked(checked)
 	it.stay = true
 	applyMenuRowOpts(it, e.shortcut, e.iconSpec, e.leading, e.inset, false, e.disabled, e.disabledBind, e.name, e.nameSet, e.nameBind, e.key)
@@ -481,7 +482,7 @@ func (e MenuRadioEntry[T]) toMenuWidgets() []ggui.Widget {
 	sel, val, onChange := e.sel, e.val, e.onChange
 	it := newMenuItem(e.label, func(ggui.UI) {
 		setChanged(sel, val, onChange)
-	}).BindChecked(equalsReader[T]{r: sel, v: val})
+	}).BindChecked(reactive.Reader(equalsReader[T]{r: sel, v: val}.get))
 	it.stay = true
 	applyMenuRowOpts(it, e.shortcut, e.iconSpec, e.leading, e.inset, false, e.disabled, e.disabledBind, e.name, e.nameSet, e.nameBind, e.key)
 	return []ggui.Widget{it}
@@ -553,7 +554,7 @@ func (e MenuRadioGroupEntry[T]) toMenuWidgets() []ggui.Widget {
 	for _, option := range e.options {
 		opt := option
 		row := newMenuItem(fn(opt), func(ggui.UI) { setChanged(e.value, opt, e.onChange) }).
-			BindChecked(equalsReader[T]{r: e.value, v: opt})
+			BindChecked(reactive.Reader(equalsReader[T]{r: e.value, v: opt}.get))
 		row.stay = true
 		if e.inset {
 			row.Inset()

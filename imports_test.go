@@ -224,13 +224,12 @@ func TestCoreDoesNotImportShipOrDev(t *testing.T) {
 	}
 }
 
-// TestOptionalAndShipPackagesUsePublicAPI keeps the optional app, inspector,
-// font, and shipping packages on what a module outside ggui can import:
-// anything they need and cannot reach belongs on the public API rather than
-// borrowed from internal/. Tests are exempt.
+// Optional packages use the public API except for framework signal access.
+// Examples must use only public capabilities, including in tests.
 func TestOptionalAndShipPackagesUsePublicAPI(t *testing.T) {
 	t.Parallel()
 	roots := []string{
+		"examples",
 		"router",
 		"i18n",
 		"inspect/panel",
@@ -248,7 +247,7 @@ func TestOptionalAndShipPackagesUsePublicAPI(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || root != "examples" && strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
 			checked++
@@ -259,6 +258,9 @@ func TestOptionalAndShipPackagesUsePublicAPI(t *testing.T) {
 			for _, imp := range f.Imports {
 				impPath, err := strconv.Unquote(imp.Path.Value)
 				if err != nil {
+					continue
+				}
+				if impPath == "github.com/ironpark/ggui/internal/reactive" && (root == "router" || root == "i18n" || strings.HasPrefix(root, "ship/")) {
 					continue
 				}
 				if impPath == "github.com/ironpark/ggui/internal" || strings.HasPrefix(impPath, "github.com/ironpark/ggui/internal/") {

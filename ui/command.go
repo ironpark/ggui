@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
@@ -333,7 +334,7 @@ func (c *CommandWidget) Height(h float64) *CommandWidget {
 }
 
 func (c *CommandWidget) filter() {
-	query := strings.ToLower(strings.TrimSpace(c.query.Get()))
+	query := strings.ToLower(strings.TrimSpace(reactive.Get(c.query)))
 	if c.initialized && query == c.lastQuery {
 		return
 	}
@@ -344,14 +345,14 @@ func (c *CommandWidget) filter() {
 	if query != "" && !c.menuRows {
 		// A palette finds what the query abbreviates, best match first; a
 		// combobox's list, below, keeps what contains it, in its order.
-		c.matched = append(c.matched, c.rank(strings.TrimSpace(c.query.Get()))...)
+		c.matched = append(c.matched, c.rank(strings.TrimSpace(reactive.Get(c.query)))...)
 		for _, i := range c.matched {
 			if !c.entries[i].disabled {
 				c.highlight = i
 				break
 			}
 		}
-		c.offset.Set(0)
+		reactive.Set(c.offset, 0)
 		return
 	}
 	for i, e := range c.entries {
@@ -370,7 +371,7 @@ func (c *CommandWidget) filter() {
 			}
 		}
 	}
-	c.offset.Set(0)
+	reactive.Set(c.offset, 0)
 }
 
 func (c *CommandWidget) choose(index int) {

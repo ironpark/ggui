@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/theme"
 )
 
@@ -47,7 +48,7 @@ func TestModeProvideAppliesTheChosenAppearance(t *testing.T) {
 		mode theme.Mode
 		want *theme.Theme
 	}{{theme.ModeDark, recipe.Dark()}, {theme.ModeLight, recipe.Light()}, {theme.ModeDark, recipe.Dark()}, {theme.ModeSystem, recipe.Light()}} {
-		mode.Set(tc.mode)
+		reactive.Set(mode, tc.mode)
 		p.Frame()
 		if !seen.Equal(tc.want) {
 			t.Fatalf("mode %v drew with Bg %v, want %v", tc.mode, seen.Bg, tc.want.Bg)

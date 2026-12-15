@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -18,7 +19,7 @@ func TestNativeLoopSpinnerAndSkeletonReachIdle(t *testing.T) {
 	reduced := ggui.State(false)
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			return ggui.Provide(ggui.ReducedMotionKey, reduced.Get(),
+			return ggui.Provide(ggui.ReducedMotionKey, reactive.Get(reduced),
 				widget.Row(ui.Spinner().Size(24), ui.Skeleton(80, 16)).Gap(8),
 			)
 		})
@@ -52,7 +53,7 @@ func TestNativeLoopSpinnerAndSkeletonReachIdle(t *testing.T) {
 	}
 
 	// Reduced motion disables native loops and stays idle.
-	reduced.Set(true)
+	reactive.Set(reduced, true)
 	fr = p.Step(16 * time.Millisecond)
 	if fr.Next || !fr.Wake.IsZero() {
 		t.Fatalf("reduced motion asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
@@ -146,7 +147,7 @@ func TestNativeLoopZOrderOcclusionFallbackAndRePromotion(t *testing.T) {
 			},
 			func(dst *ggui.Canvas, r ggui.Rect) {
 				dst.Paint(spinner, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)))
-				if covered.Get() {
+				if reactive.Get(covered) {
 					// A popup/toast painted later overlapping the spinner.
 					dst.FillRect(ggui.Rct(ggui.Pt(20, 10), ggui.Sz(60, 40)), color.NRGBA{R: 30, G: 30, B: 30, A: 240})
 				}
@@ -168,7 +169,7 @@ func TestNativeLoopZOrderOcclusionFallbackAndRePromotion(t *testing.T) {
 	}
 
 	// 2. Popup opens over spinner: immediately falls back on THIS frame with zero CA loop and Paced wake.
-	covered.Set(true)
+	reactive.Set(covered, true)
 	fr = p.Step(16 * time.Millisecond)
 	if len(latest) != 0 {
 		t.Fatalf("when covered: loops=%d, want 0 (must not bleed above popup)", len(latest))
@@ -184,7 +185,7 @@ func TestNativeLoopZOrderOcclusionFallbackAndRePromotion(t *testing.T) {
 	}
 
 	// 4. Popup closes: watch clears cover, next paced tick re-promotes back to CA (0 fps idle).
-	covered.Set(false)
+	reactive.Set(covered, false)
 	fr = p.Step(16 * time.Millisecond)
 	if !fr.Wake.IsZero() {
 		fr = p.Step(fr.Wake.Sub(fr.At))
@@ -257,7 +258,7 @@ func TestNativeLoopLayoutClipAndReactiveIDStability(t *testing.T) {
 	tick := ggui.State(0)
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			_ = tick.Get()
+			_ = reactive.Get(tick)
 			sp := ui.Spinner().Size(24)
 			return ggui.FromFuncs(
 				func(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -289,7 +290,7 @@ func TestNativeLoopLayoutClipAndReactiveIDStability(t *testing.T) {
 	}
 
 	// Reactive rebuild creates a fresh SpinnerWidget instance; retained slot must preserve ID.
-	tick.Set(1)
+	reactive.Set(tick, 1)
 	p.Step(16 * time.Millisecond)
 	if len(latest) != 1 || latest[0].ID != firstID {
 		t.Fatalf("reactive rebuild changed loop ID: got %v, want %d", latest, firstID)

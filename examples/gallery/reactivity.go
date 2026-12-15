@@ -30,7 +30,7 @@ func reactivityPreview() ggui.Widget {
 		shown := ggui.State(true)
 		cleaned := ggui.State(0)
 		people := ggui.State([]reactivePerson{{1, "Ada"}, {2, "Grace"}, {3, "Linus"}})
-		results := ggui.Resource(query.Get, func(ctx context.Context, q string) ([]reactivePerson, error) {
+		results := ggui.Resource(func(r ggui.Read) string { return r.Get(query) }, func(ctx context.Context, q string) ([]reactivePerson, error) {
 			timer := time.NewTimer(searchLatency)
 			defer timer.Stop()
 			select {
@@ -68,13 +68,13 @@ func reactivityPreview() ggui.Widget {
 			ggui.Await(results).
 				Pending(func() ggui.Widget { return widget.Text("Searching…") }).
 				Then(func(value ggui.Readable[[]reactivePerson]) ggui.Widget {
-					src := ggui.Derived(func(ggui.Read) []reactivePerson { return value.Get() })
+					src := ggui.Derived(func(r ggui.Read) []reactivePerson { return r.Get(value) })
 					return widget.EachKeyed(src, func(p reactivePerson) int { return p.ID }, func(_ ggui.Build, _ int, item ggui.Source[reactivePerson]) ggui.Widget {
 						return widget.TextOf(ggui.Map(item, func(p reactivePerson) string { return p.Name }))
 					}).Else(func() ggui.Widget { return widget.Text("No matches") })
 				}).Catch(func(err ggui.Readable[error]) ggui.Widget { return widget.Textf("%v", err) }),
-			ui.Button("Reverse keyed rows", func(ggui.UI) {
-				people.Update(func(p []reactivePerson) []reactivePerson {
+			ui.Button("Reverse keyed rows", func(u ggui.UI) {
+				u.Update(people, func(p []reactivePerson) []reactivePerson {
 					out := slices.Clone(p)
 					slices.Reverse(out)
 					return out
@@ -83,9 +83,11 @@ func reactivityPreview() ggui.Widget {
 			widget.EachKeyed(people, func(p reactivePerson) int { return p.ID }, row).Gap(4),
 			ui.Checkbox(shown, "Mount local counter"),
 			ggui.If(shown, func() ggui.Widget {
-				count := ggui.State(0)
-				ggui.OnCleanup(func() { ggui.Add(cleaned, 1) })
-				return widget.Row(widget.Textf("Local count: %d", count), ui.Button("Increment local", func(ggui.UI) { ggui.Add(count, 1) })).Gap(8)
+				return ggui.Component(func(b ggui.Build) ggui.Widget {
+					count := ggui.State(0)
+					b.OnCleanup(func() { ggui.RunAction(ggui.AddBy(cleaned, 1)) })
+					return widget.Row(widget.Textf("Local count: %d", count), ui.Button("Increment local", ggui.AddBy(count, 1))).Gap(8)
+				})
 			}),
 			widget.Textf("Disposed branches: %d", cleaned),
 		).Gap(8)

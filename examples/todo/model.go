@@ -21,8 +21,6 @@ type Todo struct {
 	Done  *ggui.StateValue[bool]
 }
 
-func isDone(t *Todo) bool { return ggui.Peek(t.Done) }
-
 // filter chooses which rows the list shows.
 type filter int
 
@@ -72,11 +70,11 @@ func newModel() *model {
 		Confirm: ggui.State(false),
 		nextID:  1,
 	}
-	m.Visible = ggui.Derived(func(ggui.Read) []*Todo {
-		f, todos := m.Show.Get(), m.Todos.Get()
+	m.Visible = ggui.Derived(func(r ggui.Read) []*Todo {
+		f, todos := r.Get(m.Show), r.Get(m.Todos)
 		out := make([]*Todo, 0, len(todos))
 		for _, t := range todos {
-			if f == all || (f == active) != t.Done.Get() {
+			if f == all || (f == active) != r.Get(t.Done) {
 				out = append(out, t)
 			}
 		}
@@ -84,11 +82,11 @@ func newModel() *model {
 	})
 	// One pass counts the list for the three readers of its numbers.
 	type tally struct{ total, done int }
-	counts := ggui.Derived(func(ggui.Read) tally {
+	counts := ggui.Derived(func(r ggui.Read) tally {
 		var c tally
-		for _, t := range m.Todos.Get() {
+		for _, t := range r.Get(m.Todos) {
 			c.total++
-			if t.Done.Get() {
+			if r.Get(t.Done) {
 				c.done++
 			}
 		}
@@ -107,24 +105,32 @@ func newModel() *model {
 // Actions. Each reads with Peek: they read state to act on it, not to show it.
 
 func (m *model) add() {
-	title := strings.TrimSpace(ggui.Peek(m.Draft))
-	if title == "" || titleError(title) != "" {
-		return
-	}
-	ggui.Append(m.Todos, &Todo{ID: m.nextID, Title: ggui.State(title), Done: ggui.State(false)})
-	m.nextID++
-	m.Draft.Set("")
+	ggui.RunAction(func(u ggui.UI) {
+		title := strings.TrimSpace(u.Peek(m.Draft))
+		if title == "" || titleError(title) != "" {
+			return
+		}
+		u.Append(m.Todos, &Todo{ID: m.nextID, Title: ggui.State(title), Done: ggui.State(false)})
+		m.nextID++
+		u.Set(m.Draft, "")
+	})
 }
 
 func (m *model) remove(id int) {
-	ggui.Remove(m.Todos, func(t *Todo) bool { return t.ID == id })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Remove(m.Todos, func(t *Todo) bool { return t.ID == id })
+	})
 }
 
-func (m *model) clearDone() { ggui.Remove(m.Todos, isDone) }
+func (m *model) clearDone() {
+	ggui.RunAction(func(u ggui.UI) { u.Remove(m.Todos, func(t *Todo) bool { return u.Peek(t.Done) }) })
+}
 
 // askClearDone opens the confirmation when there is something to clear.
 func (m *model) askClearDone() {
-	if slices.ContainsFunc(ggui.Peek(m.Todos), isDone) {
-		m.Confirm.Set(true)
-	}
+	ggui.RunAction(func(u ggui.UI) {
+		if slices.ContainsFunc(u.Peek(m.Todos), func(t *Todo) bool { return u.Peek(t.Done) }) {
+			u.Set(m.Confirm, true)
+		}
+	})
 }

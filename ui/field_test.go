@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -27,7 +28,7 @@ func TestFieldAndLabelUnwrapBoxSizedInput(t *testing.T) {
 	// Clicking the label must focus the wrapped TextField.
 	p.Click(labelNode.Rect.Center())
 	p.Text("a@b.c")
-	if got := ggui.Untrack(email.Get); got != "a@b.c" {
+	if got := reactive.Peek(email); got != "a@b.c" {
 		t.Fatalf("email = %q after clicking label of Box-wrapped TextField, want %q (input rect %v)", got, "a@b.c", inputNode.Rect)
 	}
 }

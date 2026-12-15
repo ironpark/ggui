@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -51,7 +52,7 @@ type NumberInputWidget struct {
 func NumberInput(value ggui.Binding[float64]) *NumberInputWidget {
 	property.Require(value, "NumberInput")
 	n := &NumberInputWidget{value: value, step: 1, digits: -1, lo: math.Inf(-1), hi: math.Inf(1)}
-	initVal := ggui.Untrack(value.Get)
+	initVal := reactive.Peek(value)
 	n.text = ggui.State(n.format(initVal))
 	n.syncedVal, n.synced = initVal, true
 	n.input = widget.TextInput(n.text).MinWidth(64).Filter(numberChars).OnKey(n.key).OnCommit(func(string) { n.commit() }).
@@ -171,9 +172,9 @@ func (n *NumberInputWidget) format(v float64) string {
 // reformat rewrites the text after the precision changed.
 func (n *NumberInputWidget) reformat() {
 	if n.text != nil {
-		v := ggui.Untrack(n.value.Get)
+		v := reactive.Peek(n.value)
 		n.syncedVal, n.synced = v, true
-		n.text.Set(n.format(v))
+		reactive.Set(n.text, n.format(v))
 	}
 }
 
@@ -214,14 +215,14 @@ func numberChars(s string) string {
 func (n *NumberInputWidget) set(v float64) {
 	v = n.normalize(v)
 	setChanged(n.value, v, n.onChange)
-	n.syncedVal, n.synced = ggui.Untrack(n.value.Get), true
-	n.text.Set(n.format(v))
+	n.syncedVal, n.synced = reactive.Peek(n.value), true
+	reactive.Set(n.text, n.format(v))
 }
 
 // commit parses what was typed into the value; text that is not a number
 // reverts to the value it replaced.
 func (n *NumberInputWidget) commit() {
-	if v, ok := parseNumber(ggui.Untrack(n.text.Get)); ok {
+	if v, ok := parseNumber(reactive.Peek(n.text)); ok {
 		n.set(v)
 		return
 	}
@@ -231,10 +232,10 @@ func (n *NumberInputWidget) commit() {
 // current is the value a step starts from: what is typed, while it reads
 // as a number, else the value.
 func (n *NumberInputWidget) current() float64 {
-	if v, ok := parseNumber(ggui.Untrack(n.text.Get)); ok {
+	if v, ok := parseNumber(reactive.Peek(n.text)); ok {
 		return v
 	}
-	return ggui.Untrack(n.value.Get)
+	return reactive.Peek(n.value)
 }
 
 // canStep reports whether a step in dir would move the value.
@@ -242,7 +243,7 @@ func (n *NumberInputWidget) canStep(dir int) bool {
 	if n.disabled || n.inter.IsInert() {
 		return false
 	}
-	v := ggui.Untrack(n.value.Get)
+	v := reactive.Peek(n.value)
 	if dir > 0 {
 		return v < n.hi
 	}
@@ -283,7 +284,7 @@ func (n *NumberInputWidget) key(ev ggui.KeyEvent) bool {
 // editor's. Min and Max are 0 without a Range.
 func (n *NumberInputWidget) describe(node *ggui.SemanticsNode) {
 	node.Role = ggui.RoleSpinButton
-	node.Now = ggui.Untrack(n.value.Get)
+	node.Now = reactive.Peek(n.value)
 	node.Actions |= ggui.ActionIncrement | ggui.ActionDecrement
 	if !math.IsInf(n.lo, 0) || !math.IsInf(n.hi, 0) {
 		node.Min, node.Max = n.lo, n.hi
@@ -317,10 +318,10 @@ func (n *NumberInputWidget) act(a ggui.SemanticsAction) bool {
 func (n *NumberInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer n.props.Layout().EndLayout()
 	n.inter.Sync()
-	if v := n.value.Get(); !n.synced || (v != n.syncedVal && !(math.IsNaN(v) && math.IsNaN(n.syncedVal))) {
+	if v := reactive.Get(n.value); !n.synced || (v != n.syncedVal && !(math.IsNaN(v) && math.IsNaN(n.syncedVal))) {
 		n.syncedVal, n.synced = v, true
-		if formatted := n.format(v); ggui.Untrack(n.text.Get) != formatted {
-			n.text.Set(formatted)
+		if formatted := n.format(v); reactive.Peek(n.text) != formatted {
+			reactive.Set(n.text, formatted)
 		}
 	}
 	n.theme = theme.Of(env)

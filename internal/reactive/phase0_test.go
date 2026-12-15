@@ -11,7 +11,7 @@ func TestWatchDoesNotTrackReadsInsideCallback(t *testing.T) {
 	var seen []int
 	dispose := rt.Root(func() {
 		Watch(watched, func(v int) {
-			seen = append(seen, v+unwatched.Get())
+			seen = append(seen, v+Get(unwatched))
 		})
 	})
 	defer dispose()
@@ -23,21 +23,21 @@ func TestWatchDoesNotTrackReadsInsideCallback(t *testing.T) {
 	}
 
 	// Updating a signal that was only read inside Watch's callback must NOT re-run Watch.
-	unwatched.Set(20)
+	Set(unwatched, 20)
 	rt.FlushUsers(nil)
 	if len(seen) != 1 {
 		t.Fatalf("Watch re-ran when signal read inside callback changed: seen = %v, want [11]", seen)
 	}
 
 	// Updating the watched signal fires the callback once and reads the updated unwatched value.
-	watched.Set(2)
+	Set(watched, 2)
 	rt.FlushUsers(nil)
 	if len(seen) != 2 || seen[1] != 22 {
 		t.Fatalf("after watched.Set(2), seen = %v, want [11 22]", seen)
 	}
 
 	// Another unwatched update still must NOT trigger Watch.
-	unwatched.Set(30)
+	Set(unwatched, 30)
 	rt.FlushUsers(nil)
 	if len(seen) != 2 {
 		t.Fatalf("Watch re-ran on second unwatched write: seen = %v, want [11 22]", seen)
@@ -110,13 +110,13 @@ func TestComparableEqualGuardsBothNil(t *testing.T) {
 
 	// Verify State transitions to/from nil do not panic.
 	s := State[*ptrEqualItem](a)
-	s.Set(nil)
-	if s.Get() != nil {
-		t.Fatalf("after Set(nil), got %v, want nil", s.Get())
+	Set(s, nil)
+	if Get(s) != nil {
+		t.Fatalf("after Set(nil), got %v, want nil", Get(s))
 	}
-	s.Set(a)
-	if s.Get() != a {
-		t.Fatalf("after Set(a), got %v, want %v", s.Get(), a)
+	Set(s, a)
+	if Get(s) != a {
+		t.Fatalf("after Set(a), got %v, want %v", Get(s), a)
 	}
 }
 

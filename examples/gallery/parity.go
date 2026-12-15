@@ -28,12 +28,12 @@ func newParityPreviews() func() []ggui.Widget {
 	sidePopover := ui.Popover("Open to the right", ui.Caption("A popover can open on any side of its trigger, and flips when that side has no room.")).
 		Title("Placement").Side(widget.PopupRight).Align(widget.PopupStart)
 	nav := ui.NavigationMenu(
-		ui.NavigationMenuLink("Home", func() { destination.Set("Home selected") }),
+		ui.NavigationMenuLink("Home", func() { ggui.RunAction(ggui.SetTo(destination, "Home selected")) }),
 		ui.NavigationMenuItem("Explore", widget.Column(
-			ui.NavigationMenuLink("Components", func() { destination.Set("Components selected") }),
-			ui.NavigationMenuLink("Documentation", func() { destination.Set("Documentation selected") }),
+			ui.NavigationMenuLink("Components", func() { ggui.RunAction(ggui.SetTo(destination, "Components selected")) }),
+			ui.NavigationMenuLink("Documentation", func() { ggui.RunAction(ggui.SetTo(destination, "Documentation selected")) }),
 		).Gap(4).Stretch()),
-		ui.NavigationMenuLink("Settings", func() { destination.Set("Settings selected") }),
+		ui.NavigationMenuLink("Settings", func() { ggui.RunAction(ggui.SetTo(destination, "Settings selected")) }),
 	).Name("Main navigation")
 	trace := chat.Trace(
 		chat.TraceStep{ID: "fetch", Title: "Fetched repository", Icon: icons.Download, Status: chat.TraceCompleted, Duration: 240 * time.Millisecond},
@@ -45,7 +45,7 @@ func newParityPreviews() func() []ggui.Widget {
 	)
 	code := ui.CodeBlock("package main\n\nimport \"fmt\"\n\nfunc main() {\n    fmt.Println(\"Hello, GGUI\")\n}\n").Header("main.go").Language("go").LineNumbers(true).LineStyles(map[int]ui.CodeLineStyle{3: ui.CodeLineHighlighted, 6: ui.CodeLineAdded})
 	drawerOpen := ggui.State(false)
-	drawer := ui.Drawer(ui.DrawerBottom, widget.Column(ui.Heading("Resizable drawer"), ui.Caption("Bottom drawer overlay with a grab handle."), ui.Button("Done", func(ggui.UI) { drawerOpen.Set(false) })).Gap(12)).Extent(280).HandleBar(true)
+	drawer := ui.Drawer(ui.DrawerBottom, widget.Column(ui.Heading("Resizable drawer"), ui.Caption("Bottom drawer overlay with a grab handle."), ui.Button("Done", ggui.SetTo(drawerOpen, false))).Gap(12)).Extent(280).HandleBar(true)
 	return func() []ggui.Widget {
 		return []ggui.Widget{
 			preview("Popover", widget.Wrap(popover, sidePopover).Gap(8)),
@@ -58,7 +58,7 @@ func newParityPreviews() func() []ggui.Widget {
 			preview("Native select", ui.NativeSelect(nativeValue).Options([]string{"Standard", "Express", "Overnight"}).Name("Delivery speed")),
 			preview("Drawer snapping", ggui.Component(func(b ggui.Build) ggui.Widget {
 				b.Present(drawerOpen, drawer)
-				return widget.Column(ui.Button("Try drawer snapping", func(ggui.UI) { drawerOpen.Set(true) }).Outline(), ui.Caption("Bottom drawer hosted on LayerSheet.")).Gap(8)
+				return widget.Column(ui.Button("Try drawer snapping", ggui.SetTo(drawerOpen, true)).Outline(), ui.Caption("Bottom drawer hosted on LayerSheet.")).Gap(8)
 			})),
 			preview("Calendar modes", widget.Column(
 				ui.Caption("Inclusive range across weeks, two months side by side"), ui.CalendarRange(dateRange).RangeNights(1, 14).ResetOnSelect(true).Months(2).Name("Trip dates"),

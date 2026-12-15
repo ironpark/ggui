@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -120,46 +121,46 @@ func TestPhase3ModalAlertSheetDrawerOverlays(t *testing.T) {
 	p.Frame()
 
 	// 1. Dialog: scrim click dismisses.
-	modalOpen.Set(true)
+	reactive.Set(modalOpen, true)
 	p.Frame()
 	if _, ok := p.FindText("Modal body"); !ok {
 		t.Fatal("Dialog not rendered")
 	}
 	p.Click(ggui.Pt(5, 5)) // scrim
 	p.Frame()
-	if ggui.Untrack(modalOpen.Get) {
+	if reactive.Peek(modalOpen) {
 		t.Fatal("Dialog should dismiss on scrim click")
 	}
 
 	// 2. AlertDialog: scrim click does NOT dismiss, Confirm button runs fn and closes.
-	alertOpen.Set(true)
+	reactive.Set(alertOpen, true)
 	p.Frame()
 	if _, ok := p.FindText("Delete item?"); !ok {
 		t.Fatal("AlertDialog not rendered")
 	}
 	p.Click(ggui.Pt(5, 5)) // scrim
 	p.Frame()
-	if !ggui.Untrack(alertOpen.Get) {
+	if !reactive.Peek(alertOpen) {
 		t.Fatal("AlertDialog must NOT dismiss on scrim click")
 	}
 	p.Tap("Delete")
 	p.Frame()
-	if !confirmed || ggui.Untrack(alertOpen.Get) {
-		t.Fatalf("AlertDialog Confirm: confirmed=%v open=%v, want true/false", confirmed, ggui.Untrack(alertOpen.Get))
+	if !confirmed || reactive.Peek(alertOpen) {
+		t.Fatalf("AlertDialog Confirm: confirmed=%v open=%v, want true/false", confirmed, reactive.Peek(alertOpen))
 	}
 
 	// 3. Sheet: LayerSheet, Esc dismisses.
 	if spec := ui.Sheet(ui.SheetRight, widget.Text("x")).OverlaySpec(); spec.Layer != ggui.LayerSheet || !spec.Modal || !spec.TrapFocus || !spec.DismissOnEsc || !spec.DismissOnScrim {
 		t.Fatalf("unexpected Sheet spec: %+v", spec)
 	}
-	sheetOpen.Set(true)
+	reactive.Set(sheetOpen, true)
 	p.Frame()
 	if _, ok := p.FindText("Sheet content"); !ok {
 		t.Fatal("Sheet not rendered")
 	}
 	p.Key("escape")
 	p.Frame()
-	if ggui.Untrack(sheetOpen.Get) {
+	if reactive.Peek(sheetOpen) {
 		t.Fatal("Sheet should dismiss on Escape")
 	}
 
@@ -167,14 +168,14 @@ func TestPhase3ModalAlertSheetDrawerOverlays(t *testing.T) {
 	if spec := ui.Drawer(ui.DrawerBottom, widget.Text("x")).OverlaySpec(); spec.Layer != ggui.LayerSheet || !spec.Modal || !spec.TrapFocus || !spec.DismissOnEsc || !spec.DismissOnScrim {
 		t.Fatalf("unexpected Drawer spec: %+v", spec)
 	}
-	drawerOpen.Set(true)
+	reactive.Set(drawerOpen, true)
 	p.Frame()
 	if _, ok := p.FindText("Drawer content"); !ok {
 		t.Fatal("Drawer not rendered")
 	}
 	p.Click(ggui.Pt(5, 5)) // scrim above bottom drawer
 	p.Frame()
-	if ggui.Untrack(drawerOpen.Get) {
+	if reactive.Peek(drawerOpen) {
 		t.Fatal("Drawer should dismiss on scrim click")
 	}
 }
@@ -201,7 +202,7 @@ func TestPhase3TooltipPreservesHoverStateAcrossTriggerRectShift(t *testing.T) {
 	}
 
 	// Shift trigger rect down by 20px (e.g. scroll/layout shift) while pointer stays at (50, 40).
-	offsetY.Set(20)
+	reactive.Set(offsetY, 20)
 	p.Frame()
 
 	// Advance only 200ms more (total 450ms >= 400ms). If state were keyed by Rect,
@@ -234,7 +235,7 @@ func TestPhase3HoverCardPreservesOpenStateAcrossTriggerRectShift(t *testing.T) {
 	}
 
 	// Shift anchor rect down by 20px while pointer remains at (50, 40) inside the shifted anchor.
-	offsetY.Set(20)
+	reactive.Set(offsetY, 20)
 	p.Frame()
 	if _, ok := p.FindText("Ada Lovelace"); !ok {
 		t.Fatal("HoverCard dropped open state when trigger rect shifted")
@@ -260,7 +261,7 @@ func TestPhase3PopoverPreservesOpenStateAcrossTriggerRectShift(t *testing.T) {
 	}
 
 	// Shift trigger rect and rebuild inside View -> Popover stays open by mount identity!
-	offsetY.Set(30)
+	reactive.Set(offsetY, 30)
 	p.Frame()
 	if _, ok := p.FindText("Popover body"); !ok {
 		t.Fatal("Popover dropped open state when trigger rect shifted")

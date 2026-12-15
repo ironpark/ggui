@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -64,21 +65,21 @@ func TestSelectTriggerContentPreservesSemanticsAndInput(t *testing.T) {
 			t.Fatal("decorative face exposed a second interactive semantic node")
 		}
 		p.Key("tab", "down")
-		if value.Get() != "alpha" || !control.Popup().IsOpen() {
+		if reactive.Get(value) != "alpha" || !control.Popup().IsOpen() {
 			t.Fatal("Down on the closed field did not open the list and leave the value")
 		}
 		p.Key("down", "enter")
-		if value.Get() != "beta" || control.Popup().IsOpen() {
+		if reactive.Get(value) != "beta" || control.Popup().IsOpen() {
 			t.Fatal("closed keyboard selection failed")
 		}
 		p.Key("space", "down", "enter")
-		if value.Get() != "gamma" || control.Popup().IsOpen() {
+		if reactive.Get(value) != "gamma" || control.Popup().IsOpen() {
 			t.Fatal("popup keyboard selection failed")
 		}
 		p.Tap("Choice")
 		p.Tap("ALPHA")
-		if value.Get() != "alpha" || changes != 3 || childActions != 0 {
-			t.Fatalf("native=%v selection=%q changes=%d child presses=%d", native, value.Get(), changes, childActions)
+		if reactive.Get(value) != "alpha" || changes != 3 || childActions != 0 {
+			t.Fatalf("native=%v selection=%q changes=%d child presses=%d", native, reactive.Get(value), changes, childActions)
 		}
 		field := find(t, p, ggui.RoleSelect, "Choice").Rect
 		control.Disabled(true)
@@ -98,7 +99,7 @@ func TestSelectTriggerContentUpdatesCachedLayoutAndRestoresDefault(t *testing.T)
 	p := ggui.NewProbe(widget.Column(ggui.Cached(control)), ggui.Sz(500, 300))
 	defer p.Close()
 	before := find(t, p, ggui.RoleSelect, "Dynamic").Rect
-	height.Set(64)
+	reactive.Set(height, 64)
 	after := find(t, p, ggui.RoleSelect, "Dynamic").Rect
 	if after.Size.H-before.Size.H != 38 {
 		t.Fatalf("bound face height did not invalidate cached Select: before=%v after=%v", before, after)

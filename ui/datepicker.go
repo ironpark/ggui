@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -84,7 +85,7 @@ func DateRangePicker(value ggui.Binding[DateRange]) *DateRangePickerWidget {
 func newDatePicker(calendar *CalendarWidget) *DatePickerWidget {
 	d := &DatePickerWidget{calendar: calendar, token: new(byte)}
 	d.button = Button("", func(ggui.UI) { d.popup.Toggle() }).Outline()
-	d.button.value = func() string { return ggui.Untrack(d.text) }
+	d.button.value = func() string { return reactive.Untrack(d.text) }
 	// The panel is as wide as its calendar, as shadcn's w-auto popover is,
 	// and lines up with the trigger's start.
 	d.panel = widget.Box(calendar)
@@ -100,12 +101,12 @@ func newDatePicker(calendar *CalendarWidget) *DatePickerWidget {
 // the binding in the caller's tracking scope.
 func (d *DatePickerWidget) text() string {
 	if d.rangeValue != nil {
-		if r := d.calendar.normalizedRange(d.rangeValue.Get()); !r.Start.IsZero() {
+		if r := d.calendar.normalizedRange(reactive.Get(d.rangeValue)); !r.Start.IsZero() {
 			return d.formatRange(r)
 		}
 		return ""
 	}
-	if v := d.value.Get(); !v.IsZero() {
+	if v := reactive.Get(d.value); !v.IsZero() {
 		return d.formatDate(d.calendar.date(v))
 	}
 	return ""

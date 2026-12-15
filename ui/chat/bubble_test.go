@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -81,7 +82,7 @@ func TestBubbleDisabledFollowsItsBindingAndIgnoresInput(t *testing.T) {
 	if pressed != 0 || b.Act(ggui.SemanticsAction{Kind: ggui.ActionPress}) {
 		t.Fatalf("disabled bubble ran its action %d times", pressed)
 	}
-	disabled.Set(false)
+	reactive.Set(disabled, false)
 	p.Tap("Reply")
 	if pressed != 1 {
 		t.Fatalf("re-enabled bubble ran its action %d times, want 1", pressed)

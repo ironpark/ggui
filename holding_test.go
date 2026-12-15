@@ -3,6 +3,8 @@ package ggui
 import (
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // measuredAt lays child out under each of cons in turn, as a parent that
@@ -64,7 +66,7 @@ func TestInvalidateAsksTheNearestBoundaryThatHolds(t *testing.T) {
 	// A disclosure of a block 40 square, easing its height open.
 	var m Motion
 	r := FromFuncs(func(c Constraints, env Env) Size {
-		return c.Constrain(Sz(40, 40*max(m.LayoutToggle(env, open.Get(), 100*time.Millisecond), 0)))
+		return c.Constrain(Sz(40, 40*max(m.LayoutToggle(env, reactive.Get(open), 100*time.Millisecond), 0)))
 	}, func(*Canvas, Rect) {})
 	inner := &held{child: column(r)}
 	outer := &held{child: around(100, 100, stack(inner))}
@@ -75,7 +77,7 @@ func TestInvalidateAsksTheNearestBoundaryThatHolds(t *testing.T) {
 	if inner.hold.outer != &outer.hold || outer.hold.outer != nil {
 		t.Fatalf("around the inner boundary %p, around that %p; want %p, then none", inner.hold.outer, outer.hold.outer, &outer.hold)
 	}
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Run(16*time.Millisecond, 30)
 	if !inner.hold.sizedByContent || outer.hold.sizedByContent {
 		t.Fatalf("sized by content: the inner boundary %v, the outer %v; want the inner alone", inner.hold.sizedByContent, outer.hold.sizedByContent)

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -31,7 +32,7 @@ func TestDataTablePipeline(t *testing.T) {
 	m.SetPageSize(2)
 	check := func(want ...int) {
 		t.Helper()
-		if got := ids(m.Rows().Get()); !reflect.DeepEqual(got, want) {
+		if got := ids(reactive.Get(m.Rows())); !reflect.DeepEqual(got, want) {
 			t.Fatalf("rows %v want %v", got, want)
 		}
 	}
@@ -62,13 +63,13 @@ func TestDataTablePipeline(t *testing.T) {
 	if len(m.SelectedRows()) != 2 {
 		t.Fatal("page clear affected other pages")
 	}
-	rows.Set([]person{{2, "Updated", 46}})
+	reactive.Set(rows, []person{{2, "Updated", 46}})
 	check(2)
 	if m.Page() != 1 || len(m.SelectedRows()) != 1 {
 		t.Fatal("source shrink not reflected")
 	}
 	m.SetQuery("missing")
-	if len(m.Rows().Get()) != 0 || m.PageCount() != 1 {
+	if len(reactive.Get(m.Rows())) != 0 || m.PageCount() != 1 {
 		t.Fatal("empty state")
 	}
 	m.SetPageSize(0)
@@ -82,20 +83,20 @@ func TestDataTableStableSortAndMemoization(t *testing.T) {
 	calls := 0
 	m := ui.NewTableModel(rows, func(p person) int { return p.ID }, ui.TextCol("Name", func(p person) string { return p.Name }).Sortable(func(a, b person) int { calls++; return cmp.Compare(a.Age, b.Age) }))
 	m.ToggleSort("Name")
-	if got := ids(m.Rows().Get()); !reflect.DeepEqual(got, []int{3, 1, 2}) {
+	if got := ids(reactive.Get(m.Rows())); !reflect.DeepEqual(got, []int{3, 1, 2}) {
 		t.Fatal(got)
 	}
 	n := calls
-	m.Rows().Get()
+	reactive.Get(m.Rows())
 	m.Select(1, true)
 	m.SetPageSize(1)
-	m.Rows().Get()
+	reactive.Get(m.Rows())
 	m.SetPage(2)
-	m.Rows().Get()
+	reactive.Get(m.Rows())
 	if calls != n {
 		t.Fatalf("selection/paging reran sort: %d -> %d", n, calls)
 	}
-	if got := ids(rows.Get()); !reflect.DeepEqual(got, []int{1, 2, 3}) {
+	if got := ids(reactive.Get(rows)); !reflect.DeepEqual(got, []int{1, 2, 3}) {
 		t.Fatal("source mutated")
 	}
 }
@@ -127,8 +128,8 @@ func TestDataTableControls(t *testing.T) {
 	}
 	p.Tap("Filter rows")
 	act(t, p, ggui.RoleTextField, "Filter rows", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "Linus"})
-	if len(m.Rows().Get()) != 1 || m.Rows().Get()[0].ID != 3 {
-		t.Fatalf("search editor: query %q rows %+v", m.Query(), m.Rows().Get())
+	if len(reactive.Get(m.Rows())) != 1 || reactive.Get(m.Rows())[0].ID != 3 {
+		t.Fatalf("search editor: query %q rows %+v", m.Query(), reactive.Get(m.Rows()))
 	}
 	m.SetQuery("no match")
 	if _, ok := p.Semantics().Find(ggui.RoleText, "No results."); !ok {

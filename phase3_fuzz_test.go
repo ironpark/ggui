@@ -4,6 +4,8 @@ import (
 	"image/color"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 type fuzzFocusable struct {
@@ -104,22 +106,22 @@ func FuzzInputOcclusionAndFocusTrap(f *testing.F) {
 		for _, b := range data {
 			switch b % 8 {
 			case 0: // Toggle sheet
-				sheetOpen.Set(!Peek(sheetOpen))
+				reactive.Set(sheetOpen, !reactive.Peek(sheetOpen))
 				p.Frame()
 			case 1: // Toggle modal
-				modalOpen.Set(!Peek(modalOpen))
+				reactive.Set(modalOpen, !reactive.Peek(modalOpen))
 				p.Frame()
 			case 2: // Click inside top-left (where overlays & bg overlap)
 				bgBefore := bg.pressCnt
 				p.Click(Pt(20, 20))
 				p.Frame()
-				if (Peek(modalOpen) || Peek(sheetOpen)) && bg.pressCnt != bgBefore {
-					t.Fatalf("occluded bg received click while modal/sheet open (modal=%v sheet=%v)", Peek(modalOpen), Peek(sheetOpen))
+				if (reactive.Peek(modalOpen) || reactive.Peek(sheetOpen)) && bg.pressCnt != bgBefore {
+					t.Fatalf("occluded bg received click while modal/sheet open (modal=%v sheet=%v)", reactive.Peek(modalOpen), reactive.Peek(sheetOpen))
 				}
 			case 3: // Click bottom-right (scrim area outside 80x40 overlay button)
 				bgBefore := bg.pressCnt
-				wasModal := Peek(modalOpen)
-				wasSheet := Peek(sheetOpen)
+				wasModal := reactive.Peek(modalOpen)
+				wasSheet := reactive.Peek(sheetOpen)
 				p.Click(Pt(180, 180))
 				p.Frame()
 				if (wasModal || wasSheet) && bg.pressCnt != bgBefore {
@@ -143,7 +145,7 @@ func FuzzInputOcclusionAndFocusTrap(f *testing.F) {
 				p.Advance(120 * time.Millisecond)
 			case 7: // Mid-press unmount: press on bg, open modal, release
 				p.dispatch(frameInput{pos: Pt(150, 150), down: []MouseButton{MouseButtonLeft}})
-				modalOpen.Set(true)
+				reactive.Set(modalOpen, true)
 				p.Frame()
 				p.dispatch(frameInput{pos: Pt(150, 150), up: []MouseButton{MouseButtonLeft}})
 				p.Frame()
@@ -151,19 +153,19 @@ func FuzzInputOcclusionAndFocusTrap(f *testing.F) {
 
 			// Invariant: while modal or sheet focus trap is open, focus must NEVER
 			// reside on the occluded background widget (same-frame convergence).
-			if Peek(modalOpen) || Peek(sheetOpen) {
+			if reactive.Peek(modalOpen) || reactive.Peek(sheetOpen) {
 				if bg.focused {
-					t.Fatalf("focus leaked to occluded background while trap open (modal=%v sheet=%v)", Peek(modalOpen), Peek(sheetOpen))
+					t.Fatalf("focus leaked to occluded background while trap open (modal=%v sheet=%v)", reactive.Peek(modalOpen), reactive.Peek(sheetOpen))
 				}
 			}
-			if Peek(modalOpen) && sheetBtn.focused {
+			if reactive.Peek(modalOpen) && sheetBtn.focused {
 				t.Fatal("focus leaked from higher LayerModal trap to lower LayerSheet button")
 			}
 		}
 
 		// Clean teardown: close all overlays and advance past all notice expirations.
-		modalOpen.Set(false)
-		sheetOpen.Set(false)
+		reactive.Set(modalOpen, false)
+		reactive.Set(sheetOpen, false)
 		p.Advance(time.Second)
 		p.Frame()
 		if len(p.Diagnostics()) != 0 {

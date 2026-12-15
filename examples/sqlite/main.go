@@ -12,7 +12,7 @@ import (
 
 func run(path string, readOnly bool) error {
 	m := newModel()
-	m.ReadOnly.Set(readOnly)
+	m.ReadOnly = ggui.State(readOnly)
 	activeTheme := ggui.Map(m.Dark, clientTheme)
 	app := ggui.New(ggui.Config{Title: "ggui · SQLite", Width: 1280, Height: 900, Resizable: true, Inspector: "f1"}, func() ggui.Widget {
 		return theme.Provide(activeTheme, build(m))

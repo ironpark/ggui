@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -20,17 +21,17 @@ func TestSelectKeyboardOpenStartsOnTheFirstOptionAndDoesNotWrap(t *testing.T) {
 			DisabledOption(func(v string) bool { return v == "Alpha" })
 		p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(box)), ggui.Sz(300, 300))
 		p.Key("tab", key, "enter")
-		if value.Get() != "Beta" {
-			t.Fatalf("%s then Enter chose %q, want Beta, the first enabled option", key, value.Get())
+		if reactive.Get(value) != "Beta" {
+			t.Fatalf("%s then Enter chose %q, want Beta, the first enabled option", key, reactive.Get(value))
 		}
 		// Up from the first enabled option and Down from the last stay.
 		p.Key("space", "up", "up", "enter")
-		if value.Get() != "Beta" {
-			t.Fatalf("Up from the first option chose %q, want Beta", value.Get())
+		if reactive.Get(value) != "Beta" {
+			t.Fatalf("Up from the first option chose %q, want Beta", reactive.Get(value))
 		}
 		p.Key("space", "end", "down", "enter")
-		if value.Get() != "Gamma" {
-			t.Fatalf("Down from the last option chose %q, want Gamma", value.Get())
+		if reactive.Get(value) != "Gamma" {
+			t.Fatalf("Down from the last option chose %q, want Gamma", reactive.Get(value))
 		}
 		p.Close()
 	}
@@ -56,15 +57,15 @@ func TestSelectTypeaheadFollowsBaseUI(t *testing.T) {
 		t.Fatal("a space in a search opened the list")
 	}
 	p.Text("y")
-	if value.Get() != "New York" {
-		t.Fatalf("\"new y\" chose %q, want New York", value.Get())
+	if reactive.Get(value) != "New York" {
+		t.Fatalf("\"new y\" chose %q, want New York", reactive.Get(value))
 	}
 	// A letter that matches nothing ends the search: the next one starts
 	// its own, after the chosen option.
 	p.Text("q")
 	p.Text("o")
-	if value.Get() != "Ohio" {
-		t.Fatalf("o straight after a miss chose %q, want Ohio", value.Get())
+	if reactive.Get(value) != "Ohio" {
+		t.Fatalf("o straight after a miss chose %q, want Ohio", reactive.Get(value))
 	}
 	// The same in the open list, where a space would otherwise choose.
 	p.Advance(time.Second)
@@ -73,13 +74,13 @@ func TestSelectTypeaheadFollowsBaseUI(t *testing.T) {
 	p.Text("e")
 	p.Text("w")
 	space(p)
-	if !box.Popup().IsOpen() || value.Get() != "Ohio" {
-		t.Fatalf("a space in a search of the open list: open=%v value=%q", box.Popup().IsOpen(), value.Get())
+	if !box.Popup().IsOpen() || reactive.Get(value) != "Ohio" {
+		t.Fatalf("a space in a search of the open list: open=%v value=%q", box.Popup().IsOpen(), reactive.Get(value))
 	}
 	p.Text("y")
 	p.Key("enter")
-	if value.Get() != "New York" {
-		t.Fatalf("\"new y\" then Enter chose %q, want New York", value.Get())
+	if reactive.Get(value) != "New York" {
+		t.Fatalf("\"new y\" then Enter chose %q, want New York", reactive.Get(value))
 	}
 	// Once the search has lapsed, Space is a press again.
 	p.Advance(time.Second)
@@ -106,8 +107,8 @@ func TestSelectTypeaheadFollowsBaseUI(t *testing.T) {
 		q.Key("tab")
 		q.Text("a")
 		q.Text("a")
-		if v.Get() != c.want {
-			t.Fatalf("a, a among %v chose %q, want %q", c.options, v.Get(), c.want)
+		if reactive.Get(v) != c.want {
+			t.Fatalf("a, a among %v chose %q, want %q", c.options, reactive.Get(v), c.want)
 		}
 		q.Close()
 	}
@@ -125,8 +126,8 @@ func TestSelectTypeaheadStartsAfterTheChosenOption(t *testing.T) {
 	p.Key("tab", "down", "down", "down") // open on Banana, then to Cherry
 	p.Text("b")
 	p.Key("enter")
-	if value.Get() != "Blueberry" {
-		t.Fatalf("b chose %q, want Blueberry, the next under b after the chosen Banana", value.Get())
+	if reactive.Get(value) != "Blueberry" {
+		t.Fatalf("b chose %q, want Blueberry, the next under b after the chosen Banana", reactive.Get(value))
 	}
 }
 

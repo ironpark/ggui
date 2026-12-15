@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -221,7 +222,7 @@ func TestTypeProgress(t *testing.T) {
 	}
 	var seen []string
 	err := tour.play(resolve(nil), func(*image.RGBA) error {
-		seen = append(seen, ggui.Untrack(text.Get))
+		seen = append(seen, reactive.Peek(text))
 		return nil
 	})
 	if err != nil {

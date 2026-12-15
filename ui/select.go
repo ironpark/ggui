@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -95,7 +96,7 @@ func (s *SelectWidget[T]) show() {
 	}
 	if s.native {
 		entries := make([]ggui.MenuItem, len(s.options))
-		selected := ggui.Untrack(s.value.Get)
+		selected := reactive.Peek(s.value)
 		for j, value := range s.options {
 			entries[j] = ggui.MenuAction(s.label(value), "", func() {
 				if !s.inter.IsInert() {
@@ -270,7 +271,7 @@ func (s *SelectWidget[T]) Describe() ggui.SemanticsNode {
 	return ggui.SemanticsNode{
 		Role:     ggui.RoleSelect,
 		Name:     s.inter.SemanticName(),
-		Value:    s.label(ggui.Untrack(s.value.Get)),
+		Value:    s.label(reactive.Peek(s.value)),
 		Expanded: ggui.Expandable(s.popup.IsOpen()),
 		Disabled: s.inter.IsInert(),
 		Actions: ggui.ActionPress | ggui.ActionFocus | ggui.ActionSelect |
@@ -414,7 +415,7 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	panelBox(s.list, t.Menu())
 	// A list that opens over its trigger appears at once: it has no side
 	// to come from. Read value tracked so Cached layouts invalidate on change.
-	val := s.value.Get()
+	val := reactive.Get(s.value)
 	index := s.indexOf(val)
 	s.selectedIndex = index
 	s.popup.Animated(!(s.alignItem && index >= 0))
@@ -610,7 +611,7 @@ func (s *SelectWidget[T]) positionList(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	s.alignedHeight = height
 	s.list.MaxHeight(height)
-	s.viewport.offset.Set(offset)
+	reactive.Set(s.viewport.offset, offset)
 	s.viewport.reveal = true
 	// Align label starts as well where the window has enough horizontal room.
 	x := r.Origin.X + s.pad.Left - s.theme.PanelPad.Left - s.theme.ItemPad.Left
@@ -636,7 +637,7 @@ func (s *SelectWidget[T]) indexOf(v T) int {
 }
 
 func (s *SelectWidget[T]) index() int {
-	return s.indexOf(ggui.Untrack(s.value.Get))
+	return s.indexOf(reactive.Peek(s.value))
 }
 
 func (s *SelectWidget[T]) choose(i int) {
@@ -764,7 +765,7 @@ func (s *SelectWidget[T]) Adopt(prev any) {
 			s.highlight = min(p.highlight, len(s.options)-1)
 		}
 		s.search = p.search
-		s.viewport.offset.Set(ggui.Untrack(p.viewport.offset.Get))
+		reactive.Set(s.viewport.offset, reactive.Peek(p.viewport.offset))
 		s.viewport.reveal = p.viewport.reveal
 		s.wasOpen = p.wasOpen
 		s.alignedHeight = p.alignedHeight

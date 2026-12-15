@@ -27,7 +27,7 @@ func TestEffectRunsAfterLayoutAndCleansUpBeforeEachRun(t *testing.T) {
 	var log []string
 	dispose := rt.Root(func() {
 		Effect(func() Cleanup {
-			v := n.Get()
+			v := Get(n)
 			log = append(log, "run", string(rune('0'+v)))
 			return func() { log = append(log, "cleanup") }
 		})
@@ -41,7 +41,7 @@ func TestEffectRunsAfterLayoutAndCleansUpBeforeEachRun(t *testing.T) {
 	if rt.FlushUsers(nil) {
 		t.Fatal("a pass with nothing changed reported a run")
 	}
-	n.Set(1)
+	Set(n, 1)
 	rt.Flush() // internal bindings only: the user effect stays pending
 	if len(log) != 2 {
 		t.Fatalf("Flush ran a user effect: %v", log)
@@ -64,7 +64,7 @@ func TestWatchPassesTheValue(t *testing.T) {
 	dispose := rt.Root(func() { Watch[string](n, func(v string) { seen = append(seen, v) }) })
 	defer dispose()
 	rt.FlushUsers(nil)
-	n.Set("b")
+	Set(n, "b")
 	rt.FlushUsers(nil)
 	if !slices.Equal(seen, []string{"a", "b"}) {
 		t.Fatalf("Watch saw %v, want [a b]", seen)
@@ -105,19 +105,19 @@ func TestCleanupsRunInReverseOrderUntrackedAndOwnerless(t *testing.T) {
 	runs := 0
 	dispose := rt.Root(func() {
 		Observe(func() {
-			n.Get()
+			Get(n)
 			runs++
 			for i := range 3 {
 				OnCleanup(func() {
 					order = append(order, i)
-					other.Get()
+					Get(other)
 					ownerInCleanup = CurrentOwner()
 				})
 			}
 		})
 	})
 	defer dispose()
-	n.Set(1)
+	Set(n, 1)
 	rt.Flush()
 	if !slices.Equal(order, []int{2, 1, 0}) {
 		t.Fatalf("cleanups ran in order %v, want [2 1 0]", order)
@@ -126,7 +126,7 @@ func TestCleanupsRunInReverseOrderUntrackedAndOwnerless(t *testing.T) {
 		t.Fatal("a cleanup ran with an owner")
 	}
 	runs = 0
-	other.Set(1)
+	Set(other, 1)
 	rt.Flush()
 	if runs != 0 {
 		t.Fatal("a read in a cleanup subscribed the effect")
@@ -166,7 +166,7 @@ func TestRerunDisposesChildrenButKeepsRoots(t *testing.T) {
 	first := true
 	stop := rt.Root(func() {
 		Observe(func() {
-			n.Get()
+			Get(n)
 			Observe(func() { OnCleanup(func() { disposed = append(disposed, "child") }) })
 			RootWith(nil, "", func() { OnCleanup(func() { disposed = append(disposed, "keyed") }) })
 			if first {
@@ -175,7 +175,7 @@ func TestRerunDisposesChildrenButKeepsRoots(t *testing.T) {
 			}
 		})
 	})
-	n.Set(1)
+	Set(n, 1)
 	rt.Flush()
 	if !slices.Equal(disposed, []string{"child", "keyed"}) {
 		t.Fatalf("a re-run disposed %v, want [child keyed]", disposed)
@@ -219,20 +219,20 @@ func TestUntrackReadsWithoutSubscribingButKeepsTheOwner(t *testing.T) {
 		Observe(func() {
 			runs++
 			self = CurrentOwner()
-			tracked.Get()
+			Get(tracked)
 			Untrack(func() int {
 				owners = append(owners, CurrentOwner())
-				return untracked.Get()
+				return Get(untracked)
 			})
 		})
 	})
 	defer dispose()
-	untracked.Set(1)
+	Set(untracked, 1)
 	rt.Flush()
 	if runs != 1 {
 		t.Fatal("a write to an untracked read re-ran the effect")
 	}
-	tracked.Set(1)
+	Set(tracked, 1)
 	rt.Flush()
 	if runs != 2 {
 		t.Fatal("the tracked read no longer subscribes after an Untrack")
@@ -253,8 +253,8 @@ func TestFlushReportsACycle(t *testing.T) {
 	x, y := State(0), State(0)
 	var a, b *Computation
 	dispose := rt.Root(func() {
-		a, _ = EffectWith(func() { y.Set(x.Get() + 1) })
-		b, _ = EffectWith(func() { x.Set(y.Get() + 1) })
+		a, _ = EffectWith(func() { Set(y, Get(x)+1) })
+		b, _ = EffectWith(func() { Set(x, Get(y)+1) })
 	})
 	defer dispose()
 	if rt.Flush() {
@@ -296,13 +296,13 @@ func TestAutoIDIsStableAcrossRebuilds(t *testing.T) {
 	dispose := rt.RootWith("component", func() {
 		Observe(func() {
 			own = append(own, AutoID(), AutoID())
-			for _, key := range order.Get() {
+			for _, key := range Get(order) {
 				RootWith(nil, key, func() { ids[key] = append(ids[key], AutoID()) })
 			}
 		})
 	})
 	defer dispose()
-	order.Set([]string{"b", "a"})
+	Set(order, []string{"b", "a"})
 	rt.Flush()
 
 	if own[0] == own[1] {
@@ -337,16 +337,16 @@ func TestSubscriptionsFollowTheLastRun(t *testing.T) {
 	dispose := rt.Root(func() {
 		Observe(func() {
 			runs++
-			if flag.Get() {
-				a.Get()
+			if Get(flag) {
+				Get(a)
 			}
 		})
 	})
 	defer dispose()
-	flag.Set(false)
+	Set(flag, false)
 	rt.Flush()
 	runs = 0
-	a.Set(1)
+	Set(a, 1)
 	rt.Flush()
 	if runs != 0 {
 		t.Fatalf("effect re-ran %d times on a signal it no longer reads", runs)
@@ -441,14 +441,14 @@ func TestPersistentRootsUnderKeyedAncestorGetDistinctAutoIDs(t *testing.T) {
 	var ids []any
 	dispose := rt.RootWith("root", func() {
 		Observe(func() {
-			_ = tick.Get()
+			_ = Get(tick)
 			Root(func() {
 				ids = append(ids, AutoID())
 			})
 		})
 	})
 	defer dispose()
-	tick.Set(1)
+	Set(tick, 1)
 	rt.Flush()
 	if len(ids) != 2 || ids[0] == nil || ids[1] == nil || ids[0] == ids[1] {
 		t.Fatalf("persistent Roots across Observe re-runs produced colliding AutoIDs: %#v", ids)

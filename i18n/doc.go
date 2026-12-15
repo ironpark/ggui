@@ -15,7 +15,7 @@
 //		widget.TextOf(i18n.T("New sandbox")),
 //		widget.TextOf(i18n.N(count, "%d sandbox running", "%d sandboxes running")),
 //	))
-//	// lang.Set("ja") re-lays the text out in Japanese
+//	// u.Set(lang, "ja") re-lays the text out in Japanese
 //
 // The key of a message is its sentence in the source language, English
 // here; a sentence no catalog translates is shown as it is. There is no

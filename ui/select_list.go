@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -131,12 +132,12 @@ func (v *selectViewport[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// panel's edge, in the padding around the list.
 	coverTop, coverBottom := selectArrowHeight(&t)-t.PanelPad.Top, selectArrowHeight(&t)-t.PanelPad.Bottom
 	limit := max(0, v.natural-r.Size.H)
-	offset := scrollEdge(ggui.Untrack(v.offset.Get), limit)
+	offset := scrollEdge(reactive.Peek(v.offset), limit)
 	v.up.view, v.up.up, v.down.view = v, true, v
 	for _, a := range []*selectScrollArrow[T]{&v.up, &v.down} {
 		if a.due(offset, limit) {
 			offset = a.step(offset, limit, r.Size.H, pick(a.up, coverTop, coverBottom))
-			v.offset.Set(offset)
+			reactive.Set(v.offset, offset)
 		}
 	}
 	if v.reveal {
@@ -147,10 +148,10 @@ func (v *selectViewport[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			top, height := v.owner.rowSpan(i)
 			if top < offset+coverTop {
 				offset = scrollEdge(top-coverTop, limit)
-				v.offset.Set(offset)
+				reactive.Set(v.offset, offset)
 			} else if top+height > offset+r.Size.H-coverBottom {
 				offset = scrollEdge(top+height-r.Size.H+coverBottom, limit)
-				v.offset.Set(offset)
+				reactive.Set(v.offset, offset)
 			}
 		}
 	}

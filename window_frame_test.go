@@ -3,6 +3,8 @@ package ggui
 import (
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 type frameDeadlines struct{ *block }
@@ -108,7 +110,7 @@ func TestWindowScheduleStopsPreviousTimer(t *testing.T) {
 			case "hidden":
 				w.cfg.Hidden = true
 			case "minimized":
-				w.state.Set(WindowMinimized)
+				reactive.Set(w.state, WindowMinimized)
 			case "idle":
 				wake = time.Time{}
 			}

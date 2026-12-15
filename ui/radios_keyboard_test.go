@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -28,23 +29,23 @@ func TestRadiosAreOneTabStopMovedByArrows(t *testing.T) {
 	}
 	p.Key("down")
 	p.Frame()
-	if plan.Get() != "team" || focusedName(t, p) != "team" || changes != 1 {
-		t.Fatalf("Down: value=%q focus=%q changes=%d, want team chosen and focused", plan.Get(), focusedName(t, p), changes)
+	if reactive.Get(plan) != "team" || focusedName(t, p) != "team" || changes != 1 {
+		t.Fatalf("Down: value=%q focus=%q changes=%d, want team chosen and focused", reactive.Get(plan), focusedName(t, p), changes)
 	}
 	p.Key("right")
 	p.Frame()
-	if plan.Get() != "free" || focusedName(t, p) != "free" {
-		t.Fatalf("Right from the last option: value=%q focus=%q, want it around to free", plan.Get(), focusedName(t, p))
+	if reactive.Get(plan) != "free" || focusedName(t, p) != "free" {
+		t.Fatalf("Right from the last option: value=%q focus=%q, want it around to free", reactive.Get(plan), focusedName(t, p))
 	}
 	p.Key("up")
 	p.Frame()
-	if plan.Get() != "team" || focusedName(t, p) != "team" {
-		t.Fatalf("Up from the first option: value=%q focus=%q, want team", plan.Get(), focusedName(t, p))
+	if reactive.Get(plan) != "team" || focusedName(t, p) != "team" {
+		t.Fatalf("Up from the first option: value=%q focus=%q, want team", reactive.Get(plan), focusedName(t, p))
 	}
 	p.Key("left")
 	p.Frame()
-	if plan.Get() != "pro" {
-		t.Fatalf("Left chose %q, want pro", plan.Get())
+	if reactive.Get(plan) != "pro" {
+		t.Fatalf("Left chose %q, want pro", reactive.Get(plan))
 	}
 	p.Key("tab")
 	if got := focusedName(t, p); got != "After" {
@@ -73,15 +74,15 @@ func TestRadiosTabStopWithoutAChoice(t *testing.T) {
 	if got := focusedName(t, p); got != "free" {
 		t.Fatalf("Tab focused %q, want free, the first option", got)
 	}
-	if plan.Get() != "" {
-		t.Fatalf("focusing the group chose %q", plan.Get())
+	if reactive.Get(plan) != "" {
+		t.Fatalf("focusing the group chose %q", reactive.Get(plan))
 	}
 	p.Key("tab", "tab")
 	if got := focusedName(t, p); got != "B" {
 		t.Fatalf("two Tabs on focused %q, want B: single radios are each a stop", got)
 	}
 	p.Key("down")
-	if lone.Get() != "a" {
-		t.Fatalf("an arrow on a single Radio chose %q", lone.Get())
+	if reactive.Get(lone) != "a" {
+		t.Fatalf("an arrow on a single Radio chose %q", reactive.Get(lone))
 	}
 }

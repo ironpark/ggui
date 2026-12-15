@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -36,7 +37,7 @@ func (w sidebarTriggerIcon) Paint(dst *ggui.Canvas, r ggui.Rect) {
 //	top := widget.Row(ui.SidebarTrigger(collapsed), title)
 func SidebarTrigger(collapsed ggui.Binding[bool]) *ButtonWidget {
 	icon := sidebarTriggerIcon{Icon(icons.PanelLeft)}
-	b := ButtonWith(icon, func(ggui.UI) { collapsed.Set(!ggui.Untrack(collapsed.Get)) }).Ghost().Pad(6)
+	b := ButtonWith(icon, func(ggui.UI) { reactive.Set(collapsed, !reactive.Peek(collapsed)) }).Ghost().Pad(6)
 	b.defaultWords = func(s *Strings) string { return s.ToggleSidebar }
 	return b
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chat"
 	"github.com/ironpark/ggui/widget"
@@ -67,7 +68,7 @@ func TestTraceKeyboardDetailsAndImmutableExpansionBinding(t *testing.T) {
 	defer p.Close()
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyEnter)
 	p.Advance(300 * time.Millisecond)
-	if !ggui.Peek(expanded)["a"] || initial["a"] || !ggui.Peek(expanded)["other"] {
+	if !reactive.Peek(expanded)["a"] || initial["a"] || !reactive.Peek(expanded)["other"] {
 		t.Fatal("expansion mutated old map or dropped another key")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeySpace)
@@ -76,10 +77,10 @@ func TestTraceKeyboardDetailsAndImmutableExpansionBinding(t *testing.T) {
 	}
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeySpace)
 	p.Advance(300 * time.Millisecond)
-	if !ggui.Peek(expanded)["b"] || len(toggles) != 2 || toggles[0] != "a" || toggles[1] != "b" {
+	if !reactive.Peek(expanded)["b"] || len(toggles) != 2 || toggles[0] != "a" || toggles[1] != "b" {
 		t.Fatal("headers not independently focusable", toggles)
 	}
-	expanded.Set(map[string]bool{})
+	reactive.Set(expanded, map[string]bool{})
 	p.Frame()
 	if len(toggles) != 2 {
 		t.Fatal("external updates triggered user callback")
@@ -98,7 +99,7 @@ func TestTraceUpdatesKeepKeyedFocusAndExpansion(t *testing.T) {
 	p.Tap("Compile")
 	p.Advance(300 * time.Millisecond)
 	before := node(t, p.Semantics(), ggui.RoleDisclosure, "Compile")
-	steps.Set([]chat.TraceStep{
+	reactive.Set(steps, []chat.TraceStep{
 		{ID: "b", Title: "Test", Status: chat.TraceRunning, Details: widget.Text("Running tests")},
 		{ID: "a", Title: "Compiled", Status: chat.TraceCompleted, Duration: 42 * time.Millisecond, Details: widget.Text("Finished")},
 	})
@@ -115,7 +116,7 @@ func TestTraceUpdatesKeepKeyedFocusAndExpansion(t *testing.T) {
 		t.Fatal("stale status or duration", n)
 	}
 	trace.Steps([]chat.TraceStep{{ID: "c", Title: "Skipped", Status: chat.TraceSkipped}})
-	steps.Set(nil)
+	reactive.Set(steps, nil)
 	p.Frame()
 	node(t, p.Semantics(), ggui.RoleListItem, "Skipped")
 	if _, ok := p.Semantics().Find(ggui.RoleListItem, "Compiled"); ok {

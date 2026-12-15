@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -20,7 +21,7 @@ func TestSelectKeptLabelFollowsTheValue(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	label, short := s.text, s.textSize.W
-	value.Set("a much longer option")
+	reactive.Set(value, "a much longer option")
 	p.Frame()
 	if s.text != label {
 		t.Fatal("the label was rebuilt")
@@ -54,17 +55,17 @@ func TestFieldKeptColumnFollowsTheNote(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	bare := f.size
-	msg.Set("Required")
+	reactive.Set(msg, "Required")
 	p.Frame()
 	shown := f.size
 	if shown.H <= bare.H {
 		t.Fatalf("error not shown: %v <= %v", shown.H, bare.H)
 	}
-	msg.Set("Required, and it must contain an @ and a domain after it, which this does not")
+	reactive.Set(msg, "Required, and it must contain an @ and a domain after it, which this does not")
 	if p.Frame(); f.size.H <= shown.H {
 		t.Fatalf("error text did not update: %v <= %v", f.size.H, shown.H)
 	}
-	msg.Set("")
+	reactive.Set(msg, "")
 	if p.Frame(); f.size != bare {
 		t.Fatalf("error not removed: %v, want %v", f.size, bare)
 	}
@@ -143,7 +144,7 @@ func TestKeptThemeFollowsAThemeSwitch(t *testing.T) {
 	dark := ggui.State(false)
 	b := Button("Go", nil)
 	p := ggui.NewProbe(ggui.Reactive(func() ggui.Widget {
-		return theme.ProvideStatic(pick(dark.Get(), theme.Dark(), theme.Default()), ggui.Widget(b))
+		return theme.ProvideStatic(pick(reactive.Get(dark), theme.Dark(), theme.Default()), ggui.Widget(b))
 	}), ggui.Sz(200, 60))
 	defer p.Close()
 	p.Frame()
@@ -151,7 +152,7 @@ func TestKeptThemeFollowsAThemeSwitch(t *testing.T) {
 	if light.Bg != theme.Default().Bg {
 		t.Fatal("button not laid out under the light theme")
 	}
-	dark.Set(true)
+	reactive.Set(dark, true)
 	p.Frame()
 	if b.theme.Bg != theme.Dark().Bg || light.Bg != theme.Default().Bg {
 		t.Fatalf("button theme %v after the switch, light %v", b.theme.Bg, light.Bg)

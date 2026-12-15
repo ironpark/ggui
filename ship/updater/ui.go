@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
@@ -34,10 +35,10 @@ func Panel(ctrl *Controller) ggui.Widget {
 
 	viewState := ggui.Derived(func(ggui.Read) panelSnapshot {
 		return panelSnapshot{
-			phase:      ctrl.Phase.Get(),
-			release:    ctrl.Release.Get(),
-			downloaded: ctrl.Downloaded.Get(),
-			errText:    ctrl.ErrText.Get(),
+			phase:      reactive.Get(ctrl.Phase),
+			release:    reactive.Get(ctrl.Release),
+			downloaded: reactive.Get(ctrl.Downloaded),
+			errText:    reactive.Get(ctrl.ErrText),
 		}
 	})
 
@@ -116,13 +117,13 @@ func ShowWindow(app *ggui.App, ctrl *Controller) (*ggui.Window, error) {
 		Resizable: false,
 	}, func() ggui.Widget {
 		w := ggui.CurrentWindow()
-		ggui.Watch(ctrl.Open, func(open bool) {
+		reactive.Watch(ctrl.Open, func(open bool) {
 			if !open && !w.Closed() {
 				w.Close()
 			}
 		})
 		w.OnCloseRequest(func() bool {
-			if ggui.Peek(ctrl.Phase) == PhaseInstalling {
+			if reactive.Peek(ctrl.Phase) == PhaseInstalling {
 				return false
 			}
 			ctrl.Dismiss()
@@ -133,7 +134,7 @@ func ShowWindow(app *ggui.App, ctrl *Controller) (*ggui.Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctrl.Open.Set(true)
+	reactive.Set(ctrl.Open, true)
 	return win, nil
 }
 

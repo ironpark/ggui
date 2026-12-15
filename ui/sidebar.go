@@ -4,6 +4,7 @@ import (
 	"image/color"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -318,7 +319,7 @@ func (s *SidebarWidget) build() {
 	if s.active >= 0 && s.active < len(s.rows) {
 		activeKey = s.rows[s.active].id()
 	}
-	chosen := ggui.Untrack(s.selected.Get)
+	chosen := reactive.Peek(s.selected)
 	s.rows = s.rows[:0]
 	seen := map[string]bool{}
 	for i, entries := range s.parts {
@@ -500,10 +501,10 @@ func (s *SidebarWidget) Collapsed(v bool) *SidebarWidget {
 // the sidebar's own state. A sidebar following a reader it cannot write
 // stays as it is.
 func (s *SidebarWidget) Toggle() {
-	next := !ggui.Untrack(s.collapsed.Get)
+	next := !reactive.Untrack(s.collapsed.Get)
 	switch {
 	case s.collapsedBind != nil:
-		s.collapsedBind.Set(next)
+		reactive.Set(s.collapsedBind, next)
 	case !s.collapsed.Bound():
 		if s.collapsed.Set(next) {
 			s.toggled = true
@@ -522,7 +523,7 @@ func (s *SidebarWidget) OnChange(fn func(string)) *SidebarWidget { s.onChange = 
 // railed reports whether the sidebar is, or is on its way to being, a rail
 // of icons.
 func (s *SidebarWidget) railed() bool {
-	return s.mode == SidebarCollapseIcon && ggui.Untrack(s.collapsed.Get)
+	return s.mode == SidebarCollapseIcon && reactive.Untrack(s.collapsed.Get)
 }
 
 // enabled reports whether the arrow keys and the pointer may land on row i:
@@ -540,7 +541,7 @@ func (s *SidebarWidget) enabled(i int) bool {
 		return false
 	}
 	for p := n.parent; p != nil; p = p.parent {
-		if !ggui.Untrack(p.isOpen) || (p.e.kind == sidebarRowItem && s.railed()) {
+		if !reactive.Untrack(p.isOpen) || (p.e.kind == sidebarRowItem && s.railed()) {
 			return false
 		}
 	}
@@ -557,7 +558,7 @@ func (s *SidebarWidget) activate(i int) {
 	n := s.rows[i]
 	switch {
 	case n.e.collapsible:
-		s.setOpen(n, !ggui.Untrack(n.isOpen))
+		s.setOpen(n, !reactive.Untrack(n.isOpen))
 	case n.e.onTap != nil:
 		n.e.onTap()
 	default:
@@ -567,11 +568,11 @@ func (s *SidebarWidget) activate(i int) {
 
 // setOpen folds a collapsible row open or closed.
 func (s *SidebarWidget) setOpen(n *sidebarNode, open bool) {
-	if !n.e.collapsible || ggui.Untrack(n.isOpen) == open {
+	if !n.e.collapsible || reactive.Untrack(n.isOpen) == open {
 		return
 	}
 	if n.e.openBind != nil {
-		n.e.openBind.Set(open)
+		reactive.Set(n.e.openBind, open)
 		return
 	}
 	n.open = open
@@ -581,7 +582,7 @@ func (s *SidebarWidget) setOpen(n *sidebarNode, open bool) {
 
 // current returns the row the binding names, or -1.
 func (s *SidebarWidget) current() int {
-	key := ggui.Untrack(s.selected.Get)
+	key := reactive.Peek(s.selected)
 	for i, n := range s.rows {
 		if n.e.kind == sidebarRowItem && n.e.key == key {
 			return i
@@ -641,7 +642,7 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	// Read under the layout, so a destination chosen elsewhere lays the
 	// column out again: the current row's label is a weight heavier.
-	s.selected.Get()
+	reactive.Get(s.selected)
 	s.laidCur = s.current()
 
 	pad, chrome := th.Space, s.chrome(th)
@@ -835,7 +836,7 @@ func (s *SidebarWidget) HandleKey(ev ggui.KeyEvent) {
 	case 1:
 		s.setOpen(n, true)
 	case -1:
-		if n.e.collapsible && ggui.Untrack(n.isOpen) {
+		if n.e.collapsible && reactive.Untrack(n.isOpen) {
 			s.setOpen(n, false)
 		} else if p := n.parent; p != nil && p.index >= 0 && s.enabled(p.index) {
 			s.active, s.reveal = p.index, true

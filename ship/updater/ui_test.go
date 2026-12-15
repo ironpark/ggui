@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -217,7 +218,7 @@ func TestUpdateDialogFullFlow(t *testing.T) {
 		Quit: func() {
 			// Touching a ggui.StateValue here proves Quit runs on the UI
 			// goroutine under -race -tags ggui_debug.
-			quitUIState.Set(true)
+			reactive.Set(quitUIState, true)
 			quitCalled.Store(true)
 		},
 	})
@@ -230,14 +231,14 @@ func TestUpdateDialogFullFlow(t *testing.T) {
 	defer probe.Close()
 
 	probe.Frame()
-	if ggui.Peek(ctrl.Open) {
+	if reactive.Peek(ctrl.Open) {
 		t.Fatalf("dialog should start closed")
 	}
 
 	// 1. CheckNow -> PhaseAvailable with rendered Markdown release notes.
 	ctrl.CheckNow()
 	waitFor(t, probe, 3*time.Second, "PhaseAvailable", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseAvailable
+		return reactive.Peek(ctrl.Phase) == PhaseAvailable
 	})
 	probe.Advance(300 * time.Millisecond)
 
@@ -267,11 +268,11 @@ func TestUpdateDialogFullFlow(t *testing.T) {
 	// 2. Click "Install Update" -> downloads, verifies, reaches PhaseReadyToInstall.
 	tapButton(t, probe, "Install Update")
 	waitFor(t, probe, 3*time.Second, "PhaseReadyToInstall", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseReadyToInstall
+		return reactive.Peek(ctrl.Phase) == PhaseReadyToInstall
 	})
 	probe.Advance(300 * time.Millisecond)
 
-	upd := ggui.Peek(ctrl.Downloaded)
+	upd := reactive.Peek(ctrl.Downloaded)
 	if upd == nil || !upd.Verified {
 		t.Fatalf("Downloaded = %+v; want verified update", upd)
 	}
@@ -293,7 +294,7 @@ func TestUpdateDialogFullFlow(t *testing.T) {
 	if !gotOpt.Relaunch || !gotOpt.Silent {
 		t.Errorf("ApplyOptions = %+v; want Relaunch=true, Silent=true", gotOpt)
 	}
-	if !quitCalled.Load() || !ggui.Peek(quitUIState) {
+	if !quitCalled.Load() || !reactive.Peek(quitUIState) {
 		t.Errorf("Quit callback was not invoked on UI goroutine")
 	}
 }
@@ -344,14 +345,14 @@ func TestUpdateDialogSkipAndSilentCheck(t *testing.T) {
 	// Manual check finds 1.5.0 -> click "Skip This Version".
 	ctrl.CheckNow()
 	waitFor(t, probe, 3*time.Second, "PhaseAvailable", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseAvailable
+		return reactive.Peek(ctrl.Phase) == PhaseAvailable
 	})
 	tapButton(t, probe, "Skip This Version")
 
 	if got := u.SkippedVersion(); got != "1.5.0" {
 		t.Fatalf("SkippedVersion = %q; want 1.5.0", got)
 	}
-	if ggui.Peek(ctrl.Open) {
+	if reactive.Peek(ctrl.Open) {
 		t.Fatalf("dialog should close after Skip")
 	}
 
@@ -366,16 +367,16 @@ func TestUpdateDialogSkipAndSilentCheck(t *testing.T) {
 		probe.Advance(30 * time.Millisecond)
 		time.Sleep(5 * time.Millisecond)
 	}
-	if ggui.Peek(ctrl.Open) {
+	if reactive.Peek(ctrl.Open) {
 		t.Fatalf("CheckSilent opened dialog for skipped version 1.5.0")
 	}
 
 	// CheckNow (manual) MUST bypass skip and open the dialog.
 	ctrl.CheckNow()
 	waitFor(t, probe, 3*time.Second, "manual check opens skipped version", func() bool {
-		return ggui.Peek(ctrl.Open) && ggui.Peek(ctrl.Phase) == PhaseAvailable
+		return reactive.Peek(ctrl.Open) && reactive.Peek(ctrl.Phase) == PhaseAvailable
 	})
-	if rel := ggui.Peek(ctrl.Release); rel == nil || rel.CompareVersion() != "1.5.0" {
+	if rel := reactive.Peek(ctrl.Release); rel == nil || rel.CompareVersion() != "1.5.0" {
 		t.Fatalf("manual check Release = %+v; want 1.5.0", rel)
 	}
 }
@@ -424,7 +425,7 @@ func TestUpdateDialogUpToDate(t *testing.T) {
 
 	ctrl.CheckNow()
 	waitFor(t, probe, 3*time.Second, "PhaseUpToDate", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseUpToDate
+		return reactive.Peek(ctrl.Phase) == PhaseUpToDate
 	})
 	probe.Advance(300 * time.Millisecond)
 
@@ -434,7 +435,7 @@ func TestUpdateDialogUpToDate(t *testing.T) {
 	}
 
 	tapButton(t, probe, "OK")
-	if ggui.Peek(ctrl.Open) {
+	if reactive.Peek(ctrl.Open) {
 		t.Errorf("OK did not close UpToDate dialog")
 	}
 }
@@ -492,13 +493,13 @@ func TestUpdateDialogTamperedSignatureAndRetry(t *testing.T) {
 
 	ctrl.CheckNow()
 	waitFor(t, probe, 3*time.Second, "PhaseAvailable", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseAvailable
+		return reactive.Peek(ctrl.Phase) == PhaseAvailable
 	})
 
 	// Attempt download of tampered payload -> PhaseError showing "Update Failed".
 	tapButton(t, probe, "Install Update")
 	waitFor(t, probe, 3*time.Second, "PhaseError", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseError
+		return reactive.Peek(ctrl.Phase) == PhaseError
 	})
 	probe.Advance(300 * time.Millisecond)
 
@@ -506,8 +507,8 @@ func TestUpdateDialogTamperedSignatureAndRetry(t *testing.T) {
 	if !strings.Contains(sem, "Update Failed") {
 		t.Errorf("error UI missing Update Failed alert:\n%s", sem)
 	}
-	if !strings.Contains(ggui.Peek(ctrl.ErrText), "ed25519") {
-		t.Errorf("ErrText = %q; want ed25519 verification error", ggui.Peek(ctrl.ErrText))
+	if !strings.Contains(reactive.Peek(ctrl.ErrText), "ed25519") {
+		t.Errorf("ErrText = %q; want ed25519 verification error", reactive.Peek(ctrl.ErrText))
 	}
 
 	// Restore valid signed payload and click Retry -> reaches PhaseReadyToInstall!
@@ -517,9 +518,9 @@ func TestUpdateDialogTamperedSignatureAndRetry(t *testing.T) {
 
 	tapButton(t, probe, "Retry")
 	waitFor(t, probe, 3*time.Second, "PhaseReadyToInstall after retry", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseReadyToInstall
+		return reactive.Peek(ctrl.Phase) == PhaseReadyToInstall
 	})
-	if upd := ggui.Peek(ctrl.Downloaded); upd == nil || !upd.Verified {
+	if upd := reactive.Peek(ctrl.Downloaded); upd == nil || !upd.Verified {
 		t.Fatalf("Downloaded after retry = %+v; want verified", upd)
 	}
 }
@@ -578,7 +579,7 @@ func TestUpdateUICriticalAndCancelDownload(t *testing.T) {
 
 	ctrl.CheckNow()
 	waitFor(t, probe, 3*time.Second, "PhaseAvailable", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseAvailable
+		return reactive.Peek(ctrl.Phase) == PhaseAvailable
 	})
 	probe.Advance(300 * time.Millisecond)
 
@@ -598,10 +599,10 @@ func TestUpdateUICriticalAndCancelDownload(t *testing.T) {
 		t.Fatalf("download never started")
 	}
 	waitFor(t, probe, 3*time.Second, "PhaseDownloading", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseDownloading
+		return reactive.Peek(ctrl.Phase) == PhaseDownloading
 	})
 	tapButton(t, probe, "Cancel")
-	if got := ggui.Peek(ctrl.Phase); got != PhaseAvailable {
+	if got := reactive.Peek(ctrl.Phase); got != PhaseAvailable {
 		t.Fatalf("phase after CancelDownload = %v; want PhaseAvailable", got)
 	}
 }
@@ -656,7 +657,7 @@ func TestControllerStartBackgroundAndDownloadAndInstall(t *testing.T) {
 	defer stop()
 
 	waitFor(t, probe, 3*time.Second, "background update discovered", func() bool {
-		return ggui.Peek(ctrl.Open) && ggui.Peek(ctrl.Phase) == PhaseAvailable
+		return reactive.Peek(ctrl.Open) && reactive.Peek(ctrl.Phase) == PhaseAvailable
 	})
 	stop()
 
@@ -705,7 +706,7 @@ func TestUpdateDialogReleaseNotesLinkSecurity(t *testing.T) {
 	defer probe.Close()
 
 	showRelease := func(notes, link string) {
-		ctrl.Release.Set(&Release{
+		reactive.Set(ctrl.Release, &Release{
 			Item: Item{
 				Version:          "2.0.0",
 				ShortVersion:     "2.0.0",
@@ -717,8 +718,8 @@ func TestUpdateDialogReleaseNotesLinkSecurity(t *testing.T) {
 				OS:  "macos",
 			},
 		})
-		ctrl.Phase.Set(PhaseAvailable)
-		ctrl.Open.Set(true)
+		reactive.Set(ctrl.Phase, PhaseAvailable)
+		reactive.Set(ctrl.Open, true)
 		probe.Advance(300 * time.Millisecond)
 	}
 
@@ -876,18 +877,18 @@ func TestUpdateDialogEscapeBlockedDuringDownloadAndInstall(t *testing.T) {
 	// 1. CheckNow -> PhaseAvailable. Escape MUST dismiss when available.
 	ctrl.CheckNow()
 	waitFor(t, probe, 3*time.Second, "PhaseAvailable", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseAvailable
+		return reactive.Peek(ctrl.Phase) == PhaseAvailable
 	})
 	probe.Advance(300 * time.Millisecond)
 
 	probe.Key("escape")
 	probe.Advance(300 * time.Millisecond)
-	if ggui.Peek(ctrl.Open) {
+	if reactive.Peek(ctrl.Open) {
 		t.Fatalf("Escape should close dialog during PhaseAvailable")
 	}
 
 	// 2. Re-open and start download -> Escape & scrim clicks MUST NOT close dialog.
-	ctrl.Open.Set(true)
+	reactive.Set(ctrl.Open, true)
 	probe.Advance(300 * time.Millisecond)
 	tapButton(t, probe, "Install Update")
 	select {
@@ -896,7 +897,7 @@ func TestUpdateDialogEscapeBlockedDuringDownloadAndInstall(t *testing.T) {
 		t.Fatalf("download never started")
 	}
 	waitFor(t, probe, 3*time.Second, "PhaseDownloading", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseDownloading
+		return reactive.Peek(ctrl.Phase) == PhaseDownloading
 	})
 	probe.Advance(300 * time.Millisecond)
 
@@ -905,19 +906,19 @@ func TestUpdateDialogEscapeBlockedDuringDownloadAndInstall(t *testing.T) {
 	}
 	probe.Key("escape")
 	probe.Advance(100 * time.Millisecond)
-	if !ggui.Peek(ctrl.Open) || ggui.Peek(ctrl.Phase) != PhaseDownloading {
-		t.Fatalf("Escape dismissed dialog during PhaseDownloading (open=%v, phase=%v)", ggui.Peek(ctrl.Open), ggui.Peek(ctrl.Phase))
+	if !reactive.Peek(ctrl.Open) || reactive.Peek(ctrl.Phase) != PhaseDownloading {
+		t.Fatalf("Escape dismissed dialog during PhaseDownloading (open=%v, phase=%v)", reactive.Peek(ctrl.Open), reactive.Peek(ctrl.Phase))
 	}
 	probe.Click(ggui.Pt(5, 5))
 	probe.Advance(100 * time.Millisecond)
-	if !ggui.Peek(ctrl.Open) || ggui.Peek(ctrl.Phase) != PhaseDownloading {
-		t.Fatalf("scrim click dismissed dialog during PhaseDownloading (open=%v, phase=%v)", ggui.Peek(ctrl.Open), ggui.Peek(ctrl.Phase))
+	if !reactive.Peek(ctrl.Open) || reactive.Peek(ctrl.Phase) != PhaseDownloading {
+		t.Fatalf("scrim click dismissed dialog during PhaseDownloading (open=%v, phase=%v)", reactive.Peek(ctrl.Open), reactive.Peek(ctrl.Phase))
 	}
 
 	// 3. Finish download -> start Install -> Escape & scrim clicks MUST NOT close dialog.
 	releaseDownload()
 	waitFor(t, probe, 3*time.Second, "PhaseReadyToInstall", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseReadyToInstall
+		return reactive.Peek(ctrl.Phase) == PhaseReadyToInstall
 	})
 	tapButton(t, probe, "Install and Relaunch")
 	select {
@@ -929,22 +930,22 @@ func TestUpdateDialogEscapeBlockedDuringDownloadAndInstall(t *testing.T) {
 
 	probe.Key("escape")
 	probe.Advance(100 * time.Millisecond)
-	if !ggui.Peek(ctrl.Open) || ggui.Peek(ctrl.Phase) != PhaseInstalling {
-		t.Fatalf("Escape dismissed dialog during PhaseInstalling (open=%v, phase=%v)", ggui.Peek(ctrl.Open), ggui.Peek(ctrl.Phase))
+	if !reactive.Peek(ctrl.Open) || reactive.Peek(ctrl.Phase) != PhaseInstalling {
+		t.Fatalf("Escape dismissed dialog during PhaseInstalling (open=%v, phase=%v)", reactive.Peek(ctrl.Open), reactive.Peek(ctrl.Phase))
 	}
 	probe.Click(ggui.Pt(5, 5))
 	probe.Advance(100 * time.Millisecond)
-	if !ggui.Peek(ctrl.Open) || ggui.Peek(ctrl.Phase) != PhaseInstalling {
-		t.Fatalf("scrim click dismissed dialog during PhaseInstalling (open=%v, phase=%v)", ggui.Peek(ctrl.Open), ggui.Peek(ctrl.Phase))
+	if !reactive.Peek(ctrl.Open) || reactive.Peek(ctrl.Phase) != PhaseInstalling {
+		t.Fatalf("scrim click dismissed dialog during PhaseInstalling (open=%v, phase=%v)", reactive.Peek(ctrl.Open), reactive.Peek(ctrl.Phase))
 	}
 	releaseApply()
 
 	// 4. Constructing Dialog(ctrl) outside a reactive owner (e.g. via NewProbe)
 	// must still sync dismissibility/Escape without leaking an Observe onto baseRuntime.
 	ctrl2 := NewController(u)
-	ctrl2.Release.Set(&Release{Item: Item{Version: "2.0.0", ShortVersion: "2.0.0"}})
-	ctrl2.Phase.Set(PhaseInstalling)
-	ctrl2.Open.Set(true)
+	reactive.Set(ctrl2.Release, &Release{Item: Item{Version: "2.0.0", ShortVersion: "2.0.0"}})
+	reactive.Set(ctrl2.Phase, PhaseInstalling)
+	reactive.Set(ctrl2.Open, true)
 	dlg := Dialog(ctrl2)
 	probe2 := ggui.NewProbe(widget.Box(dlg), ggui.Sz(700, 540))
 	defer probe2.Close()
@@ -952,14 +953,14 @@ func TestUpdateDialogEscapeBlockedDuringDownloadAndInstall(t *testing.T) {
 
 	probe2.Key("escape")
 	probe2.Advance(100 * time.Millisecond)
-	if !ggui.Peek(ctrl2.Open) {
+	if !reactive.Peek(ctrl2.Open) {
 		t.Fatalf("standalone Dialog closed on Escape during PhaseInstalling")
 	}
-	ctrl2.Phase.Set(PhaseAvailable)
+	reactive.Set(ctrl2.Phase, PhaseAvailable)
 	probe2.Advance(100 * time.Millisecond)
 	probe2.Key("escape")
 	probe2.Advance(100 * time.Millisecond)
-	if ggui.Peek(ctrl2.Open) {
+	if reactive.Peek(ctrl2.Open) {
 		t.Fatalf("standalone Dialog did not close on Escape after returning to PhaseAvailable")
 	}
 }
@@ -1002,7 +1003,7 @@ func TestControllerInstallDismissCancelGuards(t *testing.T) {
 
 	quitState := ggui.State(false)
 	ctrl := NewController(u, ControllerConfig{
-		Quit: func() { quitState.Set(true) },
+		Quit: func() { reactive.Set(quitState, true) },
 	})
 
 	var probe *ggui.Probe
@@ -1022,15 +1023,15 @@ func TestControllerInstallDismissCancelGuards(t *testing.T) {
 		FilePath: filepath.Join(dir, "update.zip"),
 		Verified: true,
 	}
-	ctrl.Release.Set(rel)
-	ctrl.Downloaded.Set(upd)
-	ctrl.Phase.Set(PhaseReadyToInstall)
-	ctrl.Open.Set(true)
+	reactive.Set(ctrl.Release, rel)
+	reactive.Set(ctrl.Downloaded, upd)
+	reactive.Set(ctrl.Phase, PhaseReadyToInstall)
+	reactive.Set(ctrl.Open, true)
 	probe.Frame()
 
 	// CancelDownload outside PhaseDownloading must be a no-op.
 	ctrl.CancelDownload()
-	if got := ggui.Peek(ctrl.Phase); got != PhaseReadyToInstall {
+	if got := reactive.Peek(ctrl.Phase); got != PhaseReadyToInstall {
 		t.Fatalf("CancelDownload during PhaseReadyToInstall changed phase to %v", got)
 	}
 
@@ -1046,16 +1047,16 @@ func TestControllerInstallDismissCancelGuards(t *testing.T) {
 	ctrl.Dismiss()
 	ctrl.CancelDownload()
 
-	if !ggui.Peek(ctrl.Open) {
+	if !reactive.Peek(ctrl.Open) {
 		t.Fatalf("Dismiss hid dialog during PhaseInstalling")
 	}
-	if got := ggui.Peek(ctrl.Phase); got != PhaseInstalling {
+	if got := reactive.Peek(ctrl.Phase); got != PhaseInstalling {
 		t.Fatalf("Phase during install = %v; want PhaseInstalling", got)
 	}
 
 	releaseApply()
 	waitFor(t, probe, 3*time.Second, "Quit posted to UI thread", func() bool {
-		return ggui.Peek(quitState)
+		return reactive.Peek(quitState)
 	})
 	if calls, _, _ := applier.snapshot(); calls != 1 {
 		t.Fatalf("applier calls = %d; want 1 after double Install", calls)
@@ -1080,19 +1081,19 @@ func TestControllerInstallDismissCancelGuards(t *testing.T) {
 	}
 	ctrlErr := NewController(uErr)
 	ctrlErr.SetPost(probe.Post)
-	ctrlErr.Downloaded.Set(upd)
-	ctrlErr.Phase.Set(PhaseReadyToInstall)
+	reactive.Set(ctrlErr.Downloaded, upd)
+	reactive.Set(ctrlErr.Phase, PhaseReadyToInstall)
 	ctrlErr.Install()
 	// Simulate dialog hidden before the async Apply error posts back.
-	ctrlErr.Open.Set(false)
+	reactive.Set(ctrlErr.Open, false)
 	waitFor(t, probe, 3*time.Second, "install error surfaces", func() bool {
-		return ggui.Peek(ctrlErr.Phase) == PhaseError
+		return reactive.Peek(ctrlErr.Phase) == PhaseError
 	})
-	if !ggui.Peek(ctrlErr.Open) {
+	if !reactive.Peek(ctrlErr.Open) {
 		t.Fatalf("Install error did not set Open=true")
 	}
-	if !strings.Contains(ggui.Peek(ctrlErr.ErrText), "disk full") {
-		t.Fatalf("ErrText = %q; want disk full", ggui.Peek(ctrlErr.ErrText))
+	if !strings.Contains(reactive.Peek(ctrlErr.ErrText), "disk full") {
+		t.Fatalf("ErrText = %q; want disk full", reactive.Peek(ctrlErr.ErrText))
 	}
 }
 
@@ -1154,9 +1155,9 @@ func TestControllerCheckSilentSkipRace(t *testing.T) {
 	}
 
 	// User skips version 2.0.0 before the silent check callback runs on UI thread.
-	ctrl.Release.Set(&Release{Item: Item{Version: "2.0.0", ShortVersion: "2.0.0"}})
-	ctrl.Phase.Set(PhaseAvailable)
-	ctrl.Open.Set(true)
+	reactive.Set(ctrl.Release, &Release{Item: Item{Version: "2.0.0", ShortVersion: "2.0.0"}})
+	reactive.Set(ctrl.Phase, PhaseAvailable)
+	reactive.Set(ctrl.Open, true)
 	ctrl.Skip()
 	if got := u.SkippedVersion(); got != "2.0.0" {
 		t.Fatalf("SkippedVersion = %q; want 2.0.0", got)
@@ -1167,10 +1168,10 @@ func TestControllerCheckSilentSkipRace(t *testing.T) {
 	probe.Post(silentCB)
 	probe.Advance(100 * time.Millisecond)
 
-	if ggui.Peek(ctrl.Open) {
+	if reactive.Peek(ctrl.Open) {
 		t.Fatalf("in-flight CheckSilent re-opened dialog for skipped version 2.0.0")
 	}
-	if got := ggui.Peek(ctrl.Phase); got != PhaseIdle {
+	if got := reactive.Peek(ctrl.Phase); got != PhaseIdle {
 		t.Fatalf("Phase = %v; want PhaseIdle", got)
 	}
 
@@ -1178,13 +1179,13 @@ func TestControllerCheckSilentSkipRace(t *testing.T) {
 	// while still allowing critical updates and newer versions.
 	ctrl.presentBackgroundRelease(&Release{Item: Item{Version: "2.0.0", ShortVersion: "2.0.0"}})
 	probe.Advance(50 * time.Millisecond)
-	if ggui.Peek(ctrl.Open) {
+	if reactive.Peek(ctrl.Open) {
 		t.Fatalf("presentBackgroundRelease opened dialog for skipped 2.0.0")
 	}
 
 	ctrl.presentBackgroundRelease(&Release{Item: Item{Version: "2.0.0", ShortVersion: "2.0.0", CriticalUpdate: true}})
 	probe.Advance(50 * time.Millisecond)
-	if !ggui.Peek(ctrl.Open) || ggui.Peek(ctrl.Phase) != PhaseAvailable {
+	if !reactive.Peek(ctrl.Open) || reactive.Peek(ctrl.Phase) != PhaseAvailable {
 		t.Fatalf("presentBackgroundRelease should still open dialog for critical update")
 	}
 }
@@ -1253,11 +1254,11 @@ func TestControllerPendingPostFlushesOnUIThread(t *testing.T) {
 		defer close(doneEnqueue)
 		ctrl.postUI(func() {
 			order = append(order, 1)
-			orderState.Set(slices.Clone(order))
+			reactive.Set(orderState, slices.Clone(order))
 		})
 		ctrl.postUI(func() {
 			order = append(order, 2)
-			orderState.Set(slices.Clone(order))
+			reactive.Set(orderState, slices.Clone(order))
 		})
 	}()
 	<-doneEnqueue
@@ -1281,17 +1282,17 @@ func TestControllerPendingPostFlushesOnUIThread(t *testing.T) {
 	if queuedCount < 3 {
 		t.Fatalf("expected >= 3 queued pending callbacks, got %d", queuedCount)
 	}
-	if got := ggui.Peek(ctrl.Phase); got != PhaseIdle {
+	if got := reactive.Peek(ctrl.Phase); got != PhaseIdle {
 		t.Fatalf("Phase mutated off-UI-thread while Post==nil: got %v", got)
 	}
 
 	// Wiring SetPost must drain queued callbacks in FIFO order onto the UI thread.
 	ctrl.SetPost(probe.Post)
 	waitFor(t, probe, 3*time.Second, "pending callbacks flushed", func() bool {
-		return ggui.Peek(ctrl.Open) && ggui.Peek(ctrl.Phase) == PhaseAvailable
+		return reactive.Peek(ctrl.Open) && reactive.Peek(ctrl.Phase) == PhaseAvailable
 	})
-	if !slices.Equal(ggui.Peek(orderState), []int{1, 2}) {
-		t.Fatalf("pending callbacks ran in order %v; want [1 2]", ggui.Peek(orderState))
+	if !slices.Equal(reactive.Peek(orderState), []int{1, 2}) {
+		t.Fatalf("pending callbacks ran in order %v; want [1 2]", reactive.Peek(orderState))
 	}
 }
 
@@ -1364,12 +1365,12 @@ func TestControllerHooksExternalAndLocalization(t *testing.T) {
 
 	ctrl1.CheckSilent()
 	waitFor(t, p1, 3*time.Second, "silent update discovered without auto-opening", func() bool {
-		return ggui.Peek(ctrl1.Phase) == PhaseAvailable
+		return reactive.Peek(ctrl1.Phase) == PhaseAvailable
 	})
-	if ggui.Peek(ctrl1.Open) {
+	if reactive.Peek(ctrl1.Open) {
 		t.Error("AutoOpenOnBackground=false still opened dialog")
 	}
-	ctrl1.Open.Set(true)
+	reactive.Set(ctrl1.Open, true)
 	p1.Frame()
 	if _, ok := p1.Semantics().Find(ggui.RoleButton, "이 버전 건너뛰기"); !ok {
 		t.Errorf("translated Skip button not found in %s", p1.Semantics().String())
@@ -1416,17 +1417,17 @@ func TestControllerHooksExternalAndLocalization(t *testing.T) {
 	p2.Frame()
 
 	ctrl2.CheckNow()
-	waitFor(t, p2, 3*time.Second, "available", func() bool { return ggui.Peek(ctrl2.Phase) == PhaseAvailable })
+	waitFor(t, p2, 3*time.Second, "available", func() bool { return reactive.Peek(ctrl2.Phase) == PhaseAvailable })
 	ctrl2.Download()
-	waitFor(t, p2, 3*time.Second, "ready", func() bool { return ggui.Peek(ctrl2.Phase) == PhaseReadyToInstall })
+	waitFor(t, p2, 3*time.Second, "ready", func() bool { return reactive.Peek(ctrl2.Phase) == PhaseReadyToInstall })
 	ctrl2.Install()
 	p2.Frame()
 	if proceedFn == nil {
 		t.Fatal("BeforeInstall was not called")
 	}
 	calls, _, _ := applier.snapshot()
-	if calls != 0 || ggui.Peek(ctrl2.Phase) != PhaseReadyToInstall {
-		t.Fatalf("Apply ran before proceed(): calls=%d phase=%v", calls, ggui.Peek(ctrl2.Phase))
+	if calls != 0 || reactive.Peek(ctrl2.Phase) != PhaseReadyToInstall {
+		t.Fatalf("Apply ran before proceed(): calls=%d phase=%v", calls, reactive.Peek(ctrl2.Phase))
 	}
 	proceedFn()
 	waitFor(t, p2, 3*time.Second, "applied", func() bool {
@@ -1503,7 +1504,7 @@ func TestControllerSetChannel(t *testing.T) {
 	// On stable (1.1.0 installed), app is up to date.
 	ctrl.CheckNow()
 	waitFor(t, probe, 3*time.Second, "PhaseUpToDate on stable", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseUpToDate
+		return reactive.Peek(ctrl.Phase) == PhaseUpToDate
 	})
 
 	// Switching live to beta resets PhaseUpToDate -> PhaseIdle and finds 2.0.0-beta.1.
@@ -1511,14 +1512,14 @@ func TestControllerSetChannel(t *testing.T) {
 	if ctrl.Channel() != "beta" || u.Channel() != "beta" {
 		t.Fatalf("Channel = (%q, %q), want beta", ctrl.Channel(), u.Channel())
 	}
-	if ggui.Peek(ctrl.Phase) != PhaseIdle {
-		t.Fatalf("Phase after SetChannel(beta) from UpToDate = %v, want Idle", ggui.Peek(ctrl.Phase))
+	if reactive.Peek(ctrl.Phase) != PhaseIdle {
+		t.Fatalf("Phase after SetChannel(beta) from UpToDate = %v, want Idle", reactive.Peek(ctrl.Phase))
 	}
 	ctrl.CheckNow()
 	waitFor(t, probe, 3*time.Second, "PhaseAvailable on beta", func() bool {
-		return ggui.Peek(ctrl.Phase) == PhaseAvailable
+		return reactive.Peek(ctrl.Phase) == PhaseAvailable
 	})
-	if rel := ggui.Peek(ctrl.Release); rel == nil || rel.Item.Version != "2.0.0-beta.1" {
+	if rel := reactive.Peek(ctrl.Release); rel == nil || rel.Item.Version != "2.0.0-beta.1" {
 		t.Fatalf("beta Release = %v, want 2.0.0-beta.1", rel)
 	}
 
@@ -1527,23 +1528,23 @@ func TestControllerSetChannel(t *testing.T) {
 	if ctrl.Channel() != "" {
 		t.Fatalf("Channel after stable = %q, want empty", ctrl.Channel())
 	}
-	if ggui.Peek(ctrl.Phase) != PhaseIdle || ggui.Peek(ctrl.Release) != nil {
-		t.Fatalf("after switching off beta: phase=%v release=%v, want Idle/nil", ggui.Peek(ctrl.Phase), ggui.Peek(ctrl.Release))
+	if reactive.Peek(ctrl.Phase) != PhaseIdle || reactive.Peek(ctrl.Release) != nil {
+		t.Fatalf("after switching off beta: phase=%v release=%v, want Idle/nil", reactive.Peek(ctrl.Phase), reactive.Peek(ctrl.Release))
 	}
 
 	// A stale background beta release must be ignored while subscribed to stable.
 	ctrl.presentBackgroundReleaseOnUI(&Release{Item: Item{Version: "2.0.0-beta.1", Channel: "beta"}})
-	if ggui.Peek(ctrl.Phase) != PhaseIdle || ggui.Peek(ctrl.Release) != nil {
-		t.Fatalf("stale beta release surfaced on stable: phase=%v release=%v", ggui.Peek(ctrl.Phase), ggui.Peek(ctrl.Release))
+	if reactive.Peek(ctrl.Phase) != PhaseIdle || reactive.Peek(ctrl.Release) != nil {
+		t.Fatalf("stale beta release surfaced on stable: phase=%v release=%v", reactive.Peek(ctrl.Phase), reactive.Peek(ctrl.Release))
 	}
 
 	// A stable release already in PhaseAvailable is preserved when switching to beta.
 	stableRel := &Release{Item: Item{Version: "1.2.0"}}
-	ctrl.Release.Set(stableRel)
-	ctrl.Phase.Set(PhaseAvailable)
+	reactive.Set(ctrl.Release, stableRel)
+	reactive.Set(ctrl.Phase, PhaseAvailable)
 	ctrl.SetChannel("beta")
-	if ggui.Peek(ctrl.Phase) != PhaseAvailable || ggui.Peek(ctrl.Release) != stableRel {
-		t.Fatalf("stable release cleared when switching to beta: phase=%v release=%v", ggui.Peek(ctrl.Phase), ggui.Peek(ctrl.Release))
+	if reactive.Peek(ctrl.Phase) != PhaseAvailable || reactive.Peek(ctrl.Release) != stableRel {
+		t.Fatalf("stable release cleared when switching to beta: phase=%v release=%v", reactive.Peek(ctrl.Phase), reactive.Peek(ctrl.Release))
 	}
 }
 

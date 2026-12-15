@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -89,11 +90,11 @@ func TestStage3AButtonDeclarativeHelpersAndAllUICapabilities(t *testing.T) {
 	// Declarative helpers: AddBy, ToggleOn, StoreAction, nil safety.
 	p.Tap("+1")
 	p.Tap("+1")
-	if got := ggui.Peek(count); got != 2 {
+	if got := reactive.Peek(count); got != 2 {
 		t.Fatalf("after 2x AddBy(count, 1): count = %d, want 2", got)
 	}
 	p.Tap("Toggle")
-	if !ggui.Peek(flag) {
+	if !reactive.Peek(flag) {
 		t.Fatal("ToggleOn did not flip flag to true")
 	}
 	p.Tap("EditStore")
@@ -111,7 +112,7 @@ func TestStage3AButtonDeclarativeHelpersAndAllUICapabilities(t *testing.T) {
 	if !posted {
 		t.Fatal("u.Post did not execute on subsequent frame")
 	}
-	if got := ggui.Peek(count); got != 13 {
+	if got := reactive.Peek(count); got != 13 {
 		t.Fatalf("after Update(+10) and Post(+1): count = %d, want 13", got)
 	}
 	if got := store.Model().Val; got != 16 {
@@ -122,8 +123,8 @@ func TestStage3AButtonDeclarativeHelpersAndAllUICapabilities(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 		p.Frame()
 	}
-	if asyncOut != "ping-pong" || ggui.Peek(flag) {
-		t.Fatalf("u.Async completion: out=%q flag=%v, want ping-pong and false", asyncOut, ggui.Peek(flag))
+	if asyncOut != "ping-pong" || reactive.Peek(flag) {
+		t.Fatalf("u.Async completion: out=%q flag=%v, want ping-pong and false", asyncOut, reactive.Peek(flag))
 	}
 
 	// Open button presents AlertDialog AND shows Toast with Action.
@@ -139,7 +140,7 @@ func TestStage3AButtonDeclarativeHelpersAndAllUICapabilities(t *testing.T) {
 	// Clicking Confirm inside AlertDialog closes AlertDialog and runs its ggui.Action with live UI.
 	p.Tap("Yes")
 	p.Frame()
-	if !ggui.Peek(confirmed) {
+	if !reactive.Peek(confirmed) {
 		t.Fatal("AlertDialog.Confirm did not set confirmed=true")
 	}
 	if _, ok := p.FindSemantics(ggui.RoleStatus, "Confirmed"); !ok {
@@ -149,7 +150,7 @@ func TestStage3AButtonDeclarativeHelpersAndAllUICapabilities(t *testing.T) {
 	// Clicking Undo on the Opened toast closes it and runs its ggui.Action with live UI.
 	p.Tap("Undo")
 	p.Frame()
-	if !ggui.Peek(toastUndone) {
+	if !reactive.Peek(toastUndone) {
 		t.Fatal("Toast.Action did not set toastUndone=true")
 	}
 	if _, ok := p.FindSemantics(ggui.RoleStatus, "Undone"); !ok {
@@ -227,8 +228,8 @@ func TestStage3AInteractiveCallbacksAndCustomHandlersDeliverUI(t *testing.T) {
 	if r, ok := p.FindText("NilTap"); ok {
 		p.Click(r.Rect.Center()) // nil callback must not panic
 	}
-	if ggui.Peek(tapped) != 1 {
-		t.Fatalf("widget.Tap count = %d, want 1", ggui.Peek(tapped))
+	if reactive.Peek(tapped) != 1 {
+		t.Fatalf("widget.Tap count = %d, want 1", reactive.Peek(tapped))
 	}
 
 	// ui.MenuItem
@@ -236,7 +237,7 @@ func TestStage3AInteractiveCallbacksAndCustomHandlersDeliverUI(t *testing.T) {
 	p.Frame()
 	p.Tap("DoMenu")
 	p.Frame()
-	if !ggui.Peek(menuPicked) {
+	if !reactive.Peek(menuPicked) {
 		t.Fatal("ui.MenuItem did not run")
 	}
 	if _, ok := p.FindSemantics(ggui.RoleStatus, "MenuToast"); !ok {
@@ -250,8 +251,8 @@ func TestStage3AInteractiveCallbacksAndCustomHandlersDeliverUI(t *testing.T) {
 	}
 	p.Click(node.Rect.Center())
 	p.Frame()
-	if ggui.Peek(customPointer) != 1 || ggui.Peek(customActivated) != 1 {
-		t.Fatalf("custom click: pointer=%d activated=%d, want 1, 1", ggui.Peek(customPointer), ggui.Peek(customActivated))
+	if reactive.Peek(customPointer) != 1 || reactive.Peek(customActivated) != 1 {
+		t.Fatalf("custom click: pointer=%d activated=%d, want 1, 1", reactive.Peek(customPointer), reactive.Peek(customActivated))
 	}
 	if _, ok := p.FindSemantics(ggui.RoleStatus, "Activated"); !ok {
 		t.Fatal("expected Activated toast from Handlers.Activate")
@@ -259,14 +260,14 @@ func TestStage3AInteractiveCallbacksAndCustomHandlersDeliverUI(t *testing.T) {
 	p.PerformAction(node.ID, ggui.SemanticsAction{Kind: ggui.ActionFocus})
 	p.Type(ggui.Mods{}, ggui.KeyA)
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if ggui.Peek(customKey) != 1 || ggui.Peek(customActivated) != 2 {
-		t.Fatalf("custom key: key=%d activated=%d, want 1, 2", ggui.Peek(customKey), ggui.Peek(customActivated))
+	if reactive.Peek(customKey) != 1 || reactive.Peek(customActivated) != 2 {
+		t.Fatalf("custom key: key=%d activated=%d, want 1, 2", reactive.Peek(customKey), reactive.Peek(customActivated))
 	}
 
 	// ui.CommandItem
 	p.Tap("RunCmd")
 	p.Frame()
-	if !ggui.Peek(cmdRan) {
+	if !reactive.Peek(cmdRan) {
 		t.Fatal("ui.CommandItem did not run")
 	}
 	if _, ok := p.FindSemantics(ggui.RoleStatus, "CmdToast"); !ok {
@@ -369,22 +370,22 @@ func TestStage3ACanonicalBuildersPassLiveBuildWithUnmountCleanups(t *testing.T) 
 			t.Fatal("b.Port().Post returned false while mounted")
 		}
 		p.Frame()
-		if ggui.Peek(sig) != 2 || compEffectRuns != 2 || compEffectCleanups != 1 || compWatchRuns != 2 || compWatchCleanups != 1 {
+		if reactive.Peek(sig) != 2 || compEffectRuns != 2 || compEffectCleanups != 1 || compWatchRuns != 2 || compWatchCleanups != 1 {
 			t.Fatalf("after Port.Post: sig=%d effect=%d/%d watch=%d/%d",
-				ggui.Peek(sig), compEffectRuns, compEffectCleanups, compWatchRuns, compWatchCleanups)
+				reactive.Peek(sig), compEffectRuns, compEffectCleanups, compWatchRuns, compWatchCleanups)
 		}
 
 		// b.Present works.
-		showModal.Set(true)
+		reactive.Set(showModal, true)
 		p.Frame()
 		if _, ok := p.FindText("dialog body"); !ok {
 			t.Fatal("b.Present dialog not rendered")
 		}
-		showModal.Set(false)
+		reactive.Set(showModal, false)
 		p.Frame()
 
 		// Remount cleans up old key "a" and mounts "b".
-		key.Set("b")
+		reactive.Set(key, "b")
 		p.Frame()
 		if remountCleanups["a"] != 1 || remountWatchRuns["b"] != 1 {
 			t.Fatalf("remount transition: cleanups=%v watchRuns=%v", remountCleanups, remountWatchRuns)
@@ -443,14 +444,14 @@ func TestStage3ACanonicalBuildersPassLiveBuildWithUnmountCleanups(t *testing.T) 
 			}
 
 			// Row r1's b.Present works while r1 is mounted, and dismisses when r1 unmounts.
-			modalOpen.Set(true)
+			reactive.Set(modalOpen, true)
 			p.Frame()
 			if _, ok := p.FindText("from row r1"); !ok {
 				t.Fatalf("virtual=%v: expected r1's b.Present dialog", virtual)
 			}
 
 			// Remove r1: its cleanups run, its dialog closes, and its Port stops accepting posts.
-			items.Set([]string{"r2", "r3"})
+			reactive.Set(items, []string{"r2", "r3"})
 			p.Frame()
 			if rowCleanups["r1"] != 1 || effectCleanups["r1"] != 1 {
 				t.Fatalf("virtual=%v: r1 cleanups=%d effectCleanups=%d, want 1, 1", virtual, rowCleanups["r1"], effectCleanups["r1"])

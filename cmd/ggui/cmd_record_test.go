@@ -150,7 +150,7 @@ func main() {
 			Build: func() ggui.Widget { return build(c) },
 			Script: func(r *record.Recorder) {
 				r.Hold(time.Second)
-				r.Then(time.Second, func() { c.Set(color.RGBA{B: 0xff, A: 0xff}) })
+				r.Then(time.Second, func() { ggui.RunAction(ggui.SetTo[color.Color](c, color.RGBA{B: 0xff, A: 0xff})) })
 			},
 		})
 	}

@@ -217,13 +217,13 @@ func startSyspref(a *App, gen uint64, syncSeed bool) {
 }
 
 func applySysprefSnapshot(snap syspref.Snapshot) {
-	if Untrack(systemReducedMotion.Get) != snap.ReducedMotion {
-		systemReducedMotion.Set(snap.ReducedMotion)
+	if reactive.Peek(systemReducedMotion) != snap.ReducedMotion {
+		reactive.Set(systemReducedMotion, snap.ReducedMotion)
 	}
-	if Untrack(systemHighContrast.Get) != snap.HighContrast {
-		systemHighContrast.Set(snap.HighContrast)
+	if reactive.Peek(systemHighContrast) != snap.HighContrast {
+		reactive.Set(systemHighContrast, snap.HighContrast)
 	}
-	if Untrack(systemAccentColor.Get) != snap.AccentColor {
-		systemAccentColor.Set(snap.AccentColor)
+	if reactive.Peek(systemAccentColor) != snap.AccentColor {
+		reactive.Set(systemAccentColor, snap.AccentColor)
 	}
 }

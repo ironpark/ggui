@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -179,7 +180,7 @@ func (t *EditorTabWidget) build() ggui.Widget {
 		return &editorTabBox{child: btn, button: btn, label: label, closer: closer, status: status, focus: focus, dirty: t.dirty,
 			minWidth: t.minWidth, hovered: h, selected: t.selected, current: t.current}
 	})
-	return widget.Box(widget.Within(box).OnHover(hover.Set).OnFocus(focus.Set)).Pad(0, 2)
+	return widget.Box(widget.Within(box).OnHover(func(v bool) { reactive.Set(hover, v) }).OnFocus(func(v bool) { reactive.Set(focus, v) })).Pad(0, 2)
 }
 
 // closeButton is the tab's close button, shown while the pointer is over
@@ -368,7 +369,7 @@ func (b *editorTabBox) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	// The label fades out before the close button, as it comes over it.
 	b.label.cover = hover
-	if b.dirty || ggui.Peek(b.focus) {
+	if b.dirty || reactive.Peek(b.focus) {
 		b.label.cover = 1
 	}
 	dst.Paint(b.child, r)

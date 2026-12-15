@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -20,23 +21,23 @@ func TestResizableCaptureLimitsAndKeyboard(t *testing.T) {
 	p.Move(ggui.Pt(300.0, at.Y))
 	p.Move(ggui.Pt(400.0, at.Y))
 	p.Release(ggui.Pt(400.0, at.Y))
-	if math.Abs(ggui.Untrack(fraction.Get)-.7) > 1e-9 {
-		t.Fatal("drag did not clamp to second minimum", ggui.Untrack(fraction.Get))
+	if math.Abs(reactive.Peek(fraction)-.7) > 1e-9 {
+		t.Fatal("drag did not clamp to second minimum", reactive.Peek(fraction))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyHome)
-	if math.Abs(ggui.Untrack(fraction.Get)-.2) > 1e-9 {
-		t.Fatal("keyboard focus lost while handle moved", ggui.Untrack(fraction.Get))
+	if math.Abs(reactive.Peek(fraction)-.2) > 1e-9 {
+		t.Fatal("keyboard focus lost while handle moved", reactive.Peek(fraction))
 	}
 	p.Type(ggui.Mods{Shift: true}, ggui.KeyArrowRight)
-	if math.Abs(ggui.Untrack(fraction.Get)-.3) > 1e-9 {
-		t.Fatal("keyboard step failed", ggui.Untrack(fraction.Get))
+	if math.Abs(reactive.Peek(fraction)-.3) > 1e-9 {
+		t.Fatal("keyboard step failed", reactive.Peek(fraction))
 	}
-	fraction.Set(.9)
+	reactive.Set(fraction, .9)
 	p.Frame()
 	rect := find(t, p, ggui.RoleSeparator, "Resize panels").Rect
 	// The divider's line is at 140, and it is grabbed 4 either side of its middle.
-	if math.Abs(rect.Origin.X-136.5) > 1e-9 || ggui.Untrack(fraction.Get) != .9 {
-		t.Fatal("external value not clamped for display", rect, ggui.Untrack(fraction.Get))
+	if math.Abs(rect.Origin.X-136.5) > 1e-9 || reactive.Peek(fraction) != .9 {
+		t.Fatal("external value not clamped for display", rect, reactive.Peek(fraction))
 	}
 	p.Resize(ggui.Sz(51, 40))
 	p.Frame()
@@ -59,15 +60,15 @@ func TestResizableVertical(t *testing.T) {
 	p.Tap("Resize panels")
 	// An arrow moves the divider 5%, react-resizable-panels' keyboard step.
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown)
-	if math.Abs(ggui.Untrack(fraction.Get)-.55) > 1e-9 {
-		t.Fatal(ggui.Untrack(fraction.Get))
+	if math.Abs(reactive.Peek(fraction)-.55) > 1e-9 {
+		t.Fatal(reactive.Peek(fraction))
 	}
 	p.Type(ggui.Mods{Shift: true}, ggui.KeyArrowUp)
-	if math.Abs(ggui.Untrack(fraction.Get)-.45) > 1e-9 {
-		t.Fatal("Shift+Up", ggui.Untrack(fraction.Get))
+	if math.Abs(reactive.Peek(fraction)-.45) > 1e-9 {
+		t.Fatal("Shift+Up", reactive.Peek(fraction))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnd)
-	if ggui.Untrack(fraction.Get) != 1 {
+	if reactive.Peek(fraction) != 1 {
 		t.Fatal("vertical End failed")
 	}
 }
@@ -99,8 +100,8 @@ func TestResizableHairlineLetsThePanesMeet(t *testing.T) {
 	p.Press(ggui.Pt(104, 50))
 	p.Move(ggui.Pt(124, 50))
 	p.Release(ggui.Pt(124, 50))
-	if math.Abs(ggui.Untrack(fraction.Get)-.6) > 1e-9 {
-		t.Fatal("hairline divider not grabbed beside its line", ggui.Untrack(fraction.Get))
+	if math.Abs(reactive.Peek(fraction)-.6) > 1e-9 {
+		t.Fatal("hairline divider not grabbed beside its line", reactive.Peek(fraction))
 	}
 }
 

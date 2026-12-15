@@ -252,8 +252,8 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 	}
 	return ggui.Component(func(ggui.Build) ggui.Widget {
 		var initial float64
-		ggui.UntrackDo(func() {
-			if show.Get() {
+		reactive.UntrackDo(func() {
+			if reactive.Get(show) {
 				initial = 1
 			}
 		})
@@ -265,16 +265,16 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 		// Duration set from Layout — a theme token, say — is not frozen to
 		// whatever it was on the first frame. TweenValue.Set reads it here too,
 		// so nothing changes under a run already in flight.
-		ggui.Watch(show, func(v bool) {
+		reactive.Watch(show, func(v bool) {
 			target := xutil.Pick(v, 1.0, 0.0)
 			if reduced || t.reduced {
 				p.Jump(target)
 				return
 			}
-			p.Duration(t.duration).Set(target)
+			reactive.Set(p.Duration(t.duration), target)
 		})
 		inner := ggui.Reactive(func() ggui.Widget {
-			shown, v := show.Get(), p.Get()
+			shown, v := reactive.Get(show), reactive.Get(p)
 			if !shown && (v == 0 || reduced || t.reduced) {
 				return EmptyBox()
 			}
@@ -286,8 +286,8 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 			onLayout: func(env ggui.Env) {
 				reduced = env.ReducedMotion()
 				if reduced {
-					target := xutil.Pick(ggui.Untrack(show.Get), 1.0, 0.0)
-					if ggui.Untrack(p.Get) != target || p.Target() != target {
+					target := xutil.Pick(reactive.Peek(show), 1.0, 0.0)
+					if reactive.Peek(p) != target || p.Target() != target {
 						p.Jump(target)
 					}
 				}
@@ -379,7 +379,7 @@ func Switcher[K comparable](key ggui.Readable[K], build func(K) ggui.Widget) *Sw
 	s := &SwitcherWidget[K]{key: key, build: build, leave: 200 * time.Millisecond, enter: 200 * time.Millisecond, ease: ggui.EaseOut}
 	s.comp = ggui.Component(func(ggui.Build) ggui.Widget {
 		scope := ggui.CurrentScope()
-		ggui.OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			for _, e := range s.entries {
 				e.dispose()
 			}
@@ -388,7 +388,7 @@ func Switcher[K comparable](key ggui.Readable[K], build func(K) ggui.Widget) *Sw
 		first := true
 		var previous K
 		reactive.Observe(func() {
-			v := key.Get()
+			v := reactive.Get(key)
 			if !first && v == previous {
 				return
 			}

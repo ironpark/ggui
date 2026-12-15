@@ -56,7 +56,7 @@ func TestStage1PortPostConcurrentUnmountRace(t *testing.T) {
 		for i := 0; i < 5; i++ {
 			p.Frame()
 		}
-		show.Set(false)
+		reactive.Set(show, false)
 		p.Frame()
 		p.Frame()
 
@@ -160,7 +160,7 @@ func TestStage1UIAsyncBoundedCleanupsAndContextCancel(t *testing.T) {
 	}
 }
 
-func TestStage1TopLevelAsyncBoundedCleanups(t *testing.T) {
+func TestStage1RepeatedAsyncBoundedCleanups(t *testing.T) {
 	t.Parallel()
 
 	var owner *reactive.Computation
@@ -171,13 +171,15 @@ func TestStage1TopLevelAsyncBoundedCleanups(t *testing.T) {
 			owner = reactive.CurrentOwner()
 			runNext = func(i int, doneCh chan<- struct{}) {
 				reactive.WithOwner(owner, func() {
-					Async(func(ctx context.Context) (int, error) {
-						return i * 2, nil
-					}, func(v int, err error) {
-						if err != nil || v != i*2 {
-							t.Errorf("iter %d: got (%d, %v)", i, v, err)
-						}
-						doneCh <- struct{}{}
+					RunAction(func(u UI) {
+						u.Async(i, func(ctx context.Context, i int) (int, error) {
+							return i * 2, nil
+						}, func(_ UI, v int, err error) {
+							if err != nil || v != i*2 {
+								t.Errorf("iter %d: got (%d, %v)", i, v, err)
+							}
+							doneCh <- struct{}{}
+						})
 					})
 				})
 			}
@@ -251,7 +253,7 @@ func TestStage1BuildEffectAndWatchSubtreeEnv(t *testing.T) {
 
 		p := ProbeBuilder(func() Widget {
 			return WithEnv(func(e Env) Env {
-				return e.With(valKey, envSig.Get())
+				return e.With(valKey, reactive.Get(envSig))
 			}, Component(func(b Build) Widget {
 				b.Effect(func(r Read) Cleanup {
 					v, _ := r.Env().Get(valKey)
@@ -285,7 +287,7 @@ func TestStage1BuildEffectAndWatchSubtreeEnv(t *testing.T) {
 			t.Fatalf("initial watchVals = %v, want [42]", watchVals)
 		}
 
-		envSig.Set(99)
+		reactive.Set(envSig, 99)
 		p.Frame()
 		if len(effectVals) != 2 || effectVals[1] != 99 {
 			t.Fatalf("after envSig=99 effectVals = %v, want [42 99]", effectVals)
@@ -297,7 +299,7 @@ func TestStage1BuildEffectAndWatchSubtreeEnv(t *testing.T) {
 			t.Fatalf("unrelated callbacks spuriously re-ran on Env change: effect=%d watch=%d", unrelatedEffectRuns, unrelatedWatchRuns)
 		}
 
-		envSig.Set(123)
+		reactive.Set(envSig, 123)
 		p.Frame()
 		if len(effectVals) != 3 || effectVals[2] != 123 {
 			t.Fatalf("after envSig=123 effectVals = %v, want [42 99 123]", effectVals)
@@ -344,8 +346,8 @@ func TestStage1DerivedEnvSubtreeIsolation(t *testing.T) {
 
 	layoutReader := func(dst, nonEnvDst *int, fmtDst *string) Widget {
 		return FromFuncs(func(c Constraints, env Env) Size {
-			*dst = d.Get()
-			*nonEnvDst = nonEnv.Get()
+			*dst = reactive.Get(d)
+			*nonEnvDst = reactive.Get(nonEnv)
 			*fmtDst = FormatEnv(env, "v=%d", []any{d})
 			return Sz(10, 10)
 		}, func(*Canvas, Rect) {})
@@ -366,7 +368,7 @@ func TestStage1DerivedEnvSubtreeIsolation(t *testing.T) {
 				}),
 			)),
 			WithEnv(func(e Env) Env {
-				return e.With(k, rightSig.Get())
+				return e.With(k, reactive.Get(rightSig))
 			}, column(
 				layoutReader(&layoutRight, &nonEnvRight, &formatRight),
 				Component(func(b Build) Widget {
@@ -404,7 +406,7 @@ func TestStage1DerivedEnvSubtreeIsolation(t *testing.T) {
 	}
 
 	// Dynamic Provide update: 2 -> 3 on right subtree only!
-	rightSig.Set(3)
+	reactive.Set(rightSig, 3)
 	p.Frame()
 	if layoutLeft != 1 || layoutRight != 3 {
 		t.Fatalf("after rightSig=3 layout got (%d, %d), want (1, 3)", layoutLeft, layoutRight)
@@ -423,7 +425,7 @@ func TestStage1DerivedEnvSubtreeIsolation(t *testing.T) {
 	}
 
 	// Upstream signal update affects both subtrees independently with their own Env!
-	bonus.Set(100)
+	reactive.Set(bonus, 100)
 	p.Frame()
 	if layoutLeft != 101 || layoutRight != 103 {
 		t.Fatalf("after bonus=100 layout got (%d, %d), want (101, 103)", layoutLeft, layoutRight)
@@ -500,7 +502,7 @@ func TestStage1AwaitPaintUsesCanvasPaint(t *testing.T) {
 				func(c Constraints, _ Env) Size { return c.Constrain(Sz(20, 20)) },
 				func(dst *Canvas, r Rect) {
 					painted = true
-					dst.Node(r, SemanticsNode{Role: RoleDialog, Name: v.Get()}, func(*Canvas) {})
+					dst.Node(r, SemanticsNode{Role: RoleDialog, Name: reactive.Get(v)}, func(*Canvas) {})
 				},
 			)
 		})

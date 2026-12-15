@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // --- Helpers for Phase 2 Engine Tests ---
@@ -663,15 +665,15 @@ func TestCustomHandlersAndMountCapabilities(t *testing.T) {
 	}) {
 		t.Fatal("Port.Post returned false while mounted")
 	}
-	tweenRef.Set(10)
-	springRef.Set(20)
+	reactive.Set(tweenRef, 10)
+	reactive.Set(springRef, 20)
 	p.Advance(0)
 	p.Advance(50 * time.Millisecond)
 	if !postedRan || effectRuns != 2 {
 		t.Fatalf("expected Port.Post + effect rerun: posted=%v effectRuns=%d", postedRan, effectRuns)
 	}
-	if Peek(tweenRef) <= 0 || Peek(springRef) <= 0 {
-		t.Fatalf("expected tween/spring to advance: tween=%v spring=%v", Peek(tweenRef), Peek(springRef))
+	if reactive.Peek(tweenRef) <= 0 || reactive.Peek(springRef) <= 0 {
+		t.Fatalf("expected tween/spring to advance: tween=%v spring=%v", reactive.Peek(tweenRef), reactive.Peek(springRef))
 	}
 
 	// Blur by clicking outside.
@@ -720,7 +722,7 @@ func TestCustomKeepPersistsAcrossRebuildsAndDisposesWithScope(t *testing.T) {
 
 	tree := If(show, func() Widget {
 		return Reactive(func() Widget {
-			r := rev.Get()
+			r := reactive.Get(rev)
 			return Custom(func(m *Mount) *keepNode {
 				st := m.Keep(func() keptCounter {
 					initCalls++
@@ -743,7 +745,7 @@ func TestCustomKeepPersistsAcrossRebuildsAndDisposesWithScope(t *testing.T) {
 	firstPtr.n = 42
 
 	// Trigger Reactive rebuild -> Keep must return the EXACT same *keptCounter!
-	rev.Set(2)
+	reactive.Set(rev, 2)
 	p.Frame()
 	if initCalls != 1 || lastPtr != firstPtr || lastPtr.n != 42 {
 		t.Fatalf("Keep lost state across Reactive rebuild: initCalls=%d same=%v n=%d",
@@ -751,9 +753,9 @@ func TestCustomKeepPersistsAcrossRebuildsAndDisposesWithScope(t *testing.T) {
 	}
 
 	// Unmount If branch and remount -> Keep must start fresh!
-	show.Set(false)
+	reactive.Set(show, false)
 	p.Frame()
-	show.Set(true)
+	reactive.Set(show, true)
 	p.Frame()
 	if initCalls != 2 || lastPtr == firstPtr || lastPtr.n != 100 {
 		t.Fatalf("Keep should reset after owning If branch disposed: initCalls=%d same=%v n=%d",
@@ -843,7 +845,7 @@ func TestStablePreservesIdentityStateAndFocusAcrossDepthChange(t *testing.T) {
 	}
 
 	// Switch branch (depth 1 -> depth 3, rect moves from (0,0) to (100,50)).
-	wide.Set(false)
+	reactive.Set(wide, false)
 	p.Frame()
 
 	if mountCount != 1 {
@@ -1041,7 +1043,7 @@ func TestTwoChannelInvalidationPaintOnlyZeroLayouts(t *testing.T) {
 	}
 
 	// Paint-only signal change: 0 layouts, ONLY nodeA repaints, nodeB is skipped!
-	colorSig.Set(blue)
+	reactive.Set(colorSig, blue)
 	p.Frame()
 	if p.LayoutCount() != 1 {
 		t.Fatalf("Paint-only signal change triggered Layout! layouts=%d want 1", p.LayoutCount())
@@ -1058,7 +1060,7 @@ func TestTwoChannelInvalidationPaintOnlyZeroLayouts(t *testing.T) {
 	}
 
 	// Second Paint-only change: still 0 layouts!
-	colorSig.Set(purple)
+	reactive.Set(colorSig, purple)
 	p.Frame()
 	if p.LayoutCount() != 1 || paintA != 3 || paintB != 1 || lastColA != purple {
 		t.Fatalf("second paint-only change: layouts=%d paintA=%d paintB=%d col=%v",
@@ -1066,7 +1068,7 @@ func TestTwoChannelInvalidationPaintOnlyZeroLayouts(t *testing.T) {
 	}
 
 	// Layout-channel signal change: Layout MUST run!
-	sizeSig.Set(70.0)
+	reactive.Set(sizeSig, 70.0)
 	p.Frame()
 	if p.LayoutCount() != 2 {
 		t.Fatalf("Layout-channel signal change must trigger Layout: layouts=%d want 2", p.LayoutCount())
@@ -1137,7 +1139,7 @@ func TestProbeStrictOraclePositiveAndNegative(t *testing.T) {
 		// Frame 2: skipped layout (no changes) -> verified against reference pass!
 		p.Frame()
 		// Frame 3: Paint-only partial damage -> 0 layouts + verified against reference pass!
-		colorSig.Set(color.NRGBA{B: 255, A: 255})
+		reactive.Set(colorSig, color.NRGBA{B: 255, A: 255})
 		p.Frame()
 		if p.LayoutCount() != 1 {
 			t.Fatalf("expected 0 extra layouts under Strict partial frame, got %d", p.LayoutCount())
@@ -1165,7 +1167,7 @@ func TestProbeStrictOraclePositiveAndNegative(t *testing.T) {
 
 		// Mutate colorSig (triggers partial paint of nodeA ONLY) AND silently mutate
 		// non-reactive buggyColB on nodeB (skipped in partial paint -> stale paint bug!).
-		colorSig.Set(color.NRGBA{B: 255, A: 255})
+		reactive.Set(colorSig, color.NRGBA{B: 255, A: 255})
 		buggyColB = color.NRGBA{R: 255, G: 255, A: 255}
 
 		msg := expectPanicMsg(t, "Strict stale paint bug", func() {

@@ -23,7 +23,7 @@ func TestGalleryFiltersAndGlobalActions(t *testing.T) {
 	p.Frame()
 	p.Tap("Layout")
 	p.Frame()
-	if ggui.Peek(category) != "Layout" {
+	if p.Read(category) != "Layout" {
 		t.Fatal("category not selected")
 	}
 	if _, ok := p.Find("Input sample"); ok {
@@ -39,14 +39,14 @@ func TestGalleryFiltersAndGlobalActions(t *testing.T) {
 	if commands != 1 {
 		t.Fatal("global commands not available")
 	}
-	search.Set("unmatched")
+	p.Set(search, "unmatched")
 	p.Frame()
 	p.Tap("Clear filters")
 	p.Frame()
-	if ggui.Peek(search) != "" || ggui.Peek(category) != "All" {
+	if p.Read(search) != "" || p.Read(category) != "All" {
 		t.Fatal("filters not cleared")
 	}
-	search.Set("  PRIMARY  ")
+	p.Set(search, "  PRIMARY  ")
 	p.Frame()
 	if _, ok := p.Find("Input sample"); !ok {
 		t.Fatal("description search must ignore case and outer whitespace")
@@ -88,14 +88,14 @@ func TestGallerySearchPasteAcrossRebuilds(t *testing.T) {
 	defer p.Close()
 	p.Tap("Search components")
 	pasteText(p, "Accordion")
-	if ggui.Peek(search) != "Accordion" {
-		t.Fatalf("search text lost: %q", ggui.Peek(search))
+	if p.Read(search) != "Accordion" {
+		t.Fatalf("search text lost: %q", p.Read(search))
 	}
 	p.Tap("All")
 	p.Tap("Search components")
 	p.Key("cmd+a")
 	pasteText(p, "Text")
-	if ggui.Peek(search) != "Text" {
-		t.Fatalf("second search text lost: %q", ggui.Peek(search))
+	if p.Read(search) != "Text" {
+		t.Fatalf("second search text lost: %q", p.Read(search))
 	}
 }

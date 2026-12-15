@@ -272,7 +272,7 @@ func TestDrainedWorkAsksForTheWholeOnlyWhenItChangedSomething(t *testing.T) {
 		whole bool
 	}{
 		{"nothing", func() {}, false},
-		{"a signal", func() { changed.Set(changed.Get() + 1) }, true},
+		{"a signal", func() { reactive.Set(changed, reactive.Get(changed)+1) }, true},
 		{"the layout", reactive.RequestLayout, true},
 	} {
 		a.MainWindow().dirty.Store(0)
@@ -324,7 +324,7 @@ func TestTheReportNamesWhoWroteInWorkAHelperPosted(t *testing.T) {
 	defer a.Close()
 	a.running = true
 	changed := State(0)
-	a.Post(postForTheReport(func() { changed.Set(changed.Get() + 1) }))
+	a.Post(postForTheReport(func() { reactive.Set(changed, reactive.Get(changed)+1) }))
 	if err := a.drain(); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func postForTheReport(apply func()) func() {
 
 // writeForTheReport is work that writes s.
 func writeForTheReport(s *StateValue[int]) func() {
-	return func() { s.Set(s.Get() + 1) }
+	return func() { reactive.Set(s, reactive.Get(s)+1) }
 }
 
 // A mouse move asks for the whole window only when the last paint read
@@ -748,7 +748,7 @@ func TestPartialAbortPreservesRetainedAndSemanticsNotSkipped(t *testing.T) {
 
 // makeReactive makes a Reactive that reads src, from a site of its own.
 func makeReactive(src Readable[int]) *ComponentWidget {
-	return Reactive(func() Widget { src.Get(); return sized(1, 1) })
+	return Reactive(func() Widget { reactive.Get(src); return sized(1, 1) })
 }
 
 // The layout a Reactive's rebuild asks for is counted where the Reactive
@@ -764,7 +764,7 @@ func TestARebuildsLayoutIsAskedForWhereItsReactiveWasMade(t *testing.T) {
 	var got uintptr
 	reactive.WatchFree(func() { got = freeWriter() })
 	defer reactive.WatchFree(nil)
-	src.Set(1)
+	reactive.Set(src, 1)
 	rt.Flush()
 	if f, _ := runtime.CallersFrames([]uintptr{got}).Next(); !strings.HasSuffix(f.Function, ".makeReactive") {
 		t.Fatalf("asked for by %q, want makeReactive", f.Function)

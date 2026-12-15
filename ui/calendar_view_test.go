@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -112,7 +113,7 @@ func TestCalendarCaptionDropdownBrowsesByMonthAndYear(t *testing.T) {
 	if calendarDates(p, "2024-02-29") != 1 {
 		t.Fatalf("picking Feb 2024 did not browse there:\n%s", p.Semantics())
 	}
-	if !ggui.Peek(value).Equal(civil(2026, time.June, 30)) {
+	if !reactive.Peek(value).Equal(civil(2026, time.June, 30)) {
 		t.Fatal("browsing with the dropdowns changed the selection")
 	}
 	// The buttons still step, and the dropdowns follow.
@@ -121,7 +122,7 @@ func TestCalendarCaptionDropdownBrowsesByMonthAndYear(t *testing.T) {
 		t.Fatalf("after Next month the dropdown shows %q, want Mar", month.Value)
 	}
 	// A year outside the configured span is still offered while it is shown.
-	value.Set(civil(2035, time.January, 5))
+	reactive.Set(value, civil(2035, time.January, 5))
 	if year := semNode(t, p, ggui.RoleSelect, "Year"); year.Value != "2035" {
 		t.Fatalf("the year dropdown shows %q for a date in 2035", year.Value)
 	}
@@ -142,7 +143,7 @@ func TestDateRangePickerStaysOpenAndShowsTheRange(t *testing.T) {
 	if trigger := semNode(t, p, ggui.RoleButton, "Stay"); trigger.Value != "" {
 		t.Fatalf("an empty range has the value %q", trigger.Value)
 	}
-	value.Set(ui.DateRange{Start: civil(2026, time.June, 10), End: civil(2026, time.June, 10)})
+	reactive.Set(value, ui.DateRange{Start: civil(2026, time.June, 10), End: civil(2026, time.June, 10)})
 	p.Tap("Stay")
 	// Two months, side by side in a window that holds them.
 	june, july := semNode(t, p, ggui.RoleOption, "2026-06-12"), semNode(t, p, ggui.RoleOption, "2026-07-12")
@@ -153,7 +154,7 @@ func TestDateRangePickerStaysOpenAndShowsTheRange(t *testing.T) {
 	if !d.Popup().IsOpen() {
 		t.Fatal("picking the end of a range closed the picker")
 	}
-	got := ggui.Peek(value)
+	got := reactive.Peek(value)
 	if !got.Start.Equal(civil(2026, time.June, 10)) || !got.End.Equal(civil(2026, time.July, 2)) || changes != 1 {
 		t.Fatalf("range=%v changes=%d", got, changes)
 	}

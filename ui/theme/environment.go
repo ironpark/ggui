@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // key holds the applied theme by an unexported internal pointer. Themes
@@ -146,13 +147,13 @@ func Provide(src ggui.Readable[*Theme], child ggui.Widget) *ggui.EnvWidget {
 	if src == nil {
 		return ProvideStatic(nil, child)
 	}
-	lastPtr := ggui.Untrack(src.Get)
+	lastPtr := reactive.Peek(src)
 	var lastSnapshot *Theme
 	if lastPtr != nil {
 		lastSnapshot = lastPtr.Resolve()
 	}
 	return ggui.WithEnv(func(env ggui.Env) ggui.Env {
-		t := src.Get()
+		t := reactive.Get(src)
 		if t == nil {
 			return defaultTheme().applyResolved(env)
 		}
@@ -187,7 +188,7 @@ func With(t *Theme, child ggui.Widget) *ggui.EnvWidget {
 // layout.Px(0) radii are preserved:
 //
 //	theme.Override(func(tk *theme.Tokens) {
-//		tk.Primary = accent.Get()
+//		tk.Primary = accent
 //		tk.RadiusLg = layout.Px(0)
 //	}, form)
 func Override(fn func(*Tokens), child ggui.Widget) *ggui.EnvWidget {
@@ -205,6 +206,6 @@ func Override(fn func(*Tokens), child ggui.Widget) *ggui.EnvWidget {
 				return parent.Derive(fn)
 			})
 		}
-		return derived.Get().applyResolved(env)
+		return reactive.Get(derived).applyResolved(env)
 	}, child)
 }

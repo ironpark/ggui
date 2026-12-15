@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/property"
 )
@@ -185,7 +186,7 @@ func (w *LinesWidget[T, K]) SelectedText() string {
 	}
 	// The items may have changed since the last layout found the lines
 	// the selection is on.
-	items := ggui.Untrack(w.items.Get)
+	items := reactive.Peek(w.items)
 	if !w.sync(items) || !w.HasSelection() {
 		return ""
 	}
@@ -210,7 +211,7 @@ func (w *LinesWidget[T, K]) SelectedText() string {
 
 // SelectAll selects every line, in view or not.
 func (w *LinesWidget[T, K]) SelectAll() {
-	items := ggui.Untrack(w.items.Get)
+	items := reactive.Peek(w.items)
 	if len(items) == 0 {
 		return
 	}
@@ -326,7 +327,7 @@ func runeStart(s string, at int) int {
 func (w *LinesWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer w.props.Layout().EndLayout()
 	w.env = env
-	items := w.items.Get()
+	items := reactive.Get(w.items)
 	w.sync(items)
 
 	base, ok := env.Get(w.styleKey)
@@ -584,8 +585,8 @@ func (r *lineRow[T, K]) pos(at int) linePos[K] {
 // Layout implements Widget.
 func (r *lineRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	h := r.host
-	v := r.item.Value.Get()
-	r.index = r.item.Index.Get()
+	v := reactive.Get(r.item.Value)
+	r.index = reactive.Get(r.item.Index)
 	r.key = h.key(r.index, v)
 	r.text.spans.Set(h.line(v))
 	r.text.style, r.text.wrap = h.own, h.wrapped

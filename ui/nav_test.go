@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -77,7 +78,7 @@ func TestTabsAndToggleGroupNavigateAlike(t *testing.T) {
 	tabs := Tabs(tab, Tab("A", nil), Tab("B", nil), Tab("C", nil)).ActivateOnFocus(true)
 	choice := ggui.State("a")
 	group := ToggleGroup(choice).Options([]string{"a", "b", "c"})
-	read := []func() int{func() int { return ggui.Peek(tab) }, group.index}
+	read := []func() int{func() int { return reactive.Peek(tab) }, group.index}
 	for w, h := range []ggui.KeyHandler{tabs, group} {
 		for _, step := range []struct {
 			key  ggui.KeyboardKey
@@ -89,8 +90,8 @@ func TestTabsAndToggleGroupNavigateAlike(t *testing.T) {
 			}
 		}
 	}
-	if ggui.Peek(choice) != "a" {
-		t.Fatalf("the arrows changed the group's choice to %q", ggui.Peek(choice))
+	if reactive.Peek(choice) != "a" {
+		t.Fatalf("the arrows changed the group's choice to %q", reactive.Peek(choice))
 	}
 }
 
@@ -244,11 +245,11 @@ func TestTabsBadge(t *testing.T) {
 		return f.Rect.Size.W
 	}
 	empty := width()
-	count.Set("12")
+	reactive.Set(count, "12")
 	if with := width(); with <= empty+tabBadge {
 		t.Fatalf("with a badge the tab is %v wide, want more than %v", with, empty+tabBadge)
 	}
-	if got := Tab("Active", nil).Badge("3"); got.badge == nil || got.badge.Get() != "3" {
+	if got := Tab("Active", nil).Badge("3"); got.badge == nil || reactive.Get(got.badge) != "3" {
 		t.Fatal("Badge does not show its text")
 	}
 }

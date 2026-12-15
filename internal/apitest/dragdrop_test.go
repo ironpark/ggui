@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -112,13 +113,13 @@ func TestAListReordersByDraggingItsRows(t *testing.T) {
 	items := ggui.State([]item{{1, "a"}, {2, "b"}, {3, "c"}})
 	list := widget.EachKeyed(items, func(it item) int { return it.ID }, func(_ ggui.Build, id int, _ ggui.Source[item]) ggui.Widget {
 		return widget.DropZone(widget.DragSource(widget.EmptyBox().Size(100, 30), id), func(d widget.Dropped[int]) {
-			list := ggui.Untrack(items.Get)
+			list := reactive.Peek(items)
 			from := slices.IndexFunc(list, func(it item) bool { return it.ID == d.Value })
 			to := slices.IndexFunc(list, func(it item) bool { return it.ID == id })
 			if !d.Before() {
 				to++
 			}
-			items.Set(widget.MoveItem(list, from, to))
+			reactive.Set(items, widget.MoveItem(list, from, to))
 		})
 	}).Gap(0)
 	p := ggui.NewProbe(list, ggui.Sz(100, 90))
@@ -132,7 +133,7 @@ func TestAListReordersByDraggingItsRows(t *testing.T) {
 	}
 	names := func() string {
 		s := ""
-		for _, it := range ggui.Untrack(items.Get) {
+		for _, it := range reactive.Peek(items) {
 			s += it.Name
 		}
 		return s
@@ -362,7 +363,7 @@ func TestDragHoverFollowsTheZoneUnderTheCursor(t *testing.T) {
 // in painted, keyed by item.
 func reorderFixture(items *ggui.StateValue[[]string], painted map[string]ggui.Rect, handle bool) *widget.ReorderableWidget[string, string] {
 	return widget.Reorderable(items, func(s string) string { return s }, func(it widget.EachItem[string]) ggui.Widget {
-		v := ggui.Peek(it.Value)
+		v := reactive.Peek(it.Value)
 		row := ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(80, 30)) },
 			func(_ *ggui.Canvas, r ggui.Rect) { painted[v] = r },
@@ -396,7 +397,7 @@ func TestReorderableDragMovesARowAndOpensAGap(t *testing.T) {
 		t.Fatalf("mid-drag b %v c %v d %v; want b and c moved up into the gap", painted["b"], painted["c"], painted["d"])
 	}
 	p.Release(ggui.Pt(40, 90))
-	if got := ggui.Peek(items); !slices.Equal(got, []string{"b", "c", "a", "d"}) || !slices.Equal(moves, [][2]int{{0, 3}}) {
+	if got := reactive.Peek(items); !slices.Equal(got, []string{"b", "c", "a", "d"}) || !slices.Equal(moves, [][2]int{{0, 3}}) {
 		t.Fatalf("after the drop items %v, OnReorder %v; want [b c a d] and (0, 3)", got, moves)
 	}
 	p.Frame() // the rows start easing from where they were drawn
@@ -410,7 +411,7 @@ func TestReorderableDragMovesARowAndOpensAGap(t *testing.T) {
 	p.Move(ggui.Pt(40, 100))
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
 	p.Release(ggui.Pt(40, 100))
-	if got := ggui.Peek(items); !slices.Equal(got, []string{"b", "c", "a", "d"}) || len(moves) != 1 {
+	if got := reactive.Peek(items); !slices.Equal(got, []string{"b", "c", "a", "d"}) || len(moves) != 1 {
 		t.Fatalf("Escape still moved: %v", got)
 	}
 }
@@ -437,28 +438,28 @@ func TestReorderableHandlesAndKeyboard(t *testing.T) {
 		t.Fatal("the handle did not start a drag")
 	}
 	p.Release(ggui.Pt(10, 80))
-	if got := ggui.Peek(items); !slices.Equal(got, []string{"b", "c", "a"}) {
+	if got := reactive.Peek(items); !slices.Equal(got, []string{"b", "c", "a"}) {
 		t.Fatalf("dropped by the handle: %v, want [b c a]", got)
 	}
 
 	p.Type(ggui.Mods{}, ggui.KeyTab) // the first handle, now b's
 	p.Key("alt+down")
-	if got := ggui.Peek(items); !slices.Equal(got, []string{"c", "b", "a"}) {
+	if got := reactive.Peek(items); !slices.Equal(got, []string{"c", "b", "a"}) {
 		t.Fatalf("Alt+Down: %v, want [c b a]", got)
 	}
 	p.Key("alt+down")
-	if got := ggui.Peek(items); !slices.Equal(got, []string{"c", "a", "b"}) {
+	if got := reactive.Peek(items); !slices.Equal(got, []string{"c", "a", "b"}) {
 		t.Fatalf("Alt+Down again, following the row: %v, want [c a b]", got)
 	}
 	p.Key("alt+down") // already last
 	p.Key("alt+up")
-	if got := ggui.Peek(items); !slices.Equal(got, []string{"c", "b", "a"}) {
+	if got := reactive.Peek(items); !slices.Equal(got, []string{"c", "b", "a"}) {
 		t.Fatalf("Alt+Up: %v, want [c b a]", got)
 	}
 
 	l.Disabled(true)
 	p.Key("alt+up")
-	if got := ggui.Peek(items); !slices.Equal(got, []string{"c", "b", "a"}) {
+	if got := reactive.Peek(items); !slices.Equal(got, []string{"c", "b", "a"}) {
 		t.Fatalf("disabled list moved: %v", got)
 	}
 }
@@ -477,7 +478,7 @@ func TestReorderableOffersMoveActions(t *testing.T) {
 		t.Fatalf("list items %+v; want three that know their place and can move", listItems)
 	}
 	p.PerformAction(listItems[0].ID, ggui.SemanticsAction{Kind: ggui.ActionIncrement})
-	if got := ggui.Peek(items); !slices.Equal(got, []string{"b", "a", "c"}) {
+	if got := reactive.Peek(items); !slices.Equal(got, []string{"b", "a", "c"}) {
 		t.Fatalf("increment on the first row: %v, want [b a c]", got)
 	}
 	handle, ok := p.Semantics().Find(ggui.RoleButton, "Move c")
@@ -485,7 +486,7 @@ func TestReorderableOffersMoveActions(t *testing.T) {
 		t.Fatalf("handle %+v ok %v", handle, ok)
 	}
 	p.PerformAction(handle.ID, ggui.SemanticsAction{Kind: ggui.ActionDecrement})
-	if got := ggui.Peek(items); !slices.Equal(got, []string{"b", "c", "a"}) {
+	if got := reactive.Peek(items); !slices.Equal(got, []string{"b", "c", "a"}) {
 		t.Fatalf("decrement on c's handle: %v, want [b c a]", got)
 	}
 }
@@ -507,11 +508,11 @@ func TestReorderableScrollsItsScrollNearTheEdge(t *testing.T) {
 	for range 10 {
 		p.Advance(50 * time.Millisecond)
 	}
-	if ggui.Peek(offset) <= 0 {
-		t.Fatalf("holding a row at the bottom edge left the offset at %v", ggui.Peek(offset))
+	if reactive.Peek(offset) <= 0 {
+		t.Fatalf("holding a row at the bottom edge left the offset at %v", reactive.Peek(offset))
 	}
 	p.Release(ggui.Pt(40, 98))
-	if got := ggui.Peek(items); got[0] == "a" {
+	if got := reactive.Peek(items); got[0] == "a" {
 		t.Fatalf("the row dropped after scrolling stayed first: %v", got)
 	}
 }
@@ -532,7 +533,7 @@ func TestReorderableKeysIgnoreFocusBehindAScrolledOutRow(t *testing.T) {
 	p.Click(ggui.Pt(50, 15))
 	p.Frame()
 	p.Key("alt+down")
-	if got := ggui.Peek(items); !slices.Equal(got, []string{"a", "b", "c", "d", "e", "f", "g", "h"}) {
+	if got := reactive.Peek(items); !slices.Equal(got, []string{"a", "b", "c", "d", "e", "f", "g", "h"}) {
 		t.Fatalf("Alt+Down with focus outside the list moved a hidden row: %v", got)
 	}
 }
@@ -669,8 +670,8 @@ func TestADragCapturerInASourceKeepsItsDrag(t *testing.T) {
 		t.Fatal("the source took the slider's drag")
 	}
 	p.Release(at.Add(ggui.Pt(40, 0)))
-	if value.Get() <= 50 {
-		t.Fatalf("the slider stayed at %v, want it moved right", value.Get())
+	if reactive.Get(value) <= 50 {
+		t.Fatalf("the slider stayed at %v, want it moved right", reactive.Get(value))
 	}
 }
 
@@ -681,7 +682,7 @@ func TestAReorderableRowWithASliderStillReorders(t *testing.T) {
 	items := ggui.State([]string{"a", "b", "c"})
 	values := map[string]*ggui.StateValue[float64]{"a": ggui.State(50.0), "b": ggui.State(50.0), "c": ggui.State(50.0)}
 	l := widget.Reorderable(items, func(s string) string { return s }, func(it widget.EachItem[string]) ggui.Widget {
-		v := ggui.Peek(it.Value)
+		v := reactive.Peek(it.Value)
 		return widget.Row(widget.EmptyBox().Size(60, 30), widget.Box(ui.Slider(values[v], 0, 100).Name("Slide "+v)).Size(120, 30))
 	})
 	p := ggui.NewProbe(l, ggui.Sz(200, 200))
@@ -698,8 +699,8 @@ func TestAReorderableRowWithASliderStillReorders(t *testing.T) {
 		t.Fatal("the slider's drag dragged the row")
 	}
 	p.Release(x.Center().Add(ggui.Pt(40, 0)))
-	if values["a"].Get() <= 50 {
-		t.Fatalf("the slider stayed at %v", values["a"].Get())
+	if reactive.Get(values["a"]) <= 50 {
+		t.Fatalf("the slider stayed at %v", reactive.Get(values["a"]))
 	}
 	p.Press(ggui.Pt(20, 15))
 	p.Move(ggui.Pt(20, 25))
@@ -709,7 +710,7 @@ func TestAReorderableRowWithASliderStillReorders(t *testing.T) {
 		t.Fatal("dragging the row by its other part did not drag it")
 	}
 	p.Release(ggui.Pt(20, 80))
-	if got := ggui.Peek(items); !slices.Equal(got, []string{"b", "c", "a"}) && !slices.Equal(got, []string{"b", "a", "c"}) {
+	if got := reactive.Peek(items); !slices.Equal(got, []string{"b", "c", "a"}) && !slices.Equal(got, []string{"b", "a", "c"}) {
 		t.Fatalf("after the drop items %v, want a moved down", got)
 	}
 }
@@ -720,7 +721,7 @@ func TestReorderableHasItsFirstRowsBaseline(t *testing.T) {
 	t.Parallel()
 	items := ggui.State([]string{"a", "b"})
 	l := widget.Reorderable(items, func(s string) string { return s }, func(it widget.EachItem[string]) ggui.Widget {
-		return widget.Box(widget.Text(ggui.Peek(it.Value))).Pad(7, 0)
+		return widget.Box(widget.Text(reactive.Peek(it.Value))).Pad(7, 0)
 	})
 	col := widget.Column(l, widget.Box(widget.Text("after")).Pad(40, 0))
 	p := ggui.NewProbe(col, ggui.Sz(200, 200))

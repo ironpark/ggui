@@ -143,18 +143,22 @@ func otpForm(o *ui.InputOTPWidget, value *ggui.StateValue[string]) ggui.Widget {
 	errorText := ggui.State("")
 	status := ggui.State("")
 	o.Groups(3, 3).BindInvalid(errorText.Map(func(s string) bool { return s != "" })).
-		OnChange(func(string) { errorText.Set(""); status.Set("") })
+		OnChange(func(string) { ggui.RunAction(func(u ggui.UI) { u.Set(errorText, ""); u.Set(status, "") }) })
 	verify := func() {
-		if len(ggui.Peek(value)) != 6 {
-			errorText.Set("Enter all six digits.")
-			return
-		}
-		status.Set("Code complete — ready for your verification handler.")
+		ggui.RunAction(func(u ggui.UI) {
+			if len(u.Peek(value)) != 6 {
+				u.Set(errorText, "Enter all six digits.")
+				return
+			}
+			u.Set(status, "Code complete — ready for your verification handler.")
+		})
 	}
 	o.OnSubmit(func(string) { verify() })
 	resend := func() {
-		value.Set("")
-		status.Set("Demo code reset.")
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(value, "")
+			u.Set(status, "Demo code reset.")
+		})
 	}
 	return widget.Column(
 		ui.Title("Verify your login"),

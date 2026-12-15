@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -97,14 +98,14 @@ func TestContextMenuEdgePlacementAndRebuild(t *testing.T) {
 	var menu *ui.ContextMenuWidget
 	version := ggui.State(0)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		_ = version.Get()
+		_ = reactive.Get(version)
 		menu = ui.ContextMenu(widget.EmptyBox().Size(300, 200), ui.MenuItem("A reasonably long action", nil))
 		menu.Key("context")
 		return menu
 	}, ggui.Sz(300, 200))
 	defer p.Close()
 	p.ClickButton(ggui.Pt(298, 198), ggui.MouseButtonRight)
-	version.Set(1)
+	reactive.Set(version, 1)
 	p.Frame()
 	r := menu.Popup().Rect()
 	if !menu.Popup().IsOpen() || r.Size.W < 100 || r.Origin.X < 0 || r.Origin.X+r.Size.W > 300 || r.Origin.Y+r.Size.H > 200 {
@@ -124,7 +125,7 @@ func TestContextMenuFuncMakesEntriesAsItOpens(t *testing.T) {
 	version := ggui.State(0)
 	var menu *ui.ContextMenuWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		_ = version.Get()
+		_ = reactive.Get(version)
 		menu = ui.ContextMenuFunc(widget.EmptyBox().Size(300, 200), func() []ui.MenuEntry {
 			made++
 			return []ui.MenuEntry{
@@ -137,7 +138,7 @@ func TestContextMenuFuncMakesEntriesAsItOpens(t *testing.T) {
 	}, ggui.Sz(300, 200))
 	defer p.Close()
 	for v := 1; v <= 3; v++ {
-		version.Set(v)
+		reactive.Set(version, v)
 		p.Frame()
 	}
 	if made != 0 {
@@ -153,7 +154,7 @@ func TestContextMenuFuncMakesEntriesAsItOpens(t *testing.T) {
 	}
 	act(t, p, ggui.RoleMenu, "Actions", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	// Rebuilt while open, the menu makes its entries again and shows them.
-	version.Set(4)
+	reactive.Set(version, 4)
 	p.Frame()
 	if !menu.Popup().IsOpen() {
 		t.Fatal("rebuilt menu closed")

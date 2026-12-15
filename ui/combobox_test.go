@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -56,7 +57,7 @@ func TestComboboxTypingFiltersInPlaceAndKeepsTheKeyboard(t *testing.T) {
 	if got := comboboxText(t, p); got != "an" {
 		t.Fatalf("the input holds %q", got)
 	}
-	if value.Get() != "Apple" {
+	if reactive.Get(value) != "Apple" {
 		t.Fatal("typing changed the value")
 	}
 }
@@ -72,8 +73,8 @@ func TestComboboxKeyboardChoosesAndEscapeCloses(t *testing.T) {
 	}
 	// The chosen option is highlighted first; Down moves on from it.
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyArrowDown, ggui.KeyEnter)
-	if value.Get() != "Cherry" || changes != 1 || c.Popup().IsOpen() {
-		t.Fatalf("Enter chose %q (%d changes), open=%v", value.Get(), changes, c.Popup().IsOpen())
+	if reactive.Get(value) != "Cherry" || changes != 1 || c.Popup().IsOpen() {
+		t.Fatalf("Enter chose %q (%d changes), open=%v", reactive.Get(value), changes, c.Popup().IsOpen())
 	}
 	if got := comboboxText(t, p); got != "Cherry" {
 		t.Fatalf("the input holds %q after choosing", got)
@@ -84,8 +85,8 @@ func TestComboboxKeyboardChoosesAndEscapeCloses(t *testing.T) {
 		t.Fatal("Up did not open the list")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowUp, ggui.KeyEnter)
-	if value.Get() != "Banana" || changes != 2 {
-		t.Fatalf("Up then Enter chose %q", value.Get())
+	if reactive.Get(value) != "Banana" || changes != 2 {
+		t.Fatalf("Up then Enter chose %q", reactive.Get(value))
 	}
 
 	// Escape closes the list and keeps what was typed; a second Escape puts
@@ -102,8 +103,8 @@ func TestComboboxKeyboardChoosesAndEscapeCloses(t *testing.T) {
 		t.Fatalf("the first Escape changed the text to %q", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
-	if got := comboboxText(t, p); got != "Banana" || value.Get() != "Banana" || changes != 2 {
-		t.Fatalf("the second Escape left %q, value %q", got, value.Get())
+	if got := comboboxText(t, p); got != "Banana" || reactive.Get(value) != "Banana" || changes != 2 {
+		t.Fatalf("the second Escape left %q, value %q", got, reactive.Get(value))
 	}
 	if got := focusedName(t, p); got != "Fruit" {
 		t.Fatalf("%q has the keyboard after Escape", got)
@@ -126,8 +127,8 @@ func TestComboboxEnterWithNoMatchChoosesNothing(t *testing.T) {
 		}
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if value.Get() != "Apple" {
-		t.Fatalf("Enter with nothing listed chose %q", value.Get())
+	if reactive.Get(value) != "Apple" {
+		t.Fatalf("Enter with nothing listed chose %q", reactive.Get(value))
 	}
 }
 
@@ -150,8 +151,8 @@ func TestComboboxChevronOpensWithTheKeyboardInTheInput(t *testing.T) {
 		}
 	}
 	p.Tap("Banana")
-	if value.Get() != "Banana" || c.Popup().IsOpen() {
-		t.Fatalf("a click chose %q, open=%v", value.Get(), c.Popup().IsOpen())
+	if reactive.Get(value) != "Banana" || c.Popup().IsOpen() {
+		t.Fatalf("a click chose %q, open=%v", reactive.Get(value), c.Popup().IsOpen())
 	}
 	if got := focusedName(t, p); got != "Fruit" {
 		t.Fatalf("%q has the keyboard after a click on an option", got)
@@ -174,8 +175,8 @@ func TestComboboxClearButtonClearsTheValue(t *testing.T) {
 		t.Fatal("the chevron shows beside the clear button")
 	}
 	p.Tap("Clear")
-	if value.Get() != "" || len(changed) != 1 || changed[0] != "" {
-		t.Fatalf("clear left %q, changes %q", value.Get(), changed)
+	if reactive.Get(value) != "" || len(changed) != 1 || changed[0] != "" {
+		t.Fatalf("clear left %q, changes %q", reactive.Get(value), changed)
 	}
 	if got := comboboxText(t, p); got != "" {
 		t.Fatalf("the input holds %q after clearing", got)
@@ -209,8 +210,8 @@ func TestComboboxLeavingTheInputRestoresTheChosenLabel(t *testing.T) {
 	if c.Popup().IsOpen() {
 		t.Fatal("the list stayed open after Tab")
 	}
-	if got := comboboxText(t, p); got != "Cherry" || value.Get() != "Cherry" {
-		t.Fatalf("leaving left %q, value %q", got, value.Get())
+	if got := comboboxText(t, p); got != "Cherry" || reactive.Get(value) != "Cherry" {
+		t.Fatalf("leaving left %q, value %q", got, reactive.Get(value))
 	}
 }
 
@@ -218,12 +219,12 @@ func TestComboboxShowsAnExternalValueAndDisables(t *testing.T) {
 	t.Parallel()
 	value := ggui.State("Apple")
 	p, c := comboboxProbe(t, value, nil)
-	value.Set("Cherry")
+	reactive.Set(value, "Cherry")
 	p.Frame()
 	if got := comboboxText(t, p); got != "Cherry" {
 		t.Fatalf("the input shows %q for Cherry", got)
 	}
-	value.Set("Durian")
+	reactive.Set(value, "Durian")
 	p.Frame()
 	if got := comboboxText(t, p); got != "" {
 		t.Fatalf("the input shows %q for a value not among the options", got)
@@ -275,8 +276,8 @@ func TestComboboxSelectionAndEscape(t *testing.T) {
 	defer p.Close()
 	p.Tap("Fruit")
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
-	if ggui.Untrack(value.Get) != "Banana" || changes != 1 || c.Popup().IsOpen() {
-		t.Fatalf("selection: %s, %d, %v", ggui.Untrack(value.Get), changes, c.Popup().IsOpen())
+	if reactive.Peek(value) != "Banana" || changes != 1 || c.Popup().IsOpen() {
+		t.Fatalf("selection: %s, %d, %v", reactive.Peek(value), changes, c.Popup().IsOpen())
 	}
 	// The keyboard stays in the input, so Down opens the list again.
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown)
@@ -284,12 +285,12 @@ func TestComboboxSelectionAndEscape(t *testing.T) {
 		t.Fatal("the input lost the keyboard")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
-	if ggui.Untrack(value.Get) != "Banana" || c.Popup().IsOpen() {
+	if reactive.Peek(value) != "Banana" || c.Popup().IsOpen() {
 		t.Fatal("Escape changed selection or did not close")
 	}
 	p.Tap("Fruit")
 	p.Tap("Cherry")
-	if ggui.Untrack(value.Get) != "Cherry" || changes != 2 {
+	if reactive.Peek(value) != "Cherry" || changes != 2 {
 		t.Fatal("pointer selection failed")
 	}
 	c.Disabled(true)

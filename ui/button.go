@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -526,7 +527,7 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b.box.Radius(b.corner)
 	variant := b.variant
 	if b.variantSrc != nil {
-		if v := b.variantSrc.Get(); v != nil {
+		if v := reactive.Get(b.variantSrc); v != nil {
 			variant = v
 		} else {
 			variant = ButtonPrimary
@@ -639,7 +640,7 @@ type buttonPaint struct {
 func (b *ButtonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := &b.theme
 	if b.variantSrc != nil && t.ID() != 0 {
-		v := b.variantSrc.Get()
+		v := reactive.Get(b.variantSrc)
 		if v == nil {
 			v = ButtonPrimary
 		}

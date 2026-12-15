@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -46,7 +47,7 @@ type grower struct {
 }
 
 func (g *grower) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	if to := g.target.Get(); g.h < to {
+	if to := reactive.Get(g.target); g.h < to {
 		g.h = min(g.h+10, to)
 		if g.h < to {
 			ggui.Invalidate(env)
@@ -70,7 +71,7 @@ func growing(t *testing.T, build func(ggui.Widget) ggui.Widget) []ggui.WindowFra
 	defer p.Close()
 	p.Step(0)
 	p.Run(16*time.Millisecond, 10)
-	g.target.Set(60)
+	reactive.Set(g.target, 60)
 	frames := p.Run(16*time.Millisecond, 30)
 	if len(frames) < 6 || frames[len(frames)-1].Next || g.h != 60 {
 		t.Fatalf("grew to %v over %v, want to 60, then rest", g.h, frames)

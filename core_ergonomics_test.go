@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -140,7 +141,9 @@ func TestCanvasOnEscapeLIFOAndPrecedenceBeforeTrapAndShortcut(t *testing.T) {
 	k := &dummyKeyTarget{}
 
 	type state3 struct{ A, B, C bool }
-	sig := ggui.Derived(func(ggui.Read) state3 { return state3{open1.Get(), open2.Get(), trapOpen.Get()} })
+	sig := ggui.Derived(func(ggui.Read) state3 {
+		return state3{reactive.Get(open1), reactive.Get(open2), reactive.Get(trapOpen)}
+	})
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.View(sig, func(s state3) ggui.Widget {
 			l := &escapeLayer{key: k}
@@ -148,19 +151,19 @@ func TestCanvasOnEscapeLIFOAndPrecedenceBeforeTrapAndShortcut(t *testing.T) {
 				l.trapOwner = "modal"
 				l.onTrap = func() {
 					order = append(order, "trap")
-					trapOpen.Set(false)
+					reactive.Set(trapOpen, false)
 				}
 			}
 			if s.A {
 				l.onEscape1 = func() {
 					order = append(order, "esc1")
-					open1.Set(false)
+					reactive.Set(open1, false)
 				}
 			}
 			if s.B {
 				l.onEscape2 = func() {
 					order = append(order, "esc2")
-					open2.Set(false)
+					reactive.Set(open2, false)
 				}
 			}
 			return l
@@ -206,7 +209,7 @@ func TestFocusTrapPreservesKeyboardFocusVisible(t *testing.T) {
 	}
 
 	// Opening the trap while focusVisible is true preserves focusVisible on inner.
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	p.Frame()
 	if !inner.focused || !inner.focusVisible {

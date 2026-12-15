@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chat"
 	"github.com/ironpark/ggui/widget"
@@ -84,7 +85,7 @@ func TestCollapsibleEasesOpenInAWindowsFrames(t *testing.T) {
 			atRest(t, p)
 			closed := h
 			if how == "written" {
-				open.Set(true)
+				reactive.Set(open, true)
 			} else {
 				f, ok := p.Find("More")
 				if !ok {
@@ -93,7 +94,7 @@ func TestCollapsibleEasesOpenInAWindowsFrames(t *testing.T) {
 				p.Click(f.Center())
 			}
 			easeOpen(t, p, &h, closed, closed+100)
-			if !ggui.Untrack(open.Get) {
+			if !reactive.Peek(open) {
 				t.Fatal("the collapsible is not open")
 			}
 		})
@@ -111,7 +112,7 @@ func TestAccordionEasesOpenInAWindowsFrames(t *testing.T) {
 	defer p.Close()
 	atRest(t, p)
 	closed := h
-	open.Set([]string{"a"})
+	reactive.Set(open, []string{"a"})
 	// Open, the section takes its content's height and the space around it.
 	var full float64
 	q := ggui.NewProbe(widget.Column(measuring(ui.Accordion(ggui.State([]string{"a"}), ui.AccordionItem("a", "Reveal", widget.EmptyBox().Height(100))), &full)), ggui.Sz(320, 400))
@@ -140,7 +141,7 @@ func TestCollapsibleEasingInAScrollPaintsWithinItsViewport(t *testing.T) {
 	defer p.Close()
 	atRest(t, p)
 	closed := h
-	open.Set(true)
+	reactive.Set(open, true)
 	frames := easeOpen(t, p, &h, closed, closed+100)
 	viewport := ggui.Rct(ggui.Point{}, ggui.Sz(150, 100))
 	// The first frame paints the write, which is not the scroll's; the
@@ -187,7 +188,7 @@ func TestACarouselAtRestAsksForNoFrames(t *testing.T) {
 	if frames := p.Idle(frameStep, time.Second); len(frames) != 0 {
 		t.Fatalf("a carousel at rest ran %d frames: %v", len(frames), frames)
 	}
-	selected.Set(1)
+	reactive.Set(selected, 1)
 	frames := append([]ggui.WindowFrame{p.Step(frameStep)}, p.Idle(frameStep, 2*time.Second)...)
 	if len(frames) < 3 {
 		t.Fatalf("the slide glided over %d frames, want several", len(frames))

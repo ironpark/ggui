@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -169,7 +170,7 @@ func FuzzEachKeyedVirtualization(f *testing.F) {
 			mounts.Add(1)
 			live.Add(1)
 			var once atomic.Bool
-			ggui.OnCleanup(func() {
+			reactive.OnCleanup(func() {
 				if !once.CompareAndSwap(false, true) {
 					t.Errorf("key %d cleanup ran more than once", k)
 				}
@@ -193,7 +194,7 @@ func FuzzEachKeyedVirtualization(f *testing.F) {
 		defer p.Close()
 		p.Frame()
 
-		cur := append([]int(nil), ggui.Peek(items)...)
+		cur := append([]int(nil), reactive.Peek(items)...)
 		nextKey := 100
 		for i := 2; i+1 < len(data); i += 2 {
 			op := data[i] % 5
@@ -223,12 +224,12 @@ func FuzzEachKeyedVirtualization(f *testing.F) {
 			case 4: // scroll jump
 				maxOff := max(float64(len(cur))*rowH-viewH, 0)
 				if maxOff > 0 {
-					offset.Set(float64(arg%100) / 100.0 * maxOff)
+					reactive.Set(offset, float64(arg%100)/100.0*maxOff)
 				} else {
-					offset.Set(0)
+					reactive.Set(offset, 0)
 				}
 			}
-			items.Set(append([]int(nil), cur...))
+			reactive.Set(items, append([]int(nil), cur...))
 			p.Frame()
 
 			// Bound check: visible (~viewH/rowH + overscan) + retain.
@@ -241,7 +242,7 @@ func FuzzEachKeyedVirtualization(f *testing.F) {
 		}
 
 		// Emptying list must dispose every mounted row cleanly.
-		items.Set(nil)
+		reactive.Set(items, nil)
 		p.Frame()
 		if got := live.Load(); got != 0 {
 			t.Fatalf("after emptying list, live=%d, want 0 (mounts=%d cleanups=%d)", got, mounts.Load(), cleanups.Load())
@@ -288,7 +289,7 @@ func FuzzMountedSettersAndDamage(f *testing.F) {
 				).Gap(6),
 			).Pad(8).Border(1, color.NRGBA{R: 80, G: 80, B: 80, A: 255}).BindFill(fillSig).BindRadius(radiusSig)
 			return widget.Center(widget.Tap(card, func(ggui.UI) {
-				ggui.Add(clicks, 1)
+				reactive.Add(clicks, 1)
 			}))
 		}, ggui.Sz(240, 160)).Strict()
 		defer p.Close()
@@ -298,21 +299,21 @@ func FuzzMountedSettersAndDamage(f *testing.F) {
 			switch b % 5 {
 			case 0: // Paint-only fill change -> 0 layouts!
 				before := p.LayoutCount()
-				fillSig.Set(palette[int(b>>3)%len(palette)])
+				reactive.Set(fillSig, palette[int(b>>3)%len(palette)])
 				p.Frame()
 				if p.LayoutCount() != before {
 					t.Fatalf("Paint-only BindFill change triggered layout: before=%d after=%d", before, p.LayoutCount())
 				}
 			case 1: // Paint-only text color + radius change -> 0 layouts!
 				before := p.LayoutCount()
-				textColSig.Set(palette[int(b>>3)%len(palette)])
-				radiusSig.Set(float64((b>>3)%12 + 1))
+				reactive.Set(textColSig, palette[int(b>>3)%len(palette)])
+				reactive.Set(radiusSig, float64((b>>3)%12+1))
 				p.Frame()
 				if p.LayoutCount() != before {
 					t.Fatalf("Paint-only BindColor/BindRadius change triggered layout: before=%d after=%d", before, p.LayoutCount())
 				}
 			case 2: // Layout-channel width change
-				widthSig.Set(float64(40 + int(b>>3)*4))
+				reactive.Set(widthSig, float64(40+int(b>>3)*4))
 				p.Frame()
 			case 3: // Pointer click on center
 				p.Click(ggui.Pt(120, 80))

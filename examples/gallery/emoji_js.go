@@ -7,12 +7,12 @@ import (
 	"github.com/ironpark/ggui/fonts/webfont"
 )
 
-func setupEmojiFont() {
-	font := ggui.Resource(func() string {
+func setupEmojiFont(b ggui.Build) {
+	font := ggui.Resource(func(ggui.Read) string {
 		return "assets/NotoColorEmoji.ttf?v=15671215ab76"
 	}, webfont.Load)
-	ggui.Effect(func() ggui.Cleanup {
-		state := font.Get()
+	b.Effect(func(r ggui.Read) ggui.Cleanup {
+		state := r.Get(font)
 		switch state.Status {
 		case ggui.Ready:
 			ggui.SetEmojiFont(state.Value)

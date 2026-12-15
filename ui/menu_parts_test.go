@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
@@ -139,21 +140,21 @@ func TestMenuCheckboxAndRadioRowsKeepTheMenuOpen(t *testing.T) {
 	defer p.Close()
 	p.Tap("View")
 	p.Tap("Grid")
-	if !grid.Get() || !menu.Popup().IsOpen() {
-		t.Fatalf("checkbox row: grid=%v open=%v", grid.Get(), menu.Popup().IsOpen())
+	if !reactive.Get(grid) || !menu.Popup().IsOpen() {
+		t.Fatalf("checkbox row: grid=%v open=%v", reactive.Get(grid), menu.Popup().IsOpen())
 	}
 	if n := node(t, p.Semantics(), ggui.RoleMenuItem, "Grid"); n.Checked != ggui.Tri(true) {
 		t.Fatalf("the row does not report its check: %+v", n)
 	}
 	p.Tap("200%")
-	if zoom.Get() != "200%" || changes != 1 || !menu.Popup().IsOpen() {
-		t.Fatalf("radio row: zoom=%q changes=%d open=%v", zoom.Get(), changes, menu.Popup().IsOpen())
+	if reactive.Get(zoom) != "200%" || changes != 1 || !menu.Popup().IsOpen() {
+		t.Fatalf("radio row: zoom=%q changes=%d open=%v", reactive.Get(zoom), changes, menu.Popup().IsOpen())
 	}
 	// The keyboard walks the radio rows as the menu's own, and skips the
 	// label and the divider.
 	p.Key("home", "down", "enter")
-	if zoom.Get() != "50%" {
-		t.Fatalf("Down from the first row chose %q, want the first radio row", zoom.Get())
+	if reactive.Get(zoom) != "50%" {
+		t.Fatalf("Down from the first row chose %q, want the first radio row", reactive.Get(zoom))
 	}
 }
 

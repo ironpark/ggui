@@ -15,15 +15,15 @@ func TestTweenMovesOverItsDuration(t *testing.T) {
 	t.Parallel()
 	activeWorld().anims.list = nil
 	tw := Tween(0.0, time.Second).Easing(EaseLinear)
-	tw.Set(100)
+	reactive.Set(tw, 100)
 	t0 := time.Unix(0, 0)
 	activeWorld().anims.step(t0)
 	activeWorld().anims.step(t0.Add(250 * time.Millisecond))
-	if got := Untrack(tw.Get); got != 25 {
+	if got := reactive.Peek(tw); got != 25 {
 		t.Fatalf("value at 250ms = %v, want 25", got)
 	}
 	activeWorld().anims.step(t0.Add(2 * time.Second))
-	if got := Untrack(tw.Get); got != 100 || len(activeWorld().anims.list) != 0 {
+	if got := reactive.Peek(tw); got != 100 || len(activeWorld().anims.list) != 0 {
 		t.Fatalf("value at the end = %v with %d animations still registered", got, len(activeWorld().anims.list))
 	}
 }
@@ -32,20 +32,20 @@ func TestTweenRetargetsFromCurrentValue(t *testing.T) {
 	t.Parallel()
 	activeWorld().anims.list = nil
 	tw := Tween(0.0, time.Second).Easing(EaseLinear)
-	tw.Set(100)
+	reactive.Set(tw, 100)
 	t0 := time.Unix(0, 0)
 	activeWorld().anims.step(t0)
 	activeWorld().anims.step(t0.Add(500 * time.Millisecond))
-	tw.Set(0)
+	reactive.Set(tw, 0)
 	activeWorld().anims.step(t0.Add(500 * time.Millisecond))
 	activeWorld().anims.step(t0.Add(1000 * time.Millisecond))
-	if got := Untrack(tw.Get); got != 25 {
+	if got := reactive.Peek(tw); got != 25 {
 		t.Fatalf("value = %v, want 25 (halfway back from 50)", got)
 	}
 	tw.Jump(7)
 	activeWorld().anims.step(t0.Add(5 * time.Second))
-	if Untrack(tw.Get) != 7 {
-		t.Fatalf("Jump did not stick: %v", Untrack(tw.Get))
+	if reactive.Peek(tw) != 7 {
+		t.Fatalf("Jump did not stick: %v", reactive.Peek(tw))
 	}
 }
 
@@ -56,10 +56,10 @@ func TestTweenDrivesEffects(t *testing.T) {
 	tw := Tween(0, 100*time.Millisecond)
 	runs := 0
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { tw.Get(); runs++ })
+		reactive.Observe(func() { reactive.Get(tw); runs++ })
 	})
 	defer dispose()
-	tw.Set(10)
+	reactive.Set(tw, 10)
 	t0 := time.Unix(0, 0)
 	activeWorld().anims.step(t0)
 	activeWorld().anims.step(t0.Add(50 * time.Millisecond))
@@ -73,18 +73,18 @@ func TestSpringSettlesAtTarget(t *testing.T) {
 	t.Parallel()
 	activeWorld().anims.list = nil
 	sp := Spring(0.0)
-	sp.Set(1)
+	reactive.Set(sp, 1)
 	now := time.Unix(0, 0)
 	overshot := false
 	for i := 0; i < 600 && len(activeWorld().anims.list) > 0; i++ {
 		now = now.Add(time.Second / 60)
 		activeWorld().anims.step(now)
-		if Untrack(sp.Get) > 1 {
+		if reactive.Peek(sp) > 1 {
 			overshot = true
 		}
 	}
-	if len(activeWorld().anims.list) != 0 || Untrack(sp.Get) != 1 {
-		t.Fatalf("spring did not settle: value %v, %d running", Untrack(sp.Get), len(activeWorld().anims.list))
+	if len(activeWorld().anims.list) != 0 || reactive.Peek(sp) != 1 {
+		t.Fatalf("spring did not settle: value %v, %d running", reactive.Peek(sp), len(activeWorld().anims.list))
 	}
 	if !overshot {
 		t.Fatal("default spring should overshoot a little")
@@ -137,12 +137,12 @@ func TestAnimationCleanupOnlyStopsOwnedValues(t *testing.T) {
 	})
 	defer p.Close()
 	p.Frame()
-	tw.Set(100)
-	sp.Set(100)
-	outside.Set(100)
+	reactive.Set(tw, 100)
+	reactive.Set(sp, 100)
+	reactive.Set(outside, 100)
 	p.Advance(0)
 	p.Advance(100 * time.Millisecond)
-	tv, sv := Untrack(tw.Get), Untrack(sp.Get)
+	tv, sv := reactive.Peek(tw), reactive.Peek(sp)
 	p.Close()
 	for _, a := range activeWorld().anims.list {
 		if a == tw || a == sp {
@@ -150,16 +150,16 @@ func TestAnimationCleanupOnlyStopsOwnedValues(t *testing.T) {
 		}
 	}
 	// Stale handles cannot restart animations after the owner's cleanup.
-	tw.Set(200)
-	sp.Set(200)
+	reactive.Set(tw, 200)
+	reactive.Set(sp, 200)
 	tw.Jump(300)
 	sp.Jump(300)
 	outside.w.anims.step(outside.start.Add(500 * time.Millisecond))
-	if Untrack(tw.Get) != tv || Untrack(sp.Get) != sv {
+	if reactive.Peek(tw) != tv || reactive.Peek(sp) != sv {
 		t.Fatal("a disposed owner's animation changed value")
 	}
-	if Untrack(outside.Get) != 50 {
-		t.Fatalf("unowned animation was stopped: %v", Untrack(outside.Get))
+	if reactive.Peek(outside) != 50 {
+		t.Fatalf("unowned animation was stopped: %v", reactive.Peek(outside))
 	}
 }
 
@@ -169,17 +169,17 @@ func TestAnimationCreatedDuringStepIsNotDropped(t *testing.T) {
 	defer second.Jump(0)
 	first := Tween(0.0, time.Second).Easing(func(p float64) float64 {
 		if !second.running {
-			second.Set(10)
+			reactive.Set(second, 10)
 		}
 		return p
 	})
 	defer first.Jump(0)
 	t0 := time.Unix(100, 0)
-	first.Set(10)
+	reactive.Set(first, 10)
 	activeWorld().anims.step(t0)
 	activeWorld().anims.step(t0.Add(100 * time.Millisecond))
 	activeWorld().anims.step(t0.Add(200 * time.Millisecond))
-	if Untrack(second.Get) <= 0 {
+	if reactive.Peek(second) <= 0 {
 		t.Fatal("animation registered by an easing callback was lost")
 	}
 }
@@ -197,24 +197,24 @@ func TestTweenOfAndSpringOfFollowTheirSource(t *testing.T) {
 		tw = TweenOf(src, time.Second).Easing(EaseLinear)
 		sp = SpringOf(src)
 	})
-	if Untrack(tw.Get) != 10 || Untrack(sp.Get) != 10 {
-		t.Fatalf("start = %v, %v; want the source's 10", Untrack(tw.Get), Untrack(sp.Get))
+	if reactive.Peek(tw) != 10 || reactive.Peek(sp) != 10 {
+		t.Fatalf("start = %v, %v; want the source's 10", reactive.Peek(tw), reactive.Peek(sp))
 	}
 	rt.FlushUsers(nil) // the first Watch run sets the target it already has
-	src.Set(110)
+	reactive.Set(src, 110)
 	rt.Flush()
 	rt.FlushUsers(nil)
 	t0 := time.Unix(0, 0)
 	worldOf(rt).anims.step(t0)
 	worldOf(rt).anims.step(t0.Add(500 * time.Millisecond))
-	if got := Untrack(tw.Get); got != 60 {
+	if got := reactive.Peek(tw); got != 60 {
 		t.Fatalf("tween halfway = %v, want 60", got)
 	}
 	if sp.Target() != 110 {
 		t.Fatalf("spring target = %v, want 110", sp.Target())
 	}
 	dispose()
-	src.Set(0)
+	reactive.Set(src, 0)
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if tw.Target() != 110 {
@@ -236,11 +236,11 @@ func TestAnimationCanLoseOwnerDuringStep(t *testing.T) {
 		})
 	})
 	defer dispose()
-	tw.Set(100)
+	reactive.Set(tw, 100)
 	t0 := time.Unix(100, 0)
 	worldOf(rt).anims.step(t0)
 	worldOf(rt).anims.step(t0.Add(500 * time.Millisecond))
-	if Untrack(tw.Get) != 0 || tw.running {
+	if reactive.Peek(tw) != 0 || tw.running {
 		t.Fatal("step updated an animation after its owner was disposed")
 	}
 	for _, s := range worldOf(rt).anims.list {
@@ -317,36 +317,36 @@ func TestTweenWithMovesAnyType(t *testing.T) {
 	t.Parallel()
 	activeWorld().anims.list = nil
 	tw := TweenWith(Pt(0, 0), time.Second, LerpPoint).Easing(EaseLinear)
-	tw.Set(Pt(100, 40))
+	reactive.Set(tw, Pt(100, 40))
 	t0 := time.Unix(0, 0)
 	activeWorld().anims.step(t0)
 	activeWorld().anims.step(t0.Add(500 * time.Millisecond))
-	if got := Untrack(tw.Get); got != Pt(50, 20) {
+	if got := reactive.Peek(tw); got != Pt(50, 20) {
 		t.Fatalf("point at 500ms = %v", got)
 	}
 	activeWorld().anims.step(t0.Add(time.Second))
-	if got := Untrack(tw.Get); got != Pt(100, 40) || tw.Target() != Pt(100, 40) {
+	if got := reactive.Peek(tw); got != Pt(100, 40) || tw.Target() != Pt(100, 40) {
 		t.Fatalf("point at the end = %v", got)
 	}
 
 	c := TweenColor(color.Black, time.Second).Easing(EaseLinear)
-	c.Set(color.White)
+	reactive.Set[color.Color](c, color.White)
 	activeWorld().anims.step(t0)
 	activeWorld().anims.step(t0.Add(500 * time.Millisecond))
-	if g := color.GrayModel.Convert(Untrack(c.Get)).(color.Gray); g.Y < 127 || g.Y > 128 {
+	if g := color.GrayModel.Convert(reactive.Peek(c)).(color.Gray); g.Y < 127 || g.Y > 128 {
 		t.Fatalf("color at 500ms = %v", g)
 	}
 	activeWorld().anims.step(t0.Add(time.Second))
-	if Untrack(c.Get) != color.Color(color.White) {
+	if reactive.Peek(c) != color.Color(color.White) {
 		t.Fatal("a color tween must land on its target itself")
 	}
 
 	n := Tween(0, time.Second).Easing(EaseLinear) // untyped 0 infers float64
-	n.Set(10)
+	reactive.Set(n, 10)
 	activeWorld().anims.step(t0)
 	activeWorld().anims.step(t0.Add(500 * time.Millisecond))
-	if Untrack(n.Get) != 5.0 {
-		t.Fatalf("float at 500ms = %v", Untrack(n.Get))
+	if reactive.Peek(n) != 5.0 {
+		t.Fatalf("float at 500ms = %v", reactive.Peek(n))
 	}
 	n.Jump(0)
 }
@@ -355,32 +355,32 @@ func TestTweenDelayHoldsTheStart(t *testing.T) {
 	t.Parallel()
 	activeWorld().anims.list = nil
 	tw := Tween(0.0, 100*time.Millisecond).Easing(EaseLinear).Delay(200 * time.Millisecond)
-	tw.Set(10)
+	reactive.Set(tw, 10)
 	t0 := time.Unix(0, 0)
 	activeWorld().anims.step(t0)
 	activeWorld().anims.step(t0.Add(150 * time.Millisecond))
-	if Untrack(tw.Get) != 0 {
-		t.Fatalf("moved during its delay: %v", Untrack(tw.Get))
+	if reactive.Peek(tw) != 0 {
+		t.Fatalf("moved during its delay: %v", reactive.Peek(tw))
 	}
 	activeWorld().anims.step(t0.Add(250 * time.Millisecond))
-	if Untrack(tw.Get) != 5 {
-		t.Fatalf("value 50ms after the delay = %v, want 5", Untrack(tw.Get))
+	if reactive.Peek(tw) != 5 {
+		t.Fatalf("value 50ms after the delay = %v, want 5", reactive.Peek(tw))
 	}
 	activeWorld().anims.step(t0.Add(time.Second))
-	if Untrack(tw.Get) != 10 || len(activeWorld().anims.list) != 0 {
+	if reactive.Peek(tw) != 10 || len(activeWorld().anims.list) != 0 {
 		t.Fatal("did not finish after its delay")
 	}
 
 	// A delay alone still waits.
 	j := Tween(0.0, 0).Delay(100 * time.Millisecond)
-	j.Set(1)
+	reactive.Set(j, 1)
 	activeWorld().anims.step(t0)
 	activeWorld().anims.step(t0.Add(50 * time.Millisecond))
-	if Untrack(j.Get) != 0 {
+	if reactive.Peek(j) != 0 {
 		t.Fatal("a zero-duration tween with a delay jumped early")
 	}
 	activeWorld().anims.step(t0.Add(100 * time.Millisecond))
-	if Untrack(j.Get) != 1 {
+	if reactive.Peek(j) != 1 {
 		t.Fatal("a zero-duration tween with a delay did not jump after it")
 	}
 }
@@ -390,7 +390,7 @@ func TestSpringWithSettlesEveryComponent(t *testing.T) {
 	activeWorld().anims.list = nil
 	sp := SpringWith(Pt(0, 0), PointVector)
 	target := Pt(100, -50)
-	sp.Set(target)
+	reactive.Set(sp, target)
 	if sp.Target() != target {
 		t.Fatal("Target")
 	}
@@ -399,24 +399,24 @@ func TestSpringWithSettlesEveryComponent(t *testing.T) {
 	for i := 0; i < 600 && len(activeWorld().anims.list) > 0; i++ {
 		now = now.Add(time.Second / 60)
 		activeWorld().anims.step(now)
-		if p := Untrack(sp.Get); p.X > 10 && p.X < 90 && p.Y < -5 && p.Y > -45 {
+		if p := reactive.Peek(sp); p.X > 10 && p.X < 90 && p.Y < -5 && p.Y > -45 {
 			mid = true
 		}
 	}
-	if Untrack(sp.Get) != target || !mid {
-		t.Fatalf("spring ended at %v (moved through the middle: %v)", Untrack(sp.Get), mid)
+	if reactive.Peek(sp) != target || !mid {
+		t.Fatalf("spring ended at %v (moved through the middle: %v)", reactive.Peek(sp), mid)
 	}
 
 	c := SpringWith[color.Color](color.Black, ColorVector)
-	c.Set(color.White)
+	reactive.Set[color.Color](c, color.White)
 	for i := 0; i < 600 && len(activeWorld().anims.list) > 0; i++ {
 		now = now.Add(time.Second / 60)
 		activeWorld().anims.step(now)
-		if _, _, _, a := Untrack(c.Get).RGBA(); a != 0xffff {
+		if _, _, _, a := reactive.Peek(c).RGBA(); a != 0xffff {
 			t.Fatal("a springing opaque color lost its alpha")
 		}
 	}
-	if Untrack(c.Get) != color.Color(color.White) {
+	if reactive.Peek(c) != color.Color(color.White) {
 		t.Fatal("color spring must land on its target itself")
 	}
 }
@@ -432,12 +432,12 @@ func TestTweenAndSpringOfWithFollowASource(t *testing.T) {
 	})
 	defer p.Close()
 	p.Frame()
-	src.Set(Sz(20, 20))
+	reactive.Set(src, Sz(20, 20))
 	for range 60 {
 		p.Advance(50 * time.Millisecond)
 	}
-	if Untrack(tw.Get) != Sz(20, 20) || Untrack(sp.Get) != Sz(20, 20) {
-		t.Fatalf("followers ended at %v and %v", Untrack(tw.Get), Untrack(sp.Get))
+	if reactive.Peek(tw) != Sz(20, 20) || reactive.Peek(sp) != Sz(20, 20) {
+		t.Fatalf("followers ended at %v and %v", reactive.Peek(tw), reactive.Peek(sp))
 	}
 }
 
@@ -468,33 +468,33 @@ func TestTimelinePlaysAndReverses(t *testing.T) {
 	tl.Play()
 	t0 := time.Unix(0, 0)
 	stepAt(t0, 0, 250*time.Millisecond)
-	if got := Untrack(tl.Get); got != 0.25 || !tl.Running() {
+	if got := reactive.Peek(tl); got != 0.25 || !tl.Running() {
 		t.Fatalf("progress at 250ms = %v", got)
 	}
 	stepAt(t0, 2*time.Second)
-	if Untrack(tl.Get) != 1 || tl.Running() || done != 1 {
-		t.Fatalf("after the end: %v running %v done %d", Untrack(tl.Get), tl.Running(), done)
+	if reactive.Peek(tl) != 1 || tl.Running() || done != 1 {
+		t.Fatalf("after the end: %v running %v done %d", reactive.Peek(tl), tl.Running(), done)
 	}
 	tl.Reverse()
 	t1 := t0.Add(5 * time.Second)
 	stepAt(t1, 0, 500*time.Millisecond)
-	if Untrack(tl.Get) != 0.5 {
-		t.Fatalf("reversing halfway = %v", Untrack(tl.Get))
+	if reactive.Peek(tl) != 0.5 {
+		t.Fatalf("reversing halfway = %v", reactive.Peek(tl))
 	}
 	tl.Stop()
 	stepAt(t1, time.Second)
-	if Untrack(tl.Get) != 0.5 || done != 1 {
+	if reactive.Peek(tl) != 0.5 || done != 1 {
 		t.Fatal("Stop did not freeze the timeline, or called OnDone")
 	}
 	tl.Seek(2)
-	if Untrack(tl.Get) != 1 {
+	if reactive.Peek(tl) != 1 {
 		t.Fatal("Seek did not clamp")
 	}
 	tl.Play() // from the end: starts over
 	t2 := t1.Add(5 * time.Second)
 	stepAt(t2, 0, 100*time.Millisecond)
-	if math.Abs(Untrack(tl.Get)-0.1) > 1e-9 {
-		t.Fatalf("replay from the end = %v", Untrack(tl.Get))
+	if math.Abs(reactive.Peek(tl)-0.1) > 1e-9 {
+		t.Fatalf("replay from the end = %v", reactive.Peek(tl))
 	}
 	tl.Stop()
 }
@@ -507,19 +507,19 @@ func TestTimelineRepeatsAndAlternates(t *testing.T) {
 	tl.Play()
 	t0 := time.Unix(0, 0)
 	stepAt(t0, 0, 150*time.Millisecond)
-	if math.Abs(Untrack(tl.Get)-0.5) > 1e-9 || done != 1 {
-		t.Fatalf("half way back = %v, done %d", Untrack(tl.Get), done)
+	if math.Abs(reactive.Peek(tl)-0.5) > 1e-9 || done != 1 {
+		t.Fatalf("half way back = %v, done %d", reactive.Peek(tl), done)
 	}
 	stepAt(t0, 300*time.Millisecond)
-	if Untrack(tl.Get) != 0 || tl.Running() || done != 2 {
-		t.Fatalf("after one repeat: %v running %v done %d", Untrack(tl.Get), tl.Running(), done)
+	if reactive.Peek(tl) != 0 || tl.Running() || done != 2 {
+		t.Fatalf("after one repeat: %v running %v done %d", reactive.Peek(tl), tl.Running(), done)
 	}
 
 	loop := Timeline(100 * time.Millisecond).Repeat(-1)
 	loop.Play()
 	stepAt(t0, 0, 1030*time.Millisecond)
-	if math.Abs(Untrack(loop.Get)-0.3) > 1e-9 || !loop.Running() {
-		t.Fatalf("looping timeline at 1030ms = %v", Untrack(loop.Get))
+	if math.Abs(reactive.Peek(loop)-0.3) > 1e-9 || !loop.Running() {
+		t.Fatalf("looping timeline at 1030ms = %v", reactive.Peek(loop))
 	}
 	loop.Stop()
 }
@@ -528,20 +528,20 @@ func TestTimelineDerivedValues(t *testing.T) {
 	t.Parallel()
 	tl := Timeline(time.Second)
 	tl.Seek(0.5)
-	if got := Untrack(tl.Interval(0.5, 1, nil).Get); got != 0 {
+	if got := reactive.Peek(tl.Interval(0.5, 1, nil)); got != 0 {
 		t.Fatalf("Interval before its start = %v", got)
 	}
-	if got := Untrack(tl.Interval(0, 1, EaseIn).Get); got != 0.125 {
+	if got := reactive.Peek(tl.Interval(0, 1, EaseIn)); got != 0.125 {
 		t.Fatalf("eased progress = %v", got)
 	}
 	// Three items each taking half the timeline start at 0, 0.25 and 0.5.
 	want := []float64{1, 0.5, 0}
 	for i := range 3 {
-		if got := Untrack(tl.Stagger(i, 3, 0.5, nil).Get); math.Abs(got-want[i]) > 1e-9 {
+		if got := reactive.Peek(tl.Stagger(i, 3, 0.5, nil)); math.Abs(got-want[i]) > 1e-9 {
 			t.Fatalf("Stagger item %d = %v, want %v", i, got, want[i])
 		}
 	}
-	if got := Untrack(Interpolate(tl, Pt(0, 0), Pt(10, 20), LerpPoint).Get); got != Pt(5, 10) {
+	if got := reactive.Peek(Interpolate(tl, Pt(0, 0), Pt(10, 20), LerpPoint)); got != Pt(5, 10) {
 		t.Fatalf("Interpolate = %v", got)
 	}
 }
@@ -554,11 +554,11 @@ func TestTimelineStopsWithItsOwner(t *testing.T) {
 	tl.Play()
 	p.Advance(0)
 	p.Advance(100 * time.Millisecond)
-	v := Untrack(tl.Get)
+	v := reactive.Peek(tl)
 	p.Close()
 	tl.Play()
 	tl.Seek(1)
-	if Untrack(tl.Get) != v || tl.Running() {
+	if reactive.Peek(tl) != v || tl.Running() {
 		t.Fatal("a disposed timeline moved")
 	}
 }
@@ -583,7 +583,7 @@ func TestTimelineReplayedFromOnDoneStartsFresh(t *testing.T) {
 		t.Fatalf("replayed %v running %v", replayed, tl.Running())
 	}
 	stepAt(t0, 160*time.Millisecond, 185*time.Millisecond)
-	if got := Untrack(tl.Get); math.Abs(got-0.75) > 1e-9 {
+	if got := reactive.Peek(tl); math.Abs(got-0.75) > 1e-9 {
 		t.Fatalf("25ms into the reversed run the progress is %v, want 0.75", got)
 	}
 	tl.Stop()
@@ -601,8 +601,8 @@ func TestTimelineDurationCutToZeroMidRunLands(t *testing.T) {
 	stepAt(t0, 0, 10*time.Millisecond)
 	tl.Duration(0)
 	stepAt(t0, 20*time.Millisecond)
-	if Untrack(tl.Get) != 1 || tl.Running() || done != 1 {
-		t.Fatalf("after Duration(0): progress %v running %v done %d", Untrack(tl.Get), tl.Running(), done)
+	if reactive.Peek(tl) != 1 || tl.Running() || done != 1 {
+		t.Fatalf("after Duration(0): progress %v running %v done %d", reactive.Peek(tl), tl.Running(), done)
 	}
 }
 
@@ -614,10 +614,10 @@ func TestTweenSetTwiceRegistersOnce(t *testing.T) {
 	a := &activeWorld().anims
 	a.list, a.origins = nil, nil
 	tw, other := Tween(0.0, time.Second), Tween(0.0, time.Second)
-	tw.Set(10)
-	tw.Set(20)
-	other.Set(5)
-	tw.Set(30)
+	reactive.Set(tw, 10)
+	reactive.Set(tw, 20)
+	reactive.Set(other, 5)
+	reactive.Set(tw, 30)
 	count := func(s stepper) (n int) {
 		for _, x := range a.list {
 			if x == s {
@@ -633,8 +633,8 @@ func TestTweenSetTwiceRegistersOnce(t *testing.T) {
 	if count(tw) != 0 || count(other) != 1 {
 		t.Fatal("Jump did not take the tween out, or took the other with it")
 	}
-	tw.Set(40)
-	other.Set(6)
+	reactive.Set(tw, 40)
+	reactive.Set(other, 6)
 	if count(tw) != 1 || count(other) != 1 {
 		t.Fatalf("after a restart registered %d and %d times", count(tw), count(other))
 	}
@@ -659,7 +659,7 @@ func newLayoutEased(from float64) *layoutEased {
 }
 
 func (e *layoutEased) Layout(c Constraints, env Env) Size {
-	h := e.m.LayoutTo(env, e.target.Get(), 100*time.Millisecond)
+	h := e.m.LayoutTo(env, reactive.Get(e.target), 100*time.Millisecond)
 	e.heights = append(e.heights, h)
 	return c.Constrain(Sz(10, h))
 }
@@ -679,7 +679,7 @@ func TestAMotionMovedInLayoutLaysOutEachStepAndComesToRest(t *testing.T) {
 	p := NewWindowProbe(func() Widget { return stack(Cached(column(e, sized(10, 10)))) }, Sz(50, 200))
 	defer p.Close()
 	p.Run(10*time.Millisecond, 10)
-	e.target.Set(100)
+	reactive.Set(e.target, 100)
 	e.heights = nil
 	frames := p.Run(10*time.Millisecond, 30)
 	if n := len(frames); n != 11 || frames[n-1].Next {
@@ -708,11 +708,11 @@ func TestAMotionMovedInLayoutRetargetsFromWhereItIs(t *testing.T) {
 	p := NewWindowProbe(func() Widget { return stack(e) }, Sz(50, 200))
 	defer p.Close()
 	p.Run(10*time.Millisecond, 10)
-	e.target.Set(100)
+	reactive.Set(e.target, 100)
 	for range 4 {
 		p.Step(10 * time.Millisecond) // 0, 10, 20, 30
 	}
-	e.target.Set(0)
+	reactive.Set(e.target, 0)
 	e.heights = nil
 	frames := p.Run(10*time.Millisecond, 30)
 	// It turns at 40, the instant of the frame that read the new target,
@@ -732,7 +732,7 @@ func TestAMotionMovedInLayoutJumpsUnderReducedMotion(t *testing.T) {
 	p := NewWindowProbe(func() Widget { return Provide(ReducedMotionKey, true, stack(e)) }, Sz(50, 200))
 	defer p.Close()
 	p.Run(10*time.Millisecond, 10)
-	e.target.Set(100)
+	reactive.Set(e.target, 100)
 	frames := p.Run(10*time.Millisecond, 30)
 	if len(frames) != 1 || frames[0].Next || e.last() != 100 {
 		t.Fatalf("under reduced motion it took %d frames to reach %v", len(frames), e.last())
@@ -754,18 +754,18 @@ func TestAnimEdgeCases(t *testing.T) {
 	t.Parallel()
 	// Nil easing defaults to EaseOut and repeated Set to same target keeps progress.
 	tw := Tween(0.0, 100*time.Millisecond).Easing(nil)
-	tw.Set(100)
+	reactive.Set(tw, 100)
 	t0 := time.Unix(1000, 0)
 	tw.step(t0)
 	tw.step(t0.Add(50 * time.Millisecond))
-	mid := Untrack(tw.Get)
+	mid := reactive.Peek(tw)
 	if mid <= 0 || mid >= 100 {
 		t.Fatalf("mid = %v, want (0, 100)", mid)
 	}
-	tw.Set(100) // same target while running: must not reset start
+	reactive.Set(tw, 100) // same target while running: must not reset start
 	tw.step(t0.Add(100 * time.Millisecond))
-	if Untrack(tw.Get) != 100 || tw.active() {
-		t.Fatalf("after same-target Set: val=%v active=%v, want 100 false", Untrack(tw.Get), tw.active())
+	if reactive.Peek(tw) != 100 || tw.active() {
+		t.Fatalf("after same-target Set: val=%v active=%v, want 100 false", reactive.Peek(tw), tw.active())
 	}
 
 	// Motion.MoveTo from rest starts motion without spuriously calling frame.animate()
@@ -779,7 +779,7 @@ func TestAnimEdgeCases(t *testing.T) {
 
 	// SpringValue.Set when already at rest at target does not activate.
 	sp := Spring(5.0)
-	sp.Set(5.0)
+	reactive.Set(sp, 5.0)
 	if sp.active() {
 		t.Fatal("SpringValue.Set at rest activated animation")
 	}
@@ -789,12 +789,12 @@ func TestAnimEdgeCases(t *testing.T) {
 	tl.Play()
 	tl.step(t0)
 	tl.step(t0.Add(-5 * time.Millisecond))
-	if got := Untrack(tl.Get); got < 0 || got > 1 {
+	if got := reactive.Peek(tl); got < 0 || got > 1 {
 		t.Fatalf("negative elapsed gave out-of-range progress %v", got)
 	}
 	// 10 hours = 3,600,000 cycles: must complete instantaneously via modulo fast-forward.
 	tl.step(t0.Add(10*time.Hour + 25*time.Millisecond))
-	if got := Untrack(tl.Get); math.Abs(got-0.5) > 1e-6 {
+	if got := reactive.Peek(tl); math.Abs(got-0.5) > 1e-6 {
 		t.Fatalf("after 10h+25ms alternating 10ms timeline: got %v, want 0.5", got)
 	}
 	tl.Stop()
@@ -814,7 +814,7 @@ func TestAFollowingTweenIsStartedWhereItWasMade(t *testing.T) {
 	dispose := rt.Root(func() { tw = makeFollower(src) })
 	defer dispose()
 	rt.FlushUsers(nil)
-	src.Set(1)
+	reactive.Set(src, 1)
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if !tw.running || len(a.origins) != 1 {

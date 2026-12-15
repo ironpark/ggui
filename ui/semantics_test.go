@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -278,7 +279,7 @@ func TestSemanticsScrolledRowsStayWithTheirBounds(t *testing.T) {
 		rows[i] = "row " + strconv.Itoa(i)
 	}
 	list := widget.VirtualList(ggui.State(rows), func(s string) string { return s }, func(_ ggui.Build, _ string, s ggui.Source[string]) ggui.Widget {
-		return ui.Button(s.Get(), nil)
+		return ui.Button(reactive.Get(s), nil)
 	}).ItemExtent(20)
 	tree := semantics(t, widget.Scroll(list), ggui.Sz(200, 60))
 	n, ok := tree.Find(ggui.RoleList, "")

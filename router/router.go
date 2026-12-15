@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // ErrNotMounted is returned by navigation before the router's View mounts.
@@ -124,12 +125,12 @@ func (r *Router) View() ggui.Widget {
 			d.setDispatch(r.post)
 		}
 		stop := r.history.Subscribe(r.traverse)
-		ggui.OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			stop()
 			r.mounted = false
 			r.current = nil
 			r.kept = nil
-			r.root.Set(nil)
+			reactive.Set(r.root, nil)
 		})
 		r.traverse(r.start())
 		return ggui.Remount(r.root, r.build)
@@ -144,7 +145,7 @@ func (r *Router) start() Entry {
 		return e
 	}
 	r.kept = ggui.State(e.URL).DevKeep(r.keep)
-	if url := ggui.Peek(r.kept); url != e.URL {
+	if url := reactive.Peek(r.kept); url != e.URL {
 		if next, err := r.history.Replace(url); err == nil {
 			e = next
 		}
@@ -286,7 +287,7 @@ func (r *Router) navigate(url string, replace bool) error {
 	}
 	loc := u.location()
 	s := loc.String()
-	if s == ggui.Untrack(r.loc.Get).String() {
+	if s == reactive.Peek(r.loc).String() {
 		return nil
 	}
 	r.chain++
@@ -314,12 +315,12 @@ func (r *Router) navigate(url string, replace bool) error {
 func (r *Router) commit(loc Location, leaf *route, params map[string]string) {
 	index, length := r.history.Position()
 	if r.kept != nil {
-		r.kept.Set(loc.String())
+		reactive.Set(r.kept, loc.String())
 	}
-	r.loc.Set(loc)
-	r.path.Set(loc.Path)
-	r.leaf.Set(leaf)
-	r.pos.Set([2]int{index, length})
+	reactive.Set(r.loc, loc)
+	reactive.Set(r.path, loc.Path)
+	reactive.Set(r.leaf, leaf)
+	reactive.Set(r.pos, [2]int{index, length})
 	r.reconcile(branch(leaf, params))
 }
 
@@ -348,9 +349,9 @@ func (r *Router) reconcile(next []instance) {
 	}
 	r.current = fresh
 	if d == 0 {
-		r.root.Set(first)
+		reactive.Set(r.root, first)
 	} else {
-		old[d-1].child.Set(first)
+		reactive.Set(old[d-1].child, first)
 	}
 }
 
@@ -361,7 +362,7 @@ func (r *Router) build(_ ggui.Build, e *entry) ggui.Widget {
 	}
 	c := &Context{r: r, inst: e.inst, scope: ggui.CurrentScope()}
 	if !c.scope.IsZero() {
-		ggui.OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			c.disposed = true
 			c.queries = nil
 		})

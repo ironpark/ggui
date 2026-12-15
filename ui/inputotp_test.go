@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestInputOTPPasteSelectionUndo(t *testing.T) {
@@ -21,29 +22,29 @@ func TestInputOTPPasteSelectionUndo(t *testing.T) {
 	p.Click(ggui.Pt(15, 16))
 	clip.Write("12-34 56extra7")
 	p.Key("cmd+v")
-	if value.Get() != "123456" || completed != 1 || changed != 1 {
-		t.Fatalf("paste %q completed %d changed %d", value.Get(), completed, changed)
+	if reactive.Get(value) != "123456" || completed != 1 || changed != 1 {
+		t.Fatalf("paste %q completed %d changed %d", reactive.Get(value), completed, changed)
 	}
 	p.Click(ggui.Pt(48, 16))
 	clip.Write("9")
 	p.Key("cmd+v")
-	if value.Get() != "193456" {
-		t.Fatalf("slot replacement %q", value.Get())
+	if reactive.Get(value) != "193456" {
+		t.Fatalf("slot replacement %q", reactive.Get(value))
 	}
 	p.Key("cmd+z")
-	if value.Get() != "123456" {
-		t.Fatal("undo", value.Get())
+	if reactive.Get(value) != "123456" {
+		t.Fatal("undo", reactive.Get(value))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyBackspace)
-	if value.Get() != "13456" {
-		t.Fatal("backspace", value.Get())
+	if reactive.Get(value) != "13456" {
+		t.Fatal("backspace", reactive.Get(value))
 	}
 	p.Key("cmd+a", "cmd+c")
-	if clip.Read() != value.Get() {
+	if clip.Read() != reactive.Get(value) {
 		t.Fatal("copy")
 	}
 	p.Key("cmd+x")
-	if value.Get() != "" {
+	if reactive.Get(value) != "" {
 		t.Fatal("cut")
 	}
 }
@@ -54,10 +55,10 @@ func TestInputOTPAccessibilityAndExternalValue(t *testing.T) {
 	p := ggui.NewProbe(o, ggui.Sz(300, 80))
 	defer p.Close()
 	p.Frame()
-	if !o.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "A한1 b2!3"}) || value.Get() != "A1b2" {
-		t.Fatal("filtered accessibility", value.Get())
+	if !o.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "A한1 b2!3"}) || reactive.Get(value) != "A1b2" {
+		t.Fatal("filtered accessibility", reactive.Get(value))
 	}
-	value.Set("Z9")
+	reactive.Set(value, "Z9")
 	p.Frame()
 	if o.Describe().Value != "Z9" {
 		t.Fatal("external binding")
@@ -103,8 +104,8 @@ func TestInputOTPInvalidAndDisabledBindings(t *testing.T) {
 	p := ggui.NewProbe(o, ggui.Sz(300, 40))
 	defer p.Close()
 	p.Frame()
-	locked.Set(true)
-	bad.Set(true)
+	reactive.Set(locked, true)
+	reactive.Set(bad, true)
 	p.Frame()
 	if !o.Describe().Disabled || !o.invalid {
 		t.Fatal("reactive state")
@@ -129,7 +130,7 @@ func TestInputOTPCompleteAfterExternalReset(t *testing.T) {
 	if calls != 1 {
 		t.Fatal("unchanged edit repeated completion")
 	}
-	value.Set("")
+	reactive.Set(value, "")
 	p.Frame()
 	o.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "1234"})
 	if calls != 2 {
@@ -205,7 +206,7 @@ func TestInputOTPDragSelectsARunOfSlots(t *testing.T) {
 	p.Release(ggui.Pt(112, 16))
 	p.Clipboard().Write("0")
 	p.Key("cmd+v")
-	if got := ggui.Untrack(value.Get); got != "1056" {
+	if got := reactive.Peek(value); got != "1056" {
 		t.Fatalf("pasting over slots 2-4 gave %q, want 1056", got)
 	}
 	o.Disabled(true)

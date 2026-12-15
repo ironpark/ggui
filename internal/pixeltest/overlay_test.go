@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -80,7 +81,7 @@ func pulsingCard(size ggui.Size, at ggui.Rect, on ggui.Readable[bool]) ggui.Widg
 		return c.Constrain(size)
 	}, func(dst *ggui.Canvas, r ggui.Rect) {
 		now := ggui.FrameTime()
-		if on.Get() && start.IsZero() {
+		if reactive.Get(on) && start.IsZero() {
 			start = now
 		}
 		col, k := gray, 0.0
@@ -110,7 +111,7 @@ func TestAWidgetMovingUnderItsOpenOverlayPaintsInPart(t *testing.T) {
 					widget.EmptyBox().Size(300, 250).Fill(green),
 				))
 			}, func(*ggui.WindowProbe) {
-				on.Set(true)
+				reactive.Set(on, true)
 			}
 	})
 	if c := counts(frames); c[ggui.FrameWhole] > 1 || c[ggui.FramePartial] < 10 {

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -19,7 +20,7 @@ func TestPopoverFocusDismissalAndBinding(t *testing.T) {
 	defer p.Close()
 	p.Key("tab")
 	p.Key("enter")
-	if !open.Get() {
+	if !reactive.Get(open) {
 		t.Fatal("Enter did not open bound popup")
 	}
 	p.Move(ggui.Pt(430, 370))
@@ -35,19 +36,19 @@ func TestPopoverFocusDismissalAndBinding(t *testing.T) {
 	p.Key("escape")
 	p.Move(ggui.Pt(430, 370))
 	focused, _ = p.Semantics().Focused()
-	if open.Get() || focused.Name != "Settings" || closes != 1 {
-		t.Fatalf("Escape: open=%v focused=%s closes=%d", open.Get(), focused.Name, closes)
+	if reactive.Get(open) || focused.Name != "Settings" || closes != 1 {
+		t.Fatalf("Escape: open=%v focused=%s closes=%d", reactive.Get(open), focused.Name, closes)
 	}
 	p.Key("space")
 	p.Tap("Outside")
-	if open.Get() || outside != 0 || closes != 2 {
+	if reactive.Get(open) || outside != 0 || closes != 2 {
 		t.Fatal("outside click leaked or failed to dismiss")
 	}
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
-	disabled.Set(true)
+	reactive.Set(disabled, true)
 	p.Frame()
-	if open.Get() {
+	if reactive.Get(open) {
 		t.Fatal("disabling trigger did not close bound popup")
 	}
 	pover.Show()
@@ -61,14 +62,14 @@ func TestPopoverKeyedRebuildAndComposition(t *testing.T) {
 	revision := ggui.State(0)
 	var pop *ui.PopoverWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		_ = revision.Get()
+		_ = reactive.Get(revision)
 		pop = ui.PopoverWith(widget.Text("Open custom"), ui.Button("Close content", func(ggui.UI) { pop.Hide() })).Name("Custom").Key("custom").Width(240).Pad(12)
 		return widget.Column(pop)
 	}, ggui.Sz(360, 320))
 	defer p.Close()
 	p.Tap("Custom")
 	p.Advance(time.Second)
-	revision.Set(1)
+	reactive.Set(revision, 1)
 	p.Frame()
 	if !pop.IsOpen() {
 		t.Fatal("keyed rebuild lost popup state")

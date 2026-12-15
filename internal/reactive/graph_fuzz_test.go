@@ -87,7 +87,7 @@ func (m *graphModel) flush(rt *Runtime) {
 			m.t.Fatalf("node %d: the observer re-ran on an unchanged value %d", i, want)
 		}
 		computed := n.computed
-		if got := Untrack(n.memo.Get); got != want {
+		if got := Peek(n.memo); got != want {
 			m.t.Fatalf("node %d: Get = %d, want %d", i, got, want)
 		}
 		if n.computed != computed {
@@ -133,7 +133,7 @@ func FuzzGraphAgreesWithRecomputation(f *testing.F) {
 			switch next() % 4 {
 			case 0: // write a state
 				i, v := int(next())%states, int(int8(next()))
-				m.nodes[i].sig.Set(v)
+				Set(m.nodes[i].sig, v)
 				m.vals[i] = v
 			case 1: // derive a memo from two nodes
 				op, a, b := next(), int(next())%len(m.nodes), int(next())%len(m.nodes)
@@ -147,7 +147,7 @@ func FuzzGraphAgreesWithRecomputation(f *testing.F) {
 						n.computed++
 						return graphOp(op, readNode(in[a]), readNode(in[b]))
 					})
-					Observe(func() { n.seen = n.memo.Get(); n.observed++ })
+					Observe(func() { n.seen = Get(n.memo); n.observed++ })
 				})
 				m.nodes = append(m.nodes, n)
 				memos = append(memos, len(m.nodes)-1)
@@ -166,7 +166,7 @@ func FuzzGraphAgreesWithRecomputation(f *testing.F) {
 					continue
 				}
 				want := m.values()[i]
-				if got := Untrack(n.memo.Get); got != want {
+				if got := Peek(n.memo); got != want {
 					t.Fatalf("node %d read %d before disposal, want %d", i, got, want)
 				}
 				n.memo.Dispose()
@@ -186,7 +186,7 @@ func FuzzGraphAgreesWithRecomputation(f *testing.F) {
 // readNode reads n's value, subscribing the running memo.
 func readNode(n *graphNode) int {
 	if n.sig != nil {
-		return n.sig.Get()
+		return Get(n.sig)
 	}
-	return n.memo.Get()
+	return Get(n.memo)
 }

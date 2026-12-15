@@ -30,7 +30,7 @@ func TestWindowFrameCloseStages(t *testing.T) {
 			var w *Window
 			p := NewWindowProbe(func() Widget {
 				closeOnChange := func() {
-					if trigger.Get() {
+					if reactive.Get(trigger) {
 						w.Close()
 					}
 				}
@@ -38,7 +38,7 @@ func TestWindowFrameCloseStages(t *testing.T) {
 				case "tick":
 					reactive.Observe(closeOnChange)
 				case "settle", "backbuffer":
-					Effect(func() Cleanup { closeOnChange(); return nil })
+					reactive.Effect(func() Cleanup { closeOnChange(); return nil })
 				}
 				if stage == "hover" {
 					return FromFuncs(sized(10, 10).Layout, func(c *Canvas, r Rect) {
@@ -74,9 +74,9 @@ func TestWindowFrameCloseStages(t *testing.T) {
 				p.Move(Pt(2, 3))
 			case "backbuffer":
 				w.backdropTTL = backdropFrames
-				trigger.Set(true)
+				reactive.Set(trigger, true)
 			case "tick", "settle":
-				trigger.Set(true)
+				reactive.Set(trigger, true)
 			}
 			p.Key("enter", "a")
 			fr := p.Step(time.Millisecond)
@@ -102,10 +102,10 @@ func TestWindowFrameCycleStopsSubmission(t *testing.T) {
 			p := NewWindowProbe(func() Widget {
 				n := State(0)
 				if stage == "tick" {
-					reactive.Observe(func() { n.Set(n.Get() + 1) })
+					reactive.Observe(func() { reactive.Set(n, reactive.Get(n)+1) })
 					return sized(10, 10)
 				}
-				return Reactive(func() Widget { n.Get(); return stateWritingLayout{n} })
+				return Reactive(func() Widget { reactive.Get(n); return stateWritingLayout{n} })
 			}, Sz(32, 32))
 			defer p.Close()
 			before := framestats.Read()
@@ -170,7 +170,7 @@ func TestWindowWakeTimerDueNow(t *testing.T) {
 func TestWindowFrameNativeCycleStats(t *testing.T) {
 	p := NewWindowProbe(func() Widget {
 		n := State(0)
-		reactive.Observe(func() { n.Set(n.Get() + 1) })
+		reactive.Observe(func() { reactive.Set(n, reactive.Get(n)+1) })
 		return sized(10, 10)
 	}, Sz(32, 32))
 	defer p.Close()

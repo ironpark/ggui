@@ -60,9 +60,11 @@ func buildClient(m *model) ggui.Widget {
 		ui.Tab("Structure", widget.Padding(widget.Scroll(schemaView(m)), 12)),
 		ui.Tab("SQL", widget.Padding(sqlView(m, unavailable), 12)),
 	).Line().OnChange(func(tab int) {
-		if tab == 0 && m.db != nil && !m.Busy.Get() && m.Table.Get() != "" {
-			m.browse()
-		}
+		ggui.RunAction(func(u ggui.UI) {
+			if tab == 0 && m.db != nil && !u.Peek(m.Busy) && u.Peek(m.Table) != "" {
+				m.browse()
+			}
+		})
 	})
 	workspace := widget.Row(sidebarView(m), ui.Divider().Vertical(),
 		widget.Expanded(widget.Column(
@@ -87,7 +89,7 @@ func buildClient(m *model) ggui.Widget {
 		b.Present(m.Adding, rowEditor(m))
 		b.Present(m.ConfirmDelete, confirmDelete)
 		window := widget.Column(widget.Expanded(body)).Stretch()
-		return widget.Pointer(window).OnDrop(m.acceptDrop).OnDropHover(m.DropHover.Set)
+		return widget.Pointer(window).OnDrop(m.acceptDrop).OnDropHover(func(v bool) { ggui.RunAction(ggui.SetTo(m.DropHover, v)) })
 	})
 }
 
@@ -98,7 +100,7 @@ func errorBanner(m *model) ggui.Widget {
 			return nil
 		}
 		alert := ui.Alert("Operation failed", message).Destructive()
-		dismiss := ui.Button("Dismiss", func(ggui.UI) { m.Error.Set("") }).Ghost()
+		dismiss := ui.Button("Dismiss", ggui.SetTo(m.Error, "")).Ghost()
 		return widget.Padding(widget.Row(widget.Expanded(alert), dismiss).Gap(8), 8, 16)
 	})
 }
@@ -212,10 +214,10 @@ func dataView(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 func dataToolbar(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 	filter := ui.TextField(m.Filter).Name("Filter rows").Placeholder("Filter rows…").
 		OnSubmit(func(string) { m.apply() }).BindDisabled(unavailable)
-	clearFilters := func(ggui.UI) {
-		m.Filter.Set("")
-		m.Sort.Set("")
-		m.Desc.Set(false)
+	clearFilters := func(u ggui.UI) {
+		u.Set(m.Filter, "")
+		u.Set(m.Sort, "")
+		u.Set(m.Desc, false)
 		m.apply()
 	}
 	more := ui.Menu("More",
@@ -226,7 +228,7 @@ func dataToolbar(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 	return widget.Row(
 		widget.Expanded(filter),
 		ui.Button("Apply", func(ggui.UI) { m.apply() }).Ghost().BindDisabled(unavailable),
-		ui.Button("Sort", func(ggui.UI) { ggui.Toggle(m.FilterOpen) }).Outline().BindDisabled(unavailable),
+		ui.Button("Sort", func(u ggui.UI) { u.Toggle(m.FilterOpen) }).Outline().BindDisabled(unavailable),
 		ui.Button("↻", func(ggui.UI) { m.browse() }).Name("Refresh").Outline().BindDisabled(unavailable),
 		more,
 		ui.Button("Add row", func(ggui.UI) { m.add() }).BindDisabled(ggui.Or(ggui.Not(m.Insertable), m.Busy)),
@@ -252,7 +254,7 @@ func sortBar(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 
 // selectionBar acts on the selected rows, while there are any.
 func selectionBar(m *model) ggui.Widget {
-	count := ggui.Derived(func(ggui.Read) int { return m.selectionCount() })
+	count := ggui.Derived(m.selectionCount)
 	notOne := count.Map(func(n int) bool { return n != 1 })
 	cannotEdit := ggui.Combine(m.Selected, m.Editable, func(row int, editable bool) bool { return row == 0 || !editable })
 	return ggui.If(count.Map(func(n int) bool { return n > 0 }), func() ggui.Widget {
@@ -268,19 +270,19 @@ func selectionBar(m *model) ggui.Widget {
 
 // pager says which rows are shown and moves between pages.
 func pager(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
-	shown := ggui.Derived(func(ggui.Read) string {
-		n := len(m.Data.Get().Rows)
+	shown := ggui.Derived(func(r ggui.Read) string {
+		n := len(r.Get(m.Data).Rows)
 		if n == 0 {
 			return "0 rows"
 		}
-		return fmt.Sprintf("%d–%d of %d rows", m.Offset.Get()+1, m.Offset.Get()+n, m.Total.Get())
+		return fmt.Sprintf("%d–%d of %d rows", r.Get(m.Offset)+1, r.Get(m.Offset)+n, r.Get(m.Total))
 	})
-	pageSize := ui.Select(ggui.Bind(m.PageSize.Get, m.setPageSize)).
+	pageSize := ui.Select(ggui.Bind(func(r ggui.Read) int { return r.Get(m.PageSize) }, m.setPageSize)).
 		Options([]int{25, 50, 100, 250, 500}).Name("Rows per page").BindDisabled(unavailable)
 	return widget.Wrap(
 		ui.CaptionOf(shown),
 		widget.Row(ui.Caption("Rows per page"), widget.Box(pageSize).Width(76)).Gap(8).Align(widget.AlignCenter),
-		ui.Pagination(ggui.Bind(m.currentPage, m.setPage), ggui.Derived(func(ggui.Read) int { return m.pageCount() })).BindDisabled(unavailable),
+		ui.Pagination(ggui.Bind(m.currentPage, m.setPage), ggui.Derived(m.pageCount)).BindDisabled(unavailable),
 	).Gap(12).Align(widget.AlignCenter)
 }
 
@@ -337,7 +339,7 @@ func sqlView(m *model, unavailable ggui.Readable[bool]) ggui.Widget {
 	header := widget.Row(
 		ui.Caption("SQL EDITOR"),
 		widget.Spacer(),
-		ui.Button("Recent queries", func(ggui.UI) { m.HistoryOpen.Set(true) }).Ghost(),
+		ui.Button("Recent queries", ggui.SetTo(m.HistoryOpen, true)).Ghost(),
 		ui.Caption("⌘/Ctrl + Enter"),
 	).Gap(10)
 	run := widget.Row(
@@ -369,7 +371,7 @@ func historyDialog(m *model) ui.DialogOverlay {
 		rows := []ggui.Widget{}
 		for _, text := range history {
 			label := truncate(strings.Join(strings.Fields(text), " "), 90)
-			rows = append(rows, ui.Button(label, func(ggui.UI) { m.SQL.Set(text); m.HistoryOpen.Set(false); m.Tab.Set(2) }).Ghost().BindDisabled(m.Busy))
+			rows = append(rows, ui.Button(label, func(u ggui.UI) { u.Set(m.SQL, text); u.Set(m.HistoryOpen, false); u.Set(m.Tab, 2) }).Ghost().BindDisabled(m.Busy))
 		}
 		return widget.Column(rows...).Gap(8).Stretch()
 	}))).Height(360)).Width(700)
@@ -394,7 +396,7 @@ func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
 				cols[i] = cols[i].Right()
 			}
 			meta, _ := m.current.column(name)
-			heading := widget.TextOf(ggui.Derived(func(ggui.Read) string { return name + sort.Get().Mark(name) })).NoWrap()
+			heading := widget.TextOf(ggui.Derived(func(r ggui.Read) string { return name + r.Get(sort).Mark(name) })).NoWrap()
 			label := widget.Row(heading, ui.Caption(strings.ToLower(meta.Type))).Gap(8).Align(widget.AlignCenter)
 			if meta.PK > 0 {
 				label = widget.Row(widget.Text("◆").Color(theme.Primary), label).Gap(6)
@@ -402,18 +404,20 @@ func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
 			cols[i].Header = ui.ButtonWith(label, func(ggui.UI) { m.sortColumn(name) }).Name("Sort by "+name).Ghost().Pad(0, 0).BindDisabled(m.Busy)
 		}
 		selectRow := ui.Col("", func(row ggui.Readable[record]) ggui.Widget {
-			id := ggui.Peek(row).ID
-			on := ggui.Bind(func() bool { return m.Selections.Get()[id] }, func(on bool) { m.selectRow(id, on) })
-			return ui.Checkbox(on, "").Name(fmt.Sprintf("Select row %d", id)).BindDisabled(m.Busy)
+
+			on := ggui.Bind(func(r ggui.Read) bool { return r.Get(m.Selections)[r.Get(row).ID] }, func(u ggui.UI, on bool) { m.selectRow(u.Peek(row).ID, on) })
+			return ui.Checkbox(on, "").BindName(ggui.Map(row, func(v record) string { return fmt.Sprintf("Select row %d", v.ID) })).BindDisabled(m.Busy)
 		}).W(32)
-		cannotSelect := ggui.Derived(func(ggui.Read) bool { return m.Busy.Get() || len(m.Data.Get().Rows) == 0 })
-		some := ggui.Derived(func(ggui.Read) bool { n := len(m.Selections.Get()); return n > 0 && n < len(m.Data.Get().Rows) })
+		cannotSelect := ggui.Derived(func(r ggui.Read) bool { return r.Get(m.Busy) || len(r.Get(m.Data).Rows) == 0 })
+		some := ggui.Derived(func(r ggui.Read) bool { n := len(r.Get(m.Selections)); return n > 0 && n < len(r.Get(m.Data).Rows) })
 		selectRow.Header = ui.Checkbox(ggui.Bind(m.pageSelected, m.selectPage), "").Name("Select page").
 			BindDisabled(cannotSelect).BindIndeterminate(some)
 		cols = append([]ui.TableColumn[record]{selectRow}, cols...)
 		table := ui.Table(ggui.State(r.Rows), func(row record) int { return row.ID }, cols...).
 			BindSelectedRows(m.Selections).
-			OnSelect(func(row record) { m.selectRow(row.ID, !m.Selections.Get()[row.ID]) }).
+			OnSelect(func(row record) {
+				ggui.RunAction(func(u ggui.UI) { m.selectRow(row.ID, !u.Peek(m.Selections)[row.ID]) })
+			}).
 			RowHeight(34)
 		border := theme.Border
 		grid := ggui.FromFuncs(table.Layout, func(dst *ggui.Canvas, rc ggui.Rect) {
@@ -496,7 +500,7 @@ func cellEditor(m *model) ui.DialogOverlay {
 		return !ok || c.Hidden != 0
 	})
 	actions := widget.Row(
-		ui.Button("Cancel", func(ggui.UI) { m.Editing.Set(false) }).Outline().BindDisabled(m.Busy),
+		ui.Button("Cancel", ggui.SetTo(m.Editing, false)).Outline().BindDisabled(m.Busy),
 		ui.Button("Save cell", func(ggui.UI) { m.save() }).BindDisabled(ggui.Or(readOnly, m.Busy)),
 	).Gap(8).Justify(widget.JustifyEnd)
 	return ui.Dialog("Cell details", widget.Column(
@@ -517,7 +521,7 @@ func rowEditor(m *model) ui.DialogOverlay {
 		return widget.Column(rows...).Gap(16).Stretch()
 	})
 	actions := widget.Row(
-		ui.Button("Cancel insert", func(ggui.UI) { m.Adding.Set(false) }).Outline().BindDisabled(m.Busy),
+		ui.Button("Cancel insert", ggui.SetTo(m.Adding, false)).Outline().BindDisabled(m.Busy),
 		ui.Button("Insert row", func(ggui.UI) { m.insert() }).BindDisabled(m.Busy),
 	).Gap(8).Justify(widget.JustifyEnd)
 	return ui.Dialog("Add row", widget.Column(

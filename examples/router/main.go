@@ -84,20 +84,18 @@ func homePage(c *router.Context) ggui.Widget {
 func projectLayout(c *router.Context, page ggui.Widget) ggui.Widget {
 	id := c.Param("id")
 	visits := ggui.State(0)
-	ggui.Effect(func() ggui.Cleanup {
-		c.Location().Get() // count every location change inside this project
-		ggui.Untrack(func() int { visits.Update(func(n int) int { return n + 1 }); return 0 })
-		return nil
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		b.Watch(c.Location(), func(u ggui.UI, _ router.Location) ggui.Cleanup { u.Add(visits, 1); return nil })
+		tab := func(label, url string) ggui.Widget {
+			return ui.Button(label, func(ggui.UI) { _ = c.Navigate(url) }).Outline()
+		}
+		return widget.Column(
+			ui.Title("Project "+id),
+			widget.Textf("locations seen by this project layout: %d", visits),
+			widget.Row(tab("Overview", "/projects/"+id), tab("Tasks", "/projects/"+id+"/tasks"), tab("Open tasks", "/projects/"+id+"/tasks?filter=open")).Space(0.5),
+			page,
+		).Space(1)
 	})
-	tab := func(label, url string) ggui.Widget {
-		return ui.Button(label, func(ggui.UI) { _ = c.Navigate(url) }).Outline()
-	}
-	return widget.Column(
-		ui.Title("Project "+id),
-		widget.Textf("locations seen by this project layout: %d", visits),
-		widget.Row(tab("Overview", "/projects/"+id), tab("Tasks", "/projects/"+id+"/tasks"), tab("Open tasks", "/projects/"+id+"/tasks?filter=open")).Space(0.5),
-		page,
-	).Space(1)
 }
 
 func overviewPage(c *router.Context) ggui.Widget {

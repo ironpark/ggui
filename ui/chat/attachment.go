@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -184,7 +185,7 @@ func AttachmentAction(name string, content ggui.Widget, fn func()) *ui.ButtonWid
 func (a *AttachmentWidget) uploadState() AttachmentState {
 	s := a.state
 	if a.stateReader != nil {
-		s = a.stateReader.Get()
+		s = reactive.Get(a.stateReader)
 	}
 	switch s {
 	case AttachmentIdle, AttachmentUploading, AttachmentProcessing, AttachmentError, AttachmentDone:

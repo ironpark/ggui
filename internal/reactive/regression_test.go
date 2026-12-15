@@ -20,8 +20,8 @@ func TestComparableEqualRejectsStructWithInterfaceField(t *testing.T) {
 	s := State(asyncLike{Val: 1, Err: uncompErr{items: []string{"a"}}})
 	// Must not panic when comparing two structs whose interface field holds an
 	// uncomparable dynamic type.
-	s.Set(asyncLike{Val: 1, Err: uncompErr{items: []string{"a"}}})
-	if got := Untrack(s.Get); got.Val != 1 {
+	Set(s, asyncLike{Val: 1, Err: uncompErr{items: []string{"a"}}})
+	if got := Peek(s); got.Val != 1 {
 		t.Fatalf("got %+v, want Val=1", got)
 	}
 }
@@ -29,7 +29,7 @@ func TestComparableEqualRejectsStructWithInterfaceField(t *testing.T) {
 func TestDerivedStoreDoesNotBumpGensOrFreeWatch(t *testing.T) {
 	t.Parallel()
 	src := State(1)
-	d := Derived(func() int { return src.Get() * 2 })
+	d := Derived(func() int { return Get(src) * 2 })
 	defer d.Dispose()
 
 	freeCalls := 0
@@ -40,7 +40,7 @@ func TestDerivedStoreDoesNotBumpGensOrFreeWatch(t *testing.T) {
 	defer stopTrace()
 
 	st, lay, fr := StateGen(), LayoutGen(), FreeGen()
-	if got := d.Get(); got != 2 {
+	if got := Get(d); got != 2 {
 		t.Fatalf("d.Get() = %d, want 2", got)
 	}
 	if StateGen() != st || LayoutGen() != lay || FreeGen() != fr {
@@ -63,17 +63,17 @@ func TestStoreUnlockOnEqPanicAndReentrantOnFree(t *testing.T) {
 		}
 		return a == b
 	})
-	if v := panicOf(func() { s.Set(2) }); v != "eq panic" {
+	if v := panicOf(func() { Set(s, 2) }); v != "eq panic" {
 		t.Fatalf("panic = %v, want eq panic", v)
 	}
 	boom = false
 	// Must not deadlock s.mu after s.eq panicked.
 	var observed int
-	WatchFree(func() { observed = Untrack(s.Get) })
+	WatchFree(func() { observed = Peek(s) })
 	defer WatchFree(nil)
-	s.Set(3)
-	if observed != 3 || Untrack(s.Get) != 3 {
-		t.Fatalf("observed=%d val=%d, want 3", observed, Untrack(s.Get))
+	Set(s, 3)
+	if observed != 3 || Peek(s) != 3 {
+		t.Fatalf("observed=%d val=%d, want 3", observed, Peek(s))
 	}
 }
 
@@ -87,7 +87,7 @@ func TestDerivedEvalDuringMeasureDoesNotLeakUpstreamSources(t *testing.T) {
 	Measure(func(src LayoutSource, _ uint64) {
 		recorded = append(recorded, src)
 	}, func() {
-		if got := sel.Get(); got != "a" {
+		if got := Get(sel); got != "a" {
 			t.Fatalf("sel.Get() = %q, want a", got)
 		}
 	})
@@ -104,23 +104,23 @@ func TestRunPassAndFlushUsersSurvivePanic(t *testing.T) {
 	var ranB, userB int
 	dispose := rt.Root(func() {
 		Observe(func() {
-			if s.Get() > 0 && boom {
+			if Get(s) > 0 && boom {
 				panic("obs boom")
 			}
 		})
 		Observe(func() {
-			if s.Get() > 0 {
+			if Get(s) > 0 {
 				ranB++
 			}
 		})
 		Effect(func() Cleanup {
-			if s.Get() > 0 && boom {
+			if Get(s) > 0 && boom {
 				panic("eff boom")
 			}
 			return nil
 		})
 		Effect(func() Cleanup {
-			if s.Get() > 0 {
+			if Get(s) > 0 {
 				userB++
 			}
 			return nil
@@ -129,7 +129,7 @@ func TestRunPassAndFlushUsersSurvivePanic(t *testing.T) {
 	defer dispose()
 	rt.FlushUsers(nil)
 
-	s.Set(1)
+	Set(s, 1)
 	if v := panicOf(func() { rt.Flush() }); v != "obs boom" {
 		t.Fatalf("Flush panic = %v, want obs boom", v)
 	}
@@ -159,20 +159,20 @@ func TestIndirectCyclicDerivedPanics(t *testing.T) {
 	gate := State(false)
 	var a, b *DerivedValue[int]
 	a = Derived(func() int {
-		if gate.Get() {
-			return b.Get() + 1
+		if Get(gate) {
+			return Get(b) + 1
 		}
 		return 1
 	})
-	b = Derived(func() int { return a.Get() + 1 })
+	b = Derived(func() int { return Get(a) + 1 })
 	defer a.Dispose()
 	defer b.Dispose()
 
-	if b.Get() != 2 {
-		t.Fatalf("initial b.Get() = %d, want 2", b.Get())
+	if Get(b) != 2 {
+		t.Fatalf("initial b.Get() = %d, want 2", Get(b))
 	}
-	gate.Set(true)
-	msg, _ := panicOf(func() { a.Get() }).(string)
+	Set(gate, true)
+	msg, _ := panicOf(func() { Get(a) }).(string)
 	if !strings.Contains(msg, "cyclic Derived") {
 		t.Fatalf("indirect cyclic Derived panicked with %q, want cyclic Derived", msg)
 	}
@@ -209,7 +209,7 @@ func TestResetAndDisposeCleanUpAfterCleanupPanic(t *testing.T) {
 	var comp *Computation
 	dispose := rt.Root(func() {
 		comp, _ = EffectWith(func() {
-			s.Get()
+			Get(s)
 			OnCleanup(func() { panic("cleanup boom") })
 		})
 	})
@@ -233,7 +233,7 @@ func TestRefreshSkipsWhenCleanupDisposesComputation(t *testing.T) {
 	var log []string
 	rt.Root(func() {
 		stop = Observe(func() {
-			v := s.Get()
+			v := Get(s)
 			runs++
 			log = append(log, "run")
 			if v == 0 {
@@ -244,7 +244,7 @@ func TestRefreshSkipsWhenCleanupDisposesComputation(t *testing.T) {
 			}
 		})
 	})
-	s.Set(1)
+	Set(s, 1)
 	rt.Flush()
 	if runs != 1 || !slices.Equal(log, []string{"run", "cleanup-dispose"}) {
 		t.Fatalf("runs=%d log=%v, want 1 and [run cleanup-dispose]", runs, log)

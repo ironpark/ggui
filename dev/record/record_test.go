@@ -15,6 +15,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/dev/uitest"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -319,7 +320,7 @@ func boxTour(name string) Tour {
 		},
 		Script: func(r *Recorder) {
 			r.Hold(300 * time.Millisecond)
-			r.Then(300*time.Millisecond, func() { col.Set(blue) })
+			r.Then(300*time.Millisecond, func() { reactive.Set[color.Color](col, blue) })
 		},
 	}
 }

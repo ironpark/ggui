@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chart"
 	"github.com/ironpark/ggui/ui/icons"
@@ -134,7 +135,7 @@ func TestTextFieldGhostOmitsChromeAndPreservesEditing(t *testing.T) {
 		t.Fatalf("focused Ghost TextField scheduled %d focus-chrome animation repaints, want 0", got)
 	}
 	p.Text("!")
-	if got := ggui.Untrack(ghostVal.Get); got != "hello!" {
+	if got := reactive.Peek(ghostVal); got != "hello!" {
 		t.Fatalf("Ghost TextField value = %q, want %q", got, "hello!")
 	}
 	if caret, ok := ghost.CaretRect(); !ok || caret.Empty() {
@@ -183,7 +184,7 @@ func TestMenuTriggerCustomizationPreservesMenuBehavior(t *testing.T) {
 	if !custom.Popup().IsOpen() {
 		t.Fatal("ActionExpand did not open customized menu")
 	}
-	busy.Set(true)
+	reactive.Set(busy, true)
 	p.Frame()
 	if custom.Popup().IsOpen() || !node(t, p.Semantics(), ggui.RoleMenu, "More actions").Disabled {
 		t.Fatal("BindDisabled did not disable trigger and close popup")
@@ -220,7 +221,7 @@ func TestContextMenuAtLocalCoordinatesReevaluationAndEmptySuppression(t *testing
 	var ctx *ui.ContextMenuWidget
 
 	p := ggui.NewProbe(ggui.Reactive(func() ggui.Widget {
-		v := version.Get()
+		v := reactive.Get(version)
 		ctx = ui.ContextMenuAt(canvas, func(at ggui.Point) []ui.MenuEntry {
 			seenAt = append(seenAt, at)
 			// Right half (X >= 100) represents empty canvas space -> suppress menu.
@@ -262,7 +263,7 @@ func TestContextMenuAtLocalCoordinatesReevaluationAndEmptySuppression(t *testing
 	}
 
 	// Rebuilding while open re-evaluates entries at the same localAt.
-	version.Set(1)
+	reactive.Set(version, 1)
 	p.Frame()
 	p.Frame()
 	if !ctx.Popup().IsOpen() {
@@ -386,7 +387,7 @@ func TestDialogArrowKeyFocusSteppingAndSingleLineTextFieldRetention(t *testing.T
 		t.Fatal("arrow keys stole focus from single-line TextField inside Dialog")
 	}
 	p.Text("X")
-	if got := ggui.Untrack(text.Get); got != "helXlo" {
+	if got := reactive.Peek(text); got != "helXlo" {
 		t.Fatalf("TextField text after Left*2 + X = %q, want %q", got, "helXlo")
 	}
 
@@ -407,17 +408,17 @@ func TestDialogArrowKeyFocusSteppingAndSingleLineTextFieldRetention(t *testing.T
 
 	// Left arrow steps Save -> Cancel; Up arrow steps Cancel -> Switch ("Notify").
 	p.Type(ggui.Mods{}, ggui.KeyArrowLeft, ggui.KeyArrowUp, ggui.KeySpace)
-	if !ggui.Untrack(toggled.Get) {
+	if !reactive.Peek(toggled) {
 		t.Fatal("Left then Up from Save did not focus Switch")
 	}
 
 	// Left arrow steps Switch -> Checkbox ("Agree"); Down arrow steps back to Switch.
 	p.Type(ggui.Mods{}, ggui.KeyArrowLeft, ggui.KeySpace)
-	if !ggui.Untrack(checked.Get) {
+	if !reactive.Peek(checked) {
 		t.Fatal("Left from Switch did not focus Checkbox")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeySpace)
-	if ggui.Untrack(toggled.Get) {
+	if reactive.Peek(toggled) {
 		t.Fatal("Down from Checkbox did not focus Switch")
 	}
 }
@@ -472,7 +473,7 @@ func TestAlertDialogSecondaryActionAndArrowStepping(t *testing.T) {
 	ad := ui.AlertDialog("Unsaved changes", "Save changes before closing?").
 		Cancel("Keep Editing").
 		Secondary("Don't Save", func(ggui.UI) {
-			closedOnSecondary = !ggui.Untrack(open.Get)
+			closedOnSecondary = !reactive.Peek(open)
 			events = append(events, "secondary")
 		}).
 		Confirm("Save", func(ggui.UI) { events = append(events, "confirm") }).
@@ -496,7 +497,7 @@ func TestAlertDialogSecondaryActionAndArrowStepping(t *testing.T) {
 	}
 
 	// Reopen and verify Escape still triggers OnCancel, not Secondary.
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	p.Key("escape")
 	if !slices.Equal(events, []string{"secondary", "cancel"}) {
@@ -532,7 +533,7 @@ func TestResizableResponsiveSwitchesOrientationAndPreservesBinding(t *testing.T)
 	p.Press(sep.Center())
 	p.Move(ggui.Pt(300, 200))
 	p.Release(ggui.Pt(300, 200))
-	if got := ggui.Untrack(ratio.Get); math.Abs(got-0.5) > 0.03 {
+	if got := reactive.Peek(ratio); math.Abs(got-0.5) > 0.03 {
 		t.Fatalf("ratio after horizontal drag = %v, want ~0.5", got)
 	}
 
@@ -557,7 +558,7 @@ func TestResizableResponsiveSwitchesOrientationAndPreservesBinding(t *testing.T)
 	p.Press(sep.Center())
 	p.Move(ggui.Pt(200, 300))
 	p.Release(ggui.Pt(200, 300))
-	if got := ggui.Untrack(ratio.Get); math.Abs(got-0.75) > 0.03 {
+	if got := reactive.Peek(ratio); math.Abs(got-0.75) > 0.03 {
 		t.Fatalf("ratio after vertical drag = %v, want ~0.75", got)
 	}
 

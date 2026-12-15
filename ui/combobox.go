@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -124,7 +125,7 @@ type equalsReader[T comparable] struct {
 	v T
 }
 
-func (e equalsReader[T]) Get() bool { return e.r.Get() == e.v }
+func (e equalsReader[T]) get() bool { return reactive.Get(e.r) == e.v }
 
 func (c *ComboboxWidget[T]) setOptions(options []T) bool {
 	if slices.Equal(c.options, options) {
@@ -138,7 +139,7 @@ func (c *ComboboxWidget[T]) setOptions(options []T) bool {
 	c.search.setEntries(entries)
 	for i, v := range c.options {
 		c.search.items[i].inter.Role = ggui.RoleOption
-		c.search.items[i].BindChecked(equalsReader[T]{r: c.value, v: v})
+		c.search.items[i].BindChecked(reactive.Reader(equalsReader[T]{r: c.value, v: v}.get))
 	}
 	return true
 }
@@ -225,7 +226,7 @@ func (c *ComboboxWidget[T]) Popup() *widget.PopupWidget { return c.popup }
 
 // chosen returns the label of the value when it is among the options.
 func (c *ComboboxWidget[T]) chosen() (string, bool) {
-	return c.chosenValue(ggui.Untrack(c.value.Get))
+	return c.chosenValue(reactive.Peek(c.value))
 }
 
 func (c *ComboboxWidget[T]) chosenValue(v T) (string, bool) {
@@ -242,8 +243,8 @@ func (c *ComboboxWidget[T]) chosenValue(v T) (string, bool) {
 func (c *ComboboxWidget[T]) show() {
 	label, _ := c.chosen()
 	c.typed = false
-	c.query.Set("")
-	c.text.Set(label)
+	reactive.Set(c.query, "")
+	reactive.Set(c.text, label)
 	// The caret goes to the end of the label, as a browser's does.
 	c.input.Select(len(label), len(label))
 }
@@ -255,12 +256,12 @@ func (c *ComboboxWidget[T]) open() {
 		return
 	}
 	if !c.typed {
-		c.query.Set("")
+		reactive.Set(c.query, "")
 	}
 	c.search.initialized = false
 	c.search.filter()
 	if !c.typed {
-		v := ggui.Untrack(c.value.Get)
+		v := reactive.Peek(c.value)
 		for i, o := range c.options {
 			if o == v {
 				c.search.highlight = i
@@ -300,7 +301,7 @@ func (c *ComboboxWidget[T]) clearValue() {
 // opens if it was closed.
 func (c *ComboboxWidget[T]) typing(s string) {
 	c.typed = true
-	c.query.Set(s)
+	reactive.Set(c.query, s)
 	if !c.popup.IsOpen() {
 		c.open()
 	}
@@ -340,7 +341,7 @@ func (c *ComboboxWidget[T]) key(ev ggui.KeyEvent) bool {
 			c.popup.Hide()
 			return true
 		}
-		if label, _ := c.chosen(); ggui.Untrack(c.text.Get) != label {
+		if label, _ := c.chosen(); reactive.Peek(c.text) != label {
 			c.show()
 			return true
 		}
@@ -389,10 +390,10 @@ func (c *ComboboxWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	if c.field.IsInert() {
 		c.popup.Hide()
 	}
-	cur := c.value.Get()
+	cur := reactive.Get(c.value)
 	label, chosen := c.chosenValue(cur)
-	if !c.typed && ggui.Untrack(c.text.Get) != label {
-		c.text.Set(label)
+	if !c.typed && reactive.Peek(c.text) != label {
+		reactive.Set(c.text, label)
 	}
 	// The clear button stands in for the chevron while there is a value
 	// to clear.

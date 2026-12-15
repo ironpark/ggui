@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -23,7 +24,7 @@ func TestARowAppearingEasesInInPart(t *testing.T) {
 				}).Space(0.5).Transition(func(w ggui.Widget) *widget.TransitionWidget { return widget.Transition(w).Fade().Slide(-16, 0) })
 				return widget.Column(widget.EmptyBox().Size(100, 20).Fill(blue), widget.Expanded(widget.Scroll(list)))
 			}, func(*ggui.WindowProbe) {
-				ggui.Append(rows, 2)
+				reactive.Append(rows, 2)
 			}
 	})
 	if len(frames) < 4 {
@@ -61,7 +62,7 @@ func TestARowLeavingEasesOut(t *testing.T) {
 				}).Space(0.5).Transition(func(w ggui.Widget) *widget.TransitionWidget { return widget.Transition(w).Fade().Slide(-16, 0) })
 				return widget.Column(widget.EmptyBox().Size(100, 20).Fill(gray), widget.Expanded(widget.Scroll(list)))
 			}, func(*ggui.WindowProbe) {
-				ggui.Remove(rows, func(i int) bool { return i == 2 })
+				reactive.Remove(rows, func(i int) bool { return i == 2 })
 			}
 	})
 	if len(frames) < 4 {
@@ -82,7 +83,7 @@ func TestDrawTextOverflowRepaintsCleanlyInPart(t *testing.T) {
 						w := ggui.FromFuncs(
 							func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(12, 12)) },
 							func(dst *ggui.Canvas, r ggui.Rect) {
-								v := m.Toggle(active.Get(), ggui.FrameTime(), 48*time.Millisecond)
+								v := m.Toggle(reactive.Get(active), ggui.FrameTime(), 48*time.Millisecond)
 								col := color.Color(red)
 								if v >= 0.5 {
 									col = blue
@@ -101,7 +102,7 @@ func TestDrawTextOverflowRepaintsCleanlyInPart(t *testing.T) {
 						)
 						return topLeft(widget.Padding(w, 8))
 					}, func(*ggui.WindowProbe) {
-						active.Set(true)
+						reactive.Set(active, true)
 					}
 			})
 			partial := 0

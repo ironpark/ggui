@@ -12,7 +12,7 @@ func BenchmarkStateGet(b *testing.B) {
 	s := State(1)
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = s.Get()
+		_ = Get(s)
 	}
 }
 
@@ -25,7 +25,7 @@ func BenchmarkStateGetTracked(b *testing.B) {
 	dispose := rt.Root(func() {
 		Observe(func() {
 			for b.Loop() {
-				_ = s.Get()
+				_ = Get(s)
 			}
 		})
 	})
@@ -41,7 +41,7 @@ func BenchmarkSetFlush(b *testing.B) {
 			s := State(0)
 			dispose := rt.Root(func() {
 				for range n {
-					Observe(func() { s.Get() })
+					Observe(func() { Get(s) })
 				}
 			})
 			defer dispose()
@@ -50,7 +50,7 @@ func BenchmarkSetFlush(b *testing.B) {
 			i := 0
 			for b.Loop() {
 				i++
-				s.Set(i)
+				Set(s, i)
 				rt.Flush()
 			}
 		})
@@ -63,14 +63,14 @@ func BenchmarkSetUnchanged(b *testing.B) {
 	s := State(0)
 	dispose := rt.Root(func() {
 		for range 100 {
-			Observe(func() { s.Get() })
+			Observe(func() { Get(s) })
 		}
 	})
 	defer dispose()
 	rt.Flush()
 	b.ReportAllocs()
 	for b.Loop() {
-		s.Set(0)
+		Set(s, 0)
 		rt.Flush()
 	}
 }
@@ -87,10 +87,10 @@ func BenchmarkDerivedChain(b *testing.B) {
 				var r Readable[int] = head
 				for range depth {
 					prev := r
-					r = Derived(func() int { return prev.Get() + 1 })
+					r = Derived(func() int { return Get(prev) + 1 })
 				}
 				tail = r
-				Observe(func() { tail.Get() })
+				Observe(func() { Get(tail) })
 			})
 			defer dispose()
 			rt.Flush()
@@ -98,9 +98,9 @@ func BenchmarkDerivedChain(b *testing.B) {
 			i := 0
 			for b.Loop() {
 				i++
-				head.Set(i)
+				Set(head, i)
 				rt.Flush()
-				if tail.Get() != i+depth {
+				if Get(tail) != i+depth {
 					b.Fatal("the chain's end is stale")
 				}
 			}
@@ -117,8 +117,8 @@ func BenchmarkDerivedFanOutCutoff(b *testing.B) {
 			s := State(0)
 			dispose := rt.Root(func() {
 				for range n {
-					d := Derived(func() bool { return s.Get() >= 0 })
-					Observe(func() { d.Get() })
+					d := Derived(func() bool { return Get(s) >= 0 })
+					Observe(func() { Get(d) })
 				}
 			})
 			defer dispose()
@@ -127,7 +127,7 @@ func BenchmarkDerivedFanOutCutoff(b *testing.B) {
 			i := 0
 			for b.Loop() {
 				i++
-				s.Set(i)
+				Set(s, i)
 				rt.Flush()
 			}
 		})
@@ -141,10 +141,10 @@ func BenchmarkDerivedDiamond(b *testing.B) {
 	s := State(0)
 	runs := 0
 	dispose := rt.Root(func() {
-		l := Derived(func() int { return s.Get() + 1 })
-		r := Derived(func() int { return s.Get() * 2 })
-		j := Derived(func() int { runs++; return l.Get() + r.Get() })
-		Observe(func() { j.Get() })
+		l := Derived(func() int { return Get(s) + 1 })
+		r := Derived(func() int { return Get(s) * 2 })
+		j := Derived(func() int { runs++; return Get(l) + Get(r) })
+		Observe(func() { Get(j) })
 	})
 	defer dispose()
 	rt.Flush()
@@ -153,7 +153,7 @@ func BenchmarkDerivedDiamond(b *testing.B) {
 	i := 0
 	for b.Loop() {
 		i++
-		s.Set(i)
+		Set(s, i)
 		rt.Flush()
 	}
 	if runs != i {
@@ -169,7 +169,7 @@ func BenchmarkIdleEffects(b *testing.B) {
 			value := State(0)
 			dispose := rt.Root(func() {
 				for range n {
-					Observe(func() { value.Get() })
+					Observe(func() { Get(value) })
 				}
 			})
 			defer dispose()
@@ -190,7 +190,7 @@ func BenchmarkIdleUserEffects(b *testing.B) {
 			value := State(0)
 			dispose := rt.Root(func() {
 				for range n {
-					Effect(func() Cleanup { value.Get(); return nil })
+					Effect(func() Cleanup { Get(value); return nil })
 				}
 			})
 			defer dispose()
@@ -211,7 +211,7 @@ func BenchmarkUserEffectRerun(b *testing.B) {
 	cleaned := 0
 	dispose := rt.Root(func() {
 		for range 100 {
-			Effect(func() Cleanup { s.Get(); return func() { cleaned++ } })
+			Effect(func() Cleanup { Get(s); return func() { cleaned++ } })
 		}
 	})
 	defer dispose()
@@ -220,7 +220,7 @@ func BenchmarkUserEffectRerun(b *testing.B) {
 	i := 0
 	for b.Loop() {
 		i++
-		s.Set(i)
+		Set(s, i)
 		rt.Flush()
 		rt.FlushUsers(nil)
 	}
@@ -237,7 +237,7 @@ func BenchmarkRootBuildDispose(b *testing.B) {
 			for b.Loop() {
 				dispose := rt.Root(func() {
 					for range n {
-						Observe(func() { s.Get() })
+						Observe(func() { Get(s) })
 					}
 				})
 				dispose()

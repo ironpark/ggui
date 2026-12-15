@@ -34,7 +34,7 @@ func newModel(name string, dark bool) model {
 	}
 }
 
-func (m model) replay() { ggui.Add(m.Generation, 1) }
+func (m model) replay() { ggui.RunAction(ggui.AddBy(m.Generation, 1)) }
 
 // cardKey is comparable, as Key requires.
 type cardKey struct {

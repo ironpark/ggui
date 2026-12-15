@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -29,7 +30,7 @@ func AppMenubar(menus []ggui.MenuItem) ggui.Widget {
 // reactive memo or subscription.
 type notReader struct{ r ggui.Readable[bool] }
 
-func (n notReader) Get() bool { return !n.r.Get() }
+func (n notReader) get() bool { return !reactive.Get(n.r) }
 
 // menuEntries turns entries of the app's menu model into immutable MenuEntry values.
 func menuEntries(items []ggui.MenuItem) []MenuEntry {
@@ -41,7 +42,7 @@ func menuEntries(items []ggui.MenuItem) []MenuEntry {
 		case len(m.Items) > 0:
 			sub := Submenu(m.Label, menuEntries(m.Items)...)
 			if m.Enabled != nil {
-				sub = sub.BindDisabled(notReader{m.Enabled})
+				sub = sub.BindDisabled(reactive.Reader(notReader{m.Enabled}.get))
 			}
 			out = append(out, sub)
 		default:
@@ -51,7 +52,7 @@ func menuEntries(items []ggui.MenuItem) []MenuEntry {
 				it = it.Shortcut(ggui.MustChord(item.Chord).Label())
 			}
 			if item.Enabled != nil {
-				it = it.BindDisabled(notReader{item.Enabled})
+				it = it.BindDisabled(reactive.Reader(notReader{item.Enabled}.get))
 			}
 			if item.Checked != nil {
 				it = it.BindChecked(item.Checked)

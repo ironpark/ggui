@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -74,8 +75,8 @@ func TestCheckboxTogglesSignal(t *testing.T) {
 	f := find(t, p, ggui.RoleCheckbox, "label")
 	p.Click(f.Rect.Origin.Add(ggui.Pt(2, 2)))                                          // on the glyph
 	p.Click(ggui.Pt(f.Rect.Origin.X+f.Rect.Size.W-2, f.Rect.Origin.Y+f.Rect.Size.H/2)) // on the label's end
-	if len(changed) != 2 || !changed[0] || changed[1] || ggui.Untrack(on.Get) {
-		t.Fatalf("changed = %v, on = %v", changed, ggui.Untrack(on.Get))
+	if len(changed) != 2 || !changed[0] || changed[1] || reactive.Peek(on) {
+		t.Fatalf("changed = %v, on = %v", changed, reactive.Peek(on))
 	}
 	size := c.Layout(ggui.Loose(ggui.Sz(200, 30)), ggui.Env{})
 	label := widget.Text("label").Layout(ggui.Loose(ggui.Sz(200, 30)), ggui.Env{})
@@ -92,8 +93,8 @@ func TestRadioSelectsValue(t *testing.T) {
 	p := ggui.NewProbe(col, ggui.Sz(100, 60))
 	defer p.Close()
 	p.Tap("B")
-	if ggui.Untrack(choice.Get) != "b" {
-		t.Fatalf("choice = %q, want b", ggui.Untrack(choice.Get))
+	if reactive.Peek(choice) != "b" {
+		t.Fatalf("choice = %q, want b", reactive.Peek(choice))
 	}
 }
 
@@ -104,7 +105,7 @@ func TestSwitchToggles(t *testing.T) {
 	p := ggui.NewProbe(s, ggui.Sz(100, 30))
 	defer p.Close()
 	p.Click(find(t, p, ggui.RoleSwitch, "").Center())
-	if !ggui.Untrack(on.Get) {
+	if !reactive.Peek(on) {
 		t.Fatal("switch did not turn on")
 	}
 	if got := s.Layout(ggui.Loose(ggui.Sz(100, 30)), ggui.Env{}); got != ggui.Sz(32, 18.4) {
@@ -126,22 +127,22 @@ func TestSliderDragsBeyondItsRect(t *testing.T) {
 	defer p.Close()
 	track := find(t, p, ggui.RoleSlider, "")
 	p.Press(onTrack(track, 0.5))
-	if ggui.Untrack(v.Get) != 50 {
-		t.Fatalf("value = %v after pressing mid-track, want 50", ggui.Untrack(v.Get))
+	if reactive.Peek(v) != 50 {
+		t.Fatalf("value = %v after pressing mid-track, want 50", reactive.Peek(v))
 	}
 	p.Move(onTrack(track, 0.73))
-	if ggui.Untrack(v.Get) != 70 {
-		t.Fatalf("value = %v after dragging to 73%%, want 70 with step 10", ggui.Untrack(v.Get))
+	if reactive.Peek(v) != 70 {
+		t.Fatalf("value = %v after dragging to 73%%, want 70 with step 10", reactive.Peek(v))
 	}
 	far := onTrack(track, 5).Add(ggui.Pt(0, 300)) // dragged far outside
 	p.Move(far)
-	if ggui.Untrack(v.Get) != 100 {
-		t.Fatalf("value = %v after dragging past the end, want 100", ggui.Untrack(v.Get))
+	if reactive.Peek(v) != 100 {
+		t.Fatalf("value = %v after dragging past the end, want 100", reactive.Peek(v))
 	}
 	p.Release(far)
 	p.Move(far)
-	if ggui.Untrack(v.Get) != 100 {
-		t.Fatalf("value = %v after release", ggui.Untrack(v.Get))
+	if reactive.Peek(v) != 100 {
+		t.Fatalf("value = %v after release", reactive.Peek(v))
 	}
 }
 
@@ -196,21 +197,21 @@ func TestSwitchKeepsSlidingAcrossRebuild(t *testing.T) {
 	// The switch sits in a subtree that rebuilds when it is flipped, as a
 	// theme toggle does.
 	tree := ggui.Reactive(func() ggui.Widget {
-		on.Get()
+		reactive.Get(on)
 		return ui.Switch(on, "Dark")
 	})
 	p := ggui.NewProbe(tree, ggui.Sz(100, 30))
 	defer p.Close()
 	p.Tap("Dark")
 	p.Frame() // the rebuilt switch adopts the old knob mid-slide
-	if !ggui.Untrack(on.Get) {
+	if !reactive.Peek(on) {
 		t.Fatal("switch did not turn on")
 	}
 	// A second flip right away must start from wherever the knob was,
 	// which is not yet the far end.
 	p.Tap("Dark")
 	p.Frame()
-	if ggui.Untrack(on.Get) {
+	if reactive.Peek(on) {
 		t.Fatal("switch did not turn off")
 	}
 }
@@ -219,7 +220,7 @@ func TestSliderDragSurvivesRebuild(t *testing.T) {
 	t.Parallel()
 	v := ggui.State(0.0)
 	tree := ggui.Reactive(func() ggui.Widget {
-		v.Get() // every change rebuilds the slider
+		reactive.Get(v) // every change rebuilds the slider
 		return ui.Slider(v, 0, 100)
 	})
 	p := ggui.NewProbe(tree, ggui.Sz(116, 20))
@@ -228,8 +229,8 @@ func TestSliderDragSurvivesRebuild(t *testing.T) {
 	p.Press(onTrack(track, 0.2))
 	p.Move(onTrack(track, 0.6))
 	p.Move(onTrack(track, 0.9))
-	if math.Abs(ggui.Untrack(v.Get)-90) > 1e-9 {
-		t.Fatalf("value = %v after dragging through rebuilds, want 90", ggui.Untrack(v.Get))
+	if math.Abs(reactive.Peek(v)-90) > 1e-9 {
+		t.Fatalf("value = %v after dragging through rebuilds, want 90", reactive.Peek(v))
 	}
 }
 
@@ -250,12 +251,12 @@ func TestControlsWorkFromTheKeyboard(t *testing.T) {
 		t.Fatalf("taps = %d after Tab, Enter; want 1", taps)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeySpace)
-	if !ggui.Untrack(on.Get) {
+	if !reactive.Peek(on) {
 		t.Fatal("Space did not toggle the focused checkbox")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyArrowRight, ggui.KeyArrowRight, ggui.KeyArrowLeft)
-	if ggui.Untrack(v.Get) != 55 {
-		t.Fatalf("slider = %v after right, right, left; want 55", ggui.Untrack(v.Get))
+	if reactive.Peek(v) != 55 {
+		t.Fatalf("slider = %v after right, right, left; want 55", reactive.Peek(v))
 	}
 }
 
@@ -265,18 +266,18 @@ func TestSliderKeepsDraggingWhenItMoves(t *testing.T) {
 	// moves the slider itself; capture must follow the widget, not its Rect.
 	v := ggui.State(0.0)
 	tree := widget.Column(
-		ggui.Reactive(func() ggui.Widget { return widget.EmptyBox().Size(10, 10+v.Get()) }),
+		ggui.Reactive(func() ggui.Widget { return widget.EmptyBox().Size(10, 10+reactive.Get(v)) }),
 		ui.Slider(v, 0, 100),
 	)
 	p := ggui.NewProbe(tree, ggui.Sz(216, 300))
 	defer p.Close()
 	track := find(t, p, ggui.RoleSlider, "")
 	p.Press(onTrack(track, 0.1))
-	first := ggui.Untrack(v.Get)
+	first := reactive.Peek(v)
 	p.Move(onTrack(track, 0.5))
 	p.Move(onTrack(track, 0.75))
-	if ggui.Untrack(v.Get) <= first+40 {
-		t.Fatalf("value %v after dragging to the right from %v: the moved slider lost the drag", ggui.Untrack(v.Get), first)
+	if reactive.Peek(v) <= first+40 {
+		t.Fatalf("value %v after dragging to the right from %v: the moved slider lost the drag", reactive.Peek(v), first)
 	}
 }
 
@@ -302,23 +303,23 @@ func TestSelectOpensPicksAndClosesWithPointerAndKeys(t *testing.T) {
 		t.Fatalf("%d options found, want 3", len(opts))
 	}
 	p.Tap("c")
-	if ggui.Untrack(v.Get) != "c" || changes != 1 || sel.Popup().IsOpen() {
-		t.Fatalf("value %q changes %d open %v after clicking the third row", ggui.Untrack(v.Get), changes, sel.Popup().IsOpen())
+	if reactive.Peek(v) != "c" || changes != 1 || sel.Popup().IsOpen() {
+		t.Fatalf("value %q changes %d open %v after clicking the third row", reactive.Peek(v), changes, sel.Popup().IsOpen())
 	}
 	// Keyboard: focus is on the field; Down while closed opens the list on
 	// the value and leaves it alone, and Down from the last option stays
 	// there: the list does not wrap.
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown)
-	if ggui.Untrack(v.Get) != "c" || !sel.Popup().IsOpen() {
-		t.Fatalf("Down on the closed field gave %q open %v; want c and open", ggui.Untrack(v.Get), sel.Popup().IsOpen())
+	if reactive.Peek(v) != "c" || !sel.Popup().IsOpen() {
+		t.Fatalf("Down on the closed field gave %q open %v; want c and open", reactive.Peek(v), sel.Popup().IsOpen())
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
-	if ggui.Untrack(v.Get) != "c" || sel.Popup().IsOpen() {
-		t.Fatalf("Down from the last option gave %q open %v, want c and closed", ggui.Untrack(v.Get), sel.Popup().IsOpen())
+	if reactive.Peek(v) != "c" || sel.Popup().IsOpen() {
+		t.Fatalf("Down from the last option gave %q open %v, want c and closed", reactive.Peek(v), sel.Popup().IsOpen())
 	}
 	p.Type(ggui.Mods{}, ggui.KeySpace, ggui.KeyHome, ggui.KeyArrowUp, ggui.KeyArrowDown, ggui.KeyEnter)
-	if ggui.Untrack(v.Get) != "b" || sel.Popup().IsOpen() {
-		t.Fatalf("Space, Down, Enter gave %q open %v; want b and closed", ggui.Untrack(v.Get), sel.Popup().IsOpen())
+	if reactive.Peek(v) != "b" || sel.Popup().IsOpen() {
+		t.Fatalf("Space, Down, Enter gave %q open %v; want b and closed", reactive.Peek(v), sel.Popup().IsOpen())
 	}
 	p.Type(ggui.Mods{}, ggui.KeySpace)
 	size := p.Frame()
@@ -369,8 +370,8 @@ func TestTabsSwitchByClickAndKeys(t *testing.T) {
 		t.Fatalf("first page %+v second %+v; want only the first painted", a, b)
 	}
 	p.Tap("Two")
-	if ggui.Untrack(sel.Get) != 1 {
-		t.Fatalf("selected %d after clicking the second label", ggui.Untrack(sel.Get))
+	if reactive.Peek(sel) != 1 {
+		t.Fatalf("selected %d after clicking the second label", reactive.Peek(sel))
 	}
 	a = ggui.Rect{}
 	p.Frame()
@@ -378,12 +379,12 @@ func TestTabsSwitchByClickAndKeys(t *testing.T) {
 		t.Fatal("second page not shown alone after the switch")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight)
-	if ggui.Untrack(sel.Get) != 0 {
-		t.Fatalf("Right wrapped to %d, want 0", ggui.Untrack(sel.Get))
+	if reactive.Peek(sel) != 0 {
+		t.Fatalf("Right wrapped to %d, want 0", reactive.Peek(sel))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnd)
-	if ggui.Untrack(sel.Get) != 1 {
-		t.Fatalf("End went to %d, want 1", ggui.Untrack(sel.Get))
+	if reactive.Peek(sel) != 1 {
+		t.Fatalf("End went to %d, want 1", reactive.Peek(sel))
 	}
 }
 
@@ -400,7 +401,7 @@ func TestCollapsibleTogglesAndHidesContent(t *testing.T) {
 		t.Fatal("content painted while closed")
 	}
 	p.Tap("Details")
-	if !ggui.Untrack(open.Get) {
+	if !reactive.Peek(open) {
 		t.Fatal("click on the header did not open")
 	}
 	p.Frame()
@@ -410,7 +411,7 @@ func TestCollapsibleTogglesAndHidesContent(t *testing.T) {
 		t.Fatalf("content %+v, height %v -> %v; want content shown below the header", body, closed.H, opened.H)
 	}
 	p.Type(ggui.Mods{}, ggui.KeySpace)
-	if ggui.Untrack(open.Get) {
+	if reactive.Peek(open) {
 		t.Fatal("Space did not close")
 	}
 }
@@ -442,16 +443,16 @@ func TestSwitchKnobEasesOnTheClock(t *testing.T) {
 	on := ggui.State(false)
 	// Rebuilt on every flip: the knob's motion must live in the Canvas,
 	// not the widget.
-	tree := ggui.Reactive(func() ggui.Widget { on.Get(); return ui.Switch(on, "Dark") })
+	tree := ggui.Reactive(func() ggui.Widget { reactive.Get(on); return ui.Switch(on, "Dark") })
 	p := ggui.NewProbe(tree, ggui.Sz(100, 30))
 	defer p.Close()
 	p.Tap("Dark")
-	if !ggui.Untrack(on.Get) {
+	if !reactive.Peek(on) {
 		t.Fatal("switch did not turn on")
 	}
 	p.Advance(50 * time.Millisecond)
 	p.Tap("Dark") // flips back from mid-slide
-	if ggui.Untrack(on.Get) {
+	if reactive.Peek(on) {
 		t.Fatal("switch did not turn off")
 	}
 }
@@ -486,8 +487,8 @@ func TestDisabledTextFieldTakesNoInput(t *testing.T) {
 	size := p.Frame()
 	p.Click(ggui.Pt(size.W/2, size.H/2))
 	p.Text("x")
-	if ggui.Untrack(v.Get) != "" || p.Focused() {
-		t.Fatalf("value %q focused %v after clicking and typing into a disabled field", ggui.Untrack(v.Get), p.Focused())
+	if reactive.Peek(v) != "" || p.Focused() {
+		t.Fatalf("value %q focused %v after clicking and typing into a disabled field", reactive.Peek(v), p.Focused())
 	}
 	if p.Cursor() != ggui.CursorShapeDefault {
 		t.Fatalf("cursor = %v over a disabled field, want default", p.Cursor())
@@ -516,8 +517,8 @@ func TestRadiosSelectAndReport(t *testing.T) {
 	p := ggui.NewProbe(g, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Tap("c")
-	if ggui.Untrack(sel.Get) != "c" || got != "c" {
-		t.Fatalf("selected %q reported %q after clicking the last radio, want c", ggui.Untrack(sel.Get), got)
+	if reactive.Peek(sel) != "c" || got != "c" {
+		t.Fatalf("selected %q reported %q after clicking the last radio, want c", reactive.Peek(sel), got)
 	}
 	if radios := p.FindAll(ggui.RoleRadio); len(radios) != 3 {
 		t.Fatalf("%d radios found, want 3", len(radios))
@@ -530,18 +531,18 @@ func TestDialogKeyboardFlow(t *testing.T) {
 	deleted := false
 	tree := ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(open, ui.Dialog("Confirm", widget.Row(
-			ui.Button("Delete", func(ggui.UI) { deleted = true; open.Set(false) }),
-			ui.Button("Cancel", func(ggui.UI) { open.Set(false) }).Outline(),
+			ui.Button("Delete", func(ggui.UI) { deleted = true; reactive.Set(open, false) }),
+			ui.Button("Cancel", func(ggui.UI) { reactive.Set(open, false) }).Outline(),
 		)).CloseButton(false))
 		return widget.Column(
-			ui.Button("Open", func(ggui.UI) { open.Set(true) }),
+			ui.Button("Open", func(ggui.UI) { reactive.Set(open, true) }),
 			ui.Button("Other", nil),
 		)
 	})
 	p := ggui.NewProbe(tree, ggui.Sz(400, 300))
 	defer p.Close()
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyEnter) // focus Open, press it
-	if !ggui.Untrack(open.Get) {
+	if !reactive.Peek(open) {
 		t.Fatal("Enter on the focused button did not open the dialog")
 	}
 	dialog := find(t, p, ggui.RoleDialog, "Confirm")
@@ -551,23 +552,23 @@ func TestDialogKeyboardFlow(t *testing.T) {
 	// Focus moved to the first button inside; Tab cycles inside the dialog
 	// and never reaches Other.
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyTab, ggui.KeyEnter)
-	if !deleted || ggui.Untrack(open.Get) {
-		t.Fatalf("deleted %v open %v after Tab, Tab, Enter; want Delete pressed", deleted, ggui.Untrack(open.Get))
+	if !deleted || reactive.Peek(open) {
+		t.Fatalf("deleted %v open %v after Tab, Tab, Enter; want Delete pressed", deleted, reactive.Peek(open))
 	}
 	// Focus returned to the opener.
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if !ggui.Untrack(open.Get) {
+	if !reactive.Peek(open) {
 		t.Fatal("focus did not return to the opener when the dialog closed")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
-	if ggui.Untrack(open.Get) {
+	if reactive.Peek(open) {
 		t.Fatal("Escape did not close the dialog")
 	}
-	open.Set(true)
+	reactive.Set(open, true)
 	p.Frame()
 	size := p.Frame()
 	p.Click(ggui.Pt(size.W-5, size.H-5)) // on the scrim
-	if ggui.Untrack(open.Get) {
+	if reactive.Peek(open) {
 		t.Fatal("a click on the scrim did not close the dialog")
 	}
 }
@@ -584,7 +585,7 @@ func TestFieldNamesAndReportsErrors(t *testing.T) {
 	}
 	loose := ggui.Loose(ggui.Sz(300, 300))
 	plain := f.Layout(loose, ggui.Env{})
-	errText.Set("Required")
+	reactive.Set(errText, "Required")
 	withErr := f.Layout(loose, ggui.Env{})
 	if withErr.H <= plain.H {
 		t.Fatalf("height %v with an error, %v with help; the error is shown under the help, not in its place", withErr.H, plain.H)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestStackOverDoesNotInflateBase(t *testing.T) {
@@ -361,10 +362,10 @@ func TestNonModalPopupEscapePrecedence(t *testing.T) {
 			paint := func(dst *ggui.Canvas) {
 				dst.Paint(col, r)
 			}
-			if ggui.Untrack(modalOpen.Get) {
+			if reactive.Peek(modalOpen) {
 				dst.FocusTrap("dialog", func() {
 					events = append(events, "dialog")
-					modalOpen.Set(false)
+					reactive.Set(modalOpen, false)
 				}, paint)
 				return
 			}
@@ -432,7 +433,7 @@ func TestWrappersAutoFocusShortcutFadeEdgesSemantics(t *testing.T) {
 		}
 
 		// Enabling AutoFocus focuses "first" on the next paint.
-		disabled.Set(false)
+		reactive.Set(disabled, false)
 		pr.Frame()
 		if focused != "first" {
 			t.Fatalf("after enabling AutoFocus, focused = %q, want first", focused)
@@ -443,9 +444,9 @@ func TestWrappersAutoFocusShortcutFadeEdgesSemantics(t *testing.T) {
 		if focused != "second" {
 			t.Fatalf("after Tab, focused = %q, want second", focused)
 		}
-		tick.Set(1)
+		reactive.Set(tick, 1)
 		pr.Frame()
-		tick.Set(2)
+		reactive.Set(tick, 2)
 		pr.Frame()
 		if focused != "second" {
 			t.Fatalf("rebuild stole focus back to %q, want second", focused)
@@ -473,7 +474,7 @@ func TestWrappersAutoFocusShortcutFadeEdgesSemantics(t *testing.T) {
 			t.Fatalf("saves=%d cancels=%d, want 1, 1", saves, cancels)
 		}
 
-		shown.Set(false)
+		reactive.Set(shown, false)
 		pr.Frame()
 		pr.Key("ctrl+s")
 		pr.Key("escape")
@@ -536,13 +537,13 @@ func TestWrappersAutoFocusShortcutFadeEdgesSemantics(t *testing.T) {
 		if !strings.Contains(tree, "Primary nav") || !strings.Contains(tree, "Home") {
 			t.Fatalf("Semantics tree missing bound name or child:\n%s", tree)
 		}
-		label.Set("Updated nav")
+		reactive.Set(label, "Updated nav")
 		if got := pr.Semantics().String(); !strings.Contains(got, "Updated nav") {
 			t.Fatalf("Semantics did not follow BindName:\n%s", got)
 		}
 		// Literal Name detaches BindName per api-conventions.md.
 		sw.Name("Static nav")
-		label.Set("Ignored")
+		reactive.Set(label, "Ignored")
 		if got := pr.Semantics().String(); !strings.Contains(got, "Static nav") || strings.Contains(got, "Ignored") {
 			t.Fatalf("Name did not detach BindName:\n%s", got)
 		}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chat"
 	"github.com/ironpark/ggui/ui/icons"
@@ -38,7 +39,7 @@ func TestAttachmentIndependentActionsAndStates(t *testing.T) {
 		t.Fatal("action not independently focusable")
 	}
 	for _, s := range []chat.AttachmentState{chat.AttachmentIdle, chat.AttachmentUploading, chat.AttachmentProcessing, chat.AttachmentError, chat.AttachmentDone} {
-		state.Set(s)
+		reactive.Set(state, s)
 		n := node(t, p.Semantics(), ggui.RoleGroup, "report.pdf")
 		if n.Description != string(s) {
 			t.Fatal(n)
@@ -46,7 +47,7 @@ func TestAttachmentIndependentActionsAndStates(t *testing.T) {
 		node(t, p.Semantics(), ggui.RoleText, "PDF · 2.4 MB")
 	}
 	file.State(chat.AttachmentDone)
-	state.Set(chat.AttachmentError)
+	reactive.Set(state, chat.AttachmentError)
 	if node(t, p.Semantics(), ggui.RoleGroup, "report.pdf").Description != "done" {
 		t.Fatal("State did not replace reader")
 	}
@@ -154,21 +155,21 @@ func TestMessageScrollerOpeningFollowingAndReaderIntent(t *testing.T) {
 	if s.Position() != 330 {
 		t.Fatal("opening end", s.Position())
 	}
-	rows.Set(transcript(7))
+	reactive.Set(rows, transcript(7))
 	p.Frame()
 	if s.Position() != 420 {
 		t.Fatal("not following appended output", s.Position())
 	}
 	p.Scroll(ggui.Pt(10, 100), ggui.Pt(0, 4))
 	held := s.Position()
-	rows.Set(transcript(8))
+	reactive.Set(rows, transcript(8))
 	p.Frame()
 	if s.Position() != held {
 		t.Fatal("scrolling away must stop following")
 	}
 	s.ScrollToEnd()
 	p.Frame()
-	rows.Set(transcript(9))
+	reactive.Set(rows, transcript(9))
 	p.Frame()
 	if s.Position() != 600 {
 		t.Fatal("explicit end did not resume following", s.Position())
@@ -176,13 +177,13 @@ func TestMessageScrollerOpeningFollowingAndReaderIntent(t *testing.T) {
 	// A click on a descendant must pause following, even when it consumes input.
 	data := transcript(9)
 	data[8].Content = ui.Button("Select text action", func(ggui.UI) {})
-	rows.Set(data)
+	reactive.Set(rows, data)
 	p.Frame()
 	s.ScrollToEnd()
 	p.Frame()
 	p.Tap("Select text action")
 	held = s.Position()
-	rows.Set(append(data, transcript(10)[9]))
+	reactive.Set(rows, append(data, transcript(10)[9]))
 	p.Frame()
 	if s.Position() != held {
 		t.Fatal("descendant interaction did not pause")
@@ -198,8 +199,8 @@ func TestMessageScrollerHistoryAnchorsAndRestore(t *testing.T) {
 	s.ScrollToMessage("2", chat.ScrollAlignStart)
 	p.Frame()
 	saved := s.Save()
-	data := append([]chat.MessageEntry{{ID: "older", Content: widget.EmptyBox().Height(100)}}, ggui.Untrack(rows.Get)...)
-	rows.Set(data)
+	data := append([]chat.MessageEntry{{ID: "older", Content: widget.EmptyBox().Height(100)}}, reactive.Peek(rows)...)
+	reactive.Set(rows, data)
 	p.Frame()
 	if got := s.Save(); got.MessageID != saved.MessageID || got.Offset != saved.Offset {
 		t.Fatal("prepend shifted reading position", got, saved)
@@ -212,7 +213,7 @@ func TestMessageScrollerHistoryAnchorsAndRestore(t *testing.T) {
 		t.Fatal("restore lost row")
 	}
 	data = append(data, chat.MessageEntry{ID: "turn", Content: widget.Box(widget.Text("new turn")).Height(40), Anchor: true})
-	rows.Set(data)
+	reactive.Set(rows, data)
 	p.Frame()
 	v := s.Visibility()
 	if v.CurrentAnchorID != "turn" {
@@ -220,7 +221,7 @@ func TestMessageScrollerHistoryAnchorsAndRestore(t *testing.T) {
 	}
 	s.ScrollToMessage("missing", chat.ScrollAlignCenter)
 	data = append(data, chat.MessageEntry{ID: "missing", Content: widget.EmptyBox().Height(60)})
-	rows.Set(data)
+	reactive.Set(rows, data)
 	p.Frame()
 	if !slicesContains(s.Visibility().VisibleMessageIDs, "missing") {
 		t.Fatal("queued jump not resolved")
@@ -278,7 +279,7 @@ func TestQuestionnaireValidationSkipSubmissionAndReset(t *testing.T) {
 	}
 	q.Reset()
 	p.Frame()
-	if len(ggui.Untrack(answers.Get)) != 0 || q.Error("three") != "" {
+	if len(reactive.Peek(answers)) != 0 || q.Error("three") != "" {
 		t.Fatal("reset did not restore initial state")
 	}
 	if current, total := q.Progress(); current != 1 || total != 3 {
@@ -295,17 +296,17 @@ func TestQuestionnaireKeyboardMultipleControlledAndDisabled(t *testing.T) {
 	defer p.Close()
 	p.Tap("B")
 	p.Type(ggui.Mods{}, ggui.KeyDigit2)
-	if len(ggui.Untrack(answers.Get)["multi"].Values) != 2 {
-		t.Fatal("multiple shortcut must skip disabled choices", ggui.Untrack(answers.Get))
+	if len(reactive.Peek(answers)["multi"].Values) != 2 {
+		t.Fatal("multiple shortcut must skip disabled choices", reactive.Peek(answers))
 	}
 	p.Tap("Submit")
 	p.Frame()
-	if ggui.Untrack(active.Get) != "single" {
+	if reactive.Peek(active) != "single" {
 		t.Fatal("submit did not return to first invalid step")
 	}
 	p.Tap("A")
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if ggui.Untrack(active.Get) != "multi" {
+	if reactive.Peek(active) != "multi" {
 		t.Fatal("Enter did not continue")
 	}
 	q.SetError("multi", "Choose fewer options")
@@ -338,7 +339,7 @@ func TestQuestionnaireFreeformDefaultsAndExternalErrors(t *testing.T) {
 	p.Tap("Custom")
 	p.Clipboard().Write("Custom answer")
 	p.Key("cmd+v")
-	if a := ggui.Untrack(answers.Get)["one"]; len(a.Values) != 0 || a.Text != "Custom answer" {
+	if a := reactive.Peek(answers)["one"]; len(a.Values) != 0 || a.Text != "Custom answer" {
 		t.Fatal("single freeform did not replace fixed choice", a)
 	}
 	p.Key("cmd+enter")
@@ -347,7 +348,7 @@ func TestQuestionnaireFreeformDefaultsAndExternalErrors(t *testing.T) {
 	}
 	q.Reset()
 	p.Frame()
-	if a := ggui.Untrack(answers.Get)["one"]; len(a.Values) != 1 || a.Values[0] != "a" || a.Text != "" {
+	if a := reactive.Peek(answers)["one"]; len(a.Values) != 1 || a.Values[0] != "a" || a.Text != "" {
 		t.Fatal("default answer not restored", a)
 	}
 }
@@ -360,7 +361,7 @@ func TestMessageScrollerNoImplicitFollowAndReducedMotion(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	old := s.Position()
-	rows.Set(transcript(7))
+	reactive.Set(rows, transcript(7))
 	p.Frame()
 	if s.Position() != old {
 		t.Fatal("default must not auto-follow")
@@ -372,7 +373,7 @@ func TestMessageScrollerNoImplicitFollowAndReducedMotion(t *testing.T) {
 	}
 	s.ScrollToMessage("future", chat.ScrollAlignStart)
 	s.ScrollToEnd()
-	rows.Set(append(transcript(7), chat.MessageEntry{ID: "future", Content: widget.EmptyBox().Height(40)}))
+	reactive.Set(rows, append(transcript(7), chat.MessageEntry{ID: "future", Content: widget.EmptyBox().Height(40)}))
 	p.Frame()
 	// The later edge command must cancel a pending missing-message command.
 	if s.Position() != 420 {
@@ -392,7 +393,7 @@ func TestMessageScrollerRestoreReplacesQueuedJump(t *testing.T) {
 	saved := s.Save()
 	s.ScrollToMessage("future", chat.ScrollAlignStart)
 	s.Restore(saved)
-	rows.Set(append(transcript(8), chat.MessageEntry{ID: "future", Content: widget.EmptyBox().Height(40)}))
+	reactive.Set(rows, append(transcript(8), chat.MessageEntry{ID: "future", Content: widget.EmptyBox().Height(40)}))
 	p.Frame()
 	if s.Position() != 0 {
 		t.Fatal("queued jump overrode restored position", s.Position())
@@ -470,7 +471,7 @@ func TestChatWidgetsFollowStringsLocalization(t *testing.T) {
 	node(t, tree, ggui.RoleText, "질문 없음")
 	node(t, tree, ggui.RoleText, "활성화된 질문이 없습니다.")
 
-	lang.Set(ui.DefaultStrings())
+	reactive.Set(lang, ui.DefaultStrings())
 	p.Frame()
 	tree = p.Semantics()
 	node(t, tree, ggui.RoleText, "No questions")
@@ -488,7 +489,7 @@ func TestChatIdentityAndNilBindingRejection(t *testing.T) {
 	p := ggui.NewProbe(widget.Column(b, ag, ms, q), ggui.Sz(400, 500))
 	defer p.Close()
 	p.Frame()
-	name.Set("Second")
+	reactive.Set(name, "Second")
 	p.Frame()
 	node(t, p.Semantics(), ggui.RoleButton, "Second")
 

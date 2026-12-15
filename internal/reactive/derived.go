@@ -5,7 +5,7 @@ package reactive
 // upstream subscriptions, and when the last subscriber unsubscribes it detaches
 // automatically.
 func (s *StateValue[T]) Map[U any](fn func(T) U) *DerivedValue[U] {
-	return Derived(func() U { return fn(s.Get()) })
+	return Derived(func() U { return fn(Get(s)) })
 }
 
 type depVer struct {
@@ -17,7 +17,6 @@ type depVer struct {
 // read and an input changed, and detaches upstream subscriptions whenever it
 // has zero active subscribers.
 type DerivedValue[T any] struct {
-	SourceSeal
 	sig       *StateValue[T]
 	eff       *Computation
 	fn        func() T
@@ -25,7 +24,7 @@ type DerivedValue[T any] struct {
 	computed  bool
 	connected bool
 
-	getIn        func(ctx any) T
+	route        func(ctx any) T
 	onWithEqual  func(func(T, T) bool)
 	onDispose    func()
 	onDisconnect func()
@@ -38,18 +37,18 @@ func HasListener() bool {
 }
 
 // SetContextHooks attaches optional context-aware routing hooks to m.
-func (m *DerivedValue[T]) SetContextHooks(
+func SetContextHooks[T any](m *DerivedValue[T],
 	getIn func(ctx any) T,
 	onWithEqual func(func(T, T) bool),
 	onDispose func(),
 ) {
-	m.getIn = getIn
+	m.route = getIn
 	m.onWithEqual = onWithEqual
 	m.onDispose = onDispose
 }
 
 // SetOnDisconnect registers fn to run whenever m detaches on 0 subscribers.
-func (m *DerivedValue[T]) SetOnDisconnect(fn func()) {
+func SetOnDisconnect[T any](m *DerivedValue[T], fn func()) {
 	m.onDisconnect = fn
 }
 
@@ -174,43 +173,35 @@ func (m *DerivedValue[T]) WithEqual(eq func(T, T) bool) *DerivedValue[T] {
 
 // Map derives a value from any reactive source.
 func Map[T, U any](r Readable[T], fn func(T) U) *DerivedValue[U] {
-	return Derived(func() U { return fn(r.Get()) })
+	return Derived(func() U { return fn(Get(r)) })
 }
 
 // Combine derives a value from two reactive sources.
 func Combine[A, B, C any](a Readable[A], b Readable[B], fn func(A, B) C) *DerivedValue[C] {
-	return Derived(func() C { return fn(a.Get(), b.Get()) })
+	return Derived(func() C { return fn(Get(a), Get(b)) })
 }
 
 // GetPrimary evaluates m directly without invoking any context routing hook.
-func (m *DerivedValue[T]) GetPrimary() T {
+func GetPrimary[T any](m *DerivedValue[T]) T { return m.primary(peekCurrent()) }
+func (m *DerivedValue[T]) primary(sc *Scope) T {
 	m.sig.checkThread("DerivedValue.Get")
-	sc := peekCurrent()
 	m.ensureFresh((sc != nil && sc.listener != nil) || m.connected)
-	return m.sig.Get()
+	return m.sig.getIn(sc)
 }
-
-// Get returns the memoized value and subscribes the running Effect, if any.
-func (m *DerivedValue[T]) Get() T {
-	if m.getIn != nil {
-		return m.getIn(nil)
+func (m *DerivedValue[T]) getIn(sc *Scope) T {
+	if m.route != nil {
+		return m.route(nil)
 	}
-	return m.GetPrimary()
+	return m.primary(sc)
 }
-
-// GetIn evaluates m in an optional caller-supplied context.
-func (m *DerivedValue[T]) GetIn(ctx any) T {
-	if m.getIn != nil {
-		return m.getIn(ctx)
+func (m *DerivedValue[T]) readContext(ctx any) T {
+	if m.route != nil {
+		return m.route(ctx)
 	}
-	return m.GetPrimary()
+	return m.primary(peekCurrent())
 }
-
-// GetAny returns the value as any and subscribes, for Sprintf.
-func (m *DerivedValue[T]) GetAny() any { return m.Get() }
-
-// GetAnyIn evaluates m in an optional caller-supplied context and returns it as any.
-func (m *DerivedValue[T]) GetAnyIn(ctx any) any { return m.GetIn(ctx) }
+func (m *DerivedValue[T]) getAnyIn(sc *Scope) any     { return m.getIn(sc) }
+func (m *DerivedValue[T]) readAnyContext(ctx any) any { return m.readContext(ctx) }
 
 // Dispose detaches m from upstream sources. Readers keep seeing the last computed value.
 func (m *DerivedValue[T]) Dispose() {
@@ -226,5 +217,5 @@ func (m *DerivedValue[T]) Dispose() {
 
 // Map chains another derivation onto m.
 func (m *DerivedValue[T]) Map[U any](fn func(T) U) *DerivedValue[U] {
-	return Derived(func() U { return fn(m.Get()) })
+	return Derived(func() U { return fn(Get(m)) })
 }

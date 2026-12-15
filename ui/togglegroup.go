@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -127,7 +128,7 @@ func (g *ToggleGroupWidget[T]) chosen(i int) bool {
 		return false
 	}
 	if g.multiple != nil {
-		return slices.Contains(ggui.Untrack(g.multiple.Get), g.options[i])
+		return slices.Contains(reactive.Peek(g.multiple), g.options[i])
 	}
 	return i == g.chosenIndex()
 }
@@ -318,7 +319,7 @@ func (g *ToggleGroupWidget[T]) chosenIndex() int {
 	if g.multiple != nil {
 		return -1
 	}
-	cur := ggui.Untrack(g.value.Get)
+	cur := reactive.Peek(g.value)
 	for i, o := range g.options {
 		if o == cur {
 			return i
@@ -331,9 +332,9 @@ func (g *ToggleGroupWidget[T]) pick(i int) {
 	if i >= 0 && i < len(g.options) && !g.inter.IsInert() {
 		g.active = i
 		if g.multiple != nil {
-			current := ggui.Untrack(g.multiple.Get)
+			current := reactive.Peek(g.multiple)
 			next := withValue(current, g.options[i], !slices.Contains(current, g.options[i]))
-			g.multiple.Set(next)
+			reactive.Set(g.multiple, next)
 			if g.onMultipleChange != nil {
 				g.onMultipleChange(slices.Clone(next))
 			}

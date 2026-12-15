@@ -5,6 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func assertPanicsPhase1(t *testing.T, name string, fn func()) {
@@ -100,14 +102,14 @@ func TestPhase1BuildWatchUntrackedCleanupAndPortLifetime(t *testing.T) {
 	}
 
 	// Changing untracked must not re-run Watch.
-	untracked.Set(20)
+	reactive.Set(untracked, 20)
 	p.Frame()
 	if watchCalls != 1 || cleanups != 0 {
 		t.Fatalf("after untracked change: watchCalls=%d cleanups=%d, want 1 and 0", watchCalls, cleanups)
 	}
 
 	// Changing tracked cleans up previous run and invokes Watch again.
-	tracked.Set(2)
+	reactive.Set(tracked, 2)
 	p.Frame()
 	if watchCalls != 2 || cleanups != 1 {
 		t.Fatalf("after tracked change: watchCalls=%d cleanups=%d, want 2 and 1", watchCalls, cleanups)
@@ -121,12 +123,12 @@ func TestPhase1BuildWatchUntrackedCleanupAndPortLifetime(t *testing.T) {
 		t.Fatal("Port.Post returned false while mounted")
 	}
 	p.Frame()
-	if portRan != 1 || Peek(tracked) != 3 || watchCalls != 3 || cleanups != 2 {
-		t.Fatalf("after Port.Post: portRan=%d tracked=%d watchCalls=%d cleanups=%d", portRan, Peek(tracked), watchCalls, cleanups)
+	if portRan != 1 || reactive.Peek(tracked) != 3 || watchCalls != 3 || cleanups != 2 {
+		t.Fatalf("after Port.Post: portRan=%d tracked=%d watchCalls=%d cleanups=%d", portRan, reactive.Peek(tracked), watchCalls, cleanups)
 	}
 
 	// Unmounting runs final Watch cleanup and makes mount Port reject posts.
-	show.Set(false)
+	reactive.Set(show, false)
 	p.Frame()
 	if cleanups != 3 {
 		t.Fatalf("after unmount cleanups=%d, want 3", cleanups)
@@ -166,8 +168,8 @@ func TestPhase1UIActionHelpersAndStoreValueEdit(t *testing.T) {
 	}
 	p.Frame()
 
-	if Peek(n) != 15 || !Peek(flag) || Peek(sel) != 12 || st.Model().Count != 12 {
-		t.Fatalf("got n=%d flag=%v sel=%d model=%d; want 15, true, 12, 12", Peek(n), Peek(flag), Peek(sel), st.Model().Count)
+	if reactive.Peek(n) != 15 || !reactive.Peek(flag) || reactive.Peek(sel) != 12 || st.Model().Count != 12 {
+		t.Fatalf("got n=%d flag=%v sel=%d model=%d; want 15, true, 12, 12", reactive.Peek(n), reactive.Peek(flag), reactive.Peek(sel), st.Model().Count)
 	}
 }
 
@@ -200,7 +202,7 @@ func TestPhase1AsyncCancelsOnUnmountAndSuppressesDone(t *testing.T) {
 	p.Frame()
 
 	<-started
-	show.Set(false)
+	reactive.Set(show, false)
 	p.Frame()
 
 	select {
@@ -214,7 +216,7 @@ func TestPhase1AsyncCancelsOnUnmountAndSuppressesDone(t *testing.T) {
 	}
 }
 
-func TestPhase1TopLevelAsyncCancelsOnCleanupAndOwnerDispose(t *testing.T) {
+func TestPhase1ComponentAsyncCancelsOnCleanupAndOwnerDispose(t *testing.T) {
 	t.Parallel()
 
 	show := State(true)
@@ -225,13 +227,13 @@ func TestPhase1TopLevelAsyncCancelsOnCleanupAndOwnerDispose(t *testing.T) {
 	p := ProbeBuilder(func() Widget {
 		return If(show, func() Widget {
 			return Component(func(Build) Widget {
-				Async(func(ctx context.Context) (int, error) {
-					close(started)
-					<-ctx.Done()
-					close(cancelled)
-					return 1, ctx.Err()
-				}, func(int, error) {
-					doneCalls.Add(1)
+				RunAction(func(u UI) {
+					u.Async(0, func(ctx context.Context, _ int) (int, error) {
+						close(started)
+						<-ctx.Done()
+						close(cancelled)
+						return 1, ctx.Err()
+					}, func(UI, int, error) { doneCalls.Add(1) })
 				})
 				return sized(10, 10)
 			})
@@ -241,13 +243,13 @@ func TestPhase1TopLevelAsyncCancelsOnCleanupAndOwnerDispose(t *testing.T) {
 	p.Frame()
 
 	<-started
-	show.Set(false)
+	reactive.Set(show, false)
 	p.Frame()
 
 	select {
 	case <-cancelled:
 	case <-time.After(2 * time.Second):
-		t.Fatal("ggui.Async context was not cancelled on owner unmount")
+		t.Fatal("UI.Async context was not cancelled on owner unmount")
 	}
 	p.Frame()
 	if doneCalls.Load() != 0 {
@@ -273,7 +275,7 @@ func TestPhase1NewLiftComparabilityAndEnvSubtreeIsolation(t *testing.T) {
 
 	// Zero-value Lifted must panic on read and fail ValidateFormatArgs.
 	var zeroLifted Lifted[string, string]
-	assertPanicsPhase1(t, "zero Lifted.Get", func() { _ = zeroLifted.Get() })
+	assertPanicsPhase1(t, "zero Lifted.Get", func() { _ = reactive.Get(zeroLifted) })
 	assertPanicsPhase1(t, "Sprintf zero Lifted", func() { _ = Sprintf("%s", zeroLifted) })
 
 	// Reading the exact same Lifted source under two sibling Provide subtrees
@@ -307,11 +309,11 @@ func TestPhase1RemountAndTweenFloat64AndSprintfValidation(t *testing.T) {
 
 	// Tween(0, d) infers float64 cleanly without truncating intermediate values.
 	var tw *TweenValue[float64] = Tween(0, time.Second).Easing(EaseLinear)
-	tw.Set(1.0)
+	reactive.Set(tw, 1.0)
 	t0 := time.Unix(0, 0)
 	tw.resolveWorld().anims.step(t0)
 	tw.resolveWorld().anims.step(t0.Add(500 * time.Millisecond))
-	if got := Peek(tw); got != 0.5 {
+	if got := reactive.Peek(tw); got != 0.5 {
 		t.Fatalf("Tween(0, 1s) at 500ms = %v, want 0.5", got)
 	}
 	tw.Jump(0)
@@ -345,7 +347,7 @@ func TestPhase1RemountBRebuildsOnKeyChange(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	key.Set("b")
+	reactive.Set(key, "b")
 	p.Frame()
 	p.Close()
 

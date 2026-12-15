@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -159,7 +160,7 @@ func (s *RangeSliderWidget) effectiveGap(n int) float64 {
 }
 
 func (s *RangeSliderWidget) values() []float64 {
-	vs := slices.Clone(ggui.Untrack(s.value.Get))
+	vs := slices.Clone(reactive.Peek(s.value))
 	gap := s.effectiveGap(len(vs))
 	for i, v := range vs {
 		lo := s.min
@@ -202,10 +203,10 @@ func (s *RangeSliderWidget) set(i int, v float64) {
 		}
 	}
 	vs[i] = clamp(v, lo, hi)
-	if slices.Equal(vs, ggui.Untrack(s.value.Get)) {
+	if slices.Equal(vs, reactive.Peek(s.value)) {
 		return
 	}
-	s.value.Set(slices.Clone(vs))
+	reactive.Set(s.value, slices.Clone(vs))
 	ggui.Invalidate(s.env)
 	if s.onChange != nil {
 		s.onChange(slices.Clone(vs))
@@ -214,7 +215,7 @@ func (s *RangeSliderWidget) set(i int, v float64) {
 
 func (s *RangeSliderWidget) commit() {
 	if s.onCommit != nil {
-		s.onCommit(slices.Clone(ggui.Untrack(s.value.Get)))
+		s.onCommit(slices.Clone(reactive.Peek(s.value)))
 	}
 }
 
@@ -231,7 +232,7 @@ func (s *RangeSliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.env, s.theme = env, theme.Of(env)
 	s.rtl = env.Direction() == ggui.DirRTL
 	s.fieldInvalid, _ = env.Get(fieldInvalid)
-	n := len(s.value.Get())
+	n := len(reactive.Get(s.value))
 	for len(s.thumbs) < n {
 		h := &rangeSliderThumb{owner: s, index: len(s.thumbs)}
 		h.Role = ggui.RoleSlider

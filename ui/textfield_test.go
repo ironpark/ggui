@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -24,7 +25,7 @@ func TestTextFieldCallbacksFollowEditsSubmitAndBlur(t *testing.T) {
 	defer p.Close()
 	p.Tap("Code")
 	paste(p, "a1b2")
-	if got := ggui.Untrack(value.Get); got != "ab" {
+	if got := reactive.Peek(value); got != "ab" {
 		t.Fatalf("Filter left %q, want %q", got, "ab")
 	}
 	if len(changes) == 0 || changes[len(changes)-1] != "ab" {
@@ -73,7 +74,7 @@ func TestTextFieldMultilineBreaksOnEnterAndSubmitsOnCmdEnter(t *testing.T) {
 	paste(p, "a")
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	paste(p, "b")
-	if got := ggui.Untrack(value.Get); got != "a\nb" || submitted != "" {
+	if got := reactive.Peek(value); got != "a\nb" || submitted != "" {
 		t.Fatalf("Enter in a multiline field gave %q and submitted %q; want a line break and no submit", got, submitted)
 	}
 	p.Key("cmd+enter")
@@ -132,14 +133,14 @@ func TestProbeTextTypesIntoAFocusedTextField(t *testing.T) {
 	defer p.Close()
 	size := p.Frame()
 	p.Text("ab")
-	if got := ggui.Untrack(v.Get); got != "" {
+	if got := reactive.Peek(v); got != "" {
 		t.Fatalf("an unfocused field took %q", got)
 	}
 	p.Click(ggui.Pt(size.W/2, size.H/2))
 	p.Text("ab")
 	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
 	p.Text("c")
-	if got := ggui.Untrack(v.Get); got != "acb" {
+	if got := reactive.Peek(v); got != "acb" {
 		t.Fatalf("value %q, want acb: the c at the caret", got)
 	}
 }
@@ -227,7 +228,7 @@ func TestTextFieldAdoptFirstFrameSelection(t *testing.T) {
 	var input *widget.TextInputWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			rebuild.Get()
+			reactive.Get(rebuild)
 			field := ui.TextField(value).Key("field")
 			input = field.Input()
 			return field
@@ -236,7 +237,7 @@ func TestTextFieldAdoptFirstFrameSelection(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	input.Select(0, len("한"))
-	rebuild.Set(true)
+	reactive.Set(rebuild, true)
 	node, ok := p.Semantics().Find(ggui.RoleTextField, "")
 	if !ok || node.SelStart != 0 || node.SelEnd != len("한") {
 		t.Fatalf("first frame selection [%d,%d], editor %+v", node.SelStart, node.SelEnd, input.EditingState())

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -125,7 +126,7 @@ func TestCheckboxFillEases(t *testing.T) {
 	p := ggui.NewProbe(watchMotion(box, &box.inter, checkSlot, &fill), ggui.Sz(200, 60))
 	defer p.Close()
 	p.Advance(0)
-	on.Set(true)
+	reactive.Set(on, true)
 	p.Advance(0)
 	p.Advance(theme.Default().MotionFast / 2)
 	if fill <= 0 || fill >= 1 {
@@ -159,8 +160,8 @@ func TestTogglesReadTheFieldsError(t *testing.T) {
 	if !own.invalid() {
 		t.Fatal("Invalid(true) did not mark the checkbox invalid")
 	}
-	err.Set("Required")
-	bound.Set(true)
+	reactive.Set(err, "Required")
+	reactive.Set(bound, true)
 	p.Frame()
 	if !box.invalid() || !radio.invalid() || !sw.invalid() {
 		t.Fatal("the field's error did not reach the control inside it")
@@ -168,7 +169,7 @@ func TestTogglesReadTheFieldsError(t *testing.T) {
 	if !follows.invalid() {
 		t.Fatal("BindInvalid did not follow its reader")
 	}
-	err.Set("")
+	reactive.Set(err, "")
 	p.Frame()
 	if box.invalid() || radio.invalid() || sw.invalid() {
 		t.Fatal("the invalid state stayed after the error was cleared")
@@ -448,7 +449,7 @@ func TestFormControlsLeaveACachedParentHeld(t *testing.T) {
 			}
 			before := layouts
 			for i := range 5 {
-				tick.Set(i + 1)
+				reactive.Set(tick, i+1)
 				p.Frame()
 			}
 			if got := layouts - before; got != 0 {
@@ -472,7 +473,7 @@ func TestRadiosBindInvalidMarksEveryOption(t *testing.T) {
 			t.Fatal("an option is invalid before the binding says so")
 		}
 	}
-	bad.Set(true)
+	reactive.Set(bad, true)
 	p.Frame()
 	for _, r := range g.radios {
 		if !r.invalid() {

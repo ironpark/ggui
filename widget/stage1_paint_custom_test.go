@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -186,7 +187,7 @@ func TestStage1StableRowSiblingComponentCacheHit(t *testing.T) {
 		t.Fatalf("frame 1: A=(%d,%d) B=(%d,%d)", mountsA, cleanupsA, mountsB, cleanupsB)
 	}
 
-	wSig.Set(90.0)
+	reactive.Set(wSig, 90.0)
 	p.Frame()
 	if mountsA != 1 || cleanupsA != 0 {
 		t.Fatalf("Component A Custom mount disturbed on cache hit: mountsA=%d cleanupsA=%d", mountsA, cleanupsA)
@@ -228,7 +229,7 @@ func TestStage1PopupCustomNoRemountAcrossFrames(t *testing.T) {
 	defer p.Close()
 
 	for i := range 10 {
-		rev.Set(i)
+		reactive.Set(rev, i)
 		p.Frame()
 	}
 	if mountsA != 1 || mountsB != 1 || cleanups != 0 {
@@ -260,15 +261,15 @@ func TestStage1SameFrameBindFillAndLegacyPaintReader(t *testing.T) {
 		p.Frame()
 
 		// Paint-only Box.BindFill alone -> 0 layouts!
-		col.Set(color.NRGBA{G: 200, A: 255})
+		reactive.Set[color.Color](col, color.NRGBA{G: 200, A: 255})
 		p.Frame()
 		if p.LayoutCount() != 1 {
 			t.Fatalf("pure BindFill update ran layout: LayoutCount=%d, want 1", p.LayoutCount())
 		}
 
 		// Same-frame mutation of BOTH Box.BindFill AND ui.Progress -> BOTH must update!
-		col.Set(color.NRGBA{B: 220, A: 255})
-		prog.Set(0.75)
+		reactive.Set[color.Color](col, color.NRGBA{B: 220, A: 255})
+		reactive.Set(prog, 0.75)
 		p.Frame() // Probe.Strict() verifies pixels AND semantics Now=0.75!
 
 		sem, ok := p.Semantics().Find(ggui.RoleProgress, "")
@@ -285,7 +286,7 @@ func TestStage1SameFrameBindFillAndLegacyPaintReader(t *testing.T) {
 		legacyWidget := ggui.FromFuncs(
 			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(50, 40)) },
 			func(dst *ggui.Canvas, r ggui.Rect) {
-				c := legacyCol.Get()
+				c := reactive.Get(legacyCol)
 				lastLegacyPainted = c
 				dst.FillRect(r, c)
 			},
@@ -304,8 +305,8 @@ func TestStage1SameFrameBindFillAndLegacyPaintReader(t *testing.T) {
 
 		// Mutate BOTH Box.BindFill AND legacyWidget's Paint .Get() in the SAME frame.
 		wantLegacy := color.NRGBA{R: 50, G: 200, B: 250, A: 255}
-		col.Set(color.NRGBA{B: 255, A: 255})
-		legacyCol.Set(wantLegacy)
+		reactive.Set[color.Color](col, color.NRGBA{B: 255, A: 255})
+		reactive.Set[color.Color](legacyCol, wantLegacy)
 		p.Frame() // Probe.Strict() verifies BOTH updated with zero stale draws!
 
 		if lastLegacyPainted != wantLegacy {
@@ -342,7 +343,7 @@ func TestStage1TransformBoxBindFillWindowDamageAndShadowMargin(t *testing.T) {
 			t.Fatalf("frame 1 LayoutCount=%d, want 1", p.LayoutCount())
 		}
 
-		col.Set(color.NRGBA{B: 255, A: 255})
+		reactive.Set[color.Color](col, color.NRGBA{B: 255, A: 255})
 		p.Frame()
 		if p.LayoutCount() != 1 {
 			t.Fatalf("Transform BindFill update ran layout: LayoutCount=%d, want 1", p.LayoutCount())
@@ -371,7 +372,7 @@ func TestStage1TransformBoxBindFillWindowDamageAndShadowMargin(t *testing.T) {
 		defer p.Close()
 
 		p.Frame()
-		rad.Set(14.0)
+		reactive.Set(rad, 14.0)
 		p.Frame()
 		if p.LayoutCount() != 1 {
 			t.Fatalf("BindRadius with shadow ran layout: LayoutCount=%d, want 1", p.LayoutCount())
@@ -406,7 +407,7 @@ func TestStage1OffscreenScrolledBoxNoDirtyLoop(t *testing.T) {
 	p.Frame()
 
 	// Mutate off-screen BindFill once.
-	col.Set(color.NRGBA{B: 255, A: 255})
+	reactive.Set[color.Color](col, color.NRGBA{B: 255, A: 255})
 	p.Frame()
 	if p.LayoutCount() != 1 {
 		t.Fatalf("off-screen BindFill ran layout: LayoutCount=%d, want 1", p.LayoutCount())
@@ -435,7 +436,7 @@ func TestStage1TextWidgetStrictHeadlessDrawVerification(t *testing.T) {
 	defer p.Close()
 
 	p.Frame()
-	colSig.Set(color.NRGBA{G: 200, B: 100, A: 255})
+	reactive.Set[color.Color](colSig, color.NRGBA{G: 200, B: 100, A: 255})
 	p.Frame()
 	if p.LayoutCount() != 1 {
 		t.Fatalf("Text.BindColor ran layout: LayoutCount=%d, want 1", p.LayoutCount())
@@ -457,7 +458,7 @@ func TestStage1TextWidgetStrictHeadlessDrawVerification(t *testing.T) {
 	p2.Frame()
 	// Trigger partial repaint on box only, while mutating txt's color directly
 	// (bypassing reactive layout invalidation so txt is skipped on partial paint).
-	boxCol.Set(color.NRGBA{B: 255, A: 255})
+	reactive.Set[color.Color](boxCol, color.NRGBA{B: 255, A: 255})
 	txt.Color(color.NRGBA{R: 255, G: 0, B: 0, A: 255})
 
 	var panicMsg string

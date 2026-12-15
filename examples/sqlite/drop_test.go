@@ -23,24 +23,24 @@ func TestDropOpensOriginalDatabase(t *testing.T) {
 	m := newModel()
 	defer m.close()
 	p := newProbe(t, m)
-	m.ReadOnly.Set(true)
+	p.Set(m.ReadOnly, true)
 	p.DropPaths(ggui.Pt(500, 360), path)
-	if !m.Connected.Get() || m.Path.Get() != path || !m.Locked.Get() || len(m.Objects.Get()) != 3 {
-		t.Fatalf("drop did not open original database: %s %s", m.Path.Get(), m.Error.Get())
+	if !p.Read(m.Connected) || p.Read(m.Path) != path || !p.Read(m.Locked) || len(p.Read(m.Objects)) != 3 {
+		t.Fatalf("drop did not open original database: %s %s", p.Read(m.Path), p.Read(m.Error))
 	}
-	m.SQL.Set("DELETE FROM composite")
+	p.Set(m.SQL, "DELETE FROM composite")
 	m.execute()
-	if m.Error.Get() == "" {
+	if p.Read(m.Error) == "" {
 		t.Fatal("drop ignored read-only setting")
 	}
 	// A second drop over the header works, even with a connection open.
 	_, other := fixture(t)
-	m.ReadOnly.Set(false)
+	p.Set(m.ReadOnly, false)
 	p.DropPaths(ggui.Pt(12, 12), other)
-	if m.Path.Get() != other || m.Locked.Get() || m.Error.Get() != "" {
-		t.Fatalf("replacement failed: %s", m.Error.Get())
+	if p.Read(m.Path) != other || p.Read(m.Locked) || p.Read(m.Error) != "" {
+		t.Fatalf("replacement failed: %s", p.Read(m.Error))
 	}
-	if len(m.QueryData.Get().Columns) != 0 || m.QueryStatus.Get() != "Run SQL to see results here." {
+	if len(p.Read(m.QueryData).Columns) != 0 || p.Read(m.QueryStatus) != "Run SQL to see results here." {
 		t.Fatal("stale results after switching databases")
 	}
 }
@@ -65,29 +65,29 @@ func TestInvalidDropsPreserveConnection(t *testing.T) {
 		{"folder", func() { p.DropPaths(ggui.Pt(600, 350), filepath.Dir(invalid)) }},
 		{"multiple", func() { p.DropPaths(ggui.Pt(600, 350), path, invalid) }},
 		{"no local path", func() { p.Drop(ggui.Pt(600, 350), fstest.MapFS{"data.db": {Data: []byte("SQLite format 3\x00")}}) }},
-		{"busy", func() { m.Busy.Set(true); defer m.Busy.Set(false); p.DropPaths(ggui.Pt(600, 350), path) }},
+		{"busy", func() { p.Set(m.Busy, true); defer p.Set(m.Busy, false); p.DropPaths(ggui.Pt(600, 350), path) }},
 		{"editing", func() {
-			m.Editing.Set(true)
-			defer m.Editing.Set(false)
+			p.Set(m.Editing, true)
+			defer p.Set(m.Editing, false)
 			m.acceptDrop(ggui.DropEvent{Files: []ggui.DroppedFile{{Path: path}}})
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			m.Error.Set("")
+			p.Set(m.Error, "")
 			tc.drop()
-			if m.Error.Get() == "" {
+			if p.Read(m.Error) == "" {
 				t.Fatal("missing actionable error")
 			}
-			if m.db != before || m.Path.Get() != path || !m.Connected.Get() {
+			if m.db != before || p.Read(m.Path) != path || !p.Read(m.Connected) {
 				t.Fatal("invalid drop replaced existing connection")
 			}
 		})
 	}
-	m.SQL.Set("SELECT value FROM composite")
+	p.Set(m.SQL, "SELECT value FROM composite")
 	m.execute()
-	if m.Error.Get() != "" || len(m.QueryData.Get().Rows) != 1 {
-		t.Fatal("existing connection unusable", m.Error.Get())
+	if p.Read(m.Error) != "" || len(p.Read(m.QueryData).Rows) != 1 {
+		t.Fatal("existing connection unusable", p.Read(m.Error))
 	}
 }
 
@@ -97,13 +97,14 @@ func TestQueryTableQuotesIdentifier(t *testing.T) {
 	defer m.close()
 	m.open(path)
 	m.selectTable(`odd" name`)
+	p := newProbe(t, m)
 	m.queryTable()
-	if m.Tab.Get() != 2 {
+	if p.Read(m.Tab) != 2 {
 		t.Fatal("SQL editor not selected")
 	}
 	m.execute()
-	if m.Error.Get() != "" || len(m.QueryData.Get().Rows) != 1 {
-		t.Fatal("query table failed", m.Error.Get())
+	if p.Read(m.Error) != "" || len(p.Read(m.QueryData).Rows) != 1 {
+		t.Fatal("query table failed", p.Read(m.Error))
 	}
 }
 
@@ -111,16 +112,16 @@ func TestDragOverHighlightsTheWindow(t *testing.T) {
 	m := newModel()
 	p := newProbe(t, m)
 	p.DragOver(ggui.Pt(500, 360))
-	if !m.DropHover.Get() {
+	if !p.Read(m.DropHover) {
 		t.Fatal("dragging over the window did not light the drop zone")
 	}
 	p.DragEnd()
-	if m.DropHover.Get() {
+	if p.Read(m.DropHover) {
 		t.Fatal("abandoning the drag left the drop zone lit")
 	}
 	p.DragOver(ggui.Pt(500, 360))
 	p.DropPaths(ggui.Pt(500, 360), filepath.Join(t.TempDir(), "missing.db"))
-	if m.DropHover.Get() {
+	if p.Read(m.DropHover) {
 		t.Fatal("a drop left the drop zone lit")
 	}
 }

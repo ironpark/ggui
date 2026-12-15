@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -62,7 +63,7 @@ func (r *RadioWidget[T]) BindInvalid(when ggui.Readable[bool]) *RadioWidget[T] {
 // Describe implements ggui.Describer: an option reports whether the group
 // currently holds its value.
 func (r *RadioWidget[T]) Describe() ggui.SemanticsNode {
-	on := ggui.Untrack(r.selected.Get) == r.value
+	on := reactive.Peek(r.selected) == r.value
 	return ggui.SemanticsNode{
 		Role:     ggui.RoleRadio,
 		Name:     r.inter.SemanticName(),
@@ -99,7 +100,7 @@ func (r *RadioWidget[T]) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	}
 	center := box.Center()
 	radius := box.Size.W / 2
-	on := ggui.Untrack(r.selected.Get) == r.value
+	on := reactive.Peek(r.selected) == r.value
 	invalid := r.invalidAmount(dst, box)
 	// shadcn's radio item has no transition: the fill switches at once.
 	border, fill, dot := mix(t.InputBorder, invalidBorder(t), invalid), t.Input, t.PrimaryFg

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chart"
 	"github.com/ironpark/ggui/ui/chat"
@@ -49,9 +50,9 @@ func TestStage2TableBindColumnsNoLeak(t *testing.T) {
 	}
 	for i := range 20 {
 		if i%2 == 0 {
-			cols.Set(colsB())
+			reactive.Set(cols, colsB())
 		} else {
-			cols.Set(colsA())
+			reactive.Set(cols, colsA())
 		}
 		p.Frame()
 		if got := p.LiveComputations(); got > baseline {
@@ -77,14 +78,14 @@ func TestStage2TableBindColumnsUnmountCleanup(t *testing.T) {
 	p := ggui.NewProbe(root, ggui.Sz(400, 300))
 	p.Frame()
 	mounted := p.LiveComputations()
-	cols.Set([]ui.ColumnEntry[stage2Row]{
+	reactive.Set(cols, []ui.ColumnEntry[stage2Row]{
 		ui.TextCol("Role", func(r stage2Row) string { return r.Role }),
 	})
 	p.Frame()
 	if got := p.LiveComputations(); got > mounted {
 		t.Fatalf("after column swap inside View: LiveComputations() = %d, want <= %d", got, mounted)
 	}
-	show.Set(false)
+	reactive.Set(show, false)
 	p.Frame()
 	if got := p.LiveComputations(); got >= mounted {
 		t.Fatalf("after unmounting Table branch: LiveComputations() = %d, want < %d", got, mounted)
@@ -111,7 +112,7 @@ func TestStage2TableColumnSwapSameTitleAndFactoryUpdatesCells(t *testing.T) {
 	}
 
 	// Swap to a new TextCol with the exact same title and same factory function PC.
-	cols.Set([]ui.ColumnEntry[stage2Row]{
+	reactive.Set(cols, []ui.ColumnEntry[stage2Row]{
 		ui.TextCol("Value", func(r stage2Row) string { return r.Role }),
 	})
 	p.Frame()
@@ -155,7 +156,7 @@ func TestStage2TableMeasureNaturalRowHeightReactiveAndNoLeak(t *testing.T) {
 	baseline := p.LiveComputations()
 
 	// Update row 0 to a taller natural height; ggui.Map inside measureNaturalRowHeight must react.
-	rows.Set([]stage2Row{
+	reactive.Set(rows, []stage2Row{
 		{ID: 1, Name: "Row1", H: 64},
 		{ID: 2, Name: "Row2", H: 64},
 	})
@@ -170,7 +171,7 @@ func TestStage2TableMeasureNaturalRowHeightReactiveAndNoLeak(t *testing.T) {
 
 	// Repeated updates must not accumulate sample-row computations.
 	for i := range 10 {
-		rows.Set([]stage2Row{
+		reactive.Set(rows, []stage2Row{
 			{ID: 1, Name: "Row1", H: 20 + float64(i)*4},
 			{ID: 2, Name: "Row2", H: 20 + float64(i)*4},
 		})
@@ -213,26 +214,26 @@ func TestStage2TableDuplicateKeyRowSelectionMatchesClickedRow(t *testing.T) {
 	// Clicking Beta must select key 2 (Beta), NOT key 1 (Alpha).
 	p.Tap("Beta")
 	p.Frame()
-	if got := ggui.Untrack(sel.Get); !got[2] || got[1] || len(got) != 1 {
+	if got := reactive.Peek(sel); !got[2] || got[1] || len(got) != 1 {
 		t.Fatalf("selection after tapping Beta = %v, want {2:true}", got)
 	}
 
 	// Pressing Space on focused Beta must toggle key 2 off, NOT toggle key 1.
 	p.Type(ggui.Mods{}, ggui.KeySpace)
 	p.Frame()
-	if got := ggui.Untrack(sel.Get); len(got) != 0 {
+	if got := reactive.Peek(sel); len(got) != 0 {
 		t.Fatalf("selection after Space on Beta = %v, want empty", got)
 	}
 
 	// Tapping Alpha then pressing ArrowDown must move selection to Beta (key 2), not stall on duplicate key 1.
 	p.Tap("Alpha")
 	p.Frame()
-	if got := ggui.Untrack(sel.Get); !got[1] || len(got) != 1 {
+	if got := reactive.Peek(sel); !got[1] || len(got) != 1 {
 		t.Fatalf("selection after tapping Alpha = %v, want {1:true}", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown)
 	p.Frame()
-	if got := ggui.Untrack(sel.Get); !got[2] || got[1] || len(got) != 1 {
+	if got := reactive.Peek(sel); !got[2] || got[1] || len(got) != 1 {
 		t.Fatalf("selection after ArrowDown from Alpha = %v, want {2:true}", got)
 	}
 }
@@ -269,7 +270,7 @@ func TestStage2TableSelectionBindingsDetachConflictingSelection(t *testing.T) {
 	if got := selectedNames(p); !slices.Equal(got, []string{"Linus"}) {
 		t.Fatalf("after tapping Linus: selected = %q, want [Linus]", got)
 	}
-	if m := ggui.Untrack(multi.Get); !m[1] || len(m) != 1 {
+	if m := reactive.Peek(multi); !m[1] || len(m) != 1 {
 		t.Fatalf("detached BindSelection was mutated to %v, want untouched {1:true}", m)
 	}
 	p.AssertCleanClose(t)
@@ -287,10 +288,10 @@ func TestStage2TableSelectionBindingsDetachConflictingSelection(t *testing.T) {
 	}
 	p2.Tap("Linus")
 	p2.Frame()
-	if got := ggui.Untrack(single.Get); got != 1 {
+	if got := reactive.Peek(single); got != 1 {
 		t.Fatalf("detached BindSelected was mutated to %d, want untouched 1", got)
 	}
-	if m := ggui.Untrack(multi2.Get); !m[3] || len(m) != 1 {
+	if m := reactive.Peek(multi2); !m[3] || len(m) != 1 {
 		t.Fatalf("active BindSelection = %v, want {3:true}", m)
 	}
 	p2.AssertCleanClose(t)
@@ -305,7 +306,7 @@ func TestStage2TableSelectionBindingsDetachConflictingSelection(t *testing.T) {
 	p3.Frame()
 	p3.Tap("Linus")
 	p3.Frame()
-	if m := ggui.Untrack(multi3.Get); !m[1] || len(m) != 1 {
+	if m := reactive.Peek(multi3); !m[1] || len(m) != 1 {
 		t.Fatalf("detached BindSelection was mutated after BindSelectedRows to %v, want {1:true}", m)
 	}
 	p3.AssertCleanClose(t)
@@ -344,7 +345,7 @@ func TestStage2ButtonInvalidOnMountedMarksDirty(t *testing.T) {
 		t.Fatalf("Button.BindInvalid did not trigger relayout: before=%d after=%d", before, p.LayoutCount())
 	}
 	before = p.LayoutCount()
-	inv.Set(true)
+	reactive.Set(inv, true)
 	p.Frame()
 	if p.LayoutCount() <= before {
 		t.Fatalf("Bound invalid state change did not trigger relayout: before=%d after=%d", before, p.LayoutCount())
@@ -419,7 +420,7 @@ func TestStage2FieldErrorUnifiedSlot(t *testing.T) {
 
 	// BindError replaces Error and ignores previous BindErrors updates.
 	f.BindError(single)
-	errs.Set([]string{"Should not appear"})
+	reactive.Set(errs, []string{"Should not appear"})
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Single error"); !ok {
 		t.Fatalf("BindError text missing:\n%s", p.Semantics())

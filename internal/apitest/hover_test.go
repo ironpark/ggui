@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/widget"
@@ -70,7 +71,7 @@ func TestAButtonShownOnHoverStaysWhileThePointerIsOverIt(t *testing.T) {
 			OnHover(func(h bool) { btnHovered = h })
 	})
 	tab := widget.Pointer(ui.ButtonWith(widget.Row(widget.EmptyBox().Size(80, 24), shown), func(ggui.UI) { opened++ }).Ghost().Name("Tab")).
-		OnHover(hover.Set)
+		OnHover(func(v bool) { reactive.Set(hover, v) })
 	p := ggui.NewProbe(widget.Column(tab, widget.EmptyBox().Size(100, 40)), ggui.Sz(200, 120))
 	defer p.Close()
 	if _, ok := p.FindRole(ggui.RoleButton, "Close"); ok {

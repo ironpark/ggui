@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -26,7 +27,7 @@ func Switch(on ggui.Binding[bool], label string) *SwitchWidget {
 	if label != "" {
 		s.label = widget.Text(label)
 	}
-	s.onTap = func() { setChanged(on, !ggui.Untrack(on.Get), s.onChange) }
+	s.onTap = func() { setChanged(on, !reactive.Peek(on), s.onChange) }
 	return s
 }
 
@@ -64,7 +65,7 @@ func (s *SwitchWidget) Describe() ggui.SemanticsNode {
 	return ggui.SemanticsNode{
 		Role:     ggui.RoleSwitch,
 		Name:     s.inter.SemanticName(),
-		Checked:  ggui.Tri(ggui.Untrack(s.on.Get)),
+		Checked:  ggui.Tri(reactive.Peek(s.on)),
 		Disabled: s.inter.IsInert(),
 		Actions:  ggui.ActionPress | ggui.ActionFocus,
 	}
@@ -85,7 +86,7 @@ func (s *SwitchWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (s *SwitchWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := &s.theme
 	box := s.paint(dst, r, s)
-	on := ggui.Untrack(s.on.Get)
+	on := reactive.Peek(s.on)
 	k := controlkit.Ease(dst, &s.theme, s.inter.Anchor(box), knobSlot, pick(on, 1.0, 0.0), s.motion)
 	invalid := s.invalidAmount(dst, box)
 	// As shadcn's: the page's background on a light page, and on a dark one

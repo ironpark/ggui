@@ -31,30 +31,6 @@ type downstream interface {
 	hasSubs() bool
 }
 
-// Readable is the read side of a reactive value. *StateValue and *DerivedValue both
-// satisfy it, so helpers such as Watch and Combine accept either.
-type Readable[T any] interface {
-	Get() T
-}
-
-// Binding is a reactive value that can be written as well as read: what a
-// control binds to. *StateValue, *Lens, *TweenValue and *SpringValue satisfy it.
-type Binding[T any] interface {
-	Readable[T]
-	Set(T)
-}
-
-// Writable is a binding with immediate read-modify-write semantics. Signals and
-// lenses implement it; animated bindings do not. Updates belong on the UI thread.
-type Writable[T any] interface {
-	Binding[T]
-	Update(func(T) T)
-}
-
-// AnyReader is what Sprintf looks for among its arguments: a reactive value
-// read without its type.
-type AnyReader interface{ GetAny() any }
-
 // Format formats like fmt.Sprintf, with each argument that is an AnyReader
 // replaced by the value it holds now. Read inside a computation, those
 // arguments are tracked like any other read.
@@ -62,7 +38,7 @@ func Format(format string, args []any) string {
 	vals := make([]any, len(args))
 	for i, a := range args {
 		if r, ok := a.(AnyReader); ok {
-			vals[i] = r.GetAny()
+			vals[i] = GetAny(r)
 		} else {
 			vals[i] = a
 		}
@@ -71,12 +47,11 @@ func Format(format string, args []any) string {
 }
 
 // GetAny returns the value as any and subscribes, for Sprintf.
-func (s *StateValue[T]) GetAny() any { return s.Get() }
+func (s *StateValue[T]) getAnyIn(sc *Scope) any { return s.getIn(sc) }
 
 // StateValue is a reactive value. Reads inside an Effect subscribe to it; writes
 // mark every subscriber dirty so the next frame recomputes them.
 type StateValue[T any] struct {
-	SourceSeal
 	// The runtime the value was made in, in a ggui_debug build, for the
 	// UI-goroutine check; empty, and first so as not to be padded,
 	// otherwise. See thread_debug.go.
@@ -191,9 +166,8 @@ func (s *StateValue[T]) WithEqual(eq func(a, b T) bool) *StateValue[T] {
 }
 
 // Get returns the current value and subscribes the running Effect, if any.
-func (s *StateValue[T]) Get() T {
+func (s *StateValue[T]) getIn(sc *Scope) T {
 	s.checkThread("StateValue.Get")
-	sc := peekCurrent()
 	if sc == nil {
 		s.mu.Lock()
 		v := s.val
@@ -274,8 +248,7 @@ func (s *StateValue[T]) unsubscribe(e *Computation) {
 
 // Set stores v and invalidates every subscriber. A write equal to the current
 // value changes nothing and notifies no one.
-func (s *StateValue[T]) Set(v T) {
-	sc := peekCurrent()
+func (s *StateValue[T]) setIn(sc *Scope, v T) {
 	if sc != nil && sc.derivedDepth > 0 {
 		panic("ggui: state write inside Derived")
 	}
@@ -355,11 +328,11 @@ func (s *StateValue[T]) store(sc *Scope, v T) {
 // Update applies fn to the current value and stores the result. Like Set
 // it belongs on the UI thread; it is not an atomic read-modify-write for
 // goroutines, which hand their result back with App.Post.
-func (s *StateValue[T]) Update(fn func(T) T) {
+func (s *StateValue[T]) update(fn func(T) T) {
 	s.mu.Lock()
 	cur := s.val
 	s.mu.Unlock()
-	s.Set(fn(cur))
+	Set(s, fn(cur))
 }
 
 func (s *StateValue[T]) LayoutVersion() uint64 {
@@ -374,7 +347,7 @@ func (s *StateValue[T]) LayoutVersion() uint64 {
 }
 
 // Toggle flips a writable boolean.
-func Toggle(s Writable[bool]) { s.Update(func(b bool) bool { return !b }) }
+func Toggle(s Writable[bool]) { s.update(func(b bool) bool { return !b }) }
 
 // Number is any built-in numeric type accepted by Add.
 type Number interface {
@@ -384,18 +357,18 @@ type Number interface {
 }
 
 // Add adds d to a writable number.
-func Add[N Number](s Writable[N], d N) { s.Update(func(n N) N { return n + d }) }
+func Add[N Number](s Writable[N], d N) { s.update(func(n N) N { return n + d }) }
 
 // Append adds items to a writable slice, in a new slice so the
 // change is noticed.
 func Append[T any](s Writable[[]T], items ...T) {
-	s.Update(func(ts []T) []T { return append(slices.Clip(ts), items...) })
+	s.update(func(ts []T) []T { return append(slices.Clip(ts), items...) })
 }
 
 // Remove drops every item of a writable slice that drop accepts, into a new
 // slice. Nothing is set, so nothing notifies, when no item matched.
 func Remove[T any](s Writable[[]T], drop func(T) bool) {
-	ts := Untrack(s.Get)
+	ts := Peek(s)
 	out := ts[:0:0]
 	for _, t := range ts {
 		if !drop(t) {
@@ -403,7 +376,7 @@ func Remove[T any](s Writable[[]T], drop func(T) bool) {
 		}
 	}
 	if len(out) != len(ts) {
-		s.Set(out)
+		Set(s, out)
 	}
 }
 
@@ -435,4 +408,49 @@ func untracked[T any](sc *Scope, building bool, fn func() T) T {
 		popScope(sc)
 	}()
 	return fn()
+}
+
+// ToggleKey flips whether key is in a set held in a signal: a map whose
+// keys are its members, as the rows folded away or the ones checked are
+// kept. The map is copied, so the change is noticed, and a key taken out
+// is deleted, so the set's length is its count.
+func ToggleKey[M ~map[K]bool, K comparable](s Writable[M], key K) {
+	SetKeys(s, !Peek(s)[key], key)
+}
+
+// SetKeys puts keys in a set held in a signal when on, and takes them out
+// otherwise, as ToggleKey does one. Nothing is set, so nothing notifies,
+// when the set has them already, or none of them.
+func SetKeys[M ~map[K]bool, K comparable](s Writable[M], on bool, keys ...K) {
+	cur := Peek(s)
+	if !slices.ContainsFunc(keys, func(k K) bool { return cur[k] != on }) {
+		return
+	}
+	size := len(cur)
+	if on {
+		size += len(keys)
+	}
+	next := make(M, size)
+	for k, v := range cur {
+		if v {
+			next[k] = true
+		}
+	}
+	for _, k := range keys {
+		if on {
+			next[k] = true
+		} else {
+			delete(next, k)
+		}
+	}
+	Set(s, next)
+}
+
+// UntrackDo runs fn without subscribing the running Effect to what it reads,
+// for side effects that return no value.
+func UntrackDo(fn func()) {
+	Untrack(func() struct{} {
+		fn()
+		return struct{}{}
+	})
 }

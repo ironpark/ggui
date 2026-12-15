@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // The tests here assert how a window paints the frames a scroll moves in,
@@ -76,7 +77,7 @@ func TestAScrollsMoveWithAnotherChangePaintsWhole(t *testing.T) {
 		t.Fatalf("the scroll's move alone was painted %v, want within its viewport", fr.Painted)
 	}
 	p.Scroll(ggui.Pt(50, 50), ggui.Pt(0, -30))
-	other.Set(1)
+	reactive.Set(other, 1)
 	fr := p.Step(frameTime)
 	if fr.Painted != ggui.FrameWhole {
 		t.Fatalf("a frame with another change was painted %v, want whole", fr.Painted)
@@ -115,8 +116,8 @@ func TestAWidgetBesideAScrollsMoveIsNotShown(t *testing.T) {
 // what is in view in place: all of that is contained in the viewport.
 func TestAScrollMountingRowsItGuessedWrongStaysContained(t *testing.T) {
 	items := ggui.State(make([]int, 200))
-	for i := range items.Get() {
-		items.Get()[i] = i
+	for i := range reactive.Get(items) {
+		reactive.Get(items)[i] = i
 	}
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		list := VirtualList(items, func(i int) int { return i }, func(_ ggui.Build, _ int, row ggui.Source[int]) ggui.Widget {
@@ -128,7 +129,7 @@ func TestAScrollMountingRowsItGuessedWrongStaysContained(t *testing.T) {
 				return ggui.View(h, func(got float64) ggui.Widget {
 					return ggui.FromFuncs(func(ggui.Constraints, ggui.Env) ggui.Size {
 						if got != want {
-							h.Set(want)
+							reactive.Set(h, want)
 						}
 						return ggui.Sz(100, got)
 					}, func(*ggui.Canvas, ggui.Rect) {})
@@ -163,7 +164,7 @@ func TestAReaderOfAScrollsOffsetBesideItIsPainted(t *testing.T) {
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Step(0)
-	for k := 0; offset.Get() <= 100; k++ {
+	for k := 0; reactive.Get(offset) <= 100; k++ {
 		if k > 20 {
 			t.Fatal("the scroll did not move")
 		}
@@ -171,7 +172,7 @@ func TestAReaderOfAScrollsOffsetBesideItIsPainted(t *testing.T) {
 		built := builds
 		contained := p.Step(frameTime).Painted == ggui.FrameContained
 		if crossed := builds != built; crossed == contained {
-			t.Fatalf("move %d to %v: the reader beside was rebuilt %v, the frame contained %v", k, offset.Get(), crossed, contained)
+			t.Fatalf("move %d to %v: the reader beside was rebuilt %v, the frame contained %v", k, reactive.Get(offset), crossed, contained)
 		}
 	}
 }
@@ -406,7 +407,7 @@ func TestAScrollsThumbDraggedPaintsWithinItsViewport(t *testing.T) {
 func TestAScrollFollowingTheEndMovesWithinItsViewport(t *testing.T) {
 	lines := ggui.State([]int{})
 	for i := range 30 {
-		lines.Set(append(lines.Get(), i))
+		reactive.Set(lines, append(reactive.Get(lines), i))
 	}
 	var sc ScrollController
 	p := ggui.NewWindowProbe(func() ggui.Widget {
@@ -416,7 +417,7 @@ func TestAScrollFollowingTheEndMovesWithinItsViewport(t *testing.T) {
 			h := ggui.State(10.0)
 			return ggui.View(h, func(got float64) ggui.Widget {
 				return ggui.FromFuncs(func(ggui.Constraints, ggui.Env) ggui.Size {
-					h.Set(20)
+					reactive.Set(h, 20)
 					return ggui.Sz(100, got)
 				}, func(*ggui.Canvas, ggui.Rect) {})
 			})
@@ -429,11 +430,11 @@ func TestAScrollFollowingTheEndMovesWithinItsViewport(t *testing.T) {
 	// A line at a time, and a page and more of them at once.
 	for _, n := range []int{1, 1, 20, 1} {
 		before := sc.Offset()
-		more := slices.Clone(lines.Get())
+		more := slices.Clone(reactive.Get(lines))
 		for range n {
 			more = append(more, len(more))
 		}
-		lines.Set(more)
+		reactive.Set(lines, more)
 		frames := p.Run(frameTime, 10)
 		if frames[0].Painted != ggui.FrameWhole {
 			t.Fatalf("%d lines: the log's growth was painted %v, want whole", n, frames[0].Painted)
@@ -460,7 +461,7 @@ func TestTheLayoutAScrollsOwnMoveAsksForIsContained(t *testing.T) {
 		content := ggui.View(n, func(k int) ggui.Widget {
 			return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 				vp, _ := ScrollViewportOf(env)
-				window.Set(vp.Offset)
+				reactive.Set(window, vp.Offset)
 				return ggui.Sz(100, float64(k)*20)
 			}, func(*ggui.Canvas, ggui.Rect) {})
 		})
@@ -468,14 +469,14 @@ func TestTheLayoutAScrollsOwnMoveAsksForIsContained(t *testing.T) {
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	atRest(t, p)
-	n.Set(20)
+	reactive.Set(n, 20)
 	frames := p.Run(frameTime, 10)
 	if len(frames) < 2 || frames[0].Painted != ggui.FrameWhole {
 		t.Fatalf("the content's growth was painted %v, want whole and a frame after", frames)
 	}
 	paintedWithin(t, "the layout after", frames[1:], false, 0, true)
-	if window.Get() != 300 || sc.Offset() != 300 {
-		t.Fatalf("the content was laid out for %v, the scroll at %v; want both at the end, 300", window.Get(), sc.Offset())
+	if reactive.Get(window) != 300 || sc.Offset() != 300 {
+		t.Fatalf("the content was laid out for %v, the scroll at %v; want both at the end, 300", reactive.Get(window), sc.Offset())
 	}
 }
 
@@ -510,14 +511,14 @@ func TestAReaderOfAnAnimatedScrollsOffsetBesideItIsPainted(t *testing.T) {
 			crossings++
 		}
 		if whole := fr.Painted == ggui.FrameWhole; crossed != whole || !whole && fr.Painted != ggui.FrameContained {
-			t.Fatalf("frame %d at %v: the reader beside was rebuilt %v, the frame painted %v", k, offset.Get(), crossed, fr.Painted)
+			t.Fatalf("frame %d at %v: the reader beside was rebuilt %v, the frame painted %v", k, reactive.Get(offset), crossed, fr.Painted)
 		}
 		if !fr.Next {
 			break
 		}
 	}
-	if crossings != 1 || offset.Get() != 300 {
-		t.Fatalf("the reader was rebuilt %d times on the way to %v, want once on the way to 300", crossings, offset.Get())
+	if crossings != 1 || reactive.Get(offset) != 300 {
+		t.Fatalf("the reader was rebuilt %d times on the way to %v, want once on the way to 300", crossings, reactive.Get(offset))
 	}
 }
 

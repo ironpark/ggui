@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -18,7 +19,7 @@ func TestTransitionSlidesInOnceAndNotOnRebuild(t *testing.T) {
 	var got ggui.Rect
 	tick := ggui.State(0)
 	tree := ggui.Reactive(func() ggui.Widget {
-		tick.Get() // rebuilt on every tick
+		reactive.Get(tick) // rebuilt on every tick
 		return widget.Column(widget.Transition(probe(50, 20, &got)).Slide(0, 30).Easing(ggui.EaseLinear).Duration(100 * time.Millisecond))
 	})
 	p := ggui.NewProbe(tree, ggui.Sz(100, 100))
@@ -27,7 +28,7 @@ func TestTransitionSlidesInOnceAndNotOnRebuild(t *testing.T) {
 		t.Fatalf("first frame at y=%v, want 30 (fully slid out)", got.Origin.Y)
 	}
 	now = base.Add(50 * time.Millisecond)
-	tick.Set(1)
+	reactive.Set(tick, 1)
 	p.Frame()
 	if got.Origin.Y != 15 {
 		t.Fatalf("halfway after a rebuild at y=%v, want 15: the start time must be retained", got.Origin.Y)
@@ -52,7 +53,7 @@ func TestPresenceKeepsChildInertWhileLeaving(t *testing.T) {
 	if got.Origin.Y != 0 || taps != 1 {
 		t.Fatalf("visible child at y=%v taps=%d; want in place and tappable", got.Origin.Y, taps)
 	}
-	show.Set(false)
+	reactive.Set(show, false)
 	p.Advance(0) // the effect starts the tween
 	p.Advance(0) // the first step takes its start time
 	p.Advance(50 * time.Millisecond)
@@ -70,7 +71,7 @@ func TestPresenceKeepsChildInertWhileLeaving(t *testing.T) {
 	if got != (ggui.Rect{}) {
 		t.Fatalf("child still painted after leaving: %+v", got)
 	}
-	show.Set(true)
+	reactive.Set(show, true)
 	p.Advance(time.Second)
 	got = ggui.Rect{}
 	p.Frame()
@@ -89,7 +90,7 @@ func TestPresenceAppliesTheEasingOnce(t *testing.T) {
 	p := ggui.NewProbe(tree, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	show.Set(false)
+	reactive.Set(show, false)
 	p.Advance(0)
 	p.Advance(0)
 	p.Advance(50 * time.Millisecond)
@@ -106,7 +107,7 @@ func TestSwitcherCrossFadesAndDisposesTheOldSubtree(t *testing.T) {
 	taps := [3]int{}
 	disposed := [3]bool{}
 	sw := widget.Switcher(key, func(k int) ggui.Widget {
-		ggui.OnCleanup(func() { disposed[k] = true })
+		reactive.OnCleanup(func() { disposed[k] = true })
 		return widget.Tap(probe(50, 20, &rects[k]), func(ggui.UI) { taps[k]++ })
 	}).Slide(0, 10).Easing(ggui.EaseLinear).Duration(100 * time.Millisecond)
 	p := ggui.NewProbe(widget.Column(sw), ggui.Sz(100, 100))
@@ -116,7 +117,7 @@ func TestSwitcherCrossFadesAndDisposesTheOldSubtree(t *testing.T) {
 		t.Fatalf("first subtree at %v with %d taps: it must appear in place at once", rects[0], taps[0])
 	}
 
-	key.Set(1)
+	reactive.Set(key, 1)
 	p.Advance(0)
 	p.Advance(50 * time.Millisecond)
 	rects = [3]ggui.Rect{}
@@ -162,7 +163,7 @@ func newSequentialSwitcher() (*sequentialSwitcher, *ggui.Probe) {
 	s.sw = widget.Switcher(s.key, func(k int) ggui.Widget {
 		s.built[k]++
 		s.disposed[k] = false
-		ggui.OnCleanup(func() { s.disposed[k] = true })
+		reactive.OnCleanup(func() { s.disposed[k] = true })
 		return widget.Tap(probe(50, float64(20+20*(k%2)), &s.rects[k]), func(ggui.UI) { s.taps[k]++ })
 	}).Sequential().Slide(0, 10).Easing(ggui.EaseLinear).Durations(100*time.Millisecond, 200*time.Millisecond)
 	sized := ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -187,7 +188,7 @@ func TestSequentialSwitcherLeavesThenEnters(t *testing.T) {
 	s, p := newSequentialSwitcher()
 	defer p.Close()
 	p.Frame()
-	s.key.Set(1)
+	reactive.Set(s.key, 1)
 	p.Advance(0)
 	p.Advance(50 * time.Millisecond)
 	s.rects = [4]ggui.Rect{}
@@ -224,10 +225,10 @@ func TestSequentialSwitcherUnderRapidChanges(t *testing.T) {
 	s, p := newSequentialSwitcher()
 	defer p.Close()
 	p.Frame()
-	s.key.Set(1)
+	reactive.Set(s.key, 1)
 	p.Advance(0)
 	p.Advance(50 * time.Millisecond)
-	s.key.Set(2)
+	reactive.Set(s.key, 2)
 	p.Advance(0)
 	if !s.disposed[1] || s.built[2] != 1 || s.disposed[0] {
 		t.Fatalf("a switch during the leave: waiting subtree disposed %v, next built %d times, leaving one disposed %v", s.disposed[1], s.built[2], s.disposed[0])
@@ -244,7 +245,7 @@ func TestSequentialSwitcherUnderRapidChanges(t *testing.T) {
 		t.Fatalf("half way in the next subtree is at y=%v, want 5", s.rects[2].Origin.Y)
 	}
 
-	s.key.Set(3)
+	reactive.Set(s.key, 3)
 	p.Advance(0)
 	p.Advance(25 * time.Millisecond)
 	s.paint(p)
@@ -268,7 +269,7 @@ func TestSwitcherDurationsTimeTheHalvesApart(t *testing.T) {
 	p := ggui.NewProbe(widget.Column(sw), ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	key.Set(1)
+	reactive.Set(key, 1)
 	p.Advance(0)
 	p.Advance(50 * time.Millisecond)
 	if rects[0].Origin.Y != 5 || rects[1].Origin.Y != 7.5 {
@@ -283,13 +284,13 @@ func TestSequentialSwitcherUnderReducedMotionSwitchesAtOnce(t *testing.T) {
 	var rects [2]ggui.Rect
 	disposed := [2]bool{}
 	sw := widget.Switcher(key, func(k int) ggui.Widget {
-		ggui.OnCleanup(func() { disposed[k] = true })
+		reactive.OnCleanup(func() { disposed[k] = true })
 		return probe(50, 20, &rects[k])
 	}).Sequential()
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(sw)), ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	key.Set(1)
+	reactive.Set(key, 1)
 	p.Frame()
 	rects = [2]ggui.Rect{}
 	p.Frame()
@@ -304,13 +305,13 @@ func TestSwitcherUnderReducedMotionSwitchesAtOnce(t *testing.T) {
 	var rects [2]ggui.Rect
 	disposed := [2]bool{}
 	sw := widget.Switcher(key, func(k int) ggui.Widget {
-		ggui.OnCleanup(func() { disposed[k] = true })
+		reactive.OnCleanup(func() { disposed[k] = true })
 		return probe(50, 20, &rects[k])
 	})
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(sw)), ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	key.Set(1)
+	reactive.Set(key, 1)
 	p.Frame()
 	rects = [2]ggui.Rect{}
 	p.Frame()
@@ -331,7 +332,7 @@ func TestSwitcherOptionsApplyFromTheNextSwitch(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	sw.Duration(200*time.Millisecond).Slide(0, 20)
-	key.Set(1)
+	reactive.Set(key, 1)
 	p.Advance(0)
 	p.Advance(0)
 	p.Advance(100 * time.Millisecond)
@@ -353,7 +354,7 @@ func TestAnimatedBoxUnderReducedMotionJumps(t *testing.T) {
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(box)), ggui.Sz(300, 100))
 	defer p.Close()
 	p.Frame()
-	width.Set(200)
+	reactive.Set(width, 200)
 	p.Frame()
 	if got.Size.W != 200 {
 		t.Fatalf("reduced motion width %v, want 200 at once", got.Size.W)
@@ -373,7 +374,7 @@ func TestAnimatedBoxEasesFromTheChildSize(t *testing.T) {
 	if got.Size.W != 60 {
 		t.Fatalf("sized to the child: %v, want 60", got.Size.W)
 	}
-	width.Set(160)
+	reactive.Set(width, 160)
 	p.Advance(0)
 	p.Advance(0)
 	p.Advance(50 * time.Millisecond)
@@ -382,7 +383,7 @@ func TestAnimatedBoxEasesFromTheChildSize(t *testing.T) {
 	}
 	p.Advance(time.Second)
 	p.Frame()
-	width.Set(0)
+	reactive.Set(width, 0)
 	p.Frame()
 	if got.Size.W != 60 {
 		t.Fatalf("back to the child's size: %v, want 60 at once", got.Size.W)
@@ -402,7 +403,7 @@ func TestAnimatedBoxCollapsibleEasesToZero(t *testing.T) {
 	if shown.Origin.X != 100 {
 		t.Fatalf("at 100 wide the next child is at %v", shown.Origin.X)
 	}
-	width.Set(0)
+	reactive.Set(width, 0)
 	p.Advance(0)
 	p.Advance(0)
 	p.Advance(50 * time.Millisecond)
@@ -427,7 +428,7 @@ func TestASwitcherInAScrollPaintsWithinItsViewport(t *testing.T) {
 	disposed := 0
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		sw := widget.Switcher(key, func(k int) ggui.Widget {
-			ggui.OnCleanup(func() { disposed++ })
+			reactive.OnCleanup(func() { disposed++ })
 			return widget.EmptyBox().Size(80, float64(20+10*k))
 		}).Slide(0, 10)
 		pane := widget.Box(widget.Scroll(widget.Column(sw, widget.EmptyBox().Size(100, 400)))).Size(100, 100)
@@ -435,7 +436,7 @@ func TestASwitcherInAScrollPaintsWithinItsViewport(t *testing.T) {
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Run(16*time.Millisecond, 10)
-	key.Set(1)
+	reactive.Set(key, 1)
 	frames := p.Run(16*time.Millisecond, 60)
 	if n := len(frames); n < 5 || frames[n-1].Next {
 		t.Fatalf("switched over %d frames, want several and then rest: %v", n, frames)
@@ -469,7 +470,7 @@ func TestAnAnimatedBoxEasesInAWindowsFramesWithinAScroll(t *testing.T) {
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Run(16*time.Millisecond, 10)
-	height.Set(60)
+	reactive.Set(height, 60)
 	var heights []float64
 	var frames []ggui.WindowFrame
 	for range 30 {

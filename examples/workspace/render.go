@@ -33,7 +33,7 @@ func (r *workspaceRender) render() error {
 			var activeTheme ggui.Source[*theme.Theme]
 			p := ggui.ProbeBuilder(func() ggui.Widget {
 				m = newModel()
-				m.Dark.Set(dark)
+				m.Dark = ggui.State(dark)
 				activeTheme = workspaceTheme(m)
 				return ggui.Provide(ggui.ReducedMotionKey, true, theme.Provide(activeTheme, build(m)))
 			}, ggui.Sz(float64(width), 800))
@@ -42,7 +42,7 @@ func (r *workspaceRender) render() error {
 			save := func(name string) error {
 				p.Frame()
 				now = now.Add(time.Second)
-				img.Fill(ggui.Untrack(activeTheme.Get).Bg)
+				img.Fill(p.Read(activeTheme).Bg)
 				p.Draw(img)
 				file, err := os.Create(filepath.Join(r.directory, fmt.Sprintf("%s-%d-%s.png", mode, width, name)))
 				if err != nil {
@@ -57,13 +57,13 @@ func (r *workspaceRender) render() error {
 			}
 			var err error
 			for index, name := range []string{"tasks", "insights", "settings"} {
-				m.Tab.Set(index)
+				p.Set(m.Tab, index)
 				if err = save(name); err != nil {
 					break
 				}
 			}
 			if err == nil {
-				m.Tab.Set(0)
+				p.Set(m.Tab, 0)
 				m.create()
 				err = save("editor")
 			}

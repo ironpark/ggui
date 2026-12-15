@@ -85,7 +85,7 @@ func (p *PointerWidget) OnEnter(fn func()) *PointerWidget { p.onEnter = fn; retu
 // inside it.
 func (p *PointerWidget) OnExit(fn func()) *PointerWidget { p.onExit = fn; return p }
 
-// OnHover fires with true on enter and false on exit; hover.Set fits it.
+// OnHover fires with true on enter and false on exit.
 // The pointer over a control inside the child, such as a row's button,
 // keeps it hovered: a button built from the signal it sets stays while the
 // pointer is over it.
@@ -106,7 +106,7 @@ func (p *PointerWidget) OnDrop(fn func(ggui.DropEvent)) *PointerWidget { p.onDro
 
 // OnDropHover fires with true when files are dragged over the child and
 // false when they leave it or are dropped, so the zone can highlight while
-// a drop would land on it; hover.Set fits it. Only a platform that reports
+// a drop would land on it. Only a platform that reports
 // the drag delivers it, which is macOS today; see DragHandler.
 func (p *PointerWidget) OnDropHover(fn func(bool)) *PointerWidget { p.onDropHover = fn; return p }
 
@@ -259,7 +259,7 @@ func (f *FocusWidget) OnKey(fn func(ggui.KeyboardKey)) *FocusWidget { f.onKey = 
 // OnText fires with the characters typed this frame while focused.
 func (f *FocusWidget) OnText(fn func(string)) *FocusWidget { f.onText = fn; return f }
 
-// OnFocus fires with true on focus and false on blur; focused.Set fits it.
+// OnFocus fires with true on focus and false on blur.
 func (f *FocusWidget) OnFocus(fn func(bool)) *FocusWidget { f.onFocus = fn; return f }
 
 // HandleKey implements KeyHandler.

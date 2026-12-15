@@ -146,54 +146,58 @@ func numericColumn(r result, index int) bool {
 // editing target. Multiple selections never choose an arbitrary edit/delete target.
 // Selected is kept in step with Selections here so it never needs a fallback.
 func (m *model) setSelections(next map[int]bool) {
-	m.Selections.Set(next)
-	target := 0
-	if len(next) == 1 {
-		for key := range next {
-			target = key
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Selections, next)
+		target := 0
+		if len(next) == 1 {
+			for key := range next {
+				target = key
+			}
 		}
-	}
-	m.Selected.Set(target)
+		u.Set(m.Selected, target)
+	})
 }
 func (m *model) selectRow(id int, on bool) {
-	next := maps.Clone(m.Selections.Get())
-	if on {
-		next[id] = true
-	} else {
-		delete(next, id)
-	}
-	m.setSelections(next)
+	ggui.RunAction(func(u ggui.UI) {
+		next := maps.Clone(u.Peek(m.Selections))
+		if on {
+			next[id] = true
+		} else {
+			delete(next, id)
+		}
+		m.setSelections(next)
+	})
 }
-func (m *model) clearSelection()     { m.setSelections(map[int]bool{}) }
-func (m *model) selectionCount() int { return len(m.Selections.Get()) }
-func (m *model) selectPage(on bool) {
+func (m *model) clearSelection()                { m.setSelections(map[int]bool{}) }
+func (m *model) selectionCount(r ggui.Read) int { return len(r.Get(m.Selections)) }
+func (m *model) selectPage(u ggui.UI, on bool) {
 	next := map[int]bool{}
 	if on {
-		for _, row := range m.Data.Get().Rows {
+		for _, row := range u.Peek(m.Data).Rows {
 			next[row.ID] = true
 		}
 	}
 	m.setSelections(next)
 }
-func (m *model) pageSelected() bool {
-	rows := len(m.Data.Get().Rows)
-	return rows > 0 && len(m.Selections.Get()) == rows
+func (m *model) pageSelected(r ggui.Read) bool {
+	rows := len(r.Get(m.Data).Rows)
+	return rows > 0 && len(r.Get(m.Selections)) == rows
 }
 
-func (m *model) pageCount() int {
-	n, size := m.Total.Get(), max(1, m.PageSize.Get())
+func (m *model) pageCount(r ggui.Read) int {
+	n, size := r.Get(m.Total), max(1, r.Get(m.PageSize))
 	return max(1, (n+size-1)/size)
 }
-func (m *model) currentPage() int { return m.Offset.Get()/max(1, m.PageSize.Get()) + 1 }
-func (m *model) setPage(page int) {
-	if m.Busy.Get() {
+func (m *model) currentPage(r ggui.Read) int { return r.Get(m.Offset)/max(1, r.Get(m.PageSize)) + 1 }
+func (m *model) setPage(u ggui.UI, page int) {
+	if u.Peek(m.Busy) {
 		return
 	}
-	page = min(max(1, page), m.pageCount())
-	m.browsePage((page - 1) * m.PageSize.Get())
+	page = min(max(1, page), u.Peek(ggui.Derived(m.pageCount)))
+	m.browsePage((page - 1) * u.Peek(m.PageSize))
 }
-func (m *model) setPageSize(size int) {
-	if m.Busy.Get() {
+func (m *model) setPageSize(u ggui.UI, size int) {
+	if u.Peek(m.Busy) {
 		return
 	}
 	m.browseSizedPage(0, min(rowLimit, max(1, size)))

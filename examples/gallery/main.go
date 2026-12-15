@@ -31,31 +31,26 @@ type Person struct {
 	Age  int
 }
 
-func newGallery() (ggui.Builder, func(), func()) {
-	build, setup, commands, _ := newGalleryWithTheme(nil, nil)
-	return build, setup, commands
+func newGallery() (ggui.Builder, func()) {
+	build, commands, _ := newGalleryWithTheme(nil, nil)
+	return build, commands
 }
 
 // newGalleryPreview lets the visual audit render the same examples individually.
-func newGalleryPreview(present func([]ggui.Widget) ggui.Widget, fixedTheme *theme.Theme) (ggui.Builder, func(), func()) {
-	build, setup, commands, _ := newGalleryWithTheme(present, fixedTheme)
-	return build, setup, commands
+func newGalleryPreview(present func([]ggui.Widget) ggui.Widget, fixedTheme *theme.Theme) (ggui.Builder, func()) {
+	build, commands, _ := newGalleryWithTheme(present, fixedTheme)
+	return build, commands
 }
 
-func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *theme.Theme) (ggui.Builder, func(), func(), ggui.Source[*theme.Theme]) {
+func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *theme.Theme) (ggui.Builder, func(), ggui.Source[*theme.Theme]) {
 	// The mode is the theme's source of truth; dark reads it, and the
 	// header's day/night switch writes a fixed light or dark mode back.
 	mode := ggui.State(theme.ModeLight)
-	dark := ggui.Bind(func() bool {
-		if m := mode.Get(); m != theme.ModeSystem {
-			return m == theme.ModeDark
-		}
-		return ggui.SystemDark().Get()
-	}, func(v bool) {
+	dark := ggui.Bind(func(r ggui.Read) bool { return r.Get(mode).Dark(r.Get(ggui.SystemDark())) }, func(u ggui.UI, v bool) {
 		if v {
-			mode.Set(theme.ModeDark)
+			u.Set(mode, theme.ModeDark)
 		} else {
-			mode.Set(theme.ModeLight)
+			u.Set(mode, theme.ModeLight)
 		}
 	})
 	baseColor := ggui.State(theme.BaseNeutral)
@@ -66,30 +61,30 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 	menuColor := ggui.State(theme.MenuColorDefault)
 	chartColor := ggui.State(theme.AccentBase)
 	iconLibrary := ggui.State(theme.IconsDefault)
-	activeTheme := ggui.Derived(func(ggui.Read) *theme.Theme {
+	activeTheme := ggui.Derived(func(r ggui.Read) *theme.Theme {
 		if fixedTheme != nil {
 			return fixedTheme
 		}
 		recipe := theme.Config{
-			Preset:     theme.Preset{Base: baseColor.Get(), Accent: accentColor.Get(), Style: themeStyle.Get()},
-			Radius:     themeRadius.Get(),
-			MenuAccent: menuAccent.Get(),
-			MenuColor:  menuColor.Get(),
-			Chart:      chartColor.Get(),
-			Icons:      iconLibrary.Get(),
+			Preset:     theme.Preset{Base: r.Get(baseColor), Accent: r.Get(accentColor), Style: r.Get(themeStyle)},
+			Radius:     r.Get(themeRadius),
+			MenuAccent: r.Get(menuAccent),
+			MenuColor:  r.Get(menuColor),
+			Chart:      r.Get(chartColor),
+			Icons:      r.Get(iconLibrary),
 		}
-		t := recipe.For(dark.Get())
+		t := recipe.For(r.Get(dark))
 		t.Text.Font = chatFont()
 		return t
 	})
 	themeAction := ggui.State("Change a token preset or try the actions.")
 	emojiText := ggui.State("Hello 👋🏽  🇰🇷  👩🏽‍💻  1️⃣")
-	chatPreviews := newChatPreviews(activeTheme)
+	var chatPreviews func(*theme.Theme) []ggui.Widget
 	toastPosition := ggui.State(ui.ToastBottomRight)
 	var toastPort ggui.Port
 	showToast := func(t ui.ToastEntry) {
 		toastPort.Post(func(u ggui.UI) {
-			t.Position(ggui.Peek(toastPosition)).Show(u)
+			t.Position(u.Peek(toastPosition)).Show(u)
 		})
 	}
 	parityPreviews := newParityPreviews()
@@ -167,7 +162,7 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 	menubar := ui.Menubar(
 		ui.Menu("File", ui.MenuItem("New document", func(ggui.UI) { showToast(ui.Toast("Created", "A new document is ready.")) }), ui.MenuItem("Export", nil).Disabled(true)),
 		ui.Menu("Edit", ui.MenuItem("Undo edit", func(ggui.UI) { showToast(ui.Toast("Undone", "The last edit was reverted.")) })),
-		ui.Menu("View", ui.MenuItem("Switch theme", func(ggui.UI) { dark.Set(!ggui.Peek(dark)) })),
+		ui.Menu("View", ui.MenuItem("Switch theme", func(u ggui.UI) { u.Set(dark, !u.Peek(dark)) })),
 	).Compact()
 	// The sheets, the drawer, and the confirmation are non-Widget Overlays
 	// presented onto the built-in OverlayHost via b.Present.
@@ -175,13 +170,13 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 		ui.Checkbox(notify, "Only unread"),
 		ui.Radios(plan).Options([]string{"free", "pro", "team"}),
 	).Space(1.5).Stretch()).Title("Filters").Description("Narrow the list to what you need.").Extent(320).
-		Footer(ui.Button("Apply", func(ggui.UI) { filtersOpen.Set(false) }), ui.Button("Cancel", func(ggui.UI) { filtersOpen.Set(false) }).Outline())
+		Footer(ui.Button("Apply", ggui.SetTo(filtersOpen, false)), ui.Button("Cancel", ggui.SetTo(filtersOpen, false)).Outline())
 	shareDrawer := ui.Drawer(ui.DrawerBottom, widget.Column(
 		widget.Text("A drawer rises from the bottom edge, as tall as what it holds, with a grab handle on top."),
-		ui.Button("Close", func(ggui.UI) { drawerOpen.Set(false) }).Outline(),
+		ui.Button("Close", ggui.SetTo(drawerOpen, false)).Outline(),
 	).Space(1.5).Stretch()).Title("Share").Description("Send this page to a teammate.").HandleBar(true)
 	removeDialog := ui.AlertDialog("Remove the row?", "A click beside this question will not dismiss it.").
-		Confirm("Remove", func(ggui.UI) { ggui.Add(removed, 1) }).Destructive().Media(ui.Icon(icons.Alert))
+		Confirm("Remove", ggui.AddBy(removed, 1)).Destructive().Media(ui.Icon(icons.Alert))
 	sidebarCollapsed := ggui.State(false)
 	navBar := ui.Sidebar(nav,
 		ui.SidebarSection("Mail"),
@@ -190,21 +185,24 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 		ui.SidebarItem("spam", "Spam").Icon(icons.Alert).Disabled(true),
 		ui.SidebarSection("Workspace"),
 		ui.SidebarItem("projects", "Projects").Icon(icons.File).Tooltip("Projects").Collapsible().Open(true).
-			Action(ui.ButtonWith(ui.Icon(icons.Plus), func(ggui.UI) { nav.Set("projects/new") }).Name("New project").Ghost().Size(ui.ButtonIconExtraSmall)).ActionOnHover().
+			Action(ui.ButtonWith(ui.Icon(icons.Plus), func(u ggui.UI) { u.Set(nav, "projects/new") }).Name("New project").Ghost().Size(ui.ButtonIconExtraSmall)).ActionOnHover().
 			Sub(ui.SidebarItem("projects/design", "Design"), ui.SidebarItem("projects/research", "Research")),
 		ui.SidebarItem("settings", "Settings").Icon(icons.Info).Tooltip("Settings"),
 	).Name("Mail navigation").Width(180).Collapsible(ui.SidebarCollapseIcon).BindCollapsed(sidebarCollapsed).Rail(true).Shortcut("cmd+b")
 	reset := func() {
-		name.Set("")
-		email.Set("")
-		size.Set(16)
-		ggui.Add(cleared, 1)
-		confirm.Set(false)
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(name, "")
+			u.Set(email, "")
+			u.Set(size, 16)
+			u.Add(cleared, 1)
+			u.Set(confirm, false)
+		})
 	}
 
 	iconDemo := iconPreview()
-	build := func() ggui.Widget {
-		t := activeTheme.Get()
+	build := func(t *theme.Theme) ggui.Widget {
+		var isDark bool
+		ggui.RunAction(func(u ggui.UI) { isDark = u.Peek(dark) })
 		// A swatch paints its colour over the page background, as a
 		// control does: Input is translucent, a tint of whatever is
 		// behind a field, so on its own it would show nothing.
@@ -268,8 +266,8 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 					swatch("Popover", t.Popover),
 				).Gap(8),
 				widget.Row(
-					ui.Button("Primary action", func(ggui.UI) { themeAction.Set("Primary action selected.") }),
-					ui.Button("Secondary action", func(ggui.UI) { themeAction.Set("Secondary action selected.") }).Secondary(),
+					ui.Button("Primary action", func(u ggui.UI) { u.Set(themeAction, "Primary action selected.") }),
+					ui.Button("Secondary action", func(u ggui.UI) { u.Set(themeAction, "Secondary action selected.") }).Secondary(),
 				).Gap(8),
 				chat.Bubble(widget.Text("Theme tokens also shape chat bubbles 👍")).End(),
 				ui.CaptionOf(themeAction),
@@ -282,7 +280,7 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 				widget.Text("Families 👨‍👩‍👧‍👦   Work 👩🏽‍💻   Keycaps 1️⃣ #️⃣").Size(20),
 				ui.TextField(emojiText).Name("Emoji text").Multiline().Lines(2),
 				widget.TextOf(emojiText).Size(24),
-				ui.Button("Insert emoji sequence", func(ggui.UI) { emojiText.Set(ggui.Peek(emojiText) + " 🏳️‍🌈 👨‍👩‍👧‍👦") }).Outline(),
+				ui.Button("Insert emoji sequence", func(u ggui.UI) { u.Set(emojiText, u.Peek(emojiText)+" 🏳️‍🌈 👨‍👩‍👧‍👦") }).Outline(),
 				ui.Caption("Type, paste, select and delete: composed emoji stay together."),
 			).Gap(16).Stretch()),
 			preview("Buttons", widget.Column(
@@ -330,9 +328,7 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 			preview("Text", widget.Column(
 				ui.TextField(name).Placeholder("Type here, IME works"),
 				ui.TextField(notes).Placeholder("Notes: Enter breaks the line, ⌘+Enter submits").Lines(3),
-				ggui.Reactive(func() ggui.Widget {
-					return widget.Text(fmt.Sprintf("Hello, %s", or(name.Get(), "stranger"))).Size(size.Get())
-				}),
+				widget.TextOf(ggui.Map(name, func(n string) string { return fmt.Sprintf("Hello, %s", or(n, "stranger")) })).BindSize(size),
 				widget.Row(
 					widget.Text("Size").Color(t.MutedFg),
 					widget.Expanded(ui.Slider(size, 10, 40).Step(1)),
@@ -354,8 +350,8 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 					ui.Select(fruit).Options([]string{"Apple", "Banana", "Cherry", "Durian"}).Name("Choose fruit"),
 					ui.Menu("Actions",
 						ui.MenuLabel("Text"),
-						ui.MenuItem("Reset text size", func(ggui.UI) { size.Set(16) }).Icon(icons.RoleSpec(icons.Undo)),
-						ui.MenuItem("Clear name", func(ggui.UI) { name.Set("") }).Icon(icons.RoleSpec(icons.Close)),
+						ui.MenuItem("Reset text size", ggui.SetTo(size, 16)).Icon(icons.RoleSpec(icons.Undo)),
+						ui.MenuItem("Clear name", ggui.SetTo(name, "")).Icon(icons.RoleSpec(icons.Close)),
 						ui.MenuSeparator(),
 						ui.MenuCheck("Dark theme", dark),
 					),
@@ -393,9 +389,9 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 			preview("Notices and empty states", widget.Column(
 				ui.Alert("Changes saved", "Your settings are up to date.").Icon(icons.Check),
 				ui.Alert("Connection interrupted", "You can retry without losing your work.").Destructive().Icon(icons.Alert).
-					Action(ui.Button("Retry", func(ggui.UI) { progress.Set(0) }).Size(ui.ButtonExtraSmall).Outline()),
+					Action(ui.Button("Retry", ggui.SetTo(progress, 0)).Size(ui.ButtonExtraSmall).Outline()),
 				ui.EmptyState("No attachments", "Add a file to get started.").
-					MediaIcon(icons.File).Action(ui.Button("Add sample", func(ggui.UI) { progress.Set(1) })).Outline(),
+					MediaIcon(icons.File).Action(ui.Button("Add sample", ggui.SetTo(progress, 1))).Outline(),
 			).Space(1).Stretch()),
 
 			preview("Loading and shortcuts", widget.Column(
@@ -408,8 +404,8 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 				ui.Progress(download).Label("Download").ShowValue(),
 				ui.Progress(download).Label("Files").FormatValue(func(v float64) string { return fmt.Sprintf("%.0f of 12", v*12) }),
 				widget.Wrap(
-					ui.Button("Advance download", func(ggui.UI) { download.Set(min(1, ggui.Peek(download)+0.25)) }).BindDisabled(download.Map(func(v float64) bool { return v >= 1 })),
-					ui.Button("Restart download", func(ggui.UI) { download.Set(0) }).Outline(),
+					ui.Button("Advance download", func(u ggui.UI) { u.Set(download, min(1, u.Peek(download)+0.25)) }).BindDisabled(download.Map(func(v float64) bool { return v >= 1 })),
+					ui.Button("Restart download", ggui.SetTo(download, 0)).Outline(),
 				).Gap(8),
 			).Space(1).Stretch()),
 
@@ -434,22 +430,22 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 
 			preview("Search and commands", ggui.Component(func(b ggui.Build) ggui.Widget {
 				b.Present(paletteOpen, ui.CommandDialog(ui.Command(commandQuery,
-					ui.CommandItem("Toggle dark theme", func(ggui.UI) {
-						dark.Set(!ggui.Peek(dark))
-						paletteOpen.Set(false)
-					}).Keywords("appearance", "light").Group("Appearance").Checked(ggui.Peek(dark)),
-					ui.CommandItem("Reset text size", func(ggui.UI) {
-						size.Set(16)
-						paletteOpen.Set(false)
+					ui.CommandItem("Toggle dark theme", func(u ggui.UI) {
+						u.Set(dark, !u.Peek(dark))
+						u.Set(paletteOpen, false)
+					}).Keywords("appearance", "light").Group("Appearance").Checked(isDark),
+					ui.CommandItem("Reset text size", func(u ggui.UI) {
+						u.Set(size, 16)
+						u.Set(paletteOpen, false)
 					}).Keywords("font").Group("Appearance"),
-					ui.CommandItem("Show notification", func(ggui.UI) {
+					ui.CommandItem("Show notification", func(u ggui.UI) {
 						showToast(ui.Toast("Done", "The command ran successfully."))
-						paletteOpen.Set(false)
+						u.Set(paletteOpen, false)
 					}).Group("Actions"),
 				).Height(176).StableHeight().Hints()))
 				return widget.Wrap(
 					ui.Combobox(fruit).Options([]string{"Apple", "Banana", "Cherry", "Durian", "Grape", "Mango", "Orange"}).Name("Search fruit").Placeholder("Search fruit…").ClearButton(true).Empty("No fruit found."),
-					ui.Button("Commands…", func(ggui.UI) { paletteOpen.Set(true) }).Outline(),
+					ui.Button("Commands…", ggui.SetTo(paletteOpen, true)).Outline(),
 				).Space(1)
 			})),
 
@@ -463,32 +459,32 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 				ui.Button("Success", func(ggui.UI) { showToast(ui.Toast("Published", "The page is live.").Success()) }).Outline(),
 				ui.Button("Info", func(ggui.UI) { showToast(ui.Toast("Heads up", "A new version is available.").Info()) }).Outline(),
 				ui.Button("Warning", func(ggui.UI) { showToast(ui.Toast("Storage almost full", "Free some space soon.").Warning()) }).Outline(),
-				ui.Button("Loading", func(ggui.UI) {
+				ui.Button("Loading", func(u ggui.UI) {
 					var dismiss ggui.Cleanup
 					toastPort.Post(func(u ggui.UI) {
-						dismiss = ui.Toast("Uploading", "Sending the file…").Loading().Position(ggui.Peek(toastPosition)).Show(u)
+						dismiss = ui.Toast("Uploading", "Sending the file…").Loading().Position(u.Peek(toastPosition)).Show(u)
 					})
-					ggui.Async(func(ctx context.Context) (bool, error) {
+					u.Async(1500*time.Millisecond, func(ctx context.Context, delay time.Duration) (bool, error) {
 						select {
 						case <-ctx.Done():
 							return false, ctx.Err()
-						case <-time.After(1500 * time.Millisecond):
+						case <-time.After(delay):
 							return true, nil
 						}
-					}, func(bool, error) {
+					}, func(ggui.UI, bool, error) {
 						toastPort.Post(func(u ggui.UI) {
 							if dismiss != nil {
 								dismiss()
 							}
-							ui.Toast("Uploaded", "The file is stored.").Success().Position(ggui.Peek(toastPosition)).Show(u)
+							ui.Toast("Uploaded", "The file is stored.").Success().Position(u.Peek(toastPosition)).Show(u)
 						})
 					})
 				}).Outline(),
 				ui.Button("Countdown", func(ggui.UI) { showToast(ui.Toast("Link copied", "The bar shows the time left.").Countdown()) }).Outline(),
 				ui.Button("Notify with action", func(u ggui.UI) {
 					ui.Toast("Item removed", "You can undo this change.").Action("Undo", func(u ggui.UI) {
-						ui.Toast("Restored", "The item is back.").Position(ggui.Peek(toastPosition)).Show(u)
-					}).Position(ggui.Peek(toastPosition)).Show(u)
+						ui.Toast("Restored", "The item is back.").Position(u.Peek(toastPosition)).Show(u)
+					}).Position(u.Peek(toastPosition)).Show(u)
 				}).Outline(),
 				ui.Button("Persistent error", func(ggui.UI) {
 					showToast(ui.Toast("Upload failed", "Dismiss this message when you are ready.").Destructive().Duration(0))
@@ -504,8 +500,8 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 					widget.Row(widget.Text("Status"), ui.Badge("stable"), ui.Badge("new").Primary()).Space(1),
 					ui.Progress(progress), // reads the signal every frame: no Reactive needed
 					widget.Row(
-						ui.Button("+10%", func(ggui.UI) { progress.Set(min(ggui.Peek(progress)+0.1, 1)) }).Outline(),
-						ui.Button("Reset", func(ggui.UI) { progress.Set(0) }).Outline(),
+						ui.Button("+10%", func(u ggui.UI) { u.Set(progress, min(u.Peek(progress)+0.1, 1)) }).Outline(),
+						ui.Button("Reset", ggui.SetTo(progress, 0)).Outline(),
 					).Space(1),
 				).Space(1).Stretch()),
 				ui.Tab("Details", widget.Column(
@@ -535,15 +531,15 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 			preview("Dialog", ggui.Component(func(b ggui.Build) ggui.Widget {
 				b.Present(confirm, ui.Dialog("Reset the form?", widget.Text("The name, the email and the text size go back to their defaults.")).
 					Description("Nothing else on the page changes.").
-					Footer(ui.Button("Cancel", func(ggui.UI) { confirm.Set(false) }).Outline(), ui.Button("Reset", func(ggui.UI) { reset() })))
+					Footer(ui.Button("Cancel", ggui.SetTo(confirm, false)).Outline(), ui.Button("Reset", func(ggui.UI) { reset() })))
 				b.Present(removeOpen, removeDialog)
 				return widget.Column(
 					widget.Row(
-						ui.Button("Reset form…", func(ggui.UI) { confirm.Set(true) }).Outline(),
+						ui.Button("Reset form…", ggui.SetTo(confirm, true)).Outline(),
 						ui.Captionf("reset %d times", cleared),
 					).Space(1),
 					widget.Row(
-						ui.Button("Remove row…", func(ggui.UI) { removeOpen.Set(true) }).Destructive(),
+						ui.Button("Remove row…", ggui.SetTo(removeOpen, true)).Destructive(),
 						ui.Captionf("removed %d times", removed),
 					).Space(1),
 				).Space(1)
@@ -554,8 +550,8 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 				b.Present(drawerOpen, shareDrawer)
 				return widget.Column(
 					widget.Wrap(
-						ui.Button("Open filters", func(ggui.UI) { filtersOpen.Set(true) }).Outline(),
-						ui.Button("Open drawer", func(ggui.UI) { drawerOpen.Set(true) }).Outline(),
+						ui.Button("Open filters", ggui.SetTo(filtersOpen, true)).Outline(),
+						ui.Button("Open drawer", ggui.SetTo(drawerOpen, true)).Outline(),
 					).Space(1),
 					ui.Caption("A scrim takes the clicks, Tab stays inside, and Escape hands focus back."),
 				).Space(1)
@@ -563,8 +559,8 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 
 			preview("Sidebar", widget.Column(
 				ui.Breadcrumb(
-					ui.Crumb("Home", func() { nav.Set("inbox") }),
-					ui.Crumb("Mail", func() { nav.Set("inbox") }),
+					ui.Crumb("Home", func() { ggui.RunAction(ggui.SetTo(nav, "inbox")) }),
+					ui.Crumb("Mail", func() { ggui.RunAction(ggui.SetTo(nav, "inbox")) }),
 					ui.Crumb("Message", nil),
 				),
 				roundFrame(widget.Box(widget.Row(navBar, widget.Expanded(widget.Padding(widget.Column(
@@ -580,40 +576,40 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 				widget.Textf("Alignment: %s", align),
 				ui.ToggleGroupMultiple(textStyle).Options([]string{"Bold", "Italic", "Underline"}).Name("Text style").Outline().Spacing(0),
 				ui.ButtonGroup(
-					ui.Button("Copy", func(ggui.UI) { groupAction.Set("Copy selected") }).Outline(),
-					ui.Button("Cut", func(ggui.UI) { groupAction.Set("Cut selected") }).Outline(),
-					ui.Button("Paste", func(ggui.UI) { groupAction.Set("Paste selected") }).Outline(),
+					ui.Button("Copy", func(u ggui.UI) { u.Set(groupAction, "Copy selected") }).Outline(),
+					ui.Button("Cut", func(u ggui.UI) { u.Set(groupAction, "Cut selected") }).Outline(),
+					ui.Button("Paste", func(u ggui.UI) { u.Set(groupAction, "Paste selected") }).Outline(),
 				),
 				ui.CaptionOf(groupAction),
 				widget.Wrap(
 					ui.ButtonGroup(
 						ui.ButtonGroupText("Zoom"),
-						ui.ButtonWith(ui.Icon(icons.Minus), func(ggui.UI) { zoom.Set(max(25, ggui.Peek(zoom)-25)) }).Name("Zoom out").Size(ui.ButtonIcon).Outline(),
+						ui.ButtonWith(ui.Icon(icons.Minus), func(u ggui.UI) { u.Set(zoom, max(25, u.Peek(zoom)-25)) }).Name("Zoom out").Size(ui.ButtonIcon).Outline(),
 						ui.ButtonGroupTextWith(widget.Textf("%d%%", zoom)),
-						ui.ButtonWith(ui.Icon(icons.Plus), func(ggui.UI) { zoom.Set(min(400, ggui.Peek(zoom)+25)) }).Name("Zoom in").Size(ui.ButtonIcon).Outline(),
+						ui.ButtonWith(ui.Icon(icons.Plus), func(u ggui.UI) { u.Set(zoom, min(400, u.Peek(zoom)+25)) }).Name("Zoom in").Size(ui.ButtonIcon).Outline(),
 					),
 					ui.ButtonGroup(
-						ui.Button("Undo", func(ggui.UI) { groupAction.Set("Undo selected") }).Icon(icons.RoleSpec(icons.Undo)).Secondary(),
+						ui.Button("Undo", func(u ggui.UI) { u.Set(groupAction, "Undo selected") }).Icon(icons.RoleSpec(icons.Undo)).Secondary(),
 						ui.ButtonGroupSeparator(),
-						ui.Button("Redo", func(ggui.UI) { groupAction.Set("Redo selected") }).Icon(icons.RoleSpec(icons.Redo)).Secondary(),
+						ui.Button("Redo", func(u ggui.UI) { u.Set(groupAction, "Redo selected") }).Icon(icons.RoleSpec(icons.Redo)).Secondary(),
 					),
 				).Gap(8),
 				ui.ButtonGroup(
 					ui.TextField(searchQuery).Placeholder("Search the docs…").Name("Search query"),
-					ui.ButtonWith(ui.Icon(icons.Search), func(ggui.UI) { groupAction.Set("Searched for " + ggui.Peek(searchQuery)) }).Name("Run search").Size(ui.ButtonIcon).Outline(),
+					ui.ButtonWith(ui.Icon(icons.Search), func(u ggui.UI) { u.Set(groupAction, "Searched for "+u.Peek(searchQuery)) }).Name("Run search").Size(ui.ButtonIcon).Outline(),
 				),
 				ui.ButtonGroup(
 					ui.Select(ggui.State("USD")).Options([]string{"USD", "EUR", "GBP"}).Name("Currency"),
 					ui.TextField(ggui.State("")).Placeholder("10.00").Name("Amount"),
-					ui.Button("Send", func(ggui.UI) { groupAction.Set("Sent the amount") }).Outline(),
+					ui.Button("Send", func(u ggui.UI) { u.Set(groupAction, "Sent the amount") }).Outline(),
 				),
 				ui.InputGroup(ui.BareTextInput(site).Placeholder("example.com").Name("Site")).
 					Leading(widget.Text("https://").Color(t.MutedFg)).
-					Trailing(ui.Button("Go", func(ggui.UI) {
-						if host := strings.TrimSpace(ggui.Peek(site)); host != "" {
-							sitePreview.Set("Preview: https://" + host)
+					Trailing(ui.Button("Go", func(u ggui.UI) {
+						if host := strings.TrimSpace(u.Peek(site)); host != "" {
+							u.Set(sitePreview, "Preview: https://"+host)
 						} else {
-							sitePreview.Set("Enter a site first")
+							u.Set(sitePreview, "Enter a site first")
 						}
 					}).Ghost()),
 				ui.CaptionOf(sitePreview),
@@ -649,7 +645,7 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 			preview("Wrap", ggui.View(tags, func(list []string) *widget.WrapWidget {
 				return widget.Wrap(ggui.Children(list, func(tag string) ggui.Widget {
 					return ui.Tooltip(
-						ui.Button(tag+"  ×", func(ggui.UI) { ggui.Remove(tags, func(s string) bool { return s == tag }) }).Outline().Pad(4, 10),
+						ui.Button(tag+"  ×", func(u ggui.UI) { u.Remove(tags, func(s string) bool { return s == tag }) }).Outline().Pad(4, 10),
 						"Click to remove",
 					)
 				})...).Space(0.5)
@@ -663,8 +659,8 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 					ui.TextCol("Role", func(p Person) string { return p.Role }).Grow(2),
 					ui.TextCol("Age", func(p Person) string { return strconv.Itoa(p.Age) }).W(48).Right(),
 					ui.Col("", func(r ggui.Readable[Person]) ggui.Widget {
-						id := ggui.Peek(r).ID
-						return ui.Button("×", func(ggui.UI) { ggui.Remove(people, func(p Person) bool { return p.ID == id }) }).Outline().Pad(0, 8)
+
+						return ui.Button("×", func(u ggui.UI) { id := u.Peek(r).ID; u.Remove(people, func(p Person) bool { return p.ID == id }) }).Outline().Pad(0, 8)
 					}).W(48),
 				).BindSelected(chosen).RowName(func(p Person) string { return p.Name }).Height(260).
 					Footer(widget.Text("Average age"), nil, widget.TextOf(people.Map(func(ps []Person) string {
@@ -683,7 +679,7 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 				swatch("Accent", t.Primary), swatch("AccentHover", t.PrimaryHover), swatch("Muted", t.MutedFg), swatch("Fg", t.Fg),
 			).Space(1))),
 		}
-		entries = append(entries, chatPreviews()...)
+		entries = append(entries, chatPreviews(t)...)
 		entries = append(entries, parityPreviews()...)
 		entries = append(entries, partPreviews()...)
 		entries = append(entries, reactivityPreview())
@@ -708,19 +704,18 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 		if present != nil {
 			return present(entries)
 		}
-		return galleryPage(dark, search, category, scroll, func() { paletteOpen.Set(true) }, entries)
+		return galleryPage(dark, search, category, scroll, func() { ggui.RunAction(ggui.SetTo(paletteOpen, true)) }, entries)
 
 	}
 
-	setup := func() {
-		setupEmojiFont()
-	}
 	return func() ggui.Widget {
 		return theme.Provide(activeTheme, ggui.Component(func(b ggui.Build) ggui.Widget {
 			toastPort = b.Port()
-			return ggui.Reactive(build)
+			setupEmojiFont(b)
+			chatPreviews = newChatPreviews(b)
+			return ggui.View(activeTheme, build)
 		}))
-	}, setup, func() { paletteOpen.Set(true) }, activeTheme
+	}, func() { ggui.RunAction(ggui.SetTo(paletteOpen, true)) }, activeTheme
 }
 
 func run() error {
@@ -731,8 +726,7 @@ func run() error {
 		Resizable: true,
 		Inspector: "f1",
 	}, ggui.WithHost(func(h ggui.Host) ggui.Widget {
-		build, setup, commands := newGallery()
-		setup()
+		build, commands := newGallery()
 		h.Shortcut("cmd+k", commands)
 		return build()
 	}))

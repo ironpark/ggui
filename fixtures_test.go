@@ -1,6 +1,10 @@
 package ggui
 
-import "image/color"
+import (
+	"image/color"
+
+	"github.com/ironpark/ggui/internal/reactive"
+)
 
 // The kernel's tests stand on widgets of their own, made here on the
 // kernel's widget protocol alone, rather than on the built-in ones: those
@@ -258,7 +262,7 @@ func (s *scroller) HandlePointer(ev PointerEvent) bool {
 // as a Text bound to r does.
 func readsAtLayout[T any](r Readable[T]) Widget {
 	return FromFuncs(func(c Constraints, _ Env) Size {
-		r.Get()
+		reactive.Get(r)
 		return c.Constrain(Sz(10, 10))
 	}, func(*Canvas, Rect) {})
 }

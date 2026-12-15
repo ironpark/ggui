@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -216,7 +217,7 @@ func TestLayoutsSurviveAndParametersRemount(t *testing.T) {
 
 	x.go_("/projects/2/tasks?filter=open")
 	x.want(map[string]int{"project:2": 1, "tasks:2": 1})
-	if got := x.r.Location().Get().Query("filter"); got != "open" {
+	if got := reactive.Get(x.r.Location()).Query("filter"); got != "open" {
 		t.Fatalf("query = %q", got)
 	}
 
@@ -234,18 +235,18 @@ func TestNotFoundScopeAndRedirect(t *testing.T) {
 	x.want(map[string]int{"admin-missing:": 1}) // same instance, new location
 	x.go_("/elsewhere")
 	x.want(map[string]int{"missing:": 1})
-	if !x.r.Current().Get().IsZero() {
+	if !reactive.Get(x.r.Current()).IsZero() {
 		t.Fatal("Current should be zero on a not-found screen")
 	}
 
 	x.go_("/login")
 	x.go_("/home")
-	if got := x.r.Location().Get().Path; got != "/" {
+	if got := reactive.Get(x.r.Location()).Path; got != "/" {
 		t.Fatalf("redirect landed on %s", got)
 	}
 	x.r.Back()
 	x.p.Frame()
-	if got := x.r.Location().Get().Path; got != "/login" {
+	if got := reactive.Get(x.r.Location()).Path; got != "/login" {
 		t.Fatalf("Back from a redirect landed on %s; want /login", got)
 	}
 }
@@ -259,26 +260,26 @@ func TestHistoryTraversalAndReaders(t *testing.T) {
 	users := x.r.ActivePrefix("/admin/users")
 	admin := x.r.ActivePrefix("/admin")
 	adm := x.r.ActivePrefix("/adm")
-	if !users.Get() || !admin.Get() || adm.Get() {
-		t.Fatalf("ActivePrefix: users=%v admin=%v adm=%v", users.Get(), admin.Get(), adm.Get())
+	if !reactive.Get(users) || !reactive.Get(admin) || reactive.Get(adm) {
+		t.Fatalf("ActivePrefix: users=%v admin=%v adm=%v", reactive.Get(users), reactive.Get(admin), reactive.Get(adm))
 	}
-	if canBack.Get() {
+	if reactive.Get(canBack) {
 		t.Fatal("CanBack at the first entry")
 	}
 	x.go_("/projects/7")
 	x.go_("/projects/7/tasks")
 	x.r.Back()
 	x.p.Frame()
-	if got := x.r.Location().Get().Path; got != "/projects/7" {
+	if got := reactive.Get(x.r.Location()).Path; got != "/projects/7" {
 		t.Fatalf("Back landed on %s", got)
 	}
-	if !canBack.Get() || !canForward.Get() {
+	if !reactive.Get(canBack) || !reactive.Get(canForward) {
 		t.Fatal("expected both directions")
 	}
 	x.want(map[string]int{"project:7": 1, "overview:7": 2})
 	x.r.Forward()
 	x.p.Frame()
-	if got := x.r.Location().Get().Path; got != "/projects/7/tasks" || canForward.Get() {
+	if got := reactive.Get(x.r.Location()).Path; got != "/projects/7/tasks" || reactive.Get(canForward) {
 		t.Fatalf("Forward landed on %s", got)
 	}
 
@@ -298,7 +299,7 @@ func TestTargetsAndQueryTracking(t *testing.T) {
 		runs++
 		return ggui.Reactive(func() ggui.Widget {
 			filterRuns++
-			filter = c.Query("filter").Get()
+			filter = reactive.Get(c.Query("filter"))
 			return widget.Text(filter)
 		})
 	})
@@ -309,7 +310,7 @@ func TestTargetsAndQueryTracking(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	if !list.Target().Active(r).Get() || other.Target().Active(r).Get() || r.Current().Get() != list.Target() {
+	if !reactive.Get(list.Target().Active(r)) || reactive.Get(other.Target().Active(r)) || reactive.Get(r.Current()) != list.Target() {
 		t.Fatal("target activity")
 	}
 	if err := r.Navigate("/p/1/tasks?filter=open"); err != nil {
@@ -323,7 +324,7 @@ func TestTargetsAndQueryTracking(t *testing.T) {
 	if runs != 1 || filterRuns != 2 || filter != "open" {
 		t.Fatalf("runs=%d filterRuns=%d filter=%q", runs, filterRuns, filter)
 	}
-	if err := other.Target().Navigate(r, nil); err != nil || !other.Target().Active(r).Get() {
+	if err := other.Target().Navigate(r, nil); err != nil || !reactive.Get(other.Target().Active(r)) {
 		t.Fatalf("target navigation: %v", err)
 	}
 }
@@ -349,7 +350,7 @@ func TestSetupReplaceAndLoopReporting(t *testing.T) {
 	}
 	p.Frame()
 	p.Frame()
-	if got := r.Location().Get().Path; got != "/" {
+	if got := reactive.Get(r.Location()).Path; got != "/" {
 		t.Fatalf("setup Replace landed on %s", got)
 	}
 
@@ -377,7 +378,7 @@ func TestViewLifecycle(t *testing.T) {
 	p.Frame()
 	mustPanic(t, "after View", func() { r.History(Memory("/")) })
 	p.Close()
-	if r.root.Get() != nil {
+	if reactive.Get(r.root) != nil {
 		t.Fatal("r.root was not cleared on View cleanup")
 	}
 	if err := r.Navigate("/"); err != ErrNotMounted {
@@ -396,20 +397,20 @@ func TestActiveComparesDecodedPaths(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	if !r.ActivePrefix("/docs/hello%20world").Get() {
+	if !reactive.Get(r.ActivePrefix("/docs/hello%20world")) {
 		t.Fatal("ActivePrefix did not match identical escaped path")
 	}
-	if !r.ActivePrefix("/docs/hello world").Get() {
+	if !reactive.Get(r.ActivePrefix("/docs/hello world")) {
 		t.Fatal("ActivePrefix did not match equivalent unescaped path")
 	}
-	if r.ActivePrefix("/docs/hello").Get() {
+	if reactive.Get(r.ActivePrefix("/docs/hello")) {
 		t.Fatal("ActivePrefix matched partial segment")
 	}
 	if err := r.Navigate("/docs/%61/page"); err != nil {
 		t.Fatal(err)
 	}
 	p.Frame()
-	if !r.ActivePrefix("/docs/a").Get() {
+	if !reactive.Get(r.ActivePrefix("/docs/a")) {
 		t.Fatal("ActivePrefix did not compare decoded segments for %61 vs a")
 	}
 }

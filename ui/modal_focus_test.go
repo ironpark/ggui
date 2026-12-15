@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -44,7 +45,7 @@ func TestNestedModalEscapeRestoresOuterOpenerFocus(t *testing.T) {
 				ui.Button("First", func(ggui.UI) { clicks = append(clicks, "first") }),
 				ui.Button("Open Inner", func(ggui.UI) {
 					clicks = append(clicks, "opener")
-					innerOpen.Set(true)
+					reactive.Set(innerOpen, true)
 				}),
 			)).Name("Outer").CloseButton(false))
 			b.Present(innerOpen, ui.Dialog("", ui.Button("Inner Action", func(ggui.UI) {
@@ -52,7 +53,7 @@ func TestNestedModalEscapeRestoresOuterOpenerFocus(t *testing.T) {
 			})).Name("Inner").CloseButton(false))
 			return ui.Button("Open Outer", func(ggui.UI) {
 				clicks = append(clicks, "page")
-				outerOpen.Set(true)
+				reactive.Set(outerOpen, true)
 			})
 		})
 	}, ggui.Sz(480, 320))

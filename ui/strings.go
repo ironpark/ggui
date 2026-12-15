@@ -4,6 +4,7 @@ import (
 	"reflect"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 )
 
@@ -363,7 +364,7 @@ func ProvideStrings(s Strings, child ggui.Widget) *ggui.EnvWidget {
 // the new words when r changes, with nothing rebuilt.
 //
 //	lang := ggui.State(ui.DefaultStrings())
-//	root := ui.BindStrings(lang, app) // lang.Set(korean) switches it
+//	root := ui.BindStrings(lang, app) // u.Set(lang, korean) switches it
 func BindStrings(r ggui.Readable[Strings], child ggui.Widget) *ggui.EnvWidget {
 	property.Require(r, "BindStrings")
 	var (
@@ -372,7 +373,7 @@ func BindStrings(r ggui.Readable[Strings], child ggui.Widget) *ggui.EnvWidget {
 		last    *Strings
 	)
 	return ggui.WithEnv(func(env ggui.Env) ggui.Env {
-		raw := r.Get()
+		raw := reactive.Get(r)
 		if !hasPrev || raw != prevRaw {
 			hasPrev, prevRaw = true, raw
 			s := raw.withDefaults()

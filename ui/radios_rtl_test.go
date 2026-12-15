@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -33,8 +34,8 @@ func TestRadiosArrowsFollowTheReadingDirection(t *testing.T) {
 	} {
 		p.Key(step.key)
 		p.Frame()
-		if plan.Get() != step.want || focusedName(t, p) != step.want {
-			t.Fatalf("%s: value=%q focus=%q, want %q", step.key, plan.Get(), focusedName(t, p), step.want)
+		if reactive.Get(plan) != step.want || focusedName(t, p) != step.want {
+			t.Fatalf("%s: value=%q focus=%q, want %q", step.key, reactive.Get(plan), focusedName(t, p), step.want)
 		}
 	}
 }

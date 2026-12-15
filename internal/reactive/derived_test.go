@@ -18,20 +18,20 @@ func TestDerivedIsLazyAndMemoized(t *testing.T) {
 	t.Parallel()
 	n := State(2)
 	runs := 0
-	d := Derived(func() int { runs++; return n.Get() * 10 })
+	d := Derived(func() int { runs++; return Get(n) * 10 })
 	defer d.Dispose()
 	if runs != 0 {
 		t.Fatal("Derived ran before anyone read it")
 	}
-	if first, second := d.Get(), d.Get(); first != 20 || second != 20 || runs != 1 {
+	if first, second := Get(d), Get(d); first != 20 || second != 20 || runs != 1 {
 		t.Fatalf("two reads ran fn %d times, want 1", runs)
 	}
-	n.Set(3)
+	Set(n, 3)
 	if runs != 1 {
 		t.Fatal("a write recomputed an unread Derived eagerly")
 	}
-	if d.Get() != 30 || runs != 2 {
-		t.Fatalf("the read after a write gave %d with %d runs, want 30 and 2", d.Get(), runs)
+	if Get(d) != 30 || runs != 2 {
+		t.Fatalf("the read after a write gave %d with %d runs, want 30 and 2", Get(d), runs)
 	}
 	if !d.eff.Derived() {
 		t.Fatal("a memo's computation does not report Derived")
@@ -47,12 +47,12 @@ func TestDerivedCutsOffUnchangedResults(t *testing.T) {
 	parity := Map(n, func(v int) bool { return v%2 == 0 })
 	defer parity.Dispose()
 	runs := counter(t, rt, parity)
-	n.Set(3)
+	Set(n, 3)
 	rt.Flush()
 	if *runs != 0 {
 		t.Fatalf("an unchanged parity ran its reader %d times", *runs)
 	}
-	n.Set(4)
+	Set(n, 4)
 	rt.Flush()
 	if *runs != 1 {
 		t.Fatalf("a changed parity ran its reader %d times, want 1", *runs)
@@ -61,7 +61,7 @@ func TestDerivedCutsOffUnchangedResults(t *testing.T) {
 	always := Map(n, func(v int) bool { return true }).WithEqual(nil)
 	defer always.Dispose()
 	alwaysRuns := counter(t, rt, always)
-	n.Set(5)
+	Set(n, 5)
 	rt.Flush()
 	if *alwaysRuns != 1 {
 		t.Fatalf("a memo with no equality ran its reader %d times on an equal result, want 1", *alwaysRuns)
@@ -80,13 +80,13 @@ func TestDiamondRunsTheReaderOnceWithConsistentInputs(t *testing.T) {
 	chain := sum.Map(strings.ToUpper)
 	var seen []string
 	dispose := rt.Root(func() {
-		Observe(func() { seen = append(seen, chain.Get()+"|"+fmt.Sprint(double.Get(), next.Get())) })
+		Observe(func() { seen = append(seen, Get(chain)+"|"+fmt.Sprint(Get(double), Get(next))) })
 	})
 	t.Cleanup(dispose)
 	for _, d := range []interface{ Dispose() }{double, next, sum, chain} {
 		t.Cleanup(d.Dispose)
 	}
-	a.Set(5)
+	Set(a, 5)
 	rt.Flush()
 	if want := []string{"2+2|2 2", "10+6|10 6"}; !slices.Equal(seen, want) {
 		t.Fatalf("the reader saw %q, want %q", seen, want)
@@ -97,14 +97,14 @@ func TestDisposedDerivedKeepsItsLastValue(t *testing.T) {
 	t.Parallel()
 	n := State(1)
 	d := n.Map(func(v int) int { return v + 100 })
-	if d.Get() != 101 {
-		t.Fatalf("Get = %d, want 101", d.Get())
+	if Get(d) != 101 {
+		t.Fatalf("Get = %d, want 101", Get(d))
 	}
 	d.Dispose()
 	d.Dispose() // a second Dispose is harmless
-	n.Set(2)
-	if d.Get() != 101 {
-		t.Fatalf("a disposed Derived read %d, want its last value 101", d.Get())
+	Set(n, 2)
+	if Get(d) != 101 {
+		t.Fatalf("a disposed Derived read %d, want its last value 101", Get(d))
 	}
 	if !d.eff.Disposed() {
 		t.Fatal("the memo's computation does not report Disposed")
@@ -114,15 +114,15 @@ func TestDisposedDerivedKeepsItsLastValue(t *testing.T) {
 func TestStateWriteInsideDerivedPanics(t *testing.T) {
 	t.Parallel()
 	other := State(0)
-	d := Derived(func() int { other.Set(1); return 0 })
+	d := Derived(func() int { Set(other, 1); return 0 })
 	defer d.Dispose()
-	msg, _ := panicOf(func() { d.Get() }).(string)
+	msg, _ := panicOf(func() { Get(d) }).(string)
 	if !strings.Contains(msg, "inside Derived") {
 		t.Fatalf("a write inside Derived panicked with %q, want a message naming Derived", msg)
 	}
 	// The panic unwound the depth count: writes outside Derived still work.
-	other.Set(2)
-	if Untrack(other.Get) != 2 {
+	Set(other, 2)
+	if Peek(other) != 2 {
 		t.Fatal("a write after the panic did not land")
 	}
 }
@@ -130,9 +130,9 @@ func TestStateWriteInsideDerivedPanics(t *testing.T) {
 func TestCyclicDerivedPanics(t *testing.T) {
 	t.Parallel()
 	var d *DerivedValue[int]
-	d = Derived(func() int { return d.Get() + 1 })
+	d = Derived(func() int { return Get(d) + 1 })
 	defer d.Dispose()
-	msg, _ := panicOf(func() { d.Get() }).(string)
+	msg, _ := panicOf(func() { Get(d) }).(string)
 	if !strings.Contains(msg, "cyclic") {
 		t.Fatalf("a Derived reading itself panicked with %q, want a cyclic Derived panic", msg)
 	}
@@ -149,16 +149,16 @@ func TestDerivedLayoutVersionSettlesTheMemo(t *testing.T) {
 	parity := Map(n, func(v int) int { return v % 2 })
 	defer parity.Dispose()
 	var src LayoutSource
-	Measure(func(s LayoutSource, _ uint64) { src = s }, func() { parity.Get() })
+	Measure(func(s LayoutSource, _ uint64) { src = s }, func() { Get(parity) })
 	if src == nil {
 		t.Fatal("reading a memo in layout recorded nothing")
 	}
 	v := src.LayoutVersion()
-	n.Set(3)
+	Set(n, 3)
 	if src.LayoutVersion() != v {
 		t.Fatal("an unchanged memo advanced its layout version")
 	}
-	n.Set(4)
+	Set(n, 4)
 	if src.LayoutVersion() == v {
 		t.Fatal("a changed memo kept its layout version")
 	}

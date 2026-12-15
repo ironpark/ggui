@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -889,7 +890,7 @@ func (p *ProgressWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		p.reading.Style(t.Text).Color(t.MutedFg)
 		// Laid out here for the row's height and under this Env; Paint
 		// writes it again when the value it reads has changed.
-		p.read(clamp(ggui.Untrack(p.value.Get), 0, 1), true)
+		p.read(clamp(reactive.Peek(p.value), 0, 1), true)
 		p.head = max(p.head, p.readSize.H)
 	}
 	if p.head > 0 {
@@ -919,7 +920,7 @@ func (p *ProgressWidget) read(v float64, relayout bool) {
 // Paint implements Widget.
 func (p *ProgressWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := &p.theme
-	target := clamp(p.value.Get(), 0, 1)
+	target := clamp(reactive.Get(p.value), 0, 1)
 	bar := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-p.height), ggui.Sz(r.Size.W, p.height))
 	if p.head <= 0 {
 		bar = r
@@ -1014,7 +1015,7 @@ func (p *ProgressRingWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 
 // Paint implements Widget.
 func (p *ProgressRingWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	target := clamp(p.value.Get(), 0, 1)
+	target := clamp(reactive.Get(p.value), 0, 1)
 	v := controlkit.Ease(dst, &p.theme, ggui.Anchor{Rect: r}, progressSlot, target, p.motion)
 	// Assistive technology reports the data, independently of visual easing.
 	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleProgress, Min: 0, Max: 1, Now: target})

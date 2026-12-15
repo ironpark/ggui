@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -27,9 +28,9 @@ func TestChoiceControlsAreHitAroundTheGlyph(t *testing.T) {
 		size ggui.Size
 		on   func() bool
 	}{
-		{ggui.RoleCheckbox, "Agree", ggui.Sz(16, 16), agree.Get},
-		{ggui.RoleRadio, "Second", ggui.Sz(16, 16), func() bool { return pick.Get() == "b" }},
-		{ggui.RoleSwitch, "Airplane", ggui.Sz(32, 18.4), on.Get},
+		{ggui.RoleCheckbox, "Agree", ggui.Sz(16, 16), func() bool { return p.Read(agree) }},
+		{ggui.RoleRadio, "Second", ggui.Sz(16, 16), func() bool { return p.Read(pick) == "b" }},
+		{ggui.RoleSwitch, "Airplane", ggui.Sz(32, 18.4), func() bool { return p.Read(on) }},
 	} {
 		f, ok := p.FindRole(c.role, c.name)
 		if !ok {
@@ -65,11 +66,11 @@ func TestChoiceReachStaysWithTheGlyph(t *testing.T) {
 	f, _ := p.FindRole(ggui.RoleCheckbox, "Agree to the terms")
 	p.Click(ggui.Pt(f.Rect.Origin.X+f.Rect.Size.W+6, f.Rect.Center().Y))
 	p.Click(ggui.Pt(f.Rect.Origin.X+60, f.Rect.Origin.Y-5))
-	if agree.Get() {
+	if reactive.Get(agree) {
 		t.Fatal("the reach runs along the label")
 	}
 	p.Click(ggui.Pt(f.Rect.Origin.X+60, f.Rect.Center().Y))
-	if !agree.Get() {
+	if !reactive.Get(agree) {
 		t.Fatal("the label no longer toggles")
 	}
 }
@@ -99,7 +100,7 @@ func TestSliderThumbIsHitAroundIt(t *testing.T) {
 	p.Press(ggui.Pt(f.Rect.Origin.X-6, f.Rect.Center().Y))
 	p.Move(ggui.Pt(f.Rect.Origin.X+f.Rect.Size.W/2, f.Rect.Center().Y))
 	p.Release(ggui.Pt(f.Rect.Origin.X+f.Rect.Size.W/2, f.Rect.Center().Y))
-	if got := v.Get(); got != 50 {
+	if got := reactive.Get(v); got != 50 {
 		t.Fatalf("dragging the thumb from left of the slider to its middle gave %v, want 50", got)
 	}
 }

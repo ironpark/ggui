@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -112,7 +113,7 @@ func TestTreeKeysNavigateExpandAndSelect(t *testing.T) {
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight) // open Fruits
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight) // to Apple
-	if got, sel := focusedItem(p), ggui.Untrack(chosen.Get); got != "Apple" || sel != "Apple" {
+	if got, sel := focusedItem(p), reactive.Peek(chosen); got != "Apple" || sel != "Apple" {
 		t.Fatalf("Right, Right: focus %q, selected %q; want Apple for both", got, sel)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyArrowRight, ggui.KeyArrowRight)
@@ -132,7 +133,7 @@ func TestTreeKeysNavigateExpandAndSelect(t *testing.T) {
 		t.Fatalf("Left, Left from Pear: rows %q focus %q; want Fruits focused and closed", got, focusedItem(p))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnd)
-	if got, sel := focusedItem(p), ggui.Untrack(chosen.Get); got != "Bread" || sel != "Bread" {
+	if got, sel := focusedItem(p), reactive.Peek(chosen); got != "Bread" || sel != "Bread" {
 		t.Fatalf("End: focus %q selected %q", got, sel)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyHome, ggui.KeyArrowUp)
@@ -217,7 +218,7 @@ func TestTreeSemantics(t *testing.T) {
 	}
 	veg, _ := sem.Find(ggui.RoleTreeItem, "Vegetables")
 	p.PerformAction(veg.ID, ggui.SemanticsAction{Kind: ggui.ActionExpand})
-	if _, ok := p.Semantics().Find(ggui.RoleTreeItem, "Leek"); !ok || !ggui.Untrack(open.Get)["Vegetables"] {
+	if _, ok := p.Semantics().Find(ggui.RoleTreeItem, "Leek"); !ok || !reactive.Peek(open)["Vegetables"] {
 		t.Fatal("ActionExpand did not open Vegetables through the binding")
 	}
 	fruits, _ := p.Semantics().Find(ggui.RoleTreeItem, "Fruits")
@@ -271,7 +272,7 @@ func TestTreeBindCollapsedStartsOpen(t *testing.T) {
 		t.Fatalf("tree shows %q", got)
 	}
 	clickChevron(t, p, "Vegetables")
-	if got := ggui.Peek(closed); !got["Vegetables"] || !got["Pear"] {
+	if got := reactive.Peek(closed); !got["Vegetables"] || !got["Pear"] {
 		t.Fatalf("closed %v", got)
 	}
 	clickChevron(t, p, "Pear")

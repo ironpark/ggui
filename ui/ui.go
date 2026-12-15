@@ -22,6 +22,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 )
@@ -54,10 +55,10 @@ func mix(a, b color.Color, amount float64) color.Color { return theme.Mix(a, b, 
 // setChanged stores v in s if it differs and then reports it to fn, which
 // may be nil. It is the shape every control's OnChange follows.
 func setChanged[T comparable](s ggui.Binding[T], v T, fn func(T)) {
-	if ggui.Untrack(s.Get) == v {
+	if reactive.Peek(s) == v {
 		return
 	}
-	s.Set(v)
+	reactive.Set(s, v)
 	if fn != nil {
 		fn(v)
 	}

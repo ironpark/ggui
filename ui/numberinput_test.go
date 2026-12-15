@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -26,11 +27,11 @@ func TestNumberInputCommitsParsedClampedRoundedText(t *testing.T) {
 	p.Tap("Qty")
 	p.Key("cmd+a")
 	paste(p, "12.36")
-	if got := ggui.Untrack(value.Get); got != 5 {
+	if got := reactive.Peek(value); got != 5 {
 		t.Fatalf("typing wrote %v before a commit", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if got := ggui.Untrack(value.Get); got != 12.4 {
+	if got := reactive.Peek(value); got != 12.4 {
 		t.Fatalf("Enter committed %v, want 12.4", got)
 	}
 	p.Frame()
@@ -40,7 +41,7 @@ func TestNumberInputCommitsParsedClampedRoundedText(t *testing.T) {
 	p.Key("cmd+a")
 	paste(p, "500")
 	p.Tap("Elsewhere") // blur commits
-	if got := ggui.Untrack(value.Get); got != 100 {
+	if got := reactive.Peek(value); got != 100 {
 		t.Fatalf("blur committed %v, want it clamped to 100", got)
 	}
 	if len(changes) != 2 || changes[1] != 100 {
@@ -62,8 +63,8 @@ func TestNumberInputInvalidTextReverts(t *testing.T) {
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	p.Frame()
-	if got := n.Input().EditingState().Text; got != "3" || ggui.Untrack(value.Get) != 3 {
-		t.Fatalf("invalid text left %q / %v, want it reverted to 3", got, ggui.Untrack(value.Get))
+	if got := n.Input().EditingState().Text; got != "3" || reactive.Peek(value) != 3 {
+		t.Fatalf("invalid text left %q / %v, want it reverted to 3", got, reactive.Peek(value))
 	}
 }
 
@@ -75,15 +76,15 @@ func TestNumberInputArrowsAndSteppers(t *testing.T) {
 	defer p.Close()
 	p.Tap("Qty")
 	p.Type(ggui.Mods{}, ggui.KeyArrowUp)
-	if got := ggui.Untrack(value.Get); got != 1 {
+	if got := reactive.Peek(value); got != 1 {
 		t.Fatalf("ArrowUp: %v, want 1", got)
 	}
 	p.Type(ggui.Mods{Shift: true}, ggui.KeyArrowUp)
-	if got := ggui.Untrack(value.Get); got != 11 {
+	if got := reactive.Peek(value); got != 11 {
 		t.Fatalf("Shift+ArrowUp: %v, want 11", got)
 	}
 	p.Tap("Increment")
-	if got := ggui.Untrack(value.Get); got != 12 {
+	if got := reactive.Peek(value); got != 12 {
 		t.Fatalf("+ button: %v, want 12", got)
 	}
 	if _, ok := p.Find("Increment"); ok {
@@ -91,14 +92,14 @@ func TestNumberInputArrowsAndSteppers(t *testing.T) {
 	}
 	p.Type(ggui.Mods{Shift: true}, ggui.KeyArrowDown)
 	p.Type(ggui.Mods{Shift: true}, ggui.KeyArrowDown)
-	if got := ggui.Untrack(value.Get); got != -5 {
+	if got := reactive.Peek(value); got != -5 {
 		t.Fatalf("Shift+ArrowDown twice: %v, want -5", got)
 	}
 	if _, ok := p.Find("Decrement"); ok {
 		t.Fatal("the − button still takes input at the bottom of the range")
 	}
 	p.Tap("Increment")
-	if got := ggui.Untrack(value.Get); got != -4 {
+	if got := reactive.Peek(value); got != -4 {
 		t.Fatalf("+ button: %v, want -4", got)
 	}
 }
@@ -119,15 +120,15 @@ func TestNumberInputSemanticsAndActions(t *testing.T) {
 		t.Fatalf("the editor shows as a text field of its own:\n%s", p.Semantics())
 	}
 	act(t, p, ggui.RoleSpinButton, "Qty", ggui.SemanticsAction{Kind: ggui.ActionIncrement})
-	if got := ggui.Untrack(value.Get); got != 2.25 {
+	if got := reactive.Peek(value); got != 2.25 {
 		t.Fatalf("increment: %v", got)
 	}
 	act(t, p, ggui.RoleSpinButton, "Qty", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Num: 42})
-	if got := ggui.Untrack(value.Get); got != 10 {
+	if got := reactive.Peek(value); got != 10 {
 		t.Fatalf("set value 42: %v, want clamped 10", got)
 	}
 	act(t, p, ggui.RoleSpinButton, "Qty", ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "3.1"})
-	if got := ggui.Untrack(value.Get); got != 3.1 {
+	if got := reactive.Peek(value); got != 3.1 {
 		t.Fatalf("set value text: %v", got)
 	}
 	if n := node(t, p.Semantics(), ggui.RoleSpinButton, "Qty"); n.Value != "3.10" {
@@ -157,12 +158,12 @@ func TestNumberInputDisabled(t *testing.T) {
 		t.Fatal("a disabled field's stepper takes input")
 	}
 	act(t, p, ggui.RoleSpinButton, "Qty", ggui.SemanticsAction{Kind: ggui.ActionIncrement})
-	if ggui.Untrack(value.Get) != 1 {
+	if reactive.Peek(value) != 1 {
 		t.Fatal("a disabled field stepped")
 	}
-	busy.Set(false)
+	reactive.Set(busy, false)
 	p.Tap("Increment")
-	if ggui.Untrack(value.Get) != 2 {
+	if reactive.Peek(value) != 2 {
 		t.Fatal("re-enabled field did not step")
 	}
 }
@@ -174,7 +175,7 @@ func TestNumberInputFollowsExternalWrites(t *testing.T) {
 	p := numberProbe(n)
 	defer p.Close()
 	p.Frame()
-	value.Set(7.5)
+	reactive.Set(value, 7.5)
 	p.Frame()
 	if got := n.Input().EditingState().Text; got != "7.50" {
 		t.Fatalf("shown %q, want 7.50", got)

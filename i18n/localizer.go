@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // Localizer translates into the language a reactive value names, from the
@@ -59,7 +60,7 @@ func (l *Localizer) Lang() string {
 	if l == nil || l.lang == nil {
 		return ""
 	}
-	return l.lang.Get()
+	return reactive.Get(l.lang)
 }
 
 // S returns key translated into l's language now, formatted with args as
@@ -143,7 +144,7 @@ func Watch(l *Localizer, fn func(*Localizer)) (dispose func()) {
 		fn(l)
 		return func() {}
 	}
-	return ggui.Watch(l.lang, func(string) { fn(l) })
+	return reactive.Watch(l.lang, func(string) { fn(l) })
 }
 
 // lookup returns the translation of key with context ctx in the language
@@ -239,7 +240,7 @@ func readSource[T any](r ggui.Read, hasRead bool, src ggui.Source[T]) T {
 	if hasRead {
 		return r.Get(src)
 	}
-	return src.Get()
+	return reactive.Get(src)
 }
 
 func (l *Localizer) langIn(r ggui.Read, hasRead bool) string {
@@ -251,7 +252,7 @@ func (l *Localizer) langIn(r ggui.Read, hasRead bool) string {
 			return r.Get(s)
 		}
 	}
-	return l.lang.Get()
+	return reactive.Get(l.lang)
 }
 
 // message resolves m in l's language.
@@ -350,13 +351,13 @@ func (l *Localizer) resolve(r ggui.Read, hasRead bool, a any) any {
 				return r.Get(s)
 			}
 		}
-		return v.Get()
+		return reactive.Get(v)
 	}
 	if hasRead {
 		return ggui.ReadFormatArg(r, a)
 	}
-	if ar, ok := a.(interface{ GetAny() any }); ok {
-		return ar.GetAny()
+	if ar, ok := a.(reactive.AnyReader); ok {
+		return reactive.GetAny(ar)
 	}
 	return a
 }

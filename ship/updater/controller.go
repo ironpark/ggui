@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/i18n"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // Phase describes the current UI stage of an update Controller.
@@ -298,19 +299,19 @@ func (c *Controller) SetChannel(channel string) {
 		return
 	}
 	c.cancelSilentOp()
-	switch ggui.Peek(c.Phase) {
+	switch reactive.Peek(c.Phase) {
 	case PhaseChecking:
 		c.cancelActiveOp()
-		c.Phase.Set(PhaseIdle)
+		reactive.Set(c.Phase, PhaseIdle)
 	case PhaseAvailable:
-		if rel := ggui.Peek(c.Release); rel != nil && !channelMatches(rel.Item.Channel, next) {
-			c.Release.Set(nil)
-			c.Downloaded.Set(nil)
-			c.ErrText.Set("")
-			c.Phase.Set(PhaseIdle)
+		if rel := reactive.Peek(c.Release); rel != nil && !channelMatches(rel.Item.Channel, next) {
+			reactive.Set(c.Release, nil)
+			reactive.Set(c.Downloaded, nil)
+			reactive.Set(c.ErrText, "")
+			reactive.Set(c.Phase, PhaseIdle)
 		}
 	case PhaseUpToDate:
-		c.Phase.Set(PhaseIdle)
+		reactive.Set(c.Phase, PhaseIdle)
 	}
 }
 
@@ -328,7 +329,7 @@ func (c *Controller) tr(key string, args ...any) string {
 	if fn != nil {
 		return fn(key, args...)
 	}
-	return i18n.T(key, args...).Get()
+	return reactive.Get(i18n.T(key, args...))
 }
 
 func (c *Controller) externalUpdate(rel *Release) *ExternalUpdate {
@@ -505,12 +506,12 @@ func (c *Controller) CheckNow() {
 	seq, ctx := c.beginOp()
 	c.setFailedOp(failedNone, false)
 
-	c.ManualCheck.Set(true)
-	c.ErrText.Set("")
-	c.Progress.Set(0)
-	c.ProgressText.Set("")
-	c.Phase.Set(PhaseChecking)
-	c.Open.Set(true)
+	reactive.Set(c.ManualCheck, true)
+	reactive.Set(c.ErrText, "")
+	reactive.Set(c.Progress, 0)
+	reactive.Set(c.ProgressText, "")
+	reactive.Set(c.Phase, PhaseChecking)
+	reactive.Set(c.Open, true)
 
 	u := c.updater
 	go func() {
@@ -525,20 +526,20 @@ func (c *Controller) CheckNow() {
 					return
 				}
 				c.setFailedOp(failedCheck, false)
-				c.ErrText.Set(err.Error())
-				c.Phase.Set(PhaseError)
+				reactive.Set(c.ErrText, err.Error())
+				reactive.Set(c.Phase, PhaseError)
 				return
 			}
 			c.setFailedOp(failedNone, false)
 			if !ok || rel == nil {
-				c.Release.Set(nil)
-				c.Downloaded.Set(nil)
-				c.Phase.Set(PhaseUpToDate)
+				reactive.Set(c.Release, nil)
+				reactive.Set(c.Downloaded, nil)
+				reactive.Set(c.Phase, PhaseUpToDate)
 				return
 			}
-			c.Release.Set(rel)
-			c.Downloaded.Set(nil)
-			c.Phase.Set(PhaseAvailable)
+			reactive.Set(c.Release, rel)
+			reactive.Set(c.Downloaded, nil)
+			reactive.Set(c.Phase, PhaseAvailable)
 		})
 	}()
 }
@@ -595,7 +596,7 @@ func (c *Controller) presentBackgroundReleaseOnUI(rel *Release) {
 	if !channelMatches(rel.Item.Channel, c.updater.Channel()) {
 		return
 	}
-	switch ggui.Peek(c.Phase) {
+	switch reactive.Peek(c.Phase) {
 	case PhaseChecking, PhaseDownloading, PhaseReadyToInstall, PhaseInstalling:
 		return
 	}
@@ -604,18 +605,18 @@ func (c *Controller) presentBackgroundReleaseOnUI(rel *Release) {
 		return
 	}
 	c.setFailedOp(failedNone, false)
-	c.ManualCheck.Set(false)
-	c.Release.Set(rel)
-	c.Downloaded.Set(nil)
-	c.Progress.Set(0)
-	c.ProgressText.Set("")
-	c.ErrText.Set("")
-	c.Phase.Set(PhaseAvailable)
+	reactive.Set(c.ManualCheck, false)
+	reactive.Set(c.Release, rel)
+	reactive.Set(c.Downloaded, nil)
+	reactive.Set(c.Progress, 0)
+	reactive.Set(c.ProgressText, "")
+	reactive.Set(c.ErrText, "")
+	reactive.Set(c.Phase, PhaseAvailable)
 	c.mu.Lock()
 	autoOpen := c.autoOpenOnBackground
 	c.mu.Unlock()
 	if autoOpen {
-		c.Open.Set(true)
+		reactive.Set(c.Open, true)
 	}
 }
 
@@ -633,7 +634,7 @@ func (c *Controller) DownloadAndInstall() {
 }
 
 func (c *Controller) startDownload(autoInstall bool) {
-	rel := ggui.Peek(c.Release)
+	rel := reactive.Peek(c.Release)
 	if rel == nil {
 		return
 	}
@@ -647,12 +648,12 @@ func (c *Controller) startDownload(autoInstall bool) {
 	seq, ctx := c.beginOp()
 	c.setFailedOp(failedNone, false)
 
-	c.Downloaded.Set(nil)
-	c.ErrText.Set("")
-	c.Progress.Set(0)
-	c.ProgressText.Set(c.tr("Starting download…"))
-	c.Phase.Set(PhaseDownloading)
-	c.Open.Set(true)
+	reactive.Set(c.Downloaded, nil)
+	reactive.Set(c.ErrText, "")
+	reactive.Set(c.Progress, 0)
+	reactive.Set(c.ProgressText, c.tr("Starting download…"))
+	reactive.Set(c.Phase, PhaseDownloading)
+	reactive.Set(c.Open, true)
 
 	u := c.updater
 	go func() {
@@ -688,8 +689,8 @@ func (c *Controller) startDownload(autoInstall bool) {
 				if !c.isCurrentOp(seq) {
 					return
 				}
-				c.Progress.Set(frac)
-				c.ProgressText.Set(c.formatProgressText(p))
+				reactive.Set(c.Progress, frac)
+				reactive.Set(c.ProgressText, c.formatProgressText(p))
 			})
 		}
 
@@ -704,23 +705,23 @@ func (c *Controller) startDownload(autoInstall bool) {
 					return
 				}
 				c.setFailedOp(failedDownload, autoInstall)
-				c.ErrText.Set(err.Error())
-				c.Phase.Set(PhaseError)
+				reactive.Set(c.ErrText, err.Error())
+				reactive.Set(c.Phase, PhaseError)
 				return
 			}
 			c.setFailedOp(failedNone, false)
-			c.Progress.Set(1.0)
+			reactive.Set(c.Progress, 1.0)
 			if upd.Verified {
-				c.ProgressText.Set(c.tr("Signature verified."))
+				reactive.Set(c.ProgressText, c.tr("Signature verified."))
 			} else {
-				c.ProgressText.Set(c.tr("Download complete."))
+				reactive.Set(c.ProgressText, c.tr("Download complete."))
 			}
-			c.Downloaded.Set(upd)
+			reactive.Set(c.Downloaded, upd)
 			if autoInstall {
 				c.Install()
 				return
 			}
-			c.Phase.Set(PhaseReadyToInstall)
+			reactive.Set(c.Phase, PhaseReadyToInstall)
 		})
 	}()
 }
@@ -728,18 +729,18 @@ func (c *Controller) startDownload(autoInstall bool) {
 // CancelDownload aborts an active download and returns to PhaseAvailable when a
 // release is still selected (or PhaseIdle otherwise).
 func (c *Controller) CancelDownload() {
-	if ggui.Peek(c.Phase) != PhaseDownloading {
+	if reactive.Peek(c.Phase) != PhaseDownloading {
 		return
 	}
 	c.cancelActiveOp()
-	c.Progress.Set(0)
-	c.ProgressText.Set("")
-	c.ErrText.Set("")
-	if ggui.Peek(c.Release) != nil {
-		c.Phase.Set(PhaseAvailable)
+	reactive.Set(c.Progress, 0)
+	reactive.Set(c.ProgressText, "")
+	reactive.Set(c.ErrText, "")
+	if reactive.Peek(c.Release) != nil {
+		reactive.Set(c.Phase, PhaseAvailable)
 		return
 	}
-	c.Phase.Set(PhaseIdle)
+	reactive.Set(c.Phase, PhaseIdle)
 }
 
 // Install hands the verified DownloadedUpdate to Updater.Apply in the
@@ -747,10 +748,10 @@ func (c *Controller) CancelDownload() {
 // PhaseError. If ControllerConfig.BeforeInstall is set, it is invoked on the
 // UI goroutine first and must call proceed to continue installing.
 func (c *Controller) Install() {
-	if ggui.Peek(c.Phase) == PhaseInstalling {
+	if reactive.Peek(c.Phase) == PhaseInstalling {
 		return
 	}
-	upd := ggui.Peek(c.Downloaded)
+	upd := reactive.Peek(c.Downloaded)
 	if upd == nil {
 		return
 	}
@@ -758,7 +759,7 @@ func (c *Controller) Install() {
 	before := c.beforeInstall
 	c.mu.Unlock()
 	if before != nil {
-		rel := ggui.Peek(c.Release)
+		rel := reactive.Peek(c.Release)
 		if rel == nil {
 			cp := upd.Release
 			rel = &cp
@@ -775,10 +776,10 @@ func (c *Controller) Install() {
 }
 
 func (c *Controller) applyDownloaded() {
-	if ggui.Peek(c.Phase) == PhaseInstalling {
+	if reactive.Peek(c.Phase) == PhaseInstalling {
 		return
 	}
-	upd := ggui.Peek(c.Downloaded)
+	upd := reactive.Peek(c.Downloaded)
 	if upd == nil {
 		return
 	}
@@ -803,9 +804,9 @@ func (c *Controller) applyDownloaded() {
 	seq, ctx := c.beginOp()
 	c.setFailedOp(failedNone, false)
 
-	c.ErrText.Set("")
-	c.Phase.Set(PhaseInstalling)
-	c.Open.Set(true)
+	reactive.Set(c.ErrText, "")
+	reactive.Set(c.Phase, PhaseInstalling)
+	reactive.Set(c.Open, true)
 
 	u := c.updater
 	go func() {
@@ -820,9 +821,9 @@ func (c *Controller) applyDownloaded() {
 					return
 				}
 				c.setFailedOp(failedInstall, false)
-				c.ErrText.Set(err.Error())
-				c.Phase.Set(PhaseError)
-				c.Open.Set(true)
+				reactive.Set(c.ErrText, err.Error())
+				reactive.Set(c.Phase, PhaseError)
+				reactive.Set(c.Open, true)
 			}
 		})
 	}()
@@ -832,17 +833,17 @@ func (c *Controller) applyDownloaded() {
 // to PhaseIdle, and closes the update UI.
 func (c *Controller) Skip() {
 	c.cancelActiveOp()
-	if rel := ggui.Peek(c.Release); rel != nil {
+	if rel := reactive.Peek(c.Release); rel != nil {
 		_ = c.updater.SkipVersion(rel.CompareVersion())
 	}
 	c.setFailedOp(failedNone, false)
-	c.Release.Set(nil)
-	c.Downloaded.Set(nil)
-	c.Progress.Set(0)
-	c.ProgressText.Set("")
-	c.ErrText.Set("")
-	c.Phase.Set(PhaseIdle)
-	c.Open.Set(false)
+	reactive.Set(c.Release, nil)
+	reactive.Set(c.Downloaded, nil)
+	reactive.Set(c.Progress, 0)
+	reactive.Set(c.ProgressText, "")
+	reactive.Set(c.ErrText, "")
+	reactive.Set(c.Phase, PhaseIdle)
+	reactive.Set(c.Open, false)
 }
 
 // RemindLater dismisses the update prompt without skipping the release.
@@ -852,30 +853,30 @@ func (c *Controller) RemindLater() {
 
 // Dismiss cancels any in-flight check or download and closes the update UI.
 func (c *Controller) Dismiss() {
-	p := ggui.Peek(c.Phase)
+	p := reactive.Peek(c.Phase)
 	if p == PhaseInstalling {
 		return
 	}
 	if p == PhaseChecking || p == PhaseDownloading {
 		c.cancelActiveOp()
-		c.Progress.Set(0)
-		c.ProgressText.Set("")
-		if p == PhaseDownloading && ggui.Peek(c.Release) != nil {
-			c.Phase.Set(PhaseAvailable)
+		reactive.Set(c.Progress, 0)
+		reactive.Set(c.ProgressText, "")
+		if p == PhaseDownloading && reactive.Peek(c.Release) != nil {
+			reactive.Set(c.Phase, PhaseAvailable)
 		} else {
-			c.Phase.Set(PhaseIdle)
+			reactive.Set(c.Phase, PhaseIdle)
 		}
 	} else if p == PhaseUpToDate || p == PhaseError {
-		c.Phase.Set(PhaseIdle)
+		reactive.Set(c.Phase, PhaseIdle)
 	}
-	c.Open.Set(false)
+	reactive.Set(c.Open, false)
 }
 
 // ToggleAutoCheck persists the automatic update check preference and updates
 // the reactive AutoCheck state.
 func (c *Controller) ToggleAutoCheck(enabled bool) {
 	_ = c.updater.SetAutoCheckEnabled(enabled)
-	c.AutoCheck.Set(enabled)
+	reactive.Set(c.AutoCheck, enabled)
 }
 
 // Retry retries the most recently failed check, download, or install operation.
@@ -894,9 +895,9 @@ func (c *Controller) Retry() {
 		c.Install()
 	default:
 		switch {
-		case ggui.Peek(c.Downloaded) != nil:
+		case reactive.Peek(c.Downloaded) != nil:
 			c.Install()
-		case ggui.Peek(c.Release) != nil:
+		case reactive.Peek(c.Release) != nil:
 			c.Download()
 		default:
 			c.CheckNow()

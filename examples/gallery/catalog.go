@@ -137,17 +137,19 @@ func galleryPage(dark ggui.Binding[bool], search, category *ggui.StateValue[stri
 		return cards
 	})
 	reset := func() {
-		search.Set("")
-		category.Set("All")
-		scroll.Set(0)
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(search, "")
+			u.Set(category, "All")
+			u.Set(scroll, 0)
+		})
 	}
 
 	filters := ggui.View(category, func(selected string) *widget.WrapWidget {
 		var buttons []ggui.Widget
 		for _, label := range []string{"All", "Inputs", "Navigation", "Feedback", "Layout", "Data"} {
-			button := ui.Button(fmt.Sprintf("%s  %d", label, counts[label]), func(ggui.UI) {
-				category.Set(label)
-				scroll.Set(0)
+			button := ui.Button(fmt.Sprintf("%s  %d", label, counts[label]), func(u ggui.UI) {
+				u.Set(category, label)
+				u.Set(scroll, 0)
 			}).Name(label)
 			if label != selected {
 				button.Outline()
@@ -156,7 +158,7 @@ func galleryPage(dark ggui.Binding[bool], search, category *ggui.StateValue[stri
 		}
 		return widget.Wrap(buttons...).Gap(8)
 	})
-	field := ui.TextField(search).Name("Search components").Placeholder("Search components…").OnChange(func(string) { scroll.Set(0) })
+	field := ui.TextField(search).Name("Search components").Placeholder("Search components…").OnChange(func(string) { ggui.RunAction(ggui.SetTo(scroll, 0)) })
 	header := widget.Box(widget.Column(
 		widget.Row(ui.Title("Component gallery").Size(28), widget.Spacer(), ui.ThemeSwitch(dark)).Gap(16),
 		ui.Caption("Explore the building blocks. Try an interaction, adjust the theme, make it yours."),

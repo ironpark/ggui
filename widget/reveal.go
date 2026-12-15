@@ -43,7 +43,7 @@ type RevealWidget struct {
 //
 //	more := ggui.State(false)
 //	widget.Column(
-//		widget.Tap(widget.Text("Details"), func() { ggui.Toggle(more) }),
+//		widget.Tap(widget.Text("Details"), func() { ggui.RunAction(ggui.ToggleOn(more)) }),
 //		widget.Reveal(more, details),
 //	)
 func Reveal(open ggui.Readable[bool], child ggui.Widget) *RevealWidget {
@@ -106,7 +106,7 @@ func (r *RevealWidget) Progress() float64 { return r.progress }
 // it is open or still on its way closed.
 func (r *RevealWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer r.props.Layout().EndLayout()
-	r.shown = r.open.Get()
+	r.shown = reactive.Get(r.open)
 	r.progress = r.motion.Easing(r.ease).LayoutToggle(env, r.shown, r.duration)
 	r.size = ggui.Size{}
 	if !r.shown && r.progress <= 0 {

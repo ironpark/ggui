@@ -56,10 +56,10 @@ func TestInstallerExampleFlow(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if cur, _ := ctx.CurrentStep(); cur.Kind != installer.StepFinish {
-		t.Fatalf("did not reach finish step, current=%q err=%q", cur.ID, ggui.Peek(ctx.ErrText))
+		t.Fatalf("did not reach finish step, current=%q err=%q", cur.ID, probe.Read(ctx.ErrText))
 	}
 
-	dir := ggui.Peek(ctx.InstallDir)
+	dir := probe.Read(ctx.InstallDir)
 	if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
 		t.Errorf("missing config.json: %v", err)
 	}

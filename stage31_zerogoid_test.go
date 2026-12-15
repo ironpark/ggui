@@ -37,7 +37,7 @@ func TestStage31TurnTokenCrossGoroutinePanicsWhileOuterStillRunning(t *testing.T
 	if msg, _ := uiPanic.(string); msg != "ggui: cross-goroutine use of UI context" {
 		t.Fatalf("UI off-thread panic = %v, want %q", uiPanic, "ggui: cross-goroutine use of UI context")
 	}
-	if got := Untrack(s.Get); got != 0 {
+	if got := reactive.Peek(s); got != 0 {
 		t.Fatalf("off-thread UI.Set mutated state to %d, want 0", got)
 	}
 
@@ -202,7 +202,7 @@ func TestStage31ProbesLeaveZeroActiveScopes(t *testing.T) {
 				return Empty()
 			}), Sz(40, 40))
 			p.Frame()
-			s.Set(2)
+			reactive.Set(s, 2)
 			p.Frame()
 			p.Close()
 		}()

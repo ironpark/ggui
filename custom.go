@@ -156,7 +156,7 @@ func (m *Mount) Keep[S any](init func() S) *S {
 	}
 	var val S
 	reactive.WithOwner(m.node.scopeOwner, func() {
-		val = Untrack(init)
+		val = reactive.Untrack(init)
 	})
 	ptr := new(S)
 	*ptr = val
@@ -175,7 +175,7 @@ func (m *Mount) OnCleanup(fn func()) {
 	}
 	if m.node.mountOwner != nil {
 		reactive.WithOwner(m.node.mountOwner, func() {
-			OnCleanup(fn)
+			reactive.OnCleanup(fn)
 		})
 		return
 	}
@@ -733,11 +733,11 @@ func (cm *customMount) runMount(bp customMountable) {
 			cm.dispose = reactive.Root(func() {
 				cm.mountOwner = reactive.CurrentOwner()
 				m.sc = cm.scope()
-				cm.node = Untrack(func() CustomNode { return bp.instantiate(m) })
+				cm.node = reactive.Untrack(func() CustomNode { return bp.instantiate(m) })
 			})
 		})
 	} else {
-		cm.node = Untrack(func() CustomNode { return bp.instantiate(m) })
+		cm.node = reactive.Untrack(func() CustomNode { return bp.instantiate(m) })
 	}
 }
 
@@ -1422,7 +1422,7 @@ func (w *world) watchScope(owner *reactive.Computation) {
 	}
 	r.scopeWatched[owner] = true
 	reactive.WithOwner(owner, func() {
-		OnCleanup(func() {
+		reactive.OnCleanup(func() {
 			w.disposeScope(owner)
 		})
 	})

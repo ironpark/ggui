@@ -34,7 +34,7 @@ func render(dir string) error {
 		restore := ggui.SetClock(func() time.Time { return now })
 		defer restore()
 		var m *model
-		p := ggui.ProbeBuilder(func() ggui.Widget { m = newModel(); return ggui.Reactive(m.build) }, size).Setup(func() { gofont.Enable() })
+		p := ggui.ProbeBuilder(func() ggui.Widget { m = newModel(); return m.build() }, size).Setup(func() { gofont.Enable() })
 		defer p.Close()
 		p.Frame()
 		s := defaults()
@@ -52,15 +52,15 @@ func render(dir string) error {
 			s.Theme.Icons = theme.IconsTabler
 			s.Theme.MenuAccent = theme.MenuAccentBold
 		}
-		m.settings.Set(s)
+		p.Set(m.settings, s)
 		if variant == 3 {
-			m.example.Set("02")
+			p.Set(m.example, "02")
 		}
 		if variant == 2 {
 			if size.W < 760 {
-				m.settingsOpen.Set(true)
+				p.Set(m.settingsOpen, true)
 			} else {
-				m.codeOpen.Set(true)
+				p.Set(m.codeOpen, true)
 			}
 		}
 		img := ggfx.NewImage(int(size.W), int(size.H))

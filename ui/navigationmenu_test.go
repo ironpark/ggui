@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -83,7 +84,7 @@ func TestNavigationMenuPointerSwitchAndDisabled(t *testing.T) {
 		t.Fatal("top-level link blocked by popup")
 	}
 	p.Tap("Products")
-	disabled.Set(true)
+	reactive.Set(disabled, true)
 	p.Frame()
 	if nav.Popup().IsOpen() {
 		t.Fatal("disabled active item kept popup open")
@@ -103,14 +104,14 @@ func TestNavigationMenuAccessibleActionsAndRebuild(t *testing.T) {
 	revision := ggui.State(0)
 	var nav *ui.NavigationMenuWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		_ = revision.Get()
+		_ = reactive.Get(revision)
 		nav = ui.NavigationMenu(ui.NavigationMenuItem("Browse", ui.NavigationMenuLink("Article", nil))).Key("nav")
 		return widget.Column(nav)
 	}, ggui.Sz(300, 250))
 	defer p.Close()
 	act(t, p, ggui.RoleButton, "Browse", ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	p.Advance(time.Second)
-	revision.Set(1)
+	reactive.Set(revision, 1)
 	p.Frame()
 	if !nav.Popup().IsOpen() {
 		t.Fatal("rebuild lost open dropdown")

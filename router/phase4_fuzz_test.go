@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -46,7 +47,7 @@ func FuzzRouteAndClockJump(f *testing.F) {
 				return widget.Column(widget.Text("app"), outlet)
 			},
 				Page("/", func(c *Context) ggui.Widget {
-					lastQueryDup = c.Query("dup").Get()
+					lastQueryDup = reactive.Get(c.Query("dup"))
 					return widget.Text("home")
 				}),
 				Redirect("/old/:id", "/projects/:id"),
@@ -66,7 +67,7 @@ func FuzzRouteAndClockJump(f *testing.F) {
 				},
 					Page("/", func(c *Context) ggui.Widget {
 						lastParamID = c.Param("id")
-						lastQueryDup = c.Query("dup").Get()
+						lastQueryDup = reactive.Get(c.Query("dup"))
 						return widget.Text("overview:" + lastParamID)
 					}),
 				).NotFound(func(c *Context) ggui.Widget {
@@ -129,20 +130,20 @@ func FuzzRouteAndClockJump(f *testing.F) {
 
 		// Invariant 3: ActiveExact implies ActivePrefix for any valid path.
 		for _, checkPath := range []string{"/", "/projects", "/projects/42", "/orgs"} {
-			if r.ActiveExact(checkPath).Get() && !r.ActivePrefix(checkPath).Get() {
-				t.Fatalf("ActiveExact(%q) is true while ActivePrefix(%q) is false at %q", checkPath, checkPath, r.Location().Get().Path)
+			if reactive.Get(r.ActiveExact(checkPath)) && !reactive.Get(r.ActivePrefix(checkPath)) {
+				t.Fatalf("ActiveExact(%q) is true while ActivePrefix(%q) is false at %q", checkPath, checkPath, reactive.Get(r.Location()).Path)
 			}
 		}
 
 		// Invariant 4: Deterministic ErrRedirectLoop convergence on cyclic redirects.
-		beforeLoop := r.Location().Get().String()
+		beforeLoop := reactive.Get(r.Location()).String()
 		if err := r.Navigate("/p/x/x"); !errors.Is(err, ErrRedirectLoop) {
 			t.Fatalf("Navigate(\"/p/x/x\") = %v, want ErrRedirectLoop", err)
 		}
 		if err := r.Navigate("/q/x/x?dup=1&dup=2"); !errors.Is(err, ErrRedirectLoop) {
 			t.Fatalf("Navigate(\"/q/x/x?dup=1&dup=2\") = %v, want ErrRedirectLoop", err)
 		}
-		if got := r.Location().Get().String(); got != beforeLoop {
+		if got := reactive.Get(r.Location()).String(); got != beforeLoop {
 			t.Fatalf("location changed after ErrRedirectLoop: %q -> %q", beforeLoop, got)
 		}
 
@@ -161,7 +162,7 @@ func FuzzRouteAndClockJump(f *testing.F) {
 			redirURL := "/old/" + esc + "?dup=first&dup=second"
 			if err := r.Navigate(redirURL); err == nil {
 				p.Frame()
-				loc := r.Location().Get()
+				loc := reactive.Get(r.Location())
 				if lastParamID != safeSeg {
 					t.Fatalf("param redirect round-trip: got id=%q, want %q (url=%q)", lastParamID, safeSeg, loc.String())
 				}
@@ -202,7 +203,7 @@ func FuzzRouteAndClockJump(f *testing.F) {
 				p.Frame()
 			}
 			if tl != nil {
-				v := ggui.Peek(tl)
+				v := reactive.Peek(tl)
 				if math.IsNaN(v) || math.IsInf(v, 0) {
 					t.Fatalf("non-finite Timeline value after clock jump: %v", v)
 				}

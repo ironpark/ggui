@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestDragSourceRebuiltMidDragLaysOutPreviewBeforePaint(t *testing.T) {
@@ -53,11 +54,11 @@ func TestReorderableRebuiltMidDragAdoptsAndCommitsOnLiveInstance(t *testing.T) {
 	p.Frame()
 	p.Press(ggui.Pt(50, 10)) // row 0 (item 1)
 	p.Move(ggui.Pt(50, 55))  // drag past row 2
-	rebuild.Set(1)           // rebuild Reorderable mid-drag
+	reactive.Set(rebuild, 1) // rebuild Reorderable mid-drag
 	p.Frame()
 	p.Release(ggui.Pt(50, 55))
 	p.Frame()
-	got := ggui.Peek(items)
+	got := reactive.Peek(items)
 	if !slices.Equal(got, []int{2, 3, 1}) || reordered != 1 {
 		t.Fatalf("after mid-drag rebuild and drop: items=%v reordered=%d, want [2 3 1] and 1", got, reordered)
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -227,7 +228,7 @@ func (c *CodeBlockWidget) OnCopy(fn func(string)) *CodeBlockWidget { c.onCopy = 
 // copyCode writes the source to the clipboard. The action's icon turns to a
 // check for codeCopiedFor, or until the source changes.
 func (c *CodeBlockWidget) copyCode() {
-	code := ggui.Untrack(c.code.Get)
+	code := reactive.Untrack(c.code.Get)
 	ggui.CurrentClipboard().Write(code)
 	c.copied, c.copiedAt = true, ggui.Now()
 	if c.onCopy != nil {

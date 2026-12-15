@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -17,7 +18,7 @@ func TestLeavingAPageCancelsItsResource(t *testing.T) {
 	r := New(
 		Page("/", text("home")),
 		Page("/load/:id", func(c *Context) ggui.Widget {
-			res := ggui.Resource(func() string { return c.Param("id") }, func(ctx context.Context, id string) (string, error) {
+			res := ggui.Resource(func(ggui.Read) string { return c.Param("id") }, func(ctx context.Context, id string) (string, error) {
 				started <- ctx
 				select {
 				case <-release:
@@ -79,13 +80,13 @@ func TestDisposingViewCleansUpOnce(t *testing.T) {
 		return func() { cleanups[name]++ }
 	}
 	r := New(Layout("", func(c *Context, page ggui.Widget) ggui.Widget {
-		ggui.OnCleanup(track("layout"))
+		reactive.OnCleanup(track("layout"))
 		return page
 	}, Page("/", func(*Context) ggui.Widget {
-		ggui.OnCleanup(track("home"))
+		reactive.OnCleanup(track("home"))
 		return widget.Text("home")
 	}), Page("/other", func(*Context) ggui.Widget {
-		ggui.OnCleanup(track("other"))
+		reactive.OnCleanup(track("other"))
 		return widget.Text("other")
 	})))
 	p := ggui.NewProbe(r.View(), ggui.Sz(100, 100))

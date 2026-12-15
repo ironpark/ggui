@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/internal/a11y"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // described paints w at size through a Probe and returns the published tree.
@@ -106,7 +107,7 @@ func TestSemanticsSnapshotIsFrozen(t *testing.T) {
 	defer p.Close()
 	first := p.Semantics()
 	before := first.String()
-	label.Set("b")
+	reactive.Set(label, "b")
 	second := p.Semantics()
 	if first == second {
 		t.Fatal("the same tree was published twice")
@@ -200,7 +201,7 @@ func TestSemanticsStagingReusePreservesOldTree(t *testing.T) {
 	defer p.Close()
 	old := p.Semantics()
 	before := old.String()
-	rows.Set([]string{"new"})
+	reactive.Set(rows, []string{"new"})
 	current := p.Semantics()
 	if old.String() != before || old.At(0).Max != 3 {
 		t.Fatal("reusing staging nodes changed an already published tree")
@@ -507,7 +508,7 @@ func TestSemTreePublishedTreeNeverChanges(t *testing.T) {
 	w := FromFuncs(
 		func(c Constraints, _ Env) Size { return c.Constrain(Sz(100, 100)) },
 		func(dst *Canvas, r Rect) {
-			at := changed.Get()
+			at := reactive.Get(changed)
 			dst.Node(r, SemanticsNode{Role: RoleList}, func(dst *Canvas) {
 				for i, name := range names {
 					if i == at && at != 0 {
@@ -540,7 +541,7 @@ func TestSemTreePublishedTreeNeverChanges(t *testing.T) {
 	var trees []held
 	trees = append(trees, hold())
 	for _, at := range []int{500, 501, 3, 998, 0} {
-		changed.Set(at)
+		reactive.Set(changed, at)
 		p.Frame()
 		trees = append(trees, hold())
 	}

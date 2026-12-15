@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -211,7 +212,7 @@ func (o *InputOTPWidget) Layout(c ggui.Constraints, e ggui.Env) ggui.Size {
 	inherited := e.Inert()
 	o.disabled = o.inter.IsInert() || inherited
 	if o.invalidWhen != nil {
-		o.invalid = o.invalidWhen.Get()
+		o.invalid = reactive.Get(o.invalidWhen)
 	}
 	o.input.Layout(c, e.With(ggui.InputDisabledKey, o.disabled))
 	t := &o.theme
@@ -329,7 +330,7 @@ func (o *InputOTPWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
 	o.rect = r
 	o.inter.Sync()
 	if o.invalidWhen != nil {
-		o.invalid = o.invalidWhen.Get()
+		o.invalid = reactive.Get(o.invalidWhen)
 	}
 	d.Describe(r, o)
 	if !o.disabled {

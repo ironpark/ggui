@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -115,12 +116,12 @@ func (c *CollapsibleWidget) Adopt(prev any) {
 // ConsumesKey implements ggui.KeyConsumer.
 func (c *CollapsibleWidget) ConsumesKey(ev ggui.KeyEvent) bool { return c.inter.ConsumesKey(ev) }
 
-func (c *CollapsibleWidget) toggle() { c.open.Set(!ggui.Untrack(c.open.Get)) }
+func (c *CollapsibleWidget) toggle() { reactive.Set(c.open, !reactive.Peek(c.open)) }
 
 // Describe implements ggui.Describer: a disclosure reports whether its
 // content is showing, so the expand and collapse actions mean something.
 func (c *CollapsibleWidget) Describe() ggui.SemanticsNode {
-	open := ggui.Untrack(c.open.Get)
+	open := reactive.Peek(c.open)
 	return ggui.SemanticsNode{
 		Role:     ggui.RoleDisclosure,
 		Name:     c.inter.SemanticName(),
@@ -138,9 +139,9 @@ func (c *CollapsibleWidget) Act(a ggui.SemanticsAction) bool {
 	}
 	switch a.Kind {
 	case ggui.ActionExpand:
-		c.open.Set(true)
+		reactive.Set(c.open, true)
 	case ggui.ActionCollapse:
-		c.open.Set(false)
+		reactive.Set(c.open, false)
 	default:
 		return false
 	}
@@ -153,7 +154,7 @@ func (c *CollapsibleWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	t := theme.Of(env)
 	c.theme = t
 	c.env = env
-	open := c.open.Get()
+	open := reactive.Get(c.open)
 	c.laidOpen = open
 	c.progress = c.reveal.LayoutToggle(env, open, t.MotionSlow)
 	if c.trigger != nil {
@@ -186,7 +187,7 @@ func (c *CollapsibleWidget) layoutTrigger(cs ggui.Constraints, env ggui.Env, ope
 // Paint implements Widget.
 func (c *CollapsibleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := &c.theme
-	open := ggui.Untrack(c.open.Get)
+	open := reactive.Peek(c.open)
 	// The body eases by itself; this is for a binding that is no signal,
 	// whose change asks for no layout of its own.
 	if open != c.laidOpen {

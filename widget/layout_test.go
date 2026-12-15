@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
+	"github.com/ironpark/ggui/internal/reactive"
 	"golang.org/x/image/font/gofont/goregular"
 )
 
@@ -636,7 +637,7 @@ func TestScrollKeyKeepsItsOffsetWhenMoved(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			s = Scroll(EmptyBox().Size(100, 1000)).Key("list")
-			if moved.Get() {
+			if reactive.Get(moved) {
 				return Column(EmptyBox().Size(10, 20), Box(s).Size(100, 100))
 			}
 			return Column(Box(s).Size(100, 100))
@@ -648,7 +649,7 @@ func TestScrollKeyKeepsItsOffsetWhenMoved(t *testing.T) {
 	if before <= 0 {
 		t.Fatalf("the wheel did not scroll: offset %v", before)
 	}
-	moved.Set(true)
+	reactive.Set(moved, true)
 	p.Frame()
 	if got := s.position(); got != before {
 		t.Fatalf("the rebuilt scroll at another place is at %v, want the %v it was scrolled to", got, before)
@@ -726,13 +727,13 @@ func TestIfShowingNothingTakesNoGap(t *testing.T) {
 	if h := col.rects[0].Size.H + col.rects[1].Size.H + col.rects[2].Size.H; h != 20 || col.rects[2].Origin.Y != 14 {
 		t.Fatalf("third child at y=%v with %v of content, want 14 after one box and one gap", col.rects[2].Origin.Y, h)
 	}
-	off.Set(true)
+	reactive.Set(off, true)
 	p.Frame()
 	if got := col.rects[2].Origin.Y; got != 28 {
 		t.Fatalf("third child at y=%v once shown, want 28 after two boxes and two gaps", got)
 	}
 
-	off.Set(false)
+	reactive.Set(off, false)
 	p.Frame()
 	row := Row(EmptyBox().Size(10, 10), ggui.If(off, func() ggui.Widget {
 		return EmptyBox().Size(10, 10)

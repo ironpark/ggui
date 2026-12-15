@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/widget"
@@ -218,7 +219,7 @@ func TestJoinedControlsLeaveACachedParentHeld(t *testing.T) {
 			}
 			before := sibling.layouts
 			for i := range 5 {
-				tick.Set(i + 1)
+				reactive.Set(tick, i+1)
 				p.Frame()
 			}
 			if got := sibling.layouts - before; got != 0 {

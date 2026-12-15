@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -212,7 +213,7 @@ func (c *CarouselWidget) Selected() int {
 	if len(c.snaps) == 0 {
 		return -1
 	}
-	return max(0, min(ggui.Untrack(c.selected.Get), len(c.snaps)-1))
+	return max(0, min(reactive.Peek(c.selected), len(c.snaps)-1))
 }
 func (c *CarouselWidget) CanPrevious() bool {
 	return !c.inter.IsInert() && len(c.snaps) > 1 && (c.canLoop || c.Selected() > 0)

@@ -54,7 +54,7 @@ func iconChoices() []theme.IconLibrary {
 
 // dark reports whether the preview is drawn dark, following the desktop in
 // System mode.
-func (s customization) dark() bool { return s.Mode.Dark(ggui.SystemDark().Get()) }
+func (s customization) dark(system bool) bool { return s.Mode.Dark(system) }
 
 type model struct {
 	locked                             *ggui.StateValue[[lockCount]bool]
@@ -86,13 +86,13 @@ func newModel() *model {
 		ui.Caption("Use this theme in any GGUI application."),
 		ui.CodeBlockOf(m.source).Language("go").LineNumbers(true).Height(340),
 		ui.CaptionOf(m.status).Role(ggui.RoleStatus),
-		widget.Row(ui.Button("Copy Go code", func(ggui.UI) { m.copyCode() }), ui.Button("Done", func(ggui.UI) { m.codeOpen.Set(false) }).Outline()).Gap(8),
+		widget.Row(ui.Button("Copy Go code", func(ggui.UI) { m.copyCode() }), ui.Button("Done", ggui.SetTo(m.codeOpen, false)).Outline()).Gap(8),
 	).Gap(16).Stretch()).Width(680)
 	m.presetDialog = ui.Dialog("Open preset", widget.Column(
 		ui.Caption("Paste a preset copied from this playground."),
 		ui.TextField(m.presetText).Name("Preset JSON").Multiline().Lines(8),
 		ui.CaptionOf(m.presetError),
-		widget.Row(ui.Button("Apply preset", func(ggui.UI) { m.importPreset() }), ui.Button("Cancel", func(ggui.UI) { m.presetOpen.Set(false) }).Outline()).Gap(8),
+		widget.Row(ui.Button("Apply preset", func(ggui.UI) { m.importPreset() }), ui.Button("Cancel", ggui.SetTo(m.presetOpen, false)).Outline()).Gap(8),
 	).Gap(12).Stretch()).Width(560)
 	return m
 }
@@ -194,7 +194,7 @@ func (m *model) customizer() ggui.Widget {
 		ui.MenuSeparator(),
 		ui.MenuItem("Open preset", func(ggui.UI) { m.openPreset() }),
 		ui.MenuItem("Copy preset", func(ggui.UI) { m.copyPreset() }),
-		ui.MenuItem("Get Code", func(ggui.UI) { m.codeOpen.Set(true) }),
+		ui.MenuItem("Get Code", ggui.SetTo(m.codeOpen, true)),
 	).Name("Menu").Width(224)
 	return widget.Column(
 		widget.Padding(menu, 12), ui.Divider(),
@@ -205,7 +205,7 @@ func (m *model) customizer() ggui.Widget {
 			ui.Button("Open Preset", func(ggui.UI) { m.openPreset() }).Name("Open preset").Outline(),
 			ui.Button("Shuffle", func(ggui.UI) { m.shuffle() }).Outline(),
 		).Gap(8).Stretch(), 12), ui.Divider(),
-		widget.Padding(widget.Column(ui.Button("Get Code", func(ggui.UI) { m.codeOpen.Set(true) })).Stretch(), 12),
+		widget.Padding(widget.Column(ui.Button("Get Code", ggui.SetTo(m.codeOpen, true))).Stretch(), 12),
 	).Gap(0).Stretch()
 }
 
@@ -214,94 +214,110 @@ func icon(role icons.Role) *icons.Widget {
 }
 
 func (m *model) reset() {
-	m.settings.Set(defaults())
-	m.locked.Set([lockCount]bool{})
-	m.status.Set("Default theme restored.")
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.settings, defaults())
+		u.Set(m.locked, [lockCount]bool{})
+		u.Set(m.status, "Default theme restored.")
+	})
 }
 
 // toggleAppearance flips the preview between light and dark, leaving
 // System mode for the opposite of what the desktop shows.
 func (m *model) toggleAppearance() {
-	if ggui.Untrack(ggui.Peek(m.settings).dark) {
-		m.setMode(theme.ModeLight)
-	} else {
-		m.setMode(theme.ModeDark)
-	}
+	ggui.RunAction(func(u ggui.UI) {
+		if u.Peek(m.settings).dark(u.Peek(ggui.SystemDark())) {
+			m.setMode(theme.ModeLight)
+		} else {
+			m.setMode(theme.ModeDark)
+		}
+	})
 }
 
 func (m *model) setMode(mode theme.Mode) {
-	s := ggui.Peek(m.settings)
-	s.Mode = mode
-	m.settings.Set(s)
+	ggui.RunAction(func(u ggui.UI) {
+		s := u.Peek(m.settings)
+		s.Mode = mode
+		u.Set(m.settings, s)
+	})
 }
 
 func randomItem[T any](items []T) T { return items[rand.IntN(len(items))] }
 
 func (m *model) shuffle() {
-	s := ggui.Peek(m.settings)
-	locks := ggui.Peek(m.locked)
-	if !locks[lockBase] {
-		s.Theme.Preset.Base = randomItem(theme.BaseColors())
-	}
-	if !locks[lockAccent] {
-		s.Theme.Preset.Accent = randomItem(theme.AccentColors())
-	}
-	if !locks[lockStyle] {
-		s.Theme.Preset.Style = randomItem(theme.Styles())
-	}
-	if !locks[lockChart] {
-		s.Theme.Chart = randomItem(theme.ChartColors())
-	}
-	if !locks[lockRadius] {
-		s.Theme.Radius = randomItem(theme.RadiusOptions())
-	}
-	if !locks[lockHeading] {
-		s.Theme.Heading = randomItem(theme.Fonts())
-	}
-	if !locks[lockFont] {
-		s.Theme.Font = randomItem(theme.Fonts())
-	}
-	if !locks[lockIcons] {
-		s.Theme.Icons = randomItem(iconChoices())
-	}
-	if !locks[lockMenu] {
-		s.Theme.MenuAccent = randomItem(theme.MenuAccents())
-	}
-	m.settings.Set(s)
-	m.status.Set("A new palette. Make it yours.")
+	ggui.RunAction(func(u ggui.UI) {
+		s := u.Peek(m.settings)
+		locks := u.Peek(m.locked)
+		if !locks[lockBase] {
+			s.Theme.Preset.Base = randomItem(theme.BaseColors())
+		}
+		if !locks[lockAccent] {
+			s.Theme.Preset.Accent = randomItem(theme.AccentColors())
+		}
+		if !locks[lockStyle] {
+			s.Theme.Preset.Style = randomItem(theme.Styles())
+		}
+		if !locks[lockChart] {
+			s.Theme.Chart = randomItem(theme.ChartColors())
+		}
+		if !locks[lockRadius] {
+			s.Theme.Radius = randomItem(theme.RadiusOptions())
+		}
+		if !locks[lockHeading] {
+			s.Theme.Heading = randomItem(theme.Fonts())
+		}
+		if !locks[lockFont] {
+			s.Theme.Font = randomItem(theme.Fonts())
+		}
+		if !locks[lockIcons] {
+			s.Theme.Icons = randomItem(iconChoices())
+		}
+		if !locks[lockMenu] {
+			s.Theme.MenuAccent = randomItem(theme.MenuAccents())
+		}
+		u.Set(m.settings, s)
+		u.Set(m.status, "A new palette. Make it yours.")
+	})
 }
 
 func (m *model) copyCode() {
-	ggui.CurrentClipboard().Write(ggui.Peek(m.source))
-	m.status.Set("Go code copied.")
+	ggui.RunAction(func(u ggui.UI) {
+		ggui.CurrentClipboard().Write(u.Peek(m.source))
+		u.Set(m.status, "Go code copied.")
+	})
 }
 func (m *model) copyPreset() {
-	// A preset is theme.Config as its Go fields name it.
-	data, _ := json.MarshalIndent(ggui.Peek(m.settings), "", "  ") //nolint:musttag // see above
-	ggui.CurrentClipboard().Write(string(data))
-	m.status.Set("Preset copied.")
+	ggui.RunAction(func(u ggui.UI) {
+		// A preset is theme.Config as its Go fields name it.
+		data, _ := json.MarshalIndent(u.Peek(m.settings), "", "  ") //nolint:musttag // see above
+		ggui.CurrentClipboard().Write(string(data))
+		u.Set(m.status, "Preset copied.")
+	})
 }
-func (m *model) openPreset() { m.presetText.Set(""); m.presetError.Set(""); m.presetOpen.Set(true) }
+func (m *model) openPreset() {
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.presetText, ""); u.Set(m.presetError, ""); u.Set(m.presetOpen, true) })
+}
 
 func (m *model) importPreset() {
-	var s customization
-	decoder := json.NewDecoder(strings.NewReader(ggui.Peek(m.presetText)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&s); err != nil { //nolint:musttag // a preset is theme.Config as its Go fields name it
-		m.presetError.Set("Invalid preset: " + err.Error())
-		return
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		m.presetError.Set("Paste a single JSON preset.")
-		return
-	}
-	if err := validateCustomization(s); err != nil {
-		m.presetError.Set("Invalid preset: " + err.Error() + ".")
-		return
-	}
-	m.settings.Set(s)
-	m.presetOpen.Set(false)
-	m.status.Set("Preset applied.")
+	ggui.RunAction(func(u ggui.UI) {
+		var s customization
+		decoder := json.NewDecoder(strings.NewReader(u.Peek(m.presetText)))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&s); err != nil { //nolint:musttag // a preset is theme.Config as its Go fields name it
+			u.Set(m.presetError, "Invalid preset: "+err.Error())
+			return
+		}
+		if err := decoder.Decode(new(any)); err != io.EOF {
+			u.Set(m.presetError, "Paste a single JSON preset.")
+			return
+		}
+		if err := validateCustomization(s); err != nil {
+			u.Set(m.presetError, "Invalid preset: "+err.Error()+".")
+			return
+		}
+		u.Set(m.settings, s)
+		u.Set(m.presetOpen, false)
+		u.Set(m.status, "Preset applied.")
+	})
 }
 
 func validateCustomization(s customization) (err error) {
@@ -391,13 +407,24 @@ func applyTheme(child ggui.Widget) ggui.Widget {
 	return string(formatted)
 }
 
+type previewSettings struct {
+	settings customization
+	dark     bool
+	example  string
+}
+
 func (m *model) build() ggui.Widget {
-	s := m.settings.Get()
-	dark := s.dark()
+	return ggui.View(ggui.Derived(func(r ggui.Read) previewSettings {
+		s := r.Get(m.settings)
+		return previewSettings{s, s.dark(r.Get(ggui.SystemDark())), r.Get(m.example)}
+	}), m.page)
+}
+func (m *model) page(v previewSettings) ggui.Widget {
+	s, dark := v.settings, v.dark
 	shell := (theme.Config{Font: theme.FontInter}).For(dark)
 	selected := s.Theme.For(dark)
 	content := m.preview.build()
-	if m.example.Get() == "02" {
+	if v.example == "02" {
 		content = m.specimens
 	}
 	preview := theme.ProvideStatic(selected, content)
@@ -412,13 +439,13 @@ func (m *model) build() ggui.Widget {
 	}
 	mode := ui.ButtonWith(icon(modeRole), func(ggui.UI) { m.toggleAppearance() }).Ghost().Name("Toggle appearance").Key("toggle-appearance")
 	brand := widget.Row(widget.Text("//").Size(24).Weight(ggui.WeightSemibold), widget.Text("ggui").Weight(ggui.WeightSemibold), ui.Caption("/"), widget.Text("Create")).Gap(12)
-	getCode := ui.Button("Get Code", func(ggui.UI) { m.codeOpen.Set(true) })
+	getCode := ui.Button("Get Code", ggui.SetTo(m.codeOpen, true))
 	wideHeader := widget.Row(brand, widget.Spacer(), ui.CaptionOf(m.status), mode, getCode).Gap(16)
 	narrowHeader := widget.Row(widget.Text("ggui / Create").Weight(ggui.WeightSemibold), widget.Spacer(), mode, getCode).Gap(8)
 	header := widget.Padding(widget.Responsive(760, wideHeader, narrowHeader), 16, 24)
 	body := widget.Responsive(760,
 		widget.Row(panel, widget.Expanded(previewFrame)).Gap(24).Stretch(),
-		widget.Column(widget.Row(ui.Button("Customize", func(ggui.UI) { m.settingsOpen.Set(true) }).Outline(), widget.Spacer(), ui.Caption("Live preview")).Gap(8), widget.Expanded(previewFrame)).Gap(12).Stretch(),
+		widget.Column(widget.Row(ui.Button("Customize", ggui.SetTo(m.settingsOpen, true)).Outline(), widget.Spacer(), ui.Caption("Live preview")).Gap(8), widget.Expanded(previewFrame)).Gap(12).Stretch(),
 	)
 	page := widget.Column(header, widget.Expanded(widget.Padding(body, 0, 24, 24, 24))).Gap(0).Stretch()
 	settingsOverlay := ggui.Component(func(b ggui.Build) ggui.Widget {
@@ -442,7 +469,7 @@ func main() {
 		return
 	}
 	var m *model
-	app := ggui.New(ggui.Config{Title: "ggui · create", Width: 1440, Height: 960, Resizable: true, Inspector: "f1"}, func() ggui.Widget { m = newModel(); return ggui.Reactive(m.build) })
+	app := ggui.New(ggui.Config{Title: "ggui · create", Width: 1440, Height: 960, Resizable: true, Inspector: "f1"}, func() ggui.Widget { m = newModel(); return m.build() })
 	app.Shortcut("cmd+shift+c", func() { m.copyCode() })
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

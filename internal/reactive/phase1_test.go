@@ -21,7 +21,7 @@ func TestDerivedUnobservedDetachmentAndLazyRecompute(t *testing.T) {
 	computes := 0
 	d := Derived(func() int {
 		computes++
-		return s.Get() * 3
+		return Get(s) * 3
 	})
 	defer d.Dispose()
 
@@ -37,7 +37,7 @@ func TestDerivedUnobservedDetachmentAndLazyRecompute(t *testing.T) {
 	}
 
 	// Unobserved read computes lazily without subscribing to upstream State.
-	if got := d.Get(); got != 30 {
+	if got := Get(d); got != 30 {
 		t.Fatalf("first unobserved d.Get() = %d, want 30", got)
 	}
 	if computes != 1 {
@@ -51,13 +51,13 @@ func TestDerivedUnobservedDetachmentAndLazyRecompute(t *testing.T) {
 	}
 
 	// Repeated unobserved read with unchanged upstream is memoized.
-	if got := d.Get(); got != 30 || computes != 1 {
+	if got := Get(d); got != 30 || computes != 1 {
 		t.Fatalf("memoized unobserved read got=%d computes=%d, want 30 and 1", got, computes)
 	}
 
 	// Upstream writes while unobserved must not recompute during Flush.
-	s.Set(20)
-	s.Set(25)
+	Set(s, 20)
+	Set(s, 25)
 	if !rt.Flush() {
 		t.Fatal("Flush did not settle")
 	}
@@ -69,7 +69,7 @@ func TestDerivedUnobservedDetachmentAndLazyRecompute(t *testing.T) {
 	}
 
 	// Reading unobserved after upstream writes lazily recomputes fresh value.
-	if got := d.Get(); got != 75 {
+	if got := Get(d); got != 75 {
 		t.Fatalf("lazy unobserved d.Get() = %d, want 75", got)
 	}
 	if computes != 2 {
@@ -94,7 +94,7 @@ func TestDerivedAttachDetachLifecycleAcrossSubscribers(t *testing.T) {
 			wire: func(rt *Runtime, d *DerivedValue[int], seen *[]int) (func(), func()) {
 				dispose := rt.Root(func() {
 					Observe(func() {
-						*seen = append(*seen, d.Get())
+						*seen = append(*seen, Get(d))
 					})
 				})
 				return dispose, func() {
@@ -109,7 +109,7 @@ func TestDerivedAttachDetachLifecycleAcrossSubscribers(t *testing.T) {
 			wire: func(rt *Runtime, d *DerivedValue[int], seen *[]int) (func(), func()) {
 				dispose := rt.Root(func() {
 					Effect(func() Cleanup {
-						*seen = append(*seen, d.Get())
+						*seen = append(*seen, Get(d))
 						return nil
 					})
 				})
@@ -147,7 +147,7 @@ func TestDerivedAttachDetachLifecycleAcrossSubscribers(t *testing.T) {
 			computes := 0
 			d := Derived(func() int {
 				computes++
-				return s.Get() * 10
+				return Get(s) * 10
 			})
 			defer d.Dispose()
 
@@ -162,7 +162,7 @@ func TestDerivedAttachDetachLifecycleAcrossSubscribers(t *testing.T) {
 				t.Fatalf("while subscribed: subs=%d connected=%v, want 1 and true", got, d.connected)
 			}
 
-			s.Set(2)
+			Set(s, 2)
 			flush()
 			if !slices.Equal(seen, []int{10, 20}) {
 				t.Fatalf("after update, seen = %v, want [10 20]", seen)
@@ -182,8 +182,8 @@ func TestDerivedAttachDetachLifecycleAcrossSubscribers(t *testing.T) {
 
 			// Writes while detached must not recompute Derived or run disposed subscriber.
 			beforeComputes := computes
-			s.Set(3)
-			s.Set(4)
+			Set(s, 3)
+			Set(s, 4)
 			flush()
 			if computes != beforeComputes {
 				t.Fatalf("detached Derived recomputed during Flush: before=%d after=%d", beforeComputes, computes)
@@ -193,7 +193,7 @@ func TestDerivedAttachDetachLifecycleAcrossSubscribers(t *testing.T) {
 			}
 
 			// Unobserved read lazily returns the latest value without attaching.
-			if got := d.Get(); got != 40 {
+			if got := Get(d); got != 40 {
 				t.Fatalf("unobserved d.Get() after detach = %d, want 40", got)
 			}
 			if got := stateSubCount(s); got != 0 || d.connected {
@@ -201,7 +201,7 @@ func TestDerivedAttachDetachLifecycleAcrossSubscribers(t *testing.T) {
 			}
 
 			// Re-attach a new subscriber after another unobserved write.
-			s.Set(5)
+			Set(s, 5)
 			var seen2 []int
 			dispose2, flush2 := kind.wire(rt, d, &seen2)
 			flush2()
@@ -212,7 +212,7 @@ func TestDerivedAttachDetachLifecycleAcrossSubscribers(t *testing.T) {
 				t.Fatalf("after re-attach: subs=%d connected=%v, want 1 and true", got, d.connected)
 			}
 
-			s.Set(6)
+			Set(s, 6)
 			flush2()
 			if !slices.Equal(seen2, []int{50, 60}) {
 				t.Fatalf("after update on re-attached subscriber, seen2 = %v, want [50 60]", seen2)
@@ -234,15 +234,15 @@ func TestDerivedDiamondGlitchFreeAcrossDetachReattachCycles(t *testing.T) {
 	var aRuns, bRuns, cRuns, obsRuns int
 	a := Derived(func() int {
 		aRuns++
-		return s.Get() * 2
+		return Get(s) * 2
 	})
 	b := Derived(func() int {
 		bRuns++
-		return s.Get() * 3
+		return Get(s) * 3
 	})
 	c := Derived(func() int {
 		cRuns++
-		av, bv := a.Get(), b.Get()
+		av, bv := Get(a), Get(b)
 		if av*3 != bv*2 {
 			t.Errorf("glitch inside diamond c: a=%d b=%d (mismatch)", av, bv)
 		}
@@ -261,8 +261,8 @@ func TestDerivedDiamondGlitchFreeAcrossDetachReattachCycles(t *testing.T) {
 	dispose1 := rt.Root(func() {
 		Observe(func() {
 			obsRuns++
-			v := c.Get()
-			av, bv := a.Get(), b.Get()
+			v := Get(c)
+			av, bv := Get(a), Get(b)
 			if v != av+bv || av*3 != bv*2 {
 				t.Errorf("glitch in Observe: a=%d b=%d c=%d", av, bv, v)
 			}
@@ -279,7 +279,7 @@ func TestDerivedDiamondGlitchFreeAcrossDetachReattachCycles(t *testing.T) {
 
 	for _, next := range []int{2, 7, 11} {
 		resetCounts()
-		s.Set(next)
+		Set(s, next)
 		if !rt.Flush() {
 			t.Fatal("diamond flush did not settle")
 		}
@@ -302,8 +302,8 @@ func TestDerivedDiamondGlitchFreeAcrossDetachReattachCycles(t *testing.T) {
 
 	// Writes while detached must not recompute any node during Flush.
 	resetCounts()
-	s.Set(12)
-	s.Set(15)
+	Set(s, 12)
+	Set(s, 15)
 	if !rt.Flush() {
 		t.Fatal("flush while detached did not settle")
 	}
@@ -312,7 +312,7 @@ func TestDerivedDiamondGlitchFreeAcrossDetachReattachCycles(t *testing.T) {
 	}
 
 	// Unobserved read of c must lazily compute fresh glitch-free value without re-attaching.
-	if got := c.Get(); got != 75 {
+	if got := Get(c); got != 75 {
 		t.Fatalf("unobserved diamond c.Get() = %d, want 75", got)
 	}
 	if aRuns != 1 || bRuns != 1 || cRuns != 1 {
@@ -324,13 +324,13 @@ func TestDerivedDiamondGlitchFreeAcrossDetachReattachCycles(t *testing.T) {
 	}
 
 	// Cycle 2: write while detached, then re-attach a new observer and verify glitch-free updates.
-	s.Set(20)
+	Set(s, 20)
 	resetCounts()
 	var seen2 []int
 	dispose2 := rt.Root(func() {
 		Observe(func() {
 			obsRuns++
-			seen2 = append(seen2, c.Get())
+			seen2 = append(seen2, Get(c))
 		})
 	})
 	if !slices.Equal(seen2, []int{100}) {
@@ -342,7 +342,7 @@ func TestDerivedDiamondGlitchFreeAcrossDetachReattachCycles(t *testing.T) {
 	}
 
 	resetCounts()
-	s.Set(21)
+	Set(s, 21)
 	if !rt.Flush() {
 		t.Fatal("re-attached diamond flush did not settle")
 	}
@@ -371,15 +371,15 @@ func TestMidEffectBranchSwitchDetachesStaleDerivedSafely(t *testing.T) {
 	var d1BaseRuns, d1Runs, d2Runs, obsRuns int
 	d1Base := Derived(func() int {
 		d1BaseRuns++
-		return s1.Get() + 1
+		return Get(s1) + 1
 	})
 	d1 := Derived(func() int {
 		d1Runs++
-		return d1Base.Get() * 10
+		return Get(d1Base) * 10
 	})
 	d2 := Derived(func() int {
 		d2Runs++
-		return s2.Get() * 2
+		return Get(s2) * 2
 	})
 	defer func() {
 		d2.Dispose()
@@ -391,10 +391,10 @@ func TestMidEffectBranchSwitchDetachesStaleDerivedSafely(t *testing.T) {
 	dispose := rt.Root(func() {
 		Observe(func() {
 			obsRuns++
-			if pick.Get() == 0 {
-				seen = append(seen, d1.Get())
+			if Get(pick) == 0 {
+				seen = append(seen, Get(d1))
 			} else {
-				seen = append(seen, d2.Get())
+				seen = append(seen, Get(d2))
 			}
 		})
 	})
@@ -412,7 +412,7 @@ func TestMidEffectBranchSwitchDetachesStaleDerivedSafely(t *testing.T) {
 	}
 
 	// Switch branch to d2: d1 and d1Base must detach cleanly without corrupting d2 tracking.
-	pick.Set(1)
+	Set(pick, 1)
 	if !rt.Flush() {
 		t.Fatal("flush switching d1 -> d2 did not settle")
 	}
@@ -429,8 +429,8 @@ func TestMidEffectBranchSwitchDetachesStaleDerivedSafely(t *testing.T) {
 
 	// Writes to s1 must not recompute d1/d1Base or run obs.
 	b1, r1, ro := d1BaseRuns, d1Runs, obsRuns
-	s1.Set(5)
-	s1.Set(9)
+	Set(s1, 5)
+	Set(s1, 9)
 	if !rt.Flush() {
 		t.Fatal("flush after writing inactive branch did not settle")
 	}
@@ -440,7 +440,7 @@ func TestMidEffectBranchSwitchDetachesStaleDerivedSafely(t *testing.T) {
 	}
 
 	// Writes to s2 must continue updating d2 and obs.
-	s2.Set(150)
+	Set(s2, 150)
 	if !rt.Flush() {
 		t.Fatal("flush after writing active branch s2 did not settle")
 	}
@@ -449,7 +449,7 @@ func TestMidEffectBranchSwitchDetachesStaleDerivedSafely(t *testing.T) {
 	}
 
 	// Switch back to d1: d2 must detach and d1 must lazily see s1=9 -> (9+1)*10 = 100.
-	pick.Set(0)
+	Set(pick, 0)
 	if !rt.Flush() {
 		t.Fatal("flush switching d2 -> d1 did not settle")
 	}
@@ -464,7 +464,7 @@ func TestMidEffectBranchSwitchDetachesStaleDerivedSafely(t *testing.T) {
 	}
 
 	r2, ro := d2Runs, obsRuns
-	s2.Set(999)
+	Set(s2, 999)
 	if !rt.Flush() {
 		t.Fatal("flush after writing detached s2 did not settle")
 	}
@@ -481,14 +481,14 @@ func TestDerivedDynamicBranchSwitchDetachesStaleUpstream(t *testing.T) {
 	s1 := State(3)
 	s2 := State(7)
 
-	d1Base := Derived(func() int { return s1.Get() + 1 })
-	d1 := Derived(func() int { return d1Base.Get() * 2 })
-	d2 := Derived(func() int { return s2.Get() * 3 })
+	d1Base := Derived(func() int { return Get(s1) + 1 })
+	d1 := Derived(func() int { return Get(d1Base) * 2 })
+	d2 := Derived(func() int { return Get(s2) * 3 })
 	outer := Derived(func() int {
-		if pick.Get() {
-			return d1.Get()
+		if Get(pick) {
+			return Get(d1)
 		}
-		return d2.Get()
+		return Get(d2)
 	})
 	defer func() {
 		outer.Dispose()
@@ -500,7 +500,7 @@ func TestDerivedDynamicBranchSwitchDetachesStaleUpstream(t *testing.T) {
 	var seen []int
 	dispose := rt.Root(func() {
 		Observe(func() {
-			seen = append(seen, outer.Get())
+			seen = append(seen, Get(outer))
 		})
 	})
 
@@ -511,7 +511,7 @@ func TestDerivedDynamicBranchSwitchDetachesStaleUpstream(t *testing.T) {
 		t.Fatalf("initial subs: s1=%d s2=%d, want 1 and 0", stateSubCount(s1), stateSubCount(s2))
 	}
 
-	pick.Set(false)
+	Set(pick, false)
 	if !rt.Flush() {
 		t.Fatal("flush switching outer Derived branch did not settle")
 	}
@@ -560,12 +560,12 @@ func TestParallelRuntimeIsolationNoGlobalLeakage(t *testing.T) {
 
 			dispose := rt.Root(func() {
 				s = State(id * 1000)
-				d = Derived(func() int { return s.Get()*2 + id })
+				d = Derived(func() int { return Get(s)*2 + id })
 				Observe(func() {
-					obsSeen = d.Get()
+					obsSeen = Get(d)
 				})
 				Effect(func() Cleanup {
-					effSeen = d.Get()
+					effSeen = Get(d)
 					return func() { cleanups++ }
 				})
 				Watch(d, func(v int) {
@@ -584,7 +584,7 @@ func TestParallelRuntimeIsolationNoGlobalLeakage(t *testing.T) {
 
 			for step := 1; step <= steps; step++ {
 				v := id*1000 + step
-				s.Set(v)
+				Set(s, v)
 				if !rt.Flush() {
 					errs <- fmt.Errorf("worker %d step %d: Flush did not settle", id, step)
 					dispose()
@@ -715,23 +715,23 @@ func FuzzReactiveLifecycle(f *testing.F) {
 		var derivedComputes [7]int
 		dA0 := Derived(func() int {
 			derivedComputes[0]++
-			return states[0].Get()*2 + 1
+			return Get(states[0])*2 + 1
 		})
 		dA1 := Derived(func() int {
 			derivedComputes[1]++
-			return states[0].Get()*3 - 1
+			return Get(states[0])*3 - 1
 		})
 		dB0 := Derived(func() int {
 			derivedComputes[2]++
-			return states[1].Get() + 7
+			return Get(states[1]) + 7
 		})
 		dParity := Derived(func() int {
 			derivedComputes[3]++
-			return states[2].Get() & 1
+			return Get(states[2]) & 1
 		})
 		dDiamond := Derived(func() int {
 			derivedComputes[4]++
-			a0, a1 := dA0.Get(), dA1.Get()
+			a0, a1 := Get(dA0), Get(dA1)
 			// Glitch-free invariant: a0 = 2*s0+1 and a1 = 3*s0-1 must derive from the same s0.
 			if (a0-1)*3 != (a1+1)*2 {
 				t.Fatalf("diamond glitch: a0=%d a1=%d (stale/fresh mix)", a0, a1)
@@ -740,14 +740,14 @@ func FuzzReactiveLifecycle(f *testing.F) {
 		})
 		dChain := Derived(func() int {
 			derivedComputes[5]++
-			return dDiamond.Get() + dB0.Get() + dParity.Get()
+			return Get(dDiamond) + Get(dB0) + Get(dParity)
 		})
 		dSwitch := Derived(func() int {
 			derivedComputes[6]++
-			if states[3].Get()&1 == 0 {
-				return dA0.Get()
+			if Get(states[3])&1 == 0 {
+				return Get(dA0)
 			}
-			return dB0.Get()
+			return Get(dB0)
 		})
 		allDerived := []*DerivedValue[int]{dA0, dA1, dB0, dParity, dDiamond, dChain, dSwitch}
 		wantDerived := []func() int{wantA0, wantA1, wantB0, wantParity, wantDiamond, wantChain, wantSwitch}
@@ -843,7 +843,7 @@ func FuzzReactiveLifecycle(f *testing.F) {
 			case 0: // State.Set
 				si := int(next()) % numStates
 				v := int(int8(next()))
-				states[si].Set(v)
+				Set(states[si], v)
 				model[si] = v
 
 			case 1: // Grouped batch writes (multiple Set calls before a single Flush)
@@ -851,14 +851,14 @@ func FuzzReactiveLifecycle(f *testing.F) {
 				for range count {
 					si := int(next()) % numStates
 					v := int(int8(next()))
-					states[si].Set(v)
+					Set(states[si], v)
 					model[si] = v
 				}
 				flushAndVerify()
 
 			case 2: // Unobserved / direct Derived read & equality check vs reference model
 				di := int(next()) % len(allDerived)
-				got := Untrack(allDerived[di].Get)
+				got := Peek(allDerived[di])
 				want := wantDerived[di]()
 				if got != want {
 					t.Fatalf("Derived[%d].Get() = %d, want %d (model=%v)", di, got, want, model)
@@ -890,7 +890,7 @@ func FuzzReactiveLifecycle(f *testing.F) {
 								t.Fatalf("disposed Observe ran")
 							}
 							r.runsInFlush++
-							r.seen = allDerived[target].Get()
+							r.seen = Get(allDerived[target])
 							r.hasSeen = true
 							cid := len(cleanupRuns)
 							r.cleanupIDs = append(r.cleanupIDs, cid)
@@ -902,7 +902,7 @@ func FuzzReactiveLifecycle(f *testing.F) {
 								t.Fatalf("disposed Effect ran")
 							}
 							r.runsInFlush++
-							r.seen = allDerived[target].Get()
+							r.seen = Get(allDerived[target])
 							r.hasSeen = true
 							cid := len(cleanupRuns)
 							r.cleanupIDs = append(r.cleanupIDs, cid)
@@ -923,10 +923,10 @@ func FuzzReactiveLifecycle(f *testing.F) {
 								t.Fatalf("disposed dynamic Observe ran")
 							}
 							r.runsInFlush++
-							if states[3].Get()&1 == 0 {
-								r.seen = dA0.Get()
+							if Get(states[3])&1 == 0 {
+								r.seen = Get(dA0)
 							} else {
-								r.seen = dB0.Get()
+								r.seen = Get(dB0)
 							}
 							r.hasSeen = true
 							cid := len(cleanupRuns)
@@ -953,8 +953,8 @@ func FuzzReactiveLifecycle(f *testing.F) {
 				cid := len(cleanupRuns)
 				cycleDispose := rt.Root(func() {
 					OnCleanup(registerCleanup())
-					Observe(func() { cycleY.Set(cycleX.Get() + 1) })
-					Observe(func() { cycleX.Set(cycleY.Get() + 1) })
+					Observe(func() { Set(cycleY, Get(cycleX)+1) })
+					Observe(func() { Set(cycleX, Get(cycleY)+1) })
 				})
 				if rt.Flush() {
 					cycleDispose()
@@ -1027,7 +1027,7 @@ func FuzzReactiveLifecycle(f *testing.F) {
 		before := derivedComputes
 		for i, s := range states {
 			model[i] += 13
-			s.Set(model[i])
+			Set(s, model[i])
 		}
 		if !rt.Flush() {
 			t.Fatal("post-teardown Flush did not settle")

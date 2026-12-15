@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -125,7 +126,7 @@ func TestTraceRunningShimmerStopsForReducedMotionAndCompletion(t *testing.T) {
 				t.Errorf("%s reduced=%v shimmering=%v", variant, reduced, trace.rows["run"].shimmering)
 			}
 			step.Status = TraceCompleted
-			steps.Set([]TraceStep{step})
+			reactive.Set(steps, []TraceStep{step})
 			for range 3 {
 				frame = p.Step(100 * time.Millisecond)
 			}

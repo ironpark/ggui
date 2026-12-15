@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -16,20 +17,20 @@ func TestTogglePressedBindingAndDisabled(t *testing.T) {
 	p := ggui.NewProbe(toggle, ggui.Sz(100, 40))
 	defer p.Close()
 	p.Tap("Bold")
-	if !state.Get() || calls != 1 {
+	if !reactive.Get(state) || calls != 1 {
 		t.Fatal("toggle did not update binding and callback")
 	}
 	if n := node(t, p.Semantics(), ggui.RoleButton, "Bold"); n.Checked != ggui.Tri(true) {
 		t.Fatal("pressed state missing")
 	}
 	p.Type(ggui.Mods{}, ggui.KeySpace)
-	if state.Get() || calls != 2 {
+	if reactive.Get(state) || calls != 2 {
 		t.Fatal("Space did not toggle")
 	}
 	at := node(t, p.Semantics(), ggui.RoleButton, "Bold").Rect.Center()
 	toggle.Disabled(true)
 	p.Click(at)
-	if state.Get() || calls != 2 {
+	if reactive.Get(state) || calls != 2 {
 		t.Fatal("disabled toggle changed")
 	}
 }
@@ -41,30 +42,30 @@ func TestToggleGroupMultipleKeepsFocusSeparateFromSelection(t *testing.T) {
 	p := ggui.NewProbe(g, ggui.Sz(360, 40))
 	defer p.Close()
 	p.Tap("italic")
-	if !slices.Equal(state.Get(), []string{"bold", "italic"}) {
-		t.Fatalf("selected=%v", state.Get())
+	if !slices.Equal(reactive.Get(state), []string{"bold", "italic"}) {
+		t.Fatalf("selected=%v", reactive.Get(state))
 	}
 	changed[0] = "callback mutation"
-	if state.Get()[0] != "bold" {
+	if reactive.Get(state)[0] != "bold" {
 		t.Fatal("callback aliases binding")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight)
-	if len(state.Get()) != 2 {
+	if len(reactive.Get(state)) != 2 {
 		t.Fatal("arrow changed selection")
 	}
 	p.Type(ggui.Mods{}, ggui.KeySpace)
-	if !slices.Equal(state.Get(), []string{"bold", "italic", "underline"}) {
-		t.Fatalf("Space selected=%v", state.Get())
+	if !slices.Equal(reactive.Get(state), []string{"bold", "italic", "underline"}) {
+		t.Fatalf("Space selected=%v", reactive.Get(state))
 	}
 	p.Tap("bold")
-	if !slices.Equal(state.Get(), []string{"italic", "underline"}) {
-		t.Fatalf("deselect=%v", state.Get())
+	if !slices.Equal(reactive.Get(state), []string{"italic", "underline"}) {
+		t.Fatalf("deselect=%v", reactive.Get(state))
 	}
 	at := node(t, p.Semantics(), ggui.RoleButton, "italic").Rect.Center()
 	g.Disabled(true)
 	g.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyArrowLeft})
 	p.Click(at)
-	if len(state.Get()) != 2 {
+	if len(reactive.Get(state)) != 2 {
 		t.Fatal("disabled group changed")
 	}
 }
@@ -95,7 +96,7 @@ func TestRTLControlsMirrorGeometryAndKeyboard(t *testing.T) {
 	// The arrow moved the group's keyboard; Space presses where it went.
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeySpace)
-	if selected.Get() != 1 || choice.Get() != "B" {
+	if reactive.Get(selected) != 1 || reactive.Get(choice) != "B" {
 		t.Fatal("RTL left arrow did not move to next logical item")
 	}
 }
@@ -109,17 +110,17 @@ func TestLabelFocusesFieldAndActivatesCheckbox(t *testing.T) {
 	defer p.Close()
 	p.Tap("Email address")
 	p.Text("hello")
-	if value.Get() != "hello" {
-		t.Fatalf("label did not focus editor: %q", value.Get())
+	if reactive.Get(value) != "hello" {
+		t.Fatalf("label did not focus editor: %q", reactive.Get(value))
 	}
 	p.Tap("Accept terms")
-	if !checked.Get() {
+	if !reactive.Get(checked) {
 		t.Fatal("label did not toggle checkbox")
 	}
 	at := node(t, p.Semantics(), ggui.RoleText, "Accept terms").Rect.Center()
 	box.Disabled(true)
 	p.Click(at)
-	if !checked.Get() {
+	if !reactive.Get(checked) {
 		t.Fatal("disabled associated control changed")
 	}
 }
@@ -140,11 +141,11 @@ func TestTabsManualVerticalAndDisabledPages(t *testing.T) {
 		t.Fatal("vertical geometry incorrect")
 	}
 	tabs.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyArrowDown})
-	if selected.Get() != 0 {
+	if reactive.Get(selected) != 0 {
 		t.Fatal("manual arrow activated a panel")
 	}
 	tabs.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyEnter})
-	if selected.Get() != 2 {
+	if reactive.Get(selected) != 2 {
 		t.Fatal("manual activation failed to skip disabled page")
 	}
 	disabled := node(t, p.Semantics(), ggui.RoleTab, "Unavailable")
@@ -152,15 +153,15 @@ func TestTabsManualVerticalAndDisabledPages(t *testing.T) {
 		t.Fatal("disabled state missing")
 	}
 	p.PerformAction(disabled.ID, ggui.SemanticsAction{Kind: ggui.ActionSelect})
-	if selected.Get() != 2 {
+	if reactive.Get(selected) != 2 {
 		t.Fatal("disabled page activated")
 	}
 	tabs.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyHome})
-	if selected.Get() != 2 {
+	if reactive.Get(selected) != 2 {
 		t.Fatal("Home changed page in manual mode")
 	}
 	tabs.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeySpace})
-	if selected.Get() != 0 {
+	if reactive.Get(selected) != 0 {
 		t.Fatal("Home/Space failed")
 	}
 }
@@ -181,12 +182,12 @@ func TestRTLResizablePointerAndKeyboardAgree(t *testing.T) {
 	p.Press(handle.Center())
 	p.Move(handle.Center().Add(ggui.Pt(-40, 0)))
 	p.Release(handle.Center().Add(ggui.Pt(-40, 0)))
-	if fraction.Get() <= .5 {
+	if reactive.Get(fraction) <= .5 {
 		t.Fatal("left drag did not grow RTL first pane")
 	}
-	before := fraction.Get()
+	before := reactive.Get(fraction)
 	split.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyArrowLeft})
-	if fraction.Get() <= before {
+	if reactive.Get(fraction) <= before {
 		t.Fatal("left key disagrees with drag")
 	}
 }
@@ -201,7 +202,7 @@ func TestAssociatedLabelOpensSelect(t *testing.T) {
 		t.Fatal("label did not activate select")
 	}
 	p.Tap("B")
-	if selected.Get() != "B" {
+	if reactive.Get(selected) != "B" {
 		t.Fatal("label-opened select did not commit")
 	}
 }
@@ -213,8 +214,8 @@ func TestCompositeRovingFocusIsAnnouncedAndDoesNotTrapTab(t *testing.T) {
 	defer p.Close()
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyArrowRight)
 	focused, ok := p.Semantics().Focused()
-	if !ok || focused.Role != ggui.RoleTab || focused.Name != "Second" || selected.Get() != 0 {
-		t.Fatalf("manual focus=%+v selected=%v", focused, selected.Get())
+	if !ok || focused.Role != ggui.RoleTab || focused.Name != "Second" || reactive.Get(selected) != 0 {
+		t.Fatalf("manual focus=%+v selected=%v", focused, reactive.Get(selected))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyTab)
 	if focused, ok = p.Semantics().Focused(); !ok || focused.Name != "Page action" {
@@ -223,7 +224,7 @@ func TestCompositeRovingFocusIsAnnouncedAndDoesNotTrapTab(t *testing.T) {
 	second := node(t, p.Semantics(), ggui.RoleTab, "Second")
 	p.PerformAction(second.ID, ggui.SemanticsAction{Kind: ggui.ActionFocus})
 	p.Type(ggui.Mods{}, ggui.KeySpace)
-	if selected.Get() != 1 {
+	if reactive.Get(selected) != 1 {
 		t.Fatal("accessibility-focused tab did not activate")
 	}
 	values := ggui.State([]string{"A"})
@@ -231,7 +232,7 @@ func TestCompositeRovingFocusIsAnnouncedAndDoesNotTrapTab(t *testing.T) {
 	defer q.Close()
 	q.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyArrowRight)
 	focused, ok = q.Semantics().Focused()
-	if !ok || focused.Role != ggui.RoleButton || focused.Name != "B" || len(values.Get()) != 1 {
+	if !ok || focused.Role != ggui.RoleButton || focused.Name != "B" || len(reactive.Get(values)) != 1 {
 		t.Fatalf("multiple focus=%+v", focused)
 	}
 	q.Type(ggui.Mods{}, ggui.KeyTab)

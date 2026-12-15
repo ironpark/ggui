@@ -94,7 +94,7 @@ func TestCreatePreviewPayoutPreferencesAndNotifications(t *testing.T) {
 	p.Tap("Payout notes")
 	p.Text("Quarterly transfer")
 	p.Tap("Save Threshold")
-	if ggui.Peek(m.threshold) != 3025 || ggui.Peek(m.payoutCurrency) != "EUR" {
+	if p.Read(m.threshold) != 3025 || p.Read(m.payoutCurrency) != "EUR" {
 		t.Fatal("payout controls did not update")
 	}
 	previewTestNode(t, p, ggui.RoleStatus, "Threshold saved: €3,025.00. Note included.")
@@ -104,13 +104,13 @@ func TestCreatePreviewPayoutPreferencesAndNotifications(t *testing.T) {
 	p.Tap("Default currency")
 	p.Tap("GBP — British Pound")
 	p.Tap("Save Preferences")
-	if ggui.Peek(m.emailUpdates) || ggui.Peek(m.publicStats) || ggui.Peek(m.preferredCurrency) != "GBP" {
+	if p.Read(m.emailUpdates) || p.Read(m.publicStats) || p.Read(m.preferredCurrency) != "GBP" {
 		t.Fatal("preference controls did not update")
 	}
 	previewTestNode(t, p, ggui.RoleStatus, "Preferences saved in this preview.")
 	p.Tap("Done")
 	p.Tap("Reset preferences")
-	if !ggui.Peek(m.emailUpdates) || !ggui.Peek(m.publicStats) || ggui.Peek(m.preferredCurrency) != "USD" {
+	if !p.Read(m.emailUpdates) || !p.Read(m.publicStats) || p.Read(m.preferredCurrency) != "USD" {
 		t.Fatal("reset did not restore defaults")
 	}
 	p.Tap("Done")
@@ -132,7 +132,7 @@ func TestCreatePreviewSavingsCalendarAndTransactions(t *testing.T) {
 	p.Tap("Add $1,000 to Retirement")
 	p.Tap("Add $1,000 to Real Estate")
 	p.Tap("Close savings")
-	if ggui.Peek(m.retirement) != 274000 || ggui.Peek(m.property) != 28200 {
+	if p.Read(m.retirement) != 274000 || p.Read(m.property) != 28200 {
 		t.Fatal("savings actions did not apply")
 	}
 	var progress []float64
@@ -143,7 +143,7 @@ func TestCreatePreviewSavingsCalendarAndTransactions(t *testing.T) {
 		t.Fatal("progress did not follow savings", progress)
 	}
 	p.Tap("2026-06-23")
-	if ggui.Peek(m.selectedDate).Day() != 23 {
+	if p.Read(m.selectedDate).Day() != 23 {
 		t.Fatal("calendar did not select date")
 	}
 	p.Tap("View all transactions")
@@ -156,7 +156,7 @@ func TestCreatePreviewSavingsCalendarAndTransactions(t *testing.T) {
 	previewTestNode(t, p, ggui.RoleStatus, "December–May contributions: $13,350.00. Highest month: May, $3,000.00.")
 	p.Tap("Done")
 	p.Tap("Set Up Payouts")
-	if ggui.Peek(m.balance) != 0 {
+	if p.Read(m.balance) != 0 {
 		t.Fatal("preview simulated a real payout")
 	}
 	previewTestNode(t, p, ggui.RoleStatus, "Bank connections are not available in this local preview. No account was connected and no funds were transferred.")
@@ -177,7 +177,7 @@ func TestCreatePreviewSavingsCalendarAndTransactions(t *testing.T) {
 	chart := previewTestNode(t, p, ggui.RoleGroup, "Monthly contributions")
 	p.PerformAction(chart.ID, ggui.SemanticsAction{Kind: ggui.ActionFocus})
 	p.Type(ggui.Mods{}, ggui.KeyHome, ggui.KeyEnter)
-	if !strings.Contains(ggui.Peek(m.chartFeedback), "contribution:") {
+	if !strings.Contains(p.Read(m.chartFeedback), "contribution:") {
 		t.Fatal("chart selection did not produce feedback")
 	}
 }
@@ -187,9 +187,9 @@ func TestCreatePreviewFollowsInheritedThemeAndScrolls(t *testing.T) {
 	m := newPreview()
 	dark := ggui.State(false)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Reactive(func() ggui.Widget {
+		return ggui.View(dark, func(isDark bool) ggui.Widget {
 			th := theme.Default()
-			if dark.Get() {
+			if isDark {
 				th = theme.Dark()
 			}
 			return theme.ProvideStatic(th, m.build())
@@ -198,9 +198,9 @@ func TestCreatePreviewFollowsInheritedThemeAndScrolls(t *testing.T) {
 	defer p.Close()
 	p.Tap("Payout notes")
 	p.Text("Persistent draft")
-	dark.Set(true)
+	p.Set(dark, true)
 	p.Frame()
-	if ggui.Peek(m.notes) != "Persistent draft" {
+	if p.Read(m.notes) != "Persistent draft" {
 		t.Fatal("theme change reset input")
 	}
 	p.Scroll(ggui.Pt(500, 300), ggui.Pt(0, -10))

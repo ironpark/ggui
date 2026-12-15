@@ -38,7 +38,7 @@ func TestTextInputBindingSelection(t *testing.T) {
 				w.ed.Anchor, w.ed.Caret = tc.anchor, tc.caret
 				w.freeScroll = true
 				f := w.ime.(*fakeIME)
-				value.Set(tc.next)
+				reactive.Set(value, tc.next)
 				want := TextInputState{Text: tc.next, Anchor: tc.wantAnchor, Caret: tc.wantCaret, Focused: tc.focused}
 				if got := w.EditingState(); got != want {
 					t.Fatalf("%s preview %+v, want %+v", path, got, want)
@@ -84,7 +84,7 @@ func TestTextInputPreviewPreservesRedo(t *testing.T) {
 	if !w.ed.Undo() {
 		t.Fatal("expected undo")
 	}
-	value.Set("다라")
+	reactive.Set(value, "다라")
 	for range 2 {
 		if got := w.EditingState(); got.Text != "다라" || got.Caret != len("다라") {
 			t.Fatalf("preview %+v", got)
@@ -98,7 +98,7 @@ func TestTextInputPreviewPreservesRedo(t *testing.T) {
 func BenchmarkTextInputPendingSelection(b *testing.B) {
 	value := ggui.State("한")
 	w := TextInput(value)
-	value.Set("한글")
+	reactive.Set(value, "한글")
 	b.ReportAllocs()
 	for b.Loop() {
 		w.EditingState()
@@ -127,7 +127,7 @@ func TestTextInputBindingDuringReplacement(t *testing.T) {
 				t.Fatalf("preedit %+v", before)
 			}
 			w.OnChange(func(string) { t.Fatal("external write committed a user edit") })
-			value.Set("새로운")
+			reactive.Set(value, "새로운")
 			w.syncFromBindingIfPending()
 			if got := w.EditingState(); got != before || f.cancelled != 0 || len(f.rebased) != 0 {
 				t.Fatalf("pending write interrupted preedit: %+v", got)
@@ -144,7 +144,7 @@ func TestTextInputBindingDuringReplacement(t *testing.T) {
 			if w.ed.HasSelection() || w.ed.Caret != len("새로운") || len(f.rebased) != 1 || f.rebased[0] != [2]string{"새로운", ""} {
 				t.Errorf("replacement selection leaked into new text: %+v, context %v", w.EditingState(), f.rebased)
 			}
-			if w.composition != "" || w.imeReplaced || w.ed.Text != "새로운" || ggui.Untrack(value.Get) != "새로운" || f.cancelled != 1 || len(f.rebased) != 1 || f.confirmed != 0 {
+			if w.composition != "" || w.imeReplaced || w.ed.Text != "새로운" || reactive.Peek(value) != "새로운" || f.cancelled != 1 || len(f.rebased) != 1 || f.confirmed != 0 {
 				t.Fatalf("after write: %+v, cancelled %d, confirmed %d, rebased %v", w.EditingState(), f.cancelled, f.confirmed, f.rebased)
 			}
 		})
@@ -169,7 +169,7 @@ func TestTextInputAdoptOwnsRedo(t *testing.T) {
 	defer dispose()
 	next.Adopt(old)
 	next.Adopt(old) // Multiple regions can offer the same predecessor.
-	oldValue.Set("다")
+	reactive.Set(oldValue, "다")
 	rt.Flush()
 	if !next.ed.Redo() || next.ed.Text != "가나" || next.ed.Caret != len("가나") {
 		t.Fatalf("redo after rebuild: %q caret %d", next.ed.Text, next.ed.Caret)
@@ -203,10 +203,10 @@ func TestTextInputExternalWriteBeforeDirectInput(t *testing.T) {
 			w.inter.Focused = true
 			f := w.ime.(*fakeIME)
 			f.show("ㄴ", len("ㄴ"))
-			value.Set("새")
+			reactive.Set(value, "새")
 			tc.edit(w)
 			rt.Flush()
-			if got := ggui.Untrack(value.Get); got != tc.want || w.ed.Text != tc.want || f.cancelled != 1 || w.composition != "" {
+			if got := reactive.Peek(value); got != tc.want || w.ed.Text != tc.want || f.cancelled != 1 || w.composition != "" {
 				t.Fatalf("binding %q editor %q preedit %q cancelled %d, want %q and one cancel", got, w.ed.Text, w.composition, f.cancelled, tc.want)
 			}
 		})
@@ -220,7 +220,7 @@ func TestTextInputAdoptFirstFrameSelection(t *testing.T) {
 	var input *TextInputWidget
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			rebuild.Get()
+			reactive.Get(rebuild)
 			input = TextInput(value).Key("field")
 			return input
 		})
@@ -228,7 +228,7 @@ func TestTextInputAdoptFirstFrameSelection(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	input.Select(0, len("한"))
-	rebuild.Set(true)
+	reactive.Set(rebuild, true)
 	node, ok := p.Semantics().Find(ggui.RoleTextField, "")
 	if !ok || node.SelStart != 0 || node.SelEnd != len("한") {
 		t.Fatalf("first frame selection [%d,%d], editor %+v", node.SelStart, node.SelEnd, input.EditingState())

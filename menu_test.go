@@ -3,6 +3,8 @@ package ggui
 import (
 	"runtime"
 	"testing"
+
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestMenuActionSkipsDisabled(t *testing.T) {
@@ -24,7 +26,7 @@ func TestMenuActionSkipsDisabled(t *testing.T) {
 	if runs != 0 {
 		t.Fatal("a disabled action ran")
 	}
-	enabled.Set(true)
+	reactive.Set(enabled, true)
 	a.runAction(save)
 	a.runAction(recent)
 	a.runAction(recent + 100)
@@ -137,12 +139,12 @@ func (f *editField) HandleKey(ev KeyEvent) {
 	if ev.Kind != KeyPress {
 		return
 	}
-	switch v := Untrack(f.value.Get); {
+	switch v := reactive.Peek(f.value); {
 	case ev.Key == KeyBackspace && v != "":
 		f.undo = append(f.undo, v)
-		f.value.Set(v[:len(v)-1])
+		reactive.Set(f.value, v[:len(v)-1])
 	case f.ClaimsChord(ev) && len(f.undo) > 0:
-		f.value.Set(f.undo[len(f.undo)-1])
+		reactive.Set(f.value, f.undo[len(f.undo)-1])
 		f.undo = f.undo[:len(f.undo)-1]
 	}
 }
@@ -169,12 +171,12 @@ func TestEditCommandsGoToTheFocusedFieldFirst(t *testing.T) {
 	w.input.dispatch(frameInput{pos: Pt(190, 10), down: []MouseButton{MouseButtonLeft}})
 	w.input.dispatch(frameInput{pos: Pt(190, 10), up: []MouseButton{MouseButtonLeft}})
 	w.input.dispatch(frameInput{keys: []KeyboardKey{KeyBackspace}})
-	if Untrack(value.Get) != "hell" {
-		t.Fatalf("value = %q after Backspace", Untrack(value.Get))
+	if reactive.Peek(value) != "hell" {
+		t.Fatalf("value = %q after Backspace", reactive.Peek(value))
 	}
 	a.runAction(undo)
-	if undos != 1 || Untrack(value.Get) != "hello" {
-		t.Fatalf("Undo with the field focused: app ran %d times, value %q; want the field undone", undos, Untrack(value.Get))
+	if undos != 1 || reactive.Peek(value) != "hello" {
+		t.Fatalf("Undo with the field focused: app ran %d times, value %q; want the field undone", undos, reactive.Peek(value))
 	}
 	// A shortcut on the same chord waits for the field too.
 	shortcut := 0

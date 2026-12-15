@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/internal/bridge"
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/paragraph"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/internal/xutil"
@@ -497,7 +498,7 @@ func (t *TextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	ts := t.style
 	if opts.sizeSrc != nil {
-		ts.Size = opts.sizeSrc.Get()
+		ts.Size = reactive.Get(opts.sizeSrc)
 	}
 	own := style.Merge(ts)
 	t.resolved = env.ResolveText(own)

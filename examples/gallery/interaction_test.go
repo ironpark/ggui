@@ -17,14 +17,13 @@ func galleryProbe(size ggui.Size) *ggui.Probe {
 func galleryProbeWithTheme(size ggui.Size) (*ggui.Probe, func() *theme.Theme) {
 	var activeTheme ggui.Source[*theme.Theme]
 	p := ggui.ProbeBuilder(ggui.WithHost(func(h ggui.Host) ggui.Widget {
-		build, setup, commands, th := newGalleryWithTheme(nil, nil)
+		build, commands, th := newGalleryWithTheme(nil, nil)
 		activeTheme = th
-		setup()
 		h.Shortcut("cmd+k", commands)
 		return build()
 	}), size)
 	p.Frame()
-	return p, func() *theme.Theme { return ggui.Untrack(activeTheme.Get) }
+	return p, func() *theme.Theme { return p.Read(activeTheme) }
 }
 func searchGallery(p *ggui.Probe, query string) {
 	p.Tap("All")

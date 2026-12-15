@@ -34,10 +34,9 @@ func newModel() model {
 	}
 }
 
-func (m model) add()  { ggui.Add(m.Count, ggui.Peek(m.Step)) }
-func (m model) sub()  { ggui.Add(m.Count, -ggui.Peek(m.Step)) }
-func (m model) up()   { ggui.Add(m.Step, 1) }
-func (m model) down() { m.Step.Update(func(s int) int { return max(s-1, 1) }) }
+func (m model) add(u ggui.UI)  { u.Add(m.Count, u.Peek(m.Step)) }
+func (m model) sub(u ggui.UI)  { u.Add(m.Count, -u.Peek(m.Step)) }
+func (m model) down(u ggui.UI) { u.Update(m.Step, func(s int) int { return max(s-1, 1) }) }
 
 // build is the root Builder. It reads nothing reactive, so it runs once;
 // Textf and View are the islands that follow the signals.
@@ -50,8 +49,8 @@ func (m model) build() ggui.Widget {
 		}
 	})
 	buttons := widget.Row(
-		ui.Button("-", func(ggui.UI) { m.sub() }).Pad(6, 16),
-		ui.Button("+", func(ggui.UI) { m.add() }).Pad(6, 16),
+		ui.Button("-", m.sub).Pad(6, 16),
+		ui.Button("+", m.add).Pad(6, 16),
 	).Space(1).Justify(widget.JustifyCenter)
 	help := ggui.View(hints, func(lines []string) *widget.ColumnWidget {
 		return widget.List(lines, func(line string) ggui.Widget {
@@ -70,10 +69,10 @@ func (m model) build() ggui.Widget {
 // first: Space on a focused button presses the button, not this. Both Window
 // and Probe offer Shortcut, so the test installs the same bindings.
 func (m model) shortcuts(s ggui.Host) {
-	s.Shortcut("space", m.add)
-	s.Shortcut("up", m.up)
-	s.Shortcut("down", m.down)
-	s.Shortcut("t", func() { ggui.Toggle(m.Dark) })
+	s.Shortcut("space", func() { ggui.RunAction(m.add) })
+	s.Shortcut("up", func() { ggui.RunAction(ggui.AddBy(m.Step, 1)) })
+	s.Shortcut("down", func() { ggui.RunAction(m.down) })
+	s.Shortcut("t", func() { ggui.RunAction(ggui.ToggleOn(m.Dark)) })
 }
 
 func main() {

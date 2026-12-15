@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // numbered is n lines, "line 0" on.
@@ -164,12 +165,12 @@ func TestLinesKeyedKeepsTheSelectionOnItsLines(t *testing.T) {
 		t.Fatalf("selected %q, want %q", got, want)
 	}
 	// A log that keeps its last lines drops the first as it takes more.
-	items.Set(append(all[3:len(all):len(all)], entry{seq: 10, text: "entry 10"}))
+	reactive.Set(items, append(all[3:len(all):len(all)], entry{seq: 10, text: "entry 10"}))
 	p.Frame()
 	if got := w.SelectedText(); got != want {
 		t.Fatalf("with three lines dropped above it the selection is %q, want %q", got, want)
 	}
-	items.Set(all[6:])
+	reactive.Set(items, all[6:])
 	p.Frame()
 	if w.HasSelection() {
 		t.Fatalf("the selection outlived the line it began in: %q", w.SelectedText())
@@ -187,7 +188,7 @@ func TestLinesWrap(t *testing.T) {
 	if got := w.rows[1].rect.Size.H; got != w.pitch {
 		t.Fatalf("unwrapped, the long line is %v high, want one line of %v", got, w.pitch)
 	}
-	wrap.Set(true)
+	reactive.Set(wrap, true)
 	p.Frame()
 	p.Frame()
 	if got := w.rows[1].rect.Size; got.H < 2*w.pitch || got.W > 200 {
@@ -255,7 +256,7 @@ func TestLinesSelectedTextFollowsTheItemsAtOnce(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	w.SelectAll()
-	items.Set([]string{"c", "a", "b"})
+	reactive.Set(items, []string{"c", "a", "b"})
 	if got := w.SelectedText(); got != "a\nb" {
 		t.Fatalf("with a line put above it the selection reads %q, want \"a\\nb\"", got)
 	}
@@ -270,7 +271,7 @@ func TestLinesSelectedTextFollowsTheItemsAtOnce(t *testing.T) {
 	q.Press(lineAt(t, v, 0, 0))
 	q.Move(lineAt(t, v, 0, 2))
 	q.Release(lineAt(t, v, 0, 2))
-	one.Set([]string{"한", "tail"})
+	reactive.Set(one, []string{"한", "tail"})
 	if got := v.SelectedText(); got != "" && got != "한" {
 		t.Fatalf("the selection of a line that changed reads %q, want whole characters", got)
 	}
@@ -330,7 +331,7 @@ func TestLinesAdoptAndStartTheirWidthOver(t *testing.T) {
 	if first.widest <= 200 {
 		t.Fatalf("the lines are %v wide, want the long line's width", first.widest)
 	}
-	version.Set(1)
+	reactive.Set(version, 1)
 	p.Frame()
 	p.Frame()
 	if cur == first {
@@ -340,7 +341,7 @@ func TestLinesAdoptAndStartTheirWidthOver(t *testing.T) {
 		t.Fatalf("rebuilt, the selection reads %q and the lines are %v wide; want them as they were, %v wide", got, cur.widest, first.widest)
 	}
 	// Another log: none of its lines is the one that was last.
-	items.Set([]entry{{seq: 10, text: "x"}, {seq: 11, text: "y"}})
+	reactive.Set(items, []entry{{seq: 10, text: "x"}, {seq: 11, text: "y"}})
 	p.Frame()
 	p.Frame()
 	if cur.widest > 200 {

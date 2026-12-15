@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -15,8 +16,8 @@ func TestTextHelpersFollowValues(t *testing.T) {
 	p := ggui.NewProbe(widget.Column(ui.CaptionOf(status), ui.Titlef("%d left", count)), ggui.Sz(200, 80))
 	defer p.Close()
 	p.Frame()
-	status.Set("Saving…")
-	count.Set(2)
+	reactive.Set(status, "Saving…")
+	reactive.Set(count, 2)
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Saving…"); !ok {
 		t.Error("CaptionOf did not follow its value")

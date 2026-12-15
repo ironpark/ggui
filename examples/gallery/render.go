@@ -63,7 +63,7 @@ func (g *galleryAudit) step() (bool, error) {
 		mode = "dark"
 	}
 	app := ggui.ProbeBuilder(func() ggui.Widget {
-		build, _, _ := newGalleryPreview(func(entries []ggui.Widget) ggui.Widget {
+		build, _ := newGalleryPreview(func(entries []ggui.Widget) ggui.Widget {
 			var widgets []ggui.Widget
 			if name == "Control states" {
 				widgets = append(widgets, auditControlStates())

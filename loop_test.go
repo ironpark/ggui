@@ -17,17 +17,17 @@ func TestCloseDisposesEverythingBuilt(t *testing.T) {
 	n := State(0)
 	runs := 0
 	p := ProbeBuilder(func() Widget {
-		reactive.Observe(func() { n.Get(); runs++ })
+		reactive.Observe(func() { reactive.Get(n); runs++ })
 		return sized(0, 0)
 	}, Sz(10, 10)).Setup(func() {
-		Watch(n, func(int) { runs++ })
+		reactive.Watch(n, func(int) { runs++ })
 	})
 	p.Frame()
 	if runs != 2 {
 		t.Fatalf("runs = %d, want 2 after the first frame", runs)
 	}
 	p.Close()
-	n.Set(1)
+	reactive.Set(n, 1)
 	if !p.runtime().Flush() {
 		t.Fatal("flush did not settle")
 	}
@@ -42,10 +42,10 @@ func TestAdvanceStepsAnimations(t *testing.T) {
 	p := NewProbe(sized(0, 0), Sz(10, 10))
 	defer p.Close()
 	p.Frame()
-	tw.Set(100)
+	reactive.Set(tw, 100)
 	p.Advance(0) // the first step takes the start time
 	p.Advance(250 * time.Millisecond)
-	if got := Untrack(tw.Get); got != 25 {
+	if got := reactive.Peek(tw); got != 25 {
 		t.Fatalf("value after 250ms = %v, want 25", got)
 	}
 	if Now() != p.world().frame.pinned {
@@ -57,10 +57,12 @@ func TestPostRunsBeforeTheFrame(t *testing.T) {
 	t.Parallel()
 	n := State(0)
 	var seen []int
-	p := ProbeBuilder(func() Widget { return Reactive(func() Widget { seen = append(seen, n.Get()); return sized(0, 0) }) }, Sz(10, 10))
+	p := ProbeBuilder(func() Widget {
+		return Reactive(func() Widget { seen = append(seen, reactive.Get(n)); return sized(0, 0) })
+	}, Sz(10, 10))
 	defer p.Close()
 	p.Frame()
-	p.Post(func() { n.Set(1) })
+	p.Post(func() { reactive.Set(n, 1) })
 	p.Frame()
 	if len(seen) != 2 || seen[1] != 1 {
 		t.Fatalf("builder saw %v, want [0 1]", seen)
@@ -75,10 +77,10 @@ func TestPostBeforeStartRunsAfterSetupAndBuild(t *testing.T) {
 	n := State(0)
 	p := ProbeBuilder(func() Widget {
 		order = append(order, "build")
-		return Reactive(func() Widget { n.Get(); return sized(0, 0) })
+		return Reactive(func() Widget { reactive.Get(n); return sized(0, 0) })
 	}, Sz(10, 10)).Setup(func() { order = append(order, "setup") })
 	defer p.Close()
-	p.Post(func() { order = append(order, "post"); n.Set(1) })
+	p.Post(func() { order = append(order, "post"); reactive.Set(n, 1) })
 	p.Frame()
 	p.Frame()
 	if want := []string{"setup", "build", "post"}; !slices.Equal(order, want) {
@@ -90,7 +92,7 @@ func TestCycleIsReported(t *testing.T) {
 	t.Parallel()
 	n := State(0)
 	p := ProbeBuilder(func() Widget { return sized(0, 0) }, Sz(10, 10)).Setup(func() {
-		reactive.Observe(func() { n.Set(n.Get() + 1) })
+		reactive.Observe(func() { reactive.Set(n, reactive.Get(n)+1) })
 	})
 	defer p.Close()
 	defer func() {
@@ -115,7 +117,7 @@ func TestCycleSaysHowToNameTheEffects(t *testing.T) {
 	t.Parallel()
 	n := State(0)
 	p := ProbeBuilder(func() Widget { return sized(0, 0) }, Sz(10, 10)).Setup(func() {
-		reactive.Observe(func() { n.Set(n.Get() + 1) })
+		reactive.Observe(func() { reactive.Set(n, reactive.Get(n)+1) })
 	})
 	defer p.Close()
 	defer func() {
@@ -140,7 +142,7 @@ func TestCycleSaysHowToNameTheEffects(t *testing.T) {
 
 func TestProbeLayoutFollowsSetupAndEnvironmentChanges(t *testing.T) {
 	t.Parallel()
-	old := Untrack(useEnv)
+	old := reactive.Untrack(useEnv)
 	defer setEnv(old)
 	dark := State(true)
 	var seen float64
@@ -149,14 +151,14 @@ func TestProbeLayoutFollowsSetupAndEnvironmentChanges(t *testing.T) {
 		return c.Constrain(Sz(10, 10))
 	}, func(*Canvas, Rect) {})
 	p := NewProbe(Cached(w), Sz(20, 20)).Setup(func() {
-		Watch(dark, func(v bool) { setEnv(Env{}.With(SpacingKey, xutil.Pick(v, 12.0, 8.0))) })
+		reactive.Watch(dark, func(v bool) { setEnv(Env{}.With(SpacingKey, xutil.Pick(v, 12.0, 8.0))) })
 	})
 	defer p.Close()
 	p.Frame()
 	if seen != 12 {
 		t.Fatal("first layout did not see the environment set by Setup")
 	}
-	dark.Set(false)
+	reactive.Set(dark, false)
 	p.Frame()
 	if seen != 8 {
 		t.Fatal("cached layout did not follow the environment change")
@@ -232,21 +234,21 @@ func TestUIThreadCarriesAResultBackIntoAComponent(t *testing.T) {
 			text = loaded
 			post := UIThread()
 			go func() {
-				post(func() { loaded.Set("done") })
+				post(func() { reactive.Set(loaded, "done") })
 				close(done)
 			}()
-			return Reactive(func() Widget { return labelled(loaded.Get()) })
+			return Reactive(func() Widget { return labelled(reactive.Get(loaded)) })
 		})
 	}, Sz(100, 20))
 	defer p.Close()
 
 	p.Frame() // first layout runs setup, which starts the goroutine
 	<-done
-	if got := Untrack(text.Get); got != "loading" {
+	if got := reactive.Peek(text); got != "loading" {
 		t.Fatalf("the posted write landed before a frame ran it: %q", got)
 	}
 	p.Frame()
-	if got := Untrack(text.Get); got != "done" {
+	if got := reactive.Peek(text); got != "done" {
 		t.Fatalf("after a frame the value is %q, want done", got)
 	}
 }
@@ -283,13 +285,13 @@ func TestCloseRequestCanKeepTheWindowOpen(t *testing.T) {
 	p := NewProbe(labelled("doc"), Sz(100, 20))
 	defer p.Close()
 	var order []string
-	p.OnCloseRequest(func() bool { order = append(order, "save"); asking.Set(true); return false })
+	p.OnCloseRequest(func() bool { order = append(order, "save"); reactive.Set(asking, true); return false })
 	p.OnCloseRequest(func() bool { order = append(order, "second"); return true })
 	p.Frame()
 	if p.RequestClose() {
 		t.Fatal("closed although a handler kept the window open")
 	}
-	if !Untrack(asking.Get) || len(order) != 1 {
+	if !reactive.Peek(asking) || len(order) != 1 {
 		t.Fatalf("handlers ran %v; the first false must stop the rest", order)
 	}
 	p.Frame() // still usable: the question is up
@@ -356,13 +358,13 @@ func TestFrameClockNeverGoesBackwards(t *testing.T) {
 func TestProbeAdvanceStepsPastTheCap(t *testing.T) {
 	t.Parallel()
 	tw := Tween(0.0, time.Second).Easing(EaseLinear)
-	p := NewProbe(Reactive(func() Widget { return sized(tw.Get(), 1) }), Sz(200, 20))
+	p := NewProbe(Reactive(func() Widget { return sized(reactive.Get(tw), 1) }), Sz(200, 20))
 	defer p.Close()
 	p.Frame()
-	tw.Set(100)
+	reactive.Set(tw, 100)
 	p.Advance(0)                      // the first step takes the tween's start
 	p.Advance(250 * time.Millisecond) // far more than maxFrameStep
-	if got := Untrack(tw.Get); got != 25 {
+	if got := reactive.Peek(tw); got != 25 {
 		t.Fatalf("tween at %v after advancing 250ms, want 25: a probe steps by exactly what it asked for", got)
 	}
 }
@@ -420,22 +422,22 @@ func TestInnerEffectDisposedWhenOuterReruns(t *testing.T) {
 	innerRuns := 0
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
-			outerDep.Get()
-			reactive.Observe(func() { innerDep.Get(); innerRuns++ })
+			reactive.Get(outerDep)
+			reactive.Observe(func() { reactive.Get(innerDep); innerRuns++ })
 		})
 	})
 	defer dispose()
 	if innerRuns != 1 {
 		t.Fatalf("innerRuns = %d after setup, want 1", innerRuns)
 	}
-	innerDep.Set(1)
+	reactive.Set(innerDep, 1)
 	rt.Flush()
 	if innerRuns != 2 {
 		t.Fatalf("innerRuns = %d after inner change, want 2", innerRuns)
 	}
-	outerDep.Set(1) // outer re-runs: old inner disposed, one new inner created
+	reactive.Set(outerDep, 1) // outer re-runs: old inner disposed, one new inner created
 	rt.Flush()
-	innerDep.Set(2)
+	reactive.Set(innerDep, 2)
 	rt.Flush()
 	if innerRuns != 4 {
 		t.Fatalf("innerRuns = %d, want 4 (not 5: the stale inner must not fire)", innerRuns)
@@ -449,17 +451,17 @@ func TestDerivedInsideBuilderDoesNotAccumulate(t *testing.T) {
 	computes := 0
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
-			rebuild.Get()
-			m := Derived(func(Read) int { computes++; return n.Get() * 2 })
-			reactive.Observe(func() { m.Get() })
+			reactive.Get(rebuild)
+			m := Derived(func(Read) int { computes++; return reactive.Get(n) * 2 })
+			reactive.Observe(func() { reactive.Get(m) })
 		})
 	})
 	defer dispose()
-	rebuild.Set(1)
-	rebuild.Set(2)
+	reactive.Set(rebuild, 1)
+	reactive.Set(rebuild, 2)
 	rt.Flush()
 	computes = 0
-	n.Set(5)
+	reactive.Set(n, 5)
 	rt.Flush()
 	if computes != 1 {
 		t.Fatalf("computes = %d after one change, want 1 live Derived", computes)
@@ -473,13 +475,13 @@ func TestOnCleanupRunsBeforeRerunAndOnDispose(t *testing.T) {
 	var log []string
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
-			v := dep.Get()
+			v := reactive.Get(dep)
 			log = append(log, "run")
-			OnCleanup(func() { log = append(log, "cleanup") })
+			reactive.OnCleanup(func() { log = append(log, "cleanup") })
 			_ = v
 		})
 	})
-	dep.Set(1)
+	reactive.Set(dep, 1)
 	rt.Flush()
 	dispose()
 	dispose() // idempotent
@@ -501,7 +503,7 @@ func TestOnCleanupOutsideEffectPanics(t *testing.T) {
 			t.Fatal("OnCleanup outside an Effect did not panic")
 		}
 	}()
-	OnCleanup(func() {})
+	reactive.OnCleanup(func() {})
 }
 
 func TestUntrackAndPeekDoNotSubscribe(t *testing.T) {
@@ -512,18 +514,18 @@ func TestUntrackAndPeekDoNotSubscribe(t *testing.T) {
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
 			runs++
-			Untrack(func() struct {
+			reactive.Untrack(func() struct {
 			} {
-				a.Get()
+				reactive.Get(a)
 				return struct {
 				}{}
 			})
-			Untrack(b.Get)
+			reactive.Peek(b)
 		})
 	})
 	defer dispose()
-	a.Set(1)
-	b.Set(1)
+	reactive.Set(a, 1)
+	reactive.Set(b, 1)
 	rt.Flush()
 	if runs != 1 {
 		t.Fatalf("runs = %d, want 1: untracked reads must not subscribe", runs)
@@ -537,18 +539,18 @@ func TestFlushSkipsEffectsDisposedEarlierInThePass(t *testing.T) {
 	staleRuns := 0
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
-			dep.Get()
-			gen := Untrack(dep.Get)
+			reactive.Get(dep)
+			gen := reactive.Peek(dep)
 			reactive.Observe(func() {
-				dep.Get()
-				if gen != Untrack(dep.Get) {
+				reactive.Get(dep)
+				if gen != reactive.Peek(dep) {
 					staleRuns++ // a child from an older parent run fired
 				}
 			})
 		})
 	})
 	defer dispose()
-	dep.Set(1)
+	reactive.Set(dep, 1)
 	rt.Flush()
 	if staleRuns != 0 {
 		t.Fatalf("a disposed child effect ran %d times", staleRuns)
@@ -564,12 +566,12 @@ func TestReactiveRebuildsWithoutParent(t *testing.T) {
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
 			parentBuilds++
-			root = column(Reactive(func() Widget { leafBuilds++; return labelled(leaf.Get()) }))
+			root = column(Reactive(func() Widget { leafBuilds++; return labelled(reactive.Get(leaf)) }))
 		})
 	})
 	defer dispose()
 	root.Layout(Loose(Sz(100, 100)), Env{})
-	leaf.Set("b")
+	reactive.Set(leaf, "b")
 	rt.Flush()
 	if parentBuilds != 1 || leafBuilds != 2 {
 		t.Fatalf("parentBuilds = %d, leafBuilds = %d; want 1 and 2", parentBuilds, leafBuilds)
@@ -590,13 +592,13 @@ func TestComponentRunsSetupOnceAndKeepsState(t *testing.T) {
 			c = Component(func(Build) Widget {
 				setups++
 				local = State(0)
-				return Reactive(func() Widget { builds++; return sized(float64(local.Get()), 1) })
+				return Reactive(func() Widget { builds++; return sized(float64(reactive.Get(local)), 1) })
 			})
 		})
 	})
 	defer dispose()
 	c.Layout(Loose(Sz(100, 100)), Env{}) // mounts
-	local.Set(7)
+	reactive.Set(local, 7)
 	rt.Flush()
 	if setups != 1 || builds != 2 {
 		t.Fatalf("setups = %d, builds = %d; want 1 and 2", setups, builds)
@@ -616,14 +618,14 @@ func TestComponentSetupDoesNotSubscribeParent(t *testing.T) {
 		reactive.Observe(func() {
 			parentBuilds++
 			c = Component(func(Build) Widget {
-				dep.Get() // read during setup
+				reactive.Get(dep) // read during setup
 				return Reactive(func() Widget { return sized(0, 0) })
 			})
 		})
 	})
 	defer dispose()
 	c.Layout(Loose(Sz(100, 100)), Env{})
-	dep.Set(1)
+	reactive.Set(dep, 1)
 	rt.Flush()
 	if parentBuilds != 1 {
 		t.Fatalf("parent rebuilt %d times on a setup read, want 1", parentBuilds)
@@ -638,20 +640,20 @@ func TestComponentDisposedWithParent(t *testing.T) {
 	var c *ComponentWidget
 	dispose := rt.Root(func() {
 		reactive.Observe(func() {
-			parentDep.Get()
+			reactive.Get(parentDep)
 			c = Component(func(Build) Widget {
 				setups++
-				return Reactive(func() Widget { builds++; leaf.Get(); return sized(0, 0) })
+				return Reactive(func() Widget { builds++; reactive.Get(leaf); return sized(0, 0) })
 			})
 		})
 	})
 	defer dispose()
 	c.Layout(Loose(Sz(100, 100)), Env{})
-	parentDep.Set(1)
+	reactive.Set(parentDep, 1)
 	rt.Flush()
 	c.Layout(Loose(Sz(100, 100)), Env{})
 	builds = 0
-	leaf.Set(1)
+	reactive.Set(leaf, 1)
 	rt.Flush()
 	if setups != 2 || builds != 1 {
 		t.Fatalf("setups = %d, builds = %d; want 2 setups and 1 live builder", setups, builds)
@@ -664,9 +666,9 @@ func TestChildCleanupCanDisposeSibling(t *testing.T) {
 	var stopSibling func()
 	var cleaned []int
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { OnCleanup(func() { cleaned = append(cleaned, 0); stopSibling() }) })
-		stopSibling = reactive.Observe(func() { OnCleanup(func() { cleaned = append(cleaned, 1) }) })
-		reactive.Observe(func() { OnCleanup(func() { cleaned = append(cleaned, 2) }) })
+		reactive.Observe(func() { reactive.OnCleanup(func() { cleaned = append(cleaned, 0); stopSibling() }) })
+		stopSibling = reactive.Observe(func() { reactive.OnCleanup(func() { cleaned = append(cleaned, 1) }) })
+		reactive.Observe(func() { reactive.OnCleanup(func() { cleaned = append(cleaned, 2) }) })
 	})
 	defer dispose()
 	dispose()
@@ -683,14 +685,14 @@ func TestEffectRemovalPreservesExecutionOrder(t *testing.T) {
 	var stops []func()
 	dispose := rt.Root(func() {
 		for i := range 5 {
-			stops = append(stops, reactive.Observe(func() { n.Get(); seen = append(seen, i) }))
+			stops = append(stops, reactive.Observe(func() { reactive.Get(n); seen = append(seen, i) }))
 		}
 	})
 	defer dispose()
 	stops[1]()
 	stops[3]()
 	seen = nil
-	n.Set(1)
+	reactive.Set(n, 1)
 	if !rt.Flush() {
 		t.Fatal("effects did not settle")
 	}
@@ -715,13 +717,13 @@ func TestEqualDerivedPropsDoNotRebuild(t *testing.T) {
 	tick := State(0)
 	builds := 0
 	p := ProbeBuilder(func() Widget {
-		props := Derived(func(Read) mountProps { tick.Get(); return mountProps{Title: "a", Tags: []string{"x"}} })
+		props := Derived(func(Read) mountProps { reactive.Get(tick); return mountProps{Title: "a", Tags: []string{"x"}} })
 		return View(props, func(value mountProps) Widget { builds++; return labelled(value.Title) })
 	}, Sz(200, 200))
 	defer p.Close()
 	p.Frame()
 	for range 3 {
-		tick.Update(func(n int) int { return n + 1 })
+		reactive.Update(tick, func(n int) int { return n + 1 })
 		p.Frame()
 	}
 	if builds != 1 {
@@ -736,8 +738,8 @@ func TestSignalWithoutEqualityNotifiesEveryWrite(t *testing.T) {
 	rt := reactive.NewRuntime()
 	s := State([]int{1})
 	runs := 0
-	defer rt.Root(func() { reactive.Observe(func() { s.Get(); runs++ }) })()
-	s.Set([]int{1})
+	defer rt.Root(func() { reactive.Observe(func() { reactive.Get(s); runs++ }) })()
+	reactive.Set(s, []int{1})
 	rt.Flush()
 	if runs != 2 {
 		t.Fatalf("effect ran %d times, want a notification for an uncomparable write", runs)
@@ -839,7 +841,7 @@ func TestAppLaysOutOnlyWhenSomethingChanged(t *testing.T) {
 	if !w.needsLayout(Sz(200, 100)) || w.needsLayout(Sz(200, 100)) {
 		t.Fatal("a resize must lay out once")
 	}
-	State(0).Set(1)
+	reactive.Set(State(0), 1)
 	if !w.needsLayout(Sz(200, 100)) {
 		t.Fatal("a signal write must lay out")
 	}
@@ -941,7 +943,7 @@ func TestCachedAndComponentRelayoutWhenScaleChangesAtSameLogicalSize(t *testing.
 type stateWritingLayout struct{ n *StateValue[int] }
 
 func (w stateWritingLayout) Layout(c Constraints, env Env) Size {
-	w.n.Set(Untrack(w.n.Get) + 1)
+	reactive.Set(w.n, reactive.Peek(w.n)+1)
 	return Size{}
 }
 func (stateWritingLayout) Paint(*Canvas, Rect) {}
@@ -951,7 +953,7 @@ func (stateWritingLayout) Paint(*Canvas, Rect) {}
 func TestCycleNamesALayoutThatWritesState(t *testing.T) {
 	t.Parallel()
 	n := State(0)
-	p := ProbeBuilder(func() Widget { return Reactive(func() Widget { n.Get(); return stateWritingLayout{n} }) }, Sz(10, 10))
+	p := ProbeBuilder(func() Widget { return Reactive(func() Widget { reactive.Get(n); return stateWritingLayout{n} }) }, Sz(10, 10))
 	defer p.Close()
 	defer func() {
 		r := recover()
@@ -976,9 +978,9 @@ func TestProbeSettleWaitsForATweenMadeBeforeIt(t *testing.T) {
 	early := Tween(0.0, time.Second)
 	p := NewProbe(FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(*Canvas, Rect) {}), Sz(10, 10))
 	defer p.Close()
-	early.Set(100)
-	if !p.Settle(2*time.Second) || Peek(early) != 100 {
-		t.Fatalf("settled with a tween made before the probe at %v, want 100", Peek(early))
+	reactive.Set(early, 100)
+	if !p.Settle(2*time.Second) || reactive.Peek(early) != 100 {
+		t.Fatalf("settled with a tween made before the probe at %v, want 100", reactive.Peek(early))
 	}
 }
 
@@ -1000,18 +1002,18 @@ func TestProbeSettle(t *testing.T) {
 	if !p.Settle(time.Second) {
 		t.Fatal("a still tree did not settle")
 	}
-	tw.Set(10)
+	reactive.Set(tw, 10)
 	over = true
 	if !p.Settle(time.Second) {
 		t.Fatal("a tween and an ease of a fraction of a second did not settle in one")
 	}
-	if got := Peek(tw); got != 10 || eased != 1 {
+	if got := reactive.Peek(tw); got != 10 || eased != 1 {
 		t.Fatalf("settled with the tween at %v and the ease at %v, want 10 and 1", got, eased)
 	}
 	// No further than the limit, however short of a frame it is.
-	tw.Set(20)
-	if p.Settle(time.Nanosecond) || Peek(tw) == 20 {
-		t.Fatalf("a tween of 300ms settled within a nanosecond, at %v", Peek(tw))
+	reactive.Set(tw, 20)
+	if p.Settle(time.Nanosecond) || reactive.Peek(tw) == 20 {
+		t.Fatalf("a tween of 300ms settled within a nanosecond, at %v", reactive.Peek(tw))
 	}
 	p.Settle(time.Second)
 	over = false
@@ -1044,9 +1046,9 @@ func TestProbeWaitFor(t *testing.T) {
 	p.Frame()
 	go func() {
 		time.Sleep(20 * time.Millisecond)
-		p.Post(func() { done.Set(true) })
+		p.Post(func() { reactive.Set(done, true) })
 	}()
-	if !p.WaitFor(func() bool { return Peek(done) }, 5*time.Second) {
+	if !p.WaitFor(func() bool { return reactive.Peek(done) }, 5*time.Second) {
 		t.Fatal("the posted work never showed")
 	}
 	if p.WaitFor(func() bool { return false }, 10*time.Millisecond) {
@@ -1074,10 +1076,10 @@ func TestProbeWaitForKeepsToItsTimeout(t *testing.T) {
 	p.Frame()
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		p.Post(func() { done.Set(true) })
+		p.Post(func() { reactive.Set(done, true) })
 	}()
 	start := time.Now()
-	held := p.WaitFor(func() bool { return Peek(done) }, time.Millisecond)
+	held := p.WaitFor(func() bool { return reactive.Peek(done) }, time.Millisecond)
 	if spent := time.Since(start); held || spent > 80*time.Millisecond {
 		t.Fatalf("WaitFor of 1ms reported %v after %v, for work posted 100ms on", held, spent)
 	}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -28,7 +29,7 @@ func TestSelectScrollArrowsScrollWhileHovered(t *testing.T) {
 		t.Fatalf("%d options shown of %d, want a list that scrolls", len(shown), len(options))
 	}
 	top, bottom := shown[0].Rect, shown[len(shown)-1].Rect
-	offset := func() float64 { return ggui.Untrack(s.viewport.offset.Get) }
+	offset := func() float64 { return reactive.Peek(s.viewport.offset) }
 	if s.viewport.up.shown || !s.viewport.down.shown {
 		t.Fatalf("up=%v down=%v at the top of the list, want only the down arrow", s.viewport.up.shown, s.viewport.down.shown)
 	}

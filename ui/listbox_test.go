@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -45,8 +46,8 @@ func TestListBoxKeyboard(t *testing.T) {
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown)
 	p.Frame()
-	if got := focusedItem(p); got != "file-02" || ggui.Untrack(selected.Get) != "file-02" {
-		t.Fatalf("after Down: focus %q, selected %q", got, ggui.Untrack(selected.Get))
+	if got := focusedItem(p); got != "file-02" || reactive.Peek(selected) != "file-02" {
+		t.Fatalf("after Down: focus %q, selected %q", got, reactive.Peek(selected))
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnd)
 	p.Frame()
@@ -77,10 +78,10 @@ func TestListBoxRevealsASelectionMadeElsewhere(t *testing.T) {
 	p := ggui.NewProbe(widget.Column(ui.Button("Elsewhere", func(ggui.UI) {}), widget.Expanded(widget.Scroll(fileList(40, selected)).BindOffset(offset))), ggui.Sz(200, 200))
 	defer p.Close()
 	p.Type(ggui.Mods{}, ggui.KeyTab)
-	selected.Set("file-30")
+	reactive.Set(selected, "file-30")
 	p.Frame()
 	p.Frame()
-	if ggui.Untrack(offset.Get) <= 0 {
+	if reactive.Peek(offset) <= 0 {
 		t.Fatal("the list did not scroll to the selected row")
 	}
 	n, ok := p.Semantics().Find(ggui.RoleOption, "file-30")
@@ -91,15 +92,15 @@ func TestListBoxRevealsASelectionMadeElsewhere(t *testing.T) {
 		t.Fatalf("focus moved to %q", got)
 	}
 	// Scrolling away is not undone while the selection stays.
-	revealed := ggui.Untrack(offset.Get)
+	revealed := reactive.Peek(offset)
 	p.Scroll(ggui.Pt(100, 100), ggui.Pt(0, 200))
 	p.Frame()
-	moved := ggui.Untrack(offset.Get)
+	moved := reactive.Peek(offset)
 	if moved == revealed {
 		t.Fatal("the wheel did not scroll the list")
 	}
 	p.Frame()
-	if ggui.Untrack(offset.Get) != moved {
+	if reactive.Peek(offset) != moved {
 		t.Fatal("the list scrolled back to the selection by itself")
 	}
 }

@@ -288,7 +288,7 @@ func (q *openStream[T]) subscribe(a *App, s *appOpenURLState, fn func(T)) func()
 		})
 	}
 	if reactive.CurrentOwner() != nil {
-		OnCleanup(unsub)
+		reactive.OnCleanup(unsub)
 	}
 	return unsub
 }

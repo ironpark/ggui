@@ -3,9 +3,8 @@ package reactive
 // Lens is a two-way view of part of a StateValue's value. Build one with
 // StateValue.Lens.
 type Lens[U any] struct {
-	SourceSeal
-	get func() U
-	set func(U)
+	get func(*Scope) U
+	set func(*Scope, U)
 }
 
 // Lens returns a Binding onto the part of s's value that get selects: Get
@@ -17,8 +16,8 @@ type Lens[U any] struct {
 //	ui.TextField(name)
 func (s *StateValue[T]) Lens[U any](get func(T) U, set func(T, U) T) *Lens[U] {
 	return &Lens[U]{
-		get: func() U { return get(s.Get()) },
-		set: func(u U) { s.Set(set(Untrack(s.Get), u)) },
+		get: func(sc *Scope) U { return get(GetIn(sc, s)) },
+		set: func(sc *Scope, u U) { SetIn(sc, s, set(Peek(s), u)) },
 	}
 }
 
@@ -31,24 +30,24 @@ func (s *StateValue[T]) Lens[U any](get func(T) U, set func(T, U) T) *Lens[U] {
 //	ui.TextField(name)
 func (s *StateValue[T]) Field[U any](sel func(*T) *U) *Lens[U] {
 	return &Lens[U]{
-		get: func() U { v := s.Get(); return *sel(&v) },
-		set: func(u U) {
-			v := Untrack(s.Get)
+		get: func(sc *Scope) U { v := GetIn(sc, s); return *sel(&v) },
+		set: func(sc *Scope, u U) {
+			v := Peek(s)
 			*sel(&v) = u
-			s.Set(v)
+			SetIn(sc, s, v)
 		},
 	}
 }
 
 // Get returns the part and subscribes the running Effect.
-func (l *Lens[U]) Get() U { return l.get() }
+func (l *Lens[U]) getIn(sc *Scope) U { return l.get(sc) }
 
 // Set stores the part into the whole.
-func (l *Lens[U]) Set(v U) { l.set(v) }
+func (l *Lens[U]) setIn(sc *Scope, v U) { l.set(sc, v) }
 
 // Update applies fn to the current part and writes it through to the whole.
 // Like StateValue.Update it belongs on the UI thread.
-func (l *Lens[U]) Update(fn func(U) U) { l.Set(fn(Untrack(l.Get))) }
+func (l *Lens[U]) update(fn func(U) U) { Set(l, fn(Peek(l))) }
 
 // GetAny returns the value as any and subscribes, for Sprintf.
-func (l *Lens[U]) GetAny() any { return l.Get() }
+func (l *Lens[U]) getAnyIn(sc *Scope) any { return l.getIn(sc) }

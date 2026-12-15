@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // A reply streaming in changes its last block alone: the blocks before it
@@ -24,7 +25,7 @@ func TestMarkdownStreamingKeepsEarlierBlocks(t *testing.T) {
 
 	appendText := func(s string) {
 		t.Helper()
-		reply.Set(ggui.Peek(reply) + s)
+		reactive.Set(reply, reactive.Peek(reply)+s)
 		p.Frame()
 	}
 	for _, piece := range []string{" parse", " the", " **whole", " reply**", " again."} {
@@ -51,13 +52,13 @@ func TestMarkdownStreamingKeepsEarlierBlocks(t *testing.T) {
 	if md.doc.views[3].w != code || md.builds != built+1 {
 		t.Fatal("the code block was built again as it grew")
 	}
-	if got := ggui.Peek(&code.(mdCode).code); got != "func main() {}" {
+	if got := reactive.Untrack((&code.(mdCode).code).Get); got != "func main() {}" {
 		t.Fatalf("the code block shows %q", got)
 	}
 
 	// An item added to the list updates the list, keeping its items.
 	item := md.doc.views[1].w.(*mdList).items[0]
-	reply.Set("# Plan\n\n- one\n- two\n- three")
+	reactive.Set(reply, "# Plan\n\n- one\n- two\n- three")
 	p.Frame()
 	if md.doc.views[1].w != list || md.doc.views[1].w.(*mdList).items[0] != item || len(md.doc.views) != 2 {
 		t.Fatal("the list was built again for an item more")

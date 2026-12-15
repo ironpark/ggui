@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -49,7 +50,7 @@ func sortHeading(title string, sort ggui.Readable[TableSort], id string, toggle 
 	b := ButtonWith(face, func(ggui.UI) { toggle() }).Ghost().Pad(0, 0)
 	var words *Strings
 	b.value = func() string {
-		if s := ggui.Untrack(sort.Get); s.Column == id {
+		if s := reactive.Peek(sort); s.Column == id {
 			return pick(s.Descending, words.orDefault().SortDescending, words.orDefault().SortAscending)
 		}
 		return ""
@@ -71,7 +72,7 @@ type sortMark struct {
 }
 
 func (m *sortMark) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	m.theme, m.env, m.state = theme.Of(env), env, m.sort.Get()
+	m.theme, m.env, m.state = theme.Of(env), env, reactive.Get(m.sort)
 	return c.Constrain(ggui.Sz(m.theme.IconSize, m.theme.IconSize))
 }
 
@@ -127,7 +128,7 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 	}
 	// Search text is lowered once per source change, not per keystroke.
 	m.search = ggui.Derived(func(ggui.Read) [][]string {
-		rows := m.rows.Get()
+		rows := reactive.Get(m.rows)
 		texts := make([][]string, len(rows))
 		for i, r := range rows {
 			for _, c := range m.cols {
@@ -139,11 +140,11 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 		return texts
 	})
 	m.filtered = ggui.Derived(func(ggui.Read) []T {
-		rows, q := m.rows.Get(), strings.ToLower(strings.TrimSpace(m.query.Get()))
+		rows, q := reactive.Get(m.rows), strings.ToLower(strings.TrimSpace(reactive.Get(m.query)))
 		if q == "" {
 			return rows
 		}
-		texts := m.search.Get()
+		texts := reactive.Get(m.search)
 		result := make([]T, 0, len(rows))
 		for i, r := range rows {
 			if slices.ContainsFunc(texts[i], func(t string) bool { return strings.Contains(t, q) }) {
@@ -153,7 +154,7 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 		return result
 	})
 	m.ordered = ggui.Derived(func(ggui.Read) []T {
-		rows, sort := m.filtered.Get(), m.sort.Get()
+		rows, sort := reactive.Get(m.filtered), reactive.Get(m.sort)
 		c := m.sortable(sort.Column)
 		if c == nil {
 			return rows
@@ -168,8 +169,8 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 		return result
 	})
 	m.visible = ggui.Derived(func(ggui.Read) []T {
-		rows := m.ordered.Get()
-		size := m.pageSize.Get()
+		rows := reactive.Get(m.ordered)
+		size := reactive.Get(m.pageSize)
 		start := min((m.Page()-1)*size, len(rows))
 		return rows[start:min(start+size, len(rows))]
 	})
@@ -188,7 +189,7 @@ func (m *TableModel[T, K]) sortable(id string) *TableColumn[T] {
 
 // countSelected returns how many of rows are selected.
 func (m *TableModel[T, K]) countSelected(rows []T) int {
-	selected, n := m.selected.Get(), 0
+	selected, n := reactive.Get(m.selected), 0
 	for _, r := range rows {
 		if selected[m.key(r)] {
 			n++
@@ -204,55 +205,55 @@ func (m *TableModel[T, K]) Rows() ggui.Readable[[]T] { return m.visible }
 func (m *TableModel[T, K]) FilteredRows() ggui.Readable[[]T] { return m.filtered }
 
 // Query returns the search text.
-func (m *TableModel[T, K]) Query() string { return m.query.Get() }
+func (m *TableModel[T, K]) Query() string { return reactive.Get(m.query) }
 
 // SetQuery searches all searchable columns and resets to page one.
 func (m *TableModel[T, K]) SetQuery(q string) {
-	if q != m.query.Get() {
-		m.query.Set(q)
-		m.page.Set(1)
+	if q != reactive.Get(m.query) {
+		reactive.Set(m.query, q)
+		reactive.Set(m.page, 1)
 	}
 }
 
 // Sort returns the current ordering.
-func (m *TableModel[T, K]) Sort() TableSort { return m.sort.Get() }
+func (m *TableModel[T, K]) Sort() TableSort { return reactive.Get(m.sort) }
 
 // ToggleSort cycles ascending, descending, source order for a sortable column.
 func (m *TableModel[T, K]) ToggleSort(id string) {
 	if m.sortable(id) == nil {
 		return
 	}
-	m.sort.Set(m.sort.Get().Toggle(id))
-	m.page.Set(1)
+	reactive.Set(m.sort, reactive.Get(m.sort).Toggle(id))
+	reactive.Set(m.page, 1)
 }
 
 // PageCount is at least one, including when there are no matches.
 func (m *TableModel[T, K]) PageCount() int {
-	n := len(m.filtered.Get())
-	size := m.pageSize.Get()
+	n := len(reactive.Get(m.filtered))
+	size := reactive.Get(m.pageSize)
 	return max(1, (n+size-1)/size)
 }
 
 // Page returns the one-based page, clamped after source changes.
-func (m *TableModel[T, K]) Page() int { return clamp(m.page.Get(), 1, m.PageCount()) }
+func (m *TableModel[T, K]) Page() int { return clamp(reactive.Get(m.page), 1, m.PageCount()) }
 
 // SetPage navigates to a one-based page.
-func (m *TableModel[T, K]) SetPage(page int) { m.page.Set(clamp(page, 1, m.PageCount())) }
+func (m *TableModel[T, K]) SetPage(page int) { reactive.Set(m.page, clamp(page, 1, m.PageCount())) }
 
 // PageSize returns the maximum rows on a page.
-func (m *TableModel[T, K]) PageSize() int { return m.pageSize.Get() }
+func (m *TableModel[T, K]) PageSize() int { return reactive.Get(m.pageSize) }
 
 // SetPageSize clamps size to at least one and resets to page one.
 func (m *TableModel[T, K]) SetPageSize(size int) {
 	size = max(1, size)
-	if size != ggui.Untrack(m.pageSize.Get) {
-		m.pageSize.Set(size)
-		m.page.Set(1)
+	if size != reactive.Peek(m.pageSize) {
+		reactive.Set(m.pageSize, size)
+		reactive.Set(m.page, 1)
 	}
 }
 
 // ColumnVisible reports visibility by stable column ID.
-func (m *TableModel[T, K]) ColumnVisible(id string) bool { return !m.hidden.Get()[id] }
+func (m *TableModel[T, K]) ColumnVisible(id string) bool { return !reactive.Get(m.hidden)[id] }
 
 // SetColumnVisible changes visibility, keeping at least one data column visible.
 func (m *TableModel[T, K]) SetColumnVisible(id string, visible bool) {
@@ -268,35 +269,35 @@ func (m *TableModel[T, K]) SetColumnVisible(id string, visible bool) {
 	if !found || (!visible && m.ColumnVisible(id) && count <= 1) {
 		return
 	}
-	m.hidden.Set(controlkit.WithKey(m.hidden.Get(), id, !visible))
+	reactive.Set(m.hidden, controlkit.WithKey(reactive.Get(m.hidden), id, !visible))
 }
 
 // IsSelected reports selection by row key.
-func (m *TableModel[T, K]) IsSelected(key K) bool { return m.selected.Get()[key] }
+func (m *TableModel[T, K]) IsSelected(key K) bool { return reactive.Get(m.selected)[key] }
 
 // Select updates one key without disturbing other pages.
 func (m *TableModel[T, K]) Select(key K, selected bool) {
-	m.selected.Set(controlkit.WithKey(m.selected.Get(), key, selected))
+	reactive.Set(m.selected, controlkit.WithKey(reactive.Get(m.selected), key, selected))
 }
 
 // SelectPage selects or clears only rows on the current filtered page.
 func (m *TableModel[T, K]) SelectPage(selected bool) {
-	next := maps.Clone(m.selected.Get())
-	for _, r := range m.visible.Get() {
+	next := maps.Clone(reactive.Get(m.selected))
+	for _, r := range reactive.Get(m.visible) {
 		if selected {
 			next[m.key(r)] = true
 		} else {
 			delete(next, m.key(r))
 		}
 	}
-	m.selected.Set(next)
+	reactive.Set(m.selected, next)
 }
 
 // SelectedRows returns selected items still present in the source, in source order.
 func (m *TableModel[T, K]) SelectedRows() []T {
-	selected := m.selected.Get()
+	selected := reactive.Get(m.selected)
 	var rows []T
-	for _, r := range m.rows.Get() {
+	for _, r := range reactive.Get(m.rows) {
 		if selected[m.key(r)] {
 			rows = append(rows, r)
 		}
@@ -308,7 +309,7 @@ func (m *TableModel[T, K]) SelectedRows() []T {
 type pageSelection struct{ all, mixed bool }
 
 func (m *TableModel[T, K]) pageSelection() pageSelection {
-	rows := m.visible.Get()
+	rows := reactive.Get(m.visible)
 	n := m.countSelected(rows)
 	return pageSelection{all: len(rows) > 0 && n == len(rows), mixed: n > 0 && n < len(rows)}
 }
@@ -332,7 +333,7 @@ func DataTable[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 // DataTable. shadcn puts the filter above the table's border, so this is
 // not the Table's own Toolbar, which sits inside it.
 func dataTableToolbar[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
-	search := TextField(ggui.Bind(m.Query, m.SetQuery))
+	search := TextField(reactive.Bind(m.Query, m.SetQuery))
 	entries := make([]MenuEntry, 0, len(m.cols))
 	titles := make([]string, 0, len(m.cols))
 	for _, c := range m.cols {
@@ -368,11 +369,11 @@ func dataTableBody[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 	page := ggui.Derived(func(ggui.Read) pageSelection { return m.pageSelection() })
 	return ggui.Reactive(func() ggui.Widget {
 		cols := []TableColumn[T]{Col("", func(row ggui.Readable[T]) ggui.Widget {
-			key := m.key(ggui.Untrack(row.Get))
-			box := Checkbox(ggui.Bind(func() bool { return m.IsSelected(key) }, func(v bool) { m.Select(key, v) }), "")
+			key := m.key(reactive.Peek(row))
+			box := Checkbox(reactive.Bind(func() bool { return m.IsSelected(key) }, func(v bool) { m.Select(key, v) }), "")
 			return localize(box, func(s *Strings) { box.Name(fmt.Sprintf(s.SelectRowFormat, key)) })
 		}).W(40)}
-		all := Checkbox(ggui.Bind(func() bool { return page.Get().all }, m.SelectPage), "").
+		all := Checkbox(reactive.Bind(func() bool { return reactive.Get(page).all }, m.SelectPage), "").
 			BindIndeterminate(ggui.Map(page, func(p pageSelection) bool { return p.mixed })).BindDisabled(isEmpty)
 		cols[0].Header = localize(all, func(s *Strings) { all.Name(s.SelectPage) })
 		// Only visibility rebuilds the table. Sorting and data changes update its
@@ -410,11 +411,11 @@ func dataTableFooter[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 	pageLabel := widget.Text("").NoWrap()
 	previous := Button("", func(ggui.UI) { m.SetPage(m.Page() - 1) }).Outline().Size(ButtonSmall).BindDisabled(ggui.Derived(func(ggui.Read) bool { return m.Page() <= 1 }))
 	next := Button("", func(ggui.UI) { m.SetPage(m.Page() + 1) }).Outline().Size(ButtonSmall).BindDisabled(ggui.Derived(func(ggui.Read) bool { return m.Page() >= m.PageCount() }))
-	sizes := Select(ggui.Bind(m.PageSize, m.SetPageSize)).Options([]int{5, 10, 20, 50})
+	sizes := Select(reactive.Bind(m.PageSize, m.SetPageSize)).Options([]int{5, 10, 20, 50})
 	size := widget.Box(sizes).Width(72)
 	sizeLabel := widget.Text("").NoWrap()
 	return localize(widget.Wrap(withMutedText(summary), widget.Row(ggui.WithEnv(tableLabelText, sizeLabel), size).Gap(8).Align(widget.AlignCenter), pageLabel, widget.Row(previous, next).Gap(8)).Gap(12).Align(widget.AlignCenter), func(s *Strings) {
-		rows := m.filtered.Get()
+		rows := reactive.Get(m.filtered)
 		summary.Content(fmt.Sprintf(s.RowsSelectedFormat, m.countSelected(rows), len(rows)))
 		pageLabel.Content(fmt.Sprintf(s.PageOfFormat, m.Page(), m.PageCount()))
 		previous.relabel(s.Previous)
@@ -447,7 +448,7 @@ func (f *dataTableFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	c.MinH = min(c.MinH, natural.H)
 	c.MaxH = min(c.MaxH, natural.H)
 	size := f.scroll.Layout(c, env)
-	if f.isEmpty.Get() {
+	if reactive.Get(f.isEmpty) {
 		f.text.Content(stringsOf(env).NoTableResults)
 		f.message.Layout(ggui.Constraints{MinW: size.W, MaxW: size.W, MinH: 96, MaxH: 96}, env)
 	}
@@ -455,7 +456,7 @@ func (f *dataTableFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 func (f *dataTableFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(f.scroll, r)
-	if f.isEmpty.Get() {
+	if reactive.Get(f.isEmpty) {
 		dst.Clip(r).Paint(f.message, ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+f.head), ggui.Sz(r.Size.W, 96)))
 	}
 }

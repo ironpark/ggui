@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -15,7 +16,7 @@ func TestBindDisabledFollowsSignalWithoutRebuild(t *testing.T) {
 	b := ui.Button("x", func(ggui.UI) { taps++ }).BindDisabled(busy)
 	p := ggui.NewProbe(b, ggui.Sz(100, 40))
 	p.Click(ggui.Pt(10, 10))
-	busy.Set(true)
+	reactive.Set(busy, true)
 	p.Click(ggui.Pt(10, 10))
 	if taps != 1 || !b.Describe().Disabled {
 		t.Fatalf("taps = %d, disabled = %v; want 1 and true", taps, b.Describe().Disabled)
@@ -37,7 +38,7 @@ func TestBindNameFollowsSignalWithoutRebuild(t *testing.T) {
 	if _, ok := p.FindRole(ggui.RoleTextField, "Remove Buy milk"); !ok {
 		t.Fatal("the Field label replaced the bound name")
 	}
-	name.Set("Remove Buy oat milk")
+	reactive.Set(name, "Remove Buy oat milk")
 	if _, ok := p.Find("Remove Buy oat milk"); !ok {
 		t.Fatal("name did not follow the signal")
 	}
@@ -68,7 +69,7 @@ func TestControlBindsToLens(t *testing.T) {
 	dark := pv.Lens(func(p prefs) bool { return p.Dark }, func(p prefs, v bool) prefs { p.Dark = v; return p })
 	p := ggui.NewProbe(ui.Switch(dark, ""), ggui.Sz(100, 30))
 	p.Click(ggui.Pt(5, 5))
-	if !ggui.Untrack(pv.Get).Dark {
+	if !reactive.Peek(pv).Dark {
 		t.Fatal("switch did not write through the lens")
 	}
 }

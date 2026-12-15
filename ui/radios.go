@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -113,7 +114,7 @@ func (g *RadiosWidget[T]) setOptions(options []T) bool {
 // chosen one, or the first enabled one while none is chosen or the chosen
 // one is disabled.
 func (g *RadiosWidget[T]) stop() *RadioWidget[T] {
-	selected := ggui.Untrack(g.selected.Get)
+	selected := reactive.Peek(g.selected)
 	var first *RadioWidget[T]
 	for _, r := range g.radios {
 		if r.inter.IsInert() {

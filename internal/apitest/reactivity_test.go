@@ -30,7 +30,7 @@ func TestRememberKeepsValuesAcrossRebuilds(t *testing.T) {
 				for _, k := range ks {
 					values[k] = ggui.Remember(k, func() *ggui.StateValue[string] {
 						made[k]++
-						ggui.OnCleanup(func() { disposed[k]++ })
+						reactive.OnCleanup(func() { disposed[k]++ })
 						return ggui.State(k)
 					})
 				}
@@ -40,28 +40,28 @@ func TestRememberKeepsValuesAcrossRebuilds(t *testing.T) {
 	}, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	values["a"].Set("edited")
+	reactive.Set(values["a"], "edited")
 
-	keys.Set([]string{"a", "b"}) // equal: no rebuild
-	keys.Set([]string{"b", "a"})
+	reactive.Set(keys, []string{"a", "b"}) // equal: no rebuild
+	reactive.Set(keys, []string{"b", "a"})
 	p.Frame()
-	page.Set(1)
+	reactive.Set(page, 1)
 	p.Frame()
 	if made["a"] != 1 || made["b"] != 1 {
 		t.Fatalf("made %v, want each once", made)
 	}
-	if got := ggui.Untrack(values["a"].Get); got != "edited" {
+	if got := reactive.Peek(values["a"]); got != "edited" {
 		t.Fatalf("a holds %q after rebuilds, want the edit", got)
 	}
-	keys.Set([]string{"b"})
+	reactive.Set(keys, []string{"b"})
 	p.Frame()
 	if disposed["a"] != 1 || disposed["b"] != 0 {
 		t.Fatalf("disposed %v, want a once and b not", disposed)
 	}
-	keys.Set([]string{"a", "b"})
+	reactive.Set(keys, []string{"a", "b"})
 	p.Frame()
-	if made["a"] != 2 || ggui.Untrack(values["a"].Get) != "a" {
-		t.Fatalf("a came back as %q after %d makes, want a fresh one", ggui.Untrack(values["a"].Get), made["a"])
+	if made["a"] != 2 || reactive.Peek(values["a"]) != "a" {
+		t.Fatalf("a came back as %q after %d makes, want a fresh one", reactive.Peek(values["a"]), made["a"])
 	}
 }
 
@@ -76,7 +76,7 @@ func TestRememberScopesByComponentAndType(t *testing.T) {
 		cell := func(i int) ggui.Widget {
 			return ggui.Component(func(ggui.Build) ggui.Widget {
 				ints[i] = ggui.Remember("k", func() *ggui.StateValue[int] {
-					ggui.OnCleanup(func() { gone++ })
+					reactive.OnCleanup(func() { gone++ })
 					return ggui.State(i)
 				})
 				if i == 0 {
@@ -89,10 +89,10 @@ func TestRememberScopesByComponentAndType(t *testing.T) {
 	}, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	if ints[0] == ints[1] || ggui.Untrack(ints[1].Get) != 1 || ggui.Untrack(str.Get) != "s" {
+	if ints[0] == ints[1] || reactive.Peek(ints[1]) != 1 || reactive.Peek(str) != "s" {
 		t.Fatal("components shared a key, or one key gave one value for two types")
 	}
-	show.Set(false)
+	reactive.Set(show, false)
 	p.Frame()
 	if gone != 1 {
 		t.Fatalf("%d values went with their component, want 1", gone)
@@ -118,7 +118,7 @@ func TestTextInputCommitsAndRevertsADraft(t *testing.T) {
 		if v == "" {
 			return errors.New("a name is required")
 		}
-		saved.Set(v)
+		reactive.Set(saved, v)
 		return nil
 	})
 	input := widget.TextInput(d)
@@ -128,21 +128,21 @@ func TestTextInputCommitsAndRevertsADraft(t *testing.T) {
 	p.Click(ggui.Pt(10, 10))
 	p.Key("end")
 	p.Text("!")
-	if ggui.Untrack(saved.Get) != "ada" || ggui.Untrack(d.Get) != "ada!" || !ggui.Untrack(d.Dirty().Get) {
-		t.Fatalf("while typing: saved %q, draft %q", ggui.Untrack(saved.Get), ggui.Untrack(d.Get))
+	if reactive.Peek(saved) != "ada" || reactive.Peek(d) != "ada!" || !reactive.Peek(d.Dirty()) {
+		t.Fatalf("while typing: saved %q, draft %q", reactive.Peek(saved), reactive.Peek(d))
 	}
 	p.Key("enter")
-	if ggui.Untrack(saved.Get) != "ada!" || ggui.Untrack(d.Dirty().Get) || commits != 1 {
-		t.Fatalf("after Enter: saved %q, dirty %v, %d commits", ggui.Untrack(saved.Get), ggui.Untrack(d.Dirty().Get), commits)
+	if reactive.Peek(saved) != "ada!" || reactive.Peek(d.Dirty()) || commits != 1 {
+		t.Fatalf("after Enter: saved %q, dirty %v, %d commits", reactive.Peek(saved), reactive.Peek(d.Dirty()), commits)
 	}
 
 	p.Key("cmd+a", "backspace", "enter")
-	if ggui.Untrack(d.Error().Get) != "a name is required" || ggui.Untrack(d.Get) != "" || ggui.Untrack(saved.Get) != "ada!" {
-		t.Fatalf("refused: error %q, draft %q, saved %q", ggui.Untrack(d.Error().Get), ggui.Untrack(d.Get), ggui.Untrack(saved.Get))
+	if reactive.Peek(d.Error()) != "a name is required" || reactive.Peek(d) != "" || reactive.Peek(saved) != "ada!" {
+		t.Fatalf("refused: error %q, draft %q, saved %q", reactive.Peek(d.Error()), reactive.Peek(d), reactive.Peek(saved))
 	}
 	p.Key("escape")
-	if ggui.Untrack(d.Get) != "ada!" || ggui.Untrack(d.Error().Get) != "" || !input.ConsumesKey(escape) {
-		t.Fatalf("after Escape: draft %q, error %q, Escape kept %v", ggui.Untrack(d.Get), ggui.Untrack(d.Error().Get), input.ConsumesKey(escape))
+	if reactive.Peek(d) != "ada!" || reactive.Peek(d.Error()) != "" || !input.ConsumesKey(escape) {
+		t.Fatalf("after Escape: draft %q, error %q, Escape kept %v", reactive.Peek(d), reactive.Peek(d.Error()), input.ConsumesKey(escape))
 	}
 	p.Key("escape")
 	if input.ConsumesKey(escape) {
@@ -150,10 +150,10 @@ func TestTextInputCommitsAndRevertsADraft(t *testing.T) {
 	}
 
 	// The model changing under a clean draft shows through.
-	saved.Set("grace")
+	reactive.Set(saved, "grace")
 	p.Frame()
-	if ggui.Untrack(d.Get) != "grace" {
-		t.Fatalf("draft %q after the model changed, want grace", ggui.Untrack(d.Get))
+	if reactive.Peek(d) != "grace" {
+		t.Fatalf("draft %q after the model changed, want grace", reactive.Peek(d))
 	}
 }
 
@@ -163,13 +163,13 @@ type storeModel struct{ title string }
 func TestSelectBindWritesThroughUpdate(t *testing.T) {
 	store := ggui.NewStore(storeModel{title: "a"})
 	b := ggui.SelectBind(store, func(m *storeModel) string { return m.title }, func(m *storeModel, v string) { m.title = v })
-	b.Set("z")
-	if store.Model().title != "z" || ggui.Untrack(b.Get) != "z" {
-		t.Fatalf("model %q, binding %q", store.Model().title, ggui.Untrack(b.Get))
+	reactive.Set(b, "z")
+	if store.Model().title != "z" || reactive.Peek(b) != "z" {
+		t.Fatalf("model %q, binding %q", store.Model().title, reactive.Peek(b))
 	}
-	store.Action(func(m *storeModel) { m.title = "w" })()
-	if ggui.Untrack(b.Get) != "w" {
-		t.Fatalf("after Action: %q", ggui.Untrack(b.Get))
+	ggui.RunAction(ggui.StoreAction(store, func(m *storeModel) { m.title = "w" }))
+	if reactive.Peek(b) != "w" {
+		t.Fatalf("after Action: %q", reactive.Peek(b))
 	}
 }
 
@@ -189,7 +189,7 @@ func TestStoreReportsAChangeLeftUnpublished(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.TextOf(title) }, ggui.Sz(100, 20))
 	defer p.Close()
 	p.Frame()
-	store.Update(func(m *storeModel) { m.title = "b" })
+	reactive.Edit(store, func(m *storeModel) { m.title = "b" })
 	p.Frame()
 	if out.Len() != 0 {
 		t.Fatalf("reported a published change:\n%s", out.String())
@@ -208,11 +208,11 @@ func TestStoreReportsAChangeLeftUnpublished(t *testing.T) {
 func TestSignalGetSet(t *testing.T) {
 	t.Parallel()
 	s := ggui.State(1)
-	if got := s.Get(); got != 1 {
+	if got := reactive.Get(s); got != 1 {
 		t.Fatalf("Get() = %d, want 1", got)
 	}
-	s.Update(func(n int) int { return n + 41 })
-	if got := s.Get(); got != 42 {
+	reactive.Update(s, func(n int) int { return n + 41 })
+	if got := reactive.Get(s); got != 42 {
 		t.Fatalf("Get() = %d, want 42", got)
 	}
 }
@@ -223,7 +223,7 @@ func TestEffectRerunsOnChange(t *testing.T) {
 	s := ggui.State("a")
 	var seen []string
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { seen = append(seen, s.Get()) })
+		reactive.Observe(func() { seen = append(seen, reactive.Get(s)) })
 	})
 	defer dispose()
 
@@ -231,7 +231,7 @@ func TestEffectRerunsOnChange(t *testing.T) {
 		t.Fatalf("effect did not run once on registration: %v", seen)
 	}
 
-	s.Set("b")
+	reactive.Set(s, "b")
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if len(seen) != 2 || seen[1] != "b" {
@@ -251,7 +251,7 @@ func TestIdleEffectFlushDoesNotAllocate(t *testing.T) {
 	s := ggui.State(0)
 	dispose := rt.Root(func() {
 		for range 100 {
-			reactive.Observe(func() { s.Get() })
+			reactive.Observe(func() { reactive.Get(s) })
 		}
 	})
 	defer dispose()
@@ -271,17 +271,17 @@ func TestEffectFlushIncludesCleanupWrites(t *testing.T) {
 	dispose := rt.Root(func() {
 		// The observer has already run when a later effect's cleanup
 		// writes, so settling requires another pass in creation order.
-		reactive.Observe(func() { seen = append(seen, result.Get()) })
+		reactive.Observe(func() { seen = append(seen, reactive.Get(result)) })
 		reactive.Observe(func() {
-			trigger.Get()
-			ggui.OnCleanup(func() { result.Set(ggui.Untrack(trigger.Get)) })
+			reactive.Get(trigger)
+			reactive.OnCleanup(func() { reactive.Set(result, reactive.Peek(trigger)) })
 		})
 	})
 	defer dispose()
 	rt.Flush()
 	rt.FlushUsers(nil)
 	for _, v := range []int{1, 2} {
-		trigger.Set(v)
+		reactive.Set(trigger, v)
 		if !rt.Flush() {
 			t.Fatal("cleanup write did not settle")
 		}
@@ -299,22 +299,22 @@ func TestEffectFlushIncludesWritesAfterNestedFlush(t *testing.T) {
 	trigger, before, after := ggui.State(0), ggui.State(0), ggui.State(0)
 	var seenBefore, seenAfter []int
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { seenBefore = append(seenBefore, before.Get()) })
-		reactive.Observe(func() { seenAfter = append(seenAfter, after.Get()) })
+		reactive.Observe(func() { seenBefore = append(seenBefore, reactive.Get(before)) })
+		reactive.Observe(func() { seenAfter = append(seenAfter, reactive.Get(after)) })
 		reactive.Observe(func() {
-			if v := trigger.Get(); v != 0 {
-				before.Set(v)
+			if v := reactive.Get(trigger); v != 0 {
+				reactive.Set(before, v)
 				if !rt.Flush() {
 					t.Fatal("nested flush did not settle")
 				}
-				after.Set(v)
+				reactive.Set(after, v)
 			}
 		})
 	})
 	defer dispose()
 	rt.Flush()
 	rt.FlushUsers(nil)
-	trigger.Set(1)
+	reactive.Set(trigger, 1)
 	if !rt.Flush() {
 		t.Fatal("outer flush did not settle")
 	}
@@ -328,15 +328,15 @@ func TestEffectCycleIsNotRecordedAsSettled(t *testing.T) {
 	rt := reactive.NewRuntime()
 	n := ggui.State(0)
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { n.Set(n.Get() + 1) })
+		reactive.Observe(func() { reactive.Set(n, reactive.Get(n)+1) })
 	})
 	defer dispose()
 	for range 2 {
-		before := ggui.Untrack(n.Get)
+		before := reactive.Peek(n)
 		if rt.Flush() {
 			t.Fatal("cyclic effect was considered settled")
 		}
-		if ggui.Untrack(n.Get) <= before {
+		if reactive.Peek(n) <= before {
 			t.Fatal("flush skipped a cycle left pending by the previous flush")
 		}
 	}
@@ -348,11 +348,11 @@ func TestEffectDisposeStopsUpdates(t *testing.T) {
 	s := ggui.State(0)
 	runs := 0
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { s.Get(); runs++ })
+		reactive.Observe(func() { reactive.Get(s); runs++ })
 	})
 	dispose()
 
-	s.Set(1)
+	reactive.Set(s, 1)
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if runs != 1 {
@@ -364,8 +364,8 @@ func TestUntrackedReadDoesNotSubscribe(t *testing.T) {
 	t.Parallel()
 	rt := reactive.NewRuntime()
 	s := ggui.State(0)
-	s.Get() // outside any effect
-	s.Set(1)
+	reactive.Get(s) // outside any effect
+	reactive.Set(s, 1)
 	rt.Flush()
 	rt.FlushUsers(nil) // must not panic on a nil subscriber
 }
@@ -376,17 +376,17 @@ func TestSetSkipsEqualValue(t *testing.T) {
 	s := ggui.State(1)
 	runs := 0
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { s.Get(); runs++ })
+		reactive.Observe(func() { reactive.Get(s); runs++ })
 	})
 	defer dispose()
 
-	s.Set(1)
+	reactive.Set(s, 1)
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if runs != 1 {
 		t.Fatalf("runs = %d, want 1 after writing an equal value", runs)
 	}
-	s.Set(2)
+	reactive.Set(s, 2)
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if runs != 2 {
@@ -400,11 +400,11 @@ func TestSetNotifiesForUncomparableValue(t *testing.T) {
 	s := ggui.State([]int{1})
 	runs := 0
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { s.Get(); runs++ })
+		reactive.Observe(func() { reactive.Get(s); runs++ })
 	})
 	defer dispose()
 
-	s.Set([]int{1})
+	reactive.Set(s, []int{1})
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if runs != 2 {
@@ -418,11 +418,11 @@ func TestWithEqualOverridesComparison(t *testing.T) {
 	s := ggui.State([]int{1}).WithEqual(slices.Equal)
 	runs := 0
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { s.Get(); runs++ })
+		reactive.Observe(func() { reactive.Get(s); runs++ })
 	})
 	defer dispose()
 
-	s.Set([]int{1})
+	reactive.Set(s, []int{1})
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if runs != 1 {
@@ -437,13 +437,13 @@ func TestSignalMapDerivesValue(t *testing.T) {
 	label := n.Map(func(v int) string { return strconv.Itoa(v * 10) })
 	defer label.Dispose()
 
-	if got := label.Get(); got != "20" {
+	if got := reactive.Get(label); got != "20" {
 		t.Fatalf("Get() = %q, want %q", got, "20")
 	}
-	n.Set(3)
+	reactive.Set(n, 3)
 	rt.Flush()
 	rt.FlushUsers(nil)
-	if got := label.Get(); got != "30" {
+	if got := reactive.Get(label); got != "30" {
 		t.Fatalf("Get() = %q, want %q after Set", got, "30")
 	}
 }
@@ -459,11 +459,11 @@ func TestMemoChainSettlesInOneFlush(t *testing.T) {
 
 	var seen []string
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { seen = append(seen, label.Get()) })
+		reactive.Observe(func() { seen = append(seen, reactive.Get(label)) })
 	})
 	defer dispose()
 
-	n.Set(21)
+	reactive.Set(n, 21)
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if len(seen) != 2 || seen[1] != "42" {
@@ -481,11 +481,11 @@ func TestMemoRecomputesOnlyWhenSourceChanges(t *testing.T) {
 
 	var seen []int
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { seen = append(seen, m.Get()) })
+		reactive.Observe(func() { seen = append(seen, reactive.Get(m)) })
 	})
 	defer dispose()
 
-	n.Set(3) // different source, same result: the reader must not re-run
+	reactive.Set(n, 3) // different source, same result: the reader must not re-run
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if runs != 2 {
@@ -501,13 +501,13 @@ func TestMemoDisposeStopsRecomputation(t *testing.T) {
 	rt := reactive.NewRuntime()
 	n := ggui.State(1)
 	m := n.Map(func(v int) int { return v + 1 })
-	m.Get()
+	reactive.Get(m)
 	m.Dispose()
 
-	n.Set(10)
+	reactive.Set(n, 10)
 	rt.Flush()
 	rt.FlushUsers(nil)
-	if got := m.Get(); got != 2 {
+	if got := reactive.Get(m); got != 2 {
 		t.Fatalf("Get() = %d, want the last value 2 after Dispose", got)
 	}
 }
@@ -516,10 +516,10 @@ func TestToggleAndAdd(t *testing.T) {
 	t.Parallel()
 	on := ggui.State(false)
 	n := ggui.State(1.5)
-	ggui.Toggle(on)
-	ggui.Add(n, 2)
-	if !on.Get() || n.Get() != 3.5 {
-		t.Fatalf("on = %v, n = %v; want true, 3.5", on.Get(), n.Get())
+	reactive.Toggle(on)
+	reactive.Add(n, 2)
+	if !reactive.Get(on) || reactive.Get(n) != 3.5 {
+		t.Fatalf("on = %v, n = %v; want true, 3.5", reactive.Get(on), reactive.Get(n))
 	}
 }
 
@@ -531,13 +531,13 @@ func TestCombineDerivesFromTwoSources(t *testing.T) {
 	joined := ggui.Combine(a, b, func(n int, s string) string { return strings.Repeat(s, n) })
 	defer joined.Dispose()
 
-	if got := joined.Get(); got != "xx" {
+	if got := reactive.Get(joined); got != "xx" {
 		t.Fatalf("Get() = %q, want %q", got, "xx")
 	}
-	b.Set("ab")
+	reactive.Set(b, "ab")
 	rt.Flush()
 	rt.FlushUsers(nil)
-	if got := joined.Get(); got != "abab" {
+	if got := reactive.Get(joined); got != "abab" {
 		t.Fatalf("Get() = %q, want %q", got, "abab")
 	}
 }
@@ -547,11 +547,11 @@ func TestWatchRunsOnChange(t *testing.T) {
 	rt := reactive.NewRuntime()
 	s := ggui.State(0)
 	var seen []int
-	dispose := rt.Root(func() { ggui.Watch(s, func(v int) { seen = append(seen, v) }) })
+	dispose := rt.Root(func() { reactive.Watch(s, func(v int) { seen = append(seen, v) }) })
 	rt.FlushUsers(nil)
 	defer dispose()
 
-	s.Set(1)
+	reactive.Set(s, 1)
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if len(seen) != 2 || seen[0] != 0 || seen[1] != 1 {
@@ -563,11 +563,11 @@ func TestSignalWritesAdvanceTheLayoutGeneration(t *testing.T) {
 	t.Parallel()
 	s := ggui.State(1)
 	before := reactive.LayoutGen()
-	s.Set(1)
+	reactive.Set(s, 1)
 	if reactive.LayoutGen() != before {
 		t.Fatal("an equal write must not request layout")
 	}
-	s.Set(2)
+	reactive.Set(s, 2)
 	written := reactive.LayoutGen()
 	if written == before {
 		t.Fatal("a write must request layout")
@@ -584,22 +584,22 @@ func TestAppendAndRemoveOnSliceSignals(t *testing.T) {
 	s := ggui.State([]int{1, 2, 3})
 	runs := 0
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { s.Get(); runs++ })
+		reactive.Observe(func() { reactive.Get(s); runs++ })
 	})
 	defer dispose()
-	ggui.Append(s, 4, 5)
+	reactive.Append(s, 4, 5)
 	rt.Flush()
 	rt.FlushUsers(nil)
-	ggui.Remove(s, func(n int) bool { return n%2 == 0 })
+	reactive.Remove(s, func(n int) bool { return n%2 == 0 })
 	rt.Flush()
 	rt.FlushUsers(nil)
-	if got := ggui.Untrack(s.Get); len(got) != 3 || got[0] != 1 || got[1] != 3 || got[2] != 5 {
+	if got := reactive.Peek(s); len(got) != 3 || got[0] != 1 || got[1] != 3 || got[2] != 5 {
 		t.Fatalf("slice = %v, want [1 3 5]", got)
 	}
 	if runs != 3 {
 		t.Fatalf("effect ran %d times, want 3 (initial, append, remove)", runs)
 	}
-	ggui.Remove(s, func(int) bool { return false })
+	reactive.Remove(s, func(int) bool { return false })
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if runs != 3 {
@@ -614,19 +614,19 @@ func TestReaderSeesNoPartialUpdate(t *testing.T) {
 	var b *ggui.DerivedValue[int]
 	var seen [][2]int
 
-	a := ggui.Derived(func(ggui.Read) int { return s.Get() * 10 })
+	a := ggui.Derived(func(ggui.Read) int { return reactive.Get(s) * 10 })
 	defer a.Dispose()
 	defer rt.Root(func() {
-		ggui.Watch(a, func(av int) {
+		reactive.Watch(a, func(av int) {
 			if b != nil {
-				seen = append(seen, [2]int{av, b.Get()})
+				seen = append(seen, [2]int{av, reactive.Get(b)})
 			}
 		})
 	})()
-	b = ggui.Derived(func(ggui.Read) int { return s.Get() * 100 })
+	b = ggui.Derived(func(ggui.Read) int { return reactive.Get(s) * 100 })
 	defer b.Dispose()
 
-	s.Set(1)
+	reactive.Set(s, 1)
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if len(seen) != 1 || seen[0] != [2]int{10, 100} {
@@ -641,21 +641,21 @@ func TestReaderSeesNoPartialUpdateThroughChain(t *testing.T) {
 	var far *ggui.DerivedValue[int]
 	var seen [][2]int
 
-	a := ggui.Derived(func(ggui.Read) int { return s.Get() * 10 })
+	a := ggui.Derived(func(ggui.Read) int { return reactive.Get(s) * 10 })
 	defer a.Dispose()
 	defer rt.Root(func() {
-		ggui.Watch(a, func(av int) {
+		reactive.Watch(a, func(av int) {
 			if far != nil {
-				seen = append(seen, [2]int{av, far.Get()})
+				seen = append(seen, [2]int{av, reactive.Get(far)})
 			}
 		})
 	})()
-	near := ggui.Derived(func(ggui.Read) int { return s.Get() * 100 })
+	near := ggui.Derived(func(ggui.Read) int { return reactive.Get(s) * 100 })
 	defer near.Dispose()
 	far = near.Map(func(v int) int { return v + 1 })
 	defer far.Dispose()
 
-	s.Set(1)
+	reactive.Set(s, 1)
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if len(seen) != 1 || seen[0] != [2]int{10, 101} {
@@ -668,13 +668,13 @@ func TestReaderSeesNoPartialUpdateThroughChain(t *testing.T) {
 func TestMemoReadOutsideEffectIsCurrent(t *testing.T) {
 	t.Parallel()
 	s := ggui.State(2)
-	m := ggui.Derived(func(ggui.Read) int { return s.Get() * 3 })
+	m := ggui.Derived(func(ggui.Read) int { return reactive.Get(s) * 3 })
 	defer m.Dispose()
-	if got := m.Get(); got != 6 {
+	if got := reactive.Get(m); got != 6 {
 		t.Fatalf("got %d, want 6", got)
 	}
-	s.Set(5)
-	if got := m.Get(); got != 15 {
+	reactive.Set(s, 5)
+	if got := reactive.Get(m); got != 15 {
 		t.Fatalf("got %d before flush, want 15", got)
 	}
 }
@@ -692,65 +692,50 @@ func TestLensReadsAndWritesThrough(t *testing.T) {
 	var b ggui.Binding[string] = name
 	runs := 0
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { runs++; b.Get() })
+		reactive.Observe(func() { runs++; reactive.Get(b) })
 	})
 	defer dispose()
-	b.Set("bb")
+	reactive.Set(b, "bb")
 	rt.Flush()
 	rt.FlushUsers(nil)
-	if got := ggui.Untrack(f.Get); got.Name != "bb" || got.Age != 1 {
+	if got := reactive.Peek(f); got.Name != "bb" || got.Age != 1 {
 		t.Fatalf("whole = %+v", got)
 	}
-	if runs != 2 || ggui.Untrack(b.Get) != "bb" {
-		t.Fatalf("runs = %d, peek = %q", runs, ggui.Untrack(b.Get))
+	if runs != 2 || reactive.Peek(b) != "bb" {
+		t.Fatalf("runs = %d, peek = %q", runs, reactive.Peek(b))
 	}
 }
 
 func TestTweenIsABinding(t *testing.T) {
 	t.Parallel()
 	var b ggui.Binding[float64] = ggui.Tween(0.0, time.Millisecond)
-	b.Set(1)
-	if ggui.Untrack(b.Get) != 0 {
-		t.Fatalf("tween jumped: %v", ggui.Untrack(b.Get))
+	reactive.Set(b, 1)
+	if reactive.Peek(b) != 0 {
+		t.Fatalf("tween jumped: %v", reactive.Peek(b))
 	}
 }
 
-// independentWritable deliberately does not embed StateValue: the helpers must
-// depend only on the public contract, including generic argument inference.
-type independentWritable[T any] struct {
-	value   T
-	writes  int
-	updates int
-}
-
-func (w *independentWritable[T]) Get() T              { return w.value }
-func (w *independentWritable[T]) Set(v T)             { w.value = v; w.writes++ }
-func (w *independentWritable[T]) Update(fn func(T) T) { w.updates++; w.Set(fn(w.value)) }
-
-func TestWritableHelpersOnSignalsLensesAndCustomValues(t *testing.T) {
+func TestWritableHelpersOnSignalsLenses(t *testing.T) {
 	t.Parallel()
 	state := ggui.State(form{Name: "kept", Age: 1})
 	age := state.Lens(func(f form) int { return f.Age }, func(f form, v int) form { f.Age = v; return f })
-	custom := &independentWritable[int]{value: 1}
-	for _, w := range []ggui.Writable[int]{ggui.State(1), age, custom} {
-		ggui.Add(w, 2)
-		ggui.Add(w, 3)
-		if ggui.Untrack(w.Get) != 6 {
-			t.Fatalf("accumulated value=%d", ggui.Untrack(w.Get))
+
+	for _, w := range []ggui.Writable[int]{ggui.State(1), age} {
+		reactive.Add(w, 2)
+		reactive.Add(w, 3)
+		if reactive.Peek(w) != 6 {
+			t.Fatalf("accumulated value=%d", reactive.Peek(w))
 		}
 	}
-	if ggui.Untrack(state.Get).Name != "kept" || custom.updates != 2 {
+	if reactive.Peek(state).Name != "kept" {
 		t.Fatal("update did not use writable contract")
 	}
 	boolState := ggui.State(struct{ On bool }{})
 	flag := boolState.Lens(func(v struct{ On bool }) bool { return v.On }, func(v struct{ On bool }, b bool) struct{ On bool } { v.On = b; return v })
-	ggui.Toggle(flag)
-	if !ggui.Untrack(boolState.Get).On {
+	reactive.Toggle(flag)
+	if !reactive.Peek(boolState).On {
 		t.Fatal("toggle did not write through lens")
 	}
-	// Inference also works without an interface-typed intermediate variable.
-	ggui.Add(custom, 1)
-	ggui.Toggle(&independentWritable[bool]{})
 }
 
 func TestWritableSlicesCopyAndSkipNoopRemoval(t *testing.T) {
@@ -766,36 +751,27 @@ func TestWritableSlicesCopyAndSkipNoopRemoval(t *testing.T) {
 	lens := state.Lens(func(m model) []int { return m.Items }, func(m model, v []int) model { m.Items = v; return m })
 	runs := 0
 	dispose := rt.Root(func() {
-		reactive.Observe(func() { state.Get(); runs++ })
+		reactive.Observe(func() { reactive.Get(state); runs++ })
 	})
 	defer dispose()
-	ggui.Remove(lens, func(v int) bool { return v == 9 })
+	reactive.Remove(lens, func(v int) bool { return v == 9 })
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if runs != 1 {
 		t.Fatal("no-op remove notified readers")
 	}
-	ggui.Append(lens, 3)
+	reactive.Append(lens, 3)
 	rt.Flush()
 	rt.FlushUsers(nil)
 	if runs != 2 || items[:3][2] != 0 {
 		t.Fatal("append reused backing storage or missed notification")
 	}
-	ggui.Remove(lens, func(v int) bool { return v == 2 })
+	reactive.Remove(lens, func(v int) bool { return v == 2 })
 	rt.Flush()
 	rt.FlushUsers(nil)
-	got := ggui.Untrack(state.Get)
+	got := reactive.Peek(state)
 	if runs != 3 || len(got.Items) != 2 || got.Items[0] != 1 || got.Items[1] != 3 || got.Other != 7 {
 		t.Fatalf("result=%+v, runs=%d", got, runs)
-	}
-	custom := &independentWritable[[]int]{value: []int{1}}
-	ggui.Remove(custom, func(int) bool { return false })
-	if custom.writes != 0 {
-		t.Fatal("no-op remove wrote custom value")
-	}
-	ggui.Append(custom, 2)
-	if custom.updates != 1 || len(custom.value) != 2 {
-		t.Fatal("append bypassed custom Update")
 	}
 }
 
@@ -821,32 +797,32 @@ func TestFieldLensReadsAndWritesThrough(t *testing.T) {
 
 	rt := reactive.NewRuntime()
 	seen := ""
-	defer rt.Root(func() { ggui.Watch(name, func(s string) { seen = s }) })()
-	if name.Get() != "a" || ggui.Untrack(name.Get) != "a" {
-		t.Fatalf("read %q/%q, want a", name.Get(), ggui.Untrack(name.Get))
+	defer rt.Root(func() { reactive.Watch(name, func(s string) { seen = s }) })()
+	if reactive.Get(name) != "a" || reactive.Peek(name) != "a" {
+		t.Fatalf("read %q/%q, want a", reactive.Get(name), reactive.Peek(name))
 	}
 
-	name.Set("b")
+	reactive.Set(name, "b")
 	rt.Flush()
 	rt.FlushUsers(nil)
-	if got := ggui.Untrack(f.Get); got.Name != "b" || got.Age != 1 {
+	if got := reactive.Peek(f); got.Name != "b" || got.Age != 1 {
 		t.Fatalf("writing the part left the whole as %+v", got)
 	}
 	if seen != "b" {
 		t.Fatalf("the watcher saw %q", seen)
 	}
 
-	name.Update(func(s string) string { return s + "!" })
-	if got := ggui.Untrack(f.Get).Name; got != "b!" {
+	reactive.Set(name, reactive.Peek(name)+"!")
+	if got := reactive.Peek(f).Name; got != "b!" {
 		t.Fatalf("Update through the field gave %q", got)
 	}
 
 	// Writing the whole is seen through the field.
-	f.Set(form{Name: "c", Age: 2})
+	reactive.Set(f, form{Name: "c", Age: 2})
 	rt.Flush()
 	rt.FlushUsers(nil)
-	if ggui.Untrack(name.Get) != "c" || seen != "c" {
-		t.Fatalf("peek %q, watcher %q after the whole was replaced", ggui.Untrack(name.Get), seen)
+	if reactive.Peek(name) != "c" || seen != "c" {
+		t.Fatalf("peek %q, watcher %q after the whole was replaced", reactive.Peek(name), seen)
 	}
 }
 
@@ -856,9 +832,9 @@ func TestControlledAsksSetForAChange(t *testing.T) {
 	t.Parallel()
 	var asked []int
 	b := ggui.Controlled(1, func(v int) { asked = append(asked, v) })
-	b.Set(2)
-	if b.Get() != 1 || !slices.Equal(asked, []int{2}) {
-		t.Fatalf("Get = %d, asked %v; want 1 and [2]", b.Get(), asked)
+	reactive.Set(b, 2)
+	if reactive.Get(b) != 1 || !slices.Equal(asked, []int{2}) {
+		t.Fatalf("Get = %d, asked %v; want 1 and [2]", reactive.Get(b), asked)
 	}
 }
 
@@ -867,32 +843,32 @@ func TestDerivedIsLazyPureAndUntrackIsFresh(t *testing.T) {
 	rt := reactive.NewRuntime()
 	n := ggui.State(1)
 	calls := 0
-	m := ggui.Derived(func(ggui.Read) int { calls++; return n.Get() * 2 })
+	m := ggui.Derived(func(ggui.Read) int { calls++; return reactive.Get(n) * 2 })
 	defer m.Dispose()
 	if calls != 0 {
 		t.Fatal("derived evaluated at construction")
 	}
-	if ggui.Untrack(m.Get) != 2 || calls != 1 {
+	if reactive.Peek(m) != 2 || calls != 1 {
 		t.Fatal("first read")
 	}
-	n.Set(2)
+	reactive.Set(n, 2)
 	rt.Flush()
 	if calls != 1 {
 		t.Fatal("unobserved derived evaluated during flush")
 	}
-	if ggui.Untrack(m.Get) != 4 || calls != 2 {
+	if reactive.Peek(m) != 4 || calls != 2 {
 		t.Fatal("untracked read was stale")
 	}
-	bad := ggui.Derived(func(ggui.Read) int { n.Set(9); return 0 })
+	bad := ggui.Derived(func(ggui.Read) int { reactive.Set(n, 9); return 0 })
 	defer bad.Dispose()
-	assertPanics(t, func() { bad.Get() })
-	if n.Get() != 2 {
+	assertPanics(t, func() { reactive.Get(bad) })
+	if reactive.Get(n) != 2 {
 		t.Fatal("derived changed user state")
 	}
 	var cycle *ggui.DerivedValue[int]
-	cycle = ggui.Derived(func(ggui.Read) int { return cycle.Get() })
+	cycle = ggui.Derived(func(ggui.Read) int { return reactive.Get(cycle) })
 	defer cycle.Dispose()
-	assertPanics(t, func() { cycle.Get() })
+	assertPanics(t, func() { reactive.Get(cycle) })
 }
 
 func assertPanics(t *testing.T, fn func()) {
@@ -911,8 +887,8 @@ func TestPublicEffectMountOrderCleanupAndDispose(t *testing.T) {
 	var log []string
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.If(shown, func() ggui.Widget {
-			ggui.Effect(func() ggui.Cleanup {
-				n.Get()
+			reactive.Effect(func() ggui.Cleanup {
+				reactive.Get(n)
 				log = append(log, "effect")
 				return func() { log = append(log, "cleanup") }
 			})
@@ -927,14 +903,14 @@ func TestPublicEffectMountOrderCleanupAndDispose(t *testing.T) {
 		t.Fatalf("first frame: %v", log)
 	}
 	log = nil
-	n.Set(1)
-	n.Set(2)
+	reactive.Set(n, 1)
+	reactive.Set(n, 2)
 	p.Frame()
 	if !slices.Equal(log, []string{"layout", "cleanup", "effect", "paint"}) && !slices.Equal(log, []string{"cleanup", "effect", "paint"}) {
 		t.Fatalf("update: %v", log)
 	}
 	log = nil
-	shown.Set(false)
+	reactive.Set(shown, false)
 	p.Frame()
 	if !slices.Equal(log, []string{"cleanup"}) {
 		t.Fatalf("unmount: %v", log)
@@ -943,7 +919,7 @@ func TestPublicEffectMountOrderCleanupAndDispose(t *testing.T) {
 	if !slices.Equal(log, []string{"cleanup"}) {
 		t.Fatal("cleanup repeated")
 	}
-	assertPanics(t, func() { ggui.Effect(func() ggui.Cleanup { return nil }) })
+	assertPanics(t, func() { reactive.Effect(func() ggui.Cleanup { return nil }) })
 }
 
 func TestEffectWriteSettlesBeforePaint(t *testing.T) {
@@ -951,9 +927,9 @@ func TestEffectWriteSettlesBeforePaint(t *testing.T) {
 	n := ggui.State(0)
 	painted := -1
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		ggui.Effect(func() ggui.Cleanup {
-			if n.Get() == 0 {
-				n.Set(1)
+		reactive.Effect(func() ggui.Cleanup {
+			if reactive.Get(n) == 0 {
+				reactive.Set(n, 1)
 			}
 			return nil
 		})
@@ -973,17 +949,17 @@ func TestEffectDisposedBeforeFirstRunAndUntrackedCleanup(t *testing.T) {
 	trigger, other := ggui.State(0), ggui.State(0)
 	runs := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		stop := ggui.Effect(func() ggui.Cleanup { t.Error("disposed effect ran"); return nil })
+		stop := reactive.Effect(func() ggui.Cleanup { t.Error("disposed effect ran"); return nil })
 		stop()
 		stop()
-		ggui.Effect(func() ggui.Cleanup { trigger.Get(); runs++; return func() { other.Get() } })
+		reactive.Effect(func() ggui.Cleanup { reactive.Get(trigger); runs++; return func() { reactive.Get(other) } })
 		return widget.EmptyBox()
 	}, ggui.Sz(10, 10))
 	defer p.Close()
 	p.Frame()
-	trigger.Set(1)
+	reactive.Set(trigger, 1)
 	p.Frame()
-	other.Set(1)
+	reactive.Set(other, 1)
 	p.Frame()
 	if runs != 2 {
 		t.Fatalf("cleanup subscribed: %d", runs)
@@ -998,7 +974,7 @@ func TestIfFactoryLifetimeAndConfiguration(t *testing.T) {
 	branch := ggui.If(shown, func() ggui.Widget {
 		created++
 		local = ggui.State(0)
-		ggui.OnCleanup(func() { cleaned++ })
+		reactive.OnCleanup(func() { cleaned++ })
 		return widget.Textf("%d", local)
 	})
 	p := ggui.NewProbe(branch, ggui.Sz(100, 30))
@@ -1007,18 +983,18 @@ func TestIfFactoryLifetimeAndConfiguration(t *testing.T) {
 	if created != 0 {
 		t.Fatal("inactive branch constructed")
 	}
-	shown.Set(true)
+	reactive.Set(shown, true)
 	p.Frame()
-	local.Set(9)
+	reactive.Set(local, 9)
 	p.Frame()
 	if created != 1 {
 		t.Fatal("branch rebuilt on local write")
 	}
-	shown.Set(false)
+	reactive.Set(shown, false)
 	p.Frame()
-	shown.Set(true)
+	reactive.Set(shown, true)
 	p.Frame()
-	if created != 2 || cleaned != 1 || local.Get() != 0 {
+	if created != 2 || cleaned != 1 || reactive.Get(local) != 0 {
 		t.Fatal("branch lifetime incorrect")
 	}
 	assertPanics(t, func() { branch.Else(func() ggui.Widget { return widget.EmptyBox() }) })
@@ -1042,17 +1018,17 @@ func TestEachPositionKeyIndexAndEmptyLifetime(t *testing.T) {
 	p := ggui.NewProbe(keyed, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Frame()
-	source.Set([]item{{2, "B"}, {1, "A"}})
+	reactive.Set(source, []item{{2, "B"}, {1, "A"}})
 	p.Frame()
-	if created != 2 || rows[0].Get().Label != "A" {
+	if created != 2 || reactive.Get(rows[0]).Label != "A" {
 		t.Fatal("key/value reuse incorrect")
 	}
-	source.Set(nil)
+	reactive.Set(source, nil)
 	p.Frame()
 	if cleaned != 2 || empty != 1 {
 		t.Fatal("rows not disposed or empty not mounted")
 	}
-	source.Set(nil)
+	reactive.Set(source, nil)
 	p.Frame()
 	if empty != 1 {
 		t.Fatal("empty branch remounted")
@@ -1065,9 +1041,9 @@ func TestEachPositionKeyIndexAndEmptyLifetime(t *testing.T) {
 	}), ggui.Sz(100, 50))
 	defer q.Close()
 	q.Frame()
-	values.Set([]string{"y"})
+	reactive.Set(values, []string{"y"})
 	q.Frame()
-	if len(positional) != 2 || positional[0].Value.Get() != "y" {
+	if len(positional) != 2 || reactive.Get(positional[0].Value) != "y" {
 		t.Fatal("positional list not reused")
 	}
 }
@@ -1077,12 +1053,12 @@ func TestDerivedEqualityAndMeasurementTracking(t *testing.T) {
 	n := ggui.State(1)
 	runs := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		v := ggui.Derived(func(ggui.Read) []int { return []int{n.Get() % 2} }).WithEqual(slices.Equal[[]int])
+		v := ggui.Derived(func(ggui.Read) []int { return []int{reactive.Get(n) % 2} }).WithEqual(slices.Equal[[]int])
 		return ggui.View(v, func([]int) ggui.Widget { runs++; return widget.EmptyBox() })
 	}, ggui.Sz(10, 10))
 	defer p.Close()
 	p.Frame()
-	n.Set(3)
+	reactive.Set(n, 3)
 	p.Frame()
 	if runs != 1 {
 		t.Fatal("equal derived value propagated")
@@ -1093,7 +1069,7 @@ func TestPublicEffectCycleReportsItsOrigin(t *testing.T) {
 	t.Parallel()
 	n := ggui.State(0)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		ggui.Effect(func() ggui.Cleanup { n.Set(n.Get() + 1); return nil })
+		reactive.Effect(func() ggui.Cleanup { reactive.Set(n, reactive.Get(n)+1); return nil })
 		return widget.EmptyBox()
 	}, ggui.Sz(10, 10))
 	defer p.Close()
@@ -1115,7 +1091,7 @@ func TestEffectCanCloseAppBeforePaint(t *testing.T) {
 	painted := false
 	cleaned := 0
 	p = ggui.ProbeBuilder(func() ggui.Widget {
-		ggui.Effect(func() ggui.Cleanup { p.Close(); return func() { cleaned++ } })
+		reactive.Effect(func() ggui.Cleanup { p.Close(); return func() { cleaned++ } })
 		return ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Size{}) }, func(*ggui.Canvas, ggui.Rect) { painted = true })
 	}, ggui.Sz(10, 10))
 	p.Frame()
@@ -1142,7 +1118,7 @@ func TestEachEmptyBranchLaidOutAfterExitTransition(t *testing.T) {
 	}, ggui.Sz(100, 100))
 	defer p.Close()
 	p.Frame()
-	items.Set(nil)
+	reactive.Set(items, nil)
 	p.Frame()
 	p.Advance(2 * time.Millisecond)
 	if cleaned != 1 {
@@ -1159,16 +1135,16 @@ func TestViewFollowsOnlyItsValue(t *testing.T) {
 	value, other := ggui.State(0), ggui.State(0)
 	builds := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.View(value, func(int) ggui.Widget { builds++; other.Get(); return widget.EmptyBox() })
+		return ggui.View(value, func(int) ggui.Widget { builds++; reactive.Get(other); return widget.EmptyBox() })
 	}, ggui.Size{W: 100, H: 100})
 	defer p.Close()
 	p.Frame()
-	other.Set(1)
+	reactive.Set(other, 1)
 	p.Frame()
 	if builds != 1 {
 		t.Fatalf("built %d times after another signal changed, want 1", builds)
 	}
-	value.Set(1)
+	reactive.Set(value, 1)
 	p.Frame()
 	if builds != 2 {
 		t.Fatalf("built %d times after the value changed, want 2", builds)
@@ -1181,23 +1157,23 @@ func TestPeekDoesNotSubscribe(t *testing.T) {
 	d := ggui.Map(s, func(v int) int { return v * 2 })
 	runs := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		ggui.Effect(func() ggui.Cleanup {
+		reactive.Effect(func() ggui.Cleanup {
 			runs++
-			ggui.Peek(s)
-			ggui.Peek(d)
+			reactive.Peek(s)
+			reactive.Peek(d)
 			return nil
 		})
 		return widget.EmptyBox()
 	}, ggui.Sz(10, 10))
 	defer p.Close()
 	p.Frame()
-	s.Set(2)
+	reactive.Set(s, 2)
 	p.Frame()
 	if runs != 1 {
 		t.Fatalf("the effect ran %d times after a peeked value changed, want 1", runs)
 	}
-	if ggui.Peek(d) != 4 {
-		t.Fatalf("Peek gave %d, want the latest value 4", ggui.Peek(d))
+	if reactive.Peek(d) != 4 {
+		t.Fatalf("Peek gave %d, want the latest value 4", reactive.Peek(d))
 	}
 }
 
@@ -1207,17 +1183,17 @@ func TestBooleanCombinators(t *testing.T) {
 	not, or := ggui.Not(a), ggui.Or(a, b)
 	check := func(wantNot, wantOr bool) {
 		t.Helper()
-		if ggui.Peek(not) != wantNot || ggui.Peek(or) != wantOr {
-			t.Fatalf("Not %v Or %v; want %v %v", ggui.Peek(not), ggui.Peek(or), wantNot, wantOr)
+		if reactive.Peek(not) != wantNot || reactive.Peek(or) != wantOr {
+			t.Fatalf("Not %v Or %v; want %v %v", reactive.Peek(not), reactive.Peek(or), wantNot, wantOr)
 		}
 	}
 	check(true, true)
-	a.Set(true)
+	reactive.Set(a, true)
 	check(false, true)
-	a.Set(false)
-	b.Set(false)
+	reactive.Set(a, false)
+	reactive.Set(b, false)
 	check(true, false)
-	if ggui.Peek(ggui.Or()) {
+	if reactive.Peek(ggui.Or()) {
 		t.Fatal("Or of nothing should be false")
 	}
 }
@@ -1245,18 +1221,18 @@ func TestAwaitRequestIdentityAndReactiveValue(t *testing.T) {
 	view := ggui.Await(source).Then(func(v ggui.Readable[int]) ggui.Widget {
 		builds++
 		value = v
-		ggui.OnCleanup(func() { cleanups++ })
+		reactive.OnCleanup(func() { cleanups++ })
 		return widget.Textf("%d", v)
 	})
 	p := ggui.NewProbe(view, ggui.Sz(100, 30))
 	defer p.Close()
 	p.Frame()
-	source.Set(ggui.AsyncState[int]{RequestID: 1, Status: ggui.Ready, Value: 2})
+	reactive.Set(source, ggui.AsyncState[int]{RequestID: 1, Status: ggui.Ready, Value: 2})
 	p.Frame()
-	if builds != 1 || value.Get() != 2 {
+	if builds != 1 || reactive.Get(value) != 2 {
 		t.Fatal("same request rebuilt or value froze")
 	}
-	source.Set(ggui.AsyncState[int]{RequestID: 2, Status: ggui.Ready, Value: 3})
+	reactive.Set(source, ggui.AsyncState[int]{RequestID: 2, Status: ggui.Ready, Value: 3})
 	p.Frame()
 	if builds != 2 || cleanups != 1 {
 		t.Fatal("fast request failed to remount")

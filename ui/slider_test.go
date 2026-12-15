@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 )
 
@@ -19,8 +20,8 @@ func TestSliderKeyboardRangeAndLargeSteps(t *testing.T) {
 		want float64
 	}{{"home", 0}, {"end", 100}, {"shift+left", 90}, {"pagedown", 80}, {"pageup", 90}} {
 		p.Key(step.key)
-		if value.Get() != step.want {
-			t.Fatalf("%s: got %v want %v", step.key, value.Get(), step.want)
+		if reactive.Get(value) != step.want {
+			t.Fatalf("%s: got %v want %v", step.key, reactive.Get(value), step.want)
 		}
 	}
 }

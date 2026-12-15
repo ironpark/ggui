@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // counted is a child 80 by 40 that counts its layouts and paints, and its
@@ -80,13 +81,13 @@ func TestARevealEasesOpenAndClosedInAWindowsFrames(t *testing.T) {
 		t.Fatalf("closed at first: %v tall, child laid out %d times, painted %d", h, k.laid, k.painted)
 	}
 
-	open.Set(true)
+	reactive.Set(open, true)
 	revealing(t, p, &h, 0, 40)
 	if r.Progress() != 1 {
 		t.Fatalf("open, progress %v", r.Progress())
 	}
 
-	open.Set(false)
+	reactive.Set(open, false)
 	p.Step(16 * time.Millisecond)
 	p.Click(ggui.Pt(10, 5))
 	p.Step(16 * time.Millisecond)
@@ -98,7 +99,7 @@ func TestARevealEasesOpenAndClosedInAWindowsFrames(t *testing.T) {
 	laid, painted := k.laid, k.painted
 	p.Window().Repaint()
 	p.Step(16 * time.Millisecond)
-	open.Set(false) // no change: nothing to lay out
+	reactive.Set(open, false) // no change: nothing to lay out
 	p.Step(16 * time.Millisecond)
 	if k.laid != laid || k.painted != painted {
 		t.Fatalf("closed, the child was laid out %d and painted %d more times", k.laid-laid, k.painted-painted)
@@ -129,11 +130,11 @@ func TestARevealUnderReducedMotionOpensAtOnce(t *testing.T) {
 	}, ggui.Sz(200, 200))
 	defer p.Close()
 	p.Run(16*time.Millisecond, 10)
-	open.Set(true)
+	reactive.Set(open, true)
 	if frames := p.Run(16*time.Millisecond, 10); len(frames) != 1 || h != 40 {
 		t.Fatalf("opened to %v over %d frames, want 40 in one", h, len(frames))
 	}
-	open.Set(false)
+	reactive.Set(open, false)
 	if frames := p.Run(16*time.Millisecond, 10); len(frames) != 1 || h != 0 {
 		t.Fatalf("closed to %v over %d frames, want 0 in one", h, len(frames))
 	}
@@ -157,7 +158,7 @@ func TestAHorizontalRevealEasesItsWidth(t *testing.T) {
 	}, ggui.Sz(200, 200))
 	defer p.Close()
 	p.Run(10*time.Millisecond, 10)
-	open.Set(true)
+	reactive.Set(open, true)
 	revealing(t, p, &w, 0, 80)
 }
 
@@ -174,7 +175,7 @@ func TestARevealEasingInAScrollPaintsWithinItsViewport(t *testing.T) {
 	}, ggui.Sz(200, 100))
 	defer p.Close()
 	p.Run(16*time.Millisecond, 10)
-	open.Set(true)
+	reactive.Set(open, true)
 	frames := revealing(t, p, &h, 0, 40)
 	viewport := ggui.Rct(ggui.Point{}, ggui.Sz(100, 100))
 	for i, fr := range frames[1:] {
@@ -202,7 +203,7 @@ func TestARevealRebuiltWhileItOpensEasesOn(t *testing.T) {
 		p := ggui.NewWindowProbe(func() ggui.Widget {
 			return ggui.Reactive(func() ggui.Widget {
 				var above ggui.Widget = EmptyBox().Size(80, 0)
-				if rebuilt := gen.Get() > 0; keyed && rebuilt {
+				if rebuilt := reactive.Get(gen) > 0; keyed && rebuilt {
 					// The rebuild puts another widget first, before
 					// the Reveal is made.
 					above = Column(EmptyBox().Size(80, 0), EmptyBox().Size(80, 0))
@@ -215,7 +216,7 @@ func TestARevealRebuiltWhileItOpensEasesOn(t *testing.T) {
 			})
 		}, ggui.Sz(200, 200))
 		p.Run(16*time.Millisecond, 10)
-		open.Set(true)
+		reactive.Set(open, true)
 		p.Step(16 * time.Millisecond)
 		p.Step(16 * time.Millisecond)
 		was := h
@@ -223,7 +224,7 @@ func TestARevealRebuiltWhileItOpensEasesOn(t *testing.T) {
 			p.Close()
 			t.Fatalf("keyed %v: %v tall two frames after opening, want on its way", keyed, was)
 		}
-		gen.Set(1)
+		reactive.Set(gen, 1)
 		p.Step(16 * time.Millisecond)
 		if h < was || h >= 40 {
 			p.Close()

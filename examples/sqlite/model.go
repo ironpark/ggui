@@ -108,410 +108,460 @@ func (m *model) close() {
 // Tests run synchronously; the app posts completions from a worker onto the UI thread.
 // An onFail runs on the UI thread after a failure is reported.
 func (m *model) work(label string, fn func(context.Context) (func(), error), onFail ...func()) {
-	if m.Busy.Get() || m.closed {
-		return
-	}
-	m.Busy.Set(true)
-	m.Error.Set("")
-	m.Status.Set(label + "…")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	m.cancel = cancel
-	perform := func() {
-		done, err := fn(ctx)
-		cancel()
-		finish := func() {
-			if m.closed {
-				return
+	ggui.RunAction(func(u ggui.UI) {
+		if u.Peek(m.Busy) || m.closed {
+			return
+		}
+		u.Set(m.Busy, true)
+		u.Set(m.Error, "")
+		u.Set(m.Status, label+"…")
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		m.cancel = cancel
+		perform := func() {
+			done, err := fn(ctx)
+			cancel()
+			finish := func() {
+				ggui.RunAction(func(u ggui.UI) {
+					if m.closed {
+						return
+					}
+					u.Set(m.Busy, false)
+					m.cancel = nil
+					if err != nil {
+						u.Set(m.Error, err.Error())
+						u.Set(m.Status, label+" failed")
+						for _, fail := range onFail {
+							fail()
+						}
+						return
+					}
+					u.Set(m.Status, label+" complete")
+					if done != nil {
+						done()
+					}
+				})
 			}
-			m.Busy.Set(false)
-			m.cancel = nil
-			if err != nil {
-				m.Error.Set(err.Error())
-				m.Status.Set(label + " failed")
-				for _, fail := range onFail {
-					fail()
-				}
-				return
-			}
-			m.Status.Set(label + " complete")
-			if done != nil {
-				done()
+			if m.post == nil {
+				finish()
+			} else {
+				m.post(finish)
 			}
 		}
 		if m.post == nil {
-			finish()
+			perform()
 		} else {
-			m.post(finish)
+			m.workers.Go(perform)
 		}
-	}
-	if m.post == nil {
-		perform()
-	} else {
-		m.workers.Go(perform)
-	}
+	})
 }
 func (m *model) stop() {
-	if m.cancel != nil {
-		m.cancel()
-		m.Status.Set("Canceling…")
-	}
+	ggui.RunAction(func(u ggui.UI) {
+		if m.cancel != nil {
+			m.cancel()
+			u.Set(m.Status, "Canceling…")
+		}
+	})
 }
 func (m *model) open(path string) {
-	if strings.TrimSpace(path) == "" {
-		m.Error.Set("Choose a database file.")
-		return
-	}
-	ro := m.ReadOnly.Get()
-	old := m.db
-	m.work("Open database", func(ctx context.Context) (func(), error) {
-		db, os, err := openMode(path, ro)
-		if err != nil {
-			return nil, err
+	ggui.RunAction(func(u ggui.UI) {
+		if strings.TrimSpace(path) == "" {
+			u.Set(m.Error, "Choose a database file.")
+			return
 		}
-		m.opened = append(m.opened, db)
-		// Adopt on the UI thread; shutdown closes connections even if this callback is never delivered.
-		return func() {
-			if old != nil {
-				old.Close()
+		ro := u.Peek(m.ReadOnly)
+		old := m.db
+		m.work("Open database", func(ctx context.Context) (func(), error) {
+			db, os, err := openMode(path, ro)
+			if err != nil {
+				return nil, err
 			}
-			m.db = db
-			m.opened = slices.DeleteFunc(m.opened, func(d *sql.DB) bool { return d == db })
-			m.Path.Set(path)
-			m.Editing.Set(false)
-			m.Adding.Set(false)
-			m.ConfirmDelete.Set(false)
-			m.HistoryOpen.Set(false)
-			m.FilterOpen.Set(false)
-			m.Filter.Set("")
-			m.Sort.Set("")
-			m.Desc.Set(false)
-			m.Draft.Set(nil)
-			m.QueryStatus.Set("Run SQL to see results here.")
-			m.Locked.Set(ro)
-			m.Connected.Set(true)
-			m.Objects.Set(os)
-			m.Table.Set("")
-			m.Loaded.Set("")
-			m.current = tableData{}
-			m.Data.Set(result{})
-			m.QueryData.Set(result{})
-			m.Schema.Set("")
-			m.Offset.Set(0)
-			m.Total.Set(0)
-			m.clearSelection()
-			m.Editable.Set(false)
-			m.Insertable.Set(false)
-			m.History.Set(nil)
-			m.Search.Set("")
-			m.Tab.Set(0)
-			m.Status.Set("Opened " + filepath.Base(path))
-			if len(os) > 0 {
-				m.selectTable(os[0].Name)
-			}
-		}, nil
+			m.opened = append(m.opened, db)
+			// Adopt on the UI thread; shutdown closes connections even if this callback is never delivered.
+			return func() {
+				ggui.RunAction(func(u ggui.UI) {
+					if old != nil {
+						old.Close()
+					}
+					m.db = db
+					m.opened = slices.DeleteFunc(m.opened, func(d *sql.DB) bool { return d == db })
+					u.Set(m.Path, path)
+					u.Set(m.Editing, false)
+					u.Set(m.Adding, false)
+					u.Set(m.ConfirmDelete, false)
+					u.Set(m.HistoryOpen, false)
+					u.Set(m.FilterOpen, false)
+					u.Set(m.Filter, "")
+					u.Set(m.Sort, "")
+					u.Set(m.Desc, false)
+					u.Set(m.Draft, nil)
+					u.Set(m.QueryStatus, "Run SQL to see results here.")
+					u.Set(m.Locked, ro)
+					u.Set(m.Connected, true)
+					u.Set(m.Objects, os)
+					u.Set(m.Table, "")
+					u.Set(m.Loaded, "")
+					m.current = tableData{}
+					u.Set(m.Data, result{})
+					u.Set(m.QueryData, result{})
+					u.Set(m.Schema, "")
+					u.Set(m.Offset, 0)
+					u.Set(m.Total, 0)
+					m.clearSelection()
+					u.Set(m.Editable, false)
+					u.Set(m.Insertable, false)
+					u.Set(m.History, nil)
+					u.Set(m.Search, "")
+					u.Set(m.Tab, 0)
+					u.Set(m.Status, "Opened "+filepath.Base(path))
+					if len(os) > 0 {
+						m.selectTable(os[0].Name)
+					}
+				})
+			}, nil
+		})
 	})
 }
 
 // acceptDrop opens the original file so SQLite keeps its WAL and journal next
 // to the database. Never copy a dropped file into a temporary database.
 func (m *model) acceptDrop(ev ggui.DropEvent) {
-	if m.Busy.Get() {
-		m.Error.Set("An operation is running. Wait or cancel it, then drop the database again.")
-		return
-	}
-	if m.Editing.Get() || m.Adding.Get() || m.ConfirmDelete.Get() {
-		m.Error.Set("Finish or cancel the row editor before opening another database.")
-		return
-	}
-	if len(ev.Files) != 1 {
-		m.Error.Set("Drop one SQLite database file at a time.")
-		return
-	}
-	f := ev.Files[0]
-	if f.Dir {
-		m.Error.Set("Drop a SQLite database file, not a folder.")
-		return
-	}
-	if f.Path == "" {
-		m.Error.Set("This drop has no local path. Use Open database to choose the original file.")
-		return
-	}
-	m.open(f.Path)
+	ggui.RunAction(func(u ggui.UI) {
+		if u.Peek(m.Busy) {
+			u.Set(m.Error, "An operation is running. Wait or cancel it, then drop the database again.")
+			return
+		}
+		if u.Peek(m.Editing) || u.Peek(m.Adding) || u.Peek(m.ConfirmDelete) {
+			u.Set(m.Error, "Finish or cancel the row editor before opening another database.")
+			return
+		}
+		if len(ev.Files) != 1 {
+			u.Set(m.Error, "Drop one SQLite database file at a time.")
+			return
+		}
+		f := ev.Files[0]
+		if f.Dir {
+			u.Set(m.Error, "Drop a SQLite database file, not a folder.")
+			return
+		}
+		if f.Path == "" {
+			u.Set(m.Error, "This drop has no local path. Use Open database to choose the original file.")
+			return
+		}
+		m.open(f.Path)
+	})
 }
 
 func (m *model) queryTable() {
-	if m.Loaded.Get() == "" || m.Busy.Get() {
-		return
-	}
-	m.SQL.Set("SELECT * FROM " + quote(m.Loaded.Get()) + " LIMIT 500;")
-	m.Tab.Set(2)
+	ggui.RunAction(func(u ggui.UI) {
+		if u.Peek(m.Loaded) == "" || u.Peek(m.Busy) {
+			return
+		}
+		u.Set(m.SQL, "SELECT * FROM "+quote(u.Peek(m.Loaded))+" LIMIT 500;")
+		u.Set(m.Tab, 2)
+	})
 }
 
 func (m *model) choose() {
-	if m.Busy.Get() {
-		return
-	}
-	path, err := m.dialogs.OpenFile(platform.FileDialog{Title: "Open SQLite database", Filters: []platform.FileFilter{
-		{Name: "SQLite databases", Extensions: []string{"db", "sqlite", "sqlite3", "db3"}},
-		{Name: "All files"},
-	}})
-	if errors.Is(err, platform.ErrCanceled) {
-		return
-	}
-	if err != nil {
-		m.Error.Set(err.Error())
-		return
-	}
-	m.open(path)
+	ggui.RunAction(func(u ggui.UI) {
+		if u.Peek(m.Busy) {
+			return
+		}
+		path, err := m.dialogs.OpenFile(platform.FileDialog{Title: "Open SQLite database", Filters: []platform.FileFilter{
+			{Name: "SQLite databases", Extensions: []string{"db", "sqlite", "sqlite3", "db3"}},
+			{Name: "All files"},
+		}})
+		if errors.Is(err, platform.ErrCanceled) {
+			return
+		}
+		if err != nil {
+			u.Set(m.Error, err.Error())
+			return
+		}
+		m.open(path)
+	})
 }
 func (m *model) selectTable(name string) {
-	if m.Busy.Get() {
-		return
-	}
-	m.Table.Set(name)
-	m.Filter.Set("")
-	m.Sort.Set("")
-	m.Desc.Set(false)
-	m.Tab.Set(0)
-	m.browsePage(0)
+	ggui.RunAction(func(u ggui.UI) {
+		if u.Peek(m.Busy) {
+			return
+		}
+		u.Set(m.Table, name)
+		u.Set(m.Filter, "")
+		u.Set(m.Sort, "")
+		u.Set(m.Desc, false)
+		u.Set(m.Tab, 0)
+		m.browsePage(0)
+	})
 }
-func (m *model) browse()               { m.browsePage(m.Offset.Get()) }
-func (m *model) browsePage(offset int) { m.browseSizedPage(offset, m.PageSize.Get()) }
+func (m *model) browse() { ggui.RunAction(func(u ggui.UI) { m.browsePage(u.Peek(m.Offset)) }) }
+func (m *model) browsePage(offset int) {
+	ggui.RunAction(func(u ggui.UI) { m.browseSizedPage(offset, u.Peek(m.PageSize)) })
+}
 func (m *model) browseSizedPage(offset, size int) {
-	if m.db == nil || m.Busy.Get() {
-		return
-	}
-	name := m.Table.Get()
-	opts := browseOptions{Offset: offset, PageSize: size, Filter: m.Filter.Get(), Sort: m.Sort.Get(), Desc: m.Desc.Get()}
-	db := m.db
-	m.Editable.Set(false)
-	m.Insertable.Set(false)
-	m.work("Load data", func(ctx context.Context) (func(), error) {
-		os, err := objects(ctx, db)
-		if err != nil {
-			return nil, err
+	ggui.RunAction(func(u ggui.UI) {
+		if m.db == nil || u.Peek(m.Busy) {
+			return
 		}
-		i := slices.IndexFunc(os, func(o object) bool { return o.Name == name })
-		if i < 0 {
-			return nil, fmt.Errorf("table or view no longer exists; reopen the database to refresh the catalog")
-		}
-		o := os[i]
-		data, err := loadPage(ctx, db, o, opts)
-		if err != nil {
-			return nil, err
-		}
-		return func() {
-			m.Objects.Set(os)
-			m.current = data
-			m.Loaded.Set(name)
-			m.PageSize.Set(size)
-			m.Offset.Set(data.Offset)
-			m.Total.Set(data.Total)
-			m.Data.Set(data.Result)
-			m.Schema.Set(o.Schema)
-			m.clearSelection()
-			m.Editable.Set(len(data.Keys) > 0 && !m.Locked.Get())
-			m.Insertable.Set(o.Kind == "table" && !m.Locked.Get())
-			m.Status.Set(fmt.Sprintf("%s · %d rows loaded", name, len(data.Result.Rows)))
-		}, nil
+		name := u.Peek(m.Table)
+		opts := browseOptions{Offset: offset, PageSize: size, Filter: u.Peek(m.Filter), Sort: u.Peek(m.Sort), Desc: u.Peek(m.Desc)}
+		db := m.db
+		u.Set(m.Editable, false)
+		u.Set(m.Insertable, false)
+		m.work("Load data", func(ctx context.Context) (func(), error) {
+			os, err := objects(ctx, db)
+			if err != nil {
+				return nil, err
+			}
+			i := slices.IndexFunc(os, func(o object) bool { return o.Name == name })
+			if i < 0 {
+				return nil, fmt.Errorf("table or view no longer exists; reopen the database to refresh the catalog")
+			}
+			o := os[i]
+			data, err := loadPage(ctx, db, o, opts)
+			if err != nil {
+				return nil, err
+			}
+			return func() {
+				ggui.RunAction(func(u ggui.UI) {
+					u.Set(m.Objects, os)
+					m.current = data
+					u.Set(m.Loaded, name)
+					u.Set(m.PageSize, size)
+					u.Set(m.Offset, data.Offset)
+					u.Set(m.Total, data.Total)
+					u.Set(m.Data, data.Result)
+					u.Set(m.Schema, o.Schema)
+					m.clearSelection()
+					u.Set(m.Editable, len(data.Keys) > 0 && !u.Peek(m.Locked))
+					u.Set(m.Insertable, o.Kind == "table" && !u.Peek(m.Locked))
+					u.Set(m.Status, fmt.Sprintf("%s · %d rows loaded", name, len(data.Result.Rows)))
+				})
+			}, nil
+		})
 	})
 }
 
 // sortColumn orders the database query, not just the currently loaded page.
 func (m *model) sortColumn(name string) {
-	if m.Busy.Get() || m.db == nil || m.Data.Get().index(name) < 0 {
-		return
-	}
-	next := ui.TableSort{Column: m.Sort.Get(), Descending: m.Desc.Get()}.Toggle(name)
-	m.Sort.Set(next.Column)
-	m.Desc.Set(next.Descending)
-	m.apply()
+	ggui.RunAction(func(u ggui.UI) {
+		if u.Peek(m.Busy) || m.db == nil || u.Peek(m.Data).index(name) < 0 {
+			return
+		}
+		next := ui.TableSort{Column: u.Peek(m.Sort), Descending: u.Peek(m.Desc)}.Toggle(name)
+		u.Set(m.Sort, next.Column)
+		u.Set(m.Desc, next.Descending)
+		m.apply()
+	})
 }
 
 func (m *model) apply() { m.browsePage(0) }
 func (m *model) execute() {
-	if m.db == nil || m.Busy.Get() {
-		return
-	}
-	text := strings.TrimSpace(m.SQL.Get())
-	if text == "" {
-		m.Error.Set("Enter a SQL statement.")
-		return
-	}
-	db := m.db
-	m.Tab.Set(2)
-	m.QueryStatus.Set("Running… Previous results shown until completion.")
-	started := time.Now()
-	m.work("Run SQL", func(ctx context.Context) (func(), error) {
-		r, n, err := runSQL(ctx, db, text)
-		if err != nil {
-			return nil, err
+	ggui.RunAction(func(u ggui.UI) {
+		if m.db == nil || u.Peek(m.Busy) {
+			return
 		}
-		os, err := objects(ctx, db)
-		if err != nil {
-			return nil, err
+		text := strings.TrimSpace(u.Peek(m.SQL))
+		if text == "" {
+			u.Set(m.Error, "Enter a SQL statement.")
+			return
 		}
-		return func() {
-			m.QueryData.Set(r)
-			m.Objects.Set(os)
-			note := fmt.Sprintf("%d rows · %d changes · %s", len(r.Rows), n, time.Since(started).Round(time.Millisecond))
-			if r.Limited {
-				note += " · showing first 500"
+		db := m.db
+		u.Set(m.Tab, 2)
+		u.Set(m.QueryStatus, "Running… Previous results shown until completion.")
+		started := time.Now()
+		m.work("Run SQL", func(ctx context.Context) (func(), error) {
+			r, n, err := runSQL(ctx, db, text)
+			if err != nil {
+				return nil, err
 			}
-			m.QueryStatus.Set(note)
-			m.Status.Set("SQL completed")
-			history := append([]string{text}, m.History.Get()...)
-			m.History.Set(history[:min(20, len(history))])
-			m.Editable.Set(false)
-			m.Insertable.Set(false)
-		}, nil
-	}, func() { m.QueryStatus.Set("Failed — previous results retained.") })
+			os, err := objects(ctx, db)
+			if err != nil {
+				return nil, err
+			}
+			return func() {
+				ggui.RunAction(func(u ggui.UI) {
+					u.Set(m.QueryData, r)
+					u.Set(m.Objects, os)
+					note := fmt.Sprintf("%d rows · %d changes · %s", len(r.Rows), n, time.Since(started).Round(time.Millisecond))
+					if r.Limited {
+						note += " · showing first 500"
+					}
+					u.Set(m.QueryStatus, note)
+					u.Set(m.Status, "SQL completed")
+					history := append([]string{text}, u.Peek(m.History)...)
+					u.Set(m.History, history[:min(20, len(history))])
+					u.Set(m.Editable, false)
+					u.Set(m.Insertable, false)
+				})
+			}, nil
+		}, func() {
+			ggui.RunAction(ggui.SetTo(m.QueryStatus, "Failed — previous results retained."))
+		})
+	})
 }
 func (m *model) edit() {
-	row := m.Selected.Get() - 1
-	if m.Busy.Get() || len(m.Selections.Get()) > 1 || row < 0 || row >= len(m.current.Result.Rows) {
-		return
-	}
-	for _, c := range m.current.Columns {
-		if c.Hidden == 0 {
-			m.Cell.Set(c.Name)
-			break
+	ggui.RunAction(func(u ggui.UI) {
+		row := u.Peek(m.Selected) - 1
+		if u.Peek(m.Busy) || len(u.Peek(m.Selections)) > 1 || row < 0 || row >= len(m.current.Result.Rows) {
+			return
 		}
-	}
-	m.loadCell()
-	m.Error.Set("")
-	m.Editing.Set(true)
+		for _, c := range m.current.Columns {
+			if c.Hidden == 0 {
+				u.Set(m.Cell, c.Name)
+				break
+			}
+		}
+		m.loadCell()
+		u.Set(m.Error, "")
+		u.Set(m.Editing, true)
+	})
 }
 func (m *model) loadCell() {
-	row := m.Selected.Get() - 1
-	if row < 0 || row >= len(m.current.Result.Rows) {
-		return
-	}
-	i := m.current.Result.index(m.Cell.Get())
-	if i < 0 {
-		return
-	}
-	v := m.current.Result.Rows[row].Values[i]
-	kind := "TEXT"
-	switch v.(type) {
-	case nil:
-		kind = "NULL"
-	case int64:
-		kind = "INTEGER"
-	case float64:
-		kind = "REAL"
-	case []byte:
-		kind = "BLOB"
-	}
-	m.Kind.Set(kind)
-	if v == nil {
-		m.Value.Set("")
-	} else {
-		m.Value.Set(display(v))
-	}
+	ggui.RunAction(func(u ggui.UI) {
+		row := u.Peek(m.Selected) - 1
+		if row < 0 || row >= len(m.current.Result.Rows) {
+			return
+		}
+		i := m.current.Result.index(u.Peek(m.Cell))
+		if i < 0 {
+			return
+		}
+		v := m.current.Result.Rows[row].Values[i]
+		kind := "TEXT"
+		switch v.(type) {
+		case nil:
+			kind = "NULL"
+		case int64:
+			kind = "INTEGER"
+		case float64:
+			kind = "REAL"
+		case []byte:
+			kind = "BLOB"
+		}
+		u.Set(m.Kind, kind)
+		if v == nil {
+			u.Set(m.Value, "")
+		} else {
+			u.Set(m.Value, display(v))
+		}
+	})
 }
 func (m *model) save() {
-	if !m.Editable.Get() || m.Busy.Get() {
-		return
-	}
-	value, err := parseValue(m.Kind.Get(), m.Value.Get())
-	if err != nil {
-		m.Error.Set(err.Error())
-		return
-	}
-	col := m.current.Result.index(m.Cell.Get())
-	db, t, row := m.db, m.current, m.Selected.Get()-1
-	m.work("Save cell", func(ctx context.Context) (func(), error) {
-		if err := updateCell(ctx, db, t, row, col, value); err != nil {
-			return nil, err
+	ggui.RunAction(func(u ggui.UI) {
+		if !u.Peek(m.Editable) || u.Peek(m.Busy) {
+			return
 		}
-		return func() { m.Editing.Set(false); m.browse() }, nil
+		value, err := parseValue(u.Peek(m.Kind), u.Peek(m.Value))
+		if err != nil {
+			u.Set(m.Error, err.Error())
+			return
+		}
+		col := m.current.Result.index(u.Peek(m.Cell))
+		db, t, row := m.db, m.current, u.Peek(m.Selected)-1
+		m.work("Save cell", func(ctx context.Context) (func(), error) {
+			if err := updateCell(ctx, db, t, row, col, value); err != nil {
+				return nil, err
+			}
+			return func() { ggui.RunAction(func(u ggui.UI) { u.Set(m.Editing, false); m.browse() }) }, nil
+		})
 	})
 }
 func (m *model) add() {
-	if !m.Insertable.Get() {
-		return
-	}
-	fields := []draftField{}
-	for _, c := range m.current.Columns {
-		if c.Hidden != 0 {
-			continue
+	ggui.RunAction(func(u ggui.UI) {
+		if !u.Peek(m.Insertable) {
+			return
 		}
-		detail := c.Type
-		if c.PK > 0 {
-			detail += " · PK"
+		fields := []draftField{}
+		for _, c := range m.current.Columns {
+			if c.Hidden != 0 {
+				continue
+			}
+			detail := c.Type
+			if c.PK > 0 {
+				detail += " · PK"
+			}
+			if c.NotNull {
+				detail += " · NOT NULL"
+			}
+			if c.Default.Valid {
+				detail += " · default " + c.Default.String
+			}
+			fields = append(fields, draftField{Name: c.Name, Detail: detail, Kind: ggui.State("DEFAULT"), Value: ggui.State("")})
 		}
-		if c.NotNull {
-			detail += " · NOT NULL"
-		}
-		if c.Default.Valid {
-			detail += " · default " + c.Default.String
-		}
-		fields = append(fields, draftField{Name: c.Name, Detail: detail, Kind: ggui.State("DEFAULT"), Value: ggui.State("")})
-	}
-	m.Draft.Set(fields)
-	m.Error.Set("")
-	m.Adding.Set(true)
+		u.Set(m.Draft, fields)
+		u.Set(m.Error, "")
+		u.Set(m.Adding, true)
+	})
 }
 func (m *model) insert() {
-	if !m.Insertable.Get() {
-		return
-	}
-	values := []inputValue{}
-	for _, f := range m.Draft.Get() {
-		values = append(values, inputValue{Name: f.Name, Kind: f.Kind.Get(), Text: f.Value.Get()})
-	}
-	db, t := m.db, m.current
-	m.work("Insert row", func(ctx context.Context) (func(), error) {
-		if err := insertRow(ctx, db, t, values); err != nil {
-			return nil, err
+	ggui.RunAction(func(u ggui.UI) {
+		if !u.Peek(m.Insertable) {
+			return
 		}
-		return func() { m.Adding.Set(false); m.browse() }, nil
+		values := []inputValue{}
+		for _, f := range u.Peek(m.Draft) {
+			values = append(values, inputValue{Name: f.Name, Kind: u.Peek(f.Kind), Text: u.Peek(f.Value)})
+		}
+		db, t := m.db, m.current
+		m.work("Insert row", func(ctx context.Context) (func(), error) {
+			if err := insertRow(ctx, db, t, values); err != nil {
+				return nil, err
+			}
+			return func() { ggui.RunAction(func(u ggui.UI) { u.Set(m.Adding, false); m.browse() }) }, nil
+		})
 	})
 }
 func (m *model) askDelete() {
-	if m.Editable.Get() && m.Selected.Get() > 0 {
-		m.ConfirmDelete.Set(true)
-	}
+	ggui.RunAction(func(u ggui.UI) {
+		if u.Peek(m.Editable) && u.Peek(m.Selected) > 0 {
+			u.Set(m.ConfirmDelete, true)
+		}
+	})
 }
 func (m *model) delete() {
-	if !m.Editable.Get() {
-		return
-	}
-	db, t, row := m.db, m.current, m.Selected.Get()-1
-	m.work("Delete row", func(ctx context.Context) (func(), error) {
-		if err := deleteRow(ctx, db, t, row); err != nil {
-			return nil, err
+	ggui.RunAction(func(u ggui.UI) {
+		if !u.Peek(m.Editable) {
+			return
 		}
-		return m.browse, nil
+		db, t, row := m.db, m.current, u.Peek(m.Selected)-1
+		m.work("Delete row", func(ctx context.Context) (func(), error) {
+			if err := deleteRow(ctx, db, t, row); err != nil {
+				return nil, err
+			}
+			return m.browse, nil
+		})
 	})
 }
 func (m *model) export(query bool) {
-	r := m.Data.Get()
-	if query {
-		r = m.QueryData.Get()
-	}
-	if len(r.Columns) == 0 || m.Busy.Get() {
-		return
-	}
-	path, err := m.dialogs.SaveFile(platform.FileDialog{Title: "Export displayed rows", FileName: "results.csv"})
-	if errors.Is(err, platform.ErrCanceled) {
-		return
-	}
-	if err != nil {
-		m.Error.Set(err.Error())
-		return
-	}
-	m.work("Export CSV", func(context.Context) (func(), error) {
-		f, err := os.Create(path)
+	ggui.RunAction(func(u ggui.UI) {
+		r := u.Peek(m.Data)
+		if query {
+			r = u.Peek(m.QueryData)
+		}
+		if len(r.Columns) == 0 || u.Peek(m.Busy) {
+			return
+		}
+		path, err := m.dialogs.SaveFile(platform.FileDialog{Title: "Export displayed rows", FileName: "results.csv"})
+		if errors.Is(err, platform.ErrCanceled) {
+			return
+		}
 		if err != nil {
-			return nil, err
+			u.Set(m.Error, err.Error())
+			return
 		}
-		err = writeCSV(f, r)
-		closeErr := f.Close()
-		if err == nil {
-			err = closeErr
-		}
-		return func() { m.Status.Set(fmt.Sprintf("Exported %d displayed rows to %s", len(r.Rows), path)) }, err
+		m.work("Export CSV", func(context.Context) (func(), error) {
+			f, err := os.Create(path)
+			if err != nil {
+				return nil, err
+			}
+			err = writeCSV(f, r)
+			closeErr := f.Close()
+			if err == nil {
+				err = closeErr
+			}
+			return func() {
+				ggui.RunAction(func(u ggui.UI) { u.Set(m.Status, fmt.Sprintf("Exported %d displayed rows to %s", len(r.Rows), path)) })
+			}, err
+		})
 	})
 }

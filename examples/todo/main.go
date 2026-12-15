@@ -53,7 +53,9 @@ func composer(m *model) ggui.Widget {
 func list(m *model) ggui.Widget {
 	return widget.EachKeyed(m.Visible,
 		func(td *Todo) int { return td.ID },
-		func(_ ggui.Build, _ int, item ggui.Source[*Todo]) ggui.Widget { return row(m, ggui.Peek(item)) },
+		func(_ ggui.Build, _ int, item ggui.Source[*Todo]) ggui.Widget {
+			return ggui.View(item, func(td *Todo) ggui.Widget { return row(m, td) })
+		},
 	).Space(0.5).
 		Transition(func(w ggui.Widget) *widget.TransitionWidget { return widget.Transition(w).Fade().Slide(-16, 0) }).
 		Else(func() ggui.Widget { return ui.EmptyState("Nothing here", "Add an item above, or pick another filter.") })
@@ -77,13 +79,13 @@ func title(td *Todo, editing *ggui.StateValue[bool]) ggui.Widget {
 	return ggui.If(editing, func() ggui.Widget {
 		return ui.TextField(td.Title).
 			BindName(ggui.Sprintf("Edit: %s", td.Title)).
-			OnSubmit(func(string) { editing.Set(false) })
+			OnSubmit(func(string) { ggui.RunAction(ggui.SetTo(editing, false)) })
 	}).Else(func() ggui.Widget {
 		text := ggui.If(td.Done, func() ggui.Widget {
 			return ui.CaptionOf(td.Title)
 		}).
 			Else(func() ggui.Widget { return widget.TextOf(td.Title) })
-		return widget.Tap(text, func(ggui.UI) { editing.Set(true) })
+		return widget.Tap(text, ggui.SetTo(editing, true))
 	})
 }
 
