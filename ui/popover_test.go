@@ -167,3 +167,73 @@ func TestPopoverTextOnlyDialogSemanticsAndEscape(t *testing.T) {
 		t.Fatalf("text-only Escape did not return focus: %+v", focused)
 	}
 }
+
+func TestPopoverNonmodalSurvivesPartialRepaintHoverAndSliderDrag(t *testing.T) {
+	val := ggui.State(0.0)
+	slider := ui.Slider(val, 0, 3).Step(1).Name("Effort level")
+	pop := ui.Popover("Effort", widget.Column(slider).Stretch()).
+		Width(240).Pad(12).Side(widget.PopupTop).Align(widget.PopupStart)
+	wp := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Column(widget.Spacer(), widget.Padding(pop, 20)).Stretch()
+	}, ggui.Sz(480, 320))
+	defer wp.Close()
+	wp.SetFocused(true)
+	wp.Step(0)
+
+	trigger, ok := wp.Find("Effort")
+	if !ok {
+		t.Fatal("missing Effort trigger")
+	}
+	wp.Click(trigger.Rect.Center())
+	wp.Run(16*time.Millisecond, 20)
+
+	sl, ok := wp.Find("Effort level")
+	if !ok {
+		t.Fatal("popover did not open")
+	}
+
+	// Move pointer from trigger up to the slider across several frames;
+	// partial repaints (inert damage canvas) must not wipe contentKeys or
+	// close the nonmodal popover via trackFocus.
+	sawPartial := false
+	for i := 1; i <= 6; i++ {
+		f := float64(i) / 6.0
+		pt := ggui.Pt(
+			trigger.Rect.Center().X+(sl.Rect.Origin.X+10-trigger.Rect.Center().X)*f,
+			trigger.Rect.Center().Y+(sl.Rect.Center().Y-trigger.Rect.Center().Y)*f,
+		)
+		wp.Move(pt)
+		fr := wp.Step(16 * time.Millisecond)
+		if fr.Painted == ggui.FramePartial {
+			sawPartial = true
+		}
+		if !pop.IsOpen() {
+			t.Fatalf("popover closed on hover step %d (painted=%s)", i, fr.Painted)
+		}
+	}
+	if !sawPartial {
+		t.Fatal("expected at least one FramePartial during hover")
+	}
+
+	// Press and drag the slider across the range.
+	midY := sl.Rect.Center().Y
+	startX := sl.Rect.Origin.X + 6
+	wp.Press(ggui.Pt(startX, midY))
+	wp.Step(16 * time.Millisecond)
+	for i := 1; i <= 6; i++ {
+		x := startX + (sl.Rect.Size.W-12)*float64(i)/6.0
+		wp.Move(ggui.Pt(x, midY))
+		wp.Step(16 * time.Millisecond)
+		if !pop.IsOpen() {
+			t.Fatalf("popover closed during slider drag step %d", i)
+		}
+	}
+	wp.Release(ggui.Pt(sl.Rect.Origin.X+sl.Rect.Size.W-6, midY))
+	wp.Step(16 * time.Millisecond)
+	if !pop.IsOpen() {
+		t.Fatal("popover closed on slider release")
+	}
+	if got := reactive.Peek(val); got != 3 {
+		t.Fatalf("slider value after drag = %v, want 3", got)
+	}
+}

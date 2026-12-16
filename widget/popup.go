@@ -390,15 +390,19 @@ func (p *PopupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.HitPointer(r, p)
 	p.anchorRect = r
 	anchorFocused := dst.PaintFocusSlot(p, 0, p.anchor, r)
-	if p.restore {
-		dst.RestoreFocus(p.opener)
-		p.restore = false
-	}
-	if p.nonmodal {
-		p.trackFocus(dst, anchorFocused)
+	if dst.TakesInput() {
+		if p.restore {
+			dst.RestoreFocus(p.opener)
+			p.restore = false
+		}
+		if p.nonmodal {
+			p.trackFocus(dst, anchorFocused)
+		}
 	}
 	open := p.IsOpen()
-	p.paintedOpen = open
+	if dst.TakesInput() {
+		p.paintedOpen = open
+	}
 	if open && p.nonmodal {
 		dst.OnEscape(p.dismissEscape)
 	}
@@ -458,7 +462,9 @@ func (p *PopupWidget) ownsFocus(dst *ggui.Canvas) bool {
 }
 
 func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
-	p.children = p.children[:0]
+	if dst.TakesInput() {
+		p.children = p.children[:0]
+	}
 	screen := dst.Size()
 	if screen == (ggui.Size{}) {
 		screen = ggui.Sz(ggui.Unbounded, ggui.Unbounded)
@@ -498,18 +504,20 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 		}
 		mark := dst.HitMark()
 		dst.PaintSlot(p, 1, p.effect, p.rect)
-		p.contentKeys = dst.KeysSince(mark, p.contentKeys[:0])
-		if p.nonmodal && len(p.contentKeys) == 0 {
-			fb := popupKeyFallback{p: p}
-			dst.HitKey(p.rect, fb)
-			p.contentKeys = append(p.contentKeys, fb)
-		}
-		if p.nonmodal && p.focusContent {
-			p.focusContent = false
-			// The popup's own key region, merged into its surface's, is not
-			// among them; it is focused only where it stands apart.
-			if keys := dst.KeysSince(mark, nil); len(keys) > 0 {
-				dst.RequestFocus(keys[0])
+		if dst.TakesInput() {
+			p.contentKeys = dst.KeysSince(mark, p.contentKeys[:0])
+			if p.nonmodal && len(p.contentKeys) == 0 {
+				fb := popupKeyFallback{p: p}
+				dst.HitKey(p.rect, fb)
+				p.contentKeys = append(p.contentKeys, fb)
+			}
+			if p.nonmodal && p.focusContent {
+				p.focusContent = false
+				// The popup's own key region, merged into its surface's, is not
+				// among them; it is focused only where it stands apart.
+				if keys := dst.KeysSince(mark, nil); len(keys) > 0 {
+					dst.RequestFocus(keys[0])
+				}
 			}
 		}
 	}
