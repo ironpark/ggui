@@ -27,7 +27,7 @@ type PointerEvent struct {
 	Kind           PointerKind
 	Pos            Point // where the handler painted: window coordinates, unless under a Transform
 	Button         MouseButton
-	Scroll         Point // wheel delta, for PointerScroll
+	Scroll         Point // wheel delta, for PointerScroll; Shift+wheel arrives in X, see Mods
 	ScrollPixels   bool  // Scroll is in logical pixels (a trackpad's, or touch panning), not wheel units
 	ScrollMomentum bool  // inertial scrolling; return false when no further movement is possible
 	// ScrollStep is set for the notches of a wheel the platform said how
@@ -44,6 +44,11 @@ type PointerEvent struct {
 	ScrollPhase ScrollPhase
 	// Mods are the modifiers held, for a press, release, tap or wheel: a
 	// Shift-click that extends a selection, a ⌘-click that toggles one.
+	//
+	// A wheel turned with Shift held, and no other modifier, scrolls
+	// sideways on every platform: its Scroll arrives in X, with Shift
+	// still set here. A trackpad's gesture, which has a ScrollPhase, and a
+	// scroll that moves sideways already arrive as they came.
 	Mods Mods
 	// Inner is set on a PointerMove or PointerEnter that reaches a region
 	// because the pointer is over a region painted inside it, which claimed
@@ -931,14 +936,39 @@ func (in *inputState) dispatchWheel(f frameInput) {
 	momentum := f.phase == ScrollPhaseMomentum || f.phase == ScrollPhaseMomentumEnded
 	in.gesture(f.phase)
 	if f.wheel != (Point{}) {
-		in.sendScroll(PointerEvent{Kind: PointerScroll, Pos: f.pos, Scroll: f.wheel, scrollBy: f.wheelBy, ScrollStep: f.wheelBy != (Point{}), Mods: f.mods, ScrollMomentum: momentum, ScrollPhase: f.phase})
+		in.sendScroll(sideways(PointerEvent{Kind: PointerScroll, Pos: f.pos, Scroll: f.wheel, scrollBy: f.wheelBy, ScrollStep: f.wheelBy != (Point{}), Mods: f.mods, ScrollMomentum: momentum, ScrollPhase: f.phase}))
 	}
 	if f.wheelPx != (Point{}) || lifted && f.wheel == (Point{}) {
-		in.sendScroll(PointerEvent{Kind: PointerScroll, Pos: f.pos, Scroll: f.wheelPx, ScrollPixels: true, Mods: f.mods, ScrollMomentum: momentum, ScrollPhase: f.phase})
+		in.sendScroll(sideways(PointerEvent{Kind: PointerScroll, Pos: f.pos, Scroll: f.wheelPx, ScrollPixels: true, Mods: f.mods, ScrollMomentum: momentum, ScrollPhase: f.phase}))
 	}
 	if f.phase == ScrollPhaseMomentumEnded {
 		in.unlatch()
 	}
+}
+
+// sideways turns a vertical scroll made with Shift held, and no other
+// modifier, into a horizontal one, as applications on Windows and Linux do
+// and every browser does: a wheel, which turns one way only, then scrolls
+// a view sideways, down scrolling right. Every handler sees it turned, a
+// Scroll's and a custom node's alike, with Mods.Shift still set.
+//
+// Only a scroll with no horizontal part turns. macOS turns a mouse wheel's
+// scroll with Shift held itself, and a browser does: such a scroll arrives
+// horizontal already and is left as it is, not turned back. A scroll in a
+// trackpad's gesture, one with a ScrollPhase, is left as it is too: the
+// fingers move sideways for that, and a swipe that is mostly vertical moves
+// a little sideways in some of its frames, which would turn some of the
+// gesture and not the rest. A precise scroll with no phase, a free-spinning
+// wheel's or a Windows precision touchpad's, turns, as it does in the
+// platform's own views. Ctrl, Alt or Meta held with Shift leaves the scroll
+// as it is, for a zoom or a shortcut of the application's own.
+func sideways(ev PointerEvent) PointerEvent {
+	if m := ev.Mods; !m.Shift || m.Ctrl || m.Alt || m.Meta || ev.ScrollPhase != ScrollPhaseNone || ev.Scroll.X != 0 || ev.Scroll.Y == 0 {
+		return ev
+	}
+	ev.Scroll.X, ev.Scroll.Y = ev.Scroll.Y, 0
+	ev.scrollBy.X, ev.scrollBy.Y = ev.scrollBy.Y, 0
+	return ev
 }
 
 // sendScroll sends a wheel's or a trackpad's scroll. One that moves along
