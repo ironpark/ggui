@@ -216,6 +216,32 @@ type Revealer interface {
 	Reveal(r Rect)
 }
 
+// turnSideways returns the delta of one scroll from the platform as
+// handlers get it. A vertical scroll made with Shift held, and no other
+// modifier, turns horizontal: its Y moves to X, down scrolling right. A
+// wheel turns one way only, and this is how it scrolls a view sideways, as
+// in the applications of Windows and Linux.
+//
+// A scroll with any horizontal part is left as it is. macOS, and some
+// browsers, turn Shift+wheel themselves: such a scroll arrives in X
+// already and is not turned back. A scroll the platform reports as part
+// of a trackpad's gesture, with a ScrollPhase (macOS, and Wayland), is
+// left as it is: the fingers move sideways for that. Elsewhere a
+// trackpad's scroll has no phase and turns like a wheel's. Ctrl, Alt or
+// Meta held beside Shift leaves the scroll as it is, for a zoom or a
+// shortcut of the application's own.
+//
+// It is applied to each event the platform sends, with that event's own
+// modifiers and phase, before the frame adds them up, as Chrome turns
+// each native event: a frame's sum may mix scrolls that turn with ones
+// that do not.
+func turnSideways(d Point, mods Mods, phase ScrollPhase) Point {
+	if !mods.Shift || mods.Ctrl || mods.Alt || mods.Meta || phase != ScrollPhaseNone || d.X != 0 {
+		return d
+	}
+	return Pt(d.Y, 0)
+}
+
 // WheelLine is how far a unit of a wheel's Scroll moves a scrolling view,
 // in logical pixels, where the platform did not say: for an event made by
 // hand or by a Probe. A window's own say how far in ScrollBy.
@@ -936,39 +962,14 @@ func (in *inputState) dispatchWheel(f frameInput) {
 	momentum := f.phase == ScrollPhaseMomentum || f.phase == ScrollPhaseMomentumEnded
 	in.gesture(f.phase)
 	if f.wheel != (Point{}) {
-		in.sendScroll(sideways(PointerEvent{Kind: PointerScroll, Pos: f.pos, Scroll: f.wheel, scrollBy: f.wheelBy, ScrollStep: f.wheelBy != (Point{}), Mods: f.mods, ScrollMomentum: momentum, ScrollPhase: f.phase}))
+		in.sendScroll(PointerEvent{Kind: PointerScroll, Pos: f.pos, Scroll: f.wheel, scrollBy: f.wheelBy, ScrollStep: f.wheelBy != (Point{}), Mods: f.mods, ScrollMomentum: momentum, ScrollPhase: f.phase})
 	}
 	if f.wheelPx != (Point{}) || lifted && f.wheel == (Point{}) {
-		in.sendScroll(sideways(PointerEvent{Kind: PointerScroll, Pos: f.pos, Scroll: f.wheelPx, ScrollPixels: true, Mods: f.mods, ScrollMomentum: momentum, ScrollPhase: f.phase}))
+		in.sendScroll(PointerEvent{Kind: PointerScroll, Pos: f.pos, Scroll: f.wheelPx, ScrollPixels: true, Mods: f.mods, ScrollMomentum: momentum, ScrollPhase: f.phase})
 	}
 	if f.phase == ScrollPhaseMomentumEnded {
 		in.unlatch()
 	}
-}
-
-// sideways turns a vertical scroll made with Shift held, and no other
-// modifier, into a horizontal one, as applications on Windows and Linux do
-// and every browser does: a wheel, which turns one way only, then scrolls
-// a view sideways, down scrolling right. Every handler sees it turned, a
-// Scroll's and a custom node's alike, with Mods.Shift still set.
-//
-// Only a scroll with no horizontal part turns. macOS turns a mouse wheel's
-// scroll with Shift held itself, and a browser does: such a scroll arrives
-// horizontal already and is left as it is, not turned back. A scroll in a
-// trackpad's gesture, one with a ScrollPhase, is left as it is too: the
-// fingers move sideways for that, and a swipe that is mostly vertical moves
-// a little sideways in some of its frames, which would turn some of the
-// gesture and not the rest. A precise scroll with no phase, a free-spinning
-// wheel's or a Windows precision touchpad's, turns, as it does in the
-// platform's own views. Ctrl, Alt or Meta held with Shift leaves the scroll
-// as it is, for a zoom or a shortcut of the application's own.
-func sideways(ev PointerEvent) PointerEvent {
-	if m := ev.Mods; !m.Shift || m.Ctrl || m.Alt || m.Meta || ev.ScrollPhase != ScrollPhaseNone || ev.Scroll.X != 0 || ev.Scroll.Y == 0 {
-		return ev
-	}
-	ev.Scroll.X, ev.Scroll.Y = ev.Scroll.Y, 0
-	ev.scrollBy.X, ev.scrollBy.Y = ev.scrollBy.Y, 0
-	return ev
 }
 
 // sendScroll sends a wheel's or a trackpad's scroll. One that moves along
