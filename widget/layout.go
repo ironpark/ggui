@@ -193,10 +193,12 @@ func (f *flow) gapFor(env ggui.Env) float64 {
 
 func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.items = resize(f.items, len(f.children))
+	across := ggui.AxisBoth &^ f.axis().HugAxis()
 	for i, child := range f.children {
 		if data, ok := ggui.RoleOfIn(FlexRole, child, env); ok {
 			f.items[i] = layout.Item{Weight: data.Weight, Loose: data.Loose, Shrink: data.Shrink}
 		}
+		f.items[i].Stretch = ggui.FillsIn(child, env)&across != 0
 	}
 	byBaseline := f.horizontal && f.align == AlignBaseline
 	mainMax := c.MaxH
