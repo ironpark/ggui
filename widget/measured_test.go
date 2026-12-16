@@ -141,6 +141,23 @@ func TestMeasuredSharingABindingSettles(t *testing.T) {
 	}
 }
 
+// Two Measured sharing a binding into a Store, which SelectBind makes, settle
+// as two sharing a State do.
+func TestMeasuredSharingAStoreBindingSettles(t *testing.T) {
+	type model struct{ Size ggui.Size }
+	store := ggui.NewStore(model{})
+	size := ggui.SelectBind(store, func(m *model) ggui.Size { return m.Size }, func(m *model, s ggui.Size) { m.Size = s })
+	p := ggui.NewProbe(Column(
+		Measured(Box(EmptyBox()).Size(30, 10), size),
+		Measured(Box(EmptyBox()).Size(60, 10), size),
+	), ggui.Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	if got := p.Read(size); got != ggui.Sz(30, 10) && got != ggui.Sz(60, 10) {
+		t.Errorf("size %v", got)
+	}
+}
+
 // A Measured around a child that shows nothing takes no gap in a Column.
 func TestMeasuredIsVacantWhenItsChildIs(t *testing.T) {
 	size := ggui.State(ggui.Size{})

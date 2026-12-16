@@ -63,7 +63,9 @@ func Select[M, T any](s *Store[M], fn func(*M) T) *DerivedValue[T] {
 // SelectBind is a Binding over the part of the model get picks: a control
 // shows it and hands an edit to set, which runs as an Edit.
 func SelectBind[M, T any](s *Store[M], get func(*M) T, set func(*M, T)) Binding[T] {
-	return storeBinding[M, T]{Select(s, get), s, set}
+	// A pointer, as every other Binding is, so that a binding handed to
+	// two places is one: comparable, and a key a write can be held under.
+	return &storeBinding[M, T]{Select(s, get), s, set}
 }
 
 type storeBinding[M, T any] struct {
