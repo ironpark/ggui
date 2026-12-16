@@ -163,6 +163,39 @@ Column, `Wrap` or `Each` treats it as `AlignStart`.
 widget.Row(ui.Title("Inbox"), ui.Caption("12 unread")).Gap(8).Align(widget.AlignBaseline)
 ```
 
+A child with no size of its own across the flow, such as
+`ui.Divider().Vertical()` in a Row, is stretched whatever the alignment: it is
+as tall as the other children make the row, and does not make the row any
+taller. `widget.Padding` and `widget.Box` pass that on from their child, unless
+they set their own size or a minimum on that axis, so a padded divider
+stretches as a bare one does. A toolbar's separator needs no fixed height:
+
+```go
+widget.Column(
+    widget.Row(open, ui.Divider().Vertical(), save, widget.Spacer(), help),
+    ui.Divider(),
+    widget.Expanded(widget.Scroll(content)),
+).Stretch()
+```
+
+The same holds for a horizontal `ui.Divider()` in a Column: a Column aligned
+`Start`, `Center` or `End` is as wide as its widest child that does not fill
+its width, and the divider takes that width, so
+`widget.Center(ui.Card(widget.Column(title, ui.Divider(), body)))` is as wide
+as the title or the body rather than the whole window. Give such a Column
+`.Stretch()`, or a width, to make it fill what it is offered. A list built with
+`widget.Each` does the same; a `widget.VirtualList` with an `ItemExtent` or an
+`EstimatedExtent`, which measures each row on its own against what the list is
+offered, does not.
+
+A flow whose children all fill across has nothing to size it but its
+constraints: a Row of nothing but vertical dividers is as short as it may be.
+And a stretched child keeps the length along the flow it first came out at, so
+stretching suits a child whose length does not depend on how big it is across.
+
+A horizontal divider directly in a Row takes the width it is offered; give it
+its share with `widget.Expanded(ui.Divider())`.
+
 ```go
 widget.Row(widget.Text("Title"), widget.Spacer(), widget.Text("3 items")) // centered on its height
 widget.Column(widget.Text("a"), widget.Text("b")).Stretch() // Align(widget.AlignStretch)

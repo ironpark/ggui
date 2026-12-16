@@ -110,6 +110,7 @@ func propFlowAndBoxConstraints(t *homun.T) {
 		if s.Draw(gen.Bool()) {
 			item.Shrink = s.Draw(metric)
 		}
+		item.Stretch = s.Draw(gen.Bool())
 		pad := s.Draw(gen.FloatRange(0., 4.))
 		inset := pad + s.Draw(metric)
 		return childSpec{
@@ -124,18 +125,20 @@ func propFlowAndBoxConstraints(t *homun.T) {
 	n := len(specs)
 	items := make([]Item, n)
 	nonFinite := !isFinite(c.MinW) || !isFinite(c.MaxW) || !isFinite(c.MinH) || !isFinite(c.MaxH) || !isFinite(gap)
-	grow, shrink := false, false
+	grow, shrink, stretching := false, false, false
 	for i, sp := range specs {
 		items[i] = sp.item
 		nonFinite = nonFinite || !isFinite(sp.item.Weight) || !isFinite(sp.item.Shrink) || !isFinite(sp.inset.Left) || !isFinite(sp.inset.Right)
 		if !sp.absent {
 			grow = grow || sp.item.weight() > 0
+			stretching = stretching || sp.item.Stretch
 			shrink = shrink || sp.item.shrinks()
 		}
 	}
 	t.Cover("non-finite constraints or item metrics", 5.0, nonFinite)
 	t.Cover("hug cross-axis stretch", 10.0, align == AlignStretch && c.Hug&^axis.HugAxis() != AxisNone)
 	t.Cover("flex grow and shrink contention", 10.0, grow && shrink && isFinite(effMainMax))
+	t.Cover("stretched items", 10.0, stretching)
 
 	// 1) Directly fuzz BoxWithLimits with raw unclamped Constraints, EdgeInsets, and Limits.
 	directSpec := specs[0]
@@ -149,6 +152,8 @@ func propFlowAndBoxConstraints(t *homun.T) {
 	// Count repeat measurements of shrinkable children under a tighter main-axis budget.
 	lastMax := make([]float64, n)
 	redistributions := 0
+	// The main-axis sizes each child came out at, in order.
+	mains := make([][]float64, n)
 	res := sc.Flow(c, FlowStyle{Axis: axis, Gap: gap, Justify: justify, Align: align, Direction: dir}, items, func(i int, childC Constraints) Measurement {
 		sp := specs[i]
 		if sp.absent {
@@ -165,6 +170,7 @@ func propFlowAndBoxConstraints(t *homun.T) {
 			return Measurement{Size: inner.Constrain(Size{W: sp.wantW, H: sp.wantH})}
 		})
 		assertBoxInvariants(t, "Flow child BoxWithLimits", br, childC, sp.inset, sp.limits)
+		mains[i] = append(mains[i], axis.Main(br.Size))
 		return Measurement{Size: br.Size}
 	})
 
@@ -187,7 +193,9 @@ func propFlowAndBoxConstraints(t *homun.T) {
 			presentCount++
 		}
 		sumChildMain += axis.Main(r.Size)
-		if chCross := axis.Cross(r.Size); chCross > maxChildCross {
+		// A stretched child is as big across as the flow, so it is no
+		// measure of whether the flow was inflated.
+		if chCross := axis.Cross(r.Size); !items[i].Stretch && chCross > maxChildCross {
 			maxChildCross = chCross
 		}
 		if items[i].weight() > 0 {
@@ -197,6 +205,22 @@ func propFlowAndBoxConstraints(t *homun.T) {
 	effMinMain := sanitizeNonNegFinite(axis.Main(Size{W: c.MinW, H: c.MinH}))
 	effMinCross := sanitizeNonNegFinite(axis.Cross(Size{W: c.MinW, H: c.MinH}))
 	effCrossMax := sanitizeMax(axis.Cross(c.Max()))
+	// Under AlignStretch with a bounded cross axis it does not hug, a flow
+	// has no stretching pass: a stretched child is measured as the others.
+	stretchPass := align != AlignStretch || !isFinite(effCrossMax) || c.Hug&^axis.HugAxis() != AxisNone
+	for i, sp := range specs {
+		if !sp.item.Stretch || sp.absent {
+			continue
+		}
+		// Stretching across keeps the main-axis size it came out at.
+		if m := mains[i]; stretchPass && len(m) >= 2 && m[len(m)-1] != m[len(m)-2] {
+			t.Fatalf("stretched child %d changed its main size from %v to %v (c=%+v)", i, m[len(m)-2], m[len(m)-1], c)
+		}
+		// It is as big across as the flow, when the constraints agree.
+		if r := res.Children[i]; !nonFinite && effMinCross <= effCrossMax && math.Abs(axis.Cross(r.Size)-axis.Cross(res.Size)) > 1e-6 {
+			t.Fatalf("stretched child %d is %v across, the flow %v (c=%+v)", i, axis.Cross(r.Size), axis.Cross(res.Size), c)
+		}
+	}
 	if allAbsent && justify == JustifyStart && effMinMain == 0 {
 		if got := axis.Main(res.Size); got != 0 {
 			t.Fatalf("phantom gap when all children absent: main size = %v, want 0", got)

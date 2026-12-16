@@ -130,16 +130,29 @@ type flow struct {
 	rects  []ggui.Rect // borrowed from engine, or EachWidget.virtualRects on its virtual paths
 	engine layout.Scratch
 	items  []layout.Item
+	// sharedItems is the scratch for the items of a placement after the
+	// first, which keeps its own in its slot.
+	sharedItems []layout.Item
 }
 
-// Baseline implements Baseliner: the first child's that has one, moved by
-// where it went. Under AlignBaseline every child was placed on the shared
-// baseline, so that is what the first one reports. The engine's
-// Result.Baseline is not used: layout only supplies child baselines under
-// AlignBaseline, so it would be missing for every other alignment.
+// Baseline implements Baseliner: the first child's that has one, but for a
+// stretched child, moved by where it went. Under AlignBaseline every child
+// but a stretched one was placed on the shared baseline, so that is what the
+// first one reports. The engine's Result.Baseline is not used: layout only
+// supplies child baselines under AlignBaseline, so it would be missing for
+// every other alignment.
 func (f *flow) Baseline() (float64, bool) {
 	rects := slotRects(nil, f, f.slotMulti, f.rects)
+	items := f.items
+	if f.slotMulti {
+		if placed, ok := ggui.LoadSlotState[[]layout.Item](&f.items); ok {
+			items = placed
+		}
+	}
 	for i := range min(len(rects), len(f.children)) { // empty before the first layout
+		if i < len(items) && items[i].Stretch {
+			continue // as tall as the flow, it is not on its baseline
+		}
 		child := f.children[i]
 		leave := ggui.EnterLayoutSlot(f, i)
 		vacant := ggui.IsVacant(child)
@@ -192,11 +205,24 @@ func (f *flow) gapFor(env ggui.Env) float64 {
 }
 
 func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	f.items = resize(f.items, len(f.children))
+	defer ggui.EndParentLayoutIn(env, f)
+	shared := useRectSlot(env, &f.slotHash, &f.slotMulti, &f.rects)
+	// The first placement keeps its items, as its rects, in the flow; a
+	// placement after it builds them aside and keeps them in its slot.
+	itemsAt := &f.items
+	if shared {
+		itemsAt = &f.sharedItems
+	}
+	*itemsAt = resize(*itemsAt, len(f.children))
+	items := *itemsAt
+	across := ggui.AxisBoth &^ f.axis().HugAxis()
 	for i, child := range f.children {
+		var item layout.Item
 		if data, ok := ggui.RoleOfIn(FlexRole, child, env); ok {
-			f.items[i] = layout.Item{Weight: data.Weight, Loose: data.Loose, Shrink: data.Shrink}
+			item = layout.Item{Weight: data.Weight, Loose: data.Loose, Shrink: data.Shrink}
 		}
+		item.Stretch = ggui.InternalFillsIn(child, env, widgetseal.Token{})&across != 0
+		items[i] = item
 	}
 	byBaseline := f.horizontal && f.align == AlignBaseline
 	mainMax := c.MaxH
@@ -204,14 +230,12 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		mainMax = c.MaxW
 	}
 	flexible := !math.IsInf(mainMax, 1)
-	defer ggui.EndParentLayoutIn(env, f)
-	shared := useRectSlot(env, &f.slotHash, &f.slotMulti, &f.rects)
 	result := f.engine.Flow(c, layout.FlowStyle{
 		Axis: f.axis(), Gap: f.gapFor(env), Justify: f.justify, Align: f.align,
 		Direction: env.Direction(),
-	}, f.items, func(i int, c ggui.Constraints) layout.Measurement {
+	}, items, func(i int, c ggui.Constraints) layout.Measurement {
 		guard := findFlexGuard(f.children[i], env)
-		if reactive.Debug && !flexible && f.items[i].Weight > 0 {
+		if reactive.Debug && !flexible && items[i].Weight > 0 {
 			origin := ""
 			if guard != nil {
 				origin = guard.origin
@@ -233,6 +257,8 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	})
 	if shared {
 		ggui.StoreSlotStateIn(env, f, slices.Clone(result.Children))
+		// Which children were stretched can differ between placements too.
+		ggui.StoreSlotStateIn(env, &f.items, slices.Clone(items))
 	} else {
 		f.rects = result.Children
 	}

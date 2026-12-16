@@ -91,10 +91,28 @@ func (d TextDirection) String() string {
 // together ask for more than is left, each gives up the excess in proportion
 // to its Shrink times the size it asked for, as CSS flex-shrink does. On an
 // unbounded main axis it is rigid.
+//
+// Stretch makes the child as big across the flow as the flow comes out,
+// whatever the flow's Align, as CSS's align-self: stretch does. It is
+// measured as any other child is first, but what it comes out across is
+// left out of the flow's cross size and baseline, so it never makes the
+// flow bigger across than the other children and the flow's constraints
+// do. Then it is measured again tight across at the flow's size and tight
+// along the main axis at the length it first came out, so the children
+// after it keep their places. Under AlignStretch with a bounded cross axis
+// the flow does not hug it is measured once, already tight across.
+//
+// Stretch is for a child whose length along the flow does not depend on
+// its size across, such as a divider: the second measure keeps the first
+// length whatever the child would make of its new size. And as only the
+// other children size the flow across, a flow whose present children all
+// stretch comes out at its cross minimum, unlike CSS, which still counts
+// the content of a stretched child.
 type Item struct {
-	Weight float64
-	Loose  bool
-	Shrink float64
+	Weight  float64
+	Loose   bool
+	Shrink  float64
+	Stretch bool
 }
 
 // Measurement is a child's response to constraints. Baseline is measured from
@@ -109,9 +127,18 @@ type Measurement struct {
 
 // MeasureFunc measures child index under c. It must return a size satisfying c,
 // except that absent children may return zero. Wrap, Stack, Box and Align
-// measure each child once. Flow does too, except that under AlignStretch with
-// an unbounded cross axis it measures a child smaller across than the biggest
-// a second time. Grid measures twice when its width is unbounded.
+// measure each child once. Flow does too, except that:
+//   - under AlignStretch with an unbounded or hugging cross axis it measures
+//     a second time each present child smaller across than the biggest, and
+//     each present Item with Stretch;
+//   - under any other Align but AlignStretch it measures each present Item
+//     with Stretch a second time;
+//   - an Item with Shrink may be measured again, a bounded number of times,
+//     while the flow works out what each gives up.
+//
+// Under AlignStretch with a bounded cross axis the flow does not hug, no
+// child is measured a second time for stretching. Grid measures twice when
+// its width is unbounded.
 // Measurement may update caller-owned state, but must not mutate the active
 // layout's inputs or reenter the same Scratch.
 type MeasureFunc func(index int, c Constraints) Measurement
@@ -155,10 +182,12 @@ func (s *Scratch) reset(n int) {
 	clear(s.rects)
 }
 
-func (s *Scratch) result(size Size) Result {
+// result is the layout at size, its baseline the first present child's
+// that has one, but for a child items marks Stretch.
+func (s *Scratch) result(size Size, items []Item) Result {
 	r := Result{Size: size, Children: s.rects}
 	for i, m := range s.measured {
-		if !m.Absent && m.HasBaseline {
+		if !m.Absent && m.HasBaseline && (items == nil || !items[i].Stretch) {
 			r.Baseline, r.HasBaseline = m.Baseline+s.rects[i].Origin.Y, true
 			break
 		}

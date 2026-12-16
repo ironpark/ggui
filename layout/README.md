@@ -51,10 +51,19 @@ the space the rigid children left rather than from its max-content size.
 - Constraints flow into `MeasureFunc`; return a size satisfying those constraints.
   Maximums may be `math.Inf(1)`. For contradictory bounds, minimums take priority.
 - Flow measures rigid children first, then weighted children. Every child is
-  measured once, except under `AlignStretch` with an unbounded cross axis:
-  then a child smaller across than the biggest is measured again, tight
-  across at the biggest one's size, like CSS `align-items: stretch`. It initially reserves gaps for every child and adjusts the gap
-  count after measuring rigid children, matching ggui's existing behavior.
+  measured once, except under `AlignStretch` with an unbounded or hugging
+  cross axis: then a child smaller across than the biggest is measured
+  again, tight across at the biggest one's size, like CSS
+  `align-items: stretch`. A child with `Shrink` may be measured again while
+  the excess is shared out.
+- An `Item` with `Stretch` is as big across as the flow, like CSS
+  `align-self: stretch`, and is left out of how big across the flow is (and
+  of its baseline). Unless the flow is `AlignStretch` with a bounded cross
+  axis it does not hug, it is measured a second time: tight across at the
+  flow's size and tight along the main axis at the length it first came
+  out, so its siblings keep their places.
+- Flow initially reserves gaps for every child and adjusts the gap count
+  after measuring rigid children, matching ggui's existing behavior.
 - Wrap, Stack, Box, and Align measure each child once. Grid measures each child
   twice when width is unbounded: natural width first, then tight cell width.
 - A zero-sized child is still present. An absent rigid child returns

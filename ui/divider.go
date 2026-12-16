@@ -15,11 +15,24 @@ type DividerWidget struct {
 	theme    *theme.Theme
 }
 
-// Divider creates a horizontal rule that fills the width it is given.
+// Divider creates a horizontal rule that fills the width it is given. In a
+// Column it is as wide as the column's other children make it; in a Row it
+// takes the width the row offers it, so give it its share there with
+// widget.Expanded.
 func Divider() *DividerWidget { return &DividerWidget{} }
 
-// Vertical turns the rule to fill the height it is given instead.
+// Vertical turns the rule to fill the height it is given instead. In a Row,
+// between a toolbar's buttons, it is as tall as they make the row.
 func (d *DividerWidget) Vertical() *DividerWidget { d.vertical = true; return d }
+
+// GGUIFills tells a Row or Column the rule has no length of its own, so it
+// is stretched across the flow rather than sizing it.
+func (d *DividerWidget) GGUIFills(widgetseal.Token, ggui.Env) ggui.Axes {
+	if d.vertical {
+		return ggui.AxisY
+	}
+	return ggui.AxisX
+}
 
 // Layout implements Widget.
 func (d *DividerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
