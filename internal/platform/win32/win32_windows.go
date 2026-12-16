@@ -27,6 +27,7 @@ var (
 	GlobalFree      = Kernel32.NewProc("GlobalFree")
 	GlobalLock      = Kernel32.NewProc("GlobalLock")
 	GlobalUnlock    = Kernel32.NewProc("GlobalUnlock")
+	GlobalSize      = Kernel32.NewProc("GlobalSize")
 	GetDpiForWindow = User32.NewProc("GetDpiForWindow")
 	CoTaskMemFree   = Ole32.NewProc("CoTaskMemFree")
 )
