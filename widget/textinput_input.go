@@ -17,9 +17,18 @@ import (
 const isDarwin = runtime.GOOS == "darwin"
 
 // ConsumesKey implements KeyConsumer: editing keys stay with the editor.
-// Escape passes through unless it cancelled composition or OnKey consumed it.
+// Escape and the function keys pass through, to a dialog's Escape or a
+// bare-key shortcut such as F3, unless the editor used them: during a
+// composition, where the input method may use them, Escape to drop a
+// held-back edit, or OnKey to take either.
 func (t *TextInputWidget) ConsumesKey(ev ggui.KeyEvent) bool {
-	return ev.Kind == ggui.KeyPress && (ev.Key != ggui.KeyEscape || t.escapeUsed)
+	return ev.Kind == ggui.KeyPress && (!passesThrough(ev.Key) || t.passUsed)
+}
+
+// passesThrough reports whether the editor leaves k to what comes after
+// it, unless it used the key: Escape, and F1 to F24, which edit nothing.
+func passesThrough(k ggui.KeyboardKey) bool {
+	return k == ggui.KeyEscape || k >= ggui.KeyF1 && k <= ggui.KeyF24
 }
 
 // ClaimsChord implements ChordClaimer: the editing chords stay with the
@@ -160,15 +169,17 @@ func (t *TextInputWidget) HandleKey(ev ggui.KeyEvent) {
 		t.ime.Typed(ev.Text)
 	case ggui.KeyPress:
 		t.syncBeforeEdit()
-		t.escapeUsed = ev.Key == ggui.KeyEscape && t.composition != ""
+		// A key that passes through stays during a composition, where the
+		// input method may use it, as a Japanese one converts with F6 to F10.
+		t.passUsed = passesThrough(ev.Key) && t.composition != ""
 		if t.composition == "" && t.onKey != nil && t.onKey(ev) {
-			t.escapeUsed = ev.Key == ggui.KeyEscape
+			t.passUsed = passesThrough(ev.Key)
 			return
 		}
 		// Escape drops an edit a Committer holds back, and only then stays
 		// with the editor, so a dialog around a clean field still closes.
 		if c, ok := t.value.(ggui.Committer); ok && ev.Key == ggui.KeyEscape && t.composition == "" && c.Revert() {
-			t.escapeUsed = true
+			t.passUsed = true
 			t.syncBeforeEdit()
 			t.rebaseIME()
 			return

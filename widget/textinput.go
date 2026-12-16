@@ -65,7 +65,7 @@ type TextInputWidget struct {
 	onDescribe        func(*ggui.SemanticsNode)
 	onAction          func(ggui.SemanticsAction) bool
 	filter            func(string) string
-	escapeUsed        bool
+	passUsed          bool
 	inheritedDisabled bool
 
 	ed textedit.Editor

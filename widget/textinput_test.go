@@ -1075,6 +1075,77 @@ func TestTextInputEscapeReachesAShortcutUnlessItCancelsComposition(t *testing.T)
 	}
 }
 
+func TestTextInputFunctionKeysReachAShortcut(t *testing.T) {
+	t.Parallel()
+	w, p, value := editorProbe(t, "ab")
+	var ran []string
+	for _, chord := range []string{"f1", "f3", "shift+f3", "f12", "f24", "x"} {
+		p.Shortcut(chord, func() { ran = append(ran, chord) })
+	}
+	for _, chord := range []string{"f1", "f3", "shift+f3", "f12", "f24"} {
+		p.Key(chord)
+	}
+	if want := []string{"f1", "f3", "shift+f3", "f12", "f24"}; !slices.Equal(ran, want) {
+		t.Fatalf("function keys in a focused field ran %v, want %v", ran, want)
+	}
+	if !w.Focused() || reactive.Peek(value) != "ab" {
+		t.Fatalf("function keys left focus %v and %q, want the field focused and unchanged", w.Focused(), reactive.Peek(value))
+	}
+	ran = nil
+	p.Key("x")
+	if len(ran) != 0 {
+		t.Fatalf("a letter in a focused field ran %v, want it kept", ran)
+	}
+}
+
+func TestTextInputKeepsAFunctionKeyItsKeyHookTakes(t *testing.T) {
+	t.Parallel()
+	hooked := 0
+	_, p, _ := editorProbe(t, "ab", func(w *TextInputWidget) {
+		w.OnKey(func(ev ggui.KeyEvent) bool {
+			if ev.Key == ggui.KeyF3 {
+				hooked++
+				return true
+			}
+			return false
+		})
+	})
+	ran := 0
+	p.Shortcut("f3", func() { ran++ })
+	p.Shortcut("f4", func() { ran++ })
+	p.Key("f3")
+	if hooked != 1 || ran != 0 {
+		t.Fatalf("F3 taken by OnKey: hook ran %d, shortcut %d; want 1 and 0", hooked, ran)
+	}
+	p.Key("f4")
+	if ran != 1 {
+		t.Fatalf("F4 left by OnKey ran the shortcut %d times, want 1", ran)
+	}
+}
+
+func TestTextInputKeepsAFunctionKeyWhileComposing(t *testing.T) {
+	t.Parallel()
+	w, p, _ := editorProbe(t, "ab")
+	ran := 0
+	p.Shortcut("f7", func() { ran++ })
+	f := w.ime.(*fakeIME)
+	f.compose = "か"
+	p.Move(ggui.Pt(5, 5)) // the IME runs on the frame
+	f.compose = ""
+	if w.composition != "か" {
+		t.Fatalf("composition = %q, want the IME's", w.composition)
+	}
+	p.Key("f7")
+	if ran != 0 {
+		t.Fatalf("F7 while composing ran the shortcut %d times, want it left to the input method", ran)
+	}
+	p.Key("escape") // cancels the composition
+	p.Key("f7")
+	if w.composition != "" || ran != 1 {
+		t.Fatalf("F7 after the composition: composition %q, shortcut ran %d times; want none and 1", w.composition, ran)
+	}
+}
+
 func TestTextInputCommitReplacesTheSelection(t *testing.T) {
 	t.Parallel()
 	w, p, value := editorProbe(t, "hello world")

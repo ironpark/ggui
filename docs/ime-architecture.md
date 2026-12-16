@@ -282,7 +282,7 @@ type frameEvent struct {
      - (d) 전달 **전** 포커스된 `ChordClaimer.ClaimsChord(keyEv)` 스냅샷 기록.
      - (e) 미청구 `KeyTab` / `Shift+KeyTab` 포커스 순회(`TabStopper`, focus trap, 역순, `KeyBlur`→`KeyFocus`, `focus-within`, 스크롤 reveal).
      - (f) 수식키(`Ctrl || Alt || Meta`, `Shift` 단독 제외) `Within.OnKey`(가까운 조상부터) → `Window.OnKey` → 수식 또는 `Exclusive` 윈도우 단축키 및 활성 scope 내 painted chord → 포커스 위젯 `HandleKey`.
-     - (g) 전달 **후** `KeyConsumer.ConsumesKey` 확인(`escapeUsed` 정상 반영) → 미청구·미소비 키에 대해 bare `Within.OnKey` → 무수식 `KeyEscape` dismiss/trap → bare 단축키. (OS 전역 `App.GlobalShortcut`은 자체 콜백에서 `postApp`하므로 중복 실행하지 않음.)
+     - (g) 전달 **후** `KeyConsumer.ConsumesKey` 확인(`passUsed` 정상 반영) → 미청구·미소비 키에 대해 bare `Within.OnKey` → 무수식 `KeyEscape` dismiss/trap → bare 단축키. (OS 전역 `App.GlobalShortcut`은 자체 콜백에서 `postApp`하므로 중복 실행하지 않음.)
    - **`frameEventKeyRelease`**:
      - release 시점에 포커스된 `KeyReleaseHandler`에 `ev.mods`와 함께 전달.
    - **중간 `RequestFocus` 처리**:
