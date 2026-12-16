@@ -13,6 +13,7 @@ import (
 
 	"github.com/ironpark/ggui/internal/platform/clipimage"
 	"github.com/ironpark/ggwd"
+	"golang.org/x/image/bmp"
 )
 
 func nativeClipboard() Clipboard { return &x11Clipboard{} }
@@ -41,15 +42,17 @@ func (c *x11Clipboard) Write(s string) {
 // clipboardImageTypes are the types an image is read from the clipboard
 // in, most wanted first. Apps that copy an image nearly all offer PNG; one
 // of the others is turned into PNG.
-var clipboardImageTypes = []string{"image/png", "image/jpeg", "image/gif"}
+var clipboardImageTypes = []string{"image/png", "image/jpeg", "image/bmp", "image/gif"}
 
 // clipboardDecoders read the types other than PNG, called by the type the
 // clipboard names rather than by what image.Decode sniffs. They are those
-// ggui reads on every platform: x/image's bmp and webp would register
-// themselves with package image on import, and so change what
-// image.Decode reads on Linux alone. A GIF gives its first frame.
+// package image reads here anyway: widget registers JPEG and GIF, and
+// clipimage, which Windows shares, BMP. x/image/webp would register WebP
+// with package image on import, so it is left out. A GIF gives its first
+// frame.
 var clipboardDecoders = map[string]clipboardDecoder{
 	"image/jpeg": {jpeg.DecodeConfig, jpeg.Decode},
+	"image/bmp":  {bmp.DecodeConfig, bmp.Decode},
 	"image/gif":  {gif.DecodeConfig, gif.Decode},
 }
 

@@ -12,6 +12,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"testing"
+
+	"golang.org/x/image/bmp"
 )
 
 // testImage is a small image with a pixel unlike the rest.
@@ -25,6 +27,15 @@ func encodeJPEG(t *testing.T) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, testImage(), nil); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func encodeBMP(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := bmp.Encode(&buf, testImage()); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
@@ -57,6 +68,7 @@ func wantPNG(t *testing.T, out []byte, ok bool) {
 func TestToPNG(t *testing.T) {
 	for typ, data := range map[string][]byte{
 		"image/jpeg": encodeJPEG(t),
+		"image/bmp":  encodeBMP(t),
 		"image/gif":  encodeGIF(t),
 	} {
 		t.Run(typ, func(t *testing.T) {
@@ -71,7 +83,7 @@ func TestToPNG(t *testing.T) {
 	if _, ok := toPNG(encodeGIF(t), "image/jpeg"); ok {
 		t.Error("read a GIF named image/jpeg")
 	}
-	if _, ok := toPNG(encodeJPEG(t), "image/bmp"); ok {
+	if _, ok := toPNG(encodeJPEG(t), "image/webp"); ok {
 		t.Error("read a type it does not decode")
 	}
 }
@@ -173,5 +185,29 @@ func TestReadImage(t *testing.T) {
 		if _, ok := c.ReadImage(); ok {
 			t.Errorf("%s: gave an image", name)
 		}
+	}
+}
+
+// hugeBMP is the 54-byte header of a BMP of 40000x40000 pixels, which
+// decoded would take gigabytes.
+func hugeBMP() []byte {
+	b := make([]byte, 54)
+	copy(b, "BM")
+	binary.LittleEndian.PutUint32(b[10:], 54) // pixels follow the headers
+	binary.LittleEndian.PutUint32(b[14:], 40) // BITMAPINFOHEADER
+	binary.LittleEndian.PutUint32(b[18:], 40000)
+	binary.LittleEndian.PutUint32(b[22:], 40000)
+	binary.LittleEndian.PutUint16(b[26:], 1)  // planes
+	binary.LittleEndian.PutUint16(b[28:], 24) // bits per pixel
+	return b
+}
+
+func TestClipboardImageHugeBMP(t *testing.T) {
+	cfg, err := bmp.DecodeConfig(bytes.NewReader(hugeBMP()))
+	if err != nil || cfg.Width != 40000 || cfg.Height != 40000 {
+		t.Fatalf("the header does not read as 40000x40000: %v %dx%d", err, cfg.Width, cfg.Height)
+	}
+	if _, ok := toPNG(hugeBMP(), "image/bmp"); ok {
+		t.Error("decoded a BMP of 40000x40000")
 	}
 }
