@@ -456,6 +456,31 @@ func IsVacant(w Widget) bool {
 	return ok && v.Vacant()
 }
 
+// Filler is a widget with no size of its own along some axes, which takes
+// what it is given there, as a divider takes the length it is given. Fills
+// names those axes; there it is as small as it can be when its constraints
+// hug the axis. A Row or Column makes a child that fills across it as big
+// across as its other children make the flow, as CSS's align-self: stretch
+// does, rather than letting it make the flow as big as the room it is
+// offered: a vertical divider between a toolbar's buttons is as tall as
+// the buttons.
+type Filler interface {
+	Fills() Axes
+}
+
+// FillsIn reports the axes w fills, as Filler has it, unwrapping
+// transparent wrappers under env as RoleOfIn does.
+func FillsIn(w Widget, env Env) Axes {
+	axes, _ := findIn(w, env, func(w Widget) (Axes, bool) {
+		f, ok := w.(Filler)
+		if !ok {
+			return AxisNone, false
+		}
+		return f.Fills(), true
+	})
+	return axes
+}
+
 // Layout implements Widget. Showing nothing, it takes no space at all.
 func (w *IfWidget) Layout(c Constraints, env Env) Size {
 	size := w.comp.Layout(c, env)

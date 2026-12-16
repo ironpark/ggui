@@ -96,19 +96,32 @@ func RoleOf[D any](tag RoleTag[D], w Widget) (D, bool) {
 // reaches a non-proxy leaf. Env-transforming proxies update env before
 // descending, and lazily mounted components mount under that resolved env.
 func RoleOfIn[D any](tag RoleTag[D], w Widget, env Env) (D, bool) {
-	var zero D
 	if tag.id == nil {
+		var zero D
 		return zero, false
 	}
-	for depth := 0; depth < maxRoleProxyDepth; depth++ {
-		if isNilWidget(w) {
-			return zero, false
-		}
+	return findIn(w, env, func(w Widget) (D, bool) {
 		if rw, ok := w.(RoleWidget[D]); ok && rw.tag == tag {
 			return rw.data, true
 		}
 		if rw, ok := w.(*RoleWidget[D]); ok && rw != nil && rw.tag == tag {
 			return rw.data, true
+		}
+		var zero D
+		return zero, false
+	})
+}
+
+// findIn unwraps w under env as RoleOfIn does, until match finds what it
+// looks for in a widget or there is no proxy left to unwrap.
+func findIn[D any](w Widget, env Env, match func(Widget) (D, bool)) (D, bool) {
+	var zero D
+	for depth := 0; depth < maxRoleProxyDepth; depth++ {
+		if isNilWidget(w) {
+			return zero, false
+		}
+		if d, ok := match(w); ok {
+			return d, true
 		}
 		var next Widget
 		if ep, ok := w.(EnvProxyWidget); ok {
@@ -117,7 +130,7 @@ func RoleOfIn[D any](tag RoleTag[D], w Widget, env Env) (D, bool) {
 				var found bool
 				rt := reactive.NewRuntime()
 				dispose := rt.Root(func() {
-					out, found = RoleOfIn(tag, w, env)
+					out, found = findIn(w, env, match)
 				})
 				dispose()
 				return out, found
