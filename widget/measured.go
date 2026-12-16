@@ -1,8 +1,6 @@
 package widget
 
 import (
-	"reflect"
-
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
@@ -12,13 +10,8 @@ import (
 // MeasuredWidget reports the size its child is laid out at; see Measured.
 type MeasuredWidget struct {
 	widgetseal.Impl
-	child ggui.Widget
-	size  ggui.Binding[ggui.Size]
-	// key is what the write is held under until the layout ends: the
-	// binding, so that two Measured writing one binding settle on the
-	// size of the one laid out last, or the widget where the binding
-	// cannot be a key.
-	key    any
+	child  ggui.Widget
+	size   ggui.Binding[ggui.Size]
 	latest ggui.Size // the size of the child's last layout
 	commit func()    // writes latest to size; made once
 }
@@ -43,10 +36,6 @@ func Measured(child ggui.Widget, size ggui.Binding[ggui.Size]) *MeasuredWidget {
 	mustChild("Measured", child)
 	property.Require(size, "Measured")
 	m := &MeasuredWidget{child: child, size: size}
-	m.key = any(m)
-	if reflect.ValueOf(size).Kind() == reflect.Pointer {
-		m.key = size
-	}
 	m.commit = func() {
 		if reactive.Peek(m.size) != m.latest {
 			reactive.Set(m.size, m.latest)
@@ -69,7 +58,7 @@ func (m *MeasuredWidget) Vacant() bool { return ggui.IsVacant(m.child) }
 
 func (m *MeasuredWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	m.latest = ggui.MeasureWidget(m.child, c, env)
-	reactive.AfterLayout(m.key, m.commit)
+	reactive.AfterLayout(reactive.BindingKey(m.size), m.commit)
 	return m.latest
 }
 

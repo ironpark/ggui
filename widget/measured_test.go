@@ -141,6 +141,30 @@ func TestMeasuredSharingABindingSettles(t *testing.T) {
 	}
 }
 
+func TestMeasuredSharingAWrappedBindingSettles(t *testing.T) {
+	type wrapper struct{ ggui.Binding[ggui.Size] }
+	type labeled struct {
+		ggui.Binding[ggui.Size]
+		labels []string
+	}
+	for name, size := range map[string]ggui.Binding[ggui.Size]{
+		"comparable":    wrapper{ggui.State(ggui.Size{})},
+		"noncomparable": labeled{Binding: ggui.State(ggui.Size{})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := ggui.NewProbe(Column(
+				Measured(Box(EmptyBox()).Size(30, 10), size),
+				Measured(Box(EmptyBox()).Size(60, 10), size),
+			), ggui.Sz(100, 100))
+			defer p.Close()
+			p.Frame()
+			if got := p.Read(size); got != ggui.Sz(60, 10) {
+				t.Errorf("last measurement = %v, want 60 by 10", got)
+			}
+		})
+	}
+}
+
 // Two Measured sharing a binding into a Store, which SelectBind makes, settle
 // as two sharing a State do.
 func TestMeasuredSharingAStoreBindingSettles(t *testing.T) {
