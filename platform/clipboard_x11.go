@@ -4,7 +4,6 @@ package platform
 
 import (
 	"bytes"
-	"encoding/binary"
 	"image"
 	"image/gif"
 	"image/jpeg"
@@ -12,6 +11,7 @@ import (
 	"io"
 	"slices"
 
+	"github.com/ironpark/ggui/internal/platform/clipimage"
 	"github.com/ironpark/ggwd"
 )
 
@@ -59,26 +59,6 @@ type clipboardDecoder struct {
 	decode func(io.Reader) (image.Image, error)
 }
 
-// The largest image read from the clipboard. A decoder makes the whole
-// image its header claims before it reads a pixel, so a header of a few
-// bytes could ask for gigabytes; the size is checked first. 1<<26 pixels
-// is twice an 8K screen.
-const (
-	clipboardMaxSide   = 1 << 20
-	clipboardMaxPixels = 1 << 26
-)
-
-// clipboardImageFits reports whether data, read by config, holds an image
-// no larger than the clipboard reads.
-func clipboardImageFits(config func(io.Reader) (image.Config, error), data []byte) bool {
-	cfg, err := config(bytes.NewReader(data))
-	if err != nil {
-		return false
-	}
-	w, h := int64(cfg.Width), int64(cfg.Height)
-	return w > 0 && h > 0 && w <= clipboardMaxSide && h <= clipboardMaxSide && w*h <= clipboardMaxPixels
-}
-
 // clipboardData reads the clipboard in the first of types it holds; tests
 // replace it.
 var clipboardData = ggwd.ClipboardData
@@ -101,46 +81,26 @@ func (c *x11Clipboard) ReadImage() ([]byte, bool) {
 	return nil, false
 }
 
-// clipboardImage is data, an image of type typ, as PNG, if it is one that
-// fits.
+// clipboardImage is data, an image of type typ, as PNG, if it is a whole
+// one of a size clipimage.Fits takes. A PNG is handed on as it is, without
+// what follows its end.
 func clipboardImage(data []byte, typ string) ([]byte, bool) {
 	if typ != "image/png" {
 		return toPNG(data, typ)
 	}
-	data, ok := trimPNG(data)
-	if !ok || !clipboardImageFits(png.DecodeConfig, data) {
-		return nil, false
-	}
-	return data, true
-}
-
-// trimPNG is the whole PNG stream data opens with, without what follows
-// its IEND chunk. ok is false when data holds no whole PNG stream, as when
-// it was cut short. It walks the chunks only, and reads no pixel.
-func trimPNG(data []byte) (out []byte, ok bool) {
-	const signature = "\x89PNG\r\n\x1a\n"
-	if !bytes.HasPrefix(data, []byte(signature)) {
-		return nil, false
-	}
-	for off := len(signature); off+12 <= len(data); {
-		n := int64(binary.BigEndian.Uint32(data[off:]))
-		end := int64(off) + 12 + n
-		if end > int64(len(data)) {
-			return nil, false
-		}
-		if string(data[off+4:off+8]) == "IEND" {
-			return data[:end], true
-		}
-		off = int(end)
-	}
-	return nil, false
+	return clipimage.TrimPNG(data)
 }
 
 // toPNG decodes data, an image of type typ, and encodes it as PNG, quickly
 // rather than small, as a paste waits for it.
 func toPNG(data []byte, typ string) ([]byte, bool) {
 	d, ok := clipboardDecoders[typ]
-	if !ok || !clipboardImageFits(d.config, data) {
+	if !ok {
+		return nil, false
+	}
+	// A decoder makes the whole image its header claims before it reads a
+	// pixel, so a header of a few bytes could ask for gigabytes.
+	if cfg, err := d.config(bytes.NewReader(data)); err != nil || !clipimage.Fits(cfg) {
 		return nil, false
 	}
 	img, err := d.decode(bytes.NewReader(data))

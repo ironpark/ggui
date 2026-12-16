@@ -105,27 +105,27 @@ func TestClipboardImageTooLarge(t *testing.T) {
 	if _, ok := toPNG(hugeGIF(), "image/gif"); ok {
 		t.Error("decoded a GIF of 65535x65535")
 	}
-	if !clipboardImageFits(png.DecodeConfig, resizedPNG(t, 4, 3)) {
+	if _, ok := clipboardImage(resizedPNG(t, 4, 3), "image/png"); !ok {
 		t.Error("turned away a PNG of 4x3")
 	}
 	for _, size := range [][2]uint32{{1 << 13, 1 << 14}, {1 << 21, 1}, {40000, 40000}} {
-		if clipboardImageFits(png.DecodeConfig, resizedPNG(t, size[0], size[1])) {
+		if _, ok := clipboardImage(resizedPNG(t, size[0], size[1]), "image/png"); ok {
 			t.Errorf("took a PNG of %dx%d", size[0], size[1])
 		}
 	}
 }
 
-func TestTrimPNG(t *testing.T) {
+func TestClipboardImagePNG(t *testing.T) {
 	whole := resizedPNG(t, 4, 3)
-	if out, ok := trimPNG(append(bytes.Clone(whole), "junk after IEND"...)); !ok || !bytes.Equal(out, whole) {
+	if out, ok := clipboardImage(append(bytes.Clone(whole), "junk after IEND"...), "image/png"); !ok || !bytes.Equal(out, whole) {
 		t.Errorf("did not trim what follows IEND: ok=%v, %d bytes, want %d", ok, len(out), len(whole))
 	}
 	for _, n := range []int{0, 8, 20, len(whole) - 1} {
-		if _, ok := trimPNG(whole[:n]); ok {
+		if _, ok := clipboardImage(whole[:n], "image/png"); ok {
 			t.Errorf("took a PNG cut to %d of %d bytes", n, len(whole))
 		}
 	}
-	if _, ok := trimPNG(encodeGIF(t)); ok {
+	if _, ok := clipboardImage(encodeGIF(t), "image/png"); ok {
 		t.Error("took a GIF as PNG")
 	}
 }
