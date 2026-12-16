@@ -89,7 +89,7 @@ type ScrollWidget struct {
 	barIn    ggui.Rect
 	thumbHit ggui.Rect
 	// thumbID is the thumb's HitID as last boxed: of the key, or for a
-	// scroll with none of its rect.
+	// scroll with none of where its bar is.
 	thumbID               any
 	barEnv                ggui.Env // the last layout's: the bar is styled by it, and relayout asks under it
 	thumbHovered          bool
@@ -645,17 +645,26 @@ func (h scrollThumb) CaptureDrag() bool      { return h.scroll.dragging }
 func (h scrollThumb) HitID() any {
 	s := h.scroll
 	// The ID is boxed once, not on each of the frame's calls, until the
-	// key or, for a scroll with none, the rect it is made of changes.
+	// key or, for a scroll with none, the place of its bar changes.
 	if s.id != nil {
 		if _, ok := s.thumbID.(struct{ Thumb any }); !ok {
 			s.thumbID = struct{ Thumb any }{s.id}
 		}
 		return s.thumbID
 	}
-	if id, ok := s.thumbID.(struct{ Thumb ggui.Rect }); !ok || id.Thumb != s.rect {
-		s.thumbID = struct{ Thumb ggui.Rect }{s.rect}
+	if id, ok := s.thumbID.(unkeyedThumb); !ok || id.Bar != s.barIn || id.Horizontal != s.horizontal {
+		s.thumbID = unkeyedThumb{s.barIn, s.horizontal}
 	}
 	return s.thumbID
+}
+
+// unkeyedThumb is the HitID of the thumb of a scroll with no key: where
+// its bar is, which stays put as an outer scroll moves a bar it keeps in
+// its window, and the axis, which tells apart the bars of two scrolls
+// painted in one rect.
+type unkeyedThumb struct {
+	Bar        ggui.Rect
+	Horizontal bool
 }
 
 // CaptureTouchDrag keeps a thumb drag from becoming content panning.

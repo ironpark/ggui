@@ -1149,14 +1149,14 @@ func TestScrollOffsetDetachesAndClampsLocalPosition(t *testing.T) {
 // anew, and a new one once what it is made of changes.
 func TestScrollThumbHitIDAllocatesNothing(t *testing.T) {
 	s := Scroll(EmptyBox())
-	s.rect = ggui.Rct(ggui.Pt(0, 0), ggui.Sz(10, 10))
+	s.barIn = ggui.Rct(ggui.Pt(0, 0), ggui.Sz(10, 10))
 	h := scrollThumb{s}
 	first := h.HitID()
 	if n := testing.AllocsPerRun(100, func() { _ = h.HitID() }); n != 0 {
 		t.Fatalf("the thumb's HitID allocates %v times", n)
 	}
-	s.rect = ggui.Rct(ggui.Pt(0, 0), ggui.Sz(20, 10))
-	if moved := h.HitID(); moved == first || moved != (struct{ Thumb ggui.Rect }{s.rect}) {
+	s.barIn = ggui.Rct(ggui.Pt(0, 0), ggui.Sz(20, 10))
+	if moved := h.HitID(); moved == first || moved != (unkeyedThumb{s.barIn, false}) {
 		t.Fatalf("a moved thumb's ID is %v, was %v", moved, first)
 	}
 	s.Key("k")
