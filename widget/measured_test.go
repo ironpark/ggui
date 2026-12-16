@@ -145,7 +145,7 @@ func TestMeasuredSharingAWrappedBindingSettles(t *testing.T) {
 	type wrapper struct{ ggui.Binding[ggui.Size] }
 	type labeled struct {
 		ggui.Binding[ggui.Size]
-		labels []string
+		_ []string
 	}
 	for name, size := range map[string]ggui.Binding[ggui.Size]{
 		"comparable":    wrapper{ggui.State(ggui.Size{})},
