@@ -4,6 +4,8 @@ package platform
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/gif"
@@ -71,5 +73,44 @@ func TestToPNG(t *testing.T) {
 	}
 	if _, ok := toPNG(encodeJPEG(t), "image/bmp"); ok {
 		t.Error("read a type it does not decode")
+	}
+}
+
+// hugeGIF is a GIF of a few bytes whose header claims 65535x65535 pixels,
+// which decoded would take gigabytes.
+func hugeGIF() []byte {
+	return []byte("GIF89a\xff\xff\xff\xff\x80\x00\x00" + // header, screen
+		"\x00\x00\x00\xff\xff\xff" + // a color table of 2
+		",\x00\x00\x00\x00\xff\xff\xff\xff\x00" + // a frame filling the screen
+		"\x02\x02\x44\x01\x00;")
+}
+
+// resizedPNG is a PNG of the test image with the size in its header
+// changed to w by h.
+func resizedPNG(t *testing.T, w, h uint32) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, testImage()); err != nil {
+		t.Fatal(err)
+	}
+	b := buf.Bytes()
+	// The IHDR chunk follows the 8-byte signature: length, type, data, CRC.
+	binary.BigEndian.PutUint32(b[16:], w)
+	binary.BigEndian.PutUint32(b[20:], h)
+	binary.BigEndian.PutUint32(b[29:], crc32.ChecksumIEEE(b[12:29]))
+	return b
+}
+
+func TestClipboardImageTooLarge(t *testing.T) {
+	if _, ok := toPNG(hugeGIF(), "image/gif"); ok {
+		t.Error("decoded a GIF of 65535x65535")
+	}
+	if !clipboardImageFits(png.DecodeConfig, resizedPNG(t, 4, 3)) {
+		t.Error("turned away a PNG of 4x3")
+	}
+	for _, size := range [][2]uint32{{1 << 13, 1 << 14}, {1 << 21, 1}, {40000, 40000}} {
+		if clipboardImageFits(png.DecodeConfig, resizedPNG(t, size[0], size[1])) {
+			t.Errorf("took a PNG of %dx%d", size[0], size[1])
+		}
 	}
 }
