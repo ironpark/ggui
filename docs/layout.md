@@ -163,6 +163,19 @@ Column, `Wrap` or `Each` treats it as `AlignStart`.
 widget.Row(ui.Title("Inbox"), ui.Caption("12 unread")).Gap(8).Align(widget.AlignBaseline)
 ```
 
+A child with no size of its own across the flow, a `ggui.Filler` such as
+`ui.Divider().Vertical()` in a Row, is stretched whatever the alignment: it is
+as tall as the other children make the row, and does not make the row any
+taller. A toolbar's separator needs no fixed height:
+
+```go
+widget.Column(
+    widget.Row(open, ui.Divider().Vertical(), save, widget.Spacer(), help),
+    ui.Divider(),
+    widget.Expanded(widget.Scroll(content)),
+).Stretch()
+```
+
 ```go
 widget.Row(widget.Text("Title"), widget.Spacer(), widget.Text("3 items")) // centered on its height
 widget.Column(widget.Text("a"), widget.Text("b")).Stretch() // Align(widget.AlignStretch)
