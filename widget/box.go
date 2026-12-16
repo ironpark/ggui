@@ -136,19 +136,27 @@ func (b *BoxWidget) GGUISlotScope(widgetseal.Token) *ggui.SlotScope {
 
 // GGUIFills tells a Row or Column a box fills what its child fills, so
 // that Padding(Divider(), ...) is as long as a bare divider is, but for an
-// axis it has its own Width or Height on.
+// axis it sets its own Width, Height or a minimum on.
 func (b *BoxWidget) GGUIFills(token widgetseal.Token, env ggui.Env) ggui.Axes {
-	if b.child == nil {
+	own := b.ownAxes()
+	if b.child == nil || own == ggui.AxisBoth {
 		return ggui.AxisNone
 	}
-	axes := ggui.InternalFillsIn(b.child, env, token)
-	if b.widthSet {
-		axes &^= ggui.AxisX
+	return ggui.InternalFillsIn(b.child, env, token) &^ own
+}
+
+// ownAxes are the axes the box sets a size on: a Width or Height, or a
+// minimum above zero.
+func (b *BoxWidget) ownAxes() ggui.Axes {
+	var own ggui.Axes
+	ex := b.extra
+	if b.widthSet || ex != nil && ex.minW.Value() > 0 {
+		own |= ggui.AxisX
 	}
-	if b.heightSet {
-		axes &^= ggui.AxisY
+	if b.heightSet || ex != nil && ex.minH.Value() > 0 {
+		own |= ggui.AxisY
 	}
-	return axes
+	return own
 }
 
 func (b *BoxWidget) hasExplicitCap() bool {

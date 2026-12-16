@@ -134,6 +134,37 @@ func TestBoxedVerticalDividerKeepsItsHeight(t *testing.T) {
 	}
 }
 
+// A divider in a box with a minimum height keeps that minimum: the box sets
+// its own size there, so it is not stretched to its siblings, nor shrunk to
+// nothing when alone. Without a maximum it takes what it is offered, as a
+// bare divider does outside a flow.
+func TestDividerBoxKeepsItsMinHeight(t *testing.T) {
+	t.Parallel()
+	for _, capped := range []bool{true, false} {
+		for _, alone := range []bool{false, true} {
+			rule := ggui.State(ggui.Size{})
+			p := ggui.ProbeBuilder(func() ggui.Widget {
+				box := widget.Box(ui.Divider().Vertical()).MinHeight(60)
+				if capped {
+					box = box.MaxHeight(60)
+				}
+				boxed := widget.Measured(box, rule)
+				row := widget.Row(widget.Text("a"), boxed, widget.Text("b"))
+				if alone {
+					row = widget.Row(boxed)
+				}
+				return widget.Column(row, widget.Expanded(widget.Text("content"))).Stretch()
+			}, ggui.Sz(400, 300))
+			p.Frame()
+			got := p.Read(rule).H
+			if capped && got != 60 || !capped && got < 60 {
+				t.Errorf("capped %v, alone %v: boxed divider is %v tall, want at least its minimum 60", capped, alone, got)
+			}
+			p.Close()
+		}
+	}
+}
+
 // An Expanded horizontal divider in a row takes the width the others leave
 // and does not make the row taller.
 func TestExpandedDividerInARow(t *testing.T) {
