@@ -170,6 +170,8 @@ type Build struct {
 // Binary names a companion Go main package built alongside the main
 // application and bundled into desktop packages.
 type Binary struct {
+	// MacOSEntitlements names the macOS entitlement plist for this executable only.
+	MacOSEntitlements string `toml:"macos_entitlements"`
 	// Name is the executable's base name (without .exe). Empty uses the
 	// last segment of Package.
 	Name string `toml:"name"`

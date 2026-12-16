@@ -438,7 +438,7 @@ func TestSignBundleNested(t *testing.T) {
 	os.MkdirAll(filepath.Join(c, "Frameworks"), 0o755)
 	fat, _ := Fat(program(t, "arm64"), program(t, "amd64"))
 	os.WriteFile(filepath.Join(c, "Frameworks", "libhello.dylib"), fat, 0o755)
-	if err := SignBundle(app, nil); err != nil {
+	if err := SignBundleWithHelpers(app, nil, map[string][]byte{"MacOS/helper": []byte(entitlementsPlist)}); err != nil {
 		t.Fatal(err)
 	}
 	seal, _ := os.ReadFile(filepath.Join(c, "_CodeSignature", "CodeResources"))
@@ -447,7 +447,11 @@ func TestSignBundleNested(t *testing.T) {
 	for name, id := range map[string]string{"MacOS/helper": "helper-", "Frameworks/libhello.dylib": "libhello-"} {
 		data, _ := os.ReadFile(filepath.Join(c, filepath.FromSlash(name)))
 		uuid := programUUID(data)
-		check(t, data, id+hex.EncodeToString(append([]byte("UUID"), uuid...)), map[int][]byte{})
+		special := map[int][]byte{}
+		if name == "MacOS/helper" {
+			special[5] = []byte(entitlementsPlist)
+		}
+		check(t, data, id+hex.EncodeToString(append([]byte("UUID"), uuid...)), special)
 		hashes, err := cdHashes(data)
 		if err != nil {
 			t.Fatal(err)

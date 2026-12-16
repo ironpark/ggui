@@ -74,6 +74,19 @@ func (b *Builder) signing() (s macos.Signing, notarize bool, err error) {
 		Entitlements: b.Proj.Path(m.Entitlements),
 		PKGIdentity:  pkgIdentity,
 	}
+	for _, bin := range b.Proj.Config.Build.Binaries {
+		if bin.MacOSEntitlements == "" {
+			continue
+		}
+		data, err := os.ReadFile(b.Proj.Path(bin.MacOSEntitlements))
+		if err != nil {
+			return s, false, fmt.Errorf("reading entitlements for %s: %w", bin.EffectiveName(), err)
+		}
+		if s.HelperEntitlements == nil {
+			s.HelperEntitlements = make(map[string][]byte)
+		}
+		s.HelperEntitlements["MacOS/"+bin.EffectiveName()] = data
+	}
 	if s.Identity == "" {
 		return s, false, errors.New(`--identity must name an identity, or "-" to sign ad hoc`)
 	}

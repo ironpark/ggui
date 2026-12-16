@@ -99,6 +99,12 @@ func match(rules []rule, name string) (rule, bool) {
 // Nested bundles, such as frameworks or helper apps, are not signed: a
 // bundle holding one is refused.
 func SignBundle(app string, entitlements []byte) error {
+	return SignBundleWithHelpers(app, entitlements, nil)
+}
+
+// SignBundleWithHelpers signs nested executables with individual entitlements
+// keyed by slash-separated paths relative to Contents.
+func SignBundleWithHelpers(app string, entitlements []byte, helpers map[string][]byte) error {
 	contents := filepath.Join(app, "Contents")
 	info, err := os.ReadFile(filepath.Join(contents, "Info.plist"))
 	if err != nil {
@@ -115,7 +121,7 @@ func SignBundle(app string, entitlements []byte) error {
 	}
 	main := path.Join("MacOS", exe)
 
-	seal, err := sealResources(contents, main)
+	seal, err := sealResources(contents, main, helpers)
 	if err != nil {
 		return fmt.Errorf("%s: %w", app, err)
 	}
@@ -141,9 +147,9 @@ var bundleExts = []string{".app", ".framework", ".bundle", ".plugin", ".xpc", ".
 // sealResources signs the nested code in contents and returns the seal
 // of the bundle's files, CodeResources, leaving out main, the main
 // program.
-func sealResources(contents, main string) ([]byte, error) {
+func sealResources(contents, main string, helpers map[string][]byte) ([]byte, error) {
 	s := &resourceSeal{
-		contents: contents, main: main,
+		contents: contents, main: main, helpers: helpers,
 		v1: compileRules(rules), v2: compileRules(rules2),
 		files: map[string]any{}, files2: map[string]any{},
 	}
@@ -156,6 +162,7 @@ func sealResources(contents, main string) ([]byte, error) {
 // resourceSeal is the seal sealResources gathers as it walks contents:
 // files under rules, for macOS before 10.9, and files2 under rules2.
 type resourceSeal struct {
+	helpers        map[string][]byte
 	contents, main string
 	v1, v2         []rule
 	files, files2  map[string]any
@@ -222,7 +229,7 @@ func (s *resourceSeal) sealEntry(p, name string, e fs.DirEntry) error {
 // hashes under the rules that keep it.
 func (s *resourceSeal) sealFile(p, name string, r2 rule) error {
 	if r2.nested && !r2.omit {
-		nested, err := signNested(p)
+		nested, err := signNested(p, s.helpers[name])
 		if err != nil {
 			return fmt.Errorf("signing Contents/%s: %w", name, err)
 		}
@@ -258,7 +265,7 @@ func withOptional(d map[string]any, optional bool) map[string]any {
 // and returns its entry in the seal: its CDHash and the requirement that
 // it be the code with that hash, or for a universal program, any of its
 // slices' hashes, the arm64 one first.
-func signNested(p string) (map[string]any, error) {
+func signNested(p string, ents []byte) (map[string]any, error) {
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return nil, err
@@ -266,7 +273,7 @@ func signNested(p string) (map[string]any, error) {
 	if !IsMachO(data) {
 		return nil, errors.New("is in a place for code but is not a program; codesign refuses it too: move it to Contents/Resources")
 	}
-	signed, err := Sign(data, Options{Identifier: nestedIdentifier(filepath.Base(p), data)})
+	signed, err := Sign(data, Options{Identifier: nestedIdentifier(filepath.Base(p), data), Entitlements: ents})
 	if err != nil {
 		return nil, err
 	}
