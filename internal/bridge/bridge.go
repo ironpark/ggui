@@ -25,6 +25,13 @@ import "sync/atomic"
 // measurement made in them may no longer hold.
 var TextEngineStyle any
 
+// CanvasSpace is a func(*ggui.Canvas) any: the coordinate space the canvas
+// paints in, nil for the window's and one value for each Transform or
+// shape clip painting into it, so that two widgets can tell whether the
+// Rects they were painted in can be compared. Package ggui sets it; its
+// type names a root type, so it is typed by its user, package widget.
+var CanvasSpace any
+
 // RecordEnv is the environment variable ggui record starts an app with, to
 // have it draw a tour registered with package record rather than open its
 // windows. Its value is a request that package record reads.

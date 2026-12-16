@@ -186,3 +186,15 @@ func TestAScrollAcrossAnotherUnderATransformKeepsItsOwnEdge(t *testing.T) {
 		t.Errorf("under a Transform the bar is kept in %v, want the scroll's own %v", inner.barIn, inner.rect)
 	}
 }
+
+// A Transform around both leaves the two in one space, and the bar is
+// kept in the outer window as without it.
+func TestAScrollAcrossAnotherUnderATransformAroundBoth(t *testing.T) {
+	inner := Scroll(Box(EmptyBox()).Size(2000, 5000)).Horizontal()
+	p := ggui.NewProbe(Transform(Scroll(inner)).Translate(1, 0), ggui.Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+	if got := inner.thumbHit; got.Origin.Y+got.Size.H != 300 {
+		t.Errorf("the thumb is at %v, want it along the bottom of the window", got)
+	}
+}

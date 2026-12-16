@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"github.com/ironpark/ggui/internal/bridge"
 	"image"
 	"image/color"
 	"math"
@@ -471,6 +472,18 @@ func (s *paintSpace) window(r Rect, full bool) Rect {
 	}
 	return r
 }
+
+// canvasSpace is what package widget reaches through bridge.CanvasSpace:
+// c's space, or nil in the window's. A space is entered anew each paint,
+// so two widgets painted in one frame compare theirs.
+func canvasSpace(c *Canvas) any {
+	if c == nil || c.space == nil {
+		return nil
+	}
+	return c.space
+}
+
+func init() { bridge.CanvasSpace = canvasSpace }
 
 // toWindow returns the window Rect that holds the Rect r in c's space.
 func (c *Canvas) toWindow(r Rect) Rect {

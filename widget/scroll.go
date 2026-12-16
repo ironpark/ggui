@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
+	"github.com/ironpark/ggui/internal/bridge"
 	"github.com/ironpark/ggui/internal/kinetics"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
@@ -79,9 +80,9 @@ type ScrollWidget struct {
 	laidAt      float64   // the offset the child was last laid out for
 	anchorShift float64   // how far the child asked, as it laid out, to move to keep what is in view
 	rect        ggui.Rect // where the window was last painted
-	// inWindow says that rect is in window coordinates, which it is but
-	// under a Transform or a shape clip.
-	inWindow bool
+	// space is the coordinate space rect is in, nil for the window's; see
+	// bridge.CanvasSpace.
+	space any
 	// across is the Scroll of the other axis this one pans its content
 	// inside, and barIn the part of rect the bar is kept in: what that
 	// Scroll shows of it. See barWindow.
@@ -467,7 +468,7 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		s.relayout()
 	}
 	s.rect = r
-	_, s.inWindow = dst.WindowRect(r)
+	s.space = canvasSpace(dst)
 	paintBoundary(&s.hold, dst, r)
 	// A move made as the content was laid out asks for the next layout,
 	// which is contained as the move was; see contain.
@@ -514,13 +515,11 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 //
 // A scroll that fits across the outer window, a strip of cards in a page,
 // keeps its bar on its own edge, and so does one with a Gutter, whose lane
-// is at that edge. Under a Transform or a shape clip, where the two rects
-// cannot be told to be in the same coordinates, the bar stays at r's edge.
+// is at that edge. With a Transform or a shape clip between the two, the
+// rects are in different coordinates and the bar stays at r's edge; one
+// around both leaves them comparable.
 func (s *ScrollWidget) barWindow(dst *ggui.Canvas, r ggui.Rect) ggui.Rect {
-	if s.across == nil || !s.across.inWindow {
-		return r
-	}
-	if _, ok := dst.WindowRect(r); !ok {
+	if s.across == nil || s.across.space != canvasSpace(dst) {
 		return r
 	}
 	w := s.across.rect
@@ -1076,4 +1075,9 @@ func ScrollWindowOf(env ggui.Env) (r ggui.Rect, ok bool) {
 func scrollPortOf(env ggui.Env) *ScrollWidget {
 	s, _ := env.Get(scrollPortKey)
 	return s
+}
+
+// canvasSpace is the coordinate space dst paints in, nil for the window's.
+func canvasSpace(dst *ggui.Canvas) any {
+	return bridge.CanvasSpace.(func(*ggui.Canvas) any)(dst)
 }
