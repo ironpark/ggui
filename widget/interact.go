@@ -99,6 +99,8 @@ func (p *PointerWidget) OnHover(fn func(bool)) *PointerWidget {
 }
 
 // OnScroll fires with the wheel delta when the wheel moves over the child.
+// A vertical scroll with Shift alone held arrives turned, in X; see
+// ggui.PointerEvent.Mods.
 func (p *PointerWidget) OnScroll(fn func(delta ggui.Point)) *PointerWidget { p.onScroll = fn; return p }
 
 // OnDrop fires when files are dropped onto the child from the desktop,

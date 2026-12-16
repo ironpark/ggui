@@ -1048,7 +1048,8 @@ func (p *Probe) ScrollWith(pos, delta Point, mods Mods) {
 }
 
 // ScrollPixels scrolls by delta logical pixels over pos with mods held, as a
-// trackpad's precise scroll does.
+// trackpad's precise scroll does. It has no ScrollPhase, so with Shift alone
+// held a vertical delta arrives in X, as a wheel's does.
 func (p *Probe) ScrollPixels(pos, delta Point, mods Mods) {
 	p.dispatch(frameInput{pos: pos, wheelPx: turnSideways(delta, mods, ScrollPhaseNone), mods: mods})
 }

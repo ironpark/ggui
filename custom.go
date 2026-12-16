@@ -25,14 +25,17 @@ type ScrollEvent struct {
 	// pc.Rect().Origin kept from Paint is the point in the node, with no
 	// scroll offset to adjust for. A touch pan, and the fling after it,
 	// report where the pan started rather than where the finger is.
-	Pos      Point
+	Pos Point
+	// Delta and Scroll are turned for Shift+wheel as PointerEvent's are:
+	// a vertical scroll with Shift alone held arrives in X. See
+	// PointerEvent.Mods.
 	Delta    Point       // scroll distance in logical pixels (from PointerEvent.ScrollBy)
-	Scroll   Point       // raw wheel notches or pixel delta
+	Scroll   Point       // wheel notches or pixel delta
 	Pixels   bool        // true for trackpad/touch precise pixel scrolling
 	Momentum bool        // true during inertial scrolling
 	Step     bool        // true for stepped wheel notches
 	Phase    ScrollPhase // gesture phase when reported by the platform
-	Mods     Mods        // modifiers held during the scroll; Shift+wheel arrives in X, see PointerEvent.Mods
+	Mods     Mods        // modifiers held during the scroll
 }
 
 // Handlers is a single-record event and accessibility registration passed once

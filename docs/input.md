@@ -109,16 +109,26 @@ stopping end the latch. A wheel's notches, a touch's pan and a scroll on a
 platform that reports no phases are not latched: a view at its end passes
 them to the view around it, as before.
 
-A mouse wheel turned with Shift held scrolls sideways, as on Windows and
-Linux and in a browser: input turns a vertical scroll made with Shift, and
-no other modifier, into a horizontal one, down scrolling right, so a
-`.Horizontal()` scroll moves under it and a vertical list it is over passes
-it to the horizontal scroll around. Handlers, a custom node's `Scroll`
-included, see the turned delta with `Mods.Shift` still set. A scroll that
-already moves sideways, as macOS and browsers send Shift+wheel, is not
-turned back, and neither is a trackpad's gesture, which moves sideways by
-itself, nor a scroll with Ctrl, Alt or Meta held, for a zoom of the app's
-own.
+A mouse wheel turned with Shift held scrolls sideways. Input turns a
+vertical scroll made with Shift, and no other modifier, into a horizontal
+one, down scrolling right. It turns each scroll the platform sends on its
+own. A `.Horizontal()` scroll moves under it. A vertical list passes it to
+the horizontal scroll around it. With nothing horizontal around, nothing
+scrolls, as on macOS.
+
+A `PointerEvent` and a custom node's `ScrollEvent` carry the turned
+delta, in X, with `Mods.Shift` still set. `widget.Pointer(...).OnScroll`
+gets the turned delta too, with no modifiers. A handler that gives
+Shift+wheel a meaning of its own reads it from X when Shift is set, as
+macOS also sends it.
+
+Some scrolls are left as they are. A scroll with a horizontal part is not
+turned back: macOS, and some browsers, turn Shift+wheel themselves. A
+scroll the platform reports as part of a trackpad's gesture, with a
+`ScrollPhase` (macOS, and Wayland), is not turned. Elsewhere a trackpad's
+scroll has no phase and turns like a wheel's: on Windows, under X11, and
+in a browser, a Mac's trackpad included. A scroll with Ctrl, Alt or Meta
+held beside Shift is not turned, for a zoom of the app's own.
 
 A content larger than its window both ways, a page zoomed in or a canvas,
 is panned by a horizontal `Scroll` inside a vertical one:

@@ -45,10 +45,14 @@ type PointerEvent struct {
 	// Mods are the modifiers held, for a press, release, tap or wheel: a
 	// Shift-click that extends a selection, a ⌘-click that toggles one.
 	//
-	// A wheel turned with Shift held, and no other modifier, scrolls
-	// sideways on every platform: its Scroll arrives in X, with Shift
-	// still set here. A trackpad's gesture, which has a ScrollPhase, and a
-	// scroll that moves sideways already arrive as they came.
+	// A vertical scroll made with Shift held, and no other modifier,
+	// arrives horizontal: its Scroll is in X, and Shift is still set here.
+	// A scroll with a horizontal part arrives as it came. So does one the
+	// platform reports as part of a trackpad's gesture, with a ScrollPhase
+	// (macOS, and Wayland); elsewhere a trackpad's scroll has no phase and
+	// turns like a wheel's. A handler that gives Shift+wheel a meaning of
+	// its own reads the delta from Scroll.X when Shift is set, as macOS
+	// also sends it.
 	Mods Mods
 	// Inner is set on a PointerMove or PointerEnter that reaches a region
 	// because the pointer is over a region painted inside it, which claimed
