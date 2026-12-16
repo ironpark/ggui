@@ -75,3 +75,33 @@ func TestAfterLayoutKeepsTheScopeWhileItCommits(t *testing.T) {
 		t.Fatalf("the scope %p was let go while it committed: %p during, %p after", before, during, after)
 	}
 }
+
+// A commit that panics, a setter that fails, recovered by the caller of
+// the layout: the commits after it are dropped, and the scope is let go
+// as after any layout, rather than held as if it still committed.
+func TestAfterLayoutLetsTheScopeGoAfterACommitPanics(t *testing.T) {
+	ran := false
+	func() {
+		defer func() { _ = recover() }()
+		leave := EnterLayout()
+		AfterLayout("a", func() { panic("a setter failed") })
+		AfterLayout("b", func() { ran = true })
+		leave()
+	}()
+	if ran {
+		t.Error("a commit after the one that panicked ran")
+	}
+	if s := peekScope(goroutineID()); s != nil {
+		t.Fatalf("the scope is still the goroutine's after the layout ended: committing %v, %d held", s.committing, len(s.afterLayout))
+	}
+	// The next layout commits as ever.
+	leave := EnterLayout()
+	AfterLayout("c", func() { ran = true })
+	leave()
+	if !ran {
+		t.Error("the next layout's commit did not run")
+	}
+	if s := peekScope(goroutineID()); s != nil {
+		t.Errorf("the scope is still the goroutine's after the next layout: committing %v", s.committing)
+	}
+}

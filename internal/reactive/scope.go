@@ -561,11 +561,14 @@ func leaveLayout() {
 // ends runs what AfterLayout held.
 func (s *Scope) leaveLayoutDepth() {
 	s.layoutDepth--
-	if s.layoutDepth == 0 {
-		layoutCount.Add(-1)
-		s.commitLayout()
+	if s.layoutDepth != 0 {
+		maybeEvictScope(s)
+		return
 	}
-	maybeEvictScope(s)
+	layoutCount.Add(-1)
+	// Let go as well when a commit panics and the caller recovers.
+	defer maybeEvictScope(s)
+	s.commitLayout()
 }
 
 // layoutCommit is a write AfterLayout holds until the layout ends.
@@ -617,15 +620,20 @@ func (s *Scope) commitLayout() {
 	s.committing = true
 	pending := s.afterLayout
 	s.afterLayout = nil
+	// A commit that panics drops the ones after it, and the rest are
+	// cleared as the panic passes, so that the scope can be let go.
+	defer func() {
+		clear(pending)
+		if s.afterLayout == nil {
+			s.afterLayout = pending[:0] // kept, so that the next layout allocates nothing
+		}
+		s.committing = held
+	}()
 	for i := range pending {
 		commit := pending[i].commit
 		pending[i] = layoutCommit{}
 		commit()
 	}
-	if s.afterLayout == nil {
-		s.afterLayout = pending[:0] // kept, so that the next layout allocates nothing
-	}
-	s.committing = held
 }
 
 // LeaveLayout undoes EnterLayout, for a caller that does not keep the
