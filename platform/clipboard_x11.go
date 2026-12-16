@@ -4,11 +4,13 @@ package platform
 
 import (
 	"bytes"
+	"encoding/binary"
 	"image"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"io"
+	"slices"
 
 	"github.com/ironpark/ggwd"
 )
@@ -77,19 +79,61 @@ func clipboardImageFits(config func(io.Reader) (image.Config, error), data []byt
 	return w > 0 && h > 0 && w <= clipboardMaxSide && h <= clipboardMaxSide && w*h <= clipboardMaxPixels
 }
 
-// ReadImage implements ImageClipboard.
+// clipboardData reads the clipboard in the first of types it holds; tests
+// replace it.
+var clipboardData = ggwd.ClipboardData
+
+// ReadImage implements ImageClipboard. When what the clipboard holds in one
+// type is no image it can read, it tries the types after it.
 func (c *x11Clipboard) ReadImage() ([]byte, bool) {
-	data, typ, err := ggwd.ClipboardData(clipboardImageTypes...)
-	if err != nil || len(data) == 0 {
-		return nil, false
-	}
-	if typ == "image/png" {
-		if !clipboardImageFits(png.DecodeConfig, data) {
+	types := clipboardImageTypes
+	for len(types) > 0 {
+		data, typ, err := clipboardData(types...)
+		i := slices.Index(types, typ)
+		if err != nil || i < 0 {
 			return nil, false
 		}
-		return data, true
+		if out, ok := clipboardImage(data, typ); ok {
+			return out, true
+		}
+		types = types[i+1:]
 	}
-	return toPNG(data, typ)
+	return nil, false
+}
+
+// clipboardImage is data, an image of type typ, as PNG, if it is one that
+// fits.
+func clipboardImage(data []byte, typ string) ([]byte, bool) {
+	if typ != "image/png" {
+		return toPNG(data, typ)
+	}
+	data, ok := trimPNG(data)
+	if !ok || !clipboardImageFits(png.DecodeConfig, data) {
+		return nil, false
+	}
+	return data, true
+}
+
+// trimPNG is the whole PNG stream data opens with, without what follows
+// its IEND chunk. ok is false when data holds no whole PNG stream, as when
+// it was cut short. It walks the chunks only, and reads no pixel.
+func trimPNG(data []byte) (out []byte, ok bool) {
+	const signature = "\x89PNG\r\n\x1a\n"
+	if !bytes.HasPrefix(data, []byte(signature)) {
+		return nil, false
+	}
+	for off := len(signature); off+12 <= len(data); {
+		n := int64(binary.BigEndian.Uint32(data[off:]))
+		end := int64(off) + 12 + n
+		if end > int64(len(data)) {
+			return nil, false
+		}
+		if string(data[off+4:off+8]) == "IEND" {
+			return data[:end], true
+		}
+		off = int(end)
+	}
+	return nil, false
 }
 
 // toPNG decodes data, an image of type typ, and encodes it as PNG, quickly

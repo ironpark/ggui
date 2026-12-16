@@ -114,3 +114,64 @@ func TestClipboardImageTooLarge(t *testing.T) {
 		}
 	}
 }
+
+func TestTrimPNG(t *testing.T) {
+	whole := resizedPNG(t, 4, 3)
+	if out, ok := trimPNG(append(bytes.Clone(whole), "junk after IEND"...)); !ok || !bytes.Equal(out, whole) {
+		t.Errorf("did not trim what follows IEND: ok=%v, %d bytes, want %d", ok, len(out), len(whole))
+	}
+	for _, n := range []int{0, 8, 20, len(whole) - 1} {
+		if _, ok := trimPNG(whole[:n]); ok {
+			t.Errorf("took a PNG cut to %d of %d bytes", n, len(whole))
+		}
+	}
+	if _, ok := trimPNG(encodeGIF(t)); ok {
+		t.Error("took a GIF as PNG")
+	}
+}
+
+// fakeClipboard is the clipboard holding offers, keyed by MIME type, as
+// clipboardData reads it.
+func fakeClipboard(t *testing.T, offers map[string][]byte) {
+	t.Helper()
+	old := clipboardData
+	t.Cleanup(func() { clipboardData = old })
+	clipboardData = func(types ...string) ([]byte, string, error) {
+		for _, typ := range types {
+			if data, ok := offers[typ]; ok {
+				return data, typ, nil
+			}
+		}
+		return nil, "", nil
+	}
+}
+
+func TestReadImage(t *testing.T) {
+	whole := resizedPNG(t, 4, 3)
+	c := &x11Clipboard{}
+
+	fakeClipboard(t, map[string][]byte{"image/png": whole, "image/jpeg": encodeJPEG(t)})
+	if out, ok := c.ReadImage(); !ok || !bytes.Equal(out, whole) {
+		t.Errorf("did not give the PNG as it is: ok=%v", ok)
+	}
+
+	// A PNG cut short gives way to the JPEG offered with it.
+	fakeClipboard(t, map[string][]byte{"image/png": whole[:len(whole)-4], "image/jpeg": encodeJPEG(t)})
+	out, ok := c.ReadImage()
+	wantPNG(t, out, ok)
+	if bytes.Equal(out, whole[:len(whole)-4]) {
+		t.Error("gave the PNG cut short")
+	}
+
+	for name, offers := range map[string]map[string][]byte{
+		"cut PNG only":  {"image/png": whole[:len(whole)-4]},
+		"empty PNG":     {"image/png": nil},
+		"huge GIF only": {"image/gif": hugeGIF()},
+		"text only":     {"text/plain": []byte("text")},
+	} {
+		fakeClipboard(t, offers)
+		if _, ok := c.ReadImage(); ok {
+			t.Errorf("%s: gave an image", name)
+		}
+	}
+}
