@@ -90,6 +90,11 @@ Implement `Layout(*ggui.Layout, ggui.Constraints) ggui.Size` and
 for children, `lc.Measure` and `lc.Place` during layout, then `pc.Child`
 during paint. Keep these context handles within their callbacks.
 
+`PointerEvent.Pos` and `ScrollEvent.Pos` are where the node painted:
+window coordinates, unless under a `Transform`, not relative to the node.
+An enclosing `Scroll`'s offset is already in them. For a point in the node,
+keep `pc.Rect().Origin` in `Paint` and subtract it from `Pos`.
+
 ### Layout and painting
 
 Return a size within the supplied constraints. Use `lc.Env()` during layout
