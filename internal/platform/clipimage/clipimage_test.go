@@ -350,3 +350,23 @@ func FuzzTrimPNG(f *testing.F) {
 		}
 	})
 }
+
+func TestFits(t *testing.T) {
+	for _, c := range []struct {
+		w, h int
+		want bool
+	}{
+		{1, 1, true},
+		{7680, 4320, true},
+		{1 << 13, 1 << 13, true},
+		{1 << 13, 1<<13 + 1, false},
+		{maxSide + 1, 1, false},
+		{0, 10, false},
+		{-1, 10, false},
+		{65535, 65535, false},
+	} {
+		if got := Fits(image.Config{Width: c.w, Height: c.h}); got != c.want {
+			t.Errorf("Fits(%dx%d) = %v, want %v", c.w, c.h, got, c.want)
+		}
+	}
+}
