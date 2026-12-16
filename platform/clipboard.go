@@ -19,7 +19,8 @@ type Clipboard interface {
 func NativeClipboard() Clipboard { return nativeClipboard() }
 
 // ImageClipboard is a Clipboard that can also hold an image, as a
-// screenshot taken to the clipboard leaves one. The macOS clipboard is one.
+// screenshot taken to the clipboard leaves one. The macOS and Windows
+// clipboards are.
 type ImageClipboard interface {
 	Clipboard
 	// ReadImage is the clipboard's image, encoded as PNG, if it holds one.
