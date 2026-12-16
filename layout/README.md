@@ -53,7 +53,9 @@ the space the rigid children left rather than from its max-content size.
 - Flow measures rigid children first, then weighted children. Every child is
   measured once, except under `AlignStretch` with an unbounded cross axis:
   then a child smaller across than the biggest is measured again, tight
-  across at the biggest one's size, like CSS `align-items: stretch`. It initially reserves gaps for every child and adjusts the gap
+  across at the biggest one's size, like CSS `align-items: stretch`. An
+  `Item` with `Stretch` is measured hugging across first and again tight
+  across at the flow's size, like CSS `align-self: stretch`. It initially reserves gaps for every child and adjusts the gap
   count after measuring rigid children, matching ggui's existing behavior.
 - Wrap, Stack, Box, and Align measure each child once. Grid measures each child
   twice when width is unbounded: natural width first, then tight cell width.

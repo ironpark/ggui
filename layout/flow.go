@@ -115,12 +115,63 @@ func (s *Scratch) Flow(c Constraints, f FlowStyle, items []Item, measure Measure
 		b.crossMin = b.crossMax
 		b.crossHug = AxisNone
 	}
-	space := s.measureRigid(f, items, measure, b)
-	s.measureFlexible(f, items, measure, space, b)
+	first := measure
+	stretching := slices.ContainsFunc(items, func(item Item) bool { return item.Stretch })
+	if stretching {
+		// A child that stretches hugs across at first, so that only the
+		// others decide how big across the flow is.
+		cross := AxisBoth &^ f.Axis.HugAxis()
+		first = func(i int, c Constraints) Measurement {
+			if items[i].Stretch {
+				c = c.Hugging(cross)
+			}
+			return measure(i, c)
+		}
+	}
+	space := s.measureRigid(f, items, first, b)
+	s.measureFlexible(f, items, first, space, b)
 	if f.Align == AlignStretch && (math.IsInf(b.crossMax, 1) || crossHug) {
 		s.stretchUnbounded(f, items, space, b, f.cross(Size{W: c.MinW, H: c.MinH}), measure)
 	}
-	return s.place(f, c, b, space)
+	if stretching && f.Align != AlignStretch {
+		s.stretchItems(f, c, items, space, b, measure)
+	}
+	return s.place(f, c, items, b, space)
+}
+
+// stretchItems measures each present child with Item.Stretch again, tight
+// across at the size the flow takes, keeping the main-axis bounds it was
+// measured with. Under AlignStretch the flow does that for every child.
+func (s *Scratch) stretchItems(f FlowStyle, c Constraints, items []Item, space flowSpace, b flowBounds, measure MeasureFunc) {
+	total, _ := s.crossExtent(f, items, b)
+	cross := f.cross(c.Constrain(f.size(0, total)))
+	for i, item := range items {
+		if !item.Stretch || s.measured[i].Absent {
+			continue
+		}
+		mb := s.mainBounds[i]
+		childC := f.constraints(mb[0], mb[1], cross, cross)
+		if !(item.weight() > 0 && space.flexible && !b.mainHug && !item.Loose) {
+			childC = childC.Hugging(f.Axis.HugAxis())
+		}
+		s.measured[i] = measure(i, childC)
+	}
+}
+
+// crossExtent is how big across the flow is for its measured children,
+// before its constraints have a say, and under AlignBaseline how far the
+// shared baseline is below its top.
+func (s *Scratch) crossExtent(f FlowStyle, items []Item, b flowBounds) (total, above float64) {
+	_, crossUsed := s.extent(f, 0)
+	if f.Axis == Horizontal && f.Align == AlignBaseline {
+		var below float64
+		above, below = s.baselineExtents(items)
+		crossUsed = above + below
+	}
+	if b.crossHug == AxisNone {
+		return f.stretched(b.crossMax, crossUsed), above
+	}
+	return crossUsed, above
 }
 
 func sanitizeNonNegFinite(v float64) float64 {
@@ -357,22 +408,13 @@ func (s *Scratch) measureFlexible(f FlowStyle, items []Item, measure MeasureFunc
 }
 
 // place positions the measured children and returns the result.
-func (s *Scratch) place(f FlowStyle, c Constraints, b flowBounds, space flowSpace) Result {
-	content, crossUsed := s.extent(f, space.gaps)
+func (s *Scratch) place(f FlowStyle, c Constraints, items []Item, b flowBounds, space flowSpace) Result {
+	content, _ := s.extent(f, space.gaps)
 	baseline := f.Axis == Horizontal && f.Align == AlignBaseline
-	above := 0.0
-	if baseline {
-		var below float64
-		above, below = s.baselineExtents()
-		crossUsed = above + below
-	}
+	crossTotal, above := s.crossExtent(f, items, b)
 	mainTotal := content
 	if !b.mainHug && (space.totalFlex > 0 || f.Justify != JustifyStart) {
 		mainTotal = bounded(b.mainMax, content)
-	}
-	crossTotal := crossUsed
-	if b.crossHug == AxisNone {
-		crossTotal = f.stretched(b.crossMax, crossUsed)
 	}
 	size := c.Constrain(f.size(mainTotal, crossTotal))
 	lead, between := s.leading(f, size, content, space)
@@ -380,7 +422,7 @@ func (s *Scratch) place(f FlowStyle, c Constraints, b flowBounds, space flowSpac
 	for i, m := range s.measured {
 		mSize := Size{W: sanitizeNonNegFinite(m.Size.W), H: sanitizeNonNegFinite(m.Size.H)}
 		crossOff := (f.cross(size) - f.cross(mSize)) * f.Align.Fraction()
-		if baseline {
+		if baseline && !items[i].Stretch {
 			crossOff = above - baselineOrBottom(m)
 		}
 		off := f.Axis.Point(pos, crossOff)
@@ -413,11 +455,11 @@ func (s *Scratch) extent(f FlowStyle, gaps float64) (content, crossUsed float64)
 }
 
 // baselineExtents returns how far the shared baseline sits above the
-// children's tops and below their bottoms.
-func (s *Scratch) baselineExtents() (above, below float64) {
-	for _, m := range s.measured {
+// tops and below the bottoms of the children that do not stretch.
+func (s *Scratch) baselineExtents(items []Item) (above, below float64) {
+	for i, m := range s.measured {
 		b := baselineOrBottom(m)
-		if !m.Absent {
+		if !m.Absent && !items[i].Stretch {
 			above = max(above, b)
 			below = max(below, m.Size.H-b)
 		}

@@ -91,10 +91,17 @@ func (d TextDirection) String() string {
 // together ask for more than is left, each gives up the excess in proportion
 // to its Shrink times the size it asked for, as CSS flex-shrink does. On an
 // unbounded main axis it is rigid.
+//
+// Stretch makes the child as big across the flow as the flow comes out,
+// whatever the flow's Align, as CSS's align-self: stretch does: it is
+// measured hugging across first, so that it does not make the flow any
+// bigger than the other children do, and then again tight across at the
+// flow's size.
 type Item struct {
-	Weight float64
-	Loose  bool
-	Shrink float64
+	Weight  float64
+	Loose   bool
+	Shrink  float64
+	Stretch bool
 }
 
 // Measurement is a child's response to constraints. Baseline is measured from
@@ -111,7 +118,8 @@ type Measurement struct {
 // except that absent children may return zero. Wrap, Stack, Box and Align
 // measure each child once. Flow does too, except that under AlignStretch with
 // an unbounded cross axis it measures a child smaller across than the biggest
-// a second time. Grid measures twice when its width is unbounded.
+// a second time, and it measures an Item with Stretch a second time. Grid
+// measures twice when its width is unbounded.
 // Measurement may update caller-owned state, but must not mutate the active
 // layout's inputs or reenter the same Scratch.
 type MeasureFunc func(index int, c Constraints) Measurement
