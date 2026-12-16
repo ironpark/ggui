@@ -115,8 +115,10 @@ content edges to transparency using CSS inset shorthand without changing layout.
 `widget.Measured(child, size)` lays `child` out unchanged and writes the size
 it takes to the `size` binding, for state only a layout knows: how many rows
 fit a list's window, whether a toolbar has room for its labels. The size is
-written in the layout that found it, so what reads it is current in the same
-frame; it must not decide the child's size in turn.
+written once the layout ends, so what reads it is current in the same frame,
+and a container measuring the child twice, a `Row` shrinking it to fit,
+reports the size it gives it. What reads the size must not decide the
+child's size in turn.
 
 ```go
 room := ggui.State(ggui.Size{})

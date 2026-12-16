@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 func TestMeasuredReportsTheSizeOfItsChild(t *testing.T) {
@@ -84,4 +86,107 @@ func TestMeasuredPanicsWithoutABinding(t *testing.T) {
 		}
 	}()
 	Measured(EmptyBox(), nil)
+}
+
+// A container that measures the child twice in a pass, at one size and
+// then at the size it is given, settles on the size it is given.
+func TestMeasuredSettlesUnderAContainerThatMeasuresTwice(t *testing.T) {
+	for name, build := range map[string]func(ggui.Binding[ggui.Size]) ggui.Widget{
+		"shrinkable row": func(size ggui.Binding[ggui.Size]) ggui.Widget {
+			return Row(
+				Shrinkable(Measured(Box(EmptyBox()).Size(80, 20), size)),
+				Shrinkable(Box(EmptyBox()).Size(80, 20)),
+			)
+		},
+		"stretched column": func(size ggui.Binding[ggui.Size]) ggui.Widget {
+			return Hug(Column(Measured(Box(EmptyBox()).Size(30, 20), size), Box(EmptyBox()).Size(60, 20)).Stretch())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			size := ggui.State(ggui.Size{})
+			label := TextOf(ggui.Map(size, func(s ggui.Size) string { return fmt.Sprintf("%.0f wide", s.W) }))
+			p := ggui.NewProbe(Column(label, Align(build(size)).Top().Left()), ggui.Sz(100, 200))
+			defer p.Close()
+			p.Frame()
+			got := p.Read(size)
+			if _, ok := p.Semantics().Find(ggui.RoleText, fmt.Sprintf("%.0f wide", got.W)); !ok || got.W <= 0 {
+				t.Errorf("size %v; the label does not show it:\n%v", got, p.Semantics())
+			}
+		})
+	}
+	size := ggui.State(ggui.Size{})
+	p := ggui.NewProbe(Align(Row(
+		Shrinkable(Measured(Box(EmptyBox()).Size(80, 20), size)),
+		Shrinkable(Box(EmptyBox()).Size(80, 20)),
+	)).Top().Left(), ggui.Sz(100, 40))
+	defer p.Close()
+	p.Frame()
+	if got := p.Read(size); got != ggui.Sz(50, 20) {
+		t.Errorf("shrunk to share 100 with another, the size is %v, want 50 by 20", got)
+	}
+}
+
+// Two Measured writing one binding settle on one of their sizes, rather
+// than write each in turn in every pass.
+func TestMeasuredSharingABindingSettles(t *testing.T) {
+	size := ggui.State(ggui.Size{})
+	p := ggui.NewProbe(Column(
+		Measured(Box(EmptyBox()).Size(30, 10), size),
+		Measured(Box(EmptyBox()).Size(60, 10), size),
+	), ggui.Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	if got := p.Read(size); got != ggui.Sz(30, 10) && got != ggui.Sz(60, 10) {
+		t.Errorf("size %v", got)
+	}
+}
+
+// A size measured outside a frame, by a direct measurement, is written
+// as the measurement ends.
+func TestMeasuredOutsideAFrame(t *testing.T) {
+	size := ggui.State(ggui.Size{})
+	ggui.MeasureWidget(Measured(EmptyBox().Size(12, 34), size), ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})
+	if got := reactive.Peek(size); got != ggui.Sz(12, 34) {
+		t.Errorf("size %v, want 12 by 34", got)
+	}
+}
+
+// In a window, a scroll's move is painted within its viewport when
+// nothing outside it changed. A Measured inside it whose size changes
+// with the move changes what a reader outside shows, and that frame
+// paints the reader too, not the scroll alone.
+func TestMeasuredInAScrollRepaintsItsReaderOutside(t *testing.T) {
+	size := ggui.State(ggui.Size{})
+	// Taller once the scroll has moved, as a header that unfolds does.
+	grows := ggui.Leaf(func(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+		lc.Present()
+		vp, _ := ScrollViewportOf(lc.Env())
+		return ggui.Sz(50, xutil.Pick(vp.Offset > 0, 30.0, 20.0))
+	}, func(*ggui.Paint) {})
+	rows := []ggui.Widget{Measured(grows, size)}
+	for range 40 {
+		rows = append(rows, EmptyBox().Size(100, 20))
+	}
+	// What a reader outside the scroll last painted.
+	painted := 0.0
+	label := ggui.Leaf(func(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+		lc.Present()
+		return ggui.Sz(100, 100)
+	}, func(pc *ggui.Paint) { painted = pc.Get(size).H })
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return Row(Box(Scroll(Column(rows...))).Size(100, 100), label)
+	}, ggui.Sz(200, 100))
+	defer p.Close()
+	p.Step(0)
+	p.Scroll(ggui.Pt(50, 50), ggui.Pt(0, -30))
+	fr := p.Step(frameTime)
+	if fr.Painted == ggui.FrameContained {
+		t.Errorf("the move changed the label outside the scroll, and the frame was painted within the scroll alone")
+	}
+	if got := reactive.Peek(size).H; got != 30 {
+		t.Errorf("size %v after the move, want 30 tall", reactive.Peek(size))
+	}
+	if painted != 30 {
+		t.Errorf("the reader outside the scroll last painted %v, want 30", painted)
+	}
 }

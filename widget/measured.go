@@ -1,6 +1,8 @@
 package widget
 
 import (
+	"reflect"
+
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
@@ -11,6 +13,13 @@ type MeasuredWidget struct {
 	widgetseal.Impl
 	child ggui.Widget
 	size  ggui.Binding[ggui.Size]
+	// key is what the write is held under until the layout ends: the
+	// binding, so that two Measured writing one binding settle on the
+	// size of the one laid out last, or the widget where the binding
+	// cannot be a key.
+	key    any
+	latest ggui.Size // the size of the child's last layout
+	commit func()    // writes latest to size; made once
 }
 
 // Measured lays child out as if it were not there and writes the size
@@ -23,16 +32,28 @@ type MeasuredWidget struct {
 //	list := widget.Measured(widget.Scroll(rows), room)
 //	visible := ggui.Map(room, func(s ggui.Size) int { return int(s.H / rowHeight) })
 //
-// The size is written in the layout that found it, and only when it
-// changed, so what reads it is up to date in the frame that paints the
-// child at that size. What reads it must not decide the child's size in
-// turn: a size that depends on itself may never settle.
+// The size is written once the layout ends, and only when it changed, so
+// what reads it is up to date in the frame that paints the child at that
+// size. A container that measures the child more than once, a Row
+// shrinking it to fit, reports the size it laid the child out at last,
+// which is the size it is given. What reads the size must not decide the
+// child's size in turn: a size that depends on itself may never settle.
 func Measured(child ggui.Widget, size ggui.Binding[ggui.Size]) *MeasuredWidget {
 	mustChild("Measured", child)
 	if size == nil {
 		panic("widget.Measured: nil size binding")
 	}
-	return &MeasuredWidget{child: child, size: size}
+	m := &MeasuredWidget{child: child, size: size}
+	m.key = any(m)
+	if reflect.ValueOf(size).Kind() == reflect.Pointer {
+		m.key = size
+	}
+	m.commit = func() {
+		if reactive.Peek(m.size) != m.latest {
+			reactive.Set(m.size, m.latest)
+		}
+	}
+	return m
 }
 
 // ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Measured.
@@ -44,11 +65,9 @@ func (m *MeasuredWidget) ProxyChild() ggui.Widget {
 }
 
 func (m *MeasuredWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	size := ggui.MeasureWidget(m.child, c, env)
-	if reactive.Peek(m.size) != size {
-		reactive.Set(m.size, size)
-	}
-	return size
+	m.latest = ggui.MeasureWidget(m.child, c, env)
+	reactive.AfterLayout(m.key, m.commit)
+	return m.latest
 }
 
 func (m *MeasuredWidget) Baseline() (float64, bool) { return ggui.BaselineOf(m.child) }
