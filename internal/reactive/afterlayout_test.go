@@ -56,3 +56,22 @@ func TestAfterLayoutAskedFromACommitRunsAtOnce(t *testing.T) {
 		t.Fatalf("ran %v, want [a b]", ran)
 	}
 }
+
+// A commit that lays something out, a measurement made outside a frame,
+// ends a layout of its own while the commits run. The scope stays the
+// goroutine's until they have all run, rather than go back to the pool,
+// where another goroutine could take it while the commits still use it.
+func TestAfterLayoutKeepsTheScopeWhileItCommits(t *testing.T) {
+	var before, during, after *Scope
+	leave := EnterLayout()
+	before = peekCurrent()
+	AfterLayout("a", func() {
+		EnterLayout()() // a layout of its own, ended
+		during = peekScope(goroutineID())
+	})
+	AfterLayout("b", func() { after = peekScope(goroutineID()) })
+	leave()
+	if during != before || after != before {
+		t.Fatalf("the scope %p was let go while it committed: %p during, %p after", before, during, after)
+	}
+}

@@ -32,6 +32,7 @@ type Scope struct {
 	memory          any  // what Remember keeps values in; see ggui's reactivity.go
 	layoutDepth     int
 	afterLayout     []layoutCommit // see AfterLayout
+	committing      bool           // running what AfterLayout held; see commitLayout
 	layoutGen       uint64         // see RequestLayout
 	stateGen        uint64         // see StateGen
 	loop            any
@@ -219,7 +220,7 @@ func (s *Scope) canEvict() bool {
 		s.loop == nil &&
 		s.world == nil &&
 		s.layoutDepth == 0 &&
-		len(s.afterLayout) == 0 &&
+		len(s.afterLayout) == 0 && !s.committing &&
 		s.onFree == nil &&
 		s.onWrite == nil &&
 		s.writes == nil &&
@@ -603,7 +604,17 @@ func AfterLayout(key any, commit func()) {
 // commitLayout runs what AfterLayout held, in the order it was first
 // asked for. A commit that lays something out commits that layout's own
 // at its end; one asked for outside any layout runs at once.
+//
+// The scope is held while they run: a commit's own scope entries and
+// layouts end on it, and a scope let go then would go back to the pool,
+// where another goroutine could take it while the commits still use it.
+// The caller lets it go after, if it may.
 func (s *Scope) commitLayout() {
+	if len(s.afterLayout) == 0 {
+		return
+	}
+	held := s.committing
+	s.committing = true
 	pending := s.afterLayout
 	s.afterLayout = nil
 	for i := range pending {
@@ -614,6 +625,7 @@ func (s *Scope) commitLayout() {
 	if s.afterLayout == nil {
 		s.afterLayout = pending[:0] // kept, so that the next layout allocates nothing
 	}
+	s.committing = held
 }
 
 // LeaveLayout undoes EnterLayout, for a caller that does not keep the
