@@ -1673,3 +1673,58 @@ func TestShiftWheelOverAVerticalListMovesTheHorizontalScrollAround(t *testing.T)
 		t.Fatalf("a notch over the list scrolled it to %v and the strip to %v, want both %v", inner.Offset(), outer.Offset(), float64(ggui.WheelLine))
 	}
 }
+
+// Shift and the wheel over a vertical list with nothing around it that
+// scrolls sideways scroll nothing, as on macOS, where the system turns
+// the wheel itself: the list does not take the turned scroll back.
+func TestShiftWheelLeavesAVerticalListWithNothingSidewaysAlone(t *testing.T) {
+	t.Parallel()
+	var y ScrollController
+	p := ggui.NewProbe(Scroll(EmptyBox().Size(100, 900)).Controller(&y), ggui.Sz(100, 300))
+	defer p.Close()
+	p.Frame()
+	at, shift := ggui.Pt(50, 50), ggui.Mods{Shift: true}
+	p.ScrollWith(at, ggui.Pt(0, -1), shift)
+	p.ScrollPixels(at, ggui.Pt(0, -12), shift)
+	p.Frame()
+	if y.Offset() != 0 {
+		t.Fatalf("Shift and the wheel scrolled a vertical list to %v, want 0", y.Offset())
+	}
+}
+
+// A notch sideways, as Shift and the wheel arrive, at the end of a
+// horizontal scroll goes to the horizontal scroll around it, as a notch
+// down does for vertical ones.
+func TestASidewaysNotchAtTheEndGoesToTheScrollAround(t *testing.T) {
+	inner, outer := &ScrollController{}, &ScrollController{}
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		in := Box(Scroll(EmptyBox().Size(150, 100)).Horizontal().Controller(inner)).Size(100, 100)
+		return Scroll(Row(in, EmptyBox().Size(2000, 100))).Horizontal().Controller(outer)
+	}, ggui.Sz(200, 100))
+	defer p.Close()
+	p.Run(frameTime, 10)
+	for range 2 {
+		p.Wheel(ggui.Pt(50, 50), ggui.Pt(-1, 0), 100)
+		for range 30 {
+			p.Step(frameTime)
+		}
+	}
+	if inner.Offset() != 50 || outer.Offset() != 100 {
+		t.Fatalf("two notches sideways left the inner scroll at %v of 50 and the outer at %v, not 100", inner.Offset(), outer.Offset())
+	}
+}
+
+// Under a right-to-left direction, Shift and a notch down move a
+// horizontal scroll's offset as they do left to right.
+func TestShiftWheelMovesARightToLeftScrollAsLeftToRight(t *testing.T) {
+	t.Parallel()
+	var x ScrollController
+	p := ggui.NewProbe(ggui.Directionality(ggui.DirRTL, Scroll(EmptyBox().Size(600, 100)).Horizontal().Controller(&x)), ggui.Sz(200, 100))
+	defer p.Close()
+	p.Frame()
+	p.ScrollWith(ggui.Pt(50, 50), ggui.Pt(0, -1), ggui.Mods{Shift: true})
+	p.Frame()
+	if x.Offset() != ggui.WheelLine {
+		t.Fatalf("Shift and a notch down moved a right-to-left scroll to %v, want %v", x.Offset(), float64(ggui.WheelLine))
+	}
+}
