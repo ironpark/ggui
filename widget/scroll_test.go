@@ -1586,3 +1586,90 @@ func TestScrollFollowEndRebuildDuringWheelStepDoesNotSnapBack(t *testing.T) {
 		t.Fatalf("after rebuild mid wheel-up animation: offset = %v, want < 500", got)
 	}
 }
+
+// Shift and the wheel scroll a horizontal Scroll, which the wheel alone
+// does not move; a precise scroll with no phase does too, and a scroll that
+// arrives sideways already, as macOS sends Shift+wheel, is not turned back.
+func TestShiftWheelScrollsAHorizontalScroll(t *testing.T) {
+	t.Parallel()
+	var x ScrollController
+	p := ggui.NewProbe(Scroll(EmptyBox().Size(600, 100)).Horizontal().Controller(&x), ggui.Sz(200, 100))
+	defer p.Close()
+	p.Frame()
+	at, shift := ggui.Pt(50, 50), ggui.Mods{Shift: true}
+	p.Scroll(at, ggui.Pt(0, -1))
+	p.Frame()
+	if x.Offset() != 0 {
+		t.Fatalf("the wheel alone scrolled a horizontal scroll to %v", x.Offset())
+	}
+	p.ScrollWith(at, ggui.Pt(0, -1), shift)
+	p.Frame()
+	if x.Offset() != ggui.WheelLine {
+		t.Fatalf("Shift and a notch down scrolled to %v, want %v to the right", x.Offset(), float64(ggui.WheelLine))
+	}
+	p.ScrollWith(at, ggui.Pt(-1, 0), shift)
+	p.Frame()
+	if x.Offset() != 2*ggui.WheelLine {
+		t.Fatalf("Shift and a notch already sideways scrolled to %v, want %v", x.Offset(), float64(2*ggui.WheelLine))
+	}
+	p.ScrollPixels(at, ggui.Pt(0, -12), shift)
+	p.Frame()
+	if x.Offset() != 2*ggui.WheelLine+12 {
+		t.Fatalf("Shift and 12 precise pixels down scrolled to %v, want %v", x.Offset(), float64(2*ggui.WheelLine+12))
+	}
+	p.ScrollWith(at, ggui.Pt(0, 1), shift)
+	p.Frame()
+	if x.Offset() != ggui.WheelLine+12 {
+		t.Fatalf("Shift and a notch up scrolled back to %v, want %v", x.Offset(), float64(ggui.WheelLine+12))
+	}
+}
+
+// Over a content panned both ways, Shift and the wheel move the horizontal
+// scroll and the wheel alone the vertical one. Ctrl held beside Shift, for
+// a zoom, leaves the wheel vertical.
+func TestShiftWheelPansAContentBothWaysSideways(t *testing.T) {
+	t.Parallel()
+	var x, y ScrollController
+	p := ggui.NewProbe(Scroll(Scroll(EmptyBox().Size(600, 900)).Horizontal().Controller(&x)).Controller(&y), ggui.Sz(300, 300))
+	defer p.Close()
+	p.Frame()
+	at := ggui.Pt(150, 150)
+	p.ScrollWith(at, ggui.Pt(0, -1), ggui.Mods{Shift: true})
+	p.Frame()
+	if x.Offset() != ggui.WheelLine || y.Offset() != 0 {
+		t.Fatalf("Shift and a notch scrolled to x %v, y %v, want %v and 0", x.Offset(), y.Offset(), float64(ggui.WheelLine))
+	}
+	p.Scroll(at, ggui.Pt(0, -1))
+	p.Frame()
+	if x.Offset() != ggui.WheelLine || y.Offset() != ggui.WheelLine {
+		t.Fatalf("a notch scrolled to x %v, y %v, want both %v", x.Offset(), y.Offset(), float64(ggui.WheelLine))
+	}
+	p.ScrollWith(at, ggui.Pt(0, -1), ggui.Mods{Shift: true, Ctrl: true})
+	p.Frame()
+	if x.Offset() != ggui.WheelLine || y.Offset() != 2*ggui.WheelLine {
+		t.Fatalf("Ctrl, Shift and a notch scrolled to x %v, y %v, want %v and %v", x.Offset(), y.Offset(), float64(ggui.WheelLine), float64(2*ggui.WheelLine))
+	}
+}
+
+// Shift and the wheel over a vertical list inside a horizontal strip pass
+// the list, which does not scroll sideways, and move the strip; the wheel
+// alone moves the list.
+func TestShiftWheelOverAVerticalListMovesTheHorizontalScrollAround(t *testing.T) {
+	t.Parallel()
+	var inner, outer ScrollController
+	list := Box(Scroll(EmptyBox().Size(100, 400)).Controller(&inner)).Size(100, 100)
+	p := ggui.NewProbe(Scroll(Row(list, EmptyBox().Size(500, 100))).Horizontal().Controller(&outer), ggui.Sz(200, 100))
+	defer p.Close()
+	p.Frame()
+	at := ggui.Pt(50, 50)
+	p.ScrollWith(at, ggui.Pt(0, -1), ggui.Mods{Shift: true})
+	p.Frame()
+	if inner.Offset() != 0 || outer.Offset() != ggui.WheelLine {
+		t.Fatalf("Shift and a notch over the list scrolled it to %v and the strip to %v, want 0 and %v", inner.Offset(), outer.Offset(), float64(ggui.WheelLine))
+	}
+	p.Scroll(at, ggui.Pt(0, -1))
+	p.Frame()
+	if inner.Offset() != ggui.WheelLine || outer.Offset() != ggui.WheelLine {
+		t.Fatalf("a notch over the list scrolled it to %v and the strip to %v, want both %v", inner.Offset(), outer.Offset(), float64(ggui.WheelLine))
+	}
+}
