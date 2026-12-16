@@ -109,6 +109,24 @@ stopping end the latch. A wheel's notches, a touch's pan and a scroll on a
 platform that reports no phases are not latched: a view at its end passes
 them to the view around it, as before.
 
+A content larger than its window both ways, a page zoomed in or a canvas,
+is panned by a horizontal `Scroll` inside a vertical one:
+
+```go
+x, y := ggui.State(0.0), ggui.State(0.0)
+view := widget.Scroll(widget.Scroll(page).Horizontal().BindOffset(x)).BindOffset(y)
+```
+
+Each scroll takes its own axis of a wheel or a trackpad's diagonal scroll,
+and the two offsets are set together in one turn, as a zoom about the
+pointer does. The inner scroll is given no bound across its axis, so it is
+as tall as the page; its bar is kept along the edge of what the outer one
+shows of it, at the bottom of the window, not at the bottom of the page.
+That holds while the inner scroll is longer across than the outer window;
+one that fits it, a strip of cards in a page, keeps its bar on its own
+edge. So does an inner scroll with a `Gutter`, whose lane is at the
+content's far edge, and one under a `Transform` between the two.
+
 A `ScrollController` scrolls from code. The zero value is ready; attach it
 and call it from a handler. `ScrollTo` and `ScrollBy` ease (and jump under
 reduced motion), `JumpTo` does not, and `ScrollToKey` (or `JumpToKey`) brings
