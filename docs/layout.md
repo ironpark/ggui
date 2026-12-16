@@ -185,8 +185,10 @@ its width, and the divider takes that width, so
 as the title or the body rather than the whole window. Give such a Column
 `.Stretch()`, or a width, to make it fill what it is offered. A list built with
 `widget.Each` does the same; a `widget.VirtualList`, which measures each row on
-its own against what the list is offered, does not. A horizontal divider directly in a Row takes the width it is
-offered; give it its share with `widget.Expanded(ui.Divider())`.
+its own against what the list is offered, does not.
+
+A horizontal divider directly in a Row takes the width it is offered; give it
+its share with `widget.Expanded(ui.Divider())`.
 
 ```go
 widget.Row(widget.Text("Title"), widget.Spacer(), widget.Text("3 items")) // centered on its height
