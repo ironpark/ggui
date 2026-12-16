@@ -141,6 +141,17 @@ func TestMeasuredSharingABindingSettles(t *testing.T) {
 	}
 }
 
+// A Measured around a child that shows nothing takes no gap in a Column.
+func TestMeasuredIsVacantWhenItsChildIs(t *testing.T) {
+	size := ggui.State(ggui.Size{})
+	env := ggui.Env{}
+	with := ggui.MeasureWidget(Column(EmptyBox().Size(10, 10), Measured(ggui.Empty(), size), EmptyBox().Size(10, 10)).Gap(10), ggui.Loose(ggui.Sz(100, 200)), env)
+	without := ggui.MeasureWidget(Column(EmptyBox().Size(10, 10), ggui.Empty(), EmptyBox().Size(10, 10)).Gap(10), ggui.Loose(ggui.Sz(100, 200)), env)
+	if with != without {
+		t.Errorf("a Column with an empty Measured is %v, without it %v", with, without)
+	}
+}
+
 // A size measured outside a frame, by a direct measurement, is written
 // as the measurement ends.
 func TestMeasuredOutsideAFrame(t *testing.T) {

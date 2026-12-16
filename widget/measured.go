@@ -64,6 +64,10 @@ func (m *MeasuredWidget) ProxyChild() ggui.Widget {
 	return m.child
 }
 
+// Vacant implements ggui.Vacant: a Measured around a child that shows
+// nothing shows nothing, and a Row or Column leaves out its gap.
+func (m *MeasuredWidget) Vacant() bool { return ggui.IsVacant(m.child) }
+
 func (m *MeasuredWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	m.latest = ggui.MeasureWidget(m.child, c, env)
 	reactive.AfterLayout(m.key, m.commit)
