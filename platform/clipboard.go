@@ -12,15 +12,16 @@ type Clipboard interface {
 }
 
 // NativeClipboard returns the system clipboard. On macOS and Windows it is
-// the platform's clipboard API and on Linux and the BSDs the X11 CLIPBOARD
-// selection, which XWayland shares with Wayland. In a browser it is a copy
-// in the page that a paste the user starts fills from the system and that
-// writes through to the system with navigator.clipboard.
+// the platform's clipboard API and on Linux and the BSDs the Wayland
+// clipboard or the X11 CLIPBOARD selection, as ggwd runs on either. In a
+// browser it is a copy in the page that a paste the user starts fills from
+// the system and that writes through to the system with
+// navigator.clipboard.
 func NativeClipboard() Clipboard { return nativeClipboard() }
 
 // ImageClipboard is a Clipboard that can also hold an image, as a
-// screenshot taken to the clipboard leaves one. The macOS and Windows
-// clipboards are.
+// screenshot taken to the clipboard leaves one. The macOS, Windows and
+// Linux clipboards are.
 type ImageClipboard interface {
 	Clipboard
 	// ReadImage is the clipboard's image, encoded as PNG, if it holds one.
