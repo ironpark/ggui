@@ -22,6 +22,7 @@ import (
 // MacOSOptions are the CLI flag overrides for signing, notarizing and
 // packaging a macOS build. A nil pointer leaves the ggui.toml setting in place.
 type MacOSOptions struct {
+	Dylibs          []string
 	Identity        *string
 	P12File         *string
 	P12PasswordFile *string
@@ -166,7 +167,7 @@ func (b *Builder) MacOS(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var frameworks []string
+	frameworks := slices.Clone(b.Mac.Dylibs)
 	var useZig bool
 	if b.Zig {
 		dylib, ok, err := b.macosZigDriver(ctx, tmp, arch)

@@ -21,6 +21,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/icns"
 	"github.com/ironpark/ggui/cmd/ggui/internal/machosign"
@@ -127,7 +128,13 @@ func Assemble(b Bundle) (app string, warnings []string, err error) {
 		if err := os.MkdirAll(fwDir, 0o755); err != nil {
 			return "", nil, err
 		}
+		seen := make(map[string]bool)
 		for _, fw := range b.Frameworks {
+			name := strings.ToLower(filepath.Base(fw))
+			if seen[name] {
+				return "", nil, fmt.Errorf("duplicate library in Contents/Frameworks: %s", name)
+			}
+			seen[name] = true
 			if err := copyFile(filepath.Join(fwDir, filepath.Base(fw)), fw, 0o755); err != nil {
 				return "", nil, err
 			}
