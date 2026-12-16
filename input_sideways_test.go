@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -117,4 +118,105 @@ func TestShiftWheelTurnsEachScrollOnItsOwn(t *testing.T) {
 	if !slices.Equal(append(scrolls(a), scrolls(b)...), []Point{Pt(-100, 0), Pt(0, -100)}) {
 		t.Errorf("a Shift notch, then a plain one in the next frame, arrived as %v then %v", scrolls(a), scrolls(b))
 	}
+}
+
+// shiftNode is a custom node that keeps the scrolls that reach it.
+type shiftNode struct{ got []ScrollEvent }
+
+func (n *shiftNode) Layout(_ *Layout, c Constraints) Size { return c.Constrain(Sz(100, 100)) }
+func (n *shiftNode) Paint(*Paint)                         {}
+
+// A custom node's Handlers.Scroll sees a Shift+wheel turned, as every
+// PointerHandler does, with Shift held.
+func TestACustomNodeSeesShiftWheelTurned(t *testing.T) {
+	t.Parallel()
+	var node *shiftNode
+	w := Custom(func(m *Mount) *shiftNode {
+		n := &shiftNode{}
+		node = n
+		m.Handle(Handlers{Scroll: func(ev ScrollEvent) bool {
+			n.got = append(n.got, ev)
+			return true
+		}})
+		return n
+	})
+	p := NewProbe(w, Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	shift := Mods{Shift: true}
+	p.ScrollWith(Pt(50, 50), Pt(0, -1), shift)
+	p.ScrollPixels(Pt(50, 50), Pt(0, -12), shift)
+	got := node.got
+	if len(got) != 2 {
+		t.Fatalf("%d scrolls reached the node, want 2: %+v", len(got), got)
+	}
+	if ev := got[0]; ev.Delta != Pt(-WheelLine, 0) || ev.Scroll != Pt(-1, 0) || ev.Pixels || !ev.Mods.Shift {
+		t.Errorf("Shift and a notch reached the node as %+v", ev)
+	}
+	if ev := got[1]; ev.Delta != Pt(-12, 0) || ev.Scroll != Pt(-12, 0) || !ev.Pixels || !ev.Mods.Shift {
+		t.Errorf("Shift and 12 precise pixels reached the node as %+v", ev)
+	}
+}
+
+// Whatever scroll the window gets, what reaches a handler holds its
+// modifiers, moves along one axis an event, and adds up to the scroll,
+// turned when Shift alone is held, it has no phase and no horizontal part.
+func FuzzShiftWheel(f *testing.F) {
+	f.Add(0.0, -1.0, false, false, uint8(1), uint8(0))
+	f.Add(0.0, -1.0, true, false, uint8(1), uint8(0))
+	f.Add(0.0, -1.2, false, true, uint8(1), uint8(0))
+	f.Add(-0.5, -1.0, true, false, uint8(1), uint8(0))
+	f.Add(0.0, 3.0, true, false, uint8(3), uint8(0))
+	f.Add(0.0, -1.2, false, true, uint8(1), uint8(2))
+	f.Add(0.0, 0.0, false, true, uint8(1), uint8(3))
+	f.Add(0.0, -2.0, false, true, uint8(9), uint8(4))
+	f.Fuzz(func(t *testing.T, x, y float64, measured, precise bool, modBits, phase uint8) {
+		for _, v := range []float64{x, y} {
+			if math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) > 1e300 {
+				t.Skip()
+			}
+		}
+		mods := Mods{Shift: modBits&1 != 0, Ctrl: modBits&2 != 0, Alt: modBits&4 != 0, Meta: modBits&8 != 0}
+		ph := ScrollPhase(phase % 6)
+		ev := ggwd.ScrollEvent{X: x, Y: y, Modifiers: mods, Phase: ph, Precise: precise}
+		switch {
+		case precise:
+			ev.Line = ggwd.PreciseLine
+		case measured:
+			ev.Line = 100
+		}
+		want := Pt(x, y)
+		if mods.Shift && !mods.Ctrl && !mods.Alt && !mods.Meta && ph == ScrollPhaseNone && x == 0 {
+			want = Pt(y, 0)
+		}
+		p, got := wheelCatcher()
+		defer p.Close()
+		var notches, by, px Point
+		for _, e := range scrollsIn(p, got, ev) {
+			if e.Mods != mods {
+				t.Fatalf("a scroll with %+v held arrived with %+v", mods, e.Mods)
+			}
+			if e.Scroll.X != 0 && e.Scroll.Y != 0 {
+				t.Fatalf("a scroll arrived along both axes: %+v", e)
+			}
+			if e.ScrollPixels {
+				px = px.Add(e.Scroll)
+			} else {
+				notches, by = notches.Add(e.Scroll), by.Add(e.ScrollBy())
+			}
+		}
+		if precise {
+			if wantPx := Pt(want.X*ggwd.PreciseLine, want.Y*ggwd.PreciseLine); px != wantPx || notches != (Point{}) {
+				t.Fatalf("%+v arrived as %v pixels and %v notches, want %v pixels", ev, px, notches, wantPx)
+			}
+			return
+		}
+		line := float64(WheelLine)
+		if measured {
+			line = 100
+		}
+		if wantBy := Pt(want.X*line, want.Y*line); notches != want || by != wantBy || px != (Point{}) {
+			t.Fatalf("%+v arrived as %v notches by %v and %v pixels, want %v by %v", ev, notches, by, px, want, wantBy)
+		}
+	})
 }
