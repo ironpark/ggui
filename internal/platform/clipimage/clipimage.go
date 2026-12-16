@@ -40,9 +40,7 @@ func TrimPNG(b []byte) (out []byte, ok bool) {
 			}
 			trimmed := b[:end]
 			cfg, err := png.DecodeConfig(bytes.NewReader(trimmed))
-			if err != nil || cfg.Width <= 0 || cfg.Height <= 0 ||
-				int64(cfg.Width) > maxSide || int64(cfg.Height) > maxSide ||
-				int64(cfg.Width)*int64(cfg.Height) > maxPixels {
+			if err != nil || !Fits(cfg) {
 				return nil, false
 			}
 			return trimmed, true
@@ -50,6 +48,14 @@ func TrimPNG(b []byte) (out []byte, ok bool) {
 		off = end
 	}
 	return nil, false
+}
+
+// Fits reports whether an image of cfg's size is one a clipboard is read
+// for: decoders make the whole image a header claims before they read a
+// pixel, so the size of an image from another app is checked first.
+func Fits(cfg image.Config) bool {
+	w, h := int64(cfg.Width), int64(cfg.Height)
+	return w > 0 && h > 0 && w <= maxSide && h <= maxSide && w*h <= maxPixels
 }
 
 // The DIB header fields and values FromDIB reads.
