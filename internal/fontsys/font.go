@@ -240,10 +240,13 @@ func (f *Font) changed() {
 
 // ForWeight returns the face of f nearest w, and whether it has a weight
 // axis to draw w exactly. Between two equally near, the heavier wins above
-// regular and the lighter below it, as CSS matches weights.
+// regular and the lighter below it, as CSS matches weights. Zero asks for
+// no weight and is f itself, drawn regular if it has a weight axis: a
+// variable font's default can be any weight, Thin in Noto Sans CJK.
 func (f *Font) ForWeight(w Weight) (*Font, bool) {
 	if w == 0 {
-		return f, false
+		_, _, axis := f.weightAxis()
+		return f, axis
 	}
 	if lo, hi, ok := f.weightAxis(); ok && float32(w) >= lo && float32(w) <= hi {
 		return f, true
@@ -258,7 +261,8 @@ func (f *Font) ForWeight(w Weight) (*Font, bool) {
 // forWeightLocked is ForWeight with f.mu already held.
 func (f *Font) forWeightLocked(w Weight) (*Font, bool) {
 	if w == 0 {
-		return f, false
+		_, _, axis := f.weightAxis()
+		return f, axis
 	}
 	if lo, hi, ok := f.weightAxis(); ok && float32(w) >= lo && float32(w) <= hi {
 		return f, true
@@ -304,13 +308,22 @@ func (f *Font) goFace(size float64, w Weight, axis bool) *text.GoTextFace {
 	return g
 }
 
-// setWeight sets g to weight w along f's weight axis, clamped to it, when
-// axis is true.
+// setWeight sets g to weight w along f's weight axis when axis is true;
+// see AxisWeight.
 func (f *Font) setWeight(g *text.GoTextFace, w Weight, axis bool) {
 	if axis {
-		lo, hi, _ := f.weightAxis()
-		g.SetVariation(wghtTag, xutil.Clamp(float32(w), lo, hi))
+		g.SetVariation(wghtTag, f.AxisWeight(w))
 	}
+}
+
+// AxisWeight is where f draws weight w on its weight axis: w clamped to
+// the axis, and regular for zero, which asks for no weight.
+func (f *Font) AxisWeight(w Weight) float32 {
+	if w == 0 {
+		w = weightRegular
+	}
+	lo, hi, _ := f.weightAxis()
+	return xutil.Clamp(float32(w), lo, hi)
 }
 
 // chainFace is goFace as a fallback chain holds it: a font of a file

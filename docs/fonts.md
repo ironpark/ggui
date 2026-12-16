@@ -88,7 +88,10 @@ t := theme.Default().Derive(func(t *theme.Tokens) { t.Text.Font = inter })
 
 Between two faces equally near, the heavier wins above regular and the
 lighter below it, as CSS matches weights, so semibold falls to bold when a
-family has no semibold. The fallback fonts take the weight too.
+family has no semibold. The fallback fonts take the weight too. Text that
+asks for no weight draws a variable font at regular (400), whatever weight
+the font defaults to: Noto Sans CJK, the usual CJK font on Linux, defaults
+to Thin.
 
 `ggui.DefaultMonoFont()`, which the theme's `Mono` style uses, draws in the
 platform's monospaced font: SF Mono on macOS, Cascadia Mono or Consolas on

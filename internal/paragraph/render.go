@@ -130,12 +130,12 @@ func newTextRenderer(st Style) *textRenderer {
 
 var wghtAxis = opentype.MustNewTag("wght")
 
-// ownFace returns a Face of its own for src, drawing weight w on its weight
+// ownFace returns a Face of its own for src, drawn at wght on its weight
 // axis when axis is set.
-func ownFace(src *text.GoTextFaceSource, w fontsys.Weight, axis bool) *font.Face {
+func ownFace(src *text.GoTextFaceSource, wght float32, axis bool) *font.Face {
 	face := font.NewFace(src.UnsafeInternal().(*font.Face).Font)
 	if axis {
-		face.SetVariations([]font.Variation{{Tag: wghtAxis, Value: float32(w)}})
+		face.SetVariations([]font.Variation{{Tag: wghtAxis, Value: wght}})
 	}
 	return face
 }
@@ -144,7 +144,7 @@ func ownFace(src *text.GoTextFaceSource, w fontsys.Weight, axis bool) *font.Face
 func (r *textRenderer) grow() {
 	for len(r.chain) < r.picker.Len() {
 		cf := r.picker.Font(len(r.chain))
-		r.chain = append(r.chain, ownFace(cf.Font.Source(), r.style.Weight, cf.Axis))
+		r.chain = append(r.chain, ownFace(cf.Font.Source(), cf.Font.AxisWeight(r.style.Weight), cf.Axis))
 	}
 }
 
