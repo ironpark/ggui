@@ -30,10 +30,11 @@ var (
 )
 
 const (
-	cfDIB         = 8
-	cfUnicodeText = 13
-	cfDIBV5       = 17
-	gmemMoveable  = 0x0002
+	cfDIB             = 8
+	cfUnicodeText     = 13
+	cfDIBV5           = 17
+	gmemMoveable      = 0x0002
+	maxClipboardBytes = 64 << 20
 )
 
 // pngFormats are the clipboard formats apps put an image in as PNG, both
@@ -135,9 +136,7 @@ func (winClipboard) Write(s string) {
 // from any other bitmap format, turned into PNG. The clipboard is open only
 // to copy the data out: it is closed to other programs while it is.
 func (winClipboard) ReadImage() ([]byte, bool) {
-	var png []byte
-	var dibs [][]byte
-	func() {
+	return readWindowsImage(pngFormats(), func(fn func(fetch func(uintptr) []byte)) {
 		clipboardMu.Lock()
 		defer clipboardMu.Unlock()
 		runtime.LockOSThread()
@@ -146,40 +145,63 @@ func (winClipboard) ReadImage() ([]byte, bool) {
 			return
 		}
 		defer procCloseClipboard.Call()
-		for _, f := range pngFormats() {
-			if b, ok := clipimage.TrimPNG(clipboardBytes(f)); ok {
-				png = b
+		fn(clipboardBytes)
+	})
+}
+
+// readWindowsImage selects a PNG or DIB image from a Windows clipboard
+// reader, fetching CF_DIB only if CF_DIBV5 is absent or fails to decode, so
+// Windows does not synthesize both bitmaps unnecessarily.
+func readWindowsImage(pngFmts []uintptr, withOpen func(func(fetch func(uintptr) []byte))) ([]byte, bool) {
+	var pngData, dib []byte
+	var triedDIBV5 bool
+	withOpen(func(fetch func(uintptr) []byte) {
+		for _, f := range pngFmts {
+			if b, ok := clipimage.TrimPNG(fetch(f)); ok {
+				pngData = b
 				return
 			}
 		}
 		// CF_DIBV5 keeps alpha, which CF_DIB has no place for.
-		for _, f := range []uintptr{cfDIBV5, cfDIB} {
-			if b := clipboardBytes(f); b != nil {
-				dibs = append(dibs, b)
-			}
+		if b := fetch(cfDIBV5); b != nil {
+			dib = b
+			triedDIBV5 = true
+			return
 		}
-	}()
-	if png != nil {
-		return png, true
+		dib = fetch(cfDIB)
+	})
+	if pngData != nil {
+		return pngData, true
 	}
-	for _, dib := range dibs {
+	if dib != nil {
 		if b, err := clipimage.FromDIB(dib); err == nil {
 			return b, true
+		}
+	}
+	if triedDIBV5 {
+		var fallback []byte
+		withOpen(func(fetch func(uintptr) []byte) {
+			fallback = fetch(cfDIB)
+		})
+		if fallback != nil {
+			if b, err := clipimage.FromDIB(fallback); err == nil {
+				return b, true
+			}
 		}
 	}
 	return nil, false
 }
 
 // clipboardBytes copies the data the clipboard holds in format, a format
-// held in global memory, or is nil when it holds none. The clipboard is
-// open.
+// held in global memory, or is nil when it holds none or exceeds
+// maxClipboardBytes. The clipboard is open.
 func clipboardBytes(format uintptr) []byte {
 	h, _, _ := procGetClipboardData.Call(format)
 	if h == 0 {
 		return nil
 	}
 	n, _, _ := win32.GlobalSize.Call(h)
-	if n == 0 {
+	if n == 0 || n > maxClipboardBytes {
 		return nil
 	}
 	p, _, _ := win32.GlobalLock.Call(h)

@@ -19,6 +19,7 @@ type dib struct {
 	width, height int32
 	bpp           uint16
 	compression   uint32
+	sizeImage     uint32
 	colorUsed     uint32
 	masks         [4]uint32 // in the header, when it is long enough
 	extra         []byte
@@ -34,6 +35,7 @@ func (d dib) bytes() []byte {
 	le.PutUint16(h[12:], 1)
 	le.PutUint16(h[14:], d.bpp)
 	le.PutUint32(h[16:], d.compression)
+	le.PutUint32(h[20:], d.sizeImage)
 	le.PutUint32(h[32:], d.colorUsed)
 	if d.hdrLen >= v4HeaderLen {
 		for i, m := range d.masks {
@@ -110,6 +112,26 @@ func TestFromDIB(t *testing.T) {
 			alpha: 0xff,
 		},
 		{
+			// Maskless BI_RGB with V4/V5 header leaves byte 3 undefined,
+			// even when mixed non-zero bytes appear in the 4th channel.
+			name: "32-bit BI_RGB, v4 header",
+			dib: dib{hdrLen: v4HeaderLen, width: 2, height: 2, bpp: 32, compression: biRGB,
+				pixels: []byte{
+					0xff, 0, 0, 0, 0xff, 0xff, 0xff, 0x80,
+					0, 0, 0xff, 0xff, 0, 0xff, 0, 0,
+				}},
+			alpha: 0xff,
+		},
+		{
+			name: "32-bit BI_RGB, v5 header",
+			dib: dib{hdrLen: v5HeaderLen, width: 2, height: 2, bpp: 32, compression: biRGB,
+				pixels: []byte{
+					0xff, 0, 0, 0x80, 0xff, 0xff, 0xff, 0,
+					0, 0, 0xff, 0, 0, 0xff, 0, 0xff,
+				}},
+			alpha: 0xff,
+		},
+		{
 			name: "32-bit bitfields, info header",
 			dib: dib{hdrLen: infoHeaderLen, width: 2, height: 2, bpp: 32, compression: biBitfields,
 				extra: maskBytes(0xff0000, 0xff00, 0xff), pixels: pixels32(0x80)},
@@ -117,26 +139,34 @@ func TestFromDIB(t *testing.T) {
 		},
 		{
 			name: "32-bit with alpha, v5 header",
-			dib: dib{hdrLen: 124, width: 2, height: 2, bpp: 32, compression: biBitfields,
+			dib: dib{hdrLen: v5HeaderLen, width: 2, height: 2, bpp: 32, compression: biBitfields,
 				masks: bgraMasks, pixels: pixels32(0x80)},
 			alpha: 0x80,
 		},
 		{
 			name: "32-bit with alpha all zero, v5 header",
-			dib: dib{hdrLen: 124, width: 2, height: 2, bpp: 32, compression: biBitfields,
+			dib: dib{hdrLen: v5HeaderLen, width: 2, height: 2, bpp: 32, compression: biBitfields,
 				masks: bgraMasks, pixels: pixels32(0)},
 			alpha: 0xff,
 		},
 		{
 			name: "32-bit with no alpha mask, v5 header",
-			dib: dib{hdrLen: 124, width: 2, height: 2, bpp: 32, compression: biBitfields,
+			dib: dib{hdrLen: v5HeaderLen, width: 2, height: 2, bpp: 32, compression: biBitfields,
 				masks: [4]uint32{0xff0000, 0xff00, 0xff, 0}, pixels: pixels32(0x80)},
 			alpha: 0xff,
 		},
 		{
 			name: "32-bit, v5 header with the masks repeated after it",
-			dib: dib{hdrLen: 124, width: 2, height: 2, bpp: 32, compression: biBitfields,
+			dib: dib{hdrLen: v5HeaderLen, width: 2, height: 2, bpp: 32, compression: biBitfields,
 				masks: bgraMasks, extra: maskBytes(0xff0000, 0xff00, 0xff), pixels: pixels32(0x80)},
+			alpha: 0x80,
+		},
+		{
+			name: "32-bit, v5 header with repeated masks and biSizeImage plus padding",
+			dib: dib{hdrLen: v5HeaderLen, width: 2, height: 2, bpp: 32, compression: biBitfields,
+				sizeImage: 16, masks: bgraMasks,
+				extra:  maskBytes(0xff0000, 0xff00, 0xff),
+				pixels: append(pixels32(0x80), make([]byte, 8)...)},
 			alpha: 0x80,
 		},
 		{
@@ -173,8 +203,47 @@ func TestFromDIBTrailingBytes(t *testing.T) {
 	wantPixels(t, decode(t, out), 0xff)
 }
 
+// Pixels that happen to match the RGB masks with trailing padding past the
+// exact repeated-mask length are not mistaken for repeated masks.
+func TestFromDIBMasksInPixelsNotStrippedWithPadding(t *testing.T) {
+	pixels := maskBytes(0xff0000, 0xff00, 0xff, 0xffffffff)
+	b := dib{
+		hdrLen:      v5HeaderLen,
+		width:       4,
+		height:      1,
+		bpp:         32,
+		compression: biBitfields,
+		masks:       bgraMasks,
+		pixels:      append(pixels, make([]byte, 16)...),
+	}.bytes()
+	out, err := FromDIB(b)
+	if err != nil {
+		t.Fatalf("FromDIB: %v", err)
+	}
+	img := decode(t, out)
+	if got := color.NRGBAModel.Convert(img.At(0, 0)).(color.NRGBA); got != (color.NRGBA{0xff, 0, 0, 0}) {
+		t.Fatalf("pixel 0 = %v, want transparent red (not shifted)", got)
+	}
+	if got := color.NRGBAModel.Convert(img.At(3, 0)).(color.NRGBA); got != (color.NRGBA{0xff, 0xff, 0xff, 0xff}) {
+		t.Fatalf("pixel 3 = %v, want opaque white", got)
+	}
+}
+
 func TestFromDIBRejects(t *testing.T) {
 	full := dib{hdrLen: infoHeaderLen, width: 2, height: 2, bpp: 32, pixels: pixels32(0)}.bytes()
+	// A complete 1-bpp bitmap exceeding maxPixels (1<<26): 16384x8192 = 1<<27
+	// pixels requires only 16 MiB of 1-bpp input, which would otherwise
+	// allocate 128 MiB+ in image.Paletted.
+	big1bpp := dib{
+		hdrLen:    infoHeaderLen,
+		width:     16384,
+		height:    8192,
+		bpp:       1,
+		colorUsed: 2,
+		extra:     make([]byte, 8),
+		pixels:    make([]byte, (16384/8)*8192),
+	}.bytes()
+
 	tests := []struct {
 		name string
 		b    []byte
@@ -186,10 +255,15 @@ func TestFromDIBRejects(t *testing.T) {
 		{"truncated pixels", full[:len(full)-3], errDIB},
 		{"huge with no pixels", dib{hdrLen: infoHeaderLen, width: 1 << 19, height: 1 << 19, bpp: 32}.bytes(), errDIB},
 		{"too large", dib{hdrLen: infoHeaderLen, width: 1 << 21, height: 1, bpp: 32}.bytes(), bmp.ErrUnsupported},
+		{"too many pixels 1-bpp", big1bpp, bmp.ErrUnsupported},
 		{"header between info and v3", dib{hdrLen: 48, width: 2, height: 2, bpp: 32, compression: biBitfields,
+			pixels: pixels32(0)}.bytes(), bmp.ErrUnsupported},
+		{"v3 56-byte header", dib{hdrLen: 56, width: 2, height: 2, bpp: 32, compression: biBitfields,
 			pixels: pixels32(0)}.bytes(), bmp.ErrUnsupported},
 		{"RGBA masks", dib{hdrLen: infoHeaderLen, width: 2, height: 2, bpp: 32, compression: biBitfields,
 			extra: maskBytes(0xff, 0xff00, 0xff0000), pixels: pixels32(0)}.bytes(), bmp.ErrUnsupported},
+		{"unsupported alpha mask", dib{hdrLen: v5HeaderLen, width: 2, height: 2, bpp: 32, compression: biBitfields,
+			masks: [4]uint32{0xff0000, 0xff00, 0xff, 0x0f000000}, pixels: pixels32(0x80)}.bytes(), bmp.ErrUnsupported},
 		{"bitfields with no room for masks", dib{hdrLen: infoHeaderLen, width: 0, height: 0, bpp: 32,
 			compression: biBitfields}.bytes(), errDIB},
 		{"run-length encoded", dib{hdrLen: infoHeaderLen, width: 2, height: 2, bpp: 8, compression: 1,
@@ -210,7 +284,7 @@ func TestFromDIBRejects(t *testing.T) {
 
 func FuzzFromDIB(f *testing.F) {
 	f.Add(dib{hdrLen: infoHeaderLen, width: 2, height: 2, bpp: 32, pixels: pixels32(0)}.bytes())
-	f.Add(dib{hdrLen: 124, width: 2, height: -2, bpp: 32, compression: biBitfields, masks: bgraMasks,
+	f.Add(dib{hdrLen: v5HeaderLen, width: 2, height: -2, bpp: 32, compression: biBitfields, masks: bgraMasks,
 		extra: maskBytes(0xff0000, 0xff00, 0xff), pixels: pixels32(0x80)}.bytes())
 	f.Add(dib{hdrLen: infoHeaderLen, width: 2, height: 2, bpp: 8, extra: make([]byte, 1024), pixels: make([]byte, 8)}.bytes())
 	f.Fuzz(func(t *testing.T, b []byte) {
@@ -235,6 +309,15 @@ func TestTrimPNG(t *testing.T) {
 	if got, ok := TrimPNG(padded); !ok || !bytes.Equal(got, enc) {
 		t.Errorf("TrimPNG(png + padding) = %d bytes, %v; want the %d of the PNG", len(got), ok, len(enc))
 	}
+
+	// Signature + empty IEND (no IHDR).
+	bareIEND := append([]byte(pngSignature), 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0, 0, 0, 0)
+	// Valid PNG with corrupted IHDR CRC.
+	badCRC := bytes.Clone(enc)
+	badCRC[len(pngSignature)+4+4+13] ^= 0xff
+	// Non-empty IEND chunk.
+	nonEmptyIEND := append(bytes.Clone(enc[:len(enc)-12]), 0, 0, 0, 1, 'I', 'E', 'N', 'D', 'x', 0, 0, 0, 0)
+
 	for name, b := range map[string][]byte{
 		"empty":          nil,
 		"not a PNG":      []byte("GIF89a and more bytes than a chunk"),
@@ -242,6 +325,9 @@ func TestTrimPNG(t *testing.T) {
 		"cut in IEND":    enc[:len(enc)-2],
 		"huge chunk":     append([]byte(pngSignature), 0xff, 0xff, 0xff, 0xff, 'I', 'D', 'A', 'T', 0, 0, 0, 0),
 		"signature only": []byte(pngSignature),
+		"bare IEND":      bareIEND,
+		"bad IHDR CRC":   badCRC,
+		"non-empty IEND": nonEmptyIEND,
 	} {
 		if _, ok := TrimPNG(b); ok {
 			t.Errorf("TrimPNG(%s) = ok, want not", name)
@@ -254,8 +340,13 @@ func FuzzTrimPNG(f *testing.F) {
 	_ = png.Encode(&buf, image.NewGray(image.Rect(0, 0, 1, 1)))
 	f.Add(buf.Bytes())
 	f.Fuzz(func(t *testing.T, b []byte) {
-		if got, ok := TrimPNG(b); ok && !bytes.HasPrefix(b, got) {
-			t.Fatal("TrimPNG returned bytes b does not open with")
+		if got, ok := TrimPNG(b); ok {
+			if !bytes.HasPrefix(b, got) {
+				t.Fatal("TrimPNG returned bytes b does not open with")
+			}
+			if _, err := png.DecodeConfig(bytes.NewReader(got)); err != nil {
+				t.Fatalf("TrimPNG returned bytes png.DecodeConfig rejected: %v", err)
+			}
 		}
 	})
 }
