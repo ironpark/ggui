@@ -5,13 +5,12 @@ package platform
 import (
 	"bytes"
 	"image"
-	_ "image/gif"
-	_ "image/jpeg"
+	"image/gif"
+	"image/jpeg"
 	"image/png"
+	"io"
 
 	"github.com/ironpark/ggwd"
-	_ "golang.org/x/image/bmp"
-	_ "golang.org/x/image/webp"
 )
 
 func nativeClipboard() Clipboard { return &x11Clipboard{} }
@@ -40,7 +39,17 @@ func (c *x11Clipboard) Write(s string) {
 // clipboardImageTypes are the types an image is read from the clipboard
 // in, most wanted first. Apps that copy an image nearly all offer PNG; one
 // of the others is turned into PNG.
-var clipboardImageTypes = []string{"image/png", "image/jpeg", "image/bmp", "image/gif", "image/webp"}
+var clipboardImageTypes = []string{"image/png", "image/jpeg", "image/gif"}
+
+// clipboardDecoders read the types other than PNG, called by the type the
+// clipboard names rather than by what image.Decode sniffs. They are those
+// ggui reads on every platform: x/image's bmp and webp would register
+// themselves with package image on import, and so change what
+// image.Decode reads on Linux alone. A GIF gives its first frame.
+var clipboardDecoders = map[string]func(io.Reader) (image.Image, error){
+	"image/jpeg": jpeg.Decode,
+	"image/gif":  gif.Decode,
+}
 
 // ReadImage implements ImageClipboard.
 func (c *x11Clipboard) ReadImage() ([]byte, bool) {
@@ -51,18 +60,23 @@ func (c *x11Clipboard) ReadImage() ([]byte, bool) {
 	if typ == "image/png" {
 		return data, true
 	}
-	return toPNG(data)
+	return toPNG(data, typ)
 }
 
-// toPNG decodes an image in any format registered with package image and
-// encodes it as PNG.
-func toPNG(data []byte) ([]byte, bool) {
-	img, _, err := image.Decode(bytes.NewReader(data))
+// toPNG decodes data, an image of type typ, and encodes it as PNG, quickly
+// rather than small, as a paste waits for it.
+func toPNG(data []byte, typ string) ([]byte, bool) {
+	decode, ok := clipboardDecoders[typ]
+	if !ok {
+		return nil, false
+	}
+	img, err := decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, false
 	}
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
+	enc := png.Encoder{CompressionLevel: png.BestSpeed}
+	if err := enc.Encode(&buf, img); err != nil {
 		return nil, false
 	}
 	return buf.Bytes(), true
