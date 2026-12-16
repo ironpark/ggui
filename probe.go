@@ -47,6 +47,7 @@ type Probe struct {
 	reducedMotion *StateValue[bool]
 	highContrast  *StateValue[bool]
 	accentColor   *StateValue[color.NRGBA]
+	scale         *StateValue[float64] // what WindowScale follows, once asked for
 
 	strict            bool
 	expectedDiags     map[string]bool
@@ -98,9 +99,28 @@ func (p *Probe) RenderTo(img *ggfx.Image) { p.canvas.Image = img }
 
 // SetScale makes the probe's canvas scale device pixels per logical pixel,
 // as a HiDPI monitor makes a window's, for a test of what a widget sizes or
-// rasterizes for the screen: Canvas.Scale and CurrentScale report it, and
-// RenderTo draws at it. The default is 1. Call it before the first frame.
-func (p *Probe) SetScale(scale float64) { p.canvas.scale = scale }
+// rasterizes for the screen: Canvas.Scale, CurrentScale and WindowScale
+// report it, and RenderTo draws at it. The default is 1. Set before the
+// first frame, the first layout has it; set later, as a window moved to a
+// screen of another density, what follows WindowScale follows it on the
+// next frame. Zero, a negative or NaN scale is ignored, as a window
+// ignores one.
+func (p *Probe) SetScale(scale float64) {
+	if !(scale > 0) {
+		return
+	}
+	p.canvas.scale = scale
+	if p.scale != nil {
+		reactive.Set(p.scale, p.canvas.Scale())
+	}
+}
+
+func (p *Probe) scaleSignal() *StateValue[float64] {
+	if p.scale == nil {
+		p.scale = probeState(p, p.canvas.Scale())
+	}
+	return p.scale
+}
 
 // Layers returns how many offscreen images the last frame drawn painted
 // its layers into. Canvas.Layer, and the blurs, shape clips and transforms

@@ -39,6 +39,8 @@ func (s *StateValue[T]) Field[U any](sel func(*T) *U) *Lens[U] {
 	}
 }
 
+func (l *Lens[U]) bindingKey() any { return l }
+
 // Get returns the part and subscribes the running Effect.
 func (l *Lens[U]) getIn(sc *Scope) U { return l.get(sc) }
 

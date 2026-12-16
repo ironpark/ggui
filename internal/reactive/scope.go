@@ -31,8 +31,10 @@ type Scope struct {
 	building        bool // inside Build: see SnapshotRead
 	memory          any  // what Remember keeps values in; see ggui's reactivity.go
 	layoutDepth     int
-	layoutGen       uint64 // see RequestLayout
-	stateGen        uint64 // see StateGen
+	afterLayout     []layoutCommit // see AfterLayout
+	committing      bool           // running what AfterLayout held; see commitLayout
+	layoutGen       uint64         // see RequestLayout
+	stateGen        uint64         // see StateGen
 	loop            any
 	contained       int       // depth of Contained
 	freeGen         uint64    // see FreeGen
@@ -218,6 +220,7 @@ func (s *Scope) canEvict() bool {
 		s.loop == nil &&
 		s.world == nil &&
 		s.layoutDepth == 0 &&
+		len(s.afterLayout) == 0 && !s.committing &&
 		s.onFree == nil &&
 		s.onWrite == nil &&
 		s.writes == nil &&
@@ -484,11 +487,7 @@ func LeaveLayoutRecordIn(s *Scope, src LayoutSource, version uint64) {
 		maybeEvictScope(s)
 		return
 	}
-	s.layoutDepth--
-	if s.layoutDepth == 0 {
-		layoutCount.Add(-1)
-	}
-	maybeEvictScope(s)
+	s.leaveLayoutDepth()
 }
 
 // SetRunningLoop records loop as the frame loop the running goroutine runs
@@ -555,11 +554,86 @@ func leaveLayout() {
 		maybeEvictScope(s)
 		return
 	}
+	s.leaveLayoutDepth()
+}
+
+// leaveLayoutDepth leaves one level of layout, and once the outermost one
+// ends runs what AfterLayout held.
+func (s *Scope) leaveLayoutDepth() {
 	s.layoutDepth--
-	if s.layoutDepth == 0 {
-		layoutCount.Add(-1)
+	if s.layoutDepth != 0 {
+		maybeEvictScope(s)
+		return
 	}
-	maybeEvictScope(s)
+	layoutCount.Add(-1)
+	// Let go as well when a commit panics and the caller recovers.
+	defer maybeEvictScope(s)
+	s.commitLayout()
+}
+
+// layoutCommit is a write AfterLayout holds until the layout ends.
+type layoutCommit struct {
+	key    any
+	commit func()
+}
+
+// AfterLayout runs commit once the layout running ends, outside it, or at
+// once outside any layout. A later call with the same key in the same
+// layout takes the place of an earlier one, so that of a widget a
+// container measures twice, at one size and then at the size it is given,
+// only the last counts.
+//
+// It is for state only a layout knows, the size a widget ends up with: a
+// write in the middle of the layout would count as a change each time the
+// widget is measured anew, and a widget measured at two sizes in each pass
+// would change it back and forth in every pass, which never settles.
+// Written once the layout ends, the state is still current in the frame
+// that laid it out, as a frame's layout runs again while state changes.
+func AfterLayout(key any, commit func()) {
+	s := peekCurrent()
+	if s == nil || s.layoutDepth == 0 {
+		commit()
+		return
+	}
+	for i := range s.afterLayout {
+		if s.afterLayout[i].key == key {
+			s.afterLayout[i].commit = commit
+			return
+		}
+	}
+	s.afterLayout = append(s.afterLayout, layoutCommit{key, commit})
+}
+
+// commitLayout runs what AfterLayout held, in the order it was first
+// asked for. A commit that lays something out commits that layout's own
+// at its end; one asked for outside any layout runs at once.
+//
+// The scope is held while they run: a commit's own scope entries and
+// layouts end on it, and a scope let go then would go back to the pool,
+// where another goroutine could take it while the commits still use it.
+// The caller lets it go after, if it may.
+func (s *Scope) commitLayout() {
+	if len(s.afterLayout) == 0 {
+		return
+	}
+	held := s.committing
+	s.committing = true
+	pending := s.afterLayout
+	s.afterLayout = nil
+	// A commit that panics drops the ones after it, and the rest are
+	// cleared as the panic passes, so that the scope can be let go.
+	defer func() {
+		clear(pending)
+		if s.afterLayout == nil {
+			s.afterLayout = pending[:0] // kept, so that the next layout allocates nothing
+		}
+		s.committing = held
+	}()
+	for i := range pending {
+		commit := pending[i].commit
+		pending[i] = layoutCommit{}
+		commit()
+	}
 }
 
 // LeaveLayout undoes EnterLayout, for a caller that does not keep the
