@@ -11,7 +11,12 @@ type Readable[T any] = Source[T]
 type Binding[T any] interface {
 	Source[T]
 	setIn(*Scope, T)
+	bindingKey() any
 }
+
+// BindingKey returns the underlying binding pointer, including through an
+// embedded Binding, so writes to the same binding can share a layout commit.
+func BindingKey[T any](b Binding[T]) any { return b.bindingKey() }
 
 // Writable supports immediate read-modify-write (unlike animated bindings).
 type Writable[T any] interface {
@@ -86,5 +91,6 @@ type binding[T any] struct {
 	set func(T)
 }
 
+func (b *binding[T]) bindingKey() any                  { return b }
 func (b *binding[T]) setIn(_ *Scope, v T)              { b.set(v) }
 func Bind[T any](get func() T, set func(T)) Binding[T] { return &binding[T]{Reader(get), set} }

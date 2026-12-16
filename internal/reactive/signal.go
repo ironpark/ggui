@@ -70,6 +70,8 @@ type StateValue[T any] struct {
 	memo *Computation
 }
 
+func (s *StateValue[T]) bindingKey() any { return s }
+
 // State creates a StateValue holding v. T is inferred from the argument, so
 // State(0) is a *StateValue[int] and State("") a *StateValue[string]; name it
 // explicitly (State[float64](0), State[Widget](nil)) when the literal would

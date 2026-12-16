@@ -74,6 +74,8 @@ type storeBinding[M, T any] struct {
 	set   func(*M, T)
 }
 
+func (b *storeBinding[M, T]) bindingKey() any { return b }
+
 func (b storeBinding[M, T]) getIn(sc *Scope) T    { return GetIn(sc, b.value) }
 func (b storeBinding[M, T]) setIn(sc *Scope, v T) { Edit(b.store, func(m *M) { b.set(m, v) }) }
 
