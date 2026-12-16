@@ -139,7 +139,7 @@ type ShortcutWidget struct {
 // Shortcut wraps child and registers fn on chord whenever child is painted
 // (and not inert or behind another focus trap). Chain Add for extra chords:
 //
-//	widget.Shortcut(editor, ggui.MustChord("primary+s"), save).
+//	widget.Shortcut(editor, ggui.MustChord("cmd+s"), save).
 //		Add(ggui.MustChord("escape"), cancel)
 func Shortcut(child ggui.Widget, chord ggui.Chord, fn func()) *ShortcutWidget {
 	mustChild("Shortcut", child)
