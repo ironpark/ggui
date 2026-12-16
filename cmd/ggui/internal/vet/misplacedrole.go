@@ -85,6 +85,7 @@ var transparentProxyFuncs = map[string]childArgSpec{
 	"Hug":           childArgFirst,
 	"HugX":          childArgFirst,
 	"HugY":          childArgFirst,
+	"Measured":      childArgFirst,
 	"Cached":        childArgFirst,
 	"Provide":       childArgLast,
 	"WithEnv":       childArgLast,

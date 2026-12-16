@@ -6,6 +6,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
+	"github.com/ironpark/ggui/property"
 )
 
 // MeasuredWidget reports the size its child is laid out at; see Measured.
@@ -40,9 +41,7 @@ type MeasuredWidget struct {
 // child's size in turn: a size that depends on itself may never settle.
 func Measured(child ggui.Widget, size ggui.Binding[ggui.Size]) *MeasuredWidget {
 	mustChild("Measured", child)
-	if size == nil {
-		panic("widget.Measured: nil size binding")
-	}
+	property.Require(size, "Measured")
 	m := &MeasuredWidget{child: child, size: size}
 	m.key = any(m)
 	if reflect.ValueOf(size).Kind() == reflect.Pointer {

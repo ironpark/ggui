@@ -162,6 +162,16 @@ func TestMeasuredOutsideAFrame(t *testing.T) {
 	}
 }
 
+func TestMeasuredPanicsWithATypedNilBinding(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("Measured with a typed nil binding did not panic")
+		}
+	}()
+	var size *ggui.StateValue[ggui.Size]
+	Measured(EmptyBox(), size)
+}
+
 // In a window, a scroll's move is painted within its viewport when
 // nothing outside it changed. A Measured inside it whose size changes
 // with the move changes what a reader outside shows, and that frame
