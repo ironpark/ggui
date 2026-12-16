@@ -122,6 +122,10 @@ and the two offsets are set together in one turn, as a zoom about the
 pointer does. The inner scroll is given no bound across its axis, so it is
 as tall as the page; its bar is kept along the edge of what the outer one
 shows of it, at the bottom of the window, not at the bottom of the page.
+That holds while the inner scroll is longer across than the outer window;
+one that fits it, a strip of cards in a page, keeps its bar on its own
+edge. So does an inner scroll with a `Gutter`, whose lane is at the
+content's far edge, and one under a `Transform` between the two.
 
 A `ScrollController` scrolls from code. The zero value is ready; attach it
 and call it from a handler. `ScrollTo` and `ScrollBy` ease (and jump under

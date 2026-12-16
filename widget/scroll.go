@@ -79,9 +79,12 @@ type ScrollWidget struct {
 	laidAt      float64   // the offset the child was last laid out for
 	anchorShift float64   // how far the child asked, as it laid out, to move to keep what is in view
 	rect        ggui.Rect // where the window was last painted
+	// inWindow says that rect is in window coordinates, which it is but
+	// under a Transform or a shape clip.
+	inWindow bool
 	// across is the Scroll of the other axis this one pans its content
-	// inside, which is as long across as that content, and barIn the part
-	// of rect the bar is kept in: what that Scroll shows of it. See barWindow.
+	// inside, and barIn the part of rect the bar is kept in: what that
+	// Scroll shows of it. See barWindow.
 	across   *ScrollWidget
 	barIn    ggui.Rect
 	thumbHit ggui.Rect
@@ -173,7 +176,9 @@ func (s *ScrollWidget) FadeEnds(start, end float64) *ScrollWidget {
 // is kept whether or not the content is long enough to scroll, as
 // CSS's scrollbar-gutter: stable keeps it, so nothing moves sideways when
 // a list grows past its viewport. A scroll whose bar is hidden, Bar(nil),
-// keeps none.
+// keeps none. A scroll that pans a content both ways inside a Scroll of
+// the other axis keeps its bar in that lane, at the content's far edge,
+// rather than along the edge of the outer window; see Scroll.
 func (s *ScrollWidget) Gutter() *ScrollWidget {
 	defer property.Watch(&s.props, &s.gutter)()
 	s.gutter = true
@@ -364,9 +369,13 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 		}
 		inner.W, inner.H = max(inner.W-s.lane, 0), ggui.Unbounded
 	}
+	// Panning a content both ways inside the nearest Scroll, of the other
+	// axis, with nothing bounding it across in between; see barWindow.
 	s.across = nil
-	if math.IsInf(xutil.Pick(s.horizontal, c.MaxH, c.MaxW), 1) {
-		s.across = scrollPortAlong(env, !s.horizontal)
+	if !s.gutter && math.IsInf(xutil.Pick(s.horizontal, c.MaxH, c.MaxW), 1) {
+		if port := scrollPortOf(env); port != nil && port.horizontal != s.horizontal {
+			s.across = port
+		}
 	}
 	s.phys.step(s)
 	// Judged against the last layout, before the content can grow. An
@@ -458,6 +467,7 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		s.relayout()
 	}
 	s.rect = r
+	_, s.inWindow = dst.WindowRect(r)
 	paintBoundary(&s.hold, dst, r)
 	// A move made as the content was laid out asks for the next layout,
 	// which is contained as the move was; see contain.
@@ -489,23 +499,34 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	})
 	// The bar is a widget of its own, so that its thumb easing as the
 	// pointer reaches it repaints the bar, not the viewport.
-	s.barIn = s.barWindow(r)
+	s.barIn = s.barWindow(dst, r)
 	dst.Paint((*scrollBar)(s), barLane(s.barEnv.ScrollStyle(), s.barIn, s.horizontal))
 }
 
 // barWindow is the part of r, where the scroll is painted, its bar is
-// drawn along the edge of. That is r, but for a scroll given no bound
-// across its axis inside a Scroll of the other axis: the two pan one
-// content both ways, a page wider and taller than its window, and the
-// inner one is as long across as the content, with its far edge out of
-// sight until the outer one reaches its end. Its bar is kept in what the
-// outer one shows of it, at the edge of the window as the outer one's own
-// bar is.
-func (s *ScrollWidget) barWindow(r ggui.Rect) ggui.Rect {
-	if s.across == nil {
+// drawn along the edge of. That is r, but for a scroll that pans a content
+// both ways with the Scroll of the other axis right around it: the inner
+// one is given no bound across its axis, so a page wider and taller than
+// the window makes it longer across than the outer one's window, with its
+// far edge out of sight until the outer one reaches its end. Its bar is
+// then kept in what the outer one shows of it, at the edge of the window
+// as the outer one's own bar is.
+//
+// A scroll that fits across the outer window, a strip of cards in a page,
+// keeps its bar on its own edge, and so does one with a Gutter, whose lane
+// is at that edge. Under a Transform or a shape clip, where the two rects
+// cannot be told to be in the same coordinates, the bar stays at r's edge.
+func (s *ScrollWidget) barWindow(dst *ggui.Canvas, r ggui.Rect) ggui.Rect {
+	if s.across == nil || !s.across.inWindow {
+		return r
+	}
+	if _, ok := dst.WindowRect(r); !ok {
 		return r
 	}
 	w := s.across.rect
+	if xutil.Pick(s.horizontal, r.Size.H <= w.Size.H, r.Size.W <= w.Size.W) {
+		return r // fits across the outer window
+	}
 	if s.horizontal {
 		lo, hi := max(r.Origin.Y, w.Origin.Y), min(r.Origin.Y+r.Size.H, w.Origin.Y+w.Size.H)
 		r.Origin.Y, r.Size.H = lo, max(hi-lo, 0)
