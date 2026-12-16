@@ -63,6 +63,77 @@ func TestHorizontalDividerInAHuggingColumnDoesNotInflateIt(t *testing.T) {
 	}
 }
 
+// A padded vertical divider in a toolbar is as tall as the buttons, as a
+// bare one is: Padding forwards that the divider fills its height.
+func TestPaddedVerticalDividerInAToolbar(t *testing.T) {
+	t.Parallel()
+	bar, rule := ggui.State(ggui.Size{}), ggui.State(ggui.Size{})
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(
+			widget.Measured(widget.Row(
+				ui.Button("Open", nil), widget.Measured(widget.Padding(ui.Divider().Vertical(), 0, 6), rule), ui.Button("Save", nil),
+			).Align(widget.AlignCenter), bar),
+			widget.Expanded(widget.Scroll(widget.Text("content"))),
+		).Stretch()
+	}, ggui.Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+	open := find(t, p, ggui.RoleButton, "Open").Rect
+	if got := p.Read(bar); got.H != open.Size.H {
+		t.Errorf("toolbar row is %v, want as tall as its buttons (%v)", got, open.Size.H)
+	}
+	if got := p.Read(rule); got.H != open.Size.H || got.W <= 12 {
+		t.Errorf("padded divider is %v, want as tall as the buttons (%v) and wider than its padding", got, open.Size.H)
+	}
+}
+
+// A padded horizontal divider in a column that hugs across is as wide as
+// the column's widest button.
+func TestPaddedHorizontalDividerInAHuggingColumn(t *testing.T) {
+	t.Parallel()
+	col, rule := ggui.State(ggui.Size{}), ggui.State(ggui.Size{})
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Row(
+			widget.Measured(widget.Column(
+				ui.Button("First", nil), widget.Measured(widget.Padding(ui.Divider(), 4, 0), rule), ui.Button("Second item", nil),
+			), col),
+			widget.Expanded(widget.Scroll(widget.Text("content"))),
+		).Stretch()
+	}, ggui.Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+	second := find(t, p, ggui.RoleButton, "Second item").Rect
+	if got := p.Read(col); got.W != second.Size.W {
+		t.Errorf("column is %v, want as wide as its widest button (%v)", got, second.Size.W)
+	}
+	if got := p.Read(rule); got.W != second.Size.W || got.H <= 8 {
+		t.Errorf("padded divider is %v, want as wide as the widest button (%v) and taller than its padding", got, second.Size.W)
+	}
+}
+
+// A box that sets its own height keeps it: a vertical divider in it does
+// not stretch to the row.
+func TestBoxedVerticalDividerKeepsItsHeight(t *testing.T) {
+	t.Parallel()
+	rule := ggui.State(ggui.Size{})
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(
+			widget.Row(
+				ui.Button("Open", nil), widget.Measured(widget.Box(ui.Divider().Vertical()).Height(20), rule), ui.Button("Save", nil),
+			).Align(widget.AlignCenter),
+			widget.Expanded(widget.Scroll(widget.Text("content"))),
+		).Stretch()
+	}, ggui.Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+	if open := find(t, p, ggui.RoleButton, "Open").Rect; open.Size.H == 20 {
+		t.Fatalf("buttons are 20 tall; the test needs them not to be")
+	}
+	if got := p.Read(rule); got.H != 20 {
+		t.Errorf("boxed divider is %v, want its own 20 tall", got)
+	}
+}
+
 // An Expanded horizontal divider in a row takes the width the others leave
 // and does not make the row taller.
 func TestExpandedDividerInARow(t *testing.T) {

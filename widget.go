@@ -458,25 +458,33 @@ func IsVacant(w Widget) bool {
 
 // Filler is a widget with no size of its own along some axes, which takes
 // what it is given there, as a divider takes the length it is given. Fills
-// names those axes; there it is as small as it can be when its constraints
-// hug the axis. A Row or Column makes a child that fills across it as big
-// across as its other children make the flow, as CSS's align-self: stretch
-// does, rather than letting it make the flow as big as the room it is
-// offered: a vertical divider between a toolbar's buttons is as tall as
-// the buttons.
+// names those axes. A Row or Column makes a child that fills across it as
+// big across as its other children make the flow, as CSS's align-self:
+// stretch does, and leaves it out of how big across the flow is, rather
+// than letting it make the flow as big as the room it is offered: a
+// vertical divider between a toolbar's buttons is as tall as the buttons.
 type Filler interface {
 	Fills() Axes
 }
 
-// FillsIn reports the axes w fills, as Filler has it, unwrapping
-// transparent wrappers under env as RoleOfIn does.
+// EnvFiller is a Filler whose axes depend on the Env it is laid out under,
+// such as a wrapper that fills what its child fills. FillsIn asks it with
+// the env it unwrapped to.
+type EnvFiller interface {
+	FillsIn(env Env) Axes
+}
+
+// FillsIn reports the axes w fills, as Filler or EnvFiller has it,
+// unwrapping transparent wrappers under env as RoleOfIn does.
 func FillsIn(w Widget, env Env) Axes {
-	axes, _ := findIn(w, env, func(w Widget) (Axes, bool) {
-		f, ok := w.(Filler)
-		if !ok {
-			return AxisNone, false
+	axes, _ := findIn(w, env, func(w Widget, env Env) (Axes, bool) {
+		switch f := w.(type) {
+		case EnvFiller:
+			return f.FillsIn(env), true
+		case Filler:
+			return f.Fills(), true
 		}
-		return f.Fills(), true
+		return AxisNone, false
 	})
 	return axes
 }

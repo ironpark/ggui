@@ -100,7 +100,7 @@ func RoleOfIn[D any](tag RoleTag[D], w Widget, env Env) (D, bool) {
 		var zero D
 		return zero, false
 	}
-	return findIn(w, env, func(w Widget) (D, bool) {
+	return findIn(w, env, func(w Widget, _ Env) (D, bool) {
 		if rw, ok := w.(RoleWidget[D]); ok && rw.tag == tag {
 			return rw.data, true
 		}
@@ -113,14 +113,15 @@ func RoleOfIn[D any](tag RoleTag[D], w Widget, env Env) (D, bool) {
 }
 
 // findIn unwraps w under env as RoleOfIn does, until match finds what it
-// looks for in a widget or there is no proxy left to unwrap.
-func findIn[D any](w Widget, env Env, match func(Widget) (D, bool)) (D, bool) {
+// looks for in a widget, under the env that widget is laid out in, or there
+// is no proxy left to unwrap.
+func findIn[D any](w Widget, env Env, match func(Widget, Env) (D, bool)) (D, bool) {
 	var zero D
 	for depth := 0; depth < maxRoleProxyDepth; depth++ {
 		if isNilWidget(w) {
 			return zero, false
 		}
-		if d, ok := match(w); ok {
+		if d, ok := match(w, env); ok {
 			return d, true
 		}
 		var next Widget

@@ -134,6 +134,23 @@ func (b *BoxWidget) GGUISlotScope(widgetseal.Token) *ggui.SlotScope {
 	return &b.extras().slots
 }
 
+// FillsIn implements ggui.EnvFiller: a box fills what its child fills, but
+// for an axis it has its own Width or Height on, so Padding(Divider(), ...)
+// is as long as a bare divider is.
+func (b *BoxWidget) FillsIn(env ggui.Env) ggui.Axes {
+	if b.child == nil {
+		return ggui.AxisNone
+	}
+	axes := ggui.FillsIn(b.child, env)
+	if b.widthSet {
+		axes &^= ggui.AxisX
+	}
+	if b.heightSet {
+		axes &^= ggui.AxisY
+	}
+	return axes
+}
+
 func (b *BoxWidget) hasExplicitCap() bool {
 	if b.widthSet || b.heightSet {
 		return true
