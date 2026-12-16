@@ -127,7 +127,7 @@ func TestTooltipSideMovesTheBodyAndTheArrow(t *testing.T) {
 func TestTooltipShortcutSitsCloserThanAWord(t *testing.T) {
 	t.Parallel()
 	env := theme.Default().Apply(ggui.Env{})
-	tip := Tooltip(widget.EmptyBox().Size(20, 20), "Save").Shortcut("mod+s")
+	tip := Tooltip(widget.EmptyBox().Size(20, 20), "Save").Shortcut("cmd+s")
 	tip.Layout(ggui.Loose(ggui.Sz(300, 300)), env)
 	if tip.pad.Right != 6 || tip.pad.Left != 12 {
 		t.Fatalf("a tip with a key hint is padded %v, want 6 after the hint and 12 before the text", tip.pad)
