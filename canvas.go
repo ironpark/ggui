@@ -1099,7 +1099,15 @@ func (c *Canvas) add(h hitRegion) { c.addWithin(h, nil) }
 // addWithin is add for a region that may have a within handler: one
 // registered with HitWithin, whose handler is kept beside the list.
 func (c *Canvas) addWithin(h hitRegion, within any) {
-	if c == nil || c.inert {
+	if c == nil || c.explicitInert {
+		return
+	}
+	// A damage pass reuses the last whole frame's hit regions. PaintFocus
+	// must still see its focused child without registering it again.
+	if c.inert {
+		if c.HasFocus(h.key) {
+			c.fs().focusPainted = true
+		}
 		return
 	}
 	h.within = within != nil
