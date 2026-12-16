@@ -175,10 +175,12 @@ func (s *Scratch) reset(n int) {
 	clear(s.rects)
 }
 
-func (s *Scratch) result(size Size) Result {
+// result is the layout at size, its baseline the first present child's
+// that has one, but for a child items marks Stretch.
+func (s *Scratch) result(size Size, items []Item) Result {
 	r := Result{Size: size, Children: s.rects}
 	for i, m := range s.measured {
-		if !m.Absent && m.HasBaseline {
+		if !m.Absent && m.HasBaseline && (items == nil || !items[i].Stretch) {
 			r.Baseline, r.HasBaseline = m.Baseline+s.rects[i].Origin.Y, true
 			break
 		}

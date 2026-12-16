@@ -435,17 +435,9 @@ func (s *Scratch) place(f FlowStyle, c Constraints, items []Item, b flowBounds, 
 			}
 		}
 	}
-	r := s.result(size)
 	// A stretched child takes no part in the flow's baseline, as it takes
 	// none in where its children share one.
-	r.Baseline, r.HasBaseline = 0, false
-	for i, m := range s.measured {
-		if !m.Absent && m.HasBaseline && !items[i].Stretch {
-			r.Baseline, r.HasBaseline = m.Baseline+s.rects[i].Origin.Y, true
-			break
-		}
-	}
-	return r
+	return s.result(size, items)
 }
 
 // extent returns the content's main-axis length, gaps included, and the

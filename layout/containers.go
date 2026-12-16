@@ -46,7 +46,7 @@ func (s *Scratch) Wrap(c Constraints, style WrapStyle, count int, measure Measur
 		width = max(width, x-style.Gap)
 		y += lineH
 	}
-	return s.result(c.Constrain(Size{W: width, H: y}))
+	return s.result(c.Constrain(Size{W: width, H: y}), nil)
 }
 
 // GridStyle makes equal-width columns. Rows take their tallest child's height.
@@ -95,7 +95,7 @@ func (s *Scratch) Grid(c Constraints, style GridStyle, count int, measure Measur
 	}
 	usedCols := min(cols, count)
 	width := float64(usedCols)*cellW + style.Gap*float64(max(usedCols-1, 0))
-	return GridResult{Result: s.result(c.Constrain(Size{W: width, H: y})), CellWidth: cellW}
+	return GridResult{Result: s.result(c.Constrain(Size{W: width, H: y}), nil), CellWidth: cellW}
 }
 
 // Stack overlays children at the origin. Expand fills bounded axes; otherwise
@@ -142,7 +142,7 @@ func (s *Scratch) StackWith(c Constraints, expand bool, positioned []bool, count
 		if expand {
 			size = Size{W: bounded(c.MaxW, size.W), H: bounded(c.MaxH, size.H)}
 		}
-		return s.result(c.Constrain(size))
+		return s.result(c.Constrain(size), nil)
 	}
 	if expand {
 		size = Size{W: bounded(c.MaxW, size.W), H: bounded(c.MaxH, size.H)}
@@ -157,7 +157,7 @@ func (s *Scratch) StackWith(c Constraints, expand bool, positioned []bool, count
 		s.measured[i] = m
 		s.rects[i].Size = m.Size
 	}
-	return s.result(stackSize)
+	return s.result(stackSize, nil)
 }
 
 // SingleResult describes a container with at most one child. It owns all its
