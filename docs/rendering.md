@@ -90,6 +90,14 @@ Implement `Layout(*ggui.Layout, ggui.Constraints) ggui.Size` and
 for children, `lc.Measure` and `lc.Place` during layout, then `pc.Child`
 during paint. Keep these context handles within their callbacks.
 
+`PointerEvent.Pos` and `ScrollEvent.Pos` are in the same coordinates as
+`pc.Rect()`: window coordinates, unless the node paints under a `Transform`
+(a `Scroll`'s `OverscrollStretch` among them). They are not relative to the
+node. An enclosing `Scroll` moves the node's rect, not the position, so for
+a point in the node keep `pc.Rect().Origin` in `Paint` and subtract it from
+`Pos`, with no scroll offset to adjust for. A touch pan and its fling report
+where the pan started.
+
 ### Layout and painting
 
 Return a size within the supplied constraints. Use `lc.Env()` during layout

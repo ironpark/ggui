@@ -17,7 +17,15 @@ type Semantics = SemanticsNode
 
 // ScrollEvent is a wheel or trackpad scroll event delivered to Handlers.Scroll.
 type ScrollEvent struct {
-	Pos      Point       // pointer position in the node's paint coordinates
+	// Pos is the scroll event's position, in the same coordinates as the
+	// Rect the node paints in, pc.Rect(): window coordinates, unless the
+	// node paints under a Transform (a Scroll's OverscrollStretch among
+	// them), as for PointerEvent.Pos. It is not relative to the node. An
+	// enclosing Scroll moves the node's Rect, not Pos, so Pos minus the
+	// pc.Rect().Origin kept from Paint is the point in the node, with no
+	// scroll offset to adjust for. A touch pan, and the fling after it,
+	// report where the pan started rather than where the finger is.
+	Pos      Point
 	Delta    Point       // scroll distance in logical pixels (from PointerEvent.ScrollBy)
 	Scroll   Point       // raw wheel notches or pixel delta
 	Pixels   bool        // true for trackpad/touch precise pixel scrolling
@@ -29,6 +37,8 @@ type ScrollEvent struct {
 
 // Handlers is a single-record event and accessibility registration passed once
 // at mount time via Mount.Handle, incurring zero per-frame allocations.
+// Pointer and Scroll get positions in the coordinates the node paints in,
+// those of pc.Rect(), not relative to the node; see ScrollEvent.Pos.
 type Handlers struct {
 	Pointer     func(UI, PointerEvent) bool
 	Key         func(UI, KeyEvent) bool
