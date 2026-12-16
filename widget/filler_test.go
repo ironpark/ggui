@@ -15,7 +15,7 @@ type filler struct {
 	axes ggui.Axes
 }
 
-func (f *filler) Fills() ggui.Axes { return f.axes }
+func (f *filler) GGUIFills(widgetseal.Token, ggui.Env) ggui.Axes { return f.axes }
 
 func (f *filler) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
 	s := ggui.Sz(2, 2)
@@ -37,7 +37,7 @@ var fillerKey = ggui.NewEnvKey[bool]("widget.fillerKey")
 // envFiller fills its width only under an Env with fillerKey set.
 type envFiller struct{ filler }
 
-func (f *envFiller) FillsIn(env ggui.Env) ggui.Axes {
+func (f *envFiller) GGUIFills(_ widgetseal.Token, env ggui.Env) ggui.Axes {
 	if on, _ := env.Get(fillerKey); on {
 		return ggui.AxisX
 	}
@@ -65,7 +65,7 @@ func TestBoxFillsWhatItsChildFills(t *testing.T) {
 		{"env outside", ggui.Provide(fillerKey, true, Box(&envFiller{})), ggui.AxisX},
 		{"no env", Box(&envFiller{}), ggui.AxisNone},
 	} {
-		if got := ggui.FillsIn(tc.w, ggui.Env{}); got != tc.want {
+		if got := ggui.InternalFillsIn(tc.w, ggui.Env{}, widgetseal.Token{}); got != tc.want {
 			t.Errorf("%s: fills %v, want %v", tc.name, got, tc.want)
 		}
 	}

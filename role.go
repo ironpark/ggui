@@ -149,7 +149,7 @@ func findIn[D any](w Widget, env Env, match func(Widget, Env) (D, bool)) (D, boo
 	}
 	ReportDiagnostic(Diagnostic{
 		Kind:    "role-proxy-depth",
-		Message: "RoleOf or FillsIn exceeded maximum proxy unwrap depth (possible proxy cycle)",
+		Message: "RoleOf or InternalFillsIn exceeded maximum proxy unwrap depth (possible proxy cycle)",
 	})
 	return zero, false
 }

@@ -456,33 +456,26 @@ func IsVacant(w Widget) bool {
 	return ok && v.Vacant()
 }
 
-// Filler is a widget with no size of its own along some axes, which takes
-// what it is given there, as a divider takes the length it is given. Fills
-// names those axes. A Row or Column makes a child that fills across it as
-// big across as its other children make the flow, as CSS's align-self:
-// stretch does, and leaves it out of how big across the flow is, rather
-// than letting it make the flow as big as the room it is offered: a
-// vertical divider between a toolbar's buttons is as tall as the buttons.
-type Filler interface {
-	Fills() Axes
+// filler is a built-in widget with no size of its own along some axes,
+// which takes what it is given there, as a divider takes the length it is
+// given. GGUIFills names those axes under the Env it is laid out in, which
+// lets a wrapper fill what its child fills. A Row or Column makes a child
+// that fills across it as big across as its other children make the flow,
+// as CSS's align-self: stretch does, and leaves it out of how big across
+// the flow is, rather than letting it make the flow as big as the room it
+// is offered: a vertical divider between a toolbar's buttons is as tall as
+// the buttons.
+type filler interface {
+	GGUIFills(widgetseal.Token, Env) Axes
 }
 
-// EnvFiller is a Filler whose axes depend on the Env it is laid out under,
-// such as a wrapper that fills what its child fills. FillsIn asks it with
-// the env it unwrapped to.
-type EnvFiller interface {
-	FillsIn(env Env) Axes
-}
-
-// FillsIn reports the axes w fills, as Filler or EnvFiller has it,
-// unwrapping transparent wrappers under env as RoleOfIn does.
-func FillsIn(w Widget, env Env) Axes {
+// InternalFillsIn reports the axes w fills, as a built-in widget with no
+// size of its own there has it, unwrapping transparent wrappers under env
+// as RoleOfIn does. It is for this module's widgets.
+func InternalFillsIn(w Widget, env Env, token widgetseal.Token) Axes {
 	axes, _ := findIn(w, env, func(w Widget, env Env) (Axes, bool) {
-		switch f := w.(type) {
-		case EnvFiller:
-			return f.FillsIn(env), true
-		case Filler:
-			return f.Fills(), true
+		if f, ok := w.(filler); ok {
+			return f.GGUIFills(token, env), true
 		}
 		return AxisNone, false
 	})
