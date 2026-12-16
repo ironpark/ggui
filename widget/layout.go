@@ -140,6 +140,9 @@ type flow struct {
 func (f *flow) Baseline() (float64, bool) {
 	rects := slotRects(nil, f, f.slotMulti, f.rects)
 	for i := range min(len(rects), len(f.children)) { // empty before the first layout
+		if i < len(f.items) && f.items[i].Stretch {
+			continue // as tall as the flow, it is not on its baseline
+		}
 		child := f.children[i]
 		leave := ggui.EnterLayoutSlot(f, i)
 		vacant := ggui.IsVacant(child)
