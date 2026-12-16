@@ -544,7 +544,14 @@ func TestAppSetupQueuedWorkBeforeMainWindowCloseRunsOnSurvivingWindow(t *testing
 }
 
 func TestAppSetupDoesNotReenterAndShortCircuitsOnCloseOrQuit(t *testing.T) {
-	t.Parallel()
+	// Not parallel: c.onStart() runs process-wide appBeforeSetupHooks
+	// (syspref, power, hotkey, badge) and updates global systemDark, which
+	// would otherwise mutate global systemReducedMotion/systemAccentColor
+	// while parallel tests run.
+	resetSysprefTestState(t)
+	prevDark := reactive.Peek(systemDark)
+	defer reactive.Set(systemDark, prevDark)
+
 	// Re-entering startSetup (as OpenWindow -> w.open does) must not recurse.
 	runs := 0
 	a := New(Config{Title: "main"}, func() Widget { return sized(10, 10) })
