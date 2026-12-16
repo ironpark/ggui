@@ -1041,7 +1041,8 @@ func (p *Probe) TouchUp(pos Point) {
 func (p *Probe) Scroll(pos, delta Point) { p.ScrollWith(pos, delta, Mods{}) }
 
 // ScrollWith is Scroll with mods held, as Ctrl+wheel or ⌘+wheel to zoom or
-// Shift+wheel to pan.
+// Shift+wheel to scroll sideways: a vertical delta with Shift alone held
+// arrives in X, as it does from a window.
 func (p *Probe) ScrollWith(pos, delta Point, mods Mods) {
 	p.dispatch(frameInput{pos: pos, wheel: delta, mods: mods})
 }

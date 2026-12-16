@@ -109,6 +109,17 @@ stopping end the latch. A wheel's notches, a touch's pan and a scroll on a
 platform that reports no phases are not latched: a view at its end passes
 them to the view around it, as before.
 
+A mouse wheel turned with Shift held scrolls sideways, as on Windows and
+Linux and in a browser: input turns a vertical scroll made with Shift, and
+no other modifier, into a horizontal one, down scrolling right, so a
+`.Horizontal()` scroll moves under it and a vertical list it is over passes
+it to the horizontal scroll around. Handlers, a custom node's `Scroll`
+included, see the turned delta with `Mods.Shift` still set. A scroll that
+already moves sideways, as macOS and browsers send Shift+wheel, is not
+turned back, and neither is a trackpad's gesture, which moves sideways by
+itself, nor a scroll with Ctrl, Alt or Meta held, for a zoom of the app's
+own.
+
 A content larger than its window both ways, a page zoomed in or a canvas,
 is panned by a horizontal `Scroll` inside a vertical one:
 

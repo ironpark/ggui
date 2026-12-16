@@ -32,7 +32,7 @@ type ScrollEvent struct {
 	Momentum bool        // true during inertial scrolling
 	Step     bool        // true for stepped wheel notches
 	Phase    ScrollPhase // gesture phase when reported by the platform
-	Mods     Mods        // modifiers held during the scroll
+	Mods     Mods        // modifiers held during the scroll; Shift+wheel arrives in X, see PointerEvent.Mods
 }
 
 // Handlers is a single-record event and accessibility registration passed once
