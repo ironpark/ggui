@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/build"
@@ -93,6 +94,7 @@ type buildFlags struct {
 	universal, console, installer   *bool
 	installerPkg, installerExtraDir *string
 	format, tags, ldflags, renderer *string
+	dylibs                          []string
 	mac                             macFlags
 	isSet                           func(string) bool
 }
@@ -103,6 +105,13 @@ func newBuildFlags(fs *flag.FlagSet) *buildFlags {
 	f.tgt = fs.String("target", defaultTarget(), "what to build: `macos`, windows, linux, web or native")
 	f.out = fs.String("out", "", "the output `directory`, replacing build.output")
 	f.version = fs.String("version", "", "override app.version from ggui.toml")
+	fs.Func("dylib", "copy a macOS .dylib `file` into Contents/Frameworks and sign it (repeatable)", func(path string) error {
+		if filepath.Ext(path) != ".dylib" {
+			return fmt.Errorf("expected a .dylib file, got %q", path)
+		}
+		f.dylibs = append(f.dylibs, path)
+		return nil
+	})
 	f.universal = fs.Bool("universal", false, "with --target macos, build for Apple silicon and Intel and join them into one universal program")
 	f.console = fs.Bool("console", false, "with --target windows, link for the console, which Windows opens a window of, replacing windows.console")
 	f.installer = fs.Bool("installer", false, "also make a platform installer (Name.pkg on macOS, Name-Setup.exe on Windows); --installer=false skips any Go installer package or [macos.pkg]")
@@ -124,7 +133,7 @@ func newBuildFlags(fs *flag.FlagSet) *buildFlags {
 		dmg:          fs.Bool("dmg", false, "also make Name.dmg; --dmg=false skips the one [macos.dmg] asks for"),
 		pkg:          fs.Bool("pkg", false, "also make the installer Name.pkg; --pkg=false skips the one [macos.pkg] asks for"),
 		isSet:        f.isSet,
-		macOnlyFlags: []string{"identity", "p12-file", "p12-password-file", "notarize", "notary-profile", "api-key-file", "apple-id", "team-id", "dmg", "pkg"},
+		macOnlyFlags: []string{"dylib", "identity", "p12-file", "p12-password-file", "notarize", "notary-profile", "api-key-file", "apple-id", "team-id", "dmg", "pkg"},
 	}
 	return f
 }
@@ -201,6 +210,7 @@ func (f *buildFlags) run(ctx context.Context, pos, rest []string) error {
 		return err
 	}
 	b.Mac = build.MacOSOptions{
+		Dylibs:          f.dylibs,
 		Identity:        f.optStr("identity", f.mac.identity),
 		P12File:         f.optStr("p12-file", f.mac.p12File),
 		P12PasswordFile: f.optStr("p12-password-file", f.mac.p12Password),

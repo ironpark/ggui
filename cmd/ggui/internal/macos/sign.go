@@ -36,8 +36,9 @@ type Signing struct {
 	// Identity names a keychain identity: all or part of its name, such
 	// as "Developer ID Application", or its SHA-1 hash. "-" signs ad hoc,
 	// or, with a certificate, picks its Developer ID Application identity.
-	Identity     string
-	Entitlements string
+	Identity           string
+	Entitlements       string
+	HelperEntitlements map[string][]byte
 
 	// A PKCS#12 certificate and key to sign with instead of the keychain:
 	// a file, or base64 text. P12Source says where it came from, a path
@@ -204,7 +205,16 @@ func (sg *Signer) Sign(ctx context.Context, path string) (bool, error) {
 		if ext == ".pkg" || ext == ".dmg" {
 			return false, nil
 		}
-		return true, signAdHoc(path, sg.s.Entitlements)
+		return true, signWithHelpers(path, sg.s.Entitlements, sg.s.HelperEntitlements)
+	}
+	// Distribution signers preserve existing entitlements on nested code.
+	if ext == ".app" {
+		for rel, ents := range sg.s.HelperEntitlements {
+			p := filepath.Join(path, "Contents", filepath.FromSlash(rel))
+			if err := machosign.SignFile(p, machosign.Options{Identifier: filepath.Base(p), Entitlements: ents}); err != nil {
+				return false, fmt.Errorf("signing %s: %w", rel, err)
+			}
+		}
 	}
 	b := sg.app
 	if ext == ".pkg" {
@@ -293,6 +303,10 @@ func (sg *Signer) Close() error {
 // --sign - does, byte for byte, on any host, so a bundle built on Linux
 // or Windows is signed as one built on a Mac.
 func signAdHoc(path, entitlements string) error {
+	return signWithHelpers(path, entitlements, nil)
+}
+
+func signWithHelpers(path, entitlements string, helpers map[string][]byte) error {
 	var ents []byte
 	if entitlements != "" {
 		var err error
@@ -303,7 +317,7 @@ func signAdHoc(path, entitlements string) error {
 	if fi, err := os.Stat(path); err != nil {
 		return err
 	} else if fi.IsDir() {
-		return machosign.SignBundle(path, ents)
+		return machosign.SignBundleWithHelpers(path, ents, helpers)
 	}
 	name := filepath.Base(path)
 	return machosign.SignFile(path, machosign.Options{Identifier: strings.TrimSuffix(name, filepath.Ext(name)), Entitlements: ents})

@@ -293,3 +293,15 @@ func TestAssembleHelpers(t *testing.T) {
 		t.Fatal("expected error when helper conflicts with main executable")
 	}
 }
+
+func TestAssembleRejectsDuplicateLibraryNames(t *testing.T) {
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "libfoo.dylib")
+	if err := os.WriteFile(lib, []byte("first"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := Assemble(Bundle{Info: info(), Binary: lib, Frameworks: []string{lib, filepath.Join(dir, "other", "libFoo.dylib")}, OutDir: filepath.Join(dir, "out")})
+	if err == nil || !strings.Contains(err.Error(), "duplicate library") {
+		t.Fatalf("got %v, want duplicate library error", err)
+	}
+}
