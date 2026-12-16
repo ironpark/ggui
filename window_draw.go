@@ -72,17 +72,24 @@ var paintKinds = [...]framestats.Kind{
 // setDrew notes how the frame running painted.
 func (w *Window) setDrew(p FramePaint) { w.drew, w.drewNow = p, true }
 
+// setScale takes scale, the device pixels per logical pixel a frame is
+// drawn at, as the canvas's and Scale's, and marks the window dirty for a
+// change. A frame takes it before its input and effects run, so that they
+// and its layout see one factor. Zero, a negative or NaN scale is none.
+func (w *Window) setScale(scale float64) {
+	if !(scale > 0) || scale == w.canvas.scale {
+		return
+	}
+	w.canvas.scale = scale
+	w.dirty.Or(uint32(dirtyScale))
+	reactive.Set(w.scale, scale)
+}
+
 // takeDirty takes what marked the window dirty since the last frame, a
 // change of scale and semantics someone now wants among it.
 func (w *Window) takeDirty(scale float64) dirtyReason {
+	w.setScale(scale)
 	dirtyBits := dirtyReason(w.dirty.Swap(0))
-	if scale > 0 {
-		if scale != w.canvas.scale {
-			dirtyBits |= dirtyScale
-			w.canvas.scale = scale
-			reactive.Set(w.scale, scale)
-		}
-	}
 	if w.canvas.fs().semOff && (w.performs.Load() > 0 || w.semWanted.Load() || w.ax.Listening()) {
 		dirtyBits |= dirtyOther
 	}

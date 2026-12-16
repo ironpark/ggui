@@ -64,9 +64,16 @@ func TestWindowScaleFollowsTheWindow(t *testing.T) {
 	if got := reactive.Peek(w.Scale()); got != 2 || name != "page@2x" || derived != 1 {
 		t.Fatalf("first frame: scale %v, %q after %d derivations, want 2 and page@2x after 1", got, name, derived)
 	}
-	// The window moves to a screen of another density.
+	// The window moves to a screen of another density, and what the frame
+	// runs before its layout sees the new factor too.
+	var atInput float64
+	cleanup := w.OnFrame(func() { atInput = reactive.Peek(w.Scale()) })
+	defer cleanup()
 	w.frameOn(screen, 1, true, nil, offloadSink{})
 	if got := reactive.Peek(w.Scale()); got != 1 || name != "page@1x" || derived != 2 {
 		t.Errorf("after the move: scale %v, %q after %d derivations, want 1 and page@1x after 2", got, name, derived)
+	}
+	if atInput != 1 {
+		t.Errorf("the frame's OnFrame saw the scale %v, want the new 1", atInput)
 	}
 }

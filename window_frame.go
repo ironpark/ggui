@@ -101,6 +101,10 @@ func (w *Window) stopWakeTimer() {
 func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle), setOffload offloadSink) (next bool, wake time.Time, err error) {
 	// Handlers dispatched below reach this window through CurrentHost.
 	w.drew, w.drewNow = FrameSkipped, false
+	// The frame's factor before anything it runs reads it: OnFrame and
+	// posted work in beginFrame, then input and the effects it runs.
+	reactive.MarkUIThread(w.runtime())
+	w.setScale(scale)
 	w.beginFrame()
 	if w.closed {
 		return false, time.Time{}, nil
