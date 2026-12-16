@@ -87,88 +87,6 @@ func (m tableReference) visible() []tableRecord {
 	return rows
 }
 
-type tableCommand struct {
-	stateful.AlwaysPre[tableReference]
-	op    string
-	index int
-	row   tableRecord
-	role  bool
-}
-
-func (a tableCommand) String() string {
-	return fmt.Sprintf("%s(%d,%+v,role=%t)", a.op, a.index, a.row, a.role)
-}
-
-func (a tableCommand) Invoke(s *tableSUT) stateful.Observation[tableReference] {
-	rows := slices.Clone(reactive.Peek(s.rows))
-	switch a.op {
-	case "Insert":
-		reactive.Set(s.rows, slices.Insert(rows, a.index, a.row))
-	case "Delete":
-		reactive.Set(s.rows, slices.Delete(rows, a.index, a.index+1))
-	case "Update":
-		rows[a.index] = a.row
-		reactive.Set(s.rows, rows)
-	case "Swap":
-		format := "%s"
-		if a.role {
-			format = "[%s]"
-		}
-		reactive.Set(s.cols, recordColumns(a.role, format))
-	case "Single":
-		s.table.BindSelected(s.single)
-		reactive.Set(s.single, a.row.key)
-	case "Multi":
-		s.table.BindSelection(s.multi)
-		reactive.Set(s.multi, map[int]bool{a.row.key: true, 2: true})
-	case "Sort":
-		s.sorted.ToggleSort("ID")
-	case "Click", "Down", "Space":
-		s.p.Click(s.p.FindAll(ggui.RoleRow)[a.index].Center())
-		if a.op == "Down" {
-			s.p.Type(ggui.Mods{}, ggui.KeyArrowDown)
-		}
-		if a.op == "Space" {
-			s.p.Type(ggui.Mods{}, ggui.KeySpace)
-		}
-	}
-	return stateful.Observe(a.String(), func(m *tableReference) error {
-		switch a.op {
-		case "Insert":
-			m.rows = slices.Insert(m.rows, a.index, a.row)
-		case "Delete":
-			m.rows = slices.Delete(m.rows, a.index, a.index+1)
-		case "Update":
-			m.rows[a.index] = a.row
-		case "Swap":
-			m.role = a.role
-		case "Sort":
-			m.order = (m.order + 1) % 3
-		case "Single":
-			m.singleMode = true
-			m.single = a.row.key
-		case "Multi":
-			m.singleMode = false
-			m.multi = map[int]bool{a.row.key: true, 2: true}
-		case "Click", "Down", "Space":
-			visible := m.visible()
-			i := a.index
-			if a.op == "Down" {
-				i = min(i+1, len(visible)-1)
-			}
-			key := visible[i].key
-			if m.singleMode {
-				m.single = key
-			} else if a.op == "Space" {
-				m.multi = map[int]bool{}
-			} else {
-				m.multi = map[int]bool{key: true}
-			}
-		}
-		return nil
-	})
-}
-
 func checkTableState(s *tableSUT, m tableReference) error {
 	if got := reactive.Peek(s.single); got != m.single {
 		return fmt.Errorf("single %d want %d", got, m.single)
@@ -208,42 +126,161 @@ func checkTableState(s *tableSUT, m tableReference) error {
 	return nil
 }
 
-func generateTableCommand(m tableReference) homun.Gen[tableCommand] {
-	return homun.Custom(func(src *homun.Source) tableCommand {
-		ops := []string{"Insert", "Delete", "Update", "Swap", "Swap", "Single", "Multi", "Sort", "Click", "Down", "Space"}
-		op := src.Draw(gen.OneOf(ops...))
-		a := tableCommand{op: op}
+// tableEdit places row at index of the reference rows.
+type tableEdit struct {
+	index int
+	row   tableRecord
+}
+
+func drawRecord(src *homun.Source, key int) tableRecord {
+	v := src.Draw(gen.IntRange(0, 999))
+	return tableRecord{key, fmt.Sprintf("N%d-%d", key, v), fmt.Sprintf("R%d-%d", key, v)}
+}
+
+func setRows(s *tableSUT, edit func([]tableRecord) []tableRecord) {
+	reactive.Set(s.rows, edit(slices.Clone(reactive.Peek(s.rows))))
+}
+
+// rowIndex draws an index below n. It stays well-formed when n is 0, and the
+// rule's precondition rejects the step then, or when shrinking has removed
+// the rows an index pointed at.
+func rowIndex(n int) homun.Gen[int] { return gen.IntRange(0, max(0, n-1)) }
+
+// pointer clicks a row, and moves down or toggles from it with the keyboard.
+func pointer(op string) func(*tableSUT, int) struct{} {
+	return func(s *tableSUT, i int) struct{} {
+		s.p.Click(s.p.FindAll(ggui.RoleRow)[i].Center())
 		switch op {
-		case "Insert", "Update", "Delete":
-			if len(m.rows) == 0 {
-				a.op = "Insert"
-			}
-			last := len(m.rows) - 1
-			if a.op == "Insert" {
-				last++
-			}
-			a.index = src.Draw(gen.IntRange(0, last))
-			if a.op != "Delete" {
-				key := src.Draw(gen.IntRange(1, 4))
-				if a.op == "Update" {
-					key = m.rows[a.index].key
-				}
-				v := src.Draw(gen.IntRange(0, 999))
-				a.row = tableRecord{key, fmt.Sprintf("N%d-%d", key, v), fmt.Sprintf("R%d-%d", key, v)}
-			}
-		case "Swap":
-			a.role = !m.role
-		case "Single", "Multi":
-			a.row.key = src.Draw(gen.IntRange(1, 4))
-		case "Click", "Down", "Space":
-			if n := len(m.visible()); n > 0 {
-				a.index = src.Draw(gen.IntRange(0, n-1))
-			} else {
-				a.op = "Sort"
-			}
+		case "Down":
+			s.p.Type(ggui.Mods{}, ggui.KeyArrowDown)
+		case "Space":
+			s.p.Type(ggui.Mods{}, ggui.KeySpace)
 		}
-		return a
-	})
+		return struct{}{}
+	}
+}
+
+func stepPointer(op string) func(*tableReference, int, struct{}) error {
+	return func(m *tableReference, i int, _ struct{}) error {
+		visible := m.visible()
+		if op == "Down" {
+			i = min(i+1, len(visible)-1)
+		}
+		key := visible[i].key
+		switch {
+		case m.singleMode:
+			m.single = key
+		case op == "Space":
+			m.multi = map[int]bool{}
+		default:
+			m.multi = map[int]bool{key: true}
+		}
+		return nil
+	}
+}
+
+func tableActions() []stateful.ActionSpec[*tableSUT, tableReference] {
+	none := gen.Const(struct{}{})
+	key := gen.IntRange(1, 4)
+	inRows := stateful.RuleOpts[tableReference, tableEdit]{Pre: func(m tableReference, a tableEdit) bool { return a.index < len(m.rows) }}
+	onRow := stateful.RuleOpts[tableReference, int]{Pre: func(m tableReference, i int) bool { return i < len(m.visible()) }}
+	actions := []stateful.ActionSpec[*tableSUT, tableReference]{
+		stateful.Rule("Insert", 1,
+			func(m tableReference) homun.Gen[tableEdit] {
+				return homun.Custom(func(src *homun.Source) tableEdit {
+					i := src.Draw(gen.IntRange(0, len(m.rows)))
+					return tableEdit{i, drawRecord(src, src.Draw(key))}
+				})
+			},
+			func(s *tableSUT, a tableEdit) struct{} {
+				setRows(s, func(rows []tableRecord) []tableRecord { return slices.Insert(rows, a.index, a.row) })
+				return struct{}{}
+			},
+			func(m *tableReference, a tableEdit, _ struct{}) error {
+				m.rows = slices.Insert(m.rows, a.index, a.row)
+				return nil
+			},
+			stateful.RuleOpts[tableReference, tableEdit]{Pre: func(m tableReference, a tableEdit) bool { return a.index <= len(m.rows) }}),
+		stateful.Rule("Delete", 1,
+			func(m tableReference) homun.Gen[tableEdit] {
+				return rowIndex(len(m.rows)).Map(func(i int) tableEdit { return tableEdit{index: i} })
+			},
+			func(s *tableSUT, a tableEdit) struct{} {
+				setRows(s, func(rows []tableRecord) []tableRecord { return slices.Delete(rows, a.index, a.index+1) })
+				return struct{}{}
+			},
+			func(m *tableReference, a tableEdit, _ struct{}) error {
+				m.rows = slices.Delete(m.rows, a.index, a.index+1)
+				return nil
+			},
+			inRows),
+		// An update keeps the row's key and changes what it shows.
+		stateful.Rule("Update", 1,
+			func(m tableReference) homun.Gen[tableEdit] {
+				return homun.Custom(func(src *homun.Source) tableEdit {
+					i := src.Draw(rowIndex(len(m.rows)))
+					if i >= len(m.rows) {
+						return tableEdit{index: i}
+					}
+					return tableEdit{i, drawRecord(src, m.rows[i].key)}
+				})
+			},
+			func(s *tableSUT, a tableEdit) struct{} {
+				setRows(s, func(rows []tableRecord) []tableRecord { rows[a.index] = a.row; return rows })
+				return struct{}{}
+			},
+			func(m *tableReference, a tableEdit, _ struct{}) error {
+				if m.rows[a.index].key != a.row.key {
+					return fmt.Errorf("update changed key %d to %d", m.rows[a.index].key, a.row.key)
+				}
+				m.rows[a.index] = a.row
+				return nil
+			},
+			stateful.RuleOpts[tableReference, tableEdit]{Pre: func(m tableReference, a tableEdit) bool {
+				return a.index < len(m.rows) && m.rows[a.index].key == a.row.key
+			}}),
+		// Swapping columns flips between names and bracketed roles.
+		stateful.Rule("Swap", 2,
+			func(m tableReference) homun.Gen[bool] { return gen.Const(!m.role) },
+			func(s *tableSUT, role bool) struct{} {
+				format := "%s"
+				if role {
+					format = "[%s]"
+				}
+				reactive.Set(s.cols, recordColumns(role, format))
+				return struct{}{}
+			},
+			func(m *tableReference, role bool, _ struct{}) error { m.role = role; return nil }),
+		stateful.StaticRule("Single", 1, key,
+			func(s *tableSUT, k int) struct{} {
+				s.table.BindSelected(s.single)
+				reactive.Set(s.single, k)
+				return struct{}{}
+			},
+			func(m *tableReference, k int, _ struct{}) error {
+				m.singleMode, m.single = true, k
+				return nil
+			}),
+		stateful.StaticRule("Multi", 1, key,
+			func(s *tableSUT, k int) struct{} {
+				s.table.BindSelection(s.multi)
+				reactive.Set(s.multi, map[int]bool{k: true, 2: true})
+				return struct{}{}
+			},
+			func(m *tableReference, k int, _ struct{}) error {
+				m.singleMode, m.multi = false, map[int]bool{k: true, 2: true}
+				return nil
+			}),
+		stateful.StaticRule("Sort", 1, none,
+			func(s *tableSUT, _ struct{}) struct{} { s.sorted.ToggleSort("ID"); return struct{}{} },
+			func(m *tableReference, _ struct{}, _ struct{}) error { m.order = (m.order + 1) % 3; return nil }),
+	}
+	for _, op := range []string{"Click", "Down", "Space"} {
+		actions = append(actions, stateful.Rule(op, 1,
+			func(m tableReference) homun.Gen[int] { return rowIndex(len(m.visible())) },
+			pointer(op), stepPointer(op), onRow))
+	}
+	return actions
 }
 
 func TestTableColumnsAndSelectionStateful(t *testing.T) {
@@ -257,9 +294,7 @@ func TestTableColumnsAndSelectionStateful(t *testing.T) {
 			t.TargetNamed("duplicates", float64(len(m.rows)-len(m.visible())))
 			t.TargetNamed("selected", float64(len(m.multi)))
 		},
-		Actions: []stateful.ActionSpec[*tableSUT, tableReference]{
-			stateful.Spec[*tableSUT, tableReference]("Edit", 1, generateTableCommand),
-		},
+		Actions: tableActions(),
 	}
-	stateful.Run(t, cfg, homun.WithChecks(20))
+	stateful.Run(t, cfg, homun.WithChecks(60))
 }

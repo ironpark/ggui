@@ -558,6 +558,7 @@ jobs:
           go test ./internal/reactive -run='^$' -fuzz='^FuzzReactiveLifecycle$' -fuzztime=10s
           go test ./widget -run='^$' -fuzz='^FuzzEachKeyedVirtualization$' -fuzztime=10s
           go test ./router -run='^$' -fuzz='^FuzzRouteAndClockJump$' -fuzztime=10s
+          go test ./router -run='^$' -fuzz='^FuzzBestMatchDifferential$' -fuzztime=10s
       - name: Fuzz all targets
         if: github.event_name != 'pull_request'
         run: FUZZTIME=30s internal/tools/fuzz.sh

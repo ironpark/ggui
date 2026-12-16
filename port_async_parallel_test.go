@@ -94,68 +94,76 @@ func (h *portHarness) close() {
 	h.turn(h.p.Close)
 }
 
-type portAction string
+// portPost is what one post saw from the caller's side. Its step decides
+// whether that is a legal outcome of the model; a post whose owner retired
+// between enqueue and drain is indeterminate, and the final counter decides
+// whether it took effect.
+type portPost struct {
+	generation int
+	accepted   bool
+	runs       int
+	retired    bool
+}
 
-func (a portAction) String() string     { return string(a) }
-func (a portAction) Pre(portModel) bool { return true }
-func (a portAction) Invoke(h *portHarness) stateful.Observation[portModel] {
-	if a == "post" {
-		// Never take the UI lock while acquiring the port or enqueueing work.
-		mount := h.current.Load()
-		runs := 0
-		accepted := mount.port.Post(func(u ggui.UI) {
-			if mount.cleaned {
-				panic("post ran after cleanup")
-			}
-			runs++
-			u.Update(h.count, func(n int) int { return n + 1 })
-		})
-		var retired bool
-		h.turn(func() { h.p.Frame(); retired = mount.cleaned })
-		generation := mount.generation
-		apply := func(m *portModel) error {
-			if !m.visible || m.generation != generation {
-				return fmt.Errorf("increment on inactive generation %d", generation)
-			}
-			m.count++
-			return nil
+func (r portPost) IsIndeterminate() bool { return r.accepted && r.runs == 0 && r.retired }
+
+func (h *portHarness) post(struct{}) portPost {
+	// Never take the UI lock while acquiring the port or enqueueing work.
+	mount := h.current.Load()
+	r := portPost{generation: mount.generation}
+	r.accepted = mount.port.Post(func(u ggui.UI) {
+		if mount.cleaned {
+			panic("post ran after cleanup")
 		}
-		if accepted && runs == 0 && retired {
-			// The owner disappeared between enqueue and drain. The final counter
-			// constrains whether this overlapping operation took effect.
-			return stateful.ObserveIndeterminate(fmt.Sprintf("retired %d", generation), apply)
-		}
-		return stateful.Observe(fmt.Sprintf("generation %d accepted=%v runs=%d", generation, accepted, runs), func(m *portModel) error {
-			if !accepted && runs == 0 && retired && (m.generation > generation || m.generation == generation && !m.visible) {
-				return nil
-			}
-			if !accepted || runs != 1 {
-				return fmt.Errorf("invalid post on generation %d", generation)
-			}
-			return apply(m)
-		})
+		r.runs++
+		u.Update(h.count, func(n int) int { return n + 1 })
+	})
+	h.turn(func() { h.p.Frame(); r.retired = mount.cleaned })
+	return r
+}
+
+func stepPost(m *portModel, _ struct{}, r portPost) error {
+	switch {
+	case r.IsIndeterminate():
+	case !r.accepted && r.runs == 0 && r.retired && (m.generation > r.generation || m.generation == r.generation && !m.visible):
+		// Rejected by an owner the model has already retired.
+		return nil
+	case !r.accepted || r.runs != 1:
+		return fmt.Errorf("invalid post on generation %d", r.generation)
 	}
+	if !m.visible || m.generation != r.generation {
+		return fmt.Errorf("increment on inactive generation %d", r.generation)
+	}
+	m.count++
+	return nil
+}
+
+// setMounted shows a fresh generation, or hides the current one, and
+// returns the key the UI holds afterwards.
+func (h *portHarness) setMounted(visible bool) int {
 	var key int
 	h.turn(func() {
-		if a == "remount" {
+		if visible {
 			h.p.Update(h.key, func(k int) int { return k + 1 })
-			h.p.Set(h.visible, true)
-		} else {
-			h.p.Set(h.visible, false)
 		}
+		h.p.Set(h.visible, visible)
 		h.p.Frame()
 		key = h.p.Read(h.key)
 	})
-	return stateful.Observe(fmt.Sprintf("%s key=%d", a, key), func(m *portModel) error {
-		m.visible = a == "remount"
-		if m.visible {
+	return key
+}
+
+func stepMounted(visible bool) func(*portModel, struct{}, int) error {
+	return func(m *portModel, _ struct{}, key int) error {
+		m.visible = visible
+		if visible {
 			m.generation++
 		}
 		if key != m.generation {
 			return fmt.Errorf("key=%d want %d", key, m.generation)
 		}
 		return nil
-	})
+	}
 }
 
 func (h *portHarness) snapshot() func(portModel) error {
@@ -195,15 +203,16 @@ func TestPortPostAndUnmountLinearizability(t *testing.T) {
 		}
 		return
 	}
+	none := gen.Const(struct{}{})
 	cfg := stateful.ParallelConfig[*portHarness, portModel]{
 		Config: stateful.Config[*portHarness, portModel]{
 			NewModel: func() portModel { return portModel{generation: 1, visible: true} },
 			NewSUT:   newPortHarness,
 			CloseSUT: (*portHarness).close,
 			Actions: []stateful.ActionSpec[*portHarness, portModel]{
-				stateful.StaticSpec[*portHarness, portModel]("post", 4, gen.Const(portAction("post"))),
-				stateful.StaticSpec[*portHarness, portModel]("remount", 2, gen.Const(portAction("remount"))),
-				stateful.StaticSpec[*portHarness, portModel]("unmount", 1, gen.Const(portAction("unmount"))),
+				stateful.StaticRule("post", 4, none, (*portHarness).post, stepPost),
+				stateful.StaticRule("remount", 2, none, func(h *portHarness, _ struct{}) int { return h.setMounted(true) }, stepMounted(true)),
+				stateful.StaticRule("unmount", 1, none, func(h *portHarness, _ struct{}) int { return h.setMounted(false) }, stepMounted(false)),
 			},
 		},
 		Workers:          3,
@@ -224,9 +233,13 @@ func TestPortPostAndUnmountLinearizability(t *testing.T) {
 	stateful.RunParallel(t, cfg, homun.WithChecks(20))
 }
 
+// Each case runs in a bubble of its own, so the shrinker and Homun's own
+// clock stay outside virtual time, a case that leaves a goroutine blocked is
+// reported and shrunk as a deadlock, and one case's timers never reach into
+// the next.
 func TestDebounceAndAsyncVirtualTimePBT(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		homun.Check(t, func(t *homun.T) {
+	homun.Check(t, func(t *homun.T) {
+		homun.SyncTest(t, func(t *homun.T) {
 			const window = 100 * time.Millisecond
 			gap := time.Duration(t.Draw("gap ms", gen.IntRange(1, 99))) * time.Millisecond
 			burst := t.Draw("burst", gen.IntRange(2, 6))
@@ -294,6 +307,6 @@ func TestDebounceAndAsyncVirtualTimePBT(t *testing.T) {
 			if delayed.Pending() || p.Read(delayed) != burst || len(results) != 1 || int(cancelled.Load()) != burst {
 				t.Fatalf("after unmount: pending=%v value=%d results=%v cancelled=%d", delayed.Pending(), p.Read(delayed), results, cancelled.Load())
 			}
-		}, homun.WithChecks(20))
-	})
+		})
+	}, homun.WithChecks(20))
 }

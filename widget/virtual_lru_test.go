@@ -124,7 +124,7 @@ func listActions(m listModel) homun.Gen[listAction] {
 		}
 		a := listAction{keys: slices.Clone(m.keys), first: m.first, limit: m.limit}
 		n := len(a.keys)
-		a.op = s.Draw(gen.OneOf("insert", "delete", "swap", "duplicate", "jump", "jump", "jump"))
+		a.op = s.Draw(gen.OneOf("insert", "delete", "swap", "duplicate", "permute", "jump", "jump", "jump"))
 		if n == 0 {
 			a.op = "insert"
 		}
@@ -140,6 +140,11 @@ func listActions(m listModel) homun.Gen[listAction] {
 			a.keys[i], a.keys[j] = a.keys[j], a.keys[i]
 		case "duplicate":
 			a.keys = slices.Insert(a.keys, s.Draw(gen.IntRange(0, n)), a.keys[index()])
+		case "permute":
+			// Reorder every key at once: rows keep their mounts wherever they
+			// land, and the ones that leave the viewport are retained in the
+			// order they were last seen.
+			a.keys = s.Draw(gen.Permutation(a.keys))
 		case "jump":
 			a.first = index()
 		}

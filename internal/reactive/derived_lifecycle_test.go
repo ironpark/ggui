@@ -803,68 +803,44 @@ func (h *dagHarness) close() {
 }
 
 type dagWrite struct{ index, value int }
-type dagAction struct {
-	stateful.AlwaysPre[dagModel]
-	kind   string
-	index  int
-	writes []dagWrite
+
+// cycleResult is what flushing two observers that feed each other did.
+type cycleResult struct {
+	settled bool
+	stuck   int
+	subs    int
 }
 
-func (a dagAction) String() string { return fmt.Sprintf("%s(%d,%v)", a.kind, a.index, a.writes) }
-func (a dagAction) Invoke(h *dagHarness) stateful.Observation[dagModel] {
-	for _, r := range h.roots {
-		r.runs = 0
+// dagStep runs an action against the harness after clearing each root's run
+// count, so the invariant sees only the reruns this action caused.
+func dagStep[A, R any](fn func(h *dagHarness, a A) R) func(*dagHarness, A) R {
+	return func(h *dagHarness, a A) R {
+		for _, r := range h.roots {
+			r.runs = 0
+		}
+		return fn(h, a)
 	}
-	var read int
-	switch a.kind {
-	case "write", "batch":
-		for _, w := range a.writes {
-			Set(h.inputs[w.index], w.value)
-		}
-	case "peek":
-		read = Peek(h.nodes[a.index])
-	case "observe", "effect", "watch":
-		h.mount(a.kind, a.index)
-	case "detach":
-		if len(h.roots) > 0 {
-			h.roots[a.index].detach()
-			h.roots = slices.Delete(h.roots, a.index, a.index+1)
-		}
-	case "cycle":
-		x, y := State(0), State(0)
-		dispose := h.rt.Root(func() {
-			Observe(func() { Set(y, Get(x)+1) })
-			Observe(func() { Set(x, Get(y)+1) })
-		})
-		settled := h.rt.Flush()
-		stuck, _ := h.rt.Unsettled()
-		dispose()
-		if settled || len(stuck) == 0 || stateSubCount(x)+stateSubCount(y) != 0 {
-			panic("cycle detection or disposal failed")
-		}
+}
+
+func applyWrites(h *dagHarness, ws []dagWrite) struct{} {
+	for _, w := range ws {
+		Set(h.inputs[w.index], w.value)
 	}
-	return stateful.Observe(a.kind, func(m *dagModel) error {
-		switch a.kind {
-		case "write", "batch":
-			for _, w := range a.writes {
-				m.inputs[w.index] = w.value
-			}
-		case "peek":
-			if want := m.values()[a.index]; read != want {
-				return fmt.Errorf("peek=%d want %d", read, want)
-			}
-		case "observe", "effect", "watch":
-			m.targets = append(m.targets, a.index)
-		case "detach":
-			if len(m.targets) > 0 {
-				m.targets = slices.Delete(m.targets, a.index, a.index+1)
-			}
-		}
-		return nil
-	})
+	return struct{}{}
+}
+
+func modelWrites(m *dagModel, ws []dagWrite, _ struct{}) error {
+	for _, w := range ws {
+		m.inputs[w.index] = w.value
+	}
+	return nil
 }
 
 func reactiveLifecycleConfig() stateful.Config[*dagHarness, dagModel] {
+	write := homun.Custom(func(s *homun.Source) dagWrite {
+		return dagWrite{s.Draw(gen.IntRange(0, 3)), s.Draw(gen.IntRange(-128, 127))}
+	})
+	node := gen.IntRange(0, 6)
 	cfg := stateful.Config[*dagHarness, dagModel]{
 		MaxSteps: 32,
 		NewSUT:   newDAG,
@@ -896,35 +872,59 @@ func reactiveLifecycleConfig() stateful.Config[*dagHarness, dagModel] {
 			}
 			return nil
 		},
+		Actions: []stateful.ActionSpec[*dagHarness, dagModel]{
+			stateful.StaticRule("write", 5, gen.SliceOf(write, 1, 1), dagStep(applyWrites), modelWrites),
+			stateful.StaticRule("batch", 5, gen.SliceOf(write, 2, 4), dagStep(applyWrites), modelWrites),
+			stateful.StaticRule("peek", 2, node,
+				dagStep(func(h *dagHarness, i int) int { return Peek(h.nodes[i]) }),
+				func(m *dagModel, i int, read int) error {
+					if want := m.values()[i]; read != want {
+						return fmt.Errorf("peek=%d want %d", read, want)
+					}
+					return nil
+				}),
+			stateful.Rule("detach", 5,
+				func(m dagModel) homun.Gen[int] { return gen.IntRange(0, max(0, len(m.targets)-1)) },
+				dagStep(func(h *dagHarness, i int) struct{} {
+					h.roots[i].detach()
+					h.roots = slices.Delete(h.roots, i, i+1)
+					return struct{}{}
+				}),
+				func(m *dagModel, i int, _ struct{}) error {
+					m.targets = slices.Delete(m.targets, i, i+1)
+					return nil
+				},
+				stateful.RuleOpts[dagModel, int]{Pre: func(m dagModel, i int) bool { return i < len(m.targets) }}),
+			stateful.StaticRule("cycle", 1, gen.Const(struct{}{}),
+				dagStep(func(h *dagHarness, _ struct{}) cycleResult {
+					x, y := State(0), State(0)
+					dispose := h.rt.Root(func() {
+						Observe(func() { Set(y, Get(x)+1) })
+						Observe(func() { Set(x, Get(y)+1) })
+					})
+					var r cycleResult
+					r.settled = h.rt.Flush()
+					stuck, _ := h.rt.Unsettled()
+					r.stuck = len(stuck)
+					dispose()
+					r.subs = stateSubCount(x) + stateSubCount(y)
+					return r
+				}),
+				func(_ *dagModel, _ struct{}, r cycleResult) error {
+					if r.settled || r.stuck == 0 || r.subs != 0 {
+						return fmt.Errorf("cycle detection or disposal failed: %+v", r)
+					}
+					return nil
+				}),
+		},
 	}
-	write := homun.Custom(func(s *homun.Source) dagWrite {
-		return dagWrite{s.Draw(gen.IntRange(0, 3)), s.Draw(gen.IntRange(-128, 127))}
-	})
-	for _, kind := range []string{"write", "batch", "peek", "observe", "effect", "watch", "detach", "cycle"} {
-		weight := 2
-		switch kind {
-		case "cycle":
-			weight = 1
-		case "detach", "write", "batch":
-			weight = 5
-		}
-		cfg.Actions = append(cfg.Actions, stateful.Spec[*dagHarness, dagModel](kind, weight, func(m dagModel) homun.Gen[dagAction] {
-			return homun.Custom(func(s *homun.Source) dagAction {
-				a := dagAction{kind: kind}
-				switch kind {
-				case "write":
-					a.writes = []dagWrite{s.Draw(write)}
-				case "batch":
-					a.writes = s.Draw(gen.SliceOf(write, 2, 4))
-				case "detach":
-					a.index = s.Draw(gen.IntRange(0, max(0, len(m.targets)-1)))
-				case "cycle":
-				default:
-					a.index = s.Draw(gen.IntRange(0, 6))
-				}
-				return a
-			})
-		}))
+	for _, kind := range []string{"observe", "effect", "watch"} {
+		cfg.Actions = append(cfg.Actions, stateful.StaticRule(kind, 2, node,
+			dagStep(func(h *dagHarness, i int) struct{} { h.mount(kind, i); return struct{}{} }),
+			func(m *dagModel, i int, _ struct{}) error {
+				m.targets = append(m.targets, i)
+				return nil
+			}))
 	}
 	return cfg
 }

@@ -152,11 +152,32 @@ to exercise the same property with Go fuzzing. For lifecycle tests,
 `stateful.Run` compares each action against a reference model. Pass
 `stateful.Property(cfg)` to `homun.Fuzz` to reuse the model.
 
+Write each kind of action as a `stateful.Rule` (or `StaticRule` when its
+arguments do not depend on the model): `call` does it to the probe and
+returns what it saw, and `step` applies it to the model and checks that
+result. A precondition goes in `RuleOpts.Pre` rather than in the generator,
+so a step that shrinking has left pointing at a deleted row is skipped
+instead of rewritten into another action. Each rule is reported by name,
+`Space(0) -> ok`, in a failure and, under `HOMUN_STATS=1`, in the count
+of checks that ran it.
+
 `stateful.RunParallel` checks whether concurrent calls admit a sequential
 ordering consistent with their results and the final snapshot. Keep probe
-frames on the UI goroutine while workers call `Port.Post`. For timer and
-cancellation tests, run `homun.Check` inside `synctest.Test` and use
-`synctest.Wait()` to let workers settle before checking results.
+frames on the UI goroutine while workers call `Port.Post`. The same rules
+serve both runners; a result whose effect a worker cannot tell, such as a
+post whose owner unmounted before it drained, implements
+`IsIndeterminate() bool` and the final snapshot decides it.
+
+For timer and cancellation tests, call `homun.SyncTest(t, ...)` inside the
+property. Each case runs in a `testing/synctest` bubble of its own, so
+timers advance on virtual time while Homun's shrinker stays on the real
+clock, and a goroutine left blocked fails as a deadlock that shrinks like
+any other failure. Use `synctest.Wait()` to let workers settle before
+checking results.
+
+When a slow, obvious implementation exists, such as a linear search beside
+an index, `homun.CheckDiff` draws inputs and compares the two, failing on
+the smallest input where their values or errors differ.
 
 Enable `Probe.Strict()` to compare incremental frames with a full layout
 and paint pass and catch unexpected diagnostics. Use `p.AssertCleanClose(t)`
@@ -176,8 +197,11 @@ step. Homun keeps the highest score per target in each case.
 
 Set `HOMUN_STATS=1` with `go test -v` to see coverage and target statistics.
 Use `HOMUN_NO_TARGET=1` to disable guided search while still recording scores.
-CI sets `HOMUN_CORPUS_STRICT=1` to validate committed
-`testdata/homun/*.replay` files.
+To keep a failure as a regression case, run the failing `Check` or `Fuzz`
+test once with `HOMUN_SAVE_CORPUS=1`: Homun replays the shrunk case to
+confirm it, then writes it to the package's `testdata/homun/`. CI sets
+`HOMUN_CORPUS_STRICT=1` to validate committed `testdata/homun/*.replay`
+files.
 
 ## Pixels
 
