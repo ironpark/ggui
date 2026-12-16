@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/ironpark/ggfx"
@@ -75,5 +76,18 @@ func TestWindowScaleFollowsTheWindow(t *testing.T) {
 	}
 	if atInput != 1 {
 		t.Errorf("the frame's OnFrame saw the scale %v, want the new 1", atInput)
+	}
+}
+
+func TestProbeSetScaleIgnoresNoScale(t *testing.T) {
+	p := NewProbe(Leaf(func(lc *Layout, c Constraints) Size { lc.Present(); return Sz(1, 1) }, func(*Paint) {}), Sz(10, 10))
+	defer p.Close()
+	p.SetScale(2)
+	for _, bad := range []float64{0, -1, math.NaN()} {
+		p.SetScale(bad)
+	}
+	p.Frame()
+	if got := p.canvas.Scale(); got != 2 {
+		t.Errorf("after setting no scale the probe's is %v, want the 2 it was", got)
 	}
 }

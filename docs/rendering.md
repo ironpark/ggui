@@ -37,11 +37,18 @@ it rather than read in a Layout: the name of an image drawn for the screen is
 derived again when the window moves to a screen of another density.
 
 ```go
-src := ggui.Combine(zoom, ggui.WindowScale(), func(zoom, scale float64) string {
-    return fmt.Sprintf("page-%d@%.3f", page, zoom*scale) // device pixels per point
+page := ggui.Component(func(b ggui.Build) ggui.Widget {
+    // Asked for here, where the widget is built, it follows the window
+    // the page is shown in.
+    src := ggui.Combine(zoom, ggui.WindowScale(), func(zoom, scale float64) string {
+        return fmt.Sprintf("page-%d@%.3f", n, zoom*scale) // device pixels per point
+    })
+    return widget.AsyncImage("").BindSrc(src).Loader(draw).FullResolution()
 })
-image := widget.AsyncImage("").BindSrc(src).Loader(draw).FullResolution()
 ```
+
+Asked for outside any window or probe, before `ggui.NewApp` runs the
+builder or before `NewProbe`, it is a constant 1.
 
 In a test, `Probe.SetScale(2)` lays out and paints as a Retina screen would.
 

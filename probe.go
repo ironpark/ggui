@@ -100,9 +100,15 @@ func (p *Probe) RenderTo(img *ggfx.Image) { p.canvas.Image = img }
 // SetScale makes the probe's canvas scale device pixels per logical pixel,
 // as a HiDPI monitor makes a window's, for a test of what a widget sizes or
 // rasterizes for the screen: Canvas.Scale, CurrentScale and WindowScale
-// report it, and RenderTo draws at it. The default is 1. Call it before the
-// first frame.
+// report it, and RenderTo draws at it. The default is 1. Set before the
+// first frame, the first layout has it; set later, as a window moved to a
+// screen of another density, what follows WindowScale follows it on the
+// next frame. Zero, a negative or NaN scale is ignored, as a window
+// ignores one.
 func (p *Probe) SetScale(scale float64) {
+	if !(scale > 0) {
+		return
+	}
 	p.canvas.scale = scale
 	if p.scale != nil {
 		reactive.Set(p.scale, p.canvas.Scale())
