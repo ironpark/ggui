@@ -34,12 +34,12 @@ func (f *filler) Baseline() (float64, bool) { return 3, true }
 
 var fillerKey = ggui.NewEnvKey[bool]("widget.fillerKey")
 
-// envFiller fills its width only under an Env with fillerKey set.
+// envFiller fills its axes only under an Env with fillerKey set.
 type envFiller struct{ filler }
 
 func (f *envFiller) GGUIFills(_ widgetseal.Token, env ggui.Env) ggui.Axes {
 	if on, _ := env.Get(fillerKey); on {
-		return ggui.AxisX
+		return f.axes
 	}
 	return ggui.AxisNone
 }
@@ -65,9 +65,9 @@ func TestBoxFillsWhatItsChildFills(t *testing.T) {
 		{"zero min height", Box(&filler{axes: ggui.AxisY}).MinHeight(0), ggui.AxisY},
 		{"max height only", Box(&filler{axes: ggui.AxisY}).MaxHeight(30), ggui.AxisY},
 		{"plain child", Padding(Text("a"), 4), ggui.AxisNone},
-		{"env inside", Box(ggui.Provide(fillerKey, true, &envFiller{})), ggui.AxisX},
-		{"env outside", ggui.Provide(fillerKey, true, Box(&envFiller{})), ggui.AxisX},
-		{"no env", Box(&envFiller{}), ggui.AxisNone},
+		{"env inside", Box(ggui.Provide(fillerKey, true, &envFiller{filler{axes: ggui.AxisX}})), ggui.AxisX},
+		{"env outside", ggui.Provide(fillerKey, true, Box(&envFiller{filler{axes: ggui.AxisX}})), ggui.AxisX},
+		{"no env", Box(&envFiller{filler{axes: ggui.AxisX}}), ggui.AxisNone},
 	} {
 		if got := ggui.InternalFillsIn(tc.w, ggui.Env{}, widgetseal.Token{}); got != tc.want {
 			t.Errorf("%s: fills %v, want %v", tc.name, got, tc.want)
