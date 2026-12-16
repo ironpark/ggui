@@ -193,7 +193,9 @@ func propFlowAndBoxConstraints(t *homun.T) {
 			presentCount++
 		}
 		sumChildMain += axis.Main(r.Size)
-		if chCross := axis.Cross(r.Size); chCross > maxChildCross {
+		// A stretched child is as big across as the flow, so it is no
+		// measure of whether the flow was inflated.
+		if chCross := axis.Cross(r.Size); !items[i].Stretch && chCross > maxChildCross {
 			maxChildCross = chCross
 		}
 		if items[i].weight() > 0 {
