@@ -132,11 +132,12 @@ type flow struct {
 	items  []layout.Item
 }
 
-// Baseline implements Baseliner: the first child's that has one, moved by
-// where it went. Under AlignBaseline every child was placed on the shared
-// baseline, so that is what the first one reports. The engine's
-// Result.Baseline is not used: layout only supplies child baselines under
-// AlignBaseline, so it would be missing for every other alignment.
+// Baseline implements Baseliner: the first child's that has one, but for a
+// stretched child, moved by where it went. Under AlignBaseline every child
+// but a stretched one was placed on the shared baseline, so that is what the
+// first one reports. The engine's Result.Baseline is not used: layout only
+// supplies child baselines under AlignBaseline, so it would be missing for
+// every other alignment.
 func (f *flow) Baseline() (float64, bool) {
 	rects := slotRects(nil, f, f.slotMulti, f.rects)
 	for i := range min(len(rects), len(f.children)) { // empty before the first layout
