@@ -331,3 +331,42 @@ func TestFlowStretchItemIsNotTheRowsBaseline(t *testing.T) {
 		t.Fatalf("row baseline = %v (%v), want 24", r.Baseline, r.HasBaseline)
 	}
 }
+
+// A flow whose present children all stretch has nothing to size it across
+// but its constraints: unlike CSS's align-self: stretch, which still counts
+// the child's content, it comes out at its cross minimum, unless it is
+// AlignStretch with a bounded cross axis it does not hug.
+func TestFlowOfOnlyStretchItemsTakesItsCrossMinimum(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		c     layout.Constraints
+		align layout.CrossAlign
+		want  float64
+	}{
+		{"loose", layout.Loose(layout.Sz(400, 300)), layout.AlignCenter, 0},
+		{"minimum", layout.Constraints{MinH: 24, MaxW: 400, MaxH: 300}, layout.AlignCenter, 24},
+		{"unbounded", layout.Constraints{MaxW: 400, MaxH: math.Inf(1)}, layout.AlignStart, 0},
+		{"hugging stretch", layout.Loose(layout.Sz(400, 300)).Hugging(layout.AxisY), layout.AlignStretch, 0},
+		{"bounded stretch", layout.Loose(layout.Sz(400, 300)), layout.AlignStretch, 300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var s layout.Scratch
+			items := []layout.Item{{Stretch: true}, {Stretch: true}}
+			r := s.Flow(tc.c, layout.FlowStyle{Axis: layout.Horizontal, Align: tc.align}, items,
+				func(i int, c layout.Constraints) layout.Measurement {
+					if i == 0 {
+						return rule(c)
+					}
+					return box(c, 20, 40)
+				})
+			if r.Size.H != tc.want {
+				t.Fatalf("row = %v, want %v tall", r.Size, tc.want)
+			}
+			for i, ch := range r.Children {
+				if ch.Size.H != tc.want {
+					t.Errorf("child %d = %+v, want %v tall", i, ch, tc.want)
+				}
+			}
+		})
+	}
+}

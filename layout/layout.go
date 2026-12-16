@@ -101,6 +101,13 @@ func (d TextDirection) String() string {
 // along the main axis at the length it first came out, so the children
 // after it keep their places. Under AlignStretch with a bounded cross axis
 // the flow does not hug it is measured once, already tight across.
+//
+// Stretch is for a child whose length along the flow does not depend on
+// its size across, such as a divider: the second measure keeps the first
+// length whatever the child would make of its new size. And as only the
+// other children size the flow across, a flow whose present children all
+// stretch comes out at its cross minimum, unlike CSS, which still counts
+// the content of a stretched child.
 type Item struct {
 	Weight  float64
 	Loose   bool

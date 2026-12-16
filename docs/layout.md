@@ -184,8 +184,14 @@ its width, and the divider takes that width, so
 `widget.Center(ui.Card(widget.Column(title, ui.Divider(), body)))` is as wide
 as the title or the body rather than the whole window. Give such a Column
 `.Stretch()`, or a width, to make it fill what it is offered. A list built with
-`widget.Each` does the same; a `widget.VirtualList`, which measures each row on
-its own against what the list is offered, does not.
+`widget.Each` does the same; a `widget.VirtualList` with an `ItemExtent` or an
+`EstimatedExtent`, which measures each row on its own against what the list is
+offered, does not.
+
+A flow whose children all fill across has nothing to size it but its
+constraints: a Row of nothing but vertical dividers is as short as it may be.
+And a stretched child keeps the length along the flow it first came out at, so
+stretching suits a child whose length does not depend on how big it is across.
 
 A horizontal divider directly in a Row takes the width it is offered; give it
 its share with `widget.Expanded(ui.Divider())`.
