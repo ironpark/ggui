@@ -62,3 +62,43 @@ func TestHorizontalDividerInAHuggingColumnDoesNotInflateIt(t *testing.T) {
 		t.Errorf("horizontal divider is %v, want as wide as the widest button (%v)", got, second.Size.W)
 	}
 }
+
+// An Expanded horizontal divider in a row takes the width the others leave
+// and does not make the row taller.
+func TestExpandedDividerInARow(t *testing.T) {
+	t.Parallel()
+	row, rule := ggui.State(ggui.Size{}), ggui.State(ggui.Size{})
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(
+			widget.Measured(widget.Row(
+				ui.Button("Left", nil), widget.Expanded(widget.Measured(ui.Divider(), rule)), ui.Button("Right", nil),
+			).Align(widget.AlignCenter), row),
+		)
+	}, ggui.Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+	left, right := find(t, p, ggui.RoleButton, "Left").Rect, find(t, p, ggui.RoleButton, "Right").Rect
+	if got := p.Read(rule); got.W != right.Origin.X-left.Origin.X-left.Size.W || got.W <= 0 {
+		t.Errorf("expanded divider is %v, want the width between the buttons", got)
+	}
+	if got := p.Read(row); got.H != left.Size.H {
+		t.Errorf("row is %v, want as tall as its buttons (%v)", got, left.Size.H)
+	}
+}
+
+// A divider in a Stack is as wide as it is offered: the stack does not
+// stretch its children, so the divider takes the width it is given.
+func TestDividerInAStackInARow(t *testing.T) {
+	t.Parallel()
+	stack, rule := ggui.State(ggui.Size{}), ggui.State(ggui.Size{})
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(
+			widget.Row(widget.Measured(widget.Stack(widget.Text("Title"), widget.Measured(ui.Divider(), rule)), stack)),
+		)
+	}, ggui.Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+	if got := p.Read(rule); got.W != 400 || got.W != p.Read(stack).W {
+		t.Errorf("divider in a stack is %v in a stack %v, want 400 wide", got, p.Read(stack))
+	}
+}

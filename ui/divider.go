@@ -16,11 +16,12 @@ type DividerWidget struct {
 }
 
 // Divider creates a horizontal rule that fills the width it is given. In a
-// Column it is as wide as the column's other children make it, and in a
-// Row it is as long as an Expanded is.
+// Column it is as wide as the column's other children make it; in a Row it
+// takes the width the row offers it, so give it its share there with
+// widget.Expanded.
 func Divider() *DividerWidget { return &DividerWidget{} }
 
-// Vertical turns the rule to fill the height it is given instead: in a Row,
+// Vertical turns the rule to fill the height it is given instead. In a Row,
 // between a toolbar's buttons, it is as tall as they make the row.
 func (d *DividerWidget) Vertical() *DividerWidget { d.vertical = true; return d }
 
@@ -32,23 +33,14 @@ func (d *DividerWidget) Fills() ggui.Axes {
 	return ggui.AxisX
 }
 
-// Layout implements Widget. Along its length it takes all it is given, or
-// none when its constraints hug that axis.
+// Layout implements Widget.
 func (d *DividerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	d.theme = themeOf(env)
 	across := d.theme.BorderWidth + 2*d.margin*d.theme.Space
 	if d.vertical {
-		return c.Constrain(ggui.Sz(across, ruleLength(c.MaxH, c.Hug&ggui.AxisY != 0)))
+		return c.Constrain(ggui.Sz(across, bounded(c.MaxH, 0)))
 	}
-	return c.Constrain(ggui.Sz(ruleLength(c.MaxW, c.Hug&ggui.AxisX != 0), across))
-}
-
-// ruleLength is how long a rule is that is offered so much along its length.
-func ruleLength(offered float64, hug bool) float64 {
-	if hug {
-		return 0
-	}
-	return bounded(offered, 0)
+	return c.Constrain(ggui.Sz(bounded(c.MaxW, 0), across))
 }
 
 // Paint implements Widget.
