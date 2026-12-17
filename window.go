@@ -104,6 +104,7 @@ type Window struct {
 	offloadLayers  []host.MotionLayer // activeOffloads' layers, as last given the surface
 	hadOffloads    bool
 	coveredLoops   map[uint64]bool
+	web            webHost
 	dirty          atomic.Uint32
 	repaintMu      sync.Mutex
 	repaints       []Rect         // asked for by RepaintRect since the last frame
@@ -272,6 +273,7 @@ func (w *Window) Close() {
 // still there to ask where it stands, so the placement is kept here.
 func (w *Window) release() {
 	runWindowHooks(&windowReleasingHooks, w)
+	w.web.detachAll(w, w.windowUnderlaySink(w.window.Load(), false, nil, nil))
 	w.savePlacement()
 	if w.panel != nil {
 		w.panel.Release()
@@ -1018,6 +1020,7 @@ func (w *Window) Hide() {
 	w.cfg.Hidden = true
 	w.pacedStep.Store(0)
 	w.stopWakeTimer()
+	w.web.detachAll(w, w.windowUnderlaySink(w.window.Load(), false, nil, nil))
 	w.native((*ggwd.Window).Hide)
 }
 

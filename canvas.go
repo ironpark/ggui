@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/platform/webview"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/xutil"
@@ -112,6 +113,10 @@ type passState struct {
 	coveredLoops   map[uint64]bool
 	offloads       []offloadGroup
 	loopWatches    []loopWatch
+
+	// Native WebView slots painted in this pass, reconciled after paint.
+	webRenderMode webview.RenderMode
+	webSlots      []paintedWebSlot
 
 	motionState // what a frame painted in part repaints; see damage.go
 	strict      strictState
@@ -283,6 +288,8 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.caretRect = Rect{}
 	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
+	clear(f.webSlots)
+	f.webSlots = f.webSlots[:0]
 }
 
 // resetTreePass clears transient per-tree-paint buffers before an occlusion
@@ -310,6 +317,8 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	f.overlays = f.overlays[:0]
 	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
+	clear(f.webSlots)
+	f.webSlots = f.webSlots[:0]
 	f.caretReported = false
 	f.caretOccluded = false
 	f.caretRect = Rect{}
@@ -1449,7 +1458,8 @@ func (c *Canvas) noteCover(r Rect, col color.Color) {
 	f := c.fs()
 	needCaret := f.caretReported && !f.caretOccluded
 	needLoops := len(f.loopWatches) > 0
-	if !needCaret && !needLoops {
+	needWeb := len(f.webSlots) > 0
+	if !needCaret && !needLoops && !needWeb {
 		return
 	}
 	if col != nil {
@@ -1468,6 +1478,17 @@ func (c *Canvas) noteCover(r Rect, col color.Color) {
 		lw := &f.loopWatches[i]
 		if lw.armed && !lw.covered && !win.Intersect(lw.rect).Empty() {
 			lw.covered = true
+		}
+	}
+	if needWeb {
+		wr := rectToImageRect(win)
+		if !wr.Empty() {
+			for i := range f.webSlots {
+				sl := &f.webSlots[i]
+				if !win.Intersect(sl.rect).Empty() {
+					sl.occluders = append(sl.occluders, wr)
+				}
+			}
 		}
 	}
 }

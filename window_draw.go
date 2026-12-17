@@ -51,7 +51,10 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 	// within is where a frame whose changes a scroll contains paints, in
 	// pixels; empty, the frame paints all of it.
 	var within image.Rectangle
-	if wanted := len(w.motion) > 0 || len(asked) > 0; dirtyBits != 0 {
+	// When native WebView slots are mounted (or were mounted last frame), always
+	// paint whole so scrolled-out slots and new overlays over holes are reconciled cleanly.
+	forceWholeWeb := w.web.activeOrPrevious()
+	if wanted := len(w.motion) > 0 || len(asked) > 0; dirtyBits != 0 || forceWholeWeb {
 		if wanted || len(contained) > 0 {
 			refusePartialDirty(dirtyBits)
 		}
@@ -129,6 +132,10 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	if w.root == nil {
 		d.dst.Fill(w.background())
 		w.clearOffloads(setOffload)
+		fs := w.canvas.fs()
+		clear(fs.webSlots)
+		fs.webSlots = fs.webSlots[:0]
+		w.reconcileWebViews(fs, w.canvas.Scale(), w.web.sink)
 		return
 	}
 	defer w.canvas.trimLayers()
@@ -143,6 +150,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	fs.offloadEnabled = setOffload.set != nil && !d.tracing && target == screen
 	fs.offloadCaps = setOffload.caps
 	fs.coveredLoops = w.coveredLoops
+	fs.webRenderMode = w.web.renderMode()
 	pass := paintPass{
 		size:    logical,
 		tracing: d.tracing,
@@ -176,6 +184,9 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 		effectiveWithin = image.Rectangle{}
 	}
 	w.finishOffloads(fs, effectiveWithin, setOffload)
+	w.reconcileWebViews(fs, w.canvas.Scale(), w.web.sink)
+	clear(fs.webSlots)
+	fs.webSlots = fs.webSlots[:0]
 	w.noteMotion(target)
 }
 

@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggwd"
 
+	"github.com/ironpark/ggui/internal/platform/webview"
 	"github.com/ironpark/ggui/internal/reactive"
 )
 
@@ -42,6 +43,10 @@ type WindowProbe struct {
 	setOffload offloadSink // optional compositor sink, for tests of offloaded motion
 	frames     int         // run so far
 	last       WindowFrame // what the last frame did, for Idle
+
+	webOpaque       bool
+	webPassThrough  []image.Rectangle
+	webSyncPresents int
 }
 
 // FramePaint is how a window painted a frame.
@@ -101,7 +106,7 @@ type WindowFrame struct {
 func NewWindowProbe(build Builder, size Size) *WindowProbe {
 	w := newWindow(nil, nil, Config{Width: int(size.W), Height: int(size.H)}, build)
 	w.headless()
-	return &WindowProbe{w: w, screen: ggfx.NewImage(int(size.W), int(size.H))}
+	return &WindowProbe{w: w, screen: ggfx.NewImage(int(size.W), int(size.H)), webOpaque: true}
 }
 
 // Window returns the window the probe runs, for what a test asks of it
@@ -126,6 +131,56 @@ func (p *WindowProbe) SetMotionHook(fn func([]MotionLayer) bool) {
 	p.setOffload = offloadSink{
 		set:  func(layers []MotionLayer, _ MotionCommit) bool { return fn(layers) },
 		caps: MotionCaps{Tracks: true, Frames: true, ClipFade: true},
+	}
+}
+
+// SetWebViewDriver injects a test webview.Driver (such as webview.MockDriver)
+// into the probe window without needing a live OS window.
+func (p *WindowProbe) SetWebViewDriver(d webview.Driver) {
+	p.w.web.driver = d
+}
+
+// WebViewOpaque reports the last opacity value requested by the probe window's
+// WebView host (true = opaque, false = transparent hole active).
+func (p *WindowProbe) WebViewOpaque() bool { return p.webOpaque }
+
+// WebViewPassThrough returns the last pass-through rectangles published by the
+// probe window for unoccluded RenderUnderlay WebView slots.
+func (p *WindowProbe) WebViewPassThrough() []image.Rectangle {
+	out := make([]image.Rectangle, len(p.webPassThrough))
+	copy(out, p.webPassThrough)
+	return out
+}
+
+// WebViewSyncPresents returns how many synchronized main-thread presents were
+// requested by the WebView host.
+func (p *WindowProbe) WebViewSyncPresents() int { return p.webSyncPresents }
+
+// ShortcutSnapshot returns the immutable keyboard shortcut snapshot published
+// by the last frame of the probe window.
+func (p *WindowProbe) ShortcutSnapshot() *ShortcutSnapshot { return p.w.ShortcutSnapshot() }
+
+func (p *WindowProbe) webSink() underlaySink {
+	drv := p.w.web.activeDriver()
+	supports := drv != nil && drv.Available() && drv.RenderMode() == webview.RenderUnderlay
+	return underlaySink{
+		supportsUnderlay: supports,
+		setOpaque: func(opaque bool) {
+			p.webOpaque = opaque
+		},
+		syncNextPresent: func(fn func()) bool {
+			if !supports {
+				return false
+			}
+			p.webSyncPresents++
+			if fn != nil {
+				fn()
+			}
+			return true
+		},
+		setPassThrough: func(rects []image.Rectangle) {
+			p.webPassThrough = append(p.webPassThrough[:0], rects...)
+		},
 	}
 }
 
@@ -163,6 +218,7 @@ func (p *WindowProbe) Step(d time.Duration) WindowFrame {
 	w.advanceClock(d)
 	p.damage = p.damage[:0]
 	// The first frame finds nothing on the screen to keep.
+	w.web.sink = p.webSink()
 	next, wake, err := w.frameOn(p.screen, 1, p.frames > 0, p.setDamage, p.setOffload)
 	p.frames++
 	if err != nil {

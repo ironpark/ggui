@@ -95,6 +95,11 @@ func (g *gfx) NewSurface(t renderer.Target, transparent bool) (renderer.Surface,
 	if caps := hs.MotionCaps(); caps.Tracks {
 		s.setMotion, s.motion = hs.SetMotionLayers, caps
 	}
+	if hs.SupportsUnderlay() {
+		s.supportsUnderlay = true
+		s.setOpaque = hs.SetOpaque
+		s.syncNextPresent = hs.SyncNextPresent
+	}
 	return s, nil
 }
 
@@ -121,11 +126,14 @@ func (f frame) End() error {
 }
 
 type surface struct {
-	hs        *host.Surface
-	screen    *ggfx.Image
-	setDamage func([]image.Rectangle)
-	setMotion func([]host.MotionLayer, host.MotionCommit) bool
-	motion    host.MotionCaps
+	hs               *host.Surface
+	screen           *ggfx.Image
+	setDamage        func([]image.Rectangle)
+	setMotion        func([]host.MotionLayer, host.MotionCommit) bool
+	motion           host.MotionCaps
+	supportsUnderlay bool
+	setOpaque        func(bool)
+	syncNextPresent  func(func()) bool
 }
 
 func (s *surface) SetState(state renderer.WindowState) { s.hs.SetWindowState(host.WindowState(state)) }

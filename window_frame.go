@@ -33,6 +33,7 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 	}()
 	cursor := w.cursor
 	view, _ := wdfx.Frame(ev)
+	w.web.sink = w.windowUnderlaySink(ev.Window, view.SupportsUnderlay, view.SetOpaque, view.SyncNextPresent)
 	next, wake, err := w.frameOn(view.Screen, ev.Scale, view.Kept, view.SetDamage, offloadSink{set: view.SetMotion, caps: view.Motion})
 	if err != nil {
 		return err
@@ -146,6 +147,17 @@ var idleRelease = idlemem.New(idlemem.After)
 // routeFrameInput records pointer history before dispatch, then uses the
 // handlers reached and signals written to decide how much to repaint.
 func (w *Window) routeFrameInput(f *frameInput) {
+	// When the pointer enters an unoccluded native WebView hole, substitute an
+	// off-window sentinel so ggui delivers a synthetic PointerLeave to whichever
+	// widget was previously hovered (preventing stuck hover states).
+	inHole := w.web.hadSlots && pointInImageRects(f.pos, w.web.lastPassThrough)
+	if inHole {
+		w.web.pointerInHole = true
+		f.pos = Pt(-1e6, -1e6)
+	} else if w.web.pointerInHole {
+		w.web.pointerInHole = false
+	}
+
 	cf := w.canvas.fs()
 	moved := !cf.hasPointer || cf.pointer != f.pos
 	was, hadPointer := cf.pointer, cf.hasPointer

@@ -36,6 +36,13 @@ type View struct {
 	SetMotion func(layers []host.MotionLayer, commit host.MotionCommit) bool
 	// Motion is what of motion SetMotion takes.
 	Motion host.MotionCaps
+	// SupportsUnderlay reports whether the surface supports dynamic opacity
+	// and synchronized main-thread presentation for hole-punch native child views.
+	SupportsUnderlay bool
+	// SetOpaque toggles the surface's compositor opacity atomically on the next present.
+	SetOpaque func(opaque bool)
+	// SyncNextPresent schedules fn to run on the main thread inside the next present transaction.
+	SyncNextPresent func(fn func()) bool
 }
 
 // Frame returns the view prepared for ev. It returns a zero View and false
@@ -45,5 +52,14 @@ func Frame(ev ggwd.FrameEvent) (View, bool) {
 	if !ok || s.screen == nil {
 		return View{}, false
 	}
-	return View{Screen: s.screen, Kept: s.hs.Kept(), SetDamage: s.setDamage, SetMotion: s.setMotion, Motion: s.motion}, true
+	return View{
+		Screen:           s.screen,
+		Kept:             s.hs.Kept(),
+		SetDamage:        s.setDamage,
+		SetMotion:        s.setMotion,
+		Motion:           s.motion,
+		SupportsUnderlay: s.supportsUnderlay,
+		SetOpaque:        s.setOpaque,
+		SyncNextPresent:  s.syncNextPresent,
+	}, true
 }
