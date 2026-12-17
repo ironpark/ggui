@@ -458,14 +458,15 @@ func (u UI) Present(o Overlay) OverlayHandle {
 		}
 		return OverlayHandle{}
 	}
-	var fallbackEnv Env
-	hasFallback := false
+	var candEnv Env
+	hasCand := false
 	if u.hasEnv {
-		fallbackEnv, hasFallback = u.env, true
+		candEnv, hasCand = u.env, true
 	} else if w := l.world(); w.envSet {
-		fallbackEnv, hasFallback = w.envAt, true
+		candEnv, hasCand = w.envAt, true
 	}
-	entry := l.overlays.push(spec, nil, fallbackEnv, hasFallback, nil)
+	envFn, fallbackEnv, hasFallback := l.overlayEnvSource(candEnv, hasCand)
+	entry := l.overlays.push(spec, envFn, fallbackEnv, hasFallback, nil)
 	return OverlayHandle{entry: entry}
 }
 

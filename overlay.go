@@ -386,7 +386,7 @@ func (e *overlayEntry) firePending() {
 // dismissal, the new content is built and adopts the old one's interactive
 // state, and its lifetime starts again. It reports false when the new build
 // dismissed the entry.
-func (e *overlayEntry) replace(spec OverlaySpec, fallbackEnv Env, hasFallback bool) bool {
+func (e *overlayEntry) replace(spec OverlaySpec, candEnv Env, hasCand bool) bool {
 	h := e.host
 	l := h.loop
 	if spec.Layer == 0 {
@@ -396,8 +396,8 @@ func (e *overlayEntry) replace(spec OverlaySpec, fallbackEnv Env, hasFallback bo
 	prev := e.widget
 	e.disposeBuild()
 	e.spec = spec
-	if hasFallback {
-		e.fallbackEnv, e.hasFallback = fallbackEnv, true
+	if hasCand {
+		e.envFn, e.fallbackEnv, e.hasFallback = l.overlayEnvSource(candEnv, true)
 	}
 	e.expiresAt = time.Time{}
 	e.pendingOnClose, e.pendingOnDismiss = false, false
@@ -734,12 +734,12 @@ func (h OverlayHandle) Update(u UI, o Overlay) bool {
 	if l == nil || l != e.host.loop {
 		return false
 	}
-	var fallbackEnv Env
-	hasFallback := false
+	var candEnv Env
+	hasCand := false
 	if u.hasEnv {
-		fallbackEnv, hasFallback = u.env, true
+		candEnv, hasCand = u.env, true
 	} else if w := l.world(); w.envSet {
-		fallbackEnv, hasFallback = w.envAt, true
+		candEnv, hasCand = w.envAt, true
 	}
-	return e.replace(spec, fallbackEnv, hasFallback)
+	return e.replace(spec, candEnv, hasCand)
 }

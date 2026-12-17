@@ -264,6 +264,7 @@ func WithEnv(transform func(Env) Env, child Widget) *EnvWidget {
 // again while it paints.
 func (e *EnvWidget) Layout(c Constraints, env Env) Size {
 	env = e.with(env)
+	env.src = e
 	e.env, e.laid = env, true
 	defer enterEnv(env).leave()
 	return MeasureWidget(e.child, c, env)
@@ -479,6 +480,7 @@ func (e Env) world() *world {
 // to it never changes the parent's.
 type Env struct {
 	w    *world
+	src  *EnvWidget // innermost EnvWidget (or loop root sentinel) this Env came from
 	text TextStyle
 	vals *envNode
 	rev  uint64 // advanced by every change; Cached compares it
@@ -526,7 +528,7 @@ func (e Env) WithTextReplaced(s TextStyle) Env {
 	val := any(s)
 	out, ok, hashable := e.memo(textKey, val)
 	if ok {
-		out.w = e.w
+		out.w, out.src = e.w, e.src
 		return out
 	}
 	out = e
@@ -726,7 +728,7 @@ func (e Env) With[T any](k EnvKey[T], v T) Env {
 	lastKey := derivedKey{from: e.rev, key: k.id, val: envLastDerived{}}
 	if last, ok := m.get(lastKey); ok {
 		if lv, _ := last.lookup(k, false); k.equal(lv, v) {
-			last.w = e.w
+			last.w, last.src = e.w, e.src
 			return last
 		}
 	}
@@ -752,7 +754,7 @@ func (e Env) derive(key *byte, val any, exists, safeHash bool) Env {
 		out, ok, hashable = e.memo(key, val)
 	}
 	if ok {
-		out.w = e.w
+		out.w, out.src = e.w, e.src
 		return out
 	}
 	out = e
@@ -785,7 +787,7 @@ func (e Env) withSame[T any](k EnvKey[T], v T, exists bool) Env {
 				derived[0] = d
 			}
 			out := d.out
-			out.w = e.w
+			out.w, out.src = e.w, e.src
 			return out
 		}
 	}

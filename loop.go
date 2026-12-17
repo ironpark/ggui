@@ -152,14 +152,15 @@ type frameLoop struct {
 	// Probe's own, so that its effects run in its frames alone, or the
 	// App's, which every window of it shares. Nil stands for the running
 	// goroutine's Base.
-	rt      *reactive.Runtime
-	build   Builder
-	setup   []func()
-	root    Widget
-	owner   *reactive.Computation
-	dispose func()
-	started bool
-	closed  bool
+	rt         *reactive.Runtime
+	build      Builder
+	setup      []func()
+	root       Widget
+	rootEnvSrc EnvWidget // sentinel Env.src for widgets laid out without an enclosing EnvWidget
+	owner      *reactive.Computation
+	dispose    func()
+	started    bool
+	closed     bool
 
 	postMu    sync.Mutex
 	posted    []func()
@@ -1508,7 +1509,7 @@ func ClockTime() time.Time { return activeWorld().frame.raw() }
 func (l *frameLoop) layoutEnv() Env {
 	world := l.world()
 	env := reactive.Peek(world.environment())
-	env.w = world
+	env.w, env.src = world, &l.rootEnvSrc
 	if w, ok := l.host.(*Window); ok && w != nil {
 		if _, explicit := env.Get(WindowKey); !explicit {
 			env = env.With(WindowKey, w)
@@ -1529,33 +1530,66 @@ func (l *frameLoop) layoutEnv() Env {
 	return env
 }
 
-// rootProvidedEnv follows transparent wrappers to the innermost laid-out root
-// provider environment, without mounting components or running providers.
-func (l *frameLoop) rootProvidedEnv() (Env, bool) {
-	var env Env
-	found := false
+// rootProvider follows transparent wrappers to the innermost laid-out root
+// EnvWidget, without mounting components or running providers.
+func (l *frameLoop) rootProvider() *EnvWidget {
+	var last *EnvWidget
 	for cur := l.root; ; {
 		switch w := cur.(type) {
 		case *EnvWidget:
 			if !w.laid {
-				return env, found
+				return last
 			}
-			env, found, cur = w.env, true, w.child
+			last, cur = w, w.child
 		case *ComponentWidget:
 			cur = w.child
 		case *CachedWidget:
 			cur = w.child
 		case *IfWidget:
 			if w.comp == nil {
-				return env, found
+				return last
 			}
 			cur = w.comp.child
 		case StableWidget:
 			cur = w.child
 		default:
-			return env, found
+			return last
 		}
 	}
+}
+
+// rootProvidedEnv follows transparent wrappers to the innermost laid-out root
+// provider environment, without mounting components or running providers.
+func (l *frameLoop) rootProvidedEnv() (Env, bool) {
+	if p := l.rootProvider(); p != nil {
+		return p.env, true
+	}
+	return Env{}, false
+}
+
+// overlayEnvSource resolves how an imperatively presented or updated overlay
+// inherits its environment: widgets in the root surface (not inside a nested
+// subtree provider) follow surfaceEnv() live across reactive root provider
+// changes; widgets inside a nested subtree EnvWidget follow that provider
+// live while laid out (falling back to the snapshot); hand-crafted Envs
+// without a layout origin keep their snapshot.
+func (l *frameLoop) overlayEnvSource(env Env, hasEnv bool) (func() (Env, bool), Env, bool) {
+	if !hasEnv || l == nil {
+		return nil, Env{}, false
+	}
+	src := env.src
+	if src == &l.rootEnvSrc || (src != nil && src == l.rootProvider()) {
+		return nil, Env{}, false
+	}
+	if src != nil {
+		return func() (Env, bool) {
+			if src.laid {
+				return src.env, true
+			}
+			return Env{}, false
+		}, env, true
+	}
+	return nil, env, true
 }
 
 // surfaceEnv returns the environment of the root surface, including any

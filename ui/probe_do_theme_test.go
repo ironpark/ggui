@@ -124,3 +124,45 @@ func TestProbeDoToastTakesRootTheme(t *testing.T) {
 		t.Errorf("Probe.Do toast height = %v, want the root theme's %v (default theme gives %v)", got, want, plain)
 	}
 }
+
+// A toast or overlay shown from a button tap (even inside a Card) follows a
+// later switch of the reactive root theme.Provide, just as Probe.Do and
+// Port.Post do.
+func TestTappedToastFollowsReactiveRootTheme(t *testing.T) {
+	t.Parallel()
+	dark := theme.Preset{Base: theme.BaseZinc, Accent: theme.AccentBlue}.Dark()
+	roomy := theme.Preset{Base: theme.BaseZinc, Accent: theme.AccentBlue}.Dark()
+	roomy.Space *= 3
+
+	current := ggui.State(dark)
+	var bg string
+	p := ggui.NewProbe(theme.Provide(current, Card(widget.Column(
+		Button("show", func(u ggui.UI) {
+			u.Present(themeRecorder(&bg))
+			Toast("Saved", "").Duration(0).Show(u)
+		}),
+	))), ggui.Sz(600, 400))
+	defer p.Close()
+	p.Frame()
+
+	p.Tap("show")
+	p.Frame()
+	p.Frame()
+	compactH := toastRect(t, p, "Saved").Size.H
+	if want := hexOf(*dark.Resolve()); bg != want {
+		t.Fatalf("tapped overlay Bg = %s, want dark %s", bg, want)
+	}
+
+	light := theme.Preset{Base: theme.BaseZinc, Accent: theme.AccentBlue}.Light()
+	light.Space = roomy.Space
+	p.Set(current, light)
+	p.Frame()
+	p.Frame()
+	if want := hexOf(*light.Resolve()); bg != want {
+		t.Fatalf("after root theme switch, tapped overlay Bg = %s, want light %s", bg, want)
+	}
+	roomyH := toastRect(t, p, "Saved").Size.H
+	if roomyH <= compactH {
+		t.Fatalf("after root theme switch to roomy, tapped toast height = %v, want taller than compact %v", roomyH, compactH)
+	}
+}
