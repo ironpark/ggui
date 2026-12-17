@@ -1135,7 +1135,11 @@ func (h probeHooks) painted() {
 	}
 }
 
-// Do runs an action under the probe's root owner and environment.
+// Do runs an action under the probe's root owner, as Port.Post does. The
+// action's UI carries no Env of its own: a read through it resolves against
+// the probe's environment, and an overlay it presents is laid out under the
+// surface Env (Env with the root's providers applied), as one presented from
+// a tap or Port.Post is.
 func (p *Probe) Do(fn Action) {
 	if fn == nil || p.closed {
 		return
@@ -1150,7 +1154,7 @@ func (p *Probe) Do(fn Action) {
 	}()
 	p.start()
 	setRunning(&p.frameLoop)
-	reactive.WithOwner(p.owner, func() { withUIEnv(p.owner, p.tryPost, p.Env(), true, fn) })
+	reactive.WithOwner(p.owner, func() { withUI(p.owner, p.tryPost, fn) })
 }
 
 // Read returns a snapshot without subscribing the caller.
