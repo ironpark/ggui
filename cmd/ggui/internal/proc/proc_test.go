@@ -51,6 +51,11 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Hour)
 	case "exit3":
 		os.Exit(3)
+	case "chatty":
+		// Writes more stdout than the pipe can buffer while nobody reads it.
+		fmt.Println("ready")
+		_, _ = io.WriteString(os.Stdout, strings.Repeat("x", 512<<10))
+		time.Sleep(time.Hour)
 	default:
 		fmt.Fprintln(os.Stderr, "unknown role", role)
 		os.Exit(2)
@@ -70,6 +75,7 @@ func start(t *testing.T, role string) (*Process, *bufio.Reader) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		pr.Close()
 		p.Kill()
 		p.Stop(time.Second)
 		pw.Close()
@@ -160,4 +166,14 @@ func TestExitOnItsOwn(t *testing.T) {
 	if err := p.Stop(time.Second); err != nil {
 		t.Errorf("Stop after exit = %v", err)
 	}
+}
+
+func TestCleanupWithUnreadOutput(t *testing.T) {
+	_, out := start(t, "chatty")
+	if s := line(t, out); s != "ready" {
+		t.Fatalf("helper said %q", s)
+	}
+	// Let the helper start filling stdout while nobody reads out;
+	// start's cleanup must close the reader before stopping so it cannot hang.
+	time.Sleep(50 * time.Millisecond)
 }

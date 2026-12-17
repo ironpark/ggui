@@ -39,15 +39,23 @@ type Process struct {
 
 	mu     sync.Mutex
 	grp    group
+	killed bool
 	closed bool
 
 	stopOnce sync.Once
 	stopErr  error
 }
 
+func (p *Process) isKilled() bool {
+	p.mu.Lock()
+	killed := p.killed
+	p.mu.Unlock()
+	return killed
+}
+
 func (p *Process) interruptGroup() {
 	p.mu.Lock()
-	if !p.closed {
+	if !p.closed && !p.killed {
 		p.grp.interrupt()
 	}
 	p.mu.Unlock()
@@ -56,6 +64,7 @@ func (p *Process) interruptGroup() {
 func (p *Process) killGroup() {
 	p.mu.Lock()
 	if !p.closed {
+		p.killed = true
 		p.grp.kill()
 	}
 	p.mu.Unlock()
@@ -130,13 +139,17 @@ func (p *Process) Stop(timeout time.Duration) error {
 		select {
 		case <-p.done:
 		default:
-			p.interruptGroup()
-			select {
-			case <-p.done:
-			case <-time.After(timeout):
-				p.killGroup()
+			if p.isKilled() {
 				<-p.done
-				p.stopErr = ErrKilled
+			} else {
+				p.interruptGroup()
+				select {
+				case <-p.done:
+				case <-time.After(timeout):
+					p.killGroup()
+					<-p.done
+					p.stopErr = ErrKilled
+				}
 			}
 		}
 		p.closeGroup()

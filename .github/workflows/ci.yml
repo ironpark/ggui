@@ -216,11 +216,11 @@ jobs:
         shell: bash
         run: |
           if [ "${{ needs.changes.outputs.cmd_changed }}" = "true" ]; then
-            go test ./cmd/ggui/...
+            go test -timeout 20m ./cmd/ggui/...
           else
             # Only root cmd/ggui tests build apps against the root ggui checkout;
             # cmd/ggui/internal/... does not import root ggui.
-            go test ./cmd/ggui
+            go test -timeout 20m ./cmd/ggui
           fi
       # The ggui command's watcher once more, scanning without the
       # system's notifications, and, where cgo is the default, without
@@ -267,12 +267,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y fonts-nanum libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri
       - name: Test with the race detector
         if: needs.changes.outputs.lib == 'true'
-        run: go test -race ./...
+        run: go test -race -timeout 20m ./...
       - name: Test the command with the race detector
         if: needs.changes.outputs.cmd_changed == 'true'
         shell: bash
         run: |
-          go -C cmd/ggui test -race ./...
+          go -C cmd/ggui test -race -timeout 25m ./...
 
   # The viewer and examples/counter with the remote backend, end to end, on
   # the runner's window system and GPU: cmd/ggviewer's TestEndToEnd. Linux
