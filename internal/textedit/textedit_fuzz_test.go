@@ -59,6 +59,10 @@ func FuzzEditorOperations(f *testing.F) {
 	f.Add("00 \u0301", []byte("y0\"!+0*"))
 	// A word move back over a flag after a joiner that opens a line.
 	f.Add("0", []byte("\"1\"\"\"Z)"))
+	// A delete, and a "\r" typed before a "\n", that join the two into one
+	// line break: the caret goes past it, never inside.
+	f.Add("\rx\n", []byte{5, 0, 1, 0})
+	f.Add("\rx\n", []byte{5, 0, 5, 0, 3, 0})
 	f.Fuzz(func(t *testing.T, initial string, ops []byte) {
 		initial = strings.ToValidUTF8(initial, "?")
 		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -94,7 +98,8 @@ func FuzzEditorOperations(f *testing.F) {
 				s := palette[int(arg)%len(palette)]
 				e.Replace(s)
 				edits++
-				want, wantCaret = old.text[:lo]+s+old.text[hi:], lo+len(s)
+				want = old.text[:lo] + s + old.text[hi:]
+				wantCaret = afterBreak(want, lo+len(s))
 			case 1, 2: // backspace, by cluster or word
 				word = op%18 == 2
 				if !e.HasSelection() {
@@ -105,7 +110,8 @@ func FuzzEditorOperations(f *testing.F) {
 				}
 				e.Backspace(word)
 				edits++
-				want, wantCaret = old.text[:lo]+old.text[hi:], lo
+				want = old.text[:lo] + old.text[hi:]
+				wantCaret = afterBreak(want, lo)
 			case 3, 4: // delete forward, by cluster or word
 				word = op%18 == 4
 				if !e.HasSelection() {
@@ -113,7 +119,8 @@ func FuzzEditorOperations(f *testing.F) {
 				}
 				e.DeleteForward(word)
 				edits++
-				want, wantCaret = old.text[:lo]+old.text[hi:], lo
+				want = old.text[:lo] + old.text[hi:]
+				wantCaret = afterBreak(want, lo)
 			case 5, 6: // arrows
 				e.MoveBy(xutil.Pick(op%18 == 5, -1, 1), false, extend)
 				motion = true

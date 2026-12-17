@@ -224,6 +224,17 @@ func (e *Editor) Snap(i int) int {
 	return i
 }
 
+// pastBreak returns i, or the end of the "\r\n" an edit just made i the
+// middle of: a "\r" typed before a "\n", or the text between the two
+// deleted. The two are one line break now, which no caret stands inside;
+// the caret was after the "\r", on the line after it, and stays there.
+func (e *Editor) pastBreak(i int) int {
+	if i > 0 && i < len(e.Text) && e.Text[i-1] == '\r' && e.Text[i] == '\n' {
+		return i + 1
+	}
+	return i
+}
+
 // Selection returns the selected byte range, lo <= hi.
 func (e *Editor) Selection() (lo, hi int) {
 	return min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
@@ -245,7 +256,7 @@ func (e *Editor) Replace(s string) {
 	// history, the state it is bound to and the layout made of it, none of
 	// which may see it change.
 	e.Text = e.Text[:lo] + s + e.Text[hi:]
-	e.Caret = lo + len(s)
+	e.Caret = e.pastBreak(lo + len(s))
 	e.Anchor = e.Caret
 	e.replaced.from, e.replaced.to = from, e.sync()
 	e.replaced.at, e.replaced.cut, e.replaced.ins = lo, hi-lo, len(s)
@@ -332,8 +343,8 @@ func (e *Editor) deleteRange(lo, hi int) bool {
 	e.record("")
 	from := e.sync()
 	e.Text = e.Text[:lo] + e.Text[hi:]
-	e.Caret = lo
-	e.Anchor = lo
+	e.Caret = e.pastBreak(lo)
+	e.Anchor = e.Caret
 	e.replaced.from, e.replaced.to = from, e.sync()
 	e.replaced.at, e.replaced.cut, e.replaced.ins = lo, hi-lo, 0
 	return true
