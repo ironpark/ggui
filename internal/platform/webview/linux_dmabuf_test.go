@@ -1,0 +1,391 @@
+package webview
+
+import (
+	"bytes"
+	"errors"
+	"flag"
+	"os"
+	"reflect"
+	"sync"
+	"testing"
+
+	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggfx/host"
+	"github.com/ironpark/ggui/internal/headless"
+)
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	// Avoid spinning up a GPU context inside every fuzz worker process.
+	if f := flag.Lookup("test.fuzz"); f != nil && f.Value.String() != "" {
+		os.Exit(m.Run())
+	}
+	stop, err := headless.Start()
+	if err != nil {
+		// Headless GL/Metal unavailable (e.g. bare container); run non-readback tests.
+		os.Exit(m.Run())
+	}
+	f, err := host.BeginFrame()
+	if err != nil {
+		_ = stop()
+		os.Exit(m.Run())
+	}
+	code := m.Run()
+	_ = f.End()
+	_, _ = host.Flush(false)
+	_ = stop()
+	os.Exit(code)
+}
+
+type fakeDMABufImporter struct {
+	mu           sync.Mutex
+	info         VulkanDRMInfo
+	importCalls  int
+	failNextErr  error
+	syncRelease  bool
+	releaseHooks map[*ggfx.Image]func()
+}
+
+func newFakeDMABufImporter() *fakeDMABufImporter {
+	return &fakeDMABufImporter{
+		info: VulkanDRMInfo{
+			Available:   true,
+			RenderNode:  "/dev/dri/renderD128",
+			RenderMajor: 226,
+			RenderMinor: 128,
+			Formats:     []uint32{DRMFormatARGB8888, DRMFormatXRGB8888},
+			Modifiers: map[uint32][]uint64{
+				DRMFormatARGB8888: {DRMFormatModLinear},
+			},
+		},
+		releaseHooks: make(map[*ggfx.Image]func()),
+	}
+}
+
+func (f *fakeDMABufImporter) DRMInfo() VulkanDRMInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.info
+}
+
+func (f *fakeDMABufImporter) ImportDMABuf(desc DMABufDesc, onRelease func()) (*ggfx.Image, error) {
+	f.mu.Lock()
+	f.importCalls++
+	if f.failNextErr != nil {
+		err := f.failNextErr
+		f.failNextErr = nil
+		f.mu.Unlock()
+		return nil, err
+	}
+	f.mu.Unlock()
+
+	img := ggfx.NewImage(desc.Width, desc.Height)
+	f.mu.Lock()
+	f.releaseHooks[img] = onRelease
+	f.mu.Unlock()
+	return img, nil
+}
+
+func (f *fakeDMABufImporter) fireGPURelease(img *ggfx.Image) {
+	f.mu.Lock()
+	cb := f.releaseHooks[img]
+	f.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func TestBufferCacheReuseDelayedReleaseFailureAndClose(t *testing.T) {
+	imp := newFakeDMABufImporter()
+
+	var (
+		mu          sync.Mutex
+		released    []bufferKey
+		deallocated []*ggfx.Image
+		closedFDs   []int
+	)
+	cache := newBufferCache(imp, func(bufferID, gen uint64) {
+		mu.Lock()
+		released = append(released, bufferKey{bufferID: bufferID, gen: gen})
+		mu.Unlock()
+	})
+	cache.deallocate = func(img *ggfx.Image) {
+		mu.Lock()
+		deallocated = append(deallocated, img)
+		mu.Unlock()
+		if img != nil {
+			img.Deallocate()
+		}
+	}
+	cache.closeFD = func(fd int) error {
+		mu.Lock()
+		closedFDs = append(closedFDs, fd)
+		mu.Unlock()
+		return nil
+	}
+
+	makeDesc := func(fd, syncFD int) DMABufDesc {
+		return DMABufDesc{
+			Width:      16,
+			Height:     16,
+			FourCC:     DRMFormatARGB8888,
+			SyncFileFD: syncFD,
+			Planes:     []DMABufPlane{{FD: fd, Stride: 64, Offset: 0, Modifier: DRMFormatModLinear}},
+		}
+	}
+
+	// 1. First import of (1, 1): imports once.
+	img1, err := cache.Present(1, 1, makeDesc(100, 101))
+	if err != nil || img1 == nil {
+		t.Fatalf("Present(1,1) = (%v, %v)", img1, err)
+	}
+	if imp.importCalls != 1 {
+		t.Fatalf("importCalls = %d, want 1", imp.importCalls)
+	}
+	if cache.Current() != img1 {
+		t.Fatalf("Current() != img1")
+	}
+
+	// 2. Re-presenting the SAME (1, 1): MUST hit cache (no VkImage recreation) and close redundant FDs!
+	img1Again, err := cache.Present(1, 1, makeDesc(102, 103))
+	if err != nil || img1Again != img1 {
+		t.Fatalf("Present(1,1) repeat = (%v, %v), want same img1", img1Again, err)
+	}
+	if imp.importCalls != 1 {
+		t.Fatalf("importCalls after cache hit = %d, want 1", imp.importCalls)
+	}
+	if !reflect.DeepEqual(closedFDs, []int{102, 103}) {
+		t.Fatalf("closedFDs after cache hit = %v, want [102 103]", closedFDs)
+	}
+	if len(released) != 0 || len(deallocated) != 0 {
+		t.Fatalf("unexpected release/dealloc on cache hit: rel=%v dealloc=%v", released, deallocated)
+	}
+
+	// 3. Import failure on (9, 1): MUST close ALL incoming FDs and preserve img1!
+	imp.failNextErr = errors.New("vkAllocateMemory failed")
+	if _, err := cache.Present(9, 1, makeDesc(200, 201)); err == nil {
+		t.Fatal("expected import error")
+	}
+	if !reflect.DeepEqual(closedFDs, []int{102, 103, 200, 201}) {
+		t.Fatalf("closedFDs after failed import = %v, want [102 103 200 201]", closedFDs)
+	}
+	if cache.Current() != img1 {
+		t.Fatal("failed import clobbered active img1")
+	}
+	if len(released) != 0 || len(deallocated) != 0 {
+		t.Fatalf("failed import unexpectedly retired img1: rel=%v dealloc=%v", released, deallocated)
+	}
+
+	// 4. Newer buffer (2, 1) arrives and replaces (1, 1):
+	//    - img1.Deallocate() MUST be called.
+	//    - onBufferRelease(1, 1) MUST NOT fire until GPU onRelease fires!
+	img2, err := cache.Present(2, 1, makeDesc(300, 301))
+	if err != nil || img2 == nil || img2 == img1 {
+		t.Fatalf("Present(2,1) = (%v, %v)", img2, err)
+	}
+	if cache.Current() != img2 {
+		t.Fatal("Current() != img2")
+	}
+	if len(deallocated) != 1 || deallocated[0] != img1 {
+		t.Fatalf("deallocated = %v, want [img1]", deallocated)
+	}
+	if len(released) != 0 {
+		t.Fatalf("release_buffer fired prematurely before GPU onRelease: %v", released)
+	}
+	if cache.PendingRetireCount() != 1 {
+		t.Fatalf("PendingRetireCount = %d, want 1", cache.PendingRetireCount())
+	}
+
+	// 5. GPU command buffer retires img1 -> onBufferRelease(1, 1) fires ONCE!
+	imp.fireGPURelease(img1)
+	if !reflect.DeepEqual(released, []bufferKey{{1, 1}}) {
+		t.Fatalf("released after GPU completion = %v, want [{1 1}]", released)
+	}
+	if cache.PendingRetireCount() != 0 {
+		t.Fatalf("PendingRetireCount = %d, want 0", cache.PendingRetireCount())
+	}
+
+	// Duplicate GPU callback MUST NOT double-release.
+	imp.fireGPURelease(img1)
+	if len(released) != 1 {
+		t.Fatalf("duplicate GPU callback caused double release: %v", released)
+	}
+
+	// 6. Close cache: deallocates active img2 once; second Close is a no-op;
+	//    GPU completion for img2 fires release(2, 1) exactly once; post-Close Present closes FDs.
+	cache.Close()
+	cache.Close()
+	if len(deallocated) != 2 || deallocated[1] != img2 {
+		t.Fatalf("deallocated after Close = %d, want 2", len(deallocated))
+	}
+	if cache.Current() != nil {
+		t.Fatal("Current() non-nil after Close")
+	}
+	imp.fireGPURelease(img2)
+	imp.fireGPURelease(img2)
+	if !reflect.DeepEqual(released, []bufferKey{{1, 1}, {2, 1}}) {
+		t.Fatalf("released after Close + GPU done = %v, want [{1 1} {2 1}]", released)
+	}
+
+	if _, err := cache.Present(3, 1, makeDesc(400, 401)); !errors.Is(err, errBufferCacheClosed) {
+		t.Fatalf("Present after Close = %v, want errBufferCacheClosed", err)
+	}
+	if !reflect.DeepEqual(closedFDs, []int{102, 103, 200, 201, 400, 401}) {
+		t.Fatalf("closedFDs after post-Close Present = %v", closedFDs)
+	}
+}
+
+func TestBufferCacheSynchronousReleaseInsideDeallocate(t *testing.T) {
+	imp := newFakeDMABufImporter()
+	var released []bufferKey
+	cache := newBufferCache(imp, func(bufferID, gen uint64) {
+		released = append(released, bufferKey{bufferID, gen})
+	})
+	// Simulate an importer whose Deallocate synchronously invokes onRelease.
+	cache.deallocate = func(img *ggfx.Image) {
+		if img != nil {
+			img.Deallocate()
+			imp.fireGPURelease(img)
+		}
+	}
+	cache.closeFD = func(int) error { return nil }
+
+	desc := DMABufDesc{
+		Width:      8,
+		Height:     8,
+		FourCC:     DRMFormatARGB8888,
+		SyncFileFD: -1,
+		Planes:     []DMABufPlane{{FD: 10, Stride: 32}},
+	}
+	if _, err := cache.Present(1, 1, desc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.Present(2, 1, desc); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(released, []bufferKey{{1, 1}}) {
+		t.Fatalf("released = %v, want [{1 1}]", released)
+	}
+	cache.Close()
+	if !reflect.DeepEqual(released, []bufferKey{{1, 1}, {2, 1}}) {
+		t.Fatalf("released after Close = %v, want [{1 1} {2 1}]", released)
+	}
+}
+
+func TestRegisterDMABufImporter(t *testing.T) {
+	prev := activeDMABufImporter()
+	t.Cleanup(func() { RegisterDMABufImporter(prev) })
+
+	imp := newFakeDMABufImporter()
+	RegisterDMABufImporter(imp)
+	if got := activeDMABufImporter(); got != imp {
+		t.Fatalf("activeDMABufImporter = %v, want %v", got, imp)
+	}
+	RegisterDMABufImporter(nil)
+	if got := activeDMABufImporter(); got != nil {
+		t.Fatalf("activeDMABufImporter after clear = %v, want nil", got)
+	}
+}
+
+func TestSHMFallbackWritePixelsPixelForPixel(t *testing.T) {
+	surf := newSHMSurface()
+	defer surf.Close()
+
+	// 4x2 ARGB8888 (little-endian BGRA) with padded stride = 24 bytes (> 4*4 = 16).
+	const (
+		w      = 4
+		h      = 2
+		stride = 24
+	)
+	src := make([]byte, stride*h)
+	wantRGBA := make([]byte, w*h*4)
+	for y := range h {
+		for x := range w {
+			r := byte(0x10 + x*0x30 + y*0x05)
+			g := byte(0x20 + x*0x20 + y*0x10)
+			b := byte(0x40 + x*0x10 + y*0x20)
+			a := byte(0xff)
+			// ARGB8888 little-endian memory order: B, G, R, A.
+			so := y*stride + x*4
+			src[so+0] = b
+			src[so+1] = g
+			src[so+2] = r
+			src[so+3] = a
+
+			do := (y*w + x) * 4
+			wantRGBA[do+0] = r
+			wantRGBA[do+1] = g
+			wantRGBA[do+2] = b
+			wantRGBA[do+3] = a
+		}
+		// Sentinel padding bytes that must be ignored.
+		for p := w * 4; p < stride; p++ {
+			src[y*stride+p] = 0xee
+		}
+	}
+
+	img, err := surf.UploadBytes(w, h, stride, DRMFormatARGB8888, src)
+	if err != nil {
+		t.Fatalf("UploadBytes(ARGB8888): %v", err)
+	}
+	if img.Bounds().Dx() != w || img.Bounds().Dy() != h {
+		t.Fatalf("bounds = %v, want %dx%d", img.Bounds(), w, h)
+	}
+
+	// Verify CPU snapshot matches pixel-for-pixel.
+	snap := surf.SnapshotRGBA()
+	if snap == nil || !bytes.Equal(snap.Pix, wantRGBA) {
+		t.Fatalf("SnapshotRGBA mismatch:\ngot  %x\nwant %x", snap.Pix, wantRGBA)
+	}
+
+	// Verify GPU *ggfx.Image pixels via ReadPixels pixel-for-pixel when headless frame is active!
+	if headless.Running() {
+		got := make([]byte, w*h*4)
+		img.ReadPixels(got)
+		if !bytes.Equal(got, wantRGBA) {
+			t.Fatalf("ggfx.Image.ReadPixels mismatch:\ngot  %x\nwant %x", got, wantRGBA)
+		}
+	}
+
+	// Uploading same dimensions with XRGB8888 (zero alpha byte) must reuse *ggfx.Image
+	// and force alpha=0xff.
+	for y := range h {
+		for x := range w {
+			src[y*stride+x*4+3] = 0x00 // X channel ignored
+		}
+	}
+	imgSame, err := surf.UploadBytes(w, h, stride, DRMFormatXRGB8888, src)
+	if err != nil {
+		t.Fatalf("UploadBytes(XRGB8888): %v", err)
+	}
+	if imgSame != img {
+		t.Fatal("expected shmSurface to reuse *ggfx.Image for identical dimensions")
+	}
+	if headless.Running() {
+		got := make([]byte, w*h*4)
+		imgSame.ReadPixels(got)
+		if !bytes.Equal(got, wantRGBA) {
+			t.Fatalf("XRGB8888 ReadPixels mismatch:\ngot  %x\nwant %x", got, wantRGBA)
+		}
+	}
+
+	// Uploading ABGR8888 at new dimensions must allocate a new *ggfx.Image and verify pixel-for-pixel.
+	abgr := []byte{
+		0xaa, 0xbb, 0xcc, 0xff, 0x11, 0x22, 0x33, 0xff,
+		0x44, 0x55, 0x66, 0xff, 0x77, 0x88, 0x99, 0xff,
+	}
+	img2, err := surf.UploadBytes(2, 2, 8, DRMFormatABGR8888, abgr)
+	if err != nil {
+		t.Fatalf("UploadBytes(ABGR8888 resize): %v", err)
+	}
+	if img2 == img || img2.Bounds().Dx() != 2 || img2.Bounds().Dy() != 2 {
+		t.Fatalf("expected new 2x2 image on resize, got %v", img2.Bounds())
+	}
+	if headless.Running() {
+		got := make([]byte, 2*2*4)
+		img2.ReadPixels(got)
+		if !bytes.Equal(got, abgr) {
+			t.Fatalf("ABGR8888 ReadPixels mismatch:\ngot  %x\nwant %x", got, abgr)
+		}
+	}
+}
