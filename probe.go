@@ -519,10 +519,20 @@ func (p *Probe) runPartialPaint(damage []Rect) bool {
 	defer reactive.EnterLayout()()
 	prev := p.world().beginPaintPass(&p.rootCache)
 	defer p.world().endPaintPass(prev)
+	var mergedDraws []strictDrawOp
+	if p.strict && p.hasStrictBaseline {
+		mergedDraws = p.lastWholeDraws
+	}
 	for _, d := range damage {
 		f.damage = d
+		if p.strict && p.hasStrictBaseline {
+			f.strict.draws = f.strict.draws[:0]
+		}
 		at := c.clipDamage(d)
 		at.Paint(p.root, Rect{Size: p.rootSize})
+		if p.strict && p.hasStrictBaseline {
+			mergedDraws = mergeSinglePartialDraws(mergedDraws, f.strict.draws, d)
+		}
 	}
 	if len(f.overlays) > 0 || f.spilled {
 		clear(f.overlays)
@@ -530,7 +540,7 @@ func (p *Probe) runPartialPaint(damage []Rect) bool {
 		return false
 	}
 	if p.strict && p.hasStrictBaseline {
-		p.lastWholeDraws = mergePartialDraws(p.lastWholeDraws, f.strict.draws, damage)
+		p.lastWholeDraws = mergedDraws
 	}
 	return true
 }
@@ -617,28 +627,18 @@ func (p *Probe) verifyStrict(wasPartial bool, damage []Rect) {
 	}
 }
 
-func overlapsAny(r Rect, damage []Rect) bool {
+func overlapsRect(r, d Rect) bool {
 	if r.Empty() {
-		for _, d := range damage {
-			if d.Contains(r.Origin) {
-				return true
-			}
-		}
-		return false
+		return d.Contains(r.Origin)
 	}
-	for _, d := range damage {
-		if r.Overlaps(d) {
-			return true
-		}
-	}
-	return false
+	return r.Overlaps(d)
 }
 
-func mergePartialDraws(prev, partial []strictDrawOp, damage []Rect) []strictDrawOp {
+func mergeSinglePartialDraws(prev, partial []strictDrawOp, d Rect) []strictDrawOp {
 	n := len(prev)
 	replaced := make([]bool, n)
 	for i, op := range prev {
-		if overlapsAny(op.rect, damage) {
+		if overlapsRect(op.vis, d) {
 			replaced[i] = true
 		}
 	}
@@ -664,6 +664,7 @@ func mergePartialDraws(prev, partial []strictDrawOp, damage []Rect) []strictDraw
 		if pos >= 0 {
 			usedSlot[pos] = true
 			cursor = pos
+			pOp.vis = prev[pos].vis
 			buckets[pos] = append(buckets[pos], pOp)
 		} else {
 			target := cursor
@@ -768,7 +769,7 @@ func diffStrictDraws(inc, ref []strictDrawOp) string {
 	for i, op := range inc {
 		matched := -1
 		for j, rop := range ref {
-			if used[j] || rop != op {
+			if used[j] || !rop.same(op) {
 				continue
 			}
 			for k := 0; k < j; k++ {

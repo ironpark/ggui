@@ -624,19 +624,31 @@ func (t *TextWidget) InspectLabel() string { return t.value }
 // upright says place only translates them, so that a line wholly outside
 // the clip is skipped rather than shaped and drawn to be clipped: a long
 // Text in a Scroll draws only what shows.
+func (t *TextWidget) drawnRect(r ggui.Rect) ggui.Rect {
+	if t.value == "" || t.natural.W <= 0 || t.natural.H <= 0 {
+		return r
+	}
+	align := xutil.Pick(t.alignSet, t.align, startAlign(t.dir()))
+	x := r.Origin.X + min(0, (r.Size.W-t.natural.W)*align)
+	w := max(r.Size.W, t.natural.W)
+	h := max(r.Size.H, t.natural.H)
+	return ggui.Rct(ggui.Pt(x, r.Origin.Y), ggui.Sz(w, h))
+}
+
 func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, place func(op *text.DrawOptions, x, y float64)) {
 	if t.value != "" && !dst.Named(r) {
 		dst.Leaf(r, ggui.SemanticsNode{Role: roleOr(t.role, ggui.RoleText), Name: t.value})
 	}
+	drawn := t.drawnRect(r)
 	var col color.Color
 	if t.opts != nil && t.opts.colorSrc != nil {
-		col = ggui.ResolveColor(readPaintSource(dst, r, t.opts.colorSrc), t.opts.env)
+		col = ggui.ResolveColor(readPaintSource(dst, drawn, t.opts.colorSrc), t.opts.env)
 	}
 	if col == nil {
 		col = xutil.Pick(t.style.Color != nil && !ggui.IsEnvColor(t.style.Color), t.style.Color, t.current().Color)
 	}
 	if t.value != "" {
-		dst.RecordStrictText(r, col, t.value)
+		dst.RecordStrictText(drawn, col, t.value)
 	}
 	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
 		return
@@ -659,7 +671,7 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, pla
 		y := t.lineY(r, i)
 		// A line's glyphs can reach past its box, by an accent, a tall
 		// emoji or a long tail, by up to a line more.
-		if upright && !dst.Draws(ggui.Rct(ggui.Pt(r.Origin.X, y), ggui.Sz(r.Size.W, t.spacing())), t.spacing()) {
+		if upright && !dst.Draws(ggui.Rct(ggui.Pt(x, y), ggui.Sz(max(r.Size.W, lw), t.spacing())), t.spacing()) {
 			continue
 		}
 		if t.paintBidi(dst, i, r, align, col, place) {

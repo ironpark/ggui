@@ -137,8 +137,13 @@ type strictWidgetRect struct {
 type strictDrawOp struct {
 	kind  uint8
 	rect  Rect
+	vis   Rect // layout-clipped visible window rect (ignored by same)
 	rgba  uint64
 	extra string
+}
+
+func (a strictDrawOp) same(b strictDrawOp) bool {
+	return a.kind == b.kind && a.rect == b.rect && a.rgba == b.rgba && a.extra == b.extra
 }
 
 type strictState struct {
@@ -180,6 +185,7 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 		return
 	}
 	win := c.toWindow(r)
+	vis := win
 	if r.Empty() {
 		if c.clipped && !c.clip.Contains(r.Origin) {
 			return
@@ -190,7 +196,7 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 			}
 		}
 	} else {
-		vis := c.Visible(r)
+		vis = c.Visible(r)
 		if c.space != nil {
 			vis = c.space.window(vis, false)
 		}
@@ -198,14 +204,7 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 			return
 		}
 	}
-	op := strictDrawOp{kind: kind, rect: win, rgba: packColorRGBA(col), extra: extra}
-	if f.partial {
-		for _, prev := range f.strict.draws {
-			if prev == op {
-				return
-			}
-		}
-	}
+	op := strictDrawOp{kind: kind, rect: win, vis: vis, rgba: packColorRGBA(col), extra: extra}
 	f.strict.draws = append(f.strict.draws, op)
 }
 
@@ -559,11 +558,20 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 		return
 	}
 	winRect := c.toWindow(r)
-	if !fs.partial && c.space != nil {
-		for i := len(fs.scopes) - 1; i >= 0; i-- {
-			if fs.scopes[i].skippable {
-				fs.recordTransformSpan(fs.scopes[i].rect, winRect)
-				break
+	if !fs.partial {
+		if c.space != nil {
+			for i := len(fs.scopes) - 1; i >= 0; i-- {
+				if fs.scopes[i].skippable {
+					fs.recordTransformSpan(fs.scopes[i].rect, winRect)
+					break
+				}
+			}
+		} else if vis := c.Visible(r); !vis.Empty() {
+			for i := len(fs.scopes) - 1; i >= 0; i-- {
+				s := fs.scopes[i]
+				if s.skippable && !s.rect.Empty() && !s.rect.Grow(damageReach).Overlaps(vis) {
+					fs.recordTransformSpan(s.rect, vis)
+				}
 			}
 		}
 	}
