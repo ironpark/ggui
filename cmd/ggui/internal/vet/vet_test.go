@@ -1116,12 +1116,13 @@ func build(cond ggui.Source[bool], key ggui.Source[int], envKey ggui.EnvKey[int]
 	_ = widget.Box(widget.Hug(widget.Expanded(x)))
 	_ = widget.Box(widget.HugX(widget.Expanded(x)))
 	_ = widget.Box(widget.HugY(widget.Expanded(x)))
+	_ = widget.Box(widget.FillX(widget.Flexible(x)))
 	_ = widget.Box(ggui.Cached(widget.Expanded(x)))
 	_ = widget.Box(ggui.Provide(envKey, 1, widget.Expanded(x)))
 	_ = widget.Box(ggui.WithEnv(func(e ggui.Env) ggui.Env { return e }, widget.Expanded(x)))
 }
 `,
-			want: 14,
+			want: 15,
 		},
 		{
 			name: "nested proxies inside Padding",
@@ -1209,6 +1210,7 @@ func build(cond ggui.Source[bool], key ggui.Source[int], envKey ggui.EnvKey[int]
 		widget.Hug(widget.Expanded(y)),
 		widget.HugX(widget.Expanded(x)),
 		widget.HugY(widget.Expanded(y)),
+		widget.FillX(widget.Flexible(x)),
 		ggui.Cached(widget.Expanded(x)),
 		ggui.Provide(envKey, 1, widget.Expanded(x)),
 		ggui.WithEnv(func(e ggui.Env) ggui.Env { return e }, widget.Expanded(y)),

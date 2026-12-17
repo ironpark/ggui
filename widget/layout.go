@@ -868,6 +868,65 @@ func (h *HugWidget) Vacant() bool { return ggui.IsVacant(h.child) }
 // Paint implements Widget.
 func (h *HugWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(h.child, r) }
 
+// FillWidget clears per-axis shrink-to-content intent (Constraints.Hug) from
+// the constraints handed to its child, the opposite of HugWidget: under a
+// parent that asks for hugging, such as Flexible or a Popup, an Expanded,
+// Spacer or Justify inside the child fills the room it is offered again.
+// Build one with Fill, FillX or FillY.
+type FillWidget struct {
+	widgetseal.Impl
+	child ggui.Widget
+	axes  ggui.Axes
+}
+
+// Fill asks child to fill the room it is offered on both axes.
+func Fill(child ggui.Widget) *FillWidget {
+	mustChild("Fill", child)
+	return &FillWidget{child: child, axes: ggui.AxisBoth}
+}
+
+// FillX asks child to fill the room it is offered horizontally.
+func FillX(child ggui.Widget) *FillWidget {
+	mustChild("FillX", child)
+	return &FillWidget{child: child, axes: ggui.AxisX}
+}
+
+// FillY asks child to fill the room it is offered vertically.
+func FillY(child ggui.Widget) *FillWidget {
+	mustChild("FillY", child)
+	return &FillWidget{child: child, axes: ggui.AxisY}
+}
+
+// Child returns the wrapped child widget.
+func (f *FillWidget) Child() ggui.Widget {
+	if f == nil {
+		return nil
+	}
+	return f.child
+}
+
+// ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Fill.
+func (f *FillWidget) ProxyChild() ggui.Widget {
+	if f == nil {
+		return nil
+	}
+	return f.child
+}
+
+// Layout implements Widget.
+func (f *FillWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(f.child, c.Expanding(f.axes), env)
+}
+
+// Baseline implements Baseliner: the child's.
+func (f *FillWidget) Baseline() (float64, bool) { return ggui.BaselineOf(f.child) }
+
+// Vacant implements ggui.Vacant: the child's.
+func (f *FillWidget) Vacant() bool { return ggui.IsVacant(f.child) }
+
+// Paint implements Widget.
+func (f *FillWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(f.child, r) }
+
 // AlignWidget fills non-hugged bounded axes and places one child within them.
 // Build one with Align or Center. Wrap in Hug, HugX or HugY to hug an axis.
 type AlignWidget struct {

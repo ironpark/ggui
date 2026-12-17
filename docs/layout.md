@@ -72,6 +72,7 @@ Widget mutation belongs on the UI goroutine; workers use `App.Post`.
 | --- | --- |
 | A line of children | `Row`, `Column` |
 | Share remaining space | `Flex`, `Expanded`, `Flexible`, `Spacer` |
+| Hug content, or fill under a hugging parent | `Hug`, `HugX`, `HugY`; `Fill`, `FillX`, `FillY` |
 | Give way when space runs out | `Shrinkable` |
 | Flow onto multiple lines | `Wrap` |
 | Equal-width columns | `Grid` |
@@ -134,8 +135,10 @@ fits := ggui.Map(room, func(s ggui.Size) int { return int(s.H / rowHeight) })
 `Flex(child, weight)` share whatever main-axis space the rigid children leave,
 `Spacer()` is an empty `Expanded`, and `.Justify(...)` distributes slack
 (`JustifyCenter`, `JustifyEnd`, `SpaceBetween`, `SpaceAround`, `SpaceEvenly`).
-Any of those makes the widget fill its main axis. `Flexible(child)` is an
-`Expanded` that takes no more of its share than its child needs.
+Any of those makes the widget fill its main axis, unless its parent asks it
+to hug that axis (see [Hugging and filling](#hugging-and-filling)).
+`Flexible(child)` is an `Expanded` that takes no more of its
+share than its child needs.
 `Shrinkable(child)` is the other way round, CSS's `flex: 0 1 auto`: the
 child has the size it asks for, the rigid children on either side keep
 theirs, and it is the one made smaller when the row runs out, several of
@@ -201,6 +204,36 @@ widget.Row(widget.Text("Title"), widget.Spacer(), widget.Text("3 items")) // cen
 widget.Column(widget.Text("a"), widget.Text("b")).Stretch() // Align(widget.AlignStretch)
 ```
 
+### Hugging and filling
+
+A parent can ask a child to hug an axis, to be as small as its content there,
+as CSS's `fit-content` is. A Row or Column asked to hug its main axis measures
+`Expanded`, `Flex` and `Spacer` children at their own size and ignores
+`.Justify(...)`: it fills nothing. These parents ask for hugging:
+
+- `Flexible`, along the flow's main axis;
+- `Row` and `Column`, along their axis, for every child not in `Expanded`,
+  `Flex` or `Flexible`: a Row placed directly in another Row hugs its width;
+- `Hug` (both axes), `HugX` and `HugY`;
+- `Popup` on both axes, and `ui.Popover`, `ui.Menu` and the rest built on it.
+
+So a row that ends in a button closes up around its text inside a `Flexible`
+cell, and the button sits right after the text, not at the cell's end:
+
+```go
+value := widget.Row(widget.Expanded(text), copyButton)
+widget.Row(name, widget.Flexible(value))               // button right after the text
+widget.Row(name, widget.Expanded(value))               // button at the end of the row
+widget.Row(name, widget.Flexible(widget.FillX(value))) // the same, as a Flexible
+```
+
+Where the outer Row or Column is your own, use `Expanded` rather than
+`Flexible` to make the cell fill. Where the hugging parent is not yours, as a
+popup's is, or the cell must stay `Flexible`, wrap the child in `widget.Fill`,
+`FillX` or `FillY`: it clears hugging on both axes, or on one, for its child,
+which then takes the room it is offered there. `Fill` and `Hug` pass a child's
+flex role through, so `FillX(widget.Flexible(value))` works as well.
+
 ### Changing arrangement by width
 
 `Responsive(breakpoint, wide, narrow)` lays out `wide` while it has at least
@@ -245,8 +278,13 @@ anchor is at least as wide as the anchor until `.MatchAnchorWidth(false)`, as a
 date picker's calendar under a wide field keeps its own width. A nonmodal popup
 moves focus into its content as it opens; `.FocusOnOpen(false)` leaves it in
 the editor that opened it, as a combobox's list does. `ui.Select` and `ui.Menu`
-are built on it. `ui.Tooltip` and `ui.HoverCard` paint through the same
-`Canvas.Overlay` without a scrim, so their anchors keep every event.
+are built on it. The popup hugs its content on both axes, so a `Spacer` or an
+`Expanded` in it fills nothing until the content is wrapped in `widget.FillX`
+or `Fill` (see [Hugging and filling](#hugging-and-filling)), best inside a
+width cap such as `widget.Box(widget.FillX(row)).MaxWidth(320)`, since the
+room it is offered is the window's. `ui.Tooltip` and `ui.HoverCard` paint
+through the same `Canvas.Overlay` without a scrim, so their anchors keep every
+event.
 
 ## Images
 

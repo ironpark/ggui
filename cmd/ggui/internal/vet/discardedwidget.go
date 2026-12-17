@@ -88,7 +88,7 @@ var widgetConstructors = map[string]bool{
 	"Expanded": true, "Flexible": true, "Flex": true, "Shrinkable": true, "Spacer": true,
 	"Image": true, "SVG": true, "Lines": true, "TextInput": true,
 	"Each": true, "EachKeyed": true, "VirtualList": true,
-	"Hug": true, "HugX": true, "HugY": true, "If": true, "Measured": true,
+	"Hug": true, "HugX": true, "HugY": true, "Fill": true, "FillX": true, "FillY": true, "If": true, "Measured": true,
 }
 
 var uiConstructors = map[string]bool{
