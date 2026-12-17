@@ -273,7 +273,10 @@ Shortcuts are chords: `app.Shortcut("cmd+s", save)` runs before the
 focused widget and takes the key from it, as every chord with a modifier
 does. A bare key such as `"space"` reaches the focused widget first and runs
 the shortcut only when the widget did not consume it, so Space on a focused
-button presses the button and a text field keeps every key but Escape;
+button presses the button and a text field keeps every key but Escape
+and F1 to F24, so an `"f3"` shortcut can find the next match while a
+search field has the focus (unless the field's `OnKey` takes the key, or
+an input method is composing);
 `.Exclusive()` on the handle makes a bare key run first too. A widget says
 what it consumes through `KeyConsumer`; `Interactive` claims Space and
 Enter and the controls with more keys claim those. A focused widget that

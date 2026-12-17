@@ -314,8 +314,8 @@ func (l *frameLoop) OnKey(fn func(KeyEvent) bool) Cleanup {
 // ParseChord for the names. A chord with a modifier runs before the
 // focused widget and takes the key from it. A bare key reaches the focused
 // widget first, and the shortcut runs only when the widget did not consume
-// it (a text field consumes every key but Escape), unless the handle is
-// made Exclusive. It panics on a chord ParseChord rejects.
+// it (a text field consumes every key but Escape and F1 to F24), unless
+// the handle is made Exclusive. It panics on a chord ParseChord rejects.
 //
 //	win.Shortcut("cmd+s", save)
 //	win.Shortcut("space", func() { ggui.RunAction(ggui.AddBy(count, 1)) })

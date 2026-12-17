@@ -58,8 +58,8 @@ func TestWithinCallsItsCallbacks(t *testing.T) {
 }
 
 // Typing in a field inside a Within reaches the field alone: the letters
-// are consumed by it. Escape, which it leaves, and a chord with ⌘ it does
-// not claim, are offered.
+// are consumed by it. Escape and F3, which it leaves, and a chord with ⌘
+// it does not claim, are offered.
 func TestTypingInAFieldDoesNotReachKeysWithin(t *testing.T) {
 	t.Parallel()
 	text := ggui.State("")
@@ -77,12 +77,13 @@ func TestTypingInAFieldDoesNotReachKeysWithin(t *testing.T) {
 		t.Fatalf("typed %q, offered %v; want the letters in the field alone", reactive.Get(text), heard)
 	}
 	p.Key("escape")
+	p.Key("f3")
 	p.Key("cmd+k")
-	if !slices.Equal(heard, []string{"Escape", "K"}) {
-		t.Fatalf("offered %v, want Escape and ⌘K", heard)
+	if !slices.Equal(heard, []string{"Escape", "F3", "K"}) {
+		t.Fatalf("offered %v, want Escape, F3 and ⌘K", heard)
 	}
 	p.Key("cmd+a") // the field's own select-all, which it claims
-	if len(heard) != 2 {
+	if len(heard) != 3 {
 		t.Fatalf("offered %v: a chord the field claims was offered", heard)
 	}
 }
