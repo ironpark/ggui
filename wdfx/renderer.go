@@ -100,6 +100,7 @@ func (g *gfx) NewSurface(t renderer.Target, transparent bool) (renderer.Surface,
 		s.setOpaque = hs.SetOpaque
 		s.syncNextPresent = hs.SyncNextPresent
 	}
+	registerDCompSurface(t, s)
 	return s, nil
 }
 
@@ -134,12 +135,14 @@ type surface struct {
 	supportsUnderlay bool
 	setOpaque        func(bool)
 	syncNextPresent  func(func()) bool
+	dcompHWND        uintptr
+	dcompHost        any
 }
 
 func (s *surface) SetState(state renderer.WindowState) { s.hs.SetWindowState(host.WindowState(state)) }
 func (s *surface) DrawableSize() (int, int, bool)      { return s.hs.FramebufferSize() }
-func (s *surface) Release()                            { s.hs.Dispose() }
-func (s *surface) ReleaseSync() error                  { return s.hs.DisposeSync() }
+func (s *surface) Release()                            { s.unregisterDComp(); s.hs.Dispose() }
+func (s *surface) ReleaseSync() error                  { s.unregisterDComp(); return s.hs.DisposeSync() }
 
 func (g *gfx) BeginFrame() (renderer.Frame, error) {
 	hf, err := host.BeginFrame()
