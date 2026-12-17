@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 	"slices"
 	"strings"
@@ -437,5 +438,176 @@ func TestAnSVGScrolledHalfOutOfAFadingListPlaysInTheCompositor(t *testing.T) {
 	}
 	if clip := layers[0].Clip; clip.Min.Y != 0 || layers[0].Frame.Min.Y >= 0 {
 		t.Fatalf("the SVG at %v clipped to %v, want it half above the list and cut at its top", layers[0].Frame, clip)
+	}
+}
+
+// Issue #52: an animated SVG inside a FadeEdges scrollable list covered by an
+// overlay must not rebuild its compositor offload on every paint while covered,
+// must resume seamlessly when coverage clears with a continuous playhead, and
+// must still invalidate and rebuild when its geometry changes.
+func TestAnSVGCoveredInAFadingListDoesNotRebuildOffloadAndResumesContinuously(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	start := now
+	defer ggui.SetClock(func() time.Time { return now })()
+	doc, err := ParseSVG([]byte(svgOffloadDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	covered := ggui.State(true)
+	svgSize := ggui.State(60.0)
+	var svgA, svgB *SVGWidget
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			sz := reactive.Get(svgSize)
+			svgA = SVG(doc).Key("avatar-a").Size(sz, sz)
+			svgB = SVG(doc).Key("avatar-b").Size(sz, sz)
+			rows := []ggui.Widget{svgA, svgB}
+			for range 12 {
+				rows = append(rows, EmptyBox().Height(40))
+			}
+			base := FadeEdges(Scroll(Column(rows...)), 0, 0, 56, 0)
+			if reactive.Get(covered) {
+				return Stack(base).Over(EmptyBox().Size(200, 400).Fill(color.NRGBA{R: 10, G: 10, B: 20, A: 120}))
+			}
+			return base
+		})
+	}, ggui.Sz(200, 400))
+	defer p.Close()
+
+	var layers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+
+	p.Step(0)
+	// Step 60 frames (~1s) while the covering overlay persists.
+	for range 60 {
+		now = now.Add(16 * time.Millisecond)
+		fr := p.Step(16 * time.Millisecond)
+		if !fr.Next && fr.Wake.IsZero() {
+			t.Fatal("covered SVG stopped requesting fallback frames")
+		}
+		if len(layers) != 0 {
+			t.Fatalf("covered SVGs published %d compositor layers, want 0", len(layers))
+		}
+	}
+	if svgA.slot.offloadBuilds != 1 || svgB.slot.offloadBuilds != 1 {
+		t.Fatalf("buildOffload ran %d and %d times across 60 covered frames, want 1 each", svgA.slot.offloadBuilds, svgB.slot.offloadBuilds)
+	}
+
+	// Clear coverage: frame 1 observes no cover and drops coveredLoops;
+	// frame 2 resumes compositor offload without rebuilding.
+	reactive.Set(covered, false)
+	now = now.Add(16 * time.Millisecond)
+	p.Step(16 * time.Millisecond)
+	now = now.Add(16 * time.Millisecond)
+	fr := p.Step(16 * time.Millisecond)
+	if len(layers) == 0 {
+		t.Fatal("SVGs did not resume compositor offload after coverage cleared")
+	}
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("resumed offloaded SVGs asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+	if svgA.slot.offloadBuilds != 1 || svgB.slot.offloadBuilds != 1 {
+		t.Fatalf("resuming offload rebuilt layers: builds=%d, %d; want 1 each", svgA.slot.offloadBuilds, svgB.slot.offloadBuilds)
+	}
+
+	// Verify continuous playhead: the first SVG's re-anchored layers at `now`
+	// match doc.Draw at the elapsed document time.
+	var firstGroup []ggui.MotionLayer
+	firstGroup = append(firstGroup, layers[0])
+	for _, l := range layers[1:] {
+		if l.Parent == 0 {
+			break
+		}
+		firstGroup = append(firstGroup, l)
+	}
+	var trackBegin time.Time
+	for _, l := range firstGroup {
+		for _, tr := range l.Tracks {
+			if tr.Duration > 0 && !tr.Begin.IsZero() {
+				trackBegin = tr.Begin
+				break
+			}
+		}
+		if !trackBegin.IsZero() {
+			break
+		}
+	}
+	if trackBegin.IsZero() {
+		t.Fatal("resumed offload layers have no timed track")
+	}
+	elapsed := now.Sub(start)
+	// Playhead advances in 16ms frame quanta; allow up to one frame step.
+	wantAt := now.Sub(trackBegin)
+	if d := elapsed - wantAt; d < -32*time.Millisecond || d > 64*time.Millisecond {
+		t.Fatalf("re-anchored playhead at %v, want near elapsed %v", wantAt, elapsed)
+	}
+	root := firstGroup[0]
+	wantImg := image.NewRGBA(image.Rect(0, 0, root.Frame.Dx(), root.Frame.Dy()))
+	k := float64(root.Frame.Dx()) / 120
+	if err := doc.Draw(wantImg, svgx.NewMatrix(k, 0, 0, k, 10*k, 10*k), &svgx.DrawOptions{Time: wantAt}); err != nil {
+		t.Fatal(err)
+	}
+	gotImg := compose(firstGroup, wantAt)
+	if f := offPixels(gotImg, wantImg, 40); f > 0.005 {
+		t.Errorf("resumed compositor frame differs by %.2f%% pixels from SVG at %v", 100*f, wantAt)
+	}
+
+	// Changing geometry must invalidate the cached offload and rebuild once.
+	reactive.Set(svgSize, 80.0)
+	now = now.Add(16 * time.Millisecond)
+	p.Step(16 * time.Millisecond)
+	if svgA.slot.offloadBuilds != 2 || svgB.slot.offloadBuilds != 2 {
+		t.Fatalf("after size change, buildOffload counts = %d, %d; want 2 each", svgA.slot.offloadBuilds, svgB.slot.offloadBuilds)
+	}
+	if got := layers[0].Frame.Size(); got != image.Pt(80, 80) {
+		t.Fatalf("resized root layer frame size = %v, want 80x80", got)
+	}
+}
+
+// Issue #52: when a FadeEdges layer cannot offload an SVG in its fade band
+// (e.g. a 4-sided fade or a compositor without ClipFade), CanOffload refuses
+// before buildOffload samples or rasterizes anything.
+func TestAnSVGRefusedByFadeEligibilityDoesNotSampleBeforeRefusal(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+	doc, err := ParseSVG([]byte(svgOffloadDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var svg *SVGWidget
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		svg = SVG(doc).Key("faded").Size(40, 40)
+		return FadeEdges(Align(svg).At(0, 0), 24, 0, 24, 0)
+	}, ggui.Sz(200, 200))
+	defer p.Close()
+
+	var layers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+	// Without ClipFade, an SVG inside the top 24px fade band cannot offload.
+	p.SetMotionCaps(ggui.MotionCaps{Tracks: true, Frames: true, ClipFade: false})
+
+	p.Step(0)
+	for range 30 {
+		now = now.Add(16 * time.Millisecond)
+		p.Step(16 * time.Millisecond)
+	}
+	if len(layers) != 0 {
+		t.Fatalf("fade-refused SVG published %d layers, want 0", len(layers))
+	}
+	if svg.slot.offloadBuilds != 0 {
+		t.Fatalf("fade-refused SVG called buildOffload %d times, want 0", svg.slot.offloadBuilds)
+	}
+
+	// Enabling ClipFade lets the same SVG offload with a single build.
+	p.SetMotionCaps(ggui.MotionCaps{Tracks: true, Frames: true, ClipFade: true})
+	now = now.Add(16 * time.Millisecond)
+	fr := p.Step(16 * time.Millisecond)
+	if len(layers) == 0 || fr.Next {
+		t.Fatalf("with ClipFade enabled: layers=%d Next=%v, want offloaded idle", len(layers), fr.Next)
+	}
+	if svg.slot.offloadBuilds != 1 {
+		t.Fatalf("after ClipFade enabled, buildOffload ran %d times, want 1", svg.slot.offloadBuilds)
 	}
 }

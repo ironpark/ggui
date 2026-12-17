@@ -29,15 +29,44 @@ const svgMaxSamples = 1200
 
 // svgOffload is an SVG handed to the compositor, or found not to be.
 type svgOffload struct {
-	key   svgOffloadKey
-	spec  ggui.OffloadSpec
-	begin time.Time     // when the layers' loops start, at document time t0
-	t0    time.Duration // the document time the layers were built at
-	end   time.Time     // when the last finite motion ends; zero if none does
+	key    svgOffloadKey
+	spec   ggui.OffloadSpec
+	begin  time.Time     // when the layers' loops start, at document time t0
+	t0     time.Duration // the document time the layers were built at
+	end    time.Time     // when the last finite motion ends; zero if none does
+	active bool          // whether the compositor currently has these layers
 	// failed is set when the SVG at key cannot be offloaded; until retry,
 	// when a loop not yet reached may start, it is not tried again.
 	failed bool
 	retry  time.Time
+}
+
+// canReanchor reports whether o's built loops can be resumed at document time
+// t without re-sampling or re-rasterizing: pure looping (no pending finite
+// ends) and at or after the document time o was built from.
+func (o *svgOffload) canReanchor(t time.Duration) bool {
+	return o != nil && !o.failed && o.end.IsZero() && t >= o.t0
+}
+
+// reanchor shifts o's loop tracks so document time t lands at wall time now,
+// cloning each layer's small track slice so previously presented layers remain
+// immutable.
+func (o *svgOffload) reanchor(t time.Duration, now time.Time) {
+	begin := now.Add(-(t - o.t0))
+	o.begin = begin
+	for i := range o.spec.Layers {
+		l := &o.spec.Layers[i]
+		if len(l.Tracks) == 0 {
+			continue
+		}
+		tracks := slices.Clone(l.Tracks)
+		for j := range tracks {
+			if tracks[j].Duration > 0 {
+				tracks[j].Begin = begin
+			}
+		}
+		l.Tracks = tracks
+	}
 }
 
 // svgOffloadKey is what the layers depend on: they are built again when
@@ -86,8 +115,22 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 		w.leaveOffload(ph, now)
 		return false
 	}
-	if off == nil || off.key != key || (off.failed && !off.retry.IsZero() && !now.Before(off.retry)) {
+	if off != nil && off.key != key {
 		w.leaveOffload(ph, now)
+		w.slot.offload = nil
+		off = nil
+	}
+	if off != nil && off.failed && (off.retry.IsZero() || now.Before(off.retry)) {
+		return false
+	}
+	if w.slot.offloadID == 0 {
+		w.slot.offloadID = ggui.NextNativeLoopID()
+	}
+	if !dst.CanOffload(r, w.slot.offloadID) {
+		w.leaveOffload(ph, now)
+		return false
+	}
+	if off == nil || off.failed {
 		// Bring the playhead to now, as a frame would, without asking
 		// for the next.
 		if !ph.anchor.IsZero() && now.After(ph.anchor) {
@@ -99,15 +142,37 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 		if !ph.playing {
 			return false
 		}
-		off = w.buildOffload(key, ph.evalTime(tl), frame, now, key.flip)
+		off = w.buildOffload(w.slot.offloadID, key, ph.evalTime(tl), frame, now, key.flip)
 		w.slot.offload = off
-	}
-	if off.failed || !dst.Offload(r, off.spec) {
-		if !off.failed {
-			w.leaveOffload(ph, now)
+		if off.failed {
+			return false
 		}
+	} else if !off.active {
+		if !ph.anchor.IsZero() && now.After(ph.anchor) {
+			if ph.advance(now.Sub(ph.anchor), tl, w.loop, w.alternate) {
+				ph.markDone()
+			}
+		}
+		ph.anchor = time.Time{}
+		if !ph.playing {
+			return false
+		}
+		curT := ph.evalTime(tl)
+		if off.canReanchor(curT) {
+			off.reanchor(curT, now)
+		} else {
+			off = w.buildOffload(w.slot.offloadID, key, curT, frame, now, key.flip)
+			w.slot.offload = off
+			if off.failed {
+				return false
+			}
+		}
+	}
+	if !dst.Offload(r, off.spec) {
+		w.leaveOffload(ph, now)
 		return false
 	}
+	off.active = true
 	// Where the frames would have it now.
 	ph.pos = off.t0 + now.Sub(off.begin)
 	ph.anchor = time.Time{}
@@ -118,6 +183,7 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 			// Played through: a frame paints where it rests and tells
 			// OnDone.
 			w.leaveOffload(ph, now)
+			w.slot.offload = nil
 			return false
 		}
 	}
@@ -125,13 +191,14 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 }
 
 // leaveOffload hands the playhead back to frames from where the
-// compositor had it, if it had it.
+// compositor had it, if it had it, while keeping the built offload cached
+// for reuse if eligibility returns for the same key.
 func (w *SVGWidget) leaveOffload(ph *svgPlayhead, now time.Time) {
 	off := w.slot.offload
-	if off == nil || off.failed {
+	if off == nil || off.failed || !off.active {
 		return
 	}
-	w.slot.offload = nil
+	off.active = false
 	if ph.playing && ph.anchor.IsZero() {
 		ph.pos = off.t0 + now.Sub(off.begin)
 		ph.anchor = now
@@ -169,7 +236,8 @@ type svgLayerPlan struct {
 
 // buildOffload builds the compositor's layers for the SVG at key, from
 // document time t, which wall time now is.
-func (w *SVGWidget) buildOffload(key svgOffloadKey, t time.Duration, frame svgFrame, now time.Time, flip bool) *svgOffload {
+func (w *SVGWidget) buildOffload(id uint64, key svgOffloadKey, t time.Duration, frame svgFrame, now time.Time, flip bool) *svgOffload {
+	w.slot.offloadBuilds++
 	off := &svgOffload{key: key, t0: t, begin: now}
 	fail := func(retry time.Time) *svgOffload {
 		off.failed, off.retry = true, retry
@@ -189,7 +257,7 @@ func (w *SVGWidget) buildOffload(key svgOffloadKey, t time.Duration, frame svgFr
 	layers := m.Layers()
 	plans := make([]svgLayerPlan, len(layers))
 	root := ggui.NextNativeLoopID()
-	off.spec = ggui.OffloadSpec{ID: ggui.NextNativeLoopID()}
+	off.spec = ggui.OffloadSpec{ID: id}
 	out := []ggui.MotionLayer{{
 		ID:    root,
 		Frame: image.Rect(key.at.X, key.at.Y, key.at.X+key.w, key.at.Y+key.h),

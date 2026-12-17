@@ -133,6 +133,55 @@ func (c *Canvas) SupportsOffload() bool {
 	return false
 }
 
+// CanOffload reports whether Offload at r with id can be accepted by c in this
+// pass, before the caller spends work sampling animations or rasterizing
+// sprites. When id was covered on the previous pass, it records the refusal
+// and keeps watching r so offload resumes automatically once coverage clears.
+func (c *Canvas) CanOffload(r Rect, id uint64) bool {
+	if r.Empty() || id == 0 || !c.SupportsOffload() {
+		return false
+	}
+	f := c.fs()
+	vis := c.visibleWindowRect(r)
+	if vis.Empty() {
+		return false
+	}
+	ownerScope := len(f.scopes)
+	armed := ownerScope == 0
+	if f.coveredLoops[id] {
+		c.refuseOffload("covered")
+		f.loopWatches = append(f.loopWatches, loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: false})
+		return false
+	}
+	at := c.physical(r)
+	if at.Empty() {
+		return false
+	}
+	var clip image.Rectangle
+	if layoutClip, hasClip := c.enclosingLayoutClip(); hasClip {
+		if sz := f.logical; sz.W > 0 && sz.H > 0 {
+			layoutClip = layoutClip.Intersect(Rect{Size: sz})
+		}
+		clip = c.physical(layoutClip)
+		if clip.Empty() {
+			return false
+		}
+	}
+	shown := at
+	if !clip.Empty() {
+		shown = shown.Intersect(clip)
+	} else if sz := f.logical; sz.W > 0 && sz.H > 0 {
+		shown = shown.Intersect(c.physical(Rect{Size: sz}))
+	}
+	if !c.window && !shown.In(c.clear) {
+		if c.fade == nil || !f.offloadCaps.ClipFade || !c.fade.canApply(clip) {
+			c.refuseOffload("in a fade")
+			return false
+		}
+	}
+	return true
+}
+
 // refuseOffload counts motion painted by frames where the window could
 // have handed it over, for reason, by the widget that painted it: the
 // frame log and the inspector tell which motion keeps the GPU at work.
@@ -306,6 +355,30 @@ func (f *fadeClip) apply(layers []host.MotionLayer) bool {
 		if layers[i].Parent == 0 {
 			layers[i].Clip, layers[i].ClipFade = fits[i].clip, fits[i].fade
 		}
+	}
+	return true
+}
+
+// canApply reports whether f can apply its fade clip to a root layer clipped
+// to clip (empty for unclipped), without allocating layers.
+func (f *fadeClip) canApply(clip image.Rectangle) bool {
+	rc := f.rect
+	if !clip.Empty() {
+		rc = clip.Intersect(f.rect)
+	}
+	if rc.Empty() {
+		return false
+	}
+	start, end := f.rect.Min.Y, f.rect.Max.Y
+	from, to := rc.Min.Y, rc.Max.Y
+	if f.horizontal {
+		start, end, from, to = f.rect.Min.X, f.rect.Max.X, rc.Min.X, rc.Max.X
+	}
+	if _, ok := band(from-start, f.lead); !ok {
+		return false
+	}
+	if _, ok := band(end-to, f.trail); !ok {
+		return false
 	}
 	return true
 }

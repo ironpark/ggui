@@ -53,14 +53,16 @@ const (
 // lives here when no SVGController is attached; surface ALWAYS lives here so
 // multiple widgets sharing one SVGController render safely at different sizes.
 type svgSlotState struct {
-	doc        *svgx.Document
-	ph         *svgPlayhead
-	surface    *svgSurface
-	overrides  svgx.Overrides
-	nodesRev   uint64
-	firedEpoch uint64
-	offload    *svgOffload // the layers the compositor plays it by
-	lastRev    uint64      // nodesRev at the last paint
+	doc           *svgx.Document
+	ph            *svgPlayhead
+	surface       *svgSurface
+	overrides     svgx.Overrides
+	nodesRev      uint64
+	firedEpoch    uint64
+	offloadID     uint64      // stable compositor group and coverage-watch ID for this slot
+	offload       *svgOffload // the layers the compositor plays it by, cached across refusals
+	offloadBuilds int         // number of buildOffload calls on this slot (for tests)
+	lastRev       uint64      // nodesRev at the last paint
 }
 
 var svgSlot = ggui.NewSlot[*svgSlotState]("svg state")
@@ -420,6 +422,9 @@ func (w *SVGWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// rasterization, while keeping the retained slot alive.
 	frameNow := ggui.FrameTime()
 	if dst != nil && dst.Visible(r).Empty() {
+		if dst.TakesInput() {
+			w.leaveOffload(ph, frameNow)
+		}
 		ph.markOffscreen(frameNow)
 		return
 	}
