@@ -12,11 +12,13 @@ import (
 
 // paintedWebSlot is recorded during a paint pass for each painted WebView widget.
 type paintedWebSlot struct {
-	ctrl      *WebViewController
-	rect      Rect
-	hitStart  int
-	hitEnd    int
-	occluders []image.Rectangle
+	ctrl        *WebViewController
+	bounds      Rect // full unclipped viewport in logical window coords
+	clip        Rect // visible clipped rect in logical window coords
+	hitStart    int
+	hitEnd      int
+	holePunched bool
+	occluders   []image.Rectangle
 }
 
 // underlaySink bridges ggui's webHost reconciliation to either a live ggwd/wdfx
@@ -32,13 +34,16 @@ type underlaySink struct {
 type mountedWebSlot struct {
 	ctrl    *WebViewController
 	view    webview.View
+	gen     uint64
 	mode    webview.RenderMode
 	bounds  image.Rectangle
+	clip    image.Rectangle
 	scale   float64
 	visible bool
 }
 
 // webHost manages native WebView slots leased by a single Window.
+// All fields except shortcuts and appliedSyncGen are confined to the Window's UI thread.
 type webHost struct {
 	driver          webview.Driver // nil -> webview.DefaultDriver()
 	sink            underlaySink
@@ -47,7 +52,9 @@ type webHost struct {
 	lastOpaque      bool
 	opaqueInit      bool
 	lastPassThrough []image.Rectangle
-	pointerInHole   bool
+	needsSync       bool
+	wantSyncGen     uint64
+	appliedSyncGen  atomic.Uint64
 	shortcuts       atomic.Pointer[ShortcutSnapshot]
 }
 
@@ -63,16 +70,30 @@ func (h *webHost) renderMode() webview.RenderMode {
 	if d == nil || !d.Available() {
 		return webview.RenderNone
 	}
-	return d.RenderMode()
+	mode := d.RenderMode()
+	if mode == webview.RenderUnderlay && !h.sink.supportsUnderlay {
+		return webview.RenderNone
+	}
+	return mode
 }
 
 func (h *webHost) activeOrPrevious() bool {
-	return len(h.mounted) > 0 || h.hadSlots
+	return len(h.mounted) > 0 || h.hadSlots || h.needsSync || h.appliedSyncGen.Load() < h.wantSyncGen
 }
 
-func (h *webHost) forgetController(ctrl *WebViewController) {
+func (h *webHost) pendingResync() bool {
+	return h.needsSync || h.appliedSyncGen.Load() < h.wantSyncGen
+}
+
+// forgetAndInvalidate removes ctrl from this window's mounted map (UI thread only)
+// and marks the window as needing a full web-slot sync on the next frame so a
+// suspended/closed/reparented slot never leaves a stale transparent hole behind.
+func (h *webHost) forgetAndInvalidate(ctrl *WebViewController) {
 	if h.mounted != nil {
-		delete(h.mounted, ctrl)
+		if _, ok := h.mounted[ctrl]; ok {
+			delete(h.mounted, ctrl)
+			h.needsSync = true
+		}
 	}
 }
 
@@ -84,7 +105,7 @@ func (h *webHost) shortcutSnapshot() *ShortcutSnapshot {
 }
 
 // detachAll hides all leased native WebViews and releases their leases WITHOUT
-// calling ctrl.Close(). Called on window close and hide.
+// calling ctrl.Close(). Called on window close and hide (UI thread only).
 func (h *webHost) detachAll(w *Window, sink underlaySink) {
 	if len(h.mounted) > 0 {
 		ctrls := make([]*WebViewController, 0, len(h.mounted))
@@ -97,18 +118,23 @@ func (h *webHost) detachAll(w *Window, sink underlaySink) {
 		}
 	}
 	h.hadSlots = false
-	h.pointerInHole = false
+	h.needsSync = true
 	if len(h.lastPassThrough) > 0 {
 		h.lastPassThrough = nil
 		if sink.setPassThrough != nil {
 			sink.setPassThrough(nil)
 		}
 	}
-	if h.opaqueInit && !h.lastOpaque {
-		h.lastOpaque = true
-		if sink.setOpaque != nil {
+	if sink.setOpaque != nil {
+		if !h.opaqueInit || !h.lastOpaque {
+			h.opaqueInit = true
+			h.lastOpaque = true
 			sink.setOpaque(true)
 		}
+	} else {
+		// Could not apply opacity while hidden/closing; invalidate cache so the
+		// next frame after Show() restores opaque=true if no slots are mounted.
+		h.opaqueInit = false
 	}
 }
 
@@ -144,13 +170,13 @@ func (w *Window) webHostTarget(scale float64) webview.HostTarget {
 }
 
 // onWebViewFocused synchronizes ggui focus and IME state when a native WebView
-// gains OS focus (for example from a user click inside the hole).
+// gains OS focus (for example from a user click inside the hole). UI thread only.
 func (w *Window) onWebViewFocused(ctrl *WebViewController) {
 	// Cancel any active ggui text-input / IME session and clear held modifiers
 	// so keys never stick across the ggui -> WebView focus boundary.
 	w.input.ime.disable()
 	w.keyboard.Reset()
-	if ctrl != nil && ctrl.keyProxy != nil && !ctrl.keyProxy.inFlight {
+	if ctrl != nil && ctrl.keyProxy != nil && !ctrl.keyProxy.inFlight.Load() {
 		w.input.pendingFocus = ctrl.keyProxy
 		w.input.applyPendingFocus()
 	}
@@ -162,26 +188,73 @@ func (w *Window) ShortcutSnapshot() *ShortcutSnapshot {
 	return w.web.shortcutSnapshot()
 }
 
+// attachPendingUnderlaySlots attaches any newly painted RenderUnderlay slots
+// before the frame is published so drawWhole can immediately retry paint ONCE
+// and punch holes in exact Z-order with zero blank or placeholder frames (and
+// still fall back to the opaque placeholder if Create fails).
+func (w *Window) attachPendingUnderlaySlots(fs *frameState, scale float64) bool {
+	if len(fs.webSlots) == 0 || !w.web.sink.supportsUnderlay {
+		return false
+	}
+	if w.web.renderMode() != webview.RenderUnderlay {
+		return false
+	}
+	drv := w.web.activeDriver()
+	if drv == nil {
+		return false
+	}
+	target := w.webHostTarget(scale)
+	attached := false
+	for i := range fs.webSlots {
+		sl := &fs.webSlots[i]
+		if sl.holePunched || sl.ctrl == nil || sl.ctrl.Closed() {
+			continue
+		}
+		mode, view, _, _, ok := sl.ctrl.attach(w, drv, target)
+		if ok && view != nil && mode == webview.RenderUnderlay {
+			attached = true
+		}
+	}
+	return attached
+}
+
 // reconcileWebViews synchronizes mounted native WebViews, pass-through hit rects,
 // surface opacity, and synchronized main-thread presents after a whole paint pass.
+// All map and reactive state updates stay on the UI thread; the hook handed to
+// SyncNextPresent performs ONLY idempotent, generation-guarded native calls.
 func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlaySink) {
 	// Always publish the latest immutable shortcut snapshot.
 	w.web.shortcuts.Store(buildShortcutSnapshot(&w.input))
 
 	slots := fs.webSlots
-	if len(slots) == 0 && len(w.web.mounted) == 0 && !w.web.hadSlots {
+	if len(slots) == 0 && len(w.web.mounted) == 0 && !w.web.hadSlots && !w.web.pendingResync() {
 		return
 	}
 
 	drv := w.web.activeDriver()
+	effectiveMode := w.web.renderMode()
 	target := w.webHostTarget(scale)
 	seen := make(map[*WebViewController]bool, len(slots))
+
+	type showCmd struct {
+		ctrl   *WebViewController
+		view   webview.View
+		gen    uint64
+		bounds image.Rectangle
+		clip   image.Rectangle
+		scale  float64
+	}
+	type hideCmd struct {
+		ctrl *WebViewController
+		view webview.View
+	}
 
 	var (
 		passThrough    []image.Rectangle
 		underlayActive bool
-		pendingOps     []func()
-		stateChanged   bool
+		shows          []showCmd
+		hides          []hideCmd
+		stateChanged   = w.web.pendingResync()
 	)
 
 	if w.web.mounted == nil && len(slots) > 0 {
@@ -191,79 +264,85 @@ func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlayS
 	for i := range slots {
 		sl := &slots[i]
 		ctrl := sl.ctrl
-		if ctrl == nil || ctrl.Closed() || ctrl.Suspended() {
+		if ctrl == nil || ctrl.Closed() || effectiveMode == webview.RenderNone {
 			continue
 		}
 		seen[ctrl] = true
 
-		// Also subtract any hit regions registered AFTER this slot (e.g. popovers,
-		// modals, dropdowns, menus — even transparent click-away backdrops).
-		slotRect := rectToImageRect(sl.rect)
+		// Subtract any hit regions registered AFTER this slot (popovers, modals,
+		// dropdowns, menus — including transparent click-away backdrops).
+		fullBounds := rectToImageRect(sl.bounds)
+		clipRect := rectToImageRect(sl.clip)
 		occs := sl.occluders
 		for hi := sl.hitEnd; hi < len(fs.hits); hi++ {
 			hr := rectToImageRect(fs.hits[hi].rect)
-			if !hr.Empty() && hr.Overlaps(slotRect) {
+			if !hr.Empty() && hr.Overlaps(clipRect) {
 				occs = append(occs, hr)
 			}
 		}
 
-		mode, view, ok := ctrl.attach(w, drv, target)
+		// Note: suspended controllers ARE attached here so remounting a suspended
+		// tab automatically resumes it from its saved URL.
+		mode, view, gen, _, ok := ctrl.attach(w, drv, target)
 		if !ok || view == nil {
+			continue
+		}
+		if mode == webview.RenderUnderlay && (!sink.supportsUnderlay || !sl.holePunched) {
 			continue
 		}
 
 		prev := w.web.mounted[ctrl]
 		if prev == nil {
-			prev = &mountedWebSlot{ctrl: ctrl, view: view, mode: mode}
+			prev = &mountedWebSlot{ctrl: ctrl, view: view, gen: gen, mode: mode}
 			w.web.mounted[ctrl] = prev
 			stateChanged = true
 		}
 
 		if mode == webview.RenderUnderlay {
 			underlayActive = true
-			ptRects := subtractRects(slotRect, occs)
+			ptRects := subtractRects(clipRect, occs)
 			passThrough = append(passThrough, ptRects...)
 		}
 
-		needBounds := prev.view != view || prev.bounds != slotRect || prev.scale != scale
-		needVisible := prev.view != view || !prev.visible
-		if needBounds || needVisible {
+		if prev.view != view || prev.gen != gen || prev.bounds != fullBounds || prev.clip != clipRect || prev.scale != scale || !prev.visible {
 			stateChanged = true
-			v := view
-			b := slotRect
-			sc := scale
 			prev.view = view
+			prev.gen = gen
 			prev.mode = mode
-			prev.bounds = slotRect
+			prev.bounds = fullBounds
+			prev.clip = clipRect
 			prev.scale = scale
 			prev.visible = true
-			pendingOps = append(pendingOps, func() {
-				if needBounds {
-					v.SetBounds(b, sc)
-				}
-				if needVisible {
-					v.SetVisible(true)
-				}
-			})
 		}
+
+		// Always capture the full desired state for idempotent main-thread application.
+		shows = append(shows, showCmd{
+			ctrl:   ctrl,
+			view:   view,
+			gen:    gen,
+			bounds: fullBounds,
+			clip:   clipRect,
+			scale:  scale,
+		})
 	}
 
-	// Detach & hide any previously mounted controller that was NOT painted this
-	// frame (for example scrolled out of view or switched to another tab).
+	// Release leases synchronously on the UI thread for any previously mounted
+	// controller NOT painted this frame (scroll-out, tab switch, or unavailable).
 	for ctrl, prev := range w.web.mounted {
 		if seen[ctrl] {
 			continue
 		}
 		delete(w.web.mounted, ctrl)
 		stateChanged = true
-		c := ctrl
-		v := prev.view
-		pendingOps = append(pendingOps, func() {
-			if v != nil {
-				v.SetVisible(false)
-			}
-			c.detachFrom(w)
-		})
+		// Release lease & reactive focus on UI thread now; pass ONLY the guarded
+		// native hide call to the main-thread present hook.
+		v := ctrl.detachLease(w)
+		if v == nil {
+			v = prev.view
+		}
+		if v != nil {
+			hides = append(hides, hideCmd{ctrl: ctrl, view: v})
+		}
 	}
 
 	w.web.hadSlots = len(w.web.mounted) > 0
@@ -280,33 +359,48 @@ func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlayS
 		}
 	}
 
-	// Apply native geometry/visibility mutations atomically inside the next
-	// presentation transaction when supported, or directly otherwise.
-	if len(pendingOps) > 0 || stateChanged {
-		apply := func() {
-			for _, op := range pendingOps {
-				op()
-			}
-		}
-		if len(pendingOps) > 0 {
-			if sink.syncNextPresent == nil || !sink.syncNextPresent(apply) {
-				apply()
-			}
-		} else if sink.syncNextPresent != nil {
-			// Opacity toggled with no pending child ops: still sync present.
-			_ = sink.syncNextPresent(func() {})
-		}
-	}
-
-	// Publish pass-through rects only when they actually changed.
-	if !slices.Equal(w.web.lastPassThrough, passThrough) {
+	passThroughChanged := !slices.Equal(w.web.lastPassThrough, passThrough)
+	if passThroughChanged {
+		stateChanged = true
 		if len(passThrough) == 0 {
 			w.web.lastPassThrough = nil
 		} else {
 			w.web.lastPassThrough = append(w.web.lastPassThrough[:0], passThrough...)
 		}
-		if sink.setPassThrough != nil {
-			sink.setPassThrough(w.web.lastPassThrough)
+	}
+
+	if stateChanged {
+		w.web.needsSync = false
+		w.web.wantSyncGen++
+		syncGen := w.web.wantSyncGen
+
+		// Immutable snapshot of pass-through rects so the main-thread present
+		// hook commits hit-testing in lockstep with the newly presented pixels.
+		var ptSnapshot []image.Rectangle
+		if len(w.web.lastPassThrough) > 0 {
+			ptSnapshot = make([]image.Rectangle, len(w.web.lastPassThrough))
+			copy(ptSnapshot, w.web.lastPassThrough)
+		}
+		setPT := sink.setPassThrough
+		syncPT := passThroughChanged || w.web.appliedSyncGen.Load() < syncGen-1
+
+		// Pure native, idempotent, generation-guarded hook: NO reactive.Set, NO
+		// mounted-map writes, NO detachFrom.
+		apply := func() {
+			for _, h := range hides {
+				h.ctrl.applyNativeHide(h.view)
+			}
+			for _, s := range shows {
+				s.ctrl.applyNativeShow(s.gen, s.view, s.bounds, s.clip, s.scale)
+			}
+			if syncPT && setPT != nil {
+				setPT(ptSnapshot)
+			}
+			w.web.appliedSyncGen.Store(syncGen)
+		}
+
+		if sink.syncNextPresent == nil || !sink.syncNextPresent(apply) {
+			apply()
 		}
 	}
 }

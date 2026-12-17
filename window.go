@@ -317,6 +317,11 @@ func (w *Window) handle(ev ggwd.Event) error {
 		w.markDirty(dirtyEvent)
 	case ggwd.MouseMoveEvent:
 		w.onMouseMoveEvent(ev)
+	case ggwd.MouseEnterEvent:
+		if !ev.Entered {
+			w.pos = Pt(-1e6, -1e6)
+			w.wakeFrame()
+		}
 	case ggwd.MouseButtonEvent:
 		w.onMouseButtonEvent(ev)
 	case ggwd.ScrollEvent:

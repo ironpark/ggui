@@ -44,9 +44,12 @@ type WindowProbe struct {
 	frames     int         // run so far
 	last       WindowFrame // what the last frame did, for Idle
 
-	webOpaque       bool
-	webPassThrough  []image.Rectangle
-	webSyncPresents int
+	webOpaque           bool
+	webPassThrough      []image.Rectangle
+	webSyncPresents     int
+	webSupportsUnderlay *bool
+	webDeferPresents    bool
+	webPendingPresents  []func()
 }
 
 // FramePaint is how a window painted a frame.
@@ -140,6 +143,34 @@ func (p *WindowProbe) SetWebViewDriver(d webview.Driver) {
 	p.w.web.driver = d
 }
 
+// SetSupportsUnderlay overrides whether the probe surface reports underlay support
+// (nil defaults to true when the injected driver uses RenderUnderlay).
+func (p *WindowProbe) SetSupportsUnderlay(supported bool) {
+	p.webSupportsUnderlay = &supported
+}
+
+// SetDeferredWebPresents switches the probe between inline present hook execution
+// (false, default) and queued execution (true) so tests can delay, reorder, or
+// drop present hooks across multiple windows.
+func (p *WindowProbe) SetDeferredWebPresents(deferPresents bool) {
+	p.webDeferPresents = deferPresents
+}
+
+// FlushWebPresents runs all queued deferred WebView present hooks in FIFO order.
+func (p *WindowProbe) FlushWebPresents() {
+	hooks := p.webPendingPresents
+	p.webPendingPresents = nil
+	for _, fn := range hooks {
+		fn()
+	}
+}
+
+// DropWebPresents discards all queued deferred WebView present hooks (simulating
+// a skipped or failed presentation).
+func (p *WindowProbe) DropWebPresents() {
+	p.webPendingPresents = nil
+}
+
 // WebViewOpaque reports the last opacity value requested by the probe window's
 // WebView host (true = opaque, false = transparent hole active).
 func (p *WindowProbe) WebViewOpaque() bool { return p.webOpaque }
@@ -163,6 +194,9 @@ func (p *WindowProbe) ShortcutSnapshot() *ShortcutSnapshot { return p.w.Shortcut
 func (p *WindowProbe) webSink() underlaySink {
 	drv := p.w.web.activeDriver()
 	supports := drv != nil && drv.Available() && drv.RenderMode() == webview.RenderUnderlay
+	if p.webSupportsUnderlay != nil {
+		supports = *p.webSupportsUnderlay
+	}
 	return underlaySink{
 		supportsUnderlay: supports,
 		setOpaque: func(opaque bool) {
@@ -174,7 +208,11 @@ func (p *WindowProbe) webSink() underlaySink {
 			}
 			p.webSyncPresents++
 			if fn != nil {
-				fn()
+				if p.webDeferPresents {
+					p.webPendingPresents = append(p.webPendingPresents, fn)
+				} else {
+					fn()
+				}
 			}
 			return true
 		},

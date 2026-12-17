@@ -15,6 +15,7 @@ type MockOp struct {
 	Kind       string
 	ViewID     int
 	Bounds     image.Rectangle
+	Clip       image.Rectangle
 	Scale      float64
 	Visible    bool
 	Generation uint64
@@ -108,6 +109,7 @@ type MockView struct {
 	Target   HostTarget
 	cb       Callbacks
 	Bounds   image.Rectangle
+	Clip     image.Rectangle
 	Scale    float64
 	Visible  bool
 	Focused  bool
@@ -126,13 +128,14 @@ func (v *MockView) record(op MockOp) {
 	v.driver.mu.Unlock()
 }
 
-func (v *MockView) SetBounds(r image.Rectangle, scale float64) {
+func (v *MockView) SetBounds(bounds, clip image.Rectangle, scale float64) {
 	v.mu.Lock()
-	v.Bounds = r
+	v.Bounds = bounds
+	v.Clip = clip
 	v.Scale = scale
 	gen := v.Target.Generation
 	v.mu.Unlock()
-	v.record(MockOp{Kind: "bounds", Bounds: r, Scale: scale, Generation: gen})
+	v.record(MockOp{Kind: "bounds", Bounds: bounds, Clip: clip, Scale: scale, Generation: gen})
 }
 
 func (v *MockView) SetVisible(visible bool) {
@@ -322,9 +325,48 @@ func (v *MockView) SimulateBlur(gen uint64) {
 	}
 }
 
+// SimulatePopup creates a child MockView and delivers OnPopup tagged with gen.
+func (v *MockView) SimulatePopup(gen uint64, url string) *MockView {
+	v.driver.mu.Lock()
+	v.driver.nextID++
+	child := &MockView{
+		ID:     v.driver.nextID,
+		driver: v.driver,
+		Cfg:    v.Cfg,
+		URL:    url,
+	}
+	v.driver.Views = append(v.driver.Views, child)
+	v.driver.mu.Unlock()
+
+	v.mu.Lock()
+	cb := v.cb
+	v.mu.Unlock()
+	if cb.OnPopup != nil {
+		cb.OnPopup(gen, child, url)
+	}
+	return child
+}
+
+// SimulateClosed emits OnClosed tagged with gen (e.g. JS window.close()).
+func (v *MockView) SimulateClosed(gen uint64) {
+	v.mu.Lock()
+	cb := v.cb
+	v.mu.Unlock()
+	if cb.OnClosed != nil {
+		cb.OnClosed(gen)
+	}
+}
+
 // State returns a thread-safe snapshot of MockView's current fields.
 func (v *MockView) State() (bounds image.Rectangle, visible, focused, closed bool, gen uint64) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.Bounds, v.Visible, v.Focused, v.Closed, v.Target.Generation
+}
+
+// ClipRect returns the most recent clip rectangle passed to SetBounds.
+func (v *MockView) ClipRect() image.Rectangle {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.Clip
 }

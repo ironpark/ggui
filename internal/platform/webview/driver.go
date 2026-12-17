@@ -107,8 +107,13 @@ type Callbacks struct {
 }
 
 // View is a live OS-level WebView instance owned by a logical WebViewController.
+// SetBounds and SetVisible are invoked on the platform main thread inside the
+// host surface's synchronized presentation transaction when supported.
 type View interface {
-	SetBounds(r image.Rectangle, scale float64)
+	// SetBounds positions the WebView's full layout viewport at bounds (logical
+	// window coordinates, top-left origin) clipped to clip without reflowing the
+	// web document when clip is smaller than bounds (e.g. inside a scroll view).
+	SetBounds(bounds, clip image.Rectangle, scale float64)
 	SetVisible(visible bool)
 	Reparent(target HostTarget, cb Callbacks) error
 

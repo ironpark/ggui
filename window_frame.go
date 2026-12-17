@@ -147,15 +147,12 @@ var idleRelease = idlemem.New(idlemem.After)
 // routeFrameInput records pointer history before dispatch, then uses the
 // handlers reached and signals written to decide how much to repaint.
 func (w *Window) routeFrameInput(f *frameInput) {
-	// When the pointer enters an unoccluded native WebView hole, substitute an
-	// off-window sentinel so ggui delivers a synthetic PointerLeave to whichever
-	// widget was previously hovered (preventing stuck hover states).
-	inHole := w.web.hadSlots && pointInImageRects(f.pos, w.web.lastPassThrough)
-	if inHole {
-		w.web.pointerInHole = true
+	// When the pointer enters an unoccluded native WebView hole while no button
+	// or drag is captured, substitute an off-window sentinel so ggui delivers a
+	// synthetic PointerExit to whichever widget was previously hovered.
+	capturing := w.input.pressed != nil || w.input.drag != nil || len(f.down) > 0
+	if !capturing && w.web.hadSlots && pointInImageRects(f.pos, w.web.lastPassThrough) {
 		f.pos = Pt(-1e6, -1e6)
-	} else if w.web.pointerInHole {
-		w.web.pointerInHole = false
 	}
 
 	cf := w.canvas.fs()

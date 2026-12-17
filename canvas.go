@@ -115,6 +115,7 @@ type passState struct {
 	loopWatches    []loopWatch
 
 	// Native WebView slots painted in this pass, reconciled after paint.
+	webWindow     *Window
 	webRenderMode webview.RenderMode
 	webSlots      []paintedWebSlot
 
@@ -1485,7 +1486,7 @@ func (c *Canvas) noteCover(r Rect, col color.Color) {
 		if !wr.Empty() {
 			for i := range f.webSlots {
 				sl := &f.webSlots[i]
-				if !win.Intersect(sl.rect).Empty() {
+				if !win.Intersect(sl.clip).Empty() {
 					sl.occluders = append(sl.occluders, wr)
 				}
 			}

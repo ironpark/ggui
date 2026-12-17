@@ -3,19 +3,24 @@ package ggui
 import "slices"
 
 // ShortcutSnapshot is an immutable per-frame summary of the window's active
-// keyboard shortcuts, focus-trap state, and escape handlers, published for
-// native child views (such as WebViews) to decide whether a key press belongs
-// to ggui or to web page content.
+// keyboard shortcuts, focus-trap state, and overlay escape handlers, published
+// for native child views (such as WebViews) to decide whether a key press
+// belongs to ggui or to web page content.
 //
 // Following Canvas.Shortcut's contract (canvas_input.go), chords with modifiers
-// (and explicitly exclusive chords) are intercepted ahead of web content, while
-// bare keys—especially Escape—are NOT stolen from web pages unless ggui has an
-// active FocusTrap or overlay Escape handler.
+// and registered function keys (such as F12) are intercepted ahead of web
+// content, while bare typing keys and bare Escape are NOT stolen from web pages
+// unless ggui has an active FocusTrap or overlay Escape handler (hitAt >= 0).
 type ShortcutSnapshot struct {
 	ModifiedChords   []Chord
 	ExclusiveChords  []Chord
+	FunctionChords   []Chord
 	HasFocusTrap     bool
 	HasEscapeHandler bool
+}
+
+func isFunctionKey(k KeyboardKey) bool {
+	return k >= KeyF1 && k <= KeyF12
 }
 
 // buildShortcutSnapshot captures an immutable ShortcutSnapshot from inputState.
@@ -29,11 +34,14 @@ func buildShortcutSnapshot(in *inputState) *ShortcutSnapshot {
 	if scope != nil && scope.escape != nil {
 		snap.HasEscapeHandler = true
 	}
+	// Only count overlay escapes (hitAt >= 0, registered by popups/flyouts via
+	// onOverlayEscape) so a background panel's non-overlay Canvas.OnEscape does
+	// not steal bare Escape from a focused web page's own dropdowns or modals.
 	if len(in.escapes) > 0 {
 		scopeAt := in.index().scopeAt
 		for j := len(in.escapes) - 1; j >= 0; j-- {
 			e := in.escapes[j]
-			if scope == nil || e.scope == scope || (e.hitAt >= 0 && e.hitAt > scopeAt) {
+			if e.hitAt >= 0 && (scope == nil || e.scope == scope || e.hitAt > scopeAt) {
 				snap.HasEscapeHandler = true
 				break
 			}
@@ -53,6 +61,12 @@ func buildShortcutSnapshot(in *inputState) *ShortcutSnapshot {
 		if ch.Modified() {
 			if !slices.Contains(snap.ModifiedChords, ch) {
 				snap.ModifiedChords = append(snap.ModifiedChords, ch)
+			}
+			return
+		}
+		if isFunctionKey(ch.Key) {
+			if !slices.Contains(snap.FunctionChords, ch) {
+				snap.FunctionChords = append(snap.FunctionChords, ch)
 			}
 		}
 	}
@@ -85,6 +99,12 @@ func (s *ShortcutSnapshot) ShouldIntercept(key KeyboardKey, mods Mods) bool {
 	if s == nil || key == 0 {
 		return false
 	}
+	// Bare Escape is ALWAYS protected for web pages (dropdowns/modals) unless
+	// ggui has an active FocusTrap or overlay Escape handler—even if an
+	// exclusive bare Escape chord was registered elsewhere.
+	if key == KeyEscape && mods == (Mods{}) {
+		return s.HasFocusTrap || s.HasEscapeHandler
+	}
 	ev := KeyEvent{Kind: KeyPress, Key: key, Mods: mods}
 	for _, ch := range s.ExclusiveChords {
 		if ev.Is(ch) {
@@ -99,10 +119,12 @@ func (s *ShortcutSnapshot) ShouldIntercept(key KeyboardKey, mods Mods) bool {
 		}
 		return false
 	}
-	// Bare key (no modifiers): protect web page shortcuts and dropdown/modal Escape!
-	// Only intercept bare Escape when ggui has an active FocusTrap or overlay escape handler.
-	if key == KeyEscape && mods == (Mods{}) {
-		return s.HasFocusTrap || s.HasEscapeHandler
+	if isFunctionKey(key) {
+		for _, ch := range s.FunctionChords {
+			if ev.Is(ch) {
+				return true
+			}
+		}
 	}
 	return false
 }

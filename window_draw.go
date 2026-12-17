@@ -103,7 +103,7 @@ func (w *Window) takeDirty(scale float64) dirtyReason {
 // since the last frame, which the screen kept.
 func (w *Window) skipFrame(kept bool, dirtyBits dirtyReason, asked []Rect) bool {
 	if !kept || dirtyBits != 0 || len(asked) != 0 || len(w.motion) != 0 || w.motionLost || len(w.frameLoop.contained) != 0 ||
-		w.stateChanged() {
+		w.web.pendingResync() || w.stateChanged() {
 		return false
 	}
 	// Nothing changed: work was posted that wrote nothing, say. The
@@ -150,6 +150,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	fs.offloadEnabled = setOffload.set != nil && !d.tracing && target == screen
 	fs.offloadCaps = setOffload.caps
 	fs.coveredLoops = w.coveredLoops
+	fs.webWindow = w
 	fs.webRenderMode = w.web.renderMode()
 	pass := paintPass{
 		size:    logical,
@@ -157,13 +158,15 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 		semOff:  !w.semWanted.Load() && w.performs.Load() == 0 && !d.tracing && !w.ax.Listening(),
 		hooks:   d,
 		retryPaint: func(f *frameState) bool {
-			if !w.recordNewlyCoveredLoops(f) {
+			covered := w.recordNewlyCoveredLoops(f)
+			attached := w.attachPendingUnderlaySlots(f, w.canvas.Scale())
+			if !covered && !attached {
 				return false
 			}
-			// A popup/menu/toast painted later in the pass overlapped a NativeLoop
-			// that skipped GPU drawing: clear target and re-paint the tree once
-			// before publishing regions/semantics/hooks/overlays so zero blank
-			// frame reaches the screen and no side effects run twice.
+			// Either a popup/menu/toast overlapped a NativeLoop that skipped GPU
+			// drawing, or a newly mounted RenderUnderlay WebView just attached and
+			// needs its hole punched in exact Z-order: clear target and re-paint
+			// once before publishing regions/semantics/hooks/overlays.
 			f.coveredLoops = w.coveredLoops
 			d.dst.Fill(w.background())
 			return true

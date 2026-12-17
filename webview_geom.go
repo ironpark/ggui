@@ -21,6 +21,23 @@ func rectToImageRect(r Rect) image.Rectangle {
 	return image.Rect(x0, y0, x1, y1)
 }
 
+// snapDeviceRect converts a logical Rect to physical device pixels using one
+// consistent floor/ceil rule so punched holes and native bounds align at
+// fractional display scales without 1px seams.
+func snapDeviceRect(r Rect, scale float64) image.Rectangle {
+	if r.Empty() || !(scale > 0) {
+		return image.Rectangle{}
+	}
+	x0 := int(math.Floor(r.Origin.X * scale))
+	y0 := int(math.Floor(r.Origin.Y * scale))
+	x1 := int(math.Ceil((r.Origin.X + r.Size.W) * scale))
+	y1 := int(math.Ceil((r.Origin.Y + r.Size.H) * scale))
+	if x1 <= x0 || y1 <= y0 {
+		return image.Rectangle{}
+	}
+	return image.Rect(x0, y0, x1, y1)
+}
+
 // subtractRects returns a deterministic slice of pairwise-disjoint, non-empty
 // rectangles covering exactly the points in base that lie outside every rect
 // in occluders.

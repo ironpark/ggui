@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/internal/platform/webview"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
+	"github.com/ironpark/ggwd"
 	"github.com/ironpark/homun"
 	"github.com/ironpark/homun/gen"
 )
@@ -513,4 +514,389 @@ func TestSubtractRectsProperty(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestWebViewTwoLiveWindowsReparentDelayedHideDoesNotHideWinner(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+	ctrl := NewWebViewController(WebViewConfig{StoreID: "live-reparent", InitialURL: "http://n-a.localhost:3000/"})
+	defer ctrl.Close()
+
+	showA := State(true)
+	showB := State(false)
+
+	pA := NewWindowProbe(func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, r Rect) {
+			if reactive.Get(showA) {
+				c.Paint(&fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 200)), child: WebView(ctrl)}, r)
+			}
+		})
+	}, Sz(300, 300))
+	defer pA.Close()
+	pA.SetWebViewDriver(drv)
+	pA.SetDeferredWebPresents(true)
+
+	pB := NewWindowProbe(func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, r Rect) {
+			if reactive.Get(showB) {
+				c.Paint(&fixedBoxWidget{rect: Rct(Pt(10, 10), Sz(250, 250)), child: WebView(ctrl)}, r)
+			}
+		})
+	}, Sz(300, 300))
+	defer pB.Close()
+	pB.SetWebViewDriver(drv)
+	pB.SetDeferredWebPresents(true)
+
+	// Window A mounts and presents.
+	pA.Step(0)
+	pA.FlushWebPresents()
+	v := drv.Views[0]
+	if _, vis, _, _, _ := v.State(); !vis {
+		t.Fatal("expected view visible in Window A")
+	}
+
+	// Window A unmounts (queued hide hook NOT flushed yet!), then Window B mounts & flushes FIRST.
+	RunAction(SetTo(showA, false))
+	pA.Step(16 * time.Millisecond)
+
+	RunAction(SetTo(showB, true))
+	pB.Step(16 * time.Millisecond)
+	pB.FlushWebPresents()
+
+	// Now Window A's stale unmount hide hook finally runs AFTER Window B won!
+	pA.FlushWebPresents()
+
+	bounds, vis, _, closed, _ := v.State()
+	if !vis || closed || bounds != image.Rect(10, 10, 260, 260) {
+		t.Fatalf("Window A delayed hide clobbered Window B! bounds=%v vis=%v closed=%v", bounds, vis, closed)
+	}
+}
+
+func TestWebViewDroppedPresentResyncsNextFrame(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+	ctrl := NewWebViewController(WebViewConfig{StoreID: "drop-resync"})
+	defer ctrl.Close()
+
+	p := NewWindowProbe(func() Widget {
+		return &fixedBoxWidget{rect: Rct(Pt(20, 30), Sz(200, 150)), child: WebView(ctrl)}
+	}, Sz(300, 300))
+	defer p.Close()
+	p.SetWebViewDriver(drv)
+	p.SetDeferredWebPresents(true)
+
+	p.Step(0)
+	// Simulate dropped/failed present: hook never runs.
+	p.DropWebPresents()
+	if _, vis, _, _, _ := drv.Views[0].State(); vis {
+		t.Fatal("view should not be visible while present was dropped")
+	}
+
+	// Next frame must NOT skip and must resync bounds + visibility cleanly.
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Painted == FrameSkipped {
+		t.Fatal("frame skipped despite dropped previous WebView present hook")
+	}
+	p.FlushWebPresents()
+	bounds, vis, _, _, _ := drv.Views[0].State()
+	if !vis || bounds != image.Rect(20, 30, 220, 180) {
+		t.Fatalf("after resync flush: bounds=%v vis=%v", bounds, vis)
+	}
+}
+
+func TestWebViewSuspendRemountResumesWithoutLoadURL(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+	ctrl := NewWebViewController(WebViewConfig{StoreID: "resume-remount", InitialURL: "http://n-a.localhost:3000/saved"})
+	defer ctrl.Close()
+
+	show := State(true)
+	p := NewWindowProbe(func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, r Rect) {
+			if reactive.Get(show) {
+				c.Paint(&fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 150)), child: WebView(ctrl)}, r)
+			}
+		})
+	}, Sz(300, 200))
+	defer p.Close()
+	p.SetWebViewDriver(drv)
+
+	p.Step(0)
+	if len(drv.Views) != 1 {
+		t.Fatalf("want 1 view, got %d", len(drv.Views))
+	}
+
+	// Hide tab and suspend controller.
+	RunAction(SetTo(show, false))
+	p.Step(16 * time.Millisecond)
+	if !ctrl.Suspend() || !ctrl.Suspended() {
+		t.Fatal("expected Suspend() to succeed")
+	}
+
+	// Remount tab WITHOUT calling LoadURL -> must automatically recreate & resume from saved URL!
+	RunAction(SetTo(show, true))
+	p.Step(16 * time.Millisecond)
+	if ctrl.Suspended() {
+		t.Fatal("controller remained suspended after remount")
+	}
+	if len(drv.Views) != 2 {
+		t.Fatalf("expected recreated view on remount, got %d", len(drv.Views))
+	}
+	if got := drv.Views[1].URL; got != "http://n-a.localhost:3000/saved" {
+		t.Fatalf("resumed URL = %q, want saved URL", got)
+	}
+}
+
+func TestWebViewUnsupportedSurfaceNoHoleNoPassThrough(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+	ctrl := NewWebViewController(WebViewConfig{StoreID: "no-underlay"})
+	defer ctrl.Close()
+
+	p := NewWindowProbe(func() Widget {
+		return &fixedBoxWidget{rect: Rct(Pt(10, 10), Sz(200, 150)), child: WebView(ctrl)}
+	}, Sz(300, 200))
+	defer p.Close()
+	p.SetWebViewDriver(drv)
+	p.SetSupportsUnderlay(false)
+
+	p.Step(0)
+	if !p.WebViewOpaque() {
+		t.Fatal("surface without underlay support must remain opaque")
+	}
+	if got := p.WebViewPassThrough(); len(got) != 0 {
+		t.Fatalf("surface without underlay support must publish 0 pass-through rects, got %v", got)
+	}
+	if len(drv.Views) != 0 {
+		t.Fatalf("must not create RenderUnderlay view on unsupported surface, got %d", len(drv.Views))
+	}
+}
+
+type dragCaptureTracker struct {
+	moves []Point
+}
+
+func (d *dragCaptureTracker) HandlePointer(ev PointerEvent) bool {
+	if ev.Kind == PointerDrag || ev.Kind == PointerMove || ev.Kind == PointerDown {
+		d.moves = append(d.moves, ev.Pos)
+	}
+	return true
+}
+
+func TestWebViewDragAcrossHolePreservesCapture(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+	ctrl := NewWebViewController(WebViewConfig{StoreID: "drag-hole"})
+	defer ctrl.Close()
+
+	drag := &dragCaptureTracker{}
+	p := NewWindowProbe(func() Widget {
+		return &stackWidget{children: []Widget{
+			FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, _ Rect) {
+				r := Rct(Pt(0, 0), Sz(100, 200))
+				c.FillRect(r, color.NRGBA{R: 50, G: 50, B: 50, A: 255})
+				c.HitPointer(r, drag)
+			}),
+			&fixedBoxWidget{rect: Rct(Pt(100, 0), Sz(300, 200)), child: WebView(ctrl)},
+		}}
+	}, Sz(400, 200))
+	defer p.Close()
+	p.SetWebViewDriver(drv)
+	p.Step(0)
+
+	// Press inside ggui left pane, then drag across the unoccluded WebView hole at x=250.
+	p.Press(Pt(50, 50))
+	p.Step(16 * time.Millisecond)
+	p.Move(Pt(250, 80))
+	p.Step(16 * time.Millisecond)
+
+	if len(drag.moves) == 0 {
+		t.Fatal("expected drag handler to receive pointer events")
+	}
+	last := drag.moves[len(drag.moves)-1]
+	if last != Pt(250, 80) {
+		t.Fatalf("drag across WebView hole jumped to %v, want (250, 80)", last)
+	}
+}
+
+func TestWebViewMouseEnterFalseClearsHover(t *testing.T) {
+	btnHover := &hoverTracker{}
+	p := NewWindowProbe(func() Widget {
+		return &hoverButtonWidget{rect: Rct(Pt(0, 0), Sz(100, 100)), h: btnHover}
+	}, Sz(200, 200))
+	defer p.Close()
+	p.Step(0)
+
+	p.Move(Pt(50, 50))
+	p.Step(16 * time.Millisecond)
+	if !btnHover.hovered {
+		t.Fatal("expected button hovered")
+	}
+
+	// Simulate ggwd emitting MouseEnterEvent{Entered: false} when cursor enters a hole.
+	_ = p.Window().handle(ggwd.MouseEnterEvent{Entered: false})
+	p.Step(16 * time.Millisecond)
+	if btnHover.hovered {
+		t.Fatal("button stayed hovered after MouseEnterEvent{Entered: false}")
+	}
+}
+
+func TestWebViewPopupLifecycleAndNilHandler(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+
+	// 1. Nil OnPopup handler must close child immediately and never block parent Suspend().
+	ctrlNoHandler := NewWebViewController(WebViewConfig{StoreID: "popup-nil"})
+	defer ctrlNoHandler.Close()
+	p1 := NewWindowProbe(func() Widget {
+		return &fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 200)), child: WebView(ctrlNoHandler)}
+	}, Sz(200, 200))
+	defer p1.Close()
+	p1.SetWebViewDriver(drv)
+	p1.Step(0)
+
+	v1 := drv.Views[0]
+	_, _, _, _, gen1 := v1.State()
+	rejectedChild := v1.SimulatePopup(gen1, "https://oauth.example/auth")
+	if _, _, _, closed, _ := rejectedChild.State(); !closed {
+		t.Fatal("popup child must be closed immediately when OnPopup == nil")
+	}
+	if ctrlNoHandler.HasOpener() {
+		t.Fatal("rejected popup must not increment parent openChildren")
+	}
+
+	// 2. Valid OnPopup adopts child, blocks parent Suspend(), and JS window.close() releases it.
+	var adopted *WebViewController
+	ctrlWithHandler := NewWebViewController(WebViewConfig{
+		StoreID: "popup-ok",
+		OnPopup: func(child *WebViewController, url string) {
+			adopted = child
+		},
+	})
+	defer ctrlWithHandler.Close()
+	p2 := NewWindowProbe(func() Widget {
+		return &fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 200)), child: WebView(ctrlWithHandler)}
+	}, Sz(200, 200))
+	defer p2.Close()
+	p2.SetWebViewDriver(drv)
+	p2.Step(0)
+
+	v2 := drv.Views[len(drv.Views)-1]
+	_, _, _, _, gen2 := v2.State()
+	childView := v2.SimulatePopup(gen2, "https://oauth.example/login")
+	// Immediately after SimulatePopup (even before UI turn adopts), Suspend must be blocked.
+	if ctrlWithHandler.Suspend() {
+		t.Fatal("parent Suspend() succeeded while popup adoption is pending")
+	}
+	p2.Step(16 * time.Millisecond)
+	if adopted == nil {
+		t.Fatal("expected OnPopup handler to adopt child controller")
+	}
+	defer adopted.Close()
+	if !adopted.HasOpener() || !ctrlWithHandler.HasOpener() {
+		t.Fatal("both parent and adopted child should report HasOpener() == true")
+	}
+
+	// Simulate JS window.close() on adopted child after mounting it.
+	pChild := NewWindowProbe(func() Widget {
+		return &fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 200)), child: WebView(adopted)}
+	}, Sz(200, 200))
+	defer pChild.Close()
+	pChild.SetWebViewDriver(drv)
+	pChild.Step(0)
+	_, _, _, _, childGen := childView.State()
+	childView.SimulateClosed(childGen)
+	pChild.Step(16 * time.Millisecond)
+
+	if ctrlWithHandler.HasOpener() {
+		t.Fatal("parent openChildren not released after child OnClosed")
+	}
+	if !ctrlWithHandler.Suspend() {
+		t.Fatal("parent Suspend() should succeed once popup closed")
+	}
+}
+
+func TestWebViewPartialClipPreservesFullBounds(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+	ctrl := NewWebViewController(WebViewConfig{StoreID: "partial-clip"})
+	defer ctrl.Close()
+
+	p := NewWindowProbe(func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, _ Rect) {
+			// Clip to a 200x100 viewport while WebView is 200x300 (partially scrolled out).
+			clipped := c.Clip(Rct(Pt(10, 20), Sz(200, 100)))
+			clipped.Paint(WebView(ctrl), Rct(Pt(10, 20), Sz(200, 300)))
+		})
+	}, Sz(400, 400))
+	defer p.Close()
+	p.SetWebViewDriver(drv)
+	p.Step(0)
+
+	v := drv.Views[0]
+	bounds, vis, _, _, _ := v.State()
+	clip := v.ClipRect()
+	if !vis {
+		t.Fatal("expected view visible")
+	}
+	if bounds != image.Rect(10, 20, 210, 320) {
+		t.Fatalf("bounds = %v, want full unclipped (10,20)-(210,320)", bounds)
+	}
+	if clip != image.Rect(10, 20, 210, 120) {
+		t.Fatalf("clip = %v, want clipped (10,20)-(210,120)", clip)
+	}
+	ptRects := p.WebViewPassThrough()
+	if !pointInImageRects(Pt(50, 50), ptRects) {
+		t.Fatalf("visible clipped area MUST be in pass-through: %v", ptRects)
+	}
+	if pointInImageRects(Pt(50, 200), ptRects) {
+		t.Fatalf("clipped-out area must NOT be in pass-through: %v", ptRects)
+	}
+}
+
+func TestWebViewShortcutSnapshotF12AndBackgroundOnEscape(t *testing.T) {
+	p := NewWindowProbe(func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, r Rect) {
+			// Background non-overlay OnEscape (hitAt == -1) must NOT steal Escape from web pages!
+			c.OnEscape(func() {})
+			c.Shortcut(MustChord("f12"), func() {})
+		})
+	}, Sz(300, 200))
+	defer p.Close()
+	// Even an exclusive bare Escape must NOT steal bare Escape without an active FocusTrap/overlay.
+	p.Window().Shortcut("escape", func() {}).Exclusive()
+
+	p.Step(0)
+	snap := p.ShortcutSnapshot()
+	if snap.ShouldIntercept(KeyEscape, Mods{}) {
+		t.Fatal("background OnEscape or exclusive bare Escape must NOT steal Escape from web pages")
+	}
+	if !snap.ShouldIntercept(KeyF12, Mods{}) {
+		t.Fatal("registered F12 function shortcut MUST be intercepted")
+	}
+}
+
+func TestWebViewHideShowRestoresOpacityCache(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+	ctrl := NewWebViewController(WebViewConfig{StoreID: "hide-show"})
+	defer ctrl.Close()
+
+	showWeb := State(true)
+	p := NewWindowProbe(func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, r Rect) {
+			if reactive.Get(showWeb) {
+				c.Paint(&fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 200)), child: WebView(ctrl)}, r)
+			}
+		})
+	}, Sz(300, 300))
+	defer p.Close()
+	p.SetWebViewDriver(drv)
+
+	p.Step(0)
+	if p.WebViewOpaque() {
+		t.Fatal("expected opaque=false while WebView mounted")
+	}
+
+	// Window.Hide() detaches with setOpaque=nil -> must invalidate opaqueInit cache!
+	p.Window().Hide()
+	RunAction(SetTo(showWeb, false))
+	p.Window().Show()
+	p.Step(16 * time.Millisecond)
+
+	if !p.WebViewOpaque() {
+		t.Fatal("expected opaque=true restored on first frame after Hide/Show without WebView slots")
+	}
 }
