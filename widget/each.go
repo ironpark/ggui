@@ -789,9 +789,15 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 	// frame off where the list starts in it.
 	lo := vp.Offset - f.lead + est.Moved(f.keys)
 	reach := vp.Extent / 2
+	// The Scroll moves only as far as its content reaches: a window that
+	// would pass either end of it stops short of lo, at the list's start
+	// or as far back as where the list's end meets the window's end. The
+	// rows are laid out for wherever between it stops, or those it stops
+	// on would be left blank with no move of the Scroll to lay them out.
+	from, to := min(lo, est.Total()-vp.Extent), max(lo, 0)
 	f.first, f.last = 0, n
 	if windowed {
-		f.first = est.RowAt(max(lo-reach, 0))
+		f.first = est.RowAt(max(from-reach, 0))
 	}
 
 	crossMax := f.cross(c.Max())
@@ -801,7 +807,7 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 	f.visible, f.virtualRects = f.visible[:0], f.virtualRects[:0]
 	at, _ := est.Start(f.first)
 	i, resized := f.first, false
-	for ; i < n && (!windowed || at < lo+vp.Extent+reach); i++ {
+	for ; i < n && (!windowed || at < to+vp.Extent+reach); i++ {
 		e := f.entry(i)
 		f.touch++
 		e.seen, e.touch = f.frame, f.touch
