@@ -14,8 +14,13 @@ import (
 
 func isFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-func TestTreeLayoutMetamorphicPBT(t *testing.T) { homun.Check(t, propTreeLayoutMetamorphic) }
-func FuzzTreeLayoutMetamorphic(f *testing.F)    { homun.Fuzz(f, propTreeLayoutMetamorphic) }
+func TestTreeLayoutMetamorphicPBT(t *testing.T) {
+	homun.Check(t, propTreeLayoutMetamorphic, homun.WithPropID("tree_layout_metamorphic"))
+}
+
+func FuzzTreeLayoutMetamorphic(f *testing.F) {
+	homun.Fuzz(f, propTreeLayoutMetamorphic, homun.WithPropID("tree_layout_metamorphic"))
+}
 
 type treeSpec struct {
 	kind     string
