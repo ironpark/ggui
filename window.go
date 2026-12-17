@@ -472,13 +472,16 @@ func (w *Window) onMouseButtonEvent(ev ggwd.MouseButtonEvent) {
 func (w *Window) onScrollEvent(ev ggwd.ScrollEvent) {
 	w.keyboard.SyncMods(ev.Modifiers)
 	w.pending.mods = w.pending.mods.Or(ev.Modifiers)
+	// Turned with this event's own modifiers and phase, before it is
+	// added to the frame's: see turnSideways.
+	d := turnSideways(Pt(ev.X, ev.Y), ev.Modifiers, ev.Phase)
 	if ev.Precise {
 		// A trackpad's points, as the logical pixels they move.
-		w.pending.wheelPx = w.pending.wheelPx.Add(Pt(ev.X*ggwd.PreciseLine, ev.Y*ggwd.PreciseLine))
+		w.pending.wheelPx = w.pending.wheelPx.Add(Pt(d.X*ggwd.PreciseLine, d.Y*ggwd.PreciseLine))
 	} else {
 		// A wheel's notches, and how far the platform scrolls for them.
-		w.pending.wheel = w.pending.wheel.Add(Pt(ev.X, ev.Y))
-		w.pending.wheelBy = w.pending.wheelBy.Add(Pt(ev.X*ev.Line, ev.Y*ev.Line))
+		w.pending.wheel = w.pending.wheel.Add(d)
+		w.pending.wheelBy = w.pending.wheelBy.Add(Pt(d.X*ev.Line, d.Y*ev.Line))
 	}
 	w.pending.phase = laterPhase(w.pending.phase, ev.Phase)
 	// The wheel is a pointer event: what it reaches is painted again

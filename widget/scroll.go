@@ -147,7 +147,9 @@ func Scroll(child ggui.Widget) *ScrollWidget {
 	return &ScrollWidget{child: child, id: reactive.AutoID(), origin: reactive.Origin()}
 }
 
-// Horizontal scrolls along the x axis instead of the y axis.
+// Horizontal scrolls along the x axis instead of the y axis. A mouse wheel
+// scrolls it with Shift held, as input turns a vertical scroll made with
+// Shift into a horizontal one; see ggui.PointerEvent.Mods.
 func (s *ScrollWidget) Horizontal() *ScrollWidget { s.horizontal = true; return s }
 
 // FadeEdges fades the content out over width logical pixels at an end

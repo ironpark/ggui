@@ -27,7 +27,7 @@ type PointerEvent struct {
 	Kind           PointerKind
 	Pos            Point // where the handler painted: window coordinates, unless under a Transform
 	Button         MouseButton
-	Scroll         Point // wheel delta, for PointerScroll
+	Scroll         Point // wheel delta, for PointerScroll; Shift+wheel arrives in X, see Mods
 	ScrollPixels   bool  // Scroll is in logical pixels (a trackpad's, or touch panning), not wheel units
 	ScrollMomentum bool  // inertial scrolling; return false when no further movement is possible
 	// ScrollStep is set for the notches of a wheel the platform said how
@@ -44,6 +44,15 @@ type PointerEvent struct {
 	ScrollPhase ScrollPhase
 	// Mods are the modifiers held, for a press, release, tap or wheel: a
 	// Shift-click that extends a selection, a ⌘-click that toggles one.
+	//
+	// A vertical scroll made with Shift held, and no other modifier,
+	// arrives horizontal: its Scroll is in X, and Shift is still set here.
+	// A scroll with a horizontal part arrives as it came. So does one the
+	// platform reports as part of a trackpad's gesture, with a ScrollPhase
+	// (macOS, and Wayland); elsewhere a trackpad's scroll has no phase and
+	// turns like a wheel's. A handler that gives Shift+wheel a meaning of
+	// its own reads the delta from Scroll.X when Shift is set, as macOS
+	// also sends it.
 	Mods Mods
 	// Inner is set on a PointerMove or PointerEnter that reaches a region
 	// because the pointer is over a region painted inside it, which claimed
@@ -209,6 +218,32 @@ type ChordClaimer interface {
 // the call.
 type Revealer interface {
 	Reveal(r Rect)
+}
+
+// turnSideways returns the delta of one scroll from the platform as
+// handlers get it. A vertical scroll made with Shift held, and no other
+// modifier, turns horizontal: its Y moves to X, down scrolling right. A
+// wheel turns one way only, and this is how it scrolls a view sideways, as
+// in the applications of Windows and Linux.
+//
+// A scroll with any horizontal part is left as it is. macOS, and some
+// browsers, turn Shift+wheel themselves: such a scroll arrives in X
+// already and is not turned back. A scroll the platform reports as part
+// of a trackpad's gesture, with a ScrollPhase (macOS, and Wayland), is
+// left as it is: the fingers move sideways for that. Elsewhere a
+// trackpad's scroll has no phase and turns like a wheel's. Ctrl, Alt or
+// Meta held beside Shift leaves the scroll as it is, for a zoom or a
+// shortcut of the application's own.
+//
+// It is applied to each event the platform sends, with that event's own
+// modifiers and phase, before the frame adds them up, as Chrome turns
+// each native event: a frame's sum may mix scrolls that turn with ones
+// that do not.
+func turnSideways(d Point, mods Mods, phase ScrollPhase) Point {
+	if !mods.Shift || mods.Ctrl || mods.Alt || mods.Meta || phase != ScrollPhaseNone || d.X != 0 {
+		return d
+	}
+	return Pt(d.Y, 0)
 }
 
 // WheelLine is how far a unit of a wheel's Scroll moves a scrolling view,

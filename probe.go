@@ -1041,15 +1041,17 @@ func (p *Probe) TouchUp(pos Point) {
 func (p *Probe) Scroll(pos, delta Point) { p.ScrollWith(pos, delta, Mods{}) }
 
 // ScrollWith is Scroll with mods held, as Ctrl+wheel or ⌘+wheel to zoom or
-// Shift+wheel to pan.
+// Shift+wheel to scroll sideways: a vertical delta with Shift alone held
+// arrives in X, as it does from a window.
 func (p *Probe) ScrollWith(pos, delta Point, mods Mods) {
-	p.dispatch(frameInput{pos: pos, wheel: delta, mods: mods})
+	p.dispatch(frameInput{pos: pos, wheel: turnSideways(delta, mods, ScrollPhaseNone), mods: mods})
 }
 
 // ScrollPixels scrolls by delta logical pixels over pos with mods held, as a
-// trackpad's precise scroll does.
+// trackpad's precise scroll does. It has no ScrollPhase, so with Shift alone
+// held a vertical delta arrives in X, as a wheel's does.
 func (p *Probe) ScrollPixels(pos, delta Point, mods Mods) {
-	p.dispatch(frameInput{pos: pos, wheelPx: delta, mods: mods})
+	p.dispatch(frameInput{pos: pos, wheelPx: turnSideways(delta, mods, ScrollPhaseNone), mods: mods})
 }
 
 // Type presses keys, one frame each, with mods held.
