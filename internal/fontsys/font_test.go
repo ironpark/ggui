@@ -1,10 +1,12 @@
 package fontsys
 
 import (
+	"image"
 	"os"
 	"sync"
 	"testing"
 
+	"github.com/ironpark/ggfx/vector"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/gomedium"
@@ -103,5 +105,50 @@ func TestSystemFallbacksDoNotSizeLines(t *testing.T) {
 	given := emojiChain(t).FaceFor(size, 400, nil).Metrics()
 	if given.HAscent+given.HDescent <= own.HAscent+own.HDescent {
 		t.Errorf("with a taller fallback of its own the metrics are %+v, want more than the font's %+v", given, own)
+	}
+}
+
+// A variable font draws text that asks for no weight at regular, as CSS
+// does, and not at the font's default, which for Noto Sans CJK is Thin.
+func TestVariableFontDrawsNoWeightAsRegular(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := mustLoad(t, data)
+	f.SetNoFallback()
+	outline := func(w Weight) image.Rectangle {
+		var p vector.Path
+		text.AppendVectorPath(&p, "한", f.Face(256, w, nil), nil)
+		return p.Bounds()
+	}
+	if outline(100) == outline(400) {
+		t.Fatal("the test font draws Thin and Regular alike")
+	}
+	if got, want := outline(0), outline(400); got != want {
+		t.Errorf("no weight drew %v, want Regular's %v (Thin is %v)", got, want, outline(100))
+	}
+}
+
+// A weight on a variable font's axis is clamped to the axis, and zero is
+// regular.
+func TestAxisWeight(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := mustLoad(t, data)
+	if got, axis := f.ForWeight(0); got != f || !axis {
+		t.Errorf("no weight drew %p on its axis %v, want the font on its axis", got, axis)
+	}
+	for _, tc := range []struct {
+		ask  Weight
+		want float32
+	}{{0, 400}, {50, 100}, {100, 100}, {700, 700}, {950, 900}} {
+		if got := f.AxisWeight(tc.ask); got != tc.want {
+			t.Errorf("weight %d is %v on the axis, want %v", tc.ask, got, tc.want)
+		}
 	}
 }

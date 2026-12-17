@@ -1,6 +1,7 @@
 package paragraph
 
 import (
+	"image/color"
 	"math"
 	"os"
 	"slices"
@@ -260,5 +261,34 @@ func TestParagraphScaleMatchesScaledFace(t *testing.T) {
 				t.Fatalf("scale %g piece %d: OffsetX(end)=%v, want %v", sc, i, endX, pc.X+pc.W)
 			}
 		}
+	}
+}
+
+// Render draws a variable font as Face does: text that asks for no weight
+// at regular, not at the font's default, which for Noto Sans CJK is Thin.
+func TestRenderDrawsNoWeightAsRegular(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := fontsys.Load(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.SetNoFallback()
+	ink := func(w fontsys.Weight) int {
+		img := Render("한", Style{Font: f, Size: 64, Weight: w, LineHeight: 1.2}, color.Black, 0)
+		n := 0
+		for i := 3; i < len(img.Pix); i += 4 {
+			n += int(img.Pix[i])
+		}
+		return n
+	}
+	if ink(100) == ink(400) {
+		t.Fatal("the test font draws Thin and Regular alike")
+	}
+	if got, want := ink(0), ink(400); got != want {
+		t.Errorf("no weight drew %d of ink, want Regular's %d (Thin is %d)", got, want, ink(100))
 	}
 }
