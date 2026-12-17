@@ -389,7 +389,9 @@ type Linux struct {
 // Vulkan loader beside the OpenGL fallback. DefaultWaylandRecommendsDeb
 // and DefaultWaylandRecommendsRPM list the host Wayland libraries as
 // optional recommended dependencies (libwayland-client.so.0 must come
-// from the host system, never bundled).
+// from the host system, never bundled). DefaultWPERecommendsDeb and
+// DefaultWPERecommendsRPM list the optional WPEPlatform 2.0 / WPEWebKit 2.0
+// runtime packages for applications hosting ggui.WebView on Linux.
 var (
 	DefaultDependsDeb = []string{
 		"libx11-6", "libxrandr2", "libxi6", "libxcursor1", "libxinerama1", "libxext6", "libxrender1",
@@ -404,6 +406,12 @@ var (
 	}
 	DefaultWaylandRecommendsRPM = []string{
 		"libwayland-client", "libwayland-egl", "libwayland-cursor", "libxkbcommon",
+	}
+	DefaultWPERecommendsDeb = []string{
+		"libwpewebkit-2.0-1", "libwpeplatform-2.0-0",
+	}
+	DefaultWPERecommendsRPM = []string{
+		"wpewebkit", "wpeplatform",
 	}
 	VulkanDependsDeb = "libvulkan1"
 	VulkanDependsRPM = "vulkan-loader"
