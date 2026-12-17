@@ -3,6 +3,7 @@ package ggui
 import (
 	"image"
 	"image/color"
+	"runtime"
 	"testing"
 	"time"
 
@@ -359,14 +360,22 @@ func TestWebViewShortcutSnapshotBareKeyProtection(t *testing.T) {
 	defer p.Close()
 
 	p.Window().Shortcut("cmd+k", func() {})
+	p.Window().Shortcut("meta+m", func() {})
 	p.Window().Shortcut("ctrl+tab", func() {})
 	p.Window().Shortcut("escape", func() {}) // bare Escape registered on window
 
 	// 1. No FocusTrap / overlay open: modified chords intercepted, bare Escape NOT stolen!
 	p.Step(0)
 	snap := p.ShortcutSnapshot()
-	if !snap.ShouldIntercept(KeyK, Mods{Meta: true}) {
+	cmdMod := Mods{Ctrl: true}
+	if runtime.GOOS == "darwin" {
+		cmdMod = Mods{Meta: true}
+	}
+	if !snap.ShouldIntercept(KeyK, cmdMod) {
 		t.Fatal("Cmd+K must be intercepted")
+	}
+	if !snap.ShouldIntercept(KeyM, Mods{Meta: true}) {
+		t.Fatal("Meta+M must be intercepted")
 	}
 	if !snap.ShouldIntercept(KeyTab, Mods{Ctrl: true}) {
 		t.Fatal("Ctrl+Tab must be intercepted")

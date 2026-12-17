@@ -8,6 +8,17 @@ fuzztime=${FUZZTIME:-10s}
 grep -rno --include='*_test.go' '^func Fuzz[A-Za-z0-9_]*' . | sort | while IFS=: read -r file _ decl; do
 	pkg=$(dirname "$file")
 	name=${decl#func }
+	moddir="$pkg"
+	while [ "$moddir" != "." ] && [ ! -f "$moddir/go.mod" ]; do
+		moddir=$(dirname "$moddir")
+	done
+	if [ "$moddir" = "." ]; then
+		relpkg="$pkg"
+	elif [ "$pkg" = "$moddir" ]; then
+		relpkg="."
+	else
+		relpkg="./${pkg#"$moddir"/}"
+	fi
 	echo "== $pkg $name"
-	go test "$pkg" -run='^$' -fuzz="^$name\$" -fuzztime="$fuzztime"
+	go test -C "$moddir" "$relpkg" -run='^$' -fuzz="^$name\$" -fuzztime="$fuzztime"
 done
