@@ -126,7 +126,7 @@ func (i *NavigationMenuItemWidget) BindDisabled(v ggui.Readable[bool]) *Navigati
 // Active marks a link as the current destination, visually and semantically.
 func (i *NavigationMenuItemWidget) Active(v bool) *NavigationMenuItemWidget {
 	property.Set(&i.btn.props, &i.activeProp, v)
-	i.btn.selected = v
+	i.btn.Selected(v)
 	return i
 }
 
@@ -258,7 +258,7 @@ func (i *NavigationMenuItemWidget) Describe() ggui.SemanticsNode {
 // radius.
 func (i *NavigationMenuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	i.popup, _ = widget.PopupOf(env)
-	i.btn.selected = i.activeProp.Get()
+	i.btn.Selected(i.activeProp.Get())
 	i.inContent = i.owner == nil && i.popup != nil
 	i.menu, _ = env.Get(navigationMenuOwnerKey)
 	if i.inContent {
@@ -280,7 +280,7 @@ func (i *NavigationMenuItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	focused := i.btn.inter.Focused && i.btn.inter.FocusVisible && !i.quiet
 	at := i.btn.inter.Anchor(r)
 	hover := controlkit.Ease(dst, t, at, navigationHoverSlot, pick((i.btn.inter.Hovered || focused) && !inert, 1.0, 0.0), i.btn.motion)
-	on := controlkit.Ease(dst, t, at, navigationActiveSlot, pick((i.btn.selected || i.isOpen()) && !inert, 1.0, 0.0), i.btn.motion)
+	on := controlkit.Ease(dst, t, at, navigationActiveSlot, pick((i.activeProp.Get() || i.isOpen()) && !inert, 1.0, 0.0), i.btn.motion)
 	var fill color.Color
 	if alpha := .5*on + (1-.5*on)*hover; alpha > 0 {
 		fill = fade(t.Muted, alpha)

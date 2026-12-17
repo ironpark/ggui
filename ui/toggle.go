@@ -71,6 +71,11 @@ func (t *ToggleWidget) flip() {
 // OnChange runs after the pressed state changes.
 func (t *ToggleWidget) OnChange(fn func(bool)) *ToggleWidget { t.onChange = fn; return t }
 
+// Role sets what the toggle is to assistive technology, as Button.Role
+// does: a Toggle given RoleTab reports its pressed state as Selected, not
+// Checked. An empty role is RoleButton.
+func (t *ToggleWidget) Role(r ggui.Role) *ToggleWidget { t.btn.Role(r); return t }
+
 // Name names the button for accessibility and testing.
 func (t *ToggleWidget) Name(name string) *ToggleWidget { t.btn.Name(name); return t }
 

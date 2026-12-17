@@ -188,7 +188,7 @@ type ButtonWidget struct {
 	radius       float64 // set by Radius; negative follows the size and the theme
 	corner       float64 // the radius drawn, from the last Layout
 	sides        JoinedSides
-	selected     bool // current item for composite navigation controls
+	selectedProp property.Value[bool] // set by Selected or BindSelected; the current item of a composite control
 	expands      func() bool
 	opener       ggui.Actor
 	value        func() string // optional accessible value for composite triggers
@@ -217,6 +217,56 @@ func (b *ButtonWidget) Invalid(v bool) *ButtonWidget {
 func (b *ButtonWidget) BindInvalid(r ggui.Readable[bool]) *ButtonWidget {
 	property.Bind(&b.props, &b.invalidProp, r, "Button.BindInvalid")
 	return b
+}
+
+// Role sets what the button is to assistive technology and Probe.FindRole,
+// for a control drawn as a button that is something else to a screen
+// reader: a tab in a strip an app lays out itself, a segment of a
+// segmented control, an item of a menu-like list. Its look and its pointer
+// and keyboard handling stay a Button's. An empty role is RoleButton.
+//
+// A tab, option, row or tree item also reports a selected state; see
+// Selected, and it takes the Select action as well as Press.
+//
+//	ui.Button("Logs", pick).Ghost().Role(ggui.RoleTab).BindSelected(onLogs)
+func (b *ButtonWidget) Role(r ggui.Role) *ButtonWidget {
+	defer property.Watch(&b.props, &b.inter.Role)()
+	if r == "" {
+		r = ggui.RoleButton
+	}
+	b.inter.Role = r
+	return b
+}
+
+// Selected reports the button as the selected item of the control it is
+// part of, such as the current tab of a strip built with Role. It is a
+// semantic state only and does not change how the button is drawn; pick a
+// variant for that. A selected button takes the Select action as well as
+// Press. Detaches any BindSelected source.
+func (b *ButtonWidget) Selected(v bool) *ButtonWidget {
+	property.Set(&b.props, &b.selectedProp, v)
+	return b
+}
+
+// BindSelected follows r for Selected without a rebuild.
+func (b *ButtonWidget) BindSelected(r ggui.Readable[bool]) *ButtonWidget {
+	property.Bind(&b.props, &b.selectedProp, r, "Button.BindSelected")
+	return b
+}
+
+// isSelectableRole reports whether r is the role of an item a composite
+// control selects among, which reports Selected rather than Checked.
+func isSelectableRole(r ggui.Role) bool {
+	switch r {
+	case ggui.RoleTab, ggui.RoleOption, ggui.RoleRow, ggui.RoleTreeItem:
+		return true
+	}
+	return false
+}
+
+// selectable reports whether the button takes the Select action.
+func (b *ButtonWidget) selectable() bool {
+	return isSelectableRole(b.inter.Role) || b.selectedProp.Bound() || b.selectedProp.Current()
 }
 
 // Button creates a primary button: the Primary surface with a PrimaryFg
@@ -352,7 +402,7 @@ func (b *ButtonWidget) Act(a ggui.SemanticsAction) bool {
 	if b.opener != nil && b.opener.Act(a) {
 		return true
 	}
-	if a.Kind == ggui.ActionPress && b.onTap != nil {
+	if (a.Kind == ggui.ActionPress || (a.Kind == ggui.ActionSelect && b.selectable())) && b.onTap != nil {
 		b.invokeTap()
 		return true
 	}
@@ -376,12 +426,20 @@ func (b *ButtonWidget) Describe() ggui.SemanticsNode {
 		Role:     b.inter.Role,
 		Name:     b.name(),
 		Disabled: b.inter.IsInert(),
-		Selected: b.selected,
+		Selected: b.selectedProp.Current(),
 		Actions:  ggui.ActionPress | ggui.ActionFocus,
 	}
 	if b.toggleValue != nil {
-		n.Checked = ggui.Tri(b.toggleValue())
-		n.Selected = b.toggleValue()
+		// A toggle given a tab's or an option's role is selected, as
+		// role="tab" is in ARIA, not checked.
+		on := b.toggleValue()
+		n.Selected = on
+		if !isSelectableRole(b.inter.Role) {
+			n.Checked = ggui.Tri(on)
+		}
+	}
+	if b.selectable() {
+		n.Actions |= ggui.ActionSelect
 	}
 	if b.expands != nil {
 		open := b.expands()
@@ -501,6 +559,7 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b.motion = env.Motion(t.MotionFast)
 	b.fieldInvalid, _ = env.Get(fieldInvalid)
 	_ = b.invalidProp.Get()
+	_ = b.selectedProp.Get()
 	defs, hasDefs := env.Get(buttonDefaultsKey)
 	if hasDefs {
 		// Consume button defaults so nested widgets inside ButtonWith do not inherit them.
@@ -656,6 +715,9 @@ func (b *ButtonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if effVar == nil {
 		effVar = b.variant
 	}
+	// Read here too, so a bound Selected that leaves the size alone still
+	// schedules a frame and refreshes the button's semantics.
+	_ = b.selectedProp.Get()
 	k := buttonPaint{inert: b.inter.IsInert(), toggle: b.toggleValue != nil}
 	b.easeHover(dst, r, &k)
 	if k.inert {

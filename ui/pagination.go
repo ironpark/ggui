@@ -171,7 +171,7 @@ func (p *PaginationWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			b.label.Content(strconv.Itoa(target))
 		}
 		b.SetName(fmt.Sprintf(p.words.PageFormat, target))
-		b.selected = target == current
+		b.Selected(target == current)
 		if target == current {
 			b.Outline()
 		} else {
