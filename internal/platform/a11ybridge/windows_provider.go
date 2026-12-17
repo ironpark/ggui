@@ -423,13 +423,20 @@ func winBoundingRectangle(this, pRetVal uintptr) uintptr {
 // winRect is UiaRect: where an element is, in physical screen pixels.
 type winRect struct{ left, top, width, height float64 }
 
-// winGetEmbeddedFragmentRoots is always empty: everything drawn here
-// belongs to the one tree.
-func winGetEmbeddedFragmentRoots(_, ppRetVal uintptr) uintptr {
+// winGetEmbeddedFragmentRoots exposes any hosted native WebView2 UIA fragment
+// roots attached to the window's root element, and returns empty for drawn nodes.
+func winGetEmbeddedFragmentRoots(this, ppRetVal uintptr) uintptr {
 	if ppRetVal == 0 {
 		return ePointer
 	}
 	*win32.Deref[uintptr](ppRetVal) = 0
+	o, b, _, _ := selfOf(this)
+	if o == nil || o.handle != winRootHandle {
+		return sOK
+	}
+	if arr := winEmbeddedWebViewRoots(winHandle(b)); arr != 0 {
+		*win32.Deref[uintptr](ppRetVal) = arr
+	}
 	return sOK
 }
 
@@ -472,6 +479,9 @@ func winElementFromPointXY(this uintptr, x, y float64, ppRetVal uintptr) uintptr
 	if s == 0 {
 		return winHandOut(0, 0, ppRetVal)
 	}
+	if winWebViewElementFromPoint(h, x, y, ppRetVal) {
+		return sOK
+	}
 	p := a11y.Pt((x-ox)/s, (y-oy)/s)
 	i := axHitTest(f.tree, p)
 	if i < 0 {
@@ -484,6 +494,9 @@ func winElementFromPointXY(this uintptr, x, y float64, ppRetVal uintptr) uintptr
 // published.
 func winGetFocus(this, ppRetVal uintptr) uintptr {
 	_, b, _, _ := selfOf(this)
+	if winWebViewGetFocus(winHandle(b), ppRetVal) {
+		return sOK
+	}
 	f := winFrame(b)
 	if f == nil {
 		return winHandOut(0, 0, ppRetVal)
