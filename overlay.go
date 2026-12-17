@@ -184,6 +184,9 @@ type overlayEntry struct {
 	hasFallback      bool
 	entryOwner       *reactive.Computation
 	dispose          func()
+	buildOwner       *reactive.Computation
+	buildDispose     func()
+	closeFn          func()
 	widget           Widget
 	size             Size
 	noticeOffset     float64
@@ -260,8 +263,7 @@ func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackE
 		onClose:     onClose,
 	}
 	e.scrimHandler.entry = e
-
-	closeFn := func() { e.dismiss() }
+	e.closeFn = func() { e.dismiss() }
 
 	var baseEnv Env
 	if l != nil {
@@ -275,35 +277,16 @@ func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackE
 		e.dispose = rt.Root(func() {
 			reactive.CurrentOwner().SetLoop(l)
 			e.entryOwner = reactive.CurrentOwner()
-			initEnv := e.resolveEnv(baseEnv, 0)
-			reactive.RootWith(l, "overlay-"+strconv.FormatUint(e.id, 10), func() {
-				reactive.UntrackDo(func() {
-					defer enterEnv(initEnv).leave()
-					built = spec.Build(closeFn)
-				})
-			})
+			built = e.build(l, baseEnv)
 		})
 	} else {
-		initEnv := e.resolveEnv(baseEnv, 0)
-		reactive.UntrackDo(func() {
-			defer enterEnv(initEnv).leave()
-			built = spec.Build(closeFn)
-		})
+		built = e.build(l, baseEnv)
 	}
 	e.building = false
 	if e.dismissed {
-		if e.dispose != nil {
-			dispose := e.dispose
-			e.dispose = nil
-			dispose()
-		}
+		e.disposeAll()
 		h.markChanged()
-		if e.pendingOnClose && e.onClose != nil {
-			e.onClose()
-		}
-		if e.pendingOnDismiss && e.spec.OnDismiss != nil {
-			e.spec.OnDismiss()
-		}
+		e.firePending()
 		return e
 	}
 	if built == nil {
@@ -318,14 +301,139 @@ func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackE
 	}
 
 	h.entries = append(h.entries, e)
+	h.sortEntries()
+	h.markChanged()
+	return e
+}
+
+// sortEntries orders the stack by layer, then by when each entry was first
+// pushed.
+func (h *overlayHost) sortEntries() {
 	slices.SortStableFunc(h.entries, func(a, b *overlayEntry) int {
 		if c := cmp.Compare(a.spec.Layer, b.spec.Layer); c != 0 {
 			return c
 		}
 		return cmp.Compare(a.order, b.order)
 	})
+}
+
+// build runs e.spec.Build under a build root of its own beneath
+// e.entryOwner, so a later replace can dispose what one build made without
+// ending the entry. Without a live entry owner it builds unowned.
+func (e *overlayEntry) build(l *frameLoop, baseEnv Env) Widget {
+	var built Widget
+	run := func() {
+		initEnv := e.resolveEnv(baseEnv, 0)
+		reactive.UntrackDo(func() {
+			defer enterEnv(initEnv).leave()
+			built = e.spec.Build(e.closeFn)
+		})
+	}
+	if e.entryOwner == nil || e.entryOwner.Disposed() {
+		run()
+		return built
+	}
+	reactive.WithOwner(e.entryOwner, func() {
+		e.buildDispose = reactive.RootWith(l, "overlay-"+strconv.FormatUint(e.id, 10), func() {
+			e.buildOwner = reactive.CurrentOwner()
+			run()
+		})
+	})
+	return built
+}
+
+// mountOwner is the owner the entry's current widget mounts components and
+// custom nodes under: its build root while live, else the entry's owner.
+func (e *overlayEntry) mountOwner() *reactive.Computation {
+	if e.buildOwner != nil && !e.buildOwner.Disposed() {
+		return e.buildOwner
+	}
+	return e.entryOwner
+}
+
+// disposeBuild disposes what the entry's last build made, leaving the entry.
+func (e *overlayEntry) disposeBuild() {
+	e.buildOwner = nil
+	if e.buildDispose != nil {
+		dispose := e.buildDispose
+		e.buildDispose = nil
+		dispose()
+	}
+}
+
+// disposeAll disposes the entry's owner and with it every build.
+func (e *overlayEntry) disposeAll() {
+	e.buildOwner, e.buildDispose = nil, nil
+	if e.dispose != nil {
+		dispose := e.dispose
+		e.dispose = nil
+		dispose()
+	}
+}
+
+// firePending runs the callbacks a dismissal during a build put off.
+func (e *overlayEntry) firePending() {
+	if e.pendingOnClose && e.onClose != nil {
+		e.onClose()
+	}
+	if e.pendingOnDismiss && e.spec.OnDismiss != nil {
+		e.spec.OnDismiss()
+	}
+}
+
+// replace puts spec in the place of e's overlay: the entry keeps its id,
+// stack position and slot, what its last build made is disposed without a
+// dismissal, the new content is built and adopts the old one's interactive
+// state, and its lifetime starts again. It reports false when the new build
+// dismissed the entry.
+func (e *overlayEntry) replace(spec OverlaySpec, fallbackEnv Env, hasFallback bool) bool {
+	h := e.host
+	l := h.loop
+	if spec.Layer == 0 {
+		spec.Layer = LayerModal
+	}
+	oldLayer := e.spec.Layer
+	prev := e.widget
+	e.disposeBuild()
+	e.spec = spec
+	if hasFallback {
+		e.fallbackEnv, e.hasFallback = fallbackEnv, true
+	}
+	e.expiresAt = time.Time{}
+	e.pendingOnClose, e.pendingOnDismiss = false, false
+
+	var baseEnv Env
+	if l != nil {
+		baseEnv = l.surfaceEnv()
+	}
+	e.building = true
+	built := e.build(l, baseEnv)
+	e.building = false
+	if e.dismissed {
+		h.entries = slices.DeleteFunc(h.entries, func(x *overlayEntry) bool { return x == e })
+		e.disposeAll()
+		h.markChanged()
+		e.firePending()
+		return false
+	}
+	if built == nil {
+		built = Empty()
+	}
+	if a, ok := built.(Adopter); ok && prev != nil && built != prev {
+		a.Adopt(prev)
+	}
+	e.widget = built
+
+	if spec.Duration > 0 && l != nil {
+		clk := &l.world().frame
+		e.expiresAt = clk.raw().Add(spec.Duration)
+		clk.requestWake(e.expiresAt)
+	}
+	if spec.Layer != oldLayer {
+		h.sortEntries()
+	}
 	h.markChanged()
-	return e
+	return true
 }
 
 func (h *overlayHost) markChanged() {
@@ -356,11 +464,7 @@ func (h *overlayHost) remove(e *overlayEntry, fireOnClose, fireOnDismiss bool) {
 	}
 	h.entries = slices.DeleteFunc(h.entries, func(x *overlayEntry) bool { return x == e })
 	h.markChanged()
-	if e.dispose != nil {
-		dispose := e.dispose
-		e.dispose = nil
-		dispose()
-	}
+	e.disposeAll()
 	if fireOnClose && e.onClose != nil {
 		e.onClose()
 	}
@@ -381,11 +485,7 @@ func (h *overlayHost) close() {
 			continue
 		}
 		e.dismissed = true
-		if e.dispose != nil {
-			dispose := e.dispose
-			e.dispose = nil
-			dispose()
-		}
+		e.disposeAll()
 	}
 	h.rev++
 }
@@ -442,7 +542,7 @@ func (e *overlayEntry) resolveEnv(baseEnv Env, layerIdx int) Env {
 	}
 	outerCache, _ := env.Get(cacheOwner)
 	env = env.With(stableEnvKey, stableEnvVal{})
-	env = env.With(overlayMountKey, overlayMountInfo{entry: e, owner: e.entryOwner, outerCache: outerCache})
+	env = env.With(overlayMountKey, overlayMountInfo{entry: e, owner: e.mountOwner(), outerCache: outerCache})
 	return env
 }
 
@@ -468,8 +568,8 @@ func (h *overlayHost) layout(size Size, baseEnv Env) {
 			}()
 			e.size = MeasureWidget(e.widget, Loose(size), env)
 		}
-		if e.entryOwner != nil && !e.entryOwner.Disposed() {
-			reactive.WithOwner(e.entryOwner, run)
+		if owner := e.mountOwner(); owner != nil && !owner.Disposed() {
+			reactive.WithOwner(owner, run)
 		} else {
 			run()
 		}
@@ -572,4 +672,74 @@ func overlayContentRect(spec OverlaySpec, size Size, viewport Rect) Rect {
 		return Rct(Pt(x, y), size)
 	}
 	return Rect{Size: size}
+}
+
+// OverlayHandle refers to an overlay pushed by UI.Present: it dismisses the
+// overlay, replaces its content in place, and reports whether it is still
+// up. The zero value refers to no overlay; its methods do nothing and Active
+// reports false. A handle is a value and may be copied; every copy refers to
+// the same overlay. Call its methods on the UI thread.
+type OverlayHandle struct {
+	entry *overlayEntry
+}
+
+// Dismiss takes the overlay down and runs its OnDismiss, as its close
+// function does. It is idempotent, and does nothing on the zero value or
+// once the overlay has gone. h.Dismiss is a ggui.Cleanup.
+func (h OverlayHandle) Dismiss() {
+	if h.entry != nil {
+		h.entry.dismiss()
+	}
+}
+
+// Active reports whether the overlay is still up: not dismissed, not
+// expired, and its window or probe not closed.
+func (h OverlayHandle) Active() bool {
+	e := h.entry
+	if e == nil || e.dismissed || e.host == nil {
+		return false
+	}
+	return e.host.loop == nil || !e.host.loop.closed
+}
+
+// Update replaces the overlay with o where it stands: it keeps its place in
+// the stack, builds o's content in the place of the old one, which hands
+// hover, press and focus to the new one when it is an Adopter, and starts
+// o's lifetime again: a positive Duration runs from now, a zero one keeps it
+// up until dismissed. What the old content's build made is disposed, and its
+// OnDismiss does not run; o's OnDismiss runs when the overlay is dismissed.
+// A new Layer moves the overlay among the layers.
+//
+// It reports false, and changes nothing, when the overlay has gone, when u
+// belongs to another window or probe or to an unmounted owner, or when it
+// is called from the overlay's own Build. It panics if o is nil or has no
+// Build function.
+func (h OverlayHandle) Update(u UI, o Overlay) bool {
+	u.tok.mustValid("UI")
+	if o == nil {
+		panic("ggui: OverlayHandle.Update requires a non-nil Overlay")
+	}
+	spec := o.OverlaySpec()
+	if spec.Build == nil {
+		panic("ggui: OverlayHandle.Update requires an Overlay with a non-nil Build function")
+	}
+	if !h.Active() {
+		return false
+	}
+	e := h.entry
+	if (u.owner != nil && u.owner.Disposed()) || e.building {
+		return false
+	}
+	l := u.resolveLoop()
+	if l == nil || l != e.host.loop {
+		return false
+	}
+	var fallbackEnv Env
+	hasFallback := false
+	if u.hasEnv {
+		fallbackEnv, hasFallback = u.env, true
+	} else if w := l.world(); w.envSet {
+		fallbackEnv, hasFallback = w.envAt, true
+	}
+	return e.replace(spec, fallbackEnv, hasFallback)
 }

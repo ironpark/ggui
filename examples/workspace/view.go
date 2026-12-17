@@ -10,13 +10,12 @@ import (
 func build(m *model) ggui.Widget {
 	return ggui.Component(func(b ggui.Build) ggui.Widget {
 		port := b.Port()
-		var lastToast ggui.Cleanup
+		var lastToast ui.ToastHandle
 		showToast := func(t ui.ToastEntry) {
 			port.Post(func(u ggui.UI) {
-				if lastToast != nil {
-					lastToast()
+				if !lastToast.Update(u, t) {
+					lastToast = t.Show(u)
 				}
-				lastToast = t.Show(u)
 			})
 		}
 

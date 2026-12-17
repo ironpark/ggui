@@ -460,9 +460,9 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 				ui.Button("Info", func(ggui.UI) { showToast(ui.Toast("Heads up", "A new version is available.").Info()) }).Outline(),
 				ui.Button("Warning", func(ggui.UI) { showToast(ui.Toast("Storage almost full", "Free some space soon.").Warning()) }).Outline(),
 				ui.Button("Loading", func(u ggui.UI) {
-					var dismiss ggui.Cleanup
+					var notice ui.ToastHandle
 					toastPort.Post(func(u ggui.UI) {
-						dismiss = ui.Toast("Uploading", "Sending the file…").Loading().Position(u.Peek(toastPosition)).Show(u)
+						notice = ui.Toast("Uploading", "Sending the file…").Loading().Position(u.Peek(toastPosition)).Show(u)
 					})
 					u.Async(1500*time.Millisecond, func(ctx context.Context, delay time.Duration) (bool, error) {
 						select {
@@ -473,10 +473,9 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 						}
 					}, func(ggui.UI, bool, error) {
 						toastPort.Post(func(u ggui.UI) {
-							if dismiss != nil {
-								dismiss()
-							}
-							ui.Toast("Uploaded", "The file is stored.").Success().Position(u.Peek(toastPosition)).Show(u)
+							// The loading notice becomes the result where it stands;
+							// one already dismissed shows nothing.
+							notice.Update(u, ui.Toast("Uploaded", "The file is stored.").Success().Position(u.Peek(toastPosition)))
 						})
 					})
 				}).Outline(),

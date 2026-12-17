@@ -130,8 +130,9 @@ func (t ToastEntry) Warning() ToastEntry { return t.Type(ToastWarning) }
 // Error leads the notice with an error mark in the theme's Destructive color.
 func (t ToastEntry) Error() ToastEntry { return t.Type(ToastError) }
 
-// Loading leads the notice with a spinner and keeps it until dismissed via the
-// Cleanup returned by Show; a later Duration gives it a lifetime.
+// Loading leads the notice with a spinner and keeps it until dismissed, by
+// its close button or the ToastHandle Show returned; a later Duration gives
+// it a lifetime. Update the handle with the result when the work ends.
 func (t ToastEntry) Loading() ToastEntry {
 	t.duration = 0
 	return t.Type(ToastLoading)
@@ -169,11 +170,41 @@ func (t ToastEntry) Overlay() ggui.Overlay {
 
 // Show pushes the toast directly onto the active Window or Probe's built-in
 // OverlayHost on LayerNotice (40) with FrameClock-driven expiration — no
-// tree mounting or separate host widget required. It returns an idempotent
-// Cleanup that dismisses the toast early.
-func (t ToastEntry) Show(u ggui.UI) ggui.Cleanup {
-	return u.Present(t.Overlay())
+// tree mounting or separate host widget required. It returns a ToastHandle
+// that changes the notice in place or dismisses it early.
+func (t ToastEntry) Show(u ggui.UI) ToastHandle {
+	return ToastHandle{overlay: u.Present(t.Overlay())}
 }
+
+// ToastHandle refers to a notice Show put up. The zero value refers to no
+// notice: Update reports false and Dismiss does nothing. Copies refer to the
+// same notice. Call its methods on the UI thread, from a ggui.UI.
+//
+//	notice := ui.Toast("Uploading", "0%").Loading().Show(u)
+//	// ... as the work goes on:
+//	notice.Update(u, ui.Toast("Uploading", "42%").Loading())
+//	// ... when it ends:
+//	notice.Update(u, ui.Toast("Uploaded", "The file is stored.").Success())
+type ToastHandle struct {
+	overlay ggui.OverlayHandle
+}
+
+// Update replaces the notice with entry where it stands, in its place in the
+// stack, and starts its lifetime again: entry's Duration runs from now, and
+// a Loading or zero-Duration entry stays until dismissed. A pointer over the
+// notice or focus on its buttons stays where it was. It reports false, and
+// shows nothing, when the notice has already gone: dismissed, expired, or
+// its window closed.
+func (h ToastHandle) Update(u ggui.UI, entry ToastEntry) bool {
+	return h.overlay.Update(u, entry.Overlay())
+}
+
+// Dismiss takes the notice down. It is idempotent, and h.Dismiss is a
+// ggui.Cleanup.
+func (h ToastHandle) Dismiss() { h.overlay.Dismiss() }
+
+// Active reports whether the notice is still up.
+func (h ToastHandle) Active() bool { return h.overlay.Active() }
 
 // toastClose is the close button of a notice: a ghost button whose mark
 // is muted.
@@ -183,8 +214,27 @@ var toastClose = builtinVariant("toast-close", func(t *theme.Theme) ButtonStyle 
 	return s
 })
 
+// toastPart names a button of a notice in its key.
+type toastPart uint8
+
+const (
+	toastPartDismiss toastPart = iota + 1
+	toastPartAction
+)
+
+// toastPartKey keys a notice's button by the notice's identity, so the
+// button keeps its hover, press and focus when ToastHandle.Update rebuilds
+// the notice, and buttons of different notices never share state.
+type toastPartKey struct {
+	id   *byte
+	part toastPart
+}
+
 type toastOverlayWidget struct {
 	widgetseal.Impl
+	// id is the notice's identity: one per Show, carried to the widget an
+	// Update builds by Adopt.
+	id         *byte
 	msg        ToastEntry
 	close      func()
 	title      *widget.TextWidget
@@ -202,6 +252,7 @@ type toastOverlayWidget struct {
 
 func newToastOverlayWidget(msg ToastEntry, close func()) *toastOverlayWidget {
 	w := &toastOverlayWidget{
+		id:        new(byte),
 		msg:       msg,
 		close:     close,
 		title:     widget.Text(msg.title),
@@ -234,10 +285,37 @@ func newToastOverlayWidget(msg ToastEntry, close func()) *toastOverlayWidget {
 	parts = append(parts, w.dismissBtn)
 	w.rowFlow = widget.Row(parts...).Align(widget.AlignCenter)
 	w.body = widget.Box(w.rowFlow)
+	w.keyParts()
 	return w
 }
 
-func (w *toastOverlayWidget) HitID() any { return w }
+// keyParts keys the notice's buttons by its identity.
+func (w *toastOverlayWidget) keyParts() {
+	w.dismissBtn.inter.SetKey(toastPartKey{id: w.id, part: toastPartDismiss})
+	if w.actionBtn != nil {
+		w.actionBtn.inter.SetKey(toastPartKey{id: w.id, part: toastPartAction})
+	}
+}
+
+// HitID implements ggui.Identified: the notice's identity, which an
+// updated notice keeps.
+func (w *toastOverlayWidget) HitID() any { return w.id }
+
+// Adopt implements ggui.Adopter: a notice built by ToastHandle.Update takes
+// the identity of the one it replaces, and its buttons their hover, press
+// and focus.
+func (w *toastOverlayWidget) Adopt(prev any) {
+	p, ok := prev.(*toastOverlayWidget)
+	if !ok || p == w {
+		return
+	}
+	w.id = p.id
+	w.keyParts()
+	w.dismissBtn.Adopt(p.dismissBtn)
+	if w.actionBtn != nil && p.actionBtn != nil {
+		w.actionBtn.Adopt(p.actionBtn)
+	}
+}
 
 func (w *toastOverlayWidget) Semantics() (ggui.Role, string) {
 	return ggui.RoleStatus, w.msg.title

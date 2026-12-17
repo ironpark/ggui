@@ -434,9 +434,12 @@ func (u UI) Async[In, Out any](in In, work func(context.Context, In) (Out, error
 }
 
 // Present imperatively pushes a one-shot Overlay onto the active window or
-// probe's built-in 5-layer OverlayHost and returns an idempotent Cleanup that
-// dismisses it.
-func (u UI) Present(o Overlay) Cleanup {
+// probe's built-in 5-layer OverlayHost and returns a handle to it: Dismiss
+// takes it down (h.Dismiss is an idempotent Cleanup), Update replaces it in
+// place, and Active reports whether it is still up. When u's owner has
+// unmounted or its window has closed, nothing is pushed and the zero handle
+// is returned.
+func (u UI) Present(o Overlay) OverlayHandle {
 	u.tok.mustValid("UI")
 	if o == nil {
 		panic("ggui: UI.Present requires a non-nil Overlay")
@@ -446,14 +449,14 @@ func (u UI) Present(o Overlay) Cleanup {
 		panic("ggui: UI.Present requires an Overlay with a non-nil Build function")
 	}
 	if u.owner != nil && u.owner.Disposed() {
-		return func() {}
+		return OverlayHandle{}
 	}
 	l := u.resolveLoop()
 	if l == nil {
 		if u.post == nil && loopOf(u.owner) == nil && runningLoop() == nil {
 			panic("ggui: UI.Present requires an active window or probe")
 		}
-		return func() {}
+		return OverlayHandle{}
 	}
 	var fallbackEnv Env
 	hasFallback := false
@@ -463,7 +466,7 @@ func (u UI) Present(o Overlay) Cleanup {
 		fallbackEnv, hasFallback = w.envAt, true
 	}
 	entry := l.overlays.push(spec, nil, fallbackEnv, hasFallback, nil)
-	return entry.dismiss
+	return OverlayHandle{entry: entry}
 }
 
 // Port is a goroutine-safe handle for posting work back to the UI thread.

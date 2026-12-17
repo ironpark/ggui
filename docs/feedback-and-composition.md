@@ -55,7 +55,7 @@ makes one: a disclosure easing open in a pane repaints that pane alone.
 
 `ui.Toast(title, description)` returns a `ui.ToastEntry`. Show it from a
 `ggui.Action` with `.Show(u)`. The window or probe hosts the notice and
-returns a `ggui.Cleanup` for early dismissal. Use `.Overlay()` to pass the
+returns a `ui.ToastHandle` that refers to it. Use `.Overlay()` to pass the
 entry to `u.Present` or `b.Present`.
 
 ```go
@@ -67,9 +67,38 @@ ui.Button("Archive", func(u ggui.UI) {
 })
 ```
 
-`.Loading()` stays open until dismissed. Keep the cleanup, call it when
-the operation completes, then show the result with a fresh UI callback.
 `.Duration(d)` sets a timeout and `.Countdown()` displays its progress.
+`.Loading()` stays open until dismissed.
+
+The handle changes the notice after it is up:
+
+- `Update(u, entry)` replaces the notice with `entry` where it stands, in
+  its place in the stack, and starts its lifetime again: `entry`'s
+  `Duration` runs from the update, and a `Loading()` or `Duration(0)` entry
+  stays until dismissed. Hover and keyboard focus on its buttons carry over.
+  It reports `false`, and shows nothing, once the notice has gone:
+  dismissed, expired or its window closed.
+- `Dismiss()` takes the notice down early. It is idempotent, and
+  `h.Dismiss` is a `ggui.Cleanup`.
+- `Active()` reports whether the notice is still up.
+
+The zero `ui.ToastHandle` refers to no notice. Keep the handle of a
+loading notice and update it as the work goes on, then with its result:
+
+```go
+var notice ui.ToastHandle
+port.Post(func(u ggui.UI) {
+    notice = ui.Toast("Uploading", "0%").Loading().Show(u)
+})
+// As the work reports progress:
+port.Post(func(u ggui.UI) {
+    notice.Update(u, ui.Toast("Uploading", "42%").Loading())
+})
+// When it ends, the loading notice becomes the result:
+port.Post(func(u ggui.UI) {
+    notice.Update(u, ui.Toast("Uploaded", "The file is stored.").Success())
+})
+```
 
 ## Sheets and drawers
 
@@ -88,7 +117,12 @@ b.Present(details, ui.Drawer(ui.DrawerBottom, summary).
 `b.Present(open, overlay)` takes a `ggui.Binding[bool]`. Dismissal writes
 `false` back to the binding. Closing the binding or unmounting the owner
 removes the overlay. For a one-time presentation inside an action,
-`u.Present(overlay)` returns an idempotent dismissal function.
+`u.Present(overlay)` returns a `ggui.OverlayHandle`: `Dismiss()` takes the
+overlay down (idempotent; `h.Dismiss` is a `ggui.Cleanup`), `Active()`
+reports whether it is still up, and `Update(u, overlay)` replaces it in
+place and starts its `Duration` again, as `ui.ToastHandle.Update` does.
+Update disposes what the old content built without running its
+`OnDismiss`; the new overlay's `OnDismiss` runs when it is dismissed.
 
 ## Grouped actions and choices
 

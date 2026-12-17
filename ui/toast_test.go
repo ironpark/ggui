@@ -55,16 +55,16 @@ func TestToastPositionAnchorsNotices(t *testing.T) {
 	defer p.Close()
 	p.Advance(0)
 
-	var dismissTop ggui.Cleanup
+	var top ToastHandle
 	p.Port().Post(func(u ggui.UI) {
-		dismissTop = Toast("TopLeft", "").Position(ToastTopLeft).Duration(0).Show(u)
+		top = Toast("TopLeft", "").Position(ToastTopLeft).Duration(0).Show(u)
 	})
 	p.Frame()
 	r := toastRect(t, p, "TopLeft")
 	if r.Origin != ggui.Pt(16, 16) {
 		t.Fatalf("ToastTopLeft origin = %v, want (16, 16)", r.Origin)
 	}
-	dismissTop()
+	top.Dismiss()
 	p.Frame()
 
 	p.Port().Post(func(u ggui.UI) {
@@ -180,12 +180,12 @@ func TestToastSevenToastStackingNeverCollides(t *testing.T) {
 	pShort := ggui.NewProbe(widget.EmptyBox().Size(600, 300), ggui.Sz(600, 300))
 	defer pShort.Close()
 	pShort.Advance(0)
-	var dismissNewest ggui.Cleanup
+	var newest ToastHandle
 	pShort.Port().Post(func(u ggui.UI) {
 		for i := 1; i <= 7; i++ {
 			c := Toast(fmt.Sprintf("Short %d", i), "Body").Duration(0).Show(u)
 			if i == 7 {
-				dismissNewest = c
+				newest = c
 			}
 		}
 	})
@@ -212,7 +212,7 @@ func TestToastSevenToastStackingNeverCollides(t *testing.T) {
 	}
 
 	// Dismissing the newest toast lets the next queued notice appear cleanly.
-	dismissNewest()
+	newest.Dismiss()
 	pShort.Frame()
 	if _, ok := pShort.Semantics().Find(ggui.RoleStatus, "Short 6"); !ok {
 		t.Fatal("Short 6 should remain visible after dismissing Short 7")
@@ -278,5 +278,342 @@ func TestToastCountdownDrawsProgressBarAndExpires(t *testing.T) {
 	}
 	if _, ok := p.Window().Semantics().Find(ggui.RoleStatus, "Counting"); ok {
 		t.Fatal("Countdown toast did not expire after 4s")
+	}
+}
+
+// statusNames lists the notices up, in paint order.
+func statusNames(p *ggui.Probe) []string {
+	var names []string
+	for _, n := range p.Semantics().Nodes(ggui.RoleStatus) {
+		names = append(names, n.Name)
+	}
+	return names
+}
+
+func TestToastHandleLoadingProgressThenSuccess(t *testing.T) {
+	t.Parallel()
+	p := ggui.NewProbe(widget.EmptyBox().Size(600, 500), ggui.Sz(600, 500))
+	defer p.Close()
+	p.Advance(0)
+
+	var notice ToastHandle
+	p.Do(func(u ggui.UI) {
+		notice = Toast("Uploading 0%", "Sending the file").Loading().Show(u)
+	})
+	p.Frame()
+	if got := statusNames(p); len(got) != 1 || got[0] != "Uploading 0%" {
+		t.Fatalf("notices = %v, want [Uploading 0%%]", got)
+	}
+	// A loading notice has no lifetime.
+	p.Advance(30 * time.Second)
+	if !notice.Active() {
+		t.Fatal("loading notice expired")
+	}
+	for _, pct := range []int{10, 42, 99} {
+		title := fmt.Sprintf("Uploading %d%%", pct)
+		var ok bool
+		p.Do(func(u ggui.UI) {
+			ok = notice.Update(u, Toast(title, "Sending the file").Loading())
+		})
+		if !ok {
+			t.Fatalf("Update to %q reported false", title)
+		}
+		p.Frame()
+		if got := statusNames(p); len(got) != 1 || got[0] != title {
+			t.Fatalf("after progress update notices = %v, want [%s]", got, title)
+		}
+		p.Advance(10 * time.Second)
+	}
+
+	var ok bool
+	p.Do(func(u ggui.UI) {
+		ok = notice.Update(u, Toast("Uploaded", "The file is stored.").Success().Duration(2*time.Second).Countdown())
+	})
+	if !ok {
+		t.Fatal("Update to the result reported false")
+	}
+	p.Frame()
+	if got := statusNames(p); len(got) != 1 || got[0] != "Uploaded" {
+		t.Fatalf("after the result notices = %v, want [Uploaded]", got)
+	}
+	// The result's lifetime runs from the update, not from Show.
+	p.Advance(1900 * time.Millisecond)
+	if !notice.Active() {
+		t.Fatal("result expired before its lifetime from the update ran out")
+	}
+	if _, ok := p.FindSemantics(ggui.RoleStatus, "Uploaded"); !ok {
+		t.Fatal("result notice not shown before it expires")
+	}
+	p.Advance(200 * time.Millisecond)
+	if notice.Active() {
+		t.Fatal("result did not expire after its Duration")
+	}
+	if got := statusNames(p); len(got) != 0 {
+		t.Fatalf("notices after expiry = %v, want none", got)
+	}
+
+	// An expired notice is not put back up.
+	p.Do(func(u ggui.UI) {
+		ok = notice.Update(u, Toast("Again", "").Loading())
+	})
+	if ok {
+		t.Fatal("Update on an expired notice reported true")
+	}
+	p.Frame()
+	if got := statusNames(p); len(got) != 0 {
+		t.Fatalf("Update re-showed an expired notice: %v", got)
+	}
+}
+
+func TestToastHandleCountdownFollowsTheUpdatedLifetime(t *testing.T) {
+	t.Parallel()
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.EmptyBox().Size(500, 300)
+	}, ggui.Sz(500, 300))
+	defer p.Close()
+	_ = p.Window().Semantics()
+	p.Step(0)
+
+	var notice ToastHandle
+	p.Window().Port().Post(func(u ggui.UI) {
+		notice = Toast("Working", "").Loading().Show(u)
+	})
+	p.Step(16 * time.Millisecond)
+	p.Window().Port().Post(func(u ggui.UI) {
+		notice.Update(u, Toast("Done", "").Success().Duration(time.Second).Countdown())
+	})
+	if fr := p.Step(16 * time.Millisecond); !fr.Next {
+		t.Fatal("an updated countdown notice should keep frames coming while its bar runs")
+	}
+	if _, ok := p.Window().Semantics().Find(ggui.RoleStatus, "Done"); !ok {
+		t.Fatal("updated notice not shown")
+	}
+	for range 80 {
+		p.Step(16 * time.Millisecond)
+	}
+	if _, ok := p.Window().Semantics().Find(ggui.RoleStatus, "Done"); ok {
+		t.Fatal("updated countdown notice did not expire")
+	}
+	if notice.Active() {
+		t.Fatal("handle still active after expiry")
+	}
+}
+
+func TestToastHandleUpdateRestartsOrClearsExpiry(t *testing.T) {
+	t.Parallel()
+	p := ggui.NewProbe(widget.EmptyBox().Size(600, 500), ggui.Sz(600, 500))
+	defer p.Close()
+	p.Advance(0)
+
+	// A new Duration runs from the update.
+	var timed ToastHandle
+	p.Do(func(u ggui.UI) { timed = Toast("Timed", "").Duration(2 * time.Second).Show(u) })
+	p.Frame()
+	p.Advance(1500 * time.Millisecond)
+	p.Do(func(u ggui.UI) {
+		if !timed.Update(u, Toast("Timed again", "").Duration(2*time.Second)) {
+			t.Error("Update on a live notice reported false")
+		}
+	})
+	p.Advance(1 * time.Second) // 2.5s after Show: the old lifetime has run out
+	if _, ok := p.FindSemantics(ggui.RoleStatus, "Timed again"); !ok {
+		t.Fatal("updated notice expired on its old lifetime")
+	}
+	p.Advance(1100 * time.Millisecond)
+	if _, ok := p.FindSemantics(ggui.RoleStatus, "Timed again"); ok || timed.Active() {
+		t.Fatal("updated notice outlived its new Duration")
+	}
+
+	// Loading takes the lifetime away.
+	var loading ToastHandle
+	p.Do(func(u ggui.UI) { loading = Toast("Short", "").Duration(time.Second).Show(u) })
+	p.Frame()
+	p.Advance(500 * time.Millisecond)
+	p.Do(func(u ggui.UI) { loading.Update(u, Toast("Waiting", "").Loading()) })
+	p.Advance(10 * time.Second)
+	if _, ok := p.FindSemantics(ggui.RoleStatus, "Waiting"); !ok || !loading.Active() {
+		t.Fatal("a notice updated to Loading kept its old lifetime")
+	}
+	// And Duration(0) keeps it up too.
+	p.Do(func(u ggui.UI) { loading.Update(u, Toast("Pinned", "").Duration(0)) })
+	p.Advance(10 * time.Second)
+	if _, ok := p.FindSemantics(ggui.RoleStatus, "Pinned"); !ok {
+		t.Fatal("a notice updated to Duration(0) expired")
+	}
+}
+
+func TestToastHandleUpdateKeepsStackSlot(t *testing.T) {
+	t.Parallel()
+	p := ggui.NewProbe(widget.EmptyBox().Size(600, 700), ggui.Sz(600, 700))
+	defer p.Close()
+	p.Advance(0)
+
+	var middle ToastHandle
+	p.Do(func(u ggui.UI) {
+		Toast("Older", "One line").Duration(0).Show(u)
+		middle = Toast("Middle", "One line").Duration(0).Show(u)
+		Toast("Newest", "One line").Duration(0).Show(u)
+	})
+	p.Frame()
+	olderBefore := toastRect(t, p, "Older")
+	middleBefore := toastRect(t, p, "Middle")
+	newestBefore := toastRect(t, p, "Newest")
+
+	long := strings.Repeat("Detailed progress text wrapping across several lines. ", 6)
+	p.Do(func(u ggui.UI) {
+		if !middle.Update(u, Toast("Middle tall", long).Duration(0)) {
+			t.Error("Update on the middle notice reported false")
+		}
+	})
+	p.Frame()
+	if got := statusNames(p); len(got) != 3 {
+		t.Fatalf("notices after update = %v, want three", got)
+	}
+	older := toastRect(t, p, "Older")
+	mid := toastRect(t, p, "Middle tall")
+	newest := toastRect(t, p, "Newest")
+	if newest != newestBefore {
+		t.Fatalf("newest notice moved from %v to %v", newestBefore, newest)
+	}
+	if mid.Size.H <= middleBefore.Size.H {
+		t.Fatalf("updated middle notice height %v, want taller than %v", mid.Size.H, middleBefore.Size.H)
+	}
+	// It stays between the other two: its bottom where it was, above the newest.
+	if got, want := mid.Origin.Y+mid.Size.H, middleBefore.Origin.Y+middleBefore.Size.H; got != want {
+		t.Fatalf("updated middle notice bottom = %v, want %v (its slot)", got, want)
+	}
+	if gap := newest.Origin.Y - (mid.Origin.Y + mid.Size.H); gap < 10 {
+		t.Fatalf("updated middle notice %v overlaps newest %v", mid, newest)
+	}
+	// The older one moves up by the height the middle one gained.
+	if gap := mid.Origin.Y - (older.Origin.Y + older.Size.H); gap < 10 {
+		t.Fatalf("older notice %v overlaps the updated middle %v", older, mid)
+	}
+	if got, want := olderBefore.Origin.Y-older.Origin.Y, mid.Size.H-middleBefore.Size.H; got != want {
+		t.Fatalf("older notice moved up %v, want %v", got, want)
+	}
+}
+
+func TestToastHandleAfterDismissAndZeroValue(t *testing.T) {
+	t.Parallel()
+	p := ggui.NewProbe(widget.EmptyBox().Size(600, 500), ggui.Sz(600, 500))
+	defer p.Close()
+	p.Advance(0)
+
+	var zero ToastHandle
+	var ok bool
+	p.Do(func(u ggui.UI) { ok = zero.Update(u, Toast("Zero", "")) })
+	zero.Dismiss()
+	if ok || zero.Active() {
+		t.Fatal("zero ToastHandle reported a notice")
+	}
+	var zeroOverlay ggui.OverlayHandle
+	p.Do(func(u ggui.UI) { ok = zeroOverlay.Update(u, Toast("Zero", "").Overlay()) })
+	zeroOverlay.Dismiss()
+	if ok || zeroOverlay.Active() {
+		t.Fatal("zero OverlayHandle reported an overlay")
+	}
+
+	var h ToastHandle
+	p.Do(func(u ggui.UI) { h = Toast("Gone", "").Duration(0).Show(u) })
+	p.Frame()
+	if !h.Active() {
+		t.Fatal("shown notice not active")
+	}
+	var dismiss ggui.Cleanup = h.Dismiss
+	dismiss()
+	h.Dismiss()
+	p.Frame()
+	if h.Active() {
+		t.Fatal("dismissed notice still active")
+	}
+	p.Do(func(u ggui.UI) { ok = h.Update(u, Toast("Back", "").Duration(0)) })
+	p.Frame()
+	if ok {
+		t.Fatal("Update after Dismiss reported true")
+	}
+	if got := statusNames(p); len(got) != 0 {
+		t.Fatalf("Update after Dismiss re-showed the notice: %v", got)
+	}
+
+	// A notice closed by its own button has gone too.
+	p.Do(func(u ggui.UI) { h = Toast("Closable", "").Duration(0).Show(u) })
+	p.Frame()
+	p.Tap("Dismiss Closable")
+	p.Do(func(u ggui.UI) { ok = h.Update(u, Toast("Back", "").Duration(0)) })
+	if ok || h.Active() {
+		t.Fatal("Update after the close button reported true")
+	}
+}
+
+func TestToastHandleUpdateKeepsDismissButtonState(t *testing.T) {
+	t.Parallel()
+	p := ggui.NewProbe(Button("Background", func(ggui.UI) {}), ggui.Sz(600, 500))
+	defer p.Close()
+	p.Advance(0)
+
+	var h ToastHandle
+	p.Do(func(u ggui.UI) { h = Toast("Step 1", "").Loading().Show(u) })
+	p.Frame()
+
+	// Focus the notice's close button from the keyboard.
+	for range 4 {
+		if n, ok := p.Semantics().Focused(); ok && n.Name == "Dismiss Step 1" {
+			break
+		}
+		p.Type(ggui.Mods{}, ggui.KeyTab)
+	}
+	if n, ok := p.Semantics().Focused(); !ok || n.Name != "Dismiss Step 1" {
+		t.Fatalf("focused = %q, %v; want the notice's close button", n.Name, ok)
+	}
+	p.Do(func(u ggui.UI) { h.Update(u, Toast("Step 2", "").Loading()) })
+	p.Frame()
+	if n, ok := p.Semantics().Focused(); !ok || n.Name != "Dismiss Step 2" {
+		t.Fatalf("after Update focused = %q, %v; want the updated close button", n.Name, ok)
+	}
+
+	// A press that began on the old close button finishes on the new one.
+	btn, ok := p.Find("Dismiss Step 2")
+	if !ok {
+		t.Fatal("no close button")
+	}
+	p.Move(btn.Center())
+	p.Press(btn.Center())
+	p.Do(func(u ggui.UI) { h.Update(u, Toast("Step 3", "").Loading()) })
+	p.Frame()
+	p.Release(btn.Center())
+	p.Frame()
+	if h.Active() {
+		t.Fatal("a press across Update did not close the notice")
+	}
+}
+
+func TestToastAdoptCarriesIdentityAndButtonState(t *testing.T) {
+	t.Parallel()
+	a := newToastOverlayWidget(Toast("A", "").Action("Undo", nil), func() {})
+	other := newToastOverlayWidget(Toast("Other", ""), func() {})
+	if a.HitID() == other.HitID() || a.dismissBtn.HitID() == other.dismissBtn.HitID() {
+		t.Fatal("two notices share an identity")
+	}
+	a.dismissBtn.inter.Hovered = true
+	a.dismissBtn.inter.Focused, a.dismissBtn.inter.FocusVisible = true, true
+	a.actionBtn.inter.Pressed = true
+
+	b := newToastOverlayWidget(Toast("B", "").Action("Redo", nil), func() {})
+	b.Adopt(a)
+	if b.HitID() != a.HitID() {
+		t.Fatal("updated notice did not take the identity of the one it replaced")
+	}
+	if b.dismissBtn.HitID() != a.dismissBtn.HitID() || b.actionBtn.HitID() != a.actionBtn.HitID() {
+		t.Fatal("updated notice's buttons not keyed by the adopted identity")
+	}
+	if s := b.dismissBtn.inter; !s.Hovered || !s.Focused || !s.FocusVisible {
+		t.Fatalf("close button state not carried: %+v", s)
+	}
+	if !b.actionBtn.inter.Pressed {
+		t.Fatal("action button press not carried")
+	}
+	if b.dismissBtn.HitID() == other.dismissBtn.HitID() {
+		t.Fatal("updated notice's close button shares a key with another notice")
 	}
 }

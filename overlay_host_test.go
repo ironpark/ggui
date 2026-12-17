@@ -281,7 +281,7 @@ func TestUIPresentOneShotCleanupAndFrameClockExpiration(t *testing.T) {
 					},
 				)
 			},
-		}))
+		})).Dismiss
 	})
 	p.Frame()
 	if _, ok := p.FindSemantics(RoleDialog, "OneShot"); !ok {
@@ -591,4 +591,241 @@ func TestOverlayValidationPanics(t *testing.T) {
 
 	mustPanic("expired Build.Present", func() { expiredB.Present(State(true), validOv) })
 	mustPanic("expired UI.Present", func() { expiredU.Present(validOv) })
+}
+
+type handleTestNode struct{}
+
+func (handleTestNode) Layout(_ *Layout, c Constraints) Size { return c.Constrain(Sz(10, 10)) }
+func (handleTestNode) Paint(*Paint)                         {}
+
+// statusOverlay is a notice-like overlay that paints a RoleStatus node named
+// name; build, when set, runs inside its Build.
+func statusOverlay(name string, layer OverlayLayer, onDismiss func(), build func() Widget) Overlay {
+	return NewOverlay(OverlaySpec{
+		Layer:     layer,
+		OnDismiss: onDismiss,
+		Build: func(func()) Widget {
+			var inner Widget
+			if build != nil {
+				inner = build()
+			}
+			return FromFuncs(
+				func(c Constraints, env Env) Size {
+					if inner != nil {
+						MeasureWidget(inner, c, env)
+					}
+					return c.Constrain(Sz(80, 40))
+				},
+				func(dst *Canvas, r Rect) {
+					dst.Node(r, SemanticsNode{Role: RoleStatus, Name: name}, func(dst *Canvas) {
+						if inner != nil {
+							dst.Paint(inner, r)
+						}
+					})
+				},
+			)
+		},
+	})
+}
+
+func TestOverlayHandleUpdateReplacesInPlace(t *testing.T) {
+	t.Parallel()
+	p := NewProbe(sized(300, 200), Sz(300, 200))
+	defer p.Close()
+	p.Advance(0)
+
+	var aCleanups, aMountCleanups, aCustomCleanups, aDismissed, bDismissed int
+	a := statusOverlay("A", LayerNotice, func() { aDismissed++ }, func() Widget {
+		reactive.OnCleanup(func() { aCleanups++ })
+		return column(
+			Component(func(b Build) Widget {
+				b.Effect(func(Read) Cleanup { return func() { aMountCleanups++ } })
+				return sized(10, 10)
+			}),
+			Custom(func(m *Mount) handleTestNode {
+				m.OnCleanup(func() { aCustomCleanups++ })
+				return handleTestNode{}
+			}),
+		)
+	})
+	b := statusOverlay("B", LayerNotice, func() { bDismissed++ }, nil)
+
+	var before, h, after OverlayHandle
+	p.Do(func(u UI) {
+		before = u.Present(statusOverlay("Before", LayerNotice, nil, nil))
+		h = u.Present(a)
+		after = u.Present(statusOverlay("After", LayerNotice, nil, nil))
+	})
+	p.Frame()
+	if _, ok := p.FindSemantics(RoleStatus, "A"); !ok {
+		t.Fatal("A not shown")
+	}
+	host := h.entry.host
+	id, slot := h.entry.id, slices.Index(host.entries, h.entry)
+
+	var ok bool
+	p.Do(func(u UI) { ok = h.Update(u, b) })
+	if !ok || !h.Active() {
+		t.Fatalf("Update = %v, Active = %v; want both true", ok, h.Active())
+	}
+	if aCleanups != 1 {
+		t.Fatalf("A's build scope cleanups = %d, want 1 (disposed by Update)", aCleanups)
+	}
+	if aDismissed != 0 {
+		t.Fatalf("A's OnDismiss ran %d times on Update, want 0", aDismissed)
+	}
+	// What A's content mounted goes with it, at the Update, not a frame later.
+	if aMountCleanups != 1 || aCustomCleanups != 1 {
+		t.Fatalf("component / custom node mounted in A cleaned up %d / %d times on Update, want 1 / 1", aMountCleanups, aCustomCleanups)
+	}
+	p.Frame()
+	if aMountCleanups != 1 || aCustomCleanups != 1 {
+		t.Fatalf("component / custom node mounted in A cleaned up %d / %d times, want 1 / 1", aMountCleanups, aCustomCleanups)
+	}
+	if _, ok := p.FindSemantics(RoleStatus, "A"); ok {
+		t.Fatal("A still shown after Update")
+	}
+	if _, ok := p.FindSemantics(RoleStatus, "B"); !ok {
+		t.Fatal("B not shown after Update")
+	}
+	if h.entry.id != id || slices.Index(host.entries, h.entry) != slot {
+		t.Fatalf("Update moved the entry: id %d -> %d, slot %d -> %d", id, h.entry.id, slot, slices.Index(host.entries, h.entry))
+	}
+	if got := len(host.entries); got != 3 {
+		t.Fatalf("entries after Update = %d, want 3", got)
+	}
+
+	// A new layer re-sorts the stack.
+	p.Do(func(u UI) { ok = h.Update(u, statusOverlay("B popover", LayerPopover, func() { bDismissed++ }, nil)) })
+	if !ok || host.entries[0] != h.entry {
+		t.Fatalf("Update to LayerPopover: ok = %v, first entry is ours = %v", ok, host.entries[0] == h.entry)
+	}
+	if bDismissed != 0 {
+		t.Fatalf("B's OnDismiss ran %d times on Update, want 0", bDismissed)
+	}
+
+	h.Dismiss()
+	h.Dismiss()
+	if bDismissed != 1 || aDismissed != 0 {
+		t.Fatalf("after Dismiss: B OnDismiss = %d, A OnDismiss = %d; want 1, 0", bDismissed, aDismissed)
+	}
+	if h.Active() {
+		t.Fatal("dismissed handle still active")
+	}
+	p.Do(func(u UI) { ok = h.Update(u, a) })
+	p.Frame()
+	if ok {
+		t.Fatal("Update after Dismiss reported true")
+	}
+	if _, found := p.FindSemantics(RoleStatus, "A"); found {
+		t.Fatal("Update after Dismiss re-showed the overlay")
+	}
+	if !before.Active() || !after.Active() {
+		t.Fatal("the other overlays went down")
+	}
+}
+
+func TestOverlayHandleUpdateRestartsExpiry(t *testing.T) {
+	t.Parallel()
+	p := NewProbe(sized(300, 200), Sz(300, 200))
+	defer p.Close()
+	p.Advance(0)
+
+	timed := func(name string, d time.Duration) Overlay {
+		return NewOverlay(OverlaySpec{Layer: LayerNotice, Duration: d, Build: statusOverlay(name, LayerNotice, nil, nil).OverlaySpec().Build})
+	}
+	var h OverlayHandle
+	p.Do(func(u UI) { h = u.Present(timed("T", 2*time.Second)) })
+	p.Frame()
+	p.Advance(1500 * time.Millisecond)
+	p.Do(func(u UI) { h.Update(u, timed("T2", 2*time.Second)) })
+	p.Advance(time.Second)
+	if !h.Active() {
+		t.Fatal("updated overlay expired on its old lifetime")
+	}
+	p.Advance(time.Second)
+	if h.Active() {
+		t.Fatal("updated overlay outlived its new lifetime")
+	}
+
+	p.Do(func(u UI) { h = u.Present(timed("U", time.Second)) })
+	p.Frame()
+	p.Do(func(u UI) { h.Update(u, timed("U2", 0)) })
+	p.Advance(5 * time.Second)
+	if !h.Active() || !h.entry.expiresAt.IsZero() {
+		t.Fatal("an update to Duration 0 kept the old lifetime")
+	}
+}
+
+func TestOverlayHandleUpdateKeepsRootProvide(t *testing.T) {
+	t.Parallel()
+	present := func(p *Probe, fn func(UI)) { p.Do(fn) }
+	post := func(p *Probe, fn func(UI)) { p.Port().Post(fn) }
+	run := func(p *Probe, fn func(UI)) { p.Do(func(UI) { RunAction(fn) }) }
+	for _, tc := range []struct {
+		name string
+		via  func(*Probe, func(UI))
+	}{{"Probe.Do", present}, {"Port.Post", post}, {"RunAction", run}} {
+		var first, second string
+		p := NewProbe(Provide(probeDoEnvKey, "root", sized(100, 100)), Sz(300, 200))
+		p.Frame()
+		var h OverlayHandle
+		tc.via(p, func(u UI) { h = u.Present(envRecorder(&first)) })
+		p.Frame()
+		ok := false
+		tc.via(p, func(u UI) { ok = h.Update(u, envRecorder(&second)) })
+		p.Frame()
+		p.Frame()
+		if !ok {
+			t.Errorf("%s: Update reported false", tc.name)
+		}
+		if first != "root" || second != "root" {
+			t.Errorf("%s: overlay Env before/after Update = %q/%q, want root/root", tc.name, first, second)
+		}
+		p.Close()
+	}
+}
+
+func TestOverlayHandleUpdateRefusals(t *testing.T) {
+	t.Parallel()
+	p := NewProbe(sized(300, 200), Sz(300, 200))
+	defer p.Close()
+	other := NewProbe(sized(300, 200), Sz(300, 200))
+	defer other.Close()
+	p.Frame()
+	other.Frame()
+
+	var h OverlayHandle
+	var inBuild bool
+	self := NewOverlay(OverlaySpec{Layer: LayerNotice, Build: func(func()) Widget {
+		RunAction(func(u UI) { inBuild = h.Update(u, statusOverlay("X", LayerNotice, nil, nil)) })
+		return sized(10, 10)
+	}})
+	p.Do(func(u UI) { h = u.Present(statusOverlay("Mine", LayerNotice, nil, nil)) })
+	var ok bool
+	other.Do(func(u UI) { ok = h.Update(u, statusOverlay("Theirs", LayerNotice, nil, nil)) })
+	if ok {
+		t.Fatal("Update from another probe's UI reported true")
+	}
+	p.Do(func(u UI) { ok = h.Update(u, self) })
+	if !ok || inBuild {
+		t.Fatalf("Update = %v, Update from inside the new Build = %v; want true, false", ok, inBuild)
+	}
+
+	mustPanic := func(name string, fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Fatalf("%s did not panic", name)
+			}
+		}()
+		fn()
+	}
+	p.Do(func(u UI) {
+		mustPanic("Update(nil)", func() { h.Update(u, nil) })
+		mustPanic("Update(no Build)", func() { h.Update(u, overlayValue{spec: OverlaySpec{}}) })
+	})
+	var expired UI
+	p.Do(func(u UI) { expired = u })
+	mustPanic("Update with an expired UI", func() { h.Update(expired, self) })
 }

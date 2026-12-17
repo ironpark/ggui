@@ -255,15 +255,16 @@ func TestOverlayDismissCleanupIsIdempotent(t *testing.T) {
 	for _, drawer := range []bool{false, true} {
 		closes := 0
 		p := ggui.NewProbe(widget.EmptyBox().Size(400, 300), ggui.Sz(400, 300))
-		var dismiss ggui.Cleanup
+		var h ggui.OverlayHandle
 		p.Port().Post(func(u ggui.UI) {
 			if drawer {
-				dismiss = u.Present(ui.Drawer(ui.DrawerBottom, widget.Text("Body")).OnDismiss(func() { closes++ }))
+				h = u.Present(ui.Drawer(ui.DrawerBottom, widget.Text("Body")).OnDismiss(func() { closes++ }))
 			} else {
-				dismiss = u.Present(ui.Dialog("T", widget.Text("Body")).OnDismiss(func() { closes++ }))
+				h = u.Present(ui.Dialog("T", widget.Text("Body")).OnDismiss(func() { closes++ }))
 			}
 		})
 		p.Frame()
+		var dismiss ggui.Cleanup = h.Dismiss
 		dismiss()
 		dismiss()
 		p.Frame()

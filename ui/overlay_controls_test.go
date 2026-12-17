@@ -81,19 +81,19 @@ func TestToastShowFrameClockExpirationWithoutIntermediateRepaints(t *testing.T) 
 		t.Fatal("Undo action should not have fired")
 	}
 
-	// Early dismissal via returned Cleanup.
-	var dismiss ggui.Cleanup
+	// Early dismissal via the returned handle.
+	var temp ui.ToastHandle
 	p.Port().Post(func(u ggui.UI) {
-		dismiss = ui.Toast("Temp", "Dismiss me").Duration(10 * time.Second).Show(u)
+		temp = ui.Toast("Temp", "Dismiss me").Duration(10 * time.Second).Show(u)
 	})
 	p.Frame()
 	if _, ok := p.FindSemantics(ggui.RoleStatus, "Temp"); !ok {
 		t.Fatal("Temp toast not shown")
 	}
-	dismiss()
+	temp.Dismiss()
 	p.Frame()
 	if _, ok := p.FindSemantics(ggui.RoleStatus, "Temp"); ok {
-		t.Fatal("Temp toast still visible after Cleanup")
+		t.Fatal("Temp toast still visible after Dismiss")
 	}
 }
 

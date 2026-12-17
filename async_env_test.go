@@ -449,17 +449,20 @@ func TestUIPresentAppPortWithZeroOpenWindows(t *testing.T) {
 		Build: func(func()) Widget { return sized(20, 20) },
 	})
 
-	// App.Port().Post when 0 windows are open must return a no-op Cleanup, not panic.
+	// App.Port().Post when 0 windows are open must return the zero handle, not panic.
 	a := New(Config{Title: "tray-app"}, func() Widget { return sized(10, 10) })
 	defer a.Close()
 	a.MainWindow().start()
 	a.MainWindow().Close()
 
 	ran := false
-	var dismiss Cleanup
+	h := OverlayHandle{entry: &overlayEntry{}}
 	if !a.Port().Post(func(u UI) {
 		ran = true
-		dismiss = u.Present(ov)
+		h = u.Present(ov)
+		if h.Update(u, ov) {
+			t.Error("Update on the zero handle reported true")
+		}
 	}) {
 		t.Fatal("App.Port().Post returned false while app alive with 0 open windows")
 	}
@@ -467,12 +470,12 @@ func TestUIPresentAppPortWithZeroOpenWindows(t *testing.T) {
 	if !ran {
 		t.Fatal("App.Port().Post callback did not run")
 	}
-	if dismiss == nil {
-		t.Fatal("UI.Present returned nil Cleanup with 0 open windows")
+	if h != (OverlayHandle{}) || h.Active() {
+		t.Fatal("UI.Present with 0 open windows returned a live handle")
 	}
 	// Idempotent no-op dismiss must not panic.
-	dismiss()
-	dismiss()
+	h.Dismiss()
+	h.Dismiss()
 
 	// UI with neither a loop nor an app/probe post function MUST still panic.
 	panicked := false
