@@ -127,6 +127,11 @@ type flow struct {
 	align      CrossAlign
 	children   []ggui.Widget
 
+	// slotOwner, when set, names the identity child i's Custom mounts are
+	// kept under, in place of the flow's slot i: EachWidget keys them by
+	// row, so a row that moves keeps its mounts. See childSlot.
+	slotOwner func(i int) any
+
 	rects  []ggui.Rect // borrowed from engine, or EachWidget.virtualRects on its virtual paths
 	engine layout.Scratch
 	items  []layout.Item
@@ -154,7 +159,8 @@ func (f *flow) Baseline() (float64, bool) {
 			continue // as tall as the flow, it is not on its baseline
 		}
 		child := f.children[i]
-		leave := ggui.EnterLayoutSlot(f, i)
+		parent, slot := f.childSlot(i)
+		leave := ggui.EnterLayoutSlot(parent, slot)
 		vacant := ggui.IsVacant(child)
 		if vacant {
 			leave()
@@ -248,7 +254,12 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			guard.inFlow = true
 			defer func() { guard.inFlow = false }()
 		}
-		defer ggui.EnterLayoutSlotIn(env, f, i).Leave()
+		parent, slot := f.childSlot(i)
+		if parent != any(f) {
+			// A slot of its own: the flow's sweep never sees it.
+			defer ggui.EndParentLayoutIn(env, parent)
+		}
+		defer ggui.EnterLayoutSlotIn(env, parent, slot).Leave()
 		m := measureWidget(f.children[i], c, env)
 		if byBaseline {
 			m.Baseline, m.HasBaseline = ggui.BaselineOf(f.children[i])
@@ -263,6 +274,15 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		f.rects = result.Children
 	}
 	return result.Size
+}
+
+// childSlot is the layout slot child i is measured in: the flow's slot i,
+// or slot 0 of the identity slotOwner gives it.
+func (f *flow) childSlot(i int) (any, int) {
+	if f.slotOwner != nil {
+		return f.slotOwner(i), 0
+	}
+	return f, i
 }
 
 // measureWidget is the boundary between widget state and geometry calculation.

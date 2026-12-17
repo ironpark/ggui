@@ -122,7 +122,7 @@ func (f *EachWidget[T, K]) layoutPinned(pitch, gap, crossMin, crossMax float64, 
 	e := f.entry(h)
 	f.touch++
 	e.seen, e.touch = f.frame, f.touch
-	f.pin.size = ggui.MeasureWidget(e.widget, f.constraints(f.extent, f.extent, crossMin, crossMax), env)
+	f.pin.size = f.measureRow(e, f.constraints(f.extent, f.extent, crossMin, crossMax), env)
 }
 
 // pinned returns the header row to draw pinned at the window's start, its

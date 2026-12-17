@@ -504,8 +504,20 @@ func (b CustomWidget) Paint(dst *Canvas, r Rect) {
 	w := canvasWorld(dst)
 	cm := w.resolveCustomMountForPaint(b, dst, r)
 	if cm == nil {
-		// Bare Paint without prior Layout (unusual, e.g. synthetic test).
+		// No mount was laid out for this node: a bare Paint without a
+		// Layout, as a synthetic test makes, or, inside a paint pass, a
+		// container painting a node its layout did not reach or lost the
+		// mount of, which is its bug, reported. The new mount is laid out
+		// at the rect it paints in, so that its Paint finds its slots
+		// measured and placed rather than panicking for a stale layout.
 		cm = w.resolveCustomMountForLayout(b, currentEnv())
+		if w.paintPass.inPaintPass {
+			ReportDiagnostic(Diagnostic{
+				Kind:    "custom-paint-unlaid",
+				Message: fmt.Sprintf("ggui: Custom node %v painted with no mount laid out; laid out at its paint rect", b.nodeType),
+			})
+		}
+		cm.layout(Tight(r.Size), cm.lastEnv)
 	}
 	cm.paint(dst, r)
 }

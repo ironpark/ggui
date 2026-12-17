@@ -82,6 +82,9 @@ type EachWidget[T any, K comparable] struct {
 	pin eachPin[T] // sticky headers and ScrollToKey; see scroll.go
 }
 
+// eachEntry is one row. It is also the identity the row lays out and
+// paints in (slot 0 of it), which Custom nodes in the row are mounted
+// under, so they follow the row wherever its index goes.
 type eachEntry[T any] struct {
 	item     *ggui.StateValue[T]
 	position *ggui.StateValue[int]
@@ -149,6 +152,10 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 		itemEq:  reactive.ComparableEqual[T](),
 		origin:  reactive.Origin(),
 	}
+	// Every row lays out and paints in a slot of its own entry, not in the
+	// flow's slot of its index: a Custom node in a row keeps its mount when
+	// the rows around it come, go or move. See measureRow and paintRow.
+	f.slotOwner = func(i int) any { return f.childEntries[i] }
 	f.mount = ggui.Component(func(ggui.Build) ggui.Widget {
 		f.mounted = true
 		f.scope = ggui.CurrentScope()
@@ -519,9 +526,8 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 		e := f.entry(f.first + j)
 		f.touch++
 		e.seen, e.touch = f.frame, f.touch
-		w := e.widget
-		f.visible[j] = w
-		f.rects[j].Size = ggui.MeasureWidget(w, f.constraints(f.extent, f.extent, crossMin, crossMax), env)
+		f.visible[j] = e.widget
+		f.rects[j].Size = f.measureRow(e, f.constraints(f.extent, f.extent, crossMin, crossMax), env)
 		crossUsed = max(crossUsed, f.cross(f.rects[j].Size))
 	}
 	f.layoutPinned(pitch, gap, crossMin, crossMax, env)
@@ -531,6 +537,15 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 		f.placeRow(j, float64(f.first+j)*pitch, result)
 	}
 	return result
+}
+
+// measureRow measures row e in its own slot, then sweeps the Custom mounts
+// in that slot that this layout did not reach: those a View's cache hit
+// shielded stay, whatever index the row moved to.
+func (f *EachWidget[T, K]) measureRow(e *eachEntry[T], c ggui.Constraints, env ggui.Env) ggui.Size {
+	defer ggui.EndParentLayoutIn(env, e)
+	defer ggui.EnterLayoutSlotIn(env, e, 0).Leave()
+	return ggui.MeasureWidget(e.widget, c, env)
 }
 
 // eachRowKey identifies a row's Transition by its item key.
@@ -641,10 +656,22 @@ func (f *EachWidget[T, K]) Baseline() (float64, bool) {
 		n := min(len(f.visible), len(f.virtualRects))
 		for i := range n {
 			child := f.visible[i]
-			if ggui.IsVacant(child) {
-				continue
+			// In the row's slot, where its layout found its Custom nodes;
+			// the items may have changed since, until the next layout.
+			leave := func() {}
+			if k := f.first + i; k < len(f.keys) {
+				if e := f.entries[f.keys[k]]; e != nil {
+					leave = ggui.EnterLayoutSlot(e, 0)
+				}
 			}
-			if b, ok := baselineAt(child, f.virtualRects[i].Origin.Y); ok {
+			vacant := ggui.IsVacant(child)
+			var b float64
+			var ok bool
+			if !vacant {
+				b, ok = baselineAt(child, f.virtualRects[i].Origin.Y)
+			}
+			leave()
+			if ok {
 				return b, true
 			}
 		}
@@ -670,27 +697,27 @@ func (f *EachWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	list := func(dst *ggui.Canvas) {
 		defer func() {
 			if pinned != nil {
-				dst.Group(pinned, func() { f.paintRow(dst, pinned.widget, pinRect, pinIndex, n) })
+				dst.Group(pinned, func() { f.paintRow(dst, pinned, pinRect, pinIndex, n) })
 			}
 		}()
 		if !f.virtual() {
 			rects := slotRects(dst, &f.flow, f.slotMulti, f.rects)
-			for i, child := range f.children {
-				if f.childEntries[i] == pinned {
+			for i, e := range f.childEntries {
+				if e == pinned {
 					continue
 				}
 				rc := ggui.Rct(r.Origin.Add(rects[i].Origin), rects[i].Size)
-				dst.Group(f.childEntries[i], func() { f.paintRow(dst, child, rc, i, n) })
+				dst.Group(e, func() { f.paintRow(dst, e, rc, i, n) })
 			}
 			return
 		}
-		for j, w := range f.visible {
+		for j := range f.visible {
 			e := f.entries[f.keys[f.first+j]]
 			if e == pinned {
 				continue
 			}
 			rc := ggui.Rct(r.Origin.Add(f.rects[j].Origin), f.rects[j].Size)
-			dst.Group(e, func() { f.paintRow(dst, w, rc, f.first+j, n) })
+			dst.Group(e, func() { f.paintRow(dst, e, rc, f.first+j, n) })
 		}
 	}
 	if f.unlisted {
@@ -700,13 +727,14 @@ func (f *EachWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Node(r, listNode(n), list)
 }
 
-// paintRow paints one row inside a list item that knows its place.
-func (f *EachWidget[T, K]) paintRow(dst *ggui.Canvas, w ggui.Widget, rc ggui.Rect, i, n int) {
+// paintRow paints row e inside a list item that knows its place, in the
+// row's own slot, which its layout was measured in.
+func (f *EachWidget[T, K]) paintRow(dst *ggui.Canvas, e *eachEntry[T], rc ggui.Rect, i, n int) {
 	if f.unlisted {
-		dst.Paint(w, rc)
+		dst.PaintSlot(e, 0, e.widget, rc)
 		return
 	}
-	dst.Node(rc, listItem(i, n), func(dst *ggui.Canvas) { dst.Paint(w, rc) })
+	dst.Node(rc, listItem(i, n), func(dst *ggui.Canvas) { dst.PaintSlot(e, 0, e.widget, rc) })
 }
 
 // listNode and listItem are how a list of n rows, and its row i, are
@@ -777,7 +805,7 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 		e := f.entry(i)
 		f.touch++
 		e.seen, e.touch = f.frame, f.touch
-		s := ggui.MeasureWidget(e.widget, f.constraints(0, ggui.Unbounded, crossMin, crossMax), env)
+		s := f.measureRow(e, f.constraints(0, ggui.Unbounded, crossMin, crossMax), env)
 		resized = est.MeasureAt(i, f.keys[i], f.main(s)) || resized
 		f.visible = append(f.visible, e.widget)
 		f.virtualRects = append(f.virtualRects, ggui.Rect{Size: s})
