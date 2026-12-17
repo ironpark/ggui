@@ -1101,7 +1101,7 @@ func TestTextInputFunctionKeysReachAShortcut(t *testing.T) {
 func TestTextInputKeepsAFunctionKeyItsKeyHookTakes(t *testing.T) {
 	t.Parallel()
 	hooked := 0
-	_, p, _ := editorProbe(t, "ab", func(w *TextInputWidget) {
+	w, p, _ := editorProbe(t, "ab", func(w *TextInputWidget) {
 		w.OnKey(func(ev ggui.KeyEvent) bool {
 			if ev.Key == ggui.KeyF3 {
 				hooked++
@@ -1120,6 +1120,17 @@ func TestTextInputKeepsAFunctionKeyItsKeyHookTakes(t *testing.T) {
 	p.Key("f4")
 	if ran != 1 {
 		t.Fatalf("F4 left by OnKey ran the shortcut %d times, want 1", ran)
+	}
+
+	// Once disabled, a stale passUsed flag is cleared and keys are not consumed.
+	p.Key("f3")
+	w.Disabled(true)
+	if w.ConsumesKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyF3}) || w.ConsumesKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyA}) {
+		t.Fatal("disabled field should not consume keys")
+	}
+	w.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyF3})
+	if w.passUsed {
+		t.Fatal("HandleKey on disabled field left passUsed set")
 	}
 }
 

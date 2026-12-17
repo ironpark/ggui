@@ -966,7 +966,14 @@ func (in *inputState) dispatchWheel(f frameInput) {
 	momentum := f.phase == ScrollPhaseMomentum || f.phase == ScrollPhaseMomentumEnded
 	in.gesture(f.phase)
 	if f.wheel != (Point{}) {
-		in.sendScroll(PointerEvent{Kind: PointerScroll, Pos: f.pos, Scroll: f.wheel, scrollBy: f.wheelBy, ScrollStep: f.wheelBy != (Point{}), Mods: f.mods, ScrollMomentum: momentum, ScrollPhase: f.phase})
+		wheelBy := f.wheelBy
+		if f.wheel.X == 0 {
+			wheelBy.X = 0
+		}
+		if f.wheel.Y == 0 {
+			wheelBy.Y = 0
+		}
+		in.sendScroll(PointerEvent{Kind: PointerScroll, Pos: f.pos, Scroll: f.wheel, scrollBy: wheelBy, ScrollStep: wheelBy != (Point{}), Mods: f.mods, ScrollMomentum: momentum, ScrollPhase: f.phase})
 	}
 	if f.wheelPx != (Point{}) || lifted && f.wheel == (Point{}) {
 		in.sendScroll(PointerEvent{Kind: PointerScroll, Pos: f.pos, Scroll: f.wheelPx, ScrollPixels: true, Mods: f.mods, ScrollMomentum: momentum, ScrollPhase: f.phase})
@@ -992,6 +999,10 @@ func (in *inputState) sendScroll(ev PointerEvent) {
 	x, y := ev, ev
 	x.Scroll.Y, x.scrollBy.Y = 0, 0
 	y.Scroll.X, y.scrollBy.X = 0, 0
+	if !ev.ScrollPixels {
+		x.ScrollStep = x.scrollBy != (Point{})
+		y.ScrollStep = y.scrollBy != (Point{})
+	}
 	in.sendGesture(x)
 	in.sendGesture(y)
 }

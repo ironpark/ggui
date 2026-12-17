@@ -118,6 +118,15 @@ func TestShiftWheelTurnsEachScrollOnItsOwn(t *testing.T) {
 	if !slices.Equal(append(scrolls(a), scrolls(b)...), []Point{Pt(-100, 0), Pt(0, -100)}) {
 		t.Errorf("a Shift notch, then a plain one in the next frame, arrived as %v then %v", scrolls(a), scrolls(b))
 	}
+
+	// Split 2-axis scroll preserves ScrollStep per axis when only one axis has a platform Line.
+	mixed := scrollsIn(p, got,
+		ggwd.ScrollEvent{Y: -1, Line: 100, Modifiers: shift},
+		ggwd.ScrollEvent{Y: -1, Line: 0},
+	)
+	if len(mixed) != 2 || mixed[0].ScrollBy() != Pt(-100, 0) || !mixed[0].ScrollStep || mixed[1].ScrollBy() != Pt(0, -WheelLine) || mixed[1].ScrollStep {
+		t.Errorf("mixed measured/unmeasured split arrived as %+v, want X=(-100,0) step=true and Y=(0,%v) step=false", mixed, float64(-WheelLine))
+	}
 }
 
 // shiftNode is a custom node that keeps the scrolls that reach it.

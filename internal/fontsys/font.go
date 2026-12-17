@@ -317,12 +317,16 @@ func (f *Font) setWeight(g *text.GoTextFace, w Weight, axis bool) {
 }
 
 // AxisWeight is where f draws weight w on its weight axis: w clamped to
-// the axis, and regular for zero, which asks for no weight.
+// the axis, and regular for zero, which asks for no weight. If f has no
+// weight axis, it returns w (or regular for zero) unclamped.
 func (f *Font) AxisWeight(w Weight) float32 {
 	if w == 0 {
 		w = weightRegular
 	}
-	lo, hi, _ := f.weightAxis()
+	lo, hi, ok := f.weightAxis()
+	if !ok {
+		return float32(w)
+	}
 	return xutil.Clamp(float32(w), lo, hi)
 }
 

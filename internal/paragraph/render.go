@@ -144,7 +144,11 @@ func ownFace(src *text.GoTextFaceSource, wght float32, axis bool) *font.Face {
 func (r *textRenderer) grow() {
 	for len(r.chain) < r.picker.Len() {
 		cf := r.picker.Font(len(r.chain))
-		r.chain = append(r.chain, ownFace(cf.Font.Source(), cf.Font.AxisWeight(r.style.Weight), cf.Axis))
+		var wght float32
+		if cf.Axis {
+			wght = cf.Font.AxisWeight(r.style.Weight)
+		}
+		r.chain = append(r.chain, ownFace(cf.Font.Source(), wght, cf.Axis))
 	}
 }
 

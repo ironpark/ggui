@@ -22,7 +22,7 @@ const isDarwin = runtime.GOOS == "darwin"
 // composition, where the input method may use them, Escape to drop a
 // held-back edit, or OnKey to take either.
 func (t *TextInputWidget) ConsumesKey(ev ggui.KeyEvent) bool {
-	return ev.Kind == ggui.KeyPress && (!passesThrough(ev.Key) || t.passUsed)
+	return !t.IsDisabled() && ev.Kind == ggui.KeyPress && (!passesThrough(ev.Key) || t.passUsed)
 }
 
 // passesThrough reports whether the editor leaves k to what comes after
@@ -147,6 +147,7 @@ func (t *TextInputWidget) lineBounds() (int, int) {
 // HandleKey implements KeyHandler.
 func (t *TextInputWidget) HandleKey(ev ggui.KeyEvent) {
 	if t.IsDisabled() && ev.Kind != ggui.KeyBlur {
+		t.passUsed = false
 		return
 	}
 	switch ev.Kind {

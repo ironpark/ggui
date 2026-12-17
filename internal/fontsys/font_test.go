@@ -151,4 +151,11 @@ func TestAxisWeight(t *testing.T) {
 			t.Errorf("weight %d is %v on the axis, want %v", tc.ask, got, tc.want)
 		}
 	}
+	staticFont := mustLoad(t, gobold.TTF)
+	if got := staticFont.AxisWeight(0); got != 400 {
+		t.Errorf("static font AxisWeight(0) = %v, want 400", got)
+	}
+	if got := staticFont.AxisWeight(700); got != 700 {
+		t.Errorf("static font AxisWeight(700) = %v, want 700", got)
+	}
 }
