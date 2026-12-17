@@ -11,7 +11,6 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/config"
 	"github.com/ironpark/ggui/cmd/ggui/internal/installer"
 	"github.com/ironpark/ggui/cmd/ggui/internal/macos"
-	"github.com/ironpark/ggui/cmd/ggui/internal/scaffold"
 	"github.com/ironpark/ggui/cmd/ggui/internal/windows"
 )
 
@@ -57,20 +56,7 @@ func TestBuildGoCodeInstallersEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("cross-compiles ggui apps and Go-authored installers")
 	}
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if data, err := os.ReadFile(filepath.Join(root, "go.mod")); err != nil || !strings.HasPrefix(string(data), "module "+scaffold.GGUI+"\n") {
-		t.Skipf("not inside a ggui checkout: %s", root)
-	}
-	buildEnv(t)
-
-	dir := filepath.Join(t.TempDir(), "hello")
-	var initLog bytes.Buffer
-	if _, err := scaffold.Init(t.Context(), scaffold.Options{Dir: dir, Name: "Hello World", Replace: root, Log: &initLog}); err != nil {
-		t.Fatalf("%v\n%s", err, initLog.String())
-	}
+	_, dir := initHelloFixture(t, false)
 	writeIcon(t, filepath.Join(dir, "icon.png"), 1024)
 	os.WriteFile(filepath.Join(dir, "LICENSE.txt"), []byte("MIT License — Hello World\n"), 0o644)
 

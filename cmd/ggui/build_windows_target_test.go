@@ -14,7 +14,6 @@ import (
 	"unicode/utf16"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/config"
-	"github.com/ironpark/ggui/cmd/ggui/internal/scaffold"
 	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/windows"
 )
@@ -112,19 +111,7 @@ func TestBuildWindowsInitApp(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go mod tidy and cross-compiles the app")
 	}
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if data, err := os.ReadFile(filepath.Join(root, "go.mod")); err != nil || !strings.HasPrefix(string(data), "module "+scaffold.GGUI+"\n") {
-		t.Skipf("not inside a ggui checkout: %s", root)
-	}
-	buildEnv(t)
-	dir := filepath.Join(t.TempDir(), "hello")
-	var initLog bytes.Buffer
-	if _, err := scaffold.Init(t.Context(), scaffold.Options{Dir: dir, Name: "Hello World", Replace: root, Log: &initLog}); err != nil {
-		t.Fatalf("%v\n%s", err, initLog.String())
-	}
+	_, dir := initHelloFixture(t, false)
 	writeIcon(t, filepath.Join(dir, "icon.png"), 1024)
 	toml := filepath.Join(dir, config.FileName)
 	data, _ := os.ReadFile(toml)

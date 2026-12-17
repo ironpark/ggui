@@ -15,7 +15,6 @@ import (
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/build"
 	"github.com/ironpark/ggui/cmd/ggui/internal/linux/linuxtest"
-	"github.com/ironpark/ggui/cmd/ggui/internal/scaffold"
 	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 )
 
@@ -225,19 +224,7 @@ func TestBuildLinuxInitApp(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go mod tidy and cross-compiles the app")
 	}
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if data, err := os.ReadFile(filepath.Join(root, "go.mod")); err != nil || !strings.HasPrefix(string(data), "module "+scaffold.GGUI+"\n") {
-		t.Skipf("not inside a ggui checkout: %s", root)
-	}
-	buildEnv(t)
-	dir := filepath.Join(t.TempDir(), "hello")
-	var initLog bytes.Buffer
-	if _, err := scaffold.Init(t.Context(), scaffold.Options{Dir: dir, Name: "Hello World", Replace: root, Log: &initLog}); err != nil {
-		t.Skipf("a ggui project against %s needs the modules ggui requires, from the module cache or the network: %v\n%s", root, err, initLog.String())
-	}
+	_, dir := initHelloFixture(t, true)
 	os.WriteFile(filepath.Join(dir, "icon.svg"), []byte(circleSVG), 0o644)
 	setTOML(t, dir, `# icon = "icon.png"`, `icon = "icon.svg"`)
 	setTOML(t, dir, `# formats = ["tar"]`, `formats = ["tar", "deb", "rpm"]`)

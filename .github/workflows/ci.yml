@@ -272,7 +272,11 @@ jobs:
         if: needs.changes.outputs.cmd_changed == 'true'
         shell: bash
         run: |
-          go -C cmd/ggui test -race -timeout 25m ./...
+          # Cross-compile packaging tests (build_*, release, dist) are single-goroutine
+          # go-build/archive pipelines exercised across all 3 OSes by the command job;
+          # run -short across cmd/ggui under -race, then run every concurrent package in full.
+          go -C cmd/ggui test -race -short -timeout 10m ./...
+          go -C cmd/ggui test -race -timeout 10m ./internal/dev/... ./internal/proc/... ./internal/termui/... ./internal/vet/... ./internal/viewer/... ./internal/watch/...
 
   # The viewer and examples/counter with the remote backend, end to end, on
   # the runner's window system and GPU: cmd/ggviewer's TestEndToEnd. Linux
