@@ -41,10 +41,10 @@ var (
 )
 
 type winTrustFileInfo struct {
-	cbStruct       uint32
-	pcwszFilePath  *uint16
-	hFile          uintptr
-	pgKnownSubject uintptr
+	cbStruct      uint32
+	pcwszFilePath *uint16
+	_             uintptr // hFile (WINTRUST_FILE_INFO ABI layout)
+	_             uintptr // pgKnownSubject (WINTRUST_FILE_INFO ABI layout)
 }
 
 type winTrustData struct {

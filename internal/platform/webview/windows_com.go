@@ -24,7 +24,6 @@ var (
 	iidWV2Environment3                        = win32.MustGUID("{80a22ae3-be7c-4ce2-afe1-5a50056cdeeb}")
 	iidWV2Environment5                        = win32.MustGUID("{319e423d-e0d7-4b8d-9254-ae9475de9b17}")
 	iidWV2Environment10                       = win32.MustGUID("{ee0eb9df-6f12-46ce-b53f-3f47b9c928e0}")
-	iidWV2CompositionController               = win32.MustGUID("{3df9b733-b9ae-4a15-86b4-eb9ee9826469}")
 	iidWV2CompositionController2              = win32.MustGUID("{0b6a3d24-49cb-4806-ba20-b5e0734a7b26}")
 	iidWV2Controller                          = win32.MustGUID("{4d00c0d1-9434-4eb6-8078-8697a560334f}")
 	iidWV2Core10                              = win32.MustGUID("{b1690564-6f5a-4983-8e48-31d1143fecdb}")
@@ -205,7 +204,6 @@ var (
 	dllShlwapi            = windows.NewLazySystemDLL("shlwapi.dll")
 	procSHCreateMemStream = dllShlwapi.NewProc("SHCreateMemStream")
 	procCoTaskMemAlloc    = win32.Ole32.NewProc("CoTaskMemAlloc")
-	procGetClientRect     = win32.User32.NewProc("GetClientRect")
 	procClientToScreen    = win32.User32.NewProc("ClientToScreen")
 )
 

@@ -15,17 +15,20 @@ import (
 	"sync"
 )
 
-// PE COFF machine identifiers from winnt.h used to verify WebView2Loader.dll
-// matches the running process architecture before calling LoadLibraryExW.
+// PE COFF machine identifiers and flags from winnt.h used to verify
+// WebView2Loader.dll matches the running process architecture before calling
+// LoadLibraryExW.
 const (
-	peMachineI386  uint16 = 0x014c
-	peMachineAMD64 uint16 = 0x8664
-	peMachineARM64 uint16 = 0xAA64
-
+	peMachineI386       uint16 = 0x014c
+	peMachineAMD64      uint16 = 0x8664
+	peMachineARM64      uint16 = 0xAA64
 	peCharacteristicDLL uint16 = 0x2000
-	peDOSHeaderSize            = 64
-	peCOFFHeaderSize           = 20
-	peSignatureSize            = 4
+)
+
+const (
+	peDOSHeaderSize  = 64
+	peCOFFHeaderSize = 20
+	peSignatureSize  = 4
 )
 
 // WebView2LoaderEnvOverride names the optional environment variable pointing

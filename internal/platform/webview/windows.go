@@ -37,6 +37,24 @@ const (
 	wv2CreateTimeout  = 15 * time.Second
 	wv2EvalTimeout    = 10 * time.Second
 	wv2CaptureTimeout = 10 * time.Second
+
+	// webRTCHardeningScript is injected via AddScriptToExecuteOnDocumentCreated
+	// whenever DisableWebRTC or Restricted is enabled, providing defense-in-depth
+	// on top of Chromium's --force-webrtc-ip-handling-policy=disable_non_proxied_udp.
+	webRTCHardeningScript = `(function(){
+  const deny = function(){ throw new DOMException("WebRTC disabled by security policy", "SecurityError"); };
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection", "RTCDataChannel"]) {
+    try { Object.defineProperty(window, name, { value: deny, configurable: false, writable: false }); } catch (_) {}
+  }
+  try {
+    if (navigator && navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        value: function(){ return Promise.reject(new DOMException("Media capture disabled by security policy", "NotAllowedError")); },
+        configurable: false, writable: false
+      });
+    }
+  } catch (_) {}
+})();`
 )
 
 type windowsDriver struct {
@@ -319,7 +337,7 @@ func (d *windowsDriver) Create(cfg Config, target HostTarget, cb Callbacks) (Vie
 		return nil, ErrUnavailable
 	}
 	dcomp := LookupDCompHost(target.WindowHandle)
-	if dcomp == nil {
+	if dcomp == nil || dcomp.DCompDevice() == 0 {
 		return nil, ErrUnavailable
 	}
 
@@ -994,6 +1012,10 @@ func (v *windowsView) onProcessFailed(args uintptr) {
 	// Immediately hide and close the underlay visual so the desktop never shows
 	// through a transparent hole after a renderer/browser crash.
 	v.mu.Lock()
+	if v.closed {
+		v.mu.Unlock()
+		return
+	}
 	v.processFailed = true
 	v.visible = false
 	dcomp := v.dcomp
@@ -1109,16 +1131,26 @@ func (v *windowsView) SetBounds(bounds, clip image.Rectangle, scale float64) {
 	v.bounds = bounds
 	v.clip = clip
 	v.scale = scale
-	visible := v.visible && !v.processFailed
-	dcomp := v.dcomp
-	visual := v.visual
-	ctrl := v.ctrl
 	v.mu.Unlock()
 
-	physBounds := scaleRectToPhys(bounds, scale)
-	physClip := scaleRectToPhys(clip, scale)
-
 	ggwd.RunOnMainThread(func() {
+		v.mu.Lock()
+		if v.closed {
+			v.mu.Unlock()
+			return
+		}
+		b := v.bounds
+		c := v.clip
+		s := v.scale
+		visible := v.visible && !v.processFailed
+		dcomp := v.dcomp
+		visual := v.visual
+		ctrl := v.ctrl
+		v.mu.Unlock()
+
+		physBounds := scaleRectToPhys(b, s)
+		physClip := scaleRectToPhys(c, s)
+
 		if ctrl != 0 {
 			localRect := win32Rect{
 				Left:   0,
@@ -1129,6 +1161,8 @@ func (v *windowsView) SetBounds(bounds, clip image.Rectangle, scale float64) {
 			_ = comCallPutBounds(ctrl, localRect)
 		}
 		if dcomp != nil && visual != 0 {
+			// Windows DirectComposition SyncNextPresent always returns false;
+			// update visual bounds and commit back-to-back on the main thread.
 			_ = dcomp.SetUnderlayVisualBounds(visual, physBounds, physClip, visible)
 			_ = dcomp.CommitDComp()
 		}
@@ -1146,27 +1180,35 @@ func (v *windowsView) SetVisible(visible bool) {
 		visible = false
 	}
 	v.visible = visible
-	bounds := v.bounds
-	clip := v.clip
-	scale := v.scale
-	dcomp := v.dcomp
-	visual := v.visual
-	ctrl := v.ctrl
 	v.mu.Unlock()
 
-	physBounds := scaleRectToPhys(bounds, scale)
-	physClip := scaleRectToPhys(clip, scale)
-
 	ggwd.RunOnMainThread(func() {
+		v.mu.Lock()
+		if v.closed {
+			v.mu.Unlock()
+			return
+		}
+		b := v.bounds
+		c := v.clip
+		s := v.scale
+		visNow := v.visible && !v.processFailed
+		dcomp := v.dcomp
+		visual := v.visual
+		ctrl := v.ctrl
+		v.mu.Unlock()
+
+		physBounds := scaleRectToPhys(b, s)
+		physClip := scaleRectToPhys(c, s)
+
 		if ctrl != 0 {
 			vis := uintptr(0)
-			if visible {
+			if visNow {
 				vis = 1
 			}
 			_ = win32.ComCall(ctrl, vtblControllerPutIsVisible, vis)
 		}
 		if dcomp != nil && visual != 0 {
-			_ = dcomp.SetUnderlayVisualBounds(visual, physBounds, physClip, visible)
+			_ = dcomp.SetUnderlayVisualBounds(visual, physBounds, physClip, visNow)
 			_ = dcomp.CommitDComp()
 		}
 		v.syncUIAStateMain()
@@ -1178,7 +1220,7 @@ func (v *windowsView) Reparent(target HostTarget, cb Callbacks) error {
 		return ErrUnavailable
 	}
 	newDComp := LookupDCompHost(target.WindowHandle)
-	if newDComp == nil {
+	if newDComp == nil || newDComp.DCompDevice() == 0 {
 		return ErrUnavailable
 	}
 
@@ -1189,10 +1231,6 @@ func (v *windowsView) Reparent(target HostTarget, cb Callbacks) error {
 	}
 	oldTarget := v.target
 	oldDComp := v.dcomp
-	oldVisual := v.visual
-	ctrl := v.ctrl
-	compCtrl := v.compCtrl
-	uia := v.uiaProvider
 	v.target = target
 	v.cb = cb
 	if target.Scale > 0 {
@@ -1206,15 +1244,33 @@ func (v *windowsView) Reparent(target HostTarget, cb Callbacks) error {
 
 	var reparentErr error
 	ggwd.RunOnMainThread(func() {
+		v.mu.Lock()
+		if v.closed {
+			v.mu.Unlock()
+			reparentErr = errors.New("webview: view closed")
+			return
+		}
+		// Clear visual/dcomp before removing the old visual so no subsequent
+		// operation can ever reuse a removed visual handle (which ggfx may
+		// recycle on a later CreateUnderlayVisual).
+		curDComp := v.dcomp
+		curVisual := v.visual
+		v.dcomp = nil
+		v.visual = 0
+		ctrl := v.ctrl
+		compCtrl := v.compCtrl
+		uia := v.uiaProvider
+		v.mu.Unlock()
+
 		if oldTarget.WindowHandle != 0 {
 			a11ybridge.UnregisterWebViewUIAProvider(oldTarget.WindowHandle, v.id)
 		}
 		if compCtrl != 0 {
 			_ = win32.ComCall(compCtrl, vtblCompPutRootVisualTarget, 0)
 		}
-		if oldDComp != nil && oldVisual != 0 {
-			oldDComp.RemoveUnderlayVisual(oldVisual)
-			_ = oldDComp.CommitDComp()
+		if curDComp != nil && curVisual != 0 {
+			curDComp.RemoveUnderlayVisual(curVisual)
+			_ = curDComp.CommitDComp()
 		}
 
 		newVisual, err := newDComp.CreateUnderlayVisual()
@@ -1222,18 +1278,35 @@ func (v *windowsView) Reparent(target HostTarget, cb Callbacks) error {
 			reparentErr = err
 			return
 		}
+
+		v.mu.Lock()
+		if v.closed {
+			v.mu.Unlock()
+			newDComp.RemoveUnderlayVisual(newVisual)
+			_ = newDComp.CommitDComp()
+			reparentErr = errors.New("webview: view closed")
+			return
+		}
+		v.dcomp = newDComp
+		v.visual = newVisual
+		b := v.bounds
+		c := v.clip
+		s := v.scale
+		visNow := v.visible && !v.processFailed
+		v.mu.Unlock()
+
 		if ctrl != 0 {
 			_ = win32.ComCall(ctrl, vtblControllerPutParentWindow, target.WindowHandle)
 		}
 		if compCtrl != 0 {
 			_ = win32.ComCall(compCtrl, vtblCompPutRootVisualTarget, newVisual)
 		}
+		if !b.Empty() || visNow {
+			physBounds := scaleRectToPhys(b, s)
+			physClip := scaleRectToPhys(c, s)
+			_ = newDComp.SetUnderlayVisualBounds(newVisual, physBounds, physClip, visNow)
+		}
 		_ = newDComp.CommitDComp()
-
-		v.mu.Lock()
-		v.dcomp = newDComp
-		v.visual = newVisual
-		v.mu.Unlock()
 
 		if uia != 0 {
 			a11ybridge.RegisterWebViewUIAProvider(target.WindowHandle, v.id, uia)
