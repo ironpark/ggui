@@ -4,8 +4,8 @@ github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/gogpu/naga v0.22.8 h1:0v9leYKaGvlcqXK+yNICEyHs/XHzIMXjPWZgdI+QduY=
 github.com/gogpu/naga v0.22.8/go.mod h1:15sQaHKkbqXcwTN+hHYGLsA0WBBnkmYzne/eF5p5WEg=
-github.com/ironpark/ggfx v0.14.0 h1:nVLC02YpBM7HE4oDp+ZntbgIYOsYzX7kggerfVgjqoI=
-github.com/ironpark/ggfx v0.14.0/go.mod h1:zagvQSSorff4/616A4SNwr1IDy7RspBhYqWoKFxZg4k=
+github.com/ironpark/ggfx v0.15.0 h1:DL0q/fOmVcHHVO/8GX3PKHeFXstMq5fguButy/tGUF4=
+github.com/ironpark/ggfx v0.15.0/go.mod h1:zagvQSSorff4/616A4SNwr1IDy7RspBhYqWoKFxZg4k=
 github.com/ironpark/ggwd v0.10.0 h1:IVCJPq7uevB5vbTs+Pp5zAjWvhcrpwk+7dgL5qTQn1k=
 github.com/ironpark/ggwd v0.10.0/go.mod h1:y+3OS5ln6BMFGctdCiM41RqW5lF3IhBAc3z2xI1sSm8=
 github.com/ironpark/homun v0.5.0 h1:/dggU6A3j9sVE1OWSgyI9/TswpW5HHD3hWNePdWVKII=
