@@ -99,6 +99,9 @@ func (h *webHost) drainOnPaint() {
 // (webview.WindowMoveView) that the window moved on screen. UI thread only.
 func (h *webHost) windowMoved() {
 	for _, sl := range h.mounted {
+		if !sl.ctrl.ownsView(sl.gen, sl.view) {
+			continue
+		}
 		if mv, ok := sl.view.(webview.WindowMoveView); ok {
 			mv.WindowMoved()
 		}

@@ -126,6 +126,7 @@ type WebViewController struct {
 	parent            *WebViewController
 	releaseParentOnce sync.Once
 	openChildren      int
+	pendingPopups     []*WebViewController
 	keyProxy          *webViewKeyHandler
 
 	// pageClosed is set when the page closed a popup's view before the
@@ -466,6 +467,7 @@ func (c *WebViewController) Suspend() bool {
 		v.Close()
 	}
 	runOnOwnerUI(owner, false, func() {
+		c.keyProxy.resetInput()
 		if owner != nil {
 			owner.web.forgetAndInvalidate(c)
 			owner.markDirty(dirtyOther)
@@ -491,15 +493,18 @@ func (c *WebViewController) Close() {
 	c.view = nil
 	owner := c.owner
 	c.owner = nil
+	pendingPopups := c.takePendingPopupsLocked()
 	c.clearCrashLocked()
 	c.mu.Unlock()
 
+	closePendingPopups(pendingPopups)
 	c.releaseParentLink()
 	if v != nil {
 		v.SetVisible(false)
 		v.Close()
 	}
 	runOnOwnerUI(owner, false, func() {
+		c.keyProxy.resetInput()
 		if owner != nil {
 			owner.web.forgetAndInvalidate(c)
 			owner.markDirty(dirtyOther)
@@ -517,6 +522,40 @@ func (c *WebViewController) liveView() webview.View {
 		return nil
 	}
 	return c.view
+}
+
+// ownsView reports whether c still holds the exact lease generation gen for v
+// on an active window. Used to guard window-level notifications (such as
+// WindowMoved) against views that have already reparented, detached, or closed.
+func (c *WebViewController) ownsView(gen uint64, v webview.View) bool {
+	if c == nil || v == nil {
+		return false
+	}
+	c.mu.Lock()
+	ok := !c.closed && !c.suspended && c.gen == gen && c.view == v && c.owner != nil
+	c.mu.Unlock()
+	return ok
+}
+
+func (c *WebViewController) takePendingPopupsLocked() []*WebViewController {
+	if len(c.pendingPopups) == 0 {
+		return nil
+	}
+	out := c.pendingPopups
+	c.pendingPopups = nil
+	return out
+}
+
+func (c *WebViewController) removePendingPopupLocked(child *WebViewController) {
+	if i := slices.Index(c.pendingPopups, child); i >= 0 {
+		c.pendingPopups = slices.Delete(c.pendingPopups, i, i+1)
+	}
+}
+
+func closePendingPopups(popups []*WebViewController) {
+	for _, p := range popups {
+		p.Close()
+	}
 }
 
 // applyNativeShow applies bounds, clip, scale, and visibility on the main thread
@@ -635,25 +674,25 @@ func (c *WebViewController) callbacksFor(w *Window) webview.Callbacks {
 				childView.Close()
 				return
 			}
+			child := NewWebViewController(c.cfg)
+			child.hasOpener = true
+			child.parent = c
+			child.view = childView
+			child.pendingURL = rawURL
+
 			c.mu.Lock()
 			valid := !c.closed && c.gen == gen && c.owner == w
 			if valid {
-				// Reserve openChildren synchronously so Suspend() cannot race adoption.
+				// Reserve openChildren synchronously so Suspend() cannot race adoption,
+				// and track child so detach/close/crash never leaks it if w.posted is dropped.
 				c.openChildren++
+				c.pendingPopups = append(c.pendingPopups, child)
 			}
 			c.mu.Unlock()
 			if !valid {
 				childView.Close()
 				return
 			}
-
-			child := NewWebViewController(c.cfg)
-			child.mu.Lock()
-			child.hasOpener = true
-			child.parent = c
-			child.view = childView
-			child.pendingURL = rawURL
-			child.mu.Unlock()
 
 			// The child has no callbacks of its own until the application mounts
 			// it, which comes a UI turn from now at the soonest and may never
@@ -668,10 +707,11 @@ func (c *WebViewController) callbacksFor(w *Window) webview.Callbacks {
 			// before the post is accepted, roll back openChildren and close childView.
 			if !w.tryPost(func() {
 				c.mu.Lock()
+				c.removePendingPopupLocked(child)
 				still := !c.closed && c.gen == gen && c.owner == w
 				c.mu.Unlock()
 				child.mu.Lock()
-				gone := child.pageClosed
+				gone := child.pageClosed || child.closed
 				child.mu.Unlock()
 				if !still || gone {
 					// A popup already closed is not one to hand the application.
@@ -681,6 +721,9 @@ func (c *WebViewController) callbacksFor(w *Window) webview.Callbacks {
 				reactive.Set(child.url, rawURL)
 				c.cfg.OnPopup(child, rawURL)
 			}) {
+				c.mu.Lock()
+				c.removePendingPopupLocked(child)
+				c.mu.Unlock()
 				child.Close()
 			}
 		},
@@ -773,15 +816,25 @@ func (c *WebViewController) crashed(w *Window, msg string) {
 	} else {
 		delay := webViewCrashBackoff << (n - 1)
 		c.retryAt = now.Add(delay)
-		// Nothing else would paint the window when the backoff ends.
-		c.crashTimer = time.AfterFunc(delay, func() { wakeWindow(w) })
+		// Nothing else would paint the window when the backoff ends. Read
+		// crashWindow when the timer fires so a controller moved to another
+		// window during backoff wakes the window now showing its placeholder.
+		c.crashTimer = time.AfterFunc(delay, func() {
+			c.mu.Lock()
+			cw := c.crashWindow
+			c.mu.Unlock()
+			wakeWindow(cw)
+		})
 	}
 	c.gen++ // what the dead view still reports is stale
 	v := c.view
 	c.view = nil
 	c.owner = nil
+	pendingPopups := c.takePendingPopupsLocked()
 	c.mu.Unlock()
 
+	closePendingPopups(pendingPopups)
+	c.keyProxy.resetInput()
 	if v != nil {
 		v.SetVisible(false)
 		v.Close()
@@ -841,6 +894,9 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 	}
 	// A view that crashed is not made again before its backoff has passed.
 	if c.view == nil && c.crashGateLocked() {
+		// Remember the window now showing the placeholder so backoff expiry or
+		// LoadURL/LoadHTML/Reload wakes it even after a window switch or reopen.
+		c.crashWindow = w
 		c.mu.Unlock()
 		return webview.RenderNone, nil, 0, false, false
 	}
@@ -857,6 +913,7 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 	gen := c.gen
 	c.owner = w
 	c.suspended = false
+	pendingPopups := c.takePendingPopupsLocked()
 	cfg := c.cfg.toDriver()
 	if c.pendingURL != "" {
 		cfg.InitialURL = c.pendingURL
@@ -865,9 +922,15 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 	zoom := c.zoom
 	c.mu.Unlock()
 
+	closePendingPopups(pendingPopups)
+
 	// Marshal old-window cleanup onto oldOwner's UI thread (never mutate another
-	// window's mounted map directly!).
+	// window's mounted map directly!). Release any held keys and leave pointer
+	// cleanly before moving the view to w so input state never sticks across
+	// windows when w attaches before oldOwner runs detachLease.
 	if oldOwner != nil && oldOwner != w {
+		c.keyProxy.releaseKeys()
+		c.keyProxy.leavePointer()
 		old := oldOwner
 		runOnOwnerUI(old, true, func() {
 			old.web.forgetAndInvalidate(c)
@@ -960,11 +1023,25 @@ func (c *WebViewController) detachLease(w *Window) webview.View {
 		c.mu.Unlock()
 		return nil
 	}
+	c.mu.Unlock()
+
+	// Release any held keys and leave pointer cleanly before dropping the lease
+	// so the view does not carry stuck keys or hover/buttons to another window.
+	c.keyProxy.releaseKeys()
+	c.keyProxy.leavePointer()
+
+	c.mu.Lock()
+	if c.owner != w {
+		c.mu.Unlock()
+		return nil
+	}
 	c.owner = nil
 	c.gen++ // invalidate any late callbacks from the old window
 	v := c.view
+	pendingPopups := c.takePendingPopupsLocked()
 	c.mu.Unlock()
 
+	closePendingPopups(pendingPopups)
 	reactive.Set(c.focused, false)
 	return v
 }
@@ -987,14 +1064,66 @@ type webViewKeyHandler struct {
 	ctrl     *WebViewController
 	inFlight atomic.Bool
 
-	origin  Point // the slot's corner, in the coordinates pointer events arrive in
-	buttons uint8 // the buttons held, as webview.PointerButton masks
-	at      Point // the last position forwarded, in the view
+	origin  Point                    // the slot's corner, in the coordinates pointer events arrive in
+	ptrView webview.PointerInputView // the native view current pointer state belongs to
+	keyTgt  webview.KeyInputView     // the native view current held keys belong to
+	buttons uint8                    // the buttons held, as webview.PointerButton masks
+	at      Point                    // the last position forwarded, in the view
 	hasAt   bool
 	hover   bool // ggui has the pointer over the slot
 	inside  bool // the page was told the pointer is over it
 	click   webViewClick
 	held    []KeyboardKey // the keys forwarded down and not yet up
+}
+
+func (h *webViewKeyHandler) resetPointer() {
+	h.ptrView = nil
+	h.buttons = 0
+	h.at = Point{}
+	h.hasAt = false
+	h.hover = false
+	h.inside = false
+	h.click = webViewClick{}
+}
+
+func (h *webViewKeyHandler) resetInput() {
+	h.resetPointer()
+	h.keyTgt = nil
+	h.held = h.held[:0]
+}
+
+// leavePointer releases any buttons still held and reports PointerLeave to
+// h.ptrView before detaching from a window so a reparented view starts clean.
+func (h *webViewKeyHandler) leavePointer() {
+	pv := h.ptrView
+	if pv != nil && h.inside {
+		ts := h.timeMS()
+		for _, btn := range [...]webview.PointerButton{
+			webview.PointerButtonLeft,
+			webview.PointerButtonMiddle,
+			webview.PointerButtonRight,
+		} {
+			if h.buttons&btn.Mask() != 0 {
+				h.buttons &^= btn.Mask()
+				pv.SendPointer(webview.PointerInput{
+					Kind:       webview.PointerUp,
+					X:          h.at.X,
+					Y:          h.at.Y,
+					Button:     btn,
+					Buttons:    h.buttons,
+					ClickCount: 1,
+					TimeMS:     ts,
+				})
+			}
+		}
+		pv.SendPointer(webview.PointerInput{
+			Kind:   webview.PointerLeave,
+			X:      h.at.X,
+			Y:      h.at.Y,
+			TimeMS: ts,
+		})
+	}
+	h.resetPointer()
 }
 
 // webViewClick counts the presses of a multiple click: the same button, soon
@@ -1032,13 +1161,17 @@ func (h *webViewKeyHandler) HandleKey(ev KeyEvent) {
 		}
 	case KeyBlur:
 		h.releaseKeys()
-		if v := h.ctrl.liveView(); v != nil && reactive.Peek(h.ctrl.focused) {
+		if v := h.ctrl.liveView(); v != nil {
 			v.Blur()
 		}
 	case KeyPress:
 		kv := h.keyView()
 		if kv == nil || h.hostTakes(ev) {
 			return
+		}
+		if h.keyTgt != kv {
+			h.held = h.held[:0]
+			h.keyTgt = kv
 		}
 		repeat := slices.Contains(h.held, ev.Key)
 		if !repeat {
@@ -1059,7 +1192,7 @@ func (h *webViewKeyHandler) HandleKeyRelease(ev KeyEvent) {
 		return
 	}
 	h.held = slices.Delete(h.held, i, i+1)
-	if kv := h.keyView(); kv != nil {
+	if kv := h.keyView(); kv != nil && kv == h.keyTgt {
 		kv.SendKey(webview.KeyInput{Key: ev.Key, Mods: ev.Mods, TimeMS: h.timeMS()})
 	}
 }
@@ -1080,7 +1213,7 @@ func (h *webViewKeyHandler) releaseKeys() {
 	}
 	kv := h.keyView()
 	for _, k := range h.held {
-		if kv != nil {
+		if kv != nil && kv == h.keyTgt {
 			kv.SendKey(webview.KeyInput{Key: k, TimeMS: h.timeMS()})
 		}
 	}
@@ -1148,6 +1281,10 @@ func (h *webViewKeyHandler) HandlePointer(ev PointerEvent) bool {
 	if pv == nil {
 		return false
 	}
+	if h.ptrView != pv {
+		h.resetPointer()
+		h.ptrView = pv
+	}
 	pos := Pt(ev.Pos.X-h.origin.X, ev.Pos.Y-h.origin.Y)
 	in := webview.PointerInput{X: pos.X, Y: pos.Y, Mods: ev.Mods, TimeMS: h.timeMS()}
 	// enter tells the page the pointer came over it, once, before anything
@@ -1203,7 +1340,12 @@ func (h *webViewKeyHandler) HandlePointer(ev PointerEvent) bool {
 		h.at, h.hasAt = pos, true
 	case PointerUp:
 		in.Kind, in.Button = webview.PointerUp, webPointerButton(ev.Button)
-		h.buttons &^= in.Button.Mask()
+		mask := in.Button.Mask()
+		if mask == 0 || h.buttons&mask == 0 {
+			return true
+		}
+		h.buttons &^= mask
+		h.at, h.hasAt = pos, true
 		if in.Button == h.click.button {
 			in.ClickCount = h.click.count
 		} else {

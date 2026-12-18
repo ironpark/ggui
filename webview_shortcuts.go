@@ -51,9 +51,9 @@ func buildShortcutSnapshot(in *inputState, hasInspector bool, inspectChord Chord
 	}
 
 	addChord := func(ch Chord, exclusive bool) {
-		// The zero Chord is none. Its Key alone says nothing: KeyA is zero,
-		// so Cmd+A and Cmd+Shift+A are chords like any other.
-		if ch == (Chord{}) {
+		// KeyA is zero, so every key from zero up is a real key (including
+		// exclusive bare KeyA, Cmd+A, and Cmd+Shift+A). Only a negative key is none.
+		if ch.Key < 0 {
 			return
 		}
 		if exclusive {
