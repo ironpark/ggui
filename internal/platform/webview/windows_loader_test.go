@@ -166,3 +166,27 @@ func TestValidateAbsoluteLocalPath(t *testing.T) {
 		}
 	}
 }
+
+func TestSetWebView2LoaderSearchDirs(t *testing.T) {
+	t.Cleanup(func() { SetWebView2LoaderSearchDirs(nil) })
+
+	validDir := t.TempDir()
+	SetWebView2LoaderSearchDirs([]string{
+		"",
+		"relative/path",
+		`\\fileserver\share`,
+		validDir + string(filepath.Separator) + ".." + string(filepath.Separator) + "escape",
+		validDir + string(filepath.Separator),
+	})
+
+	got := configuredLoaderSearchDirs()
+	if len(got) != 1 || got[0] != filepath.Clean(validDir) {
+		t.Fatalf("configuredLoaderSearchDirs() = %v, want [%q]", got, filepath.Clean(validDir))
+	}
+
+	// Returned slice must be a defensive copy.
+	got[0] = "/mutated"
+	if again := configuredLoaderSearchDirs(); len(again) != 1 || again[0] != filepath.Clean(validDir) {
+		t.Fatalf("configuredLoaderSearchDirs() mutated: %v", again)
+	}
+}

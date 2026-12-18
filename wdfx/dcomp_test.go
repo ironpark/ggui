@@ -23,10 +23,13 @@ func TestWDFXDCompRegistrationLifecycle(t *testing.T) {
 	const hwnd uintptr = 0x55aa1234
 	t.Cleanup(func() { webview.UnregisterDCompHost(hwnd) })
 
-	// Non-DComp surfaces are ignored cleanly.
+	// Non-DComp surfaces (nil or zero DCompDevice) are ignored cleanly.
 	nonDComp := &surface{}
-	if registerDCompAny(hwnd, struct{}{}, nonDComp) {
-		t.Fatal("non-DComp surface unexpectedly registered")
+	if registerDCompHost(hwnd, nil, nonDComp) {
+		t.Fatal("nil DCompHost unexpectedly registered")
+	}
+	if registerDCompHost(hwnd, &fakeDCompSurface{device: 0}, nonDComp) {
+		t.Fatal("zero-device DCompHost unexpectedly registered")
 	}
 	if webview.LookupDCompHost(hwnd) != nil {
 		t.Fatal("expected nil DCompHost for non-DComp surface")
@@ -35,7 +38,7 @@ func TestWDFXDCompRegistrationLifecycle(t *testing.T) {
 	// Compatible DCompHost surface registers and unregisters idempotently.
 	h1 := &fakeDCompSurface{device: 0x100}
 	s1 := &surface{}
-	if !registerDCompAny(hwnd, h1, s1) {
+	if !registerDCompHost(hwnd, h1, s1) {
 		t.Fatal("expected DCompHost surface to register")
 	}
 	if got := webview.LookupDCompHost(hwnd); got != h1 {
@@ -45,7 +48,7 @@ func TestWDFXDCompRegistrationLifecycle(t *testing.T) {
 	// Replacement surface on the same HWND survives stale unregister from s1.
 	h2 := &fakeDCompSurface{device: 0x200}
 	s2 := &surface{}
-	if !registerDCompAny(hwnd, h2, s2) {
+	if !registerDCompHost(hwnd, h2, s2) {
 		t.Fatal("expected replacement DCompHost surface to register")
 	}
 	s1.unregisterDComp()

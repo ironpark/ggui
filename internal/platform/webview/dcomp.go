@@ -5,11 +5,10 @@ import (
 	"sync"
 )
 
-// DCompHost is the optional DirectComposition surface contract exposed by
-// ggfx's DX12 *host.Surface when DirectComposition underlay hosting is active.
-// Defining it here as a structural interface lets ggui compile against older
-// ggfx releases while binding automatically when DX12 DirectComposition
-// underlay methods are present on the surface.
+// DCompHost is the DirectComposition surface contract implemented by ggfx
+// v0.15.0+ *host.Surface when DirectComposition underlay hosting is active.
+// Defining it here as a structural interface decouples internal/platform/webview
+// from ggfx/host and makes host lifecycle behavior directly unit-testable.
 type DCompHost interface {
 	DCompDevice() uintptr
 	CreateUnderlayVisual() (uintptr, error)

@@ -11,24 +11,6 @@ import (
 
 const maxProxyAuthAttempts = 2
 
-// webRTCHardeningScript is injected via AddScriptToExecuteOnDocumentCreated
-// whenever DisableWebRTC or Restricted is enabled, providing defense-in-depth
-// on top of Chromium's --force-webrtc-ip-handling-policy=disable_non_proxied_udp.
-const webRTCHardeningScript = `(function(){
-  const deny = function(){ throw new DOMException("WebRTC disabled by security policy", "SecurityError"); };
-  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection", "RTCDataChannel"]) {
-    try { Object.defineProperty(window, name, { value: deny, configurable: false, writable: false }); } catch (_) {}
-  }
-  try {
-    if (navigator && navigator.mediaDevices) {
-      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
-        value: function(){ return Promise.reject(new DOMException("Media capture disabled by security policy", "NotAllowedError")); },
-        configurable: false, writable: false
-      });
-    }
-  } catch (_) {}
-})();`
-
 func hasControlOrSpace(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]

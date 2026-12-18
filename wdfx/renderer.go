@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/host"
 	ggfxremote "github.com/ironpark/ggfx/remote"
+	"github.com/ironpark/ggui/internal/platform/webview"
 	"github.com/ironpark/ggwd/renderer"
 )
 
@@ -136,7 +137,7 @@ type surface struct {
 	setOpaque        func(bool)
 	syncNextPresent  func(func()) bool
 	dcompHWND        uintptr
-	dcompHost        any
+	dcompHost        webview.DCompHost
 }
 
 func (s *surface) SetState(state renderer.WindowState) { s.hs.SetWindowState(host.WindowState(state)) }
