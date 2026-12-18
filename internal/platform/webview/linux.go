@@ -136,7 +136,7 @@ func startLinuxHelperClient() (*linuxHelperClient, error) {
 	// Negotiate GPU DRM render node + formats/modifiers (or SHM fallback).
 	gpuMsg := IPCInitGPU{Available: false, PreferSHM: true}
 	if imp := activeDMABufImporter(); imp != nil {
-		if info := imp.DRMInfo(); info.Available {
+		if info := imp.DRMInfo(); hasUsableDMABufModifiers(info) {
 			gpuMsg = IPCInitGPU{
 				Available:   true,
 				RenderNode:  info.RenderNode,
@@ -218,7 +218,7 @@ func (c *linuxHelperClient) registerView(viewID uint64, cfg Config, target HostT
 		cb:     cb,
 		shm:    newSHMSurface(),
 	}
-	if imp := activeDMABufImporter(); imp != nil && imp.DRMInfo().Available {
+	if imp := activeDMABufImporter(); imp != nil && hasUsableDMABufModifiers(imp.DRMInfo()) {
 		v.dmabuf = newBufferCache(imp, func(bufferID, gen uint64) {
 			_ = c.send(MethodReleaseBuffer, IPCReleaseBuffer{
 				ViewID:   viewID,
@@ -326,6 +326,8 @@ func (c *linuxHelperClient) dispatchEvent(msg IPCMessage, fds []int) {
 				BufferID: p.BufferID,
 				Gen:      p.Gen,
 			})
+		} else {
+			v.lastFrameSHM.Store(false)
 		}
 
 	case EventFrameSHM:
@@ -340,7 +342,9 @@ func (c *linuxHelperClient) dispatchEvent(msg IPCMessage, fds []int) {
 			return
 		}
 		// UploadFD always closes fds[0].
-		_, _ = v.shm.UploadFD(fds[0], p.Width, p.Height, p.Stride, p.Format, p.SHMSize)
+		if _, err := v.shm.UploadFD(fds[0], p.Width, p.Height, p.Stride, p.Format, p.SHMSize); err == nil {
+			v.lastFrameSHM.Store(true)
+		}
 		// CPU copy is complete; immediately return SHM buffer slot to helper.
 		_ = c.send(MethodReleaseBuffer, IPCReleaseBuffer{
 			ViewID:   p.ViewID,
@@ -594,8 +598,9 @@ type linuxView struct {
 	lastScale float64
 	closed    bool
 
-	dmabuf *bufferCache
-	shm    *shmSurface
+	dmabuf       *bufferCache
+	shm          *shmSurface
+	lastFrameSHM atomic.Bool
 }
 
 func (v *linuxView) callbacks() (Callbacks, uint64) {
@@ -717,6 +722,11 @@ func (v *linuxView) Snapshot(ctx context.Context) (*image.RGBA, error) {
 }
 
 func (v *linuxView) Texture() *ggfx.Image {
+	if v.lastFrameSHM.Load() {
+		if img := v.shm.Current(); img != nil {
+			return img
+		}
+	}
 	if v.dmabuf != nil {
 		if img := v.dmabuf.Current(); img != nil {
 			return img

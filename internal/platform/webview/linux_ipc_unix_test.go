@@ -292,3 +292,100 @@ func TestSHMFallbackUploadFDAndClose(t *testing.T) {
 		t.Fatalf("unexpected image bounds: %v", img)
 	}
 }
+
+func TestSameOSFDObjectAndRealFDClosing(t *testing.T) {
+	f1, err := os.CreateTemp(t.TempDir(), "dmabuf-obj-a-*")
+	if err != nil {
+		t.Fatalf("CreateTemp a: %v", err)
+	}
+	defer f1.Close()
+
+	f2, err := os.CreateTemp(t.TempDir(), "dmabuf-obj-b-*")
+	if err != nil {
+		t.Fatalf("CreateTemp b: %v", err)
+	}
+	defer f2.Close()
+
+	dupA, err := dupFD(int(f1.Fd()))
+	if err != nil {
+		t.Fatalf("dupFD a: %v", err)
+	}
+	defer unix.Close(dupA)
+
+	// Two distinct FDs pointing to the SAME underlying kernel object must compare equal.
+	same, err := sameOSFDObject(int(f1.Fd()), dupA)
+	if err != nil || !same {
+		t.Fatalf("sameOSFDObject(f1, dupA) = (%v, %v), want (true, nil)", same, err)
+	}
+
+	// Two distinct kernel objects must be detected as disjoint.
+	same, err = sameOSFDObject(int(f1.Fd()), int(f2.Fd()))
+	if err != nil || same {
+		t.Fatalf("sameOSFDObject(f1, f2) = (%v, %v), want (false, nil)", same, err)
+	}
+
+	// End-to-end real OS FD closing check through bufferCache.Present on both success and failure.
+	imp := newFakeDMABufImporter()
+	const tiledMod uint64 = 0x0100000000000001
+	imp.info.Modifiers[DRMFormatARGB8888] = []uint64{DRMFormatModLinear, tiledMod}
+	cache := newBufferCache(imp, nil)
+	defer cache.Close()
+
+	p0, err := dupFD(int(f1.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1, err := dupFD(int(f1.Fd()))
+	if err != nil {
+		_ = unix.Close(p0)
+		t.Fatal(err)
+	}
+	syncFD, err := dupFD(int(f2.Fd()))
+	if err != nil {
+		_ = unix.Close(p0)
+		_ = unix.Close(p1)
+		t.Fatal(err)
+	}
+
+	// Success path: two dup'd FDs of f1 (same object) + syncFD -> all 3 MUST be closed on return.
+	if _, err := cache.Present(1, 1, DMABufDesc{
+		Width:      16,
+		Height:     16,
+		FourCC:     DRMFormatARGB8888,
+		SyncFileFD: syncFD,
+		Planes: []DMABufPlane{
+			{FD: p0, Stride: 64, Offset: 0, Modifier: tiledMod},
+			{FD: p1, Stride: 16, Offset: 1024, Modifier: tiledMod},
+		},
+	}); err != nil {
+		t.Fatalf("Present non-disjoint multi-plane: %v", err)
+	}
+	assertFDClosed(t, p0)
+	assertFDClosed(t, p1)
+	assertFDClosed(t, syncFD)
+
+	// Failure path (disjoint real objects f1 vs f2): MUST reject and close both FDs!
+	d0, err := dupFD(int(f1.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d1, err := dupFD(int(f2.Fd()))
+	if err != nil {
+		_ = unix.Close(d0)
+		t.Fatal(err)
+	}
+	if _, err := cache.Present(2, 1, DMABufDesc{
+		Width:      16,
+		Height:     16,
+		FourCC:     DRMFormatARGB8888,
+		SyncFileFD: -1,
+		Planes: []DMABufPlane{
+			{FD: d0, Stride: 64, Offset: 0, Modifier: tiledMod},
+			{FD: d1, Stride: 16, Offset: 0, Modifier: tiledMod},
+		},
+	}); !errors.Is(err, errDisjointDMABufPlanes) {
+		t.Fatalf("Present disjoint real objects err = %v, want errDisjointDMABufPlanes", err)
+	}
+	assertFDClosed(t, d0)
+	assertFDClosed(t, d1)
+}

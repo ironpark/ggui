@@ -351,7 +351,11 @@ func (h *wpeHelper) handleRPC(msg IPCMessage, fds []int) {
 			return
 		}
 		h.gpuInfo = p
-		h.preferSHM = p.PreferSHM || !p.Available
+		h.preferSHM = p.PreferSHM || !hasUsableDMABufModifiers(VulkanDRMInfo{
+			Available: p.Available,
+			Formats:   p.Formats,
+			Modifiers: p.Modifiers,
+		})
 		_ = h.ensureDisplay()
 
 	case MethodCreateView:
@@ -745,26 +749,54 @@ func (h *wpeHelper) exportDMABuf(v *wpeHelperView, wpeView, wpeBuf uintptr, key 
 	}
 	fourcc := h.libs.wpeBufferDMABufGetFormat(wpeBuf)
 	modifier := h.libs.wpeBufferDMABufGetMod(wpeBuf)
+	// ggfx v0.15.0 refuses DRM_FORMAT_MOD_INVALID (implicit modifiers) and any
+	// modifier not advertised by host.QueryVulkanDRMInfo(); fall back to SHM.
+	if !isDMABufModifierSupported(h.gpuInfo.Modifiers, fourcc, modifier) {
+		return false
+	}
 
+	minRowBytes := uint64(width) * 4
+	rawFDs := make([]int, nPlanes)
 	planes := make([]IPCPlaneMeta, nPlanes)
+	for i := range nPlanes {
+		rawFD := int(h.libs.wpeBufferDMABufGetFD(wpeBuf, uint32(i)))
+		if rawFD < 0 {
+			return false
+		}
+		stride := h.libs.wpeBufferDMABufGetStride(wpeBuf, uint32(i))
+		if i == 0 && uint64(stride) < minRowBytes {
+			return false
+		}
+		if i > 0 {
+			if stride == 0 {
+				return false
+			}
+			// ggfx v0.15.0 refuses disjoint multi-object planes; fall back to SHM.
+			same, err := sameOSFDObject(rawFDs[0], rawFD)
+			if err != nil || !same {
+				return false
+			}
+		}
+		rawFDs[i] = rawFD
+		planes[i] = IPCPlaneMeta{
+			Stride:   stride,
+			Offset:   h.libs.wpeBufferDMABufGetOffset(wpeBuf, uint32(i)),
+			Modifier: modifier,
+		}
+	}
+
 	sendFDs := make([]int, 0, nPlanes+1)
 	defer func() {
 		// Always close our dup'd copies once Send returns (or on any early exit).
 		closeFDs(sendFDs)
 	}()
 
-	for i := range nPlanes {
-		rawFD := int(h.libs.wpeBufferDMABufGetFD(wpeBuf, uint32(i)))
+	for _, rawFD := range rawFDs {
 		dup, err := dupFD(rawFD)
 		if err != nil {
 			return false
 		}
 		sendFDs = append(sendFDs, dup)
-		planes[i] = IPCPlaneMeta{
-			Stride:   h.libs.wpeBufferDMABufGetStride(wpeBuf, uint32(i)),
-			Offset:   h.libs.wpeBufferDMABufGetOffset(wpeBuf, uint32(i)),
-			Modifier: modifier,
-		}
 	}
 
 	// Export producer -> consumer read fence via DMA_BUF_IOCTL_EXPORT_SYNC_FILE

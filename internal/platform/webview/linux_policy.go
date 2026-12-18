@@ -11,25 +11,6 @@ import (
 
 const maxProxyAuthRetries = 3
 
-// disableWebRTCUserScript is injected at document start across all frames
-// (including about:blank and srcdoc iframes) when Config.DisableWebRTC is true,
-// supplementing WebKitSettings enable-webrtc=false.
-const disableWebRTCUserScript = `(function(){
-  'use strict';
-  const block = function() {
-    throw new DOMException('WebRTC is disabled in this profile', 'SecurityError');
-  };
-  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCDataChannel']) {
-    try {
-      Object.defineProperty(window, name, {
-        value: block,
-        writable: false,
-        configurable: false
-      });
-    } catch (_) {}
-  }
-})();`
-
 // isDirectLoopbackHost reports whether host refers to a literal loopback or
 // unspecified address (localhost, localhost., 127.0.0.0/8, 0.0.0.0, ::1, ::,
 // IPv4-mapped IPv6 loopback, or shorthand/decimal/octal/hex IPv4 literals).
@@ -296,10 +277,19 @@ func sanitizeStoreDirs(dataRoot, storeID string) (dataDir, cacheDir string) {
 }
 
 // negotiatePreferredDMABufFormat selects a preferred 32-bit RGBA/BGRA DRM
-// fourcc and its modifiers from VulkanDRMInfo.
+// fourcc and its explicit (non-INVALID) modifiers from VulkanDRMInfo.
 func negotiatePreferredDMABufFormat(info VulkanDRMInfo) (uint32, []uint64, bool) {
 	if !info.Available || len(info.Formats) == 0 {
 		return 0, nil, false
+	}
+	explicitMods := func(fourcc uint32) []uint64 {
+		var out []uint64
+		for _, m := range info.Modifiers[fourcc] {
+			if m != DRMFormatModInvalid {
+				out = append(out, m)
+			}
+		}
+		return out
 	}
 	preference := []uint32{
 		DRMFormatARGB8888,
@@ -313,10 +303,18 @@ func negotiatePreferredDMABufFormat(info VulkanDRMInfo) (uint32, []uint64, bool)
 	}
 	for _, want := range preference {
 		if _, ok := supported[want]; ok {
-			mods := info.Modifiers[want]
-			return want, mods, true
+			if mods := explicitMods(want); len(mods) > 0 {
+				return want, mods, true
+			}
 		}
 	}
-	first := info.Formats[0]
-	return first, info.Modifiers[first], true
+	for _, f := range info.Formats {
+		if !isSupportedDMABufFourCC(f) {
+			continue
+		}
+		if mods := explicitMods(f); len(mods) > 0 {
+			return f, mods, true
+		}
+	}
+	return 0, nil, false
 }

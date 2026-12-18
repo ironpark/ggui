@@ -3,9 +3,11 @@ package webview
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggfx/host"
 )
 
 // Common DRM fourcc pixel format codes and modifier sentinels.
@@ -49,13 +51,15 @@ type VulkanDRMInfo struct {
 }
 
 // DMABufImporter is the optional zero-copy Vulkan DMA-BUF importer interface
-// matching ggfx's Phase 5 DMA-BUF API. When registered and DRMInfo().Available
-// is true, the Linux WPE driver imports DMA-BUF frames directly as *ggfx.Image;
-// otherwise it falls back cleanly to SHM WritePixels.
+// matching ggfx v0.15.0's DMA-BUF API. When registered and DRMInfo() advertises
+// at least one supported format with an explicit modifier, the Linux WPE driver
+// imports DMA-BUF frames directly as *ggfx.Image; otherwise it falls back
+// cleanly to SHM WritePixels.
 //
-// FD ownership contract: on nil error, ImportDMABuf takes ownership of all
-// non-negative FDs in desc (planes and SyncFileFD). On non-nil error, the caller
-// (bufferCache) closes all non-negative FDs in desc.
+// FD ownership contract (matching ggfx.NewExternalDMABufImage): the caller
+// (bufferCache) retains ownership of all file descriptors in desc (Planes and
+// SyncFileFD) and closes them once ImportDMABuf returns, on both success and
+// error.
 type DMABufImporter interface {
 	DRMInfo() VulkanDRMInfo
 	ImportDMABuf(desc DMABufDesc, onRelease func()) (*ggfx.Image, error)
@@ -82,11 +86,161 @@ func activeDMABufImporter() DMABufImporter {
 }
 
 var (
-	errBufferCacheClosed = errors.New("webview/dmabuf: buffer cache closed")
-	errNoDMABufImporter  = errors.New("webview/dmabuf: no DMA-BUF importer registered")
-	errInvalidDMABufDesc = errors.New("webview/dmabuf: invalid DMA-BUF descriptor")
-	errImportReturnedNil = errors.New("webview/dmabuf: importer returned nil image")
+	errBufferCacheClosed    = errors.New("webview/dmabuf: buffer cache closed")
+	errNoDMABufImporter     = errors.New("webview/dmabuf: no DMA-BUF importer registered")
+	errInvalidDMABufDesc    = errors.New("webview/dmabuf: invalid DMA-BUF descriptor")
+	errUnsupportedDMABufMod = errors.New("webview/dmabuf: unsupported or implicit DRM format modifier")
+	errDisjointDMABufPlanes = errors.New("webview/dmabuf: disjoint multi-object planes are not supported")
+	errImportReturnedNil    = errors.New("webview/dmabuf: importer returned nil image")
 )
+
+func isSupportedDMABufFourCC(fourcc uint32) bool {
+	switch fourcc {
+	case DRMFormatARGB8888, DRMFormatXRGB8888, DRMFormatABGR8888, DRMFormatXBGR8888:
+		return true
+	default:
+		return false
+	}
+}
+
+func isDMABufModifierSupported(modifiers map[uint32][]uint64, fourcc uint32, modifier uint64) bool {
+	if !isSupportedDMABufFourCC(fourcc) || modifier == DRMFormatModInvalid {
+		return false
+	}
+	return slices.Contains(modifiers[fourcc], modifier)
+}
+
+func hasUsableDMABufModifiers(info VulkanDRMInfo) bool {
+	if !info.Available {
+		return false
+	}
+	for _, f := range info.Formats {
+		if !isSupportedDMABufFourCC(f) {
+			continue
+		}
+		for _, m := range info.Modifiers[f] {
+			if m != DRMFormatModInvalid {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// vulkanDRMInfoFromHost converts ggfx/host.VulkanDRMInfo into VulkanDRMInfo,
+// filtering out unsupported FourCCs and implicit DRM_FORMAT_MOD_INVALID entries.
+// When no supported format has an explicit modifier (e.g. Vulkan device lacks
+// VK_EXT_image_drm_format_modifier or VK_EXT_queue_family_foreign), Available is
+// returned as false so callers fall back cleanly to SHM.
+func vulkanDRMInfoFromHost(info host.VulkanDRMInfo) VulkanDRMInfo {
+	if !info.Available || len(info.Formats) == 0 || len(info.Modifiers) == 0 {
+		return VulkanDRMInfo{}
+	}
+	mods := make(map[uint32][]uint64, len(info.Modifiers))
+	for fourcc, list := range info.Modifiers {
+		if !isSupportedDMABufFourCC(fourcc) {
+			continue
+		}
+		explicit := make([]uint64, 0, len(list))
+		for _, m := range list {
+			if m != DRMFormatModInvalid {
+				explicit = append(explicit, m)
+			}
+		}
+		if len(explicit) > 0 {
+			mods[fourcc] = explicit
+		}
+	}
+	formats := make([]uint32, 0, len(info.Formats))
+	for _, f := range info.Formats {
+		if isSupportedDMABufFourCC(f) && len(mods[f]) > 0 {
+			formats = append(formats, f)
+		}
+	}
+	if len(formats) == 0 {
+		return VulkanDRMInfo{}
+	}
+	return VulkanDRMInfo{
+		Available:   true,
+		RenderNode:  info.RenderNode,
+		RenderMajor: info.RenderMajor,
+		RenderMinor: info.RenderMinor,
+		Formats:     formats,
+		Modifiers:   mods,
+	}
+}
+
+// prepareGGFXDMABufDesc validates desc against ggfx v0.15.0 invariants and
+// converts it into a ggfx.DMABufDesc:
+//   - Dimensions, FourCC, plane count, and strides are valid.
+//   - Every plane carries the same explicit DRM format modifier listed by
+//     info.Modifiers[desc.FourCC] (DRM_FORMAT_MOD_INVALID is refused).
+//   - Multi-plane buffers live in a single DMA-BUF object (disjoint planes are refused).
+//   - SyncFileFD <= 0 is normalized to -1 (meaning no sync_file).
+func prepareGGFXDMABufDesc(desc DMABufDesc, info VulkanDRMInfo, sameFD func(int, int) (bool, error)) (ggfx.DMABufDesc, error) {
+	if desc.Width <= 0 || desc.Height <= 0 || desc.Width > maxIPCFrameDim || desc.Height > maxIPCFrameDim ||
+		len(desc.Planes) == 0 || len(desc.Planes) > maxIPCPlanes {
+		return ggfx.DMABufDesc{}, fmt.Errorf("%w: %dx%d planes=%d", errInvalidDMABufDesc, desc.Width, desc.Height, len(desc.Planes))
+	}
+	if !isSupportedDMABufFourCC(desc.FourCC) {
+		return ggfx.DMABufDesc{}, fmt.Errorf("%w: unsupported fourcc 0x%08x", errInvalidDMABufDesc, desc.FourCC)
+	}
+	mod0 := desc.Planes[0].Modifier
+	if mod0 == DRMFormatModInvalid {
+		return ggfx.DMABufDesc{}, fmt.Errorf("%w: DRM_FORMAT_MOD_INVALID", errUnsupportedDMABufMod)
+	}
+	if !info.Available || !isDMABufModifierSupported(info.Modifiers, desc.FourCC, mod0) {
+		return ggfx.DMABufDesc{}, fmt.Errorf("%w: fourcc=0x%08x mod=0x%x", errUnsupportedDMABufMod, desc.FourCC, mod0)
+	}
+	if sameFD == nil {
+		sameFD = sameOSFDObject
+	}
+
+	minRowBytes := uint64(desc.Width) * 4
+	planes := make([]ggfx.DMABufPlane, len(desc.Planes))
+	for i, p := range desc.Planes {
+		if p.FD < 0 {
+			return ggfx.DMABufDesc{}, fmt.Errorf("%w: plane %d negative fd %d", errInvalidDMABufDesc, i, p.FD)
+		}
+		if p.Modifier != mod0 {
+			return ggfx.DMABufDesc{}, fmt.Errorf("%w: plane %d modifier 0x%x != plane 0 modifier 0x%x", errUnsupportedDMABufMod, i, p.Modifier, mod0)
+		}
+		if i == 0 {
+			if uint64(p.Stride) < minRowBytes {
+				return ggfx.DMABufDesc{}, fmt.Errorf("%w: plane 0 stride %d < row bytes %d", errInvalidDMABufDesc, p.Stride, minRowBytes)
+			}
+		} else {
+			if p.Stride == 0 {
+				return ggfx.DMABufDesc{}, fmt.Errorf("%w: plane %d stride is zero", errInvalidDMABufDesc, i)
+			}
+			same, err := sameFD(desc.Planes[0].FD, p.FD)
+			if err != nil {
+				return ggfx.DMABufDesc{}, fmt.Errorf("%w: plane %d fd check failed: %v", errDisjointDMABufPlanes, i, err)
+			}
+			if !same {
+				return ggfx.DMABufDesc{}, fmt.Errorf("%w: plane %d fd %d differs from plane 0 fd %d", errDisjointDMABufPlanes, i, p.FD, desc.Planes[0].FD)
+			}
+		}
+		planes[i] = ggfx.DMABufPlane{
+			FD:       p.FD,
+			Stride:   p.Stride,
+			Offset:   p.Offset,
+			Modifier: p.Modifier,
+		}
+	}
+
+	syncFD := desc.SyncFileFD
+	if syncFD <= 0 {
+		syncFD = -1
+	}
+	return ggfx.DMABufDesc{
+		Width:      desc.Width,
+		Height:     desc.Height,
+		FourCC:     desc.FourCC,
+		SyncFileFD: syncFD,
+		Planes:     planes,
+	}, nil
+}
 
 type bufferKey struct {
 	bufferID uint64
@@ -118,6 +272,7 @@ type bufferCache struct {
 	onBufferRelease func(bufferID, gen uint64)
 	deallocate      func(*ggfx.Image)
 	closeFD         func(int) error
+	sameFD          func(int, int) (bool, error)
 
 	closed    bool
 	hasActive bool
@@ -136,6 +291,7 @@ func newBufferCache(importer DMABufImporter, onBufferRelease func(bufferID, gen 
 			}
 		},
 		closeFD:  closeOSFD,
+		sameFD:   sameOSFDObject,
 		entries:  make(map[bufferKey]*cachedDMABuf),
 		retiring: make(map[*cachedDMABuf]struct{}),
 	}
@@ -151,7 +307,9 @@ func (c *bufferCache) closeDescFDs(desc DMABufDesc) {
 			}
 		}
 	}
-	if desc.SyncFileFD >= 0 {
+	// SyncFileFD <= 0 means none (ggfx never accepts descriptor 0 as a sync_file);
+	// never close FD 0 (stdin).
+	if desc.SyncFileFD > 0 {
 		if _, dup := seen[desc.SyncFileFD]; !dup {
 			_ = c.closeFD(desc.SyncFileFD)
 		}
@@ -159,15 +317,13 @@ func (c *bufferCache) closeDescFDs(desc DMABufDesc) {
 }
 
 // Present activates the DMA-BUF identified by (bufferID, gen).
+// Matching ggfx.NewExternalDMABufImage, Present always closes all unique FDs in
+// desc before returning (on cache hit, import success, and any error).
 func (c *bufferCache) Present(bufferID, gen uint64, desc DMABufDesc) (*ggfx.Image, error) {
+	defer c.closeDescFDs(desc)
+
 	if c.importer == nil {
-		c.closeDescFDs(desc)
 		return nil, errNoDMABufImporter
-	}
-	if desc.Width <= 0 || desc.Height <= 0 || desc.Width > maxIPCFrameDim || desc.Height > maxIPCFrameDim ||
-		len(desc.Planes) == 0 || len(desc.Planes) > maxIPCPlanes {
-		c.closeDescFDs(desc)
-		return nil, fmt.Errorf("%w: %dx%d planes=%d", errInvalidDMABufDesc, desc.Width, desc.Height, len(desc.Planes))
 	}
 
 	key := bufferKey{bufferID: bufferID, gen: gen}
@@ -176,7 +332,6 @@ func (c *bufferCache) Present(bufferID, gen uint64, desc DMABufDesc) (*ggfx.Imag
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		c.closeDescFDs(desc)
 		return nil, errBufferCacheClosed
 	}
 	if existing, ok := c.entries[key]; ok {
@@ -202,8 +357,6 @@ func (c *bufferCache) Present(bufferID, gen uint64, desc DMABufDesc) (*ggfx.Imag
 		img := existing.img
 		c.mu.Unlock()
 
-		// Incoming FDs are redundant because the cached VkImage backs (bufferID, gen).
-		c.closeDescFDs(desc)
 		if oldImg != nil {
 			c.deallocate(oldImg)
 		}
@@ -214,18 +367,27 @@ func (c *bufferCache) Present(bufferID, gen uint64, desc DMABufDesc) (*ggfx.Imag
 	}
 	c.mu.Unlock()
 
+	// Validate ggfx v0.15.0 DMA-BUF invariants (explicit supported modifier,
+	// non-disjoint planes, geometry/strides) before calling ImportDMABuf.
+	if _, err := prepareGGFXDMABufDesc(desc, c.importer.DRMInfo(), c.sameFD); err != nil {
+		return nil, err
+	}
+
 	// Cache miss: import outside c.mu so ImportDMABuf / synchronous onRelease
 	// callbacks can never deadlock with cache operations.
+	// Normalize SyncFileFD <= 0 to -1 before passing to the importer.
+	importDesc := desc
+	if importDesc.SyncFileFD <= 0 {
+		importDesc.SyncFileFD = -1
+	}
 	entry := &cachedDMABuf{key: key}
-	img, err := c.importer.ImportDMABuf(desc, func() {
+	img, err := c.importer.ImportDMABuf(importDesc, func() {
 		c.handleGPURelease(entry)
 	})
 	if err != nil {
-		c.closeDescFDs(desc)
 		return nil, err
 	}
 	if img == nil {
-		c.closeDescFDs(desc)
 		return nil, errImportReturnedNil
 	}
 
