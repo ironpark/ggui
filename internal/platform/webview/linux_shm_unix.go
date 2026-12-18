@@ -32,6 +32,10 @@ func (s *shmSurface) UploadFD(fd int, width, height, stride int, format uint32, 
 }
 
 func readSHMFDToRGBA(fd int, width, height, stride int, format uint32, shmSize int64) (*image.RGBA, error) {
+	return readSHMFDIntoRGBA(nil, fd, width, height, stride, format, shmSize)
+}
+
+func readSHMFDIntoRGBA(dst *image.RGBA, fd int, width, height, stride int, format uint32, shmSize int64) (*image.RGBA, error) {
 	defer func() {
 		if fd >= 0 {
 			_ = unix.Close(fd)
@@ -59,7 +63,11 @@ func readSHMFDToRGBA(fd int, width, height, stride int, format uint32, shmSize i
 			return nil, err
 		}
 	}
-	out := image.NewRGBA(image.Rect(0, 0, width, height))
+	wantRect := image.Rect(0, 0, width, height)
+	out := dst
+	if out == nil || out.Rect != wantRect || out.Stride != width*4 || len(out.Pix) != width*height*4 {
+		out = image.NewRGBA(wantRect)
+	}
 	if err := convertPixelsToRGBA(out.Pix, mapped, width, height, stride, format); err != nil {
 		return nil, err
 	}

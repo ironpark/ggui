@@ -41,10 +41,13 @@ func TestLinuxPaintAndSnapshot(t *testing.T) {
 	c, _ := testLinuxClient(t)
 	uploads, releases, wakes := 0, 0, 0
 	d := c.driver
-	d.upload = func(frame *image.RGBA) *ggfx.Image {
+	d.upload = func(existing *ggfx.Image, frame *image.RGBA) *ggfx.Image {
 		uploads++
 		if frame.Pix[0] != 3 {
 			t.Error("wrong RGBA")
+		}
+		if existing != nil {
+			return existing
 		}
 		return new(ggfx.Image)
 	}
@@ -266,4 +269,147 @@ func TestLinuxSchemeSendFailure(t *testing.T) {
 	if p.ReqID != 5 || p.Error == "" {
 		t.Fatal(p)
 	}
+}
+
+func TestLinuxFrameAndTextureReuseAndResize(t *testing.T) {
+	c, _ := testLinuxClient(t)
+	d := c.driver
+
+	type texSize struct{ w, h int }
+	texSizes := map[*ggfx.Image]texSize{}
+	var allocs, reuses, releases int
+	seenPix := map[*byte]struct{}{}
+
+	d.upload = func(existing *ggfx.Image, frame *image.RGBA) *ggfx.Image {
+		seenPix[&frame.Pix[0]] = struct{}{}
+		w, h := frame.Rect.Dx(), frame.Rect.Dy()
+		if existing != nil && texSizes[existing] == (texSize{w, h}) {
+			reuses++
+			return existing
+		}
+		allocs++
+		img := new(ggfx.Image)
+		texSizes[img] = texSize{w, h}
+		return img
+	}
+	d.release = func(*ggfx.Image) { releases++ }
+
+	v := c.registerView(1, Config{}, HostTarget{}, Callbacks{})
+
+	sendFrame := func(seq uint64, w, h int, fill byte) {
+		t.Helper()
+		raw := bytes.Repeat([]byte{fill, fill, fill, 255}, w*h)
+		fd, err := createSHMMemfd(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.dispatchEvent(testLinuxMsg(t, EventFrameSHM, IPCFrameSHM{
+			ViewID:  1,
+			Seq:     seq,
+			Width:   w,
+			Height:  h,
+			Stride:  w * 4,
+			SHMSize: int64(len(raw)),
+		}), []int{fd})
+	}
+
+	// Five steady-state 2x2 frames must reuse both the texture (1 alloc, 4 reuses,
+	// 0 releases) and the RGBA ping-pong buffer (at most 2 backing slices).
+	var firstTex *ggfx.Image
+	for i := uint64(1); i <= 5; i++ {
+		sendFrame(i, 2, 2, byte(10+i))
+		d.DrainOnPaint()
+		<-c.out // drain MethodFrameAck
+		if i == 1 {
+			firstTex = v.Texture()
+		} else if v.Texture() != firstTex {
+			t.Fatalf("frame %d allocated a new texture instead of reusing existing", i)
+		}
+	}
+	if allocs != 1 || reuses != 4 || releases != 0 {
+		t.Fatalf("steady state: allocs=%d reuses=%d releases=%d, want 1/4/0", allocs, reuses, releases)
+	}
+	if len(seenPix) > 2 {
+		t.Fatalf("RGBA buffers allocated = %d, want <= 2 ping-pong buffers", len(seenPix))
+	}
+
+	// Resizing to 3x2 allocates a new texture and defers releasing the old one.
+	sendFrame(6, 3, 2, 99)
+	d.DrainOnPaint()
+	<-c.out
+	secondTex := v.Texture()
+	if secondTex == nil || secondTex == firstTex {
+		t.Fatal("resize did not replace texture")
+	}
+	if allocs != 2 || releases != 0 {
+		t.Fatalf("after resize drain: allocs=%d releases=%d, want 2/0", allocs, releases)
+	}
+	d.DrainOnPaint()
+	d.DrainOnPaint()
+	if releases != 1 {
+		t.Fatalf("old resized texture releases = %d, want 1", releases)
+	}
+
+	// Close racing during a reused-texture upload must release the texture once, not twice.
+	closeInUpload := false
+	d.upload = func(existing *ggfx.Image, frame *image.RGBA) *ggfx.Image {
+		if !closeInUpload {
+			closeInUpload = true
+			v.Close()
+		}
+		return existing
+	}
+	sendFrame(7, 3, 2, 120)
+	d.DrainOnPaint()
+	d.DrainOnPaint()
+	d.DrainOnPaint()
+	if releases != 2 {
+		t.Fatalf("after close during reused upload: releases=%d, want 2", releases)
+	}
+}
+
+func TestLinuxFrameReuseConcurrentRace(t *testing.T) {
+	c, _ := testLinuxClient(t)
+	d := c.driver
+	d.upload = func(existing *ggfx.Image, frame *image.RGBA) *ggfx.Image {
+		// Read every pixel to catch any data race with spare recycling under -race.
+		var sum byte
+		for _, b := range frame.Pix {
+			sum ^= b
+		}
+		_ = sum
+		if existing != nil {
+			return existing
+		}
+		return new(ggfx.Image)
+	}
+	d.release = func(*ggfx.Image) {}
+
+	v := c.registerView(1, Config{}, HostTarget{}, Callbacks{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := uint64(1); i <= 40; i++ {
+			raw := bytes.Repeat([]byte{byte(i), 2, 3, 255}, 16)
+			fd, err := createSHMMemfd(raw)
+			if err != nil {
+				t.Errorf("createSHMMemfd: %v", err)
+				return
+			}
+			c.dispatchEvent(testLinuxMsg(t, EventFrameSHM, IPCFrameSHM{
+				ViewID: 1, Seq: i, Width: 4, Height: 4, Stride: 16, SHMSize: int64(len(raw)),
+			}), []int{fd})
+			if len(c.out) > 16 {
+				<-c.out
+			}
+		}
+	}()
+	for range 60 {
+		d.DrainOnPaint()
+		_, _ = v.Snapshot(t.Context())
+	}
+	<-done
+	v.Close()
+	d.DrainOnPaint()
+	d.DrainOnPaint()
 }

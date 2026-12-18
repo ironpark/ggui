@@ -39,7 +39,7 @@ type linuxDriver struct {
 	paintMu           sync.Mutex
 	staged            map[*linuxView]struct{}
 	retiring, retired []*ggfx.Image
-	upload            func(*image.RGBA) *ggfx.Image
+	upload            func(existing *ggfx.Image, frame *image.RGBA) *ggfx.Image
 	release           func(*ggfx.Image)
 }
 
@@ -308,7 +308,16 @@ func (c *linuxHelperClient) dispatchEvent(msg IPCMessage, fds []int) {
 			closeFDs(fds)
 			return
 		}
-		frame, err := readSHMFDToRGBA(fds[0], p.Width, p.Height, p.Stride, p.Format, p.SHMSize)
+		v.mu.Lock()
+		if v.closed {
+			v.mu.Unlock()
+			closeFDs(fds)
+			return
+		}
+		dst := v.spare
+		v.spare = nil
+		v.mu.Unlock()
+		frame, err := readSHMFDIntoRGBA(dst, fds[0], p.Width, p.Height, p.Stride, p.Format, p.SHMSize)
 		if err != nil {
 			c.onDisconnect(err.Error())
 			return
@@ -321,7 +330,11 @@ func (c *linuxHelperClient) dispatchEvent(msg IPCMessage, fds []int) {
 		if v.frame == nil {
 			close(v.first)
 		}
+		prev := v.frame
 		v.frame = frame
+		if prev != nil && prev != v.uploading {
+			v.spare = prev
+		}
 		v.seq = p.Seq
 		v.pending = true
 		v.mu.Unlock()
@@ -600,6 +613,8 @@ type linuxView struct {
 	closed    bool
 
 	frame      *image.RGBA
+	spare      *image.RGBA
+	uploading  *image.RGBA
 	first      chan struct{}
 	pending    bool
 	seq        uint64
@@ -759,12 +774,13 @@ func (v *linuxView) Snapshot(ctx context.Context) (*image.RGBA, error) {
 	}
 	v.mu.Lock()
 	frame := v.frame
-	v.mu.Unlock()
 	if frame == nil {
+		v.mu.Unlock()
 		return nil, ErrUnavailable
 	}
 	out := *frame
 	out.Pix = slices.Clone(frame.Pix)
+	v.mu.Unlock()
 	return &out, nil
 }
 
@@ -806,18 +822,27 @@ func (d *linuxDriver) DrainOnPaint() {
 	d.retired, d.retiring = d.retiring, d.retired[:0]
 	for v := range staged {
 		v.mu.Lock()
-		frame, seq, pending := v.frame, v.seq, v.pending && !v.closed
+		frame, seq, pending, existing := v.frame, v.seq, v.pending && !v.closed, v.texture
 		v.pending = false
+		if pending {
+			v.uploading = frame
+		}
 		v.mu.Unlock()
 		var img *ggfx.Image
 		if pending {
-			img = d.upload(frame)
+			img = d.upload(existing, frame)
 		}
 		v.mu.Lock()
+		if v.uploading == frame {
+			v.uploading = nil
+		}
+		if pending && frame != nil && frame != v.frame && v.spare == nil {
+			v.spare = frame
+		}
 		old := v.texture
 		if v.closed {
 			v.texture = nil
-			if img != nil {
+			if img != nil && img != old {
 				d.release(img)
 			}
 		} else if pending {
@@ -844,6 +869,7 @@ func (v *linuxView) closeLocal() bool {
 		close(v.first)
 	}
 	v.frame = nil
+	v.spare = nil
 	fn := v.popupClose
 	v.popupClose = nil
 	v.mu.Unlock()

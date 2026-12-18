@@ -133,7 +133,12 @@ func TestWPEHeadlessSmoke(t *testing.T) {
 		t.Skip("requires WPEWebKit and headless rendering")
 	}
 	d := &linuxDriver{probe: wpeLibrariesAvailable, spawn: spawnLinuxHelper, timeout: 10 * time.Second,
-		upload: func(*image.RGBA) *ggfx.Image { return new(ggfx.Image) }, release: func(*ggfx.Image) {}}
+		upload: func(existing *ggfx.Image, _ *image.RGBA) *ggfx.Image {
+			if existing != nil {
+				return existing
+			}
+			return new(ggfx.Image)
+		}, release: func(*ggfx.Image) {}}
 	wakes := make(chan struct{}, 1)
 	cfg := Config{Ephemeral: true, CustomSchemes: map[string]http.Handler{
 		"gguitest": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

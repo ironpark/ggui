@@ -27,10 +27,20 @@ func init() {
 	RegisterDefault(&linuxDriver{probe: wpeLibrariesAvailable, spawn: spawnLinuxHelper, timeout: 10 * time.Second, upload: uploadLinuxFrame, release: (*ggfx.Image).Deallocate})
 }
 
-func uploadLinuxFrame(frame *image.RGBA) *ggfx.Image {
+func uploadLinuxFrame(existing *ggfx.Image, frame *image.RGBA) *ggfx.Image {
 	w, h := frame.Rect.Dx(), frame.Rect.Dy()
+	if w <= 0 || h <= 0 {
+		return nil
+	}
 	if limit := ggfx.MaxImageSize(); w > limit || h > limit {
 		return nil
+	}
+	if existing != nil {
+		b := existing.Bounds()
+		if b.Dx() == w && b.Dy() == h {
+			existing.WritePixels(frame.Pix)
+			return existing
+		}
 	}
 	img := ggfx.NewImage(w, h)
 	img.WritePixels(frame.Pix)
