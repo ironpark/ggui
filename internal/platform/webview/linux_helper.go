@@ -18,6 +18,8 @@ import (
 	"github.com/ebitengine/purego"
 )
 
+const helperNonce = "GGUI_WEBVIEW_NONCE"
+
 // RunLinuxHelper executes the process-isolated Linux WPEPlatform 2.0 WebView
 // helper process using the inherited Unix socketpair (GGUI_WEBVIEW_HELPER_FD).
 // It locks the calling goroutine to the OS thread, runs the GLib main loop,
