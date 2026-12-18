@@ -15,20 +15,41 @@ import (
 	"github.com/ironpark/ggui/internal/headless"
 )
 
+// startTestGPU starts a headless GPU and a frame for t, or skips t when the
+// machine cannot start one: a CI runner whose EGL refuses a context leaves
+// ggfx terminated, where every NewImage panics.
 func startTestGPU(t *testing.T) {
 	t.Helper()
 	stop, err := headless.Start()
 	if err != nil {
-		t.Log(err)
-		return
+		t.Skipf("no headless GPU: %v", err)
 	}
 	t.Cleanup(func() { _ = stop() })
 	f, err := host.BeginFrame()
 	if err != nil {
-		t.Log(err)
-		return
+		t.Skipf("no GPU frame: %v", err)
 	}
 	t.Cleanup(func() { _ = f.End(); _, _ = host.Flush(false) })
+}
+
+// runGPUTestIsolated runs t again in a process of its own, since
+// ggfx.Terminate is process-wide and irreversible, and reports whether the
+// caller is that process, which runs the test's body. A skip there skips t.
+func runGPUTestIsolated(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv("GGUI_TEST_GPU") == "1" {
+		return true
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+	cmd.Env = append(os.Environ(), "GGUI_TEST_GPU=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if bytes.Contains(out, []byte("--- SKIP: "+t.Name())) {
+		t.Skipf("%s", bytes.TrimSpace(out))
+	}
+	return false
 }
 
 type fakeDMABufImporter struct {
@@ -563,13 +584,7 @@ func TestRegisterDMABufImporter(t *testing.T) {
 }
 
 func TestSHMFallbackWritePixelsPixelForPixel(t *testing.T) {
-	// ggfx.Terminate is process-wide and irreversible. Isolate the GPU frame.
-	if os.Getenv("GGUI_TEST_GPU") != "1" {
-		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
-		cmd.Env = append(os.Environ(), "GGUI_TEST_GPU=1")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", err, out)
-		}
+	if !runGPUTestIsolated(t) {
 		return
 	}
 	startTestGPU(t)
