@@ -12,8 +12,8 @@ github.com/ironpark/homun v0.11.1 h1:L/2iDHG8LdKYzJYM+AWGZhEd5FrHVrzFNXXecHM6xb8
 github.com/ironpark/homun v0.11.1/go.mod h1:9nU0G+83QVNIdiuObS5MezPN37cqVbGhhs5cFnwIUNk=
 github.com/ironpark/keychain v0.1.1 h1:F1IU+HLq0b+6o0U9EiGr1PvA5d/AtJwDCAdginDWc9Y=
 github.com/ironpark/keychain v0.1.1/go.mod h1:f7mYzCXx4n0MFuzvUpBRNT0iIdNpdsCW/ivhjfBJlbE=
-github.com/ironpark/svgx v0.2.1 h1:07aaXFFlcKv+amDxruo+Y7n/50iDpFvI+v9CqCGtAms=
-github.com/ironpark/svgx v0.2.1/go.mod h1:aGDLtE/dpl1HOmxvedxxSGkPjDHezooram4MwJcyDg4=
+github.com/ironpark/svgx v0.4.0 h1:RdJKBw/DcWChERrDxHb1+hzoC+qeJNnd4aLqxxkyuTs=
+github.com/ironpark/svgx v0.4.0/go.mod h1:UiIUS3wvtk3bq7TGebo4R4ZMy0BLb4Js+QvNYO2oydk=
 golang.org/x/image v0.49.0 h1:Qtqdy1fMtVp/Lg1555q6Xv/m6KmImY62ehi5b+qsbxI=
 golang.org/x/image v0.49.0/go.mod h1:Z/n6QWDp5NMaE+pq/cGnoSYXTDNMrrvXbw32qa2azgM=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
