@@ -585,6 +585,8 @@ func (m *wv2Manager) Create(cfg Config, target HostTarget, cb Callbacks, resolve
 // Acquires an env ref before creation; caller must have acquired the ref via
 // envEntry.addViewRef() BEFORE starting async controller creation and passes
 // envRefHeld = true.
+//
+//lint:ignore U1000 called from windows.go on Windows builds
 func (m *wv2Manager) finishPopupMain(
 	envEntry *wv2EnvEntry,
 	compCtrl wv2ControllerHandle,
@@ -1073,6 +1075,7 @@ func (v *wv2ViewState) isClosedOrFailed() bool {
 	return st == wv2StateClosed || st == wv2StateFailed
 }
 
+//lint:ignore U1000 called from windows.go on Windows builds
 func (v *wv2ViewState) snapshotCallbacks() (Callbacks, uint64) {
 	v.mu.Lock()
 	cb, gen := v.cb, v.target.Generation
@@ -1172,6 +1175,7 @@ func (v *wv2ViewState) handleSourceChanged(src string) {
 	}
 }
 
+//lint:ignore U1000 called from windows.go on Windows builds
 func (v *wv2ViewState) handleNavStateChanged(canBack, canFwd bool) {
 	if v.isClosedOrFailed() {
 		return
@@ -1208,6 +1212,7 @@ func (v *wv2ViewState) handleWindowCloseRequested() {
 	}
 }
 
+//lint:ignore U1000 called from windows.go on Windows builds
 func (v *wv2ViewState) handleCursorChanged(cursorID uint32) {
 	if v.isClosedOrFailed() {
 		return
@@ -1221,6 +1226,7 @@ func (v *wv2ViewState) handleCursorChanged(cursorID uint32) {
 	}
 }
 
+//lint:ignore U1000 called from windows.go on Windows builds
 func (v *wv2ViewState) handleFocusChanged(focused bool) {
 	if v.isClosedOrFailed() {
 		return
@@ -1243,6 +1249,8 @@ func (v *wv2ViewState) handleFocusChanged(focused bool) {
 
 // handleAcceleratorKeyPressed runs synchronously on the STA main thread.
 // Returns true if ggui intercepted the chord (so the caller sets put_Handled(1)).
+//
+//lint:ignore U1000 called from windows.go on Windows builds
 func (v *wv2ViewState) handleAcceleratorKeyPressed(kind, vk uint32, mods ggwd.Mods, repeat bool) bool {
 	if v.isClosedOrFailed() || !isWV2KeyDownEvent(kind) {
 		return false

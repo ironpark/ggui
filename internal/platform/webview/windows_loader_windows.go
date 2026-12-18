@@ -56,10 +56,10 @@ var (
 )
 
 type winTrustFileInfo struct {
-	cbStruct       uint32
-	pcwszFilePath  *uint16
-	hFile          uintptr
-	pgKnownSubject uintptr
+	cbStruct      uint32
+	pcwszFilePath *uint16
+	hFile         uintptr
+	_             uintptr // pgKnownSubject (Win32 WINTRUST_FILE_INFO ABI layout)
 }
 
 type winTrustData struct {
@@ -80,8 +80,8 @@ type winTrustData struct {
 
 // cryptProviderCert mirrors the leading fields of wintrust.h CRYPT_PROVIDER_CERT.
 type cryptProviderCert struct {
-	cbStruct uint32
-	pCert    uintptr // PCCERT_CONTEXT
+	_     uint32  // cbStruct (Win32 CRYPT_PROVIDER_CERT ABI layout)
+	pCert uintptr // PCCERT_CONTEXT
 }
 
 // verifyAuthenticodeHandle validates the Authenticode signature of the already
