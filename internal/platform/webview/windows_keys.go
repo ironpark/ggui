@@ -61,10 +61,14 @@ const (
 
 // WebView2 COREWEBVIEW2_KEY_EVENT_KIND values (WebView2.h).
 const (
-	wv2KeyEventKeyDown       uint32 = 0
-	wv2KeyEventKeyUp         uint32 = 1
+	//lint:ignore U1000 used by windows.go on Windows builds
+	wv2KeyEventKeyDown uint32 = 0
+	//lint:ignore U1000 used by windows.go on Windows builds
+	wv2KeyEventKeyUp uint32 = 1
+	//lint:ignore U1000 used by windows.go on Windows builds
 	wv2KeyEventSystemKeyDown uint32 = 2
-	wv2KeyEventSystemKeyUp   uint32 = 3
+	//lint:ignore U1000 used by windows.go on Windows builds
+	wv2KeyEventSystemKeyUp uint32 = 3
 )
 
 // translateWin32VirtualKey maps a Windows VK_* code to a ggwd.Key.
@@ -182,6 +186,8 @@ func translateWin32VirtualKey(vk uint32) (ggwd.Key, bool) {
 
 // isWV2KeyDownEvent reports whether kind is a WebView2 key-down or
 // system-key-down accelerator event.
+//
+//lint:ignore U1000 used by windows.go on Windows builds
 func isWV2KeyDownEvent(kind uint32) bool {
 	return kind == wv2KeyEventKeyDown || kind == wv2KeyEventSystemKeyDown
 }
