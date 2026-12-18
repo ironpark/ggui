@@ -97,7 +97,10 @@ func (d *linuxDriver) Create(cfg Config, target HostTarget, cb Callbacks) (View,
 	return v, nil
 }
 
-type evalWaiter struct{ ch chan IPCEvalResult }
+type evalWaiter struct {
+	viewID uint64
+	ch     chan IPCEvalResult
+}
 type linuxHelperClient struct {
 	driver                *linuxDriver
 	conn                  linuxIPC
@@ -225,6 +228,40 @@ func (c *linuxHelperClient) registerView(viewID uint64, cfg Config, target HostT
 	c.views[viewID] = v
 	c.mu.Unlock()
 	return v
+}
+
+func (c *linuxHelperClient) registerViewIfAbsent(viewID uint64, cfg Config, target HostTarget, cb Callbacks) (*linuxView, bool) {
+	if viewID == 0 {
+		return nil, false
+	}
+	v := &linuxView{
+		id:     viewID,
+		helper: c,
+		cfg:    cfg,
+		target: target,
+		cb:     cb,
+		first:  make(chan struct{}),
+		state:  make(map[string]func(Callbacks, uint64)),
+	}
+	c.mu.Lock()
+	if _, exists := c.views[viewID]; exists {
+		c.mu.Unlock()
+		return nil, false
+	}
+	c.views[viewID] = v
+	c.mu.Unlock()
+	return v, true
+}
+
+func (c *linuxHelperClient) failViewEvals(viewID uint64, errMsg string) {
+	c.mu.Lock()
+	for id, w := range c.evals {
+		if w.viewID == viewID {
+			delete(c.evals, id)
+			w.ch <- IPCEvalResult{ReqID: id, ViewID: viewID, Error: errMsg}
+		}
+	}
+	c.mu.Unlock()
 }
 
 func (c *linuxHelperClient) unregisterView(viewID uint64) {
@@ -445,7 +482,10 @@ func (c *linuxHelperClient) dispatchEvent(msg IPCMessage, fds []int) {
 				parent.mu.Unlock()
 				if !closed {
 					gen := target.Generation
-					child := c.registerView(p.ChildViewID, parent.cfg, target, Callbacks{})
+					child, ok := c.registerViewIfAbsent(p.ChildViewID, parent.cfg, target, Callbacks{})
+					if !ok {
+						return
+					}
 					if cb.OnPopup != nil {
 						cb.OnPopup(gen, child, p.URL)
 					} else {
@@ -488,6 +528,10 @@ func (c *linuxHelperClient) dispatchEvent(msg IPCMessage, fds []int) {
 			return
 		}
 		if p.BodySize > 0 {
+			if len(fds) != 1 {
+				c.respond(IPCSchemeResponse{ReqID: p.ReqID, Error: "invalid body"})
+				return
+			}
 			p.Body, err = readPayload(fds[0], p.BodySize)
 			if err != nil {
 				c.respond(IPCSchemeResponse{ReqID: p.ReqID, Error: "invalid body"})
@@ -626,6 +670,10 @@ type linuxView struct {
 
 func (v *linuxView) record(kind string, fn func(Callbacks, uint64)) {
 	v.mu.Lock()
+	if v.closed {
+		v.mu.Unlock()
+		return
+	}
 	switch kind {
 	case EventURL, EventTitle, EventLoading, EventProgress, EventNavState:
 		v.state[kind] = fn
@@ -681,6 +729,10 @@ func (v *linuxView) SetVisible(visible bool) {
 	// The host hides an unpresentable slot. A headless view must still render
 	// its first frame for the slot to become presentable.
 	v.mu.Lock()
+	if v.closed {
+		v.mu.Unlock()
+		return
+	}
 	visible = visible || v.texture == nil
 	v.mu.Unlock()
 	_ = v.helper.send(MethodSetVisible, IPCSetVisible{ViewID: v.id, Visible: visible})
@@ -740,11 +792,27 @@ func (v *linuxView) Focus() { _ = v.helper.send(MethodFocus, IPCViewID{ViewID: v
 func (v *linuxView) Blur() { _ = v.helper.send(MethodBlur, IPCViewID{ViewID: v.id}) }
 
 func (v *linuxView) EvalJS(ctx context.Context, script string) (string, error) {
+	v.mu.Lock()
+	closed := v.closed
+	v.mu.Unlock()
+	if closed {
+		return "", ErrUnavailable
+	}
 	reqID := v.helper.nextReqID.Add(1)
 	ch := make(chan IPCEvalResult, 1)
 	v.helper.mu.Lock()
-	v.helper.evals[reqID] = evalWaiter{ch: ch}
+	v.helper.evals[reqID] = evalWaiter{viewID: v.id, ch: ch}
 	v.helper.mu.Unlock()
+
+	v.mu.Lock()
+	closed = v.closed
+	v.mu.Unlock()
+	if closed {
+		v.helper.mu.Lock()
+		delete(v.helper.evals, reqID)
+		v.helper.mu.Unlock()
+		return "", ErrUnavailable
+	}
 
 	if err := v.helper.send(MethodEvalJS, IPCEvalJS{ViewID: v.id, ReqID: reqID, Script: script}); err != nil {
 		v.helper.mu.Lock()
@@ -873,6 +941,7 @@ func (v *linuxView) closeLocal() bool {
 	fn := v.popupClose
 	v.popupClose = nil
 	v.mu.Unlock()
+	v.helper.failViewEvals(v.id, "webview closed")
 	v.schedule()
 	if fn != nil {
 		fn()

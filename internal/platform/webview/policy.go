@@ -54,6 +54,9 @@ func IsLoopbackHost(host string, allowProxySubdomain bool) bool {
 		return true
 	}
 	if strings.HasSuffix(h, ".localhost") {
+		if strings.Trim(h, ".") == "localhost" {
+			return true
+		}
 		return !allowProxySubdomain
 	}
 	if addr, err := netip.ParseAddr(h); err == nil {
@@ -454,7 +457,7 @@ func ParseProxyURL(raw string) (scheme, host string, port uint16, err error) {
 			return fail("invalid host %q", rest[:i])
 		}
 	}
-	if portStr == "" || len(portStr) > 5 {
+	if portStr == "" || len(portStr) > 5 || portStr[0] == '0' {
 		return fail("invalid port %q", portStr)
 	}
 	for i := 0; i < len(portStr); i++ {

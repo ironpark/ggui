@@ -598,6 +598,7 @@ func (m *wv2Manager) finishPopupMain(
 	v := newWV2ViewState(m, cfg, target, dcomp, Callbacks{})
 	v.envEntry = envEntry
 	v.envRefHeld = true
+	v.ctrlParentHWND = target.WindowHandle
 	v.state = wv2StateCtrlPending
 	m.registerView(v)
 
@@ -624,11 +625,12 @@ type wv2ViewState struct {
 	mu    sync.Mutex
 	state wv2ViewLifecycleState
 
-	envEntry   *wv2EnvEntry
-	envRefHeld bool
-	ctrl       wv2ControllerHandle
-	dcomp      DCompHost
-	visual     uintptr
+	envEntry       *wv2EnvEntry
+	envRefHeld     bool
+	ctrl           wv2ControllerHandle
+	ctrlParentHWND uintptr
+	dcomp          DCompHost
+	visual         uintptr
 
 	target HostTarget
 	cb     Callbacks
@@ -668,6 +670,9 @@ type wv2ViewState struct {
 	presentable      atomic.Bool
 	processFailed    bool
 	renderRecovering bool
+	fatalNotified    bool
+	uiaRegistered    bool
+	uiaHWND          uintptr
 	failErr          error
 	readyClosed      bool
 	teardownDone     bool
@@ -773,8 +778,16 @@ func (v *wv2ViewState) startCreateMain(udfDir, browserArgs string, customSchemes
 		v.envRefHeld = true
 		entry.addViewRef()
 		hwnd := v.target.WindowHandle
+		v.ctrlParentHWND = hwnd
+		entry.mu.Lock()
 		handle := entry.handle
+		envDead := entry.state == wv2EnvDead || entry.cleanedUp
+		entry.mu.Unlock()
 		v.mu.Unlock()
+		if envDead || handle == nil {
+			v.abortCreateMain(errors.New("webview: WebView2 environment exited before controller creation"))
+			return
+		}
 
 		var ctrlOnce sync.Once
 		v.mgr.backend.StartCreateController(handle, hwnd, v.cfg.Ephemeral, func(ctrl wv2ControllerHandle, cErr error) {
@@ -836,6 +849,7 @@ func (v *wv2ViewState) completeReadyMain(onDone func(error)) {
 		return
 	}
 	ctrl := v.ctrl
+	ctrlParentHWND := v.ctrlParentHWND
 	target := v.target
 	dcomp := v.dcomp
 	if dcomp == nil && target.WindowHandle != 0 {
@@ -847,6 +861,14 @@ func (v *wv2ViewState) completeReadyMain(onDone func(error)) {
 	s := v.scale
 	visNow := v.visible
 	v.mu.Unlock()
+
+	if target.WindowHandle != 0 && target.WindowHandle != ctrlParentHWND {
+		_ = ctrl.PutParentWindow(target.WindowHandle)
+		_ = ctrl.NotifyParentWindowPositionChanged()
+		v.mu.Lock()
+		v.ctrlParentHWND = target.WindowHandle
+		v.mu.Unlock()
+	}
 
 	// Create underlay visual HIDDEN, bind RootVisualTarget, apply full client
 	// physBounds, and commit once.
@@ -897,6 +919,10 @@ func (v *wv2ViewState) completeReadyMain(onDone func(error)) {
 
 	if target.WindowHandle != 0 {
 		ctrl.RegisterUIA(target.WindowHandle, v.id)
+		v.mu.Lock()
+		v.uiaRegistered = true
+		v.uiaHWND = target.WindowHandle
+		v.mu.Unlock()
 	}
 
 	v.mu.Lock()
@@ -910,7 +936,7 @@ func (v *wv2ViewState) completeReadyMain(onDone func(error)) {
 	}
 	v.stopCreateTimerLocked()
 	v.state = wv2StateReady
-	v.presentable.Store(true)
+	v.presentable.Store(v.dcomp != nil && v.visual != 0 && !v.processFailed && !v.renderRecovering)
 	v.closeReadyChLocked()
 
 	// Snapshot buffered desired state for replay.
@@ -974,6 +1000,10 @@ func (v *wv2ViewState) abortCreateMain(err error) {
 	v.presentable.Store(false)
 	v.stopCreateTimerLocked()
 	v.closeReadyChLocked()
+	notifyFatal := !v.fatalNotified
+	if notifyFatal {
+		v.fatalNotified = true
+	}
 	cb := v.cb
 	gen := v.target.Generation
 	v.mu.Unlock()
@@ -984,7 +1014,7 @@ func (v *wv2ViewState) abortCreateMain(err error) {
 	if err != nil {
 		msg = err.Error()
 	}
-	if cb.OnCrashed != nil {
+	if notifyFatal && cb.OnCrashed != nil {
 		v.cbQueue.enqueue(func() {
 			cb.OnCrashed(gen, true, msg)
 		})
@@ -1004,12 +1034,15 @@ func (v *wv2ViewState) teardownMain() {
 	v.presentable.Store(false)
 	v.stopCreateTimerLocked()
 	v.closeReadyChLocked()
-	hwnd := v.target.WindowHandle
+	uiaReg := v.uiaRegistered
+	uiaHWND := v.uiaHWND
 	dcomp := v.dcomp
 	visual := v.visual
 	ctrl := v.ctrl
 	envEntry := v.envEntry
 	releaseEnv := v.envRefHeld
+	v.uiaRegistered = false
+	v.uiaHWND = 0
 	v.dcomp = nil
 	v.visual = 0
 	v.ctrl = nil
@@ -1018,8 +1051,8 @@ func (v *wv2ViewState) teardownMain() {
 
 	v.mgr.unregisterView(v.id)
 
-	if ctrl != nil && hwnd != 0 {
-		ctrl.UnregisterUIA(hwnd, v.id)
+	if ctrl != nil && uiaReg && uiaHWND != 0 {
+		ctrl.UnregisterUIA(uiaHWND, v.id)
 	}
 	if ctrl != nil && visual != 0 {
 		_ = ctrl.SetRootVisual(0)
@@ -1117,7 +1150,7 @@ func (v *wv2ViewState) handleNavigationCompleted(success bool, errStatus uint32)
 	v.lastLoading = false
 	if success {
 		v.lastProgress = 1.0
-		if v.renderRecovering && v.state == wv2StateReady && v.dcomp != nil && v.visual != 0 {
+		if v.renderRecovering && !v.processFailed && v.state == wv2StateReady && v.dcomp != nil && v.visual != 0 {
 			v.renderRecovering = false
 			v.presentable.Store(true)
 			restoredPresentable = true
@@ -1283,7 +1316,7 @@ func (v *wv2ViewState) handleAcceleratorKeyPressed(kind, vk uint32, mods ggwd.Mo
 //   - FRAME_RENDER_PROCESS_EXITED (3), UTILITY (4), GPU (6), etc.: ignore.
 func (v *wv2ViewState) handleProcessFailedMain(kind uint32) {
 	v.mu.Lock()
-	if v.state == wv2StateClosed || v.state == wv2StateFailed {
+	if v.state == wv2StateClosed || v.state == wv2StateFailed || v.processFailed {
 		v.mu.Unlock()
 		return
 	}
@@ -1297,7 +1330,13 @@ func (v *wv2ViewState) handleProcessFailedMain(kind uint32) {
 	switch kind {
 	case wv2ProcessFailedBrowserExited:
 		v.processFailed = true
+		v.renderRecovering = false
 		v.presentable.Store(false)
+		v.stopCreateTimerLocked()
+		notifyFatal := !v.fatalNotified
+		if notifyFatal {
+			v.fatalNotified = true
+		}
 		v.mu.Unlock()
 
 		v.mgr.evictEnv(envEntry)
@@ -1313,7 +1352,7 @@ func (v *wv2ViewState) handleProcessFailedMain(kind uint32) {
 			cb.OnInvalidate(gen)
 		}
 		msg := "webview2 browser process exited"
-		if cb.OnCrashed != nil {
+		if notifyFatal && cb.OnCrashed != nil {
 			v.cbQueue.enqueue(func() { cb.OnCrashed(gen, true, msg) })
 		}
 
@@ -1639,13 +1678,17 @@ func (v *wv2ViewState) Reparent(target HostTarget, cb Callbacks) error {
 		}
 		curDComp := v.dcomp
 		curVisual := v.visual
+		uiaReg := v.uiaRegistered
+		uiaHWND := v.uiaHWND
 		v.dcomp = nil
 		v.visual = 0
+		v.uiaRegistered = false
+		v.uiaHWND = 0
 		ctrl := v.ctrl
 		v.mu.Unlock()
 
-		if ctrl != nil && oldTarget.WindowHandle != 0 {
-			ctrl.UnregisterUIA(oldTarget.WindowHandle, v.id)
+		if ctrl != nil && uiaReg && uiaHWND != 0 {
+			ctrl.UnregisterUIA(uiaHWND, v.id)
 		}
 		if ctrl != nil {
 			_ = ctrl.SetRootVisual(0)
@@ -1658,7 +1701,10 @@ func (v *wv2ViewState) Reparent(target HostTarget, cb Callbacks) error {
 		newVisual, err := newDComp.CreateUnderlayVisual()
 		if err != nil {
 			reparentErr = err
+			v.mu.Lock()
+			v.target = oldTarget
 			v.presentable.Store(false)
+			v.mu.Unlock()
 			return
 		}
 
@@ -1675,13 +1721,17 @@ func (v *wv2ViewState) Reparent(target HostTarget, cb Callbacks) error {
 		b := v.bounds
 		c := v.clip
 		s := v.scale
-		visNow := v.visible && !v.processFailed && !v.renderRecovering
+		canPresent := !v.processFailed && !v.renderRecovering
+		visNow := v.visible && canPresent
 		v.mu.Unlock()
 
 		physBounds := scaleRectToPhys(b, s)
 		physClip := scaleRectToPhys(c, s)
 		if ctrl != nil {
 			_ = ctrl.PutParentWindow(target.WindowHandle)
+			v.mu.Lock()
+			v.ctrlParentHWND = target.WindowHandle
+			v.mu.Unlock()
 			_ = ctrl.NotifyParentWindowPositionChanged()
 			if !physBounds.Empty() {
 				_ = ctrl.PutBounds(physBounds)
@@ -1689,16 +1739,38 @@ func (v *wv2ViewState) Reparent(target HostTarget, cb Callbacks) error {
 			_ = ctrl.SetRootVisual(newVisual)
 			_ = ctrl.PutIsVisible(visNow)
 		}
-		if err := newDComp.SetUnderlayVisualBounds(newVisual, physBounds, physClip, visNow); err != nil {
-			reparentErr = err
+		err1 := newDComp.SetUnderlayVisualBounds(newVisual, physBounds, physClip, visNow)
+		err2 := newDComp.CommitDComp()
+		if err1 != nil || err2 != nil {
+			if ctrl != nil {
+				_ = ctrl.SetRootVisual(0)
+			}
+			newDComp.RemoveUnderlayVisual(newVisual)
+			v.mu.Lock()
+			if v.dcomp == newDComp && v.visual == newVisual {
+				v.dcomp = nil
+				v.visual = 0
+			}
+			v.presentable.Store(false)
+			v.mu.Unlock()
+			if err1 != nil {
+				reparentErr = err1
+			} else {
+				reparentErr = err2
+			}
 			return
 		}
-		if err := newDComp.CommitDComp(); err != nil {
-			reparentErr = err
-			return
+		v.mu.Lock()
+		if v.state == wv2StateReady && v.dcomp == newDComp && v.visual == newVisual && !v.processFailed && !v.renderRecovering {
+			v.presentable.Store(true)
 		}
+		v.mu.Unlock()
 		if ctrl != nil {
 			ctrl.RegisterUIA(target.WindowHandle, v.id)
+			v.mu.Lock()
+			v.uiaRegistered = true
+			v.uiaHWND = target.WindowHandle
+			v.mu.Unlock()
 		}
 		v.syncUIAMain()
 	})
