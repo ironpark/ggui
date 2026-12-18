@@ -1272,6 +1272,8 @@ func WebView(ctrl *WebViewController) Widget {
 const webViewMarker = "ggui:webview2-loader:v1"
 
 // webViewMarked holds webViewMarker so that the store, and the string, stay.
+//
+//lint:ignore U1000 written only, to keep webViewMarker in the program's data
 var webViewMarked string
 
 type webViewWidget struct {
