@@ -161,7 +161,6 @@ var (
 	selInitHTTPResponse             = objc.RegisterName("initWithURL:statusCode:HTTPVersion:headerFields:")
 	selIsValidJSONObject            = objc.RegisterName("isValidJSONObject:")
 	selDataWithJSONObject           = objc.RegisterName("dataWithJSONObject:options:error:")
-	selInitWithDataEncoding         = objc.RegisterName("initWithData:encoding:")
 	selErrorWithDomainCodeUserInfo  = objc.RegisterName("errorWithDomain:code:userInfo:")
 
 	// NSImage -> CGImage.

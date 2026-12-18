@@ -34,7 +34,6 @@ var (
 	selSetActivationPolicy     = objc.RegisterName("setActivationPolicy:")
 	selInitContentRectStyle    = objc.RegisterName("initWithContentRect:styleMask:backing:defer:")
 	selSetContentView          = objc.RegisterName("setContentView:")
-	selContentView             = objc.RegisterName("contentView")
 	selFrame                   = objc.RegisterName("frame")
 	selSuperview               = objc.RegisterName("superview")
 	selSetReleasedWhenClosed   = objc.RegisterName("setReleasedWhenClosed:")
@@ -308,16 +307,13 @@ func TestDarwinWKWebViewProxy407LoopbackBlockAndWebRTC(t *testing.T) {
 				proxyAuthCount.Add(1)
 				_, _ = io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
 				// Serve HTTP inside the established CONNECT tunnel.
-				for {
-					innerReq, err := http.ReadRequest(br)
-					if err != nil {
-						return
-					}
-					_ = innerReq.Body.Close()
-					resp := fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(originHTML), originHTML)
-					_, _ = io.WriteString(c, resp)
+				innerReq, err := http.ReadRequest(br)
+				if err != nil {
 					return
 				}
+				_ = innerReq.Body.Close()
+				resp := fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(originHTML), originHTML)
+				_, _ = io.WriteString(c, resp)
 			}(conn)
 		}
 	}()

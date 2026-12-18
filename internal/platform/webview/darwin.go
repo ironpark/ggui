@@ -82,6 +82,42 @@ var kvoKeyPaths = []string{
 	"canGoForward",
 }
 
+// disableWebRTCScript is injected at DocumentStart into all frames (including
+// about:blank and srcdoc iframes) when DisableWebRTC or Restricted is enabled,
+// preventing non-proxied STUN/TURN UDP leaks.
+const disableWebRTCScript = `(function() {
+  'use strict';
+  var blocked = function() {
+    throw new DOMException('WebRTC is disabled in this browser profile', 'NotAllowedError');
+  };
+  var names = [
+    'RTCPeerConnection',
+    'webkitRTCPeerConnection',
+    'mozRTCPeerConnection',
+    'RTCDataChannel',
+    'RTCSessionDescription',
+    'RTCIceCandidate'
+  ];
+  for (var i = 0; i < names.length; i++) {
+    try {
+      Object.defineProperty(window, names[i], {
+        value: blocked,
+        writable: false,
+        configurable: false
+      });
+    } catch (e) {}
+  }
+  try {
+    if (navigator && navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function() { return Promise.reject(new DOMException('Media capture disabled', 'NotAllowedError')); },
+        writable: false,
+        configurable: false
+      });
+    }
+  } catch (e) {}
+})();`
+
 func ensureDarwinClasses() error {
 	darwinClassesOnce.Do(func() {
 		r := loadDarwinRuntime()
