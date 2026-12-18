@@ -778,35 +778,50 @@ func validateSymlinkTarget(realRoot, linkPath, linkTarget string) error {
 		return errors.New("absolute symlink target not allowed")
 	}
 
-	// Validate containment under BOTH slash-normalized (Windows) and literal
-	// backslash (POSIX) semantics so targets like `foo\bar/../../..` cannot
-	// exploit backslash-as-separator inflation to escape on POSIX hosts.
-	checkTarget := func(target string) error {
-		lexDest := filepath.Join(filepath.Dir(linkPath), target)
-		if !isSubpath(realRoot, lexDest) {
-			return errors.New("symlink target escapes extraction directory")
-		}
-		resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(linkPath))
-		if err != nil {
-			return fmt.Errorf("resolving symlink parent: %w", err)
-		}
-		if !isSubpath(realRoot, resolvedParent) {
+	resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(linkPath))
+	if err != nil {
+		return fmt.Errorf("resolving symlink parent: %w", err)
+	}
+	if !isSubpath(realRoot, resolvedParent) {
+		return errors.New("symlink parent escapes extraction directory")
+	}
+
+	// checkContainment uses slash-only path.Clean so literal backslashes are
+	// never split on Windows when verifying POSIX containment semantics.
+	checkContainment := func(parentDir, target string) error {
+		if !isSubpath(realRoot, parentDir) {
 			return errors.New("symlink parent escapes extraction directory")
 		}
-		realDest := filepath.Join(resolvedParent, target)
-		if !isSubpath(realRoot, realDest) {
-			return errors.New("resolved symlink target escapes extraction directory")
+		relParent, err := filepath.Rel(realRoot, parentDir)
+		if err != nil || relParent == ".." || strings.HasPrefix(relParent, ".."+string(filepath.Separator)) {
+			return errors.New("symlink parent escapes extraction directory")
+		}
+		slashParent := filepath.ToSlash(relParent)
+		var joined string
+		if slashParent == "." {
+			joined = path.Clean(target)
+		} else {
+			joined = path.Clean(slashParent + "/" + target)
+		}
+		if joined == ".." || strings.HasPrefix(joined, "../") {
+			return errors.New("symlink target escapes extraction directory")
 		}
 		return nil
 	}
 
-	normTarget := filepath.FromSlash(strings.ReplaceAll(linkTarget, `\`, "/"))
-	if err := checkTarget(normTarget); err != nil {
-		return err
-	}
-	if strings.ContainsRune(linkTarget, '\\') {
-		if err := checkTarget(linkTarget); err != nil {
+	// Validate containment under BOTH slash-normalized (Windows) and literal
+	// backslash (POSIX) semantics so targets like `foo\bar/../../..` cannot
+	// exploit backslash-as-separator inflation on POSIX hosts and fail
+	// consistently across OSes.
+	slashTarget := strings.ReplaceAll(linkTarget, `\`, "/")
+	for _, base := range []string{filepath.Dir(linkPath), resolvedParent} {
+		if err := checkContainment(base, slashTarget); err != nil {
 			return err
+		}
+		if strings.ContainsRune(linkTarget, '\\') {
+			if err := checkContainment(base, linkTarget); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

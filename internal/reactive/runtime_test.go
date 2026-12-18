@@ -2,6 +2,7 @@ package reactive
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 )
 
@@ -112,8 +113,11 @@ func TestFlushUsersStaysInItsRuntime(t *testing.T) {
 func TestRuntimesRunOnGoroutinesOfTheirOwn(t *testing.T) {
 	const goroutines, writes = 8, 200
 	done := make(chan error, goroutines)
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
 	for g := range goroutines {
 		go func() {
+			defer wg.Done()
 			rt := NewRuntime()
 			n := State(0)
 			var seen, runs int
@@ -144,6 +148,7 @@ func TestRuntimesRunOnGoroutinesOfTheirOwn(t *testing.T) {
 			done <- nil
 		}()
 	}
+	wg.Wait()
 	for range goroutines {
 		if err := <-done; err != nil {
 			t.Error(err)
