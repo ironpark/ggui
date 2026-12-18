@@ -9,6 +9,8 @@ import (
 	"github.com/ironpark/ggfx/host"
 )
 
+const linuxZeroCopy = false
+
 func init() {
 	if linuxZeroCopy {
 		RegisterDMABufImporter(newGGFXDMABufImporter())

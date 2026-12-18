@@ -21,9 +21,7 @@ import (
 	"github.com/ironpark/ggwd/native"
 )
 
-const linuxZeroCopy = false
 const helperMarker = "GGUI_WEBVIEW_HELPER"
-const helperNonce = "GGUI_WEBVIEW_NONCE"
 
 type linuxIPC interface {
 	Send(IPCMessage, []int) error
