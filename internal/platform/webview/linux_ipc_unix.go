@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"strconv"
 	"sync"
 	"sync/atomic"
 
@@ -66,25 +65,6 @@ func newUnixIPCConnPair() (*ipcConn, *ipcConn, error) {
 	return parent, child, nil
 }
 
-// openInheritedIPCConn opens the helper end of the socketpair inherited from
-// the parent process (via GGUI_WEBVIEW_HELPER_FD, defaulting to fd 3).
-// It immediately sets CLOEXEC on the FD so WebKit subprocesses cannot inherit it.
-func openInheritedIPCConn() (*ipcConn, error) {
-	fd := DefaultHelperFD
-	if raw := os.Getenv(HelperFDEnv); raw != "" {
-		v, err := strconv.Atoi(raw)
-		if err != nil || v < 3 {
-			return nil, fmt.Errorf("webview/ipc: invalid %s=%q", HelperFDEnv, raw)
-		}
-		fd = v
-	}
-	unix.CloseOnExec(fd)
-	if _, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_TYPE); err != nil {
-		return nil, fmt.Errorf("webview/ipc: fd %d is not a valid socket: %w", fd, err)
-	}
-	return newIPCConnFromFD(fd, "webview-ipc-helper")
-}
-
 func newIPCConnFromFD(fd int, name string) (*ipcConn, error) {
 	f := os.NewFile(uintptr(fd), name)
 	if f == nil {
@@ -135,6 +115,26 @@ func closeOSFD(fd int) error {
 		return nil
 	}
 	return unix.Close(fd)
+}
+
+// sameOSFDObject reports whether fdA and fdB reference the same underlying
+// kernel object (matching st_dev and st_ino). Used to reject disjoint
+// multi-object DMA-BUF planes, which ggfx v0.15.0 refuses to import.
+func sameOSFDObject(fdA, fdB int) (bool, error) {
+	if fdA < 0 || fdB < 0 {
+		return false, errInvalidDMABufDesc
+	}
+	if fdA == fdB {
+		return true, nil
+	}
+	var stA, stB unix.Stat_t
+	if err := unix.Fstat(fdA, &stA); err != nil {
+		return false, err
+	}
+	if err := unix.Fstat(fdB, &stB); err != nil {
+		return false, err
+	}
+	return stA.Dev == stB.Dev && stA.Ino == stB.Ino, nil
 }
 
 func closeFDs(fds []int) {

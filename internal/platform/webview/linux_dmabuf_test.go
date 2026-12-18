@@ -41,8 +41,8 @@ type fakeDMABufImporter struct {
 	mu           sync.Mutex
 	info         VulkanDRMInfo
 	importCalls  int
+	lastDesc     DMABufDesc
 	failNextErr  error
-	syncRelease  bool
 	releaseHooks map[*ggfx.Image]func()
 }
 
@@ -71,6 +71,7 @@ func (f *fakeDMABufImporter) DRMInfo() VulkanDRMInfo {
 func (f *fakeDMABufImporter) ImportDMABuf(desc DMABufDesc, onRelease func()) (*ggfx.Image, error) {
 	f.mu.Lock()
 	f.importCalls++
+	f.lastDesc = desc
 	if f.failNextErr != nil {
 		err := f.failNextErr
 		f.failNextErr = nil
@@ -134,7 +135,8 @@ func TestBufferCacheReuseDelayedReleaseFailureAndClose(t *testing.T) {
 		}
 	}
 
-	// 1. First import of (1, 1): imports once.
+	// 1. First import of (1, 1): imports once and closes caller FDs upon return
+	//    (matching ggfx.NewExternalDMABufImage caller-retains-ownership semantics).
 	img1, err := cache.Present(1, 1, makeDesc(100, 101))
 	if err != nil || img1 == nil {
 		t.Fatalf("Present(1,1) = (%v, %v)", img1, err)
@@ -145,6 +147,9 @@ func TestBufferCacheReuseDelayedReleaseFailureAndClose(t *testing.T) {
 	if cache.Current() != img1 {
 		t.Fatalf("Current() != img1")
 	}
+	if !reflect.DeepEqual(closedFDs, []int{100, 101}) {
+		t.Fatalf("closedFDs after first import = %v, want [100 101]", closedFDs)
+	}
 
 	// 2. Re-presenting the SAME (1, 1): MUST hit cache (no VkImage recreation) and close redundant FDs!
 	img1Again, err := cache.Present(1, 1, makeDesc(102, 103))
@@ -154,8 +159,8 @@ func TestBufferCacheReuseDelayedReleaseFailureAndClose(t *testing.T) {
 	if imp.importCalls != 1 {
 		t.Fatalf("importCalls after cache hit = %d, want 1", imp.importCalls)
 	}
-	if !reflect.DeepEqual(closedFDs, []int{102, 103}) {
-		t.Fatalf("closedFDs after cache hit = %v, want [102 103]", closedFDs)
+	if !reflect.DeepEqual(closedFDs, []int{100, 101, 102, 103}) {
+		t.Fatalf("closedFDs after cache hit = %v, want [100 101 102 103]", closedFDs)
 	}
 	if len(released) != 0 || len(deallocated) != 0 {
 		t.Fatalf("unexpected release/dealloc on cache hit: rel=%v dealloc=%v", released, deallocated)
@@ -166,8 +171,8 @@ func TestBufferCacheReuseDelayedReleaseFailureAndClose(t *testing.T) {
 	if _, err := cache.Present(9, 1, makeDesc(200, 201)); err == nil {
 		t.Fatal("expected import error")
 	}
-	if !reflect.DeepEqual(closedFDs, []int{102, 103, 200, 201}) {
-		t.Fatalf("closedFDs after failed import = %v, want [102 103 200 201]", closedFDs)
+	if !reflect.DeepEqual(closedFDs, []int{100, 101, 102, 103, 200, 201}) {
+		t.Fatalf("closedFDs after failed import = %v, want [100 101 102 103 200 201]", closedFDs)
 	}
 	if cache.Current() != img1 {
 		t.Fatal("failed import clobbered active img1")
@@ -179,9 +184,13 @@ func TestBufferCacheReuseDelayedReleaseFailureAndClose(t *testing.T) {
 	// 4. Newer buffer (2, 1) arrives and replaces (1, 1):
 	//    - img1.Deallocate() MUST be called.
 	//    - onBufferRelease(1, 1) MUST NOT fire until GPU onRelease fires!
+	//    - Incoming FDs [300, 301] MUST be closed once ImportDMABuf returns.
 	img2, err := cache.Present(2, 1, makeDesc(300, 301))
 	if err != nil || img2 == nil || img2 == img1 {
 		t.Fatalf("Present(2,1) = (%v, %v)", img2, err)
+	}
+	if !reflect.DeepEqual(closedFDs, []int{100, 101, 102, 103, 200, 201, 300, 301}) {
+		t.Fatalf("closedFDs after second import = %v", closedFDs)
 	}
 	if cache.Current() != img2 {
 		t.Fatal("Current() != img2")
@@ -230,8 +239,280 @@ func TestBufferCacheReuseDelayedReleaseFailureAndClose(t *testing.T) {
 	if _, err := cache.Present(3, 1, makeDesc(400, 401)); !errors.Is(err, errBufferCacheClosed) {
 		t.Fatalf("Present after Close = %v, want errBufferCacheClosed", err)
 	}
-	if !reflect.DeepEqual(closedFDs, []int{102, 103, 200, 201, 400, 401}) {
+	if !reflect.DeepEqual(closedFDs, []int{100, 101, 102, 103, 200, 201, 300, 301, 400, 401}) {
 		t.Fatalf("closedFDs after post-Close Present = %v", closedFDs)
+	}
+}
+
+func TestVulkanDRMInfoFromHostAndUsableModifiers(t *testing.T) {
+	// Unavailable host DRMInfo -> zero VulkanDRMInfo.
+	if got := vulkanDRMInfoFromHost(host.VulkanDRMInfo{Available: false}); got.Available {
+		t.Fatalf("expected unavailable when host reports Available=false, got %+v", got)
+	}
+
+	// Available host DRMInfo with NO modifiers (e.g. missing VK_EXT_image_drm_format_modifier)
+	// MUST report Available=false so WPE falls back cleanly to SHM.
+	noMods := host.VulkanDRMInfo{
+		Available:   true,
+		RenderNode:  "/dev/dri/renderD128",
+		RenderMajor: 226,
+		RenderMinor: 128,
+		Formats:     []uint32{DRMFormatARGB8888},
+	}
+	if got := vulkanDRMInfoFromHost(noMods); got.Available || hasUsableDMABufModifiers(got) {
+		t.Fatalf("expected unavailable when no modifiers listed, got %+v", got)
+	}
+
+	// Host advertising only DRM_FORMAT_MOD_INVALID MUST report Available=false.
+	onlyInvalid := host.VulkanDRMInfo{
+		Available: true,
+		Formats:   []uint32{DRMFormatARGB8888},
+		Modifiers: map[uint32][]uint64{
+			DRMFormatARGB8888: {DRMFormatModInvalid},
+		},
+	}
+	if got := vulkanDRMInfoFromHost(onlyInvalid); got.Available || hasUsableDMABufModifiers(got) {
+		t.Fatalf("expected unavailable for implicit-only modifiers, got %+v", got)
+	}
+
+	// Mixed valid/invalid modifiers and unsupported fourcc: strips invalid entries cleanly.
+	const tiledMod uint64 = 0x0100000000000001
+	const bogusFourCC uint32 = 0x3132564e // NV12
+	mixed := host.VulkanDRMInfo{
+		Available:   true,
+		RenderNode:  "/dev/dri/renderD128",
+		RenderMajor: 226,
+		RenderMinor: 128,
+		Formats:     []uint32{bogusFourCC, DRMFormatARGB8888, DRMFormatXRGB8888},
+		Modifiers: map[uint32][]uint64{
+			bogusFourCC:       {DRMFormatModLinear},
+			DRMFormatARGB8888: {DRMFormatModInvalid, DRMFormatModLinear, tiledMod},
+			DRMFormatXRGB8888: {DRMFormatModInvalid},
+		},
+	}
+	got := vulkanDRMInfoFromHost(mixed)
+	if !got.Available || !hasUsableDMABufModifiers(got) {
+		t.Fatalf("expected usable DRMInfo, got %+v", got)
+	}
+	if got.RenderNode != "/dev/dri/renderD128" || got.RenderMajor != 226 || got.RenderMinor != 128 {
+		t.Fatalf("render node metadata lost: %+v", got)
+	}
+	if !reflect.DeepEqual(got.Formats, []uint32{DRMFormatARGB8888}) {
+		t.Fatalf("Formats = %x, want [%x]", got.Formats, DRMFormatARGB8888)
+	}
+	if !reflect.DeepEqual(got.Modifiers[DRMFormatARGB8888], []uint64{DRMFormatModLinear, tiledMod}) {
+		t.Fatalf("Modifiers[ARGB8888] = %x", got.Modifiers[DRMFormatARGB8888])
+	}
+}
+
+func TestPrepareGGFXDMABufDescInvariants(t *testing.T) {
+	const tiledMod uint64 = 0x0100000000000001
+	info := VulkanDRMInfo{
+		Available: true,
+		Formats:   []uint32{DRMFormatARGB8888},
+		Modifiers: map[uint32][]uint64{
+			DRMFormatARGB8888: {DRMFormatModLinear, tiledMod},
+		},
+	}
+	sameObj := func(a, b int) (bool, error) { return a == b || (a == 10 && b == 11), nil }
+	disjointObj := func(a, b int) (bool, error) { return false, nil }
+
+	// 1. Valid single-plane with explicit modifier and positive SyncFileFD.
+	got, err := prepareGGFXDMABufDesc(DMABufDesc{
+		Width:      16,
+		Height:     8,
+		FourCC:     DRMFormatARGB8888,
+		SyncFileFD: 25,
+		Planes:     []DMABufPlane{{FD: 10, Stride: 64, Offset: 0, Modifier: DRMFormatModLinear}},
+	}, info, sameObj)
+	if err != nil {
+		t.Fatalf("valid single-plane failed: %v", err)
+	}
+	if got.Width != 16 || got.Height != 8 || got.FourCC != DRMFormatARGB8888 || got.SyncFileFD != 25 || len(got.Planes) != 1 {
+		t.Fatalf("unexpected converted desc: %+v", got)
+	}
+
+	// 2. SyncFileFD <= 0 (both 0 and negative) MUST normalize to -1.
+	for _, rawSync := range []int{0, -1, -7} {
+		g, err := prepareGGFXDMABufDesc(DMABufDesc{
+			Width:      8,
+			Height:     8,
+			FourCC:     DRMFormatARGB8888,
+			SyncFileFD: rawSync,
+			Planes:     []DMABufPlane{{FD: 10, Stride: 32, Modifier: DRMFormatModLinear}},
+		}, info, sameObj)
+		if err != nil {
+			t.Fatalf("SyncFileFD=%d unexpectedly failed: %v", rawSync, err)
+		}
+		if g.SyncFileFD != -1 {
+			t.Fatalf("SyncFileFD=%d converted to %d, want -1", rawSync, g.SyncFileFD)
+		}
+	}
+
+	// 3. Valid multi-plane sharing ONE DMA-BUF object and the SAME explicit modifier.
+	gotMulti, err := prepareGGFXDMABufDesc(DMABufDesc{
+		Width:      16,
+		Height:     16,
+		FourCC:     DRMFormatARGB8888,
+		SyncFileFD: -1,
+		Planes: []DMABufPlane{
+			{FD: 10, Stride: 64, Offset: 0, Modifier: tiledMod},
+			{FD: 11, Stride: 16, Offset: 1024, Modifier: tiledMod},
+		},
+	}, info, sameObj)
+	if err != nil {
+		t.Fatalf("valid non-disjoint multi-plane failed: %v", err)
+	}
+	if len(gotMulti.Planes) != 2 || gotMulti.Planes[1].Offset != 1024 || gotMulti.Planes[1].Modifier != tiledMod {
+		t.Fatalf("unexpected multi-plane desc: %+v", gotMulti)
+	}
+
+	// 4. Reject DRM_FORMAT_MOD_INVALID (implicit modifier).
+	if _, err := prepareGGFXDMABufDesc(DMABufDesc{
+		Width:  16,
+		Height: 16,
+		FourCC: DRMFormatARGB8888,
+		Planes: []DMABufPlane{{FD: 10, Stride: 64, Modifier: DRMFormatModInvalid}},
+	}, info, sameObj); !errors.Is(err, errUnsupportedDMABufMod) {
+		t.Fatalf("implicit modifier err = %v, want errUnsupportedDMABufMod", err)
+	}
+
+	// 5. Reject modifier not listed in info.Modifiers[fourcc].
+	if _, err := prepareGGFXDMABufDesc(DMABufDesc{
+		Width:  16,
+		Height: 16,
+		FourCC: DRMFormatARGB8888,
+		Planes: []DMABufPlane{{FD: 10, Stride: 64, Modifier: 0x0200000000000099}},
+	}, info, sameObj); !errors.Is(err, errUnsupportedDMABufMod) {
+		t.Fatalf("unlisted modifier err = %v, want errUnsupportedDMABufMod", err)
+	}
+
+	// 6. Reject multi-plane with mismatched plane modifiers.
+	if _, err := prepareGGFXDMABufDesc(DMABufDesc{
+		Width:  16,
+		Height: 16,
+		FourCC: DRMFormatARGB8888,
+		Planes: []DMABufPlane{
+			{FD: 10, Stride: 64, Offset: 0, Modifier: tiledMod},
+			{FD: 10, Stride: 16, Offset: 1024, Modifier: DRMFormatModLinear},
+		},
+	}, info, sameObj); !errors.Is(err, errUnsupportedDMABufMod) {
+		t.Fatalf("mismatched plane modifier err = %v, want errUnsupportedDMABufMod", err)
+	}
+
+	// 7. Reject disjoint multi-object planes.
+	if _, err := prepareGGFXDMABufDesc(DMABufDesc{
+		Width:  16,
+		Height: 16,
+		FourCC: DRMFormatARGB8888,
+		Planes: []DMABufPlane{
+			{FD: 10, Stride: 64, Offset: 0, Modifier: tiledMod},
+			{FD: 12, Stride: 16, Offset: 0, Modifier: tiledMod},
+		},
+	}, info, disjointObj); !errors.Is(err, errDisjointDMABufPlanes) {
+		t.Fatalf("disjoint planes err = %v, want errDisjointDMABufPlanes", err)
+	}
+
+	// 8. Reject too-small stride on plane 0 and zero stride on plane 1.
+	if _, err := prepareGGFXDMABufDesc(DMABufDesc{
+		Width:  16,
+		Height: 16,
+		FourCC: DRMFormatARGB8888,
+		Planes: []DMABufPlane{{FD: 10, Stride: 32, Modifier: DRMFormatModLinear}},
+	}, info, sameObj); !errors.Is(err, errInvalidDMABufDesc) {
+		t.Fatalf("short plane 0 stride err = %v, want errInvalidDMABufDesc", err)
+	}
+	if _, err := prepareGGFXDMABufDesc(DMABufDesc{
+		Width:  16,
+		Height: 16,
+		FourCC: DRMFormatARGB8888,
+		Planes: []DMABufPlane{
+			{FD: 10, Stride: 64, Offset: 0, Modifier: tiledMod},
+			{FD: 10, Stride: 0, Offset: 1024, Modifier: tiledMod},
+		},
+	}, info, sameObj); !errors.Is(err, errInvalidDMABufDesc) {
+		t.Fatalf("zero plane 1 stride err = %v, want errInvalidDMABufDesc", err)
+	}
+}
+
+func TestBufferCacheRejectsInvalidModifiersDisjointPlanesAndNeverClosesStdin(t *testing.T) {
+	imp := newFakeDMABufImporter()
+	const tiledMod uint64 = 0x0100000000000001
+	imp.info.Modifiers[DRMFormatARGB8888] = []uint64{DRMFormatModLinear, tiledMod}
+
+	var closedFDs []int
+	cache := newBufferCache(imp, nil)
+	defer cache.Close()
+	cache.closeFD = func(fd int) error {
+		closedFDs = append(closedFDs, fd)
+		return nil
+	}
+	cache.sameFD = func(a, b int) (bool, error) {
+		return a == b, nil
+	}
+
+	// Implicit modifier: rejected BEFORE calling importer, FDs still closed.
+	_, err := cache.Present(1, 1, DMABufDesc{
+		Width:      16,
+		Height:     16,
+		FourCC:     DRMFormatARGB8888,
+		SyncFileFD: 71,
+		Planes:     []DMABufPlane{{FD: 70, Stride: 64, Modifier: DRMFormatModInvalid}},
+	})
+	if !errors.Is(err, errUnsupportedDMABufMod) {
+		t.Fatalf("implicit modifier err = %v, want errUnsupportedDMABufMod", err)
+	}
+	if imp.importCalls != 0 {
+		t.Fatalf("importer called for implicit modifier: %d", imp.importCalls)
+	}
+	if !reflect.DeepEqual(closedFDs, []int{70, 71}) {
+		t.Fatalf("closedFDs after implicit modifier = %v, want [70 71]", closedFDs)
+	}
+
+	// Disjoint multi-plane: rejected BEFORE calling importer, all FDs closed.
+	closedFDs = nil
+	_, err = cache.Present(2, 1, DMABufDesc{
+		Width:      16,
+		Height:     16,
+		FourCC:     DRMFormatARGB8888,
+		SyncFileFD: 82,
+		Planes: []DMABufPlane{
+			{FD: 80, Stride: 64, Offset: 0, Modifier: tiledMod},
+			{FD: 81, Stride: 16, Offset: 0, Modifier: tiledMod},
+		},
+	})
+	if !errors.Is(err, errDisjointDMABufPlanes) {
+		t.Fatalf("disjoint planes err = %v, want errDisjointDMABufPlanes", err)
+	}
+	if imp.importCalls != 0 {
+		t.Fatalf("importer called for disjoint planes: %d", imp.importCalls)
+	}
+	if !reflect.DeepEqual(closedFDs, []int{80, 81, 82}) {
+		t.Fatalf("closedFDs after disjoint planes = %v, want [80 81 82]", closedFDs)
+	}
+
+	// Valid multi-plane sharing same FD + zero SyncFileFD:
+	//   - SyncFileFD=0 normalized to -1 when passed to importer
+	//   - FD 90 closed EXACTLY ONCE (deduplicated) and FD 0 (stdin) NEVER closed!
+	closedFDs = nil
+	img, err := cache.Present(3, 1, DMABufDesc{
+		Width:      16,
+		Height:     16,
+		FourCC:     DRMFormatARGB8888,
+		SyncFileFD: 0,
+		Planes: []DMABufPlane{
+			{FD: 90, Stride: 64, Offset: 0, Modifier: tiledMod},
+			{FD: 90, Stride: 16, Offset: 1024, Modifier: tiledMod},
+		},
+	})
+	if err != nil || img == nil {
+		t.Fatalf("valid single-object multi-plane Present = (%v, %v)", img, err)
+	}
+	if imp.lastDesc.SyncFileFD != -1 {
+		t.Fatalf("importer received SyncFileFD = %d, want -1", imp.lastDesc.SyncFileFD)
+	}
+	if !reflect.DeepEqual(closedFDs, []int{90}) {
+		t.Fatalf("closedFDs = %v, want [90] (deduped, never closing FD 0)", closedFDs)
 	}
 }
 

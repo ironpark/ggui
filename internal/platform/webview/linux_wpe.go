@@ -35,12 +35,32 @@ const (
 	// Linux <linux/dma-buf.h> DMA_BUF_IOCTL_EXPORT_SYNC_FILE (_IOWR('b', 2, struct dma_buf_export_sync_file)).
 	dmaBufSyncRead            uint32  = 1 << 0
 	dmaBufIoctlExportSyncFile uintptr = 0xc0086202
+
+	// disableWebRTCUserScript is injected at document start across all frames
+	// (including about:blank and srcdoc iframes) when Config.DisableWebRTC is true,
+	// supplementing WebKitSettings enable-webrtc=false.
+	disableWebRTCUserScript = `(function(){
+  'use strict';
+  const block = function() {
+    throw new DOMException('WebRTC is disabled in this profile', 'SecurityError');
+  };
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCDataChannel']) {
+    try {
+      Object.defineProperty(window, name, {
+        value: block,
+        writable: false,
+        configurable: false
+      });
+    } catch (_) {}
+  }
+})();`
 )
 
 // gValue mirrors GLib's GValue on 64-bit Linux (amd64/arm64).
+// Its storage is initialized and mutated strictly by GLib C functions.
 type gValue struct {
-	gType uintptr
-	data  [2]uint64
+	_ uintptr
+	_ [2]uint64
 }
 
 type dmaBufExportSyncFile struct {
@@ -467,9 +487,12 @@ func exportDMABufSyncFile(dmabufFD int) (int, bool) {
 		dmaBufIoctlExportSyncFile,
 		uintptr(unsafe.Pointer(&arg)),
 	)
-	if errno == 0 && arg.FD >= 0 {
+	if errno == 0 && arg.FD > 0 {
 		unix.CloseOnExec(int(arg.FD))
 		return int(arg.FD), true
+	}
+	if errno == 0 && arg.FD == 0 {
+		_ = unix.Close(0)
 	}
 	// Fallback: wait on implicit dma-buf fence via poll(POLLIN) up to 16ms.
 	pfd := []unix.PollFd{{Fd: int32(dmabufFD), Events: unix.POLLIN}}
