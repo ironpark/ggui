@@ -6,7 +6,7 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/ironpark/ggfx v0.15.1
 	github.com/ironpark/ggwd v0.10.0
-	github.com/ironpark/homun v0.5.0
+	github.com/ironpark/homun v0.11.1
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/svgx v0.2.1
 	golang.org/x/image v0.49.0
