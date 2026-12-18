@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggwd"
 )
 
 // MockOp records a lifecycle or geometry call made against MockDriver/MockView.
@@ -29,12 +30,29 @@ type MockDriver struct {
 	Disabled bool
 	FailErr  error
 
+	// PointerInput makes the views Create returns implement PointerInputView,
+	// so the host forwards pointer and wheel input to them (recorded on the
+	// MockView) instead of publishing OS pass-through rectangles. It is read
+	// when a view is created.
+	PointerInput bool
+	// CreatePending makes Create return views that are not Presentable, as a
+	// backend creating its view asynchronously does; MockView.SetPresentable
+	// finishes one.
+	CreatePending bool
+	// ReplayOnReparent makes Reparent replay the view's URL, title, loading,
+	// progress and navigation state into the new callbacks, as the View
+	// contract asks of a real backend. A buffered OnClosed is replayed
+	// whether or not it is set.
+	ReplayOnReparent bool
+
 	nextID int
 	Views  []*MockView
 	Ops    []MockOp
 
 	EvalHook     func(ctx context.Context, view *MockView, script string) (string, error)
 	SnapshotHook func(ctx context.Context, view *MockView) (*image.RGBA, error)
+
+	drains int
 }
 
 // NewMockDriver creates a MockDriver with the given RenderMode (default RenderUnderlay).
@@ -71,16 +89,32 @@ func (d *MockDriver) Create(cfg Config, target HostTarget, cb Callbacks) (View, 
 	}
 	d.nextID++
 	v := &MockView{
-		ID:     d.nextID,
-		driver: d,
-		Cfg:    cfg,
-		Target: target,
-		cb:     cb,
-		URL:    cfg.InitialURL,
+		ID:           d.nextID,
+		driver:       d,
+		Cfg:          cfg,
+		Target:       target,
+		cb:           cb,
+		URL:          cfg.InitialURL,
+		pending:      d.CreatePending,
+		pointerInput: d.PointerInput,
 	}
 	d.Views = append(d.Views, v)
 	d.Ops = append(d.Ops, MockOp{Kind: "create", ViewID: v.ID, Generation: target.Generation, URL: cfg.InitialURL})
-	return v, nil
+	return v.asView(), nil
+}
+
+// DrainOnPaint implements PaintDrainer, counting the calls.
+func (d *MockDriver) DrainOnPaint() {
+	d.mu.Lock()
+	d.drains++
+	d.mu.Unlock()
+}
+
+// Drains returns how many times the host called DrainOnPaint.
+func (d *MockDriver) Drains() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.drains
 }
 
 // SnapshotOps returns a copy of all recorded operations.
@@ -99,7 +133,12 @@ func (d *MockDriver) ResetOps() {
 	d.mu.Unlock()
 }
 
-// MockView is an in-memory View created by MockDriver.
+// MockView is an in-memory View created by MockDriver. Besides View it
+// implements Presenter, KeyInputView, CursorView, WindowMoveView,
+// VisibleRegionView and PopupCloseBinder, each recording what the host asked
+// of it. It implements PointerInputView only when its driver's PointerInput
+// was set as it was created, since merely implementing that interface changes
+// how the host routes the pointer: see MockPointerView.
 type MockView struct {
 	ID     int
 	driver *MockDriver
@@ -119,6 +158,212 @@ type MockView struct {
 	Zoom     float64
 	DevTools int
 	Tex      *ggfx.Image
+
+	// Title, Loading, Progress, CanBack and CanFwd are what Reparent replays
+	// when the driver's ReplayOnReparent is set.
+	Title    string
+	Loading  bool
+	Progress float64
+	CanBack  bool
+	CanFwd   bool
+
+	pending       bool // not Presentable
+	pointerInput  bool
+	cursor        ggwd.CursorShape
+	pointers      []PointerInput
+	wheels        []WheelInput
+	keys          []KeyInput
+	texts         []string
+	rejectKeys    bool
+	windowMoves   int
+	visibleRegion []image.Rectangle
+	regionSets    int
+	textureReads  int
+	popupClose    func()
+	pageClosed    bool // the page closed the view
+	closeBuffered bool // ... while no OnClosed could hear it: Reparent replays it
+}
+
+// MockPointerView is the View a MockDriver with PointerInput set creates: a
+// MockView that also implements PointerInputView.
+type MockPointerView struct {
+	*MockView
+}
+
+// SendPointer implements PointerInputView, recording ev.
+func (v MockPointerView) SendPointer(ev PointerInput) {
+	v.mu.Lock()
+	v.pointers = append(v.pointers, ev)
+	gen := v.Target.Generation
+	v.mu.Unlock()
+	v.record(MockOp{Kind: "pointer", Generation: gen})
+}
+
+// SendWheel implements PointerInputView, recording ev.
+func (v MockPointerView) SendWheel(ev WheelInput) {
+	v.mu.Lock()
+	v.wheels = append(v.wheels, ev)
+	gen := v.Target.Generation
+	v.mu.Unlock()
+	v.record(MockOp{Kind: "wheel", Generation: gen})
+}
+
+// asView returns v as the host is to see it: itself, or with pointer input.
+func (v *MockView) asView() View {
+	if v.pointerInput {
+		return MockPointerView{v}
+	}
+	return v
+}
+
+// Presentable implements Presenter.
+func (v *MockView) Presentable() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return !v.pending && !v.Closed
+}
+
+// SetPresentable changes what Presentable reports and, as the Presenter
+// contract asks, tells the host with OnInvalidate when that changed.
+func (v *MockView) SetPresentable(ok bool) {
+	v.mu.Lock()
+	changed := v.pending == ok
+	v.pending = !ok
+	cb, gen := v.cb, v.Target.Generation
+	v.mu.Unlock()
+	if changed && cb.OnInvalidate != nil {
+		cb.OnInvalidate(gen)
+	}
+}
+
+// Cursor implements CursorView.
+func (v *MockView) Cursor() ggwd.CursorShape {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.cursor
+}
+
+// SetCursor changes what Cursor reports and tells the host with OnInvalidate
+// when that changed.
+func (v *MockView) SetCursor(shape ggwd.CursorShape) {
+	v.mu.Lock()
+	changed := v.cursor != shape
+	v.cursor = shape
+	cb, gen := v.cb, v.Target.Generation
+	v.mu.Unlock()
+	if changed && cb.OnInvalidate != nil {
+		cb.OnInvalidate(gen)
+	}
+}
+
+// SendKey implements KeyInputView, recording ev. It reports false for a
+// closed view and after RejectKeys(true).
+func (v *MockView) SendKey(ev KeyInput) bool {
+	v.mu.Lock()
+	v.keys = append(v.keys, ev)
+	ok := !v.Closed && !v.rejectKeys
+	gen := v.Target.Generation
+	v.mu.Unlock()
+	v.record(MockOp{Kind: "key", Generation: gen})
+	return ok
+}
+
+// SendText implements KeyInputView, recording text.
+func (v *MockView) SendText(text string) {
+	v.mu.Lock()
+	v.texts = append(v.texts, text)
+	gen := v.Target.Generation
+	v.mu.Unlock()
+	v.record(MockOp{Kind: "text", Generation: gen})
+}
+
+// RejectKeys makes SendKey report that the view did not take the key.
+func (v *MockView) RejectKeys(reject bool) {
+	v.mu.Lock()
+	v.rejectKeys = reject
+	v.mu.Unlock()
+}
+
+// WindowMoved implements WindowMoveView, counting the calls.
+func (v *MockView) WindowMoved() {
+	v.mu.Lock()
+	v.windowMoves++
+	gen := v.Target.Generation
+	v.mu.Unlock()
+	v.record(MockOp{Kind: "window_moved", Generation: gen})
+}
+
+// SetVisibleRegion implements VisibleRegionView, keeping the last region.
+func (v *MockView) SetVisibleRegion(rects []image.Rectangle) {
+	v.mu.Lock()
+	v.visibleRegion = append(v.visibleRegion[:0], rects...)
+	v.regionSets++
+	gen := v.Target.Generation
+	v.mu.Unlock()
+	v.record(MockOp{Kind: "visible_region", Generation: gen})
+}
+
+// BindPopupClose implements PopupCloseBinder.
+func (v *MockView) BindPopupClose(fn func()) {
+	v.mu.Lock()
+	already := v.pageClosed
+	if !already {
+		v.popupClose = fn
+	}
+	v.mu.Unlock()
+	if already && fn != nil {
+		fn()
+	}
+}
+
+// PointerInputs returns a copy of the pointer events the host forwarded.
+func (v *MockView) PointerInputs() []PointerInput {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]PointerInput(nil), v.pointers...)
+}
+
+// WheelInputs returns a copy of the wheel events the host forwarded.
+func (v *MockView) WheelInputs() []WheelInput {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]WheelInput(nil), v.wheels...)
+}
+
+// KeyInputs returns a copy of the key events the host forwarded.
+func (v *MockView) KeyInputs() []KeyInput {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]KeyInput(nil), v.keys...)
+}
+
+// TextInputs returns a copy of the committed text the host forwarded.
+func (v *MockView) TextInputs() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]string(nil), v.texts...)
+}
+
+// ResetInputs forgets the pointer, wheel, key and text input recorded so far.
+func (v *MockView) ResetInputs() {
+	v.mu.Lock()
+	v.pointers, v.wheels, v.keys, v.texts = nil, nil, nil, nil
+	v.mu.Unlock()
+}
+
+// WindowMoves returns how many times the host called WindowMoved.
+func (v *MockView) WindowMoves() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.windowMoves
+}
+
+// VisibleRegion returns a copy of the last region the host set and how many
+// times it set one.
+func (v *MockView) VisibleRegion() (rects []image.Rectangle, sets int) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]image.Rectangle(nil), v.visibleRegion...), v.regionSets
 }
 
 func (v *MockView) record(op MockOp) {
@@ -154,8 +399,35 @@ func (v *MockView) Reparent(target HostTarget, cb Callbacks) error {
 	}
 	v.Target = target
 	v.cb = cb
+	replayClosed := v.closeBuffered
+	v.closeBuffered = false
+	url, title, loading, progress, canBack, canFwd := v.URL, v.Title, v.Loading, v.Progress, v.CanBack, v.CanFwd
 	v.mu.Unlock()
 	v.record(MockOp{Kind: "reparent", Generation: target.Generation})
+	v.driver.mu.Lock()
+	replay := v.driver.ReplayOnReparent
+	v.driver.mu.Unlock()
+	gen := target.Generation
+	if replay {
+		if cb.OnURL != nil {
+			cb.OnURL(gen, url)
+		}
+		if cb.OnTitle != nil {
+			cb.OnTitle(gen, title)
+		}
+		if cb.OnLoading != nil {
+			cb.OnLoading(gen, loading)
+		}
+		if cb.OnProgress != nil {
+			cb.OnProgress(gen, progress)
+		}
+		if cb.OnNavState != nil {
+			cb.OnNavState(gen, canBack, canFwd)
+		}
+	}
+	if replayClosed && cb.OnClosed != nil {
+		cb.OnClosed(gen)
+	}
 	return nil
 }
 
@@ -263,7 +535,16 @@ func (v *MockView) Blur() {
 func (v *MockView) Texture() *ggfx.Image {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.textureReads++
 	return v.Tex
+}
+
+// TextureReads returns how many times the host asked for the Texture, which
+// it does once each time it paints the view's slot in RenderTexture mode.
+func (v *MockView) TextureReads() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.textureReads
 }
 
 func (v *MockView) Close() {
@@ -296,6 +577,7 @@ func (v *MockView) SimulateURL(gen uint64, rawURL string) {
 // SimulateTitle emits an OnTitle callback tagged with gen.
 func (v *MockView) SimulateTitle(gen uint64, title string) {
 	v.mu.Lock()
+	v.Title = title
 	cb := v.cb
 	v.mu.Unlock()
 	if cb.OnTitle != nil {
@@ -330,10 +612,11 @@ func (v *MockView) SimulatePopup(gen uint64, url string) *MockView {
 	v.driver.mu.Lock()
 	v.driver.nextID++
 	child := &MockView{
-		ID:     v.driver.nextID,
-		driver: v.driver,
-		Cfg:    v.Cfg,
-		URL:    url,
+		ID:           v.driver.nextID,
+		driver:       v.driver,
+		Cfg:          v.Cfg,
+		URL:          url,
+		pointerInput: v.driver.PointerInput,
 	}
 	v.driver.Views = append(v.driver.Views, child)
 	v.driver.mu.Unlock()
@@ -342,18 +625,71 @@ func (v *MockView) SimulatePopup(gen uint64, url string) *MockView {
 	cb := v.cb
 	v.mu.Unlock()
 	if cb.OnPopup != nil {
-		cb.OnPopup(gen, child, url)
+		cb.OnPopup(gen, child.asView(), url)
 	}
 	return child
 }
 
-// SimulateClosed emits OnClosed tagged with gen (e.g. JS window.close()).
+// SimulateClosed has the page close the view (e.g. JS window.close()): it
+// emits OnClosed tagged with gen and calls the function BindPopupClose bound,
+// once. A view that has no OnClosed callback yet, as a popup has none before
+// its first Reparent, buffers the close for Reparent to replay.
 func (v *MockView) SimulateClosed(gen uint64) {
 	v.mu.Lock()
 	cb := v.cb
+	v.pageClosed = true
+	if cb.OnClosed == nil {
+		v.closeBuffered = true
+	}
+	popupClose := v.popupClose
+	v.popupClose = nil
 	v.mu.Unlock()
+	if popupClose != nil {
+		popupClose()
+	}
 	if cb.OnClosed != nil {
 		cb.OnClosed(gen)
+	}
+}
+
+// SimulateKey tests ShouldInterceptKey and, if intercepted, invokes OnKey with
+// the current generation. Returns true when the host intercepted the chord.
+func (v *MockView) SimulateKey(ev KeyEvent) bool {
+	v.mu.Lock()
+	cb := v.cb
+	gen := v.Target.Generation
+	v.mu.Unlock()
+	if cb.ShouldInterceptKey != nil && cb.ShouldInterceptKey(ev) {
+		if cb.OnKey != nil {
+			cb.OnKey(gen, ev)
+		}
+		return true
+	}
+	return false
+}
+
+// SimulateInvalidate emits OnInvalidate tagged with gen, as a view with a new
+// frame to show does. It may be called from any goroutine.
+func (v *MockView) SimulateInvalidate(gen uint64) {
+	v.mu.Lock()
+	cb := v.cb
+	v.mu.Unlock()
+	if cb.OnInvalidate != nil {
+		cb.OnInvalidate(gen)
+	}
+}
+
+// SimulateCrash emits OnCrashed tagged with gen. A fatal crash leaves the
+// view unpresentable, as a dead one is.
+func (v *MockView) SimulateCrash(gen uint64, fatal bool, msg string) {
+	v.mu.Lock()
+	if fatal {
+		v.pending = true
+	}
+	cb := v.cb
+	v.mu.Unlock()
+	if cb.OnCrashed != nil {
+		cb.OnCrashed(gen, fatal, msg)
 	}
 }
 

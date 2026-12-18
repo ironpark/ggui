@@ -565,6 +565,12 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		// event says: a frame is kept only while the window is normal, which
 		// only the window can say for the same moment.
 		w.notePlacement()
+		if _, moved := ev.(ggwd.MoveEvent); moved {
+			// A native WebView places what it shows outside itself (popups,
+			// tooltips, the IME) by where the window is on screen, which a
+			// move changes with no change to the view's own bounds.
+			w.web.windowMoved()
+		}
 	}
 }
 

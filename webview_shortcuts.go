@@ -23,8 +23,10 @@ func isFunctionKey(k KeyboardKey) bool {
 	return k >= KeyF1 && k <= KeyF12
 }
 
-// buildShortcutSnapshot captures an immutable ShortcutSnapshot from inputState.
-func buildShortcutSnapshot(in *inputState) *ShortcutSnapshot {
+// buildShortcutSnapshot captures an immutable ShortcutSnapshot from inputState,
+// with the window's inspector chord when it has one: Window.onKeyEvent takes
+// that chord before any shortcut, so a WebView must hand it over as well.
+func buildShortcutSnapshot(in *inputState, hasInspector bool, inspectChord Chord) *ShortcutSnapshot {
 	snap := &ShortcutSnapshot{}
 	if in == nil {
 		return snap
@@ -49,7 +51,9 @@ func buildShortcutSnapshot(in *inputState) *ShortcutSnapshot {
 	}
 
 	addChord := func(ch Chord, exclusive bool) {
-		if ch.Key == 0 {
+		// The zero Chord is none. Its Key alone says nothing: KeyA is zero,
+		// so Cmd+A and Cmd+Shift+A are chords like any other.
+		if ch == (Chord{}) {
 			return
 		}
 		if exclusive {
@@ -89,6 +93,9 @@ func buildShortcutSnapshot(in *inputState) *ShortcutSnapshot {
 		}
 		addChord(p.chord, false)
 	}
+	if hasInspector {
+		addChord(inspectChord, false)
+	}
 	return snap
 }
 
@@ -96,7 +103,9 @@ func buildShortcutSnapshot(in *inputState) *ShortcutSnapshot {
 // WebView should be intercepted and forwarded to ggui instead of consumed by
 // the web page.
 func (s *ShortcutSnapshot) ShouldIntercept(key KeyboardKey, mods Mods) bool {
-	if s == nil || key == 0 {
+	// Every key from zero up is a key: KeyA is zero. Only a negative one,
+	// which a backend reports for a key it has no name for, is none.
+	if s == nil || key < 0 {
 		return false
 	}
 	// Bare Escape is ALWAYS protected for web pages (dropdowns/modals) unless
