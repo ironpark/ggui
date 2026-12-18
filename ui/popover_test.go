@@ -237,3 +237,39 @@ func TestPopoverNonmodalSurvivesPartialRepaintHoverAndSliderDrag(t *testing.T) {
 		t.Fatalf("slider value after drag = %v, want 3", got)
 	}
 }
+
+func TestPopoverNonmodalDismissSyncsAnchorExpandedSameFrame(t *testing.T) {
+	t.Parallel()
+	dialogOpen := ggui.State(false)
+	pop := ui.Popover("Menu", ui.Button("Item", nil))
+	root := ggui.Provide(ggui.ReducedMotionKey, true, ggui.Component(func(b ggui.Build) ggui.Widget {
+		b.Present(dialogOpen, ui.Dialog("Modal", ui.Button("Done", func(ggui.UI) {
+			reactive.Set(dialogOpen, false)
+		})))
+		return widget.Column(pop)
+	}))
+	p := ggui.NewProbe(root, ggui.Sz(400, 300)).Strict()
+	defer p.Close()
+
+	p.Tap("Menu")
+	p.Frame()
+	if !pop.IsOpen() {
+		t.Fatal("popover did not open")
+	}
+	if btn, ok := p.Semantics().Find(ggui.RoleButton, "Menu"); !ok || !btn.Expanded.Open() {
+		t.Fatalf("expected Expanded.Open()==true while open, got ok=%v node=%+v", ok, btn)
+	}
+
+	// Opening a modal dialog traps focus away from the nonmodal popover.
+	// On the frame that dismisses the popover, the anchor's Expanded semantics
+	// must already be closed (verified by both assertion and Probe.Strict).
+	p.Set(dialogOpen, true)
+	p.Frame()
+	p.Frame()
+	if pop.IsOpen() {
+		t.Fatal("nonmodal popover did not dismiss when modal dialog stole focus")
+	}
+	if btn, ok := p.Semantics().Find(ggui.RoleButton, "Menu"); ok && btn.Expanded.Open() {
+		t.Fatalf("anchor Expanded stayed open on dismiss frame: %+v", btn)
+	}
+}

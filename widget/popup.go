@@ -50,6 +50,7 @@ type PopupWidget struct {
 	anchorRect      ggui.Rect
 	paintedOpen     bool
 	hadContentFocus bool
+	anchorKeys      []ggui.KeyHandler
 	contentKeys     []ggui.KeyHandler
 	children        []*PopupWidget
 	parent          *PopupWidget
@@ -233,7 +234,7 @@ func (p *PopupWidget) Adopt(prev any) {
 	if q, ok := prev.(*PopupWidget); ok {
 		p.reveal = q.reveal
 		p.paintedOpen, p.opener = q.paintedOpen, q.opener
-		p.hadContentFocus, p.contentKeys = q.hadContentFocus, q.contentKeys
+		p.hadContentFocus, p.anchorKeys, p.contentKeys = q.hadContentFocus, q.anchorKeys, q.contentKeys
 		p.children = q.children
 		if p.point == nil {
 			p.point = q.point
@@ -389,14 +390,19 @@ func (p *PopupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	p.attach()
 	dst.HitPointer(r, p)
 	p.anchorRect = r
-	anchorFocused := dst.PaintFocusSlot(p, 0, p.anchor, r)
+	if dst.TakesInput() && p.nonmodal {
+		// Reconcile focus dismissal before painting the anchor so the
+		// trigger's same-frame Expanded semantics and visual state match
+		// the closed popup instead of lagging by a frame.
+		p.trackFocus(dst, p.anchorHasFocus(dst))
+	}
+	anchorMark := dst.HitMark()
+	dst.PaintSlot(p, 0, p.anchor, r)
 	if dst.TakesInput() {
+		p.anchorKeys = dst.KeysSince(anchorMark, p.anchorKeys[:0])
 		if p.restore {
 			dst.RestoreFocus(p.opener)
 			p.restore = false
-		}
-		if p.nonmodal {
-			p.trackFocus(dst, anchorFocused)
 		}
 	}
 	open := p.IsOpen()
@@ -445,6 +451,10 @@ func (p *PopupWidget) trackFocus(dst *ggui.Canvas, anchorFocused bool) {
 		return
 	}
 	p.SetOpen(false)
+}
+
+func (p *PopupWidget) anchorHasFocus(dst *ggui.Canvas) bool {
+	return slices.ContainsFunc(p.anchorKeys, dst.HasFocus)
 }
 
 // paintContent lays the content out for the room around the anchor and

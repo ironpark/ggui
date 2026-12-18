@@ -532,10 +532,6 @@ func (s *dlSUT) buildRoot() ggui.Widget {
 			widget.EmptyBox().Size(60, 18).BindFill(s.edgeBoxFill).Radius(4),
 		).Gap(4),
 	).Pad(6)).Width(110).BindOpen(s.popoverOpen)
-	// Work around widget/popup.go bug where non-modal PopupWidget.Paint mutates
-	// SetOpen(false) in trackFocus AFTER painting p.anchor (leaving Expanded=true
-	// in the same frame that closed the popup when a TrapFocus overlay opened).
-	popover.Popup().FocusOnOpen(false)
 
 	blurredZone := widget.Blur(
 		widget.Row(shadowBox, tfContainer).Gap(10),
@@ -1804,5 +1800,9 @@ func TestDamageLayersStrictRegressions(t *testing.T) {
 	t.Run("svg_partial_damage_clip_playhead_stall", func(t *testing.T) {
 		homun.Replay(t, "v1:96355d55:6:a0e54444ee937f00:010000010100",
 			propDamageSVGPartialOffload, homun.WithPropID("damage_svg_partial_offload"))
+	})
+	t.Run("popup_track_focus_before_anchor_semantics", func(t *testing.T) {
+		homun.Replay(t, "v1:fe01effe:15:9549c8594f99d64f:000000000109000106000001050000",
+			propDamageLayersStrict, homun.WithPropID("damage_layers_strict_stateful"))
 	})
 }
