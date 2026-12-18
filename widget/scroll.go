@@ -125,13 +125,23 @@ func (s *ScrollWidget) Adopt(prev any) {
 		s.dragging, s.dragStart, s.dragOffset = p.dragging, p.dragStart, p.dragOffset
 		s.thumbHovered = p.thumbHovered
 		s.phys.adopt(&p.phys)
+		if s.laidOut {
+			s.clampOver()
+		} else if s.phys.mode == OverscrollClamp {
+			s.phys.over = 0
+			s.phys.relaxing = false
+		}
 		defer s.phys.reapply(s) // once the offset is adopted too
 		atEnd := p.laidOut && !p.phys.animating && p.atEnd()
 		s.adoptedAtEnd = &atEnd
 		if s.bound != nil {
 			return
 		}
-		s.offset = p.position()
+		off := p.position()
+		if s.laidOut {
+			off = xutil.Clamp(off, 0, s.maxOffset())
+		}
+		s.offset = off
 		if s.offset != s.laidAt {
 			s.relayout()
 			reactive.RequestLayout()
@@ -157,6 +167,9 @@ func (s *ScrollWidget) Horizontal() *ScrollWidget { s.horizontal = true; return 
 // narrows to nothing: a hint that the content goes on, without a line or
 // a surface. It paints the content through a layer.
 func (s *ScrollWidget) FadeEdges(width float64) *ScrollWidget {
+	if math.IsNaN(width) {
+		width = 0
+	}
 	s.fade, s.fadeApart = max(width, 0), false
 	return s
 }
@@ -165,6 +178,12 @@ func (s *ScrollWidget) FadeEdges(width float64) *ScrollWidget {
 // left, and end. A zero leaves that end unfaded, as where something
 // sticking at the start, a ui.TabGroup's label, stands in for the fade.
 func (s *ScrollWidget) FadeEnds(start, end float64) *ScrollWidget {
+	if math.IsNaN(start) {
+		start = 0
+	}
+	if math.IsNaN(end) {
+		end = 0
+	}
 	s.fadeStart, s.fadeEnd, s.fadeApart = max(start, 0), max(end, 0), true
 	s.fade = max(s.fadeStart, s.fadeEnd)
 	return s
@@ -194,6 +213,9 @@ func (s *ScrollWidget) Gutter() *ScrollWidget {
 // A trackpad's scroll and a pan are in pixels already, and move by them.
 func (s *ScrollWidget) Speed(px float64) *ScrollWidget {
 	defer property.Watch(&s.props, &s.speed)()
+	if math.IsNaN(px) || math.IsInf(px, 0) {
+		px = 0
+	}
 	s.speed = px
 	return s
 }
@@ -230,6 +252,9 @@ func (s *ScrollWidget) FollowEnd() *ScrollWidget {
 
 // Offset detaches a binding and sets local scroll position, clamped at layout.
 func (s *ScrollWidget) Offset(v float64) *ScrollWidget {
+	if math.IsNaN(v) {
+		v = 0
+	}
 	if s.phys.ctrl != nil {
 		s.phys.ctrl.clearKey()
 	}
@@ -259,24 +284,42 @@ func (s *ScrollWidget) maxOffset() float64 {
 // atEnd already takes for the end.
 const scrollSlack = 0.5
 
-func (s *ScrollWidget) position() float64 {
+func (s *ScrollWidget) rawPosition() float64 {
 	if s.bound != nil {
 		return reactive.Peek(s.bound)
 	}
 	return s.offset
 }
 
+func (s *ScrollWidget) position() float64 {
+	v := s.rawPosition()
+	if math.IsNaN(v) {
+		return 0
+	}
+	return v
+}
+
 // scrollTo moves the window to v, clamped to the content; see contain.
 func (s *ScrollWidget) scrollTo(v float64) {
+	if math.IsNaN(v) {
+		v = 0
+	}
 	v = xutil.Clamp(v, 0, s.maxOffset())
-	s.contain(v != s.position() || v != s.laidAt, func() {
+	raw := s.offset
+	if s.bound != nil {
+		raw = reactive.Peek(s.bound)
+	}
+	dirty := math.IsNaN(raw) || v != raw || math.IsNaN(s.laidAt) || v != s.laidAt
+	s.contain(dirty, func() {
 		if s.bound != nil {
-			reactive.Set(s.bound, v)
-		} else if v != s.offset {
+			if math.IsNaN(raw) || v != raw {
+				reactive.Set(s.bound, v)
+			}
+		} else if math.IsNaN(s.offset) || v != s.offset {
 			s.offset = v
 			reactive.RequestLayout() // what a virtualized child shows depends on it
 		}
-		if v != s.laidAt {
+		if math.IsNaN(s.laidAt) || v != s.laidAt {
 			s.relayout()
 		}
 	})
@@ -384,6 +427,7 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	// Judged against the last layout, before the content can grow. An
 	// active scroll animation (such as a discrete wheel notch or ScrollTo
 	// leaving the end) must not be snapped back to the end.
+	prevMax := s.maxOffset()
 	follow := s.follow && s.laidOut && !s.phys.animating && s.atEnd()
 	if s.follow && !s.laidOut {
 		s.decideAtPaint = true
@@ -425,9 +469,33 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	if shift != 0 && s.phys.animating {
 		s.phys.anim.Shift(shift)
 	}
-	s.scrollTo(xutil.Pick(follow, s.maxOffset(), s.position()+shift))
+	s.scrollTo(xutil.Pick(follow && s.maxOffset() > prevMax, s.maxOffset(), s.position()+shift))
+	s.clampOver()
 	s.phys.attach(s)
 	return s.viewport
+}
+
+// clampOver keeps any active overscroll within the current viewport's reach,
+// clearing it altogether if the content fits or the mode clamps.
+func (s *ScrollWidget) clampOver() {
+	if s.phys.over == 0 {
+		return
+	}
+	if s.maxOffset() == 0 || s.phys.mode == OverscrollClamp {
+		s.phys.over = 0
+		s.phys.relaxing = false
+		return
+	}
+	reach := max(s.extent(s.viewport), 1) * kinetics.RubberReach
+	if clamped := xutil.Clamp(s.phys.over, -reach, reach); clamped != s.phys.over {
+		s.phys.over = clamped
+		if s.phys.relaxing {
+			now := ggui.FrameTime()
+			s.phys.overMotion = ggui.Motion{}
+			s.phys.overMotion.MoveTo(clamped, now, 0)
+			s.phys.overMotion.MoveTo(0, now, s.barEnv.Motion(scrollSpringBack))
+		}
+	}
 }
 
 // keepInView moves the window by d once the child is laid out: a list
@@ -463,6 +531,13 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			"ggui: %s %s Scroll received an unbounded %s constraint, so it will expand to its content instead of scrolling; wrap it in widget.Expanded inside a %s or bound it with widget.Box",
 			s.origin, dir, s.unboundedAxis, parent)
 	}
+	if s.laidOut {
+		if raw := s.rawPosition(); math.IsNaN(raw) || raw < 0 || raw > s.maxOffset() {
+			// A bound signal was written out of range (or NaN) while an
+			// enclosing layout cache skipped Layout; clamp before painting.
+			s.scrollTo(raw)
+		}
+	}
 	if s.position() != s.laidAt && !s.movedSinceLayout {
 		// Written through the bound signal since the layout: a virtualized
 		// child must be laid out again for the new window. A contained move
@@ -476,6 +551,11 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// which is contained as the move was; see contain.
 	s.containedMove = s.movedSinceLayout
 	dst.HitPointer(r, s) // adopts the scroll this one replaces
+	if s.phys.animating && !ggui.FrameTime().Equal(s.phys.steppedAt) {
+		// Layout was skipped or ran before Adopt brought over an in-flight
+		// animation; step now so this frame does not paint a stale offset.
+		s.phys.step(s)
+	}
 	s.followFirst()
 	s.phys.paint(s)
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Actions: ggui.ActionScrollIntoView}, func(dst *ggui.Canvas) {
@@ -732,9 +812,8 @@ func (s *ScrollWidget) thumbGrab(ev ggui.PointerEvent) bool {
 	if ev.Button != ggui.MouseButtonLeft || !s.thumbHit.Contains(ev.Pos) || s.extent(s.rect.Size) <= s.thumbLength() {
 		return false
 	}
-	if s.phys.ctrl != nil {
-		s.phys.ctrl.clearKey()
-	}
+	s.phys.input(s)
+	s.phys.over = 0
 	axis := xutil.Pick(s.horizontal, ev.Pos.X, ev.Pos.Y)
 	s.dragging, s.dragStart, s.dragOffset = true, axis, s.position()
 	return true
@@ -826,12 +905,15 @@ func (s *ScrollWidget) lift(momentumEnded bool) bool {
 // Under reduced motion, and where the content is pulled past an end or the
 // notch would pull it there, the move is the wheel's plain one.
 func (s *ScrollWidget) wheelStep(d float64) bool {
+	if math.IsNaN(d) || math.IsInf(d, 0) {
+		return false
+	}
 	p := &s.phys
 	ease := s.barEnv.Motion(scrollWheelEase)
 	from := s.position()
 	heading := from
 	if p.animating && p.stepping {
-		heading = p.anim.Target()
+		heading = xutil.Clamp(p.anim.Target(), 0, s.maxOffset())
 	}
 	to := heading - d
 	if ease <= 0 || p.over != 0 || p.mode != OverscrollClamp && (to < 0 || to > s.maxOffset()) {
@@ -880,6 +962,9 @@ func (s *ScrollWidget) Overscroll(o Overscroll) *ScrollWidget {
 // turns snapping off.
 func (s *ScrollWidget) Snap(v float64) *ScrollWidget {
 	defer property.Watch(&s.props, &s.phys.snap)()
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		v = 0
+	}
 	s.phys.snap = max(v, 0)
 	return s
 }
@@ -920,6 +1005,9 @@ func (s *ScrollWidget) wheel(d float64, momentum, gesture bool) bool {
 }
 
 func (s *ScrollWidget) wheelBy(d float64, momentum, gesture bool) bool {
+	if math.IsNaN(d) || math.IsInf(d, 0) {
+		return false
+	}
 	p := &s.phys
 	if momentum && p.released {
 		return true // the fingers let go past the end: it springs back instead
@@ -973,6 +1061,9 @@ func (s *ScrollWidget) snapTarget() (float64, bool) {
 // animateTo moves the window to v, eased over the scroll animation unless
 // animate is false or motion is reduced.
 func (s *ScrollWidget) animateTo(v float64, animate bool) {
+	if math.IsNaN(v) {
+		v = 0
+	}
 	p := &s.phys
 	if s.laidOut {
 		v = xutil.Clamp(v, 0, s.maxOffset())
@@ -994,6 +1085,9 @@ func (s *ScrollWidget) animateTo(v float64, animate bool) {
 // jumpTo moves the window to v at once. Before the first layout the extent
 // is unknown, so v is kept for Layout to clamp.
 func (s *ScrollWidget) jumpTo(v float64) {
+	if math.IsNaN(v) {
+		v = 0
+	}
 	if s.laidOut {
 		s.scrollTo(v)
 		return

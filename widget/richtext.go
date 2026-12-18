@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/paragraph"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/third_party/text"
@@ -417,6 +418,8 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.runKeys, t.keyBuf = keys, t.runKeys
 	if t.ed.Text != p.Text {
 		t.ed.SetText(p.Text)
+		t.ed.Anchor = snapCluster(p.Text, t.ed.Anchor)
+		t.ed.Caret = snapCluster(p.Text, t.ed.Caret)
 	}
 	if t.links == nil {
 		for i, sp := range t.cur {
@@ -556,6 +559,16 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	default:
 		described(dst)
 	}
+	// In a SelectionArea the selection shows wherever the focus is: one
+	// selection runs through many texts, and only one has the focus.
+	// Emit selection fills before the headless dst.Image guard so Probe.Strict
+	// verifies selection highlight rects and partial-paint damage.
+	if dst != nil && t.selectable && (t.focused || t.area != nil || t.linkSelecting()) && t.ed.HasSelection() {
+		lo, hi := t.ed.Selection()
+		p.Rects(lo, hi, r.Size.W, align, func(b ggui.Rect) {
+			dst.FillRect(ggui.Rct(r.Origin.Add(b.Origin), b.Size), t.selection)
+		})
+	}
 	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
 		// With nothing to draw into, a span's widget is still painted
 		// for what it registers.
@@ -565,14 +578,6 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			}
 		}
 		return
-	}
-	// In a SelectionArea the selection shows wherever the focus is: one
-	// selection runs through many texts, and only one has the focus.
-	if t.selectable && (t.focused || t.area != nil) && t.ed.HasSelection() {
-		lo, hi := t.ed.Selection()
-		p.Rects(lo, hi, r.Size.W, align, func(b ggui.Rect) {
-			dst.FillRect(ggui.Rct(r.Origin.Add(b.Origin), b.Size), t.selection)
-		})
 	}
 	scale := sanitizeScale(dst.Scale())
 	for i := range p.Lines {
@@ -716,9 +721,11 @@ func (t *RichTextWidget) paintDecorations(dst *ggui.Canvas, r ggui.Rect, ln *par
 // spanLink is the control a tappable span is: every box the span covers
 // takes the pointer, the first one the focus.
 type spanLink struct {
-	inter ggui.Interactive
-	w     *RichTextWidget
-	span  int
+	inter    ggui.Interactive
+	w        *RichTextWidget
+	span     int
+	pressPos ggui.Point
+	dragged  bool
 }
 
 func (l *spanLink) HitID() any { return l.inter.HitID() }
@@ -731,8 +738,27 @@ func (l *spanLink) Adopt(prev any) {
 	l.inter.Adopt(prev)
 }
 
-func (l *spanLink) Semantics() (ggui.Role, string)    { return l.inter.Semantics() }
-func (l *spanLink) ConsumesKey(ev ggui.KeyEvent) bool { return l.inter.ConsumesKey(ev) }
+func (t *RichTextWidget) linkSelecting() bool {
+	for _, l := range t.links {
+		if l.inter.Focused && l.dragged {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *spanLink) Semantics() (ggui.Role, string) { return l.inter.Semantics() }
+
+func (l *spanLink) ConsumesKey(ev ggui.KeyEvent) bool {
+	if l.w.selectable && l.dragged && l.w.ConsumesKey(ev) {
+		return true
+	}
+	return l.inter.ConsumesKey(ev)
+}
+
+func (l *spanLink) ClaimsChord(ev ggui.KeyEvent) bool {
+	return l.w.selectable && l.dragged && l.w.ClaimsChord(ev)
+}
 
 // tap runs the span's OnTap.
 func (l *spanLink) tap() {
@@ -741,11 +767,70 @@ func (l *spanLink) tap() {
 	}
 }
 
-// HandlePointer implements PointerHandler.
-func (l *spanLink) HandlePointer(ev ggui.PointerEvent) bool { return l.inter.Pointer(ev, l.tap) }
+// HandlePointer implements PointerHandler. Dragging past click slop cancels
+// the link tap and, on a selectable paragraph, delegates selection dragging
+// to the paragraph so dragging across a link selects text instead of opening
+// the link.
+func (l *spanLink) HandlePointer(ev ggui.PointerEvent) bool {
+	switch ev.Kind {
+	case ggui.PointerDown:
+		if ev.Button == ggui.MouseButtonLeft {
+			l.pressPos = ev.Pos
+			l.dragged = false
+		}
+		return l.inter.Pointer(ev, l.tap)
+	case ggui.PointerDrag:
+		if ev.Button == ggui.MouseButtonLeft {
+			if !l.dragged {
+				dx, dy := ev.Pos.X-l.pressPos.X, ev.Pos.Y-l.pressPos.Y
+				if dx*dx+dy*dy >= 16 {
+					l.dragged = true
+					l.inter.Pressed = false
+					if l.w.selectable {
+						down := ev
+						down.Kind = ggui.PointerDown
+						down.Pos = l.pressPos
+						l.w.HandlePointer(down)
+					}
+				}
+			}
+			if l.dragged {
+				if l.w.selectable {
+					return l.w.HandlePointer(ev)
+				}
+				return true
+			}
+		}
+		return l.inter.Pointer(ev, l.tap)
+	case ggui.PointerUp:
+		if l.dragged {
+			l.inter.Pressed = false
+			if l.w.selectable {
+				l.w.HandlePointer(ev)
+			}
+			return true
+		}
+		return l.inter.Pointer(ev, l.tap)
+	case ggui.PointerTap:
+		if l.dragged {
+			return true
+		}
+		return l.inter.Pointer(ev, l.tap)
+	}
+	return l.inter.Pointer(ev, l.tap)
+}
 
 // HandleKey implements KeyHandler.
-func (l *spanLink) HandleKey(ev ggui.KeyEvent) { l.inter.Keyboard(ev, l.tap) }
+func (l *spanLink) HandleKey(ev ggui.KeyEvent) {
+	if ev.Kind == ggui.KeyBlur {
+		l.dragged = false
+	}
+	if l.w.selectable && l.dragged && ev.Kind == ggui.KeyPress && (l.w.ClaimsChord(ev) || l.w.ConsumesKey(ev)) {
+		l.w.HandleKey(ev)
+		return
+	}
+	l.inter.Keyboard(ev, l.tap)
+}
 
 // Describe implements Describer: a link that can be pressed and focused.
 func (l *spanLink) Describe() ggui.SemanticsNode {
@@ -765,6 +850,9 @@ func (l *spanLink) paint(dst *ggui.Canvas, r ggui.Rect, align float64) {
 		})
 	}
 	if len(boxes) == 0 {
+		l.inter.Focused, l.inter.FocusVisible = false, false
+		l.inter.Hovered, l.inter.Pressed = false, false
+		l.dragged = false
 		return
 	}
 	all := boxes[0]
@@ -854,7 +942,13 @@ func (t *RichTextWidget) copied(lo, hi int) string {
 // the whole of the widget, which is selected whole or not at all.
 func (t *RichTextWidget) uncopied(lo, hi int) (int, int) {
 	if !t.hasObjects {
+		lo = xutil.Clamp(lo, 0, len(t.para.Text))
+		hi = xutil.Clamp(hi, lo, len(t.para.Text))
 		return lo, hi
+	}
+	empty := lo >= hi
+	if empty {
+		hi = lo
 	}
 	grown := 0 // how much longer the copy is than the text, so far
 	from, to := lo, hi
@@ -866,7 +960,7 @@ func (t *RichTextWidget) uncopied(lo, hi int) (int, int) {
 		}
 		start := r.Start + grown // of the Alt, in the copy
 		end := start + len(t.cur[r.Span].alt)
-		if !fromSet && lo < end {
+		if !fromSet && (lo < end || empty && lo <= start) {
 			from, fromSet = min(lo, start)-grown, true
 		}
 		if !toSet && hi <= start {
@@ -883,7 +977,22 @@ func (t *RichTextWidget) uncopied(lo, hi int) (int, int) {
 	if !toSet {
 		to = hi - grown
 	}
+	from = xutil.Clamp(from, 0, len(t.para.Text))
+	to = xutil.Clamp(to, from, len(t.para.Text))
 	return from, to
+}
+
+// snapCluster clamps i into s and back to the start of the grapheme cluster
+// containing i, so selections never split UTF-8 sequences, combining marks,
+// ZWJ emoji, regional indicators, or CRLF pairs.
+func snapCluster(s string, i int) int {
+	if i <= 0 {
+		return 0
+	}
+	if i >= len(s) {
+		return len(s)
+	}
+	return grapheme.Prev(s, grapheme.Next(s, i))
 }
 
 // plain is s, the paragraph's text or a part of it, without the character
@@ -955,8 +1064,8 @@ func (t *RichTextWidget) Act(a ggui.SemanticsAction) bool {
 	if a.Kind != ggui.ActionSetSelection || !t.selectable {
 		return false
 	}
-	t.ed.MoveTo(t.textOffset(a.SelStart), false)
-	t.ed.MoveTo(t.textOffset(a.SelEnd), true)
+	t.ed.MoveTo(snapCluster(t.ed.Text, t.textOffset(a.SelStart)), false)
+	t.ed.MoveTo(snapCluster(t.ed.Text, t.textOffset(a.SelEnd)), true)
 	return true
 }
 
