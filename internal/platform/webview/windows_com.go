@@ -467,6 +467,11 @@ func newWV2Handler2(iid windows.GUID, fn func(a1, a2 uintptr) uintptr) uintptr {
 	return p
 }
 
+// wv2TargetCompatibleBrowserVersion is the oldest WebView2 Runtime the environment options ask for,
+// the one the WebView2 SDK's own options report for its CoreWebView2 baseline. The loader refuses
+// options whose TargetCompatibleBrowserVersion is NULL with E_INVALIDARG.
+const wv2TargetCompatibleBrowserVersion = "86.0.616.0"
+
 func newWV2EnvOptions(additionalArgs string, customSchemes []string) uintptr {
 	initWV2COMVtables()
 	p := wv2GlobalAlloc(unsafe.Sizeof(wv2EnvOptionsObj{}))
@@ -481,6 +486,7 @@ func newWV2EnvOptions(additionalArgs string, customSchemes []string) uintptr {
 	o.id = id
 	wv2ObjMap.Store(id, &wv2EnvOptionsState{
 		additionalArgs: additionalArgs,
+		targetVersion:  wv2TargetCompatibleBrowserVersion,
 		customSchemes:  customSchemes,
 	})
 	return p

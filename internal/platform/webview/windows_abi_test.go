@@ -59,6 +59,14 @@ func TestWindowsCOMHandlerAndEnvOptionsLifecycle(t *testing.T) {
 	if opts == 0 {
 		t.Fatal("newWV2EnvOptions returned 0")
 	}
+	// The WebView2 loader refuses a NULL TargetCompatibleBrowserVersion with E_INVALIDARG.
+	var target uintptr
+	if hr := win32.ComCall(opts, 7, uintptr(unsafe.Pointer(&target))); win32.HResultFailed(hr) || target == 0 {
+		t.Fatalf("get_TargetCompatibleBrowserVersion failed: hr=0x%x value=0x%x", uint32(hr), target)
+	}
+	if got := coTaskMemReadAndFreeString(target); got != wv2TargetCompatibleBrowserVersion {
+		t.Fatalf("TargetCompatibleBrowserVersion = %q, want %q", got, wv2TargetCompatibleBrowserVersion)
+	}
 	opts4, hr := win32.ComQueryInterface(opts, &iidWV2EnvironmentOptions4)
 	if win32.HResultFailed(hr) || opts4 == 0 {
 		t.Fatalf("QI(ICoreWebView2EnvironmentOptions4) failed: hr=0x%x", uint32(hr))
