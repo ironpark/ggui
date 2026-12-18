@@ -424,8 +424,8 @@ func (w *SVGWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if dst != nil && dst.Visible(r).Empty() {
 		if dst.TakesInput() {
 			w.leaveOffload(ph, frameNow)
+			ph.markOffscreen(frameNow)
 		}
-		ph.markOffscreen(frameNow)
 		return
 	}
 	ph.markVisible(frameNow)

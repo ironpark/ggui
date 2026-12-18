@@ -445,6 +445,14 @@ func (p *Probe) Frame() Size {
 	p.laidThisFrame = false
 	p.lastDamage = p.lastDamage[:0]
 
+	var preKeeps map[retainKey]any
+	var preInput inputView
+	if p.strict {
+		preKeeps = snapshotRetainedKeeps(f.retained.keeps)
+		preInput.take(&p.input)
+		preInput.pointer, preInput.hasPointer = p.pointer, p.hasPointer
+	}
+
 	// 2-channel Paint-only fast path: skip Layout and paint only damaged regions
 	// when the last whole paint already reflects the latest layout.
 	if p.hasWholeFrame && p.paintedLayoutCount == p.layoutCount && len(p.sinks) == 0 && !p.overlays.active() && !f.overlaid && p.paintOnlyChange(p.size) {
@@ -461,14 +469,14 @@ func (p *Probe) Frame() Size {
 			p.paintDamages = p.paintDamages[:0]
 			if len(damage) == 0 {
 				if p.strict {
-					p.verifyStrict(true, nil)
+					p.verifyStrict(true, nil, preKeeps, preInput)
 				}
 				return p.rootSize
 			}
 			p.lastDamage = append(p.lastDamage[:0], damage...)
 			if p.runPartialPaint(damage) {
 				if p.strict {
-					p.verifyStrict(true, damage)
+					p.verifyStrict(true, damage, preKeeps, preInput)
 				}
 				return p.rootSize
 			}
@@ -481,7 +489,17 @@ func (p *Probe) Frame() Size {
 	} else {
 		f.strict.capture = false
 	}
-	ok, err := p.paint(paintPass{size: p.size, tracing: len(p.sinks) > 0, hooks: probeHooks{p}})
+	var refCanvas *Canvas
+	var retryPaint func(*frameState) bool
+	if p.strict {
+		// Verify layout, hit regions, and draw ops immediately after paintTree
+		// and before post-paint focus/trap delivery mutates widget Focused flags.
+		retryPaint = func(fs *frameState) bool {
+			refCanvas = p.verifyStrictPass(false, nil, preKeeps, preInput, fs.strict.widgets, fs.hits, fs.strict.draws)
+			return false
+		}
+	}
+	ok, err := p.paint(paintPass{size: p.size, tracing: len(p.sinks) > 0, hooks: probeHooks{p}, retryPaint: retryPaint})
 	if err != nil {
 		panic(err)
 	}
@@ -496,7 +514,14 @@ func (p *Probe) Frame() Size {
 		p.lastWholeDraws = append(p.lastWholeDraws[:0], f.strict.draws...)
 		p.hasStrictBaseline = true
 		f.strict.capture = false
-		p.verifyStrict(false, nil)
+		p.checkStrictDiagnostics()
+		if refCanvas != nil {
+			var sb a11y.Builder
+			refSem := buildSemTree(refCanvas, p.input.focused, nil, &sb)
+			if err := diffStrictSemantics(p.semantics(), refSem); err != "" {
+				panic("ggui: Probe.Strict semantics mismatch: " + err)
+			}
+		}
 	}
 	return p.rootSize
 }
@@ -553,10 +578,41 @@ func (p *Probe) checkStrictDiagnostics() {
 	}
 }
 
-func (p *Probe) verifyStrict(wasPartial bool, damage []Rect) {
+func snapshotRetainedKeeps(src map[retainKey]any) map[retainKey]any {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[retainKey]any, len(src))
+	for k, v := range src {
+		if m, ok := v.(*Motion); ok && m != nil {
+			cp := *m
+			out[k] = &cp
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func (p *Probe) verifyStrict(wasPartial bool, damage []Rect, preKeeps map[retainKey]any, preInput inputView) {
 	p.checkStrictDiagnostics()
 	if p.closed || p.root == nil || !p.hasStrictBaseline {
 		return
+	}
+	refCanvas := p.verifyStrictPass(wasPartial, damage, preKeeps, preInput, p.lastWholeWidgets, p.input.regions, p.lastWholeDraws)
+	if refCanvas == nil {
+		return
+	}
+	var sb a11y.Builder
+	refSem := buildSemTree(refCanvas, p.input.focused, nil, &sb)
+	if err := diffStrictSemantics(p.semantics(), refSem); err != "" {
+		panic("ggui: Probe.Strict semantics mismatch: " + err)
+	}
+}
+
+func (p *Probe) verifyStrictPass(wasPartial bool, damage []Rect, preKeeps map[retainKey]any, preInput inputView, incWidgets []strictWidgetRect, incHits []hitRegion, incDraws []strictDrawOp) *Canvas {
+	if p.closed || p.root == nil {
+		return nil
 	}
 	p.strictRunning = true
 	defer func() { p.strictRunning = false }()
@@ -585,38 +641,31 @@ func (p *Probe) verifyStrict(wasPartial bool, damage []Rect) {
 		panic(fmt.Sprintf("ggui: Probe.Strict mismatch: root size incremental=%v reference=%v", savedRootSize, refSize))
 	}
 
-	refCanvas := Canvas{scale: p.canvas.scale}
+	refCanvas := &Canvas{scale: p.canvas.scale}
 	rf := refCanvas.fs()
 	rf.beginPass(clk)
 	rf.world = w
 	defer rf.endPass()
 	rf.logical = p.size
-	rf.inputView.take(&p.input)
-	rf.inputView.pointer, rf.inputView.hasPointer = p.pointer, p.hasPointer
+	rf.inputView = preInput
+	rf.retained.prevKeeps = preKeeps
 	rf.strict.reset(true)
 	refCanvas.resetSemantics()
-	p.paintTree(&refCanvas)
+	p.paintTree(refCanvas)
 
 	// 1. Compare layout widget rects.
-	if err := diffStrictWidgets(p.lastWholeWidgets, rf.strict.widgets); err != "" {
+	if err := diffStrictWidgets(incWidgets, rf.strict.widgets); err != "" {
 		panic("ggui: Probe.Strict layout rect mismatch: " + err)
 	}
 
 	// 2. Compare hit-test regions.
-	if err := diffStrictHits(p.input.regions, rf.hits); err != "" {
+	if err := diffStrictHits(incHits, rf.hits); err != "" {
 		panic("ggui: Probe.Strict hit-region mismatch: " + err)
 	}
 
-	// 3. Compare semantics trees.
-	var sb a11y.Builder
-	refSem := buildSemTree(&refCanvas, p.input.focused, nil, &sb)
-	if err := diffStrictSemantics(p.semantics(), refSem); err != "" {
-		panic("ggui: Probe.Strict semantics mismatch: " + err)
-	}
-
-	// 4. Compare recorded draw operations (catches stale paint in skipped regions
+	// 3. Compare recorded draw operations (catches stale paint in skipped regions
 	// and z-order inversions across overlapping draws).
-	if err := diffStrictDraws(p.lastWholeDraws, rf.strict.draws); err != "" {
+	if err := diffStrictDraws(incDraws, rf.strict.draws); err != "" {
 		mode := "skipped-layout"
 		if wasPartial {
 			mode = fmt.Sprintf("partial(damage=%d)", len(damage))
@@ -625,6 +674,7 @@ func (p *Probe) verifyStrict(wasPartial bool, damage []Rect) {
 		}
 		panic(fmt.Sprintf("ggui: Probe.Strict paint mismatch (%s): %s", mode, err))
 	}
+	return refCanvas
 }
 
 func overlapsRect(r, d Rect) bool {
@@ -664,7 +714,11 @@ func mergeSinglePartialDraws(prev, partial []strictDrawOp, d Rect) []strictDrawO
 		if pos >= 0 {
 			usedSlot[pos] = true
 			cursor = pos
-			pOp.vis = prev[pos].vis
+			if pOp.vis.Empty() {
+				pOp.vis = prev[pos].vis
+			} else if !prev[pos].vis.Empty() {
+				pOp.vis = prev[pos].vis.Union(pOp.vis)
+			}
 			buckets[pos] = append(buckets[pos], pOp)
 		} else {
 			target := cursor
@@ -763,6 +817,27 @@ func drawOpsOverlap(a, b strictDrawOp) bool {
 // partial-damage merges to appear in any order.
 func diffStrictDraws(inc, ref []strictDrawOp) string {
 	if len(inc) != len(ref) {
+		used := make([]bool, len(ref))
+		for i, op := range inc {
+			matched := false
+			for j, rop := range ref {
+				if !used[j] && rop.same(op) {
+					used[j] = true
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return fmt.Sprintf("draw count incremental=%d reference=%d (extra incremental draw[%d]: kind=%d rect=%s rgba=%#x text=%q)",
+					len(inc), len(ref), i, op.kind, formatRect(op.rect), op.rgba, op.extra)
+			}
+		}
+		for j, rop := range ref {
+			if !used[j] {
+				return fmt.Sprintf("draw count incremental=%d reference=%d (missing reference draw[%d]: kind=%d rect=%s rgba=%#x text=%q)",
+					len(inc), len(ref), j, rop.kind, formatRect(rop.rect), rop.rgba, rop.extra)
+			}
+		}
 		return fmt.Sprintf("draw count incremental=%d reference=%d", len(inc), len(ref))
 	}
 	used := make([]bool, len(ref))

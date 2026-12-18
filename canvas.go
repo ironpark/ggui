@@ -186,6 +186,7 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 	}
 	win := c.toWindow(r)
 	vis := win
+	layoutVis := win
 	if r.Empty() {
 		if c.clipped && !c.clip.Contains(r.Origin) {
 			return
@@ -199,12 +200,15 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 		vis = c.Visible(r)
 		if c.space != nil {
 			vis = c.space.window(vis, false)
+			layoutVis = vis
+		} else if lc, ok := c.enclosingLayoutClip(); ok {
+			layoutVis = win.Intersect(lc)
 		}
 		if vis.Empty() {
 			return
 		}
 	}
-	op := strictDrawOp{kind: kind, rect: win, vis: vis, rgba: packColorRGBA(col), extra: extra}
+	op := strictDrawOp{kind: kind, rect: win, vis: layoutVis, rgba: packColorRGBA(col), extra: extra}
 	f.strict.draws = append(f.strict.draws, op)
 }
 
@@ -559,18 +563,17 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 	}
 	winRect := c.toWindow(r)
 	if !fs.partial {
+		var reach Rect
 		if c.space != nil {
-			for i := len(fs.scopes) - 1; i >= 0; i-- {
-				if fs.scopes[i].skippable {
-					fs.recordTransformSpan(fs.scopes[i].rect, winRect)
-					break
-				}
-			}
-		} else if vis := c.Visible(r); !vis.Empty() {
+			reach = winRect
+		} else {
+			reach = c.Visible(r)
+		}
+		if !reach.Empty() {
 			for i := len(fs.scopes) - 1; i >= 0; i-- {
 				s := fs.scopes[i]
-				if s.skippable && !s.rect.Empty() && !s.rect.Grow(damageReach).Overlaps(vis) {
-					fs.recordTransformSpan(s.rect, vis)
+				if s.skippable && !s.rect.Empty() && s.rect.Grow(damageReach).Intersect(reach) != reach {
+					fs.recordTransformSpan(s.rect, reach)
 				}
 			}
 		}

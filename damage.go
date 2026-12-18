@@ -189,6 +189,17 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 	if s.pointer.read() {
 		f.notePointer(s, w)
 	}
+	if !f.partial && !s.bounds.Empty() {
+		if s.skippable && !s.rect.Empty() && s.rect.Grow(damageReach).Intersect(s.bounds) != s.bounds {
+			f.recordTransformSpan(s.rect, s.bounds)
+		}
+		for i := len(f.scopes) - 1; i >= 0; i-- {
+			anc := f.scopes[i]
+			if anc.skippable && !anc.rect.Empty() && anc.rect.Grow(damageReach).Intersect(s.bounds) != s.bounds {
+				f.recordTransformSpan(anc.rect, s.bounds)
+			}
+		}
+	}
 	if n := len(f.scopes); n > 0 {
 		p := &f.scopes[n-1]
 		p.kids += total
