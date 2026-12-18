@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/installer"
+	"github.com/ironpark/ggui/cmd/ggui/internal/webview2"
 	"github.com/ironpark/ggui/cmd/ggui/internal/windows"
 	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
 )
@@ -107,6 +108,15 @@ func (b *Builder) Windows(ctx context.Context) error {
 		}
 		extraFiles = append(extraFiles, hOut)
 		helperFiles = append(helperFiles, hOut)
+	}
+	loader, err := webview2.Place(b.Proj.Config.Windows.WebView2Loader, b.Arch, dir, append([]string{o.Output}, helperFiles...)...)
+	if err != nil {
+		return fmt.Errorf("shipping %s: %w", webview2.FileName, err)
+	}
+	b.WebView2Files = loader
+	if len(loader) > 0 {
+		extraFiles = append(extraFiles, loader...)
+		log.Note("%s", log.Dim("bundled "+webview2.FileName+" "+webview2.SDKVersion+" and its license beside "+exe+", for its WebViews"))
 	}
 	if runtime.GOOS != "windows" && b.Arch == runtime.GOARCH && b.Arch != "amd64" && os.Getenv("GOARCH") == "" {
 		log.Note("%s", log.Dim("for "+b.Arch+", this machine's architecture; most PCs need GOARCH=amd64"))

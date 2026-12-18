@@ -1,3 +1,6 @@
 # Check out with LF everywhere, so tests comparing generated source to the
 # file (keys_gen.go) match on Windows too.
 * text=auto eol=lf
+
+# The WebView2 loaders ggui build ships, byte for byte as Microsoft signed them.
+*.dll binary

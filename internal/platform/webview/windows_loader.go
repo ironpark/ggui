@@ -44,7 +44,7 @@ const (
 )
 
 var (
-	ErrLoaderNotFound     = errors.New("webview: WebView2Loader.dll not found")
+	ErrLoaderNotFound     = errors.New("webview: WebView2Loader.dll not found beside the program; ggui build and ggui dev put it there, or set " + WebView2LoaderEnvOverride + " to its path")
 	ErrLoaderUnsafePath   = errors.New("webview: WebView2Loader.dll path must be a clean local absolute path")
 	ErrLoaderInvalidPE    = errors.New("webview: invalid WebView2Loader.dll PE header")
 	ErrLoaderArchMismatch = errors.New("webview: WebView2Loader.dll architecture mismatch")

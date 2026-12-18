@@ -31,6 +31,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/viewer"
 	"github.com/ironpark/ggui/cmd/ggui/internal/watch"
+	"github.com/ironpark/ggui/cmd/ggui/internal/webview2"
 )
 
 // Native runs a desktop app under development.
@@ -44,6 +45,9 @@ type Native struct {
 	// Binaries are companion Go main packages from [[build.binaries]] built
 	// alongside the app and exposed on PATH (and inside Name.dev.app on macOS).
 	Binaries []Companion
+	// WebView2Loader is windows.webview2_loader: on Windows, when to put
+	// WebView2Loader.dll beside each build, for the app's WebViews.
+	WebView2Loader string
 	// Extra are paths to watch besides the Go sources: ggui.toml and
 	// dev.watch, absolute.
 	Extra []string
@@ -127,6 +131,9 @@ type Settings struct {
 	Env      map[string]string
 	Extra    []string
 	Binaries []Companion
+	// WebView2Loader is windows.webview2_loader: on Windows, when to put
+	// WebView2Loader.dll beside each build of the app.
+	WebView2Loader string
 }
 
 // say returns ggui's own messages' Output: Log, each line marked ggui.
@@ -419,6 +426,7 @@ func (n *Native) reload() {
 	}
 	n.set.Lock()
 	n.Tags, n.Args, n.Env, n.Extra, n.Binaries = tags, s.Args, s.Env, s.Extra, slices.Clone(s.Binaries)
+	n.WebView2Loader = s.WebView2Loader
 	n.list.Tags = tags
 	n.set.Unlock()
 	n.logf("%s read again", displayPath(n.Config))
@@ -478,6 +486,7 @@ func (n *Native) launch(ctx context.Context, id int, batch []string) {
 	n.step, n.stepID = n.say().Step("building the app", opts...), id
 	tags := n.Tags // a reload may replace them while this build runs
 	bins := slices.Clone(n.Binaries)
+	loaderMode := n.WebView2Loader
 	n.bg.Go(func() {
 		defer cancel()
 		r := buildResult{id: id, batch: batch}
@@ -502,6 +511,11 @@ func (n *Native) launch(ctx context.Context, id int, batch []string) {
 			}
 			if r.err == nil && len(bins) > 0 {
 				r.helpers, r.err = n.buildCompanions(ctx, n.seq, runDir, mainName, bins)
+			}
+			if r.err == nil && runtime.GOOS == "windows" {
+				// The app finds the WebView2 Runtime through the loader
+				// beside it.
+				_, r.err = webview2.PlaceBeside(loaderMode, exe, r.helpers...)
 			}
 			r.took = time.Since(start)
 			if r.err == nil {

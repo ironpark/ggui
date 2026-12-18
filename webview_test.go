@@ -2252,3 +2252,29 @@ func TestWebViewConfigCheckCertErrorReachesDriver(t *testing.T) {
 		t.Fatal("an unset CheckCertError reached the driver as a function")
 	}
 }
+
+// reasonDriver is a MockDriver that says why it is unavailable.
+type reasonDriver struct {
+	*webview.MockDriver
+	reason error
+}
+
+func (d reasonDriver) UnavailableReason() error { return d.reason }
+
+func TestWebViewUnavailableReasonInLastError(t *testing.T) {
+	ctrl := NewWebViewController(WebViewConfig{StoreID: "reason"})
+	defer ctrl.Close()
+
+	silent := reasonDriver{MockDriver: &webview.MockDriver{Disabled: true}}
+	reportWebViewUnavailable(ctrl, silent)
+	if got := reactive.Peek(ctrl.lastError); got != "" {
+		t.Fatalf("LastError = %q with no reason given, want empty", got)
+	}
+
+	missing := reasonDriver{MockDriver: &webview.MockDriver{Disabled: true}, reason: webview.ErrLoaderNotFound}
+	reportWebViewUnavailable(ctrl, missing)
+	reportWebViewUnavailable(ctrl, missing)
+	if got := reactive.Peek(ctrl.lastError); got != webview.ErrLoaderNotFound.Error() {
+		t.Fatalf("LastError = %q, want %q", got, webview.ErrLoaderNotFound)
+	}
+}

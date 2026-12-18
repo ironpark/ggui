@@ -759,6 +759,21 @@ no console window for it, and what it writes to standard output and
 error goes nowhere unless redirected. `--console`, or `windows.console`,
 keeps the console, for reading that output while debugging.
 
+A program that shows a WebView (one that calls `ggui.WebView`) gets
+Microsoft's `WebView2Loader.dll` beside it, with its license as
+`WebView2Loader.LICENSE.txt`, and both go in `Name-Setup.exe` too. The
+WebView2 Runtime comes with Windows, but the program finds it through this
+small library of the WebView2 SDK, which is not part of the Runtime and
+which a Go program cannot link in without cgo; without it, the program's
+WebViews stay blank and their `LastError` says the loader is missing. ggui
+ships the SDK 1.0.2903.40 loader for the program's `GOARCH`, as Microsoft
+signed it, and tells a program that needs it by a marker the linker keeps
+only when the program calls `ggui.WebView`, so other programs get nothing.
+`ggui dev` and `ggui build --target native` put it beside the program the
+same way. `windows.webview2_loader` changes when: `"always"`, or `"never"`
+for a program that ships its own. A program built with `go build` alone
+needs the DLL put beside it, or `GGUI_WEBVIEW2_LOADER` set to its path.
+
 The program is built for the go command's `GOARCH` for Windows, as the
 macOS bundle is: `GOARCH=amd64 ggui build --target windows` builds for
 the Intel and AMD PCs most people have, and `GOARCH=arm64` for Windows on
@@ -794,7 +809,7 @@ hooks, macOS `.pkg` options, and `ggui dev` live preview.
 GOARCH=amd64 ggui build --target windows --installer
 ```
 
-`Name-Setup.exe` embeds `Name.exe` (and `ggfx_driver.dll` when `build.renderer = "zig"`)
+`Name-Setup.exe` embeds `Name.exe` (and `ggfx_driver.dll` when `build.renderer = "zig"`, and `WebView2Loader.dll` with its license when the program shows a WebView)
 along with the app's icon and metadata via `//go:embed` (injected into your Go
 installer package with `-overlay`), carries its own Windows icon, `"Name Setup"`
 version info, and UAC manifest (`asInvoker` for per-user installs or
@@ -909,7 +924,7 @@ credentials each channel needs and a GitHub Actions workflow.
 | Target | Files, for each architecture |
 | --- | --- |
 | `macos` | `name-VERSION-macos-ARCH.dmg` when `[macos.dmg]` asks for a disk image, else `name-VERSION-macos-ARCH.zip` of `Name.app`, as `ditto -c -k --keepParent` lays it out, links and modes kept; `.pkg` too when a Go installer package (`./cmd/installer`, `./installer`, or `build.installer`) or `[macos.pkg]` asks (on macOS). Builds one `universal` binary on any host when both `amd64` and `arm64` are in `arches` (joined in pure Go), signed and notarized as `[macos]` specifies (Apple's tools on macOS, or `rcodesign` on Linux and Windows builds that link it). |
-| `windows` | `name-VERSION-windows-ARCH.zip`, holding `Name.exe` (and `ggfx_driver.dll` when `build.renderer = "zig"`), plus `name-VERSION-windows-ARCH-setup.exe` when a Go installer package asks for one: `amd64`, `arm64` and `386`. |
+| `windows` | `name-VERSION-windows-ARCH.zip`, holding `Name.exe` (and `ggfx_driver.dll` when `build.renderer = "zig"`, and `WebView2Loader.dll` with its license when the program shows a WebView), plus `name-VERSION-windows-ARCH-setup.exe` when a Go installer package asks for one: `amd64`, `arm64` and `386`. |
 | `linux` | What `linux.formats` names: the tarball, `.deb` and `.rpm`: `amd64`, `arm64` and `riscv64`. |
 
 `name` is `app.name` lowercased, with hyphens between words. An
@@ -1597,6 +1612,7 @@ What `ggui build --target windows` puts in `Name.exe` beyond `[app]`; see
 | `copyright` | none | `LegalCopyright`. |
 | `console` | `false` | Link for the console, which Windows opens a window of for the program's output; see `--console`. |
 | `manifest` | none | An application manifest to link instead of the generated one, as for a program that must run as an administrator. |
+| `webview2_loader` | `"auto"` | When to put `WebView2Loader.dll` and its license beside the program, for its WebViews: `"auto"` for a program that calls `ggui.WebView`, `"always"`, or `"never"`, as for a program that ships its own. Also for `ggui dev` and `--target native` on Windows. See [The Windows program](#the-windows-program). |
 
 ### [linux]
 

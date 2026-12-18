@@ -3,6 +3,7 @@
 *.exe
 !ship/updater/testdata/cli_appcast/artifacts/*.exe
 *.dll
+!cmd/ggui/internal/webview2/loader/*/WebView2Loader.dll
 *.so
 *.dylib
 *.wasm

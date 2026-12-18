@@ -58,6 +58,7 @@ type windowsDriver struct {
 	availOK      bool
 	availNegAt   time.Time
 	availGen     uint64
+	availErr     error
 
 	backend *winWV2Backend
 	mgr     *wv2Manager
@@ -89,30 +90,30 @@ func (d *windowsDriver) Available() bool {
 	d.mu.Unlock()
 
 	loader, err := loadWebView2Loader()
-	if err != nil {
-		d.mu.Lock()
-		d.availChecked = true
-		d.availOK = false
-		d.availNegAt = time.Now()
-		d.availGen = gen
-		d.mu.Unlock()
-		return false
-	}
-	if _, err := loader.availableBrowserVersion(); err != nil {
-		d.mu.Lock()
-		d.availChecked = true
-		d.availOK = false
-		d.availNegAt = time.Now()
-		d.availGen = gen
-		d.mu.Unlock()
-		return false
+	if err == nil {
+		_, err = loader.availableBrowserVersion()
 	}
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.availChecked = true
-	d.availOK = true
 	d.availGen = gen
-	d.mu.Unlock()
-	return true
+	d.availOK = err == nil
+	d.availErr = err
+	if err != nil {
+		d.availNegAt = time.Now()
+	}
+	return d.availOK
+}
+
+// UnavailableReason implements UnavailableReasoner: why the last Available
+// reported false, such as ErrLoaderNotFound.
+func (d *windowsDriver) UnavailableReason() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.availOK {
+		return nil
+	}
+	return d.availErr
 }
 
 func (d *windowsDriver) RenderMode() RenderMode {

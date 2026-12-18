@@ -61,6 +61,7 @@ func (c *Config) validate() []problem {
 	v.validateBuild()
 	v.validateDevDisplay()
 	v.validateDevEnv()
+	v.validateWindows()
 	v.validateMacOS()
 	v.ps = append(v.ps, v.cfg.MacOS.validateSigning()...)
 	v.validatePlist()
@@ -168,6 +169,14 @@ func (v *validator) validateDevEnv() {
 		if k == "" || strings.ContainsAny(k, "= \t") {
 			v.add(fmt.Sprintf("dev.env: %q is not an environment variable name", k), "dev", "env")
 		}
+	}
+}
+
+func (v *validator) validateWindows() {
+	switch v.cfg.Windows.WebView2Loader {
+	case WebView2LoaderAuto, WebView2LoaderAlways, WebView2LoaderNever:
+	default:
+		v.add(fmt.Sprintf(`windows.webview2_loader %q must be "auto", "always" or "never"`, v.cfg.Windows.WebView2Loader), "windows", "webview2_loader")
 	}
 }
 

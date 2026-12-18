@@ -204,6 +204,10 @@ version = {{.Version}}
 # asks for per-monitor DPI awareness, the themed common controls, the
 # UTF-8 code page and long paths, and runs as the user who starts it.
 # manifest = ""
+# When to ship Microsoft's WebView2Loader.dll (and its license) beside the
+# program, which its WebViews need to find the WebView2 Runtime: "auto" for
+# a program that calls ggui.WebView, "always" or "never".
+# webview2_loader = "auto"
 
 [linux]
 # ggui build --target linux makes an install tree, name-linux-arch: the

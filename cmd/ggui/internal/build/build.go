@@ -55,6 +55,10 @@ type Builder struct {
 	Arch              string   // the GOARCH of a Windows or Linux build
 	Formats           []string // what a Linux build makes of its tree
 
+	// WebView2Files are the WebView2Loader.dll and its license a Windows
+	// build put beside the program, none when it needs no loader.
+	WebView2Files []string
+
 	// Log is where progress, warnings and steps are written; defaults to termui.Stderr.
 	Log *termui.Output
 	// ReportOut is where built artifact paths are printed; defaults to os.Stdout.

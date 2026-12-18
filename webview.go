@@ -836,6 +836,7 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 	if drv == nil || !drv.Available() {
 		c.mu.Unlock()
 		reactive.Set(c.available, false)
+		reportWebViewUnavailable(c, drv)
 		return webview.RenderNone, nil, 0, false, false
 	}
 	// A view that crashed is not made again before its backoff has passed.
@@ -927,6 +928,27 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 	}
 	reactive.Set(c.available, true)
 	return mode, v, gen, true, true
+}
+
+// reportWebViewUnavailable puts why drv has no web engine, when it says, in
+// c's LastError, and reports it once as a diagnostic: a WebView that stays
+// blank otherwise gives no hint, such as of a WebView2Loader.dll missing
+// beside a Windows program.
+func reportWebViewUnavailable(c *WebViewController, drv webview.Driver) {
+	r, ok := drv.(webview.UnavailableReasoner)
+	if !ok {
+		return
+	}
+	err := r.UnavailableReason()
+	if err == nil {
+		return
+	}
+	msg := err.Error()
+	if reactive.Peek(c.lastError) == msg {
+		return
+	}
+	reactive.Set(c.lastError, msg)
+	ReportDiagnostic(Diagnostic{Kind: "webview-unavailable", Message: msg})
 }
 
 // detachLease releases w's lease on c strictly on w's UI thread (bumping gen
@@ -1238,8 +1260,19 @@ func (k *webViewClick) press(button webview.PointerButton, pos Point, now time.T
 // ggfx surface and aligns the OS WebView underneath; in RenderTexture mode
 // (Linux DMA-BUF/SHM) it draws the WebView texture directly onto the Canvas.
 func WebView(ctrl *WebViewController) Widget {
+	webViewMarked = webViewMarker
 	return &webViewWidget{ctrl: ctrl}
 }
+
+// webViewMarker is in a program's data only when the program calls WebView:
+// nothing in ggui calls it, so the linker drops it, and the marker with it,
+// from a program that shows no WebView. ggui build and ggui dev look for it in
+// a Windows program to ship WebView2Loader.dll beside it. It must match
+// cmd/ggui/internal/webview2.Marker.
+const webViewMarker = "ggui:webview2-loader:v1"
+
+// webViewMarked holds webViewMarker so that the store, and the string, stay.
+var webViewMarked string
 
 type webViewWidget struct {
 	ctrl *WebViewController

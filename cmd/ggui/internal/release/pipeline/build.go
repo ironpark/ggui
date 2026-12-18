@@ -192,6 +192,7 @@ func (p *Plan) buildWindows(ctx context.Context, b *build.Builder, arch, dir str
 	if dll := filepath.Join(dir, ziglib.FileName("windows")); exists(dll) {
 		files = append(files, dll)
 	}
+	files = append(files, b.WebView2Files...)
 	for _, bin := range b.Proj.Config.Build.Binaries {
 		if hp := filepath.Join(dir, bin.EffectiveName()+".exe"); exists(hp) {
 			files = append(files, hp)

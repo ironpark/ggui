@@ -346,7 +346,20 @@ type Windows struct {
 	// Manifest is an application manifest to link instead of the one
 	// ggui writes, as for a program that must run as an administrator.
 	Manifest string `toml:"manifest"`
+	// WebView2Loader is when ggui build and ggui dev ship Microsoft's
+	// WebView2Loader.dll beside the program, which its WebViews need to
+	// find the WebView2 Runtime: "auto" (the default) for a program that
+	// calls ggui.WebView, "always", or "never", as for a program that
+	// ships its own.
+	WebView2Loader string `toml:"webview2_loader"`
 }
+
+// Values windows.webview2_loader accepts.
+const (
+	WebView2LoaderAuto   = "auto"
+	WebView2LoaderAlways = "always"
+	WebView2LoaderNever  = "never"
+)
 
 // Linux holds what only the Linux install tree and the packages made of
 // it use. Its name, ID, version and icon are app's.
@@ -434,9 +447,10 @@ var defaultDevTags = []string{"ggui_inspector", "ggui_debug"}
 // Defaults returns the configuration a project without a file gets.
 func Defaults() Config {
 	return Config{
-		App:   App{Version: "0.1.0", Package: "."},
-		Build: Build{Output: "build", Renderer: RendererGo},
-		Dev:   Dev{Tags: slices.Clone(defaultDevTags)},
+		App:     App{Version: "0.1.0", Package: "."},
+		Build:   Build{Output: "build", Renderer: RendererGo},
+		Dev:     Dev{Tags: slices.Clone(defaultDevTags)},
+		Windows: Windows{WebView2Loader: WebView2LoaderAuto},
 		MacOS: MacOS{
 			// What the Go 1.27 linker records as the binary's minimum,
 			// which macOS enforces whatever Info.plist says; a lower

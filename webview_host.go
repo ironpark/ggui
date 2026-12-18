@@ -356,7 +356,12 @@ func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlayS
 	for i := range slots {
 		sl := &slots[i]
 		ctrl := sl.ctrl
-		if ctrl == nil || ctrl.Closed() || effectiveMode == webview.RenderNone {
+		if ctrl == nil || ctrl.Closed() {
+			continue
+		}
+		if effectiveMode == webview.RenderNone {
+			// The slot shows the placeholder: say why, when the driver can.
+			reportWebViewUnavailable(ctrl, drv)
 			continue
 		}
 		seen[ctrl] = true

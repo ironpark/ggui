@@ -84,7 +84,7 @@ wasm_opt = "-Oz"
 	if cfg.MacOS.Plist["LSUIElement"] != true {
 		t.Errorf("plist = %#v", cfg.MacOS.Plist)
 	}
-	want := Windows{Description: "Says hello", Company: "Example Ltd", Copyright: "© 2026 Example Ltd", Console: true, Manifest: "app.manifest"}
+	want := Windows{Description: "Says hello", Company: "Example Ltd", Copyright: "© 2026 Example Ltd", Console: true, Manifest: "app.manifest", WebView2Loader: WebView2LoaderAuto}
 	if cfg.Windows != want {
 		t.Errorf("windows = %+v, want %+v", cfg.Windows, want)
 	}
@@ -121,6 +121,14 @@ func TestSVGIcon(t *testing.T) {
 	es = errorsOf(t, "[build]\nrenderer = \"metal\"\n")
 	if len(es) != 1 || es[0].Line != 2 || !strings.HasPrefix(es[0].Msg, `build.renderer "metal"`) {
 		t.Errorf("renderer errors = %v", es)
+	}
+	es = errorsOf(t, "[windows]\nwebview2_loader = \"yes\"\n")
+	if len(es) != 1 || es[0].Line != 2 || !strings.HasPrefix(es[0].Msg, `windows.webview2_loader "yes"`) {
+		t.Errorf("webview2_loader errors = %v", es)
+	}
+	cfg, err = Parse("ggui.toml", []byte("[windows]\nwebview2_loader = \"never\"\n"))
+	if err != nil || cfg.Windows.WebView2Loader != WebView2LoaderNever {
+		t.Errorf("webview2_loader: %q, %v", cfg.Windows.WebView2Loader, err)
 	}
 	cfg, err = Parse("ggui.toml", []byte("[macos]\nicon_inset = true\n"))
 	if err != nil || !cfg.MacOS.IconInset || Defaults().MacOS.IconInset {

@@ -207,9 +207,10 @@ func (f *devFlags) run(ctx context.Context, pos, rest []string) error {
 // while it runs, the flags replacing what they replace.
 func (f *devFlags) settings(p *project.Project, rest []string) dev.Settings {
 	s := dev.Settings{
-		Tags: p.Config.Dev.Tags,
-		Args: append(slices.Clone(p.Config.Dev.Args), rest...),
-		Env:  p.Config.Dev.Env,
+		Tags:           p.Config.Dev.Tags,
+		Args:           append(slices.Clone(p.Config.Dev.Args), rest...),
+		Env:            p.Config.Dev.Env,
+		WebView2Loader: p.Config.Windows.WebView2Loader,
 	}
 	if f.isSet("tags") {
 		s.Tags = splitTags(*f.tags)
@@ -364,7 +365,7 @@ func (s *devSession) runNative(ctx context.Context, force chan struct{}, devBund
 	n := &dev.Native{
 		Dir: s.proj.Root, Package: s.main.Package, Executable: s.main.Executable,
 		Tags: s.tags, Args: s.first.Args, Env: s.first.Env, Binaries: s.first.Binaries,
-		Extra: s.extra, OutDir: s.outDir, Watch: !*f.noWatch,
+		WebView2Loader: s.first.WebView2Loader, Extra: s.extra, OutDir: s.outDir, Watch: !*f.noWatch,
 		StopTimeout: *f.stopTimeout, Force: force,
 		Config: s.proj.File,
 		// ggui.toml read again when it changes. What the session

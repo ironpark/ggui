@@ -401,6 +401,12 @@ type Driver interface {
 	Create(cfg Config, target HostTarget, cb Callbacks) (View, error)
 }
 
+// UnavailableReasoner is an optional Driver interface that says why Available
+// last reported false, such as a missing WebView2Loader.dll, or returns nil.
+type UnavailableReasoner interface {
+	UnavailableReason() error
+}
+
 // PaintDrainer is an optional Driver interface for a backend that stages
 // work for the UI goroutine from other threads: frames to import, buffers to
 // release, acknowledgements to send. The host calls DrainOnPaint on the UI

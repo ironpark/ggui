@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
+	"github.com/ironpark/ggui/cmd/ggui/internal/webview2"
 	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
 )
 
@@ -63,6 +64,15 @@ func (b *Builder) Native(ctx context.Context) error {
 			return err
 		}
 		helperPaths = append(helperPaths, hOut)
+	}
+	if goos == "windows" && webview2.Supported(goarch) {
+		loader, err := webview2.Place(b.Proj.Config.Windows.WebView2Loader, goarch, dir, append([]string{out}, helperPaths...)...)
+		if err != nil {
+			return fmt.Errorf("shipping %s: %w", webview2.FileName, err)
+		}
+		if len(loader) > 0 {
+			b.log().Note("%s", b.log().Dim("bundled "+webview2.FileName+" "+webview2.SDKVersion+" and its license beside "+name+", for its WebViews"))
+		}
 	}
 	if err := b.report(out, goos+"/"+goarch); err != nil {
 		return err
