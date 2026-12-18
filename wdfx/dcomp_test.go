@@ -61,4 +61,20 @@ func TestWDFXDCompRegistrationLifecycle(t *testing.T) {
 	if got := webview.LookupDCompHost(hwnd); got != nil {
 		t.Fatalf("expected nil after s2.unregisterDComp, got %v", got)
 	}
+
+	// Verify OnDCompHostRemoved fires synchronously on unregister before Dispose.
+	var order []string
+	unsub := webview.OnDCompHostRemoved(func(gotHWND uintptr, removed webview.DCompHost) {
+		if gotHWND == hwnd && removed == h1 {
+			order = append(order, "detached")
+		}
+	})
+	t.Cleanup(unsub)
+	s3 := &surface{}
+	registerDCompHost(hwnd, h1, s3)
+	s3.unregisterDComp()
+	order = append(order, "disposed")
+	if len(order) != 2 || order[0] != "detached" || order[1] != "disposed" {
+		t.Fatalf("unexpected teardown order: %v", order)
+	}
 }

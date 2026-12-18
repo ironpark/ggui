@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -184,122 +185,6 @@ func (g *proxyAuthGuard) reset() {
 	g.mu.Unlock()
 }
 
-// parseLegacyIPv4 parses legacy BSD inet_aton IPv4 forms accepted by browser URL
-// parsers (single integer like "2130706433", hex like "0x7f000001", octal like
-// "0177.0.0.1", and 2/3-part shorthand like "127.1" or "127.0.1").
-func parseLegacyIPv4(host string) ([4]byte, bool) {
-	var out [4]byte
-	if host == "" {
-		return out, false
-	}
-	parts := strings.Split(host, ".")
-	if len(parts) < 1 || len(parts) > 4 {
-		return out, false
-	}
-	vals := make([]uint64, len(parts))
-	for i, p := range parts {
-		if p == "" {
-			return out, false
-		}
-		var base int
-		digits := p
-		switch {
-		case strings.HasPrefix(p, "0x") || strings.HasPrefix(p, "0X"):
-			base = 16
-			digits = p[2:]
-		case len(p) > 1 && p[0] == '0':
-			base = 8
-			digits = p[1:]
-		default:
-			base = 10
-		}
-		if digits == "" {
-			return out, false
-		}
-		v, err := strconv.ParseUint(digits, base, 64)
-		if err != nil {
-			return out, false
-		}
-		vals[i] = v
-	}
-	var ip uint32
-	switch len(vals) {
-	case 1:
-		if vals[0] > 0xffffffff {
-			return out, false
-		}
-		ip = uint32(vals[0])
-	case 2:
-		if vals[0] > 0xff || vals[1] > 0xffffff {
-			return out, false
-		}
-		ip = uint32(vals[0]<<24 | vals[1])
-	case 3:
-		if vals[0] > 0xff || vals[1] > 0xff || vals[2] > 0xffff {
-			return out, false
-		}
-		ip = uint32(vals[0]<<24 | vals[1]<<16 | vals[2])
-	case 4:
-		if vals[0] > 0xff || vals[1] > 0xff || vals[2] > 0xff || vals[3] > 0xff {
-			return out, false
-		}
-		ip = uint32(vals[0]<<24 | vals[1]<<16 | vals[2]<<8 | vals[3])
-	}
-	out[0] = byte(ip >> 24)
-	out[1] = byte(ip >> 16)
-	out[2] = byte(ip >> 8)
-	out[3] = byte(ip)
-	return out, true
-}
-
-// isDirectLoopbackURL reports whether rawURL targets a literal loopback or
-// unspecified host (localhost, localhost., 127.0.0.0/8, legacy octal/hex/int
-// IPv4 loopback forms, 0.0.0.0/8, [::1], [::], IPv4-mapped loopback).
-// Synthetic node authorities such as n-nodea.localhost return false because
-// they are routed through the authenticated in-process proxy rather than
-// bypassing directly to host loopback.
-func isDirectLoopbackURL(rawURL string) bool {
-	if rawURL == "" {
-		return false
-	}
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	host := u.Hostname()
-	if host == "" {
-		return false
-	}
-	// Strip single or multiple trailing DNS root dots (e.g. "localhost.").
-	trimmed := strings.TrimRight(host, ".")
-	if strings.EqualFold(trimmed, "localhost") {
-		return true
-	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		unmapped := addr.Unmap()
-		if unmapped.IsLoopback() || unmapped.IsUnspecified() {
-			return true
-		}
-		if unmapped.Is4() && unmapped.As4()[0] == 0 {
-			return true
-		}
-		return false
-	}
-	if ip4, ok := parseLegacyIPv4(trimmed); ok {
-		return ip4[0] == 127 || ip4[0] == 0
-	}
-	return false
-}
-
-func isBuiltInWebScheme(scheme string) bool {
-	switch scheme {
-	case "http", "https", "ws", "wss", "about", "blob", "data":
-		return true
-	default:
-		return false
-	}
-}
-
 func lookupCustomScheme(cfg Config, scheme string) http.Handler {
 	if len(cfg.CustomSchemes) == 0 || scheme == "" {
 		return nil
@@ -307,9 +192,9 @@ func lookupCustomScheme(cfg Config, scheme string) http.Handler {
 	if h, ok := cfg.CustomSchemes[scheme]; ok && h != nil {
 		return h
 	}
-	lower := strings.ToLower(scheme)
+	lower := strings.ToLower(strings.TrimRight(strings.TrimSpace(scheme), ": "))
 	for k, h := range cfg.CustomSchemes {
-		if strings.EqualFold(k, lower) && h != nil {
+		if strings.EqualFold(strings.TrimRight(strings.TrimSpace(k), ": "), lower) && h != nil {
 			return h
 		}
 	}
@@ -317,7 +202,8 @@ func lookupCustomScheme(cfg Config, scheme string) http.Handler {
 }
 
 // evaluateWebViewNavigation decides whether a WebView2 NavigationStarting or
-// popup request is allowed under cfg's security policy.
+// popup request is allowed under cfg's security policy, using the shared
+// policy.go loopback and external-scheme rules.
 func evaluateWebViewNavigation(cfg Config, rawURL string, isMainFrame, isPopup bool) bool {
 	if rawURL == "" {
 		return false
@@ -339,11 +225,11 @@ func evaluateWebViewNavigation(cfg Config, rawURL string, isMainFrame, isPopup b
 			return false
 		}
 	}
-	if (cfg.BlockDirectLoopback || cfg.Restricted) && isDirectLoopbackURL(rawURL) {
+	proxied := cfg.ProxyURL != ""
+	if (cfg.BlockDirectLoopback || cfg.Restricted) && IsDirectLoopbackURL(rawURL, proxied) {
 		return false
 	}
-	hasCustom := lookupCustomScheme(cfg, scheme) != nil
-	isExternal := !isBuiltInWebScheme(scheme) && scheme != "file" && !hasCustom
+	isExternal := IsExternalScheme(rawURL, cfg.CustomSchemes)
 	if cfg.Restricted && isExternal {
 		return false
 	}
@@ -379,10 +265,79 @@ func evaluateWebViewResource(cfg Config, rawURL string) (block bool, customHandl
 	if scheme == "file" && (!cfg.AllowFileURLs || cfg.Restricted) {
 		return true, nil
 	}
-	if (cfg.BlockDirectLoopback || cfg.Restricted) && isDirectLoopbackURL(rawURL) {
+	proxied := cfg.ProxyURL != ""
+	if (cfg.BlockDirectLoopback || cfg.Restricted) && IsDirectLoopbackURL(rawURL, proxied) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// webResourceFilterPatterns returns the narrowest URI filter patterns to install
+// on WebView2's WebResourceRequested event for cfg.
+func webResourceFilterPatterns(cfg Config) []string {
+	if cfg.BlockDirectLoopback || cfg.Restricted || !cfg.AllowFileURLs {
+		return []string{"*"}
+	}
+	if len(cfg.CustomSchemes) == 0 {
+		return nil
+	}
+	schemes := make([]string, 0, len(cfg.CustomSchemes))
+	seen := make(map[string]struct{}, len(cfg.CustomSchemes))
+	for k := range cfg.CustomSchemes {
+		s := strings.ToLower(strings.TrimRight(strings.TrimSpace(k), ": "))
+		if s == "" {
+			continue
+		}
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		schemes = append(schemes, s+":*")
+	}
+	sort.Strings(schemes)
+	return schemes
+}
+
+// sanitizeHeaderToken strips CR, LF, and NUL characters to prevent HTTP header
+// injection when formatting WebView2 CreateWebResourceResponse header blocks.
+func sanitizeHeaderToken(s string) string {
+	if !strings.ContainsAny(s, "\r\n\x00") {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == 0 {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// formatWebResourceHeaders serializes an http.Header into a CRLF-delimited
+// WebView2 response header string, sanitizing CR/LF/NUL and sorting keys for
+// deterministic output.
+func formatWebResourceHeaders(h http.Header) string {
+	if len(h) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(h))
+	for k := range h {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		cleanKey := strings.TrimSpace(sanitizeHeaderToken(k))
+		if cleanKey == "" || strings.ContainsAny(cleanKey, ":\t ") {
+			continue
+		}
+		for _, val := range h[k] {
+			b.WriteString(cleanKey)
+			b.WriteString(": ")
+			b.WriteString(sanitizeHeaderToken(val))
+			b.WriteString("\r\n")
+		}
+	}
+	return b.String()
 }
 
 // WebView2 COREWEBVIEW2_PERMISSION_STATE values.

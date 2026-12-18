@@ -1,6 +1,7 @@
 package webview
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -54,6 +55,7 @@ func TestUDFIsolationDeterminismAndDistinctness(t *testing.T) {
 		mod  func(*Config)
 	}{
 		{"different_store", func(c *Config) { c.StoreID = "node-b" }},
+		{"slash_vs_underscore", func(c *Config) { c.StoreID = "node/a" }},
 		{"different_proxy", func(c *Config) { c.ProxyURL = "http://127.0.0.1:18081" }},
 		{"no_proxy", func(c *Config) { c.ProxyURL = "" }},
 		{"restricted", func(c *Config) { c.Restricted = true }},
@@ -61,7 +63,7 @@ func TestUDFIsolationDeterminismAndDistinctness(t *testing.T) {
 		{"allow_file_urls", func(c *Config) { c.AllowFileURLs = true }},
 		{"custom_scheme", func(c *Config) {
 			c.CustomSchemes = map[string]http.Handler{
-				"mako-artifact": http.NotFoundHandler(),
+				"app-artifact": http.NotFoundHandler(),
 			}
 		}},
 	}
@@ -99,6 +101,15 @@ func TestBuildWebView2BrowserArgs(t *testing.T) {
 		}
 	}
 
+	// IPv6 proxy and socks5h normalization.
+	v6Args, err := buildWebView2BrowserArgs(Config{ProxyURL: "socks5h://[::1]:1080"})
+	if err != nil {
+		t.Fatalf("ipv6 socks5h proxy failed: %v", err)
+	}
+	if !strings.Contains(v6Args, "--proxy-server=socks5://[::1]:1080") {
+		t.Errorf("unexpected ipv6 socks5h args: %q", v6Args)
+	}
+
 	// Restricted implies WebRTC non-proxied UDP hardening even if DisableWebRTC is false.
 	rArgs, err := buildWebView2BrowserArgs(Config{Restricted: true})
 	if err != nil {
@@ -108,16 +119,23 @@ func TestBuildWebView2BrowserArgs(t *testing.T) {
 		t.Errorf("Restricted args %q missing WebRTC hardening flag", rArgs)
 	}
 
-	// Malformed or injection-attempting ProxyURLs must fail closed.
+	// Malformed, userinfo, delimiter, or injection-attempting ProxyURLs must fail closed.
 	for _, bad := range []string{
 		"http://127.0.0.1:8080 --disable-web-security",
 		`http://127.0.0.1:8080"`,
+		"http://user:pass@127.0.0.1:8080",
+		"http://127.0.0.1:8080,direct://",
+		"http://http=127.0.0.1:8080",
+		`http://127.0.0.1\evil:8080`,
+		"http://127.0.0.1%20:8080",
+		"http://127.0.0.1",
+		"http://127.0.0.1:0",
 		"javascript:alert(1)",
 		"http://127.0.0.1:99999",
 		"http://127.0.0.1:8080/path",
 	} {
-		if _, err := buildWebView2BrowserArgs(Config{ProxyURL: bad}); err == nil {
-			t.Errorf("expected error for invalid ProxyURL %q", bad)
+		if _, err := buildWebView2BrowserArgs(Config{ProxyURL: bad}); !errors.Is(err, ErrInvalidProxyURL) {
+			t.Errorf("ProxyURL %q: err = %v, want ErrInvalidProxyURL", bad, err)
 		}
 	}
 }
@@ -142,24 +160,29 @@ func TestEphemeralUDFLifecycleAndDeadPIDSweep(t *testing.T) {
 		t.Fatalf("ephemeral UDFs must be unique, got same %q", e1)
 	}
 	for _, d := range []string{e1, e2} {
-		pid, ok := parseEphemeralUDFName(filepath.Base(d))
+		base := filepath.Base(d)
+		if !strings.HasPrefix(base, ephemeralUDFPrefix) {
+			t.Fatalf("ephemeral dir %q missing prefix %q", base, ephemeralUDFPrefix)
+		}
+		pid, ok := parseEphemeralUDFName(base)
 		if !ok || pid != os.Getpid() {
 			t.Fatalf("ephemeral dir %q failed parse: pid=%d ok=%v", d, pid, ok)
 		}
 	}
 
-	// Create fixtures inside a clean sweep root: dead PID, live PID, self PID,
-	// unrelated directory, and a symlink pointing outside.
+	// Create fixtures inside a clean sweep root: current prefix dead PID,
+	// legacy prefix dead PID, live PID, self PID, unrelated directory, and symlink.
 	sweepRoot := t.TempDir()
-	deadDir := filepath.Join(sweepRoot, "mako-wv2-ephemeral-10001-deadbeef01020304")
-	liveDir := filepath.Join(sweepRoot, "mako-wv2-ephemeral-10002-abcdef0123456789")
-	selfDir := filepath.Join(sweepRoot, "mako-wv2-ephemeral-10003-1122334455667788")
+	deadDir := filepath.Join(sweepRoot, "ggui-wv2-ephemeral-10001-deadbeef01020304")
+	legacyDeadDir := filepath.Join(sweepRoot, "mako-wv2-ephemeral-10005-deadbeef01020305")
+	liveDir := filepath.Join(sweepRoot, "ggui-wv2-ephemeral-10002-abcdef0123456789")
+	selfDir := filepath.Join(sweepRoot, "ggui-wv2-ephemeral-10003-1122334455667788")
 	otherDir := filepath.Join(sweepRoot, "keep-me-not-ephemeral")
-	badNameDir := filepath.Join(sweepRoot, "mako-wv2-ephemeral-notpid-11223344")
+	badNameDir := filepath.Join(sweepRoot, "ggui-wv2-ephemeral-notpid-11223344")
 	targetDir := t.TempDir()
-	symlinkDir := filepath.Join(sweepRoot, "mako-wv2-ephemeral-10004-deadbeef99887766")
+	symlinkDir := filepath.Join(sweepRoot, "ggui-wv2-ephemeral-10004-deadbeef99887766")
 
-	for _, d := range []string{deadDir, liveDir, selfDir, otherDir, badNameDir} {
+	for _, d := range []string{deadDir, legacyDeadDir, liveDir, selfDir, otherDir, badNameDir} {
 		if err := os.Mkdir(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -177,12 +200,14 @@ func TestEphemeralUDFLifecycleAndDeadPIDSweep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sweepStaleEphemeralUDFs: %v", err)
 	}
-	if len(removed) != 1 || removed[0] != deadDir {
-		t.Fatalf("removed = %v, want [%s]", removed, deadDir)
+	if len(removed) != 2 {
+		t.Fatalf("removed = %v, want 2 dirs (%s, %s)", removed, deadDir, legacyDeadDir)
 	}
 
-	if _, err := os.Stat(deadDir); !os.IsNotExist(err) {
-		t.Errorf("deadDir still exists after sweep")
+	for _, gone := range []string{deadDir, legacyDeadDir} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("dead dir %q still exists after sweep", gone)
+		}
 	}
 	for _, keep := range []string{liveDir, selfDir, otherDir, badNameDir, targetDir} {
 		if _, err := os.Stat(keep); err != nil {
@@ -193,11 +218,12 @@ func TestEphemeralUDFLifecycleAndDeadPIDSweep(t *testing.T) {
 
 func FuzzParseEphemeralUDFName(f *testing.F) {
 	for _, s := range []string{
+		"ggui-wv2-ephemeral-1234-0123456789abcdef",
 		"mako-wv2-ephemeral-1234-0123456789abcdef",
-		"mako-wv2-ephemeral-0-01234567",
-		"mako-wv2-ephemeral--01234567",
-		"mako-wv2-ephemeral-123-short",
-		"mako-wv2-ephemeral-123-GGGGGGGG",
+		"ggui-wv2-ephemeral-0-01234567",
+		"ggui-wv2-ephemeral--01234567",
+		"ggui-wv2-ephemeral-123-short",
+		"ggui-wv2-ephemeral-123-GGGGGGGG",
 		"other-dir",
 	} {
 		f.Add(s)

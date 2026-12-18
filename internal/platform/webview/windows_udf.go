@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,55 +14,31 @@ import (
 	"strings"
 )
 
-const ephemeralUDFPrefix = "mako-wv2-ephemeral-"
-
-// ErrInvalidProxyURL is returned when Config.ProxyURL cannot be safely encoded
-// into WebView2's --proxy-server browser flag.
-var ErrInvalidProxyURL = errors.New("webview: invalid proxy URL")
+const (
+	ephemeralUDFPrefix       = "ggui-wv2-ephemeral-"
+	legacyEphemeralUDFPrefix = "mako-wv2-ephemeral-"
+)
 
 // normalizeProxyServerFlag validates and canonicalizes a proxy URL into a safe
 // "<scheme>://<host>:<port>" token suitable for Chromium's --proxy-server flag.
-// Credentials, paths, queries, whitespace, quotes, and control characters are
-// rejected so browser command-line arguments can never be injected or leaked.
+// It delegates strict syntax, userinfo, and delimiter checks (rejecting
+// credentials, ',', '=', '@', '\', '%', whitespace, controls, paths, queries,
+// and missing/zero ports) to the shared ParseProxyURL helper.
 func normalizeProxyServerFlag(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	if hasControlOrSpace(raw) || strings.ContainsAny(raw, `"'`+"`"+`;|&<>`) {
-		return "", fmt.Errorf("%w: contains disallowed characters", ErrInvalidProxyURL)
-	}
-	u, err := url.Parse(raw)
+	scheme, host, port, err := ParseProxyURL(raw)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalidProxyURL, err)
+		return "", err
 	}
-	scheme := strings.ToLower(u.Scheme)
-	switch scheme {
-	case "http", "https", "socks5":
-	default:
-		return "", fmt.Errorf("%w: unsupported scheme %q", ErrInvalidProxyURL, u.Scheme)
+	if scheme == "socks5h" {
+		scheme = "socks5"
 	}
-	if u.Opaque != "" || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return "", fmt.Errorf("%w: proxy URL must contain only scheme and host[:port]", ErrInvalidProxyURL)
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
 	}
-	host := u.Hostname()
-	if host == "" {
-		return "", fmt.Errorf("%w: missing host", ErrInvalidProxyURL)
-	}
-	portStr := u.Port()
-	if portStr != "" {
-		p, err := strconv.Atoi(portStr)
-		if err != nil || p < 1 || p > 65535 {
-			return "", fmt.Errorf("%w: invalid port %q", ErrInvalidProxyURL, portStr)
-		}
-	}
-	hostPort := strings.ToLower(host)
-	if strings.Contains(hostPort, ":") {
-		hostPort = "[" + hostPort + "]"
-	}
-	if portStr != "" {
-		hostPort += ":" + portStr
-	}
-	return scheme + "://" + hostPort, nil
+	return fmt.Sprintf("%s://%s:%d", scheme, host, port), nil
 }
 
 // buildWebView2BrowserArgs builds the AdditionalBrowserArguments string passed
@@ -124,7 +99,7 @@ func udfPolicyFingerprint(cfg Config) string {
 	if len(cfg.CustomSchemes) > 0 {
 		schemes := make([]string, 0, len(cfg.CustomSchemes))
 		for k := range cfg.CustomSchemes {
-			schemes = append(schemes, strings.ToLower(k))
+			schemes = append(schemes, strings.ToLower(strings.TrimRight(strings.TrimSpace(k), ": ")))
 		}
 		sort.Strings(schemes)
 		var countBuf [4]byte
@@ -139,28 +114,6 @@ func udfPolicyFingerprint(cfg Config) string {
 
 	sum := h.Sum(nil)
 	return hex.EncodeToString(sum[:16])
-}
-
-func sanitizeUDFPrefix(storeID string) string {
-	var b strings.Builder
-	for i := 0; i < len(storeID) && b.Len() < 24; i++ {
-		c := storeID[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
-			b.WriteByte(c)
-		case c >= 'A' && c <= 'Z':
-			b.WriteByte(c + ('a' - 'A'))
-		case c == '-' || c == '_':
-			if b.Len() > 0 {
-				b.WriteByte('-')
-			}
-		}
-	}
-	s := strings.Trim(b.String(), "-")
-	if s == "" {
-		return "default"
-	}
-	return s
 }
 
 func defaultWebView2DataDir() (string, error) {
@@ -179,8 +132,8 @@ func ephemeralUDFRoot(cfg Config) string {
 
 // resolveUserDataFolder allocates or resolves the isolated WebView2 User Data
 // Folder for cfg. Persistent profiles use a deterministic directory keyed by
-// (StoreID, policyFingerprint); ephemeral profiles always create a brand-new
-// temporary directory named mako-wv2-ephemeral-<pid>-<rand>.
+// (StoreDirName(StoreID), policyFingerprint); ephemeral profiles always create
+// a brand-new temporary directory named ggui-wv2-ephemeral-<pid>-<rand>.
 func resolveUserDataFolder(cfg Config) (dir string, err error) {
 	if cfg.Ephemeral {
 		return createEphemeralUDF(ephemeralUDFRoot(cfg), os.Getpid())
@@ -193,15 +146,15 @@ func resolveUserDataFolder(cfg Config) (dir string, err error) {
 		}
 	}
 	fp := udfPolicyFingerprint(cfg)
-	prefix := sanitizeUDFPrefix(cfg.StoreID)
-	dir = filepath.Join(base, "profiles", prefix+"-"+fp)
+	storeDir := StoreDirName(cfg.StoreID)
+	dir = filepath.Join(base, "profiles", storeDir+"-"+fp)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	return dir, nil
 }
 
-// createEphemeralUDF creates a unique mako-wv2-ephemeral-<pid>-<rand> directory
+// createEphemeralUDF creates a unique ggui-wv2-ephemeral-<pid>-<rand> directory
 // inside root with 0700 permissions.
 func createEphemeralUDF(root string, pid int) (string, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
@@ -226,14 +179,20 @@ func createEphemeralUDF(root string, pid int) (string, error) {
 	return "", errors.New("webview: failed to allocate unique ephemeral UDF")
 }
 
-// parseEphemeralUDFName parses "mako-wv2-ephemeral-<pid>-<randHex>".
-// Only strictly matching names return ok == true so crash sweep never touches
-// unrelated directories.
+// parseEphemeralUDFName parses "ggui-wv2-ephemeral-<pid>-<randHex>" (and the
+// legacy "mako-wv2-ephemeral-<pid>-<randHex>" prefix so stale leftovers from
+// older builds are still cleaned up). Only strictly matching names return
+// ok == true so crash sweep never touches unrelated directories.
 func parseEphemeralUDFName(name string) (pid int, ok bool) {
-	if !strings.HasPrefix(name, ephemeralUDFPrefix) {
+	var rest string
+	switch {
+	case strings.HasPrefix(name, ephemeralUDFPrefix):
+		rest = name[len(ephemeralUDFPrefix):]
+	case strings.HasPrefix(name, legacyEphemeralUDFPrefix):
+		rest = name[len(legacyEphemeralUDFPrefix):]
+	default:
 		return 0, false
 	}
-	rest := name[len(ephemeralUDFPrefix):]
 	dash := strings.IndexByte(rest, '-')
 	if dash <= 0 || dash >= len(rest)-1 {
 		return 0, false
@@ -261,9 +220,11 @@ func parseEphemeralUDFName(name string) (pid int, ok bool) {
 	return p, true
 }
 
-// sweepStaleEphemeralUDFs removes leftover mako-wv2-ephemeral-<pid>-<rand>
-// directories inside root whose owning PID is no longer alive. Directories
-// belonging to selfPID or any live process (or symlinks) are never touched.
+// sweepStaleEphemeralUDFs removes leftover ggui-wv2-ephemeral-<pid>-<rand> (and
+// legacy mako-wv2-ephemeral-<pid>-<rand>) directories inside root whose owning
+// PID is no longer alive. Directories belonging to selfPID or any live process,
+// as well as symlinks and Windows NTFS junctions (ent.Type() != os.ModeDir),
+// are never touched.
 func sweepStaleEphemeralUDFs(root string, selfPID int, alive func(pid int) bool) ([]string, error) {
 	if root == "" {
 		return nil, nil
@@ -280,8 +241,9 @@ func sweepStaleEphemeralUDFs(root string, selfPID int, alive func(pid int) bool)
 	}
 	var removed []string
 	for _, ent := range entries {
-		// Never follow symlinks and only touch directories matching the exact pattern.
-		if ent.Type()&os.ModeSymlink != 0 || !ent.IsDir() {
+		// Require a plain directory (excludes symlinks, Windows NTFS junctions /
+		// reparse points, and regular files).
+		if ent.Type() != os.ModeDir {
 			continue
 		}
 		pid, ok := parseEphemeralUDFName(ent.Name())

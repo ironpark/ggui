@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // PE COFF machine identifiers and flags from winnt.h used to verify
@@ -55,7 +56,24 @@ var (
 	loaderCfgMu        sync.RWMutex
 	loaderSearchDirs   []string
 	loaderPinnedSHA256 = map[string][]string{}
+	loaderConfigGen    atomic.Uint64
 )
+
+// shouldVerifyAuthenticode reports whether Windows Authenticode + Microsoft
+// signer verification must run for a candidate WebView2Loader.dll.
+// GGUI_WEBVIEW2_LOADER selects a candidate path ONLY and NEVER bypasses trust
+// verification; only an explicit matching SHA-256 pin satisfies trust without
+// Authenticode.
+func shouldVerifyAuthenticode(pinned []string) bool {
+	return len(pinned) == 0
+}
+
+// isTrustedMicrosoftSigner reports whether the leaf Authenticode signer's
+// subject display name or organization identifies Microsoft Corporation.
+func isTrustedMicrosoftSigner(subject string) bool {
+	s := strings.TrimSpace(subject)
+	return strings.EqualFold(s, "Microsoft Corporation")
+}
 
 // SetWebView2LoaderSearchDirs configures additional protected absolute
 // directories (such as an extracted SDK cache directory) to search for
@@ -74,6 +92,7 @@ func SetWebView2LoaderSearchDirs(dirs []string) {
 	loaderCfgMu.Lock()
 	loaderSearchDirs = clean
 	loaderCfgMu.Unlock()
+	loaderConfigGen.Add(1)
 }
 
 // PinWebView2LoaderSHA256 configures the accepted lowercase SHA-256 hex digests
@@ -100,6 +119,7 @@ func PinWebView2LoaderSHA256(arch string, hexDigests ...string) error {
 		loaderPinnedSHA256[arch] = norm
 	}
 	loaderCfgMu.Unlock()
+	loaderConfigGen.Add(1)
 	return nil
 }
 

@@ -5,6 +5,7 @@ package wdfx
 import (
 	"fmt"
 	"image"
+	"sync"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/host"
@@ -136,6 +137,7 @@ type surface struct {
 	supportsUnderlay bool
 	setOpaque        func(bool)
 	syncNextPresent  func(func()) bool
+	dcompMu          sync.Mutex
 	dcompHWND        uintptr
 	dcompHost        webview.DCompHost
 }

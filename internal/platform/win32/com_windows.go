@@ -36,6 +36,8 @@ const (
 
 var (
 	Combase                    = windows.NewLazySystemDLL("combase.dll")
+	ProcOleInitialize          = Ole32.NewProc("OleInitialize")
+	ProcOleUninitialize        = Ole32.NewProc("OleUninitialize")
 	ProcCoInitializeEx         = Ole32.NewProc("CoInitializeEx")
 	ProcCoUninitialize         = Ole32.NewProc("CoUninitialize")
 	ProcCoCreateInstance       = Ole32.NewProc("CoCreateInstance")
@@ -70,12 +72,30 @@ func ComMethod(obj uintptr, index int) uintptr {
 }
 
 // ComCall invokes vtable slot index on COM object obj with args.
+//
+//go:uintptrescapes
 func ComCall(obj uintptr, index int, args ...uintptr) uintptr {
 	fn := ComMethod(obj, index)
-	all := make([]uintptr, 0, len(args)+1)
-	all = append(all, obj)
-	all = append(all, args...)
+	var stack [16]uintptr
+	if len(args)+1 <= len(stack) {
+		stack[0] = obj
+		copy(stack[1:], args)
+		r, _, _ := syscall.SyscallN(fn, stack[:len(args)+1]...)
+		return r
+	}
+	all := make([]uintptr, len(args)+1)
+	all[0] = obj
+	copy(all[1:], args)
 	r, _, _ := syscall.SyscallN(fn, all...)
+	return r
+}
+
+// StdCall invokes a stdcall/Windows-ABI function pointer fn with args while
+// keeping Go pointer operands converted to uintptr alive across the call.
+//
+//go:uintptrescapes
+func StdCall(fn uintptr, args ...uintptr) uintptr {
+	r, _, _ := syscall.SyscallN(fn, args...)
 	return r
 }
 

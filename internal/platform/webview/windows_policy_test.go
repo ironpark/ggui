@@ -101,7 +101,7 @@ func FuzzExactProxyURIMatch(f *testing.F) {
 func TestProxyAuthGuardBoundedRetriesAndNoOriginLeak(t *testing.T) {
 	g := newProxyAuthGuard(Config{
 		ProxyURL:  "http://127.0.0.1:19001",
-		ProxyUser: "mako-proxy-user",
+		ProxyUser: "proxy-user",
 		ProxyPass: "secret-token-xyz",
 	})
 
@@ -122,7 +122,7 @@ func TestProxyAuthGuardBoundedRetriesAndNoOriginLeak(t *testing.T) {
 	// Exact proxy URI gets credentials up to maxProxyAuthAttempts, then cancels.
 	for i := 1; i <= maxProxyAuthAttempts; i++ {
 		dec := g.evaluate("http://127.0.0.1:19001/")
-		if !dec.Respond || dec.Cancel || dec.User != "mako-proxy-user" || dec.Pass != "secret-token-xyz" {
+		if !dec.Respond || dec.Cancel || dec.User != "proxy-user" || dec.Pass != "secret-token-xyz" {
 			t.Fatalf("attempt %d: got %+v, want credentials", i, dec)
 		}
 	}
@@ -145,108 +145,68 @@ func TestProxyAuthGuardBoundedRetriesAndNoOriginLeak(t *testing.T) {
 	}
 }
 
-func TestDirectLoopbackBlocking(t *testing.T) {
-	blocked := []string{
-		"http://localhost",
-		"http://localhost:3000/app",
-		"HTTP://LOCALHOST:3000/",
-		"http://localhost.:3000/",
-		"http://127.0.0.1:3000/",
-		"http://127.0.0.2:8080/",
-		"http://127.1:3000/",
-		"http://127.0.1:3000/",
-		"http://0177.0.0.1:3000/",
-		"http://0x7f000001:3000/",
-		"http://0x7f.0.0.1:3000/",
-		"http://2130706433:3000/",
-		"http://0.0.0.0:3000/",
-		"http://0:3000/",
-		"http://[::1]:3000/",
-		"http://[0:0:0:0:0:0:0:1]:3000/",
-		"http://[::]:3000/",
-		"http://[::ffff:127.0.0.1]:3000/",
-		"http://[::ffff:7f00:1]:3000/",
-		"ws://127.0.0.1:5173/hmr",
-		"wss://localhost:8443/ws",
-	}
-	for _, raw := range blocked {
-		if !isDirectLoopbackURL(raw) {
-			t.Errorf("isDirectLoopbackURL(%q) = false, want true", raw)
-		}
-	}
-
-	allowed := []string{
-		"http://n-nodea.localhost:3000/",
-		"https://n-prod-1.localhost:8443/dashboard",
-		"ws://n-nodea.localhost:3000/hmr",
-		"https://example.com/",
-		"http://192.168.1.50:3000/",
-		"http://128.0.0.1:3000/",
-		"about:blank",
-	}
-	for _, raw := range allowed {
-		if isDirectLoopbackURL(raw) {
-			t.Errorf("isDirectLoopbackURL(%q) = true, want false", raw)
-		}
-	}
-}
-
-func FuzzIsDirectLoopbackURL(f *testing.F) {
-	for _, s := range []string{
-		"http://localhost:3000",
-		"http://127.1:3000",
-		"http://0177.0.0.1:3000",
-		"http://2130706433:3000",
-		"http://[::ffff:127.0.0.1]:3000",
-		"http://n-nodea.localhost:3000",
-		"https://example.com",
-		"file:///etc/hosts",
-	} {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, raw string) {
-		_ = isDirectLoopbackURL(raw)
-	})
-}
-
 func TestNavigationAndResourcePolicy(t *testing.T) {
 	artifactHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	cfgDefault := Config{
+	// Without a proxy, *.localhost resolves directly to loopback and MUST be blocked.
+	cfgNoProxy := Config{
 		BlockDirectLoopback: true,
-		CustomSchemes:       map[string]http.Handler{"mako-artifact": artifactHandler},
+		CustomSchemes:       map[string]http.Handler{"app-artifact": artifactHandler},
 	}
 
-	if evaluateWebViewNavigation(cfgDefault, "file:///C:/Windows/win.ini", true, false) {
+	if evaluateWebViewNavigation(cfgNoProxy, "file:///C:/Windows/win.ini", true, false) {
 		t.Error("file:// allowed when AllowFileURLs=false")
 	}
-	if evaluateWebViewNavigation(cfgDefault, "http://127.0.0.1:3000/", true, false) {
+	if evaluateWebViewNavigation(cfgNoProxy, "http://127.0.0.1:3000/", true, false) {
 		t.Error("direct loopback allowed when BlockDirectLoopback=true")
 	}
-	if !evaluateWebViewNavigation(cfgDefault, "http://n-nodea.localhost:3000/", true, false) {
-		t.Error("synthetic node authority blocked")
+	if evaluateWebViewNavigation(cfgNoProxy, "http://evil.localhost:3000/", true, false) {
+		t.Error("*.localhost allowed when BlockDirectLoopback=true and ProxyURL is empty")
 	}
-	if !evaluateWebViewNavigation(cfgDefault, "mako-artifact://bundle/index.html", true, false) {
+	if block, _ := evaluateWebViewResource(cfgNoProxy, "ws://evil.localhost:3000/ws"); !block {
+		t.Error("*.localhost WebSocket subresource allowed without proxy")
+	}
+	if !evaluateWebViewNavigation(cfgNoProxy, "app-artifact://bundle/index.html", true, false) {
 		t.Error("registered custom scheme blocked")
 	}
-	if evaluateWebViewNavigation(cfgDefault, "ms-msdt:/id", true, false) {
+	if evaluateWebViewNavigation(cfgNoProxy, "ms-msdt:/id", true, false) {
 		t.Error("unknown external scheme allowed without CheckNavigate approval")
 	}
-	if !evaluateWebViewNavigation(cfgDefault, "about:blank", true, false) {
+	if !evaluateWebViewNavigation(cfgNoProxy, "about:blank", true, false) {
 		t.Error("about:blank blocked")
 	}
 
+	// With a configured proxy, synthetic *.localhost authorities are allowed through the proxy,
+	// while literal loopback (localhost, 127.0.0.1, ::1, octal/hex) remains blocked.
+	cfgProxied := Config{
+		BlockDirectLoopback: true,
+		ProxyURL:            "http://127.0.0.1:18080",
+		CustomSchemes:       map[string]http.Handler{"app-artifact": artifactHandler},
+	}
+	if !evaluateWebViewNavigation(cfgProxied, "http://n-nodea.localhost:3000/", true, false) {
+		t.Error("synthetic *.localhost authority blocked when proxied")
+	}
+	if block, _ := evaluateWebViewResource(cfgProxied, "ws://n-nodea.localhost:3000/hmr"); block {
+		t.Error("synthetic *.localhost WebSocket blocked when proxied")
+	}
+	if evaluateWebViewNavigation(cfgProxied, "http://localhost:3000/", true, false) {
+		t.Error("literal localhost allowed when proxied")
+	}
+	if evaluateWebViewNavigation(cfgProxied, "http://0177.0.0.1:3000/", true, false) {
+		t.Error("octal loopback allowed when proxied")
+	}
+
 	// Custom scheme handler resolved in resource evaluation; loopback/file blocked.
-	block, h := evaluateWebViewResource(cfgDefault, "mako-artifact://bundle/app.js")
+	block, h := evaluateWebViewResource(cfgNoProxy, "app-artifact://bundle/app.js")
 	if block || h == nil {
 		t.Fatalf("custom scheme resource: block=%v handler=%v, want false, non-nil", block, h)
 	}
-	if block, _ := evaluateWebViewResource(cfgDefault, "http://0177.0.0.1:3000/api"); !block {
+	if block, _ := evaluateWebViewResource(cfgNoProxy, "http://0177.0.0.1:3000/api"); !block {
 		t.Error("octal loopback subresource was not blocked")
 	}
-	if block, _ := evaluateWebViewResource(cfgDefault, "file:///C:/secret.txt"); !block {
+	if block, _ := evaluateWebViewResource(cfgNoProxy, "file:///C:/secret.txt"); !block {
 		t.Error("file:// subresource was not blocked")
 	}
 
@@ -264,6 +224,9 @@ func TestNavigationAndResourcePolicy(t *testing.T) {
 	}
 	if evaluateWebViewNavigation(cfgRestricted, "http://[::1]:8080/", true, false) {
 		t.Error("Restricted mode allowed literal IPv6 loopback")
+	}
+	if evaluateWebViewNavigation(cfgRestricted, "http://sub.localhost:8080/", true, false) {
+		t.Error("Restricted mode without proxy allowed *.localhost")
 	}
 	if got := evaluateWebViewPermission(cfgRestricted); got != wv2PermissionDeny {
 		t.Errorf("Restricted permission state = %d, want Deny (%d)", got, wv2PermissionDeny)
@@ -288,5 +251,49 @@ func TestNavigationAndResourcePolicy(t *testing.T) {
 	}
 	if !seenReq.IsExternalScheme || !seenReq.IsMainFrame {
 		t.Errorf("unexpected NavigationRequest: %+v", seenReq)
+	}
+}
+
+func TestWebResourceFilterNarrowingAndHeaderSanitization(t *testing.T) {
+	// Only custom schemes active (AllowFileURLs=true, no loopback block, not restricted) -> narrow patterns!
+	narrow := webResourceFilterPatterns(Config{
+		AllowFileURLs: true,
+		CustomSchemes: map[string]http.Handler{
+			"Z-App": http.NotFoundHandler(),
+			"a-doc": http.NotFoundHandler(),
+		},
+	})
+	if len(narrow) != 2 || narrow[0] != "a-doc:*" || narrow[1] != "z-app:*" {
+		t.Fatalf("narrow patterns = %v, want [a-doc:* z-app:*]", narrow)
+	}
+
+	// No restrictions and no custom schemes -> empty filter slice.
+	if none := webResourceFilterPatterns(Config{AllowFileURLs: true}); len(none) != 0 {
+		t.Fatalf("none patterns = %v, want empty", none)
+	}
+
+	// Loopback/Restricted/!AllowFileURLs -> wildcard "*".
+	if wild := webResourceFilterPatterns(Config{BlockDirectLoopback: true}); len(wild) != 1 || wild[0] != "*" {
+		t.Fatalf("wildcard patterns = %v, want [*]", wild)
+	}
+
+	// CR/LF header injection sanitization.
+	h := http.Header{
+		"Content-Type": []string{"text/html\r\nX-Injected: evil"},
+		"X-Clean":      []string{"ok\x00value"},
+		"Bad:Key":      []string{"ignored"},
+	}
+	got := formatWebResourceHeaders(h)
+	if strings.Contains(got, "X-Injected:") && strings.Contains(got, "\r\nX-Injected:") {
+		t.Fatalf("CR/LF injection survived in headers: %q", got)
+	}
+	if strings.Contains(got, "Bad:Key") {
+		t.Fatalf("invalid header key survived: %q", got)
+	}
+	if !strings.Contains(got, "Content-Type: text/htmlX-Injected: evil\r\n") {
+		t.Fatalf("unexpected sanitized Content-Type: %q", got)
+	}
+	if !strings.Contains(got, "X-Clean: okvalue\r\n") {
+		t.Fatalf("unexpected sanitized X-Clean: %q", got)
 	}
 }
