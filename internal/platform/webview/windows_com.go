@@ -5,6 +5,8 @@ package webview
 import (
 	"bytes"
 	"fmt"
+	"image"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -27,6 +29,7 @@ var (
 	iidWV2CompositionController2              = win32.MustGUID("{0b6a3d24-49cb-4806-ba20-b5e0734a7b26}")
 	iidWV2Controller                          = win32.MustGUID("{4d00c0d1-9434-4eb6-8078-8697a560334f}")
 	iidWV2Core10                              = win32.MustGUID("{b1690564-6f5a-4983-8e48-31d1143fecdb}")
+	iidWV2Core22                              = win32.MustGUID("{db75dfc7-a857-4632-a398-6969dde26c0a}")
 	iidWV2Settings2                           = win32.MustGUID("{ee9a0f68-f46c-4e32-ac23-ef8cac224d2a}")
 	iidWV2NavigationStartingHandler           = win32.MustGUID("{9adbe429-f36d-432b-9ddc-f8881fbd76e3}")
 	iidWV2NavigationCompletedHandler          = win32.MustGUID("{d33a35bf-1c49-4f98-93ab-006e0533fe1c}")
@@ -42,6 +45,7 @@ var (
 	iidWV2BrowserProcessExitedHandler         = win32.MustGUID("{fa504257-a216-4911-a860-fe8825712861}")
 	iidWV2CursorChangedHandler                = win32.MustGUID("{9da43ccc-26e1-4dad-b56c-d8961c94c571}")
 	iidWV2FocusChangedHandler                 = win32.MustGUID("{05ea24bd-6452-4926-9014-4b82b498135d}")
+	iidWV2AcceleratorKeyPressedHandler        = win32.MustGUID("{b29c7e28-fa79-41a8-8e44-65811c76dcb2}")
 	iidWV2ExecuteScriptCompletedHandler       = win32.MustGUID("{49511172-cc67-4bca-9923-137112f4c4cc}")
 	iidWV2CapturePreviewCompletedHandler      = win32.MustGUID("{697e05e9-3d8f-45fa-96f4-8ffe1ededaf5}")
 	iidWV2AddScriptOnDocumentCreatedCompleted = win32.MustGUID("{b99369f3-9b11-47b5-bc6f-8e7895fcea17}")
@@ -68,49 +72,67 @@ const (
 	vtblCompSendPointerInput       = 6
 	vtblCompGetSystemCursorId      = 8
 	vtblCompAddCursorChanged       = 9
+	vtblCompRemoveCursorChanged    = 10
 	vtblComp2GetAutomationProvider = 11
 
 	// ICoreWebView2Controller
-	vtblControllerPutIsVisible      = 4
-	vtblControllerPutBounds         = 6
-	vtblControllerPutZoomFactor     = 8
-	vtblControllerMoveFocus         = 12
-	vtblControllerAddGotFocus       = 15
-	vtblControllerAddLostFocus      = 17
-	vtblControllerPutParentWindow   = 22
-	vtblControllerNotifyParentMoved = 23
-	vtblControllerClose             = 24
-	vtblControllerGetCoreWebView2   = 25
+	vtblControllerPutIsVisible                = 4
+	vtblControllerPutBounds                   = 6
+	vtblControllerPutZoomFactor               = 8
+	vtblControllerMoveFocus                   = 12
+	vtblControllerAddGotFocus                 = 15
+	vtblControllerRemoveGotFocus              = 16
+	vtblControllerAddLostFocus                = 17
+	vtblControllerRemoveLostFocus             = 18
+	vtblControllerAddAcceleratorKeyPressed    = 19
+	vtblControllerRemoveAcceleratorKeyPressed = 20
+	vtblControllerPutParentWindow             = 22
+	vtblControllerNotifyParentMoved           = 23
+	vtblControllerClose                       = 24
+	vtblControllerGetCoreWebView2             = 25
 
-	// ICoreWebView2 / ICoreWebView2_10
-	vtblWV2GetSettings                        = 3
-	vtblWV2GetSource                          = 4
-	vtblWV2Navigate                           = 5
-	vtblWV2NavigateToString                   = 6
-	vtblWV2AddNavigationStarting              = 7
-	vtblWV2AddSourceChanged                   = 11
-	vtblWV2AddHistoryChanged                  = 13
-	vtblWV2AddNavigationCompleted             = 15
-	vtblWV2AddFrameNavigationStarting         = 17
-	vtblWV2AddPermissionRequested             = 23
-	vtblWV2AddProcessFailed                   = 25
-	vtblWV2AddScriptOnDocumentCreated         = 27
-	vtblWV2ExecuteScript                      = 29
-	vtblWV2CapturePreview                     = 30
-	vtblWV2Reload                             = 31
-	vtblWV2GetCanGoBack                       = 38
-	vtblWV2GetCanGoForward                    = 39
-	vtblWV2GoBack                             = 40
-	vtblWV2GoForward                          = 41
-	vtblWV2Stop                               = 43
-	vtblWV2AddNewWindowRequested              = 44
-	vtblWV2AddDocumentTitleChanged            = 46
-	vtblWV2GetDocumentTitle                   = 48
-	vtblWV2OpenDevToolsWindow                 = 51
-	vtblWV2AddWebResourceRequested            = 55
-	vtblWV2AddWebResourceRequestedFilter      = 57
-	vtblWV2AddWindowCloseRequested            = 59
-	vtblWV2_10AddBasicAuthenticationRequested = 97
+	// ICoreWebView2 / ICoreWebView2_10 / ICoreWebView2_22
+	vtblWV2GetSettings                                            = 3
+	vtblWV2GetSource                                              = 4
+	vtblWV2Navigate                                               = 5
+	vtblWV2NavigateToString                                       = 6
+	vtblWV2AddNavigationStarting                                  = 7
+	vtblWV2RemoveNavigationStarting                               = 8
+	vtblWV2AddSourceChanged                                       = 11
+	vtblWV2RemoveSourceChanged                                    = 12
+	vtblWV2AddHistoryChanged                                      = 13
+	vtblWV2RemoveHistoryChanged                                   = 14
+	vtblWV2AddNavigationCompleted                                 = 15
+	vtblWV2RemoveNavigationCompleted                              = 16
+	vtblWV2AddFrameNavigationStarting                             = 17
+	vtblWV2RemoveFrameNavigationStarting                          = 18
+	vtblWV2AddPermissionRequested                                 = 23
+	vtblWV2RemovePermissionRequested                              = 24
+	vtblWV2AddProcessFailed                                       = 25
+	vtblWV2RemoveProcessFailed                                    = 26
+	vtblWV2AddScriptOnDocumentCreated                             = 27
+	vtblWV2ExecuteScript                                          = 29
+	vtblWV2CapturePreview                                         = 30
+	vtblWV2Reload                                                 = 31
+	vtblWV2GetCanGoBack                                           = 38
+	vtblWV2GetCanGoForward                                        = 39
+	vtblWV2GoBack                                                 = 40
+	vtblWV2GoForward                                              = 41
+	vtblWV2Stop                                                   = 43
+	vtblWV2AddNewWindowRequested                                  = 44
+	vtblWV2RemoveNewWindowRequested                               = 45
+	vtblWV2AddDocumentTitleChanged                                = 46
+	vtblWV2RemoveDocumentTitleChanged                             = 47
+	vtblWV2GetDocumentTitle                                       = 48
+	vtblWV2OpenDevToolsWindow                                     = 51
+	vtblWV2AddWebResourceRequested                                = 55
+	vtblWV2RemoveWebResourceRequested                             = 56
+	vtblWV2AddWebResourceRequestedFilter                          = 57
+	vtblWV2AddWindowCloseRequested                                = 59
+	vtblWV2RemoveWindowCloseRequested                             = 60
+	vtblWV2_10AddBasicAuthenticationRequested                     = 97
+	vtblWV2_10RemoveBasicAuthenticationRequested                  = 98
+	vtblWV2_22AddWebResourceRequestedFilterWithRequestSourceKinds = 123
 
 	// ICoreWebView2Settings / Settings2
 	vtblSettingsPutIsStatusBarEnabled            = 10
@@ -122,34 +144,50 @@ const (
 	// ICoreWebView2Deferral
 	vtblDeferralComplete = 3
 
-	// EventArgs interfaces
-	vtblNavStartGetUri                = 3
-	vtblNavStartPutCancel             = 8
-	vtblNavCompletedGetIsSuccess      = 3
-	vtblNavCompletedGetWebErrorStatus = 4
-	vtblNewWinGetUri                  = 3
-	vtblNewWinPutNewWindow            = 4
-	vtblNewWinPutHandled              = 6
-	vtblNewWinGetDeferral             = 9
-	vtblWebResArgsGetRequest          = 3
-	vtblWebResArgsPutResponse         = 5
-	vtblWebResReqGetUri               = 3
-	vtblWebResReqGetMethod            = 5
-	vtblBasicAuthArgsGetUri           = 3
-	vtblBasicAuthArgsGetResponse      = 5
-	vtblBasicAuthArgsPutCancel        = 7
-	vtblBasicAuthRespPutUserName      = 4
-	vtblBasicAuthRespPutPassword      = 6
-	vtblPermArgsPutState              = 7
-	vtblProcessFailedGetKind          = 3
+	// EventArgs & HTTP interfaces
+	vtblNavStartGetUri                 = 3
+	vtblNavStartPutCancel              = 8
+	vtblNavCompletedGetIsSuccess       = 3
+	vtblNavCompletedGetWebErrorStatus  = 4
+	vtblNewWinGetUri                   = 3
+	vtblNewWinPutNewWindow             = 4
+	vtblNewWinPutHandled               = 6
+	vtblNewWinGetDeferral              = 9
+	vtblWebResArgsGetRequest           = 3
+	vtblWebResArgsPutResponse          = 5
+	vtblWebResArgsGetDeferral          = 6
+	vtblWebResReqGetUri                = 3
+	vtblWebResReqGetMethod             = 5
+	vtblWebResReqGetContent            = 7
+	vtblWebResReqGetHeaders            = 9
+	vtblHttpReqHeadersGetIterator      = 8
+	vtblHttpHdrIterGetCurrentHeader    = 3
+	vtblHttpHdrIterGetHasCurrentHeader = 4
+	vtblHttpHdrIterMoveNext            = 5
+	vtblBasicAuthArgsGetUri            = 3
+	vtblBasicAuthArgsGetResponse       = 5
+	vtblBasicAuthArgsPutCancel         = 7
+	vtblBasicAuthRespPutUserName       = 4
+	vtblBasicAuthRespPutPassword       = 6
+	vtblPermArgsPutState               = 7
+	vtblProcessFailedGetKind           = 3
+	vtblAccelGetKeyEventKind           = 3
+	vtblAccelGetVirtualKey             = 4
+	vtblAccelGetKeyEventLParam         = 5
+	vtblAccelGetPhysicalKeyStatus      = 6
+	vtblAccelPutHandled                = 8
 
 	// ICoreWebView2PointerInfo
-	vtblPointerInfoPutPointerKind      = 4
-	vtblPointerInfoPutPointerId        = 6
-	vtblPointerInfoPutFrameId          = 8
-	vtblPointerInfoPutPointerFlags     = 10
-	vtblPointerInfoPutPixelLocation    = 16
-	vtblPointerInfoPutButtonChangeKind = 34
+	vtblPointerInfoPutPointerKind       = 4
+	vtblPointerInfoPutPointerId         = 6
+	vtblPointerInfoPutFrameId           = 8
+	vtblPointerInfoPutPointerFlags      = 10
+	vtblPointerInfoPutPointerDeviceRect = 12
+	vtblPointerInfoPutDisplayRect       = 14
+	vtblPointerInfoPutPixelLocation     = 16
+	vtblPointerInfoPutHimetricLocation  = 18
+	vtblPointerInfoPutTime              = 24
+	vtblPointerInfoPutButtonChangeKind  = 34
 
 	// IStream
 	vtblStreamRead = 3
@@ -158,26 +196,15 @@ const (
 
 // WebView2 enum constants from WebView2.h.
 const (
-	wv2MoveFocusProgrammatic uint32 = 0
-	wv2WebResourceContextAll uint32 = 0
-	wv2CaptureFormatPNG      uint32 = 0
-
-	// COREWEBVIEW2_MOUSE_EVENT_KIND
-	WV2MouseEventMove            uint32 = 512
-	WV2MouseEventLeftDown        uint32 = 513
-	WV2MouseEventLeftUp          uint32 = 514
-	WV2MouseEventLeftDoubleClick uint32 = 515
-	WV2MouseEventRightDown       uint32 = 516
-	WV2MouseEventRightUp         uint32 = 517
-	WV2MouseEventMiddleDown      uint32 = 519
-	WV2MouseEventMiddleUp        uint32 = 520
-	WV2MouseEventWheel           uint32 = 522
-	WV2MouseEventHorizontalWheel uint32 = 526
-	WV2MouseEventLeave           uint32 = 675
+	wv2MoveFocusProgrammatic            uint32 = 0
+	wv2WebResourceContextAll            uint32 = 0
+	wv2WebResourceRequestSourceKindsAll uint32 = 0xFFFFFFFF
+	wv2CaptureFormatPNG                 uint32 = 0
 
 	// COM HRESULTs
-	comEInvalidArg uintptr = 0x80070057
-	comEPointer    uintptr = 0x80004003
+	comEInvalidArg  uintptr = 0x80070057
+	comEOutOfMemory uintptr = 0x8007000E
+	comEPointer     uintptr = 0x80004003
 )
 
 type win32Rect struct {
@@ -188,24 +215,49 @@ type win32Point struct {
 	X, Y int32
 }
 
+// wv2PhysicalKeyStatus mirrors COREWEBVIEW2_PHYSICAL_KEY_STATUS in WebView2.h.
+type wv2PhysicalKeyStatus struct {
+	RepeatCount   uint32
+	ScanCode      uint32
+	IsExtendedKey int32
+	IsMenuKeyDown int32
+	WasKeyDown    int32
+	IsKeyReleased int32
+}
+
 // WebView2PointerInfo carries touch/pen pointer fields for ForwardPointer.
 type WebView2PointerInfo struct {
-	EventKind        uint32
-	PointerKind      uint32
-	PointerID        uint32
-	FrameID          uint32
-	PointerFlags     uint32
-	PixelX           int32
-	PixelY           int32
-	ButtonChangeKind int32
+	EventKind         uint32
+	PointerKind       uint32
+	PointerID         uint32
+	FrameID           uint32
+	PointerFlags      uint32
+	PointerDeviceRect image.Rectangle
+	DisplayRect       image.Rectangle
+	PixelX            int32
+	PixelY            int32
+	HimetricX         int32
+	HimetricY         int32
+	Time              uint32
+	ButtonChangeKind  int32
 }
 
 var (
-	dllShlwapi            = windows.NewLazySystemDLL("shlwapi.dll")
-	procSHCreateMemStream = dllShlwapi.NewProc("SHCreateMemStream")
-	procCoTaskMemAlloc    = win32.Ole32.NewProc("CoTaskMemAlloc")
-	procClientToScreen    = win32.User32.NewProc("ClientToScreen")
+	dllShlwapi             = windows.NewLazySystemDLL("shlwapi.dll")
+	procSHCreateMemStream  = dllShlwapi.NewProc("SHCreateMemStream")
+	procCoTaskMemAlloc     = win32.Ole32.NewProc("CoTaskMemAlloc")
+	procClientToScreen     = win32.User32.NewProc("ClientToScreen")
+	procGetFocus           = win32.User32.NewProc("GetFocus")
+	procSetFocus           = win32.User32.NewProc("SetFocus")
+	procIsChild            = win32.User32.NewProc("IsChild")
+	procGetKeyState        = win32.User32.NewProc("GetKeyState")
+	procGetCurrentThreadId = win32.Kernel32.NewProc("GetCurrentThreadId")
 )
+
+func currentWin32ThreadID() uint32 {
+	tid, _, _ := procGetCurrentThreadId.Call()
+	return uint32(tid)
+}
 
 func wv2GlobalAlloc(size uintptr) uintptr {
 	// GMEM_FIXED | GMEM_ZEROINIT
@@ -245,16 +297,17 @@ func createMemStream(data []byte) uintptr {
 		return s
 	}
 	s, _, _ := procSHCreateMemStream.Call(uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)))
+	runtime.KeepAlive(data)
 	return s
 }
 
-func readAllFromIStream(stream uintptr) ([]byte, error) {
+func readAllFromIStream(stream uintptr, maxBytes int) ([]byte, error) {
 	if stream == 0 {
 		return nil, fmt.Errorf("webview: nil IStream")
 	}
-	// Seek to beginning (STREAM_SEEK_SET = 0).
+	// Seek to beginning (STREAM_SEEK_SET = 0) via arch-specific 64-bit LARGE_INTEGER shim.
 	var pos uint64
-	if hr := win32.ComCall(stream, vtblStreamSeek, 0, 0, uintptr(unsafe.Pointer(&pos))); win32.HResultFailed(hr) {
+	if hr := comCallStreamSeek(stream, 0, 0, &pos); win32.HResultFailed(hr) {
 		return nil, fmt.Errorf("webview: IStream::Seek failed: 0x%08x", uint32(hr))
 	}
 	var out bytes.Buffer
@@ -262,7 +315,11 @@ func readAllFromIStream(stream uintptr) ([]byte, error) {
 	for {
 		var n uint32
 		hr := win32.ComCall(stream, vtblStreamRead, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&n)))
+		runtime.KeepAlive(buf)
 		if n > 0 {
+			if maxBytes > 0 && out.Len()+int(n) > maxBytes {
+				return nil, fmt.Errorf("webview: IStream exceeds limit of %d bytes", maxBytes)
+			}
 			out.Write(buf[:n])
 		}
 		if win32.HResultFailed(hr) {
@@ -311,9 +368,10 @@ type wv2EnvOptionsState struct {
 }
 
 type wv2CustomSchemeState struct {
-	schemeName string
-	secure     bool
-	hasAuth    bool
+	schemeName     string
+	secure         bool
+	hasAuth        bool
+	allowedOrigins []string
 }
 
 var (
@@ -440,9 +498,10 @@ func newWV2CustomSchemeRegistration(name string) uintptr {
 	h.refs = 1
 	h.id = id
 	wv2ObjMap.Store(id, &wv2CustomSchemeState{
-		schemeName: name,
-		secure:     true,
-		hasAuth:    true,
+		schemeName:     name,
+		secure:         true,
+		hasAuth:        true,
+		allowedOrigins: []string{"*"},
 	})
 	return p
 }
@@ -495,9 +554,12 @@ func wv2HandlerRelease(this uintptr) uintptr {
 	}
 	h := win32.Deref[wv2COMHeader](this)
 	n := atomic.AddInt32(&h.refs, -1)
-	if n <= 0 {
+	if n == 0 {
 		wv2ObjMap.Delete(h.id)
 		win32.GlobalFree.Call(this)
+		return 0
+	}
+	if n < 0 {
 		return 0
 	}
 	return uintptr(n)
@@ -593,9 +655,12 @@ func wv2EnvOptsRelease(this uintptr) uintptr {
 		return 0
 	}
 	n := atomic.AddInt32(&o.refs, -1)
-	if n <= 0 {
+	if n == 0 {
 		wv2ObjMap.Delete(o.id)
 		win32.GlobalFree.Call(uintptr(unsafe.Pointer(o)))
+		return 0
+	}
+	if n < 0 {
 		return 0
 	}
 	return uintptr(n)
@@ -610,7 +675,12 @@ func wv2EnvOptsGetAdditionalArgs(this, out uintptr) uintptr {
 		*win32.Deref[uintptr](out) = 0
 		return win32.SOK
 	}
-	*win32.Deref[uintptr](out) = coTaskMemDupUTF16(st.additionalArgs)
+	p := coTaskMemDupUTF16(st.additionalArgs)
+	if p == 0 {
+		*win32.Deref[uintptr](out) = 0
+		return comEOutOfMemory
+	}
+	*win32.Deref[uintptr](out) = p
 	return win32.SOK
 }
 
@@ -635,7 +705,12 @@ func wv2EnvOptsGetLanguage(this, out uintptr) uintptr {
 		*win32.Deref[uintptr](out) = 0
 		return win32.SOK
 	}
-	*win32.Deref[uintptr](out) = coTaskMemDupUTF16(st.language)
+	p := coTaskMemDupUTF16(st.language)
+	if p == 0 {
+		*win32.Deref[uintptr](out) = 0
+		return comEOutOfMemory
+	}
+	*win32.Deref[uintptr](out) = p
 	return win32.SOK
 }
 
@@ -656,7 +731,12 @@ func wv2EnvOptsGetTargetVersion(this, out uintptr) uintptr {
 		*win32.Deref[uintptr](out) = 0
 		return win32.SOK
 	}
-	*win32.Deref[uintptr](out) = coTaskMemDupUTF16(st.targetVersion)
+	p := coTaskMemDupUTF16(st.targetVersion)
+	if p == 0 {
+		*win32.Deref[uintptr](out) = 0
+		return comEOutOfMemory
+	}
+	*win32.Deref[uintptr](out) = p
 	return win32.SOK
 }
 
@@ -702,11 +782,19 @@ func wv2EnvOpts4GetCustomSchemes(this, countOut, regsOut uintptr) uintptr {
 	n := len(st.customSchemes)
 	arr, _, _ := procCoTaskMemAlloc.Call(uintptr(n) * unsafe.Sizeof(uintptr(0)))
 	if arr == 0 {
-		return comEInvalidArg
+		return comEOutOfMemory
 	}
 	slots := unsafe.Slice(win32.Deref[uintptr](arr), n)
 	for i, name := range st.customSchemes {
-		slots[i] = newWV2CustomSchemeRegistration(name)
+		reg := newWV2CustomSchemeRegistration(name)
+		if reg == 0 {
+			for j := 0; j < i; j++ {
+				win32.ComRelease(slots[j])
+			}
+			win32.CoTaskMemFree.Call(arr)
+			return comEOutOfMemory
+		}
+		slots[i] = reg
 	}
 	*win32.Deref[uint32](countOut) = uint32(n)
 	*win32.Deref[uintptr](regsOut) = arr
@@ -755,7 +843,12 @@ func wv2CustomSchemeGetName(this, out uintptr) uintptr {
 		*win32.Deref[uintptr](out) = 0
 		return win32.SOK
 	}
-	*win32.Deref[uintptr](out) = coTaskMemDupUTF16(st.schemeName)
+	p := coTaskMemDupUTF16(st.schemeName)
+	if p == 0 {
+		*win32.Deref[uintptr](out) = 0
+		return comEOutOfMemory
+	}
+	*win32.Deref[uintptr](out) = p
 	return win32.SOK
 }
 
@@ -779,16 +872,55 @@ func wv2CustomSchemePutTreatAsSecure(this, val uintptr) uintptr {
 	return win32.SOK
 }
 
-func wv2CustomSchemeGetAllowedOrigins(_, countOut, originsOut uintptr) uintptr {
+func wv2CustomSchemeGetAllowedOrigins(this, countOut, originsOut uintptr) uintptr {
 	if countOut == 0 || originsOut == 0 {
 		return comEPointer
 	}
 	*win32.Deref[uint32](countOut) = 0
 	*win32.Deref[uintptr](originsOut) = 0
+	st := customSchemeState(this)
+	if st == nil || len(st.allowedOrigins) == 0 {
+		return win32.SOK
+	}
+	n := len(st.allowedOrigins)
+	arr, _, _ := procCoTaskMemAlloc.Call(uintptr(n) * unsafe.Sizeof(uintptr(0)))
+	if arr == 0 {
+		return comEOutOfMemory
+	}
+	slots := unsafe.Slice(win32.Deref[uintptr](arr), n)
+	for i, orig := range st.allowedOrigins {
+		p := coTaskMemDupUTF16(orig)
+		if p == 0 {
+			for j := 0; j < i; j++ {
+				win32.CoTaskMemFree.Call(slots[j])
+			}
+			win32.CoTaskMemFree.Call(arr)
+			return comEOutOfMemory
+		}
+		slots[i] = p
+	}
+	*win32.Deref[uint32](countOut) = uint32(n)
+	*win32.Deref[uintptr](originsOut) = arr
 	return win32.SOK
 }
 
-func wv2CustomSchemeSetAllowedOrigins(_, _, _ uintptr) uintptr {
+func wv2CustomSchemeSetAllowedOrigins(this, count, origins uintptr) uintptr {
+	st := customSchemeState(this)
+	if st == nil {
+		return win32.SOK
+	}
+	if count == 0 || origins == 0 {
+		st.allowedOrigins = nil
+		return win32.SOK
+	}
+	ptrs := unsafe.Slice(win32.Deref[uintptr](origins), int(count))
+	list := make([]string, 0, len(ptrs))
+	for _, p := range ptrs {
+		if p != 0 {
+			list = append(list, windows.UTF16PtrToString((*uint16)(win32.Ptr(p))))
+		}
+	}
+	st.allowedOrigins = list
 	return win32.SOK
 }
 

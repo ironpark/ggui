@@ -438,6 +438,7 @@ var (
 	procSysFreeString         = win32.OleAut32.NewProc("SysFreeString")
 	procSafeArrayCreateVector = win32.OleAut32.NewProc("SafeArrayCreateVector")
 	procSafeArrayPutElement   = win32.OleAut32.NewProc("SafeArrayPutElement")
+	procSafeArrayDestroy      = win32.OleAut32.NewProc("SafeArrayDestroy")
 
 	procUiaReturnRawElementProvider = dllUIA.NewProc("UiaReturnRawElementProvider")
 	procUiaHostProviderFromHwnd     = dllUIA.NewProc("UiaHostProviderFromHwnd")

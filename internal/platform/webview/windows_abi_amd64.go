@@ -3,34 +3,69 @@
 package webview
 
 import (
+	"sync"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
 	"github.com/ironpark/ggui/internal/platform/win32"
 )
 
+var zoomFactorFnCache sync.Map // uintptr -> func(uintptr, float64) uintptr
+
 // On Windows x64, structs larger than 8 bytes (RECT = 16 bytes) are passed by
 // hidden pointer in RDX.
-func comCallPutBounds(controller uintptr, r win32Rect) uintptr {
-	return win32.ComCall(controller, vtblControllerPutBounds, uintptr(unsafe.Pointer(&r)))
+func comCallRectArg(obj uintptr, vtblSlot int, r win32Rect) uintptr {
+	return win32.ComCall(obj, vtblSlot, uintptr(unsafe.Pointer(&r)))
 }
 
 // On Windows x64, 8-byte structs (POINT) are packed into a single 64-bit register.
+func comCallPointArg(obj uintptr, vtblSlot int, pt win32Point) uintptr {
+	packed := uintptr(uint64(uint32(pt.X)) | uint64(uint32(pt.Y))<<32)
+	return win32.ComCall(obj, vtblSlot, packed)
+}
+
+func comCallPutBounds(controller uintptr, r win32Rect) uintptr {
+	return comCallRectArg(controller, vtblControllerPutBounds, r)
+}
+
 func comCallSendMouseInput(comp uintptr, kind, vkeys, mouseData uint32, pt win32Point) uintptr {
 	packed := uintptr(uint64(uint32(pt.X)) | uint64(uint32(pt.Y))<<32)
 	return win32.ComCall(comp, vtblCompSendMouseInput, uintptr(kind), uintptr(vkeys), uintptr(mouseData), packed)
 }
 
 func comCallPointerPutPixelLocation(info uintptr, pt win32Point) uintptr {
-	packed := uintptr(uint64(uint32(pt.X)) | uint64(uint32(pt.Y))<<32)
-	return win32.ComCall(info, vtblPointerInfoPutPixelLocation, packed)
+	return comCallPointArg(info, vtblPointerInfoPutPixelLocation, pt)
+}
+
+func comCallPointerPutHimetricLocation(info uintptr, pt win32Point) uintptr {
+	return comCallPointArg(info, vtblPointerInfoPutHimetricLocation, pt)
+}
+
+func comCallPointerPutDeviceRect(info uintptr, r win32Rect) uintptr {
+	return comCallRectArg(info, vtblPointerInfoPutPointerDeviceRect, r)
+}
+
+func comCallPointerPutDisplayRect(info uintptr, r win32Rect) uintptr {
+	return comCallRectArg(info, vtblPointerInfoPutDisplayRect, r)
 }
 
 // put_ZoomFactor takes a double in XMM1 on Windows x64; purego.RegisterFunc
 // handles the floating-point calling convention natively without cgo.
 func comCallPutZoomFactor(controller uintptr, factor float64) uintptr {
 	fnAddr := win32.ComMethod(controller, vtblControllerPutZoomFactor)
+	if cached, ok := zoomFactorFnCache.Load(fnAddr); ok {
+		return cached.(func(uintptr, float64) uintptr)(controller, factor)
+	}
 	var fn func(uintptr, float64) uintptr
 	purego.RegisterFunc(&fn, fnAddr)
+	zoomFactorFnCache.Store(fnAddr, fn)
 	return fn(controller, factor)
+}
+
+func comCallStreamSeek(stream uintptr, offset int64, origin uint32, newPos *uint64) uintptr {
+	return win32.ComCall(stream, vtblStreamSeek, uintptr(offset), uintptr(origin), uintptr(unsafe.Pointer(newPos)))
+}
+
+func comCallRemoveEventHandler(obj uintptr, vtblSlot int, token int64) uintptr {
+	return win32.ComCall(obj, vtblSlot, uintptr(token))
 }

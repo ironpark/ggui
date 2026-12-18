@@ -26,6 +26,7 @@ func buildSyntheticPE(machine uint16, characteristics uint16, peOffset uint32) [
 func TestValidateLoaderPE(t *testing.T) {
 	amd64DLL := buildSyntheticPE(peMachineAMD64, peCharacteristicDLL, 0x80)
 	arm64DLL := buildSyntheticPE(peMachineARM64, peCharacteristicDLL, 0x80)
+	i386DLL := buildSyntheticPE(peMachineI386, peCharacteristicDLL, 0x80)
 	nonDLL := buildSyntheticPE(peMachineAMD64, 0x0002, 0x80)
 
 	if err := validateLoaderPE(amd64DLL, "amd64"); err != nil {
@@ -33,6 +34,15 @@ func TestValidateLoaderPE(t *testing.T) {
 	}
 	if err := validateLoaderPE(arm64DLL, "arm64"); err != nil {
 		t.Fatalf("arm64 DLL rejected on arm64: %v", err)
+	}
+	if err := validateLoaderPE(i386DLL, "386"); err != nil {
+		t.Fatalf("386 DLL rejected on 386: %v", err)
+	}
+	if err := validateLoaderPE(amd64DLL, "386"); !errors.Is(err, ErrLoaderArchMismatch) {
+		t.Errorf("amd64 DLL on 386: got %v, want ErrLoaderArchMismatch", err)
+	}
+	if err := validateLoaderPE(i386DLL, "amd64"); !errors.Is(err, ErrLoaderArchMismatch) {
+		t.Errorf("386 DLL on amd64: got %v, want ErrLoaderArchMismatch", err)
 	}
 	if err := validateLoaderPE(amd64DLL, "arm64"); !errors.Is(err, ErrLoaderArchMismatch) {
 		t.Errorf("amd64 DLL on arm64: got %v, want ErrLoaderArchMismatch", err)
@@ -188,5 +198,49 @@ func TestSetWebView2LoaderSearchDirs(t *testing.T) {
 	got[0] = "/mutated"
 	if again := configuredLoaderSearchDirs(); len(again) != 1 || again[0] != filepath.Clean(validDir) {
 		t.Fatalf("configuredLoaderSearchDirs() mutated: %v", again)
+	}
+}
+
+func TestLoaderTrustPolicyOverrideNeverSkipsAuthenticode(t *testing.T) {
+	// With no SHA-256 pin configured, Authenticode MUST ALWAYS be verified
+	// regardless of whether GGUI_WEBVIEW2_LOADER is set.
+	if !shouldVerifyAuthenticode(nil) {
+		t.Fatal("shouldVerifyAuthenticode(nil) = false, want true")
+	}
+	if !shouldVerifyAuthenticode([]string{}) {
+		t.Fatal("shouldVerifyAuthenticode(empty) = false, want true")
+	}
+	// Only an explicit SHA-256 pin allows skipping Authenticode (after digest match).
+	if shouldVerifyAuthenticode([]string{OfficialWebView2Loader10290340AMD64SHA256}) {
+		t.Fatal("shouldVerifyAuthenticode(pinned) = true, want false")
+	}
+
+	// Signer verification must accept Microsoft Corporation and reject third parties.
+	if !isTrustedMicrosoftSigner("Microsoft Corporation") {
+		t.Error("rejected exact Microsoft Corporation signer")
+	}
+	if !isTrustedMicrosoftSigner("  microsoft corporation  ") {
+		t.Error("rejected case-folded Microsoft Corporation signer")
+	}
+	for _, bad := range []string{"", "Evil Corp", "Microsoft Corporation Fake", "Contoso Ltd"} {
+		if isTrustedMicrosoftSigner(bad) {
+			t.Errorf("accepted untrusted signer %q", bad)
+		}
+	}
+
+	// Changing search dirs or pins must bump loaderConfigGen to invalidate negative caches.
+	g0 := loaderConfigGen.Load()
+	SetWebView2LoaderSearchDirs([]string{t.TempDir()})
+	t.Cleanup(func() { SetWebView2LoaderSearchDirs(nil) })
+	g1 := loaderConfigGen.Load()
+	if g1 <= g0 {
+		t.Fatalf("SetWebView2LoaderSearchDirs did not bump loaderConfigGen (%d -> %d)", g0, g1)
+	}
+	if err := PinWebView2LoaderSHA256("amd64", OfficialWebView2Loader10290340AMD64SHA256); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = PinWebView2LoaderSHA256("amd64") })
+	if g2 := loaderConfigGen.Load(); g2 <= g1 {
+		t.Fatalf("PinWebView2LoaderSHA256 did not bump loaderConfigGen (%d -> %d)", g1, g2)
 	}
 }

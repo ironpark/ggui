@@ -307,19 +307,49 @@ func winNavigate(this, direction, ppRetVal uintptr) uintptr {
 	if o == nil {
 		return winHandOut(0, 0, ppRetVal)
 	}
-	f := winFrame(b)
-	if f == nil {
-		return winHandOut(0, 0, ppRetVal)
-	}
 	isRoot := o.handle == winRootHandle
-	if !isRoot && !ok {
+	f := winFrame(b)
+	h := winHandle(b)
+	if isRoot {
+		var kids []int
+		if f != nil {
+			kids = winChildren(f, nil)
+		}
+		switch direction {
+		case uiaNavigateFirstChild:
+			if len(kids) > 0 {
+				return winHandOut(winElementAt(b, f, kids[0]), ifFragment, ppRetVal)
+			}
+			if wvFrag := winWebViewRootFragment(h, 0); wvFrag != 0 {
+				if ppRetVal == 0 {
+					win32.ComRelease(wvFrag)
+					return ePointer
+				}
+				*win32.Deref[uintptr](ppRetVal) = wvFrag
+				return sOK
+			}
+			return winHandOut(0, 0, ppRetVal)
+		case uiaNavigateLastChild:
+			if wvFrag := winWebViewRootFragment(h, -1); wvFrag != 0 {
+				if ppRetVal == 0 {
+					win32.ComRelease(wvFrag)
+					return ePointer
+				}
+				*win32.Deref[uintptr](ppRetVal) = wvFrag
+				return sOK
+			}
+			if len(kids) > 0 {
+				return winHandOut(winElementAt(b, f, kids[len(kids)-1]), ifFragment, ppRetVal)
+			}
+			return winHandOut(0, 0, ppRetVal)
+		default:
+			return winHandOut(0, 0, ppRetVal)
+		}
+	}
+	if f == nil || !ok {
 		return winHandOut(0, 0, ppRetVal)
 	}
-	var self *a11y.SemNode
-	if !isRoot {
-		self = &n
-	}
-	kids := winChildren(f, self)
+	kids := winChildren(f, &n)
 	switch direction {
 	case uiaNavigateFirstChild:
 		if len(kids) == 0 {
@@ -331,11 +361,6 @@ func winNavigate(this, direction, ppRetVal uintptr) uintptr {
 			return winHandOut(0, 0, ppRetVal)
 		}
 		return winHandOut(winElementAt(b, f, kids[len(kids)-1]), ifFragment, ppRetVal)
-	}
-	if isRoot {
-		return winHandOut(0, 0, ppRetVal)
-	}
-	switch direction {
 	case uiaNavigateParent:
 		if n.Parent < 0 {
 			return winHandOut(winRootFor(b), ifFragment, ppRetVal)
@@ -352,7 +377,21 @@ func winNavigate(this, direction, ppRetVal uintptr) uintptr {
 			if direction == uiaNavigatePreviousSibling {
 				want = at - 1
 			}
-			if want < 0 || want >= len(peers) {
+			if want < 0 {
+				return winHandOut(0, 0, ppRetVal)
+			}
+			if want >= len(peers) {
+				// After the last top-level ggui root node, expose the first hosted WebView2 root.
+				if direction == uiaNavigateNextSibling && n.Parent < 0 {
+					if wvFrag := winWebViewRootFragment(h, 0); wvFrag != 0 {
+						if ppRetVal == 0 {
+							win32.ComRelease(wvFrag)
+							return ePointer
+						}
+						*win32.Deref[uintptr](ppRetVal) = wvFrag
+						return sOK
+					}
+				}
 				return winHandOut(0, 0, ppRetVal)
 			}
 			return winHandOut(winElementAt(b, f, peers[want]), ifFragment, ppRetVal)
@@ -469,18 +508,24 @@ func winElementFromPoint(this, xBits, yBits, ppRetVal uintptr) uintptr {
 
 func winElementFromPointXY(this uintptr, x, y float64, ppRetVal uintptr) uintptr {
 	_, b, _, _ := selfOf(this)
-	f := winFrame(b)
 	h := winHandle(b)
-	if f == nil || h == 0 {
+	if h == 0 {
+		return winHandOut(0, 0, ppRetVal)
+	}
+	// Check unoccluded WebView2 regions first (even when f == nil). Regions
+	// covered by ggui overlays are excluded from visibleRects so those points
+	// fall through to ggui's own accessibility tree hit-test below.
+	if winWebViewElementFromPoint(h, x, y, ppRetVal) {
+		return sOK
+	}
+	f := winFrame(b)
+	if f == nil {
 		return winHandOut(0, 0, ppRetVal)
 	}
 	ox, oy := winClientOrigin(h)
 	s := winScale(h)
 	if s == 0 {
 		return winHandOut(0, 0, ppRetVal)
-	}
-	if winWebViewElementFromPoint(h, x, y, ppRetVal) {
-		return sOK
 	}
 	p := a11y.Pt((x-ox)/s, (y-oy)/s)
 	i := axHitTest(f.tree, p)
