@@ -3,8 +3,9 @@ package webview
 import (
 	"bytes"
 	"errors"
-	"flag"
 	"os"
+	"os/exec"
+
 	"reflect"
 	"sync"
 	"testing"
@@ -14,27 +15,20 @@ import (
 	"github.com/ironpark/ggui/internal/headless"
 )
 
-func TestMain(m *testing.M) {
-	flag.Parse()
-	// Avoid spinning up a GPU context inside every fuzz worker process.
-	if f := flag.Lookup("test.fuzz"); f != nil && f.Value.String() != "" {
-		os.Exit(m.Run())
-	}
+func startTestGPU(t *testing.T) {
+	t.Helper()
 	stop, err := headless.Start()
 	if err != nil {
-		// Headless GL/Metal unavailable (e.g. bare container); run non-readback tests.
-		os.Exit(m.Run())
+		t.Log(err)
+		return
 	}
+	t.Cleanup(func() { _ = stop() })
 	f, err := host.BeginFrame()
 	if err != nil {
-		_ = stop()
-		os.Exit(m.Run())
+		t.Log(err)
+		return
 	}
-	code := m.Run()
-	_ = f.End()
-	_, _ = host.Flush(false)
-	_ = stop()
-	os.Exit(code)
+	t.Cleanup(func() { _ = f.End(); _, _ = host.Flush(false) })
 }
 
 type fakeDMABufImporter struct {
@@ -569,6 +563,16 @@ func TestRegisterDMABufImporter(t *testing.T) {
 }
 
 func TestSHMFallbackWritePixelsPixelForPixel(t *testing.T) {
+	// ggfx.Terminate is process-wide and irreversible. Isolate the GPU frame.
+	if os.Getenv("GGUI_TEST_GPU") != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), "GGUI_TEST_GPU=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return
+	}
+	startTestGPU(t)
 	surf := newSHMSurface()
 	defer surf.Close()
 
@@ -668,5 +672,30 @@ func TestSHMFallbackWritePixelsPixelForPixel(t *testing.T) {
 		if !bytes.Equal(got, abgr) {
 			t.Fatalf("ABGR8888 ReadPixels mismatch:\ngot  %x\nwant %x", got, abgr)
 		}
+	}
+}
+
+func TestBufferCacheConcurrentDuplicate(t *testing.T) {
+	imp := newFakeDMABufImporter()
+	released := 0
+	c := newBufferCache(imp, func(uint64, uint64) { released++ })
+	c.closeFD = func(int) error { return nil }
+	c.deallocate = func(img *ggfx.Image) { img.Deallocate(); imp.fireGPURelease(img) }
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			_, err := c.Present(1, 1, DMABufDesc{Width: 8, Height: 8, FourCC: DRMFormatARGB8888, SyncFileFD: -1, Planes: []DMABufPlane{{FD: i + 10, Stride: 32}}})
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if released != 0 || imp.importCalls != 1 {
+		t.Fatal(released, imp.importCalls)
+	}
+	c.Close()
+	if released != 1 {
+		t.Fatal(released)
 	}
 }

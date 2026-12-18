@@ -9,6 +9,8 @@ import (
 	"github.com/ironpark/ggfx"
 )
 
+const WPEPixelFormatARGB8888 uint32 = 0
+
 var errSHMSurfaceClosed = errors.New("webview/shm: surface closed")
 
 // shmSurface maintains a reusable *ggfx.Image for CPU/SHM fallback frames when
@@ -109,7 +111,7 @@ func (s *shmSurface) Close() {
 // convertPixelsToRGBA converts a little-endian DRM pixel buffer into tightly
 // packed RGBA (4 bytes/pixel) suitable for (*ggfx.Image).WritePixels.
 func convertPixelsToRGBA(dst, src []byte, width, height, stride int, format uint32) error {
-	if format == 0 {
+	if format == WPEPixelFormatARGB8888 {
 		format = DRMFormatARGB8888
 	}
 	rowBytes := width * 4

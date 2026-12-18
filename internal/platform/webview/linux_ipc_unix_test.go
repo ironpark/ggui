@@ -114,14 +114,13 @@ func TestUnixSocketPairSCMRightsRoundTripAndEOF(t *testing.T) {
 
 		// 3. Send SHM frame carrying 1 FD.
 		shmMsg, err := makeIPCMessage(EventFrameSHM, 3, IPCFrameSHM{
-			ViewID:   10,
-			BufferID: 6,
-			Gen:      1,
-			Width:    4,
-			Height:   4,
-			Stride:   16,
-			Format:   DRMFormatABGR8888,
-			SHMSize:  int64(len(shmPixels)),
+			ViewID:  10,
+			Seq:     1,
+			Width:   4,
+			Height:  4,
+			Stride:  16,
+			Format:  DRMFormatABGR8888,
+			SHMSize: int64(len(shmPixels)),
 		})
 		if err != nil {
 			errCh <- err
@@ -388,4 +387,65 @@ func TestSameOSFDObjectAndRealFDClosing(t *testing.T) {
 	}
 	assertFDClosed(t, d0)
 	assertFDClosed(t, d1)
+}
+
+func TestIncrementalFDBudget(t *testing.T) {
+	c := new(ipcConn)
+	var all []int
+	for i := 0; i <= maxIPCFrameFDs; i++ {
+		fd, err := dupFD(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, fd)
+		err = c.collectFDs(unix.UnixRights(fd))
+		if i == maxIPCFrameFDs {
+			if !errors.Is(err, errIPCTooManyFDs) {
+				t.Fatal(err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(c.pendingFDs) != 0 {
+		t.Fatal("pending rights")
+	}
+	for _, fd := range all {
+		assertFDClosed(t, fd)
+	}
+}
+
+func TestUnsealedSHMRead(t *testing.T) {
+	for _, n := range []int{3, 4} {
+		fd, err := tempPayload(make([]byte, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = readSHMFDToRGBA(fd, 1, 1, 4, 0, 4)
+		if (err == nil) != (n == 4) {
+			t.Fatal(n, err)
+		}
+		assertFDClosed(t, fd)
+	}
+}
+
+func TestSocketPairWrapFailure(t *testing.T) {
+	reused := -1
+	_, _, err := openSocketPair(func(fd int, _ string) (*ipcConn, error) {
+		// Simulate a failing FileConn and immediate descriptor reuse.
+		if err := unix.Close(fd); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		reused, err = unix.FcntlInt(1, unix.F_DUPFD_CLOEXEC, fd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return nil, io.ErrUnexpectedEOF
+	})
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal(err)
+	}
+	defer unix.Close(reused)
+	assertFDCloexec(t, reused)
 }

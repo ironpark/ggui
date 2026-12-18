@@ -17,7 +17,9 @@ const (
 	// os/exec for the first ExtraFiles entry.
 	DefaultHelperFD = 3
 
-	ipcVersion         = uint8(1)
+	ipcVersion         = uint8(2)
+	EventReady         = "ready"
+	MethodFrameAck     = "frame_ack"
 	ipcHeaderSize      = 12
 	maxIPCFrameFDs     = 16
 	maxIPCFramePayload = 16 << 20 // 16 MiB
@@ -50,7 +52,6 @@ const (
 	MethodInputIME         = "input_ime"
 	MethodFocus            = "focus"
 	MethodBlur             = "blur"
-	MethodReleaseBuffer    = "release_buffer"
 	MethodSchemeResponse   = "scheme_response"
 	MethodNavCheckResponse = "nav_check_response"
 	MethodCloseView        = "close_view"
@@ -90,6 +91,16 @@ type IPCMessage struct {
 	Method string          `json:"method"`
 	ID     uint64          `json:"id,omitempty"`
 	Params json.RawMessage `json:"params,omitempty"`
+}
+
+type IPCReady struct {
+	Proto         uint8  `json:"proto"`
+	WebKitVersion string `json:"webkit_version"`
+	Nonce         string `json:"nonce"`
+}
+type IPCFrameAck struct {
+	ViewID uint64 `json:"view_id"`
+	Seq    uint64 `json:"seq"`
 }
 
 // IPCViewID is a common payload referencing a single view.
@@ -177,16 +188,20 @@ type IPCSnapshot struct {
 
 // IPCInputPointer forwards a pointer move/button/enter/leave event.
 type IPCInputPointer struct {
-	ViewID    uint64  `json:"view_id"`
-	Kind      string  `json:"kind"` // "move", "down", "up", "enter", "leave"
-	X         float64 `json:"x"`
-	Y         float64 `json:"y"`
-	Button    uint32  `json:"button,omitempty"`
-	Modifiers uint32  `json:"modifiers,omitempty"`
+	ClickCount uint32  `json:"click_count,omitempty"`
+	TimeMS     uint32  `json:"time_ms,omitempty"`
+	ViewID     uint64  `json:"view_id"`
+	Kind       string  `json:"kind"` // "move", "down", "up", "enter", "leave"
+	X          float64 `json:"x"`
+	Y          float64 `json:"y"`
+	Button     uint32  `json:"button,omitempty"`
+	Modifiers  uint32  `json:"modifiers,omitempty"`
 }
 
 // IPCInputWheel forwards a scroll wheel event.
 type IPCInputWheel struct {
+	Precise   bool    `json:"precise,omitempty"`
+	TimeMS    uint32  `json:"time_ms,omitempty"`
 	ViewID    uint64  `json:"view_id"`
 	X         float64 `json:"x"`
 	Y         float64 `json:"y"`
@@ -197,6 +212,7 @@ type IPCInputWheel struct {
 
 // IPCInputKey forwards a keyboard press/release event.
 type IPCInputKey struct {
+	TimeMS    uint32 `json:"time_ms,omitempty"`
 	ViewID    uint64 `json:"view_id"`
 	Kind      string `json:"kind"` // "down", "up"
 	KeyCode   uint32 `json:"key_code"`
@@ -215,21 +231,14 @@ type IPCInputIME struct {
 	CursorEnd   int    `json:"cursor_end,omitempty"`
 }
 
-// IPCReleaseBuffer notifies the helper that the GPU has finished reading the
-// referenced buffer generation and WPE may reclaim it.
-type IPCReleaseBuffer struct {
-	ViewID   uint64 `json:"view_id"`
-	BufferID uint64 `json:"buffer_id"`
-	Gen      uint64 `json:"gen"`
-}
-
 // IPCSchemeResponse returns an HTTP-like response from a parent custom scheme handler.
 type IPCSchemeResponse struct {
-	ReqID   uint64              `json:"req_id"`
-	Status  int                 `json:"status"`
-	Headers map[string][]string `json:"headers,omitempty"`
-	Body    []byte              `json:"body,omitempty"`
-	Error   string              `json:"error,omitempty"`
+	BodySize int64               `json:"body_size,omitempty"`
+	ReqID    uint64              `json:"req_id"`
+	Status   int                 `json:"status"`
+	Headers  map[string][]string `json:"headers,omitempty"`
+	Body     []byte              `json:"body,omitempty"`
+	Error    string              `json:"error,omitempty"`
 }
 
 // IPCNavCheckResponse answers an EventNavCheck query from the helper.
@@ -260,14 +269,13 @@ type IPCFrameDMABuf struct {
 
 // IPCFrameSHM delivers a shared-memory pixel frame with 1 ancillary memfd/SHM FD.
 type IPCFrameSHM struct {
-	ViewID   uint64 `json:"view_id"`
-	BufferID uint64 `json:"buffer_id"`
-	Gen      uint64 `json:"gen"`
-	Width    int    `json:"width"`
-	Height   int    `json:"height"`
-	Stride   int    `json:"stride"`
-	Format   uint32 `json:"format,omitempty"`
-	SHMSize  int64  `json:"shm_size"`
+	Seq     uint64 `json:"seq,omitempty"`
+	ViewID  uint64 `json:"view_id"`
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	Stride  int    `json:"stride"`
+	Format  uint32 `json:"format,omitempty"`
+	SHMSize int64  `json:"shm_size"`
 }
 
 // IPCURL reports a URL change on a view.
@@ -337,12 +345,13 @@ type IPCSnapshotResult struct {
 
 // IPCSchemeRequest bridges a custom URI scheme request to the parent http.Handler.
 type IPCSchemeRequest struct {
-	ReqID   uint64              `json:"req_id"`
-	ViewID  uint64              `json:"view_id"`
-	Method  string              `json:"method"`
-	URL     string              `json:"url"`
-	Headers map[string][]string `json:"headers,omitempty"`
-	Body    []byte              `json:"body,omitempty"`
+	BodySize int64               `json:"body_size,omitempty"`
+	ReqID    uint64              `json:"req_id"`
+	ViewID   uint64              `json:"view_id"`
+	Method   string              `json:"method"`
+	URL      string              `json:"url"`
+	Headers  map[string][]string `json:"headers,omitempty"`
+	Body     []byte              `json:"body,omitempty"`
 }
 
 // IPCNavCheck queries the parent's Config.CheckNavigate callback.
@@ -468,6 +477,16 @@ func decodeIPCFrame(raw []byte) (IPCMessage, uint16, int, error) {
 // for well-known message methods.
 func validateIPCMessage(msg IPCMessage, numFDs uint16) error {
 	switch msg.Method {
+	case EventSchemeRequest, MethodSchemeResponse:
+		p, err := decodeIPCParams[struct {
+			BodySize int64 `json:"body_size"`
+		}](msg)
+		if err != nil {
+			return err
+		}
+		if p.BodySize < 0 || p.BodySize > maxIPCSHMSize || numFDs > 1 || (numFDs == 1) != (p.BodySize > 0) {
+			return errIPCFDCountMismatch
+		}
 	case EventFrameDMABuf:
 		p, err := decodeIPCParams[IPCFrameDMABuf](msg)
 		if err != nil {
