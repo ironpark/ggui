@@ -101,7 +101,7 @@ func FuzzDecodeIPCFrame(f *testing.F) {
 		fds    int
 	}{
 		{MethodResize, IPCResize{ViewID: 1, Width: 800, Height: 600, Scale: 2.0}, 0},
-		{MethodReleaseBuffer, IPCReleaseBuffer{ViewID: 1, BufferID: 3, Gen: 2}, 0},
+		{MethodFrameAck, IPCFrameAck{ViewID: 1, Seq: 3}, 0},
 		{EventFrameDMABuf, IPCFrameDMABuf{
 			ViewID:      1,
 			BufferID:    1,
@@ -113,14 +113,13 @@ func FuzzDecodeIPCFrame(f *testing.F) {
 			HasSyncFile: true,
 		}, 2},
 		{EventFrameSHM, IPCFrameSHM{
-			ViewID:   1,
-			BufferID: 2,
-			Gen:      1,
-			Width:    16,
-			Height:   16,
-			Stride:   64,
-			Format:   DRMFormatARGB8888,
-			SHMSize:  1024,
+			ViewID:  1,
+			Seq:     1,
+			Width:   16,
+			Height:  16,
+			Stride:  64,
+			Format:  DRMFormatARGB8888,
+			SHMSize: 1024,
 		}, 1},
 		{EventSchemeRequest, IPCSchemeRequest{
 			ReqID:  9,

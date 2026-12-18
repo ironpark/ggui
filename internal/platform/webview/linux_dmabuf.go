@@ -267,6 +267,9 @@ type cachedDMABuf struct {
 //   - Import failures close all FDs in desc and preserve the currently active image.
 //   - Close is idempotent and guarantees zero double-deallocate and zero double-release.
 type bufferCache struct {
+	presentMu       sync.Mutex
+	infoOnce        sync.Once
+	info            VulkanDRMInfo
 	mu              sync.Mutex
 	importer        DMABufImporter
 	onBufferRelease func(bufferID, gen uint64)
@@ -321,6 +324,9 @@ func (c *bufferCache) closeDescFDs(desc DMABufDesc) {
 // desc before returning (on cache hit, import success, and any error).
 func (c *bufferCache) Present(bufferID, gen uint64, desc DMABufDesc) (*ggfx.Image, error) {
 	defer c.closeDescFDs(desc)
+	// Serialize imports so a duplicate never retires the active producer buffer.
+	c.presentMu.Lock()
+	defer c.presentMu.Unlock()
 
 	if c.importer == nil {
 		return nil, errNoDMABufImporter
@@ -369,7 +375,8 @@ func (c *bufferCache) Present(bufferID, gen uint64, desc DMABufDesc) (*ggfx.Imag
 
 	// Validate ggfx v0.15.0 DMA-BUF invariants (explicit supported modifier,
 	// non-disjoint planes, geometry/strides) before calling ImportDMABuf.
-	if _, err := prepareGGFXDMABufDesc(desc, c.importer.DRMInfo(), c.sameFD); err != nil {
+	c.infoOnce.Do(func() { c.info = c.importer.DRMInfo() })
+	if _, err := prepareGGFXDMABufDesc(desc, c.info, c.sameFD); err != nil {
 		return nil, err
 	}
 
@@ -417,27 +424,6 @@ func (c *bufferCache) Present(bufferID, gen uint64, desc DMABufDesc) (*ggfx.Imag
 	}
 
 	entry.img = img
-	if prevSame, dup := c.entries[key]; dup {
-		// Concurrent Present of the same key: retire the newly imported duplicate
-		// and keep the existing cached entry active.
-		entry.retiring = true
-		toDealloc = img
-		if entry.gpuDone && !entry.released {
-			entry.released = true
-			toRelease = entry
-		} else if !entry.released {
-			c.retiring[entry] = struct{}{}
-		}
-		keepImg := prevSame.img
-		c.mu.Unlock()
-
-		c.deallocate(toDealloc)
-		if toRelease != nil && c.onBufferRelease != nil {
-			c.onBufferRelease(toRelease.key.bufferID, toRelease.key.gen)
-		}
-		return keepImg, nil
-	}
-
 	c.entries[key] = entry
 	if c.hasActive && c.activeKey != key {
 		if old, ok := c.entries[c.activeKey]; ok {

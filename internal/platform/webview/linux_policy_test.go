@@ -35,7 +35,7 @@ func TestDirectLoopbackHostDetection(t *testing.T) {
 		"::1%lo0",
 	}
 	for _, h := range blocked {
-		if !isDirectLoopbackHost(h) {
+		if !IsLoopbackHost(h, true) {
 			t.Errorf("isDirectLoopbackHost(%q) = false, want true", h)
 		}
 	}
@@ -52,7 +52,7 @@ func TestDirectLoopbackHostDetection(t *testing.T) {
 		"128.0.0.1",
 	}
 	for _, h := range allowed {
-		if isDirectLoopbackHost(h) {
+		if IsLoopbackHost(h, true) {
 			t.Errorf("isDirectLoopbackHost(%q) = true, want false", h)
 		}
 	}
@@ -87,20 +87,20 @@ func TestShouldBlockNavigation(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, _ := shouldBlockNavigation(tc.allowFile, tc.blockLoopback, custom, tc.url)
+			got, _ := shouldBlockNavigation(tc.allowFile, tc.blockLoopback, true, tc.url)
 			if got != tc.wantBlock {
 				t.Errorf("shouldBlockNavigation(%q) = %v, want %v", tc.url, got, tc.wantBlock)
 			}
 		})
 	}
 
-	if isExternalScheme("mako-artifact://x", custom) {
+	if IsExternalScheme("mako-artifact://x", linuxSchemes(custom)) {
 		t.Error("registered custom scheme should not be flagged external")
 	}
-	if !isExternalScheme("mailto:dev@example.com", custom) {
+	if !IsExternalScheme("mailto:dev@example.com", linuxSchemes(custom)) {
 		t.Error("mailto: should be flagged external")
 	}
-	if isExternalScheme("https://example.com", custom) {
+	if IsExternalScheme("https://example.com", linuxSchemes(custom)) {
 		t.Error("https: should not be flagged external")
 	}
 }
@@ -161,5 +161,19 @@ func TestSanitizeStoreDirsAndFormatNegotiation(t *testing.T) {
 
 	if _, _, ok := negotiatePreferredDMABufFormat(VulkanDRMInfo{Available: false}); ok {
 		t.Fatal("expected unavailable DRMInfo to return ok=false")
+	}
+}
+
+func TestLinuxPolicy(t *testing.T) {
+	if StoreDirName("a:b") == StoreDirName("a/b") {
+		t.Fatal("collision")
+	}
+	for _, proxy := range []string{"", "http://proxy:8080"} {
+		c := IPCCreateView{ProxyURL: proxy, Restricted: true, AllowFileURLs: true}
+		for u, want := range map[string]bool{"http://x.localhost": proxy == "", "http://0.1.2.3": true, "file:///tmp": true} {
+			if got, _ := c.block(u); got != want {
+				t.Errorf("%s proxy %q blocked=%v", u, proxy, got)
+			}
+		}
 	}
 }

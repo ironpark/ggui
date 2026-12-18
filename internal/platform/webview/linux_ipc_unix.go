@@ -33,20 +33,24 @@ type ipcConn struct {
 // passed via cmd.ExtraFiles (which duplicates it to fd 3 in the helper child)
 // and must be closed by the parent after cmd.Start().
 func newUnixSocketPair() (parent *ipcConn, childFile *os.File, err error) {
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	return openSocketPair(newIPCConnFromFD)
+}
+
+func openSocketPair(wrap func(int, string) (*ipcConn, error)) (*ipcConn, *os.File, error) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|ipcSocketFlags, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("webview/ipc: socketpair: %w", err)
 	}
 	unix.CloseOnExec(fds[0])
 	unix.CloseOnExec(fds[1])
 
-	pConn, err := newIPCConnFromFD(fds[0], "webview-ipc-parent")
+	pConn, err := wrap(fds[0], "webview-ipc-parent")
 	if err != nil {
-		_ = unix.Close(fds[0])
+		// wrap consumes its descriptor even on failure.
 		_ = unix.Close(fds[1])
 		return nil, nil, err
 	}
-	childFile = os.NewFile(uintptr(fds[1]), "webview-ipc-child")
+	childFile := os.NewFile(uintptr(fds[1]), "webview-ipc-child")
 	return pConn, childFile, nil
 }
 
@@ -59,7 +63,6 @@ func newUnixIPCConnPair() (*ipcConn, *ipcConn, error) {
 	child, err := newIPCConnFromFile(childFile)
 	if err != nil {
 		_ = parent.Close()
-		_ = childFile.Close()
 		return nil, nil, err
 	}
 	return parent, child, nil
@@ -70,12 +73,7 @@ func newIPCConnFromFD(fd int, name string) (*ipcConn, error) {
 	if f == nil {
 		return nil, fmt.Errorf("webview/ipc: invalid fd %d", fd)
 	}
-	conn, err := newIPCConnFromFile(f)
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	return conn, nil
+	return newIPCConnFromFile(f)
 }
 
 func newIPCConnFromFile(f *os.File) (*ipcConn, error) {
@@ -266,6 +264,10 @@ func (c *ipcConn) collectFDs(oob []byte) error {
 			}
 			c.pendingFDs = append(c.pendingFDs, fd)
 		}
+	}
+	if len(c.pendingFDs) > maxIPCFrameFDs {
+		c.drainPendingFDs()
+		return errIPCTooManyFDs
 	}
 	return nil
 }

@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -25,10 +27,11 @@ func RunLinuxHelper() error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	libs, err := loadWPELibs()
+	libs, err := openWPELibs()
 	if err != nil {
 		return err
 	}
+	defer libs.close()
 	conn, err := openInheritedIPCConn()
 	if err != nil {
 		return err
@@ -36,6 +39,7 @@ func RunLinuxHelper() error {
 	defer conn.Close()
 
 	h := newWPEHelper(libs, conn)
+	h.exit = func() { os.Exit(1) }
 	return h.run()
 }
 
@@ -55,6 +59,7 @@ type wpeTrampolineTable struct {
 	decidePolicy   uintptr
 	evalFinished   uintptr
 	schemeRequest  uintptr
+	header         uintptr
 }
 
 var (
@@ -68,6 +73,11 @@ var (
 func initWPETrampolines() wpeTrampolineTable {
 	wpeTrampOnce.Do(func() {
 		wpeTramps = wpeTrampolineTable{
+			header: purego.NewCallback(func(name, value *byte, _ uintptr) {
+				if h := getActiveWPEHelper(); h != nil && h.headerDest != nil {
+					h.headerDest.Add(goStringFromC(name), goStringFromC(value))
+				}
+			}),
 			idle: purego.NewCallback(func(userData uintptr) int32 {
 				if h := getActiveWPEHelper(); h != nil {
 					h.runIdle(userData)
@@ -155,42 +165,34 @@ func getActiveWPEHelper() *wpeHelper {
 	return h
 }
 
-type wpeHeldBuffer struct {
-	wpeView uintptr
-	wpeBuf  uintptr
-	key     bufferKey
+type pendingObject struct {
+	viewID uint64
+	ptr    uintptr
 }
-
 type wpeHelperView struct {
-	viewID      uint64
-	cfg         IPCCreateView
-	webView     uintptr
-	wpeView     uintptr
-	netSession  uintptr
-	webContext  uintptr
-	settings    uintptr
-	ucm         uintptr
-	authFails   int
-	width       int
-	height      int
-	scale       float64
-	nextBufID   uint64
-	bufPtrToID  map[uintptr]uint64
-	bufIDToGen  map[uint64]uint64
-	liveBuffers map[bufferKey]*wpeHeldBuffer
-	lastSHM     []byte
-	lastWidth   int
-	lastHeight  int
-	lastStride  int
-	lastFormat  uint32
+	viewID          uint64
+	cfg             IPCCreateView
+	webView         uintptr
+	wpeView         uintptr
+	netSession      uintptr
+	webContext      uintptr
+	settings        uintptr
+	ucm             uintptr
+	authFails       int
+	width           int
+	height          int
+	scale           float64
+	lastBuf         uintptr
+	seq             uint64
+	inFlight, dirty bool
 }
-
 type wpeHelper struct {
 	libs     *wpeLibs
 	tramps   wpeTrampolineTable
 	conn     *ipcConn
 	loop     uintptr
 	quitting atomic.Bool
+	exit     func()
 
 	// Main-thread idle dispatch queue (handle table pinned in Go memory).
 	idleMu     sync.Mutex
@@ -199,13 +201,13 @@ type wpeHelper struct {
 
 	// All fields below are accessed exclusively on the locked GLib main thread.
 	display       uintptr
-	gpuInfo       IPCInitGPU
-	preferSHM     bool
+	schemeQuark   uint32
+	headerDest    http.Header
 	views         map[uint64]*wpeHelperView
 	nextPopupID   uint64
 	pendingEval   map[uintptr]struct{ viewID, reqID uint64 }
-	pendingScheme map[uint64]uintptr // reqID -> ref'd WebKitURISchemeRequest
-	pendingNav    map[uint64]uintptr // reqID -> ref'd WebKitPolicyDecision
+	pendingScheme map[uint64]pendingObject // reqID -> ref'd WebKitURISchemeRequest
+	pendingNav    map[uint64]pendingObject // reqID -> ref'd WebKitPolicyDecision
 	nextReqID     uint64
 }
 
@@ -218,8 +220,8 @@ func newWPEHelper(libs *wpeLibs, conn *ipcConn) *wpeHelper {
 		views:         make(map[uint64]*wpeHelperView),
 		nextPopupID:   1 << 32,
 		pendingEval:   make(map[uintptr]struct{ viewID, reqID uint64 }),
-		pendingScheme: make(map[uint64]uintptr),
-		pendingNav:    make(map[uint64]uintptr),
+		pendingScheme: make(map[uint64]pendingObject),
+		pendingNav:    make(map[uint64]pendingObject),
 	}
 }
 
@@ -245,6 +247,16 @@ func (h *wpeHelper) run() error {
 		}
 	}()
 
+	nonce := os.Getenv(helperNonce)
+	os.Unsetenv(helperNonce)
+	os.Unsetenv(HelperFDEnv)
+	if err := h.ensureDisplay(); err != nil {
+		return err
+	}
+	h.postToMain(func() {
+		version := fmt.Sprintf("%d.%d.%d", h.libs.getMajor(), h.libs.getMinor(), h.libs.getMicro())
+		h.sendEvent(EventReady, IPCReady{Proto: ipcVersion, Nonce: nonce, WebKitVersion: version}, nil)
+	})
 	readErrCh := make(chan error, 1)
 	go func() {
 		for {
@@ -280,22 +292,23 @@ func (h *wpeHelper) quit() {
 	if h.quitting.Swap(true) {
 		return
 	}
-	if h.loop != 0 {
-		h.libs.gMainLoopQuit(h.loop)
+	// Quit from inside the loop even if EOF arrived before Run.
+	if h.exit != nil {
+		time.AfterFunc(2*time.Second, h.exit)
 	}
+	h.addIdle(-100, func() { h.libs.gMainLoopQuit(h.loop) })
 }
 
-func (h *wpeHelper) postToMain(fn func()) {
-	if h.quitting.Load() {
-		return
-	}
+func (h *wpeHelper) postToMain(fn func()) { h.addIdle(gPriorityDefaultIdle, fn) }
+
+func (h *wpeHelper) addIdle(priority int32, fn func()) {
 	h.idleMu.Lock()
 	h.idleNextID++
 	id := h.idleNextID
 	h.idleFuncs[id] = fn
 	h.idleMu.Unlock()
 
-	h.libs.gIdleAddFull(gPriorityDefaultIdle, h.tramps.idle, id, 0)
+	h.libs.gIdleAddFull(priority, h.tramps.idle, id, 0)
 }
 
 func (h *wpeHelper) runIdle(id uintptr) {
@@ -311,11 +324,6 @@ func (h *wpeHelper) runIdle(id uintptr) {
 func (h *wpeHelper) ensureDisplay() error {
 	if h.display != 0 {
 		return nil
-	}
-	// Match parent Vulkan DRM render node when available so hybrid-GPU laptops
-	// allocate DMA-BUFs on the exact same GPU.
-	if h.gpuInfo.Available && h.gpuInfo.RenderNode != "" {
-		_ = os.Setenv("WPE_DRM_DEVICE", h.gpuInfo.RenderNode)
 	}
 	disp := h.libs.wpeDisplayHeadlessNew()
 	if disp == 0 {
@@ -338,26 +346,15 @@ func (h *wpeHelper) sendEvent(method string, params any, fds []int) {
 	if err != nil {
 		return
 	}
-	_ = h.conn.Send(msg, fds)
+	if err := h.conn.Send(msg, fds); err != nil {
+		h.quit()
+	}
 }
 
 func (h *wpeHelper) handleRPC(msg IPCMessage, fds []int) {
 	defer closeFDs(fds)
 
 	switch msg.Method {
-	case MethodInitGPU:
-		p, err := decodeIPCParams[IPCInitGPU](msg)
-		if err != nil {
-			return
-		}
-		h.gpuInfo = p
-		h.preferSHM = p.PreferSHM || !hasUsableDMABufModifiers(VulkanDRMInfo{
-			Available: p.Available,
-			Formats:   p.Formats,
-			Modifiers: p.Modifiers,
-		})
-		_ = h.ensureDisplay()
-
 	case MethodCreateView:
 		p, err := decodeIPCParams[IPCCreateView](msg)
 		if err != nil {
@@ -365,6 +362,7 @@ func (h *wpeHelper) handleRPC(msg IPCMessage, fds []int) {
 		}
 		if err := h.createView(p, 0); err != nil {
 			h.sendEvent(EventError, IPCError{ViewID: p.ViewID, Message: err.Error()}, nil)
+			h.sendEvent(EventClosed, IPCViewID{ViewID: p.ViewID}, nil)
 		}
 
 	case MethodResize:
@@ -375,35 +373,36 @@ func (h *wpeHelper) handleRPC(msg IPCMessage, fds []int) {
 		if v := h.views[p.ViewID]; v != nil {
 			v.width, v.height, v.scale = p.Width, p.Height, p.Scale
 			if v.wpeView != 0 {
-				if p.Scale > 0 && h.libs.wpeViewSetScale != nil {
-					h.libs.wpeViewSetScale(v.wpeView, p.Scale)
+				var top uintptr
+				if h.libs.wpeViewGetToplevel != nil {
+					top = h.libs.wpeViewGetToplevel(v.wpeView)
+				}
+				if top != 0 && p.Scale > 0 && h.libs.wpeToplevelScaleChanged != nil {
+					h.libs.wpeToplevelScaleChanged(top, p.Scale)
 				}
 				if p.Width > 0 && p.Height > 0 {
-					h.libs.wpeViewResized(v.wpeView, int32(p.Width), int32(p.Height))
+					w, height := int32(p.Width), int32(p.Height)
+					if top == 0 || h.libs.wpeToplevelResize == nil || h.libs.wpeToplevelResize(top, w, height) == 0 {
+						h.libs.wpeViewResized(v.wpeView, w, height)
+					}
 				}
 			}
 		}
-
 	case MethodSetVisible:
 		p, err := decodeIPCParams[IPCSetVisible](msg)
 		if err != nil {
 			return
 		}
-		if v := h.views[p.ViewID]; v != nil && v.wpeView != 0 {
-			if p.Visible && h.libs.wpeViewMap != nil {
-				h.libs.wpeViewMap(v.wpeView)
-			} else if !p.Visible && h.libs.wpeViewUnmap != nil {
-				h.libs.wpeViewUnmap(v.wpeView)
-			}
+		if v := h.views[p.ViewID]; v != nil && v.wpeView != 0 && h.libs.wpeViewSetVisible != nil {
+			h.libs.wpeViewSetVisible(v.wpeView, wpeBool(p.Visible))
 		}
-
 	case MethodLoadURL:
 		p, err := decodeIPCParams[IPCLoadURL](msg)
 		if err != nil {
 			return
 		}
 		if v := h.views[p.ViewID]; v != nil && v.webView != 0 {
-			if block, reason := shouldBlockNavigation(v.cfg.AllowFileURLs, v.cfg.BlockDirectLoopback, v.cfg.CustomSchemes, p.URL); block {
+			if block, reason := v.cfg.block(p.URL); block {
 				h.sendEvent(EventError, IPCError{ViewID: v.viewID, Message: reason}, nil)
 				return
 			}
@@ -418,6 +417,12 @@ func (h *wpeHelper) handleRPC(msg IPCMessage, fds []int) {
 			return
 		}
 		if v := h.views[p.ViewID]; v != nil && v.webView != 0 {
+			if p.BaseURL != "" {
+				if block, reason := v.cfg.block(p.BaseURL); block {
+					h.sendEvent(EventError, IPCError{ViewID: p.ViewID, Message: reason}, nil)
+					return
+				}
+			}
 			html := cStringBytes(p.HTML)
 			var basePtr *byte
 			var base []byte
@@ -470,14 +475,9 @@ func (h *wpeHelper) handleRPC(msg IPCMessage, fds []int) {
 			h.handleEvalJS(p)
 		}
 
-	case MethodSnapshot:
-		if p, err := decodeIPCParams[IPCSnapshot](msg); err == nil {
-			h.handleSnapshot(p)
-		}
-
 	case MethodOpenDevTools:
 		if p, err := decodeIPCParams[IPCViewID](msg); err == nil {
-			if v := h.views[p.ViewID]; v != nil && v.webView != 0 && h.libs.webkitWebViewGetInspector != nil && h.libs.webkitWebInspectorShow != nil {
+			if v := h.views[p.ViewID]; v != nil && v.webView != 0 && !v.cfg.Restricted && h.libs.webkitWebViewGetInspector != nil && h.libs.webkitWebInspectorShow != nil {
 				if insp := h.libs.webkitWebViewGetInspector(v.webView); insp != 0 {
 					h.libs.webkitWebInspectorShow(insp)
 				}
@@ -515,13 +515,22 @@ func (h *wpeHelper) handleRPC(msg IPCMessage, fds []int) {
 			h.handleInputKey(p)
 		}
 
-	case MethodReleaseBuffer:
-		if p, err := decodeIPCParams[IPCReleaseBuffer](msg); err == nil {
-			h.handleReleaseBuffer(p)
+	case MethodFrameAck:
+		p, err := decodeIPCParams[IPCFrameAck](msg)
+		if v := h.views[p.ViewID]; err == nil && v != nil && v.inFlight && p.Seq == v.seq {
+			v.inFlight = false
+			if v.dirty {
+				h.exportFrame(v)
+			}
 		}
-
 	case MethodSchemeResponse:
 		if p, err := decodeIPCParams[IPCSchemeResponse](msg); err == nil {
+			if p.BodySize > 0 {
+				p.Body, err = readPayload(fds[0], p.BodySize)
+				if err != nil {
+					p.Error = err.Error()
+				}
+			}
 			h.handleSchemeResponse(p)
 		}
 
@@ -572,10 +581,12 @@ func (h *wpeHelper) createView(cfg IPCCreateView, relatedWebView uintptr) error 
 			proxySettings := h.libs.webkitNetProxySettingsNew(&proxyBytes[0], &ignoreList[0])
 			runtime.KeepAlive(proxyBytes)
 			runtime.KeepAlive(ignoreList)
-			if proxySettings != 0 {
-				h.libs.webkitNetSessionSetProxy(session, webkitNetworkProxyModeCustom, proxySettings)
-				h.libs.webkitNetProxySettingsFree(proxySettings)
+			if proxySettings == 0 {
+				h.libs.gObjectUnref(session)
+				return ErrInvalidProxyURL
 			}
+			h.libs.webkitNetSessionSetProxy(session, webkitNetworkProxyModeCustom, proxySettings)
+			h.libs.webkitNetProxySettingsFree(proxySettings)
 		}
 	}
 
@@ -585,7 +596,7 @@ func (h *wpeHelper) createView(cfg IPCCreateView, relatedWebView uintptr) error 
 		h.libs.webkitSettingsSetUserAgent(settings, &ua[0])
 		runtime.KeepAlive(ua)
 	}
-	if cfg.DevTools {
+	if cfg.DevTools && !cfg.Restricted {
 		h.libs.webkitSettingsSetDevExtras(settings, 1)
 	}
 	if cfg.DisableWebRTC && h.libs.webkitSettingsSetEnableWebRTC != nil {
@@ -614,7 +625,7 @@ func (h *wpeHelper) createView(cfg IPCCreateView, relatedWebView uintptr) error 
 	}
 
 	props := []gObjectProp{
-		{name: "display", kind: gTypeObject, obj: h.display},
+
 		{name: "settings", kind: gTypeObject, obj: settings},
 		{name: "user-content-manager", kind: gTypeObject, obj: ucm},
 	}
@@ -622,7 +633,7 @@ func (h *wpeHelper) createView(cfg IPCCreateView, relatedWebView uintptr) error 
 		props = append(props, gObjectProp{name: "related-view", kind: gTypeObject, obj: relatedWebView})
 	} else {
 		props = append(props,
-			gObjectProp{name: "network-session", kind: gTypeObject, obj: session},
+			gObjectProp{name: "display", kind: gTypeObject, obj: h.display}, gObjectProp{name: "network-session", kind: gTypeObject, obj: session},
 			gObjectProp{name: "web-context", kind: gTypeObject, obj: webCtx},
 		)
 	}
@@ -646,18 +657,15 @@ func (h *wpeHelper) createView(cfg IPCCreateView, relatedWebView uintptr) error 
 
 	wpeView := h.libs.webkitWebViewGetWPEView(wv)
 	v := &wpeHelperView{
-		viewID:      cfg.ViewID,
-		cfg:         cfg,
-		webView:     wv,
-		wpeView:     wpeView,
-		netSession:  session,
-		webContext:  webCtx,
-		settings:    settings,
-		ucm:         ucm,
-		scale:       1.0,
-		bufPtrToID:  make(map[uintptr]uint64),
-		bufIDToGen:  make(map[uint64]uint64),
-		liveBuffers: make(map[bufferKey]*wpeHeldBuffer),
+		viewID:     cfg.ViewID,
+		cfg:        cfg,
+		webView:    wv,
+		wpeView:    wpeView,
+		netSession: session,
+		webContext: webCtx,
+		settings:   settings,
+		ucm:        ucm,
+		scale:      1.0,
 	}
 	h.views[cfg.ViewID] = v
 
@@ -683,7 +691,7 @@ func (h *wpeHelper) createView(cfg IPCCreateView, relatedWebView uintptr) error 
 	connect(wv, "decide-policy", h.tramps.decidePolicy)
 
 	if cfg.InitialURL != "" && relatedWebView == 0 {
-		if block, reason := shouldBlockNavigation(cfg.AllowFileURLs, cfg.BlockDirectLoopback, cfg.CustomSchemes, cfg.InitialURL); block {
+		if block, reason := cfg.block(cfg.InitialURL); block {
 			h.sendEvent(EventError, IPCError{ViewID: cfg.ViewID, Message: reason}, nil)
 		} else {
 			u := cStringBytes(cfg.InitialURL)
@@ -694,250 +702,56 @@ func (h *wpeHelper) createView(cfg IPCCreateView, relatedWebView uintptr) error 
 	return nil
 }
 
-func (h *wpeHelper) onBufferRendered(userData, wpeView, wpeBuf uintptr) {
+// Stock headless views own render and release notifications. The ref only
+// keeps the most recent buffer object alive until a pending copy can run.
+func (h *wpeHelper) onBufferRendered(userData, _, buf uintptr) {
 	v := h.views[uint64(userData)]
-	if v == nil || wpeBuf == 0 {
-		if wpeView != 0 && wpeBuf != 0 {
-			h.libs.wpeViewBufferRendered(wpeView, wpeBuf)
-			h.libs.wpeViewBufferReleased(wpeView, wpeBuf)
-		}
+	if v == nil || buf == 0 {
 		return
 	}
-
-	width := int(h.libs.wpeBufferGetWidth(wpeBuf))
-	height := int(h.libs.wpeBufferGetHeight(wpeBuf))
-	if width <= 0 || height <= 0 {
-		h.libs.wpeViewBufferRendered(wpeView, wpeBuf)
-		h.libs.wpeViewBufferReleased(wpeView, wpeBuf)
+	old := v.lastBuf
+	v.lastBuf = h.libs.gObjectRef(buf)
+	if old != 0 {
+		h.libs.gObjectUnref(old)
+	}
+	if v.inFlight {
+		v.dirty = true
 		return
 	}
-
-	bufID, ok := v.bufPtrToID[wpeBuf]
-	if !ok {
-		v.nextBufID++
-		bufID = v.nextBufID
-		v.bufPtrToID[wpeBuf] = bufID
-	}
-	gen := v.bufIDToGen[bufID]
-	if gen == 0 {
-		gen = 1
-		v.bufIDToGen[bufID] = gen
-	}
-	key := bufferKey{bufferID: bufID, gen: gen}
-
-	isDMABuf := !h.preferSHM && h.libs.gTypeCheckInstanceIsA(wpeBuf, h.libs.wpeBufferDMABufGetType()) != 0
-	if isDMABuf {
-		if h.exportDMABuf(v, wpeView, wpeBuf, key, width, height) {
-			return
-		}
-	}
-
-	// SHM fallback path (WPEBufferSHM or wpe_buffer_import_to_pixels).
-	if h.exportSHMBuf(v, wpeView, wpeBuf, key, width, height) {
-		return
-	}
-
-	// Could not export either way: acknowledge and release immediately so WPE never stalls.
-	h.libs.wpeViewBufferRendered(wpeView, wpeBuf)
-	h.libs.wpeViewBufferReleased(wpeView, wpeBuf)
+	h.exportFrame(v)
 }
 
-func (h *wpeHelper) exportDMABuf(v *wpeHelperView, wpeView, wpeBuf uintptr, key bufferKey, width, height int) bool {
-	nPlanes := int(h.libs.wpeBufferDMABufGetNPlanes(wpeBuf))
-	if nPlanes <= 0 || nPlanes > maxIPCPlanes {
-		return false
+func (h *wpeHelper) exportFrame(v *wpeHelperView) {
+	v.dirty = false
+	buf := v.lastBuf
+	w, height := int(h.libs.wpeBufferGetWidth(buf)), int(h.libs.wpeBufferGetHeight(buf))
+	n := int64(w) * int64(height) * 4
+	if validateSHMGeometry(w, height, w*4, n) != nil {
+		return
 	}
-	fourcc := h.libs.wpeBufferDMABufGetFormat(wpeBuf)
-	modifier := h.libs.wpeBufferDMABufGetMod(wpeBuf)
-	// ggfx v0.15.0 refuses DRM_FORMAT_MOD_INVALID (implicit modifiers) and any
-	// modifier not advertised by host.QueryVulkanDRMInfo(); fall back to SHM.
-	if !isDMABufModifierSupported(h.gpuInfo.Modifiers, fourcc, modifier) {
-		return false
+	var gerr, size uintptr
+	// transfer none: the GBytes and its data belong to buf.
+	b := h.libs.wpeBufferImportToPixels(buf, &gerr)
+	if gerr != 0 {
+		h.libs.gErrorFree(gerr)
 	}
-
-	minRowBytes := uint64(width) * 4
-	rawFDs := make([]int, nPlanes)
-	planes := make([]IPCPlaneMeta, nPlanes)
-	for i := range nPlanes {
-		rawFD := int(h.libs.wpeBufferDMABufGetFD(wpeBuf, uint32(i)))
-		if rawFD < 0 {
-			return false
-		}
-		stride := h.libs.wpeBufferDMABufGetStride(wpeBuf, uint32(i))
-		if i == 0 && uint64(stride) < minRowBytes {
-			return false
-		}
-		if i > 0 {
-			if stride == 0 {
-				return false
-			}
-			// ggfx v0.15.0 refuses disjoint multi-object planes; fall back to SHM.
-			same, err := sameOSFDObject(rawFDs[0], rawFD)
-			if err != nil || !same {
-				return false
-			}
-		}
-		rawFDs[i] = rawFD
-		planes[i] = IPCPlaneMeta{
-			Stride:   stride,
-			Offset:   h.libs.wpeBufferDMABufGetOffset(wpeBuf, uint32(i)),
-			Modifier: modifier,
-		}
+	if b == 0 || gerr != 0 {
+		h.sendEvent(EventError, IPCError{ViewID: v.viewID, Message: "WPE pixel import failed"}, nil)
+		return
 	}
-
-	sendFDs := make([]int, 0, nPlanes+1)
-	defer func() {
-		// Always close our dup'd copies once Send returns (or on any early exit).
-		closeFDs(sendFDs)
-	}()
-
-	for _, rawFD := range rawFDs {
-		dup, err := dupFD(rawFD)
-		if err != nil {
-			return false
-		}
-		sendFDs = append(sendFDs, dup)
+	data := h.libs.gBytesGetData(b, &size)
+	if data == nil || int64(size) < n {
+		return
 	}
-
-	// Export producer -> consumer read fence via DMA_BUF_IOCTL_EXPORT_SYNC_FILE
-	// (falling back to poll(POLLIN) on kernels without sync_file export).
-	hasSync := false
-	if syncFD, ok := exportDMABufSyncFile(sendFDs[0]); ok {
-		sendFDs = append(sendFDs, syncFD)
-		hasSync = true
-	}
-
-	// Keep WPEBuffer alive until parent sends MethodReleaseBuffer(bufferID, gen).
-	h.libs.gObjectRef(wpeBuf)
-	v.liveBuffers[key] = &wpeHeldBuffer{
-		wpeView: wpeView,
-		wpeBuf:  wpeBuf,
-		key:     key,
-	}
-
-	msg, err := makeIPCMessage(EventFrameDMABuf, 0, IPCFrameDMABuf{
-		ViewID:      v.viewID,
-		BufferID:    key.bufferID,
-		Gen:         key.gen,
-		Width:       width,
-		Height:      height,
-		FourCC:      fourcc,
-		Planes:      planes,
-		HasSyncFile: hasSync,
-	})
-	if err != nil || h.conn.Send(msg, sendFDs) != nil {
-		delete(v.liveBuffers, key)
-		h.libs.wpeViewBufferRendered(wpeView, wpeBuf)
-		h.libs.wpeViewBufferReleased(wpeView, wpeBuf)
-		h.libs.gObjectUnref(wpeBuf)
-		return true
-	}
-
-	h.libs.wpeViewBufferRendered(wpeView, wpeBuf)
-	return true
-}
-
-func (h *wpeHelper) exportSHMBuf(v *wpeHelperView, wpeView, wpeBuf uintptr, key bufferKey, width, height int) bool {
-	var (
-		src    []byte
-		stride int
-		format uint32 = DRMFormatARGB8888
-		gbytes uintptr
-	)
-
-	if h.libs.wpeBufferSHMGetType != nil && h.libs.wpeBufferSHMGetData != nil &&
-		h.libs.gTypeCheckInstanceIsA(wpeBuf, h.libs.wpeBufferSHMGetType()) != 0 {
-		stride = int(h.libs.wpeBufferSHMGetStride(wpeBuf))
-		if h.libs.wpeBufferSHMGetFormat != nil {
-			format = h.libs.wpeBufferSHMGetFormat(wpeBuf)
-		}
-		if stride < width*4 {
-			stride = width * 4
-		}
-		dataPtr := h.libs.wpeBufferSHMGetData(wpeBuf)
-		if dataPtr == nil {
-			return false
-		}
-		src = unsafe.Slice(dataPtr, stride*height)
-	} else if h.libs.wpeBufferImportToPixels != nil {
-		var gerr uintptr
-		gbytes = h.libs.wpeBufferImportToPixels(wpeBuf, &gerr)
-		if gerr != 0 {
-			h.libs.gErrorFree(gerr)
-		}
-		if gbytes == 0 {
-			return false
-		}
-		defer h.libs.gBytesUnref(gbytes)
-		var size uintptr
-		dataPtr := h.libs.gBytesGetData(gbytes, &size)
-		if dataPtr == nil || int(size) < width*height*4 {
-			return false
-		}
-		stride = int(size) / height
-		src = unsafe.Slice(dataPtr, int(size))
-	} else {
-		return false
-	}
-
-	// Retain a CPU copy for fast Snapshot RPCs.
-	if len(v.lastSHM) != len(src) {
-		v.lastSHM = make([]byte, len(src))
-	}
-	copy(v.lastSHM, src)
-	v.lastWidth, v.lastHeight, v.lastStride, v.lastFormat = width, height, stride, format
-
-	fd, err := createSHMMemfd(src)
+	fd, err := createSHMMemfd(unsafe.Slice(data, int(n)))
 	if err != nil {
-		return false
+		h.sendEvent(EventError, IPCError{ViewID: v.viewID, Message: err.Error()}, nil)
+		return
 	}
 	defer closeOSFD(fd)
-
-	h.libs.gObjectRef(wpeBuf)
-	v.liveBuffers[key] = &wpeHeldBuffer{
-		wpeView: wpeView,
-		wpeBuf:  wpeBuf,
-		key:     key,
-	}
-
-	msg, err := makeIPCMessage(EventFrameSHM, 0, IPCFrameSHM{
-		ViewID:   v.viewID,
-		BufferID: key.bufferID,
-		Gen:      key.gen,
-		Width:    width,
-		Height:   height,
-		Stride:   stride,
-		Format:   format,
-		SHMSize:  int64(len(src)),
-	})
-	if err != nil || h.conn.Send(msg, []int{fd}) != nil {
-		delete(v.liveBuffers, key)
-		h.libs.wpeViewBufferRendered(wpeView, wpeBuf)
-		h.libs.wpeViewBufferReleased(wpeView, wpeBuf)
-		h.libs.gObjectUnref(wpeBuf)
-		return true
-	}
-
-	h.libs.wpeViewBufferRendered(wpeView, wpeBuf)
-	return true
-}
-
-func (h *wpeHelper) handleReleaseBuffer(p IPCReleaseBuffer) {
-	v := h.views[p.ViewID]
-	if v == nil {
-		return
-	}
-	key := bufferKey{bufferID: p.BufferID, gen: p.Gen}
-	held := v.liveBuffers[key]
-	if held == nil {
-		return
-	}
-	delete(v.liveBuffers, key)
-	// Bump generation so the next export of this buffer slot gets a fresh generation
-	// once WPE reuses the backing buffer.
-	v.bufIDToGen[p.BufferID] = p.Gen + 1
-	h.libs.wpeViewBufferReleased(held.wpeView, held.wpeBuf)
-	h.libs.gObjectUnref(held.wpeBuf)
+	v.seq++
+	v.inFlight = true
+	h.sendEvent(EventFrameSHM, IPCFrameSHM{ViewID: v.viewID, Seq: v.seq, Width: w, Height: height, Stride: w * 4, Format: WPEPixelFormatARGB8888, SHMSize: n}, []int{fd})
 }
 
 func (h *wpeHelper) onNotifyURI(userData, wv uintptr) {
@@ -1028,7 +842,7 @@ func (h *wpeHelper) onViewCreatePopup(userData, parentWV, navAction uintptr) uin
 		}
 	}
 	if popupURL != "" {
-		if block, _ := shouldBlockNavigation(parent.cfg.AllowFileURLs, parent.cfg.BlockDirectLoopback, parent.cfg.CustomSchemes, popupURL); block {
+		if block, _ := parent.cfg.block(popupURL); block {
 			return 0
 		}
 	}
@@ -1061,8 +875,15 @@ func (h *wpeHelper) onAuthenticate(userData, authReq uintptr) int32 {
 	host := goStringFromC(h.libs.webkitAuthReqGetHost(authReq))
 	port := int(h.libs.webkitAuthReqGetPort(authReq))
 
+	if isForProxy {
+		if h.libs.authRetry(authReq) == 0 {
+			v.authFails = 0
+		} else {
+			v.authFails++
+		}
+	}
 	if shouldRespondToProxyAuth(v.cfg.ProxyURL, v.cfg.ProxyUser, isForProxy, host, port, v.authFails) {
-		v.authFails++
+
 		uBytes := cStringBytes(v.cfg.ProxyUser)
 		pBytes := cStringBytes(v.cfg.ProxyPass)
 		cred := h.libs.webkitCredentialNew(&uBytes[0], &pBytes[0], webkitCredentialPersistenceForSession)
@@ -1101,7 +922,7 @@ func (h *wpeHelper) onDecidePolicy(userData, decision uintptr, decisionType int3
 		return 0
 	}
 	uri := goStringFromC(h.libs.webkitURIRequestGetURI(req))
-	if block, reason := shouldBlockNavigation(v.cfg.AllowFileURLs, v.cfg.BlockDirectLoopback, v.cfg.CustomSchemes, uri); block {
+	if block, reason := v.cfg.block(uri); block {
 		h.libs.webkitPolicyDecisionIgnore(decision)
 		h.sendEvent(EventError, IPCError{ViewID: v.viewID, Message: reason}, nil)
 		return 1
@@ -1111,13 +932,18 @@ func (h *wpeHelper) onDecidePolicy(userData, decision uintptr, decisionType int3
 		h.nextReqID++
 		reqID := h.nextReqID
 		h.libs.gObjectRef(decision)
-		h.pendingNav[reqID] = decision
+		h.pendingNav[reqID] = pendingObject{v.viewID, decision}
+		main := decisionType == webkitPolicyDecisionTypeNavigationAction
+		if h.libs.frameName != nil {
+			name := strings.ToLower(goStringFromC(h.libs.frameName(action)))
+			main = main && (name == "" || name == "_top" || name == "_self")
+		}
 		h.sendEvent(EventNavCheck, IPCNavCheck{
 			ReqID:            reqID,
 			ViewID:           v.viewID,
 			URL:              uri,
-			IsMainFrame:      true,
-			IsExternalScheme: isExternalScheme(uri, v.cfg.CustomSchemes),
+			IsMainFrame:      main,
+			IsExternalScheme: IsExternalScheme(uri, linuxSchemes(v.cfg.CustomSchemes)),
 			IsPopup:          decisionType == webkitPolicyDecisionTypeNewWindowAction,
 		}, nil)
 		return 1
@@ -1126,7 +952,7 @@ func (h *wpeHelper) onDecidePolicy(userData, decision uintptr, decisionType int3
 }
 
 func (h *wpeHelper) handleNavCheckResponse(p IPCNavCheckResponse) {
-	decision := h.pendingNav[p.ReqID]
+	decision := h.pendingNav[p.ReqID].ptr
 	if decision == 0 {
 		return
 	}
@@ -1189,47 +1015,29 @@ func (h *wpeHelper) onEvalFinished(userData, sourceObj, asyncRes uintptr) {
 	}, nil)
 }
 
-func (h *wpeHelper) handleSnapshot(p IPCSnapshot) {
-	v := h.views[p.ViewID]
-	if v == nil || len(v.lastSHM) == 0 || v.lastWidth <= 0 || v.lastHeight <= 0 {
-		h.sendEvent(EventSnapshotResult, IPCSnapshotResult{
-			ReqID:  p.ReqID,
-			ViewID: p.ViewID,
-			Error:  "no rendered frame available for snapshot",
-		}, nil)
-		return
-	}
-	fd, err := createSHMMemfd(v.lastSHM)
-	if err != nil {
-		h.sendEvent(EventSnapshotResult, IPCSnapshotResult{
-			ReqID:  p.ReqID,
-			ViewID: p.ViewID,
-			Error:  err.Error(),
-		}, nil)
-		return
-	}
-	defer closeOSFD(fd)
-
-	h.sendEvent(EventSnapshotResult, IPCSnapshotResult{
-		ReqID:   p.ReqID,
-		ViewID:  p.ViewID,
-		Width:   v.lastWidth,
-		Height:  v.lastHeight,
-		Stride:  v.lastStride,
-		Format:  v.lastFormat,
-		SHMSize: int64(len(v.lastSHM)),
-	}, []int{fd})
-}
-
 func (h *wpeHelper) onSchemeRequest(userData, req uintptr) {
+	if req == 0 {
+		return
+	}
 	v := h.views[uint64(userData)]
-	if v == nil || req == 0 {
+	if h.libs.requestView != nil {
+		v = nil
+		wv := h.libs.requestView(req)
+		for _, candidate := range h.views {
+			if candidate.webView == wv {
+				v = candidate
+				break
+			}
+		}
+	}
+	if v == nil {
+		h.finishSchemeError(req, "view closed")
 		return
 	}
 	h.nextReqID++
 	reqID := h.nextReqID
 	h.libs.gObjectRef(req)
-	h.pendingScheme[reqID] = req
+	h.pendingScheme[reqID] = pendingObject{v.viewID, req}
 
 	method := http.MethodGet
 	if h.libs.webkitSchemeReqGetHTTPMethod != nil {
@@ -1237,16 +1045,53 @@ func (h *wpeHelper) onSchemeRequest(userData, req uintptr) {
 			method = m
 		}
 	}
-	h.sendEvent(EventSchemeRequest, IPCSchemeRequest{
-		ReqID:  reqID,
-		ViewID: v.viewID,
-		Method: method,
-		URL:    goStringFromC(h.libs.webkitSchemeReqGetURI(req)),
-	}, nil)
+	p := IPCSchemeRequest{ReqID: reqID, ViewID: v.viewID, Method: method, URL: goStringFromC(h.libs.webkitSchemeReqGetURI(req))}
+	fail := func() { h.handleSchemeResponse(IPCSchemeResponse{ReqID: reqID, Error: "scheme request failed"}) }
+	if h.libs.requestHeaders != nil && h.libs.headersForeach != nil {
+		if headers := h.libs.requestHeaders(req); headers != 0 {
+			h.headerDest = make(http.Header)
+			h.libs.headersForeach(headers, h.tramps.header, 0)
+			p.Headers = h.headerDest
+			h.headerDest = nil
+		}
+	}
+	if h.libs.requestBody != nil {
+		if stream := h.libs.requestBody(req); stream != 0 {
+			defer h.libs.gObjectUnref(stream) // transfer full
+			chunk := make([]byte, 64<<10)
+			for {
+				var gerr uintptr
+				n := h.libs.streamRead(stream, &chunk[0], uintptr(len(chunk)), 0, &gerr)
+				if gerr != 0 {
+					h.libs.gErrorFree(gerr)
+					fail()
+					return
+				}
+				if n < 0 || len(p.Body)+n > maxIPCSHMSize {
+					fail()
+					return
+				}
+				if n == 0 {
+					break
+				}
+				p.Body = append(p.Body, chunk[:n]...)
+			}
+		}
+	}
+	fds, err := encodeBody(&p.Body, &p.BodySize)
+	if err != nil {
+		fail()
+		return
+	}
+	defer closeFDs(fds)
+	msg, err := makeIPCMessage(EventSchemeRequest, 0, p)
+	if err != nil || h.conn.Send(msg, fds) != nil {
+		fail()
+	}
 }
 
 func (h *wpeHelper) handleSchemeResponse(p IPCSchemeResponse) {
-	req := h.pendingScheme[p.ReqID]
+	req := h.pendingScheme[p.ReqID].ptr
 	if req == 0 {
 		return
 	}
@@ -1254,14 +1099,7 @@ func (h *wpeHelper) handleSchemeResponse(p IPCSchemeResponse) {
 	defer h.libs.gObjectUnref(req)
 
 	if p.Error != "" {
-		dom := cStringBytes("ggui-webview-scheme")
-		msg := cStringBytes(p.Error)
-		quark := h.libs.gQuarkFromStatic(&dom[0])
-		gerr := h.libs.gErrorNewLiteral(quark, 1, &msg[0])
-		runtime.KeepAlive(dom)
-		runtime.KeepAlive(msg)
-		h.libs.webkitSchemeReqFinishError(req, gerr)
-		h.libs.gErrorFree(gerr)
+		h.finishSchemeError(req, p.Error)
 		return
 	}
 
@@ -1296,6 +1134,15 @@ func (h *wpeHelper) handleSchemeResponse(p IPCSchemeResponse) {
 	h.libs.webkitSchemeRespSetContentType(resp, &ctBytes[0])
 	runtime.KeepAlive(ctBytes)
 
+	if h.libs.setHeaders != nil && h.libs.headersNew != nil && h.libs.headersAppend != nil && len(p.Headers) > 0 {
+		headers := h.libs.headersNew(1) // SOUP_MESSAGE_HEADERS_RESPONSE
+		for k, vals := range p.Headers {
+			for _, value := range vals {
+				h.libs.headersAppend(headers, k, value)
+			}
+		}
+		h.libs.setHeaders(resp, headers) // transfer full
+	}
 	h.libs.webkitSchemeReqFinishWithResp(req, resp)
 	h.libs.gObjectUnref(resp)
 }
@@ -1307,17 +1154,23 @@ func (h *wpeHelper) handleInputPointer(p IPCInputPointer) {
 	}
 	var ev uintptr
 	switch p.Kind {
-	case "move":
+	case "move", "enter", "leave":
+		kind := uint32(3)
+		if p.Kind == "enter" {
+			kind = 4
+		} else if p.Kind == "leave" {
+			kind = 5
+		}
 		if h.libs.wpeEventPointerMoveNew != nil {
-			ev = h.libs.wpeEventPointerMoveNew(3 /* WPE_EVENT_POINTER_MOVE */, v.wpeView, 0, 0, p.Modifiers, p.X, p.Y, 0, 0)
+			ev = h.libs.wpeEventPointerMoveNew(kind, v.wpeView, 0, eventTime(p.TimeMS), p.Modifiers, p.X, p.Y, 0, 0)
 		}
 	case "down":
 		if h.libs.wpeEventPointerButtonNew != nil {
-			ev = h.libs.wpeEventPointerButtonNew(1 /* WPE_EVENT_POINTER_DOWN */, v.wpeView, 0, 0, p.Modifiers, p.Button, p.X, p.Y, 1)
+			ev = h.libs.wpeEventPointerButtonNew(1 /* WPE_EVENT_POINTER_DOWN */, v.wpeView, 0, eventTime(p.TimeMS), p.Modifiers, p.Button, p.X, p.Y, p.ClickCount)
 		}
 	case "up":
 		if h.libs.wpeEventPointerButtonNew != nil {
-			ev = h.libs.wpeEventPointerButtonNew(2 /* WPE_EVENT_POINTER_UP */, v.wpeView, 0, 0, p.Modifiers, p.Button, p.X, p.Y, 0)
+			ev = h.libs.wpeEventPointerButtonNew(2 /* WPE_EVENT_POINTER_UP */, v.wpeView, 0, eventTime(p.TimeMS), p.Modifiers, p.Button, p.X, p.Y, 0)
 		}
 	}
 	if ev != 0 {
@@ -1331,7 +1184,7 @@ func (h *wpeHelper) handleInputWheel(p IPCInputWheel) {
 	if v == nil || v.wpeView == 0 || h.libs.wpeViewEvent == nil || h.libs.wpeEventScrollNew == nil || h.libs.wpeEventUnref == nil {
 		return
 	}
-	ev := h.libs.wpeEventScrollNew(v.wpeView, 0, 0, p.Modifiers, p.DeltaX, p.DeltaY, 1, 0, p.X, p.Y)
+	ev := h.libs.wpeEventScrollNew(v.wpeView, 0, eventTime(p.TimeMS), p.Modifiers, p.DeltaX, p.DeltaY, wpeBool(p.Precise), 0, p.X, p.Y)
 	if ev != 0 {
 		h.libs.wpeViewEvent(v.wpeView, ev)
 		h.libs.wpeEventUnref(ev)
@@ -1347,7 +1200,7 @@ func (h *wpeHelper) handleInputKey(p IPCInputKey) {
 	if p.Kind == "up" {
 		kind = 8 // WPE_EVENT_KEYBOARD_KEY_UP
 	}
-	ev := h.libs.wpeEventKeyboardNew(kind, v.wpeView, 0, 0, p.Modifiers, p.KeyCode, p.KeyVal)
+	ev := h.libs.wpeEventKeyboardNew(kind, v.wpeView, 2, eventTime(p.TimeMS), p.Modifiers, p.KeyCode, p.KeyVal)
 	if ev != 0 {
 		h.libs.wpeViewEvent(v.wpeView, ev)
 		h.libs.wpeEventUnref(ev)
@@ -1361,10 +1214,24 @@ func (h *wpeHelper) destroyView(viewID uint64) {
 	}
 	delete(h.views, viewID)
 
-	for k, held := range v.liveBuffers {
-		delete(v.liveBuffers, k)
-		h.libs.wpeViewBufferReleased(held.wpeView, held.wpeBuf)
-		h.libs.gObjectUnref(held.wpeBuf)
+	if v.lastBuf != 0 {
+		h.libs.gObjectUnref(v.lastBuf)
+	}
+	for id, obj := range h.pendingScheme {
+		if obj.viewID == viewID {
+			h.handleSchemeResponse(IPCSchemeResponse{ReqID: id, Error: "view closed"})
+		}
+	}
+	for id, obj := range h.pendingNav {
+		if obj.viewID == viewID {
+			h.handleNavCheckResponse(IPCNavCheckResponse{ReqID: id})
+		}
+	}
+	for id, obj := range h.pendingEval {
+		if obj.viewID == viewID {
+			delete(h.pendingEval, id)
+			h.sendEvent(EventEvalResult, IPCEvalResult{ReqID: obj.reqID, Error: "view closed"}, nil)
+		}
 	}
 	if v.webView != 0 {
 		h.libs.gObjectUnref(v.webView)
@@ -1392,16 +1259,36 @@ func (h *wpeHelper) cleanupMainThread() {
 	for id := range h.views {
 		h.destroyView(id)
 	}
-	for reqID, req := range h.pendingScheme {
-		delete(h.pendingScheme, reqID)
-		h.libs.gObjectUnref(req)
-	}
-	for reqID, dec := range h.pendingNav {
-		delete(h.pendingNav, reqID)
-		h.libs.gObjectUnref(dec)
-	}
 	if h.display != 0 {
 		h.libs.gObjectUnref(h.display)
 		h.display = 0
 	}
+}
+
+func wpeBool(b bool) int32 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func eventTime(t uint32) uint32 {
+	if t != 0 {
+		return t
+	}
+	return uint32(time.Now().UnixMilli())
+}
+
+func (h *wpeHelper) finishSchemeError(req uintptr, reason string) {
+	dom := cStringBytes("ggui-webview-scheme")
+	msg := cStringBytes(reason)
+	if h.schemeQuark == 0 {
+		h.schemeQuark = h.libs.gQuarkFromString(&dom[0])
+	}
+	quark := h.schemeQuark
+	gerr := h.libs.gErrorNewLiteral(quark, 1, &msg[0])
+	runtime.KeepAlive(dom)
+	runtime.KeepAlive(msg)
+	h.libs.webkitSchemeReqFinishError(req, gerr)
+	h.libs.gErrorFree(gerr)
 }

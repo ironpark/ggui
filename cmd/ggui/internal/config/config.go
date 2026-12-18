@@ -408,10 +408,10 @@ var (
 		"libwayland-client", "libwayland-egl", "libwayland-cursor", "libxkbcommon",
 	}
 	DefaultWPERecommendsDeb = []string{
-		"libwpewebkit-2.0-1", "libwpeplatform-2.0-0",
+		"libwpewebkit-2.0-1",
 	}
 	DefaultWPERecommendsRPM = []string{
-		"wpewebkit", "wpeplatform",
+		"wpewebkit",
 	}
 	VulkanDependsDeb = "libvulkan1"
 	VulkanDependsRPM = "vulkan-loader"
