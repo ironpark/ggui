@@ -93,6 +93,11 @@ func (w *Window) setScale(scale float64) {
 func (w *Window) takeDirty(scale float64) dirtyReason {
 	w.setScale(scale)
 	dirtyBits := dirtyReason(w.dirty.Swap(0))
+	// After the swap, not before: a WebView's invalidation that finds the
+	// flag still set is dropped, and this frame, which paints after this,
+	// shows what it announced. One that comes later marks the window dirty
+	// again. See webHost.invalidate.
+	w.web.invalidated.Store(false)
 	if w.canvas.fs().semOff && (w.performs.Load() > 0 || w.semWanted.Load() || w.ax.Listening()) {
 		dirtyBits |= dirtyOther
 	}
@@ -152,6 +157,11 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	fs.coveredLoops = w.coveredLoops
 	fs.webWindow = w
 	fs.webRenderMode = w.web.renderMode()
+	if w.web.activeOrPrevious() {
+		// Before the slots paint: what a driver staged since the last frame
+		// is what they draw in this one.
+		w.web.drainOnPaint()
+	}
 	pass := paintPass{
 		size:    logical,
 		tracing: d.tracing,

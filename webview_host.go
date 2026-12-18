@@ -39,7 +39,11 @@ type mountedWebSlot struct {
 	bounds  image.Rectangle
 	clip    image.Rectangle
 	scale   float64
-	visible bool
+	visible bool // the view is shown; false for one mounted but not presentable
+	// region is the part of clip nothing covers, as last given to a
+	// webview.VisibleRegionView. It is replaced, never changed in place: the
+	// present hook reads the slice it was handed on the main thread.
+	region []image.Rectangle
 }
 
 type pendingWebHide struct {
@@ -49,7 +53,8 @@ type pendingWebHide struct {
 }
 
 // webHost manages native WebView slots leased by a single Window.
-// All fields except shortcuts and appliedSyncGen are confined to the Window's UI thread.
+// All fields except shortcuts, appliedSyncGen and invalidated are confined to
+// the Window's UI thread.
 type webHost struct {
 	driver          webview.Driver // nil -> webview.DefaultDriver()
 	sink            underlaySink
@@ -64,6 +69,40 @@ type webHost struct {
 	wantSyncGen     uint64
 	appliedSyncGen  atomic.Uint64
 	shortcuts       atomic.Pointer[ShortcutSnapshot]
+	// invalidated is set from the time a native view asks for its slot to be
+	// painted again until the frame that will paint it takes the window's
+	// dirt (Window.takeDirty), so that a view announcing sixty frames a
+	// second marks the window dirty once for each one painted.
+	invalidated atomic.Bool
+}
+
+// invalidate asks w, whose host h is, for a whole frame because a native
+// view has something new to show: a frame, a cursor, or itself, now
+// presentable. It may be called from any goroutine and does no more than mark
+// the window dirty and wake its loop, once for all the calls that come before
+// the frame is painted.
+func (h *webHost) invalidate(w *Window) {
+	if h.invalidated.CompareAndSwap(false, true) {
+		wakeWindow(w)
+	}
+}
+
+// drainOnPaint lets a driver that stages work for the UI goroutine
+// (webview.PaintDrainer) carry it out. See there for when it is called.
+func (h *webHost) drainOnPaint() {
+	if d, ok := h.activeDriver().(webview.PaintDrainer); ok {
+		d.DrainOnPaint()
+	}
+}
+
+// windowMoved tells the mounted native views that need to know
+// (webview.WindowMoveView) that the window moved on screen. UI thread only.
+func (h *webHost) windowMoved() {
+	for _, sl := range h.mounted {
+		if mv, ok := sl.view.(webview.WindowMoveView); ok {
+			mv.WindowMoved()
+		}
+	}
 }
 
 func (h *webHost) activeDriver() webview.Driver {
@@ -125,7 +164,19 @@ func (h *webHost) detachAll(w *Window, sink underlaySink) {
 			ctrl.detachFrom(w)
 		}
 	}
-	h.pendingHides = h.pendingHides[:0]
+	// A hide queued for a present that has not run will not run now: the
+	// window is closing or hidden and presents nothing more, and the next
+	// frame after a Show starts from an empty queue. Hide those views here,
+	// or one unmounted in the last frame stays showing over the window, or
+	// over the one it is mounted in next. applyNativeHide leaves alone a view
+	// another window has since taken.
+	if len(h.pendingHides) > 0 {
+		for _, ph := range h.pendingHides {
+			ph.ctrl.applyNativeHide(ph.view)
+		}
+		clear(h.pendingHides)
+		h.pendingHides = h.pendingHides[:0]
+	}
 	h.hadSlots = false
 	h.needsSync = true
 	h.forcePTSync = true
@@ -194,6 +245,19 @@ func (w *Window) onWebViewFocused(ctrl *WebViewController) {
 	}
 }
 
+// onWebViewKey dispatches a shortcut chord intercepted from a focused native
+// WebView through ggui's standard key path once and resets held keyboard state
+// so neither the key nor its modifiers can stick after the native view eats keyUp.
+func (w *Window) onWebViewKey(ev webview.KeyEvent) {
+	w.onKeyEvent(ggwd.KeyEvent{
+		Key:       ev.Key,
+		Pressed:   true,
+		Repeat:    ev.Repeat,
+		Modifiers: ev.Mods,
+	})
+	w.keyboard.Reset()
+}
+
 // ShortcutSnapshot returns the immutable keyboard shortcut snapshot from the
 // last frame, for native WebView backends deciding whether to intercept a chord.
 func (w *Window) ShortcutSnapshot() *ShortcutSnapshot {
@@ -223,7 +287,10 @@ func (w *Window) attachPendingUnderlaySlots(fs *frameState, scale float64) bool 
 			continue
 		}
 		mode, view, _, _, ok := sl.ctrl.attach(w, drv, target)
-		if ok && view != nil && mode == webview.RenderUnderlay {
+		// A view not presentable yet gets no hole, so painting again would
+		// only paint the placeholder again: its OnInvalidate brings the frame
+		// that punches one.
+		if ok && view != nil && mode == webview.RenderUnderlay && viewPresentable(view) {
 			attached = true
 		}
 	}
@@ -235,8 +302,8 @@ func (w *Window) attachPendingUnderlaySlots(fs *frameState, scale float64) bool 
 // All map and reactive state updates stay on the UI thread; the hook handed to
 // SyncNextPresent performs ONLY idempotent, generation-guarded native calls.
 func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlaySink) {
-	// Always publish the latest immutable shortcut snapshot.
-	w.web.shortcuts.Store(buildShortcutSnapshot(&w.input))
+	// Always publish the latest immutable shortcut snapshot (including inspector chord).
+	w.web.shortcuts.Store(buildShortcutSnapshot(&w.input, w.cfg.Inspector != "", w.inspectChord))
 
 	if len(w.web.pendingHides) > 0 {
 		applied := w.web.appliedSyncGen.Load()
@@ -250,6 +317,10 @@ func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlayS
 		return
 	}
 
+	// The slots have painted: what a driver staged for this frame's paint is
+	// drawn, and what the paint replaced can go.
+	w.web.drainOnPaint()
+
 	drv := w.web.activeDriver()
 	effectiveMode := w.web.renderMode()
 	target := w.webHostTarget(scale)
@@ -262,6 +333,8 @@ func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlayS
 		bounds image.Rectangle
 		clip   image.Rectangle
 		scale  float64
+		reveal bool
+		region []image.Rectangle
 	}
 	type hideCmd struct {
 		ctrl *WebViewController
@@ -302,12 +375,37 @@ func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlayS
 
 		// Note: suspended controllers ARE attached here so remounting a suspended
 		// tab automatically resumes it from its saved URL.
-		mode, view, gen, _, ok := ctrl.attach(w, drv, target)
+		mode, view, gen, attached, ok := ctrl.attach(w, drv, target)
 		if !ok || view == nil {
 			continue
 		}
-		if mode == webview.RenderUnderlay && (!sink.supportsUnderlay || !sl.holePunched) {
+		if mode == webview.RenderUnderlay && !sink.supportsUnderlay {
 			continue
+		}
+		if attached && mode == webview.RenderTexture {
+			// The slot painted before it had this view: paint it again, to
+			// draw what the view has and to register the regions that
+			// forward it the pointer. (An underlay attaches before its
+			// frame is published; see attachPendingUnderlaySlots.)
+			wakeWindow(w)
+		}
+
+		// reveal says whether this frame shows the view. An underlay shows
+		// through the hole the paint punched, which it punched only for a
+		// view presentable then; a texture is drawn whenever the view has
+		// one. A view not revealed stays mounted, so that its lease is
+		// released like any other's, but hidden under the opaque placeholder
+		// with no pass-through, until its OnInvalidate brings a frame that
+		// reveals it.
+		presentable := viewPresentable(view)
+		reveal := presentable
+		if mode == webview.RenderUnderlay {
+			reveal = sl.holePunched
+			if !reveal && presentable {
+				// It became presentable, or was attached, after the paint
+				// that would have punched its hole: paint again.
+				wakeWindow(w)
+			}
 		}
 
 		prev := w.web.mounted[ctrl]
@@ -317,13 +415,24 @@ func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlayS
 			stateChanged = true
 		}
 
-		if mode == webview.RenderUnderlay {
+		// A view that takes its pointer input from ggui is handed what ggui's
+		// hit-testing routes to its slot (webViewKeyHandler.HandlePointer),
+		// so the OS must not route the pointer past ggui there.
+		_, forwardsPointer := view.(webview.PointerInputView)
+		_, wantsRegion := view.(webview.VisibleRegionView)
+		var region []image.Rectangle
+		if reveal && (mode == webview.RenderUnderlay || wantsRegion) {
+			region = subtractRects(clipRect, occs)
+		}
+		if reveal && mode == webview.RenderUnderlay {
 			underlayActive = true
-			ptRects := subtractRects(clipRect, occs)
-			passThrough = append(passThrough, ptRects...)
+			if !forwardsPointer {
+				passThrough = append(passThrough, region...)
+			}
 		}
 
-		if prev.view != view || prev.gen != gen || prev.bounds != fullBounds || prev.clip != clipRect || prev.scale != scale || !prev.visible {
+		if prev.view != view || prev.gen != gen || prev.bounds != fullBounds || prev.clip != clipRect || prev.scale != scale ||
+			prev.visible != reveal || !slices.Equal(prev.region, region) {
 			stateChanged = true
 			prev.view = view
 			prev.gen = gen
@@ -331,7 +440,8 @@ func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlayS
 			prev.bounds = fullBounds
 			prev.clip = clipRect
 			prev.scale = scale
-			prev.visible = true
+			prev.visible = reveal
+			prev.region = region
 		}
 
 		// Always capture the full desired state for idempotent main-thread application.
@@ -342,6 +452,8 @@ func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlayS
 			bounds: fullBounds,
 			clip:   clipRect,
 			scale:  scale,
+			reveal: reveal,
+			region: region,
 		})
 	}
 
@@ -429,7 +541,7 @@ func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlayS
 				h.ctrl.applyNativeHide(h.view)
 			}
 			for _, s := range shows {
-				s.ctrl.applyNativeShow(s.gen, s.view, s.bounds, s.clip, s.scale)
+				s.ctrl.applyNativeShow(s.gen, s.view, s.bounds, s.clip, s.scale, s.reveal, s.region)
 			}
 			for {
 				cur := w.web.appliedSyncGen.Load()

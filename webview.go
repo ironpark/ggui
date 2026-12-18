@@ -6,8 +6,10 @@ import (
 	"image"
 	"image/color"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/platform/webview"
@@ -22,6 +24,12 @@ var ErrWebViewUnavailable = webview.ErrUnavailable
 // ErrWebViewClosed reports that an operation was attempted on a permanently
 // closed WebViewController.
 var ErrWebViewClosed = errors.New("ggui: webview controller closed")
+
+// ErrWebViewUIThread reports that WebViewController.EvalJS or Snapshot was
+// called on the UI goroutine. Both wait for an answer the web engine delivers
+// through the very loop that goroutine runs, so waiting there would never
+// end: call them from another goroutine, and Post the result back.
+var ErrWebViewUIThread = errors.New("ggui: WebViewController.EvalJS and Snapshot wait for the web engine and must not be called on the UI goroutine; call them from another goroutine")
 
 // NavigationRequest describes a pending navigation passed to WebViewConfig.CheckNavigate.
 type NavigationRequest = webview.NavigationRequest
@@ -46,6 +54,11 @@ type WebViewConfig struct {
 	DisableWebRTC       bool
 	CustomSchemes       map[string]http.Handler
 	CheckNavigate       func(NavigationRequest) bool
+	// CheckCertError is invoked, off the UI thread, when a TLS server
+	// certificate for host fails system validation with err. Returning true
+	// accepts the certificate for that one challenge. When it is nil every
+	// invalid certificate is rejected.
+	CheckCertError func(host string, err error) bool
 
 	// OnPopup is invoked on the owning window's UI thread when the web page opens
 	// a child popup window (e.g. OAuth window.open) so the host application can
@@ -71,6 +84,7 @@ func (c WebViewConfig) toDriver() webview.Config {
 		DisableWebRTC:       c.DisableWebRTC,
 		CustomSchemes:       c.CustomSchemes,
 		CheckNavigate:       c.CheckNavigate,
+		CheckCertError:      c.CheckCertError,
 	}
 }
 
@@ -113,6 +127,36 @@ type WebViewController struct {
 	releaseParentOnce sync.Once
 	openChildren      int
 	keyProxy          *webViewKeyHandler
+
+	// pageClosed is set when the page closed a popup's view before the
+	// application's OnPopup took the controller: nothing is left to adopt.
+	pageClosed bool
+
+	// What a fatal crash of the web content process leaves behind; see crashed.
+	crashes     []time.Time      // the fatal crashes of the last webViewCrashWindow
+	retryAt     time.Time        // attach makes no view before this
+	crashHold   bool             // too many crashes: attach makes none until asked to load
+	crashWindow *Window          // the window to wake when a view may be made again
+	crashTimer  *time.Timer      // wakes it when retryAt comes
+	now         func() time.Time // time.Now, but for a test's clock
+}
+
+// A view whose web content process died is made again after
+// webViewCrashBackoff, doubled for each crash still within
+// webViewCrashWindow, and no more than webViewCrashMax times in that window:
+// a page that kills its process on load would otherwise be loaded forever.
+const (
+	webViewCrashWindow  = 60 * time.Second
+	webViewCrashMax     = 3
+	webViewCrashBackoff = 250 * time.Millisecond
+)
+
+// clock is the time crash recovery and click counting go by.
+func (c *WebViewController) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 // NewWebViewController creates a new logical WebViewController with cfg.
@@ -176,15 +220,37 @@ func (c *WebViewController) Closed() bool {
 	return c.closed
 }
 
-// isLiveOn reports whether c currently owns a live native view leased to w.
+// isLiveOn reports whether c currently owns a native view leased to w that
+// has something to show: a view still being created, or one that stopped
+// being presentable, is not live, and its slot keeps the opaque placeholder.
 func (c *WebViewController) isLiveOn(w *Window) bool {
 	if w == nil {
 		return false
 	}
 	c.mu.Lock()
-	ok := !c.closed && !c.suspended && c.owner == w && c.view != nil
+	v := c.view
+	ok := !c.closed && !c.suspended && c.owner == w && v != nil
 	c.mu.Unlock()
-	return ok
+	return ok && viewPresentable(v)
+}
+
+// viewPresentable reports whether v may be shown: a view that does not say
+// (webview.Presenter) always may.
+func viewPresentable(v webview.View) bool {
+	if v == nil {
+		return false
+	}
+	if p, ok := v.(webview.Presenter); ok {
+		return p.Presentable()
+	}
+	return true
+}
+
+// onUIGoroutine reports whether the caller runs on a live UI loop's
+// goroutine, where waiting for the web engine would wait forever.
+func onUIGoroutine() bool {
+	l := runningLoop()
+	return l != nil && !l.closed
 }
 
 // runOnOwnerUI executes fn on w's UI thread (inline if already running inside
@@ -220,7 +286,9 @@ func (c *WebViewController) LoadURL(rawURL string) {
 	c.suspended = false
 	v := c.view
 	owner := c.owner
+	wake := c.clearCrashLocked()
 	c.mu.Unlock()
+	wakeWindow(wake)
 
 	runOnOwnerUI(owner, false, func() {
 		reactive.Set(c.url, rawURL)
@@ -248,7 +316,9 @@ func (c *WebViewController) LoadHTML(html, baseURL string) {
 	c.suspended = false
 	v := c.view
 	owner := c.owner
+	wake := c.clearCrashLocked()
 	c.mu.Unlock()
+	wakeWindow(wake)
 
 	runOnOwnerUI(owner, false, func() {
 		reactive.Set(c.url, baseURL)
@@ -262,10 +332,17 @@ func (c *WebViewController) LoadHTML(html, baseURL string) {
 	}
 }
 
+// Reload loads the current page again. After a crash that left the
+// controller on its placeholder it makes a view again, as LoadURL does.
 func (c *WebViewController) Reload() {
 	if v := c.liveView(); v != nil {
 		v.Reload()
+		return
 	}
+	c.mu.Lock()
+	wake := c.clearCrashLocked()
+	c.mu.Unlock()
+	wakeWindow(wake)
 }
 
 func (c *WebViewController) Stop() {
@@ -299,7 +376,16 @@ func (c *WebViewController) SetZoom(factor float64) {
 	}
 }
 
+// EvalJS evaluates script in the page's main frame and returns its
+// completion value as JSON text: a string quoted, a number or boolean as its
+// literal, an object or array serialized, and undefined, like null, as
+// "null". It waits for the web engine, so it must be called from a goroutine
+// other than the UI goroutine, where it returns ErrWebViewUIThread at once
+// rather than deadlock.
 func (c *WebViewController) EvalJS(ctx context.Context, script string) (string, error) {
+	if onUIGoroutine() {
+		return "", ErrWebViewUIThread
+	}
 	c.mu.Lock()
 	closed := c.closed
 	v := c.view
@@ -313,7 +399,12 @@ func (c *WebViewController) EvalJS(ctx context.Context, script string) (string, 
 	return v.EvalJS(ctx, script)
 }
 
+// Snapshot captures what the page shows. Like EvalJS it waits for the web
+// engine, and returns ErrWebViewUIThread when called on the UI goroutine.
 func (c *WebViewController) Snapshot(ctx context.Context) (*image.RGBA, error) {
+	if onUIGoroutine() {
+		return nil, ErrWebViewUIThread
+	}
 	c.mu.Lock()
 	closed := c.closed
 	v := c.view
@@ -400,6 +491,7 @@ func (c *WebViewController) Close() {
 	c.view = nil
 	owner := c.owner
 	c.owner = nil
+	c.clearCrashLocked()
 	c.mu.Unlock()
 
 	c.releaseParentLink()
@@ -430,7 +522,12 @@ func (c *WebViewController) liveView() webview.View {
 // applyNativeShow applies bounds, clip, scale, and visibility on the main thread
 // ONLY if c still owns v under the exact lease generation gen. Safe to run inside
 // a synchronized presentation hook without touching UI-thread reactive state.
-func (c *WebViewController) applyNativeShow(gen uint64, v webview.View, bounds, clip image.Rectangle, scale float64) {
+//
+// reveal is false for a view the frame did not show: one not presentable
+// yet, whose slot holds the opaque placeholder. It is still given its bounds,
+// which a view being created needs to be created at, but it is kept hidden.
+// region is the part of clip nothing covers, for a webview.VisibleRegionView.
+func (c *WebViewController) applyNativeShow(gen uint64, v webview.View, bounds, clip image.Rectangle, scale float64, reveal bool, region []image.Rectangle) {
 	if v == nil {
 		return
 	}
@@ -441,6 +538,13 @@ func (c *WebViewController) applyNativeShow(gen uint64, v webview.View, bounds, 
 		return
 	}
 	v.SetBounds(bounds, clip, scale)
+	if !reveal {
+		v.SetVisible(false)
+		return
+	}
+	if rv, ok := v.(webview.VisibleRegionView); ok {
+		rv.SetVisibleRegion(region)
+	}
 	v.SetVisible(true)
 }
 
@@ -551,13 +655,26 @@ func (c *WebViewController) callbacksFor(w *Window) webview.Callbacks {
 			child.pendingURL = rawURL
 			child.mu.Unlock()
 
+			// The child has no callbacks of its own until the application mounts
+			// it, which comes a UI turn from now at the soonest and may never
+			// come. Hear of the page closing it (an OAuth popup that redirects
+			// and closes at once) from this moment, so that it cannot go on
+			// counting among its opener's open children.
+			if b, ok := childView.(webview.PopupCloseBinder); ok {
+				b.BindPopupClose(child.popupClosedByPage)
+			}
+
 			// Post adoption to the owning window's UI thread; if the window closed
 			// before the post is accepted, roll back openChildren and close childView.
 			if !w.tryPost(func() {
 				c.mu.Lock()
 				still := !c.closed && c.gen == gen && c.owner == w
 				c.mu.Unlock()
-				if !still {
+				child.mu.Lock()
+				gone := child.pageClosed
+				child.mu.Unlock()
+				if !still || gone {
+					// A popup already closed is not one to hand the application.
 					child.Close()
 					return
 				}
@@ -581,6 +698,129 @@ func (c *WebViewController) callbacksFor(w *Window) webview.Callbacks {
 				reactive.Set(c.loading, false)
 			})
 		},
+		ShouldInterceptKey: func(ev webview.KeyEvent) bool {
+			// On the platform main thread, inside the native key handler:
+			// nothing here may block. The snapshot is an atomic load.
+			if w == nil {
+				return false
+			}
+			return w.ShortcutSnapshot().ShouldIntercept(ev.Key, ev.Mods)
+		},
+		OnKey: func(gen uint64, ev webview.KeyEvent) {
+			run(gen, func() {
+				w.onWebViewKey(ev)
+			})
+		},
+		OnInvalidate: func(gen uint64) {
+			// From any goroutine, the engine's render thread among them, and
+			// as often as once a frame: mark and wake, nothing more. A call
+			// the window has not painted for yet is dropped before any lock.
+			if w == nil || w.web.invalidated.Load() {
+				return
+			}
+			c.mu.Lock()
+			valid := !c.closed && c.gen == gen && c.owner == w
+			c.mu.Unlock()
+			if valid {
+				w.web.invalidate(w)
+			}
+		},
+		OnCrashed: func(gen uint64, fatal bool, msg string) {
+			if msg == "" {
+				msg = "webview: web content process crashed"
+			}
+			run(gen, func() {
+				if fatal {
+					c.crashed(w, msg)
+					return
+				}
+				reactive.Set(c.lastError, msg)
+			})
+		},
+	}
+}
+
+// popupClosedByPage is what a popup's view calls, from any goroutine, when
+// the page closes it before or after the application took the controller.
+func (c *WebViewController) popupClosedByPage() {
+	c.mu.Lock()
+	c.pageClosed = true
+	c.mu.Unlock()
+	c.releaseParentLink()
+}
+
+// crashed takes c's view away after its web content process died, on the UI
+// thread of w, which owns it: the view is closed, the slot goes back to the
+// opaque placeholder with the next frame, and attach makes another view once
+// the backoff has passed, or none at all when the view keeps crashing, until
+// LoadURL, LoadHTML or Reload asks for one.
+func (c *WebViewController) crashed(w *Window, msg string) {
+	now := c.clock()
+	c.mu.Lock()
+	if c.closed || c.owner != w {
+		c.mu.Unlock()
+		return
+	}
+	since := now.Add(-webViewCrashWindow)
+	c.crashes = append(slices.DeleteFunc(c.crashes, func(t time.Time) bool { return !t.After(since) }), now)
+	if c.crashTimer != nil {
+		c.crashTimer.Stop()
+		c.crashTimer = nil
+	}
+	c.crashWindow = w
+	if n := len(c.crashes); n > webViewCrashMax {
+		c.crashHold = true
+	} else {
+		delay := webViewCrashBackoff << (n - 1)
+		c.retryAt = now.Add(delay)
+		// Nothing else would paint the window when the backoff ends.
+		c.crashTimer = time.AfterFunc(delay, func() { wakeWindow(w) })
+	}
+	c.gen++ // what the dead view still reports is stale
+	v := c.view
+	c.view = nil
+	c.owner = nil
+	c.mu.Unlock()
+
+	if v != nil {
+		v.SetVisible(false)
+		v.Close()
+	}
+	w.web.forgetAndInvalidate(c)
+	w.markDirty(dirtyOther)
+	reactive.Set(c.focused, false)
+	reactive.Set(c.loading, false)
+	reactive.Set(c.available, false)
+	reactive.Set(c.lastError, msg)
+}
+
+// crashGateLocked reports whether attach must make no view now: after too
+// many crashes, or before the backoff of the last one has passed.
+func (c *WebViewController) crashGateLocked() bool {
+	return c.crashHold || (!c.retryAt.IsZero() && c.clock().Before(c.retryAt))
+}
+
+// clearCrashLocked forgets the crashes, as asking for a load does and as
+// closing does, and returns the window to wake if a view was being withheld.
+func (c *WebViewController) clearCrashLocked() *Window {
+	withheld := c.crashHold || !c.retryAt.IsZero()
+	w := c.crashWindow
+	c.crashes, c.retryAt, c.crashHold, c.crashWindow = nil, time.Time{}, false, nil
+	if c.crashTimer != nil {
+		c.crashTimer.Stop()
+		c.crashTimer = nil
+	}
+	if !withheld {
+		return nil
+	}
+	return w
+}
+
+// wakeWindow asks w, if any and still open, for a whole frame. It is safe
+// from any goroutine.
+func wakeWindow(w *Window) {
+	if w != nil && !w.Closed() {
+		w.markDirty(dirtyOther)
 	}
 }
 
@@ -596,6 +836,11 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 	if drv == nil || !drv.Available() {
 		c.mu.Unlock()
 		reactive.Set(c.available, false)
+		return webview.RenderNone, nil, 0, false, false
+	}
+	// A view that crashed is not made again before its backoff has passed.
+	if c.view == nil && c.crashGateLocked() {
+		c.mu.Unlock()
 		return webview.RenderNone, nil, 0, false, false
 	}
 	// Already leased to this window with a live native view.
@@ -670,6 +915,8 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 	}
 	c.view = v
 	c.mode = mode
+	// The backoff is spent; the crashes still count toward the next one.
+	c.retryAt = time.Time{}
 	c.mu.Unlock()
 
 	if zoom != 1.0 && zoom > 0 {
@@ -709,10 +956,46 @@ func (c *WebViewController) detachFrom(w *Window) {
 	}
 }
 
-// webViewKeyHandler bridges ggui focus / keyboard routing to a WebViewController.
+// webViewKeyHandler bridges ggui's focus, keyboard and pointer routing to a
+// WebViewController. It is the handler of the slot's hit region: always its
+// key handler, so that Tab and a click focus the WebView, and its pointer
+// handler when the native view takes its pointer input from ggui
+// (webview.PointerInputView). Everything but inFlight belongs to the UI thread.
 type webViewKeyHandler struct {
 	ctrl     *WebViewController
 	inFlight atomic.Bool
+
+	origin  Point // the slot's corner, in the coordinates pointer events arrive in
+	buttons uint8 // the buttons held, as webview.PointerButton masks
+	at      Point // the last position forwarded, in the view
+	hasAt   bool
+	hover   bool // ggui has the pointer over the slot
+	inside  bool // the page was told the pointer is over it
+	click   webViewClick
+	held    []KeyboardKey // the keys forwarded down and not yet up
+}
+
+// webViewClick counts the presses of a multiple click: the same button, soon
+// after the last and close to it.
+type webViewClick struct {
+	button webview.PointerButton
+	at     time.Time
+	pos    Point
+	count  int
+}
+
+// What makes a press the next of a multiple click, as the platforms' own
+// defaults have it.
+const (
+	webViewClickInterval = 500 * time.Millisecond
+	webViewClickSlop     = 4.0
+)
+
+// webInputEpoch is what the timestamps of forwarded input count from.
+var webInputEpoch = time.Now()
+
+func (h *webViewKeyHandler) timeMS() uint32 {
+	return uint32(h.ctrl.clock().Sub(webInputEpoch).Milliseconds())
 }
 
 func (h *webViewKeyHandler) HandleKey(ev KeyEvent) {
@@ -726,10 +1009,228 @@ func (h *webViewKeyHandler) HandleKey(ev KeyEvent) {
 			v.Focus()
 		}
 	case KeyBlur:
+		h.releaseKeys()
 		if v := h.ctrl.liveView(); v != nil && reactive.Peek(h.ctrl.focused) {
 			v.Blur()
 		}
+	case KeyPress:
+		kv := h.keyView()
+		if kv == nil || h.hostTakes(ev) {
+			return
+		}
+		repeat := slices.Contains(h.held, ev.Key)
+		if !repeat {
+			h.held = append(h.held, ev.Key)
+		}
+		kv.SendKey(webview.KeyInput{Key: ev.Key, Mods: ev.Mods, Pressed: true, Repeat: repeat, TimeMS: h.timeMS()})
+	case KeyText:
+		if kv := h.keyView(); kv != nil && ev.Text != "" {
+			kv.SendText(ev.Text)
+		}
 	}
+}
+
+// HandleKeyRelease forwards the release of a key whose press was forwarded.
+func (h *webViewKeyHandler) HandleKeyRelease(ev KeyEvent) {
+	i := slices.Index(h.held, ev.Key)
+	if i < 0 {
+		return
+	}
+	h.held = slices.Delete(h.held, i, i+1)
+	if kv := h.keyView(); kv != nil {
+		kv.SendKey(webview.KeyInput{Key: ev.Key, Mods: ev.Mods, TimeMS: h.timeMS()})
+	}
+}
+
+// ConsumesKey reports that a key forwarded to the page is the page's: a
+// bare-key shortcut does not also run, and Escape closes what the page has
+// open rather than the dialog around it. The keys ggui takes ahead of web
+// content are not forwarded and not consumed.
+func (h *webViewKeyHandler) ConsumesKey(ev KeyEvent) bool {
+	return ev.Kind == KeyPress && h.keyView() != nil && !h.hostTakes(ev)
+}
+
+// releaseKeys lets go, in the page, of every key it still holds down, as
+// focus leaves it: the releases will go elsewhere.
+func (h *webViewKeyHandler) releaseKeys() {
+	if len(h.held) == 0 {
+		return
+	}
+	kv := h.keyView()
+	for _, k := range h.held {
+		if kv != nil {
+			kv.SendKey(webview.KeyInput{Key: k, TimeMS: h.timeMS()})
+		}
+	}
+	h.held = h.held[:0]
+}
+
+// hostTakes reports whether ev is a key ggui runs ahead of web content: the
+// same rule a native view asks of ShortcutSnapshot through ShouldInterceptKey.
+func (h *webViewKeyHandler) hostTakes(ev KeyEvent) bool {
+	h.ctrl.mu.Lock()
+	w := h.ctrl.owner
+	h.ctrl.mu.Unlock()
+	return w != nil && w.ShortcutSnapshot().ShouldIntercept(ev.Key, ev.Mods)
+}
+
+// keyView is the view keys are forwarded to: a live one drawn as a texture,
+// which has no native surface to hold the OS focus and read the keyboard.
+func (h *webViewKeyHandler) keyView() webview.KeyInputView {
+	c := h.ctrl
+	c.mu.Lock()
+	v, mode, ok := c.view, c.mode, !c.closed && !c.suspended && c.owner != nil
+	c.mu.Unlock()
+	if !ok || mode != webview.RenderTexture {
+		return nil
+	}
+	kv, _ := v.(webview.KeyInputView)
+	return kv
+}
+
+// pointerView is the view pointer input is forwarded to, if c's takes it
+// from ggui and is showing in w.
+func (c *WebViewController) pointerView(w *Window) webview.PointerInputView {
+	c.mu.Lock()
+	v, ok := c.view, !c.closed && !c.suspended && c.owner != nil && (w == nil || c.owner == w)
+	c.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	pv, _ := v.(webview.PointerInputView)
+	if pv == nil || !viewPresentable(v) {
+		return nil
+	}
+	return pv
+}
+
+func webPointerButton(b MouseButton) webview.PointerButton {
+	switch b {
+	case MouseButtonLeft:
+		return webview.PointerButtonLeft
+	case MouseButtonMiddle:
+		return webview.PointerButtonMiddle
+	case MouseButtonRight:
+		return webview.PointerButtonRight
+	}
+	return webview.PointerButtonNone
+}
+
+// HandlePointer forwards what ggui's hit-testing routes to the slot, in the
+// view's own coordinates. Only what reaches the region is forwarded, so
+// whatever is painted over the slot occludes the page with nothing more to
+// do, and a press the slot took is followed to its release wherever the
+// pointer goes.
+func (h *webViewKeyHandler) HandlePointer(ev PointerEvent) bool {
+	pv := h.ctrl.pointerView(nil)
+	if pv == nil {
+		return false
+	}
+	pos := Pt(ev.Pos.X-h.origin.X, ev.Pos.Y-h.origin.Y)
+	in := webview.PointerInput{X: pos.X, Y: pos.Y, Mods: ev.Mods, TimeMS: h.timeMS()}
+	// enter tells the page the pointer came over it, once, before anything
+	// else it hears there: ggui reports a region's first move ahead of its
+	// enter, and a press may come with neither.
+	enter := func() bool {
+		if h.inside {
+			return false
+		}
+		h.inside = true
+		h.at, h.hasAt = pos, true
+		e := in
+		e.Kind, e.Buttons = webview.PointerEnter, h.buttons
+		pv.SendPointer(e)
+		return true
+	}
+	// leave tells the page the pointer left, from the last place it heard of.
+	leave := func() {
+		if !h.inside {
+			return
+		}
+		h.inside = false
+		l := webview.PointerInput{Kind: webview.PointerLeave, X: h.at.X, Y: h.at.Y, Mods: ev.Mods, TimeMS: in.TimeMS}
+		h.hasAt = false
+		pv.SendPointer(l)
+	}
+	switch ev.Kind {
+	case PointerEnter:
+		h.hover = true
+		enter()
+		return true
+	case PointerMove:
+		h.hover = true
+		// It comes every frame the pointer is over the slot, moved or not.
+		if enter() || (h.hasAt && h.at == pos) {
+			return true
+		}
+		in.Kind = webview.PointerMove
+		h.at, h.hasAt = pos, true
+	case PointerDrag:
+		// And this every frame a button pressed in the slot stays down,
+		// wherever the pointer is by then.
+		if h.hasAt && h.at == pos {
+			return true
+		}
+		in.Kind = webview.PointerMove
+		h.at, h.hasAt = pos, true
+	case PointerDown:
+		enter()
+		in.Kind, in.Button = webview.PointerDown, webPointerButton(ev.Button)
+		h.buttons |= in.Button.Mask()
+		in.ClickCount = h.click.press(in.Button, pos, h.ctrl.clock())
+		h.at, h.hasAt = pos, true
+	case PointerUp:
+		in.Kind, in.Button = webview.PointerUp, webPointerButton(ev.Button)
+		h.buttons &^= in.Button.Mask()
+		if in.Button == h.click.button {
+			in.ClickCount = h.click.count
+		} else {
+			in.ClickCount = 1
+		}
+		in.Buttons = h.buttons
+		pv.SendPointer(in)
+		if h.buttons == 0 && !h.hover {
+			// Released outside the slot: the leave that was held back.
+			leave()
+		}
+		return true
+	case PointerExit:
+		h.hover = false
+		// While a button pressed in the slot is down the page keeps the
+		// pointer, as it would under the OS's capture: it hears the moves
+		// outside, and of the pointer leaving once the button is up.
+		if h.buttons == 0 {
+			leave()
+		}
+		return true
+	case PointerScroll:
+		by := ev.ScrollBy()
+		pv.SendWheel(webview.WheelInput{
+			X: pos.X, Y: pos.Y, DeltaX: by.X, DeltaY: by.Y,
+			Precise: ev.ScrollPixels, Mods: ev.Mods, Buttons: h.buttons, TimeMS: in.TimeMS,
+		})
+		return true
+	default:
+		// A tap is the press and the release the page has already heard.
+		return true
+	}
+	in.Buttons = h.buttons
+	pv.SendPointer(in)
+	return true
+}
+
+// press counts a press of button at pos and at now, and returns which of a
+// multiple click it is.
+func (k *webViewClick) press(button webview.PointerButton, pos Point, now time.Time) int {
+	dx, dy := pos.X-k.pos.X, pos.Y-k.pos.Y
+	if k.count > 0 && button == k.button && now.Sub(k.at) <= webViewClickInterval &&
+		dx*dx+dy*dy <= webViewClickSlop*webViewClickSlop {
+		k.count++
+	} else {
+		k.count = 1
+	}
+	k.button, k.at, k.pos = button, now, pos
+	return k.count
 }
 
 // WebView returns a Widget that hosts ctrl in the window's layout.
@@ -772,25 +1273,36 @@ func (w *webViewWidget) Paint(c *Canvas, r Rect) {
 	}
 
 	f := c.fs()
+	mode := f.webRenderMode
+	view := w.ctrl.liveView()
 	hitStart := len(f.hits)
 	// Register a focusable hit region so Tab traversal and ggui focus tracking
 	// see the WebView slot and deliver KeyFocus/KeyBlur to webViewKeyHandler.
 	c.HitKey(r, w.ctrl.keyProxy)
+	// A view that takes its pointer input from ggui gets what ggui's own
+	// hit-testing routes to the slot: the same region takes the pointer, and
+	// asks for the cursor the page wants, the OS having no surface to ask.
+	if mode != webview.RenderNone && w.ctrl.pointerView(f.webWindow) != nil {
+		w.ctrl.keyProxy.origin = r.Origin
+		c.HitPointer(r, w.ctrl.keyProxy)
+		if cv, ok := view.(webview.CursorView); ok {
+			c.HitCursor(r, cv.Cursor())
+		}
+	}
 	hitEnd := len(f.hits)
 
 	// Paint the texture, transparent hole, or opaque placeholder BEFORE appending
 	// the paintedWebSlot so the widget's own placeholder/texture draw never records
 	// itself as an occluder via noteCover.
-	mode := f.webRenderMode
 	punched := false
 	switch {
 	case mode == webview.RenderTexture:
-		if v := w.ctrl.liveView(); v != nil {
-			if tex := v.Texture(); tex != nil {
-				c.DrawImage(tex, r, ImageOptions{Fit: FitFill})
-			} else {
-				c.FillRect(r, color.NRGBA{R: 24, G: 26, B: 30, A: 255})
-			}
+		var tex *ggfx.Image
+		if viewPresentable(view) {
+			tex = view.Texture()
+		}
+		if tex != nil {
+			c.DrawImage(tex, r, ImageOptions{Fit: FitFill})
 		} else {
 			c.FillRect(r, color.NRGBA{R: 24, G: 26, B: 30, A: 255})
 		}
@@ -798,7 +1310,9 @@ func (w *webViewWidget) Paint(c *Canvas, r Rect) {
 		c.punchHole(r, clipRect)
 		punched = true
 	default:
-		// Fallback opaque placeholder (unavailable, PlatformRemote, pre-attach, or failed Create).
+		// Fallback opaque placeholder: unavailable, PlatformRemote, pre-attach,
+		// a failed Create, or a view that is not presentable (still being
+		// created, or crashed). No alpha-0 hole is ever punched over one.
 		c.FillRect(r, color.NRGBA{R: 24, G: 26, B: 30, A: 255})
 	}
 
