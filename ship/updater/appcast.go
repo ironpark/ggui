@@ -373,7 +373,7 @@ func normalizeOSArch(rawOS, rawArch string) (osName, arch string) {
 	case "linux":
 		osName = "linux"
 	default:
-		if base, suffix, ok := strings.Cut(osRaw, "-"); ok {
+		if base, suffix, ok := strings.Cut(osRaw, "-"); ok && base != "" {
 			baseNorm, _ := normalizeOSArch(base, "")
 			suffixArch := normalizeArch(suffix)
 			if isKnownOS(baseNorm) && isKnownArch(suffixArch) {

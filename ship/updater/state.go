@@ -70,8 +70,13 @@ func (s *stateStore) skippedVersion() string {
 func (s *stateStore) setSkippedVersion(version string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prev := s.state
 	s.state.SkippedVersion = version
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.state = prev
+		return err
+	}
+	return nil
 }
 
 func (s *stateStore) lastCheck() time.Time {
@@ -83,8 +88,13 @@ func (s *stateStore) lastCheck() time.Time {
 func (s *stateStore) setLastCheck(t time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prev := s.state
 	s.state.LastCheck = t
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.state = prev
+		return err
+	}
+	return nil
 }
 
 func (s *stateStore) autoCheck() bool {
@@ -99,9 +109,14 @@ func (s *stateStore) autoCheck() bool {
 func (s *stateStore) setAutoCheck(enabled bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prev := s.state
 	v := enabled
 	s.state.AutoCheck = &v
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.state = prev
+		return err
+	}
+	return nil
 }
 
 func (s *stateStore) rolloutSeed() float64 {
@@ -111,11 +126,19 @@ func (s *stateStore) rolloutSeed() float64 {
 }
 
 func (s *stateStore) setRolloutSeed(seed float64) error {
+	if math.IsNaN(seed) || math.IsInf(seed, 0) {
+		return fmt.Errorf("updater: invalid rollout seed %v", seed)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prev := s.state
 	s.state.RolloutSeed = seed
 	s.state.HasRolloutSeed = true
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.state = prev
+		return err
+	}
+	return nil
 }
 
 func (s *stateStore) saveLocked() error {

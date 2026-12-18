@@ -778,22 +778,36 @@ func validateSymlinkTarget(realRoot, linkPath, linkTarget string) error {
 		return errors.New("absolute symlink target not allowed")
 	}
 
-	normTarget := filepath.FromSlash(strings.ReplaceAll(linkTarget, `\`, "/"))
-	lexDest := filepath.Join(filepath.Dir(linkPath), normTarget)
-	if !isSubpath(realRoot, lexDest) {
-		return errors.New("symlink target escapes extraction directory")
+	// Validate containment under BOTH slash-normalized (Windows) and literal
+	// backslash (POSIX) semantics so targets like `foo\bar/../../..` cannot
+	// exploit backslash-as-separator inflation to escape on POSIX hosts.
+	checkTarget := func(target string) error {
+		lexDest := filepath.Join(filepath.Dir(linkPath), target)
+		if !isSubpath(realRoot, lexDest) {
+			return errors.New("symlink target escapes extraction directory")
+		}
+		resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(linkPath))
+		if err != nil {
+			return fmt.Errorf("resolving symlink parent: %w", err)
+		}
+		if !isSubpath(realRoot, resolvedParent) {
+			return errors.New("symlink parent escapes extraction directory")
+		}
+		realDest := filepath.Join(resolvedParent, target)
+		if !isSubpath(realRoot, realDest) {
+			return errors.New("resolved symlink target escapes extraction directory")
+		}
+		return nil
 	}
 
-	resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(linkPath))
-	if err != nil {
-		return fmt.Errorf("resolving symlink parent: %w", err)
+	normTarget := filepath.FromSlash(strings.ReplaceAll(linkTarget, `\`, "/"))
+	if err := checkTarget(normTarget); err != nil {
+		return err
 	}
-	if !isSubpath(realRoot, resolvedParent) {
-		return errors.New("symlink parent escapes extraction directory")
-	}
-	realDest := filepath.Join(resolvedParent, normTarget)
-	if !isSubpath(realRoot, realDest) {
-		return errors.New("resolved symlink target escapes extraction directory")
+	if strings.ContainsRune(linkTarget, '\\') {
+		if err := checkTarget(linkTarget); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -814,6 +828,13 @@ func verifyExtractedSymlinks(realRoot string) error {
 }
 
 func resolveLinkWithinRoot(realRoot, startPath string) error {
+	if err := resolveLinkWithinRootMode(realRoot, startPath, false); err != nil {
+		return err
+	}
+	return resolveLinkWithinRootMode(realRoot, startPath, true)
+}
+
+func resolveLinkWithinRootMode(realRoot, startPath string, splitBackslash bool) error {
 	if !isSubpath(realRoot, startPath) {
 		return errors.New("path outside root")
 	}
@@ -869,7 +890,12 @@ func resolveLinkWithinRoot(realRoot, startPath string) error {
 				filepath.IsAbs(lt) || hasWindowsDrivePrefix(lt) {
 				return errors.New("absolute or invalid symlink target")
 			}
-			linkParts := strings.Split(strings.ReplaceAll(lt, `\`, "/"), "/")
+			var linkParts []string
+			if splitBackslash {
+				linkParts = strings.Split(strings.ReplaceAll(lt, `\`, "/"), "/")
+			} else {
+				linkParts = strings.Split(lt, "/")
+			}
 			nextQueue := make([]string, 0, len(linkParts)+len(queue))
 			nextQueue = append(nextQueue, linkParts...)
 			nextQueue = append(nextQueue, queue...)
@@ -914,7 +940,11 @@ func writeExtractedFile(r io.Reader, target string, perm fs.FileMode, remaining 
 	if err != nil {
 		return 0, err
 	}
-	n, copyErr := io.Copy(out, io.LimitReader(r, remaining+1))
+	limit := int64(math.MaxInt64)
+	if remaining < math.MaxInt64 {
+		limit = remaining + 1
+	}
+	n, copyErr := io.Copy(out, io.LimitReader(r, limit))
 	if copyErr != nil {
 		_ = out.Close()
 		_ = os.Remove(target)
@@ -1260,6 +1290,17 @@ func replaceAppBundle(currentApp, newApp string) error {
 	return replaceAppBundleWithRename(currentApp, newApp, os.Rename)
 }
 
+func canonicalPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(resolved), nil
+	}
+	return filepath.Clean(abs), nil
+}
+
 func replaceAppBundleWithRename(currentApp, newApp string, renameFn func(oldpath, newpath string) error) error {
 	curInfo, err := os.Stat(currentApp)
 	if err != nil {
@@ -1274,6 +1315,18 @@ func replaceAppBundleWithRename(currentApp, newApp string, renameFn func(oldpath
 	}
 	if !newInfo.IsDir() {
 		return fmt.Errorf("updater: new app path %s is not a directory", newApp)
+	}
+
+	curReal, err := canonicalPath(currentApp)
+	if err != nil {
+		return fmt.Errorf("updater: resolving current app bundle %s: %w", currentApp, err)
+	}
+	newReal, err := canonicalPath(newApp)
+	if err != nil {
+		return fmt.Errorf("updater: resolving new app bundle %s: %w", newApp, err)
+	}
+	if curReal == newReal || isSubpath(curReal, newReal) || isSubpath(newReal, curReal) {
+		return fmt.Errorf("updater: invalid app bundle replacement (paths overlap: current=%s, update=%s)", currentApp, newApp)
 	}
 
 	if err := verifyMatchingBundleIDs(currentApp, newApp); err != nil {
@@ -1294,6 +1347,7 @@ func replaceAppBundleWithRename(currentApp, newApp string, renameFn func(oldpath
 				return fmt.Errorf("updater: staging new app bundle into %s: %w", parentDir, err)
 			}
 			if copyErr := copyDirPreserving(newApp, stagingPath); copyErr != nil {
+				_ = removeAllForce(stagingPath)
 				return fmt.Errorf("updater: copying new app bundle into %s: %w", parentDir, copyErr)
 			}
 		}
@@ -1781,6 +1835,15 @@ func replacePortableFilesWithInstaller(
 		return nil, errors.New("updater: no files to replace")
 	}
 
+	seenDst := make(map[string]struct{}, len(replacements))
+	for _, r := range replacements {
+		key := strings.ToLower(filepath.Clean(r.Dst))
+		if _, dup := seenDst[key]; dup {
+			return nil, fmt.Errorf("updater: duplicate replacement destination %s", r.Dst)
+		}
+		seenDst[key] = struct{}{}
+	}
+
 	type backupRecord struct {
 		dst string
 		old string
@@ -2097,6 +2160,15 @@ func replaceLinuxArchiveFiles(
 		replaceBinFn = replaceLinuxBinary
 	}
 
+	seenDst := make(map[string]struct{}, len(libs))
+	for _, lib := range libs {
+		key := filepath.Clean(lib.Dst)
+		if _, dup := seenDst[key]; dup {
+			return fmt.Errorf("updater: duplicate shared library destination %s", lib.Dst)
+		}
+		seenDst[key] = struct{}{}
+	}
+
 	type libBackup struct {
 		dst string
 		old string
@@ -2110,7 +2182,25 @@ func replaceLinuxArchiveFiles(
 		}
 		for i := len(backups) - 1; i >= 0; i-- {
 			b := backups[i]
-			_ = os.Rename(b.old, b.dst)
+			oldInfo, oldErr := os.Lstat(b.old)
+			if oldErr != nil {
+				continue
+			}
+			if dstInfo, dstErr := os.Lstat(b.dst); dstErr == nil {
+				if os.SameFile(oldInfo, dstInfo) {
+					// POSIX rename(2) is a no-op on hard links to the same inode;
+					// unlink the backup link directly so it is never leaked.
+					_ = os.Remove(b.old)
+					continue
+				}
+				if oldInfo.IsDir() != dstInfo.IsDir() {
+					_ = removeAllForce(b.dst)
+				}
+			}
+			if err := os.Rename(b.old, b.dst); err != nil {
+				_ = removeAllForce(b.dst)
+				_ = os.Rename(b.old, b.dst)
+			}
 		}
 	}
 
@@ -2120,11 +2210,11 @@ func replaceLinuxArchiveFiles(
 			hadExisting = true
 			oldPath := filepath.Join(filepath.Dir(lib.Dst), "."+filepath.Base(lib.Dst)+".old-"+randomHex(6))
 			if fi.Mode().IsRegular() {
-				if linkErr := os.Link(lib.Dst, oldPath); linkErr != nil {
-					if cpErr := copyFileAtomic(lib.Dst, oldPath, fi.Mode().Perm()); cpErr != nil {
-						rollback()
-						return fmt.Errorf("updater: backing up shared library %s: %w", lib.Dst, cpErr)
-					}
+				// Copy rather than hard-link so backup has an independent inode:
+				// immune to in-place writes and POSIX hardlink rename(2) no-ops.
+				if cpErr := copyFileAtomic(lib.Dst, oldPath, fi.Mode().Perm()); cpErr != nil {
+					rollback()
+					return fmt.Errorf("updater: backing up shared library %s: %w", lib.Dst, cpErr)
 				}
 			} else if mvErr := os.Rename(lib.Dst, oldPath); mvErr != nil {
 				rollback()
@@ -2137,6 +2227,9 @@ func replaceLinuxArchiveFiles(
 		}
 
 		if err := copyLibFn(lib.Src, lib.Dst, 0o755); err != nil {
+			if !hadExisting {
+				_ = os.Remove(lib.Dst)
+			}
 			rollback()
 			return fmt.Errorf("updater: updating shared library %s: %w", lib.Dst, err)
 		}

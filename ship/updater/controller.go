@@ -350,9 +350,13 @@ func (c *Controller) postUI(fn func()) {
 		return
 	}
 	c.mu.Lock()
-	if c.post == nil || c.draining {
+	if c.post == nil || c.draining || len(c.pending) > 0 {
 		c.pending = append(c.pending, fn)
+		shouldFlush := c.post != nil && !c.draining
 		c.mu.Unlock()
+		if shouldFlush {
+			c.flushPending()
+		}
 		return
 	}
 	post := c.post
@@ -414,6 +418,13 @@ func (c *Controller) beginOp() (uint64, context.Context) {
 	c.cancelOp = cancel
 	c.mu.Unlock()
 	return seq, ctx
+}
+
+func (c *Controller) currentOpSeq() uint64 {
+	c.mu.Lock()
+	seq := c.opSeq
+	c.mu.Unlock()
+	return seq
 }
 
 func (c *Controller) isCurrentOp(seq uint64) bool {
@@ -503,6 +514,9 @@ func (c *Controller) getFailedOp() (failedOp, bool) {
 // phased rollout delays), opens the update UI immediately in PhaseChecking, and
 // transitions to PhaseAvailable, PhaseUpToDate, or PhaseError when complete.
 func (c *Controller) CheckNow() {
+	if reactive.Peek(c.Phase) == PhaseInstalling {
+		return
+	}
 	seq, ctx := c.beginOp()
 	c.setFailedOp(failedNone, false)
 
@@ -634,6 +648,9 @@ func (c *Controller) DownloadAndInstall() {
 }
 
 func (c *Controller) startDownload(autoInstall bool) {
+	if reactive.Peek(c.Phase) == PhaseInstalling {
+		return
+	}
 	rel := reactive.Peek(c.Release)
 	if rel == nil {
 		return
@@ -717,11 +734,10 @@ func (c *Controller) startDownload(autoInstall bool) {
 				reactive.Set(c.ProgressText, c.tr("Download complete."))
 			}
 			reactive.Set(c.Downloaded, upd)
+			reactive.Set(c.Phase, PhaseReadyToInstall)
 			if autoInstall {
 				c.Install()
-				return
 			}
-			reactive.Set(c.Phase, PhaseReadyToInstall)
 		})
 	}()
 }
@@ -748,7 +764,8 @@ func (c *Controller) CancelDownload() {
 // PhaseError. If ControllerConfig.BeforeInstall is set, it is invoked on the
 // UI goroutine first and must call proceed to continue installing.
 func (c *Controller) Install() {
-	if reactive.Peek(c.Phase) == PhaseInstalling {
+	switch reactive.Peek(c.Phase) {
+	case PhaseInstalling, PhaseChecking, PhaseDownloading:
 		return
 	}
 	upd := reactive.Peek(c.Downloaded)
@@ -764,9 +781,21 @@ func (c *Controller) Install() {
 			cp := upd.Release
 			rel = &cp
 		}
+		expectedSeq := c.currentOpSeq()
+		expectedUpd := upd
 		var once sync.Once
 		before(rel, func() {
 			once.Do(func() {
+				if !c.isCurrentOp(expectedSeq) {
+					return
+				}
+				p := reactive.Peek(c.Phase)
+				if p != PhaseReadyToInstall && p != PhaseError {
+					return
+				}
+				if reactive.Peek(c.Downloaded) != expectedUpd {
+					return
+				}
 				c.applyDownloaded()
 			})
 		})
@@ -832,6 +861,9 @@ func (c *Controller) applyDownloaded() {
 // Skip persists the current release's version as skipped, resets the controller
 // to PhaseIdle, and closes the update UI.
 func (c *Controller) Skip() {
+	if reactive.Peek(c.Phase) == PhaseInstalling {
+		return
+	}
 	c.cancelActiveOp()
 	if rel := reactive.Peek(c.Release); rel != nil {
 		_ = c.updater.SkipVersion(rel.CompareVersion())
