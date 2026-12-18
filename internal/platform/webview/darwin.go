@@ -3,19 +3,14 @@
 package webview
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"image"
-	"io"
 	"net/http"
-	"net/url"
-	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
-	"unsafe"
+	"time"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
@@ -25,23 +20,20 @@ import (
 )
 
 func init() {
-	RegisterDefault(newDarwinDriver())
+	// Register only: WebKit and the other frameworks load on the first
+	// Available or Create, not in every macOS ggui process that never shows
+	// a WebView.
+	RegisterDefault(&darwinDriver{})
 }
 
 // darwinDriver implements Driver for macOS WKWebView underlay hosting (CGO_ENABLED=0).
-type darwinDriver struct {
-	rt *darwinRuntime
-}
-
-func newDarwinDriver() *darwinDriver {
-	return &darwinDriver{rt: loadDarwinRuntime()}
-}
+type darwinDriver struct{}
 
 func (d *darwinDriver) Available() bool {
 	if native.CurrentPlatform() == native.PlatformRemote {
 		return false
 	}
-	return d != nil && d.rt != nil && d.rt.available
+	return loadDarwinRuntime().available
 }
 
 func (d *darwinDriver) RenderMode() RenderMode {
@@ -50,6 +42,35 @@ func (d *darwinDriver) RenderMode() RenderMode {
 	}
 	return RenderUnderlay
 }
+
+const (
+	// NSAutoresizingMaskOptions: the bottom margin stretches, so a view in
+	// an unflipped container keeps its distance from the container's top.
+	nsViewMinYMargin uint64 = 1 << 3
+	// NSEventType.
+	nsEventTypeKeyDown uint64 = 10
+	// crashRetryWindow: a web content process that dies again this soon
+	// after the reload that followed its last death is not reloaded again.
+	crashRetryWindow = 10 * time.Second
+)
+
+var (
+	selType                          = objc.RegisterName("type")
+	selCharactersIgnoringModifiers   = objc.RegisterName("charactersIgnoringModifiers")
+	selHasMarkedText                 = objc.RegisterName("hasMarkedText")
+	selIsDescendantOf                = objc.RegisterName("isDescendantOf:")
+	selSendActionToFrom              = objc.RegisterName("sendAction:to:from:")
+	selTryToPerformWith              = objc.RegisterName("tryToPerform:with:")
+	selSetAutoresizingMask           = objc.RegisterName("setAutoresizingMask:")
+	selHandlesURLScheme              = objc.RegisterName("handlesURLScheme:")
+	selWebContentProcessDidTerminate = objc.RegisterName("webViewWebContentProcessDidTerminate:")
+	selDictionaryWithObjectForKey    = objc.RegisterName("dictionaryWithObject:forKey:")
+	selPrivateInspector              = objc.RegisterName("_inspector")
+	selShow                          = objc.RegisterName("show")
+	selInitWithFrame                 = objc.RegisterName("initWithFrame:")
+	selSuperview                     = objc.RegisterName("superview")
+	clsNSViewForChecks               = objc.ID(objc.GetClass("NSView"))
+)
 
 // Class registration & object registries.
 var (
@@ -65,13 +86,24 @@ var (
 	viewsByDelegate = map[objc.ID]*darwinView{}
 	schemeHandlers  = map[objc.ID]*darwinSchemeHandler{}
 
-	// Process-wide compiled WKContentRuleList cache for direct loopback blocking.
-	ruleListMu        sync.Mutex
-	ruleListCompiled  objc.ID
-	ruleListCompiling bool
-	ruleListFailed    error
-	ruleListWaiters   []*darwinView
+	// Process-wide compiled WKContentRuleLists for direct loopback blocking,
+	// one per policy: [0] without a proxy, [1] behind one.
+	ruleListMu sync.Mutex
+	ruleLists  [2]ruleListState
 )
+
+type ruleListState struct {
+	compiled  objc.ID // retained
+	compiling bool
+	waiters   []*darwinView
+}
+
+func ruleListIndex(proxied bool) int {
+	if proxied {
+		return 1
+	}
+	return 0
+}
 
 var kvoKeyPaths = []string{
 	"URL",
@@ -118,6 +150,11 @@ const disableWebRTCScript = `(function() {
   } catch (e) {}
 })();`
 
+func superBool(imp uintptr, self objc.ID, sel objc.SEL, args ...uintptr) bool {
+	ret, _, _ := purego.SyscallN(imp, append([]uintptr{uintptr(self), uintptr(sel)}, args...)...)
+	return byte(ret) != 0
+}
+
 func ensureDarwinClasses() error {
 	darwinClassesOnce.Do(func() {
 		r := loadDarwinRuntime()
@@ -150,7 +187,8 @@ func ensureDarwinClasses() error {
 
 		// 2. GguiWKWebView: WKWebView subclass intercepting registered ggui shortcuts
 		// (Cmd chords via performKeyEquivalent:, non-Cmd/F12/Escape via keyDown:),
-		// focus transitions, and blocking OS file drag-and-drop navigation.
+		// sending the standard Edit actions, focus transitions, and blocking OS
+		// file drag-and-drop navigation.
 		clsGguiWKWebView, darwinClassesErr = objc.RegisterClass(
 			"GguiWKWebView",
 			r.clsWKWebView,
@@ -160,17 +198,17 @@ func ensureDarwinClasses() error {
 				{
 					Cmd: selPerformKeyEquivalent,
 					Fn: func(self objc.ID, sel objc.SEL, ev objc.ID) bool {
-						if v := lookupViewByWebView(self); v != nil && v.tryInterceptKey(ev) {
-							return true
+						v := lookupViewByWebView(self)
+						if v == nil {
+							return superBool(r.impWKPerformKeyEquivalent, self, sel, uintptr(ev))
 						}
-						ret, _, _ := purego.SyscallN(r.impWKPerformKeyEquivalent, uintptr(self), uintptr(sel), uintptr(ev))
-						return byte(ret) != 0
+						return v.performKeyEquivalent(self, sel, ev)
 					},
 				},
 				{
 					Cmd: selKeyDown,
 					Fn: func(self objc.ID, sel objc.SEL, ev objc.ID) {
-						if v := lookupViewByWebView(self); v != nil && v.tryInterceptKey(ev) {
+						if v := lookupViewByWebView(self); v != nil && !hasMarkedText(self) && v.tryInterceptKey(ev) {
 							return
 						}
 						purego.SyscallN(r.impWKKeyDown, uintptr(self), uintptr(sel), uintptr(ev))
@@ -179,8 +217,7 @@ func ensureDarwinClasses() error {
 				{
 					Cmd: selBecomeFirstResponder,
 					Fn: func(self objc.ID, sel objc.SEL) bool {
-						ret, _, _ := purego.SyscallN(r.impWKBecomeFirstResponder, uintptr(self), uintptr(sel))
-						ok := byte(ret) != 0
+						ok := superBool(r.impWKBecomeFirstResponder, self, sel)
 						if ok {
 							if v := lookupViewByWebView(self); v != nil {
 								v.emitFocus()
@@ -192,8 +229,7 @@ func ensureDarwinClasses() error {
 				{
 					Cmd: selResignFirstResponder,
 					Fn: func(self objc.ID, sel objc.SEL) bool {
-						ret, _, _ := purego.SyscallN(r.impWKResignFirstResponder, uintptr(self), uintptr(sel))
-						ok := byte(ret) != 0
+						ok := superBool(r.impWKResignFirstResponder, self, sel)
 						if ok {
 							if v := lookupViewByWebView(self); v != nil {
 								v.emitBlur()
@@ -284,6 +320,14 @@ func ensureDarwinClasses() error {
 					},
 				},
 				{
+					Cmd: selWebContentProcessDidTerminate,
+					Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+						if v := lookupViewByDelegate(self); v != nil {
+							v.handleContentProcessTerminated()
+						}
+					},
+				},
+				{
 					Cmd: selRequestMediaPermission,
 					Fn: func(self objc.ID, _ objc.SEL, _, _, _, _ objc.ID, decisionHandler objc.Block) {
 						v := lookupViewByDelegate(self)
@@ -312,7 +356,11 @@ func ensureDarwinClasses() error {
 					Fn: func(self objc.ID, _ objc.SEL, _, task objc.ID) {
 						if h := lookupSchemeHandler(self); h != nil {
 							h.startTask(task)
+							return
 						}
+						// The views that registered the handler have all
+						// closed: fail the load rather than leave it hanging.
+						failSchemeTask(task, "custom scheme handler is closed")
 					},
 				},
 				{
@@ -368,20 +416,34 @@ type pendingLoad struct {
 type darwinView struct {
 	rt  *darwinRuntime
 	cfg Config
+	// normSchemes is cfg.CustomSchemes as NormalizeCustomSchemes returned it.
+	normSchemes map[string]http.Handler
 
-	mu            sync.Mutex
-	target        HostTarget
-	cb            Callbacks
-	closed        bool
-	rulesPending  bool
-	rulesFailed   bool
-	queuedLoad    pendingLoad
-	ucc           objc.ID // retained only while rulesPending
-	clipView      objc.ID // retained GguiWebClipView
-	webView       objc.ID // retained GguiWKWebView
-	delegate      objc.ID // retained GguiWKDelegate
-	schemeObjs    []*darwinSchemeHandler
-	attachedSuper objc.ID
+	mu           sync.Mutex
+	target       HostTarget
+	cb           Callbacks
+	closed       bool
+	rulesPending bool
+	rulesFailed  bool
+	queuedLoad   pendingLoad
+	ucc          objc.ID // retained only while rulesPending
+	clipView     objc.ID // retained GguiWebClipView
+	webView      objc.ID // retained GguiWKWebView
+	delegate     objc.ID // retained GguiWKDelegate
+	store        viewStore
+	schemes      *darwinSchemeSet
+	// popupURL is the URL a popup was opened for, which CheckNavigate
+	// approved (IsPopup) before the popup existed: its first navigation
+	// there is not asked about again.
+	popupURL string
+	// pageClosed is set once the page closed the view (window.close()).
+	// closedUnheard is set when that happened while no OnClosed could hear
+	// it, for Reparent to replay. closeFn is the PopupCloseBinder's.
+	pageClosed    bool
+	closedUnheard bool
+	closeFn       func()
+	closeFnCalled bool
+	lastCrash     time.Time
 }
 
 func (d *darwinDriver) Create(cfg Config, target HostTarget, cb Callbacks) (View, error) {
@@ -391,77 +453,58 @@ func (d *darwinDriver) Create(cfg Config, target HostTarget, cb Callbacks) (View
 	if err := ensureDarwinClasses(); err != nil {
 		return nil, err
 	}
-
-	// Fail closed on macOS < 14 when per-view proxy or restricted isolation is required.
-	needsProxy := cfg.ProxyURL != ""
-	needsIsolation := cfg.Restricted || cfg.BlockDirectLoopback || needsProxy
-	if needsProxy && !d.rt.supportsPerViewProxy {
-		return nil, errors.New("webview: per-view proxy requires macOS 14 or newer")
+	r := loadDarwinRuntime()
+	plan, err := resolveStorePlan(cfg, darwinCaps{
+		perViewProxy: r.supportsPerViewProxy,
+		tlsProxy:     r.nwTLSCreateOptions != nil,
+		dataStoreID:  r.supportsDataStoreID,
+	})
+	if err != nil {
+		return nil, err
 	}
-	if cfg.Restricted && !d.rt.supportsPerViewProxy {
-		return nil, errors.New("webview: restricted browser profiles require macOS 14 or newer")
-	}
-	if !cfg.Ephemeral && cfg.StoreID != "" && needsIsolation && !d.rt.supportsDataStoreID {
-		return nil, errors.New("webview: per-node persistent data stores require macOS 14 or newer")
-	}
-
-	var proxyHost, proxyPort string
-	if needsProxy {
-		var err error
-		proxyHost, proxyPort, err = parseProxyHostPort(cfg.ProxyURL)
-		if err != nil {
-			return nil, err
-		}
+	schemes, err := NormalizeCustomSchemes(cfg.CustomSchemes)
+	if err != nil {
+		return nil, err
 	}
 
 	var (
 		v         *darwinView
 		createErr error
 	)
-	runOnMain(func() {
-		v, createErr = d.createOnMain(cfg, target, cb, proxyHost, proxyPort)
-	})
+	if !runOnMain(func() {
+		v, createErr = createOnMain(r, cfg, plan, schemes, target, cb)
+	}) {
+		return nil, errMainThreadGone
+	}
 	if createErr != nil {
 		return nil, createErr
 	}
 	return v, nil
 }
 
-func (d *darwinDriver) createOnMain(cfg Config, target HostTarget, cb Callbacks, proxyHost, proxyPort string) (*darwinView, error) {
-	r := d.rt
-	wkConfig := r.clsWKWebViewConfiguration.Send(cocoa.SelAlloc).Send(cocoa.SelInit)
-	defer wkConfig.Send(cocoa.SelRelease)
-
-	// 1. Data store (ephemeral non-persistent vs UUIDv5-identified persistent store).
-	var store objc.ID
-	switch {
-	case cfg.Ephemeral:
-		store = r.clsWKWebsiteDataStore.Send(selNonPersistentDataStore)
-	case cfg.StoreID != "" && r.supportsDataStoreID:
-		uuidBytes := storeUUIDBytes(cfg.StoreID)
-		nsUUID := r.clsNSUUID.Send(cocoa.SelAlloc).Send(selInitWithUUIDBytes, unsafe.Pointer(&uuidBytes[0]))
-		store = r.clsWKWebsiteDataStore.Send(selDataStoreForIdentifier, nsUUID)
-		nsUUID.Send(cocoa.SelRelease)
-	default:
-		store = r.clsWKWebsiteDataStore.Send(selDefaultDataStore)
-	}
-	if store == 0 {
-		return nil, errors.New("webview: failed to obtain WKWebsiteDataStore")
-	}
-
-	// 2. Per-view HTTP CONNECT proxy via Network.framework (macOS 14+).
-	if proxyHost != "" {
-		if err := applyProxyConfig(r, store, proxyHost, proxyPort, cfg.ProxyUser, cfg.ProxyPass); err != nil {
-			return nil, err
+func createOnMain(r *darwinRuntime, cfg Config, plan storePlan, schemes map[string]http.Handler, target HostTarget, cb Callbacks) (*darwinView, error) {
+	// Every scheme is checked before any handler is registered:
+	// setURLSchemeHandler:forURLScheme: throws for one WebKit handles itself.
+	for scheme := range schemes {
+		if objc.Send[bool](objc.ID(r.clsWKWebView), selHandlesURLScheme, cocoa.String(scheme)) {
+			return nil, fmt.Errorf("%w: %q is a scheme WebKit handles itself", ErrInvalidCustomScheme, scheme)
 		}
 	}
-	wkConfig.Send(selSetWebsiteDataStore, store)
 
-	// 3. Preferences: file URL access, DevTools, WebRTC hardening.
-	prefs := wkConfig.Send(selPreferences)
-	if prefs != 0 {
+	store, err := acquireStoreOnMain(r, plan)
+	if err != nil {
+		return nil, err
+	}
+
+	wkConfig := r.clsWKWebViewConfiguration.Send(cocoa.SelAlloc).Send(cocoa.SelInit)
+	defer wkConfig.Send(cocoa.SelRelease)
+	wkConfig.Send(selSetWebsiteDataStore, store.store)
+
+	// Preferences: file URL access, DevTools, WebRTC hardening.
+	devTools := cfg.DevTools && !cfg.Restricted
+	if prefs := wkConfig.Send(selPreferences); prefs != 0 {
 		setBoolKVC(r, prefs, "allowFileAccessFromFileURLs", cfg.AllowFileURLs)
-		if cfg.DevTools {
+		if devTools {
 			setBoolKVC(r, prefs, "developerExtrasEnabled", true)
 		}
 		if cfg.DisableWebRTC || cfg.Restricted {
@@ -469,7 +512,7 @@ func (d *darwinDriver) createOnMain(cfg Config, target HostTarget, cb Callbacks,
 		}
 	}
 
-	// 4. UserContentController: WebRTC DocumentStart script & loopback rule list.
+	// UserContentController: WebRTC DocumentStart script & loopback rule list.
 	ucc := wkConfig.Send(selUserContentController)
 	if (cfg.DisableWebRTC || cfg.Restricted) && ucc != 0 {
 		script := r.clsWKUserScript.Send(cocoa.SelAlloc).Send(
@@ -482,47 +525,57 @@ func (d *darwinDriver) createOnMain(cfg Config, target HostTarget, cb Callbacks,
 		script.Send(cocoa.SelRelease)
 	}
 
-	// 5. Custom URL schemes (e.g. mako-artifact://).
-	var schemeObjs []*darwinSchemeHandler
-	for rawScheme, handler := range cfg.CustomSchemes {
-		if handler == nil {
-			continue
-		}
-		scheme := strings.ToLower(strings.TrimSpace(rawScheme))
-		if scheme == "" {
-			continue
-		}
+	// Custom URL schemes (e.g. mako-artifact://).
+	handlers := make([]*darwinSchemeHandler, 0, len(schemes))
+	for scheme, handler := range schemes {
 		sh := newDarwinSchemeHandler(handler)
 		wkConfig.Send(selSetURLSchemeHandler, sh.obj, cocoa.String(scheme))
-		schemeObjs = append(schemeObjs, sh)
+		handlers = append(handlers, sh)
 	}
+	set := newDarwinSchemeSet(handlers)
 
-	// 6. Construct view, clip container, delegate, KVO, and optional loopback rule list.
-	needRules := cfg.BlockDirectLoopback || cfg.Restricted
-	v, err := buildDarwinViewOnMain(r, cfg, target, cb, wkConfig, schemeObjs, needRules, ucc)
+	v, err := buildDarwinViewOnMain(r, viewParts{
+		cfg:         cfg,
+		normSchemes: schemes,
+		target:      target,
+		cb:          cb,
+		wkConfig:    wkConfig,
+		store:       store,
+		schemes:     set,
+		devTools:    devTools,
+	})
 	if err != nil {
-		for _, sh := range schemeObjs {
-			sh.close()
-		}
+		set.release()
+		store.releaseOnMain(r)
 		return nil, err
 	}
-
+	if cfg.BlockDirectLoopback || cfg.Restricted {
+		if ucc != 0 {
+			attachOrCompileLoopbackRuleList(r, v, ucc, cfg.ProxyURL != "")
+		}
+	}
+	v.attachToTargetOnMain(target)
 	if cfg.InitialURL != "" {
 		v.loadURLOnMain(cfg.InitialURL)
 	}
 	return v, nil
 }
 
-func buildDarwinViewOnMain(
-	r *darwinRuntime,
-	cfg Config,
-	target HostTarget,
-	cb Callbacks,
-	wkConfig objc.ID,
-	schemeObjs []*darwinSchemeHandler,
-	needRules bool,
-	ucc objc.ID,
-) (*darwinView, error) {
+// viewParts is what buildDarwinViewOnMain makes a view of. The view takes
+// over store and schemes, which the caller has retained for it.
+type viewParts struct {
+	cfg         Config
+	normSchemes map[string]http.Handler
+	target      HostTarget
+	cb          Callbacks
+	wkConfig    objc.ID
+	store       viewStore
+	schemes     *darwinSchemeSet
+	devTools    bool
+	popupURL    string
+}
+
+func buildDarwinViewOnMain(r *darwinRuntime, p viewParts) (*darwinView, error) {
 	zeroRect := cocoa.Rect{}
 	clipView := objc.ID(clsGguiClipView).Send(cocoa.SelAlloc).Send(selInitWithFrame, zeroRect)
 	if clipView == 0 {
@@ -532,34 +585,41 @@ func buildDarwinViewOnMain(
 	if layer := clipView.Send(selLayer); layer != 0 {
 		layer.Send(selSetMasksToBounds, true)
 	}
+	// The host's content view is unflipped, so a frame is kept from its
+	// bottom edge; pin the top edge instead, so a window resized taller or
+	// shorter keeps the view where SetBounds put it until the next one.
+	clipView.Send(selSetAutoresizingMask, nsViewMinYMargin)
 	clipView.Send(selSetHidden, true)
 	clipView.Send(selUnregisterDraggedTypes)
 
-	webView := objc.ID(clsGguiWKWebView).Send(cocoa.SelAlloc).Send(selInitWithFrameConfig, zeroRect, wkConfig)
+	webView := objc.ID(clsGguiWKWebView).Send(cocoa.SelAlloc).Send(selInitWithFrameConfig, zeroRect, p.wkConfig)
 	if webView == 0 {
 		clipView.Send(cocoa.SelRelease)
 		return nil, errors.New("webview: failed to allocate GguiWKWebView")
 	}
 	webView.Send(selUnregisterDraggedTypes)
 	if r.supportsInspectable {
-		webView.Send(selSetInspectable, cfg.DevTools)
+		webView.Send(selSetInspectable, p.devTools)
 	}
-	if cfg.UserAgent != "" {
-		webView.Send(selSetCustomUserAgent, cocoa.String(cfg.UserAgent))
+	if p.cfg.UserAgent != "" {
+		webView.Send(selSetCustomUserAgent, cocoa.String(p.cfg.UserAgent))
 	}
 	clipView.Send(selAddSubview, webView)
 
 	delegate := objc.ID(clsGguiWKDelegate).Send(cocoa.SelAlloc).Send(cocoa.SelInit)
 
 	v := &darwinView{
-		rt:         r,
-		cfg:        cfg,
-		target:     target,
-		cb:         cb,
-		clipView:   clipView,
-		webView:    webView,
-		delegate:   delegate,
-		schemeObjs: schemeObjs,
+		rt:          r,
+		cfg:         p.cfg,
+		normSchemes: p.normSchemes,
+		target:      p.target,
+		cb:          p.cb,
+		clipView:    clipView,
+		webView:     webView,
+		delegate:    delegate,
+		store:       p.store,
+		schemes:     p.schemes,
+		popupURL:    p.popupURL,
 	}
 
 	darwinRegMu.Lock()
@@ -572,78 +632,40 @@ func buildDarwinViewOnMain(
 	for _, kp := range kvoKeyPaths {
 		webView.Send(selAddObserverForKeyPath, delegate, cocoa.String(kp), nsKeyValueObservingOptionNew, uintptr(0))
 	}
-
-	if needRules && ucc != 0 {
-		attachOrCompileLoopbackRuleList(r, v, ucc)
-	}
-
-	v.attachToTargetOnMain(target)
 	return v, nil
 }
 
-var selInitWithFrame = objc.RegisterName("initWithFrame:")
-
-func applyProxyConfig(r *darwinRuntime, store objc.ID, host, port, user, pass string) error {
-	hBytes := cstr(host)
-	pBytes := cstr(port)
-	ep := r.nwEndpointCreateHost(&hBytes[0], &pBytes[0])
-	runtime.KeepAlive(hBytes)
-	runtime.KeepAlive(pBytes)
-	if ep == 0 {
-		return errors.New("webview: nw_endpoint_create_host failed")
+// setBoolKVC sets a WKPreferences key, private ones among them. Setting a key
+// the object does not have throws NSUnknownKeyException, which would end the
+// process, so a key WebKit no longer has is skipped.
+func setBoolKVC(r *darwinRuntime, obj objc.ID, key string, val bool) bool {
+	setter := "set" + string(key[0]-'a'+'A') + key[1:] + ":"
+	if !objc.Send[bool](obj, selRespondsToSelector, objc.RegisterName(setter)) &&
+		!objc.Send[bool](obj, selRespondsToSelector, objc.RegisterName("_"+setter)) {
+		return false
 	}
-	defer r.nwRelease(ep)
-
-	pc := r.nwProxyConfigCreateHTTP(ep, 0)
-	if pc == 0 {
-		return errors.New("webview: nw_proxy_config_create_http_connect failed")
-	}
-	defer r.nwRelease(pc)
-
-	if user != "" || pass != "" {
-		uBytes := cstr(user)
-		pwBytes := cstr(pass)
-		r.nwProxyConfigSetUserPass(pc, &uBytes[0], &pwBytes[0])
-		runtime.KeepAlive(uBytes)
-		runtime.KeepAlive(pwBytes)
-	}
-	r.nwProxyConfigSetFailover(pc, false)
-	r.nwProxyConfigClearExcluded(pc)
-
-	arr := cocoa.Array([]objc.ID{objc.ID(pc)})
-	store.Send(selSetProxyConfigurations, arr)
-	return nil
-}
-
-func setBoolKVC(r *darwinRuntime, obj objc.ID, key string, val bool) {
 	num := r.clsNSNumber.Send(selNumberWithBool, val)
 	obj.Send(selSetValueForKey, num, cocoa.String(key))
+	return true
 }
 
-func attachOrCompileLoopbackRuleList(r *darwinRuntime, v *darwinView, ucc objc.ID) {
+func attachOrCompileLoopbackRuleList(r *darwinRuntime, v *darwinView, ucc objc.ID, proxied bool) {
+	idx := ruleListIndex(proxied)
 	ruleListMu.Lock()
-	if ruleListCompiled != 0 {
-		rl := ruleListCompiled
+	st := &ruleLists[idx]
+	if st.compiled != 0 {
+		rl := st.compiled
 		ruleListMu.Unlock()
 		ucc.Send(selAddContentRuleList, rl)
-		return
-	}
-	if ruleListFailed != nil {
-		err := ruleListFailed
-		ruleListMu.Unlock()
-		v.mu.Lock()
-		v.rulesFailed = true
-		v.mu.Unlock()
-		v.emitError("content rule list failed: " + err.Error())
 		return
 	}
 	v.mu.Lock()
 	v.rulesPending = true
 	v.ucc = ucc.Send(cocoa.SelRetain)
 	v.mu.Unlock()
-	ruleListWaiters = append(ruleListWaiters, v)
-	startCompile := !ruleListCompiling
-	ruleListCompiling = true
+	st.waiters = append(st.waiters, v)
+	startCompile := !st.compiling
+	st.compiling = true
 	ruleListMu.Unlock()
 
 	if !startCompile {
@@ -652,35 +674,34 @@ func attachOrCompileLoopbackRuleList(r *darwinRuntime, v *darwinView, ucc objc.I
 
 	store := r.clsWKContentRuleListStore.Send(selDefaultRuleStore)
 	if store == 0 {
-		finishRuleListCompile(0, errors.New("WKContentRuleListStore unavailable"))
+		finishRuleListCompile(idx, 0, errors.New("WKContentRuleListStore unavailable"))
 		return
 	}
-	jsonRules := loopbackBlockRuleListJSON()
-	var blk objc.Block
-	blk = objc.NewBlock(func(_ objc.Block, list objc.ID, errID objc.ID) {
-		defer blk.Release()
+	blk := objc.NewBlock(func(_ objc.Block, list objc.ID, errID objc.ID) {
 		var err error
 		if errID != 0 {
 			err = errors.New(cocoa.GoString(errID.Send(selLocalizedDescription)))
 		} else if list == 0 {
 			err = errors.New("WKContentRuleList compilation returned nil")
 		}
-		finishRuleListCompile(list, err)
+		finishRuleListCompile(idx, list, err)
 	})
-	store.Send(selCompileContentRuleList, cocoa.String("ggui.block-direct-loopback.v1"), cocoa.String(jsonRules), blk)
+	store.Send(selCompileContentRuleList, cocoa.String(loopbackRuleListID(proxied)), cocoa.String(loopbackBlockRuleListJSON(proxied)), blk)
+	blk.Release() // WebKit copied the block; its copy keeps the Go function alive
 }
 
-func finishRuleListCompile(list objc.ID, err error) {
+// finishRuleListCompile hands the compiled list to the views waiting for it.
+// A failure is not kept: the next view that needs the list compiles it again.
+func finishRuleListCompile(idx int, list objc.ID, err error) {
 	ruleListMu.Lock()
+	st := &ruleLists[idx]
 	if err == nil && list != 0 {
-		ruleListCompiled = list.Send(cocoa.SelRetain)
-	} else if err != nil {
-		ruleListFailed = err
+		st.compiled = list.Send(cocoa.SelRetain)
 	}
-	ruleListCompiling = false
-	waiters := ruleListWaiters
-	ruleListWaiters = nil
-	rl := ruleListCompiled
+	st.compiling = false
+	waiters := st.waiters
+	st.waiters = nil
+	rl := st.compiled
 	ruleListMu.Unlock()
 
 	for _, w := range waiters {
@@ -738,11 +759,9 @@ func (v *darwinView) attachToTargetOnMain(target HostTarget) {
 		return
 	}
 	clipView := v.clipView
-	prevSuper := v.attachedSuper
-	v.attachedSuper = contentView
 	v.mu.Unlock()
 
-	if prevSuper != 0 && prevSuper != contentView {
+	if sv := clipView.Send(selSuperview); sv != 0 && sv != contentView {
 		clipView.Send(selRemoveFromSuperview)
 	}
 	if renderView != 0 {
@@ -750,6 +769,103 @@ func (v *darwinView) attachToTargetOnMain(target HostTarget) {
 	} else {
 		contentView.Send(selAddSubview, clipView)
 	}
+}
+
+// isFirstResponderWithin reports whether win's first responder is view or
+// one of its descendants.
+func isFirstResponderWithin(win, view objc.ID) bool {
+	if win == 0 || view == 0 {
+		return false
+	}
+	fr := win.Send(selFirstResponder)
+	if fr == 0 {
+		return false
+	}
+	if fr == view {
+		return true
+	}
+	return objc.Send[bool](fr, cocoa.SelIsKindOfClass, clsNSViewForChecks) &&
+		objc.Send[bool](fr, selIsDescendantOf, view)
+}
+
+// restoreRenderViewFocusIfNeededOnMain gives the keyboard back to ggui's
+// render view when the WebView, about to be hidden, removed or moved, holds
+// it: otherwise the window's first responder is left on a view the user can
+// no longer see or reach, and ggui hears no keys until something is clicked.
+func restoreRenderViewFocusIfNeededOnMain(win, wv, renderView objc.ID) {
+	if wv == 0 {
+		return
+	}
+	if win == 0 {
+		win = wv.Send(cocoa.SelWindow)
+	}
+	if !isFirstResponderWithin(win, wv) {
+		return
+	}
+	if renderView != 0 && renderView.Send(cocoa.SelWindow) == win &&
+		objc.Send[bool](win, selMakeFirstResponder, renderView) {
+		return
+	}
+	win.Send(selMakeFirstResponder, uintptr(0))
+}
+
+// hasMarkedText reports whether an input method is composing text in wv:
+// its keys then belong to the input method, not to shortcuts.
+func hasMarkedText(wv objc.ID) bool {
+	return objc.Send[bool](wv, selRespondsToSelector, selHasMarkedText) &&
+		objc.Send[bool](wv, selHasMarkedText)
+}
+
+func isKeyDownEvent(ev objc.ID) bool {
+	return ev != 0 && objc.Send[uint64](ev, selType) == nsEventTypeKeyDown
+}
+
+// performKeyEquivalent implements -[GguiWKWebView performKeyEquivalent:].
+// NSWindow offers a key equivalent to every view in the window, focused or
+// not, and the WebView is the first subview of ggui's content view: so a
+// WebView that does not hold the keyboard declines, leaving the chord to
+// ggui's own view. One that does runs, in order, ggui's shortcuts, WebKit's
+// own handling, and then the standard Edit actions, which ggwd's menu bar
+// does not send since it has no Edit menu.
+func (v *darwinView) performKeyEquivalent(self objc.ID, sel objc.SEL, ev objc.ID) bool {
+	// AppKit offers key equivalents for key-down events only; anything else
+	// is no chord, and WebKit would throw asking it for its characters.
+	if !isKeyDownEvent(ev) || !isFirstResponderWithin(self.Send(cocoa.SelWindow), self) {
+		return false
+	}
+	if hasMarkedText(self) {
+		return superBool(v.rt.impWKPerformKeyEquivalent, self, sel, uintptr(ev))
+	}
+	if v.tryInterceptKey(ev) {
+		return true
+	}
+	if superBool(v.rt.impWKPerformKeyEquivalent, self, sel, uintptr(ev)) {
+		return true
+	}
+	key, hasKey := translateCocoaKey(objc.Send[uint16](ev, selKeyCode))
+	action := editActionFor(cocoa.GoString(ev.Send(selCharactersIgnoringModifiers)), key, hasKey, objc.Send[uintptr](ev, selModifierFlags))
+	if action == "" {
+		return false
+	}
+	return sendEditAction(self, objc.RegisterName(action))
+}
+
+// sendEditAction sends an Edit action down the responder chain from the
+// focused WebView, as an Edit menu item would.
+func sendEditAction(wv objc.ID, action objc.SEL) bool {
+	if objc.Send[bool](cocoa.App(), selSendActionToFrom, action, uintptr(0), wv) {
+		return true
+	}
+	// sendAction:to:nil starts from the key window, which the WebView's
+	// window need not be (a panel, a test): start from its own focus.
+	fr := objc.ID(0)
+	if win := wv.Send(cocoa.SelWindow); win != 0 {
+		fr = win.Send(selFirstResponder)
+	}
+	if fr == 0 {
+		fr = wv
+	}
+	return objc.Send[bool](fr, selTryToPerformWith, action, wv)
 }
 
 func (v *darwinView) SetBounds(bounds, clip image.Rectangle, _ float64) {
@@ -802,28 +918,99 @@ func (v *darwinView) SetVisible(visible bool) {
 			return
 		}
 		clipView := v.clipView
+		wv := v.webView
+		win := objc.ID(v.target.WindowHandle)
+		renderView := objc.ID(v.target.RenderView)
 		v.mu.Unlock()
-		if clipView != 0 {
-			clipView.Send(selSetHidden, !visible)
+		if clipView == 0 {
+			return
 		}
+		if !visible {
+			restoreRenderViewFocusIfNeededOnMain(win, wv, renderView)
+		}
+		clipView.Send(selSetHidden, !visible)
 	})
 }
 
 func (v *darwinView) Reparent(target HostTarget, cb Callbacks) error {
 	var err error
-	runOnMain(func() {
+	if !runOnMain(func() {
 		v.mu.Lock()
 		if v.closed {
 			v.mu.Unlock()
 			err = errors.New("webview: view closed")
 			return
 		}
+		old := v.target
 		v.target = target
 		v.cb = cb
+		replayClosed := v.closedUnheard && cb.OnClosed != nil
+		if replayClosed {
+			v.closedUnheard = false
+		}
+		wv := v.webView
+		clipView := v.clipView
 		v.mu.Unlock()
+
+		if sv := clipView.Send(selSuperview); sv != 0 && sv != objc.ID(target.ContentView) {
+			restoreRenderViewFocusIfNeededOnMain(objc.ID(old.WindowHandle), wv, objc.ID(old.RenderView))
+		}
 		v.attachToTargetOnMain(target)
-	})
+		v.replayStateOnMain(wv, cb, target.Generation)
+		if replayClosed {
+			cb.OnClosed(target.Generation)
+		}
+	}) {
+		return errMainThreadGone
+	}
 	return err
+}
+
+// replayStateOnMain tells cb, which has heard nothing of the view yet, the
+// state KVO reported to whoever held the view before: Reparent's contract.
+func (v *darwinView) replayStateOnMain(wv objc.ID, cb Callbacks, gen uint64) {
+	if wv == 0 {
+		return
+	}
+	if cb.OnURL != nil {
+		raw := ""
+		if u := wv.Send(selURL); u != 0 {
+			raw = cocoa.GoString(u.Send(selAbsoluteString))
+		}
+		cb.OnURL(gen, raw)
+	}
+	if cb.OnTitle != nil {
+		cb.OnTitle(gen, cocoa.GoString(wv.Send(selTitle)))
+	}
+	if cb.OnLoading != nil {
+		cb.OnLoading(gen, objc.Send[bool](wv, selIsLoading))
+	}
+	if cb.OnProgress != nil {
+		cb.OnProgress(gen, objc.Send[float64](wv, selEstimatedProgress))
+	}
+	if cb.OnNavState != nil {
+		cb.OnNavState(gen, objc.Send[bool](wv, selCanGoBack), objc.Send[bool](wv, selCanGoForward))
+	}
+}
+
+// BindPopupClose implements PopupCloseBinder.
+func (v *darwinView) BindPopupClose(fn func()) {
+	if fn == nil {
+		return
+	}
+	v.mu.Lock()
+	if v.closeFnCalled {
+		v.mu.Unlock()
+		return
+	}
+	if v.pageClosed {
+		v.closeFnCalled = true
+		v.mu.Unlock()
+		fn()
+		return
+	}
+	v.closeFn = fn
+	v.mu.Unlock()
 }
 
 func (v *darwinView) LoadURL(rawURL string) {
@@ -832,11 +1019,7 @@ func (v *darwinView) LoadURL(rawURL string) {
 
 func (v *darwinView) loadURLOnMain(rawURL string) {
 	v.mu.Lock()
-	if v.closed {
-		v.mu.Unlock()
-		return
-	}
-	if v.rulesFailed {
+	if v.closed || v.rulesFailed {
 		v.mu.Unlock()
 		return
 	}
@@ -866,11 +1049,7 @@ func (v *darwinView) LoadHTML(html, baseURL string) {
 
 func (v *darwinView) loadHTMLOnMain(html, baseURL string) {
 	v.mu.Lock()
-	if v.closed {
-		v.mu.Unlock()
-		return
-	}
-	if v.rulesFailed {
+	if v.closed || v.rulesFailed {
 		v.mu.Unlock()
 		return
 	}
@@ -902,6 +1081,10 @@ func (v *darwinView) Reload() {
 
 func (v *darwinView) Stop() {
 	runOnMain(func() {
+		v.mu.Lock()
+		// A load queued behind the rule list compiling is stopped too.
+		v.queuedLoad = pendingLoad{}
+		v.mu.Unlock()
 		if wv := v.liveWebView(); wv != 0 {
 			wv.Send(selStopLoading)
 		}
@@ -935,41 +1118,41 @@ func (v *darwinView) SetZoom(factor float64) {
 	})
 }
 
+var errViewClosed = errors.New("webview: view closed")
+
 func (v *darwinView) EvalJS(ctx context.Context, script string) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
+	if isMainThread() {
+		return "", errOnMainThread
 	}
+	ctx, cancel := withMainWait(ctx)
+	defer cancel()
 	type evalRes struct {
 		val string
 		err error
 	}
+	// Buffered: the block may answer after EvalJS has given up waiting.
 	ch := make(chan evalRes, 1)
-	var done atomic.Bool
-	runOnMain(func() {
+	err := callOnMainCtx(ctx, func() {
 		wv := v.liveWebView()
 		if wv == 0 {
-			if done.CompareAndSwap(false, true) {
-				ch <- evalRes{err: errors.New("webview: view closed")}
-			}
+			ch <- evalRes{err: errViewClosed}
 			return
 		}
-		var blk objc.Block
-		blk = objc.NewBlock(func(_ objc.Block, res objc.ID, errID objc.ID) {
-			defer blk.Release()
-			if !done.CompareAndSwap(false, true) {
-				return
-			}
+		blk := objc.NewBlock(func(_ objc.Block, res objc.ID, errID objc.ID) {
 			if errID != 0 {
 				ch <- evalRes{err: errors.New(cocoa.GoString(errID.Send(selLocalizedDescription)))}
 				return
 			}
-			ch <- evalRes{val: nsObjectToJSString(res)}
+			ch <- evalRes{val: nsObjectToJSON(res)}
 		})
 		wv.Send(selEvaluateJavaScript, cocoa.String(script), blk)
+		blk.Release() // WebKit copied the block; its copy keeps the Go function alive
 	})
+	if err != nil {
+		return "", err
+	}
 	select {
 	case <-ctx.Done():
-		done.Store(true)
 		return "", ctx.Err()
 	case r := <-ch:
 		return r.val, r.err
@@ -977,29 +1160,23 @@ func (v *darwinView) EvalJS(ctx context.Context, script string) (string, error) 
 }
 
 func (v *darwinView) Snapshot(ctx context.Context) (*image.RGBA, error) {
-	if ctx == nil {
-		ctx = context.Background()
+	if isMainThread() {
+		return nil, errOnMainThread
 	}
+	ctx, cancel := withMainWait(ctx)
+	defer cancel()
 	type snapRes struct {
 		img *image.RGBA
 		err error
 	}
 	ch := make(chan snapRes, 1)
-	var done atomic.Bool
-	runOnMain(func() {
+	err := callOnMainCtx(ctx, func() {
 		wv := v.liveWebView()
 		if wv == 0 {
-			if done.CompareAndSwap(false, true) {
-				ch <- snapRes{err: errors.New("webview: view closed")}
-			}
+			ch <- snapRes{err: errViewClosed}
 			return
 		}
-		var blk objc.Block
-		blk = objc.NewBlock(func(_ objc.Block, nsImg objc.ID, errID objc.ID) {
-			defer blk.Release()
-			if !done.CompareAndSwap(false, true) {
-				return
-			}
+		blk := objc.NewBlock(func(_ objc.Block, nsImg objc.ID, errID objc.ID) {
 			if errID != 0 {
 				ch <- snapRes{err: errors.New(cocoa.GoString(errID.Send(selLocalizedDescription)))}
 				return
@@ -1008,17 +1185,25 @@ func (v *darwinView) Snapshot(ctx context.Context) (*image.RGBA, error) {
 			ch <- snapRes{img: rgba, err: err}
 		})
 		wv.Send(selTakeSnapshotWithConfig, uintptr(0), blk)
+		blk.Release() // WebKit copied the block; its copy keeps the Go function alive
 	})
+	if err != nil {
+		return nil, err
+	}
 	select {
 	case <-ctx.Done():
-		done.Store(true)
 		return nil, ctx.Err()
 	case r := <-ch:
 		return r.img, r.err
 	}
 }
 
+// OpenDevTools shows Web Inspector for a view whose Config allows it
+// (DevTools, and not Restricted); for any other it does nothing.
 func (v *darwinView) OpenDevTools() {
+	if !v.cfg.DevTools || v.cfg.Restricted {
+		return
+	}
 	runOnMain(func() {
 		wv := v.liveWebView()
 		if wv == 0 {
@@ -1026,6 +1211,13 @@ func (v *darwinView) OpenDevTools() {
 		}
 		if v.rt.supportsInspectable {
 			wv.Send(selSetInspectable, true)
+		}
+		// _inspector is WebKit SPI; without it the view stays inspectable
+		// from Safari's Develop menu.
+		if objc.Send[bool](wv, selRespondsToSelector, selPrivateInspector) {
+			if insp := wv.Send(selPrivateInspector); insp != 0 && objc.Send[bool](insp, selRespondsToSelector, selShow) {
+				insp.Send(selShow)
+			}
 		}
 	})
 }
@@ -1063,19 +1255,7 @@ func (v *darwinView) Blur() {
 		win := objc.ID(v.target.WindowHandle)
 		renderView := objc.ID(v.target.RenderView)
 		v.mu.Unlock()
-		if wv == 0 {
-			return
-		}
-		if win == 0 {
-			win = wv.Send(cocoa.SelWindow)
-		}
-		if win != 0 && win.Send(selFirstResponder) == wv {
-			if renderView != 0 {
-				win.Send(selMakeFirstResponder, renderView)
-			} else {
-				win.Send(selMakeFirstResponder, uintptr(0))
-			}
-		}
+		restoreRenderViewFocusIfNeededOnMain(win, wv, renderView)
 	})
 }
 
@@ -1093,23 +1273,27 @@ func (v *darwinView) Close() {
 		webView := v.webView
 		delegate := v.delegate
 		ucc := v.ucc
-		schemes := v.schemeObjs
+		schemes := v.schemes
+		store := v.store
+		win := objc.ID(v.target.WindowHandle)
+		renderView := objc.ID(v.target.RenderView)
 		v.clipView = 0
 		v.webView = 0
 		v.delegate = 0
 		v.ucc = 0
-		v.schemeObjs = nil
-		v.attachedSuper = 0
+		v.schemes = nil
+		v.store = viewStore{}
+		v.queuedLoad = pendingLoad{}
+		v.closeFn = nil
 		v.mu.Unlock()
+
+		restoreRenderViewFocusIfNeededOnMain(win, webView, renderView)
 
 		darwinRegMu.Lock()
 		delete(viewsByWebView, webView)
 		delete(viewsByDelegate, delegate)
 		darwinRegMu.Unlock()
 
-		for _, sh := range schemes {
-			sh.close()
-		}
 		if ucc != 0 {
 			ucc.Send(cocoa.SelRelease)
 		}
@@ -1132,6 +1316,10 @@ func (v *darwinView) Close() {
 		if delegate != 0 {
 			delegate.Send(cocoa.SelRelease)
 		}
+		// Popups opened from this view may still use its scheme handlers
+		// and its data store: each holds its own reference to both.
+		schemes.release()
+		store.releaseOnMain(v.rt)
 	})
 }
 
@@ -1166,18 +1354,14 @@ func (v *darwinView) tryInterceptKey(nsEvent objc.ID) bool {
 	if !ok || cb.ShouldInterceptKey == nil {
 		return false
 	}
-	keyCode := objc.Send[uint16](nsEvent, selKeyCode)
-	flags := objc.Send[uintptr](nsEvent, selModifierFlags)
-	repeat := objc.Send[bool](nsEvent, selIsARepeat)
-
-	key := translateCocoaKey(keyCode)
-	if key == 0 {
+	key, known := translateCocoaKey(objc.Send[uint16](nsEvent, selKeyCode))
+	if !known {
 		return false
 	}
 	ev := KeyEvent{
 		Key:    key,
-		Mods:   translateCocoaMods(flags),
-		Repeat: repeat,
+		Mods:   translateCocoaMods(objc.Send[uintptr](nsEvent, selModifierFlags)),
+		Repeat: objc.Send[bool](nsEvent, selIsARepeat),
 	}
 	if !cb.ShouldInterceptKey(ev) {
 		return false
@@ -1202,9 +1386,31 @@ func (v *darwinView) emitBlur() {
 	}
 }
 
+// emitClosed reports that the page closed the view (webViewDidClose:). A
+// popup hears it before the application has mounted it, if ever: the close
+// binder hears it at once, and OnClosed, if none is bound yet, from Reparent.
 func (v *darwinView) emitClosed() {
-	cb, gen, ok := v.snapshotCallbacks()
-	if ok && cb.OnClosed != nil {
+	v.mu.Lock()
+	if v.closed || v.pageClosed {
+		v.mu.Unlock()
+		return
+	}
+	v.pageClosed = true
+	cb, gen := v.cb, v.target.Generation
+	if cb.OnClosed == nil {
+		v.closedUnheard = true
+	}
+	fn := v.closeFn
+	v.closeFn = nil
+	if fn != nil {
+		v.closeFnCalled = true
+	}
+	v.mu.Unlock()
+
+	if fn != nil {
+		fn()
+	}
+	if cb.OnClosed != nil {
 		cb.OnClosed(gen)
 	}
 }
@@ -1213,6 +1419,41 @@ func (v *darwinView) emitError(msg string) {
 	cb, gen, ok := v.snapshotCallbacks()
 	if ok && cb.OnError != nil {
 		cb.OnError(gen, msg)
+	}
+}
+
+// handleContentProcessTerminated answers webViewWebContentProcessDidTerminate:.
+// WebKit leaves the view blank; it is reloaded once, a recoverable crash. A
+// view whose content dies again soon after is reported dead, for the host to
+// replace.
+func (v *darwinView) handleContentProcessTerminated() {
+	v.mu.Lock()
+	if v.closed {
+		v.mu.Unlock()
+		return
+	}
+	now := time.Now()
+	fatal := !v.lastCrash.IsZero() && now.Sub(v.lastCrash) < crashRetryWindow
+	v.lastCrash = now
+	wv := v.webView
+	cb, gen := v.cb, v.target.Generation
+	v.mu.Unlock()
+
+	if fatal {
+		const msg = "webview: the web content process terminated again after a reload"
+		switch {
+		case cb.OnCrashed != nil:
+			cb.OnCrashed(gen, true, msg)
+		case cb.OnError != nil:
+			cb.OnError(gen, msg)
+		}
+		return
+	}
+	if wv != 0 {
+		wv.Send(selReload)
+	}
+	if cb.OnCrashed != nil {
+		cb.OnCrashed(gen, false, "webview: the web content process terminated; reloading")
 	}
 }
 
@@ -1255,26 +1496,53 @@ func (v *darwinView) onKVO(keyPath string, obj objc.ID) {
 	}
 }
 
+// staticNavBlock returns why the view's Config refuses rawURL whatever
+// CheckNavigate says, or "" when it does not.
+func (v *darwinView) staticNavBlock(rawURL string) string {
+	if (v.cfg.BlockDirectLoopback || v.cfg.Restricted) && IsDirectLoopbackURL(rawURL, v.cfg.ProxyURL != "") {
+		return "blocked direct loopback navigation: " + hostFromURL(rawURL)
+	}
+	if !v.cfg.AllowFileURLs && isFileScheme(rawURL) {
+		return "file URLs are disabled in this browser profile"
+	}
+	return ""
+}
+
+func navActionURL(navAction objc.ID) string {
+	if navAction == 0 {
+		return ""
+	}
+	if req := navAction.Send(selRequest); req != 0 {
+		if u := req.Send(selURL); u != 0 {
+			return cocoa.GoString(u.Send(selAbsoluteString))
+		}
+	}
+	return ""
+}
+
 func (v *darwinView) handleDecidePolicy(navAction objc.ID, decisionHandler objc.Block) {
 	cb, gen, ok := v.snapshotCallbacks()
 	if !ok || navAction == 0 {
 		callBlock(decisionHandler, uintptr(wkNavigationActionPolicyCancel))
 		return
 	}
-	req := navAction.Send(selRequest)
-	rawURL := ""
-	if req != 0 {
-		if u := req.Send(selURL); u != 0 {
-			rawURL = cocoa.GoString(u.Send(selAbsoluteString))
-		}
-	}
+	rawURL := navActionURL(navAction)
 	targetFrame := navAction.Send(selTargetFrame)
+	// A navigation with no target frame opens a new window (<a
+	// target="_blank">): WebKit asks webView:createWebViewWithConfiguration:
+	// next, which runs CheckNavigate with IsPopup. Nothing loads here, so a
+	// refusal settles nothing of this view's own loading state.
 	isPopup := targetFrame == 0
 	isMainFrame := isPopup || objc.Send[bool](targetFrame, selIsMainFrame)
-	extScheme := isExternalScheme(rawURL, v.cfg.CustomSchemes)
 
 	cancelNav := func(errMsg string) {
 		callBlock(decisionHandler, uintptr(wkNavigationActionPolicyCancel))
+		if isPopup {
+			if errMsg != "" && cb.OnError != nil {
+				cb.OnError(gen, errMsg)
+			}
+			return
+		}
 		// Gate 0A finding #2: cancelling a direct load() in decidePolicyFor does
 		// NOT invoke didFailProvisionalNavigation, so settle loading/error immediately.
 		if isMainFrame {
@@ -1287,20 +1555,28 @@ func (v *darwinView) handleDecidePolicy(navAction objc.ID, decisionHandler objc.
 		}
 	}
 
-	if (v.cfg.BlockDirectLoopback || v.cfg.Restricted) && isDirectLoopbackURL(rawURL) {
-		cancelNav("blocked direct loopback navigation: " + hostFromURL(rawURL))
+	if msg := v.staticNavBlock(rawURL); msg != "" {
+		cancelNav(msg)
 		return
 	}
-	if !v.cfg.AllowFileURLs && isFileScheme(rawURL) {
-		cancelNav("file URLs are disabled in this browser profile")
+	if isPopup {
+		callBlock(decisionHandler, uintptr(wkNavigationActionPolicyAllow))
 		return
 	}
-	if v.cfg.CheckNavigate != nil {
+	// A popup's first navigation, to the URL CheckNavigate approved when the
+	// popup was asked for, is not asked about twice.
+	preApproved := false
+	if isMainFrame {
+		v.mu.Lock()
+		preApproved = v.popupURL != "" && v.popupURL == rawURL
+		v.popupURL = ""
+		v.mu.Unlock()
+	}
+	if v.cfg.CheckNavigate != nil && !preApproved {
 		allowed := v.cfg.CheckNavigate(NavigationRequest{
 			URL:              rawURL,
 			IsMainFrame:      isMainFrame,
-			IsExternalScheme: extScheme,
-			IsPopup:          isPopup,
+			IsExternalScheme: IsExternalScheme(rawURL, v.normSchemes),
 		})
 		if !allowed {
 			cancelNav("")
@@ -1329,320 +1605,167 @@ func (v *darwinView) handleNavError(errID objc.ID) {
 	}
 }
 
+// testHookCertDecided, when set by a test, hears each server-trust challenge
+// completed by CheckCertError's decision, on the main thread.
+var testHookCertDecided atomic.Pointer[func(allowed bool)]
+
+// handleAuthChallenge answers webView:didReceiveAuthenticationChallenge:.
+// Only server-trust challenges are ggui's, and only when Config has a
+// CheckCertError; the rest take WebKit's default handling, which answers a
+// proxy's 407 from proxyConfigurations and never hands proxy credentials to
+// an origin's 401. Evaluating trust may do network I/O (OCSP, CRLs, fetching
+// intermediates), so it runs off the main thread, as CheckCertError does.
 func (v *darwinView) handleAuthChallenge(challenge objc.ID, completionHandler objc.Block) {
-	if challenge == 0 {
+	r := v.rt
+	defaultHandling := func() {
 		callBlock(completionHandler, uintptr(nsURLSessionAuthChallengePerformDefaultHandling), 0)
+	}
+	if challenge == 0 {
+		defaultHandling()
 		return
 	}
 	space := challenge.Send(selProtectionSpace)
 	if space == 0 {
-		callBlock(completionHandler, uintptr(nsURLSessionAuthChallengePerformDefaultHandling), 0)
+		defaultHandling()
 		return
 	}
-	method := cocoa.GoString(space.Send(selAuthenticationMethod))
-	// Non-TLS challenges (including HTTPBasic/Proxy 407) MUST use default handling
-	// so WKWebsiteDataStore.proxyConfigurations answers 407 automatically and
-	// origin 401 never receives proxy credentials.
-	if method != "NSURLAuthenticationMethodServerTrust" || v.cfg.CheckCertError == nil {
-		callBlock(completionHandler, uintptr(nsURLSessionAuthChallengePerformDefaultHandling), 0)
+	checkCert := v.cfg.CheckCertError
+	if checkCert == nil || cocoa.GoString(space.Send(selAuthenticationMethod)) != "NSURLAuthenticationMethodServerTrust" {
+		defaultHandling()
 		return
 	}
-
-	serverTrust := space.Send(selServerTrust)
-	if serverTrust == 0 || v.rt.secTrustEvaluateWithError == nil {
-		callBlock(completionHandler, uintptr(nsURLSessionAuthChallengePerformDefaultHandling), 0)
+	trust := space.Send(selServerTrust)
+	if trust == 0 || r.secTrustEvaluateWithError == nil || r.cfRetain == nil || r.cfRelease == nil {
+		defaultHandling()
 		return
-	}
-	var cfErr uintptr
-	if v.rt.secTrustEvaluateWithError(uintptr(serverTrust), &cfErr) {
-		if cfErr != 0 && v.rt.cfRelease != nil {
-			v.rt.cfRelease(cfErr)
-		}
-		callBlock(completionHandler, uintptr(nsURLSessionAuthChallengePerformDefaultHandling), 0)
-		return
-	}
-	errMsg := "untrusted TLS certificate"
-	if cfErr != 0 {
-		if desc := cocoa.GoString(objc.ID(cfErr).Send(selLocalizedDescription)); desc != "" {
-			errMsg = desc
-		}
-		if v.rt.cfRelease != nil {
-			v.rt.cfRelease(cfErr)
-		}
 	}
 	host := cocoa.GoString(space.Send(selHost))
-	checkCert := v.cfg.CheckCertError
 
-	// Retain challenge and copy completionHandler before leaving the main thread.
+	// Keep what the decision needs alive across the trip off the main thread
+	// and back, and let go of it on every path, answered or not.
 	challenge.Send(cocoa.SelRetain)
-	copiedHandler := completionHandler.Copy()
+	r.cfRetain(uintptr(trust))
+	handler := completionHandler.Copy()
+	var once sync.Once
+	release := func() {
+		handler.Release()
+		r.cfRelease(uintptr(trust))
+		challenge.Send(cocoa.SelRelease)
+	}
+
 	go func() {
-		allow := checkCert(host, errMsg)
-		dispatchAsyncMain(func() {
-			defer copiedHandler.Release()
-			defer challenge.Send(cocoa.SelRelease)
-			if allow && !v.isClosed() {
-				cred := v.rt.clsNSURLCredential.Send(selCredentialForTrust, serverTrust)
-				callBlock(copiedHandler, uintptr(nsURLSessionAuthChallengeUseCredential), uintptr(cred))
-			} else {
-				callBlock(copiedHandler, uintptr(nsURLSessionAuthChallengeCancelChallenge), 0)
+		disposition := nsURLSessionAuthChallengeCancelChallenge
+		useCredential := false
+		cocoa.WithAutoreleasePool(func() {
+			defer func() {
+				if recover() != nil {
+					// A panicking CheckCertError denies.
+					disposition, useCredential = nsURLSessionAuthChallengeCancelChallenge, false
+				}
+			}()
+			var cfErr uintptr
+			trusted := r.secTrustEvaluateWithError(uintptr(trust), &cfErr)
+			certErr := errors.New("untrusted TLS certificate")
+			if cfErr != 0 {
+				if desc := cocoa.GoString(objc.ID(cfErr).Send(selLocalizedDescription)); desc != "" {
+					certErr = errors.New(desc)
+				}
+				r.cfRelease(cfErr)
 			}
+			if trusted {
+				disposition = nsURLSessionAuthChallengePerformDefaultHandling
+				return
+			}
+			if checkCert(host, certErr) {
+				disposition, useCredential = nsURLSessionAuthChallengeUseCredential, true
+			}
+		})
+		postMain(func() {
+			once.Do(func() {
+				defer release()
+				allowed := useCredential && !v.isClosed()
+				switch {
+				case allowed:
+					cred := r.clsNSURLCredential.Send(selCredentialForTrust, trust)
+					callBlock(handler, uintptr(nsURLSessionAuthChallengeUseCredential), uintptr(cred))
+				case useCredential:
+					callBlock(handler, uintptr(nsURLSessionAuthChallengeCancelChallenge), 0)
+				default:
+					callBlock(handler, uintptr(disposition), 0)
+				}
+				if h := testHookCertDecided.Load(); h != nil && disposition != nsURLSessionAuthChallengePerformDefaultHandling {
+					(*h)(allowed)
+				}
+			})
+		}, func() {
+			// No main thread will run again (ggwd ended). WebKit raises if
+			// the handler is freed uncalled, so refuse the challenge here
+			// before letting go of it.
+			once.Do(func() {
+				callBlock(handler, uintptr(nsURLSessionAuthChallengeCancelChallenge), 0)
+				release()
+			})
 		})
 	}()
 }
 
+// handleCreatePopup answers webView:createWebViewWithConfiguration:...: a
+// page asked for a new window (window.open, <a target="_blank">). The
+// request is put to the Config's policy, CheckNavigate with IsPopup among
+// it, before any view exists; a refusal returns nil and nothing opens.
 func (v *darwinView) handleCreatePopup(wkConfig, navAction objc.ID) objc.ID {
-	cb, gen, ok := v.snapshotCallbacks()
-	if !ok || wkConfig == 0 || cb.OnPopup == nil {
+	v.mu.Lock()
+	closed := v.closed
+	cb, target := v.cb, v.target
+	rulesPending := v.rulesPending
+	v.mu.Unlock()
+	// While the loopback rule list compiles, a popup could load before the
+	// list reaches the configuration it shares: open none until it has.
+	if closed || rulesPending || wkConfig == 0 || cb.OnPopup == nil {
 		return 0
 	}
-	rawURL := ""
-	if navAction != 0 {
-		if req := navAction.Send(selRequest); req != 0 {
-			if u := req.Send(selURL); u != 0 {
-				rawURL = cocoa.GoString(u.Send(selAbsoluteString))
-			}
-		}
-	}
-	if (v.cfg.BlockDirectLoopback || v.cfg.Restricted) && isDirectLoopbackURL(rawURL) {
+	rawURL := navActionURL(navAction)
+	if v.staticNavBlock(rawURL) != "" {
 		return 0
 	}
-	if !v.cfg.AllowFileURLs && isFileScheme(rawURL) {
+	if v.cfg.CheckNavigate != nil && !v.cfg.CheckNavigate(NavigationRequest{
+		URL:              rawURL,
+		IsMainFrame:      true,
+		IsExternalScheme: IsExternalScheme(rawURL, v.normSchemes),
+		IsPopup:          true,
+	}) {
 		return 0
 	}
 
-	// Preserve WebKit's supplied configuration (opener relationship, store, proxy,
-	// content rule list, and user scripts) without re-allocating a new config.
-	childTarget := HostTarget{Platform: v.target.Platform, Scale: v.target.Scale}
-	child, err := buildDarwinViewOnMain(v.rt, v.cfg, childTarget, Callbacks{}, wkConfig, nil, false, 0)
-	if err != nil {
+	// WebKit's configuration carries the opener's store, proxy, rule list,
+	// scripts and scheme handlers: the popup uses it as it is, and shares
+	// the opener's references to the store and the handlers.
+	v.mu.Lock()
+	if v.closed {
+		v.mu.Unlock()
 		return 0
 	}
-	cb.OnPopup(gen, child, rawURL)
+	schemes := v.schemes.retain()
+	store := v.store.retainOnMain()
+	v.mu.Unlock()
+	child, err := buildDarwinViewOnMain(v.rt, viewParts{
+		cfg:         v.cfg,
+		normSchemes: v.normSchemes,
+		target:      HostTarget{Platform: target.Platform, Scale: target.Scale},
+		wkConfig:    wkConfig,
+		store:       store,
+		schemes:     schemes,
+		devTools:    v.cfg.DevTools && !v.cfg.Restricted,
+		popupURL:    rawURL,
+	})
+	if err != nil {
+		schemes.release()
+		store.releaseOnMain(v.rt)
+		return 0
+	}
+	cb.OnPopup(target.Generation, child, rawURL)
 	if child.isClosed() {
 		return 0
 	}
 	return child.liveWebView()
-}
-
-// darwinSchemeHandler bridges a Go http.Handler to WKURLSchemeHandler safely off
-// the main thread while honoring stopURLSchemeTask cancellation.
-type darwinSchemeHandler struct {
-	handler http.Handler
-	obj     objc.ID
-
-	mu     sync.Mutex
-	closed bool
-	tasks  map[objc.ID]context.CancelFunc
-}
-
-func newDarwinSchemeHandler(h http.Handler) *darwinSchemeHandler {
-	obj := objc.ID(clsGguiSchemeHdlr).Send(cocoa.SelAlloc).Send(cocoa.SelInit)
-	sh := &darwinSchemeHandler{
-		handler: h,
-		obj:     obj,
-		tasks:   make(map[objc.ID]context.CancelFunc),
-	}
-	darwinRegMu.Lock()
-	schemeHandlers[obj] = sh
-	darwinRegMu.Unlock()
-	return sh
-}
-
-func (sh *darwinSchemeHandler) close() {
-	sh.mu.Lock()
-	if sh.closed {
-		sh.mu.Unlock()
-		return
-	}
-	sh.closed = true
-	cancels := make([]context.CancelFunc, 0, len(sh.tasks))
-	for _, cancel := range sh.tasks {
-		cancels = append(cancels, cancel)
-	}
-	clear(sh.tasks)
-	obj := sh.obj
-	sh.obj = 0
-	sh.mu.Unlock()
-
-	for _, cancel := range cancels {
-		cancel()
-	}
-	darwinRegMu.Lock()
-	delete(schemeHandlers, obj)
-	darwinRegMu.Unlock()
-	if obj != 0 {
-		obj.Send(cocoa.SelRelease)
-	}
-}
-
-func (sh *darwinSchemeHandler) startTask(task objc.ID) {
-	if task == 0 {
-		return
-	}
-	nsReq := task.Send(selRequest)
-	if nsReq == 0 {
-		return
-	}
-	nsURL := nsReq.Send(selURL)
-	rawURL := ""
-	if nsURL != 0 {
-		rawURL = cocoa.GoString(nsURL.Send(selAbsoluteString))
-	}
-	method := cocoa.GoString(nsReq.Send(selHTTPMethod))
-	if method == "" {
-		method = http.MethodGet
-	}
-	bodyBytes := goBytesFromNSData(nsReq.Send(selHTTPBody))
-
-	hdr := make(http.Header)
-	if fields := nsReq.Send(selAllHTTPHeaderFields); fields != 0 {
-		keys := fields.Send(selAllKeys)
-		for k := range cocoa.Objects(keys) {
-			ks := cocoa.GoString(k)
-			vs := cocoa.GoString(fields.Send(selObjectForKey, k))
-			if ks != "" {
-				hdr.Add(ks, vs)
-			}
-		}
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	sh.mu.Lock()
-	if sh.closed {
-		sh.mu.Unlock()
-		cancel()
-		return
-	}
-	sh.tasks[task] = cancel
-	sh.mu.Unlock()
-
-	// Retain task and nsURL until the completion callback finishes on the main thread.
-	task.Send(cocoa.SelRetain)
-	if nsURL != 0 {
-		nsURL.Send(cocoa.SelRetain)
-	}
-
-	go func() {
-		defer cancel()
-		status := http.StatusOK
-		respHdr := make(http.Header)
-		var respBody bytes.Buffer
-		var serveErr error
-
-		u, parseErr := url.Parse(rawURL)
-		if parseErr != nil {
-			serveErr = parseErr
-		} else {
-			req := (&http.Request{
-				Method:        method,
-				URL:           u,
-				Proto:         "HTTP/1.1",
-				ProtoMajor:    1,
-				ProtoMinor:    1,
-				Header:        hdr,
-				Body:          io.NopCloser(bytes.NewReader(bodyBytes)),
-				ContentLength: int64(len(bodyBytes)),
-				Host:          u.Host,
-				RequestURI:    u.RequestURI(),
-			}).WithContext(ctx)
-
-			rw := &schemeResponseWriter{header: respHdr, buf: &respBody}
-			func() {
-				defer func() {
-					if rec := recover(); rec != nil {
-						serveErr = fmt.Errorf("custom scheme handler panic: %v", rec)
-					}
-				}()
-				sh.handler.ServeHTTP(rw, req)
-			}()
-			if rw.status != 0 {
-				status = rw.status
-			}
-		}
-
-		dispatchAsyncMain(func() {
-			defer func() {
-				if nsURL != 0 {
-					nsURL.Send(cocoa.SelRelease)
-				}
-				task.Send(cocoa.SelRelease)
-			}()
-
-			sh.mu.Lock()
-			_, active := sh.tasks[task]
-			delete(sh.tasks, task)
-			sh.mu.Unlock()
-			if !active {
-				return
-			}
-
-			r := loadDarwinRuntime()
-			if serveErr != nil {
-				nsErr := r.clsNSError.Send(selErrorWithDomainCodeUserInfo, cocoa.String("ggui.webview.scheme"), int64(-1), uintptr(0))
-				task.Send(selDidFailWithError, nsErr)
-				return
-			}
-
-			var keys, vals []objc.ID
-			for k, vs := range respHdr {
-				if len(vs) == 0 {
-					continue
-				}
-				keys = append(keys, cocoa.String(k))
-				vals = append(vals, cocoa.String(strings.Join(vs, ", ")))
-			}
-			var headerDict objc.ID
-			if len(keys) > 0 {
-				headerDict = r.clsNSDictionary.Send(
-					selDictionaryWithObjectsForKeys,
-					unsafe.Pointer(&vals[0]),
-					unsafe.Pointer(&keys[0]),
-					uint(len(keys)),
-				)
-				runtime.KeepAlive(keys)
-				runtime.KeepAlive(vals)
-			}
-
-			resp := r.clsNSHTTPURLResponse.Send(cocoa.SelAlloc).Send(
-				selInitHTTPResponse,
-				nsURL,
-				int64(status),
-				cocoa.String("HTTP/1.1"),
-				headerDict,
-			)
-			task.Send(selDidReceiveResponse, resp)
-			resp.Send(cocoa.SelRelease)
-
-			if respBody.Len() > 0 {
-				task.Send(selDidReceiveData, nsDataFromBytes(respBody.Bytes()))
-			}
-			task.Send(selDidFinish)
-		})
-	}()
-}
-
-func (sh *darwinSchemeHandler) stopTask(task objc.ID) {
-	sh.mu.Lock()
-	cancel, ok := sh.tasks[task]
-	delete(sh.tasks, task)
-	sh.mu.Unlock()
-	if ok && cancel != nil {
-		cancel()
-	}
-}
-
-type schemeResponseWriter struct {
-	header http.Header
-	buf    *bytes.Buffer
-	status int
-}
-
-func (w *schemeResponseWriter) Header() http.Header  { return w.header }
-func (w *schemeResponseWriter) WriteHeader(code int) { w.status = code }
-func (w *schemeResponseWriter) Write(p []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	return w.buf.Write(p)
 }

@@ -13,8 +13,10 @@ const (
 )
 
 // macKeyTable maps macOS virtual key codes (NSEvent.keyCode) to ggwd.Key,
-// matching ggwd/internal/glfw/cocoa_init_darwin.go 1:1.
-var macKeyTable = [128]ggwd.Key{
+// matching ggwd/internal/glfw/cocoa_init_darwin.go 1:1. It is a map rather
+// than an array because ggwd.KeyA is the zero Key: a key code missing from the
+// table (0x3F, Fn) must read as absent, not as KeyA.
+var macKeyTable = map[uint16]ggwd.Key{
 	0x00: ggwd.KeyA,
 	0x01: ggwd.KeyS,
 	0x02: ggwd.KeyD,
@@ -128,11 +130,11 @@ var macKeyTable = [128]ggwd.Key{
 	0x7E: ggwd.KeyArrowUp,
 }
 
-func translateCocoaKey(keyCode uint16) ggwd.Key {
-	if int(keyCode) >= len(macKeyTable) {
-		return 0
-	}
-	return macKeyTable[keyCode]
+// translateCocoaKey returns the ggwd.Key for an NSEvent keyCode, and false
+// for a key code ggwd does not name.
+func translateCocoaKey(keyCode uint16) (ggwd.Key, bool) {
+	k, ok := macKeyTable[keyCode]
+	return k, ok
 }
 
 func translateCocoaMods(flags uintptr) ggwd.Mods {

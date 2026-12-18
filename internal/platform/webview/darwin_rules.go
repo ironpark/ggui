@@ -1,21 +1,28 @@
+//go:build darwin && !ios
+
 package webview
 
 import (
 	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/ironpark/ggwd"
 )
+
+// This file holds the macOS backend's pure decisions, kept apart from the
+// Objective-C calls so that they can be tested without WebKit.
 
 // webViewStoreNamespace is a fixed RFC 4122 namespace UUID used to derive
 // deterministic UUIDv5 identifiers for WKWebsiteDataStore(forIdentifier:)
-// from WebViewConfig.StoreID.
+// from Config.StoreID.
 var webViewStoreNamespace = [16]byte{
 	0x6b, 0xa7, 0xb8, 0x10, 0x9d, 0xad, 0x11, 0xd1,
 	0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
@@ -35,154 +42,98 @@ func storeUUIDBytes(storeID string) [16]byte {
 	return out
 }
 
-// parseProxyHostPort validates an HTTP CONNECT proxy URL and returns its host and port.
-func parseProxyHostPort(raw string) (host, port string, err error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return "", "", fmt.Errorf("webview: invalid proxy URL: %w", err)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return "", "", fmt.Errorf("webview: unsupported proxy scheme %q", u.Scheme)
-	}
-	host = u.Hostname()
-	port = u.Port()
-	if host == "" || port == "" {
-		return "", "", errors.New("webview: proxy URL must include explicit host and port")
-	}
-	p, err := strconv.Atoi(port)
-	if err != nil || p < 1 || p > 65535 {
-		return "", "", fmt.Errorf("webview: invalid proxy port %q", port)
-	}
-	if strings.ContainsAny(host, "\x00\r\n ") {
-		return "", "", errors.New("webview: invalid characters in proxy host")
-	}
-	return host, port, nil
+// darwinCaps are the WebKit features a store plan depends on.
+type darwinCaps struct {
+	// perViewProxy: WKWebsiteDataStore.proxyConfigurations (macOS 14).
+	perViewProxy bool
+	// tlsProxy: nw_tls_create_options, for an https:// proxy.
+	tlsProxy bool
+	// dataStoreID: +[WKWebsiteDataStore dataStoreForIdentifier:] (macOS 14).
+	dataStoreID bool
 }
 
-// isDirectLoopbackURL reports whether rawURL targets a literal loopback or
-// unspecified host (localhost, localhost., 127.0.0.0/8, 0.0.0.0, ::1, ::,
-// IPv4-mapped IPv6 loopback, or non-canonical decimal/octal/hex IPv4 encodings
-// such as 127.1, 0177.0.0.1, 0x7f000001, 2130706433).
-//
-// Synthetic subdomains such as "n-nodea.localhost" return false so they route
-// through the authenticated proxy as designed.
-func isDirectLoopbackURL(rawURL string) bool {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" && scheme != "ws" && scheme != "wss" {
-		return false
-	}
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-	if host == "" {
-		return false
-	}
-	// Strip single or multiple trailing DNS root dots (e.g. "localhost.").
-	trimmed := strings.TrimRight(host, ".")
-	if trimmed == "localhost" {
-		return true
-	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		addr = addr.Unmap()
-		if addr.IsLoopback() || addr.IsUnspecified() {
-			return true
-		}
-		return false
-	}
-	// Check non-canonical BSD/WHATWG IPv4 numeric forms (127.1, 0177.0.0.1,
-	// 0x7f000001, 2130706433, 0.0.0.0, etc.) that WebKit resolves to loopback.
-	if ip4, ok := parseNonCanonicalIPv4(trimmed); ok {
-		addr := netip.AddrFrom4(ip4)
-		return addr.IsLoopback() || addr.IsUnspecified()
-	}
-	return false
+type storeKind uint8
+
+const (
+	// storeDefault is WKWebsiteDataStore.defaultDataStore, shared by the
+	// whole process: nothing per view may be set on it.
+	storeDefault storeKind = iota
+	// storeEphemeral is a fresh nonPersistentDataStore of the view's own.
+	storeEphemeral
+	// storeIdentified is the persistent store dataStoreForIdentifier: keeps
+	// for Config.StoreID, shared by every view open on that StoreID.
+	storeIdentified
+)
+
+// proxySpec is a validated HTTP CONNECT proxy for Network.framework.
+type proxySpec struct {
+	tls        bool // https://: TLS to the proxy itself
+	host       string
+	port       uint16
+	user, pass string
 }
 
-// parseNonCanonicalIPv4 parses WHATWG/BSD inet_aton-style IPv4 hostnames
-// (1 to 4 dot-separated decimal, octal 0..., or hex 0x... integers).
-func parseNonCanonicalIPv4(host string) ([4]byte, bool) {
-	var zero [4]byte
-	if host == "" {
-		return zero, false
-	}
-	parts := strings.Split(host, ".")
-	if len(parts) < 1 || len(parts) > 4 {
-		return zero, false
-	}
-	vals := make([]uint64, len(parts))
-	for i, p := range parts {
-		if p == "" {
-			return zero, false
-		}
-		v, ok := parseInetAtonPart(p)
-		if !ok {
-			return zero, false
-		}
-		vals[i] = v
-	}
-	var ip uint32
-	switch len(vals) {
-	case 1:
-		if vals[0] > 0xffffffff {
-			return zero, false
-		}
-		ip = uint32(vals[0])
-	case 2:
-		if vals[0] > 0xff || vals[1] > 0xffffff {
-			return zero, false
-		}
-		ip = uint32(vals[0]<<24 | vals[1])
-	case 3:
-		if vals[0] > 0xff || vals[1] > 0xff || vals[2] > 0xffff {
-			return zero, false
-		}
-		ip = uint32(vals[0]<<24 | vals[1]<<16 | vals[2])
-	case 4:
-		if vals[0] > 0xff || vals[1] > 0xff || vals[2] > 0xff || vals[3] > 0xff {
-			return zero, false
-		}
-		ip = uint32(vals[0]<<24 | vals[1]<<16 | vals[2]<<8 | vals[3])
-	}
-	return [4]byte{byte(ip >> 24), byte(ip >> 16), byte(ip >> 8), byte(ip)}, true
+// storePlan says which WKWebsiteDataStore a Config gets, and which proxy.
+type storePlan struct {
+	kind storeKind
+	id   [16]byte // storeIdentified: the UUID for StoreID
+	// proxy is nil for a direct connection.
+	proxy *proxySpec
+	// proxyKey identifies proxy (empty for none), so that two views on one
+	// identified store can be told to agree.
+	proxyKey string
 }
 
-func parseInetAtonPart(s string) (uint64, bool) {
-	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
-		if len(s) == 2 {
-			return 0, false
+// resolveStorePlan decides a Config's data store and proxy, failing closed:
+// a StoreID never falls back to the shared default store, and nothing that
+// is per view (a proxy, a restricted profile) ever lands on it.
+func resolveStorePlan(cfg Config, caps darwinCaps) (storePlan, error) {
+	var plan storePlan
+	if cfg.ProxyURL != "" {
+		scheme, host, port, err := ParseProxyURL(cfg.ProxyURL)
+		if err != nil {
+			return plan, err
 		}
-		v, err := strconv.ParseUint(s[2:], 16, 64)
-		return v, err == nil
-	}
-	if len(s) > 1 && s[0] == '0' {
-		v, err := strconv.ParseUint(s[1:], 8, 64)
-		return v, err == nil
-	}
-	v, err := strconv.ParseUint(s, 10, 64)
-	return v, err == nil
-}
-
-// isExternalScheme reports whether rawURL uses a non-web external scheme
-// (such as mailto:, tel:, vscode:) that is not a built-in browser scheme or a
-// registered custom scheme.
-func isExternalScheme(rawURL string, customSchemes map[string]http.Handler) bool {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || u.Scheme == "" {
-		return false
-	}
-	s := strings.ToLower(u.Scheme)
-	switch s {
-	case "http", "https", "ws", "wss", "about", "data", "blob", "javascript", "file":
-		return false
-	}
-	if customSchemes != nil {
-		if _, ok := customSchemes[s]; ok {
-			return false
+		spec := &proxySpec{host: host, port: port, user: cfg.ProxyUser, pass: cfg.ProxyPass}
+		switch scheme {
+		case "http":
+		case "https":
+			spec.tls = true
+		default:
+			return plan, fmt.Errorf("%w: macOS WebKit supports http:// and https:// proxies, not %s://", ErrInvalidProxyURL, scheme)
 		}
+		if !caps.perViewProxy {
+			return plan, errors.New("webview: a per-view proxy requires macOS 14 or newer")
+		}
+		if spec.tls && !caps.tlsProxy {
+			return plan, errors.New("webview: an https:// proxy needs Network.framework TLS options, which this macOS lacks")
+		}
+		plan.proxy = spec
+		sum := sha256.Sum256([]byte(spec.pass))
+		plan.proxyKey = fmt.Sprintf("%s|%s|%d|%s|%s", scheme, host, port, spec.user, hex.EncodeToString(sum[:]))
 	}
-	return true
+	if cfg.Restricted && !caps.perViewProxy {
+		return plan, errors.New("webview: restricted browser profiles require macOS 14 or newer")
+	}
+	switch {
+	case cfg.Ephemeral:
+		plan.kind = storeEphemeral
+	case cfg.StoreID != "":
+		if !caps.dataStoreID {
+			return plan, errors.New("webview: a persistent StoreID requires macOS 14 or newer (WKWebsiteDataStore dataStoreForIdentifier:)")
+		}
+		plan.kind = storeIdentified
+		plan.id = storeUUIDBytes(cfg.StoreID)
+	default:
+		if plan.proxy != nil {
+			return plan, errors.New("webview: a proxy needs a store of the view's own: set Ephemeral or StoreID")
+		}
+		if cfg.Restricted {
+			return plan, errors.New("webview: a restricted profile needs a store of the view's own: set Ephemeral or StoreID")
+		}
+		plan.kind = storeDefault
+	}
+	return plan, nil
 }
 
 // isFileScheme reports whether rawURL uses the file:// scheme.
@@ -210,6 +161,57 @@ func hostFromURL(rawURL string) string {
 	return u.Host
 }
 
+// editActionFor names the standard Edit-menu action a Cmd chord performs in
+// a focused text field, or returns "" for any other chord. ggwd's menu bar
+// has no Edit menu to send them, so a focused WKWebView sends them itself.
+// chars is the event's charactersIgnoringModifiers; a key that types no
+// ASCII letter there (a non-Latin layout) falls back to its key position.
+func editActionFor(chars string, key ggwd.Key, hasKey bool, flags uintptr) string {
+	const mask = nsEventModifierFlagShift | nsEventModifierFlagControl | nsEventModifierFlagOption | nsEventModifierFlagCommand
+	mods := flags & mask
+	var letter byte
+	if len(chars) == 1 && (chars[0]|0x20) >= 'a' && (chars[0]|0x20) <= 'z' {
+		letter = chars[0] | 0x20
+	} else if hasKey {
+		switch key {
+		case ggwd.KeyA:
+			letter = 'a'
+		case ggwd.KeyC:
+			letter = 'c'
+		case ggwd.KeyV:
+			letter = 'v'
+		case ggwd.KeyX:
+			letter = 'x'
+		case ggwd.KeyZ:
+			letter = 'z'
+		}
+	}
+	switch mods {
+	case nsEventModifierFlagCommand:
+		switch letter {
+		case 'c':
+			return "copy:"
+		case 'v':
+			return "paste:"
+		case 'x':
+			return "cut:"
+		case 'a':
+			return "selectAll:"
+		case 'z':
+			return "undo:"
+		}
+	case nsEventModifierFlagCommand | nsEventModifierFlagShift:
+		if letter == 'z' {
+			return "redo:"
+		}
+	case nsEventModifierFlagCommand | nsEventModifierFlagOption | nsEventModifierFlagShift:
+		if letter == 'v' {
+			return "pasteAsPlainText:"
+		}
+	}
+	return ""
+}
+
 type contentRule struct {
 	Trigger contentRuleTrigger `json:"trigger"`
 	Action  contentRuleAction  `json:"action"`
@@ -223,50 +225,54 @@ type contentRuleAction struct {
 	Type string `json:"type"`
 }
 
-// loopbackBlockRuleListJSON returns a WebKit WKContentRuleList JSON array that
-// blocks all literal loopback subresources, fetches, iframes, EventSources,
-// sendBeacons, and WebSockets while allowing synthetic "*.localhost" authorities
-// (e.g. "http://n-nodea.localhost:3000").
-//
-// Per Gate 0A findings on macOS WebKit, WKContentRuleList regexes do NOT support
-// '|' alternation or '{m,n}' quantifiers, so every scheme/host/terminator variant
-// is expanded into simple character-class + '*'/'+'/'?' rules.
-func loopbackBlockRuleListJSON() string {
-	schemes := []string{"http://", "https://", "ws://", "wss://"}
-	// Each hostPattern matches ONLY the authority (never a subdomain like n-a.localhost)
-	// followed by an explicit port/path/end delimiter.
-	hostPatterns := []string{
-		// Literal localhost and trailing-dot variants (optional userinfo@).
-		`localhost\.?`,
-		// 127.0.0.0/8 dotted IPv4 and short BSD forms (127.1, 127.0.1, etc.).
-		`127\.[0-9a-fxA-FX\.]+`,
-		// 0.0.0.0 / 0.* unspecified addresses.
-		`0\.[0-9a-fxA-FX\.]+`,
-		`0`,
-		// Octal/hex IPv4 encodings (0177.*, 0x7f*, 0x0*).
-		`0+177\.[0-9a-fxA-FX\.]+`,
-		`0[xX][0-9a-fA-F\.]+`,
-		// Pure decimal integer IPv4 literals (e.g. 2130706433 = 127.0.0.1).
-		`[0-9]+`,
-		// IPv6 loopback and unspecified forms ([::1], [0:0:...:1], [::], [::ffff:127.*], [::ffff:7f*]).
-		`\[[0:]+\]`,
-		`\[[0:]+1\]`,
-		`\[[0:]*[fF][fF][fF][fF]:127\.[0-9\.]+\]`,
-		`\[[0:]*[fF][fF][fF][fF]:0\.[0-9\.]+\]`,
-		`\[[0:]*[fF][fF][fF][fF]:7[fF][0-9a-fA-F]*:[0-9a-fA-F]+\]`,
-		`\[[0:]*[fF][fF][fF][fF]:0+:[0-9a-fA-F]+\]`,
+// loopbackRuleListID names the compiled WKContentRuleList for one policy.
+// Bump the version whenever loopbackBlockRuleListJSON changes, so a list
+// compiled by an older build is never reused.
+func loopbackRuleListID(proxied bool) string {
+	if proxied {
+		return "ggui.block-direct-loopback.v2.proxied"
 	}
-	terminators := []string{`:`, `/`, `\?`, `#`, `$`}
+	return "ggui.block-direct-loopback.v2.direct"
+}
 
-	rules := make([]contentRule, 0, len(schemes)*len(hostPatterns)*len(terminators))
+// loopbackBlockRuleListJSON returns a WKContentRuleList that blocks the
+// subresources, fetches, frames, EventSources, beacons and WebSockets the
+// navigation policy (IsDirectLoopbackURL) would refuse: localhost, 127.0.0.0/8,
+// 0.0.0.0/8, ::1, :: and their IPv4-mapped forms, and *.localhost unless
+// proxied, when those name the proxy's synthetic authorities.
+//
+// WebKit matches url-filter against the URL as its parser serialized it: the
+// host lowercased, an IPv4 address in any legacy form (127.1, 0x7f000001,
+// 2130706433) written as four decimal parts, and an IPv6 address compressed,
+// with an IPv4-mapped one in hex (::ffff:7f00:1). So the rules need name only
+// those canonical forms, and do not catch hosts that merely start with digits
+// (127.cafe, 0.de). WebKit's regular expressions have no '|' and no '{m,n}'.
+func loopbackBlockRuleListJSON(proxied bool) string {
+	schemes := []string{`https?://`, `wss?://`}
+	const (
+		octet = `[0-9][0-9]?[0-9]?`
+		hex4  = `[0-9a-f][0-9a-f]?[0-9a-f]?[0-9a-f]?`
+	)
+	hosts := []string{
+		`localhost\.*`,
+		`127\.` + octet + `\.` + octet + `\.` + octet + `\.*`,
+		`0\.` + octet + `\.` + octet + `\.` + octet + `\.*`,
+		`\[::1?\]`,
+		`\[::ffff:7f[0-9a-f][0-9a-f]:` + hex4 + `\]`,
+		`\[::ffff:[0-9a-f][0-9a-f]?:` + hex4 + `\]`,
+	}
+	if !proxied {
+		hosts = append(hosts, `[^/:?#@]*\.localhost\.*`)
+	}
+	terminators := []string{`[:/?#]`, `$`}
+
+	rules := make([]contentRule, 0, len(schemes)*len(hosts)*len(terminators))
 	for _, sc := range schemes {
-		for _, hp := range hostPatterns {
+		for _, h := range hosts {
 			for _, term := range terminators {
 				rules = append(rules, contentRule{
-					Trigger: contentRuleTrigger{
-						URLFilter: "^" + sc + "([^/@]*@)?" + hp + term,
-					},
-					Action: contentRuleAction{Type: "block"},
+					Trigger: contentRuleTrigger{URLFilter: "^" + sc + "([^/@]*@)?" + h + term},
+					Action:  contentRuleAction{Type: "block"},
 				})
 			}
 		}
@@ -274,3 +280,6 @@ func loopbackBlockRuleListJSON() string {
 	b, _ := json.Marshal(rules)
 	return string(b)
 }
+
+// proxyPortString formats a proxy port for nw_endpoint_create_host.
+func proxyPortString(p uint16) string { return strconv.Itoa(int(p)) }

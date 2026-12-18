@@ -3,6 +3,7 @@
 package webview
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -13,7 +14,6 @@ import (
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 	"github.com/ironpark/ggui/internal/platform/cocoa"
-	"github.com/ironpark/ggwd"
 )
 
 const (
@@ -57,7 +57,6 @@ type darwinRuntime struct {
 	// Framework classes.
 	clsNSObject               objc.Class
 	clsNSView                 objc.Class
-	clsNSThread               objc.ID
 	clsNSUUID                 objc.ID
 	clsNSURL                  objc.ID
 	clsNSURLRequest           objc.ID
@@ -86,6 +85,7 @@ type darwinRuntime struct {
 	// Network.framework C functions (macOS 14+ per-view proxy).
 	nwEndpointCreateHost       func(host, port *byte) uintptr
 	nwProxyConfigCreateHTTP    func(endpoint, tlsOpts uintptr) uintptr
+	nwTLSCreateOptions         func() uintptr
 	nwProxyConfigSetUserPass   func(cfg uintptr, user, pass *byte)
 	nwProxyConfigSetFailover   func(cfg uintptr, allow bool)
 	nwProxyConfigClearExcluded func(cfg uintptr)
@@ -93,6 +93,7 @@ type darwinRuntime struct {
 
 	// Security.framework & CoreFoundation C functions.
 	secTrustEvaluateWithError func(trust uintptr, errOut *uintptr) bool
+	cfRetain                  func(cf uintptr) uintptr
 	cfRelease                 func(cf uintptr)
 
 	// CoreGraphics C functions (Snapshot).
@@ -103,15 +104,10 @@ type darwinRuntime struct {
 	cgBitmapContextCreate func(data unsafe.Pointer, w, h, bpc, bpr uint64, cs uintptr, info uint32) uintptr
 	cgContextDrawImage    func(ctx uintptr, rect cocoa.Rect, img uintptr)
 	cgContextRelease      func(ctx uintptr)
-
-	// libSystem GCD main-queue async dispatch (works in both ggwd.Run and NSRunLoop tests).
-	dispatchMainQ uintptr
-	dispatchAsync func(queue uintptr, block objc.Block)
 }
 
 var (
 	// Common selectors.
-	selIsMainThread               = objc.RegisterName("isMainThread")
 	selRespondsToSelector         = objc.RegisterName("respondsToSelector:")
 	selInstancesRespondToSelector = objc.RegisterName("instancesRespondToSelector:")
 	selSetWantsLayer              = objc.RegisterName("setWantsLayer:")
@@ -245,7 +241,6 @@ func loadDarwinRuntime() *darwinRuntime {
 
 		rt.clsNSObject = objc.GetClass("NSObject")
 		rt.clsNSView = objc.GetClass("NSView")
-		rt.clsNSThread = objc.ID(objc.GetClass("NSThread"))
 		rt.clsNSUUID = objc.ID(objc.GetClass("NSUUID"))
 		rt.clsNSURL = objc.ID(objc.GetClass("NSURL"))
 		rt.clsNSURLRequest = objc.ID(objc.GetClass("NSURLRequest"))
@@ -287,6 +282,9 @@ func loadDarwinRuntime() *darwinRuntime {
 				purego.RegisterLibFunc(&rt.nwProxyConfigSetFailover, nwLib, "nw_proxy_config_set_failover_allowed")
 				purego.RegisterLibFunc(&rt.nwProxyConfigClearExcluded, nwLib, "nw_proxy_config_clear_excluded_domains")
 				purego.RegisterLibFunc(&rt.nwRelease, nwLib, "nw_release")
+				if sym, err := purego.Dlsym(nwLib, "nw_tls_create_options"); err == nil && sym != 0 {
+					purego.RegisterLibFunc(&rt.nwTLSCreateOptions, nwLib, "nw_tls_create_options")
+				}
 				rt.supportsPerViewProxy = true
 			}
 		}
@@ -300,6 +298,9 @@ func loadDarwinRuntime() *darwinRuntime {
 			if sym, err := purego.Dlsym(cfLib, "CFRelease"); err == nil && sym != 0 {
 				purego.RegisterLibFunc(&rt.cfRelease, cfLib, "CFRelease")
 			}
+			if sym, err := purego.Dlsym(cfLib, "CFRetain"); err == nil && sym != 0 {
+				purego.RegisterLibFunc(&rt.cfRetain, cfLib, "CFRetain")
+			}
 		}
 		if cgLib != 0 {
 			purego.RegisterLibFunc(&rt.cgImageGetWidth, cgLib, "CGImageGetWidth")
@@ -310,61 +311,10 @@ func loadDarwinRuntime() *darwinRuntime {
 			purego.RegisterLibFunc(&rt.cgContextDrawImage, cgLib, "CGContextDrawImage")
 			purego.RegisterLibFunc(&rt.cgContextRelease, cgLib, "CGContextRelease")
 		}
-		if sysLib, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_LAZY|purego.RTLD_GLOBAL); err == nil && sysLib != 0 {
-			if q, err := purego.Dlsym(sysLib, "_dispatch_main_q"); err == nil && q != 0 {
-				rt.dispatchMainQ = q
-				purego.RegisterLibFunc(&rt.dispatchAsync, sysLib, "dispatch_async")
-			}
-		}
 
 		rt.available = true
 	})
 	return &rt
-}
-
-// dispatchAsyncMain schedules fn asynchronously on macOS's main dispatch queue.
-func dispatchAsyncMain(fn func()) {
-	if fn == nil {
-		return
-	}
-	r := loadDarwinRuntime()
-	if r.dispatchMainQ == 0 || r.dispatchAsync == nil {
-		go runOnMain(fn)
-		return
-	}
-	blk := objc.NewBlock(func(_ objc.Block) {
-		cocoa.WithAutoreleasePool(fn)
-	})
-	r.dispatchAsync(r.dispatchMainQ, blk)
-	blk.Release()
-}
-
-// runOnMain executes fn synchronously on the macOS main thread.
-// If already on the main thread (for example inside ggfx's SyncNextPresent hook
-// or a main-thread test), fn runs inline inside a local autorelease pool without
-// hopping through ggwd.RunOnMainThread.
-func runOnMain(fn func()) {
-	if fn == nil {
-		return
-	}
-	r := loadDarwinRuntime()
-	if r.clsNSThread != 0 && objc.Send[bool](r.clsNSThread, selIsMainThread) {
-		cocoa.WithAutoreleasePool(fn)
-		return
-	}
-	ran := false
-	ggwd.RunOnMainThread(func() {
-		ran = true
-		cocoa.WithAutoreleasePool(fn)
-	})
-	if !ran && r.dispatchMainQ != 0 && r.dispatchAsync != nil {
-		done := make(chan struct{})
-		dispatchAsyncMain(func() {
-			defer close(done)
-			fn()
-		})
-		<-done
-	}
 }
 
 // callBlock invokes an Objective-C block passed from WebKit (e.g. a decision or
@@ -411,25 +361,42 @@ func goBytesFromNSData(data objc.ID) []byte {
 	return out
 }
 
-func nsObjectToJSString(obj objc.ID) string {
+// NSJSONWritingOptions.
+const (
+	nsJSONWritingFragmentsAllowed       uint = 1 << 2
+	nsJSONWritingWithoutEscapingSlashes uint = 1 << 3
+)
+
+// nsObjectToJSON serializes an evaluateJavaScript: result as JSON text, as
+// View.EvalJS promises: a string quoted, a number or boolean as its literal,
+// an array or object serialized, and nil (undefined) or NSNull as "null".
+func nsObjectToJSON(obj objc.ID) string {
 	if obj == 0 {
-		return ""
+		return "null"
 	}
 	r := loadDarwinRuntime()
 	if objc.Send[bool](obj, cocoa.SelIsKindOfClass, r.clsNSNull) {
-		return ""
+		return "null"
 	}
-	if objc.Send[bool](obj, cocoa.SelIsKindOfClass, r.clsNSString) {
-		return cocoa.GoString(obj)
-	}
-	if objc.Send[bool](r.clsNSJSONSerialization, selIsValidJSONObject, obj) {
+	// NSJSONSerialization throws, which nothing here could catch, for an
+	// object it cannot write (an NSDate, a NaN): ask first. isValidJSONObject:
+	// wants an array or a dictionary at the top, so it is asked of [obj].
+	if objc.Send[bool](r.clsNSJSONSerialization, selIsValidJSONObject, cocoa.Array([]objc.ID{obj})) {
 		var errID objc.ID
-		data := r.clsNSJSONSerialization.Send(selDataWithJSONObject, obj, uint(0), unsafe.Pointer(&errID))
+		data := r.clsNSJSONSerialization.Send(selDataWithJSONObject, obj,
+			nsJSONWritingFragmentsAllowed|nsJSONWritingWithoutEscapingSlashes, unsafe.Pointer(&errID))
 		if data != 0 && errID == 0 {
 			return string(goBytesFromNSData(data))
 		}
 	}
-	return cocoa.GoString(obj.Send(selDescription))
+	if objc.Send[bool](obj, cocoa.SelIsKindOfClass, r.clsNSNumber) {
+		return "null" // NaN and the infinities, as JSON.stringify writes them
+	}
+	b, err := json.Marshal(cocoa.GoString(obj.Send(selDescription)))
+	if err != nil {
+		return "null"
+	}
+	return string(b)
 }
 
 func nsImageToRGBA(nsImg objc.ID) (*image.RGBA, error) {
