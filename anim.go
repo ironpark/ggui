@@ -476,11 +476,12 @@ func (t *TweenValue[T]) step(now time.Time) bool {
 	if ease == nil {
 		ease = EaseOut
 	}
+	start, from, to := t.start, t.from, t.to
 	f := ease(xutil.Clamp(p, 0, 1))
-	if !t.running {
-		return false
+	if !t.running || t.start != start {
+		return t.running
 	}
-	reactive.Set(t.sig, t.lerp(t.from, t.to, f))
+	reactive.Set(t.sig, t.lerp(from, to, f))
 	return true
 }
 

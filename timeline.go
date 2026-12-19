@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"math"
 	"time"
 
 	"github.com/ironpark/ggui/internal/reactive"
@@ -161,6 +162,9 @@ func (tl *TimelineValue) Seek(p float64) {
 		return
 	}
 	tl.Stop()
+	if math.IsNaN(p) {
+		p = 0
+	}
 	reactive.Set(tl.sig, xutil.Clamp(p, 0, 1))
 }
 
@@ -224,7 +228,7 @@ func (tl *TimelineValue) step(now time.Time) bool {
 		tl.setRunning(false)
 		reactive.Set(tl.sig, tl.end())
 		tl.finish()
-		return false
+		return tl.running
 	}
 	if tl.start.IsZero() {
 		tl.start = now
@@ -242,13 +246,15 @@ func (tl *TimelineValue) step(now time.Time) bool {
 			tl.setRunning(false)
 			reactive.Set(tl.sig, end)
 			tl.finish()
-			return false
+			return tl.running
 		}
 		// The cycle ended inside this frame: start the next where it did.
 		if left == 1 {
 			tl.start = tl.start.Add(tl.duration)
+		} else if step := left * d; step >= d {
+			tl.start = tl.start.Add(tl.duration)
 		} else {
-			tl.start = tl.start.Add(time.Duration(left * d))
+			tl.start = tl.start.Add(time.Duration(step))
 		}
 		if tl.left > 0 {
 			tl.left--
@@ -260,6 +266,13 @@ func (tl *TimelineValue) step(now time.Time) bool {
 			// stands: that new run takes its start from the next step.
 			return tl.running
 		}
+		if tl.duration <= 0 {
+			// A done callback cut the duration to zero or negative: stop at
+			// end rather than divide by zero or step backwards.
+			tl.setRunning(false)
+			return false
+		}
+		d = float64(tl.duration)
 		tl.nextCycle(end, now)
 	}
 }
@@ -277,7 +290,7 @@ func (tl *TimelineValue) nextCycle(end float64, now time.Time) {
 	} else {
 		tl.from = 1 - end
 	}
-	if tl.left == 0 {
+	if tl.left == 0 || tl.duration <= 0 {
 		return
 	}
 	rem := now.Sub(tl.start)
@@ -318,6 +331,9 @@ func (tl *TimelineValue) Interval(begin, end float64, e Easing) Readable[float64
 //		... ggui.Interpolate(p, 12.0, 0.0, ggui.LerpFloat) ...
 //	}
 func (tl *TimelineValue) Stagger(i, n int, span float64, e Easing) Readable[float64] {
+	if math.IsNaN(span) {
+		span = 0
+	}
 	span = xutil.Clamp(span, 0, 1)
 	if n <= 1 || span >= 1 {
 		return tl.Interval(0, 1, e)

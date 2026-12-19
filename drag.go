@@ -108,7 +108,9 @@ func (in *inputState) pressDrag(at Point, pressed *hitRegion) {
 		s := in.indexOf(r)
 		return in.inside(p, s) || in.inside(s, p)
 	})
-	in.drag = nil
+	if in.cancelAppDrag() && in.pressStolen {
+		return
+	}
 	if r != nil {
 		in.drag = &appDrag{candidate: keep(r), from: at}
 	}
@@ -151,7 +153,12 @@ func (in *inputState) updateAppDrag(f frameInput) {
 			return
 		}
 		src := d.candidate.drag
-		d.source, d.value = src, src.DragValue()
+		val := src.DragValue()
+		if in.drag != d {
+			src.DragEnded(false)
+			return
+		}
+		d.source, d.value = src, val
 		if fd, ok := fileDragValue(d.value); ok {
 			in.drag = nil
 			in.releasePress(f.pos, f.mods)
@@ -159,18 +166,26 @@ func (in *inputState) updateAppDrag(f frameInput) {
 			return
 		}
 		in.releasePress(f.pos, f.mods)
+		if in.drag != d {
+			return
+		}
 	}
 	d.source.DragMoved(d.candidate.at(f.pos), d.candidate.offset(d.from))
 	if in.drag != d {
 		return
 	}
 	now := in.hoverDropZone(d, f.pos)
+	if in.drag != d {
+		return
+	}
 	if now != nil && !released {
 		now.pointer.(DropTarget).DropOver(d.value, now.offset(f.pos))
 	}
 	if !released {
 		return
 	}
+	in.drag = nil
+	d.target = nil
 	dropped := false
 	if now != nil {
 		t := now.pointer.(DropTarget)
@@ -178,7 +193,6 @@ func (in *inputState) updateAppDrag(f frameInput) {
 		t.Drop(d.value, now.offset(f.pos))
 		dropped = true
 	}
-	in.drag = nil
 	d.source.DragEnded(dropped)
 }
 
@@ -190,17 +204,34 @@ func (in *inputState) hoverDropZone(d *appDrag, pos Point) *hitRegion {
 		t, ok := r.pointer.(DropTarget)
 		return ok && r.contains(pos) && t.AcceptsDrop(d.value)
 	})
-	if !in.continues(now, d.target) {
-		in.unhoverDrop(d.target)
-		if now != nil {
-			now.pointer.(DropTarget).DropHover(true)
+	if in.drag != d {
+		return nil
+	}
+	prev := d.target
+	if !in.continues(now, prev) {
+		d.target = nil
+		in.unhoverDrop(prev)
+		if in.drag != d {
+			return nil
 		}
-	} else if now != nil && (d.target == nil || !xutil.Same(now.pointer, d.target.pointer)) {
+		if now != nil {
+			d.target = keep(now)
+			now.pointer.(DropTarget).DropHover(true)
+			if in.drag != d {
+				return nil
+			}
+		}
+	} else if now != nil && (prev == nil || !xutil.Same(now.pointer, prev.pointer)) {
 		// The drop target was rebuilt in place under the drag: tell the new
 		// instance it is hovered.
+		d.target = keep(now)
 		now.pointer.(DropTarget).DropHover(true)
+		if in.drag != d {
+			return nil
+		}
+	} else {
+		d.target = keep(now)
 	}
-	d.target = keep(now)
 	return now
 }
 
