@@ -112,6 +112,7 @@ type WebViewController struct {
 
 	mu                sync.Mutex
 	owner             *Window
+	lastOwner         *Window
 	gen               uint64
 	view              webview.View
 	mode              webview.RenderMode
@@ -178,6 +179,11 @@ func NewWebViewController(cfg WebViewConfig) *WebViewController {
 		zoom:       1.0,
 	}
 	c.keyProxy = &webViewKeyHandler{ctrl: c}
+	if l := runningLoop(); l != nil && !l.closed {
+		if w, ok := l.host.(*Window); ok && w != nil {
+			c.lastOwner = w
+		}
+	}
 	return c
 }
 
@@ -275,6 +281,39 @@ func runOnOwnerUI(w *Window, dropIfClosed bool, fn func()) {
 	w.Post(fn)
 }
 
+// dispatchUI executes fn on owner's (or lastOwner's) UI thread so reactive
+// signal writes and UI-only keyProxy mutations never run on a worker goroutine
+// after detachLease clears c.owner. If called off the UI goroutine and the
+// target window (and its App, if any) is already closed or mid-close, fn is
+// dropped because detachFrom/detachLease already ran on the UI thread.
+func (c *WebViewController) dispatchUI(owner, lastOwner *Window, fn func()) {
+	target := owner
+	if target == nil {
+		target = lastOwner
+	}
+	if onUIGoroutine() {
+		if target == nil || target.Closed() || runningLoop() == &target.frameLoop {
+			fn()
+			return
+		}
+		if target.tryPost(fn) {
+			return
+		}
+		fn()
+		return
+	}
+	if target != nil {
+		if !target.Closed() && target.tryPost(fn) {
+			return
+		}
+		if target.app != nil && target.app.tryPostApp(fn) {
+			return
+		}
+		return
+	}
+	fn()
+}
+
 // LoadURL navigates to rawURL (or updates the initial URL to load on next mount/resume).
 func (c *WebViewController) LoadURL(rawURL string) {
 	c.mu.Lock()
@@ -287,11 +326,12 @@ func (c *WebViewController) LoadURL(rawURL string) {
 	c.suspended = false
 	v := c.view
 	owner := c.owner
+	lastOwner := c.lastOwner
 	wake := c.clearCrashLocked()
 	c.mu.Unlock()
 	wakeWindow(wake)
 
-	runOnOwnerUI(owner, false, func() {
+	c.dispatchUI(owner, lastOwner, func() {
 		reactive.Set(c.url, rawURL)
 		reactive.Set(c.lastError, "")
 		if owner != nil {
@@ -317,11 +357,12 @@ func (c *WebViewController) LoadHTML(html, baseURL string) {
 	c.suspended = false
 	v := c.view
 	owner := c.owner
+	lastOwner := c.lastOwner
 	wake := c.clearCrashLocked()
 	c.mu.Unlock()
 	wakeWindow(wake)
 
-	runOnOwnerUI(owner, false, func() {
+	c.dispatchUI(owner, lastOwner, func() {
 		reactive.Set(c.url, baseURL)
 		reactive.Set(c.lastError, "")
 		if owner != nil {
@@ -459,6 +500,7 @@ func (c *WebViewController) Suspend() bool {
 	v := c.view
 	c.view = nil
 	owner := c.owner
+	lastOwner := c.lastOwner
 	c.owner = nil
 	c.mu.Unlock()
 
@@ -466,7 +508,7 @@ func (c *WebViewController) Suspend() bool {
 		v.SetVisible(false)
 		v.Close()
 	}
-	runOnOwnerUI(owner, false, func() {
+	c.dispatchUI(owner, lastOwner, func() {
 		c.keyProxy.resetInput()
 		if owner != nil {
 			owner.web.forgetAndInvalidate(c)
@@ -492,6 +534,7 @@ func (c *WebViewController) Close() {
 	v := c.view
 	c.view = nil
 	owner := c.owner
+	lastOwner := c.lastOwner
 	c.owner = nil
 	pendingPopups := c.takePendingPopupsLocked()
 	c.clearCrashLocked()
@@ -503,7 +546,7 @@ func (c *WebViewController) Close() {
 		v.SetVisible(false)
 		v.Close()
 	}
-	runOnOwnerUI(owner, false, func() {
+	c.dispatchUI(owner, lastOwner, func() {
 		c.keyProxy.resetInput()
 		if owner != nil {
 			owner.web.forgetAndInvalidate(c)
@@ -897,6 +940,9 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 		// Remember the window now showing the placeholder so backoff expiry or
 		// LoadURL/LoadHTML/Reload wakes it even after a window switch or reopen.
 		c.crashWindow = w
+		if w != nil {
+			c.lastOwner = w
+		}
 		c.mu.Unlock()
 		return webview.RenderNone, nil, 0, false, false
 	}
@@ -912,11 +958,15 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 	c.gen++
 	gen := c.gen
 	c.owner = w
+	if w != nil {
+		c.lastOwner = w
+	}
 	c.suspended = false
 	pendingPopups := c.takePendingPopupsLocked()
 	cfg := c.cfg.toDriver()
-	if c.pendingURL != "" {
-		cfg.InitialURL = c.pendingURL
+	pendingURL := c.pendingURL
+	if pendingURL != "" {
+		cfg.InitialURL = pendingURL
 	}
 	hasHTML, html, base := c.hasHTML, c.pendingHTML, c.pendingBase
 	zoom := c.zoom
@@ -951,6 +1001,11 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 			}
 			c.mode = mode
 			c.mu.Unlock()
+			if hasHTML {
+				reactive.Set(c.url, base)
+			} else if pendingURL != "" {
+				reactive.Set(c.url, pendingURL)
+			}
 			reactive.Set(c.available, true)
 			return mode, existingView, gen, true, true
 		}
@@ -988,6 +1043,9 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 	}
 	if hasHTML {
 		v.LoadHTML(html, base)
+		reactive.Set(c.url, base)
+	} else if pendingURL != "" {
+		reactive.Set(c.url, pendingURL)
 	}
 	reactive.Set(c.available, true)
 	return mode, v, gen, true, true

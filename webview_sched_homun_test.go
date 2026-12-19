@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/internal/platform/webview"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/homun"
 	"github.com/ironpark/homun/gen"
 	"github.com/ironpark/homun/sched"
@@ -98,9 +99,9 @@ func TestWebViewControllerSchedHomun(t *testing.T) {
 				return
 			}
 
-			// uiMu serializes UI-thread operations on p1/p2 (like real UI loop),
-			// while off-thread webview callbacks run concurrently without uiMu.
-			var uiMu sync.Mutex
+			// Launch off-thread webview callbacks while UI-thread operations run
+			// on the bubble root goroutine that owns p1/p2 (matching ggui_debug
+			// single-UI-goroutine ownership).
 			var wg sched.WaitGroup
 
 			if doTitle {
@@ -140,48 +141,33 @@ func TestWebViewControllerSchedHomun(t *testing.T) {
 				})
 			}
 
-			// UI-thread operations competing with off-thread callbacks.
-			wg.Go(func() {
-				if doLoadURL {
-					sched.Point()
-					uiMu.Lock()
-					ctrl.LoadURL("https://example.com/loaded")
-					uiMu.Unlock()
-				}
-				if doReparent && p2 != nil {
-					sched.Point()
-					uiMu.Lock()
-					p2.Step(16 * time.Millisecond)
-					uiMu.Unlock()
-				}
-				if doSuspend {
-					sched.Point()
-					uiMu.Lock()
-					ctrl.Suspend()
-					uiMu.Unlock()
-				}
-				if doCloseCtrl {
-					sched.Point()
-					uiMu.Lock()
-					ctrl.Close()
-					uiMu.Unlock()
-				}
-				if doCloseWin {
-					sched.Point()
-					uiMu.Lock()
-					p1.Close()
-					uiMu.Unlock()
-				}
-				// Pump one frame on open windows so posted callbacks execute.
-				uiMu.Lock()
-				if !p1.Window().Closed() {
-					p1.Step(16 * time.Millisecond)
-				}
-				if p2 != nil && !p2.Window().Closed() {
-					p2.Step(16 * time.Millisecond)
-				}
-				uiMu.Unlock()
-			})
+			if doLoadURL {
+				sched.Point()
+				ctrl.LoadURL("https://example.com/loaded")
+			}
+			if doReparent && p2 != nil {
+				sched.Point()
+				p2.Step(16 * time.Millisecond)
+			}
+			if doSuspend {
+				sched.Point()
+				ctrl.Suspend()
+			}
+			if doCloseCtrl {
+				sched.Point()
+				ctrl.Close()
+			}
+			if doCloseWin {
+				sched.Point()
+				p1.Close()
+			}
+			// Pump one frame on open windows so posted callbacks execute.
+			if !p1.Window().Closed() {
+				p1.Step(16 * time.Millisecond)
+			}
+			if p2 != nil && !p2.Window().Closed() {
+				p2.Step(16 * time.Millisecond)
+			}
 
 			wg.Wait()
 
@@ -292,19 +278,6 @@ func TestWebViewControllerKeyProxyAndPopupRaceSchedHomun(t *testing.T) {
 			v := drv.Views[0]
 
 			var wg sched.WaitGroup
-			// UI thread: pointer/key interaction + detach/frame + crash timer tick.
-			wg.Go(func() {
-				ctrl.keyProxy.HandlePointer(PointerEvent{Kind: PointerDown, Pos: Pt(10, 10), Button: MouseButtonLeft})
-				ctrl.keyProxy.HandleKey(KeyEvent{Kind: KeyPress, Key: KeyA})
-				sched.Point()
-				if doFatalCrash {
-					v.SimulateCrash(gen1, true, "fatal")
-				}
-				p.Step(300 * time.Millisecond)
-				if !p.Window().Closed() {
-					p.Close()
-				}
-			})
 
 			// Off-thread: Suspend or Close racing with detach/keyProxy.
 			wg.Go(func() {
@@ -325,6 +298,19 @@ func TestWebViewControllerKeyProxyAndPopupRaceSchedHomun(t *testing.T) {
 					childView.SimulateClosed(0)
 				}
 			})
+
+			// UI thread (bubble root goroutine owning p): pointer/key interaction
+			// + detach/frame + crash timer tick.
+			ctrl.keyProxy.HandlePointer(PointerEvent{Kind: PointerDown, Pos: Pt(10, 10), Button: MouseButtonLeft})
+			ctrl.keyProxy.HandleKey(KeyEvent{Kind: KeyPress, Key: KeyA})
+			sched.Point()
+			if doFatalCrash {
+				v.SimulateCrash(gen1, true, "fatal")
+			}
+			p.Step(300 * time.Millisecond)
+			if !p.Window().Closed() {
+				p.Close()
+			}
 
 			wg.Wait()
 
@@ -400,16 +386,77 @@ func TestWebViewControllerDetachCloseRaceSchedHomun(t *testing.T) {
 			var wg sched.WaitGroup
 			wg.Go(func() {
 				sched.Point()
-				p.Close()
-			})
-			wg.Go(func() {
-				sched.Point()
 				if doSuspend {
 					ctrl.Suspend()
 				}
 				ctrl.Close()
 			})
+			sched.Point()
+			p.Close()
 			wg.Wait()
 		})
 	}, homun.WithWorkers(1))
+}
+
+func TestWebViewOffThreadCloseDuringWindowCloseDebugRegression(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+	ctrl := NewWebViewController(WebViewConfig{
+		StoreID:    "off-thread-close-debug",
+		InitialURL: "https://example.com/initial",
+	})
+	build := func() Widget {
+		return &fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(64, 64)), child: WebView(ctrl)}
+	}
+	p := NewWindowProbe(build, Sz(64, 64))
+	p.SetWebViewDriver(drv)
+	p.Step(16 * time.Millisecond)
+
+	// Detach on UI thread first (simulating Window.Hide or Window.Close mid-way
+	// before reactive.UnmarkUIThread runs).
+	ctrl.detachFrom(p.Window())
+
+	// Calling LoadURL, Suspend, and Close off the UI thread after detach must
+	// not write reactive signals or mutate keyProxy directly on the worker.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ctrl.LoadURL("https://example.com/after-detach")
+		ctrl.Suspend()
+		ctrl.Close()
+	}()
+	<-done
+
+	// Pump the still-open probe so posted UI updates run cleanly.
+	p.Step(16 * time.Millisecond)
+	p.Close()
+
+	// Remounting check with a second controller detached by Window.Close:
+	ctrl2 := NewWebViewController(WebViewConfig{
+		StoreID:    "off-thread-load-remount",
+		InitialURL: "https://example.com/one",
+	})
+	p2 := NewWindowProbe(func() Widget {
+		return &fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(64, 64)), child: WebView(ctrl2)}
+	}, Sz(64, 64))
+	p2.SetWebViewDriver(drv)
+	p2.Step(16 * time.Millisecond)
+	p2.Close()
+
+	done2 := make(chan struct{})
+	go func() {
+		defer close(done2)
+		ctrl2.LoadURL("https://example.com/two")
+	}()
+	<-done2
+
+	p3 := NewWindowProbe(func() Widget {
+		return &fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(64, 64)), child: WebView(ctrl2)}
+	}, Sz(64, 64))
+	p3.SetWebViewDriver(drv)
+	p3.Step(16 * time.Millisecond)
+	if got := reactive.Peek(ctrl2.URL()); got != "https://example.com/two" {
+		t.Fatalf("ctrl2 URL after remount = %q, want %q", got, "https://example.com/two")
+	}
+	ctrl2.Close()
+	p3.Close()
 }
