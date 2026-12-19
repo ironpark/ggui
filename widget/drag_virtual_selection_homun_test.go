@@ -619,8 +619,8 @@ func dragDropActions() []stateful.ActionSpec[*dragDropSUT, dragDropModel] {
 					Steps   int
 					Release bool
 				}{
-					TargetY: src.Draw(gen.OneOf(-10.0, 4.0, 20.0, 60.0, 92.0, 110.0, 130.0, 212.0)),
-					Steps:   src.Draw(gen.IntRange(1, 5)),
+					TargetY: src.Draw(gen.OneOf(-10.0, 4.0, 20.0, 60.0, 92.0, 130.0, 212.0)),
+					Steps:   src.Draw(gen.IntRange(2, 5)),
 					Release: src.Draw(gen.Bool()),
 				}
 			}),

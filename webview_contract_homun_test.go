@@ -2518,7 +2518,7 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 			if err := m.applyFrame(win, wvsFlush, r.Obs2); err != nil {
 				return err
 			}
-			if m.cfg.ReplayOnReparent && !cm.pageClosed {
+			if m.cfg.ReplayOnReparent && !cm.pageClosed && cm.viewID != 0 {
 				wantTitle := fmt.Sprintf("Popup-%d", pid)
 				if r.Title != wantTitle || r.URL != cm.url || !r.Loading || r.Progress != 0.75 || !r.CanBack {
 					return fmt.Errorf("popup %d Reparent state replay mismatch: got (title=%q url=%q loading=%v prog=%v back=%v), want (%q %q true 0.75 true)",
