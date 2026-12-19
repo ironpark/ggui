@@ -344,3 +344,33 @@ func TestMenuRowLosesThePointersHighlightWhenThePointerLeaves(t *testing.T) {
 		t.Fatalf("the submenu's row the pointer left ran %q", ran)
 	}
 }
+
+func TestMenuRebuildPreservesActiveTypeahead(t *testing.T) {
+	t.Parallel()
+	rev := ggui.State(0)
+	ran := ""
+	var menu *ui.MenuWidget
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(ggui.ReducedMotionKey, true, ggui.View(rev, func(int) ggui.Widget {
+			menu = ui.Menu("File",
+				ui.MenuItem("Alpha", func(ggui.UI) { ran = "alpha" }),
+				ui.Submenu("Share", ui.MenuItem("Email", func(ggui.UI) { ran = "email" })),
+			)
+			return widget.Column(menu)
+		}))
+	}, ggui.Sz(400, 300))
+	defer p.Close()
+
+	p.Tap("File")
+	p.Text("s") // highlights "Share" with active typeahead
+	p.Set(rev, 1)
+	p.Frame()
+	// Space during active typeahead must continue typeahead rather than activating "Share".
+	p.Type(ggui.Mods{}, ggui.KeySpace)
+	if !menu.Popup().IsOpen() || ran != "" {
+		t.Fatalf("Space after rebuild during typeahead activated row: open=%v ran=%q", menu.Popup().IsOpen(), ran)
+	}
+	if _, ok := p.FindRole(ggui.RoleMenuItem, "Email"); ok {
+		t.Fatal("Space after rebuild during typeahead opened Share submenu")
+	}
+}

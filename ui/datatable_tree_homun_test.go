@@ -39,13 +39,6 @@ func failID(kind string, format string, args ...any) error {
 	return homun.WithFailureID("ui_dtr:"+kind, fmt.Errorf(format, args...))
 }
 
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 func semNodes(sem *ggui.SemTree, role ggui.Role) []ggui.SemNode {
 	var out []ggui.SemNode
 	for _, n := range sem.Nodes(role) {
@@ -678,7 +671,7 @@ func dataTableProperty(t *homun.T) {
 func TestDataTableStatefulHomun(t *testing.T) {
 	homun.Check(t, dataTableProperty,
 		homun.WithPropID(dtPropID),
-		homun.WithChecks(36),
+		homun.WithChecks(80),
 	)
 }
 
@@ -1014,7 +1007,7 @@ func tblActions() []stateful.ActionSpec[*tblSUT, tblModel] {
 				return nil
 			}),
 
-		stateful.StaticRule("KeyNav", 5, gen.Pair(gen.OneOf(
+		stateful.StaticRule("KeyNav", 7, gen.Pair(gen.OneOf(
 			ggui.KeyArrowDown, ggui.KeyArrowUp, ggui.KeyHome, ggui.KeyEnd,
 			ggui.KeyPageDown, ggui.KeyPageUp, ggui.KeySpace, ggui.KeyA,
 		), gen.Bool()),
@@ -1215,7 +1208,7 @@ func tableVirtualSelectionProperty(t *homun.T) {
 func TestTableVirtualSelectionHomun(t *testing.T) {
 	homun.Check(t, tableVirtualSelectionProperty,
 		homun.WithPropID(tblVirtualPropID),
-		homun.WithChecks(110),
+		homun.WithChecks(160),
 	)
 }
 
@@ -1834,8 +1827,7 @@ func treeProperty(t *homun.T) {
 func TestTreeStatefulHomun(t *testing.T) {
 	homun.Check(t, treeProperty,
 		homun.WithPropID(treePropID),
-		homun.WithChecks(60),
-		homun.WithSwarm(),
+		homun.WithChecks(90),
 	)
 }
 
@@ -2227,9 +2219,8 @@ func resizableProperty(t *homun.T) {
 		},
 		CloseSUT:       func(s *rsSUT) { s.p.AssertCleanClose(t.TB()) },
 		CheckInvariant: checkRSInvariant,
-		AfterStep: func(t *homun.T, _ *rsSUT, m rsModel) {
+		AfterStep: func(_ *homun.T, _ *rsSUT, m rsModel) {
 			last = m
-			t.Target(float64(boolInt(m.sawDrag)*4 + boolInt(m.sawKey)*4 + boolInt(m.sawColRest)*5 + boolInt(m.sawResp)*5))
 		},
 		Actions: rsActions(),
 	}
@@ -2246,8 +2237,7 @@ func resizableProperty(t *homun.T) {
 func TestResizableStatefulHomun(t *testing.T) {
 	homun.Check(t, resizableProperty,
 		homun.WithPropID(resizablePropID),
-		homun.WithChecks(120),
-		homun.WithSwarm(),
+		homun.WithChecks(140),
 	)
 }
 

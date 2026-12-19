@@ -657,6 +657,8 @@ func (m *MenuWidget) adoptState(p *MenuWidget) {
 	if m.current >= len(m.items) {
 		m.current = -1
 	}
+	m.pointed = p.pointed
+	m.search = p.search
 	m.motion = p.motion
 	if p.sub == nil || !p.sub.subPopup.IsOpen() {
 		return
