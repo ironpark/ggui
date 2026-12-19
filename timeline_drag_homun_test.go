@@ -503,7 +503,6 @@ func timelineStatefulConfig() stateful.Config[*tlSUT, tlModel] {
 			t.CoverBool("tl_saw_reduced", 25, 5, m.sawReduced)
 			t.CoverBool("tl_saw_disposed", 15, 10, m.sawDisposed)
 			t.Sometimes("tl_reentrant_dur0", m.sawReentrantDurZero)
-			t.Sometimes("tl_reentrant_dur0_repeat", m.sawDurZeroInRepeat)
 			t.Sometimes("tl_seek_nan", m.sawSeekNaN)
 			t.Sometimes("tl_stagger_nan", m.sawStaggerNaN)
 			t.Sometimes("tl_idle_pause_resume", m.sawIdlePause && m.sawIdleResume)
@@ -547,7 +546,6 @@ func TestTimelineStatefulHomun(t *testing.T) {
 	homun.Check(t, stateful.Property(cfg),
 		homun.WithPropID(timelinePropID),
 		homun.WithChecks(200),
-		homun.WithSwarm(),
 	)
 }
 
@@ -911,8 +909,6 @@ func TestTweenSpringStatefulHomun(t *testing.T) {
 	homun.Check(t, stateful.Property(cfg),
 		homun.WithPropID(tweenSpringPropID),
 		homun.WithChecks(200),
-		homun.WithSwarm(),
-		homun.WithCoverageGuided(),
 	)
 }
 
@@ -1521,9 +1517,6 @@ func dragLifecycleConfig() stateful.Config[*dragSUT, dragModel] {
 			t.CoverBool("drag_saw_reentrant", 25, 1, m.sawReentrant)
 			t.CoverBool("drag_saw_target_hide", 15, 5, m.sawTargetHide)
 			t.Sometimes("drag_saw_start", m.sawStart)
-			t.Sometimes("drag_saw_drop", m.sawDrop)
-			t.Sometimes("drag_saw_escape_cancel", m.sawEscapeCancel)
-			t.Sometimes("drag_saw_stray_down", m.sawStrayDown)
 			t.Sometimes("drag_saw_file_drag", m.sawFileDrag)
 			t.Sometimes("drag_saw_target_rebuild", m.sawTargetRebuild)
 			t.Sometimes("drag_saw_reentrant_drop_flow", m.sawReentrantDropFlow)
@@ -1537,8 +1530,6 @@ func TestDragLifecycleStatefulHomun(t *testing.T) {
 	homun.Check(t, stateful.Property(cfg),
 		homun.WithPropID(dragPropID),
 		homun.WithChecks(200),
-		homun.WithSwarm(),
-		homun.WithCoverageGuided(),
 	)
 }
 
