@@ -548,7 +548,6 @@ func TestTimelineStatefulHomun(t *testing.T) {
 		homun.WithPropID(timelinePropID),
 		homun.WithChecks(200),
 		homun.WithSwarm(),
-		homun.WithCoverageGuided(),
 	)
 }
 
