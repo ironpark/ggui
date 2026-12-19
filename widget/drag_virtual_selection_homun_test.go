@@ -619,7 +619,7 @@ func dragDropActions() []stateful.ActionSpec[*dragDropSUT, dragDropModel] {
 					Steps   int
 					Release bool
 				}{
-					TargetY: src.Draw(gen.OneOf(-10.0, 4.0, 20.0, 60.0, 110.0, 130.0, 220.0)),
+					TargetY: src.Draw(gen.OneOf(-10.0, 4.0, 20.0, 60.0, 92.0, 110.0, 130.0, 212.0)),
 					Steps:   src.Draw(gen.IntRange(1, 5)),
 					Release: src.Draw(gen.Bool()),
 				}
@@ -1041,8 +1041,7 @@ func dragDropStatefulProperty(t *homun.T) {
 func TestDragDropStatefulHomun(t *testing.T) {
 	homun.Check(t, dragDropStatefulProperty,
 		homun.WithPropID("widget_dragdrop_stateful"),
-		homun.WithChecks(80),
-		homun.WithCoverageGuided(),
+		homun.WithChecks(120),
 		homun.WithWorkers(1),
 	)
 }
@@ -1780,8 +1779,7 @@ var (
 func TestVirtualStickyStatefulHomun(t *testing.T) {
 	homun.Check(t, virtualStickyStatefulProperty,
 		homun.WithPropID("widget_virtual_sticky_stateful"),
-		homun.WithChecks(80),
-		homun.WithSwarm(),
+		homun.WithChecks(140),
 		homun.WithCoverageGuided(),
 		homun.WithWorkers(1),
 	)
@@ -1796,8 +1794,7 @@ func FuzzVirtualStickyStatefulHomun(f *testing.F) {
 func TestVirtualEstimatedStatefulHomun(t *testing.T) {
 	homun.Check(t, virtualEstimatedStatefulProperty,
 		homun.WithPropID("widget_virtual_estimated_stateful"),
-		homun.WithChecks(80),
-		homun.WithSwarm(),
+		homun.WithChecks(140),
 		homun.WithCoverageGuided(),
 		homun.WithWorkers(1),
 	)

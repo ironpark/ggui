@@ -61,7 +61,7 @@ func TestIdleMemSyncTestHomun(t *testing.T) {
 
 		homun.SyncTest(t, func(t *homun.T) {
 			var spareVal atomic.Uint64
-			spareVal.Store(worthIt)
+			spareVal.Store(t.Draw("initSpare", gen.OneOf(uint64(0), uint64(worthIt))))
 			var releases atomic.Int64
 			var lastRelease time.Time
 			r := &Releaser{
@@ -131,7 +131,7 @@ func TestIdleMemSyncTestHomun(t *testing.T) {
 			t.Sometimes("saw_reset", sawReset)
 			t.Sometimes("saw_stop", sawStop)
 		})
-	}, homun.WithChecks(60), homun.WithPropID("idlemem_synctest"))
+	}, homun.WithChecks(120), homun.WithPropID("idlemem_synctest"))
 }
 
 // staleQuietRaceProp deterministically tests whether a quiet() callback that

@@ -516,7 +516,6 @@ func TestImgCacheParallelLinearizableHomun(t *testing.T) {
 			AfterStep: func(t *homun.T, _ *parCacheSUT, m parModel) {
 				t.Sometimes("idle_nonempty", len(m.lru) > 0)
 				t.Sometimes("limit_zero", m.limit == 0)
-				t.Target(float64(len(m.lru)*10 + m.entryCount()*5))
 			},
 		},
 		Workers:          3,
@@ -541,7 +540,7 @@ func TestImgCacheParallelLinearizableHomun(t *testing.T) {
 				return nil
 			}
 		},
-	}, homun.WithChecks(60), homun.WithPropID("imgcache_parallel_linearizable"))
+	}, homun.WithChecks(140), homun.WithPropID("imgcache_parallel_linearizable"))
 }
 
 // --- Controlled Scheduling Suite (sched.Run + PCTDepth: 2 + Goodlock) ---
