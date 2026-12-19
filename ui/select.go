@@ -423,6 +423,9 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	val := reactive.Get(s.value)
 	index := s.indexOf(val)
 	s.selectedIndex = index
+	if s.highlight >= 0 && s.highlight < len(s.items) && !s.enabled(s.highlight) && s.highlight != s.selectedIndex {
+		s.highlight = -1
+	}
 	s.popup.Animated(!(s.alignItem && index >= 0))
 	least := t.Space * 18 // the list is never narrower than this
 	// The label is one Text for the field's life, so its shaping survives
@@ -645,6 +648,9 @@ func (s *SelectWidget[T]) positionList(dst *ggui.Canvas, r ggui.Rect) {
 // Paint implements Widget.
 func (s *SelectWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	s.selectedIndex = s.index()
+	if s.highlight >= 0 && s.highlight < len(s.items) && !s.enabled(s.highlight) && s.highlight != s.selectedIndex {
+		s.highlight = -1
+	}
 	for i, it := range s.items {
 		it.active = i == s.highlight
 	}

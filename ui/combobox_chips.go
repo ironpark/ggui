@@ -321,16 +321,39 @@ func (c *ComboboxMultipleWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) gg
 	}
 	values := reactive.Get(c.values)
 	if !c.built || !slices.Equal(values, c.shown) {
+		var prev map[chipPart[T]]*comboboxChip
+		if len(c.chips) > 0 && len(c.shown) == len(c.chips) {
+			prev = make(map[chipPart[T]]*comboboxChip, len(c.chips))
+			oldSeen := make(map[T]int, len(c.shown))
+			for i, v := range c.shown {
+				p := chipPart[T]{v, oldSeen[v]}
+				oldSeen[v]++
+				prev[p] = c.chips[i]
+			}
+		}
 		c.shown = slices.Clone(values)
-		c.chips = c.chips[:0]
-		for j, v := range values {
+		next := make([]*comboboxChip, 0, len(values))
+		seen := make(map[T]int, len(values))
+		for _, v := range values {
+			p := chipPart[T]{v, seen[v]}
+			seen[v]++
 			label := c.label(v)
+			if old := prev[p]; old != nil {
+				old.label = label
+				old.text.Content(label)
+				if c.key != nil {
+					old.remove.Key(childKey{owner: c.key, part: p})
+				}
+				next = append(next, old)
+				continue
+			}
 			remove := ButtonWith(widget.EmptyBox(), func(ggui.UI) { c.selectValue(v, false) }).Ghost().Size(ButtonIconExtraSmall)
 			if c.key != nil {
-				remove.Key(childKey{owner: c.key, part: j})
+				remove.Key(childKey{owner: c.key, part: p})
 			}
-			c.chips = append(c.chips, &comboboxChip{label: label, text: caption(widget.Text(label)).NoWrap().Weight(ggui.WeightMedium), remove: remove})
+			next = append(next, &comboboxChip{label: label, text: caption(widget.Text(label)).NoWrap().Weight(ggui.WeightMedium), remove: remove})
 		}
+		c.chips = next
 	}
 	c.built = true
 	for _, chip := range c.chips {
@@ -347,6 +370,11 @@ func (c *ComboboxMultipleWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) gg
 
 // Paint implements ggui.Widget.
 func (c *ComboboxMultipleWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(c.popup, r) }
+
+type chipPart[T comparable] struct {
+	value T
+	seen  int
+}
 
 // comboboxChips is a multiple combobox's field: its chips wrapped across
 // lines, then the input, taking the rest of the last line or a line of

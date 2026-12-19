@@ -695,7 +695,7 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		c.rects[i] = at
 		if c.revealPending && i == c.highlight {
 			c.revealPending = false
-			c.scroll.Reveal(at)
+			dst.RequestReveal(at)
 		}
 		c.items[i].active = i == c.highlight
 		dst.Paint(c.items[i], at)
