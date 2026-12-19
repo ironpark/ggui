@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
@@ -30,20 +32,22 @@ type MenubarWidget struct {
 	// one left plays its exit where it was while the one moved to plays
 	// its entrance. The bar has one popup, so it replays the entrance in
 	// swap and paints the menu left as a ghost on its way out.
-	swap     *widget.TransitionWidget
-	ghost    *widget.TransitionWidget
-	arrive   ggui.Motion
-	depart   ggui.Motion
-	arriving bool
-	shown    int       // the menu the popup was last opened with
-	left     int       // the menu on its way out, or -1
-	leftAt   ggui.Rect // where it was
+	swap            *widget.TransitionWidget
+	ghost           *widget.TransitionWidget
+	arrive          ggui.Motion
+	depart          ggui.Motion
+	arriving        bool
+	shown           int       // the menu the popup was last opened with
+	left            int       // the menu on its way out, or -1
+	leftAt          ggui.Rect // where it was
+	hoverSwitched   int       // menu switched to by PointerMove drift, or -1
+	hoverSwitchedAt time.Time // when PointerMove switched to hoverSwitched
 }
 
 // Menubar creates an application menu strip. Left/Right wrap top-level menus;
 // Up/Down and Enter/Space open actions. Escape closes without invoking an action.
 func Menubar(menus ...*MenuWidget) *MenubarWidget {
-	b := &MenubarWidget{menus: menus, active: 0, left: -1, sizes: make([]ggui.Size, len(menus)), rects: make([]ggui.Rect, len(menus))}
+	b := &MenubarWidget{menus: menus, active: 0, left: -1, hoverSwitched: -1, sizes: make([]ggui.Size, len(menus)), rects: make([]ggui.Rect, len(menus))}
 	b.inter.Role = ggui.RoleToolbar
 	b.inter.AutoKey()
 	b.swap = widget.PopIn(menuSurface(menubarPanel{b: b}))
@@ -93,13 +97,14 @@ func (b *MenubarWidget) open(i int, first bool) {
 		b.arrive.MoveTo(0, now, 0)
 		b.arrive.MoveTo(1, now, d)
 	}
-	b.active, b.shown = i, i
+	b.active, b.shown, b.hoverSwitched = i, i, -1
 	b.menus[i].reopen(first)
 	r := b.rects[i]
 	// The panel hangs a little left of its trigger, clear of the bar.
 	b.popup.ShowAt(r.Origin.Add(ggui.Pt(-b.inset(), r.Size.H)))
 }
 func (b *MenubarWidget) hide() {
+	b.hoverSwitched = -1
 	if b.active >= 0 && b.active < len(b.menus) {
 		b.menus[b.active].closeSub()
 	}
@@ -143,6 +148,12 @@ func (b *MenubarWidget) Adopt(prev any) {
 	if p.active < len(b.menus) && p.active >= 0 && !b.menus[p.active].button.inter.IsInert() {
 		b.active = p.active
 		b.motion = p.motion
+		if len(p.rects) == len(b.rects) {
+			copy(b.rects, p.rects)
+		}
+		if b.theme == nil {
+			b.theme = p.theme
+		}
 		if p.popup.IsOpen() {
 			b.open(b.active, false)
 			current := p.menus[p.active].current
@@ -198,7 +209,7 @@ func (b *MenubarWidget) HandlePointer(ggui.PointerEvent) bool { return false }
 
 // ConsumesKey implements ggui.KeyConsumer.
 func (b *MenubarWidget) ConsumesKey(e ggui.KeyEvent) bool {
-	if e.Kind != ggui.KeyPress {
+	if b.inter.IsInert() || e.Kind != ggui.KeyPress {
 		return false
 	}
 	m := b.activeMenu()
@@ -380,6 +391,8 @@ func (p menubarPanel) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	for i, rr := range b.rects {
 		if !b.menus[i].button.inter.IsInert() {
 			dst.HitPointer(rr, menubarTarget{b, i})
+			// Keep keyboard focus on b when clicking another trigger while open.
+			dst.HitKey(rr, b)
 		}
 	}
 }
@@ -420,15 +433,25 @@ func (t menubarTarget) HandlePointer(e ggui.PointerEvent) bool {
 		return true
 	case ggui.PointerExit:
 		t.b.menus[t.i].button.inter.Hovered = false
+		if t.b.hoverSwitched == t.i {
+			t.b.hoverSwitched = -1
+		}
 		return true
 	case ggui.PointerMove:
 		if t.b.motion.Drifted(e.Pos) && t.b.popup.IsOpen() && t.b.active != t.i {
 			t.b.open(t.i, false)
+			t.b.hoverSwitched, t.b.hoverSwitchedAt = t.i, ggui.FrameTime()
 		}
 		return true
 	case ggui.PointerDown:
 		if e.Button == ggui.MouseButtonLeft {
-			t.b.toggle(t.i, false)
+			// A PointerMove synthesized immediately before PointerDown switches
+			// to the hovered menu; keep it open instead of immediately closing it.
+			justHovered := t.b.hoverSwitched == t.i && ggui.FrameTime().Sub(t.b.hoverSwitchedAt) <= 150*time.Millisecond
+			t.b.hoverSwitched = -1
+			if !justHovered {
+				t.b.toggle(t.i, false)
+			}
 		}
 		return true
 	case ggui.PointerUp, ggui.PointerTap:

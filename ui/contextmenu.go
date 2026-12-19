@@ -266,10 +266,10 @@ func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		c.menu.closeSub()
 	}
 	c.rect = r
-	dst.Describe(r, c)
 	if !c.inter.IsInert() {
 		dst.HitKey(r, c)
 	}
+	dst.Describe(r, c)
 	// A context menu inside another tells it where it is, in a frame whose
 	// regions take input; one painted in part keeps the last whole frame's.
 	if dst.TakesInput() {

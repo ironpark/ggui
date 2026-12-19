@@ -254,12 +254,37 @@ func (c *CalendarWidget) Disabled(v bool) *CalendarWidget { c.inter.SetInert(v);
 
 // OnChange runs only after a user selects a different civil date.
 func (c *CalendarWidget) OnChange(fn func(time.Time)) *CalendarWidget { c.onChange = fn; return c }
+
+// civilTimeIn returns local midnight for the civil date (y, m, d) in loc,
+// normalizing out-of-range days first. On a midnight DST spring-forward day
+// where 00:00 does not exist (e.g. America/Havana), Go shifts 00:00 backward
+// onto the previous civil day; advance to the first valid hour on (y, m, d).
+func civilTimeIn(loc *time.Location, y int, m time.Month, d int) time.Time {
+	norm := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	y, m, d = norm.Year(), norm.Month(), norm.Day()
+	t := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	if t.Year() == y && t.Month() == m && t.Day() == d {
+		return t
+	}
+	for h := 1; h <= 12; h++ {
+		cand := time.Date(y, m, d, h, 0, 0, 0, loc)
+		if cand.Year() == y && cand.Month() == m && cand.Day() == d {
+			return cand
+		}
+	}
+	return time.Date(y, m, d, 12, 0, 0, 0, loc)
+}
+
+func (c *CalendarWidget) addDays(t time.Time, n int) time.Time {
+	return civilTimeIn(c.location, t.Year(), t.Month(), t.Day()+n)
+}
+
 func (c *CalendarWidget) date(t time.Time) time.Time {
 	if t.IsZero() {
 		return t
 	}
 	t = t.In(c.location)
-	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, c.location)
+	return civilTimeIn(c.location, t.Year(), t.Month(), t.Day())
 }
 func (c *CalendarWidget) enabled(t time.Time) bool {
 	return !c.inter.IsInert() && (c.lowest.IsZero() || !t.Before(c.lowest)) && (c.highest.IsZero() || !t.After(c.highest)) && (c.disabledDate == nil || !c.disabledDate(t))
@@ -267,7 +292,7 @@ func (c *CalendarWidget) enabled(t time.Time) bool {
 
 // month is the first of the browsed month.
 func (c *CalendarWidget) month() time.Time {
-	return time.Date(c.active.Year(), c.active.Month(), 1, 0, 0, 0, 0, c.location)
+	return civilTimeIn(c.location, c.active.Year(), c.active.Month(), 1)
 }
 
 func (c *CalendarWidget) show(t time.Time) {
@@ -292,8 +317,8 @@ func (c *CalendarWidget) syncView() {
 	switch {
 	case c.first.IsZero() || m.Before(c.first):
 		c.first = m
-	case m.After(c.first.AddDate(0, c.count-1, 0)):
-		c.first = m.AddDate(0, 1-c.count, 0)
+	case m.After(c.addMonths(c.first, c.count-1)):
+		c.first = c.addMonths(m, 1-c.count)
 	}
 }
 
@@ -305,10 +330,10 @@ func (c *CalendarWidget) moveMonth(n int) {
 	}
 	c.syncDate()
 	c.syncView()
-	c.first = c.first.AddDate(0, n, 0)
-	m := c.month().AddDate(0, n, 0)
-	last := m.AddDate(0, 1, -1).Day()
-	c.show(m.AddDate(0, 0, min(c.active.Day(), last)-1))
+	c.first = c.addMonths(c.first, n)
+	m := c.addMonths(c.month(), n)
+	last := time.Date(m.Year(), m.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	c.show(civilTimeIn(c.location, m.Year(), m.Month(), min(c.active.Day(), last)))
 }
 
 // canBrowse reports whether a month of the bounds lies before the months
@@ -317,7 +342,7 @@ func (c *CalendarWidget) canBrowse(direction int) bool {
 	if direction < 0 {
 		return c.lowest.IsZero() || c.lowest.Before(c.first)
 	}
-	return c.highest.IsZero() || !c.highest.Before(c.first.AddDate(0, c.count, 0))
+	return c.highest.IsZero() || !c.highest.Before(c.addMonths(c.first, c.count))
 }
 
 // step browses to the date move gives for the browsed one and, while that
@@ -333,11 +358,11 @@ func (c *CalendarWidget) step(slide bool, move func(time.Time) time.Time) {
 	for range 366 {
 		next := move(d)
 		if next.Before(d) && !c.lowest.IsZero() {
-			if start := time.Date(c.lowest.Year(), c.lowest.Month(), 1, 0, 0, 0, 0, c.location); next.Before(start) {
+			if start := civilTimeIn(c.location, c.lowest.Year(), c.lowest.Month(), 1); next.Before(start) {
 				next = start
 			}
 		} else if next.After(d) && !c.highest.IsZero() {
-			if end := time.Date(c.highest.Year(), c.highest.Month()+1, 0, 0, 0, 0, 0, c.location); next.After(end) {
+			if end := civilTimeIn(c.location, c.highest.Year(), c.highest.Month()+1, 0); next.After(end) {
 				next = end
 			}
 		}
@@ -349,7 +374,7 @@ func (c *CalendarWidget) step(slide bool, move func(time.Time) time.Time) {
 		}
 		if slide {
 			c.syncView()
-			c.first = c.first.AddDate(0, (d.Year()-c.active.Year())*12+int(d.Month()-c.active.Month()), 0)
+			c.first = c.addMonths(c.first, (d.Year()-c.active.Year())*12+int(d.Month()-c.active.Month()))
 		}
 		c.show(d)
 		return
@@ -359,13 +384,14 @@ func (c *CalendarWidget) step(slide bool, move func(time.Time) time.Time) {
 // addMonths is the same day n months from d, or the last day of a month
 // too short to have it.
 func (c *CalendarWidget) addMonths(d time.Time, n int) time.Time {
-	m := time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, c.location).AddDate(0, n, 0)
-	return m.AddDate(0, 0, min(d.Day(), m.AddDate(0, 1, -1).Day())-1)
+	m := civilTimeIn(c.location, d.Year(), d.Month()+time.Month(n), 1)
+	last := time.Date(m.Year(), m.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	return civilTimeIn(c.location, m.Year(), m.Month(), min(d.Day(), last))
 }
 
 // browse shows year and month in the pane at index, as its dropdowns ask.
 func (c *CalendarWidget) browse(index, year int, month time.Month) {
-	shown := c.first.AddDate(0, index, 0)
+	shown := c.addMonths(c.first, index)
 	c.moveMonth((year-shown.Year())*12 + int(month-shown.Month()))
 }
 
@@ -394,7 +420,7 @@ func (c *CalendarWidget) choose(t time.Time) {
 // building them the first time.
 func (c *CalendarWidget) layoutDropdown(p *calendarPane, index int, cs ggui.Constraints, env ggui.Env) {
 	if p.month == nil {
-		shown := func() time.Time { return c.first.AddDate(0, index, 0) }
+		shown := func() time.Time { return c.addMonths(c.first, index) }
 		monthName := func(m time.Month) string { return c.shortMonths[(int(m)+11)%12] }
 		p.month = Select[time.Month](reactive.Bind(func() time.Month { return shown().Month() }, func(m time.Month) { c.browse(index, shown().Year(), m) })).Format(monthName).Options(calendarMonths).Small().
 			TriggerContent(&calendarCaptionFace{owner: c, label: func() string { return monthName(shown().Month()) }})
@@ -461,7 +487,7 @@ func (c *CalendarWidget) syncYears() {
 		to = pick(c.highest.IsZero(), c.today.Year()+10, c.highest.Year())
 	}
 	from = min(from, c.first.Year())
-	to = max(to, from, c.first.AddDate(0, c.count-1, 0).Year())
+	to = max(to, from, c.addMonths(c.first, c.count-1).Year())
 	if n := to - from + 1; len(c.years) != n || c.years[0] != from {
 		c.years = make([]int, n)
 		for i := range c.years {
@@ -502,7 +528,7 @@ func (c *CalendarWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.hover = pick[color.Color](controlkit.IsDark(t.Bg), fade(t.Muted, .5), t.Muted)
 	c.motion = env.Motion(t.MotionFast)
 	m.weekday = 0
-	end := c.first.AddDate(0, c.count, 0)
+	end := c.addMonths(c.first, c.count)
 	weekdays := c.weekdays
 	if weekdays == ([7]string{}) {
 		weekdays = c.words.Weekdays
@@ -512,7 +538,7 @@ func (c *CalendarWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			p.weekdaySize[j] = label.Content(weekdays[(j+int(c.weekStart))%7]).Color(t.MutedFg).Size(12.8).Layout(cell, env)
 			m.weekday = max(m.weekday, p.weekdaySize[j].H)
 		}
-		c.layoutDays(p, c.first.AddDate(0, i, 0), end, cell, disabled)
+		c.layoutDays(p, c.addMonths(c.first, i), end, cell, disabled)
 	}
 	m.monthH = m.caption + m.captionGap + m.weekday + 6*(m.rowGap+m.cell)
 	rows := float64((c.count + m.perRow - 1) / m.perRow)
@@ -537,7 +563,7 @@ func (c *CalendarWidget) layoutCaptions(loose ggui.Constraints, env ggui.Env) fl
 			c.layoutDropdown(p, i, loose, env)
 			size = ggui.Sz(p.monthSize.W+calendarDropdownGap(t)+p.yearSize.W, max(p.monthSize.H, p.yearSize.H))
 		} else {
-			p.titleSize = p.title.Content(c.caption(c.first.AddDate(0, i, 0))).Style(captionStyle).Layout(loose, env)
+			p.titleSize = p.title.Content(c.caption(c.addMonths(c.first, i))).Style(captionStyle).Layout(loose, env)
 			size = p.titleSize
 		}
 		captionW, m.caption = max(captionW, size.W), max(m.caption, size.H)
@@ -568,9 +594,9 @@ func (c *CalendarWidget) fitMonths(cs ggui.Constraints, captionW float64) float6
 // shown before end, marks each by the selection, today and the bounds,
 // and lays out its number in cell.
 func (c *CalendarWidget) layoutDays(p *calendarPane, month, end time.Time, cell ggui.Constraints, disabled color.Color) {
-	start := month.AddDate(0, 0, -(int(month.Weekday())-int(c.weekStart)+7)%7)
+	start := c.addDays(month, -(int(month.Weekday())-int(c.weekStart)+7)%7)
 	for j, d := range p.days {
-		if date := start.AddDate(0, 0, j); !date.Equal(d.date) {
+		if date := c.addDays(start, j); !date.Equal(d.date) {
 			d.date = date
 			d.SetName(date.Format("2006-01-02"))
 		}
@@ -743,7 +769,7 @@ func (c *CalendarWidget) HandleKey(e ggui.KeyEvent) {
 	c.inter.FocusVisible = true
 	c.step(false, func(d time.Time) time.Time {
 		n, _ := c.dayStep(e.Key, d)
-		return d.AddDate(0, 0, n)
+		return c.addDays(d, n)
 	})
 }
 
@@ -795,8 +821,12 @@ func (c *CalendarWidget) Adopt(prev any) {
 	}
 	c.inter.Adopt(&p.inter)
 	if p.location == c.location {
+		prevFirst, prevActive := c.first, c.active
 		c.active, c.last, c.first = p.active, p.last, p.first
 		c.syncDate()
+		if !c.first.Equal(prevFirst) || !c.active.Equal(prevActive) {
+			ggui.Invalidate(c.env)
+		}
 	}
 }
 

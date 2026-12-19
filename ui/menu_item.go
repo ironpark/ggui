@@ -287,6 +287,12 @@ func (it *menuItemWidget) placeSub() {
 	if it.popup != nil && !it.popup.IsOpen() || it.inter.IsInert() {
 		it.sub.closeSub()
 		it.subPopup.Hide()
+		return
+	}
+	// After a keyed rebuild, subPopup.Adopt can preserve open state before
+	// it.menu.sub is re-linked; keep it attached so Escape/Left still close it.
+	if it.menu != nil && it.menu.sub == nil {
+		it.menu.sub = it
 	}
 }
 
@@ -460,6 +466,11 @@ func (it *menuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
 
 // HandlePointer implements PointerHandler.
 func (it *menuItemWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerDown && ev.Button == ggui.MouseButtonLeft && !it.inter.IsInert() && it.menu != nil && it.menu.parent != nil {
+		// Submenu overlays paint outside the root FocusTrap scope, so clicking
+		// inside a submenu blurs the root handler; request focus back on it.
+		it.menu.root().refocus = true
+	}
 	if ev.Kind == ggui.PointerMove && it.motion.Moved(ev.Pos) && !it.inter.IsInert() && it.onHover != nil {
 		it.onHover()
 	}

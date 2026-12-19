@@ -317,7 +317,7 @@ func (c *CalendarWidget) limitRange(next DateRange, day time.Time) DateRange {
 	if !c.excludeDisabled {
 		return next
 	}
-	for at := next.Start; !at.After(next.End); at = at.AddDate(0, 0, 1) {
+	for at := next.Start; !at.After(next.End); at = c.addDays(at, 1) {
 		if !c.enabled(at) {
 			return DateRange{Start: day}
 		}

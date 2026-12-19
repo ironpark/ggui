@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -41,15 +42,17 @@ type MenuWidget struct {
 
 	// keys is the handler that has the keyboard while the menu is open: the
 	// menu itself, or the context menu or menubar showing its panel.
-	keys   ggui.KeyHandler
-	parent *menuItemWidget // the row this submenu opens from, nil for a top menu
-	sub    *menuItemWidget // the row whose submenu is showing, if any
+	keys      ggui.KeyHandler
+	popupKeys ggui.KeyHandler // distinct handler for the open popup so RequestFocus hits FocusTrap scope
+	parent    *menuItemWidget // the row this submenu opens from, nil for a top menu
+	sub       *menuItemWidget // the row whose submenu is showing, if any
 
 	hover   int       // the row the pointer came to and has not been acted on, or -1
 	hoverAt time.Time // when it came there
 	took    time.Time // the frame a submenu last used Escape, Left or Right
 
 	pointed bool      // the pointer, not the keyboard, put the highlight where it is
+	refocus bool      // restore keyboard focus to keys after clicking inside a submenu overlay
 	search  typeahead // the search by typing under way
 }
 
@@ -97,6 +100,7 @@ func (m *MenuWidget) Disabled(v bool) *MenuWidget {
 
 // hide closes any open submenus and hides m's popup.
 func (m *MenuWidget) hide() {
+	m.refocus = false
 	m.closeSub()
 	if m.popup != nil {
 		m.popup.Hide()
@@ -106,6 +110,15 @@ func (m *MenuWidget) hide() {
 // Semantics implements ggui.Semantic through the button.
 func (m *MenuWidget) Semantics() (ggui.Role, string) { return m.button.Semantics() }
 
+// HitID implements ggui.Identified so semantic focus tracks the menu trigger
+// while MenuWidget handles its keyboard region above the button.
+func (m *MenuWidget) HitID() any {
+	if m.button == nil {
+		return nil
+	}
+	return m.button.HitID()
+}
+
 // ConsumesKey implements ggui.KeyConsumer: Up and Down open and move,
 // Home and End move while open, and Left, Right and Escape belong to an
 // open submenu.
@@ -114,10 +127,85 @@ func (m *MenuWidget) ConsumesKey(ev ggui.KeyEvent) bool {
 		m.popup.IsOpen() && (navConsumes(ev, navVertical) || m.consumes(ev))
 }
 
+// menuTrigger paints m's trigger button with MenuWidget as its single Tab stop
+// and keyboard handler, avoiding the duplicate Tab stop where ButtonWidget's
+// own HitKey would sit ahead of MenuWidget and bypass keyActivate/jumpFirst.
+type menuTrigger struct {
+	widgetseal.Impl
+	m *MenuWidget
+}
+
+func (t menuTrigger) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return t.m.button.Layout(c, env)
+}
+
+func (t menuTrigger) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	m, b := t.m, t.m.button
+	th := themeOrDefault(b.theme)
+	if b.variantSrc != nil && th.ID() != 0 {
+		v := reactive.Get(b.variantSrc)
+		if v == nil {
+			v = ButtonPrimary
+		}
+		if v != b.effVariant || v != b.variant {
+			b.variant = v
+			b.effVariant = v
+			b.style = v.controlStyle(th)
+		}
+	}
+	effVar := b.effVariant
+	if effVar == nil {
+		effVar = b.variant
+	}
+	_ = b.selectedProp.Get()
+	b.inter.Sync()
+	k := buttonPaint{inert: b.inter.IsInert(), toggle: b.toggleValue != nil}
+	b.easeHover(dst, r, &k)
+	if k.inert {
+		k.fill, k.label = th.Disabled(k.fill), th.Disabled(k.label)
+	}
+	if b.label != nil {
+		b.label.Color(k.label)
+	}
+	b.content.tint(k.label)
+	b.easeInvalid(dst, &k)
+	if !k.inert {
+		dst.HitPointer(r, b)
+		dst.HitCursor(r, pick(effVar == ButtonLink, ggui.CursorShapePointer, ggui.CursorShapeDefault))
+		dst.HitKey(r, m)
+	}
+	dst.Describe(r, b)
+	if b.chorded && !k.inert && b.onTap != nil {
+		dst.Shortcut(b.chord, b.invokeTap)
+	}
+	k.shape.rect = r
+	b.paintSurface(dst, &k)
+	b.paintUnderline(dst, &k)
+	b.paintFocusRing(dst, &k)
+}
+
+// menuPopupKeys wraps MenuWidget as the open popup's KeyHandler so that
+// Canvas.RequestFocus targets the popup region inside FocusTrap rather than
+// stopping at the trigger's outer region in focus.go:applyFocusRequest.
+type menuPopupKeys struct{ m *MenuWidget }
+
+func (k *menuPopupKeys) HandleKey(ev ggui.KeyEvent)        { k.m.handleKey(ev, true) }
+func (k *menuPopupKeys) ConsumesKey(ev ggui.KeyEvent) bool { return k.m.ConsumesKey(ev) }
+func (k *menuPopupKeys) Semantics() (ggui.Role, string)    { return k.m.Semantics() }
+func (k *menuPopupKeys) HitID() any                        { return k.m.HitID() }
+func (k *menuPopupKeys) Adopt(prev any) {
+	if p, ok := prev.(*menuPopupKeys); ok {
+		k.m.Adopt(p.m)
+	} else {
+		k.m.Adopt(prev)
+	}
+}
+
 func (m *MenuWidget) init(entries []ggui.Widget) {
 	m.body.content = m.column(entries)
 	m.keys = m
-	m.popup = widget.Popup(m.button, menuSurface(m.panel)).Keys(m).Owner(m.button)
+	m.popupKeys = &menuPopupKeys{m: m}
+	m.popup = widget.Popup(menuTrigger{m: m}, menuSurface(m.panel)).Keys(m.popupKeys).Owner(m.button)
 	m.button.Expands(m.popup.IsOpen).Opens(m)
 }
 
@@ -252,27 +340,40 @@ func (m *MenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		m.closeSub()
 	}
 	dst.Paint(m.popup, r)
-	if !m.button.inter.IsInert() {
-		// On top of the button's own region, so the arrow keys reach the
-		// menu; everything else is passed on to the button.
-		dst.HitKey(r, m)
-	}
 }
 
-// HandleKey implements KeyHandler.
+// HandleKey implements KeyHandler for the trigger button region.
 func (m *MenuWidget) HandleKey(ev ggui.KeyEvent) {
-	if ev.Kind == ggui.KeyBlur {
+	m.handleKey(ev, false)
+}
+
+func (m *MenuWidget) handleKey(ev ggui.KeyEvent, inPopup bool) {
+	// Only blur from the popup handler closes the menu: when FocusTrap transfers
+	// focus from the trigger to menuPopupKeys, the trigger receives KeyBlur.
+	// Also keep open while a submenu overlay is showing (clicking a submenu item
+	// blurs root because Canvas.Overlay paints outside FocusTrap's scope).
+	if ev.Kind == ggui.KeyBlur && inPopup && m.showing() == nil {
 		m.hide()
 	}
 	if ev.Kind == ggui.KeyText && m.popup.IsOpen() {
 		m.typeahead(ev.Text)
 		return
 	}
-	if ev.Kind != ggui.KeyPress || len(m.items) == 0 {
+	if ev.Kind != ggui.KeyPress {
 		m.button.HandleKey(ev)
 		return
 	}
 	open := m.popup.IsOpen()
+	if len(m.items) == 0 {
+		if open {
+			if ev.Key == ggui.KeyEscape {
+				m.hide()
+			}
+			return
+		}
+		m.button.HandleKey(ev)
+		return
+	}
 	switch ev.Key {
 	case ggui.KeyEscape:
 		if !open || !m.key(ev) {
@@ -467,6 +568,7 @@ func (m *MenuWidget) key(ev ggui.KeyEvent) bool {
 			return false
 		}
 		leaf.parent.menu.closeSub()
+		leaf.parent.menu.pointed = false
 		m.took = ggui.FrameTime()
 		return true
 	case ev.Key == ggui.KeyArrowRight:
@@ -518,7 +620,7 @@ func (m *MenuWidget) pointLeft(it *menuItemWidget) {
 	if m.hover >= 0 && m.hover < len(m.items) && m.items[m.hover] == it {
 		m.hover = -1
 	}
-	if m.current >= 0 && m.current < len(m.items) && m.items[m.current] == it && m.pointed {
+	if m.current >= 0 && m.current < len(m.items) && m.items[m.current] == it && m.pointed && m.showing() != it {
 		m.current, m.pointed = -1, false
 	}
 }
@@ -550,6 +652,9 @@ func (m *MenuWidget) settle() {
 func (m *MenuWidget) Adopt(prev any) {
 	if p, ok := prev.(*MenuWidget); ok {
 		m.current = p.current
+		if m.current >= len(m.items) {
+			m.current = -1
+		}
 		m.button.Adopt(p.button)
 		if p.popup.IsOpen() {
 			m.popup.Show()
@@ -584,6 +689,14 @@ func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	m := b.m
+	if m.refocus && m.parent == nil {
+		m.refocus = false
+		if m.popupKeys != nil {
+			dst.RequestFocus(m.popupKeys)
+		} else if m.keys != nil {
+			dst.RequestFocus(m.keys)
+		}
+	}
 	m.settle()
 	shown := m.showing()
 	for i, it := range m.items {

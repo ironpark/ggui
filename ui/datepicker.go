@@ -245,8 +245,12 @@ func (d *DatePickerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	at := ggui.Anchor{Rect: r, ID: d.key}
 	if dst != nil {
 		if prev, ok := dst.Retained(at, datePickerCalendarSlot); ok && prev.owner != d.token && sameLocation(prev.location, d.calendar.location) && !prev.first.IsZero() {
+			prevFirst, prevActive := d.calendar.first, d.calendar.active
 			d.calendar.active, d.calendar.last, d.calendar.first = prev.active, prev.last, prev.first
 			d.calendar.syncDate()
+			if !d.calendar.first.Equal(prevFirst) || !d.calendar.active.Equal(prevActive) {
+				ggui.Invalidate(d.calendar.env)
+			}
 		}
 	}
 	dst.Paint(d.popup, r)
