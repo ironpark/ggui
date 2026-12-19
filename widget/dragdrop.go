@@ -3,6 +3,7 @@ package widget
 import (
 	"image/color"
 	"maps"
+	"math"
 	"slices"
 	"time"
 
@@ -97,6 +98,8 @@ func (d *DragSourceWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 func (d *DragSourceWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !d.disabled {
 		dst.HitDrag(r, d)
+	} else if d.dragging {
+		d.DragEnded(false)
 	}
 	dst.Paint(d.child, r)
 	if !d.dragging {
@@ -427,6 +430,8 @@ func (l *ReorderableWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	f, st := l.list, l.st
 	st.owner = l
 	if len(f.items) == 0 && f.empty != nil {
+		st.dragging = false
+		clear(st.shift)
 		dst.Paint(f.empty, r)
 		return
 	}
@@ -504,6 +509,11 @@ func (l *ReorderableWidget[T, K]) liftedRow(r ggui.Rect, n int) reorderLift {
 	if !st.dragging {
 		return lift
 	}
+	if l.disabled {
+		st.dragging = false
+		st.settle = l.drawn()
+		return lift
+	}
 	d := l.index(st.key)
 	if d < 0 || d >= n {
 		st.dragging = false // the row went away mid-drag
@@ -551,7 +561,7 @@ func (l *ReorderableWidget[T, K]) paintLifted(dst *ggui.Canvas, r ggui.Rect, lif
 		o.Shadow(lifted, 6, ggui.ShadowStyle{Offset: ggui.Pt(0, 4), Blur: 12, Color: color.NRGBA{A: 72}})
 		o.Inert().Paint(row, lifted)
 	})
-	l.autoScroll(now)
+	l.autoScroll(dst, now)
 }
 
 // shiftRow eases row i, keyed k, out of the way of the lifted row toward
@@ -605,17 +615,22 @@ func (l *ReorderableWidget[T, K]) paintRow(dst *ggui.Canvas, w ggui.Widget, rc g
 }
 
 // autoScroll scrolls the enclosing Scroll while the dragged row is held
-// near one of its edges, faster the nearer it is.
-func (l *ReorderableWidget[T, K]) autoScroll(now time.Time) {
+// near one of its edges, faster the nearer it is. It requests the scroll
+// through RequestReveal so it takes effect after this paint completes rather
+// than mutating the enclosing Scroll's offset mid-paint.
+func (l *ReorderableWidget[T, K]) autoScroll(dst *ggui.Canvas, now time.Time) {
+	if !dst.TakesInput() {
+		return
+	}
 	st, p := l.st, l.port
-	dt := min(now.Sub(st.last).Seconds(), reorderMaxFrameS)
+	dt := min(max(now.Sub(st.last).Seconds(), 0), reorderMaxFrameS)
 	st.last = now
 	if p == nil || p.horizontal {
 		return
 	}
 	win := p.rect
 	edge := min(reorderEdge, win.Size.H/4)
-	if edge <= 0 {
+	if edge <= 0 || win.Size.W <= 0 {
 		return
 	}
 	v := 0.0
@@ -629,9 +644,23 @@ func (l *ReorderableWidget[T, K]) autoScroll(now time.Time) {
 		return
 	}
 	ggui.Now() // keep scrolling while the row is held still
-	if dt > 0 {
-		p.scrollTo(p.position() + v*reorderMaxSpeed*dt)
+	if dt <= 0 {
+		return
 	}
+	step := v * reorderMaxSpeed * dt
+	if step < 0 {
+		contentTop := win.Origin.Y - p.position()
+		y := max(win.Origin.Y+step, contentTop)
+		dst.RequestReveal(ggui.Rct(ggui.Pt(win.Origin.X, y), ggui.Sz(1, 0)))
+		return
+	}
+	contentBot := win.Origin.Y - p.position() + p.childSize.H
+	wantBot := min(win.Origin.Y+win.Size.H+step, contentBot)
+	if wantBot <= win.Origin.Y+win.Size.H {
+		return
+	}
+	y := math.Nextafter(wantBot, math.Inf(-1))
+	dst.RequestReveal(ggui.Rct(ggui.Pt(win.Origin.X, y), ggui.Sz(1, wantBot-y)))
 }
 
 // move moves the row keyed k by delta places, as the keyboard does.

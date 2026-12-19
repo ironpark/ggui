@@ -160,6 +160,7 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 		f.mounted = true
 		f.scope = ggui.CurrentScope()
 		reactive.OnCleanup(func() {
+			f.mounted = false
 			for _, e := range f.entries {
 				e.dispose()
 			}
@@ -469,6 +470,12 @@ func (f *EachWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.pin.port = scrollPortAlong(env, f.horizontal)
 	f.mount.Layout(c, env)
 	if len(f.items) == 0 && len(f.leaving) == 0 && f.empty != nil {
+		f.first, f.last = 0, 0
+		clear(f.visible)
+		f.visible = f.visible[:0]
+		f.virtualRects = f.virtualRects[:0]
+		f.rects = f.virtualRects
+		f.pin.row = -1
 		return ggui.MeasureWidget(f.empty, c, env)
 	}
 	f.reduced = env.ReducedMotion()
@@ -690,7 +697,7 @@ func (f *EachWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	n := len(f.items)
 	if f.virtual() {
-		f.paintLead(r)
+		f.paintLead(dst, r)
 	}
 	f.placeKey(r)
 	pinned, pinIndex, pinRect := f.pinned(r)
@@ -849,16 +856,32 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 
 // paintLead notes, on a virtual path, where the list starts in its
 // Scroll's content, which the next layout's window is reckoned from, and
-// lays out again when that moved: under a header, or padded.
-func (f *EachWidget[T, K]) paintLead(r ggui.Rect) {
+// lays out again when that moved: under a header, or padded. When running
+// inside a frame loop it defers updating f.lead via Post so the current
+// paint pass never mutates state read by Layout.
+func (f *EachWidget[T, K]) paintLead(dst *ggui.Canvas, r ggui.Rect) {
 	p := f.pin.port
-	if p == nil {
+	if p == nil || (dst != nil && !dst.TakesInput()) {
 		return
 	}
 	lead := xutil.Pick(f.horizontal, r.Origin.X-p.rect.Origin.X, r.Origin.Y-p.rect.Origin.Y) + p.visualOffset()
-	if lead != f.lead {
-		f.lead = lead
-		ggui.Relayout(f.env)
-		reactive.RequestLayout()
+	if lead == f.lead {
+		return
 	}
+	apply := func() {
+		if f.lead != lead {
+			f.lead = lead
+			ggui.Relayout(f.env)
+			reactive.RequestLayout()
+		}
+	}
+	if post, ok := reactive.RunningLoop().(interface{ Post(func()) }); ok {
+		post.Post(func() {
+			if f.mounted {
+				apply()
+			}
+		})
+		return
+	}
+	apply()
 }

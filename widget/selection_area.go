@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
@@ -141,7 +142,11 @@ func (a *SelectionAreaWidget) extend(u *RichTextWidget, at int) {
 	if i < 0 || j < 0 {
 		return
 	}
-	a.focus, a.focusAt, a.spans = u, at, i != j
+	// Anchor text may have changed dynamically since anchorAt was recorded;
+	// snap both endpoints to valid grapheme cluster boundaries.
+	anchorAt := snapCluster(a.anchor.ed.Text, a.anchorAt)
+	at = snapCluster(u.ed.Text, at)
+	a.anchorAt, a.focus, a.focusAt, a.spans = anchorAt, u, at, i != j
 	lo, hi := min(i, j), max(i, j)
 	// The texts it runs through are not the one the pointer reached, which
 	// alone the frame would paint again.
@@ -149,10 +154,10 @@ func (a *SelectionAreaWidget) extend(u *RichTextWidget, at int) {
 	for k, t := range a.texts {
 		switch {
 		case k == i && i == j:
-			t.ed.MoveTo(a.anchorAt, false)
+			t.ed.MoveTo(anchorAt, false)
 			t.ed.MoveTo(at, true)
 		case k == i:
-			t.ed.MoveTo(a.anchorAt, false)
+			t.ed.MoveTo(anchorAt, false)
 			t.ed.MoveTo(xutil.Pick(i < j, len(t.ed.Text), 0), true)
 		case k == j:
 			t.ed.MoveTo(xutil.Pick(i < j, 0, len(t.ed.Text)), false)
@@ -230,6 +235,22 @@ func (a *SelectionAreaWidget) textAt(at ggui.Point) (*RichTextWidget, int) {
 	return nil, 0
 }
 
+// snapClusterEnd clamps i into s and advances past the end of the grapheme
+// cluster containing i if i falls inside one.
+func snapClusterEnd(s string, i int) int {
+	if i <= 0 {
+		return 0
+	}
+	if i >= len(s) {
+		return len(s)
+	}
+	start := snapCluster(s, i)
+	if start == i {
+		return i
+	}
+	return grapheme.Next(s, start)
+}
+
 // Find selects the match of needle n places on, from 0, among the area's
 // texts painted from the window's y top down, in paint order, and reports
 // where it is painted, in window coordinates: a page's find, for a page
@@ -257,6 +278,7 @@ func (a *SelectionAreaWidget) Find(needle string, top float64, n int) (at ggui.R
 				continue
 			}
 			lo, hi = t.uncopied(lo, hi)
+			lo, hi = snapCluster(t.para.Text, lo), snapClusterEnd(t.para.Text, hi)
 			a.clear(t)
 			t.ed.MoveTo(lo, false)
 			t.ed.MoveTo(hi, true)
