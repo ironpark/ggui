@@ -123,7 +123,7 @@ func EllipsizeBy(s string, a, b int, width func(int) float64, room float64) int 
 	keep := a
 	for i := a; i < b; {
 		end := grapheme.Next(s, i)
-		if end > b || width(end) > room {
+		if end > b || !(width(end) <= room) {
 			break
 		}
 		keep, i = end, end

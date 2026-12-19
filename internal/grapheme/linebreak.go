@@ -6,7 +6,7 @@ package grapheme
 // U+2028 and U+2029, which are also where the text engine ends the line it
 // measures. "\r\n" is one break.
 func LineBreak(s string, i int) int {
-	if i >= len(s) {
+	if i < 0 || i >= len(s) {
 		return 0
 	}
 	switch s[i] {
@@ -32,6 +32,9 @@ func LineBreak(s string, i int) int {
 // NextLineBreak returns where the first hard line break of s at or after
 // byte from starts and its length, or len(s) and 0 when there is none.
 func NextLineBreak(s string, from int) (at, n int) {
+	if from < 0 {
+		from = 0
+	}
 	for i := from; i < len(s); i++ {
 		// Every break starts with one of these bytes; few others do.
 		if c := s[i]; c > '\r' && c != 0xC2 && c != 0xE2 || c < '\n' {

@@ -1,6 +1,7 @@
 package a11y
 
 import (
+	"math"
 	"sort"
 	"sync/atomic"
 
@@ -158,7 +159,15 @@ func Selected(n Node) string {
 // Action carries, clamped to the text.
 func ByteRange(n Node, loc, length int) (start, end int) {
 	start = n.byteAt(loc)
-	end = n.byteAt(loc + max(length, 0))
+	endOff := loc
+	if length > 0 {
+		if loc > math.MaxInt-length {
+			endOff = math.MaxInt
+		} else {
+			endOff = loc + length
+		}
+	}
+	end = n.byteAt(endOff)
 	return start, max(end, start)
 }
 
