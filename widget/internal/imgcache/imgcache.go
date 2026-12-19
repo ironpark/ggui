@@ -384,6 +384,10 @@ func (h *Handle[T]) Acquire(c *Cache[T], k Key, load Loader, w Waiter) (Status, 
 	h.hold(c, e)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if e.dead {
+		var zero T
+		return Pending, zero, nil
+	}
 	return e.status, e.tex, e.err
 }
 

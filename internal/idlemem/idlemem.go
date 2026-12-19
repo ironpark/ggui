@@ -33,8 +33,13 @@ type Releaser struct {
 	spare   func() uint64
 	release func()
 
-	mu    sync.Mutex
-	timer *time.Timer
+	mu       sync.Mutex
+	timer    *time.Timer
+	deadline time.Time
+	stopped  bool
+	gen      uint64
+	inFlight bool
+	done     chan struct{}
 }
 
 // New returns a Releaser that releases after the windows have gone
@@ -48,6 +53,9 @@ func New(after time.Duration) *Releaser {
 func (r *Releaser) Drew() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.gen++
+	r.stopped = false
+	r.deadline = time.Now().Add(r.after)
 	if r.timer == nil {
 		r.timer = time.AfterFunc(r.after, r.quiet)
 		return
@@ -55,19 +63,52 @@ func (r *Releaser) Drew() {
 	r.timer.Reset(r.after)
 }
 
-// Stop cancels a release not yet run.
+// Stop cancels a release not yet run and waits for any in-flight release
+// callback to finish before returning.
 func (r *Releaser) Stop() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.gen++
+	r.stopped = true
 	if r.timer != nil {
 		r.timer.Stop()
+	}
+	done := r.done
+	r.mu.Unlock()
+	if done != nil {
+		<-done
 	}
 }
 
 func (r *Releaser) quiet() {
-	if r.spare() >= worthIt {
-		r.release()
+	r.mu.Lock()
+	if r.stopped || r.inFlight || time.Now().Before(r.deadline) {
+		r.mu.Unlock()
+		return
 	}
+	gen := r.gen
+	r.inFlight = true
+	done := make(chan struct{})
+	r.done = done
+	r.mu.Unlock()
+
+	defer func() {
+		r.mu.Lock()
+		r.inFlight = false
+		r.done = nil
+		close(done)
+		r.mu.Unlock()
+	}()
+
+	if r.spare() < worthIt {
+		return
+	}
+	r.mu.Lock()
+	cancel := r.stopped || r.gen != gen || time.Now().Before(r.deadline)
+	r.mu.Unlock()
+	if cancel {
+		return
+	}
+	r.release()
 }
 
 var spareSamples = []metrics.Sample{
