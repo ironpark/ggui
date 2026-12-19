@@ -1578,3 +1578,167 @@ func TestChordClaimerPreventsBareShortcutAndTrapEscapeDoubleExecution(t *testing
 		t.Fatalf("focus trap escape ran %d times for claimed Escape, want 0", trapEscapes)
 	}
 }
+
+func TestRequestFocusFindsLaterRegionInActiveScope(t *testing.T) {
+	t.Parallel()
+	r1 := Rct(Pt(0, 0), Sz(40, 20))
+	r2 := Rct(Pt(50, 0), Sz(40, 20))
+	h := &bareChordClaimer{}
+	other := &bareChordClaimer{}
+	scope := &focusScope{owner: "modal"}
+
+	var in inputState
+	in.setRegions([]hitRegion{
+		{rect: r1, full: r1, key: h, scope: nil},
+		{rect: r2, full: r2, key: h, scope: scope},
+		{rect: r1, full: r1, key: other, scope: nil},
+	}, nil, regionIndex{scopeAt: 1})
+
+	in.pendingFocus = h
+	if pending := in.applyPendingFocusNow(); pending {
+		t.Fatal("applyPendingFocusNow stayed pending for handler present in active scope")
+	}
+	if cur := in.focusedRegion(); cur == nil || cur.scope != scope || cur.rect != r2 {
+		t.Fatalf("focused = %+v, want in-scope region %v", cur, r2)
+	}
+
+	// applyFocusRequest must also skip the earlier out-of-scope region.
+	in.setFocus(nil)
+	fs := &frameState{focusRequest: h}
+	in.applyFocusRequest(fs)
+	if cur := in.focusedRegion(); cur == nil || cur.scope != scope || cur.rect != r2 {
+		t.Fatalf("after applyFocusRequest, focused = %+v, want in-scope region %v", cur, r2)
+	}
+
+	// Handler with NO region in active scope must still be denied.
+	in.setFocus(nil)
+	in.pendingFocus = other
+	in.applyPendingFocus()
+	if cur := in.focusedRegion(); cur != nil {
+		t.Fatalf("out-of-scope handler unexpectedly received focus: %+v", cur)
+	}
+}
+
+func TestCanvasOverlayPreservesFocusTrapScope(t *testing.T) {
+	t.Parallel()
+	inModal := &bareChordClaimer{}
+	inOverlay := &bareChordClaimer{}
+	var overlayFocused bool
+
+	w := FromFuncs(
+		func(c Constraints, _ Env) Size { return c.Constrain(Sz(200, 120)) },
+		func(dst *Canvas, r Rect) {
+			dst.FocusTrap("dialog", func() {}, func(dst *Canvas) {
+				dst.HitKey(Rct(Pt(10, 10), Sz(80, 24)), inModal)
+				dst.Overlay(func(dst *Canvas) {
+					dst.HitKey(Rct(Pt(10, 44), Sz(80, 24)), inOverlay)
+					overlayFocused = dst.HasFocus(inOverlay)
+				})
+			})
+		},
+	)
+	p := NewProbe(w, Sz(200, 120))
+	defer p.Close()
+	p.Frame()
+	p.Key("tab")
+	if cur := p.input.focusedRegion(); cur != nil && cur.key == inModal {
+		p.Key("tab")
+	}
+	p.Frame()
+	if cur := p.input.focusedRegion(); cur == nil || cur.key != inOverlay || !overlayFocused {
+		t.Fatalf("Tab inside modal FocusTrap did not reach nonmodal Canvas.Overlay control (cur=%+v, overlayFocused=%v)", cur, overlayFocused)
+	}
+}
+
+type hoverProbeHandler struct {
+	hovered bool
+}
+
+func (h *hoverProbeHandler) HandlePointer(ev PointerEvent) bool {
+	switch ev.Kind {
+	case PointerEnter, PointerMove:
+		h.hovered = true
+		return true
+	case PointerExit:
+		h.hovered = false
+		return true
+	}
+	return false
+}
+
+func TestProbeKeyEventsPreservePointerPosition(t *testing.T) {
+	t.Parallel()
+	origin := &hoverProbeHandler{}
+	target := &hoverProbeHandler{}
+	keys := &bareChordClaimer{}
+
+	w := FromFuncs(
+		func(c Constraints, _ Env) Size { return c.Constrain(Sz(160, 120)) },
+		func(dst *Canvas, r Rect) {
+			dst.HitPointer(Rct(Pt(0, 0), Sz(30, 30)), origin)
+			dst.HitPointer(Rct(Pt(60, 60), Sz(40, 40)), target)
+			dst.HitKey(Rct(Pt(60, 60), Sz(40, 40)), keys)
+		},
+	)
+	p := NewProbe(w, Sz(160, 120))
+	defer p.Close()
+	p.Frame()
+
+	// Keyboard input before any pointer move must not spuriously hover (0, 0).
+	p.Key("tab")
+	p.Type(Mods{}, KeyA)
+	p.Text("a")
+	p.TypeText(Mods{}, KeyB, "b")
+	p.KeyRelease(Mods{}, KeyB)
+	if origin.hovered {
+		t.Fatal("keyboard events before pointer input hovered widget at (0, 0)")
+	}
+
+	// Hovering target and then sending key/text input must keep target hovered.
+	p.Move(Pt(80, 80))
+	if !target.hovered {
+		t.Fatal("target was not hovered after Move")
+	}
+	p.Key("a")
+	p.Text("x")
+	p.TypeText(Mods{}, KeyC, "c")
+	p.KeyRelease(Mods{}, KeyC)
+	if !target.hovered || origin.hovered {
+		t.Fatalf("pointer teleported on key input: target.hovered=%v origin.hovered=%v", target.hovered, origin.hovered)
+	}
+}
+
+func TestWindowBlurCancelsActiveAppDrag(t *testing.T) {
+	t.Parallel()
+	a := New(Config{}, func() Widget { return sized(100, 100) })
+	defer a.Close()
+	w := a.MainWindow()
+
+	r := Rct(Pt(0, 0), Sz(100, 100))
+	src := &testDragSrc{}
+	zone := &testDropZone{}
+	w.input.setRegions([]hitRegion{
+		{rect: r, full: r, drag: src},
+		{rect: r, full: r, id: "zone", pointer: zone},
+	}, nil, regionIndex{scopeAt: -1})
+	w.input.dispatch(frameInput{pos: Pt(10, 10), down: []MouseButton{MouseButtonLeft}})
+	w.input.dispatch(frameInput{pos: Pt(25, 10)})
+	if w.input.drag == nil || w.input.drag.source == nil {
+		t.Fatal("drag did not start")
+	}
+
+	if err := w.handle(ggwd.FocusEvent{Focused: false}); err != nil {
+		t.Fatal(err)
+	}
+	w.runPosted()
+
+	if w.input.drag != nil {
+		t.Fatal("window blur left app drag active")
+	}
+	if !src.ended {
+		t.Fatal("DragEnded was not called on window blur")
+	}
+	if len(zone.hovers) == 0 || zone.hovers[len(zone.hovers)-1] {
+		t.Fatalf("drop zone hover not cleared on window blur: %v", zone.hovers)
+	}
+}

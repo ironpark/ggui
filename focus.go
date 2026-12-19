@@ -297,7 +297,7 @@ func (in *inputState) applyPendingFocusNow() (awaiting bool) {
 		r := &in.regions[i]
 		if xutil.Same(r.key, h) {
 			if scope != nil && r.scope != scope {
-				return false
+				continue
 			}
 			in.focus(r, true)
 			if l := runningLoop(); l != nil {
@@ -315,11 +315,12 @@ func (in *inputState) applyFocusRequest(f *frameState) {
 	if h == nil {
 		return
 	}
+	scope := in.activeScope()
 	for i := range in.regions {
 		r := &in.regions[i]
 		if xutil.Same(r.key, h) {
-			if scope := in.activeScope(); scope != nil && r.scope != scope {
-				return
+			if scope != nil && r.scope != scope {
+				continue
 			}
 			in.focus(r, true)
 			return

@@ -548,7 +548,12 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		if w.frameLoop.setWindowFocus(ev.Focused, w.world().frame.raw()) {
 			w.markDirty(dirtyEvent)
 		}
-		w.post(func() { reactive.Set(w.focused, ev.Focused) })
+		w.post(func() {
+			if !ev.Focused && w.input.cancelAppDrag() {
+				w.markDirty(dirtyEvent)
+			}
+			reactive.Set(w.focused, ev.Focused)
+		})
 	case ggwd.WindowStateEvent:
 		w.notePlacement()
 		prev := reactive.Peek(w.state)

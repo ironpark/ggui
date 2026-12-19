@@ -452,7 +452,8 @@ func (c *Canvas) fs() *frameState {
 type overlay struct {
 	fn    func(*Canvas)
 	owner SemRef
-	env   envScope // what CurrentEnv returned where the overlay was scheduled
+	env   envScope    // what CurrentEnv returned where the overlay was scheduled
+	scope *focusScope // the focus trap scope active where the overlay was scheduled
 	// anchor is the Rect of the widget whose paint queues it, as a frame
 	// painted in part skips it (see skips), and by the call to Overlay.
 	anchor Rect
@@ -825,7 +826,7 @@ func (c *Canvas) Overlay(fn func(dst *Canvas), owner ...SemRef) {
 	if w == nil {
 		w = activeWorld()
 	}
-	f.overlays = append(f.overlays, overlay{fn: fn, owner: under, env: envScope{w, w.envAt, w.envSet}, anchor: f.overlayAnchor(), by: pc[0]})
+	f.overlays = append(f.overlays, overlay{fn: fn, owner: under, env: envScope{w, w.envAt, w.envSet}, scope: c.scope, anchor: f.overlayAnchor(), by: pc[0]})
 }
 
 // Size returns the logical size of the window being painted, or zero for
@@ -887,6 +888,9 @@ func (o overlay) shown(s shownOverlay) bool { return s.queued(o) }
 // o is.
 func (f *frameState) paintOverlay(c *Canvas, o overlay) Rect {
 	defer o.env.enter().leave()
+	prevScope := c.scope
+	c.scope = o.scope
+	defer func() { c.scope = prevScope }()
 	// A scope of its own gathers what it draws: one never skipped, as an
 	// overlay is painted whenever it is queued.
 	f.scopes = append(f.scopes, paintScope{cur: f.cur})

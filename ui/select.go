@@ -59,6 +59,7 @@ type SelectWidget[T comparable] struct {
 	selectedIndex  int         // cached index of value in options for the current Layout/Paint
 	sides          JoinedSides // the sides a ButtonGroup joins the field on
 	search         typeahead   // the search by typing under way
+	pointer        controlkit.PointerMotion
 	theme          *theme.Theme
 	env            ggui.Env
 }
@@ -795,6 +796,7 @@ func (s *SelectWidget[T]) Adopt(prev any) {
 			s.highlight = min(p.highlight, len(s.options)-1)
 		}
 		s.search = p.search
+		s.pointer = p.pointer
 		reactive.Set(s.viewport.offset, reactive.Peek(p.viewport.offset))
 		s.viewport.reveal = p.viewport.reveal
 		s.wasOpen = p.wasOpen
@@ -813,6 +815,9 @@ func (s *SelectWidget[T]) Adopt(prev any) {
 func (s *SelectWidget[T]) HandlePointer(ev ggui.PointerEvent) bool {
 	if s.inter.IsInert() {
 		return false
+	}
+	if ev.Kind == ggui.PointerMove || ev.Kind == ggui.PointerDown || ev.Kind == ggui.PointerUp {
+		s.pointer.Moved(ev.Pos)
 	}
 	return s.inter.Pointer(ev, s.toggle)
 }

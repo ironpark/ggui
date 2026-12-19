@@ -104,7 +104,7 @@ func (it *selectItem[T]) HandlePointer(ev ggui.PointerEvent) bool {
 	if it.IsInert() {
 		return ev.Kind != ggui.PointerScroll
 	}
-	if ev.Kind == ggui.PointerEnter || ev.Kind == ggui.PointerMove {
+	if ev.Kind == ggui.PointerMove && it.owner.pointer.Moved(ev.Pos) {
 		it.owner.highlight = it.index
 	}
 	return it.Pointer(ev, func() { it.owner.choose(it.index) })

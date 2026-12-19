@@ -117,3 +117,19 @@ func TestSelectionControlsOwnOptionSnapshots(t *testing.T) {
 		})
 	}
 }
+
+func TestSelectStationaryPointerDoesNotOverrideKeyboardHighlight(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("Alpha")
+	sel := ui.Select(value).Options([]string{"Alpha", "Beta", "Gamma"}).Name("Choice")
+	p := ggui.NewProbe(widget.Column(sel), ggui.Sz(240, 200))
+	defer p.Close()
+
+	// Tap opens the aligned list directly under the stationary cursor.
+	p.Tap("Choice")
+	p.Advance(time.Second)
+	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyArrowDown, ggui.KeyEnter)
+	if got := reactive.Peek(value); got != "Gamma" {
+		t.Fatalf("picked %q with stationary pointer over list; want Gamma", got)
+	}
+}

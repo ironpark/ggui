@@ -43,6 +43,12 @@ func TestClampKeepsValuesWithinBounds(t *testing.T) {
 	if got := Clamp(math.Inf(1), 0, 100.0); got != 100 {
 		t.Errorf("Clamp(+Inf, 0, 100) = %v, want 100", got)
 	}
+	if got := Clamp(math.NaN(), 2.0, 10.0); got != 2.0 {
+		t.Errorf("Clamp(NaN, 2, 10) = %v, want 2", got)
+	}
+	if got := Clamp(float32(math.NaN()), float32(3), float32(1)); got != 3 {
+		t.Errorf("Clamp(float32(NaN), 3, 1) = %v, want 3", got)
+	}
 }
 
 // The package comment promises lo for contradicting bounds whatever v is.

@@ -75,7 +75,7 @@ func newMenuSub(label string, entries ...ggui.Widget) *menuItemWidget {
 	it.sub = newMenu()
 	it.sub.fit, it.sub.parent = true, it
 	it.sub.body.content = it.sub.column(entries)
-	it.subPopup = widget.Popup(menuItemFace{it: it}, menuSurface(it.sub.panel)).Gap(0).Modal(false).Owner(it).
+	it.subPopup = widget.Popup(menuItemFace{it: it}, menuSurface(it.sub.panel)).Gap(0).Modal(false).FocusOnOpen(false).Owner(it).
 		Side(widget.PopupInlineEnd).Align(widget.PopupStart)
 	return it
 }
@@ -153,6 +153,7 @@ func (it *menuItemWidget) HitID() any { return it.inter.HitID() }
 func (it *menuItemWidget) Adopt(prev any) {
 	if p, ok := prev.(*menuItemWidget); ok {
 		it.inter.Adopt(&p.inter)
+		it.motion = p.motion
 		return
 	}
 	it.inter.Adopt(prev)
@@ -471,8 +472,16 @@ func (it *menuItemWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		// inside a submenu blurs the root handler; request focus back on it.
 		it.menu.root().refocus = true
 	}
-	if ev.Kind == ggui.PointerMove && it.motion.Moved(ev.Pos) && !it.inter.IsInert() && it.onHover != nil {
-		it.onHover()
+	if ev.Kind == ggui.PointerMove {
+		var moved bool
+		if it.menu != nil {
+			moved = it.menu.root().motion.Moved(ev.Pos)
+		} else {
+			moved = it.motion.Moved(ev.Pos)
+		}
+		if moved && !it.inter.IsInert() && it.onHover != nil {
+			it.onHover()
+		}
 	}
 	if ev.Kind == ggui.PointerExit && it.menu != nil {
 		it.menu.pointLeft(it)

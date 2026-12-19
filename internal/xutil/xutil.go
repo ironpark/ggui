@@ -22,8 +22,11 @@ func Pick[T any](cond bool, a, b T) T {
 
 // Clamp keeps v within [lo, hi]. lo wins when the bounds contradict, so a
 // caller that computed an empty range gets the low end rather than a value
-// that depends on which comparison ran first.
+// that depends on which comparison ran first. A NaN input also clamps to lo.
 func Clamp[T cmp.Ordered](v, lo, hi T) T {
+	if v != v {
+		return lo
+	}
 	if v > hi {
 		v = hi
 	}

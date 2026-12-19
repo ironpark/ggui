@@ -156,10 +156,9 @@ func (b *MenubarWidget) Adopt(prev any) {
 		}
 		if p.popup.IsOpen() {
 			b.open(b.active, false)
-			current := p.menus[p.active].current
-			if current >= 0 && current < len(b.menus[b.active].items) {
-				b.menus[b.active].current = current
-			}
+			b.menus[b.active].adoptState(p.menus[p.active])
+		} else {
+			b.menus[b.active].motion = p.menus[p.active].motion
 		}
 	}
 }

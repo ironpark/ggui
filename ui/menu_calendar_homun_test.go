@@ -78,7 +78,6 @@ type mcMenuModel struct {
 	depth        int // 0=root, 1=Share, 2=Export
 	cur          [3]int
 	pointed      [3]bool
-	pointerInRow bool // true when Probe's last pointer event landed on a menu row (cleared by Probe.Type/OutsideClick)
 	hoverRow     [3]int
 	hoverAt      [3]time.Duration
 	now          time.Duration
@@ -199,27 +198,6 @@ func (m mcMenuModel) rowIndex(depth int, label string) int {
 
 func (m *mcMenuModel) clearSearch(depth int) {
 	m.searchBuf[depth] = ""
-}
-
-func (m *mcMenuModel) probeTypeClearsPointed() {
-	// Probe.Type dispatches frameInput with zero pos (0,0), which synthesizes
-	// PointerExit only once when the pointer was previously over a menu row.
-	if !m.pointerInRow {
-		return
-	}
-	m.pointerInRow = false
-	for d := 0; d <= m.depth; d++ {
-		m.hoverRow[d] = -1
-		if m.pointed[d] {
-			rows := m.rowsAt(d)
-			c := m.cur[d]
-			ownsSub := d < m.depth && c >= 0 && c < len(rows) && (rows[c].kind == mcRowSub1 || rows[c].kind == mcRowSub2)
-			if !ownsSub {
-				m.cur[d] = -1
-				m.pointed[d] = false
-			}
-		}
-	}
 }
 
 func (m *mcMenuModel) closeSubFrom(depth int) {
@@ -536,7 +514,6 @@ func mcMenuActions(allowRebuild bool) []stateful.ActionSpec[*mcMenuSUT, mcMenuMo
 				return struct{}{}
 			},
 			func(m *mcMenuModel, ki int, _ struct{}) error {
-				m.probeTypeClearsPointed()
 				d := m.depth
 				rows := m.rowsAt(d)
 				if len(rows) == 0 {
@@ -598,7 +575,6 @@ func mcMenuActions(allowRebuild bool) []stateful.ActionSpec[*mcMenuSUT, mcMenuMo
 				return struct{}{}
 			},
 			func(m *mcMenuModel, useSpace bool, _ struct{}) error {
-				m.probeTypeClearsPointed()
 				d := m.depth
 				if useSpace && m.searchActive(d) {
 					m.typeaheadSpace = true
@@ -640,7 +616,6 @@ func mcMenuActions(allowRebuild bool) []stateful.ActionSpec[*mcMenuSUT, mcMenuMo
 				return struct{}{}
 			},
 			func(m *mcMenuModel, _ struct{}) error {
-				m.probeTypeClearsPointed()
 				d := m.depth
 				rows := m.rowsAt(d)
 				c := m.cur[d]
@@ -659,7 +634,6 @@ func mcMenuActions(allowRebuild bool) []stateful.ActionSpec[*mcMenuSUT, mcMenuMo
 				return struct{}{}
 			},
 			func(m *mcMenuModel, _ struct{}) error {
-				m.probeTypeClearsPointed()
 				if m.depth > 0 {
 					m.closeSubFrom(m.depth - 1)
 					m.pointed[m.depth] = false
@@ -676,7 +650,6 @@ func mcMenuActions(allowRebuild bool) []stateful.ActionSpec[*mcMenuSUT, mcMenuMo
 				return struct{}{}, nil
 			},
 			func(m *mcMenuModel, _ struct{}, _ error) error {
-				m.probeTypeClearsPointed()
 				if m.depth > 0 {
 					m.escapedSubmenu = true
 					m.closeSubFrom(m.depth - 1)
@@ -723,7 +696,6 @@ func mcMenuActions(allowRebuild bool) []stateful.ActionSpec[*mcMenuSUT, mcMenuMo
 				return struct{}{}
 			},
 			func(m *mcMenuModel, ci int, _ struct{}) error {
-				m.probeTypeClearsPointed()
 				d := m.depth
 				ch := mcTypeChars[ci]
 				rows := m.rowsAt(d)
@@ -883,7 +855,6 @@ func mcMenuActions(allowRebuild bool) []stateful.ActionSpec[*mcMenuSUT, mcMenuMo
 				}
 				m.cur[m.depth] = idx
 				m.pointed[m.depth] = true
-				m.pointerInRow = true
 				m.hoverRow[m.depth] = -1
 				m.activateRow(m.depth, idx)
 				return nil
@@ -900,7 +871,6 @@ func mcMenuActions(allowRebuild bool) []stateful.ActionSpec[*mcMenuSUT, mcMenuMo
 				return struct{}{}
 			},
 			func(m *mcMenuModel, _ struct{}) error {
-				m.pointerInRow = false
 				if m.open {
 					m.outsideDismissed = true
 					m.closeAll()

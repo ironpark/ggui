@@ -516,7 +516,7 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 		dst.PaintSlot(p, 1, p.effect, p.rect)
 		if dst.TakesInput() {
 			p.contentKeys = dst.KeysSince(mark, p.contentKeys[:0])
-			if p.nonmodal && len(p.contentKeys) == 0 {
+			if p.nonmodal && !p.keepFocus && len(p.contentKeys) == 0 {
 				fb := popupKeyFallback{p: p}
 				dst.HitKey(p.rect, fb)
 				p.contentKeys = append(p.contentKeys, fb)

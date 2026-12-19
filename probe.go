@@ -973,6 +973,22 @@ func (p *Probe) dispatch(f frameInput) {
 	}
 }
 
+// dispatchKey delivers keyboard/text input without overwriting the probe's
+// pointer position, matching a real window where key presses keep the cursor
+// where it last moved (or off-window if no pointer has entered yet).
+func (p *Probe) dispatchKey(f frameInput) {
+	if p.hasPointer {
+		f.pos = p.pointer
+	} else {
+		f.pos = Pt(-1e6, -1e6)
+	}
+	p.Frame()
+	p.deliver(f)
+	if err := p.settle(p.size); err != nil {
+		panic(err)
+	}
+}
+
 // Semantics runs a frame and returns the accessibility tree it published:
 // every element on screen, nested as the widgets described it, including
 // the ones Probe.Find cannot see because they take no input. A test asserts
@@ -1133,7 +1149,7 @@ func (p *Probe) ScrollPixels(pos, delta Point, mods Mods) {
 // Type presses keys, one frame each, with mods held.
 func (p *Probe) Type(mods Mods, keys ...KeyboardKey) {
 	for _, k := range keys {
-		p.dispatch(frameInput{keys: []KeyboardKey{k}, mods: mods})
+		p.dispatchKey(frameInput{keys: []KeyboardKey{k}, mods: mods})
 	}
 }
 
@@ -1152,18 +1168,18 @@ func (p *Probe) Key(chords ...string) {
 
 // Text delivers typed characters to the focused widget, as a platform
 // without an IME would.
-func (p *Probe) Text(s string) { p.dispatch(frameInput{text: s}) }
+func (p *Probe) Text(s string) { p.dispatchKey(frameInput{text: s}) }
 
 // TypeText presses key with mods held and delivers the text it typed, in
 // one frame, as a platform without an IME does a key that types.
 func (p *Probe) TypeText(mods Mods, key KeyboardKey, text string) {
-	p.dispatch(frameInput{keys: []KeyboardKey{key}, text: text, mods: mods})
+	p.dispatchKey(frameInput{keys: []KeyboardKey{key}, text: text, mods: mods})
 }
 
 // KeyRelease lets go of each key, one frame each, with mods held.
 func (p *Probe) KeyRelease(mods Mods, keys ...KeyboardKey) {
 	for _, k := range keys {
-		p.dispatch(frameInput{released: []KeyboardKey{k}, mods: mods})
+		p.dispatchKey(frameInput{released: []KeyboardKey{k}, mods: mods})
 	}
 }
 

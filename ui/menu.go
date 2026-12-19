@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -51,9 +52,10 @@ type MenuWidget struct {
 	hoverAt time.Time // when it came there
 	took    time.Time // the frame a submenu last used Escape, Left or Right
 
-	pointed bool      // the pointer, not the keyboard, put the highlight where it is
-	refocus bool      // restore keyboard focus to keys after clicking inside a submenu overlay
-	search  typeahead // the search by typing under way
+	pointed bool                     // the pointer, not the keyboard, put the highlight where it is
+	refocus bool                     // restore keyboard focus to keys after clicking inside a submenu overlay
+	search  typeahead                // the search by typing under way
+	motion  controlkit.PointerMotion // last pointer position seen by this menu tree
 }
 
 // Menu creates a secondary button labelled label that opens entries below
@@ -648,13 +650,40 @@ func (m *MenuWidget) settle() {
 	}
 }
 
+// adoptState carries keyboard highlight, pointer motion, and any open submenu
+// chain from p onto a rebuilt menu m.
+func (m *MenuWidget) adoptState(p *MenuWidget) {
+	m.current = p.current
+	if m.current >= len(m.items) {
+		m.current = -1
+	}
+	m.motion = p.motion
+	if p.sub == nil || !p.sub.subPopup.IsOpen() {
+		return
+	}
+	idx := slices.Index(p.items, p.sub)
+	var target *menuItemWidget
+	if idx >= 0 && idx < len(m.items) && m.items[idx].sub != nil && m.items[idx].label == p.sub.label {
+		target = m.items[idx]
+	} else {
+		for _, it := range m.items {
+			if it.sub != nil && it.label == p.sub.label {
+				target = it
+				break
+			}
+		}
+	}
+	if target != nil && !target.inter.IsInert() {
+		m.sub = target
+		target.subPopup.Show()
+		target.sub.adoptState(p.sub.sub)
+	}
+}
+
 // Adopt implements ggui.Adopter: an open menu carries across a rebuild.
 func (m *MenuWidget) Adopt(prev any) {
 	if p, ok := prev.(*MenuWidget); ok {
-		m.current = p.current
-		if m.current >= len(m.items) {
-			m.current = -1
-		}
+		m.adoptState(p)
 		m.button.Adopt(p.button)
 		if p.popup.IsOpen() {
 			m.popup.Show()

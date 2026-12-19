@@ -301,6 +301,9 @@ func (c *ContextMenuWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
 	case ggui.PointerDown:
 		c.tookPress = c.open(ev.Pos, ev.Pos.Sub(c.rect.Origin), false)
+		if c.tookPress {
+			c.menu.motion.Moved(ev.Pos)
+		}
 		return c.tookPress
 	case ggui.PointerUp, ggui.PointerTap:
 		return c.tookPress
@@ -355,10 +358,7 @@ func (c *ContextMenuWidget) Adopt(prev any) {
 					c.Popup().ShowAt(*c.at)
 				}
 			}
-			c.menu.current = p.menu.current
-			if c.menu.current >= len(c.menu.items) {
-				c.menu.current = -1
-			}
+			c.menu.adoptState(p.menu)
 		}
 		return
 	}
