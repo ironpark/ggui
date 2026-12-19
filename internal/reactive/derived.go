@@ -118,10 +118,23 @@ func (m *DerivedValue[T]) ensureFresh(wantConnect bool) {
 		panic("ggui: cyclic Derived")
 	}
 	if wantConnect {
+		justConnected := false
 		if !m.connected {
 			m.connected = true
+			justConnected = true
 			// Force a tracked run so m.eff subscribes to upstream sources.
 			m.eff.state = stateDirty
+		}
+		if justConnected {
+			completed := false
+			defer func() {
+				if !completed && !m.sig.hasSubs() {
+					m.disconnect()
+				}
+			}()
+			Refresh(m.eff)
+			completed = true
+			return
 		}
 		Refresh(m.eff)
 		return
@@ -188,7 +201,11 @@ func GetPrimary[T any](m *DerivedValue[T]) T { return m.primary(peekCurrent()) }
 func (m *DerivedValue[T]) primary(sc *Scope) T {
 	m.sig.checkThread("DerivedValue.Get")
 	m.ensureFresh((sc != nil && sc.listener != nil) || m.connected)
-	return m.sig.getIn(sc)
+	v := m.sig.getIn(sc)
+	if sc != nil && sc.listener != nil && sc.listener.disposed && m.connected && !m.eff.disposed && !m.sig.hasSubs() {
+		m.disconnect()
+	}
+	return v
 }
 func (m *DerivedValue[T]) getIn(sc *Scope) T {
 	if m.route != nil {

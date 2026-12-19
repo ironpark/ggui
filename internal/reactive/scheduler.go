@@ -122,9 +122,10 @@ func WatchWrites(fn func()) (prev func()) {
 // check on to the readers of the memo it computes.
 func markDirty(e *Computation) {
 	if e.rt != nil {
-		e.rt.effects.dirtyGen++
 		if e.user {
 			e.rt.effects.userPending = true
+		} else {
+			e.rt.effects.dirtyGen++
 		}
 	}
 	if e.state == stateDirty {
@@ -158,7 +159,7 @@ func markCheck(e *Computation) {
 	}
 	// A reader in another runtime learns of the change only through this
 	// mark, so its flush must not take itself for settled.
-	if e.rt != nil {
+	if e.rt != nil && !e.user {
 		e.rt.effects.dirtyGen++
 	}
 	e.mark(stateCheck)
@@ -214,6 +215,8 @@ func drainPendingDisconnect(sc *Scope, base int) {
 	}
 	prev := sc.drainingDisconnect
 	sc.drainingDisconnect = true
+	var firstPanic any
+	var hasPanic bool
 	defer func() {
 		clear(sc.pendingDisconnect[base:])
 		sc.pendingDisconnect = sc.pendingDisconnect[:base]
@@ -222,8 +225,11 @@ func drainPendingDisconnect(sc *Scope, base int) {
 	for i := base; i < len(sc.pendingDisconnect); i++ {
 		m := sc.pendingDisconnect[i]
 		if m.cell != nil && !m.cell.hasSubs() && m.onLastUnsub != nil {
-			m.onLastUnsub()
+			runCleanupSafely(m.onLastUnsub, &firstPanic, &hasPanic)
 		}
+	}
+	if hasPanic {
+		panic(firstPanic)
 	}
 }
 
@@ -293,6 +299,7 @@ type effectSet struct {
 	// write advances dirtyGen; only a quiet flush records settledGen.
 	// Internal bindings run immediately; new user effects explicitly mark work.
 	dirtyGen, settledGen uint64
+	flushDepth           int
 	userPending          bool
 
 	// The effects the last pass ran, kept for ErrCycle. The slice is
@@ -387,8 +394,8 @@ func (s *effectSet) len() int {
 const MaxFlushPasses = 16
 
 // settled reports whether every write this set was told of has been
-// flushed.
-func (s *effectSet) settled() bool { return s.dirtyGen == s.settledGen }
+// flushed and no outer pass still holds pending computations.
+func (s *effectSet) settled() bool { return s.flushDepth == 0 && s.dirtyGen == s.settledGen }
 
 // enqueue puts a computation that just stopped being clean in line for
 // the flush that runs its kind. A memo is not queued: it runs when read.
@@ -432,6 +439,7 @@ func (h *orderHeap) Pop() any {
 // for the length of the pass, since a binding may flush in the middle of
 // one.
 func (s *effectSet) runPass() (ran bool) {
+	s.flushDepth++
 	pass := append(s.passBuf[:0], s.queue...)
 	s.passBuf = nil
 	clear(s.queue)
@@ -445,6 +453,7 @@ func (s *effectSet) runPass() (ran bool) {
 	var cur *Computation
 	i := 0
 	defer func() {
+		s.flushDepth--
 		if cur != nil && !cur.disposed && cur.state != stateClean {
 			s.enqueue(cur)
 		}
@@ -517,7 +526,9 @@ func (rt *Runtime) Flush() (settled bool) {
 	defer popScope(sc)
 	for range MaxFlushPasses {
 		if !rt.flushPass() {
-			rt.effects.settledGen = rt.effects.dirtyGen
+			if rt.effects.flushDepth == 0 {
+				rt.effects.settledGen = rt.effects.dirtyGen
+			}
 			return true
 		}
 	}

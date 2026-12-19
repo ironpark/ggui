@@ -234,6 +234,26 @@ func (e *Computation) removeCleanupTicket(t *cleanupTicket) {
 	}
 }
 
+func disposeChildSafely(c *Computation, firstPanic *any, hasPanic *bool) {
+	defer func() {
+		if r := recover(); r != nil && !*hasPanic {
+			*firstPanic = r
+			*hasPanic = true
+		}
+	}()
+	c.dispose()
+}
+
+func runCleanupSafely(fn func(), firstPanic *any, hasPanic *bool) {
+	defer func() {
+		if r := recover(); r != nil && !*hasPanic {
+			*firstPanic = r
+			*hasPanic = true
+		}
+	}()
+	fn()
+}
+
 // reset undoes everything the last run set up: child effects, cleanups and
 // subscriptions. It runs before each re-run and on dispose.
 func (e *Computation) reset() {
@@ -259,6 +279,8 @@ func (e *Computation) reset() {
 		e.sources = e.sources[:0]
 	}()
 
+	var firstPanic any
+	var hasPanic bool
 	var children []*Computation
 	for child := e.firstChild; child != nil; child = child.nextSibling {
 		if e.disposed || !child.persistent {
@@ -266,7 +288,7 @@ func (e *Computation) reset() {
 		}
 	}
 	for _, child := range children {
-		child.dispose()
+		disposeChildSafely(child, &firstPanic, &hasPanic)
 	}
 
 	// The cleanups and sources slices are kept for the next run, emptied,
@@ -284,9 +306,12 @@ func (e *Computation) reset() {
 				if entry.ticket != nil && !entry.ticket.removed.CompareAndSwap(false, true) {
 					continue
 				}
-				entry.fn()
+				runCleanupSafely(entry.fn, &firstPanic, &hasPanic)
 			}
 		})
+	}
+	if hasPanic {
+		panic(firstPanic)
 	}
 }
 
