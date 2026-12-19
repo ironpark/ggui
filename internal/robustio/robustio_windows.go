@@ -19,3 +19,7 @@ func transient(err error) bool {
 	)
 	return errno == accessDenied || errno == sharingViolation
 }
+
+// syncDir is a no-op on Windows because directory handles cannot be opened
+// and flushed with Sync via os.Open.
+func syncDir(string) error { return nil }

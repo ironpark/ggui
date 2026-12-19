@@ -31,11 +31,28 @@ func Remove(name string) error {
 	return retry(func() error { return os.Remove(name) })
 }
 
-// ReplaceFile writes data to path through a temporary file beside it, renamed
-// over path once complete, so that a reader never sees half of it, and gives
-// it mode. It makes the parent directory if it is missing.
+// ReplaceFile writes data to path through a temporary file beside it, synced
+// and renamed over path once complete, so that a reader never sees half of it
+// and a crash after ReplaceFile returns keeps the new contents, and gives it
+// mode. It makes the parent directory if it is missing.
 func ReplaceFile(path string, data []byte, mode fs.FileMode) error {
 	dir := filepath.Dir(path)
+	var syncDirs []string
+	for p := dir; ; {
+		_, statErr := os.Stat(p)
+		if statErr == nil || !errors.Is(statErr, fs.ErrNotExist) {
+			if statErr == nil {
+				syncDirs = append(syncDirs, p)
+			}
+			break
+		}
+		syncDirs = append(syncDirs, p)
+		parent := filepath.Dir(p)
+		if parent == p {
+			break
+		}
+		p = parent
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -44,16 +61,29 @@ func ReplaceFile(path string, data []byte, mode fs.FileMode) error {
 		return err
 	}
 	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(mode)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
+	renamed := false
 	if err == nil {
-		err = os.Chmod(f.Name(), mode)
+		if err = Rename(f.Name(), path); err == nil {
+			renamed = true
+		}
 	}
 	if err == nil {
-		err = Rename(f.Name(), path)
+		for _, d := range syncDirs {
+			if err = syncDir(d); err != nil {
+				break
+			}
+		}
 	}
-	if err != nil {
+	if err != nil && !renamed {
 		if rerr := os.Remove(f.Name()); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
 			err = errors.Join(err, rerr)
 		}

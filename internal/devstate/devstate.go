@@ -142,7 +142,10 @@ func (s *session) snapshot() State {
 	s.mu.Unlock()
 	for key, e := range kept {
 		b, err := e.save()
-		if err != nil {
+		if err != nil || (b != nil && !json.Valid(b)) {
+			if err == nil {
+				err = fmt.Errorf("invalid JSON")
+			}
 			reportf("encode "+key, "ggui: the state kept as %q does not encode (%v); it is not kept", key, err)
 			continue
 		}

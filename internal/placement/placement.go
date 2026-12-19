@@ -99,13 +99,13 @@ func Restore(cfg Request, limits Limits, p Record, screens []Display, posSupport
 	}
 	area := target.Area
 	size := layout.Sz(fitLength(p.Width, area.Size.W, limits.MinWidth, limits.MaxWidth), fitLength(p.Height, area.Size.H, limits.MinHeight, limits.MaxHeight))
-	cfg.Width, cfg.Height = int(math.Round(size.W)), int(math.Round(size.H))
+	cfg.Width, cfg.Height = roundLength(size.W), roundLength(size.H)
 	cfg.Maximized = p.Maximized
 	if !posSupported || !connected {
 		return cfg
 	}
 	cfg.Screen = saved.ID
-	if pos := p.Position; pos != nil && !math.IsNaN(pos.X) && !math.IsNaN(pos.Y) {
+	if pos := p.Position; pos != nil && isFinite(pos.X) && isFinite(pos.Y) && finiteRect(area) {
 		at := *pos
 		if !reachable(at, size, area) {
 			at = into(at, size, area)
@@ -113,6 +113,27 @@ func Restore(cfg Request, limits Limits, p Record, screens []Display, posSupport
 		cfg.Position = &at
 	}
 	return cfg
+}
+
+// isFinite reports whether v is neither NaN nor infinite.
+func isFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
+// finiteRect reports whether all origin and size coordinates of r are finite.
+func finiteRect(r layout.Rect) bool {
+	return isFinite(r.Origin.X) && isFinite(r.Origin.Y) && isFinite(r.Size.W) && isFinite(r.Size.H)
+}
+
+// roundLength converts v to a positive integer bounded to fit in int across
+// 32-bit and 64-bit platforms without overflow.
+func roundLength(v float64) int {
+	r := math.Round(v)
+	if math.IsNaN(r) || r < 1 {
+		return 1
+	}
+	if r >= math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int(r)
 }
 
 // validLength reports whether v is a size a window can have.
