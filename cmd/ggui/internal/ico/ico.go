@@ -90,7 +90,8 @@ func Images(src image.Image) (imgs []Image, skipped []int, err error) {
 // channel but older readers draw with, marks the fully transparent
 // pixels.
 func dib(img *image.NRGBA) []byte {
-	size := img.Bounds().Dx()
+	b := img.Bounds()
+	size := b.Dx()
 	maskStride := (size + 31) / 32 * 4
 	colors, mask := size*size*4, maskStride*size
 	out := make([]byte, 40, 40+colors+mask)
@@ -106,7 +107,7 @@ func dib(img *image.NRGBA) []byte {
 	for y := range size {
 		row := size - 1 - y // bottom up
 		for x := range size {
-			c := img.NRGBAAt(x, y)
+			c := img.NRGBAAt(b.Min.X+x, b.Min.Y+y)
 			o := (row*size + x) * 4
 			px[o], px[o+1], px[o+2], px[o+3] = c.B, c.G, c.R, c.A
 			if c.A == 0 {
@@ -143,6 +144,14 @@ func header(n int) []byte {
 func Encode(w io.Writer, imgs []Image) error {
 	if len(imgs) == 0 {
 		return errors.New("an icon needs at least one image")
+	}
+	if len(imgs) > 0xffff {
+		return fmt.Errorf("too many icon images (%d); at most 65535 are allowed", len(imgs))
+	}
+	for i, im := range imgs {
+		if im.Size < 1 || im.Size > 256 {
+			return fmt.Errorf("icon image %d has size %d; must be between 1 and 256", i, im.Size)
+		}
 	}
 	var buf bytes.Buffer
 	buf.Write(header(len(imgs)))

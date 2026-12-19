@@ -192,15 +192,42 @@ func directive(s string) (spec string, index int, verb rune, n int, ok bool) {
 	}
 	start := j
 	j = skipDigits(s, j)
-	if j < len(s) && s[j] == '.' {
-		j = skipDigits(s, j+1)
+	if index > 0 && j > start {
+		// An index before numeric width (e.g. %[1]4v) is invalid in fmt.
+		return "", 0, 0, 0, false
 	}
 	if j < len(s) && s[j] == '*' {
 		return "", 0, 0, 0, false
 	}
+	if j < len(s) && s[j] == '.' {
+		precIdx := 0
+		j++
+		if precIdx, j, ok = readArgIndex(s, j, precIdx); !ok {
+			return "", 0, 0, 0, false
+		}
+		if precIdx > 0 && index > 0 {
+			return "", 0, 0, 0, false
+		}
+		precStart := j
+		j = skipDigits(s, j)
+		if j < len(s) && s[j] == '*' {
+			return "", 0, 0, 0, false
+		}
+		if precIdx > 0 || (index > 0 && j > precStart) || index > 0 {
+			// %.[n]* handled above; %.[n]2s, %[n].2s, %[n].s are invalid in fmt.
+			return "", 0, 0, 0, false
+		}
+	}
 	sb.WriteString(s[start:j])
-	if index, j, ok = readArgIndex(s, j, index); !ok {
+	verbIdx := 0
+	if verbIdx, j, ok = readArgIndex(s, j, verbIdx); !ok {
 		return "", 0, 0, 0, false
+	}
+	if verbIdx > 0 {
+		if index > 0 {
+			return "", 0, 0, 0, false
+		}
+		index = verbIdx
 	}
 	if j >= len(s) {
 		return "", index, 0, j, true
@@ -220,7 +247,16 @@ func readArgIndex(s string, j, index int) (int, int, bool) {
 	if end < 0 {
 		return 0, 0, false
 	}
-	v, err := strconv.Atoi(s[j+1 : j+end])
+	num := s[j+1 : j+end]
+	if num == "" {
+		return 0, 0, false
+	}
+	for i := 0; i < len(num); i++ {
+		if num[i] < '0' || num[i] > '9' {
+			return 0, 0, false
+		}
+	}
+	v, err := strconv.Atoi(num)
 	if err != nil || v < 1 {
 		return 0, 0, false
 	}

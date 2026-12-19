@@ -2,7 +2,8 @@ package config
 
 import (
 	"bytes"
-	"strconv"
+	"fmt"
+	"strings"
 	"text/template"
 )
 
@@ -337,13 +338,47 @@ version = {{.Version}}
 # release_notes_link = ""
 `))
 
+// tomlQuote formats s as a valid TOML 1.0 basic string. Unlike Go's
+// strconv.Quote, it never emits \a, \v, or \xNN escapes which TOML rejects.
+func tomlQuote(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\r':
+			b.WriteString(`\r`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\u%04x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
 // Template returns the commented file ggui init writes.
 func Template(name, id, version string) []byte {
 	var b bytes.Buffer
 	err := fileTemplate.Execute(&b, map[string]string{
-		"Name":    strconv.Quote(name),
-		"ID":      strconv.Quote(id),
-		"Version": strconv.Quote(version),
+		"Name":    tomlQuote(name),
+		"ID":      tomlQuote(id),
+		"Version": tomlQuote(version),
 	})
 	if err != nil {
 		panic(err) // the template is fixed, and its data always strings

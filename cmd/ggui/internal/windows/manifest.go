@@ -80,12 +80,13 @@ func manifest(id string, v [4]uint16, level string) []byte {
 		level = ExecutionLevelAsInvoker
 	}
 	var b bytes.Buffer
-	var esc bytes.Buffer
-	xml.EscapeText(&esc, []byte(id))
+	var escID, escLevel bytes.Buffer
+	xml.EscapeText(&escID, []byte(id))
+	xml.EscapeText(&escLevel, []byte(level))
 	err := manifestTemplate.Execute(&b, map[string]string{
-		"ID":      esc.String(),
+		"ID":      escID.String(),
 		"Version": versionString(v),
-		"Level":   level,
+		"Level":   escLevel.String(),
 	})
 	if err != nil {
 		panic(err) // the template is fixed, and its data strings
@@ -104,6 +105,7 @@ func ReadManifest(path string) ([]byte, error) {
 	}
 	d := xml.NewDecoder(bytes.NewReader(data))
 	root := ""
+	depth := 0
 	for {
 		tok, err := d.Token()
 		if errors.Is(err, io.EOF) {
@@ -113,10 +115,25 @@ func ReadManifest(path string) ([]byte, error) {
 			line, _ := d.InputPos()
 			return nil, fmt.Errorf("%s:%d: not well-formed XML: %w", path, line, err)
 		}
-		if se, ok := tok.(xml.StartElement); ok && root == "" {
-			root = se.Name.Local
-			if root != "assembly" || se.Name.Space != "urn:schemas-microsoft-com:asm.v1" {
-				return nil, fmt.Errorf(`%s: the root element is <%s>; an application manifest's is <assembly xmlns="urn:schemas-microsoft-com:asm.v1">`, path, root)
+		switch el := tok.(type) {
+		case xml.StartElement:
+			if depth == 0 {
+				if root != "" {
+					line, _ := d.InputPos()
+					return nil, fmt.Errorf("%s:%d: not well-formed XML: multiple root elements", path, line)
+				}
+				root = el.Name.Local
+				if root != "assembly" || el.Name.Space != "urn:schemas-microsoft-com:asm.v1" {
+					return nil, fmt.Errorf(`%s: the root element is <%s>; an application manifest's is <assembly xmlns="urn:schemas-microsoft-com:asm.v1">`, path, root)
+				}
+			}
+			depth++
+		case xml.EndElement:
+			depth--
+		case xml.CharData:
+			if depth == 0 && len(bytes.TrimSpace(el)) > 0 {
+				line, _ := d.InputPos()
+				return nil, fmt.Errorf("%s:%d: not well-formed XML: unexpected text outside root element", path, line)
 			}
 		}
 	}

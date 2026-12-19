@@ -43,6 +43,7 @@ type verbScan struct {
 	vs       []Verb
 	arg      int
 	start    int
+	hasIndex bool
 	badIndex bool
 }
 
@@ -50,6 +51,7 @@ type verbScan struct {
 // format continues. It is false when the format ends inside it.
 func (sc *verbScan) verb(i int) (int, bool) {
 	sc.start = i
+	sc.hasIndex = false
 	sc.badIndex = false
 	i++
 	if i < len(sc.format) && sc.format[i] == '%' {
@@ -59,13 +61,21 @@ func (sc *verbScan) verb(i int) (int, bool) {
 		i++
 	}
 	// width
-	i = sc.scanMeasure(i)
+	i = sc.scanMeasure(i, false)
 	// precision
 	if i < len(sc.format) && sc.format[i] == '.' {
+		if sc.hasIndex {
+			sc.badIndex = true
+		}
 		i++
-		i = sc.scanMeasure(i)
+		i = sc.scanMeasure(i, true)
 	}
-	i = sc.scanIndex(i)
+	if i < len(sc.format) && sc.format[i] == '[' {
+		if sc.hasIndex {
+			sc.badIndex = true
+		}
+		i = sc.scanIndex(i)
+	}
 	return sc.verbLetter(i)
 }
 
@@ -83,6 +93,7 @@ func (sc *verbScan) scanIndex(i int) int {
 	idx := sc.format[i+1 : i+end]
 	if n, err := strconv.Atoi(idx); err == nil && n > 0 && digitsOnly(idx) {
 		sc.arg = n
+		sc.hasIndex = true
 	} else {
 		sc.badIndex = true
 	}
@@ -104,13 +115,27 @@ func digitsOnly(s string) bool {
 
 // scanMeasure reads a width or precision: an index, then a * that takes
 // an argument or digits.
-func (sc *verbScan) scanMeasure(i int) int {
+func (sc *verbScan) scanMeasure(i int, precision bool) int {
+	hadOuterIdx := sc.hasIndex
+	before := i
 	i = sc.scanIndex(i)
+	gotLocalIdx := i != before
+	if precision && hadOuterIdx && gotLocalIdx {
+		sc.badIndex = true
+	}
 	if i < len(sc.format) && sc.format[i] == '*' {
 		return sc.star(i)
 	}
+	digitsStart := i
 	for i < len(sc.format) && sc.format[i] >= '0' && sc.format[i] <= '9' {
 		i++
+	}
+	if gotLocalIdx && (precision || i > digitsStart) {
+		// An index before numeric width (e.g. %[1]4v) or non-* precision
+		// (e.g. %.[1]2f) is invalid in fmt.
+		sc.badIndex = true
+	} else if precision && hadOuterIdx {
+		sc.badIndex = true
 	}
 	return i
 }
@@ -123,6 +148,7 @@ func (sc *verbScan) star(i int) int {
 		v = '!'
 		sc.badIndex = false
 	}
+	sc.hasIndex = false
 	sc.vs = append(sc.vs, Verb{Arg: sc.arg, Verb: v, Text: sc.format[sc.start : i+1]})
 	sc.arg++
 	return i + 1

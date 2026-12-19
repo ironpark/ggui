@@ -60,29 +60,29 @@ func codeDirectoryOf(data []byte, t *thin) ([]byte, error) {
 		return nil, errors.New("not signed")
 	}
 	le, be := binary.LittleEndian, binary.BigEndian
-	off, size := int(le.Uint32(data[t.codeSig+8:])), int(le.Uint32(data[t.codeSig+12:]))
-	if off+size > len(data) || size < 12 {
+	off, size := uint64(le.Uint32(data[t.codeSig+8:])), uint64(le.Uint32(data[t.codeSig+12:]))
+	if size < 12 || off+size > uint64(len(data)) {
 		return nil, errors.New("the signature runs past the end of the file")
 	}
 	sig := data[off : off+size]
 	if be.Uint32(sig) != magicSuperBlob {
 		return nil, errors.New("the signature is not a superblob")
 	}
-	n := int(be.Uint32(sig[8:]))
+	n := uint64(be.Uint32(sig[8:]))
 	for i := range n {
 		e := 12 + 8*i
-		if e+8 > len(sig) {
+		if e+8 > uint64(len(sig)) {
 			break
 		}
 		if be.Uint32(sig[e:]) != slotCodeDirectory {
 			continue
 		}
-		o := int(be.Uint32(sig[e+4:]))
-		if o+8 > len(sig) || be.Uint32(sig[o:]) != magicCodeDirectory {
+		o := uint64(be.Uint32(sig[e+4:]))
+		if o+8 > uint64(len(sig)) || be.Uint32(sig[o:]) != magicCodeDirectory {
 			break
 		}
-		l := int(be.Uint32(sig[o+4:]))
-		if o+l > len(sig) {
+		l := uint64(be.Uint32(sig[o+4:]))
+		if l < 8 || o+l > uint64(len(sig)) {
 			break
 		}
 		return sig[o : o+l], nil

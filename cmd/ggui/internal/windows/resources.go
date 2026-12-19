@@ -61,11 +61,15 @@ func Object(r Resources) (obj []byte, warnings []string, err error) {
 	if orig == "" {
 		orig = r.Name + ".exe"
 	}
-	res := []resource{{rtVersion, 1, langENUS, versionInfo(Version{
+	vi, err := versionInfo(Version{
 		Version: v, Text: r.Version, Product: r.Name, Description: desc,
 		Company: r.Company, Copyright: r.Copyright,
 		Internal: r.Executable, Original: orig,
-	})}}
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("version info: %w", err)
+	}
+	res := []resource{{rtVersion, 1, langENUS, vi}}
 
 	// The manifest's ID, 1, is the one Windows reads a program's manifest
 	// from when it starts it.

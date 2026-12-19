@@ -1126,13 +1126,20 @@ func parseFormatVerbs(format string) (verbs []fmtVerb, hasExplicitIndex bool, er
 			}
 			verbs = append(verbs, fmtVerb{verb: '*', raw: "*", argIdx: starIdx, isStar: true})
 		} else {
+			wStart := i
 			for i < len(format) && format[i] >= '0' && format[i] <= '9' {
 				i++
+			}
+			if hasIdx && i > wStart {
+				return nil, hasExplicitIndex, "argument index before width requires '*'"
 			}
 		}
 
 		// Optional precision: '.' followed by optional [n]* or digits.
 		if i < len(format) && format[i] == '.' {
+			if hasIdx {
+				return nil, hasExplicitIndex, "argument index before precision requires '*'"
+			}
 			i++
 			hasPrecIdx, precIdx, nextI, err := parseArgIndex(format, i)
 			if err != "" {
@@ -1148,10 +1155,6 @@ func parseFormatVerbs(format string) (verbs []fmtVerb, hasExplicitIndex bool, er
 				if hasPrecIdx {
 					starIdx = precIdx
 					nextArg = precIdx + 1
-				} else if hasIdx {
-					starIdx = idx
-					nextArg = idx + 1
-					hasIdx = false
 				} else {
 					nextArg++
 				}
@@ -1167,17 +1170,18 @@ func parseFormatVerbs(format string) (verbs []fmtVerb, hasExplicitIndex bool, er
 		}
 
 		// Optional [n] directly before verb (e.g. %10.2[1]f or %*[2]d).
-		if !hasIdx {
-			hasVerbIdx, verbIdx, nextI, err := parseArgIndex(format, i)
-			if err != "" {
-				return nil, hasExplicitIndex, err
+		hasVerbIdx, verbIdx, nextI, err := parseArgIndex(format, i)
+		if err != "" {
+			return nil, hasExplicitIndex, err
+		}
+		if hasVerbIdx {
+			if hasIdx {
+				return nil, hasExplicitIndex, "duplicate argument index before verb"
 			}
-			if hasVerbIdx {
-				hasExplicitIndex = true
-				hasIdx = true
-				idx = verbIdx
-				i = nextI
-			}
+			hasExplicitIndex = true
+			hasIdx = true
+			idx = verbIdx
+			i = nextI
 		}
 
 		if i >= len(format) {
@@ -1216,6 +1220,11 @@ func parseArgIndex(s string, i int) (ok bool, idx int, next int, errMsg string) 
 	numStr := s[i+1 : j]
 	if numStr == "" {
 		return false, 0, i, "empty argument index '[]'"
+	}
+	for k := 0; k < len(numStr); k++ {
+		if numStr[k] < '0' || numStr[k] > '9' {
+			return false, 0, i, fmt.Sprintf("invalid argument index [%s]", numStr)
+		}
 	}
 	n, err := strconv.Atoi(numStr)
 	if err != nil || n < 1 {

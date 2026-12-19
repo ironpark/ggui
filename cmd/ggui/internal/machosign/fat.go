@@ -18,13 +18,19 @@ type slice struct {
 // fatSlices splits a universal file, whose header is big-endian, into
 // its slices.
 func fatSlices(data []byte) ([]slice, error) {
-	be := binary.BigEndian
-	n := int(be.Uint32(data[4:]))
-	if 8+20*n > len(data) {
+	if len(data) < 8 {
 		return nil, errors.New("universal header runs past the end of the file")
 	}
-	out := make([]slice, n)
-	for i := range n {
+	be := binary.BigEndian
+	n := uint64(be.Uint32(data[4:]))
+	if n == 0 {
+		return nil, errors.New("universal file has no slices")
+	}
+	if 8+20*n > uint64(len(data)) {
+		return nil, errors.New("universal header runs past the end of the file")
+	}
+	out := make([]slice, int(n))
+	for i := range int(n) {
 		h := data[8+20*i:]
 		off, size := uint64(be.Uint32(h[8:])), uint64(be.Uint32(h[12:]))
 		if off+size > uint64(len(data)) {

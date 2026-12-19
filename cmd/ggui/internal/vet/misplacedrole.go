@@ -348,6 +348,31 @@ func (c *misplacedRoleChecker) findFlowRoleInProxyExpr(expr ast.Expr) string {
 				}
 			}
 		}
+	case *ast.FuncLit:
+		if e.Body == nil {
+			return ""
+		}
+		var role string
+		ast.Inspect(e.Body, func(n ast.Node) bool {
+			if role != "" {
+				return false
+			}
+			if _, isLit := n.(*ast.FuncLit); isLit {
+				return false
+			}
+			ret, ok := n.(*ast.ReturnStmt)
+			if !ok {
+				return true
+			}
+			for _, res := range ret.Results {
+				if r := c.findFlowRoleInProxyExpr(res); r != "" {
+					role = r
+					return false
+				}
+			}
+			return false
+		})
+		return role
 	case *ast.CallExpr:
 		if role := c.matchFlowRole(e); role != "" {
 			return role

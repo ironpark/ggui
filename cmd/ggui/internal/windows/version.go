@@ -61,7 +61,7 @@ const (
 // Every block is the same shape: its length, its value's length, its
 // type, its key as NUL-terminated UTF-16, padding to 32 bits, its value,
 // and its children, each starting on a 32-bit boundary.
-func versionInfo(v Version) []byte {
+func versionInfo(v Version) ([]byte, error) {
 	ms := uint32(v.Version[0])<<16 | uint32(v.Version[1])
 	ls := uint32(v.Version[2])<<16 | uint32(v.Version[3])
 	fixed := make([]byte, 52)
@@ -107,8 +107,10 @@ func versionInfo(v Version) []byte {
 		}},
 	}}
 	var b bytes.Buffer
-	root.write(&b)
-	return b.Bytes()
+	if err := root.write(&b); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
 }
 
 // block is one block of a version resource.
@@ -139,20 +141,30 @@ func utf16Bytes(u []uint16) []byte {
 // write appends the block to b, which holds whole blocks so far, so that
 // an offset in b is 32-bit aligned when the resource's is. Its length
 // covers its children but not the padding after the last.
-func (k *block) write(b *bytes.Buffer) {
+func (k *block) write(b *bytes.Buffer) error {
 	start := b.Len()
+	if k.valueLen > 0xffff {
+		return fmt.Errorf("version info block %q value length %d exceeds 65535", k.key, k.valueLen)
+	}
 	b.Write(make([]byte, 6)) // wLength, wValueLength, wType: below
 	b.Write(utf16Bytes(utf16.Encode([]rune(k.key + "\x00"))))
 	pad4(b)
 	b.Write(k.value)
 	for _, c := range k.kids {
 		pad4(b)
-		c.write(b)
+		if err := c.write(b); err != nil {
+			return err
+		}
+	}
+	total := b.Len() - start
+	if total > 0xffff {
+		return fmt.Errorf("version info block %q size %d exceeds 65535 bytes", k.key, total)
 	}
 	out := b.Bytes()
-	binary.LittleEndian.PutUint16(out[start:], uint16(b.Len()-start))
+	binary.LittleEndian.PutUint16(out[start:], uint16(total))
 	binary.LittleEndian.PutUint16(out[start+2:], uint16(k.valueLen))
 	binary.LittleEndian.PutUint16(out[start+4:], k.typ)
+	return nil
 }
 
 func pad4(b *bytes.Buffer) {

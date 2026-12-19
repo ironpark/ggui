@@ -68,8 +68,12 @@ func IsMachO(data []byte) bool {
 // class, which shares its magic number: a class file's next word is its
 // version, 45 or more, and no universal file has that many slices.
 func isFat(data []byte) bool {
+	if len(data) < 8 {
+		return false
+	}
 	be := binary.BigEndian
-	return len(data) >= 8 && be.Uint32(data) == fatMagic && be.Uint32(data[4:]) < 45
+	n := be.Uint32(data[4:])
+	return be.Uint32(data) == fatMagic && n > 0 && n < 45
 }
 
 // Sign returns the thin or universal program data signed ad hoc,
@@ -170,13 +174,13 @@ func parseThin(data []byte) (*thin, error) {
 		ncmds: le.Uint32(data[16:]), sizeof: le.Uint32(data[20:]),
 		firstSection: uint64(len(data)),
 	}
-	end := headerSize + int(t.sizeof)
-	if end > len(data) {
+	end := uint64(headerSize) + uint64(t.sizeof)
+	if end > uint64(len(data)) {
 		return nil, errors.New("load commands run past the end of the file")
 	}
 	off := headerSize
 	for range t.ncmds {
-		size, err := t.readLoadCommand(data[:end], off)
+		size, err := t.readLoadCommand(data[:int(end)], off)
 		if err != nil {
 			return nil, err
 		}
@@ -233,11 +237,11 @@ func (t *thin) readSegment(c []byte, off int) error {
 	case "__TEXT":
 		t.textOff, t.textSize = fileoff, filesize
 	}
-	nsects := int(le.Uint32(c[64:]))
-	if 72+80*nsects > len(c) {
+	nsects := uint64(le.Uint32(c[64:]))
+	if 72+80*nsects > uint64(len(c)) {
 		return fmt.Errorf("segment %s has more sections than fit", name)
 	}
-	for i := range nsects {
+	for i := range int(nsects) {
 		s := c[72+80*i:]
 		if o := uint64(le.Uint32(s[48:])); o != 0 && o < t.firstSection {
 			t.firstSection = o
@@ -282,12 +286,16 @@ func signThin(data []byte, o Options, der []byte) ([]byte, error) {
 	buf := bytes.Clone(data)
 	seg := buf[t.linkedit:]
 	segOff, segSize := le.Uint64(seg[40:]), le.Uint64(seg[48:])
+	if segOff > uint64(len(buf)) || segSize > uint64(len(buf))-segOff {
+		return nil, errors.New("__LINKEDIT runs past the end of the file")
+	}
 	linkEnd := segOff + segSize
+	cmdEnd := uint64(headerSize) + uint64(t.sizeof)
 
 	var sigOff uint64
 	if t.codeSig != 0 {
 		sigOff = uint64(le.Uint32(buf[t.codeSig+8:]))
-		if sigOff < segOff || sigOff > linkEnd || sigOff > uint64(len(buf)) {
+		if sigOff < segOff || sigOff > linkEnd || sigOff > uint64(len(buf)) || sigOff < cmdEnd {
 			return nil, errors.New("the code signature is not at the end of __LINKEDIT")
 		}
 	} else {
@@ -296,10 +304,10 @@ func signThin(data []byte, o Options, der []byte) ([]byte, error) {
 		}
 		// The new load command goes where the commands end, which must
 		// still be before the first section's contents.
-		at := headerSize + int(t.sizeof)
-		if uint64(at+16) > t.firstSection {
+		if cmdEnd+16 > uint64(len(buf)) || cmdEnd+16 > t.firstSection {
 			return nil, errors.New("no room for a code signature load command; link with -headerpad")
 		}
+		at := int(cmdEnd)
 		cmd := buf[at : at+16]
 		le.PutUint32(cmd, lcCodeSignature)
 		le.PutUint32(cmd[4:], 16)
