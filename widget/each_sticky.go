@@ -211,12 +211,12 @@ func (f *EachWidget[T, K]) childOf(i, n int) int {
 
 // placeKey answers the enclosing Scroll's ScrollToKey when the key is one
 // of this list's rows.
-func (f *EachWidget[T, K]) placeKey(r ggui.Rect) {
+func (f *EachWidget[T, K]) placeKey(dst *ggui.Canvas, r ggui.Rect) {
 	p := f.pin.port
 	if p == nil || p.horizontal != f.horizontal || !p.keyPending() {
 		return
 	}
-	p.placeKey(func(k any) (float64, bool, bool) {
+	p.placeKey(dst, func(k any) (float64, bool, bool) {
 		key, ok := k.(K)
 		if !ok {
 			return 0, false, false

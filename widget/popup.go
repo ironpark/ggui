@@ -635,6 +635,13 @@ func (s popupScrim) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
 	case ggui.PointerDown:
 		if s.p.nonmodal {
+			if s.p.keepFocus && s.p.anchorRect.Contains(ev.Pos) {
+				// Nonmodal popups that keep focus in their anchor (such as a
+				// combobox under its input field) let presses inside the anchor
+				// reach interactive controls (caret, Clear, chip Remove, chevron
+				// toggle) without dismissing or swallowing them.
+				return false
+			}
 			s.p.SetOpen(false)
 			return s.p.anchorRect.Contains(ev.Pos)
 		}

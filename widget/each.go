@@ -699,7 +699,7 @@ func (f *EachWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if f.virtual() {
 		f.paintLead(dst, r)
 	}
-	f.placeKey(r)
+	f.placeKey(dst, r)
 	pinned, pinIndex, pinRect := f.pinned(r)
 	list := func(dst *ggui.Canvas) {
 		defer func() {

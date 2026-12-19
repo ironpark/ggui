@@ -299,3 +299,70 @@ func TestComboboxSelectionAndEscape(t *testing.T) {
 		t.Fatal("disabled trigger remains interactive")
 	}
 }
+
+func TestComboboxAndChipsAnchorButtonsWorkWhilePopupOpen(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Combobox Clear and chevron while popup is open", func(t *testing.T) {
+		value := ggui.State("Banana")
+		changes := 0
+		c := ui.Combobox(value).Options([]string{"Apple", "Banana", "Cherry"}).
+			Name("Fruit").ClearButton(true).OnChange(func(string) { changes++ })
+		p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(c)), ggui.Sz(320, 260))
+		defer p.Close()
+
+		p.Tap("Fruit")
+		if !c.Popup().IsOpen() {
+			t.Fatal("combobox popup did not open")
+		}
+		// Clicking Clear inside the composite anchor must not be swallowed by the scrim.
+		p.Tap("Clear")
+		if got := reactive.Peek(value); got != "" || changes != 1 {
+			t.Fatalf("Clear while open left value=%q changes=%d, want \"\" and 1", got, changes)
+		}
+		// Clicking the chevron while open toggles the popup closed.
+		p.Tap("Show options")
+		if c.Popup().IsOpen() {
+			t.Fatal("chevron while open did not close combobox popup")
+		}
+	})
+
+	t.Run("ComboboxMultiple chip Remove while popup is open", func(t *testing.T) {
+		values := ggui.State([]string{"Apple", "Banana"})
+		changes := 0
+		c := ui.ComboboxMultiple(values).Options([]string{"Apple", "Banana", "Cherry"}).
+			Name("Fruits").OnChange(func([]string) { changes++ })
+		p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(c)), ggui.Sz(360, 260))
+		defer p.Close()
+
+		field, ok := p.Find("Fruits")
+		if !ok {
+			t.Fatal("combobox-multiple field not found")
+		}
+		// Click the input region at the trailing edge of the chips field.
+		p.Click(ggui.Pt(field.Rect.Origin.X+field.Rect.Size.W-8, field.Rect.Center().Y))
+		if !c.Popup().IsOpen() {
+			t.Fatal("combobox-multiple popup did not open")
+		}
+		p.Tap("Remove Apple")
+		got := reactive.Peek(values)
+		if len(got) != 1 || got[0] != "Banana" || changes != 1 {
+			t.Fatalf("Remove Apple while open left values=%v changes=%d, want [Banana] and 1", got, changes)
+		}
+	})
+
+	t.Run("Popover toggle trigger still closes without reopening", func(t *testing.T) {
+		pop := ui.Popover("Details", widget.Text("Body"))
+		p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Column(pop)), ggui.Sz(300, 220))
+		defer p.Close()
+
+		p.Tap("Details")
+		if !pop.Popup().IsOpen() {
+			t.Fatal("popover did not open")
+		}
+		p.Tap("Details")
+		if pop.Popup().IsOpen() {
+			t.Fatal("clicking Popover trigger while open reopened it")
+		}
+	})
+}

@@ -1042,7 +1042,6 @@ func TestDragDropStatefulHomun(t *testing.T) {
 	homun.Check(t, dragDropStatefulProperty,
 		homun.WithPropID("widget_dragdrop_stateful"),
 		homun.WithChecks(80),
-		homun.WithSwarm(),
 		homun.WithCoverageGuided(),
 		homun.WithWorkers(1),
 	)
@@ -1728,9 +1727,7 @@ func makeVirtualStickyProperty(strict bool) func(*homun.T) {
 			// Fixed-extent and Transition+StickyHeaders run under Probe.Strict().
 			// EstimatedExtent learns unmeasured row heights during Layout, which
 			// makes Probe.Strict's second Layout pass on the same Estimate differ
-			// when new rows enter view (covered in TestVirtualEstimatedStatefulHomun
-			// along with ScrollToKey, whose widget/scroll_controller.go:placeKey
-			// calls jumpTo mid-Paint).
+			// when new rows enter view (covered in TestVirtualEstimatedStatefulHomun).
 			mode = vsMode(t.Draw("mode", gen.OneOf(int(vsModeStickyFixed), int(vsModeStickyTransition))))
 			t.CoverOneOf("vs_strict_mode", 15, int(mode), int(vsModeStickyFixed), int(vsModeStickyTransition))
 		} else {
@@ -1759,7 +1756,7 @@ func makeVirtualStickyProperty(strict bool) func(*homun.T) {
 			NewSUT:         func() *vsSUT { return newVSSUT(cfg, initial) },
 			CloseSUT:       (*vsSUT).close,
 			NewModel:       func() vsModel { return vsModel{items: slices.Clone(initial)} },
-			Actions:        vsActions(!strict),
+			Actions:        vsActions(true),
 			CheckInvariant: checkVSInvariant,
 			AfterStep: func(t *homun.T, _ *vsSUT, m vsModel) {
 				t.Sometimes("vs_jump", m.hitJump)
@@ -1768,9 +1765,7 @@ func makeVirtualStickyProperty(strict bool) func(*homun.T) {
 				t.Sometimes("vs_delete_header", m.hitDeleteHeader)
 				t.Sometimes("vs_clear_empty", m.hitClearEmpty)
 				t.Sometimes("vs_sticky_pin", m.hitStickyPin)
-				if !strict {
-					t.Sometimes("vs_scroll_to_key", m.hitScrollToKey)
-				}
+				t.Sometimes("vs_scroll_to_key", m.hitScrollToKey)
 			},
 		}
 		stateful.Property(stCfg)(t)

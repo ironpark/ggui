@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/xutil"
 )
@@ -44,16 +45,18 @@ func (p *scrollPhysics) reapply(s *ScrollWidget) {
 // BindOffset still reports and sets the offset; the controller adds the
 // animation and the lookup by key.
 type ScrollController struct {
-	scroll  *ScrollWidget
-	pending *scrollRequest
-	key     any
-	keyed   bool // key is waiting for a list to place it
-	animate bool // whether the key's scroll is animated
-	tries   int  // convergence attempts taken so far for key
+	scroll   *ScrollWidget
+	pending  *scrollRequest
+	key      any
+	keyed    bool   // key is waiting for a list to place it
+	animate  bool   // whether the key's scroll is animated
+	tries    int    // convergence attempts taken so far for key
+	placeSeq uint64 // invalidated on any new request or cancellation
 }
 
 func (c *ScrollController) clearKey() {
 	c.keyed, c.key, c.tries = false, nil, 0
+	c.placeSeq++
 }
 
 type scrollRequest struct {
@@ -117,6 +120,7 @@ func (c *ScrollController) ScrollBy(d float64) {
 // list has not built yet is found too. k must have the list's key type.
 func (c *ScrollController) ScrollToKey(k any) {
 	c.key, c.keyed, c.animate, c.tries = k, true, true, 0
+	c.placeSeq++
 	c.pending = nil
 	// The frame the list places the key in changes nothing but the
 	// window, which it starts moving.
@@ -153,8 +157,8 @@ const maxKeyScrollTries = 8
 // whether the waiting key is one of its rows, where that row starts in
 // window coordinates along the axis, and whether that position is final
 // rather than computed from unmeasured estimates.
-func (s *ScrollWidget) placeKey(match func(k any) (at float64, exact bool, ok bool)) {
-	if !s.keyPending() {
+func (s *ScrollWidget) placeKey(dst *ggui.Canvas, match func(k any) (at float64, exact bool, ok bool)) {
+	if (dst != nil && !dst.TakesInput()) || !s.keyPending() {
 		return
 	}
 	c := s.phys.ctrl
@@ -169,34 +173,49 @@ func (s *ScrollWidget) placeKey(match func(k any) (at float64, exact bool, ok bo
 	if s.laidOut {
 		target = xutil.Clamp(target, 0, s.maxOffset())
 	}
+	var animate, more bool
 	if exact {
 		first := c.tries == 0
+		animate = first && c.animate
 		c.clearKey()
-		if first {
-			s.animateTo(target, c.animate)
-		} else if target != s.position() {
-			s.jumpTo(target)
+		if !first && target == s.position() {
+			return
 		}
-		return
-	}
-	if s.phys.animating && !s.phys.stepping {
-		return
-	}
-	c.tries++
-	if c.tries >= maxKeyScrollTries {
-		c.clearKey()
-		s.jumpTo(target)
-		return
-	}
-	if c.tries == 1 {
-		s.animateTo(target, c.animate)
 	} else {
-		s.jumpTo(target)
+		if s.phys.animating && !s.phys.stepping {
+			return
+		}
+		c.tries++
+		if c.tries >= maxKeyScrollTries {
+			c.clearKey()
+		} else {
+			animate = c.tries == 1 && c.animate
+			more = true
+		}
 	}
-	s.contain(s.phys.painted, func() {
-		s.relayout()
-		reactive.RequestLayout()
-	})
+	startedAt := ggui.FrameTime()
+	seq := c.placeSeq
+	apply := func() {
+		cur := c.scroll
+		if cur == nil || c.placeSeq != seq {
+			return
+		}
+		cur.animateToAt(target, animate, startedAt)
+		if more {
+			cur.contain(cur.phys.painted, func() {
+				cur.relayout()
+				reactive.RequestLayout()
+			})
+		}
+	}
+	// Defer the offset mutation past the current paint pass so the scrollbar
+	// painted later in this frame and Probe.Strict reference passes see a
+	// consistent offset, while standalone paints without a host still apply.
+	if host, ok := ggui.LookupHost(); ok {
+		host.Post(apply)
+		return
+	}
+	apply()
 }
 
 // keyPending reports whether a ScrollToKey on s waits for a list to place

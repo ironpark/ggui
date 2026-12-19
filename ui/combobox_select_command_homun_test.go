@@ -477,15 +477,6 @@ func comboboxActions() []stateful.ActionSpec[*cbxSUT, cbxModel] {
 
 		stateful.NoArgRule("TapClear", 6,
 			func(s *cbxSUT) bool {
-				// Out-of-scope widget/popup.go:639 swallows clicks inside a nonmodal
-				// popup's anchorRect, so close the popup before testing Clear.
-				if s.c.Popup().IsOpen() {
-					s.p.Type(ggui.Mods{}, ggui.KeyEscape)
-					s.p.Frame()
-				}
-				if s.c.Popup().IsOpen() {
-					return false
-				}
 				if _, ok := s.p.Find("Clear"); !ok {
 					return false
 				}
@@ -935,14 +926,8 @@ func chipsActions() []stateful.ActionSpec[*chipsSUT, chipsModel] {
 				after     []string
 			} {
 				vals := reactive.Peek(s.values)
-				// Out-of-scope widget/popup.go:639 swallows clicks inside a nonmodal
-				// popup's anchorRect, so close the popup before clicking the chip button.
-				if s.c.Popup().IsOpen() {
-					s.p.Type(ggui.Mods{}, ggui.KeyEscape)
-					s.p.Frame()
-				}
 				attempted := false
-				if !reactive.Peek(s.disabled) && !s.c.Popup().IsOpen() && len(vals) > 0 {
+				if !reactive.Peek(s.disabled) && len(vals) > 0 {
 					target := vals[idx%len(vals)]
 					if f, ok := s.p.Find("Remove " + target); ok && !f.Rect.Empty() {
 						s.p.Tap("Remove " + target)

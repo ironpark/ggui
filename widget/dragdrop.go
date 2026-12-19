@@ -435,7 +435,7 @@ func (l *ReorderableWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(f.empty, r)
 		return
 	}
-	f.placeKey(r) // a ScrollController's ScrollToKey reaches these rows too
+	f.placeKey(dst, r) // a ScrollController's ScrollToKey reaches these rows too
 	n := len(f.children)
 	now := ggui.FrameTime()
 	dur := l.env.Motion(reorderDuration)

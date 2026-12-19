@@ -1728,3 +1728,61 @@ func TestShiftWheelMovesARightToLeftScrollAsLeftToRight(t *testing.T) {
 		t.Fatalf("Shift and a notch down moved a right-to-left scroll to %v, want %v", x.Offset(), float64(ggui.WheelLine))
 	}
 }
+
+func TestScrollToKeyAndNonFiniteBindOffsetUnderStrict(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ScrollToKey and JumpToKey pass Probe.Strict", func(t *testing.T) {
+		items := make([]int, 100)
+		for i := range items {
+			items[i] = i * 5
+		}
+		var sc ScrollController
+		list := VirtualList(ggui.State(items), func(v int) int { return v }, func(ggui.Build, int, ggui.Source[int]) ggui.Widget {
+			return EmptyBox().Size(100, 20)
+		}).ItemExtent(20)
+		p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, Scroll(list).Controller(&sc)), ggui.Sz(120, 100))
+		defer p.Close()
+		p.Strict()
+		p.Frame()
+
+		sc.ScrollToKey(50) // index 10 -> offset 200
+		p.Frame()
+		p.Frame()
+		if sc.Offset() != 200 {
+			t.Fatalf("ScrollToKey(50) reached %v, want 200", sc.Offset())
+		}
+
+		sc.JumpToKey(99 * 5)
+		p.Frame()
+		p.Frame()
+		if sc.Offset() != sc.MaxOffset() {
+			t.Fatalf("JumpToKey(last) reached %v, want %v", sc.Offset(), sc.MaxOffset())
+		}
+	})
+
+	t.Run("BindOffset handles negative and non-finite inputs cleanly", func(t *testing.T) {
+		off := ggui.State(-50.0)
+		s := Scroll(EmptyBox().Size(100, 500)).BindOffset(off)
+		p := ggui.NewProbe(s, ggui.Sz(100, 100))
+		defer p.Close()
+		p.Strict()
+		p.Frame()
+		if s.laidAt < 0 || math.IsNaN(s.laidAt) || math.IsInf(s.laidAt, 0) {
+			t.Fatalf("laidAt = %v after negative initial BindOffset", s.laidAt)
+		}
+		if got := p.Read(off); got != 0 {
+			t.Fatalf("BindOffset = %v after negative clamp, want 0", got)
+		}
+		for _, v := range []float64{math.Inf(1), math.Inf(-1), math.NaN()} {
+			p.Set(off, v)
+			p.Frame()
+			if got := s.position(); math.IsNaN(got) || math.IsInf(got, 0) || got < 0 || got > s.maxOffset() {
+				t.Fatalf("position(%v) = %v, out of [0, %v]", v, got, s.maxOffset())
+			}
+			if math.IsNaN(s.laidAt) || math.IsInf(s.laidAt, 0) || s.laidAt < 0 {
+				t.Fatalf("laidAt(%v) = %v, want finite non-negative", v, s.laidAt)
+			}
+		}
+	})
+}

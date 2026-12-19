@@ -293,7 +293,13 @@ func (s *ScrollWidget) rawPosition() float64 {
 
 func (s *ScrollWidget) position() float64 {
 	v := s.rawPosition()
-	if math.IsNaN(v) {
+	if math.IsNaN(v) || math.IsInf(v, -1) {
+		return 0
+	}
+	if math.IsInf(v, 1) {
+		if s.laidOut {
+			return s.maxOffset()
+		}
 		return 0
 	}
 	return v
@@ -432,7 +438,7 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	if s.follow && !s.laidOut {
 		s.decideAtPaint = true
 	}
-	s.laidAt = s.position()
+	s.laidAt = max(s.position(), 0)
 	vp := ScrollViewport{Offset: s.laidAt, Extent: s.extent(c.Max()), Horizontal: s.horizontal}
 	env = within.With(viewportKey, vp).With(scrollPortKey, s).
 		With(xutil.Pick(s.horizontal, viewportXKey, viewportYKey), vp).With(xutil.Pick(s.horizontal, scrollPortXKey, scrollPortYKey), s)
@@ -1061,6 +1067,12 @@ func (s *ScrollWidget) snapTarget() (float64, bool) {
 // animateTo moves the window to v, eased over the scroll animation unless
 // animate is false or motion is reduced.
 func (s *ScrollWidget) animateTo(v float64, animate bool) {
+	s.animateToAt(v, animate, ggui.FrameTime())
+}
+
+// animateToAt is animateTo anchored at startedAt, used when a deferred
+// ScrollToKey starts an animation from the frame that placed its target.
+func (s *ScrollWidget) animateToAt(v float64, animate bool, startedAt time.Time) {
 	if math.IsNaN(v) {
 		v = 0
 	}
@@ -1074,10 +1086,9 @@ func (s *ScrollWidget) animateTo(v float64, animate bool) {
 		s.jumpTo(v)
 		return
 	}
-	now := ggui.FrameTime()
 	p.anim = ggui.Motion{}
-	p.anim.MoveTo(s.position(), now, 0)
-	p.anim.MoveTo(v, now, d)
+	p.anim.MoveTo(s.position(), startedAt, 0)
+	p.anim.MoveTo(v, startedAt, d)
 	p.animating, p.stepping = true, false
 	s.contain(true, s.relayout)
 }
