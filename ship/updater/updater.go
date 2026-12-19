@@ -535,6 +535,9 @@ func (u *Updater) LastCheckTime() time.Time {
 }
 
 // ShouldAutoCheck reports whether an automatic check is currently due.
+// If the system wall clock jumps backward behind LastCheckTime, it returns
+// true so automatic checks self-heal instead of stalling until the wall clock
+// catches up.
 func (u *Updater) ShouldAutoCheck() bool {
 	if !u.AutoCheckEnabled() {
 		return false
@@ -543,7 +546,8 @@ func (u *Updater) ShouldAutoCheck() bool {
 	if last.IsZero() {
 		return true
 	}
-	return u.now().Sub(last) >= u.cfg.CheckInterval
+	elapsed := u.now().Sub(last)
+	return elapsed < 0 || elapsed >= u.cfg.CheckInterval
 }
 
 // StartBackground launches a background goroutine that periodically runs
@@ -614,7 +618,11 @@ func (u *Updater) initialBackgroundDelay() time.Duration {
 	if last.IsZero() {
 		return 0
 	}
-	rem := u.cfg.CheckInterval - u.now().Sub(last)
+	now := u.now()
+	if now.Before(last) {
+		return u.cfg.CheckInterval
+	}
+	rem := u.cfg.CheckInterval - now.Sub(last)
 	if rem <= 0 {
 		return 0
 	}

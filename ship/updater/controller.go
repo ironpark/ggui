@@ -303,8 +303,9 @@ func (c *Controller) SetChannel(channel string) {
 	case PhaseChecking:
 		c.cancelActiveOp()
 		reactive.Set(c.Phase, PhaseIdle)
-	case PhaseAvailable:
+	case PhaseAvailable, PhaseError:
 		if rel := reactive.Peek(c.Release); rel != nil && !channelMatches(rel.Item.Channel, next) {
+			c.setFailedOp(failedNone, false)
 			reactive.Set(c.Release, nil)
 			reactive.Set(c.Downloaded, nil)
 			reactive.Set(c.ErrText, "")
