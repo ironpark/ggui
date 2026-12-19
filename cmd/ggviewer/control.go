@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"sync"
 
@@ -127,7 +128,7 @@ func (c command) checkWindowAction() error {
 	if !known {
 		return fmt.Errorf("debug-window: an action of %q, not one of %s", c.Action, strings.Join(windowActions, ", "))
 	}
-	if c.Action == "resize" && (c.Width < 1 || c.Height < 1) {
+	if c.Action == "resize" && (!(c.Width >= 1 && c.Height >= 1) || math.IsInf(c.Width, 0) || math.IsInf(c.Height, 0)) {
 		return errors.New("debug-window: resize to no size")
 	}
 	return nil

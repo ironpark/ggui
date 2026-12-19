@@ -95,6 +95,13 @@ func (v *session) handshake(c *net.UnixConn) (*app, error) {
 // windows or open fresh, and a fallback reaper timer is armed.
 func (v *session) attach(a *app, queueOpen bool) {
 	v.mu.Lock()
+	select {
+	case <-v.quitting:
+		v.mu.Unlock()
+		_ = a.conn.Close()
+		return
+	default:
+	}
 	v.nextID++
 	a.id = v.nextID
 	old := v.cur

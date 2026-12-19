@@ -891,6 +891,77 @@ func (v *session) pumpResetProcess(cur *app, r requests) {
 	}
 }
 
+// elideWinOps identifies transient OpenWindow..CloseWindow pairs for windows
+// that were not already open before pumpWinOps ran, avoiding OS window flicker
+// without eliding a surviving final OpenWindow.
+func elideWinOps(wins map[uint32]*viewerWindow, cur *app, ops []winReq) ([]bool, []uint32) {
+	skip := make([]bool, len(ops))
+	firstOpen := map[uint32]int{}
+	lastOpen := map[uint32]int{}
+	lastClose := map[uint32]int{}
+	opIDs := make([]uint32, len(ops))
+	for i, op := range ops {
+		if op.app != cur {
+			continue
+		}
+		switch m := op.msg.(type) {
+		case *remote.OpenWindow:
+			id := m.WindowID
+			if id == 0 {
+				id = 1
+			}
+			opIDs[i] = id
+			if wins[id] == nil {
+				if _, ok := firstOpen[id]; !ok {
+					firstOpen[id] = i
+				}
+				lastOpen[id] = i
+			}
+		case *remote.CloseWindow:
+			opIDs[i] = m.WindowID
+			if _, ok := firstOpen[m.WindowID]; ok {
+				lastClose[m.WindowID] = i
+			}
+		case *remote.UpdateWindow:
+			opIDs[i] = m.WindowID
+		case *remote.SetTitle:
+			opIDs[i] = m.WindowID
+		case *remote.SetSize:
+			opIDs[i] = m.WindowID
+		case *remote.SetPosition:
+			opIDs[i] = m.WindowID
+		case *remote.SetIcon:
+			opIDs[i] = m.WindowID
+		case *remote.SetCursor:
+			opIDs[i] = m.WindowID
+		case *remote.TextInput:
+			opIDs[i] = m.WindowID
+		case *remote.WindowRequest:
+			opIDs[i] = m.WindowID
+		}
+	}
+	var elidedClosed []uint32
+	for id, closeIdx := range lastClose {
+		openIdx := lastOpen[id]
+		if closeIdx > openIdx {
+			elidedClosed = append(elidedClosed, id)
+			for i, op := range ops {
+				if op.app == cur && opIDs[i] == id {
+					skip[i] = true
+				}
+			}
+		} else {
+			// Window is reopened later in this batch: elide only up to closeIdx.
+			for i := 0; i <= closeIdx; i++ {
+				if ops[i].app == cur && opIDs[i] == id {
+					skip[i] = true
+				}
+			}
+		}
+	}
+	return skip, elidedClosed
+}
+
 func (v *session) pumpWinOps(cur *app, ops []winReq) {
 	if cur == nil || len(ops) == 0 {
 		return
@@ -900,43 +971,21 @@ func (v *session) pumpWinOps(cur *app, ops []winReq) {
 		clear(v.disposedSurfaces)
 		v.closedApp = cur
 	}
-	// Pre-scan for windows both opened and closed before pump ran so we avoid
-	// flashing a transient OS window.
-	opened := map[uint32]bool{}
-	elided := map[uint32]bool{}
-	for _, op := range ops {
-		if op.app != cur {
-			continue
-		}
-		switch m := op.msg.(type) {
-		case *remote.OpenWindow:
-			if v.wins[m.WindowID] == nil {
-				opened[m.WindowID] = true
-			}
-		case *remote.CloseWindow:
-			if opened[m.WindowID] {
-				elided[m.WindowID] = true
-			}
-		}
+	skip, elidedClosed := elideWinOps(v.wins, cur, ops)
+	for _, id := range elidedClosed {
+		v.closedIDs[id] = struct{}{}
 	}
-	for _, op := range ops {
-		if op.app != cur {
+	for i, op := range ops {
+		if op.app != cur || skip[i] {
 			continue
 		}
 		switch m := op.msg.(type) {
 		case *remote.OpenWindow:
-			if elided[m.WindowID] {
-				v.closedIDs[m.WindowID] = struct{}{}
-				continue
-			}
 			v.applyOpenWindow(cur, m)
 		case *remote.UpdateWindow:
 			v.applyUpdateWindow(m)
 		case *remote.CloseWindow:
 			v.closedIDs[m.WindowID] = struct{}{}
-			if elided[m.WindowID] {
-				continue
-			}
 			v.applyCloseWindow(m.WindowID)
 		case *remote.SetTitle:
 			if vw := v.wins[m.WindowID]; vw != nil && m.Title != vw.title {
@@ -1017,6 +1066,7 @@ func (v *session) applyOpenWindow(cur *app, o *remote.OpenWindow) {
 	if o.WindowID == 0 {
 		o.WindowID = 1
 	}
+	delete(v.closedIDs, o.WindowID)
 	if existing := v.wins[o.WindowID]; existing != nil {
 		v.applyUpdateWindow(&remote.UpdateWindow{WindowID: o.WindowID, Options: *o})
 		return

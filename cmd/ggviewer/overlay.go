@@ -76,8 +76,10 @@ func (o *overlay) render(w, h int, scale float64) (*image.RGBA, overlayLayout) {
 	if o.kind == overlayNone || w <= 0 || h <= 0 {
 		return nil, overlayLayout{}
 	}
-	if scale <= 0 {
+	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale <= 0 {
 		scale = 1
+	} else if scale > 16 {
+		scale = 16
 	}
 	px := func(v float64) int { return int(math.Round(v * scale)) }
 	if o.kind == overlayBuilding {
@@ -87,7 +89,7 @@ func (o *overlay) render(w, h int, scale float64) (*image.RGBA, overlayLayout) {
 	title := faceOf(fontRegular, 13*scale)
 	mono := faceOf(fontMono, 12*scale)
 	margin, pad := px(12), px(12)
-	lineHeight := int(math.Ceil(12 * scale * 1.4))
+	lineHeight := max(int(math.Ceil(12*scale*1.4)), 1)
 	titleHeight := int(math.Ceil(13 * scale * 1.5))
 
 	pw := max(w-2*margin, px(120))

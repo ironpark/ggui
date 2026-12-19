@@ -97,7 +97,7 @@ func (v *session) replay(a *app, r *ggfxremote.Replayer, shm []byte, b *remote.B
 		_ = a.conn.Close()
 		return false
 	}
-	if b.Offset < 0 || b.Length < 0 || b.Offset+b.Length > int64(len(shm)) {
+	if b.Offset < 0 || b.Length < 0 || b.Offset > int64(len(shm)) || b.Length > int64(len(shm))-b.Offset {
 		return drop(errors.New("outside its shared memory"))
 	}
 	batch := shm[b.Offset : b.Offset+b.Length]
@@ -170,11 +170,49 @@ func (v *session) targetFor(a *app, surfaceID uint32, w, h int) *ggfx.Image {
 	return img
 }
 
+// allocReadBuffers allocates RGBA8 pixel buffers for regions while rejecting
+// integer overflow and aggregate payloads that exceed maxBytes.
+func allocReadBuffers(regions []image.Rectangle, maxBytes int64) ([][]byte, error) {
+	if maxBytes < 0 {
+		return nil, errors.New("pixel read exceeds frame limit")
+	}
+	var total int64
+	sizes := make([]int, len(regions))
+	for k, rect := range regions {
+		// Reserve 4 bytes per region for the remote.Pixels slice length prefix.
+		if 4 > maxBytes-total {
+			return nil, errors.New("pixel read exceeds frame limit")
+		}
+		total += 4
+		w := max(int64(rect.Max.X)-int64(rect.Min.X), 0)
+		h := max(int64(rect.Max.Y)-int64(rect.Min.Y), 0)
+		if w == 0 || h == 0 {
+			continue
+		}
+		rem := maxBytes - total
+		if h > (rem/4)/w {
+			return nil, fmt.Errorf("pixel read region %v exceeds frame limit", rect)
+		}
+		sz := 4 * w * h
+		total += sz
+		sizes[k] = int(sz)
+	}
+	dsts := make([][]byte, len(regions))
+	for k, sz := range sizes {
+		if sz > 0 {
+			dsts[k] = make([]byte, sz)
+		}
+	}
+	return dsts, nil
+}
+
 // replayRead answers a batch's read of an image's pixels.
 func (v *session) replayRead(a *app, r *ggfxremote.Replayer, batch []byte, targets map[uint32]*ggfx.Image, b *remote.Batch) bool {
-	dsts := make([][]byte, len(b.Read.Regions))
-	for k, rect := range b.Read.Regions {
-		dsts[k] = make([]byte, 4*max(rect.Dx(), 0)*max(rect.Dy(), 0))
+	dsts, err := allocReadBuffers(b.Read.Regions, remote.MaxFrameSize-64)
+	if err != nil {
+		log.Printf("app %d's batch %d: %v; dropping the app", a.pid, b.Seq, err)
+		_ = a.conn.Close()
+		return false
 	}
 	reply := &remote.Pixels{Seq: b.Seq, Pixels: dsts}
 	if err := r.ReadPixelsMulti(batch, targets, b.Read.Image, b.Read.Regions, dsts); err != nil {
