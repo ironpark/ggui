@@ -149,17 +149,18 @@ type wv2EnvEntry struct {
 	key       string // udfDir
 	ephemeral bool
 
-	mu         sync.Mutex
-	state      wv2EnvState
-	handle     wv2EnvHandle
-	err        error
-	waiters    []func(*wv2EnvEntry, error)
-	activeRefs int
-	draining   bool
-	cleanedUp  bool
-	exitTimer  *time.Timer
-	createOnce sync.Once
-	exitOnce   sync.Once
+	mu              sync.Mutex
+	state           wv2EnvState
+	handle          wv2EnvHandle
+	err             error
+	waiters         []func(*wv2EnvEntry, error)
+	activeRefs      int
+	draining        bool
+	cleanedUp       bool
+	nonExitReleased bool
+	exitTimer       *time.Timer
+	createOnce      sync.Once
+	exitOnce        sync.Once
 }
 
 func (e *wv2EnvEntry) addViewRef() {
@@ -175,7 +176,6 @@ func (e *wv2EnvEntry) releaseViewRef() {
 	if startDrain {
 		e.draining = true
 	}
-	handle := e.handle
 	e.mu.Unlock()
 	if !startDrain {
 		return
@@ -183,10 +183,19 @@ func (e *wv2EnvEntry) releaseViewRef() {
 	// Release env/env3/env10 so the WebView2 browser process can exit, while
 	// keeping env5 + BrowserProcessExited handler alive until the browser
 	// process actually exits (with a fallback timer so cleanup never hangs).
+	// Re-check cleanedUp/handle on the STA thread so a concurrent
+	// finishEphemeralCleanup() that won the PostMain race never triggers
+	// ReleaseNonExitRefs() after FinishCleanup().
 	e.mgr.backend.PostMain(func() {
-		if handle != nil {
-			handle.ReleaseNonExitRefs()
+		e.mu.Lock()
+		if e.cleanedUp || e.nonExitReleased || e.handle == nil {
+			e.mu.Unlock()
+			return
 		}
+		e.nonExitReleased = true
+		h := e.handle
+		e.mu.Unlock()
+		h.ReleaseNonExitRefs()
 	})
 	timeout := e.mgr.envExitTimeout
 	if timeout <= 0 {

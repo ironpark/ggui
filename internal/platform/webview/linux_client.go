@@ -244,6 +244,10 @@ func (c *linuxHelperClient) registerViewIfAbsent(viewID uint64, cfg Config, targ
 		state:  make(map[string]func(Callbacks, uint64)),
 	}
 	c.mu.Lock()
+	if c.dead.Load() {
+		c.mu.Unlock()
+		return nil, false
+	}
 	if _, exists := c.views[viewID]; exists {
 		c.mu.Unlock()
 		return nil, false
@@ -304,13 +308,14 @@ func (c *linuxHelperClient) onDisconnect(reason string) {
 	} else {
 		d.failures = 0
 	}
+	kill, conn := c.kill, c.conn
 	d.mu.Unlock()
 	close(c.done)
-	if c.kill != nil {
-		c.kill()
+	if kill != nil {
+		kill()
 	}
-	if c.conn != nil {
-		_ = c.conn.Close()
+	if conn != nil {
+		_ = conn.Close()
 	}
 	c.mu.Lock()
 	views := make([]*linuxView, 0, len(c.views))
@@ -324,8 +329,7 @@ func (c *linuxHelperClient) onDisconnect(reason string) {
 	}
 	c.mu.Unlock()
 	for _, v := range views {
-		cb, gen := v.callbacks()
-		if v.closeLocal() && cb.OnCrashed != nil {
+		if closed, cb, gen := v.closeLocalWithCallbacks(); closed && cb.OnCrashed != nil {
 			cb.OnCrashed(gen, true, reason)
 		}
 	}
@@ -501,9 +505,8 @@ func (c *linuxHelperClient) dispatchEvent(msg IPCMessage, fds []int) {
 		closeFDs(fds)
 		if p, err := decodeIPCParams[IPCViewID](msg); err == nil {
 			if v := c.getView(p.ViewID); v != nil {
-				cb, gen := v.callbacks()
 				c.unregisterView(p.ViewID)
-				if v.closeLocal() && cb.OnClosed != nil {
+				if closed, cb, gen := v.closeLocalWithCallbacks(); closed && cb.OnClosed != nil {
 					cb.OnClosed(gen)
 				}
 			}
@@ -599,6 +602,16 @@ func (c *linuxHelperClient) serveNavCheck(p IPCNavCheck) {
 	_ = c.send(MethodNavCheckResponse, IPCNavCheckResponse{ReqID: p.ReqID, Allow: allow})
 }
 
+func (c *linuxHelperClient) connSnapshot() linuxIPC {
+	if c.driver == nil {
+		return c.conn
+	}
+	c.driver.mu.Lock()
+	conn := c.conn
+	c.driver.mu.Unlock()
+	return conn
+}
+
 func (c *linuxHelperClient) respond(p IPCSchemeResponse) {
 	fds, err := encodeBody(&p.Body, &p.BodySize)
 	defer closeFDs(fds)
@@ -606,7 +619,11 @@ func (c *linuxHelperClient) respond(p IPCSchemeResponse) {
 		var msg IPCMessage
 		msg, err = makeIPCMessage(MethodSchemeResponse, 0, p)
 		if err == nil {
-			err = c.conn.Send(msg, fds)
+			if conn := c.connSnapshot(); conn == nil {
+				err = ErrUnavailable
+			} else {
+				err = conn.Send(msg, fds)
+			}
 		}
 	}
 	if err != nil {
@@ -926,13 +943,14 @@ func (d *linuxDriver) DrainOnPaint() {
 	}
 }
 
-func (v *linuxView) closeLocal() bool {
+func (v *linuxView) closeLocalWithCallbacks() (bool, Callbacks, uint64) {
 	v.mu.Lock()
 	if v.closed {
 		v.mu.Unlock()
-		return false
+		return false, Callbacks{}, 0
 	}
 	v.closed = true
+	cb, gen := v.cb, v.target.Generation
 	if v.frame == nil {
 		close(v.first)
 	}
@@ -946,7 +964,12 @@ func (v *linuxView) closeLocal() bool {
 	if fn != nil {
 		fn()
 	}
-	return true
+	return true, cb, gen
+}
+
+func (v *linuxView) closeLocal() bool {
+	closed, _, _ := v.closeLocalWithCallbacks()
+	return closed
 }
 
 func (v *linuxView) Close() {
