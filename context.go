@@ -410,14 +410,20 @@ func (u UI) Async[In, Out any](in In, work func(context.Context, In) (Out, error
 		return stop
 	}
 	go func() {
-		defer cancel()
+		submitted := false
+		defer func() {
+			cancel()
+			if !submitted {
+				unregister()
+			}
+		}()
 		out, err := work(ctx, in)
 		wasCancelled := cancelled.Load() || ctx.Err() != nil
 		cancel()
 		if wasCancelled || (owner != nil && owner.Disposed()) {
-			unregister()
 			return
 		}
+		submitted = true
 		if !post(func() {
 			unregister()
 			if cancelled.Load() || (owner != nil && owner.Disposed()) {

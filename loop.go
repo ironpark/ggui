@@ -249,6 +249,9 @@ func (l *frameLoop) closeAllowed() bool {
 		return false
 	}
 	for _, e := range l.closeRequests.snapshot() {
+		if l.closed {
+			return false
+		}
 		if e.removed.Load() {
 			continue
 		}
@@ -535,15 +538,32 @@ func (l *frameLoop) start() {
 		l.owner = reactive.CurrentOwner()
 		reactive.RootWith(l, "", func() {
 			for _, fn := range l.setup {
+				if l.closed {
+					return
+				}
 				fn()
+			}
+			if l.closed {
+				return
 			}
 			// Root setup runs once. Reactive blocks own subsequent updates.
 			l.root = remembering(l.build)
+			if l.closed {
+				l.root = nil
+				return
+			}
 			l.rootCache.valid = false
 			l.rootCache.dirty = true
 		})
 	})
 	l.setup = nil
+	if l.closed && l.dispose != nil {
+		dispose := l.dispose
+		l.dispose = nil
+		l.root = nil
+		l.rootCache = CachedWidget{}
+		dispose()
+	}
 }
 
 // close disposes the root owner, and with it every effect, memo and
@@ -558,10 +578,15 @@ func (l *frameLoop) close() {
 	l.closed = true
 	l.posted, l.notices = nil, nil
 	l.postMu.Unlock()
+	if p, ok := l.host.(*Probe); ok && p != nil {
+		releaseProbeAuth(p)
+	}
 	reactive.ClearRunningLoop(l)
 	l.overlays.close()
 	if l.dispose != nil {
-		l.dispose()
+		dispose := l.dispose
+		l.dispose = nil
+		dispose()
 	}
 	l.root = nil
 	l.rootCache = CachedWidget{}
@@ -578,6 +603,9 @@ func (l *frameLoop) post(fn func()) { l.tryPost(fn) }
 
 // tryPost queues fn like post and reports whether l was still open to accept it.
 func (l *frameLoop) tryPost(fn func()) bool {
+	if fn == nil {
+		return false
+	}
 	l.postMu.Lock()
 	queued := !l.closed
 	if queued {
