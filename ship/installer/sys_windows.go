@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -717,4 +718,25 @@ func (windowsBackend) CreateShortcut(lnkPath, targetPath, workDir, desc, iconPat
 		return fmt.Errorf("IPersistFile.Save(%q) failed: 0x%x", lnkPath, uint32(r))
 	}
 	return nil
+}
+
+// syncDir is a no-op on Windows, where directory metadata updates are
+// journaled by NTFS and opening a directory for fsync returns EINVAL.
+func syncDir(string) error { return nil }
+
+// renameAtomicReplace replaces dst with src using os.Rename (MoveFileExW),
+// retrying briefly if dst is transiently locked by an exiting process without
+// unlinking dst beforehand so an aborted replace never destroys the old file.
+func renameAtomicReplace(src, dst string) error {
+	var err error
+	for attempt := range 20 {
+		if err = os.Rename(src, dst); err == nil {
+			return nil
+		}
+		if attempt == 19 || errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return err
 }

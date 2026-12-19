@@ -1,7 +1,7 @@
 package installer
 
 import (
-	"path/filepath"
+	"path"
 	"strings"
 )
 
@@ -42,14 +42,44 @@ func modifyPathList(current, dir string, add bool) (string, bool) {
 
 func normalizePathEntry(p string) string {
 	p = strings.TrimSpace(p)
-	p = strings.Trim(p, `"`)
+	p = strings.TrimSpace(strings.Trim(p, `"`))
 	if p == "" {
 		return ""
 	}
-	p = filepath.Clean(strings.ReplaceAll(p, "/", `\`))
-	// Keep drive roots like C:\ intact while stripping trailing slashes on subdirs.
+	p = strings.ReplaceAll(p, `\`, "/")
+	// Handle Windows drive-letter paths (e.g. C:\, C:\Apps\..\Bin, C:foo)
+	// consistently across all host OSes.
+	if len(p) >= 2 && isASCIIAlpha(p[0]) && p[1] == ':' {
+		drive := p[:2]
+		rest := p[2:]
+		if rest == "" {
+			return drive
+		}
+		cleaned := path.Clean(rest)
+		if strings.HasPrefix(rest, "/") {
+			if cleaned == "/" {
+				return drive + `\`
+			}
+			return drive + strings.ReplaceAll(cleaned, "/", `\`)
+		}
+		if cleaned == "." {
+			return drive
+		}
+		return drive + strings.ReplaceAll(cleaned, "/", `\`)
+	}
+	// Preserve UNC prefix (\\server\share\...).
+	if strings.HasPrefix(p, "//") {
+		cleaned := path.Clean(p)
+		return `\` + strings.ReplaceAll(cleaned, "/", `\`)
+	}
+	p = path.Clean(p)
+	p = strings.ReplaceAll(p, "/", `\`)
 	if len(p) > 3 {
 		p = strings.TrimRight(p, `\/`)
 	}
 	return p
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }

@@ -86,10 +86,20 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 	if err != nil {
 		return fmt.Errorf("invalid install directory %q: %w", installDir, err)
 	}
-	if err := os.MkdirAll(absDir, 0o755); err != nil {
+	if err := mkdirAllSync(absDir, 0o755); err != nil {
 		return fmt.Errorf("creating install directory %s: %w", absDir, err)
 	}
 
+	const maxInMemoryBackupBytes = 32 << 20
+
+	type stagedFile struct {
+		tmpName string
+		dst     string
+		relPath string
+		existed bool
+		size    int64
+	}
+	var staged []stagedFile
 	var createdFiles []string
 	var createdShortcuts []string
 	var installedRel []string
@@ -105,7 +115,16 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 			_ = b.RemoveShortcut(s)
 		}
 		for i := len(createdFiles) - 1; i >= 0; i-- {
-			_ = os.Remove(createdFiles[i])
+			p := createdFiles[i]
+			_ = os.Remove(p)
+			_ = syncDir(filepath.Dir(p))
+		}
+		for i := len(staged) - 1; i >= 0; i-- {
+			if staged[i].tmpName != "" {
+				_ = os.Remove(staged[i].tmpName)
+				_ = syncDir(filepath.Dir(staged[i].tmpName))
+				staged[i].tmpName = ""
+			}
 		}
 	}
 
@@ -153,26 +172,31 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 	var writtenBytes int64
 	totalBytes := max(payload.TotalBytes, 1)
 
+	// Phase 1: stage all payload files and Uninstall.exe into synced temp files
+	// before modifying any existing file in installDir.
 	for _, f := range payload.Files {
 		if err := ctx.Err(); err != nil {
 			rollback()
 			return err
 		}
 		dst := filepath.Join(absDir, filepath.FromSlash(f.RelPath))
-		if !isSubpath(absDir, dst) {
+		if !validRelPath(f.RelPath) || !isSubpath(absDir, dst) {
 			rollback()
 			return fmt.Errorf("file %q escapes install directory", f.RelPath)
 		}
-		report(0.05+0.70*float64(writtenBytes)/float64(totalBytes), "Installing "+f.RelPath+"…")
-		existed := fileExists(dst)
-		if err := writeFileAtomic(dst, f.Data, 0o755); err != nil {
+		report(0.05+0.60*float64(writtenBytes)/float64(totalBytes), "Installing "+f.RelPath+"…")
+		tmpName, err := writeFileToTemp(dst, f.Data, 0o755)
+		if err != nil {
 			rollback()
 			return fmt.Errorf("writing %s: %w (close %s if it is currently running and try again)", f.RelPath, err, payload.Meta.Name)
 		}
-		if !existed {
-			createdFiles = append(createdFiles, dst)
-		}
-		installedRel = appendUnique(installedRel, f.RelPath)
+		staged = append(staged, stagedFile{
+			tmpName: tmpName,
+			dst:     dst,
+			relPath: f.RelPath,
+			existed: fileExists(dst),
+			size:    int64(len(f.Data)),
+		})
 		writtenBytes += int64(len(f.Data))
 		if err := previewPause(); err != nil {
 			rollback()
@@ -180,22 +204,64 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 		}
 	}
 
-	// Copy this installer binary as Uninstall.exe inside the install directory.
+	// Stage this installer binary as Uninstall.exe inside the install directory.
 	uninstallDst := filepath.Join(absDir, uninstallerExe)
 	var uninstallBytes int64
 	if selfExe, err := b.SelfExe(); err == nil && selfExe != "" && !samePath(selfExe, uninstallDst) {
-		report(0.80, "Writing uninstaller…")
-		existed := fileExists(uninstallDst)
-		n, err := copyFileAtomic(selfExe, uninstallDst, 0o755)
+		report(0.70, "Writing uninstaller…")
+		tmpName, n, err := copyFileToTemp(selfExe, uninstallDst, 0o755)
 		if err != nil {
 			rollback()
 			return fmt.Errorf("writing %s: %w", uninstallerExe, err)
 		}
-		if !existed {
-			createdFiles = append(createdFiles, uninstallDst)
-		}
+		staged = append(staged, stagedFile{
+			tmpName: tmpName,
+			dst:     uninstallDst,
+			relPath: uninstallerExe,
+			existed: fileExists(uninstallDst),
+			size:    n,
+		})
 		uninstallBytes = n
-		installedRel = appendUnique(installedRel, uninstallerExe)
+	}
+
+	// Phase 2: commit staged files into place, backing up overwritten files
+	// (up to maxInMemoryBackupBytes) so post-commit failures roll back atomically.
+	for i := range staged {
+		if err := ctx.Err(); err != nil {
+			rollback()
+			return err
+		}
+		sf := &staged[i]
+		var prevData []byte
+		var prevMode os.FileMode
+		hasBackup := false
+		if sf.existed {
+			if fi, statErr := os.Stat(sf.dst); statErr == nil && fi.Mode().IsRegular() && fi.Size() <= maxInMemoryBackupBytes {
+				if data, readErr := os.ReadFile(sf.dst); readErr == nil {
+					prevData = data
+					prevMode = fi.Mode().Perm()
+					hasBackup = true
+				}
+			}
+		}
+		if err := renameAtomicReplace(sf.tmpName, sf.dst); err != nil {
+			rollback()
+			return fmt.Errorf("writing %s: %w (close %s if it is currently running and try again)", sf.relPath, err, payload.Meta.Name)
+		}
+		sf.tmpName = ""
+		if !sf.existed {
+			createdFiles = append(createdFiles, sf.dst)
+		} else if hasBackup {
+			dstCopy := sf.dst
+			rollbackFns = append(rollbackFns, func() {
+				_ = writeFileAtomic(dstCopy, prevData, prevMode)
+			})
+		}
+		if err := syncDir(filepath.Dir(sf.dst)); err != nil {
+			rollback()
+			return fmt.Errorf("syncing %s: %w", sf.relPath, err)
+		}
+		installedRel = appendUnique(installedRel, sf.relPath)
 	}
 
 	exePath := filepath.Join(absDir, filepath.FromSlash(payload.Meta.Executable))
@@ -249,24 +315,33 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 	// Preserve tracked PATH, environment, and registry entries from an earlier
 	// manifest for this same application so silent upgrades keep clean uninstall
 	// tracking for options the user chose during initial setup.
+	// Preserve tracked files, shortcuts, PATH, environment, and registry entries
+	// from an earlier manifest for this same application so upgrades keep clean
+	// uninstall tracking for files and options chosen during initial setup.
 	mfPath := filepath.Join(absDir, manifestName)
-	if prevRaw, err := os.ReadFile(mfPath); err == nil {
+	prevMfRaw, prevMfErr := os.ReadFile(mfPath)
+	manifestShortcuts := slices.Clone(createdShortcuts)
+	if prevMfErr == nil {
 		var prev InstallManifest
-		if json.Unmarshal(prevRaw, &prev) == nil && prev.ID == payload.Meta.ID {
-			for _, pe := range prev.Path {
-				if !slices.Contains(pathEntries, pe) {
-					pathEntries = append(pathEntries, pe)
+		if json.Unmarshal(prevMfRaw, &prev) == nil && prev.ID == payload.Meta.ID {
+			for _, pf := range prev.Files {
+				if validRelPath(pf) {
+					installedRel = appendUnique(installedRel, pf)
 				}
+			}
+			for _, ps := range prev.Shortcuts {
+				if strings.TrimSpace(ps) != "" {
+					manifestShortcuts = appendUnique(manifestShortcuts, ps)
+				}
+			}
+			for _, pe := range prev.Path {
+				pathEntries = appendPathUnique(pathEntries, pe)
 			}
 			for _, ee := range prev.Env {
-				if !slices.Contains(envEntries, ee) {
-					envEntries = append(envEntries, ee)
-				}
+				envEntries = appendEnvUnique(envEntries, ee)
 			}
 			for _, re := range prev.Registry {
-				if !slices.Contains(regEntries, re) {
-					regEntries = append(regEntries, re)
-				}
+				regEntries = appendRegUnique(regEntries, re)
 			}
 		}
 	}
@@ -279,7 +354,7 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 		Name:      payload.Meta.Name,
 		Version:   payload.Meta.Version,
 		Files:     installedRel,
-		Shortcuts: createdShortcuts,
+		Shortcuts: manifestShortcuts,
 		Env:       envEntries,
 		Path:      pathEntries,
 		Registry:  regEntries,
@@ -293,7 +368,14 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 		rollback()
 		return fmt.Errorf("writing %s: %w", manifestName, err)
 	}
-	createdFiles = append(createdFiles, mfPath)
+	if prevMfErr == nil {
+		saved := prevMfRaw
+		rollbackFns = append(rollbackFns, func() {
+			_ = writeFileAtomic(mfPath, saved, 0o644)
+		})
+	} else if errors.Is(prevMfErr, os.ErrNotExist) {
+		createdFiles = append(createdFiles, mfPath)
+	}
 
 	report(0.95, "Registering application…")
 	if err := previewPause(); err != nil {
@@ -359,7 +441,13 @@ func uninstall(ctx context.Context, meta Metadata, installDir string, b Backend,
 	mfPath := filepath.Join(absDir, manifestName)
 	var mf InstallManifest
 	if data, err := os.ReadFile(mfPath); err == nil {
-		_ = json.Unmarshal(data, &mf)
+		if err := json.Unmarshal(data, &mf); err != nil {
+			// Discard any partially decoded manifest fields on corrupt JSON.
+			mf = InstallManifest{}
+		} else if mf.ID != "" && meta.ID != "" && mf.ID != meta.ID {
+			// Never act on a manifest belonging to a different application.
+			mf = InstallManifest{}
+		}
 	}
 	if len(mf.Files) == 0 {
 		mf.Files = []string{meta.Executable, uninstallerExe}
@@ -420,9 +508,15 @@ func uninstall(ctx context.Context, meta Metadata, installDir string, b Backend,
 	}
 	slices.SortFunc(dirList, func(a, b string) int { return len(b) - len(a) })
 	for _, d := range dirList {
-		_ = os.Remove(d)
+		if err := os.Remove(d); err != nil && !errors.Is(err, os.ErrNotExist) {
+			_ = syncDir(d)
+		}
 	}
-	_ = os.Remove(absDir)
+	if err := os.Remove(absDir); err == nil {
+		_ = syncDir(filepath.Dir(absDir))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		_ = syncDir(absDir)
+	}
 
 	report(0.86, "Removing environment and registry entries…")
 	for i := len(mf.Path) - 1; i >= 0; i-- {
@@ -515,13 +609,36 @@ func samePath(a, b string) bool {
 	return strings.EqualFold(aa, bb)
 }
 
-func writeFileAtomic(dst string, data []byte, mode os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+func mkdirAllSync(dir string, perm os.FileMode) error {
+	var missing []string
+	for cur := dir; !fileExists(cur); cur = filepath.Dir(cur) {
+		missing = append(missing, cur)
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+	}
+	if err := os.MkdirAll(dir, perm); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".ggui-install-*")
+	// Sync from the oldest existing parent down to the deepest created parent
+	// so newly created directory entries survive a power loss.
+	for i := len(missing) - 1; i >= 0; i-- {
+		if err := syncDir(filepath.Dir(missing[i])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeFileToTemp(dst string, data []byte, mode os.FileMode) (string, error) {
+	dir := filepath.Dir(dst)
+	if err := mkdirAllSync(dir, 0o755); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(dir, ".ggui-install-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	tmpName := tmp.Name()
 	ok := false
@@ -532,56 +649,48 @@ func writeFileAtomic(dst string, data []byte, mode os.FileMode) error {
 	}()
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return err
+		return "", err
 	}
 	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
-		return err
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return "", err
 	}
 	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := renameWithRetry(tmpName, dst); err != nil {
-		return err
+		return "", err
 	}
 	ok = true
-	return nil
+	return tmpName, nil
 }
 
-// renameWithRetry atomically replaces dst with src, retrying briefly if dst
-// is transiently locked on Windows (for example while an updated application
-// finishes exiting right before a silent upgrade).
-func renameWithRetry(src, dst string) error {
-	var err error
-	for attempt := range 20 {
-		if err = os.Rename(src, dst); err == nil {
-			return nil
-		}
-		if rmErr := os.Remove(dst); rmErr == nil {
-			if err = os.Rename(src, dst); err == nil {
-				return nil
-			}
-		}
-		if attempt == 19 {
-			return err
-		}
-		time.Sleep(150 * time.Millisecond)
+func writeFileAtomic(dst string, data []byte, mode os.FileMode) error {
+	tmpName, err := writeFileToTemp(dst, data, mode)
+	if err != nil {
+		return err
 	}
-	return err
+	if err := renameAtomicReplace(tmpName, dst); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return syncDir(filepath.Dir(dst))
 }
 
-func copyFileAtomic(src, dst string, mode os.FileMode) (int64, error) {
+func copyFileToTemp(src, dst string, mode os.FileMode) (string, int64, error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
 	defer in.Close()
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return 0, err
+	dir := filepath.Dir(dst)
+	if err := mkdirAllSync(dir, 0o755); err != nil {
+		return "", 0, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".ggui-copy-*")
+	tmp, err := os.CreateTemp(dir, ".ggui-copy-*")
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
 	tmpName := tmp.Name()
 	ok := false
@@ -593,26 +702,21 @@ func copyFileAtomic(src, dst string, mode os.FileMode) (int64, error) {
 	n, err := io.Copy(tmp, in)
 	if err != nil {
 		_ = tmp.Close()
-		return 0, err
+		return "", 0, err
 	}
 	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
-		return 0, err
+		return "", 0, err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return "", 0, err
 	}
 	if err := tmp.Close(); err != nil {
-		return 0, err
-	}
-	if err := os.Rename(tmpName, dst); err != nil {
-		if rmErr := os.Remove(dst); rmErr == nil {
-			if err2 := os.Rename(tmpName, dst); err2 == nil {
-				ok = true
-				return n, nil
-			}
-		}
-		return 0, err
+		return "", 0, err
 	}
 	ok = true
-	return n, nil
+	return tmpName, n, nil
 }
 
 // removeWithRetry retries os.Remove briefly to allow a parent Uninstall.exe

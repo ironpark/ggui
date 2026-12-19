@@ -508,6 +508,18 @@ func (c *Context) WriteFile(relPath string, data []byte, mode os.FileMode) error
 		return fmt.Errorf("installer: file %q escapes install directory", relPath)
 	}
 	existed := fileExists(dst)
+	var prevData []byte
+	var prevMode os.FileMode
+	hasBackup := false
+	if existed {
+		if fi, statErr := os.Stat(dst); statErr == nil && fi.Mode().IsRegular() && fi.Size() <= 32<<20 {
+			if old, readErr := os.ReadFile(dst); readErr == nil {
+				prevData = old
+				prevMode = fi.Mode().Perm()
+				hasBackup = true
+			}
+		}
+	}
 	if err := writeFileAtomic(dst, data, mode); err != nil {
 		return err
 	}
@@ -515,6 +527,10 @@ func (c *Context) WriteFile(relPath string, data []byte, mode os.FileMode) error
 	if c.activeTx != nil {
 		if !existed && c.activeTx.createdFiles != nil {
 			*c.activeTx.createdFiles = append(*c.activeTx.createdFiles, dst)
+		} else if hasBackup && c.activeTx.rollbackFns != nil {
+			*c.activeTx.rollbackFns = append(*c.activeTx.rollbackFns, func() {
+				_ = writeFileAtomic(dst, prevData, prevMode)
+			})
 		}
 		if c.activeTx.installedRel != nil {
 			*c.activeTx.installedRel = appendUnique(*c.activeTx.installedRel, clean)
@@ -830,8 +846,8 @@ func appendPathUnique(list []ManifestPathEntry, e ManifestPathEntry) []ManifestP
 func appendRegUnique(list []ManifestRegistryEntry, e ManifestRegistryEntry) []ManifestRegistryEntry {
 	for i, cur := range list {
 		if cur.Root == e.Root && strings.EqualFold(cur.Key, e.Key) && strings.EqualFold(cur.Name, e.Name) {
-			// Keep DeleteKey true if the key was newly created on the first write.
-			if cur.DeleteKey {
+			// Preserve DeleteKey if either the prior or new entry created the key.
+			if e.DeleteKey {
 				list[i].DeleteKey = true
 			}
 			return list

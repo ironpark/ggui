@@ -76,3 +76,24 @@ func (portableBackend) Launch(exePath string) error {
 func (portableBackend) SelfExe() (string, error)                        { return defaultSelfExe() }
 func (portableBackend) RelaunchForUninstall(string, bool) (bool, error) { return false, nil }
 func (portableBackend) ScheduleTempDelete(string)                       {}
+
+// syncDir flushes directory metadata (create, rename, remove entries) to
+// durable storage on POSIX filesystems.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
+}
+
+// renameAtomicReplace atomically replaces dst with src without unlinking dst
+// first, ensuring the previous dst survives if rename fails.
+func renameAtomicReplace(src, dst string) error {
+	return os.Rename(src, dst)
+}

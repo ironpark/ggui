@@ -93,6 +93,7 @@ func ParsePayload(zipBytes []byte) (*Payload, error) {
 	}
 	p := &Payload{}
 	var hasMeta bool
+	seen := make(map[string]struct{})
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -120,6 +121,10 @@ func ParsePayload(zipBytes []byte) (*Payload, error) {
 			if !validRelPath(rel) {
 				return nil, fmt.Errorf("installer: unsafe payload path %q", f.Name)
 			}
+			if _, dup := seen[rel]; dup {
+				return nil, fmt.Errorf("installer: duplicate payload path %q", rel)
+			}
+			seen[rel] = struct{}{}
 			p.Files = append(p.Files, PayloadFile{RelPath: rel, Data: data})
 			p.TotalBytes += int64(len(data))
 		}
@@ -136,6 +141,9 @@ func ParsePayload(zipBytes []byte) (*Payload, error) {
 	if strings.TrimSpace(p.Meta.Executable) == "" {
 		return nil, errors.New("installer: metadata missing executable name")
 	}
+	if !validExecutablePath(p.Meta.Executable) {
+		return nil, fmt.Errorf("installer: unsafe executable path %q", p.Meta.Executable)
+	}
 	if len(p.Files) == 0 {
 		return nil, errors.New("installer: payload contains no application files")
 	}
@@ -151,6 +159,9 @@ func ParsePayload(zipBytes []byte) (*Payload, error) {
 func PackPayload(meta Metadata, iconPNG []byte, files map[string][]byte) ([]byte, error) {
 	if strings.TrimSpace(meta.Name) == "" || strings.TrimSpace(meta.ID) == "" || strings.TrimSpace(meta.Executable) == "" {
 		return nil, errors.New("installer: meta.Name, meta.ID and meta.Executable are required")
+	}
+	if !validExecutablePath(meta.Executable) {
+		return nil, fmt.Errorf("installer: unsafe executable path %q", meta.Executable)
 	}
 	meta.Scope = meta.NormalizedScope()
 	metaBytes, err := json.MarshalIndent(meta, "", "  ")
@@ -180,11 +191,16 @@ func PackPayload(meta Metadata, iconPNG []byte, files map[string][]byte) ([]byte
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
+	seen := make(map[string]struct{}, len(keys))
 	for _, k := range keys {
 		clean := path.Clean(strings.ReplaceAll(k, "\\", "/"))
 		if !validRelPath(clean) {
 			return nil, fmt.Errorf("installer: invalid payload file path %q", k)
 		}
+		if _, dup := seen[clean]; dup {
+			return nil, fmt.Errorf("installer: duplicate payload file path %q (normalized %q)", k, clean)
+		}
+		seen[clean] = struct{}{}
 		if err := writeEntry(filesPrefix+clean, files[k]); err != nil {
 			return nil, err
 		}
@@ -204,11 +220,25 @@ func readZipFile(f *zip.File) ([]byte, error) {
 	return io.ReadAll(rc)
 }
 
-func validRelPath(rel string) bool {
-	if rel == "" || rel == "." || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") || rel == ".." {
+func validExecutablePath(exe string) bool {
+	if strings.ContainsRune(exe, 0) || strings.Contains(exe, `\`) {
 		return false
 	}
-	if strings.ContainsRune(rel, 0) {
+	return validRelPath(path.Clean(exe)) && validRelPath(exe)
+}
+
+func validRelPath(rel string) bool {
+	if rel == "" || rel == "." || rel == ".." {
+		return false
+	}
+	if strings.ContainsRune(rel, 0) || strings.Contains(rel, `\`) {
+		return false
+	}
+	if strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") || strings.HasSuffix(rel, "/..") {
+		return false
+	}
+	// Reject Windows drive-letter prefixes (e.g. C:/evil or C:evil) on all OSes.
+	if len(rel) >= 2 && isASCIIAlpha(rel[0]) && rel[1] == ':' {
 		return false
 	}
 	return filepath.IsLocal(filepath.FromSlash(rel))
