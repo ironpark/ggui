@@ -372,15 +372,44 @@ func (e *frameEncoder) spareIndex(rect, draw image.Rectangle) int {
 	return -1
 }
 
-// flush writes the frame encoded last.
+// flush writes the frame encoded last, splitting delays past GIF's 16-bit
+// centisecond limit across idempotent 1x1 continuation frames so the
+// total duration matches exactly.
 func (e *frameEncoder) flush() error {
 	p := e.pending
 	if p == nil {
 		return nil
 	}
 	e.pending = nil
+	lit := max(e.g.bits, 2)
+	rem := e.centis
+	chunk := min(rem, 0xffff)
 	e.written++
-	return e.g.frame(p.rect, max(e.g.bits, 2), p.data.Bytes(), e.centis, p.clear)
+	if err := e.g.frame(p.rect, lit, p.data.Bytes(), chunk, p.clear); err != nil {
+		return err
+	}
+	rem -= chunk
+	if rem <= 0 {
+		return nil
+	}
+	rect, data, clear := p.rect, p.data.Bytes(), p.clear
+	if len(e.screen) > 0 {
+		var buf bytes.Buffer
+		var chosen [1]byte
+		if err := e.lzw.encode(&buf, lit, frameCodes{want: e.screen[:1], clear: -1, chosen: chosen[:]}); err != nil {
+			return err
+		}
+		rect, data, clear = image.Rect(0, 0, 1, 1), buf.Bytes(), -1
+	}
+	for rem > 0 {
+		chunk = min(rem, 0xffff)
+		e.written++
+		if err := e.g.frame(rect, lit, data, chunk, clear); err != nil {
+			return err
+		}
+		rem -= chunk
+	}
+	return nil
 }
 
 func grow(b []byte, n int) []byte {
@@ -425,7 +454,7 @@ func newGIFWriter(w io.Writer, size image.Point, pal color.Palette, loop int) *g
 		b.Write([]byte{0x21, 0xff, 0x0b})
 		b.WriteString("NETSCAPE2.0")
 		b.Write([]byte{0x03, 0x01})
-		le16(b, max(loop-1, 0))
+		le16(b, min(max(loop-1, 0), 0xffff))
 		b.WriteByte(0)
 	}
 	return g
