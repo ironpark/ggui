@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"math"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -706,7 +707,11 @@ func (t *TableWidget[T, K]) move(i int, extend bool) {
 		reactive.Set(t.selected, k)
 	}
 	if t.scrolls() {
+		prev := reactive.Peek(t.offset)
 		revealRow(t.offset, i, t.rowH, t.bodyH)
+		if reactive.Peek(t.offset) != prev {
+			t.props.Changed()
+		}
 	}
 }
 
@@ -852,6 +857,20 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	apart := t.toolH + t.capH
 	c.MinH, c.MaxH = max(0, c.MinH-apart), max(0, c.MaxH-apart)
+	if t.scrolls() {
+		bodyMax := max(0, c.MaxH-t.headH-t.footH)
+		total := float64(len(t.uniqueRows(curRows))) * t.rowH
+		maxOff := total - bodyMax
+		if maxOff < 0.5 {
+			maxOff = 0
+		}
+		if off := reactive.Peek(t.offset); math.IsNaN(off) || off < 0 || off > maxOff {
+			if math.IsNaN(off) {
+				off = 0
+			}
+			reactive.Set(t.offset, clamp(off, 0, maxOff))
+		}
+	}
 	sz := t.column.Layout(c, env)
 	t.bodyH = sz.H - t.headH - t.footH
 	if t.toolBox != nil && t.toolSz.W != sz.W {
@@ -863,16 +882,24 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Paint implements Widget.
 func (t *TableWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	th := themeOrDefault(t.theme)
+	top := r.Origin.Y + t.toolH // where the column starts
+	colRect := ggui.Rct(ggui.Pt(r.Origin.X, top), ggui.Sz(r.Size.W, max(0, r.Size.H-t.toolH-t.capH)))
 	footer := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-t.capH-t.footH), ggui.Sz(r.Size.W, t.footH))
-	if t.footH > 0 {
+	showFoot := t.footH > 0 && (!t.scrolls() || colRect.Size.H >= t.headH+t.footH)
+	if showFoot {
 		dst.FillRect(footer, t.footBg)
 	}
-	top := r.Origin.Y + t.toolH // where the column starts
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleTable}, func(dst *ggui.Canvas) {
 		if t.toolBox != nil {
 			dst.Paint(t.toolBox, ggui.Rct(r.Origin, ggui.Sz(r.Size.W, t.toolH)))
 		}
-		dst.Paint(t.column, ggui.Rct(ggui.Pt(r.Origin.X, top), ggui.Sz(r.Size.W, r.Size.H-t.toolH-t.capH)))
+		if t.scrolls() {
+			if colRect.Size.H > 0 {
+				dst.Clip(colRect).Paint(t.column, colRect)
+			}
+		} else {
+			dst.Paint(t.column, colRect)
+		}
 		if t.caption != nil {
 			at := ggui.Pt(r.Origin.X+(r.Size.W-t.capSize.W)/2, r.Origin.Y+r.Size.H-t.capSize.H)
 			dst.Paint(t.caption, ggui.Rct(at, t.capSize))
@@ -882,8 +909,10 @@ func (t *TableWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if t.toolBox != nil {
 		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, top-th.BorderWidth), line), th.Border)
 	}
-	dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, top+t.headH-th.BorderWidth), line), th.Border)
-	if t.footH > 0 {
+	if !t.scrolls() || colRect.Size.H >= t.headH {
+		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, top+t.headH-th.BorderWidth), line), th.Border)
+	}
+	if showFoot {
 		dst.FillRect(ggui.Rct(footer.Origin, line), th.Border)
 	}
 }

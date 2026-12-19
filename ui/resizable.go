@@ -89,13 +89,20 @@ func (r *ResizableWidget) WithHandle() *ResizableWidget {
 // logical pixels between the panes.
 func (r *ResizableWidget) Hairline() *ResizableWidget { return r }
 
+func sanitizeMin(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0
+	}
+	return v
+}
+
 // MinSizes sets the minimum extent of each pane in logical pixels. If both
 // cannot fit, available space is distributed in proportion to these minima.
 func (r *ResizableWidget) MinSizes(first, second float64) *ResizableWidget {
 	defer property.Watch(&r.props, &r.minFirst)()
 	defer property.Watch(&r.props, &r.minSecond)()
-	r.minFirst = max(0, first)
-	r.minSecond = max(0, second)
+	r.minFirst = sanitizeMin(first)
+	r.minSecond = sanitizeMin(second)
 	return r
 }
 
@@ -116,12 +123,14 @@ func (r *ResizableWidget) Disabled(v bool) *ResizableWidget { r.inter.SetInert(v
 
 // OnChange reports the new fraction after a drag or keyboard resize.
 func (r *ResizableWidget) OnChange(fn func(float64)) *ResizableWidget { r.onChange = fn; return r }
-func (r *ResizableWidget) value() float64 {
-	v := reactive.Peek(r.fraction)
+func (r *ResizableWidget) clampValue(v float64) float64 {
 	if math.IsNaN(v) {
 		v = .5
 	}
 	return clamp(v, r.lo, r.hi)
+}
+func (r *ResizableWidget) value() float64 {
+	return r.clampValue(reactive.Peek(r.fraction))
 }
 func (r *ResizableWidget) set(v float64) {
 	setChanged(r.fraction, clamp(v, r.lo, r.hi), r.onChange)
@@ -158,7 +167,7 @@ func (r *ResizableWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			r.hi = 1 - r.minSecond/r.available
 		}
 	}
-	r.laidFraction = r.value()
+	r.laidFraction = r.clampValue(reactive.Get(r.fraction))
 	first := r.available * r.laidFraction
 	second := r.available - first
 	if vert {
