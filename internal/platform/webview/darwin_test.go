@@ -1664,14 +1664,19 @@ func TestDarwinWKWebExtensionCompatShimBackgroundScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Exercises APIs missing from stock WebKit (such as Proton Pass's
-	// browser.runtime.onUpdateAvailable.addListener and storage.session).
+	// browser.runtime.onUpdateAvailable.addListener and storage.session) AND
+	// verifies overwriting globalThis.browser in strict mode does not break
+	// WebKit's runtime.onMessage dispatch.
 	bgJS := `
-		browser.runtime.onUpdateAvailable.addListener(() => {});
+		'use strict';
+		const ext = globalThis.browser;
+		ext.runtime.onUpdateAvailable.addListener(() => {});
 		chrome.runtime.onUpdateAvailable.addListener(() => {});
-		browser.idle.onStateChanged.addListener(() => {});
-		browser.notifications.onClicked.addListener(() => {});
-		browser.storage.session.set({ ok: true }).then(() => {
-			browser.action.setBadgeText({ text: "OK" });
+		ext.idle.onStateChanged.addListener(() => {});
+		ext.notifications.onClicked.addListener(() => {});
+		globalThis.browser = new Proxy(ext, { get() { return undefined; } });
+		ext.storage.session.set({ ok: true }).then(() => {
+			ext.action.setBadgeText({ text: "OK" });
 		});
 	`
 	if err := os.WriteFile(filepath.Join(extDir, "background.js"), []byte(bgJS), 0o600); err != nil {

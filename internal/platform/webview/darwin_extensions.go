@@ -269,6 +269,26 @@ const webExtensionCompatShimScript = `(function() {
   }
   patchNamespace(globalThis.browser);
   patchNamespace(globalThis.chrome);
+
+  // WebKit's WKWebExtension C++ event dispatcher looks up globalThis.browser /
+  // globalThis.chrome when delivering runtime.onMessage / onConnect events.
+  // Some extensions (e.g. Proton Pass) overwrite globalThis.browser with a
+  // tamper-protection Proxy after caching a private reference, which silently
+  // breaks WebKit's event dispatch. Lock the global bindings with a no-op
+  // setter so strict-mode reassignments do not throw while WebKit keeps seeing
+  // its real namespace objects.
+  ['browser', 'chrome'].forEach(function(k) {
+    var val = globalThis[k];
+    if (!val) return;
+    try {
+      Object.defineProperty(globalThis, k, {
+        get: function() { return val; },
+        set: function() {},
+        enumerable: true,
+        configurable: false
+      });
+    } catch (e) {}
+  });
 })();`
 
 var (
