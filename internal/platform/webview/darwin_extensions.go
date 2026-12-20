@@ -29,6 +29,248 @@ const (
 	nsBackingStoreBuffered uint64 = 2
 )
 
+// webExtensionCompatShimScript fills in standard Chrome/Firefox WebExtension
+// APIs that WebKit's WKWebExtension leaves undefined (for example
+// runtime.onUpdateAvailable, idle, notifications, privacy, management, and
+// storage.session). It never overwrites any property WebKit already provides,
+// so real implementations always take precedence.
+const webExtensionCompatShimScript = `(function() {
+  'use strict';
+  function noopEvent() {
+    var listeners = new Set();
+    return {
+      addListener: function(fn) { if (typeof fn === 'function') listeners.add(fn); },
+      removeListener: function(fn) { listeners.delete(fn); },
+      hasListener: function(fn) { return listeners.has(fn); },
+      hasListeners: function() { return listeners.size > 0; }
+    };
+  }
+  function maybeCallback(cb, value) {
+    if (typeof cb === 'function') {
+      try { cb(value); } catch (e) {}
+      return undefined;
+    }
+    return Promise.resolve(value);
+  }
+  function settingStub(defaultValue) {
+    var val = defaultValue;
+    return {
+      get: function(details, cb) {
+        return maybeCallback(cb, { levelOfControl: 'controllable_by_this_extension', value: val });
+      },
+      set: function(details, cb) {
+        if (details && 'value' in details) val = details.value;
+        return maybeCallback(cb, undefined);
+      },
+      clear: function(details, cb) {
+        val = defaultValue;
+        return maybeCallback(cb, undefined);
+      },
+      onChange: noopEvent()
+    };
+  }
+  function memoryStorageArea() {
+    var store = Object.create(null);
+    return {
+      get: function(keys, cb) {
+        if (typeof keys === 'function') { cb = keys; keys = null; }
+        var out = {};
+        if (keys == null) {
+          Object.assign(out, store);
+        } else if (typeof keys === 'string') {
+          if (keys in store) out[keys] = store[keys];
+        } else if (Array.isArray(keys)) {
+          for (var i = 0; i < keys.length; i++) {
+            if (keys[i] in store) out[keys[i]] = store[keys[i]];
+          }
+        } else if (typeof keys === 'object') {
+          var ks = Object.keys(keys);
+          for (var j = 0; j < ks.length; j++) {
+            out[ks[j]] = (ks[j] in store) ? store[ks[j]] : keys[ks[j]];
+          }
+        }
+        return maybeCallback(cb, out);
+      },
+      set: function(items, cb) {
+        if (items && typeof items === 'object') Object.assign(store, items);
+        return maybeCallback(cb, undefined);
+      },
+      remove: function(keys, cb) {
+        var list = Array.isArray(keys) ? keys : [keys];
+        for (var i = 0; i < list.length; i++) delete store[list[i]];
+        return maybeCallback(cb, undefined);
+      },
+      clear: function(cb) {
+        store = Object.create(null);
+        return maybeCallback(cb, undefined);
+      },
+      setAccessLevel: function(opts, cb) { return maybeCallback(cb, undefined); },
+      onChanged: noopEvent()
+    };
+  }
+  function def(obj, key, value) {
+    if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return;
+    if (obj[key] !== undefined) return;
+    try {
+      Object.defineProperty(obj, key, { value: value, writable: true, configurable: true, enumerable: true });
+    } catch (e) {
+      try { obj[key] = value; } catch (e2) {}
+    }
+  }
+  var sharedSession = memoryStorageArea();
+  var sharedUpdateEvent = noopEvent();
+  var sharedRestartEvent = noopEvent();
+  var sharedBrowserUpdateEvent = noopEvent();
+  var sharedSuspendEvent = noopEvent();
+  var sharedSuspendCancelEvent = noopEvent();
+  var sharedNotifications = {
+    create: function(id, opts, cb) {
+      if (typeof id === 'object') { cb = opts; opts = id; id = 'mako-notif-' + Date.now(); }
+      return maybeCallback(cb, id || 'mako-notif');
+    },
+    clear: function(id, cb) { return maybeCallback(cb, true); },
+    update: function(id, opts, cb) { return maybeCallback(cb, true); },
+    getAll: function(cb) { return maybeCallback(cb, {}); },
+    getPermissionLevel: function(cb) { return maybeCallback(cb, 'granted'); },
+    onClicked: noopEvent(),
+    onClosed: noopEvent(),
+    onButtonClicked: noopEvent()
+  };
+  var sharedIdle = {
+    queryState: function(interval, cb) { return maybeCallback(cb, 'active'); },
+    setDetectionInterval: function() {},
+    getAutoLockDelay: function(cb) { return maybeCallback(cb, 0); },
+    onStateChanged: noopEvent()
+  };
+  var sharedPrivacy = {
+    network: {
+      networkPredictionEnabled: settingStub(true),
+      webRTCIPHandlingPolicy: settingStub('default'),
+      peerConnectionEnabled: settingStub(true)
+    },
+    services: {
+      autofillEnabled: settingStub(true),
+      autofillAddressEnabled: settingStub(true),
+      autofillCreditCardEnabled: settingStub(true),
+      passwordSavingEnabled: settingStub(true)
+    },
+    websites: {
+      hyperlinkAuditingEnabled: settingStub(true),
+      referrersEnabled: settingStub(true),
+      thirdPartyCookiesAllowed: settingStub(true)
+    }
+  };
+  var sharedWebRequest = {
+    onBeforeRequest: noopEvent(),
+    onBeforeSendHeaders: noopEvent(),
+    onSendHeaders: noopEvent(),
+    onHeadersReceived: noopEvent(),
+    onAuthRequired: noopEvent(),
+    onResponseStarted: noopEvent(),
+    onBeforeRedirect: noopEvent(),
+    onCompleted: noopEvent(),
+    onErrorOccurred: noopEvent(),
+    handlerBehaviorChanged: function(cb) { return maybeCallback(cb, undefined); }
+  };
+  var sharedProxy = {
+    settings: settingStub({ mode: 'system' }),
+    onProxyError: noopEvent(),
+    onRequest: noopEvent()
+  };
+  function patchNamespace(ns) {
+    if (!ns) return;
+    if (ns.runtime) {
+      def(ns.runtime, 'onUpdateAvailable', sharedUpdateEvent);
+      def(ns.runtime, 'onRestartRequired', sharedRestartEvent);
+      def(ns.runtime, 'onBrowserUpdateAvailable', sharedBrowserUpdateEvent);
+      def(ns.runtime, 'onSuspend', sharedSuspendEvent);
+      def(ns.runtime, 'onSuspendCanceled', sharedSuspendCancelEvent);
+      def(ns.runtime, 'reload', function() {});
+      def(ns.runtime, 'requestUpdateCheck', function(cb) {
+        if (typeof cb === 'function') { try { cb('no_update', {}); } catch (e) {} return; }
+        return Promise.resolve(['no_update', {}]);
+      });
+      def(ns.runtime, 'setUninstallURL', function(url, cb) { return maybeCallback(cb, undefined); });
+      def(ns.runtime, 'getPlatformInfo', function(cb) {
+        return maybeCallback(cb, { os: 'mac', arch: 'arm', nacl_arch: 'arm' });
+      });
+      def(ns.runtime, 'getBrowserInfo', function(cb) {
+        return maybeCallback(cb, { name: 'Mako', vendor: 'Mako', version: '1.0', buildID: '' });
+      });
+    }
+    if (ns.action) {
+      def(ns.action, 'getUserSettings', function(cb) {
+        return maybeCallback(cb, { isOnToolbar: true });
+      });
+    }
+    if (ns.storage) {
+      def(ns.storage, 'session', sharedSession);
+    }
+    if (ns.tabs) {
+      def(ns.tabs, 'onAttached', noopEvent());
+      def(ns.tabs, 'onDetached', noopEvent());
+      def(ns.tabs, 'onReplaced', noopEvent());
+      def(ns.tabs, 'onZoomChange', noopEvent());
+    }
+    if (ns.windows) {
+      def(ns.windows, 'WINDOW_ID_NONE', -1);
+      def(ns.windows, 'WINDOW_ID_CURRENT', -2);
+      def(ns.windows, 'onBoundsChanged', noopEvent());
+    }
+    if (ns.permissions) {
+      def(ns.permissions, 'onAdded', noopEvent());
+      def(ns.permissions, 'onRemoved', noopEvent());
+    }
+    if (ns.extension) {
+      def(ns.extension, 'isAllowedIncognitoAccess', function(cb) { return maybeCallback(cb, true); });
+      def(ns.extension, 'isAllowedFileSchemeAccess', function(cb) { return maybeCallback(cb, false); });
+    } else {
+      def(ns, 'extension', {
+        isAllowedIncognitoAccess: function(cb) { return maybeCallback(cb, true); },
+        isAllowedFileSchemeAccess: function(cb) { return maybeCallback(cb, false); }
+      });
+    }
+    if (ns.webRequest) {
+      def(ns.webRequest, 'onBeforeRequest', sharedWebRequest.onBeforeRequest);
+      def(ns.webRequest, 'onBeforeSendHeaders', sharedWebRequest.onBeforeSendHeaders);
+      def(ns.webRequest, 'onSendHeaders', sharedWebRequest.onSendHeaders);
+      def(ns.webRequest, 'onHeadersReceived', sharedWebRequest.onHeadersReceived);
+      def(ns.webRequest, 'onAuthRequired', sharedWebRequest.onAuthRequired);
+      def(ns.webRequest, 'onResponseStarted', sharedWebRequest.onResponseStarted);
+      def(ns.webRequest, 'onBeforeRedirect', sharedWebRequest.onBeforeRedirect);
+      def(ns.webRequest, 'onCompleted', sharedWebRequest.onCompleted);
+      def(ns.webRequest, 'onErrorOccurred', sharedWebRequest.onErrorOccurred);
+    } else {
+      def(ns, 'webRequest', sharedWebRequest);
+    }
+    if (ns.commands) {
+      def(ns.commands, 'onCommand', noopEvent());
+      def(ns.commands, 'getAll', function(cb) { return maybeCallback(cb, []); });
+    } else {
+      def(ns, 'commands', {
+        getAll: function(cb) { return maybeCallback(cb, []); },
+        onCommand: noopEvent()
+      });
+    }
+    def(ns, 'proxy', sharedProxy);
+    def(ns, 'notifications', sharedNotifications);
+    def(ns, 'idle', sharedIdle);
+    def(ns, 'privacy', sharedPrivacy);
+    def(ns, 'management', {
+      getSelf: function(cb) {
+        return maybeCallback(cb, { id: (ns.runtime && ns.runtime.id) || '', enabled: true, installType: 'normal' });
+      },
+      getAll: function(cb) { return maybeCallback(cb, []); },
+      onInstalled: noopEvent(),
+      onUninstalled: noopEvent(),
+      onEnabled: noopEvent(),
+      onDisabled: noopEvent()
+    });
+  }
+  patchNamespace(globalThis.browser);
+  patchNamespace(globalThis.chrome);
+})();`
+
 var (
 	darwinExtClassesOnce sync.Once
 	darwinExtClassesErr  error
@@ -342,6 +584,21 @@ func getOrCreateExtProfileOnMain(r *darwinRuntime, profileID string) (*darwinExt
 	cfg := r.clsWKWebExtensionCtrlCfg.Send(selExtCtrlCfgWithIdentifier, nsUUID)
 	if cfg == 0 {
 		return nil, errors.New("webview: failed to create WKWebExtensionControllerConfiguration")
+	}
+	// Inject the Chrome/Firefox compatibility shim at DocumentStart into all
+	// extension-owned WebViews (background scripts, popups, options pages).
+	if baseWVCfg := cfg.Send(selExtWebViewConfiguration); baseWVCfg != 0 {
+		if ucc := baseWVCfg.Send(selUserContentController); ucc != 0 {
+			script := r.clsWKUserScript.Send(cocoa.SelAlloc).Send(
+				selInitUserScript,
+				cocoa.String(webExtensionCompatShimScript),
+				wkUserScriptInjectionTimeAtDocumentStart,
+				false,
+			)
+			ucc.Send(selAddUserScript, script)
+			script.Send(cocoa.SelRelease)
+		}
+		cfg.Send(selExtSetWebViewConfiguration, baseWVCfg)
 	}
 	ctrl := r.clsWKWebExtensionCtrl.Send(cocoa.SelAlloc).Send(selExtCtrlInitWithCfg, cfg)
 	if ctrl == 0 {

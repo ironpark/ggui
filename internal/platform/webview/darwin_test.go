@@ -1639,3 +1639,68 @@ func TestDarwinWKWebExtensionMV3ContentScriptAndUnload(t *testing.T) {
 		t.Fatalf("marker unexpectedly present after unload: %s", got)
 	}
 }
+
+func TestDarwinWKWebExtensionCompatShimBackgroundScript(t *testing.T) {
+	ed, ok := DefaultDriver().(ExtensionDriver)
+	if !ok || !ed.ExtensionsAvailable() {
+		t.Skip("WKWebExtension requires macOS 15.4+")
+	}
+
+	extDir := t.TempDir()
+	manifest := `{
+		"manifest_version": 3,
+		"name": "Compat Shim Test",
+		"description": "Verifies WebExtension compatibility shim",
+		"version": "1.0.0",
+		"background": {
+			"scripts": ["background.js"]
+		},
+		"permissions": ["storage"],
+		"action": {
+			"default_title": "Compat"
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(extDir, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Exercises APIs missing from stock WebKit (such as Proton Pass's
+	// browser.runtime.onUpdateAvailable.addListener and storage.session).
+	bgJS := `
+		browser.runtime.onUpdateAvailable.addListener(() => {});
+		chrome.runtime.onUpdateAvailable.addListener(() => {});
+		browser.idle.onStateChanged.addListener(() => {});
+		browser.notifications.onClicked.addListener(() => {});
+		browser.storage.session.set({ ok: true }).then(() => {
+			browser.action.setBadgeText({ text: "OK" });
+		});
+	`
+	if err := os.WriteFile(filepath.Join(extDir, "background.js"), []byte(bgJS), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	const profileID = "test-ext-compat-shim"
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanCancel()
+		_, _ = ed.SyncExtensions(cleanCtx, profileID, nil)
+	})
+
+	if _, err := ed.SyncExtensions(ctx, profileID, []ExtensionSpec{{ID: "mako.compat.test", Path: extDir}}); err != nil {
+		t.Fatalf("SyncExtensions failed: %v", err)
+	}
+
+	// Wait until background.js runs cleanly through the shim and sets badge "OK" with zero errors.
+	waitFor(t, 6*time.Second, "background script sets badge OK via compat shim", func() bool {
+		infos, err := ed.LoadedExtensions(ctx, profileID)
+		return err == nil && len(infos) == 1 && infos[0].BadgeText == "OK"
+	})
+	infos, err := ed.LoadedExtensions(ctx, profileID)
+	if err != nil {
+		t.Fatalf("LoadedExtensions: %v", err)
+	}
+	if len(infos[0].Errors) > 0 {
+		t.Fatalf("unexpected extension runtime errors: %v", infos[0].Errors)
+	}
+}

@@ -207,6 +207,7 @@ var (
 	selExtWebExtension                   = objc.RegisterName("webExtension")
 	selExtOptionsPageURL                 = objc.RegisterName("optionsPageURL")
 	selExtWebViewConfiguration           = objc.RegisterName("webViewConfiguration")
+	selExtSetWebViewConfiguration        = objc.RegisterName("setWebViewConfiguration:")
 	selExtActionForTab                   = objc.RegisterName("actionForTab:")
 	selExtPerformActionForTab            = objc.RegisterName("performActionForTab:")
 	selExtUserGesturePerformedInTab      = objc.RegisterName("userGesturePerformedInTab:")
