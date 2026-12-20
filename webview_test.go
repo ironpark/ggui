@@ -2278,3 +2278,72 @@ func TestWebViewUnavailableReasonInLastError(t *testing.T) {
 		t.Fatalf("LastError = %q, want %q", got, webview.ErrLoaderNotFound)
 	}
 }
+
+func TestWebViewControllerCookiesBeforeAndAfterAttach(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+	ctrl := NewWebViewController(WebViewConfig{
+		StoreID:    "cookies-test",
+		InitialURL: "https://example.test/",
+		InitialCookies: []WebViewCookie{
+			{Name: "sid", Value: "v1", Domain: ".example.test", Path: "/", HTTPOnly: true},
+		},
+	})
+	defer ctrl.Close()
+
+	// Pre-attach SetCookies buffers and upserts by (Name, Domain, Path).
+	ctx := context.Background()
+	if err := ctrl.SetCookies(ctx, []WebViewCookie{
+		{Name: "sid", Value: "v2", Domain: ".example.test", Path: "/", HTTPOnly: true},
+		{Name: "pref", Value: "dark", Domain: "example.test", Path: "/"},
+	}); err != nil {
+		t.Fatalf("pre-attach SetCookies failed: %v", err)
+	}
+
+	p := NewWindowProbe(func() Widget {
+		return &fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 150)), child: WebView(ctrl)}
+	}, Sz(200, 150))
+	defer p.Close()
+	p.SetWebViewDriver(drv)
+	p.Step(0)
+
+	if len(drv.Views) != 1 {
+		t.Fatalf("len(drv.Views) = %d, want 1", len(drv.Views))
+	}
+	mv := drv.Views[0]
+	got := mv.Cookies()
+	if len(got) != 2 || got[0].Value != "v2" || got[1].Name != "pref" {
+		t.Fatalf("attached cookies = %+v, want sid=v2 and pref=dark", got)
+	}
+
+	// Live SetCookies pushes to attached CookieView from a worker goroutine.
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- ctrl.SetCookies(ctx, []WebViewCookie{
+			{Name: "extra", Value: "1", Domain: "example.test", Path: "/"},
+		})
+	}()
+	if err := <-errCh; err != nil {
+		t.Fatalf("live SetCookies failed: %v", err)
+	}
+	if len(mv.Cookies()) != 3 {
+		t.Fatalf("live cookies = %+v, want 3 cookies", mv.Cookies())
+	}
+
+	// DeleteAllCookies clears both live view and pending buffer.
+	go func() {
+		errCh <- ctrl.DeleteAllCookies(ctx)
+	}()
+	if err := <-errCh; err != nil {
+		t.Fatalf("DeleteAllCookies failed: %v", err)
+	}
+	if len(mv.Cookies()) != 0 {
+		t.Fatalf("cookies after DeleteAllCookies = %+v, want empty", mv.Cookies())
+	}
+
+	// Calling SetCookies or DeleteAllCookies on the UI goroutine returns ErrWebViewUIThread.
+	uiSetErr := ctrl.SetCookies(ctx, nil)
+	uiDelErr := ctrl.DeleteAllCookies(ctx)
+	if !errors.Is(uiSetErr, ErrWebViewUIThread) || !errors.Is(uiDelErr, ErrWebViewUIThread) {
+		t.Fatalf("UI thread errors = (%v, %v), want ErrWebViewUIThread", uiSetErr, uiDelErr)
+	}
+}

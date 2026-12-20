@@ -34,6 +34,20 @@ var ErrWebViewUIThread = errors.New("ggui: WebViewController.EvalJS and Snapshot
 // NavigationRequest describes a pending navigation passed to WebViewConfig.CheckNavigate.
 type NavigationRequest = webview.NavigationRequest
 
+// WebViewCookie describes an HTTP cookie that can be installed into a WebView's
+// cookie store, including HttpOnly, Secure, and SameSite cookies.
+type WebViewCookie = webview.Cookie
+
+// WebViewCookieSameSite specifies the SameSite attribute of an HTTP cookie.
+type WebViewCookieSameSite = webview.CookieSameSite
+
+const (
+	WebViewCookieSameSiteDefault = webview.CookieSameSiteDefault
+	WebViewCookieSameSiteNone    = webview.CookieSameSiteNone
+	WebViewCookieSameSiteLax     = webview.CookieSameSiteLax
+	WebViewCookieSameSiteStrict  = webview.CookieSameSiteStrict
+)
+
 // WebViewConfig configures a logical WebViewController's storage, proxy, and
 // security boundaries. StoreID maps 1:1 to an immutable (node, policy, session)
 // combination; even when Ephemeral is true, distinct sessions must use distinct
@@ -43,6 +57,7 @@ type WebViewConfig struct {
 	Ephemeral           bool
 	DataDir             string
 	InitialURL          string
+	InitialCookies      []WebViewCookie
 	UserAgent           string
 	DevTools            bool
 	AllowFileURLs       bool
@@ -73,6 +88,7 @@ func (c WebViewConfig) toDriver() webview.Config {
 		Ephemeral:           c.Ephemeral,
 		DataDir:             c.DataDir,
 		InitialURL:          c.InitialURL,
+		InitialCookies:      slices.Clone(c.InitialCookies),
 		UserAgent:           c.UserAgent,
 		DevTools:            c.DevTools,
 		AllowFileURLs:       c.AllowFileURLs,
@@ -119,6 +135,7 @@ type WebViewController struct {
 	pendingURL        string
 	pendingHTML       string
 	pendingBase       string
+	pendingCookies    []webview.Cookie
 	hasHTML           bool
 	zoom              float64
 	suspended         bool
@@ -165,18 +182,19 @@ func (c *WebViewController) clock() time.Time {
 // No OS WebView is allocated until the controller is painted in a window.
 func NewWebViewController(cfg WebViewConfig) *WebViewController {
 	c := &WebViewController{
-		cfg:        cfg,
-		url:        State(cfg.InitialURL),
-		title:      State(""),
-		loading:    State(false),
-		progress:   State(0.0),
-		canGoBack:  State(false),
-		canGoFwd:   State(false),
-		lastError:  State(""),
-		available:  State(false),
-		focused:    State(false),
-		pendingURL: cfg.InitialURL,
-		zoom:       1.0,
+		cfg:            cfg,
+		url:            State(cfg.InitialURL),
+		title:          State(""),
+		loading:        State(false),
+		progress:       State(0.0),
+		canGoBack:      State(false),
+		canGoFwd:       State(false),
+		lastError:      State(""),
+		available:      State(false),
+		focused:        State(false),
+		pendingURL:     cfg.InitialURL,
+		pendingCookies: slices.Clone(cfg.InitialCookies),
+		zoom:           1.0,
 	}
 	c.keyProxy = &webViewKeyHandler{ctrl: c}
 	if l := runningLoop(); l != nil && !l.closed {
@@ -458,6 +476,93 @@ func (c *WebViewController) Snapshot(ctx context.Context) (*image.RGBA, error) {
 		return nil, ErrWebViewUnavailable
 	}
 	return v.Snapshot(ctx)
+}
+
+// SetCookies installs cookies into the controller's WebView cookie store
+// (including HttpOnly cookies). If no native view is attached yet, cookies are
+// buffered and applied before the first navigation on attach. Like EvalJS, it
+// waits for the web engine when attached and returns ErrWebViewUIThread if
+// called on the UI goroutine.
+func (c *WebViewController) SetCookies(ctx context.Context, cookies []WebViewCookie) error {
+	if onUIGoroutine() {
+		return ErrWebViewUIThread
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return ErrWebViewClosed
+	}
+	v := c.view
+	if v == nil {
+		c.pendingCookies = upsertWebViewCookies(c.pendingCookies, cookies)
+		c.mu.Unlock()
+		return nil
+	}
+	c.mu.Unlock()
+
+	cv, ok := v.(webview.CookieView)
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	if err := cv.SetCookies(ctx, cookies); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if !c.closed {
+		c.pendingCookies = upsertWebViewCookies(c.pendingCookies, cookies)
+	}
+	c.mu.Unlock()
+	return nil
+}
+
+// DeleteAllCookies removes all cookies from the controller's WebView cookie
+// store and clears any buffered initial cookies. Like EvalJS, it waits for the
+// web engine when attached and returns ErrWebViewUIThread if called on the UI
+// goroutine.
+func (c *WebViewController) DeleteAllCookies(ctx context.Context) error {
+	if onUIGoroutine() {
+		return ErrWebViewUIThread
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return ErrWebViewClosed
+	}
+	c.pendingCookies = nil
+	v := c.view
+	c.mu.Unlock()
+	if v == nil {
+		return nil
+	}
+	cv, ok := v.(webview.CookieView)
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	return cv.DeleteAllCookies(ctx)
+}
+
+func upsertWebViewCookies(dst, incoming []webview.Cookie) []webview.Cookie {
+	for _, ck := range incoming {
+		idx := -1
+		for i := range dst {
+			if dst[i].Name == ck.Name && dst[i].Domain == ck.Domain && dst[i].Path == ck.Path {
+				idx = i
+				break
+			}
+		}
+		if idx >= 0 {
+			dst[idx] = ck
+		} else {
+			dst = append(dst, ck)
+		}
+	}
+	return dst
 }
 
 func (c *WebViewController) OpenDevTools() {
@@ -964,6 +1069,7 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 	c.suspended = false
 	pendingPopups := c.takePendingPopupsLocked()
 	cfg := c.cfg.toDriver()
+	cfg.InitialCookies = slices.Clone(c.pendingCookies)
 	pendingURL := c.pendingURL
 	if pendingURL != "" {
 		cfg.InitialURL = pendingURL

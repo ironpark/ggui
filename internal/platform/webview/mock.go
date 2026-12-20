@@ -95,6 +95,7 @@ func (d *MockDriver) Create(cfg Config, target HostTarget, cb Callbacks) (View, 
 		Target:       target,
 		cb:           cb,
 		URL:          cfg.InitialURL,
+		cookies:      append([]Cookie(nil), cfg.InitialCookies...),
 		pending:      d.CreatePending,
 		pointerInput: d.PointerInput,
 	}
@@ -170,6 +171,7 @@ type MockView struct {
 	pending       bool // not Presentable
 	pointerInput  bool
 	cursor        ggwd.CursorShape
+	cookies       []Cookie
 	pointers      []PointerInput
 	wheels        []WheelInput
 	keys          []KeyInput
@@ -314,6 +316,65 @@ func (v *MockView) BindPopupClose(fn func()) {
 	if already && fn != nil {
 		fn()
 	}
+}
+
+// SetCookies implements CookieView, storing cookies in memory on the MockView.
+func (v *MockView) SetCookies(ctx context.Context, cookies []Cookie) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	v.mu.Lock()
+	if v.Closed {
+		v.mu.Unlock()
+		return errors.New("webview: view closed")
+	}
+	v.cookies = upsertMockCookies(v.cookies, cookies)
+	gen := v.Target.Generation
+	v.mu.Unlock()
+	v.record(MockOp{Kind: "set_cookies", Generation: gen})
+	return nil
+}
+
+// DeleteAllCookies implements CookieView, clearing all stored cookies on the MockView.
+func (v *MockView) DeleteAllCookies(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	v.mu.Lock()
+	if v.Closed {
+		v.mu.Unlock()
+		return errors.New("webview: view closed")
+	}
+	v.cookies = nil
+	gen := v.Target.Generation
+	v.mu.Unlock()
+	v.record(MockOp{Kind: "delete_all_cookies", Generation: gen})
+	return nil
+}
+
+// Cookies returns a copy of the cookies currently installed in the MockView.
+func (v *MockView) Cookies() []Cookie {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]Cookie(nil), v.cookies...)
+}
+
+func upsertMockCookies(dst, incoming []Cookie) []Cookie {
+	for _, c := range incoming {
+		idx := -1
+		for i := range dst {
+			if dst[i].Name == c.Name && dst[i].Domain == c.Domain && dst[i].Path == c.Path {
+				idx = i
+				break
+			}
+		}
+		if idx >= 0 {
+			dst[idx] = c
+		} else {
+			dst = append(dst, c)
+		}
+	}
+	return dst
 }
 
 // PointerInputs returns a copy of the pointer events the host forwarded.

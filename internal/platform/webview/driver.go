@@ -9,6 +9,7 @@ import (
 	"image"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggwd"
@@ -52,12 +53,49 @@ type NavigationRequest struct {
 	IsPopup          bool
 }
 
+// CookieSameSite specifies the SameSite attribute of an HTTP cookie.
+type CookieSameSite uint8
+
+const (
+	CookieSameSiteDefault CookieSameSite = iota
+	CookieSameSiteNone
+	CookieSameSiteLax
+	CookieSameSiteStrict
+)
+
+func (s CookieSameSite) String() string {
+	switch s {
+	case CookieSameSiteNone:
+		return "None"
+	case CookieSameSiteLax:
+		return "Lax"
+	case CookieSameSiteStrict:
+		return "Strict"
+	default:
+		return ""
+	}
+}
+
+// Cookie describes an HTTP cookie that can be installed into a WebView's
+// cookie store, including HttpOnly, Secure, and SameSite cookies.
+type Cookie struct {
+	Name     string
+	Value    string
+	Domain   string
+	Path     string
+	Expires  time.Time // zero means session cookie
+	Secure   bool
+	HTTPOnly bool
+	SameSite CookieSameSite
+}
+
 // Config configures a native WebView instance's storage, proxy, and security boundaries.
 type Config struct {
 	StoreID             string
 	Ephemeral           bool
 	DataDir             string
 	InitialURL          string
+	InitialCookies      []Cookie
 	UserAgent           string
 	DevTools            bool
 	AllowFileURLs       bool
@@ -386,6 +424,16 @@ type VisibleRegionView interface {
 // not replace OnClosed, which is still reported, or replayed by Reparent.
 type PopupCloseBinder interface {
 	BindPopupClose(fn func())
+}
+
+// CookieView is an optional View interface for backends that support
+// injecting and clearing HTTP cookies directly in the engine's cookie store
+// (including HttpOnly cookies inaccessible to document.cookie).
+// Both methods wait for the web engine and share EvalJS's threading rule:
+// callers must not invoke them on the UI goroutine or platform main thread.
+type CookieView interface {
+	SetCookies(ctx context.Context, cookies []Cookie) error
+	DeleteAllCookies(ctx context.Context) error
 }
 
 // Driver creates platform WebView instances.

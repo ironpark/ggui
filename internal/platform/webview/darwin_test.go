@@ -1445,3 +1445,97 @@ func evalJSOK(v View, script string) string {
 	}
 	return got
 }
+
+func TestDarwinWKWebViewCookiesInitialSetAndDelete(t *testing.T) {
+	if !atLeastMacOS(14) {
+		t.Skip("WKWebView cookie test requires macOS 14+")
+	}
+	var (
+		mu      sync.Mutex
+		cookies = map[string]string{}
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		cookies[r.URL.Path] = r.Header.Get("Cookie")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintf(w, `<!doctype html><html><head><title>%s</title></head><body>ok</body></html>`, strings.TrimPrefix(r.URL.Path, "/"))
+	}))
+	defer srv.Close()
+
+	cookieFor := func(path string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		return cookies[path]
+	}
+
+	win := newTestNSWindow(t, 300, 200)
+	rec := &recorder{}
+	dv := newTestView(t, win, Config{
+		Ephemeral:  true,
+		InitialURL: srv.URL + "/first",
+		InitialCookies: []Cookie{
+			{
+				Name:     "session",
+				Value:    "secret-http-only",
+				Domain:   "127.0.0.1",
+				Path:     "/",
+				Expires:  time.Now().Add(time.Hour),
+				HTTPOnly: true,
+				SameSite: CookieSameSiteLax,
+			},
+			{
+				Name:   "ui",
+				Value:  "dark",
+				Domain: "127.0.0.1",
+				Path:   "/",
+			},
+		},
+	}, rec.callbacks())
+
+	rec.waitTitle(t, "first")
+	firstHdr := cookieFor("/first")
+	if !strings.Contains(firstHdr, "session=secret-http-only") || !strings.Contains(firstHdr, "ui=dark") {
+		t.Fatalf("/first Cookie header = %q, want both session=secret-http-only and ui=dark", firstHdr)
+	}
+
+	// HttpOnly cookie must NOT be readable from document.cookie, while ui=dark must be.
+	docCookie := evalJS(t, dv, `document.cookie`)
+	if !strings.Contains(docCookie, "ui=dark") {
+		t.Fatalf("document.cookie = %s, want ui=dark", docCookie)
+	}
+	if strings.Contains(docCookie, "secret-http-only") {
+		t.Fatalf("HttpOnly cookie leaked into document.cookie: %s", docCookie)
+	}
+
+	// Live SetCookies updates an existing view's store.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := dv.SetCookies(ctx, []Cookie{
+		{
+			Name:     "live",
+			Value:    "token-2",
+			Domain:   "127.0.0.1",
+			Path:     "/",
+			HTTPOnly: true,
+		},
+	}); err != nil {
+		t.Fatalf("SetCookies failed: %v", err)
+	}
+	dv.LoadURL(srv.URL + "/second")
+	rec.waitTitle(t, "second")
+	secondHdr := cookieFor("/second")
+	if !strings.Contains(secondHdr, "live=token-2") || !strings.Contains(secondHdr, "session=secret-http-only") {
+		t.Fatalf("/second Cookie header = %q, want live=token-2 and session=secret-http-only", secondHdr)
+	}
+
+	// DeleteAllCookies clears all cookies from the store.
+	if err := dv.DeleteAllCookies(ctx); err != nil {
+		t.Fatalf("DeleteAllCookies failed: %v", err)
+	}
+	dv.LoadURL(srv.URL + "/third")
+	rec.waitTitle(t, "third")
+	if thirdHdr := cookieFor("/third"); thirdHdr != "" {
+		t.Fatalf("/third Cookie header after DeleteAllCookies = %q, want empty", thirdHdr)
+	}
+}

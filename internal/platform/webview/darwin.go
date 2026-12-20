@@ -419,19 +419,20 @@ type darwinView struct {
 	// normSchemes is cfg.CustomSchemes as NormalizeCustomSchemes returned it.
 	normSchemes map[string]http.Handler
 
-	mu           sync.Mutex
-	target       HostTarget
-	cb           Callbacks
-	closed       bool
-	rulesPending bool
-	rulesFailed  bool
-	queuedLoad   pendingLoad
-	ucc          objc.ID // retained only while rulesPending
-	clipView     objc.ID // retained GguiWebClipView
-	webView      objc.ID // retained GguiWKWebView
-	delegate     objc.ID // retained GguiWKDelegate
-	store        viewStore
-	schemes      *darwinSchemeSet
+	mu             sync.Mutex
+	target         HostTarget
+	cb             Callbacks
+	closed         bool
+	rulesPending   bool
+	rulesFailed    bool
+	cookiesPending bool
+	queuedLoad     pendingLoad
+	ucc            objc.ID // retained only while rulesPending
+	clipView       objc.ID // retained GguiWebClipView
+	webView        objc.ID // retained GguiWKWebView
+	delegate       objc.ID // retained GguiWKDelegate
+	store          viewStore
+	schemes        *darwinSchemeSet
 	// popupURL is the URL a popup was opened for, which CheckNavigate
 	// approved (IsPopup) before the popup existed: its first navigation
 	// there is not asked about again.
@@ -553,6 +554,9 @@ func createOnMain(r *darwinRuntime, cfg Config, plan storePlan, schemes map[stri
 		if ucc != 0 {
 			attachOrCompileLoopbackRuleList(r, v, ucc, cfg.ProxyURL != "")
 		}
+	}
+	if len(cfg.InitialCookies) > 0 {
+		v.installInitialCookiesOnMain(cfg.InitialCookies)
 	}
 	v.attachToTargetOnMain(target)
 	if cfg.InitialURL != "" {
@@ -709,6 +713,24 @@ func finishRuleListCompile(idx int, list objc.ID, err error) {
 	}
 }
 
+func (v *darwinView) takeReadyQueuedLoadLocked() pendingLoad {
+	if v.closed || v.rulesFailed || v.rulesPending || v.cookiesPending {
+		return pendingLoad{}
+	}
+	queued := v.queuedLoad
+	v.queuedLoad = pendingLoad{}
+	return queued
+}
+
+func (v *darwinView) dispatchQueuedLoadOnMain(queued pendingLoad) {
+	switch queued.kind {
+	case pendingLoadURL:
+		v.loadURLOnMain(queued.rawURL)
+	case pendingLoadHTML:
+		v.loadHTMLOnMain(queued.html, queued.baseURL)
+	}
+}
+
 func (v *darwinView) onRuleListReady(rl objc.ID, err error) {
 	v.mu.Lock()
 	closed := v.closed
@@ -717,9 +739,9 @@ func (v *darwinView) onRuleListReady(rl objc.ID, err error) {
 	v.rulesPending = false
 	if err != nil || rl == 0 {
 		v.rulesFailed = true
+		v.queuedLoad = pendingLoad{}
 	}
-	queued := v.queuedLoad
-	v.queuedLoad = pendingLoad{}
+	queued := v.takeReadyQueuedLoadLocked()
 	v.mu.Unlock()
 
 	if ucc != 0 {
@@ -739,12 +761,7 @@ func (v *darwinView) onRuleListReady(rl objc.ID, err error) {
 		v.emitError(msg)
 		return
 	}
-	switch queued.kind {
-	case pendingLoadURL:
-		v.loadURLOnMain(queued.rawURL)
-	case pendingLoadHTML:
-		v.loadHTMLOnMain(queued.html, queued.baseURL)
-	}
+	v.dispatchQueuedLoadOnMain(queued)
 }
 
 func (v *darwinView) attachToTargetOnMain(target HostTarget) {
@@ -1023,7 +1040,7 @@ func (v *darwinView) loadURLOnMain(rawURL string) {
 		v.mu.Unlock()
 		return
 	}
-	if v.rulesPending {
+	if v.rulesPending || v.cookiesPending {
 		v.queuedLoad = pendingLoad{kind: pendingLoadURL, rawURL: rawURL}
 		v.mu.Unlock()
 		return
@@ -1053,7 +1070,7 @@ func (v *darwinView) loadHTMLOnMain(html, baseURL string) {
 		v.mu.Unlock()
 		return
 	}
-	if v.rulesPending {
+	if v.rulesPending || v.cookiesPending {
 		v.queuedLoad = pendingLoad{kind: pendingLoadHTML, html: html, baseURL: baseURL}
 		v.mu.Unlock()
 		return

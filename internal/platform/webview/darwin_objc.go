@@ -62,7 +62,9 @@ type darwinRuntime struct {
 	clsNSURLRequest           objc.ID
 	clsNSHTTPURLResponse      objc.ID
 	clsNSData                 objc.ID
+	clsNSDate                 objc.ID
 	clsNSDictionary           objc.ID
+	clsNSHTTPCookie           objc.ID
 	clsNSNumber               objc.ID
 	clsNSNull                 objc.ID
 	clsNSString               objc.ID
@@ -162,6 +164,17 @@ var (
 	// NSImage -> CGImage.
 	selCGImageForProposedRect = objc.RegisterName("CGImageForProposedRect:context:hints:")
 
+	// NSDate / NSHTTPCookie / WKHTTPCookieStore selectors.
+	selDateWithTimeIntervalSince1970 = objc.RegisterName("dateWithTimeIntervalSince1970:")
+	selCookieWithProperties          = objc.RegisterName("cookieWithProperties:")
+	selHTTPCookieStore               = objc.RegisterName("httpCookieStore")
+	selSetCookieCompletion           = objc.RegisterName("setCookie:completionHandler:")
+	selSetCookiesCompletion          = objc.RegisterName("setCookies:completionHandler:")
+	selGetAllCookies                 = objc.RegisterName("getAllCookies:")
+	selDeleteCookieCompletion        = objc.RegisterName("deleteCookie:completionHandler:")
+	selArrayCount                    = objc.RegisterName("count")
+	selArrayObjectAtIndex            = objc.RegisterName("objectAtIndex:")
+
 	// WebKit selectors.
 	selInitWithFrameConfig    = objc.RegisterName("initWithFrame:configuration:")
 	selPreferences            = objc.RegisterName("preferences")
@@ -246,7 +259,9 @@ func loadDarwinRuntime() *darwinRuntime {
 		rt.clsNSURLRequest = objc.ID(objc.GetClass("NSURLRequest"))
 		rt.clsNSHTTPURLResponse = objc.ID(objc.GetClass("NSHTTPURLResponse"))
 		rt.clsNSData = objc.ID(objc.GetClass("NSData"))
+		rt.clsNSDate = objc.ID(objc.GetClass("NSDate"))
 		rt.clsNSDictionary = objc.ID(objc.GetClass("NSDictionary"))
+		rt.clsNSHTTPCookie = objc.ID(objc.GetClass("NSHTTPCookie"))
 		rt.clsNSNumber = objc.ID(objc.GetClass("NSNumber"))
 		rt.clsNSNull = objc.ID(objc.GetClass("NSNull"))
 		rt.clsNSString = objc.ID(objc.GetClass("NSString"))
