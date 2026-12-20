@@ -52,6 +52,10 @@ type MockDriver struct {
 	EvalHook     func(ctx context.Context, view *MockView, script string) (string, error)
 	SnapshotHook func(ctx context.Context, view *MockView) (*image.RGBA, error)
 
+	ExtensionsDisabled bool
+	extProfiles        map[string][]ExtensionInfo
+	extHooks           map[string]ExtensionHooks
+
 	drains int
 }
 
@@ -116,6 +120,63 @@ func (d *MockDriver) Drains() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.drains
+}
+
+// ExtensionsAvailable implements ExtensionDriver on MockDriver.
+func (d *MockDriver) ExtensionsAvailable() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.Disabled && d.Mode != RenderNone && !d.ExtensionsDisabled
+}
+
+// SyncExtensions implements ExtensionDriver on MockDriver.
+func (d *MockDriver) SyncExtensions(ctx context.Context, profileID string, specs []ExtensionSpec) ([]ExtensionInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.Disabled || d.Mode == RenderNone || d.ExtensionsDisabled {
+		return nil, errors.ErrUnsupported
+	}
+	if d.extProfiles == nil {
+		d.extProfiles = map[string][]ExtensionInfo{}
+	}
+	infos := make([]ExtensionInfo, 0, len(specs))
+	for _, s := range specs {
+		infos = append(infos, ExtensionInfo{
+			ID:             s.ID,
+			Path:           s.Path,
+			Name:           s.ID,
+			HasPopup:       true,
+			HasOptionsPage: true,
+		})
+	}
+	d.extProfiles[profileID] = infos
+	return append([]ExtensionInfo(nil), infos...), nil
+}
+
+// LoadedExtensions implements ExtensionDriver on MockDriver.
+func (d *MockDriver) LoadedExtensions(ctx context.Context, profileID string) ([]ExtensionInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.Disabled || d.Mode == RenderNone || d.ExtensionsDisabled {
+		return nil, errors.ErrUnsupported
+	}
+	return append([]ExtensionInfo(nil), d.extProfiles[profileID]...), nil
+}
+
+// SetExtensionHooks implements ExtensionDriver on MockDriver.
+func (d *MockDriver) SetExtensionHooks(profileID string, hooks ExtensionHooks) {
+	d.mu.Lock()
+	if d.extHooks == nil {
+		d.extHooks = map[string]ExtensionHooks{}
+	}
+	d.extHooks[profileID] = hooks
+	d.mu.Unlock()
 }
 
 // SnapshotOps returns a copy of all recorded operations.
@@ -357,6 +418,38 @@ func (v *MockView) Cookies() []Cookie {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return append([]Cookie(nil), v.cookies...)
+}
+
+// TriggerExtensionAction implements ExtensionActionView on MockView.
+func (v *MockView) TriggerExtensionAction(ctx context.Context, extensionID string, anchorRect image.Rectangle) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	v.mu.Lock()
+	if v.Closed {
+		v.mu.Unlock()
+		return errors.New("webview: view closed")
+	}
+	gen := v.Target.Generation
+	v.mu.Unlock()
+	v.record(MockOp{Kind: "ext_action", URL: extensionID, Bounds: anchorRect, Generation: gen})
+	return nil
+}
+
+// OpenExtensionOptions implements ExtensionActionView on MockView.
+func (v *MockView) OpenExtensionOptions(ctx context.Context, extensionID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	v.mu.Lock()
+	if v.Closed {
+		v.mu.Unlock()
+		return errors.New("webview: view closed")
+	}
+	gen := v.Target.Generation
+	v.mu.Unlock()
+	v.record(MockOp{Kind: "ext_options", URL: extensionID, Generation: gen})
+	return nil
 }
 
 func upsertMockCookies(dst, incoming []Cookie) []Cookie {

@@ -2347,3 +2347,56 @@ func TestWebViewControllerCookiesBeforeAndAfterAttach(t *testing.T) {
 		t.Fatalf("UI thread errors = (%v, %v), want ErrWebViewUIThread", uiSetErr, uiDelErr)
 	}
 }
+
+func TestWebViewControllerExtensionActions(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+	ctrl := NewWebViewController(WebViewConfig{
+		StoreID:          "ext-test",
+		ExtensionProfile: "profile-a",
+		InitialURL:       "https://example.test/",
+	})
+	defer ctrl.Close()
+
+	p := NewWindowProbe(func() Widget {
+		return &fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 150)), child: WebView(ctrl)}
+	}, Sz(200, 150))
+	defer p.Close()
+	p.SetWebViewDriver(drv)
+	p.Step(0)
+
+	if len(drv.Views) != 1 || drv.Views[0].Cfg.ExtensionProfile != "profile-a" {
+		t.Fatalf("ExtensionProfile not forwarded to driver: %+v", drv.Views)
+	}
+
+	ctx := context.Background()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- ctrl.TriggerExtensionAction(ctx, "my.ext", Rct(Pt(10, 20), Sz(28, 24)))
+	}()
+	if err := <-errCh; err != nil {
+		t.Fatalf("TriggerExtensionAction failed: %v", err)
+	}
+	go func() {
+		errCh <- ctrl.OpenExtensionOptions(ctx, "my.ext")
+	}()
+	if err := <-errCh; err != nil {
+		t.Fatalf("OpenExtensionOptions failed: %v", err)
+	}
+
+	var sawAction, sawOptions bool
+	for _, op := range drv.SnapshotOps() {
+		if op.Kind == "ext_action" && op.URL == "my.ext" && op.Bounds == image.Rect(10, 20, 38, 44) {
+			sawAction = true
+		}
+		if op.Kind == "ext_options" && op.URL == "my.ext" {
+			sawOptions = true
+		}
+	}
+	if !sawAction || !sawOptions {
+		t.Fatalf("expected ext_action and ext_options ops, got %+v", drv.SnapshotOps())
+	}
+
+	if !errors.Is(ctrl.TriggerExtensionAction(ctx, "my.ext", Rect{}), ErrWebViewUIThread) {
+		t.Fatal("expected ErrWebViewUIThread on UI goroutine")
+	}
+}

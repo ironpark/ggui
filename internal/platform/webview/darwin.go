@@ -433,6 +433,8 @@ type darwinView struct {
 	delegate       objc.ID // retained GguiWKDelegate
 	store          viewStore
 	schemes        *darwinSchemeSet
+	extProfile     *darwinExtProfile
+	extTab         *darwinExtTab
 	// popupURL is the URL a popup was opened for, which CheckNavigate
 	// approved (IsPopup) before the popup existed: its first navigation
 	// there is not asked about again.
@@ -501,6 +503,14 @@ func createOnMain(r *darwinRuntime, cfg Config, plan storePlan, schemes map[stri
 	defer wkConfig.Send(cocoa.SelRelease)
 	wkConfig.Send(selSetWebsiteDataStore, store.store)
 
+	var extProfile *darwinExtProfile
+	if cfg.ExtensionProfile != "" && r.supportsWebExtensions {
+		if ep, epErr := getOrCreateExtProfileOnMain(r, cfg.ExtensionProfile); epErr == nil && ep != nil {
+			wkConfig.Send(selSetWebExtensionController, ep.controller)
+			extProfile = ep
+		}
+	}
+
 	// Preferences: file URL access, DevTools, WebRTC hardening.
 	devTools := cfg.DevTools && !cfg.Restricted
 	if prefs := wkConfig.Send(selPreferences); prefs != 0 {
@@ -557,6 +567,9 @@ func createOnMain(r *darwinRuntime, cfg Config, plan storePlan, schemes map[stri
 	}
 	if len(cfg.InitialCookies) > 0 {
 		v.installInitialCookiesOnMain(cfg.InitialCookies)
+	}
+	if extProfile != nil {
+		v.attachExtensionTabOnMain(extProfile)
 	}
 	v.attachToTargetOnMain(target)
 	if cfg.InitialURL != "" {
@@ -1305,6 +1318,7 @@ func (v *darwinView) Close() {
 		v.mu.Unlock()
 
 		restoreRenderViewFocusIfNeededOnMain(win, webView, renderView)
+		v.detachExtensionTabOnMain()
 
 		darwinRegMu.Lock()
 		delete(viewsByWebView, webView)
@@ -1390,6 +1404,7 @@ func (v *darwinView) tryInterceptKey(nsEvent objc.ID) bool {
 }
 
 func (v *darwinView) emitFocus() {
+	v.activateExtensionTabOnMain()
 	cb, gen, ok := v.snapshotCallbacks()
 	if ok && cb.OnFocus != nil {
 		cb.OnFocus(gen)

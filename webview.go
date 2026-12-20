@@ -48,6 +48,59 @@ const (
 	WebViewCookieSameSiteStrict  = webview.CookieSameSiteStrict
 )
 
+// WebViewExtensionSpec describes an unpacked directory or .zip/.xpi archive
+// containing a WebExtension manifest.json to load into a WebView profile.
+type WebViewExtensionSpec = webview.ExtensionSpec
+
+// WebViewExtensionInfo describes a loaded WebExtension's metadata and action state.
+type WebViewExtensionInfo = webview.ExtensionInfo
+
+// WebViewExtensionHooks receives notifications from a loaded WebExtension profile.
+type WebViewExtensionHooks = webview.ExtensionHooks
+
+// WebViewExtensionsAvailable reports whether the active platform WebView driver
+// supports loading native WebExtensions (e.g. WKWebExtension on macOS 15.4+).
+func WebViewExtensionsAvailable() bool {
+	if ed, ok := webview.DefaultDriver().(webview.ExtensionDriver); ok {
+		return ed.ExtensionsAvailable()
+	}
+	return false
+}
+
+// SyncWebViewExtensions reconciles the loaded WebExtensions for profileID so
+// that exactly specs are active. Must not be called on the UI goroutine.
+func SyncWebViewExtensions(ctx context.Context, profileID string, specs []WebViewExtensionSpec) ([]WebViewExtensionInfo, error) {
+	if onUIGoroutine() {
+		return nil, ErrWebViewUIThread
+	}
+	ed, ok := webview.DefaultDriver().(webview.ExtensionDriver)
+	if !ok || !ed.ExtensionsAvailable() {
+		return nil, errors.ErrUnsupported
+	}
+	return ed.SyncExtensions(ctx, profileID, specs)
+}
+
+// LoadedWebViewExtensions returns metadata and current toolbar action state for
+// every extension loaded in profileID. Must not be called on the UI goroutine.
+func LoadedWebViewExtensions(ctx context.Context, profileID string) ([]WebViewExtensionInfo, error) {
+	if onUIGoroutine() {
+		return nil, ErrWebViewUIThread
+	}
+	ed, ok := webview.DefaultDriver().(webview.ExtensionDriver)
+	if !ok || !ed.ExtensionsAvailable() {
+		return nil, errors.ErrUnsupported
+	}
+	return ed.LoadedExtensions(ctx, profileID)
+}
+
+// SetWebViewExtensionHooks registers callbacks for extension-initiated events
+// (such as opening tabs or updating toolbar badges) on profileID.
+func SetWebViewExtensionHooks(profileID string, hooks WebViewExtensionHooks) {
+	if ed, ok := webview.DefaultDriver().(webview.ExtensionDriver); ok && ed.ExtensionsAvailable() {
+		ed.SetExtensionHooks(profileID, hooks)
+	}
+}
+
 // WebViewConfig configures a logical WebViewController's storage, proxy, and
 // security boundaries. StoreID maps 1:1 to an immutable (node, policy, session)
 // combination; even when Ephemeral is true, distinct sessions must use distinct
@@ -58,6 +111,7 @@ type WebViewConfig struct {
 	DataDir             string
 	InitialURL          string
 	InitialCookies      []WebViewCookie
+	ExtensionProfile    string
 	UserAgent           string
 	DevTools            bool
 	AllowFileURLs       bool
@@ -89,6 +143,7 @@ func (c WebViewConfig) toDriver() webview.Config {
 		DataDir:             c.DataDir,
 		InitialURL:          c.InitialURL,
 		InitialCookies:      slices.Clone(c.InitialCookies),
+		ExtensionProfile:    c.ExtensionProfile,
 		UserAgent:           c.UserAgent,
 		DevTools:            c.DevTools,
 		AllowFileURLs:       c.AllowFileURLs,
@@ -569,6 +624,54 @@ func (c *WebViewController) OpenDevTools() {
 	if v := c.liveView(); v != nil {
 		v.OpenDevTools()
 	}
+}
+
+// TriggerExtensionAction invokes a loaded WebExtension's toolbar action (or
+// presents its popup popover anchored at anchorRect in logical window
+// coordinates) for this controller's WebView. Must not be called on the UI
+// goroutine.
+func (c *WebViewController) TriggerExtensionAction(ctx context.Context, extensionID string, anchorRect Rect) error {
+	if onUIGoroutine() {
+		return ErrWebViewUIThread
+	}
+	c.mu.Lock()
+	closed := c.closed
+	v := c.view
+	c.mu.Unlock()
+	if closed {
+		return ErrWebViewClosed
+	}
+	if v == nil {
+		return ErrWebViewUnavailable
+	}
+	av, ok := v.(webview.ExtensionActionView)
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	return av.TriggerExtensionAction(ctx, extensionID, rectToImageRect(anchorRect))
+}
+
+// OpenExtensionOptions opens the options page of a loaded WebExtension in a
+// dedicated extension-privileged window. Must not be called on the UI goroutine.
+func (c *WebViewController) OpenExtensionOptions(ctx context.Context, extensionID string) error {
+	if onUIGoroutine() {
+		return ErrWebViewUIThread
+	}
+	c.mu.Lock()
+	closed := c.closed
+	v := c.view
+	c.mu.Unlock()
+	if closed {
+		return ErrWebViewClosed
+	}
+	if v == nil {
+		return ErrWebViewUnavailable
+	}
+	av, ok := v.(webview.ExtensionActionView)
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	return av.OpenExtensionOptions(ctx, extensionID)
 }
 
 // releaseParentLink idempotently releases this popup's reference to its opener

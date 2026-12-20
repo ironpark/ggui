@@ -49,14 +49,16 @@ const (
 )
 
 type darwinRuntime struct {
-	available            bool
-	supportsPerViewProxy bool
-	supportsDataStoreID  bool
-	supportsInspectable  bool
+	available             bool
+	supportsPerViewProxy  bool
+	supportsDataStoreID   bool
+	supportsInspectable   bool
+	supportsWebExtensions bool
 
 	// Framework classes.
 	clsNSObject               objc.Class
 	clsNSView                 objc.Class
+	clsNSWindow               objc.ID
 	clsNSUUID                 objc.ID
 	clsNSURL                  objc.ID
 	clsNSURLRequest           objc.ID
@@ -77,6 +79,10 @@ type darwinRuntime struct {
 	clsWKUserScript           objc.ID
 	clsWKContentRuleListStore objc.ID
 	clsWKNavigationAction     objc.ID
+	clsWKWebExtension         objc.ID
+	clsWKWebExtensionContext  objc.ID
+	clsWKWebExtensionCtrl     objc.ID
+	clsWKWebExtensionCtrlCfg  objc.ID
 
 	// Superclass IMPs on WKWebView (bypasses KVO dynamic subclass recursion).
 	impWKPerformKeyEquivalent uintptr
@@ -174,6 +180,79 @@ var (
 	selDeleteCookieCompletion        = objc.RegisterName("deleteCookie:completionHandler:")
 	selArrayCount                    = objc.RegisterName("count")
 	selArrayObjectAtIndex            = objc.RegisterName("objectAtIndex:")
+	selAllObjects                    = objc.RegisterName("allObjects")
+	selFileURLWithPathIsDir          = objc.RegisterName("fileURLWithPath:isDirectory:")
+	selString                        = objc.RegisterName("string")
+
+	// WebExtension selectors (macOS 15.4+).
+	selSetWebExtensionController         = objc.RegisterName("setWebExtensionController:")
+	selExtWithResourceBaseURL            = objc.RegisterName("extensionWithResourceBaseURL:completionHandler:")
+	selExtDisplayName                    = objc.RegisterName("displayName")
+	selExtVersion                        = objc.RegisterName("version")
+	selExtDisplayDescription             = objc.RegisterName("displayDescription")
+	selExtDisplayActionLabel             = objc.RegisterName("displayActionLabel")
+	selExtHasOptionsPage                 = objc.RegisterName("hasOptionsPage")
+	selExtIconForSize                    = objc.RegisterName("iconForSize:")
+	selExtActionIconForSize              = objc.RegisterName("actionIconForSize:")
+	selExtRequestedPermissions           = objc.RegisterName("requestedPermissions")
+	selExtRequestedPermMatchPatterns     = objc.RegisterName("requestedPermissionMatchPatterns")
+	selExtAllRequestedMatchPatterns      = objc.RegisterName("allRequestedMatchPatterns")
+	selExtErrors                         = objc.RegisterName("errors")
+	selExtContextForExtension            = objc.RegisterName("contextForExtension:")
+	selExtSetUniqueIdentifier            = objc.RegisterName("setUniqueIdentifier:")
+	selExtUniqueIdentifier               = objc.RegisterName("uniqueIdentifier")
+	selExtSetHasAccessToPrivateData      = objc.RegisterName("setHasAccessToPrivateData:")
+	selExtSetPermStatusForPerm           = objc.RegisterName("setPermissionStatus:forPermission:")
+	selExtSetPermStatusForMatchPattern   = objc.RegisterName("setPermissionStatus:forMatchPattern:")
+	selExtWebExtension                   = objc.RegisterName("webExtension")
+	selExtOptionsPageURL                 = objc.RegisterName("optionsPageURL")
+	selExtWebViewConfiguration           = objc.RegisterName("webViewConfiguration")
+	selExtActionForTab                   = objc.RegisterName("actionForTab:")
+	selExtPerformActionForTab            = objc.RegisterName("performActionForTab:")
+	selExtUserGesturePerformedInTab      = objc.RegisterName("userGesturePerformedInTab:")
+	selExtCtrlCfgWithIdentifier          = objc.RegisterName("configurationWithIdentifier:")
+	selExtCtrlInitWithCfg                = objc.RegisterName("initWithConfiguration:")
+	selExtCtrlSetDelegate                = objc.RegisterName("setDelegate:")
+	selExtCtrlLoadContextError           = objc.RegisterName("loadExtensionContext:error:")
+	selExtCtrlUnloadContextError         = objc.RegisterName("unloadExtensionContext:error:")
+	selExtCtrlDidOpenWindow              = objc.RegisterName("didOpenWindow:")
+	selExtCtrlDidFocusWindow             = objc.RegisterName("didFocusWindow:")
+	selExtCtrlDidOpenTab                 = objc.RegisterName("didOpenTab:")
+	selExtCtrlDidCloseTabWindowIsClosing = objc.RegisterName("didCloseTab:windowIsClosing:")
+	selExtCtrlDidActivateTabPrev         = objc.RegisterName("didActivateTab:previousActiveTab:")
+	selExtActionLabel                    = objc.RegisterName("label")
+	selExtActionBadgeText                = objc.RegisterName("badgeText")
+	selExtActionPresentsPopup            = objc.RegisterName("presentsPopup")
+	selExtActionPopupPopover             = objc.RegisterName("popupPopover")
+	selExtActionAssociatedTab            = objc.RegisterName("associatedTab")
+	selPopoverShowRelativeToRect         = objc.RegisterName("showRelativeToRect:ofView:preferredEdge:")
+	selTabCfgURL                         = objc.RegisterName("url")
+	selWindowInitContentRectStyle        = objc.RegisterName("initWithContentRect:styleMask:backing:defer:")
+	selWindowSetTitle                    = objc.RegisterName("setTitle:")
+	selWindowSetContentView              = objc.RegisterName("setContentView:")
+	selWindowSetReleasedWhenClosed       = objc.RegisterName("setReleasedWhenClosed:")
+	selWindowMakeKeyAndOrderFront        = objc.RegisterName("makeKeyAndOrderFront:")
+	selWindowCenter                      = objc.RegisterName("center")
+
+	// WebExtension delegate / window / tab protocol selectors.
+	selExtDelOpenWindows          = objc.RegisterName("webExtensionController:openWindowsForExtensionContext:")
+	selExtDelFocusedWindow        = objc.RegisterName("webExtensionController:focusedWindowForExtensionContext:")
+	selExtDelOpenNewTab           = objc.RegisterName("webExtensionController:openNewTabUsingConfiguration:forExtensionContext:completionHandler:")
+	selExtDelOpenOptionsPage      = objc.RegisterName("webExtensionController:openOptionsPageForExtensionContext:completionHandler:")
+	selExtDelPromptPermissions    = objc.RegisterName("webExtensionController:promptForPermissions:inTab:forExtensionContext:completionHandler:")
+	selExtDelPromptURLs           = objc.RegisterName("webExtensionController:promptForPermissionToAccessURLs:inTab:forExtensionContext:completionHandler:")
+	selExtDelPromptMatchPatterns  = objc.RegisterName("webExtensionController:promptForPermissionMatchPatterns:inTab:forExtensionContext:completionHandler:")
+	selExtDelDidUpdateAction      = objc.RegisterName("webExtensionController:didUpdateAction:forExtensionContext:")
+	selExtDelPresentPopup         = objc.RegisterName("webExtensionController:presentPopupForAction:forExtensionContext:completionHandler:")
+	selExtWinTabs                 = objc.RegisterName("tabsForWebExtensionContext:")
+	selExtWinActiveTab            = objc.RegisterName("activeTabForWebExtensionContext:")
+	selExtWinType                 = objc.RegisterName("windowTypeForWebExtensionContext:")
+	selExtWinState                = objc.RegisterName("windowStateForWebExtensionContext:")
+	selExtWinIsPrivate            = objc.RegisterName("isPrivateForWebExtensionContext:")
+	selExtTabWebView              = objc.RegisterName("webViewForWebExtensionContext:")
+	selExtTabWindow               = objc.RegisterName("windowForWebExtensionContext:")
+	selExtTabIsSelected           = objc.RegisterName("isSelectedForWebExtensionContext:")
+	selExtTabShouldGrantOnGesture = objc.RegisterName("shouldGrantPermissionsOnUserGestureForWebExtensionContext:")
 
 	// WebKit selectors.
 	selInitWithFrameConfig    = objc.RegisterName("initWithFrame:configuration:")
@@ -254,6 +333,7 @@ func loadDarwinRuntime() *darwinRuntime {
 
 		rt.clsNSObject = objc.GetClass("NSObject")
 		rt.clsNSView = objc.GetClass("NSView")
+		rt.clsNSWindow = objc.ID(objc.GetClass("NSWindow"))
 		rt.clsNSUUID = objc.ID(objc.GetClass("NSUUID"))
 		rt.clsNSURL = objc.ID(objc.GetClass("NSURL"))
 		rt.clsNSURLRequest = objc.ID(objc.GetClass("NSURLRequest"))
@@ -274,9 +354,18 @@ func loadDarwinRuntime() *darwinRuntime {
 		rt.clsWKUserScript = objc.ID(objc.GetClass("WKUserScript"))
 		rt.clsWKContentRuleListStore = objc.ID(objc.GetClass("WKContentRuleListStore"))
 		rt.clsWKNavigationAction = objc.ID(objc.GetClass("WKNavigationAction"))
+		rt.clsWKWebExtension = objc.ID(objc.GetClass("WKWebExtension"))
+		rt.clsWKWebExtensionContext = objc.ID(objc.GetClass("WKWebExtensionContext"))
+		rt.clsWKWebExtensionCtrl = objc.ID(objc.GetClass("WKWebExtensionController"))
+		rt.clsWKWebExtensionCtrlCfg = objc.ID(objc.GetClass("WKWebExtensionControllerConfiguration"))
 		if rt.clsWKWebView == 0 || rt.clsWKWebViewConfiguration == 0 {
 			return
 		}
+		rt.supportsWebExtensions = rt.clsWKWebExtension != 0 &&
+			rt.clsWKWebExtensionContext != 0 &&
+			rt.clsWKWebExtensionCtrl != 0 &&
+			rt.clsWKWebExtensionCtrlCfg != 0 &&
+			objc.Send[bool](rt.clsWKWebViewConfiguration, selInstancesRespondToSelector, selSetWebExtensionController)
 
 		var classGetMethodImpl func(cls objc.Class, sel objc.SEL) uintptr
 		purego.RegisterLibFunc(&classGetMethodImpl, objcLib, "class_getMethodImplementation")

@@ -89,6 +89,40 @@ type Cookie struct {
 	SameSite CookieSameSite
 }
 
+// ExtensionSpec describes one WebExtension source (unpacked directory or
+// .zip/.xpi archive containing manifest.json) to load into a WebView extension
+// profile.
+type ExtensionSpec struct {
+	ID   string
+	Path string
+}
+
+// ExtensionInfo describes a loaded WebExtension's parsed metadata and current
+// toolbar action state.
+type ExtensionInfo struct {
+	ID             string
+	Path           string
+	Name           string
+	Version        string
+	Description    string
+	HasPopup       bool
+	HasOptionsPage bool
+	OptionsURL     string
+	ActionLabel    string
+	BadgeText      string
+	Icon           *image.RGBA
+	Permissions    []string
+	HostPatterns   []string
+	Errors         []string
+}
+
+// ExtensionHooks receives asynchronous notifications from a loaded WebExtension
+// profile (for example opening a new tab or updating a toolbar action badge).
+type ExtensionHooks struct {
+	OnOpenTab      func(url string)
+	OnActionUpdate func(extensionID string)
+}
+
 // Config configures a native WebView instance's storage, proxy, and security boundaries.
 type Config struct {
 	StoreID             string
@@ -96,6 +130,7 @@ type Config struct {
 	DataDir             string
 	InitialURL          string
 	InitialCookies      []Cookie
+	ExtensionProfile    string
 	UserAgent           string
 	DevTools            bool
 	AllowFileURLs       bool
@@ -434,6 +469,24 @@ type PopupCloseBinder interface {
 type CookieView interface {
 	SetCookies(ctx context.Context, cookies []Cookie) error
 	DeleteAllCookies(ctx context.Context) error
+}
+
+// ExtensionActionView is an optional View interface for invoking a loaded
+// WebExtension's toolbar action (or presenting its native popup popover) and
+// opening its options page. Both methods share EvalJS's threading rule.
+type ExtensionActionView interface {
+	TriggerExtensionAction(ctx context.Context, extensionID string, anchorRect image.Rectangle) error
+	OpenExtensionOptions(ctx context.Context, extensionID string) error
+}
+
+// ExtensionDriver is an optional Driver interface for backends that support
+// loading standard WebExtensions (MV2/MV3 manifest.json) into named profiles
+// shared across WebViews.
+type ExtensionDriver interface {
+	ExtensionsAvailable() bool
+	SyncExtensions(ctx context.Context, profileID string, specs []ExtensionSpec) ([]ExtensionInfo, error)
+	LoadedExtensions(ctx context.Context, profileID string) ([]ExtensionInfo, error)
+	SetExtensionHooks(profileID string, hooks ExtensionHooks)
 }
 
 // Driver creates platform WebView instances.

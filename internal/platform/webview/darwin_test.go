@@ -13,6 +13,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -1537,5 +1539,103 @@ func TestDarwinWKWebViewCookiesInitialSetAndDelete(t *testing.T) {
 	rec.waitTitle(t, "third")
 	if thirdHdr := cookieFor("/third"); thirdHdr != "" {
 		t.Fatalf("/third Cookie header after DeleteAllCookies = %q, want empty", thirdHdr)
+	}
+}
+
+func TestDarwinWKWebExtensionMV3ContentScriptAndUnload(t *testing.T) {
+	ed, ok := DefaultDriver().(ExtensionDriver)
+	if !ok || !ed.ExtensionsAvailable() {
+		t.Skip("WKWebExtension requires macOS 15.4+")
+	}
+
+	extDir := t.TempDir()
+	manifest := `{
+		"manifest_version": 3,
+		"name": "Mako Test Extension",
+		"version": "1.2.3",
+		"description": "Injects a test marker into pages",
+		"permissions": ["storage"],
+		"host_permissions": ["http://127.0.0.1/*"],
+		"action": {
+			"default_title": "Mako Test Action",
+			"default_popup": "popup.html"
+		},
+		"content_scripts": [{
+			"matches": ["http://127.0.0.1/*"],
+			"js": ["content.js"],
+			"run_at": "document_idle"
+		}]
+	}`
+	if err := os.WriteFile(filepath.Join(extDir, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	contentJS := `
+		var el = document.createElement('div');
+		el.id = 'mako-ext-marker';
+		el.textContent = 'injected-ok';
+		document.body.appendChild(el);
+	`
+	if err := os.WriteFile(filepath.Join(extDir, "content.js"), []byte(contentJS), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extDir, "popup.html"), []byte(`<!doctype html><html><body>Popup OK</body></html>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	const profileID = "test-ext-mv3"
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanCancel()
+		_, _ = ed.SyncExtensions(cleanCtx, profileID, nil)
+	})
+
+	infos, err := ed.SyncExtensions(ctx, profileID, []ExtensionSpec{{ID: "mako.test.ext", Path: extDir}})
+	if err != nil {
+		t.Fatalf("SyncExtensions failed: %v", err)
+	}
+	if len(infos) != 1 {
+		t.Fatalf("len(infos) = %d, want 1", len(infos))
+	}
+	if infos[0].Name != "Mako Test Extension" || infos[0].Version != "1.2.3" || !infos[0].HasPopup || infos[0].ActionLabel != "Mako Test Action" {
+		t.Fatalf("unexpected ExtensionInfo: %+v", infos[0])
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintf(w, `<!doctype html><html><head><title>ExtPage</title></head><body>hello</body></html>`)
+	}))
+	defer srv.Close()
+
+	win := newTestNSWindow(t, 320, 240)
+	rec := &recorder{}
+	dv := newTestView(t, win, Config{
+		Ephemeral:        true,
+		ExtensionProfile: profileID,
+		InitialURL:       srv.URL + "/page",
+	}, rec.callbacks())
+	rec.waitTitle(t, "ExtPage")
+
+	// Wait for the MV3 content script to inject #mako-ext-marker into the DOM.
+	waitFor(t, 5*time.Second, "content script injection", func() bool {
+		return evalJSOK(dv, `(document.getElementById('mako-ext-marker') || {}).textContent || ''`) == `"injected-ok"`
+	})
+
+	// Unload extension and confirm a fresh page does not get the marker.
+	after, err := ed.SyncExtensions(ctx, profileID, nil)
+	if err != nil {
+		t.Fatalf("unload SyncExtensions failed: %v", err)
+	}
+	if len(after) != 0 {
+		t.Fatalf("expected 0 loaded extensions after unload, got %d", len(after))
+	}
+	dv.LoadURL(srv.URL + "/after-unload")
+	waitFor(t, 5*time.Second, "after-unload navigation", func() bool {
+		return strings.HasSuffix(evalJSOK(dv, `location.pathname`), `/after-unload"`)
+	})
+	time.Sleep(150 * time.Millisecond)
+	if got := evalJSOK(dv, `(document.getElementById('mako-ext-marker') || {}).textContent || ''`); got != `""` {
+		t.Fatalf("marker unexpectedly present after unload: %s", got)
 	}
 }
