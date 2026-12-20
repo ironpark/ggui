@@ -1709,3 +1709,114 @@ func TestDarwinWKWebExtensionCompatShimBackgroundScript(t *testing.T) {
 		t.Fatalf("unexpected extension runtime errors: %v", infos[0].Errors)
 	}
 }
+
+func TestDarwinWKWebExtensionPopupTabsGetCurrentUndefined(t *testing.T) {
+	ed, ok := DefaultDriver().(ExtensionDriver)
+	if !ok || !ed.ExtensionsAvailable() {
+		t.Skip("WKWebExtension requires macOS 15.4+")
+	}
+
+	extDir := t.TempDir()
+	manifest := `{
+		"manifest_version": 3,
+		"name": "Popup Size Test",
+		"description": "Verifies tabs.getCurrent() returns undefined in action popups",
+		"version": "1.0.0",
+		"permissions": ["tabs"],
+		"action": {
+			"default_popup": "popup.html"
+		}
+	}`
+	popupHTML := `<!doctype html><html><head><style>
+		:root { --w: 520px; --h: 410px; }
+		html, body { margin: 0; width: var(--w); height: var(--h); }
+	</style></head><body><div id="state">pending</div><script src="popup.js"></script></body></html>`
+	popupJS := `(async () => {
+		const tab = await browser.tabs.getCurrent();
+		if (tab !== undefined) {
+			document.documentElement.style.setProperty('--w', '100%');
+			document.documentElement.style.setProperty('--h', '100%');
+		}
+		document.getElementById('state').textContent = tab === undefined ? 'undefined' : 'defined';
+	})();`
+	if err := os.WriteFile(filepath.Join(extDir, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extDir, "popup.html"), []byte(popupHTML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extDir, "popup.js"), []byte(popupJS), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	const profileID = "test-ext-popup-getcurrent"
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanCancel()
+		_, _ = ed.SyncExtensions(cleanCtx, profileID, nil)
+	})
+
+	if _, err := ed.SyncExtensions(ctx, profileID, []ExtensionSpec{{ID: "mako.popup.size", Path: extDir}}); err != nil {
+		t.Fatalf("SyncExtensions failed: %v", err)
+	}
+
+	win := newTestNSWindow(t, 800, 600)
+	rec := &recorder{}
+	dv := newTestView(t, win, Config{Ephemeral: true, ExtensionProfile: profileID}, rec.callbacks())
+	dv.LoadHTML(`<!doctype html><title>Host</title><body>host</body>`, "https://example.com/")
+	rec.waitTitle(t, "Host")
+
+	var action, pop, popupWV objc.ID
+	runOnMain(func() {
+		prof := extProfiles[profileID]
+		ent := prof.entries["mako.popup.size"]
+		action = ent.ctx.Send(selExtActionForTab, dv.extTab.obj).Send(cocoa.SelRetain)
+		pop = action.Send(selExtActionPopupPopover).Send(cocoa.SelRetain)
+		popupWV = action.Send(objc.RegisterName("popupWebView")).Send(cocoa.SelRetain)
+		pop.Send(selPopoverShowRelativeToRect, cocoa.Rect{
+			Origin: cocoa.Point{X: 400, Y: 540},
+			Size:   cocoa.Size{W: 32, H: 28},
+		}, win.container, nsRectEdgeMinY)
+	})
+	defer runOnMain(func() {
+		if pop != 0 {
+			pop.Send(objc.RegisterName("close"))
+			pop.Send(cocoa.SelRelease)
+		}
+		if popupWV != 0 {
+			popupWV.Send(cocoa.SelRelease)
+		}
+		if action != 0 {
+			action.Send(cocoa.SelRelease)
+		}
+	})
+
+	waitFor(t, 5*time.Second, "popup tabs.getCurrent() resolves to undefined", func() bool {
+		ch := make(chan string, 1)
+		runOnMain(func() {
+			blk := objc.NewBlock(func(_ objc.Block, res, errID objc.ID) {
+				if errID != 0 {
+					ch <- ""
+					return
+				}
+				ch <- nsObjectToJSON(res)
+			})
+			popupWV.Send(selEvaluateJavaScript, cocoa.String(`(document.getElementById('state') || {}).textContent || ''`), blk)
+			blk.Release()
+		})
+		return <-ch == `"undefined"`
+	})
+
+	waitFor(t, 3*time.Second, "popover preferredContentSize matches 520x410", func() bool {
+		var sz cocoa.Size
+		runOnMain(func() {
+			vc := pop.Send(objc.RegisterName("contentViewController"))
+			if vc != 0 {
+				sz = objc.Send[cocoa.Size](vc, objc.RegisterName("preferredContentSize"))
+			}
+		})
+		return sz.W == 520 && sz.H == 410
+	})
+}

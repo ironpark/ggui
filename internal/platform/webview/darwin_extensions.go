@@ -211,6 +211,44 @@ const webExtensionCompatShimScript = `(function() {
       def(ns.tabs, 'onDetached', noopEvent());
       def(ns.tabs, 'onReplaced', noopEvent());
       def(ns.tabs, 'onZoomChange', noopEvent());
+      // Per W3C/Chrome/Firefox WebExtension spec, tabs.getCurrent() must
+      // resolve to undefined when called from a non-tab context (such as an
+      // action popup or background page). macOS WKWebExtension returns the
+      // action's associated webpage tab instead, which tricks extensions like
+      // Proton Pass into thinking the popup is an expanded full tab and
+      // collapsing their CSS dimensions to 100% x 100%.
+      if (typeof ns.tabs.getCurrent === 'function' && !ns.tabs.getCurrent.__makoWrapped) {
+        var origGetCurrent = ns.tabs.getCurrent.bind(ns.tabs);
+        var wrappedGetCurrent = function(cb) {
+          var filterTab = function(tab) {
+            if (!tab || typeof tab !== 'object') return undefined;
+            var origin = (typeof location !== 'undefined' && location && location.origin) || '';
+            if (origin && origin.indexOf('webkit-extension://') === 0) {
+              if (!tab.url || tab.url.indexOf(origin) !== 0) return undefined;
+            }
+            return tab;
+          };
+          if (typeof cb === 'function') {
+            return origGetCurrent(function(tab) {
+              try { cb(filterTab(tab)); } catch (e) {}
+            });
+          }
+          var p = origGetCurrent();
+          if (p && typeof p.then === 'function') {
+            return p.then(filterTab);
+          }
+          return Promise.resolve(filterTab(p));
+        };
+        wrappedGetCurrent.__makoWrapped = true;
+        try {
+          Object.defineProperty(ns.tabs, 'getCurrent', {
+            value: wrappedGetCurrent,
+            writable: true,
+            configurable: true,
+            enumerable: true
+          });
+        } catch (e) {}
+      }
     }
     if (ns.windows) {
       def(ns.windows, 'WINDOW_ID_NONE', -1);
