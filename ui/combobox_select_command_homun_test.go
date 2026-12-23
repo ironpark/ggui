@@ -156,11 +156,29 @@ func focusedLabel(p *ggui.Probe) string {
 	return n.Name
 }
 
+// outsidePoint is a point off the field and its popup. In a small window the
+// popup covers the "Outside" box, and a click there would pick an option.
 func outsidePoint(p *ggui.Probe, size ggui.Size) ggui.Point {
+	sem := p.Semantics()
+	var pts []ggui.Point
 	if n, ok := p.Find("Outside"); ok {
-		return n.Rect.Center()
+		pts = append(pts, n.Rect.Center())
 	}
-	return ggui.Pt(size.W-8, size.H-8)
+	pts = append(pts,
+		ggui.Pt(size.W-8, size.H-8), ggui.Pt(8, size.H-8),
+		ggui.Pt(size.W-8, 8), ggui.Pt(8, 8))
+	for _, pt := range pts {
+		covered := false
+		for _, role := range []ggui.Role{ggui.RoleOption, ggui.RoleButton, ggui.RoleCombobox} {
+			for _, n := range sem.Nodes(role) {
+				covered = covered || n.Rect.Contains(pt)
+			}
+		}
+		if !covered {
+			return pt
+		}
+	}
+	return ggui.Pt(-1, -1)
 }
 
 // ---- 1. Combobox (single-select) stateful property & fuzz ----

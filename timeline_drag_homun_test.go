@@ -1074,6 +1074,7 @@ type dragDropWidget struct {
 	visible           bool
 	hoverDepth        int
 	rebuiltSinceHover bool
+	next              *dragDropWidget // the instance that replaced this one, if any
 	acceptHook        dragHookKind
 	enterHook         dragHookKind
 	leaveHook         dragHookKind
@@ -1112,6 +1113,14 @@ func (d *dragDropWidget) AcceptsDrop(any) bool {
 	return d.accepts
 }
 
+// latest is the instance that now stands for d's zone.
+func (d *dragDropWidget) latest() *dragDropWidget {
+	for d.next != nil {
+		d = d.next
+	}
+	return d
+}
+
 func (d *dragDropWidget) DropHover(over bool) {
 	d.hoverHistory = append(d.hoverHistory, over)
 	if over {
@@ -1129,6 +1138,13 @@ func (d *dragDropWidget) DropHover(over bool) {
 	} else {
 		d.rebuiltSinceHover = false
 		d.hoverDepth--
+		// A zone rebuilt while hidden is not in the tree for the drag to
+		// find, so the instance it was over hears that it left. One that
+		// shows must hear it itself.
+		if last := d.latest(); last != d && !last.visible && last.rebuiltSinceHover {
+			last.rebuiltSinceHover = false
+			last.hoverDepth = 0
+		}
 		if d.hoverDepth < 0 {
 			d.s.invariantErr = homun.WithFailureID("timeline_drag:drop_hover_unbalanced",
 				fmt.Errorf("target %d unbalanced DropHover(false): depth=%d history=%v", d.id, d.hoverDepth, d.hoverHistory))
@@ -1447,6 +1463,7 @@ func dragLifecycleConfig() stateful.Config[*dragSUT, dragModel] {
 							dropCount:         old.dropCount,
 							overCount:         old.overCount,
 						}
+						old.next = s.zones[0]
 					}
 					s.p.Frame()
 					return mode

@@ -952,6 +952,52 @@ func dragDropActions() []stateful.ActionSpec[*dragDropSUT, dragDropModel] {
 				m.activeDrag = o.activeDrag
 				return nil
 			}),
+
+		// A row held at an edge of the list scrolls it. DragReorderTo gets
+		// there only when a drag is on and its target happens to be an edge,
+		// which whole runs went without. It is last: the replays pinned below
+		// name a rule by its place.
+		stateful.StaticRule("DragToEdge", 4, gen.Bool(),
+			func(s S, top bool) outcome {
+				items := s.p.Read(s.items)
+				if len(items) == 0 || s.dragSrc.Dragging() || s.p.Read(s.disabled) {
+					return outcome{items: items, activeDrag: s.list.Dragging() || s.dragSrc.Dragging()}
+				}
+				if !s.list.Dragging() {
+					s.sc.JumpTo(0)
+					s.frame()
+					pt, ok := s.rowGrabPoint(0)
+					if !ok {
+						return outcome{items: items}
+					}
+					s.p.Press(pt)
+					s.now = s.now.Add(16 * time.Millisecond)
+					s.p.Move(pt.Add(ggui.Pt(0, 10)))
+					s.frame()
+				}
+				wasDragging := s.list.Dragging()
+				before := s.sc.Offset()
+				edge := ggui.Pt(40, s.cfg.scrollH-4)
+				if top && before > 0 {
+					edge.Y = 4
+				}
+				for range 4 {
+					s.now = s.now.Add(25 * time.Millisecond)
+					s.p.Move(edge)
+					s.frame()
+				}
+				return outcome{
+					items:      s.p.Read(s.items),
+					activeDrag: s.list.Dragging() || s.dragSrc.Dragging(),
+					autoScroll: wasDragging && math.Abs(s.sc.Offset()-before) > 0.1,
+				}
+			},
+			func(m *M, _ bool, o outcome) error {
+				m.items = slices.Clone(o.items)
+				m.activeDrag = o.activeDrag
+				m.hitAutoScroll = m.hitAutoScroll || o.autoScroll
+				return nil
+			}),
 	}
 }
 
@@ -2364,7 +2410,7 @@ func TestDragVirtualSelectionHomunRegressions(t *testing.T) {
 	// Bug 1: Reorderable.autoScroll mutated Scroll offset mid-Paint, tearing
 	// rows vs scrollbar and failing Probe.Strict.
 	t.Run("Bug1_ReorderableAutoScrollDefersUntilAfterPaint", func(t *testing.T) {
-		homun.Replay(t, "v1:016b3306:8:3ce2464b5487f39c:0000000000010002",
+		homun.Replay(t, "v1:016b3306:8:f70578a5ef50c999:0000000000010002",
 			dragDropStatefulProperty, homun.WithPropID("widget_dragdrop_stateful"), homun.WithWorkers(1))
 
 		// Verify edge auto-scroll still advances both downward and upward on subsequent frames.
@@ -2416,7 +2462,7 @@ func TestDragVirtualSelectionHomunRegressions(t *testing.T) {
 
 	// Bug 3: Reorderable and DragSource kept dragging when Disabled(true) mid-drag.
 	t.Run("Bug3_DisabledMidDragCancels", func(t *testing.T) {
-		homun.Replay(t, "v1:016b3306:11:3239a2b6119fc59b:0000000000010000010601",
+		homun.Replay(t, "v1:016b3306:11:c5eb0ab2c1175a3b:0000000000010000010601",
 			dragDropStatefulProperty, homun.WithPropID("widget_dragdrop_stateful"), homun.WithWorkers(1))
 
 		s := newDragDropSUT(dragDropCfg{scrollH: 100, preview: true}, initialDVSRows(4))
