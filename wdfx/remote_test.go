@@ -177,7 +177,10 @@ func TestRemoteScreens(t *testing.T) {
 	for {
 		switch m := receive().(type) {
 		case *remote.Batch:
-			send(&remote.Ack{Seq: m.Seq})
+			// The app may already have sent Closed and exited behind this
+			// batch, so the ack can meet a closed socket; Closed is still
+			// to be read.
+			_ = conn.Send(&remote.Ack{Seq: m.Seq})
 		case *remote.Closed:
 			if err := cmd.Wait(); err != nil {
 				t.Fatal(err)

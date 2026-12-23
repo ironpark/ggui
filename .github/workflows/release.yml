@@ -1,10 +1,11 @@
 name: Release ggui
 
 # A tag vX.Y.Z publishes a GitHub release for the ggui library module.
-# Before publishing, check-ci verifies that ci.yml has already succeeded for
-# the tagged commit SHA (or waits if a CI run for that SHA is in progress) so
-# release tags do not redundantly re-run CI. If no CI run exists for the SHA,
-# verify invokes ci.yml once as a fallback.
+# Before publishing, check-ci verifies that ci.yml has already passed for
+# the tagged commit SHA, as .github/ci-passed.sh judges a run (or waits if a
+# CI run for that SHA is in progress), so release tags do not redundantly
+# re-run CI. If no passing CI run exists for the SHA, verify invokes ci.yml
+# once as a fallback, and verified judges that run the same way.
 on:
   push:
     tags: ['v*']
@@ -16,34 +17,44 @@ jobs:
   check-ci:
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       actions: read
+      checks: read
     outputs:
       ci_passed: ${{ steps.check.outputs.ci_passed }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+      # A run passed when .github/ci-passed.sh says so: when its jobs
+      # succeeded, but for macOS jobs GitHub found no runner for.
       - name: Check existing CI status for commit
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          passed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=completed&per_page=20" \
-            --jq '[.workflow_runs[] | select(.conclusion == "success" and .event != "schedule")] | length')
-          if [ "${passed:-0}" -gt 0 ]; then
-            echo "CI already passed for ${GITHUB_SHA}; skipping duplicate CI run."
-            echo "ci_passed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          runs="repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=20"
+          for run in $(gh api "$runs&status=completed" \
+            --jq '.workflow_runs[] | select(.event != "schedule" and (.conclusion == "success" or .conclusion == "failure")) | .id'); do
+            if .github/ci-passed.sh "$run"; then
+              echo "CI already passed for ${GITHUB_SHA} in run ${run}; skipping duplicate CI run."
+              echo "ci_passed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
 
-          running=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=20" \
+          running=$(gh api "$runs" \
             --jq '[.workflow_runs[] | select((.status == "in_progress" or .status == "queued" or .status == "waiting") and .event != "schedule")][0].id // ""')
           if [ -n "$running" ]; then
             echo "Waiting for in-progress CI run ${running} on ${GITHUB_SHA}..."
-            gh run watch "$running" --exit-status --compact
+            gh run watch "$running" --compact
+            .github/ci-passed.sh "$running"
             echo "ci_passed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          echo "No existing CI run found for ${GITHUB_SHA}; running fallback CI verification."
+          echo "No passing CI run found for ${GITHUB_SHA}; running fallback CI verification."
           echo "ci_passed=false" >> "$GITHUB_OUTPUT"
 
   verify:
@@ -55,12 +66,35 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/ci.yml
 
-  release:
+  # The fallback run's macOS jobs may find no runner either: its jobs are
+  # judged as check-ci judges a run of ci.yml.
+  verified:
     needs: [check-ci, verify]
     if: >-
-      always() && !cancelled() &&
+      !cancelled() &&
       needs.check-ci.result == 'success' &&
-      (needs.verify.result == 'success' || needs.verify.result == 'skipped')
+      needs.check-ci.outputs.ci_passed != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+      - name: Check the fallback CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: .github/ci-passed.sh "$GITHUB_RUN_ID" "verify / "
+
+  release:
+    needs: [check-ci, verified]
+    if: >-
+      !cancelled() &&
+      needs.check-ci.result == 'success' &&
+      (needs.check-ci.outputs.ci_passed == 'true' || needs.verified.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
