@@ -185,6 +185,9 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 		return
 	}
 	win := c.toWindow(r)
+	if f.strictUnseen(r, win) {
+		return
+	}
 	vis := win
 	layoutVis := win
 	if r.Empty() {
@@ -210,6 +213,27 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 	}
 	op := strictDrawOp{kind: kind, rect: win, vis: layoutVis, rgba: packColorRGBA(col), extra: extra}
 	f.strict.draws = append(f.strict.draws, op)
+}
+
+// strictUnseen reports whether a draw of r, which is win in the window, can
+// show nothing, so that Strict does not compare it. A frame does not paint a
+// Layer that lies outside the image it draws into, where the reference, which
+// has no image, paints it all the same. And a Rect so thin that its far edge
+// rounds to its near one has a size but no area: a repaint of the region it is
+// in passes it over.
+func (f *frameState) strictUnseen(r, win Rect) bool {
+	if !r.Empty() && win.Intersect(win).Empty() {
+		return true
+	}
+	if f.logical.W <= 0 || f.logical.H <= 0 {
+		return false
+	}
+	if r.Empty() {
+		// A text's Rect has its height alone: it may start left of the
+		// window and reach into it.
+		return win.Origin.X >= f.logical.W || win.Origin.Y >= f.logical.H || win.Origin.Y+win.Size.H < 0
+	}
+	return !win.Overlaps(Rect{Size: f.logical})
 }
 
 // RecordStrictText records a headless text draw operation for Probe.Strict
