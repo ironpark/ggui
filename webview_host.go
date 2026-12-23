@@ -483,7 +483,12 @@ func (w *Window) reconcileWebViews(fs *frameState, scale float64, sink underlayS
 		// Release lease & reactive focus on UI thread now; pass ONLY the guarded
 		// native hide call to the main-thread present hook.
 		v := ctrl.detachLease(w)
-		if v == nil {
+		if v != nil {
+			// As detachFrom does: a view that keeps the focus while it is
+			// hidden has it still when it is mounted again, with ggui's
+			// focus elsewhere.
+			v.Blur()
+		} else {
 			v = prev.view
 		}
 		if v != nil {

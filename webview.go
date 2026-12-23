@@ -194,6 +194,7 @@ type WebViewController struct {
 	hasHTML           bool
 	zoom              float64
 	suspended         bool
+	inputStale        bool // Suspend's reset of keyProxy and focus has yet to run
 	closed            bool
 	hasOpener         bool
 	parent            *WebViewController
@@ -704,6 +705,7 @@ func (c *WebViewController) Suspend() bool {
 		return false
 	}
 	c.suspended = true
+	c.inputStale = true
 	c.gen++
 	v := c.view
 	c.view = nil
@@ -717,15 +719,30 @@ func (c *WebViewController) Suspend() bool {
 		v.Close()
 	}
 	c.dispatchUI(owner, lastOwner, func() {
-		c.keyProxy.resetInput()
 		if owner != nil {
 			owner.web.forgetAndInvalidate(c)
 			owner.markDirty(dirtyOther)
 		}
-		reactive.Set(c.focused, false)
-		reactive.Set(c.loading, false)
+		c.resetStaleInput()
 	})
 	return true
+}
+
+// resetStaleInput forgets the input state of the view Suspend closed, once.
+// Suspend posts it to the window that had the view, which may run it only
+// after another window has resumed c: attach does it first then, and the late
+// one leaves the new view's pointer, keys and focus alone. UI thread only.
+func (c *WebViewController) resetStaleInput() {
+	c.mu.Lock()
+	stale := c.inputStale
+	c.inputStale = false
+	c.mu.Unlock()
+	if !stale {
+		return
+	}
+	c.keyProxy.resetInput()
+	reactive.Set(c.focused, false)
+	reactive.Set(c.loading, false)
 }
 
 // Close permanently tears down the controller and its underlying native WebView.
@@ -1182,6 +1199,7 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 	c.mu.Unlock()
 
 	closePendingPopups(pendingPopups)
+	c.resetStaleInput()
 
 	// Marshal old-window cleanup onto oldOwner's UI thread (never mutate another
 	// window's mounted map directly!). Release any held keys and leave pointer
@@ -1190,6 +1208,11 @@ func (c *WebViewController) attach(w *Window, drv webview.Driver, target webview
 	if oldOwner != nil && oldOwner != w {
 		c.keyProxy.releaseKeys()
 		c.keyProxy.leavePointer()
+		// Nor does the focus follow the view: w gives it when it focuses the slot.
+		if existingView != nil {
+			existingView.Blur()
+		}
+		reactive.Set(c.focused, false)
 		old := oldOwner
 		runOnOwnerUI(old, true, func() {
 			old.web.forgetAndInvalidate(c)
@@ -1343,6 +1366,23 @@ type webViewKeyHandler struct {
 	held    []KeyboardKey // the keys forwarded down and not yet up
 }
 
+// outlived reports whether the window whose input is being delivered has lost
+// the view to another one, and still has the region of its last frame.
+func (h *webViewKeyHandler) outlived() bool {
+	l := runningLoop()
+	if l == nil {
+		return false
+	}
+	w, ok := l.host.(*Window)
+	if !ok || w == nil {
+		return false
+	}
+	h.ctrl.mu.Lock()
+	owner := h.ctrl.owner
+	h.ctrl.mu.Unlock()
+	return owner != nil && owner != w
+}
+
 func (h *webViewKeyHandler) resetPointer() {
 	h.ptrView = nil
 	h.buttons = 0
@@ -1427,6 +1467,9 @@ func (h *webViewKeyHandler) HandleKey(ev KeyEvent) {
 			v.Focus()
 		}
 	case KeyBlur:
+		if h.outlived() {
+			return // the view, and its focus, are another window's
+		}
 		h.releaseKeys()
 		if v := h.ctrl.liveView(); v != nil {
 			v.Blur()
@@ -1545,7 +1588,7 @@ func webPointerButton(b MouseButton) webview.PointerButton {
 // pointer goes.
 func (h *webViewKeyHandler) HandlePointer(ev PointerEvent) bool {
 	pv := h.ctrl.pointerView(nil)
-	if pv == nil {
+	if pv == nil || h.outlived() {
 		return false
 	}
 	if h.ptrView != pv {

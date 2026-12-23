@@ -494,6 +494,7 @@ type wvcCtrlModel struct {
 	retryAt     time.Time
 	crashHold   bool
 	crashWindow int
+	replaced    bool // a crash took the first view, and the state it had
 }
 
 type wvcWinModel struct {
@@ -623,6 +624,15 @@ func (m *wvcModel) expectedRegion(win int) (slot image.Rectangle, occs []image.R
 	return slot, occs
 }
 
+// ptrRouted reports whether what the pointer does over win's slot reaches the
+// view: win painted the slot with the view routed, and has not lost the view
+// to the other window since.
+func (m *wvcModel) ptrRouted(win int) bool {
+	wm := &m.win[win]
+	cm := m.ctrls[wm.pubSlot]
+	return wm.pubPtrRoute && cm != nil && cm.owner == win
+}
+
 func (m *wvcModel) isOccludedAt(win, target int) bool {
 	wm := &m.win[win]
 	if target == wvcPtPopover && wm.pubPopover {
@@ -736,10 +746,27 @@ func (m *wvcModel) applyFrame(win int, pm wvsPresent, obs wvcFrameObs) error {
 					return fmt.Errorf("ctrl%d: native view #%d created while crash gate active (crashHold=%v now=%v retryAt=%v)",
 						cm.id, obs.SlotViewID, cm.crashHold, m.now, cm.retryAt)
 				}
+			} else if obs.Fr.Painted == FramePartial && cm.viewID == 0 && obs.SlotViewID == 0 {
+				// A frame painted in part attaches nothing. The timer that wakes
+				// the window for a whole one as the backoff ends goes by the
+				// wall clock, not the test's.
+				revealed = false
 			} else if obs.Fr.Painted != FrameSkipped {
 				if obs.SlotViewID == 0 {
 					return fmt.Errorf("ctrl%d: expected live native view after painted frame on win%d (crashHold=%v now=%v retryAt=%v)",
 						cm.id, win, cm.crashHold, m.now, cm.retryAt)
+				}
+				// A key is let go whenever focus leaves the slot, to a modal say.
+				if vp := m.viewProto(obs.SlotViewID); len(vp.held) > 0 {
+					vp.held = slices.DeleteFunc(vp.held, func(k KeyboardKey) bool {
+						up := false
+						for _, ev := range obs.SlotKeys {
+							if ev.Key == k {
+								up = !ev.Pressed
+							}
+						}
+						return up
+					})
 				}
 				wasOwnedHere := cm.owner == win && cm.viewID == obs.SlotViewID
 				if cm.viewID != obs.SlotViewID {
@@ -958,6 +985,12 @@ func wvcCheckRectSet(label string, got []image.Rectangle, slot image.Rectangle, 
 
 func wvcInvariant(s *wvcSUT, m wvcModel) error {
 	var errs []error
+
+	// What a step left undrained: the next would reset it unseen, and with it
+	// a leave the view heard.
+	if err := m.applyAllPointerInputs(s.drainAllPointerInputs()); err != nil {
+		errs = append(errs, err)
+	}
 
 	for wi, ww := range s.wins {
 		wm := &m.win[wi]
@@ -1406,6 +1439,7 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 			}
 			m.drainPendingPopupsOf(cm.id)
 			cm.viewID = 0
+			cm.replaced = true
 			cm.owner = -1
 			cm.focused = false
 			cm.lastError = r.LastErr
@@ -1606,7 +1640,7 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 				return fmt.Errorf("win%d PointerMove(%s) other: %w", a.Win, wvcPtName(a.Target), err)
 			}
 			wm := &m.win[a.Win]
-			routedBefore := wm.pubPtrRoute
+			routedBefore := m.ptrRouted(a.Win)
 			occludedBefore := m.isOccludedAt(a.Win, a.Target)
 			inSlot := m.isInSlotTarget(a.Target)
 			allow := routedBefore && (wm.pressedOnWV || (inSlot && !occludedBefore))
@@ -1693,10 +1727,10 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 			}
 		},
 		func(m *wvcModel, win int, r dragOutRes) error {
-			m.now = m.now.Add(64 * time.Millisecond)
 			if r.ViewID == 0 {
-				return nil
+				return nil // the SUT returned before it moved the clock
 			}
+			m.now = m.now.Add(64 * time.Millisecond)
 			if err := m.validatePointerBatch(r.ViewID, r.PressPtrs, nil, true); err != nil {
 				return fmt.Errorf("win%d dragOut press: %w", win, err)
 			}
@@ -1749,7 +1783,7 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 		stateful.RuleOpts[wvcModel, int]{
 			Pre: func(m wvcModel, win int) bool {
 				wm := m.win[win]
-				return shown(m, win) && wm.pubPtrRoute && !wm.pressedOnWV && wm.slot >= 0 && wm.slot == wm.pubSlot && !wm.modal && !wm.popover && !wm.pubModal && !wm.pubPopover
+				return shown(m, win) && m.ptrRouted(win) && !wm.pressedOnWV && wm.slot >= 0 && wm.slot == wm.pubSlot && !wm.modal && !wm.popover && !wm.pubModal && !wm.pubPopover
 			},
 		},
 	)
@@ -1810,14 +1844,14 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 			return multiClickRes{ViewID: mv.ID, First: first, Second: second, Obs: obs}
 		},
 		func(m *wvcModel, a multiClickArgs, r multiClickRes) error {
+			if r.ViewID == 0 {
+				return nil // the SUT returned before it moved the clock
+			}
 			m.now = m.now.Add(webViewClickInterval + 10*time.Millisecond)
 			if a.WithinTime {
 				m.now = m.now.Add(200 * time.Millisecond)
 			} else {
 				m.now = m.now.Add(webViewClickInterval + 50*time.Millisecond)
-			}
-			if r.ViewID == 0 {
-				return nil
 			}
 			if err := m.validatePointerBatch(r.ViewID, r.First, nil, true); err != nil {
 				return fmt.Errorf("win%d multiClick first: %w", a.Win, err)
@@ -1864,7 +1898,7 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 		stateful.RuleOpts[wvcModel, multiClickArgs]{
 			Pre: func(m wvcModel, a multiClickArgs) bool {
 				wm := m.win[a.Win]
-				return shown(m, a.Win) && wm.pubPtrRoute && !wm.pressedOnWV && wm.slot >= 0 && wm.slot == wm.pubSlot && !wm.modal && !wm.popover && !wm.pubModal && !wm.pubPopover
+				return shown(m, a.Win) && m.ptrRouted(a.Win) && !wm.pressedOnWV && wm.slot >= 0 && wm.slot == wm.pubSlot && !wm.modal && !wm.popover && !wm.pubModal && !wm.pubPopover
 			},
 		},
 	)
@@ -1929,7 +1963,7 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 			}
 			wm := &m.win[a.Win]
 			occluded := m.isOccludedAt(a.Win, a.Target)
-			allow := wm.pubPtrRoute && !occluded
+			allow := m.ptrRouted(a.Win) && !occluded
 			if r.ViewID != 0 {
 				if err := m.validatePointerBatch(r.ViewID, r.Ptrs, r.Wheels, allow || wm.pressedOnWV); err != nil {
 					return fmt.Errorf("win%d scroll(%s): %w", a.Win, wvcPtName(a.Target), err)
@@ -2518,7 +2552,7 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 			if err := m.applyFrame(win, wvsFlush, r.Obs2); err != nil {
 				return err
 			}
-			if m.cfg.ReplayOnReparent && !cm.pageClosed && cm.viewID != 0 {
+			if m.cfg.ReplayOnReparent && !cm.pageClosed && cm.viewID != 0 && !cm.replaced {
 				wantTitle := fmt.Sprintf("Popup-%d", pid)
 				if r.Title != wantTitle || r.URL != cm.url || !r.Loading || r.Progress != 0.75 || !r.CanBack {
 					return fmt.Errorf("popup %d Reparent state replay mismatch: got (title=%q url=%q loading=%v prog=%v back=%v), want (%q %q true 0.75 true)",
@@ -3382,4 +3416,99 @@ func TestWebViewContractV2ReplayBug7(t *testing.T) {
 	homun.Replay(t, "v1:f994d429:16:4938867c182d29a3:010000000112000601000100010d0100", wvcProperty,
 		homun.WithPropID("webview_contract_v2_stateful"),
 	)
+}
+
+// wvcTwoWindows shows one WebView in either of two windows, taking its pointer
+// input from ggui, in a slot at the origin.
+func wvcTwoWindows(t *testing.T, mode webview.RenderMode) (ctrl *WebViewController, drv *webview.MockDriver, p [2]*WindowProbe, show [2]*StateValue[bool]) {
+	drv = webview.NewMockDriver(mode)
+	drv.PointerInput = true
+	ctrl = NewWebViewController(WebViewConfig{StoreID: t.Name()})
+	t.Cleanup(ctrl.Close)
+	for i := range p {
+		vis := State(i == 0)
+		show[i] = vis
+		p[i] = NewWindowProbe(func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, r Rect) {
+				if reactive.Get(vis) {
+					c.Paint(&fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 150)), child: WebView(ctrl)}, r)
+				}
+			})
+		}, Sz(240, 200))
+		t.Cleanup(p[i].Close)
+		p[i].SetWebViewDriver(drv)
+	}
+	p[0].Step(0)
+	p[0].Step(16 * time.Millisecond)
+	return ctrl, drv, p, show
+}
+
+// Bug #8 (HOMUN_REPLAY=v1:f994d429:21:ba1b66ba877eaa8a:00000000000001000100011d00010201010d010100):
+// The cleanup Suspend posted to the old window ran after another window had
+// resumed the controller, and reset the new view's pointer state.
+func TestWebViewContractV2Regression_LateSuspendCleanupSparesResumedView(t *testing.T) {
+	ctrl, drv, p, show := wvcTwoWindows(t, webview.RenderUnderlay)
+	p[1].Step(0) // the other window's goroutine, so the cleanup is posted
+	RunAction(SetTo(show[0], false))
+	RunAction(SetTo(show[1], true))
+	if !ctrl.Suspend() {
+		t.Fatal("Suspend() returned false")
+	}
+	p[1].Step(16 * time.Millisecond)
+	p[1].Move(Pt(50, 50))
+	p[1].Step(16 * time.Millisecond)
+
+	p[0].Step(16 * time.Millisecond) // runs the cleanup
+	p[1].Step(16 * time.Millisecond)
+
+	enters := 0
+	for _, ev := range drv.Views[len(drv.Views)-1].PointerInputs() {
+		if ev.Kind == webview.PointerEnter {
+			enters++
+		}
+	}
+	if enters != 1 {
+		t.Fatalf("resumed view heard %d PointerEnters, want 1", enters)
+	}
+}
+
+// Bug #9 (HOMUN_REPLAY=v1:f994d429:22:29153a03e20f9695:01000000011400011200000116000001000000011300):
+// A focused view that left its slot, or moved to another window, kept the
+// native focus.
+func TestWebViewContractV2Regression_ViewLosesFocusWithItsSlot(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		ctrl, drv, p, show := wvcTwoWindows(t, webview.RenderTexture)
+		p[0].Click(Pt(50, 50))
+		p[0].Step(16 * time.Millisecond)
+		p[0].Step(16 * time.Millisecond)
+		v := drv.Views[0]
+		if _, _, focused, _, _ := v.State(); !focused {
+			t.Fatal("the click did not focus the view")
+		}
+		RunAction(SetTo(show[0], false))
+		if moved {
+			RunAction(SetTo(show[1], true))
+			p[1].Step(0)
+		} else {
+			p[0].Step(16 * time.Millisecond)
+		}
+		if _, _, focused, _, _ := v.State(); focused || reactive.Peek(ctrl.focused) {
+			t.Fatalf("moved=%v: view focused=%v, controller focused=%v, want neither", moved, focused, reactive.Peek(ctrl.focused))
+		}
+	}
+}
+
+// Bug #10 (HOMUN_REPLAY=v1:f994d429:18:7e893b16b0834937:010000000100010001020101000000010e00):
+// A window that had lost the view, and not painted since, still sent it the
+// pointer.
+func TestWebViewContractV2Regression_OldWindowForwardsNoPointer(t *testing.T) {
+	_, drv, p, show := wvcTwoWindows(t, webview.RenderUnderlay)
+	RunAction(SetTo(show[1], true))
+	p[1].Step(0)
+	v := drv.Views[0]
+	v.ResetInputs()
+	p[0].w.deliver(frameInput{pos: Pt(50, 50), down: []MouseButton{MouseButtonLeft}})
+	if got := v.PointerInputs(); len(got) != 0 {
+		t.Fatalf("the window without the view sent it %+v", got)
+	}
 }
