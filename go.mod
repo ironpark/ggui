@@ -2,6 +2,8 @@ module github.com/ironpark/ggui
 
 go 1.27.0
 
+toolchain go1.27.4
+
 require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/ironpark/ggfx v0.15.1
