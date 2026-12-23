@@ -554,6 +554,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # Some packages with fuzz targets, dev/record among them, start the
+      # renderer in TestMain, which needs an EGL context.
+      - name: Install test fonts and Mesa
+        run: sudo apt-get update && sudo apt-get install -y fonts-nanum libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri
       - name: Smoke test core fuzz targets
         if: github.event_name == 'pull_request'
         run: |
