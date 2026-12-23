@@ -144,7 +144,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-26, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -200,7 +200,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-26, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -289,7 +289,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-26, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -323,6 +323,94 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: remote-${{ matrix.os }}
+          path: ${{ runner.temp }}/e2e
+          if-no-files-found: ignore
+
+  # On macOS the test, command and remote jobs run as one, in that order:
+  # GitHub's macOS arm64 runners run short, and a job that finds none is
+  # cancelled before it starts. One job asks for a runner once rather than
+  # three times. Its steps are those jobs' steps: keep them in step. Only
+  # the test job's steps set HOMUN_CORPUS_STRICT, as that job does.
+  macos:
+    name: macOS
+    needs: changes
+    if: needs.changes.outputs.lib == 'true' || needs.changes.outputs.cmd == 'true'
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            examples/sqlite/go.sum
+            fonts/notoemoji/go.sum
+            icons/heroicons/go.sum
+            icons/lucide/go.sum
+            icons/tabler/go.sum
+            cmd/ggui/go.sum
+      - name: Workspace
+        run: |
+          go work init . ./examples/sqlite ./fonts/notoemoji ./icons/heroicons ./icons/lucide ./icons/tabler ./cmd/ggui
+      # test
+      - name: Test
+        if: needs.changes.outputs.lib == 'true'
+        env:
+          HOMUN_CORPUS_STRICT: "1"
+        run: go test ./... ./examples/sqlite/... ./fonts/notoemoji/... ./icons/heroicons/... ./icons/lucide/... ./icons/tabler/...
+      - name: Test with the inspector
+        if: needs.changes.outputs.lib == 'true'
+        env:
+          HOMUN_CORPUS_STRICT: "1"
+        run: go test -tags ggui_inspector . ./widget
+      - name: Test the debug build
+        if: needs.changes.outputs.lib == 'true'
+        env:
+          HOMUN_CORPUS_STRICT: "1"
+        run: go test -tags ggui_debug . ./widget ./internal/reactive
+      - name: Test the remote display build
+        if: needs.changes.outputs.lib == 'true'
+        env:
+          HOMUN_CORPUS_STRICT: "1"
+        run: |
+          go test -tags ggwd_remote . ./internal/platform/... ./platform ./wdfx
+          go build -tags ggwd_remote,ggui_inspector,ggui_debug -o "$RUNNER_TEMP/counter-remote" ./examples/counter
+      # command
+      - name: Test the command
+        if: ${{ !cancelled() && needs.changes.outputs.cmd == 'true' }}
+        run: |
+          if [ "${{ needs.changes.outputs.cmd_changed }}" = "true" ]; then
+            go test -timeout 20m ./cmd/ggui/...
+          else
+            go test -timeout 20m ./cmd/ggui
+          fi
+      - name: Test the watcher by polling and without cgo
+        if: ${{ !cancelled() && needs.changes.outputs.cmd_changed == 'true' }}
+        run: |
+          GGUI_WATCH=poll go test ./cmd/ggui/internal/watch/... ./cmd/ggui/internal/dev/...
+          CGO_ENABLED=0 go test ./cmd/ggui/internal/watch/...
+      - name: Verify the standalone module (GOWORK=off)
+        if: ${{ !cancelled() && needs.changes.outputs.cmd_changed == 'true' }}
+        run: |
+          GOWORK=off go -C cmd/ggui build ./...
+          GOWORK=off go -C cmd/ggui vet ./...
+          GOWORK=off go -C cmd/ggui test -run='^$' ./...
+      # remote
+      - name: End to end
+        if: ${{ !cancelled() && needs.changes.outputs.lib == 'true' }}
+        env:
+          GGUI_E2E: "1"
+        run: |
+          go test -count=1 -v -run '^TestBackgroundFrames$' ./wdfx
+          GGUI_E2E_DIR="$RUNNER_TEMP/e2e" go test -count=1 -v -run '^TestEndToEnd$' ./cmd/ggviewer
+      - name: Keep the window's pictures
+        if: ${{ !cancelled() && needs.changes.outputs.lib == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: remote-macos-26
           path: ${{ runner.temp }}/e2e
           if-no-files-found: ignore
 
