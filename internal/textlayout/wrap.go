@@ -17,6 +17,19 @@ import (
 	"github.com/ironpark/ggui/internal/third_party/text"
 )
 
+// Slack is how far past a width a line may reach and still fit in it, in
+// the pixels the width is in. A line is measured in the pixels it draws
+// in and laid out in logical ones, so a width a layout hands back to the
+// text it measured comes back a rounding error short of it whenever the
+// display scale is not a power of two: 49.010416 logical pixels at 150%
+// are 73.51562499999999 where the line measured 73.515625. Without the
+// slack a label that fits its button to the pixel breaks in two. It is
+// far below what shows and far above what arithmetic on a layout loses.
+const Slack = 1.0 / 1024
+
+// Fits reports whether a line w wide fits in maxW, to within Slack.
+func Fits(w, maxW float64) bool { return w <= maxW+Slack }
+
 // Width is how wide s draws in face. s is one line, as Lines yields them:
 // the text engine measures a line and stops at the first line break, which
 // PrefixWidths and drawing go past.
@@ -110,7 +123,7 @@ const Ellipsis = "…"
 // Spaces before the cut go, and the ellipsis is all that is left when not
 // even one grapheme fits beside it.
 func Ellipsize(s string, face text.Face, maxW float64, cut bool) string {
-	if !cut && Width(s, face) <= maxW {
+	if !cut && Fits(Width(s, face), maxW) {
 		return s
 	}
 	keep := EllipsizeBy(s, 0, len(s), PrefixWidths(s, face), maxW-Width(Ellipsis, face))
@@ -123,7 +136,7 @@ func EllipsizeBy(s string, a, b int, width func(int) float64, room float64) int 
 	keep := a
 	for i := a; i < b; {
 		end := grapheme.Next(s, i)
-		if end > b || !(width(end) <= room) {
+		if end > b || !Fits(width(end), room) {
 			break
 		}
 		keep, i = end, end
@@ -265,7 +278,7 @@ func LineCount(s string) int {
 // clusters when a word alone is wider than maxW. The spaces before a soft
 // break end no line: they lie between it and the next.
 func wrapParagraph(p string, width func(a, b int) float64, maxW float64) []Span {
-	if !(maxW > 0) || width(0, len(p)) <= maxW {
+	if !(maxW > 0) || Fits(width(0, len(p)), maxW) {
 		return []Span{{0, len(p)}}
 	}
 	var lines []Span
@@ -284,13 +297,13 @@ func wrapParagraph(p string, width func(a, b int) float64, maxW float64) []Span 
 		// The line with this word on it, measured once: again only when
 		// the word starts a new line.
 		w := width(lineStart, wend)
-		if lineEnd > lineStart && w > maxW {
+		if lineEnd > lineStart && !Fits(w, maxW) {
 			// Does not fit after what is on the line: break before it.
 			lines = append(lines, Span{lineStart, lineEnd})
 			lineStart = start
 			w = width(lineStart, wend)
 		}
-		if w <= maxW {
+		if Fits(w, maxW) {
 			lineEnd = wend
 			continue
 		}
@@ -327,7 +340,7 @@ func breakWord(p string, lineStart, wend int, width func(a, b int) float64, maxW
 	at := func(k int) int { return base + bounds[k] }
 	// A line from lineStart ending at cluster k is too wide when the
 	// cluster after it would not fit on it as well: it ends there.
-	too := func(k int) bool { return width(lineStart, at(k+1)) > maxW }
+	too := func(k int) bool { return !Fits(width(lineStart, at(k+1)), maxW) }
 	end := len(bounds) - 1 // the lines end before cluster end, the word's end
 	for k := 1; k < end; {
 		// Every candidate before k fits; find the first that does not.

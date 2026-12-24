@@ -287,7 +287,7 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 	p.Lines = p.Lines[:0]
 	for i, sp := range spans {
 		ln := Line{Start: sp.Start, End: sp.End}
-		ell, cut := -1, truncated && i == len(spans)-1 || ellipsis && p.width(sp.Start, sp.End) > maxW
+		ell, cut := -1, truncated && i == len(spans)-1 || ellipsis && !textlayout.Fits(p.width(sp.Start, sp.End), maxW)
 		if cut {
 			ln.End, ell = p.cut(sp.Start, sp.End, maxW)
 		}
