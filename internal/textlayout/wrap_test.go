@@ -211,3 +211,53 @@ func BenchmarkWrapLongWord(b *testing.B) {
 		WrapSpans(s, face, w)
 	}
 }
+
+// A layout measures a line in the pixels it draws in, hands the width back
+// in logical ones, and is given that width to draw the line in. At a
+// display scale that is not a power of two the width comes back a rounding
+// error short of the line, which must still fit: one line, not cut short.
+func TestWrapKeepsALineThatFitsToARoundingError(t *testing.T) {
+	t.Parallel()
+	short := 0
+	for _, scale := range []float64{1.25, 1.5, 1.75, float64(float32(1.6))} {
+		for size := 10.0; size <= 16; size += 0.5 {
+			face := fontsys.Builtin().Face(size*scale, 0, nil)
+			for _, s := range []string{"Refresh", "Install", "Reset defaults", "Export diagnostic bundle", "한글 텍스트"} {
+				w := Width(s, face)
+				for _, pad := range []float64{0, 8, 13} {
+					// What the text is handed back: its width in logical
+					// pixels, through a parent that adds its padding to it
+					// and takes it off again.
+					maxW := ((w/scale + 2*pad) - 2*pad) * scale
+					if maxW < w {
+						short++
+					}
+					if lines := Wrap(s, face, maxW); len(lines) != 1 {
+						t.Errorf("scale %v size %v pad %v: %q in its own width %v (measured %v) wrapped to %q", scale, size, pad, s, maxW, w, lines)
+					}
+					if got := Ellipsize(s, face, maxW, false); got != s {
+						t.Errorf("scale %v size %v pad %v: %q in its own width %v (measured %v) cut to %q", scale, size, pad, s, maxW, w, got)
+					}
+				}
+			}
+		}
+	}
+	if short == 0 {
+		t.Fatal("no width came back short of its line: the test exercises nothing")
+	}
+}
+
+// Slack lets through a rounding error and nothing that shows: a line a
+// hundredth of a pixel too wide still breaks.
+func TestWrapBreaksALineWiderThanTheSlack(t *testing.T) {
+	t.Parallel()
+	face := fontsys.Builtin().Face(14, 0, nil)
+	const s = "two words"
+	w := Width(s, face)
+	if lines := Wrap(s, face, w-0.01); len(lines) != 2 {
+		t.Errorf("%q in %v, a hundredth short of its %v: %q, want two lines", s, w-0.01, w, lines)
+	}
+	if got := Ellipsize(s, face, w-0.01, false); got == s {
+		t.Errorf("%q in %v, a hundredth short of its %v, was not cut", s, w-0.01, w)
+	}
+}
