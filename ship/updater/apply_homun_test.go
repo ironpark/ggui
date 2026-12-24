@@ -260,6 +260,41 @@ func verifyPosixSymlinkContained(realRoot, linkPath string) error {
 	return nil
 }
 
+// auditExtracted checks that every symlink under dir stays inside it, by POSIX
+// rules, and returns the size of the regular files there.
+func auditExtracted(dir string) (int64, error) {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return 0, err
+	}
+	// An archive may leave directories its owner cannot enter. Open them all
+	// before following a link: one may point into a directory the audit's own
+	// walk has yet to reach. WalkDir calls this before it reads the directory.
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	var size int64
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			if runtime.GOOS != "windows" {
+				return verifyPosixSymlinkContained(root, p)
+			}
+			return nil
+		}
+		if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() {
+			size += info.Size()
+		}
+		return nil
+	})
+	return size, err
+}
+
 func checkApplyArchiveAdversarial(t *homun.T) {
 	entries := t.Draw("entries", genAdvArchiveEntries())
 	isTar := t.Draw("is_tar", gen.Bool())
@@ -326,40 +361,9 @@ func checkApplyArchiveAdversarial(t *homun.T) {
 	// INVARIANT 2: On successful extraction, verify every symlink is strictly contained
 	// under POSIX native rules AND total extracted bytes <= maxBytes.
 	if extractErr == nil {
-		realRoot, err := filepath.EvalSymlinks(dstDir)
+		totalSize, err := auditExtracted(dstDir)
 		if err != nil {
-			t.Fatalf("EvalSymlinks(dstDir): %v", err)
-		}
-		var totalSize int64
-		// Temporarily chmod unreadable dirs so audit can inspect everything.
-		walkErr := filepath.WalkDir(realRoot, func(p string, d fs.DirEntry, wErr error) error {
-			if wErr != nil {
-				if d != nil && d.IsDir() {
-					_ = os.Chmod(p, 0o700)
-				}
-				return nil
-			}
-			if d.IsDir() {
-				if info, iErr := d.Info(); iErr == nil && info.Mode().Perm()&0o700 != 0o700 {
-					_ = os.Chmod(p, info.Mode().Perm()|0o700)
-				}
-				return nil
-			}
-			if d.Type()&fs.ModeSymlink != 0 {
-				if runtime.GOOS != "windows" {
-					if err := verifyPosixSymlinkContained(realRoot, p); err != nil {
-						return err
-					}
-				}
-				return nil
-			}
-			if info, iErr := os.Lstat(p); iErr == nil && info.Mode().IsRegular() {
-				totalSize += info.Size()
-			}
-			return nil
-		})
-		if walkErr != nil {
-			t.Fatalf("post-extraction symlink containment audit failed: %v", walkErr)
+			t.Fatalf("post-extraction symlink containment audit failed: %v", err)
 		}
 		if totalSize > maxBytes {
 			t.Fatalf("extracted size %d exceeds maxBytes %d", totalSize, maxBytes)
@@ -1222,6 +1226,28 @@ func TestPosixBackslashSymlinkEscapeRegression(t *testing.T) {
 	}
 	if err := extractTarGzSafe(tgzPath, filepath.Join(dir, "out-tgz")); err == nil {
 		t.Fatalf("extractTarGzSafe accepted POSIX backslash symlink escape")
+	}
+}
+
+// A link sorts before the directory it points into, which the archive leaves
+// without the owner's x: the audit once followed the link before opening it.
+func TestAuditExtractedOpensDirectoriesFirst(t *testing.T) {
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "a.zip")
+	err := buildAdvZip(zipPath, []advArchiveEntry{
+		{Kind: advDir, Name: "dir/", Mode: 0o644},
+		{Kind: advSymlink, Name: "app", LinkTarget: "dir/sub/file.bin", Mode: 0o644},
+	}, -1)
+	if err != nil {
+		t.Fatalf("buildAdvZip: %v", err)
+	}
+	out := filepath.Join(dir, "out")
+	defer removeAllForce(out)
+	if err := extractZipSafe(zipPath, out); err != nil {
+		t.Fatalf("extractZipSafe: %v", err)
+	}
+	if _, err := auditExtracted(out); err != nil {
+		t.Fatalf("auditExtracted: %v", err)
 	}
 }
 
