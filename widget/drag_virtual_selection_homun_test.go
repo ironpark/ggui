@@ -1823,9 +1823,11 @@ var (
 )
 
 func TestVirtualStickyStatefulHomun(t *testing.T) {
+	// 280, as for TestVirtualEstimatedStatefulHomun: at 140 a run now and then
+	// never cleared the list (vs_clear_empty).
 	homun.Check(t, virtualStickyStatefulProperty,
 		homun.WithPropID("widget_virtual_sticky_stateful"),
-		homun.WithChecks(140),
+		homun.WithChecks(280),
 		homun.WithCoverageGuided(),
 		homun.WithWorkers(1),
 	)
@@ -1838,9 +1840,12 @@ func FuzzVirtualStickyStatefulHomun(f *testing.F) {
 }
 
 func TestVirtualEstimatedStatefulHomun(t *testing.T) {
+	// 280, not 140: deleting a sticky header (vs_delete_header) needs a
+	// header mode and a delete that lands on a header, and 140 checks missed
+	// it for about 1 seed in 130.
 	homun.Check(t, virtualEstimatedStatefulProperty,
 		homun.WithPropID("widget_virtual_estimated_stateful"),
-		homun.WithChecks(140),
+		homun.WithChecks(280),
 		homun.WithCoverageGuided(),
 		homun.WithWorkers(1),
 	)
