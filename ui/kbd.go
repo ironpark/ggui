@@ -42,7 +42,12 @@ func (k *KbdWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	side := t.Space * 2.5
 	k.box.Pad(0, t.Space/2).Fill(fill).Radius(t.RadiusXs)
 	c.MinW, c.MinH = min(c.MaxW, max(c.MinW, side)), min(c.MaxH, max(c.MinH, side))
-	return k.box.Layout(c, env)
+	// Laid out again at the size it came to, for the label to be centered in
+	// all of it, as Button does.
+	k.box.AutoSize()
+	out := k.box.Layout(c, env)
+	k.box.Size(out.W, out.H)
+	return k.box.Layout(ggui.Tight(out), env)
 }
 
 // Baseline implements ggui.Baseliner: the label's.
