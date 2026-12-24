@@ -24,7 +24,11 @@ func (a selectAnchor[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if s.triggerContent != nil {
 		size = s.triggerSize
 	}
-	s.box.Size(c.MaxW, s.pad.Inflate(size).H)
+	// The frame is as tall as the field: the label and its padding, and
+	// no less than the height the field is given, which the label is
+	// centered in. A box sized to the label alone is drawn that size at
+	// the top of a taller slot.
+	s.box.Size(c.MaxW, min(max(s.pad.Inflate(size).H, c.MinH), c.MaxH))
 	return s.box.Layout(c, env)
 }
 
