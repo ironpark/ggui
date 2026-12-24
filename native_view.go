@@ -118,6 +118,14 @@ type (
 	nativeFramer interface {
 		nativeFrameDrainer(w *Window) nativeDrainer
 	}
+
+	// nativeAttachChecker is a view that can tell, before any window lets
+	// it go, that it would not attach in w now: the window that holds it
+	// keeps it. underlay is whether w can show an underlay. UI goroutine of
+	// w; must not block.
+	nativeAttachChecker interface {
+		nativeCanAttach(w *Window, underlay bool) bool
+	}
 )
 
 // nativePointerSink is where a view's forwarded pointer input goes. Two
@@ -311,6 +319,24 @@ func (l nativeLease) sendKey(key KeyboardKey, mods Mods, repeat bool) {
 // is not already, and reports how it shows, under which lease, whether it
 // was put there now, and whether it is there at all.
 func (h *nativeHost) attach(w *Window, target nativeTarget, underlay bool) (nativeMode, uint64, bool, bool) {
+	h.mu.Lock()
+	if h.released {
+		h.mu.Unlock()
+		return nativeNone, 0, false, false
+	}
+	if h.owner == w && w != nil {
+		mode, gen := h.mode, h.gen
+		h.mu.Unlock()
+		return mode, gen, false, true
+	}
+	h.mu.Unlock()
+
+	// A view that would not attach here is not taken from the window that
+	// shows it.
+	if c, ok := h.view.(nativeAttachChecker); ok && !c.nativeCanAttach(w, underlay) {
+		return nativeNone, 0, false, false
+	}
+
 	h.mu.Lock()
 	if h.released {
 		h.mu.Unlock()

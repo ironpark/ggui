@@ -76,12 +76,13 @@ func (w *nativeWidget) Paint(c *Canvas, r Rect) {
 		} else {
 			c.FillRect(r, nativePlaceholder)
 		}
-	case mode == nativeUnderlay && h.isLiveOn(f.nativeWindow):
+	case mode == nativeUnderlay && f.nativeWindow != nil && f.nativeWindow.natives.sink.supportsUnderlay && h.isLiveOn(f.nativeWindow):
 		c.punchHole(r, clipRect)
 		punched = true
 	default:
 		// Fallback opaque placeholder: no view, none attached yet, a failed
-		// attach, PlatformRemote, or a view that is not presentable. No
+		// attach, a surface with no underlay (PlatformRemote), or a view
+		// that is not presentable. No
 		// alpha-0 hole is ever punched over one.
 		c.FillRect(r, nativePlaceholder)
 	}

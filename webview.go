@@ -738,37 +738,14 @@ func (c *WebViewController) nativeAttach(at nativeAttachment) (nativeMode, error
 	lease := at.lease
 	w := lease.w
 	drv := webViewDriverFor(w)
+	mode, ok := webViewMode(drv, at.underlay)
+	if !ok {
+		return nativeNone, errWebViewDeclined
+	}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return nativeNone, ErrWebViewClosed
-	}
-	if drv == nil || !drv.Available() {
-		c.mu.Unlock()
-		reactive.Set(c.available, false)
-		reportWebViewUnavailable(c, drv)
-		return nativeNone, ErrWebViewUnavailable
-	}
-	var mode nativeMode
-	switch drv.RenderMode() {
-	case webview.RenderUnderlay:
-		mode = nativeUnderlay
-	case webview.RenderTexture:
-		mode = nativeTexture
-	}
-	if mode == nativeNone || (mode == nativeUnderlay && !at.underlay) {
-		// The slot shows the placeholder: say why, when the driver can.
-		c.mu.Unlock()
-		reportWebViewUnavailable(c, drv)
-		return nativeNone, errWebViewDeclined
-	}
-	// A view that crashed is not made again before its backoff has passed.
-	if c.view == nil && c.crashGateLocked() {
-		// Remember the window now showing the placeholder so backoff expiry or
-		// LoadURL/LoadHTML/Reload wakes it even after a window switch or reopen.
-		c.crashWindow = w
-		c.mu.Unlock()
-		return nativeNone, errWebViewDeclined
 	}
 
 	existingView := c.view
@@ -851,6 +828,49 @@ func (c *WebViewController) nativeAttach(at nativeAttachment) (nativeMode, error
 	}
 	reactive.Set(c.available, true)
 	return mode, nil
+}
+
+// webViewMode is how the views drv makes show in a window that can show an
+// underlay or not, and whether they can show there at all.
+func webViewMode(drv webview.Driver, underlay bool) (nativeMode, bool) {
+	if drv == nil || !drv.Available() {
+		return nativeNone, false
+	}
+	switch drv.RenderMode() {
+	case webview.RenderUnderlay:
+		return nativeUnderlay, underlay
+	case webview.RenderTexture:
+		return nativeTexture, true
+	}
+	return nativeNone, false
+}
+
+// nativeCanAttach reports whether nativeAttach would make or move a view in
+// w now. It makes none when the engine is unavailable, when w cannot show
+// the driver's kind of view, or before a crash's backoff has passed; the
+// slot keeps its placeholder, and LastError says why when the driver can.
+func (c *WebViewController) nativeCanAttach(w *Window, underlay bool) bool {
+	drv := webViewDriverFor(w)
+	if _, ok := webViewMode(drv, underlay); !ok {
+		if drv == nil || !drv.Available() {
+			reactive.Set(c.available, false)
+		}
+		reportWebViewUnavailable(c, drv)
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	// A view that crashed is not made again before its backoff has passed.
+	if c.view == nil && c.crashGateLocked() {
+		// Remember the window now showing the placeholder so backoff expiry or
+		// LoadURL/LoadHTML/Reload wakes it even after a window switch or reopen.
+		c.crashWindow = w
+		return false
+	}
+	return true
 }
 
 // nativePlace applies bounds, clip, scale, and visibility on the main thread.

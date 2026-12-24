@@ -2398,3 +2398,79 @@ func TestWebViewControllerExtensionActions(t *testing.T) {
 		t.Fatal("expected ErrWebViewUIThread on UI goroutine")
 	}
 }
+
+// A window that cannot show an underlay paints a WebView another window
+// shows: the view stays where it is, and the other window keeps it.
+func TestWebViewWindowWithoutUnderlayLeavesOwner(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+	ctrl := NewWebViewController(WebViewConfig{StoreID: "no-underlay-owner", InitialURL: "http://n-a.localhost:3000/"})
+	defer ctrl.Close()
+	build := func() Widget {
+		return &fixedBoxWidget{rect: Rct(Pt(10, 10), Sz(200, 150)), child: WebView(ctrl)}
+	}
+	pA := NewWindowProbe(build, Sz(300, 200))
+	defer pA.Close()
+	pA.SetWebViewDriver(drv)
+	pB := NewWindowProbe(build, Sz(300, 200))
+	defer pB.Close()
+	pB.SetWebViewDriver(drv)
+	pB.SetSupportsUnderlay(false)
+
+	pA.Step(0)
+	if len(drv.Views) != 1 {
+		t.Fatalf("want 1 view, got %d", len(drv.Views))
+	}
+	v := drv.Views[0]
+	_, _, _, _, gen := v.State()
+	for i := range 3 {
+		pB.Step(16 * time.Millisecond)
+		pA.Step(16 * time.Millisecond)
+		if owner, _ := ctrl.host.owners(); owner != pA.Window() {
+			t.Fatalf("frame %d: the window that cannot show the view took it", i)
+		}
+		if _, visible, _, closed, g := v.State(); !visible || closed || g != gen {
+			t.Fatalf("frame %d: view visible=%v closed=%v gen=%d, want shown under gen %d", i, visible, closed, g, gen)
+		}
+		if pA.WebViewOpaque() || !pB.WebViewOpaque() {
+			t.Fatalf("frame %d: opaque A=%v B=%v, want only B opaque", i, pA.WebViewOpaque(), pB.WebViewOpaque())
+		}
+	}
+	if len(drv.Views) != 1 {
+		t.Fatalf("want the one view, got %d", len(drv.Views))
+	}
+}
+
+// A surface that stops supporting underlays gets no hole punched for the
+// underlay its window still holds when the frame paints.
+func TestWebViewSurfaceLosingUnderlayPunchesNoHole(t *testing.T) {
+	drv := webview.NewMockDriver(webview.RenderUnderlay)
+	ctrl := NewWebViewController(WebViewConfig{StoreID: "lost-underlay"})
+	defer ctrl.Close()
+	var punched []bool
+	p := NewWindowProbe(func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, r Rect) {
+			c.Paint(&fixedBoxWidget{rect: Rct(Pt(10, 10), Sz(200, 150)), child: WebView(ctrl)}, r)
+			if slots := c.fs().nativeSlots; len(slots) > 0 {
+				punched = append(punched, slots[len(slots)-1].holePunched)
+			}
+		})
+	}, Sz(300, 200))
+	defer p.Close()
+	p.SetWebViewDriver(drv)
+	p.Step(0)
+	p.Step(16 * time.Millisecond)
+	if len(punched) == 0 || !punched[len(punched)-1] {
+		t.Fatalf("an underlay on a surface that supports it punched no hole: %v", punched)
+	}
+
+	p.SetSupportsUnderlay(false)
+	punched = punched[:0]
+	p.Window().Repaint()
+	p.Step(16 * time.Millisecond)
+	if slices.Contains(punched, true) {
+		t.Fatalf("a surface with no underlay had a hole punched: %v", punched)
+	}
+	if !p.WebViewOpaque() || len(p.WebViewPassThrough()) != 0 {
+		t.Fatalf("opaque=%v pass-through=%v, want opaque and none", p.WebViewOpaque(), p.WebViewPassThrough())
+	}
+}
