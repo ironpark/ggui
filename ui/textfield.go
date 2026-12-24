@@ -19,6 +19,7 @@ type TextFieldWidget struct {
 	multiline   bool
 	inter       ggui.Interactive // only disabled is used; the editor tracks its own focus
 	input       *widget.TextInputWidget
+	line        *fieldLine // the editor in the box
 	box         *widget.BoxWidget
 	theme       *theme.Theme
 	plain       bool
@@ -36,8 +37,36 @@ type TextAreaWidget = TextFieldWidget
 func TextField(value ggui.Binding[string]) *TextFieldWidget {
 	property.Require(value, "TextField")
 	f := &TextFieldWidget{input: widget.TextInput(value)}
-	f.box = widget.Box(f.input)
+	f.line = &fieldLine{input: f.input}
+	f.box = widget.Box(f.line)
 	return f
+}
+
+// fieldLine holds a TextField's editor in the field's box. A one-line editor
+// is as tall as its glyphs, less than the line the field keeps for it, and
+// is centered in what the field has, as a Select's label is.
+type fieldLine struct {
+	widgetseal.Impl
+	input *widget.TextInputWidget
+	least float64 // the height to center the editor in, or 0 to leave it at the top
+	size  ggui.Size
+	top   float64 // the editor's offset
+}
+
+func (l *fieldLine) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	l.size = ggui.MeasureWidget(l.input, c, env)
+	h := min(max(l.size.H, l.least), c.MaxH)
+	l.top = max(h-l.size.H, 0) / 2
+	return ggui.Sz(l.size.W, h)
+}
+
+func (l *fieldLine) Baseline() (float64, bool) {
+	b, ok := l.input.Baseline()
+	return l.top + b, ok
+}
+
+func (l *fieldLine) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(l.input, ggui.Rct(r.Origin.Add(ggui.Pt(0, l.top)), ggui.Sz(r.Size.W, min(l.size.H, r.Size.H))))
 }
 
 // TextArea creates a multiline text field bound to value. Panics if value is nil.
@@ -212,6 +241,7 @@ func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.sides, env = takeJoinedSides(env)
 	fieldInv, _ := env.Get(fieldInvalid)
 	f.invalid = f.invalidProp.Get() || fieldInv
+	f.line.least = 0
 	if f.plain {
 		// A bare editor is padded by a field's side padding above and
 		// below, and by the theme's Space left and right.
@@ -231,6 +261,9 @@ func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// A line of text and the padding, or shadcn's four-line minimum of a
 	// textarea: eight of the theme's Space.
 	c.MinH = min(c.MaxH, max(c.MinH, pick(f.multiline, t.Space*8, 20+t.FieldPad.Top+t.FieldPad.Bottom)))
+	if !f.multiline {
+		f.line.least = max(c.MinH-pad.Vertical(), 0)
+	}
 	return f.box.Layout(c, env.With(ggui.InputDisabledKey, f.inter.IsInert()))
 }
 
