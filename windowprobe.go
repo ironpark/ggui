@@ -140,7 +140,7 @@ func (p *WindowProbe) SetMotionHook(fn func([]MotionLayer) bool) {
 // SetWebViewDriver injects a test webview.Driver (such as webview.MockDriver)
 // into the probe window without needing a live OS window.
 func (p *WindowProbe) SetWebViewDriver(d webview.Driver) {
-	p.w.web.driver = d
+	p.w.webDriver = d
 }
 
 // SetSupportsUnderlay overrides whether the probe surface reports underlay support
@@ -192,7 +192,7 @@ func (p *WindowProbe) WebViewSyncPresents() int { return p.webSyncPresents }
 func (p *WindowProbe) ShortcutSnapshot() *ShortcutSnapshot { return p.w.ShortcutSnapshot() }
 
 func (p *WindowProbe) webSink() underlaySink {
-	drv := p.w.web.activeDriver()
+	drv := webViewDriverFor(p.w)
 	supports := drv != nil && drv.Available() && drv.RenderMode() == webview.RenderUnderlay
 	if p.webSupportsUnderlay != nil {
 		supports = *p.webSupportsUnderlay
@@ -256,7 +256,7 @@ func (p *WindowProbe) Step(d time.Duration) WindowFrame {
 	w.advanceClock(d)
 	p.damage = p.damage[:0]
 	// The first frame finds nothing on the screen to keep.
-	w.web.sink = p.webSink()
+	w.natives.sink = p.webSink()
 	next, wake, err := w.frameOn(p.screen, 1, p.frames > 0, p.setDamage, p.setOffload)
 	p.frames++
 	if err != nil {

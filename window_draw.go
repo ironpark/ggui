@@ -51,10 +51,10 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 	// within is where a frame whose changes a scroll contains paints, in
 	// pixels; empty, the frame paints all of it.
 	var within image.Rectangle
-	// When native WebView slots are mounted (or were mounted last frame), always
+	// When native view slots are mounted (or were mounted last frame), always
 	// paint whole so scrolled-out slots and new overlays over holes are reconciled cleanly.
-	forceWholeWeb := w.web.activeOrPrevious()
-	if wanted := len(w.motion) > 0 || len(asked) > 0; dirtyBits != 0 || forceWholeWeb {
+	forceWholeNative := w.natives.activeOrPrevious()
+	if wanted := len(w.motion) > 0 || len(asked) > 0; dirtyBits != 0 || forceWholeNative {
 		if wanted || len(contained) > 0 {
 			refusePartialDirty(dirtyBits)
 		}
@@ -93,11 +93,11 @@ func (w *Window) setScale(scale float64) {
 func (w *Window) takeDirty(scale float64) dirtyReason {
 	w.setScale(scale)
 	dirtyBits := dirtyReason(w.dirty.Swap(0))
-	// After the swap, not before: a WebView's invalidation that finds the
+	// After the swap, not before: a native view's invalidation that finds the
 	// flag still set is dropped, and this frame, which paints after this,
 	// shows what it announced. One that comes later marks the window dirty
-	// again. See webHost.invalidate.
-	w.web.invalidated.Store(false)
+	// again. See nativeWindowHost.invalidate.
+	w.natives.invalidated.Store(false)
 	if w.canvas.fs().semOff && (w.performs.Load() > 0 || w.semWanted.Load() || w.ax.Listening()) {
 		dirtyBits |= dirtyOther
 	}
@@ -108,7 +108,7 @@ func (w *Window) takeDirty(scale float64) dirtyReason {
 // since the last frame, which the screen kept.
 func (w *Window) skipFrame(kept bool, dirtyBits dirtyReason, asked []Rect) bool {
 	if !kept || dirtyBits != 0 || len(asked) != 0 || len(w.motion) != 0 || w.motionLost || len(w.frameLoop.contained) != 0 ||
-		w.web.pendingResync() || w.stateChanged() {
+		w.natives.pendingResync() || w.stateChanged() {
 		return false
 	}
 	// Nothing changed: work was posted that wrote nothing, say. The
@@ -138,9 +138,9 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 		d.dst.Fill(w.background())
 		w.clearOffloads(setOffload)
 		fs := w.canvas.fs()
-		clear(fs.webSlots)
-		fs.webSlots = fs.webSlots[:0]
-		w.reconcileWebViews(fs, w.canvas.Scale(), w.web.sink)
+		clear(fs.nativeSlots)
+		fs.nativeSlots = fs.nativeSlots[:0]
+		w.reconcileNativeViews(fs, w.canvas.Scale(), w.natives.sink)
 		return
 	}
 	defer w.canvas.trimLayers()
@@ -155,12 +155,11 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	fs.offloadEnabled = setOffload.set != nil && !d.tracing && target == screen
 	fs.offloadCaps = setOffload.caps
 	fs.coveredLoops = w.coveredLoops
-	fs.webWindow = w
-	fs.webRenderMode = w.web.renderMode()
-	if w.web.activeOrPrevious() {
+	fs.nativeWindow = w
+	if w.natives.activeOrPrevious() {
 		// Before the slots paint: what a driver staged since the last frame
 		// is what they draw in this one.
-		w.web.drainOnPaint()
+		w.natives.drainOnPaint()
 	}
 	pass := paintPass{
 		size:    logical,
@@ -174,7 +173,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 				return false
 			}
 			// Either a popup/menu/toast overlapped a NativeLoop that skipped GPU
-			// drawing, or a newly mounted RenderUnderlay WebView just attached and
+			// drawing, or a newly mounted underlay view just attached and
 			// needs its hole punched in exact Z-order: clear target and re-paint
 			// once before publishing regions/semantics/hooks/overlays.
 			f.coveredLoops = w.coveredLoops
@@ -197,9 +196,9 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 		effectiveWithin = image.Rectangle{}
 	}
 	w.finishOffloads(fs, effectiveWithin, setOffload)
-	w.reconcileWebViews(fs, w.canvas.Scale(), w.web.sink)
-	clear(fs.webSlots)
-	fs.webSlots = fs.webSlots[:0]
+	w.reconcileNativeViews(fs, w.canvas.Scale(), w.natives.sink)
+	clear(fs.nativeSlots)
+	fs.nativeSlots = fs.nativeSlots[:0]
 	w.noteMotion(target)
 }
 

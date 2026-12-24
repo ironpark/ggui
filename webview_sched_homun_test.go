@@ -87,8 +87,8 @@ func TestWebViewControllerSchedHomun(t *testing.T) {
 
 			ctrl.mu.Lock()
 			v, _ := ctrl.view.(*webview.MockView)
-			gen1 := ctrl.gen
 			ctrl.mu.Unlock()
+			gen1 := ctrl.host.leaseGen()
 			if v == nil {
 				recordFail("webview_sched:root_no_initial_view", errors.New("expected initial MockView after Step"))
 				p1.Close()
@@ -221,7 +221,7 @@ func TestWebViewControllerSchedHomun(t *testing.T) {
 }
 
 func TestWebViewControllerKeyProxyAndPopupRaceSchedHomun(t *testing.T) {
-	// Stress keyProxy input state (HandleKey/HandlePointer/detachLease) racing
+	// Stress the slot input state in host.input (HandleKey/HandlePointer/detachLease) racing
 	// with Suspend/Close and popup page-close before adoption.
 	homun.Check(t, func(t *homun.T) {
 		doSuspend := t.Draw("do_suspend", gen.Bool())
@@ -266,9 +266,7 @@ func TestWebViewControllerKeyProxyAndPopupRaceSchedHomun(t *testing.T) {
 			p.SetWebViewDriver(drv)
 			p.Step(16 * time.Millisecond)
 
-			ctrl.mu.Lock()
-			gen1 := ctrl.gen
-			ctrl.mu.Unlock()
+			gen1 := ctrl.host.leaseGen()
 			if len(drv.Views) == 0 {
 				p.Close()
 				ctrl.Close()
@@ -279,7 +277,7 @@ func TestWebViewControllerKeyProxyAndPopupRaceSchedHomun(t *testing.T) {
 
 			var wg sched.WaitGroup
 
-			// Off-thread: Suspend or Close racing with detach/keyProxy.
+			// Off-thread: Suspend or Close racing with detach/host.input.
 			wg.Go(func() {
 				sched.Point()
 				if doSuspend {
@@ -301,8 +299,8 @@ func TestWebViewControllerKeyProxyAndPopupRaceSchedHomun(t *testing.T) {
 
 			// UI thread (bubble root goroutine owning p): pointer/key interaction
 			// + detach/frame + crash timer tick.
-			ctrl.keyProxy.HandlePointer(PointerEvent{Kind: PointerDown, Pos: Pt(10, 10), Button: MouseButtonLeft})
-			ctrl.keyProxy.HandleKey(KeyEvent{Kind: KeyPress, Key: KeyA})
+			ctrl.host.input.HandlePointer(PointerEvent{Kind: PointerDown, Pos: Pt(10, 10), Button: MouseButtonLeft})
+			ctrl.host.input.HandleKey(KeyEvent{Kind: KeyPress, Key: KeyA})
 			sched.Point()
 			if doFatalCrash {
 				v.SimulateCrash(gen1, true, "fatal")
@@ -354,7 +352,7 @@ func TestWebViewControllerKeyProxyAndPopupRaceSchedHomun(t *testing.T) {
 
 func TestWebViewControllerDetachCloseRaceSchedHomun(t *testing.T) {
 	// Stress detachLease (UI thread via p.Close) racing with off-thread
-	// Suspend/Close on keyProxy while pointer & key are held, and verifying
+	// Suspend/Close on host.input while pointer & key are held, and verifying
 	// Goodlock lock ordering between WebViewController.mu and Window.postMu.
 	homun.Check(t, func(t *homun.T) {
 		doSuspend := t.Draw("do_suspend", gen.Bool())
@@ -380,8 +378,8 @@ func TestWebViewControllerDetachCloseRaceSchedHomun(t *testing.T) {
 			p.SetWebViewDriver(drv)
 			p.Step(16 * time.Millisecond)
 
-			ctrl.keyProxy.HandlePointer(PointerEvent{Kind: PointerDown, Pos: Pt(10, 10), Button: MouseButtonLeft})
-			ctrl.keyProxy.HandleKey(KeyEvent{Kind: KeyPress, Key: KeyA})
+			ctrl.host.input.HandlePointer(PointerEvent{Kind: PointerDown, Pos: Pt(10, 10), Button: MouseButtonLeft})
+			ctrl.host.input.HandleKey(KeyEvent{Kind: KeyPress, Key: KeyA})
 
 			var wg sched.WaitGroup
 			wg.Go(func() {
@@ -413,10 +411,10 @@ func TestWebViewOffThreadCloseDuringWindowCloseDebugRegression(t *testing.T) {
 
 	// Detach on UI thread first (simulating Window.Hide or Window.Close mid-way
 	// before reactive.UnmarkUIThread runs).
-	ctrl.detachFrom(p.Window())
+	ctrl.host.detachFrom(p.Window())
 
 	// Calling LoadURL, Suspend, and Close off the UI thread after detach must
-	// not write reactive signals or mutate keyProxy directly on the worker.
+	// not write reactive signals or mutate host.input directly on the worker.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

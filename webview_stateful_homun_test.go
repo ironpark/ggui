@@ -815,7 +815,7 @@ func wvsRules() []stateful.ActionSpec[*wvsSUT, wvsModel] {
 			p := s.wins[win].p
 			w := p.Window()
 			w.Hide()
-			r := hideRes{HostPassThrough: len(w.web.lastPassThrough), HostMounted: len(w.web.mounted)}
+			r := hideRes{HostPassThrough: len(w.natives.lastPassThrough), HostMounted: len(w.natives.mounted)}
 			if r.HostPassThrough == 0 {
 				// Window.Hide clears pass-through through a sink built on the
 				// native window (native.SetPassThroughRects(nw, nil)); a probe
@@ -1263,8 +1263,8 @@ func TestWebViewPresentQueuedBeforeHideCannotResurrectPassThrough(t *testing.T) 
 
 	w := p.Window()
 	w.Hide()
-	if len(w.web.lastPassThrough) != 0 {
-		t.Fatalf("Hide left host pass-through %v", w.web.lastPassThrough)
+	if len(w.natives.lastPassThrough) != 0 {
+		t.Fatalf("Hide left host pass-through %v", w.natives.lastPassThrough)
 	}
 	// A live window's Hide clears the native rects synchronously
 	// (native.SetPassThroughRects(nw, nil)); the probe has no native window.
