@@ -232,7 +232,7 @@ func newWVCSUT(cfg wvcConfig) *wvcSUT {
 				s.onPopupAdopted(parentID, child, rawURL)
 			},
 		})
-		c.now = clk.now
+		c.host.now = clk.now
 		s.ctrls[i] = c
 	}
 
@@ -317,7 +317,7 @@ func (s *wvcSUT) paintWindow(ww *wvcWindow, c *Canvas, r Rect) {
 }
 
 func (s *wvcSUT) onPopupAdopted(parentID int, child *WebViewController, rawURL string) {
-	child.now = s.clk.now
+	child.host.now = s.clk.now
 	child.mu.Lock()
 	v := child.view
 	child.mu.Unlock()
@@ -1815,7 +1815,7 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 				return multiClickRes{}
 			}
 			obs := make([]wvcFrameObs, 0, 4)
-			s.clk.advance(webViewClickInterval + 10*time.Millisecond)
+			s.clk.advance(nativeClickInterval + 10*time.Millisecond)
 			p1 := ww.geom.point(wvcPtSlotA)
 			p2 := ww.geom.point(wvcPtSlotANear)
 			if !a.WithinSlop {
@@ -1832,7 +1832,7 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 			if a.WithinTime {
 				s.clk.advance(200 * time.Millisecond)
 			} else {
-				s.clk.advance(webViewClickInterval + 50*time.Millisecond)
+				s.clk.advance(nativeClickInterval + 50*time.Millisecond)
 			}
 			mv.ResetInputs()
 			ww.p.Press(p2)
@@ -1847,11 +1847,11 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 			if r.ViewID == 0 {
 				return nil // the SUT returned before it moved the clock
 			}
-			m.now = m.now.Add(webViewClickInterval + 10*time.Millisecond)
+			m.now = m.now.Add(nativeClickInterval + 10*time.Millisecond)
 			if a.WithinTime {
 				m.now = m.now.Add(200 * time.Millisecond)
 			} else {
-				m.now = m.now.Add(webViewClickInterval + 50*time.Millisecond)
+				m.now = m.now.Add(nativeClickInterval + 50*time.Millisecond)
 			}
 			if err := m.validatePointerBatch(r.ViewID, r.First, nil, true); err != nil {
 				return fmt.Errorf("win%d multiClick first: %w", a.Win, err)
@@ -2660,7 +2660,7 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 			p := s.wins[win].p
 			w := p.Window()
 			w.Hide()
-			if len(w.web.lastPassThrough) == 0 {
+			if len(w.natives.lastPassThrough) == 0 {
 				p.webPassThrough = p.webPassThrough[:0]
 			}
 			allPtrs := s.drainAllPointerInputs()
@@ -2672,7 +2672,7 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 				}
 			}
 			return hideRes{
-				PendingLeft: len(w.web.pendingHides),
+				PendingLeft: len(w.natives.pendingHides),
 				UnownedVis:  unownedVis,
 				AllPtrs:     allPtrs,
 			}
@@ -2770,7 +2770,7 @@ func wvcRules() []stateful.ActionSpec[*wvcSUT, wvcModel] {
 			ww := s.wins[win]
 			oldW := ww.p.Window()
 			ww.p.Close()
-			pendingLeft := len(oldW.web.pendingHides)
+			pendingLeft := len(oldW.natives.pendingHides)
 
 			closedPopups := make(map[int]bool)
 			s.mu.Lock()
@@ -3144,7 +3144,7 @@ func TestWebViewContractV2Regression_PointerStateResetAcrossViewReplacement(t *t
 	p.SetWebViewDriver(drv)
 	p.Step(0)
 
-	// Enter view#1 so keyProxy.inside == true.
+	// Enter view#1 so host.input.inside == true.
 	p.Move(Pt(80, 80))
 	p.Step(16 * time.Millisecond)
 	if len(drv.Views) != 1 {
@@ -3215,7 +3215,7 @@ func TestWebViewContractV2Regression_UnadoptedPopupCleanedUpOnWindowClose(t *tes
 }
 
 // Bug #4 (HOMUN_REPLAY=v1:f994d429:17:0571ff4404a13f47:00000000000001000100010d0100011800):
-// webHost.windowMoved() notified a view that had already reparented to another
+// nativeWindowHost.windowMoved() notified a view that had already reparented to another
 // window before the old window processed its posted forgetAndInvalidate cleanup.
 func TestWebViewContractV2Regression_WindowMovedSkipsReparentedView(t *testing.T) {
 	drv := webview.NewMockDriver(webview.RenderUnderlay)
@@ -3297,7 +3297,7 @@ func TestWebViewContractV2Regression_CrashWindowUpdatedOnWindowSwitch(t *testing
 	drv := webview.NewMockDriver(webview.RenderUnderlay)
 	clk := newWVCClock()
 	ctrl := NewWebViewController(WebViewConfig{StoreID: "reg-crash-win-switch", InitialURL: "http://app.localhost/"})
-	ctrl.now = clk.now
+	ctrl.host.now = clk.now
 	defer ctrl.Close()
 
 	showA, showB := State(true), State(false)
@@ -3492,8 +3492,8 @@ func TestWebViewContractV2Regression_ViewLosesFocusWithItsSlot(t *testing.T) {
 		} else {
 			p[0].Step(16 * time.Millisecond)
 		}
-		if _, _, focused, _, _ := v.State(); focused || reactive.Peek(ctrl.focused) {
-			t.Fatalf("moved=%v: view focused=%v, controller focused=%v, want neither", moved, focused, reactive.Peek(ctrl.focused))
+		if _, _, focused, _, _ := v.State(); focused || reactive.Peek(ctrl.host.focused) {
+			t.Fatalf("moved=%v: view focused=%v, controller focused=%v, want neither", moved, focused, reactive.Peek(ctrl.host.focused))
 		}
 	}
 }

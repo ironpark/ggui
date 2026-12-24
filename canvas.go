@@ -10,7 +10,6 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/framestats"
-	"github.com/ironpark/ggui/internal/platform/webview"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/xutil"
@@ -114,10 +113,9 @@ type passState struct {
 	offloads       []offloadGroup
 	loopWatches    []loopWatch
 
-	// Native WebView slots painted in this pass, reconciled after paint.
-	webWindow     *Window
-	webRenderMode webview.RenderMode
-	webSlots      []paintedWebSlot
+	// Native view slots painted in this pass, reconciled after paint.
+	nativeWindow *Window
+	nativeSlots  []paintedNativeSlot
 
 	motionState // what a frame painted in part repaints; see damage.go
 	strict      strictState
@@ -316,8 +314,8 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.caretRect = Rect{}
 	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
-	clear(f.webSlots)
-	f.webSlots = f.webSlots[:0]
+	clear(f.nativeSlots)
+	f.nativeSlots = f.nativeSlots[:0]
 }
 
 // resetTreePass clears transient per-tree-paint buffers before an occlusion
@@ -345,8 +343,8 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	f.overlays = f.overlays[:0]
 	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
-	clear(f.webSlots)
-	f.webSlots = f.webSlots[:0]
+	clear(f.nativeSlots)
+	f.nativeSlots = f.nativeSlots[:0]
 	f.caretReported = false
 	f.caretOccluded = false
 	f.caretRect = Rect{}
@@ -1498,8 +1496,8 @@ func (c *Canvas) noteCover(r Rect, col color.Color) {
 	f := c.fs()
 	needCaret := f.caretReported && !f.caretOccluded
 	needLoops := len(f.loopWatches) > 0
-	needWeb := len(f.webSlots) > 0
-	if !needCaret && !needLoops && !needWeb {
+	needNative := len(f.nativeSlots) > 0
+	if !needCaret && !needLoops && !needNative {
 		return
 	}
 	if col != nil {
@@ -1520,11 +1518,11 @@ func (c *Canvas) noteCover(r Rect, col color.Color) {
 			lw.covered = true
 		}
 	}
-	if needWeb {
+	if needNative {
 		wr := rectToImageRect(win)
 		if !wr.Empty() {
-			for i := range f.webSlots {
-				sl := &f.webSlots[i]
+			for i := range f.nativeSlots {
+				sl := &f.nativeSlots[i]
 				if !win.Intersect(sl.clip).Empty() {
 					sl.occluders = append(sl.occluders, wr)
 				}

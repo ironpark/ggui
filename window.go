@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/placement"
 	"github.com/ironpark/ggui/internal/platform/a11ybridge"
+	"github.com/ironpark/ggui/internal/platform/webview"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/internal/xutil"
@@ -104,7 +105,8 @@ type Window struct {
 	offloadLayers  []host.MotionLayer // activeOffloads' layers, as last given the surface
 	hadOffloads    bool
 	coveredLoops   map[uint64]bool
-	web            webHost
+	natives        nativeWindowHost
+	webDriver      webview.Driver // a test's, for the WebViews it shows; nil for the default
 	dirty          atomic.Uint32
 	repaintMu      sync.Mutex
 	repaints       []Rect         // asked for by RepaintRect since the last frame
@@ -273,7 +275,7 @@ func (w *Window) Close() {
 // still there to ask where it stands, so the placement is kept here.
 func (w *Window) release() {
 	runWindowHooks(&windowReleasingHooks, w)
-	w.web.detachAll(w, w.windowUnderlaySink(w.window.Load(), false, nil, nil))
+	w.natives.detachAll(w, w.windowUnderlaySink(w.window.Load(), false, nil, nil))
 	w.savePlacement()
 	if w.panel != nil {
 		w.panel.Release()
@@ -571,10 +573,10 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		// only the window can say for the same moment.
 		w.notePlacement()
 		if _, moved := ev.(ggwd.MoveEvent); moved {
-			// A native WebView places what it shows outside itself (popups,
+			// A native view (a WebView) places what it shows outside itself (popups,
 			// tooltips, the IME) by where the window is on screen, which a
 			// move changes with no change to the view's own bounds.
-			w.web.windowMoved()
+			w.natives.windowMoved()
 		}
 	}
 }
@@ -1039,7 +1041,7 @@ func (w *Window) Hide() {
 	w.cfg.Hidden = true
 	w.pacedStep.Store(0)
 	w.stopWakeTimer()
-	w.web.detachAll(w, w.windowUnderlaySink(w.window.Load(), false, nil, nil))
+	w.natives.detachAll(w, w.windowUnderlaySink(w.window.Load(), false, nil, nil))
 	w.native((*ggwd.Window).Hide)
 }
 

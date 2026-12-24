@@ -1167,7 +1167,7 @@ func TestWebViewFatalCrashReattachesWithBoundedBackoff(t *testing.T) {
 	ctrl := NewWebViewController(WebViewConfig{StoreID: "crash-hard", InitialURL: "http://n-a.localhost:3000/app"})
 	defer ctrl.Close()
 	clk := &fakeClock{t: time.Unix(1_800_000_000, 0)}
-	ctrl.now = clk.now
+	ctrl.host.now = clk.now
 	p := NewWindowProbe(func() Widget {
 		return &fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 150)), child: WebView(ctrl)}
 	}, Sz(300, 200))
@@ -1349,9 +1349,7 @@ func TestWebViewPendingViewStaysOpaqueUntilPresentable(t *testing.T) {
 	v.SetPresentable(false)
 	p.Step(16 * time.Millisecond)
 	p.Close()
-	ctrl.mu.Lock()
-	owner := ctrl.owner
-	ctrl.mu.Unlock()
+	owner, _ := ctrl.host.owners()
 	if owner != nil {
 		t.Fatal("closing the window left a view that was not presentable leased to it")
 	}
@@ -1397,7 +1395,7 @@ func TestWebViewForwardsPointerInput(t *testing.T) {
 			ctrl := NewWebViewController(WebViewConfig{StoreID: "pointer-" + mode.String()})
 			defer ctrl.Close()
 			clk := &fakeClock{t: time.Unix(1_800_000_000, 0)}
-			ctrl.now = clk.now
+			ctrl.host.now = clk.now
 
 			overlay := &hoverTracker{}
 			showOverlay := State(false)
@@ -1489,7 +1487,7 @@ func TestWebViewForwardsPointerInput(t *testing.T) {
 			}
 			// A press long after is a first click again, as is one elsewhere,
 			// which the page hears move there first.
-			clk.advance(2 * webViewClickInterval)
+			clk.advance(2 * nativeClickInterval)
 			p.Press(Pt(160, 95))
 			if got = step(); len(got) != 1 || got[0].ClickCount != 1 {
 				t.Fatalf("a press long after = %+v, want ClickCount 1", got)
@@ -2015,7 +2013,7 @@ func TestWebViewDetachAllFlushesPendingHides(t *testing.T) {
 			if _, visible, _, closed, _ := v.State(); visible || closed {
 				t.Fatalf("a hide queued for a dropped present was lost: visible=%v closed=%v", visible, closed)
 			}
-			if n := len(p.Window().web.pendingHides); n != 0 {
+			if n := len(p.Window().natives.pendingHides); n != 0 {
 				t.Fatalf("%d pending hides left queued", n)
 			}
 		})
