@@ -148,13 +148,15 @@ Windows 접근성은 빠뜨리기 쉽다. DirectComposition으로 붙인 WebView
 
 ```go
 type NativeComposition interface {
-    Device() uintptr
-    CreateVisual() (uintptr, error)
-    SetVisualBounds(visual uintptr, bounds, clip image.Rectangle, visible bool) error
-    RemoveVisual(visual uintptr)
-    Commit() error
+    DCompDevice() uintptr
+    CreateUnderlayVisual() (uintptr, error)
+    SetUnderlayVisualBounds(visual uintptr, bounds, clip image.Rectangle, visible bool) error
+    RemoveUnderlayVisual(visual uintptr)
+    CommitDComp() error
 }
 ```
+
+메서드 이름은 ggfx `*host.Surface`의 것을 그대로 쓴다. 그러면 ggfx를 바꾸지 않고 표면을 그대로 건넬 수 있다. 지금의 `webview.DCompHost`도 같은 메서드다.
 
 - 표면이 없어질 때 코어는 장치를 버리기 **전에** 메인 스레드에서 `CompositionLost`를 부르고, 새 표면이 생기면 `Attach`를 다시 부른다. 이 순서는 지금의 `OnDCompHostRemoved`와 같다.
 - `ggui`가 `wdfx`를 import하므로 `wdfx`는 이 타입을 `ggui`에서 가져올 수 없다. 인터페이스는 `internal/nativehost`에 두고 `ggui`가 별칭으로 공개한다.
