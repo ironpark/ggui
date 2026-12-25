@@ -1215,31 +1215,33 @@ func (ch *customHandler) Adopt(prev any) {
 // --- World Mount & Keep Registry ---
 
 type customRegistry struct {
-	mounts         map[mountKey]*customMount
-	byScope        map[*reactive.Computation][]mountKey
-	mountsByParent map[any][]mountKey
-	parentVisits   map[any]*parentVisit
-	keeps          map[*reactive.Computation]*keepStore
-	scopeWatched   map[*reactive.Computation]bool
-	lastByBP       map[uint64]*customMount
-	lastBySlot     map[slotBPKey]*customMount
-	layoutOcc      map[any]int
-	paintOcc       map[any]int
+	mounts            map[mountKey]*customMount
+	byScope           map[*reactive.Computation][]mountKey
+	mountsByParent    map[any][]mountKey
+	unslottedByParent map[any][]mountKey
+	parentVisits      map[any]*parentVisit
+	keeps             map[*reactive.Computation]*keepStore
+	scopeWatched      map[*reactive.Computation]bool
+	lastByBP          map[uint64]*customMount
+	lastBySlot        map[slotBPKey]*customMount
+	layoutOcc         map[any]int
+	paintOcc          map[any]int
 }
 
 func (w *world) ensureCustomReg() *customRegistry {
 	if w.custom == nil {
 		w.custom = &customRegistry{
-			mounts:         make(map[mountKey]*customMount),
-			byScope:        make(map[*reactive.Computation][]mountKey),
-			mountsByParent: make(map[any][]mountKey),
-			parentVisits:   make(map[any]*parentVisit),
-			keeps:          make(map[*reactive.Computation]*keepStore),
-			scopeWatched:   make(map[*reactive.Computation]bool),
-			lastByBP:       make(map[uint64]*customMount),
-			lastBySlot:     make(map[slotBPKey]*customMount),
-			layoutOcc:      make(map[any]int),
-			paintOcc:       make(map[any]int),
+			mounts:            make(map[mountKey]*customMount),
+			byScope:           make(map[*reactive.Computation][]mountKey),
+			mountsByParent:    make(map[any][]mountKey),
+			unslottedByParent: make(map[any][]mountKey),
+			parentVisits:      make(map[any]*parentVisit),
+			keeps:             make(map[*reactive.Computation]*keepStore),
+			scopeWatched:      make(map[*reactive.Computation]bool),
+			lastByBP:          make(map[uint64]*customMount),
+			lastBySlot:        make(map[slotBPKey]*customMount),
+			layoutOcc:         make(map[any]int),
+			paintOcc:          make(map[any]int),
 		}
 	}
 	return w.custom
@@ -1264,23 +1266,36 @@ func (r *customRegistry) clearLastRefs(cm *customMount) {
 	}
 }
 
-func (r *customRegistry) detachParentKey(parent any, key mountKey) {
-	list := r.mountsByParent[parent]
-	if len(list) == 0 {
-		return
-	}
-	kept := list[:0]
-	for _, k := range list {
-		if k != key {
-			kept = append(kept, k)
+func (r *customRegistry) sweepParentKeys(parent any) {
+	if list := r.mountsByParent[parent]; len(list) > 0 {
+		kept := list[:0]
+		for _, k := range list {
+			if _, ok := r.mounts[k]; ok {
+				kept = append(kept, k)
+			}
+		}
+		if len(kept) == 0 {
+			delete(r.mountsByParent, parent)
+			delete(r.parentVisits, parent)
+		} else {
+			clear(list[len(kept):])
+			r.mountsByParent[parent] = kept
 		}
 	}
-	if len(kept) == 0 {
-		delete(r.mountsByParent, parent)
-		delete(r.parentVisits, parent)
-		return
+	if list := r.unslottedByParent[parent]; len(list) > 0 {
+		kept := list[:0]
+		for _, k := range list {
+			if _, ok := r.mounts[k]; ok {
+				kept = append(kept, k)
+			}
+		}
+		if len(kept) == 0 {
+			delete(r.unslottedByParent, parent)
+		} else {
+			clear(list[len(kept):])
+			r.unslottedByParent[parent] = kept
+		}
 	}
-	r.mountsByParent[parent] = kept
 }
 
 // EnterLayoutSlot establishes parent's child slot as the active Layout mount
@@ -1476,15 +1491,35 @@ func (w *world) disposeScope(owner *reactive.Computation) {
 	keys := r.byScope[owner]
 	delete(r.byScope, owner)
 	var dead []*customMount
+	var hasFirstParent bool
+	var firstParent any
+	var affectedParents map[any]struct{}
 	for _, k := range keys {
 		if cm, ok := r.mounts[k]; ok && cm.scopeOwner == owner {
 			delete(r.mounts, k)
 			r.clearLastRefs(cm)
-			if k.scope == nil && k.parent != nil {
-				r.detachParentKey(k.parent, k)
+			if k.scope == nil {
+				if !hasFirstParent {
+					firstParent = k.parent
+					hasFirstParent = true
+				} else if affectedParents != nil {
+					affectedParents[k.parent] = struct{}{}
+				} else if k.parent != firstParent {
+					affectedParents = map[any]struct{}{
+						firstParent: {},
+						k.parent:    {},
+					}
+				}
 			}
 			dead = append(dead, cm)
 		}
+	}
+	if affectedParents != nil {
+		for p := range affectedParents {
+			r.sweepParentKeys(p)
+		}
+	} else if hasFirstParent {
+		r.sweepParentKeys(firstParent)
 	}
 	for _, cm := range dead {
 		cm.destroy()
@@ -1652,6 +1687,8 @@ func (w *world) resolveCustomMountForLayout(bp customMountable, env Env) *custom
 	}
 	if slotted && !hadKey {
 		r.mountsByParent[key.parent] = append(r.mountsByParent[key.parent], key)
+	} else if !slotted && key.scope == nil && !hadKey {
+		r.unslottedByParent[key.parent] = append(r.unslottedByParent[key.parent], key)
 	}
 	cm.runMount(bp)
 	return cm
@@ -1692,8 +1729,13 @@ func (w *world) resolveCustomMountForPaint(bp customMountable, dst *Canvas, rect
 		// would shift occurrence indices; match by window Rect first.
 		if dst != nil && dst.fs().partial {
 			winRect := dst.toWindow(rect)
-			for k, cm := range r.mounts {
-				if k.scope == nil && k.parent == p && cm.bpID == bpID && cm.lastWinRect == winRect {
+			for _, k := range r.unslottedByParent[p] {
+				if cm, ok := r.mounts[k]; ok && cm.bpID == bpID && cm.lastWinRect == winRect {
+					return cm
+				}
+			}
+			for _, k := range r.mountsByParent[p] {
+				if cm, ok := r.mounts[k]; ok && cm.bpID == bpID && cm.lastWinRect == winRect {
 					return cm
 				}
 			}

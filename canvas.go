@@ -55,10 +55,6 @@ type Canvas struct {
 	// compositor that fades a motion layer's clip fades motion there as the
 	// layer fades what the frames paint. nil otherwise; into clears it.
 	fade *fadeClip
-	// layerAt is the call site that opened the layer this Canvas draws
-	// into, where the window hands motion to the compositor: motion in a
-	// layer is painted by frames, and this tells which layer.
-	layerAt uintptr
 
 	// frameState is the state there is one of per frame rather than one
 	// per Canvas, the regions registered among it. The root makes it on
@@ -112,6 +108,8 @@ type passState struct {
 	coveredLoops   map[uint64]bool
 	offloads       []offloadGroup
 	loopWatches    []loopWatch
+	unarmedLoops   int // count of loopWatches with !armed
+	activeLoops    int // count of loopWatches with armed && !covered
 
 	// Native view slots painted in this pass, reconciled after paint.
 	nativeWindow *Window
@@ -267,20 +265,33 @@ type frameBuffers struct {
 	// layerBy is where each image layers keeps was made, for the report.
 	layerBy map[*ggfx.Image]uintptr
 
-	inputView                    // where the pointer and focus were as the paint began
-	paintedInput                 // what the paint registers for input
-	retained                     // what Retain kept, this frame and last
-	adoptIndex                   // where last frame's regions are, for adopt
-	canvasPool                   // the Canvases Clip hands out
-	traceState                   // every widget painted, for the inspector; see inspector.go
-	semState                     // the accessibility tree; see semantics.go
-	transforms   []transformSpan // layout anchor -> transformed window reach, from last whole paint
+	inputView                             // where the pointer and focus were as the paint began
+	paintedInput                          // what the paint registers for input
+	retained                              // what Retain kept, this frame and last
+	adoptIndex                            // where last frame's regions are, for adopt
+	canvasPool                            // the Canvases Clip hands out
+	traceState                            // every widget painted, for the inspector; see inspector.go
+	semState                              // the accessibility tree; see semantics.go
+	transforms            []transformSpan // layout anchor -> transformed window reach, from last whole paint
+	activeTransforms      []Rect          // anchors of transforms whose reach overlaps activeTransformDamage
+	activeTransformDamage Rect
+	activeTransformsValid bool
+}
+
+func (f *frameState) addLoopWatch(lw loopWatch) {
+	f.loopWatches = append(f.loopWatches, lw)
+	if !lw.armed {
+		f.unarmedLoops++
+	} else if !lw.covered {
+		f.activeLoops++
+	}
 }
 
 func (f *frameState) recordTransformSpan(anchor, reach Rect) {
 	if anchor.Empty() || reach.Empty() {
 		return
 	}
+	f.activeTransformsValid = false
 	for i := range f.transforms {
 		if f.transforms[i].anchor == anchor {
 			f.transforms[i].reach = f.transforms[i].reach.Union(reach)
@@ -290,12 +301,30 @@ func (f *frameState) recordTransformSpan(anchor, reach Rect) {
 	f.transforms = append(f.transforms, transformSpan{anchor: anchor, reach: reach})
 }
 
+func (f *frameState) setDamage(d Rect) {
+	f.damage = d
+	f.activeTransformDamage = d
+	f.activeTransformsValid = true
+	f.activeTransforms = f.activeTransforms[:0]
+	if len(f.transforms) == 0 || d.Empty() {
+		return
+	}
+	for _, ts := range f.transforms {
+		if ts.reach.Overlaps(d) {
+			f.activeTransforms = append(f.activeTransforms, ts.anchor)
+		}
+	}
+}
+
 func (f *frameState) overlapsTransform(r, damage Rect) bool {
 	if len(f.transforms) == 0 || r.Empty() || damage.Empty() {
 		return false
 	}
-	for _, ts := range f.transforms {
-		if ts.reach.Overlaps(damage) && r.Overlaps(ts.anchor) {
+	if !f.activeTransformsValid || f.activeTransformDamage != damage {
+		f.setDamage(damage)
+	}
+	for _, anchor := range f.activeTransforms {
+		if r.Overlaps(anchor) {
 			return true
 		}
 	}
@@ -314,6 +343,8 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.caretRect = Rect{}
 	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
+	f.unarmedLoops = 0
+	f.activeLoops = 0
 	clear(f.nativeSlots)
 	f.nativeSlots = f.nativeSlots[:0]
 }
@@ -343,6 +374,8 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	f.overlays = f.overlays[:0]
 	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
+	f.unarmedLoops = 0
+	f.activeLoops = 0
 	clear(f.nativeSlots)
 	f.nativeSlots = f.nativeSlots[:0]
 	f.caretReported = false
@@ -351,6 +384,7 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	f.backdrop = false
 	f.cur = regionCursor{}
 	f.transforms = f.transforms[:0]
+	f.activeTransformsValid = false
 	f.startMotion()
 	f.traceState.reset(tracing)
 	c.resetSemantics()
@@ -543,10 +577,7 @@ func (c *Canvas) derive() *Canvas {
 // such as a layer's.
 func (c *Canvas) into(img *ggfx.Image) *Canvas {
 	child := c.derive()
-	child.Image, child.window, child.clear, child.fade, child.layerAt = img, false, image.Rectangle{}, nil, 0
-	if child.fs().offloadEnabled {
-		child.layerAt = widgetCaller()
-	}
+	child.Image, child.window, child.clear, child.fade = img, false, image.Rectangle{}, nil
 	return child
 }
 
@@ -1090,7 +1121,7 @@ func (c *Canvas) clipInto(child *Canvas, r Rect) *Canvas {
 		scale: c.scale, inert: c.inert, explicitInert: c.explicitInert,
 		invisible: c.invisible, corner: c.corner, cornerSet: c.cornerSet,
 		scope: c.scope, group: c.group, space: c.space, enclosing: c.enclosing, window: c.window,
-		clear: c.clear, fade: c.fade, layerAt: c.layerAt,
+		clear: c.clear, fade: c.fade,
 	}
 	if c.clipped {
 		child.clip = c.clip.Intersect(r)
@@ -1225,6 +1256,27 @@ func (f *frameState) mergeOrAppend(h *hitRegion) int {
 	return i
 }
 
+// heldNearby reports whether h, a pointer-kind handler, already held last
+// frame's region at idx or idx-1 (the expected slot before append or merge on
+// an unchanged frame). If true, indexPrev would record h in prevHandler, so
+// adopt would never hand off to h.
+func (f *frameState) heldNearby(h any, idx int) bool {
+	if h == nil || reflect.TypeOf(h).Kind() != reflect.Pointer {
+		return false
+	}
+	if idx < len(f.prev) {
+		if p := &f.prev[idx]; any(p.pointer) == h || any(p.key) == h {
+			return true
+		}
+	}
+	if idx > 0 && idx-1 < len(f.prev) {
+		if p := &f.prev[idx-1]; any(p.pointer) == h || any(p.key) == h {
+			return true
+		}
+	}
+	return false
+}
+
 // adopt hands h's new handlers the ones that held the same region last
 // frame: by ID when h has one, else by Rect.
 func (f *frameState) adopt(h *hitRegion) {
@@ -1235,6 +1287,19 @@ func (f *frameState) adopt(h *hitRegion) {
 	key, adoptsKey := h.key.(Adopter)
 	if !adoptsPointer && !adoptsKey {
 		return
+	}
+	if !f.prevIndexed {
+		idx := len(f.hits)
+		ptrHeld := adoptsPointer && f.heldNearby(h.pointer, idx)
+		needPtr := adoptsPointer && !ptrHeld
+		needKey := false
+		if adoptsKey {
+			sameAsPtr := (ptrHeld && any(h.key) == any(h.pointer)) || (!ptrHeld && xutil.Same(h.key, h.pointer))
+			needKey = !sameAsPtr && !f.heldNearby(h.key, idx)
+		}
+		if !needPtr && !needKey {
+			return
+		}
 	}
 	old := f.lastFrame(h)
 	if old == nil {
@@ -1292,12 +1357,15 @@ func (f *frameState) indexPrev() {
 		f.prevHandler = make(map[any]bool, len(f.prev))
 	}
 	for i := range f.prev {
-		for _, handler := range [2]any{f.prev[i].pointer, f.prev[i].key} {
-			if handler != nil && reflect.TypeOf(handler).Kind() == reflect.Pointer {
-				f.prevHandler[handler] = true
-			}
+		p := &f.prev[i]
+		ptrIsPtr := p.pointer != nil && reflect.TypeOf(p.pointer).Kind() == reflect.Pointer
+		if ptrIsPtr {
+			f.prevHandler[p.pointer] = true
 		}
-		switch p := &f.prev[i]; {
+		if p.key != nil && !(ptrIsPtr && any(p.key) == any(p.pointer)) && reflect.TypeOf(p.key).Kind() == reflect.Pointer {
+			f.prevHandler[p.key] = true
+		}
+		switch {
 		case p.id == nil:
 			f.prevByRect[p.rect] = i
 		case isHashable(p.id):
@@ -1479,43 +1547,82 @@ func (c *Canvas) visibleWindowRect(r Rect) Rect {
 // NativeLoop watches covered if a visible fill, image, gradient or backdrop
 // blur painted over them overlaps their window rect.
 func (c *Canvas) noteCover(r Rect, col color.Color) {
-	if c == nil || c.invisible {
+	if c == nil || c.invisible || r.Empty() {
 		return
 	}
 	f := c.fs()
 	needCaret := f.caretReported && !f.caretOccluded
-	needLoops := len(f.loopWatches) > 0
+	needLoops := f.activeLoops > 0
 	needNative := len(f.nativeSlots) > 0
 	if !needCaret && !needLoops && !needNative {
 		return
 	}
 	if col != nil {
-		if _, _, _, a := col.RGBA(); a == 0 {
-			return
+		switch cc := col.(type) {
+		case color.RGBA:
+			if cc.A == 0 {
+				return
+			}
+		case color.NRGBA:
+			if cc.A == 0 {
+				return
+			}
+		default:
+			if _, _, _, a := col.RGBA(); a == 0 {
+				return
+			}
 		}
 	}
 	win := c.visibleWindowRect(r)
 	if win.Empty() {
 		return
 	}
-	if needCaret && !win.Intersect(f.caretRect).Empty() {
+	if needCaret && win.Overlaps(f.caretRect) {
 		f.caretOccluded = true
 	}
-	for i := range f.loopWatches {
-		lw := &f.loopWatches[i]
-		if lw.armed && !lw.covered && !win.Intersect(lw.rect).Empty() {
-			lw.covered = true
+	if needLoops {
+		for i := range f.loopWatches {
+			lw := &f.loopWatches[i]
+			if lw.armed && !lw.covered && win.Overlaps(lw.rect) {
+				lw.covered = true
+				f.activeLoops--
+				if f.activeLoops == 0 {
+					break
+				}
+			}
 		}
 	}
 	if needNative {
-		wr := rectToImageRect(win)
-		if !wr.Empty() {
-			for i := range f.nativeSlots {
-				sl := &f.nativeSlots[i]
-				if !win.Intersect(sl.clip).Empty() {
-					sl.occluders = append(sl.occluders, wr)
+		var wr image.Rectangle
+		wrReady := false
+		for i := range f.nativeSlots {
+			sl := &f.nativeSlots[i]
+			if sl.fullyOccluded || !win.Overlaps(sl.clip) {
+				continue
+			}
+			if !wrReady {
+				wr = rectToImageRect(win)
+				wrReady = true
+				if wr.Empty() {
+					return
 				}
 			}
+			covered := false
+			for _, occ := range sl.occluders {
+				if wr.In(occ) {
+					covered = true
+					break
+				}
+			}
+			if covered {
+				continue
+			}
+			if clipImg := rectToImageRect(sl.clip); !clipImg.Empty() && clipImg.In(wr) {
+				sl.occluders = append(sl.occluders[:0], wr)
+				sl.fullyOccluded = true
+				continue
+			}
+			sl.occluders = append(sl.occluders, wr)
 		}
 	}
 }

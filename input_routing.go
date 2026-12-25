@@ -170,21 +170,109 @@ func (in *inputState) updateHover(f frameInput) {
 // all but the hot one.
 func (in *inputState) hoverChanged(path []int32, pos Point) {
 	last := in.hover.at
+	if len(last) == 0 && len(path) == 0 {
+		return
+	}
+	// Cache whether each entry of last is still present in in.regions so
+	// repeated checks across path entries do not thrash regionIndex.pointer's
+	// 1-entry cache (aliveState: 0=unchecked, 1=absent, 2=present, 3=present with aliveReg).
+	var aliveBuf [16]uint8
+	var alive []uint8
+	var regBuf [16]*hitRegion
+	var aliveReg []*hitRegion
+	if len(last) <= len(aliveBuf) {
+		alive = aliveBuf[:len(last)]
+		aliveReg = regBuf[:len(last)]
+	} else {
+		alive = make([]uint8, len(last))
+		aliveReg = make([]*hitRegion, len(last))
+	}
+	regionAlive := func(j int) bool {
+		if alive[j] == 0 {
+			r := in.regionOf(last[j].pointer, false)
+			aliveReg[j] = r
+			if r != nil {
+				alive[j] = 3
+			} else {
+				alive[j] = 1
+			}
+		}
+		return alive[j] >= 2
+	}
+	sameLast := func(now *hitRegion, j int) bool {
+		prev := &last[j]
+		h := prev.pointer
+		if h == nil {
+			return false
+		}
+		if xutil.Same(now.pointer, h) {
+			if alive[j] == 0 {
+				alive[j] = 2
+			}
+			return true
+		}
+		if now.pointer == nil || regionAlive(j) {
+			return false
+		}
+		if prev.id != nil {
+			return xutil.Same(now.id, prev.id)
+		}
+		return now.id == nil && now.rect == prev.rect
+	}
 	for j := range last {
-		if in.onPath(&last[j], path) {
+		onPath := false
+		for _, i := range path {
+			if xutil.Same(in.regions[i].pointer, last[j].pointer) {
+				if alive[j] == 0 {
+					alive[j] = 2
+				}
+				onPath = true
+				break
+			}
+		}
+		if !onPath {
+			for _, i := range path {
+				if sameLast(&in.regions[i], j) {
+					onPath = true
+					break
+				}
+			}
+		}
+		if onPath {
 			continue
 		}
 		// The exit goes to the handler holding the region now: one rebuilt
 		// since it was entered has taken over its hover.
 		left := &last[j]
-		if cur := in.findPointer(left); cur != nil {
+		if alive[j] == 3 {
+			left = aliveReg[j]
+		} else if alive[j] == 1 {
+			if cur := in.continuingByIdentity(left, false); cur != nil {
+				left = cur
+			}
+		} else if cur := in.findPointer(left); cur != nil {
 			left = cur
 		}
 		in.deliver(left, PointerEvent{Kind: PointerExit, Pos: pos})
 	}
 	for k, p := range slices.Backward(path) {
 		now := &in.regions[p]
-		if prev := in.matchOf(now, last); prev != nil && xutil.Same(now.pointer, prev.pointer) {
+		var prev *hitRegion
+		for j := range last {
+			if xutil.Same(now.pointer, last[j].pointer) {
+				prev = &last[j]
+				break
+			}
+		}
+		if prev == nil {
+			for j := range last {
+				if sameLast(now, j) {
+					prev = &last[j]
+					break
+				}
+			}
+		}
+		if prev != nil && xutil.Same(now.pointer, prev.pointer) {
 			continue
 		}
 		// New on the path, or rebuilt under the pointer: a new handler has
@@ -193,39 +281,6 @@ func (in *inputState) hoverChanged(path []int32, pos Point) {
 		// is gone, and hears no exit.
 		in.deliver(now, PointerEvent{Kind: PointerEnter, Pos: pos, Inner: k > 0})
 	}
-}
-
-// onPath reports whether prev, a region of the last path, is one of the
-// regions at the indices path: by its handler before anything else, so
-// that a wrapper and a child rebuilt at its Rect are told apart.
-func (in *inputState) onPath(prev *hitRegion, path []int32) bool {
-	for _, i := range path {
-		if xutil.Same(in.regions[i].pointer, prev.pointer) {
-			return true
-		}
-	}
-	for _, i := range path {
-		if in.sameRegion(&in.regions[i], prev, false) {
-			return true
-		}
-	}
-	return false
-}
-
-// matchOf returns the entry of last that now continues, or nil: the one
-// with its handler before one matched by ID or Rect.
-func (in *inputState) matchOf(now *hitRegion, last []hitRegion) *hitRegion {
-	for j := range last {
-		if xutil.Same(now.pointer, last[j].pointer) {
-			return &last[j]
-		}
-	}
-	for j := range last {
-		if in.sameRegion(now, &last[j], false) {
-			return &last[j]
-		}
-	}
-	return nil
 }
 
 // withinPath is a path of within regions: copies of the regions, the

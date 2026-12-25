@@ -12,13 +12,14 @@ import (
 // paintedNativeSlot is recorded during a paint pass for each native view's
 // slot painted.
 type paintedNativeSlot struct {
-	host        *nativeHost
-	bounds      Rect // full unclipped viewport in logical window coords
-	clip        Rect // visible clipped rect in logical window coords
-	hitStart    int
-	hitEnd      int
-	holePunched bool
-	occluders   []image.Rectangle
+	host          *nativeHost
+	bounds        Rect // full unclipped viewport in logical window coords
+	clip          Rect // visible clipped rect in logical window coords
+	hitStart      int
+	hitEnd        int
+	holePunched   bool
+	fullyOccluded bool
+	occluders     []image.Rectangle
 }
 
 // underlaySink bridges a window's native slots to either a live ggwd/wdfx

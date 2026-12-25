@@ -519,10 +519,49 @@ func (e Env) WithText(s TextStyle) Env {
 	return e.WithTextReplaced(e.text.Merge(s))
 }
 
+// sameTextStyle reports whether a and b are identical TextStyle values,
+// matching xutil.Same(a, b) without boxing either struct onto the heap.
+func sameTextStyle(a, b TextStyle) bool {
+	if a.Font != b.Font || a.Size != b.Size || a.LineHeight != b.LineHeight ||
+		a.Weight != b.Weight || a.Tracking != b.Tracking || a.Italic != b.Italic {
+		return false
+	}
+	if a.Color == nil || b.Color == nil {
+		return a.Color == nil && b.Color == nil
+	}
+	switch ca := a.Color.(type) {
+	case color.RGBA:
+		cb, ok := b.Color.(color.RGBA)
+		return ok && ca == cb
+	case color.NRGBA:
+		cb, ok := b.Color.(color.NRGBA)
+		return ok && ca == cb
+	case color.Gray:
+		cb, ok := b.Color.(color.Gray)
+		return ok && ca == cb
+	case color.RGBA64:
+		cb, ok := b.Color.(color.RGBA64)
+		return ok && ca == cb
+	case color.NRGBA64:
+		cb, ok := b.Color.(color.NRGBA64)
+		return ok && ca == cb
+	case color.Gray16:
+		cb, ok := b.Color.(color.Gray16)
+		return ok && ca == cb
+	case color.Alpha:
+		cb, ok := b.Color.(color.Alpha)
+		return ok && ca == cb
+	case color.Alpha16:
+		cb, ok := b.Color.(color.Alpha16)
+		return ok && ca == cb
+	}
+	return xutil.Same(a.Color, b.Color)
+}
+
 // WithTextReplaced replaces the inherited text style, including zero fields.
 // Use WithText to merge a partial style instead.
 func (e Env) WithTextReplaced(s TextStyle) Env {
-	if xutil.Same(s, e.text) {
+	if sameTextStyle(s, e.text) {
 		return e
 	}
 	val := any(s)
@@ -1139,7 +1178,7 @@ type viewportValue interface{ GGUIViewport(widgetseal.Token) }
 // only when the changed bindings are unobserved viewports. Persistent copies
 // of a binding share its read bit, including those under nested caches.
 func (e Env) onlyUnreadViewportChanged(other Env) bool {
-	if e.w == nil || e.w != other.w || !xutil.Same(e.text, other.text) {
+	if e.w == nil || e.w != other.w || !sameTextStyle(e.text, other.text) {
 		return false
 	}
 	changed := false
@@ -1147,11 +1186,12 @@ func (e Env) onlyUnreadViewportChanged(other Env) bool {
 		if a == nil || b == nil || a.key != b.key {
 			return false
 		}
-		if !xutil.Same(a.val, b.val) {
-			if a.viewportRead == nil || b.viewportRead == nil || a.viewportRead.Load() {
-				return false
-			}
+		if a.viewportRead != nil && b.viewportRead != nil && !a.viewportRead.Load() {
 			changed = true
+			continue
+		}
+		if !xutil.Same(a.val, b.val) {
+			return false
 		}
 	}
 	return changed

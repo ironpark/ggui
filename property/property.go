@@ -46,9 +46,17 @@ import (
 	"math"
 	"reflect"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ironpark/ggui/internal/reactive"
 )
+
+// changeGen advances on every Owner.Changed call so layout-cache memoization
+// can detect property writes made during Layout (which do not bump LayoutGen).
+var changeGen atomic.Uint64
+
+// ChangeGen returns the monotonic counter of property Owner changes.
+func ChangeGen() uint64 { return changeGen.Load() }
 
 // Owner is the revision of a widget's explicit configuration. It is a
 // layout source, just like a signal's version: a read records a layout
@@ -79,6 +87,7 @@ func (o *Owner) Read() {
 // for a change they cannot see, such as a replaced callback.
 func (o *Owner) Changed() {
 	o.version++
+	changeGen.Add(1)
 	if o.mounted && !reactive.InLayout() {
 		reactive.RequestLayout()
 	}
@@ -117,6 +126,59 @@ func (o *Owner) EndLayout() {
 // Equal compares configuration values, not reader identity. Colors compare by
 // their rendered channels; equal NaNs must not turn a still frame into a loop.
 func Equal[T any](a, b T) bool {
+	// Fast path for built-in primitive types when no RegisterEqual override
+	// has been installed for a built-in primitive or the empty interface.
+	// Named types (e.g. type MyFloat float64) do not match built-in cases and
+	// fall through to the registered/color/reflection path below.
+	if !primitiveEqualRegistered.Load() {
+		switch av := any(a).(type) {
+		case float64:
+			bv, ok := any(b).(float64)
+			return ok && (av == bv || (av != av && bv != bv))
+		case int:
+			bv, ok := any(b).(int)
+			return ok && av == bv
+		case bool:
+			bv, ok := any(b).(bool)
+			return ok && av == bv
+		case string:
+			bv, ok := any(b).(string)
+			return ok && av == bv
+		case float32:
+			bv, ok := any(b).(float32)
+			return ok && (av == bv || (av != av && bv != bv))
+		case int64:
+			bv, ok := any(b).(int64)
+			return ok && av == bv
+		case int32:
+			bv, ok := any(b).(int32)
+			return ok && av == bv
+		case uint64:
+			bv, ok := any(b).(uint64)
+			return ok && av == bv
+		case uint32:
+			bv, ok := any(b).(uint32)
+			return ok && av == bv
+		case uint:
+			bv, ok := any(b).(uint)
+			return ok && av == bv
+		case uint8:
+			bv, ok := any(b).(uint8)
+			return ok && av == bv
+		case uint16:
+			bv, ok := any(b).(uint16)
+			return ok && av == bv
+		case int8:
+			bv, ok := any(b).(int8)
+			return ok && av == bv
+		case int16:
+			bv, ok := any(b).(int16)
+			return ok && av == bv
+		case uintptr:
+			bv, ok := any(b).(uintptr)
+			return ok && av == bv
+		}
+	}
 	t := reflect.TypeFor[T]()
 	// A type that registered what equal is, as a style holding a color or a
 	// plain struct with custom semantics does, takes precedence over plain ==.
@@ -224,12 +286,30 @@ func isNilColor(c color.Color) bool {
 // equals are the comparisons RegisterEqual registered, by type.
 var equals sync.Map // reflect.Type → func(a, b T) bool
 
+// primitiveEqualRegistered is set if RegisterEqual is ever called for a
+// built-in primitive type or the empty interface (any).
+var primitiveEqualRegistered atomic.Bool
+
 // RegisterEqual makes Equal compare values of T with eq, for a type a
 // property holds that is not plain but can say cheaply what equal is: a
 // struct holding a color.Color, which Equal would otherwise box and
 // compare by reflection on every layout.
 func RegisterEqual[T any](eq func(a, b T) bool) {
-	equals.Store(reflect.TypeFor[T](), eq)
+	t := reflect.TypeFor[T]()
+	if t.PkgPath() == "" {
+		switch t.Kind() {
+		case reflect.Bool, reflect.String,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+			reflect.Float32, reflect.Float64:
+			primitiveEqualRegistered.Store(true)
+		case reflect.Interface:
+			if t.NumMethod() == 0 {
+				primitiveEqualRegistered.Store(true)
+			}
+		}
+	}
+	equals.Store(t, eq)
 }
 
 // plainTypes caches plain by type: Equal runs for every property a layout

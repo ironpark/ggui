@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/vector"
@@ -518,6 +519,69 @@ func (f *frameState) gaugeLayer(img *ggfx.Image, bytes int64) {
 	}
 }
 
+type callerPCClass uint8
+
+const (
+	callerPCOwn                callerPCClass = 1 << iota // all frames at pc are ggui own (and not *_test.go)
+	callerPCLayerOpener                                  // at least one own frame at pc is a layer-opening Canvas method
+	callerPCExternalAfterLayer                           // inlined layer-opener followed by non-own frame at same pc
+)
+
+var callerPCCache sync.Map // uintptr → callerPCClass
+
+func isLayerOpenerFunc(fn string) bool {
+	const prefix = "github.com/ironpark/ggui.(*Canvas)."
+	if !strings.HasPrefix(fn, prefix) {
+		return false
+	}
+	rest := fn[len(prefix):]
+	return strings.HasPrefix(rest, "layer") ||
+		strings.HasPrefix(rest, "Blur") ||
+		strings.HasPrefix(rest, "FadeEdges") ||
+		strings.HasPrefix(rest, "Transform") ||
+		strings.HasPrefix(rest, "masked") ||
+		rest == "into"
+}
+
+func classifyCallerPC(pc uintptr) callerPCClass {
+	if v, ok := callerPCCache.Load(pc); ok {
+		return v.(callerPCClass)
+	}
+	frames := runtime.CallersFrames([]uintptr{pc})
+	hasExternal := false
+	sawLayer := false
+	extAfterLayer := false
+	for {
+		f, more := frames.Next()
+		own := framestats.Own(f.Function) && !strings.HasSuffix(f.File, "_test.go")
+		if own {
+			if isLayerOpenerFunc(f.Function) {
+				sawLayer = true
+			}
+		} else {
+			hasExternal = true
+			if sawLayer {
+				extAfterLayer = true
+			}
+		}
+		if !more {
+			break
+		}
+	}
+	var cls callerPCClass
+	if !hasExternal {
+		cls |= callerPCOwn
+	}
+	if sawLayer {
+		cls |= callerPCLayerOpener
+	}
+	if extAfterLayer {
+		cls |= callerPCExternalAfterLayer
+	}
+	callerPCCache.Store(pc, cls)
+	return cls
+}
+
 // widgetCaller is the first caller outside this package and its render
 // package, or in a test: the widget method that opened the layer being
 // made, or painted the motion being handed over.
@@ -529,19 +593,43 @@ func widgetCaller() uintptr {
 	// The site is a return address as Callers gives it, not a Frame's PC:
 	// only the one stands for every function inlined there, the widget's
 	// among them, when the site is named.
-	for i, pc := range pcs[:n] {
-		frames := runtime.CallersFrames([]uintptr{pc})
-		for {
-			f, more := frames.Next()
-			if !framestats.Own(f.Function) || strings.HasSuffix(f.File, "_test.go") || !more && i == n-1 {
-				return pc
-			}
-			if !more {
-				break
-			}
+	for i := range n {
+		if classifyCallerPC(pcs[i])&callerPCOwn == 0 || i == n-1 {
+			return pcs[i]
 		}
 	}
 	return 0
+}
+
+// offloadCallers resolves both the widget requesting offload (mover) and,
+// when needLayer is true, the widget that opened the innermost layer on the
+// call stack (layerAt), in a single stack walk.
+func offloadCallers(needLayer bool) (mover, layerAt uintptr) {
+	var pcs [128]uintptr
+	n := runtime.Callers(3, pcs[:])
+	seenLayer := false
+	for i := range n {
+		cls := classifyCallerPC(pcs[i])
+		external := cls&callerPCOwn == 0
+		if mover == 0 && (external || i == n-1) {
+			mover = pcs[i]
+			if !needLayer {
+				return mover, 0
+			}
+		}
+		if needLayer {
+			if cls&callerPCExternalAfterLayer != 0 {
+				return mover, pcs[i]
+			}
+			if seenLayer && (external || i == n-1) {
+				return mover, pcs[i]
+			}
+			if cls&callerPCLayerOpener != 0 {
+				seenLayer = true
+			}
+		}
+	}
+	return mover, layerAt
 }
 
 // trimLayers ends a frame for the layer images: on a whole paint it keeps as

@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/layout"
+	"github.com/ironpark/ggui/property"
 )
 
 // Widget is the unit of composition. Use Custom or Leaf to define a widget.
@@ -105,6 +106,7 @@ func Component(setup func(b Build) Widget) *ComponentWidget {
 					c.child = nil
 					c.cw.child = nil
 					c.cw.valid = false
+					c.cw.clearChecked()
 					c.mount = mount
 				} else {
 					c.mount = nil
@@ -154,6 +156,7 @@ func Reactive[W Widget](build func() W) *ComponentWidget {
 					c.child = nil
 					c.cw.child = nil
 					c.cw.valid = false
+					c.cw.clearChecked()
 					c.mount = mount
 				} else {
 					c.mount = nil
@@ -841,6 +844,11 @@ type CachedWidget struct {
 	// scopeOwner is the owning reactive computation for custom nodes and
 	// Mount.Keep entries mounted under this cache boundary.
 	scopeOwner *reactive.Computation
+
+	// Per-layout-pass memoization for inputsEqual (see inputsEqualAt).
+	checkedPass uint64
+	checkedGen  uint64
+	checkedOK   bool
 }
 
 // mostLateKids is how many caches laid out after a cache measured, as a
@@ -866,6 +874,13 @@ var cacheOwner = NewEnvKey[*CachedWidget]("layoutCache")
 // Cached wraps child in a layout cache.
 func Cached(child Widget) *CachedWidget { return &CachedWidget{child: child} }
 
+// clearChecked clears cached inputsEqual results on c and every ancestor cache.
+func (c *CachedWidget) clearChecked() {
+	for ; c != nil; c = c.outer {
+		c.checkedPass = 0
+	}
+}
+
 // invalidate marks this cache and every one above it stale.
 func (c *CachedWidget) invalidate() {
 	// The runtime lays out only when something moved; a stale cache is
@@ -873,6 +888,7 @@ func (c *CachedWidget) invalidate() {
 	reactive.RequestLayout()
 	for ; c != nil; c = c.outer {
 		c.dirty = true
+		c.checkedPass = 0
 	}
 }
 
@@ -884,6 +900,7 @@ func (c *CachedWidget) invalidate() {
 // and lay none of it out again.
 func (c *CachedWidget) stale() {
 	for ; c != nil; c = c.outer {
+		c.checkedPass = 0
 		if c.measuring {
 			c.again = true
 		} else {
@@ -901,6 +918,7 @@ func (c *CachedWidget) invalidateDeep() {
 	}
 	c.valid = false
 	c.dirty = true
+	c.clearChecked()
 	for _, k := range c.kids {
 		k.c.invalidateDeep()
 	}
@@ -908,11 +926,28 @@ func (c *CachedWidget) invalidateDeep() {
 
 // Layout implements Widget.
 func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
+	prevOuter := c.outer
 	c.outer, _ = env.Get(cacheOwner)
+	if prevOuter != nil && prevOuter != c.outer {
+		prevOuter.clearChecked()
+	}
+	w := env.world()
+	var prevPass uint64
+	startedPass := false
+	if w.inputsPass == 0 {
+		prevPass = w.beginInputsPass()
+		startedPass = true
+	}
 	gen, scale := fontGen(), CurrentScale()
-	if c.valid && !c.dirty && cs == c.cons && (env.rev == c.rev || c.lastEnv.onlyUnreadViewportChanged(env)) && c.fontGen == gen && c.scale == scale && c.inputsEqual() {
+	if c.valid && !c.dirty && cs == c.cons && (env.rev == c.rev || c.lastEnv.onlyUnreadViewportChanged(env)) && c.fontGen == gen && c.scale == scale && c.inputsEqualIn(w) {
+		if startedPass {
+			w.endInputsPass(prevPass)
+		}
 		c.tellOuter()
 		return c.size
+	}
+	if startedPass {
+		defer w.endInputsPass(prevPass)
 	}
 	clear(c.kids)
 	c.sources, c.kids = c.sources[:0], c.kids[:0]
@@ -920,7 +955,6 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	if c.recordFn == nil {
 		c.recordFn = c.record
 	}
-	w := env.world()
 	w.resetLayoutOcc(c)
 	clear(c.slots)
 	prev := w.layoutCache
@@ -939,8 +973,11 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	reactive.MeasureLayout(c.recordFn, func() { c.size = MeasureWidget(c.child, cs, childEnv) })
 	c.measuring = false
 	c.sources = dedupeReads(c.sources)
-	c.kids = slices.Clip(c.kids)
+	if cap(c.kids) > 4*len(c.kids)+16 {
+		c.kids = slices.Clone(c.kids)
+	}
 	c.gen++
+	c.clearChecked()
 	c.lastEnv = env
 	c.childValues, c.childRev = childEnv.vals, childEnv.rev
 	c.fontGen, c.scale = gen, scale
@@ -1042,17 +1079,42 @@ func (c *CachedWidget) record(src reactive.LayoutSource, version uint64) {
 // itself or through the caches inside, is at the version it read, and those
 // caches stand as they were.
 func (c *CachedWidget) inputsEqual() bool {
+	return c.inputsEqualAt(0, 0)
+}
+
+func (c *CachedWidget) inputsEqualIn(w *world) bool {
+	if w != nil && w.inputsPass != 0 {
+		gen := reactive.StateGen() + reactive.LayoutGen() + property.ChangeGen()
+		return c.inputsEqualAt(w.inputsPass, gen)
+	}
+	return c.inputsEqualAt(0, 0)
+}
+
+func (c *CachedWidget) inputsEqualAt(pass, gen uint64) bool {
+	if pass != 0 && c.checkedPass == pass && c.checkedGen == gen {
+		return c.checkedOK
+	}
+	ok := true
 	for _, r := range c.sources {
 		if r.src.LayoutVersion() != r.version {
-			return false
+			ok = false
+			break
 		}
 	}
-	for _, k := range c.kids {
-		if k.c.gen != k.gen || k.c.dirty || !k.c.valid || !k.c.inputsEqual() {
-			return false
+	if ok {
+		for _, k := range c.kids {
+			if k.c.gen != k.gen || k.c.dirty || !k.c.valid || !k.c.inputsEqualAt(pass, gen) {
+				ok = false
+				break
+			}
 		}
 	}
-	return true
+	if pass != 0 {
+		c.checkedPass = pass
+		c.checkedGen = gen
+		c.checkedOK = ok
+	}
+	return ok
 }
 
 // mostScannedReads is how many reads dedupeReads compares pairwise before

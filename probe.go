@@ -549,7 +549,7 @@ func (p *Probe) runPartialPaint(damage []Rect) bool {
 		mergedDraws = p.lastWholeDraws
 	}
 	for _, d := range damage {
-		f.damage = d
+		f.setDamage(d)
 		if p.strict && p.hasStrictBaseline {
 			f.strict.draws = f.strict.draws[:0]
 		}

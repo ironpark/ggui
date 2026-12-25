@@ -165,12 +165,21 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 	// Arm any NativeLoop watches registered inside the scope that just closed
 	// so draws painted after this widget (popups, menus, toasts) trigger cover
 	// detection while the widget's own fallback draw never covers itself.
-	for i := len(f.loopWatches) - 1; i >= 0; i-- {
-		if f.loopWatches[i].armed {
-			continue
-		}
-		if len(f.scopes) < f.loopWatches[i].ownerScope {
-			f.loopWatches[i].armed = true
+	if f.unarmedLoops > 0 {
+		for i := len(f.loopWatches) - 1; i >= 0; i-- {
+			if f.loopWatches[i].armed {
+				continue
+			}
+			if len(f.scopes) < f.loopWatches[i].ownerScope {
+				f.loopWatches[i].armed = true
+				f.unarmedLoops--
+				if !f.loopWatches[i].covered {
+					f.activeLoops++
+				}
+				if f.unarmedLoops == 0 {
+					break
+				}
+			}
 		}
 	}
 	total := marks - s.start
@@ -727,7 +736,7 @@ func (w *Window) paintDamage(f *frameState, damage []Rect, background color.Colo
 	prev := w.world().beginPaintPass(&w.rootCache)
 	defer w.world().endPaintPass(prev)
 	for _, d := range damage {
-		f.damage = d
+		f.setDamage(d)
 		at := w.canvas.clipDamage(d)
 		at.Image.Fill(background)
 		at.Paint(w.root, Rect{Size: w.rootSize})
@@ -767,7 +776,7 @@ func (w *Window) paintDamage(f *frameState, damage []Rect, background color.Colo
 		return false
 	}
 	for _, d := range damage {
-		f.damage = d
+		f.setDamage(d)
 		f.overlays = append(f.overlays[:0], queued...)
 		from := len(f.shown)
 		w.canvas.clipDamage(d).paintOverlays()

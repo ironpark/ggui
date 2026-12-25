@@ -150,7 +150,7 @@ func (c *Canvas) CanOffload(r Rect, id uint64) bool {
 	armed := ownerScope == 0
 	if f.coveredLoops[id] {
 		c.refuseOffload("covered")
-		f.loopWatches = append(f.loopWatches, loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: false})
+		f.addLoopWatch(loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: false})
 		return false
 	}
 	at := c.physical(r)
@@ -186,7 +186,8 @@ func (c *Canvas) CanOffload(r Rect, id uint64) bool {
 // have handed it over, for reason, by the widget that painted it: the
 // frame log and the inspector tell which motion keeps the GPU at work.
 func (c *Canvas) refuseOffload(reason string) {
-	framestats.RefuseOffload(widgetCaller(), c.layerAt, reason)
+	mover, layerAt := offloadCallers(!c.window)
+	framestats.RefuseOffload(mover, layerAt, reason)
 }
 
 // Offload hands motion at r to the OS compositor, which shows and moves
@@ -248,7 +249,7 @@ func (c *Canvas) offload(r Rect, id uint64, build func(at, clip image.Rectangle)
 		// Covered by an overlay on the last pass: watch whether anything painted
 		// AFTER this widget still covers it, and return false so this widget
 		// paints its GPU fallback underneath the overlay.
-		f.loopWatches = append(f.loopWatches, loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: false})
+		f.addLoopWatch(loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: false})
 		return false
 	}
 	at := c.physical(r)
@@ -296,7 +297,7 @@ func (c *Canvas) offload(r Rect, id uint64, build func(at, clip image.Rectangle)
 	} else {
 		f.offloads = append(f.offloads, g)
 	}
-	f.loopWatches = append(f.loopWatches, loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: true})
+	f.addLoopWatch(loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: true})
 	return true
 }
 

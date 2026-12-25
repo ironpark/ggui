@@ -3,6 +3,7 @@ package property
 import (
 	"image/color"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -408,5 +409,99 @@ func TestOwnerLayoutGuardAllocations(t *testing.T) {
 	var o Owner
 	if n := testing.AllocsPerRun(100, func() { defer o.Layout().EndLayout() }); n != 0 {
 		t.Fatalf("Layout guard allocated %v times", n)
+	}
+}
+
+func TestEqualPrimitiveFastPathAndZeroAllocs(t *testing.T) {
+	nan64 := math.NaN()
+	nan32 := float32(math.NaN())
+	if !Equal(nan64, nan64) || Equal(nan64, 0.0) {
+		t.Fatal("float64 NaN comparison failed")
+	}
+	if !Equal(nan32, nan32) || Equal(nan32, float32(0)) {
+		t.Fatal("float32 NaN comparison failed")
+	}
+	if !Equal(int8(1), int8(1)) || Equal(int8(1), int8(2)) {
+		t.Fatal("int8 failed")
+	}
+	if !Equal(int16(1), int16(1)) || Equal(int16(1), int16(2)) {
+		t.Fatal("int16 failed")
+	}
+	if !Equal(int32(1), int32(1)) || Equal(int32(1), int32(2)) {
+		t.Fatal("int32 failed")
+	}
+	if !Equal(int64(1), int64(1)) || Equal(int64(1), int64(2)) {
+		t.Fatal("int64 failed")
+	}
+	if !Equal(uint(1), uint(1)) || Equal(uint(1), uint(2)) {
+		t.Fatal("uint failed")
+	}
+	if !Equal(uint8(1), uint8(1)) || Equal(uint8(1), uint8(2)) {
+		t.Fatal("uint8 failed")
+	}
+	if !Equal(uint16(1), uint16(1)) || Equal(uint16(1), uint16(2)) {
+		t.Fatal("uint16 failed")
+	}
+	if !Equal(uint32(1), uint32(1)) || Equal(uint32(1), uint32(2)) {
+		t.Fatal("uint32 failed")
+	}
+	if !Equal(uint64(1), uint64(1)) || Equal(uint64(1), uint64(2)) {
+		t.Fatal("uint64 failed")
+	}
+	if !Equal(uintptr(1), uintptr(1)) || Equal(uintptr(1), uintptr(2)) {
+		t.Fatal("uintptr failed")
+	}
+	if !Equal("abc", "abc") || Equal("abc", "abd") {
+		t.Fatal("string failed")
+	}
+	if !Equal(true, true) || Equal(true, false) {
+		t.Fatal("bool failed")
+	}
+	if Equal[any](1, int64(1)) || Equal[any](1, nil) || Equal[any](nil, 1) {
+		t.Fatal("any mismatched primitive comparison failed")
+	}
+
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = Equal(1.5, 1.5)
+		_ = Equal(42, 42)
+		_ = Equal("hello", "hello")
+		_ = Equal(true, true)
+	}); allocs != 0 {
+		t.Fatalf("primitive Equal allocated %v times, want 0", allocs)
+	}
+}
+
+func TestOwnerChangeGenAdvancesOnChanged(t *testing.T) {
+	before := ChangeGen()
+	var o Owner
+	o.Changed()
+	if after := ChangeGen(); after <= before {
+		t.Fatalf("ChangeGen did not advance: before=%d after=%d", before, after)
+	}
+}
+
+func TestEqualRegisterEqualPrimitiveOverride(t *testing.T) {
+	// Not parallel: temporarily registers a custom primitive comparator and restores state.
+	tUint8 := reflect.TypeFor[uint8]()
+	prev, hadPrev := equals.Load(tUint8)
+	prevFlag := primitiveEqualRegistered.Load()
+	defer func() {
+		if hadPrev {
+			equals.Store(tUint8, prev)
+		} else {
+			equals.Delete(tUint8)
+		}
+		primitiveEqualRegistered.Store(prevFlag)
+	}()
+
+	RegisterEqual(func(a, b uint8) bool { return a/10 == b/10 })
+	if !primitiveEqualRegistered.Load() {
+		t.Fatal("expected primitiveEqualRegistered to be set for uint8")
+	}
+	if !Equal(uint8(11), uint8(19)) {
+		t.Fatal("registered uint8 Equal override was bypassed by fast path")
+	}
+	if Equal(uint8(11), uint8(21)) {
+		t.Fatal("registered uint8 Equal returned true for unequal buckets")
 	}
 }

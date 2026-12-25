@@ -1,0 +1,469 @@
+package ggui
+
+import (
+	"image/color"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
+	"github.com/ironpark/ggui/property"
+)
+
+// --- 1. Canvas.into & widgetCaller ---
+
+func BenchmarkCanvasIntoOffloadEnabled(b *testing.B) {
+	c := &Canvas{}
+	f := c.fs()
+	f.offloadEnabled = true
+	// Warm canvasPool.
+	f.resetCanvases()
+	_ = c.into(nil)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		f.resetCanvases()
+		_ = c.into(nil)
+	}
+}
+
+func BenchmarkWidgetCaller(b *testing.B) {
+	b.ReportAllocs()
+	var sink uintptr
+	for b.Loop() {
+		sink ^= widgetCaller()
+	}
+	if sink == 1 {
+		b.Fatal("unreachable")
+	}
+}
+
+// --- 2. frameState.adopt unchanged frame ---
+
+type benchAdopter struct {
+	id      int
+	adopted int
+}
+
+func (a *benchAdopter) HandlePointer(PointerEvent) bool { return false }
+func (a *benchAdopter) HandleKey(KeyEvent)              {}
+func (a *benchAdopter) Adopt(any)                       { a.adopted++ }
+
+func BenchmarkFrameStateAdoptUnchanged(b *testing.B) {
+	const n = 200
+	handlers := make([]*benchAdopter, n)
+	prev := make([]hitRegion, n)
+	for i := range n {
+		h := &benchAdopter{id: i}
+		handlers[i] = h
+		prev[i] = hitRegion{
+			rect:    Rct(Pt(0, float64(i*10)), Sz(100, 10)),
+			pointer: h,
+			key:     h,
+		}
+	}
+	var f frameState
+	f.prev = prev
+	f.hits = make([]hitRegion, 0, n)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		f.adoptIndex.reset()
+		f.hits = f.hits[:0]
+		for i := range n {
+			h := hitRegion{
+				rect:    Rct(Pt(0, float64(i*10)), Sz(100, 10)),
+				pointer: handlers[i],
+				key:     handlers[i],
+			}
+			f.adopt(&h)
+			f.hits = append(f.hits, h)
+		}
+	}
+}
+
+// --- 3. frameLoop.recordPaintDep & checkPaintDeps ---
+
+func BenchmarkRecordPaintDep(b *testing.B) {
+	const n = 200
+	sources := make([]*StateValue[int], n)
+	rects := make([]Rect, n)
+	for i := range n {
+		sources[i] = State(i)
+		rects[i] = Rct(Pt(float64(i*10), 0), Sz(8, 8))
+	}
+	var l frameLoop
+
+	b.ReportAllocs()
+	for b.Loop() {
+		clear(l.paintDeps)
+		l.paintDeps = l.paintDeps[:0]
+		l.resetPaintDepIndex()
+		for i := range n {
+			l.recordPaintDep(rects[i], sources[i], uint64(i), true)
+		}
+		// Duplicate pass simulating multiple reads of the same bounds/sources.
+		for i := range n {
+			l.recordPaintDep(rects[i], sources[i], uint64(i), true)
+		}
+	}
+}
+
+func BenchmarkCheckPaintDeps(b *testing.B) {
+	const n = 200
+	sources := make([]*StateValue[int], n)
+	var l frameLoop
+	for i := range n {
+		sources[i] = State(i)
+		l.recordPaintDep(Rct(Pt(float64(i*10), 0), Sz(8, 8)), sources[i], 999, true)
+	}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		l.paintDirty = false
+		l.paintDamages = l.paintDamages[:0]
+		if !l.checkPaintDeps() {
+			b.Fatal("expected dirty paint deps")
+		}
+	}
+}
+
+// --- 4. CachedWidget.inputsEqual & Env.onlyUnreadViewportChanged & WithTextReplaced ---
+
+type benchRowContainer struct {
+	widgetseal.Impl
+	kids []Widget
+}
+
+func (r *benchRowContainer) Layout(cs Constraints, env Env) Size {
+	for _, k := range r.kids {
+		MeasureWidget(k, cs, env)
+	}
+	return cs.Constrain(Sz(100, 100))
+}
+
+func (r *benchRowContainer) Paint(dst *Canvas, rect Rect) {
+	for _, k := range r.kids {
+		dst.Paint(k, rect)
+	}
+}
+
+func BenchmarkCachedWidgetInputsEqualDeep(b *testing.B) {
+	// Build a tree of depth 16 with 8 cached siblings per level; 1 leaf signal changes.
+	const depth = 16
+	const width = 8
+	leafSig := State(0)
+	var staticSigs []*StateValue[int]
+
+	var buildLevel func(d int) Widget
+	buildLevel = func(d int) Widget {
+		if d == 0 {
+			return Cached(FromFuncs(func(cs Constraints, _ Env) Size {
+				_ = reactive.Get(leafSig)
+				return cs.Constrain(Sz(10, 10))
+			}, func(*Canvas, Rect) {}))
+		}
+		kids := make([]Widget, width)
+		for i := 0; i < width-1; i++ {
+			s := State(i)
+			staticSigs = append(staticSigs, s)
+			kids[i] = Cached(FromFuncs(func(cs Constraints, _ Env) Size {
+				_ = reactive.Get(s)
+				return cs.Constrain(Sz(10, 10))
+			}, func(*Canvas, Rect) {}))
+		}
+		kids[width-1] = buildLevel(d - 1)
+		return Cached(&benchRowContainer{kids: kids})
+	}
+
+	root := buildLevel(depth).(*CachedWidget)
+	env := Env{w: activeWorld(), rev: nextRev()}
+	cs := Tight(Sz(200, 200))
+	root.Layout(cs, env)
+
+	b.ReportAllocs()
+	step := 0
+	for b.Loop() {
+		step++
+		reactive.Set(leafSig, step)
+		// Simulate paintOnlyChange checking rootCache followed by layout pass.
+		_ = root.inputsEqual()
+		root.Layout(cs, env)
+	}
+	_ = staticSigs
+}
+
+type benchViewport int
+
+func (benchViewport) GGUIViewport(widgetseal.Token) {}
+
+func BenchmarkEnvOnlyUnreadViewportChanged(b *testing.B) {
+	w := activeWorld()
+	vpKey1 := NewEnvKey[benchViewport]("vp1")
+	vpKey2 := NewEnvKey[benchViewport]("vp2")
+	strKey := NewEnvKey[string]("str")
+	base := Env{w: w, text: TextStyle{Size: 14, Color: color.RGBA{R: 10, G: 20, B: 30, A: 255}}, rev: nextRev()}
+	base = base.With(strKey, "theme")
+	e1 := base.With(vpKey1, benchViewport(1)).With(vpKey2, benchViewport(10))
+	e2 := base.With(vpKey1, benchViewport(2)).With(vpKey2, benchViewport(20))
+
+	b.ReportAllocs()
+	for b.Loop() {
+		if !e1.onlyUnreadViewportChanged(e2) {
+			b.Fatal("expected unread viewport change")
+		}
+	}
+}
+
+func BenchmarkEnvWithTextReplacedSame(b *testing.B) {
+	w := activeWorld()
+	st := TextStyle{Size: 14, LineHeight: 1.4, Color: color.RGBA{R: 255, G: 128, B: 64, A: 255}}
+	e := Env{w: w, text: st, rev: nextRev()}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		out := e.WithTextReplaced(st)
+		if out.rev != e.rev {
+			b.Fatal("expected same env")
+		}
+	}
+}
+
+// --- 5. overlapsTransform, closeScope unarmedLoops, noteCover ---
+
+func BenchmarkOverlapsTransform(b *testing.B) {
+	var f frameState
+	for i := range 50 {
+		f.recordTransformSpan(
+			Rct(Pt(float64(i*20), 0), Sz(10, 10)),
+			Rct(Pt(float64(i*20), 0), Sz(15, 15)),
+		)
+	}
+	damage := Rct(Pt(5000, 5000), Sz(20, 20))
+	query := Rct(Pt(10, 10), Sz(10, 10))
+
+	b.ReportAllocs()
+	for b.Loop() {
+		f.setDamageForBench(damage)
+		hit := false
+		for range 500 {
+			if f.overlapsTransform(query, damage) {
+				hit = true
+			}
+		}
+		if hit {
+			b.Fatal("unexpected overlap")
+		}
+	}
+}
+
+func BenchmarkCloseScopeWithArmedLoops(b *testing.B) {
+	c := &Canvas{}
+	f := c.fs()
+	for i := range 16 {
+		f.loopWatches = append(f.loopWatches, loopWatch{
+			id:         uint64(i + 1),
+			rect:       Rct(Pt(float64(i*20), 0), Sz(10, 10)),
+			ownerScope: 0,
+			armed:      true,
+		})
+	}
+	w := sized(10, 10)
+	r := Rct(Pt(0, 0), Sz(10, 10))
+
+	b.ReportAllocs()
+	for b.Loop() {
+		for range 500 {
+			f.openScopeAt(c, r, r, 0)
+			f.closeScope(w, 0)
+		}
+	}
+}
+
+func BenchmarkNoteCoverNativeSlot(b *testing.B) {
+	c := &Canvas{}
+	f := c.fs()
+	f.logical = Sz(800, 600)
+	slotRect := Rct(Pt(100, 100), Sz(400, 300))
+	coverRect := Rct(Pt(150, 150), Sz(200, 150))
+	innerRect := Rct(Pt(160, 160), Sz(50, 20))
+	col := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		f.nativeSlots = f.nativeSlots[:0]
+		f.nativeSlots = append(f.nativeSlots, paintedNativeSlot{clip: slotRect})
+		c.noteCover(coverRect, col)
+		for range 200 {
+			c.noteCover(innerRect, col)
+		}
+	}
+}
+
+// --- 6. inputState.hoverChanged ---
+
+type benchPointerHandler struct{ id int }
+
+func (h *benchPointerHandler) HandlePointer(PointerEvent) bool { return true }
+
+func BenchmarkHoverChanged(b *testing.B) {
+	const totalRegions = 300
+	var in inputState
+	regions := make([]hitRegion, totalRegions)
+	handlers := make([]*benchPointerHandler, totalRegions)
+	for i := range totalRegions {
+		handlers[i] = &benchPointerHandler{id: i}
+		regions[i] = hitRegion{
+			rect:    Rct(Pt(float64(i), 0), Sz(10, 10)),
+			pointer: handlers[i],
+		}
+	}
+	in.setRegions(regions, nil, regionIndex{scopeAt: -1})
+
+	pathA := []int32{10, 5, 2, 0}
+	pathB := []int32{11, 5, 2, 0}
+	in.hover.set(in.regions, pathA)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		in.hoverChanged(pathB, Pt(11, 5))
+		in.hover.set(in.regions, pathB)
+		in.hoverChanged(pathA, Pt(10, 5))
+		in.hover.set(in.regions, pathA)
+	}
+}
+
+// --- 7. customRegistry.disposeScope & unslotted partial-paint lookup ---
+
+func BenchmarkCustomDisposeScope(b *testing.B) {
+	const n = 500
+	parent := new(int)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		rt := reactive.NewRuntime()
+		w := worldOf(rt)
+		r := w.ensureCustomReg()
+		owner := &reactive.Computation{}
+		keys := make([]mountKey, n)
+		for i := range n {
+			k := mountKey{parent: parent, slot: i}
+			keys[i] = k
+			r.mounts[k] = &customMount{world: w, key: k, scopeOwner: owner}
+			r.mountsByParent[parent] = append(r.mountsByParent[parent], k)
+		}
+		r.byScope[owner] = keys
+		w.disposeScope(owner)
+	}
+}
+
+type benchCustomBP struct {
+	id uint64
+}
+
+func (b benchCustomBP) blueprintID() uint64             { return b.id }
+func (b benchCustomBP) blueprintKey() any               { return nil }
+func (b benchCustomBP) blueprintFuncPC() uintptr        { return 0 }
+func (b benchCustomBP) blueprintNodeType() reflect.Type { return nil }
+func (b benchCustomBP) instantiate(*Mount) CustomNode   { return nil }
+
+func BenchmarkCustomResolvePartialPaint(b *testing.B) {
+	rt := reactive.NewRuntime()
+	w := worldOf(rt)
+	r := w.ensureCustomReg()
+
+	// Populate 500 mounts under unrelated parents.
+	for i := range 500 {
+		other := new(int)
+		k := mountKey{parent: other, slot: 0, occ: i}
+		r.mounts[k] = &customMount{world: w, key: k, bpID: uint64(1000 + i)}
+		r.mountsByParent[other] = append(r.mountsByParent[other], k)
+	}
+	targetParent := &CachedWidget{}
+	targetRect := Rct(Pt(40, 50), Sz(100, 30))
+	tk := mountKey{parent: targetParent, slot: 0, occ: 0}
+	r.mounts[tk] = &customMount{world: w, key: tk, bpID: 42, lastWinRect: targetRect}
+	r.registerUnslottedForBench(tk)
+
+	c := &Canvas{}
+	c.fs().partial = true
+	w.paintPass = paintPassToken{inPaintPass: true, paintCache: targetParent}
+	bp := benchCustomBP{id: 42}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		cm := w.resolveCustomMountForPaint(bp, c, targetRect)
+		if cm == nil || cm.bpID != 42 {
+			b.Fatal("expected target custom mount")
+		}
+	}
+}
+
+// --- 8. Derived.getIn non-env-sensitive ---
+
+func BenchmarkDerivedGetInNonSensitive(b *testing.B) {
+	rt := reactive.NewRuntime()
+	s := State(42)
+	d := Derived(func(r Read) int { return r.Get(s) * 2 })
+	env := Env{w: worldOf(rt), rev: nextRev()}
+
+	// Warm up primary computation.
+	withRead(env, true, func(r Read) int { return r.Get(d) })
+
+	b.ReportAllocs()
+	var sum int
+	withRead(env, true, func(r Read) int {
+		for b.Loop() {
+			sum += r.Get(d)
+		}
+		return sum
+	})
+	if sum == 0 {
+		b.Fatal("unexpected zero sum")
+	}
+}
+
+// --- 9b. animator.remove ---
+
+type benchStepper struct {
+	s animSlot
+}
+
+func (b *benchStepper) step(time.Time) bool { return true }
+func (b *benchStepper) active() bool        { return true }
+func (b *benchStepper) slot() *animSlot     { return &b.s }
+
+func BenchmarkAnimatorRemove(b *testing.B) {
+	const n = 500
+	steppers := make([]*benchStepper, n)
+	for i := range n {
+		steppers[i] = &benchStepper{}
+	}
+	var a animator
+
+	b.ReportAllocs()
+	for b.Loop() {
+		for i := range n {
+			steppers[i].s.index = i
+			a.list = append(a.list, steppers[i])
+			a.origins = append(a.origins, callStack{})
+		}
+		for i := range n {
+			a.remove(steppers[i])
+		}
+	}
+}
+
+// Helpers that adapt cleanly before and after optimizations.
+func (l *frameLoop) resetPaintDepIndex() {
+	clear(l.paintDepIdx)
+}
+func (f *frameState) setDamageForBench(d Rect) {
+	f.setDamage(d)
+}
+func (r *customRegistry) registerUnslottedForBench(k mountKey) {
+	r.unslottedByParent[k.parent] = append(r.unslottedByParent[k.parent], k)
+}
+
+var _ = property.Equal[int]

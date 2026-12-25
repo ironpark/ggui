@@ -2,7 +2,6 @@ package ggui
 
 import (
 	"image/color"
-	"slices"
 	"sync"
 	"time"
 
@@ -187,11 +186,22 @@ func (a *animator) remove(s stepper) {
 		return
 	}
 	i := s.slot().index
-	a.list = slices.Delete(a.list, i, i+1)
-	a.origins = slices.Delete(a.origins, i, i+1)
-	for j := i; j < len(a.list); j++ {
-		a.list[j].slot().index = j
+	last := len(a.list) - 1
+	if i != last {
+		a.list[i] = a.list[last]
+		a.list[i].slot().index = i
 	}
+	a.list[last] = nil
+	a.list = a.list[:last]
+	if i < len(a.origins) {
+		origLast := len(a.origins) - 1
+		if i != origLast {
+			a.origins[i] = a.origins[origLast]
+		}
+		a.origins[origLast] = callStack{}
+		a.origins = a.origins[:origLast]
+	}
+	s.slot().index = -1
 }
 
 // active reports whether any non-paused animation is running.

@@ -372,6 +372,10 @@ func (in *inputState) continuing(p *hitRegion, key bool) *hitRegion {
 	if r := in.regionOf(handlerOf(p, key), key); r != nil {
 		return r
 	}
+	return in.continuingByIdentity(p, key)
+}
+
+func (in *inputState) continuingByIdentity(p *hitRegion, key bool) *hitRegion {
 	if p.id != nil {
 		return in.topmost(func(r *hitRegion) bool { return r.handles(key) && xutil.Same(r.id, p.id) })
 	}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/ggui/internal/devstate"
@@ -59,15 +60,16 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		panic("ggui: Derived requires a non-nil callback")
 	}
 	var (
-		mu             sync.Mutex
-		envSensitive   bool
-		primaryEnvSet  bool
-		primaryEnv     Env
-		activePeekEnv  func() Env
-		justDetected   bool
-		savedEq        func(T, T) bool
-		envMemos       map[uint64]*DerivedValue[T]
-		untrackedMemos map[uint64]*DerivedValue[T]
+		mu              sync.Mutex
+		envSensitive    atomic.Bool
+		primaryEnvSet   bool
+		primaryEnv      Env
+		activeParent    Read
+		hasActiveParent bool
+		justDetected    bool
+		savedEq         func(T, T) bool
+		envMemos        map[uint64]*DerivedValue[T]
+		untrackedMemos  map[uint64]*DerivedValue[T]
 	)
 
 	makeEnvMemo := func(env Env, tracked bool) *DerivedValue[T] {
@@ -94,21 +96,24 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 	// the next run, so its environment tracking storage can be reused.
 	var readEnv bool
 	var gotEnv Env
+	var pRead Read
+	peekParentEnv := func() (Env, bool) { return pRead.peekEnv(), true }
 	primary := reactive.Derived(func() T {
 		mu.Lock()
 		pinned := primaryEnvSet
 		pEnv := primaryEnv
-		peekFn := activePeekEnv
+		hasActive := hasActiveParent
+		if hasActive {
+			pRead = activeParent
+		}
 		mu.Unlock()
 		if pinned {
 			return withRead(pEnv, true, fn)
 		}
 		readEnv, gotEnv = false, Env{}
 		envFn := untrackedReadEnv
-		if peekFn != nil {
-			envFn = func() (Env, bool) {
-				return peekFn(), true
-			}
+		if hasActive {
+			envFn = peekParentEnv
 		}
 		v := withReadOpts(Env{}, false, envFn, &readEnv, &gotEnv, fn)
 		if readEnv {
@@ -117,14 +122,51 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 				primaryEnv = gotEnv
 				primaryEnvSet = true
 			}
-			if !envSensitive {
-				envSensitive = true
+			if !envSensitive.Load() {
+				envSensitive.Store(true)
 				justDetected = true
 			}
 			mu.Unlock()
 		}
 		return v
 	})
+
+	getNonSensitive := func(parentRead Read, hasParent bool) T {
+		mu.Lock()
+		prevParent, prevHasParent := activeParent, hasActiveParent
+		prevDetected := justDetected
+		activeParent, hasActiveParent = parentRead, hasParent
+		justDetected = false
+		mu.Unlock()
+
+		done := false
+		defer func() {
+			if !done {
+				mu.Lock()
+				activeParent, hasActiveParent = prevParent, prevHasParent
+				justDetected = prevDetected
+				mu.Unlock()
+			}
+		}()
+
+		val := reactive.GetPrimary(primary)
+
+		mu.Lock()
+		detected := justDetected
+		activeParent, hasActiveParent = prevParent, prevHasParent
+		justDetected = prevDetected
+		done = true
+		mu.Unlock()
+
+		if detected {
+			if hasParent {
+				_ = parentRead.Env()
+			} else {
+				_ = currentEnv()
+			}
+		}
+		return val
+	}
 
 	getIn := func(ctx any) T {
 		if primary.Disposed() {
@@ -137,42 +179,8 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 			hasParent = true
 		}
 
-		mu.Lock()
-		sensitive := envSensitive
-		mu.Unlock()
-
-		if !sensitive {
-			mu.Lock()
-			prevPeek := activePeekEnv
-			prevDetected := justDetected
-			if hasParent {
-				activePeekEnv = parentRead.peekEnv
-			} else {
-				activePeekEnv = nil
-			}
-			justDetected = false
-			mu.Unlock()
-
-			var detected bool
-			val := func() T {
-				defer func() {
-					mu.Lock()
-					detected = justDetected
-					activePeekEnv = prevPeek
-					justDetected = prevDetected
-					mu.Unlock()
-				}()
-				return reactive.GetPrimary(primary)
-			}()
-
-			if detected {
-				if hasParent {
-					_ = parentRead.Env()
-				} else {
-					_ = currentEnv()
-				}
-			}
-			return val
+		if !envSensitive.Load() {
+			return getNonSensitive(parentRead, hasParent)
 		}
 
 		var env Env

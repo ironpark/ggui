@@ -189,6 +189,8 @@ type frameLoop struct {
 	layoutCount        uint64
 	paintedLayoutCount uint64
 	paintDeps          []paintDep
+	paintDepIdx        map[paintDepKey]int
+	paintDamageSeen    map[Rect]struct{}
 	paintRecordFn      func(reactive.LayoutSource, uint64)
 	paintRecordFS      *frameState
 	paintDirty         bool
@@ -554,6 +556,7 @@ func (l *frameLoop) start() {
 			}
 			l.rootCache.valid = false
 			l.rootCache.dirty = true
+			l.rootCache.clearChecked()
 		})
 	})
 	l.setup = nil
@@ -592,6 +595,8 @@ func (l *frameLoop) close() {
 	l.rootCache = CachedWidget{}
 	l.paintedLayoutCount = 0
 	l.paintDeps = nil
+	l.paintDepIdx = nil
+	l.paintDamageSeen = nil
 	l.paintDamages = nil
 	l.lastDamage = nil
 	l.paintDirty = false
@@ -745,6 +750,11 @@ type paintDep struct {
 	pure    bool
 }
 
+type paintDepKey struct {
+	src    reactive.LayoutSource
+	bounds Rect
+}
+
 // RecordPaintRead records that painting within bounds (in window logical
 // coordinates) read src on the Paint channel. Changes to src alone trigger a
 // partial repaint of bounds without running Layout.
@@ -778,6 +788,40 @@ func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, versi
 	if l == nil || src == nil || l.strictRunning {
 		return
 	}
+	if len(l.paintDepIdx) > 0 && len(l.paintDepIdx) == len(l.paintDeps) {
+		k := paintDepKey{src: src, bounds: bounds}
+		if i, ok := l.paintDepIdx[k]; ok {
+			l.paintDeps[i].version = version
+			if !pure {
+				l.paintDeps[i].pure = false
+			}
+			return
+		}
+		l.paintDepIdx[k] = len(l.paintDeps)
+		l.paintDeps = append(l.paintDeps, paintDep{bounds: bounds, src: src, version: version, pure: pure})
+		return
+	}
+	if len(l.paintDeps) > mostScannedReads {
+		if l.paintDepIdx == nil {
+			l.paintDepIdx = make(map[paintDepKey]int, len(l.paintDeps)+1)
+		} else {
+			clear(l.paintDepIdx)
+		}
+		for i, dep := range l.paintDeps {
+			l.paintDepIdx[paintDepKey{src: dep.src, bounds: dep.bounds}] = i
+		}
+		k := paintDepKey{src: src, bounds: bounds}
+		if i, ok := l.paintDepIdx[k]; ok {
+			l.paintDeps[i].version = version
+			if !pure {
+				l.paintDeps[i].pure = false
+			}
+			return
+		}
+		l.paintDepIdx[k] = len(l.paintDeps)
+		l.paintDeps = append(l.paintDeps, paintDep{bounds: bounds, src: src, version: version, pure: pure})
+		return
+	}
 	for i := len(l.paintDeps) - 1; i >= 0; i-- {
 		if l.paintDeps[i].src == src && l.paintDeps[i].bounds == bounds {
 			l.paintDeps[i].version = version
@@ -806,6 +850,7 @@ func (l *frameLoop) commitPaintDepVersions() {
 // a full repaint updates both pixels and semantics/overlays cleanly.
 func (l *frameLoop) checkPaintDeps() bool {
 	impureChanged := false
+	var seen map[Rect]struct{}
 	for i := range l.paintDeps {
 		dep := &l.paintDeps[i]
 		if dep.src.LayoutVersion() != dep.version {
@@ -813,11 +858,39 @@ func (l *frameLoop) checkPaintDeps() bool {
 				impureChanged = true
 				continue
 			}
+			if impureChanged {
+				continue
+			}
 			l.paintDirty = true
-			if !dep.bounds.Empty() && !slices.Contains(l.paintDamages, dep.bounds) {
+			if dep.bounds.Empty() {
+				continue
+			}
+			if seen != nil {
+				if _, ok := seen[dep.bounds]; !ok {
+					seen[dep.bounds] = struct{}{}
+					l.paintDamages = append(l.paintDamages, dep.bounds)
+				}
+			} else if len(l.paintDamages) > mostScannedReads {
+				if l.paintDamageSeen == nil {
+					l.paintDamageSeen = make(map[Rect]struct{}, len(l.paintDamages)+1)
+				} else {
+					clear(l.paintDamageSeen)
+				}
+				seen = l.paintDamageSeen
+				for _, r := range l.paintDamages {
+					seen[r] = struct{}{}
+				}
+				if _, ok := seen[dep.bounds]; !ok {
+					seen[dep.bounds] = struct{}{}
+					l.paintDamages = append(l.paintDamages, dep.bounds)
+				}
+			} else if !slices.Contains(l.paintDamages, dep.bounds) {
 				l.paintDamages = append(l.paintDamages, dep.bounds)
 			}
 		}
+	}
+	if seen != nil {
+		clear(seen)
 	}
 	if impureChanged {
 		l.paintDirty = false
@@ -850,7 +923,7 @@ func (l *frameLoop) paintOnlyChange(logical Size) bool {
 	if reactive.LayoutGen() != reactive.StateGen() {
 		return false
 	}
-	if !l.rootCache.inputsEqual() {
+	if !l.rootCache.inputsEqualIn(l.world()) {
 		return false
 	}
 	return l.checkPaintDeps()
@@ -891,7 +964,9 @@ func (l *frameLoop) paintTree(c *Canvas) {
 	if !l.strictRunning && !c.fs().partial {
 		clear(l.paintDeps)
 		l.paintDeps = l.paintDeps[:0]
+		clear(l.paintDepIdx)
 		c.fs().transforms = c.fs().transforms[:0]
+		c.fs().activeTransformsValid = false
 		l.paintedLayoutCount = l.layoutCount
 		l.laidStateGen = reactive.StateGen()
 	}
@@ -1047,42 +1122,47 @@ func (l *frameLoop) settle(size Size) (err error) {
 			return cycle(rt)
 		}
 		before := reactive.StateGen()
-		if l.root != nil && l.needsLayout(size) {
-			l.layoutCount++
-			l.laidThisFrame = true
-			l.paintDirty = false
-			l.paintDamages = l.paintDamages[:0]
-			depthBefore := reactive.LayoutDepth()
+		if l.root != nil {
 			w := l.world()
-			f := &w.frame
-			l.rootCache.child = l.root
-			l.rootCache.scopeOwner = l.owner
-			l.rootCache.dirty = true
-			reactive.WithOwner(l.owner, func() {
-				f.inLayout.Add(1)
-				defer f.inLayout.Add(-1)
-				defer reactive.EnterLayout()()
-				w.beginLayoutPass()
-				defer w.endLayoutPass()
-				env := l.layoutEnv()
-				l.rootSize = l.rootCache.Layout(Tight(size), env)
-				if l.overlays.active() {
-					l.overlays.layout(size, l.surfaceEnv())
-				}
-				l.laidOverlayRev = l.overlays.rev
-			})
-			if reactive.Debug {
-				if depthAfter := reactive.LayoutDepth(); depthAfter != depthBefore {
-					reactive.ReportOnce("layout-depth-leak",
-						"ggui: layout depth changed from %d to %d during Layout; a widget called property.Owner.Layout() or reactive.EnterLayout() without deferring EndLayout()",
-						depthBefore, depthAfter)
-					reactive.SetLayoutDepth(depthBefore)
-				}
-				if math.IsNaN(l.rootSize.W) || math.IsNaN(l.rootSize.H) {
-					reactive.ReportOnce(fmt.Sprintf("nan-size:%T", l.root),
-						"ggui: %T.Layout returned NaN size %+v", l.root, l.rootSize)
+			prevPass := w.beginInputsPass()
+			needs := l.needsLayout(size)
+			if needs {
+				l.layoutCount++
+				l.laidThisFrame = true
+				l.paintDirty = false
+				l.paintDamages = l.paintDamages[:0]
+				depthBefore := reactive.LayoutDepth()
+				f := &w.frame
+				l.rootCache.child = l.root
+				l.rootCache.scopeOwner = l.owner
+				l.rootCache.dirty = true
+				reactive.WithOwner(l.owner, func() {
+					f.inLayout.Add(1)
+					defer f.inLayout.Add(-1)
+					defer reactive.EnterLayout()()
+					w.beginLayoutPass()
+					defer w.endLayoutPass()
+					env := l.layoutEnv()
+					l.rootSize = l.rootCache.Layout(Tight(size), env)
+					if l.overlays.active() {
+						l.overlays.layout(size, l.surfaceEnv())
+					}
+					l.laidOverlayRev = l.overlays.rev
+				})
+				if reactive.Debug {
+					if depthAfter := reactive.LayoutDepth(); depthAfter != depthBefore {
+						reactive.ReportOnce("layout-depth-leak",
+							"ggui: layout depth changed from %d to %d during Layout; a widget called property.Owner.Layout() or reactive.EnterLayout() without deferring EndLayout()",
+							depthBefore, depthAfter)
+						reactive.SetLayoutDepth(depthBefore)
+					}
+					if math.IsNaN(l.rootSize.W) || math.IsNaN(l.rootSize.H) {
+						reactive.ReportOnce(fmt.Sprintf("nan-size:%T", l.root),
+							"ggui: %T.Layout returned NaN size %+v", l.root, l.rootSize)
+					}
 				}
 			}
+			w.endInputsPass(prevPass)
 		}
 		if !rt.Settled() || reactive.StateGen() != before {
 			continue
@@ -1146,11 +1226,24 @@ type world struct {
 	// CustomNode mount/keep registry and per-pass traversal state (see custom.go).
 	custom       *customRegistry
 	inLayoutPass bool
+	inputsPass   uint64 // non-zero pass ID while inside settle/layout for CachedWidget.inputsEqual memo
 	paintPass    paintPassToken
 	layoutCache  *CachedWidget
 	bareSlots    slotStates
 	layoutSlots  []activeSlot
 	paintSlots   []activeSlot
+}
+
+var inputsPassSeq atomic.Uint64
+
+func (w *world) beginInputsPass() uint64 {
+	prev := w.inputsPass
+	w.inputsPass = inputsPassSeq.Add(1)
+	return prev
+}
+
+func (w *world) endInputsPass(prev uint64) {
+	w.inputsPass = prev
 }
 
 var defaultWorld = &world{busy: map[any]bool{}, env: State(Env{}).WithEqual(nil)}
