@@ -92,16 +92,19 @@ func TestAccordionHoverUnderlinesEveryLineOfTheTitle(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	h := a.headers[0]
-	if h.lined == nil || math.Abs(h.linedSize.W-h.size.W) > 1e-6 || math.Abs(h.linedSize.H-h.size.H) > 1e-6 || h.size.H < 2*a.line {
-		t.Fatalf("the underlined title is laid out %v and the plain one %v on lines %v tall, want the same, wrapped", h.linedSize, h.size, a.line)
-	}
-	if !strings.Contains(h.lined.Text(), "second line") {
-		t.Fatalf("the underlined title reads %q", h.lined.Text())
+	if h.lined != nil {
+		t.Fatal("the underlined title was eagerly created before hover")
 	}
 	p.Move(ggui.Pt(spot.at.Origin.X+20, spot.at.Origin.Y+20))
 	p.Frame()
 	if !h.Hovered {
 		t.Fatal("the pointer over the header did not reach it")
+	}
+	if h.lined == nil || math.Abs(h.linedSize.W-h.size.W) > 1e-6 || math.Abs(h.linedSize.H-h.size.H) > 1e-6 || h.size.H < 2*a.line {
+		t.Fatalf("the underlined title is laid out %v and the plain one %v on lines %v tall, want the same, wrapped", h.linedSize, h.size, a.line)
+	}
+	if !strings.Contains(h.lined.Text(), "second line") {
+		t.Fatalf("the underlined title reads %q", h.lined.Text())
 	}
 }
 

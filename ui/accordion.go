@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"math"
 	"slices"
 
@@ -86,7 +87,6 @@ func Accordion(open ggui.Binding[[]string], items ...AccordionEntry) *AccordionW
 		h := &accordionHeader{owner: a, index: i}
 		if item.header == nil {
 			h.text = widget.Text(item.title)
-			h.lined = widget.RichText(widget.Span(item.title).Underline())
 		}
 		h.Role = ggui.RoleDisclosure
 		h.SetName(item.title)
@@ -224,9 +224,9 @@ func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		if h.text != nil {
 			h.text.Style(t.Label).Color(fg)
 			h.size = h.text.Layout(room, env)
-			// The same lines, each underlined as far as it runs.
-			h.lined.Style(t.Label).Color(fg)
-			h.linedSize = h.lined.Layout(room, env)
+			h.room = room
+			h.fg = fg
+			h.linedReady = false
 		} else {
 			h.size = ggui.MeasureWidget(item.header, room, env.WithText(t.Label.Merge(ggui.TextStyle{Color: fg})))
 		}
@@ -285,6 +285,9 @@ func (a *AccordionWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 		at := ggui.Rct(ggui.Pt(rect.Origin.X, top), h.size)
 		dst.Paint(face, at)
 		hover := controlkit.Ease(dst, t, h.Anchor(rect), disclosureHoverSlot, pick(h.Hovered && !item.disabled, 1.0, 0.0), a.env.Motion(t.MotionFast))
+		if (hover > 0 || (h.Hovered && !item.disabled)) && h.text != nil {
+			a.ensureLined(h)
+		}
 		if hover > 0 && h.text != nil {
 			a.underline(dst, h, at, hover)
 		}
@@ -299,12 +302,30 @@ func (a *AccordionWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 }
 
+func (a *AccordionWidget) ensureLined(h *accordionHeader) {
+	if h.linedReady || h.text == nil {
+		return
+	}
+	if h.lined == nil {
+		h.lined = widget.RichText(widget.Span(a.items[h.index].title).Underline())
+	}
+	t := themeOrDefault(a.theme)
+	fg := h.fg
+	if fg == nil {
+		fg = pick(a.items[h.index].disabled, t.Disabled(t.Fg), t.Fg)
+	}
+	h.lined.Style(t.Label).Color(fg)
+	h.linedSize = h.lined.Layout(h.room, a.env)
+	h.linedReady = true
+}
+
 // underline draws shadcn's hover:underline under a header's title at r,
 // hover of the way in: a line under every line of a title that wraps, as
 // long as that line, where CSS draws one. The lines are the underlined
 // copy's, shown through a band under each baseline, over the title
 // already painted.
 func (a *AccordionWidget) underline(dst *ggui.Canvas, h *accordionHeader, r ggui.Rect, hover float64) {
+	a.ensureLined(h)
 	base, ok := h.text.Baseline()
 	// The two are the same lines when they are the same size, to within
 	// what summing fractional advances twice can differ by.
@@ -345,13 +366,16 @@ type accordionHeader struct {
 	text  *widget.TextWidget
 	size  ggui.Size
 	at    ggui.Rect // where the header was last painted
-	// lined is the title again with every line underlined, painted in
-	// text's place under the pointer.
-	lined     *widget.RichTextWidget
-	linedSize ggui.Size
-	reveal    *ggui.Motion // remembered by the accordion's identity and the section's key
-	progress  float64
-	open      bool // as laid out
+	// lined is the title again with every line underlined, lazily created
+	// and laid out only when hovered or fading out.
+	lined      *widget.RichTextWidget
+	linedSize  ggui.Size
+	room       ggui.Constraints
+	fg         color.Color
+	linedReady bool
+	reveal     *ggui.Motion // remembered by the accordion's identity and the section's key
+	progress   float64
+	open       bool // as laid out
 }
 
 // Describe implements ggui.Describer: a header reports whether its section

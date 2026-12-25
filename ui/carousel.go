@@ -91,7 +91,13 @@ type CarouselWidget struct {
 	theme                                      *theme.Theme
 	reduced, canLoop                           bool
 	viewport                                   ggui.Rect
+	viewSize                                   ggui.Size
 	starts, extents, snaps                     []float64
+	layoutGen                                  uint64
+	laidGen                                    []uint64
+	slideNameFmt                               string
+	slideNameCount                             int
+	slideNames                                 map[int]string
 	total, view, offset, from, target          float64
 	began, lastAuto                            time.Time
 	ready, dragging                            bool
@@ -332,7 +338,7 @@ func (c *CarouselWidget) Layout(con ggui.Constraints, e ggui.Env) ggui.Size {
 	c.extents = c.extents[:0]
 	c.snaps = c.snaps[:0]
 	c.total = 0
-	c.layoutSlides(viewSize, e)
+	c.measureSlides(viewSize)
 	c.placeSnaps()
 	if !c.ready || oldView != c.view {
 		if i := c.Selected(); i >= 0 {
@@ -343,6 +349,12 @@ func (c *CarouselWidget) Layout(con ggui.Constraints, e ggui.Env) ggui.Size {
 		c.ready = true
 		c.dragging = false
 	}
+	c.viewSize = viewSize
+	c.layoutGen++
+	if len(c.laidGen) != len(c.items) {
+		c.laidGen = make([]uint64, len(c.items))
+	}
+	c.layoutVisibleSlides(e)
 	side := carouselButtonSide(c.theme)
 	c.prev.Layout(ggui.Tight(ggui.Sz(side, side)), e)
 	c.next.Layout(ggui.Tight(ggui.Sz(side, side)), e)
@@ -381,10 +393,10 @@ func (c *CarouselWidget) fitViewport(size ggui.Size) ggui.Size {
 	return viewSize
 }
 
-// layoutSlides lays out each slide at its basis of the view along the
-// carousel's axis, records where it starts and how long it is, and whether
-// the slides are long enough to loop.
-func (c *CarouselWidget) layoutSlides(viewSize ggui.Size, e ggui.Env) {
+// measureSlides records each slide's start and extent along the carousel's
+// axis, and whether the slides are long enough to loop. Individual slides are
+// laid out only when visible, avoiding O(N) layout work for offscreen slides.
+func (c *CarouselWidget) measureSlides(viewSize ggui.Size) {
 	maxExtent := 0.
 	for _, it := range c.items {
 		basis := it.basis
@@ -396,15 +408,75 @@ func (c *CarouselWidget) layoutSlides(viewSize ggui.Size, e ggui.Env) {
 		c.extents = append(c.extents, extent)
 		maxExtent = max(maxExtent, extent)
 		c.total += extent + c.gap
-		s := viewSize
-		if c.vertical {
-			s.H = extent
-		} else {
-			s.W = extent
-		}
-		it.Layout(ggui.Tight(s), e)
 	}
 	c.canLoop = c.loop && len(c.items) > 1 && c.total-maxExtent >= c.view
+}
+
+func (c *CarouselWidget) layoutSlide(i int, e ggui.Env) {
+	s := c.viewSize
+	if c.vertical {
+		s.H = c.extents[i]
+	} else {
+		s.W = c.extents[i]
+	}
+	c.items[i].Layout(ggui.Tight(s), e)
+	if i < len(c.laidGen) {
+		c.laidGen[i] = c.layoutGen
+	}
+}
+
+func (c *CarouselWidget) layoutVisibleSlides(e ggui.Env) {
+	if len(c.items) == 0 || c.view <= 0 {
+		return
+	}
+	local := c.offset
+	if c.canLoop && c.total > 0 {
+		local = math.Mod(local, c.total)
+		if local < 0 {
+			local += c.total
+		}
+	}
+	first := max(0, sort.SearchFloat64s(c.starts, local)-1)
+	for step := 0; step < len(c.items); step++ {
+		i := first + step
+		cycle := 0.0
+		if i >= len(c.items) {
+			if !c.canLoop {
+				break
+			}
+			i -= len(c.items)
+			cycle = c.total
+		}
+		pos := c.starts[i] + cycle - local
+		if pos >= c.view {
+			break
+		}
+		if pos+c.extents[i] <= 0 {
+			continue
+		}
+		if c.laidGen[i] != c.layoutGen {
+			c.layoutSlide(i, e)
+		}
+	}
+}
+
+func (c *CarouselWidget) slideName(i int) string {
+	format := c.words.orDefault().SlideFormat
+	n := len(c.items)
+	if c.slideNameFmt != format || c.slideNameCount != n {
+		c.slideNameFmt = format
+		c.slideNameCount = n
+		clear(c.slideNames)
+	}
+	if name, ok := c.slideNames[i]; ok {
+		return name
+	}
+	if c.slideNames == nil {
+		c.slideNames = make(map[int]string, min(n, 16))
+	}
+	name := fmt.Sprintf(format, i+1, n)
+	c.slideNames[i] = name
+	return name
 }
 
 // placeSnaps sets where the view stops for each slide, aligned in the
@@ -515,8 +587,11 @@ func (c *CarouselWidget) paintSlides(d *ggui.Canvas, v ggui.Rect) {
 		if pos+c.extents[i] <= 0 {
 			continue
 		}
+		if i < len(c.laidGen) && c.laidGen[i] != c.layoutGen {
+			c.layoutSlide(i, c.env)
+		}
 		at := c.slideRect(v, i, pos)
-		clip.Node(at, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: fmt.Sprintf(c.words.orDefault().SlideFormat, i+1, len(c.items))}, func(dst *ggui.Canvas) { dst.Paint(c.items[i], at) })
+		clip.Node(at, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.slideName(i)}, func(dst *ggui.Canvas) { dst.Paint(c.items[i], at) })
 	}
 }
 

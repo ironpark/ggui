@@ -199,28 +199,48 @@ func (p *inlineParser) scanAngle() {
 	}
 }
 
+// scanStop marks bytes where scanText must pause: 1 for inline syntax
+// characters, 2 for 'w'/'h' where an extended autolink may start.
+var scanStop = [256]uint8{
+	'\n': 1, '\\': 1, '`': 1, '*': 1, '_': 1, '~': 1,
+	'[': 1, '!': 1, ']': 1, '<': 1, '&': 1,
+	'w': 2, 'h': 2,
+}
+
+// hasAutolinkPrefix reports whether s begins with an extended autolink prefix
+// ("www.", "http://", or "https://"), matching autolinkPrefix.
+func hasAutolinkPrefix(s string) bool {
+	if len(s) < 4 {
+		return false
+	}
+	if s[0] == 'w' {
+		return s[1] == 'w' && s[2] == 'w' && s[3] == '.'
+	}
+	if s[0] == 'h' && len(s) >= 7 && s[1] == 't' && s[2] == 't' && s[3] == 'p' {
+		return (s[4] == ':' && s[5] == '/' && s[6] == '/') ||
+			(len(s) >= 8 && s[4] == 's' && s[5] == ':' && s[6] == '/' && s[7] == '/')
+	}
+	return false
+}
+
 // scanText reads a run of plain text, stopping where an extended autolink
 // may start.
 func (p *inlineParser) scanText() {
 	s := p.s
-	if (s[p.pos] == 'w' || s[p.pos] == 'h') && p.wordStart(p.pos) && p.extendedAutolink() {
+	if scanStop[s[p.pos]] == 2 && p.wordStart(p.pos) && hasAutolinkPrefix(s[p.pos:]) && p.extendedAutolink() {
 		return
 	}
 	j := p.pos + 1
-	for j < len(s) && !isSpecial(s[j]) && !((s[j] == 'w' || s[j] == 'h') && p.wordStart(j)) {
+	for j < len(s) {
+		if k := scanStop[s[j]]; k != 0 {
+			if k == 1 || (p.wordStart(j) && hasAutolinkPrefix(s[j:])) {
+				break
+			}
+		}
 		j++
 	}
 	p.text(s[p.pos:j])
 	p.pos = j
-}
-
-// isSpecial reports whether c may start something other than text.
-func isSpecial(c byte) bool {
-	switch c {
-	case '\n', '\\', '`', '*', '_', '~', '[', '!', ']', '<', '&':
-		return true
-	}
-	return false
 }
 
 // isPunct reports whether c is ASCII punctuation, which a backslash

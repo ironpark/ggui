@@ -247,19 +247,40 @@ func newMenuColumn(entries []ggui.Widget) *menuColumn {
 	return &menuColumn{entries: entries, sizes: make([]ggui.Size, len(entries)), tops: make([]float64, len(entries))}
 }
 
+// menuEntryWidthIndependent reports whether e's internal layout and height are
+// unchanged when widened from its loose natural width to the column width w.
+func menuEntryWidthIndependent(e ggui.Widget) bool {
+	switch e := e.(type) {
+	case *menuItemWidget:
+		return e.sub == nil
+	case *menuDivider, *menuLabelWidget:
+		return true
+	default:
+		return false
+	}
+}
+
 func (col *menuColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w := c.MaxW
+	measured := false
 	if c.MinW < c.MaxW && !(col.fill && c.MaxW < ggui.Unbounded) {
+		measured = true
 		w = 0
-		for _, e := range col.entries {
-			w = max(w, ggui.MeasureWidget(e, ggui.Constraints{MaxW: c.MaxW, MaxH: ggui.Unbounded}, env).W)
+		for i, e := range col.entries {
+			sz := ggui.MeasureWidget(e, ggui.Constraints{MaxW: c.MaxW, MaxH: ggui.Unbounded}, env)
+			col.sizes[i] = sz
+			w = max(w, sz.W)
 		}
 		w = clamp(w, c.MinW, c.MaxW)
 	}
 	h := 0.0
 	for i, e := range col.entries {
 		col.tops[i] = h
-		col.sizes[i] = ggui.MeasureWidget(e, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env)
+		if !measured || !menuEntryWidthIndependent(e) {
+			col.sizes[i] = ggui.MeasureWidget(e, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env)
+		} else {
+			col.sizes[i].W = w
+		}
 		h += col.sizes[i].H
 	}
 	return c.Constrain(ggui.Sz(w, h))

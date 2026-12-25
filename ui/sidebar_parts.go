@@ -194,8 +194,9 @@ func (s *sidebarTipSurface) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		body.Origin.X += tooltipGap
 		center.X = body.Origin.X + inset
 	}
-	dst.Transform(ggui.Affine{}.Rotate(math.Pi/4).About(center), func(dst *ggui.Canvas) {
-		dst.FillRoundRect(ggui.Rct(center.Sub(ggui.Pt(half, half)), ggui.Sz(2*half, 2*half)), 2, s.fill)
+	sq := ggui.Rct(center.Sub(ggui.Pt(half, half)), ggui.Sz(2*half, 2*half))
+	dst.TransformBounds(sq.Grow(2), ggui.Affine{}.Rotate(math.Pi/4).About(center), func(dst *ggui.Canvas) {
+		dst.FillRoundRect(sq, 2, s.fill)
 	})
 	dst.Paint(s.box, body)
 }

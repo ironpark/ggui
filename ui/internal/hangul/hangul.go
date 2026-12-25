@@ -13,34 +13,66 @@
 // Qwerty reads it back as the keys that typed it on the 2-set layout.
 package hangul
 
-import "slices"
+import (
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
 
 const (
 	syllableBase = 0xAC00
 	syllableLast = 0xD7A3
 	jungCount    = 21
 	jongCount    = 28
+
+	jamoBase  = 'ㄱ' // U+3131
+	jamoLast  = 'ㅣ' // U+3163
+	jamoCount = jamoLast - jamoBase + 1
 )
 
 var (
-	choRunes  = []rune("ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ")
-	jungRunes = []rune("ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ")
-	jongRunes = []rune(" ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ")
+	choRunes  = [19]rune{'ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'}
+	jungRunes = [21]rune{'ㅏ', 'ㅐ', 'ㅑ', 'ㅒ', 'ㅓ', 'ㅔ', 'ㅕ', 'ㅖ', 'ㅗ', 'ㅘ', 'ㅙ', 'ㅚ', 'ㅛ', 'ㅜ', 'ㅝ', 'ㅞ', 'ㅟ', 'ㅠ', 'ㅡ', 'ㅢ', 'ㅣ'}
+	jongRunes = [28]rune{' ', 'ㄱ', 'ㄲ', 'ㄳ', 'ㄴ', 'ㄵ', 'ㄶ', 'ㄷ', 'ㄹ', 'ㄺ', 'ㄻ', 'ㄼ', 'ㄽ', 'ㄾ', 'ㄿ', 'ㅀ', 'ㅁ', 'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'}
+
 	// compounds are the jamo typed as two keys, the compound vowels and the
-	// compound finals, by the keys.
-	compounds = map[rune][]rune{
-		'ㅘ': []rune("ㅗㅏ"), 'ㅙ': []rune("ㅗㅐ"), 'ㅚ': []rune("ㅗㅣ"), 'ㅝ': []rune("ㅜㅓ"),
-		'ㅞ': []rune("ㅜㅔ"), 'ㅟ': []rune("ㅜㅣ"), 'ㅢ': []rune("ㅡㅣ"),
-		'ㄳ': []rune("ㄱㅅ"), 'ㄵ': []rune("ㄴㅈ"), 'ㄶ': []rune("ㄴㅎ"), 'ㄺ': []rune("ㄹㄱ"),
-		'ㄻ': []rune("ㄹㅁ"), 'ㄼ': []rune("ㄹㅂ"), 'ㄽ': []rune("ㄹㅅ"), 'ㄾ': []rune("ㄹㅌ"),
-		'ㄿ': []rune("ㄹㅍ"), 'ㅀ': []rune("ㄹㅎ"), 'ㅄ': []rune("ㅂㅅ"),
+	// compound finals, indexed by r - 'ㄱ'.
+	compounds = [jamoCount][2]rune{
+		'ㅘ' - jamoBase: {'ㅗ', 'ㅏ'}, 'ㅙ' - jamoBase: {'ㅗ', 'ㅐ'}, 'ㅚ' - jamoBase: {'ㅗ', 'ㅣ'}, 'ㅝ' - jamoBase: {'ㅜ', 'ㅓ'},
+		'ㅞ' - jamoBase: {'ㅜ', 'ㅔ'}, 'ㅟ' - jamoBase: {'ㅜ', 'ㅣ'}, 'ㅢ' - jamoBase: {'ㅡ', 'ㅣ'},
+		'ㄳ' - jamoBase: {'ㄱ', 'ㅅ'}, 'ㄵ' - jamoBase: {'ㄴ', 'ㅈ'}, 'ㄶ' - jamoBase: {'ㄴ', 'ㅎ'}, 'ㄺ' - jamoBase: {'ㄹ', 'ㄱ'},
+		'ㄻ' - jamoBase: {'ㄹ', 'ㅁ'}, 'ㄼ' - jamoBase: {'ㄹ', 'ㅂ'}, 'ㄽ' - jamoBase: {'ㄹ', 'ㅅ'}, 'ㄾ' - jamoBase: {'ㄹ', 'ㅌ'},
+		'ㄿ' - jamoBase: {'ㄹ', 'ㅍ'}, 'ㅀ' - jamoBase: {'ㄹ', 'ㅎ'}, 'ㅄ' - jamoBase: {'ㅂ', 'ㅅ'},
+	}
+
+	// qwertyKeys are the letters of the keys the 2-set layout types each jamo
+	// with, the shifted ones read in lower case as the rest, indexed by r - 'ㄱ'.
+	qwertyKeys = [jamoCount]byte{
+		'ㅂ' - jamoBase: 'q', 'ㅈ' - jamoBase: 'w', 'ㄷ' - jamoBase: 'e', 'ㄱ' - jamoBase: 'r', 'ㅅ' - jamoBase: 't',
+		'ㅛ' - jamoBase: 'y', 'ㅕ' - jamoBase: 'u', 'ㅑ' - jamoBase: 'i', 'ㅐ' - jamoBase: 'o', 'ㅔ' - jamoBase: 'p',
+		'ㅁ' - jamoBase: 'a', 'ㄴ' - jamoBase: 's', 'ㅇ' - jamoBase: 'd', 'ㄹ' - jamoBase: 'f', 'ㅎ' - jamoBase: 'g',
+		'ㅗ' - jamoBase: 'h', 'ㅓ' - jamoBase: 'j', 'ㅏ' - jamoBase: 'k', 'ㅣ' - jamoBase: 'l',
+		'ㅋ' - jamoBase: 'z', 'ㅌ' - jamoBase: 'x', 'ㅊ' - jamoBase: 'c', 'ㅍ' - jamoBase: 'v',
+		'ㅠ' - jamoBase: 'b', 'ㅜ' - jamoBase: 'n', 'ㅡ' - jamoBase: 'm',
+		'ㅃ' - jamoBase: 'q', 'ㅉ' - jamoBase: 'w', 'ㄸ' - jamoBase: 'e', 'ㄲ' - jamoBase: 'r', 'ㅆ' - jamoBase: 't',
+		'ㅒ' - jamoBase: 'o', 'ㅖ' - jamoBase: 'p',
 	}
 )
 
 // IsHangul reports whether r is a syllable or a compatibility jamo, the
 // runes Keys finds keys in.
 func IsHangul(r rune) bool {
-	return r >= syllableBase && r <= syllableLast || r >= 'ㄱ' && r <= 'ㅣ'
+	return r >= syllableBase && r <= syllableLast || r >= jamoBase && r <= jamoLast
+}
+
+func appendKey(dst []rune, j rune) []rune {
+	if j >= jamoBase && j <= jamoLast {
+		if c := compounds[j-jamoBase]; c[0] != 0 {
+			return append(dst, c[0], c[1])
+		}
+		return append(dst, j)
+	}
+	return dst
 }
 
 // Keys appends to dst the jamo keys r is typed with, in order: a
@@ -50,21 +82,14 @@ func IsHangul(r rune) bool {
 //	Keys(nil, '셋') // ㅅ ㅔ ㅅ
 //	Keys(nil, '왜') // ㅇ ㅗ ㅐ
 func Keys(dst []rune, r rune) []rune {
-	key := func(j rune) {
-		if c, ok := compounds[j]; ok {
-			dst = append(dst, c...)
-		} else if j != ' ' {
-			dst = append(dst, j)
-		}
-	}
 	switch {
 	case r >= syllableBase && r <= syllableLast:
 		i := int(r - syllableBase)
-		key(choRunes[i/(jungCount*jongCount)])
-		key(jungRunes[i/jongCount%jungCount])
-		key(jongRunes[i%jongCount])
-	case r >= 'ㄱ' && r <= 'ㅣ':
-		key(r)
+		dst = appendKey(dst, choRunes[i/(jungCount*jongCount)])
+		dst = appendKey(dst, jungRunes[i/jongCount%jungCount])
+		dst = appendKey(dst, jongRunes[i%jongCount])
+	case r >= jamoBase && r <= jamoLast:
+		dst = appendKey(dst, r)
 	}
 	return dst
 }
@@ -113,35 +138,62 @@ func Match(s []rune, i int, q rune, last []rune) int {
 	return 1
 }
 
-// qwertyKeys are the letters of the keys the 2-set layout types each jamo
-// with, the shifted ones read in lower case as the rest.
-var qwertyKeys = map[rune]rune{
-	'ㅂ': 'q', 'ㅈ': 'w', 'ㄷ': 'e', 'ㄱ': 'r', 'ㅅ': 't', 'ㅛ': 'y', 'ㅕ': 'u', 'ㅑ': 'i', 'ㅐ': 'o', 'ㅔ': 'p',
-	'ㅁ': 'a', 'ㄴ': 's', 'ㅇ': 'd', 'ㄹ': 'f', 'ㅎ': 'g', 'ㅗ': 'h', 'ㅓ': 'j', 'ㅏ': 'k', 'ㅣ': 'l',
-	'ㅋ': 'z', 'ㅌ': 'x', 'ㅊ': 'c', 'ㅍ': 'v', 'ㅠ': 'b', 'ㅜ': 'n', 'ㅡ': 'm',
-	'ㅃ': 'q', 'ㅉ': 'w', 'ㄸ': 'e', 'ㄲ': 'r', 'ㅆ': 't', 'ㅒ': 'o', 'ㅖ': 'p',
-}
-
 // Qwerty is s with its Hangul read as the keys that typed it on the 2-set
 // Korean layout, as a query typed with the input method left on Korean
 // was meant in English, and whether s had any Hangul.
 //
 //	Qwerty("ㄴㄷㅅ샤") // "setti", true
 func Qwerty(s string) (string, bool) {
-	var out, ks []rune
+	firstNonASCII := -1
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			firstNonASCII = i
+			break
+		}
+	}
+	if firstNonASCII < 0 {
+		return s, false
+	}
+
+	firstHangul := -1
+	hadInvalid := false
+	for i, r := range s[firstNonASCII:] {
+		if IsHangul(r) {
+			firstHangul = firstNonASCII + i
+			break
+		}
+		if r == utf8.RuneError {
+			hadInvalid = true
+		}
+	}
+	if firstHangul < 0 && !hadInvalid {
+		return s, false
+	}
+
+	var b strings.Builder
+	b.Grow(len(s))
+	start := firstNonASCII
+	if firstHangul >= 0 && !hadInvalid {
+		start = firstHangul
+	}
+	b.WriteString(s[:start])
+
+	var kbuf [5]rune
 	hangul := false
-	for _, r := range s {
-		ks = Keys(ks[:0], r)
+	for _, r := range s[start:] {
+		ks := Keys(kbuf[:0], r)
 		if len(ks) == 0 {
-			out = append(out, r)
+			b.WriteRune(r)
 			continue
 		}
 		hangul = true
 		for _, k := range ks {
-			if l, ok := qwertyKeys[k]; ok {
-				out = append(out, l)
+			if k >= jamoBase && k <= jamoLast {
+				if l := qwertyKeys[k-jamoBase]; l != 0 {
+					b.WriteByte(l)
+				}
 			}
 		}
 	}
-	return string(out), hangul
+	return b.String(), hangul
 }

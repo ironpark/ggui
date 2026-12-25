@@ -248,6 +248,35 @@ func TestLangAndPlainText(t *testing.T) {
 	}
 }
 
+func TestScanTextAutolinkEdgeCases(t *testing.T) {
+	t.Parallel()
+	// Plain English prose with many w/h words must parse without breaking into links.
+	prose := "when we have what we want here, how will horses handle http https www wwwx.test http:/a.b HTTP://a.b WWW.a.b foohttps://x.test awww.x.test"
+	blocks := Parse(prose)
+	if len(blocks) != 1 || len(blocks[0].Inlines) != 1 || blocks[0].Inlines[0].Kind != Text || blocks[0].Inlines[0].Text != prose {
+		t.Fatalf("prose parsed as %s, want single unchanged Text inline", dump(blocks))
+	}
+
+	// Extended autolinks at start, after space/tab/newline/*/_/~/(, and invalid hosts.
+	for _, tc := range []struct {
+		name, src, want string
+	}{
+		{"start www", "www.example.com", `p[link<http://www.example.com>("www.example.com")]`},
+		{"start http", "http://example.com/a", `p[link<http://example.com/a>("http://example.com/a")]`},
+		{"start https", "https://example.com/b", `p[link<https://example.com/b>("https://example.com/b")]`},
+		{"after paren", "(https://example.com)", `p["(" link<https://example.com>("https://example.com") ")"]`},
+		{"after emphasis", "*www.example.com*", `p[em(link<http://www.example.com>("www.example.com"))]`},
+		{"after strike", "~~http://example.com~~", `p[del(link<http://example.com>("http://example.com"))]`},
+		{"invalid domain stays text", "hello http://localhost and www.a_b and https://example.com!", `p["hello http://localhost and www.a_b and " link<https://example.com>("https://example.com") "!"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := dump(Parse(tc.src)); got != tc.want {
+				t.Errorf("Parse(%q) = %s, want %s", tc.src, got, tc.want)
+			}
+		})
+	}
+}
+
 // Deep nesting stops at maxDepth rather than building a block per marker.
 func TestDeepNestingIsBounded(t *testing.T) {
 	t.Parallel()

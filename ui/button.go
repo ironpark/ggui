@@ -606,24 +606,36 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	ct.gap = pick(size.Gap > 0 && !toggle, size.Gap, pick(toggle, t.Space/2, t.Space*.75))
 	ct.iconSize = pick(size.IconSize > 0, size.IconSize, t.IconSize)
 	ct.themeIcon = t.IconSize
+	var measured ggui.Size
+	var hasMeasured bool
 	if !b.padded {
 		if hasDefs && defs.hasPad {
 			b.pad = defs.pad
 			b.box.Padding(defs.pad)
 		} else {
-			c = b.fitPadding(c, &size, contentEnv)
+			c, measured, hasMeasured = b.fitPadding(c, &size, contentEnv)
 		}
 	}
-	b.box.AutoSize()
-
-	out := b.box.Layout(c, contentEnv)
+	var out ggui.Size
+	if !hasMeasured && c.MinW == c.MaxW && c.MinH == c.MaxH && c.MaxW < ggui.Unbounded && c.MaxH < ggui.Unbounded {
+		out = c.Constrain(ggui.Size{})
+	} else {
+		if !hasMeasured {
+			measured = ct.Layout(b.pad.Shrink(c).Loosen(), contentEnv)
+			hasMeasured = true
+		}
+		out = c.Constrain(b.pad.Inflate(measured))
+		if size.Square && !b.padded && !(hasDefs && defs.hasPad) {
+			side := max(out.W, out.H)
+			out = c.Constrain(ggui.Sz(side, side))
+		}
+	}
+	if hasMeasured && ct.canReuse(b.label, b.pad, out) {
+		ct.reuse = true
+	}
 	b.box.Size(out.W, out.H)
 	out = b.box.Layout(ggui.Tight(out), contentEnv)
-	if size.Square && !b.padded && !(hasDefs && defs.hasPad) {
-		side := c.Constrain(ggui.Sz(max(out.W, out.H), max(out.W, out.H)))
-		b.box.Size(side.W, side.H)
-		out = b.box.Layout(ggui.Tight(side), contentEnv)
-	}
+	ct.reuse = false
 	return out
 }
 
@@ -650,7 +662,7 @@ func (b *ButtonWidget) labelEnv(env ggui.Env, size *ButtonSize) ggui.Env {
 // to the icon padding on a side an icon sits, with the label centered in
 // the size's height; it is c held to at least that height, and a toggle to
 // at least that width.
-func (b *ButtonWidget) fitPadding(c ggui.Constraints, size *ButtonSize, contentEnv ggui.Env) ggui.Constraints {
+func (b *ButtonWidget) fitPadding(c ggui.Constraints, size *ButtonSize, contentEnv ggui.Env) (ggui.Constraints, ggui.Size, bool) {
 	ct := b.content
 	pad := size.Pad
 	if size.IconPad > 0 {
@@ -667,10 +679,13 @@ func (b *ButtonWidget) fitPadding(c ggui.Constraints, size *ButtonSize, contentE
 	}
 	// CSS heights include the line box. Center the native font metrics in
 	// that height instead of adding web line-height padding a second time.
+	var measured ggui.Size
+	hasMeasured := false
 	if b.label != nil && size.Height > 0 && contentEnv.TextScale() <= 1 {
-		content := ct.Layout(pad.Shrink(c).Loosen(), contentEnv)
-		if content.H <= size.Height {
-			pad.Top, pad.Bottom = (size.Height-content.H)/2, (size.Height-content.H)/2
+		measured = ct.Layout(pad.Shrink(c).Loosen(), contentEnv)
+		hasMeasured = true
+		if measured.H <= size.Height {
+			pad.Top, pad.Bottom = (size.Height-measured.H)/2, (size.Height-measured.H)/2
 		}
 	}
 	b.pad = pad
@@ -680,7 +695,7 @@ func (b *ButtonWidget) fitPadding(c ggui.Constraints, size *ButtonSize, contentE
 		// shadcn's min-w-8: a toggle is never narrower than it is tall.
 		c.MinW = min(c.MaxW, max(c.MinW, size.Height))
 	}
-	return c
+	return c, measured, hasMeasured
 }
 
 // Baseline implements ggui.Baseliner: the label's, inside the padding.
@@ -914,9 +929,31 @@ type buttonContent struct {
 	themeIcon   float64 // the theme's IconSize, which an icon left at its own size has
 	rtl         bool
 	start       bool
+	reuse       bool      // one-shot: reuse the just-measured content inside b.box.Layout
 	size        ggui.Size // the child's
 	all         ggui.Size // the child and the decorations
 	height      float64
+}
+
+func isButtonStaticPart(w ggui.Widget) bool {
+	if w == nil {
+		return true
+	}
+	_, ok := w.(*icons.Widget)
+	return ok
+}
+
+func (b *buttonContent) canReuse(label *widget.TextWidget, pad ggui.EdgeInsets, out ggui.Size) bool {
+	if !isButtonStaticPart(b.lead) || !isButtonStaticPart(b.trail) {
+		return false
+	}
+	if b.child != label {
+		if _, ok := b.child.(*icons.Widget); !ok {
+			return false
+		}
+	}
+	inner := pad.Shrink(ggui.Tight(out))
+	return b.all.W <= inner.MaxW && b.all.H <= inner.MaxH
 }
 
 func (b *buttonContent) layoutSide(w ggui.Widget, inner ggui.Constraints, env ggui.Env) ggui.Size {
@@ -931,6 +968,12 @@ func (b *buttonContent) layoutSide(w ggui.Widget, inner ggui.Constraints, env gg
 }
 
 func (b *buttonContent) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	if b.reuse {
+		b.reuse = false
+		out := c.Constrain(b.all)
+		b.height = out.H
+		return out
+	}
 	inner, beside, maxSideH := c.Loosen(), 0.0, 0.0
 	b.leadSize = b.layoutSide(b.lead, inner, env)
 	if b.lead != nil {

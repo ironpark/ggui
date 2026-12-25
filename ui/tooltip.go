@@ -482,8 +482,9 @@ func (s tooltipSurface) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			body.Size.H = max(0, body.Size.H-tooltipGap)
 			center = ggui.Pt(body.Origin.X+t.arrowAt, body.Origin.Y+body.Size.H-inset)
 		}
-		dst.Transform(ggui.Affine{}.Rotate(math.Pi/4).About(center), func(dst *ggui.Canvas) {
-			dst.FillRoundRect(ggui.Rct(center.Sub(ggui.Pt(half, half)), ggui.Sz(2*half, 2*half)), 2, themeOrDefault(t.theme).Fg)
+		sq := ggui.Rct(center.Sub(ggui.Pt(half, half)), ggui.Sz(2*half, 2*half))
+		dst.TransformBounds(sq.Grow(2), ggui.Affine{}.Rotate(math.Pi/4).About(center), func(dst *ggui.Canvas) {
+			dst.FillRoundRect(sq, 2, themeOrDefault(t.theme).Fg)
 		})
 	}
 	dst.Paint(t.box, body)
