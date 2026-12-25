@@ -101,8 +101,13 @@ func colrV0LayersToRGBA(layers []colrV0Layer, subpixelOffset fixed.Point26_6, gl
 
 	dst := alloc(w, h)
 	src := &image.Uniform{}
-	for _, l := range layers {
-		rast := newGlyphRasterizer(w, h, l.segments, subpixelOffset, glyphBounds)
+	rast := acquireGlyphRasterizer(w, h)
+	defer releaseGlyphRasterizer(rast)
+	for i, l := range layers {
+		if i > 0 {
+			rast.Reset(w, h)
+		}
+		fillGlyphRasterizer(rast, l.segments, subpixelOffset, glyphBounds)
 		rast.DrawOp = draw.Over
 		src.C = l.color
 		rast.Draw(dst, dst.Bounds(), src, image.Point{})

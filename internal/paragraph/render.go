@@ -31,7 +31,7 @@ import (
 // go-text/render; emoji are drawn as Text draws them, from sbix, CBDT,
 // COLRv0 or SVG glyphs, rasterized on the CPU.
 func Render(s string, st Style, col color.Color, maxWidth float64) *image.RGBA {
-	r := newTextRenderer(st)
+	r := newTextRenderer(st, fontsys.MayHoldEmoji(s))
 	lines := textlayout.Wrap(s, r.face, max(maxWidth, 0))
 	shaped := make([]shaping.Line, len(lines))
 	texts := make([][]rune, len(lines))
@@ -116,13 +116,14 @@ type textRenderer struct {
 	wrap   shaping.LineWrapper
 }
 
-func newTextRenderer(st Style) *textRenderer {
+func newTextRenderer(st Style, mayEmoji bool) *textRenderer {
 	r := &textRenderer{style: st, face: st.Face(1), picker: st.Font.Picker(st.Weight), runes: map[rune]*font.Face{}}
-	r.grow()
-	if ef, ok := r.face.(*fontsys.EmojiFace); ok {
-		if e, ok := ef.ColorFace().(*text.GoTextFace); ok && e != nil {
-			r.emoji = ownFace(e.Source, 0, false)
-			r.emojiFace, r.esize = e, e.Size
+	if mayEmoji {
+		if ef, ok := r.face.(*fontsys.EmojiFace); ok {
+			if e, ok := ef.ColorFace().(*text.GoTextFace); ok && e != nil {
+				r.emoji = ownFace(e.Source, 0, false)
+				r.emojiFace, r.esize = e, e.Size
+			}
 		}
 	}
 	return r
@@ -140,16 +141,26 @@ func ownFace(src *text.GoTextFaceSource, wght float32, axis bool) *font.Face {
 	return face
 }
 
-// grow makes faces of the fonts the picker has added since.
-func (r *textRenderer) grow() {
-	for len(r.chain) < r.picker.Len() {
-		cf := r.picker.Font(len(r.chain))
-		var wght float32
-		if cf.Axis {
-			wght = cf.Font.AxisWeight(r.style.Weight)
-		}
-		r.chain = append(r.chain, ownFace(cf.Font.Source(), wght, cf.Axis))
+// faceAt returns the font.Face for picker index i, materializing it lazily
+// only when first needed so unused fallback fonts are never loaded or wrapped.
+func (r *textRenderer) faceAt(i int) *font.Face {
+	if i >= len(r.chain) {
+		n := max(r.picker.Len(), i+1)
+		grown := make([]*font.Face, n)
+		copy(grown, r.chain)
+		r.chain = grown
 	}
+	if f := r.chain[i]; f != nil {
+		return f
+	}
+	cf := r.picker.Font(i)
+	var wght float32
+	if cf.Axis {
+		wght = cf.Font.AxisWeight(r.style.Weight)
+	}
+	f := ownFace(cf.Font.Source(), wght, cf.Axis)
+	r.chain[i] = f
+	return f
 }
 
 // ResolveFace implements shaping.Fontmap: the face of the font the picker
@@ -158,10 +169,11 @@ func (r *textRenderer) ResolveFace(c rune) *font.Face {
 	if f, ok := r.runes[c]; ok {
 		return f
 	}
-	face := r.chain[0]
+	var face *font.Face
 	if i, ok := r.picker.Pick(c); ok {
-		r.grow()
-		face = r.chain[i]
+		face = r.faceAt(i)
+	} else {
+		face = r.faceAt(0)
 	}
 	r.runes[c] = face
 	return face
@@ -172,33 +184,45 @@ func (r *textRenderer) ResolveFace(c rune) *font.Face {
 // direction, script and the face that has each rune.
 func (r *textRenderer) shapeLine(line string) (shaping.Line, []rune) {
 	runes := []rune(line)
-	runeAt := make([]int, len(line)+1) // the index in runes of each byte offset that starts a rune
-	n := 0
-	for i := range line {
-		runeAt[i] = n
-		n++
-	}
-	runeAt[len(line)] = n
 	var outs []shaping.Output
 	size := fixed.Int26_6(math.Round(r.style.Size * 64))
 	spacing := fixed.Int26_6(math.Round(r.style.Tracking * r.style.Size * 64))
-	pick := func(g string) bool { return r.emoji != nil && fontsys.IsEmojiCluster(g) }
-	grapheme.Runs(line, pick, func(start, end int, emoji bool) bool {
-		in := shaping.Input{Text: runes, RunStart: runeAt[start], RunEnd: runeAt[end], Direction: di.DirectionLTR, Size: size}
-		if emoji {
-			in.Face, in.Size, in.Script = r.emoji, fixed.Int26_6(math.Round(r.esize*64)), language.Common
-			out := r.shaper.Shape(in)
-			track(&out, spacing)
-			outs = append(outs, out)
-			return true
+	if r.emoji == nil {
+		if len(runes) == 0 {
+			return nil, runes
 		}
+		in := shaping.Input{Text: runes, RunStart: 0, RunEnd: len(runes), Direction: di.DirectionLTR, Size: size}
 		for _, part := range r.seg.Split(in, r) {
 			out := r.shaper.Shape(part)
 			track(&out, spacing)
 			outs = append(outs, out)
 		}
-		return true
-	})
+	} else {
+		runeAt := make([]int, len(line)+1) // the index in runes of each byte offset that starts a rune
+		n := 0
+		for i := range line {
+			runeAt[i] = n
+			n++
+		}
+		runeAt[len(line)] = n
+		pick := func(g string) bool { return fontsys.IsEmojiCluster(g) }
+		grapheme.Runs(line, pick, func(start, end int, emoji bool) bool {
+			in := shaping.Input{Text: runes, RunStart: runeAt[start], RunEnd: runeAt[end], Direction: di.DirectionLTR, Size: size}
+			if emoji {
+				in.Face, in.Size, in.Script = r.emoji, fixed.Int26_6(math.Round(r.esize*64)), language.Common
+				out := r.shaper.Shape(in)
+				track(&out, spacing)
+				outs = append(outs, out)
+				return true
+			}
+			for _, part := range r.seg.Split(in, r) {
+				out := r.shaper.Shape(part)
+				track(&out, spacing)
+				outs = append(outs, out)
+			}
+			return true
+		})
+	}
 	if len(outs) == 0 {
 		return nil, runes
 	}

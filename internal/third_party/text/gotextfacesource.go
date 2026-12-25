@@ -165,6 +165,17 @@ type goTextOutputCacheValue struct {
 	glyphsOnce sync.Once
 }
 
+// totalAdvance returns the total visual advance of the shaped runs without
+// building the per-byte advances table. It matches a[len(text)] from
+// buildAdvances.
+func (v *goTextOutputCacheValue) totalAdvance() fixed.Int26_6 {
+	var total fixed.Int26_6
+	for i := range v.runs {
+		total += v.runs[i].advance
+	}
+	return total
+}
+
 // ensureAdvances returns the leading-edge X for each byte position in
 // text, building it on first access. See [GoTextFaceSource.advances]
 // for the meaning of the returned slice.
@@ -281,40 +292,6 @@ func (c *glyphImageCaches) cacheForFace(face *GoTextFace, n int64) *cache[goText
 	}
 
 	return e.cache
-}
-
-// runeToBoolMap is a map from rune to bool with performance optimizations.
-type runeToBoolMap struct {
-	m  []uint64
-	mu sync.Mutex
-}
-
-func (r *runeToBoolMap) get(rune rune) (value bool, ok bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	index := rune / 32
-	if len(r.m) <= int(index) {
-		return false, false
-	}
-	shift := 2 * (rune % 32)
-	v := r.m[index] >> shift
-	return v&0b10 != 0, v&0b01 != 0
-}
-
-func (r *runeToBoolMap) set(rune rune, value bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	index := rune / 32
-	if len(r.m) <= int(index) {
-		r.m = slices.Grow(r.m, int(index)+1)[:index+1]
-	}
-	shift := 2 * (rune % 32)
-	if value {
-		r.m[index] |= 0b11 << shift
-	} else {
-		r.m[index] |= 0b01 << shift
-		r.m[index] &^= 0b10 << shift
-	}
 }
 
 type glyphDataCacheKey struct {
@@ -452,7 +429,11 @@ type GoTextFaceSource struct {
 	chunkedGlyphsCache *cache[goTextOutputCacheKey, []goTextGlyph]
 
 	glyphImageCache glyphImageCaches
-	hasGlyphCache   runeToBoolMap
+
+	// asciiGlyphs is an immutable bitmap of Cmap coverage for ASCII runes
+	// [0, 128), populated once in newGoTextFaceSource so hasGlyph/HasRune
+	// answer ASCII queries lock-free in O(1) without touching Cmap.
+	asciiGlyphs [2]uint64
 
 	// unscaledMetrics is in font units, for the default variation
 	// coordinates. It is computed in newGoTextFaceSource, before the
@@ -550,6 +531,11 @@ func newGoTextFaceSource(face *font.Face, loader *opentype.Loader) *GoTextFaceSo
 	s.chunkPlanCache.own = func(k chunkPlanKey) chunkPlanKey { k.text = strings.Clone(k.text); return k }
 	// 4 is an arbitrary number, which should not cause troubles.
 	s.shaper.SetFontCacheSize(4)
+	for r := range rune(128) {
+		if _, ok := face.Cmap.Lookup(r); ok {
+			s.asciiGlyphs[r>>6] |= 1 << (uint(r) & 63)
+		}
+	}
 	s.initUnscaledMetrics()
 	return s
 }
@@ -766,6 +752,20 @@ func (g *GoTextFaceSource) advanceAt(text string, face *GoTextFace, indexInBytes
 		return 0
 	}
 
+	if ch, ok := g.singleChunk(text, face); ok {
+		chunkText := text[ch.Start:ch.End]
+		v := g.outputCacheValue(chunkText, face)
+		if indexInBytes >= ch.End {
+			return v.totalAdvance()
+		}
+		a := v.ensureAdvances(chunkText)
+		local := indexInBytes - ch.Start
+		if local >= len(a) {
+			return a[len(a)-1]
+		}
+		return a[local]
+	}
+
 	chunks := g.chunks(text, face)
 	if len(chunks) == 1 {
 		// Single-chunk path: index into the chunk's advance slice
@@ -773,7 +773,11 @@ func (g *GoTextFaceSource) advanceAt(text string, face *GoTextFace, indexInBytes
 		// break trimmed the first line shorter than the input.
 		ch := chunks[0]
 		chunkText := text[ch.Start:ch.End]
-		a := g.outputCacheValue(chunkText, face).ensureAdvances(chunkText)
+		v := g.outputCacheValue(chunkText, face)
+		if indexInBytes >= ch.End {
+			return v.totalAdvance()
+		}
+		a := v.ensureAdvances(chunkText)
 		local := indexInBytes - ch.Start
 		if local >= len(a) {
 			return a[len(a)-1]
@@ -799,15 +803,16 @@ func (g *GoTextFaceSource) advanceAt(text string, face *GoTextFace, indexInBytes
 	for _, li := range order {
 		ch := chunks[li]
 		chunkText := text[ch.Start:ch.End]
-		chunkAdv := g.outputCacheValue(chunkText, face).ensureAdvances(chunkText)
+		v := g.outputCacheValue(chunkText, face)
 		if li == targetLogical {
+			chunkAdv := v.ensureAdvances(chunkText)
 			local := max(indexInBytes-ch.Start, 0)
 			if local >= len(chunkAdv) {
 				local = len(chunkAdv) - 1
 			}
 			return x + chunkAdv[local]
 		}
-		x += chunkAdv[len(chunkAdv)-1]
+		x += v.totalAdvance()
 	}
 	// indexInBytes is past every chunk: return the total visual width.
 	return x
@@ -818,6 +823,11 @@ func (g *GoTextFaceSource) advanceAt(text string, face *GoTextFace, indexInBytes
 func (g *GoTextFaceSource) glyphs(text string, face *GoTextFace) []goTextGlyph {
 	g.copyCheck()
 
+	if ch, ok := g.singleChunk(text, face); ok {
+		chunkText := text[ch.Start:ch.End]
+		return g.outputCacheValue(chunkText, face).ensureGlyphs(g, chunkText, face)
+	}
+
 	chunks := g.chunks(text, face)
 	if len(chunks) == 1 {
 		ch := chunks[0]
@@ -827,6 +837,100 @@ func (g *GoTextFaceSource) glyphs(text string, face *GoTextFace) []goTextGlyph {
 	return g.chunkedGlyphsCache.getOrCreate(face.outputCacheKey(text), func() ([]goTextGlyph, bool) {
 		return g.joinChunkGlyphs(text, face, chunks), true
 	})
+}
+
+// appendClusterAdvances appends per-glyph byte ranges and horizontal advances
+// for text directly from cached shaping runs without building goTextGlyphs or
+// computing glyph extents.
+func (g *GoTextFaceSource) appendClusterAdvances(dst []ClusterAdvance, text string, face *GoTextFace, indexOffset int) []ClusterAdvance {
+	g.copyCheck()
+	horizontal := face.direction().isHorizontal()
+
+	if ch, ok := g.singleChunk(text, face); ok {
+		chunkText := text[ch.Start:ch.End]
+		v := g.outputCacheValue(chunkText, face)
+		return appendRunClusterAdvances(dst, v.runs, chunkText, indexOffset+ch.Start, horizontal)
+	}
+
+	chunks := g.chunks(text, face)
+	if len(chunks) == 1 {
+		ch := chunks[0]
+		chunkText := text[ch.Start:ch.End]
+		v := g.outputCacheValue(chunkText, face)
+		return appendRunClusterAdvances(dst, v.runs, chunkText, indexOffset+ch.Start, horizontal)
+	}
+
+	var levelsArr [16]bidi.Level
+	var orderArr [16]int
+	order := appendChunksVisualOrder(orderArr[:0], levelsArr[:0], chunks)
+	for _, li := range order {
+		ch := chunks[li]
+		chunkText := text[ch.Start:ch.End]
+		v := g.outputCacheValue(chunkText, face)
+		dst = appendRunClusterAdvances(dst, v.runs, chunkText, indexOffset+ch.Start, horizontal)
+	}
+	return dst
+}
+
+func appendRunClusterAdvances(dst []ClusterAdvance, runs []shapedRun, text string, byteOffset int, horizontal bool) []ClusterAdvance {
+	var total int
+	for i := range runs {
+		total += len(runs[i].glyphs)
+	}
+	if total == 0 {
+		return dst
+	}
+	dst = slices.Grow(dst, total)
+
+	ascii := true
+	for i := 0; i < len(text); i++ {
+		if text[i] >= 0x80 {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		for i := range runs {
+			glyphs := runs[i].glyphs
+			for j := range glyphs {
+				gl := &glyphs[j]
+				var advX float64
+				if horizontal {
+					advX = fixed26_6ToFloat64(gl.Advance)
+				}
+				dst = append(dst, ClusterAdvance{
+					StartIndexInBytes: byteOffset + int(gl.cluster),
+					EndIndexInBytes:   byteOffset + int(gl.cluster+gl.runes),
+					AdvanceX:          advX,
+				})
+			}
+		}
+		return dst
+	}
+
+	var idxBuf [128]int
+	indices := idxBuf[:0]
+	for i := range text {
+		indices = append(indices, i)
+	}
+	indices = append(indices, len(text))
+
+	for i := range runs {
+		glyphs := runs[i].glyphs
+		for j := range glyphs {
+			gl := &glyphs[j]
+			var advX float64
+			if horizontal {
+				advX = fixed26_6ToFloat64(gl.Advance)
+			}
+			dst = append(dst, ClusterAdvance{
+				StartIndexInBytes: byteOffset + indices[gl.cluster],
+				EndIndexInBytes:   byteOffset + indices[gl.cluster+gl.runes],
+				AdvanceX:          advX,
+			})
+		}
+	}
+	return dst
 }
 
 // joinChunkGlyphs returns the glyphs of the chunks of text in visual order.
@@ -1517,20 +1621,59 @@ func (g *GoTextFaceSource) metrics(size float64) Metrics {
 }
 
 // HasRune reports whether the font's cmap maps r to a glyph. It reads the
-// cmap itself, which is read-only, so it takes no lock and is safe from
-// any goroutine; hasGlyph caches the same answer for the shaper.
+// immutable ASCII bitmap or the read-only cmap directly, so it takes no lock
+// and is safe from any goroutine.
 func (g *GoTextFaceSource) HasRune(r rune) bool {
+	return g.hasGlyph(r)
+}
+
+func (g *GoTextFaceSource) hasGlyph(r rune) bool {
+	if uint32(r) < 128 {
+		return g.asciiGlyphs[r>>6]&(1<<(uint(r)&63)) != 0
+	}
+	if r < 0 {
+		return false
+	}
 	_, ok := g.f.Cmap.Lookup(r)
 	return ok
 }
 
-func (g *GoTextFaceSource) hasGlyph(r rune) bool {
-	if has, ok := g.hasGlyphCache.get(r); ok {
-		return has
+// maxInlineASCIIChunkBytes matches chunk.fallbackBytes (4 KiB): an ASCII LTR
+// string of at most this length with no line breaks or sentence terminators
+// always forms a single chunk [0, len(text)) at bidi level 0.
+const maxInlineASCIIChunkBytes = 4 * 1024
+
+// asciiChunkSpecialMask marks every ASCII byte that can terminate a line or
+// start a sentence-terminator cluster in chunk.AppendChunks: '\n', '\v', '\f',
+// '\r', '!', '.', '?'. All seven have codepoints < 64.
+const asciiChunkSpecialMask uint64 = (1 << '\n') | (1 << '\v') | (1 << '\f') | (1 << '\r') | (1 << '!') | (1 << '.') | (1 << '?')
+
+// isSingleASCIIPlainChunk reports whether text is guaranteed to produce the
+// single chunk {0, len(text), 0} under chunk.AppendChunks(nil, text, 0).
+func isSingleASCIIPlainChunk(text string) bool {
+	if len(text) > maxInlineASCIIChunkBytes {
+		return false
 	}
-	_, ok := g.f.Cmap.Lookup(r)
-	g.hasGlyphCache.set(r, ok)
-	return ok
+	for i := 0; i < len(text); i++ {
+		b := text[i]
+		if b >= 0x80 || (b < 64 && asciiChunkSpecialMask&(1<<b) != 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// singleChunk returns the sole chunk for text without consulting
+// chunkPlanCache whenever text is guaranteed to form a single chunk (vertical
+// faces, or short plain-ASCII LTR text).
+func (g *GoTextFaceSource) singleChunk(text string, face *GoTextFace) (chunk.Chunk, bool) {
+	if face.diDirection().IsVertical() {
+		return chunk.Chunk{Start: 0, End: textutil.FirstLineLen(text)}, true
+	}
+	if face.Direction == DirectionLeftToRight && isSingleASCIIPlainChunk(text) {
+		return chunk.Chunk{Start: 0, End: len(text)}, true
+	}
+	return chunk.Chunk{}, false
 }
 
 // chunkPlanKey keys the memo so a Source shared by faces of different

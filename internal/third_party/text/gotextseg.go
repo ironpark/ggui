@@ -24,6 +24,7 @@ import (
 	gvector "golang.org/x/image/vector"
 
 	"github.com/ironpark/ggfx/vector"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // glyphExtentsToBounds returns the bounding rectangle of a glyph in the
@@ -59,14 +60,49 @@ func glyphExtentsToBounds(ext font.GlyphExtents, scale float32, sideways bool, y
 	}
 }
 
-// newGlyphRasterizer returns a rasterizer of the given pixel size with
-// the outline segments added, translated by the bias derived from
-// glyphBounds and subpixelOffset.
-func newGlyphRasterizer(w, h int, segs []opentype.Segment, subpixelOffset fixed.Point26_6, glyphBounds fixed.Rectangle26_6) *gvector.Rasterizer {
+// maxPooledRasterizerPixels caps the backing buffer size kept in the
+// rasterizer pool (128x128 pixels = 64 KiB of uint32s, matching mostPooledRGBA)
+// so unusually large glyphs are not retained indefinitely.
+const (
+	maxPooledRasterizerPixels = 128 * 128
+	maxPooledRasterizerDim    = 1024
+)
+
+var theRasterizerPool = xutil.Pool[*gvector.Rasterizer]{
+	New: func() *gvector.Rasterizer {
+		return &gvector.Rasterizer{}
+	},
+}
+
+func canPoolRasterizer(w, h int) bool {
+	return w > 0 && h > 0 && w <= maxPooledRasterizerDim && h <= maxPooledRasterizerDim && w*h <= maxPooledRasterizerPixels
+}
+
+func acquireGlyphRasterizer(w, h int) *gvector.Rasterizer {
+	if canPoolRasterizer(w, h) {
+		rast := theRasterizerPool.Get()
+		rast.Reset(w, h)
+		return rast
+	}
+	return gvector.NewRasterizer(w, h)
+}
+
+func releaseGlyphRasterizer(rast *gvector.Rasterizer) {
+	if rast == nil {
+		return
+	}
+	s := rast.Size()
+	if canPoolRasterizer(s.X, s.Y) {
+		theRasterizerPool.Put(rast)
+	}
+}
+
+// fillGlyphRasterizer adds the outline segments to rast, translated by the
+// bias derived from glyphBounds and subpixelOffset.
+func fillGlyphRasterizer(rast *gvector.Rasterizer, segs []opentype.Segment, subpixelOffset fixed.Point26_6, glyphBounds fixed.Rectangle26_6) {
 	biasX := fixed26_6ToFloat32(-glyphBounds.Min.X + subpixelOffset.X)
 	biasY := fixed26_6ToFloat32(-glyphBounds.Min.Y + subpixelOffset.Y)
 
-	rast := gvector.NewRasterizer(w, h)
 	for _, seg := range segs {
 		switch seg.Op {
 		case opentype.SegmentOpMoveTo:
@@ -91,7 +127,6 @@ func newGlyphRasterizer(w, h int, segs []opentype.Segment, subpixelOffset fixed.
 	// NotoSansJP-VF.otf in https://github.com/notofonts/noto-cjk/releases/tag/Sans2.004.
 	// See also https://github.com/go-text/typesetting/issues/122.
 	rast.ClosePath()
-	return rast
 }
 
 // segmentsToImageSlot returns the outline's coverage packed on the dedicated
@@ -131,7 +166,9 @@ func rasterizeSegments[T draw.Image](segs []opentype.Segment, subpixelOffset fix
 	w++
 	h++
 
-	rast := newGlyphRasterizer(w, h, segs, subpixelOffset, glyphBounds)
+	rast := acquireGlyphRasterizer(w, h)
+	defer releaseGlyphRasterizer(rast)
+	fillGlyphRasterizer(rast, segs, subpixelOffset, glyphBounds)
 	rast.DrawOp = draw.Src
 
 	dst := alloc(w, h)

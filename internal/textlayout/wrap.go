@@ -16,7 +16,15 @@ import (
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/internal/xutil"
 )
+
+var clusterAdvancePool = xutil.Pool[*[]text.ClusterAdvance]{
+	New: func() *[]text.ClusterAdvance {
+		s := make([]text.ClusterAdvance, 0, 128)
+		return &s
+	},
+}
 
 // Slack is how far past a width a line may reach and still fit in it, in
 // the pixels the width is in. A line is measured in the pixels it draws
@@ -58,13 +66,20 @@ func PrefixWidths(s string, face text.Face) func(b int) float64 {
 		x, w       float64 // the width before the cluster, and its own
 	}
 	var cs []cluster
-	var glyphs []text.LazyGlyph
+	advP := clusterAdvancePool.Get()
+	advs := (*advP)[:0]
+	defer func() {
+		if cap(advs) <= 4096 {
+			*advP = advs[:0]
+			clusterAdvancePool.Put(advP)
+		}
+	}()
 	sorted := true
 	prevStart := 0
 	if plain := fontsys.PlainFace(face, s); plain != nil {
-		glyphs = text.AppendLazyGlyphs(nil, s, plain, nil)
-		cs = make([]cluster, len(glyphs))
-		for i, g := range glyphs {
+		advs = text.AppendClusterAdvances(advs, s, plain)
+		cs = make([]cluster, len(advs))
+		for i, g := range advs {
 			if g.StartIndexInBytes < prevStart {
 				sorted = false
 			}
@@ -74,9 +89,9 @@ func PrefixWidths(s string, face text.Face) func(b int) float64 {
 	} else {
 		off := 0
 		for run, f := range fontsys.TextRuns(s, face) {
-			glyphs = text.AppendLazyGlyphs(glyphs[:0], run, f, nil)
-			cs = slices.Grow(cs, len(glyphs))
-			for _, g := range glyphs {
+			advs = text.AppendClusterAdvances(advs[:0], run, f)
+			cs = slices.Grow(cs, len(advs))
+			for _, g := range advs {
 				st := off + g.StartIndexInBytes
 				if st < prevStart {
 					sorted = false
@@ -104,11 +119,19 @@ func PrefixWidths(s string, face text.Face) func(b int) float64 {
 		x += c.w
 	}
 	return func(b int) float64 {
-		i := sort.Search(len(merged), func(i int) bool { return merged[i].end > b })
-		if i == len(merged) {
+		lo, hi := 0, len(merged)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if merged[mid].end > b {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		if lo == len(merged) {
 			return x
 		}
-		c := merged[i]
+		c := merged[lo]
 		if b <= c.start {
 			return c.x
 		}

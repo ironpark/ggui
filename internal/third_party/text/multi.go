@@ -23,7 +23,11 @@ import (
 	"github.com/ironpark/ggui/internal/third_party/text/internal/textutil"
 )
 
-var _ Face = (*MultiFace)(nil)
+var (
+	_ Face            = (*MultiFace)(nil)
+	_ lineAdvancer    = (*MultiFace)(nil)
+	_ clusterAdvancer = (*MultiFace)(nil)
+)
 
 // MultiFace is a Face that consists of multiple Face objects.
 // The face in the first index is used in the highest priority, and the last the lowest priority.
@@ -144,6 +148,13 @@ func (m *MultiFace) hasGlyph(r rune) bool {
 
 // appendLazyGlyphsForLine implements Face.
 func (m *MultiFace) appendLazyGlyphsForLine(glyphs []LazyGlyph, line string, indexOffset int, originX, originY float64, cull glyphCull) []LazyGlyph {
+	glyphs, _ = m.appendLazyGlyphsForLineAdvance(glyphs, line, indexOffset, originX, originY, cull)
+	return glyphs
+}
+
+// appendLazyGlyphsForLineAdvance implements lineAdvancer.
+func (m *MultiFace) appendLazyGlyphsForLineAdvance(glyphs []LazyGlyph, line string, indexOffset int, originX, originY float64, cull glyphCull) ([]LazyGlyph, float64) {
+	var total float64
 	for _, c := range m.splitText(line) {
 		if c.faceIndex == -1 {
 			continue
@@ -157,9 +168,24 @@ func (m *MultiFace) appendLazyGlyphsForLine(glyphs []LazyGlyph, line string, ind
 		} else {
 			originY += a
 		}
+		total += a
 		indexOffset += len(t)
 	}
-	return glyphs
+	return glyphs, total
+}
+
+// appendClusterAdvancesForLine implements clusterAdvancer.
+func (m *MultiFace) appendClusterAdvancesForLine(dst []ClusterAdvance, line string, indexOffset int) []ClusterAdvance {
+	for _, c := range m.splitText(line) {
+		if c.faceIndex == -1 {
+			continue
+		}
+		f := m.faces[c.faceIndex]
+		t := line[c.textStartIndex:c.textEndIndex]
+		dst = appendClusterAdvancesForLine(dst, f, t, indexOffset)
+		indexOffset += len(t)
+	}
+	return dst
 }
 
 // lineAdvancer is a Face that appends a line's glyphs and says the line's

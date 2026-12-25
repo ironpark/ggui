@@ -7,7 +7,11 @@ import (
 	"github.com/ironpark/ggfx/vector"
 )
 
-var _ Face = (*FallbackFace)(nil)
+var (
+	_ Face            = (*FallbackFace)(nil)
+	_ lineAdvancer    = (*FallbackFace)(nil)
+	_ clusterAdvancer = (*FallbackFace)(nil)
+)
 
 // FallbackFace is a Face that finds faces for runes as it meets them, for
 // the last place of a MultiFace: the faces before it draw what they have,
@@ -87,6 +91,16 @@ func (f *FallbackFace) advanceAt(text string, indexInBytes int) float64 {
 // appendLazyGlyphsForLine implements Face.
 func (f *FallbackFace) appendLazyGlyphsForLine(glyphs []LazyGlyph, line string, indexOffset int, originX, originY float64, cull glyphCull) []LazyGlyph {
 	return f.faceFor(line).appendLazyGlyphsForLine(glyphs, line, indexOffset, originX, originY, cull)
+}
+
+// appendLazyGlyphsForLineAdvance implements lineAdvancer.
+func (f *FallbackFace) appendLazyGlyphsForLineAdvance(glyphs []LazyGlyph, line string, indexOffset int, originX, originY float64, cull glyphCull) ([]LazyGlyph, float64) {
+	return f.faceFor(line).appendLazyGlyphsForLineAdvance(glyphs, line, indexOffset, originX, originY, cull)
+}
+
+// appendClusterAdvancesForLine implements clusterAdvancer.
+func (f *FallbackFace) appendClusterAdvancesForLine(dst []ClusterAdvance, line string, indexOffset int) []ClusterAdvance {
+	return f.faceFor(line).appendClusterAdvancesForLine(dst, line, indexOffset)
 }
 
 // appendVectorPathForLine implements Face.

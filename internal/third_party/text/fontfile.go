@@ -244,7 +244,8 @@ func (r fontResource) Permanent() bool {
 // bitmap at a strike, chosen as the parser chooses one.
 type lazySbix struct {
 	r         io.ReaderAt
-	offset    int64 // the table's, in r
+	slicer    opentype.Slicer // nil when r cannot lend zero-copy slices
+	offset    int64           // the table's, in r
 	length    int64
 	numGlyphs int
 	strikes   []lazyStrike
@@ -258,7 +259,8 @@ type lazyStrike struct {
 }
 
 func newLazySbix(r io.ReaderAt, rec tableRecord, ld *opentype.Loader) (*lazySbix, error) {
-	sb := &lazySbix{r: r, offset: int64(rec.offset), length: int64(rec.length)}
+	slicer, _ := r.(opentype.Slicer)
+	sb := &lazySbix{r: r, slicer: slicer, offset: int64(rec.offset), length: int64(rec.length)}
 	raw, err := ld.RawTable(opentype.MustNewTag("maxp"))
 	if err != nil {
 		return nil, err
@@ -321,6 +323,26 @@ func (sb *lazySbix) read(b []byte, off int64) error {
 	return err
 }
 
+// sliceOrRead returns n bytes at off within the 'sbix' table. When the
+// underlying reader implements opentype.Slicer (e.g. a memory-mapped font
+// file), it lends a read-only subslice without copying onto the heap.
+// Callers must not mutate the returned slice.
+func (sb *lazySbix) sliceOrRead(off, n int64) ([]byte, bool) {
+	if off < 0 || n < 0 || off+n > sb.length {
+		return nil, false
+	}
+	if sb.slicer != nil {
+		if b, ok := sb.slicer.Slice(sb.offset+off, n); ok {
+			return b, true
+		}
+	}
+	b := make([]byte, n)
+	if _, err := sb.r.ReadAt(b, sb.offset+off); err != nil {
+		return nil, false
+	}
+	return b, true
+}
+
 // strike chooses the strike for a resolution as the parser does: the
 // smallest not smaller than it, or else the largest; the largest for none.
 func (sb *lazySbix) strike(xPpem, yPpem uint16) *lazyStrike {
@@ -361,16 +383,16 @@ func (sb *lazySbix) glyph(st *lazyStrike, gid font.GID) (sbixGlyph, bool) {
 		if int(gid) >= sb.numGlyphs {
 			return sbixGlyph{}, false
 		}
-		offs := make([]byte, 8)
-		if sb.read(offs, st.offset+4+4*int64(gid)) != nil {
+		offs, ok := sb.sliceOrRead(st.offset+4+4*int64(gid), 8)
+		if !ok {
 			return sbixGlyph{}, false
 		}
 		start, end := int64(binary.BigEndian.Uint32(offs)), int64(binary.BigEndian.Uint32(offs[4:]))
 		if end-start < 8 {
 			return sbixGlyph{}, false
 		}
-		b := make([]byte, end-start)
-		if sb.read(b, st.offset+start) != nil {
+		b, ok := sb.sliceOrRead(st.offset+start, end-start)
+		if !ok {
 			return sbixGlyph{}, false
 		}
 		g := sbixGlyph{

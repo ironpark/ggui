@@ -23,7 +23,10 @@ import (
 	"github.com/ironpark/ggui/internal/xutil"
 )
 
-var _ Face = (*LimitedFace)(nil)
+var (
+	_ Face            = (*LimitedFace)(nil)
+	_ clusterAdvancer = (*LimitedFace)(nil)
+)
 
 // LimitedFace is a Face with glyph limitations.
 type LimitedFace struct {
@@ -114,6 +117,30 @@ func (l *LimitedFace) appendLazyGlyphsForLine(glyphs []LazyGlyph, line string, i
 		glyphs[i].EndIndexInBytes = mapping[glyphs[i].EndIndexInBytes-indexOffset] + indexOffset
 	}
 	return glyphs
+}
+
+// appendClusterAdvancesForLine implements clusterAdvancer.
+func (l *LimitedFace) appendClusterAdvancesForLine(dst []ClusterAdvance, line string, indexOffset int) []ClusterAdvance {
+	filtered := l.unicodeRanges.Filter(line)
+	if filtered == line {
+		return appendClusterAdvancesForLine(dst, l.face, filtered, indexOffset)
+	}
+
+	mappingP := theLimitedFilterMappingPool.Get()
+	var mapping []int
+	defer func() {
+		*mappingP = mapping[:0]
+		theLimitedFilterMappingPool.Put(mappingP)
+	}()
+	mapping = limitedFilterMapping((*mappingP)[:0], line, filtered)
+
+	before := len(dst)
+	dst = appendClusterAdvancesForLine(dst, l.face, filtered, indexOffset)
+	for i := before; i < len(dst); i++ {
+		dst[i].StartIndexInBytes = mapping[dst[i].StartIndexInBytes-indexOffset] + indexOffset
+		dst[i].EndIndexInBytes = mapping[dst[i].EndIndexInBytes-indexOffset] + indexOffset
+	}
+	return dst
 }
 
 var theLimitedFilterMappingPool = xutil.Pool[*[]int]{

@@ -32,7 +32,11 @@ import (
 	"github.com/ironpark/ggfx/vector"
 )
 
-var _ Face = (*GoTextFace)(nil)
+var (
+	_ Face            = (*GoTextFace)(nil)
+	_ lineAdvancer    = (*GoTextFace)(nil)
+	_ clusterAdvancer = (*GoTextFace)(nil)
+)
 
 // GoTextFace is a Face implementation for go-text's font.Face (github.com/go-text/typesetting).
 // With a GoTextFace, shaping.HarfbuzzShaper is always used as a shaper internally.
@@ -348,7 +352,15 @@ func (g *GoTextFace) appendLazyGlyphsForLineAdvance(glyphs []LazyGlyph, line str
 		advance += glyph.shapingGlyph.Advance
 	}
 
+	if !horizontal {
+		advance = -advance
+	}
 	return glyphs, fixed26_6ToFloat64(advance)
+}
+
+// appendClusterAdvancesForLine implements clusterAdvancer.
+func (g *GoTextFace) appendClusterAdvancesForLine(dst []ClusterAdvance, line string, indexOffset int) []ClusterAdvance {
+	return g.Source.appendClusterAdvances(dst, line, g, indexOffset)
 }
 
 // glyphImage implements glyphImager.

@@ -368,6 +368,67 @@ func AppendLazyGlyphs(glyphs []LazyGlyph, text string, face Face, options *Layou
 	return appendLazyGlyphs(glyphs, text, face, 0, 0, options, glyphCull{})
 }
 
+// ClusterAdvance describes the byte range and horizontal advance of one shaped
+// glyph or cluster along a line.
+type ClusterAdvance struct {
+	StartIndexInBytes int
+	EndIndexInBytes   int
+	AdvanceX          float64
+}
+
+// clusterAdvancer is an optional Face fast path that appends per-glyph byte
+// ranges and horizontal advances for a single line directly from cached
+// shaping runs, without computing glyph bounds or render data.
+type clusterAdvancer interface {
+	appendClusterAdvancesForLine(dst []ClusterAdvance, line string, indexOffset int) []ClusterAdvance
+}
+
+// AppendClusterAdvances appends per-glyph byte ranges and horizontal advances
+// for s to dst and returns the extended slice. It produces the same
+// StartIndexInBytes, EndIndexInBytes, and AdvanceX values as AppendLazyGlyphs
+// with nil LayoutOptions, without computing glyph image bounds or render data.
+//
+// AppendClusterAdvances is concurrent-safe.
+func AppendClusterAdvances(dst []ClusterAdvance, s string, face Face) []ClusterAdvance {
+	if s == "" {
+		return dst
+	}
+	if textutil.FirstLineLen(s) == len(s) {
+		return appendClusterAdvancesForLine(dst, face, s, 0)
+	}
+	var indexOffset int
+	for line := range textutil.Lines(s) {
+		l := len(line)
+		trimmed := textutil.TrimTailingLineBreak(line)
+		dst = appendClusterAdvancesForLine(dst, face, trimmed, indexOffset)
+		indexOffset += l
+	}
+	return dst
+}
+
+func appendClusterAdvancesForLine(dst []ClusterAdvance, face Face, line string, indexOffset int) []ClusterAdvance {
+	if ca, ok := face.(clusterAdvancer); ok {
+		return ca.appendClusterAdvancesForLine(dst, line, indexOffset)
+	}
+	lazyBufP := theAppendGlyphsLazyBufPool.Get()
+	lazyBuf := (*lazyBufP)[:0]
+	defer func() {
+		*lazyBufP = slices.Delete(lazyBuf, 0, len(lazyBuf))
+		theAppendGlyphsLazyBufPool.Put(lazyBufP)
+	}()
+	lazyBuf = face.appendLazyGlyphsForLine(lazyBuf, line, indexOffset, 0, 0, glyphCull{})
+	dst = slices.Grow(dst, len(lazyBuf))
+	for i := range lazyBuf {
+		lg := &lazyBuf[i]
+		dst = append(dst, ClusterAdvance{
+			StartIndexInBytes: lg.StartIndexInBytes,
+			EndIndexInBytes:   lg.EndIndexInBytes,
+			AdvanceX:          lg.AdvanceX,
+		})
+	}
+	return dst
+}
+
 // AppendVectorPath appends a vector path for glyphs to the given path.
 //
 // AppendVectorPath works only when the face is *GoTextFace or a composite face using *GoTextFace so far.

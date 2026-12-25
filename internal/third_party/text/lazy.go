@@ -21,7 +21,11 @@ import (
 	"github.com/ironpark/ggfx/vector"
 )
 
-var _ Face = (*LazyFace)(nil)
+var (
+	_ Face            = (*LazyFace)(nil)
+	_ lineAdvancer    = (*LazyFace)(nil)
+	_ clusterAdvancer = (*LazyFace)(nil)
+)
 
 // LazyFace is a Face that stands in for one not loaded yet. Its metrics,
 // direction and the runes it has come from a light face, one whose source
@@ -82,6 +86,11 @@ func (l *LazyFace) appendLazyGlyphsForLine(glyphs []LazyGlyph, line string, inde
 // stands for does.
 func (l *LazyFace) appendLazyGlyphsForLineAdvance(glyphs []LazyGlyph, line string, indexOffset int, originX, originY float64, cull glyphCull) ([]LazyGlyph, float64) {
 	return appendLineAdvance(l.get(), glyphs, line, indexOffset, originX, originY, cull)
+}
+
+// appendClusterAdvancesForLine implements clusterAdvancer.
+func (l *LazyFace) appendClusterAdvancesForLine(dst []ClusterAdvance, line string, indexOffset int) []ClusterAdvance {
+	return appendClusterAdvancesForLine(dst, l.get(), line, indexOffset)
 }
 
 // appendVectorPathForLine implements Face.
