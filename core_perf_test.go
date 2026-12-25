@@ -674,8 +674,11 @@ func TestPaintOnlyChangeEarlyReturnAndCustomDep(t *testing.T) {
 			return cs.Constrain(Sz(100, 100))
 		},
 		func(dst *Canvas, r Rect) {
-			dst.RecordPaintRead(r, paintSig)
-			_ = reactive.Peek(paintSig)
+			reactive.Measure(func(dep reactive.LayoutSource, _ uint64) {
+				dst.RecordPaintRead(r, dep)
+			}, func() {
+				_ = reactive.Get(paintSig)
+			})
 		},
 	), Sz(100, 100))
 	defer p.Close()
@@ -895,8 +898,12 @@ func TestLayerPoolEndPartialFrameWindowAndProbe(t *testing.T) {
 				dst.Paint(FromFuncs(
 					func(cs Constraints, _ Env) Size { return Sz(20, 20) },
 					func(d *Canvas, r Rect) {
-						d.RecordPaintRead(r, sig)
-						v := uint8(reactive.Peek(sig) & 0xff)
+						var v uint8
+						reactive.Measure(func(dep reactive.LayoutSource, _ uint64) {
+							d.RecordPaintRead(r, dep)
+						}, func() {
+							v = uint8(reactive.Get(sig) & 0xff)
+						})
 						d.FillRect(r, color.RGBA{G: v, A: 255})
 					},
 				), Rct(Pt(200, 200), Sz(20, 20)))
