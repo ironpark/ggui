@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/ironpark/ggui/internal/pixelconv"
 	"golang.org/x/image/draw"
 )
 
@@ -582,6 +583,6 @@ func RGBA(img image.Image) *image.RGBA {
 		return m
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	draw.Draw(dst, dst.Bounds(), img, b.Min, draw.Src)
+	pixelconv.DrawToRGBA(dst, img)
 	return dst
 }
