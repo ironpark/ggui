@@ -7,17 +7,23 @@ import "github.com/ironpark/ggui/internal/xutil"
 // and the space it was painted in. Input reads the regions of the last
 // paint, top down, and keeps copies of the ones it follows across frames.
 type hitRegion struct {
-	rect    Rect
-	full    Rect // rect before clipping, for scrolling it into view
-	reach   Rect // set by HitReach: where the pointer lands on it besides rect
-	id      any  // from an Identified handler, else nil
+	scope   *focusScope // the focus trap the region was painted in, if any
+	space   *paintSpace // the space it was painted in, nil for the window's
+	id      any         // from an Identified handler, else nil
 	pointer PointerHandler
 	key     KeyHandler
-	cursor  CursorShape
-	shaped  bool // the region asks for cursor, the default arrow included
-	// within marks a region registered with HitWithin, whose handler is
-	// kept beside the list, in inputState.withins: see withinOf.
-	within bool
+	group   any       // set by Group: the EachKeyed entry that painted it
+	drag    Draggable // a DragSource beneath its child; see drag.go
+	role    Role      // from a Semantic handler
+	label   string
+
+	rect   Rect
+	full   Rect  // rect before clipping, for scrolling it into view
+	reach  Rect  // set by HitReach: where the pointer lands on it besides rect
+	local  Rect  // rect in that space, clipped there; see contains
+	near   Rect  // reach in that space
+	origin Point // full's corner in that space, before placeRegion moved it
+	cursor CursorShape
 	// parent is the index, plus one, in the same list of the region this
 	// one is inside, 0 for none: see parentFor. It is always below the
 	// region's own index plus one, so a scan from the end of the list
@@ -25,16 +31,10 @@ type hitRegion struct {
 	// has it cleared, as the list it indexes is gone. It sits beside shaped,
 	// in what would be padding.
 	parent int32
-	scope  *focusScope // the focus trap the region was painted in, if any
-	role   Role        // from a Semantic handler
-	label  string
-	group  any       // set by Group: the EachKeyed entry that painted it
-	drag   Draggable // a DragSource beneath its child; see drag.go
-
-	space  *paintSpace // the space it was painted in, nil for the window's
-	local  Rect        // rect in that space, clipped there; see contains
-	near   Rect        // reach in that space
-	origin Point       // full's corner in that space, before placeRegion moved it
+	shaped bool // the region asks for cursor, the default arrow included
+	// within marks a region registered with HitWithin, whose handler is
+	// kept beside the list, in inputState.withins: see withinOf.
+	within bool
 }
 
 // merge folds o into r when they share a Rect and o only adds what r lacks.

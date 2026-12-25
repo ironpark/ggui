@@ -1,6 +1,7 @@
 package shape
 
 import (
+	"math"
 	"testing"
 
 	"github.com/ironpark/ggui/layout"
@@ -88,5 +89,51 @@ func BenchmarkOutlinePolygons(b *testing.B) {
 	for b.Loop() {
 		o.stale = true
 		o.Polygons()
+	}
+}
+
+func TestOutlineBernsteinLUTMatchesFormula(t *testing.T) {
+	t.Parallel()
+	const tol = 1e-12
+	p0, c1, c2, end := layout.Pt(1.5, -2.0), layout.Pt(10.0, 25.0), layout.Pt(30.0, -5.0), layout.Pt(40.0, 12.0)
+
+	var quad Outline
+	quad.MoveTo(p0)
+	quad.QuadTo(c1, end)
+	qPoly := quad.Polygons()[0]
+	if len(qPoly) != CurveSteps+1 {
+		t.Fatalf("quad len = %d, want %d", len(qPoly), CurveSteps+1)
+	}
+	for i := 1; i <= CurveSteps; i++ {
+		tt := float64(i) / CurveSteps
+		u := 1 - tt
+		wx := u*u*p0.X + 2*u*tt*c1.X + tt*tt*end.X
+		wy := u*u*p0.Y + 2*u*tt*c1.Y + tt*tt*end.Y
+		if math.Abs(qPoly[i].X-wx) > tol || math.Abs(qPoly[i].Y-wy) > tol {
+			t.Fatalf("quad step %d = %v, want (%v, %v)", i, qPoly[i], wx, wy)
+		}
+	}
+	if qPoly[CurveSteps] != end {
+		t.Fatalf("quad endpoint = %v, want %v", qPoly[CurveSteps], end)
+	}
+
+	var cubic Outline
+	cubic.MoveTo(p0)
+	cubic.CubicTo(c1, c2, end)
+	cPoly := cubic.Polygons()[0]
+	if len(cPoly) != CurveSteps+1 {
+		t.Fatalf("cubic len = %d, want %d", len(cPoly), CurveSteps+1)
+	}
+	for i := 1; i <= CurveSteps; i++ {
+		tt := float64(i) / CurveSteps
+		u := 1 - tt
+		wx := u*u*u*p0.X + 3*u*u*tt*c1.X + 3*u*tt*tt*c2.X + tt*tt*tt*end.X
+		wy := u*u*u*p0.Y + 3*u*u*tt*c1.Y + 3*u*tt*tt*c2.Y + tt*tt*tt*end.Y
+		if math.Abs(cPoly[i].X-wx) > tol || math.Abs(cPoly[i].Y-wy) > tol {
+			t.Fatalf("cubic step %d = %v, want (%v, %v)", i, cPoly[i], wx, wy)
+		}
+	}
+	if cPoly[CurveSteps] != end {
+		t.Fatalf("cubic endpoint = %v, want %v", cPoly[CurveSteps], end)
 	}
 }

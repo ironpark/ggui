@@ -3,7 +3,11 @@
 // and bounds) and repaint-region merging for partial-frame rendering.
 package shape
 
-import "github.com/ironpark/ggui/layout"
+import (
+	"slices"
+
+	"github.com/ironpark/ggui/layout"
+)
 
 type (
 	// Point is layout's Point, which ggui's is.
@@ -71,6 +75,20 @@ func (o *Outline) Reset() {
 
 // CurveSteps is how many lines a curve is flattened into.
 const CurveSteps = 16
+
+var (
+	cubicBernstein [CurveSteps][4]float64
+	quadBernstein  [CurveSteps][3]float64
+)
+
+func init() {
+	for i := range CurveSteps {
+		t := float64(i+1) / CurveSteps
+		u := 1 - t
+		cubicBernstein[i] = [4]float64{u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t}
+		quadBernstein[i] = [3]float64{u * u, 2 * u * t, t * t}
+	}
+}
 
 // Polygons returns the outline flattened into closed polygons, rebuilt only
 // after a change. A rebuild makes new slices, so ones handed out before stay
@@ -164,21 +182,32 @@ func (o *Outline) Polygons() [][]Point {
 			begin()
 			at = op.pts[0]
 			addPt(at)
-		case opQuad, opCubic:
+		case opQuad:
+			begin()
+			p0, c, end := at, op.pts[0], op.pts[1]
+			base := len(pts)
+			pts = slices.Grow(pts, CurveSteps)[:base+CurveSteps]
+			dst := pts[base : base+CurveSteps]
+			for i := range CurveSteps {
+				w := &quadBernstein[i]
+				dst[i] = Point{
+					X: w[0]*p0.X + w[1]*c.X + w[2]*end.X,
+					Y: w[0]*p0.Y + w[1]*c.Y + w[2]*end.Y,
+				}
+			}
+			at = end
+		case opCubic:
 			begin()
 			p0, c1, c2, end := at, op.pts[0], op.pts[1], op.pts[2]
-			if op.kind == opQuad {
-				// A quadratic is the cubic whose handles are two thirds
-				// of the way from its ends to its control point.
-				end = op.pts[1]
-				c1 = layout.Pt(p0.X+2*(c1.X-p0.X)/3, p0.Y+2*(c1.Y-p0.Y)/3)
-				c2 = layout.Pt(end.X+2*(op.pts[0].X-end.X)/3, end.Y+2*(op.pts[0].Y-end.Y)/3)
-			}
-			for i := 1; i <= CurveSteps; i++ {
-				t := float64(i) / CurveSteps
-				u := 1 - t
-				a, b, c, d := u*u*u, 3*u*u*t, 3*u*t*t, t*t*t
-				addPt(layout.Pt(a*p0.X+b*c1.X+c*c2.X+d*end.X, a*p0.Y+b*c1.Y+c*c2.Y+d*end.Y))
+			base := len(pts)
+			pts = slices.Grow(pts, CurveSteps)[:base+CurveSteps]
+			dst := pts[base : base+CurveSteps]
+			for i := range CurveSteps {
+				w := &cubicBernstein[i]
+				dst[i] = Point{
+					X: w[0]*p0.X + w[1]*c1.X + w[2]*c2.X + w[3]*end.X,
+					Y: w[0]*p0.Y + w[1]*c1.Y + w[2]*c2.Y + w[3]*end.Y,
+				}
 			}
 			at = end
 		case opClose:

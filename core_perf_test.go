@@ -4,10 +4,12 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/framestats"
@@ -15,6 +17,7 @@ import (
 	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
+	"github.com/ironpark/ggwd"
 )
 
 // --- 1. Canvas.into & widgetCaller & offloadCallers ---
@@ -1204,5 +1207,180 @@ func TestRegionOfLazyMapAndMoveFocusZeroAlloc(t *testing.T) {
 	}
 	if in.focused == nil || in.focused.key != handlers[0] {
 		t.Fatalf("after Tab then Shift+Tab, focused = %+v, want handlers[0]", in.focused)
+	}
+}
+
+// --- 12. Per-frame 0-alloc & core struct layout regressions ---
+
+func TestSettleAllocatesNothing(t *testing.T) {
+	p := NewWindowProbe(func() Widget { return sized(10, 10) }, Sz(64, 64))
+	defer p.Close()
+	p.Step(0)
+	w := p.w
+	if err := w.settle(Sz(64, 64)); err != nil {
+		t.Fatalf("settle failed: %v", err)
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		if err := w.settle(Sz(64, 64)); err != nil {
+			t.Fatalf("settle failed: %v", err)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("settle allocated %v times/call, want 0", allocs)
+	}
+}
+
+func TestWindowFrameSkippedAllocatesNothing(t *testing.T) {
+	p := NewWindowProbe(func() Widget { return sized(10, 10) }, Sz(64, 64))
+	defer p.Close()
+	p.Step(0)
+	if fr := p.Step(16 * time.Millisecond); fr.Painted != FrameSkipped {
+		t.Fatalf("got %v, want FrameSkipped", fr.Painted)
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		fr := p.Step(16 * time.Millisecond)
+		if fr.Painted != FrameSkipped {
+			t.Fatalf("got %v, want FrameSkipped", fr.Painted)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("skipped WindowProbe.Step allocated %v times/frame, want 0", allocs)
+	}
+}
+
+func TestTakeInputSmallTouchesAllocatesNothing(t *testing.T) {
+	p := NewWindowProbe(func() Widget { return sized(10, 10) }, Sz(64, 64))
+	defer p.Close()
+	p.Step(0)
+	w := p.w
+	w.touches = map[ggwd.TouchID]Point{
+		3: Pt(10, 20),
+		1: Pt(5, 5),
+		2: Pt(8, 9),
+	}
+	// Prime touch state so takeInput stays in active touch tracking (no down/up slice).
+	_ = w.takeInput()
+	allocs := testing.AllocsPerRun(100, func() {
+		f := w.takeInput()
+		if !f.touch {
+			t.Fatal("expected active touch frame")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("takeInput with 3 active touches allocated %v times, want 0", allocs)
+	}
+}
+
+func TestPartialDamageMergeAllocatesNothing(t *testing.T) {
+	p := NewWindowProbe(func() Widget { return sized(10, 10) }, Sz(200, 200))
+	defer p.Close()
+	p.Step(0)
+	w := p.w
+	window := Rct(Point{}, Sz(200, 200))
+	asked := []Rect{Rct(Pt(10, 10), Sz(20, 20)), Rct(Pt(100, 100), Sz(15, 15))}
+	w.canvas.fs().logical = window.Size
+	w.canvas.fs().motion = append(w.canvas.fs().motion[:0], Rct(Pt(50, 50), Sz(12, 12)))
+	// Warm scratch buffers.
+	w.noteMotion(p.screen)
+	if _, why := w.partialRegions(true, asked, window); why != "" {
+		t.Fatalf("partialRegions refused: %s", why)
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		w.noteMotion(p.screen)
+		damage, why := w.partialRegions(true, asked, window)
+		if why != "" || len(damage) == 0 {
+			t.Fatalf("partialRegions: damage=%v why=%q", damage, why)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("noteMotion+partialRegions allocated %v times, want 0", allocs)
+	}
+}
+
+func TestTrackedViewportReadSharedAcrossPersistentCopies(t *testing.T) {
+	w := activeWorld()
+	vpKey := NewEnvKey[benchViewport]("vp-shared")
+	k1 := NewEnvKey[int]("k1")
+	base := Env{w: w, rev: nextRev()}.With(k1, 1)
+	e1 := base.With(vpKey, benchViewport(1))
+	e2 := base.With(vpKey, benchViewport(2))
+	// Override k1 below e1 so withEnvValue copies the envNode chain containing vpKey.
+	child1 := e1.With(k1, 2)
+	child2 := e2.With(k1, 2)
+	if !child1.onlyUnreadViewportChanged(child2) {
+		t.Fatal("expected unread viewport change across persistent copies")
+	}
+	// Reading vpKey on child1 must mark the shared trackedViewport read on e1 too.
+	if v, ok := child1.Get(vpKey); !ok || v != 1 {
+		t.Fatalf("child1.Get(vpKey) = (%v, %v), want (1, true)", v, ok)
+	}
+	if e1.onlyUnreadViewportChanged(e2) {
+		t.Fatal("reading viewport through persistent copy must invalidate parent unread status")
+	}
+	if child1.onlyUnreadViewportChanged(child2) {
+		t.Fatal("reading viewport must make onlyUnreadViewportChanged return false")
+	}
+}
+
+func typePtrData(t reflect.Type) uintptr {
+	ptrSize := unsafe.Sizeof(uintptr(0))
+	switch t.Kind() {
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan, reflect.Map, reflect.Func:
+		return ptrSize
+	case reflect.Interface:
+		return 2 * ptrSize
+	case reflect.String, reflect.Slice:
+		return ptrSize
+	case reflect.Array:
+		if t.Len() == 0 {
+			return 0
+		}
+		if elem := typePtrData(t.Elem()); elem > 0 {
+			return uintptr(t.Len()-1)*t.Elem().Size() + elem
+		}
+		return 0
+	case reflect.Struct:
+		var maxEnd uintptr
+		for i := range t.NumField() {
+			f := t.Field(i)
+			if fp := typePtrData(f.Type); fp > 0 {
+				if end := f.Offset + fp; end > maxEnd {
+					maxEnd = end
+				}
+			}
+		}
+		return maxEnd
+	default:
+		return 0
+	}
+}
+
+func TestCoreStructSizesAndPtrData(t *testing.T) {
+	if unsafe.Sizeof(uintptr(0)) != 8 {
+		t.Skip("64-bit layout expectations")
+	}
+	cases := []struct {
+		name       string
+		typ        reflect.Type
+		maxSize    uintptr
+		maxPtrData uintptr
+	}{
+		{"envNode", reflect.TypeFor[envNode](), 32, 32},
+		{"TextStyle", reflect.TypeFor[TextStyle](), 64, 24},
+		{"Env", reflect.TypeFor[Env](), 104, 48},
+		{"Canvas", reflect.TypeFor[Canvas](), 200, 80},
+		{"CachedWidget", reflect.TypeFor[CachedWidget](), 344, 160},
+		{"hitRegion", reflect.TypeFor[hitRegion](), 320, 120},
+	}
+	for _, tc := range cases {
+		sz := tc.typ.Size()
+		pd := typePtrData(tc.typ)
+		t.Logf("%s: size=%d ptrdata=%d", tc.name, sz, pd)
+		if sz > tc.maxSize {
+			t.Errorf("%s: size=%d > max %d", tc.name, sz, tc.maxSize)
+		}
+		if pd > tc.maxPtrData {
+			t.Errorf("%s: ptrdata=%d > max %d", tc.name, pd, tc.maxPtrData)
+		}
 	}
 }

@@ -39,6 +39,9 @@ type Builder struct {
 // and every tree before it stay exactly as they were.
 func (b *Builder) Build(prev *SemTree, src Source, focused int) *SemTree {
 	n := src.Len()
+	if n == 0 && focused == -1 {
+		return emptySemTree
+	}
 	b.link(src, n)
 	np := (n + pageMask) >> pageShift
 	// pages is made only at the first page that differs from prev's, so
@@ -137,17 +140,39 @@ func (b *Builder) samePage(page []SemNode, src Source, lo int) (firstDiff int, s
 	return len(page), true
 }
 
-// page makes a fresh page of nodes lo to hi, with one array for all of
-// their children, reusing immutable fields from oldPage for every unchanged
-// node so src.Fill and indexRuns only run on nodes that actually changed.
+// page makes a fresh page of nodes lo to hi, reusing immutable fields and
+// unchanged Children slices from oldPage so src.Fill, indexRuns, and child
+// slice allocations only happen for nodes that actually changed.
 func (b *Builder) page(src Source, k, hi int, oldPage []SemNode, firstDiff int, sameAtDiff bool) []SemNode {
 	lo := k << pageShift
-	page := make([]SemNode, hi-lo)
-	var kids []int
-	if c := b.start[hi] - b.start[lo]; c > 0 {
-		kids = slices.Clone(b.kids[b.start[lo]:b.start[hi]])
+	count := hi - lo
+	page := make([]SemNode, count)
+
+	// Determine per node whether oldPage[j].Children is identical (already
+	// frozen and immutable) so a large unchanged parent such as a 10,000-row
+	// RoleList on Page 0 does not re-clone its Children slice when a sibling
+	// on the same page changes.
+	var reuseKids uint64
+	needKids := 0
+	for j := range count {
+		i := lo + j
+		s, e := b.start[i], b.start[i+1]
+		if e == s {
+			continue
+		}
+		if j < len(oldPage) && (j < firstDiff || slices.Equal(oldPage[j].Children, b.kids[s:e])) {
+			reuseKids |= uint64(1) << j
+		} else {
+			needKids += e - s
+		}
 	}
-	for j := range page {
+
+	var kids []int
+	if needKids > 0 {
+		kids = make([]int, needKids)
+	}
+	at := 0
+	for j := range count {
 		i, n := lo+j, &page[j]
 		reuse := false
 		if j < len(oldPage) {
@@ -168,9 +193,16 @@ func (b *Builder) page(src Source, k, hi int, oldPage []SemNode, firstDiff int, 
 			}
 		}
 		n.Parent = b.parents[i]
-		n.Children = nil
-		if s, e := b.start[i]-b.start[lo], b.start[i+1]-b.start[lo]; e > s {
-			n.Children = kids[s:e:e]
+		s, e := b.start[i], b.start[i+1]
+		if e == s {
+			n.Children = nil
+		} else if reuseKids&(uint64(1)<<j) != 0 {
+			n.Children = oldPage[j].Children
+		} else {
+			m := e - s
+			copy(kids[at:at+m], b.kids[s:e])
+			n.Children = kids[at : at+m : at+m]
+			at += m
 		}
 	}
 	return page

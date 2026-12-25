@@ -339,6 +339,10 @@ func motionRegions(motion []Rect, window Rect) []Rect {
 	return shape.MergeRegions(motion, window, motionSlack, mostMotionRegions)
 }
 
+func motionRegionsInto(dst, motion []Rect, window Rect) []Rect {
+	return shape.MergeRegionsInto(dst, motion, window, motionSlack, mostMotionRegions)
+}
+
 // motionState is what a frame that only time asks for repaints. scopes
 // are the widgets being painted, motion the regions of those that read the
 // time, and motionLost that one did where it cannot be placed. partial is
@@ -406,7 +410,7 @@ func (f *motionState) startMotion() {
 // may be painted in part, and where.
 func (w *Window) noteMotion(target *ggfx.Image) {
 	f := w.canvas.fs()
-	w.motion = motionRegions(f.motion, Rct(Point{}, f.logical))
+	w.motion = motionRegionsInto(w.motion, f.motion, Rct(Point{}, f.logical))
 	w.moved, w.movedBy = append(w.moved[:0], f.motion...), append(w.movedBy[:0], f.moverSites...)
 	w.motionLost = f.motionLost
 	// Painted in part, the frame keeps the input, semantics and overlays of
@@ -597,13 +601,16 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 func (w *Window) partialRegions(kept bool, asked []Rect, window Rect) ([]Rect, string) {
 	now := w.motion
 	if len(asked) > 0 {
-		// MergeRegions leaves its input untouched. A repaint request alone
-		// can use the window's request slice directly.
+		// MergeRegionsInto leaves its input untouched. A repaint request alone
+		// can use the window's request slice directly; otherwise copy into
+		// damageMergeBuf so the input never aliases damageRegionsBuf.
 		regions := asked
 		if len(now) > 0 {
-			regions = slices.Concat(now, asked)
+			w.damageMergeBuf = append(append(w.damageMergeBuf[:0], now...), asked...)
+			regions = w.damageMergeBuf
 		}
-		now = motionRegions(regions, window)
+		w.damageRegionsBuf = motionRegionsInto(w.damageRegionsBuf, regions, window)
+		now = w.damageRegionsBuf
 	}
 	damage, why := repaintFor(kept, w.withOverlays(now, window), window)
 	if why == tooMuchChanged {
@@ -864,7 +871,9 @@ func (w *Window) withOverlays(now []Rect, window Rect) []Rect {
 	if len(drawn) == 0 {
 		return now
 	}
-	return motionRegions(slices.Concat(now, drawn), window)
+	w.damageMergeBuf = append(append(w.damageMergeBuf[:0], now...), drawn...)
+	w.damageRegionsBuf = motionRegionsInto(w.damageRegionsBuf, w.damageMergeBuf, window)
+	return w.damageRegionsBuf
 }
 
 // anchorPainted reports whether painting damage paints again the widget

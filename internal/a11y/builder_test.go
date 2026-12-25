@@ -183,3 +183,76 @@ func BenchmarkBuilderOneChange(b *testing.B) {
 		})
 	}
 }
+
+// Rebuilding Page 0 when Node 0 (RoleList) has 10,000 direct children and row 1
+// changes must reuse Node 0's frozen Children slice instead of cloning 80 KB.
+func TestBuilderPage0ReusesLargeParentChildren(t *testing.T) {
+	const childCount = 10000
+	nodes := make([]SemNode, childCount+1)
+	nodes[0] = SemNode{Node: Node{Role: RoleList, Name: "items"}, Parent: -1}
+	for i := 1; i <= childCount; i++ {
+		nodes[i] = SemNode{Node: Node{Role: RoleListItem, Name: "row"}, Parent: 0}
+	}
+
+	var bl Builder
+	first := bl.Build(nil, nodeSource(nodes), -1)
+	if got := len(first.Ref(0).Children); got != childCount {
+		t.Fatalf("len(Children) = %d, want %d", got, childCount)
+	}
+
+	// Mutate row 1 on Page 0; Node 0's Children backing array must be reused.
+	nodes[1].Name = "row-updated"
+	second := bl.Build(first, nodeSource(nodes), -1)
+	if &second.Ref(0).Children[0] != &first.Ref(0).Children[0] {
+		t.Fatal("Page 0 rebuild cloned unchanged 10,000-element Children slice")
+	}
+	if second.At(1).Name != "row-updated" || first.At(1).Name != "row" {
+		t.Fatal("updated node mismatch or mutated previous tree")
+	}
+
+	// Mutating Node 0's own payload (Name) while keeping its children identical
+	// must also reuse Node 0's Children slice.
+	nodes[0].Name = "items-renamed"
+	third := bl.Build(second, nodeSource(nodes), -1)
+	if &third.Ref(0).Children[0] != &first.Ref(0).Children[0] {
+		t.Fatal("Page 0 rebuild cloned unchanged Children when parent Name changed")
+	}
+	if third.At(0).Name != "items-renamed" || second.At(0).Name != "items" {
+		t.Fatal("renamed parent mismatch or mutated previous tree")
+	}
+
+	// Measure allocs for Page 0 rebuild with 10,000-child parent: must be well
+	// below the 80 KB Children slice size (only the 64-node page + page table).
+	names := [2]string{"a", "b"}
+	prev := third
+	step := 0
+	res := testing.Benchmark(func(b *testing.B) {
+		for b.Loop() {
+			nodes[1].Name = names[step&1]
+			prev = bl.Build(prev, nodeSource(nodes), -1)
+			step++
+		}
+	})
+	if bpo := res.AllocedBytesPerOp(); bpo > 32*1024 {
+		t.Fatalf("Page 0 rebuild allocated %d B/op (expected <= 32 KiB, not 80 KiB Children clone)", bpo)
+	}
+}
+
+func BenchmarkBuilderPage0LargeParent(b *testing.B) {
+	const childCount = 10000
+	nodes := make([]SemNode, childCount+1)
+	nodes[0] = SemNode{Node: Node{Role: RoleList, Name: "items"}, Parent: -1}
+	for i := 1; i <= childCount; i++ {
+		nodes[i] = SemNode{Node: Node{Role: RoleListItem, Name: "row"}, Parent: 0}
+	}
+	var bl Builder
+	names := [2]string{"a", "b"}
+	prev := bl.Build(nil, nodeSource(nodes), -1)
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		nodes[1].Name = names[i&1]
+		prev = bl.Build(prev, nodeSource(nodes), -1)
+		i++
+	}
+}

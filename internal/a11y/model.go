@@ -201,19 +201,22 @@ func (a ActionSet) String() string {
 // SemTree copies them, so a widget may reuse their storage next frame.
 type Node struct {
 	Role        Role
-	Name        string    // what the element is called, read first
-	Description string    // the longer explanation, read after the name
-	Value       string    // a text field's contents, a select's current option
-	Checked     Tristate  // checkbox, radio, switch
-	Expanded    Expansion // accordion, collapsible, combobox; ExpandNone is not expandable
-	Selected    bool      // tab, option, row
-	Disabled    bool      // from Interactive.Inert: present, but takes no input
-	Min         float64   // slider, progress: the bottom of the range
-	Max         float64   // the top of the range, or a list's item count
-	Now         float64   // where the value sits in it, or an item's place in a list
-	Actions     ActionSet
-	Offscreen   bool // clipped out of view, but present with its true bounds
-	Level       int  // a tree item's depth, from 1; 0 where there is none
+	Name        string // what the element is called, read first
+	Description string // the longer explanation, read after the name
+	Value       string // a text field's contents, a select's current option
+	Runs        []TextRun
+
+	// runUnits is where each of Runs starts in UTF-16 units, and after
+	// them the length of Value in them, so that an offset is converted by
+	// walking from the start of its line rather than of Value. Build fills
+	// it; a Node without it walks from the start, to the same answers.
+	runUnits []int
+
+	Min float64 // slider, progress: the bottom of the range
+	Max float64 // the top of the range, or a list's item count
+	Now float64 // where the value sits in it, or an item's place in a list
+
+	Level int // a tree item's depth, from 1; 0 where there is none
 
 	// A text field carries where its caret and selection are, in bytes
 	// into Value, and -- while something is reading the tree closely
@@ -222,13 +225,13 @@ type Node struct {
 	// from a thread that must not touch the live widget, so the answers
 	// are frozen into the snapshot with everything else.
 	SelStart, SelEnd int
-	Runs             []TextRun
 
-	// runUnits is where each of Runs starts in UTF-16 units, and after
-	// them the length of Value in them, so that an offset is converted by
-	// walking from the start of its line rather than of Value. Build fills
-	// it; a Node without it walks from the start, to the same answers.
-	runUnits []int
+	Actions   ActionSet
+	Checked   Tristate  // checkbox, radio, switch
+	Expanded  Expansion // accordion, collapsible, combobox; ExpandNone is not expandable
+	Selected  bool      // tab, option, row
+	Disabled  bool      // from Interactive.Inert: present, but takes no input
+	Offscreen bool      // clipped out of view, but present with its true bounds
 }
 
 // TextRun is one painted line of a text node: which bytes of Node.Value it
@@ -236,9 +239,9 @@ type Node struct {
 // landed. Rect is in the same coordinates as SemNode.Full, and a stop's X
 // is measured from Rect.Origin.X.
 type TextRun struct {
-	Start, End int
-	Rect       Rect
 	Stops      []TextStop
+	Rect       Rect
+	Start, End int
 }
 
 // TextStop is one character boundary within a run: a byte offset into
@@ -293,15 +296,15 @@ func Control(r Role) bool {
 
 // Action is one request aimed at a node.
 type Action struct {
-	Kind ActionSet // exactly one of the action bits
-	Text string    // the new contents, for ActionSetValue on a text field
-	Num  float64   // the new number, for ActionSetValue on a slider
+	Text string  // the new contents, for ActionSetValue on a text field
+	Num  float64 // the new number, for ActionSetValue on a slider
 
 	// The byte range to select, for ActionSetSelection. An empty range is
 	// a caret. Bytes, not characters: the platform counts in whatever its
 	// own text API uses and the bridge converts, so that a widget never
 	// has to know what UTF-16 is.
 	SelStart, SelEnd int
+	Kind             ActionSet // exactly one of the action bits
 }
 
 // Politeness says how urgent an announcement is.

@@ -214,11 +214,17 @@ func (w *Window) takeInput() frameInput {
 	// The union gathered from the frame's key presses, or the held keys
 	// alone when there were none.
 	f.mods = f.mods.Or(w.keyboard.Mods())
-	ids := make([]ggwd.TouchID, 0, len(w.touches))
-	for id := range w.touches {
-		ids = append(ids, id)
+	var idBuf [8]ggwd.TouchID
+	ids := idBuf[:0]
+	if len(w.touches) > 0 {
+		if len(w.touches) > len(idBuf) {
+			ids = make([]ggwd.TouchID, 0, len(w.touches))
+		}
+		for id := range w.touches {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
 	}
-	slices.Sort(ids)
 	if w.touch.apply(&f, ids, func(id ggwd.TouchID) Point { return w.touches[id] }) {
 		f.touchEdges()
 	}

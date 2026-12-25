@@ -162,6 +162,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 		reactive.Set(w.viewport, logical)
 	}
 	d.tracing = w.inspect || len(w.sinks) > 0
+	d.axListening = w.ax.Listening()
 	fs := w.canvas.fs()
 	fs.offloadEnabled = setOffload.set != nil && !d.tracing && target == screen
 	fs.offloadCaps = setOffload.caps
@@ -175,7 +176,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	pass := paintPass{
 		size:       logical,
 		tracing:    d.tracing,
-		semOff:     !w.semWanted.Load() && w.performs.Load() == 0 && !d.tracing && !w.ax.Listening(),
+		semOff:     !w.semWanted.Load() && w.performs.Load() == 0 && !d.tracing && !d.axListening,
 		hooks:      d,
 		retryPaint: d.retryFn,
 	}
@@ -310,6 +311,7 @@ type windowDraw struct {
 	retryFn             func(*frameState) bool
 	withinBuf           [1]image.Rectangle
 	tracing             bool
+	axListening         bool
 	// filled is whether the background was filled: once the settle has
 	// run, which may change the theme it comes from, or turn a frame a
 	// scroll contains into a whole one.
@@ -388,7 +390,10 @@ func (d *windowDraw) painted() {
 		framestats.CountContained()
 		w.setDrew(FrameContained)
 	}
-	w.ax.Publish(w.semantics(), w.takeAnnouncements())
+	notices := w.takeAnnouncements()
+	if d.axListening {
+		w.ax.Publish(w.semantics(), notices)
+	}
 	if d.tracing {
 		w.publishInspect(&w.canvas, w.semantics())
 	}

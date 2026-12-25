@@ -1125,79 +1125,101 @@ func endPaint(f *frameState) {
 
 // settle completes structural work, including mounts discovered by layout,
 // before running user effects. Both App and Probe use this exact ordering.
-func (l *frameLoop) settle(size Size) (err error) {
+func (l *frameLoop) settle(size Size) error {
 	setRunning(l)
 	reactive.MarkUIThread(l.runtime())
 	l.settles++
 	rt := l.runtime()
-	for pass := range reactive.MaxFlushPasses {
+	for range reactive.MaxFlushPasses - 1 {
 		if l.closed {
 			return nil
 		}
-		if pass == reactive.MaxFlushPasses-1 {
-			// About to give up: the last pass notes what writes state, for
-			// the error to say.
-			stop := reactive.TraceWrites()
-			defer func() { //nolint:gocritic // the last pass only: one defer per settle
-				if writes := stop(); err != nil {
-					err = cycle(rt, writes...)
-				}
-			}()
-		}
-		if !rt.Flush() {
+		settled, failed := l.settlePass(rt, size)
+		if failed {
 			return cycle(rt)
 		}
-		before := reactive.StateGen()
-		if l.root != nil {
-			w := l.world()
-			prevPass := w.beginInputsPass()
-			needs := l.needsLayout(size)
-			if needs {
-				l.layoutCount++
-				l.laidThisFrame = true
-				l.paintDirty = false
-				l.paintDamages = l.paintDamages[:0]
-				depthBefore := reactive.LayoutDepth()
-				f := &w.frame
-				l.rootCache.child = l.root
-				l.rootCache.scopeOwner = l.owner
-				l.rootCache.dirty = true
-				reactive.WithOwner(l.owner, func() {
-					f.inLayout.Add(1)
-					defer f.inLayout.Add(-1)
-					defer reactive.EnterLayout()()
-					w.beginLayoutPass()
-					defer w.endLayoutPass()
-					env := l.layoutEnv()
-					l.rootSize = l.rootCache.Layout(Tight(size), env)
-					if l.overlays.active() {
-						l.overlays.layout(size, l.surfaceEnv())
-					}
-					l.laidOverlayRev = l.overlays.rev
-				})
-				if reactive.Debug {
-					if depthAfter := reactive.LayoutDepth(); depthAfter != depthBefore {
-						reactive.ReportOnce("layout-depth-leak",
-							"ggui: layout depth changed from %d to %d during Layout; a widget called property.Owner.Layout() or reactive.EnterLayout() without deferring EndLayout()",
-							depthBefore, depthAfter)
-						reactive.SetLayoutDepth(depthBefore)
-					}
-					if math.IsNaN(l.rootSize.W) || math.IsNaN(l.rootSize.H) {
-						reactive.ReportOnce(fmt.Sprintf("nan-size:%T", l.root),
-							"ggui: %T.Layout returned NaN size %+v", l.root, l.rootSize)
-					}
-				}
-			}
-			w.endInputsPass(prevPass)
-		}
-		if !rt.Settled() || reactive.StateGen() != before {
-			continue
-		}
-		if !rt.FlushUsers(l) {
+		if settled {
 			return nil
 		}
 	}
-	return cycle(rt)
+	if l.closed {
+		return nil
+	}
+	return l.settleLastPass(rt, size)
+}
+
+func (l *frameLoop) settleLastPass(rt *reactive.Runtime, size Size) error {
+	// About to give up: the last pass notes what writes state, for
+	// the error to say.
+	stop := reactive.TraceWrites()
+	defer func() {
+		if stop != nil {
+			stop()
+		}
+	}()
+	settled, _ := l.settlePass(rt, size)
+	writes := stop()
+	stop = nil
+	if settled {
+		return nil
+	}
+	return cycle(rt, writes...)
+}
+
+func (l *frameLoop) settlePass(rt *reactive.Runtime, size Size) (settled, failed bool) {
+	if !rt.Flush() {
+		return false, true
+	}
+	before := reactive.StateGen()
+	if l.root != nil {
+		w := l.world()
+		prevPass := w.beginInputsPass()
+		needs := l.needsLayout(size)
+		if needs {
+			l.layoutCount++
+			l.laidThisFrame = true
+			l.paintDirty = false
+			l.paintDamages = l.paintDamages[:0]
+			depthBefore := reactive.LayoutDepth()
+			f := &w.frame
+			l.rootCache.child = l.root
+			l.rootCache.scopeOwner = l.owner
+			l.rootCache.dirty = true
+			reactive.WithOwner(l.owner, func() {
+				f.inLayout.Add(1)
+				defer f.inLayout.Add(-1)
+				defer reactive.EnterLayout()()
+				w.beginLayoutPass()
+				defer w.endLayoutPass()
+				env := l.layoutEnv()
+				l.rootSize = l.rootCache.Layout(Tight(size), env)
+				if l.overlays.active() {
+					l.overlays.layout(size, l.surfaceEnv())
+				}
+				l.laidOverlayRev = l.overlays.rev
+			})
+			if reactive.Debug {
+				if depthAfter := reactive.LayoutDepth(); depthAfter != depthBefore {
+					reactive.ReportOnce("layout-depth-leak",
+						"ggui: layout depth changed from %d to %d during Layout; a widget called property.Owner.Layout() or reactive.EnterLayout() without deferring EndLayout()",
+						depthBefore, depthAfter)
+					reactive.SetLayoutDepth(depthBefore)
+				}
+				if math.IsNaN(l.rootSize.W) || math.IsNaN(l.rootSize.H) {
+					reactive.ReportOnce(fmt.Sprintf("nan-size:%T", l.root),
+						"ggui: %T.Layout returned NaN size %+v", l.root, l.rootSize)
+				}
+			}
+		}
+		w.endInputsPass(prevPass)
+	}
+	if !rt.Settled() || reactive.StateGen() != before {
+		return false, false
+	}
+	if !rt.FlushUsers(l) {
+		return true, false
+	}
+	return false, false
 }
 
 // A world is what the frame loops of one reactive runtime share beside the

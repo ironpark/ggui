@@ -21,41 +21,7 @@ import (
 // events to those regions, topmost (last painted) first. A nil Canvas paints
 // nothing and collects nothing, which is what layout tests want.
 type Canvas struct {
-	Image         *ggfx.Image
-	scale         float64
-	parent        *Canvas // set on a Clip
-	clip          Rect
-	clipped       bool
-	layoutClip    Rect // intersection of real layout clips (excludes paintDamage's transient clip)
-	hasLayoutClip bool
-	inert         bool        // registers no hit regions: a widget on its way out
-	explicitInert bool        // true only when Canvas.Inert() was called explicitly (not paintDamage)
-	corner        CornerShape // the shape corners are rounded in, when cornerSet
-	cornerSet     bool        // WithCornerShape set corner; otherwise the Env's
-	invisible     bool        // draws nothing visible: Opacity(0) or Fade >= 1
-	scope         *focusScope // the focus trap regions are registered under, if any
-	group         any         // what regions painted now belong to, for EachKeyed's eviction
-	space         *paintSpace // inside a Transform or a shape clip; see paint_effects.go
-	// enclosing is what the widget painting now set for those inside it to
-	// find; see Enclose.
-	enclosing any
-
-	// window is set on a Canvas that draws into the window's own image,
-	// its screen or its backbuffer. derive and Clip keep it; a layer's
-	// Canvas draws into an image of its own and clears it.
-	window bool
-
-	// clear is where a layer's Canvas reaches the window unchanged, in the
-	// window's pixels: a layer that only fades its ends, say, shows its
-	// middle as drawn. A looping motion wholly in it can be handed to the
-	// compositor as one on the window's own image can. into clears it.
-	clear image.Rectangle
-	// fade is how the FadeEdges layer this Canvas draws into fades what
-	// lies past clear, where that layer goes straight onto the window: a
-	// compositor that fades a motion layer's clip fades motion there as the
-	// layer fades what the frames paint. nil otherwise; into clears it.
-	fade *fadeClip
-
+	Image *ggfx.Image
 	// frameState is the state there is one of per frame rather than one
 	// per Canvas, the regions registered among it. The root makes it on
 	// first use and every Canvas derived from the root points to the same
@@ -63,6 +29,39 @@ type Canvas struct {
 	// it, which every Paint does, takes no walk up the chain. Reach it with
 	// fs, which makes it.
 	*frameState
+	parent *Canvas     // set on a Clip
+	scope  *focusScope // the focus trap regions are registered under, if any
+	space  *paintSpace // inside a Transform or a shape clip; see paint_effects.go
+	// fade is how the FadeEdges layer this Canvas draws into fades what
+	// lies past clear, where that layer goes straight onto the window: a
+	// compositor that fades a motion layer's clip fades motion there as the
+	// layer fades what the frames paint. nil otherwise; into clears it.
+	fade  *fadeClip
+	group any // what regions painted now belong to, for EachKeyed's eviction
+	// enclosing is what the widget painting now set for those inside it to
+	// find; see Enclose.
+	enclosing any
+
+	scale      float64
+	corner     CornerShape // the shape corners are rounded in, when cornerSet
+	clip       Rect
+	layoutClip Rect // intersection of real layout clips (excludes paintDamage's transient clip)
+	// clear is where a layer's Canvas reaches the window unchanged, in the
+	// window's pixels: a layer that only fades its ends, say, shows its
+	// middle as drawn. A looping motion wholly in it can be handed to the
+	// compositor as one on the window's own image can. into clears it.
+	clear image.Rectangle
+
+	clipped       bool
+	hasLayoutClip bool
+	inert         bool // registers no hit regions: a widget on its way out
+	explicitInert bool // true only when Canvas.Inert() was called explicitly (not paintDamage)
+	cornerSet     bool // WithCornerShape set corner; otherwise the Env's
+	invisible     bool // draws nothing visible: Opacity(0) or Fade >= 1
+	// window is set on a Canvas that draws into the window's own image,
+	// its screen or its backbuffer. derive and Clip keep it; a layer's
+	// Canvas draws into an image of its own and clears it.
+	window bool
 }
 
 // frameState is everything a frame accumulates once: per-pass transient state

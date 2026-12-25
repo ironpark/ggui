@@ -19,20 +19,20 @@ import (
 // values stable while a widget or one of its snapshots is alive.
 type NodeID struct {
 	ID   any
-	Rect Rect
 	Role Role
+	Rect Rect
 }
 
 // SemNode is one element of a published SemTree: what the widget said about
 // itself, where it went, and how it hangs among the others. Parent and
 // Children are indices into the tree; Parent is -1 for a root.
 type SemNode struct {
-	Node
-	ID       NodeID
-	Rect     Rect // as clipped, which is empty for an Offscreen node
-	Full     Rect // as painted, before clipping: where to scroll to
-	Parent   int
 	Children []int
+	ID       NodeID
+	Node
+	Rect   Rect // as clipped, which is empty for an Offscreen node
+	Full   Rect // as painted, before clipping: where to scroll to
+	Parent int
 }
 
 // SemTree is one frame's accessibility tree, finished and frozen. Nothing
@@ -261,7 +261,15 @@ func (n *SemNode) Flags() string {
 // The tree takes nodes as its storage without copying it; the caller must
 // not write to nodes afterwards. Builder.Build is the form that shares
 // storage with an earlier tree instead.
+// emptySemTree is an immutable empty tree returned when no nodes exist and
+// nothing is focused, avoiding a per-frame heap allocation when semantics are
+// disabled or before the first frame publishes a tree.
+var emptySemTree = &SemTree{focused: -1}
+
 func Build(nodes []SemNode, focused int) *SemTree {
+	if len(nodes) == 0 && focused == -1 {
+		return emptySemTree
+	}
 	t := &SemTree{n: len(nodes), focused: focused}
 	for lo := 0; lo < len(nodes); lo += pageSize {
 		hi := min(lo+pageSize, len(nodes))

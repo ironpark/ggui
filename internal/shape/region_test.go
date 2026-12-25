@@ -125,6 +125,28 @@ func FuzzMergeRegions(f *testing.F) {
 	})
 }
 
+func TestMergeRegionsIntoReusesScratch(t *testing.T) {
+	window := rct(pt(0, 0), sz(1000, 1000))
+	in := []Rect{
+		rct(pt(10, 10), sz(10, 10)),
+		rct(pt(22, 10), sz(10, 10)),
+		rct(pt(500, 500), sz(10, 10)),
+		rct(pt(-50, -50), sz(10, 10)),
+	}
+	want := MergeRegions(in, window, 4, 6)
+	scratch := make([]Rect, 0, len(in))
+	got := MergeRegionsInto(scratch, in, window, 4, 6)
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("MergeRegionsInto = %v, want %v", got, want)
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		scratch = MergeRegionsInto(scratch, in, window, 4, 6)
+	})
+	if allocs != 0 {
+		t.Fatalf("MergeRegionsInto allocated %v times, want 0", allocs)
+	}
+}
+
 func BenchmarkMergeRegions(b *testing.B) {
 	window := rct(pt(0, 0), sz(1920, 1080))
 	for _, n := range []int{4, 32, 128} {
@@ -139,5 +161,19 @@ func BenchmarkMergeRegions(b *testing.B) {
 				MergeRegions(in, window, 4, 6)
 			}
 		})
+	}
+}
+
+func BenchmarkMergeRegionsInto(b *testing.B) {
+	window := rct(pt(0, 0), sz(1920, 1080))
+	r := rand.New(rand.NewPCG(1, 2))
+	in := make([]Rect, 4)
+	for i := range in {
+		in[i] = rct(pt(r.Float64()*1900, r.Float64()*1060), sz(8+r.Float64()*16, 8+r.Float64()*16))
+	}
+	scratch := make([]Rect, 0, len(in))
+	b.ReportAllocs()
+	for b.Loop() {
+		scratch = MergeRegionsInto(scratch, in, window, 4, 6)
 	}
 }

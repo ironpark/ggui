@@ -23,7 +23,13 @@ func CoverRegions(sets ...[]Rect) Rect {
 // least area merged, so that regions far apart stay apart and a frame
 // paints little more than changed. rs is not changed.
 func MergeRegions(rs []Rect, window Rect, slack float64, most int) []Rect {
-	out := make([]Rect, 0, len(rs))
+	return MergeRegionsInto(make([]Rect, 0, len(rs)), rs, window, slack, most)
+}
+
+// MergeRegionsInto is MergeRegions reusing dst's backing array when it has
+// enough capacity. rs must not alias dst's backing array.
+func MergeRegionsInto(dst, rs []Rect, window Rect, slack float64, most int) []Rect {
+	out := dst[:0]
 	for _, r := range rs {
 		if r = r.Grow(slack).Intersect(window); !r.Empty() {
 			out = append(out, r)

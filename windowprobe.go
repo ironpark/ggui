@@ -50,6 +50,9 @@ type WindowProbe struct {
 	webSupportsUnderlay *bool
 	webDeferPresents    bool
 	webPendingPresents  []func()
+
+	setDamageFn func([]image.Rectangle)
+	webSinkFn   underlaySink // cached closures; supportsUnderlay refreshed each frame
 }
 
 // FramePaint is how a window painted a frame.
@@ -197,13 +200,12 @@ func (p *WindowProbe) webSink() underlaySink {
 	if p.webSupportsUnderlay != nil {
 		supports = *p.webSupportsUnderlay
 	}
-	return underlaySink{
-		supportsUnderlay: supports,
-		setOpaque: func(opaque bool) {
+	if p.webSinkFn.setOpaque == nil {
+		p.webSinkFn.setOpaque = func(opaque bool) {
 			p.webOpaque = opaque
-		},
-		syncNextPresent: func(fn func()) bool {
-			if !supports {
+		}
+		p.webSinkFn.syncNextPresent = func(fn func()) bool {
+			if !p.webSinkFn.supportsUnderlay {
 				return false
 			}
 			p.webSyncPresents++
@@ -215,11 +217,13 @@ func (p *WindowProbe) webSink() underlaySink {
 				}
 			}
 			return true
-		},
-		setPassThrough: func(rects []image.Rectangle) {
+		}
+		p.webSinkFn.setPassThrough = func(rects []image.Rectangle) {
 			p.webPassThrough = append(p.webPassThrough[:0], rects...)
-		},
+		}
 	}
+	p.webSinkFn.supportsUnderlay = supports
+	return p.webSinkFn
 }
 
 // Screen returns the image the window paints its frames into, which keeps
@@ -255,9 +259,12 @@ func (p *WindowProbe) Step(d time.Duration) WindowFrame {
 	w.start()
 	w.advanceClock(d)
 	p.damage = p.damage[:0]
+	if p.setDamageFn == nil {
+		p.setDamageFn = p.setDamage
+	}
 	// The first frame finds nothing on the screen to keep.
 	w.natives.sink = p.webSink()
-	next, wake, err := w.frameOn(p.screen, 1, p.frames > 0, p.setDamage, p.setOffload)
+	next, wake, err := w.frameOn(p.screen, 1, p.frames > 0, p.setDamageFn, p.setOffload)
 	p.frames++
 	if err != nil {
 		panic(err)

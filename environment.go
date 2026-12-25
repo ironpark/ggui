@@ -377,20 +377,20 @@ const (
 // what is still unset from the Env and then from built-in defaults.
 type TextStyle struct {
 	Font  *Font
-	Size  float64 // pixels
 	Color color.Color
+	Size  float64 // pixels
 	// LineHeight is the height of a line as a multiple of Size, as CSS's
 	// line-height: a Text or RichText it was set for, by its own style or
 	// an inherited one, makes every line a box that high with the glyphs
 	// centered in it. Unset, text is as tall as its glyphs, with 1.2 times
 	// the size between baselines.
 	LineHeight float64
-	Weight     FontWeight // drawn with the Font's face nearest this weight
 	// Tracking is the space added after each letter as a multiple of
 	// Size, as CSS letter-spacing in em is: -0.025 sets a heading tight,
 	// 0.1 a shortcut hint wide. Text is measured, wrapped, hit and drawn
 	// with it. Zero inherits.
 	Tracking float64
+	Weight   FontWeight // drawn with the Font's face nearest this weight
 	// Italic controls whether the text is drawn in its font's italic (see
 	// Font.WithItalic), as CSS font-style does. Zero (ItalicInherit) inherits
 	// from the parent style; ItalicNormal forces upright; ItalicOn selects
@@ -504,8 +504,8 @@ func (e Env) world() *world {
 type Env struct {
 	w       *world
 	src     *EnvWidget // innermost EnvWidget (or loop root sentinel) this Env came from
-	text    TextStyle
 	vals    *envNode
+	text    TextStyle
 	present uint64 // 64-bit Bloom presence mask of EnvKey bits stored in vals
 	rev     uint64 // advanced by every change; Cached compares it
 }
@@ -517,10 +517,17 @@ var envRev atomic.Uint64
 func nextRev() uint64 { return envRev.Add(1) }
 
 type envNode struct {
-	viewportRead *atomic.Bool
-	key          *byte // the EnvKey's id: a pointer, which an interface holds without allocating
-	val          any
-	next         *envNode
+	key  *byte // the EnvKey's id: a pointer, which an interface holds without allocating
+	next *envNode
+	val  any
+}
+
+// trackedViewport wraps a viewportValue stored in envNode.val alongside its
+// read flag so non-viewport envNodes stay 32 B and persistent copies share the
+// same read bit by pointer.
+type trackedViewport struct {
+	val  any
+	read atomic.Bool
 }
 
 // Text returns the inherited text style, the base a Text merges its own
@@ -829,15 +836,16 @@ func (e Env) derive(key *byte, mask uint64, val any, exists, safeHash bool) Env 
 		return out
 	}
 	out = e
+	stored := val
+	if _, isVP := val.(viewportValue); isVP && e.w != nil {
+		stored = &trackedViewport{val: val}
+	}
 	if exists {
-		out.vals = withEnvValue(e.vals, key, val)
+		out.vals = withEnvValue(e.vals, key, stored)
 	} else {
-		out.vals = &envNode{key: key, val: val, next: e.vals}
+		out.vals = &envNode{key: key, val: stored, next: e.vals}
 	}
 	out.present = e.present | mask
-	if _, ok := val.(viewportValue); ok && e.w != nil {
-		out.vals.viewportRead = new(atomic.Bool)
-	}
 	out.rev = nextRev()
 	if hashable {
 		e.remember(key, val, out)
@@ -900,7 +908,7 @@ func withEnvValue(node *envNode, key *byte, value any) *envNode {
 				} else {
 					next = cur.next
 				}
-				buf[i] = envNode{viewportRead: src.viewportRead, key: src.key, val: src.val, next: next}
+				buf[i] = envNode{key: src.key, val: src.val, next: next}
 			}
 			return &buf[0]
 		}
@@ -1262,8 +1270,11 @@ func (e Env) lookup[T any](k EnvKey[T], observe bool) (T, bool) {
 	}
 	for n := e.vals; n != nil; n = n.next {
 		if n.key == k.id {
-			if observe && n.viewportRead != nil {
-				n.viewportRead.Store(true)
+			if tv, ok := n.val.(*trackedViewport); ok {
+				if observe {
+					tv.read.Store(true)
+				}
+				return tv.val.(T), true
 			}
 			return n.val.(T), true
 		}
@@ -1287,11 +1298,18 @@ func (e Env) onlyUnreadViewportChanged(other Env) bool {
 		if a == nil || b == nil || a.key != b.key {
 			return false
 		}
-		if a.viewportRead != nil && b.viewportRead != nil && !a.viewportRead.Load() {
-			changed = true
-			continue
+		av, bv := a.val, b.val
+		if ta, ok := av.(*trackedViewport); ok {
+			if _, okB := bv.(*trackedViewport); okB && !ta.read.Load() {
+				changed = true
+				continue
+			}
+			av = ta.val
 		}
-		if !xutil.Same(a.val, b.val) {
+		if tb, ok := bv.(*trackedViewport); ok {
+			bv = tb.val
+		}
+		if !xutil.Same(av, bv) {
 			return false
 		}
 	}

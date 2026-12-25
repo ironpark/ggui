@@ -1,8 +1,10 @@
 package a11y
 
 import (
+	"reflect"
 	"slices"
 	"testing"
+	"unsafe"
 )
 
 // sampleTree builds a window holding a toolbar with two buttons and a
@@ -265,5 +267,80 @@ func TestPageSharingAccessors(t *testing.T) {
 	}
 	if t1.SamePage(nil, 0) || (*SemTree)(nil).SamePage(t1, 0) || t1.SamePage(t0, -1) || t1.SamePage(t0, 99) {
 		t.Error("SamePage returned true for nil or out-of-range page")
+	}
+}
+
+func TestBuildEmptyReturnsSingletonZeroAlloc(t *testing.T) {
+	a := Build(nil, -1)
+	b := Build([]SemNode{}, -1)
+	if a != b || a != emptySemTree {
+		t.Fatal("Build(nil, -1) did not return shared emptySemTree singleton")
+	}
+	if a.Len() != 0 || a.FocusIndex() != -1 || len(a.Roots()) != 0 {
+		t.Fatalf("unexpected emptySemTree state: len=%d focus=%d roots=%v", a.Len(), a.FocusIndex(), a.Roots())
+	}
+	if allocs := testing.AllocsPerRun(100, func() { _ = Build(nil, -1) }); allocs != 0 {
+		t.Fatalf("Build(nil, -1) allocated %v times, want 0", allocs)
+	}
+}
+
+func a11yPtrData(t reflect.Type) uintptr {
+	ptrSize := unsafe.Sizeof(uintptr(0))
+	switch t.Kind() {
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan, reflect.Map, reflect.Func:
+		return ptrSize
+	case reflect.Interface:
+		return 2 * ptrSize
+	case reflect.String, reflect.Slice:
+		return ptrSize
+	case reflect.Array:
+		if t.Len() == 0 {
+			return 0
+		}
+		if elem := a11yPtrData(t.Elem()); elem > 0 {
+			return uintptr(t.Len()-1)*t.Elem().Size() + elem
+		}
+		return 0
+	case reflect.Struct:
+		var maxEnd uintptr
+		for i := range t.NumField() {
+			f := t.Field(i)
+			if fp := a11yPtrData(f.Type); fp > 0 {
+				if end := f.Offset + fp; end > maxEnd {
+					maxEnd = end
+				}
+			}
+		}
+		return maxEnd
+	default:
+		return 0
+	}
+}
+
+func TestA11yStructSizesAndPtrData(t *testing.T) {
+	if unsafe.Sizeof(uintptr(0)) != 8 {
+		t.Skip("64-bit layout expectations")
+	}
+	cases := []struct {
+		name       string
+		typ        reflect.Type
+		maxSize    uintptr
+		maxPtrData uintptr
+	}{
+		{"NodeID", reflect.TypeFor[NodeID](), 64, 24},
+		{"TextRun", reflect.TypeFor[TextRun](), 72, 8},
+		{"Node", reflect.TypeFor[Node](), 176, 96},
+		{"SemNode", reflect.TypeFor[SemNode](), 336, 184},
+	}
+	for _, tc := range cases {
+		sz := tc.typ.Size()
+		pd := a11yPtrData(tc.typ)
+		t.Logf("%s: size=%d ptrdata=%d", tc.name, sz, pd)
+		if sz > tc.maxSize {
+			t.Errorf("%s: size=%d > max %d", tc.name, sz, tc.maxSize)
+		}
+		if pd > tc.maxPtrData {
+			t.Errorf("%s: ptrdata=%d > max %d", tc.name, pd, tc.maxPtrData)
+		}
 	}
 }

@@ -800,45 +800,44 @@ func Insets(sides ...float64) EdgeInsets {
 // under.
 type CachedWidget struct {
 	widgetseal.Impl
-	slots        slotStates
-	lastEnv      Env
-	childValues  *envNode
-	childPresent uint64
-	childRev     uint64
-
-	child Widget
+	slots       slotStates
+	childValues *envNode
+	outer       *CachedWidget // the nearest Cached above, told when this one is
+	// scopeOwner is the owning reactive computation for custom nodes and
+	// Mount.Keep entries mounted under this cache boundary.
+	scopeOwner *reactive.Computation
+	kidIdx     map[*CachedWidget]int // lazy index into kids once len(kids) > mostScannedReads
+	// recordFn caches the bound c.record method value so Layout does not
+	// allocate a closure on every measurement pass.
+	recordFn func(reactive.LayoutSource, uint64)
+	child    Widget
 	// sources are what the last measurement read itself, each at the
 	// version it read last, and kids the caches it laid out, each at the
 	// measurement it took: a source read inside a nested cache is that
 	// cache's alone, so a source is kept once, not by every cache above it.
 	sources []sourceRead
 	kids    []kidCache
-	kidIdx  map[*CachedWidget]int // lazy index into kids once len(kids) > mostScannedReads
+	lastEnv Env
 
-	outer   *CachedWidget // the nearest Cached above, told when this one is
-	dirty   bool
-	valid   bool
-	cons    Constraints
-	fontGen uint64
-	scale   float64
-	rev     uint64 // the Env revision the size was measured under
-	size    Size
-	gen     uint64 // counts the measurements
+	cons         Constraints
+	size         Size
+	childPresent uint64
+	childRev     uint64
+	fontGen      uint64
+	scale        float64
+	rev          uint64 // the Env revision the size was measured under
+	gen          uint64 // counts the measurements
+	// Per-layout-pass memoization for inputsEqual (see inputsEqualAt).
+	checkedPass uint64
+	checkedGen  uint64
+
+	dirty bool
+	valid bool
 	// measuring is set while the cache measures its child, and again that
 	// a Layout inside that measurement called Invalidate; see stale.
 	measuring bool
 	again     bool
-	// recordFn caches the bound c.record method value so Layout does not
-	// allocate a closure on every measurement pass.
-	recordFn func(reactive.LayoutSource, uint64)
-	// scopeOwner is the owning reactive computation for custom nodes and
-	// Mount.Keep entries mounted under this cache boundary.
-	scopeOwner *reactive.Computation
-
-	// Per-layout-pass memoization for inputsEqual (see inputsEqualAt).
-	checkedPass uint64
-	checkedGen  uint64
-	checkedOK   bool
+	checkedOK bool
 }
 
 // mostLateKids is how many caches laid out after a cache measured, as a

@@ -91,12 +91,14 @@ type Window struct {
 	// motionLost says the last frame moved with time where no region
 	// says, as a dialog that takes no room does: the next is painted
 	// whole, never skipped.
-	motionLost bool
-	drawnBg    color.Color       // background of the last painted frame
-	drawing    windowDraw        // the whole frame being drawn
-	damagePx   []image.Rectangle // what a frame hands setDamage
-	drew       FramePaint        // how the last frame was painted, for a WindowProbe
-	drewNow    bool              // the frame running painted, as drew says
+	motionLost       bool
+	drawnBg          color.Color       // background of the last painted frame
+	drawing          windowDraw        // the whole frame being drawn
+	damagePx         []image.Rectangle // what a frame hands setDamage
+	damageRegionsBuf []Rect            // scratch output buffer for MergeRegionsInto in drawPartial
+	damageMergeBuf   []Rect            // scratch input buffer when concatenating motion + asked/overlays
+	drew             FramePaint        // how the last frame was painted, for a WindowProbe
+	drewNow          bool              // the frame running painted, as drew says
 
 	// Motion the OS compositor runs over this window's surface, the layers
 	// last given it, and the offloads currently occluded by overlays
