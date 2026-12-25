@@ -178,21 +178,6 @@ func (r Read) Env() Env {
 	return env
 }
 
-// peekEnv resolves r's Env without tracking reactive reads or mutating r.envRead.
-func (r Read) peekEnv() Env {
-	return reactive.Untrack(func() Env {
-		if r.envFn != nil {
-			if live, ok := r.envFn(); ok {
-				return live
-			}
-		}
-		if r.hasEnv {
-			return r.env
-		}
-		return currentEnv()
-	})
-}
-
 // UI is a UI-thread action capability passed to event handlers, Watch
 // callbacks, Port.Post callbacks, and Async completions. Tracked reads are
 // absent from UI at compile time.

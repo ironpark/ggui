@@ -52,6 +52,26 @@ func untrackedReadEnv() (Env, bool) { return reactive.Untrack(currentEnv), true 
 // Derived returns a memo of fn, recomputed when what it reads changes.
 // If fn never calls r.Env(), it uses a single memo with zero Env overhead.
 // If fn calls r.Env(), evaluations are isolated per subtree Env revision so
+type derivedEnvSource struct {
+	envFn  func() (Env, bool)
+	env    Env
+	hasEnv bool
+}
+
+func (s derivedEnvSource) peek() Env {
+	return reactive.Untrack(func() Env {
+		if s.envFn != nil {
+			if live, ok := s.envFn(); ok {
+				return live
+			}
+		}
+		if s.hasEnv {
+			return s.env
+		}
+		return currentEnv()
+	})
+}
+
 // reading the same Derived under sibling Provide subtrees never pollutes the
 // cache across subtrees, and tracked per-Env memos are evicted automatically
 // when their last subscriber disconnects.
@@ -64,7 +84,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		envSensitive    atomic.Bool
 		primaryEnvSet   bool
 		primaryEnv      Env
-		activeParent    Read
+		activeEnv       derivedEnvSource
 		hasActiveParent bool
 		justDetected    bool
 		savedEq         func(T, T) bool
@@ -96,15 +116,15 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 	// the next run, so its environment tracking storage can be reused.
 	var readEnv bool
 	var gotEnv Env
-	var pRead Read
-	peekParentEnv := func() (Env, bool) { return pRead.peekEnv(), true }
+	var pEnvSrc derivedEnvSource
+	peekParentEnv := func() (Env, bool) { return pEnvSrc.peek(), true }
 	primary := reactive.Derived(func() T {
 		mu.Lock()
 		pinned := primaryEnvSet
 		pEnv := primaryEnv
 		hasActive := hasActiveParent
 		if hasActive {
-			pRead = activeParent
+			pEnvSrc = activeEnv
 		}
 		mu.Unlock()
 		if pinned {
@@ -132,10 +152,11 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 	})
 
 	getNonSensitive := func(parentRead Read, hasParent bool) T {
+		parentSrc := derivedEnvSource{envFn: parentRead.envFn, env: parentRead.env, hasEnv: parentRead.hasEnv}
 		mu.Lock()
-		prevParent, prevHasParent := activeParent, hasActiveParent
+		prevEnv, prevHasParent := activeEnv, hasActiveParent
 		prevDetected := justDetected
-		activeParent, hasActiveParent = parentRead, hasParent
+		activeEnv, hasActiveParent = parentSrc, hasParent
 		justDetected = false
 		mu.Unlock()
 
@@ -143,7 +164,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		defer func() {
 			if !done {
 				mu.Lock()
-				activeParent, hasActiveParent = prevParent, prevHasParent
+				activeEnv, hasActiveParent = prevEnv, prevHasParent
 				justDetected = prevDetected
 				mu.Unlock()
 			}
@@ -153,7 +174,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 
 		mu.Lock()
 		detected := justDetected
-		activeParent, hasActiveParent = prevParent, prevHasParent
+		activeEnv, hasActiveParent = prevEnv, prevHasParent
 		justDetected = prevDetected
 		done = true
 		mu.Unlock()
