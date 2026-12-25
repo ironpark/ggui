@@ -2,10 +2,12 @@ package ggui
 
 import (
 	"image/color"
+	"math"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
@@ -464,6 +466,135 @@ func (f *frameState) setDamageForBench(d Rect) {
 }
 func (r *customRegistry) registerUnslottedForBench(k mountKey) {
 	r.unslottedByParent[k.parent] = append(r.unslottedByParent[k.parent], k)
+}
+
+// --- 10. New microbenchmarks for Stage 1 core/render optimizations ---
+
+func BenchmarkPaintOnlyChangeUnchanged(b *testing.B) {
+	sig := State(0)
+	p := NewProbe(FromFuncs(
+		func(cs Constraints, _ Env) Size { return cs.Constrain(Sz(200, 200)) },
+		func(dst *Canvas, r Rect) {
+			for i := range 64 {
+				dst.RecordPaintRead(Rct(Pt(float64(i*2), 0), Sz(2, 2)), sig)
+			}
+		},
+	), Sz(200, 200))
+	defer p.Close()
+	p.Frame()
+
+	b.ReportAllocs()
+	for b.Loop() {
+		if p.paintOnlyChange(p.size) {
+			b.Fatal("unexpected paintOnlyChange")
+		}
+	}
+}
+
+func BenchmarkEnvLookupAbsentBloom(b *testing.B) {
+	w := activeWorld()
+	env := Env{w: w, rev: nextRev()}
+	for i := range 12 {
+		k := NewEnvKey[int]("present")
+		env = env.With(k, i)
+	}
+	absent := NewEnvKey[string]("absent")
+
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, ok := env.Get(absent); ok {
+			b.Fatal("unexpected hit")
+		}
+	}
+}
+
+func BenchmarkIsHashableAutoKey(b *testing.B) {
+	rt := reactive.NewRuntime()
+	var ak any
+	dispose := rt.RootWith(new(int), func() { ak = reactive.AutoID() })
+	defer dispose()
+
+	b.ReportAllocs()
+	for b.Loop() {
+		if !isHashable(ak) {
+			b.Fatal("expected hashable")
+		}
+	}
+}
+
+func BenchmarkRegionOfLarge(b *testing.B) {
+	const n = 500
+	handlers := make([]*benchKeyHandler, n)
+	regions := make([]hitRegion, n)
+	for i := range n {
+		handlers[i] = &benchKeyHandler{id: i, tabStop: true}
+		regions[i] = hitRegion{
+			rect: Rct(Pt(0, float64(i*10)), Sz(100, 10)),
+			key:  handlers[i],
+		}
+	}
+	var in inputState
+	in.setRegions(regions, nil, regionIndex{scopeAt: -1})
+
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		h := handlers[i%n]
+		if in.regionOf(h, true) == nil {
+			b.Fatal("missing handler")
+		}
+		i++
+	}
+}
+
+func BenchmarkMoveFocus(b *testing.B) {
+	const n = 100
+	regions := make([]hitRegion, n)
+	for i := range n {
+		regions[i] = hitRegion{
+			rect: Rct(Pt(0, float64(i*10)), Sz(100, 10)),
+			key:  &benchKeyHandler{id: i, tabStop: true},
+		}
+	}
+	var in inputState
+	in.setRegions(regions, nil, regionIndex{scopeAt: -1})
+	in.focus(&in.regions[0], false)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		in.moveFocus(1)
+	}
+}
+
+func BenchmarkCanvasClipRecyclable(b *testing.B) {
+	img := ggfx.NewImage(400, 400)
+	defer img.Deallocate()
+	c := &Canvas{Image: img, scale: 1}
+	f := c.fs()
+	full := Rct(Pt(0, 0), Sz(400, 400))
+	sub := Rct(Pt(10, 10), Sz(100, 100))
+
+	b.ReportAllocs()
+	for b.Loop() {
+		f.beginPass(nil)
+		_ = c.Clip(full)
+		_ = c.Clip(sub)
+		f.endPass()
+	}
+}
+
+func BenchmarkGradientDevice(b *testing.B) {
+	c := &Canvas{scale: 2}
+	g := LinearGradient(math.Pi/4, Stops(color.RGBA{R: 255, A: 255}, color.RGBA{G: 128, A: 255}, color.RGBA{B: 255, A: 255})...)
+	r := Rct(Pt(0, 0), Sz(200, 100))
+
+	b.ReportAllocs()
+	for b.Loop() {
+		d := g.device(c, r)
+		if d.StopCount != 3 {
+			b.Fatal("unexpected stops")
+		}
+	}
 }
 
 var _ = property.Equal[int]

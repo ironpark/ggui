@@ -1,15 +1,18 @@
 package ggui
 
 import (
+	"image"
 	"image/color"
 	"math"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 )
@@ -644,5 +647,562 @@ func TestAnimatorRemoveSwapInvariants(t *testing.T) {
 	a.remove(sNew)
 	if len(a.list) != 0 {
 		t.Fatalf("expected empty list, got %d", len(a.list))
+	}
+}
+
+// --- 10. paintOnlyChange O(1) early return + immediate impure exit ---
+
+type countingLayoutSource struct {
+	ver   uint64
+	calls int
+}
+
+func (c *countingLayoutSource) LayoutVersion() uint64 {
+	c.calls++
+	return c.ver
+}
+
+func TestPaintOnlyChangeEarlyReturnAndCustomDep(t *testing.T) {
+	paintSig := State(1)
+	layoutSrc := &countingLayoutSource{ver: 1}
+	p := NewProbe(FromFuncs(
+		func(cs Constraints, _ Env) Size {
+			reactive.RecordLayout(layoutSrc, layoutSrc.LayoutVersion())
+			return cs.Constrain(Sz(100, 100))
+		},
+		func(dst *Canvas, r Rect) {
+			dst.RecordPaintRead(r, paintSig)
+			_ = reactive.Peek(paintSig)
+		},
+	), Sz(100, 100))
+	defer p.Close()
+
+	p.Frame()
+	if p.hasCustomPaintDep || !p.laidStateGenValid {
+		t.Fatalf("expected non-custom paint dep and valid laidStateGen, got custom=%v valid=%v", p.hasCustomPaintDep, p.laidStateGenValid)
+	}
+	callsAfterFirst := layoutSrc.calls
+
+	// Unchanged frame: paintOnlyChange must return false in O(1) without walking rootCache.
+	if p.paintOnlyChange(p.size) {
+		t.Fatal("expected paintOnlyChange false when nothing changed")
+	}
+	if layoutSrc.calls != callsAfterFirst {
+		t.Fatalf("paintOnlyChange walked rootCache on unchanged frame: calls %d -> %d", callsAfterFirst, layoutSrc.calls)
+	}
+
+	// Mutate paintSig: StateGen advances so paintOnlyChange detects the change and skips Layout.
+	reactive.Set(paintSig, 2)
+	p.Frame()
+	if p.LayoutCount() != 1 {
+		t.Fatalf("expected LayoutCount=1 after paint-only signal change, got %d", p.LayoutCount())
+	}
+	callsAfterSecond := layoutSrc.calls
+	if p.paintOnlyChange(p.size) {
+		t.Fatal("expected paintOnlyChange false after commitPaintDepVersions")
+	}
+	if layoutSrc.calls != callsAfterSecond {
+		t.Fatalf("paintOnlyChange walked rootCache after commit: calls %d -> %d", callsAfterSecond, layoutSrc.calls)
+	}
+
+	// Custom LayoutSource registered via RecordPaintRead sets hasCustomPaintDep and is detected.
+	customPaint := &countingLayoutSource{ver: 1}
+	p2 := NewProbe(FromFuncs(
+		func(cs Constraints, _ Env) Size { return cs.Constrain(Sz(100, 100)) },
+		func(dst *Canvas, r Rect) {
+			dst.RecordPaintRead(r, customPaint)
+		},
+	), Sz(100, 100))
+	defer p2.Close()
+	p2.Frame()
+	if !p2.hasCustomPaintDep {
+		t.Fatal("expected hasCustomPaintDep=true for custom LayoutSource")
+	}
+	customPaint.ver = 2
+	if !p2.paintOnlyChange(p2.size) {
+		t.Fatal("expected paintOnlyChange=true when custom LayoutSource changed")
+	}
+}
+
+func TestCheckPaintDepsExitsImmediatelyOnImpureChange(t *testing.T) {
+	var l frameLoop
+	impure := &countingLayoutSource{ver: 1}
+	tail := &countingLayoutSource{ver: 1}
+	l.recordPaintDep(Rct(Pt(0, 0), Sz(10, 10)), impure, 1, false)
+	for i := range 20 {
+		l.recordPaintDep(Rct(Pt(float64(i+1)*10, 0), Sz(10, 10)), tail, 1, true)
+	}
+	impure.ver = 2
+	tail.calls = 0
+	if l.checkPaintDeps() {
+		t.Fatal("expected checkPaintDeps false on impure change")
+	}
+	if tail.calls != 0 {
+		t.Fatalf("checkPaintDeps scanned %d trailing deps after impure change, want 0", tail.calls)
+	}
+	if l.paintDirty || len(l.paintDamages) != 0 {
+		t.Fatalf("expected cleared paintDirty/paintDamages, got %v / %d", l.paintDirty, len(l.paintDamages))
+	}
+}
+
+// --- 11. FillPath needsCover guard ---
+
+func TestFillPathNeedsCoverAndOcclusion(t *testing.T) {
+	img := ggfx.NewImage(64, 64)
+	defer img.Deallocate()
+	c := &Canvas{Image: img, scale: 1}
+	f := c.fs()
+	f.logical = Sz(64, 64)
+
+	if c.needsCover() {
+		t.Fatal("expected needsCover false when no caret/loops/nativeSlots")
+	}
+	var path Path
+	path.RoundRect(Rct(Pt(5, 5), Sz(30, 30)), 4)
+
+	// With no caret/loops/nativeSlots, FillPath still draws without error.
+	c.FillPath(&path, color.White)
+
+	// Reporting a caret enables needsCover and FillPath over it occludes the caret.
+	c.ReportCaret(Rct(Pt(10, 10), Sz(2, 14)))
+	if !c.needsCover() {
+		t.Fatal("expected needsCover true after ReportCaret")
+	}
+	c.FillPath(&path, color.RGBA{255, 0, 0, 255})
+	if !f.caretOccluded {
+		t.Fatal("expected FillPath to occlude caret")
+	}
+	if c.needsCover() {
+		t.Fatal("expected needsCover false once caret is already occluded")
+	}
+}
+
+// --- 12. Canvas.Clip RecyclableSubImage & same-bounds skip ---
+
+func TestCanvasClipRecyclableSubImageAndSameBoundsSkip(t *testing.T) {
+	img := ggfx.NewImage(100, 100)
+	defer img.Deallocate()
+	c := &Canvas{Image: img, scale: 1}
+	f := c.fs()
+	f.beginPass(nil)
+
+	// Clip covering entire image skips RecyclableSubImage completely.
+	full := c.Clip(Rct(Pt(0, 0), Sz(100, 100)))
+	if full.Image != img {
+		t.Fatal("expected same-bounds Clip to reuse parent Image directly")
+	}
+	if len(f.subImages) != 0 {
+		t.Fatalf("expected 0 tracked subImages for same-bounds Clip, got %d", len(f.subImages))
+	}
+
+	// Smaller clip creates a tracked recyclable sub-image.
+	sub := c.Clip(Rct(Pt(10, 10), Sz(40, 40)))
+	if sub.Image == img || sub.Image.Bounds() != image.Rect(10, 10, 50, 50) {
+		t.Fatalf("unexpected sub-image bounds: %v", sub.Image.Bounds())
+	}
+	if len(f.subImages) != 1 {
+		t.Fatalf("expected 1 tracked subImage, got %d", len(f.subImages))
+	}
+
+	// endPass recycles all tracked sub-images cleanly.
+	f.endPass()
+	if len(f.subImages) != 0 {
+		t.Fatalf("expected subImages cleared after endPass, got %d", len(f.subImages))
+	}
+}
+
+// --- 13. LayerPool.EndPartialFrame wired on Window and Probe ---
+
+func TestLayerPoolEndPartialFrameWindowAndProbe(t *testing.T) {
+	// 1. Window (WindowProbe): layer outside dirty partial rect survives short
+	// partial streaks and is freed after render.LayerShrink consecutive unused partial frames.
+	t.Run("window", func(t *testing.T) {
+		p := NewWindowProbe(func() Widget {
+			return FromFuncs(
+				func(cs Constraints, _ Env) Size { return cs.Max() },
+				func(dst *Canvas, _ Rect) {
+					// Rounded clip in top-left uses 1 pooled layer.
+					dst.Paint(FromFuncs(
+						func(cs Constraints, _ Env) Size { return Sz(40, 40) },
+						func(d *Canvas, r Rect) {
+							d.ClipRoundRect(r, 8, func(l *Canvas) {
+								l.FillRect(r, color.RGBA{R: 200, A: 255})
+							})
+						},
+					), Rct(Pt(0, 0), Sz(40, 40)))
+					// Plain fill in bottom-right (far outside damageReach=48).
+					dst.Paint(FromFuncs(
+						func(cs Constraints, _ Env) Size { return Sz(20, 20) },
+						func(d *Canvas, r Rect) {
+							d.FillRect(r, color.RGBA{G: 200, A: 255})
+						},
+					), Rct(Pt(200, 200), Sz(20, 20)))
+				},
+			)
+		}, Sz(240, 240))
+		defer p.Close()
+
+		p.Step(0)
+		if got := p.w.canvas.fs().layers.Len(); got != 1 {
+			t.Fatalf("after whole frame: layers = %d, want 1", got)
+		}
+
+		// Short burst of partial frames on bottom-right keeps the top-left layer pooled.
+		for range 5 {
+			p.w.RepaintRect(Rct(Pt(200, 200), Sz(20, 20)))
+			fr := p.Step(16 * time.Millisecond)
+			if fr.Painted != FramePartial {
+				t.Fatalf("expected FramePartial, got %v", fr.Painted)
+			}
+		}
+		if got := p.w.canvas.fs().layers.Len(); got != 1 {
+			t.Fatalf("after 5 partial frames: layers = %d, want 1 (kept pooled)", got)
+		}
+
+		// After LayerShrink total consecutive unused partial frames, the untouched layer is freed.
+		for range render.LayerShrink {
+			p.w.RepaintRect(Rct(Pt(200, 200), Sz(20, 20)))
+			fr := p.Step(16 * time.Millisecond)
+			if fr.Painted != FramePartial {
+				t.Fatalf("expected FramePartial during long streak, got %v", fr.Painted)
+			}
+		}
+		if got := p.w.canvas.fs().layers.Len(); got != 0 {
+			t.Fatalf("after LayerShrink unused partial frames: layers = %d, want 0", got)
+		}
+	})
+
+	// 2. Probe: paint-only partial frames must NOT call EndFrame (thrashing layers),
+	// and must age out unused layers via EndPartialFrame after LayerShrink frames.
+	t.Run("probe", func(t *testing.T) {
+		img := ggfx.NewImage(240, 240)
+		defer img.Deallocate()
+		sig := State(0)
+		p := NewProbe(FromFuncs(
+			func(cs Constraints, _ Env) Size { return cs.Max() },
+			func(dst *Canvas, _ Rect) {
+				dst.Paint(FromFuncs(
+					func(cs Constraints, _ Env) Size { return Sz(40, 40) },
+					func(d *Canvas, r Rect) {
+						d.ClipRoundRect(r, 8, func(l *Canvas) {
+							l.FillRect(r, color.RGBA{R: 200, A: 255})
+						})
+					},
+				), Rct(Pt(0, 0), Sz(40, 40)))
+				dst.Paint(FromFuncs(
+					func(cs Constraints, _ Env) Size { return Sz(20, 20) },
+					func(d *Canvas, r Rect) {
+						d.RecordPaintRead(r, sig)
+						v := uint8(reactive.Peek(sig) & 0xff)
+						d.FillRect(r, color.RGBA{G: v, A: 255})
+					},
+				), Rct(Pt(200, 200), Sz(20, 20)))
+			},
+		), Sz(240, 240))
+		defer p.Close()
+		p.RenderTo(img)
+
+		p.Frame()
+		if got := p.Layers(); got != 1 {
+			t.Fatalf("after whole Probe frame: layers = %d, want 1", got)
+		}
+
+		// 5 paint-only partial frames: layer must NOT be evicted by EndFrame!
+		for i := 1; i <= 5; i++ {
+			reactive.Set(sig, i)
+			p.Frame()
+			if len(p.LastPaintDamage()) == 0 {
+				t.Fatalf("frame %d did not run partial paint", i)
+			}
+		}
+		if got := p.Layers(); got != 1 {
+			t.Fatalf("after 5 partial Probe frames: layers = %d, want 1", got)
+		}
+
+		// Reach LayerShrink consecutive unused partial frames -> aged out via EndPartialFrame.
+		for i := 6; i <= render.LayerShrink+2; i++ {
+			reactive.Set(sig, i)
+			p.Frame()
+		}
+		if got := p.Layers(); got != 0 {
+			t.Fatalf("after LayerShrink unused partial Probe frames: layers = %d, want 0", got)
+		}
+	})
+}
+
+// --- 14. Per-frame allocation & mutex cleanups ---
+
+func TestShortcutSnapshotVersionGating(t *testing.T) {
+	p := NewWindowProbe(func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(*Canvas, Rect) {})
+	}, Sz(128, 128))
+	defer p.Close()
+
+	p.Step(0)
+	s1 := p.ShortcutSnapshot()
+	if s1 != emptyShortcutSnapshot {
+		t.Fatalf("expected emptyShortcutSnapshot singleton when no shortcuts")
+	}
+
+	// Steady-state whole repaint reuses exact same snapshot pointer.
+	p.w.Repaint()
+	p.Step(16 * time.Millisecond)
+	if s2 := p.ShortcutSnapshot(); s2 != s1 {
+		t.Fatalf("expected unchanged snapshot pointer on steady-state frame")
+	}
+
+	// Adding a shortcut publishes a new snapshot.
+	h := p.w.Shortcut("cmd+k", func() {})
+	p.w.Repaint()
+	p.Step(16 * time.Millisecond)
+	s3 := p.ShortcutSnapshot()
+	if s3 == s1 || len(s3.ModifiedChords) != 1 {
+		t.Fatalf("expected new snapshot with 1 modified chord, got %+v", s3)
+	}
+
+	// Unchanged whole repaint with active shortcut reuses s3 (zero alloc).
+	p.w.Repaint()
+	p.Step(16 * time.Millisecond)
+	if s4 := p.ShortcutSnapshot(); s4 != s3 {
+		t.Fatalf("expected steady-state frame with shortcut to reuse snapshot pointer")
+	}
+
+	// Making shortcut exclusive or removing it immediately publishes a fresh snapshot.
+	h.Exclusive()
+	p.w.Repaint()
+	p.Step(16 * time.Millisecond)
+	s5 := p.ShortcutSnapshot()
+	if s5 == s3 || len(s5.ExclusiveChords) != 1 {
+		t.Fatalf("expected exclusive chord update, got %+v", s5)
+	}
+
+	h.Remove()
+	p.w.Repaint()
+	p.Step(16 * time.Millisecond)
+	if s6 := p.ShortcutSnapshot(); s6 != emptyShortcutSnapshot {
+		t.Fatalf("expected emptyShortcutSnapshot after removing last shortcut, got %+v", s6)
+	}
+}
+
+func TestTakeRepaintsDoubleBufferZeroAlloc(t *testing.T) {
+	var w Window
+	r := Rct(Pt(10, 10), Sz(20, 20))
+	// Warm both buffers.
+	w.RepaintRect(r)
+	_ = w.takeRepaints()
+	w.RepaintRect(r)
+	_ = w.takeRepaints()
+
+	allocs := testing.AllocsPerRun(100, func() {
+		w.repaintMu.Lock()
+		w.addRepaintLocked(r, 0)
+		w.repaintMu.Unlock()
+		got := w.takeRepaints()
+		if len(got) != 1 || got[0] != r {
+			t.Fatalf("unexpected repaints: %v", got)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("takeRepaints allocated %v times per run, want 0", allocs)
+	}
+}
+
+func TestGradientDeviceZeroAlloc(t *testing.T) {
+	c := &Canvas{scale: 2}
+	g := LinearGradient(math.Pi/4, Stops(color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255})...)
+	r := Rct(Pt(0, 0), Sz(100, 50))
+	allocs := testing.AllocsPerRun(100, func() {
+		d := g.device(c, r)
+		if d.StopCount != 2 {
+			t.Fatalf("StopCount = %d, want 2", d.StopCount)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("Gradient.device allocated %v times, want 0", allocs)
+	}
+}
+
+func TestHiddenDepthTransitionAndPanicRecovery(t *testing.T) {
+	c := &Canvas{scale: 1}
+	clk := &activeWorld().frame
+	f := c.fs()
+	f.beginPass(clk)
+	defer f.endPass()
+	clipped := c.Clip(Rct(Pt(0, 0), Sz(50, 50)))
+
+	// Nested hidden widgets keep clock.hidden == 1 (only 0->1 transition increments).
+	inner := FromFuncs(func(Constraints, Env) Size { return Sz(10, 10) }, func(*Canvas, Rect) {
+		clk.mu.Lock()
+		h := clk.hidden
+		clk.mu.Unlock()
+		if h != 1 || f.hiddenDepth != 2 {
+			t.Fatalf("nested hidden: clock.hidden=%d hiddenDepth=%d, want 1 and 2", h, f.hiddenDepth)
+		}
+	})
+	outer := FromFuncs(func(Constraints, Env) Size { return Sz(10, 10) }, func(dst *Canvas, r Rect) {
+		dst.Paint(inner, r)
+	})
+	clipped.Paint(outer, Rct(Pt(100, 100), Sz(10, 10)))
+	clk.mu.Lock()
+	afterNormal := clk.hidden
+	clk.mu.Unlock()
+	if afterNormal != 0 || f.hiddenDepth != 0 {
+		t.Fatalf("after normal hidden paint: clock.hidden=%d hiddenDepth=%d, want 0", afterNormal, f.hiddenDepth)
+	}
+
+	// Panic inside nested hidden widget unwinds both hiddenDepth and clock.hidden cleanly.
+	panicker := FromFuncs(func(Constraints, Env) Size { return Sz(10, 10) }, func(*Canvas, Rect) {
+		panic("hidden boom")
+	})
+	wrapper := FromFuncs(func(Constraints, Env) Size { return Sz(10, 10) }, func(dst *Canvas, r Rect) {
+		dst.Paint(panicker, r)
+	})
+	func() {
+		defer func() { _ = recover() }()
+		clipped.Paint(wrapper, Rct(Pt(100, 100), Sz(10, 10)))
+	}()
+	clk.mu.Lock()
+	afterPanic := clk.hidden
+	clk.mu.Unlock()
+	if afterPanic != 0 || f.hiddenDepth != 0 {
+		t.Fatalf("after panicked hidden paint: clock.hidden=%d hiddenDepth=%d, want 0", afterPanic, f.hiddenDepth)
+	}
+}
+
+func TestEnvBloomMaskProvideAndLayoutEnvCaching(t *testing.T) {
+	k1 := NewEnvKey[int]("bloom1")
+	k2 := NewEnvKey[string]("bloom2")
+	kAbsent := NewEnvKey[float64]("bloomAbsent")
+	w := activeWorld()
+	env := Env{w: w, rev: nextRev()}.With(k1, 42).With(k2, "ok")
+
+	if v, ok := env.Get(k1); !ok || v != 42 {
+		t.Fatalf("Get(k1) = %v, %v", v, ok)
+	}
+	if v, ok := env.Get(k2); !ok || v != "ok" {
+		t.Fatalf("Get(k2) = %v, %v", v, ok)
+	}
+	if _, ok := env.Get(kAbsent); ok {
+		t.Fatal("expected kAbsent missing")
+	}
+
+	// Provide caches (lastInRev, lastOut) without re-invoking envMemo on repeated layouts.
+	pw := Provide(k1, 99, sized(10, 10))
+	pw.Layout(Loose(Sz(100, 100)), env)
+	firstOut := pw.env
+	pw.Layout(Loose(Sz(100, 100)), env)
+	if pw.env.rev != firstOut.rev {
+		t.Fatalf("Provide did not reuse cached rev: %d vs %d", pw.env.rev, firstOut.rev)
+	}
+
+	// WithEnv is NOT cached (arbitrary closure can read external state).
+	calls := 0
+	we := WithEnv(func(e Env) Env {
+		calls++
+		return e.With(k1, calls)
+	}, sized(10, 10))
+	we.Layout(Loose(Sz(100, 100)), env)
+	we.Layout(Loose(Sz(100, 100)), env)
+	if calls != 2 {
+		t.Fatalf("WithEnv calls = %d, want 2", calls)
+	}
+
+	// frameLoop.layoutEnv() caches across repeated calls and invalidates on SetEnv/ReducedMotion/DecorativePaused.
+	p := NewProbe(sized(10, 10), Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	eA := p.layoutEnv()
+	eB := p.layoutEnv()
+	if eA.rev != eB.rev {
+		t.Fatalf("layoutEnv rev drifted: %d vs %d", eA.rev, eB.rev)
+	}
+	p.SetReducedMotion(true)
+	eC := p.layoutEnv()
+	if !eC.ReducedMotion() || eC.rev == eA.rev {
+		t.Fatalf("layoutEnv did not invalidate on ReducedMotion change")
+	}
+	p.SetEnv(Env{}.With(k2, "updated"))
+	eD := p.layoutEnv()
+	if v, ok := eD.Get(k2); !ok || v != "updated" {
+		t.Fatalf("layoutEnv did not invalidate on SetEnv: %q, %v", v, ok)
+	}
+}
+
+func TestIsHashableAutoKeyAndPointers(t *testing.T) {
+	rt := reactive.NewRuntime()
+	var ak any
+	dispose := rt.RootWith(new(int), func() {
+		ak = reactive.AutoID()
+	})
+	defer dispose()
+	if ak == nil || !isHashable(ak) {
+		t.Fatalf("expected autoKey to be hashable: %#v", ak)
+	}
+	ptr := new(int)
+	if !isHashable(ptr) {
+		t.Fatal("expected pointer to be hashable")
+	}
+	// Non-hashable root inside autoKey must still be detected accurately.
+	var badAK any
+	dispose2 := rt.RootWith([]int{1, 2}, func() {
+		badAK = reactive.AutoID()
+	})
+	defer dispose2()
+	if isHashable(badAK) {
+		t.Fatalf("expected autoKey with slice root to be non-hashable: %#v", badAK)
+	}
+}
+
+type benchKeyHandler struct {
+	id      int
+	tabStop bool
+}
+
+func (h *benchKeyHandler) HandleKey(KeyEvent) {}
+func (h *benchKeyHandler) TabStop() bool      { return h.tabStop }
+
+func TestRegionOfLazyMapAndMoveFocusZeroAlloc(t *testing.T) {
+	const n = 64
+	handlers := make([]*benchKeyHandler, n)
+	regions := make([]hitRegion, n)
+	for i := range n {
+		handlers[i] = &benchKeyHandler{id: i, tabStop: i%2 == 0}
+		regions[i] = hitRegion{
+			rect: Rct(Pt(0, float64(i*10)), Sz(100, 10)),
+			key:  handlers[i],
+		}
+	}
+	// Duplicate handler[4] at the end so topmost check is exercised.
+	regions = append(regions, hitRegion{
+		rect: Rct(Pt(0, 999), Sz(100, 10)),
+		key:  handlers[4],
+	})
+
+	var in inputState
+	in.setRegions(regions, nil, regionIndex{scopeAt: -1})
+
+	// Lookup builds lazy keyMap and finds topmost region for handlers[4].
+	r := in.regionOf(handlers[4], true)
+	if r == nil || r.rect.Origin.Y != 999 {
+		t.Fatalf("regionOf(handlers[4]) = %+v, want topmost at Y=999", r)
+	}
+	if !in.ix.keyMapReady {
+		t.Fatal("expected keyMapReady=true for len(regions) > 32")
+	}
+	if got := in.regionOf(&benchKeyHandler{id: 999}, true); got != nil {
+		t.Fatalf("expected nil for absent handler, got %+v", got)
+	}
+
+	// moveFocus steps forward/backward through TabStop regions with 0 allocs.
+	in.focus(&in.regions[0], false)
+	allocs := testing.AllocsPerRun(100, func() {
+		in.moveFocus(1)
+		in.moveFocus(-1)
+	})
+	if allocs != 0 {
+		t.Fatalf("moveFocus allocated %v times, want 0", allocs)
+	}
+	if in.focused == nil || in.focused.key != handlers[0] {
+		t.Fatalf("after Tab then Shift+Tab, focused = %+v, want handlers[0]", in.focused)
 	}
 }

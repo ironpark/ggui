@@ -83,6 +83,9 @@ type passState struct {
 	// paint, so that Paint finds it without asking which goroutine runs.
 	// Outside a paint it is nil, and Paint asks.
 	clock *frameClock
+	// hiddenDepth counts nested Canvas.Paint calls wholly outside c.clip so
+	// clock.hide()/clock.unhide() only lock on 0<->1 transitions.
+	hiddenDepth int
 
 	overlays []overlay
 
@@ -335,6 +338,7 @@ func (f *frameState) overlapsTransform(r, damage Rect) bool {
 func (f *frameState) beginPass(clock *frameClock) {
 	f.resetCanvases()
 	f.clock = clock
+	f.hiddenDepth = 0
 	f.startMotion()
 	f.backdrop = false
 	f.cur = regionCursor{}
@@ -354,6 +358,7 @@ func (f *frameState) beginPass(clock *frameClock) {
 // and settled layout intact so settle, painted hooks, and overlays run once.
 func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	f.resetCanvases()
+	f.hiddenDepth = 0
 	clear(f.hits)
 	f.hits = f.hits[:0]
 	clear(f.withins)
@@ -474,6 +479,7 @@ func (f *frameState) scopeOuter(c *Canvas, r Rect) int32 {
 type canvasPool struct {
 	canvases  []*Canvas
 	canvasIdx int
+	subImages []*ggfx.Image
 }
 
 // resetCanvases takes back the Canvases Clip handed out, at the start and
@@ -484,6 +490,13 @@ func (f *canvasPool) resetCanvases() {
 		*f.canvases[i] = Canvas{}
 	}
 	f.canvasIdx = 0
+	if len(f.subImages) > 0 {
+		for _, img := range f.subImages {
+			img.Recycle()
+		}
+		clear(f.subImages)
+		f.subImages = f.subImages[:0]
+	}
 }
 
 // fs returns the frame state, creating it on the root's first use. A Canvas
@@ -630,13 +643,25 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 	// an animation inside it must not keep the app painting. A zero-size
 	// host, such as a toaster that paints through overlays, is never hidden.
 	if c.clipped && !r.Empty() && r.Intersect(c.clip).Empty() {
-		clock.hide()
-		defer clock.unhide()
+		fs.hiddenDepth++
+		if fs.hiddenDepth == 1 {
+			clock.hide()
+		}
+		defer fs.unhidePaint(clock)
 	}
 	defer fs.unwindPaint(len(fs.scopes))
 	fs.openScopeAt(c, r, winRect, clock.marks.Load())
 	w.(rawWidget).Paint(c, r)
 	fs.closeScope(w, clock.marks.Load())
+}
+
+// unhidePaint balances a hidden Canvas.Paint entry, unlocking clock.unhide()
+// only on the 1 -> 0 transition.
+func (fs *frameState) unhidePaint(clock *frameClock) {
+	fs.hiddenDepth--
+	if fs.hiddenDepth == 0 {
+		clock.unhide()
+	}
 }
 
 // unwindPaint restores the parent's scope if a child panics and the parent
@@ -1130,7 +1155,16 @@ func (c *Canvas) clipInto(child *Canvas, r Rect) *Canvas {
 		child.layoutClip = c.layoutClip.Intersect(r)
 	}
 	if c.Image != nil {
-		child.Image = c.Image.SubImage(c.physical(child.clip)).(*ggfx.Image)
+		b := c.Image.Bounds()
+		px := c.physical(child.clip).Intersect(b)
+		if px == b || (px.Empty() && b.Empty()) {
+			child.Image = c.Image
+		} else {
+			sub := c.Image.RecyclableSubImage(px)
+			f := c.fs()
+			f.subImages = append(f.subImages, sub)
+			child.Image = sub
+		}
 	}
 	return child
 }
@@ -1541,6 +1575,16 @@ func (c *Canvas) visibleWindowRect(r Rect) Rect {
 		r = r.Intersect(Rect{Size: sz})
 	}
 	return r
+}
+
+// needsCover reports whether any caret, active NativeLoop watch, or native
+// view slot in this paint pass requires occlusion tracking from noteCover.
+func (c *Canvas) needsCover() bool {
+	if c == nil || c.invisible {
+		return false
+	}
+	f := c.fs()
+	return (f.caretReported && !f.caretOccluded) || f.activeLoops > 0 || len(f.nativeSlots) > 0
 }
 
 // noteCover marks the frame's reported caret occluded and any registered

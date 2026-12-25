@@ -694,9 +694,10 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	}
 	f.retained.endPartial()
 	committed = true
-	// The layers are trimmed by whole frames alone: one painted in part
-	// uses those of the regions it paints, and freeing the rest would make
-	// the next whole frame allocate them again.
+	// Keep layers outside the dirty regions pooled across short bursts of
+	// partial paints, while aging and freeing untouched textures after
+	// render.LayerShrink consecutive partial frames.
+	f.layers.EndPartialFrame()
 	framestats.CountPartial()
 	framestats.CountPartialArea(areaOf(damage) / (window.Size.W * window.Size.H))
 	if pointer {
@@ -1246,11 +1247,18 @@ func fewerRegions(rs []Rect) []Rect {
 // keeps who asked for them as the frame's askers.
 func (w *Window) takeRepaints() []Rect {
 	w.repaintMu.Lock()
-	defer w.repaintMu.Unlock()
-	out := slices.Clone(w.repaints)
-	w.repaints = w.repaints[:0]
+	if len(w.repaints) == 0 {
+		w.repaintsBy = w.repaintsBy[:0]
+		w.repaintMu.Unlock()
+		w.askedBy = w.askedBy[:0]
+		return nil
+	}
+	out := w.repaints
+	w.repaints = w.repaintsBuf[:0]
+	w.repaintsBuf = out
 	w.askedBy = append(w.askedBy[:0], w.repaintsBy...)
 	w.repaintsBy = w.repaintsBy[:0]
+	w.repaintMu.Unlock()
 	return out
 }
 

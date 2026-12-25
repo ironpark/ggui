@@ -144,8 +144,9 @@ func (g Gradient) Resolve(env Env) Gradient {
 func (g Gradient) device(c *Canvas, r Rect) render.Gradient {
 	out := render.Gradient{Kind: int(g.kind)}
 	for _, s := range g.stops {
-		if s.Color != nil {
-			out.Stops = append(out.Stops, render.Stop{Offset: s.Offset, Color: render.Premul(s.Color)})
+		if s.Color != nil && out.StopCount < render.MaxStops {
+			out.Stops[out.StopCount] = render.Stop{Offset: s.Offset, Color: render.Premul(s.Color)}
+			out.StopCount++
 		}
 	}
 	if g.kind == gradientLinear {

@@ -467,6 +467,9 @@ type inputState struct {
 	observers []inputObserver
 	// ix is what is known of regions without scanning them again.
 	ix regionIndex
+	// Lazy handler->topmost region maps reused across frames when len(regions) > 32.
+	regionKeyMap map[any]int
+	regionPtrMap map[any]int
 
 	// These are copies: regions is rebuilt every frame in a reused buffer,
 	// so a pointer into it would soon describe a different region.

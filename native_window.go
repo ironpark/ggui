@@ -68,6 +68,22 @@ type nativeWindowHost struct {
 	wantSyncGen     uint64
 	appliedSyncGen  atomic.Uint64
 	shortcuts       atomic.Pointer[ShortcutSnapshot]
+	// Cached underlaySink closures for the attached ggwd.Window so runFrameEvent
+	// allocates zero closures per frame.
+	cachedWin       *ggwd.Window
+	setPassThrough  func([]image.Rectangle)
+	focusRenderView func()
+	// Version gate for shortcut snapshot publishing: avoids rebuilding and
+	// publishing *ShortcutSnapshot when shortcuts, scope, escapes, and
+	// inspector state have not changed since the last frame.
+	snapValid        bool
+	snapHasTrap      bool
+	snapHasEscape    bool
+	snapHasInspector bool
+	snapInspectChord Chord
+	snapMutGen       uint64
+	snapAppVer       uint64
+	snapPainted      []Chord
 	// invalidated is set from the time a native view asks for its slot to be
 	// painted again until the frame that will paint it takes the window's
 	// dirt (Window.takeDirty), so that a view announcing sixty frames a
@@ -145,7 +161,45 @@ func (h *nativeWindowHost) shortcutSnapshot() *ShortcutSnapshot {
 	if s := h.shortcuts.Load(); s != nil {
 		return s
 	}
-	return &ShortcutSnapshot{}
+	return emptyShortcutSnapshot
+}
+
+func (h *nativeWindowHost) publishShortcutSnapshot(in *inputState, hasInspector bool, inspectChord Chord) {
+	scope, hasTrap, hasEscape := shortcutTrapAndEscape(in)
+	mutGen := shortcutMutGen.Load()
+	var appVer uint64
+	if in != nil && in.appChords != nil {
+		appVer = in.appChords.version()
+	}
+	var painted []paintedShortcut
+	if in != nil {
+		painted = in.painted
+	}
+	if h.snapValid &&
+		h.snapHasTrap == hasTrap &&
+		h.snapHasEscape == hasEscape &&
+		h.snapHasInspector == hasInspector &&
+		(!hasInspector || h.snapInspectChord == inspectChord) &&
+		h.snapMutGen == mutGen &&
+		h.snapAppVer == appVer &&
+		samePaintedChords(h.snapPainted, painted, scope) {
+		return
+	}
+	h.shortcuts.Store(buildShortcutSnapshot(in, hasInspector, inspectChord))
+	h.snapValid = true
+	h.snapHasTrap = hasTrap
+	h.snapHasEscape = hasEscape
+	h.snapHasInspector = hasInspector
+	h.snapInspectChord = inspectChord
+	h.snapMutGen = mutGen
+	h.snapAppVer = appVer
+	h.snapPainted = h.snapPainted[:0]
+	for _, p := range painted {
+		if scope != nil && p.scope != scope {
+			continue
+		}
+		h.snapPainted = append(h.snapPainted, p.chord)
+	}
 }
 
 // detachAll hides all leased native views and releases their leases, without
@@ -206,12 +260,17 @@ func (w *Window) windowUnderlaySink(nw *ggwd.Window, supportsUnderlay bool, setO
 		syncNextPresent:  syncNextPresent,
 	}
 	if nw != nil {
-		sink.setPassThrough = func(rects []image.Rectangle) {
-			native.SetPassThroughRects(nw, rects)
+		if w.natives.cachedWin != nw {
+			w.natives.cachedWin = nw
+			w.natives.setPassThrough = func(rects []image.Rectangle) {
+				native.SetPassThroughRects(nw, rects)
+			}
+			w.natives.focusRenderView = func() {
+				native.FocusRenderView(nw)
+			}
 		}
-		sink.focusRenderView = func() {
-			native.FocusRenderView(nw)
-		}
+		sink.setPassThrough = w.natives.setPassThrough
+		sink.focusRenderView = w.natives.focusRenderView
 	}
 	return sink
 }
@@ -300,8 +359,9 @@ func (w *Window) attachPendingUnderlaySlots(fs *frameState, scale float64) bool 
 // hook handed to SyncNextPresent performs ONLY idempotent, lease-guarded
 // native calls.
 func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underlaySink) {
-	// Always publish the latest immutable shortcut snapshot (including inspector chord).
-	w.natives.shortcuts.Store(buildShortcutSnapshot(&w.input, w.cfg.Inspector != "", w.inspectChord))
+	// Publish the latest immutable shortcut snapshot (including inspector chord)
+	// only when shortcuts, focus trap, overlay escapes, or inspector state changed.
+	w.natives.publishShortcutSnapshot(&w.input, w.cfg.Inspector != "", w.inspectChord)
 
 	if len(w.natives.pendingHides) > 0 {
 		applied := w.natives.appliedSyncGen.Load()

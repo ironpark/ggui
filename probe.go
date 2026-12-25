@@ -439,7 +439,6 @@ func (p *Probe) Frame() Size {
 		return Size{}
 	}
 	c := &p.canvas
-	defer c.trimLayers()
 	f := c.fs()
 	f.pointer, f.hasPointer = p.pointer, p.hasPointer
 	p.laidThisFrame = false
@@ -468,6 +467,7 @@ func (p *Probe) Frame() Size {
 			p.paintDirty = false
 			p.paintDamages = p.paintDamages[:0]
 			if len(damage) == 0 {
+				f.layers.EndPartialFrame()
 				if p.strict {
 					p.verifyStrict(true, nil, preKeeps, preInput)
 				}
@@ -483,6 +483,8 @@ func (p *Probe) Frame() Size {
 			p.lastDamage = p.lastDamage[:0]
 		}
 	}
+
+	defer c.trimLayers()
 
 	if p.strict {
 		f.strict.reset(true)
@@ -567,6 +569,7 @@ func (p *Probe) runPartialPaint(damage []Rect) bool {
 	if p.strict && p.hasStrictBaseline {
 		p.lastWholeDraws = mergedDraws
 	}
+	f.layers.EndPartialFrame()
 	return true
 }
 

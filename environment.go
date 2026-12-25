@@ -240,17 +240,25 @@ func Directionality(dir TextDirection, child Widget) *EnvWidget {
 // EnvWidget hands its child a modified Env. Build one with Provide.
 type EnvWidget struct {
 	widgetseal.Impl
-	with  func(Env) Env
-	child Widget
-	env   Env  // the Env the child was last laid out in, for CurrentEnv in Paint
-	laid  bool // whether env is set
+	with       func(Env) Env
+	child      Widget
+	env        Env  // the Env the child was last laid out in, for CurrentEnv in Paint
+	laid       bool // whether env is set
+	cacheable  bool // true for Provide (constant key/value), false for arbitrary WithEnv
+	lastInRev  uint64
+	lastOut    Env
+	hasLastOut bool
 }
 
 // Provide stores v under k for the subtree below child, where any widget can
 // read it back from its Env with Get. It is how your own inherited values
 // (a form's disabled state, a list's density) travel down the tree.
 func Provide[T any](k EnvKey[T], v T, child Widget) *EnvWidget {
-	return &EnvWidget{with: func(e Env) Env { return e.With(k, v) }, child: child}
+	return &EnvWidget{
+		with:      func(e Env) Env { return e.With(k, v) },
+		child:     child,
+		cacheable: true,
+	}
 }
 
 // WithEnv transforms the inherited environment for a subtree during layout.
@@ -259,11 +267,26 @@ func WithEnv(transform func(Env) Env, child Widget) *EnvWidget {
 	return &EnvWidget{with: transform, child: child}
 }
 
+func (e *EnvWidget) apply(env Env) Env {
+	if e.cacheable && e.hasLastOut && env.rev != 0 && env.rev == e.lastInRev {
+		out := e.lastOut
+		out.w, out.src = env.w, env.src
+		return out
+	}
+	out := e.with(env)
+	if e.cacheable && env.rev != 0 {
+		e.lastInRev = env.rev
+		e.lastOut = out
+		e.hasLastOut = true
+	}
+	return out
+}
+
 // Layout implements Widget.
 // The child's Env is what CurrentEnv returns while the child lays out, and
 // again while it paints.
 func (e *EnvWidget) Layout(c Constraints, env Env) Size {
-	env = e.with(env)
+	env = e.apply(env)
 	env.src = e
 	e.env, e.laid = env, true
 	defer enterEnv(env).leave()
@@ -289,7 +312,7 @@ func (e *EnvWidget) ProxyChildIn(env Env) (Widget, Env) {
 		return nil, env
 	}
 	if e.with != nil {
-		env = e.with(env)
+		env = e.apply(env)
 	}
 	return e.child, env
 }
@@ -479,11 +502,12 @@ func (e Env) world() *world {
 // Styled or Provide hand their child a modified copy. It is a value: adding
 // to it never changes the parent's.
 type Env struct {
-	w    *world
-	src  *EnvWidget // innermost EnvWidget (or loop root sentinel) this Env came from
-	text TextStyle
-	vals *envNode
-	rev  uint64 // advanced by every change; Cached compares it
+	w       *world
+	src     *EnvWidget // innermost EnvWidget (or loop root sentinel) this Env came from
+	text    TextStyle
+	vals    *envNode
+	present uint64 // 64-bit Bloom presence mask of EnvKey bits stored in vals
+	rev     uint64 // advanced by every change; Cached compares it
 }
 
 // envRev numbers every distinct Env, so a layout cache can tell whether
@@ -692,10 +716,17 @@ func (e Env) Motion(d time.Duration) time.Duration {
 	return d
 }
 
+var envKeyMaskSeq atomic.Uint64
+
+func nextEnvMask() uint64 {
+	return uint64(1) << ((envKeyMaskSeq.Add(1) - 1) & 63)
+}
+
 // EnvKey names a value that can travel down the tree in an Env. Make one per
 // concept with NewEnvKey; the type parameter keeps reads and writes in step.
 type EnvKey[T any] struct {
 	id       *byte
+	mask     uint64 // single-bit Bloom mask for O(1) absent-key Env.lookup
 	name     string
 	same     *envSame[T] // what equal means for With; nil is ==
 	safeHash bool        // T is always safely comparable as a map key without runtime inspection
@@ -707,6 +738,7 @@ type EnvKey[T any] struct {
 func NewEnvKey[T comparable](name string) EnvKey[T] {
 	return EnvKey[T]{
 		id:       new(byte),
+		mask:     nextEnvMask(),
 		name:     name,
 		safeHash: safeComparableType(reflect.TypeFor[T]()),
 	}
@@ -720,7 +752,7 @@ func NewEnvKey[T comparable](name string) EnvKey[T] {
 // value included, so the caches below hold and the first value stays the
 // one read. same must not panic.
 func NewEnvKeyFunc[T any](name string, same func(a, b T) bool) EnvKey[T] {
-	return EnvKey[T]{id: new(byte), name: name, same: &envSame[T]{same}}
+	return EnvKey[T]{id: new(byte), mask: nextEnvMask(), name: name, same: &envSame[T]{same}}
 }
 
 // envSame holds an EnvKey's equality behind a pointer, so EnvKeys stay
@@ -771,7 +803,7 @@ func (e Env) With[T any](k EnvKey[T], v T) Env {
 			return last
 		}
 	}
-	out := e.derive(k.id, v, exists, k.safeHash)
+	out := e.derive(k.id, k.mask, v, exists, k.safeHash)
 	m.put(lastKey, out)
 	return out
 }
@@ -783,7 +815,7 @@ type envLastDerived struct{}
 // derive returns e with val stored under key: the Env derived the same
 // way before, if the memo has it. exists says whether e stores a value
 // under key already.
-func (e Env) derive(key *byte, val any, exists, safeHash bool) Env {
+func (e Env) derive(key *byte, mask uint64, val any, exists, safeHash bool) Env {
 	var out Env
 	var ok, hashable bool
 	if safeHash {
@@ -802,6 +834,7 @@ func (e Env) derive(key *byte, val any, exists, safeHash bool) Env {
 	} else {
 		out.vals = &envNode{key: key, val: val, next: e.vals}
 	}
+	out.present = e.present | mask
 	if _, ok := val.(viewportValue); ok && e.w != nil {
 		out.vals.viewportRead = new(atomic.Bool)
 	}
@@ -836,6 +869,7 @@ func (e Env) withSame[T any](k EnvKey[T], v T, exists bool) Env {
 	} else {
 		out.vals = &envNode{key: k.id, val: v, next: e.vals}
 	}
+	out.present = e.present | k.mask
 	out.rev = nextRev()
 	if len(derived) == envSameMax {
 		derived = derived[:envSameMax-1]
@@ -1002,6 +1036,21 @@ func (e Env) memo(key, val any) (out Env, ok, hashable bool) {
 	return out, ok, true
 }
 
+var autoKeyType atomic.Pointer[reflect.Type]
+
+func isFastHashableKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan,
+		reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128,
+		reflect.String:
+		return true
+	}
+	return false
+}
+
 // isHashable reports whether val can be used inside a map key without panicking.
 func isHashable(val any) bool {
 	if val == nil {
@@ -1025,6 +1074,54 @@ func isHashable(val any) bool {
 		return isHashable(v.Color)
 	}
 	t := reflect.TypeOf(val)
+	k := t.Kind()
+	if isFastHashableKind(k) {
+		return true
+	}
+	switch k {
+	case reflect.Slice, reflect.Map, reflect.Func:
+		return false
+	case reflect.Struct:
+		if ak := autoKeyType.Load(); ak != nil && t == *ak {
+			f := reflect.ValueOf(val).Field(0)
+			if f.IsNil() {
+				return true
+			}
+			elem := f.Elem()
+			if isFastHashableKind(elem.Kind()) {
+				return true
+			}
+			return isHashableValue(elem)
+		}
+		if t.PkgPath() == reactivePkgPath && t.Name() == "autoKey" &&
+			t.NumField() == 2 && t.Field(0).Type.Kind() == reflect.Interface && t.Field(1).Type.Kind() == reflect.String {
+			tt := t
+			autoKeyType.Store(&tt)
+			f := reflect.ValueOf(val).Field(0)
+			if f.IsNil() {
+				return true
+			}
+			elem := f.Elem()
+			if isFastHashableKind(elem.Kind()) {
+				return true
+			}
+			return isHashableValue(elem)
+		}
+		if !t.Comparable() {
+			return false
+		}
+		fields := checkFieldsForStruct(t)
+		if len(fields) == 0 {
+			return true
+		}
+		v := reflect.ValueOf(val)
+		for _, i := range fields {
+			if !isHashableValue(v.Field(i)) {
+				return false
+			}
+		}
+		return true
+	}
 	if !t.Comparable() {
 		return false
 	}
@@ -1159,6 +1256,10 @@ func (e Env) Get[T any](k EnvKey[T]) (T, bool) {
 // With compares bindings without consuming them. Only a caller reading
 // the viewport makes a cache depend on its position.
 func (e Env) lookup[T any](k EnvKey[T], observe bool) (T, bool) {
+	if k.mask != 0 && e.present&k.mask == 0 {
+		var zero T
+		return zero, false
+	}
 	for n := e.vals; n != nil; n = n.next {
 		if n.key == k.id {
 			if observe && n.viewportRead != nil {
@@ -1178,7 +1279,7 @@ type viewportValue interface{ GGUIViewport(widgetseal.Token) }
 // only when the changed bindings are unobserved viewports. Persistent copies
 // of a binding share its read bit, including those under nested caches.
 func (e Env) onlyUnreadViewportChanged(other Env) bool {
-	if e.w == nil || e.w != other.w || !sameTextStyle(e.text, other.text) {
+	if e.w == nil || e.w != other.w || e.present != other.present || !sameTextStyle(e.text, other.text) {
 		return false
 	}
 	changed := false

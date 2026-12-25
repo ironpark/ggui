@@ -217,9 +217,10 @@ func TestClipRoundRectPaintsIntoALayerCoveringOnlyTheRect(t *testing.T) {
 	c := &Canvas{Image: img, scale: 2}
 	r := Rct(Pt(10, 5), Sz(20, 30))
 	var got *Canvas
-	c.ClipRoundRect(r, 10, func(l *Canvas) { got = l })
-	if got.Image == img || got.Image.Bounds() != image.Rect(20, 10, 60, 70) {
-		t.Fatalf("round clip painted into %v; want a layer over the rect's pixels", got.Image.Bounds())
+	var gotBounds image.Rectangle
+	c.ClipRoundRect(r, 10, func(l *Canvas) { got, gotBounds = l, l.Image.Bounds() })
+	if got.Image == img || gotBounds != image.Rect(20, 10, 60, 70) {
+		t.Fatalf("round clip painted into %v; want a layer over the rect's pixels", gotBounds)
 	}
 	if !got.clipped || got.clip != r || layerCount(c) != 1 || c.frameState.layers.Depth() != 0 {
 		t.Fatalf("round clip canvas clip %v (%v) with %d pooled; want %v and one returned layer", got.clip, got.clipped, layerCount(c), r)

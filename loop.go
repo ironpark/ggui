@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/keychain"
 )
 
@@ -92,12 +93,16 @@ type listenerEntry[F any] struct {
 type listenerList[F any] struct {
 	mu      sync.Mutex
 	entries []*listenerEntry[F]
+	count   atomic.Int32
+	ver     atomic.Uint64
 }
 
 func (l *listenerList[F]) add(fn F) Cleanup {
 	e := &listenerEntry[F]{fn: fn}
 	l.mu.Lock()
 	l.entries = append(l.entries, e)
+	l.count.Store(int32(len(l.entries)))
+	l.ver.Add(1)
 	l.mu.Unlock()
 	var once sync.Once
 	cleanup := func() {
@@ -105,6 +110,8 @@ func (l *listenerList[F]) add(fn F) Cleanup {
 			e.removed.Store(true)
 			l.mu.Lock()
 			l.entries = slices.DeleteFunc(l.entries, func(x *listenerEntry[F]) bool { return x == e })
+			l.count.Store(int32(len(l.entries)))
+			l.ver.Add(1)
 			l.mu.Unlock()
 		})
 	}
@@ -115,6 +122,9 @@ func (l *listenerList[F]) add(fn F) Cleanup {
 }
 
 func (l *listenerList[F]) snapshot() []*listenerEntry[F] {
+	if l.count.Load() == 0 {
+		return nil
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.entries) == 0 {
@@ -124,9 +134,11 @@ func (l *listenerList[F]) snapshot() []*listenerEntry[F] {
 }
 
 func (l *listenerList[F]) empty() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.entries) == 0
+	return l.count.Load() == 0
+}
+
+func (l *listenerList[F]) version() uint64 {
+	return l.ver.Load()
 }
 
 // frameLoop is the part of a frame loop App and Probe share: the root owner
@@ -170,14 +182,16 @@ type frameLoop struct {
 
 	closeRequests listenerList[func() bool] // OnCloseRequest handlers, in order
 
-	laidSize       Size
-	laidScale      float64
-	laidGen        uint64
-	laidStateGen   uint64
-	laidFree       uint64 // freeGen at that layout
-	laidOverlayRev uint64
-	rootSize       Size
-	settles        uint64 // counts the settles, for a layout boundary's checks
+	laidSize          Size
+	laidScale         float64
+	laidGen           uint64
+	laidStateGen      uint64
+	laidPropGen       uint64
+	laidStateGenValid bool
+	laidFree          uint64 // freeGen at that layout
+	laidOverlayRev    uint64
+	rootSize          Size
+	settles           uint64 // counts the settles, for a layout boundary's checks
 	// unheld is that a layout boundary found, as it was laid out, that a
 	// layout it held moved what lies around it: the frame is painted whole.
 	unheld bool
@@ -193,11 +207,13 @@ type frameLoop struct {
 	paintDamageSeen    map[Rect]struct{}
 	paintRecordFn      func(reactive.LayoutSource, uint64)
 	paintRecordFS      *frameState
+	hasCustomPaintDep  bool
 	paintDirty         bool
 	paintDamages       []Rect
 	lastDamage         []Rect
 	laidThisFrame      bool
 	strictRunning      bool
+	envCache           layoutEnvCache
 
 	notices []Announcement // queued by Announce, drained by the bridge
 
@@ -599,7 +615,10 @@ func (l *frameLoop) close() {
 	l.paintDamageSeen = nil
 	l.paintDamages = nil
 	l.lastDamage = nil
+	l.hasCustomPaintDep = false
+	l.laidStateGenValid = false
 	l.paintDirty = false
+	l.envCache = layoutEnvCache{}
 	l.canvas.freeLayers()
 }
 
@@ -788,6 +807,9 @@ func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, versi
 	if l == nil || src == nil || l.strictRunning {
 		return
 	}
+	if _, ok := src.(reactive.AnyReader); !ok {
+		l.hasCustomPaintDep = true
+	}
 	if len(l.paintDepIdx) > 0 && len(l.paintDepIdx) == len(l.paintDeps) {
 		k := paintDepKey{src: src, bounds: bounds}
 		if i, ok := l.paintDepIdx[k]; ok {
@@ -842,6 +864,8 @@ func (l *frameLoop) commitPaintDepVersions() {
 		l.paintDeps[i].version = l.paintDeps[i].src.LayoutVersion()
 	}
 	l.laidStateGen = reactive.StateGen()
+	l.laidPropGen = property.ChangeGen()
+	l.laidStateGenValid = true
 }
 
 // checkPaintDeps checks whether any Paint-channel dependency changed version
@@ -849,17 +873,17 @@ func (l *frameLoop) commitPaintDepVersions() {
 // If any implicit (non-pure) Paint-pass dependency changed, it returns false so
 // a full repaint updates both pixels and semantics/overlays cleanly.
 func (l *frameLoop) checkPaintDeps() bool {
-	impureChanged := false
 	var seen map[Rect]struct{}
 	for i := range l.paintDeps {
 		dep := &l.paintDeps[i]
 		if dep.src.LayoutVersion() != dep.version {
 			if !dep.pure {
-				impureChanged = true
-				continue
-			}
-			if impureChanged {
-				continue
+				if seen != nil {
+					clear(seen)
+				}
+				l.paintDirty = false
+				l.paintDamages = l.paintDamages[:0]
+				return false
 			}
 			l.paintDirty = true
 			if dep.bounds.Empty() {
@@ -892,11 +916,6 @@ func (l *frameLoop) checkPaintDeps() bool {
 	if seen != nil {
 		clear(seen)
 	}
-	if impureChanged {
-		l.paintDirty = false
-		l.paintDamages = l.paintDamages[:0]
-		return false
-	}
 	return l.paintDirty
 }
 
@@ -905,6 +924,10 @@ func (l *frameLoop) checkPaintDeps() bool {
 // changes.
 func (l *frameLoop) paintOnlyChange(logical Size) bool {
 	if len(l.paintDeps) == 0 && !l.paintDirty {
+		return false
+	}
+	if !l.paintDirty && !l.hasCustomPaintDep && l.laidStateGenValid &&
+		reactive.StateGen() == l.laidStateGen && property.ChangeGen() == l.laidPropGen {
 		return false
 	}
 	if l.overlays.active() || l.overlays.rev != l.laidOverlayRev || l.overlay != nil || l.inspector != nil {
@@ -965,10 +988,13 @@ func (l *frameLoop) paintTree(c *Canvas) {
 		clear(l.paintDeps)
 		l.paintDeps = l.paintDeps[:0]
 		clear(l.paintDepIdx)
+		l.hasCustomPaintDep = false
 		c.fs().transforms = c.fs().transforms[:0]
 		c.fs().activeTransformsValid = false
 		l.paintedLayoutCount = l.layoutCount
 		l.laidStateGen = reactive.StateGen()
+		l.laidPropGen = property.ChangeGen()
+		l.laidStateGenValid = true
 	}
 	var baseEnv Env
 	if l.overlays.active() {
@@ -1624,29 +1650,64 @@ func FrameTime() time.Time { return activeWorld().frame.peek() }
 // so that a test steps it with Advance as it does an animation.
 func ClockTime() time.Time { return activeWorld().frame.raw() }
 
+type layoutEnvCache struct {
+	valid            bool
+	world            *world
+	baseVer          uint64
+	baseRev          uint64
+	reducedMotion    bool
+	decorativePaused bool
+	env              Env
+}
+
 // layoutEnv returns the root Env for this loop's layout pass, wiring WindowKey
 // (when hosted by a *Window), SystemReducedMotion (when ReducedMotionKey was
 // not explicitly set), and the window's decorative-motion pause flag.
 func (l *frameLoop) layoutEnv() Env {
 	world := l.world()
-	env := reactive.Peek(world.environment())
+	envSig := world.environment()
+	baseVer := envSig.LayoutVersion()
+	base := reactive.Peek(envSig)
+	var reduced bool
+	_, explicitRM := base.Get(ReducedMotionKey)
+	if !explicitRM {
+		if p, ok := l.host.(*Probe); ok {
+			reduced = reactive.Get(p.reducedMotionSignal())
+		} else {
+			reduced = reactive.Get(SystemReducedMotion())
+		}
+	}
+	if l.envCache.valid &&
+		l.envCache.world == world &&
+		l.envCache.baseVer == baseVer &&
+		l.envCache.baseRev == base.rev &&
+		l.envCache.reducedMotion == reduced &&
+		l.envCache.decorativePaused == l.decorativePaused {
+		return l.envCache.env
+	}
+	env := base
 	env.w, env.src = world, &l.rootEnvSrc
 	if w, ok := l.host.(*Window); ok && w != nil {
 		if _, explicit := env.Get(WindowKey); !explicit {
 			env = env.With(WindowKey, w)
 		}
 	}
-	if _, explicit := env.Get(ReducedMotionKey); !explicit {
-		if p, ok := l.host.(*Probe); ok {
-			env = env.With(ReducedMotionKey, reactive.Get(p.reducedMotionSignal()))
-		} else {
-			env = env.With(ReducedMotionKey, reactive.Get(SystemReducedMotion()))
-		}
+	if !explicitRM {
+		env = env.With(ReducedMotionKey, reduced)
 	}
 	if l.decorativePaused {
 		if _, explicit := env.Get(DecorativePausedKey); !explicit {
 			env = env.With(DecorativePausedKey, true)
 		}
+	}
+	l.envCache = layoutEnvCache{
+		valid:            true,
+		world:            world,
+		baseVer:          baseVer,
+		baseRev:          base.rev,
+		reducedMotion:    reduced,
+		decorativePaused: l.decorativePaused,
+		env:              env,
 	}
 	return env
 }

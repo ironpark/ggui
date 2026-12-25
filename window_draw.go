@@ -127,11 +127,17 @@ func (w *Window) skipFrame(kept bool, dirtyBits dirtyReason, asked []Rect) bool 
 // when that is not empty, and presents it on screen.
 func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, setDamage func([]image.Rectangle), setOffload offloadSink) {
 	d := &w.drawing
-	*d = windowDraw{w: w, screen: screen, target: target, dst: target, setDamage: setDamage}
+	retryFn := d.retryFn
+	if retryFn == nil {
+		retryFn = d.retryPaint
+	}
+	*d = windowDraw{w: w, screen: screen, target: target, dst: target, setDamage: setDamage, retryFn: retryFn}
 	w.setDrew(FrameWhole)
 	defer d.release()
-	if !within.Empty() {
-		d.dst = target.SubImage(within).(*ggfx.Image)
+	if !within.Empty() && target.Bounds() != within {
+		sub := target.RecyclableSubImage(within)
+		d.dst = sub
+		d.dstSub = sub
 	}
 	if within.Empty() {
 		// All of it changes: the screen need not start from a copy of the last frame.
@@ -167,24 +173,11 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 		w.natives.drainOnPaint()
 	}
 	pass := paintPass{
-		size:    logical,
-		tracing: d.tracing,
-		semOff:  !w.semWanted.Load() && w.performs.Load() == 0 && !d.tracing && !w.ax.Listening(),
-		hooks:   d,
-		retryPaint: func(f *frameState) bool {
-			covered := w.recordNewlyCoveredLoops(f)
-			attached := w.attachPendingUnderlaySlots(f, w.canvas.Scale())
-			if !covered && !attached {
-				return false
-			}
-			// Either a popup/menu/toast overlapped a NativeLoop that skipped GPU
-			// drawing, or a newly mounted underlay view just attached and
-			// needs its hole punched in exact Z-order: clear target and re-paint
-			// once before publishing regions/semantics/hooks/overlays.
-			f.coveredLoops = w.coveredLoops
-			d.dst.Fill(w.background())
-			return true
-		},
+		size:       logical,
+		tracing:    d.tracing,
+		semOff:     !w.semWanted.Load() && w.performs.Load() == 0 && !d.tracing && !w.ax.Listening(),
+		hooks:      d,
+		retryPaint: d.retryFn,
 	}
 	_, err := w.paint(pass)
 	if err != nil || w.closed {
@@ -234,7 +227,8 @@ func (w *Window) finishOffloads(fs *frameState, within image.Rectangle, setOfflo
 		w.publishOffloads(fs, nil, setOffload)
 		return
 	}
-	w.publishOffloads(fs, []image.Rectangle{within}, setOffload)
+	w.drawing.withinBuf[0] = within
+	w.publishOffloads(fs, w.drawing.withinBuf[:1], setOffload)
 }
 
 // publishOffloads updates watched IDs and replaces groups in repainted
@@ -311,12 +305,31 @@ func (w *Window) flushOffloads(setOffload offloadSink) {
 type windowDraw struct {
 	w                   *Window
 	screen, target, dst *ggfx.Image // dst is where the frame paints: target, or the part a scroll contains
+	dstSub              *ggfx.Image // recyclable sub-image when dst != target
 	setDamage           func([]image.Rectangle)
+	retryFn             func(*frameState) bool
+	withinBuf           [1]image.Rectangle
 	tracing             bool
 	// filled is whether the background was filled: once the settle has
 	// run, which may change the theme it comes from, or turn a frame a
 	// scroll contains into a whole one.
 	filled bool
+}
+
+func (d *windowDraw) retryPaint(f *frameState) bool {
+	w := d.w
+	covered := w.recordNewlyCoveredLoops(f)
+	attached := w.attachPendingUnderlaySlots(f, w.canvas.Scale())
+	if !covered && !attached {
+		return false
+	}
+	// Either a popup/menu/toast overlapped a NativeLoop that skipped GPU
+	// drawing, or a newly mounted underlay view just attached and
+	// needs its hole punched in exact Z-order: clear target and re-paint
+	// once before publishing regions/semantics/hooks/overlays.
+	f.coveredLoops = w.coveredLoops
+	d.dst.Fill(w.background())
+	return true
 }
 
 // damage tells the host, when it asked, that r is what the frame changes.
@@ -329,7 +342,16 @@ func (d *windowDraw) damage(r image.Rectangle) {
 
 // release lets go of what the frame held. The damage last given stays in
 // the Window's damagePx, which the host may read until the next frame.
-func (d *windowDraw) release() { *d = windowDraw{} }
+func (d *windowDraw) release() {
+	if d.dstSub != nil {
+		if d.w != nil && d.w.canvas.Image == d.dstSub {
+			d.w.canvas.Image = d.target
+		}
+		d.dstSub.Recycle()
+	}
+	retryFn := d.retryFn
+	*d = windowDraw{retryFn: retryFn}
+}
 
 // settled implements paintHooks.
 func (d *windowDraw) settled() {

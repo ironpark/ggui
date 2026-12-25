@@ -110,6 +110,7 @@ type Window struct {
 	dirty          atomic.Uint32
 	repaintMu      sync.Mutex
 	repaints       []Rect         // asked for by RepaintRect since the last frame
+	repaintsBuf    []Rect         // double buffer swapped with repaints in takeRepaints
 	repaintsBy     []uintptr      // who asked for them, each once, for a frame they made whole
 	shown          []shownOverlay // the overlays the last whole frame painted, which one painted in part keeps
 	askedBy        []uintptr      // who asked for the regions the frame running paints
@@ -276,6 +277,9 @@ func (w *Window) Close() {
 func (w *Window) release() {
 	runWindowHooks(&windowReleasingHooks, w)
 	w.natives.detachAll(w, w.windowUnderlaySink(w.window.Load(), false, nil, nil))
+	w.natives.cachedWin = nil
+	w.natives.setPassThrough = nil
+	w.natives.focusRenderView = nil
 	w.savePlacement()
 	if w.panel != nil {
 		w.panel.Release()

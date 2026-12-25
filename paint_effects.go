@@ -85,9 +85,20 @@ func (c *Canvas) BackdropBlurRounded(r Rect, k Corners, sigma float64) {
 	c.scratch(area, func(backdrop *ggfx.Image) {
 		op := &ggfx.DrawImageOptions{Blend: ggfx.BlendCopy}
 		op.GeoM.Translate(float64(area.Min.X), float64(area.Min.Y))
-		backdrop.DrawImage(c.Image.SubImage(area).(*ggfx.Image), op)
+		srcPart := c.Image
+		if srcPart.Bounds() != area {
+			sub := c.Image.RecyclableSubImage(area)
+			defer sub.Recycle()
+			srcPart = sub
+		}
+		backdrop.DrawImage(srcPart, op)
 		c.blurImage(backdrop, c.px(sigma), true)
-		part := backdrop.SubImage(target).(*ggfx.Image)
+		part := backdrop
+		if part.Bounds() != target {
+			sub := backdrop.RecyclableSubImage(target)
+			defer sub.Recycle()
+			part = sub
+		}
 		if !k.IsZero() {
 			c.maskRounded(part, r, k, 0)
 			return
@@ -120,7 +131,12 @@ func (c *Canvas) blurImage(src *ggfx.Image, sigma float64, clampEdge bool) {
 	small := render.Shrunk(area, k)
 	sx := float64(small.Dx()) / float64(area.Dx())
 	sy := float64(small.Dy()) / float64(area.Dy())
-	across := src.SubImage(small).(*ggfx.Image)
+	across := src
+	if small != area {
+		sub := src.RecyclableSubImage(small)
+		defer sub.Recycle()
+		across = sub
+	}
 	c.scratch(small, func(shrunk *ggfx.Image) {
 		op := &ggfx.DrawImageOptions{Filter: ggfx.FilterLinear, Blend: ggfx.BlendCopy}
 		op.GeoM.Scale(sx, sy)
@@ -315,6 +331,18 @@ var fadeRamp = sync.OnceValue(func() *ggfx.Image {
 // it is not drawn. A transform with no inverse, such as a zero scale,
 // draws nothing and takes no input.
 func (c *Canvas) Transform(m Affine, paint func(dst *Canvas)) {
+	c.transform(Rect{}, false, m, paint)
+}
+
+// TransformBounds is Transform when paint draws only within bounds (in c's
+// logical coordinates before m moves it): the offscreen layer is sized to
+// bounds rather than the whole window, analogous to LayerOptions.Bounds.
+// Nothing painted outside bounds shows.
+func (c *Canvas) TransformBounds(bounds Rect, m Affine, paint func(dst *Canvas)) {
+	c.transform(bounds, true, m, paint)
+}
+
+func (c *Canvas) transform(bounds Rect, bounded bool, m Affine, paint func(dst *Canvas)) {
 	if c == nil {
 		paint(nil)
 		return
@@ -332,7 +360,7 @@ func (c *Canvas) Transform(m Affine, paint func(dst *Canvas)) {
 		paint(c.into(nil).Inert().enter(m, Affine{}, func(Point) bool { return false }))
 		return
 	}
-	area, visible := c.transformArea(inverse)
+	area, visible := c.transformAreaBounds(m, inverse, bounds, bounded)
 	if !visible {
 		// Nothing of the layer would land on c, but the subtree still
 		// registers its input and semantics, which the clip then trims.
@@ -359,6 +387,13 @@ func (c *Canvas) Transform(m Affine, paint func(dst *Canvas)) {
 // region would show it moved from what lies around it. The region's clip
 // cuts the composite all the same.
 func (c *Canvas) transformArea(inverse Affine) (image.Rectangle, bool) {
+	return c.transformAreaBounds(Affine{}, inverse, Rect{}, false)
+}
+
+func (c *Canvas) transformAreaBounds(m, inverse Affine, bounds Rect, bounded bool) (image.Rectangle, bool) {
+	if bounded && bounds.Empty() {
+		return image.Rectangle{}, false
+	}
 	window := Rct(Point{}, c.Size())
 	shown := window
 	if c.clipped {
@@ -371,6 +406,9 @@ func (c *Canvas) transformArea(inverse Affine) (image.Rectangle, bool) {
 	if shown.Empty() {
 		return image.Rectangle{}, false
 	}
+	if bounded && !shown.Overlaps(m.Bounds(bounds).Grow(c.dp(2))) {
+		return image.Rectangle{}, false
+	}
 	dest := shown
 	if c.space == nil || c.space.affine().IsIdentity() {
 		dest = window
@@ -379,6 +417,9 @@ func (c *Canvas) transformArea(inverse Affine) (image.Rectangle, bool) {
 		}
 	}
 	area := c.physical(inverse.Bounds(dest).Grow(c.dp(2)))
+	if bounded {
+		area = area.Intersect(c.physical(bounds))
+	}
 	if c.root().Image != nil {
 		// A contained frame's root image covers only the destination
 		// damage. The source can lie outside it before the transform.

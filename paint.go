@@ -356,7 +356,9 @@ func (c *Canvas) scratch(area image.Rectangle, fn func(img *ggfx.Image)) {
 	img := f.layers.Borrow(whole, area, newLayerImage)
 	defer f.layers.Return()
 	if img.Bounds() != area {
-		img = img.SubImage(area).(*ggfx.Image)
+		sub := img.RecyclableSubImage(area)
+		defer sub.Recycle()
+		img = sub
 	}
 	img.Clear()
 	fn(img)

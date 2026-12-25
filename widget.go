@@ -509,18 +509,7 @@ func (c *ComponentWidget) needsEphemeralOwner() bool {
 
 // ownerContains reports whether target is root or a live descendant of root.
 func ownerContains(root, target *reactive.Computation) bool {
-	if root == nil || target == nil {
-		return false
-	}
-	if root == target {
-		return true
-	}
-	for _, child := range root.Children() {
-		if ownerContains(child, target) {
-			return true
-		}
-	}
-	return false
+	return target.HasAncestor(root)
 }
 
 // resolveOwner picks the live reactive owner to mount c under. When mounting
@@ -811,10 +800,11 @@ func Insets(sides ...float64) EdgeInsets {
 // under.
 type CachedWidget struct {
 	widgetseal.Impl
-	slots       slotStates
-	lastEnv     Env
-	childValues *envNode
-	childRev    uint64
+	slots        slotStates
+	lastEnv      Env
+	childValues  *envNode
+	childPresent uint64
+	childRev     uint64
 
 	child Widget
 	// sources are what the last measurement read itself, each at the
@@ -966,9 +956,10 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	childEnv := env
 	if c.childValues == nil || env.rev != c.rev {
 		childEnv.vals = withEnvValue(env.vals, cacheOwner.id, c)
+		childEnv.present |= cacheOwner.mask
 		childEnv.rev = nextRev()
 	} else {
-		childEnv.vals, childEnv.rev = c.childValues, c.childRev
+		childEnv.vals, childEnv.present, childEnv.rev = c.childValues, c.childPresent, c.childRev
 	}
 	reactive.MeasureLayout(c.recordFn, func() { c.size = MeasureWidget(c.child, cs, childEnv) })
 	c.measuring = false
@@ -979,7 +970,7 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	c.gen++
 	c.clearChecked()
 	c.lastEnv = env
-	c.childValues, c.childRev = childEnv.vals, childEnv.rev
+	c.childValues, c.childPresent, c.childRev = childEnv.vals, childEnv.present, childEnv.rev
 	c.fontGen, c.scale = gen, scale
 	c.cons, c.rev, c.valid, c.dirty, c.again = cs, env.rev, true, c.again, false
 	c.tellOuter()

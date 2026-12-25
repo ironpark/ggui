@@ -105,7 +105,8 @@ var (
 type Gradient struct {
 	Kind       int
 	Start, End layout.Point
-	Stops      []Stop
+	Stops      [MaxStops]Stop
+	StopCount  int
 }
 
 // Stop is a premultiplied colour at Offset along a Gradient.
@@ -116,9 +117,10 @@ type Stop struct {
 
 // set fills u with g, keeping at most MaxStops stops.
 func (g *Gradient) set(u *ggfx.Uniforms) {
-	n := min(len(g.Stops), MaxStops)
+	n := min(g.StopCount, MaxStops)
 	var colors, stops [MaxStops * 4]float32
-	for i, s := range g.Stops[:n] {
+	for i := range n {
+		s := g.Stops[i]
 		copy(colors[i*4:], s.Color[:])
 		stops[i*4] = float32(s.Offset)
 	}
@@ -127,8 +129,10 @@ func (g *Gradient) set(u *ggfx.Uniforms) {
 	u.Set("count", int32(n))
 	u.Set("kind", int32(g.Kind))
 	u.Set("feather", float32(Feather))
-	u.SetSlice("start", []float32{float32(g.Start.X), float32(g.Start.Y)})
-	u.SetSlice("end", []float32{float32(g.End.X), float32(g.End.Y)})
+	start := [2]float32{float32(g.Start.X), float32(g.Start.Y)}
+	end := [2]float32{float32(g.End.X), float32(g.End.Y)}
+	u.SetSlice("start", start[:])
+	u.SetSlice("end", end[:])
 }
 
 // valid reports whether g has a stop and finite geometry.
@@ -138,7 +142,7 @@ func (g *Gradient) valid() bool {
 			return false
 		}
 	}
-	return len(g.Stops) > 0
+	return g.StopCount > 0
 }
 
 // FillGradientRoundRect fills the rectangle centred at centre with half size
@@ -161,8 +165,10 @@ func FillGradientRoundRect(dst *ggfx.Image, g *Gradient, centre layout.Point, ha
 	defer gradientUniforms.put(u)
 	g.set(u)
 	u.Set("cover", int32(cover))
-	u.SetSlice("center", []float32{float32(centre.X), float32(centre.Y)})
-	u.SetSlice("half_size", []float32{float32(half.W), float32(half.H)})
+	center := [2]float32{float32(centre.X), float32(centre.Y)}
+	halfSize := [2]float32{float32(half.W), float32(half.H)}
+	u.SetSlice("center", center[:])
+	u.SetSlice("half_size", halfSize[:])
 	corners.set(u, half)
 	vs := gradientQuad(bounds, image.Point{})
 	op := &ggfx.DrawTrianglesShaderOptions{Uniforms: u}
@@ -181,8 +187,9 @@ func FillGradientMask(dst, mask *ggfx.Image, g *Gradient, at image.Point) {
 	defer gradientUniforms.put(u)
 	g.set(u)
 	u.Set("cover", int32(coverMask))
-	u.SetSlice("center", []float32{0, 0})
-	u.SetSlice("half_size", []float32{0, 0})
+	zero2 := [2]float32{0, 0}
+	u.SetSlice("center", zero2[:])
+	u.SetSlice("half_size", zero2[:])
 	Corners{}.set(u, layout.Size{})
 	vs := gradientQuad(bounds, b.Min.Sub(at))
 	op := &ggfx.DrawTrianglesShaderOptions{Uniforms: u}

@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"slices"
+	"sync/atomic"
 
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggwd"
@@ -133,14 +134,25 @@ type ShortcutHandle struct {
 	removed   bool
 }
 
+// shortcutMutGen bumps whenever any ShortcutHandle is added, removed, or made
+// exclusive so ShortcutSnapshot publishing can skip rebuilding unchanged sets.
+var shortcutMutGen atomic.Uint64
+
 // Exclusive makes a bare-key shortcut run before the focused widget and
 // take the key from it, as a chord with a modifier always does. Without
 // it, the widget sees the key first and the shortcut runs only when the
 // widget did not consume it.
-func (h *ShortcutHandle) Exclusive() *ShortcutHandle { h.exclusive = true; return h }
+func (h *ShortcutHandle) Exclusive() *ShortcutHandle {
+	h.exclusive = true
+	shortcutMutGen.Add(1)
+	return h
+}
 
 // Remove unregisters the shortcut.
-func (h *ShortcutHandle) Remove() { h.removed = true }
+func (h *ShortcutHandle) Remove() {
+	h.removed = true
+	shortcutMutGen.Add(1)
+}
 
 // Chord returns what the shortcut listens for.
 func (h *ShortcutHandle) Chord() Chord { return h.chord }
@@ -280,6 +292,7 @@ func consumes(h KeyHandler, ev KeyEvent) bool {
 func (in *inputState) addShortcut(chord string, fn func()) *ShortcutHandle {
 	h := &ShortcutHandle{chord: MustChord(chord), fn: fn}
 	in.chords = append(in.chords, h)
+	shortcutMutGen.Add(1)
 	return h
 }
 

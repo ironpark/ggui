@@ -215,8 +215,6 @@ func (in *inputState) reveal(target Rect) {
 // at the ends: Tab is dir 1, Shift+Tab is -1. While a focus scope is
 // showing, only its regions take part.
 func (in *inputState) moveFocus(dir int) {
-	var keyed []*hitRegion
-	cur := -1
 	scope := in.activeScope()
 	// The focused region may have moved since it was recorded, as after a
 	// Reveal, so find it the way a frame does, handler before Rect.
@@ -224,6 +222,7 @@ func (in *inputState) moveFocus(dir int) {
 	if in.focused != nil {
 		focused = in.findKeyRegion(in.focused)
 	}
+	var first, last, prev, next, cur *hitRegion
 	for i := range in.regions {
 		r := &in.regions[i]
 		if r.key == nil || !r.inScope(scope) {
@@ -233,28 +232,52 @@ func (in *inputState) moveFocus(dir int) {
 			// The focused widget is one stop, at its first region, however
 			// many it painted: a combobox's input also takes the keyboard
 			// over its list.
-			if cur < 0 {
-				cur = len(keyed)
-				keyed = append(keyed, r)
+			if cur == nil {
+				cur = r
+				prev = last
+				if first == nil {
+					first = r
+				}
+				last = r
 			}
 			continue
 		}
 		if t, ok := r.key.(TabStopper); ok && !t.TabStop() {
 			continue
 		}
-		keyed = append(keyed, r)
+		if first == nil {
+			first = r
+		}
+		if cur != nil && next == nil {
+			next = r
+		}
+		last = r
 	}
-	if len(keyed) == 0 {
+	if first == nil {
 		return
 	}
-	next := 0
-	if dir < 0 {
-		next = len(keyed) - 1
+	var target *hitRegion
+	switch {
+	case cur == nil:
+		if dir < 0 {
+			target = last
+		} else {
+			target = first
+		}
+	case dir < 0:
+		if prev != nil {
+			target = prev
+		} else {
+			target = last
+		}
+	default:
+		if next != nil {
+			target = next
+		} else {
+			target = first
+		}
 	}
-	if cur >= 0 {
-		next = (cur + dir + len(keyed)) % len(keyed)
-	}
-	in.focus(keyed[next], true)
+	in.focus(target, true)
 }
 
 // releasePress takes the press away from the widget under it when a drag

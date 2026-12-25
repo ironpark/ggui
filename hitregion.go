@@ -214,7 +214,12 @@ type regionIndex struct {
 	within  bool // a region was registered with HitWithin
 	// The last key and pointer handlers looked up, and where.
 	key, pointer handlerHint
+	// Lazy handler->topmost index maps built on demand in regionOf when
+	// len(regions) > regionMapThreshold and a lookup misses the 1-entry hint.
+	keyMapReady, ptrMapReady bool
 }
+
+const regionMapThreshold = 32
 
 // handlerHint is where the topmost region with handler h is, or -1 when
 // none has it; a zero hint knows of no handler.
@@ -237,6 +242,13 @@ func (x *regionIndex) describes(rs []hitRegion) bool {
 func (in *inputState) setRegions(rs []hitRegion, withins []withinEntry, found regionIndex) {
 	in.regions, in.withins, in.ix = rs, withins, found
 	in.ix.made, in.ix.n, in.ix.base = true, len(rs), nil
+	in.ix.keyMapReady, in.ix.ptrMapReady = false, false
+	if len(in.regionKeyMap) > 0 {
+		clear(in.regionKeyMap)
+	}
+	if len(in.regionPtrMap) > 0 {
+		clear(in.regionPtrMap)
+	}
 	if len(rs) > 0 {
 		in.ix.base = &rs[0]
 	}
@@ -290,10 +302,48 @@ func (in *inputState) regionOf(h any, key bool) *hitRegion {
 		}
 	}
 	at := -1
-	for i := len(in.regions) - 1; i >= 0; i-- {
-		if r := handlerOf(&in.regions[i], key); r != nil && xutil.Same(r, h) {
-			at = i
-			break
+	if len(in.regions) > regionMapThreshold && isHashable(h) {
+		var m map[any]int
+		if key {
+			if !x.keyMapReady {
+				if in.regionKeyMap == nil {
+					in.regionKeyMap = make(map[any]int, len(in.regions))
+				} else {
+					clear(in.regionKeyMap)
+				}
+				for i := range in.regions {
+					if rh := in.regions[i].key; rh != nil && isHashable(rh) {
+						in.regionKeyMap[rh] = i
+					}
+				}
+				x.keyMapReady = true
+			}
+			m = in.regionKeyMap
+		} else {
+			if !x.ptrMapReady {
+				if in.regionPtrMap == nil {
+					in.regionPtrMap = make(map[any]int, len(in.regions))
+				} else {
+					clear(in.regionPtrMap)
+				}
+				for i := range in.regions {
+					if rh := in.regions[i].pointer; rh != nil && isHashable(rh) {
+						in.regionPtrMap[rh] = i
+					}
+				}
+				x.ptrMapReady = true
+			}
+			m = in.regionPtrMap
+		}
+		if idx, ok := m[h]; ok {
+			at = idx
+		}
+	} else {
+		for i := len(in.regions) - 1; i >= 0; i-- {
+			if r := handlerOf(&in.regions[i], key); r != nil && xutil.Same(r, h) {
+				at = i
+				break
+			}
 		}
 	}
 	*hint = handlerHint{h: h, at: at}

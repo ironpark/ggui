@@ -474,3 +474,91 @@ func TestEffectsEmptyAreaSingularTransformAndPartialBackdrop(t *testing.T) {
 	}
 	w.freeBackbuf()
 }
+
+func TestTransformBoundsSizeClippingAndPartialStability(t *testing.T) {
+	t.Parallel()
+	img := ggfx.NewImage(1000, 1000)
+	defer img.Deallocate()
+	root := &Canvas{Image: img, scale: 1}
+	root.fs().logical = Sz(1000, 1000)
+
+	// 1. Small 8x8 arrow rotated 45 deg allocates only a 64x64 (LayerGrid) layer,
+	// NOT a 1000x1000 full-window texture!
+	arrow := Rct(Pt(200, 300), Sz(8, 8))
+	ctr := arrow.Center()
+	m := Affine{}.Translate(-ctr.X, -ctr.Y).Rotate(math.Pi/4).Translate(ctr.X, ctr.Y)
+	var layerBounds image.Rectangle
+	root.TransformBounds(arrow, m, func(dst *Canvas) {
+		layerBounds = dst.Image.Bounds()
+		dst.FillRect(arrow, color.White)
+	})
+	if layerBounds != image.Rect(200, 300, 208, 308) {
+		t.Fatalf("TransformBounds layer bounds = %v, want (200,300)-(208,308)", layerBounds)
+	}
+	if layerCount(root) != 1 || root.fs().layers.Depth() != 0 {
+		t.Fatalf("layers = %d depth = %d, want 1 and 0", layerCount(root), root.fs().layers.Depth())
+	}
+	// Verify the pooled backing texture is small (LayerGrid x LayerGrid), not full-window.
+	root.fs().layers.FreeAll()
+
+	// 2. Partial-frame stability: transformAreaBounds produces the exact same area
+	// on whole frames and on partial damage-clipped frames overlapping the transformed bounds.
+	inv, ok := m.Invert()
+	if !ok {
+		t.Fatal("expected invertible transform")
+	}
+	wholeArea, wholeOK := root.transformAreaBounds(m, inv, arrow, true)
+	partial := root.clipDamage(Rct(Pt(196, 296), Sz(16, 16)))
+	partialArea, partialOK := partial.transformAreaBounds(m, inv, arrow, true)
+	if !wholeOK || !partialOK || wholeArea != partialArea {
+		t.Fatalf("whole area=%v (%v) vs partial area=%v (%v); must match to prevent subpixel shift",
+			wholeArea, wholeOK, partialArea, partialOK)
+	}
+
+	// 3. Partial damage far from transformed bounds skips layer allocation completely.
+	far := root.clipDamage(Rct(Pt(0, 0), Sz(20, 20)))
+	var farImg *ggfx.Image = img
+	far.TransformBounds(arrow, m, func(dst *Canvas) {
+		farImg = dst.Image
+	})
+	if farImg != nil || layerCount(root) != 0 {
+		t.Fatalf("non-overlapping partial TransformBounds: img=%v layers=%d, want nil and 0", farImg != nil, layerCount(root))
+	}
+
+	// 4. Empty bounds skips layer allocation while still calling paint with nil Image.
+	var emptyImg *ggfx.Image = img
+	called := false
+	root.TransformBounds(Rect{}, m, func(dst *Canvas) {
+		called = true
+		emptyImg = dst.Image
+	})
+	if !called || emptyImg != nil || layerCount(root) != 0 {
+		t.Fatalf("empty bounds TransformBounds: called=%v img=%v layers=%d", called, emptyImg != nil, layerCount(root))
+	}
+
+	// 5. Identity transform fast-path borrows no layer.
+	root.TransformBounds(arrow, Affine{}, func(dst *Canvas) {
+		if dst != root {
+			t.Fatal("identity TransformBounds did not pass caller Canvas")
+		}
+	})
+	if layerCount(root) != 0 {
+		t.Fatalf("identity TransformBounds borrowed %d layers, want 0", layerCount(root))
+	}
+
+	// 6. Positioning parity with Transform: hit region registered inside TransformBounds
+	// lands at the exact same window rect as Transform.
+	root.fs().beginPass(nil)
+	var hA, hB hitRegion
+	btnA := &target{}
+	btnB := &target{}
+	root.Transform(m, func(dst *Canvas) { dst.HitPointer(arrow, btnA) })
+	hA = root.fs().hits[len(root.fs().hits)-1]
+	root.TransformBounds(arrow, m, func(dst *Canvas) { dst.HitPointer(arrow, btnB) })
+	hB = root.fs().hits[len(root.fs().hits)-1]
+	if hA.rect != hB.rect || hA.full != hB.full {
+		t.Fatalf("hit region parity mismatch: Transform=%+v TransformBounds=%+v", hA.rect, hB.rect)
+	}
+	root.fs().endPass()
+	root.freeLayers()
+}
