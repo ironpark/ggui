@@ -19,40 +19,6 @@ func at[K comparable](k K) rowCursor[K] { return rowCursor[K]{k, true} }
 type rovingRows[T any, K comparable] struct {
 	active rowCursor[K] // the row that last had focus
 	focus  rowCursor[K] // a row to focus when it next paints
-
-	// The Tab stop, worked out when a Tab asks for it and kept until what
-	// it depends on changes, so a Tab past a long list scans it once.
-	stop     rowCursor[K]
-	stopFrom stopInputs[T, K]
-}
-
-type stopInputs[T any, K comparable] struct {
-	first            *T
-	n                int
-	active, selected rowCursor[K]
-}
-
-// isStop reports whether the row keyed k is the one Tab lands on: the row
-// that last had focus, else the selected one, else the first.
-func (v *rovingRows[T, K]) isStop(k K, rows []T, key func(T) K, selected rowCursor[K]) bool {
-	in := stopInputs[T, K]{n: len(rows), active: v.active, selected: selected}
-	if len(rows) > 0 {
-		in.first = &rows[0]
-	}
-	if in != v.stopFrom {
-		v.stopFrom, v.stop = in, rowCursor[K]{}
-		for i, item := range rows {
-			rk := key(item)
-			if v.active.ok && rk == v.active.key {
-				v.stop = v.active
-				break
-			}
-			if i == 0 || (selected.ok && rk == selected.key) {
-				v.stop = at(rk)
-			}
-		}
-	}
-	return v.stop.ok && v.stop.key == k
 }
 
 // isStopIndexed reports whether the row keyed k is the Tab stop using a

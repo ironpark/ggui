@@ -102,10 +102,10 @@ func BenchmarkQwertyHangul(b *testing.B) {
 
 func BenchmarkKeys(b *testing.B) {
 	var buf [8]rune
-	runes := []rune("세션 닫기 왜 닭 ㅘ ㅄ ㄱ")
+	const sample = "세션 닫기 왜 닭 ㅘ ㅄ ㄱ"
 	b.ReportAllocs()
 	for b.Loop() {
-		for _, r := range runes {
+		for _, r := range sample {
 			_ = Keys(buf[:0], r)
 		}
 	}

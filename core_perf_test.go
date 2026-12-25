@@ -343,7 +343,7 @@ func TestCachedWidgetKidsHysteresis(t *testing.T) {
 
 type uncomparableColor struct {
 	c color.RGBA
-	s []int
+	_ []int
 }
 
 func (u uncomparableColor) RGBA() (r, g, b, a uint32) { return u.c.RGBA() }

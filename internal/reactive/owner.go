@@ -58,6 +58,8 @@ type Computation struct {
 	// Where this Computation was created, in the ggui_debug build only: what
 	// lets ErrCycle name the effects a cycle is made of. Zero-sized in release
 	// builds, and placed first so Go never adds trailing zero-size padding.
+	//
+	//lint:ignore U1000 read and written only in ggui_debug builds
 	origin debugOrigin
 
 	// Pointer-bearing fields are grouped at the front of the struct so Go GC's

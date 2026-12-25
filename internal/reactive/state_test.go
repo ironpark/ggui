@@ -293,11 +293,11 @@ func TestComparableEqualFastPathsAndCache(t *testing.T) {
 		t.Fatalf("ComparableEqual[string] + call allocated %v times, want 0", allocs)
 	}
 
-	// Non-comparable types cache nil cleanly.
-	if ComparableEqual[[]int]() != nil || ComparableEqual[[]int]() != nil {
+	// Non-comparable types cache nil cleanly (call twice: miss then cache hit).
+	if first, second := ComparableEqual[[]int](), ComparableEqual[[]int](); first != nil || second != nil {
 		t.Fatal("ComparableEqual[[]int] should return nil")
 	}
-	if ComparableEqual[any]() != nil || ComparableEqual[any]() != nil {
+	if first, second := ComparableEqual[any](), ComparableEqual[any](); first != nil || second != nil {
 		t.Fatal("ComparableEqual[any] should return nil")
 	}
 }

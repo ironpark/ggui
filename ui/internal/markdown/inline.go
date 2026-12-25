@@ -238,13 +238,6 @@ func (p *inlineParser) parse(s string, tail bool) []Inline {
 	return out
 }
 
-// parseInlines parses the inline content s of a block; tail says it ends
-// where a stream was cut, as ParseStream's last block does.
-func parseInlines(s string, tail bool) []Inline {
-	var ip inlineParser
-	return ip.parse(s, tail)
-}
-
 // append adds n at the end of the list.
 func (p *inlineParser) append(n *inode) {
 	n.prev = p.root.last

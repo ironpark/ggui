@@ -592,10 +592,6 @@ func (c *chartCore) sliceAt(f float64) int {
 	return -1
 }
 
-func mergeChartSamples(a, b []int) []int {
-	return mergeChartSamplesInto(nil, a, b)
-}
-
 func mergeChartSamplesInto(out, a, b []int) []int {
 	need := len(a) + len(b)
 	if cap(out) < need {
