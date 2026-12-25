@@ -21,8 +21,8 @@ type Picker struct {
 	system bool
 	weight Weight
 	found  map[*Font]int
-	ascii  [128]int16   // cached pick for ASCII: 0=uncached, -1=none, >0=index+1
-	runes  map[rune]int // cached pick index per non-ASCII rune, -1 for none
+	misses uint16       // fallback picks before allocating runes cache
+	runes  map[rune]int // cached pick index for non-primary runes, -1 for none
 }
 
 // Picker returns a Picker for f's chain at weight w.
@@ -59,20 +59,8 @@ func (p *Picker) Font(i int) ChainFont { return p.fonts[i] }
 // does: no font of the chain has it, and no system font, or the chain
 // looks in none.
 func (p *Picker) Pick(r rune) (int, bool) {
-	if uint32(r) < 128 {
-		if v := p.ascii[r]; v != 0 {
-			if v < 0 {
-				return 0, false
-			}
-			return int(v - 1), true
-		}
-		i, ok := p.pickSlow(r)
-		if !ok {
-			p.ascii[r] = -1
-		} else if i < 32767 {
-			p.ascii[r] = int16(i + 1)
-		}
-		return i, ok
+	if len(p.metas) > 0 && HasGlyph(p.metas[0], r) {
+		return 0, true
 	}
 	if p.runes != nil {
 		if i, ok := p.runes[r]; ok {
@@ -82,21 +70,30 @@ func (p *Picker) Pick(r rune) (int, bool) {
 			return i, true
 		}
 	}
-	i, ok := p.pickSlow(r)
-	if p.runes == nil {
-		p.runes = make(map[rune]int, 16)
-	}
-	if ok {
-		p.runes[r] = i
+	i, ok := p.pickFallback(r)
+	if p.runes != nil {
+		if ok {
+			p.runes[r] = i
+		} else {
+			p.runes[r] = -1
+		}
 	} else {
-		p.runes[r] = -1
+		p.misses++
+		if p.misses >= 16 {
+			p.runes = make(map[rune]int, 32)
+			if ok {
+				p.runes[r] = i
+			} else {
+				p.runes[r] = -1
+			}
+		}
 	}
 	return i, ok
 }
 
-func (p *Picker) pickSlow(r rune) (int, bool) {
-	for i, src := range p.metas {
-		if HasGlyph(src, r) {
+func (p *Picker) pickFallback(r rune) (int, bool) {
+	for i := 1; i < len(p.metas); i++ {
+		if HasGlyph(p.metas[i], r) {
 			return i, true
 		}
 	}
