@@ -292,3 +292,127 @@ func BenchmarkReorderableDragPaint(b *testing.B) {
 		p.Frame()
 	}
 }
+
+func BenchmarkStickyCachedScrollFrame(b *testing.B) {
+	heavy := make([]ggui.Widget, 100)
+	for i := range heavy {
+		heavy[i] = Padding(EmptyBox().Size(80, 12), 2)
+	}
+	sibling := ggui.Cached(Column(heavy...))
+	sticky := Sticky(EmptyBox().Size(100, 24), EmptyBox().Size(100, 600))
+	offset := ggui.State(0.0)
+	p := ggui.NewProbe(Scroll(Column(sticky, sibling)).BindOffset(offset), ggui.Sz(120, 200))
+	defer p.Close()
+	p.Frame()
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		reactive.Set(offset, float64(50+i%200))
+		p.Frame()
+	}
+}
+
+func BenchmarkScrollEnvOrderFrame(b *testing.B) {
+	child := ggui.Cached(EmptyBox().Size(100, 1000))
+	offset := ggui.State(0.0)
+	p := ggui.NewProbe(Scroll(child).BindOffset(offset), ggui.Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		reactive.Set(offset, float64(i%500))
+		p.Frame()
+	}
+}
+
+func BenchmarkBoxDashedBorderScrollPaint(b *testing.B) {
+	red := color.NRGBA{R: 255, A: 255}
+	box := EmptyBox().Size(160, 80).Radius(16).Border(3, red).Dashed(10, 6)
+	box.Layout(ggui.Tight(ggui.Sz(160, 80)), ggui.Env{})
+	img := ggfx.NewImage(200, 200)
+	defer img.Deallocate()
+	c := &ggui.Canvas{Image: img}
+	box.Paint(c, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(160, 80)))
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		box.Paint(c, ggui.Rct(ggui.Pt(10, float64(10+i%60)), ggui.Sz(160, 80)))
+	}
+}
+
+func BenchmarkPopupPlaceBesidePaint(b *testing.B) {
+	rows := make([]ggui.Widget, 30)
+	for i := range rows {
+		rows[i] = EmptyBox().Size(280, 14)
+	}
+	pop := Popup(EmptyBox().Size(40, 20), ggui.Cached(Column(rows...))).Side(PopupRight).Animated(false)
+	p := ggui.NewProbe(Align(Padding(pop, 40, 0, 0, 80)).At(0, 0), ggui.Sz(340, 400))
+	defer p.Close()
+	pop.Show()
+	p.Frame()
+	b.ReportAllocs()
+	for b.Loop() {
+		p.Frame()
+	}
+}
+
+func BenchmarkOpacityBoundFadeFrame(b *testing.B) {
+	alpha := ggui.State(0.5)
+	sibs := make([]ggui.Widget, 50)
+	for i := range sibs {
+		sibs[i] = Padding(EmptyBox().Size(40, 10), 2)
+	}
+	root := Column(Opacity(EmptyBox().Size(32, 32).Fill(color.White), 1).BindOpacity(alpha), Column(sibs...))
+	p := ggui.NewProbe(topLeft(root), ggui.Sz(120, 800))
+	p.RenderTo(ggfx.NewImage(120, 800))
+	defer p.Close()
+	for range 4 {
+		p.Frame()
+	}
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		reactive.Set(alpha, 0.2+0.6*float64(i%10)/10)
+		p.Frame()
+	}
+}
+
+func BenchmarkBackdropBlurBoundFrame(b *testing.B) {
+	sigma := ggui.State(4.0)
+	sibs := make([]ggui.Widget, 50)
+	for i := range sibs {
+		sibs[i] = Padding(EmptyBox().Size(40, 10), 2)
+	}
+	root := Column(BackdropBlur(EmptyBox().Size(32, 32), 0).Radius(6).BindSigma(sigma), Column(sibs...))
+	p := ggui.NewProbe(topLeft(root), ggui.Sz(120, 800))
+	p.RenderTo(ggfx.NewImage(120, 800))
+	defer p.Close()
+	for range 4 {
+		p.Frame()
+	}
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		reactive.Set(sigma, 2.0+float64(i%8))
+		p.Frame()
+	}
+}
+
+func BenchmarkFlowLayoutMixed(b *testing.B) {
+	children := make([]ggui.Widget, 100)
+	for i := range children {
+		switch i % 4 {
+		case 0:
+			children[i] = EmptyBox().Size(100, 20)
+		case 1:
+			children[i] = Padding(EmptyBox().Size(80, 16), 2)
+		case 2:
+			children[i] = Expanded(EmptyBox().Size(60, 16))
+		case 3:
+			children[i] = Row(EmptyBox().Size(20, 16), Spacer(), EmptyBox().Size(20, 16))
+		}
+	}
+	col := Column(children...).Gap(4)
+	c := ggui.Tight(ggui.Sz(200, 4000))
+	col.Layout(c, ggui.Env{})
+	b.ReportAllocs()
+	for b.Loop() {
+		col.Layout(c, ggui.Env{})
+	}
+}

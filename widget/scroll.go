@@ -440,8 +440,13 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	}
 	s.laidAt = max(s.position(), 0)
 	vp := ScrollViewport{Offset: s.laidAt, Extent: s.extent(c.Max()), Horizontal: s.horizontal}
-	env = within.With(viewportKey, vp).With(scrollPortKey, s).
-		With(xutil.Pick(s.horizontal, viewportXKey, viewportYKey), vp).With(xutil.Pick(s.horizontal, scrollPortXKey, scrollPortYKey), s)
+	// Bind stable scroll-port keys before per-frame viewport keys so the
+	// constant bindings hit envMemo and onlyUnreadViewportChanged stops at
+	// the shared scroll-port tail.
+	env = within.With(scrollPortKey, s).
+		With(xutil.Pick(s.horizontal, scrollPortXKey, scrollPortYKey), s).
+		With(viewportKey, vp).
+		With(xutil.Pick(s.horizontal, viewportXKey, viewportYKey), vp)
 	// What the content builds as it is laid out, rows mounting as they
 	// scroll in, reacts within the viewport too; see Layout.
 	reactive.InRegion(&s.containedMove, func() { s.childSize = ggui.MeasureWidget(s.child, ggui.Loose(inner), env) })

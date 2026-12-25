@@ -603,17 +603,24 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 	if screen.H != ggui.Unbounded {
 		maxH = max(screen.H-2*edge, 0)
 	}
+	room, other := popupRoom(screen, anchor, side, p.gap, edge)
+	probeW := ggui.Unbounded
+	if screen.W != ggui.Unbounded {
+		// Measure within the largest available horizontal side first so
+		// wide content does not thrash the single-entry layout cache on
+		// every paint frame while the popup is open.
+		probeW = max(room, other, 0)
+	}
 	layoutContent := func(cs ggui.Constraints) ggui.Size {
 		defer ggui.EnterLayoutSlotIn(p.env, p, 1).Leave()
 		return p.effect.Layout(cs, p.env)
 	}
-	natural := layoutContent(ggui.Loose(ggui.Sz(max(screen.W-2*edge, 0), maxH)).Hugging(ggui.AxisBoth))
-	room, other := popupRoom(screen, anchor, side, p.gap, edge)
+	natural := layoutContent(ggui.Loose(ggui.Sz(probeW, maxH)).Hugging(ggui.AxisBoth))
 	if natural.W > room && other > room {
 		room, side = other, popupOppositeSide(side)
 	}
 	size := natural
-	if size.W > room {
+	if size.W > max(room, 0) {
 		size = layoutContent(ggui.Loose(ggui.Sz(max(room, 0), maxH)).Hugging(ggui.AxisBoth))
 	}
 	x := anchor.Origin.X + anchor.Size.W + p.gap

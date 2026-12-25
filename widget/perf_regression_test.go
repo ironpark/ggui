@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // TestNoRepaintOnIdlePointerEvents verifies that no-op pointer events (idle
@@ -341,4 +343,344 @@ func TestTextInputColorsMultiAndSinglePiece(t *testing.T) {
 	p1 := ggui.NewProbe(w1, ggui.Sz(200, 40))
 	defer p1.Close()
 	p1.Frame()
+}
+
+// TestStickyDoesNotInvalidateCachedSiblingOnScroll verifies that StickyWidget
+// reads horizontal orientation from scrollPortOf(env) rather than calling
+// ScrollViewportOf(env), so it does not set viewportRead=true and invalidate
+// CachedWidget siblings or descendants on every scroll frame.
+func TestStickyDoesNotInvalidateCachedSiblingOnScroll(t *testing.T) {
+	t.Parallel()
+	t.Run("vertical", func(t *testing.T) {
+		t.Parallel()
+		siblingLayouts := 0
+		bodyLayouts := 0
+		cachedSibling := ggui.Cached(ggui.FromFuncs(
+			func(c ggui.Constraints, _ ggui.Env) ggui.Size {
+				siblingLayouts++
+				return c.Constrain(ggui.Sz(100, 40))
+			},
+			func(*ggui.Canvas, ggui.Rect) {},
+		))
+		cachedBody := ggui.Cached(ggui.FromFuncs(
+			func(c ggui.Constraints, _ ggui.Env) ggui.Size {
+				bodyLayouts++
+				return c.Constrain(ggui.Sz(100, 300))
+			},
+			func(*ggui.Canvas, ggui.Rect) {},
+		))
+		sticky := Sticky(EmptyBox().Size(100, 20), cachedBody)
+		offset := ggui.State(0.0)
+		p := ggui.NewProbe(Scroll(Column(sticky, cachedSibling)).BindOffset(offset), ggui.Sz(100, 100))
+		defer p.Close()
+		p.Frame()
+		if siblingLayouts != 1 || bodyLayouts != 1 {
+			t.Fatalf("initial layouts: sibling=%d body=%d, want 1, 1", siblingLayouts, bodyLayouts)
+		}
+		if sticky.Pinned() {
+			t.Fatal("sticky pinned at offset 0")
+		}
+		for _, off := range []float64{30, 60, 120} {
+			reactive.Set(offset, off)
+			p.Frame()
+			if !sticky.Pinned() {
+				t.Fatalf("sticky not pinned at offset %v", off)
+			}
+			if siblingLayouts != 1 {
+				t.Fatalf("Cached sibling invalidated on scroll to %v: layouts=%d, want 1", off, siblingLayouts)
+			}
+			if bodyLayouts != 1 {
+				t.Fatalf("Cached sticky body invalidated on scroll to %v: layouts=%d, want 1", off, bodyLayouts)
+			}
+		}
+	})
+
+	t.Run("horizontal", func(t *testing.T) {
+		t.Parallel()
+		siblingLayouts := 0
+		cachedSibling := ggui.Cached(ggui.FromFuncs(
+			func(c ggui.Constraints, _ ggui.Env) ggui.Size {
+				siblingLayouts++
+				return c.Constrain(ggui.Sz(40, 100))
+			},
+			func(*ggui.Canvas, ggui.Rect) {},
+		))
+		sticky := Sticky(EmptyBox().Size(20, 100), EmptyBox().Size(300, 100))
+		offset := ggui.State(0.0)
+		p := ggui.NewProbe(Scroll(Row(sticky, cachedSibling)).Horizontal().BindOffset(offset), ggui.Sz(100, 100))
+		defer p.Close()
+		p.Frame()
+		if siblingLayouts != 1 {
+			t.Fatalf("initial horizontal sibling layouts=%d, want 1", siblingLayouts)
+		}
+		reactive.Set(offset, 50)
+		p.Frame()
+		if !sticky.Pinned() {
+			t.Fatal("horizontal sticky did not pin")
+		}
+		if siblingLayouts != 1 {
+			t.Fatalf("Cached sibling invalidated on horizontal scroll: layouts=%d, want 1", siblingLayouts)
+		}
+	})
+
+	t.Run("viewport_fallback_without_port", func(t *testing.T) {
+		t.Parallel()
+		sticky := Sticky(EmptyBox().Size(20, 40), EmptyBox().Size(80, 40))
+		env := (ggui.Env{}).With(viewportKey, ScrollViewport{Horizontal: true})
+		got := sticky.Layout(ggui.Loose(ggui.Sz(200, 200)), env)
+		if !sticky.horizontal || got != ggui.Sz(100, 200) {
+			t.Fatalf("fallback horizontal=%v size=%v, want true (100x200)", sticky.horizontal, got)
+		}
+	})
+}
+
+// TestBoxDashedBorderScrollReusesLocalDashes verifies that translating a
+// dashed Box (e.g. while scrolling) reuses the cached local contour and dash
+// segments without re-running Contour/dashAlong, and that steady frames do not
+// rebuild the path.
+func TestBoxDashedBorderScrollReusesLocalDashes(t *testing.T) {
+	t.Parallel()
+	red := color.NRGBA{R: 255, A: 255}
+	box := EmptyBox().Size(120, 60).Radius(16).Border(4, red).Dashed(12, 8)
+	box.Layout(ggui.Tight(ggui.Sz(120, 60)), ggui.Env{})
+
+	img := ggfx.NewImage(200, 200)
+	defer img.Deallocate()
+	c := &ggui.Canvas{Image: img}
+
+	r1 := ggui.Rct(ggui.Pt(10, 10), ggui.Sz(120, 60))
+	box.Paint(c, r1)
+	if box.deco == nil || box.deco.dashes.whole || len(box.deco.dashes.segs) == 0 {
+		t.Fatal("expected local dash segments to be cached")
+	}
+	key1 := box.deco.dashes.key
+	bounds1 := box.deco.dashes.path.Bounds()
+
+	// Stamp a sentinel into the cached contour line; if Contour runs again on
+	// scroll, the sentinel will be overwritten.
+	sentinel := ggui.Pt(-99999, -88888)
+	box.deco.dashes.line[0] = sentinel
+
+	r2 := ggui.Rct(ggui.Pt(10, 42), ggui.Sz(120, 60))
+	box.Paint(c, r2)
+	if box.deco.dashes.key != key1 {
+		t.Fatalf("dashKey changed on origin shift: %+v -> %+v", key1, box.deco.dashes.key)
+	}
+	if box.deco.dashes.line[0] != sentinel {
+		t.Fatal("Contour/dashAlong rebuilt on scroll origin shift")
+	}
+	bounds2 := box.deco.dashes.path.Bounds()
+	if math.Abs(bounds2.Origin.X-bounds1.Origin.X) > 1e-6 ||
+		math.Abs((bounds2.Origin.Y-bounds1.Origin.Y)-32) > 1e-6 ||
+		math.Abs(bounds2.Size.W-bounds1.Size.W) > 1e-6 ||
+		math.Abs(bounds2.Size.H-bounds1.Size.H) > 1e-6 {
+		t.Fatalf("translated dash bounds = %+v, want %+v shifted by (0, 32)", bounds2, bounds1)
+	}
+
+	// Steady frame at the same origin leaves the path untouched.
+	box.deco.dashes.path.Reset()
+	box.Paint(c, r2)
+	if got := box.deco.dashes.path.Bounds(); got != (ggui.Rect{}) {
+		t.Fatalf("steady frame rebuilt dashed path: %+v", got)
+	}
+}
+
+// TestPopupPlaceBesideNoCacheThrash verifies that PopupWidget.placeBeside
+// probes max(room, other, 0) first so wide content does not thrash its layout
+// cache twice per paint frame while open, while still flipping sides properly.
+func TestPopupPlaceBesideNoCacheThrash(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		anchorAt ggui.Point
+		side     PopupSide
+		wantSide PopupSide
+	}{
+		{"right_stays_clamped", ggui.Pt(100, 100), PopupRight, PopupRight},
+		{"right_flips_left", ggui.Pt(260, 100), PopupRight, PopupLeft},
+		{"left_flips_right", ggui.Pt(40, 100), PopupLeft, PopupRight},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			layouts := 0
+			content := ggui.Cached(ggui.FromFuncs(
+				func(c ggui.Constraints, _ ggui.Env) ggui.Size {
+					layouts++
+					return c.Constrain(ggui.Sz(280, 60))
+				},
+				func(*ggui.Canvas, ggui.Rect) {},
+			))
+			pop := Popup(EmptyBox().Size(40, 20), content).Side(tc.side).Animated(false)
+			root := Padding(pop, tc.anchorAt.Y, 0, 0, tc.anchorAt.X)
+			p := ggui.NewProbe(Align(root).At(0, 0), ggui.Sz(340, 240))
+			defer p.Close()
+			pop.Show()
+			p.Frame()
+			if pop.placed != tc.wantSide {
+				t.Fatalf("placed on %v, want %v", pop.placed, tc.wantSide)
+			}
+			if layouts != 1 {
+				t.Fatalf("content laid out %d times on first open frame, want 1", layouts)
+			}
+			// Subsequent paint frames while open must hit the single-entry cache.
+			p.Frame()
+			p.Frame()
+			if layouts != 1 {
+				t.Fatalf("content layout cache thrashed across paint frames: layouts=%d, want 1", layouts)
+			}
+		})
+	}
+}
+
+// TestCompositeBoundVisualsSkipLayout verifies that bound visual properties on
+// OpacityWidget, BackdropBlurWidget, and BlurWidget read on the Paint channel,
+// skipping Layout and triggering FramePartial with proper damage bounds.
+func TestCompositeBoundVisualsSkipLayout(t *testing.T) {
+	t.Run("Opacity", func(t *testing.T) {
+		alpha := ggui.State(1.0)
+		layouts := 0
+		tg := &tapTarget{size: ggui.Sz(40, 40)}
+		var op *OpacityWidget
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			child := ggui.FromFuncs(
+				func(c ggui.Constraints, env ggui.Env) ggui.Size {
+					layouts++
+					return tg.Layout(c, env)
+				},
+				tg.Paint,
+			)
+			op = Opacity(child, 1).BindOpacity(alpha)
+			return Column(op, EmptyBox().Size(100, 100))
+		}, ggui.Sz(300, 200))
+		defer p.Close()
+		p.Step(0)
+		if layouts != 1 || op.shown != 1 {
+			t.Fatalf("initial layouts=%d shown=%v, want 1, 1", layouts, op.shown)
+		}
+
+		for _, next := range []float64{0.5, 0.25, 0.0, 1.0} {
+			reactive.Set(alpha, next)
+			fr := p.Step(16 * time.Millisecond)
+			if fr.Painted != ggui.FramePartial {
+				t.Fatalf("opacity=%v painted %v, want FramePartial", next, fr.Painted)
+			}
+			if layouts != 1 {
+				t.Fatalf("opacity=%v triggered Layout (layouts=%d, want 1)", next, layouts)
+			}
+			if op.shown != next {
+				t.Fatalf("opacity=%v: shown=%v", next, op.shown)
+			}
+		}
+
+		// Transition to 0 and verify child still takes input.
+		reactive.Set(alpha, 0.0)
+		p.Step(16 * time.Millisecond)
+		p.Click(ggui.Pt(10, 10))
+		p.Step(16 * time.Millisecond)
+		if len(tg.taps()) != 1 {
+			t.Fatalf("invisible bound Opacity child taps=%d, want 1", len(tg.taps()))
+		}
+	})
+
+	t.Run("BackdropBlur", func(t *testing.T) {
+		sigma := ggui.State(4.0)
+		layouts := 0
+		var bb *BackdropBlurWidget
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			child := ggui.FromFuncs(
+				func(c ggui.Constraints, _ ggui.Env) ggui.Size {
+					layouts++
+					return c.Constrain(ggui.Sz(50, 30))
+				},
+				func(*ggui.Canvas, ggui.Rect) {},
+			)
+			bb = BackdropBlur(child, 0).Radius(8).BindSigma(sigma)
+			return Column(bb, EmptyBox().Size(100, 100))
+		}, ggui.Sz(300, 200))
+		defer p.Close()
+		p.Step(0)
+		if layouts != 1 || bb.shown != 4 {
+			t.Fatalf("initial layouts=%d shown=%v, want 1, 4", layouts, bb.shown)
+		}
+		for _, next := range []float64{10.0, 2.0, 0.0} {
+			reactive.Set(sigma, next)
+			fr := p.Step(16 * time.Millisecond)
+			if fr.Painted != ggui.FramePartial {
+				t.Fatalf("backdrop sigma=%v painted %v, want FramePartial", next, fr.Painted)
+			}
+			if layouts != 1 {
+				t.Fatalf("backdrop sigma=%v triggered Layout (layouts=%d, want 1)", next, layouts)
+			}
+			if bb.shown != next {
+				t.Fatalf("backdrop sigma=%v: shown=%v", next, bb.shown)
+			}
+		}
+	})
+
+	t.Run("Blur", func(t *testing.T) {
+		sigma := ggui.State(4.0)
+		layouts := 0
+		var bl *BlurWidget
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			child := ggui.FromFuncs(
+				func(c ggui.Constraints, _ ggui.Env) ggui.Size {
+					layouts++
+					return c.Constrain(ggui.Sz(40, 30))
+				},
+				func(*ggui.Canvas, ggui.Rect) {},
+			)
+			bl = Blur(child, 0).BindSigma(sigma)
+			return Padding(bl, 40)
+		}, ggui.Sz(300, 200))
+		defer p.Close()
+		p.Step(0)
+		if layouts != 1 || bl.shown != 4 {
+			t.Fatalf("initial layouts=%d shown=%v, want 1, 4", layouts, bl.shown)
+		}
+		reactive.Set(sigma, 2.0)
+		fr := p.Step(16 * time.Millisecond)
+		if fr.Painted != ggui.FramePartial {
+			t.Fatalf("blur sigma=2 painted %v, want FramePartial", fr.Painted)
+		}
+		if layouts != 1 {
+			t.Fatalf("blur sigma=2 triggered Layout (layouts=%d, want 1)", layouts)
+		}
+		if bl.shown != 2 {
+			t.Fatalf("blur shown=%v, want 2", bl.shown)
+		}
+		// Previous sigma was 4 -> damage must cover rect (40,40,40,30) grown by ceil(3*4)=12.
+		wantHalo := ggui.Rct(ggui.Pt(40, 40), ggui.Sz(40, 30)).Grow(12)
+		covered := false
+		for _, d := range fr.Damage {
+			if d.Intersect(wantHalo) == wantHalo {
+				covered = true
+			}
+		}
+		if !covered {
+			t.Fatalf("blur partial damage %v does not cover 3*sigma halo %v", fr.Damage, wantHalo)
+		}
+	})
+
+	t.Run("StrictDiff", func(t *testing.T) {
+		t.Parallel()
+		alpha := ggui.State(0.8)
+		blurSigma := ggui.State(3.0)
+		glassSigma := ggui.State(6.0)
+		root := Column(
+			Opacity(EmptyBox().Size(40, 20).Fill(color.White), 1).BindOpacity(alpha),
+			Blur(EmptyBox().Size(40, 20).Fill(color.Black), 0).BindSigma(blurSigma),
+			BackdropBlur(EmptyBox().Size(40, 20), 0).BindSigma(glassSigma),
+		)
+		p := ggui.NewProbe(topLeft(root), ggui.Sz(200, 200)).Strict()
+		defer p.Close()
+		p.Frame()
+		reactive.Set(alpha, 0.3)
+		reactive.Set(blurSigma, 1.5)
+		reactive.Set(glassSigma, 10.0)
+		p.Frame()
+		reactive.Set(alpha, 0.0)
+		reactive.Set(blurSigma, 0.0)
+		reactive.Set(glassSigma, 0.0)
+		p.Frame()
+	})
 }

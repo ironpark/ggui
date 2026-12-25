@@ -51,7 +51,9 @@ func (s *StickyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
 	s.port = scrollPortOf(env)
 	s.horizontal = false
-	if vp, ok := ScrollViewportOf(env); ok {
+	if s.port != nil {
+		s.horizontal = s.port.horizontal
+	} else if vp, ok := ScrollViewportOf(env); ok {
 		s.horizontal = vp.Horizontal
 	}
 	// Across the axis both stretch to the section, so a pinned header

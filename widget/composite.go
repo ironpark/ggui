@@ -1,7 +1,10 @@
 package widget
 
 import (
+	"math"
+
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
@@ -11,13 +14,64 @@ import (
 // blurred, over a blurred backdrop, faded, transformed or cut to a shape.
 // None changes layout.
 
+// readPaintBlurSigma evaluates src on the Paint channel and records its
+// dependencies against r grown by ceil(3 * max(prev, cur)), covering both the
+// previous and current Gaussian blur halos on partial repaints.
+func readPaintBlurSigma(dst *ggui.Canvas, r ggui.Rect, prev float64, src ggui.Source[float64]) float64 {
+	var deps [4]reactive.LayoutSource
+	var n int
+	var extra []reactive.LayoutSource
+	var out float64
+	reactive.Measure(func(dep reactive.LayoutSource, _ uint64) {
+		if n < len(deps) {
+			deps[n] = dep
+			n++
+		} else {
+			extra = append(extra, dep)
+		}
+	}, func() {
+		out = reactive.Get(src)
+	})
+	bounds := r.Grow(blurDamagePad(prev, out))
+	for _, dep := range deps[:n] {
+		if dst != nil {
+			dst.RecordPaintRead(bounds, dep)
+		} else {
+			ggui.RecordPaintRead(bounds, dep)
+		}
+	}
+	for _, dep := range extra {
+		if dst != nil {
+			dst.RecordPaintRead(bounds, dep)
+		} else {
+			ggui.RecordPaintRead(bounds, dep)
+		}
+	}
+	return out
+}
+
+func blurDamagePad(prev, cur float64) float64 {
+	m := 0.0
+	if prev > 0 && !math.IsInf(prev, 0) {
+		m = prev
+	}
+	if cur > m && !math.IsInf(cur, 0) {
+		m = cur
+	}
+	if m <= 0 {
+		return 0
+	}
+	return math.Ceil(3 * m)
+}
+
 // BlurWidget paints its child blurred. Build one with Blur.
 type BlurWidget struct {
 	widgetseal.Impl
-	props property.Owner
-	child ggui.Widget
-	sigma property.Value[float64]
-	shown float64
+	props    property.Owner
+	child    ggui.Widget
+	sigma    float64
+	sigmaSrc ggui.Source[float64]
+	shown    float64
 }
 
 // Blur paints child blurred by a Gaussian of sigma logical pixels; zero
@@ -26,20 +80,29 @@ type BlurWidget struct {
 //	widget.Blur(content, 0).BindSigma(blur) // a Tween that eases a blur in
 func Blur(child ggui.Widget, sigma float64) *BlurWidget {
 	mustChild("Blur", child)
-	b := &BlurWidget{child: child}
-	b.sigma.Set(sigma)
-	return b
+	return &BlurWidget{child: child, sigma: sigma, shown: sigma}
 }
 
-// Sigma sets the blur's standard deviation in logical pixels.
+// Sigma sets the blur's standard deviation in logical pixels and detaches any
+// BindSigma source.
 func (b *BlurWidget) Sigma(v float64) *BlurWidget {
-	property.Set(&b.props, &b.sigma, v)
+	changed := b.sigmaSrc != nil || !property.Equal(b.sigma, v)
+	b.sigmaSrc = nil
+	b.sigma = v
+	if changed {
+		b.props.Changed()
+	}
 	return b
 }
 
-// BindSigma follows a non-nil sigma reader.
+// BindSigma follows a non-nil sigma reader on the Paint channel, triggering a
+// partial repaint without re-running Layout when it changes.
 func (b *BlurWidget) BindSigma(r ggui.Readable[float64]) *BlurWidget {
-	property.Bind(&b.props, &b.sigma, r, "BindSigma")
+	property.Require(r, "BindSigma")
+	if !property.Same(b.sigmaSrc, r) {
+		b.sigmaSrc = r
+		b.props.Changed()
+	}
 	return b
 }
 
@@ -57,24 +120,32 @@ func (b *BlurWidget) Baseline() (float64, bool) { return ggui.BaselineOf(b.child
 // Layout implements Widget.
 func (b *BlurWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer b.props.Layout().EndLayout()
-	b.shown = b.sigma.Get()
+	if b.sigmaSrc == nil {
+		b.shown = b.sigma
+	}
 	return ggui.MeasureWidget(b.child, c, env)
 }
 
 // Paint implements Widget.
 func (b *BlurWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Blur(r, b.shown, func(dst *ggui.Canvas) { dst.Paint(b.child, r) })
+	sigma := b.sigma
+	if b.sigmaSrc != nil {
+		sigma = readPaintBlurSigma(dst, r, b.shown, b.sigmaSrc)
+	}
+	b.shown = sigma
+	dst.Blur(r, sigma, func(dst *ggui.Canvas) { dst.Paint(b.child, r) })
 }
 
 // BackdropBlurWidget blurs what lies behind it and paints its child on top:
 // a frosted panel. Build one with BackdropBlur.
 type BackdropBlurWidget struct {
 	widgetseal.Impl
-	props  property.Owner
-	child  ggui.Widget
-	sigma  property.Value[float64]
-	shown  float64
-	radius float64
+	props    property.Owner
+	child    ggui.Widget
+	sigma    float64
+	sigmaSrc ggui.Source[float64]
+	shown    float64
+	radius   float64
 }
 
 // BackdropBlur blurs what has been painted under child by a Gaussian of
@@ -84,20 +155,29 @@ type BackdropBlurWidget struct {
 //
 //	widget.BackdropBlur(widget.Box(menu).Fill(glass).Radius(12), 16).Radius(12)
 func BackdropBlur(child ggui.Widget, sigma float64) *BackdropBlurWidget {
-	b := &BackdropBlurWidget{child: child}
-	b.sigma.Set(sigma)
-	return b
+	return &BackdropBlurWidget{child: child, sigma: sigma, shown: sigma}
 }
 
-// Sigma sets the blur's standard deviation in logical pixels.
+// Sigma sets the blur's standard deviation in logical pixels and detaches any
+// BindSigma source.
 func (b *BackdropBlurWidget) Sigma(v float64) *BackdropBlurWidget {
-	property.Set(&b.props, &b.sigma, v)
+	changed := b.sigmaSrc != nil || !property.Equal(b.sigma, v)
+	b.sigmaSrc = nil
+	b.sigma = v
+	if changed {
+		b.props.Changed()
+	}
 	return b
 }
 
-// BindSigma follows a non-nil sigma reader.
+// BindSigma follows a non-nil sigma reader on the Paint channel, triggering a
+// partial repaint without re-running Layout when it changes.
 func (b *BackdropBlurWidget) BindSigma(r ggui.Readable[float64]) *BackdropBlurWidget {
-	property.Bind(&b.props, &b.sigma, r, "BindSigma")
+	property.Require(r, "BindSigma")
+	if !property.Same(b.sigmaSrc, r) {
+		b.sigmaSrc = r
+		b.props.Changed()
+	}
 	return b
 }
 
@@ -126,7 +206,9 @@ func (b *BackdropBlurWidget) Baseline() (float64, bool) {
 // Layout implements Widget.
 func (b *BackdropBlurWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer b.props.Layout().EndLayout()
-	b.shown = b.sigma.Get()
+	if b.sigmaSrc == nil {
+		b.shown = b.sigma
+	}
 	if b.child == nil {
 		return c.Constrain(ggui.Sz(xutil.Bounded(c.MaxW, 0), xutil.Bounded(c.MaxH, 0)))
 	}
@@ -135,7 +217,12 @@ func (b *BackdropBlurWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 
 // Paint implements Widget.
 func (b *BackdropBlurWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.BackdropBlur(r, b.radius, b.shown)
+	sigma := b.sigma
+	if b.sigmaSrc != nil {
+		sigma = readPaintSource(dst, r, b.sigmaSrc)
+	}
+	b.shown = sigma
+	dst.BackdropBlur(r, b.radius, sigma)
 	if b.child != nil {
 		dst.Paint(b.child, r)
 	}
@@ -185,10 +272,11 @@ func (m *MaskWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // faded on its own. Build one with Opacity.
 type OpacityWidget struct {
 	widgetseal.Impl
-	props   property.Owner
-	child   ggui.Widget
-	opacity property.Value[float64]
-	shown   float64
+	props      property.Owner
+	child      ggui.Widget
+	opacity    float64
+	opacitySrc ggui.Source[float64]
+	shown      float64
 }
 
 // Opacity paints child at opacity, from 0, invisible, to 1, as it is. An
@@ -196,9 +284,7 @@ type OpacityWidget struct {
 // Opacity does; wrap it in Inert as well to stop that.
 func Opacity(child ggui.Widget, opacity float64) *OpacityWidget {
 	mustChild("Opacity", child)
-	o := &OpacityWidget{child: child}
-	o.opacity.Set(opacity)
-	return o
+	return &OpacityWidget{child: child, opacity: opacity, shown: xutil.Clamp(opacity, 0, 1)}
 }
 
 // ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Opacity.
@@ -209,15 +295,27 @@ func (o *OpacityWidget) ProxyChild() ggui.Widget {
 	return o.child
 }
 
-// Opacity sets the opacity, clamped to [0, 1].
+// Opacity sets the opacity, clamped to [0, 1], and detaches any BindOpacity
+// source.
 func (o *OpacityWidget) Opacity(v float64) *OpacityWidget {
-	property.Set(&o.props, &o.opacity, v)
+	changed := o.opacitySrc != nil || !property.Equal(o.opacity, v)
+	o.opacitySrc = nil
+	o.opacity = v
+	if changed {
+		o.props.Changed()
+	}
 	return o
 }
 
-// BindOpacity follows a non-nil opacity reader, a Tween say.
+// BindOpacity follows a non-nil opacity reader, a Tween say, on the Paint
+// channel, triggering a partial repaint without re-running Layout when it
+// changes.
 func (o *OpacityWidget) BindOpacity(r ggui.Readable[float64]) *OpacityWidget {
-	property.Bind(&o.props, &o.opacity, r, "BindOpacity")
+	property.Require(r, "BindOpacity")
+	if !property.Same(o.opacitySrc, r) {
+		o.opacitySrc = r
+		o.props.Changed()
+	}
 	return o
 }
 
@@ -227,7 +325,9 @@ func (o *OpacityWidget) Baseline() (float64, bool) { return ggui.BaselineOf(o.ch
 // Layout implements Widget.
 func (o *OpacityWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer o.props.Layout().EndLayout()
-	o.shown = xutil.Clamp(o.opacity.Get(), 0, 1)
+	if o.opacitySrc == nil {
+		o.shown = xutil.Clamp(o.opacity, 0, 1)
+	}
 	return ggui.MeasureWidget(o.child, c, env)
 }
 
@@ -235,15 +335,21 @@ func (o *OpacityWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // layer, and an invisible one with no image, so that it still registers its
 // input and semantics.
 func (o *OpacityWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	shown := o.opacity
+	if o.opacitySrc != nil {
+		shown = readPaintSource(dst, r, o.opacitySrc)
+	}
+	shown = xutil.Clamp(shown, 0, 1)
+	o.shown = shown
 	switch {
-	case o.shown >= 1 || dst == nil:
+	case shown >= 1 || dst == nil:
 		dst.Paint(o.child, r)
 		return
-	case o.shown <= 0:
+	case shown <= 0:
 		dst.Invisible().Paint(o.child, r)
 		return
 	}
-	dst.Layer(ggui.LayerOptions{Fade: 1 - o.shown, Bounds: r}, func(layer *ggui.Canvas) { layer.Paint(o.child, r) })
+	dst.Layer(ggui.LayerOptions{Fade: 1 - shown, Bounds: r}, func(layer *ggui.Canvas) { layer.Paint(o.child, r) })
 }
 
 // TransformWidget paints its child scaled, turned and moved, about an origin

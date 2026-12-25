@@ -111,7 +111,12 @@ func (s *shownColor) set(c color.Color, changed func()) {
 	s.given, s.shown = c, c
 }
 
-func (s *shownColor) layout(env ggui.Env) { s.shown = ggui.ResolveColor(s.given, env) }
+func (s *shownColor) layout(env ggui.Env) {
+	if s.given == nil {
+		return
+	}
+	s.shown = ggui.ResolveColor(s.given, env)
+}
 
 // decorate returns the box's boxDeco, making it on first use.
 func (b *BoxWidget) decorate() *boxDeco {
@@ -142,7 +147,7 @@ func (b *BoxWidget) GGUIFills(token widgetseal.Token, env ggui.Env) ggui.Axes {
 	if b.child == nil || own == ggui.AxisBoth {
 		return ggui.AxisNone
 	}
-	return ggui.InternalFillsIn(b.child, env, token) &^ own
+	return fillsOf(b.child, env) &^ own
 }
 
 // ownAxes are the axes the box sets a size on: a Width or Height, or a
@@ -786,7 +791,8 @@ func (b *BoxWidget) paintDashedBorder(dst *ggui.Canvas, r ggui.Rect, corners ggu
 	}
 	d := b.deco
 	if math.IsNaN(bw) || math.IsInf(bw, 0) || !(r.Size.W > 0) || !(r.Size.H > 0) ||
-		math.IsNaN(r.Origin.X) || math.IsNaN(r.Origin.Y) || math.IsInf(r.Size.W, 0) || math.IsInf(r.Size.H, 0) {
+		math.IsNaN(r.Origin.X) || math.IsNaN(r.Origin.Y) || math.IsInf(r.Origin.X, 0) || math.IsInf(r.Origin.Y, 0) ||
+		math.IsInf(r.Size.W, 0) || math.IsInf(r.Size.H, 0) {
 		return
 	}
 	if bw >= r.Size.W || bw >= r.Size.H || d.dashGap <= 0 {
@@ -798,16 +804,35 @@ func (b *BoxWidget) paintDashedBorder(dst *ggui.Canvas, r ggui.Rect, corners ggu
 	if !k.Square() {
 		k.Exponent = dst.CornerShape().Exponent()
 	}
-	key := dashKey{rect: r, corners: k.Fit(half), width: bw, dash: d.dash, gap: d.dashGap}
+	key := dashKey{size: r.Size, corners: k.Fit(half), width: bw, dash: d.dash, gap: d.dashGap}
 	if d.dashes.key != key {
 		// The dashes run down the middle of the band the solid border
 		// fills, which is the same line whatever shape rounds the corners.
-		d.dashes.line = key.corners.Contour(d.dashes.line[:0], r.Center(), half, bw/2)
-		d.dashes.key, d.dashes.whole = key, !dashAlong(&d.dashes.path, d.dashes.line, d.dash, d.dashGap)
+		// Built in local (0, 0) coordinates so scrolling only shifts vertices
+		// instead of rebuilding the contour and subdividing dashes.
+		d.dashes.line = key.corners.Contour(d.dashes.line[:0], ggui.Pt(half.W, half.H), half, bw/2)
+		var dashed bool
+		d.dashes.segs, dashed = dashAlong(d.dashes.segs[:0], d.dashes.line, d.dash, d.dashGap)
+		d.dashes.key, d.dashes.whole, d.dashes.pathValid = key, !dashed, false
+		if d.dashes.whole {
+			d.dashes.path.Reset()
+		}
 	}
 	if d.dashes.whole {
 		dst.StrokeRounded(r, corners, bw, col)
 		return
+	}
+	if !d.dashes.pathValid || d.dashes.origin != r.Origin {
+		d.dashes.path.Reset()
+		ox, oy := r.Origin.X, r.Origin.Y
+		for _, s := range d.dashes.segs {
+			if s.move {
+				d.dashes.path.MoveTo(s.x+ox, s.y+oy)
+			} else {
+				d.dashes.path.LineTo(s.x+ox, s.y+oy)
+			}
+		}
+		d.dashes.origin, d.dashes.pathValid = r.Origin, true
 	}
 	dst.StrokePath(&d.dashes.path, bw, col)
 }
@@ -821,19 +846,28 @@ func (b *BoxWidget) inspectRadius() string {
 	return fmt.Sprintf("%s %s %s %s px", inspect.Num(b.corners.TopLeft), inspect.Num(b.corners.TopRight), inspect.Num(b.corners.BottomRight), inspect.Num(b.corners.BottomLeft))
 }
 
-// dashedBorder is the dashes of a border as last painted: the path they
-// are stroked along, built again only when what it was built from changes.
-type dashedBorder struct {
-	key   dashKey
-	line  []ggui.Point // the middle of the border all the way round
-	path  ggui.Path    // the dashes along line
-	whole bool         // the border is not one to dash and is drawn solid
+type dashSeg struct {
+	x, y float64
+	move bool
 }
 
-// dashKey is what a border's dashes are built from: the box, its corners
-// as they are drawn, the border's width and the dashes asked for.
+// dashedBorder is the dashes of a border as last painted: the local dash
+// segments are built again only when size, corners, width, or dash pattern
+// change; moving the box only translates the cached segments into path.
+type dashedBorder struct {
+	key       dashKey
+	line      []ggui.Point // the middle of the border all the way round, in local coordinates
+	segs      []dashSeg    // local MoveTo/LineTo commands for dashes
+	origin    ggui.Point   // origin path was last built for
+	path      ggui.Path    // the dashes along line, translated to origin
+	pathValid bool         // true when path matches segs translated by origin
+	whole     bool         // the border is not one to dash and is drawn solid
+}
+
+// dashKey is what a border's local dashes are built from: the box's size,
+// its corners as they are drawn, the border's width and the dashes asked for.
 type dashKey struct {
-	rect      ggui.Rect
+	size      ggui.Size
 	corners   render.Corners
 	width     float64
 	dash, gap float64
@@ -843,27 +877,26 @@ type dashKey struct {
 // more, whose dashes are too fine to see apart, is drawn solid.
 const maxDashes = 4096
 
-// dashAlong builds in p the dashes of the closed line through pts, from
-// its first point: each rawDash long and rawGap from the next, both
-// stretched or squeezed alike so that a whole number goes round. An
-// infinite gap leaves the one dash. It reports false, and builds nothing,
-// for a line that is not dashed: one no longer than a dash, or one of more
-// than maxDashes.
-func dashAlong(p *ggui.Path, pts []ggui.Point, rawDash, rawGap float64) bool {
-	p.Reset()
+// dashAlong appends to dst the local dash commands of the closed line through
+// pts, from its first point: each rawDash long and rawGap from the next, both
+// stretched or squeezed alike so that a whole number goes round. An infinite
+// gap leaves the one dash. It reports false, and builds nothing, for a line
+// that is not dashed: one no longer than a dash, or one of more than maxDashes.
+func dashAlong(dst []dashSeg, pts []ggui.Point, rawDash, rawGap float64) ([]dashSeg, bool) {
+	dst = dst[:0]
 	length := 0.0
 	for i, a := range pts {
 		b := pts[(i+1)%len(pts)]
 		length += math.Hypot(b.X-a.X, b.Y-a.Y)
 	}
 	if !(length > rawDash) || math.IsInf(length, 0) {
-		return false
+		return dst, false
 	}
 	dash, gap := rawDash, length
 	if !math.IsInf(rawGap, 1) {
 		period := rawDash + rawGap
 		if length/period > maxDashes {
-			return false
+			return dst, false
 		}
 		scale := length / (math.Max(1, math.Round(length/period)) * period)
 		dash, gap = rawDash*scale, rawGap*scale
@@ -873,14 +906,12 @@ func dashAlong(p *ggui.Path, pts []ggui.Point, rawDash, rawGap float64) bool {
 	drawing, started, left := true, false, dash
 	for i, a := range pts {
 		b := pts[(i+1)%len(pts)]
-		run := math.Hypot(b.X-a.X, b.Y-a.Y)
+		dx, dy := b.X-a.X, b.Y-a.Y
+		run := math.Hypot(dx, dy)
 		if run <= 1e-9 {
 			continue
 		}
-		at := func(dist float64) (float64, float64) {
-			t := dist / run
-			return a.X + (b.X-a.X)*t, a.Y + (b.Y-a.Y)*t
-		}
+		invRun := 1 / run
 		for pos := 0.0; pos < run-1e-9; {
 			if left <= 1e-9 {
 				drawing = !drawing
@@ -890,14 +921,16 @@ func dashAlong(p *ggui.Path, pts []ggui.Point, rawDash, rawGap float64) bool {
 			step := min(left, run-pos)
 			if drawing {
 				if !started {
-					p.MoveTo(at(pos))
+					t := pos * invRun
+					dst = append(dst, dashSeg{x: a.X + dx*t, y: a.Y + dy*t, move: true})
 					started = true
 				}
-				p.LineTo(at(pos + step))
+				t := (pos + step) * invRun
+				dst = append(dst, dashSeg{x: a.X + dx*t, y: a.Y + dy*t})
 			}
 			pos += step
 			left -= step
 		}
 	}
-	return true
+	return dst, true
 }

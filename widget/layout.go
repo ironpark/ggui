@@ -138,6 +138,16 @@ type flow struct {
 	// sharedItems is the scratch for the items of a placement after the
 	// first, which keeps its own in its slot.
 	sharedItems []layout.Item
+
+	// Transient per-layout state read by measureFn (cached once to avoid a
+	// closure allocation on every Row/Column layout).
+	measureFn  layout.MeasureFunc
+	curEnv     ggui.Env
+	curItems   []layout.Item
+	hasFlex    []bool
+	curAnyFlex bool
+	curFlex    bool
+	curBase    bool
 }
 
 // Baseline implements Baseliner: the first child's that has one, but for a
@@ -210,6 +220,85 @@ func (f *flow) gapFor(env ggui.Env) float64 {
 	return f.gap
 }
 
+// fillsOf reports the axes w fills under env, fast-pathing common built-in
+// non-proxy widgets to avoid reflection in ggui.InternalFillsIn.
+func fillsOf(w ggui.Widget, env ggui.Env) ggui.Axes {
+	mask := ggui.AxisBoth
+	for range 64 {
+		switch c := w.(type) {
+		case nil,
+			*TextWidget, *RichTextWidget,
+			*ColumnWidget, *RowWidget, *StackWidget, *GridWidget, *WrapWidget,
+			*ScrollWidget, *AlignWidget, *ContainWidget,
+			*StickyWidget, *PopupWidget, *ImageWidget, *SVGWidget,
+			*TextInputWidget, *MaskWidget:
+			return ggui.AxisNone
+		case *BoxWidget:
+			if c == nil || c.child == nil {
+				return ggui.AxisNone
+			}
+			mask &^= c.ownAxes()
+			if mask == ggui.AxisNone {
+				return ggui.AxisNone
+			}
+			w = c.child
+			continue
+		}
+		return ggui.InternalFillsIn(w, env, widgetseal.Token{}) & mask
+	}
+	return ggui.InternalFillsIn(w, env, widgetseal.Token{}) & mask
+}
+
+// flowItemFor resolves a flow child's layout.Item and whether it carries
+// FlexRole, fast-pathing common concrete widgets to avoid reflection in
+// ggui.RoleOfIn and ggui.InternalFillsIn.
+func flowItemFor(w ggui.Widget, env ggui.Env, across ggui.Axes) (layout.Item, bool) {
+	switch c := w.(type) {
+	case nil,
+		*TextWidget, *RichTextWidget,
+		*ColumnWidget, *RowWidget, *StackWidget, *GridWidget, *WrapWidget,
+		*ScrollWidget, *AlignWidget, *ContainWidget,
+		*StickyWidget, *PopupWidget, *ImageWidget, *SVGWidget,
+		*TextInputWidget, *MaskWidget:
+		return layout.Item{}, false
+	case *BoxWidget:
+		if c == nil || c.child == nil {
+			return layout.Item{}, false
+		}
+		own := c.ownAxes()
+		if own == ggui.AxisBoth {
+			return layout.Item{}, false
+		}
+		return layout.Item{Stretch: (fillsOf(c.child, env)&^own)&across != 0}, false
+	case FlexItem:
+		if c.role != nil {
+			return layout.Item{
+				Weight:  c.data.Weight,
+				Loose:   c.data.Loose,
+				Shrink:  c.data.Shrink,
+				Stretch: fillsOf(c.child, env)&across != 0,
+			}, true
+		}
+	case *FlexItem:
+		if c != nil && c.role != nil {
+			return layout.Item{
+				Weight:  c.data.Weight,
+				Loose:   c.data.Loose,
+				Shrink:  c.data.Shrink,
+				Stretch: fillsOf(c.child, env)&across != 0,
+			}, true
+		}
+	}
+	var item layout.Item
+	var isFlex bool
+	if data, ok := ggui.RoleOfIn(FlexRole, w, env); ok {
+		item = layout.Item{Weight: data.Weight, Loose: data.Loose, Shrink: data.Shrink}
+		isFlex = true
+	}
+	item.Stretch = fillsOf(w, env)&across != 0
+	return item, isFlex
+}
+
 func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer ggui.EndParentLayoutIn(env, f)
 	shared := useRectSlot(env, &f.slotHash, &f.slotMulti, &f.rects)
@@ -222,64 +311,37 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	*itemsAt = resize(*itemsAt, len(f.children))
 	items := *itemsAt
 	across := ggui.AxisBoth &^ f.axis().HugAxis()
-	var flexBuf [64]bool
-	var hasFlex []bool
-	if len(f.children) <= len(flexBuf) {
-		hasFlex = flexBuf[:len(f.children)]
-	}
 	anyFlex := false
 	for i, child := range f.children {
-		var item layout.Item
-		if data, ok := ggui.RoleOfIn(FlexRole, child, env); ok {
-			item = layout.Item{Weight: data.Weight, Loose: data.Loose, Shrink: data.Shrink}
-			if hasFlex == nil {
-				hasFlex = make([]bool, len(f.children))
+		item, isFlex := flowItemFor(child, env, across)
+		if isFlex {
+			if !anyFlex {
+				f.hasFlex = resize(f.hasFlex, len(f.children))
+				clear(f.hasFlex)
+				anyFlex = true
 			}
-			hasFlex[i] = true
-			anyFlex = true
+			f.hasFlex[i] = true
 		}
-		item.Stretch = ggui.InternalFillsIn(child, env, widgetseal.Token{})&across != 0
 		items[i] = item
 	}
-	byBaseline := f.horizontal && f.align == AlignBaseline
 	mainMax := c.MaxH
 	if f.horizontal {
 		mainMax = c.MaxW
 	}
-	flexible := !math.IsInf(mainMax, 1)
+	if f.measureFn == nil {
+		f.measureFn = f.measureChild
+	}
+	f.curEnv = env
+	f.curItems = items
+	f.curAnyFlex = anyFlex
+	f.curFlex = !math.IsInf(mainMax, 1)
+	f.curBase = f.horizontal && f.align == AlignBaseline
 	result := f.engine.Flow(c, layout.FlowStyle{
 		Axis: f.axis(), Gap: f.gapFor(env), Justify: f.justify, Align: f.align,
 		Direction: env.Direction(),
-	}, items, func(i int, c ggui.Constraints) layout.Measurement {
-		var guard *flexGuard
-		if anyFlex && hasFlex[i] {
-			guard = findFlexGuard(f.children[i], env)
-		}
-		if reactive.Debug && !flexible && items[i].Weight > 0 {
-			origin := ""
-			if guard != nil {
-				origin = guard.origin
-			}
-			reactive.ReportOnce("flex-unbounded "+origin,
-				"ggui: %s Flex/Expanded/Spacer was laid out inside an unbounded Row or Column (received an unbounded constraint, such as inside a Scroll), so its flex weight had no effect",
-				origin)
-		}
-		if guard != nil {
-			guard.inFlow = true
-			defer func() { guard.inFlow = false }()
-		}
-		parent, slot := f.childSlot(i)
-		if parent != any(f) {
-			// A slot of its own: the flow's sweep never sees it.
-			defer ggui.EndParentLayoutIn(env, parent)
-		}
-		defer ggui.EnterLayoutSlotIn(env, parent, slot).Leave()
-		m := measureWidget(f.children[i], c, env)
-		if byBaseline {
-			m.Baseline, m.HasBaseline = ggui.BaselineOf(f.children[i])
-		}
-		return m
-	})
+	}, items, f.measureFn)
+	f.curEnv = ggui.Env{}
+	f.curItems = nil
 	if shared {
 		ggui.StoreSlotStateIn(env, f, slices.Clone(result.Children))
 		// Which children were stretched can differ between placements too.
@@ -288,6 +350,49 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		f.rects = result.Children
 	}
 	return result.Size
+}
+
+func (f *flow) measureChild(i int, c ggui.Constraints) layout.Measurement {
+	child := f.children[i]
+	env := f.curEnv
+	var guard *flexGuard
+	if f.curAnyFlex && f.hasFlex[i] {
+		if fi, ok := child.(FlexItem); ok {
+			guard = fi.guard
+		} else if fi, ok := child.(*FlexItem); ok && fi != nil {
+			guard = fi.guard
+		} else {
+			guard = findFlexGuard(child, env)
+		}
+	}
+	if reactive.Debug && !f.curFlex && f.curItems[i].Weight > 0 {
+		origin := ""
+		if guard != nil {
+			origin = guard.origin
+		}
+		reactive.ReportOnce("flex-unbounded "+origin,
+			"ggui: %s Flex/Expanded/Spacer was laid out inside an unbounded Row or Column (received an unbounded constraint, such as inside a Scroll), so its flex weight had no effect",
+			origin)
+	}
+	if guard != nil {
+		guard.inFlow = true
+		defer func() { guard.inFlow = false }()
+	}
+	var parent any = f
+	slot := i
+	if f.slotOwner != nil {
+		parent, slot = f.slotOwner(i), 0
+		if parent != any(f) {
+			// A slot of its own: the flow's sweep never sees it.
+			defer ggui.EndParentLayoutIn(env, parent)
+		}
+	}
+	defer ggui.EnterLayoutSlotIn(env, parent, slot).Leave()
+	m := measureWidget(child, c, env)
+	if f.curBase {
+		m.Baseline, m.HasBaseline = ggui.BaselineOf(child)
+	}
+	return m
 }
 
 // childSlot is the layout slot child i is measured in: the flow's slot i,
