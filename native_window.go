@@ -553,3 +553,22 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 		}
 	}
 }
+
+// nativeViewReached is why a frame is painted whole for a native view's slot.
+const nativeViewReached = "native view"
+
+// reachedBy reports whether a frame that paints damage alone may touch a
+// mounted slot: damage lies over its hole or right beside it, where rounding
+// to pixels may take it in, or the slot shows a texture, which only a whole
+// frame takes up anew (see drainOnPaint).
+func (h *nativeWindowHost) reachedBy(damage []Rect) bool {
+	for _, m := range h.mounted {
+		if m.mode != nativeUnderlay {
+			return true
+		}
+		if slices.ContainsFunc(damage, func(d Rect) bool { return rectToImageRect(d.Grow(2)).Overlaps(m.clip) }) {
+			return true
+		}
+	}
+	return false
+}

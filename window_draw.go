@@ -51,12 +51,17 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 	// within is where a frame whose changes a scroll contains paints, in
 	// pixels; empty, the frame paints all of it.
 	var within image.Rectangle
-	// When native view slots are mounted (or were mounted last frame), always
-	// paint whole so scrolled-out slots and new overlays over holes are reconciled cleanly.
-	forceWholeNative := w.natives.activeOrPrevious()
+	// Only a whole frame reconciles the native view slots. One is painted
+	// while they are still settling, or when a scroll moved, which may carry a
+	// slot with it. Any other frame leaves the slots where they are:
+	// drawPartial refuses one that reaches a slot.
+	forceWholeNative := w.natives.pendingResync() || len(contained) > 0 && w.natives.activeOrPrevious()
 	if wanted := len(w.motion) > 0 || len(asked) > 0; dirtyBits != 0 || forceWholeNative {
 		if wanted || len(contained) > 0 {
 			refusePartialDirty(dirtyBits)
+			if dirtyBits == 0 {
+				framestats.Refuse(nativeViewReached)
+			}
 		}
 	} else if len(contained) > 0 {
 		within = w.containedDamage(target, kept, contained, asked)
