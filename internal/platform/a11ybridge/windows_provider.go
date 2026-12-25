@@ -52,7 +52,7 @@ func winElementAt(b *Bridge, f *axFrame, i int) uintptr {
 
 // winIndexOf finds where a node sits in the frame it came from.
 func winIndexOf(f *axFrame, n *a11y.SemNode) int {
-	if i, ok := f.index[axKeyOf(n.ID)]; ok {
+	if i, ok := f.lookup(axKeyOf(n.ID)); ok {
 		return int(i)
 	}
 	return -1

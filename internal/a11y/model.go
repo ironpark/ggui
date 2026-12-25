@@ -267,8 +267,11 @@ func (r TextRun) At(b int) float64 {
 // Key returns h as a map key, or nil when h cannot be one: a handler
 // holding a slice or a map would panic a lookup.
 func Key(h any) any {
-	if h == nil {
+	switch h.(type) {
+	case nil:
 		return nil
+	case string, int, int64, int32, uint, uint64, uint32, uintptr, bool:
+		return h
 	}
 	if t := reflect.TypeOf(h); t == nil || !t.Comparable() {
 		return nil

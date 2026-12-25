@@ -10,6 +10,7 @@
 package a11ybridge
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -58,13 +59,24 @@ func axKeyOf(id a11y.NodeID) axKey {
 	return axKey{rect: id.Rect, role: id.Role}
 }
 
+// axDeltaLimit bounds how many entries an incremental overlay may hold before
+// compacting into a fresh base map.
+const axDeltaLimit = 256
+
 // axFrame is one published tree together with the lookup the bridge needs
 // to answer a query about it: element to node, in one step rather than a
 // scan. Like the tree, it is finished when it is stored and never written
 // again, so the main thread may read it without a lock.
+//
+// Incremental frames share base (and delta/dups when unchanged) with their
+// predecessor, storing only changed keys in a small immutable delta overlay
+// where a negative index marks a removed key.
 type axFrame struct {
 	tree  *a11y.SemTree
-	index map[axKey]int32
+	base  map[axKey]int32
+	delta map[axKey]int32
+	count int
+	dups  map[axKey]struct{} // conservative superset of keys appearing >= 2 times in tree
 }
 
 // newAXFrame indexes a tree by cache key. Two nodes can collide -- an
@@ -72,19 +84,236 @@ type axFrame struct {
 // one child shares them -- in which case the first, which is the outer one,
 // wins; the loser is simply not reachable as an element of its own.
 func newAXFrame(t *a11y.SemTree) *axFrame {
-	f := &axFrame{tree: t, index: make(map[axKey]int32, t.Len())}
-	for i := range t.Len() {
+	return newAXFrameFull(t)
+}
+
+func newAXFrameFull(t *a11y.SemTree) *axFrame {
+	n := t.Len()
+	base := make(map[axKey]int32, n)
+	var dups map[axKey]struct{}
+	for i := range n {
 		k := axKeyOf(t.Ref(i).ID)
-		if _, dup := f.index[k]; !dup {
-			f.index[k] = int32(i)
+		if _, dup := base[k]; !dup {
+			base[k] = int32(i)
+		} else {
+			if dups == nil {
+				dups = make(map[axKey]struct{})
+			}
+			dups[k] = struct{}{}
 		}
 	}
-	return f
+	return &axFrame{tree: t, base: base, count: len(base), dups: dups}
+}
+
+// newAXFrameFrom builds an immutable frame for next, reusing prev's base index
+// when next shares most pages with prev.tree. When incremental is true, removed
+// holds the exact set of keys that were live in prev and absent from next.
+func newAXFrameFrom(prev *axFrame, next *a11y.SemTree) (f *axFrame, removed []axKey, incremental bool) {
+	if prev == nil || prev.tree.Len() != next.Len() || prev.tree.PageCount() != next.PageCount() {
+		return newAXFrameFull(next), nil, false
+	}
+	np := next.PageCount()
+	maxChanged := max(1, np/4)
+	var changedBuf [16]int
+	changed := changedBuf[:0]
+	for p := range np {
+		if !next.SamePage(prev.tree, p) {
+			changed = append(changed, p)
+			if len(changed) > maxChanged {
+				return newAXFrameFull(next), nil, false
+			}
+		}
+	}
+	if len(changed) == 0 {
+		return &axFrame{
+			tree:  next,
+			base:  prev.base,
+			delta: prev.delta,
+			count: prev.count,
+			dups:  prev.dups,
+		}, nil, true
+	}
+
+	// Fast path: if every node on every changed page kept the exact same key
+	// (e.g. a value, checked, expanded, selected, or name update), the entire
+	// key index is unchanged and requires zero map allocations.
+	keysUnchanged := true
+	for _, p := range changed {
+		lo, hi := next.PageRange(p)
+		for i := lo; i < hi; i++ {
+			if axKeyOf(prev.tree.Ref(i).ID) != axKeyOf(next.Ref(i).ID) {
+				keysUnchanged = false
+				break
+			}
+		}
+		if !keysUnchanged {
+			break
+		}
+	}
+	if keysUnchanged {
+		return &axFrame{
+			tree:  next,
+			base:  prev.base,
+			delta: prev.delta,
+			count: prev.count,
+			dups:  prev.dups,
+		}, nil, true
+	}
+
+	newInChanged := make(map[axKey]int32, len(changed)*8)
+	var newDups []axKey
+	for _, p := range changed {
+		lo, hi := next.PageRange(p)
+		for i := lo; i < hi; i++ {
+			k := axKeyOf(next.Ref(i).ID)
+			if _, dup := newInChanged[k]; !dup {
+				newInChanged[k] = int32(i)
+			} else {
+				newDups = append(newDups, k)
+			}
+		}
+	}
+
+	var delta map[axKey]int32
+	ensureDelta := func() {
+		if delta == nil {
+			delta = make(map[axKey]int32, len(prev.delta)+8)
+			for k, v := range prev.delta {
+				delta[k] = v
+			}
+		}
+	}
+	count := prev.count
+
+	processKey := func(k axKey, newIdx int32, inNewChanged bool) bool {
+		oldIdx, hadOld := prev.lookup(k)
+		var wantIdx int32
+		var wantPresent bool
+		switch {
+		case !hadOld:
+			wantIdx, wantPresent = newIdx, true
+		case next.SamePageAt(prev.tree, int(oldIdx)):
+			if inNewChanged {
+				newDups = append(newDups, k)
+				wantIdx, wantPresent = min(oldIdx, newIdx), true
+			} else {
+				wantIdx, wantPresent = oldIdx, true
+			}
+		default:
+			if inNewChanged && newIdx <= oldIdx {
+				wantIdx, wantPresent = newIdx, true
+			} else {
+				if _, wasDup := prev.dups[k]; wasDup {
+					return false
+				}
+				if inNewChanged {
+					wantIdx, wantPresent = newIdx, true
+				} else {
+					wantIdx, wantPresent = -1, false
+				}
+			}
+		}
+		if wantPresent == hadOld && (!wantPresent || wantIdx == oldIdx) {
+			return true
+		}
+		ensureDelta()
+		if wantPresent {
+			if !hadOld {
+				count++
+			}
+			if baseIdx, inBase := prev.base[k]; inBase && baseIdx == wantIdx {
+				delete(delta, k)
+			} else {
+				delta[k] = wantIdx
+			}
+		} else {
+			count--
+			removed = append(removed, k)
+			if _, inBase := prev.base[k]; inBase {
+				delta[k] = -1
+			} else {
+				delete(delta, k)
+			}
+		}
+		return true
+	}
+
+	for k, newIdx := range newInChanged {
+		if !processKey(k, newIdx, true) {
+			return newAXFrameFull(next), nil, false
+		}
+	}
+	var seenOld map[axKey]struct{}
+	for _, p := range changed {
+		lo, hi := prev.tree.PageRange(p)
+		for i := lo; i < hi; i++ {
+			k := axKeyOf(prev.tree.Ref(i).ID)
+			if _, inNew := newInChanged[k]; inNew {
+				continue
+			}
+			if _, done := seenOld[k]; done {
+				continue
+			}
+			if seenOld == nil {
+				seenOld = make(map[axKey]struct{}, 8)
+			}
+			seenOld[k] = struct{}{}
+			if !processKey(k, -1, false) {
+				return newAXFrameFull(next), nil, false
+			}
+		}
+	}
+	if len(delta) > axDeltaLimit {
+		return newAXFrameFull(next), nil, false
+	}
+
+	dups := prev.dups
+	clonedDups := false
+	for _, k := range newDups {
+		if _, ok := dups[k]; !ok {
+			if !clonedDups {
+				dups = make(map[axKey]struct{}, len(prev.dups)+len(newDups))
+				for dk := range prev.dups {
+					dups[dk] = struct{}{}
+				}
+				clonedDups = true
+			}
+			dups[k] = struct{}{}
+		}
+	}
+	outDelta := prev.delta
+	if delta != nil {
+		if len(delta) == 0 {
+			outDelta = nil
+		} else {
+			outDelta = delta
+		}
+	}
+	return &axFrame{
+		tree:  next,
+		base:  prev.base,
+		delta: outDelta,
+		count: count,
+		dups:  dups,
+	}, removed, true
+}
+
+func (f *axFrame) lookup(k axKey) (int32, bool) {
+	if f.delta != nil {
+		if i, ok := f.delta[k]; ok {
+			if i < 0 {
+				return 0, false
+			}
+			return i, true
+		}
+	}
+	i, ok := f.base[k]
+	return i, ok
 }
 
 // at returns the node a key names, if the frame still holds one.
 func (f *axFrame) at(k axKey) (a11y.SemNode, bool) {
-	i, ok := f.index[k]
+	i, ok := f.lookup(k)
 	if !ok {
 		return a11y.SemNode{}, false
 	}
@@ -208,13 +437,20 @@ func (b *Bridge) Publish(t *a11y.SemTree, notices []a11y.Announcement) {
 		}
 		return
 	}
-	f := newAXFrame(t)
+	f, removed, incremental := newAXFrameFrom(b.prev, t)
 	notes := append(axDiff(b.prev, f), axSpeak(notices)...)
 	b.cur.Store(f)
 	b.prev = f
-	b.mu.Lock()
-	gone := b.elems.sweep(f.index)
-	b.mu.Unlock()
+	var gone []uintptr
+	if !incremental {
+		b.mu.Lock()
+		gone = b.elems.sweep(f)
+		b.mu.Unlock()
+	} else if len(removed) > 0 {
+		b.mu.Lock()
+		gone = b.elems.sweepKeys(removed)
+		b.mu.Unlock()
+	}
 	if len(gone) > 0 {
 		b.plat.release(gone)
 	}
@@ -315,7 +551,7 @@ func (b *Bridge) element(k axKey) uintptr {
 	if f == nil || b.plat == nil {
 		return 0
 	}
-	if _, ok := f.index[k]; !ok {
+	if _, ok := f.lookup(k); !ok {
 		return 0
 	}
 	b.mu.Lock()
@@ -430,10 +666,37 @@ func (e *axElems) keyOf(handle int64) (axKey, bool) {
 // for the platform to release. Nothing is compared but liveness: an
 // element answers from the published tree every time it is asked, so a node
 // whose name, value or bounds changed needs no new object and no update.
-func (e *axElems) sweep(live map[axKey]int32) []uintptr {
+func (e *axElems) sweep(live *axFrame) []uintptr {
+	if len(e.byKey) == 0 {
+		return nil
+	}
 	var gone []uintptr
 	for key, h := range e.byKey {
-		if _, ok := live[key]; ok {
+		if live != nil {
+			if _, ok := live.lookup(key); ok {
+				continue
+			}
+		}
+		slot, _ := axUnpack(h)
+		s := &e.slots[slot]
+		gone = append(gone, s.elem)
+		s.key, s.elem, s.live = axKey{}, 0, false
+		e.free = append(e.free, slot)
+		delete(e.byKey, key)
+	}
+	return gone
+}
+
+// sweepKeys retires only the elements named in removed, used when an
+// incremental publish knows the exact set of keys that left the tree.
+func (e *axElems) sweepKeys(removed []axKey) []uintptr {
+	if len(e.byKey) == 0 {
+		return nil
+	}
+	var gone []uintptr
+	for _, key := range removed {
+		h, ok := e.byKey[key]
+		if !ok {
 			continue
 		}
 		slot, _ := axUnpack(h)
@@ -552,16 +815,17 @@ func axDiff(prev, next *axFrame) []axNote {
 	}
 	var layout bool
 	var values, selections []axNote
-	for i := range next.tree.Len() {
+
+	diffNode := func(i int) {
 		n := next.tree.Ref(i)
 		k := axKeyOf(n.ID)
-		j, was := prev.index[k]
-		if !was || next.index[k] != int32(i) {
-			// Either the node is new, or it lost a key collision this
-			// frame and is not an element of its own; both are the tree
-			// having changed shape.
-			layout = layout || !was
-			continue
+		j, was := prev.lookup(k)
+		if !was {
+			layout = true
+			return
+		}
+		if cur, ok := next.lookup(k); !ok || cur != int32(i) {
+			return
 		}
 		o := prev.tree.Ref(int(j))
 		if axSpeaks(o.Node, n.Node) {
@@ -571,7 +835,58 @@ func axDiff(prev, next *axFrame) []axNote {
 			selections = append(selections, axParentNote(next, n))
 		}
 	}
-	layout = layout || len(prev.index) != len(next.index)
+
+	if prev.tree.Len() == next.tree.Len() && prev.tree.PageCount() == next.tree.PageCount() {
+		np := next.tree.PageCount()
+		var changedBuf [16]int
+		changed := changedBuf[:0]
+		for p := range np {
+			if !next.tree.SamePage(prev.tree, p) {
+				changed = append(changed, p)
+			}
+		}
+		// When prev had colliding keys, removing a key from a changed page can
+		// unmask a duplicate in a shared page whose state differs from the old
+		// winner. Collect any such promoted shared-page indices in paint order.
+		var promoted []int
+		if len(prev.dups) > 0 {
+			for _, p := range changed {
+				lo, hi := prev.tree.PageRange(p)
+				for i := lo; i < hi; i++ {
+					k := axKeyOf(prev.tree.Ref(i).ID)
+					if nextIdx, ok := next.lookup(k); ok && next.tree.SamePageAt(prev.tree, int(nextIdx)) {
+						if prevIdx, was := prev.lookup(k); was && prevIdx != nextIdx {
+							promoted = append(promoted, int(nextIdx))
+						}
+					}
+				}
+			}
+			if len(promoted) > 1 {
+				slices.Sort(promoted)
+				promoted = slices.Compact(promoted)
+			}
+		}
+		pi := 0
+		for _, p := range changed {
+			lo, hi := next.tree.PageRange(p)
+			for pi < len(promoted) && promoted[pi] < lo {
+				diffNode(promoted[pi])
+				pi++
+			}
+			for i := lo; i < hi; i++ {
+				diffNode(i)
+			}
+		}
+		for pi < len(promoted) {
+			diffNode(promoted[pi])
+			pi++
+		}
+	} else {
+		for i := range next.tree.Len() {
+			diffNode(i)
+		}
+	}
+	layout = layout || prev.count != next.count
 
 	var out []axNote
 	if layout {

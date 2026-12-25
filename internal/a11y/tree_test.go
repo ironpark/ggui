@@ -223,3 +223,47 @@ func TestFlagsReportOnlyMeaningfulState(t *testing.T) {
 		}
 	}
 }
+
+func TestPageSharingAccessors(t *testing.T) {
+	t.Parallel()
+	empty := Build(nil, -1)
+	if empty.PageCount() != 0 {
+		t.Fatalf("empty PageCount = %d, want 0", empty.PageCount())
+	}
+	if empty.SamePage(empty, 0) || empty.SamePageAt(empty, 0) || empty.SamePageAt(empty, -1) {
+		t.Fatal("empty tree reported a shared page")
+	}
+
+	const n = pageSize*3 + 7
+	nodes := make([]SemNode, n)
+	for i := range nodes {
+		nodes[i] = SemNode{Node: Node{Role: RoleButton, Name: "b"}, Parent: -1}
+	}
+	var bl Builder
+	t0 := bl.Build(nil, nodeSource(nodes), -1)
+	if t0.PageCount() != 4 {
+		t.Fatalf("PageCount = %d, want 4", t0.PageCount())
+	}
+	if lo, hi := t0.PageRange(0); lo != 0 || hi != pageSize {
+		t.Fatalf("PageRange(0) = [%d, %d), want [0, %d)", lo, hi, pageSize)
+	}
+	if lo, hi := t0.PageRange(3); lo != 3*pageSize || hi != n {
+		t.Fatalf("PageRange(3) = [%d, %d), want [%d, %d)", lo, hi, 3*pageSize, n)
+	}
+
+	// Mutate one node on page 1; pages 0, 2, 3 must remain pointer-identical.
+	nodes[pageSize+5].Name = "changed"
+	t1 := bl.Build(t0, nodeSource(nodes), -1)
+	for p := range t1.PageCount() {
+		want := p != 1
+		if got := t1.SamePage(t0, p); got != want {
+			t.Errorf("SamePage(t0, %d) = %v, want %v", p, got, want)
+		}
+	}
+	if !t1.SamePageAt(t0, 0) || t1.SamePageAt(t0, pageSize+5) || !t1.SamePageAt(t0, n-1) {
+		t.Error("SamePageAt did not match page sharing")
+	}
+	if t1.SamePage(nil, 0) || (*SemTree)(nil).SamePage(t1, 0) || t1.SamePage(t0, -1) || t1.SamePage(t0, 99) {
+		t.Error("SamePage returned true for nil or out-of-range page")
+	}
+}

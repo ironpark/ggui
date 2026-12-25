@@ -64,6 +64,34 @@ const (
 // Len returns the number of nodes in the tree.
 func (t *SemTree) Len() int { return t.n }
 
+// PageCount returns the number of immutable backing pages in the tree.
+func (t *SemTree) PageCount() int { return len(t.pages) }
+
+// PageRange returns the half-open node index range [lo, hi) stored in page k.
+func (t *SemTree) PageRange(k int) (lo, hi int) {
+	lo = k << pageShift
+	return lo, lo + len(t.pages[k])
+}
+
+// SamePage reports whether page k in t and other share the exact same
+// immutable backing slice of nodes.
+func (t *SemTree) SamePage(other *SemTree, k int) bool {
+	if t == nil || other == nil || k < 0 || k >= len(t.pages) || k >= len(other.pages) {
+		return false
+	}
+	a, b := t.pages[k], other.pages[k]
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+}
+
+// SamePageAt reports whether the page holding node index i is shared between
+// t and other.
+func (t *SemTree) SamePageAt(other *SemTree, i int) bool {
+	if i < 0 {
+		return false
+	}
+	return t.SamePage(other, i>>pageShift)
+}
+
 // At returns node i, in paint order: a parent always comes before its
 // children, and siblings are in the order they were painted.
 func (t *SemTree) At(i int) SemNode { return *t.Ref(i) }

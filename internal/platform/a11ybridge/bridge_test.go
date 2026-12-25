@@ -1,6 +1,9 @@
 package a11ybridge
 
 import (
+	"fmt"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/ironpark/ggui/internal/a11y"
@@ -556,4 +559,289 @@ func TestAXMultiWindowDetailRefcount(t *testing.T) {
 	if bridge.A11yDetailClaimed() || a11y.WantsDetail() {
 		t.Fatal("detail remained claimed after all Auto bridges detached")
 	}
+}
+
+type benchNodeSource []a11y.SemNode
+
+func (s benchNodeSource) Len() int         { return len(s) }
+func (s benchNodeSource) Parent(i int) int { return s[i].Parent }
+func (s benchNodeSource) Same(i int, old *a11y.SemNode) bool {
+	cur := &s[i]
+	return cur.ID == old.ID &&
+		cur.Rect == old.Rect &&
+		cur.Full == old.Full &&
+		cur.Role == old.Role &&
+		cur.Name == old.Name &&
+		cur.Value == old.Value &&
+		cur.Checked == old.Checked &&
+		cur.Expanded == old.Expanded &&
+		cur.Selected == old.Selected &&
+		cur.Disabled == old.Disabled &&
+		cur.Now == old.Now
+}
+func (s benchNodeSource) Fill(i int, dst *a11y.SemNode) { *dst = s[i] }
+
+func BenchmarkPublishOneChange(b *testing.B) {
+	const n = 10000
+	nodes := make([]a11y.SemNode, n)
+	nodes[0] = axNode(a11y.RoleWindow, "Main", "root", a11y.Rct(a11y.Pt(0, 0), a11y.Sz(800, 600)))
+	nodes[0].Parent = -1
+	for i := 1; i < n; i++ {
+		r := a11y.Rct(a11y.Pt(0, float64(i)*20), a11y.Sz(200, 20))
+		nodes[i] = axNode(a11y.RoleCheckbox, "item", i, r)
+		nodes[i].Parent = 0
+		nodes[i].Checked = a11y.TriOff
+	}
+	var bl a11y.Builder
+	t0 := bl.Build(nil, benchNodeSource(nodes), 1)
+	nodes[5000].Checked = a11y.TriOn
+	t1 := bl.Build(t0, benchNodeSource(nodes), 1)
+
+	fake := newAXFake(true)
+	br := &Bridge{plat: fake, mode: a11y.Always}
+	defer br.Close()
+	br.Publish(t0, nil)
+	trees := [2]*a11y.SemTree{t1, t0}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	i := 0
+	for b.Loop() {
+		fake.notes = fake.notes[:0]
+		br.Publish(trees[i&1], nil)
+		i++
+	}
+}
+
+// axDiffReference is the ground-truth O(N) diff against fresh full frames,
+// used to verify that incremental frames and page-skipping axDiff match bit-for-bit.
+func axDiffReference(prevTree, nextTree *a11y.SemTree) []axNote {
+	prev := newAXFrameFull(prevTree)
+	next := newAXFrameFull(nextTree)
+	var layout bool
+	var values, selections []axNote
+	for i := range next.tree.Len() {
+		n := next.tree.Ref(i)
+		k := axKeyOf(n.ID)
+		j, was := prev.base[k]
+		if !was || next.base[k] != int32(i) {
+			layout = layout || !was
+			continue
+		}
+		o := prev.tree.Ref(int(j))
+		if axSpeaks(o.Node, n.Node) {
+			values = append(values, axNote{kind: axValueChanged, key: k})
+		}
+		if o.Selected != n.Selected {
+			selections = append(selections, axParentNote(next, n))
+		}
+	}
+	layout = layout || len(prev.base) != len(next.base)
+	var out []axNote
+	if layout {
+		out = append(out, axNote{kind: axLayoutChanged, root: true})
+	}
+	out = append(out, values...)
+	out = append(out, selections...)
+	if before, now := axFocusKey(prev), axFocusKey(next); before != now {
+		if _, ok := next.tree.Focused(); ok {
+			out = append(out, axNote{kind: axFocusChanged, key: now})
+		}
+	}
+	return out
+}
+
+func assertFrameMatchesFull(t *testing.T, label string, got *axFrame) {
+	t.Helper()
+	ref := newAXFrameFull(got.tree)
+	if got.count != len(ref.base) {
+		t.Fatalf("%s: count=%d, want %d", label, got.count, len(ref.base))
+	}
+	for k, wantIdx := range ref.base {
+		gotIdx, ok := got.lookup(k)
+		if !ok || gotIdx != wantIdx {
+			t.Fatalf("%s: lookup(%v) = (%d, %v), want (%d, true)", label, k, gotIdx, ok, wantIdx)
+		}
+	}
+	// Also verify removed keys in delta do not leak back as live.
+	for k, v := range got.delta {
+		_, inRef := ref.base[k]
+		_, inGot := got.lookup(k)
+		if inGot != inRef {
+			t.Fatalf("%s: delta key %v (val=%d): lookup=%v, ref=%v", label, k, v, inGot, inRef)
+		}
+	}
+}
+
+func TestAXIncrementalFrameAndPageSkipDiff(t *testing.T) {
+	t.Parallel()
+	const n = 500
+	nodes := make([]a11y.SemNode, n)
+	nodes[0] = axNode(a11y.RoleList, "Root", "root", a11y.Rct(a11y.Pt(0, 0), a11y.Sz(400, 10000)))
+	nodes[0].Parent = -1
+	for i := 1; i < n; i++ {
+		r := a11y.Rct(a11y.Pt(0, float64(i)*20), a11y.Sz(200, 20))
+		nodes[i] = axNode(a11y.RoleOption, fmt.Sprintf("item-%d", i), fmt.Sprintf("k-%d", i), r)
+		nodes[i].Parent = 0
+	}
+
+	var bl a11y.Builder
+	fake := newAXFake(true)
+	br := &Bridge{plat: fake, mode: a11y.Always}
+	defer br.Close()
+
+	focus := 1
+	prevTree := bl.Build(nil, benchNodeSource(nodes), focus)
+	br.Publish(prevTree, nil)
+	assertFrameMatchesFull(t, "initial", br.frame())
+
+	// Intern elements across pages so sweep/sweepKeys are exercised too.
+	e1 := br.element(axKeyOf(nodes[1].ID))
+	e200 := br.element(axKeyOf(nodes[200].ID))
+	if e1 == 0 || e200 == 0 {
+		t.Fatal("failed to intern elements")
+	}
+
+	step := func(name string, nextFocus int) {
+		t.Helper()
+		fake.notes = nil
+		nextTree := bl.Build(prevTree, benchNodeSource(nodes), nextFocus)
+		want := axDiffReference(prevTree, nextTree)
+		br.Publish(nextTree, nil)
+		assertFrameMatchesFull(t, name, br.frame())
+		if !slices.Equal(fake.notes, want) {
+			t.Fatalf("%s: notes =\n  %v\nwant\n  %v", name, fake.notes, want)
+		}
+		prevTree = nextTree
+		focus = nextFocus
+	}
+
+	// 1. Value + Selected change on 1 node (keys unchanged -> zero delta).
+	nodes[200].Value = "updated"
+	nodes[200].Selected = true
+	step("value+selected change", focus)
+	if br.frame().delta != nil {
+		t.Fatalf("expected nil delta when no keys changed, got len=%d", len(br.frame().delta))
+	}
+
+	// 2. Focus-only change (0 changed pages).
+	step("focus only", 200)
+
+	// 3. Replace key of node 1 (removes old key, sweeps e1 via sweepKeys).
+	oldKey1 := axKeyOf(nodes[1].ID)
+	nodes[1].ID.ID = "k-1-renamed"
+	step("replace key 1", focus)
+	if len(fake.freed) != 1 || fake.freed[0] != e1 {
+		t.Fatalf("freed = %v, want [%d]", fake.freed, e1)
+	}
+	if br.element(oldKey1) != 0 {
+		t.Fatal("old key 1 still resolves after removal")
+	}
+
+	// 4. Restore key of node 1 back to base key (delta should clean up to nil).
+	nodes[1].ID.ID = "k-1"
+	step("restore key 1", focus)
+
+	// 5. Collision across changed page 0 and shared page 3 (node 200):
+	//    Give node 2 (page 0) the SAME key as node 200 (page 3), with different Value and Selected.
+	nodes[2].ID.ID = nodes[200].ID.ID
+	nodes[2].Value = "shadow"
+	nodes[2].Selected = false
+	step("introduce earlier collision on page 0", focus)
+	if idx, ok := br.frame().lookup(axKeyOf(nodes[200].ID)); !ok || idx != 2 {
+		t.Fatalf("collision winner = (%d, %v), want (2, true)", idx, ok)
+	}
+
+	// 6. Now unmask the collision on page 0 while page 3 stays SHARED!
+	//    Node 2 changes away from k-200 -> node 200 on shared page 3 becomes winner again
+	//    and its Value ("updated") and Selected (true) differ from old winner node 2 ("shadow", false)!
+	nodes[2].ID.ID = "k-2-restored"
+	step("unmask collision into shared page 3", focus)
+	if idx, ok := br.frame().lookup(axKeyOf(nodes[200].ID)); !ok || idx != 200 {
+		t.Fatalf("unmasked winner = (%d, %v), want (200, true)", idx, ok)
+	}
+
+	// 7. Introduce a later collision on page 5 (node 350) colliding with shared page 3 (node 200).
+	nodes[350].ID.ID = nodes[200].ID.ID
+	step("introduce later collision on page 5", focus)
+	if idx, ok := br.frame().lookup(axKeyOf(nodes[200].ID)); !ok || idx != 200 {
+		t.Fatalf("later collision should keep winner 200, got (%d, %v)", idx, ok)
+	}
+	nodes[350].ID.ID = "k-350"
+	step("remove later collision on page 5", focus)
+
+	// 8. Delta compaction: mutate > axDeltaLimit distinct keys one by one.
+	for i := 1; i <= axDeltaLimit+10; i++ {
+		nodes[i].ID.ID = fmt.Sprintf("k-%d-v2", i)
+		step(fmt.Sprintf("compact-%d", i), focus)
+	}
+	if len(br.frame().delta) > axDeltaLimit {
+		t.Fatalf("delta exceeded limit: %d > %d", len(br.frame().delta), axDeltaLimit)
+	}
+
+	// 9. Node insert/remove/shift (length changes).
+	extra := axNode(a11y.RoleOption, "extra", "extra", a11y.Rct(a11y.Pt(0, 99999), a11y.Sz(200, 20)))
+	extra.Parent = 0
+	nodes = append(nodes, extra)
+	step("append node", focus)
+	nodes = nodes[:len(nodes)-2]
+	step("remove two nodes", focus)
+}
+
+func TestAXConcurrentReadersDuringIncrementalPublish(t *testing.T) {
+	t.Parallel()
+	const n = 300
+	nodes := make([]a11y.SemNode, n)
+	nodes[0] = axNode(a11y.RoleWindow, "Main", "root", a11y.Rct(a11y.Pt(0, 0), a11y.Sz(400, 400)))
+	nodes[0].Parent = -1
+	for i := 1; i < n; i++ {
+		r := a11y.Rct(a11y.Pt(0, float64(i)*10), a11y.Sz(100, 10))
+		nodes[i] = axNode(a11y.RoleButton, "b", i, r)
+		nodes[i].Parent = 0
+	}
+
+	var bl a11y.Builder
+	fake := newAXFake(true)
+	br := &Bridge{plat: fake, mode: a11y.Always}
+	defer br.Close()
+
+	prev := bl.Build(nil, benchNodeSource(nodes), 1)
+	br.Publish(prev, nil)
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for r := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				f := br.frame()
+				if f == nil {
+					continue
+				}
+				k := axKey{id: (i+id*17)%n + 1, role: a11y.RoleButton}
+				_, _ = f.at(k)
+				_ = br.element(k)
+			}
+		}(r)
+	}
+
+	for step := range 200 {
+		idx := (step % (n - 1)) + 1
+		if step%3 == 0 {
+			nodes[idx].Now = float64(step)
+		} else {
+			nodes[idx].ID.ID = n + step
+		}
+		next := bl.Build(prev, benchNodeSource(nodes), idx)
+		br.Publish(next, nil)
+		prev = next
+	}
+	close(stop)
+	wg.Wait()
 }
