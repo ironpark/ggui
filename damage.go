@@ -349,6 +349,8 @@ type motionState struct {
 	overlaid   bool           // an overlay was painted this frame
 	shown      []shownOverlay // where each overlay painted this frame lies
 	anchoring  Rect           // the anchor of the overlay being painted, for one it queues
+	presenting bool           // the presented overlays are being painted
+	blursUnder bool           // one of them blurred what lies under it
 }
 
 // shownOverlay is where an overlay a frame painted lies in the window:
@@ -385,7 +387,7 @@ func (o shownOverlay) queued(q overlay) bool { return q.anchor == o.anchor && q.
 func (f *motionState) startMotion() {
 	f.scopes, f.motion, f.movers = f.scopes[:0], f.motion[:0], f.movers[:0]
 	f.moverSites = f.moverSites[:0]
-	f.motionLost, f.overlaid, f.spilled = false, false, false
+	f.motionLost, f.overlaid, f.spilled, f.blursUnder = false, false, false, false
 	f.shown = f.shown[:0]
 	f.partial, f.regions, f.moved = false, nil, false
 }
@@ -407,8 +409,13 @@ func (w *Window) noteMotion(target *ggfx.Image) {
 	switch {
 	case f.motionLost:
 		w.motionWhy = "unplaced"
-	case w.overlay != nil || w.inspector != nil || w.inspect || w.overlays.active() || len(w.sinks) > 0 || !w.frame.empty():
+	case w.overlay != nil || w.inspector != nil || w.inspect || len(w.sinks) > 0 || !w.frame.empty():
 		w.motionWhy = "inspected"
+	case f.blursUnder:
+		// A partial frame paints the presented overlays over each of its
+		// regions (see paintPresented). One that blurs what lies under it
+		// reads beyond the region.
+		w.motionWhy = "overlay"
 	default:
 		w.motionWhy = "ok"
 	}
@@ -547,9 +554,11 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 	case !kept:
 		why = "not kept"
 	case why != "":
-	case len(w.shown) > 0:
+	case len(w.shown) > 0 || w.overlays.active():
 		// Every widget paints again, deciding again whether its overlay
-		// shows: one that closes would stay beyond the viewports.
+		// shows: one that closes would stay beyond the viewports. Under a
+		// presented one it is not tried: one that blurs or moves would show
+		// it beyond them too.
 		why = "overlay"
 		w.noteOverlays(w.shown)
 	case w.freeChanged():
@@ -721,6 +730,9 @@ func (w *Window) paintDamage(f *frameState, damage []Rect, background color.Colo
 		at := w.canvas.clipDamage(d)
 		at.Image.Fill(background)
 		at.Paint(w.root, Rect{Size: w.rootSize})
+		if w.overlays.active() && !w.paintPresented(f, at) {
+			return true
+		}
 	}
 	// The widgets the regions painted again queued their overlays again,
 	// once for each region that painted them: each is painted, once over
@@ -769,6 +781,21 @@ func (w *Window) paintDamage(f *frameState, damage []Rect, background color.Colo
 		}
 	}
 	return false
+}
+
+// paintPresented paints the presented overlays, a dialog and its scrim say,
+// over at, a region of a frame painted in part whose tree was painted, and
+// reports false when that painted an overlay a widget queued, in the tree or
+// in them: only a whole frame orders the two and registers its input.
+func (w *Window) paintPresented(f *frameState, at *Canvas) bool {
+	env := w.surfaceEnv()
+	if w.owner == nil {
+		w.overlays.paint(at, env)
+	} else {
+		reactive.WithOwner(w.owner, func() { w.overlays.paint(at, env) })
+	}
+	w.noteOverlays(f.shown)
+	return len(f.shown) == 0
 }
 
 // reportDamage gives setDamage, when there is one, the parts of target

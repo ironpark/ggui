@@ -283,7 +283,10 @@ hover, they paint all of the overlay again too, over the region it lay
 in. One that opens, closes, or draws past where it lay has the frame
 painted whole, as does one painting over an overlay whose widget it
 leaves be. So does one that reaches the slot of a mounted web view, or any
-while a web view is drawn as a texture, as on Linux. A
+while a web view is drawn as a texture, as on Linux. Under an overlay that
+was presented, a dialog or a toast, a frame is painted in part too, the
+overlay again over each region, unless the overlay blurs what is under it
+or moves with time itself. A
 layout asked for outside a boundary, a key, a click or a resize still paint
 the whole window. A pointer or key handler that changes how widgets look
 with no signal written, beyond the region its event reached, a click that

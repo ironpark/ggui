@@ -598,6 +598,8 @@ func (h *overlayHost) paint(c *Canvas, baseEnv Env) {
 	}
 	f := c.fs()
 	f.overlaid = true
+	f.presenting = true
+	defer func() { f.presenting = false }()
 	viewport := Rect{Size: f.logical}
 	if viewport.Size == (Size{}) && h.loop != nil {
 		viewport.Size = h.loop.laidSize

@@ -244,6 +244,11 @@ func (w *Window) publishOffloads(f *frameState, pixels []image.Rectangle, sink o
 		if w.coveredLoops[lw.id] == lw.covered {
 			continue
 		}
+		if !lw.covered && f.partial && w.overlays.active() {
+			// A presented overlay may cover the loop beside what this frame
+			// painted. The whole frame that takes it down tells.
+			continue
+		}
 		if lw.covered {
 			w.coverLoop(lw.id)
 		} else {
