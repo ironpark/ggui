@@ -104,14 +104,17 @@ type TextInputWidget struct {
 	// paint, the caret's blink and hit testing all ask for again, and each
 	// hard line's wrap and visual layout by its text, so that an edit lays
 	// out again only the lines it changed; see editlayout.
-	layout  editlayout.Cache
-	lang    string           // the Env's language, which right-to-left text is shaped in
-	pieceOp text.DrawOptions // reused by paragraph.Draw
+	layout    editlayout.Cache
+	lang      string           // the Env's language, which right-to-left text is shaped in
+	pieceOp   text.DrawOptions // reused by paragraph.Draw
+	drawOp    text.DrawOptions // reused by Paint and paintLines
+	pieceClip ggui.Canvas      // reused by drawText per colored piece
 	// described caches what runs last measured for the screen reader, and
 	// holds what it last handed out, moved to where the editor is.
 	described struct {
-		key           runsKey
-		measured, out []ggui.TextRun
+		key                  runsKey
+		rev                  uint64
+		measured, spare, out []ggui.TextRun
 	}
 	// composed caches the text with the composition in it, which every
 	// paint, tick and EditingState asks for while the IME composes: built
@@ -520,16 +523,26 @@ func (t *TextInputWidget) advance(s string) float64 {
 // up to a byte offset b of the text within it, where advance would
 // measure each prefix.
 func (t *TextInputWidget) prefixWidths(sp textlayout.Span) func(b int) float64 {
+	return t.prefixWidthsOf(t.ed.Text, sp)
+}
+
+// prefixWidthsOf is prefixWidths for an arbitrary string s (such as the
+// composed text shown during paint).
+func (t *TextInputWidget) prefixWidthsOf(s string, sp textlayout.Span) func(b int) float64 {
 	scale := t.measureScale()
-	width := textlayout.PrefixWidths(t.display(t.ed.Text[sp.Start:sp.End]), t.face(scale))
+	width := textlayout.PrefixWidths(t.display(s[sp.Start:sp.End]), t.face(scale))
 	if !t.password && !t.multiline {
 		// The one line is all of the text, shown with a space for each
 		// line break: the offsets are those of that line.
-		offsets := t.oneLine(t.ed.Text).offsets
+		offsets := t.oneLine(s).offsets
 		return func(b int) float64 { return width(offsets.To(b)) / scale }
 	}
-	from := t.toDisplay(sp.Start)
-	return func(b int) float64 { return width(t.toDisplay(b)-from) / scale }
+	if !t.password {
+		from := sp.Start
+		return func(b int) float64 { return width(b-from) / scale }
+	}
+	from := len(bullet) * utf8.RuneCountInString(s[:sp.Start])
+	return func(b int) float64 { return width(len(bullet)*utf8.RuneCountInString(s[:b])-from) / scale }
 }
 
 // rendered is the text with the composition inserted where the caret is,

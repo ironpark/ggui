@@ -63,7 +63,11 @@ func (w *WithinWidget) OnKey(fn func(ggui.KeyEvent) bool) *WithinWidget { w.onKe
 func (w *WithinWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
 	case ggui.PointerMove:
-		return w.onHover != nil
+		if w.onHover != nil {
+			ggui.NoRepaint()
+			return true
+		}
+		return false
 	case ggui.PointerEnter:
 		if w.onHover != nil {
 			w.onHover(true)

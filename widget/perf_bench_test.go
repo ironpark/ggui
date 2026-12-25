@@ -1,0 +1,294 @@
+package widget
+
+import (
+	"fmt"
+	"image/color"
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
+)
+
+func BenchmarkEachEvictScroll(b *testing.B) {
+	ids := make([]int, 10_000)
+	for i := range ids {
+		ids[i] = i
+	}
+	items := ggui.State(ids)
+	offset := ggui.State(0.0)
+	var f *EachWidget[int, int]
+	rt := reactive.NewRuntime()
+	dispose := rt.Root(func() {
+		f = EachKeyed(items, func(id int) int { return id }, func(ggui.Build, int, ggui.Source[int]) ggui.Widget {
+			return EmptyBox().Size(100, 20)
+		}).setItemExtent(20).setRetain(32)
+	})
+	defer dispose()
+	s := Scroll(f).BindOffset(offset)
+	c := ggui.Tight(ggui.Sz(120, 100))
+	// Warm up beyond Retain so every scroll step triggers eviction.
+	for i := range 50 {
+		reactive.Set(offset, float64(i*20))
+		s.Layout(c, ggui.Env{})
+	}
+	b.ReportAllocs()
+	pos := 50
+	for b.Loop() {
+		pos = (pos + 1) % 9000
+		reactive.Set(offset, float64(pos*20))
+		s.Layout(c, ggui.Env{})
+	}
+}
+
+func BenchmarkEachSetItems(b *testing.B) {
+	a := make([]int, 1000)
+	c := make([]int, 1000)
+	for i := range a {
+		a[i] = i
+		c[i] = i
+	}
+	c[999] = 1000
+	items := ggui.State(a)
+	var f *EachWidget[int, int]
+	rt := reactive.NewRuntime()
+	dispose := rt.Root(func() {
+		f = EachKeyed(items, func(id int) int { return id }, func(ggui.Build, int, ggui.Source[int]) ggui.Widget {
+			return EmptyBox().Size(100, 20)
+		}).setItemExtent(20)
+	})
+	defer dispose()
+	f.Layout(ggui.Tight(ggui.Sz(120, 100)), ggui.Env{})
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		if i&1 == 0 {
+			f.setItems(c)
+		} else {
+			f.setItems(a)
+		}
+		i++
+	}
+}
+
+func BenchmarkTextInputDrawColored(b *testing.B) {
+	var sb strings.Builder
+	for i := range 30 {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		sb.WriteString("func example(alpha int, beta string, gamma float64) (bool, error) { return alpha > 0, nil }")
+	}
+	doc := sb.String()
+	palette := []color.Color{
+		color.RGBA{R: 200, G: 80, B: 80, A: 255},
+		color.RGBA{R: 80, G: 160, B: 80, A: 255},
+		color.RGBA{R: 80, G: 120, B: 220, A: 255},
+	}
+	// Precompute ~20 colored tokens per line.
+	var spans []TextColor
+	for pos := 0; pos < len(doc); {
+		if doc[pos] == '\n' || doc[pos] == ' ' {
+			pos++
+			continue
+		}
+		end := pos
+		for end < len(doc) && doc[end] != ' ' && doc[end] != '\n' {
+			end++
+		}
+		spans = append(spans, TextColor{Start: pos, End: end, Color: palette[len(spans)%len(palette)]})
+		pos = end
+	}
+	w := TextInput(ggui.State(doc)).NoWrap().Colors(func(string) []TextColor { return spans })
+	img := ggfx.NewImage(600, 400)
+	r := ggui.Rct(ggui.Pt(0, 0), ggui.Sz(600, 400))
+	w.Layout(ggui.Tight(r.Size), ggui.Env{})
+	w.Paint(&ggui.Canvas{Image: img}, r)
+	b.ReportAllocs()
+	for b.Loop() {
+		w.Paint(&ggui.Canvas{Image: img}, r)
+	}
+}
+
+func BenchmarkTextInputNoWrapScroll(b *testing.B) {
+	var sb strings.Builder
+	for i := range 200 {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		fmt.Fprintf(&sb, "line %03d: the quick brown fox jumps over the lazy dog and keeps going further right", i)
+	}
+	w := TextInput(ggui.State(sb.String())).NoWrap()
+	img := ggfx.NewImage(400, 300)
+	r := ggui.Rct(ggui.Pt(0, 0), ggui.Sz(400, 300))
+	w.Layout(ggui.Tight(r.Size), ggui.Env{})
+	w.Paint(&ggui.Canvas{Image: img}, r)
+	w.freeScroll = true
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		w.scroll = float64((i % 100) * 10)
+		w.Paint(&ggui.Canvas{Image: img}, r)
+		i++
+	}
+}
+
+func BenchmarkTextInputA11yKeystroke(b *testing.B) {
+	var sb strings.Builder
+	for i := range 500 {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		fmt.Fprintf(&sb, "line %03d: some paragraph text for accessibility runs measurement", i)
+	}
+	w := TextInput(ggui.State(sb.String())).Multiline()
+	r := ggui.Rct(ggui.Pt(0, 0), ggui.Sz(400, 300))
+	w.Layout(ggui.Tight(r.Size), ggui.Env{})
+	w.Paint(&ggui.Canvas{}, r)
+	_ = w.runs()
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		if i&1 == 0 {
+			w.ed.MoveTo(len(w.ed.Text), false)
+			w.ed.Replace("x")
+		} else {
+			w.ed.MoveTo(len(w.ed.Text)-1, false)
+			w.ed.MoveTo(len(w.ed.Text), true)
+			w.ed.Replace("")
+		}
+		_ = w.runs()
+		i++
+	}
+}
+
+func BenchmarkFlowLayoutPlain(b *testing.B) {
+	children := make([]ggui.Widget, 200)
+	for i := range children {
+		children[i] = EmptyBox().Size(100, 20)
+	}
+	col := Column(children...).Gap(4)
+	c := ggui.Loose(ggui.Sz(200, 10_000))
+	col.Layout(c, ggui.Env{})
+	b.ReportAllocs()
+	for b.Loop() {
+		col.Layout(c, ggui.Env{})
+	}
+}
+
+func BenchmarkHitRectOf(b *testing.B) {
+	w := ggui.Widget(Opacity(Pointer(Box(EmptyBox().Size(40, 20)).Size(50, 30)), 0.8))
+	slot := ggui.Rct(ggui.Pt(10, 10), ggui.Sz(100, 100))
+	ggui.MeasureWidget(w, ggui.Tight(slot.Size), ggui.Env{})
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = hitRectOf(w, slot)
+	}
+}
+
+func BenchmarkSVGSimplifySamples(b *testing.B) {
+	for _, tc := range []struct {
+		name string
+		fn   func(int) float64
+	}{
+		{"linear_1200", func(i int) float64 { return float64(i) * 0.5 }},
+		{"sine_1200", func(i int) float64 { return 100 * math.Sin(float64(i)*2*math.Pi/1200) }},
+	} {
+		v := make([]float64, 1200)
+		for i := range v {
+			v[i] = tc.fn(i)
+		}
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = simplifySamples(v, svgTolPixels)
+			}
+		})
+	}
+}
+
+func BenchmarkSelectionAreaDrag(b *testing.B) {
+	children := make([]ggui.Widget, 200)
+	for i := range children {
+		children[i] = RichText(Span(fmt.Sprintf("Paragraph %03d with selectable text inside an area.", i))).Selectable()
+	}
+	area := SelectionArea(Column(children...))
+	p := ggui.NewProbe(area, ggui.Sz(400, 4000))
+	defer p.Close()
+	p.Frame()
+	if len(area.texts) < 100 {
+		b.Fatalf("expected 200 texts, got %d", len(area.texts))
+	}
+	area.anchor = area.texts[50]
+	area.anchorAt = 5
+	u1 := area.texts[52]
+	u2 := area.texts[53]
+	pos1 := u1.rect.Origin.Add(ggui.Pt(20, 4))
+	b.Run("unchanged", func(b *testing.B) {
+		area.extend(u1, 10)
+		b.ReportAllocs()
+		for b.Loop() {
+			area.extend(u1, 10)
+		}
+	})
+	b.Run("toggle_neighbor", func(b *testing.B) {
+		b.ReportAllocs()
+		i := 0
+		for b.Loop() {
+			if i&1 == 0 {
+				area.extend(u1, 10)
+			} else {
+				area.extend(u2, 10)
+			}
+			i++
+		}
+	})
+	b.Run("textAt", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_, _ = area.textAt(pos1)
+		}
+	})
+}
+
+func BenchmarkRichTextPlainPaint(b *testing.B) {
+	w := RichText(
+		Span("The quick brown fox jumps over the lazy dog. "),
+		Span("Click here").OnTap(func() {}),
+		Span(" to read more about rendering performance."),
+	)
+	img := ggfx.NewImage(300, 120)
+	r := ggui.Rct(ggui.Pt(0, 0), ggui.Sz(300, 120))
+	w.Layout(ggui.Loose(r.Size), ggui.Env{})
+	w.Paint(&ggui.Canvas{Image: img}, r)
+	b.ReportAllocs()
+	for b.Loop() {
+		w.Paint(&ggui.Canvas{Image: img}, r)
+	}
+}
+
+func BenchmarkReorderableDragPaint(b *testing.B) {
+	ids := make([]int, 200)
+	for i := range ids {
+		ids[i] = i
+	}
+	items := ggui.State(ids)
+	list := Reorderable(items, func(v int) int { return v }, func(EachItem[int]) ggui.Widget {
+		return EmptyBox().Size(200, 20)
+	})
+	p := ggui.NewProbe(list, ggui.Sz(200, 4000))
+	defer p.Close()
+	p.Frame()
+	// Simulate dragging row 100 down by 2 rows (197 rows stay at target == 0).
+	list.st.dragging = true
+	list.st.key = 100
+	list.st.grab = ggui.Pt(10, 10)
+	list.st.at = ggui.Pt(10, 2050)
+	p.Frame()
+	b.ReportAllocs()
+	for b.Loop() {
+		p.Frame()
+	}
+}

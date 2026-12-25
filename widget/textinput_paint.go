@@ -124,7 +124,8 @@ func (t *TextInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	v.clip = dst.Clip(r)
 	t.paintSelection(&v)
 
-	op := &text.DrawOptions{}
+	op := &t.drawOp
+	*op = text.DrawOptions{}
 	op.GeoM.Translate(px(dst, v.x0), px(dst, v.y0))
 	if shown == "" && t.placeholder != "" {
 		op.ColorScale.ScaleWithColor(t.muted)
@@ -170,12 +171,12 @@ func (t *TextInputWidget) paintLines(dst *ggui.Canvas, r ggui.Rect) {
 	if t.noWrap {
 		maxW := 0.0
 		for i := v.first; i < v.last; i++ {
-			if w := t.lineWidth(shown, spans[i], t.bidiAt(wrapped, i)); w > maxW {
+			if w := t.wrappedLineWidth(wrapped, i, t.bidiAt(wrapped, i)); w > maxW {
 				maxW = w
 			}
 		}
 		if !t.freeScroll {
-			if w := t.lineWidth(shown, spans[li], t.bidiAt(wrapped, li)); w > maxW {
+			if w := t.wrappedLineWidth(wrapped, li, t.bidiAt(wrapped, li)); w > maxW {
 				maxW = w
 			}
 		}
@@ -197,7 +198,8 @@ func (t *TextInputWidget) paintLines(dst *ggui.Canvas, r ggui.Rect) {
 		v.clip = dst.Clip(r)
 		t.paintSelection(&v)
 
-		op := &text.DrawOptions{}
+		op := &t.drawOp
+		*op = text.DrawOptions{}
 		if shown == "" && t.placeholder != "" {
 			// The text drawer stacks no lines of its own: each line of the
 			// placeholder goes on a line of the field, as typed text would.
@@ -478,11 +480,70 @@ func (t *TextInputWidget) drawText(v *inputView, i int, colors []TextColor, op *
 	origin := ggui.Pt(v.x0, v.top(i))
 	line := s[sp.Start:sp.End]
 	if len(colors) == 0 {
-		t.drawLine(v.clip, line, bl, origin, op, t.resolved.Color)
+		t.drawWrappedLine(v.clip, v.wrapped, i, line, bl, origin, op, t.resolved.Color)
 		return
 	}
 	t.pieces = colorPieces(t.pieces[:0], sp, colors)
-	h, w := t.height(), t.lineWidth(s, sp, bl)
+	if len(t.pieces) == 1 {
+		col := t.resolved.Color
+		if t.pieces[0].Color != nil {
+			col = ggui.ResolveColor(t.pieces[0].Color, t.env)
+		}
+		t.drawWrappedLine(v.clip, v.wrapped, i, line, bl, origin, op, col)
+		return
+	}
+	h := t.height()
+	if bl == nil {
+		scale := t.measureScale()
+		var prefix func(int) float64
+		var w float64
+		if !t.password && t.multiline {
+			rawPrefix := t.layout.Prefix(v.wrapped, i)
+			start := sp.Start
+			prefix = func(b int) float64 { return rawPrefix(b-start) / scale }
+			w = rawPrefix(sp.End-start) / scale
+		} else {
+			prefix = t.prefixWidthsOf(s, sp)
+			w = prefix(sp.End)
+		}
+		// Shape the line into cached lazy glyphs once so every colored piece
+		// draws directly from glyphs without re-shaping the line per token.
+		var glyphs []text.LazyGlyph
+		useGlyphs := false
+		if !t.password && t.multiline && sanitizeScale(v.clip.Scale()) == scale {
+			if plain := fontsys.PlainFace(t.face(scale), line); plain != nil {
+				glyphs = t.layout.Glyphs(v.wrapped, i, plain)
+				useGlyphs = true
+			}
+		}
+		for _, p := range t.pieces {
+			col := t.resolved.Color
+			if p.Color != nil {
+				col = ggui.ResolveColor(p.Color, t.env)
+			}
+			a, b := prefix(p.Start), prefix(p.End)
+			// A glyph may stand out past the line's ends, as an italic's
+			// does: the clip there runs on.
+			if a <= 0 {
+				a -= h
+			}
+			if b >= w {
+				b += h
+			}
+			clipped := v.clip.ClipReusing(&t.pieceClip, ggui.Rct(ggui.Pt(origin.X+a, origin.Y), ggui.Sz(b-a, h)))
+			if useGlyphs {
+				op.GeoM.Reset()
+				op.ColorScale.Reset()
+				op.GeoM.Translate(px(clipped, origin.X), px(clipped, origin.Y))
+				op.ColorScale.ScaleWithColor(col)
+				text.DrawLazyGlyphs(clipped.Image, glyphs, op)
+			} else {
+				t.drawLine(clipped, line, nil, origin, op, col)
+			}
+		}
+		return
+	}
+	w := t.wrappedLineWidth(v.wrapped, i, bl)
 	for _, p := range t.pieces {
 		col := t.resolved.Color
 		if p.Color != nil {
@@ -497,9 +558,41 @@ func (t *TextInputWidget) drawText(v *inputView, i int, colors []TextColor, op *
 			if b >= w {
 				b += h
 			}
-			t.drawLine(v.clip.Clip(ggui.Rct(ggui.Pt(origin.X+a, origin.Y), ggui.Sz(b-a, h))), line, bl, origin, op, col)
+			t.drawLine(v.clip.ClipReusing(&t.pieceClip, ggui.Rct(ggui.Pt(origin.X+a, origin.Y), ggui.Sz(b-a, h))), line, bl, origin, op, col)
 		})
 	}
+}
+
+// drawWrappedLine draws line i of r, reusing cached lazy glyphs on r's hard
+// line for plain LTR multiline text.
+func (t *TextInputWidget) drawWrappedLine(dst *ggui.Canvas, r *editlayout.Wrap, i int, line string, bl *editlayout.Line, origin ggui.Point, op *text.DrawOptions, col color.Color) {
+	if bl == nil && !t.password && t.multiline {
+		scale := sanitizeScale(dst.Scale())
+		if scale == t.measureScale() {
+			if plain := fontsys.PlainFace(t.face(scale), line); plain != nil {
+				glyphs := t.layout.Glyphs(r, i, plain)
+				op.GeoM.Reset()
+				op.ColorScale.Reset()
+				op.GeoM.Translate(px(dst, origin.X), px(dst, origin.Y))
+				op.ColorScale.ScaleWithColor(col)
+				text.DrawLazyGlyphs(dst.Image, glyphs, op)
+				return
+			}
+		}
+	}
+	t.drawLine(dst, line, bl, origin, op, col)
+}
+
+// wrappedLineWidth is how wide line i of r is laid out as bl, reusing the
+// cached physical width on r's hard line when available.
+func (t *TextInputWidget) wrappedLineWidth(r *editlayout.Wrap, i int, bl *editlayout.Line) float64 {
+	if bl != nil {
+		return bl.Width() / t.measureScale()
+	}
+	if !t.password && t.multiline {
+		return t.layout.Width(r, i) / t.measureScale()
+	}
+	return t.lineWidth(r.Text(), r.Spans[i], nil)
 }
 
 // lineWidth is how wide the line sp of s is laid out as bl, or as it is

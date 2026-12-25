@@ -718,12 +718,23 @@ var scrollThumbHoverSlot = ggui.NewSlot[*ggui.Motion]("scroll thumb hover")
 func (h scrollThumb) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
 	case ggui.PointerMove, ggui.PointerEnter:
-		h.scroll.thumbHovered = h.scroll.thumbHit.Contains(ev.Pos)
-		return h.scroll.thumbHovered
+		hovered := h.scroll.thumbHit.Contains(ev.Pos)
+		if hovered == h.scroll.thumbHovered {
+			ggui.NoRepaint()
+		}
+		h.scroll.thumbHovered = hovered
+		return hovered
 	case ggui.PointerExit:
+		if !h.scroll.thumbHovered {
+			ggui.NoRepaint()
+		}
 		h.scroll.thumbHovered = false
 	case ggui.PointerTap:
-		return h.scroll.thumbHit.Contains(ev.Pos)
+		if h.scroll.thumbHit.Contains(ev.Pos) {
+			ggui.NoRepaint()
+			return true
+		}
+		return false
 	}
 	return h.scroll.HandlePointer(ev)
 }

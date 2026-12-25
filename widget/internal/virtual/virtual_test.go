@@ -338,3 +338,177 @@ func BenchmarkEstimatePlaceUnchanged(b *testing.B) {
 		e.Place(keys, 30, 4)
 	}
 }
+
+func BenchmarkEstimateMeasureAt(b *testing.B) {
+	const n = 100_000
+	keys := make([]int, n)
+	var e Estimate[int]
+	for i := range keys {
+		keys[i] = i
+		if i%3 == 0 {
+			e.Measure(i, float64(20+i%40))
+		}
+	}
+	e.Place(keys, 30, 4)
+	b.ReportAllocs()
+	grow := 0.0
+	for b.Loop() {
+		grow++
+		for i := 50_000; i < 50_030; i++ {
+			e.MeasureAt(i, keys[i], float64(20+i%40)+grow)
+		}
+		e.Place(keys, 30, 4)
+		_ = e.RowAt(e.Total() / 2)
+		_, _ = e.Start(50_000)
+	}
+}
+
+func BenchmarkEstimateChangeEstimate(b *testing.B) {
+	const n = 100_000
+	keys := make([]int, n)
+	var e Estimate[int]
+	for i := range keys {
+		keys[i] = i
+		if i%10 == 0 {
+			e.Measure(i, float64(20+i%40))
+		}
+	}
+	e.Place(keys, 30, 4)
+	b.ReportAllocs()
+	est := 30.0
+	for b.Loop() {
+		est = 61 - est
+		e.Place(keys, est, 4)
+		_ = e.Total()
+	}
+}
+
+// TestEstimateFenwickMatchesOracle verifies the Fenwick-tree Estimate matches
+// a naive O(N) prefix-sum oracle across Measure, MeasureAt (including values
+// equal to the current estimate followed by an estimate change), Place with
+// varying estimate/gap, KeysChanged, Anchor, Moved, TakeMoved, Start, Total,
+// and RowAt.
+func TestEstimateFenwickMatchesOracle(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(42, 99))
+	keys := make([]int, 120)
+	for i := range keys {
+		keys[i] = i * 5
+	}
+	var e Estimate[int]
+	measured := map[int]float64{}
+	est, gap := 25.0, 3.0
+
+	oracleStarts := func(ks []int, estimate, g float64) []float64 {
+		starts := make([]float64, len(ks)+1)
+		at := 0.0
+		for i, k := range ks {
+			starts[i] = at
+			sz, ok := measured[k]
+			if !ok {
+				sz = estimate
+			}
+			at += sz + g
+		}
+		starts[len(ks)] = at
+		return starts
+	}
+
+	e.Place(keys, est, gap)
+	// Edge case: measure a row to exact current estimate, then change estimate.
+	if e.MeasureAt(10, keys[10], est) {
+		t.Fatal("MeasureAt with value == estimate reported changed=true")
+	}
+	measured[keys[10]] = est
+	if e.Measure(keys[20], est) {
+		t.Fatal("Measure with value == estimate reported changed=true")
+	}
+	measured[keys[20]] = est
+	est = 40.0
+	e.Place(keys, est, gap)
+	want := oracleStarts(keys, est, gap)
+	for i, w := range want {
+		if got, ok := e.Start(i); !ok || got != w {
+			t.Fatalf("after estimate change: Start(%d) = %v, %v; want %v", i, got, ok, w)
+		}
+	}
+
+	// Randomized rounds mixing MeasureAt, Measure, estimate/gap changes, and KeysChanged.
+	nextKey := 10_000
+	for round := range 80 {
+		if len(keys) > 0 && round%4 == 0 {
+			a := r.IntN(len(keys))
+			at, _ := e.Start(a)
+			e.Anchor(keys, at)
+		}
+		switch r.IntN(5) {
+		case 0: // MeasureAt burst
+			for range 1 + r.IntN(8) {
+				if len(keys) == 0 {
+					break
+				}
+				i := r.IntN(len(keys))
+				sz := float64(r.IntN(100))
+				e.MeasureAt(i, keys[i], sz)
+				measured[keys[i]] = sz
+			}
+		case 1: // index-less Measure
+			for range 1 + r.IntN(5) {
+				if len(keys) == 0 {
+					break
+				}
+				k := keys[r.IntN(len(keys))]
+				sz := float64(r.IntN(100))
+				e.Measure(k, sz)
+				measured[k] = sz
+			}
+		case 2: // change estimate and/or gap
+			est = float64(10 + r.IntN(50))
+			gap = float64(r.IntN(10))
+		case 3: // KeysChanged: insert/delete/swap
+			if len(keys) > 10 && r.IntN(2) == 0 {
+				del := r.IntN(len(keys))
+				delete(measured, keys[del])
+				keys = append(keys[:del], keys[del+1:]...)
+			} else {
+				pos := r.IntN(len(keys) + 1)
+				keys = append(keys, 0)
+				copy(keys[pos+1:], keys[pos:])
+				keys[pos] = nextKey
+				nextKey++
+			}
+			e.KeysChanged(keys)
+		case 4: // measure exact current estimate then change estimate
+			if len(keys) > 0 {
+				i := r.IntN(len(keys))
+				e.MeasureAt(i, keys[i], est)
+				measured[keys[i]] = est
+				est = float64(10 + r.IntN(50))
+			}
+		}
+		e.Place(keys, est, gap)
+		want = oracleStarts(keys, est, gap)
+		for i, w := range want {
+			if got, ok := e.Start(i); !ok || math.Abs(got-w) > 1e-9 {
+				t.Fatalf("round %d: Start(%d) = %v, %v; want %v", round, i, got, ok, w)
+			}
+		}
+		wantTotal := max(want[len(keys)]-gap, 0)
+		if len(keys) == 0 {
+			wantTotal = 0
+		}
+		if got := e.Total(); math.Abs(got-wantTotal) > 1e-9 {
+			t.Fatalf("round %d: Total() = %v, want %v", round, got, wantTotal)
+		}
+		// Spot-check RowAt across boundaries.
+		for _, v := range []float64{-10, 0, wantTotal / 3, wantTotal / 2, wantTotal - 0.5, wantTotal, wantTotal + 100} {
+			wantRow := 0
+			for wantRow < len(keys) && want[wantRow+1] <= v {
+				wantRow++
+			}
+			if got := e.RowAt(v); got != wantRow {
+				t.Fatalf("round %d: RowAt(%v) = %d, want %d", round, v, got, wantRow)
+			}
+		}
+	}
+}

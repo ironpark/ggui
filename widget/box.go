@@ -609,7 +609,7 @@ type renderedRecter interface {
 
 func hitRectOf(w ggui.Widget, slot ggui.Rect) ggui.Rect {
 	for range 64 {
-		if isNilWidget(w) {
+		if w == nil {
 			return slot
 		}
 		if rr, ok := w.(renderedRecter); ok {

@@ -96,9 +96,13 @@ func (t *TextWidget) paintBidi(dst *ggui.Canvas, i int, r ggui.Rect, align float
 	x := r.Origin.X + (r.Size.W-paragraph.Width(ps)/bidiScale)*align
 	y := t.lineY(r, i)
 	baseline := t.faceAt(scale).Metrics().HAscent
+	placeFn := func(op *text.DrawOptions) { op.GeoM.Translate(x*scale, y*scale) }
+	if place != nil {
+		placeFn = func(op *text.DrawOptions) { place(op, x, y) }
+	}
 	paragraph.Draw(dst.Image, &t.bidi.pieceOp, paragraph.DrawSpec{
 		S: line, Pieces: ps, Styles: t.bidi.styles[i], Scale: scale / bidiScale, Baseline: baseline,
-	}, func(int) color.Color { return col }, func(op *text.DrawOptions) { place(op, x, y) })
+	}, func(int) color.Color { return col }, placeFn)
 	return true
 }
 
@@ -147,19 +151,21 @@ type TextWidget struct {
 	// fit in changes.
 	resolved ggui.TextStyle
 	lines    []string
-	// glyphs are each line's glyphs laid out in glyphFace, the face they
-	// were last drawn in, kept until the lines are wrapped again: a frame
+	// glyphs are each line's glyphs laid out at glyphScale and font
+	// generation glyphGen, kept until the lines are wrapped again: a frame
 	// that draws them as they were, as a scroll's does, lays none out.
-	glyphs    [][]text.LazyGlyph
-	glyphFace text.Face
-	widths    []float64
-	natural   ggui.Size
-	ascent    float64 // the first baseline, below the top
-	lead      float64 // from the top to the first line's glyphs, in a line box; negative when they are taller than a line
-	wrapped   wrapKey
-	bidi      *textBidi        // the lines in visual order, when the direction or the text needs it
-	rich      *selectableText  // what a Selectable Text lays out and paints as
-	drawOp    text.DrawOptions // reused by paintLines, which would allocate one a paint
+	// glyphScale == 0 means the cache is empty or invalidated.
+	glyphs     [][]text.LazyGlyph
+	glyphScale float64
+	glyphGen   uint64
+	widths     []float64
+	natural    ggui.Size
+	ascent     float64 // the first baseline, below the top
+	lead       float64 // from the top to the first line's glyphs, in a line box; negative when they are taller than a line
+	wrapped    wrapKey
+	bidi       *textBidi        // the lines in visual order, when the direction or the text needs it
+	rich       *selectableText  // what a Selectable Text lays out and paints as
+	drawOp     text.DrawOptions // reused by paintLines, which would allocate one a paint
 }
 
 // textOpts are the setters of a Text that few Texts call, kept apart so
@@ -528,14 +534,14 @@ func lineHeightSet(env ggui.Env, s ggui.TextStyle) bool {
 // integer/fixed-point shaping rounding at fractional scales (125%/150%/175%).
 func (t *TextWidget) layoutLines(maxW float64, env ggui.Env, scale float64) {
 	st, gen := t.engine()
-	face := faceOf(st, scale)
 	fits := t.wrap || t.ellipsis || t.maxLines > 0
 	key := wrapKey{generation: gen, value: t.value, font: t.resolved.Font, weight: t.resolved.Weight, size: t.resolved.Size, lineHeight: t.resolved.LineHeight, tracking: t.resolved.Tracking,
 		maxW: xutil.Pick(fits, maxW, 0), scale: scale, maxLines: int32(min(t.maxLines, math.MaxInt32)), ellipsis: t.ellipsis, lineBox: t.lineBox}
 	rewrapped := key != t.wrapped
 	if rewrapped {
+		face := faceOf(st, scale)
 		t.wrapped = key
-		t.glyphFace = nil // the lines' glyphs are of the lines before
+		t.glyphScale = 0 // the lines' glyphs are of the lines before
 		t.lines = textlayout.Wrap(key.value, face, xutil.Pick(t.wrap, key.maxW, 0)*scale)
 		if len(t.lines) == 0 {
 			t.glyphs = nil
@@ -593,9 +599,7 @@ func (t *TextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(&t.rich.w, r)
 		return
 	}
-	t.paintLines(dst, r, true, func(op *text.DrawOptions, x, y float64) {
-		op.GeoM.Translate(x*dst.Scale(), y*dst.Scale())
-	})
+	t.paintLines(dst, r, true, nil)
 }
 
 // InspectFields implements inspect.Fielder.
@@ -657,7 +661,9 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, pla
 	if t.rich != nil {
 		t.layoutLines(t.rich.maxW, t.rich.env, scale)
 	}
-	face := t.faceAt(scale)
+	st, gen := t.engine()
+	var face text.Face
+	cachedGlyphs := t.glyphScale == scale && t.glyphGen == gen && len(t.glyphs) == len(t.lines)
 	op := &t.drawOp
 	*op = text.DrawOptions{}
 	op.ColorScale.ScaleWithColor(col)
@@ -665,6 +671,9 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, pla
 	for i, line := range t.lines {
 		lw := t.widths[i]
 		if align != 0 && scale != t.wrapped.scale {
+			if face == nil {
+				face = faceOf(st, scale)
+			}
 			lw = textlayout.Width(line, face) / scale
 		}
 		x := r.Origin.X + (r.Size.W-lw)*align
@@ -678,8 +687,23 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, pla
 			continue
 		}
 		op.GeoM.Reset()
-		place(op, x, y)
-		t.drawLine(dst.Image, i, line, face, op)
+		if place == nil {
+			op.GeoM.Translate(x*scale, y*scale)
+		} else {
+			place(op, x, y)
+		}
+		if line == "" {
+			continue
+		}
+		if cachedGlyphs && len(t.glyphs[i]) > 0 {
+			text.DrawLazyGlyphs(dst.Image, t.glyphs[i], op)
+			continue
+		}
+		if face == nil {
+			face = faceOf(st, scale)
+		}
+		t.drawLine(dst.Image, i, line, face, scale, gen, op)
+		cachedGlyphs = t.glyphScale == scale && t.glyphGen == gen && len(t.glyphs) == len(t.lines)
 	}
 }
 
@@ -689,13 +713,13 @@ func (t *TextWidget) lineY(r ggui.Rect, i int) float64 {
 }
 
 // drawLine draws line i, from the glyphs it keeps when it can.
-func (t *TextWidget) drawLine(dst *ggfx.Image, i int, line string, face text.Face, op *text.DrawOptions) {
+func (t *TextWidget) drawLine(dst *ggfx.Image, i int, line string, face text.Face, scale float64, gen uint64, op *text.DrawOptions) {
 	plain := fontsys.PlainFace(face, line)
 	if plain == nil {
 		fontsys.DrawText(dst, line, face, op)
 		return
 	}
-	if t.glyphFace != plain || len(t.glyphs) != len(t.lines) {
+	if t.glyphScale != scale || t.glyphGen != gen || len(t.glyphs) != len(t.lines) {
 		for j := range t.glyphs {
 			t.glyphs[j] = t.glyphs[j][:0]
 		}
@@ -707,7 +731,7 @@ func (t *TextWidget) drawLine(dst *ggfx.Image, i int, line string, face text.Fac
 		for j := range t.glyphs {
 			t.glyphs[j] = t.glyphs[j][:0]
 		}
-		t.glyphFace = plain
+		t.glyphScale, t.glyphGen = scale, gen
 	}
 	if len(t.glyphs[i]) == 0 && line != "" {
 		t.glyphs[i] = text.AppendLazyGlyphs(t.glyphs[i][:0], line, plain, nil)

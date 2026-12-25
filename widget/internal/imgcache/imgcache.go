@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"runtime"
 	"sync"
 
 	"golang.org/x/image/draw"
@@ -81,10 +82,12 @@ type Cache[T any] struct {
 	limit   int64
 	idleSum int64 // bytes of the idle entries, the ones the limit applies to
 	entries map[Key]*Entry[T]
-	front   *Entry[T] // the idle entry released last
-	back    *Entry[T] // and first, which goes first
+	bySrc   map[string][]*Entry[T] // secondary index for O(1) AcquireReady lookups
+	front   *Entry[T]              // the idle entry released last
+	back    *Entry[T]              // and first, which goes first
 	upload  func(image.Image) (T, int64)
 	free    func(T)
+	sem     chan struct{} // bounds concurrent decode/scale goroutines
 }
 
 // New returns a cache that keeps up to limit bytes of images nothing
@@ -93,7 +96,14 @@ type Cache[T any] struct {
 // *image.RGBA holding exactly its own pixels, so that it has only to copy
 // them. free lets go of a texture the cache drops.
 func New[T any](limit int64, upload func(image.Image) (T, int64), free func(T)) *Cache[T] {
-	return &Cache[T]{limit: max(limit, 0), entries: map[Key]*Entry[T]{}, upload: upload, free: free}
+	return &Cache[T]{
+		limit:   max(limit, 0),
+		entries: map[Key]*Entry[T]{},
+		bySrc:   map[string][]*Entry[T]{},
+		upload:  upload,
+		free:    free,
+		sem:     make(chan struct{}, max(runtime.GOMAXPROCS(0), 4)),
+	}
 }
 
 // SetLimit changes the budget, dropping what no longer fits.
@@ -129,6 +139,7 @@ func (c *Cache[T]) acquire(k Key, load Loader, w Waiter) *Entry[T] {
 		ctx, cancel := context.WithCancel(context.Background())
 		e = &Entry[T]{key: k, status: Pending, cancel: cancel}
 		c.entries[k] = e
+		c.bySrc[k.Src] = append(c.bySrc[k.Src], e)
 		go c.run(ctx, e, load)
 	}
 	if e.idle {
@@ -147,7 +158,24 @@ func (c *Cache[T]) acquire(k Key, load Loader, w Waiter) *Entry[T] {
 }
 
 // forget takes e out of the cache.
-func (c *Cache[T]) forget(e *Entry[T]) { delete(c.entries, e.key) }
+func (c *Cache[T]) forget(e *Entry[T]) {
+	delete(c.entries, e.key)
+	list := c.bySrc[e.key.Src]
+	for i, o := range list {
+		if o == e {
+			last := len(list) - 1
+			list[i] = list[last]
+			list[last] = nil
+			list = list[:last]
+			if len(list) == 0 {
+				delete(c.bySrc, e.key.Src)
+			} else {
+				c.bySrc[e.key.Src] = list
+			}
+			break
+		}
+	}
+}
 
 // release drops one holder. An entry nothing holds is cancelled while it
 // loads, forgotten when it failed and kept, within the budget, when it is
@@ -173,17 +201,43 @@ func (c *Cache[T]) release(e *Entry[T]) {
 	c.freeAll(victims)
 }
 
-// run loads and prepares an entry's image on a goroutine of its own.
+// run loads and prepares an entry's image on a goroutine of its own,
+// bounded by c.sem so bursts of concurrent image loads do not exhaust CPU
+// or memory decoding every image at once.
 func (c *Cache[T]) run(ctx context.Context, e *Entry[T], load Loader) {
-	img, err := load(ctx, e.key.Src)
-	if err == nil && (img == nil || img.Bounds().Empty()) {
-		err = errors.New("ggui: load image: the image has no pixels")
-	}
+	var img image.Image
+	var err error
 	var source image.Point
-	if err == nil {
-		source = img.Bounds().Size()
-		img = RGBA(Fit(img, e.key.W, e.key.H, e.key.Cover))
-		err = ctx.Err()
+	acquired := false
+	waited := false
+	select {
+	case c.sem <- struct{}{}:
+		acquired = true
+	default:
+		waited = true
+		select {
+		case c.sem <- struct{}{}:
+			acquired = true
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+	}
+	if acquired {
+		defer func() { <-c.sem }()
+		if waited {
+			err = ctx.Err()
+		}
+		if err == nil {
+			img, err = load(ctx, e.key.Src)
+			if err == nil && (img == nil || img.Bounds().Empty()) {
+				err = errors.New("ggui: load image: the image has no pixels")
+			}
+			if err == nil {
+				source = img.Bounds().Size()
+				img = RGBA(Fit(img, e.key.W, e.key.H, e.key.Cover))
+				err = ctx.Err()
+			}
+		}
 	}
 	c.mu.Lock()
 	if e.dead {
@@ -402,11 +456,11 @@ func (h *Handle[T]) Acquire(c *Cache[T], k Key, load Loader, w Waiter) (Status, 
 func (h *Handle[T]) AcquireReady(c *Cache[T], src string, pick func(Key) bool) (Key, bool) {
 	c.mu.Lock()
 	var e *Entry[T]
-	for k, o := range c.entries {
-		if k.Src != src || o.status != Ready || o.dead {
+	for _, o := range c.bySrc[src] {
+		if o.status != Ready || o.dead {
 			continue
 		}
-		if pick(k) {
+		if pick(o.key) {
 			e = o
 			break
 		}

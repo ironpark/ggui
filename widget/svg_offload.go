@@ -1,6 +1,8 @@
 package widget
 
 import (
+	"bytes"
+	"hash/maphash"
 	"image"
 	"math"
 	"slices"
@@ -372,9 +374,14 @@ func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, pare
 		return ggui.MotionLayer{}, false
 	}
 	mat := svgx.NewMatrix(k, 0, 0, k, ox-float64(frame.Min.X), oy-float64(frame.Min.Y))
+	type pixelBucket struct {
+		first int
+		more  []int
+	}
 	var book []*image.RGBA
 	shows := make([]int, len(at))
-	seen := make(map[string]int, len(at))
+	seed := maphash.MakeSeed()
+	seen := make(map[uint64]pixelBucket, len(at))
 	inked := false
 	var pic *image.RGBA
 	for j, t := range at {
@@ -389,15 +396,34 @@ func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, pare
 			return ggui.MotionLayer{}, false
 		}
 		// Each picture once: a still stretch, or one come round again,
-		// is the frame it was.
-		idx, seenIt := seen[string(pic.Pix)]
+		// is the frame it was. Hash with maphash.Bytes and verify with
+		// bytes.Equal to avoid copying pic.Pix into string keys.
+		h := maphash.Bytes(seed, pic.Pix)
+		idx, seenIt := -1, false
+		if b, ok := seen[h]; ok {
+			if bytes.Equal(book[b.first].Pix, pic.Pix) {
+				idx, seenIt = b.first, true
+			} else {
+				for _, cand := range b.more {
+					if bytes.Equal(book[cand].Pix, pic.Pix) {
+						idx, seenIt = cand, true
+						break
+					}
+				}
+			}
+		}
 		if !seenIt {
 			if *budget -= len(pic.Pix); *budget < 0 {
 				return ggui.MotionLayer{}, false
 			}
 			idx = len(book)
 			book = append(book, pic)
-			seen[string(pic.Pix)] = idx
+			if b, ok := seen[h]; ok {
+				b.more = append(b.more, idx)
+				seen[h] = b
+			} else {
+				seen[h] = pixelBucket{first: idx}
+			}
 			inked = inked || slices.ContainsFunc(pic.Pix, func(b uint8) bool { return b != 0 })
 			pic = nil
 		}
@@ -590,7 +616,7 @@ func svgTrack(p ggui.MotionProperty, v []float64, tol float64, window time.Durat
 // simplifySamples returns the indices of v to keep, the first and the last
 // among them, such that between each kept pair every sample lies within
 // tol of the straight line joining them; all of v the same within tol
-// keeps only the first.
+// keeps only the first. Uses O(N) slope-envelope intersection.
 func simplifySamples(v []float64, tol float64) []int {
 	lo, hi := v[0], v[0]
 	for _, x := range v {
@@ -603,23 +629,24 @@ func simplifySamples(v []float64, tol float64) []int {
 	from := 0
 	for from < len(v)-1 {
 		to := from + 1
-		for next := to + 1; next < len(v) && fits(v, from, next, tol); next++ {
+		minSlope, maxSlope := math.Inf(-1), math.Inf(1)
+		v0 := v[from]
+		for next := from + 2; next < len(v); next++ {
+			m := next - 1
+			d := float64(m - from)
+			minSlope = max(minSlope, (v[m]-tol-v0)/d)
+			maxSlope = min(maxSlope, (v[m]+tol-v0)/d)
+			if minSlope > maxSlope {
+				break
+			}
+			s := (v[next] - v0) / float64(next-from)
+			if s < minSlope || s > maxSlope {
+				break
+			}
 			to = next
 		}
 		keep = append(keep, to)
 		from = to
 	}
 	return keep
-}
-
-// fits reports whether the samples strictly between i and j lie within tol
-// of the line from v[i] to v[j].
-func fits(v []float64, i, j int, tol float64) bool {
-	for m := i + 1; m < j; m++ {
-		f := float64(m-i) / float64(j-i)
-		if math.Abs(v[i]+(v[j]-v[i])*f-v[m]) > tol {
-			return false
-		}
-	}
-	return true
 }

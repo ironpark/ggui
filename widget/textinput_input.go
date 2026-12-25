@@ -416,6 +416,8 @@ func (t *TextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
 			t.rebaseIME()
 			t.freeScroll = false
 			t.blink = ggui.Now()
+		} else {
+			ggui.NoRepaint()
 		}
 		return true
 	case ggui.PointerScroll:
@@ -424,6 +426,7 @@ func (t *TextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		}
 		return t.scrollWheel(ev)
 	case ggui.PointerUp, ggui.PointerTap, ggui.PointerMove, ggui.PointerEnter, ggui.PointerExit:
+		ggui.NoRepaint()
 		return true
 	}
 	return false
@@ -471,7 +474,6 @@ func (t *TextInputWidget) scrollWheel(ev ggui.PointerEvent) bool {
 	}
 	if moved {
 		t.freeScroll = true
-		ggui.RepaintAll()
 	}
 	return moved
 }
@@ -498,10 +500,14 @@ func (t *TextInputWidget) thumbDrag(ev ggui.PointerEvent) bool {
 			if next != t.scroll {
 				t.scroll = next
 				ggui.RepaintAll()
+			} else {
+				ggui.NoRepaint()
 			}
 			t.freeScroll = true
+			return true
 		}
 	}
+	ggui.NoRepaint()
 	return true
 }
 
@@ -521,9 +527,16 @@ func (h textInputThumb) HandlePointer(ev ggui.PointerEvent) bool {
 	t := h.input
 	switch ev.Kind {
 	case ggui.PointerMove, ggui.PointerEnter:
-		t.thumbHovered = t.thumbHit.Contains(ev.Pos)
-		return t.thumbHovered
+		hovered := t.thumbHit.Contains(ev.Pos)
+		if hovered == t.thumbHovered {
+			ggui.NoRepaint()
+		}
+		t.thumbHovered = hovered
+		return hovered
 	case ggui.PointerExit:
+		if !t.thumbHovered {
+			ggui.NoRepaint()
+		}
 		t.thumbHovered = false
 		return true
 	case ggui.PointerDown:
@@ -533,9 +546,15 @@ func (h textInputThumb) HandlePointer(ev ggui.PointerEvent) bool {
 	case ggui.PointerUp:
 		return t.thumbRelease(ev)
 	case ggui.PointerTap:
-		return t.thumbHit.Contains(ev.Pos)
+		if t.thumbHit.Contains(ev.Pos) {
+			ggui.NoRepaint()
+			return true
+		}
+		return false
 	case ggui.PointerScroll:
-		return t.HandlePointer(ev)
+		// Let wheel events fall through to the underlying TextInputWidget hit
+		// region (t.rect) so scrolling damages only t.rect instead of RepaintAll.
+		return false
 	}
 	return false
 }

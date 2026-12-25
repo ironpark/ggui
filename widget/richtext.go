@@ -189,20 +189,22 @@ type RichTextWidget struct {
 
 	// Layout keeps the spans it read, the paragraph they made and what it
 	// was laid out for.
-	cur         []TextSpan
-	backgrounds []color.Color      // resolved background per span in cur, kept apart so sameSpan sees unresolved spans
-	borders     []color.Color      // resolved border color per span in cur, as backgrounds is
-	objects     []paragraph.Object // the box of each span in cur that is a WidgetSpan
-	hasObjects  bool               // a span in cur is a WidgetSpan
-	para        paragraph.Paragraph
-	styles      []ggui.TextStyle   // each of para.Runs' style, resolved, for what the engine does not take
-	base        ggui.TextStyle     // the paragraph's style, resolved
-	dir         ggui.TextDirection // what para was laid out in
-	laid        richKey
-	runKeys     []runKey
-	keyBuf      []runKey // the other of runKeys' two arrays, which layouts take in turn
-	selection   color.Color
-	links       []*spanLink
+	cur            []TextSpan
+	backgrounds    []color.Color      // resolved background per span in cur, kept apart so sameSpan sees unresolved spans
+	borders        []color.Color      // resolved border color per span in cur, as backgrounds is
+	objects        []paragraph.Object // the box of each span in cur that is a WidgetSpan
+	hasObjects     bool               // a span in cur is a WidgetSpan
+	hasBoxes       bool               // a span in cur has a resolved background or border
+	hasDecorations bool               // a span in cur has underline or strikethrough
+	para           paragraph.Paragraph
+	styles         []ggui.TextStyle   // each of para.Runs' style, resolved, for what the engine does not take
+	base           ggui.TextStyle     // the paragraph's style, resolved
+	dir            ggui.TextDirection // what para was laid out in
+	laid           richKey
+	runKeys        []runKey
+	keyBuf         []runKey // the other of runKeys' two arrays, which layouts take in turn
+	selection      color.Color
+	links          []*spanLink
 
 	// The selection, for a Selectable paragraph.
 	ed      textedit.Editor
@@ -422,9 +424,17 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		t.ed.Caret = snapCluster(p.Text, t.ed.Caret)
 	}
 	if t.links == nil {
+		ri := 0
 		for i, sp := range t.cur {
+			for ri < len(p.Runs) && p.Runs[ri].Span < i {
+				ri++
+			}
 			if sp.onTap != nil {
-				l := &spanLink{w: t, span: i}
+				runIdx := -1
+				if ri < len(p.Runs) && p.Runs[ri].Span == i {
+					runIdx = ri
+				}
+				l := &spanLink{w: t, span: i, run: runIdx}
 				l.inter.Role = ggui.RoleLink
 				// A widget's span has no text to be named by.
 				l.inter.SetName(xutil.Pick(sp.name != "", sp.name, t.plain(sp.text)))
@@ -440,13 +450,20 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (t *RichTextWidget) resolveBoxes(env ggui.Env) {
 	t.backgrounds = slices.Grow(t.backgrounds[:0], len(t.cur))[:len(t.cur)]
 	t.borders = slices.Grow(t.borders[:0], len(t.cur))[:len(t.cur)]
+	t.hasBoxes = false
 	for i, sp := range t.cur {
 		t.backgrounds[i], t.borders[i] = nil, nil
 		if sp.background != nil {
 			t.backgrounds[i] = ggui.ResolveColor(sp.background, env)
+			if t.backgrounds[i] != nil {
+				t.hasBoxes = true
+			}
 		}
 		if sp.box.borderColor != nil && sp.box.borderWidth > 0 {
 			t.borders[i] = ggui.ResolveColor(sp.box.borderColor, env)
+			if t.borders[i] != nil {
+				t.hasBoxes = true
+			}
 		}
 	}
 }
@@ -463,9 +480,13 @@ func (t *RichTextWidget) layoutRuns(env ggui.Env) (keys []runKey, end int, lineB
 	// Sized before any run points into it, so that no run's Object moves.
 	t.objects = slices.Grow(t.objects[:0], len(t.cur))[:len(t.cur)]
 	t.hasObjects = false
+	t.hasDecorations = false
 	for i, sp := range t.cur {
 		if sp.text == "" {
 			continue
+		}
+		if sp.underline || sp.strike {
+			t.hasDecorations = true
 		}
 		lineBox = lineBox || sp.style.LineHeight != 0
 		st := env.ResolveText(t.style.Merge(sp.style))
@@ -589,14 +610,18 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			continue
 		}
 		x := r.Origin.X + p.LineX(i, r.Size.W, align)
-		t.paintBoxes(dst, r, ln, x)
+		if t.hasBoxes {
+			t.paintBoxes(dst, r, ln, x)
+		}
 		col := func(style int) color.Color { return t.runStyle(ln.Styles[style].Run).Color }
 		paragraph.Draw(dst.Image, &t.pieceOp, paragraph.DrawSpec{
 			S: ln.S, Pieces: ln.Pieces, Styles: ln.Styles, Scale: scale, Baseline: ln.Baseline * scale,
 		}, col, func(op *text.DrawOptions) {
 			op.GeoM.Translate(x*scale, r.Origin.Y*scale)
 		})
-		t.paintDecorations(dst, r, ln, x)
+		if t.hasDecorations {
+			t.paintDecorations(dst, r, ln, x)
+		}
 		if t.hasObjects {
 			t.paintObjects(dst, r, ln, x)
 		}
@@ -724,6 +749,8 @@ type spanLink struct {
 	inter    ggui.Interactive
 	w        *RichTextWidget
 	span     int
+	run      int         // index in w.para.Runs, or -1 for an empty span
+	boxes    []ggui.Rect // reused across paints
 	pressPos ggui.Point
 	dragged  bool
 }
@@ -840,15 +867,14 @@ func (l *spanLink) Describe() ggui.SemanticsNode {
 // paint registers the span's boxes in a paragraph at r.
 func (l *spanLink) paint(dst *ggui.Canvas, r ggui.Rect, align float64) {
 	p := &l.w.para
-	var boxes []ggui.Rect
-	for _, run := range p.Runs {
-		if run.Span != l.span {
-			continue
-		}
+	boxes := l.boxes[:0]
+	if l.run >= 0 && l.run < len(p.Runs) {
+		run := p.Runs[l.run]
 		p.Rects(run.Start, run.End, r.Size.W, align, func(b ggui.Rect) {
 			boxes = append(boxes, ggui.Rct(r.Origin.Add(b.Origin), b.Size))
 		})
 	}
+	l.boxes = boxes
 	if len(boxes) == 0 {
 		l.inter.Focused, l.inter.FocusVisible = false, false
 		l.inter.Hovered, l.inter.Pressed = false, false
@@ -869,11 +895,8 @@ func (l *spanLink) paint(dst *ggui.Canvas, r ggui.Rect, align float64) {
 	}
 	if l.inter.Focused && l.inter.FocusVisible && dst != nil && dst.Image != nil {
 		col := l.w.base.Color
-		for i, run := range p.Runs {
-			if run.Span == l.span {
-				col = l.w.styles[i].Color
-				break
-			}
+		if l.run >= 0 && l.run < len(l.w.styles) {
+			col = l.w.styles[l.run].Color
 		}
 		for _, b := range boxes {
 			dst.StrokeRoundRect(ggui.Rct(b.Origin.Add(ggui.Pt(-2, -1)), ggui.Sz(b.Size.W+4, b.Size.H+2)), 2, 1, col)

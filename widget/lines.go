@@ -474,18 +474,23 @@ func (w *LinesWidget[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
 		return true
 	case ggui.PointerDrag:
 		if !w.selected || !w.dragging {
+			ggui.NoRepaint()
 			return true
 		}
 		if p, ok := w.posAt(ev.Pos); ok && p != w.focus {
 			w.focus = p
 			ggui.RepaintAll()
+		} else {
+			ggui.NoRepaint()
 		}
 		w.follow(ev.Pos)
 		return true
 	case ggui.PointerUp:
 		w.dragging = false
+		ggui.NoRepaint()
 		return true
 	case ggui.PointerTap, ggui.PointerMove, ggui.PointerEnter, ggui.PointerExit:
+		ggui.NoRepaint()
 		return true
 	}
 	return false

@@ -579,6 +579,10 @@ func (l *ReorderableWidget[T, K]) shiftRow(k K, i int, lift reorderLift, now tim
 	}
 	m := st.shift[k]
 	if m == nil {
+		if target == 0 {
+			st.painted[k] = l.list.rects[i].Origin.Y
+			return 0
+		}
 		m = new(ggui.Motion)
 		m.MoveTo(0, now, 0) // from its place, which a row at rest is in
 		st.shift[k] = m

@@ -39,16 +39,20 @@ type EachWidget[T any, K comparable] struct {
 	itemEq       func(a, b T) bool // how a row's item is compared; see ItemEqual
 	origin       string            // where the list was constructed, in a ggui_debug build
 	frame        uint64
-	touch        uint64
+	seenCount    int        // distinct entries marked seen on the current frame
 	scope        ggui.Scope // the rows and the empty branch are mounted in
 	items        []T
 	keys         []K
+	spareKeys    []K // double-buffered keys slice so removeGone still sees previous keys
+	seen         map[K]bool
 	entries      map[K]*eachEntry[T]
-	stale        bool     // items changed since children was last filled
-	itemsGen     uint64   // counts the changes to items, for what is worked out from them
-	env          ggui.Env // the last layout's, which a change of the items asks to lay out again under
-	extent       float64  // fixed main-axis size per item; 0 lays every child out
-	estimate     float64  // a row's size until it is laid out, virtualizing rows of any size; see EstimatedExtent
+	lruHead      *eachEntry[T] // most recently seen entry
+	lruTail      *eachEntry[T] // least recently seen entry, evicted first
+	stale        bool          // items changed since children was last filled
+	itemsGen     uint64        // counts the changes to items, for what is worked out from them
+	env          ggui.Env      // the last layout's, which a change of the items asks to lay out again under
+	extent       float64       // fixed main-axis size per item; 0 lays every child out
+	estimate     float64       // a row's size until it is laid out, virtualizing rows of any size; see EstimatedExtent
 	est          virtual.Estimate[K]
 	lead         float64 // virtual paths: where the list starts in its Scroll's content, as last painted
 	unlisted     bool    // the rows describe their own place; see Unlisted
@@ -90,8 +94,11 @@ type eachEntry[T any] struct {
 	position *ggui.StateValue[int]
 	widget   ggui.Widget
 	dispose  func()
+	key      any    // item key K, used by intrusive LRU eviction to delete from entries
 	seen     uint64 // the last frame the entry was laid out
-	touch    uint64 // monotonic LRU sequence updated on each layout visit
+	lruPrev  *eachEntry[T]
+	lruNext  *eachEntry[T]
+	inLRU    bool
 
 	// While leaving: the row's last index, and when it was removed.
 	index int
@@ -171,6 +178,7 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 				f.emptyDispose()
 			}
 			clear(f.entries)
+			f.lruHead, f.lruTail = nil, nil
 			f.leaving = nil
 			f.leaveKeys = nil
 		})
@@ -186,7 +194,12 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 // Duplicate keys are deterministically isolated (first occurrence wins) and
 // reported via ggui.ReportDiagnostic without panicking.
 func (f *EachWidget[T, K]) setItems(list []T) {
-	seen := make(map[K]bool, len(list))
+	if f.seen == nil {
+		f.seen = make(map[K]bool, len(list))
+	} else {
+		clear(f.seen)
+	}
+	seen := f.seen
 	items, keys := f.keysOf(list, seen)
 	f.removeGone(seen)
 	f.returnLeaving(seen)
@@ -203,6 +216,8 @@ func (f *EachWidget[T, K]) setItems(list []T) {
 	if len(items) == 0 && f.emptyBuild != nil && f.emptyDispose == nil {
 		f.empty, f.emptyDispose = f.scope.Mount(f.emptyBuild)
 	}
+	clear(f.keys)
+	f.spareKeys = f.keys[:0]
 	f.items, f.keys, f.stale = items, keys, true
 	f.itemsGen++
 	// A whole layout, not one the Scroll around holds: Invalidate
@@ -215,7 +230,7 @@ func (f *EachWidget[T, K]) setItems(list []T) {
 // subsequent duplicates are skipped, and a structured "duplicate-key"
 // diagnostic is reported instead of panicking.
 func (f *EachWidget[T, K]) keysOf(list []T, seen map[K]bool) ([]T, []K) {
-	keys := make([]K, 0, len(list))
+	keys := slices.Grow(f.spareKeys[:0], len(list))[:0]
 	var uniqueItems []T
 	for i, value := range list {
 		k := f.key(i, value)
@@ -275,6 +290,7 @@ func (f *EachWidget[T, K]) returnLeaving(seen map[K]bool) {
 		k := f.leaveKeys[i]
 		if seen[k] {
 			f.entries[k] = e
+			f.lruPushFront(e)
 			e.transition().drive(1, false)
 			continue
 		}
@@ -306,6 +322,7 @@ func (f *EachWidget[T, K]) leaves(e *eachEntry[T]) bool {
 // the list before this change, wherever a row leaves.
 func (f *EachWidget[T, K]) remove(k K, e *eachEntry[T], was map[K]int) {
 	delete(f.entries, k)
+	f.lruRemove(e)
 	if !f.leaves(e) {
 		e.dispose()
 		return
@@ -446,7 +463,7 @@ func (f *EachWidget[T, K]) entry(i int) *eachEntry[T] {
 	k := f.keys[i]
 	e := f.entries[k]
 	if e == nil {
-		e = &eachEntry[T]{item: ggui.State(f.items[i]), position: ggui.State(i)}
+		e = &eachEntry[T]{item: ggui.State(f.items[i]), position: ggui.State(i), key: k}
 		e.item.WithEqual(f.itemEq) // nil, as for State, tells the row of every write
 		envFn := func() (ggui.Env, bool) { return f.env, true }
 		e.widget, e.dispose = f.scope.MountBuildAs(e, fmt.Sprint(k), envFn, func(b ggui.Build) ggui.Widget {
@@ -459,6 +476,7 @@ func (f *EachWidget[T, K]) entry(i int) *eachEntry[T] {
 			return t
 		})
 		f.entries[k] = e
+		f.lruPushFront(e)
 	}
 	return e
 }
@@ -523,6 +541,7 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 	}
 	shown := f.last - f.first
 	f.frame++
+	f.seenCount = 0
 	f.visible = resize(f.visible, shown)
 	f.virtualRects = resize(f.virtualRects, shown)
 	f.rects = f.virtualRects
@@ -531,8 +550,7 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 	var crossUsed float64
 	for j := range shown {
 		e := f.entry(f.first + j)
-		f.touch++
-		e.seen, e.touch = f.frame, f.touch
+		f.markSeen(e)
 		f.visible[j] = e.widget
 		f.rects[j].Size = f.measureRow(e, f.constraints(f.extent, f.extent, crossMin, crossMax), env)
 		crossUsed = max(crossUsed, f.cross(f.rects[j].Size))
@@ -622,34 +640,107 @@ func (f *EachWidget[T, K]) placeLeaving(env ggui.Env) {
 	}
 }
 
-// evict disposes offscreen entries beyond Retain, least-recently-seen first.
+// markSeen records e as laid out on the current frame and promotes it to the
+// front of the intrusive LRU list.
+func (f *EachWidget[T, K]) markSeen(e *eachEntry[T]) {
+	if e.seen != f.frame {
+		e.seen = f.frame
+		f.seenCount++
+	}
+	f.lruMoveToFront(e)
+}
+
+func (f *EachWidget[T, K]) lruPushFront(e *eachEntry[T]) {
+	if e.inLRU {
+		f.lruMoveToFront(e)
+		return
+	}
+	e.inLRU = true
+	e.lruPrev = nil
+	e.lruNext = f.lruHead
+	if f.lruHead != nil {
+		f.lruHead.lruPrev = e
+	} else {
+		f.lruTail = e
+	}
+	f.lruHead = e
+}
+
+func (f *EachWidget[T, K]) lruRemove(e *eachEntry[T]) {
+	if !e.inLRU {
+		return
+	}
+	if e.lruPrev != nil {
+		e.lruPrev.lruNext = e.lruNext
+	} else {
+		f.lruHead = e.lruNext
+	}
+	if e.lruNext != nil {
+		e.lruNext.lruPrev = e.lruPrev
+	} else {
+		f.lruTail = e.lruPrev
+	}
+	e.lruPrev, e.lruNext, e.inLRU = nil, nil, false
+}
+
+func (f *EachWidget[T, K]) lruMoveToFront(e *eachEntry[T]) {
+	if f.lruHead == e {
+		return
+	}
+	if e.inLRU {
+		if e.lruPrev != nil {
+			e.lruPrev.lruNext = e.lruNext
+		}
+		if e.lruNext != nil {
+			e.lruNext.lruPrev = e.lruPrev
+		} else {
+			f.lruTail = e.lruPrev
+		}
+	}
+	e.inLRU = true
+	e.lruPrev = nil
+	e.lruNext = f.lruHead
+	if f.lruHead != nil {
+		f.lruHead.lruPrev = e
+	} else {
+		f.lruTail = e
+	}
+	f.lruHead = e
+}
+
+// evict disposes offscreen entries beyond Retain, least-recently-seen first,
+// using the intrusive LRU list without allocating.
 func (f *EachWidget[T, K]) evict() {
-	if f.retainAll || len(f.entries) <= f.retain {
+	if f.retainAll || len(f.entries)-f.seenCount <= f.retain {
 		return
 	}
-	offscreen := 0
-	for _, e := range f.entries {
-		if e.seen != f.frame {
-			offscreen++
+	// All entries seen on f.frame were promoted to the front of the LRU list,
+	// so offscreen entries occupy a contiguous suffix ending at lruTail in
+	// newest-to-oldest order. Walk from oldest (lruTail) toward lruHead with
+	// a lagging eviction pointer: keep the f.retain newest non-busy offscreen
+	// entries and evict all older non-busy ones. Busy rows stay regardless.
+	kept := 0
+	evict := f.lruTail
+	for cur := f.lruTail; cur != nil && cur.seen != f.frame; {
+		prev := cur.lruPrev
+		if ggui.GroupBusy(cur) {
+			cur = prev
+			continue
 		}
-	}
-	if offscreen <= f.retain {
-		return
-	}
-	// A row holding the focus or a capture stays, off screen or not.
-	out := make([]K, 0, offscreen)
-	for k, e := range f.entries {
-		if e.seen != f.frame && !ggui.GroupBusy(e) {
-			out = append(out, k)
+		if kept < f.retain {
+			kept++
+			cur = prev
+			continue
 		}
-	}
-	if len(out) <= f.retain {
-		return
-	}
-	slices.SortFunc(out, func(a, b K) int { return cmp.Compare(f.entries[a].touch, f.entries[b].touch) })
-	for _, k := range out[:len(out)-f.retain] {
-		f.entries[k].dispose()
-		delete(f.entries, k)
+		for evict != nil && ggui.GroupBusy(evict) {
+			evict = evict.lruPrev
+		}
+		victim := evict
+		evict = victim.lruPrev
+		f.lruRemove(victim)
+		delete(f.entries, victim.key.(K))
+		victim.dispose()
+		cur = prev
 	}
 }
 
@@ -811,13 +902,13 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 	crossMin := f.stretched(crossMax, 0)
 	var crossUsed float64
 	f.frame++
+	f.seenCount = 0
 	f.visible, f.virtualRects = f.visible[:0], f.virtualRects[:0]
 	at, _ := est.Start(f.first)
 	i, resized := f.first, false
 	for ; i < n && (!windowed || at < to+vp.Extent+reach); i++ {
 		e := f.entry(i)
-		f.touch++
-		e.seen, e.touch = f.frame, f.touch
+		f.markSeen(e)
 		s := f.measureRow(e, f.constraints(0, ggui.Unbounded, crossMin, crossMax), env)
 		resized = est.MeasureAt(i, f.keys[i], f.main(s)) || resized
 		f.visible = append(f.visible, e.widget)

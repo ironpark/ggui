@@ -467,6 +467,23 @@ func BenchmarkRGBAFromYCbCr(b *testing.B) {
 	}
 }
 
+func BenchmarkAcquireReady(b *testing.B) {
+	c, _ := newCache(1 << 30)
+	var calls atomic.Int32
+	var u ui
+	var h Handle[*tex]
+	for i := range 1000 {
+		ready(b, c, &h, Key{Src: fmt.Sprintf("img-%04d", i)}, sized(4, 4, &calls), &u)
+	}
+	h.Release()
+	none := func(Key) bool { return false }
+	b.ReportAllocs()
+	for b.Loop() {
+		h.AcquireReady(c, "img-0500", none)
+	}
+	h.Release()
+}
+
 func TestWaitersDuringUploadAreNotifiedAfterReady(t *testing.T) {
 	t.Parallel()
 	inUpload := make(chan struct{})
@@ -631,5 +648,63 @@ func TestReleasePendingClearsWaitersAndDecodedAndFitSizeGuardsZero(t *testing.T)
 	}
 	if w, h := FitSize(-5, 10, 50, 50, false); w != 0 || h != 0 {
 		t.Fatalf("FitSize(-5, 10) = (%d, %d), want (0, 0)", w, h)
+	}
+}
+
+func TestBySrcIndexAndBoundedDecodeConcurrency(t *testing.T) {
+	t.Parallel()
+	c, _ := newCache(1 << 20)
+	limit := cap(c.sem)
+
+	var active, peak atomic.Int32
+	gate := make(chan struct{})
+	started := make(chan struct{}, limit*4)
+
+	total := limit + 6
+	handles := make([]Handle[*tex], total)
+	for i := range total {
+		handles[i].Acquire(c, Key{Src: fmt.Sprintf("burst-%d", i)}, func(ctx context.Context, _ string) (image.Image, error) {
+			cur := active.Add(1)
+			for {
+				p := peak.Load()
+				if cur <= p || peak.CompareAndSwap(p, cur) {
+					break
+				}
+			}
+			started <- struct{}{}
+			defer active.Add(-1)
+			select {
+			case <-gate:
+				return image.NewRGBA(image.Rect(0, 0, 4, 4)), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}, Waiter{})
+	}
+	// Wait until all semaphore slots are filled.
+	for range limit {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for %d concurrent loaders", limit)
+		}
+	}
+	// Cancel queued handles (beyond limit) before releasing the gate.
+	for i := limit; i < total; i++ {
+		handles[i].Release()
+	}
+	close(gate)
+	for i := range limit {
+		handles[i].Release()
+	}
+	if got := int(peak.Load()); got > limit {
+		t.Fatalf("peak concurrent decodes = %d, exceeds semaphore cap %d", got, limit)
+	}
+	c.SetLimit(0)
+	c.mu.Lock()
+	entriesLen, bySrcLen := len(c.entries), len(c.bySrc)
+	c.mu.Unlock()
+	if entriesLen != 0 || bySrcLen != 0 {
+		t.Fatalf("after cleanup: entries=%d bySrc=%d, want 0, 0", entriesLen, bySrcLen)
 	}
 }

@@ -222,10 +222,21 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	*itemsAt = resize(*itemsAt, len(f.children))
 	items := *itemsAt
 	across := ggui.AxisBoth &^ f.axis().HugAxis()
+	var flexBuf [64]bool
+	var hasFlex []bool
+	if len(f.children) <= len(flexBuf) {
+		hasFlex = flexBuf[:len(f.children)]
+	}
+	anyFlex := false
 	for i, child := range f.children {
 		var item layout.Item
 		if data, ok := ggui.RoleOfIn(FlexRole, child, env); ok {
 			item = layout.Item{Weight: data.Weight, Loose: data.Loose, Shrink: data.Shrink}
+			if hasFlex == nil {
+				hasFlex = make([]bool, len(f.children))
+			}
+			hasFlex[i] = true
+			anyFlex = true
 		}
 		item.Stretch = ggui.InternalFillsIn(child, env, widgetseal.Token{})&across != 0
 		items[i] = item
@@ -240,7 +251,10 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		Axis: f.axis(), Gap: f.gapFor(env), Justify: f.justify, Align: f.align,
 		Direction: env.Direction(),
 	}, items, func(i int, c ggui.Constraints) layout.Measurement {
-		guard := findFlexGuard(f.children[i], env)
+		var guard *flexGuard
+		if anyFlex && hasFlex[i] {
+			guard = findFlexGuard(f.children[i], env)
+		}
 		if reactive.Debug && !flexible && items[i].Weight > 0 {
 			origin := ""
 			if guard != nil {
@@ -584,13 +598,16 @@ func newFlexItem(child ggui.Widget, data FlexData) FlexItem {
 
 func findFlexGuard(w ggui.Widget, env ggui.Env) *flexGuard {
 	for range 64 {
-		if isNilWidget(w) {
+		if w == nil {
 			return nil
 		}
 		if fi, ok := w.(FlexItem); ok {
 			return fi.guard
 		}
-		if fi, ok := w.(*FlexItem); ok && fi != nil {
+		if fi, ok := w.(*FlexItem); ok {
+			if fi == nil {
+				return nil
+			}
 			return fi.guard
 		}
 		if ep, ok := w.(ggui.EnvProxyWidget); ok {

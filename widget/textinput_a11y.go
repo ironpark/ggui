@@ -1,6 +1,10 @@
 package widget
 
 import (
+	"slices"
+	"sort"
+	"strings"
+
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/widget/internal/editlayout"
@@ -68,7 +72,8 @@ func (t *TextInputWidget) runs() []ggui.TextRun {
 	d := &t.described
 	key := runsKey{t.ed.Text, t.wrapStyle(), t.textStyle().LineHeight, t.measureScale()}
 	if d.measured == nil || d.key != key {
-		d.key, d.measured = key, t.measureRuns()
+		measured := t.updateRuns(key)
+		d.key, d.rev, d.measured = key, t.ed.Rev(t.ed.Text), measured
 	}
 	// The runs are measured from the editor's top left, unscrolled, and
 	// moved to where it was painted here: a scroll moves them all, and
@@ -96,39 +101,106 @@ type runsKey struct {
 	scale      float64
 }
 
+// updateRuns incrementally updates d.measured when only the text changed in a
+// multiline non-password editor, reusing unchanged hard lines' measured stops
+// and shifting trailing lines' byte offsets and y-coordinates instead of
+// re-shaping the entire document on every keystroke.
+func (t *TextInputWidget) updateRuns(key runsKey) []ggui.TextRun {
+	d := &t.described
+	if d.measured == nil || !t.multiline || t.password ||
+		d.key.style != key.style || d.key.lineHeight != key.lineHeight || d.key.scale != key.scale {
+		return t.measureRuns()
+	}
+	old, s := d.key.text, key.text
+	r := t.wrap(s)
+	a, cut, _, ok := t.ed.Changed(d.rev, s)
+	z := len(old) - a - cut
+	if !ok {
+		a = textedit.CommonPrefix(old, s)
+		z = textedit.CommonSuffix(old[a:], s[a:])
+	}
+	delta := len(s) - len(old)
+	from := strings.LastIndexByte(s[:a], '\n') + 1
+	head := sort.Search(len(d.measured), func(k int) bool { return d.measured[k].Start >= from })
+	newHead := sort.Search(len(r.Spans), func(k int) bool { return r.Spans[k].Start >= from })
+	if head != newHead || (head > 0 && d.measured[head-1].End >= from) {
+		return t.measureRuns()
+	}
+	oldTail, newTail := len(d.measured), len(r.Spans)
+	if i := strings.IndexByte(s[len(s)-z:], '\n'); i >= 0 {
+		to := len(s) - z + i
+		oldTail = sort.Search(len(d.measured), func(k int) bool { return d.measured[k].Start > to-delta })
+		newTail = sort.Search(len(r.Spans), func(k int) bool { return r.Spans[k].Start > to })
+		if oldTail < head || newTail < head || len(d.measured)-oldTail != len(r.Spans)-newTail {
+			return t.measureRuns()
+		}
+	}
+	next := slices.Grow(d.spare[:0], len(r.Spans))[:len(r.Spans)]
+	copy(next[:head], d.measured[:head])
+	h := t.height()
+	spacing := t.spacing()
+	scale := t.measureScale()
+	for i := head; i < newTail; i++ {
+		next[i] = t.measureRun(r, i, h, spacing, scale)
+	}
+	for m := 0; m < len(r.Spans)-newTail; m++ {
+		run := d.measured[oldTail+m]
+		newIdx := newTail + m
+		run.Start += delta
+		run.End += delta
+		run.Rect.Origin.Y = float64(newIdx) * spacing
+		if delta != 0 {
+			for k := range run.Stops {
+				run.Stops[k].Byte += delta
+			}
+		}
+		next[newIdx] = run
+	}
+	clear(d.measured)
+	d.spare = d.measured[:0]
+	return next
+}
+
+// measureRun measures a single line i of r into a TextRun.
+func (t *TextInputWidget) measureRun(r *editlayout.Wrap, i int, h, spacing, scale float64) ggui.TextRun {
+	sp := r.Spans[i]
+	y := 0.0
+	if t.multiline {
+		y = float64(i) * spacing
+	}
+	var width func(b int) float64
+	var w float64
+	if bl := t.bidiAt(r, i); bl != nil {
+		width, w = func(b int) float64 { return bl.X(b-sp.Start) / scale }, bl.Width()/scale
+	} else {
+		width = t.prefixWidths(sp)
+		w = width(sp.End)
+	}
+	// In the offsets of the text as it is read, the Value: a field
+	// of one line reads a line break as the space it shows, so the
+	// bytes of a longer break are one stop there.
+	run := ggui.TextRun{Start: t.toDisplay(sp.Start), End: t.toDisplay(sp.End), Rect: ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, h))}
+	for b, last := sp.Start, -1; ; b = textedit.NextRune(t.ed.Text, b) {
+		if at := t.toDisplay(b); at != last {
+			run.Stops = append(run.Stops, ggui.TextStop{Byte: at, X: width(b)})
+			last = at
+		}
+		if b >= sp.End {
+			break
+		}
+	}
+	return run
+}
+
 // measureRuns is runs, measured from the editor's top left, unscrolled.
 func (t *TextInputWidget) measureRuns() []ggui.TextRun {
 	r := t.wrap(t.ed.Text)
 	out := make([]ggui.TextRun, 0, len(r.Spans))
 	h := t.height()
+	spacing := t.spacing()
 	scale := t.measureScale()
-	for i, sp := range r.Spans {
-		y := 0.0
-		if t.multiline {
-			y = float64(i) * t.spacing()
-		}
-		var width func(b int) float64
-		var w float64
-		if bl := t.bidiAt(r, i); bl != nil {
-			width, w = func(b int) float64 { return bl.X(b-sp.Start) / scale }, bl.Width()/scale
-		} else {
-			width = t.prefixWidths(sp)
-			w = width(sp.End)
-		}
-		// In the offsets of the text as it is read, the Value: a field
-		// of one line reads a line break as the space it shows, so the
-		// bytes of a longer break are one stop there.
-		run := ggui.TextRun{Start: t.toDisplay(sp.Start), End: t.toDisplay(sp.End), Rect: ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, h))}
-		for b, last := sp.Start, -1; ; b = textedit.NextRune(t.ed.Text, b) {
-			if at := t.toDisplay(b); at != last {
-				run.Stops = append(run.Stops, ggui.TextStop{Byte: at, X: width(b)})
-				last = at
-			}
-			if b >= sp.End {
-				break
-			}
-		}
-		out = append(out, run)
+	for i := range r.Spans {
+		out = append(out, t.measureRun(r, i, h, spacing, scale))
 	}
 	return out
 }

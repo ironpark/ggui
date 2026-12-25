@@ -656,4 +656,13 @@ func (s popupScrim) HandlePointer(ev ggui.PointerEvent) bool {
 // popupSink keeps presses inside the content from reaching the scrim.
 type popupSink struct{}
 
-func (popupSink) HandlePointer(ev ggui.PointerEvent) bool { return ev.Kind != ggui.PointerScroll }
+func (popupSink) HandlePointer(ev ggui.PointerEvent) bool {
+	switch ev.Kind {
+	case ggui.PointerScroll:
+		return false
+	case ggui.PointerUp, ggui.PointerTap, ggui.PointerMove, ggui.PointerEnter, ggui.PointerExit:
+		ggui.NoRepaint()
+		return true
+	}
+	return true
+}

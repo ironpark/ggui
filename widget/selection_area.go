@@ -26,6 +26,7 @@ type SelectionAreaWidget struct {
 	// where it ends, each a text and an offset in it.
 	anchor, focus     *RichTextWidget
 	anchorAt, focusAt int
+	selLo, selEnd     int  // half-open dirty index range [selLo, selEnd) in texts
 	spans             bool // the selection spans more than one text
 }
 
@@ -66,6 +67,9 @@ func (a *SelectionAreaWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.HitPointer(r, a)
 	a.painting = a.painting[:0]
 	dst.Paint(a.child, r)
+	if a.selEnd > a.selLo && !slices.Equal(a.texts, a.painting) {
+		a.selLo, a.selEnd = 0, len(a.painting)
+	}
 	a.texts, a.painting = a.painting, a.texts
 	clear(a.painting)
 }
@@ -114,15 +118,24 @@ func (a *SelectionAreaWidget) pointer(t *RichTextWidget, ev ggui.PointerEvent) b
 		t.clicks.Press(&t.ed, ggui.ClockTime(), ev.Pos, t.offsetAt, ev.Mods.Shift)
 		a.anchor, a.anchorAt = t, t.ed.Anchor
 		a.focus, a.focusAt = t, t.ed.Caret
+		if idx := slices.Index(a.texts, t); idx >= 0 {
+			a.selLo, a.selEnd = idx, idx+1
+		}
 		return true
 	case ggui.PointerDrag:
 		u, at := a.textAt(ev.Pos)
 		if u == nil || u == a.anchor || !slices.Contains(a.texts, a.anchor) {
 			// Within the text it began in, the selection grows as a lone
 			// text's does: by words after a double click.
-			a.clear(t)
-			t.clicks.Drag(&t.ed, ev.Pos, t.offsetAt)
+			cleared := a.clear(t)
+			moved := t.clicks.Drag(&t.ed, ev.Pos, t.offsetAt)
 			a.anchor, a.anchorAt, a.focus, a.focusAt = t, t.ed.Anchor, t, t.ed.Caret
+			if idx := slices.Index(a.texts, t); idx >= 0 {
+				a.selLo, a.selEnd = idx, idx+1
+			}
+			if !cleared && !moved {
+				ggui.NoRepaint()
+			}
 			return true
 		}
 		a.extend(u, at)
@@ -146,12 +159,25 @@ func (a *SelectionAreaWidget) extend(u *RichTextWidget, at int) {
 	// snap both endpoints to valid grapheme cluster boundaries.
 	anchorAt := snapCluster(a.anchor.ed.Text, a.anchorAt)
 	at = snapCluster(u.ed.Text, at)
-	a.anchorAt, a.focus, a.focusAt, a.spans = anchorAt, u, at, i != j
 	lo, hi := min(i, j), max(i, j)
+	if a.anchorAt == anchorAt && a.focus == u && a.focusAt == at && a.spans == (i != j) &&
+		a.selLo == lo && a.selEnd == hi+1 {
+		ggui.NoRepaint()
+		return
+	}
+	prevLo, prevEnd := a.selLo, a.selEnd
+	a.anchorAt, a.focus, a.focusAt, a.spans = anchorAt, u, at, i != j
+	a.selLo, a.selEnd = lo, hi+1
+	start, stop := lo, hi+1
+	if prevEnd > prevLo {
+		start = min(start, max(prevLo, 0))
+		stop = max(stop, min(prevEnd, len(a.texts)))
+	}
 	// The texts it runs through are not the one the pointer reached, which
 	// alone the frame would paint again.
 	ggui.RepaintAll()
-	for k, t := range a.texts {
+	for k := start; k < stop; k++ {
+		t := a.texts[k]
 		switch {
 		case k == i && i == j:
 			t.ed.MoveTo(anchorAt, false)
@@ -188,6 +214,7 @@ func (a *SelectionAreaWidget) selectAll() {
 	if len(a.texts) > 0 {
 		first, last := a.texts[0], a.texts[len(a.texts)-1]
 		a.anchor, a.anchorAt, a.focus, a.focusAt = first, 0, last, len(last.ed.Text)
+		a.selLo, a.selEnd = 0, len(a.texts)
 		a.spans = len(a.texts) > 1
 		ggui.RepaintAll()
 	}
@@ -196,35 +223,48 @@ func (a *SelectionAreaWidget) selectAll() {
 // clear drops the selection of every text but keep. A text it drops one
 // in is painted again with the frame, though the pointer reached another
 // or none: a click in one paragraph clears the rest of a selection.
-func (a *SelectionAreaWidget) clear(keep *RichTextWidget) {
-	for _, t := range a.texts {
+func (a *SelectionAreaWidget) clear(keep *RichTextWidget) bool {
+	cleared := false
+	start, stop := 0, len(a.texts)
+	if a.selEnd > a.selLo {
+		start = max(a.selLo, 0)
+		stop = min(a.selEnd, len(a.texts))
+	}
+	for k := start; k < stop; k++ {
+		t := a.texts[k]
 		if t != keep && t.ed.HasSelection() {
 			t.ed.MoveTo(t.ed.Caret, false)
-			ggui.RepaintAll()
+			cleared = true
 		}
 	}
+	if cleared {
+		ggui.RepaintAll()
+	}
 	a.spans = false
+	if keep == nil {
+		a.selLo, a.selEnd = 0, 0
+	}
+	return cleared
 }
 
 // textAt returns the text inside the area at the window point at, and the
 // offset in it nearest at. Between texts it is the one level with at, or
 // the one above it, at its end; above every text, the first, at its start.
 func (a *SelectionAreaWidget) textAt(at ggui.Point) (*RichTextWidget, int) {
+	var level, above *RichTextWidget
 	for _, t := range a.texts {
 		if t.rect.Contains(at) {
 			return t, t.offsetAt(at)
 		}
-	}
-	for _, t := range a.texts {
-		if at.Y >= t.rect.Origin.Y && at.Y < t.rect.Origin.Y+t.rect.Size.H {
-			return t, t.offsetAt(at)
+		if level == nil && at.Y >= t.rect.Origin.Y && at.Y < t.rect.Origin.Y+t.rect.Size.H {
+			level = t
 		}
-	}
-	var above *RichTextWidget
-	for _, t := range a.texts {
 		if t.rect.Origin.Y <= at.Y {
 			above = t
 		}
+	}
+	if level != nil {
+		return level, level.offsetAt(at)
 	}
 	if above != nil {
 		return above, len(above.ed.Text)
@@ -262,7 +302,7 @@ func (a *SelectionAreaWidget) Find(needle string, top float64, n int) (at ggui.R
 	if needle == "" || n < 0 {
 		return ggui.Rect{}, false
 	}
-	for _, t := range a.texts {
+	for idx, t := range a.texts {
 		if t.rect.Origin.Y+t.rect.Size.H <= top {
 			continue
 		}
@@ -283,6 +323,7 @@ func (a *SelectionAreaWidget) Find(needle string, top float64, n int) (at ggui.R
 			t.ed.MoveTo(lo, false)
 			t.ed.MoveTo(hi, true)
 			a.anchor, a.anchorAt, a.focus, a.focusAt = t, lo, t, hi
+			a.selLo, a.selEnd = idx, idx+1
 			ggui.RepaintAll()
 			first := true
 			t.para.Rects(lo, hi, t.rect.Size.W, t.alignment(), func(b ggui.Rect) {

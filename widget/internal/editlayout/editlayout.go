@@ -89,11 +89,15 @@ type lineWraps struct {
 }
 
 // lineWrap is a hard line's wrap, its spans relative to its start, and
-// each span laid out in visual order, when first asked for.
+// each span laid out in visual order or measured, when first asked for.
 type lineWrap struct {
-	spans []textlayout.Span
-	bidi  []*Line // noBidi for a span that needs no reordering
-	used  uint64  // the gen of the last pruning that found it in use
+	spans  []textlayout.Span
+	bidi   []*Line             // noBidi for a span that needs no reordering
+	widths []float64           // cached physical advance width per span; <0 when unmeasured
+	prefix []func(int) float64 // cached physical prefix-width lookup per span
+	glyphs [][]text.LazyGlyph  // cached plain-face lazy glyphs per span
+	hasG   []bool              // whether glyphs[i] has been populated
+	used   uint64              // the gen of the last pruning that found it in use
 }
 
 // Cache wraps an editor's texts, and keeps what it measured for the next
@@ -305,6 +309,65 @@ func (l *Line) Draw(dst *ggfx.Image, op *text.DrawOptions, scale, baseline float
 
 // noBidi marks a line that needs no reordering.
 var noBidi = new(Line)
+
+// Width returns the physical advance width of line i of r in the face
+// c.Face returns, caching it on the hard line's wrap so unchanged lines
+// are measured at most once across scroll and paint frames.
+func (c *Cache) Width(r *Wrap, i int) float64 {
+	ref := r.lines[i]
+	lw := ref.w
+	if lw.widths == nil {
+		lw.widths = make([]float64, len(lw.spans))
+		for j := range lw.widths {
+			lw.widths[j] = -1
+		}
+	}
+	if w := lw.widths[ref.i]; w >= 0 {
+		return w
+	}
+	sp := r.Spans[i]
+	w := textlayout.Width(r.key.text[sp.Start:sp.End], c.Face())
+	lw.widths[ref.i] = w
+	return w
+}
+
+// Prefix returns a cached physical prefix-width lookup function for line i of r
+// (taking byte offsets relative to the start of the line).
+func (c *Cache) Prefix(r *Wrap, i int) func(int) float64 {
+	ref := r.lines[i]
+	lw := ref.w
+	if lw.prefix == nil {
+		lw.prefix = make([]func(int) float64, len(lw.spans))
+	}
+	if fn := lw.prefix[ref.i]; fn != nil {
+		return fn
+	}
+	sp := r.Spans[i]
+	fn := textlayout.PrefixWidths(r.key.text[sp.Start:sp.End], c.Face())
+	lw.prefix[ref.i] = fn
+	return fn
+}
+
+// Glyphs returns cached lazy glyphs for line i of r shaped with plain,
+// populating them on first use.
+func (c *Cache) Glyphs(r *Wrap, i int, plain text.Face) []text.LazyGlyph {
+	ref := r.lines[i]
+	lw := ref.w
+	if lw.hasG == nil {
+		lw.glyphs = make([][]text.LazyGlyph, len(lw.spans))
+		lw.hasG = make([]bool, len(lw.spans))
+	}
+	if lw.hasG[ref.i] {
+		return lw.glyphs[ref.i]
+	}
+	sp := r.Spans[i]
+	line := r.key.text[sp.Start:sp.End]
+	if line != "" {
+		lw.glyphs[ref.i] = text.AppendLazyGlyphs(nil, line, plain, nil)
+	}
+	lw.hasG[ref.i] = true
+	return lw.glyphs[ref.i]
+}
 
 // Bidi returns line i of r laid out in visual order, or nil when it holds
 // no right-to-left text. The layout is kept with the line's wrap, so a
