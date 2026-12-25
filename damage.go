@@ -618,6 +618,10 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 		framestats.Refuse(why)
 		return false
 	}
+	if w.natives.reachedBy(damage) {
+		framestats.Refuse(nativeViewReached)
+		return false
+	}
 	setRunning(&w.frameLoop)
 	if err := w.settle(logical); err != nil {
 		w.frameErr = err
@@ -657,6 +661,11 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 		return false
 	case f.spilled:
 		framestats.Refuse("spilled")
+		return false
+	case len(f.nativeSlots) > 0:
+		// A slot came into view that is not mounted: only a whole frame
+		// attaches its view, and the slot would keep its placeholder.
+		framestats.Refuse(nativeViewReached)
 		return false
 	case w.recordNewlyCoveredLoops(f):
 		// A fill inside damage covered a NativeLoop that skipped GPU drawing:
