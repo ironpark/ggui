@@ -759,6 +759,7 @@ type mdTable struct {
 	align []markdown.Align
 	cells [][]*widget.RichTextWidget // the heading row first
 	names [][]string
+	raw   [][]markdown.Cell // last parsed cell inlines, to skip unchanged cells during streaming
 	theme *theme.Theme
 	colW  []float64
 	rowH  []float64
@@ -766,6 +767,22 @@ type mdTable struct {
 	padY  float64
 	width float64
 	rtl   bool
+}
+
+func mdInlinesEqual(a, b []markdown.Inline) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) > 0 && &a[0] == &b[0] {
+		return true
+	}
+	for i := range a {
+		x, y := &a[i], &b[i]
+		if x.Kind != y.Kind || x.Text != y.Text || x.URL != y.URL || x.Title != y.Title || !mdInlinesEqual(x.Children, y.Children) {
+			return false
+		}
+	}
+	return true
 }
 
 func (t *mdTable) update(b markdown.Block) bool {
@@ -778,11 +795,17 @@ func (t *mdTable) update(b markdown.Block) bool {
 		t.props.Changed()
 	}
 	for r, row := range all {
-		if r == len(t.cells) {
+		newRow := r == len(t.cells)
+		if newRow {
 			t.cells = append(t.cells, t.newRow(r, b.Align))
 			t.names = append(t.names, make([]string, len(b.Align)))
+			t.raw = append(t.raw, make([]markdown.Cell, len(b.Align)))
 		}
 		for c, cell := range row {
+			if !newRow && mdInlinesEqual(t.raw[r][c], cell) {
+				continue
+			}
+			t.raw[r][c] = cell
 			t.cells[r][c].Spans(t.m.spans(cell, t.m.style.base)...)
 			t.names[r][c] = markdown.PlainText(cell)
 		}
@@ -790,8 +813,9 @@ func (t *mdTable) update(b markdown.Block) bool {
 	if len(all) < len(t.cells) {
 		clear(t.cells[len(all):])
 		clear(t.names[len(all):])
+		clear(t.raw[len(all):])
 	}
-	t.cells, t.names = t.cells[:len(all)], t.names[:len(all)]
+	t.cells, t.names, t.raw = t.cells[:len(all)], t.names[:len(all)], t.raw[:len(all)]
 	return true
 }
 

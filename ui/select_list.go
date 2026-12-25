@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"sort"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -241,25 +242,25 @@ func (a *selectScrollArrow[T]) step(offset, limit, height, cover float64) float6
 		return pick(a.up, 0, limit)
 	}
 	if a.up {
-		first := 0
-		for i := range n {
-			if top, _ := s.rowSpan(i); top >= offset+cover-tolerance {
-				first = i
-				break
-			}
-		}
-		if first == 0 {
+		target := offset + cover - tolerance
+		first := sort.Search(n, func(i int) bool {
+			top, _ := s.rowSpan(i)
+			return top >= target
+		})
+		if first == 0 || first >= n {
 			return 0
 		}
 		top, _ := s.rowSpan(first - 1)
 		return scrollEdge(top-cover, limit)
 	}
+	target := offset + height - cover + tolerance
+	i := sort.Search(n, func(i int) bool {
+		top, h := s.rowSpan(i)
+		return top+h > target
+	})
 	last := n - 1
-	for i := range n {
-		if top, h := s.rowSpan(i); top+h > offset+height-cover+tolerance {
-			last = max(0, i-1)
-			break
-		}
+	if i < n {
+		last = max(0, i-1)
 	}
 	if last >= n-1 {
 		return limit

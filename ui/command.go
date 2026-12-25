@@ -90,6 +90,9 @@ type CommandWidget struct {
 	props              property.Owner
 	query              ggui.Binding[string]
 	entries            []CommandEntry
+	searchEntries      []commandSearchEntry
+	searchMenuRows     bool
+	scoreMemo          []float64
 	items              []*menuItemWidget
 	field              *TextFieldWidget
 	results            *commandResults
@@ -165,8 +168,10 @@ func Command(query ggui.Binding[string], entries ...CommandEntry) *CommandWidget
 // Combobox uses it when its options change; callers arrange a fresh layout.
 func (c *CommandWidget) setEntries(entries []CommandEntry) {
 	c.entries = append([]CommandEntry(nil), entries...)
-	c.items = nil
-	c.matched = nil
+	c.searchEntries = make([]commandSearchEntry, len(entries))
+	c.searchMenuRows = c.menuRows
+	c.items = make([]*menuItemWidget, 0, len(entries))
+	c.matched = c.matched[:0]
 	c.highlight = -1
 	c.initialized = false
 	c.revealPending = false
@@ -185,6 +190,7 @@ func (c *CommandWidget) setEntries(entries []CommandEntry) {
 		}
 	}
 	for i, e := range entries {
+		c.searchEntries[i] = makeCommandSearchEntry(e, c.menuRows)
 		item := newMenuItem(e.label, func(ggui.UI) { c.choose(i) }).Disabled(e.disabled)
 		item.style = commandStyle
 		item.Key(item)
@@ -344,8 +350,30 @@ func (c *CommandWidget) Height(h float64) *CommandWidget {
 	return c
 }
 
+// ensureSearchEntries refreshes cached search forms if menuRows changed after
+// setEntries was called.
+func (c *CommandWidget) ensureSearchEntries() {
+	if len(c.searchEntries) == len(c.entries) && c.searchMenuRows == c.menuRows {
+		return
+	}
+	c.searchEntries = make([]commandSearchEntry, len(c.entries))
+	c.searchMenuRows = c.menuRows
+	for i, e := range c.entries {
+		c.searchEntries[i] = makeCommandSearchEntry(e, c.menuRows)
+	}
+}
+
+// updateEntrySearch refreshes the cached search form for entry i after an
+// in-place label update (e.g. ComboboxWidget.Format).
+func (c *CommandWidget) updateEntrySearch(i int) {
+	if i >= 0 && i < len(c.searchEntries) {
+		c.searchEntries[i] = makeCommandSearchEntry(c.entries[i], c.searchMenuRows)
+	}
+}
+
 func (c *CommandWidget) filter() {
-	query := strings.ToLower(strings.TrimSpace(reactive.Get(c.query)))
+	rawQuery := strings.TrimSpace(reactive.Get(c.query))
+	query := strings.ToLower(rawQuery)
 	if c.initialized && query == c.lastQuery {
 		return
 	}
@@ -353,10 +381,20 @@ func (c *CommandWidget) filter() {
 	c.lastQuery = query
 	c.matched = c.matched[:0]
 	c.highlight = -1
-	if query != "" && !c.menuRows {
+	if query == "" {
+		for i, e := range c.entries {
+			c.matched = append(c.matched, i)
+			if !e.line && c.highlight < 0 && !e.disabled {
+				c.highlight = i
+			}
+		}
+		reactive.Set(c.offset, 0)
+		return
+	}
+	if !c.menuRows {
 		// A palette finds what the query abbreviates, best match first; a
 		// combobox's list, below, keeps what contains it, in its order.
-		c.matched = append(c.matched, c.rank(strings.TrimSpace(reactive.Get(c.query)))...)
+		c.matched = append(c.matched, c.rank(rawQuery)...)
 		for _, i := range c.matched {
 			if !c.entries[i].disabled {
 				c.highlight = i
@@ -366,16 +404,12 @@ func (c *CommandWidget) filter() {
 		reactive.Set(c.offset, 0)
 		return
 	}
+	c.ensureSearchEntries()
 	for i, e := range c.entries {
 		if e.line {
-			// A separator divides the whole list, not what a query left of it.
-			if query == "" {
-				c.matched = append(c.matched, i)
-			}
 			continue
 		}
-		text := strings.ToLower(e.label + " " + strings.Join(e.keywords, " "))
-		if strings.Contains(text, query) {
+		if strings.Contains(c.searchEntries[i].lowerText, query) {
 			c.matched = append(c.matched, i)
 			if c.highlight < 0 && !e.disabled {
 				c.highlight = i
@@ -470,10 +504,10 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		item.style = pick(c.menuRows, menuStyle, commandStyle)
 		item.stay = c.keepOpen
 	}
-	natural := c.list.Layout(ggui.Loose(ggui.Sz(cs.MaxW, ggui.Unbounded)), env)
-	height := min(c.height, natural.H-listPad.Vertical())
-	if c.stable {
-		height = c.height
+	height := c.height
+	if !c.stable {
+		natural := c.list.Layout(ggui.Loose(ggui.Sz(cs.MaxW, ggui.Unbounded)), env)
+		height = min(c.height, natural.H-listPad.Vertical())
 	}
 	// Whole pixels, so a list that fits is never a fraction too short and
 	// shows a scrollbar.

@@ -58,7 +58,7 @@ type AttachmentWidget struct {
 	size                                 AttachmentSize
 	vertical                             bool
 	width                                float64
-	theme                                theme.Theme
+	theme                                *theme.Theme
 	reduced                              bool
 	motion                               time.Duration
 	current                              AttachmentState
@@ -208,7 +208,7 @@ type attachmentMeasure struct {
 
 func (a *AttachmentWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	a.theme, a.reduced, a.current = theme.Of(env), env.ReducedMotion(), a.uploadState()
+	a.theme, a.reduced, a.current = themeOf(env), env.ReducedMotion(), a.uploadState()
 	a.words = ui.StringsOf(env)
 	a.motion = env.Motion(a.theme.MotionFast)
 	fontSize := a.layoutMetrics()
@@ -398,14 +398,14 @@ var attachmentHoverSlot = ggui.NewSlot[*ggui.Motion]("attachment hover")
 
 func (a *AttachmentWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	state := a.current
-	t := &a.theme
+	t := themeOrDefault(a.theme)
 	// The card surface, half the muted one under the pointer when the card
 	// opens something, inside the border, or the destructive color at 30%
 	// for an error.
 	fill, border := t.Card, t.Border
 	if a.trigger != nil {
 		// transition-colors: the hover surface eases in and out.
-		hover := controlkit.Ease(dst, &a.theme, a.trigger.Anchor(r), attachmentHoverSlot, pick(a.trigger.Hovered, 1.0, 0.0), a.motion)
+		hover := controlkit.Ease(dst, t, a.trigger.Anchor(r), attachmentHoverSlot, pick(a.trigger.Hovered, 1.0, 0.0), a.motion)
 		fill = mix(fill, fade(t.Muted, .5), hover)
 	}
 	if state == AttachmentError {
@@ -450,12 +450,13 @@ func (a *AttachmentWidget) paintMedia(dst *ggui.Canvas, r ggui.Rect, state Attac
 	if r.Empty() {
 		return
 	}
+	t := themeOrDefault(a.theme)
 	// shadcn's rounded-lg, rounded-md for the extra small size, and a tenth
 	// of the destructive color for an error.
-	radius := pick(a.size == AttachmentExtraSmall, a.theme.RadiusSm, a.theme.Radius)
-	bg := a.theme.Muted
+	radius := pick(a.size == AttachmentExtraSmall, t.RadiusSm, t.Radius)
+	bg := t.Muted
 	if state == AttachmentError {
-		bg = fade(a.theme.Destructive, .1)
+		bg = fade(t.Destructive, .1)
 	}
 	dst.FillRoundRect(r, radius, bg)
 	if a.image != nil {

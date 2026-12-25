@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"image/color"
 	"maps"
+	"math"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -539,11 +542,33 @@ type codeBlockBody struct {
 	widgetseal.Impl
 	owner                           *CodeBlockWidget
 	measure                         *widget.RichTextWidget
-	lines                           []codeBlockLine
+	lines                           []codeBlockLine // populated only when wrapped
+	lineCount                       int
+	wrapped                         bool
+	lineStride                      float64 // b.lineH + b.leading when !wrapped
 	textSize                        ggui.Size
 	gutter, numberW, markerW, lineH float64
 	leading                         float64 // the space a line keeps under its glyphs
 	laid                            codeBlockGutter
+	env                             ggui.Env
+	numMeasure                      *widget.TextWidget
+	plusMarker, minusMarker         *widget.TextWidget
+	numPool                         []codeNumSlot
+	numGen                          uint64
+	numKey                          codeNumKey
+}
+
+type codeNumKey struct {
+	codeStyle        ggui.TextStyle
+	envText          ggui.TextStyle
+	scale, textScale float64
+	fontGen          uint64
+}
+
+type codeNumSlot struct {
+	widget *widget.TextWidget
+	num    int
+	gen    uint64
 }
 
 // codeBlockGutter is what the gutter's geometry was measured from. A view
@@ -565,9 +590,7 @@ func (g codeBlockGutter) same(o codeBlockGutter) bool {
 }
 
 type codeBlockLine struct {
-	number, marker *widget.TextWidget
-	top, height    float64
-	style          CodeLineStyle
+	top, height float64
 }
 
 // codeNumberMin is the least width of the line number column, and
@@ -579,11 +602,11 @@ const (
 
 func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c := b.owner
+	b.env = env
 	sides, ends := 2*c.pad, c.padTop+c.padBottom
 	// Plain logs need no second pass over every source line for gutter geometry.
 	if !c.lineNumbers && len(c.lineStyles) == 0 {
-		clear(b.lines)
-		b.lines, b.gutter = b.lines[:0], 0
+		b.lines, b.lineCount, b.gutter = b.lines[:0], 0, 0
 		textW := ggui.Unbounded
 		if c.wrap {
 			textW = max(1, c.viewportW-sides)
@@ -592,6 +615,20 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		return cs.Constrain(ggui.Sz(b.textSize.W+sides, b.textSize.H+ends))
 	}
 	style := c.codeStyle
+	envText := env.Text()
+	envText.Color = nil
+	nk := codeNumKey{
+		codeStyle: style,
+		envText:   envText,
+		scale:     ggui.CurrentScale(),
+		textScale: env.TextScale(),
+		fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
+	}
+	if b.numGen == 0 || !nk.codeStyle.Equal(b.numKey.codeStyle) || !nk.envText.Equal(b.numKey.envText) ||
+		nk.scale != b.numKey.scale || nk.textScale != b.numKey.textScale || nk.fontGen != b.numKey.fontGen {
+		b.numGen++
+		b.numKey = nk
+	}
 	resolved := env.ResolveText(style)
 	textW := ggui.Unbounded
 	inputs := codeBlockGutter{code: c.laidCode, style: resolved, theme: themeOrDefault(c.theme), pad: c.pad, lineNumbers: c.lineNumbers, startLine: c.startLine, styleGen: c.lineStylesGen}
@@ -599,7 +636,7 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		inputs.wrapW = c.viewportW
 		textW = max(1, c.viewportW-b.gutter-sides)
 	}
-	if len(b.lines) > 0 && inputs.same(b.laid) {
+	if b.lineCount > 0 && inputs.same(b.laid) {
 		b.textSize = c.text.Layout(ggui.Loose(ggui.Sz(textW, ggui.Unbounded)), env)
 		return cs.Constrain(ggui.Sz(b.textSize.W+b.gutter+sides, b.textSize.H+ends))
 	}
@@ -610,57 +647,95 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	// Every line uses the same font metrics. A paragraph omits the final line's
 	// leading; adding it back gives the next logical line's exact top offset.
 	b.leading = resolved.Size*resolved.LineHeight - b.lineH
+	b.lineStride = b.lineH + b.leading
+	b.wrapped = c.wrap
 	// The lines the text shows: it breaks at every line break, a "\r\n"
 	// once, and each is a line to number and to style.
 	var sourceLines []string
-	for _, line := range ggui.HardLines(c.laidCode) {
-		sourceLines = append(sourceLines, line)
+	if c.wrap {
+		for _, line := range ggui.HardLines(c.laidCode) {
+			sourceLines = append(sourceLines, line)
+		}
+		b.lineCount = len(sourceLines)
+	} else {
+		n := 0
+		for range ggui.HardLines(c.laidCode) {
+			n++
+		}
+		b.lineCount = n
+		b.lines = b.lines[:0]
 	}
-	for len(b.lines) < len(sourceLines) {
-		b.lines = append(b.lines, codeBlockLine{number: widget.Text("").NoWrap().Align(1), marker: widget.Text("").NoWrap()})
-	}
-	if len(sourceLines) < len(b.lines) {
-		clear(b.lines[len(sourceLines):])
-	}
-	b.lines = b.lines[:len(sourceLines)]
 	b.layoutGutter(style, loose, env)
 	if c.wrap {
 		textW = max(1, c.viewportW-b.gutter-sides)
 	}
 	textCS := ggui.Loose(ggui.Sz(textW, ggui.Unbounded))
 	b.textSize = c.text.Layout(textCS, env)
-	top := 0.0
-	for i, source := range sourceLines {
-		line := &b.lines[i]
-		line.top = top
-		line.height = b.measure.Spans(widget.Span(source)).Layout(textCS, env).H + b.leading
-		top += line.height
+	if c.wrap {
+		if cap(b.lines) < len(sourceLines) {
+			b.lines = make([]codeBlockLine, len(sourceLines))
+		} else {
+			b.lines = b.lines[:len(sourceLines)]
+		}
+		top := 0.0
+		for i, source := range sourceLines {
+			h := b.measure.Spans(widget.Span(source)).Layout(textCS, env).H + b.leading
+			b.lines[i] = codeBlockLine{top: top, height: h}
+			top += h
+		}
 	}
 	return cs.Constrain(ggui.Sz(b.textSize.W+b.gutter+sides, b.textSize.H+ends))
 }
 
-// layoutGutter shapes each line's number and change marker and sizes the
-// gutter by the widest. The numbers take a column; a marker sits in the
-// padding before it.
+// layoutGutter measures the gutter's max-digit width and the shared + / −
+// change markers once per layout change instead of shaping N line widgets.
 func (b *codeBlockBody) layoutGutter(style ggui.TextStyle, loose ggui.Constraints, env ggui.Env) {
 	c := b.owner
+	th := themeOrDefault(c.theme)
 	b.gutter, b.numberW, b.markerW = 0, 0, 0
-	for i := range b.lines {
-		line := &b.lines[i]
-		line.style = c.lineStyles[i+1]
-		if c.lineNumbers {
-			line.number.Content(strconv.Itoa(c.startLine + i)).Style(style).Color(themeOrDefault(c.theme).MutedFg)
-			b.numberW = max(b.numberW, line.number.Layout(loose, env).W)
+	if c.lineNumbers && b.lineCount > 0 {
+		if b.numMeasure == nil {
+			b.numMeasure = widget.Text("").NoWrap().Align(1)
 		}
-		// Only a changed line has a marker to shape; Paint asks the same.
-		if line.style == CodeLineAdded || line.style == CodeLineRemoved {
-			line.marker.Content(pick(line.style == CodeLineAdded, "+", "−")).Style(style).Color(pick(line.style == CodeLineRemoved, themeOrDefault(c.theme).Destructive, themeOrDefault(c.theme).MutedFg))
-			b.markerW = max(b.markerW, line.marker.Layout(loose, env).W)
+		maxStr := strconv.Itoa(c.startLine + b.lineCount - 1)
+		b.numMeasure.Content(maxStr).Style(style).Color(th.MutedFg)
+		w := b.numMeasure.Layout(loose, env).W
+		if digits := strings.Repeat("8", len(maxStr)); digits != maxStr {
+			b.numMeasure.Content(digits)
+			w = max(w, b.numMeasure.Layout(loose, env).W)
 		}
-	}
-	if c.lineNumbers {
-		b.numberW = max(b.numberW, codeNumberMin)
+		b.numberW = max(w, codeNumberMin)
 		b.gutter = b.numberW + codeNumberGap
+	}
+	if len(c.lineStyles) > 0 {
+		var hasAdded, hasRemoved bool
+		for lineNum, ls := range c.lineStyles {
+			if lineNum < 1 || lineNum > b.lineCount {
+				continue
+			}
+			if ls == CodeLineAdded {
+				hasAdded = true
+			} else if ls == CodeLineRemoved {
+				hasRemoved = true
+			}
+			if hasAdded && hasRemoved {
+				break
+			}
+		}
+		if hasAdded {
+			if b.plusMarker == nil {
+				b.plusMarker = widget.Text("+").NoWrap()
+			}
+			b.plusMarker.Style(style).Color(th.MutedFg)
+			b.markerW = max(b.markerW, b.plusMarker.Layout(loose, env).W)
+		}
+		if hasRemoved {
+			if b.minusMarker == nil {
+				b.minusMarker = widget.Text("−").NoWrap()
+			}
+			b.minusMarker.Style(style).Color(th.Destructive)
+			b.markerW = max(b.markerW, b.minusMarker.Layout(loose, env).W)
+		}
 	}
 }
 
@@ -678,36 +753,103 @@ func (b *codeBlockBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // description of a highlighted, added or removed line, and into gutter its
 // change marker and its number.
 func (b *codeBlockBody) paintLineMarks(dst, gutter *ggui.Canvas, r, visible ggui.Rect) {
+	if b.lineCount == 0 {
+		return
+	}
 	c := b.owner
+	th := themeOrDefault(c.theme)
 	words := c.words.orDefault()
-	for i := range b.lines {
-		line := &b.lines[i]
-		at := r.Origin.Add(ggui.Pt(c.pad, c.padTop+line.top))
-		if at.Y+line.height < visible.Origin.Y || at.Y > visible.Origin.Y+visible.Size.H {
+	hasStyles := len(c.lineStyles) > 0
+	var first int
+	if !b.wrapped {
+		if b.lineStride > 0 {
+			relTop := visible.Origin.Y - (r.Origin.Y + c.padTop)
+			first = max(0, int(math.Floor(relTop/b.lineStride))-1)
+		}
+	} else {
+		first = sort.Search(len(b.lines), func(i int) bool {
+			return r.Origin.Y+c.padTop+b.lines[i].top+b.lines[i].height >= visible.Origin.Y
+		})
+	}
+	visBottom := visible.Origin.Y + visible.Size.H
+	loose := ggui.Loose(ggui.Sz(ggui.Unbounded, ggui.Unbounded))
+	var poolMask int
+	if c.lineNumbers {
+		need := 64
+		if b.lineH > 0 {
+			est := int(visible.Size.H/b.lineH) + 8
+			for need < est {
+				need <<= 1
+			}
+		}
+		if len(b.numPool) < need {
+			old := b.numPool
+			b.numPool = make([]codeNumSlot, need)
+			// Rehash any existing widgets so we don't lose cached slots.
+			for k := range old {
+				if old[k].widget != nil {
+					b.numPool[k].widget = old[k].widget
+				}
+			}
+		}
+		poolMask = len(b.numPool) - 1
+	}
+	for i := first; i < b.lineCount; i++ {
+		var top, height float64
+		if !b.wrapped {
+			top, height = float64(i)*b.lineStride, b.lineStride
+		} else {
+			top, height = b.lines[i].top, b.lines[i].height
+		}
+		at := r.Origin.Add(ggui.Pt(c.pad, c.padTop+top))
+		if at.Y+height < visible.Origin.Y {
 			continue
 		}
-		var fill color.Color
-		var annotation string
-		switch line.style {
-		case CodeLineHighlighted:
-			fill, annotation = themeOrDefault(c.theme).Muted, words.HighlightedLineFormat
-		case CodeLineAdded:
-			fill, annotation = themeOrDefault(c.theme).Muted, words.AddedLineFormat
-		case CodeLineRemoved:
-			fill, annotation = fade(themeOrDefault(c.theme).Destructive, .1), words.RemovedLineFormat
+		if at.Y > visBottom {
+			break
 		}
-		if annotation != "" {
-			// The band runs from edge to edge of the viewport or the longest
-			// line, whichever is wider, with the line's leading shared above
-			// and below its glyphs.
-			dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, at.Y-b.leading/2), ggui.Sz(max(r.Size.W, c.viewportW), line.height)), fill)
-			dst.Leaf(ggui.Rct(at, ggui.Sz(max(0, r.Size.W-2*c.pad), line.height)), ggui.SemanticsNode{Role: ggui.RoleText, Name: fmt.Sprintf(annotation, c.startLine+i)})
+		var ls CodeLineStyle
+		if hasStyles {
+			ls = c.lineStyles[i+1]
 		}
-		if line.style == CodeLineAdded || line.style == CodeLineRemoved {
-			gutter.Paint(line.marker, ggui.Rct(ggui.Pt(r.Origin.X+themeOrDefault(c.theme).Space/2, at.Y), ggui.Sz(b.markerW, b.lineH)))
+		if ls != CodeLineNormal {
+			var fill color.Color
+			var annotation string
+			switch ls {
+			case CodeLineHighlighted:
+				fill, annotation = th.Muted, words.HighlightedLineFormat
+			case CodeLineAdded:
+				fill, annotation = th.Muted, words.AddedLineFormat
+			case CodeLineRemoved:
+				fill, annotation = fade(th.Destructive, .1), words.RemovedLineFormat
+			}
+			if annotation != "" {
+				// The band runs from edge to edge of the viewport or the longest
+				// line, whichever is wider, with the line's leading shared above
+				// and below its glyphs.
+				dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, at.Y-b.leading/2), ggui.Sz(max(r.Size.W, c.viewportW), height)), fill)
+				dst.Leaf(ggui.Rct(at, ggui.Sz(max(0, r.Size.W-2*c.pad), height)), ggui.SemanticsNode{Role: ggui.RoleText, Name: fmt.Sprintf(annotation, c.startLine+i)})
+			}
+			if ls == CodeLineAdded && b.plusMarker != nil {
+				gutter.Paint(b.plusMarker, ggui.Rct(ggui.Pt(r.Origin.X+th.Space/2, at.Y), ggui.Sz(b.markerW, b.lineH)))
+			} else if ls == CodeLineRemoved && b.minusMarker != nil {
+				gutter.Paint(b.minusMarker, ggui.Rct(ggui.Pt(r.Origin.X+th.Space/2, at.Y), ggui.Sz(b.markerW, b.lineH)))
+			}
 		}
 		if c.lineNumbers {
-			gutter.Paint(line.number, ggui.Rct(at, ggui.Sz(b.numberW, b.lineH)))
+			slot := &b.numPool[i&poolMask]
+			if slot.widget == nil {
+				slot.widget = widget.Text("").NoWrap().Align(1)
+			}
+			num := c.startLine + i
+			if slot.num != num || slot.gen != b.numGen {
+				slot.widget.Content(strconv.Itoa(num)).Style(c.codeStyle).Color(th.MutedFg)
+				slot.widget.Layout(loose, b.env)
+				slot.num, slot.gen = num, b.numGen
+			} else {
+				slot.widget.Color(th.MutedFg)
+			}
+			gutter.Paint(slot.widget, ggui.Rct(at, ggui.Sz(b.numberW, b.lineH)))
 		}
 	}
 }

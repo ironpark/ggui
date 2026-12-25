@@ -239,11 +239,12 @@ type menuColumn struct {
 	widgetseal.Impl
 	entries []ggui.Widget
 	sizes   []ggui.Size
+	tops    []float64
 	fill    bool // take all the width there is, as a Select's list does
 }
 
 func newMenuColumn(entries []ggui.Widget) *menuColumn {
-	return &menuColumn{entries: entries, sizes: make([]ggui.Size, len(entries))}
+	return &menuColumn{entries: entries, sizes: make([]ggui.Size, len(entries)), tops: make([]float64, len(entries))}
 }
 
 func (col *menuColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -257,6 +258,7 @@ func (col *menuColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	h := 0.0
 	for i, e := range col.entries {
+		col.tops[i] = h
 		col.sizes[i] = ggui.MeasureWidget(e, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env)
 		h += col.sizes[i].H
 	}

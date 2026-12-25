@@ -4,6 +4,7 @@ import (
 	"image/color"
 	"math"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -53,6 +54,12 @@ type TranscriptVisibility struct {
 	CanScrollStart, CanScrollEnd bool
 }
 
+type transcriptIndex struct {
+	rows    []MessageEntry
+	idToIdx map[string]int
+	anchors []int
+}
+
 // MessageScrollerWidget owns viewport behavior, never message storage or I/O.
 // Keep it alive across transcript updates. AutoScroll defaults to false; the
 // first nonempty transcript opens at the end without painting at the wrong edge.
@@ -62,6 +69,8 @@ type MessageScrollerWidget struct {
 	inter                                                         ggui.Interactive
 	words                                                         *ui.Strings // the Strings of the last layout
 	source                                                        ggui.Readable[[]MessageEntry]
+	idx                                                           *reactive.DerivedValue[*transcriptIndex]
+	curIdx                                                        *transcriptIndex
 	rows                                                          []MessageEntry
 	starts                                                        []float64
 	sizes                                                         []ggui.Size
@@ -70,7 +79,7 @@ type MessageScrollerWidget struct {
 	opened, auto, following                                       bool
 	anchor                                                        string
 	rect                                                          ggui.Rect
-	theme                                                         theme.Theme
+	theme                                                         *theme.Theme
 	env                                                           ggui.Env
 	duration                                                      time.Duration
 	animFrom, animTo                                              float64
@@ -84,6 +93,7 @@ type MessageScrollerWidget struct {
 	pendingAlign           ScrollAlignment
 	restore                *TranscriptPosition
 	visibility             TranscriptVisibility
+	visScratch             []string
 	onVisibility           func(TranscriptVisibility)
 	startButton, endButton *ui.ButtonWidget
 	pause                  func()
@@ -106,6 +116,27 @@ type MessageScrollerWidget struct {
 func MessageScroller(items ggui.Readable[[]MessageEntry]) *MessageScrollerWidget {
 	property.Require(items, "chat.MessageScroller")
 	s := &MessageScrollerWidget{source: items, height: 320, gap: -1, peek: 64, threshold: 8, opening: ScrollEnd, duration: 200 * time.Millisecond}
+	s.idx = reactive.Derived(func() *transcriptIndex {
+		rows := slices.Clone(reactive.Get(items))
+		idToIdx := make(map[string]int, len(rows))
+		var anchors []int
+		for i, row := range rows {
+			if row.ID == "" {
+				panic("chat.MessageScroller: message IDs must be nonempty and unique")
+			}
+			if _, dup := idToIdx[row.ID]; dup {
+				panic("chat.MessageScroller: message IDs must be nonempty and unique")
+			}
+			if row.Content == nil {
+				panic("chat.MessageScroller: nil content")
+			}
+			idToIdx[row.ID] = i
+			if row.Anchor {
+				anchors = append(anchors, i)
+			}
+		}
+		return &transcriptIndex{rows: rows, idToIdx: idToIdx, anchors: anchors}
+	})
 	s.inter.Role = ggui.RoleGroup
 	s.inter.AutoKey()
 	s.pause = s.Pause
@@ -137,7 +168,7 @@ type scrollEdgeGlyph struct {
 }
 
 func (g *scrollEdgeGlyph) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := theme.Of(env)
+	t := themeOf(env)
 	g.env, g.ink = env, controlkit.ColorOr(env.Text().Color, t.Fg)
 	return cs.Constrain(ggui.Sz(t.IconSize, t.IconSize))
 }
@@ -226,7 +257,12 @@ func (s *MessageScrollerWidget) Visibility() TranscriptVisibility {
 }
 func (s *MessageScrollerWidget) limit() float64 { return max(0, s.total-s.viewport) }
 func (s *MessageScrollerWidget) index(id string) int {
-	return slices.IndexFunc(s.rows, func(row MessageEntry) bool { return row.ID == id })
+	if s.curIdx != nil {
+		if i, ok := s.curIdx.idToIdx[id]; ok {
+			return i
+		}
+	}
+	return -1
 }
 
 // clearTargets drops every queued scroll destination; the caller sets its own.
@@ -274,10 +310,15 @@ func (s *MessageScrollerWidget) ScrollToMessage(id string, align ScrollAlignment
 	ggui.Invalidate(s.env)
 }
 func (s *MessageScrollerWidget) Save() TranscriptPosition {
-	for i, row := range s.rows {
-		if s.starts[i]+s.sizes[i].H > s.offset {
-			return TranscriptPosition{row.ID, s.offset - s.starts[i], s.following}
-		}
+	n := len(s.rows)
+	if n == 0 {
+		return TranscriptPosition{Following: s.following}
+	}
+	i := sort.Search(n, func(i int) bool {
+		return s.starts[i]+s.sizes[i].H > s.offset
+	})
+	if i < n {
+		return TranscriptPosition{s.rows[i].ID, s.offset - s.starts[i], s.following}
 	}
 	return TranscriptPosition{Following: s.following}
 }
@@ -309,17 +350,19 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 	defer s.props.Layout().EndLayout()
 	saved := s.Save()
 	oldRows := s.rows
-	s.theme, s.env, s.reduced = theme.Of(env), env, env.ReducedMotion()
+	s.theme, s.env, s.reduced = themeOf(env), env, env.ReducedMotion()
 	s.words = ui.StringsOf(env)
 	s.startButton.Name(s.words.ScrollToStart)
 	s.endButton.Name(s.words.ScrollToEnd)
-	t := &s.theme
+	t := s.theme
 	s.fadeLen, s.buttonInset = 3*t.Space, 2*t.Space
 	s.buttonIn, s.buttonOut = env.Motion(t.MotionSlow), env.Motion(2*t.MotionSlow)
 	size := c.Constrain(ggui.Sz(bounded(c.MaxW, 400), min(c.MaxH, s.height)))
 	s.viewport = size.H
-	rows := reactive.Get(s.source)
-	s.rows = slices.Clone(rows)
+	cur := reactive.Get(s.idx)
+	s.curIdx = cur
+	rows := cur.rows
+	s.rows = rows
 	s.measureRows(rows, size.W, env)
 	if len(rows) > 0 && !s.opened {
 		s.open(rows)
@@ -340,24 +383,20 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 }
 
 // measureRows lays rows out at width, a gap apart, and records where each
-// starts and the transcript's total height. It panics on a missing or a
-// repeated ID and on nil content.
+// starts and the transcript's total height.
 func (s *MessageScrollerWidget) measureRows(rows []MessageEntry, width float64, env ggui.Env) {
 	gap := s.gap
 	if gap < 0 {
 		gap = 3 * s.theme.Space
 	}
-	s.starts, s.sizes = s.starts[:0], s.sizes[:0]
-	seen := map[string]bool{}
+	if cap(s.starts) < len(rows) {
+		s.starts = make([]float64, 0, len(rows))
+		s.sizes = make([]ggui.Size, 0, len(rows))
+	} else {
+		s.starts, s.sizes = s.starts[:0], s.sizes[:0]
+	}
 	s.total = 0
 	for i, row := range rows {
-		if row.ID == "" || seen[row.ID] {
-			panic("chat.MessageScroller: message IDs must be nonempty and unique")
-		}
-		seen[row.ID] = true
-		if row.Content == nil {
-			panic("chat.MessageScroller: nil content")
-		}
 		if i > 0 {
 			s.total += gap
 		}
@@ -376,13 +415,9 @@ func (s *MessageScrollerWidget) open(rows []MessageEntry) {
 	if s.opening == ScrollStart {
 		s.offset = 0
 	}
-	if s.opening == ScrollLastAnchor {
-		for i, row := range slices.Backward(rows) {
-			if row.Anchor {
-				s.offset = min(s.starts[i]-s.margin, s.limit())
-				break
-			}
-		}
+	if s.opening == ScrollLastAnchor && s.curIdx != nil && len(s.curIdx.anchors) > 0 {
+		last := s.curIdx.anchors[len(s.curIdx.anchors)-1]
+		s.offset = min(s.starts[last]-s.margin, s.limit())
 	}
 	s.following = s.auto && s.limit()-s.offset <= s.threshold
 }
@@ -437,7 +472,12 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 	}
 	s.offset = clamp(s.offset, 0, s.limit())
-	v := TranscriptVisibility{CanScrollStart: s.offset > s.threshold, CanScrollEnd: s.limit()-s.offset > s.threshold}
+	s.visScratch = s.visScratch[:0]
+	v := TranscriptVisibility{
+		VisibleMessageIDs: s.visScratch,
+		CanScrollStart:    s.offset > s.threshold,
+		CanScrollEnd:      s.limit()-s.offset > s.threshold,
+	}
 	dst.DescribeNode(r, s, func(dst *ggui.Canvas) {
 		clip := dst.Clip(r)
 		// The rows fade out toward an end there is more beyond, by as much
@@ -449,32 +489,60 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		s.paintEdgeButton(clip, r, edgeButton{button: s.startButton, shown: &s.startShown, size: s.startSize, side: -1}, v.CanScrollStart)
 		s.paintEdgeButton(clip, r, edgeButton{button: s.endButton, shown: &s.endShown, size: s.endSize, side: 1}, v.CanScrollEnd)
 	})
+	s.visScratch = v.VisibleMessageIDs
 	changed := v.CurrentAnchorID != s.visibility.CurrentAnchorID || v.CanScrollStart != s.visibility.CanScrollStart || v.CanScrollEnd != s.visibility.CanScrollEnd || !slices.Equal(v.VisibleMessageIDs, s.visibility.VisibleMessageIDs)
-	s.visibility = v
-	if changed && s.onVisibility != nil {
-		s.onVisibility(s.Visibility())
+	if changed {
+		s.visibility.CurrentAnchorID = v.CurrentAnchorID
+		s.visibility.CanScrollStart = v.CanScrollStart
+		s.visibility.CanScrollEnd = v.CanScrollEnd
+		s.visibility.VisibleMessageIDs = append(s.visibility.VisibleMessageIDs[:0], v.VisibleMessageIDs...)
+		if s.onVisibility != nil {
+			s.onVisibility(s.Visibility())
+		}
 	}
-	s.inter.FocusRing(dst, r, 0, s.theme.Ring)
+	s.inter.FocusRing(dst, r, 0, themeOrDefault(s.theme).Ring)
 }
 
 // paintRows paints the transcript's rows over rowsRect and notes in painting
 // which are in view and which anchor leads them.
 func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 	r, v := s.rowsRect, s.painting
-	for i, row := range s.rows {
-		y := s.starts[i] - s.offset
-		if row.Anchor && y <= s.margin+s.peek {
-			v.CurrentAnchorID = row.ID
+	n := len(s.rows)
+	if n == 0 {
+		return
+	}
+	if s.curIdx != nil && len(s.curIdx.anchors) > 0 {
+		threshold := s.offset + s.margin + s.peek
+		pos := sort.Search(len(s.curIdx.anchors), func(k int) bool {
+			return s.starts[s.curIdx.anchors[k]] > threshold
+		})
+		if pos > 0 {
+			v.CurrentAnchorID = s.rows[s.curIdx.anchors[pos-1]].ID
 		}
-		visible := y+s.sizes[i].H > 0 && y < r.Size.H
-		if visible {
+	}
+	first := sort.Search(n, func(i int) bool {
+		return s.starts[i]+s.sizes[i].H > s.offset
+	})
+	if dst != nil && dst.Image != nil {
+		for i := first; i < n; i++ {
+			y := s.starts[i] - s.offset
+			if y >= r.Size.H {
+				break
+			}
+			row := s.rows[i]
 			v.VisibleMessageIDs = append(v.VisibleMessageIDs, row.ID)
-		}
-		// Cull offscreen rows when drawing to a surface; keep headless paints
-		// (dst.Image == nil) emitting offscreen semantics for ActionScrollIntoView.
-		if visible || dst == nil || dst.Image == nil {
 			dst.Paint(row.Content, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, s.sizes[i].H)))
 		}
+		return
+	}
+	// Headless paints (dst == nil || dst.Image == nil) keep emitting offscreen
+	// semantics for ActionScrollIntoView.
+	for i, row := range s.rows {
+		y := s.starts[i] - s.offset
+		if i >= first && y < r.Size.H {
+			v.VisibleMessageIDs = append(v.VisibleMessageIDs, row.ID)
+		}
+		dst.Paint(row.Content, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, s.sizes[i].H)))
 	}
 }
 

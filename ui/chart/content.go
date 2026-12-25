@@ -4,11 +4,11 @@ import (
 	"image/color"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
-	"github.com/ironpark/ggui/ui/theme"
 )
 
 // TooltipContent is reusable tooltip content configured for a chart. It
@@ -51,8 +51,10 @@ func (w *chartContent) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	// join the copy.
 	c := w.chart.chartCore()
 	data := c.data
-	if c.dataProp.Bound() {
-		data = cloneData(c.dataProp.Get())
+	if c.dataDerived != nil {
+		data = reactive.Get(c.dataDerived).data
+	} else if c.dataProp.Bound() {
+		data = c.dataProp.Get()
 	}
 	w.context = chartCore{
 		kind:           c.kind,
@@ -63,7 +65,7 @@ func (w *chartContent) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		active:         c.active,
 		words:          ui.StringsOf(env),
 		env:            env,
-		theme:          theme.Of(env),
+		theme:          themeOf(env),
 		// The labels measured at the last layout carry over, to re-measure
 		// under this one as Layout has them do on the chart itself.
 		textCache:  w.context.textCache,
@@ -239,7 +241,7 @@ func (c *chartCore) paintTooltipContent(dst *ggui.Canvas, r ggui.Rect, index int
 	if len(rows) == 0 {
 		return
 	}
-	t := &c.theme
+	t := c.themeOrDefault()
 	// shadcn's rounded-lg border-border/50 bg-background shadow-xl.
 	controlkit.PaintShadows(dst, r, t.Radius, t.PanelShadow, t.PanelContact)
 	dst.FillRoundRect(r, t.Radius, t.Bg)
@@ -289,7 +291,7 @@ func (c *chartCore) paintIndicator(dst *ggui.Canvas, row chartContentRow, top gg
 // paintTooltipTotal draws the tooltip's total row under a rule at y, the
 // label from left and the summed value up to right.
 func (c *chartCore) paintTooltipTotal(dst *ggui.Canvas, index int, left, right, y float64) {
-	t := &c.theme
+	t := c.themeOrDefault()
 	dst.StrokeLine(ggui.Pt(left, y), ggui.Pt(right, y), t.BorderWidth, fade(t.Border, .5))
 	y += chartTipGap
 	total := 0.

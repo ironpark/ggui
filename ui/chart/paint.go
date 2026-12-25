@@ -60,13 +60,14 @@ func (c *chartCore) measuredFace(text string, size float64, col color.Color, fac
 		col = color.Transparent
 	}
 	r, g, b, a := col.RGBA()
+	th := c.themeOrDefault()
 	var font *ggui.Font
 	var weight ggui.FontWeight
 	switch face {
 	case chartMedium:
-		weight = c.theme.Label.Weight
+		weight = th.Label.Weight
 	case chartMono:
-		font, weight = c.theme.Mono.Font, c.theme.Label.Weight
+		font, weight = th.Mono.Font, th.Label.Weight
 	}
 	key := chartTextKey{text, size, uint64(r)<<48 | uint64(g)<<32 | uint64(b)<<16 | uint64(a), face, font, weight}
 	if c.textCache == nil {
@@ -125,8 +126,9 @@ func (c *chartCore) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	progress := c.progress()
+	th := c.themeOrDefault()
 	if len(c.data) == 0 || len(c.config) == 0 {
-		c.text(dst, c.words.OrDefault().ChartNoData, r.Center().Add(ggui.Pt(0., -7.)), 12, c.theme.MutedFg, .5)
+		c.text(dst, c.words.OrDefault().ChartNoData, r.Center().Add(ggui.Pt(0., -7.)), 12, th.MutedFg, .5)
 		return
 	}
 	if c.kind.polar() {
@@ -138,7 +140,7 @@ func (c *chartCore) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if c.legend {
 		c.paintLegend(dst, ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-legendH), ggui.Sz(r.Size.W, legendH)))
 	}
-	ui.FocusRing(dst, &c.inter, ui.Ring{Theme: &c.theme, Rect: r, Radius: c.theme.RadiusSm, Color: c.theme.Ring, Motion: c.env.Motion(c.theme.MotionFast)})
+	ui.FocusRing(dst, &c.inter, ui.Ring{Theme: th, Rect: r, Radius: th.RadiusSm, Color: th.Ring, Motion: c.env.Motion(th.MotionFast)})
 	if c.active >= 0 && c.active < len(c.data) && !c.tooltip.Disabled {
 		c.paintTooltip(dst, r)
 	}
@@ -641,11 +643,20 @@ func (c *chartCore) paintBar(dst *ggui.Canvas, bar ggui.Rect, i, j int, col colo
 	if c.stack == StackUnstacked || radius <= 0 {
 		return
 	}
-	v, _ := c.value(i, j)
-	before, after := c.stackNeighbours(i, j, v)
+	var neg, before, after bool
+	if flags := c.geometry.series[j].barFlags; i < len(flags) {
+		f := flags[i]
+		neg = f&barFlagNeg != 0
+		before = f&barFlagBefore != 0
+		after = f&barFlagAfter != 0
+	} else {
+		v, _ := c.value(i, j)
+		neg = v < 0
+		before, after = c.stackNeighbours(i, j, v)
+	}
 	// Square only internal joins. The two exposed ends retain their rounding.
 	first, last := before, after
-	if (!c.horizontal && v >= 0) || (c.horizontal && v < 0) {
+	if (!c.horizontal && !neg) || (c.horizontal && neg) {
 		first, last = after, before
 	}
 	if c.horizontal {

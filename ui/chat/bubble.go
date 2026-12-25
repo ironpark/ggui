@@ -36,7 +36,7 @@ type BubbleWidget struct {
 	reactionBox                *widget.BoxWidget
 	reactionTop, reactionStart bool
 	bodySize, reactionSize     ggui.Size
-	theme                      theme.Theme
+	theme                      *theme.Theme
 	motion                     time.Duration
 	action                     func()
 }
@@ -208,7 +208,7 @@ func tintOf(base, c color.Color, target float64) color.Color {
 
 // colors returns the variant's surface at rest, its text and its border.
 func (b *BubbleWidget) colors() (fill, fg, border color.Color) {
-	t := &b.theme
+	t := themeOrDefault(b.theme)
 	dark := controlkit.IsDark(t.Bg)
 	switch b.variant {
 	case "secondary":
@@ -230,7 +230,7 @@ func (b *BubbleWidget) colors() (fill, fg, border color.Color) {
 // hoverFill is the variant's surface under the pointer, for a bubble with
 // an action.
 func (b *BubbleWidget) hoverFill() color.Color {
-	t := &b.theme
+	t := themeOrDefault(b.theme)
 	dark := controlkit.IsDark(t.Bg)
 	switch b.variant {
 	case "secondary":
@@ -255,7 +255,7 @@ func (b *BubbleWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b.inter.Sync()
 	inheritedEnd, _ := env.Get(messageEndKey)
 	b.alignedEnd = b.end || inheritedEnd
-	b.theme = theme.Of(env)
+	b.theme = themeOf(env)
 	b.motion = env.Motion(b.theme.MotionFast)
 	_, fg, _ := b.colors()
 	if b.inter.IsInert() {
@@ -287,6 +287,7 @@ var bubbleHoverSlot = ggui.NewSlot[*ggui.Motion]("bubble hover")
 // Paint implements Widget.
 func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b.inter.Sync()
+	t := themeOrDefault(b.theme)
 	body := ggui.Rct(r.Origin, b.bodySize)
 	if b.alignedEnd {
 		body.Origin.X += max(0, r.Size.W-body.Size.W)
@@ -294,7 +295,7 @@ func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	fill, fg, border := b.colors()
 	if b.action != nil {
 		// Each variant has its own surface under the pointer, eased into.
-		hover := controlkit.Ease(dst, &b.theme, b.inter.Anchor(body), bubbleHoverSlot, pick(b.inter.Hovered && !b.inter.IsInert(), 1.0, 0.0), b.motion)
+		hover := controlkit.Ease(dst, t, b.inter.Anchor(body), bubbleHoverSlot, pick(b.inter.Hovered && !b.inter.IsInert(), 1.0, 0.0), b.motion)
 		if hover > 0 {
 			if over := b.hoverFill(); fill == nil {
 				fill = fade(over, hover)
@@ -304,16 +305,16 @@ func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 	}
 	if b.inter.IsInert() {
-		fill, fg = b.theme.Disabled(fill), b.theme.Disabled(fg)
+		fill, fg = t.Disabled(fill), t.Disabled(fg)
 	}
 	b.content.Color(fg)
-	b.box.Fill(fill).Outline(pick(border != nil, b.theme.BorderWidth, 0.0), border)
+	b.box.Fill(fill).Outline(pick(border != nil, t.BorderWidth, 0.0), border)
 	if b.action != nil {
 		b.inter.Hit(dst, body, b, ggui.CursorShapePointer)
 	}
 	dst.Paint(b.box, body)
 	if b.action != nil {
-		ui.FocusRing(dst, &b.inter, ui.Ring{Theme: &b.theme, Rect: body, Radius: pick(b.variant == "ghost", 0, b.theme.Chat.BubbleRadius), Color: b.theme.Ring, Motion: b.motion})
+		ui.FocusRing(dst, &b.inter, ui.Ring{Theme: t, Rect: body, Radius: pick(b.variant == "ghost", 0, t.Chat.BubbleRadius), Color: t.Ring, Motion: b.motion})
 	}
 	if b.reactionBox != nil {
 		x := body.Origin.X + body.Size.W - b.reactionSize.W - 12
@@ -327,7 +328,7 @@ func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		reaction := ggui.Rct(ggui.Pt(x, y), b.reactionSize)
 		// CSS rings sit outside the pill instead of consuming its content padding.
-		dst.FillRoundRect(ggui.Rct(reaction.Origin.Add(ggui.Pt(-3, -3)), ggui.Sz(reaction.Size.W+6, reaction.Size.H+6)), 100, b.theme.Card)
+		dst.FillRoundRect(ggui.Rct(reaction.Origin.Add(ggui.Pt(-3, -3)), ggui.Sz(reaction.Size.W+6, reaction.Size.H+6)), 100, t.Card)
 		dst.Paint(b.reactionBox, reaction)
 	}
 }

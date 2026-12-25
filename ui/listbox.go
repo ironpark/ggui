@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"slices"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -32,8 +31,9 @@ type ListBoxWidget[T any, K comparable] struct {
 	label         func(T) string
 	name          string
 
-	body *widget.EachWidget[T, K]
-	nav  rovingRows[T, K]
+	body  *widget.EachWidget[T, K]
+	index *reactive.DerivedValue[*tableIndex[T, K]]
+	nav   rovingRows[T, K]
 
 	shown  rowCursor[K] // the selection as of the last paint
 	reveal bool         // the selected row is to be scrolled into view
@@ -51,6 +51,7 @@ type ListBoxWidget[T any, K comparable] struct {
 func ListBox[T any, K comparable](items ggui.Readable[[]T], key func(T) K, row func(ggui.Readable[T]) ggui.Widget) *ListBoxWidget[T, K] {
 	l := &ListBoxWidget[T, K]{items: items, key: key}
 	l.label = func(item T) string { return sprint(key(item)) }
+	l.index = reactive.Derived(func() *tableIndex[T, K] { return newTableIndex(reactive.Get(l.items), l.key) })
 	l.body = widget.EachKeyed(items, key, func(_ ggui.Build, k K, it ggui.Source[T]) ggui.Widget { return l.row(k, it, row) }).
 		Gap(2).Align(widget.AlignStretch).Unlisted()
 	return l
@@ -241,7 +242,8 @@ func (r *listRow[T, K]) TabStop() bool {
 	if k, ok := l.current(); ok {
 		sel = at(k)
 	}
-	return l.nav.isStop(r.key, reactive.Peek(l.items), l.key, sel)
+	x := reactive.Peek(l.index)
+	return l.nav.isStopIndexed(r.key, x.firstKey, len(x.rows), x.at, sel)
 }
 
 // Act implements ggui.Actor: selecting the row.
@@ -275,9 +277,10 @@ func (r *listRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 	if !r.ConsumesKey(ev) || ggui.Activates(ev) {
 		return
 	}
-	list := reactive.Peek(l.items)
-	i := slices.IndexFunc(list, func(x T) bool { return l.key(x) == r.key })
-	if i < 0 {
+	x := reactive.Peek(l.index)
+	list := x.rows
+	i, ok := x.at[r.key]
+	if !ok {
 		return
 	}
 	if to, ok := navTarget(ev.Key, navVertical, i, len(list)); ok {

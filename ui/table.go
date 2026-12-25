@@ -132,6 +132,12 @@ type TableWidget[T any, K comparable] struct {
 	colsRaw        []TableColumn[T]
 	colsBound      bool
 	colsSynced     bool
+	colsRev        uint64
+	hasResizable   bool
+	natHCacheValid bool
+	natHCacheKey   tableRowHeightKey[T, K]
+	natHCacheVal   float64
+	natHColWidths  []float64
 	scope          ggui.Scope
 	colDispose     func()
 	dividers       bool
@@ -268,11 +274,15 @@ func (t *TableWidget[T, K]) rebuildBody() {
 }
 
 func (t *TableWidget[T, K]) rebuildColumns(cols []TableColumn[T]) {
+	t.colsRev++
+	t.natHCacheValid = false
+	t.hasResizable = false
 	t.cols = slices.Clone(cols)
 	t.widths = make([]*ggui.StateValue[float64], len(t.cols))
 	heads := make([]ggui.Widget, len(t.cols))
 	for i, c := range t.cols {
 		if c.Resize {
+			t.hasResizable = true
 			t.widths[i] = ggui.State(c.Width)
 		}
 		heading := c.Header
@@ -621,11 +631,59 @@ func (t *TableWidget[T, K]) target(key ggui.KeyboardKey, i, n int) (int, bool) {
 	return 0, false
 }
 
+// tableRowHeightKey identifies the inputs to measureNaturalRowHeight so scroll
+// frames reuse the measured row height without rebuilding a throwaway row tree.
+type tableRowHeightKey[T any, K comparable] struct {
+	colsRev   uint64
+	theme     *theme.Theme
+	themeID   uint64
+	fontGen   uint64
+	scale     float64
+	textScale float64
+	rtl       bool
+	minW      float64
+	maxW      float64
+	index     *tableIndex[T, K]
+}
+
+func (t *TableWidget[T, K]) resizableWidthsMatch() bool {
+	if !t.hasResizable {
+		return true
+	}
+	if len(t.natHColWidths) != len(t.widths) {
+		return false
+	}
+	for i, w := range t.widths {
+		if w != nil && reactive.Peek(w) != t.natHColWidths[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (t *TableWidget[T, K]) snapshotResizableWidths() {
+	if !t.hasResizable {
+		t.natHColWidths = nil
+		return
+	}
+	if cap(t.natHColWidths) < len(t.widths) {
+		t.natHColWidths = make([]float64, len(t.widths))
+	} else {
+		t.natHColWidths = t.natHColWidths[:len(t.widths)]
+	}
+	for i, w := range t.widths {
+		if w != nil {
+			t.natHColWidths[i] = reactive.Peek(w)
+		}
+	}
+}
+
 // tableIndex is a table's rows as it shows them, deduplicated by key as
 // EachKeyed does it (the first occurrence wins), and where each key is.
 type tableIndex[T any, K comparable] struct {
-	rows []T
-	at   map[K]int
+	rows     []T
+	at       map[K]int
+	firstKey K
 }
 
 func newTableIndex[T any, K comparable](rows []T, key func(T) K) *tableIndex[T, K] {
@@ -638,6 +696,9 @@ func newTableIndex[T any, K comparable](rows []T, key func(T) K) *tableIndex[T, 
 				x.rows, unique = slices.Clone(rows[:i]), false
 			}
 			continue
+		}
+		if len(x.at) == 0 {
+			x.firstKey = k
 		}
 		x.at[k] = len(x.at)
 		if !unique {
@@ -668,7 +729,8 @@ func (t *TableWidget[T, K]) rowIndex(key K) int { return reactive.Peek(t.index).
 // with a selection bound it is selected, or with extend the run from the
 // anchor to it is.
 func (t *TableWidget[T, K]) move(i int, extend bool) {
-	rows := reactive.Peek(t.index).rows
+	x := reactive.Peek(t.index)
+	rows := x.rows
 	if len(rows) == 0 {
 		return
 	}
@@ -677,7 +739,7 @@ func (t *TableWidget[T, K]) move(i int, extend bool) {
 	t.nav.ask(k)
 	switch {
 	case t.selection != nil:
-		t.selectAt(rows, i, extend, false)
+		t.selectAt(x, i, extend, false)
 	case t.selected != nil:
 		reactive.Set(t.selected, k)
 	}
@@ -693,13 +755,14 @@ func (t *TableWidget[T, K]) move(i int, extend bool) {
 // selectAt changes the bound selection for row i: to that row alone, to
 // the run from the anchor with extend, or with toggle by adding or
 // removing the row.
-func (t *TableWidget[T, K]) selectAt(rows []T, i int, extend, toggle bool) {
+func (t *TableWidget[T, K]) selectAt(x *tableIndex[T, K], i int, extend, toggle bool) {
+	rows := x.rows
 	k := t.key(rows[i])
 	next := map[K]bool{}
 	switch {
 	case extend && t.anchor.ok:
-		from := slices.IndexFunc(rows, func(item T) bool { return t.key(item) == t.anchor.key })
-		if from < 0 {
+		from, ok := x.at[t.anchor.key]
+		if !ok {
 			from = i
 		}
 		for j := min(from, i); j <= max(from, i); j++ {
@@ -773,12 +836,31 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.theme = themeOf(env)
 	th := t.theme
 	t.head.Gap(0)
-	curRows := reactive.Get(t.index).rows
+	idx := reactive.Get(t.index)
+	curRows := idx.rows
 	if !t.rowSet {
 		baseH := tableRowHeight(th)
 		if t.scrolls() {
 			if len(curRows) > 0 && len(t.cols) > 0 {
-				baseH = max(baseH, t.measureNaturalRowHeight(curRows[0], c, env))
+				key := tableRowHeightKey[T, K]{
+					colsRev:   t.colsRev,
+					theme:     th,
+					themeID:   th.ID(),
+					fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
+					scale:     ggui.CurrentScale(),
+					textScale: env.TextScale(),
+					rtl:       env.Direction() == ggui.DirRTL,
+					minW:      c.MinW,
+					maxW:      c.MaxW,
+					index:     idx,
+				}
+				if !t.natHCacheValid || t.natHCacheKey != key || !t.resizableWidthsMatch() {
+					t.natHCacheVal = t.measureNaturalRowHeight(curRows[0], c, env)
+					t.natHCacheKey = key
+					t.natHCacheValid = true
+					t.snapshotResizableWidths()
+				}
+				baseH = max(baseH, t.natHCacheVal)
 			}
 		}
 		t.rowH = baseH
@@ -993,7 +1075,7 @@ func (r *tableRow[T, K]) click(mods ggui.Mods) {
 	if t := r.table; t.selection != nil && !r.IsInert() {
 		x := reactive.Peek(t.index)
 		if idx, ok := x.at[r.key]; ok {
-			t.selectAt(x.rows, idx, mods.Shift, mods.Cmd())
+			t.selectAt(x, idx, mods.Shift, mods.Cmd())
 		}
 	}
 	r.pick()
@@ -1051,7 +1133,7 @@ func (r *tableRow[T, K]) keySelect(ev ggui.KeyEvent) bool {
 		reactive.Set(t.selection, all)
 		return true
 	case ev.Key == ggui.KeySpace:
-		t.selectAt(rows, i, false, true)
+		t.selectAt(x, i, false, true)
 		return true
 	}
 	return false
@@ -1080,7 +1162,8 @@ func (r *tableRow[T, K]) TabStop() bool {
 	if t.selected != nil {
 		sel = at(reactive.Peek(t.selected))
 	}
-	return t.nav.isStop(r.key, reactive.Peek(t.index).rows, t.key, sel)
+	x := reactive.Peek(t.index)
+	return t.nav.isStopIndexed(r.key, x.firstKey, len(x.rows), x.at, sel)
 }
 
 // HandlePointer implements PointerHandler.

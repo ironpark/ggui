@@ -63,17 +63,28 @@ type TraceStep struct {
 // the pointer, each with its chevron after the title, and the details of an
 // open one indented behind a rule. It does not start work or measure
 // execution time.
+type traceStepsSnap struct {
+	steps []TraceStep
+	ver   uint64
+}
+
 type TraceWidget struct {
 	widgetseal.Impl
-	props    property.Owner
-	steps    property.Value[[]TraceStep]
-	expanded ggui.Binding[map[string]bool]
-	name     string
-	named    bool        // Name was called; otherwise the Strings name the list
-	words    *ui.Strings // the Strings of the layout running
-	onToggle func(string, bool)
-	rows     map[string]*traceRow
-	list     traceList
+	props        property.Owner
+	steps        property.Value[[]TraceStep]
+	stepsDerived *reactive.DerivedValue[traceStepsSnap]
+	stepsRev     uint64
+	built        bool
+	builtVer     uint64
+	builtWords   *ui.Strings
+	seen         map[string]bool
+	expanded     ggui.Binding[map[string]bool]
+	name         string
+	named        bool        // Name was called; otherwise the Strings name the list
+	words        *ui.Strings // the Strings of the layout running
+	onToggle     func(string, bool)
+	rows         map[string]*traceRow
+	list         traceList
 }
 
 // Trace creates a hierarchy of execution steps. Details and descendants start
@@ -92,6 +103,9 @@ func Trace(steps ...TraceStep) *TraceWidget {
 // Panics immediately if any step or descendant has an empty or duplicate ID.
 func (t *TraceWidget) Steps(steps []TraceStep) *TraceWidget {
 	validateTraceSteps(steps)
+	t.stepsDerived = nil
+	t.stepsRev++
+	t.built = false
 	property.Set(&t.props, &t.steps, cloneTraceSteps(steps))
 	return t
 }
@@ -103,7 +117,15 @@ func (t *TraceWidget) Steps(steps []TraceStep) *TraceWidget {
 func (t *TraceWidget) BindSteps(steps ggui.Readable[[]TraceStep]) *TraceWidget {
 	property.Require(steps, "BindSteps")
 	validateTraceSteps(reactive.Peek(steps))
-	property.Bind(&t.props, &t.steps, steps, "BindSteps")
+	if property.Bind(&t.props, &t.steps, steps, "BindSteps") {
+		var ver uint64
+		t.stepsDerived = reactive.Derived(func() traceStepsSnap {
+			s := reactive.Get(steps)
+			ver++
+			return traceStepsSnap{steps: s, ver: ver}
+		})
+		t.built = false
+	}
 	return t
 }
 
@@ -189,15 +211,33 @@ func (t *TraceWidget) build(steps []TraceStep, seen map[string]bool) []*traceRow
 // Layout implements Widget.
 func (t *TraceWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
-	t.words = ui.StringsOf(env)
-	seen := make(map[string]bool)
-	t.list.rows = t.build(t.steps.Get(), seen)
-	for id := range t.rows {
-		if !seen[id] {
-			delete(t.rows, id)
-		}
+	words := ui.StringsOf(env)
+	var steps []TraceStep
+	var ver uint64
+	if t.stepsDerived != nil {
+		snap := reactive.Get(t.stepsDerived)
+		steps, ver = snap.steps, snap.ver
+	} else {
+		steps, ver = t.steps.Get(), t.stepsRev
 	}
-	t.list.name = pick(t.named, t.name, t.words.TraceName)
+	if !t.built || t.builtVer != ver || t.builtWords != words {
+		t.words = words
+		if t.seen == nil {
+			t.seen = make(map[string]bool, len(t.rows))
+		} else {
+			clear(t.seen)
+		}
+		t.list.rows = t.build(steps, t.seen)
+		for id := range t.rows {
+			if !t.seen[id] {
+				delete(t.rows, id)
+			}
+		}
+		t.built = true
+		t.builtVer = ver
+		t.builtWords = words
+	}
+	t.list.name = pick(t.named, t.name, words.TraceName)
 	return t.list.Layout(cs, env)
 }
 
@@ -226,7 +266,7 @@ type traceList struct {
 }
 
 func (l *traceList) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	l.gap = theme.Of(env).Space
+	l.gap = themeOf(env).Space
 	l.sizes = l.sizes[:0]
 	var width, height float64
 	for i, row := range l.rows {
@@ -266,7 +306,7 @@ type traceRow struct {
 	reveal                ggui.Motion
 	progress              float64
 	laidOpen              bool // open, as the last layout read it
-	theme                 theme.Theme
+	theme                 *theme.Theme
 	env                   ggui.Env
 	reduced               bool
 	gap, chevron          float64 // between the title and the run, and the chevron's box with its gap
@@ -373,7 +413,7 @@ func (r *traceRow) HandlePointer(ev ggui.PointerEvent) bool {
 
 func (r *traceRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	r.Sync()
-	t := theme.Of(env)
+	t := themeOf(env)
 	r.theme, r.env, r.reduced = t, env, env.ReducedMotion()
 	expandable := r.expandable()
 	r.gap, r.chevron = t.Space, 0
@@ -417,7 +457,7 @@ func (r *traceRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 var traceHoverSlot = ggui.NewSlot[*ggui.Motion]("trace hover")
 
 func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
-	t := &r.theme
+	t := themeOrDefault(r.theme)
 	expandable, actionable := r.expandable(), r.actionable()
 	open := expandable && reactive.Untrack(r.open)
 	// The body eases by itself; this is for a binding that is no signal,
@@ -429,7 +469,7 @@ func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	r.header = header
 	hover := 0.0
 	if actionable {
-		hover = controlkit.Ease(dst, &r.theme, r.Anchor(header), traceHoverSlot, pick(r.Hovered, 1.0, 0.0), r.env.Motion(t.MotionFast))
+		hover = controlkit.Ease(dst, t, r.Anchor(header), traceHoverSlot, pick(r.Hovered, 1.0, 0.0), r.env.Motion(t.MotionFast))
 	}
 	// Muted until the pointer is over a line that does something; the run
 	// beside the title stays fainter either way.
@@ -503,7 +543,7 @@ type traceBody struct {
 }
 
 func (b *traceBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := theme.Of(env)
+	t := themeOf(env)
 	// The rule sits under the middle of a line's icon, and the content two
 	// spaces past it.
 	b.rail = max(0, t.IconSize/2-t.BorderWidth)
@@ -528,7 +568,7 @@ func (b *traceBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (b *traceBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := b.row.theme
+	t := themeOrDefault(b.row.theme)
 	dst.FillRect(ggui.Rct(r.Origin.Add(ggui.Pt(b.rail, b.top)), ggui.Sz(t.BorderWidth, max(0, r.Size.H-b.top-b.bottom))), t.Border)
 	origin := r.Origin.Add(ggui.Pt(b.indent, b.top))
 	width := max(0, r.Size.W-b.indent-b.trail)

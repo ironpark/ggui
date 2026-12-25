@@ -48,6 +48,7 @@ func sidebarMetricsOf(t *theme.Theme) sidebarMetrics {
 // put its parts.
 type sidebarNode struct {
 	e        SidebarEntry
+	cachedID string
 	implicit bool // the group around entries no section heads
 	index    int  // in SidebarWidget.rows; -1 for an implicit group
 	parent   *sidebarNode
@@ -77,6 +78,7 @@ func newSidebarNode(e SidebarEntry, parent *sidebarNode, depth int) *sidebarNode
 	n := &sidebarNode{e: e, parent: parent, depth: depth, index: -1, open: e.open}
 	switch e.kind {
 	case sidebarRowItem:
+		n.cachedID = "item:" + e.key
 		n.label = widget.Text(e.label).NoWrap().Ellipsis()
 		if e.detail != "" {
 			n.detail = widget.Text(e.detail).NoWrap().Ellipsis()
@@ -90,6 +92,7 @@ func newSidebarNode(e SidebarEntry, parent *sidebarNode, depth int) *sidebarNode
 			}
 		}
 	case sidebarRowSection:
+		n.cachedID = "section:" + e.label
 		n.label = widget.Text(e.label).NoWrap().Ellipsis()
 	case sidebarRowSkeleton:
 		n.bones = [2]*SkeletonWidget{Skeleton(0, 0), Skeleton(0, 0)}
@@ -124,15 +127,7 @@ func buildSidebarNodes(entries []SidebarEntry) []*sidebarNode {
 
 // id names the entry across a rebuild: an item by its key, a section by
 // its title. The rest have none.
-func (n *sidebarNode) id() string {
-	switch n.e.kind {
-	case sidebarRowItem:
-		return "item:" + n.e.key
-	case sidebarRowSection:
-		return "section:" + n.e.label
-	}
-	return ""
-}
+func (n *sidebarNode) id() string { return n.cachedID }
 
 // isOpen reports whether what is under the row shows: always, unless the
 // row is collapsible.

@@ -155,6 +155,7 @@ func (c *ComboboxWidget[T]) Format(fn func(T) string) *ComboboxWidget[T] {
 	for i, v := range c.options {
 		label := fn(v)
 		c.search.entries[i].label = label
+		c.search.updateEntrySearch(i)
 		c.search.items[i].text.Content(label)
 		c.search.items[i].inter.SetName(label)
 	}

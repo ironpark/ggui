@@ -48,6 +48,7 @@ type SelectWidget[T comparable] struct {
 	viewport       *selectViewport[T]
 	list           *widget.BoxWidget // the open list's panel
 	items          []*selectItem[T]
+	indexByVal     map[T]int // first option index for each value, for O(1) indexOf
 	labelWidths    selectLabelWidths
 	rowOf          []int // each option's place among the list's rows, which include headings and separators
 	motion         time.Duration
@@ -157,9 +158,21 @@ func (s *SelectWidget[T]) build() {
 	s.labelWidths = selectLabelWidths{}
 	s.items = make([]*selectItem[T], len(s.options))
 	s.rowOf = make([]int, len(s.options))
+	if len(s.options) > 0 {
+		if s.indexByVal == nil {
+			s.indexByVal = make(map[T]int, len(s.options))
+		} else {
+			clear(s.indexByVal)
+		}
+	} else if s.indexByVal != nil {
+		clear(s.indexByVal)
+	}
 	rows := make([]ggui.Widget, 0, len(s.options))
 	previous := ""
 	for i, value := range s.options {
+		if _, dup := s.indexByVal[value]; !dup {
+			s.indexByVal[value] = i
+		}
 		if s.group != nil {
 			group := s.group(value)
 			if i > 0 && group != previous {
@@ -255,11 +268,9 @@ func (s *SelectWidget[T]) enabled(i int) bool { return !s.items[i].IsInert() }
 // rowSpan is where option i sits in the list: its top, from the top of
 // the first row, and its height.
 func (s *SelectWidget[T]) rowSpan(i int) (top, height float64) {
-	sizes := s.viewport.column.sizes
-	for _, size := range sizes[:s.rowOf[i]] {
-		top += size.H
-	}
-	return top, sizes[s.rowOf[i]].H
+	col := s.viewport.column
+	r := s.rowOf[i]
+	return col.tops[r], col.sizes[r].H
 }
 
 // radius is the field's corner radius.
@@ -659,10 +670,8 @@ func (s *SelectWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 func (s *SelectWidget[T]) indexOf(v T) int {
-	for i, o := range s.options {
-		if o == v {
-			return i
-		}
+	if i, ok := s.indexByVal[v]; ok {
+		return i
 	}
 	return -1
 }

@@ -7,9 +7,20 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 )
+
+func themeOf(env ggui.Env) *theme.Theme { return theme.InternalOf(env, widgetseal.Borrow()) }
+
+func themeOrDefault(t *theme.Theme) *theme.Theme {
+	if t == nil {
+		return theme.InternalDefault(widgetseal.Borrow())
+	}
+	return t
+}
 
 func pick[T any](cond bool, a, b T) T { return controlkit.Pick(cond, a, b) }
 

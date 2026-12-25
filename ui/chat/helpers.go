@@ -33,6 +33,15 @@ func fade(c color.Color, f float64) color.Color { return theme.Fade(c, f) }
 
 func mix(a, b color.Color, amount float64) color.Color { return theme.Mix(a, b, amount) }
 
+func themeOf(env ggui.Env) *theme.Theme { return theme.InternalOf(env, widgetseal.Borrow()) }
+
+func themeOrDefault(t *theme.Theme) *theme.Theme {
+	if t == nil {
+		return theme.InternalDefault(widgetseal.Borrow())
+	}
+	return t
+}
+
 // childKey identifies a control a composite builds for itself by the
 // composite's identity and the part it plays.
 type childKey struct {

@@ -10,9 +10,17 @@ type chartGeometry struct {
 	lo, hi float64
 	series []chartSeriesGeometry
 }
+
+const (
+	barFlagNeg uint8 = 1 << iota
+	barFlagBefore
+	barFlagAfter
+)
+
 type chartSeriesGeometry struct {
 	top, base []ggui.Point
 	valid     []bool
+	barFlags  []uint8 // precomputed for stacked bar charts
 	indices   []int
 }
 
@@ -35,38 +43,92 @@ func (l stackLevels) push(i int, v float64) float64 {
 	return base
 }
 
-// geometryFor prepares normalized points once per data/size change. Paint only
-// transforms those points; input lookup never scans Cartesian data.
+// geometryFor prepares normalized points once per data revision and resamples
+// display-resolution indices only when the data or pixel bucket count changes.
+// Paint only transforms those points; input lookup never scans Cartesian data.
 func (c *chartCore) geometryFor(size ggui.Size) {
 	if c.cacheSize == size && c.cacheRevision == c.revision {
 		return
 	}
-	c.curves = nil
 	c.cacheSize = size
 	c.cacheRevision = c.revision
+	if c.dataCacheRev != c.revision {
+		c.buildDataGeometry()
+		c.dataCacheRev = c.revision
+		c.sampleCacheBuckets = -1
+		c.curves = nil
+	}
+	pixels := size.W
+	if c.horizontal {
+		pixels = size.H
+	}
+	buckets := int(max(1, pixels))
+	if c.sampleCacheRev == c.revision && c.sampleCacheBuckets == buckets && c.sampleCacheHoriz == c.horizontal {
+		return
+	}
+	c.sampleCacheRev = c.revision
+	c.sampleCacheBuckets = buckets
+	c.sampleCacheHoriz = c.horizontal
+	c.curves = nil
+	for j := range c.geometry.series {
+		s := &c.geometry.series[j]
+		s.indices = chartSamples(s.top, s.valid, buckets)
+		if c.stack != StackUnstacked {
+			s.indices = mergeChartSamples(s.indices, chartSamples(s.base, s.valid, buckets))
+		}
+	}
+}
+
+func (c *chartCore) buildDataGeometry() {
 	n := len(c.data)
 	g := chartGeometry{lo: 0, hi: 0, series: make([]chartSeriesGeometry, len(c.config))}
 	levels := stackLevels{pos: make([]float64, n), neg: make([]float64, n), sums: make([]float64, n)}
 	if c.stack == StackExpanded {
 		c.sumMagnitudes(levels.sums)
 	}
+	needBarFlags := c.kind == KindBar && c.stack != StackUnstacked
+	var firstPos, lastPos, firstNeg, lastNeg []int
+	if needBarFlags {
+		firstPos = make([]int, n)
+		lastPos = make([]int, n)
+		firstNeg = make([]int, n)
+		lastNeg = make([]int, n)
+		for i := range n {
+			firstPos[i], lastPos[i], firstNeg[i], lastNeg[i] = -1, -1, -1, -1
+		}
+	}
 	for j := range c.config {
-		g.series[j] = c.seriesGeometry(j, levels, &g)
+		g.series[j] = c.seriesGeometry(j, levels, &g, needBarFlags, firstPos, lastPos, firstNeg, lastNeg)
+	}
+	if needBarFlags {
+		for j := range g.series {
+			s := &g.series[j]
+			for i := range n {
+				if !s.valid[i] {
+					continue
+				}
+				var before, after bool
+				if s.barFlags[i]&barFlagNeg != 0 {
+					before = firstNeg[i] >= 0 && firstNeg[i] < j
+					after = lastNeg[i] > j
+				} else if s.top[i].Y != s.base[i].Y {
+					before = firstPos[i] >= 0 && firstPos[i] < j
+					after = lastPos[i] > j
+				} else {
+					before = (firstPos[i] >= 0 && firstPos[i] < j) || (firstNeg[i] >= 0 && firstNeg[i] < j)
+					after = lastPos[i] > j || lastNeg[i] > j
+				}
+				if before {
+					s.barFlags[i] |= barFlagBefore
+				}
+				if after {
+					s.barFlags[i] |= barFlagAfter
+				}
+			}
+		}
 	}
 	g.lo, g.hi = c.valueDomain(g.lo, g.hi)
 	g.normalize()
-	pixels := size.W
-	if c.horizontal {
-		pixels = size.H
-	}
-	buckets := int(max(1, pixels))
-	for j := range g.series {
-		s := &g.series[j]
-		s.indices = chartSamples(s.top, s.valid, buckets)
-		if c.stack != StackUnstacked {
-			s.indices = mergeChartSamples(s.indices, chartSamples(s.base, s.valid, buckets))
-		}
-	}
 	c.geometry = g
 }
 
@@ -84,14 +146,31 @@ func (c *chartCore) sumMagnitudes(sums []float64) {
 
 // seriesGeometry places series j's values on their categories, stacked on
 // levels, and widens g's lo and hi to cover them.
-func (c *chartCore) seriesGeometry(j int, levels stackLevels, g *chartGeometry) chartSeriesGeometry {
+func (c *chartCore) seriesGeometry(j int, levels stackLevels, g *chartGeometry, needBarFlags bool, firstPos, lastPos, firstNeg, lastNeg []int) chartSeriesGeometry {
 	n := len(c.data)
 	s := chartSeriesGeometry{top: make([]ggui.Point, n), base: make([]ggui.Point, n), valid: make([]bool, n)}
+	if needBarFlags {
+		s.barFlags = make([]uint8, n)
+	}
 	for i := range c.data {
 		v, ok := c.value(i, j)
 		s.valid[i] = ok
 		if !ok {
 			continue
+		}
+		if needBarFlags {
+			if v > 0 {
+				if firstPos[i] < 0 {
+					firstPos[i] = j
+				}
+				lastPos[i] = j
+			} else if v < 0 {
+				s.barFlags[i] = barFlagNeg
+				if firstNeg[i] < 0 {
+					firstNeg[i] = j
+				}
+				lastNeg[i] = j
+			}
 		}
 		if c.stack == StackExpanded && levels.sums[i] > 0 {
 			v /= levels.sums[i]

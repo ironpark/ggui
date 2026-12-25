@@ -49,6 +49,75 @@ func commandScore(text, query string) float64 {
 	return score
 }
 
+// preparedQuery holds the per-query rune slices computed once in rank() so
+// scoring N entries does not repeat UTF-8 decoding, lowercasing, or Hangul
+// decomposition N times.
+type preparedQuery struct {
+	q    []rune
+	lq   []rune
+	last []rune
+}
+
+func prepareQuery(query string) preparedQuery {
+	q := []rune(query)
+	if len(q) == 0 {
+		return preparedQuery{}
+	}
+	lq := lowerRunes(q)
+	return preparedQuery{q: q, lq: lq, last: hangul.Keys([]rune{}, lq[len(lq)-1])}
+}
+
+func scorePrepared(s, ls []rune, pq *preparedQuery, memo *[]float64) float64 {
+	if len(s) == 0 {
+		return 0
+	}
+	if len(pq.q) == 0 {
+		return penaltyIncomplete
+	}
+	m := scorer{s: s, q: pq.q, ls: ls, lq: pq.lq, last: pq.last}
+	if !m.canMatch() {
+		return 0
+	}
+	need := len(s) * len(pq.q)
+	buf := *memo
+	if cap(buf) < need {
+		buf = make([]float64, need)
+		*memo = buf
+	} else {
+		buf = buf[:need]
+	}
+	for i := range buf {
+		buf[i] = -1
+	}
+	m.memo = buf
+	return m.from(0, 0)
+}
+
+// commandSearchEntry caches the pre-decoded search forms of one CommandEntry.
+type commandSearchEntry struct {
+	lowerText string // strings.ToLower(label + " " + keywords) for menuRows substring filter
+	s         []rune // []rune(commandText(label, keywords)) for commandScore
+	ls        []rune // lowerRunes(s)
+}
+
+func makeCommandSearchEntry(e CommandEntry, menuRows bool) commandSearchEntry {
+	if e.line {
+		return commandSearchEntry{}
+	}
+	if menuRows {
+		if len(e.keywords) == 0 {
+			return commandSearchEntry{lowerText: strings.ToLower(e.label + " ")}
+		}
+		return commandSearchEntry{lowerText: strings.ToLower(e.label + " " + strings.Join(e.keywords, " "))}
+	}
+	text := commandText(e.label, e.keywords)
+	if text == "" {
+		return commandSearchEntry{}
+	}
+	s := []rune(text)
+	return commandSearchEntry{s: s, ls: lowerRunes(s)}
+}
+
 // commandScoreOf is commandScore for query as it is.
 func commandScoreOf(text, query string) float64 {
 	s, q := []rune(text), []rune(query)
@@ -277,6 +346,13 @@ func (m *scorer) transposed(score float64, at, qi int) float64 {
 // match first; and inside each of those the best match first. Entries that
 // score the same keep the order they were given in.
 func (c *CommandWidget) rank(query string) []int {
+	c.ensureSearchEntries()
+	pq := prepareQuery(query)
+	keys, hasQwerty := hangul.Qwerty(query)
+	var pqQwerty preparedQuery
+	if hasQwerty {
+		pqQwerty = prepareQuery(keys)
+	}
 	type hit struct {
 		index int
 		score float64
@@ -288,7 +364,14 @@ func (c *CommandWidget) rank(query string) []int {
 		if e.line {
 			continue
 		}
-		score := commandScore(commandText(e.label, e.keywords), query)
+		se := &c.searchEntries[i]
+		if len(se.s) == 0 {
+			continue
+		}
+		score := scorePrepared(se.s, se.ls, &pq, &c.scoreMemo)
+		if hasQwerty {
+			score = max(score, scorePrepared(se.s, se.ls, &pqQwerty, &c.scoreMemo))
+		}
 		if score <= 0 {
 			continue
 		}

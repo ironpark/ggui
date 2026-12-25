@@ -55,6 +55,25 @@ func (v *rovingRows[T, K]) isStop(k K, rows []T, key func(T) K, selected rowCurs
 	return v.stop.ok && v.stop.key == k
 }
 
+// isStopIndexed reports whether the row keyed k is the Tab stop using a
+// precomputed key index: O(1) with zero row scans.
+func (v *rovingRows[T, K]) isStopIndexed(k K, firstKey K, n int, idx map[K]int, selected rowCursor[K]) bool {
+	if n == 0 {
+		return false
+	}
+	if v.active.ok {
+		if _, ok := idx[v.active.key]; ok {
+			return k == v.active.key
+		}
+	}
+	if selected.ok {
+		if _, ok := idx[selected.key]; ok {
+			return k == selected.key
+		}
+	}
+	return k == firstKey
+}
+
 // ask makes the row keyed k the active one and focuses it when it next
 // paints, which may be after a scroll brings it into view.
 func (v *rovingRows[T, K]) ask(k K) { v.active, v.focus = at(k), at(k) }

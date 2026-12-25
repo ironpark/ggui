@@ -3,7 +3,6 @@ package ui
 import (
 	"maps"
 	"math"
-	"slices"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -38,15 +37,24 @@ type TreeWidget[T any, K comparable] struct {
 	noChevrons    bool
 	height        float64
 
-	flat    *ggui.DerivedValue[[]treeEntry[T, K]]
-	labelFn func(ggui.Readable[T]) ggui.Widget
-	vbody   *widget.VirtualListWidget[treeEntry[T, K], K]
-	ebody   *widget.EachWidget[treeEntry[T, K], K]
-	scroll  *widget.ScrollWidget
-	offset  *ggui.StateValue[float64]
-	content ggui.Widget
-	viewH   float64
-	nav     rovingRows[treeEntry[T, K], K]
+	index       *reactive.DerivedValue[*treeIndex[T, K]]
+	flat        *ggui.DerivedValue[[]treeEntry[T, K]]
+	lastFlatLen int
+	labelFn     func(ggui.Readable[T]) ggui.Widget
+	vbody       *widget.VirtualListWidget[treeEntry[T, K], K]
+	ebody       *widget.EachWidget[treeEntry[T, K], K]
+	scroll      *widget.ScrollWidget
+	offset      *ggui.StateValue[float64]
+	content     ggui.Widget
+	viewH       float64
+	nav         rovingRows[treeEntry[T, K], K]
+}
+
+// treeIndex is the flattened visible rows of a tree and where each key sits.
+type treeIndex[T any, K comparable] struct {
+	rows     []treeEntry[T, K]
+	at       map[K]int
+	firstKey K
 }
 
 // treeEntry is one visible row of the flattened tree.
@@ -74,8 +82,11 @@ func Tree[T any, K comparable](roots ggui.Readable[[]T], key func(T) K, children
 	t := &TreeWidget[T, K]{key: key, children: children, labelFn: label, rowH: 32, indent: 16}
 	t.label = func(item T) string { return sprint(key(item)) }
 	t.expanded = ggui.State[ggui.Binding[map[K]bool]](ggui.State(map[K]bool{}))
+	t.index = reactive.Derived(func() *treeIndex[T, K] {
+		return t.flattenIndex(reactive.Get(roots), reactive.Get(reactive.Get(t.expanded)))
+	})
 	t.flat = ggui.Derived(func(ggui.Read) []treeEntry[T, K] {
-		return t.flatten(reactive.Get(roots), reactive.Get(reactive.Get(t.expanded)))
+		return reactive.Get(t.index).rows
 	})
 	t.offset = ggui.State(0.0)
 	t.rebuildBody()
@@ -100,10 +111,12 @@ func (t *TreeWidget[T, K]) rebuildBody() {
 	}
 }
 
-// flatten lists the visible items depth first: every root, and the
-// children of every open item under it.
-func (t *TreeWidget[T, K]) flatten(roots []T, open map[K]bool) []treeEntry[T, K] {
-	var out []treeEntry[T, K]
+// flattenIndex lists the visible items depth first and indexes their positions
+// by key in one pass, presizing from the previous length.
+func (t *TreeWidget[T, K]) flattenIndex(roots []T, open map[K]bool) *treeIndex[T, K] {
+	capHint := max(len(roots), t.lastFlatLen)
+	out := make([]treeEntry[T, K], 0, capHint)
+	idx := make(map[K]int, capHint)
 	var walk func(items []T, depth, parent int)
 	walk = func(items []T, depth, parent int) {
 		for _, item := range items {
@@ -111,14 +124,23 @@ func (t *TreeWidget[T, K]) flatten(roots []T, open map[K]bool) []treeEntry[T, K]
 			k := t.key(item)
 			e := treeEntry[T, K]{item: item, key: k, depth: depth, parent: parent, hasChildren: len(kids) > 0}
 			e.open = e.hasChildren && open[k] != t.collapsed
+			pos := len(out)
 			out = append(out, e)
+			if _, dup := idx[k]; !dup {
+				idx[k] = pos
+			}
 			if e.open {
-				walk(kids, depth+1, len(out)-1)
+				walk(kids, depth+1, pos)
 			}
 		}
 	}
 	walk(roots, 0, -1)
-	return out
+	t.lastFlatLen = len(out)
+	x := &treeIndex[T, K]{rows: out, at: idx}
+	if len(out) > 0 {
+		x.firstKey = out[0].key
+	}
+	return x
 }
 
 // BindExpanded binds the set of open items' keys: the chevrons, arrow keys
@@ -430,7 +452,8 @@ func (r *treeRow[T, K]) TabStop() bool {
 	if t.selected != nil {
 		sel = at(reactive.Peek(t.selected))
 	}
-	return t.nav.isStop(r.key, reactive.Peek(t.flat), func(e treeEntry[T, K]) K { return e.key }, sel)
+	x := reactive.Peek(t.index)
+	return t.nav.isStopIndexed(r.key, x.firstKey, len(x.rows), x.at, sel)
 }
 
 // Act implements ggui.Actor: expanding, collapsing and selecting the row.
@@ -474,9 +497,10 @@ func (r *treeRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 	if !r.ConsumesKey(ev) || ggui.Activates(ev) {
 		return
 	}
-	list := reactive.Peek(t.flat)
-	i := slices.IndexFunc(list, func(e treeEntry[T, K]) bool { return e.key == r.key })
-	if i < 0 || i >= len(list) {
+	x := reactive.Peek(t.index)
+	list := x.rows
+	i, ok := x.at[r.key]
+	if !ok || i < 0 || i >= len(list) {
 		return
 	}
 	e := list[i]

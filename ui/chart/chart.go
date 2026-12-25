@@ -178,6 +178,8 @@ type chartCore struct {
 	widgetseal.Impl
 	props                                                          property.Owner
 	dataProp                                                       property.Value[[]Datum]
+	dataDerived                                                    *reactive.DerivedValue[chartDataSnapshot]
+	dataSnapRev                                                    uint64
 	words                                                          *ui.Strings // the Strings of the last layout
 	pointer                                                        controlkit.PointerMotion
 	tickPaint                                                      func(*ggui.Canvas, PointContext)
@@ -209,7 +211,7 @@ type chartCore struct {
 	duration                                                       time.Duration
 	delay                                                          time.Duration
 	env                                                            ggui.Env
-	theme                                                          theme.Theme
+	theme                                                          *theme.Theme
 	reduced                                                        bool
 	gridLine                                                       color.Color // the cartesian grid, resolved each layout
 	active, selected                                               int
@@ -217,6 +219,9 @@ type chartCore struct {
 	geometry                                                       chartGeometry
 	cacheSize                                                      ggui.Size
 	revision, cacheRevision                                        uint64
+	dataCacheRev, sampleCacheRev                                   uint64
+	sampleCacheBuckets                                             int
+	sampleCacheHoriz                                               bool
 	started                                                        time.Time
 	textCache                                                      map[chartTextKey]*chartText
 	textLayout                                                     uint64 // counts Layouts, so a cached label re-measures once under each
@@ -227,26 +232,30 @@ type chartCore struct {
 func newChartCore(kind Kind, data []Datum, config Config) *chartCore {
 	cfg := append(Config(nil), config...)
 	c := &chartCore{
-		kind:          kind,
-		config:        cfg,
-		height:        240,
-		radialTrack:   true,
-		grid:          true,
-		xAxis:         true,
-		curve:         CurveNatural,
-		inner:         0,
-		outer:         .8,
-		startAngle:    ggui.Deg(0),
-		endAngle:      ggui.Deg(360),
-		corner:        4,
-		stroke:        2,
-		opacity:       .4,
-		separators:    true,
-		tooltipCursor: true,
-		duration:      1500 * time.Millisecond,
-		active:        -1,
-		selected:      -1,
-		cacheRevision: ^uint64(0),
+		kind:               kind,
+		config:             cfg,
+		height:             240,
+		radialTrack:        true,
+		grid:               true,
+		xAxis:              true,
+		curve:              CurveNatural,
+		inner:              0,
+		outer:              .8,
+		startAngle:         ggui.Deg(0),
+		endAngle:           ggui.Deg(360),
+		corner:             4,
+		stroke:             2,
+		opacity:            .4,
+		separators:         true,
+		tooltipCursor:      true,
+		duration:           1500 * time.Millisecond,
+		theme:              themeOrDefault(nil),
+		active:             -1,
+		selected:           -1,
+		cacheRevision:      ^uint64(0),
+		dataCacheRev:       ^uint64(0),
+		sampleCacheRev:     ^uint64(0),
+		sampleCacheBuckets: -1,
 	}
 	c.inter.Role = ggui.RoleGroup
 	c.inter.AutoKey()
@@ -814,8 +823,15 @@ func dataEqual(a, b []Datum) bool {
 	return true
 }
 
+type chartDataSnapshot struct {
+	data []Datum
+	rev  uint64
+}
+
 func (c *chartCore) setData(data []Datum) {
 	c.dataProp.Set(nil)
+	c.dataDerived = nil
+	c.dataSnapRev = 0
 	defer property.Watch(&c.props, &c.active)()
 	defer property.Watch(&c.props, &c.data)()
 	defer property.Watch(&c.props, &c.selected)()
@@ -832,15 +848,28 @@ func (c *chartCore) setData(data []Datum) {
 func (c *chartCore) bindData(src ggui.Source[[]Datum]) {
 	property.Require(src, "BindData")
 	if property.Bind(&c.props, &c.dataProp, src, "BindData") {
-		c.applyBoundData(reactive.Peek(src))
+		lastData := c.data
+		var lastRev uint64
+		c.dataSnapRev = 0
+		c.dataDerived = reactive.Derived(func() chartDataSnapshot {
+			raw := reactive.Get(src)
+			if dataEqual(lastData, raw) {
+				return chartDataSnapshot{data: lastData, rev: lastRev}
+			}
+			lastData = cloneData(raw)
+			lastRev++
+			return chartDataSnapshot{data: lastData, rev: lastRev}
+		})
+		c.applySnapshot(reactive.Peek(c.dataDerived))
 	}
 }
 
-func (c *chartCore) applyBoundData(raw []Datum) {
-	if dataEqual(c.data, raw) {
+func (c *chartCore) applySnapshot(snap chartDataSnapshot) {
+	if snap.rev == c.dataSnapRev {
 		return
 	}
-	c.data = cloneData(raw)
+	c.dataSnapRev = snap.rev
+	c.data = snap.data
 	c.revision++
 	c.textCache = nil
 	if c.active >= len(c.data) {
@@ -852,8 +881,21 @@ func (c *chartCore) applyBoundData(raw []Datum) {
 }
 
 func (c *chartCore) syncBoundData() {
-	if c.dataProp.Bound() {
-		c.applyBoundData(c.dataProp.Get())
+	if c.dataDerived != nil {
+		c.applySnapshot(reactive.Get(c.dataDerived))
+	} else if c.dataProp.Bound() {
+		raw := c.dataProp.Get()
+		if !dataEqual(c.data, raw) {
+			c.data = cloneData(raw)
+			c.revision++
+			c.textCache = nil
+			if c.active >= len(c.data) {
+				c.active = -1
+			}
+			if c.selected >= len(c.data) {
+				c.selected = -1
+			}
+		}
 	}
 }
 
@@ -1044,7 +1086,7 @@ func (c *chartCore) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.syncBoundData()
 	c.env = env
 	c.words = ui.StringsOf(env)
-	c.theme = theme.Of(env)
+	c.theme = themeOf(env)
 	c.reduced = env.ReducedMotion()
 	c.gridLine = fade(c.theme.Border, .5) // shadcn strokes the grid at border/50
 	c.textLayout++                        // cached labels re-measure under env as they are next used
@@ -1063,10 +1105,7 @@ func (c *chartCore) value(i, j int) (float64, bool) {
 	return v, ok && finite(v)
 }
 func (c *chartCore) themeOrDefault() *theme.Theme {
-	if c.theme.ID() != 0 {
-		return &c.theme
-	}
-	return theme.Default()
+	return themeOrDefault(c.theme)
 }
 func (c *chartCore) seriesColor(j int) color.Color {
 	s := c.config[j]

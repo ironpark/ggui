@@ -307,12 +307,14 @@ func (c *chartCore) paintRadarGrid(dst *ggui.Canvas, frame polarFrame, rings int
 			if grid.Fill && k == rings {
 				fill = fade(c.seriesColor(0), .2)
 			}
-			points := circlePoints(frame.center, r)
+			var points []ggui.Point
 			if !grid.Circle {
 				points = make([]ggui.Point, n)
 				for i := range points {
 					points[i] = polarPoint(frame.center, r, radarAngle(i, n))
 				}
+			} else {
+				points = circlePoints(frame.center, r)
 			}
 			chartPath(dst, points, fill, c.theme.Border, 1)
 		}

@@ -223,34 +223,39 @@ func (e SidebarEntry) OnTap(fn func()) SidebarEntry { e.onTap = fn; return e }
 // and Shortcut toggle it.
 type SidebarWidget struct {
 	widgetseal.Impl
-	props          property.Owner
-	inter          ggui.Interactive // hover holds the item under the pointer instead
-	selected       ggui.Binding[string]
-	parts          [3][]SidebarEntry // header items, the groups, footer items
-	lists          [3]*sidebarList
-	rows           []*sidebarNode // every entry given, in the order the arrow keys walk
-	scroll         *widget.ScrollWidget
-	onChange       func(string)
-	header, footer ggui.Widget
-	width          float64
-	collapsed      property.Value[bool]
-	collapsedBind  ggui.Binding[bool] // what Toggle writes, when BindCollapsed was given one
-	toggled        bool               // Toggle moved the sidebar's own state
-	configured     bool               // what Collapsed last said, which Toggle leaves alone
-	mode           SidebarCollapse
-	variant        SidebarVariant
-	side           SidebarSide
-	rail           bool
-	chord          ggui.Chord
-	chorded        bool
-	active         int
-	hover          int
-	railHover      bool
-	pageFg         color.Color // the page's text color, which the palette here replaces
-	reveal         bool        // the highlight moved by key: bring it into view
+	props            property.Owner
+	inter            ggui.Interactive // hover holds the item under the pointer instead
+	selected         ggui.Binding[string]
+	parts            [3][]SidebarEntry // header items, the groups, footer items
+	lists            [3]*sidebarList
+	rows             []*sidebarNode // every entry given, in the order the arrow keys walk
+	byKey            map[string]int // item key -> index in rows
+	collapsibleNodes []*sidebarNode // subset of rows with e.collapsible == true
+	scroll           *widget.ScrollWidget
+	onChange         func(string)
+	header, footer   ggui.Widget
+	width            float64
+	collapsed        property.Value[bool]
+	collapsedBind    ggui.Binding[bool] // what Toggle writes, when BindCollapsed was given one
+	toggled          bool               // Toggle moved the sidebar's own state
+	configured       bool               // what Collapsed last said, which Toggle leaves alone
+	mode             SidebarCollapse
+	variant          SidebarVariant
+	side             SidebarSide
+	rail             bool
+	chord            ggui.Chord
+	chorded          bool
+	active           int
+	hover            int
+	railHover        bool
+	pageFg           color.Color // the page's text color, which the palette here replaces
+	reveal           bool        // the highlight moved by key: bring it into view
 
 	theme                  *theme.Theme
 	env                    ggui.Env
+	derivedEnvIn           ggui.Env
+	derivedEnvOut          ggui.Env
+	derivedEnvSet          bool
 	rtl                    bool
 	expand                 ggui.Motion
 	ease                   ggui.Easing // nil is EaseLinear
@@ -265,6 +270,7 @@ type SidebarWidget struct {
 	hidden                 bool
 	token                  *byte
 	rem                    *sidebarState
+	retained               sidebarState
 	adoptedThisFrame       bool
 	tip                    sidebarTip
 }
@@ -340,10 +346,15 @@ func (s *SidebarWidget) build() {
 	}
 	chosen := reactive.Peek(s.selected)
 	s.rows = s.rows[:0]
-	seen := map[string]bool{}
+	s.collapsibleNodes = s.collapsibleNodes[:0]
+	if s.byKey == nil {
+		s.byKey = make(map[string]int)
+	} else {
+		clear(s.byKey)
+	}
 	for i, entries := range s.parts {
 		s.lists[i].top = buildSidebarNodes(entries)
-		s.number(s.lists[i].top, seen, chosen)
+		s.number(s.lists[i].top, chosen)
 	}
 	s.active = -1
 	for i, n := range s.rows {
@@ -360,21 +371,24 @@ func (s *SidebarWidget) build() {
 // number appends the entries under nodes to rows, a parent before what it
 // holds, and opens every collapsible row around the chosen item. It
 // reports whether the chosen item is among them.
-func (s *SidebarWidget) number(nodes []*sidebarNode, seen map[string]bool, chosen string) (holds bool) {
+func (s *SidebarWidget) number(nodes []*sidebarNode, chosen string) (holds bool) {
 	for _, n := range nodes {
 		n.index = -1
 		if !n.implicit {
 			n.index = len(s.rows)
 			s.rows = append(s.rows, n)
+			if n.e.collapsible {
+				s.collapsibleNodes = append(s.collapsibleNodes, n)
+			}
 		}
 		if n.e.kind == sidebarRowItem {
-			if seen[n.e.key] {
+			if _, dup := s.byKey[n.e.key]; dup {
 				panic("ui: duplicate Sidebar key")
 			}
-			seen[n.e.key] = true
+			s.byKey[n.e.key] = n.index
 			holds = holds || n.e.key == chosen
 		}
-		if s.number(n.kids, seen, chosen) {
+		if s.number(n.kids, chosen) {
 			n.open, holds = true, true
 		}
 	}
@@ -601,11 +615,8 @@ func (s *SidebarWidget) setOpen(n *sidebarNode, open bool) {
 
 // current returns the row the binding names, or -1.
 func (s *SidebarWidget) current() int {
-	key := reactive.Peek(s.selected)
-	for i, n := range s.rows {
-		if n.e.kind == sidebarRowItem && n.e.key == key {
-			return i
-		}
+	if i, ok := s.byKey[reactive.Peek(s.selected)]; ok {
+		return i
 	}
 	return -1
 }
@@ -635,13 +646,19 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// Children see the sidebar palette in place of the page's, so a button
 	// or badge inside an item paints against the sidebar surface, and the
 	// tokens that follow these follow them here too.
-	t := theme.Of(env)
-	s.pageFg = t.Fg // what a Tooltip is filled with, on the page and here
-	t.Card, t.Fg = t.Sidebar, t.SidebarFg
-	t.Primary, t.PrimaryFg = t.SidebarPrimary, t.SidebarPrimaryFg
-	t.Accent, t.AccentFg = t.SidebarAccent, t.SidebarAccentFg
-	t.Border, t.Ring = t.SidebarBorder, t.SidebarRing
-	env = t.Apply(env)
+	if !s.derivedEnvSet || env != s.derivedEnvIn {
+		cur := themeOf(env)
+		s.pageFg = cur.Fg // what a Tooltip is filled with, on the page and here
+		t := *cur
+		t.Card, t.Fg = t.Sidebar, t.SidebarFg
+		t.Primary, t.PrimaryFg = t.SidebarPrimary, t.SidebarPrimaryFg
+		t.Accent, t.AccentFg = t.SidebarAccent, t.SidebarAccentFg
+		t.Border, t.Ring = t.SidebarBorder, t.SidebarRing
+		s.derivedEnvIn = env
+		s.derivedEnvOut = t.Apply(env)
+		s.derivedEnvSet = true
+	}
+	env = s.derivedEnvOut
 	s.theme = themeOf(env) // t, resolved, shared with the children
 	s.env = env
 	s.rtl = env.Direction() == ggui.DirRTL
@@ -721,7 +738,8 @@ func (s *SidebarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 				s.hidden = true
 			}
 		}
-		dst.Retain(at, sidebarStateSlot, s.snapshotState())
+		s.saveState(&s.retained)
+		dst.Retain(at, sidebarStateSlot, &s.retained)
 		s.syncRem()
 	}
 	if s.hidden {
@@ -904,23 +922,22 @@ func (s *SidebarWidget) saveState(st *sidebarState) {
 	st.collapsed = s.collapsed.Current()
 	st.configured = s.configured
 	st.bound = s.collapsed.Bound()
-	if st.folds != nil {
+	if len(st.folds) > 0 {
 		clear(st.folds)
 	}
-	for _, n := range s.rows {
-		if n.e.collapsible {
-			if st.folds == nil {
-				st.folds = map[string]sidebarFoldState{}
-			}
+	if len(s.collapsibleNodes) > 0 {
+		if st.folds == nil {
+			st.folds = make(map[string]sidebarFoldState, len(s.collapsibleNodes))
+		}
+		for _, n := range s.collapsibleNodes {
 			st.folds[n.id()] = sidebarFoldState{open: n.open, reveal: n.reveal}
 		}
 	}
 }
 
 func (s *SidebarWidget) snapshotState() *sidebarState {
-	st := &sidebarState{}
-	s.saveState(st)
-	return st
+	s.saveState(&s.retained)
+	return &s.retained
 }
 
 func (s *SidebarWidget) syncRem() {

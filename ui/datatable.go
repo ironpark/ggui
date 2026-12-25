@@ -108,8 +108,10 @@ type TableModel[T any, K comparable] struct {
 	page, pageSize             *ggui.StateValue[int]
 	hidden                     *ggui.StateValue[map[string]bool]
 	selected                   *ggui.StateValue[map[K]bool]
-	search                     *ggui.DerivedValue[[][]string]
+	searchCols                 []func(T) string
+	search                     *ggui.DerivedValue[[]string]
 	filtered, ordered, visible *ggui.DerivedValue[[]T]
+	filteredSelectedCount      *ggui.DerivedValue[int]
 }
 
 // NewTableModel creates a memoized filter → stable sort → page pipeline.
@@ -127,33 +129,61 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 			panic("ui.NewTableModel: columns require unique nonempty IDs (use Identified)")
 		}
 		ids[c.ID] = true
+		if c.Search != nil {
+			m.searchCols = append(m.searchCols, c.Search)
+		}
 	}
-	// Search text is lowered once per source change, not per keystroke.
-	m.search = ggui.Derived(func(ggui.Read) [][]string {
+	// Search text is lowered once per source change into a flat slab, not per keystroke.
+	m.search = ggui.Derived(func(ggui.Read) []string {
 		rows := reactive.Get(m.rows)
-		texts := make([][]string, len(rows))
+		nCols := len(m.searchCols)
+		if nCols == 0 || len(rows) == 0 {
+			return nil
+		}
+		slab := make([]string, len(rows)*nCols)
 		for i, r := range rows {
-			for _, c := range m.cols {
-				if c.Search != nil {
-					texts[i] = append(texts[i], strings.ToLower(c.Search(r)))
-				}
+			base := i * nCols
+			for j, fn := range m.searchCols {
+				slab[base+j] = strings.ToLower(fn(r))
 			}
 		}
-		return texts
+		return slab
 	})
 	m.filtered = ggui.Derived(func(ggui.Read) []T {
 		rows, q := reactive.Get(m.rows), strings.ToLower(strings.TrimSpace(reactive.Get(m.query)))
 		if q == "" {
 			return rows
 		}
-		texts := reactive.Get(m.search)
+		nCols := len(m.searchCols)
+		if nCols == 0 {
+			return []T{}
+		}
+		slab := reactive.Get(m.search)
 		result := make([]T, 0, len(rows))
 		for i, r := range rows {
-			if slices.ContainsFunc(texts[i], func(t string) bool { return strings.Contains(t, q) }) {
-				result = append(result, r)
+			base := i * nCols
+			for j := range nCols {
+				if strings.Contains(slab[base+j], q) {
+					result = append(result, r)
+					break
+				}
 			}
 		}
 		return result
+	})
+	m.filteredSelectedCount = ggui.Derived(func(ggui.Read) int {
+		selected := reactive.Get(m.selected)
+		if len(selected) == 0 {
+			return 0
+		}
+		rows := reactive.Get(m.filtered)
+		n := 0
+		for _, r := range rows {
+			if selected[m.key(r)] {
+				n++
+			}
+		}
+		return n
 	})
 	m.ordered = ggui.Derived(func(ggui.Read) []T {
 		rows, sort := reactive.Get(m.filtered), reactive.Get(m.sort)
@@ -191,7 +221,11 @@ func (m *TableModel[T, K]) sortable(id string) *TableColumn[T] {
 
 // countSelected returns how many of rows are selected.
 func (m *TableModel[T, K]) countSelected(rows []T) int {
-	selected, n := reactive.Get(m.selected), 0
+	selected := reactive.Get(m.selected)
+	if len(selected) == 0 {
+		return 0
+	}
+	n := 0
 	for _, r := range rows {
 		if selected[m.key(r)] {
 			n++
@@ -418,7 +452,7 @@ func dataTableFooter[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 	sizeLabel := widget.Text("").NoWrap()
 	return localize(widget.Wrap(withMutedText(summary), widget.Row(ggui.WithEnv(tableLabelText, sizeLabel), size).Gap(8).Align(widget.AlignCenter), pageLabel, widget.Row(previous, next).Gap(8)).Gap(12).Align(widget.AlignCenter), func(s *Strings) {
 		rows := reactive.Get(m.filtered)
-		summary.Content(fmt.Sprintf(s.RowsSelectedFormat, m.countSelected(rows), len(rows)))
+		summary.Content(fmt.Sprintf(s.RowsSelectedFormat, reactive.Get(m.filteredSelectedCount), len(rows)))
 		pageLabel.Content(fmt.Sprintf(s.PageOfFormat, m.Page(), m.PageCount()))
 		previous.relabel(s.Previous)
 		next.relabel(s.Next)
@@ -447,9 +481,7 @@ func (f *dataTableFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	f.head = 5 * t.Space // the table's heading row
 	f.box.Width(max(f.minWidth, width)).Border(t.BorderWidth, t.Border).Radius(t.RadiusSm)
-	natural := f.box.Layout(ggui.Constraints{MaxW: max(f.minWidth, width), MaxH: ggui.Unbounded}, env)
-	c.MinH = min(c.MinH, natural.H)
-	c.MaxH = min(c.MaxH, natural.H)
+	c.MinH = 0
 	size := f.scroll.Layout(c, env)
 	if reactive.Get(f.isEmpty) {
 		f.text.Content(stringsOf(env).NoTableResults)
