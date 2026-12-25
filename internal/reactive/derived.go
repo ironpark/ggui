@@ -17,6 +17,8 @@ type depVer struct {
 // read and an input changed, and detaches upstream subscriptions whenever it
 // has zero active subscribers.
 type DerivedValue[T any] struct {
+	sigBuf    StateValue[T]
+	effBuf    Computation
 	sig       *StateValue[T]
 	eff       *Computation
 	fn        func() T
@@ -30,6 +32,12 @@ type DerivedValue[T any] struct {
 	onDispose    func()
 	onDisconnect func()
 }
+
+func (m *DerivedValue[T]) markSubsCheck()  { m.sig.markSubsCheck() }
+func (m *DerivedValue[T]) hasSubs() bool   { return m.sig.hasSubs() }
+func (m *DerivedValue[T]) computeMemo()    { m.compute() }
+func (m *DerivedValue[T]) refreshVersion() { m.ensureFresh(false) }
+func (m *DerivedValue[T]) disconnectMemo() { m.disconnect() }
 
 // HasListener reports whether a reactive computation is currently tracking reads.
 func HasListener() bool {
@@ -59,17 +67,21 @@ func (m *DerivedValue[T]) Disposed() bool { return m.eff.Disposed() }
 // Derived creates a lazy, ownerless read-only value. fn runs on the first Get
 // and when read after its dependencies change. State writes inside fn panic.
 func Derived[T any](fn func() T) *DerivedValue[T] {
-	m := &DerivedValue[T]{sig: State(*new(T)), fn: fn}
-	m.recordFn = m.recordDep
-	e := &Computation{
-		origin: effectOrigin(),
+	m := &DerivedValue[T]{
+		sigBuf: StateValue[T]{
+			valueThread: madeHere(),
+			eq:          ComparableEqual[T](),
+		},
+		effBuf: Computation{
+			state:  stateDirty,
+			origin: effectOrigin(),
+		},
+		fn: fn,
 	}
-	e.callback = func() { m.compute() }
-	e.onVersion = func() { m.ensureFresh(false) }
-	e.onLastUnsub = func() { m.disconnect() }
-	m.eff = e
-	m.sig.memo, e.cell = e, m.sig
-	e.state = stateDirty
+	m.sig = &m.sigBuf
+	m.eff = &m.effBuf
+	m.sig.memo = m.eff
+	m.eff.cell = m
 	return m
 }
 
@@ -102,6 +114,9 @@ func (m *DerivedValue[T]) compute() {
 	m.computed = false
 	clear(m.deps)
 	m.deps = m.deps[:0]
+	if m.recordFn == nil {
+		m.recordFn = m.recordDep
+	}
 	sc.setRecorder(m.recordFn, false)
 	value := m.fn()
 	sc.setRecorder(outer, wasLayout)

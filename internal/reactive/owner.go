@@ -7,37 +7,16 @@ import (
 	"sync/atomic"
 )
 
-var liveTracker struct {
-	mu     sync.Mutex
-	counts map[*Runtime]int
-}
-
 func trackLive(rt *Runtime) {
-	if rt == nil {
-		return
+	if rt != nil {
+		rt.live.Add(1)
 	}
-	liveTracker.mu.Lock()
-	if liveTracker.counts == nil {
-		liveTracker.counts = make(map[*Runtime]int)
-	}
-	liveTracker.counts[rt]++
-	liveTracker.mu.Unlock()
 }
 
 func untrackLive(rt *Runtime) {
-	if rt == nil {
-		return
+	if rt != nil {
+		rt.live.Add(-1)
 	}
-	liveTracker.mu.Lock()
-	if liveTracker.counts != nil {
-		n := liveTracker.counts[rt] - 1
-		if n <= 0 {
-			delete(liveTracker.counts, rt)
-		} else {
-			liveTracker.counts[rt] = n
-		}
-	}
-	liveTracker.mu.Unlock()
 }
 
 // Live returns the number of live (non-disposed) computations and roots
@@ -46,10 +25,7 @@ func (rt *Runtime) Live() int {
 	if rt == nil {
 		return 0
 	}
-	liveTracker.mu.Lock()
-	n := liveTracker.counts[rt]
-	liveTracker.mu.Unlock()
-	return n
+	return int(rt.live.Load())
 }
 
 // An Computation is clean, or it may be stale. A StateValue write marks its direct
@@ -64,26 +40,19 @@ const (
 )
 
 type Computation struct {
-	callback   func()
-	state      uint8
-	user       bool
-	persistent bool
+	callback func()
 	// rt is the Runtime whose flushes run this Computation: its owner's, or
 	// the creating goroutine's Base for one created with no owner.
 	rt *Runtime
 	// loop is the frame loop this Computation belongs to, held only so that
 	// flushUsers can tell one loop's effects from another's. It is never
 	// dereferenced here, so the reactive core needs no frame loop type.
-	loop           any
-	running        bool
-	disposed       bool
-	disposedAtomic atomic.Bool
+	loop any
 
 	// cell is the memo's value this Computation computes, if it is a memo's:
-	// what carries staleness on to the memo's own readers.
-	cell        downstream
-	onVersion   func()
-	onLastUnsub func()
+	// what carries staleness on to the memo's own readers and drives lazy
+	// recomputation and disconnect.
+	cell downstream
 
 	// region, when not nil, is the flag of the region the computation was
 	// made in or its owner was; see InRegion.
@@ -95,17 +64,19 @@ type Computation struct {
 	cleanupsMu               sync.Mutex
 	cleanups                 []cleanupEntry
 
-	// registered is whether the runtime counts the computation; sources
-	// are the signals it read when it last ran.
-	registered  bool
-	liveTracked bool
+	// sources are the signals this computation read when it last ran.
+	// During a re-run, sources[:trackIdx] holds the unique signals already
+	// read in the current run and sources[trackIdx:] holds remaining
+	// subscriptions from the previous run to be reused or trimmed on exit.
+	// sourceIndex is lazily populated when len(sources) > 16.
 	sources     []source
+	trackIdx    int
+	sourceIndex map[source]int
 
 	// order is the computation's place in its runtime's creation order,
 	// which is the order a flush runs them in: an owner before what it
-	// made. queued is set while it waits in that runtime's queue.
-	order  uint64
-	queued bool
+	// made.
+	order uint64
 
 	// Where this Computation was created, in the ggui_debug build only: what
 	// lets ErrCycle name the effects a cycle is made of. Empty otherwise.
@@ -118,6 +89,17 @@ type Computation struct {
 	keyRoot any
 	path    string
 	seq     int
+
+	// Small flags grouped together to minimize struct padding.
+	state          uint8
+	user           bool
+	persistent     bool
+	running        bool
+	disposed       bool
+	disposedAtomic atomic.Bool
+	registered     bool
+	liveTracked    bool
+	queued         bool
 }
 
 // autoKey is the identity a widget gets from the keyed component it was
@@ -254,16 +236,36 @@ func runCleanupSafely(fn func(), firstPanic *any, hasPanic *bool) {
 	fn()
 }
 
-// reset undoes everything the last run set up: child effects, cleanups and
-// subscriptions. It runs before each re-run and on dispose.
-func (e *Computation) reset() {
+func (e *Computation) disposeChildren(firstPanic *any, hasPanic *bool) {
+	var stackKids [8]*Computation
+	children := stackKids[:0]
+	for child := e.firstChild; child != nil; child = child.nextSibling {
+		if e.disposed || !child.persistent {
+			children = append(children, child)
+		}
+	}
+	for _, child := range children {
+		disposeChildSafely(child, firstPanic, hasPanic)
+	}
+}
+
+// reset undoes what the last run set up: child effects, cleanups, and
+// (when clearSubs is true or e is disposed) upstream subscriptions.
+// Re-runs pass clearSubs=false and diff subscriptions in place via trackIdx.
+func (e *Computation) reset(clearSubs bool) {
 	var cleanups []cleanupEntry
 	defer func() {
-		for _, s := range e.sources {
-			s.unsubscribe(e)
+		if (clearSubs || e.disposed) && len(e.sources) > 0 {
+			for _, s := range e.sources {
+				s.unsubscribe(e)
+			}
+			clear(e.sources)
+			e.trackIdx = 0
+			e.sourceIndex = nil
 		}
-		clear(cleanups)
-		clear(e.sources)
+		if len(cleanups) > 0 {
+			clear(cleanups)
+		}
 		e.cleanupsMu.Lock()
 		if e.disposed {
 			e.sources = nil
@@ -276,19 +278,15 @@ func (e *Computation) reset() {
 			e.cleanups = cleanups[:0]
 		}
 		e.cleanupsMu.Unlock()
-		e.sources = e.sources[:0]
+		if clearSubs {
+			e.sources = e.sources[:0]
+		}
 	}()
 
 	var firstPanic any
 	var hasPanic bool
-	var children []*Computation
-	for child := e.firstChild; child != nil; child = child.nextSibling {
-		if e.disposed || !child.persistent {
-			children = append(children, child)
-		}
-	}
-	for _, child := range children {
-		disposeChildSafely(child, &firstPanic, &hasPanic)
+	if e.firstChild != nil {
+		e.disposeChildren(&firstPanic, &hasPanic)
 	}
 
 	// The cleanups and sources slices are kept for the next run, emptied,
@@ -315,6 +313,107 @@ func (e *Computation) reset() {
 	}
 }
 
+// trackSourceSlow handles non-fast-path source tracking: duplicate reads of
+// earlier sources, reordered reads from e.sources[trackIdx+1:], and lazy map
+// indexing when len(e.sources) > 16. Returns true if e is already subscribed.
+func (e *Computation) trackSourceSlow(s source) bool {
+	if e.sourceIndex == nil && len(e.sources) <= 16 {
+		for i := 0; i < e.trackIdx-1; i++ {
+			if e.sources[i] == s {
+				return true
+			}
+		}
+		for j := e.trackIdx + 1; j < len(e.sources); j++ {
+			if e.sources[j] == s {
+				e.sources[e.trackIdx], e.sources[j] = e.sources[j], e.sources[e.trackIdx]
+				e.trackIdx++
+				return true
+			}
+		}
+		return false
+	}
+	if e.sourceIndex == nil {
+		e.sourceIndex = make(map[source]int, len(e.sources)*2)
+		for i, src := range e.sources {
+			e.sourceIndex[src] = i
+		}
+	}
+	if idx, ok := e.sourceIndex[s]; ok {
+		if idx < e.trackIdx {
+			return true
+		}
+		other := e.sources[e.trackIdx]
+		e.sources[e.trackIdx] = s
+		e.sources[idx] = other
+		e.sourceIndex[s] = e.trackIdx
+		e.sourceIndex[other] = idx
+		e.trackIdx++
+		return true
+	}
+	return false
+}
+
+// insertSource records a newly subscribed source s at e.trackIdx, displacing
+// any unseen source at that slot to the end so remaining tail elements stay
+// aligned for subsequent reads.
+func (e *Computation) insertSource(s source) {
+	if e.trackIdx == len(e.sources) {
+		e.sources = append(e.sources, s)
+		if e.sourceIndex != nil {
+			e.sourceIndex[s] = e.trackIdx
+		}
+		e.trackIdx++
+		return
+	}
+	displaced := e.sources[e.trackIdx]
+	e.sources = append(e.sources, displaced)
+	e.sources[e.trackIdx] = s
+	if e.sourceIndex != nil {
+		e.sourceIndex[displaced] = len(e.sources) - 1
+		e.sourceIndex[s] = e.trackIdx
+	}
+	e.trackIdx++
+}
+
+// hasTracked reports whether s has already been read in the current run of e
+// (i.e. sits in e.sources[:e.trackIdx]). Used while e.running is true so
+// writes to stale tail sources do not spuriously mark e dirty/check.
+func (e *Computation) hasTracked(s source) bool {
+	if e.sourceIndex != nil {
+		idx, ok := e.sourceIndex[s]
+		return ok && idx < e.trackIdx
+	}
+	for i := 0; i < e.trackIdx; i++ {
+		if e.sources[i] == s {
+			return true
+		}
+	}
+	return false
+}
+
+// trimSources unsubscribes any stale tail sources not read during the just-
+// finished run of e.
+func (e *Computation) trimSources() {
+	n := len(e.sources)
+	if e.trackIdx >= n {
+		return
+	}
+	start := e.trackIdx
+	dropIndex := e.sourceIndex != nil && start <= 16
+	for i := start; i < n; i++ {
+		s := e.sources[i]
+		e.sources[i] = nil
+		if e.sourceIndex != nil && !dropIndex {
+			delete(e.sourceIndex, s)
+		}
+		s.unsubscribe(e)
+	}
+	e.sources = e.sources[:start]
+	if dropIndex {
+		e.sourceIndex = nil
+	}
+}
+
 // clearSources unsubscribes e from all upstream sources without disposing e
 // or running cleanups; used when an ownerless DerivedValue detaches on 0 subs.
 func (e *Computation) clearSources() {
@@ -323,6 +422,8 @@ func (e *Computation) clearSources() {
 	}
 	clear(e.sources)
 	e.sources = e.sources[:0]
+	e.trackIdx = 0
+	e.sourceIndex = nil
 }
 
 func (e *Computation) dispose() {
@@ -339,7 +440,7 @@ func (e *Computation) dispose() {
 	if e.rt != nil {
 		defer e.rt.effects.remove(e)
 	}
-	e.reset()
+	e.reset(true)
 }
 
 // Watch runs fn with src's value after layout, and after changes. Reads made
@@ -627,6 +728,20 @@ func (e *Computation) Loop() any         { return e.loop }
 func (e *Computation) SetLoop(v any)     { e.loop = v }
 func (e *Computation) Runtime() *Runtime { return e.rt }
 
+// HasAncestor reports whether e is ancestor or a live descendant of ancestor,
+// walking owner pointers upward with zero allocations.
+func (e *Computation) HasAncestor(ancestor *Computation) bool {
+	if e == nil || ancestor == nil {
+		return false
+	}
+	for cur := e; cur != nil; cur = cur.owner {
+		if cur == ancestor {
+			return true
+		}
+	}
+	return false
+}
+
 // Children lists this computation's live children, oldest first. The
 // ownership tree is private; this is for a caller that only needs to see
 // what is still attached.
@@ -643,5 +758,9 @@ func (e *Computation) Children() []*Computation {
 func (e *Computation) fn() {
 	listenerCount.Add(1)
 	defer listenerCount.Add(-1)
-	e.callback()
+	if e.callback != nil {
+		e.callback()
+	} else if e.cell != nil {
+		e.cell.computeMemo()
+	}
 }

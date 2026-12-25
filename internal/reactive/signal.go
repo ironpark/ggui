@@ -24,11 +24,15 @@ type source interface {
 	producer() *Computation
 }
 
-// downstream is a memo's value seen from its Computation: the readers to carry
-// staleness on to.
+// downstream is a memo seen from its Computation: carries staleness on to the
+// memo's readers and dispatches compute, version refresh, and disconnect
+// without per-instance closure allocations.
 type downstream interface {
 	markSubsCheck()
 	hasSubs() bool
+	computeMemo()
+	refreshVersion()
+	disconnectMemo()
 }
 
 // Format formats like fmt.Sprintf, with each argument that is an AnyReader
@@ -87,15 +91,96 @@ func State[T any](v T) *StateValue[T] {
 // map still drops redundant writes.
 type equaler[T any] interface{ Equal(T) bool }
 
+// Pre-boxed concrete comparators for built-in primitive types so
+// ComparableEqual avoids both reflect lookups and per-Set interface boxing.
+var (
+	eqBoolAny       any = func(a, b bool) bool { return a == b }
+	eqIntAny        any = func(a, b int) bool { return a == b }
+	eqInt8Any       any = func(a, b int8) bool { return a == b }
+	eqInt16Any      any = func(a, b int16) bool { return a == b }
+	eqInt32Any      any = func(a, b int32) bool { return a == b }
+	eqInt64Any      any = func(a, b int64) bool { return a == b }
+	eqUintAny       any = func(a, b uint) bool { return a == b }
+	eqUint8Any      any = func(a, b uint8) bool { return a == b }
+	eqUint16Any     any = func(a, b uint16) bool { return a == b }
+	eqUint32Any     any = func(a, b uint32) bool { return a == b }
+	eqUint64Any     any = func(a, b uint64) bool { return a == b }
+	eqUintptrAny    any = func(a, b uintptr) bool { return a == b }
+	eqFloat32Any    any = func(a, b float32) bool { return a == b }
+	eqFloat64Any    any = func(a, b float64) bool { return a == b }
+	eqComplex64Any  any = func(a, b complex64) bool { return a == b }
+	eqComplex128Any any = func(a, b complex128) bool { return a == b }
+	eqStringAny     any = func(a, b string) bool { return a == b }
+
+	comparableEqualCache sync.Map // map[reflect.Type]any (func(T, T) bool or nil)
+)
+
 // ComparableEqual returns the test Set uses to drop redundant writes: the
 // type's own Equal method, else == for comparable T containing no interface
 // fields, else nil. Interfaces are excluded from ==: they compare fine until
 // holding a dynamic value that does not, at which point == panics.
 func ComparableEqual[T any]() func(a, b T) bool {
+	switch any((*T)(nil)).(type) {
+	case *bool:
+		return eqBoolAny.(func(T, T) bool)
+	case *int:
+		return eqIntAny.(func(T, T) bool)
+	case *int8:
+		return eqInt8Any.(func(T, T) bool)
+	case *int16:
+		return eqInt16Any.(func(T, T) bool)
+	case *int32:
+		return eqInt32Any.(func(T, T) bool)
+	case *int64:
+		return eqInt64Any.(func(T, T) bool)
+	case *uint:
+		return eqUintAny.(func(T, T) bool)
+	case *uint8:
+		return eqUint8Any.(func(T, T) bool)
+	case *uint16:
+		return eqUint16Any.(func(T, T) bool)
+	case *uint32:
+		return eqUint32Any.(func(T, T) bool)
+	case *uint64:
+		return eqUint64Any.(func(T, T) bool)
+	case *uintptr:
+		return eqUintptrAny.(func(T, T) bool)
+	case *float32:
+		return eqFloat32Any.(func(T, T) bool)
+	case *float64:
+		return eqFloat64Any.(func(T, T) bool)
+	case *complex64:
+		return eqComplex64Any.(func(T, T) bool)
+	case *complex128:
+		return eqComplex128Any.(func(T, T) bool)
+	case *string:
+		return eqStringAny.(func(T, T) bool)
+	}
+
 	t := reflect.TypeFor[T]()
+	if cached, ok := comparableEqualCache.Load(t); ok {
+		if cached == nil {
+			return nil
+		}
+		return cached.(func(T, T) bool)
+	}
+
+	var eq func(a, b T) bool
 	if t.Implements(reflect.TypeFor[equaler[T]]()) {
-		if k := t.Kind(); k == reflect.Pointer || k == reflect.Interface {
-			return func(a, b T) bool {
+		switch t.Kind() {
+		case reflect.Pointer:
+			var zero T
+			zeroAny := any(zero)
+			eq = func(a, b T) bool {
+				aNil := any(a) == zeroAny
+				bNil := any(b) == zeroAny
+				if aNil || bNil {
+					return aNil && bNil
+				}
+				return any(a).(equaler[T]).Equal(b)
+			}
+		case reflect.Interface:
+			eq = func(a, b T) bool {
 				// Guard both nil receivers and nil arguments (including typed-nil
 				// pointers wrapped in interfaces) so Equal implementations cannot
 				// dereference nil and equality stays symmetric.
@@ -105,24 +190,28 @@ func ComparableEqual[T any]() func(a, b T) bool {
 				if aNil || bNil {
 					return aNil && bNil
 				}
-				if k == reflect.Interface {
-					ae, be := av.Elem(), bv.Elem()
-					aeNil, beNil := isNilRef(ae), isNilRef(be)
-					if aeNil || beNil {
-						return aeNil && beNil && ae.Type() == be.Type()
-					}
+				ae, be := av.Elem(), bv.Elem()
+				aeNil, beNil := isNilRef(ae), isNilRef(be)
+				if aeNil || beNil {
+					return aeNil && beNil && ae.Type() == be.Type()
 				}
 				return any(a).(equaler[T]).Equal(b)
 			}
+		default:
+			eq = func(a, b T) bool {
+				return any(a).(equaler[T]).Equal(b)
+			}
 		}
-		return func(a, b T) bool {
-			return any(a).(equaler[T]).Equal(b)
-		}
+	} else if safeComparable(t) {
+		eq = func(a, b T) bool { return any(a) == any(b) }
 	}
-	if !safeComparable(t) {
+
+	if eq == nil {
+		comparableEqualCache.Store(t, nil)
 		return nil
 	}
-	return func(a, b T) bool { return any(a) == any(b) }
+	comparableEqualCache.Store(t, eq)
+	return eq
 }
 
 // isNilRef reports whether a concrete value wrapped inside an interface is a nil
@@ -184,34 +273,46 @@ func (s *StateValue[T]) getIn(sc *Scope) T {
 		reportSnapshot()
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	needSub := false
 	if e != nil && !e.disposed {
-		if s.subscriberIndex(e) < 0 {
-			if s.subIndex == nil && len(s.subs) == 8 {
-				s.subIndex = make(map[*Computation]int, 16)
-				for i, sub := range s.subs {
-					s.subIndex[sub] = i
-				}
-			}
-			if s.subIndex != nil {
-				s.subIndex[e] = len(s.subs)
-			}
-			s.subs = append(s.subs, e)
-			e.sources = append(e.sources, s)
+		if i := e.trackIdx; i < len(e.sources) && e.sources[i] == source(s) {
+			e.trackIdx = i + 1
+		} else if i == 0 || e.sources[i-1] != source(s) {
+			needSub = !e.trackSourceSlow(s)
 		}
 	}
-	if sc.measuring != nil {
-		sc.measuring(s, s.version)
+
+	s.mu.Lock()
+	if needSub {
+		if s.subIndex == nil && len(s.subs) == 8 {
+			s.subIndex = make(map[*Computation]int, 16)
+			for i, sub := range s.subs {
+				s.subIndex[sub] = i
+			}
+		}
+		if s.subIndex != nil {
+			s.subIndex[e] = len(s.subs)
+		}
+		s.subs = append(s.subs, e)
 	}
-	return s.val
+	v := s.val
+	ver := s.version
+	s.mu.Unlock()
+
+	if needSub {
+		e.insertSource(s)
+	}
+	if sc.measuring != nil {
+		sc.measuring(s, ver)
+	}
+	return v
 }
 
 // producer implements source: non-nil only for a memo's cell.
 func (s *StateValue[T]) producer() *Computation { return s.memo }
 
-// markSubsCheck implements downstream: every reader of this memo may now be
-// stale. Collected under the lock and marked outside it, as Set does.
+// markSubsCheck notifies every reader of this memo that it may now be stale.
+// Collected under the lock and marked outside it, as Set does.
 func (s *StateValue[T]) markSubsCheck() {
 	// This recurses down a chain of memos, so each level copies into an
 	// array on its own stack: a buffer shared through the scope would be
@@ -221,6 +322,9 @@ func (s *StateValue[T]) markSubsCheck() {
 	subs := append(small[:0], s.subs...)
 	s.mu.Unlock()
 	for _, e := range subs {
+		if e.running && !e.hasTracked(s) {
+			continue
+		}
 		markCheck(e)
 	}
 }
@@ -256,7 +360,7 @@ func (s *StateValue[T]) unsubscribe(e *Computation) {
 	}
 	empty := len(s.subs) == 0
 	s.mu.Unlock()
-	if empty && s.memo != nil && s.memo.onLastUnsub != nil {
+	if empty && s.memo != nil && s.memo.cell != nil {
 		sc := pushScope(nil)
 		defer popScope(sc)
 		if sc.drainingDisconnect || (sc.runEffectDepth > 0 && !e.disposed) {
@@ -336,6 +440,9 @@ func (s *StateValue[T]) store(sc *Scope, v T) {
 	}
 
 	for _, e := range subs {
+		if e.running && !e.hasTracked(s) {
+			continue
+		}
 		markDirty(e)
 	}
 	if scratch != nil {
@@ -362,8 +469,8 @@ func (s *StateValue[T]) update(fn func(T) T) {
 
 func (s *StateValue[T]) LayoutVersion() uint64 {
 	if s.memo != nil && !s.memo.disposed {
-		if s.memo.onVersion != nil {
-			s.memo.onVersion()
+		if s.memo.cell != nil {
+			s.memo.cell.refreshVersion()
 		} else {
 			Refresh(s.memo)
 		}

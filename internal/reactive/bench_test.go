@@ -245,3 +245,55 @@ func BenchmarkRootBuildDispose(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkDerivedCreate(b *testing.B) {
+	s := State(0)
+	fn := func() int { return Get(s) + 1 }
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = Derived(fn)
+	}
+}
+
+func BenchmarkAfterLayoutLarge(b *testing.B) {
+	keys := make([]any, 64)
+	for i := range keys {
+		keys[i] = new(int)
+	}
+	noop := func() {}
+	b.ReportAllocs()
+	for b.Loop() {
+		leave := EnterLayout()
+		for _, k := range keys {
+			AfterLayout(k, noop)
+		}
+		for _, k := range keys {
+			AfterLayout(k, noop)
+		}
+		leave()
+	}
+}
+
+func BenchmarkHasAncestor(b *testing.B) {
+	rt := NewRuntime()
+	var root, leaf *Computation
+	var build func(depth int)
+	build = func(depth int) {
+		if depth == 0 {
+			leaf = CurrentOwner()
+			return
+		}
+		Observe(func() { build(depth - 1) })
+	}
+	dispose := rt.Root(func() {
+		root = CurrentOwner()
+		build(10)
+	})
+	defer dispose()
+	b.ReportAllocs()
+	for b.Loop() {
+		if !leaf.HasAncestor(root) {
+			b.Fatal("expected ancestor")
+		}
+	}
+}

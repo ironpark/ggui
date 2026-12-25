@@ -454,3 +454,388 @@ func TestPersistentRootsUnderKeyedAncestorGetDistinctAutoIDs(t *testing.T) {
 		t.Fatalf("persistent Roots across Observe re-runs produced colliding AutoIDs: %#v", ids)
 	}
 }
+
+func TestComputationHasAncestor(t *testing.T) {
+	rt := NewRuntime()
+	var root, child1, child2, grandchild *Computation
+	var stopChild1 func()
+
+	dispose := rt.Root(func() {
+		root = CurrentOwner()
+		stopChild1 = Observe(func() {
+			child1 = CurrentOwner()
+			Observe(func() {
+				grandchild = CurrentOwner()
+			})
+		})
+		Observe(func() {
+			child2 = CurrentOwner()
+		})
+	})
+	defer dispose()
+
+	// Nil cases.
+	var nilComp *Computation
+	if nilComp.HasAncestor(nilComp) || nilComp.HasAncestor(root) || root.HasAncestor(nilComp) {
+		t.Fatal("HasAncestor with nil returned true")
+	}
+
+	// Self, parent, grandparent.
+	if !root.HasAncestor(root) || !child1.HasAncestor(child1) || !grandchild.HasAncestor(grandchild) {
+		t.Fatal("HasAncestor(self) returned false")
+	}
+	if !child1.HasAncestor(root) || !child2.HasAncestor(root) || !grandchild.HasAncestor(child1) || !grandchild.HasAncestor(root) {
+		t.Fatal("HasAncestor returned false for live ancestor")
+	}
+
+	// Reverse and sibling checks.
+	if root.HasAncestor(child1) || root.HasAncestor(grandchild) || child1.HasAncestor(grandchild) {
+		t.Fatal("HasAncestor returned true for descendant")
+	}
+	if child1.HasAncestor(child2) || child2.HasAncestor(child1) || grandchild.HasAncestor(child2) {
+		t.Fatal("HasAncestor returned true for sibling/cousin")
+	}
+
+	// Unrelated runtime.
+	rt2 := NewRuntime()
+	var other *Computation
+	dispose2 := rt2.Root(func() { other = CurrentOwner() })
+	defer dispose2()
+	if other.HasAncestor(root) || grandchild.HasAncestor(other) {
+		t.Fatal("HasAncestor returned true across independent runtimes")
+	}
+
+	// Zero allocations on live walk.
+	if allocs := testing.AllocsPerRun(100, func() {
+		if !grandchild.HasAncestor(root) {
+			t.Fatal("expected true")
+		}
+	}); allocs != 0 {
+		t.Fatalf("HasAncestor allocated %v times, want 0", allocs)
+	}
+
+	// Disposing child1 detaches both child1 and grandchild.
+	stopChild1()
+	if child1.HasAncestor(root) || grandchild.HasAncestor(root) || grandchild.HasAncestor(child1) {
+		t.Fatal("disposed/detached computation still reports ancestor")
+	}
+	// Self remains true even after disposal, matching ownerContains semantics.
+	if !child1.HasAncestor(child1) {
+		t.Fatal("disposed computation HasAncestor(self) returned false")
+	}
+	if !child2.HasAncestor(root) {
+		t.Fatal("surviving sibling lost ancestor after sibling disposal")
+	}
+}
+
+func TestCursorDependencyDiffingReordersDuplicatesAndLargeSets(t *testing.T) {
+	t.Parallel()
+	rt := NewRuntime()
+
+	// 1. Reordering, duplicates, middle insertion, and trimming on small set.
+	a, b, c, d := State(1), State(2), State(3), State(4)
+	mode := State(0)
+	var obs *Computation
+	runs := 0
+	dispose := rt.Root(func() {
+		obs, _ = EffectWith(func() {
+			runs++
+			switch Get(mode) {
+			case 0:
+				// [mode, a, b, c] with adjacent & non-adjacent duplicates
+				Get(a)
+				Get(a)
+				Get(b)
+				Get(a)
+				Get(c)
+				Get(c)
+			case 1:
+				// Reordered: [mode, c, a, b]
+				Get(c)
+				Get(a)
+				Get(b)
+			case 2:
+				// Insert d in middle and drop b: [mode, a, d, c]
+				Get(a)
+				Get(d)
+				Get(c)
+			case 3:
+				// Shrink to just mode
+			}
+		})
+	})
+	defer dispose()
+
+	if len(obs.sources) != 4 || stateSubCount(a) != 1 || stateSubCount(b) != 1 || stateSubCount(c) != 1 {
+		t.Fatalf("mode 0: sources=%d subs=(%d,%d,%d)", len(obs.sources), stateSubCount(a), stateSubCount(b), stateSubCount(c))
+	}
+
+	Set(mode, 1)
+	rt.Flush()
+	if len(obs.sources) != 4 || stateSubCount(a) != 1 || stateSubCount(b) != 1 || stateSubCount(c) != 1 {
+		t.Fatalf("mode 1: sources=%d subs=(%d,%d,%d)", len(obs.sources), stateSubCount(a), stateSubCount(b), stateSubCount(c))
+	}
+
+	Set(mode, 2)
+	rt.Flush()
+	if len(obs.sources) != 4 || stateSubCount(a) != 1 || stateSubCount(b) != 0 || stateSubCount(c) != 1 || stateSubCount(d) != 1 {
+		t.Fatalf("mode 2: sources=%d subs=(%d,%d,%d,%d)", len(obs.sources), stateSubCount(a), stateSubCount(b), stateSubCount(c), stateSubCount(d))
+	}
+	runs = 0
+	Set(b, 99)
+	rt.Flush()
+	if runs != 0 {
+		t.Fatalf("dropped signal b triggered %d runs", runs)
+	}
+	Set(d, 40)
+	rt.Flush()
+	if runs != 1 {
+		t.Fatalf("inserted signal d triggered %d runs, want 1", runs)
+	}
+
+	Set(mode, 3)
+	rt.Flush()
+	if len(obs.sources) != 1 || stateSubCount(a) != 0 || stateSubCount(c) != 0 || stateSubCount(d) != 0 {
+		t.Fatalf("mode 3: sources=%d subs=(%d,%d,%d)", len(obs.sources), stateSubCount(a), stateSubCount(c), stateSubCount(d))
+	}
+
+	// 2. Large dependency set (>16 sources, exercising lazy sourceIndex).
+	const N = 30
+	sigs := make([]*StateValue[int], N)
+	for i := range N {
+		sigs[i] = State(i)
+	}
+	largeMode := State(0)
+	var largeObs *Computation
+	largeRuns := 0
+	disposeLarge := rt.Root(func() {
+		largeObs, _ = EffectWith(func() {
+			largeRuns++
+			switch Get(largeMode) {
+			case 0:
+				for i := range N {
+					Get(sigs[i])
+				}
+				// Duplicates inside large set
+				Get(sigs[0])
+				Get(sigs[15])
+				Get(sigs[N-1])
+			case 1:
+				// Reverse order
+				for i := N - 1; i >= 0; i-- {
+					Get(sigs[i])
+				}
+			case 2:
+				// Shrink below 16
+				for i := range 5 {
+					Get(sigs[i])
+				}
+			}
+		})
+	})
+	defer disposeLarge()
+
+	if len(largeObs.sources) != N+1 || largeObs.sourceIndex == nil {
+		t.Fatalf("large mode 0: len=%d sourceIndex=%v", len(largeObs.sources), largeObs.sourceIndex != nil)
+	}
+	Set(largeMode, 1)
+	rt.Flush()
+	if len(largeObs.sources) != N+1 {
+		t.Fatalf("large mode 1: len=%d, want %d", len(largeObs.sources), N+1)
+	}
+	largeRuns = 0
+	Set(sigs[20], 200)
+	rt.Flush()
+	if largeRuns != 1 {
+		t.Fatalf("large mode 1 signal 20 triggered %d runs, want 1", largeRuns)
+	}
+
+	Set(largeMode, 2)
+	rt.Flush()
+	if len(largeObs.sources) != 6 || largeObs.sourceIndex != nil {
+		t.Fatalf("large mode 2: len=%d sourceIndex=%v, want 6 and nil", len(largeObs.sources), largeObs.sourceIndex != nil)
+	}
+	for i := 5; i < N; i++ {
+		if stateSubCount(sigs[i]) != 0 {
+			t.Fatalf("signal %d still has %d subs after shrink", i, stateSubCount(sigs[i]))
+		}
+	}
+	largeRuns = 0
+	Set(sigs[4], 400)
+	rt.Flush()
+	if largeRuns != 1 {
+		t.Fatalf("retained signal 4 triggered %d runs, want 1", largeRuns)
+	}
+}
+
+func TestCursorDiffingWriteToStaleTailAndDirtyDerivedDuringRerun(t *testing.T) {
+	t.Parallel()
+	rt := NewRuntime()
+
+	// 1. Writing a stale tail source (not yet read in current run) must not
+	// spuriously re-trigger the running computation.
+	gate, stale := State(true), State(0)
+	runs := 0
+	dispose := rt.Root(func() {
+		Observe(func() {
+			runs++
+			if Get(gate) {
+				Get(stale)
+			} else {
+				Set(stale, 42)
+			}
+		})
+	})
+	defer dispose()
+	runs = 0
+	Set(gate, false)
+	if !rt.Flush() {
+		t.Fatal("Flush did not settle after writing stale tail source")
+	}
+	if runs != 1 || stateSubCount(stale) != 0 {
+		t.Fatalf("runs=%d stale subs=%d, want 1 and 0", runs, stateSubCount(stale))
+	}
+
+	// 2. Writing a previously-read source BEFORE re-reading it must not cause a
+	// spurious second run / cycle.
+	trigger, target := State(0), State(0)
+	runs2 := 0
+	dispose2 := rt.Root(func() {
+		Observe(func() {
+			runs2++
+			v := Get(trigger)
+			Set(target, v*10)
+			_ = Get(target)
+		})
+	})
+	defer dispose2()
+	runs2 = 0
+	Set(trigger, 3)
+	if !rt.Flush() {
+		t.Fatal("Flush did not settle when writing target before reading it")
+	}
+	if runs2 != 1 || Peek(target) != 30 {
+		t.Fatalf("runs2=%d target=%d, want 1 and 30", runs2, Peek(target))
+	}
+
+	// 3. Updating both a direct State and a Derived's upstream State in the same
+	// batch must run the observer ONCE (not twice when Derived refreshes mid-run).
+	x, y := State(1), State(10)
+	d := Derived(func() int { return Get(y) * 2 })
+	defer d.Dispose()
+	var seen [][2]int
+	dispose3 := rt.Root(func() {
+		Observe(func() {
+			seen = append(seen, [2]int{Get(x), Get(d)})
+		})
+	})
+	defer dispose3()
+	seen = nil
+	Set(x, 2)
+	Set(y, 20)
+	if !rt.Flush() {
+		t.Fatal("Flush did not settle")
+	}
+	if len(seen) != 1 || seen[0] != [2]int{2, 40} {
+		t.Fatalf("seen = %v, want [[2 40]]", seen)
+	}
+}
+
+func TestCursorDiffingPanicTrimsStaleTailAndDisconnectsDerived(t *testing.T) {
+	t.Parallel()
+	rt := NewRuntime()
+
+	a, b := State(1), State(10)
+	d := Derived(func() int { return Get(b) * 3 })
+	defer d.Dispose()
+
+	boom := false
+	var last int
+	dispose := rt.Root(func() {
+		Observe(func() {
+			v := Get(a)
+			if boom {
+				panic("mid-run boom")
+			}
+			last = v + Get(d)
+		})
+	})
+	defer dispose()
+
+	if last != 31 || !d.connected || stateSubCount(b) != 1 {
+		t.Fatalf("initial: last=%d connected=%v bSubs=%d", last, d.connected, stateSubCount(b))
+	}
+
+	boom = true
+	Set(a, 2)
+	if v := panicOf(func() { rt.Flush() }); v != "mid-run boom" {
+		t.Fatalf("panic = %v, want mid-run boom", v)
+	}
+	// Stale tail source d was not read before panic, so it must be trimmed and disconnected.
+	if d.connected || stateSubCount(b) != 0 || stateSubCount(d.sig) != 0 {
+		t.Fatalf("after panic: connected=%v bSubs=%d dSubs=%d, want false/0/0", d.connected, stateSubCount(b), stateSubCount(d.sig))
+	}
+
+	// Recovering and flushing again re-runs and re-subscribes cleanly.
+	boom = false
+	Set(b, 20)
+	if !rt.Flush() {
+		t.Fatal("Flush after recovery did not settle")
+	}
+	if last != 62 || !d.connected || stateSubCount(b) != 1 {
+		t.Fatalf("after recovery: last=%d connected=%v bSubs=%d, want 62/true/1", last, d.connected, stateSubCount(b))
+	}
+}
+
+func TestResetManyChildrenAndNestedFlushUsers(t *testing.T) {
+	t.Parallel()
+	rt := NewRuntime()
+
+	// Exercise reset with >8 children (exceeding stackKids[8]).
+	tick := State(0)
+	cleaned := 0
+	dispose := rt.Root(func() {
+		Observe(func() {
+			_ = Get(tick)
+			for range 20 {
+				Observe(func() {
+					OnCleanup(func() { cleaned++ })
+				})
+			}
+		})
+	})
+	Set(tick, 1)
+	rt.Flush()
+	if cleaned != 20 {
+		t.Fatalf("after re-run with 20 children, cleaned=%d, want 20", cleaned)
+	}
+	dispose()
+	if cleaned != 40 {
+		t.Fatalf("after dispose with 20 children, cleaned=%d, want 40", cleaned)
+	}
+
+	// Exercise nested FlushUsers with userPassBuf reuse.
+	s := State(0)
+	ranNested := 0
+	dispose2 := rt.Root(func() {
+		Effect(func() Cleanup {
+			if Get(s) == 1 {
+				rt.FlushUsers(nil)
+			}
+			return nil
+		})
+		Effect(func() Cleanup {
+			if Get(s) == 1 {
+				ranNested++
+			}
+			return nil
+		})
+	})
+	defer dispose2()
+	rt.FlushUsers(nil)
+	Set(s, 1)
+	rt.FlushUsers(nil)
+	if ranNested != 1 {
+		t.Fatalf("nested FlushUsers ran second effect %d times, want 1", ranNested)
+	}
+}

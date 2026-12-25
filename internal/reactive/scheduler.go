@@ -209,6 +209,16 @@ func (e *Computation) settleSources() {
 	}
 }
 
+func runDisconnectSafely(d downstream, firstPanic *any, hasPanic *bool) {
+	defer func() {
+		if r := recover(); r != nil && !*hasPanic {
+			*firstPanic = r
+			*hasPanic = true
+		}
+	}()
+	d.disconnectMemo()
+}
+
 func drainPendingDisconnect(sc *Scope, base int) {
 	if len(sc.pendingDisconnect) <= base {
 		return
@@ -224,8 +234,8 @@ func drainPendingDisconnect(sc *Scope, base int) {
 	}()
 	for i := base; i < len(sc.pendingDisconnect); i++ {
 		m := sc.pendingDisconnect[i]
-		if m.cell != nil && !m.cell.hasSubs() && m.onLastUnsub != nil {
-			runCleanupSafely(m.onLastUnsub, &firstPanic, &hasPanic)
+		if m.cell != nil && !m.cell.hasSubs() {
+			runDisconnectSafely(m.cell, &firstPanic, &hasPanic)
 		}
 	}
 	if hasPanic {
@@ -243,11 +253,12 @@ func runEffect(e *Computation) bool {
 		popScope(sc)
 	}()
 
-	e.reset()
+	e.reset(false)
 	if e.disposed {
 		return false
 	}
 	e.seq = 0
+	e.trackIdx = 0
 
 	childOwner := e
 	if e.cell != nil {
@@ -264,6 +275,9 @@ func runEffect(e *Computation) bool {
 			measuringCount.Add(1)
 		}
 		sc.listener, sc.owner, sc.building, sc.measuring = prevListener, prevOwner, building, prevMeasuring
+		if !e.disposed && e.trackIdx < len(e.sources) {
+			e.trimSources()
+		}
 	}()
 
 	e.state, e.running = stateClean, true
@@ -308,8 +322,9 @@ type effectSet struct {
 
 	// passBuf is runPass's sorted copy of the queue, kept from pass to
 	// pass and taken while one runs, so that a flush nested in a binding
-	// makes its own.
-	passBuf []*Computation
+	// makes its own. userPassBuf is the same for flushUsers.
+	passBuf     []*Computation
+	userPassBuf []*Computation
 }
 
 // Runtime is one reactive graph's scheduler: the computations it owns and
@@ -332,6 +347,7 @@ type Runtime struct {
 	runtimeThread
 	effects effectSet
 	scope   *Scope
+	live    atomic.Int64
 
 	// Host is whatever the package driving this runtime keeps beside it.
 	// The root package keeps its animations and frame clock here.
@@ -564,7 +580,8 @@ func (rt *Runtime) FlushUsers(loop any) bool {
 
 func (s *effectSet) flushUsers(loop any) (ran bool) {
 	s.userPending = false
-	var pending []*Computation
+	pending := s.userPassBuf[:0]
+	s.userPassBuf = nil
 	kept := s.userQueue[:0]
 	for _, e := range s.userQueue {
 		switch {
@@ -592,6 +609,9 @@ func (s *effectSet) flushUsers(loop any) (ran bool) {
 			}
 		}
 		clear(pending)
+		if cap(pending) > cap(s.userPassBuf) {
+			s.userPassBuf = pending[:0]
+		}
 	}()
 	for i < len(pending) {
 		e := pending[i]

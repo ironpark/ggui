@@ -24,24 +24,26 @@ type Scope struct {
 	turnCells *[16]atomic.Uint64
 	turnDepth int
 
-	listener, owner *Computation
-	measuring       func(src LayoutSource, version uint64)
-	layoutMeasuring bool
-	derivedDepth    int
-	building        bool // inside Build: see SnapshotRead
-	memory          any  // what Remember keeps values in; see ggui's reactivity.go
-	layoutDepth     int
-	afterLayout     []layoutCommit // see AfterLayout
-	committing      bool           // running what AfterLayout held; see commitLayout
-	layoutGen       uint64         // see RequestLayout
-	stateGen        uint64         // see StateGen
-	loop            any
-	contained       int       // depth of Contained
-	freeGen         uint64    // see FreeGen
-	onFree          func()    // see WatchFree
-	onWrite         func()    // see WatchWrites
-	region          *bool     // see InRegion
-	writes          *[]string // where each write was made, while traced; see TraceWrites
+	listener, owner    *Computation
+	measuring          func(src LayoutSource, version uint64)
+	layoutMeasuring    bool
+	derivedDepth       int
+	building           bool // inside Build: see SnapshotRead
+	memory             any  // what Remember keeps values in; see ggui's reactivity.go
+	layoutDepth        int
+	afterLayout        []layoutCommit // see AfterLayout
+	afterLayoutIdx     map[any]int    // lazy key->index map when len(afterLayout) > afterLayoutMapThreshold
+	afterLayoutIndexed bool
+	committing         bool   // running what AfterLayout held; see commitLayout
+	layoutGen          uint64 // see RequestLayout
+	stateGen           uint64 // see StateGen
+	loop               any
+	contained          int       // depth of Contained
+	freeGen            uint64    // see FreeGen
+	onFree             func()    // see WatchFree
+	onWrite            func()    // see WatchWrites
+	region             *bool     // see InRegion
+	writes             *[]string // where each write was made, while traced; see TraceWrites
 
 	// subsScratch is where a write copies its readers before marking
 	// them, kept from write to write; see StateValue.store.
@@ -577,6 +579,19 @@ type layoutCommit struct {
 	commit func()
 }
 
+const afterLayoutMapThreshold = 16
+
+func fastComparableKey(v any) bool {
+	if v == nil {
+		return true
+	}
+	switch v.(type) {
+	case string, int, int64, uint64, uintptr, bool:
+		return true
+	}
+	return ComparableKey(v)
+}
+
 // AfterLayout runs commit once the layout running ends, outside it, or at
 // once outside any layout. A later call with the same key in the same
 // layout takes the place of an earlier one, so that of a widget a
@@ -595,11 +610,35 @@ func AfterLayout(key any, commit func()) {
 		commit()
 		return
 	}
-	for i := range s.afterLayout {
-		if s.afterLayout[i].key == key {
-			s.afterLayout[i].commit = commit
+	if !s.afterLayoutIndexed {
+		if fastComparableKey(key) {
+			for i := range s.afterLayout {
+				if s.afterLayout[i].key == key {
+					s.afterLayout[i].commit = commit
+					return
+				}
+			}
+		}
+		s.afterLayout = append(s.afterLayout, layoutCommit{key, commit})
+		if len(s.afterLayout) > afterLayoutMapThreshold {
+			if s.afterLayoutIdx == nil {
+				s.afterLayoutIdx = make(map[any]int, len(s.afterLayout)*2)
+			}
+			for i := range s.afterLayout {
+				if k := s.afterLayout[i].key; fastComparableKey(k) {
+					s.afterLayoutIdx[k] = i
+				}
+			}
+			s.afterLayoutIndexed = true
+		}
+		return
+	}
+	if fastComparableKey(key) {
+		if idx, ok := s.afterLayoutIdx[key]; ok {
+			s.afterLayout[idx].commit = commit
 			return
 		}
+		s.afterLayoutIdx[key] = len(s.afterLayout)
 	}
 	s.afterLayout = append(s.afterLayout, layoutCommit{key, commit})
 }
@@ -620,6 +659,10 @@ func (s *Scope) commitLayout() {
 	s.committing = true
 	pending := s.afterLayout
 	s.afterLayout = nil
+	if s.afterLayoutIndexed {
+		clear(s.afterLayoutIdx)
+		s.afterLayoutIndexed = false
+	}
 	// A commit that panics drops the ones after it, and the rest are
 	// cleared as the panic passes, so that the scope can be let go.
 	defer func() {

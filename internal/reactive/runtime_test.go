@@ -291,3 +291,31 @@ func TestRuntimeLiveTracksRootsAndComputations(t *testing.T) {
 		t.Fatalf("after panicking Root, Live() = %d, want 0", got)
 	}
 }
+
+func TestRuntimeLiveConcurrentIndependentRuntimes(t *testing.T) {
+	t.Parallel()
+	const workers = 8
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			rt := NewRuntime()
+			s := State(0)
+			for range 100 {
+				dispose := rt.Root(func() {
+					Observe(func() { _ = Get(s) })
+					Effect(func() Cleanup { _ = Get(s); return nil })
+				})
+				if got := rt.Live(); got != 3 {
+					t.Errorf("Live() = %d, want 3", got)
+				}
+				dispose()
+				if got := rt.Live(); got != 0 {
+					t.Errorf("after dispose Live() = %d, want 0", got)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}

@@ -105,3 +105,112 @@ func TestAfterLayoutLetsTheScopeGoAfterACommitPanics(t *testing.T) {
 		t.Errorf("the scope is still the goroutine's after the next layout: committing %v", s.committing)
 	}
 }
+
+func TestAfterLayoutLargeKeySetPreservesOrderAndReusesIndex(t *testing.T) {
+	var ran []int
+	leave := EnterLayout()
+	// Insert 40 unique keys (crossing the 16-entry lazy map threshold).
+	for i := range 40 {
+		v := i
+		AfterLayout(i, func() { ran = append(ran, v) })
+	}
+	// Overwrite keys added both before and after the threshold.
+	AfterLayout(2, func() { ran = append(ran, 200) })
+	AfterLayout(16, func() { ran = append(ran, 1600) })
+	AfterLayout(35, func() { ran = append(ran, 3500) })
+	leave()
+
+	if len(ran) != 40 {
+		t.Fatalf("ran %d commits, want 40", len(ran))
+	}
+	for i := range 40 {
+		want := i
+		switch i {
+		case 2:
+			want = 200
+		case 16:
+			want = 1600
+		case 35:
+			want = 3500
+		}
+		if ran[i] != want {
+			t.Fatalf("ran[%d] = %d, want %d (first-insertion FIFO order broken)", i, ran[i], want)
+		}
+	}
+
+	// Verify nested >16-key layout inside a commit works cleanly.
+	var nested []string
+	leave = EnterLayout()
+	for i := range 20 {
+		idx := i
+		AfterLayout(idx, func() {
+			if idx == 5 {
+				inner := EnterLayout()
+				for j := range 20 {
+					jj := j
+					AfterLayout(100+jj, func() {
+						if jj == 0 || jj == 19 {
+							nested = append(nested, "inner")
+						}
+					})
+				}
+				inner()
+			}
+			if idx == 5 || idx == 19 {
+				nested = append(nested, "outer")
+			}
+		})
+	}
+	leave()
+	wantNested := []string{"inner", "inner", "outer", "outer"}
+	if !reflect.DeepEqual(nested, wantNested) {
+		t.Fatalf("nested = %v, want %v", nested, wantNested)
+	}
+
+	// Verify panic unwind clears index and allows scope eviction.
+	func() {
+		defer func() { _ = recover() }()
+		leave := EnterLayout()
+		for i := range 25 {
+			idx := i
+			AfterLayout(idx, func() {
+				if idx == 3 {
+					panic("large commit panic")
+				}
+			})
+		}
+		leave()
+	}()
+	if s := peekScope(goroutineID()); s != nil {
+		t.Fatalf("scope leaked after large-layout commit panic: indexed=%v len=%d", s.afterLayoutIndexed, len(s.afterLayout))
+	}
+}
+
+func TestAfterLayoutUnhashableKeysDoNotPanic(t *testing.T) {
+	var ran []int
+	// Below threshold (<=16).
+	leave := EnterLayout()
+	AfterLayout([]int{1}, func() { ran = append(ran, 1) })
+	AfterLayout([]int{1}, func() { ran = append(ran, 2) })
+	AfterLayout("ok", func() { ran = append(ran, 3) })
+	AfterLayout("ok", func() { ran = append(ran, 4) })
+	leave()
+	if !reflect.DeepEqual(ran, []int{1, 2, 4}) {
+		t.Fatalf("below threshold unhashable ran = %v, want [1 2 4]", ran)
+	}
+
+	// Crossing and above threshold (>16) mixed with hashable keys.
+	ran = nil
+	leave = EnterLayout()
+	AfterLayout([]int{1}, func() { ran = append(ran, 100) })
+	for i := range 20 {
+		v := i
+		AfterLayout(i, func() { ran = append(ran, v) })
+	}
+	AfterLayout([]int{2}, func() { ran = append(ran, 200) })
+	AfterLayout(0, func() { ran = append(ran, 999) })
+	leave()
+	if len(ran) != 22 || ran[0] != 100 || ran[1] != 999 || ran[21] != 200 {
+		t.Fatalf("above threshold unhashable ran = %v", ran)
+	}
+}

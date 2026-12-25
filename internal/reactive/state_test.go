@@ -256,3 +256,63 @@ func TestGetAnyAndConstReadTheValue(t *testing.T) {
 		t.Fatal("Const is not an AnyReader of its value")
 	}
 }
+
+type bucketInt int
+
+func (a bucketInt) Equal(b bucketInt) bool { return a/10 == b/10 }
+
+type plainNamedInt int
+
+func TestComparableEqualFastPathsAndCache(t *testing.T) {
+	// Named primitive with Equal method must NOT use built-in int == fast path.
+	eqBucket := ComparableEqual[bucketInt]()
+	if eqBucket == nil || !eqBucket(12, 19) || eqBucket(12, 20) {
+		t.Fatal("named int with Equal did not use its Equal method")
+	}
+
+	// Named primitive without Equal uses safeComparable equality and caches it.
+	eqPlain := ComparableEqual[plainNamedInt]()
+	if eqPlain == nil || !eqPlain(5, 5) || eqPlain(5, 6) {
+		t.Fatal("named int without Equal failed equality check")
+	}
+
+	// Built-in primitives work with zero allocations on lookup and invocation.
+	eqInt := ComparableEqual[int]()
+	eqStr := ComparableEqual[string]()
+	eqF64 := ComparableEqual[float64]()
+	eqBool := ComparableEqual[bool]()
+	if !eqInt(7, 7) || eqInt(7, 8) || !eqStr("a", "a") || eqStr("a", "b") || !eqF64(1.5, 1.5) || eqF64(1.5, 2.5) || !eqBool(true, true) || eqBool(true, false) {
+		t.Fatal("built-in primitive ComparableEqual returned wrong result")
+	}
+	if allocs := testing.AllocsPerRun(50, func() {
+		f := ComparableEqual[string]()
+		if !f("hello", "hello") {
+			t.Fatal("expected equal")
+		}
+	}); allocs != 0 {
+		t.Fatalf("ComparableEqual[string] + call allocated %v times, want 0", allocs)
+	}
+
+	// Non-comparable types cache nil cleanly.
+	if ComparableEqual[[]int]() != nil || ComparableEqual[[]int]() != nil {
+		t.Fatal("ComparableEqual[[]int] should return nil")
+	}
+	if ComparableEqual[any]() != nil || ComparableEqual[any]() != nil {
+		t.Fatal("ComparableEqual[any] should return nil")
+	}
+}
+
+func TestDerivedCreationSingleAlloc(t *testing.T) {
+	if Debug {
+		t.Skip("ggui_debug records caller origin strings on Derived creation")
+	}
+	s := State(1)
+	fn := func() int { return Get(s) * 2 }
+	// Warm up any one-time caches.
+	_ = Derived(fn)
+	if allocs := testing.AllocsPerRun(50, func() {
+		_ = Derived(fn)
+	}); allocs != 1 {
+		t.Fatalf("Derived(fn) allocated %v times, want 1", allocs)
+	}
+}
