@@ -45,16 +45,25 @@ func (b *Builder) Build(prev *SemTree, src Source, focused int) *SemTree {
 	// an unchanged frame allocates nothing.
 	var pages [][]SemNode
 	for k := range np {
-		if b.shareablePage(prev, src, k, n) {
-			if pages != nil {
-				pages[k] = prev.pages[k]
+		lo, hi := k<<pageShift, min(n, (k+1)<<pageShift)
+		var oldPage []SemNode
+		firstDiff, sameAtDiff := 0, false
+		if prev != nil && k < len(prev.pages) {
+			oldPage = prev.pages[k]
+			if len(oldPage) == hi-lo {
+				firstDiff, sameAtDiff = b.samePage(oldPage, src, lo)
+				if firstDiff == len(oldPage) {
+					if pages != nil {
+						pages[k] = oldPage
+					}
+					continue
+				}
 			}
-			continue
 		}
 		if pages == nil {
 			pages = b.sharePages(prev, np, k)
 		}
-		pages[k] = b.page(src, k, min(n, (k+1)<<pageShift))
+		pages[k] = b.page(src, k, hi, oldPage, firstDiff, sameAtDiff)
 	}
 	sameRoots := prev != nil && slices.Equal(prev.roots, b.roots)
 	if pages == nil {
@@ -70,16 +79,6 @@ func (b *Builder) Build(prev *SemTree, src Source, focused int) *SemTree {
 		t.roots = slices.Clone(b.roots)
 	}
 	return t
-}
-
-// shareablePage reports whether page k of prev still holds what src
-// says, so it can be shared rather than copied.
-func (b *Builder) shareablePage(prev *SemTree, src Source, k, n int) bool {
-	if prev == nil || k >= len(prev.pages) {
-		return false
-	}
-	lo, hi := k<<pageShift, min(n, (k+1)<<pageShift)
-	return len(prev.pages[k]) == hi-lo && b.samePage(prev.pages[k], src, lo)
 }
 
 // sharePages makes the page table of np pages, sharing prev's first
@@ -121,21 +120,27 @@ func (b *Builder) link(src Source, n int) {
 	}
 }
 
-// samePage reports whether page, of the nodes from lo, still holds what
-// src says.
-func (b *Builder) samePage(page []SemNode, src Source, lo int) bool {
+// samePage returns the index of the first node in page (from lo) that differs
+// from src, or len(page) when every node and its links match. sameAtDiff
+// reports whether src.Same already succeeded for firstDiff (meaning only
+// Parent or Children differed, so its immutable payload can still be reused).
+func (b *Builder) samePage(page []SemNode, src Source, lo int) (firstDiff int, sameAtDiff bool) {
 	for j := range page {
 		i, old := lo+j, &page[j]
-		if old.Parent != b.parents[i] || !slices.Equal(old.Children, b.kids[b.start[i]:b.start[i+1]]) || !src.Same(i, old) {
-			return false
+		if old.Parent != b.parents[i] || !slices.Equal(old.Children, b.kids[b.start[i]:b.start[i+1]]) {
+			return j, src.Same(i, old)
+		}
+		if !src.Same(i, old) {
+			return j, false
 		}
 	}
-	return true
+	return len(page), true
 }
 
 // page makes a fresh page of nodes lo to hi, with one array for all of
-// their children.
-func (b *Builder) page(src Source, k, hi int) []SemNode {
+// their children, reusing immutable fields from oldPage for every unchanged
+// node so src.Fill and indexRuns only run on nodes that actually changed.
+func (b *Builder) page(src Source, k, hi int, oldPage []SemNode, firstDiff int, sameAtDiff bool) []SemNode {
 	lo := k << pageShift
 	page := make([]SemNode, hi-lo)
 	var kids []int
@@ -144,14 +149,28 @@ func (b *Builder) page(src Source, k, hi int) []SemNode {
 	}
 	for j := range page {
 		i, n := lo+j, &page[j]
-		src.Fill(i, n)
+		reuse := false
+		if j < len(oldPage) {
+			if j < firstDiff {
+				reuse = true
+			} else if j == firstDiff {
+				reuse = sameAtDiff
+			} else {
+				reuse = src.Same(i, &oldPage[j])
+			}
+		}
+		if reuse {
+			*n = oldPage[j]
+		} else {
+			src.Fill(i, n)
+			if len(n.Runs) > 0 {
+				n.indexRuns()
+			}
+		}
 		n.Parent = b.parents[i]
 		n.Children = nil
 		if s, e := b.start[i]-b.start[lo], b.start[i+1]-b.start[lo]; e > s {
 			n.Children = kids[s:e:e]
-		}
-		if len(n.Runs) > 0 {
-			n.indexRuns()
 		}
 	}
 	return page

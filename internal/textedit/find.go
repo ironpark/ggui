@@ -1,6 +1,7 @@
 package textedit
 
 import (
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -12,37 +13,88 @@ func IndexFold(s, needle string, from int) (lo, hi int) {
 	if needle == "" {
 		return -1, -1
 	}
-	// Most of s is passed over on its first byte: an ASCII one that is not
-	// the needle's first rune, in either case, is rejected without decoding.
-	p0, _ := utf8.DecodeRuneInString(needle)
-	l0 := unicode.ToLower(p0)
-	for i := max(from, 0); i < len(s); {
-		if c := rune(s[i]); c < utf8.RuneSelf && c != p0 && lowerASCII(c) != l0 {
-			i++
-			continue
+	var buf [32]rune
+	lower := buf[:0]
+	for _, r := range needle {
+		lower = append(lower, unicode.ToLower(r))
+	}
+	l0 := lower[0]
+	start := max(from, 0)
+	if start >= len(s) {
+		return -1, -1
+	}
+
+	// Fast paths for ASCII first runes:
+	// Among all Unicode runes >= 0x80, only U+0130 ('İ' -> 'i') and
+	// U+212A ('K' -> 'k') lowercase to ASCII via unicode.ToLower.
+	if 'a' <= l0 && l0 <= 'z' && l0 != 'i' && l0 != 'k' {
+		b0 := byte(l0)
+		for i := start; i < len(s); i++ {
+			if s[i]|0x20 != b0 {
+				continue
+			}
+			if j, ok := prefixFoldRunes(s[i:], lower); ok {
+				return i, i + j
+			}
 		}
-		if j, ok := prefixFold(s[i:], needle); ok {
+		return -1, -1
+	}
+	if l0 < utf8.RuneSelf && (l0 < 'a' || l0 > 'z') {
+		b0 := byte(l0)
+		for i := start; i < len(s); {
+			k := strings.IndexByte(s[i:], b0)
+			if k < 0 {
+				return -1, -1
+			}
+			i += k
+			if j, ok := prefixFoldRunes(s[i:], lower); ok {
+				return i, i + j
+			}
+			i++
+		}
+		return -1, -1
+	}
+
+	// General path: handles 'i' (U+0130), 'k' (U+212A), and non-ASCII needles.
+	for i := start; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if lowerASCII(rune(b)) != l0 {
+				i++
+				continue
+			}
+		}
+		if j, ok := prefixFoldRunes(s[i:], lower); ok {
 			return i, i + j
 		}
-		_, w := utf8.DecodeRuneInString(s[i:])
-		i += w
+		if b < utf8.RuneSelf {
+			i++
+		} else {
+			_, w := utf8.DecodeRuneInString(s[i:])
+			i += w
+		}
 	}
 	return -1, -1
 }
 
-// prefixFold reports whether s begins with prefix, ignoring case, and how
-// many bytes of s that takes.
-func prefixFold(s, prefix string) (int, bool) {
+// prefixFoldRunes reports whether s begins with lower (pre-lowered runes),
+// ignoring case, and how many bytes of s that takes.
+func prefixFoldRunes(s string, lower []rune) (int, bool) {
 	i := 0
-	for _, p := range prefix {
+	for _, lp := range lower {
 		if i >= len(s) {
 			return 0, false
 		}
-		r, w := rune(s[i]), 1
-		if r >= utf8.RuneSelf {
-			r, w = utf8.DecodeRuneInString(s[i:])
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if lowerASCII(rune(b)) != lp {
+				return 0, false
+			}
+			i++
+			continue
 		}
-		if r != p && unicode.ToLower(r) != unicode.ToLower(p) {
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if r != lp && unicode.ToLower(r) != lp {
 			return 0, false
 		}
 		i += w

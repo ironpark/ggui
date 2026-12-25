@@ -18,7 +18,12 @@ import (
 // told apart by the code points themselves.
 func MayHoldEmoji(s string) bool {
 	for i := 0; i < len(s); {
-		if s[i] < 0xE2 {
+		b := s[i]
+		if b < 0xE2 {
+			i++
+			continue
+		}
+		if b > 0xE2 && b < 0xEF {
 			i++
 			continue
 		}

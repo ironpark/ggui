@@ -4,6 +4,7 @@ import (
 	"math"
 	"sort"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggui/internal/bridge"
 )
@@ -151,8 +152,38 @@ func Selection(n Node) (loc, length int) {
 
 // Selected is the selected text.
 func Selected(n Node) string {
-	loc, length := Selection(n)
-	return StringForRange(n, loc, length)
+	start, end := min(n.SelStart, n.SelEnd), max(n.SelStart, n.SelEnd)
+	start = snapUTF16RoundTrip(n.Value, start)
+	end = snapUTF16RoundTrip(n.Value, end)
+	if end < start {
+		end = start
+	}
+	return n.Value[start:end]
+}
+
+// snapUTF16RoundTrip returns axByteAt(s, axUTF16At(s, b)) in O(1): clamped to
+// [0, len(s)], rounding up to the next rune boundary when b lies inside a
+// valid multi-byte UTF-8 rune.
+func snapUTF16RoundTrip(s string, b int) int {
+	if b <= 0 {
+		return 0
+	}
+	if b >= len(s) {
+		return len(s)
+	}
+	if s[b]&0xC0 != 0x80 {
+		return b
+	}
+	for j := b - 1; j >= 0 && j >= b-(utf8.UTFMax-1); j-- {
+		if s[j]&0xC0 != 0x80 {
+			_, w := utf8.DecodeRuneInString(s[j:])
+			if j+w > b {
+				return j + w
+			}
+			return b
+		}
+	}
+	return b
 }
 
 // ByteRange converts a UTF-16 location and length into the byte range an
@@ -220,10 +251,8 @@ func InsertionLine(n Node) int { return LineForIndex(n, n.unitsAt(n.SelEnd)) }
 // layout falls back to the whole field.
 func RectForRange(n SemNode, loc, length int) Rect {
 	start, end := ByteRange(n.Node, loc, length)
-	for _, r := range n.Runs {
-		if start > r.End {
-			continue
-		}
+	if i := sort.Search(len(n.Runs), func(i int) bool { return start <= n.Runs[i].End }); i < len(n.Runs) {
+		r := n.Runs[i]
 		a := r.At(start)
 		b := r.At(min(end, r.End))
 		return Rct(Pt(r.Rect.Origin.X+a, r.Rect.Origin.Y), Sz(max(b-a, 1), r.Rect.Size.H))

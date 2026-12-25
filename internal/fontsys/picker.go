@@ -21,17 +21,19 @@ type Picker struct {
 	system bool
 	weight Weight
 	found  map[*Font]int
+	ascii  [128]int16   // cached pick for ASCII: 0=uncached, -1=none, >0=index+1
+	runes  map[rune]int // cached pick index per non-ASCII rune, -1 for none
 }
 
 // Picker returns a Picker for f's chain at weight w.
 func (f *Font) Picker(w Weight) *Picker {
 	f = f.Resolve()
-	f.mu.Lock()
+	f.mu.RLock()
 	own, axis := f.forWeightLocked(w)
 	fallbacks := slices.Clone(f.fallbacks)
 	sys := f.systemFallbackLocked()
 	noFb := f.noFallback.Load()
-	f.mu.Unlock()
+	f.mu.RUnlock()
 	fonts, _ := f.resolveChain(chainSpec{own: own, axis: axis, sys: sys, noFb: noFb}, fallbacks, w)
 	p := &Picker{fonts: fonts, system: sys, weight: w}
 	p.metas = make([]*text.GoTextFaceSource, 0, len(fonts))
@@ -57,6 +59,42 @@ func (p *Picker) Font(i int) ChainFont { return p.fonts[i] }
 // does: no font of the chain has it, and no system font, or the chain
 // looks in none.
 func (p *Picker) Pick(r rune) (int, bool) {
+	if uint32(r) < 128 {
+		if v := p.ascii[r]; v != 0 {
+			if v < 0 {
+				return 0, false
+			}
+			return int(v - 1), true
+		}
+		i, ok := p.pickSlow(r)
+		if !ok {
+			p.ascii[r] = -1
+		} else if i < 32767 {
+			p.ascii[r] = int16(i + 1)
+		}
+		return i, ok
+	}
+	if p.runes != nil {
+		if i, ok := p.runes[r]; ok {
+			if i < 0 {
+				return 0, false
+			}
+			return i, true
+		}
+	}
+	i, ok := p.pickSlow(r)
+	if p.runes == nil {
+		p.runes = make(map[rune]int, 16)
+	}
+	if ok {
+		p.runes[r] = i
+	} else {
+		p.runes[r] = -1
+	}
+	return i, ok
+}
+
+func (p *Picker) pickSlow(r rune) (int, bool) {
 	for i, src := range p.metas {
 		if HasGlyph(src, r) {
 			return i, true

@@ -13,6 +13,7 @@ import (
 
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/grapheme"
+	"github.com/ironpark/ggui/internal/third_party/text"
 )
 
 func TestWrapSpansCoverTheTextWithinWidth(t *testing.T) {
@@ -212,6 +213,44 @@ func BenchmarkWrapLongWord(b *testing.B) {
 	}
 }
 
+func BenchmarkPrefixWidths(b *testing.B) {
+	face := wrapFace()
+	s := "The quick brown fox jumps over the lazy dog, again and again — coffee, office, fluff, AVATAR To We!"
+	b.ReportAllocs()
+	for b.Loop() {
+		pw := PrefixWidths(s, face)
+		_ = pw(len(s) / 2)
+	}
+}
+
+func BenchmarkEllipsize(b *testing.B) {
+	face := wrapFace()
+	s := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 6)
+	pw := PrefixWidths(s, face)
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = EllipsizeBy(s, 0, len(s), pw, 420)
+	}
+}
+
+func BenchmarkFindLineBreaksASCII(b *testing.B) {
+	s := benchParagraph()
+	b.SetBytes(int64(len(s)))
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = findLineBreaks(s)
+	}
+}
+
+func BenchmarkFindLineBreaksMixed(b *testing.B) {
+	s := strings.Repeat("The quick brown fox — 빠른 갈색 여우 — 素早い茶色の狐 👍🏽 é ", 30)
+	b.SetBytes(int64(len(s)))
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = findLineBreaks(s)
+	}
+}
+
 // A layout measures a line in the pixels it draws in, hands the width back
 // in logical ones, and is given that width to draw the line in. At a
 // display scale that is not a power of two the width comes back a rounding
@@ -259,5 +298,102 @@ func TestWrapBreaksALineWiderThanTheSlack(t *testing.T) {
 	}
 	if got := Ellipsize(s, face, w-0.01, false); got == s {
 		t.Errorf("%q in %v, a hundredth short of its %v, was not cut", s, w-0.01, w)
+	}
+}
+
+// TestWrapParagraphMatchesLinearExact verifies that the galloping/estimated
+// wrapParagraph produces 100% identical spans to the exact word-by-word linear
+// wrapParagraphLinear across Latin, CJK, Hangul, Arabic/RTL, ligatures,
+// kerning, tracking, emoji, and edge cases.
+func TestWrapParagraphMatchesLinearExact(t *testing.T) {
+	t.Parallel()
+	baseFace := fontsys.Builtin().Face(14, 0, nil)
+	trackedPos := fontsys.Builtin().SpacedFace(14, 0, 2.5, nil)
+	trackedNeg := fontsys.Builtin().SpacedFace(14, 0, -0.5, nil)
+
+	samples := []struct {
+		name string
+		s    string
+	}{
+		{"latin", "The quick brown fox jumps over the lazy dog, again and again, testing word wrapping boundaries."},
+		{"kerning_ligatures", "AVATAR To We VA coffee office fluff fjord difficult affine Waffle AV To We fi fl ffi ffl."},
+		{"cjk", "日本語のテキストは空白なしで折り返すことができます。次の文も長く続けて確認しましょう。漢字とひらがなとカタカナ。"},
+		{"hangul", "빠른 갈색 여우가 게으른 개를 뛰어넘습니다. 한글은 공백에서만 줄바꿈이 일어나야 합니다."},
+		{"arabic_rtl", "مرحبا بالعالم هذا نص عربي طويل لاختبار التفاف الأسطر بدقة عالية مع الكلمات المختلفة"},
+		{"hebrew_mixed", "Reply from שלום עולם at 10:42 — مرحبا بالعالم, see you soon in the meeting room."},
+		{"emoji_combining", "Hello 👍🏽 world 👩‍👩‍👧‍👦 café e\u0301 🇰🇷🇺🇸 flag sequences and more words to wrap nicely."},
+		{"long_word_tail", "   supercalifragilisticexpialidocious short next word anotherverylongwordwithoutspaces end"},
+		{"spaces_only", strings.Repeat(" ", 40)},
+		{"bench_para", benchParagraph()},
+	}
+	faceSet := []struct {
+		name string
+		face text.Face
+	}{
+		{"default", baseFace},
+		{"track_pos", trackedPos},
+		{"track_neg", trackedNeg},
+	}
+	widths := []float64{10, 35, 75, 120, 200, 333.3, 600}
+	for _, fs := range faceSet {
+		for _, sm := range samples {
+			width := func(a, b int) float64 { return Width(sm.s[a:b], fs.face) }
+			breaks := lineBreaks(sm.s)
+			for _, maxW := range widths {
+				got := wrapParagraph(sm.s, width, maxW)
+				var want []Span
+				if !(maxW > 0) || Fits(width(0, len(sm.s)), maxW) {
+					want = []Span{{0, len(sm.s)}}
+				} else {
+					want = wrapParagraphLinear(sm.s, breaks, width, maxW)
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("%s/%s at maxW=%v:\n got  %v\n want %v", fs.name, sm.name, maxW, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestEllipsizeByMatchesLinear(t *testing.T) {
+	t.Parallel()
+	linear := func(s string, a, b int, width func(int) float64, room float64) int {
+		keep := a
+		for i := a; i < b; {
+			end := grapheme.Next(s, i)
+			if end > b || !Fits(width(end), room) {
+				break
+			}
+			keep, i = end, end
+		}
+		return keep
+	}
+	face := wrapFace()
+	for _, s := range []string{
+		"hello world, this is pure ASCII!",
+		"a\r\nb\r\ncd",
+		"한글과 emoji 👍🏽 and e\u0301te\u0301",
+		"ab\u0301cd",
+	} {
+		pw := PrefixWidths(s, face)
+		for _, room := range []float64{-10, 0, 5, 25, 60, 120, 500, math.NaN()} {
+			if got, want := EllipsizeBy(s, 0, len(s), pw, room), linear(s, 0, len(s), pw, room); got != want {
+				t.Errorf("EllipsizeBy(%q, room=%v) = %d, want %d", s, room, got, want)
+			}
+		}
+		// Interior non-boundary slice on combining mark.
+		if s == "ab\u0301cd" {
+			if got, want := EllipsizeBy(s, 0, 2, pw, 500), linear(s, 0, 2, pw, 500); got != want {
+				t.Errorf("EllipsizeBy(%q, 0, 2) = %d, want %d", s, got, want)
+			}
+		}
+	}
+	// Decreasing width function triggers monotonicity fallback to linear behavior.
+	nonMono := func(x int) float64 {
+		return float64(20-x) * 5
+	}
+	s := "abcdefghij"
+	if got, want := EllipsizeBy(s, 0, len(s), nonMono, 60), linear(s, 0, len(s), nonMono, 60); got != want {
+		t.Errorf("EllipsizeBy non-monotonic = %d, want %d", got, want)
 	}
 }

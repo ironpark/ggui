@@ -2,7 +2,10 @@ package paragraph
 
 import (
 	"image/color"
+	"math"
 	"slices"
+	"sort"
+	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
@@ -61,9 +64,14 @@ type Piece struct {
 	// glyphs are the piece's glyphs laid out in glyphFace, the face it was
 	// last drawn in: kept until the line is laid out again, so that a
 	// frame that draws the line as it was, as a scroll's does, lays none
-	// of it out again.
-	glyphs    []text.LazyGlyph
-	glyphFace text.Face
+	// of it out again. drawFace is the style's Face (possibly an EmojiFace)
+	// that glyphFace was resolved from, and plainState caches MayHoldEmoji
+	// (0=unknown, 1=plain/no-emoji, 2=may-hold-emoji) so steady frames skip
+	// scanning the text.
+	glyphs     []text.LazyGlyph
+	glyphFace  text.Face
+	drawFace   text.Face
+	plainState uint8
 }
 
 // rtlSeg is a run of a right-to-left piece drawn by one face of its chain:
@@ -72,6 +80,12 @@ type rtlSeg struct {
 	Start, End int
 	face       int
 	W          float64
+
+	glyphs     []text.LazyGlyph
+	glyphFace  text.Face
+	glyphScale float64
+	glyphGen   uint64
+	glyphAsc   float64
 }
 
 // HasRTL reports whether s holds a right-to-left character or an explicit
@@ -115,8 +129,8 @@ func LayoutLine(s string, styles []LineStyle, rtl bool, lang string) []Piece {
 // advances agree with painting at display scale, returning logical coordinates.
 func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale float64) []Piece {
 	sc := sanitizeScale(scale)
-	var out []Piece
 	if !NeedsBidi(s, rtl) {
+		out := make([]Piece, 0, len(styles))
 		x := 0.0
 		for i, st := range styles {
 			if st.Start == st.End {
@@ -134,6 +148,7 @@ func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale flo
 		}
 		return out
 	}
+	var out []Piece
 	para := bidiPool.Get().(*bidi.Paragraph)
 	defer bidiPool.Put(para)
 	dir := bidi.LeftToRight
@@ -148,7 +163,12 @@ func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale flo
 	var levels []bidi.Level
 	// piece appends the pieces of s[a:b], a run at level, one a style.
 	piece := func(a, b int, level bidi.Level) {
-		for si, st := range styles {
+		si := sort.Search(len(styles), func(i int) bool { return styles[i].End > a })
+		for ; si < len(styles); si++ {
+			st := styles[si]
+			if st.Start >= b {
+				break
+			}
 			lo, hi := max(a, st.Start), min(b, st.End)
 			if lo >= hi {
 				continue
@@ -270,14 +290,39 @@ func Width(ps []Piece) float64 {
 // runs by the face of chain that draws each grapheme, and measures them in
 // logical pixels (dividing by scale).
 func rtlSegs(s string, off int, chain *rtlChain, scale float64) ([]rtlSeg, float64) {
-	var segs []rtlSeg
-	total := 0.0
-	grapheme.Runs(s, chain.pick, func(start, end, face int) bool {
-		w := text.AdvanceAt(s[start:end], end-start, chain.face(face)) / scale
-		segs = append(segs, rtlSeg{Start: off + start, End: off + end, face: face, W: w})
-		total += w
+	type rawSeg struct {
+		start, end int
+		faceIdx    int
+		face       text.Face
+	}
+	var rawBuf [8]rawSeg
+	raw := rawBuf[:0]
+	var emojiFace text.Face
+	if chain.emoji != nil && fontsys.MayHoldEmoji(s) {
+		emojiFace = chain.emoji.ColorFace()
+	}
+	chain.mu.Lock()
+	grapheme.Runs(s, func(g string) int {
+		if emojiFace != nil && fontsys.IsEmojiCluster(g) {
+			return -1
+		}
+		return chain.pickLocked(g)
+	}, func(start, end, faceIdx int) bool {
+		f := emojiFace
+		if faceIdx >= 0 {
+			f = chain.faces[faceIdx]
+		}
+		raw = append(raw, rawSeg{start, end, faceIdx, f})
 		return true
 	})
+	chain.mu.Unlock()
+	segs := make([]rtlSeg, len(raw))
+	total := 0.0
+	for i, rs := range raw {
+		w := text.AdvanceAt(s[rs.start:rs.end], rs.end-rs.start, rs.face) / scale
+		segs[i] = rtlSeg{Start: off + rs.start, End: off + rs.end, face: rs.faceIdx, W: w}
+		total += w
+	}
 	return segs, total
 }
 
@@ -306,9 +351,14 @@ func (c *rtlChain) pick(g string) int {
 	if c.emoji != nil && fontsys.IsEmojiCluster(g) && c.emoji.ColorFace() != nil {
 		return -1
 	}
-	r, _ := utf8.DecodeRuneInString(g)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.pickLocked(g)
+}
+
+// pickLocked picks the non-emoji face index for g. c.mu must be held.
+func (c *rtlChain) pickLocked(g string) int {
+	r, _ := utf8.DecodeRuneInString(g)
 	i, ok := c.picker.Pick(r)
 	if !ok {
 		return c.last
@@ -577,25 +627,90 @@ func CaretAt(s string, ps []Piece, styles []LineStyle, x float64) int {
 	if last := &ps[len(ps)-1]; x >= last.X+last.W {
 		return edge(last, true)
 	}
-	for i := range ps {
-		p := &ps[i]
-		if x > p.X+p.W {
-			continue
-		}
-		best, bestD := p.Start, -1.0
-		for b := p.Start; ; b = grapheme.Next(s, b) {
-			d := p.OffsetX(s, styles, b) - x
-			d = max(d, -d)
-			if bestD < 0 || d < bestD {
-				best, bestD = b, d
-			}
-			if b >= p.End {
-				break
-			}
-		}
-		return best
+	pi := sort.Search(len(ps), func(i int) bool { return x <= ps[i].X+ps[i].W })
+	if pi >= len(ps) {
+		return len(s)
 	}
-	return len(s)
+	p := &ps[pi]
+	if p.Object {
+		d0 := absFloat(p.OffsetX(s, styles, p.Start) - x)
+		d1 := absFloat(p.OffsetX(s, styles, p.End) - x)
+		if d0 <= d1 {
+			return p.Start
+		}
+		return p.End
+	}
+	if isGraphemeBoundary(s, p.Start) && isGraphemeBoundary(s, p.End) {
+		sub := s[p.Start:p.End]
+		if isASCII(sub) && !strings.Contains(sub, "\r\n") {
+			n := p.End - p.Start + 1
+			return caretAtSearch(p, s, styles, x, n, func(k int) int { return p.Start + k })
+		}
+		bounds := grapheme.Bounds(sub)
+		return caretAtSearch(p, s, styles, x, len(bounds), func(k int) int { return p.Start + bounds[k] })
+	}
+	best, bestD := p.Start, -1.0
+	for b := p.Start; ; b = grapheme.Next(s, b) {
+		d := absFloat(p.OffsetX(s, styles, b) - x)
+		if bestD < 0 || d < bestD {
+			best, bestD = b, d
+		}
+		if b >= p.End {
+			break
+		}
+	}
+	return best
+}
+
+func absFloat(v float64) float64 { return max(v, -v) }
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+func isGraphemeBoundary(s string, i int) bool {
+	if i <= 0 || i >= len(s) {
+		return true
+	}
+	if s[i-1] < utf8.RuneSelf && s[i] < utf8.RuneSelf {
+		return !(s[i-1] == '\r' && s[i] == '\n')
+	}
+	return grapheme.Next(s, grapheme.Prev(s, i)) == i
+}
+
+func caretAtSearch(p *Piece, s string, styles []LineStyle, x float64, n int, at func(int) int) int {
+	if n <= 1 {
+		return p.Start
+	}
+	var k int
+	if !p.RTL {
+		k = sort.Search(n, func(i int) bool { return p.OffsetX(s, styles, at(i)) >= x })
+	} else {
+		k = sort.Search(n, func(i int) bool { return p.OffsetX(s, styles, at(i)) <= x })
+	}
+	best := 0
+	bestD := math.Inf(1)
+	if k > 0 {
+		prev := k - 1
+		prevX := p.OffsetX(s, styles, at(prev))
+		for prev > 0 && p.OffsetX(s, styles, at(prev-1)) == prevX {
+			prev--
+		}
+		best = prev
+		bestD = absFloat(prevX - x)
+	}
+	if k < n {
+		curX := p.OffsetX(s, styles, at(k))
+		if d := absFloat(curX - x); d < bestD {
+			best = k
+		}
+	}
+	return at(best)
 }
 
 // SpanX returns the stretches, from the line's left edge, that the offsets
@@ -648,8 +763,26 @@ func Draw(dst *ggfx.Image, op *text.DrawOptions, spec DrawSpec, col func(style i
 			face := st.Style.Face(spec.Scale)
 			op.GeoM.Translate(p.X*spec.Scale, spec.Baseline-face.Metrics().HAscent)
 			place(op)
+			if p.glyphFace != nil && p.drawFace == face {
+				text.DrawLazyGlyphs(dst, p.glyphs, op)
+				continue
+			}
 			t := spec.S[p.Start:p.End]
-			plain := fontsys.PlainFace(face, t)
+			var plain text.Face
+			if ef, ok := face.(*fontsys.EmojiFace); ok {
+				if p.plainState == 0 {
+					if fontsys.MayHoldEmoji(t) {
+						p.plainState = 2
+					} else {
+						p.plainState = 1
+					}
+				}
+				if p.plainState == 1 {
+					plain = ef.Face
+				}
+			} else {
+				plain = face
+			}
 			if plain == nil {
 				fontsys.DrawText(dst, t, face, op)
 				continue
@@ -658,23 +791,37 @@ func Draw(dst *ggfx.Image, op *text.DrawOptions, spec DrawSpec, col func(style i
 				p.glyphs = text.AppendLazyGlyphs(p.glyphs[:0], t, plain, nil)
 				p.glyphFace = plain
 			}
+			p.drawFace = face
 			text.DrawLazyGlyphs(dst, p.glyphs, op)
 			continue
 		}
-		chain := rtlFaces(st.Style, spec.Scale, p.lang)
+		gen := fontsys.Generation()
+		var chain *rtlChain
 		right := p.X + p.W
-		for _, sg := range p.segs {
+		for j := range p.segs {
+			sg := &p.segs[j]
 			right -= sg.W
-			face, rtl := chain.faceOf(spec.S[sg.Start:sg.End])
-			op.GeoM.Reset()
-			op.GeoM.Translate(right*spec.Scale, spec.Baseline-face.Metrics().HAscent)
-			place(op)
-			op.LayoutOptions.PrimaryAlign = text.AlignStart
-			if rtl {
-				// A right-to-left face starts at the right; its end is the left.
-				op.LayoutOptions.PrimaryAlign = text.AlignEnd
+			if sg.glyphFace == nil || sg.glyphScale != spec.Scale || sg.glyphGen != gen {
+				if chain == nil {
+					chain = rtlFaces(st.Style, spec.Scale, p.lang)
+				}
+				t := spec.S[sg.Start:sg.End]
+				face, rtl := chain.faceOf(t)
+				var layoutOp text.LayoutOptions
+				if rtl {
+					// A right-to-left face starts at the right; its end is the left.
+					layoutOp.PrimaryAlign = text.AlignEnd
+				}
+				sg.glyphs = text.AppendLazyGlyphs(sg.glyphs[:0], t, face, &layoutOp)
+				sg.glyphFace = face
+				sg.glyphScale = spec.Scale
+				sg.glyphGen = gen
+				sg.glyphAsc = face.Metrics().HAscent
 			}
-			text.Draw(dst, spec.S[sg.Start:sg.End], face, op)
+			op.GeoM.Reset()
+			op.GeoM.Translate(right*spec.Scale, spec.Baseline-sg.glyphAsc)
+			place(op)
+			text.DrawLazyGlyphs(dst, sg.glyphs, op)
 		}
 	}
 }

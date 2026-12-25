@@ -250,3 +250,10 @@ func hasKeyPrefix(m map[string]int64, prefix string) bool {
 	}
 	return false
 }
+
+func BenchmarkLost(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		Lost("Spinner", "transform")
+	}
+}

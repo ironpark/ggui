@@ -379,6 +379,32 @@ func TestUndoKeepsOnlyWhatEachStepChanged(t *testing.T) {
 	}
 }
 
+func TestExternalTextMutationFallsBackToDiff(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	e := Editor{Now: func() time.Time { return now }}
+	e.SetText("hello world")
+	e.MoveTo(5, false)
+	e.Replace("!")
+	// Mutate e.Text directly outside Replace/SetText.
+	e.Text = "COMPLETELY DIFFERENT"
+	e.MoveTo(len(e.Text), false)
+	now = now.Add(2 * time.Second)
+	e.Replace("?")
+	if !e.Undo() || e.Text != "COMPLETELY DIFFERENT" {
+		t.Fatalf("after first Undo: Text = %q, want %q", e.Text, "COMPLETELY DIFFERENT")
+	}
+	if !e.Undo() || e.Text != "hello world" {
+		t.Fatalf("after second Undo: Text = %q, want %q", e.Text, "hello world")
+	}
+	if !e.Redo() || e.Text != "COMPLETELY DIFFERENT" {
+		t.Fatalf("after first Redo: Text = %q, want %q", e.Text, "COMPLETELY DIFFERENT")
+	}
+	if !e.Redo() || e.Text != "COMPLETELY DIFFERENT?" {
+		t.Fatalf("after second Redo: Text = %q, want %q", e.Text, "COMPLETELY DIFFERENT?")
+	}
+}
+
 // CommonPrefix and CommonSuffix compare a block at a time and then byte by
 // byte: what they find must be where the texts first differ, on either
 // side of a block's edge.

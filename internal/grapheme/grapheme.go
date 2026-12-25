@@ -7,6 +7,7 @@
 package grapheme
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/ironpark/ggui/internal/third_party/typesetting/segmenter"
 )
+
+const clusterCacheSize = 512
 
 // clusterCache holds the cluster boundaries of the strings last stepped
 // through: lines, for Next and Prev. An entry holds a copy of its string,
@@ -27,8 +30,8 @@ var clusterCache struct {
 	seg     segmenter.Segmenter
 	runes   []rune
 	offsets []int
-	entries [32]clusterEntry
-	next    int
+	cur     map[string][]int
+	prev    map[string][]int
 
 	// last is the line Next or Prev stepped in last, in the string it was
 	// found in, which it keeps alive: one string, the one being stepped
@@ -44,11 +47,6 @@ type lineEntry struct {
 	bounds     []int
 }
 
-type clusterEntry struct {
-	s      string
-	bounds []int
-}
-
 // clusterBounds returns the byte offsets where the clusters of s start, and
 // len(s), in order.
 func clusterBounds(s string) []int {
@@ -62,16 +60,43 @@ func clusterBounds(s string) []int {
 // lock.
 func clusterBoundsLocked(s string) []int {
 	c := &clusterCache
-	for _, e := range c.entries {
-		if e.bounds != nil && len(e.s) == len(s) && e.s == s { // an empty slot is no empty string
-			return e.bounds
+	if bounds, ok := c.cur[s]; ok {
+		return bounds
+	}
+	bounds, ok := c.prev[s]
+	if !ok {
+		// One more than the runes is the most bounds there can be, so the
+		// slice is allocated once.
+		bounds = appendBoundsLocked(make([]int, 0, utf8.RuneCountInString(s)+1), s)
+	}
+	if len(c.cur) >= clusterCacheSize {
+		c.prev, c.cur = c.cur, c.prev
+		clear(c.cur)
+	}
+	if c.cur == nil {
+		c.cur = make(map[string][]int, clusterCacheSize)
+	}
+	c.cur[strings.Clone(s)] = bounds
+	return bounds
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
 		}
 	}
-	// One more than the runes is the most bounds there can be, so the
-	// slice is allocated once.
-	bounds := appendBoundsLocked(make([]int, 0, utf8.RuneCountInString(s)+1), s)
-	c.entries[c.next] = clusterEntry{s: strings.Clone(s), bounds: bounds}
-	c.next = (c.next + 1) % len(c.entries)
+	return true
+}
+
+func appendASCIIBounds(bounds []int, s string, off int) []int {
+	bounds = slices.Grow(bounds, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' && i > 0 && s[i-1] == '\r' {
+			continue
+		}
+		bounds = append(bounds, off+i)
+	}
 	return bounds
 }
 
@@ -85,6 +110,11 @@ func appendBoundsLocked(bounds []int, s string) []int {
 		end := len(s)
 		if i := strings.IndexByte(s[start:], '\n'); i >= 0 {
 			end = start + i + 1
+		}
+		if isASCII(s[start:end]) {
+			bounds = appendASCIIBounds(bounds, s[start:end], start)
+			start = end
+			continue
 		}
 		// Decode by hand rather than with InitWithString, so that a byte of
 		// invalid UTF-8 is one rune and every rune has its offset.
@@ -163,6 +193,11 @@ func Bounds(s string) []int {
 // a caller that steps through each string once and reuses dst, as a
 // terminal drawing new rows every frame does.
 func AppendBounds(dst []int, s string) []int {
+	if isASCII(s) {
+		dst = slices.Grow(dst, len(s)+1)
+		dst = appendASCIIBounds(dst, s, 0)
+		return append(dst, len(s))
+	}
 	c := &clusterCache
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -175,6 +210,17 @@ func Next(s string, i int) int {
 	if i >= len(s) {
 		return len(s)
 	}
+	if b := s[i]; b < utf8.RuneSelf {
+		if b == '\r' {
+			if i+1 < len(s) && s[i+1] == '\n' {
+				return i + 2
+			}
+			return i + 1
+		}
+		if b == '\n' || i+1 == len(s) || s[i+1] < utf8.RuneSelf {
+			return i + 1
+		}
+	}
 	start, bounds := lineClusters(s, i)
 	return start + bounds[sort.SearchInts(bounds, i-start+1)]
 }
@@ -184,6 +230,12 @@ func Prev(s string, i int) int {
 	i = min(i, len(s))
 	if i <= 0 {
 		return 0
+	}
+	if b := s[i-1]; b < utf8.RuneSelf && (i < 2 || s[i-2] < utf8.RuneSelf) {
+		if b == '\n' && i >= 2 && s[i-2] == '\r' {
+			return i - 2
+		}
+		return i - 1
 	}
 	start, bounds := lineClusters(s, i-1)
 	return start + bounds[sort.SearchInts(bounds, i-start)-1]

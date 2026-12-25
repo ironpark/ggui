@@ -20,8 +20,9 @@ type Outline struct {
 	ops []outlineOp
 
 	// flat is the outline flattened into polygons, until it changes.
-	flat  [][]Point
-	stale bool
+	flat   [][]Point
+	bounds Rect
+	stale  bool
 }
 
 // outlineOp is one step of an Outline as it was given.
@@ -78,18 +79,78 @@ func (o *Outline) Polygons() [][]Point {
 	if !o.stale && o.flat != nil {
 		return o.flat
 	}
-	var out [][]Point
-	var cur []Point
-	var start, at Point
-	flush := func() {
-		if len(cur) > 1 {
-			out = append(out, cur)
+	// Pre-count subpaths and total vertices so all polygons share one backing
+	// []Point slice.
+	nPolys, totalPts, curLen := 0, 0, 0
+	for _, op := range o.ops {
+		switch op.kind {
+		case opMove:
+			if curLen > 1 {
+				nPolys++
+				totalPts += curLen
+			}
+			curLen = 1
+		case opLine:
+			if curLen == 0 {
+				curLen = 1
+			}
+			curLen++
+		case opQuad, opCubic:
+			if curLen == 0 {
+				curLen = 1
+			}
+			curLen += CurveSteps
+		case opClose:
+			if curLen > 1 {
+				nPolys++
+				totalPts += curLen
+			}
+			curLen = 0
 		}
-		cur = nil
+	}
+	if curLen > 1 {
+		nPolys++
+		totalPts += curLen
+	}
+	if nPolys == 0 {
+		o.flat = [][]Point{}
+		o.bounds = Rect{}
+		o.stale = false
+		return o.flat
+	}
+	pts := make([]Point, 0, totalPts)
+	out := make([][]Point, 0, nPolys)
+	var start, at Point
+	polyStart := -1
+	var minX, minY, maxX, maxY float64
+	hasPt := false
+	addPt := func(p Point) {
+		pts = append(pts, p)
+	}
+	flush := func() {
+		if polyStart >= 0 && len(pts)-polyStart > 1 {
+			poly := pts[polyStart:len(pts):len(pts)]
+			for _, q := range poly {
+				if !hasPt {
+					minX, maxX, minY, maxY = q.X, q.X, q.Y, q.Y
+					hasPt = true
+				} else {
+					minX = min(minX, q.X)
+					maxX = max(maxX, q.X)
+					minY = min(minY, q.Y)
+					maxY = max(maxY, q.Y)
+				}
+			}
+			out = append(out, poly)
+		} else if polyStart >= 0 {
+			pts = pts[:polyStart]
+		}
+		polyStart = -1
 	}
 	begin := func() {
-		if cur == nil {
-			cur = []Point{at}
+		if polyStart < 0 {
+			polyStart = len(pts)
+			addPt(at)
 		}
 	}
 	for _, op := range o.ops {
@@ -97,11 +158,12 @@ func (o *Outline) Polygons() [][]Point {
 		case opMove:
 			flush()
 			start, at = op.pts[0], op.pts[0]
-			cur = []Point{at}
+			polyStart = len(pts)
+			addPt(at)
 		case opLine:
 			begin()
 			at = op.pts[0]
-			cur = append(cur, at)
+			addPt(at)
 		case opQuad, opCubic:
 			begin()
 			p0, c1, c2, end := at, op.pts[0], op.pts[1], op.pts[2]
@@ -116,7 +178,7 @@ func (o *Outline) Polygons() [][]Point {
 				t := float64(i) / CurveSteps
 				u := 1 - t
 				a, b, c, d := u*u*u, 3*u*u*t, 3*u*t*t, t*t*t
-				cur = append(cur, layout.Pt(a*p0.X+b*c1.X+c*c2.X+d*end.X, a*p0.Y+b*c1.Y+c*c2.Y+d*end.Y))
+				addPt(layout.Pt(a*p0.X+b*c1.X+c*c2.X+d*end.X, a*p0.Y+b*c1.Y+c*c2.Y+d*end.Y))
 			}
 			at = end
 		case opClose:
@@ -125,8 +187,10 @@ func (o *Outline) Polygons() [][]Point {
 		}
 	}
 	flush()
-	if out == nil {
-		out = [][]Point{}
+	if hasPt {
+		o.bounds = layout.Rct(layout.Pt(minX, minY), layout.Sz(maxX-minX, maxY-minY))
+	} else {
+		o.bounds = Rect{}
 	}
 	o.flat, o.stale = out, false
 	return out
@@ -135,23 +199,41 @@ func (o *Outline) Polygons() [][]Point {
 // Contains reports whether pt is inside the outline by the nonzero rule,
 // with every subpath closed. Curves are followed to within a sixteenth of
 // their length.
-func (o *Outline) Contains(pt Point) bool { return PolygonsContain(o.Polygons(), pt) }
+func (o *Outline) Contains(pt Point) bool {
+	polys := o.Polygons()
+	if len(polys) == 0 {
+		return false
+	}
+	b := o.bounds
+	if pt.X < b.Origin.X || pt.X > b.Origin.X+b.Size.W || pt.Y < b.Origin.Y || pt.Y >= b.Origin.Y+b.Size.H {
+		return false
+	}
+	return PolygonsContain(polys, pt)
+}
 
 // PolygonsContain is Contains for an outline already flattened.
 func PolygonsContain(polys [][]Point, pt Point) bool {
 	winding := 0
+	px, py := pt.X, pt.Y
 	for _, poly := range polys {
-		for i, a := range poly {
-			b := poly[(i+1)%len(poly)]
+		n := len(poly)
+		if n == 0 {
+			continue
+		}
+		a := poly[n-1]
+		for _, b := range poly {
 			// The winding number counts the edges crossing the ray to the
 			// right of pt, upwards as one and downwards as minus one.
-			side := (b.X-a.X)*(pt.Y-a.Y) - (pt.X-a.X)*(b.Y-a.Y)
-			switch {
-			case a.Y <= pt.Y && b.Y > pt.Y && side > 0:
-				winding++
-			case a.Y > pt.Y && b.Y <= pt.Y && side < 0:
-				winding--
+			if a.Y <= py {
+				if b.Y > py && (b.X-a.X)*(py-a.Y)-(px-a.X)*(b.Y-a.Y) > 0 {
+					winding++
+				}
+			} else {
+				if b.Y <= py && (b.X-a.X)*(py-a.Y)-(px-a.X)*(b.Y-a.Y) < 0 {
+					winding--
+				}
 			}
+			a = b
 		}
 	}
 	return winding != 0
@@ -160,13 +242,6 @@ func PolygonsContain(polys [][]Point, pt Point) bool {
 // Bounds returns the smallest Rect holding the outline, or the zero Rect
 // for an empty one.
 func (o *Outline) Bounds() Rect {
-	return layout.PointBounds(func(yield func(Point) bool) {
-		for _, poly := range o.Polygons() {
-			for _, q := range poly {
-				if !yield(q) {
-					return
-				}
-			}
-		}
-	})
+	o.Polygons()
+	return o.bounds
 }

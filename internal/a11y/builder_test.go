@@ -115,6 +115,56 @@ func TestBuilderSharesUnchangedPages(t *testing.T) {
 	}
 }
 
+type countingSource struct {
+	nodeSource
+	fills int
+}
+
+func (c *countingSource) Fill(i int, dst *SemNode) {
+	c.fills++
+	c.nodeSource.Fill(i, dst)
+}
+
+// When one node on a page changes, Builder reuses the immutable payloads of
+// the other nodes on that page without calling Fill again for them.
+func TestBuilderReusesUnchangedNodesWithinDirtyPage(t *testing.T) {
+	t.Parallel()
+	nodes := benchNodes(100)
+	src := &countingSource{nodeSource: nodeSource(nodes)}
+	var b Builder
+	first := b.Build(nil, src, -1)
+	src.fills = 0
+	nodes[5].Name = "updated"
+	next := b.Build(first, src, -1)
+	if src.fills != 1 {
+		t.Fatalf("changing 1 node called Fill %d times, want 1", src.fills)
+	}
+	if next.At(5).Name != "updated" || first.At(5).Name == "updated" {
+		t.Fatal("updated node mismatch or mutated previous tree")
+	}
+}
+
+func TestSelectedMatchesUTF16RoundTrip(t *testing.T) {
+	t.Parallel()
+	samples := []string{
+		"", "hello", "héllo € world", "a😀b👍🏽c", "\x80\xe2\x82X\xff\xf0\x9f",
+		"한글 텍스트 😀 end",
+	}
+	for _, s := range samples {
+		for a := -2; a <= len(s)+2; a++ {
+			for b := -2; b <= len(s)+2; b++ {
+				n := Node{Value: s, SelStart: a, SelEnd: b}
+				got := Selected(n)
+				loc, length := Selection(n)
+				want := StringForRange(n, loc, length)
+				if got != want {
+					t.Fatalf("Selected(%q, %d..%d) = %q, want %q", s, a, b, got, want)
+				}
+			}
+		}
+	}
+}
+
 // One changed node in a long list, as a frame that changed one row asks.
 func BenchmarkBuilderOneChange(b *testing.B) {
 	for _, rows := range []int{250, 2500} {

@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/fontsys"
+	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/layout"
 )
 
@@ -123,5 +125,62 @@ func BenchmarkRender(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		Render(s, st, color.Black, 320)
+	}
+}
+
+func BenchmarkParagraphLineAt(b *testing.B) {
+	p := benchParagraph(benchLatin, 100, false)
+	p.Layout(320, true, 0, false)
+	b.ReportAllocs()
+	b.ResetTimer()
+	i := 0
+	for b.Loop() {
+		p.LineAt(float64(i % int(p.Size.H+1)))
+		i += 19
+	}
+}
+
+func BenchmarkParagraphRects(b *testing.B) {
+	p := benchParagraph(benchLatin, 100, false)
+	p.Layout(320, true, 0, false)
+	mid := len(p.Text) / 2
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		p.Rects(mid, mid+40, 320, 0, func(layout.Rect) {})
+	}
+}
+
+func BenchmarkDrawSteadyLatin(b *testing.B) {
+	s := strings.Repeat(benchLatin+" ", 4)
+	styles := []LineStyle{{Start: 0, End: len(s), Style: benchStyle(14)}}
+	ps := LayoutLine(s, styles, false, "")
+	img := ggfx.NewImage(400, 32)
+	var op text.DrawOptions
+	spec := DrawSpec{S: s, Pieces: ps, Styles: styles, Scale: 1, Baseline: 20}
+	col := func(int) color.Color { return color.Black }
+	place := func(*text.DrawOptions) {}
+	Draw(img, &op, spec, col, place) // warm cache
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		Draw(img, &op, spec, col, place)
+	}
+}
+
+func BenchmarkDrawSteadyRTL(b *testing.B) {
+	s := "مرحبا بالعالم — שלום עולם — مرحبا بالعالم"
+	styles := []LineStyle{{Start: 0, End: len(s), Style: benchStyle(14)}}
+	ps := LayoutLine(s, styles, true, "")
+	img := ggfx.NewImage(400, 32)
+	var op text.DrawOptions
+	spec := DrawSpec{S: s, Pieces: ps, Styles: styles, Scale: 1, Baseline: 20}
+	col := func(int) color.Color { return color.Black }
+	place := func(*text.DrawOptions) {}
+	Draw(img, &op, spec, col, place) // warm cache
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		Draw(img, &op, spec, col, place)
 	}
 }

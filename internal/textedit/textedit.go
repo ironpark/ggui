@@ -6,7 +6,6 @@
 package textedit
 
 import (
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -38,6 +37,15 @@ type Editor struct {
 	undo, redo []delta
 	lastEdit   time.Time
 	lastInsert bool
+
+	// Dirty span between pending.text and Text, tracked across Replace and
+	// deleteRange so push() and Undo() compute deltas in O(edited span) rather
+	// than scanning the full document. dirtyText is compared by identity with
+	// Text; if Text was mutated externally, push() falls back to diff().
+	dirtyValid bool
+	dirtyPref  int // -1 means no edits since pending was captured
+	dirtySuff  int
+	dirtyText  string
 
 	// rev names the text the editor holds: it changes whenever Text does,
 	// so two texts with one rev are the same string. cur is the Text rev
@@ -116,11 +124,55 @@ func (d delta) apply(from string) snapshot {
 
 func (e *Editor) state() snapshot { return snapshot{e.Text, e.Anchor, e.Caret} }
 
+// diffWithSpan returns the delta from from to to knowing that from[:p] == to.text[:p]
+// and from[len(from)-sf:] == to.text[len(to.text)-sf:].
+func diffWithSpan(from string, to snapshot, p, sf int) delta {
+	if p < 0 {
+		return delta{anchor: to.anchor, caret: to.caret}
+	}
+	fromMid := from[p : len(from)-sf]
+	toMid := to.text[p : len(to.text)-sf]
+	dp := CommonPrefix(fromMid, toMid)
+	ds := CommonSuffix(fromMid[dp:], toMid[dp:])
+	p += dp
+	sf += ds
+	return delta{
+		at:     p,
+		cut:    len(from) - p - sf,
+		text:   strings.Clone(to.text[p : len(to.text)-sf]),
+		anchor: to.anchor,
+		caret:  to.caret,
+	}
+}
+
+func (e *Editor) markDirty(oldText string, lo, hi int) {
+	if !e.dirtyValid || !same(oldText, e.dirtyText) {
+		e.dirtyValid = false
+		e.dirtyText = ""
+		return
+	}
+	suff := len(oldText) - hi
+	if e.dirtyPref < 0 {
+		e.dirtyPref = lo
+		e.dirtySuff = suff
+	} else {
+		e.dirtyPref = min(e.dirtyPref, lo)
+		e.dirtySuff = min(e.dirtySuff, suff)
+	}
+	e.dirtyText = e.Text
+}
+
 // push makes the current state the latest one undo returns to, keeping the
 // one before it as a delta.
 func (e *Editor) push() {
 	if e.pending != nil {
-		e.undo = append(e.undo, diff(e.Text, *e.pending))
+		var d delta
+		if e.dirtyValid && same(e.Text, e.dirtyText) {
+			d = diffWithSpan(e.Text, *e.pending, e.dirtyPref, e.dirtySuff)
+		} else {
+			d = diff(e.Text, *e.pending)
+		}
+		e.undo = append(e.undo, d)
 		if len(e.undo) >= maxUndo {
 			copy(e.undo, e.undo[1:])
 			e.undo[len(e.undo)-1] = delta{}
@@ -129,6 +181,10 @@ func (e *Editor) push() {
 	}
 	s := e.state()
 	e.pending = &s
+	e.dirtyValid = true
+	e.dirtyPref = -1
+	e.dirtySuff = 0
+	e.dirtyText = e.Text
 }
 
 func (e *Editor) now() time.Time {
@@ -167,13 +223,28 @@ func (e *Editor) Undo() bool {
 		return false
 	}
 	to := *e.pending
-	e.redo = append(e.redo, diff(to.text, e.state()))
+	var redoDelta delta
+	if e.dirtyValid && same(e.Text, e.dirtyText) {
+		redoDelta = diffWithSpan(to.text, e.state(), e.dirtyPref, e.dirtySuff)
+	} else {
+		redoDelta = diff(to.text, e.state())
+	}
+	e.redo = append(e.redo, redoDelta)
 	e.pending = nil
 	if n := len(e.undo); n > 0 {
-		s := e.undo[n-1].apply(to.text)
+		d := e.undo[n-1]
+		s := d.apply(to.text)
 		e.pending = &s
 		e.undo[n-1] = delta{}
 		e.undo = e.undo[:n-1]
+		e.restore(to)
+		// to.text was transformed into s.text by d (cut d.cut at d.at, inserted d.text):
+		// so to.text and s.text share prefix d.at and suffix len(to.text)-(d.at+d.cut).
+		e.dirtyValid = true
+		e.dirtyPref = d.at
+		e.dirtySuff = len(to.text) - (d.at + d.cut)
+		e.dirtyText = e.Text
+		return true
 	}
 	e.restore(to)
 	return true
@@ -185,17 +256,25 @@ func (e *Editor) Redo() bool {
 	if n == 0 {
 		return false
 	}
-	to := e.redo[n-1].apply(e.Text)
+	d := e.redo[n-1]
+	oldLen := len(e.Text)
+	to := d.apply(e.Text)
 	e.redo[n-1] = delta{}
 	e.redo = e.redo[:n-1]
 	e.push()
 	e.restore(to)
+	e.dirtyValid = true
+	e.dirtyPref = d.at
+	e.dirtySuff = oldLen - (d.at + d.cut)
+	e.dirtyText = e.Text
 	return true
 }
 
 func (e *Editor) restore(s snapshot) {
 	e.Text, e.Anchor, e.Caret = s.text, s.anchor, s.caret
 	e.lastInsert = false
+	e.dirtyValid = false
+	e.dirtyText = ""
 }
 
 // SetText replaces the text from outside the editor. What was undone can
@@ -207,6 +286,8 @@ func (e *Editor) SetText(s string) {
 		e.lastInsert = false
 	}
 	e.Text = s
+	e.dirtyValid = false
+	e.dirtyText = ""
 	e.Anchor, e.Caret = e.Snap(e.Anchor), e.Snap(e.Caret)
 }
 
@@ -250,12 +331,14 @@ func (e *Editor) Selected() string {
 // Replace puts s in place of the selection and leaves the caret after it.
 func (e *Editor) Replace(s string) {
 	e.record(s)
+	oldText := e.Text
 	lo, hi := e.Selection()
 	from := e.sync()
 	// The edit makes a new string: Text is shared, as it is, with the undo
 	// history, the state it is bound to and the layout made of it, none of
 	// which may see it change.
 	e.Text = e.Text[:lo] + s + e.Text[hi:]
+	e.markDirty(oldText, lo, hi)
 	e.Caret = e.pastBreak(lo + len(s))
 	e.Anchor = e.Caret
 	e.replaced.from, e.replaced.to = from, e.sync()
@@ -341,8 +424,10 @@ func (e *Editor) deleteRange(lo, hi int) bool {
 		return false
 	}
 	e.record("")
+	oldText := e.Text
 	from := e.sync()
 	e.Text = e.Text[:lo] + e.Text[hi:]
+	e.markDirty(oldText, lo, hi)
 	e.Caret = e.pastBreak(lo)
 	e.Anchor = e.Caret
 	e.replaced.from, e.replaced.to = from, e.sync()
@@ -462,25 +547,14 @@ func prevWord(s string, i int) int {
 }
 
 // runStart returns the start of the run of class that ends at i, cluster
-// by cluster, each taking the class of its first rune. The clusters are
-// found forward from the start of each line, as grapheme.Next finds them, so
-// the edges agree with the arrows'.
+// by cluster, each taking the class of its first rune.
 func runStart(s string, i, class int) int {
 	for i > 0 {
-		line := i - 1
-		for line > 0 && s[line-1] != '\n' {
-			line--
+		start := grapheme.Prev(s, i)
+		if r, _ := utf8.DecodeRuneInString(s[start:]); runeClass(r) != class {
+			return i
 		}
-		var starts []int
-		for j := line; j < i; j = grapheme.Next(s, j) {
-			starts = append(starts, j)
-		}
-		for _, start := range slices.Backward(starts) {
-			if r, _ := utf8.DecodeRuneInString(s[start:]); runeClass(r) != class {
-				return i
-			}
-			i = start
-		}
+		i = start
 	}
 	return i
 }

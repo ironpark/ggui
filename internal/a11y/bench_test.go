@@ -93,3 +93,68 @@ func BenchmarkIndexRuns(b *testing.B) {
 		m.indexRuns()
 	}
 }
+
+func BenchmarkTextRunAt(b *testing.B) {
+	stops := make([]TextStop, 200)
+	for i := range stops {
+		stops[i] = TextStop{Byte: i * 3, X: float64(i) * 8.5}
+	}
+	r := TextRun{Start: 0, End: 600, Stops: stops}
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		_ = r.At((i * 37) % 600)
+		i++
+	}
+}
+
+func BenchmarkRectForRange(b *testing.B) {
+	n := benchTextNode()
+	for i := range n.Runs {
+		r := &n.Runs[i]
+		r.Rect = Rct(Pt(0, float64(i)*20), Sz(400, 20))
+		stops := make([]TextStop, 0, r.End-r.Start+1)
+		for off := r.Start; off <= r.End; off += 4 {
+			stops = append(stops, TextStop{Byte: off, X: float64(off-r.Start) * 7})
+		}
+		r.Stops = stops
+	}
+	n.indexRuns()
+	sn := SemNode{Node: n, Full: Rct(Pt(0, 0), Sz(400, float64(len(n.Runs))*20))}
+	end := CharCount(n)
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		_ = RectForRange(sn, (i*7919)%end, 5)
+		i++
+	}
+}
+
+func BenchmarkSelected(b *testing.B) {
+	n := benchTextNode()
+	n.SelStart = len(n.Value) / 2
+	n.SelEnd = n.SelStart + 24
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = Selected(n)
+	}
+}
+
+func BenchmarkBuilderOneChangeWithTextNodes(b *testing.B) {
+	nodes := benchNodes(250)
+	txt := benchTextNode()
+	// Make several nodes on page 0 text nodes with Runs.
+	for i := 1; i < pageSize && i < len(nodes); i += 4 {
+		nodes[i].Node = txt
+	}
+	var bl Builder
+	names := [2]string{"a", "b"}
+	prev := bl.Build(nil, nodeSource(nodes), -1)
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		nodes[2].Name = names[i&1] // one non-text sibling on page 0 changes
+		prev = bl.Build(prev, nodeSource(nodes), -1)
+		i++
+	}
+}

@@ -4,9 +4,11 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	gofont "github.com/ironpark/ggui/internal/third_party/typesetting/font"
+	"github.com/ironpark/ggui/internal/third_party/typesetting/fontscan"
 
 	"github.com/ironpark/ggui/internal/third_party/text"
 )
@@ -92,4 +94,75 @@ func TestSystemItalicFontsAreItalic(t *testing.T) {
 			t.Fatal("an italic family holds an upright face")
 		}
 	}
+}
+
+// TestOrderFallbackIndicesMatchesLinearScan verifies that pre-sorted
+// orderFallbackIndices selects the exact same best footprint index as a full
+// linear scan using the original pairwise better comparison.
+func TestOrderFallbackIndicesMatchesLinearScan(t *testing.T) {
+	t.Parallel()
+	fps := systemIndex()
+	if len(fps) == 0 {
+		t.Skip("no system font index")
+	}
+	order := orderFallbackIndices(fps)
+	runeLens := make([]int, len(fps))
+	for i := range fps {
+		runeLens[i] = fps[i].Runes.Len()
+	}
+	betterRef := func(i, j int) bool {
+		a, b := &fps[i], &fps[j]
+		if ua, ub := a.Aspect.Style == gofont.StyleNormal, b.Aspect.Style == gofont.StyleNormal; ua != ub {
+			return ua
+		}
+		la, lb := runeLens[i], runeLens[j]
+		if ra, rb := fallbackRank(a.Family, la), fallbackRank(b.Family, lb); ra != rb {
+			return ra > rb
+		}
+		if la != lb {
+			return la < lb
+		}
+		if a.Family != b.Family {
+			return a.Family < b.Family
+		}
+		return weightDistance(a.Aspect.Weight) < weightDistance(b.Aspect.Weight)
+	}
+	pickRef := func(r rune) int {
+		best := -1
+		for i := range fps {
+			fp := &fps[i]
+			if !fp.Runes.Contains(r) || fp.Family == "lastresort" || strings.Contains(fp.Family, "emoji") || strings.HasPrefix(fp.Family, ".") {
+				continue
+			}
+			if best < 0 || betterRef(i, best) {
+				best = i
+			}
+		}
+		return best
+	}
+	pickFast := func(r rune) int {
+		for _, i := range order {
+			if fps[i].Runes.Contains(r) {
+				return i
+			}
+		}
+		return -1
+	}
+	testRunes := []rune{
+		'A', 'é', 'Ω', 'Д', 'ש', 'م', 'अ', 'ก', '한', '中', 'あ', 'ア',
+		'ა', 'ሀ', 'Ꭰ', 'ᚠ', '𓀀', '❯', '→', '∑', 0x10FFFD,
+	}
+	for _, r := range testRunes {
+		if got, want := pickFast(r), pickRef(r); got != want {
+			t.Errorf("rune %U: orderFallbackIndices picked %d (%q), linear better picked %d (%q)",
+				r, got, familyAt(fps, got), want, familyAt(fps, want))
+		}
+	}
+}
+
+func familyAt(fps []fontscan.Footprint, i int) string {
+	if i < 0 {
+		return "<none>"
+	}
+	return fps[i].Family
 }

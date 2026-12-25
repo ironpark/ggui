@@ -62,13 +62,30 @@ func TestTablesAreSortedAndDisjoint(t *testing.T) {
 func TestPresentationIsWithinCodepointsAndMayHold(t *testing.T) {
 	t.Parallel()
 	for _, p := range presentation {
-		for _, r := range []rune{p[0], p[1]} {
+		for r := p[0]; r <= p[1]; r++ {
 			if !inRangesLinear(r, codepoints[:]) {
 				t.Errorf("%U presents as emoji but is not an emoji code point", r)
 			}
-			if !MayHoldEmoji(string(r)) {
-				t.Errorf("MayHoldEmoji(%q) = false for an emoji-presentation code point", r)
+			var buf [utf8.UTFMax]byte
+			n := utf8.EncodeRune(buf[:], r)
+			lead := buf[0]
+			if lead < 0xE2 || (lead > 0xE2 && lead < 0xEF) {
+				t.Errorf("%U has UTF-8 lead byte %#x which would be skipped by MayHoldEmoji fast filter", r, lead)
 			}
+			if !MayHoldEmoji(string(buf[:n])) {
+				t.Errorf("MayHoldEmoji(%U) = false for an emoji-presentation code point", r)
+			}
+		}
+	}
+	for _, r := range []rune{'\ufe0f', '\u20e3'} {
+		var buf [utf8.UTFMax]byte
+		n := utf8.EncodeRune(buf[:], r)
+		lead := buf[0]
+		if lead < 0xE2 || (lead > 0xE2 && lead < 0xEF) {
+			t.Errorf("%U has UTF-8 lead byte %#x which would be skipped by MayHoldEmoji fast filter", r, lead)
+		}
+		if !MayHoldEmoji(string(buf[:n])) {
+			t.Errorf("MayHoldEmoji(%U) = false", r)
 		}
 	}
 }

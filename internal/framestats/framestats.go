@@ -478,13 +478,18 @@ func (s *IdleSampler) Close() {
 	idleMu.Unlock()
 }
 
+type lostKey struct {
+	name, why string
+}
+
 // What moved and why frames were painted whole.
 var (
-	mu       sync.Mutex
-	movers   []string
-	moved    = map[string]int64{}
-	lost     = map[string]int64{}
-	refusals = map[string]int64{}
+	mu        sync.Mutex
+	movers    []string
+	moved     = map[string]int64{}
+	lost      = map[lostKey]int64{}
+	lostOther int64
+	refusals  = map[string]int64{}
 	// dirtiers counts, by code address, what marked frames dirty. Most are
 	// a handful of sites, so the map stays small; past mostDirtiers it
 	// takes no new ones.
@@ -519,8 +524,13 @@ func SetMovers(m []string) {
 // paint that read the time outside every widget. Each makes the frame
 // after painted whole.
 func Lost(name, why string) {
+	k := lostKey{name: name, why: why}
 	mu.Lock()
-	countName(lost, name+" ("+why+")", 1)
+	if _, ok := lost[k]; !ok && len(lost) >= mostNames {
+		lostOther++
+	} else {
+		lost[k]++
+	}
 	mu.Unlock()
 }
 
@@ -585,7 +595,13 @@ func ReadReport() Report {
 	defer mu.Unlock()
 	r := Report{
 		Movers: slices.Clone(movers), Refusals: maps.Clone(refusals), Dirtiers: make(map[string]int64, len(dirtiers)),
-		Moved: maps.Clone(moved), Lost: maps.Clone(lost),
+		Moved: maps.Clone(moved), Lost: make(map[string]int64, len(lost)+1),
+	}
+	for k, v := range lost {
+		r.Lost[k.name+" ("+k.why+")"] += v
+	}
+	if lostOther > 0 {
+		r.Lost["other"] += lostOther
 	}
 	for k, v := range dirtiers {
 		r.Dirtiers[k.why+" "+siteName(k.pc)] += v

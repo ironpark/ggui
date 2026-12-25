@@ -7,9 +7,12 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/fontsys"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/internal/third_party/typesetting/bidi"
+	"github.com/ironpark/ggui/internal/xutil"
 	"golang.org/x/image/font/gofont/goregular"
 )
 
@@ -290,5 +293,107 @@ func TestRenderDrawsNoWeightAsRegular(t *testing.T) {
 	}
 	if got, want := ink(0), ink(400); got != want {
 		t.Errorf("no weight drew %d of ink, want Regular's %d (Thin is %d)", got, want, ink(100))
+	}
+}
+
+func TestCaretAtMatchesLinearScan(t *testing.T) {
+	t.Parallel()
+	caretLinear := func(s string, ps []Piece, styles []LineStyle, x float64) int {
+		if len(ps) == 0 {
+			return 0
+		}
+		edge := func(p *Piece, right bool) int { return xutil.Pick(p.RTL != right, p.End, p.Start) }
+		if x <= ps[0].X {
+			return edge(&ps[0], false)
+		}
+		if last := &ps[len(ps)-1]; x >= last.X+last.W {
+			return edge(last, true)
+		}
+		for i := range ps {
+			p := &ps[i]
+			if x > p.X+p.W {
+				continue
+			}
+			best, bestD := p.Start, -1.0
+			for b := p.Start; ; b = grapheme.Next(s, b) {
+				d := p.OffsetX(s, styles, b) - x
+				d = max(d, -d)
+				if bestD < 0 || d < bestD {
+					best, bestD = b, d
+				}
+				if b >= p.End {
+					break
+				}
+			}
+			return best
+		}
+		return len(s)
+	}
+	st := Style{Font: fontsys.Builtin(), Size: 14, Weight: 400, LineHeight: 1.2}
+	cases := []struct {
+		name   string
+		s      string
+		styles []LineStyle
+		rtl    bool
+	}{
+		{"latin", "The quick brown fox jumps over the lazy dog", []LineStyle{{Start: 0, End: 43, Style: st}}, false},
+		{"mixed_ltr", "Reply from שלום עולם at 10:42 — مرحبا بالعالم!", nil, false},
+		{"mixed_rtl", "Reply from שלום עולם at 10:42 — مرحبا بالعالم!", nil, true},
+		{"emoji_combining", "Hello 👍🏽 e\u0301te\u0301 👩‍👩‍👧 world", nil, false},
+		{"with_object", "ab" + ObjectText + "cd", []LineStyle{
+			{Start: 0, End: 2, Style: st, PadEnd: 4},
+			{Start: 2, End: 2 + len(ObjectText), Style: st, Object: &Object{W: 20, Ascent: 10, Descent: 2}},
+			{Start: 2 + len(ObjectText), End: 4 + len(ObjectText), Style: st, PadStart: 4},
+		}, false},
+	}
+	for _, tc := range cases {
+		styles := tc.styles
+		if styles == nil {
+			styles = []LineStyle{{Start: 0, End: len(tc.s), Style: st}}
+		}
+		ps := LayoutLine(tc.s, styles, tc.rtl, "")
+		w := Width(ps)
+		for x := -10.0; x <= w+10.0; x += 2.5 {
+			got := CaretAt(tc.s, ps, styles, x)
+			want := caretLinear(tc.s, ps, styles, x)
+			if got != want {
+				t.Errorf("%s at x=%v: CaretAt=%d, linear=%d", tc.name, x, got, want)
+			}
+		}
+	}
+}
+
+func TestDrawCachesPlainAndRTLGlyphs(t *testing.T) {
+	t.Parallel()
+	st := Style{Font: fontsys.Builtin(), Size: 14, Weight: 400, LineHeight: 1.2}
+	img := ggfx.NewImage(300, 32)
+	var op text.DrawOptions
+	col := func(int) color.Color { return color.Black }
+	place := func(*text.DrawOptions) {}
+
+	// Plain LTR caches plainState and glyphFace.
+	sLTR := "Hello cached world"
+	stLTR := []LineStyle{{Start: 0, End: len(sLTR), Style: st}}
+	psLTR := LayoutLine(sLTR, stLTR, false, "")
+	specLTR := DrawSpec{S: sLTR, Pieces: psLTR, Styles: stLTR, Scale: 1, Baseline: 20}
+	Draw(img, &op, specLTR, col, place)
+	if psLTR[0].glyphFace == nil || psLTR[0].plainState != 1 {
+		t.Fatalf("LTR draw did not cache glyphFace=%v plainState=%d", psLTR[0].glyphFace, psLTR[0].plainState)
+	}
+	Draw(img, &op, specLTR, col, place)
+
+	// RTL caches glyphs per segment and invalidates on scale change.
+	sRTL := "مرحبا بالعالم שלום"
+	stRTL := []LineStyle{{Start: 0, End: len(sRTL), Style: st}}
+	psRTL := LayoutLine(sRTL, stRTL, true, "")
+	specRTL := DrawSpec{S: sRTL, Pieces: psRTL, Styles: stRTL, Scale: 1, Baseline: 20}
+	Draw(img, &op, specRTL, col, place)
+	if len(psRTL) == 0 || len(psRTL[0].segs) == 0 || psRTL[0].segs[0].glyphFace == nil || psRTL[0].segs[0].glyphScale != 1 {
+		t.Fatalf("RTL draw did not cache segment glyphs: %+v", psRTL)
+	}
+	specRTL.Scale = 2
+	Draw(img, &op, specRTL, col, place)
+	if psRTL[0].segs[0].glyphScale != 2 {
+		t.Fatalf("RTL segment glyphScale = %v after scale change, want 2", psRTL[0].segs[0].glyphScale)
 	}
 }

@@ -106,10 +106,72 @@ type fallbackChoices struct {
 	sync.Mutex
 	families map[string]*Font
 	runes    map[rune]*Font
-	runeLens map[int]int // a footprint's rune count, by its index in systemIndex
 }
 
-var systemFallbacks = fallbackChoices{families: map[string]*Font{}, runes: map[rune]*Font{}, runeLens: map[int]int{}}
+var systemFallbacks = fallbackChoices{families: map[string]*Font{}, runes: map[rune]*Font{}}
+
+// systemFallbackOrder holds the indices into systemIndex of eligible fallback
+// footprints, pre-filtered and pre-sorted by fallback priority so that
+// SystemFallback can return on the first matching footprint.
+var systemFallbackOrder = sync.OnceValue(func() []int {
+	return orderFallbackIndices(systemIndex())
+})
+
+// orderFallbackIndices filters fps to eligible fallback footprints and returns
+// their indices in priority order: upright first, higher fallbackRank first,
+// fewer covered runes first, lexicographically earlier family first, and
+// weight closest to regular first, preserving original order on ties.
+func orderFallbackIndices(fps []fontscan.Footprint) []int {
+	type candidate struct {
+		idx     int
+		upright bool
+		rank    int
+		runeLen int
+		family  string
+		wdist   int
+	}
+	cands := make([]candidate, 0, len(fps))
+	for i := range fps {
+		fp := &fps[i]
+		// A family starting with a dot is private to macOS: its own
+		// interface faces, helpers such as .Keyboard, and script faces.
+		if fp.Family == "lastresort" || strings.Contains(fp.Family, "emoji") || strings.HasPrefix(fp.Family, ".") {
+			continue
+		}
+		rl := fp.Runes.Len()
+		cands = append(cands, candidate{
+			idx:     i,
+			upright: fp.Aspect.Style == font.StyleNormal,
+			rank:    fallbackRank(fp.Family, rl),
+			runeLen: rl,
+			family:  fp.Family,
+			wdist:   weightDistance(fp.Aspect.Weight),
+		})
+	}
+	slices.SortStableFunc(cands, func(a, b candidate) int {
+		if a.upright != b.upright {
+			if a.upright {
+				return -1
+			}
+			return 1
+		}
+		if a.rank != b.rank {
+			return b.rank - a.rank
+		}
+		if a.runeLen != b.runeLen {
+			return a.runeLen - b.runeLen
+		}
+		if a.family != b.family {
+			return strings.Compare(a.family, b.family)
+		}
+		return a.wdist - b.wdist
+	})
+	order := make([]int, len(cands))
+	for i, c := range cands {
+		order[i] = c.idx
+	}
+	return order
+}
 
 // SystemFallback returns a system font that has r, for text whose fonts
 // lack it, or nil if none has. Of the fonts that have r it prefers an
@@ -126,16 +188,12 @@ func SystemFallback(r rune) *Font {
 		return f
 	}
 	fps := systemIndex()
+	order := systemFallbackOrder()
 	best := -1
-	for i := range fps {
-		fp := &fps[i]
-		// A family starting with a dot is private to macOS: its own
-		// interface faces, helpers such as .Keyboard, and script faces.
-		if !fp.Runes.Contains(r) || fp.Family == "lastresort" || strings.Contains(fp.Family, "emoji") || strings.HasPrefix(fp.Family, ".") {
-			continue
-		}
-		if best < 0 || s.better(fps, i, best) {
+	for _, i := range order {
+		if fps[i].Runes.Contains(r) {
 			best = i
+			break
 		}
 	}
 	var f *Font
@@ -151,35 +209,6 @@ func SystemFallback(r rune) *Font {
 	}
 	s.runes[r] = f
 	return f
-}
-
-// better reports whether footprint i of fps makes a better fallback than
-// footprint j. s must be locked.
-func (s *fallbackChoices) better(fps []fontscan.Footprint, i, j int) bool {
-	a, b := &fps[i], &fps[j]
-	if ua, ub := a.Aspect.Style == font.StyleNormal, b.Aspect.Style == font.StyleNormal; ua != ub {
-		return ua
-	}
-	la, lb := s.runeLen(fps, i), s.runeLen(fps, j)
-	if ra, rb := fallbackRank(a.Family, la), fallbackRank(b.Family, lb); ra != rb {
-		return ra > rb
-	}
-	if la != lb {
-		return la < lb
-	}
-	if a.Family != b.Family {
-		return a.Family < b.Family
-	}
-	return weightDistance(a.Aspect.Weight) < weightDistance(b.Aspect.Weight)
-}
-
-func (s *fallbackChoices) runeLen(fps []fontscan.Footprint, i int) int {
-	n, ok := s.runeLens[i]
-	if !ok {
-		n = fps[i].Runes.Len()
-		s.runeLens[i] = n
-	}
-	return n
 }
 
 // panUnicodeRunes is the coverage past which a font is taken to cover all

@@ -24,14 +24,31 @@ import (
 func lineBreaks(p string) []int {
 	c := &lineBreakCache
 	c.Lock()
-	defer c.Unlock()
 	if breaks, ok := c.cur[p]; ok {
+		c.Unlock()
 		return breaks
 	}
-	breaks, ok := c.prev[p]
-	if !ok {
-		breaks = findLineBreaks(p)
+	if breaks, ok := c.prev[p]; ok {
+		storeLineBreaksLocked(p, breaks)
+		c.Unlock()
+		return breaks
 	}
+	c.Unlock()
+
+	breaks := findLineBreaks(p)
+
+	c.Lock()
+	if existing, ok := c.cur[p]; ok {
+		c.Unlock()
+		return existing
+	}
+	storeLineBreaksLocked(p, breaks)
+	c.Unlock()
+	return breaks
+}
+
+func storeLineBreaksLocked(p string, breaks []int) {
+	c := &lineBreakCache
 	if len(c.cur) >= lineBreakCacheSize {
 		// Forget what was not asked about since the last turnover.
 		c.prev, c.cur = c.cur, make(map[string][]int, lineBreakCacheSize)
@@ -43,7 +60,6 @@ func lineBreaks(p string) []int {
 	// an editor's document, which a new one replaces at each keystroke,
 	// and as a key it would keep that whole text alive for each line.
 	c.cur[strings.Clone(p)] = breaks
-	return breaks
 }
 
 // lineBreakCacheSize is how many paragraphs' breaks lineBreakCache holds at
@@ -74,6 +90,8 @@ func findLineBreaks(p string) []int {
 	var seg segmenter.Segmenter
 	seg.Init(runes)
 	var breaks []int
+	var gbounds []int
+	gi := 0
 	for it := seg.LineIterator(); it.Next(); {
 		l := it.Line()
 		end := l.Offset + len(l.Text)
@@ -83,8 +101,18 @@ func findLineBreaks(p string) []int {
 		// UAX #14 and #29 class some runes apart: an emoji modifier after a
 		// combining mark is a break opportunity, though the two make one
 		// grapheme cluster. A line never breaks a cluster.
-		if b := offsets[end]; b < len(p) && grapheme.Next(p, grapheme.Prev(p, b)) != b {
-			continue
+		if b := offsets[end]; b < len(p) {
+			if !(b > 0 && p[b-1] < utf8.RuneSelf && p[b] < utf8.RuneSelf && !(p[b-1] == '\r' && p[b] == '\n')) {
+				if gbounds == nil {
+					gbounds = grapheme.Bounds(p)
+				}
+				for gi < len(gbounds) && gbounds[gi] < b {
+					gi++
+				}
+				if gi >= len(gbounds) || gbounds[gi] != b {
+					continue
+				}
+			}
 		}
 		breaks = append(breaks, offsets[end])
 	}

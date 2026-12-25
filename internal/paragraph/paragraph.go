@@ -2,6 +2,7 @@ package paragraph
 
 import (
 	"math"
+	"sort"
 
 	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/textlayout"
@@ -284,15 +285,24 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 	if truncated {
 		spans = spans[:maxLines]
 	}
-	p.Lines = p.Lines[:0]
+	oldLen := len(p.Lines)
+	if cap(p.Lines) < len(spans) {
+		p.Lines = append(p.Lines[:cap(p.Lines)], make([]Line, len(spans)-cap(p.Lines))...)
+	}
+	p.Lines = p.Lines[:len(spans)]
+	for i := len(spans); i < oldLen; i++ {
+		p.Lines[:oldLen][i] = Line{}
+	}
 	for i, sp := range spans {
-		ln := Line{Start: sp.Start, End: sp.End}
+		styles := p.Lines[i].Styles
+		clear(styles)
+		p.Lines[i] = Line{Start: sp.Start, End: sp.End, Styles: styles[:0]}
+		ln := &p.Lines[i]
 		ell, cut := -1, truncated && i == len(spans)-1 || ellipsis && !textlayout.Fits(p.width(sp.Start, sp.End), maxW)
 		if cut {
 			ln.End, ell = p.cut(sp.Start, sp.End, maxW)
 		}
-		p.buildLine(&ln, cut, ell)
-		p.Lines = append(p.Lines, ln)
+		p.buildLine(ln, cut, ell)
 	}
 	// Baselines: a line's ascent below the previous one's descent, with
 	// the larger of the two lines' leading between, so that one style
@@ -447,13 +457,14 @@ func (p *Paragraph) LineX(i int, w, align float64) float64 {
 // LineAt returns the line at y below the paragraph's top: the one whose
 // band, split halfway between baselines, holds it.
 func (p *Paragraph) LineAt(y float64) int {
-	for i := 0; i+1 < len(p.Lines); i++ {
-		a, b := &p.Lines[i], &p.Lines[i+1]
-		if y < (a.Baseline+a.Descent+b.Baseline-b.Ascent)/2 {
-			return i
-		}
+	n := len(p.Lines)
+	if n <= 1 {
+		return 0
 	}
-	return max(len(p.Lines)-1, 0)
+	return sort.Search(n-1, func(i int) bool {
+		a, b := &p.Lines[i], &p.Lines[i+1]
+		return y < (a.Baseline+a.Descent+b.Baseline-b.Ascent)/2
+	})
 }
 
 // OffsetAt returns the text offset nearest at, a point relative to the
@@ -471,8 +482,15 @@ func (p *Paragraph) OffsetAt(at layout.Point, w, align float64) int {
 // Rects yields the boxes, relative to the paragraph's top-left corner,
 // that cover Text[lo:hi] in a box w wide aligned at align.
 func (p *Paragraph) Rects(lo, hi int, w, align float64, yield func(layout.Rect)) {
-	for i := range p.Lines {
+	if lo >= hi || len(p.Lines) == 0 {
+		return
+	}
+	i := sort.Search(len(p.Lines), func(i int) bool { return p.Lines[i].End > lo })
+	for ; i < len(p.Lines); i++ {
 		ln := &p.Lines[i]
+		if ln.Start >= hi {
+			break
+		}
 		a, b := max(lo, ln.Start), min(hi, ln.End)
 		if a >= b {
 			continue

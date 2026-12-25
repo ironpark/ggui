@@ -71,6 +71,16 @@ func BenchmarkOutlineContains(b *testing.B) {
 	}
 }
 
+func BenchmarkOutlineContainsOutside(b *testing.B) {
+	o := benchOutline()
+	o.Polygons()
+	i := 0
+	for b.Loop() {
+		sinkBool = o.Contains(layout.Pt(float64(300+i%200), float64(200+i%100)))
+		i += 7
+	}
+}
+
 // BenchmarkOutlinePolygons flattens an outline again after a change.
 func BenchmarkOutlinePolygons(b *testing.B) {
 	o := benchOutline()

@@ -90,3 +90,68 @@ func BenchmarkFaceSteadyFrames(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkFaceParallel(b *testing.B) {
+	f := emojiChain(b)
+	f.Face(14, 400, nil)
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			f.Face(14, 400, nil)
+		}
+	})
+}
+
+func BenchmarkMayHoldEmojiHangulCJK(b *testing.B) {
+	s := "빠른 갈색 여우가 게으른 개를 뛰어넘습니다. 素早い茶色の狐が怠惰な犬を飛び越えます。敏捷的棕色狐狸跳过了懒惰的狗。"
+	b.SetBytes(int64(len(s)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if MayHoldEmoji(s) {
+			b.Fatal("unexpected emoji")
+		}
+	}
+}
+
+func BenchmarkMayHoldEmojiLatin(b *testing.B) {
+	s := "The quick brown fox jumps over the lazy dog, again and again, without any emoji at all."
+	b.SetBytes(int64(len(s)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if MayHoldEmoji(s) {
+			b.Fatal("unexpected emoji")
+		}
+	}
+}
+
+func BenchmarkPickerPickReused(b *testing.B) {
+	f := emojiChain(b)
+	p := f.Picker(400)
+	text := "Hello, world 안녕하세요 مرحبا 👍 0123456789 — The quick brown fox jumps over the lazy dog."
+	b.ReportAllocs()
+	for b.Loop() {
+		for _, r := range text {
+			p.Pick(r)
+		}
+	}
+}
+
+func BenchmarkSystemFallbackMiss(b *testing.B) {
+	// Warm up systemIndex and family map first so we measure only the fallback scan.
+	runes := []rune{'한', '中', 'あ', 'م', 'ש', 'ก', 'अ', 'Д', 'Ω', '𓀀', 0x10FFFD}
+	for _, r := range runes {
+		SystemFallback(r)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		b.StopTimer()
+		systemFallbacks.Lock()
+		clear(systemFallbacks.runes)
+		systemFallbacks.Unlock()
+		b.StartTimer()
+		for _, r := range runes {
+			SystemFallback(r)
+		}
+	}
+}

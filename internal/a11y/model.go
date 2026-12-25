@@ -19,6 +19,7 @@ package a11y
 
 import (
 	"reflect"
+	"sort"
 	"strings"
 
 	"github.com/ironpark/ggui/layout"
@@ -256,14 +257,11 @@ func (r TextRun) At(b int) float64 {
 	if len(r.Stops) == 0 {
 		return 0
 	}
-	last := r.Stops[0]
-	for _, s := range r.Stops {
-		if s.Byte > b {
-			break
-		}
-		last = s
+	i := sort.Search(len(r.Stops), func(i int) bool { return r.Stops[i].Byte > b })
+	if i == 0 {
+		return r.Stops[0].X
 	}
-	return last.X
+	return r.Stops[i-1].X
 }
 
 // Key returns h as a map key, or nil when h cannot be one: a handler

@@ -53,7 +53,7 @@ type Font struct {
 
 	// mu guards the cache, which probes on goroutines of their own fill
 	// at once from a font they share.
-	mu         sync.Mutex
+	mu         sync.RWMutex
 	used       bool // a face has been made, so something may have measured with f
 	generation uint64
 	// faces and oldFaces are the faces asked for lately, in two
@@ -251,9 +251,9 @@ func (f *Font) ForWeight(w Weight) (*Font, bool) {
 	if lo, hi, ok := f.weightAxis(); ok && float32(w) >= lo && float32(w) <= hi {
 		return f, true
 	}
-	f.mu.Lock()
+	f.mu.RLock()
 	best := f.nearestWeightLocked(w)
-	f.mu.Unlock()
+	f.mu.RUnlock()
 	_, _, axis := best.weightAxis()
 	return best, axis
 }
@@ -416,13 +416,28 @@ func (f *Font) FaceFor(size float64, weight Weight, emoji *EmojiChoice) text.Fac
 // SpacedFaceFor is FaceFor with spacing pixels added after each letter.
 func (f *Font) SpacedFaceFor(size float64, weight Weight, spacing float64, emoji *EmojiChoice) text.Face {
 	f = f.Resolve()
-	f.mu.Lock()
+	gen := generation.Load()
+	f.mu.RLock()
 	noFb := f.noFallback.Load()
 	key := faceKey{size: size, weight: weight, spacing: spacing}
 	if !noFb {
 		key.emoji = emoji
 	}
-	if gen := generation.Load(); f.generation != gen {
+	if f.generation == gen {
+		if face, ok := f.faces[key]; ok {
+			f.mu.RUnlock()
+			return face
+		}
+	}
+	f.mu.RUnlock()
+
+	f.mu.Lock()
+	noFb = f.noFallback.Load()
+	key = faceKey{size: size, weight: weight, spacing: spacing}
+	if !noFb {
+		key.emoji = emoji
+	}
+	if gen = generation.Load(); f.generation != gen {
 		f.faces, f.oldFaces = nil, nil
 		f.generation = gen
 	}
@@ -439,7 +454,6 @@ func (f *Font) SpacedFaceFor(size float64, weight Weight, spacing float64, emoji
 	own, axis := f.forWeightLocked(weight)
 	fallbacks := slices.Clone(f.fallbacks)
 	sys := f.systemFallbackLocked()
-	gen := f.generation
 	f.mu.Unlock()
 
 	face := f.buildFace(chainSpec{own: own, axis: axis, sys: sys, noFb: noFb}, fallbacks, size, weight, spacing, key.emoji)

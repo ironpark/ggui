@@ -59,6 +59,36 @@ func BenchmarkMoveByWord(b *testing.B) {
 	}
 }
 
+// Moving backward by word across a long single line (exercises runStart).
+func BenchmarkMoveByWordBackward(b *testing.B) {
+	line := strings.Repeat("The quick brown fox jumps over the lazy dog, fast! ", 40)
+	var e Editor
+	e.SetText(line)
+	b.ReportAllocs()
+	for b.Loop() {
+		e.MoveTo(len(line), false)
+		for e.Caret > 0 {
+			e.MoveBy(-1, true, false)
+		}
+	}
+}
+
+// Non-coalesced edits in a 128 KiB document (exercises push / undo delta).
+func BenchmarkEditLargeDocNoCoalesce(b *testing.B) {
+	doc := strings.Repeat(benchDoc, 128<<10/len(benchDoc))
+	now := time.Unix(0, 0)
+	e := Editor{Now: func() time.Time { return now }}
+	e.SetText(doc)
+	e.MoveTo(e.Snap(len(doc)/2), false)
+	b.ReportAllocs()
+	for b.Loop() {
+		now = now.Add(2 * time.Second)
+		e.Replace("x")
+		now = now.Add(2 * time.Second)
+		e.Backspace(false)
+	}
+}
+
 // Undoing and redoing a long history.
 func BenchmarkUndoRedo(b *testing.B) {
 	now := time.Unix(0, 0)

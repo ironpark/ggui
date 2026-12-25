@@ -18,12 +18,28 @@ func TestIndexFoldIgnoresCase(t *testing.T) {
 		{"ÄBC äbc", "äbc", 1, 5, 9},
 		{"abc", "x", 0, -1, -1},
 		{"abc", "", 0, -1, -1},
-		{"Kelvin", "kelvin", 0, 0, 8}, // the Kelvin sign lowers to k
+		{"Kelvin", "kelvin", 0, 0, 8},     // the Kelvin sign lowers to k
+		{"kelvin", "Kelvin", 0, 0, 6},     // Kelvin needle matches ASCII k
+		{"İstanbul", "istanbul", 0, 0, 9}, // U+0130 lowers to i
+		{"foo 123 bar", "123", 0, 4, 7},
 		{"abc", "abc", -3, 0, 3},
 		{"ab", "abc", 0, -1, -1},
 	} {
 		if lo, hi := IndexFold(c.s, c.needle, c.from); lo != c.lo || hi != c.hi {
 			t.Errorf("IndexFold(%q, %q, %d) = %d, %d; want %d, %d", c.s, c.needle, c.from, lo, hi, c.lo, c.hi)
+		}
+	}
+}
+
+// TestIndexFoldNonASCIIToLowerInvariant proves that among all non-ASCII
+// Unicode code points, only U+0130 ('i') and U+212A ('k') lower into ASCII.
+func TestIndexFoldNonASCIIToLowerInvariant(t *testing.T) {
+	t.Parallel()
+	for r := rune(utf8.RuneSelf); r <= unicode.MaxRune; r++ {
+		if l := unicode.ToLower(r); l < utf8.RuneSelf {
+			if l != 'i' && l != 'k' {
+				t.Fatalf("unexpected non-ASCII rune %U lowers to ASCII %q (%U)", r, l, l)
+			}
 		}
 	}
 }
