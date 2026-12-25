@@ -4,7 +4,6 @@
 package chart
 
 import (
-	"fmt"
 	"image/color"
 	"maps"
 	"math"
@@ -224,9 +223,41 @@ type chartCore struct {
 	sampleCacheHoriz                                               bool
 	started                                                        time.Time
 	textCache                                                      map[chartTextKey]*chartText
-	textLayout                                                     uint64 // counts Layouts, so a cached label re-measures once under each
+	textLayout                                                     uint64 // counts text-affecting Layouts, so a cached label re-measures only when needed
+	textEnv                                                        chartTextEnvKey
+	textEnvValid                                                   bool
+	gridLineTheme                                                  *theme.Theme
+	gridLineThemeID                                                uint64
+	yTickCache                                                     yAxisTickCache
+	catLabels                                                      []string
 	curves                                                         [][]chartCurvePaths
 	curveSize                                                      ggui.Size
+	curvesValid                                                    bool
+	curvesTraced                                                   bool
+}
+
+type chartTextEnvKey struct {
+	theme      *theme.Theme
+	themeID    uint64
+	font       *ggui.Font
+	size       float64
+	lineHeight float64
+	weight     ggui.FontWeight
+	tracking   float64
+	italic     ggui.ItalicState
+	fontGen    uint64
+	scale      float64
+	textScale  float64
+	dir        ggui.TextDirection
+	lang       string
+}
+
+type yAxisTickCache struct {
+	lo, hi   float64
+	count    int
+	expanded bool
+	valid    bool
+	labels   []string
 }
 
 func newChartCore(kind Kind, data []Datum, config Config) *chartCore {
@@ -1088,13 +1119,42 @@ func (c *chartCore) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.words = ui.StringsOf(env)
 	c.theme = themeOf(env)
 	c.reduced = env.ReducedMotion()
-	c.gridLine = fade(c.theme.Border, .5) // shadcn strokes the grid at border/50
-	c.textLayout++                        // cached labels re-measure under env as they are next used
+	themeID := c.theme.ID()
+	if c.gridLine == nil || c.gridLineTheme != c.theme || c.gridLineThemeID != themeID {
+		c.gridLineTheme = c.theme
+		c.gridLineThemeID = themeID
+		c.gridLine = fade(c.theme.Border, .5) // shadcn strokes the grid at border/50
+	}
+	c.syncTextEnv(env, c.theme, themeID)
 	h := c.height
 	if !c.heightSet && cs.MinH > 0 && cs.MaxH < ggui.Unbounded {
 		h = cs.MaxH
 	}
 	return cs.Constrain(ggui.Sz(bounded(cs.MaxW, 400), h))
+}
+
+func (c *chartCore) syncTextEnv(env ggui.Env, th *theme.Theme, themeID uint64) {
+	ts := env.Text()
+	key := chartTextEnvKey{
+		theme:      th,
+		themeID:    themeID,
+		font:       ts.Font,
+		size:       ts.Size,
+		lineHeight: ts.LineHeight,
+		weight:     ts.Weight,
+		tracking:   ts.Tracking,
+		italic:     ts.Italic,
+		fontGen:    ggui.InternalFontGeneration(widgetseal.Token{}),
+		scale:      ggui.CurrentScale(),
+		textScale:  env.TextScale(),
+		dir:        env.Direction(),
+		lang:       env.Language(),
+	}
+	if !c.textEnvValid || c.textEnv != key {
+		c.textEnv = key
+		c.textEnvValid = true
+		c.textLayout++ // cached labels re-measure under env as they are next used
+	}
 }
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 func (c *chartCore) value(i, j int) (float64, bool) {
@@ -1178,20 +1238,25 @@ func (c *chartCore) name() string {
 func (c *chartCore) Semantics() (ggui.Role, string) { return c.inter.Role, c.name() }
 
 func (c *chartCore) Describe() ggui.SemanticsNode {
-	var b strings.Builder
 	i := c.active
 	if i < 0 {
 		i = c.selected
 	}
+	var val string
 	if i >= 0 && i < len(c.data) {
+		var b strings.Builder
 		b.WriteString(c.tooltipLabel(i))
 		for j, s := range c.config {
 			if v, ok := c.value(i, j); ok {
-				fmt.Fprintf(&b, ", %s: %s", seriesLabel(s), c.formatValue(i, j, v))
+				b.WriteString(", ")
+				b.WriteString(seriesLabel(s))
+				b.WriteString(": ")
+				b.WriteString(c.formatValue(i, j, v))
 			}
 		}
+		val = b.String()
 	}
-	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Value: b.String(), Description: c.words.OrDefault().ChartHelp, Min: 0, Max: float64(max(0, len(c.data)-1)), Now: float64(max(0, i)), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
+	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Value: val, Description: c.words.OrDefault().ChartHelp, Min: 0, Max: float64(max(0, len(c.data)-1)), Now: float64(max(0, i)), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
 }
 
 // Act lets assistive technologies explore chart categories without a pointer.

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // dump writes blocks in a short notation the expectations below are
@@ -387,6 +388,91 @@ func BenchmarkReparseStream(b *testing.B) {
 		for i := 16; i <= len(doc); i += 16 {
 			prev = Reparse(prev, doc[:i-16], doc[:i], true)
 		}
+	}
+}
+
+// BenchmarkReparseIntoStream follows a reply as it streams in, reusing the
+// owned block slice in place via ReparseInto instead of cloning the prefix.
+func BenchmarkReparseIntoStream(b *testing.B) {
+	doc := benchDoc()
+	b.SetBytes(int64(len(doc)))
+	for b.Loop() {
+		var prev []Block
+		for i := 16; i <= len(doc); i += 16 {
+			prev, _ = ReparseInto(prev, doc[:i-16], doc[:i], true)
+		}
+	}
+}
+
+func TestBlockPackedSize(t *testing.T) {
+	t.Parallel()
+	if sz := unsafe.Sizeof(Block{}); sz > 184 {
+		t.Fatalf("sizeof(Block) = %d, want <= 184", sz)
+	}
+}
+
+func TestValidDomainEdgeCases(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		host string
+		want bool
+	}{
+		{"example.com", true},
+		{"sub.example.com", true},
+		{"a_b.example.com", true},
+		{"a_b.c_d.example.com", true},
+		{"example_1.com", false},
+		{"example.com_1", false},
+		{"localhost", false},
+		{"", false},
+		{".example.com", false},
+		{"example.com.", false},
+		{"a..b", false},
+		{"bad!host.com", false},
+	} {
+		if got := validDomain(tc.host); got != tc.want {
+			t.Errorf("validDomain(%q) = %v, want %v", tc.host, got, tc.want)
+		}
+	}
+}
+
+func TestReparseIntoFollowsAGrowingSource(t *testing.T) {
+	t.Parallel()
+	doc := benchDoc()[:3000] + "\r\n> - quote\n> lazy\nSetext\n---\n| x |\n|:-:|\n"
+	for _, stream := range []bool{false, true} {
+		var prev []Block
+		prevSrc := ""
+		for i := 0; i <= len(doc); i++ {
+			src := doc[:i]
+			got, kept := ReparseInto(prev, prevSrc, src, stream)
+			want := parse(src, stream)
+			if dump(got) != dump(want) {
+				t.Fatalf("stream %v at %d: ReparseInto\n%s\nparsed\n%s", stream, i, dump(got), dump(want))
+			}
+			if kept < 0 || kept > len(got) {
+				t.Fatalf("stream %v at %d: invalid kept=%d for len=%d", stream, i, kept, len(got))
+			}
+			for j := range kept {
+				if !Equal(got[j], want[j]) || got[j].Pos != want[j].Pos || got[j].End != want[j].End {
+					t.Fatalf("stream %v at %d: kept block %d mismatch", stream, i, j)
+				}
+			}
+			prev, prevSrc = got, src
+		}
+	}
+}
+
+func TestReparseDoesNotMutatePrev(t *testing.T) {
+	t.Parallel()
+	src1 := "para1\n\npara2\n\npara3"
+	prev := Parse(src1)
+	snap := dump(prev)
+	// Ensure prev has spare capacity so a mutating append would overwrite prev.
+	backed := make([]Block, len(prev), len(prev)+4)
+	copy(backed, prev)
+	_ = Reparse(backed, src1, src1+" extended\n\npara4", false)
+	if got := dump(backed); got != snap {
+		t.Fatalf("Reparse mutated caller slice: got %s, want %s", got, snap)
 	}
 }
 

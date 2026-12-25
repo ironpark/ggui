@@ -86,3 +86,22 @@ func BenchmarkTableScroll(b *testing.B) {
 		p.Step(16 * time.Millisecond)
 	}
 }
+
+func BenchmarkTableMultiColumnScroll(b *testing.B) {
+	rows := ggui.State(indexedRows(100_000))
+	table := ui.Table(rows, func(r indexedRow) int { return r.ID },
+		ui.TextCol("ID", func(r indexedRow) string { return fmt.Sprintf("#%d", r.ID) }).W(80).Right(),
+		ui.TextCol("Name", func(r indexedRow) string { return r.Name }).Grow(2),
+		ui.TextCol("Group", func(r indexedRow) string { return "Core" }).Center().Resizable(),
+		ui.TextCol("Role", func(r indexedRow) string { return "Member" }).W(120),
+		ui.TextCol("Status", func(r indexedRow) string { return "Active" }).Right(),
+	).Dividers(true).Height(600)
+	p := ggui.NewWindowProbe(func() ggui.Widget { return table }, ggui.Sz(800, 600))
+	defer p.Close()
+	p.Step(0)
+	b.ReportAllocs()
+	for b.Loop() {
+		p.Trackpad(ggui.Pt(200, 300), ggui.Pt(0, -30))
+		p.Step(16 * time.Millisecond)
+	}
+}

@@ -1,6 +1,9 @@
 package markdown
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // The block parser is CommonMark's: each line first continues the blocks
 // still open, from the document down, then may start new ones, and what is
@@ -40,6 +43,48 @@ type node struct {
 	tight bool
 
 	align []Align // a table's
+
+	// Inline backing arrays for small blocks so typical paragraphs, headings,
+	// and list items avoid separate slice header heap allocations.
+	linesBuf    [2]string
+	childrenBuf [4]*node
+}
+
+type nodeArena struct {
+	slabs []*[64]node
+	slab  int
+	idx   int
+}
+
+func (a *nodeArena) alloc() *node {
+	if a.slab >= len(a.slabs) {
+		a.slabs = append(a.slabs, new([64]node))
+	}
+	n := &a.slabs[a.slab][a.idx]
+	a.idx++
+	if a.idx == len(a.slabs[0]) {
+		a.slab++
+		a.idx = 0
+	}
+	return n
+}
+
+func (a *nodeArena) reset(maxSlabs int) {
+	for i := range a.slab {
+		clear(a.slabs[i][:])
+	}
+	if a.slab < len(a.slabs) && a.idx > 0 {
+		clear(a.slabs[a.slab][:a.idx])
+	}
+	if len(a.slabs) > maxSlabs {
+		clear(a.slabs[maxSlabs:])
+		a.slabs = a.slabs[:maxSlabs]
+	}
+	a.slab, a.idx = 0, 0
+}
+
+var parserPool = sync.Pool{
+	New: func() any { return new(parser) },
 }
 
 // listData is what a list marker says: what kind of list, and where an
@@ -75,11 +120,70 @@ type parser struct {
 	indented   bool
 	blank      bool
 	inlineTail *node // under ParseStream, the leaf the source ends in
+	nodes      nodeArena
+	ip         inlineParser
+	rowBuf     []string
+}
+
+func acquireParser(src string, stream bool) *parser {
+	p := parserPool.Get().(*parser)
+	p.src = src
+	p.stream = stream
+	p.starts = p.starts[:0]
+	p.ends = p.ends[:0]
+	p.lastOpen = false
+	p.doc = nil
+	p.tip = nil
+	p.oldtip = nil
+	p.matched = nil
+	p.allClosed = false
+	p.line = 0
+	p.consumed = false
+	p.ln = ""
+	p.off, p.col = 0, 0
+	p.partial = false
+	p.next, p.nextCol = 0, 0
+	p.indent = 0
+	p.indented = false
+	p.blank = false
+	p.inlineTail = nil
+	return p
+}
+
+func releaseParser(p *parser) {
+	p.src = ""
+	p.ln = ""
+	p.doc, p.tip, p.oldtip, p.matched, p.inlineTail = nil, nil, nil, nil, nil
+	if cap(p.starts) > 4096 {
+		p.starts, p.ends = nil, nil
+	} else {
+		p.starts = p.starts[:0]
+		p.ends = p.ends[:0]
+	}
+	if cap(p.rowBuf) > 256 {
+		p.rowBuf = nil
+	} else {
+		clear(p.rowBuf)
+		p.rowBuf = p.rowBuf[:0]
+	}
+	p.nodes.reset(8)
+	p.ip.resetPool()
+	parserPool.Put(p)
+}
+
+func (p *parser) newNode(k Kind) *node {
+	n := p.nodes.alloc()
+	n.kind = k
+	n.open = true
+	n.lines = n.linesBuf[:0]
+	n.children = n.childrenBuf[:0]
+	return n
 }
 
 func parse(src string, stream bool) []Block {
-	p := &parser{src: src, stream: stream}
-	p.doc = &node{kind: document, open: true}
+	p := acquireParser(src, stream)
+	defer releaseParser(p)
+	p.doc = p.newNode(document)
 	p.tip = p.doc
 	p.scanLines()
 	// Only a block still open where the source ends can be cut off inside
@@ -96,17 +200,26 @@ func parse(src string, stream bool) []Block {
 // scanLines reads each line of the source into the document.
 func (p *parser) scanLines() {
 	src := p.src
+	hasCR := strings.IndexByte(src, '\r') >= 0
+	hasNul := strings.IndexByte(src, 0) >= 0
 	for i := 0; i <= len(src); {
-		j := i
-		for j < len(src) && src[j] != '\n' && src[j] != '\r' {
-			j++
+		var j int
+		if nl := strings.IndexByte(src[i:], '\n'); nl >= 0 {
+			j = i + nl
+		} else {
+			j = len(src)
+		}
+		if hasCR {
+			if cr := strings.IndexByte(src[i:j], '\r'); cr >= 0 {
+				j = i + cr
+			}
 		}
 		if j == len(src) && i == len(src) && i > 0 {
 			break // the line ending of the last line ends the source
 		}
 		p.starts, p.ends = append(p.starts, i), append(p.ends, j)
 		ln := src[i:j]
-		if strings.IndexByte(ln, 0) >= 0 {
+		if hasNul && strings.IndexByte(ln, 0) >= 0 {
 			ln = strings.ReplaceAll(ln, "\x00", "�")
 		}
 		p.lastOpen = j == len(src)
@@ -462,7 +575,7 @@ func (p *parser) headingStart(s string) int {
 	p.closeUnmatched()
 	h := p.addChild(Heading)
 	h.level = n
-	h.lines = []string{headingText(s[n:])}
+	h.lines = append(h.lines, headingText(s[n:]))
 	return p.useLine()
 }
 
@@ -500,11 +613,15 @@ func (p *parser) setextStart(container *node, s string, c byte) int {
 		return 0
 	}
 	p.closeUnmatched()
-	h := &node{kind: Heading, parent: container.parent, open: true, start: container.start, end: p.line, level: 2}
+	h := p.newNode(Heading)
+	h.parent = container.parent
+	h.start = container.start
+	h.end = p.line
+	h.level = 2
 	if c == '=' {
 		h.level = 1
 	}
-	h.lines = []string{strings.TrimRight(strings.Join(container.lines, "\n"), " \t")}
+	h.lines = append(h.lines, strings.TrimRight(strings.Join(container.lines, "\n"), " \t"))
 	siblings := container.parent.children
 	siblings[len(siblings)-1] = h
 	p.tip = h
@@ -577,11 +694,12 @@ func (p *parser) tableStart(para *node, s string) bool {
 	if strings.IndexByte(s, '|') < 0 && strings.IndexByte(head, '|') < 0 {
 		return false
 	}
-	align, ok := delimiterRow(s)
+	align, ok := p.delimiterRow(s)
 	if !ok {
 		return false
 	}
-	cells := len(splitRow(head))
+	p.rowBuf = splitRowInto(p.rowBuf[:0], head)
+	cells := len(p.rowBuf)
 	// A stream cut off inside its delimiter row has its first cells; the
 	// rest are on their way.
 	partial := p.stream && p.lastOpen && len(align) < cells
@@ -604,14 +722,15 @@ func (p *parser) tableStart(para *node, s string) bool {
 	t := p.addChild(Table)
 	t.start = p.line - 1
 	t.align = align
-	t.lines = []string{head}
+	t.lines = append(t.lines, head)
 	return true
 }
 
 // delimiterRow reads s as a table's delimiter row: a cell of dashes per
 // column, a colon at an end aligning the column to it.
-func delimiterRow(s string) ([]Align, bool) {
-	cells := splitRow(s)
+func (p *parser) delimiterRow(s string) ([]Align, bool) {
+	p.rowBuf = splitRowInto(p.rowBuf[:0], s)
+	cells := p.rowBuf
 	align := make([]Align, 0, len(cells))
 	for _, c := range cells {
 		c = strings.Trim(c, " \t")
@@ -634,16 +753,15 @@ func delimiterRow(s string) ([]Align, bool) {
 	return align, len(align) > 0
 }
 
-// splitRow splits a table row at its unescaped pipes, leaving out the one
-// it starts with and the one it ends with. An escaped pipe stays escaped:
-// the cell's inline parse reads it.
-func splitRow(s string) []string {
+// splitRowInto appends the cells of a table row split at its unescaped pipes
+// into dst, leaving out the leading and trailing pipe. An escaped pipe stays
+// escaped: the cell's inline parse reads it.
+func splitRowInto(cells []string, s string) []string {
 	s = strings.Trim(s, " \t")
 	s = strings.TrimPrefix(s, "|")
 	if strings.HasSuffix(s, "|") && !escapedAt(s, len(s)-1) {
 		s = s[:len(s)-1]
 	}
-	var cells []string
 	start := 0
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
@@ -773,7 +891,10 @@ func (p *parser) addChild(k Kind) *node {
 	for !canContain(p.tip.kind, k) {
 		p.finalize(p.tip)
 	}
-	n := &node{kind: k, parent: p.tip, open: true, start: p.line, end: p.line}
+	n := p.newNode(k)
+	n.parent = p.tip
+	n.start = p.line
+	n.end = p.line
 	p.tip.children = append(p.tip.children, n)
 	p.tip = n
 	return n
@@ -877,10 +998,10 @@ func (p *parser) block(n *node) Block {
 	tail := n == p.inlineTail
 	switch n.kind {
 	case Paragraph:
-		b.Inlines = parseInlines(strings.TrimRight(strings.Join(n.lines, "\n"), " \t"), tail)
+		b.Inlines = p.ip.parse(strings.TrimRight(strings.Join(n.lines, "\n"), " \t"), tail)
 	case Heading:
-		b.Level = n.level
-		b.Inlines = parseInlines(n.lines[0], tail)
+		b.Level = int32(n.level)
+		b.Inlines = p.ip.parse(n.lines[0], tail)
 	case CodeBlock:
 		b.Info = n.info
 		b.Code = strings.Join(n.lines, "\n")
@@ -888,7 +1009,7 @@ func (p *parser) block(n *node) Block {
 	case Quote:
 		b.Children = p.blocks(n.children)
 	case List:
-		b.Ordered, b.Number, b.Tight = n.list.ordered, n.list.number, n.tight
+		b.Ordered, b.Number, b.Tight = n.list.ordered, int32(n.list.number), n.tight
 		b.Children = p.blocks(n.children)
 	case Item:
 		b = p.itemBlock(n, b)
@@ -914,8 +1035,11 @@ func (p *parser) tableBlock(n *node, b Block, tail bool) Block {
 	b.Align = n.align
 	cols := len(n.align)
 	b.Header = p.row(n.lines[0], cols, tail && len(n.lines) == 1)
-	for i, ln := range n.lines[1:] {
-		b.Rows = append(b.Rows, p.row(ln, cols, tail && i == len(n.lines)-2))
+	if len(n.lines) > 1 {
+		b.Rows = make([][]Cell, 0, len(n.lines)-1)
+		for i, ln := range n.lines[1:] {
+			b.Rows = append(b.Rows, p.row(ln, cols, tail && i == len(n.lines)-2))
+		}
 	}
 	return b
 }
@@ -923,11 +1047,13 @@ func (p *parser) tableBlock(n *node, b Block, tail bool) Block {
 // row parses a table row into cols cells: those it lacks are empty, those
 // past them are left out. An escaped pipe is a pipe, in a code span too.
 func (p *parser) row(ln string, cols int, tail bool) []Cell {
-	cells := splitRow(ln)
+	p.rowBuf = splitRowInto(p.rowBuf[:0], ln)
+	cells := p.rowBuf
 	row := make([]Cell, cols)
-	for i := range min(cols, len(cells)) {
+	limit := min(cols, len(cells))
+	for i := range limit {
 		text := strings.ReplaceAll(strings.Trim(cells[i], " \t"), `\|`, "|")
-		row[i] = parseInlines(text, tail && i == min(cols, len(cells))-1)
+		row[i] = p.ip.parse(text, tail && i == limit-1)
 	}
 	return row
 }

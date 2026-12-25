@@ -66,7 +66,13 @@ type Cell []Inline
 // Block is one block of a document. A field means something only for the
 // kinds its comment names; the rest are zero.
 type Block struct {
-	Kind Kind
+	Inlines  []Inline // Paragraph and Heading
+	Children []Block  // Quote and Item: blocks; List: its Items
+	Align    []Align  // Table: one per column
+	Header   []Cell   // Table: the heading row, one cell per column
+	Rows     [][]Cell // Table: the body, each row one cell per column
+	Info     string   // CodeBlock: a fence's info string, its language first; empty for an indented block
+	Code     string   // CodeBlock: its lines, a line feed apart, without the last line's
 
 	// Pos and End are the byte offsets in the source of the lines the block
 	// spans, from the start of its first to the end of its last, without
@@ -74,24 +80,14 @@ type Block struct {
 	// markers.
 	Pos, End int
 
-	Level   int      // Heading: 1 to 6
-	Inlines []Inline // Paragraph and Heading
+	Level  int32 // Heading: 1 to 6
+	Number int32 // List: an ordered list's first number
 
-	Info string // CodeBlock: a fence's info string, its language first; empty for an indented block
-	Code string // CodeBlock: its lines, a line feed apart, without the last line's
-	Open bool   // CodeBlock: a fence the source ended inside, still to be closed
-
-	Children []Block // Quote and Item: blocks; List: its Items
-
+	Kind    Kind
+	Task    Task // Item
+	Open    bool // CodeBlock: a fence the source ended inside, still to be closed
 	Ordered bool // List: numbered rather than bulleted
-	Number  int  // List: an ordered list's first number
 	Tight   bool // List: no blank line parts its items or their blocks
-
-	Task Task // Item
-
-	Align  []Align  // Table: one per column
-	Header []Cell   // Table: the heading row, one cell per column
-	Rows   [][]Cell // Table: the body, each row one cell per column
 }
 
 // Lang is a code block's language: the first word of its info string.
@@ -119,11 +115,11 @@ const (
 
 // Inline is one piece of a paragraph, a heading or a table cell.
 type Inline struct {
-	Kind     InlineKind
 	Text     string   // Text and CodeSpan
 	URL      string   // Link and Image
 	Title    string   // Link and Image
 	Children []Inline // Emphasis, Strong, Strike, Link and Image
+	Kind     InlineKind
 }
 
 // Parse parses src as a whole document.
@@ -156,6 +152,34 @@ func Reparse(prev []Block, prevSrc, src string, stream bool) []Block {
 	if len(prev) == 0 || len(src) < len(prevSrc) || src[:len(prevSrc)] != prevSrc {
 		return parse(src, stream)
 	}
+	m := reparseCut(prev, prevSrc)
+	from := prev[m].Pos
+	tail := parse(src[from:], stream)
+	shift(tail, from)
+	out := make([]Block, 0, m+len(tail))
+	return append(append(out, prev[:m]...), tail...)
+}
+
+// ReparseInto is Reparse for callers that own prev exclusively: it reuses
+// prev's backing array in place instead of cloning prev[:kept] on every chunk,
+// and returns kept, the number of unchanged prefix blocks preserved from prev.
+func ReparseInto(prev []Block, prevSrc, src string, stream bool) (blocks []Block, kept int) {
+	if len(prev) == 0 || len(src) < len(prevSrc) || src[:len(prevSrc)] != prevSrc {
+		return parse(src, stream), 0
+	}
+	m := reparseCut(prev, prevSrc)
+	from := prev[m].Pos
+	tail := parse(src[from:], stream)
+	shift(tail, from)
+	if m+len(tail) < len(prev) {
+		clear(prev[m+len(tail):])
+	}
+	return append(prev[:m], tail...), m
+}
+
+// reparseCut returns the index in prev where reparsing must begin when src
+// extends prevSrc.
+func reparseCut(prev []Block, prevSrc string) int {
 	whole := len(prevSrc)
 	if i := strings.LastIndexAny(prevSrc, "\r\n"); i < len(prevSrc)-1 {
 		whole = i + 1
@@ -168,11 +192,7 @@ func Reparse(prev []Block, prevSrc, src string, stream bool) []Block {
 	if m > 0 && prev[m].Kind == Table && prev[m-1].Kind == Paragraph {
 		m--
 	}
-	from := prev[m].Pos
-	tail := parse(src[from:], stream)
-	shift(tail, from)
-	out := make([]Block, 0, m+len(tail))
-	return append(append(out, prev[:m]...), tail...)
+	return m
 }
 
 // shift moves blocks, and every block inside them, by n bytes.

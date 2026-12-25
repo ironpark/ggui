@@ -7,8 +7,15 @@ import (
 )
 
 type chartGeometry struct {
-	lo, hi float64
-	series []chartSeriesGeometry
+	lo, hi        float64
+	series        []chartSeriesGeometry
+	levels        stackLevels // reusable scratch buffers across data revisions
+	firstPos      []int
+	lastPos       []int
+	firstNeg      []int
+	lastNeg       []int
+	baseSamples   []int
+	mergedSamples []int
 }
 
 const (
@@ -19,9 +26,39 @@ const (
 
 type chartSeriesGeometry struct {
 	top, base []ggui.Point
+	baseY     float64 // normalized baseline Y when base is omitted (unstacked charts)
 	valid     []bool
 	barFlags  []uint8 // precomputed for stacked bar charts
 	indices   []int
+	sampled   bool // false when identity indices 0..len(top)-1 apply without downsampling
+}
+
+func (s *chartSeriesGeometry) baseYAt(i int) float64 {
+	if len(s.base) > 0 {
+		return s.base[i].Y
+	}
+	return s.baseY
+}
+
+func (s *chartSeriesGeometry) basePointAt(i int) ggui.Point {
+	if len(s.base) > 0 {
+		return s.base[i]
+	}
+	return ggui.Pt(s.top[i].X, s.baseY)
+}
+
+func (s *chartSeriesGeometry) sampleCount() int {
+	if !s.sampled {
+		return len(s.top)
+	}
+	return len(s.indices)
+}
+
+func (s *chartSeriesGeometry) sampleAt(k int) int {
+	if !s.sampled {
+		return k
+	}
+	return s.indices[k]
 }
 
 // stackLevels is where each category's next stacked value starts, above zero
@@ -56,7 +93,7 @@ func (c *chartCore) geometryFor(size ggui.Size) {
 		c.buildDataGeometry()
 		c.dataCacheRev = c.revision
 		c.sampleCacheBuckets = -1
-		c.curves = nil
+		c.curvesValid = false
 	}
 	pixels := size.W
 	if c.horizontal {
@@ -69,36 +106,75 @@ func (c *chartCore) geometryFor(size ggui.Size) {
 	c.sampleCacheRev = c.revision
 	c.sampleCacheBuckets = buckets
 	c.sampleCacheHoriz = c.horizontal
-	c.curves = nil
+	c.curvesValid = false
 	for j := range c.geometry.series {
 		s := &c.geometry.series[j]
-		s.indices = chartSamples(s.top, s.valid, buckets)
+		if len(s.top) <= buckets*4 {
+			s.sampled = false
+			continue
+		}
+		s.sampled = true
+		s.indices = chartSamplesInto(s.indices[:0], s.top, s.valid, buckets)
 		if c.stack != StackUnstacked {
-			s.indices = mergeChartSamples(s.indices, chartSamples(s.base, s.valid, buckets))
+			c.geometry.baseSamples = chartSamplesInto(c.geometry.baseSamples[:0], s.base, s.valid, buckets)
+			merged := mergeChartSamplesInto(c.geometry.mergedSamples[:0], s.indices, c.geometry.baseSamples)
+			c.geometry.mergedSamples = s.indices
+			s.indices = merged
 		}
 	}
 }
 
+func resizeSlice[T any](s []T, n int) []T {
+	if cap(s) < n {
+		return make([]T, n)
+	}
+	return s[:n]
+}
+
 func (c *chartCore) buildDataGeometry() {
 	n := len(c.data)
-	g := chartGeometry{lo: 0, hi: 0, series: make([]chartSeriesGeometry, len(c.config))}
-	levels := stackLevels{pos: make([]float64, n), neg: make([]float64, n), sums: make([]float64, n)}
-	if c.stack == StackExpanded {
-		c.sumMagnitudes(levels.sums)
+	nSeries := len(c.config)
+	g := &c.geometry
+	g.lo, g.hi = 0, 0
+	if cap(g.series) < nSeries {
+		old := g.series
+		g.series = make([]chartSeriesGeometry, nSeries)
+		copy(g.series, old)
+	} else {
+		if len(g.series) > nSeries {
+			clear(g.series[nSeries:])
+		}
+		g.series = g.series[:nSeries]
+	}
+	var levels stackLevels
+	if c.stack != StackUnstacked {
+		g.levels.pos = resizeSlice(g.levels.pos, n)
+		g.levels.neg = resizeSlice(g.levels.neg, n)
+		clear(g.levels.pos)
+		clear(g.levels.neg)
+		levels.pos = g.levels.pos
+		levels.neg = g.levels.neg
+		if c.stack == StackExpanded {
+			g.levels.sums = resizeSlice(g.levels.sums, n)
+			clear(g.levels.sums)
+			levels.sums = g.levels.sums
+			c.sumMagnitudes(levels.sums)
+		}
 	}
 	needBarFlags := c.kind == KindBar && c.stack != StackUnstacked
 	var firstPos, lastPos, firstNeg, lastNeg []int
 	if needBarFlags {
-		firstPos = make([]int, n)
-		lastPos = make([]int, n)
-		firstNeg = make([]int, n)
-		lastNeg = make([]int, n)
+		g.firstPos = resizeSlice(g.firstPos, n)
+		g.lastPos = resizeSlice(g.lastPos, n)
+		g.firstNeg = resizeSlice(g.firstNeg, n)
+		g.lastNeg = resizeSlice(g.lastNeg, n)
+		firstPos, lastPos, firstNeg, lastNeg = g.firstPos, g.lastPos, g.firstNeg, g.lastNeg
 		for i := range n {
 			firstPos[i], lastPos[i], firstNeg[i], lastNeg[i] = -1, -1, -1, -1
 		}
 	}
 	for j := range c.config {
-		g.series[j] = c.seriesGeometry(j, levels, &g, needBarFlags, firstPos, lastPos, firstNeg, lastNeg)
+		c.seriesGeometry(j, &g.series[j], levels, g, needBarFlags, firstPos, lastPos, firstNeg, lastNeg)
 	}
 	if needBarFlags {
 		for j := range g.series {
@@ -129,7 +205,6 @@ func (c *chartCore) buildDataGeometry() {
 	}
 	g.lo, g.hi = c.valueDomain(g.lo, g.hi)
 	g.normalize()
-	c.geometry = g
 }
 
 // sumMagnitudes adds each category's total magnitude across the series to
@@ -146,16 +221,30 @@ func (c *chartCore) sumMagnitudes(sums []float64) {
 
 // seriesGeometry places series j's values on their categories, stacked on
 // levels, and widens g's lo and hi to cover them.
-func (c *chartCore) seriesGeometry(j int, levels stackLevels, g *chartGeometry, needBarFlags bool, firstPos, lastPos, firstNeg, lastNeg []int) chartSeriesGeometry {
+func (c *chartCore) seriesGeometry(j int, s *chartSeriesGeometry, levels stackLevels, g *chartGeometry, needBarFlags bool, firstPos, lastPos, firstNeg, lastNeg []int) {
 	n := len(c.data)
-	s := chartSeriesGeometry{top: make([]ggui.Point, n), base: make([]ggui.Point, n), valid: make([]bool, n)}
+	s.top = resizeSlice(s.top, n)
+	s.valid = resizeSlice(s.valid, n)
+	stacked := c.stack != StackUnstacked
+	if stacked {
+		s.base = resizeSlice(s.base, n)
+	} else {
+		s.base = nil
+	}
 	if needBarFlags {
-		s.barFlags = make([]uint8, n)
+		s.barFlags = resizeSlice(s.barFlags, n)
+		clear(s.barFlags)
+	} else {
+		s.barFlags = nil
 	}
 	for i := range c.data {
 		v, ok := c.value(i, j)
 		s.valid[i] = ok
 		if !ok {
+			s.top[i] = ggui.Point{}
+			if stacked {
+				s.base[i] = ggui.Point{}
+			}
 			continue
 		}
 		if needBarFlags {
@@ -176,16 +265,17 @@ func (c *chartCore) seriesGeometry(j int, levels stackLevels, g *chartGeometry, 
 			v /= levels.sums[i]
 		}
 		base := 0.
-		if c.stack != StackUnstacked {
+		if stacked {
 			base = levels.push(i, v)
 		}
 		g.lo = min(g.lo, base, base+v)
 		g.hi = max(g.hi, base, base+v)
 		x := c.categoryFraction(i)
 		s.top[i] = ggui.Pt(x, base+v)
-		s.base[i] = ggui.Pt(x, base)
+		if stacked {
+			s.base[i] = ggui.Pt(x, base)
+		}
 	}
-	return s
 }
 
 // valueDomain is the value range the plot spans, given the data's lo and hi:
@@ -221,15 +311,61 @@ func (c *chartCore) valueDomain(lo, hi float64) (float64, float64) {
 // first where the span itself overflows.
 func (g *chartGeometry) normalize() {
 	span := g.hi - g.lo
-	halfSpan := g.hi/2 - g.lo/2
+	if math.IsInf(span, 0) {
+		halfLo := g.lo / 2
+		halfSpan := g.hi/2 - halfLo
+		invHalfSpan := 1 / halfSpan
+		useMul := finite(invHalfSpan) && invHalfSpan != 0
+		var zeroY float64
+		if useMul {
+			zeroY = -halfLo * invHalfSpan
+		} else {
+			zeroY = -halfLo / halfSpan
+		}
+		for j := range g.series {
+			s := &g.series[j]
+			s.baseY = zeroY
+			if useMul {
+				for i := range s.top {
+					s.top[i].Y = (s.top[i].Y/2 - halfLo) * invHalfSpan
+				}
+				for i := range s.base {
+					s.base[i].Y = (s.base[i].Y/2 - halfLo) * invHalfSpan
+				}
+			} else {
+				for i := range s.top {
+					s.top[i].Y = (s.top[i].Y/2 - halfLo) / halfSpan
+				}
+				for i := range s.base {
+					s.base[i].Y = (s.base[i].Y/2 - halfLo) / halfSpan
+				}
+			}
+		}
+		return
+	}
+	invSpan := 1 / span
+	useMul := finite(invSpan) && invSpan != 0
+	var zeroY float64
+	if useMul {
+		zeroY = -g.lo * invSpan
+	} else {
+		zeroY = -g.lo / span
+	}
 	for j := range g.series {
 		s := &g.series[j]
-		for i := range s.top {
-			if math.IsInf(span, 0) {
-				s.top[i].Y = (s.top[i].Y/2 - g.lo/2) / halfSpan
-				s.base[i].Y = (s.base[i].Y/2 - g.lo/2) / halfSpan
-			} else {
+		s.baseY = zeroY
+		if useMul {
+			for i := range s.top {
+				s.top[i].Y = (s.top[i].Y - g.lo) * invSpan
+			}
+			for i := range s.base {
+				s.base[i].Y = (s.base[i].Y - g.lo) * invSpan
+			}
+		} else {
+			for i := range s.top {
 				s.top[i].Y = (s.top[i].Y - g.lo) / span
+			}
+			for i := range s.base {
 				s.base[i].Y = (s.base[i].Y - g.lo) / span
 			}
 		}
@@ -265,32 +401,42 @@ func niceChartStep(v float64) float64 {
 // gap boundaries. Large series are bounded by display resolution without losing
 // isolated spikes. The original observations remain available to tooltips.
 func chartSamples(points []ggui.Point, valid []bool, width int) []int {
+	return chartSamplesInto(nil, points, valid, width)
+}
+
+func chartSamplesInto(dst []int, points []ggui.Point, valid []bool, width int) []int {
 	n := len(points)
 	if n <= width*4 {
-		r := make([]int, n)
-		for i := range r {
-			r[i] = i
+		dst = resizeSlice(dst, n)
+		for i := range dst {
+			dst[i] = i
 		}
-		return r
+		return dst
 	}
-	out := make([]int, 0, width*4+2)
+	wantCap := width*4 + 2
+	if cap(dst) < wantCap {
+		dst = make([]int, 0, wantCap)
+	} else {
+		dst = dst[:0]
+	}
+	fw := float64(width)
 	for start := 0; start < n; {
 		end := start + 1
-		bucket := int(points[start].X * float64(width))
-		for end < n && int(points[end].X*float64(width)) == bucket && valid[end] == valid[start] {
+		bucket := int(points[start].X * fw)
+		for end < n && int(points[end].X*fw) == bucket && valid[end] == valid[start] {
 			end++
 		}
 		early, late := columnExtrema(points[start:end])
 		last := -1
-		for _, i := range []int{start, start + early, start + late, end - 1} {
+		for _, i := range [4]int{start, start + early, start + late, end - 1} {
 			if i != last {
-				out = append(out, i)
+				dst = append(dst, i)
 				last = i
 			}
 		}
 		start = end
 	}
-	return out
+	return dst
 }
 
 // columnExtrema returns the indices of the lowest and the highest of points,
@@ -447,7 +593,16 @@ func (c *chartCore) sliceAt(f float64) int {
 }
 
 func mergeChartSamples(a, b []int) []int {
-	out := make([]int, 0, len(a)+len(b))
+	return mergeChartSamplesInto(nil, a, b)
+}
+
+func mergeChartSamplesInto(out, a, b []int) []int {
+	need := len(a) + len(b)
+	if cap(out) < need {
+		out = make([]int, 0, need)
+	} else {
+		out = out[:0]
+	}
 	i, j := 0, 0
 	for i < len(a) || j < len(b) {
 		v := 0

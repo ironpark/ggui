@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
+	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -207,7 +208,6 @@ func Table[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, cols ...
 	property.Require(rows, "Table")
 	property.Require(key, "Table")
 	t := &TableWidget[T, K]{rows: rows, key: key, rowH: 37} // until the first layout reads the theme
-	t.label = func(item T) string { return sprint(key(item)) }
 	t.index = reactive.Derived(func() *tableIndex[T, K] { return newTableIndex(reactive.Get(t.rows), t.key) })
 	t.offset = ggui.State(0.0)
 	t.captureScope(ggui.CurrentScope())
@@ -787,20 +787,28 @@ func (t *TableWidget[T, K]) page() int {
 	return max(1, int(t.bodyH/t.rowH)-1)
 }
 
-// cell sizes w for column c: a fixed Box or a Flex share. role is the
+// cell sizes w for column c: a fixed-width cell or a Flex share. role is the
 // node it describes itself as, a heading or a cell.
 func (t *TableWidget[T, K]) cell(i int, w ggui.Widget, role ggui.Role) ggui.Widget {
+	if w == nil {
+		panic("ui.Table: nil cell widget")
+	}
 	c := t.cols[i]
 	// Align the whole cell, including custom widgets, and clip long content so
 	// it cannot paint or receive input in the adjacent column.
-	w = &tableCell{box: widget.Box(widget.Align(w).At(c.Align, .5)), role: role, dividers: &t.dividers, last: i == len(t.cols)-1}
-	if width := t.widths[i]; width != nil {
-		return widget.Box(w).BindWidth(width)
+	cell := &tableCell{
+		child:    w,
+		align:    c.Align,
+		width:    c.Width,
+		widthSrc: t.widths[i],
+		role:     role,
+		dividers: &t.dividers,
+		last:     i == len(t.cols)-1,
 	}
-	if c.Width > 0 {
-		return widget.Box(w).Width(c.Width)
+	if cell.widthSrc != nil || cell.width > 0 {
+		return cell
 	}
-	return widget.Flex(w, pick(c.Flex > 0, c.Flex, 1))
+	return widget.Flex(cell, pick(c.Flex > 0, c.Flex, 1))
 }
 
 func (t *TableWidget[T, K]) row(key K, item ggui.Source[T]) ggui.Widget {
@@ -809,9 +817,19 @@ func (t *TableWidget[T, K]) row(key K, item ggui.Source[T]) ggui.Widget {
 		cells[i] = t.cell(i, c.Cell(item), ggui.RoleCell)
 	}
 	first := reactive.Peek(item)
-	r := &tableRow[T, K]{table: t, item: item, key: key, cells: widget.Row(cells...)}
+	r := &tableRow[T, K]{
+		table: t,
+		item:  item,
+		key:   key,
+		cells: widget.Row(cells...).Gap(0).Align(widget.AlignStretch),
+	}
 	r.Role = ggui.RoleRow
-	r.SetName(t.label(first))
+	if t.label != nil {
+		r.SetName(t.label(first))
+		r.namedCustom = true
+	} else {
+		r.SetName(sprint(key))
+	}
 	r.AutoKey()
 	return r
 }
@@ -977,35 +995,40 @@ func (t *TableWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 type tableRow[T any, K comparable] struct {
 	widgetseal.Impl
 	ggui.Interactive
-	table  *TableWidget[T, K]
-	item   ggui.Readable[T]
-	key    K
-	motion time.Duration
-	cells  *widget.RowWidget
-	box    *widget.BoxWidget
-	theme  *theme.Theme
+	table       *TableWidget[T, K]
+	item        ggui.Readable[T]
+	key         K
+	motion      time.Duration
+	cells       *widget.RowWidget
+	cellsSize   ggui.Size
+	theme       *theme.Theme
+	namedCustom bool
 }
 
 func (r *tableRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	th := themeOf(env)
 	r.theme = th
 	r.Sync()
-	r.SetName(r.table.label(reactive.Get(r.item)))
+	if r.table.label != nil {
+		r.SetName(r.table.label(reactive.Get(r.item)))
+		r.namedCustom = true
+	} else if r.namedCustom {
+		r.SetName(sprint(r.key))
+		r.namedCustom = false
+	}
 	r.motion = env.Motion(th.MotionFast)
-	r.cells.Gap(0).Align(widget.AlignStretch)
-	if r.box == nil {
-		r.box = widget.Box(r.cells)
-	}
 	if r.table.fixedRows() {
-		r.box.Height(r.table.rowH)
 		c.MinH, c.MaxH = r.table.rowH, r.table.rowH
-	} else {
-		// At least a row of text, and as tall as the tallest cell: the
-		// cells' Align would take all the height it is offered.
-		r.box.AutoHeight()
-		c.MinH, c.MaxH = r.table.rowH, ggui.Unbounded
+		inner := ggui.Constraints{MinW: 0, MaxW: c.MaxW, MinH: r.table.rowH, MaxH: r.table.rowH, Hug: c.Hug}
+		r.cellsSize = r.cells.Layout(inner, env)
+		return c.Constrain(ggui.Sz(r.cellsSize.W, r.table.rowH))
 	}
-	return r.box.Layout(c, env)
+	// At least a row of text, and as tall as the tallest cell: the
+	// cells' alignment would take all the height it is offered.
+	c.MinH, c.MaxH = r.table.rowH, ggui.Unbounded
+	inner := ggui.Constraints{MinW: 0, MaxW: c.MaxW, MinH: 0, MaxH: ggui.Unbounded, Hug: c.Hug}
+	r.cellsSize = r.cells.Layout(inner, env)
+	return c.Constrain(r.cellsSize)
 }
 
 func (r *tableRow[T, K]) chosen() bool {
@@ -1047,7 +1070,7 @@ func (r *tableRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 	if amount > 0 {
 		dst.FillRect(rc, fade(th.Muted, amount))
 	}
-	dst.Clip(rc).Paint(r.box, rc)
+	dst.Clip(rc).Paint(r.cells, ggui.Rct(rc.Origin, r.cellsSize))
 	if r.table.rowIndex(r.key) < r.table.rowCount()-1 {
 		dst.FillRect(ggui.Rct(ggui.Pt(rc.Origin.X, rc.Origin.Y+rc.Size.H-th.BorderWidth), ggui.Sz(rc.Size.W, th.BorderWidth)), th.Border)
 	}
@@ -1225,31 +1248,67 @@ var tableRowFillSlot = ggui.NewSlot[*ggui.Motion]("table row fill")
 
 type tableCell struct {
 	widgetseal.Impl
-	box      *widget.BoxWidget
-	role     ggui.Role
-	dividers *bool
-	last     bool
-	theme    *theme.Theme
-	rtl      bool
+	child     ggui.Widget
+	align     float64
+	width     float64
+	widthSrc  *ggui.StateValue[float64]
+	role      ggui.Role
+	dividers  *bool
+	last      bool
+	theme     *theme.Theme
+	rtl       bool
+	childRect ggui.Rect
+	boxSize   ggui.Size
+	hasWidth  bool
 }
 
 func (c *tableCell) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.theme = themeOf(env)
 	c.rtl = env.Direction() == ggui.DirRTL
+	var limits layout.Limits
+	c.hasWidth = false
+	if c.widthSrc != nil {
+		limits.Width = layout.Px(reactive.Get(c.widthSrc))
+		c.hasWidth = true
+	} else if c.width > 0 {
+		limits.Width = layout.Px(c.width)
+		c.hasWidth = true
+	}
+	boxC := limits.Resolve(cs)
 	// shadcn's p-2; the row's height decides the vertical room.
-	return c.box.Pad(c.theme.Space).Layout(cs, env)
+	pad := c.theme.Space
+	inset := ggui.Insets(pad, pad, pad, pad)
+	alignC := inset.Shrink(boxC)
+	alignC.MinW, alignC.MinH = 0, 0
+	childSz := ggui.MeasureWidget(c.child, alignC.Loosen(), env)
+	alignSz := alignC.Expand(childSz)
+	c.childRect = ggui.Rct(
+		ggui.Pt(pad+(alignSz.W-childSz.W)*c.align, pad+(alignSz.H-childSz.H)*0.5),
+		childSz,
+	)
+	want := ggui.Sz(alignSz.W+2*pad, alignSz.H+2*pad)
+	if c.hasWidth {
+		want.W = boxC.MaxW
+	}
+	c.boxSize = boxC.Constrain(want)
+	return cs.Constrain(c.boxSize)
 }
+
 func (c *tableCell) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	boxRect := r
+	if c.hasWidth {
+		boxRect.Size.W = min(r.Size.W, c.boxSize.W)
+	}
 	th := themeOrDefault(c.theme)
-	dst.Node(r, ggui.SemanticsNode{Role: c.role}, func(dst *ggui.Canvas) {
-		dst.Clip(r).Paint(c.box, r)
+	dst.Node(boxRect, ggui.SemanticsNode{Role: c.role}, func(dst *ggui.Canvas) {
+		dst.Clip(boxRect).Paint(c.child, ggui.Rct(boxRect.Origin.Add(c.childRect.Origin), c.childRect.Size))
 		if c.dividers != nil && *c.dividers && !c.last && th.ID() != 0 {
 			bw := th.BorderWidth
-			x := r.Origin.X + r.Size.W - bw
+			x := boxRect.Origin.X + boxRect.Size.W - bw
 			if c.rtl {
-				x = r.Origin.X
+				x = boxRect.Origin.X
 			}
-			dst.FillRect(ggui.Rct(ggui.Pt(x, r.Origin.Y), ggui.Sz(bw, r.Size.H)), th.Border)
+			dst.FillRect(ggui.Rct(ggui.Pt(x, boxRect.Origin.Y), ggui.Sz(bw, boxRect.Size.H)), th.Border)
 		}
 	})
 }

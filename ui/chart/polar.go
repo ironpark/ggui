@@ -284,10 +284,11 @@ func (c *chartCore) paintRadar(dst *ggui.Canvas, frame polarFrame, progress floa
 	}
 	c.paintRadarCategories(dst, frame)
 	if c.yAxis {
+		yLabels := c.yAxisTickLabels(rings, false)
 		for k := 1; k <= rings; k++ {
 			f := float64(k) / float64(rings)
 			p := polarPoint(frame.center, frame.radius*f, 60)
-			c.text(dst, chartNumber(c.geometry.lo+(c.geometry.hi-c.geometry.lo)*f), p, 11, c.theme.Fg, .5)
+			c.text(dst, yLabels[k], p, 11, c.theme.Fg, .5)
 		}
 	}
 	for j := range c.config {

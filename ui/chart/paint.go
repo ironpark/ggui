@@ -177,7 +177,7 @@ func (c *chartCore) placePlot(r ggui.Rect) float64 {
 // so paintCartesian dispatches here rather than inlining both in one loop.
 func (c *chartCore) paintBars(dst, clipped *ggui.Canvas, j int, progress float64) {
 	r := c.plot
-	s := c.geometry.series[j]
+	s := &c.geometry.series[j]
 	n := len(c.data)
 	band := r.Size.W / float64(n)
 	if c.horizontal {
@@ -190,12 +190,14 @@ func (c *chartCore) paintBars(dst, clipped *ggui.Canvas, j int, progress float64
 	}
 	width := max(.75, (band*.8)/float64(groups)-2)
 	offset := -band*.4 + float64(group)*band*.8/float64(groups) + 1
-	zero := -c.geometry.lo / (c.geometry.hi - c.geometry.lo)
-	for _, i := range s.indices {
+	zero := s.baseY
+	count := s.sampleCount()
+	for k := range count {
+		i := s.sampleAt(k)
 		if !s.valid[i] {
 			continue
 		}
-		top, base := s.top[i], s.base[i]
+		top, base := s.top[i], s.basePointAt(i)
 		top.Y = zero + (top.Y-zero)*progress
 		base.Y = zero + (base.Y-zero)*progress
 		p, q := chartPosition(r, top), chartPosition(r, base)
@@ -219,9 +221,42 @@ func (c *chartCore) paintBars(dst, clipped *ggui.Canvas, j int, progress float64
 	}
 }
 
+// yAxisTickLabels returns cached formatted strings for ticks 0..count across
+// the chart's current value domain.
+func (c *chartCore) yAxisTickLabels(count int, expanded bool) []string {
+	g := &c.geometry
+	cache := &c.yTickCache
+	if !cache.valid || cache.lo != g.lo || cache.hi != g.hi || cache.count != count || cache.expanded != expanded {
+		cache.lo = g.lo
+		cache.hi = g.hi
+		cache.count = count
+		cache.expanded = expanded
+		cache.valid = true
+		n := count + 1
+		if cap(cache.labels) < n {
+			cache.labels = make([]string, n)
+		} else {
+			cache.labels = cache.labels[:n]
+		}
+		span := g.hi - g.lo
+		for k := 0; k <= count; k++ {
+			v := g.lo + span*float64(k)/float64(count)
+			if expanded {
+				cache.labels[k] = fmt.Sprintf("%.0f%%", v*100)
+			} else {
+				cache.labels[k] = chartNumber(v)
+			}
+		}
+	}
+	return cache.labels
+}
+
 func (c *chartCore) paintAxes(dst *ggui.Canvas) {
 	r := c.plot
-	g := c.geometry
+	var yLabels []string
+	if c.yAxis && !c.horizontal {
+		yLabels = c.yAxisTickLabels(4, c.stack == StackExpanded)
+	}
 	for k := 0; k <= 4; k++ {
 		f := float64(k) / 4
 		y := r.Origin.Y + r.Size.H*(1-f)
@@ -233,12 +268,8 @@ func (c *chartCore) paintAxes(dst *ggui.Canvas) {
 				dst.StrokeLine(ggui.Pt(r.Origin.X, y), ggui.Pt(r.Origin.X+r.Size.W, y), c.theme.BorderWidth, c.gridLine)
 			}
 		}
-		if c.yAxis && !c.horizontal {
-			label := chartNumber(g.lo + (g.hi-g.lo)*f)
-			if c.stack == StackExpanded {
-				label = fmt.Sprintf("%.0f%%", (g.lo+(g.hi-g.lo)*f)*100)
-			}
-			c.text(dst, label, ggui.Pt(r.Origin.X-10, y-6), 12, c.theme.MutedFg, 1)
+		if yLabels != nil {
+			c.text(dst, yLabels[k], ggui.Pt(r.Origin.X-10, y-6), 12, c.theme.MutedFg, 1)
 		}
 	}
 	if c.xAxis {
@@ -255,27 +286,28 @@ func (c *chartCore) paintCategoryAxis(dst *ggui.Canvas) {
 		span = r.Size.H
 	}
 	var names []string // the formatted names, where they were measured
-	label := func(i int) string {
-		if names != nil {
-			return names[i]
-		}
-		if c.tickFormat != nil {
-			return c.tickFormat(c.data[i].Label)
-		}
-		return c.data[i].Label
-	}
 	gap := 60.
 	if c.horizontal {
 		gap = 24
 	} else if c.theme.MutedFg != nil && float64(len(c.data))*24 <= span {
 		// Few enough categories that every name may fit: space them by the
 		// widest, so six months are not thinned to five.
-		widest, formatted := 0., make([]string, len(c.data))
-		for i := range c.data {
-			formatted[i] = label(i)
-			widest = max(widest, c.measuredText(formatted[i], 12, c.theme.MutedFg).size.W)
+		n := len(c.data)
+		if cap(c.catLabels) < n {
+			c.catLabels = make([]string, n)
+		} else {
+			c.catLabels = c.catLabels[:n]
 		}
-		names = formatted
+		widest := 0.
+		for i := range c.data {
+			s := c.data[i].Label
+			if c.tickFormat != nil {
+				s = c.tickFormat(s)
+			}
+			c.catLabels[i] = s
+			widest = max(widest, c.measuredText(s, 12, c.theme.MutedFg).size.W)
+		}
+		names = c.catLabels
 		gap = widest + 16
 	}
 	// Every stride-th category from the first, so the names stay evenly
@@ -283,10 +315,18 @@ func (c *chartCore) paintCategoryAxis(dst *ggui.Canvas) {
 	stride := max(1, int(math.Ceil(float64(len(c.data))/float64(max(2, int(span/gap))))))
 	for i := 0; i < len(c.data); i += stride {
 		f := c.categoryFraction(i)
-		if c.horizontal {
-			c.text(dst, label(i), ggui.Pt(r.Origin.X-10, r.Origin.Y+f*r.Size.H-6), 12, c.theme.MutedFg, 1)
+		var lbl string
+		if names != nil {
+			lbl = names[i]
+		} else if c.tickFormat != nil {
+			lbl = c.tickFormat(c.data[i].Label)
 		} else {
-			c.text(dst, label(i), ggui.Pt(r.Origin.X+f*r.Size.W, r.Origin.Y+r.Size.H+10), 12, c.theme.MutedFg, .5)
+			lbl = c.data[i].Label
+		}
+		if c.horizontal {
+			c.text(dst, lbl, ggui.Pt(r.Origin.X-10, r.Origin.Y+f*r.Size.H-6), 12, c.theme.MutedFg, 1)
+		} else {
+			c.text(dst, lbl, ggui.Pt(r.Origin.X+f*r.Size.W, r.Origin.Y+r.Size.H+10), 12, c.theme.MutedFg, .5)
 		}
 	}
 }
@@ -323,7 +363,7 @@ func (c *chartCore) paintDot(dst *ggui.Canvas, ctx PointContext) {
 func (c *chartCore) paintCartesian(dst *ggui.Canvas, progress float64) {
 	c.paintCursor(dst)
 	if c.kind != KindBar {
-		c.prepareCurves()
+		c.prepareCurves(c.kind == KindLine && progress < 1)
 	}
 	clipped := dst.Clip(c.plot)
 	for j := range c.geometry.series {
@@ -412,9 +452,11 @@ func (c *chartCore) strokeLineEntrance(dst *ggui.Canvas, chunks []chartCurvePath
 // over, and the active point's dot throughout.
 func (c *chartCore) paintCurveMarks(dst *ggui.Canvas, j int, progress float64) {
 	r := c.plot
-	s := c.geometry.series[j]
+	s := &c.geometry.series[j]
 	if progress == 1 && (c.dots || c.labels) {
-		for _, i := range s.indices {
+		count := s.sampleCount()
+		for k := range count {
+			i := s.sampleAt(k)
 			if !s.valid[i] {
 				continue
 			}
@@ -473,7 +515,15 @@ func curvePath(path *ggui.Path, points []ggui.Point, curve Curve, move bool, tra
 		return
 	}
 	if curve == CurveNatural && n > 2 {
-		control := naturalControls(points)
+		var ctrlBuf [25]ggui.Point
+		var rhsBuf [25]ggui.Point
+		var diagBuf [25]float64
+		var control []ggui.Point
+		if n-1 <= len(ctrlBuf) {
+			control = naturalControlsInto(points, ctrlBuf[:n-1], rhsBuf[:n-1], diagBuf[:n-1])
+		} else {
+			control = naturalControls(points)
+		}
 		for i := 0; i < n-1; i++ {
 			q := ggui.Pt((points[n-1].X+control[n-2].X)/2, (points[n-1].Y+control[n-2].Y)/2)
 			if i < n-2 {
@@ -484,9 +534,14 @@ func curvePath(path *ggui.Path, points []ggui.Point, curve Curve, move bool, tra
 		}
 		return
 	}
+	var slopeBuf [25]float64
 	var slopes []float64
 	if curve == CurveMonotone {
-		slopes = monotoneSlopes(points)
+		if n <= len(slopeBuf) {
+			slopes = monotoneSlopesInto(points, slopeBuf[:n])
+		} else {
+			slopes = monotoneSlopes(points)
+		}
 	}
 	for i := 1; i < n; i++ {
 		p, q := points[i-1], points[i]
@@ -510,9 +565,11 @@ func curvePath(path *ggui.Path, points []ggui.Point, curve Curve, move bool, tra
 // the spline's continuity conditions give. It expects at least three points.
 func naturalControls(points []ggui.Point) []ggui.Point {
 	n := len(points)
-	control := make([]ggui.Point, n-1)
-	rhs := make([]ggui.Point, n-1)
-	diag := make([]float64, n-1)
+	return naturalControlsInto(points, make([]ggui.Point, n-1), make([]ggui.Point, n-1), make([]float64, n-1))
+}
+
+func naturalControlsInto(points, control, rhs []ggui.Point, diag []float64) []ggui.Point {
+	n := len(points)
 	rhs[0] = ggui.Pt(points[0].X+2*points[1].X, points[0].Y+2*points[1].Y)
 	diag[0] = 2
 	// Forward sweep: eliminate the sub-diagonal, carrying the elimination
@@ -543,8 +600,11 @@ func naturalControls(points []ggui.Point) []ggui.Point {
 // agree in direction, and zero at a turning point, so the curve never
 // overshoots a value the data does not have.
 func monotoneSlopes(points []ggui.Point) []float64 {
+	return monotoneSlopesInto(points, make([]float64, len(points)))
+}
+
+func monotoneSlopesInto(points []ggui.Point, slopes []float64) []float64 {
 	n := len(points)
-	slopes := make([]float64, n)
 	for i := range n {
 		switch {
 		case i == 0:
@@ -556,6 +616,8 @@ func monotoneSlopes(points []ggui.Point) []float64 {
 			b := (points[i+1].Y - points[i].Y) / (points[i+1].X - points[i].X)
 			if a*b > 0 {
 				slopes[i] = math.Copysign(min(math.Abs(a), math.Abs(b), .5*math.Abs(a+b)), a)
+			} else {
+				slopes[i] = 0
 			}
 		}
 	}
@@ -569,62 +631,101 @@ type chartCurvePaths struct {
 	length              float64
 }
 
-func (c *chartCore) prepareCurves() {
-	if c.curves != nil && c.curveSize == c.plot.Size {
+func (c *chartCore) prepareCurves(needTrace bool) {
+	if c.curvesValid && c.curveSize == c.plot.Size && (!needTrace || c.curvesTraced) {
 		return
 	}
 	c.curveSize = c.plot.Size
-	c.curves = make([][]chartCurvePaths, len(c.geometry.series))
-	for j, s := range c.geometry.series {
-		for start := 0; start < len(s.indices); {
-			for start < len(s.indices) && !s.valid[s.indices[start]] {
+	c.curvesValid = true
+	c.curvesTraced = needTrace
+	nSeries := len(c.geometry.series)
+	if cap(c.curves) < nSeries {
+		old := c.curves
+		c.curves = make([][]chartCurvePaths, nSeries)
+		copy(c.curves, old)
+	} else {
+		if len(c.curves) > nSeries {
+			clear(c.curves[nSeries:])
+		}
+		c.curves = c.curves[:nSeries]
+	}
+	for j := range c.geometry.series {
+		s := &c.geometry.series[j]
+		count := s.sampleCount()
+		chunkIdx := 0
+		for start := 0; start < count; {
+			for start < count && !s.valid[s.sampleAt(start)] {
 				start++
 			}
 			end := start
-			for end < len(s.indices) && s.valid[s.indices[end]] {
+			for end < count && s.valid[s.sampleAt(end)] {
 				end++
 			}
 			if end-start > 1 {
-				c.curves[j] = c.appendCurveRun(c.curves[j], s, s.indices[start:end])
+				c.curves[j], chunkIdx = c.appendCurveRun(c.curves[j], chunkIdx, s, start, end, needTrace)
 			}
 			start = end + 1
 		}
+		c.curves[j] = c.curves[j][:chunkIdx]
 	}
 }
 
-// appendCurveRun appends to chunks the paths through run, an unbroken
-// stretch of the series s's sampled points. Chunks bound stencil winding
-// complexity for dense, oscillating curves; adjacent chunks share their
-// endpoint so the chart stays continuous.
-func (c *chartCore) appendCurveRun(chunks []chartCurvePaths, s chartSeriesGeometry, run []int) []chartCurvePaths {
+// appendCurveRun populates chunks starting at chunkIdx with paths through
+// sample indices [start, end), an unbroken stretch of the series s's sampled
+// points. Chunks bound stencil winding complexity for dense, oscillating
+// curves; adjacent chunks share their endpoint so the chart stays continuous.
+func (c *chartCore) appendCurveRun(chunks []chartCurvePaths, chunkIdx int, s *chartSeriesGeometry, start, end int, needTrace bool) ([]chartCurvePaths, int) {
 	localPlot := ggui.Rct(ggui.Pt(0, 0), c.plot.Size)
-	for first := 0; first < len(run)-1; {
-		last := min(first+25, len(run))
-		ids := run[first:last]
-		top := make([]ggui.Point, len(ids))
-		base := make([]ggui.Point, len(ids))
-		for k, i := range ids {
-			top[k] = chartPosition(localPlot, s.top[i])
-			base[len(ids)-1-k] = chartPosition(localPlot, s.base[i])
+	var topBuf [25]ggui.Point
+	var baseBuf [25]ggui.Point
+	for first := start; first < end-1; {
+		last := min(first+25, end)
+		cnt := last - first
+		top := topBuf[:cnt]
+		var base []ggui.Point
+		if c.kind == KindArea {
+			base = baseBuf[:cnt]
 		}
-		paths := chartCurvePaths{}
-		curvePath(&paths.line, top, c.curve, true, func(p ggui.Point) {
-			if len(paths.samples) > 0 {
-				q := paths.samples[len(paths.samples)-1]
-				paths.length += math.Hypot(p.X-q.X, p.Y-q.Y)
+		for k := range cnt {
+			i := s.sampleAt(first + k)
+			top[k] = chartPosition(localPlot, s.top[i])
+			if c.kind == KindArea {
+				base[cnt-1-k] = chartPosition(localPlot, s.basePointAt(i))
 			}
-			paths.samples = append(paths.samples, p)
-			paths.lengths = append(paths.lengths, paths.length)
-		})
+		}
+		if chunkIdx < cap(chunks) {
+			chunks = chunks[:chunkIdx+1]
+		} else {
+			chunks = append(chunks, chartCurvePaths{})
+		}
+		paths := &chunks[chunkIdx]
+		paths.line.Reset()
+		paths.fill.Reset()
+		paths.partial.Reset()
+		paths.samples = paths.samples[:0]
+		paths.lengths = paths.lengths[:0]
+		paths.length = 0
+		if needTrace {
+			curvePath(&paths.line, top, c.curve, true, func(p ggui.Point) {
+				if len(paths.samples) > 0 {
+					q := paths.samples[len(paths.samples)-1]
+					paths.length += math.Hypot(p.X-q.X, p.Y-q.Y)
+				}
+				paths.samples = append(paths.samples, p)
+				paths.lengths = append(paths.lengths, paths.length)
+			})
+		} else {
+			curvePath(&paths.line, top, c.curve, true, nil)
+		}
 		if c.kind == KindArea {
 			curvePath(&paths.fill, top, c.curve, true, nil)
 			curvePath(&paths.fill, base, c.curve, false, nil)
 			paths.fill.Close()
 		}
-		chunks = append(chunks, paths)
+		chunkIdx++
 		first = last - 1
 	}
-	return chunks
+	return chunks, chunkIdx
 }
 func (c *chartCore) paintCurvePaths(dst *ggui.Canvas, paths *chartCurvePaths, col color.Color, opacity float64) {
 	if c.kind == KindArea {

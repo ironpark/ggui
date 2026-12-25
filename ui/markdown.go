@@ -150,9 +150,10 @@ func (m *MarkdownWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	src, stream := m.content.Get(), m.streaming.Get()
 	if !m.parsed || src != m.src || stream != m.stream {
+		kept := 0
 		switch {
 		case m.parsed && stream == m.stream:
-			m.blocks = markdown.Reparse(m.blocks, m.src, src, stream)
+			m.blocks, kept = markdown.ReparseInto(m.blocks, m.src, src, stream)
 		case stream:
 			m.blocks = markdown.ParseStream(src)
 		default:
@@ -160,7 +161,10 @@ func (m *MarkdownWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 		m.src, m.stream, m.parsed = src, stream, true
 		m.fill = spansWidth(m.blocks)
-		m.doc.sync(m.blocks, false)
+		if restyled {
+			kept = 0
+		}
+		m.doc.syncFrom(m.blocks, false, kept)
 	} else if restyled {
 		m.doc.sync(m.blocks, false)
 	}
@@ -250,7 +254,10 @@ type mdInline struct {
 
 // spans renders inlines as spans of a paragraph whose text is size pixels.
 func (m *MarkdownWidget) spans(inlines []markdown.Inline, size float64) []widget.TextSpan {
-	return m.appendSpans(nil, inlines, mdInline{}, size)
+	if len(inlines) == 0 {
+		return nil
+	}
+	return m.appendSpans(make([]widget.TextSpan, 0, len(inlines)), inlines, mdInline{}, size)
 }
 
 func (m *MarkdownWidget) appendSpans(out []widget.TextSpan, inlines []markdown.Inline, st mdInline, size float64) []widget.TextSpan {
@@ -354,11 +361,17 @@ type mdStack struct {
 // another kind builds a new one. As a reply streams in, that is its last
 // block alone.
 func (s *mdStack) sync(blocks []markdown.Block, tight bool) {
+	s.syncFrom(blocks, tight, 0)
+}
+
+func (s *mdStack) syncFrom(blocks []markdown.Block, tight bool, kept int) {
 	if s.tight != tight {
 		s.tight = tight
 		s.props.Changed()
 	}
-	for i, b := range blocks {
+	start := min(kept, len(s.views))
+	for i := start; i < len(blocks); i++ {
+		b := blocks[i]
 		if i < len(s.views) {
 			v := &s.views[i]
 			if markdown.Equal(v.block, b) {
@@ -482,11 +495,11 @@ func (t *mdText) update(b markdown.Block) bool {
 			t.text.Selectable()
 		}
 	}
-	if t.level != b.Level {
-		t.level = b.Level
+	if t.level != int(b.Level) {
+		t.level = int(b.Level)
 		t.props.Changed()
 	}
-	t.text.Spans(t.m.spans(b.Inlines, t.m.style.base*headingScale(b.Level))...)
+	t.text.Spans(t.m.spans(b.Inlines, t.m.style.base*headingScale(int(b.Level)))...)
 	t.name = markdown.PlainText(b.Inlines)
 	return true
 }
@@ -611,8 +624,8 @@ type mdItem struct {
 }
 
 func (l *mdList) update(b markdown.Block) bool {
-	if l.ordered != b.Ordered || l.number != b.Number || l.tight != b.Tight {
-		l.ordered, l.number, l.tight = b.Ordered, b.Number, b.Tight
+	if l.ordered != b.Ordered || l.number != int(b.Number) || l.tight != b.Tight {
+		l.ordered, l.number, l.tight = b.Ordered, int(b.Number), b.Tight
 		l.props.Changed()
 	}
 	for i, ib := range b.Children {
@@ -630,7 +643,7 @@ func (l *mdList) update(b markdown.Block) bool {
 		if ib.Task != markdown.NoTask && len(ib.Children) > 0 {
 			it.name = markdown.PlainText(ib.Children[0].Inlines)
 		}
-		it.mark.Content(strconv.Itoa(b.Number+i) + ".")
+		it.mark.Content(strconv.Itoa(int(b.Number)+i) + ".")
 	}
 	if len(l.items) > len(b.Children) {
 		clear(l.items[len(b.Children):])
@@ -763,6 +776,8 @@ type mdTable struct {
 	theme *theme.Theme
 	colW  []float64
 	rowH  []float64
+	need  []float64
+	floor []float64
 	padX  float64
 	padY  float64
 	width float64
@@ -790,11 +805,15 @@ func (t *mdTable) update(b markdown.Block) bool {
 		return false // a column aligned another way: built again
 	}
 	t.align = b.Align
-	all := append([][]markdown.Cell{b.Header}, b.Rows...)
-	if len(all) != len(t.cells) {
+	totalRows := 1 + len(b.Rows)
+	if totalRows != len(t.cells) {
 		t.props.Changed()
 	}
-	for r, row := range all {
+	for r := range totalRows {
+		row := b.Header
+		if r > 0 {
+			row = b.Rows[r-1]
+		}
 		newRow := r == len(t.cells)
 		if newRow {
 			t.cells = append(t.cells, t.newRow(r, b.Align))
@@ -810,12 +829,12 @@ func (t *mdTable) update(b markdown.Block) bool {
 			t.names[r][c] = markdown.PlainText(cell)
 		}
 	}
-	if len(all) < len(t.cells) {
-		clear(t.cells[len(all):])
-		clear(t.names[len(all):])
-		clear(t.raw[len(all):])
+	if totalRows < len(t.cells) {
+		clear(t.cells[totalRows:])
+		clear(t.names[totalRows:])
+		clear(t.raw[totalRows:])
 	}
-	t.cells, t.names, t.raw = t.cells[:len(all)], t.names[:len(all)], t.raw[:len(all)]
+	t.cells, t.names, t.raw = t.cells[:totalRows], t.names[:totalRows], t.raw[:totalRows]
 	return true
 }
 
@@ -852,7 +871,9 @@ func (t *mdTable) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.padX, t.padY = base*.75, base*.4
 	n := len(t.align)
 	t.colW = resized(t.colW, n)
-	need := make([]float64, n)
+	t.need = resized(t.need, n)
+	clear(t.need)
+	need := t.need
 	loose := ggui.Loose(ggui.Sz(ggui.Unbounded, ggui.Unbounded))
 	for _, row := range t.cells {
 		for i, cell := range row {
@@ -901,7 +922,8 @@ func (t *mdTable) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // the columns in proportion to what more they would take.
 func (t *mdTable) shrinkColumns(need []float64, avail float64) {
 	base, n := t.m.style.base, len(need)
-	floor := make([]float64, n)
+	t.floor = resized(t.floor, n)
+	floor := t.floor
 	least, want := 0.0, 0.0
 	for i, w := range need {
 		floor[i] = min(w, base*6+2*t.padX)

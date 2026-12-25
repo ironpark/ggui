@@ -42,24 +42,185 @@ type bracket struct {
 	active bool // false once a link closes around it: links do not nest
 }
 
-type inlineParser struct {
-	s            string
-	pos          int
-	tail         bool // the end of s is where a stream was cut
-	root         inode
-	delims       *delim
-	nextDelimSeq int
-	brackets     *bracket
-	noTicks      map[int]bool // backtick runs of a length with no closer left
+type inodeArena struct {
+	slabs []*[64]inode
+	slab  int
+	idx   int
 }
 
-// parseInlines parses the inline content s of a block; tail says it ends
-// where a stream was cut, as ParseStream's last block does.
-func parseInlines(s string, tail bool) []Inline {
+func (a *inodeArena) alloc() *inode {
+	if a.slab >= len(a.slabs) {
+		a.slabs = append(a.slabs, new([64]inode))
+	}
+	n := &a.slabs[a.slab][a.idx]
+	a.idx++
+	if a.idx == len(a.slabs[0]) {
+		a.slab++
+		a.idx = 0
+	}
+	return n
+}
+
+func (a *inodeArena) reset(maxSlabs int) {
+	for i := range a.slab {
+		clear(a.slabs[i][:])
+	}
+	if a.slab < len(a.slabs) && a.idx > 0 {
+		clear(a.slabs[a.slab][:a.idx])
+	}
+	if len(a.slabs) > maxSlabs {
+		clear(a.slabs[maxSlabs:])
+		a.slabs = a.slabs[:maxSlabs]
+	}
+	a.slab, a.idx = 0, 0
+}
+
+type delimArena struct {
+	slabs []*[32]delim
+	slab  int
+	idx   int
+}
+
+func (a *delimArena) alloc() *delim {
+	if a.slab >= len(a.slabs) {
+		a.slabs = append(a.slabs, new([32]delim))
+	}
+	d := &a.slabs[a.slab][a.idx]
+	a.idx++
+	if a.idx == len(a.slabs[0]) {
+		a.slab++
+		a.idx = 0
+	}
+	return d
+}
+
+func (a *delimArena) reset(maxSlabs int) {
+	for i := range a.slab {
+		clear(a.slabs[i][:])
+	}
+	if a.slab < len(a.slabs) && a.idx > 0 {
+		clear(a.slabs[a.slab][:a.idx])
+	}
+	if len(a.slabs) > maxSlabs {
+		clear(a.slabs[maxSlabs:])
+		a.slabs = a.slabs[:maxSlabs]
+	}
+	a.slab, a.idx = 0, 0
+}
+
+type bracketArena struct {
+	slabs []*[16]bracket
+	slab  int
+	idx   int
+}
+
+func (a *bracketArena) alloc() *bracket {
+	if a.slab >= len(a.slabs) {
+		a.slabs = append(a.slabs, new([16]bracket))
+	}
+	b := &a.slabs[a.slab][a.idx]
+	a.idx++
+	if a.idx == len(a.slabs[0]) {
+		a.slab++
+		a.idx = 0
+	}
+	return b
+}
+
+func (a *bracketArena) reset(maxSlabs int) {
+	for i := range a.slab {
+		clear(a.slabs[i][:])
+	}
+	if a.slab < len(a.slabs) && a.idx > 0 {
+		clear(a.slabs[a.slab][:a.idx])
+	}
+	if len(a.slabs) > maxSlabs {
+		clear(a.slabs[maxSlabs:])
+		a.slabs = a.slabs[:maxSlabs]
+	}
+	a.slab, a.idx = 0, 0
+}
+
+type inlineParser struct {
+	s             string
+	pos           int
+	tail          bool // the end of s is where a stream was cut
+	root          inode
+	delims        *delim
+	nextDelimSeq  int
+	brackets      *bracket
+	noTicks       map[int]bool // backtick runs of a length with no closer left
+	inodes        inodeArena
+	delimsArena   delimArena
+	bracketsArena bracketArena
+}
+
+func (p *inlineParser) newInode(kind InlineKind) *inode {
+	n := p.inodes.alloc()
+	n.kind = kind
+	return n
+}
+
+func (p *inlineParser) newDelim(c byte, n, seq int, prev *delim) *delim {
+	d := p.delimsArena.alloc()
+	d.char = c
+	d.n = n
+	d.orig = n
+	d.seq = seq
+	d.prev = prev
+	return d
+}
+
+func (p *inlineParser) newBracket(node *inode, prev *bracket, delims *delim, image bool) *bracket {
+	b := p.bracketsArena.alloc()
+	b.node = node
+	b.prev = prev
+	b.delims = delims
+	b.image = image
+	b.active = true
+	return b
+}
+
+func (p *inlineParser) resetCall() {
+	p.s = ""
+	p.pos = 0
+	p.tail = false
+	p.root = inode{}
+	p.delims = nil
+	p.nextDelimSeq = 0
+	p.brackets = nil
+	if len(p.noTicks) > 0 {
+		clear(p.noTicks)
+	}
+	p.inodes.reset(8)
+	p.delimsArena.reset(4)
+	p.bracketsArena.reset(4)
+}
+
+func (p *inlineParser) resetPool() {
+	p.resetCall()
+	if len(p.noTicks) > 64 {
+		p.noTicks = nil
+	}
+}
+
+// parse parses the inline content s of a block using p's reusable scratch
+// arenas; tail says it ends where a stream was cut, as ParseStream's last
+// block does.
+func (p *inlineParser) parse(s string, tail bool) []Inline {
 	if s == "" {
 		return nil
 	}
-	p := &inlineParser{s: s, tail: tail}
+	p.s = s
+	p.pos = 0
+	p.tail = tail
+	p.root = inode{}
+	p.delims = nil
+	p.nextDelimSeq = 0
+	p.brackets = nil
+	if len(p.noTicks) > 0 {
+		clear(p.noTicks)
+	}
 	for p.pos < len(s) {
 		p.step()
 	}
@@ -72,7 +233,16 @@ func parseInlines(s string, tail bool) []Inline {
 		}
 	}
 	p.processEmphasis(nil, tail)
-	return convert(p.root.first)
+	out := convert(p.root.first)
+	p.resetCall()
+	return out
+}
+
+// parseInlines parses the inline content s of a block; tail says it ends
+// where a stream was cut, as ParseStream's last block does.
+func parseInlines(s string, tail bool) []Inline {
+	var ip inlineParser
+	return ip.parse(s, tail)
 }
 
 // append adds n at the end of the list.
@@ -136,7 +306,11 @@ func (p *inlineParser) wrap(n, from, to *inode) {
 // text adds s as text. Text read in pieces stays in pieces until convert
 // joins them, once: joining as it is read would copy a long paragraph of
 // escapes and entities once for each.
-func (p *inlineParser) text(s string) { p.append(&inode{kind: Text, text: s}) }
+func (p *inlineParser) text(s string) {
+	n := p.newInode(Text)
+	n.text = s
+	p.append(n)
+}
 
 // step reads what is at the position.
 func (p *inlineParser) step() {
@@ -261,7 +435,7 @@ func (p *inlineParser) lineBreak(hard bool) {
 	if hard {
 		kind = HardBreak
 	}
-	p.append(&inode{kind: kind})
+	p.append(p.newInode(kind))
 	p.pos++
 	for p.pos < len(p.s) && (p.s[p.pos] == ' ' || p.s[p.pos] == '\t') {
 		p.pos++
@@ -283,7 +457,9 @@ func (p *inlineParser) codeSpan() {
 			}
 			j := i + run(s[i:], '`')
 			if j-i == n {
-				p.append(&inode{kind: CodeSpan, text: codeText(s[after:i])})
+				cn := p.newInode(CodeSpan)
+				cn.text = codeText(s[after:i])
+				p.append(cn)
 				p.pos = j
 				return
 			}
@@ -297,7 +473,9 @@ func (p *inlineParser) codeSpan() {
 	if p.tail {
 		// A code span the stream has not closed yet runs to the cut.
 		if after < len(s) {
-			p.append(&inode{kind: CodeSpan, text: strings.TrimPrefix(strings.ReplaceAll(s[after:], "\n", " "), " ")})
+			cn := p.newInode(CodeSpan)
+			cn.text = strings.TrimPrefix(strings.ReplaceAll(s[after:], "\n", " "), " ")
+			p.append(cn)
 		}
 		p.pos = len(s)
 		return
@@ -331,14 +509,16 @@ func (p *inlineParser) delimiterRun(c byte) {
 	left := !isSpace(after) && (!isPunctuation(after) || isSpace(before) || isPunctuation(before))
 	right := !isSpace(before) && (!isPunctuation(before) || isSpace(after) || isPunctuation(after))
 	p.nextDelimSeq++
-	d := &delim{char: c, n: n, orig: n, seq: p.nextDelimSeq, prev: p.delims}
+	d := p.newDelim(c, n, p.nextDelimSeq, p.delims)
 	if c == '_' {
 		d.canOpen = left && (!right || isPunctuation(before))
 		d.canClose = right && (!left || isPunctuation(after))
 	} else {
 		d.canOpen, d.canClose = left, right
 	}
-	d.node = &inode{kind: Text, text: s[start:p.pos]}
+	dn := p.newInode(Text)
+	dn.text = s[start:p.pos]
+	d.node = dn
 	p.append(d.node)
 	if p.delims != nil {
 		p.delims.nxt = d
@@ -474,7 +654,7 @@ func (p *inlineParser) matchPair(opener, closer *delim) *delim {
 	closer.n -= use
 	opener.node.text = opener.node.text[:opener.n]
 	closer.node.text = closer.node.text[:closer.n]
-	p.wrap(&inode{kind: kind}, opener.node, closer.node)
+	p.wrap(p.newInode(kind), opener.node, closer.node)
 	// The delimiters between are inside the emphasis now, as text.
 	opener.nxt, closer.prev = closer, opener
 	if opener.n == 0 {
@@ -503,13 +683,13 @@ func (p *inlineParser) closeOpenDelims(bottom *delim) {
 		}
 		switch {
 		case d.char == '~':
-			p.wrap(&inode{kind: Strike}, d.node, nil)
+			p.wrap(p.newInode(Strike), d.node, nil)
 		case d.n == 1:
-			p.wrap(&inode{kind: Emphasis}, d.node, nil)
+			p.wrap(p.newInode(Emphasis), d.node, nil)
 		default:
-			p.wrap(&inode{kind: Strong}, d.node, nil)
+			p.wrap(p.newInode(Strong), d.node, nil)
 			if d.n >= 3 {
-				p.wrap(&inode{kind: Emphasis}, d.node, nil)
+				p.wrap(p.newInode(Emphasis), d.node, nil)
 			}
 		}
 		d.node.text = ""
@@ -533,9 +713,10 @@ func bottomIndex(d *delim) int {
 
 // openBracket reads a [ or ![, of width bytes.
 func (p *inlineParser) openBracket(image bool, width int) {
-	n := &inode{kind: Text, text: p.s[p.pos : p.pos+width]}
+	n := p.newInode(Text)
+	n.text = p.s[p.pos : p.pos+width]
 	p.append(n)
-	p.brackets = &bracket{node: n, prev: p.brackets, delims: p.delims, image: image, active: true}
+	p.brackets = p.newBracket(n, p.brackets, p.delims, image)
 	p.pos += width
 }
 
@@ -558,10 +739,13 @@ func (p *inlineParser) closeBracket() {
 		p.text("]")
 		return
 	}
-	link := &inode{kind: Link, url: url, title: title}
+	kind := Link
 	if b.image {
-		link.kind = Image
+		kind = Image
 	}
+	link := p.newInode(kind)
+	link.url = url
+	link.title = title
 	p.processEmphasis(b.delims, false)
 	p.wrap(link, b.node, nil)
 	p.unlink(b.node)
@@ -753,9 +937,12 @@ func (p *inlineParser) autolink() bool {
 	default:
 		return false
 	}
-	link := &inode{kind: Link, url: url}
-	link.first = &inode{kind: Text, text: inner}
-	link.last = link.first
+	link := p.newInode(Link)
+	link.url = url
+	tn := p.newInode(Text)
+	tn.text = inner
+	link.first = tn
+	link.last = tn
 	p.append(link)
 	p.deactivateLinks()
 	p.pos = j + 1
@@ -836,9 +1023,12 @@ func (p *inlineParser) extendedAutolink() bool {
 	if len(link) <= scheme || !validDomain(autolinkHost(link[scheme:])) {
 		return false
 	}
-	n := &inode{kind: Link, url: prefix + link}
-	n.first = &inode{kind: Text, text: link}
-	n.last = n.first
+	n := p.newInode(Link)
+	n.url = prefix + link
+	tn := p.newInode(Text)
+	tn.text = link
+	n.first = tn
+	n.last = tn
 	p.append(n)
 	p.deactivateLinks()
 	p.pos += len(link)
@@ -892,31 +1082,59 @@ func autolinkHost(link string) string {
 // name: two or more labels of letters, digits, - and _, with no _ in the
 // last two.
 func validDomain(host string) bool {
-	labels := strings.Split(host, ".")
-	if len(labels) < 2 {
-		return false
-	}
-	for i, l := range labels {
+	count := 0
+	prevUnderscore, curUnderscore := false, false
+	for l := range strings.SplitSeq(host, ".") {
 		if l == "" {
 			return false
 		}
+		hasUnderscore := false
 		for j := 0; j < len(l); j++ {
 			c := l[j]
 			if !isAlnum(c) && c != '-' && c != '_' && c < 0x80 {
 				return false
 			}
-			if c == '_' && i >= len(labels)-2 {
-				return false
+			if c == '_' {
+				hasUnderscore = true
 			}
 		}
+		prevUnderscore, curUnderscore = curUnderscore, hasUnderscore
+		count++
 	}
-	return true
+	return count >= 2 && !prevUnderscore && !curUnderscore
+}
+
+// countInlines counts the Inline values convert will emit for the sibling list
+// starting at first, so convert allocates the exact capacity once.
+func countInlines(first *inode) int {
+	count := 0
+	for n := first; n != nil; n = n.next {
+		if n.kind == Text {
+			nonEmpty := n.text != ""
+			for n.next != nil && n.next.kind == Text {
+				n = n.next
+				if n.text != "" {
+					nonEmpty = true
+				}
+			}
+			if nonEmpty {
+				count++
+			}
+			continue
+		}
+		count++
+	}
+	return count
 }
 
 // convert makes Inlines of the list from first, joining text that ended
 // up side by side and leaving out what ended up empty.
 func convert(first *inode) []Inline {
-	var out []Inline
+	total := countInlines(first)
+	if total == 0 {
+		return nil
+	}
+	out := make([]Inline, 0, total)
 	var b strings.Builder
 	for n := first; n != nil; n = n.next {
 		switch n.kind {

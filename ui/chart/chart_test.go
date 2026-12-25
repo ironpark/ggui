@@ -164,14 +164,15 @@ func TestChartGeometryAndCurveCaches(t *testing.T) {
 	p.Advance(2 * time.Second)
 	p.Frame()
 	old := &c.core.geometry.series[0].top[0]
+	oldRev := c.core.dataCacheRev
 	curve := &c.core.curves[0][0]
 	p.Frame()
-	if old != &c.core.geometry.series[0].top[0] || curve != &c.core.curves[0][0] {
+	if old != &c.core.geometry.series[0].top[0] || curve != &c.core.curves[0][0] || c.core.dataCacheRev != oldRev {
 		t.Fatal("unchanged frame rebuilt geometry")
 	}
 	c.Data([]Datum{{Values: map[string]float64{"a": 2}}, {Values: map[string]float64{"a": 3}}})
 	p.Frame()
-	if c.core.geometry.hi < 3 || old == &c.core.geometry.series[0].top[0] {
+	if c.core.geometry.hi < 3 || c.core.dataCacheRev == oldRev || len(c.core.geometry.series[0].top) != 2 {
 		t.Fatal("data invalidation")
 	}
 	p.Resize(ggui.Sz(600, 240))
@@ -631,7 +632,7 @@ func TestChartEveryOptionPaintsFiniteGeometry(t *testing.T) {
 					c.Paint(nil, ggui.Rct(ggui.Point{}, ggui.Sz(420, 300)))
 					for _, s := range c.core.geometry.series {
 						for i := range s.top {
-							if !finite(s.top[i].Y) || !finite(s.base[i].Y) {
+							if !finite(s.top[i].Y) || !finite(s.baseYAt(i)) {
 								t.Fatalf("kind %v curve %v stack %v: point %d is not finite", kind, curve, stack, i)
 							}
 						}
@@ -651,7 +652,7 @@ func TestChartEveryOptionPaintsFiniteGeometry(t *testing.T) {
 			c.Paint(nil, ggui.Rct(ggui.Point{}, ggui.Sz(420, 300)))
 			for _, s := range c.core.geometry.series {
 				for i := range s.top {
-					if !finite(s.top[i].Y) || !finite(s.base[i].Y) {
+					if !finite(s.top[i].Y) || !finite(s.baseYAt(i)) {
 						t.Fatalf("kind %v stacked %v: point %d is not finite", kind, stacked, i)
 					}
 				}
@@ -741,7 +742,7 @@ func FuzzChartDomainCoversData(f *testing.F) {
 				if !s.valid[i] {
 					continue
 				}
-				for _, y := range []float64{s.top[i].Y, s.base[i].Y} {
+				for _, y := range []float64{s.top[i].Y, s.baseYAt(i)} {
 					if !(y >= -1e-9 && y <= 1+1e-9) {
 						t.Fatalf("series %d point %d normalized to %v, outside the domain", j, i, y)
 					}
@@ -1154,5 +1155,89 @@ func TestChartValueTicksRound(t *testing.T) {
 		if got := chartNumber(v); got != want {
 			t.Errorf("chartNumber(%v) = %q, want %q", v, got, want)
 		}
+	}
+}
+
+func TestChartGeometryReuseStackBuffersAndTextEnv(t *testing.T) {
+	t.Parallel()
+	// 1. Unstacked charts omit stackLevels and per-point base slices, and skip
+	//    downsampling indices when n <= width*4.
+	line := Line(chartTestData(), chartTestConfig).Animation(0)
+	line.core.geometryFor(ggui.Sz(400, 240))
+	if line.core.geometry.levels.pos != nil || line.core.geometry.levels.neg != nil || line.core.geometry.levels.sums != nil {
+		t.Fatal("unstacked chart allocated stackLevels buffers")
+	}
+	for j, s := range line.core.geometry.series {
+		if s.base != nil {
+			t.Fatalf("unstacked series %d allocated base slice", j)
+		}
+		if s.sampled || s.indices != nil {
+			t.Fatalf("small unstacked series %d allocated sample indices", j)
+		}
+	}
+
+	// 2. Stacked charts allocate pos/neg and base, but not sums; expanded charts
+	//    allocate sums as well.
+	bar := Bar(chartTestData(), chartTestConfig).Stack(StackStacked).Animation(0)
+	bar.core.geometryFor(ggui.Sz(400, 240))
+	if bar.core.geometry.levels.pos == nil || bar.core.geometry.levels.neg == nil || bar.core.geometry.levels.sums != nil {
+		t.Fatal("stacked chart stackLevels allocation mismatch")
+	}
+	if bar.core.geometry.series[0].base == nil {
+		t.Fatal("stacked chart missing base slice")
+	}
+	bar.Stack(StackExpanded)
+	bar.core.geometryFor(ggui.Sz(400, 240))
+	if bar.core.geometry.levels.sums == nil {
+		t.Fatal("expanded chart missing sums slice")
+	}
+
+	// 3. Reusing geometry slices across revisions clears newly invalid points
+	//    and drops base when switching stacked -> unstacked.
+	bar.Stack(StackUnstacked)
+	bar.Data([]Datum{
+		{Label: "Jan", Values: map[string]float64{"a": math.NaN(), "b": 10}},
+		{Label: "Feb", Values: map[string]float64{"a": 5}},
+	})
+	bar.core.geometryFor(ggui.Sz(400, 240))
+	if bar.core.geometry.series[0].base != nil {
+		t.Fatal("base slice not cleared on switch to unstacked")
+	}
+	if bar.core.geometry.series[0].valid[0] || !finite(bar.core.geometry.series[0].top[0].Y) {
+		t.Fatal("invalid point not cleared cleanly on reused buffer")
+	}
+
+	// 4. Replay after settled paint rebuilds traced curves for line entrance.
+	anim := Line(chartTestData(), chartTestConfig).Animation(0)
+	p := ggui.NewProbe(anim, ggui.Sz(400, 240))
+	defer p.Close()
+	p.Frame()
+	if anim.core.curvesTraced {
+		t.Fatal("settled line chart unnecessarily traced entrance samples")
+	}
+	anim.Animation(200 * time.Millisecond).Replay()
+	p.Frame()
+	p.Advance(50 * time.Millisecond)
+	p.Frame()
+	if !anim.core.curvesTraced || len(anim.core.curves[0]) == 0 || len(anim.core.curves[0][0].samples) < 2 {
+		t.Fatal("replayed line chart did not trace entrance samples")
+	}
+
+	// 5. textLayout stays stable across width resizes and bumps on textScale/theme change.
+	env1 := theme.Default().Apply(ggui.Env{})
+	line.Layout(ggui.Tight(ggui.Sz(400, 240)), env1)
+	tl := line.core.textLayout
+	line.Layout(ggui.Tight(ggui.Sz(401, 240)), env1)
+	if line.core.textLayout != tl {
+		t.Fatalf("width resize bumped textLayout from %d to %d", tl, line.core.textLayout)
+	}
+	line.Layout(ggui.Tight(ggui.Sz(401, 240)), env1.With(ggui.TextScaleKey, 1.5))
+	if line.core.textLayout == tl {
+		t.Fatal("TextScale change did not bump textLayout")
+	}
+	tl2 := line.core.textLayout
+	line.Layout(ggui.Tight(ggui.Sz(401, 240)), theme.Dark().Apply(ggui.Env{}).With(ggui.TextScaleKey, 1.5))
+	if line.core.textLayout == tl2 {
+		t.Fatal("theme change did not bump textLayout")
 	}
 }
