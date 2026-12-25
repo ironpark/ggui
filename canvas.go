@@ -585,22 +585,6 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 		return
 	}
 	winRect := c.toWindow(r)
-	if !fs.partial {
-		var reach Rect
-		if c.space != nil {
-			reach = winRect
-		} else {
-			reach = c.Visible(r)
-		}
-		if !reach.Empty() {
-			for i := len(fs.scopes) - 1; i >= 0; i-- {
-				s := fs.scopes[i]
-				if s.skippable && !s.rect.Empty() && s.rect.Grow(damageReach).Intersect(reach) != reach {
-					fs.recordTransformSpan(s.rect, reach)
-				}
-			}
-		}
-	}
 	if fs.strict.capture {
 		fs.strict.widgets = append(fs.strict.widgets, strictWidgetRect{
 			typ:  reflect.TypeOf(w),
@@ -628,6 +612,11 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 // recovers. A normal closeScope has already popped the entry.
 func (fs *frameState) unwindPaint(depth int) {
 	if len(fs.scopes) > depth {
+		// What was drawn before the panic is on the screen, and in the
+		// bounds of what is around it.
+		for i := len(fs.scopes) - 1; i > 0 && i >= depth; i-- {
+			fs.scopes[i-1].bounds = fs.scopes[i-1].bounds.Cover(fs.scopes[i].bounds)
+		}
 		fs.cur = fs.scopes[depth].cur
 		fs.scopes = fs.scopes[:depth]
 	}
