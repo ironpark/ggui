@@ -16,7 +16,7 @@ require (
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/gogpu/naga v0.22.8 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/ironpark/ggwd v0.11.0 // indirect
+	github.com/ironpark/ggwd v0.11.1 // indirect
 	github.com/ironpark/keychain v0.1.1 // indirect
 	github.com/ironpark/svgx v0.5.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
