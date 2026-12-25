@@ -60,6 +60,9 @@ func (c *Canvas) BackdropBlurRounded(r Rect, k Corners, sigma float64) {
 		return
 	}
 	c.noteCover(r, nil)
+	if f := c.fs(); f.presenting {
+		f.blursUnder = true
+	}
 	if c.Image == nil {
 		return
 	}
