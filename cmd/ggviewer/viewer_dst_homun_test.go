@@ -398,6 +398,21 @@ func drawReplaySliceInputs(t *homun.T) ([]byte, int64, int64) {
 	return shm, offset, length
 }
 
+// drawReplayBounds draws a slice inside the shared memory for a third of the
+// cases and leaves the rest to drawReplaySliceInputs, whose independent draws
+// land inside only about 7% of the time, below the 10% that the check asks for.
+// drawReplaySliceInputs itself stays as it is: the regression test's replay
+// token is bound to its draws.
+func drawReplayBounds(t *homun.T) ([]byte, int64, int64) {
+	if !t.Draw("inside", gen.BoolP(1.0/3)) {
+		return drawReplaySliceInputs(t)
+	}
+	shm := make([]byte, t.Draw("shm_len", gen.IntRange(0, 64)))
+	offset := t.Draw("offset", gen.IntRange(0, int64(len(shm))))
+	length := t.Draw("length", gen.IntRange(0, int64(len(shm))-offset))
+	return shm, offset, length
+}
+
 func drawReplayRegions(t *homun.T) []image.Rectangle {
 	nReg := t.Draw("n_reg", gen.IntRange(0, 3))
 	var regions []image.Rectangle
@@ -427,7 +442,7 @@ func drawReplayRegions(t *homun.T) []image.Rectangle {
 
 func TestViewerReplayBoundsHomun(t *testing.T) {
 	homun.Check(t, func(t *homun.T) {
-		shm, offset, length := drawReplaySliceInputs(t)
+		shm, offset, length := drawReplayBounds(t)
 		checkReplaySliceBounds(t, shm, offset, length)
 	}, homun.WithPropID("viewer_replay_bounds"), homun.WithChecks(120))
 }
@@ -441,7 +456,7 @@ func TestViewerReplayReadBoundsHomun(t *testing.T) {
 
 func FuzzViewerReplayBoundsHomun(f *testing.F) {
 	homun.Fuzz(f, func(t *homun.T) {
-		shm, offset, length := drawReplaySliceInputs(t)
+		shm, offset, length := drawReplayBounds(t)
 		checkReplaySliceBounds(t, shm, offset, length)
 	}, homun.WithPropID("viewer_replay_bounds"))
 }
