@@ -128,7 +128,6 @@ type dtModel struct {
 	hidden      map[string]bool
 	selected    map[int]bool
 	viewIx      int
-	sawEmpty    bool
 	sawNarrow   bool
 	sawMultiSel bool
 	sawMixed    bool
@@ -388,9 +387,6 @@ func dtActions() []stateful.ActionSpec[*dtSUT, dtModel] {
 					m.query = q
 					m.page = 1
 				}
-				if len(m.visible()) == 0 {
-					m.sawEmpty = true
-				}
 				return nil
 			}),
 
@@ -453,9 +449,6 @@ func dtActions() []stateful.ActionSpec[*dtSUT, dtModel] {
 				}
 				m.rows = slices.Delete(m.rows, idx, idx+1)
 				m.live.Remove(id)
-				if len(m.visible()) == 0 {
-					m.sawEmpty = true
-				}
 				return nil
 			},
 			stateful.RuleOpts[dtModel, int]{Pre: func(m dtModel, idx int) bool {
@@ -580,9 +573,6 @@ func dtActions() []stateful.ActionSpec[*dtSUT, dtModel] {
 				}
 				m.rows = next
 				m.nextID = max(m.nextID, 200+count)
-				if len(m.visible()) == 0 {
-					m.sawEmpty = true
-				}
 				return nil
 			}),
 
@@ -646,7 +636,13 @@ func dtActions() []stateful.ActionSpec[*dtSUT, dtModel] {
 func dataTableProperty(t *homun.T) {
 	initPageSz := t.Draw("init_page_size", gen.OneOf(2, 5, 1, 10))
 	initRows := initialDTRecords()
+	// The actions alone empty the table in about one case in twelve, too
+	// seldom for a run to be sure of meeting it.
+	if t.Draw("starts_empty", gen.BoolP(0.2)) {
+		initRows = nil
+	}
 	var last dtModel
+	sawEmpty := false
 	cfg := stateful.Config[*dtSUT, dtModel]{
 		MaxSteps:       9,
 		NewSUT:         func() *dtSUT { return newDTSUT(initRows, initPageSz) },
@@ -655,11 +651,12 @@ func dataTableProperty(t *homun.T) {
 		CheckInvariant: checkDTInvariant,
 		AfterStep: func(_ *homun.T, _ *dtSUT, m dtModel) {
 			last = m
+			sawEmpty = sawEmpty || len(m.visible()) == 0
 		},
 		Actions: dtActions(),
 	}
 	stateful.Property(cfg)(t)
-	t.Sometimes("dt_empty_state", last.sawEmpty)
+	t.Sometimes("dt_empty_state", sawEmpty)
 	t.Sometimes("dt_narrow_viewport", last.sawNarrow)
 	t.Sometimes("dt_mixed_page_sel", last.sawMixed)
 	t.Sometimes("dt_sorted", last.sawSorted)
