@@ -1,7 +1,6 @@
 package widget
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"time"
@@ -58,10 +57,12 @@ type EachWidget[T any, K comparable] struct {
 	unlisted     bool    // the rows describe their own place; see Unlisted
 
 	// Transition wraps every row; removed rows then leave through it.
-	transition func(ggui.Widget) *TransitionWidget
-	leaving    []*eachEntry[T]
-	leaveKeys  []K
-	reduced    bool
+	transition     func(ggui.Widget) *TransitionWidget
+	leaving        []*eachEntry[T]
+	leaveKeys      []K
+	spareLeaving   []*eachEntry[T]
+	spareLeaveKeys []K
+	reduced        bool
 
 	// Entries in the same paint order as children, including leaving rows,
 	// and for each child the index of the last item at or before it: its
@@ -181,6 +182,8 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 			f.lruHead, f.lruTail = nil, nil
 			f.leaving = nil
 			f.leaveKeys = nil
+			f.spareLeaving = nil
+			f.spareLeaveKeys = nil
 		})
 		reactive.Observe(func() { f.setItems(reactive.Get(items)) })
 		return nil
@@ -258,27 +261,54 @@ func (f *EachWidget[T, K]) keysOf(list []T, seen map[K]bool) ([]T, []K) {
 	return list, keys
 }
 
-// removeGone removes the rows whose keys are not in seen. Where each
-// removed row was is looked up in one map of the last list, made only
-// when a row is removed with a Transition: searching the list for every
-// removed key made clearing a long list quadratic.
+// removeGone removes the rows whose keys are not in seen. When leaving
+// transitions are active, walking f.keys directly finds each removed row at
+// its exact previous index in ascending order, avoiding both an auxiliary
+// index map and post-hoc sorting except when interleaving with rows that were
+// already leaving.
 func (f *EachWidget[T, K]) removeGone(seen map[K]bool) {
-	var was map[K]int
-	leaving := len(f.leaving)
-	for k, e := range f.entries {
+	if len(f.entries) == 0 {
+		return
+	}
+	if f.transition == nil || f.virtual() || f.reduced {
+		for k, e := range f.entries {
+			if seen[k] {
+				continue
+			}
+			delete(f.entries, k)
+			f.lruRemove(e)
+			e.dispose()
+		}
+		return
+	}
+	prevLeaving := len(f.leaving)
+	var now time.Time
+	hasNow := false
+	for i, k := range f.keys {
 		if seen[k] {
 			continue
 		}
-		if was == nil && f.leaves(e) {
-			was = make(map[K]int, len(f.keys))
-			for i, k := range f.keys {
-				was[k] = i
-			}
+		e := f.entries[k]
+		if e == nil {
+			continue
 		}
-		f.remove(k, e, was)
+		delete(f.entries, k)
+		f.lruRemove(e)
+		if e.transition() == nil {
+			e.dispose()
+			continue
+		}
+		if !hasNow {
+			now = ggui.Now()
+			hasNow = true
+		}
+		e.index = i
+		e.since = now
+		f.leaving = append(f.leaving, e)
+		f.leaveKeys = append(f.leaveKeys, k)
 	}
-	if len(f.leaving) > leaving {
-		f.sortLeaving()
+	if prevLeaving > 0 && len(f.leaving) > prevLeaving && f.leaving[prevLeaving-1].index > f.leaving[prevLeaving].index {
+		f.mergeLeaving(prevLeaving)
 	}
 }
 
@@ -311,48 +341,33 @@ func (f *EachWidget[T, K]) Else(build func() ggui.Widget) *EachWidget[T, K] {
 	return f
 }
 
-// leaves reports whether the row e, once its item is removed, plays its
-// Transition backwards rather than going at once.
-func (f *EachWidget[T, K]) leaves(e *eachEntry[T]) bool {
-	return f.transition != nil && !f.virtual() && !f.reduced && e.transition() != nil
-}
-
-// remove takes the row for k out of the list: disposed at once, or kept
-// while it plays its Transition backwards. was holds each key's index in
-// the list before this change, wherever a row leaves.
-func (f *EachWidget[T, K]) remove(k K, e *eachEntry[T], was map[K]int) {
-	delete(f.entries, k)
-	f.lruRemove(e)
-	if !f.leaves(e) {
-		e.dispose()
-		return
+// mergeLeaving stably merges the two sorted halves f.leaving[:mid] and
+// f.leaving[mid:] by e.index (ties keep the earlier half first), reusing
+// spare buffers so interleaving leaving rows allocates nothing steady-state.
+func (f *EachWidget[T, K]) mergeLeaving(mid int) {
+	n := len(f.leaving)
+	dst := resize(f.spareLeaving, n)[:0]
+	dstKeys := resize(f.spareLeaveKeys, n)[:0]
+	a, b := 0, mid
+	for a < mid && b < n {
+		if f.leaving[a].index <= f.leaving[b].index {
+			dst = append(dst, f.leaving[a])
+			dstKeys = append(dstKeys, f.leaveKeys[a])
+			a++
+		} else {
+			dst = append(dst, f.leaving[b])
+			dstKeys = append(dstKeys, f.leaveKeys[b])
+			b++
+		}
 	}
-	i, ok := was[k]
-	if !ok {
-		i = -1
-	}
-	e.index = i
-	e.since = ggui.Now()
-	f.leaving = append(f.leaving, e)
-	f.leaveKeys = append(f.leaveKeys, k)
-}
-
-// sortLeaving puts the rows on their way out in the order of the places
-// they left, which placeLeaving merges them back in by. Rows were removed
-// in the order a map ranges, so without it one leaving row could land
-// beside another's place instead of its own.
-func (f *EachWidget[T, K]) sortLeaving() {
-	order := make([]int, len(f.leaving))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(f.leaving[a].index, f.leaving[b].index) })
-	leaving := make([]*eachEntry[T], len(order))
-	keys := make([]K, len(order))
-	for i, j := range order {
-		leaving[i], keys[i] = f.leaving[j], f.leaveKeys[j]
-	}
-	f.leaving, f.leaveKeys = leaving, keys
+	dst = append(dst, f.leaving[a:mid]...)
+	dstKeys = append(dstKeys, f.leaveKeys[a:mid]...)
+	dst = append(dst, f.leaving[b:n]...)
+	dstKeys = append(dstKeys, f.leaveKeys[b:n]...)
+	clear(f.leaving)
+	clear(f.leaveKeys)
+	f.spareLeaving, f.spareLeaveKeys = f.leaving[:0], f.leaveKeys[:0]
+	f.leaving, f.leaveKeys = dst, dstKeys
 }
 
 // Transition wraps every row in the Transition wrap returns, so a row

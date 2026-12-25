@@ -2,12 +2,14 @@ package widget
 
 import (
 	"image/color"
+	"reflect"
 	"runtime"
 	"testing"
 	"unsafe"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/xutil"
 )
 
@@ -84,20 +86,61 @@ func BenchmarkTextHeap(b *testing.B) {
 	}
 }
 
+// structPtrData returns the prefix length in bytes up to and including the
+// last pointer-bearing word of t, matching the Go runtime's GC ptrdata span.
+func structPtrData(t reflect.Type) uintptr {
+	ptrSize := unsafe.Sizeof(uintptr(0))
+	switch t.Kind() {
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan, reflect.Map, reflect.Func:
+		return ptrSize
+	case reflect.String, reflect.Slice:
+		return ptrSize // data pointer is at offset 0; len/cap follow
+	case reflect.Interface:
+		return 2 * ptrSize // type/itab + data pointer
+	case reflect.Array:
+		if t.Len() == 0 {
+			return 0
+		}
+		elem := structPtrData(t.Elem())
+		if elem == 0 {
+			return 0
+		}
+		return uintptr(t.Len()-1)*t.Elem().Size() + elem
+	case reflect.Struct:
+		var maxEnd uintptr
+		for i := range t.NumField() {
+			f := t.Field(i)
+			if end := structPtrData(f.Type); end > 0 {
+				maxEnd = max(maxEnd, f.Offset+end)
+			}
+		}
+		return maxEnd
+	default:
+		return 0
+	}
+}
+
 // The widgets a screen holds by the hundred stay small: the parts few of
 // them use are kept apart, made only when set. Each bound is the Go size
-// class the widget is allocated in.
+// class the widget is allocated in, and ptrdata bounds the GC-scanned prefix.
 func TestWidgetSizes(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name      string
-		got, most uintptr
+		name             string
+		typ              reflect.Type
+		maxSize, maxPtrs uintptr
 	}{
-		{"TextWidget", unsafe.Sizeof(TextWidget{}), 576},
-		{"BoxWidget", unsafe.Sizeof(BoxWidget{}), 288},
+		{"TextWidget", reflect.TypeFor[TextWidget](), 384, 232},
+		{"BoxWidget", reflect.TypeFor[BoxWidget](), 256, 96},
 	} {
-		if tc.got > tc.most {
-			t.Errorf("%s is %d bytes, want at most %d", tc.name, tc.got, tc.most)
+		gotSize := tc.typ.Size()
+		gotPtrs := structPtrData(tc.typ)
+		t.Logf("%s: size=%d B, ptrdata=%d B (%.0f%%)", tc.name, gotSize, gotPtrs, float64(gotPtrs)*100/float64(gotSize))
+		if gotSize > tc.maxSize {
+			t.Errorf("%s size is %d bytes, want at most %d", tc.name, gotSize, tc.maxSize)
+		}
+		if gotPtrs > tc.maxPtrs {
+			t.Errorf("%s ptrdata is %d bytes, want at most %d", tc.name, gotPtrs, tc.maxPtrs)
 		}
 	}
 }
@@ -129,10 +172,25 @@ func TestTextKeepsRarePartsApart(t *testing.T) {
 		t.Fatal("a line holding right-to-left text was not reordered")
 	}
 
-	f := Textf("n=%d", 7)
+	staticF := Textf("n=%d", 7)
+	if staticF.opts != nil || staticF.formatted || staticF.value != "n=7" {
+		t.Fatalf("static Textf made opts=%v formatted=%v value=%q", staticF.opts, staticF.formatted, staticF.value)
+	}
+	staticF.Layout(c, ggui.Env{})
+	if staticF.value != "n=7" || staticF.opts != nil {
+		t.Fatalf("static Textf laid out %q, opts=%v", staticF.value, staticF.opts)
+	}
+
+	n := ggui.State(7)
+	f := Textf("n=%d", n)
 	f.Layout(c, ggui.Env{})
 	if f.value != "n=7" {
-		t.Fatalf("Textf laid out %q", f.value)
+		t.Fatalf("dynamic Textf laid out %q", f.value)
+	}
+	reactive.Set(n, 9)
+	f.Layout(c, ggui.Env{})
+	if f.value != "n=9" {
+		t.Fatalf("dynamic Textf after update laid out %q", f.value)
 	}
 	f.Content("plain")
 	f.Layout(c, ggui.Env{})
@@ -144,7 +202,11 @@ func TestTextKeepsRarePartsApart(t *testing.T) {
 	b.Gradient(ggui.Gradient{})
 	b.Layout(c, ggui.Env{})
 	b.Paint(&ggui.Canvas{}, ggui.Rct(ggui.Pt(0, 0), ggui.Sz(10, 10)))
-	if b.deco != nil {
-		t.Fatal("a Box with no shadow or gradient made a boxDeco")
+	if b.deco != nil || b.extra != nil {
+		t.Fatalf("a plain Box made deco=%v extra=%v", b.deco, b.extra)
+	}
+	b.Width(50).Height(20)
+	if b.extra != nil {
+		t.Fatalf("static Width/Height made boxExtra: %+v", b.extra)
 	}
 }

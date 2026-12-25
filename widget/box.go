@@ -39,43 +39,46 @@ func readPaintSource[T any](dst *ggui.Canvas, bounds ggui.Rect, src ggui.Source[
 type BoxWidget struct {
 	widgetseal.Impl
 
-	widthProp   property.Value[float64]
-	heightProp  property.Value[float64]
-	props       property.Owner
+	// Pointer-bearing fields grouped at offset 0 so GC ptrdata is minimal.
+	child       ggui.Widget
+	deco        *boxDeco  // shadows, gradient, dashed border, clip
+	extra       *boxExtra // min/max limits, outline, reactive bindings
 	fill        shownColor
-	deco        *boxDeco // shadows, gradient, dashed border, clip
-	corners     ggui.Corners
-	borderWidth float64
 	borderColor shownColor
 
-	padding    ggui.EdgeInsets
-	renderSize ggui.Size
-	extra      *boxExtra // min/max limits, outline, paint-channel bindings
-	slotHash   uint32
-	slotMulti  bool
-	widthSet   bool
-	heightSet  bool
-	laidOut    bool
-	child      ggui.Widget
-
-	childRect ggui.Rect // inside the padding and border, from the last Layout
+	// Pure-scalar fields below: zero pointers.
+	props       property.Owner
+	corners     ggui.Corners
+	padding     ggui.EdgeInsets
+	childRect   ggui.Rect // inside the padding and border, from the last Layout
+	renderSize  ggui.Size
+	width       float64
+	height      float64
+	borderWidth float64
+	slotHash    uint32
+	slotMulti   bool
+	widthSet    bool
+	heightSet   bool
+	laidOut     bool
 }
 
 // boxExtra holds less common BoxWidget properties (min/max limits, outline,
-// and Paint-channel reactive visual bindings) so plain boxes stay small.
+// and reactive bindings) so plain boxes stay small.
 type boxExtra struct {
 	slots           ggui.SlotScope
-	minW, maxW      layout.Length
-	minH, maxH      layout.Length
-	outlineWidth    float64
-	outlineColor    shownColor
+	widthSrc        ggui.Readable[float64]
+	heightSrc       ggui.Readable[float64]
 	fillSrc         ggui.Source[color.Color]
 	borderWidthSrc  ggui.Source[float64]
 	borderColorSrc  ggui.Source[color.Color]
 	outlineColorSrc ggui.Source[color.Color]
 	radiusSrc       ggui.Source[float64]
 	paddingSrc      ggui.Source[ggui.EdgeInsets]
+	outlineColor    shownColor
 	env             ggui.Env
+	minW, maxW      layout.Length
+	minH, maxH      layout.Length
+	outlineWidth    float64
 }
 
 // boxDeco is what few boxes paint: shadows, a gradient, a dashed border and
@@ -415,6 +418,8 @@ func (b *BoxWidget) BindPadding(src ggui.Source[ggui.EdgeInsets]) *BoxWidget {
 	return b
 }
 
+func sameFloat(a, b float64) bool { return a == b || (math.IsNaN(a) && math.IsNaN(b)) }
+
 // Size fixes both dimensions to explicit pixel lengths (including 0px).
 func (b *BoxWidget) Size(w, h float64) *BoxWidget { return b.Width(w).Height(h) }
 
@@ -422,7 +427,14 @@ func (b *BoxWidget) Size(w, h float64) *BoxWidget { return b.Width(w).Height(h) 
 func (b *BoxWidget) Width(w float64) *BoxWidget {
 	wasSet := b.widthSet
 	b.widthSet = true
-	if b.widthProp.Set(w) || !wasSet {
+	var hadSrc bool
+	if b.extra != nil && b.extra.widthSrc != nil {
+		b.extra.widthSrc = nil
+		hadSrc = true
+	}
+	changed := hadSrc || !sameFloat(b.width, w) || !wasSet
+	b.width = w
+	if changed {
 		b.props.Changed()
 	}
 	return b
@@ -430,8 +442,11 @@ func (b *BoxWidget) Width(w float64) *BoxWidget {
 
 // BindWidth follows a non-nil width reader without rebuilding the box.
 func (b *BoxWidget) BindWidth(r ggui.Readable[float64]) *BoxWidget {
+	property.Require(r, "BindWidth")
+	ex := b.extras()
 	wasSet := b.widthSet
-	changed := b.widthProp.Bind(r, "BindWidth")
+	changed := !property.Same(ex.widthSrc, r)
+	ex.widthSrc = r
 	b.widthSet = true
 	if changed || !wasSet {
 		b.props.Changed()
@@ -441,11 +456,15 @@ func (b *BoxWidget) BindWidth(r ggui.Readable[float64]) *BoxWidget {
 
 // AutoWidth clears an explicit Width/BindWidth so the width sizes automatically.
 func (b *BoxWidget) AutoWidth() *BoxWidget {
-	if !b.widthSet && !b.widthProp.Bound() {
+	bound := b.extra != nil && b.extra.widthSrc != nil
+	if !b.widthSet && !bound {
 		return b
 	}
 	b.widthSet = false
-	b.widthProp.Set(0)
+	b.width = 0
+	if bound {
+		b.extra.widthSrc = nil
+	}
 	b.props.Changed()
 	return b
 }
@@ -454,7 +473,14 @@ func (b *BoxWidget) AutoWidth() *BoxWidget {
 func (b *BoxWidget) Height(h float64) *BoxWidget {
 	wasSet := b.heightSet
 	b.heightSet = true
-	if b.heightProp.Set(h) || !wasSet {
+	var hadSrc bool
+	if b.extra != nil && b.extra.heightSrc != nil {
+		b.extra.heightSrc = nil
+		hadSrc = true
+	}
+	changed := hadSrc || !sameFloat(b.height, h) || !wasSet
+	b.height = h
+	if changed {
 		b.props.Changed()
 	}
 	return b
@@ -462,8 +488,11 @@ func (b *BoxWidget) Height(h float64) *BoxWidget {
 
 // BindHeight follows a non-nil height reader without rebuilding the box.
 func (b *BoxWidget) BindHeight(r ggui.Readable[float64]) *BoxWidget {
+	property.Require(r, "BindHeight")
+	ex := b.extras()
 	wasSet := b.heightSet
-	changed := b.heightProp.Bind(r, "BindHeight")
+	changed := !property.Same(ex.heightSrc, r)
+	ex.heightSrc = r
 	b.heightSet = true
 	if changed || !wasSet {
 		b.props.Changed()
@@ -473,11 +502,15 @@ func (b *BoxWidget) BindHeight(r ggui.Readable[float64]) *BoxWidget {
 
 // AutoHeight clears an explicit Height/BindHeight so the height sizes automatically.
 func (b *BoxWidget) AutoHeight() *BoxWidget {
-	if !b.heightSet && !b.heightProp.Bound() {
+	bound := b.extra != nil && b.extra.heightSrc != nil
+	if !b.heightSet && !bound {
 		return b
 	}
 	b.heightSet = false
-	b.heightProp.Set(0)
+	b.height = 0
+	if bound {
+		b.extra.heightSrc = nil
+	}
 	b.props.Changed()
 	return b
 }
@@ -550,15 +583,15 @@ func (b *BoxWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 	}
 	var limits layout.Limits
-	if b.widthSet {
-		limits.Width = layout.Px(b.widthProp.Get())
-	}
-	if b.heightSet {
-		limits.Height = layout.Px(b.heightProp.Get())
-	}
 	if ex := b.extra; ex != nil {
 		ex.env = env
 		ex.outlineColor.layout(env)
+		if ex.widthSrc != nil {
+			b.width = reactive.Get(ex.widthSrc)
+		}
+		if ex.heightSrc != nil {
+			b.height = reactive.Get(ex.heightSrc)
+		}
 		if ex.borderWidthSrc != nil {
 			b.borderWidth = reactive.Get(ex.borderWidthSrc)
 		}
@@ -569,6 +602,12 @@ func (b *BoxWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		limits.MaxW = ex.maxW
 		limits.MinH = ex.minH
 		limits.MaxH = ex.maxH
+	}
+	if b.widthSet {
+		limits.Width = layout.Px(b.width)
+	}
+	if b.heightSet {
+		limits.Height = layout.Px(b.height)
 	}
 	bw := b.borderInset()
 	inset := ggui.EdgeInsets{
@@ -742,10 +781,10 @@ func (b *BoxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 func (b *BoxWidget) InspectFields() []inspect.Field {
 	out := []inspect.Field{{Key: "Box style"}, {Key: "background", Value: inspect.Color(b.fill.shown)}, {Key: "border", Value: inspect.Num(b.borderWidth) + " px " + inspect.Color(b.borderColor.shown)}, {Key: "radius", Value: b.inspectRadius(), Number: true}, {Key: "padding", Value: fmt.Sprintf("%s %s %s %s", inspect.Num(b.padding.Top), inspect.Num(b.padding.Right), inspect.Num(b.padding.Bottom), inspect.Num(b.padding.Left)), Number: true}}
 	if b.widthSet {
-		out = append(out, inspect.Field{Key: "fixed width", Value: inspect.Num(b.widthProp.Current()) + " px", Number: true})
+		out = append(out, inspect.Field{Key: "fixed width", Value: inspect.Num(b.width) + " px", Number: true})
 	}
 	if b.heightSet {
-		out = append(out, inspect.Field{Key: "fixed height", Value: inspect.Num(b.heightProp.Current()) + " px", Number: true})
+		out = append(out, inspect.Field{Key: "fixed height", Value: inspect.Num(b.height) + " px", Number: true})
 	}
 	if ex := b.extra; ex != nil {
 		if ex.minW.IsSet() {

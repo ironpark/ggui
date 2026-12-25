@@ -237,11 +237,10 @@ func (c *Cache) lineWrap(line string) *lineWrap {
 
 // newLineWrap wraps line in c.lines' style.
 func (c *Cache) newLineWrap(line string) *lineWrap {
-	lw := &lineWrap{spans: []textlayout.Span{{Start: 0, End: len(line)}}}
 	if c.lines.style.Mode == WrapWidth {
-		lw.spans = textlayout.WrapSpans(line, c.Face(), c.lines.style.Width)
+		return &lineWrap{spans: textlayout.WrapSpans(line, c.Face(), c.lines.style.Width)}
 	}
-	return lw
+	return &lineWrap{spans: []textlayout.Span{{Start: 0, End: len(line)}}}
 }
 
 // prune lets go of the lines neither r nor the wrap before it uses, once

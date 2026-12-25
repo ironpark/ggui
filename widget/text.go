@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 	"slices"
@@ -51,7 +52,7 @@ func (t *TextWidget) layoutBidi(env ggui.Env, rewrapped bool) {
 	}
 	b := t.bidi
 	lang := env.Language()
-	if b.laid && b.dir == dir && b.lang == lang && b.key == t.wrapped {
+	if !rewrapped && b.laid && b.dir == dir && b.lang == lang && b.key == t.wrapped {
 		return
 	}
 	b.laid, b.dir, b.lang, b.key = true, dir, lang, t.wrapped
@@ -86,7 +87,7 @@ func (t *TextWidget) lineStyles(line string) []paragraph.LineStyle {
 // paintBidi draws line i in visual order, aligned at align in r, and
 // reports whether it did; a line that needs no reordering is left to the
 // caller.
-func (t *TextWidget) paintBidi(dst *ggui.Canvas, i int, r ggui.Rect, align float64, col color.Color, place func(op *text.DrawOptions, x, y float64)) bool {
+func (t *TextWidget) paintBidi(dst *ggui.Canvas, i int, r ggui.Rect, align float64, col color.Color, radians float64) bool {
 	if t.bidi == nil || i >= len(t.bidi.lines) || t.bidi.lines[i] == nil {
 		return false
 	}
@@ -97,8 +98,13 @@ func (t *TextWidget) paintBidi(dst *ggui.Canvas, i int, r ggui.Rect, align float
 	y := t.lineY(r, i)
 	baseline := t.faceAt(scale).Metrics().HAscent
 	placeFn := func(op *text.DrawOptions) { op.GeoM.Translate(x*scale, y*scale) }
-	if place != nil {
-		placeFn = func(op *text.DrawOptions) { place(op, x, y) }
+	if radians != 0 {
+		center := r.Center()
+		placeFn = func(op *text.DrawOptions) {
+			op.GeoM.Translate((x-center.X)*scale, (y-center.Y)*scale)
+			op.GeoM.Rotate(radians)
+			op.GeoM.Translate(center.X*scale, center.Y*scale)
+		}
 	}
 	paragraph.Draw(dst.Image, &t.bidi.pieceOp, paragraph.DrawSpec{
 		S: line, Pieces: ps, Styles: t.bidi.styles[i], Scale: scale / bidiScale, Baseline: baseline,
@@ -117,12 +123,7 @@ func (t *TextWidget) PaintRotated(dst *ggui.Canvas, r ggui.Rect, radians float64
 	if math.IsNaN(radians) || math.IsInf(radians, 0) {
 		return
 	}
-	center := r.Center()
-	t.paintLines(dst, r, false, func(op *text.DrawOptions, x, y float64) {
-		op.GeoM.Translate((x-center.X)*dst.Scale(), (y-center.Y)*dst.Scale())
-		op.GeoM.Rotate(radians)
-		op.GeoM.Translate(center.X*dst.Scale(), center.Y*dst.Scale())
-	})
+	t.paintLines(dst, r, radians)
 }
 
 // TextWidget draws text, wrapping it to the width it is given. Build one
@@ -131,41 +132,45 @@ func (t *TextWidget) PaintRotated(dst *ggui.Canvas, r ggui.Rect, radians float64
 // is still unset.
 type TextWidget struct {
 	widgetseal.Impl
-	props     property.Owner
-	value     string
-	content   property.Value[string]
-	style     ggui.TextStyle
-	formatted bool
-	wrap      bool
-	ellipsis  bool
-	truncated bool // the last layout cut a line short or left lines out
-	alignSet  bool
-	lineBox   bool // a line height was set: every line is a box of it
-	maxLines  int
-	align     float64
-	role      ggui.Role
-	opts      *textOpts // set by Textf and StyleKey only
 
+	// Pointer-bearing fields are grouped at offset 0 so GC ptrdata stops at
+	// resolved.Color instead of scanning the trailing scalar layout cache.
+	opts  *textOpts       // set by dynamic Textf, BindContent, StyleKey, BindColor, BindSize
+	bidi  *textBidi       // the lines in visual order, when the direction or the text needs it
+	rich  *selectableText // what a Selectable Text lays out and paints as
+	value string
+	role  ggui.Role
+	lines []string
+	// glyphs are each line's compact (32 B) glyphs laid out at glyphScale,
+	// font generation glyphGen, and face glyphFace, kept until the lines are
+	// wrapped again: a frame that draws them as they were, as a scroll's does,
+	// lays none out. glyphScale == 0 means the cache is empty or invalidated.
+	glyphFace text.Face
+	glyphs    [][]text.CachedGlyph
+	widths    []float64
+	style     ggui.TextStyle
+	resolved  ggui.TextStyle
+
+	// Pure-scalar fields below: zero pointers.
+	props property.Owner
 	// Layout caches the wrapped lines, their widths and the size they add up
 	// to, and re-measures only when the text, the face or the width it must
 	// fit in changes.
-	resolved ggui.TextStyle
-	lines    []string
-	// glyphs are each line's glyphs laid out at glyphScale and font
-	// generation glyphGen, kept until the lines are wrapped again: a frame
-	// that draws them as they were, as a scroll's does, lays none out.
-	// glyphScale == 0 means the cache is empty or invalidated.
-	glyphs     [][]text.LazyGlyph
+	wrapped    wrapKey
+	natural    ggui.Size
+	align      float64
 	glyphScale float64
 	glyphGen   uint64
-	widths     []float64
-	natural    ggui.Size
 	ascent     float64 // the first baseline, below the top
 	lead       float64 // from the top to the first line's glyphs, in a line box; negative when they are taller than a line
-	wrapped    wrapKey
-	bidi       *textBidi        // the lines in visual order, when the direction or the text needs it
-	rich       *selectableText  // what a Selectable Text lays out and paints as
-	drawOp     text.DrawOptions // reused by paintLines, which would allocate one a paint
+	maxLines   int
+	formatted  bool
+	wrap       bool
+	ellipsis   bool
+	truncated  bool // the last layout cut a line short or left lines out
+	alignSet   bool
+	lineBox    bool // a line height was set: every line is a box of it
+	wrapDirty  bool // text, style, or wrap settings changed since wrapped
 }
 
 // textOpts are the setters of a Text that few Texts call, kept apart so
@@ -173,10 +178,12 @@ type TextWidget struct {
 type textOpts struct {
 	format        string
 	formatArgs    []any
+	contentSrc    ggui.Readable[string]
 	styleKey      ggui.EnvKey[ggui.TextStyle]
 	styleFallback ggui.TextStyle
 	colorSrc      ggui.Source[color.Color]
 	sizeSrc       ggui.Source[float64]
+	lazyGlyphs    [][]text.LazyGlyph // fallback per-line cache when a MultiFace line uses a non-primary face
 	env           ggui.Env
 }
 
@@ -197,20 +204,14 @@ type selectableText struct {
 	env  ggui.Env
 }
 
-// wrapKey is the input textlayout.Wrap was last run with.
+// wrapKey is the external input textlayout.Wrap was last run with (font
+// generation, width limit, and display scale). Changes to text, resolved
+// style, or wrap settings mark wrapDirty directly so wrapKey carries no
+// duplicate strings or pointers.
 type wrapKey struct {
 	generation uint64
-	value      string
-	font       *ggui.Font
-	weight     ggui.FontWeight
-	size       float64
-	lineHeight float64
-	tracking   float64
 	maxW       float64
 	scale      float64
-	maxLines   int32
-	ellipsis   bool
-	lineBox    bool
 }
 
 // Text draws s in the inherited style, wrapping at spaces when it is wider
@@ -243,12 +244,40 @@ func (t *TextWidget) Role(role ggui.Role) *TextWidget {
 // TextOf borrows r and follows it during layout without owning a subscription.
 func TextOf(r ggui.Readable[string]) *TextWidget { return Text("").BindContent(r) }
 
+// hasDynamicFormatArg reports whether any argument in args is a reactive or
+// environment-dependent reader that ggui.FormatEnv resolves dynamically.
+func hasDynamicFormatArg(args []any) bool {
+	for _, arg := range args {
+		if arg == nil {
+			continue
+		}
+		if _, ok := arg.(reactive.AnyReader); ok {
+			return true
+		}
+		if _, ok := arg.(reactive.ContextualAny); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// formatStatic formats a static argument slice outside Textf so go vet's
+// printf-wrapper inference does not reject reactive Source/Lifted arguments
+// passed to Textf.
+func formatStatic(format string, args []any) string {
+	return fmt.Sprintf(format, args...)
+}
+
 // Textf formats during layout, reading Source/Lifted arguments in the widget's
 // Env and AnyReader arguments via GetAny like [ggui.Sprintf]. It validates
 // arguments immediately, copies args, and creates no computation; construction
-// needs no owner.
+// needs no owner. When all arguments are static literals, Textf formats once
+// at construction so Layout allocates nothing.
 func Textf(format string, args ...any) *TextWidget {
 	ggui.ValidateFormatArgs("Textf", args)
+	if !hasDynamicFormatArg(args) {
+		return Text(formatStatic(format, args))
+	}
 	t := Text("")
 	o := t.options()
 	o.format = format
@@ -363,12 +392,19 @@ func (t *TextWidget) Tracking(em float64) *TextWidget {
 // Content replaces any literal, reader or formatted source and refreshes
 // measurement when needed. Call it on the UI goroutine.
 func (t *TextWidget) Content(s string) *TextWidget {
-	changed := t.content.Set(s) || t.formatted || t.value != s
-	t.formatted = false
+	var hadSrc bool
 	if t.opts != nil {
+		hadSrc = t.opts.contentSrc != nil
+		t.opts.contentSrc = nil
 		t.opts.format, t.opts.formatArgs = "", nil
 	}
+	valueChanged := t.value != s
+	changed := hadSrc || t.formatted || valueChanged
+	t.formatted = false
 	t.value = s
+	if valueChanged {
+		t.wrapDirty = true
+	}
 	if changed {
 		t.props.Changed()
 	}
@@ -377,11 +413,12 @@ func (t *TextWidget) Content(s string) *TextWidget {
 
 // BindContent follows r during layout without owning a subscription.
 func (t *TextWidget) BindContent(r ggui.Readable[string]) *TextWidget {
-	changed := t.content.Bind(r, "BindContent") || t.formatted
+	property.Require(r, "BindContent")
+	o := t.options()
+	changed := !property.Same(o.contentSrc, r) || t.formatted
+	o.contentSrc = r
 	t.formatted = false
-	if t.opts != nil {
-		t.opts.format, t.opts.formatArgs = "", nil
-	}
+	o.format, o.formatArgs = "", nil
 	if changed {
 		t.props.Changed()
 	}
@@ -391,7 +428,10 @@ func (t *TextWidget) BindContent(r ggui.Readable[string]) *TextWidget {
 // NoWrap keeps the text on one line per hard line break, however wide.
 func (t *TextWidget) NoWrap() *TextWidget {
 	defer property.Watch(&t.props, &t.wrap)()
-	t.wrap = false
+	if t.wrap {
+		t.wrap = false
+		t.wrapDirty = true
+	}
 	return t
 }
 
@@ -400,7 +440,10 @@ func (t *TextWidget) NoWrap() *TextWidget {
 // A screen reader still reads the whole text.
 func (t *TextWidget) Ellipsis() *TextWidget {
 	defer property.Watch(&t.props, &t.ellipsis)()
-	t.ellipsis = true
+	if !t.ellipsis {
+		t.ellipsis = true
+		t.wrapDirty = true
+	}
 	return t
 }
 
@@ -409,7 +452,11 @@ func (t *TextWidget) Ellipsis() *TextWidget {
 // line cut to the width. A screen reader still reads the whole text.
 func (t *TextWidget) MaxLines(n int) *TextWidget {
 	defer property.Watch(&t.props, &t.maxLines)()
-	t.maxLines = max(n, 0)
+	n = max(n, 0)
+	if t.maxLines != n {
+		t.maxLines = n
+		t.wrapDirty = true
+	}
 	return t
 }
 
@@ -490,27 +537,39 @@ func (t *TextWidget) spacing() float64 {
 // Layout implements Widget.
 func (t *TextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
-	var opts textOpts
-	if t.opts != nil {
-		t.opts.env = env
-		opts = *t.opts
-	}
-	if t.formatted {
-		t.value = ggui.FormatEnv(env, opts.format, opts.formatArgs)
-	} else {
-		t.value = t.content.Get()
-	}
-	style, ok := env.Get(opts.styleKey)
-	if !ok {
-		style = opts.styleFallback
-	}
+	prevValue := t.value
+	prevResolved := t.resolved
+	prevLineBox := t.lineBox
+	var style ggui.TextStyle
 	ts := t.style
-	if opts.sizeSrc != nil {
-		ts.Size = reactive.Get(opts.sizeSrc)
+	if o := t.opts; o != nil {
+		o.env = env
+		if t.formatted {
+			t.value = ggui.FormatEnv(env, o.format, o.formatArgs)
+		} else if o.contentSrc != nil {
+			t.value = reactive.Get(o.contentSrc)
+		}
+		var ok bool
+		style, ok = env.Get(o.styleKey)
+		if !ok {
+			style = o.styleFallback
+		}
+		if o.sizeSrc != nil {
+			ts.Size = reactive.Get(o.sizeSrc)
+		}
 	}
 	own := style.Merge(ts)
 	t.resolved = env.ResolveText(own)
 	t.lineBox = lineHeightSet(env, own)
+	if t.value != prevValue || t.lineBox != prevLineBox ||
+		t.resolved.Font != prevResolved.Font ||
+		t.resolved.Weight != prevResolved.Weight ||
+		t.resolved.Size != prevResolved.Size ||
+		t.resolved.LineHeight != prevResolved.LineHeight ||
+		t.resolved.Tracking != prevResolved.Tracking ||
+		t.resolved.Italic != prevResolved.Italic {
+		t.wrapDirty = true
+	}
 	if t.rich != nil {
 		// A Selectable Text lays out and paints as its RichText. Only
 		// PaintRotated draws the lines, so they wait for it.
@@ -535,24 +594,28 @@ func lineHeightSet(env ggui.Env, s ggui.TextStyle) bool {
 func (t *TextWidget) layoutLines(maxW float64, env ggui.Env, scale float64) {
 	st, gen := t.engine()
 	fits := t.wrap || t.ellipsis || t.maxLines > 0
-	key := wrapKey{generation: gen, value: t.value, font: t.resolved.Font, weight: t.resolved.Weight, size: t.resolved.Size, lineHeight: t.resolved.LineHeight, tracking: t.resolved.Tracking,
-		maxW: xutil.Pick(fits, maxW, 0), scale: scale, maxLines: int32(min(t.maxLines, math.MaxInt32)), ellipsis: t.ellipsis, lineBox: t.lineBox}
-	rewrapped := key != t.wrapped
+	key := wrapKey{generation: gen, maxW: xutil.Pick(fits, maxW, 0), scale: scale}
+	rewrapped := t.wrapDirty || key != t.wrapped
 	if rewrapped {
 		face := faceOf(st, scale)
 		t.wrapped = key
+		t.wrapDirty = false
 		t.glyphScale = 0 // the lines' glyphs are of the lines before
-		t.lines = textlayout.Wrap(key.value, face, xutil.Pick(t.wrap, key.maxW, 0)*scale)
+		t.glyphFace = nil
+		t.lines = textlayout.Wrap(t.value, face, xutil.Pick(t.wrap, key.maxW, 0)*scale)
 		if len(t.lines) == 0 {
 			t.glyphs = nil
+			if t.opts != nil {
+				t.opts.lazyGlyphs = nil
+			}
 		}
 		t.truncated = false
-		if n := int(key.maxLines); n > 0 && len(t.lines) > n {
+		if n := t.maxLines; n > 0 && len(t.lines) > n {
 			t.lines = t.lines[:n]
 			t.lines[n-1] = textlayout.Ellipsize(t.lines[n-1], face, key.maxW*scale, true)
 			t.truncated = true
 		}
-		if key.ellipsis {
+		if t.ellipsis {
 			for i, line := range t.lines {
 				t.lines[i] = textlayout.Ellipsize(line, face, key.maxW*scale, false)
 				t.truncated = t.truncated || t.lines[i] != line
@@ -599,7 +662,7 @@ func (t *TextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(&t.rich.w, r)
 		return
 	}
-	t.paintLines(dst, r, true, nil)
+	t.paintLines(dst, r, 0)
 }
 
 // InspectFields implements inspect.Fielder.
@@ -639,7 +702,7 @@ func (t *TextWidget) drawnRect(r ggui.Rect) ggui.Rect {
 	return ggui.Rct(ggui.Pt(x, r.Origin.Y), ggui.Sz(w, h))
 }
 
-func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, place func(op *text.DrawOptions, x, y float64)) {
+func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) {
 	if t.value != "" && !dst.Named(r) {
 		dst.Leaf(r, ggui.SemanticsNode{Role: roleOr(t.role, ggui.RoleText), Name: t.value})
 	}
@@ -663,10 +726,14 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, pla
 	}
 	st, gen := t.engine()
 	var face text.Face
-	cachedGlyphs := t.glyphScale == scale && t.glyphGen == gen && len(t.glyphs) == len(t.lines)
-	op := &t.drawOp
-	*op = text.DrawOptions{}
+	cachedGlyphs := t.glyphScale == scale && t.glyphGen == gen && t.glyphFace != nil && len(t.glyphs) == len(t.lines)
+	var op text.DrawOptions
 	op.ColorScale.ScaleWithColor(col)
+	upright := radians == 0
+	var center ggui.Point
+	if !upright {
+		center = r.Center()
+	}
 	align := xutil.Pick(t.alignSet, t.align, startAlign(t.dir()))
 	for i, line := range t.lines {
 		lw := t.widths[i]
@@ -683,27 +750,35 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, upright bool, pla
 		if upright && !dst.Draws(ggui.Rct(ggui.Pt(x, y), ggui.Sz(max(r.Size.W, lw), t.spacing())), t.spacing()) {
 			continue
 		}
-		if t.paintBidi(dst, i, r, align, col, place) {
+		if t.paintBidi(dst, i, r, align, col, radians) {
 			continue
 		}
 		op.GeoM.Reset()
-		if place == nil {
+		if upright {
 			op.GeoM.Translate(x*scale, y*scale)
 		} else {
-			place(op, x, y)
+			op.GeoM.Translate((x-center.X)*scale, (y-center.Y)*scale)
+			op.GeoM.Rotate(radians)
+			op.GeoM.Translate(center.X*scale, center.Y*scale)
 		}
 		if line == "" {
 			continue
 		}
-		if cachedGlyphs && len(t.glyphs[i]) > 0 {
-			text.DrawLazyGlyphs(dst.Image, t.glyphs[i], op)
-			continue
+		if cachedGlyphs {
+			if len(t.glyphs[i]) > 0 {
+				text.DrawCachedGlyphs(dst.Image, t.glyphs[i], t.glyphFace, &op)
+				continue
+			}
+			if t.opts != nil && i < len(t.opts.lazyGlyphs) && len(t.opts.lazyGlyphs[i]) > 0 {
+				text.DrawLazyGlyphs(dst.Image, t.opts.lazyGlyphs[i], &op)
+				continue
+			}
 		}
 		if face == nil {
 			face = faceOf(st, scale)
 		}
-		t.drawLine(dst.Image, i, line, face, scale, gen, op)
-		cachedGlyphs = t.glyphScale == scale && t.glyphGen == gen && len(t.glyphs) == len(t.lines)
+		t.drawLine(dst.Image, i, line, face, scale, gen, &op)
+		cachedGlyphs = t.glyphScale == scale && t.glyphGen == gen && t.glyphFace != nil && len(t.glyphs) == len(t.lines)
 	}
 }
 
@@ -716,11 +791,14 @@ func (t *TextWidget) lineY(r ggui.Rect, i int) float64 {
 func (t *TextWidget) drawLine(dst *ggfx.Image, i int, line string, face text.Face, scale float64, gen uint64, op *text.DrawOptions) {
 	plain := fontsys.PlainFace(face, line)
 	if plain == nil {
-		fontsys.DrawText(dst, line, face, op)
+		// Copy op so &op on the common DrawLazyGlyphs path never escapes to the heap.
+		opCopy := *op
+		fontsys.DrawText(dst, line, face, &opCopy)
 		return
 	}
-	if t.glyphScale != scale || t.glyphGen != gen || len(t.glyphs) != len(t.lines) {
+	if t.glyphScale != scale || t.glyphGen != gen || t.glyphFace != plain || len(t.glyphs) != len(t.lines) {
 		for j := range t.glyphs {
+			clear(t.glyphs[j])
 			t.glyphs[j] = t.glyphs[j][:0]
 		}
 		if len(t.lines) < len(t.glyphs) {
@@ -731,12 +809,32 @@ func (t *TextWidget) drawLine(dst *ggfx.Image, i int, line string, face text.Fac
 		for j := range t.glyphs {
 			t.glyphs[j] = t.glyphs[j][:0]
 		}
-		t.glyphScale, t.glyphGen = scale, gen
+		if t.opts != nil && len(t.opts.lazyGlyphs) > 0 {
+			for j := range t.opts.lazyGlyphs {
+				clear(t.opts.lazyGlyphs[j])
+				t.opts.lazyGlyphs[j] = t.opts.lazyGlyphs[j][:0]
+			}
+			t.opts.lazyGlyphs = t.opts.lazyGlyphs[:0]
+		}
+		t.glyphScale, t.glyphGen, t.glyphFace = scale, gen, plain
 	}
 	if len(t.glyphs[i]) == 0 && line != "" {
-		t.glyphs[i] = text.AppendLazyGlyphs(t.glyphs[i][:0], line, plain, nil)
+		if cg, ok := text.AppendCachedGlyphs(t.glyphs[i][:0], line, plain); ok {
+			t.glyphs[i] = cg
+			text.DrawCachedGlyphs(dst, cg, plain, op)
+			return
+		}
+		opts := t.options()
+		if len(opts.lazyGlyphs) < len(t.lines) {
+			opts.lazyGlyphs = slices.Grow(opts.lazyGlyphs, len(t.lines)-len(opts.lazyGlyphs))[:len(t.lines)]
+		}
+		if len(opts.lazyGlyphs[i]) == 0 {
+			opts.lazyGlyphs[i] = text.AppendLazyGlyphs(opts.lazyGlyphs[i][:0], line, plain, nil)
+		}
+		text.DrawLazyGlyphs(dst, opts.lazyGlyphs[i], op)
+		return
 	}
-	text.DrawLazyGlyphs(dst, t.glyphs[i], op)
+	text.DrawCachedGlyphs(dst, t.glyphs[i], plain, op)
 }
 
 // StyledWidget sets the text style its subtree inherits. Build one with

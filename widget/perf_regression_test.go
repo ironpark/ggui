@@ -684,3 +684,208 @@ func TestCompositeBoundVisualsSkipLayout(t *testing.T) {
 		p.Frame()
 	})
 }
+
+// TestStaticTextfCachesFormatAndDynamicTracks verifies that Textf with only
+// static arguments formats once without allocating textOpts, while Textf with
+// reactive or env-dependent sources (State, Derived, Lifted, Bind) continues
+// to evaluate dynamically on Layout.
+func TestStaticTextfCachesFormatAndDynamicTracks(t *testing.T) {
+	t.Parallel()
+	c := ggui.Loose(ggui.Sz(300, 100))
+
+	staticTxt := Textf("count=%d label=%s", 42, "ok")
+	if staticTxt.opts != nil || staticTxt.formatted {
+		t.Fatalf("static Textf allocated opts=%v formatted=%v", staticTxt.opts, staticTxt.formatted)
+	}
+	if staticTxt.String() != "count=42 label=ok" {
+		t.Fatalf("static Textf String() = %q", staticTxt.String())
+	}
+	staticTxt.Layout(c, ggui.Env{})
+	if staticTxt.String() != "count=42 label=ok" || staticTxt.opts != nil {
+		t.Fatalf("static Textf after Layout: %q, opts=%v", staticTxt.String(), staticTxt.opts)
+	}
+
+	// Dynamic State + Derived.
+	n := ggui.State(3)
+	doubled := ggui.Map(n, func(v int) int { return v * 2 })
+	dynTxt := Textf("%d->%d", n, doubled)
+	if !dynTxt.formatted || dynTxt.opts == nil {
+		t.Fatal("dynamic Textf should retain formatted opts")
+	}
+	dynTxt.Layout(c, ggui.Env{})
+	if dynTxt.String() != "3->6" {
+		t.Fatalf("dynamic Textf got %q, want 3->6", dynTxt.String())
+	}
+	reactive.Set(n, 5)
+	dynTxt.Layout(c, ggui.Env{})
+	if dynTxt.String() != "5->10" {
+		t.Fatalf("dynamic Textf after update got %q, want 5->10", dynTxt.String())
+	}
+
+	// Env-dependent Lifted source.
+	key := ggui.NewEnvKey[string]("tag")
+	lift := ggui.NewLift(func(r ggui.Read, _ struct{}) string {
+		v, _ := r.Env().Get(key)
+		return v
+	}).Bind(struct{}{})
+	envTxt := Textf("tag=%s", lift)
+	if !envTxt.formatted {
+		t.Fatal("Lifted Textf should remain dynamic")
+	}
+	envTxt.Layout(c, (ggui.Env{}).With(key, "A"))
+	if envTxt.String() != "tag=A" {
+		t.Fatalf("Lifted Textf env A got %q", envTxt.String())
+	}
+	envTxt.Layout(c, (ggui.Env{}).With(key, "B"))
+	if envTxt.String() != "tag=B" {
+		t.Fatalf("Lifted Textf env B got %q", envTxt.String())
+	}
+
+	// Func binding (implements readAny and AnyReader).
+	bVal := ggui.State("x")
+	b := ggui.Bind(func(r ggui.Read) string { return r.Get(bVal) }, func(ggui.UI, string) {})
+	bindTxt := Textf("b=%s", b)
+	if !bindTxt.formatted {
+		t.Fatal("Bind Textf should remain dynamic")
+	}
+	bindTxt.Layout(c, ggui.Env{})
+	if bindTxt.String() != "b=x" {
+		t.Fatalf("Bind Textf got %q, want b=x", bindTxt.String())
+	}
+	reactive.Set(bVal, "y")
+	bindTxt.Layout(c, ggui.Env{})
+	if bindTxt.String() != "b=y" {
+		t.Fatalf("Bind Textf after update got %q, want b=y", bindTxt.String())
+	}
+}
+
+// TestTextWrapDirtyInvalidation verifies that removing duplicate fields from
+// wrapKey still rewraps whenever text, style, wrap mode, ellipsis, maxLines,
+// lineHeight, or direction change.
+func TestTextWrapDirtyInvalidation(t *testing.T) {
+	t.Parallel()
+	c := ggui.Loose(ggui.Sz(60, 400))
+	w := Text("one two three four five six")
+	s1 := w.Layout(c, ggui.Env{})
+	if len(w.lines) < 2 {
+		t.Fatalf("expected wrapped multiline text, got %d lines", len(w.lines))
+	}
+
+	w.MaxLines(1)
+	s2 := w.Layout(c, ggui.Env{})
+	if len(w.lines) != 1 || !w.Truncated() || !(s2.H < s1.H) {
+		t.Fatalf("MaxLines(1): lines=%d truncated=%v size=%v vs %v", len(w.lines), w.Truncated(), s2, s1)
+	}
+
+	w.MaxLines(0).NoWrap().Ellipsis()
+	w.Layout(c, ggui.Env{})
+	if len(w.lines) != 1 || !w.Truncated() {
+		t.Fatalf("NoWrap+Ellipsis: lines=%d truncated=%v", len(w.lines), w.Truncated())
+	}
+
+	w.Content("short")
+	s3 := w.Layout(c, ggui.Env{})
+	if w.Truncated() || len(w.lines) != 1 || w.lines[0] != "short" {
+		t.Fatalf("Content(short): lines=%v truncated=%v", w.lines, w.Truncated())
+	}
+
+	w.Size(28)
+	s4 := w.Layout(c, ggui.Env{})
+	if !(s4.H > s3.H) {
+		t.Fatalf("Size(28) did not remeasure: %v vs %v", s4, s3)
+	}
+}
+
+// TestBoxWidthHeightBindingsInExtra verifies static Width/Height stay off
+// boxExtra while BindWidth/BindHeight track reactive sources and detach cleanly.
+func TestBoxWidthHeightBindingsInExtra(t *testing.T) {
+	t.Parallel()
+	b := EmptyBox().Width(40).Height(20)
+	if b.extra != nil {
+		t.Fatal("static Width/Height allocated boxExtra")
+	}
+	v0 := b.props.Version()
+	b.Width(40).Height(20)
+	if b.props.Version() != v0 {
+		t.Fatal("redundant static Width/Height bumped props version")
+	}
+	if got := b.Layout(ggui.Loose(ggui.Sz(200, 200)), ggui.Env{}); got != ggui.Sz(40, 20) {
+		t.Fatalf("static size = %v, want 40x20", got)
+	}
+
+	wSig := ggui.State(60.0)
+	hSig := ggui.State(30.0)
+	b.BindWidth(wSig).BindHeight(hSig)
+	if b.extra == nil || b.extra.widthSrc == nil || b.extra.heightSrc == nil {
+		t.Fatal("BindWidth/BindHeight did not store sources in boxExtra")
+	}
+	if got := b.Layout(ggui.Loose(ggui.Sz(200, 200)), ggui.Env{}); got != ggui.Sz(60, 30) {
+		t.Fatalf("bound size = %v, want 60x30", got)
+	}
+	reactive.Set(wSig, 90)
+	reactive.Set(hSig, 45)
+	if got := b.Layout(ggui.Loose(ggui.Sz(200, 200)), ggui.Env{}); got != ggui.Sz(90, 45) {
+		t.Fatalf("updated bound size = %v, want 90x45", got)
+	}
+
+	b.AutoWidth().Height(12)
+	if b.extra.widthSrc != nil || b.extra.heightSrc != nil {
+		t.Fatal("AutoWidth/Height did not clear bound sources")
+	}
+	if got := b.Layout(ggui.Loose(ggui.Sz(200, 200)), ggui.Env{}); got != ggui.Sz(0, 12) {
+		t.Fatalf("detached size = %v, want 0x12", got)
+	}
+}
+
+// TestEachRemoveGoneInterleavedLeavingOrder verifies that removing rows across
+// multiple updates while earlier rows are still leaving preserves ascending
+// index order and stable tie-breaking via mergeLeaving without allocating was.
+func TestEachRemoveGoneInterleavedLeavingOrder(t *testing.T) {
+	t.Parallel()
+	items := ggui.State([]int{0, 1, 2, 3, 4, 5})
+	var list *EachWidget[int, int]
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		list = EachKeyed(items, func(id int) int { return id }, func(ggui.Build, int, ggui.Source[int]) ggui.Widget {
+			return EmptyBox().Size(20, 10)
+		}).Transition(func(w ggui.Widget) *TransitionWidget {
+			return Transition(w).Fade().Duration(time.Hour)
+		})
+		return list
+	}, ggui.Sz(100, 200))
+	defer p.Close()
+	p.Frame()
+
+	// Step 1: remove keys 2 and 4 (indices 2, 4).
+	reactive.Set(items, []int{0, 1, 3, 5})
+	p.Frame()
+	if !slices.Equal(list.leaveKeys, []int{2, 4}) {
+		t.Fatalf("after first removal leaveKeys = %v, want [2 4]", list.leaveKeys)
+	}
+
+	// Step 2: while 2 (idx 2) and 4 (idx 4) are still leaving, remove 0 (idx 0)
+	// and 3 (idx 2, tying key 2's index). Stable merge must keep key 2 before key 3.
+	reactive.Set(items, []int{1, 5})
+	p.Frame()
+	wantKeys := []int{0, 2, 3, 4}
+	wantIdx := []int{0, 2, 2, 4}
+	if !slices.Equal(list.leaveKeys, wantKeys) {
+		t.Fatalf("after interleaved removal leaveKeys = %v, want %v", list.leaveKeys, wantKeys)
+	}
+	for i, e := range list.leaving {
+		if e.index != wantIdx[i] {
+			t.Fatalf("leaving[%d] (key %d) index = %d, want %d", i, list.leaveKeys[i], e.index, wantIdx[i])
+		}
+	}
+
+	// Step 3: return key 2, then clear remaining rows 1 (idx 0) and 5 (idx 2).
+	reactive.Set(items, []int{1, 2, 5})
+	p.Frame()
+	if !slices.Equal(list.leaveKeys, []int{0, 3, 4}) {
+		t.Fatalf("after returning key 2 leaveKeys = %v, want [0 3 4]", list.leaveKeys)
+	}
+	reactive.Set(items, nil)
+	p.Frame()
+	if want := []int{0, 1, 2, 3, 5, 4}; !slices.Equal(list.leaveKeys, want) {
+		t.Fatalf("after clear leaveKeys = %v, want %v", list.leaveKeys, want)
+	}
+}
