@@ -88,3 +88,157 @@ func FuzzLineBreaksAreTheSameBothWays(f *testing.F) {
 		}
 	})
 }
+
+func isASCIIScalar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+func nextLineBreakScalar(s string, from int) (int, int) {
+	if from < 0 {
+		from = 0
+	}
+	for i := from; i < len(s); i++ {
+		if n := LineBreak(s, i); n > 0 {
+			return i, n
+		}
+	}
+	return len(s), 0
+}
+
+func lineBreakBeforeScalar(s string, to int) (int, int) {
+	limit := min(to, len(s))
+	bestAt, bestN := 0, 0
+	for i := 0; i < limit; {
+		if n := LineBreak(s, i); n > 0 {
+			if i+n <= limit {
+				bestAt, bestN = i, n
+			}
+			i += n
+			continue
+		}
+		i++
+	}
+	return bestAt, bestN
+}
+
+func TestSWARIsASCIIAndAppendASCIIBounds(t *testing.T) {
+	t.Parallel()
+	// Every length 0..32, pure ASCII and with every byte 0x00..0xFF at every position.
+	for n := 0; n <= 32; n++ {
+		base := make([]byte, n)
+		for i := range base {
+			base[i] = byte('a' + (i % 26))
+		}
+		s := string(base)
+		if got, want := isASCII(s), isASCIIScalar(s); got != want {
+			t.Fatalf("isASCII(len=%d) = %v, want %v", n, got, want)
+		}
+		// Check AppendBounds on pure ASCII and with \r\n at every boundary.
+		got := AppendBounds(nil, s)
+		if len(got) != n+1 {
+			t.Fatalf("AppendBounds(len=%d): len=%d, want %d", n, len(got), n+1)
+		}
+		for i := range n + 1 {
+			if got[i] != i {
+				t.Fatalf("AppendBounds(len=%d)[%d] = %d, want %d", n, i, got[i], i)
+			}
+		}
+		if n >= 2 {
+			for pos := 0; pos <= n-2; pos++ {
+				b := append([]byte(nil), base...)
+				b[pos] = '\r'
+				b[pos+1] = '\n'
+				crlf := string(b)
+				gotB := AppendBounds(nil, crlf)
+				// Every byte except pos+1 is a cluster start, plus len(crlf).
+				if len(gotB) != n {
+					t.Fatalf("CRLF at %d in len=%d: got %v (len %d), want len %d", pos, n, gotB, len(gotB), n)
+				}
+				wantIdx := 0
+				for k := 0; k < n; k++ {
+					if k == pos+1 {
+						continue
+					}
+					if gotB[wantIdx] != k {
+						t.Fatalf("CRLF at %d in len=%d: gotB[%d]=%d, want %d", pos, n, wantIdx, gotB[wantIdx], k)
+					}
+					wantIdx++
+				}
+				if gotB[wantIdx] != n {
+					t.Fatalf("CRLF at %d in len=%d: final bound %d, want %d", pos, n, gotB[wantIdx], n)
+				}
+			}
+		}
+	}
+
+	// Single byte 0x00..0xFF placed at every lane 0..15 in lengths 1..32.
+	for _, n := range []int{1, 7, 8, 9, 15, 16, 17, 24, 31, 32} {
+		for pos := 0; pos < n; pos++ {
+			for _, bv := range []byte{0x00, 0x09, 0x0A, 0x0D, 0x0E, 0x7E, 0x7F, 0x80, 0x81, 0xC2, 0xD5, 0xD6, 0xE2, 0xEE, 0xEF, 0xF0, 0xFF} {
+				b := make([]byte, n)
+				for k := range b {
+					b[k] = 'x'
+				}
+				b[pos] = bv
+				s := string(b)
+				if got, want := isASCII(s), isASCIIScalar(s); got != want {
+					t.Fatalf("isASCII(len=%d pos=%d byte=%#02x) = %v, want %v", n, pos, bv, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestSWARLineBreaksExhaustive(t *testing.T) {
+	t.Parallel()
+	breaks := []string{"\n", "\v", "\f", "\r", "\r\n", "\u0085", "\u2028", "\u2029", "\t", "\x00", "\x0e", "한", "😀", "שלום", "\xe2\x80", "\xc2"}
+	for preLen := 0; preLen <= 32; preLen++ {
+		pre := strings.Repeat("a", preLen)
+		for _, brk := range breaks {
+			for _, suf := range []string{"", "z", "12345678", "\n", "\r\n", "한글"} {
+				s := pre + brk + suf
+				for from := 0; from <= len(s); from++ {
+					ga, gn := NextLineBreak(s, from)
+					wa, wn := nextLineBreakScalar(s, from)
+					if ga != wa || gn != wn {
+						t.Fatalf("NextLineBreak(%q, %d) = (%d,%d), want (%d,%d)", s, from, ga, gn, wa, wn)
+					}
+				}
+				for to := 0; to <= len(s); to++ {
+					ga, gn := LineBreakBefore(s, to)
+					wa, wn := lineBreakBeforeScalar(s, to)
+					if ga != wa || gn != wn {
+						t.Fatalf("LineBreakBefore(%q, %d) = (%d,%d), want (%d,%d)", s, to, ga, gn, wa, wn)
+					}
+				}
+			}
+		}
+	}
+
+	// Exhaustively test every single byte 0x00..0xFF at every lane 0..7.
+	for lane := range 8 {
+		for bv := range 256 {
+			var buf [16]byte
+			for k := range buf {
+				buf[k] = 'x'
+			}
+			buf[lane] = byte(bv)
+			s := string(buf[:])
+			ga, gn := NextLineBreak(s, 0)
+			wa, wn := nextLineBreakScalar(s, 0)
+			if ga != wa || gn != wn {
+				t.Fatalf("lane=%d byte=%#02x: NextLineBreak=(%d,%d), want (%d,%d)", lane, bv, ga, gn, wa, wn)
+			}
+			ga, gn = LineBreakBefore(s, len(s))
+			wa, wn = lineBreakBeforeScalar(s, len(s))
+			if ga != wa || gn != wn {
+				t.Fatalf("lane=%d byte=%#02x: LineBreakBefore=(%d,%d), want (%d,%d)", lane, bv, ga, gn, wa, wn)
+			}
+		}
+	}
+}

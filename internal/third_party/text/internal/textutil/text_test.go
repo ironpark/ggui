@@ -17,6 +17,7 @@ package textutil_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/ggui/internal/third_party/text/internal/textutil"
@@ -114,5 +115,52 @@ func TestTrimTailingLineBreak(t *testing.T) {
 				t.Errorf("got: %q, want: %q", got, want)
 			}
 		})
+	}
+}
+
+func firstLineLenScalar(str string) int {
+	for i, r := range str {
+		if textutil.IsLineBreak(r) {
+			return i
+		}
+	}
+	return len(str)
+}
+
+func TestFirstLineLenSWARExhaustive(t *testing.T) {
+	t.Parallel()
+	tokens := []string{
+		"", "a", "\t", "\x00", "\x0e", "\n", "\v", "\f", "\r", "\r\n",
+		"\u0085", "\u2028", "\u2029", "한", "😀", "שלום", "\xc2", "\xe2\x80", "\xff",
+	}
+	for preLen := 0; preLen <= 32; preLen++ {
+		for _, pre := range []string{
+			strings.Repeat("x", preLen),
+			strings.Repeat("\t", preLen),
+			strings.Repeat("한", preLen/3) + strings.Repeat("a", preLen%3),
+		} {
+			for _, tok := range tokens {
+				for _, suf := range []string{"", "tail", "12345678", "\nend"} {
+					s := pre + tok + suf
+					if got, want := textutil.FirstLineLen(s), firstLineLenScalar(s); got != want {
+						t.Fatalf("FirstLineLen(%q) = %d, want %d", s, got, want)
+					}
+				}
+			}
+		}
+	}
+	// Every byte value 0x00..0xFF at every lane 0..7.
+	for lane := range 8 {
+		for bv := range 256 {
+			var buf [16]byte
+			for k := range buf {
+				buf[k] = 'a'
+			}
+			buf[lane] = byte(bv)
+			s := string(buf[:])
+			if got, want := textutil.FirstLineLen(s), firstLineLenScalar(s); got != want {
+				t.Fatalf("lane=%d byte=%#02x: FirstLineLen=%d, want %d", lane, bv, got, want)
+			}
+		}
 	}
 }

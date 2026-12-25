@@ -183,3 +183,100 @@ func TestIsEmojiCluster(t *testing.T) {
 		t.Error("MayHoldEmoji")
 	}
 }
+
+// mayHoldScalar is the original byte-by-byte scalar implementation of MayHoldEmoji.
+func mayHoldScalar(s string) bool {
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < 0xE2 {
+			i++
+			continue
+		}
+		if b > 0xE2 && b < 0xEF {
+			i++
+			continue
+		}
+		r, n := utf8.DecodeRuneInString(s[i:])
+		if r == '\ufe0f' || r == '\u20e3' || inRanges(r, presentation[:]) {
+			return true
+		}
+		i += n
+	}
+	return false
+}
+
+// TestMayHoldEmojiSWARExhaustive verifies every single byte value 0x00..0xFF at
+// every lane position 0..7, lengths 0..32, boundary bytes (0xE2, 0xEE, 0xEF,
+// 0xF0, 0xFF), and CJK/RTL/emoji prefixes and suffixes against the scalar
+// reference.
+func TestMayHoldEmojiSWARExhaustive(t *testing.T) {
+	// Every byte value 0x00..0xFF at every lane 0..7 inside an 8-byte and 16-byte word,
+	// with both ASCII fill ('a') and non-ASCII CJK fill (0xEA, 0x80) to exercise
+	// both the ASCII fast-path and the non-ASCII SWAR path.
+	for _, fill := range []byte{'a', 0xEA, 0xEE, 0x80} {
+		for lane := range 8 {
+			for bv := range 256 {
+				var buf [16]byte
+				for k := range buf {
+					buf[k] = fill
+				}
+				buf[lane] = byte(bv)
+				for _, n := range []int{lane + 1, 8, 9, 15, 16} {
+					s := string(buf[:n])
+					if got, want := MayHoldEmoji(s), mayHoldScalar(s); got != want {
+						t.Fatalf("fill=%#02x lane=%d byte=%#02x len=%d: MayHoldEmoji=%v, want %v", fill, lane, bv, n, got, want)
+					}
+				}
+			}
+		}
+	}
+
+	// Valid emoji runes and non-emoji boundary runes placed at every offset 0..32.
+	samples := []string{
+		"😀",                // 0xF0 lead
+		"⌚",                // 0xE2 lead (default emoji presentation)
+		"©\ufe0f",          // 0xEF lead (U+FE0F)
+		"1\u20e3",          // 0xE2 lead (U+20E3)
+		"—",                // U+2014 (0xE2 lead, NOT emoji)
+		"한",                // U+D55C (0xED lead, Hangul)
+		"中",                // U+4E2D (0xE4 lead, CJK)
+		"あ",                // U+3042 (0xE3 lead, Hiragana)
+		"שלום",             // Hebrew RTL
+		"مرحبا",            // Arabic RTL
+		"\xee\x80\x80",     // U+E000 (0xEE lead, boundary below 0xEF)
+		"\xef\x80\x80",     // U+F000 (0xEF lead, NOT emoji)
+		"\xf0\x90\x80\x80", // U+10000 (0xF0 lead, NOT emoji)
+		"\xff",             // invalid UTF-8 0xFF
+		"\xe2",             // truncated 0xE2
+		"\xef\xb8",         // truncated 0xEF
+	}
+	for _, tok := range samples {
+		for preLen := 0; preLen <= 32; preLen++ {
+			for _, prefix := range []string{
+				strings.Repeat("a", preLen),
+				strings.Repeat("한", preLen/3) + strings.Repeat("a", preLen%3),
+			} {
+				for _, suffix := range []string{"", "x", "12345678", "한글테스트"} {
+					s := prefix + tok + suffix
+					if got, want := MayHoldEmoji(s), mayHoldScalar(s); got != want {
+						t.Fatalf("MayHoldEmoji(%q) = %v, want %v", s, got, want)
+					}
+				}
+			}
+		}
+	}
+
+	// Zero-allocation verification on ASCII, CJK, and emoji strings.
+	for _, s := range []string{
+		strings.Repeat("The quick brown fox jumps over the lazy dog. ", 4),
+		strings.Repeat("빠른 갈색 여우 素早い茶色の狐 敏捷的棕色狐狸 ", 4),
+		strings.Repeat("abc", 10) + "😀",
+	} {
+		allocs := testing.AllocsPerRun(100, func() {
+			_ = MayHoldEmoji(s)
+		})
+		if allocs != 0 {
+			t.Errorf("MayHoldEmoji(%q) allocated %v times/op, want 0", s[:min(len(s), 24)], allocs)
+		}
+	}
+}

@@ -51,14 +51,62 @@ func IsLineBreak(r rune) bool {
 	return false
 }
 
+func loadLE64(s string, i int) uint64 {
+	b := s[i:]
+	_ = b[7]
+	return uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
+		uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56
+}
+
 // FirstLineLen returns the byte length of the first line of str — the
 // number of bytes before the first line-break codepoint, or len(str)
 // if str has no line break.
 func FirstLineLen(str string) int {
-	for i, r := range str {
+	i := 0
+	for len(str)-i >= 8 {
+		w := loadLE64(str, i)
+		if (w & 0x8080808080808080) == 0 {
+			if ((w - 0x0E0E0E0E0E0E0E0E) & ^w & 0x8080808080808080) == 0 {
+				i += 8
+				continue
+			}
+			end := i + 8
+			for ; i < end; i++ {
+				if c := str[i]; c >= '\n' && c <= '\r' {
+					return i
+				}
+			}
+			continue
+		}
+		end := i + 8
+		for i < end {
+			if b := str[i]; b < utf8.RuneSelf {
+				if b >= '\n' && b <= '\r' {
+					return i
+				}
+				i++
+				continue
+			}
+			r, n := utf8.DecodeRuneInString(str[i:])
+			if IsLineBreak(r) {
+				return i
+			}
+			i += n
+		}
+	}
+	for i < len(str) {
+		if b := str[i]; b < utf8.RuneSelf {
+			if b >= '\n' && b <= '\r' {
+				return i
+			}
+			i++
+			continue
+		}
+		r, n := utf8.DecodeRuneInString(str[i:])
 		if IsLineBreak(r) {
 			return i
 		}
+		i += n
 	}
 	return len(str)
 }

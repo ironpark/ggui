@@ -102,3 +102,65 @@ func FuzzIndexFold(f *testing.F) {
 		}
 	})
 }
+
+func TestIndexFoldSWAREdgeCases(t *testing.T) {
+	t.Parallel()
+	// Every length 0..32, match at every lane 0..len, uppercase/lowercase,
+	// false-positive borrow triggers (e.g., byte with (b|0x20)^b0 == 1 right after a match candidate),
+	// non-zero from offsets, CJK/RTL/emoji, and boundary bytes.
+	needles := []string{"a", "A", "ab", "AbC", "z", "Z", "mN", "fox", "i", "k", "0", "!", "한", "שלום", "😀"}
+	for n := 0; n <= 32; n++ {
+		for pos := 0; pos <= n; pos++ {
+			for _, needle := range []string{"a", "Ax", "zZ", "m", "i", "k"} {
+				// Build string with borrow-adjacent characters ('`' has '`'|0x20 == '`' = 'a'^1).
+				prefix := strings.Repeat("`", pos)
+				suffix := strings.Repeat("`", n-pos)
+				s := prefix + strings.ToUpper(needle) + suffix
+				for _, from := range []int{0, 1, 7, 8, pos, pos + 1} {
+					if from > len(s) {
+						continue
+					}
+					lo, hi := IndexFold(s, needle, from)
+					wlo, whi := indexFoldSlow(s, needle, from)
+					if lo != wlo || hi != whi {
+						t.Fatalf("IndexFold(%q, %q, %d) = (%d,%d), want (%d,%d)", s, needle, from, lo, hi, wlo, whi)
+					}
+				}
+			}
+		}
+	}
+
+	// Test every byte 0x00..0xFF at every lane 0..7 against scalar reference.
+	for lane := range 8 {
+		for bv := range 256 {
+			var buf [16]byte
+			for k := range buf {
+				buf[k] = '0'
+			}
+			buf[lane] = byte(bv)
+			s := string(buf[:])
+			for _, needle := range needles {
+				lo, hi := IndexFold(s, needle, 0)
+				wlo, whi := indexFoldSlow(s, needle, 0)
+				if lo != wlo || hi != whi {
+					t.Fatalf("lane=%d byte=%#02x needle=%q: got (%d,%d), want (%d,%d)", lane, bv, needle, lo, hi, wlo, whi)
+				}
+			}
+		}
+	}
+
+	// Mixed CJK, RTL, emoji, and boundary bytes.
+	mixed := "01234567한글테스트مرحباשלום😀\xe2\xee\xef\xf0\xd5\xd6\xffTargetMatch!"
+	for _, needle := range []string{"targetmatch", "TARGET", "match!", "한글", "مرحبا", "😀", "zzz"} {
+		for from := 0; from <= len(mixed); from++ {
+			if from > 0 && from < len(mixed) && mixed[from]&0xC0 == 0x80 {
+				continue // skip mid-UTF-8 continuation bytes
+			}
+			lo, hi := IndexFold(mixed, needle, from)
+			wlo, whi := indexFoldSlow(mixed, needle, from)
+			if lo != wlo || hi != whi {
+				t.Fatalf("IndexFold(mixed, %q, %d) = (%d,%d), want (%d,%d)", needle, from, lo, hi, wlo, whi)
+			}
+		}
+	}
+}

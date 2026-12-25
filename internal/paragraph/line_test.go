@@ -5,7 +5,10 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"testing"
+	"unicode"
+	"unsafe"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/fontsys"
@@ -395,5 +398,139 @@ func TestDrawCachesPlainAndRTLGlyphs(t *testing.T) {
 	Draw(img, &op, specRTL, col, place)
 	if psRTL[0].segs[0].glyphScale != 2 {
 		t.Fatalf("RTL segment glyphScale = %v after scale change, want 2", psRTL[0].segs[0].glyphScale)
+	}
+}
+
+func hasRTLScalar(s string) bool {
+	for _, r := range s {
+		if isRTLRune(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestHasRTLSWARExhaustive(t *testing.T) {
+	t.Parallel()
+
+	// Every Unicode code point 0..unicode.MaxRune must agree with isRTLRune.
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if r >= 0xD800 && r <= 0xDFFF {
+			continue
+		}
+		s := string(r)
+		if got, want := HasRTL(s), isRTLRune(r); got != want {
+			t.Fatalf("HasRTL(%U) = %v, want %v", r, got, want)
+		}
+		// Also test inside an 8-byte aligned and unaligned context.
+		padded := "12345678" + s + "abcdefgh"
+		if got, want := HasRTL(padded), isRTLRune(r); got != want {
+			t.Fatalf("HasRTL(padded %U) = %v, want %v", r, got, want)
+		}
+	}
+
+	// Every byte value 0x00..0xFF at every lane 0..7 with ASCII and CJK fill.
+	for _, fill := range []byte{'a', 0xEA, 0xEE, 0xD5, 0x80} {
+		for lane := range 8 {
+			for bv := range 256 {
+				var buf [16]byte
+				for k := range buf {
+					buf[k] = fill
+				}
+				buf[lane] = byte(bv)
+				for _, n := range []int{lane + 1, 8, 9, 15, 16} {
+					s := string(buf[:n])
+					if got, want := HasRTL(s), hasRTLScalar(s); got != want {
+						t.Fatalf("fill=%#02x lane=%d byte=%#02x len=%d: HasRTL=%v, want %v", fill, lane, bv, n, got, want)
+					}
+				}
+			}
+		}
+	}
+
+	// Boundary tokens at every offset 0..32 (CJK, Hangul, Latin, Hebrew, Arabic,
+	// explicit bidi marks, U+058F/U+0590, U+FB1C/U+FB1D, 0xD5/0xD6/0xE2/0xEE/0xEF/0xF0/0xFF).
+	tokens := []string{
+		"\u058F", "\u0590", "\u08FF", "\u0900",
+		"\u200E", "\u200F", "\u202B", "\u202E", "\u2067",
+		"\uFB1C", "\uFB1D", "\uFE6F", "\uFE70", "\uFEFF", "\uFF00",
+		"\U00010800", "\U0001E800", "😀", "한", "中", "あ",
+		"\xd5\x80", "\xd6\x90", "\xe2\x80\x8f", "\xee\x80\x80", "\xef\xac\x9d", "\xf0\x90\xa0\x80", "\xff",
+	}
+	for preLen := 0; preLen <= 32; preLen++ {
+		for _, pre := range []string{
+			strings.Repeat("a", preLen),
+			strings.Repeat("한", preLen/3) + strings.Repeat("a", preLen%3),
+		} {
+			for _, tok := range tokens {
+				for _, suf := range []string{"", "x", "12345678", "한글"} {
+					s := pre + tok + suf
+					if got, want := HasRTL(s), hasRTLScalar(s); got != want {
+						t.Fatalf("HasRTL(%q) = %v, want %v", s, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestPiecePackingAndInPlaceBidiReorder(t *testing.T) {
+	t.Parallel()
+	if sz := unsafe.Sizeof(Piece{}); sz > 168 {
+		t.Fatalf("unsafe.Sizeof(Piece{}) = %d, want <= 168", sz)
+	}
+	// All pointer-bearing fields must precede Start (ptrdata <= 96).
+	if off := unsafe.Offsetof(Piece{}.Start); off > 96 {
+		t.Fatalf("Piece.Start offset = %d, want <= 96 (all pointer fields packed first)", off)
+	}
+	// Verify LTR piece keeps lang == nil.
+	sLTR := "Hello plain world"
+	psLTR := LayoutLine(sLTR, oneStyle(sLTR), false, "")
+	if len(psLTR) != 1 || psLTR[0].lang != nil {
+		t.Fatalf("LTR piece lang = %v, want nil", psLTR[0].lang)
+	}
+
+	// Verify LayoutLineAtInto reuses dst and matches fresh LayoutLineAt across
+	// LTR, RTL, mixed, multi-style, and Object lines (testing in-place bidi reorder).
+	st := Style{Font: fontsys.Builtin(), Size: 14, Weight: 400, LineHeight: 1.2}
+	cases := []struct {
+		s      string
+		styles []LineStyle
+		rtl    bool
+	}{
+		{"Hello world", nil, false},
+		{"Reply from שלום עולם at 10:42 — مرحبا بالعالم!", nil, false},
+		{"Reply from שלום עולם at 10:42 — مرحبا بالعالم!", nil, true},
+		{"אבג 123 דהו 456 xyz 789 זחט", nil, true},
+		{"abc שלום def مرحبا ghi", []LineStyle{
+			{Start: 0, End: 8, Style: st, PadStart: 2, PadEnd: 3},
+			{Start: 8, End: 16, Style: st, PadStart: 1, PadEnd: 4},
+			{Start: 16, End: len("abc שלום def مرحبا ghi"), Style: st, PadStart: 5, PadEnd: 6},
+		}, true},
+		{"שלום " + ObjectText + " עולם", []LineStyle{
+			{Start: 0, End: len("שלום "), Style: st},
+			{Start: len("שלום "), End: len("שלום " + ObjectText), Style: st, Object: &Object{W: 16, Ascent: 10, Descent: 2}},
+			{Start: len("שלום " + ObjectText), End: len("שלום " + ObjectText + " עולם"), Style: st},
+		}, true},
+	}
+
+	var reused []Piece
+	for _, tc := range cases {
+		styles := tc.styles
+		if styles == nil {
+			styles = []LineStyle{{Start: 0, End: len(tc.s), Style: st}}
+		}
+		want := LayoutLineAt(tc.s, styles, tc.rtl, "", 1.5)
+		reused = LayoutLineAtInto(reused, tc.s, styles, tc.rtl, "", 1.5)
+		if len(reused) != len(want) {
+			t.Fatalf("%q (rtl=%v): len=%d, want %d", tc.s, tc.rtl, len(reused), len(want))
+		}
+		for i := range want {
+			g, w := reused[i], want[i]
+			if g.Start != w.Start || g.End != w.End || g.Style != w.Style || g.RTL != w.RTL || g.Object != w.Object ||
+				math.Abs(g.X-w.X) > 1e-9 || math.Abs(g.W-w.W) > 1e-9 || g.Before != w.Before || g.After != w.After {
+				t.Fatalf("%q (rtl=%v) piece[%d]: got %+v, want %+v", tc.s, tc.rtl, i, g, w)
+			}
+		}
 	}
 }

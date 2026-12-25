@@ -296,7 +296,9 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 	for i, sp := range spans {
 		styles := p.Lines[i].Styles
 		clear(styles)
-		p.Lines[i] = Line{Start: sp.Start, End: sp.End, Styles: styles[:0]}
+		pieces := p.Lines[i].Pieces
+		clear(pieces)
+		p.Lines[i] = Line{Start: sp.Start, End: sp.End, Styles: styles[:0], Pieces: pieces[:0]}
 		ln := &p.Lines[i]
 		ell, cut := -1, truncated && i == len(spans)-1 || ellipsis && !textlayout.Fits(p.width(sp.Start, sp.End), maxW)
 		if cut {
@@ -445,7 +447,7 @@ func (p *Paragraph) buildLine(ln *Line, cut bool, ell int) {
 		ln.textAscent, ln.textDescent, ln.hasText = m.HAscent/sc, m.HDescent/sc, true
 	}
 	ln.Ascent, ln.Descent = max(ln.textAscent, ln.objAscent), max(ln.textDescent, ln.objDescent)
-	ln.Pieces = LayoutLineAt(ln.S, ln.Styles, p.RTL, p.Lang, sc)
+	ln.Pieces = LayoutLineAtInto(ln.Pieces, ln.S, ln.Styles, p.RTL, p.Lang, sc)
 	ln.Width = Width(ln.Pieces)
 }
 

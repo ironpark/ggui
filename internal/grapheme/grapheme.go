@@ -80,8 +80,30 @@ func clusterBoundsLocked(s string) []int {
 	return bounds
 }
 
+func loadLE64(s string, i int) uint64 {
+	b := s[i:]
+	_ = b[7]
+	return uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
+		uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56
+}
+
 func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
+	i := 0
+	for len(s)-i >= 16 {
+		w0 := loadLE64(s, i)
+		w1 := loadLE64(s, i+8)
+		if (w0|w1)&0x8080808080808080 != 0 {
+			return false
+		}
+		i += 16
+	}
+	if len(s)-i >= 8 {
+		if loadLE64(s, i)&0x8080808080808080 != 0 {
+			return false
+		}
+		i += 8
+	}
+	for ; i < len(s); i++ {
 		if s[i] >= utf8.RuneSelf {
 			return false
 		}
@@ -90,7 +112,15 @@ func isASCII(s string) bool {
 }
 
 func appendASCIIBounds(bounds []int, s string, off int) []int {
+	n := len(bounds)
 	bounds = slices.Grow(bounds, len(s))
+	if strings.IndexByte(s, '\r') < 0 {
+		dst := bounds[n : n+len(s)]
+		for i := range dst {
+			dst[i] = off + i
+		}
+		return bounds[:n+len(s)]
+	}
 	for i := 0; i < len(s); i++ {
 		if s[i] == '\n' && i > 0 && s[i-1] == '\r' {
 			continue

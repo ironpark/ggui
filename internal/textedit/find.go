@@ -1,10 +1,18 @@
 package textedit
 
 import (
+	"math/bits"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
+
+func loadLE64(s string, i int) uint64 {
+	b := s[i:]
+	_ = b[7]
+	return uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
+		uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56
+}
 
 // IndexFold returns where needle is first found in s at or after byte from,
 // ignoring case, as the byte range [lo, hi) of s; lo is -1 when it is not
@@ -29,7 +37,24 @@ func IndexFold(s, needle string, from int) (lo, hi int) {
 	// U+212A ('K' -> 'k') lowercase to ASCII via unicode.ToLower.
 	if 'a' <= l0 && l0 <= 'z' && l0 != 'i' && l0 != 'k' {
 		b0 := byte(l0)
-		for i := start; i < len(s); i++ {
+		bc := uint64(b0) * 0x0101010101010101
+		i := start
+		for len(s)-i >= 8 {
+			w := loadLE64(s, i)
+			x := (w | 0x2020202020202020) ^ bc
+			m := (x - 0x0101010101010101) & ^x & 0x8080808080808080
+			for m != 0 {
+				pos := i + (bits.TrailingZeros64(m) >> 3)
+				if s[pos]|0x20 == b0 {
+					if j, ok := prefixFoldRunes(s[pos:], lower); ok {
+						return pos, pos + j
+					}
+				}
+				m &= m - 1
+			}
+			i += 8
+		}
+		for ; i < len(s); i++ {
 			if s[i]|0x20 != b0 {
 				continue
 			}

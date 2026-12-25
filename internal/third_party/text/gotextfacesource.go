@@ -882,14 +882,7 @@ func appendRunClusterAdvances(dst []ClusterAdvance, runs []shapedRun, text strin
 	}
 	dst = slices.Grow(dst, total)
 
-	ascii := true
-	for i := 0; i < len(text); i++ {
-		if text[i] >= 0x80 {
-			ascii = false
-			break
-		}
-	}
-	if ascii {
+	if isASCIIString(text) {
 		for i := range runs {
 			glyphs := runs[i].glyphs
 			for j := range glyphs {
@@ -1648,13 +1641,69 @@ const maxInlineASCIIChunkBytes = 4 * 1024
 // '\r', '!', '.', '?'. All seven have codepoints < 64.
 const asciiChunkSpecialMask uint64 = (1 << '\n') | (1 << '\v') | (1 << '\f') | (1 << '\r') | (1 << '!') | (1 << '.') | (1 << '?')
 
+func loadLE64(s string, i int) uint64 {
+	b := s[i:]
+	_ = b[7]
+	return uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
+		uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56
+}
+
+func isASCIIString(s string) bool {
+	i := 0
+	for len(s)-i >= 16 {
+		w0 := loadLE64(s, i)
+		w1 := loadLE64(s, i+8)
+		if (w0|w1)&0x8080808080808080 != 0 {
+			return false
+		}
+		i += 16
+	}
+	if len(s)-i >= 8 {
+		if loadLE64(s, i)&0x8080808080808080 != 0 {
+			return false
+		}
+		i += 8
+	}
+	for ; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
 // isSingleASCIIPlainChunk reports whether text is guaranteed to produce the
 // single chunk {0, len(text), 0} under chunk.AppendChunks(nil, text, 0).
 func isSingleASCIIPlainChunk(text string) bool {
 	if len(text) > maxInlineASCIIChunkBytes {
 		return false
 	}
-	for i := 0; i < len(text); i++ {
+	i := 0
+	for len(text)-i >= 8 {
+		w := loadLE64(text, i)
+		if (w & 0x8080808080808080) != 0 {
+			return false
+		}
+		x1 := w ^ 0x2121212121212121 // '!'
+		x2 := w ^ 0x2E2E2E2E2E2E2E2E // '.'
+		x3 := w ^ 0x3F3F3F3F3F3F3F3F // '?'
+		if (((x1-0x0101010101010101)&^x1)|
+			((x2-0x0101010101010101)&^x2)|
+			((x3-0x0101010101010101)&^x3))&0x8080808080808080 != 0 {
+			return false
+		}
+		if ((w - 0x2020202020202020) &^ w & 0x8080808080808080) != 0 {
+			end := i + 8
+			for j := i; j < end; j++ {
+				b := text[j]
+				if b < 64 && asciiChunkSpecialMask&(1<<b) != 0 {
+					return false
+				}
+			}
+		}
+		i += 8
+	}
+	for ; i < len(text); i++ {
 		b := text[i]
 		if b >= 0x80 || (b < 64 && asciiChunkSpecialMask&(1<<b) != 0) {
 			return false

@@ -3,6 +3,7 @@ package paragraph
 import (
 	"image/color"
 	"math"
+	"math/bits"
 	"slices"
 	"sort"
 	"strings"
@@ -49,18 +50,8 @@ type LineStyle struct {
 // are the padding the line leaves to its left and right, which X is past:
 // its style's, at the ends of the style the piece holds.
 type Piece struct {
-	Start, End    int // in the line
-	Style         int // index into the line's styles
-	RTL           bool
-	X, W          float64
-	Before, After float64
-	Object        bool      // the piece is its style's Object: a box, not text
-	scale         float64   // display scale the piece was measured at (0 means 1)
-	segs          []rtlSeg  // a right-to-left Piece's runs, in logical order
-	lang          shapeLang // what a right-to-left Piece is shaped in
-
-	pos func(b int) float64 // x of offset b within the Piece; built on first use
-
+	// Pointer-bearing fields are placed first to minimize GC ptrdata.
+	//
 	// glyphs are the piece's glyphs laid out in glyphFace, the face it was
 	// last drawn in: kept until the line is laid out again, so that a
 	// frame that draws the line as it was, as a scroll's does, lays none
@@ -68,46 +59,94 @@ type Piece struct {
 	// that glyphFace was resolved from, and plainState caches MayHoldEmoji
 	// (0=unknown, 1=plain/no-emoji, 2=may-hold-emoji) so steady frames skip
 	// scanning the text.
-	glyphs     []text.LazyGlyph
-	glyphFace  text.Face
-	drawFace   text.Face
-	plainState uint8
+	glyphFace text.Face
+	drawFace  text.Face
+	pos       func(b int) float64 // x of offset b within the Piece; built on first use
+	lang      *shapeLang          // what a right-to-left Piece is shaped in (nil for LTR)
+	segs      []rtlSeg            // a right-to-left Piece's runs, in logical order
+	glyphs    []text.LazyGlyph
+
+	Start, End    int // in the line
+	Style         int // index into the line's styles
+	X, W          float64
+	Before, After float64
+	scale         float64 // display scale the piece was measured at (0 means 1)
+	RTL           bool
+	Object        bool // the piece is its style's Object: a box, not text
+	plainState    uint8
 }
 
 // rtlSeg is a run of a right-to-left piece drawn by one face of its chain:
 // face indexes rtlChain.faces, or is -1 for the emoji font.
 type rtlSeg struct {
+	glyphFace text.Face
+	glyphs    []text.LazyGlyph
+
 	Start, End int
 	face       int
 	W          float64
-
-	glyphs     []text.LazyGlyph
-	glyphFace  text.Face
 	glyphScale float64
 	glyphGen   uint64
 	glyphAsc   float64
 }
 
+func loadLE64(s string, i int) uint64 {
+	b := s[i:]
+	_ = b[7]
+	return uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
+		uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56
+}
+
+func isRTLRune(r rune) bool {
+	switch {
+	case r >= 0x0590 && r <= 0x08FF, r >= 0xFB1D && r <= 0xFDFF, r >= 0xFE70 && r <= 0xFEFF,
+		r >= 0x10800 && r <= 0x10FFF, r >= 0x1E800 && r <= 0x1EFFF,
+		r == 0x200F, r == 0x202B, r == 0x202E, r == 0x2067:
+		return true
+	}
+	return false
+}
+
 // HasRTL reports whether s holds a right-to-left character or an explicit
 // right-to-left mark, embedding or isolate.
 func HasRTL(s string) bool {
-	quick := false
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0xD6 {
-			quick = true
-			break
+	i := 0
+	for len(s)-i >= 8 {
+		w := loadLE64(s, i)
+		if (w & 0x8080808080808080) != 0 {
+			lo7 := w & 0x7F7F7F7F7F7F7F7F
+			geD6 := (lo7 + 0x2A2A2A2A2A2A2A2A) & w
+			// Skip 0xE3..0xEE (CJK/Hangul/Kana: no RTL rune starts in 0xE3..0xEE).
+			geE3 := (lo7 + 0x1D1D1D1D1D1D1D1D) & w
+			geEF := (lo7 + 0x1111111111111111) & w
+			if m := ((geD6 & ^geE3) | geEF) & 0x8080808080808080; m != 0 {
+				i += bits.TrailingZeros64(m) >> 3
+				b := s[i]
+				if b == 0xE1 || b >= 0xF1 {
+					i++
+					continue
+				}
+				r, n := utf8.DecodeRuneInString(s[i:])
+				if isRTLRune(r) {
+					return true
+				}
+				i += n
+				continue
+			}
 		}
+		i += 8
 	}
-	if !quick {
-		return false
-	}
-	for _, r := range s {
-		switch {
-		case r >= 0x0590 && r <= 0x08FF, r >= 0xFB1D && r <= 0xFDFF, r >= 0xFE70 && r <= 0xFEFF,
-			r >= 0x10800 && r <= 0x10FFF, r >= 0x1E800 && r <= 0x1EFFF,
-			r == 0x200F, r == 0x202B, r == 0x202E, r == 0x2067:
+	for i < len(s) {
+		b := s[i]
+		if b < 0xD6 || (b >= 0xE3 && b <= 0xEE) || b == 0xE1 || b >= 0xF1 {
+			i++
+			continue
+		}
+		r, n := utf8.DecodeRuneInString(s[i:])
+		if isRTLRune(r) {
 			return true
 		}
+		i += n
 	}
 	return false
 }
@@ -116,7 +155,16 @@ func HasRTL(s string) bool {
 // left paragraph, or holds right-to-left text.
 func NeedsBidi(s string, rtl bool) bool { return rtl || HasRTL(s) }
 
-var bidiPool = sync.Pool{New: func() any { return new(bidi.Paragraph) }}
+type bidiScratch struct {
+	para   bidi.Paragraph
+	starts []int
+	levels []bidi.Level
+	order  []int
+}
+
+const maxBidiScratch = 16384
+
+var bidiPool = sync.Pool{New: func() any { return new(bidiScratch) }}
 
 // LayoutLine cuts s into pieces in visual order and measures them at scale
 // 1. A line with no right-to-left text in a left-to-right paragraph is one
@@ -128,9 +176,16 @@ func LayoutLine(s string, styles []LineStyle, rtl bool, lang string) []Piece {
 // LayoutLineAt is LayoutLine measured with faces scaled by scale so piece
 // advances agree with painting at display scale, returning logical coordinates.
 func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale float64) []Piece {
+	return LayoutLineAtInto(nil, s, styles, rtl, lang, scale)
+}
+
+// LayoutLineAtInto is LayoutLineAt appending into dst[:0], reusing its backing
+// array when it has sufficient capacity.
+func LayoutLineAtInto(dst []Piece, s string, styles []LineStyle, rtl bool, lang string, scale float64) []Piece {
+	out := dst[:0]
 	sc := sanitizeScale(scale)
 	if !NeedsBidi(s, rtl) {
-		out := make([]Piece, 0, len(styles))
+		out = slices.Grow(out, len(styles))
 		x := 0.0
 		for i, st := range styles {
 			if st.Start == st.End {
@@ -148,9 +203,20 @@ func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale flo
 		}
 		return out
 	}
-	var out []Piece
-	para := bidiPool.Get().(*bidi.Paragraph)
-	defer bidiPool.Put(para)
+	bs := bidiPool.Get().(*bidiScratch)
+	defer func() {
+		if cap(bs.starts) > maxBidiScratch {
+			bs.starts = nil
+		}
+		if cap(bs.levels) > maxBidiScratch {
+			bs.levels = nil
+		}
+		if cap(bs.order) > maxBidiScratch {
+			bs.order = nil
+		}
+		bidiPool.Put(bs)
+	}()
+	para := &bs.para
 	dir := bidi.LeftToRight
 	if rtl {
 		dir = bidi.RightToLeft
@@ -159,8 +225,9 @@ func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale flo
 	if rtl {
 		base = 1
 	}
-	var starts []int // rune index to byte offset, for the runs' rune ranges
-	var levels []bidi.Level
+	starts := bs.starts[:0] // rune index to byte offset, for the runs' rune ranges
+	levels := bs.levels[:0]
+	out = slices.Grow(out, len(styles))
 	// piece appends the pieces of s[a:b], a run at level, one a style.
 	piece := func(a, b int, level bidi.Level) {
 		si := sort.Search(len(styles), func(i int) bool { return styles[i].End > a })
@@ -217,14 +284,33 @@ func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale flo
 			off += n
 		}
 	}
-	order := visualOrder(levels)
-	sorted := make([]Piece, len(out))
-	for i, li := range order {
-		sorted[i] = out[li]
+	order := visualOrderInto(bs.order, levels)
+	bs.starts, bs.levels, bs.order = starts, levels, order
+	if len(out) > 1 {
+		// Reorder out in-place so out[i] = oldOut[order[i]], marking visited
+		// positions in order with -1.
+		for i := range out {
+			if order[i] < 0 || order[i] == i {
+				order[i] = -1
+				continue
+			}
+			tmp := out[i]
+			cur := i
+			for {
+				next := order[cur]
+				order[cur] = -1
+				if next == i {
+					out[cur] = tmp
+					break
+				}
+				out[cur] = out[next]
+				cur = next
+			}
+		}
 	}
 	x := 0.0
-	for i := range sorted {
-		p := &sorted[i]
+	for i := range out {
+		p := &out[i]
 		st := styles[p.Style]
 		if p.Object {
 			// A box has no direction of its own to be shaped in.
@@ -238,14 +324,18 @@ func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale flo
 		p.X = x + p.Before
 		x = p.X + p.W + p.After
 	}
-	return sorted
+	return out
 }
 
 // visualOrder returns the indexes of runs at levels in left-to-right
 // order, by rule L2: from the highest level down to the lowest odd one,
 // reverse every maximal sequence at that level or above.
 func visualOrder(levels []bidi.Level) []int {
-	order := make([]int, len(levels))
+	return visualOrderInto(nil, levels)
+}
+
+func visualOrderInto(order []int, levels []bidi.Level) []int {
+	order = slices.Grow(order[:0], len(levels))[:len(levels)]
 	for i := range order {
 		order[i] = i
 	}
@@ -421,11 +511,16 @@ var rtlCache struct {
 const rtlCacheMin = 64
 
 // rtlFaces returns st's chain at scale, shaping in lang.
-func rtlFaces(st Style, scale float64, lang shapeLang) *rtlChain {
+func rtlFaces(st Style, scale float64, lang *shapeLang) *rtlChain {
+	var langKey string
+	var langTag language.Tag
+	if lang != nil {
+		langKey, langTag = lang.key, lang.tag
+	}
 	f, size := st.Font.Resolve(), st.Size*scale
 	spacing := st.Tracking * size
 	gen := fontsys.Generation()
-	key := rtlKey{f, size, st.Weight, spacing, st.Emoji, lang.key, gen}
+	key := rtlKey{f, size, st.Weight, spacing, st.Emoji, langKey, gen}
 	rtlCache.Lock()
 	defer rtlCache.Unlock()
 	if rtlCache.gen != gen {
@@ -436,7 +531,7 @@ func rtlFaces(st Style, scale float64, lang shapeLang) *rtlChain {
 	}
 	c, ok := rtlCache.prev[key]
 	if !ok {
-		c = newRTLChain(f, size, st.Weight, spacing, st.Emoji, lang.tag)
+		c = newRTLChain(f, size, st.Weight, spacing, st.Emoji, langTag)
 	}
 	if rtlCache.cur == nil {
 		rtlCache.cur = map[rtlKey]*rtlChain{}
@@ -477,7 +572,7 @@ type shapeLang struct {
 
 // newShapeLang is shapingLanguage's tag for lang and sample. Each tag is
 // made once: a line is laid out again at every width.
-func newShapeLang(lang, sample string) shapeLang {
+func newShapeLang(lang, sample string) *shapeLang {
 	// The script counts even with a lang, which may not parse.
 	k := shapeLangKey{lang: lang, script: rtlScriptOf(sample)}
 	shapeLangs.Lock()
@@ -488,15 +583,15 @@ func newShapeLang(lang, sample string) shapeLang {
 	l, ok := shapeLangs.prev[k]
 	if !ok {
 		tag := shapingLanguage(lang, sample)
-		l = shapeLang{tag, tag.String()}
+		l = &shapeLang{tag: tag, key: tag.String()}
 	}
 	if shapeLangs.cur == nil {
-		shapeLangs.cur = map[shapeLangKey]shapeLang{}
+		shapeLangs.cur = map[shapeLangKey]*shapeLang{}
 	}
 	if len(shapeLangs.cur) >= max(shapeLangsMin, len(shapeLangs.prev)) {
 		shapeLangs.prev, shapeLangs.cur = shapeLangs.cur, shapeLangs.prev
 		if shapeLangs.cur == nil {
-			shapeLangs.cur = map[shapeLangKey]shapeLang{}
+			shapeLangs.cur = map[shapeLangKey]*shapeLang{}
 		}
 		clear(shapeLangs.cur)
 	}
@@ -515,7 +610,7 @@ const shapeLangsMin = 64
 
 var shapeLangs struct {
 	sync.Mutex
-	cur, prev map[shapeLangKey]shapeLang
+	cur, prev map[shapeLangKey]*shapeLang
 }
 
 // shapingLanguage is lang as a tag, or, when lang is unset, the
@@ -665,7 +760,22 @@ func CaretAt(s string, ps []Piece, styles []LineStyle, x float64) int {
 func absFloat(v float64) float64 { return max(v, -v) }
 
 func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
+	i := 0
+	for len(s)-i >= 16 {
+		w0 := loadLE64(s, i)
+		w1 := loadLE64(s, i+8)
+		if (w0|w1)&0x8080808080808080 != 0 {
+			return false
+		}
+		i += 16
+	}
+	if len(s)-i >= 8 {
+		if loadLE64(s, i)&0x8080808080808080 != 0 {
+			return false
+		}
+		i += 8
+	}
+	for ; i < len(s); i++ {
 		if s[i] >= utf8.RuneSelf {
 			return false
 		}

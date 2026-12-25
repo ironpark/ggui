@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -544,5 +545,113 @@ func BenchmarkLazySbixGlyphSlicer(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		_, _ = src.sbix.glyph(st, font.GID(gid))
+	}
+}
+
+func TestCachedGlyphLayoutAndOverflow(t *testing.T) {
+	t.Parallel()
+	if sz := unsafe.Sizeof(CachedGlyph{}); sz > 32 {
+		t.Fatalf("unsafe.Sizeof(CachedGlyph{}) = %d, want <= 32", sz)
+	}
+	if off := unsafe.Offsetof(CachedGlyph{}.glyph); off != 0 {
+		t.Fatalf("CachedGlyph.glyph offset = %d, want 0 (ptrdata == 8)", off)
+	}
+	if off := unsafe.Offsetof(CachedGlyph{}.minX); off != 8 {
+		t.Fatalf("CachedGlyph.minX offset = %d, want 8", off)
+	}
+	if fitsInt32(math.MaxInt32+1) || fitsInt32(math.MinInt32-1) {
+		t.Fatal("fitsInt32 accepted out-of-range int")
+	}
+	if !fitsInt32(math.MaxInt32) || !fitsInt32(math.MinInt32) || !fitsInt32(0) {
+		t.Fatal("fitsInt32 rejected valid int32 boundary")
+	}
+
+	// Verify coordinate overflow returns ok=false from appendCachedGlyphsForLine.
+	src, err := NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
+	if err != nil {
+		t.Fatal(err)
+	}
+	face := &GoTextFace{Source: src, Size: 16}
+	if _, ok := face.appendCachedGlyphsForLine(nil, "A", float64(math.MaxInt32)+1000, 0); ok {
+		t.Fatal("appendCachedGlyphsForLine returned ok=true for int32-overflowing origin")
+	}
+
+	// Verify every non-empty LazyGlyph maps field-for-field to CachedGlyph.
+	const sample = "The quick brown fox — 0123456789!"
+	lazy := AppendLazyGlyphs(nil, sample, face, nil)
+	cached, ok := AppendCachedGlyphs(nil, sample, face)
+	if !ok {
+		t.Fatal("AppendCachedGlyphs returned ok=false")
+	}
+	ci := 0
+	for _, lg := range lazy {
+		if lg.ImageBounds.Empty() {
+			continue
+		}
+		cg := cached[ci]
+		ci++
+		if cg.glyph != lg.imageArgs.glyph ||
+			int(cg.minX) != lg.ImageBounds.Min.X || int(cg.minY) != lg.ImageBounds.Min.Y ||
+			int(cg.maxX) != lg.ImageBounds.Max.X || int(cg.maxY) != lg.ImageBounds.Max.Y ||
+			fixed.Int26_6(cg.subpixelX) != lg.imageArgs.subpixelOffset.X ||
+			fixed.Int26_6(cg.subpixelY) != lg.imageArgs.subpixelOffset.Y {
+			t.Fatalf("CachedGlyph[%d] = %+v, LazyGlyph = bounds=%v args=%+v", ci-1, cg, lg.ImageBounds, lg.imageArgs)
+		}
+	}
+	if ci != len(cached) {
+		t.Fatalf("checked %d cached glyphs, len=%d", ci, len(cached))
+	}
+}
+
+func TestSWARIsSingleASCIIPlainChunkAndIsASCII(t *testing.T) {
+	t.Parallel()
+	plainScalar := func(s string) bool {
+		if len(s) > maxInlineASCIIChunkBytes {
+			return false
+		}
+		for i := 0; i < len(s); i++ {
+			b := s[i]
+			if b >= 0x80 || (b < 64 && asciiChunkSpecialMask&(1<<b) != 0) {
+				return false
+			}
+		}
+		return true
+	}
+	asciiScalar := func(s string) bool {
+		for i := 0; i < len(s); i++ {
+			if s[i] >= 0x80 {
+				return false
+			}
+		}
+		return true
+	}
+
+	// Test every byte 0x00..0xFF at every lane 0..7 across lengths 1..32.
+	for _, n := range []int{1, 7, 8, 9, 15, 16, 17, 24, 31, 32} {
+		for lane := 0; lane < min(n, 8); lane++ {
+			for bv := range 256 {
+				b := make([]byte, n)
+				for k := range b {
+					b[k] = 'a'
+				}
+				b[lane] = byte(bv)
+				s := string(b)
+				if got, want := isSingleASCIIPlainChunk(s), plainScalar(s); got != want {
+					t.Fatalf("isSingleASCIIPlainChunk(len=%d lane=%d byte=%#02x) = %v, want %v", n, lane, bv, got, want)
+				}
+				if got, want := isASCIIString(s), asciiScalar(s); got != want {
+					t.Fatalf("isASCIIString(len=%d lane=%d byte=%#02x) = %v, want %v", n, lane, bv, got, want)
+				}
+			}
+		}
+	}
+	// Specifically check tab ('\t') returns true while '\n', '\v', '\f', '\r', '!', '.', '?' return false.
+	if !isSingleASCIIPlainChunk("1234567\t89012345") {
+		t.Fatal("tab in 8-byte word should remain a single ASCII plain chunk")
+	}
+	for _, ch := range []byte{'\n', '\v', '\f', '\r', '!', '.', '?'} {
+		if isSingleASCIIPlainChunk("1234567" + string(ch) + "89012345") {
+			t.Fatalf("special byte %#02x unexpectedly returned true", ch)
+		}
 	}
 }

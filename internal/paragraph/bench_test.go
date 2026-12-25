@@ -184,3 +184,25 @@ func BenchmarkDrawSteadyRTL(b *testing.B) {
 		Draw(img, &op, spec, col, place)
 	}
 }
+
+func BenchmarkHasRTLLatin(b *testing.B) {
+	s := strings.Repeat(benchLatin+" ", 4)
+	b.SetBytes(int64(len(s)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if HasRTL(s) {
+			b.Fatal("unexpected RTL")
+		}
+	}
+}
+
+func BenchmarkHasRTLCJK(b *testing.B) {
+	s := "빠른 갈색 여우가 게으른 개를 뛰어넘습니다. 素早い茶色の狐が怠惰な犬を飛び越えます。敏捷的棕色狐狸跳过了懒惰的狗。"
+	b.SetBytes(int64(len(s)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if HasRTL(s) {
+			b.Fatal("unexpected RTL")
+		}
+	}
+}

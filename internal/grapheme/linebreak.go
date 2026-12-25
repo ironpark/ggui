@@ -35,7 +35,24 @@ func NextLineBreak(s string, from int) (at, n int) {
 	if from < 0 {
 		from = 0
 	}
-	for i := from; i < len(s); i++ {
+	i := from
+	for len(s)-i >= 8 {
+		w := loadLE64(s, i)
+		if (w&0x8080808080808080) == 0 && ((w-0x0E0E0E0E0E0E0E0E)&^w&0x8080808080808080) == 0 {
+			i += 8
+			continue
+		}
+		end := i + 8
+		for ; i < end; i++ {
+			if c := s[i]; c > '\r' && c != 0xC2 && c != 0xE2 || c < '\n' {
+				continue
+			}
+			if n := LineBreak(s, i); n > 0 {
+				return i, n
+			}
+		}
+	}
+	for ; i < len(s); i++ {
 		// Every break starts with one of these bytes; few others do.
 		if c := s[i]; c > '\r' && c != 0xC2 && c != 0xE2 || c < '\n' {
 			continue
@@ -51,26 +68,50 @@ func NextLineBreak(s string, from int) (at, n int) {
 // or before byte to starts and its length, or 0 and 0 when there is none:
 // the line that holds byte to starts at at+n.
 func LineBreakBefore(s string, to int) (at, n int) {
-	for i := min(to, len(s)) - 1; i >= 0; i-- {
+	i := min(to, len(s)) - 1
+	for i >= 7 {
+		w := loadLE64(s, i-7)
+		if (w&0x8080808080808080) == 0 && ((w-0x0E0E0E0E0E0E0E0E)&^w&0x8080808080808080) == 0 {
+			i -= 8
+			continue
+		}
+		stop := i - 7
+		for ; i >= stop; i-- {
+			if c := s[i]; c > '\r' && c != 0x85 && c != 0xA8 && c != 0xA9 || c < '\n' {
+				continue
+			}
+			if start, n := lineBreakEndingAt(s, i); n > 0 {
+				return start, n
+			}
+		}
+	}
+	for ; i >= 0; i-- {
 		if c := s[i]; c > '\r' && c != 0x85 && c != 0xA8 && c != 0xA9 || c < '\n' {
 			continue
 		}
-		// The break's first byte: "\r\n" and the multi-byte ones end here.
-		start := i
-		switch s[i] {
-		case '\n':
-			if i > 0 && s[i-1] == '\r' {
-				start = i - 1
-			}
-		case 0x85:
-			start = i - 1
-		case 0xA8, 0xA9:
-			start = i - 2
+		if start, n := lineBreakEndingAt(s, i); n > 0 {
+			return start, n
 		}
-		if start >= 0 {
-			if n := LineBreak(s, start); n > 0 && start+n == i+1 {
-				return start, n
-			}
+	}
+	return 0, 0
+}
+
+func lineBreakEndingAt(s string, i int) (start, n int) {
+	// The break's first byte: "\r\n" and the multi-byte ones end here.
+	start = i
+	switch s[i] {
+	case '\n':
+		if i > 0 && s[i-1] == '\r' {
+			start = i - 1
+		}
+	case 0x85:
+		start = i - 1
+	case 0xA8, 0xA9:
+		start = i - 2
+	}
+	if start >= 0 {
+		if n = LineBreak(s, start); n > 0 && start+n == i+1 {
+			return start, n
 		}
 	}
 	return 0, 0

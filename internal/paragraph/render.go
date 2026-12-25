@@ -6,6 +6,7 @@ import (
 	"image/draw"
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/grapheme"
@@ -17,9 +18,104 @@ import (
 	"github.com/ironpark/ggui/internal/third_party/typesetting/render"
 	"github.com/ironpark/ggui/internal/third_party/typesetting/shaping"
 	"golang.org/x/image/math/fixed"
+	"golang.org/x/image/vector"
 
 	"github.com/ironpark/ggui/internal/third_party/text"
 )
+
+type cachedRenderFace struct {
+	face   *font.Face
+	wght   float32
+	hasVar bool
+	glyphs map[font.GID]font.GlyphData
+}
+
+const maxCachedGlyphsPerFace = 2048
+
+func (cf *cachedRenderFace) glyphData(gid font.GID) font.GlyphData {
+	if cf.glyphs == nil {
+		cf.glyphs = make(map[font.GID]font.GlyphData, 128)
+	}
+	if d, ok := cf.glyphs[gid]; ok {
+		return d
+	}
+	d := cf.face.GlyphData(gid)
+	if len(cf.glyphs) >= maxCachedGlyphsPerFace {
+		clear(cf.glyphs)
+	}
+	cf.glyphs[gid] = d
+	return d
+}
+
+type renderScratch struct {
+	seg     shaping.Segmenter
+	shaper  shaping.HarfbuzzShaper
+	wrap    shaping.LineWrapper
+	pen     render.Renderer
+	filler  vector.Rasterizer
+	uniform image.Uniform
+
+	runes map[rune]*font.Face
+	faces map[*font.Font]*cachedRenderFace
+
+	chain      []*font.Face
+	shaped     []shaping.Line
+	texts      [][]rune
+	outs       []shaping.Output
+	runsBuf    []shaping.Output
+	runeBuf    []rune
+	glyphsBuf  []shaping.Glyph
+	glyphsUsed int
+}
+
+const (
+	maxRenderCachedFaces  = 64
+	maxRenderScratchRuns  = 4096
+	maxRenderScratchGlyph = 16384
+)
+
+func newRenderScratch() *renderScratch {
+	return &renderScratch{
+		runes: make(map[rune]*font.Face, 64),
+		faces: make(map[*font.Font]*cachedRenderFace, 8),
+	}
+}
+
+var renderPool = sync.Pool{New: func() any { return newRenderScratch() }}
+
+func (sc *renderScratch) reset() {
+	clear(sc.runes)
+	clear(sc.chain)
+	sc.chain = sc.chain[:0]
+	clear(sc.shaped)
+	sc.shaped = sc.shaped[:0]
+	clear(sc.texts)
+	sc.texts = sc.texts[:0]
+	clear(sc.outs)
+	sc.outs = sc.outs[:0]
+	clear(sc.runsBuf)
+	if cap(sc.runsBuf) > maxRenderScratchRuns {
+		sc.runsBuf = nil
+	} else {
+		sc.runsBuf = sc.runsBuf[:0]
+	}
+	if cap(sc.runeBuf) > maxRenderScratchGlyph {
+		sc.runeBuf = nil
+	} else {
+		sc.runeBuf = sc.runeBuf[:0]
+	}
+	if cap(sc.glyphsBuf) > maxRenderScratchGlyph {
+		sc.glyphsBuf = nil
+	} else {
+		sc.glyphsBuf = sc.glyphsBuf[:0]
+	}
+	sc.glyphsUsed = 0
+	sc.pen.Color = nil
+	sc.uniform.C = nil
+	if len(sc.faces) > maxRenderCachedFaces {
+		clear(sc.faces)
+	}
+}
 
 // Render draws s in st and col on the CPU, with no GPU, window or App,
 // into an image just large enough to hold it. Lines break at hard breaks
@@ -31,15 +127,28 @@ import (
 // go-text/render; emoji are drawn as Text draws them, from sbix, CBDT,
 // COLRv0 or SVG glyphs, rasterized on the CPU.
 func Render(s string, st Style, col color.Color, maxWidth float64) *image.RGBA {
-	r := newTextRenderer(st, fontsys.MayHoldEmoji(s))
+	sc := renderPool.Get().(*renderScratch)
+	defer func() {
+		sc.reset()
+		renderPool.Put(sc)
+	}()
+
+	var r textRenderer
+	r.init(sc, st, fontsys.MayHoldEmoji(s))
 	lines := textlayout.Wrap(s, r.face, max(maxWidth, 0))
-	shaped := make([]shaping.Line, len(lines))
-	texts := make([][]rune, len(lines))
+	sc.shaped = slices.Grow(sc.shaped[:0], len(lines))[:len(lines)]
+	sc.texts = slices.Grow(sc.texts[:0], len(lines))[:len(lines)]
+	sc.runsBuf = sc.runsBuf[:0]
+	sc.glyphsUsed = 0
+	if len(s) > 0 && cap(sc.glyphsBuf) < len(s) {
+		sc.glyphsBuf = make([]shaping.Glyph, 0, len(s))
+	}
+
 	width := 0.0
 	for i, line := range lines {
-		shaped[i], texts[i] = r.shapeLine(line)
+		sc.shaped[i], sc.texts[i] = r.shapeLine(line)
 		w := 0.0
-		for _, run := range shaped[i] {
+		for _, run := range sc.shaped[i] {
 			w += float64(run.Advance) / 64
 		}
 		width = max(width, w)
@@ -48,19 +157,83 @@ func Render(s string, st Style, col color.Color, maxWidth float64) *image.RGBA {
 	lh := st.LineHeight * st.Size
 	height := m.HAscent + float64(max(len(lines)-1, 0))*lh + m.HDescent
 	img := image.NewRGBA(image.Rect(0, 0, int(math.Ceil(width)), int(math.Ceil(height))))
-	pen := render.Renderer{PixScale: 1, Color: col}
-	for i, line := range shaped {
+	pen := &sc.pen
+	pen.PixScale = 1
+	pen.Color = col
+	sc.uniform.C = col
+	for i, line := range sc.shaped {
 		x, y := 0, int(math.Round(m.HAscent+float64(i)*lh))
 		for _, run := range line {
 			if r.emoji != nil && run.Face == r.emoji {
-				x = r.drawEmoji(img, string(texts[i][run.Runes.Offset:run.Runes.Offset+run.Runes.Count]), x, y)
+				x = r.drawEmoji(img, string(sc.texts[i][run.Runes.Offset:run.Runes.Offset+run.Runes.Count]), x, y)
 				continue
 			}
-			pen.FontSize = float32(run.Size) / 64
+			fontSize := float32(run.Size) / 64
+			if nextX, ok := sc.drawOutlineRun(run, fontSize, img, x, y); ok {
+				x = nextX
+				continue
+			}
+			pen.FontSize = fontSize
 			x = pen.DrawShapedRunAt(run, img, x, y)
 		}
 	}
+	sc.chain = r.chain
 	return img
+}
+
+// drawOutlineRun rasterizes an outline-only shaped run using cached GlyphData
+// and sc's reusable vector.Rasterizer, matching render.Renderer.DrawShapedRunAt.
+// It returns (0, false) if any glyph requires bitmap/SVG rendering so the caller
+// can fall back to render.Renderer.DrawShapedRunAt.
+func (sc *renderScratch) drawOutlineRun(run shaping.Output, fontSize float32, img *image.RGBA, startX, startY int) (int, bool) {
+	cf := sc.faces[run.Face.Font]
+	if cf == nil || cf.face != run.Face {
+		return 0, false
+	}
+	b := img.Bounds()
+	scale := fontSize / float32(run.Face.Upem())
+	f := &sc.filler
+	f.Reset(b.Dx(), b.Dy())
+	ox, oy := float32(b.Min.X), float32(b.Min.Y)
+	x, y := float32(startX), float32(startY)
+	for i := range run.Glyphs {
+		g := &run.Glyphs[i]
+		data := cf.glyphData(g.GlyphID)
+		switch format := data.(type) {
+		case font.GlyphOutline:
+			xPos := x + float32(float64(g.XOffset)/64) - ox
+			yPos := y - float32(float64(g.YOffset)/64) - oy
+			open := false
+			for _, s := range format.Segments {
+				switch s.Op {
+				case opentype.SegmentOpMoveTo:
+					if open {
+						f.ClosePath()
+					}
+					f.MoveTo(s.Args[0].X*scale+xPos, -s.Args[0].Y*scale+yPos)
+					open = true
+				case opentype.SegmentOpLineTo:
+					f.LineTo(s.Args[0].X*scale+xPos, -s.Args[0].Y*scale+yPos)
+				case opentype.SegmentOpQuadTo:
+					f.QuadTo(s.Args[0].X*scale+xPos, -s.Args[0].Y*scale+yPos,
+						s.Args[1].X*scale+xPos, -s.Args[1].Y*scale+yPos)
+				case opentype.SegmentOpCubeTo:
+					f.CubeTo(s.Args[0].X*scale+xPos, -s.Args[0].Y*scale+yPos,
+						s.Args[1].X*scale+xPos, -s.Args[1].Y*scale+yPos,
+						s.Args[2].X*scale+xPos, -s.Args[2].Y*scale+yPos)
+				}
+			}
+			if open {
+				f.ClosePath()
+			}
+		case nil:
+		default:
+			return 0, false
+		}
+		x += float32(float64(g.Advance) / 64)
+	}
+	f.Draw(img, b, &sc.uniform, image.Point{})
+	return int(math.Ceil(float64(x))), true
 }
 
 // drawEmoji draws emoji s with its baseline at y from x as Text draws
@@ -99,45 +272,67 @@ func track(out *shaping.Output, spacing fixed.Int26_6) {
 }
 
 // textRenderer shapes text in a style with go-text's own faces: a Face is
-// not safe for concurrent use, so each Render makes its own of the
-// sources it draws with.
+// not safe for concurrent use, so each Render borrows its own renderScratch
+// from renderPool.
 type textRenderer struct {
 	style     Style
 	face      text.Face       // the style's face, as Text has it, for wrapping and metrics
 	picker    *fontsys.Picker // the font and its fallbacks, at the style's weight
 	chain     []*font.Face    // the picker's fonts' faces, in its order
-	runes     map[rune]*font.Face
-	emoji     *font.Face // the emoji font, nil without one
-	emojiFace text.Face  // the emoji font as Text draws it, fitted to the line box
-	esize     float64    // the size emoji are shaped at
-
-	seg    shaping.Segmenter
-	shaper shaping.HarfbuzzShaper
-	wrap   shaping.LineWrapper
+	emoji     *font.Face      // the emoji font, nil without one
+	emojiFace text.Face       // the emoji font as Text draws it, fitted to the line box
+	esize     float64         // the size emoji are shaped at
+	scratch   *renderScratch
 }
 
 func newTextRenderer(st Style, mayEmoji bool) *textRenderer {
-	r := &textRenderer{style: st, face: st.Face(1), picker: st.Font.Picker(st.Weight), runes: map[rune]*font.Face{}}
+	r := &textRenderer{}
+	r.init(newRenderScratch(), st, mayEmoji)
+	return r
+}
+
+func (r *textRenderer) init(sc *renderScratch, st Style, mayEmoji bool) {
+	r.scratch = sc
+	r.style = st
+	r.face = st.Face(1)
+	r.picker = st.Font.Picker(st.Weight)
+	r.chain = sc.chain[:0]
+	r.emoji = nil
+	r.emojiFace = nil
+	r.esize = 0
 	if mayEmoji {
 		if ef, ok := r.face.(*fontsys.EmojiFace); ok {
 			if e, ok := ef.ColorFace().(*text.GoTextFace); ok && e != nil {
-				r.emoji = ownFace(e.Source, 0, false)
+				r.emoji = sc.ownFace(e.Source, 0, false)
 				r.emojiFace, r.esize = e, e.Size
 			}
 		}
 	}
-	return r
 }
 
 var wghtAxis = opentype.MustNewTag("wght")
 
-// ownFace returns a Face of its own for src, drawn at wght on its weight
-// axis when axis is set.
-func ownFace(src *text.GoTextFaceSource, wght float32, axis bool) *font.Face {
-	face := font.NewFace(src.UnsafeInternal().(*font.Face).Font)
+// ownFace returns a Face of its own for src from sc's cache, setting wght on
+// its weight axis when axis is set and resetting variations when they change.
+func (sc *renderScratch) ownFace(src *text.GoTextFaceSource, wght float32, axis bool) *font.Face {
+	raw := src.UnsafeInternal().(*font.Face).Font
+	if cf, ok := sc.faces[raw]; ok {
+		if cf.hasVar != axis || (axis && cf.wght != wght) {
+			if axis {
+				cf.face.SetVariations([]font.Variation{{Tag: wghtAxis, Value: wght}})
+			} else {
+				cf.face.SetVariations(nil)
+			}
+			cf.hasVar, cf.wght = axis, wght
+			clear(cf.glyphs)
+		}
+		return cf.face
+	}
+	face := font.NewFace(raw)
 	if axis {
 		face.SetVariations([]font.Variation{{Tag: wghtAxis, Value: wght}})
 	}
+	sc.faces[raw] = &cachedRenderFace{face: face, wght: wght, hasVar: axis}
 	return face
 }
 
@@ -146,9 +341,15 @@ func ownFace(src *text.GoTextFaceSource, wght float32, axis bool) *font.Face {
 func (r *textRenderer) faceAt(i int) *font.Face {
 	if i >= len(r.chain) {
 		n := max(r.picker.Len(), i+1)
-		grown := make([]*font.Face, n)
-		copy(grown, r.chain)
-		r.chain = grown
+		if cap(r.chain) >= n {
+			oldLen := len(r.chain)
+			r.chain = r.chain[:n]
+			clear(r.chain[oldLen:])
+		} else {
+			grown := make([]*font.Face, n)
+			copy(grown, r.chain)
+			r.chain = grown
+		}
 	}
 	if f := r.chain[i]; f != nil {
 		return f
@@ -158,7 +359,7 @@ func (r *textRenderer) faceAt(i int) *font.Face {
 	if cf.Axis {
 		wght = cf.Font.AxisWeight(r.style.Weight)
 	}
-	f := ownFace(cf.Font.Source(), wght, cf.Axis)
+	f := r.scratch.ownFace(cf.Font.Source(), wght, cf.Axis)
 	r.chain[i] = f
 	return f
 }
@@ -166,7 +367,7 @@ func (r *textRenderer) faceAt(i int) *font.Face {
 // ResolveFace implements shaping.Fontmap: the face of the font the picker
 // finds for r, else the font's own.
 func (r *textRenderer) ResolveFace(c rune) *font.Face {
-	if f, ok := r.runes[c]; ok {
+	if f, ok := r.scratch.runes[c]; ok {
 		return f
 	}
 	var face *font.Face
@@ -175,27 +376,57 @@ func (r *textRenderer) ResolveFace(c rune) *font.Face {
 	} else {
 		face = r.faceAt(0)
 	}
-	r.runes[c] = face
+	r.scratch.runes[c] = face
 	return face
+}
+
+func (r *textRenderer) shapeRun(in shaping.Input, spacing fixed.Int26_6) shaping.Output {
+	sc := r.scratch
+	var dst []shaping.Glyph
+	if sc.glyphsUsed < cap(sc.glyphsBuf) {
+		dst = sc.glyphsBuf[sc.glyphsUsed:sc.glyphsUsed:cap(sc.glyphsBuf)]
+	}
+	out := sc.shaper.ShapeInto(in, dst)
+	if n := len(out.Glyphs); n > 0 {
+		if sc.glyphsUsed+n <= cap(sc.glyphsBuf) && &out.Glyphs[0] == &sc.glyphsBuf[:cap(sc.glyphsBuf)][sc.glyphsUsed] {
+			sc.glyphsUsed += n
+			sc.glyphsBuf = sc.glyphsBuf[:sc.glyphsUsed]
+		} else if sc.glyphsUsed == 0 && cap(out.Glyphs) > cap(sc.glyphsBuf) {
+			sc.glyphsBuf = out.Glyphs
+			sc.glyphsUsed = n
+		}
+	}
+	track(&out, spacing)
+	return out
 }
 
 // shapeLine shapes line into runs in visual order, with the runes their
 // offsets index: each emoji grapheme in the emoji font, the rest split by
 // direction, script and the face that has each rune.
 func (r *textRenderer) shapeLine(line string) (shaping.Line, []rune) {
-	runes := []rune(line)
-	var outs []shaping.Output
+	sc := r.scratch
+	var runes []rune
+	var retRunes []rune
+	if r.emoji == nil {
+		sc.runeBuf = sc.runeBuf[:0]
+		for _, c := range line {
+			sc.runeBuf = append(sc.runeBuf, c)
+		}
+		runes = sc.runeBuf
+	} else {
+		runes = []rune(line)
+		retRunes = runes
+	}
+	sc.outs = sc.outs[:0]
 	size := fixed.Int26_6(math.Round(r.style.Size * 64))
 	spacing := fixed.Int26_6(math.Round(r.style.Tracking * r.style.Size * 64))
 	if r.emoji == nil {
 		if len(runes) == 0 {
-			return nil, runes
+			return nil, retRunes
 		}
 		in := shaping.Input{Text: runes, RunStart: 0, RunEnd: len(runes), Direction: di.DirectionLTR, Size: size}
-		for _, part := range r.seg.Split(in, r) {
-			out := r.shaper.Shape(part)
-			track(&out, spacing)
-			outs = append(outs, out)
+		for _, part := range sc.seg.Split(in, r) {
+			sc.outs = append(sc.outs, r.shapeRun(part, spacing))
 		}
 	} else {
 		runeAt := make([]int, len(line)+1) // the index in runes of each byte offset that starts a rune
@@ -210,25 +441,25 @@ func (r *textRenderer) shapeLine(line string) (shaping.Line, []rune) {
 			in := shaping.Input{Text: runes, RunStart: runeAt[start], RunEnd: runeAt[end], Direction: di.DirectionLTR, Size: size}
 			if emoji {
 				in.Face, in.Size, in.Script = r.emoji, fixed.Int26_6(math.Round(r.esize*64)), language.Common
-				out := r.shaper.Shape(in)
-				track(&out, spacing)
-				outs = append(outs, out)
+				sc.outs = append(sc.outs, r.shapeRun(in, spacing))
 				return true
 			}
-			for _, part := range r.seg.Split(in, r) {
-				out := r.shaper.Shape(part)
-				track(&out, spacing)
-				outs = append(outs, out)
+			for _, part := range sc.seg.Split(in, r) {
+				sc.outs = append(sc.outs, r.shapeRun(part, spacing))
 			}
 			return true
 		})
 	}
-	if len(outs) == 0 {
-		return nil, runes
+	if len(sc.outs) == 0 {
+		return nil, retRunes
 	}
-	r.wrap.Prepare(shaping.WrapConfig{Direction: di.DirectionLTR}, runes, shaping.NewSliceIterator(outs))
-	wrapped, _ := r.wrap.WrapNextLine(math.MaxInt32)
-	visual := slices.Clone(wrapped.Line)
-	slices.SortStableFunc(visual, func(a, b shaping.Output) int { return int(a.VisualIndex - b.VisualIndex) })
-	return visual, runes
+	sc.wrap.Prepare(shaping.WrapConfig{Direction: di.DirectionLTR}, runes, shaping.NewSliceIterator(sc.outs))
+	wrapped, _ := sc.wrap.WrapNextLine(math.MaxInt32)
+	start := len(sc.runsBuf)
+	sc.runsBuf = append(sc.runsBuf, wrapped.Line...)
+	visual := sc.runsBuf[start:len(sc.runsBuf):len(sc.runsBuf)]
+	if len(visual) > 1 {
+		slices.SortStableFunc(visual, func(a, b shaping.Output) int { return int(a.VisualIndex - b.VisualIndex) })
+	}
+	return visual, retRunes
 }

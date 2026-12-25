@@ -89,3 +89,26 @@ func BenchmarkBoundsWorkingSet128(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkNextLineBreakASCII(b *testing.B) {
+	b.SetBytes(int64(len(benchASCIIDoc)))
+	b.ReportAllocs()
+	for b.Loop() {
+		for at, n := NextLineBreak(benchASCIIDoc, 0); n > 0; at, n = NextLineBreak(benchASCIIDoc, at+n) {
+		}
+	}
+}
+
+func BenchmarkLineBreakBeforeASCII(b *testing.B) {
+	b.SetBytes(int64(len(benchASCIIDoc)))
+	b.ReportAllocs()
+	for b.Loop() {
+		for to := len(benchASCIIDoc); ; {
+			at, n := LineBreakBefore(benchASCIIDoc, to)
+			if n == 0 {
+				break
+			}
+			to = at
+		}
+	}
+}
