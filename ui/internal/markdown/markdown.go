@@ -149,7 +149,9 @@ func ParseStream(src string) []Block { return parse(src, true) }
 // arrives, and so may the one block that was open before it, which it
 // may have closed, or split into a paragraph and a table whose heading
 // row was the paragraph's last line. Those are read again: the last two
-// blocks that started before that line, and any after.
+// blocks that started before that line, and any after. A table split from a
+// paragraph is read again with it: its heading row may be a line that only
+// goes on a paragraph, and starts a code block or a list on its own.
 func Reparse(prev []Block, prevSrc, src string, stream bool) []Block {
 	if len(prev) == 0 || len(src) < len(prevSrc) || src[:len(prevSrc)] != prevSrc {
 		return parse(src, stream)
@@ -163,6 +165,9 @@ func Reparse(prev []Block, prevSrc, src string, stream bool) []Block {
 		m--
 	}
 	m = max(0, m-1)
+	if m > 0 && prev[m].Kind == Table && prev[m-1].Kind == Paragraph {
+		m--
+	}
 	from := prev[m].Pos
 	tail := parse(src[from:], stream)
 	shift(tail, from)

@@ -285,6 +285,30 @@ func TestReparseFollowsAGrowingSource(t *testing.T) {
 	}
 }
 
+// A table's heading row may be a line that would be something else but for the
+// paragraph it was split from: indented as code, or a list item that cannot
+// interrupt a paragraph.
+func TestReparseReadsASplitTableWithItsParagraph(t *testing.T) {
+	t.Parallel()
+	for _, head := range []string{"    | a | b |", "\t| a | b |", "2. a | b", "10) a | b", "| a | b |"} {
+		for _, after := range []string{"~~~\ncode", "\ntext", "- item\n\ntext", "# h\ntext"} {
+			doc := "text\n" + head + "\n|-|-|\n" + after + "\n"
+			for _, stream := range []bool{false, true} {
+				want := parse(doc, stream)
+				if len(want) < 2 || want[1].Kind != Table {
+					t.Fatalf("%q does not split a table from its paragraph: %s", doc, dump(want))
+				}
+				for cut := range len(doc) {
+					got := Reparse(parse(doc[:cut], stream), doc[:cut], doc, stream)
+					if dump(got) != dump(want) {
+						t.Errorf("stream %v, %q cut at %d: reparsed\n%s\nparsed\n%s", stream, doc, cut, dump(got), dump(want))
+					}
+				}
+			}
+		}
+	}
+}
+
 // Inputs that make a careless parser quadratic parse in about the time of
 // ordinary text of their length.
 func TestPathologicalInputs(t *testing.T) {
