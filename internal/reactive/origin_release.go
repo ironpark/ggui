@@ -8,6 +8,15 @@ package reactive
 // Debug reports whether this build records effect origins.
 const Debug = false
 
+// debugOrigin occupies zero bytes in release builds; see origin_debug.go.
+// It must not be the last field of Computation (Go pads trailing zero-sized fields).
+//
+//lint:ignore U1000 only a ggui_debug build records computation origins
+type debugOrigin struct{}
+
+func (*Computation) setOrigin(string)  {}
+func (*Computation) getOrigin() string { return "" }
+
 func effectOrigin() string { return "" }
 
 // Origin returns where the code outside ggui that called in sits, in a

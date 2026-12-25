@@ -11,6 +11,12 @@ import (
 // Debug reports whether this build records effect origins.
 const Debug = true
 
+// debugOrigin holds the caller location where a Computation was created.
+type debugOrigin = string
+
+func (e *Computation) setOrigin(s string) { e.origin = s }
+func (e *Computation) getOrigin() string  { return e.origin }
+
 // Origin returns where the code outside ggui that called in sits, in a
 // ggui_debug build; "" otherwise.
 func Origin() string { return effectOrigin() }

@@ -17,20 +17,19 @@ type depVer struct {
 // read and an input changed, and detaches upstream subscriptions whenever it
 // has zero active subscribers.
 type DerivedValue[T any] struct {
-	sigBuf    StateValue[T]
-	effBuf    Computation
-	sig       *StateValue[T]
-	eff       *Computation
-	fn        func() T
-	deps      []depVer
-	recordFn  func(LayoutSource, uint64)
-	computed  bool
-	connected bool
-
+	sig          *StateValue[T]
+	eff          *Computation
+	fn           func() T
+	recordFn     func(LayoutSource, uint64)
 	route        func(ctx any) T
 	onWithEqual  func(func(T, T) bool)
 	onDispose    func()
 	onDisconnect func()
+	deps         []depVer
+	sigBuf       StateValue[T]
+	effBuf       Computation
+	computed     bool
+	connected    bool
 }
 
 func (m *DerivedValue[T]) markSubsCheck()  { m.sig.markSubsCheck() }
@@ -73,13 +72,13 @@ func Derived[T any](fn func() T) *DerivedValue[T] {
 			eq:          ComparableEqual[T](),
 		},
 		effBuf: Computation{
-			state:  stateDirty,
-			origin: effectOrigin(),
+			state: stateDirty,
 		},
 		fn: fn,
 	}
 	m.sig = &m.sigBuf
 	m.eff = &m.effBuf
+	m.eff.setOrigin(effectOrigin())
 	m.sig.memo = m.eff
 	m.eff.cell = m
 	return m
@@ -126,10 +125,10 @@ func (m *DerivedValue[T]) compute() {
 }
 
 func (m *DerivedValue[T]) ensureFresh(wantConnect bool) {
-	if m.eff.disposed {
+	if m.eff.isDisposed() {
 		return
 	}
-	if m.eff.running {
+	if m.eff.isRunning() {
 		panic("ggui: cyclic Derived")
 	}
 	if wantConnect {
@@ -160,7 +159,7 @@ func (m *DerivedValue[T]) ensureFresh(wantConnect bool) {
 	}
 	if !m.computed || m.depsStale() {
 		sc := pushScope(nil)
-		m.eff.running = true
+		m.eff.setRunning(true)
 		prevListener, prevOwner := sc.listener, sc.owner
 		sc.setListener(nil)
 		sc.owner = nil
@@ -168,8 +167,8 @@ func (m *DerivedValue[T]) ensureFresh(wantConnect bool) {
 		defer func() {
 			sc.setListener(prevListener)
 			sc.owner = prevOwner
-			m.eff.running = false
-			if !completed && !m.eff.disposed {
+			m.eff.setRunning(false)
+			if !completed && !m.eff.isDisposed() {
 				m.eff.state = stateDirty
 			}
 			popScope(sc)
@@ -217,7 +216,7 @@ func (m *DerivedValue[T]) primary(sc *Scope) T {
 	m.sig.checkThread("DerivedValue.Get")
 	m.ensureFresh((sc != nil && sc.listener != nil) || m.connected)
 	v := m.sig.getIn(sc)
-	if sc != nil && sc.listener != nil && sc.listener.disposed && m.connected && !m.eff.disposed && !m.sig.hasSubs() {
+	if sc != nil && sc.listener != nil && sc.listener.isDisposed() && m.connected && !m.eff.isDisposed() && !m.sig.hasSubs() {
 		m.disconnect()
 	}
 	return v
@@ -239,7 +238,7 @@ func (m *DerivedValue[T]) readAnyContext(ctx any) any { return m.readContext(ctx
 
 // Dispose detaches m from upstream sources. Readers keep seeing the last computed value.
 func (m *DerivedValue[T]) Dispose() {
-	if m.eff.disposed {
+	if m.eff.isDisposed() {
 		return
 	}
 	m.eff.markDisposed()

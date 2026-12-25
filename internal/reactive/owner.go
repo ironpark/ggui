@@ -39,7 +39,29 @@ const (
 	stateDirty
 )
 
+// Compact bitfield flags for Computation (all UI-thread confined; concurrent
+// disposal checks use Computation.disposedAtomic).
+const (
+	flagUser uint16 = 1 << iota
+	flagPersistent
+	flagRunning
+	flagDisposed
+	flagRegistered
+	flagLiveTracked
+	flagQueued
+	flagPlaced     // place() was called on this Computation
+	flagNamedPlace // place() received a non-empty elem, stored in path until materialized
+	flagPathReady  // path has been materialized into its full "/..." form
+)
+
 type Computation struct {
+	// Where this Computation was created, in the ggui_debug build only: what
+	// lets ErrCycle name the effects a cycle is made of. Zero-sized in release
+	// builds, and placed first so Go never adds trailing zero-size padding.
+	origin debugOrigin
+
+	// Pointer-bearing fields are grouped at the front of the struct so Go GC's
+	// ptrdata stops before the pure scalar section below.
 	callback func()
 	// rt is the Runtime whose flushes run this Computation: its owner's, or
 	// the creating goroutine's Base for one created with no owner.
@@ -61,45 +83,68 @@ type Computation struct {
 	owner                    *Computation
 	firstChild, lastChild    *Computation
 	prevSibling, nextSibling *Computation
-	cleanupsMu               sync.Mutex
-	cleanups                 []cleanupEntry
+	sourceIndex              map[source]int
+
+	// Identity for what is constructed under this Computation: keyRoot is the
+	// identity of the mounted component or block this Computation is the root
+	// of, and path is lazily materialized on first AutoID() under a keyRoot
+	// (holding a pending named elem before materialization when flagNamedPlace
+	// is set).
+	keyRoot any
+	path    string
+
+	cleanups []cleanupEntry
 
 	// sources are the signals this computation read when it last ran.
 	// During a re-run, sources[:trackIdx] holds the unique signals already
 	// read in the current run and sources[trackIdx:] holds remaining
 	// subscriptions from the previous run to be reused or trimmed on exit.
 	// sourceIndex is lazily populated when len(sources) > 16.
-	sources     []source
-	trackIdx    int
-	sourceIndex map[source]int
+	//
+	// sourcesBuf provides inline backing storage for 1 source so common
+	// single-signal computations avoid a heap slice allocation while keeping
+	// Computation in the 240 B size class and DerivedValue[int/string] in 416 B.
+	// sources is placed last in the pointer prefix so its len/cap words sit
+	// outside GC ptrdata.
+	sourcesBuf [1]source
+	sources    []source
 
+	// Pure scalar (pointer-free) fields: excluded from GC scanning.
 	// order is the computation's place in its runtime's creation order,
 	// which is the order a flush runs them in: an owner before what it
 	// made.
-	order uint64
-
-	// Where this Computation was created, in the ggui_debug build only: what
-	// lets ErrCycle name the effects a cycle is made of. Empty otherwise.
-	origin string
-
-	// Identity for what is constructed under this Computation: keyRoot is the
-	// identity of the mounted component or block this Computation is the root of, path
-	// is the Computation's place under the nearest such root, by construction
-	// order, and seq counts what the current run constructed.
-	keyRoot any
-	path    string
-	seq     int
-
-	// Small flags grouped together to minimize struct padding.
+	order          uint64
+	cleanupsMu     sync.Mutex
+	trackIdx       int32
+	seq            int32
+	placeSeq       int32
+	flags          uint16
 	state          uint8
-	user           bool
-	persistent     bool
-	running        bool
-	disposed       bool
 	disposedAtomic atomic.Bool
-	registered     bool
-	liveTracked    bool
-	queued         bool
+}
+
+func (e *Computation) isUser() bool        { return e.flags&flagUser != 0 }
+func (e *Computation) isPersistent() bool  { return e.flags&flagPersistent != 0 }
+func (e *Computation) isRunning() bool     { return e.flags&flagRunning != 0 }
+func (e *Computation) isDisposed() bool    { return e.flags&flagDisposed != 0 }
+func (e *Computation) isRegistered() bool  { return e.flags&flagRegistered != 0 }
+func (e *Computation) isLiveTracked() bool { return e.flags&flagLiveTracked != 0 }
+func (e *Computation) isQueued() bool      { return e.flags&flagQueued != 0 }
+
+func (e *Computation) setRunning(v bool) {
+	if v {
+		e.flags |= flagRunning
+	} else {
+		e.flags &^= flagRunning
+	}
+}
+
+func (e *Computation) setQueued(v bool) {
+	if v {
+		e.flags |= flagQueued
+	} else {
+		e.flags &^= flagQueued
+	}
 }
 
 // autoKey is the identity a widget gets from the keyed component it was
@@ -129,22 +174,44 @@ func AutoID() any {
 	if root == nil {
 		return nil
 	}
-	k := autoKey{root: root, path: o.path + "/" + strconv.Itoa(o.seq)}
+	k := autoKey{root: root, path: o.ensurePath() + "/" + strconv.Itoa(int(o.seq))}
 	o.seq++
 	return k
 }
 
-// place gives e its path under owner: owner's path plus e's construction
-// ordinal, or elem when the caller names it, as EachKeyed does with the item key.
+// place records e's construction position under owner without allocating path
+// strings eagerly; ensurePath materializes e.path only if AutoID is ever called
+// under a keyed ancestor.
 func (e *Computation) place(owner *Computation, elem string) {
 	if owner == nil {
 		return
 	}
+	e.flags |= flagPlaced
 	if elem == "" {
-		elem = strconv.Itoa(owner.seq)
+		e.placeSeq = owner.seq
 		owner.seq++
+		return
 	}
-	e.path = owner.path + "/" + elem
+	e.path = elem
+	e.flags |= flagNamedPlace
+}
+
+// ensurePath lazily materializes e.path from its ancestor chain and caches it.
+func (e *Computation) ensurePath() string {
+	if e.flags&flagPlaced == 0 || e.flags&flagPathReady != 0 {
+		return e.path
+	}
+	var parentPath string
+	if e.owner != nil {
+		parentPath = e.owner.ensurePath()
+	}
+	if e.flags&flagNamedPlace != 0 {
+		e.path = parentPath + "/" + e.path
+	} else {
+		e.path = parentPath + "/" + strconv.Itoa(int(e.placeSeq))
+	}
+	e.flags |= flagPathReady
+	return e.path
 }
 
 // attach appends a child to its owner's ordered list.
@@ -164,6 +231,9 @@ func (e *Computation) attach(owner *Computation) {
 func (e *Computation) detach() {
 	if e.owner == nil {
 		return
+	}
+	if e.keyRoot != nil && e.flags&flagPlaced != 0 && e.flags&flagPathReady == 0 {
+		e.ensurePath()
 	}
 	if e.prevSibling != nil {
 		e.prevSibling.nextSibling = e.nextSibling
@@ -188,7 +258,7 @@ type cleanupTicket struct {
 }
 
 func (e *Computation) markDisposed() {
-	e.disposed = true
+	e.flags |= flagDisposed
 	e.disposedAtomic.Store(true)
 }
 
@@ -240,7 +310,7 @@ func (e *Computation) disposeChildren(firstPanic *any, hasPanic *bool) {
 	var stackKids [8]*Computation
 	children := stackKids[:0]
 	for child := e.firstChild; child != nil; child = child.nextSibling {
-		if e.disposed || !child.persistent {
+		if e.isDisposed() || !child.isPersistent() {
 			children = append(children, child)
 		}
 	}
@@ -255,7 +325,8 @@ func (e *Computation) disposeChildren(firstPanic *any, hasPanic *bool) {
 func (e *Computation) reset(clearSubs bool) {
 	var cleanups []cleanupEntry
 	defer func() {
-		if (clearSubs || e.disposed) && len(e.sources) > 0 {
+		disposed := e.isDisposed()
+		if (clearSubs || disposed) && len(e.sources) > 0 {
 			for _, s := range e.sources {
 				s.unsubscribe(e)
 			}
@@ -267,7 +338,8 @@ func (e *Computation) reset(clearSubs bool) {
 			clear(cleanups)
 		}
 		e.cleanupsMu.Lock()
-		if e.disposed {
+		if disposed {
+			clear(e.sourcesBuf[:])
 			e.sources = nil
 			clear(e.cleanups)
 			e.cleanups = nil
@@ -317,15 +389,16 @@ func (e *Computation) reset(clearSubs bool) {
 // earlier sources, reordered reads from e.sources[trackIdx+1:], and lazy map
 // indexing when len(e.sources) > 16. Returns true if e is already subscribed.
 func (e *Computation) trackSourceSlow(s source) bool {
+	ti := int(e.trackIdx)
 	if e.sourceIndex == nil && len(e.sources) <= 16 {
-		for i := 0; i < e.trackIdx-1; i++ {
+		for i := 0; i < ti-1; i++ {
 			if e.sources[i] == s {
 				return true
 			}
 		}
-		for j := e.trackIdx + 1; j < len(e.sources); j++ {
+		for j := ti + 1; j < len(e.sources); j++ {
 			if e.sources[j] == s {
-				e.sources[e.trackIdx], e.sources[j] = e.sources[j], e.sources[e.trackIdx]
+				e.sources[ti], e.sources[j] = e.sources[j], e.sources[ti]
 				e.trackIdx++
 				return true
 			}
@@ -339,13 +412,13 @@ func (e *Computation) trackSourceSlow(s source) bool {
 		}
 	}
 	if idx, ok := e.sourceIndex[s]; ok {
-		if idx < e.trackIdx {
+		if idx < ti {
 			return true
 		}
-		other := e.sources[e.trackIdx]
-		e.sources[e.trackIdx] = s
+		other := e.sources[ti]
+		e.sources[ti] = s
 		e.sources[idx] = other
-		e.sourceIndex[s] = e.trackIdx
+		e.sourceIndex[s] = ti
 		e.sourceIndex[other] = idx
 		e.trackIdx++
 		return true
@@ -357,20 +430,31 @@ func (e *Computation) trackSourceSlow(s source) bool {
 // any unseen source at that slot to the end so remaining tail elements stay
 // aligned for subsequent reads.
 func (e *Computation) insertSource(s source) {
-	if e.trackIdx == len(e.sources) {
+	if e.sources == nil {
+		e.sources = e.sourcesBuf[:0]
+	}
+	spilling := len(e.sources) == len(e.sourcesBuf) && &e.sources[0] == &e.sourcesBuf[0]
+	ti := int(e.trackIdx)
+	if ti == len(e.sources) {
 		e.sources = append(e.sources, s)
+		if spilling {
+			clear(e.sourcesBuf[:])
+		}
 		if e.sourceIndex != nil {
-			e.sourceIndex[s] = e.trackIdx
+			e.sourceIndex[s] = ti
 		}
 		e.trackIdx++
 		return
 	}
-	displaced := e.sources[e.trackIdx]
+	displaced := e.sources[ti]
 	e.sources = append(e.sources, displaced)
-	e.sources[e.trackIdx] = s
+	if spilling {
+		clear(e.sourcesBuf[:])
+	}
+	e.sources[ti] = s
 	if e.sourceIndex != nil {
 		e.sourceIndex[displaced] = len(e.sources) - 1
-		e.sourceIndex[s] = e.trackIdx
+		e.sourceIndex[s] = ti
 	}
 	e.trackIdx++
 }
@@ -379,11 +463,12 @@ func (e *Computation) insertSource(s source) {
 // (i.e. sits in e.sources[:e.trackIdx]). Used while e.running is true so
 // writes to stale tail sources do not spuriously mark e dirty/check.
 func (e *Computation) hasTracked(s source) bool {
+	ti := int(e.trackIdx)
 	if e.sourceIndex != nil {
 		idx, ok := e.sourceIndex[s]
-		return ok && idx < e.trackIdx
+		return ok && idx < ti
 	}
-	for i := 0; i < e.trackIdx; i++ {
+	for i := 0; i < ti; i++ {
 		if e.sources[i] == s {
 			return true
 		}
@@ -395,10 +480,10 @@ func (e *Computation) hasTracked(s source) bool {
 // finished run of e.
 func (e *Computation) trimSources() {
 	n := len(e.sources)
-	if e.trackIdx >= n {
+	start := int(e.trackIdx)
+	if start >= n {
 		return
 	}
-	start := e.trackIdx
 	dropIndex := e.sourceIndex != nil && start <= 16
 	for i := start; i < n; i++ {
 		s := e.sources[i]
@@ -427,13 +512,13 @@ func (e *Computation) clearSources() {
 }
 
 func (e *Computation) dispose() {
-	if e.disposed {
+	if e.isDisposed() {
 		return
 	}
 	e.markDisposed()
 	e.markSubtreeDisposedAtomic()
-	if e.liveTracked {
-		e.liveTracked = false
+	if e.isLiveTracked() {
+		e.flags &^= flagLiveTracked
 		untrackLive(e.rt)
 	}
 	e.detach()
@@ -476,7 +561,7 @@ func Effect(fn func() Cleanup) Cleanup {
 			OnCleanup(cleanup)
 		}
 	}, true)
-	if e.disposed {
+	if e.isDisposed() {
 		return e.dispose
 	}
 	e.rt.effects.userPending = true
@@ -498,12 +583,17 @@ func newComputation(fn func(), user bool) *Computation {
 		}
 		panic("ggui: Observe requires an owner; use Component or Root")
 	}
-	e := &Computation{callback: fn, user: user, origin: effectOrigin(), region: sc.region}
+	var flags uint16
+	if user {
+		flags = flagUser
+	}
+	e := &Computation{callback: fn, region: sc.region, flags: flags}
+	e.setOrigin(effectOrigin())
 	e.loop, e.rt = owner.loop, owner.rt
 	if e.region == nil {
 		e.region = owner.region
 	}
-	if owner.disposed {
+	if owner.isDisposed() {
 		e.markDisposed()
 		return e
 	}
@@ -513,7 +603,7 @@ func newComputation(fn func(), user bool) *Computation {
 	e.attach(owner)
 	e.place(owner, "")
 	e.rt.effects.add(e)
-	e.liveTracked = true
+	e.flags |= flagLiveTracked
 	trackLive(e.rt)
 	return e
 }
@@ -522,7 +612,7 @@ func newComputation(fn func(), user bool) *Computation {
 // separate post-layout phase and never drive widget construction.
 func EffectWith(fn func()) (*Computation, func()) {
 	e := newComputation(fn, false)
-	if e.disposed {
+	if e.isDisposed() {
 		return e, e.dispose
 	}
 	ok := false
@@ -586,7 +676,12 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 			panic("ggui: Root requires an owner or Runtime")
 		}
 	}
-	r := &Computation{keyRoot: identity, origin: effectOrigin(), persistent: persistent}
+	var flags uint16
+	if persistent {
+		flags = flagPersistent
+	}
+	r := &Computation{keyRoot: identity, flags: flags}
+	r.setOrigin(effectOrigin())
 	sc, prevListener, prevOwner := enter(rt, nil, r)
 	ok := false
 	defer func() {
@@ -603,7 +698,7 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 		if r.region == nil {
 			r.region = prevOwner.region
 		}
-		if prevOwner.disposed {
+		if prevOwner.isDisposed() {
 			r.markDisposed()
 		} else {
 			r.attach(prevOwner)
@@ -620,8 +715,8 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 	if rt != nil {
 		r.rt = rt
 	}
-	if !r.disposed && r.rt != nil {
-		r.liveTracked = true
+	if !r.isDisposed() && r.rt != nil {
+		r.flags |= flagLiveTracked
 		trackLive(r.rt)
 	}
 	fn()
@@ -660,7 +755,7 @@ func OnCleanup(fn func()) {
 	if o == nil {
 		panic("ggui: OnCleanup requires an owner")
 	}
-	if o.disposed {
+	if o.isDisposed() {
 		WithOwner(nil, fn)
 		return
 	}
@@ -681,7 +776,7 @@ func OnCleanupTicket(fn func()) (unregister func()) {
 	if fn == nil {
 		return func() {}
 	}
-	if o.disposed {
+	if o.isDisposed() {
 		WithOwner(nil, fn)
 		return func() {}
 	}
@@ -717,7 +812,7 @@ func (e *Computation) CleanupCount() int {
 
 // Origin is where this computation was created, in a ggui_debug build, for
 // the ErrCycle message the frame loop builds.
-func (e *Computation) Origin() string { return e.origin }
+func (e *Computation) Origin() string { return e.getOrigin() }
 
 // Derived reports whether this computation computes a memo's value.
 func (e *Computation) Derived() bool { return e.cell != nil }

@@ -122,7 +122,7 @@ func WatchWrites(fn func()) (prev func()) {
 // check on to the readers of the memo it computes.
 func markDirty(e *Computation) {
 	if e.rt != nil {
-		if e.user {
+		if e.isUser() {
 			e.rt.effects.userPending = true
 		} else {
 			e.rt.effects.dirtyGen++
@@ -151,7 +151,7 @@ func (e *Computation) mark(state uint8) {
 // at an effect that is already dirty or already checked, so the walk is
 // linear and a cycle terminates.
 func markCheck(e *Computation) {
-	if e.rt != nil && e.user {
+	if e.rt != nil && e.isUser() {
 		e.rt.effects.userPending = true
 	}
 	if e.state != stateClean {
@@ -159,7 +159,7 @@ func markCheck(e *Computation) {
 	}
 	// A reader in another runtime learns of the change only through this
 	// mark, so its flush must not take itself for settled.
-	if e.rt != nil && !e.user {
+	if e.rt != nil && !e.isUser() {
 		e.rt.effects.dirtyGen++
 	}
 	e.mark(stateCheck)
@@ -172,16 +172,16 @@ func markCheck(e *Computation) {
 // which makes it dirty if one of them actually changed, and a dirty Computation
 // re-runs. It reports whether the Computation ran, and leaves e clean either way.
 func Refresh(e *Computation) (ran bool) {
-	if e.disposed || e.running || e.state == stateClean {
+	if e.isDisposed() || e.isRunning() || e.state == stateClean {
 		return false
 	}
 	if e.state == stateCheck {
 		e.settleSources()
-		if e.disposed || e.state == stateClean {
+		if e.isDisposed() || e.state == stateClean {
 			return false
 		}
 	}
-	if e.disposed {
+	if e.isDisposed() {
 		return false
 	}
 	if e.state == stateDirty {
@@ -199,11 +199,11 @@ func (e *Computation) settleSources() {
 		if p == nil {
 			continue
 		}
-		if p.running && e.cell != nil {
+		if p.isRunning() && e.cell != nil {
 			panic("ggui: cyclic Derived")
 		}
 		Refresh(p)
-		if e.disposed || e.state == stateClean || e.state == stateDirty {
+		if e.isDisposed() || e.state == stateClean || e.state == stateDirty {
 			return
 		}
 	}
@@ -254,7 +254,7 @@ func runEffect(e *Computation) bool {
 	}()
 
 	e.reset(false)
-	if e.disposed {
+	if e.isDisposed() {
 		return false
 	}
 	e.seq = 0
@@ -275,20 +275,21 @@ func runEffect(e *Computation) bool {
 			measuringCount.Add(1)
 		}
 		sc.listener, sc.owner, sc.building, sc.measuring = prevListener, prevOwner, building, prevMeasuring
-		if !e.disposed && e.trackIdx < len(e.sources) {
+		if !e.isDisposed() && int(e.trackIdx) < len(e.sources) {
 			e.trimSources()
 		}
 	}()
 
-	e.state, e.running = stateClean, true
+	e.state = stateClean
+	e.setRunning(true)
 	completed := false
 	if e.region != nil && *e.region {
 		sc.contained++
 		defer func() { sc.contained-- }()
 	}
 	defer func() {
-		e.running = false
-		if !completed && !e.disposed {
+		e.setRunning(false)
+		if !completed && !e.isDisposed() {
 			e.mark(stateDirty)
 		}
 	}()
@@ -374,17 +375,17 @@ func (s *effectSet) add(e *Computation) {
 	defer s.mu.Unlock()
 	s.nextOrder++
 	e.order = s.nextOrder
-	e.registered = true
+	e.flags |= flagRegistered
 	s.count++
 }
 
 func (s *effectSet) remove(e *Computation) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !e.registered {
+	if !e.isRegistered() {
 		return
 	}
-	e.registered = false
+	e.flags &^= flagRegistered
 	s.count--
 }
 
@@ -416,11 +417,11 @@ func (s *effectSet) settled() bool { return s.flushDepth == 0 && s.dirtyGen == s
 // enqueue puts a computation that just stopped being clean in line for
 // the flush that runs its kind. A memo is not queued: it runs when read.
 func (s *effectSet) enqueue(e *Computation) {
-	if e.queued || e.cell != nil || e.disposed {
+	if e.isQueued() || e.cell != nil || e.isDisposed() {
 		return
 	}
-	e.queued = true
-	if e.user {
+	e.setQueued(true)
+	if e.isUser() {
 		s.userPending = true
 		s.userQueue = append(s.userQueue, e)
 	} else {
@@ -470,33 +471,33 @@ func (s *effectSet) runPass() (ran bool) {
 	i := 0
 	defer func() {
 		s.flushDepth--
-		if cur != nil && !cur.disposed && cur.state != stateClean {
+		if cur != nil && !cur.isDisposed() && cur.state != stateClean {
 			s.enqueue(cur)
 		}
 		for _, e := range pass[i:] {
-			if !e.disposed && e.state != stateClean {
-				e.queued = true
+			if !e.isDisposed() && e.state != stateClean {
+				e.setQueued(true)
 				s.queue = append(s.queue, e)
 			} else {
-				e.queued = false
+				e.setQueued(false)
 			}
 		}
 		if marked != nil {
 			for _, e := range *marked {
-				if !e.disposed && e.state != stateClean {
-					e.queued = true
+				if !e.isDisposed() && e.state != stateClean {
+					e.setQueued(true)
 					s.queue = append(s.queue, e)
 				} else {
-					e.queued = false
+					e.setQueued(false)
 				}
 			}
 		}
 		for _, e := range later {
-			if !e.disposed && e.state != stateClean {
-				e.queued = true
+			if !e.isDisposed() && e.state != stateClean {
+				e.setQueued(true)
 				s.queue = append(s.queue, e)
 			} else {
-				e.queued = false
+				e.setQueued(false)
 			}
 		}
 		clear(pass)
@@ -510,7 +511,7 @@ func (s *effectSet) runPass() (ran bool) {
 			e = pass[i]
 			i++
 		}
-		e.queued = false
+		e.setQueued(false)
 		cur = e
 		if Refresh(e) {
 			ran = true
@@ -585,10 +586,10 @@ func (s *effectSet) flushUsers(loop any) (ran bool) {
 	kept := s.userQueue[:0]
 	for _, e := range s.userQueue {
 		switch {
-		case e.disposed || e.state == stateClean:
-			e.queued = false
+		case e.isDisposed() || e.state == stateClean:
+			e.setQueued(false)
 		case e.loop == nil || e.loop == loop:
-			e.queued = false
+			e.setQueued(false)
 			pending = append(pending, e)
 		default:
 			kept = append(kept, e)
@@ -603,7 +604,7 @@ func (s *effectSet) flushUsers(loop any) (ran bool) {
 	i := 0
 	defer func() {
 		for _, e := range pending[i:] {
-			if !e.disposed && e.state != stateClean {
+			if !e.isDisposed() && e.state != stateClean {
 				s.userPending = true
 				s.enqueue(e)
 			}

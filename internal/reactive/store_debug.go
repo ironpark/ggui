@@ -33,7 +33,7 @@ type selectCheck struct {
 func watchSelect[M, T any](s *Store[M], d *DerivedValue[T], fn func(*M) T) {
 	s.checks = append(s.checks, selectCheck{Origin(), func() (bool, bool) {
 		// A disposed Select keeps its last value, which no one reads.
-		if d.eff.disposed {
+		if d.eff.isDisposed() {
 			return false, false
 		}
 		// A Select that has not been evaluated yet or is currently dirty from

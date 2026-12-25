@@ -60,18 +60,23 @@ type StateValue[T any] struct {
 	// UI-goroutine check; empty, and first so as not to be padded,
 	// otherwise. See thread_debug.go.
 	valueThread
-	mu      sync.Mutex
-	val     T
-	version uint64
-	eq      func(a, b T) bool
-	// Small subscriber sets use a linear scan. Larger sets keep an index
-	// for constant-time subscription and removal.
-	subs     []*Computation
-	subIndex map[*Computation]int
 
+	// Pointer-bearing fields come before scalar fields so GC ptrdata ends
+	// early for non-pointer T (int, float64, bool, Rect, Size, etc.).
+	// subs is placed last among pointer-bearing fields so its len/cap words
+	// also sit outside ptrdata.
+	eq       func(a, b T) bool
+	subIndex map[*Computation]int
 	// memo is the Computation that computes this value, when the signal is a
 	// DerivedValue's cell rather than state someone writes.
 	memo *Computation
+	// Small subscriber sets use a linear scan. Larger sets keep an index
+	// for constant-time subscription and removal.
+	subs []*Computation
+
+	mu      sync.Mutex
+	version uint64
+	val     T
 }
 
 func (s *StateValue[T]) bindingKey() any { return s }
@@ -274,9 +279,11 @@ func (s *StateValue[T]) getIn(sc *Scope) T {
 	}
 
 	needSub := false
-	if e != nil && !e.disposed {
-		if i := e.trackIdx; i < len(e.sources) && e.sources[i] == source(s) {
-			e.trackIdx = i + 1
+	if e != nil && !e.isDisposed() {
+		if i := int(e.trackIdx); i < len(e.sources) && e.sources[i] == source(s) {
+			e.trackIdx = int32(i + 1)
+		} else if len(e.sources) == 0 {
+			needSub = true
 		} else if i == 0 || e.sources[i-1] != source(s) {
 			needSub = !e.trackSourceSlow(s)
 		}
@@ -322,7 +329,7 @@ func (s *StateValue[T]) markSubsCheck() {
 	subs := append(small[:0], s.subs...)
 	s.mu.Unlock()
 	for _, e := range subs {
-		if e.running && !e.hasTracked(s) {
+		if e.isRunning() && !e.hasTracked(s) {
 			continue
 		}
 		markCheck(e)
@@ -363,7 +370,7 @@ func (s *StateValue[T]) unsubscribe(e *Computation) {
 	if empty && s.memo != nil && s.memo.cell != nil {
 		sc := pushScope(nil)
 		defer popScope(sc)
-		if sc.drainingDisconnect || (sc.runEffectDepth > 0 && !e.disposed) {
+		if sc.drainingDisconnect || (sc.runEffectDepth > 0 && !e.isDisposed()) {
 			sc.pendingDisconnect = append(sc.pendingDisconnect, s.memo)
 			return
 		}
@@ -440,7 +447,7 @@ func (s *StateValue[T]) store(sc *Scope, v T) {
 	}
 
 	for _, e := range subs {
-		if e.running && !e.hasTracked(s) {
+		if e.isRunning() && !e.hasTracked(s) {
 			continue
 		}
 		markDirty(e)
@@ -468,7 +475,7 @@ func (s *StateValue[T]) update(fn func(T) T) {
 }
 
 func (s *StateValue[T]) LayoutVersion() uint64 {
-	if s.memo != nil && !s.memo.disposed {
+	if s.memo != nil && !s.memo.isDisposed() {
 		if s.memo.cell != nil {
 			s.memo.cell.refreshVersion()
 		} else {

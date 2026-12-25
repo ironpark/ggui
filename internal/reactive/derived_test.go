@@ -136,7 +136,7 @@ func TestCyclicDerivedPanics(t *testing.T) {
 	if !strings.Contains(msg, "cyclic") {
 		t.Fatalf("a Derived reading itself panicked with %q, want a cyclic Derived panic", msg)
 	}
-	if d.eff.running {
+	if d.eff.isRunning() {
 		t.Fatal("the memo is still marked running after its panic")
 	}
 }
