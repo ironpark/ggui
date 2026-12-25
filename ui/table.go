@@ -161,7 +161,7 @@ type TableWidget[T any, K comparable] struct {
 
 	vbody   *widget.VirtualListWidget[T, K]
 	ebody   *widget.EachWidget[T, K]
-	idxMap  map[K]int
+	index   *reactive.DerivedValue[*tableIndex[T, K]] // the rows as shown
 	head    *widget.RowWidget
 	headBox *widget.BoxWidget
 	foot    *widget.RowWidget  // the footer's cells, nil without Footer
@@ -202,6 +202,7 @@ func Table[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, cols ...
 	property.Require(key, "Table")
 	t := &TableWidget[T, K]{rows: rows, key: key, rowH: 37} // until the first layout reads the theme
 	t.label = func(item T) string { return sprint(key(item)) }
+	t.index = reactive.Derived(func() *tableIndex[T, K] { return newTableIndex(reactive.Get(t.rows), t.key) })
 	t.offset = ggui.State(0.0)
 	t.captureScope(ggui.CurrentScope())
 	t.rebuildColumns(cols)
@@ -620,32 +621,30 @@ func (t *TableWidget[T, K]) target(key ggui.KeyboardKey, i, n int) (int, bool) {
 	return 0, false
 }
 
-// uniqueRows returns rows deduplicated by key (first occurrence wins),
-// matching EachKeyed's rendered row order and indices.
-func (t *TableWidget[T, K]) uniqueRows(rows []T) []T {
-	if len(rows) <= 1 {
-		return rows
-	}
-	seen := make(map[K]struct{}, len(rows))
-	var out []T
+// tableIndex is a table's rows as it shows them, deduplicated by key as
+// EachKeyed does it (the first occurrence wins), and where each key is.
+type tableIndex[T any, K comparable] struct {
+	rows []T
+	at   map[K]int
+}
+
+func newTableIndex[T any, K comparable](rows []T, key func(T) K) *tableIndex[T, K] {
+	x := &tableIndex[T, K]{rows: rows, at: make(map[K]int, len(rows))}
+	unique := true // rows holds no key twice so far, and is kept as it is
 	for i, item := range rows {
-		k := t.key(item)
-		if _, dup := seen[k]; dup {
-			if out == nil {
-				out = make([]T, 0, len(rows)-1)
-				out = append(out, rows[:i]...)
+		k := key(item)
+		if _, dup := x.at[k]; dup {
+			if unique {
+				x.rows, unique = slices.Clone(rows[:i]), false
 			}
 			continue
 		}
-		seen[k] = struct{}{}
-		if out != nil {
-			out = append(out, item)
+		x.at[k] = len(x.at)
+		if !unique {
+			x.rows = append(x.rows, item)
 		}
 	}
-	if out != nil {
-		return out
-	}
-	return rows
+	return x
 }
 
 func (t *TableWidget[T, K]) rowCount() int {
@@ -658,42 +657,18 @@ func (t *TableWidget[T, K]) rowCount() int {
 			return n
 		}
 	}
-	return len(t.uniqueRows(reactive.Get(t.rows)))
+	return len(reactive.Get(t.index).rows)
 }
 
-func (t *TableWidget[T, K]) syncRowIndex(rows []T) {
-	uniq := t.uniqueRows(rows)
-	if t.idxMap == nil {
-		t.idxMap = make(map[K]int, len(uniq))
-	} else {
-		clear(t.idxMap)
-	}
-	for i, item := range uniq {
-		t.idxMap[t.key(item)] = i
-	}
-}
-
-func (t *TableWidget[T, K]) rowIndex(key K) int {
-	if t.idxMap != nil {
-		if i, ok := t.idxMap[key]; ok {
-			return i
-		}
-	}
-	uniq := t.uniqueRows(reactive.Peek(t.rows))
-	for i, item := range uniq {
-		if t.key(item) == key {
-			return i
-		}
-	}
-	return 0
-}
+// rowIndex is where the row keyed key is, 0 for one that is gone.
+func (t *TableWidget[T, K]) rowIndex(key K) int { return reactive.Peek(t.index).at[key] }
 
 // move takes the keyboard to row i, clamped to the rows: it becomes the
 // active row and takes the focus when it paints, scrolled into view, and
 // with a selection bound it is selected, or with extend the run from the
 // anchor to it is.
 func (t *TableWidget[T, K]) move(i int, extend bool) {
-	rows := t.uniqueRows(reactive.Peek(t.rows))
+	rows := reactive.Peek(t.index).rows
 	if len(rows) == 0 {
 		return
 	}
@@ -798,8 +773,7 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.theme = themeOf(env)
 	th := t.theme
 	t.head.Gap(0)
-	curRows := reactive.Get(t.rows)
-	t.syncRowIndex(curRows)
+	curRows := reactive.Get(t.index).rows
 	if !t.rowSet {
 		baseH := tableRowHeight(th)
 		if t.scrolls() {
@@ -845,7 +819,7 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		c.MinH, c.MaxH = h, h
 	case t.scrolls():
 		// As tall as the rows, every one rowH, up to the limits.
-		h := around + float64(len(t.uniqueRows(reactive.Get(t.rows))))*t.rowH
+		h := around + float64(len(curRows))*t.rowH
 		if t.maxH > 0 {
 			h = min(h, t.maxH)
 		}
@@ -859,7 +833,7 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	c.MinH, c.MaxH = max(0, c.MinH-apart), max(0, c.MaxH-apart)
 	if t.scrolls() {
 		bodyMax := max(0, c.MaxH-t.headH-t.footH)
-		total := float64(len(t.uniqueRows(curRows))) * t.rowH
+		total := float64(len(curRows)) * t.rowH
 		maxOff := total - bodyMax
 		if maxOff < 0.5 {
 			maxOff = 0
@@ -1017,9 +991,9 @@ func (r *tableRow[T, K]) pick() {
 // selection by the modifiers held.
 func (r *tableRow[T, K]) click(mods ggui.Mods) {
 	if t := r.table; t.selection != nil && !r.IsInert() {
-		rows := t.uniqueRows(reactive.Peek(t.rows))
-		if idx := slices.IndexFunc(rows, func(item T) bool { return t.key(item) == r.key }); idx >= 0 {
-			t.selectAt(rows, idx, mods.Shift, mods.Cmd())
+		x := reactive.Peek(t.index)
+		if idx, ok := x.at[r.key]; ok {
+			t.selectAt(x.rows, idx, mods.Shift, mods.Cmd())
 		}
 	}
 	r.pick()
@@ -1055,10 +1029,10 @@ func (r *tableRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 // whether the key did any of it. ⌘A and Space need a selection bound.
 func (r *tableRow[T, K]) keySelect(ev ggui.KeyEvent) bool {
 	t := r.table
-	rows := t.uniqueRows(reactive.Peek(t.rows))
-	n := len(rows)
-	i := slices.IndexFunc(rows, func(item T) bool { return t.key(item) == r.key })
-	if i < 0 {
+	x := reactive.Peek(t.index)
+	rows, n := x.rows, len(x.rows)
+	i, ok := x.at[r.key]
+	if !ok {
 		return false
 	}
 	if to, ok := t.target(ev.Key, i, n); ok {
@@ -1106,7 +1080,7 @@ func (r *tableRow[T, K]) TabStop() bool {
 	if t.selected != nil {
 		sel = at(reactive.Peek(t.selected))
 	}
-	return t.nav.isStop(r.key, t.uniqueRows(reactive.Peek(t.rows)), t.key, sel)
+	return t.nav.isStop(r.key, reactive.Peek(t.index).rows, t.key, sel)
 }
 
 // HandlePointer implements PointerHandler.

@@ -189,22 +189,23 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 	if s.pointer.read() {
 		f.notePointer(s, w)
 	}
-	if !f.partial && !s.bounds.Empty() {
-		if s.skippable && !s.rect.Empty() && s.rect.Grow(damageReach).Intersect(s.bounds) != s.bounds {
-			f.recordTransformSpan(s.rect, s.bounds)
-		}
-		for i := len(f.scopes) - 1; i >= 0; i-- {
-			anc := f.scopes[i]
-			if anc.skippable && !anc.rect.Empty() && anc.rect.Grow(damageReach).Intersect(s.bounds) != s.bounds {
-				f.recordTransformSpan(anc.rect, s.bounds)
-			}
-		}
+	// The widgets around this one need no look here: its bounds go to theirs,
+	// which each is judged by as it closes.
+	if !f.partial && s.skippable && !s.rect.Empty() && !holds(s.rect.Grow(damageReach), s.bounds) {
+		f.recordTransformSpan(s.rect, s.bounds)
 	}
 	if n := len(f.scopes); n > 0 {
 		p := &f.scopes[n-1]
 		p.kids += total
 		p.bounds = p.bounds.Cover(s.bounds)
 	}
+}
+
+// holds reports whether o lies within r. It compares the edges: r's
+// Intersect with o may differ from an o within r by a rounding.
+func holds(r, o Rect) bool {
+	return o.Origin.X >= r.Origin.X && o.Origin.X+o.Size.W <= r.Origin.X+r.Size.W &&
+		o.Origin.Y >= r.Origin.Y && o.Origin.Y+o.Size.H <= r.Origin.Y+r.Size.H
 }
 
 // place returns the region a frame painted in part repaints s, a widget

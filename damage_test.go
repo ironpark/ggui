@@ -834,3 +834,59 @@ func TestPartialSpillRestoresRetainedState(t *testing.T) {
 		t.Fatalf("frame %v, partial %v, retained %v", fr.Painted, partial, values)
 	}
 }
+
+// A widget whose subtree drew past damageReach around its Rect is noted
+// with all of where it drew, however deep the one that did is, so that a
+// frame painted in part beyond its Rect paints it again. One that kept
+// within is not, though the size of its bounds, worked out again from their
+// edges, rounds.
+func TestWhatDrewFarFromItsRectIsNoted(t *testing.T) {
+	far := Rct(Pt(300, 40), Sz(20, 20))
+	paintOnly := func(paint paintFunc) Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(Sz(20, 20)) }, paint)
+	}
+	in := func(child Widget, at Rect) Widget {
+		return paintOnly(func(dst *Canvas, _ Rect) { dst.Paint(child, at) })
+	}
+	outer, inner := Rct(Pt(10, 10), Sz(60, 60)), Rct(Pt(20, 20), Sz(30, 30))
+	spans := func(leaf paintFunc) map[Rect]Rect {
+		p := NewWindowProbe(func() Widget { return in(in(paintOnly(leaf), inner), outer) }, Sz(400, 100))
+		defer p.Close()
+		p.Step(0)
+		at := map[Rect]Rect{}
+		for _, s := range p.w.canvas.fs().transforms {
+			at[s.anchor] = s.reach
+		}
+		return at
+	}
+
+	got := spans(func(dst *Canvas, _ Rect) { dst.FillRect(far, color.Black) })
+	for _, r := range []Rect{outer, inner} {
+		if reach, ok := got[r]; !ok || !holds(reach, far) {
+			t.Errorf("%v around what drew at %v reaches %v", r, far, reach)
+		}
+	}
+
+	got = spans(func(dst *Canvas, _ Rect) {
+		defer func() { _ = recover() }()
+		dst.Paint(paintOnly(func(dst *Canvas, _ Rect) {
+			dst.FillRect(far, color.Black)
+			panic("after drawing")
+		}), Rct(Pt(22, 22), Sz(5, 5)))
+	})
+	for _, r := range []Rect{outer, inner} {
+		if reach, ok := got[r]; !ok || !holds(reach, far) {
+			t.Errorf("%v around what drew at %v and panicked reaches %v", r, far, reach)
+		}
+	}
+
+	// The far edge of this one less its near one is not quite its width.
+	at := Rct(Pt(30.1, 30), Sz(7.7, 10))
+	if at.Origin.X+at.Size.W-at.Origin.X == at.Size.W {
+		t.Fatalf("%v does not round", at)
+	}
+	got = spans(func(dst *Canvas, _ Rect) { dst.Paint(paintOnly(func(*Canvas, Rect) {}), at) })
+	if len(got) != 0 {
+		t.Errorf("widgets that drew within reach of their Rects were noted: %v", got)
+	}
+}

@@ -99,6 +99,10 @@ func (p *pkg) run(poll bool) <-chan Change {
 		List:   p.list,
 		Ignore: NewIgnore(p.path("build")),
 		Settle: 15 * time.Millisecond,
+		// os.WriteFile empties a file before it writes it, and a loaded
+		// machine may stop the test between the two for longer than the
+		// default: the file would be judged empty, a real change.
+		Steady: 2 * time.Second,
 		Poll:   50 * time.Millisecond,
 		// Long enough that, with notifications, only they find a change
 		// in time.
