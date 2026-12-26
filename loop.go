@@ -890,6 +890,29 @@ func (l *frameLoop) commitPaintDepVersions() {
 	l.laidStateGenValid = true
 }
 
+// forgetPaintDeps drops the Paint-channel reads whose bounds regions hold, as
+// far as window shows them: the frame about to paint there notes anew each that
+// is still made. An animation whose widget reads at other bounds each frame, or
+// another source, would otherwise leave a read behind with every step. A read
+// shown nowhere changes nothing that could be painted. One with no bounds
+// tells of a write that paints nothing, and stays.
+func (l *frameLoop) forgetPaintDeps(regions []Rect, window Rect) {
+	kept := l.paintDeps[:0]
+	for _, dep := range l.paintDeps {
+		if dep.pure && !dep.bounds.Empty() {
+			if shows := dep.bounds.Intersect(window); shows.Empty() || heldBy(regions, shows) {
+				continue
+			}
+		}
+		kept = append(kept, dep)
+	}
+	if len(kept) < len(l.paintDeps) {
+		clear(l.paintDeps[len(kept):])
+		l.paintDeps = kept
+		clear(l.paintDepIdx) // it is by place; the next read builds it again
+	}
+}
+
 // checkPaintDeps checks whether any Paint-channel dependency changed version
 // since the last paint and accumulates damaged bounds into l.paintDamages.
 // If any implicit (non-pure) Paint-pass dependency changed, it returns false so

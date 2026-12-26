@@ -544,6 +544,7 @@ func (p *Probe) runPartialPaint(damage []Rect) bool {
 		f.strict.capture = false
 	}()
 	defer reactive.EnterLayout()()
+	p.forgetPaintDeps(damage, Rect{Size: p.size})
 	prev := p.world().beginPaintPass(&p.rootCache)
 	defer p.world().endPaintPass(prev)
 	var mergedDraws []strictDrawOp

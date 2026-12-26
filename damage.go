@@ -773,6 +773,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 		}
 	}()
 	w.forgetReads(damage)
+	w.forgetPaintDeps(damage, window)
 	var changed bool
 	w.recordPaint(f, func() { changed = w.paintDamage(f, damage, background) })
 	switch {
