@@ -49,8 +49,9 @@ type scrollMotionState struct {
 	released   bool    // they lifted past an end; the momentum after is let go
 	anim       ggui.Motion
 	animating  bool
-	steppedAt  time.Time // the frame anim last moved the window in
-	stepping   bool      // anim is a wheel's notch easing; see wheelStep
+	steppedAt  time.Time         // the frame anim last moved the window in
+	stepping   bool              // anim is a wheel's notch easing; see wheelStep
+	autoCtrl   *ScrollController // internal controller for VirtualList.ScrollToKey without user Controller
 }
 
 func (p *scrollPhysics) adopt(q *scrollPhysics) { p.scrollMotionState = q.scrollMotionState }
@@ -58,8 +59,8 @@ func (p *scrollPhysics) adopt(q *scrollPhysics) { p.scrollMotionState = q.scroll
 // input notes a scroll gesture: what settling waits on and where it began.
 // It stops a programmatic scroll and a spring-back under way.
 func (p *scrollPhysics) input(s *ScrollWidget) {
-	if p.ctrl != nil {
-		p.ctrl.clearKey()
+	if c := s.keyCtrl(); c != nil {
+		c.clearKey()
 	}
 	now := ggui.FrameTime()
 	if p.lastInput.IsZero() || now.Sub(p.lastInput) >= scrollSettleDelay {

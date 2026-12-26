@@ -915,3 +915,34 @@ func TestEachRemoveGoneInterleavedLeavingOrder(t *testing.T) {
 		t.Fatalf("after clear leaveKeys = %v, want %v", list.leaveKeys, want)
 	}
 }
+
+// PERF-3: readPaintEffect must allocate 0 bytes on leaf *reactive.StateValue
+// sources (even without pooling) and reuse pooled collectors on derived sources.
+func TestReadPaintEffectZeroAllocs(t *testing.T) {
+	sig := ggui.State(0.5)
+	derived := ggui.Map(sig, func(v float64) float64 { return v * 0.5 })
+	r := ggui.Rct(ggui.Pt(10, 20), ggui.Sz(100, 40))
+
+	// Warm up both paths.
+	if got := readPaintEffect(nil, sig, 0.5, r, classifyOpacity); got != 0.5 {
+		t.Fatalf("leaf readPaintEffect = %v, want 0.5", got)
+	}
+	if got := readPaintEffect(nil, derived, 0.25, r, classifyOpacity); got != 0.25 {
+		t.Fatalf("derived readPaintEffect = %v, want 0.25", got)
+	}
+
+	// Leaf StateValue fast path must allocate strictly 0 even under -race.
+	if allocs := testing.AllocsPerRun(50, func() {
+		_ = readPaintEffect(nil, sig, 0.5, r, classifyOpacity)
+	}); allocs != 0 {
+		t.Fatalf("readPaintEffect leaf StateValue allocs = %v, want 0", allocs)
+	}
+
+	// Derived source path reuses pooled collector (0 allocs without -race;
+	// sync.Pool randomly drops 25% of puts under -race so cap at 1).
+	if allocs := testing.AllocsPerRun(50, func() {
+		_ = readPaintEffect(nil, derived, 0.25, r, classifyOpacity)
+	}); allocs > 1 {
+		t.Fatalf("readPaintEffect derived source allocs = %v, want 0 (<=1 under -race)", allocs)
+	}
+}

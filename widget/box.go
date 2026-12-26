@@ -16,19 +16,44 @@ import (
 	"github.com/ironpark/ggui/property"
 )
 
+// paintSourceRecorder reuses the Measure dependency callback on the general
+// (non-leaf StateValue) readPaintSource path.
+type paintSourceRecorder struct {
+	dst    *ggui.Canvas
+	bounds ggui.Rect
+	recFn  func(reactive.LayoutSource, uint64)
+}
+
+func (r *paintSourceRecorder) record(dep reactive.LayoutSource, _ uint64) {
+	recordPaintDep(r.dst, r.bounds, dep)
+}
+
+var paintSourceRecPool = xutil.Pool[*paintSourceRecorder]{
+	New: func() *paintSourceRecorder {
+		r := &paintSourceRecorder{}
+		r.recFn = r.record
+		return r
+	},
+}
+
 // readPaintSource evaluates src on the Paint channel and records any reactive
 // sources it reads as Paint-channel dependencies for bounds (converted to window
 // coordinates via dst), so changes to src alone trigger a partial repaint of
 // bounds without running Layout.
 func readPaintSource[T any](dst *ggui.Canvas, bounds ggui.Rect, src ggui.Source[T]) T {
+	if sv, ok := src.(*reactive.StateValue[T]); ok {
+		out := reactive.GetIn(nil, sv)
+		recordPaintDep(dst, bounds, sv)
+		return out
+	}
+	rec := paintSourceRecPool.Get()
+	rec.dst, rec.bounds = dst, bounds
+	defer func() {
+		rec.dst = nil
+		paintSourceRecPool.Put(rec)
+	}()
 	var out T
-	reactive.Measure(func(dep reactive.LayoutSource, _ uint64) {
-		if dst != nil {
-			dst.RecordPaintRead(bounds, dep)
-		} else {
-			ggui.RecordPaintRead(bounds, dep)
-		}
-	}, func() {
+	reactive.Measure(rec.recFn, func() {
 		out = reactive.Get(src)
 	})
 	return out
@@ -273,8 +298,9 @@ func (b *BoxWidget) Radius(r float64) *BoxWidget { return b.Corners(ggui.AllCorn
 // Corners is Radius with a radius for each corner: a bubble with one tight
 // corner, a sheet rounded at the top alone. Detaches any BindRadius source.
 func (b *BoxWidget) Corners(k ggui.Corners) *BoxWidget {
-	if b.extra != nil {
+	if b.extra != nil && b.extra.radiusSrc != nil {
 		b.extra.radiusSrc = nil
+		b.props.Changed()
 	}
 	b.corners = k
 	return b
@@ -284,7 +310,11 @@ func (b *BoxWidget) Corners(k ggui.Corners) *BoxWidget {
 // triggering a partial repaint without re-running Layout when it changes.
 func (b *BoxWidget) BindRadius(src ggui.Source[float64]) *BoxWidget {
 	property.Require(src, "BindRadius")
-	b.extras().radiusSrc = src
+	ex := b.extras()
+	if !property.Same(ex.radiusSrc, src) {
+		ex.radiusSrc = src
+		b.props.Changed()
+	}
 	return b
 }
 
@@ -312,7 +342,10 @@ func (b *BoxWidget) Border(w float64, c color.Color) *BoxWidget {
 			b.extra.borderWidthSrc = nil
 			b.props.Changed()
 		}
-		b.extra.borderColorSrc = nil
+		if b.extra.borderColorSrc != nil {
+			b.extra.borderColorSrc = nil
+			b.props.Changed()
+		}
 	}
 	b.borderWidth = w
 	b.borderColor.set(c, b.props.Changed)
@@ -335,7 +368,11 @@ func (b *BoxWidget) BindBorderWidth(src ggui.Source[float64]) *BoxWidget {
 // triggering a partial repaint without re-running Layout when it changes.
 func (b *BoxWidget) BindBorderColor(src ggui.Source[color.Color]) *BoxWidget {
 	property.Require(src, "BindBorderColor")
-	b.extras().borderColorSrc = src
+	ex := b.extras()
+	if !property.Same(ex.borderColorSrc, src) {
+		ex.borderColorSrc = src
+		b.props.Changed()
+	}
 	return b
 }
 
@@ -347,7 +384,10 @@ func (b *BoxWidget) Outline(w float64, c color.Color) *BoxWidget {
 		return b
 	}
 	ex := b.extras()
-	ex.outlineColorSrc = nil
+	if ex.outlineColorSrc != nil {
+		ex.outlineColorSrc = nil
+		b.props.Changed()
+	}
 	ex.outlineWidth = w
 	ex.outlineColor.set(c, b.props.Changed)
 	return b
@@ -357,7 +397,11 @@ func (b *BoxWidget) Outline(w float64, c color.Color) *BoxWidget {
 // triggering a partial repaint without re-running Layout when it changes.
 func (b *BoxWidget) BindOutlineColor(src ggui.Source[color.Color]) *BoxWidget {
 	property.Require(src, "BindOutlineColor")
-	b.extras().outlineColorSrc = src
+	ex := b.extras()
+	if !property.Same(ex.outlineColorSrc, src) {
+		ex.outlineColorSrc = src
+		b.props.Changed()
+	}
 	return b
 }
 
@@ -625,7 +669,7 @@ func (b *BoxWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 	}
 	result := layout.BoxWithLimits(c, inset, limits, measure)
-	if useSlot(env, &b.slotHash, &b.slotMulti) {
+	if (b.child != nil || b.hasExplicitCap()) && useSlot(env, &b.slotHash, &b.slotMulti) {
 		ggui.StoreSlotStateIn(env, b, boxGeometry{result.Child, result.RenderSize})
 	} else {
 		b.childRect, b.renderSize = result.Child, result.RenderSize

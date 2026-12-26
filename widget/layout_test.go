@@ -970,3 +970,19 @@ func TestCachedScrollViewportDependencies(t *testing.T) {
 		}
 	}
 }
+
+// BUG-62: resize must zero both the returned slice and shrunk slice tails so
+// pointers/interfaces are not retained.
+func TestResizeClearsShrunkTail(t *testing.T) {
+	t.Parallel()
+	a, b, c := 1, 2, 3
+	s := []*int{&a, &b, &c}
+	s = resize(s, 1)
+	if len(s) != 1 || s[0] != nil {
+		t.Fatalf("resized slice = %v, want [<nil>]", s)
+	}
+	backing := s[:3]
+	if backing[1] != nil || backing[2] != nil {
+		t.Fatalf("shrunk tail still retains pointers: %v", backing)
+	}
+}

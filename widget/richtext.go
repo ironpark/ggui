@@ -213,6 +213,10 @@ type RichTextWidget struct {
 	clicks  textedit.Clicks
 	rect    ggui.Rect
 
+	// Optional paint-channel color override used when backing a selectable TextWidget.BindColor.
+	colorSrc ggui.Source[color.Color]
+	colorEnv ggui.Env
+
 	pieceOp text.DrawOptions // reused by paragraph.Draw, which would allocate one a piece
 }
 
@@ -590,6 +594,10 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			dst.FillRect(ggui.Rct(r.Origin.Add(b.Origin), b.Size), t.selection)
 		})
 	}
+	var overrideColor color.Color
+	if t.colorSrc != nil {
+		overrideColor = ggui.ResolveColor(readPaintSource(dst, r, t.colorSrc), t.colorEnv)
+	}
 	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
 		// With nothing to draw into, a span's widget is still painted
 		// for what it registers.
@@ -613,7 +621,12 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		if t.hasBoxes {
 			t.paintBoxes(dst, r, ln, x)
 		}
-		col := func(style int) color.Color { return t.runStyle(ln.Styles[style].Run).Color }
+		col := func(style int) color.Color {
+			if overrideColor != nil {
+				return overrideColor
+			}
+			return t.runStyle(ln.Styles[style].Run).Color
+		}
 		paragraph.Draw(dst.Image, &t.pieceOp, paragraph.DrawSpec{
 			S: ln.S, Pieces: ln.Pieces, Styles: ln.Styles, Scale: scale, Baseline: ln.Baseline * scale,
 		}, col, func(op *text.DrawOptions) {
@@ -1064,6 +1077,12 @@ func (t *TextWidget) layoutRich(c ggui.Constraints, env ggui.Env, style ggui.Tex
 		r.spans.Set([]TextSpan{Span(t.value)})
 	}
 	r.style = style
+	if t.opts != nil {
+		r.colorSrc = t.opts.colorSrc
+	} else {
+		r.colorSrc = nil
+	}
+	r.colorEnv = env
 	r.wrap, r.ellipsis, r.maxLines = t.wrap, t.ellipsis, t.maxLines
 	r.align, r.alignSet, r.role = t.align, t.alignSet, t.role
 	return r.Layout(c, env)

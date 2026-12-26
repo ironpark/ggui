@@ -443,3 +443,109 @@ func TestEachKeyedDirectImmutableKeyWithoutInitial(t *testing.T) {
 		t.Fatalf("latestNames after update = %v, want Alicia/Bobby", latestNames)
 	}
 }
+
+// BUG-61: VirtualListWidget.ScrollToKey must converge on EstimatedExtent lists
+// even when the parent Scroll has no user-supplied ScrollController, and must
+// target the right list when multiple VirtualLists share one Scroll.
+func TestVirtualListEstimatedExtentScrollToKeyConvergesWithoutController(t *testing.T) {
+	t.Parallel()
+	data := make([]int, 200)
+	for i := range data {
+		data[i] = i
+	}
+	rowH := func(k int) float64 {
+		// Variable heights 40..120px, far larger than EstimatedExtent(20).
+		return float64(40 + (k%5)*20)
+	}
+
+	for _, reduced := range []bool{true, false} {
+		name := "animated"
+		if reduced {
+			name = "reduced"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			items := ggui.State(data)
+			paintedY := map[int]float64{}
+			vl := VirtualList(items, func(v int) int { return v }, func(_ ggui.Build, key int, _ ggui.Source[int]) ggui.Widget {
+				h := rowH(key)
+				return ggui.FromFuncs(
+					func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(200, h)) },
+					func(_ *ggui.Canvas, r ggui.Rect) { paintedY[key] = r.Origin.Y },
+				)
+			}).EstimatedExtent(20).Gap(4)
+
+			// No .Controller(...) on Scroll: must converge via internal auto controller.
+			p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, reduced, Scroll(vl)), ggui.Sz(200, 240))
+			defer p.Close()
+			p.Frame()
+
+			stepToSettle := func() {
+				for range 30 {
+					clear(paintedY)
+					p.Advance(50 * time.Millisecond)
+					p.Frame()
+				}
+			}
+
+			// Jump forward to key 120.
+			if !vl.ScrollToKey(120) {
+				t.Fatal("ScrollToKey(120) returned false")
+			}
+			stepToSettle()
+			y, ok := paintedY[120]
+			if !ok {
+				t.Fatalf("key 120 was not mounted/painted after ScrollToKey; painted keys=%d", len(paintedY))
+			}
+			if math.Abs(y) > 0.5 {
+				t.Fatalf("key 120 painted at y=%v, want within 0.5px of viewport top (0)", y)
+			}
+
+			// Jump backward to key 15.
+			if !vl.ScrollToKey(15) {
+				t.Fatal("ScrollToKey(15) returned false")
+			}
+			stepToSettle()
+			y, ok = paintedY[15]
+			if !ok || math.Abs(y) > 0.5 {
+				t.Fatalf("key 15 after upward ScrollToKey: ok=%v y=%v, want ok=true y≈0", ok, y)
+			}
+		})
+	}
+
+	// Two VirtualLists inside one Scroll: ScrollToKey on the second must target
+	// only the second list.
+	t.Run("two_lists_in_one_scroll", func(t *testing.T) {
+		t.Parallel()
+		itemsA := ggui.State(data[:40])
+		itemsB := ggui.State(data[:80])
+		paintedB := map[int]float64{}
+		vlA := VirtualList(itemsA, func(v int) int { return v }, func(_ ggui.Build, key int, _ ggui.Source[int]) ggui.Widget {
+			return EmptyBox().Size(200, rowH(key))
+		}).EstimatedExtent(20)
+		vlB := VirtualList(itemsB, func(v int) int { return v }, func(_ ggui.Build, key int, _ ggui.Source[int]) ggui.Widget {
+			h := rowH(key)
+			return ggui.FromFuncs(
+				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(200, h)) },
+				func(_ *ggui.Canvas, r ggui.Rect) { paintedB[key] = r.Origin.Y },
+			)
+		}).EstimatedExtent(20)
+
+		p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, Scroll(Column(vlA, vlB))), ggui.Sz(200, 240))
+		defer p.Close()
+		p.Frame()
+
+		if !vlB.ScrollToKey(50) {
+			t.Fatal("vlB.ScrollToKey(50) returned false")
+		}
+		for range 20 {
+			clear(paintedB)
+			p.Advance(16 * time.Millisecond)
+			p.Frame()
+		}
+		y, ok := paintedB[50]
+		if !ok || math.Abs(y) > 0.5 {
+			t.Fatalf("second VirtualList key 50: ok=%v y=%v, want ok=true y≈0", ok, y)
+		}
+	})
+}

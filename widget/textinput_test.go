@@ -2943,3 +2943,194 @@ func TestEditingStateHasAWriteNotTakenInYet(t *testing.T) {
 		t.Fatalf("EditingState once taken in = %+v, want %+v", painted, want)
 	}
 }
+
+// BUG-59: Pasting from an empty clipboard must return false and preserve the
+// current text and selection (including when OnPasteImage declines).
+func TestTextInputEmptyClipboardPastePreservesSelection(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("hello")
+	imagePasteCalls := 0
+	w := TextInput(value).OnPasteImage(func([]byte) bool {
+		imagePasteCalls++
+		return false
+	})
+	p := ggui.NewProbe(w, ggui.Sz(200, 40))
+	defer p.Close()
+	p.Frame()
+	p.Click(ggui.Pt(10, 10))
+	w.Select(1, 4) // "ell"
+
+	p.Clipboard().Write("")
+	p.Type(cmd, ggui.KeyV)
+	if got := reactive.Peek(value); got != "hello" {
+		t.Fatalf("empty clipboard paste mutated text to %q, want %q", got, "hello")
+	}
+	if sel, caret := selection(w); sel != "ell" || caret != 4 {
+		t.Fatalf("empty clipboard paste altered selection to (%q, %d), want (\"ell\", 4)", sel, caret)
+	}
+}
+
+// BUG-60: With .Filter(...), completely rejected edits must not push ghost
+// no-op undo entries or wipe redo, and accepted edits must not redundantly
+// reset t.ed via SetText when the filtered result equals t.ed.Text.
+func TestTextInputFilterNoGhostUndoAndIncrementalDiff(t *testing.T) {
+	t.Parallel()
+	digitsOnly := func(s string) string {
+		var b strings.Builder
+		for _, r := range s {
+			if r >= '0' && r <= '9' {
+				b.WriteRune(r)
+			}
+		}
+		return b.String()
+	}
+
+	value := ggui.State("12")
+	w := TextInput(value).Filter(digitsOnly)
+	p := ggui.NewProbe(Column(w, EmptyBox().Size(300, 100)), ggui.Sz(300, 140))
+	defer p.Close()
+	p.Click(ggui.Pt(295, 5))
+	w.Select(2, 2)
+
+	// Accepted edit: "12" -> "123". Check ed.Rev bumps only once (commit skips SetText).
+	revBefore := w.ed.Rev(w.ed.Text)
+	p.Text("3")
+	if got := reactive.Peek(value); got != "123" {
+		t.Fatalf("typed digit gave %q, want %q", got, "123")
+	}
+	if gotRev := w.ed.Rev(w.ed.Text); gotRev != revBefore+1 {
+		t.Fatalf("accepted filtered edit bumped ed.Rev from %d to %d, want +1 (no redundant SetText)", revBefore, gotRev)
+	}
+
+	// Rejected edits via typing, paste, Replace, IME commit, and IME replace must
+	// leave text, revision, and undo stack untouched.
+	revAfterDigit := w.ed.Rev(w.ed.Text)
+	p.Text("abc")
+	p.Clipboard().Write("xyz")
+	p.Type(cmd, ggui.KeyV)
+	w.Replace("!!!")
+	w.imeCommit("zzz")
+	w.imeReplace("12", "q", "3")
+	if got := reactive.Peek(value); got != "123" {
+		t.Fatalf("rejected filtered inputs gave %q, want %q", got, "123")
+	}
+	if gotRev := w.ed.Rev(w.ed.Text); gotRev != revAfterDigit {
+		t.Fatalf("rejected filtered inputs bumped ed.Rev from %d to %d", revAfterDigit, gotRev)
+	}
+
+	// Single undo must revert "3" -> "12" (no ghost undo entry).
+	p.Key("cmd+z")
+	if got := reactive.Peek(value); got != "12" {
+		t.Fatalf("single undo after rejected inputs gave %q, want %q", got, "12")
+	}
+
+	// Rejected input after undo must not wipe the redo stack.
+	p.Text("nope")
+	p.Key("cmd+shift+z")
+	if got := reactive.Peek(value); got != "123" {
+		t.Fatalf("redo after rejected input gave %q, want %q", got, "123")
+	}
+
+	// Prefix-preserving filter: rejected Backspace must not push a ghost undo entry.
+	val2 := ggui.State("$1")
+	w2 := TextInput(val2).Filter(func(s string) string {
+		if !strings.HasPrefix(s, "$") {
+			return "$" + s
+		}
+		return s
+	})
+	p2 := ggui.NewProbe(Column(w2, EmptyBox().Size(300, 100)), ggui.Sz(300, 140))
+	defer p2.Close()
+	p2.Click(ggui.Pt(295, 5))
+	w2.Select(2, 2)
+	p2.Text("2") // "$12"
+	w2.Select(1, 1)
+	p2.Type(ggui.Mods{}, ggui.KeyBackspace) // tries to delete "$", rejected by filter
+	if got := reactive.Peek(val2); got != "$12" {
+		t.Fatalf("prefix-filtered backspace gave %q, want %q", got, "$12")
+	}
+	p2.Key("cmd+z")
+	if got := reactive.Peek(val2); got != "$1" {
+		t.Fatalf("undo after rejected backspace gave %q, want %q", got, "$1")
+	}
+}
+
+// PERF-13: Multiline non-password TextInput routes xAt, indexOnLine, spanX, and
+// measureRun through t.layout.Prefix while preserving exact geometry including
+// trailing soft-wrapped spaces and password fallback.
+func TestTextInputMultilinePrefixCacheRouting(t *testing.T) {
+	t.Parallel()
+	src := "the quick brown fox   \n한글과 English wrapped words here\nshort "
+	w := TextInput(ggui.State(src)).Multiline()
+	paintFrame(w, ggui.Sz(110, 200))
+
+	r := w.wrap(w.ed.Text)
+	if len(r.Spans) < 4 {
+		t.Fatalf("expected wrapped multiline spans, got %d", len(r.Spans))
+	}
+	face := w.face(1)
+	h := w.height()
+	spacing := w.spacing()
+
+	for i, sp := range r.Spans {
+		// Check xAt and indexOnLine at every valid UTF-8 boundary in the span.
+		for pos := sp.Start; pos <= sp.End; pos++ {
+			if w.ed.Snap(pos) != pos {
+				continue
+			}
+			wantX := textlayout.Width(w.ed.Text[sp.Start:pos], face)
+			if gotX := w.xAt(r, i, pos); math.Abs(gotX-wantX) > 1e-9 {
+				t.Fatalf("line %d xAt(%d) in [%d:%d] = %v, want %v", i, pos, sp.Start, sp.End, gotX, wantX)
+			}
+			if gotIdx := w.indexOnLine(r, i, wantX); gotIdx != pos {
+				t.Fatalf("line %d indexOnLine(%v) in [%d:%d] = %d, want %d", i, wantX, sp.Start, sp.End, gotIdx, pos)
+			}
+		}
+		// Check soft-wrap trailing space past sp.End when present.
+		if sp.End < len(w.ed.Text) && w.ed.Text[sp.End] == ' ' {
+			b := sp.End + 1
+			wantX := textlayout.Width(w.ed.Text[sp.Start:b], face)
+			if gotX := w.xAt(r, i, b); math.Abs(gotX-wantX) > 1e-9 {
+				t.Fatalf("line %d xAt trailing space(%d) in [%d:%d] = %v, want %v", i, b, sp.Start, sp.End, gotX, wantX)
+			}
+		}
+		// Check spanX matches textlayout.Width for a mid-span slice.
+		mid := w.ed.Snap(sp.Start + (sp.End-sp.Start)/2)
+		sl := shownLine{
+			span: sp,
+			wrap: r,
+			line: i,
+		}
+		var gotA, gotB float64
+		w.spanX(sl, sp.Start, mid, 0, func(a, b float64) { gotA, gotB = a, b })
+		wantSpan := textlayout.Width(w.ed.Text[sp.Start:mid], face)
+		if gotA != 0 || math.Abs(gotB-wantSpan) > 1e-9 {
+			t.Fatalf("line %d spanX([%d:%d]) = (%v, %v), want (0, %v)", i, sp.Start, mid, gotA, gotB, wantSpan)
+		}
+		// Check measureRun matches full textlayout widths.
+		run := w.measureRun(r, i, h, spacing, 1)
+		if run.Start != sp.Start || run.End != sp.End {
+			t.Fatalf("line %d measureRun bounds = [%d:%d], want [%d:%d]", i, run.Start, run.End, sp.Start, sp.End)
+		}
+		if len(run.Stops) > 0 {
+			wantFull := textlayout.Width(w.ed.Text[sp.Start:sp.End], face)
+			if math.Abs(run.Stops[len(run.Stops)-1].X-wantFull) > 1e-9 {
+				t.Fatalf("line %d measureRun final stop = %v, want %v", i, run.Stops[len(run.Stops)-1].X, wantFull)
+			}
+		}
+	}
+	// Verify prefix cache was populated on multiline non-password text.
+	if w.layout.Prefix(r, 0)(1) <= 0 {
+		t.Fatal("expected multiline Prefix cache to return positive advance for line 0")
+	}
+
+	// Password multiline must fall back cleanly to masked text width (not unmasked layout.Prefix).
+	pw := TextInput(ggui.State("iii\nMMM")).Multiline().Password()
+	paintFrame(pw, ggui.Sz(200, 100))
+	shown, _ := pw.rendered()
+	pr := pw.wrap(shown)
+	wantMask := textlayout.Width(pw.display(shown[pr.Spans[0].Start:pr.Spans[0].End]), pw.face(1))
+	if got := pw.xAt(pr, 0, pr.Spans[0].End); math.Abs(got-wantMask) > 1e-9 {
+		t.Fatalf("password xAt = %v, want masked width %v", got, wantMask)
+	}
+}

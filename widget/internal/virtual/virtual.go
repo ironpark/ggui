@@ -57,7 +57,8 @@ type pendingMeasure struct {
 // as the sizes above it came to be known. The zero Estimate is ready to
 // use.
 type Estimate[K comparable] struct {
-	measured map[K]float64 // main-axis size, by key
+	measured      map[K]float64 // main-axis size, by key
+	measuredSpare map[K]float64 // spare map swapped and reused by KeysChanged
 
 	// Fenwick tree (1-indexed, length n+1) storing prefix sums of measured
 	// row sizes and counts of measured rows. Because estimate and gap are
@@ -74,14 +75,15 @@ type Estimate[K comparable] struct {
 	estimate   float64 // as last placed
 	gap        float64
 
-	// measuredIdx maps keys seen during the last Place rebuild to their
-	// unique index (-1 if a key appeared more than once), allowing
-	// index-less Measure updates on already-measured keys to apply in
-	// O(log N) without rebuilding the tree.
+	// measuredIdx maps keys seen during the last Place rebuild (or resolved
+	// incrementally via pendingKeys) to their unique index (-1 if a key
+	// appeared more than once), allowing index-less Measure updates to apply
+	// in O(log N) without rebuilding the tree.
 	measuredIdx map[K]int
 	pending     []pendingMeasure
+	pendingKeys []K  // unindexed keys queued by Measure, resolved on Place
+	lastRowAt   int  // most recent index returned by RowAt, used as scan hint
 	dirty       bool // tree must be rebuilt from keys on the next Place
-	unindexed   bool // an unindexed Measure matched estimate; rebuild if estimate changes
 
 	anchored bool
 	anchor   K       // the row at the window's start
@@ -106,17 +108,23 @@ func (e *Estimate[K]) Measure(k K, size float64) (changed bool) {
 	if !e.placed || e.dirty {
 		return changed
 	}
-	if idx, known := e.measuredIdx[k]; known && idx >= 0 && idx < e.n {
-		if changed || !ok {
+	if idx, known := e.measuredIdx[k]; known {
+		if idx < 0 {
+			if changed || !ok {
+				e.dirty = true
+				e.pending = e.pending[:0]
+				clear(e.pendingKeys)
+				e.pendingKeys = e.pendingKeys[:0]
+			}
+			return changed
+		}
+		if idx < e.n && (changed || !ok) {
 			e.pending = append(e.pending, pendingMeasure{index: idx, size: size})
 		}
 		return changed
 	}
-	if changed {
-		e.dirty = true
-		e.pending = e.pending[:0]
-	} else if !ok {
-		e.unindexed = true
+	if changed || !ok {
+		e.pendingKeys = append(e.pendingKeys, k)
 	}
 	return changed
 }
@@ -141,19 +149,149 @@ func (e *Estimate[K]) MeasureAt(i int, k K, size float64) (changed bool) {
 			e.pending = append(e.pending, pendingMeasure{index: i, size: size})
 		}
 		if e.measuredIdx != nil {
-			if prev, exists := e.measuredIdx[k]; exists && prev != i {
+			if prev, exists := e.measuredIdx[k]; !exists {
+				e.measuredIdx[k] = i
+			} else if prev != i {
 				e.measuredIdx[k] = -1
 			}
 		}
 		return changed
 	}
-	if changed {
-		e.dirty = true
-		e.pending = e.pending[:0]
-	} else if !ok {
-		e.unindexed = true
+	if changed || !ok {
+		e.pendingKeys = append(e.pendingKeys, k)
 	}
 	return changed
+}
+
+// applyIndex updates row i's measured size in the Fenwick tree in O(log N).
+func (e *Estimate[K]) applyIndex(i int, size float64) {
+	var deltaSum float64
+	var deltaCnt int
+	if e.rowHas[i] {
+		deltaSum = size - e.rowVal[i]
+	} else {
+		e.rowHas[i] = true
+		deltaSum = size
+		deltaCnt = 1
+	}
+	e.rowVal[i] = size
+	if deltaSum != 0 || deltaCnt != 0 {
+		e.totalSum += deltaSum
+		e.totalCount += deltaCnt
+		for idx := i + 1; idx <= e.n; idx += idx & -idx {
+			e.tree[idx].sum += deltaSum
+			e.tree[idx].count += deltaCnt
+		}
+	}
+}
+
+// resolvePendingKeys locates keys queued by index-less Measure calls inside
+// keys via an O(visible) cursor/anchor-window scan and updates the Fenwick
+// tree in O(log N) per key. Returns false if any key cannot be resolved
+// locally (or is duplicated), signaling Place to fall back to rebuild.
+func (e *Estimate[K]) resolvePendingKeys(keys []K) bool {
+	n := len(keys)
+	m := len(e.pendingKeys)
+	if m == 0 {
+		return true
+	}
+	if n > 256 && m > n/4 {
+		return false
+	}
+	if e.measuredIdx == nil {
+		e.measuredIdx = make(map[K]int, m)
+	}
+	if n <= 256 {
+		for _, k := range e.pendingKeys {
+			if idx, ok := e.measuredIdx[k]; ok {
+				if idx < 0 {
+					return false
+				}
+				if idx < n && keys[idx] == k {
+					e.applyIndex(idx, e.measured[k])
+					continue
+				}
+			}
+			found := -1
+			for i, cand := range keys {
+				if cand == k {
+					if found >= 0 {
+						e.measuredIdx[k] = -1
+						return false
+					}
+					found = i
+				}
+			}
+			if found < 0 {
+				return false
+			}
+			e.measuredIdx[k] = found
+			e.applyIndex(found, e.measured[k])
+		}
+		clear(e.pendingKeys)
+		e.pendingKeys = e.pendingKeys[:0]
+		return true
+	}
+
+	hint := e.lastRowAt
+	if hint < 0 || hint >= n {
+		if e.anchored && e.anchorI >= 0 && e.anchorI < n {
+			hint = e.anchorI
+		} else {
+			hint = 0
+		}
+	}
+	window := max(128, 4*m)
+	cursor := hint
+	for _, k := range e.pendingKeys {
+		if idx, ok := e.measuredIdx[k]; ok {
+			if idx < 0 {
+				return false
+			}
+			if idx < n && keys[idx] == k {
+				e.applyIndex(idx, e.measured[k])
+				cursor = idx + 1
+				continue
+			}
+		}
+		found := -1
+		fwdEnd := min(n, cursor+window)
+		for i := cursor; i < fwdEnd; i++ {
+			if keys[i] == k {
+				found = i
+				break
+			}
+		}
+		if found < 0 {
+			lo := max(0, hint-window)
+			hi := min(cursor, hint+window)
+			for i := hi - 1; i >= lo; i-- {
+				if keys[i] == k {
+					found = i
+					break
+				}
+			}
+		}
+		if found < 0 && e.anchored && e.anchorI >= 0 && e.anchorI < n && e.anchorI != hint {
+			lo := max(0, e.anchorI-window)
+			hi := min(n, e.anchorI+window)
+			for i := lo; i < hi; i++ {
+				if keys[i] == k {
+					found = i
+					break
+				}
+			}
+		}
+		if found < 0 {
+			return false
+		}
+		e.measuredIdx[k] = found
+		e.applyIndex(found, e.measured[k])
+		cursor = found + 1
+	}
+	clear(e.pendingKeys)
+	e.pendingKeys = e.pendingKeys[:0]
+	return true
 }
 
 // Place works out where each row of keys starts, at the sizes measured and
@@ -162,12 +300,16 @@ func (e *Estimate[K]) MeasureAt(i int, k K, size float64) (changed bool) {
 // rows measured differently since the last Place: a caller whose rows
 // changed calls KeysChanged before placing them.
 func (e *Estimate[K]) Place(keys []K, estimate, gap float64) {
-	if !e.placed || e.dirty || len(keys) != e.n || (estimate != e.estimate && e.unindexed) {
+	if !e.placed || e.dirty || len(keys) != e.n {
 		e.rebuild(keys, estimate, gap)
 		return
 	}
 	e.estimate = estimate
 	e.gap = gap
+	if len(e.pendingKeys) > 0 && !e.resolvePendingKeys(keys) {
+		e.rebuild(keys, estimate, gap)
+		return
+	}
 	if len(e.pending) == 0 {
 		return
 	}
@@ -176,24 +318,7 @@ func (e *Estimate[K]) Place(keys []K, estimate, gap float64) {
 		if i < 0 || i >= e.n {
 			continue
 		}
-		var deltaSum float64
-		var deltaCnt int
-		if e.rowHas[i] {
-			deltaSum = p.size - e.rowVal[i]
-		} else {
-			e.rowHas[i] = true
-			deltaSum = p.size
-			deltaCnt = 1
-		}
-		e.rowVal[i] = p.size
-		if deltaSum != 0 || deltaCnt != 0 {
-			e.totalSum += deltaSum
-			e.totalCount += deltaCnt
-			for idx := i + 1; idx <= e.n; idx += idx & -idx {
-				e.tree[idx].sum += deltaSum
-				e.tree[idx].count += deltaCnt
-			}
-		}
+		e.applyIndex(i, p.size)
 	}
 	e.pending = e.pending[:0]
 }
@@ -203,8 +328,9 @@ func (e *Estimate[K]) rebuild(keys []K, estimate, gap float64) {
 	e.n = n
 	e.placed = true
 	e.dirty = false
-	e.unindexed = false
 	e.pending = e.pending[:0]
+	clear(e.pendingKeys)
+	e.pendingKeys = e.pendingKeys[:0]
 	e.estimate = estimate
 	e.gap = gap
 	e.rowVal = slices.Grow(e.rowVal[:0], n)[:n]
@@ -312,6 +438,7 @@ func (e *Estimate[K]) RowAt(v float64) int {
 			}
 		}
 	}
+	e.lastRowAt = pos
 	return pos
 }
 
@@ -360,6 +487,8 @@ func (e *Estimate[K]) Anchor(keys []K, v float64) {
 func (e *Estimate[K]) KeysChanged(keys []K) {
 	e.dirty = true
 	e.pending = e.pending[:0]
+	clear(e.pendingKeys)
+	e.pendingKeys = e.pendingKeys[:0]
 	if e.measuredIdx != nil {
 		clear(e.measuredIdx)
 	}
@@ -370,11 +499,17 @@ func (e *Estimate[K]) KeysChanged(keys []K) {
 		clear(e.measured)
 		return
 	}
-	keep := make(map[K]float64, min(len(e.measured), len(keys)))
+	keep := e.measuredSpare
+	if keep == nil {
+		keep = make(map[K]float64, min(len(e.measured), len(keys)))
+	} else {
+		clear(keep)
+	}
 	for _, k := range keys {
 		if v, ok := e.measured[k]; ok {
 			keep[k] = v
 		}
 	}
-	e.measured = keep
+	clear(e.measured)
+	e.measured, e.measuredSpare = keep, e.measured
 }

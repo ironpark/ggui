@@ -107,6 +107,15 @@ type ScrollWidget struct {
 
 	origin        string // where Scroll was created, in a ggui_debug build
 	unboundedAxis string // non-empty when the last layout received Unbounded on the scroll axis
+
+	// Cached derived Env values so unchanged parent Env / viewport avoid
+	// repeating Env.With calls and envMemo lookups.
+	cachedEnvValid bool
+	cachedHoriz    bool
+	cachedWithin   ggui.Env
+	cachedPortEnv  ggui.Env
+	cachedVP       ScrollViewport
+	cachedChildEnv ggui.Env
 }
 
 // Key gives the scroll an identity, so a rebuilt one that also moved keeps
@@ -125,6 +134,11 @@ func (s *ScrollWidget) Adopt(prev any) {
 		s.dragging, s.dragStart, s.dragOffset = p.dragging, p.dragStart, p.dragOffset
 		s.thumbHovered = p.thumbHovered
 		s.phys.adopt(&p.phys)
+		if s.phys.ctrl != nil {
+			s.phys.autoCtrl = nil
+		} else if s.phys.autoCtrl != nil {
+			s.phys.autoCtrl.scroll = s
+		}
 		if s.laidOut {
 			s.clampOver()
 		} else if s.phys.mode == OverscrollClamp {
@@ -255,8 +269,8 @@ func (s *ScrollWidget) Offset(v float64) *ScrollWidget {
 	if math.IsNaN(v) {
 		v = 0
 	}
-	if s.phys.ctrl != nil {
-		s.phys.ctrl.clearKey()
+	if c := s.keyCtrl(); c != nil {
+		c.clearKey()
 	}
 	if s.bound != nil || !property.Equal(s.offset, v) {
 		s.bound = nil
@@ -442,11 +456,31 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	vp := ScrollViewport{Offset: s.laidAt, Extent: s.extent(c.Max()), Horizontal: s.horizontal}
 	// Bind stable scroll-port keys before per-frame viewport keys so the
 	// constant bindings hit envMemo and onlyUnreadViewportChanged stops at
-	// the shared scroll-port tail.
-	env = within.With(scrollPortKey, s).
-		With(xutil.Pick(s.horizontal, scrollPortXKey, scrollPortYKey), s).
-		With(viewportKey, vp).
-		With(xutil.Pick(s.horizontal, viewportXKey, viewportYKey), vp)
+	// the shared scroll-port tail. Cache both the scroll-port tail and the
+	// full viewport Env when parent Env (and viewport) are unchanged.
+	if s.cachedEnvValid && s.cachedHoriz == s.horizontal && sameScrollEnv(within, s.cachedWithin) {
+		if s.cachedVP == vp {
+			env = s.cachedChildEnv
+		} else {
+			env = s.cachedPortEnv.
+				With(viewportKey, vp).
+				With(xutil.Pick(s.horizontal, viewportXKey, viewportYKey), vp)
+			s.cachedVP = vp
+			s.cachedChildEnv = env
+		}
+	} else {
+		portEnv := within.With(scrollPortKey, s).
+			With(xutil.Pick(s.horizontal, scrollPortXKey, scrollPortYKey), s)
+		env = portEnv.
+			With(viewportKey, vp).
+			With(xutil.Pick(s.horizontal, viewportXKey, viewportYKey), vp)
+		s.cachedEnvValid = true
+		s.cachedHoriz = s.horizontal
+		s.cachedWithin = within
+		s.cachedPortEnv = portEnv
+		s.cachedVP = vp
+		s.cachedChildEnv = env
+	}
 	// What the content builds as it is laid out, rows mounting as they
 	// scroll in, reacts within the viewport too; see Layout.
 	reactive.InRegion(&s.containedMove, func() { s.childSize = ggui.MeasureWidget(s.child, ggui.Loose(inner), env) })
@@ -484,6 +518,22 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	s.clampOver()
 	s.phys.attach(s)
 	return s.viewport
+}
+
+func isComparableColor(c color.Color) bool {
+	if c == nil {
+		return true
+	}
+	switch c.(type) {
+	case color.RGBA, color.NRGBA, color.RGBA64, color.NRGBA64,
+		color.Gray, color.Gray16, color.Alpha, color.Alpha16:
+		return true
+	}
+	return false
+}
+
+func sameScrollEnv(a, b ggui.Env) bool {
+	return isComparableColor(a.Text().Color) && isComparableColor(b.Text().Color) && a == b
 }
 
 // clampOver keeps any active overscroll within the current viewport's reach,

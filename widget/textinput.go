@@ -305,8 +305,9 @@ func (t *TextInputWidget) Replace(s string) {
 	}
 	t.syncBeforeEdit()
 	t.ime.Confirm()
-	t.ed.Replace(s)
-	t.commit()
+	if t.replace(s) {
+		t.commit()
+	}
 	t.rebaseIME()
 }
 
@@ -638,6 +639,12 @@ func (t *TextInputWidget) xAt(r *editlayout.Wrap, i, b int) float64 {
 	if bl := t.bidiAt(r, i); bl != nil {
 		return bl.X(b-sp.Start) / t.measureScale()
 	}
+	if b <= sp.Start {
+		return 0
+	}
+	if !t.password && t.multiline && b <= sp.End {
+		return t.layout.Prefix(r, i)(b-sp.Start) / t.measureScale()
+	}
 	if sp.Start == 0 {
 		return t.advanceTo(r.Text(), b)
 	}
@@ -694,16 +701,46 @@ func (t *TextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(t.width, t.linesHeight(n)))
 }
 
+// replace replaces the current selection with s while respecting Filter.
+// When Filter rejects the edit completely (resulting text equals t.ed.Text),
+// it leaves t.ed untouched so no ghost no-op undo entry is recorded.
+func (t *TextInputWidget) replace(s string) bool {
+	if t.filter != nil {
+		lo, hi := t.ed.Selection()
+		cand := t.ed.Text[:lo] + s + t.ed.Text[hi:]
+		if t.filter(cand) == t.ed.Text {
+			return false
+		}
+	}
+	t.ed.Replace(s)
+	return true
+}
+
+// applyDelete runs a deletion on t.ed while respecting Filter. When Filter
+// rejects the deletion completely, t.ed is left untouched so no ghost no-op
+// undo entry is recorded.
+func (t *TextInputWidget) applyDelete(run func(*textedit.Editor) bool) bool {
+	if t.filter != nil {
+		probe := textedit.Editor{Text: t.ed.Text, Anchor: t.ed.Anchor, Caret: t.ed.Caret}
+		if !run(&probe) || t.filter(probe.Text) == t.ed.Text {
+			return false
+		}
+	}
+	return run(&t.ed)
+}
+
 // commit writes the editor's text to the signal after an edit.
 func (t *TextInputWidget) commit() {
 	t.blink = ggui.Now()
 	t.freeScroll = false
 	if t.filter != nil {
-		// Map both selection boundaries through the same normalization, so
-		// removed characters cannot leave the caret beyond the accepted text.
-		a, c := len(t.filter(t.ed.Text[:t.ed.Anchor])), len(t.filter(t.ed.Text[:t.ed.Caret]))
-		t.ed.SetText(t.filter(t.ed.Text))
-		t.ed.Anchor, t.ed.Caret = t.ed.Snap(a), t.ed.Snap(c)
+		if filtered := t.filter(t.ed.Text); filtered != t.ed.Text {
+			// Map both selection boundaries through the same normalization, so
+			// removed characters cannot leave the caret beyond the accepted text.
+			a, c := len(t.filter(t.ed.Text[:t.ed.Anchor])), len(t.filter(t.ed.Text[:t.ed.Caret]))
+			t.ed.SetText(filtered)
+			t.ed.Anchor, t.ed.Caret = t.ed.Snap(a), t.ed.Snap(c)
+		}
 	}
 	if t.ed.Text == reactive.Peek(t.value) {
 		return

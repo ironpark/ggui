@@ -172,6 +172,20 @@ func (t *TextInputWidget) measureRun(r *editlayout.Wrap, i int, h, spacing, scal
 	var w float64
 	if bl := t.bidiAt(r, i); bl != nil {
 		width, w = func(b int) float64 { return bl.X(b-sp.Start) / scale }, bl.Width()/scale
+	} else if !t.password && t.multiline {
+		prefix := t.layout.Prefix(r, i)
+		w = prefix(sp.End-sp.Start) / scale
+		run := ggui.TextRun{Start: t.toDisplay(sp.Start), End: t.toDisplay(sp.End), Rect: ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, h))}
+		for b, last := sp.Start, -1; ; b = textedit.NextRune(t.ed.Text, b) {
+			if at := t.toDisplay(b); at != last {
+				run.Stops = append(run.Stops, ggui.TextStop{Byte: at, X: prefix(b-sp.Start) / scale})
+				last = at
+			}
+			if b >= sp.End {
+				break
+			}
+		}
+		return run
 	} else {
 		width = t.prefixWidths(sp)
 		w = width(sp.End)

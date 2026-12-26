@@ -144,8 +144,9 @@ func (t *TextInputWidget) imeComposition(text string, caret int) {
 	// replaced span now so it does not reappear selected and desync offsets.
 	if text == "" && t.imeReplaced {
 		t.imeReplaced = false
-		t.ed.Replace("")
-		t.commit()
+		if t.replace("") {
+			t.commit()
+		}
 		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 	}
 	caret = snapPreeditCaret(text, caret)
@@ -189,10 +190,14 @@ func (t *TextInputWidget) imeReplaceComposition(before, text, after string, care
 	// rather than leaving it highlighted as a selection after preedit clears.
 	if text == "" {
 		t.imeReplaced = false
+		oldA, oldC := t.ed.Anchor, t.ed.Caret
 		t.ed.Anchor, t.ed.Caret = start, end
-		t.ed.Replace(before + after)
-		t.ed.MoveTo(start+len(before), false)
-		t.commit()
+		if t.replace(before + after) {
+			t.ed.MoveTo(start+len(before), false)
+			t.commit()
+		} else {
+			t.ed.Anchor, t.ed.Caret = oldA, oldC
+		}
 		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 		t.imeComposition("", 0)
 		return
@@ -205,10 +210,14 @@ func (t *TextInputWidget) imeReplaceComposition(before, text, after string, care
 		t.imeReplaced = lo < hi
 	} else {
 		t.imeReplaced = false
+		oldA, oldC := t.ed.Anchor, t.ed.Caret
 		t.ed.Anchor, t.ed.Caret = start, end
-		t.ed.Replace(before + after)
-		t.ed.MoveTo(start+len(before), false)
-		t.commit()
+		if t.replace(before + after) {
+			t.ed.MoveTo(start+len(before), false)
+			t.commit()
+		} else {
+			t.ed.Anchor, t.ed.Caret = oldA, oldC
+		}
 		t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 	}
 	t.imeComposition(text, caret)
@@ -218,8 +227,9 @@ func (t *TextInputWidget) imeReplaceComposition(before, text, after string, care
 func (t *TextInputWidget) imeCommit(text string) {
 	t.syncFromBindingIfPending()
 	t.imeReplaced = false
-	t.ed.Replace(text)
-	t.commit()
+	if t.replace(text) {
+		t.commit()
+	}
 	t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 }
 
@@ -232,10 +242,14 @@ func (t *TextInputWidget) imeReplace(before, text, after string) {
 	if start > end {
 		start, end = end, start
 	}
+	oldA, oldC := t.ed.Anchor, t.ed.Caret
 	t.ed.Anchor, t.ed.Caret = start, end
-	t.ed.Replace(before + text + after)
-	t.ed.MoveTo(start+len(before)+len(text), false)
-	t.commit()
+	if t.replace(before + text + after) {
+		t.ed.MoveTo(start+len(before)+len(text), false)
+		t.commit()
+	} else {
+		t.ed.Anchor, t.ed.Caret = oldA, oldC
+	}
 	t.imeStart, t.imeEnd = 0, len(t.ed.Text)
 }
 

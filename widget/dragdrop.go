@@ -310,6 +310,7 @@ type reorderState[T any, K comparable] struct {
 	painted map[K]float64      // where each row was drawn at the last paint, list-local
 	settle  map[K]float64      // where rows were drawn before a move, to ease from
 	reveal  *K                 // a row moved by the keyboard, to keep in view
+	catcher reorderCatcher     // reused drop catcher for paintLifted
 }
 
 // reorderToken is the value a list's drag carries, accepted by that list alone.
@@ -335,6 +336,7 @@ func Reorderable[T any, K comparable](items ggui.Binding[[]T], key func(T) K, bu
 		shift: map[K]*ggui.Motion{}, painted: map[K]float64{},
 	}}
 	l.st.owner = l
+	l.st.catcher.token = reorderToken{l.st}
 	l.list = each(items, func(_ int, v T) K { return key(v) }, func(_ ggui.Build, k K, item *ggui.StateValue[T], pos *ggui.StateValue[int]) ggui.Widget {
 		return &reorderRow[T, K]{list: l, key: k, child: build(EachItem[T]{Value: item, Index: pos})}
 	}).Unlisted()
@@ -477,7 +479,8 @@ func (l *ReorderableWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 				dst.RequestReveal(ggui.Rct(r.Origin.Add(f.rects[i].Origin), f.rects[i].Size))
 				st.reveal = nil
 			}
-			dst.Group(f.childEntries[i], func() { l.paintRow(dst, child, rc, i, n) })
+			e := f.childEntries[i]
+			dst.Group(e, func() { l.paintRow(dst, e, child, rc, i, n) })
 		}
 	})
 	for k := range st.shift {
@@ -551,15 +554,15 @@ func (l *ReorderableWidget[T, K]) easeSettled(n int, now time.Time) {
 func (l *ReorderableWidget[T, K]) paintLifted(dst *ggui.Canvas, r ggui.Rect, lift reorderLift, now time.Time) {
 	st := l.st
 	st.painted[st.key] = lift.rect.Origin.Y - r.Origin.Y
+	e := l.list.childEntries[lift.from]
 	row := l.list.children[lift.from]
-	token := reorderToken{st}
 	lifted := lift.rect
 	dst.Overlay(func(o *ggui.Canvas) {
 		// Catch the drop anywhere, so a release away from the list still
 		// puts the row down; Escape alone cancels.
-		o.HitPointer(ggui.Rct(ggui.Pt(-1e6, -1e6), ggui.Sz(2e6, 2e6)), reorderCatcher{token})
+		o.HitPointer(ggui.Rct(ggui.Pt(-1e6, -1e6), ggui.Sz(2e6, 2e6)), &st.catcher)
 		o.Shadow(lifted, 6, ggui.ShadowStyle{Offset: ggui.Pt(0, 4), Blur: 12, Color: color.NRGBA{A: 72}})
-		o.Inert().Paint(row, lifted)
+		o.Inert().PaintSlot(e, 0, row, lifted)
 	})
 	l.autoScroll(dst, now)
 }
@@ -612,10 +615,10 @@ func (l *ReorderableWidget[T, K]) drawn() map[K]float64 {
 
 // paintRow paints one row as a list item that knows its place and offers
 // the move actions, which reach the row.
-func (l *ReorderableWidget[T, K]) paintRow(dst *ggui.Canvas, w ggui.Widget, rc ggui.Rect, i, n int) {
+func (l *ReorderableWidget[T, K]) paintRow(dst *ggui.Canvas, e *eachEntry[T, K], w ggui.Widget, rc ggui.Rect, i, n int) {
 	row := w.(*reorderRow[T, K])
 	row.index, row.count = i, n
-	dst.DescribeNode(rc, row, func(dst *ggui.Canvas) { dst.Paint(w, rc) })
+	dst.DescribeNode(rc, row, func(dst *ggui.Canvas) { dst.PaintSlot(e, 0, w, rc) })
 }
 
 // autoScroll scrolls the enclosing Scroll while the dragged row is held
@@ -855,11 +858,11 @@ func (w *reorderRow[T, K]) DragEnded(dropped bool) {
 // reorderCatcher is the drop zone a list's drag ends on.
 type reorderCatcher struct{ token reorderToken }
 
-func (c reorderCatcher) HandlePointer(ggui.PointerEvent) bool { return false }
-func (c reorderCatcher) AcceptsDrop(v any) bool               { return v == c.token }
-func (c reorderCatcher) DropHover(bool)                       {}
-func (c reorderCatcher) DropOver(any, ggui.Point)             {}
-func (c reorderCatcher) Drop(any, ggui.Point)                 {}
+func (c *reorderCatcher) HandlePointer(ggui.PointerEvent) bool { return false }
+func (c *reorderCatcher) AcceptsDrop(v any) bool               { return v == c.token }
+func (c *reorderCatcher) DropHover(bool)                       {}
+func (c *reorderCatcher) DropOver(any, ggui.Point)             {}
+func (c *reorderCatcher) Drop(any, ggui.Point)                 {}
 
 // ReorderHandleWidget is the grip a row of a Reorderable is dragged by.
 // Build one with ReorderHandle.
@@ -912,7 +915,7 @@ func (h *ReorderHandleWidget) BindName(r ggui.Readable[string]) *ReorderHandleWi
 func (h *ReorderHandleWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	h.inter.Sync()
 	h.row, _ = env.Get(reorderRowKey)
-	h.ring = env.Text().Color
+	h.ring = env.ResolveText(ggui.TextStyle{}).Color
 	return ggui.MeasureWidget(h.child, c, env)
 }
 

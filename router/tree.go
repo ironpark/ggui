@@ -513,7 +513,8 @@ type instance struct {
 func newInstance(rt *route, all map[string]string) instance {
 	var own map[string]string
 	var b strings.Builder
-	b.WriteString(strconv.Itoa(rt.id))
+	var numBuf [20]byte
+	b.Write(strconv.AppendInt(numBuf[:0], int64(rt.id), 10))
 	for _, s := range rt.pattern {
 		if s.kind == segStatic {
 			continue
@@ -521,9 +522,12 @@ func newInstance(rt *route, all map[string]string) instance {
 		if own == nil {
 			own = map[string]string{}
 		}
-		own[s.text] = all[s.text]
-		b.WriteByte(0)
-		b.WriteString(all[s.text])
+		v := all[s.text]
+		own[s.text] = v
+		b.WriteByte(':')
+		b.Write(strconv.AppendInt(numBuf[:0], int64(len(v)), 10))
+		b.WriteByte(':')
+		b.WriteString(v)
 	}
 	return instance{rt, own, b.String()}
 }

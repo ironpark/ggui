@@ -289,3 +289,75 @@ func TestPopupFocusContentAdoptPointAndNonmodalScrim(t *testing.T) {
 		t.Fatal("nonmodal scrim consumed PointerUp/PointerTap")
 	}
 }
+
+type popupMountProbe struct{}
+
+func (*popupMountProbe) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
+	return c.Constrain(ggui.Sz(40, 20))
+}
+func (*popupMountProbe) Paint(*ggui.Paint) {}
+
+// BUG-55: Popup anchor and content must use separate slot namespaces so closing
+// the popup sweeps custom mounts in content while keeping anchor mounts alive.
+func TestPopupCloseSweepsCustomMountsInContent(t *testing.T) {
+	t.Parallel()
+	for _, animated := range []bool{false, true} {
+		name := "instant"
+		if animated {
+			name = "animated"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			anchorMounts, anchorCleanups := 0, 0
+			contentMounts, contentCleanups := 0, 0
+			anchor := ggui.Custom(func(m *ggui.Mount) *popupMountProbe {
+				anchorMounts++
+				m.OnCleanup(func() { anchorCleanups++ })
+				return &popupMountProbe{}
+			})
+			content := ggui.Custom(func(m *ggui.Mount) *popupMountProbe {
+				contentMounts++
+				m.OnCleanup(func() { contentCleanups++ })
+				return &popupMountProbe{}
+			})
+			pop := Popup(anchor, content).Animated(animated)
+			pr := ggui.NewProbe(pop, ggui.Sz(200, 200))
+			defer pr.Close()
+			pr.Frame()
+			if anchorMounts != 1 || anchorCleanups != 0 || contentMounts != 0 || contentCleanups != 0 {
+				t.Fatalf("closed init: anchor=%d/%d content=%d/%d", anchorMounts, anchorCleanups, contentMounts, contentCleanups)
+			}
+
+			pop.Show()
+			pr.Frame()
+			if animated {
+				pr.Advance(time.Second)
+				pr.Frame()
+			}
+			if anchorMounts != 1 || anchorCleanups != 0 || contentMounts != 1 || contentCleanups != 0 {
+				t.Fatalf("after Show: anchor=%d/%d content=%d/%d, want 1/0 and 1/0", anchorMounts, anchorCleanups, contentMounts, contentCleanups)
+			}
+
+			pop.Hide()
+			pr.Frame()
+			if animated {
+				pr.Advance(time.Second)
+				pr.Frame()
+			}
+			if anchorMounts != 1 || anchorCleanups != 0 {
+				t.Fatalf("closing popup disturbed anchor mount: mounts=%d cleanups=%d, want 1/0", anchorMounts, anchorCleanups)
+			}
+			if contentCleanups != 1 {
+				t.Fatalf("closing popup did not sweep content custom mount: cleanups=%d, want 1", contentCleanups)
+			}
+
+			// Reopening remounts content cleanly without disturbing anchor.
+			pop.Show()
+			pr.Frame()
+			if anchorMounts != 1 || anchorCleanups != 0 || contentMounts != 2 || contentCleanups != 1 {
+				t.Fatalf("after reopen: anchor=%d/%d content=%d/%d, want 1/0 and 2/1", anchorMounts, anchorCleanups, contentMounts, contentCleanups)
+			}
+		})
+	}
+}

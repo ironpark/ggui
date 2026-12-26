@@ -443,3 +443,58 @@ func TestBrowserBasePath(t *testing.T) {
 		}
 	}
 }
+
+// BUG-64: instance.key must length-prefix parameter values so NUL bytes or
+// separator characters inside decoded params cannot collide across param slots.
+func TestRouterParamKeyLengthPrefixedNoCollision(t *testing.T) {
+	t.Parallel()
+	builds := 0
+	cleanups := 0
+	var seen [][2]string
+	r := New(
+		Page("/:a/:b", func(c *Context) ggui.Widget {
+			builds++
+			seen = append(seen, [2]string{c.Param("a"), c.Param("b")})
+			reactive.OnCleanup(func() { cleanups++ })
+			return widget.Text(c.Param("a") + "|" + c.Param("b"))
+		}),
+	)
+	r.History(Memory("/foo%00bar/baz"))
+	p := ggui.NewProbe(r.View(), ggui.Sz(200, 100))
+	defer p.Close()
+	p.Frame()
+	if builds != 1 || cleanups != 0 {
+		t.Fatalf("initial mount: builds=%d cleanups=%d, want 1/0", builds, cleanups)
+	}
+
+	// Previously both produced "<id>\x00foo\x00bar\x00baz" and skipped remount.
+	if err := r.Navigate("/foo/bar%00baz"); err != nil {
+		t.Fatal(err)
+	}
+	p.Frame()
+	if builds != 2 || cleanups != 1 {
+		t.Fatalf("after NUL-boundary param shift: builds=%d cleanups=%d, want 2/1", builds, cleanups)
+	}
+
+	// Also verify colon/digit delimiter boundaries cannot collide.
+	if err := r.Navigate("/1:2/3"); err != nil {
+		t.Fatal(err)
+	}
+	p.Frame()
+	if err := r.Navigate("/1/2:3"); err != nil {
+		t.Fatal(err)
+	}
+	p.Frame()
+	if builds != 4 || cleanups != 3 {
+		t.Fatalf("after colon-boundary param shifts: builds=%d cleanups=%d, want 4/3", builds, cleanups)
+	}
+	want := [][2]string{
+		{"foo\x00bar", "baz"},
+		{"foo", "bar\x00baz"},
+		{"1:2", "3"},
+		{"1", "2:3"},
+	}
+	if fmt.Sprint(seen) != fmt.Sprint(want) {
+		t.Fatalf("seen params = %q, want %q", seen, want)
+	}
+}

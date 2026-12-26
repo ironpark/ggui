@@ -322,7 +322,7 @@ func TestForPaintGroupsFollowRows(t *testing.T) {
 			defer p.Close()
 			p.Advance(0)
 			p.Advance(time.Second)
-			original := map[int]*eachEntry[int]{}
+			original := map[int]*eachEntry[int, int]{}
 			maps.Copy(original, list.entries)
 			check := func(want ...int) {
 				t.Helper()
@@ -1187,5 +1187,155 @@ func TestEachKeyedPassesImmutableKey(t *testing.T) {
 	layoutFor(f)
 	if capturedKey != 42 || reactiveName != "updated" {
 		t.Fatalf("after update: key=%d reactive=%q, want 42/updated", capturedKey, reactiveName)
+	}
+}
+
+// BUG-58: Unmounting an empty EachKeyed with Else must clear f.empty and
+// f.emptyDispose in OnCleanup so remounting renders fresh and never double-disposes.
+func TestEachElseRemountAfterUnmountCleanup(t *testing.T) {
+	t.Parallel()
+	show := ggui.State(true)
+	items := ggui.State([]int(nil))
+	elseBuilds, elseCleanups := 0, 0
+	var list *EachWidget[int, int]
+
+	root := ggui.If(show, func() ggui.Widget {
+		list = EachKeyed(items, func(v int) int { return v }, func(ggui.Build, int, ggui.Source[int]) ggui.Widget {
+			return EmptyBox().Size(20, 10)
+		}).Else(func() ggui.Widget {
+			elseBuilds++
+			reactive.OnCleanup(func() { elseCleanups++ })
+			return Text("empty")
+		})
+		return list
+	})
+
+	p := ggui.NewProbe(root, ggui.Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	if elseBuilds != 1 || elseCleanups != 0 {
+		t.Fatalf("initial mount: builds=%d cleanups=%d, want 1/0", elseBuilds, elseCleanups)
+	}
+
+	// Unmount while empty.
+	reactive.Set(show, false)
+	p.Frame()
+	if elseCleanups != 1 {
+		t.Fatalf("after unmount: cleanups=%d, want 1", elseCleanups)
+	}
+	if list.empty != nil || list.emptyDispose != nil || len(list.children) != 0 || len(list.childEntries) != 0 || len(list.visible) != 0 {
+		t.Fatalf("OnCleanup left stale state: empty=%v emptyDispose=%v children=%d childEntries=%d visible=%d",
+			list.empty != nil, list.emptyDispose != nil, len(list.children), len(list.childEntries), len(list.visible))
+	}
+
+	// Remount while still empty: must create fresh Else branch.
+	reactive.Set(show, true)
+	p.Frame()
+	if elseBuilds != 2 || elseCleanups != 1 {
+		t.Fatalf("after remount empty: builds=%d cleanups=%d, want 2/1", elseBuilds, elseCleanups)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleText, "empty"); !ok {
+		t.Fatal("remounted Else branch did not render")
+	}
+
+	// Transition from empty to populated: disposes Else exactly once.
+	reactive.Set(items, []int{1})
+	p.Frame()
+	if elseCleanups != 2 {
+		t.Fatalf("after populating items: cleanups=%d, want 2", elseCleanups)
+	}
+}
+
+// BUG-62: Shrinking visible rows in layoutEstimated must nil backing pointers
+// past len(f.visible) so evicted row entries can be garbage collected.
+func TestEachLayoutEstimatedClearsVisibleTail(t *testing.T) {
+	t.Parallel()
+	items := ggui.State([]todo{{1, "a"}, {2, "b"}, {3, "c"}, {4, "d"}, {5, "e"}})
+	painted := map[int]ggui.Rect{}
+	builds := 0
+	f, rt := estimatedRows(t, items, painted, &builds)
+
+	// First layout in a tall viewport shows all 5 rows.
+	f.Layout(ggui.Loose(ggui.Sz(100, 300)), ggui.Env{})
+	if len(f.visible) != 5 {
+		t.Fatalf("initial visible len = %d, want 5", len(f.visible))
+	}
+	origCap := cap(f.visible)
+
+	// Shrink items to 1 row: backing tail [1:origCap] must be nilled.
+	reactive.Set(items, []todo{{1, "a"}})
+	rt.Flush()
+	f.Layout(ggui.Loose(ggui.Sz(100, 300)), ggui.Env{})
+	if len(f.visible) != 1 {
+		t.Fatalf("shrunk visible len = %d, want 1", len(f.visible))
+	}
+	backing := f.visible[:origCap]
+	for i := 1; i < len(backing); i++ {
+		if backing[i] != nil {
+			t.Fatalf("f.visible backing[%d] = %p after shrink, want nil", i, backing[i])
+		}
+	}
+}
+
+// BUG-63: While a row is leaving under Transition, live rows must carry their
+// 1-based position within len(live) and leaving rows must not emit RoleListItem.
+func TestEachLeavingRowsSemanticsPositions(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	items := ggui.State([]string{"a", "b", "c"})
+	list := EachKeyed(items, func(s string) string { return s }, func(_ ggui.Build, _ string, it ggui.Source[string]) ggui.Widget {
+		return TextOf(it)
+	}).Transition(func(w ggui.Widget) *TransitionWidget {
+		return Transition(w).Fade().Duration(200 * time.Millisecond)
+	})
+	p := ggui.NewProbe(list, ggui.Sz(100, 200))
+	defer p.Close()
+	p.Frame()
+	now = now.Add(time.Second)
+	p.Frame()
+
+	// Remove middle item "b"; while it leaves, live count is 2 ("a", "c").
+	reactive.Set(items, []string{"a", "c"})
+	now = now.Add(50 * time.Millisecond)
+	p.Frame()
+
+	tree := p.Semantics()
+	listNode, ok := tree.Find(ggui.RoleList, "")
+	if !ok {
+		t.Fatalf("missing RoleList in semantics:\n%s", tree)
+	}
+	if listNode.Max != 2 {
+		t.Fatalf("RoleList.Max = %g, want 2", listNode.Max)
+	}
+	var itemPositions []struct {
+		name string
+		now  float64
+		max  float64
+	}
+	for _, cid := range listNode.Children {
+		n := tree.At(cid)
+		if n.Role != ggui.RoleListItem {
+			continue
+		}
+		if n.Now > n.Max || n.Now < 1 {
+			t.Fatalf("invalid RoleListItem position Now=%g Max=%g in:\n%s", n.Now, n.Max, tree)
+		}
+		name := ""
+		if len(n.Children) > 0 {
+			name = tree.At(n.Children[0]).Name
+		}
+		itemPositions = append(itemPositions, struct {
+			name string
+			now  float64
+			max  float64
+		}{name, n.Now, n.Max})
+	}
+	if len(itemPositions) != 2 {
+		t.Fatalf("got %d RoleListItem nodes (%+v), want 2 (leaving row must not emit RoleListItem):\n%s", len(itemPositions), itemPositions, tree)
+	}
+	if itemPositions[0].name != "a" || itemPositions[0].now != 1 || itemPositions[0].max != 2 ||
+		itemPositions[1].name != "c" || itemPositions[1].now != 2 || itemPositions[1].max != 2 {
+		t.Fatalf("RoleListItem positions = %+v, want [a:1/2 c:2/2]", itemPositions)
 	}
 }

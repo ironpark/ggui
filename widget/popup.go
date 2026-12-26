@@ -381,6 +381,7 @@ func (p *PopupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		p.attach()
 	}
 	p.env = env.With(popupKey, p)
+	defer ggui.EndParentLayoutIn(env, p)
 	defer ggui.EnterLayoutSlotIn(env, p, 0).Leave()
 	return ggui.MeasureWidget(p.anchor, c, env)
 }
@@ -419,6 +420,7 @@ func (p *PopupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	progress := p.reveal.Toggle(open, now, duration)
 	if !open && progress <= 0 {
+		ggui.EndParentLayoutIn(p.env, &p.content)
 		return
 	}
 	p.effect.InternalFollow(p.reveal, !open, widgetseal.Token{})
@@ -513,7 +515,7 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 			dst.HitKey(p.rect, p.keys)
 		}
 		mark := dst.HitMark()
-		dst.PaintSlot(p, 1, p.effect, p.rect)
+		dst.PaintSlot(&p.content, 0, p.effect, p.rect)
 		if dst.TakesInput() {
 			p.contentKeys = dst.KeysSince(mark, p.contentKeys[:0])
 			if p.nonmodal && !p.keepFocus && len(p.contentKeys) == 0 {
@@ -572,8 +574,9 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 		// lists inside a scrolling popup never see an unbounded viewport.
 		probeH = max(room, other, 0)
 	}
+	defer ggui.EndParentLayoutIn(p.env, &p.content)
 	layoutContent := func(cs ggui.Constraints) ggui.Size {
-		defer ggui.EnterLayoutSlotIn(p.env, p, 1).Leave()
+		defer ggui.EnterLayoutSlotIn(p.env, &p.content, 0).Leave()
 		return p.effect.Layout(cs, p.env)
 	}
 	natural := layoutContent(ggui.Constraints{MinW: minW, MaxW: maxW, MaxH: probeH}.Hugging(ggui.AxisBoth))
@@ -611,8 +614,9 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 		// every paint frame while the popup is open.
 		probeW = max(room, other, 0)
 	}
+	defer ggui.EndParentLayoutIn(p.env, &p.content)
 	layoutContent := func(cs ggui.Constraints) ggui.Size {
-		defer ggui.EnterLayoutSlotIn(p.env, p, 1).Leave()
+		defer ggui.EnterLayoutSlotIn(p.env, &p.content, 0).Leave()
 		return p.effect.Layout(cs, p.env)
 	}
 	natural := layoutContent(ggui.Loose(ggui.Sz(probeW, maxH)).Hugging(ggui.AxisBoth))

@@ -127,7 +127,7 @@ func (f *EachWidget[T, K]) layoutPinned(pitch, gap, crossMin, crossMax float64, 
 
 // pinned returns the header row to draw pinned at the window's start, its
 // index and where it goes, or nil when no header has to move.
-func (f *EachWidget[T, K]) pinned(r ggui.Rect) (*eachEntry[T], int, ggui.Rect) {
+func (f *EachWidget[T, K]) pinned(r ggui.Rect) (*eachEntry[T, K], int, ggui.Rect) {
 	if f.pin.header == nil || len(f.items) == 0 || f.estimated() {
 		return nil, 0, ggui.Rect{}
 	}
@@ -143,7 +143,7 @@ func (f *EachWidget[T, K]) pinned(r ggui.Rect) (*eachEntry[T], int, ggui.Rect) {
 
 // pinnedFixed is pinned for rows of a fixed extent, the window starting
 // edge into the list.
-func (f *EachWidget[T, K]) pinnedFixed(r ggui.Rect, edge float64) (*eachEntry[T], int, ggui.Rect) {
+func (f *EachWidget[T, K]) pinnedFixed(r ggui.Rect, edge float64) (*eachEntry[T, K], int, ggui.Rect) {
 	pitch, n := f.pin.pitch, len(f.items)
 	first, last := virtual.Fixed(n, pitch, edge, f.extent)
 	h := f.headerBefore(min(first, n-1))
@@ -171,7 +171,7 @@ func (f *EachWidget[T, K]) pinnedFixed(r ggui.Rect, edge float64) (*eachEntry[T]
 // them: it finds the item the window, edge into the list, starts on, the
 // header at or before it, and the end of its section, the end of the
 // child before the next header's, or of the last child.
-func (f *EachWidget[T, K]) pinnedEvery(r ggui.Rect, edge float64) (*eachEntry[T], int, ggui.Rect) {
+func (f *EachWidget[T, K]) pinnedEvery(r ggui.Rect, edge float64) (*eachEntry[T, K], int, ggui.Rect) {
 	n := min(len(f.childEntries), len(f.childItem), len(f.rects))
 	row := sort.Search(n, func(i int) bool { return f.mainAt(i) > edge }) - 1
 	if row < 0 || f.childItem[row] < 0 {
@@ -213,7 +213,7 @@ func (f *EachWidget[T, K]) childOf(i, n int) int {
 // of this list's rows.
 func (f *EachWidget[T, K]) placeKey(dst *ggui.Canvas, r ggui.Rect) {
 	p := f.pin.port
-	if p == nil || p.horizontal != f.horizontal || !p.keyPending() {
+	if p == nil || p.horizontal != f.horizontal || !p.keyPendingFor(f) {
 		return
 	}
 	p.placeKey(dst, func(k any) (float64, bool, bool) {

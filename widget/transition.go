@@ -268,46 +268,125 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 		t = Transition(child).Fade()
 	}
 	return ggui.Component(func(ggui.Build) ggui.Widget {
-		var initial float64
-		reactive.UntrackDo(func() {
-			if reactive.Get(show) {
-				initial = 1
-			}
-		})
+		initial := reactive.Untrack(func() bool { return reactive.Get(show) })
+		mounted := ggui.State(initial)
+		isMounted := initial
+		shown := initial
+		paintedShown := initial
 		var reduced bool
-		// The tween is linear: the Transition applies its easing to the
+		var disposed bool
+		var unmountPosted bool
+		var reveal ggui.Motion
+		// The motion is linear: the Transition applies its easing to the
 		// progress it is driven with, and a curve here would apply twice.
-		p := ggui.Tween(initial, t.duration).Easing(ggui.EaseLinear)
-		// Read the duration at the toggle rather than at setup, so a
-		// Duration set from Layout — a theme token, say — is not frozen to
-		// whatever it was on the first frame. TweenValue.Set reads it here too,
-		// so nothing changes under a run already in flight.
+		reveal.Easing(ggui.EaseLinear)
+		reveal.MoveTo(xutil.Pick(initial, 1.0, 0.0), time.Time{}, 0)
+
+		setMounted := func(v bool) {
+			isMounted = v
+			reactive.Set(mounted, v)
+		}
+
+		reactive.OnCleanup(func() { disposed = true })
+
+		// Watch only manages mounting/unmounting when unmounted or reduced-motion;
+		// animated show/hide transitions while mounted are woken via the Paint
+		// channel read of show in onPaint so they run with zero relayouts and
+		// start on the window's true FrameTime.
 		reactive.Watch(show, func(v bool) {
-			target := xutil.Pick(v, 1.0, 0.0)
-			if reduced || t.reduced {
-				p.Jump(target)
+			shown = v
+			if v {
+				unmountPosted = false
+				if !isMounted {
+					if reduced || t.reduced || t.duration <= 0 {
+						paintedShown = true
+						reveal.MoveTo(1, time.Time{}, 0)
+					} else {
+						paintedShown = false
+						reveal.MoveTo(0, time.Time{}, 0)
+					}
+					setMounted(true)
+				}
 				return
 			}
-			reactive.Set(p.Duration(t.duration), target)
-		})
-		inner := ggui.Reactive(func() ggui.Widget {
-			shown, v := reactive.Get(show), reactive.Get(p)
-			if !shown && (v == 0 || reduced || t.reduced) {
-				return EmptyBox()
+			if reduced || t.reduced || t.duration <= 0 {
+				paintedShown = false
+				reveal.MoveTo(0, time.Time{}, 0)
+				setMounted(false)
 			}
-			t.drive(xutil.Pick(reduced || t.reduced, 1.0, v), !shown)
-			return t
 		})
+
+		scheduleUnmount := func() {
+			if unmountPosted || !isMounted {
+				return
+			}
+			if host, ok := ggui.LookupHost(); ok {
+				unmountPosted = true
+				host.Post(func() {
+					unmountPosted = false
+					if !disposed && !shown {
+						setMounted(false)
+					}
+				})
+				return
+			}
+			setMounted(false)
+		}
+
 		return &presenceWidget{
-			inner: inner,
+			child:   t,
+			mounted: mounted,
 			onLayout: func(env ggui.Env) {
 				reduced = env.ReducedMotion()
 				if reduced {
-					target := xutil.Pick(reactive.Peek(show), 1.0, 0.0)
-					if reactive.Peek(p) != target || p.Target() != target {
-						p.Jump(target)
+					paintedShown = shown
+					reveal.MoveTo(xutil.Pick(shown, 1.0, 0.0), time.Time{}, 0)
+					if !shown && isMounted {
+						setMounted(false)
 					}
 				}
+			},
+			onPaint: func(dst *ggui.Canvas, r ggui.Rect) bool {
+				if !isMounted {
+					return false
+				}
+				// Subscribe to show on the Paint channel so toggling show while
+				// mounted wakes a zero-layout partial repaint and starts the
+				// enter/exit motion on the true FrameTime.
+				damageR := r
+				if t.dx != 0 || t.dy != 0 {
+					damageR = r.Union(ggui.Rct(r.Origin.Add(ggui.Pt(t.dx, t.dy)), r.Size))
+				}
+				cur := readPaintSource(dst, damageR, show)
+				shown = cur
+				if reduced || t.reduced || t.duration <= 0 {
+					paintedShown = cur
+					if !cur {
+						reveal.MoveTo(0, time.Time{}, 0)
+						scheduleUnmount()
+						return false
+					}
+					reveal.MoveTo(1, time.Time{}, 0)
+					t.drive(1, false)
+					return true
+				}
+				now := ggui.FrameTime()
+				if cur != paintedShown {
+					paintedShown = cur
+					if cur {
+						unmountPosted = false
+						reveal.MoveTo(1, now, t.duration)
+					} else {
+						reveal.MoveTo(0, now, t.duration)
+					}
+				}
+				v := reveal.Value(now)
+				if !cur && v <= 0 {
+					scheduleUnmount()
+					return false
+				}
+				t.drive(v, !cur)
+				return true
 			},
 		}
 	})
@@ -315,18 +394,36 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 
 type presenceWidget struct {
 	widgetseal.Impl
-	inner    ggui.Widget
+	child    ggui.Widget
+	mounted  *ggui.StateValue[bool]
 	onLayout func(ggui.Env)
+	onPaint  func(*ggui.Canvas, ggui.Rect) bool
 }
 
 func (w *presenceWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	defer ggui.EndParentLayoutIn(env, w)
 	w.onLayout(env)
-	return ggui.MeasureWidget(w.inner, c, env)
+	if !reactive.Get(w.mounted) {
+		return c.Constrain(ggui.Size{})
+	}
+	defer ggui.EnterLayoutSlotIn(env, w, 0).Leave()
+	return ggui.MeasureWidget(w.child, c, env)
 }
 
-func (w *presenceWidget) Baseline() (float64, bool) { return ggui.BaselineOf(w.inner) }
+func (w *presenceWidget) Baseline() (float64, bool) {
+	if !reactive.Peek(w.mounted) {
+		return 0, false
+	}
+	defer ggui.EnterLayoutSlot(w, 0)()
+	return ggui.BaselineOf(w.child)
+}
 
-func (w *presenceWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w.inner, r) }
+func (w *presenceWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if !w.onPaint(dst, r) {
+		return
+	}
+	dst.PaintSlot(w, 0, w.child, r)
+}
 
 // SwitcherWidget shows the subtree built for the current key and animates
 // between subtrees when the key changes: the new one plays its enter

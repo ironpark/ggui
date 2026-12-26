@@ -1670,7 +1670,7 @@ func checkVSInvariant(s *vsSUT, _ vsModel) error {
 	if e.pin.header != nil && !e.estimated() && len(e.items) > 0 {
 		if edge, ok := portEdge(e.pin.port, e.horizontal, s.scrollW.rect); ok && edge >= 0 {
 			// Verify pinned header geometry matches scroll viewport edge.
-			var pEntry *eachEntry[vsItem]
+			var pEntry *eachEntry[vsItem, int]
 			var pIdx int
 			pEntry, pIdx, pinRect = e.pinned(ggui.Rct(
 				ggui.Pt(s.scrollW.rect.Origin.X+xutilPick(e.horizontal, -s.scrollW.position()+s.each.lead, 0),

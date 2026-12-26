@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/grapheme"
+	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/platform"
@@ -95,14 +96,28 @@ func (t *TextInputWidget) indexOnLine(r *editlayout.Wrap, i int, x float64) int 
 	if bl := t.bidiAt(r, i); bl != nil {
 		return sp.Start + bl.At(x*t.measureScale())
 	}
-	width := t.prefixWidths(sp)
 	best, bestDist := sp.Start, math.Inf(1)
-	for i := sp.Start; ; i = grapheme.Next(t.ed.Text, i) {
-		d := math.Abs(width(i) - x)
-		if d < bestDist {
-			best, bestDist = i, d
+	if !t.password && t.multiline {
+		scale := t.measureScale()
+		prefix := t.layout.Prefix(r, i)
+		for pos := sp.Start; ; pos = grapheme.Next(t.ed.Text, pos) {
+			d := math.Abs(prefix(pos-sp.Start)/scale - x)
+			if d < bestDist {
+				best, bestDist = pos, d
+			}
+			if pos >= sp.End {
+				break
+			}
 		}
-		if i >= sp.End {
+		return best
+	}
+	width := t.prefixWidths(sp)
+	for pos := sp.Start; ; pos = grapheme.Next(t.ed.Text, pos) {
+		d := math.Abs(width(pos) - x)
+		if d < bestDist {
+			best, bestDist = pos, d
+		}
+		if pos >= sp.End {
 			break
 		}
 	}
@@ -217,8 +232,7 @@ func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 	case ggui.KeyEnter, ggui.KeyNumpadEnter:
 		if t.multiline && !m.Cmd() {
 			t.confirmComposition()
-			t.ed.Replace("\n")
-			return true
+			return t.replace("\n")
 		}
 		// End the IME session on submit so platforms whose surrounding-text
 		// updates are a no-op (notably macOS TSM) flush and discard any
@@ -243,16 +257,20 @@ func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 		t.confirmComposition()
 		if m.Meta && !t.ed.HasSelection() {
 			lo, _ := t.metaLine()
-			return t.ed.DeleteTo(min(lo, t.ed.Caret))
+			to := min(lo, t.ed.Caret)
+			return t.applyDelete(func(ed *textedit.Editor) bool { return ed.DeleteTo(to) })
 		}
-		return t.ed.Backspace(wordWise(m))
+		word := wordWise(m)
+		return t.applyDelete(func(ed *textedit.Editor) bool { return ed.Backspace(word) })
 	case ggui.KeyDelete:
 		t.confirmComposition()
 		if m.Meta && !t.ed.HasSelection() {
 			_, hi := t.metaLine()
-			return t.ed.DeleteTo(max(hi, t.ed.Caret))
+			to := max(hi, t.ed.Caret)
+			return t.applyDelete(func(ed *textedit.Editor) bool { return ed.DeleteTo(to) })
 		}
-		return t.ed.DeleteForward(wordWise(m))
+		word := wordWise(m)
+		return t.applyDelete(func(ed *textedit.Editor) bool { return ed.DeleteForward(word) })
 	}
 	return false
 }
@@ -325,8 +343,7 @@ func (t *TextInputWidget) clipboardKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 			if !t.password {
 				ggui.CurrentClipboard().Write(t.ed.Selected())
 			}
-			t.ed.Replace("")
-			return true
+			return t.replace("")
 		}
 	case ggui.KeyV:
 		return t.paste()
@@ -341,10 +358,13 @@ func (t *TextInputWidget) clipboardKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 func (t *TextInputWidget) paste() bool {
 	t.confirmComposition()
 	clip := ggui.CurrentClipboard().Read()
-	if clip == "" && t.onPasteImage != nil {
-		if png, ok := platform.ReadImage(ggui.CurrentClipboard()); ok && t.onPasteImage(png) {
-			return false
+	if clip == "" {
+		if t.onPasteImage != nil {
+			if png, ok := platform.ReadImage(ggui.CurrentClipboard()); ok {
+				t.onPasteImage(png)
+			}
 		}
+		return false
 	}
 	// Every line break comes in as "\n", or in a field of one line as a
 	// space: "\r\n", and the rarer ones a line would break at as well.
@@ -355,8 +375,7 @@ func (t *TextInputWidget) paste() bool {
 		}
 		b.WriteString(line)
 	}
-	t.ed.Replace(b.String())
-	return true
+	return t.replace(b.String())
 }
 
 // historyKey handles the Cmd/Ctrl shortcuts for undo and redo. Both report

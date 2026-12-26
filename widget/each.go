@@ -3,6 +3,7 @@ package widget
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -44,23 +45,23 @@ type EachWidget[T any, K comparable] struct {
 	keys         []K
 	spareKeys    []K // double-buffered keys slice so removeGone still sees previous keys
 	seen         map[K]bool
-	entries      map[K]*eachEntry[T]
-	lruHead      *eachEntry[T] // most recently seen entry
-	lruTail      *eachEntry[T] // least recently seen entry, evicted first
-	stale        bool          // items changed since children was last filled
-	itemsGen     uint64        // counts the changes to items, for what is worked out from them
-	env          ggui.Env      // the last layout's, which a change of the items asks to lay out again under
-	extent       float64       // fixed main-axis size per item; 0 lays every child out
-	estimate     float64       // a row's size until it is laid out, virtualizing rows of any size; see EstimatedExtent
+	entries      map[K]*eachEntry[T, K]
+	lruHead      *eachEntry[T, K] // most recently seen entry
+	lruTail      *eachEntry[T, K] // least recently seen entry, evicted first
+	stale        bool             // items changed since children was last filled
+	itemsGen     uint64           // counts the changes to items, for what is worked out from them
+	env          ggui.Env         // the last layout's, which a change of the items asks to lay out again under
+	extent       float64          // fixed main-axis size per item; 0 lays every child out
+	estimate     float64          // a row's size until it is laid out, virtualizing rows of any size; see EstimatedExtent
 	est          virtual.Estimate[K]
 	lead         float64 // virtual paths: where the list starts in its Scroll's content, as last painted
 	unlisted     bool    // the rows describe their own place; see Unlisted
 
 	// Transition wraps every row; removed rows then leave through it.
 	transition     func(ggui.Widget) *TransitionWidget
-	leaving        []*eachEntry[T]
+	leaving        []*eachEntry[T, K]
 	leaveKeys      []K
-	spareLeaving   []*eachEntry[T]
+	spareLeaving   []*eachEntry[T, K]
 	spareLeaveKeys []K
 	reduced        bool
 
@@ -68,22 +69,29 @@ type EachWidget[T any, K comparable] struct {
 	// and for each child the index of the last item at or before it: its
 	// own item's, or for a leaving row the one before it, -1 for none. It
 	// never decreases, so the child of an item is found by binary search.
-	childEntries []*eachEntry[T]
+	childEntries []*eachEntry[T, K]
 	childItem    []int
 
 	// The buffers placeLeaving merges children and leaving rows into, the
 	// ones it last merged out of, kept so a list with rows leaving
 	// allocates nothing frame to frame.
 	spareChildren []ggui.Widget
-	spareEntries  []*eachEntry[T]
+	spareEntries  []*eachEntry[T, K]
 
 	// The virtual path: the range of items laid out this frame and their
-	// widgets; rects are indexed the same way. Those rects live in
+	// entries; rects are indexed the same way. Those rects live in
 	// virtualRects, owned here, never in the flow engine's borrowed buffer.
 	first, last  int
-	visible      []ggui.Widget
+	visible      []*eachEntry[T, K]
 	virtualRects []ggui.Rect
 	rowEnv       ggui.InternalViewportFork // what those rows are laid out under
+
+	// Reusable per-list state for zero-closure row mounting and inline
+	// StateValue initialization without touching the active Scope.
+	initScope  reactive.Scope
+	rowEnvFn   func() (ggui.Env, bool)
+	mountRowFn func(ggui.Build) ggui.Widget
+	mountEntry *eachEntry[T, K]
 
 	pin eachPin[T] // sticky headers and ScrollToKey; see scroll.go
 }
@@ -91,16 +99,17 @@ type EachWidget[T any, K comparable] struct {
 // eachEntry is one row. It is also the identity the row lays out and
 // paints in (slot 0 of it), which Custom nodes in the row are mounted
 // under, so they follow the row wherever its index goes.
-type eachEntry[T any] struct {
-	item     *ggui.StateValue[T]
-	position *ggui.StateValue[int]
+type eachEntry[T any, K comparable] struct {
+	item     ggui.StateValue[T]
+	position ggui.StateValue[int]
 	widget   ggui.Widget
 	dispose  func()
-	key      any    // item key K, used by intrusive LRU eviction to delete from entries
+	key      K
 	seen     uint64 // the last frame the entry was laid out
-	lruPrev  *eachEntry[T]
-	lruNext  *eachEntry[T]
+	lruPrev  *eachEntry[T, K]
+	lruNext  *eachEntry[T, K]
 	inLRU    bool
+	leaving  bool
 
 	// While leaving: the row's last index, and when it was removed.
 	index int
@@ -108,9 +117,30 @@ type eachEntry[T any] struct {
 }
 
 // transition returns the row's Transition, when EachKeyed wraps rows in one.
-func (e *eachEntry[T]) transition() *TransitionWidget {
+func (e *eachEntry[T, K]) transition() *TransitionWidget {
 	t, _ := e.widget.(*TransitionWidget)
 	return t
+}
+
+func intEqual(a, b int) bool { return a == b }
+
+// formatRowKey formats a row key without boxing or fmt.Sprint for common key types.
+func formatRowKey[K comparable](k K) string {
+	switch v := any(&k).(type) {
+	case *string:
+		return *v
+	case *int:
+		return strconv.Itoa(*v)
+	case *int64:
+		return strconv.FormatInt(*v, 10)
+	case *uint64:
+		return strconv.FormatUint(*v, 10)
+	case *int32:
+		return strconv.FormatInt(int64(*v), 10)
+	case *uint32:
+		return strconv.FormatUint(uint64(*v), 10)
+	}
+	return fmt.Sprint(k)
 }
 
 // EachItem exposes a row's current value and position without rebuilding it.
@@ -157,9 +187,20 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 		key:     key,
 		build:   build,
 		retain:  DefaultVirtualRetain,
-		entries: map[K]*eachEntry[T]{},
+		entries: map[K]*eachEntry[T, K]{},
 		itemEq:  reactive.ComparableEqual[T](),
 		origin:  reactive.Origin(),
+	}
+	f.rowEnvFn = func() (ggui.Env, bool) { return f.env, true }
+	f.mountRowFn = func(b ggui.Build) ggui.Widget {
+		e := f.mountEntry
+		w := f.build(b, e.key, &e.item, &e.position)
+		if f.transition == nil {
+			return w
+		}
+		t := f.transition(w)
+		t.id = eachRowKey[K]{e.key} // the row keeps its animation when it moves
+		return t
 	}
 	// Every row lays out and paints in a slot of its own entry, not in the
 	// flow's slot of its index: a Custom node in a row keeps its mount when
@@ -178,8 +219,16 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 			}
 			if f.emptyDispose != nil {
 				f.emptyDispose()
+				f.emptyDispose, f.empty = nil, nil
 			}
 			clear(f.entries)
+			clear(f.children)
+			f.children = f.children[:0]
+			clear(f.childEntries)
+			f.childEntries = f.childEntries[:0]
+			f.childItem = f.childItem[:0]
+			clear(f.visible)
+			f.visible = f.visible[:0]
 			f.stale = true // put up again, it has rows to build whatever its keys
 			f.lruHead, f.lruTail = nil, nil
 			f.leaving = nil
@@ -204,7 +253,7 @@ func (f *EachWidget[T, K]) setItems(list []T) {
 		// list holds, are told of their items. Rows on their way out are
 		// not in it.
 		for e := f.lruTail; e != nil; e = e.lruPrev {
-			reactive.Set(e.item, list[reactive.Peek(e.position)])
+			reactive.Set(&e.item, list[reactive.Peek(&e.position)])
 		}
 		f.items = list
 		f.itemsGen++
@@ -222,8 +271,8 @@ func (f *EachWidget[T, K]) setItems(list []T) {
 	f.returnLeaving(seen)
 	for i, k := range keys {
 		if e := f.entries[k]; e != nil {
-			reactive.Set(e.item, items[i])
-			reactive.Set(e.position, i)
+			reactive.Set(&e.item, items[i])
+			reactive.Set(&e.position, i)
 		}
 	}
 	if len(items) != 0 && f.emptyDispose != nil {
@@ -333,6 +382,7 @@ func (f *EachWidget[T, K]) removeGone(seen map[K]bool) {
 		}
 		e.index = i
 		e.since = now
+		e.leaving = true
 		f.leaving = append(f.leaving, e)
 		f.leaveKeys = append(f.leaveKeys, k)
 	}
@@ -348,6 +398,7 @@ func (f *EachWidget[T, K]) returnLeaving(seen map[K]bool) {
 	for i, e := range f.leaving {
 		k := f.leaveKeys[i]
 		if seen[k] {
+			e.leaving = false
 			f.entries[k] = e
 			f.lruPushFront(e)
 			e.transition().drive(1, false)
@@ -503,25 +554,26 @@ func (f *EachWidget[T, K]) ItemEqual(eq func(a, b T) bool) *EachWidget[T, K] {
 func (f *EachWidget[T, K]) Len() int { return len(f.items) }
 
 // entry returns the child for item i, building it on first use.
-func (f *EachWidget[T, K]) entry(i int) *eachEntry[T] {
+func (f *EachWidget[T, K]) entry(i int) *eachEntry[T, K] {
 	k := f.keys[i]
-	e := f.entries[k]
-	if e == nil {
-		e = &eachEntry[T]{item: ggui.State(f.items[i]), position: ggui.State(i), key: k}
-		e.item.WithEqual(f.itemEq) // nil, as for State, tells the row of every write
-		envFn := func() (ggui.Env, bool) { return f.env, true }
-		e.widget, e.dispose = f.scope.MountBuildAs(e, fmt.Sprint(k), envFn, func(b ggui.Build) ggui.Widget {
-			w := f.build(b, k, e.item, e.position)
-			if f.transition == nil {
-				return w
-			}
-			t := f.transition(w)
-			t.id = eachRowKey[K]{k} // the row keeps its animation when it moves
-			return t
-		})
-		f.entries[k] = e
-		f.lruPushFront(e)
+	if e := f.entries[k]; e != nil {
+		return e
 	}
+	return f.createEntry(i, k)
+}
+
+func (f *EachWidget[T, K]) createEntry(i int, k K) *eachEntry[T, K] {
+	e := &eachEntry[T, K]{key: k}
+	reactive.SetIn(&f.initScope, &e.item, f.items[i])
+	e.item.WithEqual(f.itemEq) // nil, as for State, tells the row of every write
+	reactive.SetIn(&f.initScope, &e.position, i)
+	e.position.WithEqual(intEqual)
+	prev := f.mountEntry
+	f.mountEntry = e
+	defer func() { f.mountEntry = prev }()
+	e.widget, e.dispose = f.scope.MountBuildAs(e, formatRowKey(k), f.rowEnvFn, f.mountRowFn)
+	f.entries[k] = e
+	f.lruPushFront(e)
 	return e
 }
 
@@ -596,7 +648,7 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 	for j := range shown {
 		e := f.entry(f.first + j)
 		f.markSeen(e)
-		f.visible[j] = e.widget
+		f.visible[j] = e
 		f.rects[j].Size = f.measureRow(e, f.constraints(f.extent, f.extent, crossMin, crossMax), rowEnv)
 		crossUsed = max(crossUsed, f.cross(f.rects[j].Size))
 	}
@@ -612,7 +664,7 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 // measureRow measures row e in its own slot, then sweeps the Custom mounts
 // in that slot that this layout did not reach: those a View's cache hit
 // shielded stay, whatever index the row moved to.
-func (f *EachWidget[T, K]) measureRow(e *eachEntry[T], c ggui.Constraints, env ggui.Env) ggui.Size {
+func (f *EachWidget[T, K]) measureRow(e *eachEntry[T, K], c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer ggui.EndParentLayoutIn(env, e)
 	defer ggui.EnterLayoutSlotIn(env, e, 0).Leave()
 	return ggui.MeasureWidget(e.widget, c, env)
@@ -687,7 +739,7 @@ func (f *EachWidget[T, K]) placeLeaving(env ggui.Env) {
 
 // markSeen records e as laid out on the current frame and promotes it to the
 // front of the intrusive LRU list.
-func (f *EachWidget[T, K]) markSeen(e *eachEntry[T]) {
+func (f *EachWidget[T, K]) markSeen(e *eachEntry[T, K]) {
 	if e.seen != f.frame {
 		e.seen = f.frame
 		f.seenCount++
@@ -695,7 +747,7 @@ func (f *EachWidget[T, K]) markSeen(e *eachEntry[T]) {
 	f.lruMoveToFront(e)
 }
 
-func (f *EachWidget[T, K]) lruPushFront(e *eachEntry[T]) {
+func (f *EachWidget[T, K]) lruPushFront(e *eachEntry[T, K]) {
 	if e.inLRU {
 		f.lruMoveToFront(e)
 		return
@@ -711,7 +763,7 @@ func (f *EachWidget[T, K]) lruPushFront(e *eachEntry[T]) {
 	f.lruHead = e
 }
 
-func (f *EachWidget[T, K]) lruRemove(e *eachEntry[T]) {
+func (f *EachWidget[T, K]) lruRemove(e *eachEntry[T, K]) {
 	if !e.inLRU {
 		return
 	}
@@ -728,7 +780,7 @@ func (f *EachWidget[T, K]) lruRemove(e *eachEntry[T]) {
 	e.lruPrev, e.lruNext, e.inLRU = nil, nil, false
 }
 
-func (f *EachWidget[T, K]) lruMoveToFront(e *eachEntry[T]) {
+func (f *EachWidget[T, K]) lruMoveToFront(e *eachEntry[T, K]) {
 	if f.lruHead == e {
 		return
 	}
@@ -783,7 +835,7 @@ func (f *EachWidget[T, K]) evict() {
 		victim := evict
 		evict = victim.lruPrev
 		f.lruRemove(victim)
-		delete(f.entries, victim.key.(K))
+		delete(f.entries, victim.key)
 		victim.dispose()
 		cur = prev
 	}
@@ -798,20 +850,16 @@ func (f *EachWidget[T, K]) Baseline() (float64, bool) {
 	if f.virtual() {
 		n := min(len(f.visible), len(f.virtualRects))
 		for i := range n {
-			child := f.visible[i]
-			// In the row's slot, where its layout found its Custom nodes;
-			// the items may have changed since, until the next layout.
-			leave := func() {}
-			if k := f.first + i; k < len(f.keys) {
-				if e := f.entries[f.keys[k]]; e != nil {
-					leave = ggui.EnterLayoutSlot(e, 0)
-				}
+			e := f.visible[i]
+			if e == nil {
+				continue
 			}
-			vacant := ggui.IsVacant(child)
+			// In the row's slot, where its layout found its Custom nodes.
+			leave := ggui.EnterLayoutSlot(e, 0)
 			var b float64
 			var ok bool
-			if !vacant {
-				b, ok = baselineAt(child, f.virtualRects[i].Origin.Y)
+			if !ggui.IsVacant(e.widget) {
+				b, ok = baselineAt(e.widget, f.virtualRects[i].Origin.Y)
 			}
 			leave()
 			if ok {
@@ -850,13 +898,20 @@ func (f *EachWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					continue
 				}
 				rc := ggui.Rct(r.Origin.Add(rects[i].Origin), rects[i].Size)
-				dst.Group(e, func() { f.paintRow(dst, e, rc, i, n) })
+				if e.leaving {
+					dst.Group(e, func() { dst.PaintSlot(e, 0, e.widget, rc) })
+					continue
+				}
+				itemIdx := i
+				if i < len(f.childItem) {
+					itemIdx = f.childItem[i]
+				}
+				dst.Group(e, func() { f.paintRow(dst, e, rc, itemIdx, n) })
 			}
 			return
 		}
-		for j := range f.visible {
-			e := f.entries[f.keys[f.first+j]]
-			if e == pinned {
+		for j, e := range f.visible {
+			if e == nil || e == pinned {
 				continue
 			}
 			rc := ggui.Rct(r.Origin.Add(f.rects[j].Origin), f.rects[j].Size)
@@ -872,7 +927,7 @@ func (f *EachWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // paintRow paints row e inside a list item that knows its place, in the
 // row's own slot, which its layout was measured in.
-func (f *EachWidget[T, K]) paintRow(dst *ggui.Canvas, e *eachEntry[T], rc ggui.Rect, i, n int) {
+func (f *EachWidget[T, K]) paintRow(dst *ggui.Canvas, e *eachEntry[T, K], rc ggui.Rect, i, n int) {
 	if f.unlisted {
 		dst.PaintSlot(e, 0, e.widget, rc)
 		return
@@ -949,6 +1004,7 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 	var crossUsed float64
 	f.frame++
 	f.seenCount = 0
+	prevVis := len(f.visible)
 	f.visible, f.virtualRects = f.visible[:0], f.virtualRects[:0]
 	at, _ := est.Start(f.first)
 	i, resized := f.first, false
@@ -957,10 +1013,13 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 		f.markSeen(e)
 		s := f.measureRow(e, f.constraints(0, ggui.Unbounded, crossMin, crossMax), rowEnv)
 		resized = est.MeasureAt(i, f.keys[i], f.main(s)) || resized
-		f.visible = append(f.visible, e.widget)
+		f.visible = append(f.visible, e)
 		f.virtualRects = append(f.virtualRects, ggui.Rect{Size: s})
 		crossUsed = max(crossUsed, f.cross(s))
 		at += f.main(s) + gap
+	}
+	if len(f.visible) < prevVis {
+		clear(f.visible[len(f.visible):prevVis])
 	}
 	f.rects = f.virtualRects
 	f.last = i
@@ -971,9 +1030,12 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 	total := est.Total()
 	result := c.Constrain(f.size(total, f.stretched(crossMax, crossUsed)))
 	f.evict()
-	for j := range f.rects {
-		at, _ := est.Start(f.first + j)
-		f.placeRow(j, at, result)
+	if len(f.rects) > 0 {
+		pos, _ := est.Start(f.first)
+		for j := range f.rects {
+			f.placeRow(j, pos, result)
+			pos += f.main(f.rects[j].Size) + gap
+		}
 	}
 
 	d := est.TakeMoved(f.keys)

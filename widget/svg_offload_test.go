@@ -611,3 +611,211 @@ func TestAnSVGRefusedByFadeEligibilityDoesNotSampleBeforeRefusal(t *testing.T) {
 		t.Fatalf("after ClipFade enabled, buildOffload ran %d times, want 1", svg.slot.offloadBuilds)
 	}
 }
+
+const svgFiniteOffloadDoc = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g transform="translate(50 50)">
+    <animateTransform attributeName="transform" type="rotate" additive="sum" values="0;180" dur="1s" fill="freeze"/>
+    <rect x="-5" y="-30" width="10" height="30" fill="#e84"/>
+  </g>
+</svg>`
+
+// BUG-54: Reverse playback must leave compositor offload and step backward.
+func TestSVGOffloadRejectsReverseAndPlaysBackward(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+	doc, err := ParseSVG([]byte(svgFiniteOffloadDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl := &SVGController{}
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return Align(SVG(doc).Size(100, 100).Controller(ctrl)).At(0, 0)
+	}, ggui.Sz(200, 200))
+	defer p.Close()
+	var layers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+
+	p.Step(0)
+	if len(layers) == 0 {
+		t.Fatal("finite forward SVG was not offloaded")
+	}
+
+	ctrl.Reverse()
+	fr := p.Step(16 * time.Millisecond)
+	if len(layers) != 0 {
+		t.Fatalf("reversed SVG still published %d compositor layers, want 0", len(layers))
+	}
+	if !ctrl.Playing() || (!fr.Next && fr.Wake.IsZero()) {
+		t.Fatalf("reversed SVG did not keep frame-driven playback: playing=%v Next=%v Wake=%v", ctrl.Playing(), fr.Next, fr.Wake)
+	}
+	before := ctrl.Time()
+	p.Step(100 * time.Millisecond)
+	if after := ctrl.Time(); after >= before {
+		t.Fatalf("reverse playback did not move backward: before=%v after=%v", before, after)
+	}
+	for range 12 {
+		p.Step(100 * time.Millisecond)
+	}
+	if ctrl.Playing() || ctrl.Time() != 0 {
+		t.Fatalf("reverse playback did not finish at 0: playing=%v time=%v", ctrl.Playing(), ctrl.Time())
+	}
+}
+
+// BUG-54: Seek, SeekProgress, and Stop+Play while offloaded must reanchor or
+// rebuild compositor tracks instead of overwriting ph.pos or reusing stale layers.
+func TestSVGOffloadSeekAndStopWhilePlaying(t *testing.T) {
+	t.Run("infinite_seek_and_stop_play", func(t *testing.T) {
+		now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		defer ggui.SetClock(func() time.Time { return now })()
+		doc, err := ParseSVG([]byte(svgOffloadDoc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctrl := &SVGController{}
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			return Align(SVG(doc).Size(120, 120).Controller(ctrl)).At(0, 0)
+		}, ggui.Sz(200, 200))
+		defer p.Close()
+		var layers []ggui.MotionLayer
+		p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+
+		p.Step(0)
+		if len(layers) == 0 {
+			t.Fatal("infinite SVG not offloaded")
+		}
+		trackBegin := func() time.Time {
+			for _, l := range layers {
+				for _, tr := range l.Tracks {
+					if tr.Duration > 0 && !tr.Begin.IsZero() {
+						return tr.Begin
+					}
+				}
+			}
+			return time.Time{}
+		}
+
+		// Advance 300ms, then Seek to 1200ms while playing.
+		ctrl.Seek(1200 * time.Millisecond)
+		fr := p.Step(300 * time.Millisecond)
+		if len(layers) == 0 {
+			t.Fatal("seek while playing dropped offload")
+		}
+		if got := fr.At.Sub(trackBegin()); got != 1200*time.Millisecond {
+			t.Fatalf("after Seek(1200ms), reanchored doc time = %v, want 1200ms", got)
+		}
+		if got := ctrl.Time(); got != 1200*time.Millisecond {
+			t.Fatalf("after Seek(1200ms), ctrl.Time() = %v, want 1200ms", got)
+		}
+
+		// Stop + Play without an intervening frame must restart at 0.
+		ctrl.Stop()
+		ctrl.Play()
+		fr = p.Step(100 * time.Millisecond)
+		if len(layers) == 0 {
+			t.Fatal("Stop+Play dropped offload")
+		}
+		if got := fr.At.Sub(trackBegin()); got != 0 {
+			t.Fatalf("after Stop+Play, reanchored doc time = %v, want 0", got)
+		}
+		if got := ctrl.Time(); got != 0 {
+			t.Fatalf("after Stop+Play, ctrl.Time() = %v, want 0", got)
+		}
+	})
+
+	t.Run("finite_seek_progress_rebuilds", func(t *testing.T) {
+		now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		defer ggui.SetClock(func() time.Time { return now })()
+		doc, err := ParseSVG([]byte(svgFiniteOffloadDoc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctrl := &SVGController{}
+		done := 0
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			return Align(SVG(doc).Size(100, 100).Controller(ctrl).OnDone(func() { done++ })).At(0, 0)
+		}, ggui.Sz(200, 200))
+		defer p.Close()
+		var layers []ggui.MotionLayer
+		p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+
+		p.Step(0)
+		if len(layers) == 0 {
+			t.Fatal("finite SVG not offloaded")
+		}
+		ctrl.SeekProgress(0.8) // 800ms -> 200ms remaining
+		fr := p.Step(200 * time.Millisecond)
+		if len(layers) == 0 {
+			t.Fatal("finite SeekProgress(0.8) dropped offload prematurely")
+		}
+		if fr.Wake != fr.At.Add(200*time.Millisecond) {
+			t.Fatalf("wake after SeekProgress(0.8) = %v, want %v", fr.Wake, fr.At.Add(200*time.Millisecond))
+		}
+		p.Step(200 * time.Millisecond)
+		if len(layers) != 0 || ctrl.Playing() {
+			t.Fatalf("completion after SeekProgress(0.8): layers=%d playing=%v, want 0/false", len(layers), ctrl.Playing())
+		}
+		p.Step(0) // drain posted OnDone callback
+		if done != 1 {
+			t.Fatalf("OnDone count after SeekProgress(0.8) completion = %d, want 1", done)
+		}
+	})
+}
+
+// BUG-54: Finite offloaded SVG reaching off.end must complete before dst.Offload,
+// publish 0 compositor layers, mark done on that same frame, and allow Play() restart.
+func TestSVGOffloadFiniteCompletionFiresOnDoneImmediately(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+	doc, err := ParseSVG([]byte(svgFiniteOffloadDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl := &SVGController{}
+	done := 0
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return Align(SVG(doc).Size(100, 100).Controller(ctrl).OnDone(func() { done++ })).At(0, 0)
+	}, ggui.Sz(200, 200))
+	defer p.Close()
+	var layers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+
+	fr0 := p.Step(0)
+	if len(layers) == 0 {
+		t.Fatal("finite SVG did not offload on frame 0")
+	}
+	if fr0.Wake != fr0.At.Add(time.Second) {
+		t.Fatalf("frame 0 Wake = %v, want %v", fr0.Wake, fr0.At.Add(time.Second))
+	}
+
+	// Jump straight to off.end: must finish immediately without offloading, and
+	// post OnDone (which sets Next=true to drain posted work on the next tick).
+	fr1 := p.Step(time.Second)
+	if len(layers) != 0 {
+		t.Fatalf("completion frame still submitted %d layers to compositor, want 0", len(layers))
+	}
+	if ctrl.Playing() || ctrl.Time() != time.Second {
+		t.Fatalf("after completion: playing=%v time=%v, want false/1s", ctrl.Playing(), ctrl.Time())
+	}
+	if !fr1.Next {
+		t.Fatalf("completion frame did not post OnDone (Next=%v), want Next=true for posted callback", fr1.Next)
+	}
+	fr2 := p.Step(0) // drain posted OnDone
+	if done != 1 {
+		t.Fatalf("OnDone count after completion drain = %d, want 1", done)
+	}
+	if fr2.Next || !fr2.Wake.IsZero() {
+		t.Fatalf("completed finite SVG requested Next=%v Wake=%v, want idle", fr2.Next, fr2.Wake)
+	}
+
+	// Play() restarts from 0 and offloads again.
+	ctrl.Play()
+	p.Step(0)
+	if len(layers) == 0 || !ctrl.Playing() || ctrl.Time() != 0 {
+		t.Fatalf("restart Play(): layers=%d playing=%v time=%v", len(layers), ctrl.Playing(), ctrl.Time())
+	}
+	p.Step(time.Second)
+	p.Step(0)
+	if done != 2 || ctrl.Playing() || len(layers) != 0 {
+		t.Fatalf("second completion: done=%d playing=%v layers=%d, want 2/false/0", done, ctrl.Playing(), len(layers))
+	}
+}

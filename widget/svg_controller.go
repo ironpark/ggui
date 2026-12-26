@@ -72,6 +72,7 @@ func (c *SVGController) Play() {
 	c.ph.pass = 0
 	if !c.ph.playing && c.tl.Span > 0 && !c.tl.Infinite && c.ph.pos >= c.tl.Span {
 		c.ph.pos = 0
+		c.ph.seekSeq++
 	}
 	c.ph.playing = true
 	c.props.Changed()
@@ -85,6 +86,7 @@ func (c *SVGController) Reverse() {
 	c.ph.dir = -1
 	c.ph.anchor = time.Time{}
 	c.ph.pass = 0
+	c.ph.seekSeq++
 	if c.ph.pos <= 0 {
 		if c.tl.Span > 0 {
 			c.ph.pos = c.tl.Span
@@ -119,6 +121,7 @@ func (c *SVGController) Stop() {
 	c.ph.playing = false
 	c.ph.pos = 0
 	c.ph.pass = 0
+	c.ph.seekSeq++
 	c.ph.anchor = time.Time{}
 	c.props.Changed()
 }
@@ -134,6 +137,7 @@ func (c *SVGController) Seek(t time.Duration) {
 	c.pendingStartEnd = false
 	c.ph.init = true
 	c.ph.pos = t
+	c.ph.seekSeq++
 	c.ph.anchor = time.Time{}
 	c.props.Changed()
 }
@@ -149,6 +153,7 @@ func (c *SVGController) SeekProgress(p float64) {
 	c.releasedBound = true
 	c.pendingStartEnd = false
 	c.ph.init = true
+	c.ph.seekSeq++
 	c.ph.anchor = time.Time{}
 	if c.attached {
 		c.hasPendingProg = false

@@ -122,3 +122,82 @@ func TestTransitionNilEasingAndPresenceReducedMotion(t *testing.T) {
 		t.Fatalf("Presence under ReducedMotion still painted %d times after hiding", painted)
 	}
 }
+
+type presenceProbeNode struct {
+	layouts *int
+	paints  *int
+}
+
+func (n *presenceProbeNode) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	*n.layouts++
+	lc.Present()
+	return c.Constrain(ggui.Sz(40, 20))
+}
+
+func (n *presenceProbeNode) Paint(*ggui.Paint) { *n.paints++ }
+
+// PERF-19: Presence tracks only the mounted bool in ggui.Reactive and drives
+// TransitionWidget progress in Paint via ggui.Motion, so enter and exit
+// animation frames trigger zero relayouts, unmount cleanly on completion, and
+// reverse cleanly if re-shown mid-exit.
+func TestPresenceAnimatesWithoutRelayout(t *testing.T) {
+	show := ggui.State(true)
+	layouts, paints, cleanups := 0, 0, 0
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		child := ggui.Custom(func(m *ggui.Mount) *presenceProbeNode {
+			m.OnCleanup(func() { cleanups++ })
+			return &presenceProbeNode{layouts: &layouts, paints: &paints}
+		})
+		return Presence(show, Transition(child).Fade().Duration(160*time.Millisecond))
+	}, ggui.Sz(120, 80))
+	defer p.Close()
+
+	// Frame 0: mounts and lays out once.
+	p.Step(0)
+	if layouts != 1 || cleanups != 0 {
+		t.Fatalf("initial Presence mount: layouts=%d cleanups=%d, want 1/0", layouts, cleanups)
+	}
+	// Middle enter animation frames must not re-run Layout.
+	for range 12 {
+		p.Step(16 * time.Millisecond)
+	}
+	if layouts != 1 {
+		t.Fatalf("enter animation triggered relayouts: layouts=%d, want 1", layouts)
+	}
+
+	// Start exit animation: middle frames must paint without re-running Layout.
+	reactive.Set(show, false)
+	paints = 0
+	for range 5 {
+		p.Step(16 * time.Millisecond)
+	}
+	if layouts != 1 || cleanups != 0 {
+		t.Fatalf("mid-exit animation: layouts=%d cleanups=%d, want 1/0", layouts, cleanups)
+	}
+	if paints == 0 {
+		t.Fatal("Presence child stopped painting mid-exit")
+	}
+
+	// Re-show mid-exit: cancels unmount and reverses back to visible with 0 relayouts.
+	reactive.Set(show, true)
+	for range 12 {
+		p.Step(16 * time.Millisecond)
+	}
+	if layouts != 1 || cleanups != 0 {
+		t.Fatalf("re-show mid-exit: layouts=%d cleanups=%d, want 1/0", layouts, cleanups)
+	}
+
+	// Hide completely and let exit finish: child must unmount and run cleanup.
+	reactive.Set(show, false)
+	for range 15 {
+		p.Step(16 * time.Millisecond)
+	}
+	if cleanups != 1 {
+		t.Fatalf("after exit completed, cleanups=%d, want 1", cleanups)
+	}
+	paints = 0
+	p.Step(16 * time.Millisecond)
+	if paints != 0 {
+		t.Fatalf("Presence child still painted %d times after exit completed", paints)
+	}
+}

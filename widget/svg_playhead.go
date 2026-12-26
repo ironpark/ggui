@@ -17,6 +17,7 @@ type svgPlayhead struct {
 	pos       time.Duration // current playhead position
 	pass      int           // completed passes in the current run
 	doneEpoch uint64        // monotonically incremented each time a finite run completes
+	seekSeq   uint64        // monotonically incremented on Seek/SeekProgress/Stop/Play-restart/Reverse
 	anchor    time.Time     // last quantized frame timestamp while playing
 
 	// Shared-controller offscreen coordination: if one widget on a shared

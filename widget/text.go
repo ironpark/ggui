@@ -298,11 +298,16 @@ func (t *TextWidget) Style(ts ggui.TextStyle) *TextWidget {
 // Changing one color for another is paint-only, so a control can recolor its
 // label as the pointer moves over it without laying it out again.
 func (t *TextWidget) Color(c color.Color) *TextWidget {
-	if t.opts != nil {
+	hadSrc := false
+	if t.opts != nil && t.opts.colorSrc != nil {
 		t.opts.colorSrc = nil
+		hadSrc = true
 	}
-	if t.rich != nil || (c == nil) != (t.style.Color == nil) || ggui.IsEnvColor(c) || ggui.IsEnvColor(t.style.Color) {
+	if hadSrc || t.rich != nil || (c == nil) != (t.style.Color == nil) || ggui.IsEnvColor(c) || ggui.IsEnvColor(t.style.Color) {
 		defer property.Watch(&t.props, &t.style)()
+		if hadSrc {
+			t.props.Changed()
+		}
 	}
 	t.style.Color = c
 	return t
@@ -312,7 +317,11 @@ func (t *TextWidget) Color(c color.Color) *TextWidget {
 // triggering a partial repaint without re-running Layout when it changes.
 func (t *TextWidget) BindColor(src ggui.Source[color.Color]) *TextWidget {
 	property.Require(src, "BindColor")
-	t.options().colorSrc = src
+	o := t.options()
+	if !property.Same(o.colorSrc, src) {
+		o.colorSrc = src
+		t.props.Changed()
+	}
 	return t
 }
 

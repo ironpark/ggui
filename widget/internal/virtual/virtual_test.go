@@ -512,3 +512,81 @@ func TestEstimateFenwickMatchesOracle(t *testing.T) {
 		}
 	}
 }
+
+// PERF-5: Unindexed Measure near anchor/cursor resolves incrementally without
+// full O(N) rebuild, falls back cleanly for out-of-window keys and small-slice
+// duplicates, and KeysChanged reuses measuredSpare without per-call map allocs.
+func TestEstimateUnindexedMeasureIncrementalAndSpareMapReuse(t *testing.T) {
+	t.Parallel()
+	const n = 2000
+	keys := make([]int, n)
+	var e Estimate[int]
+	want := make([]float64, n)
+	for i := range keys {
+		keys[i] = i * 3
+		want[i] = 30
+	}
+	e.Place(keys, 30, 4)
+	e.Anchor(keys, e.Total()/2)
+
+	// 1. In-window unindexed Measure around cursor/anchor resolves incrementally.
+	first := e.RowAt(e.Total() / 2)
+	for i := first; i < first+30; i++ {
+		sz := float64(25 + i%45)
+		e.Measure(keys[i], sz)
+		want[i] = sz
+	}
+	e.Place(keys, 30, 4)
+
+	// 2. Out-of-window unindexed Measure falls back to full rebuild cleanly.
+	e.Measure(keys[5], 99)
+	want[5] = 99
+	e.Measure(keys[n-3], 77)
+	want[n-3] = 77
+	e.Place(keys, 30, 4)
+
+	at := 0.0
+	for i := range n {
+		got, ok := e.Start(i)
+		if !ok || math.Abs(got-at) > 1e-9 {
+			t.Fatalf("Start(%d) = (%v, %v), want %v", i, got, ok, at)
+		}
+		at += want[i] + 4
+	}
+
+	// 3. Small slice with duplicate keys still updates all occurrences.
+	dupKeys := []int{10, 20, 10, 30}
+	var ed Estimate[int]
+	ed.Place(dupKeys, 10, 0)
+	ed.Measure(10, 25)
+	ed.Place(dupKeys, 10, 0)
+	// Row 0: 25, Row 1: 10, Row 2: 25, Row 3: 10 -> total 70.
+	if got := ed.Total(); got != 70 {
+		t.Fatalf("duplicate-key unindexed Measure Total() = %v, want 70", got)
+	}
+
+	// 4. KeysChanged swaps measured and measuredSpare in steady state.
+	e.KeysChanged(keys)
+	e.KeysChanged(keys)
+	if e.measuredSpare == nil {
+		t.Fatal("KeysChanged did not populate measuredSpare for reuse")
+	}
+	e.Place(keys, 30, 4)
+	if got, _ := e.Start(6); math.Abs(got-(5*34+99+4)) > 1e-9 {
+		t.Fatalf("after steady KeysChanged, Start(6) = %v, want %v", got, 5*34+99+4)
+	}
+}
+
+func BenchmarkEstimateKeysChangedSteady(b *testing.B) {
+	keys := make([]int, 10_000)
+	var e Estimate[int]
+	for i := range keys {
+		keys[i] = i
+		e.Measure(i, float64(20+i%30))
+	}
+	e.KeysChanged(keys) // warm spare map
+	b.ReportAllocs()
+	for b.Loop() {
+		e.KeysChanged(keys)
+	}
+}

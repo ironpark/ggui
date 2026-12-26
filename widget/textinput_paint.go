@@ -337,7 +337,7 @@ func (t *TextInputWidget) eachLine(v *inputView, lo, hi int, fn func(i int, a, b
 		if hi > sp.End && i+1 < len(spans) {
 			runOn = t.advance(" ")
 		}
-		t.spanX(shownLine{text: v.shown, span: sp, bidi: t.bidiAt(v.wrapped, i)}, lo, hi, runOn, func(a, b float64) { fn(i, a, b) })
+		t.spanX(shownLine{text: v.shown, span: sp, bidi: t.bidiAt(v.wrapped, i), wrap: v.wrapped, line: i}, lo, hi, runOn, func(a, b float64) { fn(i, a, b) })
 	}
 }
 
@@ -448,6 +448,8 @@ type shownLine struct {
 	text string
 	span textlayout.Span
 	bidi *editlayout.Line
+	wrap *editlayout.Wrap
+	line int
 }
 
 // spanX calls fn with the stretches, from the line's left edge, that the
@@ -458,6 +460,12 @@ func (t *TextInputWidget) spanX(line shownLine, lo, hi int, runOn float64, fn fu
 	sp, bl := line.span, line.bidi
 	a, b := max(lo, sp.Start), min(hi, sp.End)
 	if bl == nil {
+		if !t.password && t.multiline && line.wrap != nil {
+			scale := t.measureScale()
+			prefix := t.layout.Prefix(line.wrap, line.line)
+			fn(prefix(a-sp.Start)/scale, prefix(b-sp.Start)/scale+runOn)
+			return
+		}
 		if sp.Start == 0 {
 			fn(t.advanceTo(line.text, a), t.advanceTo(line.text, b)+runOn)
 			return
@@ -507,7 +515,7 @@ func (t *TextInputWidget) drawText(v *inputView, i int, colors []TextColor, op *
 	w := t.wrappedLineWidth(v.wrapped, i, bl)
 	for _, p := range t.pieces {
 		col := t.pieceColor(p)
-		t.spanX(shownLine{text: s, span: sp, bidi: bl}, p.Start, p.End, 0, func(a, b float64) {
+		t.spanX(shownLine{text: s, span: sp, bidi: bl, wrap: v.wrapped, line: i}, p.Start, p.End, 0, func(a, b float64) {
 			// A glyph may stand out past the line's ends, as an italic's
 			// does: the clip there runs on.
 			if a <= 0 {

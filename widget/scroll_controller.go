@@ -47,6 +47,7 @@ func (p *scrollPhysics) reapply(s *ScrollWidget) {
 type ScrollController struct {
 	scroll   *ScrollWidget
 	pending  *scrollRequest
+	target   any // optional list owner when initiated by VirtualListWidget.ScrollToKey
 	key      any
 	keyed    bool   // key is waiting for a list to place it
 	animate  bool   // whether the key's scroll is animated
@@ -55,7 +56,7 @@ type ScrollController struct {
 }
 
 func (c *ScrollController) clearKey() {
-	c.keyed, c.key, c.tries = false, nil, 0
+	c.keyed, c.key, c.target, c.tries = false, nil, nil, 0
 	c.placeSeq++
 }
 
@@ -70,8 +71,27 @@ func (s *ScrollWidget) Controller(c *ScrollController) *ScrollWidget {
 	s.phys.ctrl = c
 	if c != nil {
 		c.scroll = s
+		s.phys.autoCtrl = nil
 	}
 	return s
+}
+
+func (s *ScrollWidget) keyCtrl() *ScrollController {
+	if s.phys.ctrl != nil {
+		return s.phys.ctrl
+	}
+	return s.phys.autoCtrl
+}
+
+func (s *ScrollWidget) ensureKeyCtrl() *ScrollController {
+	if s.phys.ctrl != nil {
+		return s.phys.ctrl
+	}
+	if s.phys.autoCtrl == nil {
+		s.phys.autoCtrl = &ScrollController{scroll: s}
+	}
+	s.phys.autoCtrl.scroll = s
+	return s.phys.autoCtrl
 }
 
 // Offset returns the scroll's offset, or zero while it is not attached.
@@ -119,7 +139,11 @@ func (c *ScrollController) ScrollBy(d float64) {
 // scroll places the row when it is next painted, so a row a virtualized
 // list has not built yet is found too. k must have the list's key type.
 func (c *ScrollController) ScrollToKey(k any) {
-	c.key, c.keyed, c.animate, c.tries = k, true, true, 0
+	c.scrollToKeyFor(nil, k)
+}
+
+func (c *ScrollController) scrollToKeyFor(target, k any) {
+	c.target, c.key, c.keyed, c.animate, c.tries = target, k, true, true, 0
 	c.placeSeq++
 	c.pending = nil
 	// The frame the list places the key in changes nothing but the
@@ -161,7 +185,7 @@ func (s *ScrollWidget) placeKey(dst *ggui.Canvas, match func(k any) (at float64,
 	if (dst != nil && !dst.TakesInput()) || !s.keyPending() {
 		return
 	}
-	c := s.phys.ctrl
+	c := s.keyCtrl()
 	at, exact, ok := match(c.key)
 	if !ok {
 		return
@@ -221,6 +245,11 @@ func (s *ScrollWidget) placeKey(dst *ggui.Canvas, match func(k any) (at float64,
 // keyPending reports whether a ScrollToKey on s waits for a list to place
 // its key, which a list checks before it builds the match.
 func (s *ScrollWidget) keyPending() bool {
-	c := s.phys.ctrl
+	c := s.keyCtrl()
 	return c != nil && c.keyed && c.scroll == s
+}
+
+func (s *ScrollWidget) keyPendingFor(owner any) bool {
+	c := s.keyCtrl()
+	return c != nil && c.keyed && c.scroll == s && (c.target == nil || c.target == owner)
 }

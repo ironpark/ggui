@@ -149,20 +149,22 @@ func (v *VirtualListWidget[T, K]) ScrollToKey(k K) bool {
 		return false
 	}
 	if p.phys.ctrl != nil {
-		p.phys.ctrl.ScrollToKey(k)
+		p.phys.ctrl.scrollToKeyFor(v.list, k)
 		return true
 	}
 	if v.list.extent > 0 {
+		if c := p.keyCtrl(); c != nil {
+			c.clearKey()
+		}
 		pitch := v.list.extent + v.list.gapFor(v.list.env)
 		p.animateTo(v.list.lead+float64(i)*pitch, true)
 		return true
 	}
 	if v.list.estimated() {
-		at, ok := v.list.est.Start(i)
-		if !ok {
+		if _, ok := v.list.est.Start(i); !ok {
 			return false
 		}
-		p.animateTo(v.list.lead+at, true)
+		p.ensureKeyCtrl().scrollToKeyFor(v.list, k)
 		return true
 	}
 	return false

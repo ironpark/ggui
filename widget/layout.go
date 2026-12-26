@@ -146,13 +146,14 @@ type flow struct {
 
 	// Transient per-layout state read by measureFn (cached once to avoid a
 	// closure allocation on every Row/Column layout).
-	measureFn  layout.MeasureFunc
-	curEnv     ggui.Env
-	curItems   []layout.Item
-	hasFlex    []bool
-	curAnyFlex bool
-	curFlex    bool
-	curBase    bool
+	measureFn      layout.MeasureFunc
+	measurePlainFn layout.MeasureFunc
+	curEnv         ggui.Env
+	curItems       []layout.Item
+	hasFlex        []bool
+	curAnyFlex     bool
+	curFlex        bool
+	curBase        bool
 }
 
 // Baseline implements Baseliner: the first child's that has one, but for a
@@ -313,7 +314,12 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if shared {
 		itemsAt = &f.sharedItems
 	}
-	*itemsAt = resize(*itemsAt, len(f.children))
+	n := len(f.children)
+	if cap(*itemsAt) < n {
+		*itemsAt = make([]layout.Item, n)
+	} else {
+		*itemsAt = (*itemsAt)[:n]
+	}
 	items := *itemsAt
 	across := ggui.AxisBoth &^ f.axis().HugAxis()
 	anyFlex := false
@@ -321,8 +327,7 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		item, isFlex := flowItemFor(child, env, across)
 		if isFlex {
 			if !anyFlex {
-				f.hasFlex = resize(f.hasFlex, len(f.children))
-				clear(f.hasFlex)
+				f.hasFlex = resize(f.hasFlex, n)
 				anyFlex = true
 			}
 			f.hasFlex[i] = true
@@ -333,18 +338,25 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if f.horizontal {
 		mainMax = c.MaxW
 	}
-	if f.measureFn == nil {
-		f.measureFn = f.measureChild
-	}
 	f.curEnv = env
 	f.curItems = items
 	f.curAnyFlex = anyFlex
 	f.curFlex = !math.IsInf(mainMax, 1)
 	f.curBase = f.horizontal && f.align == AlignBaseline
+	measure := f.measureFn
+	if !anyFlex && f.slotOwner == nil && !f.curBase {
+		if f.measurePlainFn == nil {
+			f.measurePlainFn = f.measurePlainChild
+		}
+		measure = f.measurePlainFn
+	} else if measure == nil {
+		f.measureFn = f.measureChild
+		measure = f.measureFn
+	}
 	result := f.engine.Flow(c, layout.FlowStyle{
 		Axis: f.axis(), Gap: f.gapFor(env), Justify: f.justify, Align: f.align,
 		Direction: env.Direction(),
-	}, items, f.measureFn)
+	}, items, measure)
 	f.curEnv = ggui.Env{}
 	f.curItems = nil
 	if shared {
@@ -383,6 +395,13 @@ func (f *flow) noteOrder() {
 		}
 	}
 	f.ordered = true
+}
+
+func (f *flow) measurePlainChild(i int, c ggui.Constraints) layout.Measurement {
+	child := f.children[i]
+	env := f.curEnv
+	defer ggui.EnterLayoutSlotIn(env, f, i).Leave()
+	return measureWidget(child, c, env)
 }
 
 func (f *flow) measureChild(i int, c ggui.Constraints) layout.Measurement {
@@ -559,8 +578,12 @@ func (f *flow) inspectFields() []inspect.Field {
 	return append(out, inspect.Field{Key: "gap", Value: inspect.Num(f.gap) + " px", Number: true})
 }
 
-// resize returns s with length n and every element zeroed, reusing s's array.
+// resize returns s with length n and every element zeroed, reusing s's array
+// and clearing any shrunk tail so references to evicted elements are released.
 func resize[T any](s []T, n int) []T {
+	if n < len(s) {
+		clear(s[n:])
+	}
 	s = slices.Grow(s[:0], n)[:n]
 	clear(s)
 	return s

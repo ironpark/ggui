@@ -18,26 +18,87 @@ import (
 // a Layer with Bounds: r is strictly clipped to r.Grow(layerDamageReach).
 const layerDamageReach = 48
 
+// paintEffectCollector reuses dependency slices and bound method closures across
+// general (non-leaf StateValue) readPaintEffectFloat calls so derived/animated
+// sources allocate nothing in steady state.
+type paintEffectCollector struct {
+	deps   [4]reactive.LayoutSource
+	n      int
+	extra  []reactive.LayoutSource
+	src    ggui.Source[float64]
+	out    float64
+	recFn  func(reactive.LayoutSource, uint64)
+	readFn func()
+}
+
+func (c *paintEffectCollector) record(dep reactive.LayoutSource, _ uint64) {
+	if c.n < len(c.deps) {
+		c.deps[c.n] = dep
+		c.n++
+	} else {
+		c.extra = append(c.extra, dep)
+	}
+}
+
+func (c *paintEffectCollector) read() {
+	c.out = reactive.Get(c.src)
+}
+
+var paintEffectFloatPool = xutil.Pool[*paintEffectCollector]{
+	New: func() *paintEffectCollector {
+		c := &paintEffectCollector{}
+		c.recFn = c.record
+		c.readFn = c.read
+		return c
+	},
+}
+
+func recordPaintDep(dst *ggui.Canvas, bounds ggui.Rect, dep reactive.LayoutSource) {
+	if dst != nil {
+		dst.RecordPaintRead(bounds, dep)
+	} else {
+		ggui.RecordPaintRead(bounds, dep)
+	}
+}
+
 // readPaintEffect evaluates src while collecting its reactive dependencies.
 // When pure is true, dependencies are recorded on the Paint channel against
 // bounds so changes trigger a zero-layout partial repaint; when pure is false,
 // dependencies are left implicit so changes trigger a clean whole repaint.
-func readPaintEffect[T any](dst *ggui.Canvas, src ggui.Source[T], classify func(T) (bounds ggui.Rect, pure bool, spill bool)) T {
-	var deps [4]reactive.LayoutSource
-	var n int
-	var extra []reactive.LayoutSource
-	var out T
-	reactive.Measure(func(dep reactive.LayoutSource, _ uint64) {
-		if n < len(deps) {
-			deps[n] = dep
-			n++
-		} else {
-			extra = append(extra, dep)
+// Callers pass a non-capturing classify function receiving (value, prev, r) so
+// no closure allocates on the hot Paint path.
+func readPaintEffect(dst *ggui.Canvas, src ggui.Source[float64], prev float64, r ggui.Rect, classify func(cur, prev float64, r ggui.Rect) (bounds ggui.Rect, pure bool, spill bool)) float64 {
+	if sv, ok := src.(*reactive.StateValue[float64]); ok {
+		out := reactive.GetIn(nil, sv)
+		bounds, pure, spill := classify(out, prev, r)
+		if spill && dst != nil {
+			dst.InternalSpill(widgetseal.Token{})
 		}
-	}, func() {
-		out = reactive.Get(src)
-	})
-	bounds, pure, spill := classify(out)
+		if !pure {
+			// Re-read on the active scope so the paint pass's implicit
+			// dependency recorder marks sv as requiring a whole paint.
+			_ = reactive.Get(sv)
+			return out
+		}
+		recordPaintDep(dst, bounds, sv)
+		return out
+	}
+	c := paintEffectFloatPool.Get()
+	c.src = src
+	c.n = 0
+	c.extra = c.extra[:0]
+	defer func() {
+		clear(c.deps[:c.n])
+		clear(c.extra)
+		c.extra = c.extra[:0]
+		c.n = 0
+		c.src = nil
+		c.out = 0
+		paintEffectFloatPool.Put(c)
+	}()
+	reactive.Measure(c.recFn, c.readFn)
+	out := c.out
+	bounds, pure, spill := classify(out, prev, r)
 	if spill && dst != nil {
 		dst.InternalSpill(widgetseal.Token{})
 	}
@@ -48,21 +109,56 @@ func readPaintEffect[T any](dst *ggui.Canvas, src ggui.Source[T], classify func(
 		_ = reactive.Get(src)
 		return out
 	}
-	for _, dep := range deps[:n] {
-		if dst != nil {
-			dst.RecordPaintRead(bounds, dep)
-		} else {
-			ggui.RecordPaintRead(bounds, dep)
-		}
+	for _, dep := range c.deps[:c.n] {
+		recordPaintDep(dst, bounds, dep)
 	}
-	for _, dep := range extra {
-		if dst != nil {
-			dst.RecordPaintRead(bounds, dep)
-		} else {
-			ggui.RecordPaintRead(bounds, dep)
-		}
+	for _, dep := range c.extra {
+		recordPaintDep(dst, bounds, dep)
 	}
 	return out
+}
+
+func classifyBlur(cur, prev float64, r ggui.Rect) (ggui.Rect, bool, bool) {
+	prevActive := prev > 0 && !math.IsInf(prev, 0)
+	curActive := cur > 0 && !math.IsInf(cur, 0)
+	if !curActive {
+		// Leaving blurred mode (layer -> unclipped child) spills any
+		// partial pass; while unblurred, stay impure so 0 -> >0 runs whole.
+		return ggui.Rect{}, false, prevActive
+	}
+	// Turning blur on or widening the halo beyond the previous frame's
+	// damage rect must fall back to a whole paint.
+	spill := !prevActive || cur > prev
+	return r.Grow(blurHalo(cur)), true, spill
+}
+
+func classifyBackdropBlur(cur, prev float64, r ggui.Rect) (ggui.Rect, bool, bool) {
+	prevActive := prev > 0 && !math.IsInf(prev, 0)
+	curActive := cur > 0 && !math.IsInf(cur, 0)
+	if !curActive {
+		// Turning backdrop blur off needs only r (already inside the
+		// previous frame's r.Grow(3*prev) damage), while turning it on
+		// from 0 requires a whole frame so backdrop sampling covers 3*sigma.
+		return ggui.Rect{}, false, false
+	}
+	spill := !prevActive || cur > prev
+	return r.Grow(blurHalo(cur)), true, spill
+}
+
+func classifyOpacity(raw, prev float64, r ggui.Rect) (ggui.Rect, bool, bool) {
+	prevLayered := prev > 0 && prev < 1
+	cur := xutil.Clamp(raw, 0, 1)
+	curLayered := cur > 0 && cur < 1
+	if !curLayered {
+		// Crossing into 0 (invisible) or 1 (unlayered, where child
+		// transforms/shadows may draw outside r.Grow(damageReach))
+		// spills a partial pass; at endpoints stay impure so leaving
+		// 0 or 1 runs a whole paint.
+		return ggui.Rect{}, false, prevLayered
+	}
+	// Within (0, 1), Canvas.Layer(Bounds: r) clips strictly to
+	// r.Grow(layerDamageReach), so partial repaints are exact.
+	return r.Grow(layerDamageReach), true, !prevLayered
 }
 
 func blurHalo(sigma float64) float64 {
@@ -138,20 +234,7 @@ func (b *BlurWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (b *BlurWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	sigma := b.sigma
 	if b.sigmaSrc != nil {
-		prev := b.shown
-		prevActive := prev > 0 && !math.IsInf(prev, 0)
-		sigma = readPaintEffect(dst, b.sigmaSrc, func(cur float64) (ggui.Rect, bool, bool) {
-			curActive := cur > 0 && !math.IsInf(cur, 0)
-			if !curActive {
-				// Leaving blurred mode (layer -> unclipped child) spills any
-				// partial pass; while unblurred, stay impure so 0 -> >0 runs whole.
-				return ggui.Rect{}, false, prevActive
-			}
-			// Turning blur on or widening the halo beyond the previous frame's
-			// damage rect must fall back to a whole paint.
-			spill := !prevActive || cur > prev
-			return r.Grow(blurHalo(cur)), true, spill
-		})
+		sigma = readPaintEffect(dst, b.sigmaSrc, b.shown, r, classifyBlur)
 	}
 	b.shown = sigma
 	dst.Blur(r, sigma, func(dst *ggui.Canvas) { dst.Paint(b.child, r) })
@@ -240,19 +323,7 @@ func (b *BackdropBlurWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 func (b *BackdropBlurWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	sigma := b.sigma
 	if b.sigmaSrc != nil {
-		prev := b.shown
-		prevActive := prev > 0 && !math.IsInf(prev, 0)
-		sigma = readPaintEffect(dst, b.sigmaSrc, func(cur float64) (ggui.Rect, bool, bool) {
-			curActive := cur > 0 && !math.IsInf(cur, 0)
-			if !curActive {
-				// Turning backdrop blur off needs only r (already inside the
-				// previous frame's r.Grow(3*prev) damage), while turning it on
-				// from 0 requires a whole frame so backdrop sampling covers 3*sigma.
-				return ggui.Rect{}, false, false
-			}
-			spill := !prevActive || cur > prev
-			return r.Grow(blurHalo(cur)), true, spill
-		})
+		sigma = readPaintEffect(dst, b.sigmaSrc, b.shown, r, classifyBackdropBlur)
 	}
 	b.shown = sigma
 	dst.BackdropBlur(r, b.radius, sigma)
@@ -370,22 +441,7 @@ func (o *OpacityWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (o *OpacityWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	shown := o.opacity
 	if o.opacitySrc != nil {
-		prev := o.shown
-		prevLayered := prev > 0 && prev < 1
-		shown = readPaintEffect(dst, o.opacitySrc, func(raw float64) (ggui.Rect, bool, bool) {
-			cur := xutil.Clamp(raw, 0, 1)
-			curLayered := cur > 0 && cur < 1
-			if !curLayered {
-				// Crossing into 0 (invisible) or 1 (unlayered, where child
-				// transforms/shadows may draw outside r.Grow(damageReach))
-				// spills a partial pass; at endpoints stay impure so leaving
-				// 0 or 1 runs a whole paint.
-				return ggui.Rect{}, false, prevLayered
-			}
-			// Within (0, 1), Canvas.Layer(Bounds: r) clips strictly to
-			// r.Grow(layerDamageReach), so partial repaints are exact.
-			return r.Grow(layerDamageReach), true, !prevLayered
-		})
+		shown = readPaintEffect(dst, o.opacitySrc, o.shown, r, classifyOpacity)
 	}
 	shown = xutil.Clamp(shown, 0, 1)
 	o.shown = shown

@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"image/color"
 	"slices"
 	"testing"
 
@@ -61,5 +62,72 @@ func TestReorderableRebuiltMidDragAdoptsAndCommitsOnLiveInstance(t *testing.T) {
 	got := reactive.Peek(items)
 	if !slices.Equal(got, []int{2, 3, 1}) || reordered != 1 {
 		t.Fatalf("after mid-drag rebuild and drop: items=%v reordered=%d, want [2 3 1] and 1", got, reordered)
+	}
+}
+
+type reorderMountProbe struct{}
+
+func (*reorderMountProbe) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
+	return c.Constrain(ggui.Sz(100, 20))
+}
+func (*reorderMountProbe) Paint(*ggui.Paint) {}
+
+// BUG-57: Reorderable rows must paint through PaintSlot(e, 0, ...) in both
+// resting and lifted overlays so ggui.Custom mounts preserve identity across
+// lift, drag, and drop.
+func TestReorderableCustomSlotIdentityAndLiftedPaint(t *testing.T) {
+	t.Parallel()
+	items := ggui.State([]int{1, 2, 3})
+	mounts := map[int]int{}
+	cleanups := map[int]int{}
+
+	list := Reorderable(items, func(v int) int { return v }, func(it EachItem[int]) ggui.Widget {
+		id := reactive.Peek(it.Value)
+		return ggui.Custom(func(m *ggui.Mount) *reorderMountProbe {
+			mounts[id]++
+			m.OnCleanup(func() { cleanups[id]++ })
+			return &reorderMountProbe{}
+		})
+	})
+	p := ggui.NewProbe(list, ggui.Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	if mounts[1] != 1 || mounts[2] != 1 || mounts[3] != 1 || cleanups[1] != 0 {
+		t.Fatalf("initial mounts=%v cleanups=%v, want 1 each / 0 cleanups", mounts, cleanups)
+	}
+
+	// Lift row 0 (id=1), drag past row 2 (paints through paintLifted overlay), and drop.
+	p.Press(ggui.Pt(50, 10))
+	p.Move(ggui.Pt(50, 55))
+	p.Frame()
+	if mounts[1] != 1 || cleanups[1] != 0 {
+		t.Fatalf("while lifted: id=1 mounts=%d cleanups=%d, want 1/0", mounts[1], cleanups[1])
+	}
+	p.Release(ggui.Pt(50, 55))
+	p.Frame()
+	if !slices.Equal(reactive.Peek(items), []int{2, 3, 1}) {
+		t.Fatalf("items after drop = %v, want [2 3 1]", reactive.Peek(items))
+	}
+	if mounts[1] != 1 || mounts[2] != 1 || mounts[3] != 1 || cleanups[1] != 0 || cleanups[2] != 0 || cleanups[3] != 0 {
+		t.Fatalf("after reorder: mounts=%v cleanups=%v, want 1 each and 0 cleanups", mounts, cleanups)
+	}
+}
+
+// BUG-57: ReorderHandleWidget.Layout must resolve h.ring via env.ResolveText
+// so default Env{} gets a concrete focus ring color and themed EnvColor resolves.
+func TestReorderHandleResolvesFocusRingColor(t *testing.T) {
+	t.Parallel()
+	h := ReorderHandle(EmptyBox().Size(16, 16))
+	h.Layout(ggui.Loose(ggui.Sz(100, 40)), ggui.Env{})
+	if h.ring == nil {
+		t.Fatal("ReorderHandle with default Env{} left h.ring == nil")
+	}
+
+	accent := color.NRGBA{R: 12, G: 134, B: 245, A: 255}
+	themed := ggui.Env{}.With(testColorKey, color.Color(accent)).WithText(ggui.TextStyle{Color: testColor{}})
+	h.Layout(ggui.Loose(ggui.Sz(100, 40)), themed)
+	if h.ring != accent {
+		t.Fatalf("ReorderHandle themed EnvColor resolved to %v, want %v", h.ring, accent)
 	}
 }

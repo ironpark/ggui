@@ -301,3 +301,171 @@ func TestAnimatedBoxBorderWidth(t *testing.T) {
 		}
 	})
 }
+
+// BUG-56: Selectable TextWidget must apply BindColor on the Paint channel
+// (resolving EnvColor too) without forcing a full layout pass.
+func TestSelectableTextBindColorPaintChannelAndEnvColor(t *testing.T) {
+	red := color.NRGBA{R: 255, A: 255}
+	blue := color.NRGBA{B: 255, A: 255}
+	green := color.NRGBA{G: 200, A: 255}
+	sig := ggui.State[color.Color](red)
+
+	var txt *TextWidget
+	layouts := 0
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		txt = Text("MMMM").Size(24).Selectable().BindColor(sig)
+		return ggui.Provide(testColorKey, color.Color(green), Align(ggui.FromFuncs(
+			func(c ggui.Constraints, env ggui.Env) ggui.Size {
+				layouts++
+				return txt.Layout(c, env)
+			},
+			func(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(txt, r) },
+		)).At(0, 0))
+	}, ggui.Sz(400, 200))
+	defer p.Close()
+
+	p.Step(0)
+	if txt.rich == nil || txt.rich.w.colorSrc == nil {
+		t.Fatal("selectable TextWidget did not forward colorSrc to RichTextWidget")
+	}
+	sampleR := ggui.Rct(ggui.Point{}, ggui.Sz(100, 30))
+	if got := ggui.ResolveColor(readPaintSource(nil, sampleR, txt.rich.w.colorSrc), txt.rich.w.colorEnv); got != red {
+		t.Fatalf("initial selectable BindColor resolved to %v, want red", got)
+	}
+	beforeLayouts := layouts
+
+	// Signal change to concrete blue must repaint partially without running Layout.
+	reactive.Set[color.Color](sig, blue)
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Painted != ggui.FramePartial {
+		t.Fatalf("selectable Text BindColor update painted %v, want FramePartial", fr.Painted)
+	}
+	if layouts != beforeLayouts {
+		t.Fatalf("selectable Text BindColor update ran Layout (%d -> %d), want 0 layout passes", beforeLayouts, layouts)
+	}
+	if got := ggui.ResolveColor(readPaintSource(nil, sampleR, txt.rich.w.colorSrc), txt.rich.w.colorEnv); got != blue {
+		t.Fatalf("updated selectable BindColor resolved to %v, want blue", got)
+	}
+
+	// Signal change to EnvColor must resolve against inherited Env with zero relayouts.
+	reactive.Set[color.Color](sig, testColor{})
+	fr = p.Step(16 * time.Millisecond)
+	if fr.Painted != ggui.FramePartial {
+		t.Fatalf("selectable Text BindColor(EnvColor) update painted %v, want FramePartial", fr.Painted)
+	}
+	if layouts != beforeLayouts {
+		t.Fatalf("selectable Text BindColor(EnvColor) ran Layout (%d -> %d), want 0", beforeLayouts, layouts)
+	}
+	if got := ggui.ResolveColor(readPaintSource(nil, sampleR, txt.rich.w.colorSrc), txt.rich.w.colorEnv); got != green {
+		t.Fatalf("selectable BindColor(EnvColor) resolved to %v, want green (%v)", got, green)
+	}
+}
+
+// BUG-56: Post-mount Text.BindColor, Box.BindRadius, Box.BindBorderColor, and
+// Box.BindOutlineColor must call props.Changed() when the source changes so the
+// widget refreshes its cached Env / layout state and observes the new source.
+func TestPostMountBindSettersRefreshPropsAndEnv(t *testing.T) {
+	t.Parallel()
+	red := color.NRGBA{R: 255, A: 255}
+	blue := color.NRGBA{B: 255, A: 255}
+	green := color.NRGBA{G: 200, A: 255}
+
+	env := ggui.Env{}.With(testColorKey, color.Color(green))
+	c := ggui.Loose(ggui.Sz(200, 100))
+
+	// TextWidget.BindColor
+	txt := Text("hello")
+	txt.Layout(c, env)
+	v := txt.props.Version()
+	c1 := ggui.State[color.Color](testColor{})
+	txt.BindColor(c1)
+	if txt.props.Version() == v {
+		t.Fatal("Text.BindColor did not bump props version on source attach")
+	}
+	v = txt.props.Version()
+	txt.BindColor(c1) // same source: no bump
+	if txt.props.Version() != v {
+		t.Fatal("Text.BindColor bumped props version for identical source")
+	}
+	c2 := ggui.State[color.Color](blue)
+	txt.BindColor(c2)
+	if txt.props.Version() == v {
+		t.Fatal("Text.BindColor did not bump props version when switching source")
+	}
+	txt.Layout(c, env)
+	r := ggui.Rct(ggui.Point{}, ggui.Sz(50, 20))
+	if got := ggui.ResolveColor(readPaintSource(nil, r, txt.opts.colorSrc), txt.opts.env); got != blue {
+		t.Fatalf("Text.BindColor switched source = %v, want blue", got)
+	}
+	txt.BindColor(c1)
+	txt.Layout(c, env)
+	if got := ggui.ResolveColor(readPaintSource(nil, r, txt.opts.colorSrc), txt.opts.env); got != green {
+		t.Fatalf("Text.BindColor(EnvColor) resolved to %v, want green", got)
+	}
+
+	// BoxWidget.BindRadius, BindBorderColor, BindOutlineColor
+	box := EmptyBox().Size(40, 20).Border(2, red).Outline(2, red)
+	box.Layout(c, env)
+
+	r1 := ggui.State(6.0)
+	r2 := ggui.State(12.0)
+	v = box.props.Version()
+	box.BindRadius(r1)
+	if box.props.Version() == v {
+		t.Fatal("Box.BindRadius did not bump props version on attach")
+	}
+	v = box.props.Version()
+	box.BindRadius(r1)
+	if box.props.Version() != v {
+		t.Fatal("Box.BindRadius bumped props version for identical source")
+	}
+	box.BindRadius(r2)
+	if box.props.Version() == v {
+		t.Fatal("Box.BindRadius did not bump props version when switching source")
+	}
+
+	bc1 := ggui.State[color.Color](testColor{})
+	bc2 := ggui.State[color.Color](blue)
+	v = box.props.Version()
+	box.BindBorderColor(bc1)
+	if box.props.Version() == v {
+		t.Fatal("Box.BindBorderColor did not bump props version on attach")
+	}
+	v = box.props.Version()
+	box.BindBorderColor(bc1)
+	if box.props.Version() != v {
+		t.Fatal("Box.BindBorderColor bumped props version for identical source")
+	}
+	box.BindBorderColor(bc2)
+	if box.props.Version() == v {
+		t.Fatal("Box.BindBorderColor did not bump props version when switching source")
+	}
+
+	oc1 := ggui.State[color.Color](testColor{})
+	oc2 := ggui.State[color.Color](blue)
+	v = box.props.Version()
+	box.BindOutlineColor(oc1)
+	if box.props.Version() == v {
+		t.Fatal("Box.BindOutlineColor did not bump props version on attach")
+	}
+	v = box.props.Version()
+	box.BindOutlineColor(oc1)
+	if box.props.Version() != v {
+		t.Fatal("Box.BindOutlineColor bumped props version for identical source")
+	}
+	box.BindOutlineColor(oc2)
+	if box.props.Version() == v {
+		t.Fatal("Box.BindOutlineColor did not bump props version when switching source")
+	}
+
+	// Verify EnvColor resolution after post-mount re-layout.
+	box.BindBorderColor(bc1).BindOutlineColor(oc1)
+	box.Layout(c, env)
+	boxR := ggui.Rct(ggui.Point{}, ggui.Sz(40, 20))
+	if got := ggui.ResolveColor(readPaintSource(nil, boxR, box.extra.borderColorSrc), box.extra.env); got != green {
+		t.Fatalf("Box.BindBorderColor(EnvColor) resolved to %v, want green", got)
+	}
+	if got := ggui.ResolveColor(readPaintSource(nil, boxR, box.extra.outlineColorSrc), box.extra.env); got != green {
+		t.Fatalf("Box.BindOutlineColor(EnvColor) resolved to %v, want green", got)
+	}
+}

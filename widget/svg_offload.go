@@ -31,12 +31,13 @@ const svgMaxSamples = 1200
 
 // svgOffload is an SVG handed to the compositor, or found not to be.
 type svgOffload struct {
-	key    svgOffloadKey
-	spec   ggui.OffloadSpec
-	begin  time.Time     // when the layers' loops start, at document time t0
-	t0     time.Duration // the document time the layers were built at
-	end    time.Time     // when the last finite motion ends; zero if none does
-	active bool          // whether the compositor currently has these layers
+	key     svgOffloadKey
+	spec    ggui.OffloadSpec
+	begin   time.Time     // when the layers' loops start, at document time t0
+	t0      time.Duration // the document time the layers were built at
+	end     time.Time     // when the last finite motion ends; zero if none does
+	seekSeq uint64        // playhead seekSeq this offload was anchored/built for
+	active  bool          // whether the compositor currently has these layers
 	// failed is set when the SVG at key cannot be offloaded; until retry,
 	// when a loop not yet reached may start, it is not tried again.
 	failed bool
@@ -88,7 +89,9 @@ type svgOffloadKey struct {
 // with nothing driving its time and nothing pausing it.
 func (w *SVGWidget) offloadable(ph *svgPlayhead, tl svgx.Timeline) bool {
 	switch {
-	case !ph.playing, w.reduced, w.speed != 1, w.loop != 0, w.alternate:
+	case !ph.playing, ph.dir < 0, w.reduced, w.speed != 1, w.loop != 0, w.alternate:
+		return false
+	case tl.Span <= 0 && !tl.Infinite:
 		return false
 	case w.drive != svgDriveNone && (w.ctrl == nil || !w.ctrl.releasedBound):
 		return false
@@ -122,8 +125,13 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 		w.slot.offload = nil
 		off = nil
 	}
-	if off != nil && off.failed && (off.retry.IsZero() || now.Before(off.retry)) {
+	if off != nil && off.failed && off.seekSeq == ph.seekSeq && (off.retry.IsZero() || now.Before(off.retry)) {
 		return false
+	}
+	if off != nil && !off.failed && off.active && off.seekSeq != ph.seekSeq {
+		// Seek/Stop/Play-restart moved ph.pos while offloaded: drop active
+		// without overwriting ph.pos so the branch below reanchors or rebuilds.
+		off.active = false
 	}
 	if w.slot.offloadID == 0 {
 		w.slot.offloadID = ggui.NextNativeLoopID()
@@ -144,7 +152,16 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 		if !ph.playing {
 			return false
 		}
-		off = w.buildOffload(w.slot.offloadID, key, ph.evalTime(tl), frame, now, key.flip)
+		curT := ph.evalTime(tl)
+		if !tl.Infinite && tl.Span > 0 && curT >= tl.Span {
+			w.slot.offload = nil
+			ph.pos = tl.Span
+			ph.playing = false
+			ph.markDone()
+			return false
+		}
+		off = w.buildOffload(w.slot.offloadID, key, curT, frame, now, key.flip)
+		off.seekSeq = ph.seekSeq
 		w.slot.offload = off
 		if off.failed {
 			return false
@@ -160,15 +177,35 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 			return false
 		}
 		curT := ph.evalTime(tl)
+		if !tl.Infinite && tl.Span > 0 && curT >= tl.Span {
+			w.slot.offload = nil
+			ph.pos = tl.Span
+			ph.playing = false
+			ph.markDone()
+			return false
+		}
 		if off.canReanchor(curT) {
 			off.reanchor(curT, now)
+			off.seekSeq = ph.seekSeq
 		} else {
 			off = w.buildOffload(w.slot.offloadID, key, curT, frame, now, key.flip)
+			off.seekSeq = ph.seekSeq
 			w.slot.offload = off
 			if off.failed {
 				return false
 			}
 		}
+	}
+	if !off.end.IsZero() && !now.Before(off.end) && !tl.Infinite {
+		// Played through: finish before submitting to the compositor so the
+		// resting frame paints once directly and OnDone fires on this frame.
+		off.active = false
+		w.slot.offload = nil
+		ph.pos = tl.Span
+		ph.playing = false
+		ph.anchor = time.Time{}
+		ph.markDone()
+		return false
 	}
 	if !dst.Offload(r, off.spec) {
 		w.leaveOffload(ph, now)
@@ -178,16 +215,8 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 	// Where the frames would have it now.
 	ph.pos = off.t0 + now.Sub(off.begin)
 	ph.anchor = time.Time{}
-	if !off.end.IsZero() {
-		if now.Before(off.end) {
-			ggui.WakeAt(off.end)
-		} else if !tl.Infinite {
-			// Played through: a frame paints where it rests and tells
-			// OnDone.
-			w.leaveOffload(ph, now)
-			w.slot.offload = nil
-			return false
-		}
+	if !off.end.IsZero() && now.Before(off.end) && !tl.Infinite {
+		ggui.WakeAt(off.end)
 	}
 	return true
 }
@@ -201,7 +230,7 @@ func (w *SVGWidget) leaveOffload(ph *svgPlayhead, now time.Time) {
 		return
 	}
 	off.active = false
-	if ph.playing && ph.anchor.IsZero() {
+	if ph.playing && ph.anchor.IsZero() && off.seekSeq == ph.seekSeq {
 		ph.pos = off.t0 + now.Sub(off.begin)
 		ph.anchor = now
 	}
