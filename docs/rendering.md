@@ -105,6 +105,26 @@ and `pc.Env()` during paint for inherited settings. Each placement of a
 custom widget gets its own mounted node. Store placement-specific data on
 that node.
 
+A node belongs to the `Component`, `If` or `Remount` branch, or `Each` row
+around it, and ends with it; a container still laid out also ends the nodes
+it stops laying out. A `View` or `Reactive` is no such owner. The nodes of a
+widget made outside its build, a hidden tab's page say, last through every
+rebuild, but so do those in a container the build makes anew each time:
+they stay mounted, their effects running, until the component around the
+`View` goes. Return a `Component` from a build that makes stateful nodes, so
+that they end with it:
+
+```go
+ggui.View(doc, func(d Doc) ggui.Widget {
+    return ggui.Component(func(b ggui.Build) ggui.Widget {
+        return widget.Row(chart(d), widget.Text(d.Title))
+    })
+})
+```
+
+A widget kept from one build to the next starts afresh in each such
+`Component`: leave it outside.
+
 Call `lc.Present()` when the node draws content of its own. Otherwise the
 runtime infers presence from the measured children. An absent node takes
 no gap in a `Row`, `Column` or `Wrap`. For baseline alignment the runtime
