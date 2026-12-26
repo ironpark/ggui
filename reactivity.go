@@ -83,6 +83,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		mu              sync.Mutex
 		envSensitive    atomic.Bool
 		cleanGen        atomic.Uint64
+		cleanGID        atomic.Int64
 		cleanConnected  atomic.Bool
 		primaryEnvSet   bool
 		primaryEnv      Env
@@ -132,6 +133,8 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		if pinned {
 			return withRead(pEnv, true, fn)
 		}
+		cleanGen.Store(0)
+		gid := reactive.GoroutineID()
 		gen := reactive.LayoutGen()
 		tracked := reactive.HasListener()
 		readEnv, gotEnv = false, Env{}
@@ -154,6 +157,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 			mu.Unlock()
 		} else {
 			cleanConnected.Store(tracked)
+			cleanGID.Store(gid)
 			cleanGen.Store(gen + 1)
 		}
 		return v
@@ -209,16 +213,26 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 			return reactive.GetPrimary(primary)
 		}
 		if !envSensitive.Load() {
-			if cg := cleanGen.Load(); cg != 0 && cg == reactive.LayoutGen()+1 {
-				if cleanConnected.Load() {
-					return reactive.GetPrimary(primary)
+			if cg := cleanGen.Load(); cg != 0 {
+				var gid int64
+				var sc *reactive.Scope
+				if rf, ok := ctx.(*readFrame); ok && rf != nil {
+					gid = rf.gid
+					sc = rf.sc
+				} else {
+					gid = reactive.GoroutineID()
 				}
-				if rf, ok := ctx.(*readFrame); ok && rf != nil && rf.sc != nil && rf.sc.GID() == rf.gid {
-					if rf.sc.Listener() == nil {
+				if cleanGID.Load() == gid && cg == reactive.LayoutGen()+1 {
+					if cleanConnected.Load() {
 						return reactive.GetPrimary(primary)
 					}
-				} else if !reactive.HasListener() {
-					return reactive.GetPrimary(primary)
+					if sc != nil && sc.GID() == gid {
+						if sc.Listener() == nil {
+							return reactive.GetPrimary(primary)
+						}
+					} else if !reactive.HasListener() {
+						return reactive.GetPrimary(primary)
+					}
 				}
 			}
 			var parentFrame *readFrame

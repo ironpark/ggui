@@ -1027,3 +1027,31 @@ func TestWindowFocusLossReleasesPressAndClearsTouches(t *testing.T) {
 		t.Fatalf("focus loss did not deliver PointerUp to captured widget; saw %v", kinds)
 	}
 }
+
+func TestAppDrainPostedNoGenChangeStillCatchesUpDirtyCacheOrOverlay(t *testing.T) {
+	// BUG-5 follow-up: when a window's posted callback mutates overlays or
+	// dirties rootCache without advancing StateGen()/layoutGen(), App.drain must
+	// consult w.unaffected() and run catchUp() rather than skipping it.
+	var layouts int
+	a, ps := probesOf(t, Sz(80, 60), func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size {
+			layouts++
+			return c.Constrain(Sz(20, 20))
+		}, func(*Canvas, Rect) {})
+	})
+	w := ps[0].w
+	beforeLayouts := layouts
+	w.Post(func() {
+		// Simulate an overlay rev change without touching StateGen/layoutGen.
+		w.overlays.rev++
+	})
+	if err := a.drain(); err != nil {
+		t.Fatal(err)
+	}
+	if layouts <= beforeLayouts {
+		t.Fatalf("App.drain skipped catchUp when posted callback bumped overlays.rev (layouts %d -> %d)", beforeLayouts, layouts)
+	}
+	if w.dirty.Load()&uint32(dirtyLayout) == 0 {
+		t.Fatalf("expected dirtyLayout after catchUp re-laid out, got %b", w.dirty.Load())
+	}
+}

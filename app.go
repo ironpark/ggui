@@ -843,8 +843,8 @@ func (a *App) drain() error {
 				}
 				setRunning(&w.frameLoop)
 				stateBeforeW, layoutBeforeW, laid := reactive.StateGen(), layoutGen(), w.layoutCount
-				unaffectedBefore := had && !stateChangedGlobal && !layoutChangedGlobal
-				if had && !bareLayout && (stateChangedGlobal || layoutChangedGlobal) && w.seenGen != layoutGen() {
+				unaffectedBefore := false
+				if had && !bareLayout {
 					unaffectedBefore = w.unaffected()
 				}
 				if !unaffectedBefore {
@@ -864,7 +864,7 @@ func (a *App) drain() error {
 				// that catchUp laid nothing out for: layoutGen moves with every
 				// write, one that paints alone read among them.
 				stateChanged := !unaffectedBefore && (stateChangedGlobal || reactive.StateGen() != stateBeforeW)
-				layoutChanged := !unaffectedBefore && (layoutChangedGlobal || layoutGen() != layoutBeforeW) && (w.root == nil || w.layoutCount != laid)
+				layoutChanged := !unaffectedBefore && (w.layoutCount != laid || (layoutChangedGlobal || layoutGen() != layoutBeforeW) && w.root == nil)
 				if stateChanged || layoutChanged {
 					var reason dirtyReason
 					if stateChanged {

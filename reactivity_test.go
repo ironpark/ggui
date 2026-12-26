@@ -828,3 +828,50 @@ func TestDerivedGetNonSensitiveZeroAllocs(t *testing.T) {
 		t.Fatalf("Read.Get(Derived) allocs = %v, want 0", allocs)
 	}
 }
+
+func TestDerivedCleanGenFastPathRespectsGoroutineID(t *testing.T) {
+	// PERF-1 correctness: cleanGen must also match cleanGID because LayoutGen()
+	// is per-goroutine. If G1 evaluates a conditionally env-reading Derived at
+	// LayoutGen()==0, mutates flag on G1, and G2 (still at LayoutGen()==0) reads
+	// an enclosing Derived under Provide, G2 must NOT bypass getNonSensitive.
+	tagKey := NewEnvKey[string]("cross-g-tag")
+	var flag *StateValue[bool]
+	var inner, outer *DerivedValue[string]
+
+	g1Done := make(chan struct{})
+	go func() {
+		defer close(g1Done)
+		flag = State(false)
+		inner = Derived(func(r Read) string {
+			if !r.Get(flag) {
+				return "static"
+			}
+			v, _ := r.Env().Get(tagKey)
+			return "env:" + v
+		})
+		outer = Derived(func(r Read) string {
+			return "[" + r.Get(inner) + "]"
+		})
+		// Evaluate on G1 while G1 LayoutGen() == 0 (sets cleanGen=1, cleanGID=G1).
+		if got := withRead(Env{}, false, func(r Read) string { return r.Get(inner) }); got != "static" {
+			t.Errorf("G1 initial inner = %q, want static", got)
+		}
+		// Advance G1 LayoutGen() -> 1 and global genSeq.
+		reactive.Set(flag, true)
+	}()
+	<-g1Done
+
+	// Read on a fresh goroutine G2 whose own LayoutGen() is still 0.
+	g2Done := make(chan struct{})
+	go func() {
+		defer close(g2Done)
+		envA := (Env{}).With(tagKey, "A")
+		envB := (Env{}).With(tagKey, "B")
+		gotA := withRead(envA, true, func(r Read) string { return r.Get(outer) })
+		gotB := withRead(envB, true, func(r Read) string { return r.Get(outer) })
+		if gotA != "[env:A]" || gotB != "[env:B]" {
+			t.Errorf("G2 cross-goroutine conditional env read got (%q, %q), want ([env:A], [env:B])", gotA, gotB)
+		}
+	}()
+	<-g2Done
+}
