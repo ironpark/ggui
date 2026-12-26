@@ -168,6 +168,7 @@ type TextWidget struct {
 	wrap       bool
 	ellipsis   bool
 	truncated  bool // the last layout cut a line short or left lines out
+	oneLine    bool // the last layout set the whole text, as it is, on one line
 	alignSet   bool
 	lineBox    bool // a line height was set: every line is a box of it
 	wrapDirty  bool // text, style, or wrap settings changed since wrapped
@@ -596,6 +597,13 @@ func (t *TextWidget) layoutLines(maxW float64, env ggui.Env, scale float64) {
 	fits := t.wrap || t.ellipsis || t.maxLines > 0
 	key := wrapKey{generation: gen, maxW: xutil.Pick(fits, maxW, 0), scale: scale}
 	rewrapped := t.wrapDirty || key != t.wrapped
+	if rewrapped && t.fitsAlso(key) {
+		rewrapped = false
+		t.wrapped = key
+		if t.bidi != nil {
+			t.bidi.key = key // ordered for the same line
+		}
+	}
 	if rewrapped {
 		face := faceOf(st, scale)
 		t.wrapped = key
@@ -621,6 +629,7 @@ func (t *TextWidget) layoutLines(maxW float64, env ggui.Env, scale float64) {
 				t.truncated = t.truncated || t.lines[i] != line
 			}
 		}
+		t.oneLine = !t.truncated && len(t.lines) == 1 && len(t.lines[0]) == len(t.value)
 		t.widths = t.widths[:0]
 		var w float64
 		for _, line := range t.lines {
@@ -640,6 +649,21 @@ func (t *TextWidget) layoutLines(maxW float64, env ggui.Env, scale float64) {
 		t.ascent = t.lead + ascent
 	}
 	t.layoutBidi(env, rewrapped)
+}
+
+// fitsAlso reports whether the lines laid out last are what key asks for as
+// well: key differs from the last in its width limit alone, and the text is
+// one line that no limit cut, which the new one leaves whole too. A label is
+// laid out so at every width of a window being resized.
+func (t *TextWidget) fitsAlso(key wrapKey) bool {
+	last := t.wrapped
+	last.maxW = key.maxW
+	if t.wrapDirty || !t.oneLine || last != key {
+		return false
+	}
+	// A limit of zero is none to wrapping, and no room at all to Ellipsis.
+	return textlayout.Fits(t.natural.W*key.scale, key.maxW*key.scale) ||
+		!t.ellipsis && (!t.wrap || !(key.maxW > 0))
 }
 
 // Baseline implements Baseliner: the first line's baseline is its ascent
