@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -272,5 +273,51 @@ func TestAWindowBackOnScreenShowsWhatWasWrittenMeanwhile(t *testing.T) {
 	reactive.Set(away.w.state, WindowNormal)
 	if stepIn(t, a, away, 0); seen != 3 {
 		t.Fatalf("the window shows %v, want what was written last", seen)
+	}
+}
+
+// Work posted to a window or to the App is settled before the frame that
+// shows it, which paints what painting whole would: in part for a write that
+// paints alone read, whole for one that laid something out.
+func TestPostedWorkPaintsWhatItReaches(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		work func(fill, width *StateValue[float64])
+		want FramePaint
+	}{
+		{"nothing", func(_, _ *StateValue[float64]) {}, FrameSkipped},
+		{"a paint", func(fill, _ *StateValue[float64]) { reactive.Set(fill, 200) }, FramePartial},
+		{"a layout", func(_, width *StateValue[float64]) { reactive.Set(width, 90) }, FrameWhole},
+		{"a paint and a layout", func(fill, width *StateValue[float64]) { reactive.Set(fill, 200); reactive.Set(width, 90) }, FrameWhole},
+		{"a layout asked for", func(_, _ *StateValue[float64]) { reactive.RequestLayout() }, FrameWhole},
+	} {
+		for _, toApp := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, to the App %v", tc.name, toApp), func(t *testing.T) {
+				fill, width := State(20.0), State(40.0)
+				var filled, laid float64
+				a, ps := probesOf(t, Sz(200, 100), func() Widget {
+					return FromFuncs(func(c Constraints, _ Env) Size {
+						laid = reactive.Get(width)
+						return c.Constrain(c.Max())
+					}, func(dst *Canvas, r Rect) {
+						filled = paintOnly(dst, Rct(Pt(20, 20), Sz(laid, 30)), fill)
+					})
+				})
+				post := ps[0].w.Post
+				if toApp {
+					post = a.Post
+				}
+				post(func() { tc.work(fill, width) })
+				if err := a.drain(); err != nil {
+					t.Fatal(err)
+				}
+				if fr := stepIn(t, a, ps[0], 16*time.Millisecond); fr.Painted != tc.want {
+					t.Errorf("painted %v, want %v", fr.Painted, tc.want)
+				}
+				if filled != reactive.Get(fill) || laid != reactive.Get(width) {
+					t.Errorf("shows %v and %v, want %v and %v", filled, laid, reactive.Get(fill), reactive.Get(width))
+				}
+			})
+		}
 	}
 }

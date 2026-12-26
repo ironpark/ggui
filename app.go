@@ -767,16 +767,18 @@ func (a *App) drain() error {
 			continue
 		}
 		setRunning(&w.frameLoop)
-		state, layout := reactive.StateGen(), layoutGen()
+		state, layout, laid := reactive.StateGen(), layoutGen(), w.layoutCount
 		w.runPosted()
 		if err := w.catchUp(); err != nil {
 			return err
 		}
 		// catchUp settles the layout, so the frame cannot tell it changed:
 		// work that changed it is painted whole. Work that changed nothing
-		// leaves the frame free to be painted in part.
+		// leaves the frame free to be painted in part, and so does a write
+		// that catchUp laid nothing out for: layoutGen moves with every
+		// write, one that paints alone read among them.
 		stateChanged := appStateChanged || reactive.StateGen() != state
-		layoutChanged := appLayoutChanged || layoutGen() != layout
+		layoutChanged := (appLayoutChanged || layoutGen() != layout) && (w.root == nil || w.layoutCount != laid)
 		if stateChanged || layoutChanged {
 			var reason dirtyReason
 			if stateChanged {
